@@ -1,0 +1,117 @@
+# Repro for 2026-11-19-simd-has-avx2-skips-the-os-check.md (x86_64 only).
+#
+# simd_has_avx2() answers from CPUID.7.0:EBX bit 5 alone. It does not check that the OS has
+# enabled the AVX register state (CPUID.1:ECX.OSXSAVE, then XCR0 bits 2:1), nor that leaf 7
+# exists at all (CPUID.0:EAX >= 7). This file computes the check the Intel SDM prescribes
+# beside it and, like a consumer, runs a ymm kernel whenever simd_has_avx2() says yes.
+#
+#   cyrius build docs/development/issues/repros/2026-11-19-simd-has-avx2-skips-the-os-check.cyr /tmp/avx2os
+#   ulimit -c 0                                     # qemu writes a ~270 MB core on the SIGILL
+#   /tmp/avx2os;                                    echo $?   # 0 on an AVX2 box: both agree
+#   qemu-x86_64 -cpu max,-xsave /tmp/avx2os;            echo $?   # 132 today: SIGILL in the kernel
+#   qemu-x86_64 -cpu Haswell,level=4,-avx2 /tmp/avx2os; echo $?   # 1 today: says yes without AVX2
+#
+# Once simd_has_avx2() does the full check, every line exits 0.
+
+include "lib/simd.cyr"
+
+var _rp_buf[8];
+
+# CPUID.0:EAX (the maximum basic leaf) into *out.
+fn rp_cpuid0_eax(out): i64 {
+    asm {
+        param_load(rdi, 0);
+        0x53;                          # push rbx
+        0x31; 0xC0;                    # xor eax, eax  (leaf 0)
+        0x31; 0xC9;                    # xor ecx, ecx
+        0x0F; 0xA2;                    # cpuid
+        0x48; 0x89; 0x07;              # mov [rdi], rax
+        0x5B;                          # pop rbx
+    }
+    return 0;
+}
+
+# CPUID.1:ECX into *out.
+fn rp_cpuid1_ecx(out): i64 {
+    asm {
+        param_load(rdi, 0);
+        0x53;                          # push rbx
+        0xB8; 0x01; 0x00; 0x00; 0x00;  # mov eax, 1
+        0x31; 0xC9;                    # xor ecx, ecx
+        0x0F; 0xA2;                    # cpuid
+        0x48; 0x89; 0x0F;              # mov [rdi], rcx
+        0x5B;                          # pop rbx
+    }
+    return 0;
+}
+
+# CPUID.7.0:EBX into *out.
+fn rp_cpuid7_ebx(out): i64 {
+    asm {
+        param_load(rdi, 0);
+        0x53;                          # push rbx
+        0xB8; 0x07; 0x00; 0x00; 0x00;  # mov eax, 7
+        0x31; 0xC9;                    # xor ecx, ecx  (sub-leaf 0)
+        0x0F; 0xA2;                    # cpuid
+        0x48; 0x89; 0x1F;              # mov [rdi], rbx
+        0x5B;                          # pop rbx
+    }
+    return 0;
+}
+
+# XCR0 (low 32 bits) into *out. xgetbv itself #UDs unless CPUID.1:ECX.OSXSAVE is set.
+fn rp_xcr0(out): i64 {
+    asm {
+        param_load(rdi, 0);
+        0x31; 0xC9;                    # xor ecx, ecx  (XCR0)
+        0x0F; 0x01; 0xD0;              # xgetbv        (edx:eax = XCR0)
+        0x48; 0x89; 0x07;              # mov [rdi], rax
+    }
+    return 0;
+}
+
+fn rp_get(fp): i64 {
+    store64(&_rp_buf, 0);
+    fncall1(fp, &_rp_buf);
+    return load64(&_rp_buf) & 0xFFFFFFFF;
+}
+
+# The check Intel SDM vol. 1 §14.7.1 prescribes for AVX2, plus the max-leaf guard.
+fn rp_avx2_usable(): i64 {
+    var max_leaf = rp_get(&rp_cpuid0_eax);
+    if (max_leaf < 7) { return 0; }
+    var ecx = rp_get(&rp_cpuid1_ecx);
+    if (((ecx >> 27) & 1) == 0) { return 0; }    # OSXSAVE: the OS uses XSAVE, xgetbv is legal
+    if (((ecx >> 28) & 1) == 0) { return 0; }    # AVX
+    if ((rp_get(&rp_xcr0) & 6) != 6) { return 0; }  # XCR0: SSE and AVX state enabled
+    var ebx = rp_get(&rp_cpuid7_ebx);
+    return (ebx >> 5) & 1;                        # AVX2
+}
+
+fn main() {
+    alloc_init();
+    var says = simd_has_avx2();
+    var usable = rp_avx2_usable();
+    println("simd_has_avx2():");
+    println_int(says);
+    println("AVX2 usable (SDM check):");
+    println_int(usable);
+    if (says == 1) {
+        # What every gated caller does next: run a 256-bit kernel.
+        var a[32];
+        var b[32];
+        var r[32];
+        var i = 0;
+        while (i < 4) { store64(&a + i * 8, 1.5); store64(&b + i * 8, 2.0); i = i + 1; }
+        f64v256_add(&r, &a, &b, 4);
+        println("ymm kernel ran");
+    }
+    if (says != usable) {
+        println("MISMATCH: simd_has_avx2() disagrees with the SDM check");
+        return 1;
+    }
+    return 0;
+}
+
+var rc = main();
+syscall(60, rc);
