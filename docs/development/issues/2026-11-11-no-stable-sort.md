@@ -69,3 +69,36 @@ So, besides `vec_sort_stable_by`:
 
 pramana's stand-in is `src/sort.cyr` (ledger L3), marked `UPSTREAM(L3)`; its parity rows for the order statistics
 are class A on the stable rule.
+
+## Also needed: sharira (2026-12-02, cyrius 6.7.18): a stable sort whose ties are part of the API
+
+sharira (Rust 1.2.0 → Cyrius 2.0.0, physiology; ledger L11) sorts once, in `GaitController::new`:
+
+```rust
+pub fn new(mut gaits: Vec<(f32, Gait)>, transition_duration: f32) -> Self {
+    gaits.sort_by(|a, b| a.0.total_cmp(&b.0));   // stable: equal speeds keep the caller's order
+```
+
+The controller picks a gait by index into the sorted list. When two gaits share a top speed, the caller's order
+decides which comes first, and so which gait runs at that speed. `vec_sort_by` (introsort) would decide it by the
+algorithm instead.
+
+The list is short (a handful of gaits), so sharira's stand-in is a stable insertion sort on `total_cmp`'s key (M5),
+a few lines. Unlike pravash's tie-heavy particle sorts, this case needs no speed, only the guarantee.
+
+**Ask.** As above; the slice form for a typed stride array is the one sharira would use, since its gaits are
+`(f32, Gait)` records. It also needs a total-order float key (`f32_total_cmp`, asked for in sharira's section of
+`issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md`).
+
+## Also needed: bodh (2026-12-02, cyrius 6.7.18)
+
+bodh 1.1.0's `cognition::attention_bottleneck` sorts `(index, salience)` pairs by descending salience with Rust's
+stable `sort_by`, and returns the first `capacity` indices. Equal saliences, −0.0 and +0.0 among them, keep their index
+order, and which items pass the bottleneck depends on it.
+
+`vec_sort_by` is unstable and works on a `Vec` only. bodh 2.0.0 sorts a list of up to 32 saliences in its frame by a
+stable insertion sort, and a longer one by its stand-in, probe P3: a bottom-up merge sort of an index array by an f64
+key, in a work-table claim, with no heap per call. The merge sort matches Python's stable sort on 100,000 seeded
+arrays (4,730,589 keys, heavy on ties and on both zeros) on x86_64 ELF, PE and aarch64 (bodh
+`docs/development/port-parity.md` §3). A stable sort taking a raw array, a comparator and caller scratch would retire
+it, and pravash's and pramana's too.

@@ -93,3 +93,23 @@ patterns, 50,000 short decimals; both signs):
 pramana vendors one `src/fmtf.cyr` with both forms (impetus's digit core, pravash's Debug form), plus pravash's
 `debug(sb, alternate)` builders, as ledger L10. It converts to the stdlib printer and `#derive(Debug)` with its JSON
 text rows and `Debug` rows re-run.
+
+## Also needed: sharira (2026-12-02, cyrius 6.7.18)
+
+sharira (Rust 1.2.0 → Cyrius 2.0.0, physiology; ledger L12) writes serde_json's text at both precisions. Its f32 tier
+writes 1.2.0's documents byte for byte, so it needs the binary32 shortest digits in serde_json's f32 layout (positional
+for decimal exponents −6 … 12). Its f64 tier and its f64 islands need the binary64 text, and its tracing events need
+Display text.
+
+**Stand-in:** `sharira/src/fmtf.cyr`, selah 1.0.1's printer (tag `1.0.1`, `7ed1908`; impetus's Burger & Dybvig,
+generalised over the format), vendored mechanically by `sharira/scripts/vendor_fmtf.py`. That is one more copy after
+impetus's, pravash's, selah's, mastishk's and jantu's.
+
+**Measured** (`sharira/docs/development/port-parity.md` §10): 10,294 f32 and 15,130 f64 values give serde_json's
+text byte for byte against a model on exact shortest digits (zmij's ties to even), on x86_64 ELF, aarch64 and PE. The
+values are the spec's 406 literals, specials, every binade's first value and the value nearest every power of ten
+with their neighbours, and seeded draws. One thing found while checking: a model that reads its candidates back with
+`mpfr_set_str` must not pass that call's return value to `mpfr_subnormalize`. It is a success flag, not the ternary
+value, and subnormal texts round twice; `mpfr_strtofr` returns the ternary value.
+
+**No new ask:** the printer ask above, f32 and f64 with the tie rule as a parameter, covers sharira.

@@ -1,0 +1,27 @@
+# fmt_float_buf against Rust's `format!("{:.N}", x)` (sharira 2.0's port, M2b part 2).
+# Build: cyrius build 2026-12-03-fmt-float-buf-fixed-precision.cyr fixed && ./fixed
+# Each line prints [stdlib] then [Rust's text, as rustc's core::fmt writes it].
+fn show(x, d, want) {
+    var buf[512];
+    var n = fmt_float_buf(x, &buf, d);
+    syscall(1, 1, "[", 1);
+    syscall(1, 1, &buf, n);
+    syscall(1, 1, "]  Rust: [", 10);
+    syscall(1, 1, want, strlen(want));
+    syscall(1, 1, "]\n", 2);
+    return 0;
+}
+fn main() {
+    var z: f64 = 0.0;
+    show(2.5, 0, "2");
+    show(0.5, 0, "0");
+    show(z / z, 2, "NaN");
+    show(100000000000000000000.0, 1, "100000000000000000000.0");
+    show(340282346638528859811704183484516925440.0, 2, "340282346638528859811704183484516925440.00");
+    show(0.1, 20, "0.10000000000000000555");
+    show(0.125, 2, "0.12");
+    show(70.0, 1, "70.0");
+    return 0;
+}
+var r = main();
+syscall(60, r);

@@ -44,3 +44,84 @@ Performance work, measured against the same bench:
   don't spill.
 
 These are not blockers: pravash writes its hot loops on `f64` locals. Its readable struct-value form waits for this.
+
+## Also measured: sharira (2026-12-02, cyrius 6.7.18): the scalar float operation itself, about 1 ns and 11 instructions
+
+sharira (Rust 1.2.0 → Cyrius 2.0.0, physiology; probe P9, `sharira/scripts/probes/p9_cost.bcyr`; write-up
+`sharira/docs/development/port-parity.md` §6) measured the shape of its forward kinematics before porting it. For each
+bone it computes `Quat * Quat`, `Mat4::from_rotation_translation` and `parent * local`, in glam's scalar order, on
+packed f32 records through out pointers:
+
+| Bench (`taskset -c 3`, x86_64) | Cyrius 6.7.18 | Rust 1.2.0 (glam, SSE2) |
+|---|---|---|
+| `Quat * Quat` | 21 ns | — |
+| `Mat4::from_rotation_translation` | 25 ns | — |
+| `Mat4 * Mat4`, f32 | 111 ns | — |
+| `Mat4 * Mat4`, f64 | 112 ns | — |
+| `Mat4 * Mat4`, f32, `a`'s 16 entries read into locals once | 115 ns | — |
+| a 100-bone chain (1.2.0's `fk_chain_100`) | 17.3 µs | 1,431 ns (12×) |
+
+The product costs the same at both precisions and in the flat form, so the time is not in the loads, the struct
+values or the precision. It is the 112 operations (64 multiplications, 48 additions), at about 1 ns each.
+
+**What the compiler emits for `var r: f64 = a * b + c;`** (6.7.18, x86_64, `objdump -d -M intel`; `a`, `b`, `c`
+parameters in the frame):
+
+```text
+mov    rax,QWORD PTR [rbp-0x30]     ; a
+push   rax
+mov    rax,QWORD PTR [rbp-0x38]     ; b
+pop    rcx
+push   rax
+mov    rax,rcx
+movq   xmm0,rax
+pop    rax
+mov    rcx,rax
+movq   xmm1,rcx
+mulsd  xmm0,xmm1                    ; a * b
+movq   rax,xmm0
+push   rax
+mov    rax,QWORD PTR [rbp-0x40]     ; c
+pop    rcx
+push   rax
+mov    rax,rcx
+movq   xmm0,rax
+pop    rax
+mov    rcx,rax
+movq   xmm1,rcx
+addsd  xmm0,xmm1                    ; + c
+movq   rax,xmm0
+mov    QWORD PTR [rbp-0x48],rax     ; r
+```
+
+Each arithmetic operation is about 11 instructions: both operands through `rax` and the stack, two general-to-XMM
+moves, the operation, and a move back. The f32 form is the same with `movd`. There, the locals sat in `rbx`, `r12` and
+`r13`, and still crossed into XMM for every operation. A float value never stays in an XMM register from one operation
+to the next.
+
+**Ask.** Keep float temporaries in XMM registers within an expression, so `a * b + c` is a load, a `mulsd`, an
+`addsd` and a store. Better still, keep float locals in XMM registers across statements. IEEE arithmetic with no
+contraction gives the same bits in any register, so this is a pure speedup. sharira's `fk_chain_100` skeleton is a
+ready benchmark: 17.3 µs today, against Rust's 1,431 ns.
+
+sharira changes no formula to recover the time; its port allows only bit-identical speedups. One it will measure at
+M1b: glam's column-major product sums each lane exactly as the scalar path does, so `f32v4` lanes (`lib/simd.cyr`)
+give the same bits. pravash's finding above, that making a vector and reading its lanes cost more than they save,
+suggests that will help only if the matrix stays in lanes from one bone to the next.
+
+**Measured at M1b (2026-12-03, cyrius 6.7.18, x86_64 ELF, one pinned core).** `sharira/scripts/probes/p9_f32v4.bcyr`
+runs glam's `Mat4 * Mat4` four ways over 1,024 transforms, eight alternating windows of 10⁶ products each. All four
+agree bit for bit on 1,052,672 products, NaN, infinities and subnormals included:
+
+| Form | Per product |
+|---|---|
+| scalar: 64 multiplies and 48 adds on `f32` locals (sharira's `src/vecmath.cyr`) | **105–108 ns** |
+| per column, four splats (four `store32` each), four `f32v_mul` and three `f32v_add` of 4 lanes | 302–306 ns |
+| the same with the adds as `f32v_fmadd` (mulps then addps) | 273–276 ns |
+| all four columns at once: 16-lane `f32v_mul` / `f32v_add`, the operands built with `memcpy` and splats | 714 ns |
+
+The packed arithmetic is not the cost. Building the operands is: every splat is four stores, and every builtin reads
+its operands from memory and writes its result back. sharira keeps the scalar form. The 16-lane form is the slowest,
+so operand building dominates even when there are 4× fewer calls. **Ask (added):** a broadcast that stays in a
+register (`f32v4_splat` as one `movd` + `shufps`), and value-form `f32v4` locals that stay in XMM registers between
+builtins, so a column product is 4 broadcasts, 4 `mulps` and 3 `addps`.

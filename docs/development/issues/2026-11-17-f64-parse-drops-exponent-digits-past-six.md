@@ -54,3 +54,8 @@ if (ev <= cap) { ev = ev * 10 + (load8(s + i) - 48); }
   exponent has 7 or more significant digits to the same value with a small exponent (its significant digits and the
   exponent of the first). It is converted to the stdlib parser once this is fixed, with pramana's JSON decode rows
   re-run.
+- **bodh 2.0.0** (`src/json.cyr`, `_bdh_json_big_exp`, ledger L9): pramana's rewrite, carried with the
+  JSON readers. bodh's golden corpus reads `"0." + 999,999 zeros + "15e1000000"` (exactly 1.5) as an f64 row, and
+  `1e1000000`, `1.5e1000000` and `-1e-1000000` as f64, f32 and usize rows, with the verdicts of two independent
+  Python models of serde_json. All match once the rewrite runs. It is converted to the stdlib parser once this is
+  fixed, with bodh's `json::read` rows re-run.

@@ -45,3 +45,11 @@ exits without reading (the parent survives), a 300 KB stderr flood with 1 MiB of
 ## Reproduction
 
 `selah/tests/capture.tcyr`, the `spawn:` groups.
+
+## Data point: soorat, 2026-12-03 (x86_64-agnos)
+
+soorat's `screenshot` profile (its Cyrius port, M8 part e: `soorat/docs/development/port-parity.md` §1.30, ledger
+row L34) takes selah 1.0.2's core bundle for `copy_to_clipboard`, so it carries selah's `src/spawn.cyr`. `cyrius
+distlib` then reports three names undefined on x86_64-agnos for `dist/soorat-screenshot.cyr`: `O_CLOEXEC`, `sys_dup2`
+and `sys_execve`. `syscalls_x86_64_agnos.cyr` defines none of them, and selah's own bundles report the same three. A
+stdlib `exec_feed` that covers AGNOS would let selah drop its spawn, and the bundle would build for every target.

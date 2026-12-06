@@ -164,3 +164,30 @@ on x86_64 Linux, 6.7.18. The median of 10,001 doubles copies them to scratch (80
 
 The copy was two thirds of the median's time. pramana copies every f64 array it owns or sorts through a word loop of
 its own (`_pmn_copy_words`, `src/pool.cyr`), and converts it back to `memcpy` once `memcpy` moves words.
+
+## Also needed: bodh (2026-12-03, cyrius 6.7.18)
+
+bodh 2.0.0 carries pramana's word loop as its stand-in (`src/pool.cyr`, `_bdh_copy_words`, ledger L5): every f64
+array the library copies goes through it, at 9 call sites. Six are JSON readers writing a struct's fields (3 to 5
+words) into the caller's `out` once the whole document has read. The other three are `attention_bottleneck`'s: the
+merge sort's last pass back into its index table, and the sorted indices into the caller's buffer, up to the list's
+length. bodh measured nothing beyond pramana's numbers above. A `memcpy` that moves words would retire the stand-in,
+with no parity change (a copy moves bits).
+
+## Also measured: sharira (2026-12-03, cyrius 6.7.18)
+
+sharira 2.0's skeleton (`sharira/src/skeleton.cyr`) stores bones as 68-byte records in a freelist-owned array, and
+`add_bone` copies each one twice: into a stack temporary (the bone may lie in the array that is about to move), then
+into the array. Building 1.2.0's `allometric_skeleton_biped_70kg` (15 bones), measured with `taskset -c 3`, minimum
+of three runs:
+
+| What | Time |
+|---|---|
+| the whole build and drop | 8.3 µs (Rust 1.2.0: 804 ns) |
+| 15 `add_bone`s with a new skeleton and its drop | 5.7 µs, about 360 ns a bone |
+| two `memcpy`s of 72 bytes | 244 ns |
+| the same two copies as nine `load64` / `store64` each | 30 ns |
+
+The record copies are 15 × 244 ns, about 3.7 µs, and the array's growth from 8 to 16 records copies 544 bytes more:
+more than half of the build is the byte loop. sharira carries no stand-in yet and keeps `memcpy`; a `memcpy` that
+moves words would bring this build to about 4 µs, with no parity change.
