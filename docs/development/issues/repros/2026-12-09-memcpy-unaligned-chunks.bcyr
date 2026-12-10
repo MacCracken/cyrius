@@ -1,0 +1,187 @@
+# Repro for 2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md: the unaligned chunks on native aarch64
+# (bhava's section, 2026-12-09).
+#
+# Proposed fix (1) copies and fills in 8-byte chunks that are unaligned whenever an address is, and says native
+# aarch64 should be confirmed before it lands. This repro checks the chunks against the byte loops, then times both.
+#
+# Measured 2026-12-09 on cyrius 6.7.18, Raspberry Pi 4 Model B (Cortex-A72, ondemand, 1.5 GHz), native, pinned,
+# six processes: all 5,832 cases match; memcpy 1,122 ns, copy8 261-262 ns at 64 B (4.3x); 69.0-69.6 us against
+# 15.56-15.61 us at 4,096 B (4.4x); memset 1,592-1,594 ns, fill8 257-258 ns at 64 B (6.2x). Misaligning both
+# ends costs copy8 at most 0.6%.
+#
+# The check: copy8 against memcpy at every source offset 0..7, every destination offset 0..7 and every length
+# 0..80, and fill8 against memset at every destination offset and length. Each source and destination starts 40
+# bytes before a 4 KiB page boundary, so at every offset but 0 one chunk straddles the page boundary, which is a
+# cache-line boundary too. Each case compares 128 bytes from 16 before the destination, so a chunk that writes
+# past the end is a difference. It exits 1 on any difference.
+#
+# The rows: memcpy and copy8, memset and fill8, at 64, 256 and 4,096 bytes; copies at source and destination
+# offsets (0, 0), (1, 0) and (3, 5) from 64-byte-aligned buffers, fills at destination offsets 0 and 3. Each row is
+# 10 windows of 2,560,000 / n calls; bench_report prints their mean, min and max.
+#
+#   cyrius bench 2026-12-09-memcpy-unaligned-chunks.bcyr
+#   cyrius build --aarch64 2026-12-09-memcpy-unaligned-chunks.bcyr build/memcpy-unaligned-chunks-aarch64
+#       (then run build/memcpy-unaligned-chunks-aarch64 on the aarch64 machine)
+#
+# Manifest stdlib: ["syscalls", "alloc", "string", "fmt", "bench"].
+
+var SRC = 0;
+var DST = 0;
+var CS = 0;
+var CD = 0;
+var CR = 0;
+var SINK = 0;
+
+fn copy8(dst, src, n): i64 {
+    var i = 0;
+    while (i + 8 <= n) { store64(dst + i, load64(src + i)); i = i + 8; }
+    while (i < n) { store8(dst + i, load8(src + i)); i = i + 1; }
+    return dst;
+}
+
+fn fill8(dst, val, n): i64 {
+    var b = val & 255;
+    var w = b * 0x0101010101010101;
+    var i = 0;
+    while (i + 8 <= n) { store64(dst + i, w); i = i + 8; }
+    while (i < n) { store8(dst + i, b); i = i + 1; }
+    return dst;
+}
+
+fn same(a, b, n): i64 {
+    var i = 0;
+    while (i < n) { if (load8(a + i) != load8(b + i)) { return 0; } i = i + 1; }
+    return 1;
+}
+
+# An address 40 bytes before the second page boundary in a block of 3 pages and more at p.
+fn before_page(p): i64 {
+    var pg = (p + 4095) & (0 - 4096);
+    return (pg + 4096) - 40;
+}
+
+fn check_copy(s, d, n): i64 {
+    memset(CR - 16, 0xEE, 128);
+    memset(CD - 16, 0xEE, 128);
+    memcpy(CR + d, CS + s, n);
+    copy8(CD + d, CS + s, n);
+    return same(CR - 16, CD - 16, 128);
+}
+
+fn check_fill(d, n): i64 {
+    memset(CR - 16, 0xEE, 128);
+    memset(CD - 16, 0xEE, 128);
+    memset(CR + d, 0xA5, n);
+    fill8(CD + d, 0xA5, n);
+    return same(CR - 16, CD - 16, 128);
+}
+
+# k calls of one operation, the branch taken once outside the loop.
+fn calls(which, n, s, d, k): i64 {
+    var dst = DST + d;
+    var src = SRC + s;
+    var i = 0;
+    if (which == 0) { while (i < k) { memcpy(dst, src, n); i = i + 1; } }
+    if (which == 1) { while (i < k) { copy8(dst, src, n); i = i + 1; } }
+    if (which == 2) { while (i < k) { memset(dst, 0, n); i = i + 1; } }
+    if (which == 3) { while (i < k) { fill8(dst, 0, n); i = i + 1; } }
+    return load8(dst);
+}
+
+# "<op>_<n>B_s<s>d<d>", NUL-ended, in a buffer of its own (bench_new keeps the pointer).
+fn row_name(op, n, s, d): i64 {
+    var buf = alloc(48);
+    var p = strlen(op);
+    memcpy(buf, op, p);
+    store8(buf + p, 95);
+    p = p + 1;
+    p = p + fmt_int_buf(n, buf + p);
+    store8(buf + p, 66);
+    store8(buf + p + 1, 95);
+    store8(buf + p + 2, 115);
+    p = p + 3;
+    p = p + fmt_int_buf(s, buf + p);
+    store8(buf + p, 100);
+    p = p + 1;
+    p = p + fmt_int_buf(d, buf + p);
+    store8(buf + p, 0);
+    return buf;
+}
+
+fn timed(op, which, n, s, d): i64 {
+    var bn = bench_new(row_name(op, n, s, d));
+    if (bn == 0) { return 1; }
+    var k = 2560000 / n;
+    var r = 0;
+    while (r < 10) {
+        bench_batch_start(bn);
+        SINK = SINK + calls(which, n, s, d, k);
+        bench_batch_stop(bn, k);
+        r = r + 1;
+    }
+    bench_report(bn);
+    return 0;
+}
+
+fn sizes(n): i64 {
+    timed("memcpy", 0, n, 0, 0);
+    timed("copy8", 1, n, 0, 0);
+    timed("memcpy", 0, n, 1, 0);
+    timed("copy8", 1, n, 1, 0);
+    timed("memcpy", 0, n, 3, 5);
+    timed("copy8", 1, n, 3, 5);
+    timed("memset", 2, n, 0, 0);
+    timed("fill8", 3, n, 0, 0);
+    timed("memset", 2, n, 0, 3);
+    timed("fill8", 3, n, 0, 3);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    CS = before_page(alloc(3 * 4096 + 64));
+    CD = before_page(alloc(3 * 4096 + 64));
+    CR = alloc(256) + 64;
+    SRC = (alloc(4096 + 192) + 63) & (0 - 64);
+    DST = (alloc(4096 + 192) + 63) & (0 - 64);
+    var i = 0;
+    while (i < 128) { store8(CS + i, (i * 7 + 1) & 255); i = i + 1; }
+    i = 0;
+    while (i < 4096 + 64) { store8(SRC + i, (i * 7) & 255); i = i + 1; }
+    var cases = 0;
+    var s = 0;
+    while (s < 8) {
+        var d = 0;
+        while (d < 8) {
+            var n = 0;
+            while (n <= 80) {
+                if (check_copy(s, d, n) == 0) { println("copy8 differs from memcpy"); return 1; }
+                cases = cases + 1;
+                n = n + 1;
+            }
+            d = d + 1;
+        }
+        s = s + 1;
+    }
+    var d2 = 0;
+    while (d2 < 8) {
+        var n2 = 0;
+        while (n2 <= 80) {
+            if (check_fill(d2, n2) == 0) { println("fill8 differs from memset"); return 1; }
+            cases = cases + 1;
+            n2 = n2 + 1;
+        }
+        d2 = d2 + 1;
+    }
+    var m = "  copy8 and fill8 match memcpy and memset in ";
+    sys_write(1, m, strlen(m));
+    fmt_int(cases);
+    println(" cases across a page boundary");
+    sizes(64);
+    sizes(256);
+    sizes(4096);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

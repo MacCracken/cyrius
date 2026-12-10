@@ -1,0 +1,91 @@
+# Past a length check, lib/chrono.cyr's iso8601_parse reads only the digit positions of bytes 0-18.
+# It never reads the separators at positions 4, 7, 10, 13 and 16, never reads position 19 or
+# anything after it, never checks that a digit position holds 0-9, checks the hour, minute and
+# second against their upper bounds only, and the day against 1 only. So it accepts a fraction and
+# drops it, reads any offset as Z, and gives a valid-looking epoch, never -1, for text that is not a
+# timestamp.
+#
+# Self-proving: each line prints what iso8601_parse returns and what it should return. A line
+# marked "want V or -1" passes on either: the right instant, or a refusal. A line marked "want -1"
+# passes on a refusal only. Expected once fixed: no line marked WRONG, exit 0. On 6.7.18 (x86_64
+# ELF, aarch64 under qemu-aarch64, x86_64 PE under wine) eleven lines are WRONG and the exit is 11.
+#
+# Filed with docs/development/issues/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md.
+#
+#   cyrius build docs/development/issues/repros/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.cyr build/crfc
+#   ./build/crfc; echo "exit=$?"      # -> eleven lines marked WRONG, exit=11 on 6.7.18
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/alloc.cyr"
+include "lib/chrono.cyr"
+
+var bad = 0;
+
+fn show(s, got): i64 {
+    print("iso8601_parse(\"", 15);
+    print(s, strlen(s));
+    print("\") = ", 5);
+    fmt_int(got);
+    return 0;
+}
+
+# The right instant, or a refusal (-1).
+fn value(s, want): i64 {
+    var got = iso8601_parse(s);
+    show(s, got);
+    print(", want ", 7);
+    fmt_int(want);
+    print(" or -1", 6);
+    if (got != want) {
+        if (got != 0 - 1) {
+            print("   <-- WRONG", 12);
+            bad = bad + 1;
+        }
+    }
+    print("\n", 1);
+    return 0;
+}
+
+# Not a timestamp: a refusal (-1) only.
+fn refuse(s): i64 {
+    var got = iso8601_parse(s);
+    show(s, got);
+    print(", want -1", 9);
+    if (got != 0 - 1) {
+        print("   <-- WRONG", 12);
+        bad = bad + 1;
+    }
+    print("\n", 1);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    # Controls, right today. The second is the issue's own example: accepted, its fraction dropped.
+    value("2026-04-01T12:34:56Z", 1775046896);
+    value("2026-11-14T10:00:00.123456789Z", 1794650400);
+    # An offset is read as Z: 12:34:56+01:00 is 11:34:56Z, and 12:34:56-05:00 is 17:34:56Z.
+    value("2026-04-01T12:34:56+01:00", 1775043296);
+    value("2026-04-01T12:34:56-05:00", 1775064896);
+    # A day its month does not have (2026-03-03, 2026-07-08 today).
+    refuse("2026-02-31T00:00:00Z");
+    refuse("2026-04-99T00:00:00Z");
+    # A separator that is not one: positions 4 and 10 are never read.
+    refuse("2026x04-01T12:34:56Z");
+    refuse("2026-04-01x12:34:56Z");
+    # No offset at all: position 19 is never read.
+    refuse("2026-04-01T12:34:56");
+    # A field that is not two digits: '/' is 47, one below '0', so "0/" reads as -1, "3/" as 29 and "5/" as 49.
+    refuse("2026-04-01T0/:34:56Z");
+    refuse("2026-04-01T12:3/:56Z");
+    refuse("2026-04-01T12:34:5/Z");
+    # Bytes after the timestamp.
+    refuse("2026-04-01T12:34:56Zjunk");
+    return bad;
+}
+
+var rc = main();
+sys_exit_group(rc);

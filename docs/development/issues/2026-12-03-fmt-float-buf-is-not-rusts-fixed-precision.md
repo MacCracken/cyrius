@@ -48,3 +48,24 @@ bignum it vendors from selah (`src/fmtf.cyr`) plus a shift, an increment and a d
 it against Python's exact `f` format (each tier's specials, exact ties such as 0.125, 2.5 and 8388607.5, their
 neighbours, and 240 drawn floats, at 0, 1, 2, 3, 9 and 30 decimals); 1.2.0 itself prints `{:.2}` of any f32 factor
 and `{:.1}` of any finite f64 mass, the largest finite one included. `_shar64_text_fixed(70.0, 1)` takes 220 ns.
+
+## bhava (2026-12-09)
+
+bhava (Rust 2.1.0 → Cyrius 3.0.0, emotion and personality; ledger L4) is a further caller, in library text rather
+than examples. 2.1.0 formats eight f32 values with a precision, and the port must write each byte for byte:
+- `{:.0}` of a percentage: `ActiveHoursSchedule`'s Display (`active_hours.rs:145`) and `compose_eq_prompt`
+  (`eq.rs:279`);
+- `{:.1}`: `DisplayRule`'s Display (`display_rules.rs:48` and `:49`) and `Spirit::compose_prompt` (`spirit.rs:153`,
+  `:166` and `:179`);
+- `{:.2}`: `DisplayRule::Qualify`'s Display (`display_rules.rs:59`).
+
+The paths are in `bhava/rust-old/src/`, the frozen 2.1.0 crate. Both `{:.0}` sites print `x * 100.0` computed in f32,
+so an exact tie k + 0.5 comes from an ordinary input: an activation of 0.125 prints `12` in 2.1.0, where
+`fmt_float_buf(12.5, &buf, 0)` writes `12.0` (cyrius 6.7.18, x86_64). That is the shape of the table's `2.5, 0` row.
+
+The ask already covers these values: an f32 printed from its own exact value. Until it ships, bhava uses sharira's
+printers as `_bhv_text_fixed` and `_bhv64_text_fixed` (`bhava/docs/adr/014-time-and-text.md`, Text 4). bhava's model
+of Rust's `{:.N}` is `fixed` in `bhava/scripts/oracle/text_ref.py`: the exact value rounded half to even, a `-` on
+every negative value, `NaN` unsigned. Over 101,376,238 calls it agreed with three independent models, with 0 mismatches
+(`bhava/docs/development/port-parity.md` §11). The calls were f64 and f32 patterns, subnormals, 72,510 constructed
+ties and the specials, at precisions 0 to 40. A stdlib `fmt_float_fixed` could be checked against it.

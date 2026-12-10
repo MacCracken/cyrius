@@ -1,0 +1,69 @@
+# Repro for 2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md (bhava's ledger L29).
+#
+# poison_sweep() follows each live list until a link is 0 and stops at no count. A block freed twice as a plain block
+# links to itself on its class list; two poisoned fl_alloc calls then both return it, and the second links it after
+# itself on the fl live list. `_poison_fl_n` says 2, the list is one block in a cycle, and the sweep never returns.
+# -D BUMP does the same to the bump list: poison_alloc, alloc_reset() and poison_alloc again, without the
+# poison_forget_all() the reset asks for, publish one block twice. -D AUTO makes the fl cycle, never calls
+# poison_sweep(), and allocates on: the sweep _poison_tick starts at the 1,024th poisoned allocation never returns.
+#
+#   R=docs/development/issues/repros/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.cyr
+#   cyrius build $R build/psweep && timeout 5 build/psweep; echo "exit=$?"
+#   cyrius build -D BUMP $R build/psweep-bump && timeout 5 build/psweep-bump; echo "exit=$?"
+#   cyrius build -D AUTO $R build/psweep-auto && timeout 5 build/psweep-auto; echo "exit=$?"
+#
+# Today each stops after its last "..." line: exit=124 (the timeout). Fixed, the second allocation reports a double
+# free or the sweep reports a list that does not end, the program finishes, and exit=0 (exit=1 if it finishes with
+# nothing reported).
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+
+fn say(s): i64 { print(s, strlen(s)); return 0; }
+
+fn main(): i64 {
+    alloc_init();
+    poison_trap_set(0);             # count, do not exit 86, so every line prints
+    var a = 0;
+    var b = 0;
+    #ifdef BUMP
+    a = poison_alloc(16);
+    alloc_reset();
+    b = poison_alloc(16);
+    say("same block: "); fmt_int(a == b); say("\n");
+    say("bump list count (_poison_nlisted): "); fmt_int(_poison_nlisted); say("\n");
+    #endif
+    #ifndef BUMP
+    var p = fl_alloc(200);          # a plain block, in the 256-byte class
+    fl_free(p);
+    fl_free(p);                     # a double free: the class list now links the block to itself
+    fl_poison_enable();
+    a = fl_alloc(100);              # 100 + 88 bytes: the same class
+    b = fl_alloc(100);
+    say("same block: "); fmt_int(a == b); say("\n");
+    say("fl live list count (_poison_fl_n): "); fmt_int(_poison_fl_n); say("\n");
+    #endif
+    #ifdef AUTO
+    say("allocating...\n");
+    var i = 0;
+    while (i < 2000) {
+        fl_free(fl_alloc(16));
+        if (_poison_npub == 1023) { say("1023 poisoned allocations returned...\n"); }
+        i = i + 1;
+    }
+    say("2000 more returned\n");
+    #endif
+    #ifndef AUTO
+    say("sweep...\n");
+    var n = poison_sweep();
+    say("sweep returned "); fmt_int(n); say("\n");
+    #endif
+    if (poison_violations() + fl_poison_violations() > 0) { return 0; }
+    return 1;
+}
+
+var rc = main();
+sys_exit_group(rc);

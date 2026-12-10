@@ -58,3 +58,67 @@ never calls `lib/chrono.cyr`. Its header documents the `lib/chrono.cyr` recipe (
 month = `dt_month(dt)`, seconds since 1958 = `dt_epoch_secs(dt)` + 378,691,200) as holding from 1970 on only.
 Before 1972 the bridge's ΔAT is 0 anyway. tanmatra's tests check the recipe from 1972 to 2035, and check the
 1958 → 1970 shift through modified Julian dates instead of through `lib/chrono.cyr`.
+
+## Also measured: bhava (2026-12-09, cyrius 6.7.18): what `iso8601` writes outside 1970–9999
+
+bhava 3.0, the Cyrius port of bhava 2.1.0, stores six `chrono::DateTime<Utc>` fields in five serde structs (bhava
+`docs/adr/009-port-api-divergences.md`, row 16). One of them, `BiorhythmSet.epoch`, is an entity's birth or spawn time,
+so a date before 1970 is an ordinary value for it.
+
+The sections above cover the parser and the decoder. The two writers that print the decoder's fields, `iso8601` and
+`dt_format`, fail in a way of their own. Before 1970 they write bytes that are not digits, and sometimes a NUL that ends
+the string early. From 10000 on, `iso8601` writes a year that is not a number. The bytes are the same on x86_64 ELF,
+aarch64 under qemu-aarch64 and x86_64 PE under wine:
+
+| Epoch | Instant | `iso8601` writes | chrono 0.4.45 writes |
+|---|---|---|---|
+| −1 | 1969-12-31T23:59:59Z | `1970-01-01T00:00:0/Z` | `1969-12-31T23:59:59Z` |
+| −86,400 | 1969-12-31T00:00:00Z | `1970-01-00T00:00:00Z` | `1969-12-31T00:00:00Z` |
+| −41,558,400 | 1968-09-07T00:00:00Z | `1970-01-` and a NUL: `strlen` is 8 | `1968-09-07T00:00:00Z` |
+| −62,135,596,800 | 0001-01-01T00:00:00Z | `1970-01-D/T00:00:00Z` | `0001-01-01T00:00:00Z` |
+| 253,402,300,799 | 9999-12-31T23:59:59Z | `9999-12-31T23:59:59Z` | the same |
+| 253,402,300,800 | 10000-01-01T00:00:00Z | `:000-01-01T00:00:00Z` | `+10000-01-01T00:00:00Z` |
+
+The first instants of 10999, 11000 and 12345 give `:999-01-01T00:00:00Z`, `;000-01-01T00:00:00Z` and
+`<345-01-01T00:00:00Z`. `dt_format` uses the same digit writers. For the epoch −1, the format `%Y-%m-%d %H:%M:%S`
+gives `1970-01-01 00:00:0/`. For −41,558,400, the format `%Y-%m-%d|%e` gives `1970-01-`, because the NUL ends it
+before the `|`. A `dt_*` handle cannot reach the year 10000, because its nanoseconds overflow in 2262.
+
+A sweep of every midnight from 0001-01-01 to 1969-12-31 (719,162 instants) gave the same counts on the three targets:
+- 716,361 texts hold a byte outside `0`–`9` in a digit field. The other 2,801 are all digits, and wrong.
+- 359,680 hold a byte above 0x7F followed by an ASCII byte, so they are not UTF-8.
+- 2,810 end at a NUL before byte 20.
+- None parses back to its instant through `iso8601_parse`.
+
+bhava's probe P4-06 (`scripts/probes/p4_json.cyr`, `docs/development/port-parity.md` §14.11) finds the same at 5,000
+random whole seconds in 0001–1969 (P4-06.27 and .28). All 5,000 differ from chrono's text, 13 end at a NUL, and all
+5,000 parse back wrong. It finds `iso8601` and `iso8601_parse` right at 20,500 instants in 1970–9999 (P4-06.23–.26).
+
+To reproduce, add these lines to a program with this issue's repro's includes:
+
+```cyrius
+var s = iso8601(0 - 1);          print(s, strlen(s));   # 1970-01-01T00:00:0/Z
+s = iso8601(0 - 41558400);       fmt_int(strlen(s));    # 8: a NUL at byte 8
+s = iso8601(0 - 62135596800);    print(s, strlen(s));   # 1970-01-D/T00:00:00Z
+s = iso8601(253402300800);       print(s, strlen(s));   # :000-01-01T00:00:00Z
+```
+
+**Root cause.** `_chrono_w2` and `_chrono_w4` (`lib/chrono.cyr:425–437`) store `48 + val / 10`, `48 + val % 10` and
+the like with no range check, and `store8` keeps the low byte. Before 1970, `_epoch_to_date_into` hands them a
+negative day, hour, minute or second:
+- A second of −1 gives `48 + 0` and `48 + (−1)`, which is `0/`.
+- A day of −719,161 (0001-01-01) gives the low byte of `48 − 71,916` (`D`) and `48 − 1` (`/`).
+- A day whose `48 + day / 10` is a multiple of 256 gives a NUL. The first such days are −480 to −489.
+
+From 10000 on, `48 + val / 1000` is 58 (`:`) or more.
+
+**Proposed fix, in addition to the two above.** Either way, the writers need a range of their own.
+- With fix 1 (dates before 1970), `iso8601` also needs chrono's form for a year outside 0000–9999, or a refusal. chrono
+  writes a sign and at least four digits: `+10000-01-01T00:00:00Z`, `-0001-01-01T00:00:00Z`.
+- With fix 2 (a 1970 floor), the declared range needs a ceiling too: 9999-12-31T23:59:59Z, epoch 253,402,300,799.
+  Outside [0, 253,402,300,799], `iso8601` returns 0, as it already does when an allocation is refused.
+- `tests/tcyr/stdlib/chrono.tcyr` then needs writer cases at −1, −86,400, −41,558,400 (the NUL) and 253,402,300,800.
+
+**Consumer-side workaround.** bhava's own `time.cyr` will write and read its timestamps. It takes selah's
+`src/rfc3339.cyr` writer and Hinnant's civil-date algorithms, which hold for any year, and calls none of
+`lib/chrono.cyr`'s calendar code (bhava `docs/development/bhava-port-plan.md` §10, row L2).

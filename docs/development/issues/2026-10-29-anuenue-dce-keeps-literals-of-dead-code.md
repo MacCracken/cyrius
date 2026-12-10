@@ -66,3 +66,40 @@ None — just surfacing.
 
 None. anuenue cannot drop `bayan`: agnostik's sidecar requires it. anuenue tracks binary size and does not cap it, so it
 records the step (its `state.md` § Binary) and ships.
+
+## Also measured: bhava (2026-12-09, cyrius 6.7.18)
+
+bhava (the Cyrius port of the bhava 2.1.0 crate; probe P9, `bhava/scripts/p9_bundles.py`,
+`bhava/docs/development/port-parity.md` §14.7; bhava ledger L10 in `bhava/docs/development/bhava-port-plan.md` §10)
+meets this issue through math tables as well as bayan's. kimiya 2.0.2 (2026-12-08) moved its correctly rounded tables
+from writable arrays into `const` string literals, to take them out of the var area that
+[`2026-12-07-dce-keeps-globals-only-dead-fns-use.md`](2026-12-07-dce-keeps-globals-only-dead-fns-use.md) keeps (bhava's
+section there has those figures), and six libraries that vendor a renamed copy re-released with them. A library that
+leaves the globals issue that way lands in this one.
+
+Measured on x86_64 ELF with `CYRIUS_DCE=1`, for a program whose `main` calls `alloc_init` and `println` and nothing
+else:
+
+| Program | String pool (`.rodata`) |
+|---|---|
+| bhava's stdlib list alone | 1,601 B |
+| with bhava's core (its math layer: 114 fns, all dead) | 48,399 B |
+| with the seven sibling bundles at their 2026-12-09 tags (6,056 of 6,195 fns dead) | 480,795 B |
+| with the seven bundles and bhava's core | 480,795 B |
+
+bhava's core adds 46,798 B to the pool, 46,792 B of it its six tables, though DCE lists every one of its fns as dead.
+Of the seven bundles' 480,795 B, 365,473 B comes with the stdlib modules they require, bayan's Unicode tables mostly
+(the case above).
+
+**Equal literals are stored once, and a fix has to respect that.** The six bundles that carry the tables declare them
+34 times under their own names (`_JNT_KM_CR_EXP_T`, `_BDH_CR_EXP_T`, `_JVN_KM_CR_EXP_T`, …), and bhava's core declares
+six more. They are 8 distinct byte strings (53,152 B), and each occurs exactly once in the binary, whatever the
+spelling of its escapes: a 4,096-byte literal written as `\xNN` escapes and the same bytes written as plain characters
+are one copy, read by a live fn through one name and by a dead fn through the other. So a literal is dead only when
+every reader of every declaration with its bytes is dead. In the seven bundles' program, 71 fns read the 34
+declarations. All are dead but jivanu's five exp readers (`_jvn_km_cr_exp` among them), which stay live through `&f`
+roots in dead fns
+([`2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md`](2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md)).
+So the two exp tables (16,768 B) must stay although the other five bundles' readers of them are dead, while the other
+six tables (36,384 B) have no live reader in any bundle. A fix that judged each declaration by its own readers alone
+would drop jantu's `_JNT_KM_CR_EXP_T`, and with it the bytes jivanu's live code reads.

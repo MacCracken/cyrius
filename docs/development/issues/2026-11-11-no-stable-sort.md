@@ -102,3 +102,36 @@ key, in a work-table claim, with no heap per call. The merge sort matches Python
 arrays (4,730,589 keys, heavy on ties and on both zeros) on x86_64 ELF, PE and aarch64 (bodh
 `docs/development/port-parity.md` §3). A stable sort taking a raw array, a comparator and caller scratch would retire
 it, and pravash's and pramana's too.
+
+## Also needed: bhava (2026-12-09, cyrius 6.7.18): a fixed comparison order for a comparator that is no total order
+
+bhava (Rust 2.1.0 → Cyrius 3.0.0, emotion and personality; ledger L5) ports nine stable `sort_by` calls that compare
+an f32 or f64 key with `partial_cmp(..).unwrap_or(Equal)`: `actr.rs:239`, `belief.rs:416`, `intuition.rs:445` and
+`:493`, `preference.rs:241` and `:256`, `reasoning.rs:102`, `salience.rs:170` and `zodiac.rs:1433` (in
+`bhava/rust-old/src/`, the frozen 2.1.0 crate; `bhava/docs/adr/009-port-api-divergences.md`, row 14). A NaN key
+compares equal to every key, so the comparator is no total order. Sorting 1.0, NaN, 2.0 in descending order, 2.0
+must come before 1.0, while stability keeps 1.0 before NaN and NaN before 2.0. No output satisfies every pair. Since
+Rust 1.81, `sort_by` may panic on such a comparator, as 2.1.0's comment beside its one `total_cmp` sort says
+(`mood/memory.rs:171`).
+
+Stability alone then leaves the result to the algorithm's comparison order. Take two stable merge sorts that keep the
+left element unless `cmp(right, left) < 0`. On [1.0, NaN, 2.0], the top-down one (split 1 + 2) returns the input
+unchanged and the bottom-up one (runs of 1, then 2) returns [2.0, 1.0, NaN]. A Python model of both counted every
+arrangement of 0, 1, …, n − 1 with one key replaced by NaN:
+
+| n | inputs | the two merge sorts differ |
+|---|---|---|
+| 3 | 18 | 3 |
+| 5 | 600 | 170 |
+| 7 | 35,280 | 16,548 |
+| 2, 4, 8 | 4, 96, 322,560 | 0 (the two merge trees are the same) |
+
+An insertion sort, the usual small-run cutoff, gives [0.5, NaN, 0.75, 0.25] for [0.5, NaN, 0.25, 0.75], where both
+merge sorts give [0.75, 0.5, NaN, 0.25]. bhava's golden rows put a NaN key at every position and are class A against
+one order, so a change of merge pattern or an added cutoff in a later release would change them.
+
+**Ask.** Beside the stable sorts asked above, state their contract for a comparator that is no total preorder. The
+result is still a permutation of the input, with no fault and no endless loop. It comes from a documented comparison
+order that stays fixed across releases, so a port can transcribe Rust's comparator as written and a model can compute
+the same answer. Otherwise each port must give NaN keys a place of its own before it sorts. bhava's stand-in is
+`_bhv_sort_stable`, a bottom-up merge sort over index arrays (`bhava/src/owned.cyr`, M1b, `UPSTREAM(L5)`).

@@ -1,0 +1,190 @@
+# repros/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.cyr
+#
+# lib/unicode against Unicode 18.0.0 and Rust 1.100's text: full lowercase, the UTF-8 decoder, the 17.0.0 data.
+# From the repository root:
+#   R=docs/development/issues/repros/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder
+#   cyrius build $R.cyr build/unicode-lower-decoder && ./build/unicode-lower-decoder; echo "exit $?"
+#
+# Each line prints the stdlib's answer, then the wanted one and its source, then `ok` or `DIFFERS`. The exit status
+# is the number of DIFFERS lines: 12 on cyrius 6.7.18, 0 once the issue is fixed. Lines 03 and 10 are controls (`ok`
+# today). Lines 04 to 10 walk _uc_decode_utf8 as its callers do (str_lower_unicode, str_upper_unicode, str_normalize,
+# niyama's matchers). Their "want" is the Unicode Standard's U+FFFD substitution of maximal subparts (chapter 3),
+# which Rust's String::from_utf8_lossy gives. Lines 11 and 12 are what two public wrappers return for such input.
+
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/unicode/casefold.cyr"
+include "lib/unicode/categories.cyr"
+include "lib/unicode/normalize.cyr"
+
+var R_LINE: u8[256];
+var R_LEN = 0;
+var R_IN: u8[16];
+var R_SLOT = 0;
+var R_FAILS = 0;
+
+fn r_byte(c): i64 {
+    if (R_LEN >= 250) { return 0; }
+    store8(&R_LINE + R_LEN, c);
+    R_LEN = R_LEN + 1;
+    return 0;
+}
+
+fn r_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        r_byte(load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends the nd low hex digits of v, uppercase.
+fn r_hex(v, nd): i64 {
+    var k = nd - 1;
+    while (k >= 0) {
+        var d = (v >> (k * 4)) & 15;
+        var c = 48 + d;
+        if (d >= 10) { c = 55 + d; }
+        r_byte(c);
+        k = k - 1;
+    }
+    return 0;
+}
+
+# Appends a code point as U+ and 4 to 6 hex digits.
+fn r_cp(cp): i64 {
+    r_put("U+");
+    if (cp > 1048575) { return r_hex(cp, 6); }
+    if (cp > 65535) { return r_hex(cp, 5); }
+    return r_hex(cp, 4);
+}
+
+fn r_digit(c): i64 {
+    if (c >= 65) { return c - 55; }
+    return c - 48;
+}
+
+# Decodes the uppercase hex text h (no spaces, at most 16 bytes) into R_IN; returns the byte count.
+fn r_unhex(h): i64 {
+    var n = 0;
+    while (n < 16) {
+        if (load8(h + 2 * n) == 0) { return n; }
+        store8(&R_IN + n, (r_digit(load8(h + 2 * n)) << 4) | r_digit(load8(h + 2 * n + 1)));
+        n = n + 1;
+    }
+    return n;
+}
+
+# Appends the n bytes at p as spaced uppercase hex.
+fn r_bytes(p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (i > 0) { r_byte(32); }
+        r_hex(load8(p + i), 2);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Starts line n: its two-digit number, the call's name, and the input bytes.
+fn r_open(n, name, len): i64 {
+    r_byte(48 + n / 10);
+    r_byte(48 + n % 10);
+    r_byte(32);
+    r_put(name);
+    r_byte(32);
+    r_bytes(&R_IN, len);
+    r_put(" = ");
+    return 0;
+}
+
+# Ends the line with `; want <want> (<why>)` and `ok` or `DIFFERS`, the text written since `mark` being the stdlib's
+# answer, and writes it.
+fn r_close(mark, want, why): i64 {
+    var same = 1;
+    var i = 0;
+    while (load8(want + i) != 0) {
+        if (mark + i >= R_LEN) { same = 0; }
+        if (same == 1) {
+            if (load8(&R_LINE + mark + i) != load8(want + i)) { same = 0; }
+        }
+        i = i + 1;
+    }
+    if (mark + i != R_LEN) { same = 0; }
+    r_put("; want ");
+    r_put(want);
+    r_put(" (");
+    r_put(why);
+    r_put(")");
+    if (same == 1) {
+        r_put(" ok");
+    } else {
+        r_put(" DIFFERS");
+        R_FAILS = R_FAILS + 1;
+    }
+    r_byte(10);
+    file_write(STDOUT, &R_LINE, R_LEN);
+    R_LEN = 0;
+    return 0;
+}
+
+# str_lower_unicode of the bytes h, against the bytes `want`.
+fn r_lower(n, h, want, why): i64 {
+    var len = r_unhex(h);
+    var out = str_lower_unicode(str_new(&R_IN, len));
+    r_open(n, "str_lower_unicode", len);
+    var mark = R_LEN;
+    r_bytes(str_data(out), str_len(out));
+    return r_close(mark, want, why);
+}
+
+# The code points _uc_decode_utf8 reads from the bytes h, stepping by what each call consumed.
+fn r_decode(n, h, want, why): i64 {
+    var len = r_unhex(h);
+    r_open(n, "_uc_decode_utf8", len);
+    var mark = R_LEN;
+    var i = 0;
+    while (i < len) {
+        var used = _uc_decode_utf8(&R_IN, i, len, R_SLOT);
+        if (i > 0) { r_byte(32); }
+        r_cp(load64(R_SLOT));
+        i = i + used;
+    }
+    return r_close(mark, want, why);
+}
+
+fn main(): i64 {
+    R_SLOT = alloc(8);
+    r_lower(1, "C4B0", "69 CC 87", "SpecialCasing.txt: 0130; 0069 0307");
+    r_lower(2, "CE91CEA3", "CE B1 CF 82", "SpecialCasing.txt: 03A3; 03C2; Final_Sigma");
+    r_lower(3, "CE91CEA3CE91", "CE B1 CF 83 CE B1", "control: a medial sigma");
+    r_decode(4, "C080", "U+FFFD U+FFFD", "overlong NUL");
+    r_decode(5, "E08080", "U+FFFD U+FFFD U+FFFD", "overlong NUL");
+    r_decode(6, "EDA080", "U+FFFD U+FFFD U+FFFD", "surrogate");
+    r_decode(7, "F4908080", "U+FFFD U+FFFD U+FFFD U+FFFD", "past U+10FFFF");
+    r_decode(8, "F5808080", "U+FFFD U+FFFD U+FFFD U+FFFD", "lead byte F5");
+    r_decode(9, "E282", "U+FFFD", "truncated: one maximal subpart");
+    r_decode(10, "E282AC", "U+20AC", "control: well-formed");
+    r_lower(11, "C0AF", "EF BF BD EF BF BD", "overlong solidus");
+    var len = r_unhex("EDA080");
+    var nfc = str_normalize(str_new(&R_IN, len), NFC);
+    r_open(12, "str_normalize NFC", len);
+    var mark = R_LEN;
+    r_bytes(str_data(nfc), str_len(nfc));
+    r_close(mark, "EF BF BD EF BF BD EF BF BD", "surrogate");
+    r_put("13 unicode_to_lower(U+A7DD) = ");
+    mark = R_LEN;
+    r_cp(unicode_to_lower(0xA7DD));
+    r_close(mark, "U+0277", "UnicodeData.txt 18.0.0: A7DD, Lu, lower 0277");
+    r_put("14 unicode_category(U+12550) = ");
+    mark = R_LEN;
+    var cat = unicode_category(0x12550);
+    r_byte(48 + cat / 10);
+    r_byte(48 + cat % 10);
+    r_close(mark, "09", "GC_NL; 18.0.0: 12550..12686 Nl");
+    return R_FAILS;
+}
+
+var r = main();
+sys_exit(r);

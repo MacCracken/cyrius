@@ -1,0 +1,53 @@
+# Repro for 2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md (bhava's ledger L30).
+#
+# In poison mode fl_free fills a freed class block's capacity with the poison byte and pushes it on its class list.
+# Nothing reads that fill again: the block has left the fl live list, so poison_sweep() never sees it, and the next
+# fl_alloc of its class refills it without a check. A word written into the block after its free is never reported.
+#
+#   R=docs/development/issues/repros/2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.cyr
+#   cyrius build $R build/pquar && build/pquar; echo "exit=$?"
+#   CYRIUS_POISON=1 cyrius build $R build/pquar-flag && build/pquar-flag; echo "exit=$?"
+#
+# The second build is poisoned from its start, as `cyrius fuzz --poison` builds a harness. Today both print 0 for
+# every count before the control, "same block: 1", and the control's report and 1, and exit=1. Fixed, the write after
+# free is reported (at the refill, or at a sweep) and exit=0.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+
+fn say(s): i64 { print(s, strlen(s)); return 0; }
+fn counts(): i64 {
+    say(" fl_poison_violations "); fmt_int(fl_poison_violations());
+    say(" poison_sweep "); fmt_int(poison_sweep());
+    say(" poison_violations "); fmt_int(poison_violations()); say("\n");
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    poison_trap_set(0);             # count, do not exit 86, so every line prints
+    fl_poison_enable();
+    var p = fl_alloc(100);
+    fl_free(p);                     # the capacity becomes fill; the block heads its class list
+    store64(p, 7);                  # a write after free
+    say("after the write:"); counts();
+    var q = fl_alloc(100);          # the same block, refilled
+    say("same block: "); fmt_int(q == p); say("\n");
+    say("after the refill:"); counts();
+    fl_free(q);
+    say("after its next free:"); counts();
+    var seen = fl_poison_violations() + poison_violations();
+    # Control: a byte written into a live block's trailing redzone is reported at its free.
+    var r = fl_alloc(100);
+    store8(r + 100, 1);
+    fl_free(r);
+    say("control, a trailing-redzone write:"); counts();
+    if (seen > 0) { return 0; }
+    return 1;
+}
+
+var rc = main();
+sys_exit_group(rc);

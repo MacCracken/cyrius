@@ -175,3 +175,70 @@ class-A row on three targets. The requests:
 - typed f64 constants.
 
 Together they would retire all of them.
+
+## Also needed: bhava (2026-12-09, cyrius 6.7.18)
+
+bhava (Rust 2.1.0 → Cyrius 3.0.0, emotion and personality) is f32 with f64 islands, and its 3.1.0 adds a generated f64
+tier, so it needs this surface at both precisions, as sharira's section asks. Two of its calls are in no ask above.
+bhava 2.1.0's library code (tests excluded; bhava's tag `2.1.0`) calls:
+
+| Rust | Call sites |
+|---|---|
+| `f32::round`, each result then `as i8` | 2: `src/traits/kind.rs:237`, `src/traits/profile.rs:266` |
+| `f64::is_infinite` | 1: `src/psychology.rs:351` |
+
+The two `as i8` casts are callers of item 2's saturating conversions, at a target type its examples do not name.
+
+What bhava measured (its probe P1, `scripts/probes/p1_math.expected`, P1-12.01 to .18, the same on x86_64 ELF, aarch64
+and PE):
+- **`f64_round` rounds ties to even**, where Rust's `round` rounds half away from zero: 0.5 gives +0 and −0.5 gives −0
+  (Rust: 1 and −1), 2.5 gives 2 and −2.5 gives −2 (Rust: 3 and −3). Both native backends emit a ties-to-even
+  instruction, `roundsd` with immediate 0 (`src/backend/x86/float.cyr:116`) and `frintn`
+  (`src/backend/aarch64/emit.cyr:4148`). The guide lists `f64_round` with no tie rule
+  (`docs/guides/cyrius-guide.md:780`). bhava's first site meets the tie on ordinary input:
+  `TraitLevel::from_normalized(0.25)` rounds 0.5, which Rust makes 1 (`High`) and `f64_round` 0 (`Balanced`).
+- **There is no `f32_round`.** The fold's `ganita_f32_round` is `f32_from(f64_round(f32_to(x)))`, documented "Round to
+  nearest, ties to even", both in 6.7.18's ganita 1.2.15 (`lib/ganita.cyr:4905`) and in ganita 1.5.0 (its
+  `src/math_f32.cyr:440`). Built from ganita 1.5.0's `dist/ganita.cyr` with 6.7.18, it gives 2.0f for 2.5f.
+- **There is no public infinity test.** ganita's bit test is private, and its name changed between releases:
+  `_f64_is_inf` in 1.2.15 (`lib/ganita.cyr:3252`), `_gn_is_inf` in 1.5.0 (its `src/math_advanced.cyr:91`).
+
+```cyrius
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/alloc.cyr"
+include "lib/ganita.cyr"
+fn show(x: f64): i64 { var r: f64 = f64_round(x); fmt_hex(load64(&r)); println(""); return 0; }
+fn main(): i64 {
+    show(0.5); show(-0.5); show(2.5); show(-2.5);
+    var h: f32 = 2.5;
+    fmt_hex(ganita_f32_round(load32(&h))); println("");
+    return 0;
+}
+syscall(60, main());
+```
+
+Saved as `build/round.cyr`, `cyrius build build/round.cyr build/round && build/round` prints `0`, `8000000000000000`,
+`4000000000000000`, `c000000000000000` and `40000000` on all three targets. Rust's `round` gives `3ff0000000000000`,
+`bff0000000000000`, `4008000000000000`, `c008000000000000` and `40400000`.
+
+The half-away round has private copies of its own, in six siblings: abaco 2.8.0's `f64_round_half_away`
+(`src/dsp.cyr:91`), kimiya 2.0.2's `_km_round_half_away` (`src/mathx.cyr:106`), nidhi 2.3.0's `n_round_half_away`
+(`src/f64_util.cyr:56`), ranga 2.4.0's `_icc_round_half_away` (`src/icc.cyr:701`), sankhya 3.4.0's
+`f64_round_half_away` (`src/f64_util.cyr:121`) and tanmatra 2.1.0's `_tm_round_half_away` (`src/numerics.cyr:120`).
+abaco's and sankhya's are public and share one name. They do not all agree with Rust: ranga's is `floor(x + 0.5)`,
+mirrored below zero, and on 6.7.18 it gives 1 for 0.49999999999999994 and 2⁵² + 2 for 2⁵² + 1 (Rust: 0 and 2⁵² + 1).
+
+bhava's stand-ins are in `src/mathx.cyr`, marked `UPSTREAM(L16)`, beside the rest of this surface at both precisions:
+`_bhv_round` / `_bhv64_round` (exact on the bits, `_bhv_round_core`), `_bhv_is_infinite` / `_bhv64_is_infinite` (a
+bit test) and `_bhv_to_i8` / `_bhv64_to_i8`. A Python model of Rust 1.100 holds them, with 0 mismatches on the three
+targets, and it caught a ties-to-even `round` planted as a mutant (bhava `docs/development/port-parity.md` §3). The
+requests:
+- Rust's `round` at both precisions, under names no sibling defines (a stdlib `f64_round_half_away` would be a second
+  definition of abaco's and sankhya's public name), with `f64_round`'s ties-to-even rule written into the guide.
+  aarch64 has the instruction (`frinta`). x86 has no `roundsd` mode for it, so a short sequence: the Rust `libm`
+  crate's generic `round` computes `trunc(x + copysign(0.5 − 0.25·ε, x))`, with ε the format's machine epsilon, the
+  form kimiya's and tanmatra's copies transcribe;
+- public `f64_is_infinite` and `f32_is_infinite`;
+- `as i8` among item 2's saturating conversions, from f32 and from f64.

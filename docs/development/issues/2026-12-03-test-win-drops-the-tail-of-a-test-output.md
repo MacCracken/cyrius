@@ -50,3 +50,25 @@ meanwhile.
 
 `scripts/gates.sh` reruns the PE step once when every test exited 0 but a log lacks its summary lines, and says so in
 the gate log; a second loss fails the gate. A real failure fails both runs.
+
+## bhava (2026-12-09)
+
+A PE program run directly under wine lost the tail of its output too, with no `cyrius test` involved. bhava's probe
+harness (bhava `scripts/probes/run.sh`, `target_run`) starts one wine per program, as
+`env -i … wine ./p3_soak.exe > out.raw 2> out.err`, its stdout a file. Probe P3, the memory soak
+(`scripts/probes/p3_soak.cyr`, 52 lines; cyrius 6.7.18, wine 11.23), ran in repeated batches while it was written
+(bhava `docs/development/port-parity.md` §14.9, not pinned):
+
+- three runs stopped after 36 or 37 of the 52 lines and exited 0; each was whole when run again alone;
+- 52 runs in rounds 6 and 7, and the 209 runs that finished in round 8's batches, were whole.
+
+P3 exits only from the end of its `main`, which returns 0, so each cut run reached its end, past the writes the file
+lacks. P3 does not check what those writes returned. The batches ran under host load (load average 0.9 to 17.4 over
+rounds 7 and 8). Whether another wine process ran at the same time was not recorded.
+
+So the runner is not needed for the loss: wine running one program into a file lost it too, about 3 times in 264.
+Where the bytes went (the program's writes, wine, or the redirect) was not measured.
+
+bhava's stopgaps: run.sh compares every run with its expected file line for line, so a cut run fails as a mismatch;
+`scripts/gates.sh` reruns `cyrius test --win` once when every test exited 0 and the log differs from ELF's, as
+sharira's does.

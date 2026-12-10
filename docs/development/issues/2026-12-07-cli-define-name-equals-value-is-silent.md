@@ -87,3 +87,62 @@ sakshi documents both traps (sakshi `README.md` § "Compile-time levels", `src/t
 tells users to `#define SAKSHI_LEVEL <n>` in source before the include. `-D 'SAKSHI_LEVEL 3'` (one
 argument holding a space) also works on 6.7.18, because the line is pasted verbatim, but nothing
 documents it.
+
+## bhava (2026-12-09)
+
+Measured on cyrius 6.7.18, x86_64 Linux, with
+[`repros/2026-12-09-cli-define-skips-the-define-check.sh`](repros/2026-12-09-cli-define-skips-the-define-check.sh).
+Its probe exits with 1·AA + 2·BB + 4·CC, the names `#ifdef` saw defined.
+
+**`-D` never runs `_cfg_defines_ok`.** The four `-D` reads (`cbt/cli_args.cyr:945`, `cbt/manifest.cyr:1707`, `:2544`
+and `:2605`) keep the values as given. Every `CYRIUS_DEFINES` and `defines = [...]` read calls the check
+(`cbt/manifest.cyr:1665`, `:1698`, `:1768`, `:1924`, `:2553`, `:2600`, `:2603`), whose comment says why: a newline
+"would START A NEW SOURCE LINE in the materialized unit". So text that `CYRIUS_DEFINES` refuses builds from `-D`:
+
+```
+cyrius 6.7.18
+-D AA (the control)                build rc 0, exit 1
+-D ""                              build rc 0, exit 0
+-D "AA,BB"                         build rc 0, exit 0
+-D AA<TAB>BB                       build rc 0, exit 1
+-D AA<0x01>                        build rc 0, exit 0
+-D AA<LF>#define CC                build rc 0, exit 5
+-D AA<LF>fn zz( {                  build rc 1, exit -
+    error:<source>:2:8: expected identifier, got '{'
+    error:lib/syscalls_x86_64_linux.cyr:20:1: an `enum` declaration belongs to the declaration section at top level,
+cyrius test -D AA<LF>#define CC    rc 0
+    test: CC defined
+-- the same texts in CYRIUS_DEFINES:
+CYRIUS_DEFINES=AA,BB               build rc 0, exit 3
+CYRIUS_DEFINES=AA<TAB>BB           build rc 1, exit -
+    error: a define is empty or holds a control character: CYRIUS_DEFINES
+CYRIUS_DEFINES=AA<0x01>            build rc 1, exit -
+    error: a define is empty or holds a control character: CYRIUS_DEFINES
+CYRIUS_DEFINES=AA<LF>#define CC    build rc 1, exit -
+    error: a define is empty or holds a control character: CYRIUS_DEFINES
+-- the directive side (AA defined; 1 = #ifdef AA; taken, 2 = #ifdef AA#x taken):
+semi.cyr                           build rc 0, 0 diagnostics, exit 0
+accepted silently: 7
+repro: DEFECT PRESENT (a -D value, or a directive operand, that is no name builds silently)
+```
+
+- `-D ""` builds, and `-D` of `AA` and the byte 0x01 builds and defines no AA.
+- A newline in a `-D` value starts a source line that no file holds: `-D 'AA<LF>#define CC'` defines CC, in
+  `cyrius build` and in `cyrius test` (the `:2544` read). `-D 'AA<LF>fn zz( {'` is parsed as source, and the build
+  fails with errors at `<source>:2:8` and in `lib/syscalls_x86_64_linux.cyr`, neither of which holds the text.
+- `-D "AA,BB"` defines one name, spelled `AA,BB`, where `CYRIUS_DEFINES=AA,BB` defines AA and BB. `_cfg_defines_ok`
+  passes `AA,BB`, as it passes `NAME=VALUE`.
+
+**A directive's own operand ends the same way.** After `#define AA 1`, `#ifdef AA;` and `#ifdef AA#x` are both false,
+with no diagnostic (PP_HASH, above), and `cyrius lint` reports 0 warnings. A slip in a hand-written directive tests
+another name silently, and a check on the define side alone does not reach it.
+
+**What would close both.** Run `_cfg_defines_ok` on the `-D` values too, and make it a name check: an identifier
+(`[A-Za-z_][A-Za-z0-9_]*`), followed by nothing or, if option 1 above is taken, by `=` and a value. That one rule
+refuses the empty value, the control bytes, the newline, `,`, `=` (under option 2) and `;`. In the preprocessor,
+refuse an `#ifdef`, `#ifndef` or `#define` whose name is followed by anything but a blank, a CR or the line's end (or
+`(`, for a function-like `#define`).
+
+**bhava's guard.** bhava passes `-D` only from its probe harness, `scripts/probes/run.sh`, which refuses a `-D` name
+outside `[A-Za-z0-9_]` (bhava `docs/development/port-parity.md` §14.5, "The -D flag checks nothing"). Its bundle name
+check, `scripts/p12_names.py`, reads a directive's operand as 6.7.18 does (§14.6).

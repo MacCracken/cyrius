@@ -60,3 +60,49 @@ the same care as the compaction arc.
 Allocate a large buffer on first use (`alloc`) instead of declaring it static. That costs a heap allocation and a null
 check on every use. sakshi keeps its rings static (it allocates nothing on the hot path) and records the cost in its
 `docs/architecture/overview.md`.
+
+## Also measured: bhava (2026-12-09, cyrius 6.7.18)
+
+bhava (the Cyrius port of the bhava 2.1.0 crate) builds its core beside up to seven optional sibling bundles: jantu,
+bodh, sangha, sharira, jivanu, mastishk and tanmatra. Its probe P9 (`bhava/scripts/p9_bundles.py`,
+`bhava/docs/development/port-parity.md` §14.7; bhava ledger L10 in `bhava/docs/development/bhava-port-plan.md` §10)
+builds each set with DCE on. The figures below are x86_64 ELF with `CYRIUS_DCE=1`, for a program whose `main` calls
+`alloc_init` and `println` and nothing of the bundles, built with `cyrius build --features
+instinct,psychology,sociology,physiology,microbiology,neuroscience,atomic_time` (bhava's feature names for the seven).
+
+| Program | Binary | Var area (`.bss`) |
+|---|---|---|
+| bhava's stdlib list alone | 18,112 B | 3,864 B |
+| with the seven bundles at their 2026-12-08 tags | 873,464 B | **357,664 B**, and the advisory prints |
+| with the seven bundles at their 2026-12-09 tags | 625,528 B | 50,168 B |
+
+**At the 2026-12-08 tags** six of the bundles (jantu 2.0.1, bodh 2.0.1, sangha 2.0.1, sharira 2.1.1, jivanu 2.0.2,
+mastishk 2.0.1) each carried a renamed copy of kimiya 2.0.1's correctly rounded math tables as writable arrays
+(`var _JNT_KM_CR_EXP_T: i64[2048] = {…};` and so on): 34 arrays, 253,632 B declared. `CYRIUS_DCE_VERBOSE=1` lists 5,955
+of the program's 6,172 fns as dead. Every fn that names one of 32 of the arrays (236,864 B) is in that list. The other
+two are jivanu's exp tables (16,768 B), whose readers stay live only through `&f` roots in dead fns: the dead
+`jvn_iv_time_kill` and `jvn_oral_time_kill` take `&_jvn_tk_iv_conc` and `&_jvn_tk_oral_conc`, whose callees call
+`_jvn_km_cr_exp` (the case of
+[`2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md`](2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md)). A fix
+for this issue alone would have dropped the 32 arrays; jivanu's two need that fix as well.
+
+bhava's core held a seventh copy then (46,792 B), so the core plus one bundle crossed the 131,072 B advisory: with
+sharira 2.1.1, 137,480 B of var area (aarch64 137,200 B, PE 135,960 B); with mastishk 2.0.1, 132,952 B (aarch64
+132,512 B, PE 131,416 B). On ELF, 19 of the 28 builds of the core with two of its eight optional features (the seven
+bundles and patra) crossed too. bhava requires its core and every one-bundle build to compile warning-free, so both
+single-bundle crossings broke that rule.
+
+**What the libraries did** was not the workaround above (allocate at first use). kimiya 2.0.2 (2026-12-08) writes the
+tables as `const` string literals, and the six carriers re-released with them: jantu 2.0.2, bodh 2.0.2, sangha 2.0.2,
+sharira 2.1.2, jivanu 2.0.3 and mastishk 2.0.2. That took 307,496 B out of the var area (357,664 → 50,168 B). Equal
+literal bytes are stored once, so the 34 copies are 8 literals, 53,152 B, in the string pool, where
+[`2026-10-29-anuenue-dce-keeps-literals-of-dead-code.md`](2026-10-29-anuenue-dce-keeps-literals-of-dead-code.md) keeps
+them. bhava's section there has those figures.
+
+**What this issue still costs bhava** at the 2026-12-09 tags is 46,304 B of var area (50,168 B against 3,864 B) in a
+program that calls none of the seven bundles, where DCE lists 6,056 of its 6,195 fns as dead. 14,768 B of it comes
+with the stdlib modules the bundles require: the same program with those modules and no bundle has 18,632 B, sakshi's
+two 4 KiB rings among them. The other 31,536 B are the bundles' own globals: tanmatra 11,872 B, mastishk 6,144 B,
+sharira 4,320 B, jivanu 3,808 B, jantu 3,304 B, bodh 1,352 B and sangha 736 B, each bundle built alone beside those
+modules (the seven add up to the 31,536 B). No build of bhava's crosses the advisory now (all eight features: 55,152 B),
+so nothing fails, and the bytes ship in every binary.
