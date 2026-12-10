@@ -3,6 +3,7 @@
 **Status:** 🟡 **OPEN**, verified on cyrius 6.7.18 (x86_64), 2026-11-13.
 **Discovered:** 2026-11-13, by pravash 2.0.1's hardening review (its worker pool, `pravash/src/par.cyr`).
 **Reporter:** pravash (conversion ledger L17; `pravash/docs/development/pravash-port-plan.md` §8).
+**Also affects:** sandhi's pooled servers (`sandhi_server_run_pooled` / `_run_pooled_tls`), added 2026-12-08 by sandhi 1.14.7 — the `chan_free` half; re-verified that day against cyrius main (`lib/` unchanged since the 6.7.18 tag): lib/thread.cyr still has no `chan_free`.
 **Severity:** Low–medium. Nothing is corrupted. A library that starts and stops threads grows the heap without bound.
 
 ## Summary
@@ -30,3 +31,18 @@ makes a threaded solver per effect, or changes its thread count each frame, grow
 2. **A `chan_free(ch)`** for a channel no thread is using, which releases the record, the ring and the mutex.
 
 pravash converts its L17 row when both land: the pool frees its channels on stop, and par.cyr's note goes.
+
+## sandhi (added 2026-12-08)
+
+sandhi's pooled servers hand each accepted connection to their workers over one channel per start, sized by the
+`backlog` option, and close it at stop so the workers exit. Since sandhi 1.14.7 everything else a pooled start takes
+(its workers' start-up slots and arguments, its peer table, its accept state) is one lib/freelist block, freed by
+the last of its threads to let go of it. The channel is what a start still keeps: 56 + `backlog` · 8 + 32 bytes and
+an 8-byte mutex, 1,120 B at the default backlog of 128 (Linux). Measured with `alloc_used()` around ten start/stop
+cycles of a 16-worker, backlog-128 pool: 1,136 B a start, the channel and `sock_bind`'s sockaddr (filed separately,
+`2026-12-08-sock-bind-allocates-its-sockaddr.md`); 4,792 B before 1.14.7.
+
+sandhi needs only item 2. With `chan_free`, it frees the channel in `_sandhi_pool_rec_release`
+(sandhi `src/server/mod.cyr`), which runs once the start's last thread has let go, so no thread can touch the channel
+again. sandhi's tracking copy: `sandhi/docs/development/issues/2026-12-07-stdlib-asks-from-the-1-14-1-audit.md`,
+ask 15.

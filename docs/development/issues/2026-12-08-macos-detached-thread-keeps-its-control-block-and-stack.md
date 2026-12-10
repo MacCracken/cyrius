@@ -1,0 +1,43 @@
+# macOS: `thread_create_detached` keeps the thread's control block, and on arm64 its pthread stack, after it exits — open
+
+**Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): lib/thread_macos.cyr's `thread_create_detached` (:239) is `thread_create` with the handle dropped; its own comment says the arm64 pthread is created joinable and never joined, and binding `_pthread_detach` is not done yet.
+**Placement:** unpinned — 6.x-line backlog (never 7.x).
+**Discovered:** 2026-12-08, while sandhi 1.14.7 freed its pooled servers' per-start records.
+**Severity:** Medium on macOS arm64. A program that starts and stops detached workers keeps each one's stack for the life of the process.
+**Affects:** cyrius ≤ 6.7.18 on macOS (`lib/thread_macos.cyr`).
+
+## Summary
+
+On Linux `thread_create_detached` (6.5.8) keeps nothing once its thread exits: the TLS block is carved from the
+thread's stack mapping, which the thread unmaps itself. On macOS it is `thread_create` with the handle dropped, so
+each detached thread keeps:
+
+- its control block on the global heap: 48 B on x86_64; on arm64 40 B plus a 1 KiB thread-local slot block
+  (`_TLOCAL_MAX_SLOTS * 8`);
+- on arm64, its pthread stack: the pthread is created joinable and never joined, so libpthread keeps the stack until
+  the process exits.
+
+sandhi's pooled servers (`sandhi_server_run_pooled` / `_run_pooled_tls`) start their workers detached, since 1.14.1,
+so on macOS arm64 each start of a pool keeps, for every worker, about 1 KiB of heap and that worker's pthread stack
+after it exits. A pool restarted in a loop grows by that each time.
+
+Windows keeps less, the same way: `thread_create` (lib/thread_win.cyr) takes a 48-byte CreateThread parameter block
+from the heap for every thread, detached or joined, and never frees it (48 B a thread, measured under wine by sandhi
+1.14.7's test row). Freeing it once `CreateThread` returns, or passing it from the stack, would close that too.
+
+Related: `2026-11-13-thread-handle-tls-and-channels-never-freed.md` (pravash) asks the same of `thread_join` on Linux.
+
+## Reproduction
+
+On macOS arm64: start and finish 1,000 `thread_create_detached` threads that return at once, then compare
+`alloc_used()` (about 1 KiB a thread) and the process's virtual size (a pthread stack a thread) before and after.
+
+## Proposed fix
+
+A `thread_create_detached` on macOS that leaves nothing once its thread exits, as on Linux: on arm64 the pthread
+detached (`pthread_detach`, or a detached attribute), and on both arches the control block and slot block released
+with the thread (carved from the stack mapping, or freed).
+
+## Consumer-side workaround
+
+None needed in sandhi's code: its workers already start detached, and are fixed by this alone. sandhi's tracking copy: `sandhi/docs/development/issues/2026-12-07-stdlib-asks-from-the-1-14-1-audit.md`, ask 16.
