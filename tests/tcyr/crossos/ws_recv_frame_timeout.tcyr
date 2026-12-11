@@ -1,0 +1,194 @@
+# ws_recv_frame_timeout.tcyr — 6.7.19 (yantra 1.2.1's filing,
+# issues/2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md): lib/ws.cyr's
+# ws_recv_frame_timeout waits a bounded time for the next frame, and a wait that runs out reads
+# nothing and leaves the connection OPEN, on every host target.
+#
+# ⛔ WHY. A client that bounded its reads with sock_set_recv_timeout could not tell "no frame yet"
+# from "the stream broke": the expiry reached ws_recv_frame as a read error, which marks the
+# connection CLOSED, so the frame that arrived a moment later was never read and every send
+# after it was refused. ws_recv_frame_timeout waits for readiness first (poll on Linux and macOS,
+# WSAPoll on Windows) and reads only once a frame has begun. CHANGELOG [6.7.19]
+#
+# The peer is a plain loopback socket in this process: its 101 (and, for the pending-bytes rows,
+# a frame) is queued in the kernel before ws_connect reads, and frames are written to it between
+# the client's calls.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/bayan.cyr"
+include "lib/ws.cyr"
+include "lib/assert.cyr"
+
+#ifndef CYRIUS_TARGET_AGNOS
+# The port (host order) socket `fd` is bound to, or -1.
+fn _wt_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+# A connected loopback pair off listener `lfd`: slot[0] the client fd, slot[8] the server's. 1 on
+# success.
+fn _wt_pair(lfd, slot): i64 {
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { return 0; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), _wt_port(lfd));
+    if (is_err_result(kt) == 1) { return 0; }
+    var at, afd = sock_accept(lfd);
+    if (is_err_result(at) == 1) { return 0; }
+    sock_set_recv_timeout(afd, 5, 0);
+    store64(slot, cfd);
+    store64(slot + 8, afd);
+    return 1;
+}
+
+# An unmasked server frame FIN|TEXT carrying the `n` < 126 bytes of `s`, at out. Returns its size.
+fn _wt_text(out, s, n): i64 {
+    store8(out, 0x81);
+    store8(out + 1, n);
+    memcpy(out + 2, s, n);
+    return 2 + n;
+}
+
+# Queue the frame FIN|TEXT `s` on the server end `afd`; 1 when all of it was sent.
+fn _wt_send(afd, s): i64 {
+    var b[160];
+    var n = _wt_text(&b, s, strlen(s));
+    return sock_send_all(afd, &b, n) == n;
+}
+
+var _WT_101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
+
+# Read the client's upgrade request off the server end `afd`, through its CRLF CRLF: 1, or 0.
+fn _wt_drain_request(afd): i64 {
+    var b[1024];
+    var got = 0;
+    while (got < 1024) {
+        var r = _net_os_recv(afd, &b + got, 1);
+        if (r == 0 - 4) { continue; }
+        if (r <= 0) { return 0; }
+        got += r;
+        if (got >= 4 && memeq(&b + got - 4, "\r\n\r\n", 4) == 1) { return 1; }
+    }
+    return 0;
+}
+
+# A WebSocket client over a fresh pair whose server end has queued the 101 and then `first`
+# (a frame's text, or 0 for none) — so `first` arrives with the 101, the pending bytes ws_connect
+# keeps. slot as _wt_pair's. The handle, or 0.
+fn _wt_open(lfd, slot, first): i64 {
+    if (_wt_pair(lfd, slot) != 1) { return 0; }
+    var afd = load64(slot + 8);
+    var b[256];
+    var n = strlen(_WT_101);
+    memcpy(&b, _WT_101, n);
+    if (first != 0) { n = n + _wt_text(&b + n, first, strlen(first)); }
+    if (sock_send_all(afd, &b, n) != n) { return 0; }
+    var ws = ws_connect(load64(slot), "/", "localhost");
+    if (_wt_drain_request(afd) != 1) { return 0; }
+    return ws;
+}
+
+fn _wt_group(): i64 {
+    var lt, lfd = tcp_socket();
+    assert_eq(is_err_result(lt), 0, "listener tcp_socket");
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    assert_eq(is_err_result(bt), 0, "bind 127.0.0.1:0");
+    var st, sv = sock_listen(lfd, 8);
+    assert_eq(is_err_result(st), 0, "listen");
+    var pr[16];
+    var op[8];
+    var ln[8];
+    var stt[8];
+
+    test_group("a wait that runs out reads nothing and leaves the connection OPEN");
+    var ws = _wt_open(lfd, &pr, 0);
+    assert(ws != 0, "ws_connect over a queued 101");
+    assert_eq(ws_state(ws), WS_OPEN, "... OPEN");
+    var afd = load64(&pr + 8);
+    var t0 = clock_now_ms();
+    store64(&ln, 99);
+    var p = ws_recv_frame_timeout(ws, 100, &op, &ln, &stt);
+    var took = clock_now_ms() - t0;
+    assert_eq(p, 0, "100 ms with nothing sent: no payload");
+    assert_eq(load64(&stt), WS_RECV_TIMEOUT, "... status WS_RECV_TIMEOUT");
+    assert_eq(ws_state(ws), WS_OPEN, "... and the connection is still OPEN (it was CLOSED)");
+    assert_eq(load64(&ln), 0, "... len_out 0");
+    assert(took >= 90, "... after the 100 ms wait");
+    assert(took < 3000, "... and not much longer");
+
+    assert_eq(_wt_send(afd, "late"), 1, "the peer then sends 'late'");
+    p = ws_recv_frame_timeout(ws, 2000, &op, &ln, &stt);
+    assert(p != 0, "the next call returns the frame");
+    assert_eq(load64(&stt), WS_RECV_OK, "... status WS_RECV_OK");
+    if (p != 0) { assert_eq(streq(p, "late"), 1, "... 'late'"); }
+    assert_eq(load64(&op), WS_OP_TEXT, "... a TEXT frame");
+    assert_eq(load64(&ln), 4, "... 4 bytes");
+    assert_eq(ws_send_text(ws, "ok"), 2, "ws_send_text afterwards still sends (it returned -1)");
+    var mb[8];
+    var got = 0;
+    while (got < 8) {
+        var r = _net_os_recv(afd, &mb + got, 8 - got);
+        if (r <= 0) { got = 99; }
+        if (r > 0) { got += r; }
+    }
+    assert_eq(got, 8, "... the peer reads a whole masked frame");
+    assert_eq(load8(&mb), 0x81, "... FIN|TEXT");
+    assert_eq(load8(&mb + 1), 0x82, "... masked, 2 bytes");
+
+    test_group("a 0 ms wait answers at once");
+    t0 = clock_now_ms();
+    p = ws_recv_frame_timeout(ws, 0, &op, &ln, &stt);
+    assert_eq(load64(&stt), WS_RECV_TIMEOUT, "nothing queued: WS_RECV_TIMEOUT");
+    assert(clock_now_ms() - t0 < 1000, "... without waiting");
+    assert_eq(ws_state(ws), WS_OPEN, "... OPEN");
+    assert_eq(_wt_send(afd, "now"), 1, "the peer sends 'now'");
+    var w = fd_wait_ready(load64(&pr), 0, 2000);
+    assert_eq(w, 1, "... it is readable");
+    p = ws_recv_frame_timeout(ws, 0, &op, &ln, &stt);
+    assert_eq(load64(&stt), WS_RECV_OK, "a 0 ms wait reads a frame that is there");
+    if (p != 0) { assert_eq(streq(p, "now"), 1, "... 'now'"); }
+
+    test_group("a wait with no limit returns the frame");
+    assert_eq(_wt_send(afd, "any"), 1, "the peer sends 'any'");
+    p = ws_recv_frame_timeout(ws, 0 - 1, &op, &ln, &stt);
+    assert_eq(load64(&stt), WS_RECV_OK, "ms -1: WS_RECV_OK");
+    if (p != 0) { assert_eq(streq(p, "any"), 1, "... 'any'"); }
+
+    test_group("the peer closing ends it: WS_RECV_CLOSED");
+    sock_close(afd);
+    p = ws_recv_frame_timeout(ws, 2000, &op, &ln, &stt);
+    assert_eq(p, 0, "the peer closed: no payload");
+    assert_eq(load64(&stt), WS_RECV_CLOSED, "... status WS_RECV_CLOSED");
+    assert_eq(ws_state(ws), WS_CLOSED, "... the connection CLOSED");
+    p = ws_recv_frame_timeout(ws, 2000, &op, &ln, &stt);
+    assert_eq(load64(&stt), WS_RECV_CLOSED, "a handle that is not OPEN: WS_RECV_CLOSED at once");
+    sock_close(load64(&pr));
+
+    test_group("a frame that came with the 101 is returned without a wait");
+    ws = _wt_open(lfd, &pr, "early");
+    assert(ws != 0, "ws_connect over a 101 and a frame queued together");
+    assert_eq(ws_state(ws), WS_OPEN, "... OPEN");
+    p = ws_recv_frame_timeout(ws, 0, &op, &ln, &stt);
+    assert_eq(load64(&stt), WS_RECV_OK, "a 0 ms wait returns the kept frame");
+    if (p != 0) { assert_eq(streq(p, "early"), 1, "... 'early'"); }
+    p = ws_recv_frame_timeout(ws, 50, &op, &ln, &stt);
+    assert_eq(load64(&stt), WS_RECV_TIMEOUT, "then the socket is waited on: WS_RECV_TIMEOUT");
+    assert_eq(ws_state(ws), WS_OPEN, "... OPEN");
+    sock_close(load64(&pr + 8));
+    sock_close(load64(&pr));
+    sock_close(lfd);
+    return 0;
+}
+_wt_group();
+#endif
+
+var r = assert_summary();

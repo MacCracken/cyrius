@@ -6101,6 +6101,7 @@ ws::ws_new/1
 ws::ws_ping/1
 ws::ws_recv/1
 ws::ws_recv_frame/3
+ws::ws_recv_frame_timeout/5
 ws::ws_send_binary/3
 ws::ws_send_text/2
 ws::ws_state/1
