@@ -1282,7 +1282,9 @@ fn PP_DERIVE_ENUM_BODY(S, out, op): i64 {
     op = op + PP_EMIT_STR(out, op, _cvis);
     op = op + PP_EMIT_STR(out, op, "fn ");
     op = op + PP_EMIT_STR(out, op, S + 0x197020);
-    op = op + PP_EMIT_STR(out, op, "_from_json_str(json) {\n");
+    # 6.7.19: a NULL `json` is `Err(-1)` — `_cy_enum_name_eq` dereferenced it (SIGSEGV), where the
+    # struct decoder has refused a NULL since 6.5.37. CHANGELOG [6.7.19]
+    op = op + PP_EMIT_STR(out, op, "_from_json_str(json) {\nif (json == 0) { return Err(0 - 1); }\n");
     mi = 0;
     while (mi < mcount) {
         op = op + PP_EMIT_STR(out, op, "if (_cy_enum_name_eq(json, \"");

@@ -4663,7 +4663,8 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
   `null` rather than a bogus name, so the surrounding document stays valid JSON.
 - **`E_from_json_str(json)`** returns `Ok(value)` or `Err(-1)`, so it composes with `?`. It
   accepts a quoted JSON value (`"OVERLAY"`) or a bare name (`OVERLAY`), which lets the same fn
-  read a config string as well as a value lifted out of a document.
+  read a config string as well as a value lifted out of a document. A NULL `json` is `Err(-1)`
+  (6.7.19; through 6.7.18 it was dereferenced and faulted).
 
 The generated code compares against the **enum constants**, never against baked-in numbers, so
 renumbering a variant cannot desynchronise the codec. Values need not be contiguous.

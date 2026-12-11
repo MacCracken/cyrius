@@ -77,6 +77,14 @@ fn main(): i64 {
     var bad_tag, bad = BlendMode_from_json_str("\"NOPE\"");
     assert_eq(is_err_result(bad_tag), 1, "an unrecognised name is Err, not a silent zero");
 
+    # 6.7.19: a NULL pointer is Err(-1), as the struct decoder's NULL is 0 — it was dereferenced (SIGSEGV;
+    # this file then dies here rather than failing a row). Mutation: the guard deleted -> exit 139.
+    var nul_tag, nul = BlendMode_from_json_str(0);
+    assert_eq(is_err_result(nul_tag), 1, "from_json_str(0) is Err, not a dereference");
+    assert_eq(nul, 0 - 1, "from_json_str(0) is Err(-1)");
+    var snul_tag, snul = Sparse_from_json_str(0);
+    assert_eq(is_err_result(snul_tag), 1, "a Deserialize-only enum: from_json_str(0) is Err");
+
     # ⭐ ANTI-VACUOUS for the Err row: a PREFIX of a real name must NOT match. Without this a
     # comparison that stopped at the shorter string's end would pass every row above.
     var pre_tag, pre = BlendMode_from_json_str("\"SCRE\"");
