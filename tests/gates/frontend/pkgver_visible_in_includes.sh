@@ -95,8 +95,10 @@ else check "marked == unmarked" "yes" "no"; fi
 printf 'fn main(): i64 {\n    var a = 1;\n    return zzz;\n}\nvar _r = main();\n' > "$D/e.cyr"
 printf '#@pkgver 9.9.9\n' > "$D/em.cyr"; cat "$D/e.cyr" >> "$D/em.cyr"
 echo "axis 4 — the marker does not shift diagnostic line numbers:"
-a=$("$CC" < "$D/e.cyr"  2>&1 >/dev/null | head -1 | sed 's/.*<source>:\([0-9]*\):.*/\1/')
-b=$("$CC" < "$D/em.cyr" 2>&1 >/dev/null | head -1 | sed 's/.*<source>:\([0-9]*\):.*/\1/')
+# The compiles are MEANT to fail: `|| true` keeps their rc out of the pipeline (6.7.19: under `bash -eo pipefail`, CI's
+# shell, the failing compile ended the gate here, axes 4-6 unrun).
+a=$({ "$CC" < "$D/e.cyr"  2>&1 >/dev/null || true; } | head -1 | sed 's/.*<source>:\([0-9]*\):.*/\1/')
+b=$({ "$CC" < "$D/em.cyr" 2>&1 >/dev/null || true; } | head -1 | sed 's/.*<source>:\([0-9]*\):.*/\1/')
 check "error line without marker" 3 "$a"
 check "error line with marker"    3 "$b"
 
