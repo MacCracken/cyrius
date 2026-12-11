@@ -2581,10 +2581,12 @@ result::result_print/2
 result::result_unwrap/2
 result::result_unwrap_or/3
 sakshi::sakshi_aring_clear/0
+sakshi::sakshi_aring_dropped_count/0
 sakshi::sakshi_aring_event_count/0
 sakshi::sakshi_aring_len/0
 sakshi::sakshi_aring_read_raw/2
 sakshi::sakshi_clear_emit_hook/0
+sakshi::sakshi_clock_init/0
 sakshi::sakshi_clock_recalibrate/0
 sakshi::sakshi_debug/2
 sakshi::sakshi_err_at_span/2
@@ -2603,6 +2605,8 @@ sakshi::sakshi_is_ok/1
 sakshi::sakshi_log_kv/7
 sakshi::sakshi_output_atomic_ring/0
 sakshi::sakshi_output_buffer/0
+sakshi::sakshi_output_chrome_trace/1
+sakshi::sakshi_output_chrome_trace_close/0
 sakshi::sakshi_output_file/1
 sakshi::sakshi_output_file_close/0
 sakshi::sakshi_output_udp/2
@@ -2618,7 +2622,10 @@ sakshi::sakshi_set_output/1
 sakshi::sakshi_set_output_fd/1
 sakshi::sakshi_span_depth/0
 sakshi::sakshi_span_enter/2
+sakshi::sakshi_span_enter_at/3
 sakshi::sakshi_span_exit/0
+sakshi::sakshi_span_exit_at/1
+sakshi::sakshi_spans_dropped_count/0
 sakshi::sakshi_trace/2
 sakshi::sakshi_trace_id/0
 sakshi::sakshi_trace_id_hi/0
