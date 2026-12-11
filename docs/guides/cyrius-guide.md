@@ -9129,6 +9129,7 @@ survives a reset too (6.7.19): it is a private mapping, not heap — it was heap
 every variable read as unset and, once the program had allocated again, as whatever `NAME=value`
 the new owner wrote there. On cx, which has no mapping, it stays heap and is read again after a
 reset. The values `getenv` returned before the reset are heap copies, and the reset's like the rest.
+So does the argument blob `argc()` / `argv(n)` read (6.7.19).
 
 ### Arenas and the exhaustion policy (v6.5.9)
 
@@ -9890,7 +9891,9 @@ the entry stack), and a **negative errno** when the command line cannot be read:
 the read's on Linux, -12 when a buffer cannot be allocated, -5 / -12 on Windows. Test `< 0`,
 never `== 0` — 0 is macOS's success (6.7.12, D7). Linux reads `/proc/self/cmdline` to its end:
 ARG_MAX follows `ulimit -s` (up to 6 MiB), and a command line past 2 MiB is read whole (it was
-cut at 2,097,152 bytes with no error before 6.7.12).
+cut at 2,097,152 bytes with no error before 6.7.12). The blob `argc()` / `argv(n)` read survives
+`alloc_reset()` (6.7.19): on Linux and Windows it is a private mapping — it was heap, so after a
+reset `argc()` counted the zeroed bytes and `argv(n)` read whatever the heap's next owner wrote.
 
 ### Example: Directory Listing and File I/O
 

@@ -109,9 +109,20 @@ include "lib/args_agnos.cyr"
 #ifdef CYRIUS_TARGET_LINUX
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
+include "lib/mmap.cyr"
 
 var _args_base = 0;
 var _args_len = 0;
+
+# `n` bytes for the argument blob: a private anonymous mapping, which alloc_reset() never rewinds
+# (the blob was alloc()'d, so after a reset argc() counted the zeroed bytes as arguments and argv(n)
+# answered whatever the heap's next owner wrote there). Bounded by ALLOC_MAX as the heap blob was,
+# so lowering it still refuses a buffer (args_read_to_eof.tcyr's growth row). 0 when refused.
+# CHANGELOG [6.7.19]
+fn _args_map(n) {
+    if (n > ALLOC_MAX) { return 0; }
+    return mmap_anon(n);
+}
 
 # Copy `n` bytes from `src` to `dst` (non-overlapping): qwords, then the byte tail. A private
 # loop rather than lib/string.cyr's memcpy, so `include "lib/args.cyr"` brings no string names.
@@ -128,27 +139,29 @@ fn _args_copy(dst, src, n) {
     return 0;
 }
 
-# Read `fd` to EOF into a heap buffer of `cap` bytes that doubles whenever it fills, then publish
-# it as the argument blob. Returns the byte count, or a negative errno: the read's own, or -12
-# (ENOMEM) when a buffer cannot be allocated. On failure nothing is published — argc() never
-# describes a prefix. The loop is the fix: one read of a fixed buffer returned the first
-# 2,097,152 bytes of a longer command line with no error. CHANGELOG [6.7.12]
+# Read `fd` to EOF into a mapped buffer of `cap` bytes that doubles whenever it fills (each
+# outgrown buffer unmapped), then publish it as the argument blob. Returns the byte count, or a
+# negative errno: the read's own, or -12 (ENOMEM) when a buffer cannot be mapped. On failure
+# nothing is published — argc() never describes a prefix — and nothing stays mapped. The loop is
+# the fix: one read of a fixed buffer returned the first 2,097,152 bytes of a longer command line
+# with no error. CHANGELOG [6.7.12]; the mapping, CHANGELOG [6.7.19]
 fn _args_read_all(fd, cap) {
-    var buf = alloc(cap);
+    var buf = _args_map(cap);
     if (buf == 0) { return 0 - 12; }
     var n = 0;
     var r = 1;
     var nb = 0;
     while (r > 0) {
         if (n == cap) {
-            nb = alloc(cap * 2);
-            if (nb == 0) { return 0 - 12; }
+            nb = _args_map(cap * 2);
+            if (nb == 0) { cyr_munmap(buf, cap); return 0 - 12; }
             _args_copy(nb, buf, n);
+            cyr_munmap(buf, cap);
             buf = nb;
             cap = cap * 2;
         }
         r = sys_read(fd, buf + n, cap - n);
-        if (r < 0) { return r; }
+        if (r < 0) { cyr_munmap(buf, cap); return r; }
         n = n + r;
     }
     _args_base = buf;
@@ -160,10 +173,10 @@ fn _args_read_all(fd, cap) {
 # argv). Returns the bytes read, or a negative errno when the command line cannot be read (D7): the open's or the read's
 # -errno, or -12 when the buffer cannot be allocated — never 0 for a failure, since 0 is what
 # macOS answers on success. Reads to EOF: Linux's ARG_MAX is not 2 MiB but RLIMIT_STACK / 4 (up
-# to 6 MiB), which an unprivileged `ulimit -s` raises. The 2 MiB first buffer is heap-backed (a
-# 4 KB stack buffer truncated silently, CHANGELOG [5.9.5]); alloc() lazy-inits the heap, so this
-# can run first thing. The sys_* wrappers, not raw numbers: x86's open / read numbers are other
-# calls on aarch64 (CHANGELOG [6.0.9]). CHANGELOG [6.7.12]
+# to 6 MiB), which an unprivileged `ulimit -s` raises. The 2 MiB first buffer is a mapping (a 4 KB
+# stack buffer truncated silently, CHANGELOG [5.9.5]; a heap one did not survive alloc_reset(),
+# CHANGELOG [6.7.19]), so this can run first thing. The sys_* wrappers, not raw numbers: x86's
+# open / read numbers are other calls on aarch64 (CHANGELOG [6.0.9]). CHANGELOG [6.7.12]
 fn args_init() {
     var fd = sys_open("/proc/self/cmdline", 0, 0);
     if (fd < 0) { return fd; }

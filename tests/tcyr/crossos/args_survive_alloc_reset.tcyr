@@ -1,0 +1,112 @@
+# args_survive_alloc_reset.tcyr — 6.7.19
+#
+# lib/args.cyr's args_init reads the command line once into a blob argc() and argv(n) read. On Linux
+# (/proc/self/cmdline) and Windows (CommandLineToArgvW, converted to UTF-8) that blob came from
+# alloc(), so alloc_reset() zeroed it and issued its memory again: after a reset argc() counted every
+# zeroed byte as an argument and argv(1) answered an empty string, then whatever the heap's next owner
+# wrote there (measured on x86_64 Linux: `argv(1)` "first-arg" before, "" after). The same defect as
+# issues/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md, in the args memo; met while
+# writing that issue's test. The blob is a private mapping now. macOS and agnos read the entry stack
+# and keep no blob, so their rows hold either way.
+#
+# THE ROWS
+#   A1  in process: after alloc_reset() and 256 KB of `/from-a-request-body` entries planted where the
+#       heap restarts, argc() is unchanged and argv(0) is the same bytes
+#   A2  this test run again as a copy with the arguments `first-arg second`: the copy reads them,
+#       resets, plants, and reads them again — exit 0, or the step that failed (3 the premise, 4 / 5
+#       argc / argv after the reset and plant)
+#   A3  the control: the copy run with one argument exits 3 (its checks can fail)
+# Not on cx: lib/args.cyr has no cx arm. CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+
+# A djb2 hash of the NUL-terminated bytes at p.
+fn _asr_hash(p): i64 {
+    var h = 5381;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        h = h * 33 + load8(p + i);
+        i = i + 1;
+    }
+    return h;
+}
+
+# 256 KB of NUL-terminated `/from-a-request-body` entries, allocated where the heap restarts after a
+# reset: over wherever an alloc()'d argument blob sat. 1 when it was written.
+fn _asr_plant(): i64 {
+    var sz = 262144;
+    var p = alloc(sz);
+    if (p == 0) { return 0; }
+    memset(p, 0, sz);
+    var o = 0;
+    while (o + 22 < sz) {
+        memcpy(p + o, "/from-a-request-body", 21);
+        o = o + 21;
+    }
+    return 1;
+}
+
+#ifndef CYRIUS_TARGET_CX
+# The copy (A2 / A3): run with the arguments `first-arg second` it exits 0.
+fn _asr_copy(): i64 {
+    if (argc() != 3) { return 3; }
+    if (streq(argv(1), "first-arg") == 0) { return 3; }
+    alloc_reset();
+    _asr_plant();
+    if (argc() != 3) { return 4; }
+    if (streq(argv(1), "first-arg") == 0) { return 5; }
+    if (streq(argv(2), "second") == 0) { return 5; }
+    return 0;
+}
+
+# This test run again as a copy with `a1` (and `a2` when not 0) after argv(0), CY_ASR_PHASE=1 its
+# whole environment; its exit.
+fn _asr_run(a1, a2): i64 {
+    var av = vec_new();
+    vec_push(av, argv(0));
+    vec_push(av, a1);
+    if (a2 != 0) { vec_push(av, a2); }
+    var env = vec_new();
+    vec_push(env, "CY_ASR_PHASE=1");
+    return exec_env(av, env);
+}
+
+fn _asr_rows(): i64 {
+    test_group("A2 / A3: a copy with known arguments, across alloc_reset() and a planted heap");
+    var self0 = argv(0);
+    assert_neq(self0, 0, "argv(0) is this program (the premise)");
+    if (self0 == 0) { return 0; }
+    assert_eq(_asr_run("first-arg", "second"), 0,
+      "A2 the copy reads `first-arg second` before and after the reset");
+    assert_eq(_asr_run("only", 0), 3, "A3 control: the copy with one argument exits 3 (its checks can fail)");
+    test_group("A1: this process's own arguments, across alloc_reset() and a planted heap");
+    var n0 = argc();
+    var self1 = argv(0);
+    var len = strlen(self1);
+    var h = _asr_hash(self1);
+    alloc_reset();
+    assert_eq(_asr_plant(), 1, "A1 setup: the planted request body is written");
+    assert_eq(argc(), n0, "A1 argc() is unchanged");
+    var a0 = argv(0);
+    assert_neq(a0, 0, "A1 argv(0) is still there");
+    if (a0 != 0) {
+        assert_eq(strlen(a0), len, "A1 argv(0) has its length");
+        assert_eq(_asr_hash(a0), h, "A1 and its bytes");
+    }
+    return 0;
+}
+
+alloc_init();
+args_init();
+if (getenv("CY_ASR_PHASE") != 0) { sys_exit(_asr_copy()); }
+_asr_rows();
+#endif
+var r = assert_summary();
