@@ -1,6 +1,6 @@
 # thread_local.cyr — per-thread slot storage (Thread-Local Storage)
 # Usage: include "lib/thread_local.cyr"
-# Includes its own definers (6.6.9): syscalls.cyr, alloc.cyr, atomic.cyr.
+# Includes its own definers (6.6.9): syscalls.cyr, alloc.cyr, atomic.cyr, mmap.cyr (6.7.19).
 #
 # Each thread gets its own 4KB block addressed via the CPU's
 # thread-pointer register: `%fs` on x86_64, `TPIDR_EL0` on aarch64.
@@ -8,6 +8,8 @@
 # or `msr TPIDR_EL0, x0` (aarch64) by `thread_local_init`, and by
 # `CLONE_SETTLS` in `_thread_spawn` for worker threads so each
 # thread automatically inherits a fresh block on creation.
+# No block is on the bump heap, so every slot survives `alloc_reset()` (6.7.19): the
+# reset zeroes the heap and issues it again, and the register would still point into it.
 #
 # Slot API (runtime, no new compiler syntax):
 #   thread_local_init()             → 1 on success, 0 on failure
@@ -88,10 +90,12 @@ var TLOCAL_MAX_SLOTS = _TLOCAL_MAX_SLOTS;
 # needs the atomics directly rather than free-riding on whatever included it (self-sufficient
 # modules — a lib file references nothing it does not include).
 include "lib/atomic.cyr"
-# 6.6.9: the slot blocks come from alloc (and alloc_init on first use); neither the allocator nor
+# 6.6.9: the slot blocks came from alloc (and alloc_init on first use); neither the allocator nor
 # the syscall peer was included. CHANGELOG [6.6.9]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
+# The Linux and Windows slot blocks are private anonymous mappings (mmap_anon). CHANGELOG [6.7.19]
+include "lib/mmap.cyr"
 
 # Write the refusal `m` (NUL-terminated) to stderr; the caller then exits 70. The one body the
 # three refusals below (an unregistered thread, a foreign-TLS stranger, no TlsAlloc index) each
@@ -101,6 +105,17 @@ fn _tlocal_say(m): i64 {
     while (load8(m + n) != 0) { n += 1; }
     sys_write(2, m, n);
     return 0;
+}
+
+# `n` zeroed bytes for slot blocks: a private anonymous mapping, 0 when refused. Never alloc():
+# alloc_reset() zeroes the bump heap and issues it again while the thread register (or
+# TlsGetValue) still names the block, so a slot read the program's next allocation and a store to
+# it wrote there (issues/2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset). The
+# heap's single-allocation bound, ALLOC_MAX, still applies, as it did to the heap block.
+# CHANGELOG [6.7.19]
+fn _tlocal_map(n): i64 {
+    if (n > ALLOC_MAX) { return 0; }
+    return mmap_anon(n);
 }
 
 #ifdef CYRIUS_TARGET_MACOS
@@ -443,6 +458,8 @@ fn _tlocal_install(tls): i64 {
 # thread. Worker threads spawned via `thread_create` get a block
 # installed automatically by CLONE_SETTLS, so they do NOT need to
 # call this. Returns 1 on success, 0 on failure.
+# The block is a private mapping (`_tlocal_map`), so its slots survive alloc_reset(). A second
+# call installs a fresh zeroed block (the old one is abandoned, as before). CHANGELOG [6.7.19]
 fn thread_local_init(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     return 1;     # process-global _tlocal_macos is zero-init .bss; nothing to install
@@ -456,16 +473,13 @@ fn thread_local_init(): i64 {
     # Foreign host (glibc) owns %fs — do NOT arch_prctl-clobber it; the
     # fallback array is zero-init and ready. See thread_local_use_foreign_tls.
     if (_tlocal_foreign == 1) { return 1; }
-    alloc_init();
-    var tls = alloc(TLOCAL_BLOCK_SIZE);
+    var tls = _tlocal_map(TLOCAL_BLOCK_SIZE);     # zero-filled
     if (tls == 0) { return 0; }
-    var i = 0;
-    while (i < TLOCAL_BLOCK_SIZE) {
-        store8(tls + i, 0);
-        i += 1;
-    }
     var rc = _tlocal_install(tls);
-    if (rc != 0) { return 0; }
+    if (rc != 0) {
+        cyr_munmap(tls, TLOCAL_BLOCK_SIZE);
+        return 0;
+    }
     return 1;
 }
 
@@ -593,18 +607,46 @@ fn _tlocal_win_index(): i64 {
     return atomic_load(&_tlocal_win_idx);
 }
 
+# The per-thread blocks are carved from private mappings, never alloc(): TlsGetValue goes on
+# answering a block after alloc_reset() has zeroed the heap and issued it again. One mapping per
+# block would cost a 64 KB VirtualAlloc reservation and a 4 KB commit per thread for a 1 KB block,
+# so one mapping of _TLOCAL_WIN_CHUNK bytes serves 64 threads in turn. A block is never reused (the
+# heap block was not either: the bump heap frees nothing), so a carved block is still zero.
+# CHANGELOG [6.7.19]
+const _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS * 8;    # one thread's block
+const _TLOCAL_WIN_CHUNK = _TLOCAL_WIN_NB * 64;   # 64 blocks a mapping: 64 KB at 128 slots, VirtualAlloc's granularity
+var _tlocal_win_lock = 0;                        # 1 while a thread carves
+var _tlocal_win_chunk = 0;                       # the mapping blocks are carved from
+var _tlocal_win_off = _TLOCAL_WIN_CHUNK;         # its next free byte (CHUNK: map another)
+
+# A zeroed _TLOCAL_WIN_NB-byte block for the calling thread, or 0 when the mapping is refused.
+fn _tlocal_win_carve(): i64 {
+    if (_TLOCAL_WIN_NB > ALLOC_MAX) { return 0; }    # the heap's bound, as for the heap block
+    while (atomic_cas(&_tlocal_win_lock, 0, 1) == 0) { }
+    if (_tlocal_win_off + _TLOCAL_WIN_NB > _TLOCAL_WIN_CHUNK) {
+        var m = _tlocal_map(_TLOCAL_WIN_CHUNK);
+        if (m == 0) {
+            atomic_store(&_tlocal_win_lock, 0);
+            return 0;
+        }
+        _tlocal_win_chunk = m;
+        _tlocal_win_off = 0;
+    }
+    var blk = _tlocal_win_chunk + _tlocal_win_off;
+    _tlocal_win_off = _tlocal_win_off + _TLOCAL_WIN_NB;
+    atomic_fence();
+    atomic_store(&_tlocal_win_lock, 0);
+    return blk;
+}
+
 # Resolve (lazily allocating) THIS thread's _TLOCAL_MAX_SLOTS-slot block:
 # the process-global TLS index, then this thread's own zeroed block at it.
 fn _tlocal_win_block(): i64 {
     var idx = _tlocal_win_index();
     var blk = syscall(61453, idx);                   # TlsGetValue(idx)
     if (blk == 0) {
-        alloc_init();
-        const NB = _TLOCAL_MAX_SLOTS * 8;           # the block's bytes
-        blk = alloc(NB);
+        blk = _tlocal_win_carve();
         if (blk == 0) { return 0; }
-        var i = 0;
-        while (i < NB) { store8(blk + i, 0); i += 1; }
         syscall(61454, idx, blk);                    # TlsSetValue(idx, blk)
     }
     return blk;

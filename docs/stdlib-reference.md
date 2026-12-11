@@ -1018,7 +1018,10 @@ block hangs off the CPU thread-pointer register (`%fs` on x86_64, `TPIDR_EL0` on
 worker gets a fresh one at clone time; Windows uses the Win32 TLS API (one TlsAlloc index, a block
 per thread); macOS owns its thread-pointer register, so each real thread's block is found through
 a `TPIDRRO_EL0`-keyed registry on arm64 (v6.5.44) and the gs base on x86 (6.6.19); agnos and cx,
-both single-threaded, keep one process-global array. Includes: syscalls, alloc, atomic.
+both single-threaded, keep one process-global array. Includes: syscalls, alloc, atomic, mmap.
+The Linux block `thread_local_init` installs and the Windows blocks are private mappings, never the
+bump heap, so a slot keeps its value across `alloc_reset()` (6.7.19; until then a reset handed the
+block to the program's next allocation).
 No thread is ever handed another thread's slots (6.7.18). On arm64 macOS the registry grows by
 64-entry chunks, so any number of threads may be live: `thread_create` returns 0 when a chunk, the
 thread's control block or its slot block cannot be allocated, or `pthread_create` fails. A slot access from a thread no `thread_create` started is refused with a

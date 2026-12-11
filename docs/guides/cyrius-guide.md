@@ -9129,7 +9129,10 @@ survives a reset too (6.7.19): it is a private mapping, not heap — it was heap
 every variable read as unset and, once the program had allocated again, as whatever `NAME=value`
 the new owner wrote there. On cx, which has no mapping, it stays heap and is read again after a
 reset. The values `getenv` returned before the reset are heap copies, and the reset's like the rest.
-So does the argument blob `argc()` / `argv(n)` read (6.7.19).
+So does the argument blob `argc()` / `argv(n)` read (6.7.19). So do thread-local slots
+(`lib/thread_local.cyr`, 6.7.19): the slot block `thread_local_init` installs on Linux and each
+thread's Windows block are private mappings. They were heap, so after a reset a slot read whatever
+the program allocated over it, and a store to the slot wrote into the program's memory.
 
 ### Arenas and the exhaustion policy (v6.5.9)
 
