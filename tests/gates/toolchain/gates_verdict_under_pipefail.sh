@@ -91,6 +91,11 @@
 #   * tracked_paths_portable.sh (6.7.18) — `grep -P '[<>:"|?*]…' paths > r1`: no forbidden character
 #     (the PASSING case) is grep's exit 1 (rc 1). Its status is read now — and 2 (no -P) fails by name
 #     instead of reading as a clean scan.
+#   * ws_close_socket_route.sh (6.7.19, met in the net lane's review) — axis 3's `CH=$(objdump -p … |
+#     awk '… { print $1; exit }')`: awk exits at its first match, objdump dies of SIGPIPE, and the
+#     assignment stopped the gate with rc 141 and no verdict (3 of 3 runs); `E=$(sort … | awk … exit)`
+#     the same shape, and `objdump --help | grep -q pei-x86-64` under `if !` could read a PE objdump
+#     as missing (a false SKIP). Every producer writes a file now; it is in NOPIPE too.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -128,6 +133,9 @@
 # `neg=$(lno …)`); a build's `|| true` dropped -> axis 4 RED (the mutant stops at that build).
 # 6.7.18: each of the fifteen gates above back at its pre-fix text -> RED here, STOPPED, naming the
 # gate and its rc (1, 2 or 141) — measured all fifteen at once.
+# 6.7.19: ws_close_socket_route.sh at its pre-fix text -> RED (axis 2 STOPPED, rc 141; axis 3 names
+# its six early readers: the three `grep | head -3`, `--help | grep -q`, `sort | awk exit`,
+# `objdump -p | awk exit`).
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -166,7 +174,8 @@ tests/gates/toolchain/check_driver_bounded.sh
 tests/gates/toolchain/check_driver_dies_with_check_sh.sh
 tests/gates/toolchain/check_driver_requires_summary.sh
 tests/gates/toolchain/check_sh_targeted_path_cleans_up.sh
-tests/gates/toolchain/tracked_paths_portable.sh"
+tests/gates/toolchain/tracked_paths_portable.sh
+tests/gates/platform/ws_close_socket_route.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
@@ -255,7 +264,8 @@ done
 # ── axis 3: no early-exiting reader below a pipe in the NOPIPE gates ────────────────────
 NOPIPE="tests/gates/toolchain/embed_link_race_pe.sh
 tests/gates/platform/pe_lockfileex_reroute.sh
-tests/gates/platform/pe_reroute_failure_errno.sh"
+tests/gates/platform/pe_reroute_failure_errno.sh
+tests/gates/platform/ws_close_socket_route.sh"
 # _early FILE: "LINE: text" for each command line with a reader below a single `|` that can stop
 # before its input ends.
 _early() {
