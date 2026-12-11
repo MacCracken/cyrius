@@ -52,8 +52,12 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
         }
         _vqi = _vqi + 1;
     }
+    # The three shared helpers below are emitted ONCE per compilation, into the file of the first derive that needs
+    # each, but called by every later derive's decoders: emitted `public` (as 6.6.4 made `_cy_enum_name_eq`), so a
+    # second `private` file's decoder is not refused for a helper private to the first. In a file without `private`
+    # the marker changes nothing. CHANGELOG [6.7.19]
     if (_needi == 1) { if (_pp_vecdec_int_done == 0) {
-            op = op + PP_EMIT_STR(out, op, "fn _cy_vecdec_int(bp) {\nvar v = vec_new();\nvar p = 0;\n");
+            op = op + PP_EMIT_STR(out, op, "public fn _cy_vecdec_int(bp) {\nvar v = vec_new();\nvar p = 0;\n");
             op = op + PP_EMIT_STR(out, op, "while (load8(bp + p) != 0 && load8(bp + p) != 91) { p = p + 1; }\n");
             op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == 91) { p = p + 1;\nwhile (1 == 1) {\n");
             op = op + PP_EMIT_STR(out, op, "while (load8(bp + p) == 32 || load8(bp + p) == 10 || load8(bp + p) == 13 || load8(bp + p) == 9 || load8(bp + p) == 44) { p = p + 1; }\n");
@@ -73,7 +77,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
             PP_DERIVE_FAM_ADD(4);   # 6.7.16
         } }
     if (_needf == 1) { if (_pp_vecdec_f64_done == 0) {
-            op = op + PP_EMIT_STR(out, op, "fn _cy_vecdec_f64(bp) {\nvar v = vec_new();\nvar p = 0;\n");
+            op = op + PP_EMIT_STR(out, op, "public fn _cy_vecdec_f64(bp) {\nvar v = vec_new();\nvar p = 0;\n");
             op = op + PP_EMIT_STR(out, op, "while (load8(bp + p) != 0 && load8(bp + p) != 91) { p = p + 1; }\n");
             op = op + PP_EMIT_STR(out, op, "if (load8(bp + p) == 91) { p = p + 1;\nwhile (1 == 1) {\n");
             op = op + PP_EMIT_STR(out, op, "while (load8(bp + p) == 32 || load8(bp + p) == 10 || load8(bp + p) == 13 || load8(bp + p) == 9 || load8(bp + p) == 44) { p = p + 1; }\n");
@@ -95,7 +99,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
         # array element (R-3) so an embedded '}'/']' in a string can't derail the parse.
         # 6.7.11: emitted for every derived struct — the scanner's nested-struct field and its
         # unknown key skip with it (PP_DNEST_SCAN). CHANGELOG [6.7.11]
-        op = op + PP_EMIT_STR(out, op, "fn _cy_json_skipval(bp, p) {\nvar sk = 0;\nvar si = 0;\nwhile (1 == 1) {\nvar sc = load8(bp + p);\nif (sc == 0) { break; }\n");
+        op = op + PP_EMIT_STR(out, op, "public fn _cy_json_skipval(bp, p) {\nvar sk = 0;\nvar si = 0;\nwhile (1 == 1) {\nvar sc = load8(bp + p);\nif (sc == 0) { break; }\n");
         op = op + PP_EMIT_STR(out, op, "if (si == 1) {\nif (sc == 92) { p = p + 1; if (load8(bp + p) != 0) { p = p + 1; } } else { if (sc == 34) { si = 0; } p = p + 1; }\n} else {\n");
         op = op + PP_EMIT_STR(out, op, "if (sc == 34) { si = 1; p = p + 1; }\nelif (sc == 123 || sc == 91) { sk = sk + 1; p = p + 1; }\nelif (sc == 125 || sc == 93) { if (sk == 0) { break; } sk = sk - 1; p = p + 1; }\nelif (sc == 44) { if (sk == 0) { break; } p = p + 1; }\nelse { p = p + 1; }\n}\n}\nreturn p;\n}\n");
         _pp_skipval_done = 1;
