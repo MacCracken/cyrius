@@ -4621,6 +4621,12 @@ leaves the field 0 (a `cstring`, its text) and its inner keys stay inside it —
 decodes with `b` 4, as the pairs form reads it. Through 6.7.12 those arms stopped at the value's `{` /
 `[` (a `bool` at the first inner `,`), and the scan read the inner keys as the outer struct's: `b` was 9.
 
+A TAB, LF or CR before or after a key's `:` is whitespace to the scanner, as a space is (6.7.19; RFC 8259
+allows all four there). Through 6.7.18 the scanner skipped only spaces around the `:`, so `"k":\n5` or
+`"k"\n:5` left a scalar, `bool`, `Str`, `cstring` or nested-struct field 0 and a `Vec<struct>` empty,
+where the pairs form decoded it. A `Vec` of integers or `f64` decoded there only because its decode
+scanned forward to the first `[` (the defect described below).
+
 **What the scanner refuses.** `T_from_json_str` returns 0 for a NULL pointer, for text with no `{`,
 and (6.7.19) for a key whose closing quote never comes before the NUL — at the top, inside a nested
 object or inside a `Vec<struct>` element alike: every scan stops at the NUL. Through 6.7.18 the key

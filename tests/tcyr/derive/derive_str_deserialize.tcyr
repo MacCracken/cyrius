@@ -189,6 +189,10 @@ fn main(): i64 {
       "D5 scanner: a key read twice, the later bare null is 0 (it kept \"x\")");
     var rdx = R_from_json_str("{\"n\":1,\"s\":null,\"s\":\"x\",\"m\":2}");
     chk_r(rdx, "x", 1, 1, 2, "D5 scanner: a key read twice, the later string wins over the null");
+    # 6.7.19: a TAB / LF / CR around the colon is whitespace — the scanner skipped only a space, so a Str
+    # after `:\n` stayed 0 (the pairs form read it).
+    dec_r(str_from("{\"n\":1,\"s\":\n\"ab\",\"m\":2}"), "ab", 2, 1, 2, "a Str after an LF following the colon: \"ab\", both decoders");
+    dec_r(str_from("{\"n\"\t:\r\n1,\"s\"\n:\t\"ab\",\"m\":\r2}"), "ab", 2, 1, 2, "TAB / LF / CR before and after every colon: n 1, s \"ab\", m 2");
 
     return assert_summary();
 }

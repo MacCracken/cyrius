@@ -82,6 +82,40 @@ fn shape(d, tag): i64 {
     }
     return 0;
 }
+# The document decoded as kind `k` through the scanner (w 0) or the pairs form (w 1).
+fn dec_k(k, d, w) {
+    if (w == 1) {
+        if (k == 0) { return P_from_json(pairs(d)); }
+        if (k == 1) { return U_from_json(pairs(d)); }
+        if (k == 2) { return F_from_json(pairs(d)); }
+        if (k == 3) { return G_from_json(pairs(d)); }
+        if (k == 4) { return B_from_json(pairs(d)); }
+        if (k == 5) { return T_from_json(pairs(d)); }
+        return C_from_json(pairs(d));
+    }
+    if (k == 0) { return P_from_json_str(d); }
+    if (k == 1) { return U_from_json_str(d); }
+    if (k == 2) { return F_from_json_str(d); }
+    if (k == 3) { return G_from_json_str(d); }
+    if (k == 4) { return B_from_json_str(d); }
+    if (k == 5) { return T_from_json_str(d); }
+    return C_from_json_str(d);
+}
+# Field a of a decoded kind-`k` struct as one number: its bits (an f32 its 32), a Str / cstring 1 if it is "hi".
+fn a_of(k, p): i64 {
+    if (k == 3) { return load32(p); }
+    if (k == 5) { if (load64(p) == 0) { return 0; } return str_eq_cstr(load64(p), "hi"); }
+    if (k == 6) { if (load64(p) == 0) { return 0; } return streq(load64(p), "hi"); }
+    return load64(p);
+}
+# One kind's document through both decoders: a is `want` and b is 4 in each.
+fn ws_row(k, d, want, tag): i64 {
+    assert_eq(a_of(k, dec_k(k, d, 0)), want, tag);
+    assert_eq(a_of(k, dec_k(k, d, 1)), want, tag);
+    assert_eq(scan_b(k, d), 4, tag);
+    assert_eq(pair_b(k, d), 4, tag);
+    return 0;
+}
 
 alloc_init();
 
@@ -94,6 +128,18 @@ shape("{\"a\":\"x,\\\"b\\\":9\",\"b\":4}", "a holding a string with a key in it"
 shape("{ \"a\" : { \"b\" : 9 } , \"b\" : 4 }", "a holding an object, with spaces");
 shape("{\"b\":4,\"a\":{\"b\":9}}", "the object after b: its b is not the outer one");
 shape("{\"b\":4,\"a\":[{\"b\":9}]}", "an array of objects after b");
+
+# ── 6.7.19: a TAB / LF / CR around the colon is whitespace (RFC 8259) — the scanner skipped only a space, so
+# the value after `:\n`, `:\t` or `"k"\n:` read as nothing and the field stayed 0 (false, NULL) where the
+# pairs form decoded it. Every kind, both decoders, before and after the colon ──
+shape("{\"a\":\n{\"b\":9},\"b\"\t:\r\n4}", "TAB / LF / CR around the colon: a's object skipped, b = 4");
+ws_row(0, "{\"a\":\n-5,\"b\"\r\n:\t4}", 0 - 5, "i64: -5 after an LF, b 4 after CR LF : TAB");
+ws_row(1, "{\"a\":\t12,\"b\":\n4}", 12, "untyped: 12 after a TAB, b 4 after an LF");
+ws_row(2, "{\"a\"\n:\r2.5,\"b\":\t4}", 0x4004000000000000, "f64: 2.5 after LF : CR, b 4 after a TAB");
+ws_row(3, "{\"a\":\r\n1.5,\"b\":\n4}", 0x3FC00000, "f32: 1.5 after CR LF, b 4 after an LF");
+ws_row(4, "{\"a\":\ntrue,\"b\":\t4}", 1, "bool: true after an LF, b 4 after a TAB");
+ws_row(5, "{\"a\":\t\"hi\",\"b\"\n:\n4}", 1, "Str: \"hi\" after a TAB, b 4 after LF : LF");
+ws_row(6, "{\"a\":\r\n\"hi\",\"b\":\t4}", 1, "cstring: \"hi\" after CR LF, b 4 after a TAB");
 
 # ── well-formed documents decode as before, as the pairs form does ──
 var p1: *P = P_from_json_str("{\"a\":-5,\"b\":4}");

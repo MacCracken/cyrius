@@ -183,6 +183,10 @@ fn main(): i64 {
     vmid_rows("{\"xs\":[1,\"]\",2],\"k\":5,\"ys\":[3]}", 21513, "a ']' inside a string element: xs [1,2], k 5, ys [3]", "a ']' inside a string element (pairs)");
     vmid_rows("{\"xs\":[\"x1\",{\"a\":2},3],\"k\":5,\"ys\":[]}", 13500, "digits inside a string / an object are no elements: xs [3]", "digits inside a string / an object (pairs)");
     vmid_rows("{\"xs\":[null,true,[4,5],6],\"k\":5,\"ys\":[}]}", 16500, "null, true, a nested array skipped: xs [6]; ys [}] empty", "null, true, a nested array; [}] (pairs)");
+    # --- 6.7.19: a TAB / LF / CR around the colon is whitespace (RFC 8259) — the scanner skipped only a
+    # space, so a Vec field after `:\n` decoded empty (6.7.18 scanned on to the `[`) and the k after it 0 ---
+    vmid_rows("{\"xs\":\n[1,2],\"k\":\t5,\"ys\":\r\n[7]}", 21517, "TAB / LF / CR after the colon: xs [1,2], k 5, ys [7]", "TAB / LF / CR after the colon (pairs)");
+    vmid_rows("{\"xs\"\n:[1,2],\"k\" :\t5,\"ys\":[7]}", 21517, "LF before the colon, TAB after it: xs [1,2], k 5, ys [7]", "LF before the colon (pairs)");
     # Vec<f64>: the same rules (the f64 helper and the f64 arms).
     var fm1 = fvmid_from_json_str("{\"fs\":null,\"k\":5,\"gs\":[1.5]}");
     assert_eq(vec_len(load64(fm1)) * 100 + load64(fm1 + 8) * 10 + vec_len(load64(fm1 + 16)), 51, "f64: fs null: empty, k 5, gs [1.5] (6.7.18: fs [1.5], k 0)");
@@ -192,6 +196,10 @@ fn main(): i64 {
     assert_eq(vec_len(load64(fm3)), 1, "f64: a string element is no element (6.7.18: \"1.5\" read as 1.5)");
     assert_eq(vec_get(load64(fm3), 0), 0x4004000000000000, "f64: fs[0] = 2.5");
     assert_eq(load64(fm3 + 8), 5, "f64: k 5");
+    var fm4 = fvmid_from_json_str("{\"fs\":\t[1.5],\"k\"\r\n:\n5,\"gs\":\n[2.5,3.5]}");
+    assert_eq(vec_len(load64(fm4)) * 100 + load64(fm4 + 8) * 10 + vec_len(load64(fm4 + 16)), 152, "f64: TAB / LF / CR around the colon: fs [1.5], k 5, gs [2.5,3.5]");
+    var fm5 = fvmid_from_json(bayan_json_parse(str_from("{\"fs\":\t[1.5],\"k\"\r\n:\n5,\"gs\":\n[2.5,3.5]}")));
+    assert_eq(vec_len(load64(fm5)) * 100 + load64(fm5 + 8) * 10 + vec_len(load64(fm5 + 16)), 152, "f64: TAB / LF / CR around the colon (pairs)");
 
     return assert_summary();
 }

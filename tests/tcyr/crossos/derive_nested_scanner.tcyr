@@ -149,6 +149,11 @@ fn rows_positions(): i64 {
     assert_eq(n2(N2_from_json_str("{\"p\":{\"x\":5,\"y\":6},\"a\":7,\"q\":{\"x\":8,\"y\":9}}")), 56789, "two nested fields, around a scalar");
     assert_eq(out(Out_from_json_str("{ \"a\" : 1 , \"inn\" : { \"x\" : 2 , \"y\" : 3 } , \"b\" : 4 }")), 1234, "spaces around every token");
     assert_eq(out(Out_from_json_str("{\"b\":4,\"inn\":{\"y\":3,\"x\":2},\"a\":1}")), 1234, "keys in another order, inside and out");
+    # 6.7.19: a TAB / LF / CR around the colon is whitespace — the scanner skipped only a space (inn after `:\n`
+    # stayed 0, as did every field after a TAB / LF / CR).
+    var wj = "{\"a\":\n1,\"inn\"\t:\r\n{\"x\":\t2,\"y\"\n:3},\"b\":\r4}";
+    assert_eq(out(Out_from_json_str(wj)), 1234, "TAB / LF / CR around every colon, inside and out");
+    assert_eq(out(Out_from_json(pairs(wj))), 1234, "  = the pairs form");
     var dj = "{\"k\":5,\"o\":{\"a\":1,\"inn\":{\"x\":2,\"y\":3},\"b\":4},\"z\":6}";
     assert_eq(deep(Deep_from_json_str(dj)), 512346, "two levels deep: Deep { k, Out { a, In, b }, z }");
     assert_eq(deep(Deep_from_json(pairs(dj))), 512346, "  = the pairs form");

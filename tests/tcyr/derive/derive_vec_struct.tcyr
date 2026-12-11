@@ -170,5 +170,15 @@ fn main(): i64 {
     var t2b = str_builder_new(); tv2_to_json(t2, t2b);
     assert_eq(str_eq(str_builder_build(t2b), str_from("{\"a\":[],\"b\":[{\"t\":1.0,\"v\":2.0}]}")), 1, "two Vec<struct> fields: re-encodes {\"a\":[],\"b\":[{\"t\":1.0,\"v\":2.0}]}");
 
+    # --- 6.7.19: a TAB / LF / CR around the colon is whitespace (RFC 8259) — the scanner skipped only a space,
+    # so a Vec<struct> after `:\n` decoded empty, and so did an element's own field ---
+    var ws1 = seq_from_json_str("{\"id\":\n7,\"pts\"\t:\r\n[{\"x\":\n1,\"y\"\t:\t2}]}");
+    assert_nonnull(ws1, "TAB / LF / CR around the colon: decodes");
+    assert_eq(load64(ws1), 7, "TAB / LF / CR around the colon: id 7");
+    assert_eq(vec_len(load64(ws1 + 8)), 1, "TAB / LF / CR around the colon: pts has its one element");
+    var wsx = 0;
+    if (vec_len(load64(ws1 + 8)) == 1) { wsx = load64(vec_get(load64(ws1 + 8), 0)) * 10 + load64(vec_get(load64(ws1 + 8), 0) + 8); }
+    assert_eq(wsx, 12, "TAB / LF / CR around the colon: pts[0] x 1, y 2");
+
     return assert_summary();
 }
