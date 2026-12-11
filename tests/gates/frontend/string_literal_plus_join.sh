@@ -36,6 +36,10 @@
 #   J12  an attribute word between pieces stops the join (the attribute is the error)
 #   J13  an `#ifdef` arm between pieces joins with the TAKEN arm (a `#@a+` marker line on aarch64)
 #   J14  `"abc" + 1` is still a pointer offset, `"a" + 'b'` still pointer + 98 (a char never joins)
+#   J14b `"a" +% "b"` is not a join (the wrapping add of two pointers, as in 6.7.18)
+#   J14c `"a" ++ "b"` is not a join (`unexpected '+'`, as in 6.7.18)
+#   J14d `"a" +| "b"` and `"a" +? "b"` are not joins (lib/overflow.cyr's adds of two pointers, as in 6.7.18)
+#   J14e `"a" += "b"` is not a join (`unexpected '='`, as in 6.7.18)
 # MUTATION LEDGER (2026-12-11, lane strcat S1; a scratch copy of the tree with the one change, its 2-stage cycc run as
 # CYCC=, so every leg's compiler carries the mutant):
 #   the LFs counted on every scan (join or not)    -> RED J3 J3b J4 J4b J6 J6b J6c J12 on 4 legs, 32 (lines drift)
@@ -47,6 +51,10 @@
 #   the parser refusal off (`_strjoin_at` answering 0)       -> RED J6 J6b J6c J7c J7d J7f J7g J10 J11 on 4 legs, 36
 #   `_lex_unterm_str` without the joined piece's position    -> RED J4 J4b on 4 legs, 8 (named at the first piece)
 #   `_str_tok_end` stopping at the first piece               -> RED J7e on 4 legs, 4 (the tail read on the first line)
+#   `_lex_join_scan` stepping one `%` after the `+`          -> RED J14b on 4 legs, 4 (`+%` joined)
+#   `_lex_join_scan` accepting a second `+`                  -> RED J14c on 4 legs, 4 (`++` joined)
+#   `_lex_join_scan` stepping one `|` or `?` after the `+`   -> RED J14d on 4 legs, 4 (`+|` / `+?` joined)
+#   `_lex_join_scan` stepping one `=` after the `+`          -> RED J14e on 4 legs, 4 (`+=` joined)
 #   PARSE_STMT's #assert arm without `_asrt_msg_refused`     -> RED J7i J7j J7k on 4 legs, 12 (`#assert failed: a` 1st)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -258,8 +266,18 @@ syscall(60, r);' 7
 runs J14 '"abc" + 1 is a pointer offset; "a" + a char is pointer + 98' 'var r = load8("abc" + 1);
 if ("a" + '"'"'b'"'"' != "a" + 98) { r = 1; }
 syscall(60, r);' 98
-# The corpus floor: 29 rows on four legs. A row or a leg lost reads RED, never green.
-[ "$N" -ge 116 ] || bad "floor: $N row-legs ran (floor 116) - rows or legs were lost"
+runs J14b '"a" +% "b" is not a join' 'var r = 3;
+if ("a" +% "b" == "ab") { r = 1; }
+syscall(60, r);' 3
+refuse J14c '"a" ++ "b" is not a join' 'var s = "a" ++ "b";' "error:<source>:1:14: unexpected '+'"
+runs J14d '"a" +| "b" and "a" +? "b" are not joins' 'include "lib/overflow.cyr"
+var r = 3;
+if ("a" +| "b" == "ab") { r = 1; }
+if ("a" +? "b" == "ab") { r = 2; }
+syscall(60, r);' 3
+refuse J14e '"a" += "b" is not a join' 'var s = "a" += "b";' "error:<source>:1:14: unexpected '='"
+# The corpus floor: 33 rows on four legs. A row or a leg lost reads RED, never green.
+[ "$N" -ge 132 ] || bad "floor: $N row-legs ran (floor 132) - rows or legs were lost"
 if [ "$NFAIL" -ne 0 ]; then
     echo "FAIL: $G: $NFAIL check(s) failed"
     exit 1
