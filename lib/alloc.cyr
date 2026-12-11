@@ -131,6 +131,33 @@ fn _alloc_lock_release(): i64 {
     return 0;
 }
 
+# FORK. fork copies only the calling thread, so a lock another thread holds at that moment
+# stays held in the child for good, and the child's first alloc() spins for ever. Take the
+# locks before the fork and release them after it, on BOTH sides: in the child the forking
+# thread is the only thread, so it may release what it took. Without threads (`_threads_active`
+# 0) both are no-ops. A program that includes lib/freelist.cyr calls `fork_safe()` or
+# `fl_fork_prepare()` instead: those take these locks too, so calling both pairs self-deadlocks.
+# CHANGELOG [6.7.19]
+
+# Take the locks alloc() uses (the poison core's too, under CYRIUS_POISON) before a fork
+# made by hand. Pair it with alloc_fork_release() on both sides of the fork. Returns 0.
+fn alloc_fork_prepare(): i64 {
+    #ifdef CYRIUS_POISON
+    _poison_lock_acquire();
+    #endif
+    _alloc_lock_acquire();
+    return 0;
+}
+
+# Release what alloc_fork_prepare() took, in the parent and in the child alike. Returns 0.
+fn alloc_fork_release(): i64 {
+    _alloc_lock_release();
+    #ifdef CYRIUS_POISON
+    _poison_lock_release();
+    #endif
+    return 0;
+}
+
 # Zero `n` bytes at `base`. Used only by alloc_reset() to scrub the reclaimed
 # span before the allocator hands those addresses to a new owner — closing the
 # memory-reuse information-leak (CVE-2026-34988 / CVE-2022-39393 class; filed

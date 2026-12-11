@@ -9037,6 +9037,9 @@ include "lib/thread.cyr"  # Threads (clone+mmap) incl. thread_create_detached / 
                           # mutex (three-state futex), MPMC channels (chan_send/recv + try_ variants; blocking where `CHAN_BLOCKING == 1`)
 include "lib/async.cyr"   # Async primitives
 include "lib/freelist.cyr"# Freelist allocator (free + reuse, O(1) alloc/free)
+                          # + fork_safe(): sys_fork with every allocator lock held across it, so the
+                          #   child of a threaded program can allocate (6.7.19; a bare sys_fork can
+                          #   hand it a lock another thread held, and its first alloc spins for ever)
 include "lib/math.cyr"    # Math functions: f64_atan and extended math ops
 include "lib/protobuf.cyr"# proto3 wire codec: pb_write_*/pb_read_* (needs string.cyr + str.cyr)
 ```

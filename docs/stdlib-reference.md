@@ -37,6 +37,7 @@ Bump allocator over anonymous-mmap chunks (v6.1.19; was `brk`-backed — switche
 | `alloc_reset` | `alloc_reset()` | Free all allocations (batch reset) |
 | `alloc_used` | `alloc_used() → bytes` | Current allocation total |
 | `default_alloc` | `default_alloc() → Allocator` | Process-wide default `Allocator` (static storage since v6.5.7 — see the reset warning) |
+| `alloc_fork_prepare` / `alloc_fork_release` | `() → 0` | 6.7.19 — for a fork made by hand in a threaded program WITHOUT `freelist.cyr`: take `alloc()`'s lock (and the poison core's under `CYRIUS_POISON`) before the fork, release it after the fork on both sides. A program with `freelist.cyr` uses `fork_safe()` / `fl_fork_prepare()` (below), which take this lock too — never both pairs |
 
 > ⚠ **`alloc_reset()` invalidates every pointer the allocator has ever handed
 > out**, including ones the stdlib itself is holding — any `Str`, `vec`,
@@ -1005,6 +1006,12 @@ a wait). Both capabilities: Linux 1 · macOS 1 (arm64 and x86) · Windows 1 · a
 (6.6.16; x86 macOS was 0 until 6.6.19 started real bsdthread threads there). A pool of workers
 that loops on `chan_recv` needs `CHAN_BLOCKING == 1`.
 
+⚠ **Fork from a threaded program with `fork_safe()`** (`freelist.cyr`, 6.7.19), not a bare
+`sys_fork()`. fork copies only the calling thread: an allocator lock another thread holds at
+that moment stays held in the child, and the child's first allocation spins for ever. A child
+that only `execve`s without allocating is unaffected (`process.cyr`'s `run` / `spawn` build
+their argv on the stack).
+
 ⚠ `chan_*` here is the **in-process MPMC thread channel**. agnos's kernel
 channel syscalls (`#97 chan_op`, minted v6.5.8) are deliberately named
 `sys_chan_*` — reusing `chan_send`/`chan_recv`/`chan_close` would have let
@@ -1099,6 +1106,8 @@ Segregated free-list allocator with individual free (v6.0.52: explicit mmap.cyr 
 | `fl_calloc` | `fl_calloc(size) → ptr` | Allocate and zero-fill size bytes |
 | `fl_poison_enable` / `fl_poison_disable` / `fl_poison_active` | `() → 0` · `() → 0/1` | Run-time poison mode for this allocator (on from startup under `CYRIUS_POISON`): new blocks are filled and redzoned on both sides, and a freed block is checked and quarantined as fill (the poison core, `poison.cyr`, below). With only the run-time switch a detection is counted, not fatal |
 | `fl_poison_byte` / `fl_poison_violations` / `fl_poison_reset` | `() → byte` · `() → n` · `() → 0` | The current fill byte, the redzone violations seen, and the counter reset |
+| `fork_safe` | `fork_safe() → pid/0/-1` | 6.7.19 — `sys_fork()` with every allocator lock held across it (freelist's, the poison core's, `alloc()`'s), released on both sides. fork copies only the calling thread, so a lock another thread held at that moment stayed held in the child for good and the child's first `alloc` / `fl_alloc` spun for ever. The child of a threaded program may allocate at once. Returns what `sys_fork` returns (-1 on Windows, with the locks released). Without threads it is a plain `sys_fork` |
+| `fl_fork_prepare` / `fl_fork_release` | `() → 0` | 6.7.19 — the same locks around a fork made by hand: `fl_fork_prepare()` before, `fl_fork_release()` after it in the parent AND in the child. A superset of `alloc_fork_prepare` / `alloc_fork_release`: call one pair, never both (the spinlocks are not recursive) |
 
 
 ## Math & SIMD
