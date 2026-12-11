@@ -161,5 +161,34 @@ fn main(): i64 {
     assert_eq(str_eq_cstr(str_builder_build(sbz), "{\"title\":null,\"artist\":null}"), 1,
       "zero Str: every Str field 0 writes every one null");
 
+    # --- 6.7.19's D5 (the user, 2026-12-11): a bare `null` is a 0 Str in BOTH decoders; a quoted
+    # "null" stays the four-byte string. The pairs form gave the Str `null` for a bare one. ---
+    var rzp = R_from_json(bayan_json_parse(jz));
+    assert_eq(load64(rzp), 5, "D5 pairs: n");
+    assert_eq(load64(rzp + 8), 0, "D5 pairs: a bare null reads back 0 (it was the Str `null`)");
+    assert_eq(load64(rzp + 16), 6, "D5 pairs: m");
+    assert_eq(str_eq(r_json(rzp), jz), 1, "D5 pairs: the 0 re-encodes as null, identically");
+    var jm = str_from("{\"name\":null,\"conductivity\":401.0}");
+    var mps = Mat_from_json_str(str_data(jm));
+    var mpp = Mat_from_json(bayan_json_parse(jm));
+    assert_eq(load64(mps), 0, "D5 the repro's output, scanner: name 0");
+    assert_eq(load64(mpp), 0, "D5 the repro's output, pairs: name 0");
+    assert_eq(str_eq(mat_json(mps), jm), 1, "D5 the repro's output round-trips through the scanner");
+    assert_eq(str_eq(mat_json(mpp), jm), 1, "D5 the repro's output round-trips through the pairs form");
+    var jw = str_from("{\"n\":1,\"s\" :  null  ,\"m\":2}");
+    assert_eq(load64(R_from_json_str(str_data(jw)) + 8), 0, "D5 scanner: a bare null between spaces is 0");
+    assert_eq(load64(R_from_json(bayan_json_parse(jw)) + 8), 0, "D5 pairs: a bare null between spaces is 0");
+    var jt = str_from("{\"n\":1,\"s\":null}");
+    assert_eq(load64(R_from_json_str(str_data(jt)) + 8), 0, "D5 scanner: a bare null closing the object is 0");
+    assert_eq(load64(R_from_json(bayan_json_parse(jt)) + 8), 0, "D5 pairs: a bare null closing the object is 0");
+    dec_r(str_from("{\"n\":3,\"s\":\"null\",\"m\":4}"), "null", 4, 3, 4, "D5 a quoted \"null\" stays the four-byte string");
+    round_r("null", 4, "{\"n\":5,\"s\":\"null\",\"m\":6}", "D5 the Str `null` is written quoted and comes back the string");
+    # The scanner takes a key's LAST value (as for every field type); a later bare null is that 0.
+    # (bayan's pairs form refuses a document with a duplicate key — 1.11.1.)
+    assert_eq(load64(R_from_json_str("{\"n\":1,\"s\":\"x\",\"s\":null,\"m\":2}") + 8), 0,
+      "D5 scanner: a key read twice, the later bare null is 0 (it kept \"x\")");
+    var rdx = R_from_json_str("{\"n\":1,\"s\":null,\"s\":\"x\",\"m\":2}");
+    chk_r(rdx, "x", 1, 1, 2, "D5 scanner: a key read twice, the later string wins over the null");
+
     return assert_summary();
 }

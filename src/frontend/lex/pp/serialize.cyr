@@ -359,9 +359,11 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
                         # escapes as written, so storing `v` itself (6.3.24..6.7.9, a borrow) kept
                         # `\"` / `\n` / `\u0001` raw; the field is now a FRESH Str of the unescaped
                         # bytes (str_json_unescape, as the scanner). CHANGELOG [6.7.10]
-                        op = op + PP_EMIT_STR(out, op, "if (v != 0) { store64(ptr + ");
-                        op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
-                        op = op + PP_EMIT_STR(out, op, ", str_json_unescape(str_data(v), str_len(v))); }\n");
+                        # 6.7.19's D5 (the user, 2026-12-11): a bare `null` is 0, as in the scanner
+                        # and for a cstring (PP_DNULL_PAIRS); it gave the four-byte Str `null`, which
+                        # T_to_json then wrote as the string. A quoted "null" stays the string.
+                        # issues/2026-11-11-derive-writer-faults-on-a-zero-str-field.md, CHANGELOG [6.7.19]
+                        op = PP_DNULL_PAIRS(out, op, load64(S + 0x200000 + fi * 8), "str_json_unescape");
                     } else { if (fj_prim > 0) {
                             op = op + PP_EMIT_STR(out, op, "if (v != 0) { store");
                             op = op + PP_EMIT_INT(out, op, fj_prim);
@@ -574,9 +576,13 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
                         # through lib/str.cyr's str_json_unescape — every RFC 8259 escape, `\uHHHH`
                         # as UTF-8 (6.7.10, the user's decision: through 6.7.9 only `\n \t \r` were
                         # decoded and any other escape kept its letter, so `\u0001\b` read
-                        # `u0001b`). Any other value leaves the field 0, as before. CHANGELOG [6.7.10]
+                        # `u0001b`). CHANGELOG [6.7.10]
+                        # A bare `null` stores 0 (6.7.19's D5, PP_DNULL_SCAN: for a key read twice, a
+                        # later `null` kept the earlier string); any other value leaves the field as
+                        # it was. CHANGELOG [6.7.19]
                         op = PP_DQSTR_SCAN(out, op, load64(S + 0x200000 + fi * 8), "str_json_unescape");
-                        op = op + PP_EMIT_STR(out, op, "\n");
+                        op = PP_DNULL_SCAN(out, op, load64(S + 0x200000 + fi * 8));
+                        op = op + PP_EMIT_STR(out, op, " }\n");
                     } else { if (fjp > 0) {
                             # Primitive integer: parse decimal + width-correct store.
                             op = op + PP_EMIT_STR(out, op, "_neg = 0; if (load8(json + _p) == 45) { _neg = 1; _p = _p + 1; }\n");

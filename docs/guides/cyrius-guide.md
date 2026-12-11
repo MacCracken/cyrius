@@ -4597,9 +4597,11 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
 - **`Str`** decodes every escape the same way in both decoders, into a fresh `Str` whose length
   counts a decoded U+0000. Through 6.7.9 the scanner decoded only `\n` `\t` `\r` and kept the letter
   of every other escape (`"\u0001\b"` read `u0001b`), and the pairs form stored bayan's value
-  itself — every escape raw, and a borrow into the parsed document rather than a copy. A 0 `Str`
-  (what a document without the field decodes to) is written `null` (6.7.19; through 6.7.18
-  `T_to_json` faulted on it, reading the 0 as a `Str`).
+  itself — every escape raw, and a borrow into the parsed document rather than a copy. As for a
+  `cstring`, a 0 `Str` is `null` and back (6.7.19): a 0 field (what a document without the field
+  decodes to) is written `null`, and a bare `null` decodes to 0 in both decoders; a quoted `"null"`
+  is the four-byte string. Through 6.7.18 `T_to_json` faulted on a 0 `Str`, and the pairs form
+  read a bare `null` as the four-byte string.
 
 A **nested `#derive`d struct** decodes in both decoders: the scanner decodes the object through
 the inner struct's own `T_from_json_str` and copies it in place, as the pairs form does. A nested
