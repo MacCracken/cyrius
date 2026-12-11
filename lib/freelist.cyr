@@ -366,10 +366,10 @@ fn fl_poison_byte(): i64 { return poison_fill(); }
 # v6.5.29 — REDZONE + QUARANTINE. `.28` shipped the alloc-side FILL and deferred these two,
 # stating that a free-side poison "needs the block's original size, and the size-class path
 # stores only its class". ⛔ That reasoning was wrong and it is worth recording why, because
-# it deferred the more valuable half of the filing: the class DOES yield the block's capacity
-# (`_fl_block_size(cls) - 16`), and filling the WHOLE capacity on free is not merely possible,
-# it is strictly SAFER than filling the requested size — it cannot leave a live tail unpoisoned.
-# Quarantine needed no size at all.
+# it deferred the more valuable half of the filing (shipped in CHANGELOG [6.5.29]): the class
+# DOES yield the block's capacity (`_fl_block_size(cls) - 16`), and filling the WHOLE capacity
+# on free is not merely possible, it is strictly SAFER than filling the requested size — it
+# cannot leave a live tail unpoisoned. Quarantine needed no size at all.
 #
 # The redzone genuinely does need the requested size, and the class table has ZERO slack
 # (`_fl_class(16) = 0`, capacity exactly 16), so poison mode BUMPS THE CLASS: it classifies
