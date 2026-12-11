@@ -28,12 +28,16 @@
 #       PROT_NONE page, where a read at buf[len] is a SIGSEGV, and inside a larger buffer whose
 #       bytes after len (`1]}"e5,`) would change the answer if read; the answers must agree. The
 #       parsers read through bounds-checked slices (1.11.1), so a read past len there is a trap.
+#   (f) with every public option on (1.11.3), the two descents still agree; a document the defaults
+#       accept is accepted with the same serialisation; and one only the options accept was refused
+#       for a reason an option answers ("duplicate key", "number out of range", "nesting too deep"),
+#       and its serialisation parses back, under the same options, to itself.
 #
 # xorshift64, each iteration seeded from its index, so every iteration replays alone. The heap is
 # rewound before every document. `cyrius fuzz` runs it plain; it also passes under --poison,
 # --poison=ab and --bounds.
 
-# 6.7.18: bayan 1.11.1's tests/json_parsers.fcyr (release commit 965298d), run against the vendored
+# 6.7.19: bayan 1.11.3's tests/json_parsers.fcyr (tag 1.11.3 @ 12ffad7), run against the vendored
 # lib/bayan.cyr; only its includes differ (bayan's own reads src/dtoa.cyr and src/json.cyr).
 
 include "lib/syscalls.cyr"
@@ -299,6 +303,8 @@ fn fz_mutate(len): i64 {
 var g_keys = 0;
 var g_vals = 0;
 var g_isum = 0;
+# Documents accepted only with the options on: 0 at the end would mean (f) checked nothing.
+var g_opt_only = 0;
 fn cb_key(ctx, k): i64 { g_keys = g_keys + 1; return 0; }
 fn cb_val1(ctx): i64 { g_vals = g_vals + 1; return 0; }
 fn cb_val2(ctx, v): i64 { g_vals = g_vals + 1; return 0; }
@@ -353,6 +359,37 @@ fn fz_parse(buf, len, r): i64 {
     return 0;
 }
 
+# (f), on the document at the fence. `def_v` and `def_msg` are the defaults' tree and message, and
+# `def_s` the tree's serialisation.
+fn fz_check_opts(len, def_v, def_msg, def_s): i64 {
+    var opts = JSON_OPT_KEEP_DUPLICATES | JSON_OPT_KEEP_OUT_OF_RANGE;
+    var ps[_JP_STATE_SIZE];
+    var v = bayan_json_v_parse_opts_a(default_alloc(), &ps, g_fence - len, len, opts, 1024);
+    var rc = bayan_json_stream_parse_opts(g_fence - len, len, g_h, opts, 1024);
+    if ((v == 0) != (rc != 0)) { return fz_fail("(f) with options, the tree and stream disagree on acceptance", len); }
+    if (v == 0) {
+        if (def_v != 0) { return fz_fail("(f) the options refuse what the defaults accept", len); }
+        if (streq(bayan_json_state_error(&ps), bayan_json_last_error()) != 1) {
+            return fz_fail("(f) with options, the tree and stream refuse with different messages", len);
+        }
+        return 1;
+    }
+    var s1 = bayan_json_v_build(v);
+    if (def_v != 0) {
+        if (str_eq(s1, def_s) != 1) { return fz_fail("(f) the options change a document the defaults accept", len); }
+        return 1;
+    }
+    if (streq(def_msg, "duplicate key") == 0 && streq(def_msg, "number out of range") == 0
+        && streq(def_msg, "nesting too deep") == 0) {
+        return fz_fail("(f) the options accept what no option answers", len);
+    }
+    var back = bayan_json_v_parse_opts(&ps, str_data(s1), str_len(s1), opts, 1024);
+    if (back == 0) { return fz_fail("(f) the serialisation does not parse under the options", len); }
+    if (str_eq(bayan_json_v_build(back), s1) != 1) { return fz_fail("(f) the serialisation does not round-trip", len); }
+    g_opt_only = g_opt_only + 1;
+    return 1;
+}
+
 # The properties, on the document in g_doc[0, len).
 fn fz_check(len): i64 {
     var ra: i64[8];
@@ -377,6 +414,8 @@ fn fz_check(len): i64 {
     if ((tv == 0) != (load64(&ra + 24) != 0)) { return fz_fail("(b) the tree and stream parsers disagree on acceptance", len); }
     if (tv == 0 && streq(load64(&ra + 8), load64(&ra + 32)) != 1) { return fz_fail("(b) the tree and stream parsers refuse with different messages", len); }
     if (load64(&ra + 48) != 1) { return fz_fail("(b) the stream's events do not match the tree", len); }
+    # (f) under every option.
+    fz_check_opts(len, tv, load64(&ra + 8), load64(&ra + 16));
     if (tv == 0) { return 1; }
     # (c) the serialisation parses back to itself.
     var s1 = load64(&ra + 16);
@@ -426,6 +465,7 @@ fn main(): i64 {
     bayan_json_stream_on(g_h, JS_EV_FLOAT, &cb_val2);
     bayan_json_stream_on(g_h, JS_EV_BOOL, &cb_val2);
     bayan_json_stream_on(g_h, JS_EV_INT, &cb_int);
+    bayan_json_stream_on(g_h, JS_EV_UINT, &cb_val2);
     var from = 0;
     var to = ITERS;
     if (argc() > 1) {
@@ -446,8 +486,11 @@ fn main(): i64 {
     }
     fz_say("json parsers fuzz: "); fz_num(to - from); fz_say(" documents ("); fz_num(accepted);
     fz_say(" accepted) through the tree, stream and flat parsers, each at a PROT_NONE page and");
-    fz_say(" inside a larger buffer; "); fz_num(g_bad); fz_say(" wrong\n");
+    fz_say(" inside a larger buffer, "); fz_num(g_opt_only); fz_say(" more under the options; ");
+    fz_num(g_bad); fz_say(" wrong\n");
     if (g_bad > 0) { return 1; }
+    # A full run that never met an options-only document checked half of (f).
+    if (to - from > 1 && g_opt_only == 0) { return 1; }
     return 0;
 }
 
