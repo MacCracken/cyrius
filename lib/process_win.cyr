@@ -643,12 +643,16 @@ fn _win_make_pipe(wr_out): i64 {
     return hRead;
 }
 
-# Drain a pipe read handle into buf (up to buflen). Returns bytes read.
+# Drain a pipe read handle into buf (up to buflen). Returns bytes read. Each ReadFile asks for at
+# most 1 GiB, as lib/io.cyr's _io_rw_chunk (this peer does not include io.cyr): its count is a
+# DWORD, so a `buflen` of 2^32 asked for 0 bytes and the capture ended empty. CHANGELOG [6.7.19]
 fn _win_drain(hRead, buf, buflen): i64 {
     var total = 0;
     var rgo = 1;
     while (rgo == 1) {
-        var n = sys_read(hRead, buf + total, buflen - total);
+        var want = buflen - total;
+        if (want > 1073741824) { want = 1073741824; }
+        var n = sys_read(hRead, buf + total, want);
         if (n <= 0) { rgo = 0; }
         else {
             total = total + n;

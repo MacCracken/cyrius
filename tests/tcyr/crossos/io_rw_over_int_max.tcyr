@@ -19,16 +19,52 @@
 #       The bound is larger than the 2 GiB buffer ON PURPOSE: the file holds 10 bytes, so 10 are
 #       written, and with each request capped at 1 GiB no request reaches past the buffer.
 # Measured before the fix: W, R and F all -22 / Err on ecb and ach; F 0 on cass and wine (the
-# wrapped count read as end of file); F -14 on pi and qemu-aarch64 (a 2^32 range past the
-# buffer's end); x86_64 Linux green throughout.
-# W, R and F skip BY NAME when the 2 GiB alloc is refused, and on cx, whose alloc() aborts loudly
-# on a request its guest break cannot grow to. CHANGELOG [6.7.19]
+# wrapped count read as end of file); x86_64 Linux green. On aarch64 Linux the one 2^32 request
+# reached past the buffer: F -14 (EFAULT) under qemu-aarch64 every run, and on pi when ASLR put
+# the buffer within 4 GiB of the address space's top.
+#
+# The same one-request shape in the capture readers, met while fixing it (6.7.19):
+#   P   a child's output captured by exec_capture_status into the 2 GiB buffer, then with a bound
+#       of 2^32: its bytes and its exit code (lib/process.cyr _proc_read_pipe; lib/process_win.cyr
+#       _win_drain)
+#   G   the regression harness (POSIX: Windows has no fork there): regression_exec_capture_status
+#       into the buffer and with a 2^32 bound (_regression_capture_read), regression_pipe_read_all
+#       on a pipe holding 3 bytes (both bounds), regression_pipe_write_all of 0x80000000 bytes to
+#       the null device
+# Measured before: every P and G row on ecb and ach (0 bytes captured, the child killed by the
+# SIGPIPE its reader's failed read caused: exit 141); P2 on cass and wine; green on x86_64 and pi.
+# The child is this test again: with an argument (P), or with CYRIUS_IORW_CHILD in the
+# environment the G verb hands it (that verb passes no arguments). It writes SAY and exits 73
+# before anything else runs, so it never takes the 2 GiB. qemu-user cannot exec that aarch64
+# copy here (no binfmt: exit 127), the same as every self-spawning crossos test; pi runs it.
+# W, R, F, P and G skip BY NAME when the 2 GiB alloc is refused, and on cx, whose alloc() aborts
+# loudly on a request its guest break cannot grow to (and which has no lib/args.cyr arm).
+# CHANGELOG [6.7.19]
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/io.cyr"
 include "lib/result.cyr"
 include "lib/assert.cyr"
+#ifndef CYRIUS_TARGET_CX
+include "lib/vec.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+include "lib/regression.cyr"
+#endif
+#endif
+#endif
+
+var SAY = "cyrius-io-rw-over-int-max\n";
+#ifndef CYRIUS_TARGET_CX
+args_init();
+if (argc() > 1 || getenv("CYRIUS_IORW_CHILD") != 0) {
+    sys_write(1, SAY, strlen(SAY));
+    syscall(60, 73);
+}
+#endif
 
 var N = 0x80000000;         # INT_MAX + 1, and ALLOC_MAX: the largest single alloc()
 var G4 = 0x100000000;       # 2^32: a DWORD count of 0
@@ -47,11 +83,11 @@ nul = "NUL";
 
 var b = 0;
 #ifdef CYRIUS_TARGET_CX
-println("  skip: cx: alloc() aborts on a 2 GiB request (the guest break cannot grow) — W, R, F not run");
+println("  skip: cx: alloc() aborts on a 2 GiB request (the guest break cannot grow) — W, R, F, P, G not run");
 #endif
 #ifndef CYRIUS_TARGET_CX
 b = alloc(N);
-if (b == 0) { println("  skip: alloc(0x80000000) refused on this host — W, R, F not run"); }
+if (b == 0) { println("  skip: alloc(0x80000000) refused on this host — W, R, F, P, G not run"); }
 #endif
 
 if (b != 0) {
@@ -94,6 +130,60 @@ if (b != 0) {
     assert_eq(memeq(b, "0123456789", 10), 1, "F3 the bytes");
     assert_eq(load8(b + 10), 0, "F3 NUL-terminated");
     xunlink(path);
+
+    #ifndef CYRIUS_TARGET_CX
+    test_group("P: a child's output captured into the 2 GiB buffer (exec_capture_status)");
+    var sl = strlen(SAY);
+    var pst[16];
+    var av = vec_new();
+    vec_push(av, argv(0));
+    vec_push(av, "say");
+    store64(b, 0);
+    assert_eq(exec_capture_status(av, b, N, &pst), sl, "P1 the child's bytes, bound 0x80000000");
+    assert_eq(memeq(b, SAY, sl), 1, "P1 the bytes");
+    assert_eq(load64(&pst), 73, "P1 the child's exit code");
+    store64(b, 0);
+    assert_eq(exec_capture_status(av, b, G4, &pst), sl, "P2 the child's bytes, bound 2^32");
+    assert_eq(memeq(b, SAY, sl), 1, "P2 the bytes");
+    assert_eq(load64(&pst), 73, "P2 the child's exit code");
+
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
+    test_group("G: the regression harness's capture readers and pipe pumps");
+    var envp[16];
+    store64(&envp, "CYRIUS_IORW_CHILD=1");
+    store64(&envp + 8, 0);
+    var gst[16];
+    store64(b, 0);
+    assert_eq(regression_exec_capture_status(argv(0), b, N, &envp, &gst), sl,
+      "G1 regression_exec_capture_status: the child's bytes, bound 0x80000000");
+    assert_eq(memeq(b, SAY, sl), 1, "G1 the bytes");
+    assert_eq(load64(&gst), 73, "G1 the child's exit code");
+    store64(b, 0);
+    assert_eq(regression_exec_capture_status(argv(0), b, G4, &envp, &gst), sl,
+      "G2 regression_exec_capture_status: the child's bytes, bound 2^32");
+    assert_eq(memeq(b, SAY, sl), 1, "G2 the bytes");
+    var pfd[16];
+    assert_eq(sys_pipe(&pfd), 0, "a pipe");
+    sys_write(load32(&pfd + 4), "hi\n", 3);
+    sys_close(load32(&pfd + 4));
+    assert_eq(regression_pipe_read_all(load32(&pfd), b, N, 0), 3,
+      "G3 regression_pipe_read_all: 3 bytes, bound 0x80000000");
+    sys_close(load32(&pfd));
+    assert_eq(sys_pipe(&pfd), 0, "another pipe");
+    sys_write(load32(&pfd + 4), "hi\n", 3);
+    sys_close(load32(&pfd + 4));
+    assert_eq(regression_pipe_read_all(load32(&pfd), b, G4, 0), 3,
+      "G4 regression_pipe_read_all: 3 bytes, bound 2^32");
+    sys_close(load32(&pfd));
+    var nfd = sys_open(nul, O_WRONLY, 0);
+    assert(nfd >= 0, "the null device opens for writing");
+    assert_eq(regression_pipe_write_all(nfd, b, N, 0), N,
+      "G5 regression_pipe_write_all: 0x80000000 bytes to the null device");
+    sys_close(nfd);
+    #endif
+    #endif
+    #endif
 }
 
 var r = assert_summary();

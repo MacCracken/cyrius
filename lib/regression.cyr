@@ -871,9 +871,11 @@ fn _regression_sigpipe_release(held): i64 {
     return 0;
 }
 
+# The unbounded path's chunk is at most 1 GiB (lib/io.cyr _io_rw_chunk): all `n` in one write was
+# a request Darwin refuses over INT_MAX (-EINVAL, 0 written). CHANGELOG [6.7.19]
 fn _regression_pipe_write_loop(fd, buf, n, timeout_ms): i64 {
     var written = 0;
-    var chunk_cap = n;
+    var chunk_cap = _io_rw_chunk(n);
     if (timeout_ms > 0) { chunk_cap = 4096; }   # PIPE_BUF — what POLLOUT actually promises
     while (written < n) {
         if (timeout_ms > 0) {
@@ -889,7 +891,8 @@ fn _regression_pipe_write_loop(fd, buf, n, timeout_ms): i64 {
 }
 
 # Drain `fd` into `buf` (at most `cap`), waiting at most `timeout_ms` for each next chunk.
-# Returns the bytes read.
+# Returns the bytes read. Each read asks for at most 1 GiB (lib/io.cyr _io_rw_chunk): a `cap` over
+# INT_MAX was one request Darwin refuses, and the drain read nothing. CHANGELOG [6.7.19]
 fn regression_pipe_read_all(fd, buf, cap, timeout_ms): i64 {
     var total = 0;
     var rgo = 1;
@@ -898,7 +901,7 @@ fn regression_pipe_read_all(fd, buf, cap, timeout_ms): i64 {
             if (_regression_poll_fd(fd, 1, timeout_ms) <= 0) { rgo = 0; }
         }
         if (rgo == 1) {
-            var n = sys_read(fd, buf + total, cap - total);
+            var n = sys_read(fd, buf + total, _io_rw_chunk(cap - total));
             if (n <= 0) { rgo = 0; }
             else {
                 total = total + n;
@@ -1130,12 +1133,14 @@ fn _regression_capture_open(prefix): i64 {
 # Read a capture back from the parent's own fd (`_regression_capture_open`) into `buf[0..buflen)`
 # and close it. The child wrote through a dup of it, so the shared offset sits at the end: seek to
 # 0 first. Returns the bytes read; 0 when the seek or a read fails (the verbs' "0 on failure").
+# Each read asks for at most 1 GiB (lib/io.cyr _io_rw_chunk; over INT_MAX Darwin refused the one
+# request, so the verbs answered 0). CHANGELOG [6.7.19]
 fn _regression_capture_read(fd, buf, buflen): i64 {
     var total = 0;
     var go = 1;
     if (xlseek(fd, 0, 0) != 0) { go = 0; }
     while (go == 1 && total < buflen) {
-        var n = sys_read(fd, buf + total, buflen - total);
+        var n = sys_read(fd, buf + total, _io_rw_chunk(buflen - total));
         if (n < 0) { total = 0; go = 0; }
         if (n == 0) { go = 0; }
         if (n > 0) { total = total + n; }
