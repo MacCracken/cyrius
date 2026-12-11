@@ -285,9 +285,9 @@ fn _amp_pw(S, a, e): i64 {
 # arithmetic on f's bits, warned), `*(&f) = 2.5` / `*(&f) += 1.0` store and add as floats (an f32 at its 4 bytes),
 # and `*(&b)` of a bool is a boolean — the bool overload, the bool checks (`_dst_fk_chk` / `_dst_fk_cop` name b, as
 # `b = v` / `b += v` do). A local (a parameter too) or a global. CHANGELOG [6.7.16]
-# 6.7.19: a closure's captured `f64` / `f32` too (`_amp_cew`) — its read is the float since 6.7.19 (`_cl_cap_float`),
-# so `*(&k)` is k, with k's type, reading and writing the closure's copy; any other capture keeps its word.
-# CHANGELOG [6.7.19]
+# 6.7.19: a closure's captured `f64` / `f32` / `bool` too (`_amp_cew`) — its read is the float since 6.7.19
+# (`_cl_cap_float`), a captured bool's a boolean since 6.7.3 — so `*(&k)` is k, with k's type, reading and writing the
+# closure's copy (`*(&b) = 5` refused naming b, as in the fn). CHANGELOG [6.7.19]
 fn _amp_ew(S, a, e): i64 {
     var b = _ie_unparen(S, a, e);
     if (_ie_pe != b + 2) { return 0; }
@@ -301,13 +301,15 @@ fn _amp_ew(S, a, e): i64 {
     }
     return _amp_gew(S, _findvar_core(S, noff));
 }
-# A captured scalar `f64` / `f32`'s kind (0x28 / 0x24), from enclosing slot `esl`'s snapshot as `_amp_lew` reads a
-# local's (no pointer, no span, no array element), else 0. 6.7.19
+# A captured scalar's kind from enclosing slot `esl`'s snapshot, as `_amp_lew` reads a local's (no pointer, no span, no
+# array element): a `bool` 0x68 (bit 58 of its depth word, the mark `_cl_cap_load` stamps), an `f64` / `f32` 0x28 /
+# 0x24, else 0. CHANGELOG [6.7.19]
 fn _amp_cew(esl): i64 {
     if (esl < 0) { return 0; }
     if (_cl_snap_ptrp(esl) != 0) { return 0; }
     if (_cl_snap_span(esl) != 0) { return 0; }
     if (_cl_snap_aew(esl) != 0) { return 0; }
+    if (((L64(_cl_snap + _cl_snap_n * 8 + esl * 8) >> 58) & 1) == 1) { return 0x68; }
     return _amp_fkl(_cl_snap_type(esl));
 }
 # A scalar local's kind when it is an `i8`..`i32` / `u8`..`u32` — SLTYPE 1 / 2 / 4, signed by its negative

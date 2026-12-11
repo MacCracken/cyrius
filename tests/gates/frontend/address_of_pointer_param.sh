@@ -37,7 +37,9 @@
 #      before) on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm) and PE (wine); T's amp_float_* rows carry its
 #      shapes. R5d (x86_64, compile only): through `*(&b)` of a bool the bool checks name b — `*(&b) = 5` "cannot assign
 #      a value that is not a bool to bool 'b'", `*(&b) += 1` "compound assignment to bool 'b' is refused" — and `*(&f) =
-#      3` of an f64 warns "an integer stored into an f64/f32 slot", as `b = 5`, `b += 1` and `f = 3` do (it built clean)
+#      3` of an f64 warns "an integer stored into an f64/f32 slot", as `b = 5`, `b += 1` and `f = 3` do (it built clean).
+#      R5e (6.7.19, x86_64, compile only): the same three in a closure, of a captured bool b and f64 f — refused / warned
+#      naming b / f as in the fn (`*(&b) = 5` and `*(&b) += 1` built clean: a captured bool's `*(&b)` was the env word)
 #   R6 6.7.16 — issues/archived/2026-10-19-signed-narrow-global-declared-after-top-level-statement-reads-zero-extended.md,
 #      the filed repro verbatim: a signed i16 / i32 / i8 global declared after the first top-level statement reads
 #      sign-extended, as one in the declaration zone — prints `-2 -2 -2` (`65534 4294967294 254` before) on x86_64,
@@ -88,6 +90,11 @@
 #   M8  (2026-10-21) `_dyn_amp_name` answers -1 (`*(&b)` as a dyn source refused again) -> RED 7: T on all 7 legs
 #                                                    (row_amp_float_dyn's sources refused "cannot form dyn AfNum": it did
 #                                                    not build)
+#   M9  (2026-12-11) `_amp_cew` without its bool arm (6.7.19's captured-bool fix reverted; CYCC = the mutant, the
+#                                                    tree restored) -> RED 6: R5e (built, rc 0); T on x86_64 (default,
+#                                                    IR=1, IR=3, DCE) and PE (row_amp_bool_capture refused "not a bool":
+#                                                    it did not build) — the aarch64 / cx legs, built by the mutant from
+#                                                    the restored tree, are fixed compilers
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -296,6 +303,33 @@ else
     if [ "$ne" = 2 ]; then ok "R5d: exactly 2 errors"; else bad "R5d: $ne errors, want 2"; fi
 fi
 
+echo "R5e. 6.7.19: in a closure, through \`*(&b)\` / \`*(&f)\` of a captured bool / f64 the store checks of b / f (x86_64, compile only)"
+cat > "$D/fampc.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+fn main(): i64 {
+    var b: bool = true;
+    var f: f64 = 1.5;
+    var c = |z| { *(&b) = 5; return 0; };
+    var d = |z| { *(&b) += 1; return 0; };
+    var e = |z| { *(&f) = 3; return 0; };
+    return fncall1(c, 0) + fncall1(d, 0) + fncall1(e, 0);
+}
+syscall(60, main());
+EOF
+rc=0; "$CC" < "$D/fampc.cyr" > "$D/fampc" 2> "$D/fampc.err" || rc=$?
+if [ "$rc" -eq 0 ]; then bad "R5e: built (rc 0), want the two bool refusals"
+else
+    if grep -qF "6:27: cannot assign a value that is not a bool to bool 'b'" "$D/fampc.err"; then ok "R5e: a closure's *(&b) = 5 refused, naming b"
+    else bad "R5e: a closure's *(&b) = 5 not refused by name: $(grep -m1 '^error' "$D/fampc.err")"; fi
+    if grep -qF "7:28: compound assignment to bool 'b' is refused" "$D/fampc.err"; then ok "R5e: a closure's *(&b) += 1 refused, naming b"
+    else bad "R5e: a closure's *(&b) += 1 not refused by name: $(grep '^error' "$D/fampc.err" | sed -n 2p)"; fi
+    if grep -qF "8:28: an integer stored into an f64/f32 slot keeps its integer bits" "$D/fampc.err"; then ok "R5e: a closure's *(&f) = 3 warns as f = 3"
+    else bad "R5e: a closure's *(&f) = 3 did not warn: $(grep -m1 'warning' "$D/fampc.err")"; fi
+    ne=$(grep -c '^error' "$D/fampc.err" || true)
+    if [ "$ne" = 2 ]; then ok "R5e: exactly 2 errors"; else bad "R5e: $ne errors, want 2"; fi
+fi
+
 echo "R6. 6.7.16: the filed repro verbatim — a signed narrow global declared after a top-level statement reads sign-extended (\`-2 -2 -2\`; \`65534 4294967294 254\` before)"
 cat > "$D/sglob.cyr" <<'EOF'
 include "lib/syscalls.cyr"
@@ -431,4 +465,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — \`&q\` of a \`q: *P\` parameter is its slot: the filed repro (R1) and size probe (R2) on x86_64 / IR / aarch64 / cx / PE, the #naked halves (N), \`*(&pi) += 1\` steps the element (R3), \`*(&GQ)\` of a narrow global reads its width (R4), \`*(&f)\` of a float is f (R5 / R5d), a signed narrow global after a statement reads signed (R6), a narrow parameter is narrowed (R7), and $N + $N2 rows (T / T2) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — \`&q\` of a \`q: *P\` parameter is its slot: the filed repro (R1) and size probe (R2) on x86_64 / IR / aarch64 / cx / PE, the #naked halves (N), \`*(&pi) += 1\` steps the element (R3), \`*(&GQ)\` of a narrow global reads its width (R4), \`*(&f)\` of a float is f (R5 / R5d) and of a captured bool / f64 in a closure (R5e), a signed narrow global after a statement reads signed (R6), a narrow parameter is narrowed (R7), and $N + $N2 rows (T / T2) on x86_64 / IR / DCE / aarch64 / cx / PE"

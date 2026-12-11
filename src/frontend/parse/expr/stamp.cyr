@@ -431,13 +431,23 @@ fn _bx_dest(S, noff): i64 {
 # boolean looks the destination up.
 fn _bx_asg(S, noff, ti): i64 {
     if (_BX_IS(S) == 1) { return 0; }
-    if (_agc_ovr_is(noff) == 1) { return 0; }   # 6.7.11: the `*p = v` destination is a struct
     if (_bx_dest(S, noff) == 0) { return 0; }
+    return _bx_asg_b(S, noff, ti);
+}
+# `_bx_asg` into a destination already known to be a bool: `*(&b) = v`, whose b `_amp_ew` resolved as a read does — a
+# local, a closure's capture (which `_bx_dest` does not look up), a global. CHANGELOG [6.7.19]
+fn _bx_asg_b(S, noff, ti): i64 {
+    if (_BX_IS(S) == 1) { return 0; }
+    if (_agc_ovr_is(noff) == 1) { return 0; }   # 6.7.11: the `*p = v` destination is a struct
     return _bx_refuse(S, ti, "cannot assign a value that is not a bool to bool ", noff, 0, 0 - 1);
 }
 # `b += e;` and the other nine — under the decision always a write of a non-boolean.
 fn _bx_compound(S, noff): i64 {
     if (_bx_dest(S, noff) == 0) { return 0; }
+    return _bx_compound_b(S, noff);
+}
+# `_bx_compound` of a destination known to be a bool (`*(&b) OP= v`, as `_bx_asg_b`). CHANGELOG [6.7.19]
+fn _bx_compound_b(S, noff): i64 {
     return _bx_refuse(S, GTI(S), "compound assignment to bool ", noff, " is refused - its result is not a bool (write `b = b && c`, `b = !b`)", 0 - 1);
 }
 # ── fns (6.7.3): GFLG bit 4096 = declared `: bool`; bits 8192 << k = element k of a multi-value

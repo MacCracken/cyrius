@@ -3060,8 +3060,10 @@ a local, a parameter or a global, in a fn, a for step and at top level. ⚠ Thro
 was the untyped word: `*(&f) + 1.0` added the two bit patterns as integers (warned *integer arithmetic with an f64
 right operand*), and `*(&b)` was an integer, refused into a bool and as a dyn source. `*(&k)` of a closure's captured
 `f64` / `f32` k is k too, since 6.7.19 (*Closures*: a captured float is that float): `*(&k) + 1.0` is a float add on the
-closure's copy, `*(&k) += 1.0` adds as a float; through 6.7.18 it was the env word, as the capture's own read was. Any
-other capture keeps its env word.
+closure's copy, `*(&k) += 1.0` adds as a float; through 6.7.18 it was the env word, as the capture's own read was. So is
+`*(&b)` of a captured `bool` b (6.7.19): a boolean — a bool argument and a bool declaration take it — and `*(&b) = 5` /
+`*(&b) += 1` are refused naming b, as in the fn; through 6.7.18 it was the env word, an integer (refused into a bool, and
+the stores built clean). Any other capture keeps its env word.
 **`*(&t)` of an inline `Str` is `t`** (6.7.16, the user's
 decision D71, 2026-10-20): wherever a `Str` value is taken, `*(&t)` / `*&t` is t's header's address, as `t` is (see
 *An inline `Str` passes its header*) — `var h: Str = *(&t);` (and the untyped `var h = *(&t);`) is a second handle on t's header,
