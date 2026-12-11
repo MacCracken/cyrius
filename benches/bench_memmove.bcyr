@@ -1,0 +1,51 @@
+# bench_memmove.bcyr — memmove (lib/string.cyr, 6.7.19) against the hand-rolled backward byte
+# loop consumers wrote before it existed, shifting a buffer right by one byte (dst = src + 1, the
+# overlap a byte-forward memcpy smears) at 64 B and 4 KiB: the proposal's table
+# (docs/development/proposals/archived/2026-10-14-memmove.md). The shift-left rows time the
+# forward pass.
+
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/bench.cyr"
+
+var _mb_buf = 0;
+
+# The consumers' gap-opening loop: one byte per iteration, from the end.
+fn _mb_byteloop(dst, src, n) {
+    var i = n;
+    while (i > 0) {
+        i = i - 1;
+        store8(dst + i, load8(src + i));
+    }
+    return dst;
+}
+
+fn work_byteloop_64() { _mb_byteloop(_mb_buf + 1, _mb_buf, 64); return 0; }
+fn work_memmove_64() { memmove(_mb_buf + 1, _mb_buf, 64); return 0; }
+fn work_memmove_left_64() { memmove(_mb_buf, _mb_buf + 1, 64); return 0; }
+fn work_byteloop_4k() { _mb_byteloop(_mb_buf + 1, _mb_buf, 4096); return 0; }
+fn work_memmove_4k() { memmove(_mb_buf + 1, _mb_buf, 4096); return 0; }
+fn work_memmove_left_4k() { memmove(_mb_buf, _mb_buf + 1, 4096); return 0; }
+
+fn _mb_row(all, name, fp, n) {
+    var b = bench_new(name);
+    bench_run(b, fp, n);
+    vec_push(all, b);
+    return 0;
+}
+
+alloc_init();
+_mb_buf = alloc(4160);
+memset(_mb_buf, 0x5a, 4160);
+var all = vec_new();
+_mb_row(all, "memmove/byteloop_64", &work_byteloop_64, 10000);
+_mb_row(all, "memmove/memmove_64", &work_memmove_64, 10000);
+_mb_row(all, "memmove/memmove_left_64", &work_memmove_left_64, 10000);
+_mb_row(all, "memmove/byteloop_4k", &work_byteloop_4k, 2000);
+_mb_row(all, "memmove/memmove_4k", &work_memmove_4k, 2000);
+_mb_row(all, "memmove/memmove_left_4k", &work_memmove_left_4k, 2000);
+bench_report_all(all);
+sys_exit(0);

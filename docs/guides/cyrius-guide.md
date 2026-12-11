@@ -9001,7 +9001,8 @@ include "lib/string.cyr"
 strlen(s)              # Length of null-terminated string
 streq(a, b)            # Compare strings (1=equal, 0=not)
 memeq(a, b, n)         # Compare n bytes
-memcpy(dst, src, n)    # Copy n bytes
+memcpy(dst, src, n)    # Copy n bytes (the ranges must not overlap)
+memmove(dst, src, n)   # Copy n bytes, any overlap (6.7.19)
 memset(dst, val, n)    # Fill n bytes
 memchr(s, c, n)        # Find byte in buffer (-1 if not found)
 strchr(s, c)           # Find byte in string (-1 if not found)
@@ -9022,7 +9023,7 @@ the base it names (6.7.11; it reached the undefined sibling, which trapped under
 ## Standard Libraries
 
 ```
-include "lib/string.cyr"  # strlen, streq, memcpy, memset, memchr, strchr, print_num, println
+include "lib/string.cyr"  # strlen, streq, memcpy, memmove, memset, memchr, strchr, print_num, println
 include "lib/alloc.cyr"   # alloc_init, alloc, alloc_reset, alloc_used (bump allocator)
                           # + arenas (arena_new/_growable, arena_alloc, arena_reset, arena_free)
                           # + the allocator vtable (allocator_new, alloc_via/realloc_via/free_via/reset_via)

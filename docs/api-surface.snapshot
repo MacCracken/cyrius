@@ -4577,6 +4577,7 @@ string::atoi/1
 string::memchr/3
 string::memcpy/3
 string::memeq/3
+string::memmove/3
 string::memset/3
 string::print_num/1
 string::println/1

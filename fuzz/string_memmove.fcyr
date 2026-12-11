@@ -1,0 +1,71 @@
+# Fuzz: memmove (lib/string.cyr, 6.7.19) — a random length, a random source and a random
+# destination inside ONE buffer, so the ranges overlap in either direction at any distance (or
+# not at all), checked byte for byte against a copy made through a separate scratch buffer. The
+# whole buffer is compared, so a byte written outside dst[0..n) fails too, and the returned
+# pointer must be dst. A mismatch exits 1 in the case, and fuzz/fz_driver.cyr names the case and
+# its seed (FZ_CASE=<k> reruns it alone).
+
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "fuzz/fz_driver.cyr"
+
+var _mv_cap = 1024;
+var _mv_buf = 0;    # the buffer memmove runs in
+var _mv_want = 0;   # what it must hold afterwards
+var _mv_tmp = 0;    # the separate scratch copy of the source range
+
+fn _mv_case(k) {
+    var cap = _mv_cap;
+    var i = 0;
+    while (i < cap) { store8(_mv_buf + i, fz_below(256)); i = i + 1; }
+    # Mostly short lengths (every head / tail split), sometimes long ones.
+    var n = fz_below(40);
+    if (fz_one_in(4) == 1) { n = fz_below(cap + 1); }
+    var srco = fz_below(cap - n + 1);
+    var dsto = fz_below(cap - n + 1);
+    # A third of the cases pin the distance near the chunk size, either way.
+    if (fz_one_in(3) == 1) {
+        var d = fz_below(19) - 9;
+        if (srco + d >= 0 && srco + d + n <= cap) { dsto = srco + d; }
+    }
+    i = 0;
+    while (i < cap) { store8(_mv_want + i, load8(_mv_buf + i)); i = i + 1; }
+    i = 0;
+    while (i < n) { store8(_mv_tmp + i, load8(_mv_buf + srco + i)); i = i + 1; }
+    i = 0;
+    while (i < n) { store8(_mv_want + dsto + i, load8(_mv_tmp + i)); i = i + 1; }
+    var r = memmove(_mv_buf + dsto, _mv_buf + srco, n);
+    var bad = 0;
+    if (r != _mv_buf + dsto) { bad = 1; }
+    i = 0;
+    while (i < cap) {
+        if (load8(_mv_buf + i) != load8(_mv_want + i)) { bad = 1; }
+        i = i + 1;
+    }
+    if (bad == 1) {
+        print("memmove fuzz: dst ", 18);
+        fmt_int(dsto);
+        print(" src ", 5);
+        fmt_int(srco);
+        print(" n ", 3);
+        fmt_int(n);
+        print(" differs from the scratch-buffer copy\n", 38);
+        sys_exit(1);
+    }
+    fz_mix(n);
+    fz_mix(dsto - srco);
+    fz_mix_bytes(_mv_buf, cap);
+    return 0;
+}
+
+alloc_init();
+_mv_buf = alloc(_mv_cap);
+_mv_want = alloc(_mv_cap);
+_mv_tmp = alloc(_mv_cap);
+var _ec = fz_run("memmove fuzz", 20000, &_mv_case);
+sys_exit(_ec);
