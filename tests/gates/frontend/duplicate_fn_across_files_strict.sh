@@ -14,20 +14,26 @@
 # Axis 1 (the compiler, raw, both modes): the cross-file pair; one file's redefinition; the private
 # split (either side); an arity or a call-signature mismatch is that one error, under --strict with
 # no warning and no strict error beside it; include-once (one spelling twice) and two spellings of
-# one file (`a.cyr` / `./a.cyr`); the main source against an included file; a forward call's
+# one file (`a.cyr` / `./a.cyr`, `d/../a.cyr`, and `sub/a2.cyr` beside `a2.cyr` reached through the
+# entry's `#@incdir` — one file is the path each include OPENS; a CWD `a2.cyr` is another file and is
+# refused); the main source against an included file; a forward call's
 # placeholder; a one-file redefinition followed by another file's; three files (two errors); a
 # generic fn, an impl method and a `mod` fn; --strict on a clean program is byte-identical; only the
 # whole word `--strict` sets it (`--strictly`, `--strict-pin` do not).
 # Axis 2 (cyrius build): the filed repro VERBATIM (the default: the warning, `= 2`, exit 1 — the
 # decided default), then in its project `cyrius build --strict`, `[build] strict = true`,
-# `strict = false` + `--strict` (the argument wins), `--print-config`, and a mistyped value.
+# `strict = false` + `--strict` (the argument wins), `--print-config`, and a mistyped value; a project
+# whose src/b.cyr includes "a.cyr" (resolved beside the entry) while src/main.cyr includes "src/a.cyr":
+# one file, warned under --strict (B7); with a CWD a.cyr that include opens another file: refused (B7b).
 # Every fork's argv arm is held by tests/gates/toolchain/fork_flag_parity.sh's strict rows.
 #
 # MUTATIONS (scratch copies of src/, 6.7.19): `_fn_dup_xfile` answering 0 -> RED R2 R5s R6 R9 R11
 # R12 R13a-c B2 B3 B4 (32 checks; the pre-fix compiler reds the same); the main.cyr `--strict` arm
 # deleted -> RED the same (the flag never set); `_fm_same_fid` answering 0 past `a == b` -> RED R8;
 # `_fn_dup_strict`'s call after `_dsg_check` deleted -> RED R2 R9 R11 R12 R13a-c B2-B4 (the warning
-# withheld and nothing in its place: rc 0, silent).
+# withheld and nothing in its place: rc 0, silent). 6.7.19 review: `_fm_same_fid` comparing the folded
+# SPELLINGS again (`_fm_resolve` copying `p` as written) -> RED R8c B7 (the incdir alias refused as two
+# files); `_fm_canon` without its `..` arm -> RED R8b.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: duplicate_fn_across_files_strict: cannot cd to $ROOT"; exit 1; }
@@ -72,6 +78,11 @@ w gen.cyr  'include "ga.cyr"\ninclude "gb.cyr"\nsyscall(60, gid(4));\n'
 w imp.cyr  'include "ia.cyr"\ninclude "ib.cyr"\nvar p = P { 7 };\nsyscall(60, p.get());\n'
 w mod.cyr  'include "ma.cyr"\ninclude "mb.cyr"\nsyscall(60, m_h());\n'
 w clean.cyr 'include "a.cyr"\nfn add(x, y): i64 { return x + y; }\nsyscall(60, add(f(), 41));\n'
+mkdir -p "$D/d" "$D/sub"
+w dotdot.cyr 'include "a.cyr"\ninclude "d/../a.cyr"\nsyscall(60, f());\n'
+w sub/a2.cyr 'fn f(): i64 { return 1; }\n'
+w sub/b2.cyr 'include "a2.cyr"\nfn g(): i64 { return f() + 1; }\n'
+w incd.cyr '#@incdir sub\ninclude "sub/a2.cyr"\ninclude "sub/b2.cyr"\nsyscall(60, g());\n'
 
 # run <file> <flag|-> : RC, RUN (the program's exit, or "none" when nothing was written), ERR
 run() {
@@ -105,6 +116,13 @@ SG='error:bf.cyr:1:1: duplicate fn '"'"'f'"'"' disagrees about its return type w
 F=sg.cyr;   run $F --strict;  want "R6 a return-type mismatch, --strict: the signature error alone" 1 none "$SG"
 F=once.cyr; run $F --strict;  want "R7 one spelling included twice (include-once), --strict: no duplicate at all" 0 1 ''
 F=spel.cyr; run $F --strict;  want "R8 one file under three spellings (a.cyr, ./a.cyr, .//a.cyr), --strict: one file, warned" 0 1 "warning:./a.cyr:1:1: duplicate fn 'f' (last definition wins; first defined in a.cyr)\nwarning:.//a.cyr:1:1: duplicate fn 'f' (last definition wins; first defined in ./a.cyr)\n"
+CYRIUS_ALLOW_PARENT_INCLUDES=1; export CYRIUS_ALLOW_PARENT_INCLUDES
+F=dotdot.cyr; run $F --strict; want "R8b one file as a.cyr and d/../a.cyr, --strict: one file, warned" 0 1 "warning:d/../a.cyr:1:1: duplicate fn 'f' (last definition wins; first defined in a.cyr)\n"
+unset CYRIUS_ALLOW_PARENT_INCLUDES
+F=incd.cyr; run $F --strict;  want "R8c sub/a2.cyr, and a2.cyr reached through the entry's #@incdir, --strict: one file, warned" 0 2 "warning:a2.cyr:1:1: duplicate fn 'f' (last definition wins; first defined in sub/a2.cyr)\n"
+w a2.cyr 'fn f(): i64 { return 7; }\n'
+F=incd.cyr; run $F --strict;  want "R8d a CWD a2.cyr too (the include opens it, CWD first), --strict: two files, refused" 1 none "error:a2.cyr:1:1: duplicate fn 'f' is defined in sub/a2.cyr and a2.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)\n"
+rm -f "$D/a2.cyr"
 F=src.cyr;  run $F -;         want "R9d the main source against a.cyr, default: warned" 0 5 "warning:<source>:2:1: duplicate fn 'f' (last definition wins; first defined in a.cyr)\n"
 F=src.cyr;  run $F --strict;  want "R9 the main source against a.cyr, --strict: refused" 1 none "error:<source>:2:1: duplicate fn 'f' is defined in a.cyr and <source>: under --strict two files may not define one public fn (rename one, or make it private to its file)\n"
 F=fw.cyr;   run $F --strict;  want "R10 a forward call's placeholder then one definition, --strict: silent" 0 2 ''
@@ -172,6 +190,26 @@ RC=0; ( cd "$P" && cy cyrius build ) > "$W/b.out" 2>&1 || RC=$?
 ROWS=$((ROWS + 1))
 { [ "$RC" != 0 ] && grep -q 'strict' "$W/b.out" && grep -q 'true or false' "$W/b.out"; } || fail "B6 [build] strict = \"yes\": rc $RC, not refused by name"
 cp "$P/cyrius.cyml.orig" "$P/cyrius.cyml"
+# B7 / B7b: one file reached through two spellings, the second resolved beside the entry (`#@incdir`).
+Q="$W/rt/incproj"
+mkdir -p "$Q/src"
+printf '[package]\nname = "incproj"\nversion = "0.0.1"\nlanguage = "cyrius"\ncyrius = "%s"\n\n[build]\nentry = "src/main.cyr"\noutput = "build/incproj"\n' "$PIN" > "$Q/cyrius.cyml"
+printf 'fn fa(): i64 { return 1; }\n' > "$Q/src/a.cyr"
+printf 'include "a.cyr"\nfn fb(): i64 { return fa() + 1; }\n' > "$Q/src/b.cyr"
+printf 'include "src/a.cyr"\ninclude "src/b.cyr"\nsyscall(60, fb());\n' > "$Q/src/main.cyr"
+RC=0; ( cd "$Q" && cy cyrius build --strict ) > "$W/q.out" 2>&1 || RC=$?
+ROWS=$((ROWS + 1))
+[ "$RC" = 0 ] || { fail "B7 src/a.cyr and a.cyr beside the entry, --strict: rc $RC (want 0, one file)"; sed 's/^/      /' "$W/q.out" | head -4; }
+grep -qF "warning:a.cyr:1:1: duplicate fn 'fa' (last definition wins; first defined in src/a.cyr)" "$W/q.out" || fail "B7: the one-file warning is missing"
+QR=none; if [ -s "$Q/build/incproj" ]; then QR=0; "$Q/build/incproj" || QR=$?; fi
+[ "$QR" = 2 ] || fail "B7: the program ran $QR (want 2)"
+rm -f "$Q/build/incproj"
+printf 'fn fa(): i64 { return 7; }\n' > "$Q/a.cyr"
+RC=0; ( cd "$Q" && cy cyrius build --strict ) > "$W/q.out" 2>&1 || RC=$?
+ROWS=$((ROWS + 1))
+[ "$RC" = 1 ] || { fail "B7b a CWD a.cyr too (another file), --strict: rc $RC (want 1)"; sed 's/^/      /' "$W/q.out" | head -4; }
+grep -qF "error:a.cyr:1:1: duplicate fn 'fa' is defined in src/a.cyr and a.cyr: under --strict two files may not define one public fn" "$W/q.out" || fail "B7b: the error naming src/a.cyr and a.cyr is missing"
+[ -e "$Q/build/incproj" ] && fail "B7b: a binary was written"
 [ "$FAIL" = "$x" ] && echo "  ok axis 2: the filed repro is the decided default (warned, = 2, exit 1); --strict and [build] strict refuse it naming both files, nothing written"
 
 # ── axis 3: an `async fn`'s duplicate is named as written (6.7.19, met with D6) ─────────

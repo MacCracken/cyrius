@@ -5291,9 +5291,13 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   error:src/b.cyr:2:1: duplicate fn 'ideal_gas_pressure' is defined in src/a.cyr and src/b.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)
   ```
 
-  A pair that disagrees about arity or signature gets that error alone. A file is a file
-  as include-once and `private` see it — its spelling, `./` and doubled `/` aside (`a.cyr`
-  and `./a.cyr` are one file); the main source is `<source>`, and `[build] modules` text is
+  A pair that disagrees about arity or signature gets that error alone. One file is one
+  file however an include spells or resolves it: the file is the path the include OPENS —
+  from the current directory first, then the store's `lib/`, then beside the entry file
+  (`#@incdir`) — with `./`, doubled `/` and `dir/..` folded, so `a.cyr`, `./a.cyr` and,
+  from `src/b.cyr` built as `cyrius build src/main.cyr`, `include "a.cyr"` reaching
+  `src/a.cyr` are one file, warned (a current-directory `a.cyr`, which that include opens
+  first, is another file). The main source is `<source>`, and `[build] modules` text is
   part of it. Through 6.7.18 `--strict` was accepted and did nothing
   (issues/2026-11-11-duplicate-fn-across-bundles-last-wins.md: bundle A's own call reached
   bundle B's same-signature fn). Two definitions **in one file** are still only a

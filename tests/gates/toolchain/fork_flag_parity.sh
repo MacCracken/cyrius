@@ -52,6 +52,8 @@
 #   (6.7.19) the GetCommandLineW `--strict` arms deleted from main_win.cyr and main_cx.cyr
 #                                                      -> RED the two static rows + "strict cycc.exe_wine"
 #                                                         + "strict cx.exe_wine"
+#   (6.7.19 review) `_fm_resolve` copying the spelling as written (CYCC = the mutant, the tree restored, so every
+#   other fork is built fixed)                         -> RED "strict x86" (the #@incdir alias refused as two files)
 #   the `--sy` arm deleted from main_aarch64.cyr       -> RED "syntax a64_cross" + "syntax aarch64_qemu"
 #   the CYRIUS_PIE read deleted from the native fork   -> RED "pie native_qemu env: rc 0, e_type EXEC"
 #   the native CYRIUS_MACHO_ARM refusal deleted        -> RED "macho native_qemu: rc 0, 0 bytes out"
@@ -137,6 +139,16 @@ printf 'fn add(a, b): i64 { return a + b; }\nvar r = add(40, 2);\nsyscall(60, r)
 printf 'fn dupf(): i64 { return 1; }\n' > "$T/da.cyr"
 printf 'fn dupf(): i64 { return 2; }\n' > "$T/db.cyr"
 printf 'include "da.cyr"\ninclude "db.cyr"\nsyscall(60, dupf());\n' > "$T/d.cyr"
+# 6.7.19 review: one file is the path an include OPENS on every fork — `sub/a2.cyr` and `a2.cyr` reached through the
+# entry's `#@incdir sub` are one file (warned under --strict); with a CWD `a2.cyr`, which that include opens first, two
+# files (refused naming both). `_fm_resolve` opens through each fork's `_rf_open`.
+mkdir -p "$T/inc/sub" "$T/inck/sub"
+for q in inc inck; do
+    printf 'fn dupf(): i64 { return 1; }\n' > "$T/$q/sub/a2.cyr"
+    printf 'include "a2.cyr"\nfn g(): i64 { return dupf() + 1; }\n' > "$T/$q/sub/b2.cyr"
+    printf '#@incdir sub\ninclude "sub/a2.cyr"\ninclude "sub/b2.cyr"\nsyscall(60, g());\n' > "$T/$q/i.cyr"
+done
+printf 'fn dupf(): i64 { return 7; }\n' > "$T/inck/a2.cyr"
 printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
     a=0; $c < "$T/p.cyr" > "$T/s0" 2> "$T/s0.err" || a=$?
     b=0; $c --strict < "$T/p.cyr" > "$T/s1" 2> "$T/s1.err" || b=$?
@@ -155,6 +167,12 @@ printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
         || { echo "  FAIL: fork_flag_parity strict $l: --strict rc $d1, $(wc -c < "$T/dd1" | tr -d ' ') bytes (want rc 1 naming da.cyr and db.cyr, no output)"; echo x >> "$T/red"; }
     { [ "$d2" = 0 ] && grep -q "last definition wins" "$T/dd2.err"; } \
         || { echo "  FAIL: fork_flag_parity strict $l: --strict-pin rc $d2 (want 0 with the warning: only the whole word is --strict)"; echo x >> "$T/red"; }
+    i1=0; ( cd "$T/inc" && $c --strict < i.cyr > ii1 2> ii1.err ) || i1=$?
+    { [ "$i1" = 0 ] && grep -q "duplicate fn 'dupf' (last definition wins; first defined in sub/a2.cyr)" "$T/inc/ii1.err"; } \
+        || { echo "  FAIL: fork_flag_parity strict $l: sub/a2.cyr and a2.cyr through #@incdir (one file) --strict rc $i1 (want 0 with the one-file warning)"; echo x >> "$T/red"; }
+    i2=0; ( cd "$T/inck" && $c --strict < i.cyr > ii2 2> ii2.err ) || i2=$?
+    { [ "$i2" != 0 ] && [ ! -s "$T/inck/ii2" ] && grep -q "duplicate fn 'dupf' is defined in sub/a2.cyr and a2.cyr" "$T/inck/ii2.err"; } \
+        || { echo "  FAIL: fork_flag_parity strict $l: a CWD a2.cyr (another file) --strict rc $i2 (want 1 naming sub/a2.cyr and a2.cyr, no output)"; echo x >> "$T/red"; }
     echo x >> "$T/nrows"
 done
 

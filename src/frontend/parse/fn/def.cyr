@@ -4015,8 +4015,8 @@ fn _fn_dup_warn(S, noff, ti, cur): i64 {
 }
 # 1 when a redefinition's two definitions are in two files: both attributed (`prev` > 0 in GFFI form
 # — 0 is a definition no file was recorded for; `cur` >= 0 — -1 is a line past an overflowed file
-# map) and not one file (`_fm_same_fid`: one spelling, or two that differ only by `./` and doubled
-# `/`). An unattributable pair keeps its warning: the error must name both files. CHANGELOG [6.7.19]
+# map) and not one file (`_fm_same_fid`: the path each spelling opens, `./`, doubled `/` and `dir/..`
+# folded). An unattributable pair keeps its warning: the error must name both files. CHANGELOG [6.7.19]
 fn _fn_dup_xfile(S, prev, cur): i64 {
     if (prev <= 0) { return 0; }
     if (cur < 0) { return 0; }
