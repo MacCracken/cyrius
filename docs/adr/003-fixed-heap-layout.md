@@ -120,11 +120,14 @@ cap; see issue 2026-06-03-derive-struct-cap-64-is-real-tpm-blocker.md). The
 fixed S-offsets: the old `0x197500`/`0x197700` slot fit only 64, and the scratch
 band is packed solid (a first cut that relocated them to a fixed `0x198000`
 clobbered what was then `gvar_toks` → CI SIGILL). Heap alloc (post-brk) is
-collision-free.
+collision-free. 6.7.19: the six registration tables (sizes, names, layouts, the enum,
+codec and family flags) double when full (`PP_DERIVE_GROW`) — the 512 was a cap on the
+whole compile unit, not one file, and a dependency stack crossed it (jalwa's reached 524;
+issue 2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md).
 
 ## Consequences
 
-- Fixed capacity limits remain for tokens (4,194,304 since v6.5.39), the identifier pool (8 MB), `#derive` structs (512) and the per-fn tables; **fn-tables, fixup_tbl and codebuf are growable since v6.2.0, the var family since v6.3.0, deferred global inits since v6.6.9** (see Status Update above). (This line said tokens 1,048,576, vars 8192 and globals 1024 until 6.6.20.)
+- Fixed capacity limits remain for tokens (4,194,304 since v6.5.39), the identifier pool (8 MB) and the per-fn tables; **fn-tables, fixup_tbl and codebuf are growable since v6.2.0, the var family since v6.3.0, deferred global inits since v6.6.9, the `#derive` registrations (512 until then) since 6.7.19** (see Status Update above). (This line said tokens 1,048,576, vars 8192 and globals 1024 until 6.6.20.)
 - Buffer overflow bugs are silent corruption — always add bounds checks
 - Relocating buffers requires two-step bootstrap (see ADR-005: Two-Step Bootstrap for Compiler Changes)
 - Adjacent buffers with no guard bytes are time bombs (tok_names overflow, v0.9.2)

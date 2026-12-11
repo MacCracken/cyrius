@@ -91,26 +91,29 @@ fn ISDERIVE_DE(S, pos, bl): i64 {
 # S+0x1FE000: field_types[256][32]  (8192 bytes)
 # S+0x200000: field_offsets[256][8] (2048 bytes; ends 0x200800)
 #
-# v6.0.53: the derive struct sizes[512] + names[512*32] tables (cap 64 → 512 —
-# libro -D LIBRO_TPM pulls 66 #derive structs: 27 libro + 39 agnosys) are ALLOC'd
-# from the heap, NOT fixed S-offsets. The fixed scratch band is packed solid (the
-# old 0x197500/0x197700 slot fit only 64; every nearby fixed region is live during
-# preprocessing — file_map@0x19A108, the struct pool@0x1A0000+, preprocess_out@0x459D000;
-# gvar_toks now lives at 0x729000, moved off 0x198000 at v6.3.41). alloc() lands them in
-# the post-brk heap, zero collision.
+# v6.0.53: the derive registration tables (sizes, names at 32 B each, and the four 8-byte
+# columns below) are ALLOC'd from the heap, NOT fixed S-offsets. They hold every `#derive`
+# of the COMPILE UNIT — the entry file, the stdlib prepend and every dependency bundle — and
+# grow by doubling from 512 (PP_DERIVE_GROW); through 6.7.18 512 was a hard cap, refused as
+# "too many #derive structs in one file" once a dependency stack crossed it. CHANGELOG [6.7.19]
+# The fixed scratch band is packed solid (the old 0x197500/0x197700 slot fit only 64; every
+# nearby fixed region is live during preprocessing — file_map@0x19A108, the struct pool@
+# 0x1A0000+, preprocess_out@0x459D000; gvar_toks now lives at 0x729000, moved off 0x198000
+# at v6.3.41). alloc() lands them in the post-brk heap, zero collision.
 # (CI-SIGILL fix: the first cut relocated sizes/names to a FIXED 0x198000 and clobbered
 # gvar_toks (which lived at 0x198000 until v6.3.41) → corrupted deferred-global-init
 # codegen → Illegal instruction. The fixed scratch band stays packed, so alloc() remains
 # the right home even though 0x198000 itself is now free.)
 var _pp_derive_count = 0;
+var _pp_derive_cap = 0;     # the tables' capacity in registrations (0 until the first; then 512, 1024, ...)
 # v6.5.31: emit the shared enum name-compare helper once per compilation.
 var _pp_enum_helper_done = 0;
-var _pp_derive_sizes = 0;   # alloc(512*8)  lazily on first #derive registration
-var _pp_derive_names = 0;   # alloc(512*32) ditto
-var _pp_derive_lays = 0;    # alloc(512*8) ditto: a FIRST definition's layout record (6.6.11, PP_DERIVE_LAY_SAVE)
-var _pp_derive_isen = 0;    # alloc(512*8) ditto: 1 = the registration is an ENUM (6.7.11, PP_DNEST_SCAN)
-var _pp_derive_codec = 0;   # alloc(512*8) ditto: 1 = the registration emitted `T_from_json_str` (6.7.11, PP_DERIVE_STRUCT)
-var _pp_derive_fam = 0;     # alloc(512*8) ditto: the families the registration emitted, PP_DERIVE_FAM's bits (6.7.16)
+var _pp_derive_sizes = 0;   # cap*8, allocated at the first #derive registration, grown by PP_DERIVE_GROW
+var _pp_derive_names = 0;   # cap*32 ditto
+var _pp_derive_lays = 0;    # cap*8 ditto: a FIRST definition's layout record (6.6.11, PP_DERIVE_LAY_SAVE)
+var _pp_derive_isen = 0;    # cap*8 ditto: 1 = the registration is an ENUM (6.7.11, PP_DNEST_SCAN)
+var _pp_derive_codec = 0;   # cap*8 ditto: 1 = the registration emitted `T_from_json_str` (6.7.11, PP_DERIVE_STRUCT)
+var _pp_derive_fam = 0;     # cap*8 ditto: the families the registration emitted, PP_DERIVE_FAM's bits (6.7.16)
 # v6.5.20 — FLATTEN mode for PP_EMIT_STR: newline -> space. Set only around the
 # `#derive` BODY emitters (the generated fns), never around the struct copy.
 #
@@ -1001,22 +1004,11 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
         } else { cumul = cumul + 8; }
         fi = fi + 1;
     }
-    if (_pp_derive_count >= 512) {
-        _ew("error: too many #derive structs in one file (max 512)\n", 54);
-        _die(1);
-    }
-    # v6.0.53: lazily alloc the sizes/names tables from the heap (post-brk, no
-    # fixed-offset collision). Once per run; reused across files. Safe before the
-    # earlier field-loop reads — those only fire when _pp_derive_count > 0, i.e.
-    # after a prior registration already ran this alloc.
-    if (_pp_derive_sizes == 0) {
-        _pp_derive_sizes = alloc(512 * 8);
-        _pp_derive_names = alloc(512 * 32);
-        _pp_derive_lays = alloc(512 * 8);
-        _pp_derive_isen = alloc(512 * 8);
-        _pp_derive_codec = alloc(512 * 8);
-        _pp_derive_fam = alloc(512 * 8);
-    }
+    # v6.0.53: the tables are allocated from the heap (post-brk, no fixed-offset collision)
+    # at the first registration, and (6.7.19) doubled when full: one set per run, holding the
+    # whole compile unit. Safe before the earlier field-loop reads — those only fire when
+    # _pp_derive_count > 0, i.e. after a prior registration already allocated them.
+    if (_pp_derive_count >= _pp_derive_cap) { PP_DERIVE_GROW(); }
     var seen = PP_DERIVE_SEEN(S);
     var dsi = _pp_derive_count;
     store64(_pp_derive_lays + dsi * 8, 0);
@@ -1051,6 +1043,35 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
         }
     }
     return ip;
+}
+
+# The six registration tables at twice their capacity (512 at the first registration), the
+# registrations so far copied over. The count is the whole compile unit's, so a fixed cap made
+# a dependency stack's total a build failure: the 513th was refused ("too many #derive structs
+# in one file (max 512)") through 6.7.18 — jalwa's stack reached 524. CHANGELOG [6.7.19]
+fn PP_DERIVE_GROW(): i64 {
+    var oc = _pp_derive_cap;
+    var nc = oc * 2;
+    if (nc == 0) { nc = 512; }
+    _pp_derive_sizes = _pp_dgrow(_pp_derive_sizes, oc * 8, nc * 8);
+    _pp_derive_names = _pp_dgrow(_pp_derive_names, oc * 32, nc * 32);
+    _pp_derive_lays = _pp_dgrow(_pp_derive_lays, oc * 8, nc * 8);
+    _pp_derive_isen = _pp_dgrow(_pp_derive_isen, oc * 8, nc * 8);
+    _pp_derive_codec = _pp_dgrow(_pp_derive_codec, oc * 8, nc * 8);
+    _pp_derive_fam = _pp_dgrow(_pp_derive_fam, oc * 8, nc * 8);
+    _pp_derive_cap = nc;
+    return 0;
+}
+# A new `nb`-byte table holding the first `ob` bytes (a multiple of 8) of `old`.
+fn _pp_dgrow(old, ob, nb): i64 {
+    var nw = alloc(nb);
+    if (nw == 0) {
+        _ew("error: out of memory growing the #derive registration table\n", 60);
+        _die(1);
+    }
+    var i = 0;
+    while (i < ob) { store64(nw + i, load64(old + i)); i = i + 8; }
+    return nw;
 }
 
 # ⛔ 6.6.7 — THE LAYOUT BACKSTOP. The derive computes field offsets itself (above) and the
