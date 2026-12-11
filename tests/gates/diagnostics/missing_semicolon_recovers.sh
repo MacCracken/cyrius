@@ -56,6 +56,12 @@
 #   Z   the zone: `var g = 1` before a struct (Z1), a `var h = zz;` (Z2: h its own entry), a const (Z3), an #assert
 #       (Z4), a closure entry before a fn (Z5), an enum and impl (Z6), a destructure (Z7); ZA valid multi-line
 #       entries (a closure body, a `*fn` type, continued initializers) compile and run unchanged
+#   ZB  6.7.19: a fn attribute inside a zone initializer ends the entry only when a declaration follows it
+#       (`_gv_attr_heads`, src/frontend/parse/decl/gvar.cyr): ZB1 `var s = 1 +` / `#inline` / `2;` is one error and
+#       the fn after it is parsed (it was cut at `#inline` and `2;` read as the first statement: "unexpected number
+#       2"), ZB2 the strcat review's string-pieces repro, ZB3 a const, ZB4 a run of attributes, ZB7 a
+#       `#deprecated(..)`; ZB5 / ZB6 the controls — an attribute, or a run of them, heading a fn still ends a
+#       `;`-less entry
 #   C   a const missing its `;`: C1 a top-level `const C = 1` before two fns, C2 a refused `N = 2` (N a const)
 #       before a `var` — the declaration after it is parsed, its error reported
 #   A   an `asm { }` body missing its `}`: A1 before the next `asm`, A2 before a `return`, A3 at the end of file —
@@ -85,6 +91,8 @@
 # On 0896f7c7b (before `_asm_bad`) RED: A1-A3 ("unexpected asm" / "unexpected return", then "parser recovery aborted
 # (desync — too many errors)"). On f83155934 (before `_call_ends_at`'s missing-`;` arm) RED: G1-G3.
 # On e3d59ddc1 (before ZR1 held the parse's diagnostics) RED: S3 Z1-Z7 on every leg (the replay's line last).
+# On 5eb78a987 (6.7.17's cut at any attribute, `_gv_attr_heads` answering 1) RED: ZB1-ZB4 ZB7 on every leg (the
+# second error at the stray tail); ZB5 ZB6 green.
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
 # frontend is shared; a refusal needs no run.
@@ -542,6 +550,52 @@ var q = k
 fn main(): i64 { return callptr(f, k) + q; }
 syscall(60, main());
 ' 8
+
+# ---- ZB: a fn attribute inside a zone initializer (6.7.19): the entry ends at it only when a declaration follows
+row ZB1 "var s = 1 + then a stray #inline line: one error, the fn after it parsed" 'var s = 1 +
+#inline
+2;
+fn f1(): i64 { return zz1; }
+syscall(60, f1());
+' "error:<source>:2:1: unexpected #inline
+error:<source>:4:23: undefined variable 'zz1' (missing include or enum?)"
+row ZB2 "string pieces split by a stray #inline (the strcat review's repro)" 'var s = "a" +
+#inline
+"b";
+syscall(60, 3);
+' "error:<source>:2:1: unexpected #inline"
+row ZB3 "a const's string pieces split by a stray #must_use" 'const C = "a" +
+#must_use
+"b";
+syscall(60, 3);
+' "error:<source>:2:1: not a compile-time expression: a const context takes literals, consts, enum constants, sizeof, const fn calls and arithmetic"
+row ZB4 "a run of stray attributes, then var t = zz;" 'var s = 1 +
+#inline #must_use
+2;
+var t = zz;
+syscall(60, 3);
+' "error:<source>:2:1: unexpected #inline
+error:<source>:4:9: $UZ"
+row ZB7 "a stray #deprecated(..) line" 'var s = 1 +
+#deprecated("x")
+2;
+var t = zz;
+syscall(60, 3);
+' "error:<source>:2:1: unexpected '?'
+error:<source>:4:9: $UZ"
+row ZB5 "control: var g = 1 before #inline fn — the attribute heads a fn, the entry ends at it" 'var g = 1
+#inline
+fn f1(): i64 { return zz1; }
+syscall(60, g + f1());
+' "error:<source>:2:1: expected ';', got #inline
+error:<source>:3:23: undefined variable 'zz1' (missing include or enum?)"
+row ZB6 "control: a run of attributes heading a fn ends it too" 'var g = 1
+#must_use
+#pure
+fn f1(): i64 { return zz1; }
+syscall(60, g + f1());
+' "error:<source>:2:1: expected ';', got #must_use
+error:<source>:4:23: undefined variable 'zz1' (missing include or enum?)"
 
 # ---- C: a const missing its `;` (`_cst_skip_decl` ends at the declaration after it too)
 row C1 "a top-level const C = 1 before two fns" 'const C = 1
