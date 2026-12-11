@@ -31,7 +31,9 @@
 # pre-fix threshold so the whole gate runs in about a second — the 31,398-fn crash repro is
 # real but costs minutes, and the silent band it sits above is the stronger test anyway.
 #
-# ⚠ NO `set -e`: readelf/grep exit non-zero as DATA here (grep -c prints 0 and exits 1).
+# ⚠ NO `set -e`: readelf/grep exit non-zero as DATA here (grep -c prints 0 and exits 1). Every
+# status is read as `rc=0; … || rc=$?` and every count ends `|| true`, so the gate reaches its
+# verdict under `bash -eo pipefail` too (gates_verdict_under_pipefail.sh, 6.7.19).
 #
 # MUTATION PROOF (2026-09-04): `git show <pre-fix>:src/backend/x86/fixup.cyr` rebuilt as the
 # host compiler puts BOTH overrun axes RED while axis 3 stays green; restoring the derived
@@ -54,10 +56,9 @@ python3 -c "
 n=5600
 open('$D/count.cyr','w').write('object;\n'+'\n'.join('fn f%d(): i64 { return %d; }'%(i,i%97) for i in range(n))+'\nfn main(): i64 { return 42; }\n')
 "
-"$CC" < "$D/count.cyr" > "$D/count.o" 2>/dev/null
-rc=$?
-corrupt=$(readelf -sW "$D/count.o" 2>/dev/null | grep -c '<corrupt>')
-funcs=$(readelf -sW "$D/count.o" 2>/dev/null | grep -c 'FUNC')
+rc=0; "$CC" < "$D/count.cyr" > "$D/count.o" 2>/dev/null || rc=$?
+corrupt=$(readelf -sW "$D/count.o" 2>/dev/null | grep -c '<corrupt>' || true)
+funcs=$(readelf -sW "$D/count.o" 2>/dev/null | grep -c 'FUNC' || true)
 if [ "$rc" != 0 ] || [ "$corrupt" != 0 ] || [ "$funcs" != 5602 ]; then
     echo "FAIL: 5,600-fn object unit — rc=$rc corrupt=$corrupt FUNC=$funcs (want rc=0 corrupt=0 FUNC=5602)"
     FAIL=1
@@ -70,12 +71,11 @@ python3 -c "
 n=1400; pad='z'*240
 open('$D/names.cyr','w').write('object;\n'+'\n'.join('fn f%s%d(): i64 { return %d; }'%(pad,i,i%97) for i in range(n))+'\nfn main(): i64 { return 42; }\n')
 "
-"$CC" < "$D/names.cyr" > "$D/names.o" 2>/dev/null
-rc=$?
-corrupt=$(readelf -sW "$D/names.o" 2>/dev/null | grep -c '<corrupt>')
-funcs=$(readelf -sW "$D/names.o" 2>/dev/null | grep -c 'FUNC')
+rc=0; "$CC" < "$D/names.cyr" > "$D/names.o" 2>/dev/null || rc=$?
+corrupt=$(readelf -sW "$D/names.o" 2>/dev/null | grep -c '<corrupt>' || true)
+funcs=$(readelf -sW "$D/names.o" 2>/dev/null | grep -c 'FUNC' || true)
 # the LAST function's full name must survive intact, not merely be non-"<corrupt>"
-lastname=$(readelf -sW "$D/names.o" 2>/dev/null | grep -c "fz\{240\}1399")
+lastname=$(readelf -sW "$D/names.o" 2>/dev/null | grep -c "fz\{240\}1399" || true)
 if [ "$rc" != 0 ] || [ "$corrupt" != 0 ] || [ "$funcs" != 1402 ] || [ "$lastname" != 1 ]; then
     echo "FAIL: 1,400 long-named fns — rc=$rc corrupt=$corrupt FUNC=$funcs lastname=$lastname (want 0/0/1402/1)"
     FAIL=1
@@ -87,10 +87,9 @@ fi
 python3 -c "
 open('$D/small.cyr','w').write('object;\n'+'\n'.join('fn f%d(): i64 { return %d; }'%(i,i) for i in range(200))+'\nfn main(): i64 { return 42; }\n')
 "
-"$CC" < "$D/small.cyr" > "$D/small.o" 2>/dev/null
-rc=$?
-kind=$(readelf -hW "$D/small.o" 2>/dev/null | grep -c 'REL (Relocatable file)')
-corrupt=$(readelf -sW "$D/small.o" 2>/dev/null | grep -c '<corrupt>')
+rc=0; "$CC" < "$D/small.cyr" > "$D/small.o" 2>/dev/null || rc=$?
+kind=$(readelf -hW "$D/small.o" 2>/dev/null | grep -c 'REL (Relocatable file)' || true)
+corrupt=$(readelf -sW "$D/small.o" 2>/dev/null | grep -c '<corrupt>' || true)
 if [ "$rc" != 0 ] || [ "$kind" != 1 ] || [ "$corrupt" != 0 ]; then
     echo "FAIL: 200-fn object unit regressed — rc=$rc REL=$kind corrupt=$corrupt (want 0/1/0)"
     FAIL=1

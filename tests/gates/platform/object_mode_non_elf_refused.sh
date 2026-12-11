@@ -53,13 +53,14 @@ _bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 
 # comp <label> <mode> <env-assignment|-> <compiler> — sets rc, output in $T/o, stderr in $T/e
 comp() {
-  if [ "$3" = - ]; then env -u CYRIUS_TARGET_WIN -u CYRIUS_TARGET_EFI -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$T/$4" < "$T/$2.cyr" > "$T/o" 2> "$T/e"; rc=$?
-  else env -u CYRIUS_TARGET_WIN -u CYRIUS_TARGET_EFI -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$3" "$T/$4" < "$T/$2.cyr" > "$T/o" 2> "$T/e"; rc=$?; fi
+  rc=0
+  if [ "$3" = - ]; then env -u CYRIUS_TARGET_WIN -u CYRIUS_TARGET_EFI -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$T/$4" < "$T/$2.cyr" > "$T/o" 2> "$T/e" || rc=$?
+  else env -u CYRIUS_TARGET_WIN -u CYRIUS_TARGET_EFI -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$3" "$T/$4" < "$T/$2.cyr" > "$T/o" 2> "$T/e" || rc=$?; fi
 }
 # ok <label> <mode> <env> <compiler> — must build: rc 0 and a non-empty output
 ok() {
   comp "$@"
-  if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "$1 \`$2;\`: rc $rc, $(wc -c < "$T/o") bytes — must still build"; grep -m2 '^error' "$T/e" | sed 's/^/      /'
+  if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "$1 \`$2;\`: rc $rc, $(wc -c < "$T/o") bytes — must still build"; { grep -m2 '^error' "$T/e" || true; } | sed 's/^/      /'
   else pass=$((pass + 1)); fi
 }
 # refused <label> <mode> <env> <compiler> <needle> — rc 1, zero bytes, the needle on stderr
@@ -67,7 +68,7 @@ refused() {
   lab=$1; md=$2; nd=$5
   comp "$1" "$2" "$3" "$4"
   if [ "$rc" -ne 1 ] || [ -s "$T/o" ] || ! grep -q -- "$nd" "$T/e"; then
-    _bad "$lab \`$md;\`: rc $rc, $(wc -c < "$T/o") bytes — expected rc 1, no output, and '$nd'"; grep -m2 '^error' "$T/e" | sed 's/^/      /'
+    _bad "$lab \`$md;\`: rc $rc, $(wc -c < "$T/o") bytes — expected rc 1, no output, and '$nd'"; { grep -m2 '^error' "$T/e" || true; } | sed 's/^/      /'
   else pass=$((pass + 1)); fi
 }
 
@@ -98,8 +99,8 @@ refused cx object - cx 'object'
 # The in-tree `kernel;` UEFI programs still build (check.sh's platform_efi also compiles efi_probe).
 for p in programs/efi_probe.cyr programs/efi_fn_exit_probe.cyr; do
   if grep -q '^kernel;' "$p"; then
-    CYRIUS_TARGET_EFI=1 "$T/x86" < "$p" > "$T/o" 2> "$T/e"; rc=$?
-    if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "$p (CYRIUS_TARGET_EFI=1, carries \`kernel;\`): rc $rc — must still build"; grep -m2 '^error' "$T/e" | sed 's/^/      /'
+    rc=0; CYRIUS_TARGET_EFI=1 "$T/x86" < "$p" > "$T/o" 2> "$T/e" || rc=$?
+    if [ "$rc" -ne 0 ] || [ ! -s "$T/o" ]; then _bad "$p (CYRIUS_TARGET_EFI=1, carries \`kernel;\`): rc $rc — must still build"; { grep -m2 '^error' "$T/e" || true; } | sed 's/^/      /'
     else pass=$((pass + 1)); fi
   else _bad "$p no longer carries \`kernel;\` — this row would prove nothing; point it at a program that does"; fi
 done

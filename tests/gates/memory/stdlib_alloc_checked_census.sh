@@ -215,7 +215,7 @@ echo "axis 3: the census against the shrink-only allowlist"
 cat > "$W/allow" <<'ALLOW'
 ALLOW
 awk '{split($1, a, ":"); print a[1], $2, $3}' "$W/hits" | sort > "$W/got"
-grep -v '^[[:space:]]*$' "$W/allow" | sort > "$W/want"
+{ grep -v '^[[:space:]]*$' "$W/allow" || true; } | sort > "$W/want"
 comm -13 "$W/want" "$W/got" > "$W/new"
 comm -23 "$W/want" "$W/got" > "$W/gone"
 if [ -s "$W/new" ]; then
