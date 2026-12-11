@@ -3125,12 +3125,15 @@ sandhi::sandhi_client_set_resolver/2
 sandhi::sandhi_conn_0rtt_status/1
 sandhi::sandhi_conn_alpn_is_h2/1
 sandhi::sandhi_conn_alpn_selected/1
+sandhi::sandhi_conn_arena_count/0
 sandhi::sandhi_conn_close/1
 sandhi::sandhi_conn_fd/1
 sandhi::sandhi_conn_kind/1
 sandhi::sandhi_conn_last_open_err/0
 sandhi::sandhi_conn_open/4
 sandhi::sandhi_conn_open_a/5
+sandhi::sandhi_conn_open_alpn/8
+sandhi::sandhi_conn_open_alpn_a/9
 sandhi::sandhi_conn_open_fully_timed/7
 sandhi::sandhi_conn_open_fully_timed_a/8
 sandhi::sandhi_conn_open_timed/6
@@ -3373,6 +3376,8 @@ sandhi::sandhi_json_get_string/2
 sandhi::sandhi_json_get_string_a/3
 sandhi::sandhi_json_has_path/2
 sandhi::sandhi_json_has_path_a/3
+sandhi::sandhi_json_merge_patch/2
+sandhi::sandhi_json_merge_patch_a/3
 sandhi::sandhi_json_obj_new/0
 sandhi::sandhi_json_obj_new_a/1
 sandhi::sandhi_net_parse_ipv4/1
@@ -3434,6 +3439,7 @@ sandhi::sandhi_rpc_mcp_result_raw_a/2
 sandhi::sandhi_rpc_mcp_stream/5
 sandhi::sandhi_rpc_mcp_stream_a/6
 sandhi::sandhi_rpc_ok/1
+sandhi::sandhi_rpc_set_default_options/2
 sandhi::sandhi_rpc_set_default_tls_policy/2
 sandhi::sandhi_server_body_offset/2
 sandhi::sandhi_server_conn_fd/1
@@ -3453,11 +3459,13 @@ sandhi::sandhi_server_get_param_a/3
 sandhi::sandhi_server_get_path/2
 sandhi::sandhi_server_get_path_a/3
 sandhi::sandhi_server_ip4_str/1
+sandhi::sandhi_server_ip4_str_a/2
 sandhi::sandhi_server_last_failure/3
 sandhi::sandhi_server_options_backlog/2
 sandhi::sandhi_server_options_get_backlog/1
 sandhi::sandhi_server_options_get_idle_ms/1
 sandhi::sandhi_server_options_get_max_conns/1
+sandhi::sandhi_server_options_get_max_conns_per_peer/1
 sandhi::sandhi_server_options_get_max_request/1
 sandhi::sandhi_server_options_get_req_arena/1
 sandhi::sandhi_server_options_get_request_ms/1
@@ -3465,6 +3473,7 @@ sandhi::sandhi_server_options_get_stop_flag/1
 sandhi::sandhi_server_options_get_tls/1
 sandhi::sandhi_server_options_idle_ms/2
 sandhi::sandhi_server_options_max_conns/2
+sandhi::sandhi_server_options_max_conns_per_peer/2
 sandhi::sandhi_server_options_max_request/2
 sandhi::sandhi_server_options_new/0
 sandhi::sandhi_server_options_new_a/1
