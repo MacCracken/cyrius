@@ -731,24 +731,24 @@ libssl rule is a limit, not a guarantee.
   Through 6.6.12 the first two failed every handshake and the third was a SIGSEGV.
 - **`tls_init_main()` on the main thread before spawning TLS workers is recommended, not
   required.** It moves the first-use cost (about 1.3 MB of sigil tables, the P-256 / P-384 comb
-  among them, and the bundle read) off the first handshake, and it ends the thread-pointer probe
-  sigil's `cbank()` makes on every call until the main thread's block exists — two syscalls per
-  call on an x86 kernel without FSGSBASE. Idempotent; calling it again, or from a worker, is safe.
+  among them, and the bundle read) off the first handshake, and it settles sigil's thread-local
+  slot on the main thread (sigil ≥ 3.14.0 reads that slot only for the handle-less Poly1305
+  stream, which native TLS does not use). Idempotent; calling it again, or from a worker, is safe.
   The 6.6.12 workaround (`crypto_tls_main_init(); ecdsa_p256_warm(); ecdsa_p384_warm();`) stays
   valid; `tls_init_main()` covers it and more.
 - **Process-global configuration is set once, before any thread connects**: `tls_set_backend`,
   `tls_native_set_transport`, `tls_native_set_entropy`. They are plain stores, not per-ctx state.
-- **Lane bound (sigil 3.13.14, cyrius 6.7.18 — CYRIUS-2026-0040).** sigil's 64 crypto scratch
-  lanes are a POOL: an operation that needs one — an ECDSA verify, the on-curve check of a
-  certificate parse, a chain link — takes a free lane for its own duration and gives it back, so
-  no two threads ever share a lane and a retired thread holds none (`crypto_banks_claimed()` is
-  the lanes held right now). Native TLS's ECDHE, signing and ChaCha20-Poly1305 need no lane. With
-  all 64 held at once, the next request is REFUSED, not queued: that verify or parse fails, so its
-  handshake fails closed, and `crypto_banks_exhausted()` reads 1 from then on — size a pool of
-  concurrently handshaking threads below 64. Through sigil 3.13.13 (cyrius 6.7.17) a thread kept a
-  lane for life from a counter that only went up: past 63 lifetime crypto threads lanes were
-  shared, and two threads on one lane rejected genuine ECDSA signatures and could accept a forged
-  ChaCha20-Poly1305 tag. Pinned by `tests/tcyr/crossos/tls_crypto_lanes_reclaimed.tcyr`.
+- **No lane bound (sigil 3.14.0, cyrius 6.7.19).** sigil's crypto working buffers are the call's
+  own (its ADR 0010 retired the 64 scratch lanes), so any number of threads may verify, sign and
+  handshake at once, a retired thread holds nothing, and nothing is refused for want of a lane;
+  `cbank()`, `crypto_lane_enter` / `_leave` and `crypto_banks_exhausted` / `_claimed` are gone
+  (`crypto_bank_set` stays, a no-op). Through sigil 3.13.13 (cyrius 6.7.17) a thread kept a lane
+  for life from a counter that only went up: past 63 lifetime crypto threads lanes were shared,
+  and two threads on one lane rejected genuine ECDSA signatures and could accept a forged
+  ChaCha20-Poly1305 tag; sigil 3.13.14 (cyrius 6.7.18, CYRIUS-2026-0040) made them a pool of 64
+  taken per operation, refusing the 65th concurrent request. Pinned by
+  `tests/tcyr/crossos/tls_crypto_retired_workers.tcyr` (100 retired crypto threads, every verify
+  right).
 
 **libssl backend (`-D CYRIUS_TLS_LIBSSL`, or `tls_set_backend(TLS_BACKEND_LIBSSL)`): MAIN THREAD
 ONLY, and it FAILS CLOSED off it (6.6.14).**

@@ -1,25 +1,24 @@
-# tls_crypto_lanes_reclaimed.tcyr — 6.7.18: the crypto lanes native TLS's signature checks run in
-# are a POOL (sigil 3.13.14, CYRIUS-2026-0040), so a process that retires crypto threads never runs
-# out of them and never shares one — what docs/development/lib-tls-contract.md's "Lane bound" says.
+# tls_crypto_retired_workers.tcyr — 6.7.19: a process that retires crypto threads never runs out of
+# crypto state and never shares any — the ECDSA verifies native TLS's signature checks run, made
+# from 100 fresh threads one after another, all answer right (what
+# docs/development/lib-tls-contract.md's "No lane bound" says).
 #
-# THE DEFECT (sigil 3.13.13, folded through cyrius 6.7.17): `cbank()` drew a lane for the calling
-# thread's LIFE from a counter that only went up. Past 63 lifetime crypto-touching threads every
-# new one shared a lane with a live or retired one, `crypto_banks_exhausted()` read 1 for good, and
-# two threads on one lane shared ECDSA's module-global verify scratch (genuine signatures rejected)
-# and the streaming Poly1305 state (a forged ChaCha20-Poly1305 tag accepted). The contract told a
-# caller to "reuse workers rather than retiring them". 3.13.14: a lane-scoped operation — an ECDSA
-# verify, the on-curve check of a certificate parse, a chain link — takes a free lane for its
-# duration and gives it back; `cbank()` takes nothing; with every lane held the next request is
-# refused (fail closed), never handed a shared lane.
+# THE HISTORY. Through sigil 3.13.13 (cyrius 6.7.17) `cbank()` drew a scratch lane for the calling
+# thread's LIFE from a counter that only went up: past 63 lifetime crypto threads two threads
+# shared a lane, so ECDSA's verify scratch (genuine signatures rejected) and the streaming
+# Poly1305 state (a forged ChaCha20-Poly1305 tag accepted) were shared. sigil 3.13.14 (6.7.18,
+# CYRIUS-2026-0040) made the lanes a pool taken per operation; sigil 3.14.0 (folded 6.7.19, its
+# ADR 0010) retired them — every working buffer is the call's own, and `cbank()`,
+# `crypto_banks_exhausted()` and `crypto_banks_claimed()` are gone. This row was
+# tls_crypto_lanes_reclaimed.tcyr, which also read those two counters; the rows that need no lane
+# API stay, and pin the same contract without one.
 #
 # ROWS (THREADS_CONCURRENT-agnostic: the workers are created and joined one at a time, so a target
 # whose thread_create runs the body inline is the same test):
-#   - 100 workers, each a fresh thread: an ECDSA P-256 sign (constant-time, no lane) and two
-#     verifies (lane-scoped) of the signed and of an altered message, and the `cbank()` sigil's
-#     per-call scratch reads. Every verify answers right; afterwards `crypto_banks_exhausted()` is
-#     0 and `crypto_banks_claimed()` (lanes held now) is 0. MEASURED RED with l6718-integ's lib/
-#     (sigil 3.13.13): exhausted 1, claimed 100 (lanes handed out, never back).
-#   - the main thread afterwards: its verifies still answer right and leave no lane held.
+#   - 100 workers, each a fresh thread — more than the 64 lanes 3.13.x had: an ECDSA P-256 sign
+#     (constant-time) and two verifies, of the signed and of an altered message. Every one answers
+#     right.
+#   - the main thread afterwards: its verifies still answer right.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -28,7 +27,7 @@ include "lib/thread.cyr"
 include "lib/tls.cyr"
 
 enum LanesReclaimedK {
-    LR_WORKERS = 100;      # more than the 64 lanes, so a lane kept for life would run out
+    LR_WORKERS = 100;      # more than sigil 3.13.x's 64 lanes, so a lane kept for life would run out
     LR_REC = 32;           # per-worker record, bytes: +0 sign rc, +8 verify(signed), +16 verify(altered)
 }
 
@@ -37,7 +36,6 @@ var _lr_d1 = 0;            # the private scalar 1, 32 bytes big-endian
 
 fn _lr_worker(rec): i64 {
     var sig[64];
-    cbank();
     store64(rec, ecdsa_p256_sign(_lr_d1, "lanes", 5, &sig));
     store64(rec + 8, ecdsa_p256_verify(_lr_G, "lanes", 5, &sig));
     store64(rec + 16, ecdsa_p256_verify(_lr_G, "lanez", 5, &sig));
@@ -71,8 +69,6 @@ fn test_retired_workers(): i64 {
     assert_eq(signed, LR_WORKERS, "every worker signed");
     assert_eq(good, LR_WORKERS, "every worker's verify of its own signature answered 1");
     assert_eq(bad_refused, LR_WORKERS, "every worker's verify of an altered message answered 0");
-    assert_eq(crypto_banks_exhausted(), 0, "no lane request was refused or shared (crypto_banks_exhausted 0)");
-    assert_eq(crypto_banks_claimed(), 0, "the retired workers hold no lane (crypto_banks_claimed 0)");
     return 0;
 }
 
@@ -82,7 +78,6 @@ fn test_main_after(): i64 {
     assert(ecdsa_p256_sign(_lr_d1, "main", 4, &sig) >= 0, "main signs");
     assert_eq(ecdsa_p256_verify(_lr_G, "main", 4, &sig), 1, "main's verify answers 1");
     assert_eq(ecdsa_p256_verify(_lr_G, "mainx", 5, &sig), 0, "main's verify of an altered message answers 0");
-    assert_eq(crypto_banks_claimed(), 0, "and holds no lane afterwards");
     return 0;
 }
 
