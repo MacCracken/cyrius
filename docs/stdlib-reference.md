@@ -1870,7 +1870,7 @@ WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects 
 | `ws_server_send_binary` | `ws_server_send_binary(ws, data, len)` | Send binary message |
 | `ws_server_send_ping` | `ws_server_send_ping(ws)` | Send ping frame |
 | `ws_server_send_pong` | `ws_server_send_pong(ws, data, len)` | Send pong (echo client ping payload) |
-| `ws_server_send_close` | `ws_server_send_close(ws, code, reason)` | Send close frame with code + reason |
+| `ws_server_send_close` | `ws_server_send_close(ws, code, reason) → 0/-errno` | Send close frame with code + reason (allocates nothing since 6.7.19: the code and reason were a heap copy every close kept) |
 | `ws_server_send_frame` | `ws_server_send_frame(ws, opcode, data, len)` | Send raw frame |
 | `ws_server_close` | `ws_server_close(ws)` | Close handshake and free handle |
 

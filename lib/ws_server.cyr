@@ -312,14 +312,17 @@ fn ws_server_recv_frame(ws, payload_buf, max, opcode_out): i64 {
     return len;
 }
 
-# Send a frame. Server-to-client frames are NOT masked per RFC 6455. Returns 0, or -errno when
-# the frame could not be sent in full.
-# ⚠ v6.6.8: both writes go through sock_send_all. This used to call sock_send and drop its count,
+# Send one frame whose payload is p1[0, l1) followed by p2[0, l2) (l2 may be 0). Server-to-client
+# frames are NOT masked per RFC 6455. Returns 0, or -errno when the frame could not be sent in
+# full. ws_server_send_frame is its one-part form; ws_server_send_close sends the status code from
+# its stack and the reason from where it lies, so nothing is allocated (6.7.19).
+# ⚠ v6.6.8: every write goes through sock_send_all. This used to call sock_send and drop its count,
 # so a short write (SO_SNDTIMEO, a signal) sent a TRUNCATED frame and returned 0 — the peer then
 # parsed the next frame's header out of this frame's missing payload. A failed frame leaves the
-# stream desynchronised; the caller must close the connection. CHANGELOG [6.6.8]
-fn ws_server_send_frame(ws, opcode, data, len): i64 {
+# stream desynchronised; the caller must close the connection. CHANGELOG [6.6.8], [6.7.19]
+fn _wss_send_frame2(ws, opcode, p1, l1, p2, l2): i64 {
     var fd = ws_server_fd(ws);
+    var len = l1 + l2;
     var hdr[14];
     var pos = 0;
     store8(&hdr, 0x80 | (opcode & 0x0F));   # FIN=1
@@ -339,11 +342,21 @@ fn ws_server_send_frame(ws, opcode, data, len): i64 {
     }
     var hr = sock_send_all(fd, &hdr, pos);
     if (hr < 0) { return hr; }
-    if (len > 0) {
-        var dr = sock_send_all(fd, data, len);
+    if (l1 > 0) {
+        var dr = sock_send_all(fd, p1, l1);
         if (dr < 0) { return dr; }
     }
+    if (l2 > 0) {
+        var er = sock_send_all(fd, p2, l2);
+        if (er < 0) { return er; }
+    }
     return 0;
+}
+
+# Send a frame. Server-to-client frames are NOT masked per RFC 6455. Returns 0, or -errno when
+# the frame could not be sent in full (the caller must then close the connection).
+fn ws_server_send_frame(ws, opcode, data, len): i64 {
+    return _wss_send_frame2(ws, opcode, data, len, 0, 0);
 }
 
 # ================================================================
@@ -433,16 +446,19 @@ fn ws_server_send_pong(ws, data, len): i64 {
     return ws_server_send_frame(ws, WS_OP_PONG, data, len);
 }
 
-# Send a Close frame with status code (e.g. 1000 = normal) and optional reason.
+# Send a Close frame with status code (e.g. 1000 = normal) and optional reason (a cstr, or 0).
+# Returns 0, or -errno when the frame could not be sent in full.
+# ⛔ 6.7.19: it allocates nothing. The code and the reason were copied into a heap buffer of
+# 2 + strlen(reason) bytes on every call, never freed — every connection ws_server_close ended
+# kept it. The code is sent from this call's stack and the reason from where it lies, in one
+# frame. CHANGELOG [6.7.19]
 fn ws_server_send_close(ws, code, reason): i64 {
     var rlen = 0;
     if (reason != 0) { rlen = strlen(reason); }
-    var payload_buf = alloc(2 + rlen);
-    if (payload_buf == 0) { return 0 - 1; }
-    store8(payload_buf,     (code >> 8) & 0xFF);
-    store8(payload_buf + 1,  code       & 0xFF);
-    if (rlen > 0) { memcpy(payload_buf + 2, reason, rlen); }
-    return ws_server_send_frame(ws, WS_OP_CLOSE, payload_buf, 2 + rlen);
+    var cb[8];
+    store8(&cb,     (code >> 8) & 0xFF);
+    store8(&cb + 1,  code       & 0xFF);
+    return _wss_send_frame2(ws, WS_OP_CLOSE, &cb, 2, reason, rlen);
 }
 
 # Full close handshake + close the underlying socket.

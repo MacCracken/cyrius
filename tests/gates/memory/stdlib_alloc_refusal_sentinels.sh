@@ -30,7 +30,8 @@
 #     the recv message — 6.7.18 folded the recv buffer and its copy into it) -> rc 139 in its probe.
 #     (6.7.19: the handshake's concat and digest are stack buffers and its one allocation is the
 #     handle; sending the 101 before taking it fails the "sent the 101 with no handle" row, and
-#     restoring a header copy fails the allocates-nothing row "allocated MORE".) (lib/ws.cyr's sender had a fourth,
+#     restoring a header copy fails the allocates-nothing row "allocated MORE". send_close's
+#     payload is gone too: restoring it fails its allocates-nothing row.) (lib/ws.cyr's sender had a fourth,
 #     its masked copy; 6.6.20 removed that allocation, and its two rows now pin that the sender
 #     allocates nothing — restoring an alloc there fails them "allocated MORE".)
 #   * every lib/ file at its pre-6.6.10 state   -> rc 139 at the first row
@@ -426,9 +427,13 @@ fn main(): i64 {
     if (sys_lseek(ofd, 0, 1) - at0 != 129) { return _bad("ws_server_handshake", 2, "did not send the 129-byte 101"); }
     _fi_arm(1); _served("ws_server_handshake: a refused upgrade allocates nothing", 1, _wss_bad(ofd) == 0);
 
+    # ws_server_send_close allocates NOTHING (6.7.19): its code + reason copy was a heap buffer
+    # every close kept; the code goes from its stack and the reason from where it lies, one frame
+    # of 2 + 2 + 3 bytes.
     var ws = ws_server_new(ofd);
-    _fi_arm(1); _refused("ws_server_send_close payload", 1, ws_server_send_close(ws, 1000, "bye"), 0 - 1);
-    _fi_arm(2); _served("ws_server_send_close", 2, ws_server_send_close(ws, 1000, "bye") == 0);
+    var at1 = sys_lseek(ofd, 0, 1);
+    _fi_arm(1); _served("ws_server_send_close allocates nothing", 1, ws_server_send_close(ws, 1000, "bye") == 0);
+    if (sys_lseek(ofd, 0, 1) - at1 != 7) { return _bad("ws_server_send_close", 1, "did not send its 7-byte frame"); }
 
     # one allocation per data frame: the message it returns, read straight into (6.7.18,
     # CYRIUS-2026-0043 — the lazy process-global 1 MiB buffer and the copy out of it are gone)
@@ -564,7 +569,7 @@ _run_probe probe; n=$_n
 _run_probe ws_probe; nw=$_n
 [ "$nw" -ge 15 ] || fail "only $nw rows ran in ws_probe (floor 15; 12 until 6.7.18 added the three pending-bytes rows)"
 _run_probe wss_probe; ns=$_n
-[ "$ns" -ge 10 ] || fail "only $ns rows ran in wss_probe (floor 10; 6.7.19's handshake allocates its handle only — its six refusal rows became two rows and an allocates-nothing row)"
+[ "$ns" -ge 9 ] || fail "only $ns rows ran in wss_probe (floor 9; 6.7.19's handshake allocates its handle only — its six refusal rows became two rows and an allocates-nothing row — and send_close nothing, its two rows one)"
 _run_probe http_probe; nh=$_n
 [ "$nh" -ge 6 ] || fail "only $nh rows ran in http_probe (floor 6)"
 echo "PASS: stdlib_alloc_refusal_sentinels ($n + $nw ws + $ns ws_server + $nh http rows: every refused alloc returned its sentinel, every count exact)"
