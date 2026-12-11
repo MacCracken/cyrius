@@ -1,0 +1,287 @@
+# string_mem_chunks.tcyr — memcpy and memset (lib/string.cyr) move unaligned 8-byte chunks with a
+# byte tail (6.7.19; they were byte loops), and memmove (6.7.19) chunks in both directions. Each
+# fn is checked against a reference made with byte loops only (load8 / store8), over a window of
+# the destination plus 48 bytes before it and 80 after, so a store outside dst[0..n) is a
+# difference too, and its returned pointer must be dst:
+#   - memcpy against the forward byte loop memcpy was, for EVERY input, overlaps included (a
+#     dst 1-7 bytes above src keeps the byte loop, so even an overlapping call that worked by
+#     accident gives what it gave);
+#   - memmove against a copy made through a SEPARATE scratch buffer;
+#   - memset against a store8 loop, for values whose high bits must not show.
+# The sweeps run n 0-33 and 4096, source and destination offsets 0-7, and (in one buffer) every
+# overlap distance from -16 to 16. Every case sits across a 4 KiB page boundary: the source starts
+# 16 bytes before one plus its offset, so a chunk straddles it whenever a chunk can. crossos/
+# because unaligned 8-byte loads and stores are a per-target question (x86_64, aarch64 Linux and
+# macOS, PE, cx).
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+
+alloc_init();
+
+# 16 bytes before the second page boundary inside the block at p (4 pages and more: room for
+# 4096 bytes, the distances and the window on both sides).
+fn _mc_point(p): i64 {
+    var pg = (p + 4095) & (0 - 4096);
+    return pg + 4096 - 16;
+}
+
+var _mc_work = _mc_point(alloc(5 * 4096));   # the fn under test runs here
+var _mc_ref = _mc_point(alloc(5 * 4096));    # the reference loop runs here, same page offset
+var _mc_src = _mc_point(alloc(5 * 4096));    # the source of the disjoint copies
+var _mc_tmp = alloc(4096 + 64);              # memmove's reference scratch buffer
+var _mc_pat = alloc(4096 + 512);             # the fill pattern, computed once
+var _mc_cases = 0;
+var _mc_shown = 0;
+
+# Bytes no shift in these rows reproduces by accident (37 is odd: 256 bytes in a row differ).
+var _mc_k = 0;
+while (_mc_k < 4096 + 512) {
+    store8(_mc_pat + _mc_k, (_mc_k * 37 + (_mc_k >> 8) * 11) & 255);
+    _mc_k = _mc_k + 1;
+}
+
+# n pattern bytes at p, starting seed bytes into the pattern (byte loads and stores only).
+fn _mc_fill(p, n, seed): i64 {
+    var q = _mc_pat + (seed & 255);
+    var k = 0;
+    while (k < n) {
+        store8(p + k, load8(q + k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn _mc_same(a, b, n): i64 {
+    var k = 0;
+    while (k < n) {
+        if (load8(a + k) != load8(b + k)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The first few failures name their case.
+fn _mc_show(what, a, b, n): i64 {
+    if (_mc_shown >= 5) { return 0; }
+    _mc_shown = _mc_shown + 1;
+    var m = "  differs: ";
+    syscall(1, 1, m, strlen(m));
+    syscall(1, 1, what, strlen(what));
+    syscall(1, 1, " ", 1);
+    print_num(a);
+    syscall(1, 1, " ", 1);
+    print_num(b);
+    syscall(1, 1, " n ", 3);
+    print_num(n);
+    syscall(1, 1, "\n", 1);
+    return 0;
+}
+
+# The reference copies: the forward byte loop memcpy was, and a copy through the scratch buffer.
+fn _mc_ref_fwd(dst, src, n): i64 {
+    var k = 0;
+    while (k < n) {
+        store8(dst + k, load8(src + k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn _mc_ref_move(dst, src, n): i64 {
+    var k = 0;
+    while (k < n) { store8(_mc_tmp + k, load8(src + k)); k = k + 1; }
+    k = 0;
+    while (k < n) { store8(dst + k, load8(_mc_tmp + k)); k = k + 1; }
+    return 0;
+}
+
+# One copy inside one buffer: src at the point + so, dst at src + dist. which 0 is memcpy against
+# the byte loop, 1 is memmove against the scratch copy. 1 when the window and the returned pointer
+# are right.
+fn _mc_overlap(which, so, dist, n): i64 {
+    _mc_cases = _mc_cases + 1;
+    var d = so + dist;
+    var wn = n + 128;
+    var seed = so * 7 + (dist + 16) * 3 + n;
+    _mc_fill(_mc_work + d - 48, wn, seed);
+    _mc_fill(_mc_ref + d - 48, wn, seed);
+    var r = 0;
+    if (which == 0) {
+        _mc_ref_fwd(_mc_ref + d, _mc_ref + so, n);
+        r = memcpy(_mc_work + d, _mc_work + so, n);
+    } else {
+        _mc_ref_move(_mc_ref + d, _mc_ref + so, n);
+        r = memmove(_mc_work + d, _mc_work + so, n);
+    }
+    if (r != _mc_work + d) { return 0; }
+    return _mc_same(_mc_work + d - 48, _mc_ref + d - 48, wn);
+}
+
+# One copy from the separate source buffer (offset so) into the work buffer (offset dofs).
+fn _mc_disjoint(which, so, dofs, n): i64 {
+    _mc_cases = _mc_cases + 1;
+    var wn = n + 128;
+    var seed = so * 5 + dofs * 13 + n;
+    _mc_fill(_mc_src + so, n, seed + 101);
+    _mc_fill(_mc_work + dofs - 48, wn, seed);
+    _mc_fill(_mc_ref + dofs - 48, wn, seed);
+    _mc_ref_fwd(_mc_ref + dofs, _mc_src + so, n);
+    var r = 0;
+    if (which == 0) { r = memcpy(_mc_work + dofs, _mc_src + so, n); }
+    else { r = memmove(_mc_work + dofs, _mc_src + so, n); }
+    if (r != _mc_work + dofs) { return 0; }
+    return _mc_same(_mc_work + dofs - 48, _mc_ref + dofs - 48, wn);
+}
+
+# memset at offset dofs against a store8 loop (store8 keeps the low byte, as memset must).
+fn _mc_set(dofs, val, n): i64 {
+    _mc_cases = _mc_cases + 1;
+    var wn = n + 128;
+    var seed = dofs * 3 + n;
+    _mc_fill(_mc_work + dofs - 48, wn, seed);
+    _mc_fill(_mc_ref + dofs - 48, wn, seed);
+    var k = 0;
+    while (k < n) { store8(_mc_ref + dofs + k, val); k = k + 1; }
+    var r = memset(_mc_work + dofs, val, n);
+    if (r != _mc_work + dofs) { return 0; }
+    return _mc_same(_mc_work + dofs - 48, _mc_ref + dofs - 48, wn);
+}
+
+# Every source offset 0-7 at every distance -16..16, for one length.
+fn _mc_overlap_n(which, n): i64 {
+    var bad = 0;
+    var so = 0;
+    while (so < 8) {
+        var dist = 0 - 16;
+        while (dist <= 16) {
+            if (_mc_overlap(which, so, dist, n) == 0) {
+                bad = bad + 1;
+                if (which == 0) { _mc_show("memcpy overlap so / dist", so, dist, n); }
+                else { _mc_show("memmove overlap so / dist", so, dist, n); }
+            }
+            dist = dist + 1;
+        }
+        so = so + 1;
+    }
+    return bad;
+}
+
+fn _mc_overlap_sweep(which): i64 {
+    var bad = 0;
+    var n = 0;
+    while (n <= 33) {
+        bad = bad + _mc_overlap_n(which, n);
+        n = n + 1;
+    }
+    return bad;
+}
+
+# Every source offset 0-7 at every destination offset 0-7, for one length.
+fn _mc_disjoint_n(which, n): i64 {
+    var bad = 0;
+    var so = 0;
+    while (so < 8) {
+        var dofs = 0;
+        while (dofs < 8) {
+            if (_mc_disjoint(which, so, dofs, n) == 0) {
+                bad = bad + 1;
+                if (which == 0) { _mc_show("memcpy disjoint so / do", so, dofs, n); }
+                else { _mc_show("memmove disjoint so / do", so, dofs, n); }
+            }
+            dofs = dofs + 1;
+        }
+        so = so + 1;
+    }
+    return bad;
+}
+
+fn _mc_disjoint_sweep(which): i64 {
+    var bad = 0;
+    var n = 0;
+    while (n <= 33) {
+        bad = bad + _mc_disjoint_n(which, n);
+        n = n + 1;
+    }
+    return bad + _mc_disjoint_n(which, 4096);
+}
+
+# Values 0, 0xA5, 255, -1, 0x1FF and 0x100 (the high bits must not reach memory) and -91 (0xA5).
+fn _mc_set_n(n): i64 {
+    var bad = 0;
+    var dofs = 0;
+    while (dofs < 8) {
+        if (_mc_set(dofs, 0, n) == 0) { bad = bad + 1; _mc_show("memset 0 at do", dofs, 0, n); }
+        if (_mc_set(dofs, 0xA5, n) == 0) { bad = bad + 1; _mc_show("memset 0xA5 at do", dofs, 0, n); }
+        if (_mc_set(dofs, 255, n) == 0) { bad = bad + 1; _mc_show("memset 255 at do", dofs, 0, n); }
+        if (_mc_set(dofs, 0 - 1, n) == 0) { bad = bad + 1; _mc_show("memset -1 at do", dofs, 0, n); }
+        if (_mc_set(dofs, 0x1FF, n) == 0) { bad = bad + 1; _mc_show("memset 0x1FF at do", dofs, 0, n); }
+        if (_mc_set(dofs, 0x100, n) == 0) { bad = bad + 1; _mc_show("memset 0x100 at do", dofs, 0, n); }
+        if (_mc_set(dofs, 0 - 91, n) == 0) { bad = bad + 1; _mc_show("memset -91 at do", dofs, 0, n); }
+        dofs = dofs + 1;
+    }
+    return bad;
+}
+
+fn _mc_set_sweep(): i64 {
+    var bad = 0;
+    var n = 0;
+    while (n <= 33) {
+        bad = bad + _mc_set_n(n);
+        n = n + 1;
+    }
+    return bad + _mc_set_n(4096);
+}
+
+test_group("memcpy: one buffer, n 0-33 and 4096, offsets 0-7, distances -16..16, vs the byte loop");
+_mc_cases = 0;
+assert_eq(_mc_overlap_sweep(0), 0, "n 0-33: cases that differ from the forward byte loop");
+assert_eq(_mc_overlap_n(0, 4096), 0, "n 4096: cases that differ from the forward byte loop");
+assert_eq(_mc_cases, 35 * 8 * 33, "cases run");
+
+test_group("memmove: one buffer, n 0-33 and 4096, offsets 0-7, distances -16..16, vs a scratch copy");
+_mc_cases = 0;
+assert_eq(_mc_overlap_sweep(1), 0, "n 0-33: cases that differ from the scratch-buffer copy");
+assert_eq(_mc_overlap_n(1, 4096), 0, "n 4096: cases that differ from the scratch-buffer copy");
+assert_eq(_mc_cases, 35 * 8 * 33, "cases run");
+
+test_group("memcpy / memmove: disjoint buffers, source and destination offsets 0-7");
+_mc_cases = 0;
+assert_eq(_mc_disjoint_sweep(0), 0, "memcpy: cases that differ from the byte loop");
+assert_eq(_mc_disjoint_sweep(1), 0, "memmove: cases that differ from the byte loop");
+assert_eq(_mc_cases, 2 * 35 * 64, "cases run");
+
+test_group("memset: n 0-33 and 4096, offsets 0-7, seven values, vs a store8 loop");
+_mc_cases = 0;
+assert_eq(_mc_set_sweep(), 0, "cases that differ from the store8 loop");
+assert_eq(_mc_cases, 35 * 8 * 7, "cases run");
+
+# The guard's case written out: dst 1-7 bytes above src keeps the byte loop's smear (each byte
+# re-reads one already copied), the bytes a chunked copy would NOT leave. memmove is the overlap
+# copy; this row pins that memcpy did not change underneath a caller that relied on it.
+test_group("memcpy: dst 1 or 7 above src keeps the byte loop's result");
+_mc_fill(_mc_work, 64, 3);
+store8(_mc_work, 9);
+memcpy(_mc_work + 1, _mc_work, 16);
+assert_eq(load64(_mc_work + 1), 0x0909090909090909, "distance 1: bytes 1-8 all byte 0");
+assert_eq(load64(_mc_work + 9), 0x0909090909090909, "distance 1: bytes 9-16 all byte 0");
+_mc_fill(_mc_ref, 64, 3);
+_mc_fill(_mc_work, 64, 3);
+_mc_ref_fwd(_mc_ref + 7, _mc_ref, 30);
+memcpy(_mc_work + 7, _mc_work, 30);
+assert_eq(_mc_same(_mc_work, _mc_ref, 64), 1, "distance 7, n 30: the byte loop's bytes");
+assert_eq(load8(_mc_work + 14), load8(_mc_work), "distance 7: byte 14 repeats byte 0");
+
+test_group("memcpy / memset: n <= 0 writes nothing and returns dst");
+_mc_fill(_mc_work - 16, 64, 1);
+_mc_fill(_mc_ref - 16, 64, 1);
+assert_eq(memcpy(_mc_work, _mc_src, 0), _mc_work, "memcpy n 0");
+assert_eq(memcpy(_mc_work, _mc_src, 0 - 1), _mc_work, "memcpy n -1");
+assert_eq(memcpy(_mc_work + 3, _mc_work, 0 - 8), _mc_work + 3, "memcpy n -8, dst 3 above src");
+assert_eq(memcpy(_mc_work, _mc_src, 0 - 9223372036854775807 - 1), _mc_work, "memcpy n = i64 min");
+assert_eq(memset(_mc_work, 7, 0), _mc_work, "memset n 0");
+assert_eq(memset(_mc_work, 7, 0 - 1), _mc_work, "memset n -1");
+assert_eq(memset(_mc_work, 7, 0 - 9223372036854775807 - 1), _mc_work, "memset n = i64 min");
+assert_eq(_mc_same(_mc_work - 16, _mc_ref - 16, 64), 1, "no byte written");
+
+var r = assert_summary();

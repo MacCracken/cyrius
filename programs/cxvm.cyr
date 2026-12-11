@@ -145,10 +145,7 @@ fn cx_init(): i64 {
     _cx_dstack = alloc(_CX_STACK_ENTRIES * 8);
     _cx_cstack = alloc(_CX_STACK_ENTRIES * 8);
     memset(_cx_regs, 0, _CX_REGS_BYTES);
-    # Eight bytes a store: lib/string.cyr's memset is a byte loop, and over the 8 MiB segment it
-    # cost every run ~10 ms. CHANGELOG [6.7.12]
-    var zi = 0;
-    while (zi < _CX_MEM_SIZE) { store64(_cx_mem + zi, 0); zi = zi + 8; }
+    memset(_cx_mem, 0, _CX_MEM_SIZE);   # 8 MiB, eight bytes a store. CHANGELOG [6.7.19]
     return 0;
 }
 

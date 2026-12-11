@@ -50,17 +50,28 @@ fn memeq(a, b, n): i64 {
     return 1;
 }
 
-# Copy n bytes from src to dst. Returns dst. The ranges must not overlap; use memmove
-# when they may.
+# Copy n bytes from src to dst. Returns dst; n <= 0 copies nothing. The ranges must not
+# overlap; use memmove when they may.
 #
-# Historically this used a 15-byte x86 `cld; mov rdi/rsi/rcx; rep movsb`
-# inline asm block — fine on x86, but emitted identically by the
-# aarch64 backend, which then lost 4-byte instruction alignment for
-# every call site downstream. Any aarch64 program `include`ing this
-# file would misalign and SIGILL. Pure-Cyrius loop works on both
-# arches; rep-movsb was a micro-optimisation, not load-bearing.
+# Forward, in unaligned 8-byte chunks, then a byte tail; under 8 bytes only the byte loop
+# runs, so a tiny copy pays one compare for the chunks. Pure cyrius, no asm: a per-target asm
+# block (the old x86 `rep movsb`) was emitted unchanged by the aarch64 backend and misaligned
+# every instruction after it. A forward chunked copy leaves the same bytes as a forward byte
+# loop for every input, overlaps included, except when dst lies 1-7 bytes above src: that
+# case skips the chunks, so an overlapping call that worked by accident still gives what it
+# gave. CHANGELOG [6.7.19]
 fn memcpy(dst, src, n): i64 {
     var i = 0;
+    if (n >= 8) {
+        var gap = dst - src;
+        if (gap <= 0 || gap >= 8) {
+            var last = n - 8;
+            while (i <= last) {
+                store64(dst + i, load64(src + i));
+                i = i + 8;
+            }
+        }
+    }
     while (i < n) {
         store8(dst + i, load8(src + i));
         i = i + 1;
@@ -104,10 +115,19 @@ fn memmove(dst, src, n): i64 {
     return dst;
 }
 
-# Fill n bytes at dst with val.
-# See memcpy for why the x86 `rep stosb` asm is gone.
+# Fill n bytes at dst with the low byte of val. Returns dst; n <= 0 fills nothing.
+# Unaligned 8-byte stores of that byte repeated eight times, then a byte tail; under 8 bytes
+# only the byte loop runs. Pure cyrius for memcpy's reason. CHANGELOG [6.7.19]
 fn memset(dst, val, n): i64 {
     var i = 0;
+    if (n >= 8) {
+        var w = (val & 255) * 0x0101010101010101;
+        var last = n - 8;
+        while (i <= last) {
+            store64(dst + i, w);
+            i = i + 8;
+        }
+    }
     while (i < n) {
         store8(dst + i, val);
         i = i + 1;
