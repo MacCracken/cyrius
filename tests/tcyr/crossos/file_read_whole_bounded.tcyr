@@ -111,7 +111,8 @@ fn main(): i64 {
     n = 0 - 99;
     b = file_read_whole_a(ta, big, 100000, &n);
     assert_eq(n, 10000, "_a with a working allocator: whole file");
-    assert_eq(test_allocator_alloc_count(ta), 1, "_a: one allocation, the size the fd reports (6.7.19; was 4096 -> 8192 -> 16384)");
+    assert_eq(test_allocator_alloc_count(ta), 1,
+      "_a: one allocation, the size the fd reports (6.7.19; was 4096 -> 8192 -> 16384)");
 
     # ── _into: the caller's buffer is reused, and grown (clamped) only when needed ──
     var rb[16];
