@@ -9156,6 +9156,18 @@ rewinds to the first chunk and re-uses the chain, so a request loop converges on
 high-water mark and then allocates nothing. Use `arena_capacity_total(a)` for the whole
 chain (`arena_used` cannot show it once the arena has grown).
 
+When the current chunk is full, a GROW arena moves to the **first chunk ahead with room** for
+the request (a smaller one is skipped for this cycle only). Only when none has room does it
+**append** a chunk at the end of the chain, sized the arena's chunk size (`initial`) doubled
+until the request fits. So a request a little larger than the last re-uses the chunk the
+last one made, and a rising need adds one chunk per power of two: what the chain keeps is
+bounded by the largest request, never by how many requests ran. (Before 6.7.19 a new chunk
+was sized to exactly its request and linked after the full one, so a client sending each
+message slightly larger than the last added a chunk per message, for the life of the
+process.) The cost is accounting only: an oversized request's chunk is rounded up to
+`initial × 2^k`, so `arena_capacity_total` / `arena_remaining` can read up to about twice
+the request.
+
 ### The allocator vtable
 
 ```

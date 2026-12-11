@@ -463,6 +463,15 @@ fn alloc_used(): i64 {
 # request loop settles at its true high-water mark and stops allocating entirely.
 # Freeing them would mean re-allocating them every cycle.
 #
+# ⛔ SO A NEW CHUNK MUST BE ONE A LATER, LARGER REQUEST CAN RE-USE. A full chunk moves
+# to the FIRST chunk ahead with room for the request (smaller ones are skipped for this
+# cycle only); only when none has room is a chunk APPENDED at the tail, sized the chunk
+# size doubled until the request fits. A request a little larger than the last then
+# finds the chunk the last one made, and a rising need adds one chunk per power of two,
+# so what the chain keeps is bounded by the largest request, not by the request count.
+# (Sized to exactly the request and linked after the full chunk, every slightly larger
+# request kept a new chunk for good — a client-driven leak. CHANGELOG [6.7.19])
+#
 # Layout: { base, ptr, end, policy, first_chunk, cur_chunk, chunk_size } = 56 bytes.
 # base/end mirror the CURRENT chunk so the hot path stays two loads. Chunk header is
 # { next, cap } followed by its data.
@@ -495,8 +504,9 @@ fn arena_new(capacity): i64 {
 }
 
 # v6.5.9: an arena that chains a new chunk instead of failing. `initial` sizes the
-# first chunk and every subsequent one, so pick the common case rather than the worst
-# — overshooting the high-water mark is exactly the guess this removes the need for.
+# first chunk and is the grain of every later one (a later chunk is `initial` doubled
+# until its request fits), so pick the common case rather than the worst —
+# overshooting the high-water mark is exactly the guess this removes the need for.
 fn arena_new_growable(initial): i64 {
     var a = arena_new(initial);
     if (a == 0) { return 0; }
@@ -521,34 +531,54 @@ fn arena_on_full(a): i64 {
     return load64(a + 24);
 }
 
-# Move to the next chunk, re-using one the chain already holds if it is big enough,
-# otherwise linking a fresh one. Returns 1 on success, 0 if the backing alloc failed.
-fn _arena_grow(a, need): i64 {
-    var cur = load64(a + 40);
-    var nxt = load64(cur);
-    if (nxt != 0) {
-        if (load64(nxt + 8) >= need) {
-            store64(a + 40, nxt);
-            store64(a, nxt + 16);
-            store64(a + 8, nxt + 16);
-            store64(a + 16, nxt + 16 + load64(nxt + 8));
-            return 1;
-        }
-    }
-    # A single allocation larger than the chunk size gets its own right-sized chunk;
-    # otherwise every oversize request would fail against a too-small fresh chunk.
-    var want = load64(a + 48);
-    if (need > want) { want = need; }
-    var ch = alloc(want + 16);
-    if (ch == 0) { return 0; }
-    store64(ch, nxt);
-    store64(ch + 8, want);
-    store64(cur, ch);
+# Make chunk `ch` the arena's current chunk, its bump pointer at the start. Returns 1.
+fn _arena_use_chunk(a, ch): i64 {
     store64(a + 40, ch);
     store64(a, ch + 16);
     store64(a + 8, ch + 16);
-    store64(a + 16, ch + 16 + want);
+    store64(a + 16, ch + 16 + load64(ch + 8));
     return 1;
+}
+
+# The capacity of a chunk appended for a request of `need` bytes: the chunk size `cs`
+# (at least 16, so arena_new_growable(0) cannot double forever) doubled until it holds
+# `need`. A doubling alloc() could never serve (past ALLOC_MAX) sizes it to `need`
+# instead, which also keeps the arithmetic from overflowing.
+fn _arena_chunk_want(cs, need): i64 {
+    var want = cs;
+    if (want < 16) { want = 16; }
+    while (want < need) {
+        if (want > ALLOC_MAX - want) { return need; }
+        want = want + want;
+    }
+    return want;
+}
+
+# Move to the first chunk ahead of the current one with room for `need` bytes, or, when
+# none has, append a chunk at the tail sized by _arena_chunk_want (see "SO A NEW CHUNK
+# MUST BE ONE A LATER, LARGER REQUEST CAN RE-USE" above; CHANGELOG [6.7.19]). A refused
+# doubled chunk is retried once at exactly `need`. Returns 1 on success, 0 if the backing
+# alloc failed.
+fn _arena_grow(a, need): i64 {
+    var tail = load64(a + 40);
+    var ch = load64(tail);
+    while (ch != 0) {
+        if (load64(ch + 8) >= need) { return _arena_use_chunk(a, ch); }
+        tail = ch;
+        ch = load64(ch);
+    }
+    var want = _arena_chunk_want(load64(a + 48), need);
+    ch = alloc(want + 16);
+    if (ch == 0) {
+        if (want == need) { return 0; }
+        want = need;
+        ch = alloc(want + 16);
+        if (ch == 0) { return 0; }
+    }
+    store64(ch, 0);
+    store64(ch + 8, want);
+    store64(tail, ch);
+    return _arena_use_chunk(a, ch);
 }
 
 # Allocate size bytes from the arena, 8-byte aligned. Behaviour when the current
@@ -584,7 +614,7 @@ fn arena_alloc(a, size): i64 {
         # least `size`, but trusting that here means a grow that ever returns a
         # too-small chunk hands back a pointer with less memory behind it than was
         # asked for — a silent heap overflow, not a failed allocation. Found by
-        # mutation testing: deleting the `want = need` line inside _arena_grow left
+        # mutation testing: a grow that stopped sizing its new chunk to the request left
         # this path returning a 256-byte chunk for a 200 KB request and the test still
         # passed, because it only checked the pointer was non-zero.
         if (np2 > load64(a + 16)) { return 0; }
@@ -615,7 +645,9 @@ fn arena_alloc(a, size): i64 {
 # Reset the arena — all allocations from this arena are freed.
 # ⚠ For a GROW arena this rewinds to the FIRST chunk and KEEPS the chain, so the next
 # cycle re-uses the memory instead of re-allocating it. That retention is the point:
-# a request loop converges on its high-water mark and then allocates nothing at all.
+# a request loop converges on its high-water mark and then allocates nothing at all —
+# rising requests included: a new chunk is the chunk size doubled until its request
+# fits, so a ramp of sizes adds one chunk per power of two (CHANGELOG [6.7.19]).
 fn arena_reset(a): i64 {
     if (a == 0) { return 0; }
     #ifdef CYRIUS_POISON
@@ -623,10 +655,7 @@ fn arena_reset(a): i64 {
     #endif
     var first = load64(a + 32);
     if (first != 0) {
-        store64(a + 40, first);
-        store64(a, first + 16);
-        store64(a + 8, first + 16);
-        store64(a + 16, first + 16 + load64(first + 8));
+        _arena_use_chunk(a, first);
         return 0;
     }
     store64(a + 8, load64(a));
