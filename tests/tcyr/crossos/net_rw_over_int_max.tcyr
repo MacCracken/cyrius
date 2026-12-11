@@ -1,0 +1,239 @@
+# net_rw_over_int_max.tcyr — 6.7.19
+#
+# lib/net.cyr's socket primitives handed the caller's whole length to ONE send / read. Darwin
+# refuses a read(2) or write(2) over INT_MAX outright (-EINVAL, nothing moved), so on macOS
+# sock_send_all of a buffer over 2 GiB - 1 failed at once having sent nothing (measured on ecb:
+# sock_send_all(0x80000000) = -22), and sock_send / sock_recv / sock_recv_a did the same — where a
+# short count is legal and every caller takes one. Windows' arm was capped at INT_MAX, and real
+# Windows refuses a non-blocking send of INT_MAX bytes WSAENOBUFS (-10055; 1 GiB is taken whole),
+# so there sock_send failed and sock_send_all of a 2 GiB buffer did too (measured on cass).
+# The same one-request shape as lib/io.cyr's loops
+# (issues/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md); each socket
+# request now asks for at most 1 GiB (`_io_rw_chunk`). Met beside it and fixed with it: the async
+# runtime's single-shot verbs — on macOS async_send / async_recv / async_relay_once's read were the
+# same one request; on Windows async_send / async_recv stored the length into WSABUF's 32-bit
+# `len`, so a 2^32-byte async_recv asked for 0 bytes and its 0 read as the peer having closed, and
+# the relay's ReadFile fallback took the uncapped length (a DWORD).
+#
+# THE ROWS (each on a fresh connected loopback TCP pair, the sender non-blocking)
+#   S1  sock_send of N = 0x80000000 bytes (INT_MAX + 1): Ok, a short count in (0, N)
+#   S2  sock_send_all of N: the full socket's errno (-EAGAIN; on Windows, which takes a
+#       non-blocking send whole, WSAENOBUFS once 1 GiB is outstanding), or N; never -22
+#   R1  sock_recv with len N on a socket holding 3 bytes: Ok(3), the bytes
+#   R2  sock_recv with len 2^32: Ok(3)
+#   A1  (POSIX) async_send of N on the async runtime: a short count > 0
+#   A2  async_recv with len 2^32 on a socket holding 3 bytes: 3, the bytes      (Windows: was 0;
+#       there the reading end is async_connect's, since a WSARecv completes through the
+#       runtime's IOCP only on a socket associated with it)
+#   A3  async_relay_once from a file holding 3 bytes to a socket, len 2^32: 3 (the file is not a
+#       socket, so on Windows the read takes the ReadFile fallback)
+# Measured before the fix: on ecb and ach S1 Err(22), S2 -22, R1 / R2 Err(22), A1 / A2 / A3 -22
+# (14 of 31 rows); on cass S1 Err(10055), A2 / A3 0 (6 of 26); on wine A2 / A3 0 (5 of 26);
+# x86_64 Linux, qemu-aarch64 and pi green (the kernel answers short).
+# The buffer is one alloc(N): the recv rows' 2^32 bound is larger than it ON PURPOSE — 3 bytes
+# arrive, and no request reaches past the buffer. Every row skips BY NAME when that alloc is
+# refused; the file skips on cx and agnos (no host sockets there). A1 skips on Windows: an
+# overlapped WSASend of a buffer the peer never reads completes only when the peer drains it.
+# CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/async.cyr"
+
+var N = 0x80000000;         # INT_MAX + 1, and ALLOC_MAX: the largest single alloc()
+var G4 = 0x100000000;       # 2^32: a 32-bit count of 0
+
+var EAG = 11;               # how sock_send_all reports a full non-blocking socket: -EAGAIN
+#ifdef CYRIUS_TARGET_MACOS
+EAG = 35;
+#endif
+var EAG2 = EAG;
+#ifdef CYRIUS_TARGET_WIN
+EAG2 = 10055;               # or WSAENOBUFS: real Windows takes a non-blocking send whole (1 GiB,
+#endif                      # measured on cass), so a peer that reads nothing ends in "no buffer"
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _nr_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+var _nr_peer = 0 - 1;       # the accepted end of the last pair
+
+# A connected loopback TCP pair: the connecting end (the accepted end in _nr_peer), or -1.
+fn _nr_pair(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { sock_close(lfd); return 0 - 1; }
+    var st, sv = sock_listen(lfd, 4);
+    if (is_err_result(st) == 1) { sock_close(lfd); return 0 - 1; }
+    var port = _nr_port(lfd);
+    if (port <= 0) { sock_close(lfd); return 0 - 1; }
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { sock_close(lfd); return 0 - 1; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), port);
+    if (is_err_result(kt) == 1) { sock_close(cfd); sock_close(lfd); return 0 - 1; }
+    var at, afd = sock_accept(lfd);
+    sock_close(lfd);
+    if (is_err_result(at) == 1) { sock_close(cfd); return 0 - 1; }
+    _nr_peer = afd;
+    return cfd;
+}
+
+# Windows: a pair whose CONNECTING end the async runtime made (async_connect: an overlapped socket
+# associated with its IOCP), for async_recv, which completes through that port; the accepted end in
+# _nr_peer. -1 when it cannot be had.
+fn _nr_async_pair(rt): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { sock_close(lfd); return 0 - 1; }
+    var st, sv = sock_listen(lfd, 4);
+    if (is_err_result(st) == 1) { sock_close(lfd); return 0 - 1; }
+    var port = _nr_port(lfd);
+    if (port <= 0) { sock_close(lfd); return 0 - 1; }
+    var h = async_connect(rt, INADDR_LOOPBACK(), port);
+    if (h == 0) { sock_close(lfd); return 0 - 1; }
+    var cfd = task_join(rt, h);
+    if (cfd < 0) { sock_close(lfd); return 0 - 1; }
+    var at, afd = sock_accept(lfd);
+    sock_close(lfd);
+    if (is_err_result(at) == 1) { sock_close(cfd); return 0 - 1; }
+    _nr_peer = afd;
+    return cfd;
+}
+
+# 1 when buf[0..3) is "abc".
+fn _nr_abc(buf): i64 {
+    if (load8(buf) != 97) { return 0; }
+    if (load8(buf + 1) != 98) { return 0; }
+    if (load8(buf + 2) != 99) { return 0; }
+    return 1;
+}
+
+fn _nr_rows(buf): i64 {
+    test_group("S: one send over INT_MAX is a short count, not -EINVAL");
+    var fd = _nr_pair();
+    assert(fd >= 0, "S: a loopback pair");
+    if (fd < 0) { return 0; }
+    assert(sock_set_nonblocking(fd) >= 0, "S: the sender is non-blocking");
+    var t1, v1 = sock_send(fd, buf, N);
+    assert_eq(is_err_result(t1), 0, "S1 sock_send of 0x80000000 bytes: Ok (was Err(22) on macOS)");
+    assert(v1 > 0, "S1 sock_send: a positive count");
+    assert(v1 < N, "S1 sock_send: a short count (the peer reads nothing)");
+    var s2 = sock_send_all(fd, buf, N);
+    var s2ok = 0;
+    if (s2 == 0 - EAG) { s2ok = 1; }    # the socket filled
+    if (s2 == 0 - EAG2) { s2ok = 1; }
+    if (s2 == N) { s2ok = 1; }          # the kernel took every 1 GiB request whole
+    if (s2ok == 0) { sys_write(2, "  S2 answered ", 14); fmt_int_fd(2, s2); sys_write(2, "\n", 1); }
+    assert_eq(s2ok, 1, "S2 sock_send_all of 0x80000000 bytes: the full socket's errno or all of it (was -22 on macOS)");
+    sock_close(fd);
+    sock_close(_nr_peer);
+
+    test_group("R: one read over INT_MAX is the bytes there");
+    fd = _nr_pair();
+    assert(fd >= 0, "R: a loopback pair");
+    if (fd < 0) { return 0; }
+    assert_eq(sock_send_all(fd, "abc", 3), 3, "R: 3 bytes sent");
+    var t2, v2 = sock_recv(_nr_peer, buf, N);
+    assert_eq(is_err_result(t2), 0, "R1 sock_recv with len 0x80000000: Ok (was Err(22) on macOS)");
+    assert_eq(v2, 3, "R1 sock_recv: the 3 bytes");
+    assert_eq(_nr_abc(buf), 1, "R1 sock_recv: abc");
+    assert_eq(sock_send_all(fd, "abc", 3), 3, "R: 3 more bytes sent");
+    store8(buf, 0);
+    var t3, v3 = sock_recv(_nr_peer, buf, G4);
+    assert_eq(is_err_result(t3), 0, "R2 sock_recv with len 2^32: Ok");
+    assert_eq(v3, 3, "R2 sock_recv: the 3 bytes");
+    assert_eq(_nr_abc(buf), 1, "R2 sock_recv: abc");
+    sock_close(fd);
+    sock_close(_nr_peer);
+
+    test_group("A: the async runtime's single-shot verbs");
+    var rt = async_new();
+    assert(rt != 0, "A: a runtime");
+    if (rt == 0) { return 0; }
+    #ifndef CYRIUS_TARGET_WIN
+    fd = _nr_pair();
+    assert(fd >= 0, "A1: a loopback pair");
+    if (fd < 0) { return 0; }
+    assert(sock_set_nonblocking(fd) >= 0, "A1: the sender is non-blocking");
+    var h1 = async_send(rt, fd, buf, N);
+    assert(h1 != 0, "A1: a task");
+    var a1 = task_join(rt, h1);
+    assert(a1 > 0, "A1 async_send of 0x80000000 bytes: a positive count (was -22 on macOS)");
+    assert(a1 < N, "A1 async_send: a short count");
+    sock_close(fd);
+    sock_close(_nr_peer);
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    println("  skip: A1 async_send of 0x80000000 bytes — Windows: an overlapped send waits for the peer");
+    #endif
+    # A2 reads on `rcv` what `snd` sent. On Windows the reading end is the one async_connect made.
+    fd = _nr_pair();
+    var snd = fd;
+    var rcv = _nr_peer;
+    #ifdef CYRIUS_TARGET_WIN
+    sock_close(fd);
+    sock_close(_nr_peer);
+    fd = _nr_async_pair(rt);
+    snd = _nr_peer;
+    rcv = fd;
+    #endif
+    assert(fd >= 0, "A2: a loopback pair");
+    if (fd < 0) { return 0; }
+    assert_eq(sock_send_all(snd, "abc", 3), 3, "A2: 3 bytes sent");
+    store8(buf, 0);
+    var h2 = async_recv(rt, rcv, buf, G4);
+    assert(h2 != 0, "A2: a task");
+    assert_eq(task_join(rt, h2), 3, "A2 async_recv with len 2^32: 3 (was 0 on Windows, -22 on macOS)");
+    assert_eq(_nr_abc(buf), 1, "A2 async_recv: abc");
+    var src = test_scratch("_nrw_relay");
+    assert_eq(file_write_all(src, "abc", 3), 3, "A3: a 3-byte file");
+    var sfd = file_open(src, 0, 0);
+    assert(sfd >= 0, "A3: the file opens");
+    var a3 = async_relay_once(rt, sfd, fd, buf, G4);
+    assert_eq(a3, 3, "A3 async_relay_once with len 2^32: 3 relayed (was -22 on macOS, 0 on Windows)");
+    store8(buf, 0);
+    var v4 = 0;
+    if (a3 == 3) {                      # nothing relayed: a read here would wait for ever
+        var t4, r4 = sock_recv(_nr_peer, buf, 3);
+        v4 = r4;
+    }
+    assert_eq(v4, 3, "A3: the peer reads the 3 relayed bytes");
+    assert_eq(_nr_abc(buf), 1, "A3: abc");
+    file_close(sfd);
+    xunlink(src);
+    sock_close(fd);
+    sock_close(_nr_peer);
+    async_run(rt);
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+var b = alloc(N);
+if (b == 0) {
+    println("  skip: alloc(0x80000000) refused on this host — S, R, A not run");
+}
+if (b != 0) {
+    _nr_rows(b);
+}
+#endif
+#endif
+#ifdef CYRIUS_TARGET_CX
+println("  skip: cx has no host sockets — S, R, A not run");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+println("  skip: agnos sockets need its kernel — S, R, A not run");
+#endif
+
+var r = assert_summary();

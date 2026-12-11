@@ -475,7 +475,7 @@ fn async_wait_rw(rt, fd): i64 {
 # cooperative relay needs mid-body suspend, which does not exist yet; the honest interim
 # behaviour is the one the other three platforms already had, not a deadlock.
 fn async_relay_once(rt, rfd, wfd, buf, len): i64 {
-    var n = sys_read(rfd, buf, len);
+    var n = sys_read(rfd, buf, _io_rw_chunk(len));     # at most 1 GiB per request (6.7.19)
     if (n <= 0) { return n; }
     # wfd may be a socket or a pipe: the leaf answers -EPIPE for a reset socket instead of a
     # SIGPIPE kill, and keeps write(2) for a pipe. CHANGELOG [6.6.16]
@@ -584,7 +584,9 @@ fn _async_recv_task(ctx): i64 {
         async_wait_fd(load64(ctx + 32), load64(ctx + 8));      # park on EPOLLIN
         return 0;
     }
-    return syscall(SYS_READ, load64(ctx + 8), load64(ctx + 16), load64(ctx + 24));
+    # At most 1 GiB per request (lib/io.cyr's _io_rw_chunk), as every peer: one over INT_MAX is
+    # -EINVAL on macOS and a DWORD on Windows. CHANGELOG [6.7.19]
+    return syscall(SYS_READ, load64(ctx + 8), load64(ctx + 16), _io_rw_chunk(load64(ctx + 24)));
 }
 
 # Async single-shot recv on the reactor: park until `fd` is readable, then read up to
@@ -618,7 +620,8 @@ fn _async_send_task(ctx): i64 {
         return 0;
     }
     # Not a raw SYS_WRITE: a reset peer must answer -EPIPE, never a SIGPIPE kill. CHANGELOG [6.6.16]
-    return _fd_write_nosigpipe(load64(ctx + 8), load64(ctx + 16), load64(ctx + 24));
+    # At most 1 GiB per request, as the recv task. CHANGELOG [6.7.19]
+    return _fd_write_nosigpipe(load64(ctx + 8), load64(ctx + 16), _io_rw_chunk(load64(ctx + 24)));
 }
 
 # Async single-shot send on the reactor: park until `fd` is writable, then write up to
