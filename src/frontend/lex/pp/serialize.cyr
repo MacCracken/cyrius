@@ -422,8 +422,12 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "if (_c == 125) { break; }\n");
     op = op + PP_EMIT_STR(out, op, "if (_c == 32 || _c == 10 || _c == 13 || _c == 9 || _c == 44) { _p = _p + 1; }\n");
     op = op + PP_EMIT_STR(out, op, "elif (_c == 34) {\n");
-    # Read key into comparison
-    op = op + PP_EMIT_STR(out, op, "_p = _p + 1;\nvar _ks = _p;\nwhile (load8(json + _p) != 34) { _p = _p + 1; }\nvar _kl = _p - _ks;\n_p = _p + 1;\n");
+    # Read key into comparison. The scan stops at the NUL and an unterminated key refuses the
+    # document (returns 0): it walked to the next `"` anywhere in memory, so `{"k` parsed fields
+    # out of the next allocation, or faulted at an unmapped page. A nested object's and a
+    # Vec<struct> element's refusal reach the top the same way (PP_DNEST_SCAN, the element push).
+    # issues/2026-11-07-derive-serialize-key-scan-reads-past-nul.md, CHANGELOG [6.7.19]
+    op = op + PP_EMIT_STR(out, op, "_p = _p + 1;\nvar _ks = _p;\nwhile (load8(json + _p) != 34 && load8(json + _p) != 0) { _p = _p + 1; }\nif (load8(json + _p) == 0) { return 0; }\nvar _kl = _p - _ks;\n_p = _p + 1;\n");
     # Skip colon + whitespace
     op = op + PP_EMIT_STR(out, op, "while (load8(json + _p) == 32 || load8(json + _p) == 58) { _p = _p + 1; }\n");
     # Match each field
@@ -473,11 +477,20 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
                     op = op + PP_EMIT_INT(out, op, fi);
                     op = op + PP_EMIT_STR(out, op, " == 0) { break; }\nif (_ec");
                     op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 123) {\nvec_push(_vh");
+                    # An element the element's decoder refuses (0: an unterminated key inside it)
+                    # refuses the document, as a nested object does; it was pushed as a 0 element
+                    # and `T_to_json` faulted on it. CHANGELOG [6.7.19]
+                    op = op + PP_EMIT_STR(out, op, " == 123) {\nvar _el");
                     op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, ", ");
+                    op = op + PP_EMIT_STR(out, op, " = ");
                     op = op + PP_EMIT_VEC_ELEM(out, op, S + 0x1FE000 + fi * 32);
-                    op = op + PP_EMIT_STR(out, op, "_from_json_str(json + _p));\nvar _dep");
+                    op = op + PP_EMIT_STR(out, op, "_from_json_str(json + _p);\nif (_el");
+                    op = op + PP_EMIT_INT(out, op, fi);
+                    op = op + PP_EMIT_STR(out, op, " == 0) { return 0; }\nvec_push(_vh");
+                    op = op + PP_EMIT_INT(out, op, fi);
+                    op = op + PP_EMIT_STR(out, op, ", _el");
+                    op = op + PP_EMIT_INT(out, op, fi);
+                    op = op + PP_EMIT_STR(out, op, ");\nvar _dep");
                     op = op + PP_EMIT_INT(out, op, fi);
                     op = op + PP_EMIT_STR(out, op, " = 0;\nvar _ins");
                     op = op + PP_EMIT_INT(out, op, fi);
@@ -599,15 +612,17 @@ fn PP_DNEST_SCAN(S, out, op, fi): i64 {
         op = op + PP_EMIT_INT(out, op, fi);
         op = op + PP_EMIT_STR(out, op, " = ");
         op = op + PP_EMIT_STR(out, op, tn);
+        # 6.7.19: an inner object its decoder refuses (an unterminated key) refuses the outer one; it
+        # was dropped and the outer struct came back with the field 0. CHANGELOG [6.7.19]
         op = op + PP_EMIT_STR(out, op, "_from_json_str(json + _p); if (_nq");
         op = op + PP_EMIT_INT(out, op, fi);
-        op = op + PP_EMIT_STR(out, op, " != 0) { memcpy(ptr + ");
+        op = op + PP_EMIT_STR(out, op, " == 0) { return 0; } memcpy(ptr + ");
         op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
         op = op + PP_EMIT_STR(out, op, ", _nq");
         op = op + PP_EMIT_INT(out, op, fi);
         op = op + PP_EMIT_STR(out, op, ", ");
         op = op + PP_EMIT_INT(out, op, PP_DERIVE_TSZ(tn));
-        op = op + PP_EMIT_STR(out, op, "); } }\n");
+        op = op + PP_EMIT_STR(out, op, "); }\n");
     }
     op = op + PP_EMIT_STR(out, op, "_p = _cy_json_skipval(json, _p);\n");
     return op;

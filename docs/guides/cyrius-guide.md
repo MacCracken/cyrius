@@ -4617,6 +4617,14 @@ leaves the field 0 (a `cstring`, its text) and its inner keys stay inside it —
 decodes with `b` 4, as the pairs form reads it. Through 6.7.12 those arms stopped at the value's `{` /
 `[` (a `bool` at the first inner `,`), and the scan read the inner keys as the outer struct's: `b` was 9.
 
+**What the scanner refuses.** `T_from_json_str` returns 0 for a NULL pointer, for text with no `{`,
+and (6.7.19) for a key whose closing quote never comes before the NUL — at the top, inside a nested
+object or inside a `Vec<struct>` element alike: every scan stops at the NUL. Through 6.7.18 the key
+scan walked on to the next `"` anywhere in memory, so `{"k` returned fields read out of the next
+allocation, or faulted at a page end; an inner object or element cut off in a key came back as a
+field left 0 or a 0 element (which `T_to_json` then faulted on). Any other truncated document decodes
+as far as it goes, and a well-formed object with unknown keys is a success with every missing field 0.
+
 The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`,
 `str_builder_add_json_cstr(sb, p)` (`null` for a NULL `p`), `str_json_unescape(p, n)` (a fresh
 `Str`) and `str_json_unescape_cstr(p, n)` (a fresh C string), the last two over the `n` bytes
