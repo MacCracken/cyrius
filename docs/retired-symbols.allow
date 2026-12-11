@@ -57,3 +57,6 @@ zstd_set_level | docs/development/ecosystem-migration.md | PRIVATE since sankoch
 tbl_scan | docs/development/ecosystem-migration.md | REMOVED by patra 1.17.1 (folded v6.7.19, the fold's own release), internal: table scans go through the SQL layer (patra_query / patra_prepare) and tbl_scan_where. No in-tree caller.
 tbl_drop | docs/development/ecosystem-migration.md | REMOVED by patra 1.17.1 (folded v6.7.19), internal: DROP TABLE through patra_exec. No in-tree caller.
 tbl_unappend | docs/development/ecosystem-migration.md | REMOVED by patra 1.17.1 (folded v6.7.19), internal: writes and their undo go through patra_exec / patra_prepare. No in-tree caller.
+
+# mabda 4.5.3 (folded v6.7.19).
+mabda_wgsl_downsample_2x2 | docs/development/ecosystem-migration.md | REMOVED by mabda 4.5.3 (folded v6.7.19, the fold's own release, its audit): unused (mabda CHANGELOG [4.5.3]: "Removed the unused mabda_wgsl_downsample_2x2 and _wgsl_append"). No in-tree caller; a consumer that built the 2x2 downsample WGSL keeps its own copy of the shader text.
