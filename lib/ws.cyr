@@ -455,15 +455,15 @@ fn ws_recv_frame(ws, opcode_out, len_out): i64 {
 }
 
 # Receive one frame, waiting at most `ms` milliseconds (0: only what is already there; < 0 or above
-# 10^12: no limit, as _net_wait_ms reads it) for it to BEGIN. The status goes through status_out (a WsRecvStatus) and the frame as
-# ws_recv_frame gives it: WS_RECV_OK returns the payload with opcode_out and len_out set (a CLOSE
-# frame included: the state is CLOSED after it, as ws_recv_frame leaves it); WS_RECV_TIMEOUT
-# returns 0 with nothing read and the connection still OPEN, so the next call reads the frame
-# that arrives later; WS_RECV_CLOSED returns 0 when the connection was not OPEN or ended while
-# the frame was read (a frame that stops part-way stays fatal: the stream position is lost);
-# WS_RECV_ERROR returns 0 with the state unchanged when the wait itself failed (agnos, which has
-# no poll). Bytes ws_connect read past the 101 are a frame already there: no wait. len_out is 0
-# unless a frame is returned.
+# 10^12: no limit, as _net_wait_ms reads it) for it to BEGIN. The status goes through status_out (a
+# WsRecvStatus) and the frame as ws_recv_frame gives it: WS_RECV_OK returns the payload with
+# opcode_out and len_out set (a CLOSE frame included: the state is CLOSED after it, as
+# ws_recv_frame leaves it); WS_RECV_TIMEOUT returns 0 with nothing read and the connection still
+# OPEN, so the next call reads the frame that arrives later; WS_RECV_CLOSED returns 0 when the
+# connection was not OPEN or ended while the frame was read (a frame that stops part-way stays
+# fatal: the stream position is lost); WS_RECV_ERROR returns 0 with the state unchanged when the
+# wait itself failed (agnos, which has no poll). Bytes ws_connect read past the 101 are a frame
+# already there: no wait. len_out is 0 unless a frame is returned.
 #
 # ⛔ 6.7.19 (yantra 1.2.1's filing,
 # issues/2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md): a client that bounded
