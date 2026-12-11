@@ -18,6 +18,8 @@
 #       slot reads 1234, and a store to it changes no word of the request.         (was 7777, and 1 word)
 #   R2  a reset and 1 MB planted where the heap restarts: the slot still reads 1234, a slot never
 #       written reads 0, and a store to the slot changes no planted word.
+#   H   (real threads) thread_create and thread_join take no heap bytes (Windows took 48 per start
+#       for CreateThread's parameter block until 6.7.19's review)
 #   W   (real threads) TSR_K workers each write their slot and wait. The main thread resets and
 #       plants over everything the heap held. 70 is past one 63-block Windows slab mapping and past the
 #       first 64-entry arm64-macOS registry chunk, whose next chunk was heap (`_tls_grow`).
@@ -157,6 +159,29 @@ fn _tsr_main_rows(): i64 {
 # W: the workers' blocks, and the thread machinery's own (Linux: the handle the kernel clears when
 # the worker exits; macOS: the control block the worker reads and writes). The handles are kept in
 # static storage, out of the reset's way, and joined after it.
+# H: a thread start takes nothing from the bump heap — every block a live thread uses is off it
+# (6.7.19), Windows' CreateThread parameter block included (a stack block now: the reroute reads it
+# during the call). Measured before: 48 B per start on Windows (wine and cass), 0 elsewhere.
+var _tsr_hran = 0;
+fn _tsr_hbody(k): i64 {
+    atomic_store(&_tsr_hran, k);
+    return 0;
+}
+
+fn _tsr_heap_rows(): i64 {
+    if (THREADS_CONCURRENT != 1) { return 0; }
+    test_group("H: a thread start takes nothing from the heap");
+    var u0 = alloc_used();
+    var t = thread_create(&_tsr_hbody, 7);
+    var du = alloc_used() - u0;
+    assert_neq(t, 0, "H thread_create returned a handle (the premise)");
+    if (t != 0) { thread_join(t); }
+    assert_eq(atomic_load(&_tsr_hran), 7, "H the body ran (the premise)");
+    assert_eq(du, 0, "H thread_create took 0 heap bytes (Windows took 48: CreateThread's parameter block)");
+    assert_eq(alloc_used() - u0, 0, "H and its join took none either");
+    return 0;
+}
+
 var _tsr_hs: i64[70];
 
 fn _tsr_worker_rows(): i64 {
@@ -204,5 +229,6 @@ fn _tsr_worker_rows(): i64 {
 alloc_init();
 _tsr_refused_rows();
 _tsr_main_rows();
+_tsr_heap_rows();
 _tsr_worker_rows();
 var r = assert_summary();

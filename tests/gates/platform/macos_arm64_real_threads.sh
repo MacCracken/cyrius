@@ -71,7 +71,8 @@ done
 _tc_body() { awk '/^fn thread_create\(/{p=1} p{print} p&&/^}/{exit}' "$ROOT/$1"; }
 _tc_body lib/thread_agnos.cyr | grep -q 'fncall1(fp, arg)' \
     || fail "lib/thread_agnos.cyr's thread_create no longer runs the body inline (fncall1) — re-derive its THREADS_CONCURRENT from its mechanism"
-_tc_body lib/thread_win.cyr | grep -q 'syscall(61447, a)' \
+# (6.7.19: its parameter block is a stack block, so the call reads `syscall(61447, &a)`.)
+_tc_body lib/thread_win.cyr | grep -q 'syscall(61447, &a)' \
     || fail "lib/thread_win.cyr's thread_create no longer calls CreateThread (reroute 0xF007 = 61447), so THREADS_CONCURRENT = 1 is no longer justified"
 if _tc_body lib/thread_win.cyr | grep -q 'fncall1('; then
     fail "lib/thread_win.cyr's thread_create runs a body inline (fncall1) — that is a serial backend, and THREADS_CONCURRENT = 1 would be a lie"

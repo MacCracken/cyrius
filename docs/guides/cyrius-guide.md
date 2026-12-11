@@ -9701,7 +9701,8 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
 
 **Environment**
 - `getenv(name)` → pointer to a heap copy of the value, or 0. The environment is read once and
-  kept for the life of the process, off the heap: `alloc_reset()` does not disturb it (6.7.19).
+  kept for the life of the process, off the heap: `alloc_reset()` does not disturb it (6.7.19;
+  cx, which has no mapping, keeps it on its heap and reads it again after a reset).
 - `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
   the stdlib, since `getenv` asks per name. On Linux and macOS it answers the whole environment
   `getenv` reads, NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a
