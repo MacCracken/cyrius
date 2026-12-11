@@ -2526,7 +2526,7 @@ patra::patra_rollback/1
 patra::patra_rows_affected/1
 patra::patra_set_sync_mode/2
 patra::patra_unlock/1
-patra::pc_register/2
+patra::pc_register/3
 patra::pc_unregister/1
 patra::pg_alloc/0
 patra::pg_free/1
@@ -2544,14 +2544,11 @@ patra::sql_parse/0
 patra::sql_tokenize/1
 patra::tbl_chain_rows/4
 patra::tbl_create/8
-patra::tbl_delete/7
-patra::tbl_drop/3
+patra::tbl_delete/10
 patra::tbl_find/3
-patra::tbl_insert/6
-patra::tbl_scan/6
-patra::tbl_scan_where/10
-patra::tbl_unappend/5
-patra::tbl_update/7
+patra::tbl_insert/8
+patra::tbl_scan_where/11
+patra::tbl_update/9
 patra::wal_commit/2
 patra::wal_exists/1
 patra::wal_forget/1
@@ -2562,6 +2559,7 @@ patra::wal_mark_failed/2
 patra::wal_overflowed/1
 patra::wal_recover/4
 patra::wal_rollback/2
+patra::wal_set_pgcount/2
 patra::wal_slots_init/0
 patra::wal_start/3
 patra::wal_writes/1
