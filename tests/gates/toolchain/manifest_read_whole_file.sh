@@ -21,7 +21,9 @@
 # buffer that GROWS, so there is no number to pick and nothing to compare a size against. Not a
 # bigger cap — a bigger cap is the same defect with a larger threshold. Not stat-then-alloc
 # either: Windows has no POSIX stat on this path (`xstat` returns -1 there) and a stat-then-read
-# races a concurrent writer.
+# races a concurrent writer. (6.7.19: the size the OPEN fd reports through lseek picks the first
+# capacity, so a regular file is read into one buffer of its size — a hint, never a cap: the read
+# to end of file is still the only length.)
 #
 # AXES
 #   1. `cyriusly use <v>` over a 144 KB manifest: the file is EXACTLY what an independent
@@ -51,7 +53,9 @@
 #      is what pins the partial one: re-fold `n <= 0` and it reddens.
 #   6. (6.6.7) BOUNDED AND CHECKED. RUNTIME: /dev/zero under `ulimit -v` is 0 / errno (was a
 #      NULL write, rc 139) and -EFBIG under file_read_whole_max. STATIC: every allocation in the
-#      reader core `_io_read_whole` and in `_env_load` is tested against 0 before use.
+#      reader core `_io_read_whole` and in `_env_load` — a `var X = ` site or a plain `X = `
+#      assignment (6.7.19: the scan read only `var` sites, so a re-assigned buffer's check was
+#      invisible to it) — is tested against 0 before use.
 #
 # MUTATION LEDGER (measured 6.6.6; each mutant is a COPY of the source in the gate's scratch
 # dir, compiled with the tree's build/cycc)
@@ -85,6 +89,9 @@
 #   q. (6.7.19) axis 6's site regex back to `alloc(_via)?\(` -> axis 6 FAIL (2 sites, floor 5: the
 #      over _env_load's `_env_map` blocks                     environment block's three are mappings)
 #   r. (6.7.19) _env_load's growth `_env_map` check removed -> axis 6 FAIL (static: `unchecked:`)
+#   s. (6.7.19) _io_read_whole's empty-file `buf = alloc_via(a, 1)` check removed -> axis 6 FAIL
+#      (static: `unchecked:`); with the scan back to `var` sites only it stayed GREEN (and the
+#      site count fell to 4, under the floor, once the reader's first alloc became that site)
 # Real tree -> PASS.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -419,7 +426,7 @@ END {
     for (i = 1; i <= n; i++) {
         line = L[i]
         if (line ~ /^[ \t]*#/) continue
-        if (!match(line, /var[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*(alloc(_via)?|_env_map)\(/)) continue
+        if (!match(line, /(var[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*(alloc(_via)?|_env_map)\(/)) continue
         id = substr(line, RSTART, RLENGTH); sub(/^var[ \t]+/, "", id); sub(/[ \t]*=.*/, "", id)
         sites++
         ok = 0

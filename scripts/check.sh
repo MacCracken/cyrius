@@ -2209,6 +2209,11 @@ _chk_gate "$ROOT/tests/gates/memory/alloc_first_chunk_small_board.sh"
 # refused (per-call fault injection): file_write_atomic / file_replace_atomic / getenv.
 _chk_gate "$ROOT/tests/gates/memory/io_alloc_refused_per_call.sh"
 
+# 6.7.19 — a whole-file read takes the file's size of heap, not 2-4x it: the filed repro's
+# 2^24, 2^24 + 1 and max rows at <= 1.01x, max + 1 still -EFBIG, a pipe on stdin read to end
+# of file with no empty doubled buffer (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md).
+_chk_gate "$ROOT/tests/gates/memory/read_whole_heap.sh"
+
 # 6.6.8 (bite 6) — cx runtime foundations: cxvm's register file holds fp/sp, atomic_cas /
 # fetch_add work on cx, the hash seed is published / OS-drawn / varies, clock_gettime is
 # translated, and call_site_stack_alignment.tcyr runs on cx.
