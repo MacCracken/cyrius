@@ -104,7 +104,7 @@ fn _arena_ramp_rows(): i64 {
 # not by the number of requests.
 fn _arena_mix_rows(): i64 {
     # Sawtooth: the second request climbs 256 B a round and drops back every 100 rounds,
-    # 1000 rounds on a 16384 arena. The largest (42344) is three doublings of the grain,
+    # 1000 rounds on a 16384 arena. The largest (42344) is two doublings of the grain,
     # so at most 32 KiB + 64 KiB are ever added. 6.7.18 kept one chunk per round of the
     # first tooth (about 3 MB).
     var t = arena_new_growable(16384);

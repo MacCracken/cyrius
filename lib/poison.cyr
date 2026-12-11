@@ -378,7 +378,7 @@ fn _poison_kill(blk): i64 {
 # `_poison_fl_n`) with a link still to follow: a block linked twice (re-issued by alloc_reset()
 # without poison_forget_all(), or a plain block freed twice and handed out again) makes the list
 # a cycle, and the unbounded `while (b != 0)` never returned — nor did the automatic sweep at the
-# 1,024th poisoned allocation, holding _poison_lock. CHANGELOG [6.7.19]
+# 1,024th poisoned allocation, holding _poison_lock once threads exist. CHANGELOG [6.7.19]
 fn poison_sweep(): i64 {
     var n = 0;
     _poison_lock_acquire();
