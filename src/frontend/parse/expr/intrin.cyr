@@ -114,6 +114,24 @@ fn _SIMD_STASH(S, idx): i64 {
     return 0;
 }
 
+# The pointer+count kernels finish the lanes past the last whole register with a scalar tail, so
+# `n` is exact on every backend (6.7.19; until then x86 and aarch64 rounded it up to the lanes and
+# wrote past `dst`). A count that is a number literal and a multiple of the kernel's lanes — the
+# lib wrappers' 2 / 4 / 8 — needs no tail, and its kernel keeps its bytes. Each handler calls
+# _simd_n_mark right after the count's PCMPE, when the cursor sits just past `, <count>`; the
+# backend asks _simd_tail(lanes). CHANGELOG [6.7.19]
+var _simd_nlit = 0;   # 0 = the count is not a number literal, else the literal + 1
+fn _simd_n_mark(S): i64 {
+    _simd_nlit = 0;
+    var t = GTI(S);
+    if (TOKTYP(S, t - 1) == 1) { if (TOKTYP(S, t - 2) == 31) { _simd_nlit = TOKVAL(S, t - 1) + 1; } }
+    return 0;
+}
+fn _simd_tail(lanes): i64 {
+    if (_simd_nlit > 0) { if ((_simd_nlit - 1) % lanes == 0) { return 0; } }
+    return 1;
+}
+
 # v6.5.64 — DIRECT FORM for a fixed-lane vector binary op on three `&local` operands.
 #
 # `f32v_add(&r, &a, &b, 4)` / `f64v_add(&r, &a, &b, 2)` — the shape EVERY value-form wrapper in
@@ -200,6 +218,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbase, 3);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F64V_LOOP(S, 3, vbase);
         _expect_step(S, 11);
         return 0;
@@ -216,6 +235,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbase, 2);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F64V_UNARY(S, 0, vbase);
         _expect_step(S, 11);
         return 0;
@@ -232,6 +252,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbase, 2);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F64V_UNARY(S, 1, vbase);
         _expect_step(S, 11);
         return 0;
@@ -252,6 +273,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbase, 4);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F64V_FMADD(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -268,6 +290,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbase, 2);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F64V_DOT(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -289,6 +312,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbase, 4);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F32V_FMADD(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -306,6 +330,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbase, 2);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F32V_DOT(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -327,6 +352,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
             _expect_step(S, 31);
             PCMPE(S);
             _SIMD_RESERVE(S, ivbase, 3);   # max, never a lowering assignment
+            _simd_n_mark(S);
             _expect_step(S, 31);
             if (PEEKT(S) != 1) { ERR_MSG(S, "iv width arg must be a literal 1/2/4/8", 38); }
             var ivw = PEEKV(S);
@@ -349,6 +375,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, dpbase, 2);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_IVEC_DP8(S, dpbase);
         _expect_step(S, 11);
         return 0;
@@ -370,6 +397,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, fmbase, 4);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F32V8_FMADD(S, fmbase);
         _expect_step(S, 11);
         return 0;
@@ -387,6 +415,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, d8base, 2);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F32V8_DOT(S, d8base);
         _expect_step(S, 11);
         return 0;
@@ -405,6 +434,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbase, 3);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F64V_SCALE(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -423,6 +453,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbase, 3);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F64V_AXPY(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -757,6 +788,7 @@ fn _PARSE_F64V4_UNARY(S, op): i64 {
     _expect_step(S, 31);
     PCMPE(S);
     _SIMD_RESERVE(S, vbu, 2);   # max, never a lowering assignment
+    _simd_n_mark(S);
     EMIT_F64V4_UNARY(S, op, vbu);
     _expect_step(S, 11);
     return 1;
@@ -891,6 +923,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
             _expect_step(S, 31);
             PCMPE(S);
             _SIMD_RESERVE(S, vbase, 3);   # max, never a lowering assignment
+            _simd_n_mark(S);
             EMIT_F64V_LOOP(S, ptyp - 89, vbase);
             _expect_step(S, 11);
             return 1;
@@ -911,6 +944,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
             _expect_step(S, 31);
             PCMPE(S);
             _SIMD_RESERVE(S, vbf, 3);   # max, never a lowering assignment
+            _simd_n_mark(S);
             EMIT_F32V_LOOP(S, ptyp - 138, vbf);
             _expect_step(S, 11);
             return 1;
@@ -930,6 +964,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
             _expect_step(S, 31);
             PCMPE(S);
             _SIMD_RESERVE(S, vbf8, 3);   # max, never a lowering assignment
+            _simd_n_mark(S);
             EMIT_F32V8_LOOP(S, ptyp - 147, vbf8);
             _expect_step(S, 11);
             return 1;
@@ -937,10 +972,8 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     # v6.5.24 (ymm widening) — f64v256_add/sub/mul/div(dst, a, b, n): 256-bit AVX2 packed
     # DOUBLE (vaddpd/vsubpd/vmulpd/vdivpd ymm). Identical 4-arg stash shape to the f32v8
     # arm above; tokens 154-157 are consecutive so `ptyp - 154` is the op index.
-    # ⚠ n MUST be a multiple of 4 — EMIT_F64V4_LOOP strides rsi by 4, so a 2-element
-    # vector here would walk off the end. Only the AVX2-gated f64v4 lib wrappers (n=4)
-    # reach this; f64v2 keeps tokens 89-91 → EMIT_F64V_LOOP. See the emitter's own
-    # warning in src/backend/x86/float.cyr.
+    # n is exact: the ymm loop strides 4 and a scalar tail finishes the rest (6.7.19; until then a
+    # count that was not a multiple of 4 wrote past `dst`). CHANGELOG [6.7.19]
     if (ptyp >= 154) { if (ptyp <= 157) {
             STI(S, GTI(S) + 1);
             _expect_step(S, 10);
@@ -954,6 +987,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
             _expect_step(S, 31);
             PCMPE(S);
             _SIMD_RESERVE(S, vb256, 3);   # max, never a lowering assignment
+            _simd_n_mark(S);
             EMIT_F64V4_LOOP(S, ptyp - 154, vb256);
             _expect_step(S, 11);
             return 1;
@@ -963,7 +997,6 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     # FIVE stash slots (dst, a, b, c) + n, mirroring f64v_fmadd (token 96) in PARSE_SIMD_EXT;
     # the 154-157 arm above takes four. Kept HERE rather than beside token 96 so the whole
     # f64v256_ family dispatches from one place.
-    # ⚠ Same multiple-of-4 requirement as its siblings — EMIT_F64V4_FMADD strides rsi by 4.
     if (ptyp == 158) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
@@ -979,6 +1012,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbf, 4);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F64V4_FMADD(S, vbf);
         _expect_step(S, 11);
         return 1;
@@ -997,6 +1031,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbd, 2);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F64V4_DOT(S, vbd);
         _expect_step(S, 11);
         return 1;
@@ -1017,6 +1052,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
         _expect_step(S, 31);
         PCMPE(S);
         _SIMD_RESERVE(S, vbs, 3);   # max, never a lowering assignment
+        _simd_n_mark(S);
         EMIT_F64V4_SCALE(S, vbs);
         _expect_step(S, 11);
         return 1;

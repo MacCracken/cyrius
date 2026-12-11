@@ -6,7 +6,8 @@
 # AVX2-vs-SSE win the whole R2 exists to deliver. x86-only + requires AVX2 at runtime
 # (the raw f32v8_dot builtin emits vaddps ymm unconditionally — this is a bench, run on
 # the AVX2 bench box; consumers use the gated f32v8_dot_ptr wrapper). K is a multiple of
-# 8 (the f32v8_dot lane stride; also a multiple of 4 for f32v_dot).
+# 8 (the f32v8_dot lane stride; also a multiple of 4 for f32v_dot), so both kernels run
+# whole registers only; any K is exact since 6.7.19 (a scalar tail takes the rest).
 
 include "lib/string.cyr"
 include "lib/fmt.cyr"

@@ -4968,10 +4968,14 @@ f32v8_fma(&dst, &a, &b, &c, n);   # vfmadd231ps ymm (single-rounding FMA)
 var s8 = f32v8_dot(&a, &b, n);    # 8-lane vextractf128 reduce → f32 bit pattern
 ```
 
-`iv_mul` supports `i16` / `i32` widths only. The contract for `n` is
-"exactly the lane count, or over-allocate and zero-pad" — the dot builtins
-over-**read** and `f32v_fmadd` over-**writes** up to 3 destination lanes
-past `n`, so under-sizing `dst` is a memory-corruption footgun.
+`iv_mul` supports `i16` / `i32` widths only. `n` is **exact** on every target
+(6.7.19): the packed loop runs over the whole registers and a scalar tail over
+the rest, so exactly `n` elements are read and written and a dot sums exactly
+`n` products — `dst` needs room for `n` elements, no more. A literal `n` that
+is a multiple of the lanes (`f32v_add(.., 8)`) emits no tail. Until 6.7.19 x86
+and aarch64 rounded `n` up to the lane count: `f64v_add(dst, a, b, 1)` wrote two
+elements, `f64v256_add(.., 5)` eight, and `f64v_dot(a, b, 3)` summed a fourth
+product (cx was always exact).
 
 > The bare `f32v8_*` builtins emit **unconditional AVX2** (they `#UD` on a
 > pre-AVX2 CPU). Call them only when `simd_has_avx2()` is true, or use the

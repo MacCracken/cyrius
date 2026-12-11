@@ -1,0 +1,413 @@
+# simd_flat_verbs_exact_n.tcyr — the pointer+count SIMD verbs honour `n` exactly (6.7.19).
+#
+# Until 6.7.19 the x86 and aarch64 kernels stepped a whole register while i < n, so n rounded UP
+# to the lane count: `f64v_add(dst, a, b, 1)` wrote two elements, `f64v256_add(.., 5)` eight, and
+# `f64v_dot(a, b, 3)` over all-ones returned 4.0 — a silent heap overrun and a wrong value
+# (issues/2026-11-06-f64v-builtins-no-scalar-tail.md; cx was always exact). Every verb of every
+# family runs here at every n from 0 to 35 (= 2 × 16 + 3: two whole registers and a tail for the
+# widest lane count, iv_*'s 16 bytes): the elements below n must equal the scalar reference and
+# the guard from n on must be untouched. The dst guard is a finite 12345.0 and the sources hold a
+# NaN past n, so a lane computed past n is a NaN that cannot equal the guard (a NaN guard would
+# not do: NaN OP NaN returns the NaN operand, and an overwrite would store the guard's own bits),
+# and a dot that reads past n returns a NaN. The literal-count rows at the end take the
+# compile-time path: a literal that is not a multiple of the lanes needs the tail, one that is a
+# multiple emits none. CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/simd.cyr"
+
+var NMAX = 35;
+var CAP = 64;                    # elements per buffer: a write anywhere in [n, CAP) is caught
+var G64 = 0x40C81C8000000000;    # f64 dst guard, 12345.0
+var S64 = 0x7FF8000000000BAD;    # f64 source past n, a NaN
+var G32 = 0x4640E400;            # f32 dst guard, 12345.0f
+var S32 = 0x7FC00BAD;            # f32 source past n, a NaN
+var A[80];                       # top-level bare arrays: 80 × 8 bytes each
+var B[80];
+var C[80];
+var D[80];
+
+# ---- f64: a[i] = i+1, b[i] = i+3, c[i] = 2i+1, y[i] = 10i (abs reads -(i+1)); exact integers,
+# so the fused (aarch64 fmla) and unfused (SSE mulpd + addpd) forms agree. kind: 0 add, 1 sub,
+# 2 mul, 3 div, 4 sqrt, 5 abs, 6 fmadd, 7 dot, 8 scale (× 3), 9 axpy (alpha 2).
+fn fill64(n, kind): i64 {
+    var i = 0;
+    while (i < CAP) {
+        if (i < n) {
+            if (kind == 5) { store64(&A + i * 8, f64_from(0 - (i + 1))); }
+            else { store64(&A + i * 8, f64_from(i + 1)); }
+            store64(&B + i * 8, f64_from(i + 3));
+            store64(&C + i * 8, f64_from(2 * i + 1));
+            if (kind == 9) { store64(&D + i * 8, f64_from(10 * i)); }
+            else { store64(&D + i * 8, G64); }
+        } else {
+            store64(&A + i * 8, S64);
+            store64(&B + i * 8, S64);
+            store64(&C + i * 8, S64);
+            store64(&D + i * 8, G64);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# An integer's f64 bits as a plain word (the comparisons below are on bits).
+fn f64b(v): i64 { return f64_from(v); }
+
+fn exp64(kind, i): i64 {
+    var a = i + 1;
+    var b = i + 3;
+    if (kind == 0) { return f64_from(a + b); }
+    if (kind == 1) { return f64_from(a - b); }
+    if (kind == 2) { return f64_from(a * b); }
+    if (kind == 3) { return f64_div(f64_from(a), f64_from(b)); }
+    if (kind == 4) { return f64_sqrt(f64_from(a)); }
+    if (kind == 5) { return f64_from(a); }
+    if (kind == 6) { return f64_from(a * b + 2 * i + 1); }
+    if (kind == 8) { return f64_from(a * 3); }
+    if (kind == 9) { return f64_from(10 * i + 2 * a); }
+    return 0;
+}
+
+# 1 when dst holds the reference below n and the guard from n on (dot: the returned bits).
+fn ok64(kind, n, dv): i64 {
+    var i = 0;
+    if (kind == 7) {
+        var s = 0;
+        while (i < n) { s = s + (i + 1) * (i + 3); i = i + 1; }
+        if (dv == f64b(s)) { return 1; }
+        return 0;
+    }
+    while (i < CAP) {
+        var want = G64;
+        if (i < n) { want = exp64(kind, i); }
+        if (load64(&D + i * 8) != want) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# verb < 10: f64v_<kind>; verb >= 10: f64v256_<kind - 10> (no axpy).
+fn call64(verb, n): i64 {
+    if (verb == 0) { f64v_add(&D, &A, &B, n); }
+    if (verb == 1) { f64v_sub(&D, &A, &B, n); }
+    if (verb == 2) { f64v_mul(&D, &A, &B, n); }
+    if (verb == 3) { f64v_div(&D, &A, &B, n); }
+    if (verb == 4) { f64v_sqrt(&D, &A, n); }
+    if (verb == 5) { f64v_abs(&D, &A, n); }
+    if (verb == 6) { f64v_fmadd(&D, &A, &B, &C, n); }
+    if (verb == 7) { return f64v_dot(&A, &B, n); }
+    if (verb == 8) { f64v_scale(&D, &A, f64_from(3), n); }
+    if (verb == 9) { f64v_axpy(&D, &A, f64_from(2), n); }
+    if (verb == 10) { f64v256_add(&D, &A, &B, n); }
+    if (verb == 11) { f64v256_sub(&D, &A, &B, n); }
+    if (verb == 12) { f64v256_mul(&D, &A, &B, n); }
+    if (verb == 13) { f64v256_div(&D, &A, &B, n); }
+    if (verb == 14) { f64v256_sqrt(&D, &A, n); }
+    if (verb == 15) { f64v256_abs(&D, &A, n); }
+    if (verb == 16) { f64v256_fmadd(&D, &A, &B, &C, n); }
+    if (verb == 17) { return f64v256_dot(&A, &B, n); }
+    if (verb == 18) { f64v256_scale(&D, &A, f64_from(3), n); }
+    return 0;
+}
+
+# The first n whose result is wrong, or -1.
+fn run64(verb): i64 {
+    var kind = verb;
+    if (verb >= 10) { kind = verb - 10; }
+    var n = 0;
+    while (n <= NMAX) {
+        fill64(n, kind);
+        var dv = call64(verb, n);
+        if (ok64(kind, n, dv) == 0) { return n; }
+        n = n + 1;
+    }
+    return 0 - 1;
+}
+
+# ---- f32: the same values as f32; kind 0 add, 1 sub, 2 mul, 6 fmadd, 7 dot.
+fn fill32(n): i64 {
+    var i = 0;
+    while (i < CAP) {
+        if (i < n) {
+            store32(&A + i * 4, f32_from(f64_from(i + 1)));
+            store32(&B + i * 4, f32_from(f64_from(i + 3)));
+            store32(&C + i * 4, f32_from(f64_from(2 * i + 1)));
+        } else {
+            store32(&A + i * 4, S32);
+            store32(&B + i * 4, S32);
+            store32(&C + i * 4, S32);
+        }
+        store32(&D + i * 4, G32);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn ok32(kind, n, dv): i64 {
+    var i = 0;
+    if (kind == 7) {
+        var s = 0;
+        while (i < n) { s = s + (i + 1) * (i + 3); i = i + 1; }
+        if ((dv & 0xFFFFFFFF) == (f32_from(f64_from(s)) & 0xFFFFFFFF)) { return 1; }
+        return 0;
+    }
+    while (i < CAP) {
+        var want = G32;
+        if (i < n) { want = f32_from(exp64(kind, i)) & 0xFFFFFFFF; }
+        if ((load32(&D + i * 4) & 0xFFFFFFFF) != want) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# verb 0-4: f32v_add / sub / mul / fmadd / dot; 5-9: f32v8_add / sub / mul / fma / dot.
+fn call32(verb, n): i64 {
+    if (verb == 0) { f32v_add(&D, &A, &B, n); }
+    if (verb == 1) { f32v_sub(&D, &A, &B, n); }
+    if (verb == 2) { f32v_mul(&D, &A, &B, n); }
+    if (verb == 3) { f32v_fmadd(&D, &A, &B, &C, n); }
+    if (verb == 4) { return f32v_dot(&A, &B, n); }
+    if (verb == 5) { f32v8_add(&D, &A, &B, n); }
+    if (verb == 6) { f32v8_sub(&D, &A, &B, n); }
+    if (verb == 7) { f32v8_mul(&D, &A, &B, n); }
+    if (verb == 8) { f32v8_fma(&D, &A, &B, &C, n); }
+    if (verb == 9) { return f32v8_dot(&A, &B, n); }
+    return 0;
+}
+
+fn run32(verb): i64 {
+    var v = verb;
+    if (verb >= 5) { v = verb - 5; }
+    var kind = v;
+    if (v == 3) { kind = 6; }
+    if (v == 4) { kind = 7; }
+    var n = 0;
+    while (n <= NMAX) {
+        fill32(n);
+        var dv = call32(verb, n);
+        if (ok32(kind, n, dv) == 0) { return n; }
+        n = n + 1;
+    }
+    return 0 - 1;
+}
+
+# ---- iv_*: lane width w (1/2/4/8) and op (0 add, 1 sub, 2 mul) over wrapping values; the dst
+# guard is the byte 0xA5 through the whole buffer.
+fn ivmask(w): i64 {
+    if (w == 1) { return 0xFF; }
+    if (w == 2) { return 0xFFFF; }
+    if (w == 4) { return 0xFFFFFFFF; }
+    return 0 - 1;
+}
+fn iva(w, i): i64 {
+    if (w == 1) { return (i * 29 + 7) & 0xFF; }
+    if (w == 2) { return (i * 4099 + 60001) & 0xFFFF; }
+    if (w == 4) { return (i * 0x9E3779B1 + 0x7FFFFFF0) & 0xFFFFFFFF; }
+    return i * 0x9E3779B97F4A7C15 + 0x7FFFFFFFFFFFFFF0;
+}
+fn ivb(w, i): i64 {
+    if (w == 1) { return (i * 53 + 201) & 0xFF; }
+    if (w == 2) { return (i * 7919 + 1234) & 0xFFFF; }
+    if (w == 4) { return (i * 0x85EBCA77 + 3) & 0xFFFFFFFF; }
+    return i * 0xC2B2AE3D27D4EB4F + 5;
+}
+fn ivld(w, p): i64 {
+    if (w == 1) { return load8(p) & 0xFF; }
+    if (w == 2) { return load16(p) & 0xFFFF; }
+    if (w == 4) { return load32(p) & 0xFFFFFFFF; }
+    return load64(p);
+}
+fn ivst(w, p, v): i64 {
+    if (w == 1) { store8(p, v); }
+    if (w == 2) { store16(p, v); }
+    if (w == 4) { store32(p, v); }
+    if (w == 8) { store64(p, v); }
+    return 0;
+}
+fn filliv(w, n): i64 {
+    var i = 0;
+    while (i < CAP * 8) { store8(&D + i, 0xA5); store8(&A + i, 0x5A); store8(&B + i, 0x5A); i = i + 1; }
+    i = 0;
+    while (i < n) {
+        ivst(w, &A + i * w, iva(w, i));
+        ivst(w, &B + i * w, ivb(w, i));
+        i = i + 1;
+    }
+    return 0;
+}
+fn okiv(w, op, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var a = iva(w, i);
+        var b = ivb(w, i);
+        var want = a + b;
+        if (op == 1) { want = a - b; }
+        if (op == 2) { want = a * b; }
+        if (ivld(w, &D + i * w) != (want & ivmask(w))) { return 0; }
+        i = i + 1;
+    }
+    i = n * w;
+    while (i < CAP * 8) {
+        if ((load8(&D + i) & 0xFF) != 0xA5) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+# The width is a literal at each call site.
+fn calliv(w, op, n): i64 {
+    if (w == 1) {
+        if (op == 0) { iv_add(&D, &A, &B, n, 1); }
+        if (op == 1) { iv_sub(&D, &A, &B, n, 1); }
+    }
+    if (w == 2) {
+        if (op == 0) { iv_add(&D, &A, &B, n, 2); }
+        if (op == 1) { iv_sub(&D, &A, &B, n, 2); }
+        if (op == 2) { iv_mul(&D, &A, &B, n, 2); }
+    }
+    if (w == 4) {
+        if (op == 0) { iv_add(&D, &A, &B, n, 4); }
+        if (op == 1) { iv_sub(&D, &A, &B, n, 4); }
+        if (op == 2) { iv_mul(&D, &A, &B, n, 4); }
+    }
+    if (w == 8) {
+        if (op == 0) { iv_add(&D, &A, &B, n, 8); }
+        if (op == 1) { iv_sub(&D, &A, &B, n, 8); }
+        if (op == 2) { iv_mul(&D, &A, &B, n, 8); }
+    }
+    return 0;
+}
+fn runiv(w, op): i64 {
+    var n = 0;
+    while (n <= NMAX) {
+        filliv(w, n);
+        calliv(w, op, n);
+        if (okiv(w, op, n) == 0) { return n; }
+        n = n + 1;
+    }
+    return 0 - 1;
+}
+
+# ---- iv_dp8: u8 a[i] = (37i + 11) mod 256, i8 b[i] in [-64, 63] (pair sums stay in i16); past n
+# a holds 0xFF and b 0x7F, so a lane read past n adds 255 × 127.
+fn rundp8(): i64 {
+    var n = 0;
+    while (n <= NMAX) {
+        var i = 0;
+        while (i < CAP) { store8(&A + i, 0xFF); store8(&B + i, 0x7F); i = i + 1; }
+        var s = 0;
+        i = 0;
+        while (i < n) {
+            var a = (i * 37 + 11) & 0xFF;
+            var b = (i * 13) % 128 - 64;
+            store8(&A + i, a);
+            store8(&B + i, b & 0xFF);
+            s = s + a * b;
+            i = i + 1;
+        }
+        if (iv_dp8(&A, &B, n) != s) { return n; }
+        n = n + 1;
+    }
+    return 0 - 1;
+}
+
+# ---- literal counts: the compile-time path. 3 / 5 / 6 / 9 / 17 need the tail, 4 / 8 / 16 do not.
+fn runlit(): i64 {
+    fill64(3, 0);
+    f64v_add(&D, &A, &B, 3);
+    assert_eq(ok64(0, 3, 0), 1, "f64v_add(.., 3) literal: 3 written, the guard after them kept");
+    fill64(4, 0);
+    f64v_add(&D, &A, &B, 4);
+    assert_eq(ok64(0, 4, 0), 1, "f64v_add(.., 4) literal multiple: no tail, 4 written");
+    fill64(5, 7);
+    assert_eq(ok64(7, 5, f64v_dot(&A, &B, 5)), 1, "f64v_dot(.., 5) literal: exactly 5 products");
+    fill32(6);
+    f32v_mul(&D, &A, &B, 6);
+    assert_eq(ok32(2, 6, 0), 1, "f32v_mul(.., 6) literal: 6 written");
+    fill32(8);
+    f32v_mul(&D, &A, &B, 8);
+    assert_eq(ok32(2, 8, 0), 1, "f32v_mul(.., 8) literal multiple: 8 written");
+    filliv(1, 17);
+    iv_add(&D, &A, &B, 17, 1);
+    assert_eq(okiv(1, 0, 17), 1, "iv_add(.., 17, 1) literal: 17 bytes written");
+    filliv(2, 16);
+    iv_mul(&D, &A, &B, 16, 2);
+    assert_eq(okiv(2, 2, 16), 1, "iv_mul(.., 16, 2) literal multiple: 16 lanes written");
+    return 0;
+}
+fn runlit_wide(): i64 {
+    fill64(5, 0);
+    f64v256_add(&D, &A, &B, 5);
+    assert_eq(ok64(0, 5, 0), 1, "f64v256_add(.., 5) literal: 5 written");
+    fill64(8, 6);
+    f64v256_fmadd(&D, &A, &B, &C, 8);
+    assert_eq(ok64(6, 8, 0), 1, "f64v256_fmadd(.., 8) literal multiple: 8 written");
+    fill32(9);
+    f32v8_add(&D, &A, &B, 9);
+    assert_eq(ok32(0, 9, 0), 1, "f32v8_add(.., 9) literal: 9 written");
+    fill32(16);
+    assert_eq(ok32(7, 16, f32v8_dot(&A, &B, 16)), 1, "f32v8_dot(.., 16) literal multiple: 16 products");
+    return 0;
+}
+
+# The 256-bit verbs emit unconditional AVX2 on x86 (SIGILL without it) and f32v8_fma needs FMA3;
+# on aarch64 and cx they run the 128-bit kernels, so they always run there.
+var wide = 1;
+var fma8 = 1;
+#ifdef CYRIUS_ARCH_X86
+wide = simd_has_avx2();
+fma8 = simd_has_fma();
+if (wide == 0) { fma8 = 0; }
+#endif
+
+assert_eq(run64(0), 0 - 1, "f64v_add: first n with a wrong element or a write past n (-1 = none)");
+assert_eq(run64(1), 0 - 1, "f64v_sub: first bad n");
+assert_eq(run64(2), 0 - 1, "f64v_mul: first bad n");
+assert_eq(run64(3), 0 - 1, "f64v_div: first bad n");
+assert_eq(run64(4), 0 - 1, "f64v_sqrt: first bad n");
+assert_eq(run64(5), 0 - 1, "f64v_abs: first bad n");
+assert_eq(run64(6), 0 - 1, "f64v_fmadd: first bad n");
+assert_eq(run64(7), 0 - 1, "f64v_dot: first n whose sum is not exactly n products");
+assert_eq(run64(8), 0 - 1, "f64v_scale: first bad n");
+assert_eq(run64(9), 0 - 1, "f64v_axpy: first bad n");
+assert_eq(run32(0), 0 - 1, "f32v_add: first bad n");
+assert_eq(run32(1), 0 - 1, "f32v_sub: first bad n");
+assert_eq(run32(2), 0 - 1, "f32v_mul: first bad n");
+assert_eq(run32(3), 0 - 1, "f32v_fmadd: first bad n");
+assert_eq(run32(4), 0 - 1, "f32v_dot: first bad n");
+assert_eq(runiv(1, 0), 0 - 1, "iv_add w=1: first bad n");
+assert_eq(runiv(1, 1), 0 - 1, "iv_sub w=1: first bad n");
+assert_eq(runiv(2, 0), 0 - 1, "iv_add w=2: first bad n");
+assert_eq(runiv(2, 1), 0 - 1, "iv_sub w=2: first bad n");
+assert_eq(runiv(2, 2), 0 - 1, "iv_mul w=2: first bad n");
+assert_eq(runiv(4, 0), 0 - 1, "iv_add w=4: first bad n");
+assert_eq(runiv(4, 1), 0 - 1, "iv_sub w=4: first bad n");
+assert_eq(runiv(4, 2), 0 - 1, "iv_mul w=4: first bad n");
+assert_eq(runiv(8, 0), 0 - 1, "iv_add w=8: first bad n");
+assert_eq(runiv(8, 1), 0 - 1, "iv_sub w=8: first bad n");
+assert_eq(runiv(8, 2), 0 - 1, "iv_mul w=8: first bad n");
+assert_eq(rundp8(), 0 - 1, "iv_dp8: first n whose sum is not exactly n products");
+runlit();
+if (wide == 1) {
+    assert_eq(run64(10), 0 - 1, "f64v256_add: first bad n");
+    assert_eq(run64(11), 0 - 1, "f64v256_sub: first bad n");
+    assert_eq(run64(12), 0 - 1, "f64v256_mul: first bad n");
+    assert_eq(run64(13), 0 - 1, "f64v256_div: first bad n");
+    assert_eq(run64(14), 0 - 1, "f64v256_sqrt: first bad n");
+    assert_eq(run64(15), 0 - 1, "f64v256_abs: first bad n");
+    assert_eq(run64(16), 0 - 1, "f64v256_fmadd: first bad n");
+    assert_eq(run64(17), 0 - 1, "f64v256_dot: first n whose sum is not exactly n products");
+    assert_eq(run64(18), 0 - 1, "f64v256_scale: first bad n");
+    assert_eq(run32(5), 0 - 1, "f32v8_add: first bad n");
+    assert_eq(run32(6), 0 - 1, "f32v8_sub: first bad n");
+    assert_eq(run32(7), 0 - 1, "f32v8_mul: first bad n");
+    assert_eq(run32(9), 0 - 1, "f32v8_dot: first bad n");
+    runlit_wide();
+} else {
+    println("simd_flat_verbs_exact_n: the f64v256_* / f32v8_* rows did not run - this x86 CPU has no AVX2");
+}
+if (fma8 == 1) {
+    assert_eq(run32(8), 0 - 1, "f32v8_fma: first bad n");
+} else {
+    println("simd_flat_verbs_exact_n: the f32v8_fma row did not run - this x86 CPU has no AVX2 + FMA3");
+}
+var r = assert_summary();

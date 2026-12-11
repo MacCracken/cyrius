@@ -241,38 +241,155 @@ fn _EMIT_LOAD_RDX_FROM_LOCAL(S, idx): i64 {
     return 0;
 }
 
-fn EMIT_F64V_LOOP(S, op, vbase): i64 {
-    # rcx = n (already in rax from last arg)
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);
-    # rsi = 0 (loop counter)
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);
-    # Loop header: cmp rsi, rcx; jge done
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);
-    EB(S, 0x0F); EB(S, 0x8D);
-    var done_patch = GCP(S);
+# ----------------------------------------------------------------
+# The lane loop every pointer+count kernel shares, and its exact-n scalar tail. rcx = n, rsi = i,
+# rdx = the base being addressed (reloaded from its stash slot before each access).
+#
+# The packed loop used to run while i < n, a whole register at a time, so n rounded UP to the
+# lanes: f64v_add(d, a, b, 1) wrote two elements, f64v256_add(.., 5) wrote eight, and the dots
+# summed products past n. With a tail the packed loop runs while i + L <= n (rcx = n - (L-1)
+# during it, restored after) and a scalar loop finishes i < n with the scalar form of the same
+# op — for the SSE kernels the same bytes with the 66 / no prefix swapped for F2 / F3 (movsd /
+# movss, addsd / addss, ..). A count that is a number literal and a multiple of L emits no tail
+# (_simd_tail, parse/expr/intrin.cyr), so the lib wrappers' n = 2 / 4 / 8 keep their bytes. The
+# tails touch xmm0-xmm2 only, and rax for iv_* (the kernels' rax was never a result). The dots
+# reduce the packed accumulator first and add the tail products to the scalar sum.
+# CHANGELOG [6.7.19]
+fn _VK_HEAD(S): i64 {
+    var top = GCP(S);
+    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
+    EB(S, 0x0F); EB(S, 0x8D);                 # jge done — rel32 at top + 5, patched by _VK_CLOSE
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
-    # rdx = a base; movupd xmm0, [rdx+rsi*8]
+    return top;
+}
+fn _VK_OPEN(S, lanes, tail): i64 {
+    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # mov rcx, rax — n
+    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # xor rsi, rsi — i = 0
+    if (tail == 1) { EB(S, 0x48); EB(S, 0x83); EB(S, 0xE9); EB(S, lanes - 1); }   # sub rcx, L-1
+    return _VK_HEAD(S);
+}
+fn _VK_CLOSE(S, top, step): i64 {
+    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, step);   # add rsi, step
+    EJMP(S, top);
+    EPATCH(S, top + 5);
+    return 0;
+}
+fn _VK_TAIL(S, lanes): i64 {
+    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC1); EB(S, lanes - 1);   # add rcx, L-1 — back to n
+    return _VK_HEAD(S);
+}
+# `pfx 0F opc modrm sib` — a move between xmm(modrm.reg) and [rdx+rsi*scale]: opc 10 load,
+# 11 store; pfx 0 = movups, 66 = movupd, F2 = movsd, F3 = movss.
+fn _VK_MOV(S, pfx, opc, modrm, sib): i64 {
+    if (pfx != 0) { EB(S, pfx); }
+    EB(S, 0x0F); EB(S, opc); EB(S, modrm); EB(S, sib);
+    return 0;
+}
+# `pfx 0F opc modrm` — a register-register SSE op in the prefix's domain.
+fn _VK_OP(S, pfx, opc, modrm): i64 {
+    if (pfx != 0) { EB(S, pfx); }
+    EB(S, 0x0F); EB(S, opc); EB(S, modrm);
+    return 0;
+}
+# op 0 add, 1 sub, 2 mul, 3 div → the SSE opcode byte (58 / 5C / 59 / 5E).
+fn _VK_ARITH(op): i64 {
+    if (op == 1) { return 0x5C; }
+    if (op == 2) { return 0x59; }
+    if (op == 3) { return 0x5E; }
+    return 0x58;
+}
+# dst[i] = a[i] OP b[i] — slots dst, a, b at vbase.
+fn _VK_BIN_BODY(S, op, vbase, pfx, sib): i64 {
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);
-    # rdx = b base; movupd xmm1, [rdx+rsi*8]
+    _VK_MOV(S, pfx, 0x10, 0x04, sib);         # xmm0 = a[i..]
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xF2);
-    # Operation: addpd/subpd/mulpd/divpd xmm0, xmm1
-    EB(S, 0x66); EB(S, 0x0F);
-    if (op == 0) { EB(S, 0x58); }
-    if (op == 1) { EB(S, 0x5C); }
-    if (op == 2) { EB(S, 0x59); }
-    if (op == 3) { EB(S, 0x5E); }
-    EB(S, 0xC1);
-    # rdx = dst base; movupd [rdx+rsi*8], xmm0
+    _VK_MOV(S, pfx, 0x10, 0x0C, sib);         # xmm1 = b[i..]
+    _VK_OP(S, pfx, _VK_ARITH(op), 0xC1);      # xmm0 = xmm0 OP xmm1
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x11); EB(S, 0x04); EB(S, 0xF2);
-    # rsi += 2
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x02);
-    # jmp loop_top
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_MOV(S, pfx, 0x11, 0x04, sib);         # dst[i..] = xmm0
+    return 0;
+}
+fn _VK_BIN_TAIL(S, op, vbase, pfx, sib, lanes): i64 {
+    var t = _VK_TAIL(S, lanes);
+    _VK_BIN_BODY(S, op, vbase, pfx, sib);
+    _VK_CLOSE(S, t, 1);
+    return 0;
+}
+# dst[i] = a[i]*b[i] + c[i], two roundings (mul then add) — slots dst, a, b, c.
+fn _VK_FMADD_BODY(S, vbase, pfx, sib): i64 {
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
+    _VK_MOV(S, pfx, 0x10, 0x04, sib);         # xmm0 = a
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
+    _VK_MOV(S, pfx, 0x10, 0x0C, sib);         # xmm1 = b
+    _VK_OP(S, pfx, 0x59, 0xC1);               # xmm0 *= xmm1
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 3);
+    _VK_MOV(S, pfx, 0x10, 0x0C, sib);         # xmm1 = c
+    _VK_OP(S, pfx, 0x58, 0xC1);               # xmm0 += xmm1
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
+    _VK_MOV(S, pfx, 0x11, 0x04, sib);         # dst = xmm0
+    return 0;
+}
+fn _VK_FMADD_TAIL(S, vbase, pfx, sib, lanes): i64 {
+    var t = _VK_TAIL(S, lanes);
+    _VK_FMADD_BODY(S, vbase, pfx, sib);
+    _VK_CLOSE(S, t, 1);
+    return 0;
+}
+# acc(xmm2) += a[i]*b[i] — slots a, b.
+fn _VK_DOT_BODY(S, vbase, pfx, sib): i64 {
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
+    _VK_MOV(S, pfx, 0x10, 0x04, sib);         # xmm0 = a
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
+    _VK_MOV(S, pfx, 0x10, 0x0C, sib);         # xmm1 = b
+    _VK_OP(S, pfx, 0x59, 0xC1);               # xmm0 *= xmm1
+    _VK_OP(S, pfx, 0x58, 0xD0);               # xmm2 += xmm0
+    return 0;
+}
+fn _VK_DOT_TAIL(S, vbase, pfx, sib, lanes): i64 {
+    var t = _VK_TAIL(S, lanes);
+    _VK_DOT_BODY(S, vbase, pfx, sib);
+    _VK_CLOSE(S, t, 1);
+    return 0;
+}
+# dst[i] = sqrt(src[i]) (op 0) or |src[i]| (op 1, andpd with the sign mask in xmm2) — slots dst,
+# src. abs is andpd in both forms: the scalar load cleared the upper lane.
+fn _VK_UNARY_BODY(S, op, vbase, pfx): i64 {
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
+    _VK_MOV(S, pfx, 0x10, 0x04, 0xF2);        # xmm0 = src
+    if (op == 0) { _VK_OP(S, pfx, 0x51, 0xC0); }    # sqrtpd / sqrtsd xmm0, xmm0
+    if (op == 1) { _VK_OP(S, 0x66, 0x54, 0xC2); }   # andpd xmm0, xmm2
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
+    _VK_MOV(S, pfx, 0x11, 0x04, 0xF2);        # dst = xmm0
+    return 0;
+}
+fn _VK_UNARY_TAIL(S, op, vbase, lanes): i64 {
+    var t = _VK_TAIL(S, lanes);
+    _VK_UNARY_BODY(S, op, vbase, 0xF2);
+    _VK_CLOSE(S, t, 1);
+    return 0;
+}
+# dst[i] = a[i] * s (s broadcast in xmm2) — slots dst, a.
+fn _VK_SCALE_BODY(S, vbase, pfx): i64 {
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
+    _VK_MOV(S, pfx, 0x10, 0x04, 0xF2);        # xmm0 = a
+    _VK_OP(S, pfx, 0x59, 0xC2);               # xmm0 *= xmm2
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
+    _VK_MOV(S, pfx, 0x11, 0x04, 0xF2);        # dst = xmm0
+    return 0;
+}
+fn _VK_SCALE_TAIL(S, vbase, lanes): i64 {
+    var t = _VK_TAIL(S, lanes);
+    _VK_SCALE_BODY(S, vbase, 0xF2);
+    _VK_CLOSE(S, t, 1);
+    return 0;
+}
+
+fn EMIT_F64V_LOOP(S, op, vbase): i64 {
+    var tail = _simd_tail(2);
+    var top = _VK_OPEN(S, 2, tail);
+    _VK_BIN_BODY(S, op, vbase, 0x66, 0xF2);   # movupd, addpd/subpd/mulpd/divpd [rdx+rsi*8]
+    _VK_CLOSE(S, top, 2);
+    if (tail == 1) { _VK_BIN_TAIL(S, op, vbase, 0xF2, 0xF2, 2); }   # movsd, addsd ..
     return 0;
 }
 
@@ -330,27 +447,11 @@ fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 {
 }
 
 fn EMIT_F32V_LOOP(S, op, vbase): i64 {
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # rcx = n
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # rsi = 0 (loop counter)
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                 # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);  # rdx = a base
-    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0xB2);   # movups xmm0, [rdx+rsi*4]
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);  # rdx = b base
-    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xB2);   # movups xmm1, [rdx+rsi*4]
-    EB(S, 0x0F);                              # addps/subps/mulps xmm0, xmm1
-    if (op == 0) { EB(S, 0x58); }
-    if (op == 1) { EB(S, 0x5C); }
-    if (op == 2) { EB(S, 0x59); }
-    EB(S, 0xC1);
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);      # rdx = dst base
-    EB(S, 0x0F); EB(S, 0x11); EB(S, 0x04); EB(S, 0xB2);   # movups [rdx+rsi*4], xmm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x04);   # rsi += 4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var tail = _simd_tail(4);
+    var top = _VK_OPEN(S, 4, tail);
+    _VK_BIN_BODY(S, op, vbase, 0, 0xB2);      # movups, addps/subps/mulps [rdx+rsi*4]
+    _VK_CLOSE(S, top, 4);
+    if (tail == 1) { _VK_BIN_TAIL(S, op, vbase, 0xF3, 0xB2, 4); }   # movss, addss ..
     return 0;
 }
 
@@ -376,61 +477,39 @@ fn EMIT_F32V_LOOP(S, op, vbase): i64 {
 # FC (pp=01, the 66-prefix slot) so every op is packed-DOUBLE; SIB 0xF2 = [rdx+rsi*8]
 # (scale 8, index rsi, base rdx), the same addressing the SSE f64v loop uses.
 #
-# ⚠ rsi ADVANCES BY 4, so this emitter can NEVER serve the n=2 f64v2 caller — a 4-lane
-# stride over a 2-element vector walks off the end. It is reached only through a distinct
-# builtin whose lib wrapper gates on simd_has_avx2(); f64v2 keeps EMIT_F64V_LOOP.
-# ⚠ vzeroupper before returning, or every later SSE instruction pays the AVX-SSE
-# transition penalty — the same reason EMIT_F32V8_LOOP ends with it.
+# rsi advances by 4 while i + 4 <= n; the scalar tail (legacy SSE, after the vzeroupper) takes
+# the rest, so any n is exact (6.7.19). f64v2 keeps EMIT_F64V_LOOP.
+# ⚠ vzeroupper before any legacy-SSE instruction, or each one pays the AVX-SSE transition
+# penalty — the same reason EMIT_F32V8_LOOP has it.
 fn EMIT_F64V4_LOOP(S, op, vbase): i64 {
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # rcx = n
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # rsi = 0
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                 # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    var tail = _simd_tail(4);
+    var top = _VK_OPEN(S, 4, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);   # vmovupd ymm0, [rdx+rsi*8]
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xF2);   # vmovupd ymm1, [rdx+rsi*8]
-    EB(S, 0xC5); EB(S, 0xFD);                                          # vaddpd/vsubpd/vmulpd/vdivpd
-    if (op == 0) { EB(S, 0x58); }
-    if (op == 1) { EB(S, 0x5C); }
-    if (op == 2) { EB(S, 0x59); }
-    if (op == 3) { EB(S, 0x5E); }
-    EB(S, 0xC1);                                                       # ymm0 = ymm0 OP ymm1
+    EB(S, 0xC5); EB(S, 0xFD); EB(S, _VK_ARITH(op)); EB(S, 0xC1);       # vaddpd..vdivpd ymm0, ymm0, ymm1
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x11); EB(S, 0x04); EB(S, 0xF2);   # vmovupd [rdx+rsi*8], ymm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x04);                # rsi += 4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_CLOSE(S, top, 4);
     EB(S, 0xC5); EB(S, 0xF8); EB(S, 0x77);                             # vzeroupper
+    if (tail == 1) { _VK_BIN_TAIL(S, op, vbase, 0xF2, 0xF2, 4); }
     return 0;
 }
 
 fn EMIT_F32V8_LOOP(S, op, vbase): i64 {
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # rcx = n
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # rsi = 0 (loop counter)
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                 # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    var tail = _simd_tail(8);
+    var top = _VK_OPEN(S, 8, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);  # rdx = a base
     EB(S, 0xC5); EB(S, 0xFC); EB(S, 0x10); EB(S, 0x04); EB(S, 0xB2);   # vmovups ymm0, [rdx+rsi*4]
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);  # rdx = b base
     EB(S, 0xC5); EB(S, 0xFC); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xB2);   # vmovups ymm1, [rdx+rsi*4]
-    EB(S, 0xC5); EB(S, 0xFC);                  # vaddps/vsubps/vmulps ymm0, ymm0, ymm1
-    if (op == 0) { EB(S, 0x58); }
-    if (op == 1) { EB(S, 0x5C); }
-    if (op == 2) { EB(S, 0x59); }
-    EB(S, 0xC1);
+    EB(S, 0xC5); EB(S, 0xFC); EB(S, _VK_ARITH(op)); EB(S, 0xC1);       # vaddps/vsubps/vmulps ymm0, ymm0, ymm1
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);      # rdx = dst base
     EB(S, 0xC5); EB(S, 0xFC); EB(S, 0x11); EB(S, 0x04); EB(S, 0xB2);   # vmovups [rdx+rsi*4], ymm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x08);   # rsi += 8
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_CLOSE(S, top, 8);
     EB(S, 0xC5); EB(S, 0xF8); EB(S, 0x77);     # vzeroupper — clear upper ymm before SSE code
+    if (tail == 1) { _VK_BIN_TAIL(S, op, vbase, 0xF3, 0xB2, 8); }
     return 0;
 }
 
@@ -442,16 +521,11 @@ fn EMIT_F32V8_LOOP(S, op, vbase): i64 {
 # vfmadd231ps needs the FMA CPUID bit (leaf 1 ECX bit 12), a DIFFERENT bit than AVX2
 # (leaf 7 EBX bit 5) — the lib f32v8_fma_ptr wrapper gates on simd_has_fma() and falls
 # back to f32v_fmadd (mulps+addps, 2 roundings; contract callers use exact-product
-# inputs so both agree). Same over-WRITE footgun as f32v_fmadd: the tail iteration
-# over-writes up to 7 dst lanes past n — lib wrappers pin n=8.
+# inputs so both agree). The tail stays FUSED (vfmadd231ss, VEX.128 — clean after the
+# vzeroupper), so every lane of one call rounds once. CHANGELOG [6.7.19]
 fn EMIT_F32V8_FMADD(S, vbase): i64 {
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # rcx = n
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # rsi = 0
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                 # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    var tail = _simd_tail(8);
+    var top = _VK_OPEN(S, 8, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);              # a base
     EB(S, 0xC5); EB(S, 0xFC); EB(S, 0x10); EB(S, 0x04); EB(S, 0xB2);   # vmovups ymm0, [rdx+rsi*4]
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);              # b base
@@ -461,10 +535,21 @@ fn EMIT_F32V8_FMADD(S, vbase): i64 {
     EB(S, 0xC4); EB(S, 0xE2); EB(S, 0x7D); EB(S, 0xB8); EB(S, 0xD1);   # vfmadd231ps ymm2, ymm0, ymm1
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);                  # dst base
     EB(S, 0xC5); EB(S, 0xFC); EB(S, 0x11); EB(S, 0x14); EB(S, 0xB2);   # vmovups [rdx+rsi*4], ymm2
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x08);   # rsi += 8
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_CLOSE(S, top, 8);
     EB(S, 0xC5); EB(S, 0xF8); EB(S, 0x77);     # vzeroupper
+    if (tail == 1) {
+        var t = _VK_TAIL(S, 8);
+        _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
+        _VK_MOV(S, 0xF3, 0x10, 0x04, 0xB2);   # movss xmm0, a[i]
+        _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
+        _VK_MOV(S, 0xF3, 0x10, 0x0C, 0xB2);   # movss xmm1, b[i]
+        _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 3);
+        _VK_MOV(S, 0xF3, 0x10, 0x14, 0xB2);   # movss xmm2, c[i]
+        EB(S, 0xC4); EB(S, 0xE2); EB(S, 0x79); EB(S, 0xB9); EB(S, 0xD1);   # vfmadd231ss xmm2, xmm0, xmm1
+        _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
+        _VK_MOV(S, 0xF3, 0x11, 0x14, 0xB2);   # movss dst[i], xmm2
+        _VK_CLOSE(S, t, 1);
+    }
     return 0;
 }
 
@@ -475,30 +560,24 @@ fn EMIT_F32V8_FMADD(S, vbase): i64 {
 # crosses the 128-bit lane split. So: vextractf128 the high 128 into xmm1, vaddps it
 # into xmm2 (**L=0 / 128-bit** — C5 E8, NOT C5 EC), vzeroupper (clear upper ymm before
 # the legacy-SSE tail — xmm2's low 128 survives), then the proven f32v4 tail (two
-# haddps + movd eax). Same over-READ contract as f32v_dot (n a multiple of 8 or zero-pad).
+# haddps + movd eax). The scalar tail adds the products past the last 8 to the sum.
 fn EMIT_F32V8_DOT(S, vbase): i64 {
     EB(S, 0xC5); EB(S, 0xEC); EB(S, 0x57); EB(S, 0xD2);   # vxorps ymm2, ymm2, ymm2 (zero accum)
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # rcx = n
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # rsi = 0
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                 # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    var tail = _simd_tail(8);
+    var top = _VK_OPEN(S, 8, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);                  # a base
     EB(S, 0xC5); EB(S, 0xFC); EB(S, 0x10); EB(S, 0x04); EB(S, 0xB2);   # vmovups ymm0, [rdx+rsi*4]
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);              # b base
     EB(S, 0xC5); EB(S, 0xFC); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xB2);   # vmovups ymm1, [rdx+rsi*4]
     EB(S, 0xC5); EB(S, 0xFC); EB(S, 0x59); EB(S, 0xC1);   # vmulps ymm0, ymm0, ymm1
     EB(S, 0xC5); EB(S, 0xEC); EB(S, 0x58); EB(S, 0xD0);   # vaddps ymm2, ymm2, ymm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x08);   # rsi += 8
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_CLOSE(S, top, 8);
     EB(S, 0xC4); EB(S, 0xE3); EB(S, 0x7D); EB(S, 0x19); EB(S, 0xD1); EB(S, 0x01);  # vextractf128 xmm1, ymm2, 1
     EB(S, 0xC5); EB(S, 0xE8); EB(S, 0x58); EB(S, 0xD1);   # vaddps xmm2, xmm2, xmm1  (L=0! low+high 128)
     EB(S, 0xC5); EB(S, 0xF8); EB(S, 0x77);                # vzeroupper (before the legacy-SSE tail)
     EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x7C); EB(S, 0xD2);   # haddps xmm2, xmm2  (4→2)
     EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x7C); EB(S, 0xD2);   # haddps xmm2, xmm2  (2→1)
+    if (tail == 1) { _VK_DOT_TAIL(S, vbase, 0xF3, 0xB2, 8); }   # movss, mulss, addss xmm2
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x7E); EB(S, 0xD0);   # movd eax, xmm2 — f32 bits → rax
     return 0;
 }
@@ -507,31 +586,12 @@ fn EMIT_F32V8_DOT(S, vbase): i64 {
 # mulps + addps (SSE, packed-single). Mirror of EMIT_F64V_FMADD minus the 66
 # prefix, with 4-byte lanes ([rdx+rsi*4] SIB 0xB2, rsi += 4).
 # Args at vbase: dst, a, b, c, n(rax). The dense-f32 matmul inner-loop verb.
-# Caller contract: n a multiple of 4, or over-allocate dst/a/b/c to a multiple
-# of 4. Unlike f32v_dot (which only over-READS), the tail iteration also
-# over-WRITES up to 3 dst lanes past n — a memory-corruption footgun for a
-# tightly-sized dst. The lib f32v4_fmadd wrappers pin n=4 (always lane-safe).
 fn EMIT_F32V_FMADD(S, vbase): i64 {
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # rcx = n
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # rsi = 0
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                 # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);              # a base
-    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0xB2);   # movups xmm0, [rdx+rsi*4]
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);              # b base
-    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xB2);   # movups xmm1, [rdx+rsi*4]
-    EB(S, 0x0F); EB(S, 0x59); EB(S, 0xC1);                # mulps xmm0, xmm1
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 3);              # c base
-    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xB2);   # movups xmm1, [rdx+rsi*4]
-    EB(S, 0x0F); EB(S, 0x58); EB(S, 0xC1);                # addps xmm0, xmm1
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);                  # dst base
-    EB(S, 0x0F); EB(S, 0x11); EB(S, 0x04); EB(S, 0xB2);   # movups [rdx+rsi*4], xmm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x04);   # rsi += 4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var tail = _simd_tail(4);
+    var top = _VK_OPEN(S, 4, tail);
+    _VK_FMADD_BODY(S, vbase, 0, 0xB2);        # movups, mulps, addps
+    _VK_CLOSE(S, top, 4);
+    if (tail == 1) { _VK_FMADD_TAIL(S, vbase, 0xF3, 0xB2, 4); }   # movss, mulss, addss
     return 0;
 }
 
@@ -540,29 +600,15 @@ fn EMIT_F32V_FMADD(S, vbase): i64 {
 # vbase=a, vbase+1=b; n in rax. Mirror of EMIT_F64V_DOT but reducing FOUR
 # packed-single lanes: mulps+addps accumulate in xmm2, then TWO haddps (SSE3,
 # F2 0F 7C) fold 4→1, then movd eax,xmm2 extracts the 32-bit result.
-# Caller contract (same footgun as f64v_dot): n a multiple of 4, OR
-# over-allocate to a multiple of 4 with ZEROED padding — the tail iteration
-# multiplies+sums up to 3 lanes past n.
 fn EMIT_F32V_DOT(S, vbase): i64 {
     EB(S, 0x0F); EB(S, 0x57); EB(S, 0xD2);   # xorps xmm2, xmm2 — zero accumulator
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # rcx = n
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # rsi = 0
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                 # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);                  # a base
-    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0xB2);   # movups xmm0, [rdx+rsi*4]
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);              # b base
-    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xB2);   # movups xmm1, [rdx+rsi*4]
-    EB(S, 0x0F); EB(S, 0x59); EB(S, 0xC1);                # mulps xmm0, xmm1
-    EB(S, 0x0F); EB(S, 0x58); EB(S, 0xD0);                # addps xmm2, xmm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x04);   # rsi += 4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var tail = _simd_tail(4);
+    var top = _VK_OPEN(S, 4, tail);
+    _VK_DOT_BODY(S, vbase, 0, 0xB2);          # movups, mulps, addps xmm2
+    _VK_CLOSE(S, top, 4);
     EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x7C); EB(S, 0xD2);   # haddps xmm2, xmm2  (4→2)
     EB(S, 0xF2); EB(S, 0x0F); EB(S, 0x7C); EB(S, 0xD2);   # haddps xmm2, xmm2  (2→1)
+    if (tail == 1) { _VK_DOT_TAIL(S, vbase, 0xF3, 0xB2, 4); }   # movss, mulss, addss xmm2
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x7E); EB(S, 0xD0);   # movd eax, xmm2 — f32 bits → rax
     return 0;
 }
@@ -574,20 +620,16 @@ fn EMIT_F32V_DOT(S, vbase): i64 {
 # op is padd{b,w,d,q} / psub{b,w,d,q} / pmullw|pmulld selected by w, and rsi
 # advances by 16/w lanes with SIB scale = w. Args at vbase: dst, a, b, n(rax).
 # add/sub are width-agnostic (two's complement — signed==unsigned); mul is i16/i32
-# only (pmullw / pmulld SSE4.1) — w=1/w=8 mul hard-errors (no 1-instruction
-# pmulb/pmulq). All integer ops carry the 66 prefix (packed-integer SSE2).
+# (pmullw / pmulld SSE4.1) and i64 (synthesized, below) — w=1 mul hard-errors (no
+# pmulb). All integer ops carry the 66 prefix (packed-integer SSE2). The scalar tail
+# is _VK_IV_BODY: one lane through rax at width w.
 fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
     var sib = 0x32; var step = 16;                       # w == 1: [rdx+rsi*1], +16 lanes
     if (w == 2) { sib = 0x72; step = 8; }
     if (w == 4) { sib = 0xB2; step = 4; }
     if (w == 8) { sib = 0xF2; step = 2; }
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # rcx = n
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # rsi = 0
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                 # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    var tail = _simd_tail(step);
+    var top = _VK_OPEN(S, step, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);              # a base
     EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, sib);   # movups xmm0, [rdx+rsi*w]
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);              # b base
@@ -627,9 +669,38 @@ fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
     }
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);                  # dst base
     EB(S, 0x0F); EB(S, 0x11); EB(S, 0x04); EB(S, sib);   # movups [rdx+rsi*w], xmm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, step);   # add rsi, step (16/w lanes)
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_CLOSE(S, top, step);                              # add rsi, step (16/w lanes)
+    if (tail == 1) {
+        var t = _VK_TAIL(S, step);
+        _VK_IV_BODY(S, op, w, vbase, sib);
+        _VK_CLOSE(S, t, 1);
+    }
+    return 0;
+}
+
+# The operand-size prefix of a width-w GPR op: 66 for 16-bit, REX.W for 64-bit, none else.
+fn _VK_IV_PFX(S, w): i64 {
+    if (w == 2) { EB(S, 0x66); }
+    if (w == 8) { EB(S, 0x48); }
+    return 0;
+}
+# iv_* tail: dst[i] = a[i] OP b[i] for one lane through al / ax / eax / rax — the op takes b[i]
+# from memory, so nothing else is touched. The narrow add / sub / imul wraps exactly as the
+# packed lane does (imul's low half is pmullw's / pmulld's / the synthesized i64 product).
+# Opcode low bit 0 = the byte form (8A / 02 / 2A / 88), 1 = the word-or-wider form.
+fn _VK_IV_BODY(S, op, w, vbase, sib): i64 {
+    var wide = 1;
+    if (w == 1) { wide = 0; }
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
+    _VK_IV_PFX(S, w); EB(S, 0x8A | wide); EB(S, 0x04); EB(S, sib);   # mov al.., a[i]
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
+    _VK_IV_PFX(S, w);
+    if (op == 0) { EB(S, 0x02 | wide); }                             # add al.., b[i]
+    if (op == 1) { EB(S, 0x2A | wide); }                             # sub al.., b[i]
+    if (op == 2) { EB(S, 0x0F); EB(S, 0xAF); }                       # imul ax.., b[i]
+    EB(S, 0x04); EB(S, sib);
+    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
+    _VK_IV_PFX(S, w); EB(S, 0x88 | wide); EB(S, 0x04); EB(S, sib);   # mov dst[i], al..
     return 0;
 }
 
@@ -640,18 +711,14 @@ fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
 # pmaddwd against an all-ones i16 vector (→ 4×i32 pair sums) → paddd into the i32
 # accumulator xmm2. Tail: two phaddd fold the 4 i32 lanes → movd eax. The ones vector
 # is built in xmm3 via pcmpeqw + psrlw 15 (no memory constant). SSSE3 (pmaddubsw/
-# phaddd) + SSE2. Caller contract: n a multiple of 16 (or zero-pad the tail).
+# phaddd) + SSE2. The lanes past the last 16 go through the scalar tail: one u8 × i8
+# product in eax, added to lane 0 of the folded sum.
 fn EMIT_IVEC_DP8(S, vbase): i64 {
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0xEF); EB(S, 0xD2);         # pxor xmm2, xmm2 (i32 accumulator)
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x75); EB(S, 0xDB);         # pcmpeqw xmm3, xmm3 (all ones)
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x71); EB(S, 0xD3); EB(S, 0x0F);  # psrlw xmm3, 15 → each i16 lane = 1
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # rcx = n
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # rsi = 0
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                 # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    var tail = _simd_tail(16);
+    var top = _VK_OPEN(S, 16, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);                  # a base (u8)
     EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0x32);   # movups xmm0, [rdx+rsi*1]
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);              # b base (i8)
@@ -659,11 +726,20 @@ fn EMIT_IVEC_DP8(S, vbase): i64 {
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x38); EB(S, 0x04); EB(S, 0xC1);  # pmaddubsw xmm0, xmm1 → 8×i16
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0xF5); EB(S, 0xC3);   # pmaddwd xmm0, xmm3 (×ones) → 4×i32
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0xFE); EB(S, 0xD0);   # paddd xmm2, xmm0 (accumulate)
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x10);   # rsi += 16
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_CLOSE(S, top, 16);                                # rsi += 16
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x38); EB(S, 0x02); EB(S, 0xD2);  # phaddd xmm2, xmm2 (4→2)
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x38); EB(S, 0x02); EB(S, 0xD2);  # phaddd xmm2, xmm2 (2→1)
+    if (tail == 1) {
+        var t = _VK_TAIL(S, 16);
+        _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
+        EB(S, 0x0F); EB(S, 0xB6); EB(S, 0x04); EB(S, 0x32);   # movzx eax, byte [rdx+rsi] (u8)
+        _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
+        EB(S, 0x0F); EB(S, 0xBE); EB(S, 0x14); EB(S, 0x32);   # movsx edx, byte [rdx+rsi] (i8)
+        EB(S, 0x0F); EB(S, 0xAF); EB(S, 0xC2);               # imul eax, edx
+        EB(S, 0x66); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xC0);   # movd xmm0, eax
+        EB(S, 0x66); EB(S, 0x0F); EB(S, 0xFE); EB(S, 0xD0);   # paddd xmm2, xmm0 (lane 0)
+        _VK_CLOSE(S, t, 1);
+    }
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x7E); EB(S, 0xD0);   # movd eax, xmm2 → i32 sum in eax
     EB(S, 0x48); EB(S, 0x63); EB(S, 0xC0);               # movsxd rax, eax — SIGN-extend (signed dot; weights can be < 0)
     return 0;
@@ -677,30 +753,11 @@ fn EMIT_F64V_UNARY(S, op, vbase): i64 {
         EB(S, 0x66); EB(S, 0x0F); EB(S, 0x76); EB(S, 0xD2);
         EB(S, 0x66); EB(S, 0x0F); EB(S, 0x73); EB(S, 0xD2); EB(S, 0x01);
     }
-    # rcx = n
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);
-    # rsi = 0
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);
-    EB(S, 0x0F); EB(S, 0x8D);
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
-    # rdx = src base; movupd xmm0, [rdx+rsi*8]
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);
-    if (op == 0) {
-        EB(S, 0x66); EB(S, 0x0F); EB(S, 0x51); EB(S, 0xC0);
-    }
-    if (op == 1) {
-        EB(S, 0x66); EB(S, 0x0F); EB(S, 0x54); EB(S, 0xC2);
-    }
-    # rdx = dst base; movupd [rdx+rsi*8], xmm0
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x11); EB(S, 0x04); EB(S, 0xF2);
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x02);
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var tail = _simd_tail(2);
+    var top = _VK_OPEN(S, 2, tail);
+    _VK_UNARY_BODY(S, op, vbase, 0x66);       # movupd, sqrtpd | andpd
+    _VK_CLOSE(S, top, 2);
+    if (tail == 1) { _VK_UNARY_TAIL(S, op, vbase, 2); }   # movsd, sqrtsd | andpd
     return 0;
 }
 
@@ -718,31 +775,13 @@ fn EMIT_F64V_UNARY(S, op, vbase): i64 {
 fn EMIT_F64V_DOT(S, vbase): i64 {
     # xorpd xmm2, xmm2 — zero accumulator
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x57); EB(S, 0xD2);
-    # rcx = n
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);
-    # rsi = 0
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);          # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                       # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
-    # rdx = a base; movupd xmm0, [rdx+rsi*8]
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);
-    # rdx = b base; movupd xmm1, [rdx+rsi*8]
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xF2);
-    # mulpd xmm0, xmm1
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x59); EB(S, 0xC1);
-    # addpd xmm2, xmm0  — accumulator += a*b
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x58); EB(S, 0xD0);
-    # rsi += 2
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x02);
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var tail = _simd_tail(2);
+    var top = _VK_OPEN(S, 2, tail);
+    _VK_DOT_BODY(S, vbase, 0x66, 0xF2);       # movupd, mulpd, addpd xmm2
+    _VK_CLOSE(S, top, 2);
     # haddpd xmm2, xmm2 — SSE3 horizontal add: xmm2.low = xmm2[0] + xmm2[1]
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x7C); EB(S, 0xD2);
+    if (tail == 1) { _VK_DOT_TAIL(S, vbase, 0xF2, 0xF2, 2); }   # movsd, mulsd, addsd xmm2
     # movq rax, xmm2  — extract f64 bit pattern into rax
     EB(S, 0x66); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x7E); EB(S, 0xD0);
     return 0;
@@ -758,25 +797,11 @@ fn EMIT_F64V_SCALE(S, vbase): i64 {
     EB(S, 0x66); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xD2);
     # unpcklpd xmm2, xmm2 — broadcast: xmm2 = {scalar, scalar}
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x14); EB(S, 0xD2);
-    # rcx = n; rsi = 0
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);
-    EB(S, 0x0F); EB(S, 0x8D);
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
-    # load a[i..i+1] into xmm0
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);
-    # mulpd xmm0, xmm2  — xmm0 *= broadcast scalar
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x59); EB(S, 0xC2);
-    # store xmm0 to dst[i..i+1]
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x11); EB(S, 0x04); EB(S, 0xF2);
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x02);
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var tail = _simd_tail(2);
+    var top = _VK_OPEN(S, 2, tail);
+    _VK_SCALE_BODY(S, vbase, 0x66);           # movupd, mulpd xmm0, xmm2
+    _VK_CLOSE(S, top, 2);
+    if (tail == 1) { _VK_SCALE_TAIL(S, vbase, 2); }   # movsd, mulsd xmm0, xmm2
     return 0;
 }
 
@@ -788,29 +813,28 @@ fn EMIT_F64V_AXPY(S, vbase): i64 {
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
     EB(S, 0x66); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xD2);
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x14); EB(S, 0xD2);
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);
-    EB(S, 0x0F); EB(S, 0x8D);
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
-    # load x[i..i+1] into xmm0
+    var tail = _simd_tail(2);
+    var top = _VK_OPEN(S, 2, tail);
+    _VK_AXPY_BODY(S, vbase, 0x66);            # movupd, mulpd, addpd
+    _VK_CLOSE(S, top, 2);
+    if (tail == 1) {
+        var t = _VK_TAIL(S, 2);
+        _VK_AXPY_BODY(S, vbase, 0xF2);        # movsd, mulsd, addsd
+        _VK_CLOSE(S, t, 1);
+    }
+    return 0;
+}
+
+# y[i] += alpha * x[i] — slots y, x (alpha broadcast in xmm2).
+fn _VK_AXPY_BODY(S, vbase, pfx): i64 {
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);
-    # mulpd xmm0, xmm2 — xmm0 = alpha * x[i..i+1]
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x59); EB(S, 0xC2);
-    # load y[i..i+1] into xmm1
+    _VK_MOV(S, pfx, 0x10, 0x04, 0xF2);        # xmm0 = x
+    _VK_OP(S, pfx, 0x59, 0xC2);               # xmm0 *= alpha
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xF2);
-    # addpd xmm1, xmm0 — xmm1 += alpha*x
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x58); EB(S, 0xC8);
-    # store xmm1 to y[i..i+1]
+    _VK_MOV(S, pfx, 0x10, 0x0C, 0xF2);        # xmm1 = y
+    _VK_OP(S, pfx, 0x58, 0xC8);               # xmm1 += xmm0
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x11); EB(S, 0x0C); EB(S, 0xF2);
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x02);
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_MOV(S, pfx, 0x11, 0x0C, 0xF2);        # y = xmm1
     return 0;
 }
 
@@ -831,8 +855,6 @@ fn EMIT_F64V_AXPY(S, vbase): i64 {
 # `C5 FD 59 C1` is `vmulpd ymm0, ymm0, ymm1` — dest ModRM.reg=0, src1=vvvv=ymm0, src2=rm=1.
 # The same byte is used by EMIT_F64V4_LOOP above; if you hand-derive a different one, you have
 # almost certainly forgotten the inversion (this is a recorded trap in CLAUDE.md).
-# ⚠ n MUST be a multiple of 4 — the stride is 4, so a 2-element vector walks off the end. Only
-# the AVX2-gated f64v4 lib wrappers (n=4) reach here.
 #
 # ⚠ Deliberately mulpd+addpd rather than a single `vfmadd231pd`: FMA3 is a SEPARATE cpuid bit
 # (leaf 1 ECX bit 12) from AVX2 (leaf 7 EBX bit 5), so emitting it under an AVX2-only gate would
@@ -847,23 +869,18 @@ fn EMIT_F64V4_UNARY(S, op, vbase): i64 {
         EB(S, 0xC5); EB(S, 0xED); EB(S, 0x76); EB(S, 0xD2);                # vpcmpeqd ymm2,ymm2,ymm2
         EB(S, 0xC5); EB(S, 0xED); EB(S, 0x73); EB(S, 0xD2); EB(S, 0x01);   # vpsrlq   ymm2,ymm2,1
     }
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);
-    EB(S, 0x0F); EB(S, 0x8D);
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    var tail = _simd_tail(4);
+    var top = _VK_OPEN(S, 4, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);       # vmovupd ymm0,[rdx+rsi*8]
     if (op == 0) { EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x51); EB(S, 0xC0); }   # vsqrtpd ymm0,ymm0
     if (op == 1) { EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x54); EB(S, 0xC2); }   # vandpd  ymm0,ymm0,ymm2
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x11); EB(S, 0x04); EB(S, 0xF2);       # vmovupd [rdx+rsi*8],ymm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x04);                    # rsi += 4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_CLOSE(S, top, 4);                                                  # rsi += 4
     EB(S, 0xC5); EB(S, 0xF8); EB(S, 0x77);                                 # vzeroupper
+    # The tail's andpd reads xmm2's low 128 bits — vzeroupper keeps them (the mask survives).
+    if (tail == 1) { _VK_UNARY_TAIL(S, op, vbase, 4); }
     return 0;
 }
 
@@ -875,22 +892,16 @@ fn EMIT_F64V4_SCALE(S, vbase): i64 {
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
     EB(S, 0x66); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x6E); EB(S, 0xD2);       # movq xmm2, rdx
     EB(S, 0xC4); EB(S, 0xE2); EB(S, 0x7D); EB(S, 0x19); EB(S, 0xD2);       # vbroadcastsd ymm2,xmm2
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);
-    EB(S, 0x0F); EB(S, 0x8D);
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    var tail = _simd_tail(4);
+    var top = _VK_OPEN(S, 4, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);       # vmovupd ymm0,[rdx+rsi*8]
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x59); EB(S, 0xC2);                    # vmulpd  ymm0,ymm0,ymm2
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x11); EB(S, 0x04); EB(S, 0xF2);       # vmovupd [rdx+rsi*8],ymm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x04);                    # rsi += 4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_CLOSE(S, top, 4);                                                  # rsi += 4
     EB(S, 0xC5); EB(S, 0xF8); EB(S, 0x77);                                 # vzeroupper
+    if (tail == 1) { _VK_SCALE_TAIL(S, vbase, 4); }   # mulsd reads xmm2's low lane: the scalar
     return 0;
 }
 
@@ -911,38 +922,27 @@ fn EMIT_F64V4_SCALE(S, vbase): i64 {
 # reduction, not a defect; do not "fix" it by serialising.
 fn EMIT_F64V4_DOT(S, vbase): i64 {
     EB(S, 0xC5); EB(S, 0xED); EB(S, 0x57); EB(S, 0xD2);                    # vxorpd ymm2,ymm2,ymm2
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);
-    EB(S, 0x0F); EB(S, 0x8D);
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    var tail = _simd_tail(4);
+    var top = _VK_OPEN(S, 4, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);       # vmovupd ymm0,[rdx+rsi*8]
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xF2);       # vmovupd ymm1,[rdx+rsi*8]
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x59); EB(S, 0xC1);                    # vmulpd  ymm0,ymm0,ymm1
     EB(S, 0xC5); EB(S, 0xED); EB(S, 0x58); EB(S, 0xD0);                    # vaddpd  ymm2,ymm2,ymm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x04);                    # rsi += 4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_CLOSE(S, top, 4);                                                  # rsi += 4
     EB(S, 0xC4); EB(S, 0xE3); EB(S, 0x7D); EB(S, 0x19); EB(S, 0xD0); EB(S, 0x01);  # vextractf128 xmm0,ymm2,1
     EB(S, 0xC5); EB(S, 0xE9); EB(S, 0x58); EB(S, 0xD0);                    # vaddpd xmm2,xmm2,xmm0
     EB(S, 0xC5); EB(S, 0xF8); EB(S, 0x77);                                 # vzeroupper
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x7C); EB(S, 0xD2);                    # haddpd xmm2,xmm2
+    if (tail == 1) { _VK_DOT_TAIL(S, vbase, 0xF2, 0xF2, 4); }             # movsd, mulsd, addsd xmm2
     EB(S, 0x66); EB(S, 0x48); EB(S, 0x0F); EB(S, 0x7E); EB(S, 0xD0);       # movq   rax, xmm2
     return 0;
 }
 
 fn EMIT_F64V4_FMADD(S, vbase): i64 {
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);   # rcx = n
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);   # rsi = 0
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);   # cmp rsi, rcx
-    EB(S, 0x0F); EB(S, 0x8D);                 # jge done
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    var tail = _simd_tail(4);
+    var top = _VK_OPEN(S, 4, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);   # vmovupd ymm0, [rdx+rsi*8]
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
@@ -953,39 +953,17 @@ fn EMIT_F64V4_FMADD(S, vbase): i64 {
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x58); EB(S, 0xC1);                # vaddpd  ymm0, ymm0, ymm1
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
     EB(S, 0xC5); EB(S, 0xFD); EB(S, 0x11); EB(S, 0x04); EB(S, 0xF2);   # vmovupd [rdx+rsi*8], ymm0
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x04);                # rsi += 4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VK_CLOSE(S, top, 4);                                              # rsi += 4
     EB(S, 0xC5); EB(S, 0xF8); EB(S, 0x77);                             # vzeroupper
+    if (tail == 1) { _VK_FMADD_TAIL(S, vbase, 0xF2, 0xF2, 4); }        # movsd, mulsd, addsd
     return 0;
 }
 
 fn EMIT_F64V_FMADD(S, vbase): i64 {
-    EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);
-    EB(S, 0x48); EB(S, 0x31); EB(S, 0xF6);
-    var loop_top = GCP(S);
-    EB(S, 0x48); EB(S, 0x39); EB(S, 0xCE);
-    EB(S, 0x0F); EB(S, 0x8D);
-    var done_patch = GCP(S);
-    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
-    # a → xmm0
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0xF2);
-    # b → xmm1
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 2);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xF2);
-    # mulpd xmm0, xmm1
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x59); EB(S, 0xC1);
-    # c → xmm1
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 3);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x10); EB(S, 0x0C); EB(S, 0xF2);
-    # addpd xmm0, xmm1
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x58); EB(S, 0xC1);
-    # store to dst
-    _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x11); EB(S, 0x04); EB(S, 0xF2);
-    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC6); EB(S, 0x02);
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var tail = _simd_tail(2);
+    var top = _VK_OPEN(S, 2, tail);
+    _VK_FMADD_BODY(S, vbase, 0x66, 0xF2);     # movupd, mulpd, addpd
+    _VK_CLOSE(S, top, 2);
+    if (tail == 1) { _VK_FMADD_TAIL(S, vbase, 0xF2, 0xF2, 2); }   # movsd, mulsd, addsd
     return 0;
 }
