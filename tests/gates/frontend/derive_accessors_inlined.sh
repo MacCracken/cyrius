@@ -17,6 +17,9 @@
 # CALL COUNT and not just the value. An inlining change is invisible to a result assertion.
 # Axis 3's mirror: with `_pp_inl_has` answering 1 for every name, plain_get reads 0 callq over
 # its baseline and the row fails (the absolute `>= 2` it replaced passed that mutant at 5).
+# Each probe's exit code is its ANSWER (120, 10, 42), taken as `x=0; "$T/aN" || x=$?`, and each callq
+# count is `|| true`'d (grep -c prints 0 and exits 1 on no match): under `bash -eo pipefail` (GitHub's
+# shell) a probe's non-zero exit ended the gate with no output (exit 120). CHANGELOG [6.7.19]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: derive_accessors_inlined: cannot cd to $R"; exit 1; }
@@ -47,7 +50,7 @@ fn main(): i64 {
 var e = main();
 EOF
 "$T/stage1" < "$T/a1.cyr" > "$T/a1" 2>/dev/null || { echo "FAIL derive_accessors_inlined axis1: probe did not compile"; exit 1; }
-chmod +x "$T/a1"; "$T/a1"; got=$?
+chmod +x "$T/a1"; got=0; "$T/a1" || got=$?
 [ "$got" -eq 120 ] || { echo "FAIL derive_accessors_inlined axis1: probe gave $got, expected 120 — inlining changed the ANSWER"; exit 1; }
 # ⚠ COUNTED AGAINST A BASELINE, not as an absolute. The probe links every function lib/syscalls.cyr
 # defines, so its total callq count moves whenever a stdlib wrapper gains or loses a call: this
@@ -59,8 +62,8 @@ printf '%s\n' 'include "lib/syscalls.cyr"' 'struct P { a; b; }' 'fn main(): i64 
   '    var p: P;' '    syscall(60, 0);' '    return 0;' '}' 'var e = main();' > "$T/a0.cyr"
 "$T/stage1" < "$T/a0.cyr" > "$T/a0" 2>/dev/null || { echo "FAIL derive_accessors_inlined axis1: the baseline did not compile"; exit 1; }
 [ -s "$T/a0" ] || { echo "FAIL derive_accessors_inlined axis1: the baseline binary is empty"; exit 1; }
-NB=$(llvm-objdump -d "$T/a0" 2>/dev/null | grep -c callq)
-NC=$(llvm-objdump -d "$T/a1" 2>/dev/null | grep -c callq)
+NB=$(llvm-objdump -d "$T/a0" 2>/dev/null | grep -c callq || true)
+NC=$(llvm-objdump -d "$T/a1" 2>/dev/null | grep -c callq || true)
 [ $((NC - NB)) -le 1 ] || {
   echo "FAIL derive_accessors_inlined axis1: the probe has $((NC - NB)) callq more than its baseline"
   echo "  ($NC vs $NB; inlined is 0 more, out-of-line is 4 more)."
@@ -90,7 +93,7 @@ EOF
   echo "  'unexpected struct' here means an emitted '#' commented out the rest of the flattened line."
   grep -m2 '^error' "$T/a2.err" | sed 's/^/    /'
   exit 1; }
-chmod +x "$T/a2"; "$T/a2"; g2=$?
+chmod +x "$T/a2"; g2=0; "$T/a2" || g2=$?
 [ "$g2" -eq 10 ] || { echo "FAIL derive_accessors_inlined axis2: stacked derives gave $g2, expected 10"; exit 1; }
 
 # ── axis 3 — ANTI-VACUOUS: an ordinary fn is NOT swept into the inline path ──────────────
@@ -112,7 +115,7 @@ fn main(): i64 {
 var e = main();
 EOF
 "$T/stage1" < "$T/a3.cyr" > "$T/a3" 2>/dev/null || { echo "FAIL derive_accessors_inlined axis3: control did not compile"; exit 1; }
-chmod +x "$T/a3"; "$T/a3"; g3=$?
+chmod +x "$T/a3"; g3=0; "$T/a3" || g3=$?
 [ "$g3" -eq 42 ] || { echo "FAIL derive_accessors_inlined axis3: control gave $g3, expected 42"; exit 1; }
 # ⚠ Counted against a baseline too, for axis 1's reason: the probe links all of lib/syscalls.cyr,
 # whose own callq count (6 at 6.6.8) cleared the old absolute `>= 2` on its own, so the row read
@@ -125,8 +128,8 @@ printf '%s\n' 'include "lib/syscalls.cyr"' 'fn main(): i64 {' '    var buf: i64[
   '    syscall(60, (t / 100) & 0xFF);' '    return 0;' '}' 'var e = main();' > "$T/a3b.cyr"
 "$T/stage1" < "$T/a3b.cyr" > "$T/a3b" 2>/dev/null || { echo "FAIL derive_accessors_inlined axis3: the baseline did not compile"; exit 1; }
 [ -s "$T/a3b" ] || { echo "FAIL derive_accessors_inlined axis3: the baseline binary is empty"; exit 1; }
-PB=$(llvm-objdump -d "$T/a3b" 2>/dev/null | grep -c callq)
-PC=$(llvm-objdump -d "$T/a3" 2>/dev/null | grep -c callq)
+PB=$(llvm-objdump -d "$T/a3b" 2>/dev/null | grep -c callq || true)
+PC=$(llvm-objdump -d "$T/a3" 2>/dev/null | grep -c callq || true)
 [ $((PC - PB)) -ge 1 ] || {
   echo "FAIL derive_accessors_inlined axis3: a PLAIN fn was inlined ($PC callq vs $PB in the baseline;"
   echo "  out of line is 1 more). The side channel must fire only for names the preprocessor generated."
