@@ -1,0 +1,184 @@
+# alloc_scope_backends.tcyr — CROSS-HOST: alloc_push / alloc_pop route alloc() on every
+# backend. Each target's alloc() is its own body (lib/alloc.cyr on Linux x86_64 / aarch64,
+# alloc_macos.cyr on ecb and ach, alloc_windows.cyr on cass, alloc_cx.cyr on cxvm,
+# alloc_agnos.cyr compile-only), and each carries its own copy of the scope test, so each is
+# run on its host by the release gate's cross-OS leg. The thread rule runs against each
+# target's own thread backend (clone, bsdthread, CreateThread); on cx, where no second thread
+# exists, it asserts that premise.
+#
+# ⛔ WHY (impetus, 2026-11-09). A consumer calling a library that returns a fresh block per call
+# (hisab) could not contain it: alloc() had no scope, and alloc_reset() frees the consumer's own
+# blocks too. The filed repro grew the global heap 2,400,000 B over 1000 steps while the step
+# arena received 0. CHANGELOG [6.7.19]; tests/tcyr/memory/alloc_scope.tcyr has the full API rows.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/thread.cyr"
+
+# The filed library: a 3-vector sum returned as a new 24-byte block.
+fn lib_vec_add(a, b): i64 {
+    var r = alloc(24);
+    if (r == 0) { return 0; }
+    store64(r, load64(a) + load64(b));
+    store64(r + 8, load64(a + 8) + load64(b + 8));
+    store64(r + 16, load64(a + 16) + load64(b + 16));
+    return r;
+}
+
+# 1 when `p` is a block arena `ar` handed out (its chunks; its owner list under CYRIUS_POISON).
+fn _asb_owned(ar, p): i64 {
+    #ifdef CYRIUS_POISON
+    var b = load64(ar + 56);
+    while (b != 0) {
+        if (b + _POISON_HDR + _POISON_RZ == p) { return 1; }
+        b = load64(b + 16);
+    }
+    return 0;
+    #endif
+    var ch = load64(ar + 32);
+    while (ch != 0) {
+        if (p >= ch + 16) {
+            if (p < ch + 16 + load64(ch + 8)) { return 1; }
+        }
+        ch = load64(ch);
+    }
+    return 0;
+}
+
+# alloc_used() keeps its non-poison value wherever alloc() arms its own blocks. On cx and agnos
+# under CYRIUS_POISON those alloc() bodies are not instrumented (lib/poison.cyr), so an arena's
+# redzoned blocks are plain alloc() blocks that count in it: a row about it is skipped there, by name.
+fn _asb_used_eq(got, want, name): i64 {
+    #ifdef CYRIUS_POISON
+    if (_poison_alloc_armed() == 0) {
+        println("  SKIP (cx / agnos, CYRIUS_POISON: alloc() is not instrumented; arena blocks count in alloc_used):");
+        println(name);
+        return 0;
+    }
+    #endif
+    return assert_eq(got, want, name);
+}
+
+fn _asb_step_rows(): i64 {
+    var world = alloc(64);
+    store64(world, 42);
+    var a = alloc(24);
+    var b = alloc(24);
+    store64(a, 1); store64(a + 8, 2); store64(a + 16, 3);
+    store64(b, 10); store64(b + 8, 20); store64(b + 16, 30);
+    var al = arena_allocator_growable(65536);
+    var step_arena = allocator_state(al);
+    var before = alloc_used();
+    var bad = 0;
+    # The filed 1000 steps; 200 under CYRIUS_POISON on cx, where every poisoned block is fresh
+    # (112 B for a 24-byte request, never re-used) and the guest heap is ~7 MiB.
+    var steps = 1000;
+    #ifdef CYRIUS_POISON
+    #ifdef CYRIUS_TARGET_CX
+    steps = 200;
+    #endif
+    #endif
+    for (var step = 0; step < steps; step = step + 1) {
+        arena_reset(step_arena);
+        if (alloc_push(al) != 0) { bad = bad + 1; }
+        var last = 0;
+        for (var k = 0; k < 100; k = k + 1) { last = lib_vec_add(a, b); }
+        var su = alloc_scope_used();
+        alloc_pop();
+        if (su != 2400) { bad = bad + 1; }
+        if (arena_used(step_arena) != 2400) { bad = bad + 1; }
+        if (last == 0) { bad = bad + 1; }
+        if (last != 0) {
+            if (load64(last + 16) != 33) { bad = bad + 1; }
+            if (_asb_owned(step_arena, last) == 0) { bad = bad + 1; }
+        }
+    }
+    _asb_used_eq(alloc_used() - before, 0,
+      "1000 steps x 100 library calls inside alloc_push (200 steps: cx, poisoned): the global heap grew 0 B");
+    assert_eq(bad, 0,
+      "every step: push 0, 2400 B in the step arena and in alloc_scope_used(), results right and the arena's");
+    assert_eq(load64(world), 42, "the consumer's world is untouched");
+    return 0;
+}
+
+fn _asb_nest_rows(): i64 {
+    var A = arena_allocator(4096);
+    var B = arena_allocator(4096);
+    var u0 = alloc_used();
+    alloc_push(A);
+    var p1 = alloc(40);
+    alloc_push(B);
+    var p2 = alloc(16);
+    alloc_pop();
+    var p3 = alloc(8);
+    alloc_pop();
+    var u1 = alloc_used();
+    var g = alloc(8);
+    assert_eq(_asb_owned(allocator_state(A), p1), 1, "nested: A's block");
+    assert_eq(_asb_owned(allocator_state(B), p2), 1, "nested: B's block");
+    assert_eq(_asb_owned(allocator_state(A), p3), 1, "after B's pop: A's block");
+    _asb_used_eq(u1 - u0, 0, "nothing reached this target's heap while A or B was open");
+    assert_eq(alloc_used() - u1, 8, "after the last pop alloc() is this target's heap again");
+    assert_eq(alloc_pop(), 0 - 1, "no scope left to pop");
+    return 0;
+}
+
+fn _asb_grow_rows(): i64 {
+    var al = arena_allocator_growable(256);
+    var ar = allocator_state(al);
+    var u0 = alloc_used();
+    alloc_push(al);
+    var p = alloc(10000);
+    alloc_pop();
+    assert_neq(p, 0, "GROW scope: a request 40x the chunk is served (the arena's own alloc() is not re-routed)");
+    assert_eq(_asb_owned(ar, p), 1, "and it is the arena's");
+    _asb_used_eq(alloc_used() - u0, 16384 + 16, "this target's heap paid for the appended chunk only");
+    var bal = bump_allocator();
+    var u1 = alloc_used();
+    alloc_push(bal);
+    var q = alloc(48);
+    alloc_pop();
+    assert_neq(q, 0, "bump scope: served (no recursion)");
+    assert_eq(alloc_used() - u1, 48, "a bump scope is this target's heap");
+    return 0;
+}
+
+var _asb_thr_p = 0;
+fn _asb_thr_body(arg): i64 {
+    _asb_thr_p = alloc(32);
+    return 0;
+}
+
+test_group("the filed step loop, on this target's alloc()");
+_asb_step_rows();
+test_group("nesting");
+_asb_nest_rows();
+test_group("GROW and bump scopes");
+_asb_grow_rows();
+
+# LAST: starting a thread is for the life of the process.
+test_group("the thread rule (6.7.19's D7), on this target's thread backend");
+var _asb_al = arena_allocator(4096);
+var _asb_ar = allocator_state(_asb_al);
+assert_eq(alloc_push(_asb_al), 0, "before any thread, alloc_push is accepted");
+var _asb_p1 = alloc(16);
+assert_eq(_asb_owned(_asb_ar, _asb_p1), 1, "and alloc() routes");
+var _asb_t = thread_create(&_asb_thr_body, 0);
+if (_asb_t != 0) {
+    thread_join(_asb_t);
+    assert_eq(_threads_active, 1, "a thread has started");
+    assert_neq(_asb_thr_p, 0, "the thread allocated");
+    assert_eq(_asb_owned(_asb_ar, _asb_thr_p), 0, "the thread's alloc() took the global heap, not the open scope");
+    var _asb_p2 = alloc(16);
+    assert_eq(_asb_owned(_asb_ar, _asb_p2), 0,
+      "the scope open when the thread started no longer routes main's alloc()");
+    assert_eq(alloc_push(arena_allocator(4096)), 0 - 1, "alloc_push is refused (-1) once a thread has started");
+    assert_eq(alloc_pop(), 0, "the scope pushed before the thread still pops");
+}
+if (_asb_t == 0) {
+    assert_eq(THREADS_CONCURRENT, 0, "premise (cx): no second thread on this target");
+    assert_eq(_threads_active, 0, "no thread started, so scopes still route");
+    assert_eq(alloc_pop(), 0, "pop the scope");
+}
+
+var r = assert_summary();

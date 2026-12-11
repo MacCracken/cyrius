@@ -2,7 +2,10 @@ alloc::alloc/1
 alloc::alloc_fork_prepare/0
 alloc::alloc_fork_release/0
 alloc::alloc_init/0
+alloc::alloc_pop/0
+alloc::alloc_push/1
 alloc::alloc_reset/0
+alloc::alloc_scope_used/0
 alloc::alloc_used/0
 alloc::alloc_via/2
 alloc::allocator_alloc_fn/1

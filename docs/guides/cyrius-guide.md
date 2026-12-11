@@ -6596,7 +6596,9 @@ compiler `CYRIUS_POISON=1` ahead of whatever the shell exported, so it wins over
 `poison_allocator()` (`vec_new_a(poison_allocator())`); an existing Allocator is wrapped with
 `poison_allocator_over(inner)`, which zeroes what it hands out and checks and forgets its blocks on
 reset. The seam needs no compile flag; after `alloc_reset()` such code calls `poison_forget_all()` to
-drop the live list.
+drop the live list. Inside an `alloc_push` scope, `poison_alloc` still draws from the global heap (its
+blocks stay listed, and a scope's reset would re-issue them); to poison what a scope serves, push
+`poison_allocator_over(<the scope's allocator>)` and reset through the wrapper (6.7.19).
 `poison_reset()` resets the violation counter only.
 
 ## Linter
@@ -9034,6 +9036,7 @@ include "lib/string.cyr"  # strlen, streq, memcpy, memset, memchr, strchr, print
 include "lib/alloc.cyr"   # alloc_init, alloc, alloc_reset, alloc_used (bump allocator)
                           # + arenas (arena_new/_growable, arena_alloc, arena_reset, arena_free)
                           # + the allocator vtable (allocator_new, alloc_via/realloc_via/free_via/reset_via)
+                          # + allocation scopes (alloc_push / alloc_pop: route alloc() to an Allocator, 6.7.19)
 include "lib/str.cyr"     # Str type: str_from, str_len, str_eq, str_cat, str_sub, str_print
 include "lib/vec.cyr"     # Dynamic array: vec_new, vec_push, vec_pop, vec_get, vec_set, vec_len
 include "lib/io.cyr"      # File I/O: file_open, file_read, file_write, file_close, file_read_all
@@ -9119,8 +9122,9 @@ agnos host**. That leg is named as not run; it is not counted as coverage.
 
 ## Allocators & Arenas
 
-`lib/alloc.cyr` ships three layers: the process-wide bump allocator (`alloc`), independent
-**arenas**, and an **allocator vtable** so a library can take its memory source as a parameter.
+`lib/alloc.cyr` ships four layers: the process-wide bump allocator (`alloc`), independent
+**arenas**, an **allocator vtable** so a library can take its memory source as a parameter, and
+**allocation scopes** that route `alloc()` itself to an Allocator for a library that takes none.
 
 ### `alloc_reset()` invalidates everything
 
@@ -9195,6 +9199,49 @@ reset_via(al);
 dispatch was previously five call frames deep, ~15 ns, and cyrius does not inline, so each was
 real; it is now ~11 ns). `allocator_alloc_fn` / `allocator_state` and friends remain as public
 accessors — the hot path simply stopped calling them.
+
+### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
+
+A library that returns a fresh block per call allocates with `alloc()`, not `alloc_via`. A scope
+routes those calls to an Allocator of yours, so the library needs no allocator parameter:
+
+```
+var step = arena_allocator_growable(65536);
+while (running) {
+    reset_via(step);              # reclaims exactly what the last step's calls allocated
+    alloc_push(step);             # every alloc() below is served by `step`
+    simulate(world);              # unchanged library code, containers, str_* ...
+    alloc_pop();                  # back to the scope underneath (the global heap at the bottom)
+}
+```
+
+- `alloc_push(al)` returns 0, or -1 (nothing redirected) when `al` is 0, 16 scopes are already
+  open, or **a thread has started**. The scope is one process-wide word, so once threads exist
+  nothing routes: a scope open when the first thread starts stops routing, and every thread,
+  main included, gets the global heap again (the user's decision, 6.7.19's D7). Single-threaded
+  step loops are fully contained.
+- `alloc_pop()` returns to the scope it covered; -1 when none is open. Pop only a push that
+  returned 0.
+- `alloc_scope_used()` is the bytes the innermost scope served through `alloc()` since its push
+  (rounded up to 8, as `alloc_used()` counts); a nested scope's bytes are that scope's.
+- The scope's own allocator reaches the global heap: an arena's next chunk, `bump_allocator()`,
+  `test_allocator()` never recurse into the scope. A request the scope's allocator refuses is
+  `alloc()`'s 0. `alloc_reset()` still means the global heap.
+
+⚠ **Everything `alloc()` returns inside the scope belongs to the scope's allocator** and dies at
+its reset:
+- a `Vec`, `HashMap` or `str_builder` on the default allocator, made **before** the push and
+  **grown inside** it, moves its buffer into the scope and dangles after the reset — grow
+  long-lived containers outside the scope (growth through an explicit allocator,
+  `vec_push_a(a, ..)`, draws from `a`);
+- an arena made before the push that grows a chunk inside it keeps that chunk in the scope;
+- library state created lazily on its first call (a table, a cache) is the scope's if that first
+  call happens inside one. To allocate something that must outlive the scope from inside it, push
+  `default_alloc()` (the global heap) around that allocation.
+
+`alloc_used()` does not count what a scope served (`alloc_scope_used()` does); it counts the
+scope allocator's own chunks. `poison_alloc`'s blocks always come from the global heap (they stay
+on the poison live list); to fuzz a scope, push `poison_allocator_over(<your allocator>)`.
 
 ## Protobuf (proto3 wire codec)
 

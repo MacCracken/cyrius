@@ -513,20 +513,23 @@ fn poison_alloc(n): i64 {
 }
 
 # A poisoned, listed bump block of `n` bytes tagged `kind`: alloc()'s own block where alloc()
-# arms them, else a block this file arms.
+# arms them, else a block this file arms. Only kind 1 (an arena's SPILL, which is alloc()'s
+# own request) follows an open alloc_push scope. Every other block comes from the global heap
+# (_alloc_unscoped): its header is written here and it stays on the live list, so a block a
+# scope served would carry no header to write, or be re-issued by the scope's reset while
+# still listed. CHANGELOG [6.7.19]
 fn _poison_block(n, kind): i64 {
     if (n <= 0) { return 0; }
     if (n > 0x80000000) { return 0; }
     if (_poison_alloc_armed() == 1) {
-        var p = alloc(n);
+        if (kind == 1) { return alloc(n); }
+        var p = _alloc_unscoped(n);
         if (p == 0) { return 0; }
-        if (kind != 1) {
-            var hb = p - _POISON_RZ - _POISON_HDR;
-            store64(hb + 8, (load64(hb + 8) & 0xFFF0FFFFFFFFFFFF) | (kind << 48));
-        }
+        var hb = p - _POISON_RZ - _POISON_HDR;
+        store64(hb + 8, (load64(hb + 8) & 0xFFF0FFFFFFFFFFFF) | (kind << 48));
         return p;
     }
-    var blk = alloc(_poison_bump_total(n));
+    var blk = _alloc_unscoped(_poison_bump_total(n));
     if (blk == 0) { return 0; }
     var u = _poison_arm_bump(blk, n, kind);
     _poison_publish(blk);
@@ -807,14 +810,21 @@ fn _poison_fl_check(blk): i64 {
 # cx (and anywhere the flag is off) a - 48 is the previous block's tail — or, for the
 # first allocation, below the heap mapping (SIGSEGV) — so the read is guarded the way
 # _poison_block guards it. CHANGELOG [6.6.20]
+# Inside an alloc_push scope the 64-byte header is the scope's block, as the 56-byte one is
+# without poison (the scope's reset ends the arena), and nothing before it is read: the scope's
+# allocator may hand back memory with no poison header, or nothing mapped, ahead of the block.
+# CHANGELOG [6.7.19]
 fn _poison_arena_new(capacity): i64 {
+    var routed = _alloc_routes();
     var a = alloc(64);
     if (a == 0) { return 0; }
     if (_poison_alloc_armed() == 1) {
-        if (((load64(a - _POISON_RZ - _POISON_HDR + 8) >> 52) & 1) == 1) {
-            _poison_lock_acquire();
-            _poison_hidden = _poison_hidden + 8;    # the non-poison header is 56 bytes
-            _poison_lock_release();
+        if (routed == 0) {
+            if (((load64(a - _POISON_RZ - _POISON_HDR + 8) >> 52) & 1) == 1) {
+                _poison_lock_acquire();
+                _poison_hidden = _poison_hidden + 8;    # the non-poison header is 56 bytes
+                _poison_lock_release();
+            }
         }
     }
     var ch = alloc(capacity + 16);

@@ -173,6 +173,11 @@ fn _alloc_zero(base, n): i64 {
     return 0;
 }
 
+# ALLOCATION SCOPES: the state every backend's alloc() tests (`_alloc_scope`) is declared in
+# lib/alloc_scope.cyr, which each backend includes too; alloc_push / alloc_pop are below, beside
+# alloc_via. CHANGELOG [6.7.19]
+include "lib/alloc_scope.cyr"
+
 #ifdef CYRIUS_TARGET_WIN
 include "lib/alloc_windows.cyr"
 #endif
@@ -337,6 +342,9 @@ fn alloc(size): i64 {
     # validated OUTSIDE the lock so bad calls never contend.
     if (size <= 0) { return 0; }
     if (size > ALLOC_MAX) { return 0; }
+    if (_alloc_scope != 0) {       # an open scope takes it (alloc_push; CHANGELOG [6.7.19])
+        if (_threads_active == 0) { return _alloc_scoped(size); }
+    }
     #ifdef CYRIUS_POISON
     var pz_req = size;
     size = size + _POISON_HDR + _POISON_RZ + _POISON_RZ;
@@ -816,6 +824,81 @@ fn free_via(a, ptr): i64 {
 # allocation is partly a measurement of this. v6.5.10.
 fn reset_via(a): i64 {
     return fncall1(load64(a + 24), load64(a + 32));
+}
+
+# ---- allocation scopes (6.7.19; the design and the state: lib/alloc_scope.cyr) ----
+
+# Serve alloc(size) from the innermost scope (alloc() calls this only while one routes). The
+# scope is cleared across the call, so the allocator's own alloc() calls (an arena's next
+# chunk, bump_allocator's alloc, test_allocator's) reach the global heap instead of recursing
+# into the scope for ever. Counts what it served, rounded up to 8 as alloc_used() counts.
+fn _alloc_scoped(size): i64 {
+    var s = _alloc_scope;
+    _alloc_scope = 0;
+    var p = alloc_via(s, size);
+    _alloc_scope = s;
+    if (p != 0) { _alloc_scope_bytes = _alloc_scope_bytes + ((size + 7) & (0 - 8)); }
+    return p;
+}
+
+# alloc(size) from the global heap whatever scope is open, for a block that must outlive any
+# scope: lib/poison.cyr's listed blocks (a scope's reset would re-issue a block still on the
+# poison live list). Once threads exist no scope routes, so it is plain alloc() and writes
+# nothing a peer thread could race on.
+fn _alloc_unscoped(size): i64 {
+    var s = _alloc_scope;
+    if (s == 0) { return alloc(size); }
+    if (_threads_active != 0) { return alloc(size); }
+    _alloc_scope = 0;
+    var p = alloc(size);
+    _alloc_scope = s;
+    return p;
+}
+
+# 1 when alloc() would route to a scope right now, else 0.
+fn _alloc_routes(): i64 {
+    if (_alloc_scope == 0) { return 0; }
+    if (_threads_active != 0) { return 0; }
+    return 1;
+}
+
+# Route every alloc() to Allocator `al` until the matching alloc_pop(): library code that
+# calls alloc() (and every container growing through default_alloc()) then draws from `al`,
+# while alloc_reset() still means the global heap. Scopes nest, up to 16 deep. Returns 0, or
+# -1 when `al` is 0, 16 scopes are open, or a thread has started (6.7.19's D7: the scope is
+# process-wide, so once threads exist nothing routes, and a scope open when the first thread
+# started stops routing). ⚠ A block a scope served dies with that allocator's reset — a Vec
+# made before the push and grown inside it moves into the scope — and alloc_used() does not
+# count it; alloc_scope_used() does.
+fn alloc_push(al): i64 {
+    if (al == 0) { return 0 - 1; }
+    if (_threads_active != 0) { return 0 - 1; }
+    if (_alloc_scope_n >= 16) { return 0 - 1; }
+    var e = &_alloc_scope_saved + _alloc_scope_n * 16;
+    store64(e, _alloc_scope);
+    store64(e + 8, _alloc_scope_bytes);
+    _alloc_scope_n = _alloc_scope_n + 1;
+    _alloc_scope = al;
+    _alloc_scope_bytes = 0;
+    return 0;
+}
+
+# Close the innermost scope: alloc() goes back to the scope it covered (the global heap at
+# the bottom). Pop only a push that returned 0. Returns 0, or -1 when no scope is open.
+fn alloc_pop(): i64 {
+    if (_alloc_scope_n == 0) { return 0 - 1; }
+    _alloc_scope_n = _alloc_scope_n - 1;
+    var e = &_alloc_scope_saved + _alloc_scope_n * 16;
+    _alloc_scope = load64(e);
+    _alloc_scope_bytes = load64(e + 8);
+    return 0;
+}
+
+# Bytes alloc() routed to the innermost open scope since its alloc_push (each request
+# rounded up to 8, as alloc_used() counts; what a nested scope took is that scope's), or 0
+# when none is open. A test asserts with it that a scope held every allocation.
+fn alloc_scope_used(): i64 {
+    return _alloc_scope_bytes;
 }
 
 # ---- shared helpers ----

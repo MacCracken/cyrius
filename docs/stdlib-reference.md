@@ -38,6 +38,18 @@ Bump allocator over anonymous-mmap chunks (v6.1.19; was `brk`-backed — switche
 | `alloc_used` | `alloc_used() → bytes` | Current allocation total |
 | `default_alloc` | `default_alloc() → Allocator` | Process-wide default `Allocator` (static storage since v6.5.7 — see the reset warning) |
 | `alloc_fork_prepare` / `alloc_fork_release` | `() → 0` | 6.7.19 — for a fork made by hand in a threaded program WITHOUT `freelist.cyr`: take `alloc()`'s lock (and the poison core's under `CYRIUS_POISON`) before the fork, release it after the fork on both sides. A program with `freelist.cyr` uses `fork_safe()` / `fl_fork_prepare()` (below), which take this lock too — never both pairs |
+| `alloc_push` | `alloc_push(al) → 0/-1` | 6.7.19 — open an allocation scope: every `alloc()` (library code, and containers growing through `default_alloc()`) is served by Allocator `al` until the matching `alloc_pop()`. Scopes nest 16 deep. -1, nothing redirected, when `al` is 0, 16 are open, or a thread has started (once threads exist nothing routes, an open scope included — 6.7.19's D7) |
+| `alloc_pop` | `alloc_pop() → 0/-1` | 6.7.19 — close the innermost scope (back to the one it covered; the global heap at the bottom). -1 when none is open |
+| `alloc_scope_used` | `alloc_scope_used() → bytes` | 6.7.19 — bytes the innermost open scope served through `alloc()` since its push, each rounded up to 8 (0 with none open) |
+
+> ⚠ **A scope owns everything `alloc()` returns inside it**, and that memory
+> dies with the scope allocator's reset: a `Vec` / `HashMap` / `str_builder` on
+> the default allocator, made *before* the push and grown inside it, moves its
+> buffer into the scope, and library state made
+> lazily on a first call inside a scope is the scope's. Grow long-lived
+> containers outside the scope (or push `default_alloc()` around them).
+> `alloc_used()` does not count scoped bytes; `alloc_reset()` still means the
+> global heap. See the guide's *Allocation scopes*.
 
 > ⚠ **`alloc_reset()` invalidates every pointer the allocator has ever handed
 > out**, including ones the stdlib itself is holding — any `Str`, `vec`,
@@ -2076,7 +2088,7 @@ documented separately** — their public surface is the parent module's (above):
 - `thread.cyr` → `thread_win` / `thread_macos` / `thread_agnos`
 - `async.cyr` → `async_win` / `async_macos` / `async_agnos`
 - `regression.cyr` → `regression_agnos`
-- `alloc.cyr` → `alloc_windows` / `alloc_macos` / `alloc_agnos` / `alloc_cx` (the cx bytecode target, v6.6.6)
+- `alloc.cyr` → `alloc_windows` / `alloc_macos` / `alloc_agnos` / `alloc_cx` (the cx bytecode target, v6.6.6); `alloc_scope` (6.7.19: the allocation-scope state every backend's `alloc()` reads)
 - `syscalls.cyr` → `syscalls_{x86_64,aarch64}_linux` / `syscalls_windows` / `syscalls_macos` / `syscalls_x86_64_agnos` / `syscalls_linux_common`
 - `tls_native.cyr` → `tls_native_{lowlevel,keysched,ctx,hs13,hs12,conn}` (the v6.2.5 split; their public surface is documented under `tls_native.cyr` above)
 
