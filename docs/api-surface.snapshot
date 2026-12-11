@@ -3267,6 +3267,8 @@ sandhi::sandhi_http_delete/2
 sandhi::sandhi_http_delete_a/3
 sandhi::sandhi_http_delete_auto/3
 sandhi::sandhi_http_delete_auto_a/4
+sandhi::sandhi_http_delete_opts/3
+sandhi::sandhi_http_delete_opts_a/4
 sandhi::sandhi_http_delete_retry/4
 sandhi::sandhi_http_delete_retry_a/5
 sandhi::sandhi_http_download/3
@@ -3343,6 +3345,8 @@ sandhi::sandhi_http_put/4
 sandhi::sandhi_http_put_a/5
 sandhi::sandhi_http_put_auto/5
 sandhi::sandhi_http_put_auto_a/6
+sandhi::sandhi_http_put_opts/5
+sandhi::sandhi_http_put_opts_a/6
 sandhi::sandhi_http_put_retry/6
 sandhi::sandhi_http_put_retry_a/7
 sandhi::sandhi_http_request_auto/6
@@ -3372,6 +3376,8 @@ sandhi::sandhi_json_escape/1
 sandhi::sandhi_json_escape_a/2
 sandhi::sandhi_json_get_int/2
 sandhi::sandhi_json_get_int_a/3
+sandhi::sandhi_json_get_raw/2
+sandhi::sandhi_json_get_raw_a/3
 sandhi::sandhi_json_get_string/2
 sandhi::sandhi_json_get_string_a/3
 sandhi::sandhi_json_has_path/2
