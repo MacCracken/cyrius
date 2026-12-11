@@ -672,14 +672,31 @@ fn file_close(fd): i64 {
     return sys_close(fd);
 }
 
-# Read up to len bytes from fd into buf
+# Read up to len bytes from fd into buf. ONE request, passed as asked: on macOS a `len` over
+# INT_MAX is -EINVAL, and on Windows one of 4 GiB or more is cut mod 2^32 (see _io_rw_chunk).
 fn file_read(fd, buf, len): i64 {
     return sys_read(fd, buf, len);
 }
 
-# Write len bytes from buf to fd
+# Write len bytes from buf to fd. One request, as file_read: the "all" helpers below split it.
 fn file_write(fd, buf, len): i64 {
     return sys_write(fd, buf, len);
+}
+
+# The most ONE read(2) / write(2) request of an "all" loop below asks for: 1 GiB.
+#
+# ⛔ WHY. Every loop here passed the whole remainder to one request and looped only on a short
+# count. Linux caps a request at MAX_RW_COUNT (0x7ffff000) and answers short, so the loop went
+# round again; Darwin REFUSES a request over INT_MAX (-EINVAL, nothing moved), so on macOS
+# file_write_all / file_read_all / their _r forms / file_read_whole_into failed outright on a
+# buffer over 2 GiB - 1 bytes, and a single maximal alloc (ALLOC_MAX, 0x80000000) is one byte
+# over. Windows' ReadFile / WriteFile take a DWORD count, so a request of 4 GiB or more was cut
+# mod 2^32: an exact 4 GiB read asked for 0 bytes and looked like end of file. 1 GiB is under
+# all three limits, and each loop already takes a short count. Found by tula 1.6.1's macOS CI
+# (issues/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md). CHANGELOG [6.7.19]
+fn _io_rw_chunk(n): i64 {
+    if (n > 1073741824) { return 1073741824; }
+    return n;
 }
 
 # Read entire file into buffer. Returns bytes read, or a negative errno.
@@ -696,7 +713,7 @@ fn file_read_all(path, buf, maxlen): i64 {
     if (fd < 0) { return fd; }
     var total: i64 = 0;
     loop {
-        var n = file_read(fd, buf + total, maxlen - total);
+        var n = file_read(fd, buf + total, _io_rw_chunk(maxlen - total));
         if (n < 0) { file_close(fd); return n; }
         if (n == 0) { break; }
         total += n;
@@ -715,11 +732,11 @@ fn file_read_all(path, buf, maxlen): i64 {
 # `< 0` accepted a truncated file as a good one. Measured on this tree under `ulimit -f 2`:
 # file_write_all(p, buf, 4096) returned 1024 and left a 1024-byte file. Anything promising
 # "all" loops HERE; the fd-level file_write / file_write_r keep the raw one-shot semantics
-# and say so. CHANGELOG [6.6.6]
+# and say so. CHANGELOG [6.6.6] Each request is at most 1 GiB (_io_rw_chunk). CHANGELOG [6.7.19]
 fn _io_write_full(fd, buf, len): i64 {
     var off = 0;
     while (off < len) {
-        var w = file_write(fd, buf + off, len - off);
+        var w = file_write(fd, buf + off, _io_rw_chunk(len - off));
         if (w < 0) { return w; }         # negative errno from the kernel
         if (w == 0) { return -5; }       # no forward progress → -EIO
         off += w;
@@ -861,7 +878,7 @@ fn _io_read_whole(a, rb, path, max): i64 {
             store64(rb, nb);
             store64(rb + 8, ncap);
         }
-        var n = file_read(fd, buf + total, cap - total);
+        var n = file_read(fd, buf + total, _io_rw_chunk(cap - total));
         if (n < 0) { return _io_rw_fail(fd, n); }
         if (n == 0) { break; }
         total += n;
@@ -1593,7 +1610,7 @@ fn file_read_all_r(path, buf, maxlen): Result {
     var total = 0;
     var rgo = 1;
     while (rgo == 1) {
-        var n = sys_read(fd, buf + total, maxlen - total);
+        var n = sys_read(fd, buf + total, _io_rw_chunk(maxlen - total));
         if (n < 0) { sys_close(fd); return Err(_io_errno_to_iorr(0 - n)); }
         if (n == 0) { rgo = 0; }
         else {
@@ -1776,7 +1793,7 @@ fn _env_load(): i64 {
     var n = 0;
     var done = 0;
     while (done == 0) {
-        var got = file_read(fd, buf + n, cap - n);
+        var got = file_read(fd, buf + n, _io_rw_chunk(cap - n));
         # v6.6.6: a read ERROR is not EOF. Folding the two cached a PREFIX of the environment
         # forever — every later getenv answering from a block that stops mid-variable, with no
         # way to tell that from a genuinely short environ. Leave the cache unset instead, the

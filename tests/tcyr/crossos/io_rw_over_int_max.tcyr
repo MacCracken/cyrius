@@ -1,0 +1,99 @@
+# io_rw_over_int_max.tcyr — 6.7.19
+#
+# lib/io.cyr's "all" loops passed the whole remainder to ONE read(2) / write(2) and looped only on
+# a short count. Linux caps a request at MAX_RW_COUNT (0x7ffff000) and answers short, so the loop
+# went round again; Darwin refuses a request over INT_MAX outright (-EINVAL, nothing moved), so on
+# macOS every helper below failed on a buffer over 2 GiB - 1 bytes — and alloc(ALLOC_MAX) is one
+# byte over. Windows' ReadFile / WriteFile take a DWORD count, so a request of 4 GiB or more was
+# cut mod 2^32: an exact 4 GiB read asked for 0 bytes and looked like end of file. Each request is
+# now at most 1 GiB (_io_rw_chunk). Found by tula 1.6.1's macOS CI;
+# issues/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md.
+#
+# THE ROWS
+#   C   _io_rw_chunk: 1 GiB past it, the count itself up to it (every target, cx too)
+#   W   the null device (/dev/null, NUL on Windows) takes 0x80000000 bytes (INT_MAX + 1) from one
+#       alloc() through file_write_all, file_write_all_r and file_append_locked
+#   R   the null device read with maxlen 0x80000000: file_read_all 0, file_read_all_r Ok(0)
+#   F   a 10-byte file read with a bound of exactly 2^32 (Windows' DWORD wraps it to 0) through
+#       file_read_all, file_read_all_r and file_read_whole_into: 10, the bytes, the NUL after them.
+#       The bound is larger than the 2 GiB buffer ON PURPOSE: the file holds 10 bytes, so 10 are
+#       written, and with each request capped at 1 GiB no request reaches past the buffer.
+# Measured before the fix: W, R and F all -22 / Err on ecb and ach; F 0 on cass and wine (the
+# wrapped count read as end of file); F -14 on pi and qemu-aarch64 (a 2^32 range past the
+# buffer's end); x86_64 Linux green throughout.
+# W, R and F skip BY NAME when the 2 GiB alloc is refused, and on cx, whose alloc() aborts loudly
+# on a request its guest break cannot grow to. CHANGELOG [6.7.19]
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/result.cyr"
+include "lib/assert.cyr"
+
+var N = 0x80000000;         # INT_MAX + 1, and ALLOC_MAX: the largest single alloc()
+var G4 = 0x100000000;       # 2^32: a DWORD count of 0
+
+test_group("C: one request is at most 1 GiB");
+assert_eq(_io_rw_chunk(5), 5, "a small count is passed as asked");
+assert_eq(_io_rw_chunk(1073741824), 1073741824, "1 GiB is passed as asked");
+assert_eq(_io_rw_chunk(1073741825), 1073741824, "1 GiB + 1 is cut to 1 GiB");
+assert_eq(_io_rw_chunk(N), 1073741824, "INT_MAX + 1 is cut to 1 GiB");
+assert_eq(_io_rw_chunk(G4), 1073741824, "2^32 is cut to 1 GiB");
+
+var nul = "/dev/null";
+#ifdef CYRIUS_TARGET_WIN
+nul = "NUL";
+#endif
+
+var b = 0;
+#ifdef CYRIUS_TARGET_CX
+println("  skip: cx: alloc() aborts on a 2 GiB request (the guest break cannot grow) — W, R, F not run");
+#endif
+#ifndef CYRIUS_TARGET_CX
+b = alloc(N);
+if (b == 0) { println("  skip: alloc(0x80000000) refused on this host — W, R, F not run"); }
+#endif
+
+if (b != 0) {
+    test_group("W: the null device takes INT_MAX + 1 bytes");
+    assert_eq(file_write_all(nul, b, N), N, "W1 file_write_all answers 0x80000000");
+    var wt, wv = file_write_all_r(nul, b, N);
+    assert_eq(wt, Ok, "W2 file_write_all_r is Ok");
+    assert_eq(wv, N, "W2 with 0x80000000");
+    assert_eq(file_append_locked(nul, b, N), N, "W3 file_append_locked answers 0x80000000");
+
+    test_group("R: the null device read with maxlen INT_MAX + 1");
+    assert_eq(file_read_all(nul, b, N), 0, "R1 file_read_all answers 0 (end of file)");
+    var rt, rv = file_read_all_r(nul, b, N);
+    assert_eq(rt, Ok, "R2 file_read_all_r is Ok");
+    assert_eq(rv, 0, "R2 with 0");
+
+    test_group("F: a 10-byte file read with a bound of 2^32");
+    var path = test_scratch("io_rw_over_int_max");
+    assert_eq(file_write_all(path, "0123456789", 10), 10, "the 10-byte file is written");
+    store64(b, 0);
+    store64(b + 8, 0);
+    assert_eq(file_read_all(path, b, 64), 10, "control: it reads back as 10 bytes under a small bound");
+    store64(b, 0);
+    store64(b + 8, 0);
+    assert_eq(file_read_all(path, b, G4), 10, "F1 file_read_all answers 10");
+    assert_eq(memeq(b, "0123456789", 10), 1, "F1 the bytes");
+    store64(b, 0);
+    store64(b + 8, 0);
+    var ft, fv = file_read_all_r(path, b, G4);
+    assert_eq(ft, Ok, "F2 file_read_all_r is Ok");
+    assert_eq(fv, 10, "F2 with 10");
+    assert_eq(memeq(b, "0123456789", 10), 1, "F2 the bytes");
+    store64(b, 0);
+    store64(b + 8, 0);
+    var rb[16];
+    store64(&rb, b);
+    store64(&rb + 8, G4);
+    assert_eq(file_read_whole_into(&rb, path, G4), 10, "F3 file_read_whole_into answers 10");
+    assert_eq(load64(&rb), b, "F3 into the caller's buffer");
+    assert_eq(memeq(b, "0123456789", 10), 1, "F3 the bytes");
+    assert_eq(load8(b + 10), 0, "F3 NUL-terminated");
+    xunlink(path);
+}
+
+var r = assert_summary();

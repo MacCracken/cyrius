@@ -196,10 +196,10 @@ File I/O wrappers around Linux syscalls.
 |----------|-----------|-------------|
 | `file_open` | `file_open(path, flags, mode) → fd` | Open file (legacy int-return) |
 | `file_close` | `file_close(fd)` | Close file |
-| `file_read` | `file_read(fd, buf, len) → n` | Read bytes |
-| `file_write` | `file_write(fd, buf, len) → n` | Write bytes |
-| `file_read_all` | `file_read_all(path, buf, max) → n` | Read entire file |
-| `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file |
+| `file_read` | `file_read(fd, buf, len) → n` | Read bytes: ONE request, as asked — on macOS a `len` over INT_MAX is -22, on Windows one of 4 GiB or more is cut mod 2^32 (the `*_all` helpers split it) |
+| `file_write` | `file_write(fd, buf, len) → n` | Write bytes: one request, as `file_read` |
+| `file_read_all` | `file_read_all(path, buf, max) → n` | Read entire file. Each request is at most 1 GiB, so any `max` works on every target (6.7.19: over INT_MAX it was -22 on macOS, and a `max` of 2^32 read as an empty file on Windows); the same for `file_read_all_r` and `file_read_whole*` |
+| `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file, at most 1 GiB per request (6.7.19: over INT_MAX it was -22 on macOS); the same for `file_write_all_r`, `file_write_atomic`, `file_replace_atomic` and `file_append_locked` |
 | `file_exists` | `file_exists(path) → 0/1` | Check if file exists |
 | `getenv` | `getenv(name) → cstr/0` | Look up an environment variable |
 | `print` | `print(msg, len)` | Write to stdout |
