@@ -1,0 +1,179 @@
+#!/bin/sh
+# tests/gates/frontend/duplicate_fn_across_files_strict.sh — 6.7.19's D6 (the user, 2026-12-11)
+#
+# UNDER --strict, ONE PUBLIC FN DEFINED IN TWO FILES IS AN ERROR NAMING BOTH. Filed by ushma's port
+# (issues/2026-11-11-duplicate-fn-across-bundles-last-wins.md): bundle A defines
+# `ideal_gas_pressure` (Pa) and calls it from its own `a_pressure_kpa`; bundle B defines the same
+# name and signature (kPa). The program built with one warning among a bundle's others, and A's own
+# call reached B's body — 2 where 2494 was meant. The user's decision (D6: "lean toward keeping it C
+# - although if they are using strict it would be A"): by DEFAULT it stays the warning, last
+# definition wins; `cycc --strict` — passed by `cyrius build --strict` and `[build] strict = true` —
+# refuses it, naming both files. Two definitions in ONE file only warn, strict or not. `--strict`
+# was accepted and read by nothing from 6.3.2 through 6.7.18, and `[build] strict` a HELD key.
+#
+# Axis 1 (the compiler, raw, both modes): the cross-file pair; one file's redefinition; the private
+# split (either side); an arity or a call-signature mismatch is that one error, under --strict with
+# no warning and no strict error beside it; include-once (one spelling twice) and two spellings of
+# one file (`a.cyr` / `./a.cyr`); the main source against an included file; a forward call's
+# placeholder; a one-file redefinition followed by another file's; three files (two errors); a
+# generic fn, an impl method and a `mod` fn; --strict on a clean program is byte-identical; only the
+# whole word `--strict` sets it (`--strictly`, `--strict-pin` do not).
+# Axis 2 (cyrius build): the filed repro VERBATIM (the default: the warning, `= 2`, exit 1 — the
+# decided default), then in its project `cyrius build --strict`, `[build] strict = true`,
+# `strict = false` + `--strict` (the argument wins), `--print-config`, and a mistyped value.
+# Every fork's argv arm is held by tests/gates/toolchain/fork_flag_parity.sh's strict rows.
+#
+# MUTATIONS (scratch copies of src/, 6.7.19): `_fn_dup_xfile` answering 0 -> RED R2 R5s R6 R9 R11
+# R12 R13a-c B2 B3 B4 (32 checks; the pre-fix compiler reds the same); the main.cyr `--strict` arm
+# deleted -> RED the same (the flag never set); `_fm_same_fid` answering 0 past `a == b` -> RED R8;
+# `_fn_dup_strict`'s call after `_dsg_check` deleted -> RED R2 R9 R11 R12 R13a-c B2-B4 (the warning
+# withheld and nothing in its place: rc 0, silent).
+set -u
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$ROOT" || { echo "FAIL: duplicate_fn_across_files_strict: cannot cd to $ROOT"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: duplicate_fn_across_files_strict: no compiler at $CC"; exit 1; }
+W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: duplicate_fn_across_files_strict: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$W"' EXIT
+FAIL=0; ROWS=0
+fail() { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
+
+# ── axis 1: the compiler ────────────────────────────────────────────────────────────────
+D="$W/c"; mkdir -p "$D"
+w() { f=$1; shift; printf '%b' "$*" > "$D/$f"; }
+w a.cyr    'fn f(): i64 { return 1; }\n'
+w b.cyr    'fn f(): i64 { return 2; }\n'
+w c.cyr    'fn f(): i64 { return 3; }\n'
+w b1.cyr   'fn f(x): i64 { return 3; }\n'
+w bf.cyr   'fn f(): f64 { return 2.0; }\n'
+w aa.cyr   'fn g(): i64 { return 1; }\nfn g(): i64 { return 2; }\n'
+w pa.cyr   'private\nfn f(): i64 { return 1; }\npublic fn a_entry(): i64 { return f(); }\n'
+w pb.cyr   'private\nfn f(): i64 { return 2; }\npublic fn b_entry(): i64 { return f(); }\n'
+w fwd.cyr  'fn caller(): i64 { return f(); }\n'
+w ga.cyr   'fn gid<T>(x: T): T { return x; }\n'
+w gb.cyr   'fn gid<T>(x: T): T { return x + 1; }\n'
+w ia.cyr   'struct P { x; }\nimpl P { fn get(self): i64 { return 1; } }\n'
+w ib.cyr   'impl P { fn get(self): i64 { return 2; } }\n'
+w ma.cyr   'mod m;\nfn h(): i64 { return 1; }\n'
+w mb.cyr   'mod m;\nfn h(): i64 { return 2; }\n'
+w x1.cyr   'include "a.cyr"\ninclude "b.cyr"\nsyscall(60, f());\n'
+w one.cyr  'include "aa.cyr"\nsyscall(60, g());\n'
+w pv1.cyr  'include "pa.cyr"\ninclude "b.cyr"\nsyscall(60, a_entry() * 10 + f());\n'
+w pv2.cyr  'include "a.cyr"\ninclude "pb.cyr"\nsyscall(60, f() * 10 + b_entry());\n'
+w ar.cyr   'include "a.cyr"\ninclude "b1.cyr"\nsyscall(60, f(1));\n'
+w sg.cyr   'include "a.cyr"\ninclude "bf.cyr"\nsyscall(60, 0);\n'
+w once.cyr 'include "a.cyr"\ninclude "a.cyr"\nsyscall(60, f());\n'
+w spel.cyr 'include "a.cyr"\ninclude "./a.cyr"\ninclude ".//a.cyr"\nsyscall(60, f());\n'
+w src.cyr  'include "a.cyr"\nfn f(): i64 { return 5; }\nsyscall(60, f());\n'
+w fw.cyr   'include "fwd.cyr"\ninclude "b.cyr"\nsyscall(60, caller());\n'
+w oneb.cyr 'include "aa.cyr"\nfn g(): i64 { return 9; }\nsyscall(60, g());\n'
+w three.cyr 'include "a.cyr"\ninclude "b.cyr"\ninclude "c.cyr"\nsyscall(60, f());\n'
+w gen.cyr  'include "ga.cyr"\ninclude "gb.cyr"\nsyscall(60, gid(4));\n'
+w imp.cyr  'include "ia.cyr"\ninclude "ib.cyr"\nvar p = P { 7 };\nsyscall(60, p.get());\n'
+w mod.cyr  'include "ma.cyr"\ninclude "mb.cyr"\nsyscall(60, m_h());\n'
+w clean.cyr 'include "a.cyr"\nfn add(x, y): i64 { return x + y; }\nsyscall(60, add(f(), 41));\n'
+
+# run <file> <flag|-> : RC, RUN (the program's exit, or "none" when nothing was written), ERR
+run() {
+    RC=0
+    if [ "$2" = - ]; then ( cd "$D" && "$CC" < "$1" > "$1.out" 2> "$1.err" ) || RC=$?
+    else ( cd "$D" && "$CC" "$2" < "$1" > "$1.out" 2> "$1.err" ) || RC=$?; fi
+    RUN=none
+    if [ -s "$D/$1.out" ]; then chmod +x "$D/$1.out"; RUN=0; "$D/$1.out" || RUN=$?; fi
+    grep -v '^note:' "$D/$1.err" > "$D/$1.msg" || true
+    ROWS=$((ROWS + 1))
+}
+# want <row> <rc> <run> <the exact diagnostics, one per line, or "">
+want() {
+    printf '%b' "$4" > "$D/want.msg"
+    [ "$RC" = "$2" ] || fail "$1: rc $RC (want $2)"
+    [ "$RUN" = "$3" ] || fail "$1: the program ran $RUN (want $3)"
+    cmp -s "$D/want.msg" "$D/$F.msg" || { fail "$1: the diagnostics differ"; echo "      want:"; sed 's/^/        /' "$D/want.msg"; echo "      got:"; sed 's/^/        /' "$D/$F.msg"; }
+}
+WX='warning:b.cyr:1:1: duplicate fn '"'"'f'"'"' (last definition wins; first defined in a.cyr)\n'
+EX='error:b.cyr:1:1: duplicate fn '"'"'f'"'"' is defined in a.cyr and b.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)\n'
+x=$FAIL
+F=x1.cyr;   run $F -;         want "R1 the cross-file pair, default: warned, the last wins" 0 2 "$WX"
+F=x1.cyr;   run $F --strict;  want "R2 the cross-file pair, --strict: refused naming both files, nothing written" 1 none "$EX"
+F=one.cyr;  run $F --strict;  want "R3 one file's redefinition, --strict: still the warning" 0 2 'warning:aa.cyr:2:1: duplicate fn '"'"'g'"'"' (last definition wins; first defined in aa.cyr)\n'
+F=pv1.cyr;  run $F --strict;  want "R4 a private f split from b.cyr's public f, --strict: silent" 0 12 ''
+F=pv2.cyr;  run $F --strict;  want "R4b a.cyr's public f and a private f in pb.cyr, --strict: silent" 0 12 ''
+AR='error:b1.cyr:1:1: duplicate fn '"'"'f'"'"' disagrees about arity: this one takes 1, the one in a.cyr takes 0 (last definition wins, so calls to the other arity would silently mis-bind)\n'
+F=ar.cyr;   run $F -;         want "R5 an arity mismatch, default: the warning and the arity error (unchanged)" 1 none "warning:b1.cyr:1:1: duplicate fn 'f' (last definition wins; first defined in a.cyr)\n$AR"
+F=ar.cyr;   run $F --strict;  want "R5s an arity mismatch, --strict: the arity error alone" 1 none "$AR"
+SG='error:bf.cyr:1:1: duplicate fn '"'"'f'"'"' disagrees about its return type with the one in a.cyr (last definition wins, so calls compiled against that one would reach this body through the wrong calling convention)\n'
+F=sg.cyr;   run $F --strict;  want "R6 a return-type mismatch, --strict: the signature error alone" 1 none "$SG"
+F=once.cyr; run $F --strict;  want "R7 one spelling included twice (include-once), --strict: no duplicate at all" 0 1 ''
+F=spel.cyr; run $F --strict;  want "R8 one file under three spellings (a.cyr, ./a.cyr, .//a.cyr), --strict: one file, warned" 0 1 "warning:./a.cyr:1:1: duplicate fn 'f' (last definition wins; first defined in a.cyr)\nwarning:.//a.cyr:1:1: duplicate fn 'f' (last definition wins; first defined in ./a.cyr)\n"
+F=src.cyr;  run $F -;         want "R9d the main source against a.cyr, default: warned" 0 5 "warning:<source>:2:1: duplicate fn 'f' (last definition wins; first defined in a.cyr)\n"
+F=src.cyr;  run $F --strict;  want "R9 the main source against a.cyr, --strict: refused" 1 none "error:<source>:2:1: duplicate fn 'f' is defined in a.cyr and <source>: under --strict two files may not define one public fn (rename one, or make it private to its file)\n"
+F=fw.cyr;   run $F --strict;  want "R10 a forward call's placeholder then one definition, --strict: silent" 0 2 ''
+F=oneb.cyr; run $F --strict;  want "R11 a one-file redefinition, then another file's, --strict: the warning, then the error" 1 none "warning:aa.cyr:2:1: duplicate fn 'g' (last definition wins; first defined in aa.cyr)\nerror:<source>:2:1: duplicate fn 'g' is defined in aa.cyr and <source>: under --strict two files may not define one public fn (rename one, or make it private to its file)\n"
+F=three.cyr; run $F --strict; want "R12 three files, --strict: two errors" 1 none "${EX}error:c.cyr:1:1: duplicate fn 'f' is defined in b.cyr and c.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)\n"
+F=gen.cyr;  run $F --strict;  want "R13a a generic fn in two files, --strict" 1 none "error:gb.cyr:1:1: duplicate fn 'gid' is defined in ga.cyr and gb.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)\n"
+F=imp.cyr;  run $F --strict;  want "R13b an impl method in two files, --strict" 1 none "error:ib.cyr:1:10: duplicate fn 'P_get' is defined in ia.cyr and ib.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)\n"
+F=mod.cyr;  run $F --strict;  want "R13c a mod fn in two files, --strict" 1 none "error:mb.cyr:2:1: duplicate fn 'm_h' is defined in ma.cyr and mb.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)\n"
+F=clean.cyr; run $F -; cp "$D/$F.out" "$D/clean.0"
+F=clean.cyr; run $F --strict; want "R14 a clean program, --strict: builds" 0 42 ''
+cmp -s "$D/clean.0" "$D/clean.cyr.out" || fail "R14 a clean program: --strict changed the output"
+F=x1.cyr;   run $F --strictly;   want "R15a --strictly is not --strict: the warning" 0 2 "$WX"
+F=x1.cyr;   run $F --strict-pin; want "R15b --strict-pin is not --strict: the warning" 0 2 "$WX"
+[ "$FAIL" = "$x" ] && echo "  ok axis 1: the compiler — refused under --strict only across two files; one file, private, include-once, placeholders untouched"
+
+# ── axis 2: cyrius build, the filed repro ───────────────────────────────────────────────
+REPRO="$ROOT/docs/development/issues/repros/2026-11-11-duplicate-fn-across-bundles-last-wins.sh"
+[ -f "$REPRO" ] || REPRO="$ROOT/docs/development/issues/archived/repros/2026-11-11-duplicate-fn-across-bundles-last-wins.sh"
+[ -f "$REPRO" ] || { echo "FAIL: duplicate_fn_across_files_strict: the filed repro is in neither issues/repros/ nor issues/archived/repros/"; exit 1; }
+"$CC" < cbt/cyrius.cyr > "$W/cyrius.bin" 2> "$W/cyrius.err" || { echo "FAIL: duplicate_fn_across_files_strict: cbt/cyrius.cyr does not build"; tail -3 "$W/cyrius.err"; exit 1; }
+# A throwaway home the repro's pin (6.7.18) resolves in: its stdlib is this tree's lib/ (a copy),
+# its cycc this tree's. CYRIUS_RESOLVED=1: no re-exec into a released slot.
+PIN=6.7.18
+mkdir -p "$W/bin" "$W/home/bin" "$W/home/versions/$PIN" "$W/rt"
+cp "$W/cyrius.bin" "$W/bin/cyrius" && chmod +x "$W/bin/cyrius"
+ln -s "$CC" "$W/home/bin/cycc"
+cp -R "$ROOT/lib" "$W/home/versions/$PIN/lib"
+cy() { env PATH="$W/bin:$PATH" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 TMPDIR="$W/rt" "$@"; }
+x=$FAIL
+RC=0; cy bash "$REPRO" > "$W/repro.out" 2>&1 || RC=$?
+ROWS=$((ROWS + 1))
+[ "$RC" = 1 ] || fail "B1 the filed repro verbatim: rc $RC (want 1 — the decided default: the warning, the last definition wins)"
+grep -qF "warning:src/b.cyr:2:1: duplicate fn 'ideal_gas_pressure' (last definition wins; first defined in src/a.cyr)" "$W/repro.out" || fail "B1 the filed repro: no duplicate warning naming both files"
+grep -qF "a_pressure_kpa x 1000 = 2" "$W/repro.out" || fail "B1 the filed repro: the program did not print '= 2'"
+P=$(ls -d "$W/rt"/tmp.* 2>/dev/null | head -1)
+[ -n "$P" ] && [ -f "$P/cyrius.cyml" ] || { echo "FAIL: duplicate_fn_across_files_strict: the repro left no project under $W/rt"; sed 's/^/    /' "$W/repro.out"; exit 1; }
+cp "$P/cyrius.cyml" "$P/cyrius.cyml.orig"
+RX="error:src/b.cyr:2:1: duplicate fn 'ideal_gas_pressure' is defined in src/a.cyr and src/b.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)"
+# bld <row> <want rc> <args...>
+bld() {
+    row=$1; wrc=$2; shift 2
+    rm -f "$P/build/dupfn"
+    RC=0; ( cd "$P" && cy cyrius build "$@" ) > "$W/b.out" 2>&1 || RC=$?
+    ROWS=$((ROWS + 1))
+    [ "$RC" = "$wrc" ] || { fail "$row: rc $RC (want $wrc)"; sed 's/^/      /' "$W/b.out" | head -5; }
+    if [ "$wrc" = 1 ]; then
+        grep -qF "$RX" "$W/b.out" || fail "$row: the error naming src/a.cyr and src/b.cyr is missing"
+        [ -e "$P/build/dupfn" ] && fail "$row: a binary was written"
+    else
+        grep -qF "duplicate fn 'ideal_gas_pressure' (last definition wins; first defined in src/a.cyr)" "$W/b.out" || fail "$row: the warning is missing"
+    fi
+    if grep -q 'strict is HELD' "$W/b.out"; then fail "$row: [build] strict was warned as HELD"; fi
+}
+bld "B2 cyrius build --strict" 1 --strict src/main.cyr build/dupfn
+sed 's|^output = "build/dupfn"|output = "build/dupfn"\nstrict = true|' "$P/cyrius.cyml.orig" > "$P/cyrius.cyml"
+bld "B3 [build] strict = true" 1
+( cd "$P" && cy cyrius build --print-config ) > "$W/pc.out" 2>&1
+ROWS=$((ROWS + 1))
+grep -qxF '  build.strict = true  (manifest: [build] strict)' "$W/pc.out" || { fail "B5 --print-config: no 'build.strict = true  (manifest: [build] strict)' line"; grep 'strict' "$W/pc.out" | sed 's/^/      /'; }
+sed 's|^output = "build/dupfn"|output = "build/dupfn"\nstrict = false|' "$P/cyrius.cyml.orig" > "$P/cyrius.cyml"
+bld "B4 [build] strict = false, then --strict (the argument wins)" 1 --strict
+bld "B4b [build] strict = false: the default" 0
+sed 's|^output = "build/dupfn"|output = "build/dupfn"\nstrict = "yes"|' "$P/cyrius.cyml.orig" > "$P/cyrius.cyml"
+RC=0; ( cd "$P" && cy cyrius build ) > "$W/b.out" 2>&1 || RC=$?
+ROWS=$((ROWS + 1))
+{ [ "$RC" != 0 ] && grep -q 'strict' "$W/b.out" && grep -q 'true or false' "$W/b.out"; } || fail "B6 [build] strict = \"yes\": rc $RC, not refused by name"
+cp "$P/cyrius.cyml.orig" "$P/cyrius.cyml"
+[ "$FAIL" = "$x" ] && echo "  ok axis 2: the filed repro is the decided default (warned, = 2, exit 1); --strict and [build] strict refuse it naming both files, nothing written"
+
+if [ "$FAIL" -ne 0 ]; then echo "FAIL: duplicate_fn_across_files_strict: $FAIL check(s) red across $ROWS rows"; exit 1; fi
+echo "PASS: duplicate_fn_across_files_strict — $ROWS rows: one public fn in two files is refused under --strict / [build] strict, naming both; the default and one-file redefinitions keep the warning"
+exit 0

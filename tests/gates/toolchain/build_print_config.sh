@@ -17,7 +17,8 @@
 #   3. no manifest: entry / output are `(unset)  (default)`; strict false; defines [].
 #   3b. package.version is what the build gets: `${file:VERSION}` expanded, `(unset)` when the
 #      file is missing (it printed the raw template while the build had no CYRIUS_PKG_VERSION).
-#   4. `--strict` and `-D X` are `argument` (strict marked held: no effect since 6.3.2).
+#   4. `--strict` and `-D X` are `argument`. strict is a read key since 6.7.19 (D6): no row of it
+#      carries the `[held: no effect since 6.3.2]` mark it bore through 6.7.18.
 #   4b. (6.7.8) build.bounds at each rung: `[build] bounds`, CYRIUS_BOUNDS, `--bounds`; its default
 #      row names the rung below them, the entry file's `#bounds` line (axis 3).
 #   5. it builds nothing and resolves nothing: a project with [deps] stdlib gets no lib/ and no
@@ -75,7 +76,7 @@ pc "$W/none" > "$W/a3.out" 2>&1 || true
 has "$W/a3.out" '  manifest: (none)' "axis 3"
 has "$W/a3.out" '  build.entry = (unset)  (default)' "axis 3"
 has "$W/a3.out" '  build.output = (unset)  (default)' "axis 3"
-has "$W/a3.out" '  build.strict = false  (default)  [held: no effect since 6.3.2]' "axis 3"
+has "$W/a3.out" '  build.strict = false  (default)' "axis 3"
 has "$W/a3.out" '  build.defines = []  (default)' "axis 3"
 has "$W/a3.out" "  build.bounds = false  (default: off unless the entry file's leading block has a #bounds line)" "axis 3"
 [ "$FAIL" = "$x" ] && echo "  ok axis 3: with no manifest every key reports its default"
@@ -94,7 +95,10 @@ has "$W/a3b.out" '  package.version = "7.8.9"  (manifest: [package] version)' "a
 # ── axis 4: flags are arguments ─────────────────────────────────────────────────────────
 x=$FAIL
 pc "$W/none" --strict -D ALPHA -DBETA > "$W/a4.out" 2>&1 || true
-has "$W/a4.out" '  build.strict = true  (argument: --strict)  [held: no effect since 6.3.2]' "axis 4"
+has "$W/a4.out" '  build.strict = true  (argument: --strict)' "axis 4"
+for f in "$W/a3.out" "$W/a4.out"; do
+    if grep 'build.strict' "$f" | grep -q 'held'; then fail "axis 4: build.strict is still marked held in $(basename "$f")"; fi
+done
 has "$W/a4.out" '  build.defines = ["ALPHA", "BETA"]  (argument: -D)' "axis 4"
 [ "$FAIL" = "$x" ] && echo "  ok axis 4: --strict and -D report as arguments"
 

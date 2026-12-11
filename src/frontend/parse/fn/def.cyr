@@ -2403,6 +2403,11 @@ fn _fn_redirect(S, fi, noff, ti): i64 {
 # cyrius. -1 = no duplicate pending for the definition currently being parsed.
 var _dup_prev_pc = 0 - 1;
 var _dup_prev_fid = 0;
+# 6.7.19's D6 (the user, 2026-12-11) — 1 while a redefinition met under `--strict` (`_strict_mode`,
+# common/util.cyr) has its two definitions in two files: its warning is withheld, and once the
+# signature is read `_fn_dup_strict` refuses it, unless the arity or call-signature error already
+# has (one error for the one mistake). CHANGELOG [6.7.19]
+var _dup_xf = 0;
 
 # ⛔ 6.6.20 — A DUPLICATE THAT DISAGREES ABOUT HOW IT IS CALLED IS AN ERROR TOO. Once every call
 # reaches the last definition (`_fn_redirect`), a call compiled against an earlier one arrives with
@@ -2555,6 +2560,7 @@ fn _dsg_report(S, noff, ti, what, fid): i64 {
     _fm_print_fid(S, fid);
     _ew(" (last definition wins, so calls compiled against that one would reach this body through the wrong calling convention)\n", 119);
     _had_error = 1;
+    _dup_xf = 0;   # 6.7.19: this is the one error, under --strict too
     return 0;
 }
 # 6.6.20 — `async fn f` against a plain `fn f`: a call to an async fn receives a Future, a call to
@@ -3967,9 +3973,61 @@ fn _fn_dup_arity(S, noff, pc, _defstart_ti): i64 {
             PRNUM(_dup_prev_pc);
             _ew(" (last definition wins, so calls to the other arity would silently mis-bind)\n", 77);
             _had_error = 1;
+            _dup_xf = 0;   # 6.7.19: this is the one error, under --strict too
         }
         _dup_prev_pc = 0 - 1;
     }
+    return 0;
+}
+# A redefinition's report at its `fn` keyword (`ti`), `_dup_prev_fid` holding the earlier one's file
+# (GFFI form) and `cur` this one's (FM_FILEID's): the warning, last definition wins — or, under
+# `--strict` when the two are in two files (`_fn_dup_xfile`), nothing yet: `_fn_dup_strict` refuses
+# it once the signature is read. CHANGELOG [6.7.19]
+fn _fn_dup_warn(S, noff, ti, cur): i64 {
+    _dup_xf = 0;
+    if (_strict_mode == 1) { _dup_xf = _fn_dup_xfile(S, _dup_prev_fid, cur); }
+    if (_dup_xf == 1) { return 0; }
+    _ew("warning:", 8);
+    _err_head_at(S, ti);
+    _ew(": duplicate fn '", 16);
+    PRSTR(S + 0xEC00000 + noff);
+    _ew("' (last definition wins; first defined in ", 42);
+    _fm_print_fid(S, _dup_prev_fid);
+    _ew(")\n", 2);
+    return 0;
+}
+# 1 when a redefinition's two definitions are in two files: both attributed (`prev` > 0 in GFFI form
+# — 0 is a definition no file was recorded for; `cur` >= 0 — -1 is a line past an overflowed file
+# map) and not one file (`_fm_same_fid`: one spelling, or two that differ only by `./` and doubled
+# `/`). An unattributable pair keeps its warning: the error must name both files. CHANGELOG [6.7.19]
+fn _fn_dup_xfile(S, prev, cur): i64 {
+    if (prev <= 0) { return 0; }
+    if (cur < 0) { return 0; }
+    if (_fm_same_fid(S, prev, cur + 1) == 1) { return 0; }
+    return 1;
+}
+# ⛔ 6.7.19's D6 (the user, 2026-12-11: "lean toward keeping it C - although if they are using strict it
+# would be A") — UNDER `--strict` ONE PUBLIC FN DEFINED IN TWO FILES IS AN ERROR. By default two files
+# that define one fn with one call signature compile with the duplicate warning, and every call —
+# the first file's own included — reaches the last definition (issues/2026-11-11-duplicate-fn-across-
+# bundles-last-wins.md: bundle A's `a_pressure_kpa` got bundle B's `ideal_gas_pressure`, 2 for 2494).
+# `cycc --strict` (`cyrius build --strict`, `[build] strict = true`) refuses it, naming both files;
+# two definitions in one file only warn, strict or not. A private fn is its own symbol per file
+# (v6.5.38) and never reaches here; neither does a call site's placeholder (no body) or a file
+# include-once skipped. Pass 1 reports nothing, so this prints once. CHANGELOG [6.7.19]
+fn _fn_dup_strict(S, noff, ti, cur): i64 {
+    if (_dup_xf == 0) { return 0; }
+    _dup_xf = 0;
+    _ew("error:", 6);
+    _err_head_at(S, ti);
+    _ew(": duplicate fn '", 16);
+    PRSTR(S + 0xEC00000 + noff);
+    _ew("' is defined in ", 16);
+    _fm_print_fid(S, _dup_prev_fid);
+    _ew(" and ", 5);
+    _fm_print_fid(S, cur + 1);
+    _ew(": under --strict two files may not define one public fn (rename one, or make it private to its file)\n", 101);
+    _had_error = 1;
     return 0;
 }
 # The `: T` return annotation. Out of _PARSE_FN_DEF_IMPL (see _fn_has_inline_asm). CHANGELOG [6.7.18]
@@ -4301,6 +4359,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
 
     _dup_prev_pc = 0 - 1;
     _dsg_on = 0;
+    _dup_xf = 0;
     # 6.6.5 — PASS 1 IS THE AUTHORITY. `_fn_by_defti` finds the entry pass 1 registered for
     # THIS definition (matched on its `fn` token), which does two things:
     #   * the entry is this definition's own, so the v6.5.38 per-file split has already
@@ -4352,13 +4411,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
         #    so the consumer gets both ends of the collision instead of having to
         #    infer "which copy wins" from a single position, which is the wrong
         #    inference the filing had to retract twice.
-        _ew("warning:", 8);
-        _err_head_at(S, _defstart_ti);
-        _ew(": duplicate fn '", 16);
-        PRSTR(S + 0xEC00000 + noff);
-        _ew("' (last definition wins; first defined in ", 42);
-        _fm_print_fid(S, GFFI(S, fi));
-        _ew(")\n", 2);
+        _fn_dup_warn(S, noff, _defstart_ti, _vis_fid);
     }
     if (_gtp != 0) { SFTP(S, fi, _gtp); }   # v6.3.9 (F-fns): record this fn's <T> names
     if (_cfn_here == 1) {   # 6.7.2 (C1): `const fn` — marked (pass 1 did too) and checked ONCE, here
@@ -5022,6 +5075,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _stkp_flush(S, int_pc + _pl_shift);
     _sptr_params_localize(S);   # 6.6.16 (C7): a struct parameter over 8 B is copied in, here
     _dsg_check(S, fi, noff, _defstart_ti);   # 6.6.20: a redefinition must be called the same way
+    _fn_dup_strict(S, noff, _defstart_ti, _vis_fid);   # 6.7.19's D6: under --strict, not from two files
     # Parse body
     _fn_body_open(S);   # 6.7.16: its `{`, or a `;` refused as an empty body
     # Emit jmp placeholder for defer flag init (backpatched after body)

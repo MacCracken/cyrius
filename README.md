@@ -192,8 +192,8 @@ Re-derived at 6.7.9 from the heap map in `src/main.cyr` (the authority): identif
 ```
 Build & run:             build [--aarch64|--win|--agnos] [--no-deps] [--pie] [--dce] [--bounds] [--features <list>]
                                [-D NAME]... [--print-config] [<src> [<out>]]  (default: [build] entry / output)
-                         ([--strict] is accepted and passed to cycc, but has had no effect since 6.3.2: a reachable
-                          undefined function is an error by default; --allow-undef downgrades it)
+                         ([--strict] / [build] strict: cycc --strict, one public fn defined in two files is an
+                          error naming both; by default a warning, the last definition wins — 6.7.19)
                          run [--bounds] <src.cyr> [args...], check, clean
 Test:                    test [--bounds] [file.tcyr|dir]... (a dir is walked recursively; none: the whole suite),
                          bench, fuzz, doctest, smoke, soak [N],

@@ -1569,7 +1569,8 @@ fn _cc_env_same_name(e, f): i64 {
 # line joins it (`_win_compile_spawn_err`). There were two hand-kept copies, and the POSIX one
 # sat in a fixed `var argv[32]` — four slots — that v6.5.19's `--syntax-only` gave a fifth
 # writer (cc + three flags + NUL), unreachable only because no verb sets all three today.
-#   --strict       `cyrius build --strict`; accepted, no effect since 6.3.2 (back-compat).
+#   --strict       `cyrius build --strict` / `[build] strict`: one public fn defined in two files is
+#                  an error (6.7.19's D6; from 6.3.2 through 6.7.18 cycc read nothing of it).
 #   --allow-undef  the distlib bundle self-check and lint's pre-pass (`_cc_allow_undef`).
 #   --syntax-only  lint's pre-pass only: "does this PARSE?" without resolution, so a missing
 #                  include cannot hide a syntax error. The output is garbage under it — the

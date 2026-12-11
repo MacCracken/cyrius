@@ -276,6 +276,44 @@ fn _fm_print_fid(S, v): i64 {
     return 0;
 }
 
+# The offset of the next significant byte of file name `p` from `i`, a component's start: past any
+# `./` components and, after the first byte, any further `/`.
+fn _fm_norm_skip(p, i): i64 {
+    var go = 1;
+    while (go == 1) {
+        go = 0;
+        if (load8(p + i) == 46) { if (load8(p + i + 1) == 47) { i = i + 2; go = 1; } }
+        if (go == 0) { if (i > 0) { if (load8(p + i) == 47) { i = i + 1; go = 1; } } }
+    }
+    return i;
+}
+
+# 1 when two stored `_fnt_fileid` values (`_fm_print_fid`'s form, both > 0) name one file: one
+# spelling, or two that differ only by `./` components and doubled `/` — include-once keys the
+# spelling as written, so `include "a.cyr"` and `include "./a.cyr"` read one file twice (the
+# guide's own example of two spellings). 1 is the main source, `<source>` by name. Used by the
+# `--strict` duplicate-fn check, where two definitions in one file only warn. CHANGELOG [6.7.19]
+fn _fm_same_fid(S, a, b): i64 {
+    if (a == b) { return 1; }
+    var pa = "<source>";
+    var pb = "<source>";
+    if (a > 1) { pa = S + 0x721000 + (a - 2); }
+    if (b > 1) { pb = S + 0x721000 + (b - 2); }
+    var i = _fm_norm_skip(pa, 0);
+    var j = _fm_norm_skip(pb, 0);
+    while (load8(pa + i) == load8(pb + j)) {
+        if (load8(pa + i) == 0) { return 1; }
+        var c = load8(pa + i);
+        i = i + 1;
+        j = j + 1;
+        if (c == 47) {
+            i = _fm_norm_skip(pa, i);
+            j = _fm_norm_skip(pb, j);
+        }
+    }
+    return 0;
+}
+
 # Store a token
 fn ADDTOK(S, typ, val): i64 {
     var tc = GTCNT(S);

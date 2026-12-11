@@ -10,9 +10,13 @@
 # real thing at the release gate.
 #
 # Rows:
-#   strict   — `--strict` is ACCEPTED and does NOTHING (output byte-identical to no flag) on
-#              every runnable fork, and no fork declares `_strict_mode` again: the global was
-#              written by six argv walkers and read by nothing since v6.3.2. (DEAD-07)
+#   strict   — (6.7.19's D6) every runnable fork reads `--strict`: one public fn defined in two
+#              files is refused naming both (rc 1, no output) where without the flag it is the
+#              duplicate warning (rc 0); a clean program's output is byte-identical with the flag;
+#              only the whole word sets it (`--strict-pin` does not). Statically, every src/main*.cyr
+#              argv arm sets `_strict_mode` (the two Mach-O drivers cannot execute here: their
+#              rows were run by hand on ecb / ach). From 6.6.20 (DEAD-07, which removed a global
+#              six walkers wrote and nothing read) through 6.7.18 the flag was a no-op.
 #   syntax   — `--syntax-only` makes a file whose only fault is an unresolved name compile
 #              clean (rc 0), and without it the same file is rc 1 naming the name
 #              (anti-vacuous). `cyrius lint`'s pre-pass passes the flag on every host; the
@@ -42,7 +46,12 @@
 #
 # MUTATION LEDGER (6.6.20, scratch copies of src/, never the repo):
 #   real tree                                          -> GREEN
-#   `var _strict_mode = 0;` re-added to src/main.cyr   -> RED "strict: src/main.cyr declares _strict_mode"
+#   (6.7.19) the `--strict` arm deleted from main_aarch64.cyr
+#                                                      -> RED "strict: src/main_aarch64.cyr" + "strict a64_cross"
+#                                                         + "strict aarch64_qemu"
+#   (6.7.19) the GetCommandLineW `--strict` arms deleted from main_win.cyr and main_cx.cyr
+#                                                      -> RED the two static rows + "strict cycc.exe_wine"
+#                                                         + "strict cx.exe_wine"
 #   the `--sy` arm deleted from main_aarch64.cyr       -> RED "syntax a64_cross" + "syntax aarch64_qemu"
 #   the CYRIUS_PIE read deleted from the native fork   -> RED "pie native_qemu env: rc 0, e_type EXEC"
 #   the native CYRIUS_MACHO_ARM refusal deleted        -> RED "macho native_qemu: rc 0, 0 bytes out"
@@ -71,11 +80,17 @@ trap '_wine_down; rm -rf "$T"' EXIT
 fail=0; rows=0
 bad() { echo "  FAIL: fork_flag_parity $1"; fail=$((fail + 1)); }
 
-# ── static: no fork declares the retired global ─────────────────────────────────────────
+# ── static: every fork's argv walk sets the one strict flag (6.7.19) ───────────────────────
+# main_win.cyr has two walks (/proc, GetCommandLineW), main_cx.cyr three (/proc, the entry stack,
+# GetCommandLineW); none declares its own copy (it is src/common/util.cyr's).
 for f in src/main*.cyr; do
     rows=$((rows + 1))
-    if sed 's/#.*//' "$f" | grep -qE '(^|[^_A-Za-z0-9])_strict_mode([^_A-Za-z0-9]|$)'; then
-        bad "strict: $f declares _strict_mode (write-only since v6.3.2; removed 6.6.20)"
+    want=1
+    case $f in */main_win.cyr) want=2 ;; */main_cx.cyr) want=3 ;; esac
+    n=$(sed 's/#.*//' "$f" | grep -cE '_strict_mode = 1;')
+    [ "$n" = "$want" ] || bad "strict: $f sets _strict_mode in $n argv arm(s), want $want"
+    if sed 's/#.*//' "$f" | grep -qE '^var _strict_mode'; then
+        bad "strict: $f declares its own _strict_mode (the flag is src/common/util.cyr's)"
     fi
 done
 
@@ -117,16 +132,29 @@ native_qemu|qemu-aarch64 $T/a64n"
 cycc.exe_wine|env HOME=$T/whome XDG_CACHE_HOME=$T/whome/.cache wine $T/cycc.exe
 cx.exe_wine|env HOME=$T/whome XDG_CACHE_HOME=$T/whome/.cache wine $T/cx.exe"
 
-# ── strict: accepted, and a no-op ───────────────────────────────────────────────────────
+# ── strict: a clean program is untouched; one public fn in two files is refused ──────────
 printf 'fn add(a, b): i64 { return a + b; }\nvar r = add(40, 2);\nsyscall(60, r);\n' > "$T/p.cyr"
+printf 'fn dupf(): i64 { return 1; }\n' > "$T/da.cyr"
+printf 'fn dupf(): i64 { return 2; }\n' > "$T/db.cyr"
+printf 'include "da.cyr"\ninclude "db.cyr"\nsyscall(60, dupf());\n' > "$T/d.cyr"
 printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
     a=0; $c < "$T/p.cyr" > "$T/s0" 2> "$T/s0.err" || a=$?
     b=0; $c --strict < "$T/p.cyr" > "$T/s1" 2> "$T/s1.err" || b=$?
     if [ "$a" != 0 ] || [ "$b" != 0 ]; then
         echo "  FAIL: fork_flag_parity strict $l: rc $a without --strict, $b with it"; echo x >> "$T/red"
     elif ! cmp -s "$T/s0" "$T/s1"; then
-        echo "  FAIL: fork_flag_parity strict $l: --strict changed the output (it is a no-op since 6.6.20)"; echo x >> "$T/red"
+        echo "  FAIL: fork_flag_parity strict $l: --strict changed a clean program's output"; echo x >> "$T/red"
     fi
+    # the includes resolve against the cwd: run in $T
+    d0=0; ( cd "$T" && $c < d.cyr > dd0 2> dd0.err ) || d0=$?
+    d1=0; ( cd "$T" && $c --strict < d.cyr > dd1 2> dd1.err ) || d1=$?
+    d2=0; ( cd "$T" && $c --strict-pin < d.cyr > dd2 2> dd2.err ) || d2=$?
+    { [ "$d0" = 0 ] && grep -q "duplicate fn 'dupf' (last definition wins; first defined in da.cyr)" "$T/dd0.err"; } \
+        || { echo "  FAIL: fork_flag_parity strict $l: without --strict rc $d0 (want 0 with the duplicate warning)"; echo x >> "$T/red"; }
+    { [ "$d1" != 0 ] && [ ! -s "$T/dd1" ] && grep -q "duplicate fn 'dupf' is defined in da.cyr and db.cyr" "$T/dd1.err"; } \
+        || { echo "  FAIL: fork_flag_parity strict $l: --strict rc $d1, $(wc -c < "$T/dd1" | tr -d ' ') bytes (want rc 1 naming da.cyr and db.cyr, no output)"; echo x >> "$T/red"; }
+    { [ "$d2" = 0 ] && grep -q "last definition wins" "$T/dd2.err"; } \
+        || { echo "  FAIL: fork_flag_parity strict $l: --strict-pin rc $d2 (want 0 with the warning: only the whole word is --strict)"; echo x >> "$T/red"; }
     echo x >> "$T/nrows"
 done
 
@@ -257,5 +285,5 @@ done
 [ -f "$T/red" ] && fail=$((fail + $(wc -l < "$T/red")))
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_flag_parity: $rows rows — --strict a no-op and --syntax-only honoured on every runnable fork; aarch64 --pie / CYRIUS_PIE / CYRIUS_KERNEL(_BASE); native refuses CYRIUS_MACHO_ARM; CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; aarch64 --pie / CYRIUS_PIE / CYRIUS_KERNEL(_BASE); native refuses CYRIUS_MACHO_ARM; CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
 exit 0

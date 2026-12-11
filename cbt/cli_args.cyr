@@ -324,8 +324,8 @@ fn _cli_help_extra(verb): i64 {
         println("  --dce              dead-code elimination for this build (CYRIUS_DCE=1; [build] dce)");
         println("  --bounds           the bounds-checked mode (CYRIUS_BOUNDS=1; [build] bounds; a #bounds");
         println("                     line in the entry file's leading block is the lowest rung)");
-        println("  --strict           passed to cycc; no effect since 6.3.2 (a reachable undefined fn is");
-        println("                     an error by default)");
+        println("  --strict           cycc --strict ([build] strict): one public fn defined in two files is");
+        println("                     an error naming both (by default a warning, and the last one wins)");
         println("  --print-config     print every [build] value and where it came from (argument >");
         println("                     environment > manifest > default); build nothing, resolve no deps");
         println("  <source>/<output> may be omitted when ./cyrius.cyml declares [build] entry / output.");

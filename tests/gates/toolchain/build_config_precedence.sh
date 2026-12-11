@@ -1,8 +1,9 @@
 #!/bin/sh
 # build_config_precedence.sh — 6.6.17 (P1 item 1). `[build] dce` and `defines` are read, each
 # resolves argument > environment > manifest > default, and what the compiler RECEIVES is the
-# resolved value. `[build] strict` is HELD (cycc --strict has had no effect since 6.3.2): warned,
-# not read, no environment channel; `--strict` passes through. `[build] target` (held),
+# resolved value. `[build] strict` is READ since 6.7.19 (D6: cycc --strict refuses one public fn
+# defined in two files): the manifest rung and the argument, no environment channel; through
+# 6.7.18 it was HELD (warned, unread) because the flag did nothing. `[build] target` (held),
 # `[build] features` (dropped) and an unknown `[build]` key are warned by name; the declared
 # synonym `src` is not.
 #
@@ -90,16 +91,21 @@ mk 'dce = true\n'; bld CYRIUS_DCE=0 -- --dce; want "dce argument beats environme
 pcfg CYRIUS_DCE=0 > "$W/pc"; grep -qF '  build.dce = false  (environment: CYRIUS_DCE)' "$W/pc" || fail "dce: --print-config does not report the environment rung"
 [ "$FAIL" = "$x" ] && echo "  ok dce: default unset -> manifest 1 (eliminated) -> CYRIUS_DCE=0 wins -> --dce wins over it"
 
-# ── strict: HELD (cycc --strict has had no effect since 6.3.2) ──────────────────────────
-# The manifest key is warned and NOT read, there is no environment channel, and the argument is
-# still accepted and passed through (back-compat) — an inert key must not look like a setting.
+# ── strict: READ (6.7.19's D6) ──────────────────────────────────────────────────────────
+# `[build] strict = true` hands cycc `--strict` (one public fn defined in two files is refused —
+# tests/gates/frontend/duplicate_fn_across_files_strict.sh holds what it does), `false` does not,
+# the argument beats the manifest, there is no environment channel, and the key is no longer
+# warned as HELD (through 6.7.18 it was warned and unread).
 x=$FAIL
 mk ''; bld --; want "strict default" "$(has_strict)" no
-mk 'strict = true\n'; bld --; want "strict manifest is not read" "$(has_strict)" no
-grep -q 'warn: cyrius.cyml \[build\] strict is HELD and not read: has had no effect since 6.3.2' "$W/out" || fail "a manifest strict was not warned by name"
+mk 'strict = true\n'; bld --; want "strict manifest true reaches cycc" "$(has_strict)" yes
+if grep -q 'strict is HELD' "$W/out"; then fail "a manifest strict is still warned as HELD"; fi
+want "strict manifest true: the clean program still builds and runs" "$RC/$EXIT" 0/0
+mk 'strict = false\n'; bld --; want "strict manifest false" "$(has_strict)" no
+mk 'strict = false\n'; bld -- --strict; want "strict argument beats the manifest" "$(has_strict)" yes
 mk ''; bld CYRIUS_STRICT=1 --; want "CYRIUS_STRICT is not a channel" "$(has_strict)" no
 mk ''; bld -- --strict; want "strict argument passed through" "$(has_strict)" yes
-[ "$FAIL" = "$x" ] && echo "  ok strict: held — [build] strict warned and unread, CYRIUS_STRICT ignored, --strict passed through"
+[ "$FAIL" = "$x" ] && echo "  ok strict: read — [build] strict true / false reaches cycc, --strict beats it, CYRIUS_STRICT ignored"
 
 # ── environment values ──────────────────────────────────────────────────────────────────
 x=$FAIL
@@ -288,4 +294,4 @@ done
 [ "$FAIL" = "$x" ] && echo "  ok consumers: ark's and sigil's [build] defines (verbatim) resolve from the manifest"
 
 [ "$FAIL" = 0 ] || exit 1
-echo "PASS: build_config_precedence (dce / defines / bounds at every rung, for build, test, run and fuzz; strict held; refusals; held, dropped, unknown keys)"
+echo "PASS: build_config_precedence (dce / defines / bounds at every rung, for build, test, run and fuzz; strict read; refusals; held, dropped, unknown keys)"

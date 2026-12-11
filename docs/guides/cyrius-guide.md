@@ -5275,11 +5275,25 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   did not help, because visibility was checked only where a name was USED, on top of an
   unchanged global symbol table. Two libraries that each wrote a private `_stream_grow`
   disagreeing about return polarity would silently report every success as a failure.
-- Duplicate definitions between two **non-private** files are unchanged: still a
+- Duplicate definitions between two **non-private** files are, by default, still a
   `duplicate fn ... last definition wins` warning (a hard error if the two disagree about
-  arity, since v6.5.37). Two definitions **in one file** are likewise still a duplicate —
-  that is a redefinition of one symbol, not a collision between two files. Every call
-  reaches the last definition (6.6.20), and under `CYRIUS_DCE=1` an earlier one keeps
+  arity, since v6.5.37, or about the rest of the call signature, since 6.6.20) — and the last
+  definition answers every call, the first file's own included. **Under `--strict`**
+  (`cycc --strict`, `cyrius build --strict`, `[build] strict = true`; 6.7.19, the user's D6)
+  one public fn defined in two files is an **error** naming both, and nothing is written:
+
+  ```text
+  error:src/b.cyr:2:1: duplicate fn 'ideal_gas_pressure' is defined in src/a.cyr and src/b.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)
+  ```
+
+  A pair that disagrees about arity or signature gets that error alone. A file is a file
+  as include-once and `private` see it — its spelling, `./` and doubled `/` aside (`a.cyr`
+  and `./a.cyr` are one file); the main source is `<source>`, and `[build] modules` text is
+  part of it. Through 6.7.18 `--strict` was accepted and did nothing
+  (issues/2026-11-11-duplicate-fn-across-bundles-last-wins.md: bundle A's own call reached
+  bundle B's same-signature fn). Two definitions **in one file** are still only a
+  duplicate, strict or not — that is a redefinition of one symbol, not a collision between
+  two files. Every call reaches the last definition (6.6.20), and under `CYRIUS_DCE=1` an earlier one keeps
   nothing alive: a fn only a losing body calls is unreachable and removed (6.7.14). A call is
   typed by the last definition's return too, wherever it sits: with `fn gp(): *H` then
   `fn gp(): i64`, `gp() + 1` adds 1 and `gp().n = 5;` is refused as for one `fn gp(): i64`
@@ -5671,10 +5685,12 @@ character (it would start a new source line in the compiled unit). `[build] targ
 (pass `--target` / `--aarch64` / `--win` / `--agnos`), `[build] features` is **dropped** (features
 are `[features]` + `--features`), and a key the vocabulary does not know — a typo — is warned
 by name instead of being silently inert; a declared synonym (`src`) is not unknown.
-`[build] strict` is **held** and warned when present: `cycc --strict` has had no effect since
-6.3.2 — a reachable undefined function is an error by default and `--allow-undef` downgrades it
-— so there is nothing for the key to switch. `cyrius build --strict` is still accepted and passed
-through, for scripts that spell it; it changes nothing.
+`[build] strict = true` (a bool), like `cyrius build --strict`, hands cycc `--strict`: one public
+fn defined in **two files** is then an error naming both (*Visibility* below has the rule; by
+default it is a warning and the last definition wins). The argument beats the manifest
+(`strict = false` with `--strict` is strict); there is no environment channel. (6.7.19, the
+user's D6. From 6.6.17 through 6.7.18 the key was **held** and warned when present: cycc's
+`--strict` had done nothing since 6.3.2.)
 
 **The toolchain pin.** cycc compares `[package] cyrius = "X.Y.Z"` in the working directory's
 `cyrius.cyml` with its own version on every compile: a drifted pin warns (`warning: cyrius.cyml
@@ -5694,7 +5710,7 @@ cyrius build configuration (argument > environment > manifest > default)
   build.entry = "src/main.cyr"  (manifest: [build] src)
   build.output = "build/hisab"  (manifest: [build] output)
   build.dce = true  (environment: CYRIUS_DCE)
-  build.strict = false  (default)  [held: no effect since 6.3.2]
+  build.strict = false  (default)
   build.defines = []  (default)
   ...
 ```
@@ -5715,7 +5731,7 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[build]` | `modules` | read | — | — | — | every compile: these files prepended before the entry |
 | `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce` | cyrius build: dead-code elimination (bool) |
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
-| `[build]` | `strict` | held | — | — | `--strict` | has had no effect since 6.3.2: a reachable undefined function is an error by default; --allow-undef downgrades it |
+| `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error (bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define per name |
 | `[build]` | `target` | held | — | — | — | pass --target / --aarch64 / --win / --agnos on the command line |
 | `[build]` | `features` | dropped | — | — | — | features are [features] + --features |
@@ -9999,7 +10015,7 @@ code in `rdi`), not Linux `syscall(60)`. The binary is a valid x86_64 ELF64 at e
 `≥ 0x200000` (agnos user-range floor).
 
 **The cx compiler on agnos.** `CYRIUS_TARGET_AGNOS=1 cycc < src/main_cx.cyr` builds `cycc_cx` as an
-agnos program. It reads `--version` and `--syntax-only`, and its environment (every `CYRIUS_*` knob;
+agnos program. It reads `--version`, `--syntax-only` and `--strict` (6.7.19), and its environment (every `CYRIUS_*` knob;
 the first 256 entries, as `getenv` there), off the init stack agnos builds at exec (agnos has no
 `/proc`); maps its 246 MiB arena and the preprocessor's 24 MiB source buffer with agnos `mmap` (#27)
 — a buffer that cannot be mapped is named (`error: cannot map the preprocessor's 24 MiB source

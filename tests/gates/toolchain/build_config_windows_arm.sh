@@ -6,8 +6,8 @@
 # WHY: Win32 has no fork/execve, so compile()'s Windows arm hands `cmd /s /c "cc" < src > out` to
 # CreateProcessW — and that arm passed NEITHER: no CYRIUS_DCE in the child's environment (POSIX
 # appends it to envp), no `--strict` on the command line (POSIX puts it in argv). `[build] dce`
-# would have been inert on cyrius.exe. (`--strict` has had no effect in cycc since 6.3.2; it is
-# passed through for parity, and `[build] strict` is held — see build_config_precedence.sh.)
+# would have been inert on cyrius.exe. (`--strict`, and `[build] strict` since 6.7.19, refuse one
+# public fn defined in two files — see build_config_precedence.sh; through 6.7.18 it did nothing.)
 #
 # HOW: a STUB compiler (a PE program standing in for cycc.exe) writes the command line it was
 # started with (GetCommandLineW) and the CYRIUS_DCE it inherited (GetEnvironmentVariableA) to a
