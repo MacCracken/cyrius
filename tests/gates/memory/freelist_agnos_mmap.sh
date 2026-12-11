@@ -37,7 +37,7 @@ EOF
 
 # (1) default Linux path runs correct (small arena + large direct alloc round-trip).
 cat "$TMP/fl.cyr" | build/cycc > "$TMP/fl_lin" 2>/dev/null || { echo "FAIL: Linux freelist build"; exit 1; }
-chmod +x "$TMP/fl_lin"; "$TMP/fl_lin" >/dev/null 2>&1; el=$?
+chmod +x "$TMP/fl_lin"; el=0; "$TMP/fl_lin" >/dev/null 2>&1 || el=$?
 [ "$el" = "42" ] || { echo "FAIL: Linux fl_alloc round-trip exit=$el (expect 42)"; exit 1; }
 
 # (2) agnos-target build compiles clean.
