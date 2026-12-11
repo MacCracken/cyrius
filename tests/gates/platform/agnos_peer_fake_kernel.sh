@@ -97,7 +97,7 @@ tp=$!
 i=0
 while [ "$(grep -c '^sc 1 ' "$T/k.log" 2>/dev/null || true)" -lt 20 ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
 kc=$(tr -d ' \n' < "/proc/$tp/task/$tp/children" 2>/dev/null || true)
-kill -9 "$tp" 2>/dev/null; wait "$tp" 2>/dev/null
+kill -9 "$tp" 2>/dev/null; wait "$tp" 2>/dev/null || true   # 137 by design: not a `set -e` exit (6.7.19)
 live() { [ -n "$1" ] && ks=$(awk '{ print $3 }' "/proc/$1/stat" 2>/dev/null) && [ -n "$ks" ] && [ "$ks" != Z ]; }
 i=0
 while live "$kc" && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done

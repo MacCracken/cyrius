@@ -73,7 +73,7 @@ c=$(code src/main_cx.cyr | grep -c '^fn _cx_cmdline_flags(' || true)
 # 6.7.16 — one /proc/self/cmdline reader: the only src/ file whose code names the path is
 # src/common/util.cyr, and each /proc driver reads through _cmdline_read once.
 rows=$((rows + 1))
-pf=$(for f in $(find src -name '*.cyr' | sort); do code "$f" | grep -q '"/proc/self/cmdline"' && echo "$f"; done)
+pf=$(for f in $(find src -name '*.cyr' | sort); do code "$f" | grep -q '"/proc/self/cmdline"' && echo "$f"; done; true)   # 6.7.19: the loop's last grep miss is no `set -e` exit
 [ "$pf" = src/common/util.cyr ] || bad "cmdline: the files whose code opens /proc/self/cmdline are '$(echo $pf)' (want only src/common/util.cyr, _cmdline_read)"
 for f in src/main.cyr src/main_aarch64.cyr src/main_aarch64_native.cyr src/main_win.cyr src/main_cx.cyr; do
     rows=$((rows + 1))

@@ -113,8 +113,10 @@ fn main(): i64 {
 }
 var e = main();
 EOF
-"$T/stage1" < "$T/probe.cyr" > "$T/p_d" 2>/dev/null; chmod +x "$T/p_d"; "$T/p_d"; want=$?
-CYRIUS_IR=3 "$T/stage1" < "$T/probe.cyr" > "$T/p_i" 2>/dev/null; chmod +x "$T/p_i"; "$T/p_i"; got=$?
+# The probe exits with its value (`|| want=$?`: under `bash -eo pipefail`, CI's shell, a bare `"$T/p_d"; want=$?` ended
+# the gate at the probe's nonzero exit, 6.7.19).
+"$T/stage1" < "$T/probe.cyr" > "$T/p_d" 2>/dev/null; chmod +x "$T/p_d"; want=0; "$T/p_d" || want=$?
+CYRIUS_IR=3 "$T/stage1" < "$T/probe.cyr" > "$T/p_i" 2>/dev/null; chmod +x "$T/p_i"; got=0; "$T/p_i" || got=$?
 [ "$got" -eq "$want" ] || {
   echo "FAIL wholeprogram_nop_compaction axis5: IR=3+compaction gives $got where the default"
   echo "  path gives $want. A jump displacement or a fixup CP was repaired wrongly."

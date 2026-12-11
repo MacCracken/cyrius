@@ -73,7 +73,7 @@ fn main(): i64 {
 EOF
 if "$CYCC" < "$TMP/ctr.cyr" > "$TMP/ctr.bin" 2> "$TMP/ctr.err"; then
     chmod +x "$TMP/ctr.bin"
-    "$TMP/ctr.bin"; got=$?
+    got=0; "$TMP/ctr.bin" || got=$?   # it exits 160 by design (6.7.19: a bare `; got=$?` ended the gate under bash -e)
     if [ "$got" -ne 160 ]; then
         printf 'mutex_single_owner: FAIL (2) contended counter = %s, want 160 (4000 mod 256)\n' "$got" >&2
         rc=1
@@ -93,7 +93,7 @@ include "lib/thread.cyr"
 fn main(): i64 { var m = mutex_new(); mutex_lock(m); mutex_unlock(m); if (m == 0) { return 1; } return 42; }
 EOF
 if "$CYCC" < "$TMP/alone.cyr" > "$TMP/alone.bin" 2> "$TMP/alone.err"; then
-    chmod +x "$TMP/alone.bin"; "$TMP/alone.bin"; got=$?
+    chmod +x "$TMP/alone.bin"; got=0; "$TMP/alone.bin" || got=$?
     [ "$got" -eq 42 ] || { printf 'mutex_single_owner: FAIL (3) thread-alone mutex = %s, want 42\n' "$got" >&2; rc=1; }
 else
     printf 'mutex_single_owner: FAIL (3) thread-alone compile failed\n' >&2; cat "$TMP/alone.err" >&2; rc=1
