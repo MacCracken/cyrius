@@ -117,10 +117,11 @@ fn _sha1_block(hs, w, p): i64 {
 #
 # ⛔ 6.7.19: it ALLOCATES NOTHING. It used to copy the whole message into a padded heap buffer
 # (len + 9..72 bytes) and take a 640-byte schedule from the heap on every call — never freed on
-# the bump allocator, so every WebSocket upgrade (lib/ws_server.cyr) kept ~700 B, and a negative
-# len wrote the 0x80 pad byte in front of that buffer. The whole blocks are now hashed where
-# they lie, the last one or two (the tail, the pad byte and the bit length) in a 128-byte stack
-# buffer, and the schedule is a stack array. CHANGELOG [6.7.19]
+# the bump allocator, so every WebSocket upgrade (lib/ws_server.cyr) kept 768 B (its 60-byte key
+# + GUID pads to two blocks), and a negative len wrote the 0x80 pad byte in front of that
+# buffer. The whole blocks are now hashed where they lie, the last one or two (the tail, the pad
+# byte and the bit length) in a 128-byte stack buffer, and the schedule is a stack array.
+# CHANGELOG [6.7.19]
 fn sha1(data, len, digest_out): i64 {
     if (len < 0) { return 0 - 1; }
     # FIPS 180-4 §5.3.1 — SHA-1 initial hash values H(0).
