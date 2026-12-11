@@ -5868,6 +5868,8 @@ yantra::yantra_web_set_host/1
 yantra::yantra_web_set_tls_pin_ed25519/3
 yantra::yantra_web_set_tls_pin_hybrid/5
 yantra::yantra_web_set_wd_port/1
+yukti::ce_caps/1
+yukti::ce_class/1
 yukti::classify_and_extract/1
 yukti::classify_device/1
 yukti::classify_toc_tracks/2
@@ -5892,6 +5894,7 @@ yukti::device_db_device_count/0
 yukti::device_db_get_preference/1
 yukti::device_db_handle/0
 yukti::device_db_is_known/1
+yukti::device_db_key/1
 yukti::device_db_mount_count/1
 yukti::device_db_open/1
 yukti::device_db_record_audio_seen/1
@@ -6007,6 +6010,10 @@ yukti::find_bootable_partitions/1
 yukti::find_efi_partition/1
 yukti::find_mount_in/2
 yukti::find_mount_point/1
+yukti::fsu_available_bytes/1
+yukti::fsu_total_bytes/1
+yukti::fsu_usage_pct_x100/1
+yukti::fsu_used_bytes/1
 yukti::gpu_count/0
 yukti::gpu_info_card_name/1
 yukti::gpu_info_dev_path/1
@@ -6028,9 +6035,11 @@ yukti::linux_dm_dispatch_event/2
 yukti::linux_dm_eject/2
 yukti::linux_dm_enumerate/1
 yukti::linux_dm_get/2
+yukti::linux_dm_handle_event/2
 yukti::linux_dm_mount/3
 yukti::linux_dm_new/0
 yukti::linux_dm_refresh/2
+yukti::linux_dm_run_monitor/1
 yukti::linux_dm_start_monitor/1
 yukti::linux_dm_stop_monitor/1
 yukti::linux_dm_unmount/2
@@ -6039,8 +6048,14 @@ yukti::list_devices/1
 yukti::listener_entry_new/2
 yukti::map_errno_to_err/3
 yukti::mbr_type_to_str/1
+yukti::mount_options_fs/1
 yukti::mount_options_new/0
+yukti::mount_options_options/1
+yukti::mount_options_point/1
+yukti::mount_options_read_only/1
 yukti::mount_options_set_fs/2
+yukti::mount_options_set_fs_type/2
+yukti::mount_options_set_options/2
 yukti::mount_options_set_point/2
 yukti::mount_options_set_ro/2
 yukti::mount_result_new/5
@@ -6072,6 +6087,8 @@ yukti::ns_username/1
 yukti::open_tray/1
 yukti::pair_key/1
 yukti::pair_new/2
+yukti::pair_new_literal_action/2
+yukti::pair_new_literal_match/2
 yukti::pair_value/1
 yukti::parse_uevent/2
 yukti::partition_count/1
@@ -6147,8 +6164,10 @@ yukti::udev_monitor_is_running/1
 yukti::udev_monitor_new/0
 yukti::udev_monitor_poll/2
 yukti::udev_monitor_run/2
+yukti::udev_monitor_source/1
 yukti::udev_monitor_stop/1
 yukti::udev_monitor_with_filter/1
+yukti::udev_monitor_with_source/2
 yukti::udev_rule_new/3
 yukti::udi_devnode/1
 yukti::udi_devpath/1
