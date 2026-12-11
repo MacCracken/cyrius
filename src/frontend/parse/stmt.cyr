@@ -824,6 +824,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
         # _panic; a "#assert failed" after it was a second error for the same mistake. Only
         # this assert's own latch counts (6.7.15: it began clear) — an earlier, unresynced error
         # must not swallow an independent failing #assert. CHANGELOG [6.6.10]
+        if (_asrt_msg_refused(S) == 1) { lhs = 1; }   # 6.7.19: `_assert_end` refuses the unjoined message
         if (_panic == 1) { lhs = 1; }
         if (lhs == 0) { if (GTI(S) > _assert_rep_ti) {
                 _assert_rep_ti = GTI(S);

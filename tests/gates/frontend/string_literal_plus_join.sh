@@ -26,6 +26,9 @@
 #   J7f  a message spanning a raw LF, then `+<LF>"c"`: the attribute line's end still stops the join (the stop keys on
 #        the literal's OPENING line, not its closing quote's)          J7g  a later piece spanning one likewise
 #   J7h  off an attribute line, a piece spanning a raw LF joins across the next LF as any piece does
+#   J7i  a FAILING #assert whose message is refused: the refusal alone, no `#assert failed: <first piece>` (the 6.6.10
+#        rule: an error the assert reports itself drops its failure line)      J7j  the same in a fn body
+#   J7k  the same in an impl body (`_impl_dir`)
 #   J8   `"a" "b"` stays `expected ';', got string` (juxtaposition is not adopted: D1)
 #   J9   `include "x" + "y"` and `include "x" "y"` are refused by name (the include tail rule, 6.7.17's D29)
 #   J10  `#deprecated("a" +<LF>"b")` is refused, and nothing is recorded (no warning at the call)
@@ -44,6 +47,7 @@
 #   the parser refusal off (`_strjoin_at` answering 0)       -> RED J6 J6b J6c J7c J7d J7f J7g J10 J11 on 4 legs, 36
 #   `_lex_unterm_str` without the joined piece's position    -> RED J4 J4b on 4 legs, 8 (named at the first piece)
 #   `_str_tok_end` stopping at the first piece               -> RED J7e on 4 legs, 4 (the tail read on the first line)
+#   PARSE_STMT's #assert arm without `_asrt_msg_refused`     -> RED J7i J7j J7k on 4 legs, 12 (`#assert failed: a` 1st)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: string_literal_plus_join: cannot cd to $ROOT"; exit 1; }
@@ -202,6 +206,22 @@ var r = 1;
 if (s == "a
 bc") { if (strlen(s) == 4) { r = 7; } }
 syscall(60, r);' 7
+refuse J7i 'a failing #assert whose message is refused: the refusal alone' '#assert 1 == 2, "a" +
+"b"
+syscall(60, 3);' "error:<source>:1:21: $JM"
+refuse J7j 'the same in a fn body' 'fn f(): i64 {
+    #assert 1 == 2, "a" +
+"b"
+    return 0;
+}
+syscall(60, f());' "error:<source>:2:25: $JM"
+refuse J7k 'the same in an impl body' 'struct P { x: i64; }
+impl P {
+    #assert 1 == 2, "a" +
+"b"
+    fn g(self): i64 { return 1; }
+}
+syscall(60, 3);' "error:<source>:3:25: $JM"
 refuse J8 '"a" "b" stays a parse error' 'var s = "a" "b";' "error:<source>:1:13: expected ';', got string"
 refuse J9 'include "x" + "y" is refused by name' 'include "lib/syscalls.cyr" + "x"
 syscall(60, 3);' "error:<source>:1:28: expected the end of the line after an include's file name"
@@ -238,8 +258,8 @@ syscall(60, r);' 7
 runs J14 '"abc" + 1 is a pointer offset; "a" + a char is pointer + 98' 'var r = load8("abc" + 1);
 if ("a" + '"'"'b'"'"' != "a" + 98) { r = 1; }
 syscall(60, r);' 98
-# The corpus floor: 26 rows on four legs. A row or a leg lost reads RED, never green.
-[ "$N" -ge 104 ] || bad "floor: $N row-legs ran (floor 104) - rows or legs were lost"
+# The corpus floor: 29 rows on four legs. A row or a leg lost reads RED, never green.
+[ "$N" -ge 116 ] || bad "floor: $N row-legs ran (floor 116) - rows or legs were lost"
 if [ "$NFAIL" -ne 0 ]; then
     echo "FAIL: $G: $NFAIL check(s) failed"
     exit 1

@@ -123,6 +123,12 @@ fn _asrt_unjoined(S, rep, ln): i64 {
     }
     return ln;
 }
+# 1 iff the message at the cursor is one `_asrt_unjoined` refuses: that refusal is the assert's own error, so
+# PARSE_STMT's arm drops its "#assert failed: <first piece>" (the 6.6.10 rule). CHANGELOG [6.7.19]
+fn _asrt_msg_refused(S): i64 {
+    if (PEEKT(S) != 30) { return 0; }
+    return _strjoin_at(S, GTI(S) + 1);
+}
 # The tail's refusal at the cursor: after the message (`m` 1), or after a `,` that has none.
 fn _asrt_tail_err(S, m): i64 {
     if (m == 1) { ERR_MSG(S, "#assert: expected `;` or the end of the line after the message", 62); }
