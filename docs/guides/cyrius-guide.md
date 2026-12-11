@@ -4955,7 +4955,7 @@ lane byte-width literal `w` (1/2/4/8):
 ```
 # 128-bit f32 (x86 SSE) — v6.4.4/v6.4.5
 f32v_add(&dst, &a, &b, n);        # packed addps  (also f32v_sub / f32v_mul)
-f32v_fmadd(&dst, &a, &b, &c, n);  # a*b + c, fused (mulps + addps)
+f32v_fmadd(&dst, &a, &b, &c, n);  # a*b + c, two roundings (mulps + addps)
 var s = f32v_dot(&a, &b, n);      # horizontal dot → f32 bit pattern
 
 # Integer 128-bit — v6.4.6/v6.4.7
@@ -4968,7 +4968,8 @@ f32v8_fma(&dst, &a, &b, &c, n);   # vfmadd231ps ymm (single-rounding FMA)
 var s8 = f32v8_dot(&a, &b, n);    # 8-lane vextractf128 reduce → f32 bit pattern
 ```
 
-`iv_mul` supports `i16` / `i32` widths only. `n` is **exact** on every target
+`iv_mul` supports the `i16` / `i32` / `i64` widths (`w` 2 / 4 / 8; there is no
+8-bit vector multiply, so `w = 1` is refused). `n` is **exact** on every target
 (6.7.19): the packed loop runs over the whole registers and a scalar tail over
 the rest, so exactly `n` elements are read and written and a dot sums exactly
 `n` products — `dst` needs room for `n` elements, no more. A literal `n` that

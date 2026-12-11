@@ -1192,7 +1192,7 @@ The surface spans four vector families plus flat-array packed verbs:
 
 - **f64v2 (2-lane) / f64v4 (4-lane)** — the double-precision vectors detailed in the table below.
 - **f32v4 (4-lane) / f32v8 (8-lane, 256-bit AVX2 on x86)** — single-precision `make`/`splat`/`lane`/`add`/`sub`/`mul`/`fmadd`/`dot`. On aarch64, f32v8 routes through native f32v4 NEON (native 256-bit is x86-AVX2-only).
-- **integer vectors** — `i8v16`/`i16v8`/`i32v4`/`i64v2` (+ unsigned) with `iv_add`/`iv_sub`/`iv_mul` (mul is i16/i32 only) and `iv_dp8` (u8·i8→i32 widening int8 dot, the BitNet inner loop).
+- **integer vectors** — `i8v16`/`i16v8`/`i32v4`/`i64v2` (+ unsigned) with `iv_add`/`iv_sub`/`iv_mul` (mul is i16/i32/i64; there is no 8-bit vector multiply) and `iv_dp8` (u8·i8→i32 widening int8 dot, the BitNet inner loop).
 - **flat-array packed verbs** — `f32v_*`/`f64v_*`/`iv_*` (and the 256-bit `f32v8_*`/`f64v256_*`) over `(&dst, &a, &b, n)` pointer+count arguments: `add`/`sub`/`mul`/`div`/`sqrt`/`abs`/`fmadd`/`dot`/`scale`/`axpy`. These are the portable form that runs identically on every backend (the cx bytecode oracle lowers them to per-lane scalar loops): `n` is exact on every target — the packed loop covers the whole registers and a scalar tail the rest, so exactly `n` elements are read and written and a dot sums exactly `n` products. A literal `n` that is a multiple of the lanes emits no tail. Until 6.7.19 x86 and aarch64 rounded `n` up to the lane count, writing up to 3 (`f64v256_*`) or 15 (`iv_*` on bytes) elements past `dst`.
 
 | Function | Signature | Description |

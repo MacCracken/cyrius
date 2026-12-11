@@ -3,8 +3,8 @@
 # both operands of every dot are contiguous, then C[i][j] = f32v_dot(A_row_i,
 # Bt_row_j, K) — the horizontal-dot matmul formulation. Compares the packed-
 # single SIMD path against a scalar f32 baseline (which routes each multiply-add
-# through f64, since f32 scalar arithmetic has no native ops). x86-only (aarch64
-# f32v_dot is a Phase-5 stub). K is a multiple of 4 (the f32v_dot lane stride), so the
+# through f64, since f32 scalar arithmetic has no native ops). f32v_dot runs on every
+# backend (aarch64 NEON since 6.4.28, cx since 6.4.32). K is a multiple of 4 (the f32v_dot lane stride), so the
 # kernel runs whole registers only; any K is exact since 6.7.19 (a scalar tail takes the rest).
 
 include "lib/string.cyr"
