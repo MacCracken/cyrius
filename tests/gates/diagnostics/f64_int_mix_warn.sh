@@ -101,6 +101,8 @@
 #   axis 21 (6.7.19) a closure's captured f64 / f32 is a float operand: `k * xf`, `xf * k`, `+ - /`, `<` / `>`, `-k`,
 #           `*(&k) + 1.0` and the f32 forms compute the float with no kind 0 / 1 / 2 / 5 warning; the filed repro
 #           exits 0, warning-free; `k * z` of an untyped closure parameter warns kind 1, as in a fn (mutation below).
+#   axis 22 (6.7.19) kind 3 on a closure's capture of an untyped float-initialised variable (`|z| -c`), in a nested
+#           closure and through a copy, as in the fn; an integer, a typed f64, a parameter, a re-judged one do not.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -746,5 +748,33 @@ for spec in 'lmul@var r: f64 = k * xf; return f64_to(r);@3@0@0@0@0' 'rmul@var r:
     n=$(count "$K5"); [ "$n" = "$w5" ] || bad "axis 21 ($id): kind-5 warning count $n, want $w5"
 done
 
+# --- axis 22 (6.7.19): kind 3 on a closure's capture of an untyped float-initialised variable ---
+# Met with issues/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md: `var c = 1.5;` then `|z| -c` negated
+# 1.5's bits as an integer SILENTLY, where `-c` in the fn warns kind 3 (axis 7): the capture's read dropped the flag
+# the snapshot carries (`_cl_cap_ufv`). Lines 4-8 warn once each: the capture, a copy of it in the closure, a nested
+# closure's capture, a closure body's own flagged local captured by an inner closure, an expression body. Lines 9-12
+# do not: an integer, a typed f64 (a float negation), a parameter, a variable re-judged by `c = 3`.
+# Mutation (2026-12-11, a scratch tree): `_cl_cap_ufv` answering 0 -> RED (0 warnings, want lines 4-8).
+cat > "$W/a22.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+fn a1(): i64 { var c = 1.5; var f = |z| { var r = -c; return r; }; return callptr(f, 0); }
+fn a2(): i64 { var c = 1.5; var f = |z| { var e = c; var r = -e; return r; }; return callptr(f, 0); }
+fn a3(): i64 { var c = 1.5; var f = |z| { var g = |y| { var r = -c; return r; }; return callptr(g, z); }; return callptr(f, 0); }
+fn a4(): i64 { var f = |z| { var cb = 2.5; var g = |y| { var r = -cb; return r; }; return callptr(g, z); }; return callptr(f, 0); }
+fn a5(): i64 { var c = 1.5; var f = |z| -c; return callptr(f, 0); }
+fn b1(): i64 { var c = 7; var f = |z| { var r = -c; return r; }; return callptr(f, 0); }
+fn b2(): i64 { var k: f64 = 1.5; var f = |z| { var r: f64 = -k; return r; }; return callptr(f, 0); }
+fn b3(c): i64 { var f = |z| { var r = -c; return r; }; return callptr(f, 0); }
+fn b4(): i64 { var c = 1.5; c = 3; var f = |z| { var r = -c; return r; }; return callptr(f, 0); }
+fn main(): i64 { alloc_init(); return a1() + a2() + a3() + a4() + a5() + b1() + b2() + b3(1) + b4(); }
+var r = main();
+syscall(60, 0);
+EOF
+build "$W/a22.cyr"
+got=$(grep "$K3" "$W/e" | sed -n 's/^warning:<source>:\([0-9]*\):.*/\1/p' | tr '\n' ' ')
+[ "$got" = "4 5 6 7 8 " ] || { bad "axis 22: kind-3 warnings at lines '$got', want '4 5 6 7 8 '"; sed -n 1,8p "$W/e"; }
+
 [ "$fail" = 0 ] || exit 1
-echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand)"
+echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand, its captured untyped float kind 3)"

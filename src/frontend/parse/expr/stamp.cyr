@@ -805,5 +805,15 @@ fn _cl_cap_load(S, esl): i64 {
     ELOAD64(S);
     if (_cl_snap == 0) { return 0; }
     if (((L64(_cl_snap + _cl_snap_n * 8 + esl * 8) >> 58) & 1) == 1) { _BX_MARK(S); }
+    _cl_cap_ufv(S, esl);
+    return 0;
+}
+# 6.7.19 — a captured UNTYPED variable initialised from a float keeps its flag (`_lfi`, which the snapshot carries:
+# `_cl_save_locals`, `_cl_snap_cp`), as the variable's read does in its own fn (`_UFV_L`): `var c = 1.5;` then
+# `|z| -c` warned nothing (integer negation of 1.5's bits), where `-c` in the fn warns kind 3. CHANGELOG [6.7.19]
+fn _cl_cap_ufv(S, esl): i64 {
+    if (_cl_snap_type(esl) != 0) { return 0; }
+    if (_cl_snap_ptrp(esl) != 0) { return 0; }
+    if (load8(_cl_snap + _cl_snap_n * 32 + esl) == 1) { _FBR_MARK(S, 3); }
     return 0;
 }

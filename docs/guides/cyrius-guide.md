@@ -95,7 +95,8 @@ knows, and `-v` is integer negation of the bits. Negate them with `f64_neg(v)`, 
 the variable `: f64`. Since 6.6.10 an untyped variable initialised from a float (`var c = 1.5;`,
 `var z = 0.0;`, `var x = f64_sqrt(u);`, or a copy of such a variable) WARNS when negated:
 `unary minus on an untyped variable holding a float is integer negation (declare it f64)`.
-`-c` of 1.5 is -3.0, `-z` of 0.0 is +0 and `-n` of -2.5 is 1.75. Since 6.6.11 every plain
+`-c` of 1.5 is -3.0, `-z` of 0.0 is +0 and `-n` of -2.5 is 1.75. A closure's capture of such a variable warns
+too (`var c = 1.5;` then `|z| -c`, in a nested closure as well; through 6.7.18 it was silent). Since 6.6.11 every plain
 assignment re-judges it: `var g = 0; g = 1.5; -g` warns and `var h = 1.5; h = 7; -h` does not
 (a compound assignment such as `h += 1` leaves the judgement as it was). The judgement is not
 flow-sensitive: it is whatever the last assignment the compiler READ said — source order
