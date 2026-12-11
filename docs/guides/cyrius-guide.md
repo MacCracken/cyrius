@@ -9010,6 +9010,11 @@ print_num(n)           # Print decimal to stdout
 println(s)             # Print string + newline
 ```
 
+`memcpy`, `memmove` and `memset` move 8-byte chunks (6.7.19), every chunk store 8-aligned. aarch64:
+with the MMU off (a bare-metal image before it enables it) or on a Device mapping, a copy whose src
+and dst differ mod 8 takes an alignment fault — copy with `load8` / `store8` there. `memset`, and a
+copy whose src and dst are equal mod 8, run anywhere.
+
 `println(x)` routes by its argument: a `Str` to `println_str`, a NUMBER to `println_int`. A number
 is a call declared to return `: i64`, or (6.7.6) a NAME declared an integer — a local, parameter,
 closure capture or global annotated `i8`..`i64` / `u8`..`u64` — as the whole argument

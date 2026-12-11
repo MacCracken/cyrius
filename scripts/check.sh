@@ -2355,6 +2355,11 @@ _chk_gate "$ROOT/tests/gates/codegen/cx_array_initializer.sh"
 # in a host build, an aarch64 kernel build, or an EFI build with efi_main).
 _chk_gate "$ROOT/tests/gates/platform/kmode_enum_initializer_baked.sh"
 
+# 6.7.19 — memset / memcpy / memmove move 8-byte chunks, every store 8-aligned: an aarch64 `kernel;`
+# image runs them with the MMU off (Device-nGnRnE, where an unaligned access faults) — memset at
+# every dst offset, co-aligned copies — booted under qemu-system-aarch64 (exit 77 without it).
+_chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
+
 # 6.6.13 (M3) — inside a closure, copying a captured struct copies its bytes
 # (tests/tcyr/crossos/closure_capture_struct_copy.tcyr runs the copies on every host). This pins
 # the compile-time half: a captured struct or vector of ANOTHER type is refused by name in the field
