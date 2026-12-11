@@ -631,6 +631,35 @@ refused f03b "${FF}\`&h\` - it is a pointer already: write \`h\`" "F3b: \`&h\` o
 refused f03c "${FN}\`&n\` - a dyn of a scalar holds its value: write \`n\`" "F3c: \`&n\` of a declared scalar" "${SN}fn f(): i64 { var n: i64 = 5; var o: dyn Num = &n; return 0; }\nsyscall(60, 0);\n"
 refused f03d "${FF}\`&o\` - it is a dyn: copy it whole (\`= o\`)" "F3d: \`&o\` of a dyn" "${SN}fn f(o: dyn Show): i64 { var o2: dyn Show = &o; return 0; }\nsyscall(60, 0);\n"
 refused f04 "${FF}'p' - a closure's captured name: bind it to a declared variable first" "F4: a closure's captured name" "${SN}include \"lib/alloc.cyr\"\nfn f(): i64 { var p = P { 1, 2 }; var c = || { var o: dyn Show = p; return 0; }; return 0; }\nsyscall(60, 0);\n"
+# 6.7.19 (met with issues/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md) — F4's fix-it names the capture's
+# declared type (`_dyn_f4`): it said `var n: i64 = k;` whatever k was, so a captured f64 / f32 / bool / narrow integer
+# bound that way formed the dyn through i64's impl with its bits, and a struct value cannot be bound to an i64 at all.
+# F4a-F4k each refused once with the type's example; F4l (an array) and F4m (a `**P`) with none (no declared copy of
+# an array is a dyn source; a `**S` is not one snapshot word); F4w follows every example and takes the right impl.
+# Mutation (2026-12-11, a scratch tree): `_dyn_src_cap` calling 6.7.18's `_dyn_frf` i64 example -> RED F4a-F4g,
+# F4i-F4m (F4h, an untyped capture, is i64 either way; F4w builds either way).
+F4H="'k' - a closure's captured name: bind it to a declared variable first"
+F4S="${SN}include \"lib/alloc.cyr\"\n"
+F4E=' var c = || { var o: dyn Num = k; return 0; }; return 0; }\nsyscall(60, 0);\n'
+refused f04a "${FN}${F4H} (\`var n: f64 = k;\`)" "F4a: a captured f64 local" "${F4S}fn f(): i64 { var k: f64 = 1.5;${F4E}"
+refused f04b "${FN}${F4H} (\`var n: f32 = k;\`)" "F4b: a captured f32 local" "${F4S}fn f(): i64 { var k: f32 = 1.5;${F4E}"
+refused f04c "${FN}${F4H} (\`var n: bool = k;\`)" "F4c: a captured bool local" "${F4S}fn f(): i64 { var k: bool = true;${F4E}"
+refused f04d "${FN}${F4H} (\`var n: i16 = k;\`)" "F4d: a captured i16 local (signed)" "${F4S}fn f(): i64 { var k: i16 = 3;${F4E}"
+refused f04e "${FN}${F4H} (\`var n: u32 = k;\`)" "F4e: a captured u32 local (unsigned)" "${F4S}fn f(): i64 { var k: u32 = 3;${F4E}"
+refused f04f "${FF}${F4H} (\`var n: P = k;\`, then \`&n\`)" "F4f: \`&k\` of a captured inline struct" "${F4S}fn f(): i64 { var k = P { 1, 2 }; var c = || { var o: dyn Show = &k; return 0; }; return 0; }\nsyscall(60, 0);\n"
+refused f04g "${FF}${F4H} (\`var n: *P = k;\`)" "F4g: a captured \`k: *P\` parameter" "${F4S}fn f(k: *P): i64 { var c = || { var o: dyn Show = k; return 0; }; return 0; }\nsyscall(60, 0);\n"
+refused f04h "${FN}${F4H} (\`var n: i64 = k;\`)" "F4h: a captured untyped local" "${F4S}fn f(): i64 { var k = 5;${F4E}"
+refused f04i "${FF}${F4H} (\`var n: P = k;\`)" "F4i: a captured pointer-mode handle \`k: P\`" "${F4S}fn f(): i64 { var k: P = alloc(16); var c = || { var o: dyn Show = k; return 0; }; return 0; }\nsyscall(60, 0);\n"
+refused f04j "${FN}${F4H} (\`var n: f64 = k;\`)" "F4j: a nested closure's capture of an f64 parameter" "${F4S}fn f(k: f64): i64 { var c = || { var g = || { var o: dyn Num = k; return 0; }; return 0; }; return 0; }\nsyscall(60, 0);\n"
+refused f04k "${FN}${F4H} (\`var n: i8 = k;\`)" "F4k: a captured i8 parameter" "${F4S}fn f(k: i8): i64 {${F4E}"
+for spec in 'f04l|F4l: a captured array|var k: i64[4];' 'f04m|F4m: a captured `**P`|var p = P { 1, 2 }; var q: *P = &p; var k: **P = &q;'; do
+    id=${spec%%|*}; rest=${spec#*|}; what=${rest%%|*}; decl=${rest#*|}
+    refused "$id" "${FN}${F4H}" "$what" "${F4S}fn f(): i64 { ${decl}${F4E}"
+    if grep -q "first (" "$T/$id.err"; then bad "$what: an example was given: $(grep '^error' "$T/$id.err" | head -1)"; fi
+done
+F4Q='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/fnptr.cyr"\nstruct P { x; y; }\ntrait Num { fn num(self): i64; }\nimpl Num for i64 { fn num(self): i64 { return 1; } }\nimpl Num for f64 { fn num(self: f64): i64 { return 2; } }\nimpl Num for f32 { fn num(self): i64 { return 3; } }\nimpl Num for bool { fn num(self): i64 { return 4; } }\nimpl Num for i16 { fn num(self): i64 { return 5; } }\nimpl Num for P { fn num(self: *P): i64 { return 7; } }\n'
+F4F='fn a(): i64 { var k: f64 = 1.5; var c = || { var n: f64 = k; var o: dyn Num = n; return o.num(); }; return callptr(c); }\nfn b(): i64 { var k: f32 = 1.5; var c = || { var n: f32 = k; var o: dyn Num = n; return o.num(); }; return callptr(c); }\nfn d(): i64 { var k: bool = true; var c = || { var n: bool = k; var o: dyn Num = n; return o.num(); }; return callptr(c); }\nfn e(): i64 { var k: i16 = 3; var c = || { var n: i16 = k; var o: dyn Num = n; return o.num(); }; return callptr(c); }\nfn g(): i64 { var k = P { 1, 2 }; var c = || { var n: P = k; var o: dyn Num = &n; return o.num(); }; return callptr(c); }\nfn h(): i64 { var p = P { 1, 2 }; var k: *P = &p; var c = || { var n: *P = k; var o: dyn Num = n; return o.num(); }; return callptr(c); }\nfn i(): i64 { var k = 5; var c = || { var n: i64 = k; var o: dyn Num = n; return o.num(); }; return callptr(c); }\nfn j(): i64 { var k: P = alloc(16); var c = || { var n: P = k; var o: dyn Num = n; return o.num(); }; return callptr(c); }\nfn main(): i64 { alloc_init(); return a() * 1000000 + b() * 100000 + d() * 10000 + e() * 1000 + g() * 100 + h() * 10 + i() + j() - 2345771 - 7; }\nsyscall(60, main());\n'
+exits f04w 0 "F4w: each example followed (f64 / f32 / bool / i16 / P then &n / *P / i64 / a handle P) forms the dyn through its type's impl" "${F4Q}${F4F}"
 F5M="this expression - a dyn is formed from a \`*T\` the compiler knows"
 refused f05a "${FF}${F5M}" "F5a: \`alloc(16)\` (never a pointer-mode dyn)" "${SN}include \"lib/alloc.cyr\"\nfn f(): i64 { var o: dyn Show = alloc(16); return 0; }\nsyscall(60, 0);\n"
 refused f05b "${FF}${F5M}" "F5b: a string literal" "${SN}fn f(): i64 { var o: dyn Show = \"abc\"; return 0; }\nsyscall(60, 0);\n"

@@ -3803,7 +3803,9 @@ Every other source is refused by name, at the source:
 - a **bare struct** `p` — there is no implicit `&`: write `&p`;
 - `&q` of a pointer (write `q`), `&n` of a scalar (write `n`: a scalar's dyn holds its value), `&o`
   of a dyn (copy it), and a pointer to a scalar such as `q: *i64` (bind the value: `var n: i64 = *q;`);
-- a closure's captured name (bind it to a declared local first);
+- a closure's captured name (bind it to a declared local of its type first: the refusal names it — `var n: f64 =
+  k;` for a captured f64, `var n: P = k;` then `&n` for a captured struct; through 6.7.18 it said `var n: i64 = k;`
+  whatever k was, and a captured f64 bound so took i64's impl);
 - any other expression — `alloc(..)`, arithmetic, a string literal, an enum constant, `&a + i *
   sizeof(T)`, a call returning an `i64`: bind it to a declared variable first (`&a[i]` and `&h.f` are
   not expressions at all — refused by name);
