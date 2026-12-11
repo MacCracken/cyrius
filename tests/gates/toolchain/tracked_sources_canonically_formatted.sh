@@ -88,7 +88,14 @@ src/main|the seven per-target compiler forks, deliberately unformatted (CLAUDE.m
 
 # ── ratchets: prefix|ceiling|reason. Failing count must be <= ceiling AND the ceiling
 #    must not be stale (a count strictly below it means the ceiling was not lowered).
-RATCHET='lib/|2|VENDORED folds (sigil, mabda). CLAUDE.md: fix the SOURCE repo and re-vendor — a fix applied to the fold evaporates at the next `cyrius deps`.'
+RATCHET='lib/|5|VENDORED folds past cyrfmt'"'"'s 1028 KB read cap, so --check cannot read them (sigil, mabda, sankoch, bayan, sandhi). CLAUDE.md: fix the SOURCE repo and re-vendor — a fix applied to the fold evaporates at the next `cyrius deps`.'
+# 6.7.19: 2 -> 5, and NOT for unformatted code. The ceiling counts what `cyrfmt --check` refuses,
+# and it refuses every file over its _MAX_FILE (1,052,672 B) as "file too large to format-check".
+# The refold (sankoch 2.10.1, bayan 1.11.3, sandhi 1.14.7) took three more fold bundles past that
+# cap: 1,494,299 / 1,347,366 / 1,183,773 B. All five are CANONICAL when read whole — measured with
+# this cyrfmt built at _MAX_FILE 4 MiB (_OUT_CAP 8x): `--check` rc 0 on each. A non-fold file
+# under lib/ that stops formatting cleanly still reads RED here (the count would pass 5).
+# CHANGELOG [6.7.19]
 # The `src/|16` ratchet is GONE, not lowered: bite 23c could only scope itself to cbt/ and
 # programs/ while five compiler lanes were editing src/, so the 16 files it could not touch
 # were parked here. They were swept at the 6.6.6 integration, once the lanes had merged, and
@@ -197,8 +204,8 @@ fi
 # (split at 6.7.15, D25 A, the user, 2026-10-18). Every file this sweep checks stays 64 KB under
 # the cap, so the next one to approach it is caught a release early, not at the cap. The cap is
 # read from both tools, which must agree. lib/ is outside the row: its large files are the
-# vendored folds (sigil, mabda, sankoch are already past the cap — the `lib/` ratchet above), and a
-# fold's layout is its source repo's.
+# vendored folds (sigil, mabda, sankoch, bayan, sandhi are past the cap at 6.7.19 — the `lib/`
+# ratchet above), and a fold's layout is its source repo's.
 # MUTATION (6.7.15): the limit set to the cap minus 300 KB -> RED, naming parse/fn.cyr. Re-measured at 6.7.18, once
 # the frontend's largest files were split by seam (parse/fn.cyr, decl.cyr, expr.cyr and types.cyr into folders,
 # parse.cyr's own body into the pieces beside it, lex/pp.cyr into lex/pp/): the cap minus 600 KB is green; the cap
