@@ -4628,6 +4628,13 @@ In a `Vec<struct>` array, an element that is not an object is walked whole and s
 stray `}` — the array does not close early, and the next whole element still decodes. Through 6.7.18
 a `}` at element position (`[}]`, `[1}]`, an element that lost its `{`) spun the decoder forever.
 
+A **`Vec<T>` field whose value is not an array** (`null`, a number, a string, an object) decodes to an
+empty vec in both decoders, and in a `Vec` of integers or `f64` an element that is not a number (a
+string, an object, `null`) is skipped whole (6.7.19). Through 6.7.18 the integer / `f64` decode scanned
+forward to the first `[`, so `{"xs":null,"k":5,"ys":[7,8]}` gave `xs` the array `[7,8]` and the scanner
+lost `k` and `ys`; and it skipped a byte at a time, so the digits inside a string or an object were read
+as elements (`["x1",{"a":2},3]` gave `[1,2,3]`) and a `]` inside a string ended the array.
+
 The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`,
 `str_builder_add_json_cstr(sb, p)` (`null` for a NULL `p`), `str_json_unescape(p, n)` (a fresh
 `Str`) and `str_json_unescape_cstr(p, n)` (a fresh C string), the last two over the `n` bytes

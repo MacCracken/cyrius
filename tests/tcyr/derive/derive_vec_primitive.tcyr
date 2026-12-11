@@ -11,6 +11,17 @@
 # array byte ('.', '+', a `null` literal) must NOT hang/crash — the decoders have a
 # forward-progress guard that skips a non-consumable byte. Vec<struct>/Vec<Str> (R3)
 # must reject up front with a clear diagnostic (compile-time, not tested at runtime).
+#
+# 6.7.19 — the decode keeps to the value it was given. Only an ARRAY value is decoded, in both decoders:
+# the helper scans forward to the first `[`, so a Vec field holding `null` (or a number, a string, an
+# object) read a LATER field's array, and the scanner's walk to the first `]` after it lost every key in
+# between (`{"xs":null,"k":5,"ys":[7,8]}` gave xs [7,8], k 0, ys 0); any other value is an empty vec now,
+# as a Vec<struct> field's is. A non-number ELEMENT is walked whole (string- and depth-aware), so the digits
+# inside a string or an object are not read as elements (`["x1",{"a":2},3]` gave [1,2,3]) and a `]` inside
+# a string does not end the array; the scanner walks the array value whole too. Mutations (2026-12-11, a
+# scratch tree rebuilt with the one change): the scanner arm without its `[` test -> the scanner's
+# non-array rows RED; the pairs arm without its `[` / quote tests -> the pairs rows RED; the helpers back to
+# a one-byte skip -> the element rows RED; the scanner's walk to the first `]` restored -> the `"]"` row RED.
 
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -40,6 +51,33 @@ struct twovec { p: Vec<i64>; q: Vec<i64>; }   # p@0, q@8 — two Vec fields in o
 
 #derive(Serialize)
 struct vfirst { xs: Vec<i64>; id: i64; }      # xs@0, id@8 — Vec field FIRST
+
+#derive(Serialize)
+struct vmid { xs: Vec<i64>; k: i64; ys: Vec<i64>; }     # a scalar between two Vec<i64> fields
+
+#derive(Serialize)
+struct fvmid { fs: Vec<f64>; k: i64; gs: Vec<f64>; }    # ... and two Vec<f64> fields
+
+# A Vec field's length, 9 for a field never set (a 0 handle: the scan lost its key), and its first element.
+fn vlen9(v): i64 {
+    if (v == 0) { return 9; }
+    return vec_len(v);
+}
+fn vfirst0(v): i64 {
+    if (v == 0) { return 0; }
+    if (vec_len(v) == 0) { return 0; }
+    return vec_get(v, 0);
+}
+# Each of `vm`'s fields as one number: xs's length, its first element, k, ys's length, its first element.
+fn vmid_sig(vm: *vmid): i64 {
+    return vlen9(vm.xs) * 10000 + vfirst0(vm.xs) * 1000 + vm.k * 100 + vlen9(vm.ys) * 10 + vfirst0(vm.ys);
+}
+# One document through both decoders: `name` names the scanner's row, `pname` the pairs form's.
+fn vmid_rows(doc, want, name, pname) {
+    assert_eq(vmid_sig(vmid_from_json_str(doc)), want, name);
+    assert_eq(vmid_sig(vmid_from_json(bayan_json_parse(str_from(doc)))), want, pname);
+    return 0;
+}
 
 fn main(): i64 {
     # --- Vec<i64>: serialize + from_json_str + pairs round-trip, incl. negatives ---
@@ -133,6 +171,27 @@ fn main(): i64 {
     # guard — if bayan's array-value handling changes, it trips. (Whole-array capture is
     # an R3 bayan hardening item.) A str_len() pin was dropped: bayan's borrowed array
     # value is not a well-formed Str header, so str_len on it faults.
+
+    # --- 6.7.19: only an array value is decoded; the decode never reads a LATER field's array ---
+    # vmid_sig: xs len, xs[0], k, ys len, ys[0] (each a digit place; a length 9 = a field never set).
+    vmid_rows("{\"xs\":null,\"k\":5,\"ys\":[7,8]}", 527, "xs null: empty, k 5, ys [7,8] (6.7.18: xs [7,8], k 0)", "xs null (pairs; 6.7.18: xs [7,8])");
+    vmid_rows("{\"xs\":4,\"k\":5,\"ys\":[7,8]}", 527, "xs a number: empty, k 5, ys [7,8]", "xs a number (pairs)");
+    vmid_rows("{\"xs\":\"[3]\",\"k\":5,\"ys\":[7,8]}", 527, "xs a string holding [3]: empty (it is no array)", "xs a string holding [3] (pairs)");
+    vmid_rows("{\"xs\":{\"q\":[9]},\"k\":5,\"ys\":[7,8]}", 527, "xs an object holding an array: empty, k 5", "xs an object holding an array (pairs)");
+    vmid_rows("{\"xs\":[],\"k\":5,\"ys\":[7]}", 517, "xs [] stays an empty array", "xs [] (pairs)");
+    # --- 6.7.19: a non-number element is walked whole ---
+    vmid_rows("{\"xs\":[1,\"]\",2],\"k\":5,\"ys\":[3]}", 21513, "a ']' inside a string element: xs [1,2], k 5, ys [3]", "a ']' inside a string element (pairs)");
+    vmid_rows("{\"xs\":[\"x1\",{\"a\":2},3],\"k\":5,\"ys\":[]}", 13500, "digits inside a string / an object are no elements: xs [3]", "digits inside a string / an object (pairs)");
+    vmid_rows("{\"xs\":[null,true,[4,5],6],\"k\":5,\"ys\":[}]}", 16500, "null, true, a nested array skipped: xs [6]; ys [}] empty", "null, true, a nested array; [}] (pairs)");
+    # Vec<f64>: the same rules (the f64 helper and the f64 arms).
+    var fm1 = fvmid_from_json_str("{\"fs\":null,\"k\":5,\"gs\":[1.5]}");
+    assert_eq(vec_len(load64(fm1)) * 100 + load64(fm1 + 8) * 10 + vec_len(load64(fm1 + 16)), 51, "f64: fs null: empty, k 5, gs [1.5] (6.7.18: fs [1.5], k 0)");
+    var fm2 = fvmid_from_json(bayan_json_parse(str_from("{\"fs\":null,\"k\":5,\"gs\":[1.5]}")));
+    assert_eq(vec_len(load64(fm2)) * 100 + load64(fm2 + 8) * 10 + vec_len(load64(fm2 + 16)), 51, "f64: fs null (pairs)");
+    var fm3 = fvmid_from_json_str("{\"fs\":[\"1.5\",2.5],\"k\":5,\"gs\":[]}");
+    assert_eq(vec_len(load64(fm3)), 1, "f64: a string element is no element (6.7.18: \"1.5\" read as 1.5)");
+    assert_eq(vec_get(load64(fm3), 0), 0x4004000000000000, "f64: fs[0] = 2.5");
+    assert_eq(load64(fm3 + 8), 5, "f64: k 5");
 
     return assert_summary();
 }
