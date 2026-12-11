@@ -4624,6 +4624,9 @@ scan walked on to the next `"` anywhere in memory, so `{"k` returned fields read
 allocation, or faulted at a page end; an inner object or element cut off in a key came back as a
 field left 0 or a 0 element (which `T_to_json` then faulted on). Any other truncated document decodes
 as far as it goes, and a well-formed object with unknown keys is a success with every missing field 0.
+In a `Vec<struct>` array, an element that is not an object is walked whole and skipped, and so is a
+stray `}` — the array does not close early, and the next whole element still decodes. Through 6.7.18
+a `}` at element position (`[}]`, `[1}]`, an element that lost its `{`) spun the decoder forever.
 
 The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`,
 `str_builder_add_json_cstr(sb, p)` (`null` for a NULL `p`), `str_json_unescape(p, n)` (a fresh

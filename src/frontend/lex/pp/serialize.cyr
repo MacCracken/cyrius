@@ -524,7 +524,17 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
                     op = op + PP_EMIT_INT(out, op, fi);
                     op = op + PP_EMIT_STR(out, op, " - 1; _p = _p + 1; if (_dep");
                     op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 0) { break; } }\nelse { _p = _p + 1; }\n}\n}\n} else { _p = _cy_json_skipval(json, _p); }\n}\n} else { _p = _cy_json_skipval(json, _p); }\nstore64(ptr + ");
+                    # The element loop's fallback for a byte that does not start an object: walk the value
+                    # whole, and step one byte when the walk consumed nothing — `_cy_json_skipval` stops
+                    # AT a depth-0 `}`, so `[}]`, `[1}]` and an element that lost its `{` spun this loop
+                    # forever (the guard _cy_vecdec_int has). A stray byte is skipped, the array does not
+                    # close early. issues/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-
+                    # stray-brace.md, CHANGELOG [6.7.19]
+                    op = op + PP_EMIT_STR(out, op, " == 0) { break; } }\nelse { _p = _p + 1; }\n}\n}\n} else { var _sp");
+                    op = op + PP_EMIT_INT(out, op, fi);
+                    op = op + PP_EMIT_STR(out, op, " = _p; _p = _cy_json_skipval(json, _p); if (_p == _sp");
+                    op = op + PP_EMIT_INT(out, op, fi);
+                    op = op + PP_EMIT_STR(out, op, ") { _p = _p + 1; } }\n}\n} else { _p = _cy_json_skipval(json, _p); }\nstore64(ptr + ");
                     op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
                     op = op + PP_EMIT_STR(out, op, ", _vh");
                     op = op + PP_EMIT_INT(out, op, fi);
