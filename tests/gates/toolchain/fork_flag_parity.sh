@@ -54,6 +54,8 @@
 #                                                         + "strict cx.exe_wine"
 #   (6.7.19 review) `_fm_resolve` copying the spelling as written (CYCC = the mutant, the tree restored, so every
 #   other fork is built fixed)                         -> RED "strict x86" (the #@incdir alias refused as two files)
+#   (6.7.19 review) `_pp_mod_open` answering -1 (CYCC = the mutant, the tree restored) -> RED "strict x86" (the
+#   two #@module texts one file: the warning names <source>, --strict builds)
 #   the `--sy` arm deleted from main_aarch64.cyr       -> RED "syntax a64_cross" + "syntax aarch64_qemu"
 #   the CYRIUS_PIE read deleted from the native fork   -> RED "pie native_qemu env: rc 0, e_type EXEC"
 #   the native CYRIUS_MACHO_ARM refusal deleted        -> RED "macho native_qemu: rc 0, 0 bytes out"
@@ -149,6 +151,9 @@ for q in inc inck; do
     printf '#@incdir sub\ninclude "sub/a2.cyr"\ninclude "sub/b2.cyr"\nsyscall(60, g());\n' > "$T/$q/i.cyr"
 done
 printf 'fn dupf(): i64 { return 7; }\n' > "$T/inck/a2.cyr"
+# 6.7.19 review: a `[build]` module's text is its own file on every fork — cbt's `#@module "<path>" <lines>`
+# prelude (cbt/build.cyr `_mat_module`) by hand: two modules defining dupf are refused under --strict naming both.
+printf '#@module "ma.cyr" 2\nfn dupf(): i64 { return 1; }\n\n#@module "mb.cyr" 2\nfn dupf(): i64 { return 2; }\n\n#@srcline\nsyscall(60, dupf());\n' > "$T/mp.cyr"
 printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
     a=0; $c < "$T/p.cyr" > "$T/s0" 2> "$T/s0.err" || a=$?
     b=0; $c --strict < "$T/p.cyr" > "$T/s1" 2> "$T/s1.err" || b=$?
@@ -167,6 +172,11 @@ printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
         || { echo "  FAIL: fork_flag_parity strict $l: --strict rc $d1, $(wc -c < "$T/dd1" | tr -d ' ') bytes (want rc 1 naming da.cyr and db.cyr, no output)"; echo x >> "$T/red"; }
     { [ "$d2" = 0 ] && grep -q "last definition wins" "$T/dd2.err"; } \
         || { echo "  FAIL: fork_flag_parity strict $l: --strict-pin rc $d2 (want 0 with the warning: only the whole word is --strict)"; echo x >> "$T/red"; }
+    m0=0; ( cd "$T" && $c < mp.cyr > mp0 2> mp0.err ) || m0=$?
+    m1=0; ( cd "$T" && $c --strict < mp.cyr > mp1 2> mp1.err ) || m1=$?
+    { [ "$m0" = 0 ] && grep -q "warning:mb.cyr:1:1: duplicate fn 'dupf' (last definition wins; first defined in ma.cyr)" "$T/mp0.err" \
+      && [ "$m1" != 0 ] && [ ! -s "$T/mp1" ] && grep -q "duplicate fn 'dupf' is defined in ma.cyr and mb.cyr" "$T/mp1.err"; } \
+        || { echo "  FAIL: fork_flag_parity strict $l: two #@module texts — default rc $m0, --strict rc $m1 (want the warning naming ma.cyr / mb.cyr, then rc 1 naming both, no output)"; echo x >> "$T/red"; }
     i1=0; ( cd "$T/inc" && $c --strict < i.cyr > ii1 2> ii1.err ) || i1=$?
     { [ "$i1" = 0 ] && grep -q "duplicate fn 'dupf' (last definition wins; first defined in sub/a2.cyr)" "$T/inc/ii1.err"; } \
         || { echo "  FAIL: fork_flag_parity strict $l: sub/a2.cyr and a2.cyr through #@incdir (one file) --strict rc $i1 (want 0 with the one-file warning)"; echo x >> "$T/red"; }

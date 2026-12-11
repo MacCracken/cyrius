@@ -5168,6 +5168,19 @@ many modules you declare.
   used to re-point a file span (the hole v6.5.21 began closing for `private` and v6.6.6
   finished — see *Visibility*). The worst a forged `#@srcline` can do is misreport line
   numbers.
+- **Each `[build]` / `[test]` module is its own file (6.7.19).** cbt writes
+  `#@module "<path>" <lines>` before each module's text, so a diagnostic in it names the
+  module and its own line (it named `<source>:N`, N counted in the materialized file),
+  `private` in a module covers that module alone, and `--strict` refuses one public fn
+  defined in two modules, or in a module and the entry, naming both. ⚠ Through 6.7.18 a
+  module's text was `<source>`'s: `private` in one module covered the entry and every other
+  module (so the entry could call that module's non-`public` fns, which is now refused as a
+  call into another file's private fn), and two modules' same-named private fns were one
+  file's duplicate (the last answered both modules' calls). The marker names a file, so it
+  is honoured only in the prelude cbt writes — above an honoured `#@srcline`, at column 0,
+  never inside an earlier module's own `<lines>` (nor is a `#@srcline` there): a module's
+  text, the entry and an included file cannot re-point a file span with it. You never write
+  it either.
 
 ### Kernel-mode module restriction — `#host_only` (v6.5.24)
 
@@ -5297,8 +5310,9 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   (`#@incdir`) — with `./`, doubled `/` and `dir/..` folded, so `a.cyr`, `./a.cyr` and,
   from `src/b.cyr` built as `cyrius build src/main.cyr`, `include "a.cyr"` reaching
   `src/a.cyr` are one file, warned (a current-directory `a.cyr`, which that include opens
-  first, is another file). The main source is `<source>`, and `[build] modules` text is
-  part of it. Through 6.7.18 `--strict` was accepted and did nothing
+  first, is another file). The main source is `<source>`, and each `[build]` / `[test]`
+  module is its own file (6.7.19 — see *Entry-file line attribution*: through 6.7.18 its
+  text was `<source>`'s, so two modules defining one public fn passed `--strict`). Through 6.7.18 `--strict` was accepted and did nothing
   (issues/2026-11-11-duplicate-fn-across-bundles-last-wins.md: bundle A's own call reached
   bundle B's same-signature fn). Two definitions **in one file** are still only a
   duplicate, strict or not — that is a redefinition of one symbol, not a collision between

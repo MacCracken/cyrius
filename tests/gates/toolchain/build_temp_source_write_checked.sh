@@ -275,12 +275,16 @@ if [ -n "$bad" ]; then
     echo "$bad" | sed 's/^/FAIL: axis 4: an unchecked write of a temp SOURCE a compiler then reads (use _mat_write \/ _mat_copy_fd, or _dt_write_all): /'
     FAIL=1; a4=1
 fi
-# the checked helpers, and a derived floor on their use (17 + 3 live at 6.6.6)
+# the checked helpers, and a derived floor on their use (17 + 3 live at 6.6.6). 6.7.19: a `[build]` / `[test]`
+# module goes through `_mat_module` (read whole, then its `#@module` identity marker and its bytes through
+# `_mat_write`), the entry through `_mat_copy_fd` — each a definition and its callers.
 nmw=$(grep -c '_mat_write' cbt/build.cyr || true)
 nmc=$(grep -c '_mat_copy_fd' cbt/build.cyr || true)
+nmm=$(grep -c '_mat_module(' cbt/build.cyr || true)
 ndt=$(grep -c '_dt_write_all' cbt/quality.cyr || true)
 [ "$nmw" -ge 14 ] || { fail "axis 4: only $nmw _mat_write references in cbt/build.cyr (floor 14) — the prepends were deleted, not checked"; a4=1; }
-[ "$nmc" -ge 3 ]  || { fail "axis 4: only $nmc _mat_copy_fd references in cbt/build.cyr (floor 3) — the two stream copies are not going through the checked helper"; a4=1; }
+[ "$nmc" -ge 2 ]  || { fail "axis 4: only $nmc _mat_copy_fd references in cbt/build.cyr (floor 2) — the entry's stream copy is not going through the checked helper"; a4=1; }
+[ "$nmm" -ge 3 ]  || { fail "axis 4: only $nmm _mat_module( references in cbt/build.cyr (floor 3) — the [build] / [test] module copies are not going through the checked helper"; a4=1; }
 [ "$ndt" -ge 2 ]  || { fail "axis 4: only $ndt _dt_write_all references in cbt/quality.cyr (floor 2)"; a4=1; }
 # the three fail-closed refusals the dynamic axes exercise must be present by name
 for pat in 'could not create the preprocessed source' 'build module cannot be read' 'could not read the entry source' 'could not write the preprocessed source'; do
@@ -288,7 +292,7 @@ for pat in 'could not create the preprocessed source' 'build module cannot be re
 done
 grep -q 'if (actual_source == 0) { return 1; }' cbt/build.cyr || { fail "axis 4: compile() no longer treats a failed materialisation as a failed build"; a4=1; }
 grep -q 'if (cap_source == 0) { return 1; }' cbt/commands/capacity.cyr || { fail "axis 4: cyrius capacity no longer treats a failed materialisation as a failure"; a4=1; }
-[ "$a4" = 0 ] && echo "  ok: axis 4: no unchecked temp-source write over $nfile cbt files; $nmw _mat_write + $nmc _mat_copy_fd + $ndt _dt_write_all sites, 4 named refusals, both callers fail closed (detector self-tested on 4 shapes)"
+[ "$a4" = 0 ] && echo "  ok: axis 4: no unchecked temp-source write over $nfile cbt files; $nmw _mat_write + $nmc _mat_copy_fd + $nmm _mat_module + $ndt _dt_write_all sites, 4 named refusals, both callers fail closed (detector self-tested on 4 shapes)"
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: build_temp_source_write_checked"; exit 1; fi
 echo "PASS build_temp_source_write_checked (the preprocessed source is written to completion or the build fails by name: a short write, a missing or unreadable [build].modules entry, and every prepend; no unchecked temp-source write left in cbt/)"

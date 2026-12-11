@@ -25,6 +25,9 @@
 # `strict = false` + `--strict` (the argument wins), `--print-config`, and a mistyped value; a project
 # whose src/b.cyr includes "a.cyr" (resolved beside the entry) while src/main.cyr includes "src/a.cyr":
 # one file, warned under --strict (B7); with a CWD a.cyr that include opens another file: refused (B7b).
+# Axis 4 (cyrius build / test): `[build]` and `[test]` modules are files — two modules defining one
+# public fn, or a module and the entry, are refused under --strict naming both (6.7.19 review); a
+# module's diagnostics (the parser's, the preprocessor's, past an include in its text) name it.
 # Every fork's argv arm is held by tests/gates/toolchain/fork_flag_parity.sh's strict rows.
 #
 # MUTATIONS (scratch copies of src/, 6.7.19): `_fn_dup_xfile` answering 0 -> RED R2 R5s R6 R9 R11
@@ -234,6 +237,65 @@ F=as3.cyr; arun $F -;        want "A4 an async fn's return-type mismatch, defaul
 F=rg.cyr;  arun $F -;        want "A5 #regalloc skipped on an async fn with asm: 'ra'" 0 0 "warning:<source>:3:12: 'ra': #regalloc skipped — fn contains inline asm (hardcoded stack offsets)\n"
 [ "$FAIL" = "$x" ] && echo "  ok axis 3: an async fn's duplicate and #regalloc diagnostics name it as written, never 'af\$impl'"
 
+# ── axis 4: `[build]` / `[test]` modules are files (6.7.19 review) ──────────────────────
+# cbt pastes a module's text into the translation unit, so it had no file of its own: two
+# modules defining one public fn were "one file" and --strict passed it (mod/a.cyr's own
+# call reached mod/b.cyr's body, exit 2), and a module's diagnostics named `<source>:N`, N
+# counted in the temp. cbt writes `#@module "<path>" <lines>` before each module's text
+# (cbt/build.cyr `_mat_module`) and cycc attributes those lines to the module. Mutations
+# (2026-12-11): `_pp_mod_open` answering -1 -> RED M1 M2 M3 M4 M6 (every module line `<source>`'s
+# again; M5's preprocessor diagnostic is named by `_pp_mod_scan`, which reads the markers itself);
+# cbt writing no marker (`_mat_mod_name_ok` answering 0) -> RED M1-M6.
+x=$FAIL
+M="$W/rt/modproj"
+mkdir -p "$M/src" "$M/mod" "$M/support" "$M/tests"
+mman() {   # mman <[build] modules list> [<[test] modules list>]
+    printf '[package]\nname = "modproj"\nversion = "0.0.1"\nlanguage = "cyrius"\ncyrius = "%s"\n\n[build]\nentry = "src/main.cyr"\noutput = "build/modproj"\nmodules = [%s]\n' "$PIN" "$1" > "$M/cyrius.cyml"
+    [ -n "${2:-}" ] && printf '\n[test]\nmodules = [%s]\n' "$2" >> "$M/cyrius.cyml"
+    return 0
+}
+mb() {   # mb <row> <args...>: cyrius build in $M; RC, RUN, the output in $W/m.out
+    row=$1; shift
+    rm -f "$M/build/modproj"
+    RC=0; ( cd "$M" && cy cyrius build "$@" ) > "$W/m.out" 2>&1 || RC=$?
+    RUN=none; if [ -s "$M/build/modproj" ]; then RUN=0; "$M/build/modproj" || RUN=$?; fi
+    ROWS=$((ROWS + 1))
+}
+printf 'fn fa(): i64 { return 1; }\nfn ga(): i64 { return fa(); }\n' > "$M/mod/a.cyr"
+printf 'fn fa(): i64 { return 2; }\n' > "$M/mod/b.cyr"
+printf 'syscall(60, ga());\n' > "$M/src/main.cyr"
+mman '"mod/a.cyr", "mod/b.cyr"'
+mb M1 --strict
+{ [ "$RC" = 1 ] && [ "$RUN" = none ] && grep -qF "error:mod/b.cyr:1:1: duplicate fn 'fa' is defined in mod/a.cyr and mod/b.cyr: under --strict two files may not define one public fn" "$W/m.out"; } \
+    || { fail "M1 two [build] modules defining fa, --strict: rc $RC, ran $RUN (want rc 1 naming mod/a.cyr and mod/b.cyr, nothing written)"; sed 's/^/      /' "$W/m.out" | head -4; }
+mb M2
+{ [ "$RC" = 0 ] && [ "$RUN" = 2 ] && grep -qF "warning:mod/b.cyr:1:1: duplicate fn 'fa' (last definition wins; first defined in mod/a.cyr)" "$W/m.out"; } \
+    || { fail "M2 the same, default: rc $RC, ran $RUN (want the warning naming both, the last wins: 2)"; sed 's/^/      /' "$W/m.out" | head -4; }
+printf 'fn fa(): i64 { return 9; }\nsyscall(60, ga());\n' > "$M/src/main.cyr"
+mman '"mod/a.cyr"'
+mb M3 --strict
+{ [ "$RC" = 1 ] && grep -qF "error:<source>:1:1: duplicate fn 'fa' is defined in mod/a.cyr and <source>: under --strict" "$W/m.out"; } \
+    || { fail "M3 a module and the entry defining fa, --strict: rc $RC (want 1 naming mod/a.cyr and <source>)"; sed 's/^/      /' "$W/m.out" | head -4; }
+printf 'syscall(60, ga());\n' > "$M/src/main.cyr"
+printf 'fn fa(): i64 { return 1; }\ninclude "lib/syscalls.cyr"\nfn ga(): i64 { return undefined_in_a; }\n' > "$M/mod/a.cyr"
+mman '"mod/a.cyr"'
+mb M4
+grep -qF "error:mod/a.cyr:3:23: undefined variable 'undefined_in_a'" "$W/m.out" \
+    || { fail "M4 a diagnostic in a module (past an include in its text) names it and its own line: $(grep -m1 error "$W/m.out")"; }
+printf 'fn fa(): i64 { return 1; }\ninclude "lib/syscalls.cyr" junk\nfn ga(): i64 { return fa(); }\n' > "$M/mod/a.cyr"
+mb M5
+grep -qF "error:mod/a.cyr:2:28: expected the end of the line after an include's file name" "$W/m.out" \
+    || { fail "M5 a preprocessor diagnostic in a module names it: $(grep -m1 error "$W/m.out")"; }
+printf 'fn fa(): i64 { return 1; }\nfn ga(): i64 { return fa(); }\n' > "$M/mod/a.cyr"
+printf 'fn sup(): i64 { return undefined_in_sup; }\n' > "$M/support/s.cyr"
+printf 'syscall(60, 0);\n' > "$M/tests/t.tcyr"
+mman '"mod/a.cyr"' '"support/s.cyr"'
+RC=0; ( cd "$M" && cy cyrius test tests/t.tcyr ) > "$W/m.out" 2>&1 || RC=$?
+ROWS=$((ROWS + 1))
+grep -qF "error:support/s.cyr:1:24: undefined variable 'undefined_in_sup'" "$W/m.out" \
+    || { fail "M6 a diagnostic in a [test] module names it: rc $RC, $(grep -m1 error "$W/m.out")"; }
+[ "$FAIL" = "$x" ] && echo "  ok axis 4: [build] / [test] modules are files — --strict refuses a public fn in two modules (or a module and the entry) naming both; their diagnostics name the module and its line"
+
 if [ "$FAIL" -ne 0 ]; then echo "FAIL: duplicate_fn_across_files_strict: $FAIL check(s) red across $ROWS rows"; exit 1; fi
-echo "PASS: duplicate_fn_across_files_strict — $ROWS rows: one public fn in two files is refused under --strict / [build] strict, naming both; the default and one-file redefinitions keep the warning"
+echo "PASS: duplicate_fn_across_files_strict — $ROWS rows: one public fn in two files (a [build] / [test] module is one) is refused under --strict / [build] strict, naming both; the default and one-file redefinitions keep the warning"
 exit 0

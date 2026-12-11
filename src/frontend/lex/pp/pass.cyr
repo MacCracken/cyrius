@@ -328,6 +328,7 @@ fn PP_PASS(S): i64 {
     # the same hand-rolling in the one-shot below (deleted at v6.5.3) that silently
     # defeated the resume-line fix.
     op = PP_FMARK(S, out, op, "<source>", 1);
+    _pp_mod_reset(S, bl);   # 6.7.19: the cbt prelude's `#@module` markers (`_pp_mod_open`)
     # v6.5.19 — DROP a leading `#@incdir <dir>` line. PP_SCAN_INCDIR only READS it; it
     # was then copied through as an ordinary `#` comment and occupied an expanded line
     # the source did not have, so `<source>` numbering ran one line late for every file
@@ -544,8 +545,13 @@ fn PP_PASS(S): i64 {
             # Worst case is still only wrong line numbers — it carries no filename and
             # cannot open a file span, unlike the `#@file` hole v6.5.21 closed — but
             # first-one-wins costs one flag and keeps cbt's marker authoritative.
+            # 6.7.19 — `#@module "<path>" <lines>`: a `[build]` / `[test]` module's text is its own file (`_pp_mod_open`).
+            if (handled == 0) {
+                var mo = _pp_mod_open(S, out, op, ip, dip, bl);
+                if (mo >= 0) { op = mo; ip = PP_SKIPLINE(S + _SRCB, ip, bl); bol = 1; handled = 1; }
+            }
             if (handled == 0) { if (ISSRCLINE(S + _SRCB, dip, bl) == 1) {
-                    if (_pp_srcline_seen == 0) {
+                    if (_pp_srcline_ok(S, dip) == 1) {
                         _pp_srcline_bias = _pp_lineno_at(S, S + _SRCB, dip);
                         _pp_srcline_seen = 1;
                         # ⭐ RE-ANCHOR HERE, don't just set the bias. Setting `bias` alone
@@ -746,6 +752,7 @@ fn PP_PASS(S): i64 {
     # No copy-back — data stays at S+0x459D000.
     # PP_IFDEF_PASS reads from 0x459D000 (via its tmp copy) and writes back there.
     _xm_end();   # 6.7.17
+    _pp_raw_src = 0;   # 6.7.19: S + _SRCB is no longer the raw source once a later pass syncs it (`_pp_err_head`)
     SBL(S, op);
     return had_include;
 }

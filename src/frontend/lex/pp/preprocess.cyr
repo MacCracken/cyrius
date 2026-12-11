@@ -132,27 +132,10 @@ fn _bnd_any(base, n): i64 {
 }
 
 # The offset just past the line holding the first `#@srcline` marker PP_PASS would honour (at a
-# line start, outside a string), or 0 when there is none — everything above it is cbt's prepend.
+# line start, outside a string; 6.7.19: not inside a `[build]` / `[test]` module's lines), or 0 when there is none —
+# everything above it is cbt's prepend. `_pp_mod_scan` is the one walk.
 fn _bnd_entry_start(base, n): i64 {
-    var p = 0;
-    var st = 0;
-    while (p < n) {
-        if (st == 0) {
-            var q = PP_SKIP_WS(base, p, n);
-            if (ISSRCLINE(base, q, n) == 1) { return PP_SKIPLINE(base, q, n); }
-        }
-        var go = 1;
-        while (go == 1) {
-            if (p >= n) { go = 0; }
-            else {
-                var c = load8(base + p);
-                if (load8(base + p) == 35) { st = PP_LEXST_AT(base, p, n, st); } else { st = PP_LEXST(st, load8(base + p)); }
-                p = p + 1;
-                if (c == 10) { go = 0; }
-            }
-        }
-    }
-    return 0;
+    return _pp_mod_scan(base, n, 0 - 1);
 }
 
 # 1 when the line at `p` (first non-blank byte at `q`) keeps the leading block open: a blank

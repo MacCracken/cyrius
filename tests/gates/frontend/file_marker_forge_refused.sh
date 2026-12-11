@@ -71,6 +71,13 @@
 #   26 census: every PP walk is guarded — a `#` goes through PP_LEXST_AT, every other byte
 #      through the bare PP_LEXST (6.7.11) — none outside a guard; PP_LEXST_AT and LEX share
 #      ONE attribute list (LEXATTRWORD); self-checked on two one-site mutants
+#   27-30 (6.7.19) `#@module "<path>" <lines>` — cbt's identity marker for a `[build]` / `[test]` module's text,
+#      which names a file as `#@file` does — is honoured only in the cbt prelude (the main source above an
+#      honoured `#@srcline`, which must exist), at column 0, never inside an earlier module's own lines. 27 a
+#      module's own text cannot rename itself to the private file; 28 the entry (below `#@srcline`) cannot;
+#      29 a raw input with no `#@srcline` cannot — each against its twin. 30 REAL markers work: an honest module
+#      is its own file, so its private fn called from the entry is refused (through 6.7.18 a module's text was
+#      `<source>`'s and the call compiled), and the twin without `private` exits 42
 #
 # MUTATION LEDGER (2026-09-19, cycc 1,310,856 B, measured). Each mutation is
 # applied to the working tree, a compiler built from it with the good cycc, and
@@ -116,6 +123,11 @@
 #   M12 the same walk back to a bare PP_LEXST_AT (the call layer, correct but slow) → 1 FAIL:
 #       axis 26
 #   real tree → 41/41 green
+# 6.7.19 ADDENDUM (`#@module`; measured the same way):
+#   M13 `_pp_mod_open` without its span test (a marker inside a module's lines honoured) -> 1 FAIL: axis 27
+#   M14 `_pp_mod_open` without its `_pp_srcline_seen` test -> 1 FAIL: axis 28
+#   M15 `_pp_mod_open` without its `_pp_mod_ok` test (no cbt prelude needed) -> 1 FAIL: axis 29
+#   M16 `_pp_mod_open` answering -1 (no module is a file) -> 1 FAIL: axis 30 (the private call compiled)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -540,6 +552,28 @@ else
     printf '  FAIL: axis 26 — census: %s; mutants that failed to go RED:%s\n' "$c_why" "${m26:- none}"
     fail=$((fail+1))
 fi
+
+# ── axes 27-30 (6.7.19) — `#@module`: forgeable nowhere but the cbt prelude, honoured there ─────────────────
+printf 'include "TARGET.cyr"\n#@module "m.cyr" 3\n#@module "TARGET.cyr" 50\nvar R = SECRET_ADD(20, 22);\n\n#@srcline\nsyscall(60, R);\n' > "$D/27.src"
+forge_axis 27 'a [build] module'"'"'s own text cannot rename itself with #@module'
+printf 'include "TARGET.cyr"\n#@srcline\n#@module "TARGET.cyr" 50\nvar R = SECRET_ADD(20, 22);\nsyscall(60, R);\n' > "$D/28.src"
+forge_axis 28 'the entry, below #@srcline, cannot forge #@module'
+printf 'include "TARGET.cyr"\n#@module "TARGET.cyr" 50\nvar R = SECRET_ADD(20, 22);\nsyscall(60, R);\n' > "$D/29.src"
+forge_axis 29 'a raw input with no #@srcline cannot forge #@module'
+printf '#@module "mm.cyr" 3\nprivate\nfn MM_ADD(a, b): i64 { return a + b; }\n\n#@srcline\nvar R = MM_ADD(20, 22);\nsyscall(60, R);\n' > "$D/30.cyr"
+printf '#@module "mm.cyr" 2\nfn MM_ADD(a, b): i64 { return a + b; }\n\n#@srcline\nvar R = MM_ADD(20, 22);\nsyscall(60, R);\n' > "$D/30t.cyr"
+rc=0; ( cd "$D" && "$CC" < 30.cyr > 30.bin 2> 30.err ) || rc=$?
+if [ "$rc" -ne 0 ] && grep -q "'MM_ADD' is private to its file" "$D/30.err"; then
+    printf '  ok: axis 30 — a module is its own file: its private fn called from the entry is refused\n'
+    pass=$((pass+1))
+else
+    printf '  FAIL: axis 30 — rc=%s; a module'"'"'s private fn called from the entry: %s\n' "$rc" "$(head -1 "$D/30.err" | cut -c1-80)"
+    fail=$((fail+1))
+fi
+rc=0; ( cd "$D" && "$CC" < 30t.cyr > 30t.bin 2> 30t.err ) || rc=$?
+got=none; if [ "$rc" -eq 0 ] && [ -s "$D/30t.bin" ]; then chmod +x "$D/30t.bin"; got=0; ( "$D/30t.bin" ) || got=$?; fi
+if [ "$got" = 42 ]; then printf '  ok: axis 30 TWIN — the module without `private` exits 42\n'; pass=$((pass+1))
+else printf '  FAIL: axis 30 TWIN — rc=%s exit=%s, want 42\n' "$rc" "$got"; fail=$((fail+1)); fi
 
 if [ "$fail" -gt 0 ]; then
     printf 'FAIL: file-marker-forge-refused — %s of %s axes failed\n' "$fail" "$((pass+fail))"
