@@ -15,7 +15,7 @@
 #     level-0 STORED block — so the decoder is checked against an encoder that is not its own;
 #   * the trailers: crc32 / adler32 on their published check values, a zlib header that passes
 #     its FCHECK, the Adler-32 trailer of a produced stream, and a flipped trailer byte that the
-#     decoder REFUSES (ERR_CHECKSUM_MISMATCH) — a decoder that ignored it would pass the rest.
+#     decoder REFUSES (SANKOCH_ERR_CHECKSUM_MISMATCH) — a decoder that ignored it would pass the rest.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -252,8 +252,8 @@ fn main(): i64 {
 
     test_group("a damaged trailer is REFUSED");
     store8(_HX + _HXN - 1, load8(_HX + _HXN - 1) ^ 1);
-    assert_eq(zlib_decompress(_HX, _HXN, out, 2048), 0 - ERR_CHECKSUM_MISMATCH,
-      "one flipped Adler-32 bit -> ERR_CHECKSUM_MISMATCH");
+    assert_eq(zlib_decompress(_HX, _HXN, out, 2048), 0 - SANKOCH_ERR_CHECKSUM_MISMATCH,
+      "one flipped Adler-32 bit -> SANKOCH_ERR_CHECKSUM_MISMATCH");
 
     return assert_summary();
 }
