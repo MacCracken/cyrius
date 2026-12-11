@@ -438,6 +438,7 @@ fn _fl_poison_fill(p, n): i64 {
 # Free a block whose header decoded as POISONED (the byte below `ptr` is nonzero). It must
 # be on the fl live list — a header that is not (a double free, a plain block whose header an
 # underwrite smashed) is reported and NOT recycled: pushing it would corrupt the free list.
+# A block the first poisoned free already quarantined is reported as the double free it is.
 fn _fl_free_poisoned(ptr): i64 {
     var blk = ptr - _FL_PHDR - _POISON_RZ;
     _poison_lock_acquire();
@@ -446,7 +447,11 @@ fn _fl_free_poisoned(ptr): i64 {
     _poison_lock_release();
     if (ok == 0) {
         _fl_poison_viol = _fl_poison_viol + 1;
-        _poison_report(3, 4, ptr, 0, 8);
+        if (_fl_quarantined(blk, load8(ptr - 1)) == 1) {
+            _poison_report(3, 5, ptr, 0, 0);
+        } else {
+            _poison_report(3, 4, ptr, 0, 8);
+        }
         return 0;
     }
     if (_poison_fl_check(blk) > 0) { _fl_poison_viol = _fl_poison_viol + 1; }
@@ -458,6 +463,20 @@ fn _fl_free_poisoned(ptr): i64 {
     store64(&_fl_heads + cls * 8, blk);
     if (_threads_active != 0) { _fl_lock_release(); }
     return 0;
+}
+
+# 1 when an unlisted poisoned-looking block is one a poisoned fl_free already quarantined: its
+# class word is a size class (0..8) and its whole capacity reads as `fill` (the byte below the
+# user pointer), which is what that free leaves — the meta word and the list links included. A
+# second fl_free of it is then a double free, and says so; it read as a smashed `[header]` (the
+# meta word is fill, not an fl block's). A large block (cls > 8) was unmapped by its first free.
+# CHANGELOG [6.7.19]
+fn _fl_quarantined(blk, fill): i64 {
+    var cls = load64(blk + 8);
+    if (cls < 0) { return 0; }
+    if (cls > 8) { return 0; }
+    if (_poison_count_bad(blk + 16, _fl_capacity(blk), fill) != 0) { return 0; }
+    return 1;
 }
 
 # 1 when a block fl_alloc just popped off a class list is still LIVE on the fl live list: freed

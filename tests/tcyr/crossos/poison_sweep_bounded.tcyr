@@ -17,6 +17,7 @@
 # fl_alloc now refuses a popped block that is still live (a double free, reported) and pops
 # again; poison_sweep() and a poison_allocator_over wrapper's reset bound each walk by the
 # list's count, and the reset also cuts its list where it stopped, so the count stays true.
+# A second fl_free of a POISONED block is reported as a double free too (it read as [header]).
 # CHANGELOG [6.7.19]
 #
 # Rows read the report lines back from a stderr capture on Linux and macOS; Windows (no
@@ -267,6 +268,27 @@ if (_fl_maps() == 0) {
     assert_eq(y, x, "a freed block whose meta still reads as fl is handed out again");
     assert_eq(fl_poison_violations() - fv2b, 0, "and is not called a double free");
     fl_free(y);
+    # A POISONED block freed twice: the first free filled its whole capacity (meta word and list
+    # links included) and pushed it; the second finds it off the list with only fill in it. It is
+    # refused, counted, and reported as the double free it is — it read as a smashed `[header]`.
+    var d = fl_alloc(100);
+    fl_free(d);
+    var fv2c = fl_poison_violations();
+    var v2c = poison_violations();
+    var c2c = _cap_begin();
+    fl_free(d);
+    _cap_end(c2c, out, 4096);
+    assert_eq(fl_poison_violations() - fv2c, 1, "a second fl_free of a poisoned block is counted");
+    assert_eq(poison_violations() - v2c, 1, "and in poison_violations()");
+    _text_row(c2c, out, "poison: double free \xe2\x80\x94 fl block ", "reported as a double free");
+    if (c2c == 0) { assert_eq(_has(out, "[header]"), 0, "not as a smashed header"); }
+    var e1 = fl_alloc(100);
+    var e2 = fl_alloc(100);
+    assert_eq(e1, d, "it was not pushed again: the class list hands it out once");
+    assert_neq(e2, d, "and the next fl_alloc of the class is another block");
+    assert_eq(fl_poison_violations() - fv2c, 1, "with no live block refused on the way");
+    fl_free(e1);
+    fl_free(e2);
 }
 
 # ── 3. An fl list cycle (what 6.7.18's fl_alloc did at that second pop) ─────────────────────

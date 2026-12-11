@@ -6565,7 +6565,9 @@ allocators into poisoning ones (6.6.18, P6):
   `fl_poison_enable()` at run time poisons `fl_alloc` blocks and only counts.
 - **A block linked twice.** A plain `fl_alloc` block freed twice (before poison mode was on) sits
   on its class list twice; `fl_alloc` refuses it the second time, while it is still live, with
-  `poison: double free — fl block <addr> (<req> bytes)`, and takes the next block. A walk of a
+  `poison: double free — fl block <addr> (<req> bytes)`, and takes the next block. A poisoned block
+  freed twice is refused at the second `fl_free` with the same line (`(0 bytes)`: the first free
+  filled its record of the request) and is never on its class list twice (6.7.19). A walk of a
   live list stops at the list's count, so a list that does not end — a poisoned block
   `alloc_reset()` re-issued without `poison_forget_all()`, or an `inner` allocator reset directly
   under `poison_allocator_over` — is one line, `poison: <sweep|reset> stopped after N block(s):
