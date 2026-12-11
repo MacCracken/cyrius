@@ -25,6 +25,11 @@
 # no `return 0`) -> case 1 RED, then SIGSEGV at case 2 (exit 139); PP_DNEST_SCAN back to 6.7.18's
 # `if (_nq != 0) { memcpy .. }` -> the two nested rows and the sweep (4 prefixes) RED; the element pushed
 # whatever its decoder returned -> the two Vec<struct> rows and the sweep (8 prefixes) RED.
+#
+# The key scan is escape-aware too (6.7.19, met in the same loop): a key holding `\"` ended at that quote,
+# the rest of the key was read as a value, and the keys after it were lost (`{"x\"y":{..},"kind":3,..}` gave
+# kind 0; the pairs form read it right). Mutation: the scan's escape step deleted -> the two escaped-key
+# rows, the whole document's value (ok lost after the escaped key) and the sweep (9 prefixes) RED.
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
@@ -125,6 +130,19 @@ var _uk_sb = str_builder_new();
 UkC2_to_json(_uk_c2, _uk_sb);
 assert_eq(str_eq(str_builder_build(_uk_sb), str_from("{\"a\":[{\"t\":1.0,\"v\":2.0},{\"t\":3.0,\"v\":4.0}]}")), 1, "Vec<struct>, terminated: round-trips");
 
+test_group("a key holding an escaped quote is one key (the scan is escape-aware)");
+# 6.7.19: the key scan ended at the `\"`, read the rest of the key as a value and lost every key after it;
+# the pairs form read it right. CHANGELOG [6.7.19]
+var _uk_e1 = Ev_from_json_str("{\"x\\\"y\":{\"kind\":9},\"kind\":3,\"arg0\":77}");
+assert_eq(Ev_kind(_uk_e1), 3, "{\"x\\\"y\":{..},\"kind\":3,..}: kind 3 (the unknown key's object skipped whole)");
+assert_eq(Ev_arg0(_uk_e1), 77, "... and arg0 77 (6.7.18: 0, the scan derailed)");
+var _uk_e2 = Ev_from_json(bayan_json_parse(str_from("{\"x\\\"y\":{\"kind\":9},\"kind\":3,\"arg0\":77}")));
+assert_eq(Ev_kind(_uk_e2) * 100 + Ev_arg0(_uk_e2), 377, "the pairs form agrees: kind 3, arg0 77");
+var _uk_e3 = Ev_from_json_str("{\"a\\\\\":1,\"kind\":4}");
+assert_eq(Ev_kind(_uk_e3), 4, "a key ending in an escaped backslash ends at its real quote: kind 4");
+var _uk_e4 = "{\"kind\":2,\"x\\";
+assert_eq(Ev_from_json_str(_uk_at_guard(_uk_e4, strlen(_uk_e4))), 0, "a key cut off after a backslash at a page end -> 0");
+
 # 1 = the prefix of length k of the well-formed `doc` ends inside a key: it holds a key's opening quote
 # and not its closing one. A key is a string whose next non-space byte is `:` (the oracle; see the head).
 fn _uk_inkey(doc, k) {
@@ -146,7 +164,7 @@ fn _uk_inkey(doc, k) {
 }
 
 test_group("every prefix of a valid document, its NUL at the guard: no fault; inside a key -> 0");
-var _uk_doc = "{\"a\":-12, \"f\":2.5,\"ok\":true,\"s\":\"x\\\"y\",\"c\":\"cs\",\"n\":{\"t\":1.5,\"k\":7},\"xs\":[1,2],\"fs\":[0.5],\"els\":[{\"t\":1.0,\"v\":2.0},{ \"t\":3.0,\"v\":4.0}],\"z\":9}";
+var _uk_doc = "{\"a\":-12, \"x\\\"y\":9,\"f\":2.5,\"ok\":true,\"s\":\"x\\\"y\",\"c\":\"cs\",\"n\":{\"t\":1.5,\"k\":7},\"xs\":[1,2],\"fs\":[0.5],\"els\":[{\"t\":1.0,\"v\":2.0},{ \"t\":3.0,\"v\":4.0}],\"z\":9}";
 var _uk_full = UkDoc_from_json_str(_uk_at_guard(_uk_doc, strlen(_uk_doc)));
 assert_nonnull(_uk_full, "the whole document decodes");
 assert_eq(_uk_docv(_uk_full), 900000 - 120000 + 1000 + 700 + 20 + 2, "z 9, a -12, ok true, n.k 7, 2 xs, 2 els");
@@ -167,8 +185,9 @@ while (_uk_k < _uk_L) {
 }
 assert_eq(_uk_badnz, 0, "every prefix ending inside a key (outer, nested, Vec<struct> element) -> 0");
 assert_eq(_uk_bad0, 0, "every other non-empty prefix -> a struct (the refusal is exactly the unterminated key)");
-# 16 keys; a key of m bytes has m + 1 in-key prefixes (from its opening quote to its last byte): 21 + 16.
-assert_eq(_uk_nkey, 37, "the oracle found all 37 in-key prefixes (not a vacuous sweep)");
+# 17 keys (one unknown, `x\"y`, 4 bytes as written); a key of m bytes has m + 1 in-key prefixes (from its
+# opening quote to its last byte): 25 + 17.
+assert_eq(_uk_nkey, 42, "the oracle found all 42 in-key prefixes (not a vacuous sweep)");
 assert_eq(UkDoc_from_json_str(_uk_at_guard(_uk_doc, 0)), 0, "the empty prefix -> 0 (no object)");
 
 var r = assert_summary();

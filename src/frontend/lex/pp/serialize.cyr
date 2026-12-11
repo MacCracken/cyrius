@@ -426,8 +426,11 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # document (returns 0): it walked to the next `"` anywhere in memory, so `{"k` parsed fields
     # out of the next allocation, or faulted at an unmapped page. A nested object's and a
     # Vec<struct> element's refusal reach the top the same way (PP_DNEST_SCAN, the element push).
-    # issues/2026-11-07-derive-serialize-key-scan-reads-past-nul.md, CHANGELOG [6.7.19]
-    op = op + PP_EMIT_STR(out, op, "_p = _p + 1;\nvar _ks = _p;\nwhile (load8(json + _p) != 34 && load8(json + _p) != 0) { _p = _p + 1; }\nif (load8(json + _p) == 0) { return 0; }\nvar _kl = _p - _ks;\n_p = _p + 1;\n");
+    # issues/2026-11-07-derive-serialize-key-scan-reads-past-nul.md. It is escape-aware, as the
+    # Str value scan is: a key holding `\"` ended at that quote, the rest of the key was read as a
+    # value and every key after it was lost (the pairs form read it right). The key's bytes are
+    # compared as written (`\u006b` is no `k`, in both decoders). CHANGELOG [6.7.19]
+    op = op + PP_EMIT_STR(out, op, "_p = _p + 1;\nvar _ks = _p;\nwhile (load8(json + _p) != 34 && load8(json + _p) != 0) { if (load8(json + _p) == 92 && load8(json + _p + 1) != 0) { _p = _p + 1; } _p = _p + 1; }\nif (load8(json + _p) == 0) { return 0; }\nvar _kl = _p - _ks;\n_p = _p + 1;\n");
     # Skip colon + whitespace
     op = op + PP_EMIT_STR(out, op, "while (load8(json + _p) == 32 || load8(json + _p) == 58) { _p = _p + 1; }\n");
     # Match each field
