@@ -703,7 +703,7 @@ jobs:
   # ── macOS Apple Silicon (arm64) — static verification ──
   # Compiles arm64 Mach-O binaries with the cross-compiler on ubuntu
   # and verifies the file structure. Runtime verification happens in
-  # macho-arm64-native on a macos-14 runner.
+  # macho-arm64-native on a macos-26 runner.
   macho-arm64:
     name: Mach-O ARM64 Cross
     needs: [build]
@@ -795,7 +795,10 @@ jobs:
   macho-arm64-native:
     name: Mach-O ARM64 Native
     needs: [macho-arm64]
-    runs-on: macos-14
+    # GitHub retired the macos-14 image (a job naming it fails "The configuration
+    # 'macos-14-arm64-us-default' is not supported"); macos-26 is the newest arm64 GA
+    # label. CHANGELOG [6.7.19]
+    runs-on: macos-26
     timeout-minutes: 10   # self-host + the folded-in functional gate
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned 2026-10-07, latest stable) — scripts/funcgate-posix.sh + install.sh + VERSION for the functional gate

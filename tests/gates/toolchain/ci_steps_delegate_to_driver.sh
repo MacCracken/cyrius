@@ -224,7 +224,10 @@ echo "axis 5: each CI SELF-HOST step self-hosts the fork cross-os-selfhost.sh us
 # platform (CLAUDE.md: ecb macOS-arm64, ach Intel-Mac, cass Windows, pi aarch64).
 host_of() {
     case "$1" in
-        macos-14|macos-15|macos-latest) echo ecb ;;
+        # GitHub's hosted macOS labels: a bare version, -latest and -xlarge are arm64 (ecb's
+        # platform); -intel and -large are x64 (ach's). CHANGELOG [6.7.19]
+        macos-[0-9]*-intel|macos-[0-9]*-large|macos-latest-large) echo ach ;;
+        macos-[0-9]*|macos-latest|macos-latest-xlarge)            echo ecb ;;
         *self-hosted*macOS*X64*)        echo ach ;;
         windows-*)                      echo cass ;;
         ubuntu-*-arm)                   echo pi ;;

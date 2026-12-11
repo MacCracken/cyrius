@@ -142,8 +142,8 @@ done < "$D/sites"
 # FOUR pillars, two shapes, one rule (bite 26 review widened this from cbt/ alone — the two
 # CI ones were absent from the sweep AND from the "not covered" note, which is what a future
 # reader would have trusted). In cbt/**/*.cyr a pillar is ONE remote command string, so the test
-# sits on the same line. In .github/workflows/ci.yml it is a `run: |` block — the macos-14
-# funcgate and the self-hosted Intel-Mac (ach) funcgate, each installing a tarball downloaded
+# sits on the same line. In .github/workflows/ci.yml it is a `run: |` block — the hosted
+# macOS arm64 funcgate and the self-hosted Intel-Mac (ach) funcgate, each installing a tarball downloaded
 # from the artifact store onto another machine — so the test is a line of its own above it,
 # required within the preceding 10 lines. Both were fail-open: the sidecar reaches the runner
 # only because upload-artifact takes the whole OUT_DIR and build-macos-*-tarball.sh puts it
@@ -184,7 +184,7 @@ printf '# REQUIRE the .sha256 sidecar before installing\nCYRIUS_INSTALL_TARBALL=
 [ "$(_pillar_scan "$D/fx/p_inline.cyr")" = "$D/fx/p_inline.cyr:1:1" ] || { fail "axis 2 self-test: a pillar guarded on its own line is not seen as guarded: '$(_pillar_scan "$D/fx/p_inline.cyr")'"; a2=1; }
 [ "$(_pillar_scan "$D/fx/p_cmt.yml")" = "$D/fx/p_cmt.yml:2:0" ]    || { fail "axis 2 self-test: a COMMENT naming the sidecar was accepted as the guard: '$(_pillar_scan "$D/fx/p_cmt.yml")'"; a2=1; }
 ninst=$(grep -c . "$D/pillars"); ninst=${ninst:-0}
-[ "$ninst" -ge 4 ] || { fail "axis 2: found $ninst install-pillar line(s) (floor 4 — ecb + ach in cbt/, macos-14 + ach in ci.yml) — the scan read nothing, or a pillar was deleted"; a2=1; }
+[ "$ninst" -ge 4 ] || { fail "axis 2: found $ninst install-pillar line(s) (floor 4 — ecb + ach in cbt/, the hosted macOS arm64 runner + ach in ci.yml) — the scan read nothing, or a pillar was deleted"; a2=1; }
 nguard=0
 while IFS=: read -r f ln g; do
     [ -n "$f" ] || continue
