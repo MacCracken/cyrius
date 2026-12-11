@@ -279,7 +279,7 @@ Formatting and printing utilities. Includes: string, vec.
 
 ### args.cyr
 
-CLI argument parsing via /proc/self/cmdline. Includes: syscalls + alloc on Linux, alloc + string on agnos, and the per-OS `args_*` peer elsewhere.
+CLI argument parsing via /proc/self/cmdline. Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
