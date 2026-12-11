@@ -12,7 +12,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 T=$(mktemp) && [ -f "$T" ] || { echo "FAIL: dx_multi_error: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 E=$(mktemp) && [ -f "$E" ] || { echo "FAIL: dx_multi_error: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 O=$(mktemp) && [ -f "$O" ] || { echo "FAIL: dx_multi_error: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-trap 'rm -f "$T" "$E" "$O"' EXIT
+trap 'rm -f "$T" "$E" "$O" "$O.got"' EXIT
 
 # 1) TWO reachable functions, each a missing-semicolon (ERR_EXPECT) → BOTH reported,
 #    no output, exit non-zero. (main calls them so they aren't DCE-skipped.)
@@ -69,7 +69,7 @@ done
 #     fell through to `ECALLFIX(S, -1)`, a SIGSEGV on the cx fork after a correct
 #     error line (x86 happened to survive the same -1). Run through the cx compiler
 #     built from the working tree, since that is where it faulted.
-CX=$(mktemp) && [ -f "$CX" ] || { echo "FAIL: dx_multi_error: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -f "$T" "$E" "$O" "$CX"' EXIT
+CX=$(mktemp) && [ -f "$CX" ] || { echo "FAIL: dx_multi_error: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -f "$T" "$E" "$O" "$O.got" "$CX"' EXIT
 cat "$ROOT/src/main_cx.cyr" | "$CC" > "$CX" 2>/dev/null && chmod +x "$CX" || { echo "FAIL: could not build the cx fork"; exit 1; }
 printf 'fn main(): i64 { var k = 3; var f = |x| x + k; return callptr(f, 1); }\nvar r = main();\nsyscall(60, r);\n' > "$T"
 for _cc in "$CC" "$CX"; do
@@ -214,7 +214,7 @@ cascade D11 2 'fn h(5): i64 { return 0; }\nfn g(): i64 { var x = 1 2; return x; 
 #     replay's end (5d2c35caf, reverted): Z10 / Z11 two errors.
 A64C=$(mktemp) && [ -f "$A64C" ] || { echo "FAIL: dx_multi_error: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 PEC=$(mktemp) && [ -f "$PEC" ] || { echo "FAIL: dx_multi_error: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-trap 'rm -f "$T" "$E" "$O" "$CX" "$A64C" "$PEC"' EXIT
+trap 'rm -f "$T" "$E" "$O" "$O.got" "$CX" "$A64C" "$PEC"' EXIT
 cat "$ROOT/src/main_aarch64.cyr" | "$CC" > "$A64C" 2>/dev/null && chmod +x "$A64C" || { echo "FAIL: could not build the aarch64 fork"; exit 1; }
 cat "$ROOT/src/main_win.cyr" | "$CC" > "$PEC" 2>/dev/null && chmod +x "$PEC" || { echo "FAIL: could not build the PE fork"; exit 1; }
 # cascade_legs <label> <want> <file> <head>... — `cascade` on each leg.
