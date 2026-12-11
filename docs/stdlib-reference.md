@@ -661,6 +661,7 @@ the sandhi fold) depend on that.
 | `sock_listen` | `sock_listen(fd, backlog) → Result<0, errno>` | Listen |
 | `sock_accept` | `sock_accept(fd) → Result<client_fd, errno>` | Accept. The accepted socket is BLOCKING on every target, whatever the listener's mode (6.6.16: Windows and macOS used to inherit a non-blocking listener's mode; Linux never did) — call `sock_set_nonblocking` on it if you want it non-blocking |
 | `sock_connect` | `sock_connect(fd, addr, port) → Result<0, errno>` | Connect |
+| `net_connect_nb` / `net_connect_nb6` / `net_connect_sa_nb` | `(fd, addr, port, timeout_ms)` · `(fd, addr16, port, timeout_ms)` · `(fd, sa, salen, timeout_ms) → 0/-1/-2` | Connect, waiting at most `timeout_ms` (0: one look; < 0 or above 10^12: no limit): `_NET_CONN_NB_OK` 0, `_NET_CONN_NB_ERR` -1 (refused, unreachable, a failed fcntl / getsockopt), `_NET_CONN_NB_TIMEOUT` -2; the socket is left blocking. A signal handler that interrupts the wait (-EINTR) does not end it: it waits again for what is left, and a `timeout_ms` above INT_MAX is no longer cut to its low 32 bits (6.7.19). agnos: v4 only, `timeout_ms` advisory |
 | `sock_send` / `sock_recv` | `(fd, buf, len) → Result<n, errno>` | Send/receive. A peer that reset the connection is `Err(EPIPE)` / `Err(ECONNRESET)`, never SIGPIPE — the same for `sock_send_all` (`-EPIPE` / `-ECONNRESET`) and `sock_send_a` (6.6.16: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS; `write(2)` for an fd that is not a socket) |
 | `sock_close` / `sock_shutdown` | `(fd, [how]) → int` | Bare int — no Err variant since failure on a valid fd is essentially impossible |
 | `net_parse_ipv4` | `net_parse_ipv4(s) → addr \| -1` | Strict dotted-quad literal → packed network-byte-order address (the `sock_connect` form). Leading zeros refused (v6.6.9) |
@@ -1653,8 +1654,8 @@ Sovereign TLS 1.2 + 1.3 stack — no OpenSSL. ECDSA (P-256/P-384) / RSA (PSS, PK
 | `tls_native_connect_12` | `tls_native_connect_12(ctx, fd) → TLS_OK/err` | TLS 1.2 client handshake |
 | `tls_native_accept` | `tls_native_accept(ctx, fd) → TLS_OK/err` | TLS 1.3 server handshake |
 | `tls_native_accept_12` | `tls_native_accept_12(ctx, fd) → TLS_OK/err` | TLS 1.2 server handshake; a ClientHello extension block, when present, fills the rest of the message — bytes after it or a block that overruns it are refused with decode_error (`TLS_ERR_BAD_HANDSHAKE`, 6.7.15; until then ignored); so is a ClientHello with no, an empty or an overrunning compression_methods, an extension overrunning its block, or a message too short for its random / session id / cipher_suites — the alert is sent (6.7.16; until then the first four negotiated and the short ones failed with no alert); a compression_methods list without the null method or an extension type named twice is illegal_parameter (6.7.16; until then both negotiated) |
-| `tls_native_write` | `tls_native_write(ctx, buf, len) → n/err` | Send application data (plaintext → AEAD record). A peer that reset the connection is `TLS_ERR_IO`, never SIGPIPE (6.6.14: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS) |
-| `tls_native_read` | `tls_native_read(ctx, buf, max) → n/err` | Receive application data (AEAD record → plaintext) |
+| `tls_native_write` | `tls_native_write(ctx, buf, len) → n/err` | Send application data (plaintext → AEAD record). A peer that reset the connection is `TLS_ERR_IO`, never SIGPIPE (6.6.14: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS). A write a signal interrupted (-EINTR: a stop / continue under SO_SNDTIMEO, a handler without SA_RESTART) is made again, deadline or not (6.7.19) |
+| `tls_native_read` | `tls_native_read(ctx, buf, max) → n/err` | Receive application data (AEAD record → plaintext). A read a signal interrupted (-EINTR) is made again, deadline or not (6.7.19); the handshake's reads and writes too |
 | `tls_native_close` | `tls_native_close(ctx) → TLS_OK/err` | Clean close handshake (sends close_notify alert) |
 
 **Configuration (pre-handshake):**
@@ -1837,7 +1838,7 @@ sent as SNI, a DNS name against dNSName SANs only; leading-zero IPv4 is refused,
 
 ### ws.cyr
 
-WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net, chrono (the monotonic clock `ws_recv_frame_timeout` measures its wait on, 6.7.19), and the bayan fold (`base64_encode`).
+WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net (whose `_net_wait_ms` `ws_recv_frame_timeout` waits through, on chrono's monotonic clock, 6.7.19), and the bayan fold (`base64_encode`).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

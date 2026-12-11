@@ -1,9 +1,9 @@
 # ws.cyr — WebSocket protocol (RFC 6455)
 # Usage: include "lib/ws.cyr"
-# Self-sufficient: includes syscalls.cyr, alloc.cyr, string.cyr, net.cyr, chrono.cyr (the
-# monotonic clock ws_recv_frame_timeout measures its wait on, 6.7.19) and the bayan fold
-# (base64_encode — base64.cyr was folded into bayan), whose bundle carries its own requires
-# block since 6.6.19 R1. CHANGELOG [6.6.19], [6.7.19]
+# Self-sufficient: includes syscalls.cyr, alloc.cyr, string.cyr, net.cyr (whose _net_wait_ms
+# ws_recv_frame_timeout waits through, 6.7.19) and the bayan fold (base64_encode — base64.cyr
+# was folded into bayan), whose bundle carries its own requires block since 6.6.19 R1.
+# CHANGELOG [6.6.19], [6.7.19]
 #
 # Client-side WebSocket over existing TCP connections.
 # Handles framing, masking, ping/pong, close handshake.
@@ -22,7 +22,6 @@ include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/net.cyr"
-include "lib/chrono.cyr"
 include "lib/bayan.cyr"
 # 6.7.18: the handshake response and the frame header are read through fn-local [u8] slices,
 # checked in every build. CHANGELOG [6.7.18]
@@ -455,34 +454,6 @@ fn ws_recv_frame(ws, opcode_out, len_out): i64 {
     return payload;
 }
 
-# A wait over this many milliseconds (10^12, about 31 years) has no limit: the deadline arithmetic
-# below stays inside an i64.
-const _WS_WAIT_MS_MAX = 1000000000000;
-
-# Wait until `fd` is readable or `ms` milliseconds pass (ms < 0: no limit). Returns 1 readable (a
-# hang-up or an error included: the read that follows reports it), 0 when the time passed, or the
-# wait's own negative errno (agnos: -38, it has no poll). An interrupted (-EINTR) or early wake
-# waits again for what is left of `ms`, measured on the monotonic clock. 6.7.19
-fn _ws_wait_readable(fd, ms): i64 {
-    if (ms > _WS_WAIT_MS_MAX) { ms = 0 - 1; }
-    var dl = 0;
-    if (ms > 0) { dl = clock_now_ns() + ms * 1000000; }
-    var left = ms;
-    while (1 == 1) {
-        var r = fd_wait_ready(fd, 0, left);
-        if (r > 0) { return 1; }
-        if (r < 0 && r != 0 - 4) { return r; }
-        if (ms == 0) {
-            if (r == 0) { return 0; }
-        } elif (ms > 0) {
-            var rem = dl - clock_now_ns();
-            if (rem <= 0) { return 0; }
-            left = (rem + 999999) / 1000000;
-        }
-    }
-    return 0;
-}
-
 # Receive one frame, waiting at most `ms` milliseconds (0: only what is already there; < 0: no
 # limit) for it to BEGIN. The status goes through status_out (a WsRecvStatus) and the frame as
 # ws_recv_frame gives it: WS_RECV_OK returns the payload with opcode_out and len_out set (a CLOSE
@@ -506,7 +477,7 @@ fn ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out): i64 {
         return 0;
     }
     if (load64(ws + 32) == 0) {
-        var w = _ws_wait_readable(ws_fd(ws), ms);
+        var w = _net_wait_ms(ws_fd(ws), 0, ms);
         if (w == 0) {
             store64(status_out, WS_RECV_TIMEOUT);
             return 0;
