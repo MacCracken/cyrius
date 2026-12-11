@@ -3237,15 +3237,18 @@ var t = "a"
   crosses a boundary (`"\x4" + "1"` is still `\x escape: bad hex digit`), and `\` + newline keeps
   its newline inside its piece, as above.
 - **What stops a join**: an include boundary (an included file's last `"a" +` never takes the
-  includer's `"b"`), an attribute word (`#assert`, `#inline`, …) between the pieces, and — on a
-  line that carries an attribute — that line's end: `#assert 1 == 1, "a" + "b"` joins, but a
-  piece on the next line does not (nor after a piece that itself spans a line break: the literal
-  opened on the attribute's line). A resolved `#ifdef` arm between pieces joins with the arm the
-  preprocessor kept, the same way on every target.
-- **A pair the lexer could not join is refused** at its `+`, never compiled: `string literals
-  joined by '+' must be separated only by spaces, line breaks and comments (an include boundary,
-  an attribute, or the end of an attribute line ends the join)`. Before 6.7.19, `"ab" + "c"`
-  compiled as the sum of the two addresses.
+  includer's `"b"`), an attribute word (`#assert`, `#inline`, …) between the pieces, and — for a
+  literal opened on a line that carries an attribute — that line's end: `#assert 1 == 1, "a" +
+  "b"` joins, but a piece on the next line does not (nor after a piece that itself spans a line
+  break: the literal opened on the attribute's line). Any attribute counts: `#assert`,
+  `#deprecated`, `#pe_import`, and code after `#inline` / `#must_use` / … on that line. A resolved
+  `#ifdef` arm between pieces joins with the arm the preprocessor kept, the same way on every
+  target.
+- **A pair split by an include boundary or by an attribute line's end is refused** at its `+`,
+  never compiled: `string literals joined by '+' must be separated only by spaces, line breaks
+  and comments (an include boundary, an attribute, or the end of an attribute line ends the
+  join)`. An attribute word between the pieces is itself the error, at the attribute
+  (`unexpected #inline`). Before 6.7.19, `"ab" + "c"` compiled as the sum of the two addresses.
 - **Not joins**: `"abc" + 1` is still a pointer offset (`load8("abc" + 1)` is `b`), a char
   literal never joins (`"a" + 'b'` is the pointer plus 98), and bare juxtaposition `"a" "b"`
   stays a parse error (`expected ';', got string`).
