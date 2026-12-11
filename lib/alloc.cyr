@@ -523,7 +523,7 @@ var ARENA_FULL_ABORT = 3;
 fn arena_new(capacity): i64 {
     if (capacity < 0) { return 0; }
     #ifdef CYRIUS_POISON
-    return _poison_arena_new(capacity);     # 6.6.18: the 64-byte header (owner list at a+56)
+    return _poison_arena_new(capacity);     # 6.6.18: the 72-byte header (owner list at a+56)
     #endif
     var a = alloc(56);
     if (a == 0) { return 0; }

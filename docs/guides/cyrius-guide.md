@@ -6580,9 +6580,9 @@ allocators into poisoning ones (6.6.18, P6):
 - **Arenas under poison** run their bookkeeping on the request, so `arena_used` /
   `arena_remaining` and every accept / refuse decision are the non-poison values, but an arena
   never re-issues an address after `arena_reset` — do not assert pointer identity across a reset
-  in a fuzz harness. Its header is 64 bytes, not 56: `alloc_used()` and, inside an `alloc_push`
-  scope, `alloc_scope_used()` give the 8 back (6.7.19), but a scope's own allocator sees the
-  64-byte request — an arena scope's `arena_used` reads 8 more per `arena_new` made inside it.
+  in a fuzz harness. Its header is 72 bytes, not 56: `alloc_used()` and, inside an `alloc_push`
+  scope, `alloc_scope_used()` give the 16 back (6.7.19), but a scope's own allocator sees the
+  72-byte request — an arena scope's `arena_used` reads 16 more per `arena_new` made inside it.
 - **NOT covered:** a read that jumps a whole redzone into a live neighbour, a read past a logical
   bound inside one allocation, stack and static memory, agnos and cx. There are no guard pages.
 
@@ -6600,7 +6600,11 @@ compiler `CYRIUS_POISON=1` ahead of whatever the shell exported, so it wins over
 reset. The seam needs no compile flag; after `alloc_reset()` such code calls `poison_forget_all()` to
 drop the live list. Inside an `alloc_push` scope, `poison_alloc` still draws from the global heap (its
 blocks stay listed, and a scope's reset would re-issue them); to poison what a scope serves, push
-`poison_allocator_over(<the scope's allocator>)` and reset through the wrapper (6.7.19).
+`poison_allocator_over(<the scope's allocator>)` and reset through the wrapper (6.7.19). A wrapper
+(or, under the flag, an arena) made inside a scope whose memory outlives `alloc_reset()` — a static
+buffer — keeps working after it: `poison_forget_all()` also drops every wrapper's and arena's list
+of the blocks it handed out, which came from the global heap and died there, so its next reset
+leaves the bytes `alloc()` has since put there alone (6.7.19).
 `poison_reset()` resets the violation counter only.
 
 ## Linter

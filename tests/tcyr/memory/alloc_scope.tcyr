@@ -391,6 +391,103 @@ fn _as_poison_rows(): i64 {
     assert_neq(q, 0, "a poisoned scope serves alloc()");
     assert_gte(bad, 1, "a write one byte past a block a poisoned scope served is found by the sweep");
     assert_gte(v2 - v1, 1, "and counted in poison_violations()");
+    _as_survive_rows();
+    return 0;
+}
+
+# 1 when [p, p+n) overlaps [x, x+xn).
+fn _as_overlaps(p, n, x, xn): i64 {
+    if (p + n <= x) { return 0; }
+    if (x + xn <= p) { return 0; }
+    return 1;
+}
+
+# Words of the 25-word block `x` (word i holds 1000 + i) that no longer hold their value.
+fn _as_changed(x): i64 {
+    var bad = 0;
+    var i = 0;
+    while (i < 25) {
+        if (load64(x + i * 8) != 1000 + i) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return bad;
+}
+
+fn _as_fill25(x): i64 {
+    var i = 0;
+    while (i < 25) { store64(x + i * 8, 1000 + i); i = i + 1; }
+    return 0;
+}
+
+# An arena header or a poison_allocator_over wrapper state that a static-buffer scope served
+# outlives alloc_reset(); the blocks on its owner list came from the global heap and did not.
+# alloc() re-issues them, and the arena's next reset (or the wrapper's) must leave the new
+# owner's bytes alone. Under CYRIUS_POISON arena_reset filled them (a silent overwrite: no
+# report), and the wrapper's reset wrote a FORGET bit into them and reported a smashed header
+# and a list that does not end — in both builds. The scope's Allocator is in static storage
+# too (allocator_new's would die at the reset). CHANGELOG [6.7.19]
+var _as_sb_vt: i64[5];
+
+# alloc_reset(), then poison_forget_all() as the guide says for poisoning without the flag (with
+# it, alloc_reset() has done it).
+fn _as_reset_all(): i64 {
+    alloc_reset();
+    poison_forget_all();
+    return 0;
+}
+
+fn _as_survive_rows(): i64 {
+    var sal = &_as_sb_vt;
+    store64(sal, &_as_sb_alloc);
+    store64(sal + 8, &_as_sb_realloc);
+    store64(sal + 16, &_alloc_free_noop);
+    store64(sal + 24, &_as_sb_reset);
+    store64(sal + 32, 0);
+    var trap = poison_trap_set(0);
+    var v0 = poison_violations();
+    _as_sb_reset(0);
+    _as_reset_all();
+    alloc_push(sal);
+    var ar = arena_new(256);
+    alloc_pop();
+    var t1 = arena_alloc(ar, 32);
+    store64(t1, 5);
+    _as_reset_all();
+    var x = alloc(200);
+    _as_fill25(x);
+    #ifdef CYRIUS_POISON
+    assert_eq(_as_overlaps(t1 - _POISON_RZ - _POISON_HDR, _poison_bump_total(32), x, 200), 1,
+      "ANTI-VACUOUS: alloc() re-issued the block the scope's arena handed out");
+    #endif
+    arena_reset(ar);
+    assert_eq(_as_changed(x), 0,
+      "arena_reset of an arena that outlived alloc_reset() leaves the re-issued bytes alone");
+    var t2 = arena_alloc(ar, 32);
+    assert_neq(t2, 0, "and the arena serves again");
+    arena_reset(ar);
+    assert_eq(_as_changed(x), 0, "its next reset too");
+
+    _as_sb_reset(0);
+    _as_reset_all();
+    alloc_push(sal);
+    var w = poison_allocator_over(test_allocator());
+    alloc_pop();
+    var p = alloc_via(w, 32);
+    store64(p, 5);
+    _as_reset_all();
+    var y = alloc(200);
+    _as_fill25(y);
+    assert_eq(_as_overlaps(p - _POISON_RZ - _POISON_HDR, _poison_bump_total(32), y, 200), 1,
+      "ANTI-VACUOUS: alloc() re-issued the block the scope's wrapper handed out");
+    assert_eq(reset_via(w), 0, "reset_via(a wrapper that outlived alloc_reset())");
+    assert_eq(_as_changed(y), 0, "leaves the re-issued bytes alone");
+    var p2 = alloc_via(w, 32);
+    assert_neq(p2, 0, "and the wrapper serves again");
+    assert_eq(reset_via(w), 0, "its next reset");
+    assert_eq(_as_changed(y), 0, "leaves them alone too");
+    assert_eq(poison_sweep(), 0, "the sweep is clean");
+    assert_eq(poison_violations() - v0, 0, "and nothing was reported (no [header], no list that does not end)");
+    poison_trap_set(trap);
     return 0;
 }
 

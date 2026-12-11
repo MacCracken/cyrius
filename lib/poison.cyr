@@ -72,6 +72,14 @@ var _poison_hidden = 0;
 # Spinlock over the live-block lists. Its own lock, not alloc.cyr's or freelist.cyr's: the
 # poison paths run after those are released, so nothing ever nests.
 var _poison_lock = 0;
+# The live lists' generation, bumped by poison_forget_all() — which alloc_reset() calls under the
+# flag, and a program poisoning without it calls after alloc_reset(): every block on the global
+# heap died there. An arena header (a+64) and a poison_allocator_over wrapper state (st+24) record
+# the generation of the blocks on their owner list. An alloc_push scope can serve the header or
+# the state from memory that outlives alloc_reset() (a static buffer) while the listed blocks came
+# from the global heap; an owner list from an older generation is dropped, never walked or linked
+# into, because alloc() has since handed its blocks to new owners. CHANGELOG [6.7.19]
+var _poison_gen = 0;
 
 # ⛔ 6.6.18: under the compile flag (`cyrius fuzz --poison`) a detection is FATAL — it prints
 # the report line and exits 86. A counted overwrite was invisible fleet-wide: no consumer
@@ -447,13 +455,26 @@ fn _poison_report_stop(u, left): i64 {
 # Stop tracking every bump block (the lists only — the memory is untouched). Call it after
 # alloc_reset() in a program that uses poison_alloc / poison_allocator WITHOUT CYRIUS_POISON:
 # the reset re-issues those addresses, and a listed block there reads as corrupt. Under
-# CYRIUS_POISON alloc_reset() does this itself.
+# CYRIUS_POISON alloc_reset() does this itself. Every arena's and wrapper's owner list is dropped
+# with it, at its next use (`_poison_gen`).
 fn poison_forget_all(): i64 {
     _poison_lock_acquire();
     _poison_head = 0;
     _poison_nlisted = 0;
+    _poison_gen = _poison_gen + 1;
     _poison_lock_release();
     return 0;
+}
+
+# 1 when the owner list whose generation word is at `g` (an arena header's a+64, a wrapper
+# state's st+24) is from before the last poison_forget_all(): its head at `h` and its count at `c`
+# (0 = none) are cleared, and the word takes the current generation. CHANGELOG [6.7.19]
+fn _poison_owner_drop_stale(h, c, g): i64 {
+    if (load64(g) == _poison_gen) { return 0; }
+    store64(h, 0);
+    if (c != 0) { store64(c, 0); }
+    store64(g, _poison_gen);
+    return 1;
 }
 
 # ================================================================
@@ -559,8 +580,8 @@ fn poison_free(p): i64 {
 }
 
 # Allocator vtable entries. state == 0: the global poison_alloc; otherwise a wrapper state
-# { inner Allocator, owner-list head, owner-list count } (the count bounds _poison_va_reset's
-# walk, CHANGELOG [6.7.19]).
+# { inner Allocator, owner-list head, owner-list count, generation } (the count bounds
+# _poison_va_reset's walk; the generation drops a list alloc_reset() killed. CHANGELOG [6.7.19]).
 fn _poison_va_alloc(state, n): i64 {
     if (state == 0) { return poison_alloc(n); }
     if (n <= 0) { return 0; }
@@ -569,6 +590,7 @@ fn _poison_va_alloc(state, n): i64 {
     if (blk == 0) { return 0; }
     var u = _poison_arm_bump(blk, n, 4);
     _poison_set(u, n, 0);                 # the inner allocator may hand back used memory
+    _poison_owner_drop_stale(state + 8, state + 16, state + 24);
     store64(blk + 16, load64(state + 8));
     store64(state + 8, blk);
     store64(state + 16, load64(state + 16) + 1);
@@ -593,10 +615,17 @@ fn _poison_va_free(state, p): i64 { return poison_free(p); }
 # alloc_via links it twice — a cycle each walk used to follow for ever. A bump walk that stops
 # there has unlinked the same block once per visit, so it cuts the list where it stopped (every
 # block before that point was walked; what followed was the cycle) and recounts it: a count left
-# below the list's length would stop every later sweep short. CHANGELOG [6.7.19]
+# below the list's length would stop every later sweep short. A list from before the last
+# poison_forget_all() is dropped instead of walked: its blocks died with the global heap and
+# alloc() has re-issued them (the state itself outlived the reset in a scope's memory), so the
+# walk wrote its FORGET bit into another owner's bytes. CHANGELOG [6.7.19]
 fn _poison_va_reset(state): i64 {
     if (state == 0) { return 0; }
     _poison_lock_acquire();
+    if (_poison_owner_drop_stale(state + 8, state + 16, state + 24) == 1) {
+        _poison_lock_release();
+        return reset_via(load64(state));
+    }
     var seen = 0;
     var b = load64(state + 8);
     while (b != 0) {
@@ -664,11 +693,12 @@ fn poison_allocator(): i64 {
 # `inner`. Returns 0 when inner is 0 or the wrapper cannot be allocated.
 fn poison_allocator_over(inner): i64 {
     if (inner == 0) { return 0; }
-    var st = alloc(24);
+    var st = alloc(32);
     if (st == 0) { return 0; }
     store64(st, inner);
     store64(st + 8, 0);
     store64(st + 16, 0);
+    store64(st + 24, _poison_gen);
     return allocator_new(&_poison_va_alloc, &_poison_va_realloc, &_poison_va_free,
       &_poison_va_reset, st);
 }
@@ -804,39 +834,40 @@ fn _poison_fl_check(blk): i64 {
 # Arenas under CYRIUS_POISON — an accounting shell (lib/alloc.cyr calls these) (6.6.18)
 # ================================================================
 
-# arena_new with a 64-byte header: the 56-byte layout plus a+56, the head of the list of
-# blocks this arena handed out (threaded through each block's owner link, blk+16).
+# arena_new with a 72-byte header: the 56-byte layout plus a+56, the head of the list of
+# blocks this arena handed out (threaded through each block's owner link, blk+16), and a+64,
+# that list's generation (`_poison_gen`; the header was 64 bytes until 6.7.19).
 # Only an ARMED alloc() block has a poison header (its meta word at a - 48): on agnos and
 # cx (and anywhere the flag is off) a - 48 is the previous block's tail — or, for the
 # first allocation, below the heap mapping (SIGSEGV) — so the read is guarded the way
 # _poison_block guards it. CHANGELOG [6.6.20]
-# Inside an alloc_push scope the 64-byte header is the scope's block, as the 56-byte one is
+# Inside an alloc_push scope the 72-byte header is the scope's block, as the 56-byte one is
 # without poison (the scope's reset ends the arena), and nothing before it is read: the scope's
 # allocator may hand back memory with no poison header, or nothing mapped, ahead of the block.
-# Whether the header's extra 8 bytes reached alloc_used() is then read from alloc_used() itself:
+# Whether the header's extra 16 bytes reached alloc_used() is then read from alloc_used() itself:
 # a scope whose allocator passes the request on to the global heap (default_alloc(),
-# bump_allocator(), test_allocator(), a full SPILL arena) grows it by exactly 64, and those 8
+# bump_allocator(), test_allocator(), a full SPILL arena) grows it by exactly 72, and those 16
 # are hidden as they are outside a scope; an arena take (hidden already) or a static buffer grows
 # it by 0. A scope routes only while no thread exists, so nothing else moves alloc_used() in
-# between. The scope's own count (alloc_scope_used()) gives the 8 back too: poison changes
+# between. The scope's own count (alloc_scope_used()) gives the 16 back too: poison changes
 # neither number. CHANGELOG [6.7.19]
 fn _poison_arena_new(capacity): i64 {
     var routed = _alloc_routes();
     var u0 = 0;
     if (routed == 1) { u0 = alloc_used(); }
-    var a = alloc(64);
+    var a = alloc(72);
     if (a == 0) { return 0; }
-    if (routed == 1) { _alloc_scope_bytes = _alloc_scope_bytes - 8; }
+    if (routed == 1) { _alloc_scope_bytes = _alloc_scope_bytes - 16; }
     if (_poison_alloc_armed() == 1) {
         var counted = 0;
         if (routed == 0) {
             counted = (load64(a - _POISON_RZ - _POISON_HDR + 8) >> 52) & 1;
         } else {
-            if (alloc_used() - u0 == 64) { counted = 1; }
+            if (alloc_used() - u0 == 72) { counted = 1; }
         }
         if (counted == 1) {
             _poison_lock_acquire();
-            _poison_hidden = _poison_hidden + 8;    # the non-poison header is 56 bytes
+            _poison_hidden = _poison_hidden + 16;   # the non-poison header is 56 bytes
             _poison_lock_release();
         }
     }
@@ -853,10 +884,12 @@ fn _poison_arena_new(capacity): i64 {
     store64(a + 40, ch);
     store64(a + 48, capacity);
     store64(a + 56, 0);
+    store64(a + 64, _poison_gen);
     return a;
 }
 
-# Serve an accepted arena request: a redzoned block of exactly `req` bytes, owned by `a`.
+# Serve an accepted arena request: a redzoned block of exactly `req` bytes, owned by `a`. An
+# owner list from before the last poison_forget_all() is dropped first (see `_poison_gen`).
 fn _poison_arena_take(a, req): i64 {
     var u = _poison_block(req, 2);
     if (u == 0) { return 0; }
@@ -866,6 +899,7 @@ fn _poison_arena_take(a, req): i64 {
         _poison_hidden = _poison_hidden + ((req + 7) & (0 - 8));
         _poison_lock_release();
     }
+    _poison_owner_drop_stale(a + 56, 0, a + 64);
     store64(blk + 16, load64(a + 56));
     store64(a + 56, blk);
     return u;
@@ -873,9 +907,13 @@ fn _poison_arena_take(a, req): i64 {
 
 # arena_reset / arena_free: check every block the arena owns, quarantine it (fill + DEAD — it
 # stays on the live list, so a write through a stale pointer is found by the next sweep), and
-# drop the owner list. The memory is never reused: fuzz-only growth.
+# drop the owner list. The memory is never reused: fuzz-only growth. A list from before the last
+# poison_forget_all() is dropped without the walk: an arena whose header a scope served outlives
+# alloc_reset(), its blocks do not, and filling them filled whatever alloc() put there since.
+# CHANGELOG [6.7.19]
 fn _poison_arena_quarantine(a): i64 {
     _poison_lock_acquire();
+    _poison_owner_drop_stale(a + 56, 0, a + 64);
     var b = load64(a + 56);
     while (b != 0) {
         var nx = load64(b + 16);
