@@ -72,10 +72,17 @@ chk "error inside a NESTED include"      "include \"lib/mid.cyr\"\nfn main(): i6
 printf 'include "lib/deep.cyr"\nfn mid_ok(): i64 { return 1; }\n' > lib/mid.cyr
 chk "main after a nested include"        "include \"lib/mid.cyr\"\n${BAD}${USE}"                                     '<source>:2'
 
+# 6.7.19 — a `#@srcline` that is NOT honoured (a second one; one inside a `[build]` module's lines, which a module's
+# text cannot end the prelude with) still occupies its line: it was consumed with no newline, so the rest of its span
+# was reported a line early (`<source>:2` / `m.cyr:2`). Mutation: PP_PASS's `else` pad removed -> RED both.
+echo "a #@srcline that is not honoured keeps its line:"
+chk "a 2nd #@srcline, error on line 3"   "#@srcline\nfn g(): i64 { return 1; }\n#@srcline\n${BAD}${USE}"                      '<source>:3'
+chk "a #@srcline in a module's lines"    "#@module \"m.cyr\" 4\nfn g(): i64 { return 1; }\n#@srcline\n${BAD}\n#@srcline\n${USE}" 'm.cyr:3'
+
 echo ""
 if [ "$fails" = "0" ]; then
-    echo "PASS: diag-line-after-include — source lines survive include expansion (10 shapes)"
+    echo "PASS: diag-line-after-include — source lines survive include expansion (12 shapes)"
     exit 0
 fi
-echo "FAIL: diag-line-after-include — $fails of 10 shapes wrong"
+echo "FAIL: diag-line-after-include — $fails of 12 shapes wrong"
 exit 1

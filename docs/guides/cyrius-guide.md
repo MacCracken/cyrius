@@ -5167,7 +5167,9 @@ many modules you declare.
 - Honoured **once**, and it carries no filename, so unlike the `#@file` marker it cannot be
   used to re-point a file span (the hole v6.5.21 began closing for `private` and v6.6.6
   finished — see *Visibility*). The worst a forged `#@srcline` can do is misreport line
-  numbers.
+  numbers. One that is not honoured (a second, or one inside a module's lines) keeps its line
+  as a comment (6.7.19; through 6.7.18 it was dropped, and every later line of its file was
+  reported one line early).
 - **Each `[build]` / `[test]` module is its own file (6.7.19).** cbt writes
   `#@module "<path>" <lines>` before each module's text, so a diagnostic in it names the
   module and its own line (it named `<source>:N`, N counted in the materialized file),

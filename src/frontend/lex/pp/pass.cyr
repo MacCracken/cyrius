@@ -566,7 +566,10 @@ fn PP_PASS(S): i64 {
                         # compile, which the 1024-entry cap absorbs (that cap is why
                         # v6.5.19 pads #ifdef blocks instead of marking them).
                         op = PP_REANCHOR(S, out, op, "<source>", 1);
-                    }
+                    } else { store8(out + op, 10); op = op + 1; }
+                    # ⛔ 6.7.19 — a `#@srcline` NOT honoured (a second one, or one inside a `[build]` module's lines)
+                    # still occupied its line: it was consumed with no newline, so every later line of its span was
+                    # reported one line early (`<source>:2` for line 3). It keeps its line, as a consumed `#define` does.
                     # The bias assignment above still matters for what comes AFTER: a user
                     # `include` inside the entry file re-anchors on return via
                     # PP_REANCHOR_SRC, which needs raw→user in the bias. L subsumes the
