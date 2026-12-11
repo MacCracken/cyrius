@@ -107,14 +107,14 @@ if (_ukg_nomap == 1) {
 } else {
     _ukg = cyr_mmap(0, 131072, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
     assert_gt(_ukg, 0, "guard mapping");
-#ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_WIN
     assert_eq(cyr_mprotect(_ukg + 65536, 65536, 0), 0, "guard page PROT_NONE");
-#endif
-#ifdef CYRIUS_TARGET_WIN
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
     var _ukg_skip = "  SKIP (windows): no PROT_NONE guard page (cyr_mprotect declines): the rows check values only\n";
     sys_write(1, _ukg_skip, strlen(_ukg_skip));
     assert_eq(cyr_mprotect(_ukg + 65536, 65536, 0), 0 - 38, "cyr_mprotect declines on Windows (-38): why there is no guard page");
-#endif
+    #endif
 }
 
 # The first `n` bytes of `s`, then a NUL that is the last byte before the guard. Returns the copy.
