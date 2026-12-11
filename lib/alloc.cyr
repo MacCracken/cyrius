@@ -255,7 +255,7 @@ var _LINUX_CHUNK = 0x10000000;
 #      every later chunk, and the heap grows 16 MB at a time from there.
 # CHANGELOG [6.6.8]
 var _LINUX_CHUNK_SMALL = 0x1000000;
-var _linux_grain = 0;       # 0 = not yet chosen (→ _LINUX_CHUNK); lowered on refusal
+var _linux_grain = 0;       # 0 = none chosen so far (→ _LINUX_CHUNK); lowered on refusal
 var _LINUX_MAP_NORESERVE = 0x4000;
 
 # Linux mmap flags for an anonymous private mapping: MAP_PRIVATE (0x2) |
