@@ -164,13 +164,13 @@ fn main(): i64 {
     assert_eq(load64(b2), 9, "BUG-2: tag still parsed");
     assert_eq(vec_len(load64(b2 + 8)), 2, "BUG-2: null skipped, 2 valid f64s");
 
-    # RISK-A note: bayan_json_parse truncates an array value's Str length at the first
-    # inner comma (a borrowed 3-byte "[10" for [10,20,30]); the pairs-form Vec decode
-    # works only because _cy_vecdec_int is length-blind and reads forward through the
-    # contiguous buffer to the real ']'. The n3 pairs round-trip above is the coupling
-    # guard — if bayan's array-value handling changes, it trips. (Whole-array capture is
-    # an R3 bayan hardening item.) A str_len() pin was dropped: bayan's borrowed array
-    # value is not a well-formed Str header, so str_len on it faults.
+    # The pairs form: bayan_json_parse's value for an array is the array's WHOLE source span
+    # (bayan 1.11.x; it was cut at the first inner comma, a 3-byte "[10" for [10,20,30],
+    # through the 6.4.x R2 era), a Str borrowing the document — so str_len(v) is the array's
+    # length and the byte before str_data(v) is the document's (the pairs arm's quote peek,
+    # 6.7.19). _cy_vecdec_int still stops at the array's own ']'. The n3 pairs round-trip
+    # above and the 6.7.19 pairs rows are the coupling guard: if bayan's array-value handling
+    # changes, they trip.
 
     # --- 6.7.19: only an array value is decoded; the decode never reads a LATER field's array ---
     # vmid_sig: xs len, xs[0], k, ys len, ys[0] (each a digit place; a length 9 = a field never set).
