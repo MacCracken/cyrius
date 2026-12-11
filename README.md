@@ -241,7 +241,7 @@ The twelve folded sibling libraries, at the versions `lib/` carries
 (each file's `# Version:` header): sakshi 2.7.0 (tracing) · patra 1.16.6
 (storage) · sigil 3.14.5 (security / crypto) · vani 1.2.10 (audio) ·
 yukti 2.3.18 (hardware) · sankoch 2.10.1 (compression) · sandhi 1.13.7
-(HTTP/2, JSON-RPC, TLS policy) · niyama 1.1.0 (regex) · mabda 4.2.0
+(HTTP/2, JSON-RPC, TLS policy) · niyama 1.2.1 (regex) · mabda 4.2.0
 (GPU / compute) · bayan 1.11.3 (data formats + big-int) · ganita 1.2.15
 (linear algebra + advanced math) · yantra 1.0.11 (UI / E2E testing).
 Each is opt-in with an explicit `include "lib/<name>.cyr"`;
