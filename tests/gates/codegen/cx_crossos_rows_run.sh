@@ -139,6 +139,13 @@
 #       heap (it has no mapping) and _env_load reads it again after a reset: lib/alloc_cx.cyr's
 #       `_cx_heap_resets`, which no other gate reads. Before the fix cx answered (unset), then the
 #       planted body, as natively.
+#   R29 (6.7.19; the same class, lib/regex.cyr) tests/tcyr/crossos/regex_survives_alloc_reset.tcyr —
+#       the matcher's memo (two thread lists and a generation table, taken once per process) is
+#       never written into the program's memory after alloc_reset(): a search after a reset and a
+#       plant where the heap restarts gives the right offset and changes no planted word. native
+#       and cxvm each print `<N> passed, 0 failed`, N derived from the source (16, floor 16). cx
+#       keeps the memo on the heap and takes it again after a reset (`_cx_heap_resets`). Before the
+#       fix both legs changed 92 / 99 planted words (R2 / R3).
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
 #   everywhere is impossible), each .tcyr must match a count derived from its source, and each
 #   inline success needs a stdout marker printed only when every row in it is right.
@@ -210,6 +217,9 @@
 #      no cx reset count) in a scratch copy -> R28 RED on both legs (native 6 passed, 4 failed of 10 run:
 #      R4's copy exiting 5, R1, R2, R3's entry; cxvm 5 passed, 3 failed: R1, R2, R3's bytes), 78 green;
 #      _env_load's cx reset check alone removed -> R28 cxvm RED (the same three), native green, 79 green.
+#   q. (6.7.19, R29; the real tree 82/82) lib/regex.cyr at 9bbe2b32f (the memo from alloc(), taken once)
+#      in a scratch copy -> R29 RED on both legs (14 passed, 2 failed: R2 / R3's planted words), 80
+#      green; _re_m_lazy_init's reset check alone removed -> R29 cxvm RED (the same two), native green, 81 green.
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -796,8 +806,13 @@ elif "$CX" < "$src" > "$T/ge.cyx" 2> "$T/gece"; then
     summary "R28 $src cxvm" "$T/geco" "$RC" "$w"
 else bad "R28 cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/gece")"; fi
 
-WANT=80
+# ── R29 — regex_survives_alloc_reset (6.7.19): the matcher's memo outlives alloc_reset() on cx too ──
+echo "R29 — tests/tcyr/crossos/regex_survives_alloc_reset.tcyr (regex_search after alloc_reset(); cx takes its heap memo again; 6.7.19):"
+tcyr_native tests/tcyr/crossos/regex_survives_alloc_reset.tcyr 16
+tcyr_cx     tests/tcyr/crossos/regex_survives_alloc_reset.tcyr 16
+
+WANT=82
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: cx_crossos_rows_run — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28)"
+echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29)"
 exit 0

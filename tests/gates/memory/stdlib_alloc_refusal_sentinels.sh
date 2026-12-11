@@ -32,6 +32,9 @@
 #   * every lib/ file at its pre-6.6.10 state   -> rc 139 at the first row
 #   * 6.7.19: lib/thread.cyr's thread_create back to an alloc()'d handle -> "allocated MORE" (its
 #     row pins that it allocates nothing; the handle and slot block live in the stack mapping)
+#   * 6.7.19: lib/regex.cyr's lazy-init memo back to three alloc()s (9bbe2b32f's regex.cyr) -> rc 1,
+#     "regex_match k=3: allocated MORE than its stated count" (the first match takes the memo's
+#     three allocations from the heap again; regex_survives_alloc_reset.tcyr is why it must not)
 # Linux x86_64 only (the harness is host-built); the static census covers the other targets.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -180,12 +183,10 @@ fn main(): i64 {
     _fi_arm(1); _refused("regex_compile", 1, regex_compile("a+b"), 0);
     var re = regex_compile("a+b");
     if (re == 0) { return _bad("regex_compile", 0, "no NFA with every allocation served"); }
-    # _re_pike_run: three lazy-init buffers (first match only), then two per run.
-    _fi_arm(1); _refused("regex_match/_re_m_lazy_init cur", 1, regex_match(re, "aab"), 0);
-    _fi_arm(2); _refused("regex_match/_re_m_lazy_init next", 2, regex_match(re, "aab"), 0);
-    _fi_arm(3); _refused("regex_match/_re_m_lazy_init lastgen", 3, regex_match(re, "aab"), 0);
-    _fi_arm(4); _refused("regex_match/_re_pike_run saves_scratch", 4, regex_match(re, "aab"), 0);
-    # (arm 4 completed the lazy init, so from here a run makes exactly two allocations)
+    # _re_pike_run: two allocations per run. Its lazy-init memo (two thread lists and the generation
+    # table) is three private mappings since 6.7.19, not heap, so the first match allocates no more
+    # than any other (regex_survives_alloc_reset.tcyr pins the mappings' ALLOC_MAX bound).
+    _fi_arm(1); _refused("regex_match/_re_pike_run saves_scratch", 1, regex_match(re, "aab"), 0);
     _fi_arm(2); _refused("regex_match/_re_pike_run match_saves", 2, regex_match(re, "aab"), 0);
     _fi_arm(3); _served("regex_match", 3, regex_match(re, "aab") == 1);
 
@@ -561,7 +562,7 @@ _run_probe() {
     [ -n "$_n" ] || fail "$_p printed no row count — it did not run to the end"
 }
 _run_probe probe; n=$_n
-[ "$n" -ge 67 ] || fail "only $n rows ran in probe (floor 67) — the probe is not exercising the sites it names"
+[ "$n" -ge 64 ] || fail "only $n rows ran in probe (floor 64; 67 until 6.7.19 moved regex's three lazy-init buffers off the heap) — the probe is not exercising the sites it names"
 _run_probe ws_probe; nw=$_n
 [ "$nw" -ge 15 ] || fail "only $nw rows ran in ws_probe (floor 15; 12 until 6.7.18 added the three pending-bytes rows)"
 _run_probe wss_probe; ns=$_n

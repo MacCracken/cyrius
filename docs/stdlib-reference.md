@@ -729,11 +729,12 @@ Pure-cyrius ELF shared-object loader (no libc, no dlopen).
 ### regex.cyr
 
 Glob matching, string search/replace, **and** a Thompson-NFA / Pike regex
-engine (v5.7.18). `private`-by-default since v6.5.0: 41 of its 52 fns are
+engine (v5.7.18). `private`-by-default since v6.5.0: 44 of its 55 fns are
 `_re_*` implementation detail and calling one from outside the file is now a
 diagnostic. The 11 `public` fns below are the whole API surface.
 (`lib/niyama.cyr` is the separate 5-engine regex fold — see
 [ecosystem.md](ecosystem.md); this module is the stdlib primitive.)
+Includes: alloc, string, str, vec, and mmap (6.7.19).
 
 **Glob + search/replace:**
 
@@ -755,6 +756,12 @@ diagnostic. The 11 `public` fns below are the whole API surface.
 | `regex_search_at` | `regex_search_at(nfa, s, len, from) → start/-1` | As `regex_search`, starting at `from` |
 | `regex_group_start` | `regex_group_start(nfa, n) → off/-1` | Capture-group `n` start (group 0 = whole match; `n` 0–9) |
 | `regex_group_end` | `regex_group_end(nfa, n) → off/-1` | Capture-group `n` end |
+
+The matcher's own state (two thread lists and a generation table, about 1.4 MB, set up by the
+first match) survives `alloc_reset()` (6.7.19): it is three private mappings, each bounded by
+`ALLOC_MAX`; on cx and agnos, which have none, it is heap and is taken again after a reset. Only
+the NFA `regex_compile` returned is the caller's heap, invalidated by a reset like any other
+allocation.
 
 ---
 

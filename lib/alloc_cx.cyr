@@ -31,8 +31,8 @@ var _heap_ptr = 0;        # bump pointer
 var _heap_end = 0;        # the guest break: one past the last usable byte
 var _heap_used = 0;       # bytes handed out since the last init/reset
 # alloc_reset() calls that rewound a live heap. A memo kept on this heap compares it to know its
-# block was zeroed and issued again: lib/io.cyr's environment block, which every other target
-# keeps in a mapping cx cannot make. CHANGELOG [6.7.19]
+# block was zeroed and issued again: lib/io.cyr's environment block and lib/regex.cyr's matcher
+# buffers, which the other targets keep in a mapping cx cannot make. CHANGELOG [6.7.19]
 var _cx_heap_resets = 0;
 
 # Maximum single allocation — matches alloc.cyr so a size check written
