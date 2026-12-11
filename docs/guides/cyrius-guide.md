@@ -3215,6 +3215,54 @@ var b = "\u00e9";     # 4-hex form:               C3 A9
 var c = "\u{e9}";     # braced form:              C3 A9
 ```
 
+### String literals joined by `+` (6.7.19)
+
+Two or more string literals joined by `+` are **one** literal: the bytes of each piece in order,
+one NUL after the last, interned once — `"ab" + "c"` is byte-identical to `"abc"` and the same
+pointer. This is how a long message fits the 120-column line without `#skip-lint` (which mutes
+every lint rule on its line) or text assembled at run time:
+
+```
+var usage = "usage: klug [-w|--warn] [-e|--err] [-h|--help]\n" +
+    "  (no flags)   dump the whole kernel log\n";
+help_operands("With no operand, reads stdin. With several, a total line is printed. " +
+  "With no count option, lines, words and bytes are shown.");
+var t = "a"
+    + "b" + "c";      # the `+` may end a line or begin the next
+```
+
+- **Between the pieces** only spaces, tabs, CR, LF and `#` comments may sit, around one plain
+  `+` (`+%`, `+|`, `+?`, `+=` and `++` are not joins). Any number of pieces; empty ones are fine.
+- **Each piece is complete before it joins.** Its escapes resolve inside it, so an escape never
+  crosses a boundary (`"\x4" + "1"` is still `\x escape: bad hex digit`), and `\` + newline keeps
+  its newline inside its piece, as above.
+- **What stops a join**: an include boundary (an included file's last `"a" +` never takes the
+  includer's `"b"`), an attribute word (`#assert`, `#inline`, …) between the pieces, and — on a
+  line that carries an attribute — that line's end: `#assert 1 == 1, "a" + "b"` joins, but a
+  piece on the next line does not (nor after a piece that itself spans a line break: the literal
+  opened on the attribute's line). A resolved `#ifdef` arm between pieces joins with the arm the
+  preprocessor kept, the same way on every target.
+- **A pair the lexer could not join is refused** at its `+`, never compiled: `string literals
+  joined by '+' must be separated only by spaces, line breaks and comments (an include boundary,
+  an attribute, or the end of an attribute line ends the join)`. Before 6.7.19, `"ab" + "c"`
+  compiled as the sum of the two addresses.
+- **Not joins**: `"abc" + 1` is still a pointer offset (`load8("abc" + 1)` is `b`), a char
+  literal never joins (`"a" + 'b'` is the pointer plus 98), and bare juxtaposition `"a" "b"`
+  stays a parse error (`expected ';', got string`).
+- **Diagnostics** place the literal at its first piece; an unterminated later piece is named at
+  its own opening quote and line, and line numbers after a join are the source's.
+- **Formatting**: at paren depth 0 a line continuing a join is canonical one step (+4) past its
+  statement (a comment line between pieces too; an `#ifdef` arm's directive lines stay put);
+  inside parens the usual continuation rule applies (2 per open paren, 4 accepted). `cyrius fmt`
+  never joins or splits pieces.
+- ⚠ **Compiler source cannot use it yet**: `src/` and the `lib/` files the compiler includes are
+  also compiled by cybs (the seed's bootstrap compiler), whose lexer has no join, and seed → cybs →
+  cycc must stay byte-identical. Everything else can, from 6.7.19.
+
+Pinned by `tests/tcyr/crossos/string_literal_plus_join.tcyr` (every host) and
+`tests/gates/frontend/string_literal_plus_join.sh` (the stops and the refusal on x86_64, aarch64,
+cx and PE).
+
 ## Slices
 
 ```
@@ -6022,7 +6070,10 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > deeper, naming the first differing line. Since 6.7.12 `cyrius audit`'s fmt stage asks
 > `cyrfmt --check` (D26), so it agrees with it: it used to compare the file with cyrfmt's
 > canonical output and so flagged the 4-step file `--check` passed. Pinned by
-> `tests/gates/toolchain/fmt_continuation_contract.sh` axis 5.
+> `tests/gates/toolchain/fmt_continuation_contract.sh` axis 5. Since 6.7.19 a line continuing
+> [string literals joined by `+`](#string-literals-joined-by--6719) at paren depth 0 is canonical
+> one step (+4) past its statement; no other line ending in `+` changes form
+> (`tests/gates/toolchain/cyrfmt_string_continuation.sh` axis 8).
 
 > ⚠ **`coverage` does not count the entry point `main`** (v6.6.11). Coverage counts a public
 > fn as covered only when a test NAMES it, and a program's depth-0 `main` is invoked by its own
@@ -6616,7 +6667,10 @@ fn names, unclosed braces, **global-init forward-ref** (v5.7.32 —
 warns when a top-level `var X = expr;` references a var declared
 LATER in source order; cyrius initializes globals in declaration
 order so the forward ref silently evaluates to 0 at runtime).
-`#skip-lint` on a line exempts it from all rules. Brace tracking
+`#skip-lint` on a line exempts it from all rules — for a line that is long
+only because of a string literal, split the literal instead
+([string literals joined by `+`](#string-literals-joined-by--6719), 6.7.19),
+which keeps every other rule on. Brace tracking
 skips strings and comments. Identifier scanning is also string-
 literal-aware as of v5.7.36 — `var MSG = "FLAG_LATER not yet
 defined"; var FLAG_LATER = 1;` does NOT trigger the forward-ref
