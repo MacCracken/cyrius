@@ -1,0 +1,296 @@
+# simd_has_avx2_consistent.tcyr — simd_has_avx2() / simd_has_fma() answer 1 only where ymm code runs
+# (6.7.19).
+#
+# Until 6.7.19 simd_has_avx2() read CPUID.7.0:EBX bit 5 alone and simd_has_fma() CPUID.1:ECX bit 12
+# alone. Neither checked that the OS saves the ymm state (CPUID.1:ECX.OSXSAVE, then XCR0 bits 2:1),
+# without which every VEX instruction #UDs, and simd_has_avx2() never checked that leaf 7 exists
+# (CPUID.0:EAX >= 7; a leaf above the maximum returns the highest basic leaf's data). So under
+# `noxsave`, a hypervisor masking XSAVE (`qemu-x86_64 -cpu max,-xsave`) or a capped CPUID leaf
+# (`-cpu Haswell,level=4,-avx2`) they said 1 and the ymm kernel they gate died with SIGILL
+# (issues/2026-11-19-simd-has-avx2-skips-the-os-check.md). Here the two answers must equal the Intel
+# SDM check (vol. 1 §14.3, §14.5.3, §14.7.1), computed by probes written apart from lib/simd.cyr's;
+# whenever an answer is 1 the ymm kernels it gates run and match the 128-bit SSE path; and the lib
+# wrappers that dispatch on them (f64v4_fmadd / f64v4_dot, value and pointer forms, f32v8_fma_ptr,
+# f32v8_dot_ptr) run and match the SSE path whichever way they go. Off x86 both answers are 0. The
+# rule rows drive lib/simd.cyr's pure rules (`_simd_ymm_rule`, `_simd_avx2_rule`) bit by bit, since
+# no qemu model separates the AVX bit or XCR0 from OSXSAVE. The first line printed names the host's
+# answers. tests/gates/platform/simd_avx2_os_check.sh runs this file under the qemu CPU models above.
+# CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/simd.cyr"
+
+var NE = 11;                     # two ymm iterations of f64v256 (one of f32v8) and a scalar tail
+var A[16];                       # top-level bare arrays: 16 × 8 bytes each
+var B[16];
+var C[16];
+var Q[16];
+var W[16];                       # the ymm kernel's result
+var N[16];                       # the SSE kernel's result
+
+# ---- the SDM check, apart from lib/simd.cyr: one probe per register (x86 only) ----
+
+# CPUID.0:EAX (the maximum basic leaf) into *out.
+fn ck_max_leaf(out): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm {
+        param_load(rdi, 0);
+        0x53;                          # push rbx
+        0x31; 0xC0;                    # xor eax, eax  (leaf 0)
+        0x31; 0xC9;                    # xor ecx, ecx
+        0x0F; 0xA2;                    # cpuid
+        0x48; 0x89; 0x07;              # mov [rdi], rax
+        0x5B;                          # pop rbx
+    }
+    #endif
+    return 0;
+}
+
+# CPUID.1:ECX into *out.
+fn ck_leaf1_ecx(out): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm {
+        param_load(rdi, 0);
+        0x53;                          # push rbx
+        0xB8; 0x01; 0x00; 0x00; 0x00;  # mov eax, 1
+        0x31; 0xC9;                    # xor ecx, ecx
+        0x0F; 0xA2;                    # cpuid
+        0x48; 0x89; 0x0F;              # mov [rdi], rcx
+        0x5B;                          # pop rbx
+    }
+    #endif
+    return 0;
+}
+
+# CPUID.7.0:EBX into *out.
+fn ck_leaf7_ebx(out): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm {
+        param_load(rdi, 0);
+        0x53;                          # push rbx
+        0xB8; 0x07; 0x00; 0x00; 0x00;  # mov eax, 7
+        0x31; 0xC9;                    # xor ecx, ecx  (sub-leaf 0)
+        0x0F; 0xA2;                    # cpuid
+        0x48; 0x89; 0x1F;              # mov [rdi], rbx
+        0x5B;                          # pop rbx
+    }
+    #endif
+    return 0;
+}
+
+# XCR0 into *out — only after CPUID.1:ECX.OSXSAVE reads 1 (xgetbv #UDs otherwise).
+fn ck_xcr0(out): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm {
+        param_load(rdi, 0);
+        0x31; 0xC9;                    # xor ecx, ecx  (XCR0)
+        0x0F; 0x01; 0xD0;              # xgetbv
+        0x48; 0x89; 0x07;              # mov [rdi], rax
+    }
+    #endif
+    return 0;
+}
+
+# which: 0 the maximum basic leaf, 1 CPUID.1:ECX, 7 CPUID.7.0:EBX, 9 XCR0 — the low 32 bits.
+fn ck_get(which): i64 {
+    var b[8];
+    store64(&b, 0);
+    if (which == 0) { ck_max_leaf(&b); }
+    if (which == 1) { ck_leaf1_ecx(&b); }
+    if (which == 7) { ck_leaf7_ebx(&b); }
+    if (which == 9) { ck_xcr0(&b); }
+    return load64(&b) & 0xFFFFFFFF;
+}
+
+# The OS saves the ymm state: leaf 1 exists, OSXSAVE, AVX, XCR0 bits 2:1 = 11b.
+fn ck_os_ymm(): i64 {
+    if (ck_get(0) < 1) { return 0; }
+    var ecx = ck_get(1);
+    if (((ecx >> 27) & 1) == 0) { return 0; }
+    if (((ecx >> 28) & 1) == 0) { return 0; }
+    if ((ck_get(9) & 6) != 6) { return 0; }
+    return 1;
+}
+
+fn ck_avx2(): i64 {
+    if (ck_os_ymm() == 0) { return 0; }
+    if (ck_get(0) < 7) { return 0; }
+    return (ck_get(7) >> 5) & 1;
+}
+
+fn ck_fma(): i64 {
+    if (ck_os_ymm() == 0) { return 0; }
+    return (ck_get(1) >> 12) & 1;
+}
+
+# ---- the kernels: exact inputs, so every reduction order and both FMA roundings agree ----
+
+fn fill64(): i64 {
+    var i = 0;
+    while (i < 16) {
+        store64(&A + i * 8, f64_from(i + 1));
+        store64(&B + i * 8, f64_from(i + 3));
+        store64(&C + i * 8, f64_from(2 * i + 1));
+        store64(&Q + i * 8, f64_from(0 - (i + 1)));
+        store64(&W + i * 8, 0);
+        store64(&N + i * 8, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn fill32(): i64 {
+    var i = 0;
+    while (i < 16) {
+        store32(&A + i * 4, f32_from(f64_from(i + 1)));
+        store32(&B + i * 4, f32_from(f64_from(i + 3)));
+        store32(&C + i * 4, f32_from(f64_from(2 * i + 1)));
+        i = i + 1;
+    }
+    var j = 0;
+    while (j < 16) { store64(&W + j * 8, 0); store64(&N + j * 8, 0); j = j + 1; }
+    return 0;
+}
+
+# The first of n words (8-byte lanes, or 4-byte when w == 4) where W and N differ, or -1.
+fn differ(n, w): i64 {
+    var i = 0;
+    while (i < n) {
+        if (w == 4) { if (load32(&W + i * 4) != load32(&N + i * 4)) { return i; } }
+        else { if (load64(&W + i * 8) != load64(&N + i * 8)) { return i; } }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# The f64v256_* / f32v8_* kernels behind simd_has_avx2() against the 128-bit SSE kernels.
+fn run_avx2(): i64 {
+    fill64(); f64v256_add(&W, &A, &B, NE); f64v_add(&N, &A, &B, NE);
+    assert_eq(differ(NE, 8), 0 - 1, "f64v256_add = f64v_add (first differing lane, -1 = none)");
+    fill64(); f64v256_sub(&W, &A, &B, NE); f64v_sub(&N, &A, &B, NE);
+    assert_eq(differ(NE, 8), 0 - 1, "f64v256_sub = f64v_sub");
+    fill64(); f64v256_mul(&W, &A, &B, NE); f64v_mul(&N, &A, &B, NE);
+    assert_eq(differ(NE, 8), 0 - 1, "f64v256_mul = f64v_mul");
+    fill64(); f64v256_div(&W, &A, &B, NE); f64v_div(&N, &A, &B, NE);
+    assert_eq(differ(NE, 8), 0 - 1, "f64v256_div = f64v_div");
+    fill64(); f64v256_sqrt(&W, &A, NE); f64v_sqrt(&N, &A, NE);
+    assert_eq(differ(NE, 8), 0 - 1, "f64v256_sqrt = f64v_sqrt");
+    fill64(); f64v256_abs(&W, &Q, NE); f64v_abs(&N, &Q, NE);
+    assert_eq(differ(NE, 8), 0 - 1, "f64v256_abs (AVX2 integer ops) = f64v_abs");
+    fill64(); f64v256_fmadd(&W, &A, &B, &C, NE); f64v_fmadd(&N, &A, &B, &C, NE);
+    assert_eq(differ(NE, 8), 0 - 1, "f64v256_fmadd = f64v_fmadd");
+    fill64(); f64v256_scale(&W, &A, f64_from(3), NE); f64v_scale(&N, &A, f64_from(3), NE);
+    assert_eq(differ(NE, 8), 0 - 1, "f64v256_scale = f64v_scale");
+    fill64();
+    assert_eq(f64v256_dot(&A, &B, NE), f64v_dot(&A, &B, NE), "f64v256_dot = f64v_dot");
+    fill64(); f64v256_add(&W, &A, &B, 8); f64v_add(&N, &A, &B, 8);
+    assert_eq(differ(8, 8), 0 - 1, "f64v256_add(.., 8): the ymm loop alone = f64v_add");
+    fill32(); f32v8_add(&W, &A, &B, NE); f32v_add(&N, &A, &B, NE);
+    assert_eq(differ(NE, 4), 0 - 1, "f32v8_add = f32v_add");
+    fill32(); f32v8_sub(&W, &A, &B, NE); f32v_sub(&N, &A, &B, NE);
+    assert_eq(differ(NE, 4), 0 - 1, "f32v8_sub = f32v_sub");
+    fill32(); f32v8_mul(&W, &A, &B, NE); f32v_mul(&N, &A, &B, NE);
+    assert_eq(differ(NE, 4), 0 - 1, "f32v8_mul = f32v_mul");
+    fill32();
+    assert_eq(f32v8_dot(&A, &B, NE), f32v_dot(&A, &B, NE), "f32v8_dot = f32v_dot");
+    fill32(); f32v8_add(&W, &A, &B, 8); f32v_add(&N, &A, &B, 8);
+    assert_eq(differ(8, 4), 0 - 1, "f32v8_add(.., 8): the ymm loop alone = f32v_add");
+    return 0;
+}
+
+# f32v8_fma (vfmadd231ps ymm) behind simd_has_fma() against f32v_fmadd (exact products).
+fn run_fma(): i64 {
+    fill32(); f32v8_fma(&W, &A, &B, &C, NE); f32v_fmadd(&N, &A, &B, &C, NE);
+    assert_eq(differ(NE, 4), 0 - 1, "f32v8_fma = f32v_fmadd");
+    fill32(); f32v8_fma(&W, &A, &B, &C, 8); f32v_fmadd(&N, &A, &B, &C, 8);
+    assert_eq(differ(8, 4), 0 - 1, "f32v8_fma(.., 8): the ymm loop alone = f32v_fmadd");
+    return 0;
+}
+
+# The lib wrappers that dispatch on the cached answers: whichever path they take, it runs and
+# matches the SSE kernel.
+fn run_wrappers(): i64 {
+    fill64();
+    var r: f64v4 = f64v4_fmadd_ptr(&A, &B, &C);
+    f64v_fmadd(&N, &A, &B, &C, 4);
+    var i = 0;
+    var bad = 0 - 1;
+    while (i < 4) {
+        if (load64(&r + i * 8) != load64(&N + i * 8)) { if (bad < 0) { bad = i; } }
+        i = i + 1;
+    }
+    assert_eq(bad, 0 - 1, "f64v4_fmadd_ptr = f64v_fmadd(.., 4)");
+    assert_eq(f64v4_dot_ptr(&A, &B), f64v_dot(&A, &B, 4), "f64v4_dot_ptr = f64v_dot(.., 4)");
+    var a: f64v4 = f64v4_make(f64_from(1), f64_from(2), f64_from(3), f64_from(4));
+    var b: f64v4 = f64v4_make(f64_from(3), f64_from(4), f64_from(5), f64_from(6));
+    var c: f64v4 = f64v4_make(f64_from(1), f64_from(3), f64_from(5), f64_from(7));
+    var v: f64v4 = f64v4_fmadd(a, b, c);
+    assert_eq(f64v4_lane0(v), f64_from(4), "f64v4_fmadd value form: lane 0 = 1*3+1");
+    assert_eq(f64v4_lane3(v), f64_from(31), "f64v4_fmadd value form: lane 3 = 4*6+7");
+    assert_eq(f64v4_dot(a, b), f64_from(50), "f64v4_dot value form = 3+8+15+24");
+    fill32();
+    var s: f32v8 = f32v8_fma_ptr(&A, &B, &C);
+    f32v_fmadd(&N, &A, &B, &C, 8);
+    var j = 0;
+    var bad32 = 0 - 1;
+    while (j < 8) {
+        if (load32(&s + j * 4) != load32(&N + j * 4)) { if (bad32 < 0) { bad32 = j; } }
+        j = j + 1;
+    }
+    assert_eq(bad32, 0 - 1, "f32v8_fma_ptr = f32v_fmadd(.., 8)");
+    assert_eq(f32v8_dot_ptr(&A, &B), f32v_dot(&A, &B, 8), "f32v8_dot_ptr = f32v_dot(.., 8)");
+    return 0;
+}
+
+# The rules over raw CPUID / XCR0 values, every check by itself: no qemu CPU model separates the
+# AVX bit or XCR0 from OSXSAVE (qemu-user sets XCR0 from the model's features), so the bits are
+# driven here. OSXSAVE = bit 27, AVX = bit 28 of CPUID.1:ECX; XCR0 bit 1 = SSE, bit 2 = AVX state.
+fn run_rules(): i64 {
+    var osx = 1 << 27;
+    var avx = 1 << 28;
+    assert_eq(_simd_ymm_rule(1, osx | avx, 7), 1, "ymm rule: leaf 1, OSXSAVE, AVX, XCR0 = x87|SSE|AVX -> 1");
+    assert_eq(_simd_ymm_rule(13, osx | avx, 6), 1, "ymm rule: XCR0 = SSE|AVX -> 1");
+    assert_eq(_simd_ymm_rule(0, osx | avx, 7), 0, "ymm rule: no leaf 1 (max leaf 0) -> 0");
+    assert_eq(_simd_ymm_rule(13, avx, 7), 0, "ymm rule: no OSXSAVE -> 0");
+    assert_eq(_simd_ymm_rule(13, osx, 7), 0, "ymm rule: no AVX -> 0");
+    assert_eq(_simd_ymm_rule(13, osx | avx, 3), 0, "ymm rule: XCR0 without the AVX state (bit 2) -> 0");
+    assert_eq(_simd_ymm_rule(13, osx | avx, 5), 0, "ymm rule: XCR0 without the SSE state (bit 1) -> 0");
+    assert_eq(_simd_ymm_rule(13, osx | avx, 1), 0, "ymm rule: XCR0 = x87 only -> 0");
+    assert_eq(_simd_avx2_rule(1, 7, 1 << 5), 1, "avx2 rule: ymm state, leaf 7, EBX bit 5 -> 1");
+    assert_eq(_simd_avx2_rule(1, 13, 0xFFFFFFDF), 0, "avx2 rule: EBX bit 5 clear -> 0");
+    assert_eq(_simd_avx2_rule(0, 13, 1 << 5), 0, "avx2 rule: no ymm state -> 0");
+    assert_eq(_simd_avx2_rule(1, 4, 63), 0, "avx2 rule: max leaf 4 (leaf 7 reads leaf 4's line size 63) -> 0");
+    assert_eq(_simd_avx2_rule(1, 6, 1 << 5), 0, "avx2 rule: max leaf 6 -> 0");
+    return 0;
+}
+
+# Write s with no newline.
+fn say(s): i64 {
+    syscall(1, 1, s, strlen(s));
+    return 0;
+}
+
+var x86 = 0;
+#ifdef CYRIUS_ARCH_X86
+x86 = 1;
+#endif
+var avx2 = simd_has_avx2();
+var fma = simd_has_fma();
+say("simd_has_avx2_consistent: simd_has_avx2 = ");
+print_num(avx2);
+say(", simd_has_fma = ");
+println_int(fma);
+assert_eq(avx2, ck_avx2(), "simd_has_avx2() = the SDM check (max leaf >= 7, OSXSAVE, AVX, XCR0 & 6, leaf 7 EBX bit 5)");
+assert_eq(fma, ck_fma(), "simd_has_fma() = the SDM check (OSXSAVE, AVX, XCR0 & 6, leaf 1 ECX bit 12)");
+assert_eq(simd_has_avx2(), avx2, "simd_has_avx2() answers the same again (cached)");
+assert_eq(simd_has_fma(), fma, "simd_has_fma() answers the same again (cached)");
+if (avx2 == 1) { assert_eq(ck_os_ymm(), 1, "simd_has_avx2() = 1 only where the OS saves the ymm state"); }
+if (fma == 1) { assert_eq(ck_os_ymm(), 1, "simd_has_fma() = 1 only where the OS saves the ymm state"); }
+if (x86 == 0) {
+    assert_eq(avx2, 0, "simd_has_avx2() is 0 off x86");
+    assert_eq(fma, 0, "simd_has_fma() is 0 off x86");
+}
+run_rules();
+if (avx2 == 1) { run_avx2(); }
+if (fma == 1) { run_fma(); }
+run_wrappers();
+var r = assert_summary();

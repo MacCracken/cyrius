@@ -5034,8 +5034,15 @@ if (simd_has_avx2() == 1) { /* YMM path available */ }
 if (simd_has_fma()  == 1) { /* vfmadd231ps available */ }
 ```
 
-`simd_has_avx2()` tests `CPUID.7.EBX` bit 5; `simd_has_fma()` tests
-`CPUID.1.ECX` bit 12 (a *different* bit). The fma / dot wrappers read these,
+`simd_has_avx2()` is 1 when the CPU implements AVX2 — `CPUID.7.0:EBX` bit 5,
+trusted only when leaf 7 exists (`CPUID.0:EAX >= 7`) — **and** the OS saves
+the ymm state: `CPUID.1:ECX` OSXSAVE (bit 27) and AVX (bit 28), and `XCR0`
+bits 2:1 both set (`xgetbv`, run only once OSXSAVE reads 1). `simd_has_fma()`
+is 1 on the same OS check and `CPUID.1:ECX` bit 12 (FMA3, a *different* bit).
+Without the OS state every VEX instruction faults, so under `noxsave`, a
+hypervisor that masks XSAVE, or a capped CPUID leaf both answer 0 (until
+6.7.19 they read the CPU bit alone and the ymm kernel died with SIGILL
+there). Both are 0 off x86. The fma / dot wrappers read these,
 cached, and fall back to the 128-bit SSE ops (2 × 128-bit iterations) when a
 feature is absent, so consumer code stays correct on any x86 CPU:
 `f32v8_fma_ptr` (the FMA bit) and `f32v8_dot_ptr` (the AVX2 bit), and
