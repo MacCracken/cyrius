@@ -1398,7 +1398,7 @@ SHA-1 message digest (FIPS 180-4). WARNING: SHA-1 is NOT collision-resistant (pr
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `sha1` | `sha1(data, len, digest_out) → 0` | Hash data[0..len) with FIPS 180-4 SHA-1, write 20-byte big-endian digest to digest_out (caller-allocated) |
+| `sha1` | `sha1(data, len, digest_out) → 0/-1` | Hash data[0..len) with FIPS 180-4 SHA-1, write 20-byte big-endian digest to digest_out (caller-allocated); -1 for a negative len (digest untouched); allocates nothing (6.7.19) |
 
 ### keccak.cyr (v5.4.15)
 
@@ -1850,7 +1850,7 @@ WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automat
 | `ws_send_binary` | `ws_send_binary(ws, data, len) → n` | Send a masked binary message |
 | `ws_ping` | `ws_ping(ws) → n` | Send a ping frame |
 | `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping). Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
-| `ws_recv_frame_timeout` | `ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out) → payload/0` | Receive a frame, waiting at most `ms` (0: only what is there; < 0: no limit) for it to begin. `status_out`: `WS_RECV_OK` (the payload), `WS_RECV_TIMEOUT` (nothing read, still OPEN), `WS_RECV_CLOSED` (not OPEN, or it ended mid-read), `WS_RECV_ERROR` (the wait failed — agnos has no poll; state unchanged). Bytes kept past the 101 need no wait (6.7.19) |
+| `ws_recv_frame_timeout` | `ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out) → payload/0` | Receive a frame, waiting at most `ms` (0: only what is there; < 0 or above 10^12: no limit) for it to begin. `status_out`: `WS_RECV_OK` (the payload), `WS_RECV_TIMEOUT` (nothing read, still OPEN), `WS_RECV_CLOSED` (not OPEN, or it ended mid-read), `WS_RECV_ERROR` (the wait failed — agnos has no poll; state unchanged). Bytes kept past the 101 need no wait (6.7.19) |
 | `ws_recv` | `ws_recv(ws) → payload` | Receive a text/binary message (0 on close) |
 | `ws_close` | `ws_close(ws) → 0` | Send close frame + shut down |
 

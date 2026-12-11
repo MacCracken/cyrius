@@ -252,6 +252,16 @@ if (_ce_setup_pair() == 1) {
     var wr1 = _net_wait_ms(_ce_pair_c, 0, 0 - 1);
     _si_reap(wkid3);
     assert_eq(wr1, 1, "_net_wait_ms(no limit), a SIGALRM 100 ms in, a byte sent at 300 ms: 1 (readable)");
+    # Above 10^12 ms is no limit too (the stdlib-reference rows of net_connect_nb and
+    # ws_recv_frame_timeout say so): 2^62 x 10^6 wraps an i64 to exactly 0, so without the clamp
+    # the deadline is "now" and the first wake after the signal answers 0. The byte above is read
+    # first, so the socket is empty again.
+    var wdr[8];
+    sys_read(_ce_pair_c, &wdr, 1);
+    var wkid4 = _ce_fork_pair(300);
+    var wr2 = _net_wait_ms(_ce_pair_c, 0, 4611686018427387904);
+    _si_reap(wkid4);
+    assert_eq(wr2, 1, "_net_wait_ms(2^62 ms: above 10^12, no limit), a SIGALRM 100 ms in, a byte sent at 300 ms: 1 (readable), not 0 at the signal");
     sock_close(_ce_pair_c);
     sock_close(_ce_pair_s);
 }

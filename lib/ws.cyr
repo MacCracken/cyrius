@@ -454,8 +454,8 @@ fn ws_recv_frame(ws, opcode_out, len_out): i64 {
     return payload;
 }
 
-# Receive one frame, waiting at most `ms` milliseconds (0: only what is already there; < 0: no
-# limit) for it to BEGIN. The status goes through status_out (a WsRecvStatus) and the frame as
+# Receive one frame, waiting at most `ms` milliseconds (0: only what is already there; < 0 or above
+# 10^12: no limit, as _net_wait_ms reads it) for it to BEGIN. The status goes through status_out (a WsRecvStatus) and the frame as
 # ws_recv_frame gives it: WS_RECV_OK returns the payload with opcode_out and len_out set (a CLOSE
 # frame included: the state is CLOSED after it, as ws_recv_frame leaves it); WS_RECV_TIMEOUT
 # returns 0 with nothing read and the connection still OPEN, so the next call reads the frame

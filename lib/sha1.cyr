@@ -18,11 +18,12 @@
 #
 # Public API
 # ----------
-#   fn sha1(data, len, digest_out)
+#   fn sha1(data, len, digest_out) -> 0 / -1
 #     Hashes `data[0..len)` with FIPS 180-4 SHA-1 and writes the
 #     20-byte digest to `digest_out`. Digest is big-endian
 #     (network byte order) per FIPS 180-4 §5.3.1. Caller allocates
-#     the 20-byte output buffer.
+#     the 20-byte output buffer. Returns 0, or -1 for a negative
+#     `len` (digest untouched). Allocates nothing (6.7.19).
 #
 # Implementation note
 # -------------------

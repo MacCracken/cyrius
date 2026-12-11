@@ -22,8 +22,9 @@
 #   tests/tcyr/crossos/net_connect_nb_eintr.tcyr — a connect left pending by a full loopback
 #     accept queue: a SIGALRM 100 ms into a 500 ms wait ends in TIMEOUT (not ERR), into a 5 s wait
 #     and a no-limit wait connects once the queue frees; 2^32 + 300 ms waits; 0 is one look;
-#     _net_wait_ms itself under the signal; and (every target) 2^32 + 100 ms against a closed port
-#     is the refusal — the Windows arm's WSAPoll cut it to 100 ms (cass is that row's leg). 19 rows.
+#     _net_wait_ms itself under the signal (no limit for -1 and for 2^62, above 10^12); and (every
+#     target) 2^32 + 100 ms against a closed port is the refusal — the Windows arm's WSAPoll cut it
+#     to 100 ms (cass is that row's leg). 20 rows.
 #
 # MUTATION LEDGER (6.7.19; each applied to a scratch copy of the tree, the gate run there, RED):
 #   M1 _tn_io_read_full without its `_tn_eintr(r) == 1 -> continue`   -> 4 TLS rows, x86 and a64
@@ -32,6 +33,8 @@
 #   M4 _net_wait_ms returning -EINTR (`if (r < 0)`)                     -> 8 connect rows, x86 and a64
 #   M5 net_connect_sa_nb back to its one raw poll(7) of timeout_ms      -> 6 connect rows x86, 5 a64
 #      (aarch64's poll is ppoll with a timespec built from all 64 bits: no 2^32 cut there)
+#   M6 _net_wait_ms without its `lim > _NET_WAIT_MS_MAX -> no limit` clamp -> the 2^62 row, x86 and
+#      a64 (2^62 x 10^6 wraps the deadline to "now": 0 at the first wake) (the 6.7.19 net review)
 #
 # Exit 0 green, 1 a failed row; a missing qemu-aarch64 SKIPs that leg by name (the native leg ran).
 set -u
@@ -68,14 +71,14 @@ _row() {
 
 echo "x86_64 (native):"
 _row "$CC" tests/tcyr/crossos/tls_native_io_eintr.tcyr 19 "" x86
-_row "$CC" tests/tcyr/crossos/net_connect_nb_eintr.tcyr 19 "" x86
+_row "$CC" tests/tcyr/crossos/net_connect_nb_eintr.tcyr 20 "" x86
 
 echo "aarch64 (qemu-aarch64):"
 if command -v qemu-aarch64 > /dev/null 2>&1; then
     if "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> "$T/cc_a64.err" && [ -s "$T/cc_a64" ]; then
         chmod +x "$T/cc_a64"
         _row "$T/cc_a64" tests/tcyr/crossos/tls_native_io_eintr.tcyr 19 qemu-aarch64 a64
-        _row "$T/cc_a64" tests/tcyr/crossos/net_connect_nb_eintr.tcyr 19 qemu-aarch64 a64
+        _row "$T/cc_a64" tests/tcyr/crossos/net_connect_nb_eintr.tcyr 20 qemu-aarch64 a64
     else
         echo "  FAIL: cannot cross-build src/main_aarch64.cyr: $(grep -m1 error "$T/cc_a64.err")"
         fails=$((fails + 1))
