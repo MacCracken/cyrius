@@ -79,4 +79,56 @@ var msg7 = "The quick brown fox jumps over the lazy dog and then som12345678";
 sha1(msg7, 64, digest);
 assert_eq(streq(_hex40(digest), "9a6a7301b3db304e0f397388eeea656a9ff72d62"), 1, "sha1(64-byte boundary)");
 
+# 6.7.19: sha1 hashes whole blocks where they lie and pads the last one or two in a stack buffer
+# (it copied the message into a heap buffer and took its schedule from the heap, never freed).
+# The lengths straddle both padding shapes (a tail of 0..55 bytes pads one block, 56..63 two)
+# and the whole-block walk; the expected digests are `sha1sum` of n bytes of 'a', and the
+# million-'a' one is the FIPS 180-4 long-message vector. CHANGELOG [6.7.19]
+test_group("sha1 6.7.19 — block and padding boundaries, allocation-free");
+
+# The digest of n bytes of 'a', as 40 hex characters.
+fn _sha1_a(n, out) {
+    var m = alloc(n + 1);
+    memset(m, 97, n);
+    sha1(m, n, out);
+    return _hex40(out);
+}
+
+assert_eq(streq(_sha1_a(56, digest), "c2db330f6083854c99d4b5bfb6e8f29f201be699"), 1,
+  "sha1(56 x a): two padding blocks");
+assert_eq(streq(_sha1_a(63, digest), "03f09f5b158a7a8cdad920bddc29b81c18a551f5"), 1, "sha1(63 x a)");
+assert_eq(streq(_sha1_a(65, digest), "11655326c708d70319be2610e8a57d9a5b959d3b"), 1,
+  "sha1(65 x a): one whole block + a 1-byte tail");
+assert_eq(streq(_sha1_a(119, digest), "ee971065aaa017e0632a8ca6c77bb3bf8b1dfc56"), 1, "sha1(119 x a)");
+assert_eq(streq(_sha1_a(120, digest), "f34c1488385346a55709ba056ddd08280dd4c6d6"), 1, "sha1(120 x a)");
+assert_eq(streq(_sha1_a(127, digest), "89d95fa32ed44a7c610b7ee38517ddf57e0bb975"), 1, "sha1(127 x a)");
+assert_eq(streq(_sha1_a(128, digest), "ad5b3fdbcb526778c2839d2f151ea753995e26a0"), 1,
+  "sha1(128 x a): two whole blocks, no tail");
+assert_eq(streq(_sha1_a(129, digest), "d96debf1bdcbc896e6c134ea76e8141f40d78536"), 1, "sha1(129 x a)");
+assert_eq(streq(_sha1_a(1000, digest), "291e9a6c66994949b57ba5e650361e98fc36b1ba"), 1, "sha1(1000 x a)");
+assert_eq(streq(_sha1_a(1000000, digest), "34aa973cd4c4daa4f61eeb2bdbad27316534016f"), 1,
+  "sha1(1,000,000 x a): the FIPS 180-4 long-message vector");
+
+# Bytes 0..255 then 0..43: the high bytes (0x80..0xFF) in every word position.
+var pat = alloc(300);
+var pi = 0;
+while (pi < 300) { store8(pat + pi, pi & 0xFF); pi = pi + 1; }
+sha1(pat, 300, digest);
+assert_eq(streq(_hex40(digest), "bf77ecf143ceb21f1676c34b8d89c8bb3c43cc4e"), 1, "sha1(bytes 0..255, 0..43)");
+
+# It allocates nothing: the heap is where it was, for a short, a two-block-padded and a long message.
+var big = alloc(1000);
+memset(big, 97, 1000);
+var hb = alloc_used();
+sha1("abc", 3, digest);
+sha1(big, 60, digest);
+sha1(big, 1000, digest);
+assert_eq(alloc_used() - hb, 0, "sha1 keeps no heap (it kept len + 9..72 + 640 bytes per call)");
+
+# A negative length is refused (-1) with the digest untouched: it wrote the pad byte in front of
+# its buffer.
+store8(digest, 0x5A);
+assert_eq(sha1("abc", 0 - 1, digest), 0 - 1, "sha1(len -1) returns -1");
+assert_eq(load8(digest), 0x5A, "... and leaves the digest untouched");
+
 var r = assert_summary();
