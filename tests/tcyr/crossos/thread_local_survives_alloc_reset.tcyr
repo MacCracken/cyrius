@@ -7,7 +7,7 @@
 # aarch64 and the Windows build (issues/2026-12-10-sigil-thread-local-block-does-not-survive-alloc-
 # reset.md). sigil's handle-less Poly1305 stream finds its state through a slot, so a program that reset
 # per request wrote key-derived bytes to an address out of the next request. The blocks are private
-# anonymous mappings now (thread_local_init on Linux, the Windows blocks carved from mappings of 64);
+# anonymous mappings now (thread_local_init on Linux, the Windows blocks carved 63 to a 64 KB mapping);
 # macOS, agnos and cx keep the main thread's slots in a static array and always passed R1-R2.
 #
 # THE ROWS
@@ -19,7 +19,7 @@
 #   R2  a reset and 1 MB planted where the heap restarts: the slot still reads 1234, a slot never
 #       written reads 0, and a store to the slot changes no planted word.
 #   W   (real threads) TSR_K workers each write their slot and wait. The main thread resets and
-#       plants over everything the heap held. 70 is past one 64-block Windows slab mapping and past the
+#       plants over everything the heap held. 70 is past one 63-block Windows slab mapping and past the
 #       first 64-entry arm64-macOS registry chunk, whose next chunk was heap (`_tls_grow`).
 #       W1  each worker's slot reads back what it wrote. Linux workers' blocks were heap
 #           (thread_create, CLONE_SETTLS), and so were Windows' and arm64 macOS's.
@@ -42,7 +42,7 @@ include "lib/thread_local.cyr"
 enum TlSurvive {
     TSR_PLANT = 1048576;   # bytes planted where the heap restarts: over every block the heap held
     TSR_WORD = 0x5A5A5A5A; # the planted word: no slot value
-    TSR_K = 70;            # workers: past a 64-block Windows slab mapping and a 64-entry registry chunk
+    TSR_K = 70;            # workers: past a 63-block Windows slab mapping and a 64-entry registry chunk
     TSR_WAIT = 20000;      # 1 ms naps before a wait is a FAIL, never a hang
 }
 
