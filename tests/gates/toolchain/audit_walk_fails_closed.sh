@@ -29,8 +29,10 @@
 #      no trailer. Every failure: ERRORS=1, TOTAL=0, the note names the file.
 #   B  walker × fake cyrdoc: control (exit = the undocumented count) · crash · hang · refusal
 #      · missing tool · an exit status that disagrees with the trailer · rc 0 with no trailer.
-#   C  walker × THIS tree's real cyrlint/cyrdoc: a >1028 KB non-bundle file is an ERROR (cyrlint's
-#      own rc-1 refusal); a trailing-whitespace file still counts 1 warning and a clean one 0
+#   C  walker × THIS tree's real cyrlint/cyrdoc: a file past the tools' 64 MiB ceiling is an ERROR
+#      (cyrlint's own rc-1 refusal; 6.7.19 — until then a >1028 KB file was, and C1b now pins that
+#      such a file is linted and formatted, not refused); a trailing-whitespace file still counts 1
+#      warning and a clean one 0
 #      (over-correction guard); cyrdoc counts an undocumented fn. (6.6.10) An EMPTY .cyr is a
 #      valid, empty module — clean in the fmt, lint AND doc walkers — while an UNREADABLE .cyr
 #      (mode 000; skipped by name under root) stays an error, and cyrdoc handed a DIRECTORY
@@ -41,7 +43,9 @@
 #      and dies on the three negative ones; the same root with the real cyrlint is GREEN; and
 #      the init-order row goes RED for a fake whose EVERY OTHER run reports a false positive
 #      and whose runs in between die — the count must come from the run that was verified.
-#   E  `cyrius audit` over the rekha shape: rc≠0, the file named, no "ok: lint clean"; a
+#   E  `cyrius audit` over a source the tools refuse (past the 64 MiB ceiling; rekha's 1.65 MB file
+#      until 6.7.19): rc≠0, the file named, no "ok: lint clean" — and (E1b) the 1 MB shape
+#      rekha's was now reads "ok: lint clean"; a
 #      clean project still reads "ok: lint clean" / "ok: docs complete" with rc 0; the same
 #      clean project with a crashing cyrdoc: rc≠0, the file named under docs, no
 #      "ok: docs complete".
@@ -72,6 +76,9 @@
 #   m15 (6.6.10) cyrdoc back on `n <= 0` + the file_exists probe                     C3, C5
 #   m16 (6.7.12) audit_fmt_walk back on the byte compare of `cyrfmt <file>`  G4, G7, G7b, G8
 #   m17 (6.7.12) _aw_fmt_verdict takes exit 1 alone as "needs reformatting"       G3, G7b
+#   m18 (6.7.19) cyrlint reads a file past its ceiling as empty (`n = 0` on -EFBIG)   C1, E1
+#   m19 (6.7.19) the pre-6.7.19 cyrlint (a fixed 1028 KB buffer)                 C0, C1b, E1b
+#   m20 (6.7.19) the pre-6.7.19 cyrfmt (a fixed 1028 KB buffer)                       C1b, E1b
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -214,23 +221,39 @@ C="$T/real"; mkdir -p "$C"
 printf '# clean\nfn clean(): i64 {\n    return 0;\n}\n' > "$C/clean.cyr"
 printf '# ws\nfn ws(): i64 {\n    return 0; \n}\n' > "$C/ws.cyr"
 : > "$C/empty.cyr"
-# 'GENERATED' but not the walker's AUTO-GE marker — rekha's header shape, so it is linted.
-awk 'BEGIN { print "# GENERATED, do not hand-edit"; for (i = 0; i < 40000; i++) print "var big_" i " = 1234567890;" }' > "$C/big.cyr"
-check "C0 (premise: big.cyr is past cyrlint's 1028 KB limit)" yes "$([ "$(wc -c < "$C/big.cyr")" -gt 1052672 ] && echo yes || echo no)"
+# 6.7.19: the file the real tools REFUSE is one past their 64 MiB ceiling (_MAX_FILE in
+# programs/cyrlint.cyr / cyrfmt.cyr; cyrdoc's is 64 MB too) — a header line, then a hole, so it
+# costs no disk. 'GENERATED' but not the walker's AUTO-GE marker (rekha's header shape), so it is
+# walked. Until 6.7.19 the tools read a fixed 1028 KB and refused big.cyr below (40,000 lines,
+# ~1.04 MB) — the size of rekha's fonts/face_data.cyr; C1b pins that it is now linted.
+CAP=$(sed -n 's/^var _MAX_FILE = \([0-9]*\);.*/\1/p' "$ROOT/programs/cyrlint.cyr" | head -1)
+check "C0 (premise: cyrlint's _MAX_FILE is the 64 MiB ceiling)" 67108864 "${CAP:-unreadable}"
+printf '# GENERATED, do not hand-edit\n' > "$C/huge.cyr"
+truncate -s $((${CAP:-67108864} + 1)) "$C/huge.cyr"
+check "   …huge.cyr is one byte past it" $((${CAP:-67108864} + 1)) "$(wc -c < "$C/huge.cyr" | tr -d ' ')"
 walk lint "$T/cyrlint" "$C" 0
 # 6.6.10: this row read "TOTAL=1 ERRORS=2" — it pinned cyrlint REFUSING the empty file
 # (`n <= 0` → "cannot read file", rc 1). An empty module is clean (cycc compiles it,
 # `cyaudit vet` passes it); only a file that cannot be READ is an error.
-check "C1 real cyrlint: 1 warning counted, the >1028 KB file is an ERROR, the empty file is clean" "TOTAL=1 ERRORS=1" "$(counts)"
-check "   …the too-large refusal is named" yes "$(named "$C/big.cyr" "exit 1")"
+check "C1 real cyrlint: 1 warning counted, the file past the ceiling is an ERROR, the empty file is clean" "TOTAL=1 ERRORS=1" "$(counts)"
+check "   …the too-large refusal is named" yes "$(named "$C/huge.cyr" "exit 1")"
 check "   …the empty file is NOT an error" no "$(named "$C/empty.cyr" "exit")"
+# C1b (6.7.19): a file past the OLD 1028 KB read buffer is read WHOLE — linted and format-checked,
+# never refused. RED against the pre-6.7.19 tools (each refused it: rc 1, an ERROR).
+BG="$T/bigonly"; mkdir -p "$BG"
+awk 'BEGIN { print "# GENERATED, do not hand-edit"; for (i = 0; i < 40000; i++) print "var big_" i " = 1234567890;" }' > "$BG/big.cyr"
+check "C1b (premise: big.cyr is past the pre-6.7.19 1028 KB buffer)" yes "$([ "$(wc -c < "$BG/big.cyr")" -gt 1052672 ] && echo yes || echo no)"
+walk lint "$T/cyrlint" "$BG" 0
+check "   …real cyrlint LINTS it: clean, no error" "TOTAL=0 ERRORS=0" "$(counts)"
+build_one "$ROOT/programs/cyrfmt.cyr" "$T/cyrfmt_real"
+walk fmt "$T/cyrfmt_real" "$BG" 0
+check "   …real cyrfmt FORMAT-CHECKS it: canonical, no error" "TOTAL=0 ERRORS=0" "$(counts)"
 D2="$T/docs"; mkdir -p "$D2"
 printf '# has a doc\nfn a(): i64 { return 0; }\nfn b(): i64 { return 0; }\n' > "$D2/d.cyr"
 walk doc "$T/cyrdoc" "$D2" 0
 check "C2 real cyrdoc: the undocumented fn is counted and the run is trusted" "TOTAL=1 ERRORS=0" "$(counts)"
 
 # C3-C5 (6.6.10): an empty file is clean in all three walkers; an unreadable one is not.
-build_one "$ROOT/programs/cyrfmt.cyr" "$T/cyrfmt_real"
 E="$T/emptyonly"; mkdir -p "$E"; : > "$E/empty.cyr"
 walk fmt "$T/cyrfmt_real" "$E" 0
 check "C3 real cyrfmt on an EMPTY .cyr: clean" "TOTAL=0 ERRORS=0" "$(counts)"
@@ -284,7 +307,7 @@ check "D1 killed-after-'0 warnings': the suite exits non-zero" yes "$([ "$DRC" -
 check "   …row '$ROW1' is RED" yes "$(row FAIL "$ROW1")"
 check "   …row '${ROW2%%(*}' is RED" yes "$(row FAIL "$ROW2")"
 check "   …row '${ROW3%%(*}' is RED" yes "$(row FAIL "$ROW3")"
-fake k_refuse 'echo "=== cyrlint: $1 ==="; echo "cyrlint: file too large to lint (>1028KB)"; exit 1'
+fake k_refuse 'echo "=== cyrlint: $1 ==="; echo "cyrlint: file too large to lint (>64MB)"; exit 1'
 drive "$T/k_refuse"
 check "D2 a refusing cyrlint: the suite exits non-zero" yes "$([ "$DRC" -ne 0 ] && [ "$DRC" -ne 124 ] && echo yes || echo no)"
 check "   …row '$ROW1' is RED" yes "$(row FAIL "$ROW1")"
@@ -321,7 +344,7 @@ drive "$T/cyrlint"
 check "D4 positive control: the real cyrlint, same root — GREEN" "0" "$DRC"
 check "   …all three rows PASS" "yes yes yes" "$(row PASS "$ROW1") $(row PASS "$ROW2") $(row PASS "$ROW3")"
 
-# ── E — `cyrius audit` over the rekha shape ──────────────────────────────────────────
+# ── E — `cyrius audit` over a source the tools refuse (rekha's shape until 6.7.19) ────────────
 B="$T/bin"; mkdir -p "$B" "$T/hh"
 build_one "$ROOT/cbt/cyrius.cyr" "$B/cyrius"
 build_one "$ROOT/programs/cyrfmt.cyr" "$B/cyrfmt"
@@ -336,11 +359,17 @@ printf '# ok\nfn main(): i64 {\n    return 0;\n}\n' > "$P/src/main.cyr"
 audit "$P"
 check "E0 control: a clean project reads 'ok: lint clean'" yes "$(grep -qF 'ok: lint clean' "$T/a.out" && echo yes || echo no)"
 check "   …and 'ok: docs complete', rc 0" "yes 0" "$(grep -qF 'ok: docs complete' "$T/a.out" && echo yes || echo no) $ARC"
-cp "$C/big.cyr" "$P/src/face_data.cyr"
+cp "$C/huge.cyr" "$P/src/face_data.cyr"
 audit "$P"
-check "E1 rekha shape: cyrius audit exits non-zero" yes "$([ "$ARC" -ne 0 ] && [ "$ARC" -ne 124 ] && echo yes || echo no)"
+check "E1 a source past the 64 MiB ceiling: cyrius audit exits non-zero" yes "$([ "$ARC" -ne 0 ] && [ "$ARC" -ne 124 ] && echo yes || echo no)"
 check "   …and never says 'ok: lint clean'" no "$(grep -qF 'ok: lint clean' "$T/a.out" && echo yes || echo no)"
 check "   …and names the file it did not lint" yes "$(grep -qF 'src/face_data.cyr: ' "$T/a.out" && echo yes || echo no)"
+rm -f "$P/src/face_data.cyr"
+# E1b (6.7.19): rekha's actual shape — a ~1 MB generated file, refused by the 1028 KB tools — is
+# linted now: the audit says "ok: lint clean" over it. RED against the pre-6.7.19 cyrlint.
+cp "$BG/big.cyr" "$P/src/face_data.cyr"
+audit "$P"
+check "E1b the ~1 MB shape rekha's file had: 'ok: lint clean', and the file is not named as an error" "yes no" "$(grep -qF 'ok: lint clean' "$T/a.out" && echo yes || echo no) $(grep -qF 'src/face_data.cyr: ' "$T/a.out" && echo yes || echo no)"
 rm -f "$P/src/face_data.cyr"
 cp "$B/cyrdoc" "$T/cyrdoc.real"
 printf '#!/bin/sh
