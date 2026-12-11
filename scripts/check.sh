@@ -2046,6 +2046,12 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_tls_deadline.sh"
 # qemu-aarch64 (SKIP by name without it); pi / ecb / ach run them in the cross-OS leg. Ledger in header.
 _chk_gate "$ROOT/tests/gates/platform/io_eintr_retried.sh"
 
+# 6.7.19 — every fn lib/ defines more than once (a target peer: alloc_*, syscalls_*, args / async /
+# process / sync / thread, an #ifdef arm) declares one return type: an untyped peer changed overload
+# dispatch on its target only (`println(sys_write(..))` / `println(alloc_used() - b)` read the count
+# as an address on Windows / macOS). Static; target_peers_return_i64.tcyr runs it on the hosts.
+_chk_gate "$ROOT/tests/gates/platform/target_peer_return_types_agree.sh"
+
 # 6.6.7 — a REFUSED MAPPING is 0 from fl_alloc (never a store through -ENOMEM), and PE
 # alloc_init aborts loudly on a refused VirtualAlloc like its Linux/macOS peers. Axis 2 is the
 # arena refill under `ulimit -v`, which the crossos .tcyr cannot reach portably.
