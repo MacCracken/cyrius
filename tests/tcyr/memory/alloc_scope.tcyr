@@ -307,6 +307,25 @@ fn _as_sb_realloc(state, old_ptr, old_size, new_size): i64 {
 }
 fn _as_sb_reset(state): i64 { _as_sb_off = 128; return 0; }
 
+# arena_new(1000) inside a scope of `al` (made by the caller, so its own state is not counted):
+# alloc_used() moves by the header and the chunk where the scope's allocator passes them on to
+# the global heap, by 0 where an arena serves them; alloc_scope_used() reads 56 + 1016 either way.
+fn _as_arena_in(al, n_used, n_scope): i64 {
+    var global = 1;
+    if (allocator_alloc_fn(al) == &arena_alloc) { global = 0; }
+    var u0 = alloc_used();
+    alloc_push(al);
+    var a = arena_new(1000);
+    var su = alloc_scope_used();
+    alloc_pop();
+    var du = alloc_used() - u0;
+    assert_neq(a, 0, n_scope);
+    _as_used_eq(du, (56 + 1016) * global, n_used);
+    assert_eq(su, 56 + 1016, n_scope);
+    assert_neq(arena_alloc(a, 1000), 0, n_scope);
+    return 0;
+}
+
 fn _as_poison_rows(): i64 {
     # poison_alloc's blocks sit on the poison live list until alloc_reset / poison_forget_all;
     # a scope's reset would re-issue one still listed. They come from the global heap.
@@ -335,10 +354,24 @@ fn _as_poison_rows(): i64 {
     var u0 = alloc_used();
     alloc_push(sal);
     var a2 = arena_new(64);
+    var su2 = alloc_scope_used();
     alloc_pop();
     assert_eq(a2, &_as_sb + 128, "arena_new inside a static-buffer scope: the header is the scope's first block");
     assert_eq(alloc_used() - u0, 0, "alloc_used() did not move (nothing read the 0xFF bytes before it)");
+    assert_eq(su2, 56 + 80, "alloc_scope_used(): the 56-byte header and the 64 + 16 chunk, as without poison");
     assert_neq(arena_alloc(a2, 16), 0, "and the arena serves");
+
+    # An arena made inside a scope whose allocator reaches the global heap: alloc_used() and
+    # alloc_scope_used() move by the non-poison 56 + 1016 in both builds (under CYRIUS_POISON the
+    # header is larger and was counted 8 bytes high).
+    _as_arena_in(default_alloc(), "arena_new(1000) in a default_alloc() scope: alloc_used() += 56 + 1016",
+      "arena_new(1000) in a default_alloc() scope: alloc_scope_used() == 56 + 1016, and it serves");
+    _as_arena_in(bump_allocator(), "arena_new(1000) in a bump_allocator() scope: alloc_used() += 56 + 1016",
+      "arena_new(1000) in a bump_allocator() scope: alloc_scope_used() == 56 + 1016, and it serves");
+    _as_arena_in(test_allocator(), "arena_new(1000) in a test_allocator() scope: alloc_used() += 56 + 1016",
+      "arena_new(1000) in a test_allocator() scope: alloc_scope_used() == 56 + 1016, and it serves");
+    _as_arena_in(arena_allocator(4096), "arena_new(1000) in an arena scope: alloc_used() += 0",
+      "arena_new(1000) in an arena scope: alloc_scope_used() == 56 + 1016, and it serves");
 
     # The guide's way to poison a scope: push poison_allocator_over(the scope's allocator). A
     # write one byte past a block the library allocated inside it is found.

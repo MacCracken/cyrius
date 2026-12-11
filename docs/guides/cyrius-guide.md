@@ -6580,7 +6580,9 @@ allocators into poisoning ones (6.6.18, P6):
 - **Arenas under poison** run their bookkeeping on the request, so `arena_used` /
   `arena_remaining` and every accept / refuse decision are the non-poison values, but an arena
   never re-issues an address after `arena_reset` — do not assert pointer identity across a reset
-  in a fuzz harness.
+  in a fuzz harness. Its header is 64 bytes, not 56: `alloc_used()` and, inside an `alloc_push`
+  scope, `alloc_scope_used()` give the 8 back (6.7.19), but a scope's own allocator sees the
+  64-byte request — an arena scope's `arena_used` reads 8 more per `arena_new` made inside it.
 - **NOT covered:** a read that jumps a whole redzone into a live neighbour, a read past a logical
   bound inside one allocation, stack and static memory, agnos and cx. There are no guard pages.
 
