@@ -53,8 +53,8 @@ runprobe() {
     printf '%s\n%s\n' "$PRE" "$1" > "$D/p.cyr"
     "$CC" < "$D/p.cyr" > "$D/p.bin" 2>/dev/null
     chmod +x "$D/p.bin" 2>/dev/null
-    timeout 30 "$D/p.bin" >/dev/null 2>&1
-    echo $?
+    r=0; timeout 30 "$D/p.bin" >/dev/null 2>&1 || r=$?
+    echo "$r"
 }
 
 # ── AXIS 1: the filed repro. 139 = SIGSEGV (the bug), 42 = fixed.
@@ -116,16 +116,16 @@ r = main();
 syscall(60, r);
 EOF
     "$D/cybs" < "$D/clob.cyr" > "$D/cb.bin" 2>/dev/null; chmod +x "$D/cb.bin" 2>/dev/null
-    timeout 30 "$D/cb.bin" >/dev/null 2>&1
-    check "cybs: sentinel intact (9 = clobbered)" 42 "$?"
+    r=0; timeout 30 "$D/cb.bin" >/dev/null 2>&1 || r=$?
+    check "cybs: sentinel intact (9 = clobbered)" 42 "$r"
     "$CC" < "$D/clob.cyr" > "$D/cc.bin" 2>/dev/null; chmod +x "$D/cc.bin" 2>/dev/null
-    timeout 30 "$D/cc.bin" >/dev/null 2>&1
-    check "cycc: sentinel intact" 42 "$?"
+    r=0; timeout 30 "$D/cc.bin" >/dev/null 2>&1 || r=$?
+    check "cycc: sentinel intact" 42 "$r"
     # And prove the gate can SEE the bad form: the bare `[5]` must clobber under cybs.
     sed 's/^var probe: i64\[5\];$/var probe[5];/' "$D/clob.cyr" > "$D/bare.cyr"
     "$D/cybs" < "$D/bare.cyr" > "$D/bb.bin" 2>/dev/null; chmod +x "$D/bb.bin" 2>/dev/null
-    timeout 30 "$D/bb.bin" >/dev/null 2>&1
-    check "bare [5] DOES clobber under cybs (proves this axis works)" 9 "$?"
+    r=0; timeout 30 "$D/bb.bin" >/dev/null 2>&1 || r=$?
+    check "bare [5] DOES clobber under cybs (proves this axis works)" 9 "$r"
 fi
 
 # ── AXIS 4: structural. The declaration must stay typed, and the vtable must not go

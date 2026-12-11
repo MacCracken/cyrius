@@ -224,8 +224,7 @@ EOF
 
 "$ROOT/build/cycc" < "$TMP/probe.cyr" > "$TMP/good" 2> "$TMP/good.err" || fail "probe build against the real stdlib"
 chmod +x "$TMP/good"
-run_bounded "$TMP/good"
-gr=$?
+gr=0; run_bounded "$TMP/good" || gr=$?
 [ "$gr" != "124" ] || fail "the pinned race probe HUNG (60 s) against the SHIPPED freelist — a lock is taken and not released; see axis E"
 [ "$gr" = "0" ] || fail "pinned race probe found corruption against the SHIPPED freelist (exit=$gr) — the lock is not holding"
 
@@ -242,8 +241,7 @@ nstrip=$(grep -c '# stripped' "$TMP/mut/lib/freelist.cyr")
 cp "$TMP/probe.cyr" "$TMP/mut/probe.cyr"
 ( cd "$TMP/mut" && "$ROOT/build/cycc" < probe.cyr > mut.bin 2> mut.err ) || fail "probe build against the stripped stdlib"
 chmod +x "$TMP/mut/mut.bin"
-run_bounded "$TMP/mut/mut.bin"
-mr=$?
+mr=0; run_bounded "$TMP/mut/mut.bin" || mr=$?
 [ "$mr" != "0" ] || fail "the pinned probe PASSED against a freelist with the lock stripped out — the gate cannot see the race it exists to catch (vacuous)"
 
 echo "PASS: freelist thread-safety (single _threads_active owner, 4 backends arm it, fl_alloc/fl_free/fl_init locked, all $nsites lock sites gated, pinned probe green on real stdlib and RED on a lock-stripped copy)"
