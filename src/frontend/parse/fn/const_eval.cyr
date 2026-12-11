@@ -347,7 +347,13 @@ fn _ce_factor(S): i64 {
     if (t == 169) { _ce_ti = _ce_ti + 1; _ce_k = 3; return 1; }   # true (6.7.3) — kind 3, a bool
     if (t == 170) { _ce_ti = _ce_ti + 1; _ce_k = 3; return 0; }   # false
     if (t == 61) { var fv = FLIT_NUM(TOKVAL(S, _ce_ti)); _ce_ti = _ce_ti + 1; _ce_k = 1; return fv; }
-    if (t == 30) { var sv = TOKVAL(S, _ce_ti); _ce_ti = _ce_ti + 1; _ce_k = 2; return sv; }
+    if (t == 30) {
+        var sv = TOKVAL(S, _ce_ti);
+        _ce_ti = _ce_ti + 1;
+        if (_strjoin_at(S, _ce_ti) == 1) { _ce_bad(S, _strjoin_msg(), 171); return 0; }   # 6.7.19 (D1 / a2)
+        _ce_k = 2;
+        return sv;
+    }
     if (t == 10) {
         if (_tup_commas(S, _ce_ti) > 0) {   # 6.7.7 (B4, R5): `const C = (1, 2);`, a literal in a const fn
             _ce_bad(S, "a tuple in a const context - a const is one value (take a tuple at run time: `var t = ( .. );`)", 95);

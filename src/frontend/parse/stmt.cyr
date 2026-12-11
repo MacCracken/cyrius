@@ -860,6 +860,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
         # dll name (ignored for v5.4.6)
         if (PEEKT(S) != 30) { ERR_EXPECT(S, 30); }
         STI(S, GTI(S) + 1);
+        _strjoin_refuse(S);   # 6.7.19: an unjoined `"a" + "b"` (an attribute line's end stops a join)
         if (PEEKT(S) != 31) { ERR_EXPECT(S, 31); }
         STI(S, GTI(S) + 1);
         # symbol name
@@ -868,6 +869,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
         var pe_soff = pe_sv >> 32;
         _pe_pending_imp_add(S, S + 0x21A000 + pe_soff);
         STI(S, GTI(S) + 1);
+        _strjoin_refuse(S);   # 6.7.19
         if (PEEKT(S) != 11) { ERR_EXPECT(S, 11); }
         STI(S, GTI(S) + 1);
         if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }

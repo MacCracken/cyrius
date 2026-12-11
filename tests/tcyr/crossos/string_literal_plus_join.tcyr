@@ -1,0 +1,94 @@
+# string_literal_plus_join.tcyr — 6.7.19 (the user's D1, 2026-12-11): string literals joined by `+` are ONE literal.
+#
+# `"ab" + "c"` is the bytes of each piece in order, one NUL and one intern: byte-identical to `"abc"` AND the same
+# pointer. Spaces, tabs, CR, LF and `#` comments may sit between a piece, the `+` and the next piece (a1); the `+` may
+# end a line or begin the next. Each piece is complete before it joins, so an escape never crosses a boundary, and
+# `\<LF>` keeps its LF inside its piece (6.5.18). Until 6.7.19 `"ab" + "c"` compiled as the SUM OF TWO ADDRESSES.
+# The lexer does the join (src/frontend/lex/lex.cyr `_lex_str_join`), so every target inherits it: this file is in
+# crossos/ so ecb / ach / cass / pi run it, and the gate tests/gates/frontend/string_literal_plus_join.sh runs the
+# diagnostics, the stops (an include boundary, an attribute word, an attribute line's end) and the refusal of an
+# unjoined `"a" + "b"` (a2) on x86_64, aarch64, cx and PE.
+#
+# Rows: p1 one line, p2 `+` ending the line, p3 CR LF TAB between (raw bytes in this file), p4 `+` leading the next
+# line, p5 three pieces, p6 empty pieces, p7 comments (trailing the `+` line, on a line of their own, before the `+`),
+# p8 escapes on either side of a boundary (\0 \n \x41 \u{1F600} \" and `\<LF>`), p9 a join in a call argument and in
+# a return, p10 a global initializer, a const and a one-line #assert message, p11 an #ifdef arm between pieces joins
+# with the TAKEN arm (on aarch64 the preprocessor leaves a `#@a+` marker line there, a comment to the lexer), p12
+# `"abc" + 1` is still a pointer offset and `"a" + 'b'` (a char) still pointer + 98, p13 no spaces, a `+` inside a
+# piece, a join compared with `==`.
+include "lib/assert.cyr"
+include "lib/string.cyr"
+
+# byte-exact (the length and every byte, the NUL included) and the same pointer as `want` (one intern)
+fn same(p, want, n, name): i64 {
+    assert_eq(memeq(p, want, n + 1), 1, name);
+    assert_eq(p, want, name);
+    return 0;
+}
+
+# p1 / p2 / p3 / p4
+same("ab" + "c", "abc", 3, "p1 one line");
+same("ab" +
+  "c", "abc", 3, "p2 + ending the line");
+same("ab"
+	+ "c", "abc", 3, "p3 CR LF TAB between");   #skip-lint (the TAB is the row)
+same("ab"
+  + "c", "abc", 3, "p4 + leading the next line");
+# p5 / p6
+same("a" + "b" + "c", "abc", 3, "p5 three pieces");
+same("" + "abc" + "", "abc", 3, "p6 empty pieces around");
+same("" + "", "", 0, "p6 two empty pieces");
+assert_eq(strlen("" + "x" + ""), 1, "p6 strlen of an empty-wrapped piece");
+# p7
+same("ab" +   # a comment trailing the `+` line
+  "c", "abc", 3, "p7 comment after the +");
+same("ab" +
+  # a comment on a line of its own
+  "c", "abc", 3, "p7 comment on its own line");
+same("ab"   # a comment before the `+`
+  + "c", "abc", 3, "p7 comment before the +");
+# p8 — each piece's escapes resolve inside it
+same("a\0" + "b", "a\0b", 3, "p8 \\0 ending the first piece");
+same("a" + "\0b", "a\0b", 3, "p8 \\0 opening the second piece");
+same("x\n" + "y", "x\ny", 3, "p8 \\n ending the first piece");
+same("x" + "\ny", "x\ny", 3, "p8 \\n opening the second piece");
+same("\x41" + "B", "AB", 2, "p8 \\x41 ending the first piece");
+same("B" + "\x41", "BA", 2, "p8 \\x41 opening the second piece");
+same("\u{1F600}" + "!", "\u{1F600}!", 5, "p8 \\u{1F600} ending the first piece");
+same("!" + "\u{1F600}", "!\u{1F600}", 5, "p8 \\u{1F600} opening the second piece");
+same("say \"" + "hi\"", "say \"hi\"", 8, "p8 an escaped quote on each side");
+same("a\
+" + "b", "a\nb", 3, "p8 \\<LF> keeps its LF inside its piece");
+# p9
+assert_eq(strlen("0123456789" +
+    "0123456789" +
+    "0123456789"), 30, "p9 a join in a call argument");
+fn ret_join(): i64 { return "re" + "t"; }
+same(ret_join(), "ret", 3, "p9 a join in a return");
+# p10
+var GJ = "glo" +
+    "bal";
+same(GJ, "global", 6, "p10 a global initializer");
+const CJ = "con" + "st";
+same(CJ, "const", 5, "p10 a const");
+#assert 1 == 1, "a one-line " + "#assert message"
+# p11
+var ARMJ = "x" +
+#ifdef CYRIUS_ARCH_AARCH64
+    "a64";
+#else
+    "other";
+#endif
+#ifdef CYRIUS_ARCH_AARCH64
+same(ARMJ, "xa64", 4, "p11 an #ifdef arm between pieces (aarch64)");
+#else
+same(ARMJ, "xother", 6, "p11 an #ifdef arm between pieces");
+#endif
+# p12
+assert_eq(load8("abc" + 1), 98, "p12 \"abc\" + 1 is still a pointer offset");
+assert_eq("a" + 'b', "a" + 98, "p12 a char literal never joins");
+# p13
+same("ab"+"c", "abc", 3, "p13 no spaces");
+same("a+" + "+b", "a++b", 4, "p13 a + inside a piece");
+assert_eq("ab" + "c" == "abc", 1, "p13 a join compared with ==");
+var r = assert_summary();

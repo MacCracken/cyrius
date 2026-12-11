@@ -67,7 +67,12 @@ fn _assert_end(S, pw): i64 {
 fn _assert_tail(S, rep): i64 {
     var ln = GTLINE(S, GTI(S) - 1);
     var m = 0;
-    if (PEEKT(S) == 30) { ln = _str_end_line(S, GTI(S)); STI(S, GTI(S) + 1); m = 1; }
+    if (PEEKT(S) == 30) {
+        ln = _str_end_line(S, GTI(S));
+        STI(S, GTI(S) + 1);
+        m = 1;
+        ln = _asrt_unjoined(S, rep, ln);   # 6.7.19
+    }
     var blk = _asrt_in_blk(S);
     var t = PEEKT(S);
     if (t == 5) { STI(S, GTI(S) + 1); return 0; }
@@ -81,20 +86,40 @@ fn _assert_tail(S, rep): i64 {
     return r;
 }
 # The line the string token `ti` ends on: its first line (the token's) plus the line breaks inside it, a raw LF or
-# `\<LF>`. A message spanning lines ends on its last: `"multi<LF>line" junk` has `junk` on the message's line.
+# `\<LF>`. A message spanning lines ends on its last: `"multi<LF>line" junk` has `junk` on the message's line. A
+# literal joined by `+` ends on its last piece's line (6.7.19: `_str_tok_end`).
 fn _str_end_line(S, ti): i64 {
-    var p = GTOFF(S, ti) + 1;
-    var bl = GBL(S);
+    var p = GTOFF(S, ti);
+    var e = _str_tok_end(S, ti);
     var ln = GTLINE(S, ti);
-    while (p < bl) {
-        var c = load8(S + 0x459D000 + p);
-        if (c == 34) { return ln; }
-        if (c == 10) { ln = ln + 1; }
-        if (c == 92) {
-            p = p + 1;
-            if (load8(S + 0x459D000 + p) == 10) { ln = ln + 1; }
-        }
+    while (p < e) {
+        if (load8(S + 0x459D000 + p) == 10) { ln = ln + 1; }
         p = p + 1;
+    }
+    return ln;
+}
+# The offset just past string token `ti`'s closing quote: its LAST piece's when the lexer joined pieces by `+` (the
+# user's D1). A later piece is the token's iff it opens before the next token (a piece left unjoined IS the next
+# token), so the scan is bounded there and needs no attribute-line state. CHANGELOG [6.7.19]
+fn _str_tok_end(S, ti): i64 {
+    var nx = GTOFF(S, ti + 1);
+    var q = _ssn_tok_end(S, ti, GTOFF(S, ti), nx);
+    var jq = _lex_join_scan(S, q, nx, 0);
+    while (jq >= 0) {
+        q = _ssn_tok_end(S, ti, jq, nx);
+        jq = _lex_join_scan(S, q, nx, 0);
+    }
+    return q;
+}
+# 6.7.19 — a message `"m" +` whose next piece the lexer did not join (the attribute line's end stops a join: the
+# user's D1 / a1) is refused once (`rep` 1: PARSE_STMT's arm), and every `+ "piece"` is stepped by both passes, so
+# the line after it is not read as a statement of its own. The line the last piece ends on. CHANGELOG [6.7.19]
+fn _asrt_unjoined(S, rep, ln): i64 {
+    if (_strjoin_at(S, GTI(S)) == 0) { return ln; }
+    if (rep == 1) { _strjoin_err(S); }
+    while (_strjoin_at(S, GTI(S)) == 1) {
+        ln = _str_end_line(S, GTI(S) + 1);
+        STI(S, GTI(S) + 2);
     }
     return ln;
 }

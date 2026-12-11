@@ -1976,6 +1976,7 @@ fn _lex_die(S, p, msg): i64 {
 # `_lex_err_head` reads the current line. Kept out of LEX (the cybs per-fn cap).
 # CHANGELOG [6.6.12]
 fn _lex_unterm_str(S, p, sline): i64 {
+    if (_lex_jq > 0) { p = _lex_jq; sline = _lex_jl; }   # a joined piece: its own quote and line. CHANGELOG [6.7.19]
     SCLINE(S, sline);
     _lex_die(S, p, "unterminated string literal");
     return 0;
@@ -2014,6 +2015,75 @@ fn _lex_str_lf(S, q, sline): i64 {
     SCLINE(S, GCLINE(S) + 1);
     if (_lex_fmark_line(S, q) == 1) { _lex_unterm_str(S, _tok_start, sline); }
     return 0;
+}
+
+# ⛔ 6.7.19 (the user's D1, 2026-12-11) — STRING LITERALS JOINED BY `+` ARE ONE LITERAL. `"ab" + "c"` is the bytes of
+# each piece in order, one NUL and one intern: the same pointer as `"abc"`. At a piece's closing quote (`q`, just past
+# it) LEX asks this whether another piece follows: spaces, tabs, CR, LF and `#` comments, ONE plain `+` (`+%`, `+=`,
+# `++` are not), then a `"`. A piece is complete before it joins, so an escape never crosses a boundary. The scan STOPS
+# (no join) at an include boundary (a `#@file` marker line: the included file's `"a" +` never takes the includer's
+# `"b"`), at an attribute word, and, when the literal OPENED (`sline`, its first piece's line) on the line LEX last
+# emitted an attribute token on (`_lex_attr_line`), at any LF: that line's end, even when a piece spans a raw LF so
+# its closing quote sits a line later (a1). On no join it returns `q` and LEX's own arms count the LFs; on a join
+# it commits the LFs it crossed and returns the offset just past the next piece's opening quote, which becomes the
+# unterminated-literal report's position and line (`_lex_jq` / `_lex_jl`) while the token keeps the first piece's
+# (`_tok_start`, LEX's `sline`). Kept out of LEX (the cybs per-fn cap). A `"a" + "b"` left unjoined is refused by
+# the parser (`_strjoin_err`). CHANGELOG [6.7.19]
+var _lex_attr_line = 0;   # the line LEX last emitted an attribute token on (lines start at 1)
+var _lex_jgo = 0;         # 1 iff the last `_lex_str_join` joined
+var _lex_jq = 0;          # the opening quote of the joined piece being lexed, else 0
+var _lex_jl = 0;          # that piece's line
+var _lex_jnl = 0;         # the LFs the last `_lex_join_scan` crossed
+fn _lex_str_join(S, q, bl, sline): i64 {
+    var attr = 0;
+    if (sline == _lex_attr_line) { attr = 1; }
+    var e = _lex_join_scan(S, q, bl, attr);
+    if (e < 0) {
+        _lex_jgo = 0;
+        _lex_jq = 0;
+        return q;
+    }
+    SCLINE(S, GCLINE(S) + _lex_jnl);
+    _lex_jgo = 1;
+    _lex_jq = e;
+    _lex_jl = GCLINE(S);
+    return e + 1;
+}
+# The scan itself, without effects: from `q` (just past a piece's closing quote) to below `bl`, the offset of the next
+# piece's opening quote, or -1 (no join). `attr` 1 stops it at a LF. `_lex_jnl` = the LFs it crossed. The parser's
+# re-reads of a string token's source (`_str_tok_end`, `_src_span_nm`) pass the next token's offset as `bl`: a piece
+# the lexer did not join is that next token. CHANGELOG [6.7.19]
+fn _lex_join_scan(S, q, bl, attr): i64 {
+    var b = S + 0x459D000;
+    var plus = 0;
+    var nl = 0;
+    var e = q;
+    while (e < bl) {
+        var c = load8(b + e);
+        if (c == 34) {
+            if (plus == 0) { return 0 - 1; }
+            _lex_jnl = nl;
+            return e;
+        }
+        if (c == 43) {
+            if (plus == 1) { return 0 - 1; }
+            plus = 1;
+            e = e + 1;
+        }
+        elif (c == 10) {
+            if (attr == 1) { return 0 - 1; }
+            nl = nl + 1;
+            e = e + 1;
+        }
+        elif (c == 32 || c == 9 || c == 13) { e = e + 1; }
+        elif (c == 35) {
+            if (LEXATTRWORD(b, e, bl) != 0) { return 0 - 1; }
+            if (_lex_fmark_line(S, e) == 1) { return 0 - 1; }
+            while (e < bl && load8(b + e) != 10) { e = e + 1; }
+        }
+        else { return 0 - 1; }
+    }
+    return 0 - 1;
 }
 
 # Byte `c` as two lowercase hex digits on stderr.
@@ -2397,6 +2467,7 @@ fn LEX(S): i64 {
                 var atk = LEXATTRWORD(S + 0x459D000, p, bl);
                 if (atk != 0) {
                     ADDTOK(S, atk >> 4, 0);
+                    _lex_attr_line = GCLINE(S);   # `_lex_str_join`'s attribute-line stop. CHANGELOG [6.7.19]
                     p = p + 1 + (atk & 15);
                     continue;
                 }
@@ -2649,7 +2720,7 @@ fn LEX(S): i64 {
                                                                                                                                         }
                                                                                                                                         if (sgo == 1) {
                                                                                                                                             var sc = load8(S + 0x459D000 + p);
-                                                                                                                                            if (sc == 34) { p = p + 1; sgo = 0; }
+                                                                                                                                            if (sc == 34) { p = _lex_str_join(S, p + 1, bl, sline); sgo = _lex_jgo; }   # `"a" + "b"`: _lex_str_join. CHANGELOG [6.7.19]
                                                                                                                                             else {
                                                                                                                                                 # A `\` that is the LAST byte escapes nothing: kept raw, so the EOF check above
                                                                                                                                                 # reports the unterminated string instead of reading past the buffer. CHANGELOG [6.6.12]
