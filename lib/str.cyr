@@ -118,7 +118,13 @@ fn println_str(s: Str): i64 {
 # string carrying user input or kernel-audit text. Closes
 # the agnosys 1.1.12 follow-up "JSON escaping" item filed
 # at v5.10.7.
+#
+# A 0 `s` is JSON `null`, as a NULL is for str_builder_add_json_cstr: a
+# `#derive(Serialize)` Str field a document lacked is 0, and the escaper read
+# str_data(0) (SIGSEGV). issues/2026-11-11-derive-writer-faults-on-a-zero-str-
+# field.md, CHANGELOG [6.7.19]
 fn str_builder_add_json_str(sb, s: Str): i64 {
+    if (s == 0) { return str_builder_add_cstr(sb, "null"); }
     str_builder_putc(sb, 34);                # opening "
     var data = str_data(s);
     var slen = str_len(s);

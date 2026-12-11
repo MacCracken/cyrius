@@ -70,6 +70,22 @@ str_builder_add_cstr(sb, "world");
 var built = str_builder_build(sb);
 assert_eq(str_eq(built, str_from("hello world")), 1, "builder");
 
+# 6.7.19 — a 0 Str is JSON `null`, as a NULL is for str_builder_add_json_cstr (it read str_data(0)).
+test_group("str_builder_add_json_str");
+var jsb = str_builder_new();
+str_builder_add_cstr(jsb, "[");
+str_builder_add_json_str(jsb, 0);
+str_builder_add_cstr(jsb, ",");
+str_builder_add_json_str(jsb, str_from("a\"b"));
+str_builder_add_cstr(jsb, ",");
+str_builder_add_json_str(jsb, str_from("null"));
+str_builder_add_cstr(jsb, ",");
+str_builder_add_json_cstr(jsb, 0);
+str_builder_add_cstr(jsb, "]");
+assert_eq(str_eq(str_builder_build(jsb), str_from("[null,\"a\\\"b\",\"null\",null]")), 1,
+  "add_json_str: 0 is null (as add_json_cstr's NULL); a Str holding null is quoted");
+assert_eq(str_builder_add_json_str(str_builder_new(), 0), 0, "add_json_str(sb, 0) returns 0");
+
 test_group("str_join");
 var jv = vec_new();
 vec_push(jv, str_from("x"));

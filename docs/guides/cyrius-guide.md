@@ -4597,7 +4597,9 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
 - **`Str`** decodes every escape the same way in both decoders, into a fresh `Str` whose length
   counts a decoded U+0000. Through 6.7.9 the scanner decoded only `\n` `\t` `\r` and kept the letter
   of every other escape (`"\u0001\b"` read `u0001b`), and the pairs form stored bayan's value
-  itself — every escape raw, and a borrow into the parsed document rather than a copy.
+  itself — every escape raw, and a borrow into the parsed document rather than a copy. A 0 `Str`
+  (what a document without the field decodes to) is written `null` (6.7.19; through 6.7.18
+  `T_to_json` faulted on it, reading the 0 as a `Str`).
 
 A **nested `#derive`d struct** decodes in both decoders: the scanner decodes the object through
 the inner struct's own `T_from_json_str` and copies it in place, as the pairs form does. A nested
@@ -4635,10 +4637,10 @@ forward to the first `[`, so `{"xs":null,"k":5,"ys":[7,8]}` gave `xs` the array 
 lost `k` and `ys`; and it skipped a byte at a time, so the digits inside a string or an object were read
 as elements (`["x1",{"a":2},3]` gave `[1,2,3]`) and a `]` inside a string ended the array.
 
-The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`,
-`str_builder_add_json_cstr(sb, p)` (`null` for a NULL `p`), `str_json_unescape(p, n)` (a fresh
-`Str`) and `str_json_unescape_cstr(p, n)` (a fresh C string), the last two over the `n` bytes
-between a JSON string's quotes.
+The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`
+(`null` for a 0 `s`, 6.7.19), `str_builder_add_json_cstr(sb, p)` (`null` for a NULL `p`),
+`str_json_unescape(p, n)` (a fresh `Str`) and `str_json_unescape_cstr(p, n)` (a fresh C string),
+the last two over the `n` bytes between a JSON string's quotes.
 
 ## Derive Serialize on an enum (v6.5.31)
 

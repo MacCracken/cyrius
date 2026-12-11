@@ -40,6 +40,18 @@ struct Meta { title: Str; artist: Str; }
 #derive(Serialize)
 struct R { n; s: Str; m; }
 
+# 6.7.19 — the filed shape (issues/2026-11-11-derive-writer-faults-on-a-zero-str-field.md, ushma's M0
+# probe 11): a document without the Str field decodes it 0, and T_to_json wrote it through
+# str_builder_add_json_str, which read str_data(0) (SIGSEGV). A 0 Str is now JSON `null`.
+#derive(Serialize)
+struct Mat { name: Str; conductivity: f64; }
+
+fn mat_json(p) {
+    var sb = str_builder_new();
+    Mat_to_json(p, sb);
+    return str_builder_build(sb);
+}
+
 fn r_json(p) {
     var sb = str_builder_new();
     R_to_json(p, sb);
@@ -125,6 +137,29 @@ fn main(): i64 {
     var pr = R_from_json(bayan_json_parse(str_new(src, 23)));
     store8(src + 12, 88);
     chk_r(pr, "abc", 3, 1, 2, "pairs: a fresh copy, not a borrow");
+
+    # --- 6.7.19: a 0 Str is written `null` (it faulted) ---
+    var mz = Mat_from_json_str("{\"conductivity\":401.0}");   # the filed repro, verbatim
+    assert_nonnull(mz, "zero Str: the document without `name` decodes");
+    if (mz != 0) {
+        assert_eq(load64(mz), 0, "zero Str: the missing `name` is 0");
+        assert_eq(str_eq_cstr(mat_json(mz), "{\"name\":null,\"conductivity\":401.0}"), 1,
+          "zero Str: Mat_to_json writes name null, no fault (the filed repro)");
+    }
+    var rz = alloc(24);
+    store64(rz, 5); store64(rz + 8, 0); store64(rz + 16, 6);
+    var jz = r_json(rz);
+    assert_eq(str_eq_cstr(jz, "{\"n\":5,\"s\":null,\"m\":6}"), 1, "zero Str between two fields: s is null");
+    var rzs = R_from_json_str(str_data(jz));
+    assert_eq(load64(rzs), 5, "zero Str written, scanner: n");
+    assert_eq(load64(rzs + 8), 0, "zero Str written, scanner: s reads back 0");
+    assert_eq(load64(rzs + 16), 6, "zero Str written, scanner: m");
+    assert_eq(str_eq(r_json(rzs), jz), 1, "zero Str: the scanner's decode re-encodes identically");
+    var mt = Meta { 0, 0 };
+    var sbz = str_builder_new();
+    Meta_to_json(&mt, sbz);
+    assert_eq(str_eq_cstr(str_builder_build(sbz), "{\"title\":null,\"artist\":null}"), 1,
+      "zero Str: every Str field 0 writes every one null");
 
     return assert_summary();
 }
