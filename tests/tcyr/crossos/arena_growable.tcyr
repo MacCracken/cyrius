@@ -280,6 +280,18 @@ fn main(): i64 {
     assert_eq(arena_on_full(fg), ARENA_FULL_NULL, "arena_free reverts the policy");
     assert_eq(arena_capacity_total(fg), 0, "arena_free drops the chunk chain");
 
+    # ── A negative capacity is refused (6.7.19). Its chunk, alloc(capacity + 16), was
+    # shorter than the 16-byte chunk header, so the cap word went into the NEXT block and
+    # the arena's end became whatever that block's owner stored there: arena_new(-8) then
+    # served memory over other allocations. 0 is still a valid capacity.
+    assert_eq(arena_new(0 - 8), 0, "arena_new(-8) is refused");
+    assert_eq(arena_new(0 - 1), 0, "arena_new(-1) is refused");
+    assert_eq(arena_new_growable(0 - 8), 0, "arena_new_growable(-8) is refused");
+    assert_eq(arena_allocator(0 - 8), 0, "arena_allocator(-8) is refused");
+    var a0 = arena_new(0);
+    assert(a0 != 0, "arena_new(0) is still an arena");
+    assert_eq(arena_alloc(a0, 8), 0, "which serves nothing");
+
     # ── Policy setter rejects nonsense rather than storing it.
     assert_eq(arena_set_on_full(fg, 99), 0 - 1, "an out-of-range policy is refused");
     assert_eq(arena_set_on_full(0, ARENA_FULL_GROW), 0 - 1, "a null arena is refused");

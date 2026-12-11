@@ -481,8 +481,12 @@ var ARENA_FULL_SPILL = 2;
 var ARENA_FULL_ABORT = 3;
 
 # Create a new arena with the given capacity (bytes). Fixed-size, returns 0 when
-# exhausted — unchanged from every prior release.
+# exhausted — unchanged from every prior release. A negative capacity is refused (0):
+# its chunk, alloc(capacity + 16), is too short for the 16-byte chunk header, so the
+# cap word landed in the NEXT block and the arena's end became whatever that block's
+# owner wrote there (CHANGELOG [6.7.19]).
 fn arena_new(capacity): i64 {
+    if (capacity < 0) { return 0; }
     #ifdef CYRIUS_POISON
     return _poison_arena_new(capacity);     # 6.6.18: the 64-byte header (owner list at a+56)
     #endif

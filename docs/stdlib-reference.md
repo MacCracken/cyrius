@@ -53,7 +53,7 @@ global bump.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `arena_new` | `arena_new(capacity) → arena` | Fixed-size arena; `arena_alloc` returns 0 once exhausted |
+| `arena_new` | `arena_new(capacity) → arena` | Fixed-size arena; `arena_alloc` returns 0 once exhausted; a negative capacity returns 0 (6.7.19) |
 | `arena_new_growable` | `arena_new_growable(initial) → arena` | v6.5.9 — chains another chunk instead of failing: the first chunk ahead with room, else one appended at `initial` doubled until the request fits (6.7.19) |
 | `arena_set_on_full` | `arena_set_on_full(a, policy) → 0/-1` | v6.5.9 — set the exhaustion policy (`ARENA_FULL_*`) |
 | `arena_on_full` | `arena_on_full(a) → policy/-1` | v6.5.9 — read the policy back (-1 on a null handle) |

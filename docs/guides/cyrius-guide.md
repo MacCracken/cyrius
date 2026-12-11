@@ -9138,6 +9138,10 @@ arena_reset(a);                        # rewind; the chunk chain is RETAINED
 arena_free(a);
 ```
 
+A negative capacity is refused: `arena_new` / `arena_new_growable` / `arena_allocator` return 0
+(before 6.7.19 the chunk was shorter than its own header, and the arena's end was read from
+the next block on the heap). `0` is a valid capacity.
+
 | policy | behaviour |
 |---|---|
 | `ARENA_FULL_NULL` (0) | return 0 — **the default**, unchanged from every prior release |
