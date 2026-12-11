@@ -100,8 +100,8 @@ fn _arena_ramp_rows(): i64 {
     return 0;
 }
 
-# A sawtooth, a first-fit skip and a random mix (6.7.19): each held to a bound set by
-# its largest request, not by the number of requests.
+# A sawtooth and a random mix (6.7.19): each held to a bound set by its largest request,
+# not by the number of requests.
 fn _arena_mix_rows(): i64 {
     # Sawtooth: the second request climbs 256 B a round and drops back every 100 rounds,
     # 1000 rounds on a 16384 arena. The largest (42344) is three doublings of the grain,
@@ -117,20 +117,6 @@ fn _arena_mix_rows(): i64 {
         i = i + 1;
     }
     assert(arena_capacity_total(t) - base <= 32768 + 65536, "sawtooth: 1000 rounds add at most 96 KiB");
-
-    # First fit: a chunk too small for this request is skipped, not replaced. Chain
-    # [1024][1024][4096]: a 3000 B request after the first chunk walks past the second.
-    var f = arena_new_growable(1024);
-    arena_alloc(f, 1000);
-    arena_alloc(f, 1000);
-    arena_alloc(f, 3000);
-    var fcap = arena_capacity_total(f);
-    assert_eq(fcap, 1024 + 1024 + 4096, "first fit: the chain is [1024][1024][4096]");
-    arena_reset(f);
-    arena_alloc(f, 1000);
-    var fp = arena_alloc(f, 3000);
-    assert(fp != 0, "first fit: the 3000 B request is served");
-    assert_eq(arena_capacity_total(f), fcap, "first fit: it took the 4096 chunk ahead, adding none");
 
     # Random mix: six requests of 1..50000 B a round on a 16384 arena. Each request size
     # class (16, 32 and 64 KiB) can hold at most about one chunk per request in a round,
@@ -160,6 +146,39 @@ fn _arena_mix_rows(): i64 {
         i = i + 1;
     }
     assert_eq(arena_capacity_total(m), mcap, "random mix: the next 2000 rounds add nothing");
+    return 0;
+}
+
+# First fit (6.7.19): a chunk too small for this request is skipped, not replaced. Chain
+# [1024][1024][4096]: a 3000 B request after the first chunk walks past the second.
+fn _arena_first_fit_rows(): i64 {
+    var f = arena_new_growable(1024);
+    arena_alloc(f, 1000);
+    arena_alloc(f, 1000);
+    arena_alloc(f, 3000);
+    var fcap = arena_capacity_total(f);
+    assert_eq(fcap, 1024 + 1024 + 4096, "first fit: the chain is [1024][1024][4096]");
+    arena_reset(f);
+    arena_alloc(f, 1000);
+    var fp = arena_alloc(f, 3000);
+    assert(fp != 0, "first fit: the 3000 B request is served");
+    assert_eq(arena_capacity_total(f), fcap, "first fit: it took the 4096 chunk ahead, adding none");
+    return 0;
+}
+
+# 1 where the volume rows (the ramp, the rising need, the sawtooth, the random mix) cannot run:
+# cx under CYRIUS_POISON. There every accepted arena request is a fresh poisoned block of the
+# ~7 MiB guest heap, never re-used, so their tens of MB exhaust it; and alloc() is not
+# instrumented there, so the ramp's alloc_used() counts those blocks. The bookkeeping they check
+# is the same in both builds and runs on cx without the flag. Prints the named SKIP. 6.7.19
+fn _ag_volume_skipped(): i64 {
+    #ifdef CYRIUS_POISON
+    #ifdef CYRIUS_TARGET_CX
+    println("  SKIP (cx, CYRIUS_POISON: the guest heap cannot hold a poisoned block per request):");
+    println("  the ramp, rising-need, sawtooth and random-mix rows");
+    return 1;
+    #endif
+    #endif
     return 0;
 }
 
@@ -296,8 +315,11 @@ fn main(): i64 {
     assert_eq(arena_set_on_full(fg, 99), 0 - 1, "an out-of-range policy is refused");
     assert_eq(arena_set_on_full(0, ARENA_FULL_GROW), 0 - 1, "a null arena is refused");
 
-    _arena_ramp_rows();
-    _arena_mix_rows();
+    if (_ag_volume_skipped() == 0) {
+        _arena_ramp_rows();
+        _arena_mix_rows();
+    }
+    _arena_first_fit_rows();
     _arena_grow_edge_rows();
 
     var rc = assert_summary();
