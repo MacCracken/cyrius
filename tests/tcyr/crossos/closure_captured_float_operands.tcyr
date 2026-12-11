@@ -1,0 +1,148 @@
+# closure_captured_float_operands.tcyr — 6.7.19: a closure's captured `f64` / `f32` is that float in the body.
+#
+# Inside a capturing closure a captured `k: f64` read as an untyped word, so as an operand it was an integer:
+# `|x| k * x` multiplied the two bit patterns (3.0 * 0.25 gave 0x0, under "integer arithmetic with an f64 right
+# operand"), `k + x` / `k - x` / `k / x` added, subtracted and divided the bits, and `k < x` compared them as integers;
+# at f32 every one of those forms was silent (`k + x` of 3.0 and 0.1 gave 0x7e0ccccd, about 4.7e37). `x * k` was right
+# but warned (docs/development/issues/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md, pramana's probe P3
+# and bhava's f32 table). The capture's read now carries the type the enclosing local or parameter was declared with
+# (`_cl_cap_float`, src/frontend/parse/expr/closure.cyr), as the local's own read does, so each operator, both sides,
+# a nested closure's capture, `var y = k;`, `-k`, an f32 initialised from a captured f64 and (6.7.16's D70) `*(&k)`
+# compute the float. A captured i64 and a captured `*f64` are the controls. In this directory so the release gate runs
+# it on ecb / ach / cass / pi; tests/gates/diagnostics/f64_int_mix_warn.sh axis 21 pins the forms warning-free.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+# The low 32 bits: an f32's binary32 pattern.
+fn lo32(w): i64 { return w & 0xFFFFFFFF; }
+
+# f64: the capture on the left of each operator (k = 3.0, x = 0.25 — the filed repro's values).
+fn d_mul_l(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; var r: f64 = k * xf; return r; }; return callptr(c, x); }
+fn d_add_l(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; var r: f64 = k + xf; return r; }; return callptr(c, x); }
+fn d_sub_l(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; var r: f64 = k - xf; return r; }; return callptr(c, x); }
+fn d_div_l(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; var r: f64 = k / xf; return r; }; return callptr(c, x); }
+# ... and on the right.
+fn d_mul_r(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; var r: f64 = xf * k; return r; }; return callptr(c, x); }
+fn d_add_r(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; var r: f64 = xf + k; return r; }; return callptr(c, x); }
+fn d_sub_r(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; var r: f64 = xf - k; return r; }; return callptr(c, x); }
+fn d_div_r(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; var r: f64 = xf / k; return r; }; return callptr(c, x); }
+# Comparisons: 1 when it holds.
+fn d_lt_l(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; if (k < xf) { return 1; } return 0; }; return callptr(c, x); }
+fn d_lt_r(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; if (xf < k) { return 1; } return 0; }; return callptr(c, x); }
+fn d_le_l(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; if (k <= xf) { return 1; } return 0; }; return callptr(c, x); }
+fn d_gt_l(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; if (k > xf) { return 1; } return 0; }; return callptr(c, x); }
+fn d_ge_l(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; if (k >= xf) { return 1; } return 0; }; return callptr(c, x); }
+fn d_eq_l(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; if (k == xf) { return 1; } return 0; }; return callptr(c, x); }
+fn d_ne_l(k: f64, x: f64): i64 { var c = |z| { var xf: f64 = z; if (k != xf) { return 1; } return 0; }; return callptr(c, x); }
+# A captured f64 LOCAL (the filed repro's shape) and an expression-bodied closure.
+fn d_local(x: f64): i64 { var k: f64 = 3.0; var c = |z| { var xf: f64 = z; var r: f64 = k * xf; return r; }; return callptr(c, x); }
+fn d_expr(): i64 { var k: f64 = 3.0; var c = |z| k * 2.0; return callptr(c, 0); }
+# Two captures, both f64.
+fn d_two(): i64 { var k: f64 = 3.0; var m: f64 = 0.5; var c = |z| { var r: f64 = k * m - m; return r; }; return callptr(c, 0); }
+# A nested closure's capture of the fn's f64 (the outer closure's env copy, re-copied) ...
+fn d_nest(x: f64): i64 {
+    var k: f64 = 3.0;
+    var c = |z| { var j = |y| { var yf: f64 = y; var r: f64 = k * yf; return r; }; return callptr(j, z); };
+    return callptr(c, x);
+}
+# ... and of a closure BODY's own f64 local.
+fn d_body(x: f64): i64 {
+    var c = |z| { var kb: f64 = 3.0; var j = |y| { var yf: f64 = y; var r: f64 = yf - kb; return r; }; return callptr(j, z); };
+    return callptr(c, x);
+}
+# `var y = k;` declares an f64, as the local does; `-k` is a float negation; an f32 from a captured f64 rounds.
+fn d_copy(x: f64): i64 { var k: f64 = 3.0; var c = |z| { var y = k; var xf: f64 = z; var r: f64 = y * xf; return r; }; return callptr(c, x); }
+fn d_neg(): i64 { var k: f64 = 3.0; var c = |z| { var r: f64 = -k; return r; }; return callptr(c, 0); }
+fn d_tof32(): i64 { var k: f64 = 0.1; var c = |z| { var h: f32 = k; return lo32(load64(&h)); }; return callptr(c, 0); }
+# 6.7.16's D70: `*(&k)` of the captured f64 is k (the closure's copy), read and compound-assigned.
+fn d_amp(): i64 { var k: f64 = 1.5; var c = |z| { var r: f64 = *(&k) + 1.0; return r; }; return callptr(c, 0); }
+fn d_ampa(): i64 { var k: f64 = 1.5; var c = |z| { *(&k) += 1.0; var r: f64 = *(&k) * 2.0; return r; }; return callptr(c, 0); }
+
+# f32 (bhava's table: k = 3.0, x = 0.1; the compare k = -1.0, x = 0.5).
+fn s_mul_l(x: f32): i64 { var k: f32 = 3.0; var c = |z| { var xf: f32 = z; var r: f32 = k * xf; return lo32(load64(&r)); }; return callptr(c, x); }
+fn s_add_l(x: f32): i64 { var k: f32 = 3.0; var c = |z| { var xf: f32 = z; var r: f32 = k + xf; return lo32(load64(&r)); }; return callptr(c, x); }
+fn s_sub_l(x: f32): i64 { var k: f32 = 3.0; var c = |z| { var xf: f32 = z; var r: f32 = k - xf; return lo32(load64(&r)); }; return callptr(c, x); }
+fn s_div_l(x: f32): i64 { var k: f32 = 3.0; var c = |z| { var xf: f32 = z; var r: f32 = k / xf; return lo32(load64(&r)); }; return callptr(c, x); }
+fn s_mul_r(x: f32): i64 { var k: f32 = 3.0; var c = |z| { var xf: f32 = z; var r: f32 = xf * k; return lo32(load64(&r)); }; return callptr(c, x); }
+fn s_sub_r(x: f32): i64 { var k: f32 = 3.0; var c = |z| { var xf: f32 = z; var r: f32 = xf - k; return lo32(load64(&r)); }; return callptr(c, x); }
+fn s_div_r(x: f32): i64 { var k: f32 = 3.0; var c = |z| { var xf: f32 = z; var r: f32 = xf / k; return lo32(load64(&r)); }; return callptr(c, x); }
+fn s_lt_l(x: f32): i64 { var k: f32 = 0.0 - 1.0; var c = |z| { var xf: f32 = z; if (k < xf) { return 1; } return 0; }; return callptr(c, x); }
+fn s_lt_r(x: f32): i64 { var k: f32 = 0.0 - 1.0; var c = |z| { var xf: f32 = z; if (xf < k) { return 1; } return 0; }; return callptr(c, x); }
+# A captured f32 PARAMETER, a nested closure's capture, `-k` and `*(&k)`.
+fn s_par(k: f32, x: f32): i64 { var c = |z| { var xf: f32 = z; var r: f32 = k * xf; return lo32(load64(&r)); }; return callptr(c, x); }
+fn s_nest(x: f32): i64 {
+    var k: f32 = 3.0;
+    var c = |z| { var j = |y| { var yf: f32 = y; var r: f32 = k + yf; return lo32(load64(&r)); }; return callptr(j, z); };
+    return callptr(c, x);
+}
+fn s_neg(): i64 { var k: f32 = 3.0; var c = |z| { var r: f32 = -k; return lo32(load64(&r)); }; return callptr(c, 0); }
+fn s_amp(x: f32): i64 { var k: f32 = 3.0; var c = |z| { var xf: f32 = z; var r: f32 = *(&k) * xf; return lo32(load64(&r)); }; return callptr(c, x); }
+
+# The controls: a captured i64 is an integer, a captured `*f64` steps 8 and reads through.
+fn i_mul(x): i64 { var k = 3; var c = |z| k * z; return callptr(c, x); }
+fn p_step(): i64 {
+    var a: f64[4];
+    a[0] = 1.0; a[1] = 2.0; a[2] = 3.0; a[3] = 4.0;
+    var p: *f64 = &a;
+    var c = |z| { var q = p + z; return *q; };
+    return callptr(c, 2);
+}
+
+fn rows(): i64 {
+    alloc_init();
+    var k: f64 = 3.0;
+    var x: f64 = 0.25;
+    assert_eq(d_mul_l(k, x), 0x3FE8000000000000, "F1: (|x| k * x)(0.25), k = 3.0 is 0.75 (0x0 before: the bits multiplied)");
+    assert_eq(d_add_l(k, x), 0x400A000000000000, "F2: k + x is 3.25");
+    assert_eq(d_sub_l(k, x), 0x4006000000000000, "F3: k - x is 2.75");
+    assert_eq(d_div_l(k, x), 0x4028000000000000, "F4: k / x is 12.0 (the integer quotient 1 before)");
+    assert_eq(d_mul_r(k, x), 0x3FE8000000000000, "F5: x * k is 0.75");
+    assert_eq(d_add_r(k, x), 0x400A000000000000, "F6: x + k is 3.25");
+    assert_eq(d_sub_r(k, x), 0xC006000000000000, "F7: x - k is -2.75");
+    assert_eq(d_div_r(k, x), 0x3FB5555555555555, "F8: x / k is 0.25 / 3.0");
+    var m1: f64 = 0.0 - 1.0;
+    var mh: f64 = 0.0 - 0.5;
+    assert_eq(d_lt_l(m1, mh), 1, "F9: k < x with k = -1.0, x = -0.5 holds (0 before: the bits compared)");
+    assert_eq(d_lt_r(mh, m1), 1, "F10: x < k with x = -1.0, k = -0.5 holds");
+    assert_eq(d_le_l(m1, mh), 1, "F11: k <= x holds");
+    assert_eq(d_gt_l(mh, m1), 1, "F12: k > x with k = -0.5, x = -1.0 holds");
+    assert_eq(d_ge_l(mh, m1), 1, "F13: k >= x holds");
+    var pz: f64 = 0.0;
+    var nz: f64 = 0.0 - 0.0;
+    assert_eq(d_eq_l(pz, nz), 1, "F14: k == x of 0.0 and -0.0 holds (IEEE)");
+    assert_eq(d_ne_l(pz, nz), 0, "F15: k != x of 0.0 and -0.0 does not hold");
+    assert_eq(d_local(x), 0x3FE8000000000000, "F16: a captured f64 LOCAL (the filed repro's shape) * 0.25 is 0.75");
+    assert_eq(d_expr(), 0x4018000000000000, "F17: |z| k * 2.0 is 6.0 (an expression body)");
+    assert_eq(d_two(), 0x3FF0000000000000, "F18: two captured f64s, k * m - m, is 1.0");
+    assert_eq(d_nest(x), 0x3FE8000000000000, "F19: a nested closure's capture of the fn's f64, k * 0.25, is 0.75");
+    assert_eq(d_body(x), 0xC006000000000000, "F20: a closure body's f64 captured by an inner closure, 0.25 - kb, is -2.75");
+    assert_eq(d_copy(x), 0x3FE8000000000000, "F21: var y = k; declares an f64: y * 0.25 is 0.75");
+    assert_eq(d_neg(), 0xC008000000000000, "F22: -k of a captured 3.0 is -3.0");
+    assert_eq(d_tof32(), 0x3DCCCCCD, "F23: var h: f32 = k; of a captured f64 0.1 rounds to binary32 0.1");
+    assert_eq(d_amp(), 0x4004000000000000, "F24: *(&k) + 1.0 of a captured 1.5 is 2.5 (6.7.16's D70)");
+    assert_eq(d_ampa(), 0x4014000000000000, "F25: *(&k) += 1.0 then *(&k) * 2.0 of a captured 1.5 is 5.0");
+    var y: f32 = 0.1;
+    assert_eq(s_mul_l(y), 0x3E99999A, "S1: f32 k * x, 3.0 * 0.1 (0xf82a66673400000 before)");
+    assert_eq(s_add_l(y), 0x40466666, "S2: f32 k + x (0x7e0ccccd before)");
+    assert_eq(s_sub_l(y), 0x4039999A, "S3: f32 k - x (0x02733333 before)");
+    assert_eq(s_div_l(y), 0x41F00000, "S4: f32 k / x is 30.0 (the integer quotient 1 before)");
+    assert_eq(s_mul_r(y), 0x3E99999A, "S5: f32 x * k");
+    assert_eq(s_sub_r(y), 0xC039999A, "S6: f32 x - k");
+    assert_eq(s_div_r(y), 0x3D088889, "S7: f32 x / k");
+    var h: f32 = 0.5;
+    assert_eq(s_lt_l(h), 1, "S8: f32 k < x with k = -1.0, x = 0.5 holds (0 before)");
+    assert_eq(s_lt_r(h), 0, "S9: f32 x < k with x = 0.5, k = -1.0 does not hold");
+    var t: f32 = 3.0;
+    assert_eq(s_par(t, y), 0x3E99999A, "S10: a captured f32 PARAMETER, k * 0.1");
+    assert_eq(s_nest(y), 0x40466666, "S11: a nested closure's capture of the fn's f32, k + 0.1");
+    assert_eq(s_neg(), 0xC0400000, "S12: -k of a captured f32 3.0 is -3.0");
+    assert_eq(s_amp(y), 0x3E99999A, "S13: *(&k) * x of a captured f32 is k * x");
+    assert_eq(i_mul(5), 15, "C1: a captured i64, k * z, is an integer multiply");
+    assert_eq(p_step(), 0x4008000000000000, "C2: a captured *f64, *(p + 2), reads a[2] = 3.0");
+    return 0;
+}
+
+var r0 = rows();
+var r = assert_summary();

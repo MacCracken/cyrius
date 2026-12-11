@@ -98,6 +98,9 @@
 #           and `(m +| x) < 3` warned kind 0; now an integer multiply / comparison, no warning (EMIT_OVF_CALL clears the
 #           type). `m +| x * 3` keeps its operand's own kind 1 (`x * 3`). Mutation (2026-10-21, a scratch tree):
 #           EMIT_OVF_CALL without its `SESTYPE(S, 0)` -> RED every row but `opnd` (wrong exit, kind 1 / kind 0).
+#   axis 21 (6.7.19) a closure's captured f64 / f32 is a float operand: `k * xf`, `xf * k`, `+ - /`, `<` / `>`, `-k`,
+#           `*(&k) + 1.0` and the f32 forms compute the float with no kind 0 / 1 / 2 / 5 warning; the filed repro
+#           exits 0, warning-free; `k * z` of an untyped closure parameter warns kind 1, as in a fn (mutation below).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -702,5 +705,46 @@ for spec in 'sadd@var c = (m +| x) * 3; return c & 255;@30@0@0@0' 'cadd@var c = 
     n=$(count "$K2"); [ "$n" = "$w2" ] || bad "axis 20 ($id): kind-2 warning count $n, want $w2"
 done
 
+# --- axis 21 (6.7.19): a closure's captured f64 / f32 is a float operand, warning-free on either side ---
+# issues/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md: a captured `k: f64` read as an untyped word, so
+# `k * xf` was an integer multiply of the bits under kind 2, `xf * k` warned kind 1 (its value right), `k < xf` warned
+# kind 0 and compared the bits, and `*(&k) + 1.0` was kind 2; at f32 `g * yf` was wrong and SILENT, `yf * g` warned
+# kind 5. The filed repro (with the [deps] prelude `cyrius build` prepends) exits 0 with no warning (1 and two warnings
+# before). Each row is one closure body built and run on x86_64 (k = 6.0, the f32 g = 6.0, km / gm = -6.0, xf / yf =
+# 0.5; `lt` / `gt` compare two negatives, whose bits compare the other way): its exit and its kind 0 / 1 / 2 / 5
+# counts. `untyped`: `k * z`, z a closure parameter (an untyped word), warns kind 1 once, as `k * x` with an untyped x
+# does in a fn, and computes the float.
+# Mutations (2026-12-11, a scratch tree each): the fix reverted (the lane's tree before it) -> RED the repro and all 14
+# rows (rmul / rdiv / rf32 by their kind 1 / kind 5 count, their value right); `_cl_cap_float` answering 0 -> RED the
+# repro and every row but `amp`; `_amp_cew` answering 0 -> RED `amp` only.
+F21P='include "lib/syscalls.cyr"\ninclude "lib/string.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/str.cyr"\ninclude "lib/fmt.cyr"\ninclude "lib/io.cyr"\ninclude "lib/fnptr.cyr"\n'
+printf "${F21P}" > "$W/a21_repro.cyr"
+cat docs/development/issues/repros/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.cyr >> "$W/a21_repro.cyr"
+build "$W/a21_repro.cyr"; chmod +x "$W/o" 2>/dev/null || true
+rc=0; if [ -s "$W/o" ]; then "$W/o" > /dev/null || rc=$?; else rc=none; fi
+[ "$rc" = 0 ] || bad "axis 21 (the repro, verbatim): exit $rc, want 0"
+for kk in "$K0" "$K1" "$K2" "$K5"; do
+    n=$(count "$kk"); [ "$n" = 0 ] || { bad "axis 21 (the repro): '$kk' count $n, want 0"; sed -n 1,3p "$W/e"; }
+done
+# <id>@<closure body>@<exit>@<kind-0>@<kind-1>@<kind-2>@<kind-5>
+for spec in 'lmul@var r: f64 = k * xf; return f64_to(r);@3@0@0@0@0' 'rmul@var r: f64 = xf * k; return f64_to(r);@3@0@0@0@0' \
+            'ladd@var r: f64 = k + xf; return f64_to(r * 2.0);@13@0@0@0@0' 'lsub@var r: f64 = k - xf; return f64_to(r * 2.0);@11@0@0@0@0' \
+            'ldiv@var r: f64 = k / xf; return f64_to(r);@12@0@0@0@0' 'rdiv@var r: f64 = xf / k; return f64_to(r * 24.0);@2@0@0@0@0' \
+            'lt@var xm: f64 = 0.0 - 3.0; if (km < xm) { return 1; } return 2;@1@0@0@0@0' 'gt@var xm: f64 = 0.0 - 3.0; if (km > xm) { return 1; } return 2;@2@0@0@0@0' \
+            'neg@var r: f64 = -k; return f64_to(0.0 - r);@6@0@0@0@0' 'amp@var r: f64 = *(&k) + 1.0; return f64_to(r);@7@0@0@0@0' \
+            'lf32@var r: f32 = g * yf; return f64_to(f32_to(r));@3@0@0@0@0' 'rf32@var r: f32 = yf * g; return f64_to(f32_to(r));@3@0@0@0@0' \
+            'cf32@if (gm < yf) { return 1; } return 2;@1@0@0@0@0' 'untyped@var r: f64 = k * z; return f64_to(r);@3@0@1@0@0'; do
+    id=${spec%%@*}; rest=${spec#*@}; body=${rest%%@*}; rest=${rest#*@}; want=${rest%%@*}; rest=${rest#*@}
+    w0=${rest%%@*}; rest=${rest#*@}; w1=${rest%%@*}; rest=${rest#*@}; w2=${rest%%@*}; w5=${rest#*@}
+    printf 'include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/fnptr.cyr"\nfn main(): i64 {\n    alloc_init();\n    var k: f64 = 6.0;\n    var g: f32 = 6.0;\n    var km: f64 = 0.0 - 6.0;\n    var gm: f32 = 0.0 - 6.0;\n    var c = |z| { var xf: f64 = 0.5; var yf: f32 = 0.5; %s };\n    var q: f64 = 0.5;\n    return callptr(c, q);\n}\nsyscall(60, main());\n' "$body" > "$W/a21_$id.cyr"
+    build "$W/a21_$id.cyr"; chmod +x "$W/o" 2>/dev/null || true
+    rc=0; if [ -s "$W/o" ]; then "$W/o" || rc=$?; else rc=none; fi
+    [ "$rc" = "$want" ] || bad "axis 21 ($id: '$body'): exit $rc, want $want"
+    n=$(count "$K0"); [ "$n" = "$w0" ] || bad "axis 21 ($id): kind-0 warning count $n, want $w0"
+    n=$(count "$K1"); [ "$n" = "$w1" ] || { bad "axis 21 ($id): kind-1 warning count $n, want $w1"; sed -n 1,3p "$W/e"; }
+    n=$(count "$K2"); [ "$n" = "$w2" ] || bad "axis 21 ($id): kind-2 warning count $n, want $w2"
+    n=$(count "$K5"); [ "$n" = "$w5" ] || bad "axis 21 ($id): kind-5 warning count $n, want $w5"
+done
+
 [ "$fail" = 0 ] || exit 1
-echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too)"
+echo "PASS: f64_int_mix_warn (4 int-left ops warn; no false positives; kind 1 intact; TYPE_CHECK=0 silences; f64 fields and builtin results typed; kinds 3 + 4; kind 5, compound operands, re-judged flags, typed copies, compound kind 2; kind 4 for an argument; one warning per mix; a comparison / bitwise result is an integer, a comparison bound from a : f64 call too, a saturating / checked result too; a closure's captured f64 / f32 a float operand)"

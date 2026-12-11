@@ -3057,7 +3057,10 @@ bool declaration, an if-expression's bool branch take it, and as a dyn source it
 integer's `*(&h)` its type's) — while `*(&b) = 5` and `*(&b) += 1` are refused naming b, as `b = 5` and `b += 1` are;
 a local, a parameter or a global, in a fn, a for step and at top level. ⚠ Through 6.7.15 it
 was the untyped word: `*(&f) + 1.0` added the two bit patterns as integers (warned *integer arithmetic with an f64
-right operand*), and `*(&b)` was an integer, refused into a bool and as a dyn source. A closure's captured f64 keeps its env word.
+right operand*), and `*(&b)` was an integer, refused into a bool and as a dyn source. `*(&k)` of a closure's captured
+`f64` / `f32` k is k too, since 6.7.19 (*Closures*: a captured float is that float): `*(&k) + 1.0` is a float add on the
+closure's copy, `*(&k) += 1.0` adds as a float; through 6.7.18 it was the env word, as the capture's own read was. Any
+other capture keeps its env word.
 **`*(&t)` of an inline `Str` is `t`** (6.7.16, the user's
 decision D71, 2026-10-20): wherever a `Str` value is taken, `*(&t)` / `*&t` is t's header's address, as `t` is (see
 *An inline `Str` passes its header*) — `var h: Str = *(&t);` (and the untyped `var h = *(&t);`) is a second handle on t's header,
@@ -7693,6 +7696,15 @@ zero-extended for an unsigned one — exactly as reading it in its own fn gives 
 32 bits) on every target, and a positive one could read stale upper bytes (on aarch64 / cx: -249 for 7). A narrow
 parameter is captured as its value too (6.7.16, D72; through 6.7.15 it held the caller's whole word, which the capture
 copied: `y: u8` given `0x1FF` captured 511). Pinned by `tests/gates/frontend/closure_capture_narrow_scalar.sh`.
+A captured `f64` / `f32` local or parameter is that float in the closure body, as the variable is in its own fn:
+with `k: f64` captured, `k * x`, `x * k`, `k + x`, `k - x`, `k / x` are float operations, `k < x` a float comparison,
+`var y = k;` declares an f64, `-k` a float negation, `var h: f32 = k;` rounds, and `*(&k)` is k (6.7.16's D70); a
+nested closure's capture of it as well, and the same at f32. A closure's parameters are untyped words, so `k * x` with
+`x` one of them warns *f64 arithmetic with a non-f64 right operand*, as `k * x` does in a fn with `x` untyped: bind
+`var xf: f64 = x;` first. ⚠ Through 6.7.18 the capture read as an untyped word: `k * x` multiplied the two bit
+patterns (3.0 × 0.25 gave 0x0, under *integer arithmetic with an f64 right operand*), `k < x` compared them as
+integers, and at f32 every form was silent (`k + x` of 3.0 and 0.1 gave about 4.7 × 10^37). Pinned by
+`tests/tcyr/crossos/closure_captured_float_operands.tcyr` and `tests/gates/diagnostics/f64_int_mix_warn.sh` (axis 21).
 
 Because the environment is heap-allocated, a translation unit that constructs a
 capturing closure must `include "lib/alloc.cyr"` and call `alloc_init()` before
