@@ -4406,7 +4406,12 @@ fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
         if (w == 1) { ERR_MSG(S, "packed integer mul is i16/i32/i64 only", 38); }
         if (w == 8) { i64mul = 1; }   # NEON has no .2d integer mul — see the inline synthesis
     }
-    var lanes = 16 / w;
+    # A table, not 16 / w: a refused or unparsed width (0, 32, ..) still reaches here after its
+    # error, and 16 / 0 (or a literal count % 0 in _simd_tail) killed cycc with SIGFPE. CHANGELOG [6.7.19]
+    var lanes = 16;
+    if (w == 2) { lanes = 8; }
+    if (w == 4) { lanes = 4; }
+    if (w == 8) { lanes = 2; }
     var tail = _simd_tail(lanes);
     EW(S, 0xAA0003EA);                # mov x10, x0   — n
     var top = _VKA_OPEN(S, lanes, tail);
