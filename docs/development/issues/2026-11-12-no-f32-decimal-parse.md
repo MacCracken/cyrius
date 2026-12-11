@@ -70,3 +70,12 @@ an implementation's).
 Until a direct decimal-to-f32 parse ships, bodh's reader resolves the f64-midpoint cases itself. Where the f64
 parse lands exactly on an f32 midpoint, it compares the decimal text with the midpoint to pick the side. The same
 request as pravash's (its ledger L15).
+
+## bhava (2026-12-09)
+
+A correction to this issue's severity: serde_json's own shortest text for one binary32 is misread. `7.038531e-26` is the
+text of 0x15AE43FD (it is in serde_json's `test_roundtrip_f32`); its nearest binary64, 0x3AB5C87FB0000000, is exactly a
+binary32 midpoint, so `f32_from(f64_parse_n(...))` ties to even and gives 0x15AE43FE, and its negation likewise (bhava
+P4-01.23–.24, `scripts/probes/p4_json.cyr`, pinned on three targets). Measured once in scratch, not pinned: of all
+2,139,095,039 positive finite binary32 values' serde_json text, this is the only one the single narrowing misreads. So
+a reader of serde_json documents needs the midpoint step even for well-formed shortest text.

@@ -26,3 +26,11 @@ has (`fl_fail_after(n)`, -1 = never), compiled in for tests or behind a flag.
 ## Consumer-side workaround
 
 None; the fix ships without a regression row. sandhi's tracking copy: `sandhi/docs/development/issues/2026-12-07-stdlib-asks-from-the-1-14-1-audit.md`, ask 4.
+
+## bhava (2026-12-09) — also needed
+
+bhava is a new caller of the hook this issue asks for: its soak (P3, `scripts/probes/p3_soak.cyr`) refuses one
+`fl_alloc` each cycle (an array growth, an arena chunk, a head chunk) and checks that each refusal leaves the owner as
+it was and that the retry succeeds (P3-03.03). Beside the hook, public freelist accounting would let such a soak use no
+private names: per-class free-list lengths, a block's capacity, the live-list length. Today bhava reads `_fl_heads`,
+`_fl_capacity` and `_poison_fl_n`, so a rename at a release fails its build.

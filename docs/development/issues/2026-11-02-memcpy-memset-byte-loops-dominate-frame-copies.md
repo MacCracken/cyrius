@@ -191,3 +191,11 @@ of three runs:
 The record copies are 15 × 244 ns, about 3.7 µs, and the array's growth from 8 to 16 records copies 544 bytes more:
 more than half of the build is the byte loop. sharira carries no stand-in yet and keeps `memcpy`; a `memcpy` that
 moves words would bring this build to about 4 µs, with no parity change.
+
+## bhava (2026-12-09) — also measured
+
+The first native aarch64 figures for the byte-loop copy, through `str_builder_add` (bhava P7-06.05/.06,
+`scripts/probes/p7_cost.cyr`, port-parity.md §14.14): a 64-byte append takes 118.0 ns on x86_64 (Ryzen 7 5800H) and
+1,506 ns on a Raspberry Pi 4 (23.5 ns a byte); a 256-byte append 405.3 ns and 5,664 ns. Both rows missed bhava's own 5%
+spread bar across processes (5.7% to 7.4%), so read them as ranges. bhava's caller: about 30 prompt-building sites
+(M4). A native timing of the proposed unaligned 8-byte chunks on aarch64 is what bhava would need to see.

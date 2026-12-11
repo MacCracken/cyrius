@@ -1,0 +1,53 @@
+# Repro for 2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md (bayan 1.11.3's audit).
+#
+# getenv reads the environment once and keeps it in a block from alloc(); alloc_reset() zeroes and
+# re-issues that memory, and _env_blk / _env_len still point at it. After a reset getenv answers 0
+# for a variable that is set, or whatever the program has put there since.
+#
+#   cyrius build docs/development/issues/repros/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.cyr /tmp/genv
+#   HOME=/home/real /tmp/genv; echo "exit=$?"
+#
+# Exit 1 while any line after a reset differs from the first; 0 once getenv survives a reset.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+
+fn say(s): i64 { print(s, strlen(s)); return 0; }
+
+# getenv("HOME") printed after `label`; 1 when it is `want` (or when want is 0).
+fn show(label, want): i64 {
+    var v = getenv("HOME");
+    say(label);
+    if (v == 0) { say("(unset)\n"); return 0; }
+    say(v);
+    say("\n");
+    if (want == 0) { return 1; }
+    return streq(v, want);
+}
+
+fn main(): i64 {
+    alloc_init();
+    var first: i64[64];
+    var v = getenv("HOME");
+    if (v == 0) { say("set HOME to run this\n"); return 2; }
+    if (strlen(v) > 500) { return 2; }
+    memcpy(&first, v, strlen(v) + 1);             # on the stack: a reset does not touch it
+    say("first call:                     "); say(&first); say("\n");
+
+    alloc_reset();
+    var ok = show("after alloc_reset():            ", &first);
+
+    # The next request's bytes, where the environment was.
+    alloc_reset();
+    var body = alloc(16384);
+    memset(body, 0, 16384);
+    memcpy(body, "HOME=/from-a-request-body", 25);
+    ok = ok & show("after a reset and one request:  ", &first);
+    if (ok == 1) { return 0; }
+    return 1;
+}
+
+var r = main();
+sys_exit(r);

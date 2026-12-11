@@ -1,0 +1,97 @@
+# Repro for 2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.md
+# (bayan 1.11.3's audit).
+#
+# Each constructor below takes two blocks through its Allocator. When the second is refused it
+# returns 0, and never gives the first back: the caller has no pointer to it, so an Allocator with a
+# real free has lost it. This counts what is live after refusing each request in turn.
+#
+#   cyrius build docs/development/issues/repros/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.cyr /tmp/twoblk
+#   /tmp/twoblk; echo "exit=$?"
+#
+# Exit 1 while any constructor leaves a block behind; 0 once none does.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/io.cyr"
+include "lib/hashseed.cyr"
+include "lib/fnptr.cyr"
+include "lib/hashmap.cyr"
+
+var g_req = 0;       # requests since the last arming
+var g_fail = 0;      # the one to refuse
+var g_live = 0;      # granted and not freed
+var g_bytes = 0;
+
+fn c_alloc(state, size): i64 {
+    g_req = g_req + 1;
+    if (g_req == g_fail) { return 0; }
+    g_live = g_live + 1;
+    g_bytes = size;
+    return alloc(size);
+}
+fn c_realloc(state, old, os, ns): i64 { return 0; }
+fn c_free(state, p): i64 { g_live = g_live - 1; return 0; }
+fn c_reset(state): i64 { return 0; }
+var A = 0;
+
+fn say(s): i64 { print(s, strlen(s)); return 0; }
+
+fn make(k): i64 {
+    if (k == 0) { return vec_new_a(A); }
+    if (k == 1) { return map_new_a(A); }
+    if (k == 2) { return map_new_str_a(A); }
+    if (k == 3) { return map_u64_new_a(A); }
+    if (k == 4) { return str_cat_a(A, str_from("ab"), str_from("cd")); }
+    if (k == 5) { return str_clone_a(A, str_from("ab")); }
+    return str_from_int_a(A, 42);
+}
+fn name(k): i64 {
+    if (k == 0) { return "vec_new_a"; }
+    if (k == 1) { return "map_new_a"; }
+    if (k == 2) { return "map_new_str_a"; }
+    if (k == 3) { return "map_u64_new_a"; }
+    if (k == 4) { return "str_cat_a"; }
+    if (k == 5) { return "str_clone_a"; }
+    return "str_from_int_a";
+}
+
+fn main(): i64 {
+    alloc_init();
+    A = allocator_new(&c_alloc, &c_realloc, &c_free, &c_reset, 0);
+    var bad = 0;
+    var k = 0;
+    while (k < 7) {
+        g_req = 0;
+        g_fail = 0;
+        make(k);
+        var total = g_req;
+        var i = 1;
+        while (i <= total) {
+            g_req = 0;
+            g_live = 0;
+            g_fail = i;
+            var r = make(k);
+            say(name(k));
+            say(": request ");
+            fmt_int(i);
+            say(" of ");
+            fmt_int(total);
+            say(" refused: answers ");
+            if (r == 0) { say("0"); } else { say("a value"); }
+            say(", blocks kept ");
+            fmt_int(g_live);
+            if (g_live > 0) { say(" (the last of "); fmt_int(g_bytes); say(" bytes)"); bad = bad + 1; }
+            say("\n");
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    if (bad > 0) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit(r);
