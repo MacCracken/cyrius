@@ -6689,8 +6689,9 @@ The untracked-deferral rule (`--strict-deferrals`) reads a **comment paragraph**
 comment-only lines, plus a code line's trailing comment and the comment lines continuing it —
 joined with one space, so a term wrapped by a formatter is still seen (`a later` / `bite`,
 `for` / `now`, `follow-` / `up`). The terms: `NOT_IMPLEMENTED`, `SCAFFOLD`, `TODO`, `FIXME`,
-`XXX` (exact case) and `deferred`, `follow-up`, `for now`, `not yet`, `later bite`,
-`future bite`, `out of scope` (any case, any run of spaces). A **tracking pointer** —
+`XXX` (exact case, and not after a letter or digit: `0x197XXX` and `\uXXXX` are placeholders,
+not markers — 6.7.19; they were reported) and `deferred`, `follow-up`, `for now`, `not yet`,
+`later bite`, `future bite`, `out of scope` (any case, any run of spaces). A **tracking pointer** —
 `CHANGELOG`, `roadmap`, `docs/`, `issue`, `See `, or a version such as `v6.6` / `v0.8.0` —
 counts only on a line the term itself touches; a pointer elsewhere in the paragraph does not
 track it. A blank `#` line, a code line or a `#skip-lint` line ends the paragraph.

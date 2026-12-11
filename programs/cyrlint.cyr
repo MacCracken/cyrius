@@ -474,10 +474,21 @@ fn _dp_next(t, j): i64 {
     while (j + tl <= _dp_jlen) {
         var c = load8(_dp_join + j);
         if (fold == 1) { if (c >= 65) { if (c <= 90) { c = c + 32; } } }
-        if (c == c0) { if (_dp_at(j, name, tl, fold) == 1) { return j; } }
+        if (c == c0) { if (_dp_at(j, name, tl, fold) == 1) { if (_dp_glued(j, fold) == 0) { return j; } } }
         j = j + 1;
     }
     return 0 - 1;
+}
+# 1 = a MARKER occurrence at j (fold 0) continues a word — a letter or digit before it, as in
+# `0x197XXX` (a hex address with a placeholder digit run) or `MYTODO`: part of a longer token, not
+# a marker. Prose terms (fold 1) keep matching anywhere. CHANGELOG [6.7.19]
+fn _dp_glued(j, fold): i64 {
+    if (fold == 1) { return 0; }
+    if (j == 0) { return 0; }
+    var p = load8(_dp_join + j - 1);
+    if (_is_alpha(p) == 1) { return 1; }
+    if (_is_digit(p) == 1) { return 1; }
+    return 0;
 }
 
 # Record every untracked occurrence of term t in the open paragraph. Occurrences come
