@@ -174,6 +174,28 @@ ROWS=$((ROWS + 1))
 cp "$P/cyrius.cyml.orig" "$P/cyrius.cyml"
 [ "$FAIL" = "$x" ] && echo "  ok axis 2: the filed repro is the decided default (warned, = 2, exit 1); --strict and [build] strict refuse it naming both files, nothing written"
 
+# ── axis 3: an `async fn`'s duplicate is named as written (6.7.19, met with D6) ─────────
+# Its body is minted `af$impl`, and every duplicate diagnostic — the warning, the --strict error,
+# the arity and signature errors — and #regalloc's skip warning said `'af$impl'`, a name no source
+# spells (`_fn_def_prname`). Mutation: `_fn_def_prname` printing the whole name -> RED A1-A5.
+x=$FAIL
+cp -R "$ROOT/lib" "$D/lib"
+w asa.cyr 'async fn af(): i64 { return 1; }\n'
+w asb.cyr 'async fn af(): i64 { return 2; }\n'
+w asc.cyr 'async fn af(a): i64 { return a; }\n'
+w asd.cyr 'async fn af(): f64 { return 1.0; }\n'
+w as1.cyr 'include "lib/alloc.cyr"\ninclude "asa.cyr"\ninclude "asb.cyr"\nsyscall(60, 0);\n'
+w as2.cyr 'include "lib/alloc.cyr"\ninclude "asa.cyr"\ninclude "asc.cyr"\nsyscall(60, 0);\n'
+w as3.cyr 'include "lib/alloc.cyr"\ninclude "asa.cyr"\ninclude "asd.cyr"\nsyscall(60, 0);\n'
+w rg.cyr  'include "lib/alloc.cyr"\n#regalloc\nasync fn ra(): i64 {\n    asm { 0x90; }\n    return 1;\n}\nsyscall(60, 0);\n'
+arun() { CYRIUS_ASYNC=1; export CYRIUS_ASYNC; run "$@"; unset CYRIUS_ASYNC; }
+F=as1.cyr; arun $F -;        want "A1 an async fn in two files, default: warned as 'af'" 0 0 "warning:asb.cyr:1:7: duplicate fn 'af' (last definition wins; first defined in asa.cyr)\n"
+F=as1.cyr; arun $F --strict; want "A2 an async fn in two files, --strict: refused as 'af'" 1 none "error:asb.cyr:1:7: duplicate fn 'af' is defined in asa.cyr and asb.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)\n"
+F=as2.cyr; arun $F --strict; want "A3 an async fn's arity mismatch: 'af'" 1 none "error:asc.cyr:1:7: duplicate fn 'af' disagrees about arity: this one takes 1, the one in asa.cyr takes 0 (last definition wins, so calls to the other arity would silently mis-bind)\n"
+F=as3.cyr; arun $F -;        want "A4 an async fn's return-type mismatch, default: 'af' twice" 1 none "warning:asd.cyr:1:7: duplicate fn 'af' (last definition wins; first defined in asa.cyr)\nerror:asd.cyr:1:7: duplicate fn 'af' disagrees about its return type with the one in asa.cyr (last definition wins, so calls compiled against that one would reach this body through the wrong calling convention)\n"
+F=rg.cyr;  arun $F -;        want "A5 #regalloc skipped on an async fn with asm: 'ra'" 0 0 "warning:<source>:3:12: 'ra': #regalloc skipped — fn contains inline asm (hardcoded stack offsets)\n"
+[ "$FAIL" = "$x" ] && echo "  ok axis 3: an async fn's duplicate and #regalloc diagnostics name it as written, never 'af\$impl'"
+
 if [ "$FAIL" -ne 0 ]; then echo "FAIL: duplicate_fn_across_files_strict: $FAIL check(s) red across $ROWS rows"; exit 1; fi
 echo "PASS: duplicate_fn_across_files_strict — $ROWS rows: one public fn in two files is refused under --strict / [build] strict, naming both; the default and one-file redefinitions keep the warning"
 exit 0

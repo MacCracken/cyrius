@@ -8600,7 +8600,9 @@ The Future reuses the same heap construction as a closure env. Requires
 `async`-fn call. The constructor and `lib/async.cyr` ship in lockstep: a program
 built by one release needs that release's `lib/async.cyr`. No call names `f$impl`,
 so `#inline` on an `async fn` cannot take effect: it is warned
-`#inline ignored: async fn 'f' runs through its Future` (6.7.14; it was silent).
+`#inline ignored: async fn 'f' runs through its Future` (6.7.14; it was silent). A diagnostic about
+the definition names it `f` as written — a duplicate's warning and errors (`duplicate fn 'f'`),
+`#regalloc`'s skip (6.7.19; each said `'f$impl'`).
 
 **Force-once.** An `async fn` whose body has no `await` builds a plain Future
 `[ &f$impl, argc|256, args…, done, value ]`. `await fut` lowers to

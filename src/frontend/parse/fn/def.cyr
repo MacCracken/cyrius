@@ -2027,6 +2027,23 @@ fn _mint_impl_name(S, base_noff): i64 {
     return noff;
 }
 
+# A fn definition's name as its source spells it, for the definition's own diagnostics (a duplicate's
+# warning and errors, #regalloc's skip): an `async fn f`'s body is minted `f$impl` above, a name no
+# source writes (`$` is no identifier byte and `impl` is a keyword, so nothing else ends so), and the
+# messages said `duplicate fn 'f$impl'`. CHANGELOG [6.7.19]
+fn _fn_def_prname(S, noff): i64 {
+    var p = S + 0xEC00000 + noff;
+    var n = 0;
+    while (load8(p + n) != 0) { n = n + 1; }
+    if (n > 5) {
+        if (load8(p + n - 5) == 36 && load8(p + n - 4) == 105 && load8(p + n - 3) == 109) {
+            if (load8(p + n - 2) == 112 && load8(p + n - 1) == 108) { n = n - 5; }
+        }
+    }
+    _ew(p, n);
+    return 0;
+}
+
 # 6.6.10 — THE ARGC WORD CARRIES TWO MARKERS, so `future_force` can tell the three Future
 # shapes apart without rewriting anything during a force (lib/async.cyr, lockstep):
 #   FUT_MEMO (256) — a PLAIN compiler-built Future `[fp, argc, args…, done, value]`: forced once,
@@ -2391,7 +2408,7 @@ fn _fn_redirect(S, fi, noff, ti): i64 {
     _ew("error:", 6);
     _err_head_at(S, ti);
     _ew(": duplicate fn '", 16);
-    PRSTR(S + 0xEC00000 + noff);
+    _fn_def_prname(S, noff);
     _ew("': internal: its earlier body is shorter than a jump, so the calls bound to it cannot be redirected\n", 100);
     _had_error = 1;
     return 0;
@@ -2550,7 +2567,7 @@ fn _dsg_report(S, noff, ti, what, fid): i64 {
     _ew("error:", 6);
     _err_head_at(S, ti);
     _ew(": duplicate fn '", 16);
-    PRSTR(S + 0xEC00000 + noff);
+    _fn_def_prname(S, noff);
     _ew("' disagrees about its ", 22);
     if (what == 1) { _ew("return type", 11); }
     if (what == 2) { _ew("parameter types", 15); }
@@ -3618,7 +3635,7 @@ fn _fn_attrs(S, fi, noff, _has_inline_asm): i64 {
             _ew("warning:", 8);
             _err_head(S);
             _ew(": '", 3);
-            PRSTR(S + 0xEC00000 + noff);
+            _fn_def_prname(S, noff);
             _ew("': #regalloc skipped — fn contains inline asm (hardcoded stack offsets)\n", 74);
         }
         _regalloc_pending = 0;
@@ -3964,7 +3981,7 @@ fn _fn_dup_arity(S, noff, pc, _defstart_ti): i64 {
             _ew("error:", 6);
             _err_head_at(S, _defstart_ti);
             _ew(": duplicate fn '", 16);
-            PRSTR(S + 0xEC00000 + noff);
+            _fn_def_prname(S, noff);
             _ew("' disagrees about arity: this one takes ", 40);
             PRNUM(pc);
             _ew(", the one in ", 13);
@@ -3990,7 +4007,7 @@ fn _fn_dup_warn(S, noff, ti, cur): i64 {
     _ew("warning:", 8);
     _err_head_at(S, ti);
     _ew(": duplicate fn '", 16);
-    PRSTR(S + 0xEC00000 + noff);
+    _fn_def_prname(S, noff);
     _ew("' (last definition wins; first defined in ", 42);
     _fm_print_fid(S, _dup_prev_fid);
     _ew(")\n", 2);
@@ -4021,7 +4038,7 @@ fn _fn_dup_strict(S, noff, ti, cur): i64 {
     _ew("error:", 6);
     _err_head_at(S, ti);
     _ew(": duplicate fn '", 16);
-    PRSTR(S + 0xEC00000 + noff);
+    _fn_def_prname(S, noff);
     _ew("' is defined in ", 16);
     _fm_print_fid(S, _dup_prev_fid);
     _ew(" and ", 5);
