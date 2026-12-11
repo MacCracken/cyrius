@@ -17,7 +17,8 @@
 #       of EXACTLY max; one allocation through _a; the bytes and the NUL (K is 2^18 on cx)
 #   E   max + 1 is still -EFBIG, and the buffer it allocated goes back to the Allocator
 #   U   file_read_whole_into: a buffer the file fits allocates 0, and one EXACTLY the file's size
-#       too (it used to double); a smaller one grows ONCE, to the size + 1
+#       too (it used to double); a smaller one grows ONCE, to the size + 1; one buffer reused
+#       across 200 re-reads of a file growing 100 B each grows at most twice (it at least doubles)
 #   D   a directory still fails, and allocates nothing (an ext4 directory's SEEK_END is 2^63 - 1)
 #   N   the null device (/dev/null, NUL on Windows): length 0, a buffer, the NUL
 #   P   (Linux, macOS: a pipe, opened by path through /proc/self/fd or /dev/fd) no size, so the
@@ -204,6 +205,42 @@ assert_eq(rr, K, "U smaller: the whole file");
 assert_eq(load64(&rb + 8), K + 1, "U smaller: grew ONCE, to the size + 1");
 assert(du <= K + 16, "U smaller: heap <= size + 16");
 assert_eq(_is_pat(load64(&rb), K, 0), 1, "U smaller: the bytes and the NUL");
+
+# A long-lived reader re-reading one file through one { ptr, cap }, the file growing 100 B
+# between reads (10,000 -> 30,000 B over 200 re-reads). Each read that outgrows the buffer must
+# at least double it: growing to exactly size + 1 took a fresh buffer on EVERY read (200
+# growths, 4,011,200 B of heap, measured). Counts land in the globals below.
+var _rg_grows = 0;
+var _rg_heap = 0;
+var _rg_bad = 0;
+fn _regrow(path, rb, n0, max): i64 {
+    var sz = n0;
+    var i = 0;
+    while (i < 200) {
+        sz = sz + 100;
+        if (_mk(path, sz) != sz) { _rg_bad = _rg_bad + 1; }
+        var before = load64(rb);
+        var h0 = alloc_used();
+        var got = file_read_whole_into(rb, path, max);
+        _rg_heap = _rg_heap + alloc_used() - h0;
+        if (got != sz) { _rg_bad = _rg_bad + 1; }
+        if (load64(rb) != before) { _rg_grows = _rg_grows + 1; }
+        i = i + 1;
+    }
+    return sz;
+}
+var fgrow = test_scratch("_rwh_grow");
+assert_eq(_mk(fgrow, 10000), 10000, "fixture: a 10000-byte file that grows");
+store64(&rb, 0);
+store64(&rb + 8, 0);
+rr = file_read_whole_into(&rb, fgrow, 2 * K);
+assert_eq(rr, 10000, "U re-read: the first read");
+var gsz = _regrow(fgrow, &rb, 10000, 2 * K);
+assert_eq(_rg_bad, 0, "U re-read: every re-read is the whole file");
+assert(_rg_grows <= 2, "U re-read: a file growing 100 B per read grows the buffer at most twice (was 200)");
+assert(_rg_heap <= 2 * gsz + 64, "U re-read: heap <= 2x the final size + 64 (was 4,011,200 B)");
+assert_eq(_is_pat(load64(&rb), gsz, 0), 1, "U re-read: the last read's bytes and the NUL");
+xunlink(fgrow);
 
 test_group("D: a directory fails and allocates nothing");
 xmkdir(d, 0x1ED);

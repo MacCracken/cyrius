@@ -844,9 +844,12 @@ fn file_read_whole_a(a, path, max, len_out): i64 {
 # — and the new { ptr, cap } is written back into `rb`, so take the pointer from `rb` AFTER the
 # call. Returns the byte count (data NUL-terminated), or a negative errno: -EFBIG when the file
 # is larger than `max`, -ENOMEM, -EINVAL, or the open's / read's errno. CHANGELOG [6.6.7]
-# It grows ONCE, to the size the open file reports plus one byte (`cap` = size + 1); a source
-# that reports no size (a pipe) doubles from 4 KiB. The caller's own buffer is never freed; one
-# the call allocated and then outgrew goes back to the default allocator. CHANGELOG [6.7.19]
+# It grows ONCE, to the size the open file reports plus one byte, and never to less than twice
+# the old `cap`: a fresh { 0, 0 } read writes back `cap` = size + 1, and a reused buffer that a
+# slowly growing file outgrows at least doubles, so re-reads cost log-many growths, not one each.
+# A source that reports no size (a pipe) doubles from 4 KiB. The caller's own buffer is never
+# freed; one the call allocated and then outgrew goes back to the default allocator.
+# CHANGELOG [6.7.19]
 fn file_read_whole_into(rb, path, max): i64 {
     return _io_read_whole(default_alloc(), rb, path, max);
 }
@@ -881,13 +884,19 @@ fn _io_size_left(fd): i64 {
 
 # The capacity _io_read_whole grows to once `cap` bytes are full and one more byte has arrived.
 # When the open file reported more than `cap` (`left`, _io_size_left), that size plus one slack
-# byte, so the read that fills it is followed by the read that sees end of file: ONE growth. With
-# no size, or a file that outgrew the one it reported, twice `cap` (at least 4096). Never past
-# `max`. CHANGELOG [6.7.19]
+# byte, so the read that fills it is followed by the read that sees end of file: ONE growth. But
+# never less than twice `cap`: a reused { ptr, cap } re-reading a file that grew by a few bytes
+# would otherwise get a fresh exact-size buffer on every read (measured: 200 re-reads of a file
+# growing 100 B each took 200 buffers and 4,011,200 B of bump heap), where doubling grows it
+# log-many times. A fresh read (`cap` 0) still takes exactly size + 1. With no size, or a file
+# that outgrew the one it reported, twice `cap` (at least 4096). Never past `max`.
+# CHANGELOG [6.7.19]
 fn _io_grow_cap(cap, left, max): i64 {
     if (left > cap) {
-        if (left >= max) { return max; }
-        return left + 1;
+        var w = left + 1;
+        if (w < cap + cap) { w = cap + cap; }
+        if (w > max) { w = max; }
+        return w;
     }
     var ncap = cap + cap;
     if (ncap < 4096) { ncap = 4096; }
