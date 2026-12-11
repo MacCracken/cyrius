@@ -8708,7 +8708,9 @@ because the static path reserves 0 for "no value"; since 6.7.14 it emits no star
 below.) An uninitialized top-level `var x;` is an error — write `var x = 0;`. So is `var c: S;` of a struct or vector
 type at top level (only a fn's frame holds one uninitialized): after the first top-level statement it is refused once,
 *uninitialized struct locals only allowed inside a function*, and its uses add nothing (6.7.16; through 6.7.15 the
-statement after it was skipped and each use of `c` added *undefined variable 'c'*).
+statement after it was skipped and each use of `c` added *undefined variable 'c'*). In the declaration zone it is
+*uninitialized variable not allowed*, and its uses are typed as the inline struct it declares (6.7.19; through 6.7.18
+each `&c` into a `*S` parameter, declaration or assignment added *a pointer of another depth*: `c` was typed a handle).
 
 **An initializer that names an enum constant is a constant too (6.6.16).** `var x = A;`,
 `var x = E.A;`, `var x = A + 1;`, `var x: u8 = A;` — any initializer that folds once enum

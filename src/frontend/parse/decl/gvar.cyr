@@ -797,6 +797,18 @@ fn _usl_top(S, noff): i64 {
     STI(S, GTI(S) + 1);
     return 0;
 }
+# ⛔ 6.7.19 — AND IN THE DECLARATION ZONE, `var c: S;` (no initializer: the replay's `_decl_eq_err` refuses it) IS
+# REGISTERED AS IT WAS WRITTEN, AN INLINE STRUCT GLOBAL. It took the layout of a non-literal initializer — a handle over
+# 8 bytes — so each `&c` the program meant as its `*S` was a `**S`: `f(&c)`, `var p: *S = &c;` and `p = &c;` each added
+# "a pointer of another depth" after the one refusal. A `Str`, a tuple and a dyn keep their own registration.
+# PARSE_GVAR_REG: 1 = register `sid` (the annotation's struct) inline; `ti` the initializer's first token, 0 with none.
+# CHANGELOG [6.7.19]
+fn _gvr_bare_struct(S, sid, ti): i64 {
+    if (ti != 0) { return 0; }
+    if (sid <= 0) { return 0; }
+    if (sid >= 2048) { return 0; }
+    return _dx_plain(S, sid);
+}
 # The declaration ladder's named-type head (`_tn_head`, cursor on the annotation). 6.7.8 (C2-6a): a
 # slice is refused by name (the user's decision, 2026-10-10: "a slice declared in the declaration
 # zone" — `var GS: [u8] = 0;` was `expected '=', got identifier 'u8'`, `slice<u8>` "unknown type
@@ -1327,6 +1339,7 @@ fn PARSE_GVAR_REG(S): i64 {
         }
     }
     STI(S, save_peek);  # restore
+    if (_gvr_bare_struct(S, ann_sid, rhs_ti) == 1) { is_struct = 1; ssid = ann_sid; }   # 6.7.19: `var c: S;`, as written
     # v6.3.24: a NON-int-literal global (string / expr / struct / array init →
     # chk_has==0) that shadows an enum constant is the dangerous silent-miscompile
     # case — a pointer/expr can never be a benign same-value alias of an int enum
