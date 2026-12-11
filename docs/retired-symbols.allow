@@ -60,3 +60,9 @@ tbl_unappend | docs/development/ecosystem-migration.md | REMOVED by patra 1.17.1
 
 # mabda 4.5.3 (folded v6.7.19).
 mabda_wgsl_downsample_2x2 | docs/development/ecosystem-migration.md | REMOVED by mabda 4.5.3 (folded v6.7.19, the fold's own release, its audit): unused (mabda CHANGELOG [4.5.3]: "Removed the unused mabda_wgsl_downsample_2x2 and _wgsl_append"). No in-tree caller; a consumer that built the 2x2 downsample WGSL keeps its own copy of the shader text.
+
+# yantra 1.2.1 (folded v6.7.19) — protocol helpers removed in its deep audit (yantra 0eb6519); its CHANGELOG counts only the yantra_* verbs, none of which changed name.
+cdp_fd | docs/development/ecosystem-migration.md | REMOVED by yantra 1.2.1 (folded v6.7.19, the fold's own release): the CDP session's socket accessor, removed in its 1.2.1 audit (yantra 0eb6519; the CHANGELOG lists no removal). No in-tree caller.
+wd_find | docs/development/ecosystem-migration.md | REMOVED by yantra 1.2.1 (folded v6.7.19): replaced by wd_locate(wd, sel) (a selector, not a using / value pair). No in-tree caller.
+wd_execute_str | docs/development/ecosystem-migration.md | REMOVED by yantra 1.2.1 (folded v6.7.19): replaced by wd_eval_str(wd, expr). No in-tree caller.
+wd_execute_int | docs/development/ecosystem-migration.md | REMOVED by yantra 1.2.1 (folded v6.7.19): use wd_eval_str / wd_eval_bool (wd_eval_bool counts truthiness). No in-tree caller.
