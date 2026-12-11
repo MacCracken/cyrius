@@ -18,9 +18,18 @@
 #       slot reads 1234, and a store to it changes no word of the request.         (was 7777, and 1 word)
 #   R2  a reset and 1 MB planted where the heap restarts: the slot still reads 1234, a slot never
 #       written reads 0, and a store to the slot changes no planted word.
-#   W   (Windows; threads) TSR_K workers, more than one 64-block mapping's worth, each write their slot
-#       and wait. The main thread resets and plants over everything the heap held. Each worker's slot
-#       reads back what it wrote, and a store to it changes no planted word. CHANGELOG [6.7.19]
+#   W   (real threads) TSR_K workers each write their slot and wait. The main thread resets and
+#       plants over everything the heap held. 70 is past one 64-block Windows slab mapping and past the
+#       first 64-entry arm64-macOS registry chunk, whose next chunk was heap (`_tls_grow`).
+#       W1  each worker's slot reads back what it wrote. Linux workers' blocks were heap
+#           (thread_create, CLONE_SETTLS), and so were Windows' and arm64 macOS's.
+#       W2  a store to it changes no planted word.
+#       W3  every worker is joined after the reset, and the plant is still unchanged. The thread's own
+#           blocks were heap too: on Linux the handle, which the kernel clears when the worker exits
+#           (CLONE_CHILD_CLEARTID) and whose words thread_join unmaps; on macOS the control block, whose
+#           done word the worker sets and (x86) whose map base and size it hands to
+#           bsdthread_terminate. Each is in the thread's own mapping, or a private slab, now.
+#       CHANGELOG [6.7.19]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -33,7 +42,7 @@ include "lib/thread_local.cyr"
 enum TlSurvive {
     TSR_PLANT = 1048576;   # bytes planted where the heap restarts: over every block the heap held
     TSR_WORD = 0x5A5A5A5A; # the planted word: no slot value
-    TSR_K = 70;            # workers: past the first 64-block Windows mapping
+    TSR_K = 70;            # workers: past a 64-block Windows slab mapping and a 64-entry registry chunk
     TSR_WAIT = 20000;      # 1 ms naps before a wait is a FAIL, never a hang
 }
 
@@ -145,17 +154,19 @@ fn _tsr_main_rows(): i64 {
     return 0;
 }
 
-# W: the workers' blocks. The handles are not joined after the reset: thread_create's handle is
-# heap memory the reset hands out again (the caller's pointer, which alloc_reset invalidates), so the
-# workers are released and waited for by counters, and the process exit ends them.
+# W: the workers' blocks, and the thread machinery's own (Linux: the handle the kernel clears when
+# the worker exits; macOS: the control block the worker reads and writes). The handles are kept in
+# static storage, out of the reset's way, and joined after it.
+var _tsr_hs: i64[70];
+
 fn _tsr_worker_rows(): i64 {
-    #ifdef CYRIUS_TARGET_WIN
     if (THREADS_CONCURRENT != 1) { return 0; }
-    test_group("W: each worker's slot block across a reset and a plant");
+    test_group("W: each worker's slot block, and its thread's own blocks, across a reset and a plant");
     var made = 0;
     var k = 0;
     while (k < TSR_K) {
-        if (thread_create(&_tsr_worker, k) != 0) { made = made + 1; }
+        _tsr_hs[k] = thread_create(&_tsr_worker, k);
+        if (_tsr_hs[k] != 0) { made = made + 1; }
         k = k + 1;
     }
     assert_eq(made, TSR_K, "W every thread_create returned a handle (the premise)");
@@ -166,15 +177,27 @@ fn _tsr_worker_rows(): i64 {
     assert_neq(p, 0, "W the plant is written (the premise)");
     atomic_store(&_tsr_go, 1);
     assert_eq(_tsr_await(&_tsr_read, made), 1, "W every worker read its slot back");
+    assert_eq(atomic_load(&_tsr_bad), 0,
+      "W1 every worker's slot reads back its own value after the reset and the plant");
     if (p != 0) {
-        assert_eq(_tsr_changed(p, n), 0, "W the workers' stores to their slots change no planted word");
+        assert_eq(_tsr_changed(p, n), 0, "W2 the workers' stores to their slots change no planted word");
     }
     atomic_store(&_tsr_go, 2);
-    assert_eq(atomic_load(&_tsr_fresh), 0, "W every worker's slot started at 0");
-    assert_eq(atomic_load(&_tsr_bad), 0,
-      "W every worker's slot reads back its own value after the reset and the plant");
-    assert_eq(atomic_load(&_tsr_late), 0, "W no worker's wait ran out");
-    #endif
+    var joined = 0;
+    k = 0;
+    while (k < TSR_K) {
+        if (_tsr_hs[k] != 0) {
+            if (thread_join(_tsr_hs[k]) == 0) { joined = joined + 1; }
+        }
+        k = k + 1;
+    }
+    assert_eq(joined, made, "W3 every worker is joined after the reset");
+    if (p != 0) {
+        assert_eq(_tsr_changed(p, n), 0,
+          "W3 the workers' exits and their joins change no planted word (handle, done word, unmap)");
+    }
+    assert_eq(atomic_load(&_tsr_fresh), 0, "W every worker's slot started at 0 (the premise)");
+    assert_eq(atomic_load(&_tsr_late), 0, "W no worker's wait ran out (the premise)");
     return 0;
 }
 

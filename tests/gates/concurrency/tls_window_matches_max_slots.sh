@@ -81,12 +81,11 @@ for NAME in _tlocal_macos _tlocal_agnos _tlocal_fallback; do
     grep -qE "^var ${NAME}\[_TLOCAL_MAX_SLOTS\];" "$ROOT/lib/thread_local.cyr" \
         || fail "lib/thread_local.cyr: '$NAME' is not 'var $NAME[_TLOCAL_MAX_SLOTS];' — a literal size is a second copy of the slot count, and a smaller one lets slot stores run off the end"
 done
-# 6.7.19: the Windows block is carved from a private mapping (_tlocal_win_carve), no longer
-# alloc(NB): the size is still the one const, and the mapping holds a whole number of blocks.
+# 6.7.19: the Windows block is carved from private mappings (_tlocal_slab), no longer alloc(NB):
+# the size is still the one const.
 grep -qE '^const _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS \* 8;' "$ROOT/lib/thread_local.cyr" \
-    && grep -qE '^const _TLOCAL_WIN_CHUNK = _TLOCAL_WIN_NB \* [0-9]+;' "$ROOT/lib/thread_local.cyr" \
-    && grep -qE '_tlocal_win_off = _tlocal_win_off \+ _TLOCAL_WIN_NB;' "$ROOT/lib/thread_local.cyr" \
-    || fail "lib/thread_local.cyr: the Windows per-thread block is not _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS * 8 bytes, carved from a mapping of whole blocks"
+    && grep -qE 'blk = _tlocal_slab\(_TLOCAL_WIN_NB\);' "$ROOT/lib/thread_local.cyr" \
+    || fail "lib/thread_local.cyr: the Windows per-thread block is not _tlocal_slab(_TLOCAL_WIN_NB) with _TLOCAL_WIN_NB = _TLOCAL_MAX_SLOTS * 8"
 grep -qE 'alloc\(1024\)' "$ROOT/lib/thread_local.cyr" \
     && fail "lib/thread_local.cyr: a literal alloc(1024) is back — the Windows slot block is _TLOCAL_MAX_SLOTS * 8 bytes"
 grep -qE '^const _THR_HDR = \(\(_TLOCAL_MAX_SLOTS \+ 1\) \* 8 \+ 15\) / 16 \* 16;' "$ROOT/lib/thread_macos.cyr" \

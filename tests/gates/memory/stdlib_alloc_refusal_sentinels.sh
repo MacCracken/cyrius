@@ -30,6 +30,8 @@
 #     its masked copy; 6.6.20 removed that allocation, and its two rows now pin that the sender
 #     allocates nothing — restoring an alloc there fails them "allocated MORE".)
 #   * every lib/ file at its pre-6.6.10 state   -> rc 139 at the first row
+#   * 6.7.19: lib/thread.cyr's thread_create back to an alloc()'d handle -> "allocated MORE" (its
+#     row pins that it allocates nothing; the handle and slot block live in the stack mapping)
 # Linux x86_64 only (the harness is host-built); the static census covers the other targets.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -125,6 +127,9 @@ include "lib/net.cyr"
 include "lib/http.cyr"
 include "rows.cyr"
 
+# A thread body that does nothing (the thread_create row).
+fn _fi_thr_body(a): i64 { return 0; }
+
 # str_len, or -1 for a refused (0) result — a served row must not dereference a refusal.
 fn _norm_len(s): i64 {
     if (s == 0) { return 0 - 1; }
@@ -193,7 +198,13 @@ fn main(): i64 {
     _fi_arm(2); _served("mutex_new", 2, mutex_new() != 0);
     _fi_arm(1); _refused("chan_new ch", 1, chan_new(4), 0);
     _fi_arm(2); _refused("chan_new buf", 2, chan_new(4), 0);
-    _fi_arm(1); _refused("thread_create", 1, thread_create(0, 0), 0);
+    # thread_create allocates NOTHING (6.7.19): its handle and slot block are in the thread's own
+    # stack mapping, out of alloc_reset()'s way. It had one alloc (the handle, k=1) and a second
+    # (the slot block); restoring either fails this row "allocated MORE".
+    _fi_arm(1);
+    var thr = thread_create(&_fi_thr_body, 0);
+    _served("thread_create allocates nothing", 1, thr != 0);
+    if (thr != 0) { thread_join(thr); }
     _fi_arm(1); _refused("sigset_new", 1, sigset_new(), 0);
     _fi_arm(1); _refused("epoll_event_new", 1, epoll_event_new(1, 2), 0);
     _fi_arm(1); _refused("timerspec_new", 1, timerspec_new(1, 2), 0);

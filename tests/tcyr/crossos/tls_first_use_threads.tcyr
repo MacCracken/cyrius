@@ -196,9 +196,11 @@ fn test_bundle_loaded_once(recs): i64 {
     var warm = alloc_used() - b0;
     # The cost of ONE load, measured alone — on a FRESH worker, the racing loader's conditions.
     # ⚠ Not on this thread (6.6.14): a load parses the roots, and on Windows a thread's first
-    # crypto call allocates its 1024-byte thread-local block from the heap (lib/thread_local.cyr),
-    # so the main thread, whose block exists, measured 1024 B short of the same load on a worker.
-    # Before 6.6.14 Windows had no store and a load parsed nothing, so the two agreed.
+    # crypto call allocated its 1024-byte thread-local block from the heap (lib/thread_local.cyr),
+    # so the main thread, whose block existed, measured 1024 B short of the same load on a worker.
+    # Before 6.6.14 Windows had no store and a load parsed nothing, so the two agreed. Since 6.7.19
+    # the block comes from a private mapping, not the heap, so the two agree again; the measurement
+    # stays on a fresh worker, the racing loader's conditions.
     _ft_ca_forget();
     memset(recs, 0, FT_REC);
     var lt = thread_create(&_ft_ca_load_measured, recs);

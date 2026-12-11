@@ -982,7 +982,7 @@ OS thread creation and synchronization: clone + futex on Linux, where each threa
 |----------|-----------|-------------|
 | `thread_create` | `thread_create(fp, arg) → ptr` | Create and spawn a thread running `fn(arg)`; returns thread struct pointer or 0 on failure |
 | `thread_create_detached` | `thread_create_detached(fp, arg) → 1/0` | v6.5.8 — spawn a thread nobody joins; the child releases its own stack + TLS on exit. **Returns a boolean, not a handle, deliberately** — a handle would invite `thread_join`, whose `munmap_stack` would double-unmap a range the child already released. Fixes the leak that degraded a thread-per-request server to `thread_create` returning 0 after ~65 K spawns (`vm.max_map_count`) |
-| `thread_join` | `thread_join(t) → 0/-1` | Block until thread completes; frees its stack |
+| `thread_join` | `thread_join(t) → 0/-1` | Block until thread completes; frees its stack. On Linux the handle and the thread's TLS block live in that mapping too (6.7.19), so join frees them and the handle is gone after it |
 | `thread_is_done` | `thread_is_done(t) → 1/0/-1` | v6.5.8 — non-blocking "has it finished?" on a `thread_create` handle (-1 if null). Enables the reaper shape — poll while running, join once it returns 1. ⛔ **Valid only BEFORE `thread_join`**: join consumes the handle (on Windows it `CloseHandle`s it), so a post-join query inspects a closed handle and reports "not done". A detached thread has no handle by design |
 | `gettid` | `gettid() → i64` | Get current thread ID |
 | `mmap_stack` | `mmap_stack(size) → ptr` | Allocate thread stack via mmap (returns base or MAP_FAILED) |

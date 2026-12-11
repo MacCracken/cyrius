@@ -9132,7 +9132,12 @@ reset. The values `getenv` returned before the reset are heap copies, and the re
 So does the argument blob `argc()` / `argv(n)` read (6.7.19). So do thread-local slots
 (`lib/thread_local.cyr`, 6.7.19): the slot block `thread_local_init` installs on Linux and each
 thread's Windows block are private mappings. They were heap, so after a reset a slot read whatever
-the program allocated over it, and a store to the slot wrote into the program's memory.
+the program allocated over it, and a store to the slot wrote into the program's memory. So does
+each live thread's own memory (6.7.19): a `thread_create` worker's slot block, its handle on
+Linux, its control block on macOS and the arm64-macOS thread registry. On the heap, a reset with
+workers running handed them to the program: a worker's slots read the program's bytes, its exit
+wrote into the program's memory, and a join after the reset could unmap a range the program's
+bytes named. A handle taken before a reset can be joined after it.
 
 ### Arenas and the exhaustion policy (v6.5.9)
 
