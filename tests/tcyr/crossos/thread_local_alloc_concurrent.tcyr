@@ -1,0 +1,149 @@
+# thread_local_alloc_concurrent.tcyr — 6.7.19
+#
+# thread_local_alloc() read the next free slot and stored it + 1 with no lock and no CAS, under a
+# contract that every claim happens on the main thread before any worker exists. A library cannot
+# always keep it: sandhi claims its request-arena slot lazily, from a pooled server's workers, and
+# sigil's first crypto use can come from a running TLS worker. Two claims at once read the same
+# counter and both returned it, so two libraries shared one slot and overwrote each other's
+# per-thread state (issues/2026-12-08-thread-local-alloc-is-not-atomic.md, from sandhi 1.14.1's audit;
+# the triage measured 45,806 duplicate hand-outs in 300 rounds on x86_64). The claim is a CAS loop
+# now, callable from any thread.
+#
+# THE ROWS
+#   C1  (threads) TAC_ROUNDS rounds: the counter is put back to 16 (white-box), TAC_T workers are
+#       released together and each makes TAC_N claims, TAC_T * TAC_N being every library slot
+#       (16..127). No slot is handed out twice, and no claim is refused.     (was: duplicates)
+#   C2  after the last round the next claim is -1: the 113th claim of a round is refused, so the
+#       counter counted every hand-out.
+#   S   (every target) the single-thread contract: claims are 16, 17, ... in order, and the claim
+#       after slot 127 is -1 and stays -1. CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+include "lib/atomic.cyr"
+include "lib/thread.cyr"
+include "lib/thread_local.cyr"
+
+enum TlAllocConcurrent {
+    TAC_ROUNDS = 100;
+    TAC_T = 4;              # workers a round
+    TAC_N = 28;             # claims a worker: TAC_T * TAC_N = 112, every slot 16..127
+    TAC_SPIN = 400000000;   # barrier bound: a FAIL, never a hang
+}
+
+var _tac_got: i64[112];     # this round's claims, worker k's at [k * TAC_N, (k + 1) * TAC_N)
+var _tac_arrived = 0;
+var _tac_go = 0;
+var _tac_late = 0;
+
+fn _tac_worker(k): i64 {
+    atomic_fetch_add(&_tac_arrived, 1);
+    var i = 0;
+    while (atomic_load(&_tac_go) == 0) {
+        i = i + 1;
+        if (i > TAC_SPIN) { atomic_fetch_add(&_tac_late, 1); break; }
+    }
+    var j = 0;
+    while (j < TAC_N) {
+        store64(&_tac_got + (k * TAC_N + j) * 8, thread_local_alloc());
+        j = j + 1;
+    }
+    return 0;
+}
+
+# C1: this round's duplicate hand-outs, and its refused claims (-1) in `refused`'s word.
+fn _tac_round(refused): i64 {
+    _tlocal_next_slot = 16;              # white-box: every library slot is free again
+    atomic_store(&_tac_arrived, 0);
+    atomic_store(&_tac_go, 0);
+    var hs: i64[4];
+    var n = 0;
+    var k = 0;
+    while (k < TAC_T) {
+        hs[k] = thread_create(&_tac_worker, k);
+        if (hs[k] != 0) { n = n + 1; }
+        k = k + 1;
+    }
+    var i = 0;
+    while (atomic_load(&_tac_arrived) < n) {
+        i = i + 1;
+        if (i > TAC_SPIN) { break; }
+    }
+    atomic_store(&_tac_go, 1);
+    k = 0;
+    while (k < TAC_T) {
+        if (hs[k] != 0) { thread_join(hs[k]); }
+        k = k + 1;
+    }
+    if (n != TAC_T) { return 0 - 1; }
+    var seen: i64[128];
+    i = 0;
+    while (i < 128) { seen[i] = 0; i = i + 1; }
+    var dup = 0;
+    i = 0;
+    while (i < TAC_T * TAC_N) {
+        var s = load64(&_tac_got + i * 8);
+        if (s < 0) {
+            store64(refused, load64(refused) + 1);
+        } else {
+            if (s < 128) {
+                if (seen[s] != 0) { dup = dup + 1; }
+                seen[s] = 1;
+            }
+        }
+        i = i + 1;
+    }
+    return dup;
+}
+
+fn _tac_threaded_rows(): i64 {
+    if (THREADS_CONCURRENT != 1) { return 0; }
+    test_group("C1: claims from four workers at once are never handed out twice");
+    var dups = 0;
+    var bad_rounds = 0;
+    var refused = 0;
+    var failed = 0;
+    var r = 0;
+    while (r < TAC_ROUNDS) {
+        var d = _tac_round(&refused);
+        if (d < 0) { failed = failed + 1; } else {
+            dups = dups + d;
+            if (d != 0) { bad_rounds = bad_rounds + 1; }
+        }
+        r = r + 1;
+    }
+    if (dups != 0) {
+        print_num(dups); println(" duplicate slot hand-outs");
+        print_num(bad_rounds); println(" rounds handed a slot out twice");
+    }
+    assert_eq(failed, 0, "C1 every round's thread_create calls returned handles (the premise)");
+    assert_eq(atomic_load(&_tac_late), 0, "C1 no worker's barrier wait hit its bound (the premise)");
+    assert_eq(dups, 0, "C1 no slot is handed out twice in any round");
+    assert_eq(refused, 0, "C1 no claim is refused while slots are free");
+
+    test_group("C2: the counter counted every hand-out");
+    assert_eq(thread_local_alloc(), 0 - 1, "C2 after a round of 112 claims the next claim is -1");
+    return 0;
+}
+
+fn _tac_serial_rows(): i64 {
+    test_group("S: one thread's claims, in order, to exhaustion");
+    _tlocal_next_slot = 16;              # white-box: every library slot is free again
+    var ordered = 0;
+    var s = 16;
+    while (s < 128) {
+        if (thread_local_alloc() == s) { ordered = ordered + 1; }
+        s = s + 1;
+    }
+    assert_eq(ordered, 112, "S the claims are 16, 17, ..., 127 in order");
+    assert_eq(thread_local_alloc(), 0 - 1, "S the claim after slot 127 is -1");
+    assert_eq(thread_local_alloc(), 0 - 1, "S and stays -1");
+    return 0;
+}
+
+alloc_init();
+thread_local_init();
+_tac_threaded_rows();
+_tac_serial_rows();
+var r = assert_summary();

@@ -400,21 +400,26 @@ fn _tlocal_foreign_base(): i64 {
 # slots (16.._TLOCAL_MAX_SLOTS-1) can NEVER alias the frozen 0-15 app/legacy
 # range -- a partially-migrated program stays collision-free.
 #
-# NOT atomic: like the Windows TlsAlloc index, the contract (shared with
-# thread_local_init) is that allocation happens on the MAIN thread at startup,
-# before workers spawn -- so a plain read-then-bump is race-free. Target-
-# agnostic (a pure process-global integer counter); works identically on the
-# %fs/TPIDR, macOS/agnos, foreign, and Windows backends below.
+# Callable from ANY thread, at any time: a claim is a CAS on the counter, so two claims at once
+# get two slots. It was a plain read-then-bump under a "main thread, before any worker" contract
+# that a library cannot always keep (sandhi claims lazily from a pooled server's workers, sigil on
+# its first crypto use), and two claims at once were both handed the same slot: two libraries then
+# overwrote each other's per-thread state (issues/2026-12-08-thread-local-alloc-is-not-atomic;
+# tests/tcyr/crossos/thread_local_alloc_concurrent.tcyr). Target-agnostic (a process-global
+# counter; atomic_cas has x86, aarch64 and cx arms); works identically on the %fs/TPIDR,
+# macOS/agnos, foreign, and Windows backends below. CHANGELOG [6.7.19]
 var _tlocal_next_slot = 16;    # first allocator-managed slot; 0-15 are frozen
 # Hand out the next free thread-local slot (monotonic, always >= 16), or -1 if
 # the namespace is exhausted. Call once at init; store the result in your own global.
 fn thread_local_alloc(): i64 {
-    var s = _tlocal_next_slot;
-    # Exhausted: every allocator slot (16.._TLOCAL_MAX_SLOTS-1) is out. The const sizes every slot
-    # store, so more slots means raising _TLOCAL_MAX_SLOTS here; writing the public var does not.
-    if (s >= _TLOCAL_MAX_SLOTS) { return 0 - 1; }
-    _tlocal_next_slot = s + 1;
-    return s;
+    while (1 == 1) {
+        var s = atomic_load(&_tlocal_next_slot);
+        # Exhausted: every allocator slot (16.._TLOCAL_MAX_SLOTS-1) is out. The const sizes every slot
+        # store, so more slots means raising _TLOCAL_MAX_SLOTS here; writing the public var does not.
+        if (s >= _TLOCAL_MAX_SLOTS) { return 0 - 1; }
+        if (atomic_cas(&_tlocal_next_slot, s, s + 1) == 1) { return s; }
+    }
+    return 0 - 1;
 }
 
 #ifndef CYRIUS_TARGET_WIN
