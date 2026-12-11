@@ -197,12 +197,14 @@ fi
 #   8a fmt writes the +4 (from flush)     8b a canonical join is byte-identical and --check-clean
 #   8c --check rejects 0, +2 and +8       8d `+` leading the next line      8e comments, directives and arms
 #   8f in parens: 2 canonical, 4 accepted 8g a non-join `+` line keeps its form   8h idempotence   8i in a fn body
+#   8j an `#else` arm 64 conditionals deep (the preprocessor's cap) continues the join, as at depth 1
 # MUTATION LEDGER (2026-12-11, lane strcat S1; programs/cyrfmt.cyr with the one change):
 #   the +4 never applied (6.7.18)                         -> RED 8a 8b 8c0 8d 8e 8h 8i
 #   any `+`-ending line taken for a join                  -> RED 8g
 #   `#else` / `#elif` not restoring the join state        -> RED 8e
 #   a comment line between pieces not stepped             -> RED 8e
 #   the +4 applied inside parens too                      -> RED 8f 8f4
+#   the conditional stack 32 deep (the lane's first cut)  -> RED 8j
 fmt_want() {   # <id> <input> <want>: fmt(input) == want byte for byte, and --check accepts want
   printf '%s\n' "$2" > "$W/$1.cyr"
   printf '%s\n' "$3" > "$W/$1.want"
@@ -283,6 +285,24 @@ return "a" +
     return "a" +
         "b";
 }'
+# 8j: 63 conditionals around the one whose `#else` arm continues the join — 64 open at `#else`.
+J8O=''; J8C=''; _i=1
+while [ "$_i" -le 63 ]; do J8O="$J8O
+#ifdef CYRIUS_FMT_NEST_$_i"; J8C="$J8C
+#endif"; _i=$((_i + 1)); done
+fmt_want 8j "var u = \"a\" +$J8O
+#ifdef CYRIUS_ARCH_AARCH64
+\"d\";
+#else
+\"e\";
+#endif$J8C
+var v = 1;" "var u = \"a\" +$J8O
+#ifdef CYRIUS_ARCH_AARCH64
+    \"d\";
+#else
+    \"e\";
+#endif$J8C
+var v = 1;"
 
 [ "$FAILED" -eq 0 ] || exit 1
 echo "PASS: cyrfmt preserves string-literal continuation lines, and steps a join's continuation +4 at paren depth 0 (8 axes)"

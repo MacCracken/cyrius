@@ -135,7 +135,7 @@ fn _cf_dir(buf, s, e): i64 {
     if (_cf_dir_is(buf, s, e, "endif") == 1 || _cf_dir_is(buf, s, e, "endplat") == 1) { return 3; }
     return 0;
 }
-var _cf_pe_stk: i64[32];   # the join state each open conditional began with (nesting past 32 is not tracked)
+var _cf_pe_stk: i64[64];   # the join state each open conditional began with (the preprocessor's 64-level cap)
 var _cf_pe_sp: i64 = 0;
 # The first non-blank byte of the next line from `pos` that is neither blank nor a `#` comment, or -1; `_cf_nc_eol` its
 # line's end.
@@ -347,10 +347,10 @@ fn format_file(buf, total): i64 {
             else {
                 var dk = _cf_dir(buf, start, end);
                 if (dk == 1) {
-                    if (_cf_pe_sp < 32) { _cf_pe_stk[_cf_pe_sp] = pe; }
+                    if (_cf_pe_sp < 64) { _cf_pe_stk[_cf_pe_sp] = pe; }
                     _cf_pe_sp += 1;
                 }
-                elif (dk == 2) { if (_cf_pe_sp > 0 && _cf_pe_sp <= 32) { pe = _cf_pe_stk[_cf_pe_sp - 1]; } }
+                elif (dk == 2) { if (_cf_pe_sp > 0 && _cf_pe_sp <= 64) { pe = _cf_pe_stk[_cf_pe_sp - 1]; } }
                 elif (dk == 3) { if (_cf_pe_sp > 0) { _cf_pe_sp -= 1; } }
             }
         }
