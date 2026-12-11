@@ -460,6 +460,31 @@ fn _fl_free_poisoned(ptr): i64 {
     return 0;
 }
 
+# 1 when a block fl_alloc just popped off a class list is still LIVE on the fl live list: freed
+# twice as a plain block (the plain free path checks nothing), so the class list links it to
+# itself and hands it out a second time. The meta word decodes as an fl block's (a nonzero fill,
+# kind 3, a request within the capacity — a quarantined block's fill word fails the last test)
+# and _poison_fl_listed confirms it by walking the list, never trusting the block's own links,
+# which on a plain block are user bytes. Reading blk+32 is safe: poison mode classifies
+# `size + _FL_POVH`, so every block it pops is class 3 or larger. CHANGELOG [6.7.19]
+fn _fl_popped_live(blk): i64 {
+    var meta = load64(blk + 32);
+    if ((meta >> 56) == 0) { return 0; }
+    if (((meta >> 48) & 15) != 3) { return 0; }
+    if ((meta & 0xFFFFFFFFFFFF) > _fl_capacity(blk)) { return 0; }
+    return _poison_fl_listed(blk);
+}
+
+# The class list handed back a block that is still live: report the double free and pop again.
+# The live block is left alone — the pop has already moved the head past it. Handing it out
+# would refill a block in use and link it on the fl list a second time, a cycle poison_sweep()
+# followed for ever. CHANGELOG [6.7.19]
+fn _fl_refuse_live(blk, size): i64 {
+    _fl_poison_viol = _fl_poison_viol + 1;
+    _poison_report(3, 5, blk + _FL_PHDR + _POISON_RZ, load64(blk + 32) & 0xFFFFFFFFFFFF, 0);
+    return fl_alloc(size);
+}
+
 # Allocate size bytes. Returns a pointer to usable memory, or 0 when size <= 0 or the mapping
 # is refused (6.6.7). Thread-safe (v6.5.19).
 #
@@ -521,6 +546,7 @@ fn fl_alloc(size): i64 {
         # Poison AFTER the lock is dropped — the block is exclusively ours by now, and
         # filling inside the critical section would lengthen it for a fuzz-only mode.
         if (_fl_poison == 1) {
+            if (_fl_popped_live(head) == 1) { return _fl_refuse_live(head, size); }
             _fl_poison_fill(head + 16, _fl_capacity(head));
             return _fl_redzone_arm(head, size);
         }

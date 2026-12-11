@@ -1,0 +1,355 @@
+# poison_sweep_bounded.tcyr — CROSS-HOST: a block linked into a poison live list twice makes the
+# list a cycle, and every walk of it stops at the list's count, reports the list, and returns.
+# Runs on Linux x86_64, pi (aarch64), ecb (macOS arm64), ach (Intel Mac) and cass (Windows)
+# through the release gate's cross-OS leg; on cx the fl rows assert their premise (fl_alloc has
+# no guest mapping) and are skipped.
+#
+# ⛔ WHY (6.7.19, bhava 2026-12-09). poison_sweep() followed each live list until a link was 0,
+# and nothing refused to link a block that was already listed. A block linked twice made a
+# cycle and the sweep never returned — nor did the automatic sweep at the 1,024th poisoned
+# allocation, so a program that never called poison_sweep() hung inside an allocation. The
+# filed shapes, each measured exit 124 under `timeout 5` on 6.7.18:
+#   * fl: a plain block freed twice links to itself on its class list; with poison mode on, two
+#     fl_alloc calls of that class both returned it, and the second refilled the live block and
+#     linked it after itself on the fl list.
+#   * bump: poison_alloc, alloc_reset() and poison_alloc again (without the poison_forget_all()
+#     the reset asks for) published one block twice.
+# fl_alloc now refuses a popped block that is still live (a double free, reported) and pops
+# again; poison_sweep() and a poison_allocator_over wrapper's reset bound each walk by the
+# list's count, and the reset also cuts its list where it stopped, so the count stays true.
+# CHANGELOG [6.7.19]
+#
+# Rows read the report lines back from a stderr capture on Linux and macOS; Windows (no
+# anonymous pipe, no dup2 on PE), agnos (no sys_dup2) and cx skip the text rows by name and
+# keep every counter row. The test sets poison_trap_set(0), so a detection counts instead of
+# exiting 86, and leaves every list consistent, so assert_summary()'s sweep (under
+# CYRIUS_POISON) finds nothing.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+include "lib/assert.cyr"
+
+var _cap_rd = 0;
+var _cap_wr = 0;
+
+# 1 where stderr can be captured into a pipe (Linux, macOS).
+fn _cap_ok(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    return 1;
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    return 1;
+    #endif
+    return 0;
+}
+
+# The pipe + dup2 pair. agnos defines no sys_dup2, so the body is not compiled there; only the
+# Linux and macOS arms below call it.
+#ifndef CYRIUS_TARGET_AGNOS
+fn _cap_pipe(): i64 {
+    var fds[16];
+    if (sys_pipe(&fds) != 0) { return 0 - 1; }
+    _cap_rd = load32(&fds);
+    _cap_wr = load32(&fds + 4);
+    sys_dup2(2, 97);                 # park the real stderr on a free fd
+    sys_dup2(_cap_wr, 2);
+    return 0;
+}
+fn _cap_restore(): i64 { sys_dup2(97, 2); return 0; }
+#endif
+
+# Route stderr into a pipe until _cap_end. -1 where it cannot (the text rows then skip).
+fn _cap_begin(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    return _cap_pipe();
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    return _cap_pipe();
+    #endif
+    return 0 - 1;
+}
+
+fn _cap_unpark(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    _cap_restore();
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    _cap_restore();
+    #endif
+    return 0;
+}
+
+# Restore stderr; read what was captured into `buf` (NUL-terminated). Returns its length, or
+# 0 when `began` (what _cap_begin returned) says nothing was captured.
+fn _cap_end(began, buf, cap): i64 {
+    store8(buf, 0);
+    if (began != 0) { return 0; }
+    _cap_unpark();
+    sys_close(97);
+    sys_close(_cap_wr);
+    var got = 0;
+    var k = sys_read(_cap_rd, buf, cap - 1);
+    while (k > 0) {
+        got = got + k;
+        k = sys_read(_cap_rd, buf + got, cap - 1 - got);
+    }
+    sys_close(_cap_rd);
+    store8(buf + got, 0);
+    return got;
+}
+
+fn _has(buf, needle): i64 {
+    var n = strlen(needle);
+    var h = strlen(buf);
+    var i = 0;
+    while (i + n <= h) {
+        if (memeq(buf + i, needle, n) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# A text row: asserted where the capture ran, skipped (not counted) where it could not.
+fn _text_row(began, buf, needle, msg): i64 {
+    if (began != 0) { return 0; }
+    assert_eq(_has(buf, needle), 1, msg);
+    return 0;
+}
+
+# 1 where alloc_reset() forgets the bump list itself: under CYRIUS_POISON where alloc() arms.
+fn _reset_forgets(): i64 {
+    #ifdef CYRIUS_POISON
+    return _poison_alloc_armed();
+    #endif
+    return 0;
+}
+
+# 0 on cx: fl_alloc has no guest mapping there (6.7.14's _fl_mmap cx arm) and answers 0.
+fn _fl_maps(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    return 1;
+}
+
+# The bump list's length, walking at most `limit` blocks (the test's own walk, not the lib's).
+fn _bump_len(limit): i64 {
+    var k = 0;
+    var b = _poison_head;
+    while (b != 0 && k < limit) {
+        k = k + 1;
+        b = load64(b);
+    }
+    return k;
+}
+
+# 1 when `blk` is on the bump list within its first `limit` blocks.
+fn _bump_has(blk, limit): i64 {
+    var k = 0;
+    var b = _poison_head;
+    while (b != 0 && k < limit) {
+        if (b == blk) { return 1; }
+        k = k + 1;
+        b = load64(b);
+    }
+    return 0;
+}
+
+# A tiny inner allocator over a static buffer whose reset re-issues from the start: the shape
+# of any arena-backed inner allocator a caller resets directly instead of through the wrapper.
+var _ib: i64[64];
+var _ib_off = 0;
+fn _ib_alloc(st, n): i64 {
+    var r = (n + 7) & (0 - 8);
+    if (_ib_off + r > 512) { return 0; }
+    var p = &_ib + _ib_off;
+    _ib_off = _ib_off + r;
+    return p;
+}
+fn _ib_realloc(st, op, os, ns): i64 { return 0; }
+fn _ib_free(st, p): i64 { return 0; }
+fn _ib_reset(st): i64 { _ib_off = 0; return 0; }
+
+alloc_init();
+poison_trap_set(0);
+fl_poison_reset();
+poison_reset();
+
+# ── 1. The filed bump shape: alloc_reset() re-issues a listed block ──────────────────────────
+# First, before anything that must outlive the reset is allocated.
+test_group("bump list: poison_alloc, alloc_reset(), poison_alloc (the filed -D BUMP shape)");
+var b1 = poison_alloc(16);
+alloc_reset();
+var b2 = poison_alloc(16);
+var nl1 = _poison_nlisted;           # before `out`, which CYRIUS_POISON lists too
+var out = alloc(4096);
+assert_nonnull(b1, "poison_alloc(16)");
+assert_eq(b2, b1, "premise: alloc_reset() re-issues the block");
+if (_cap_ok() == 0) {
+    var _skip = "  SKIP (this target): the report-text rows need a stderr capture (Linux and macOS only)\n";
+    sys_write(1, _skip, strlen(_skip));
+}
+if (_reset_forgets() == 1) {
+    assert_eq(nl1, 1, "under CYRIUS_POISON alloc_reset() forgot the list: listed once");
+    assert_eq(poison_sweep(), 0, "and the sweep is clean");
+} else {
+    assert_eq(nl1, 2, "premise: listed twice, a cycle of one block");
+    var v1 = poison_violations();
+    var c1 = _cap_begin();
+    var n1 = poison_sweep();
+    _cap_end(c1, out, 4096);
+    assert_eq(n1, 1, "poison_sweep() returns (it hung), counting the list that does not end");
+    assert_eq(poison_violations() - v1, 1, "counted in poison_violations()");
+    _text_row(c1, out, "poison: sweep stopped after 2 block(s): the bump list does not end\n",
+      "the line names the walk, the count and the list");
+    # The automatic sweep runs INSIDE the allocation that reaches the next power of two.
+    var t1 = _poison_next_sweep;
+    v1 = poison_violations();
+    c1 = _cap_begin();
+    while (_poison_npub < t1) { poison_alloc(8); }
+    _cap_end(c1, out, 4096);
+    assert_eq(_poison_npub, t1, "the allocation that ran the automatic sweep returned (it hung)");
+    assert_eq(poison_violations() - v1, 1, "the automatic sweep reported the cycle");
+    _text_row(c1, out, "block(s): the bump list does not end\n", "with the same line");
+    poison_forget_all();
+    assert_eq(poison_sweep(), 0, "poison_forget_all() (the call the reset asks for) clears it");
+}
+
+# ── 2. The filed fl shape: a plain block freed twice, then two poisoned fl_alloc ────────────
+test_group("fl: a plain double free is refused at the second fl_alloc (the filed default shape)");
+if (_fl_maps() == 0) {
+    assert_eq(fl_alloc(200), 0, "cx premise: fl_alloc answers 0 (no guest mapping); the fl rows skip");
+} else {
+    fl_poison_disable();
+    var p = fl_alloc(200);           # a plain block, in the 256-byte class
+    fl_free(p);
+    fl_free(p);                      # the class list now links the block to itself
+    fl_poison_enable();
+    var fv2 = fl_poison_violations();
+    var v2 = poison_violations();
+    var n2 = _poison_fl_n;
+    var a = fl_alloc(100);           # 100 + 88 bytes: the same class
+    assert_eq(a, p + 56, "premise: the first poisoned fl_alloc hands out the doubly-freed block");
+    store64(a, 0x51575157);
+    store64(a + 92, 0x5157);
+    var c2 = _cap_begin();
+    var b = fl_alloc(100);
+    _cap_end(c2, out, 4096);
+    assert_nonnull(b, "the second fl_alloc still serves the request");
+    assert_neq(b, a, "but not with the live block (it handed it out twice)");
+    assert_eq(fl_poison_violations() - fv2, 1, "the double free is counted in fl_poison_violations()");
+    assert_eq(poison_violations() - v2, 1, "and in poison_violations()");
+    _text_row(c2, out, "poison: double free \xe2\x80\x94 fl block ", "reported as a double free");
+    _text_row(c2, out, " (100 bytes)\n", "with the live block's request");
+    assert_eq(load64(a), 0x51575157, "the live block is left alone: not refilled");
+    assert_eq(load64(a + 92), 0x5157, "its trailing bytes too");
+    assert_eq(_poison_fl_n - n2, 2, "each block is listed once");
+    assert_eq(poison_sweep(), 0, "poison_sweep() returns (it hung) and finds nothing bad");
+    var c = fl_alloc(100);
+    assert_neq(c, a, "the class list moved past the live block: a third fl_alloc is another block");
+    assert_neq(c, b, "and not the second one");
+    fl_free(a);
+    fl_free(b);
+    fl_free(c);
+    assert_eq(fl_poison_violations() - fv2, 1, "freeing all three is clean");
+    assert_eq(poison_sweep(), 0, "and so is the sweep after");
+    # A poisoned block freed with the mode off keeps its fl meta word (nothing fills it), but it
+    # left the list at its free: the list walk, not the meta word, decides it is not live.
+    var x = fl_alloc(100);
+    fl_poison_disable();
+    fl_free(x);
+    fl_poison_enable();
+    assert_eq((load64(x - 40) >> 48) & 15, 3, "premise: its meta word still decodes as an fl block");
+    var fv2b = fl_poison_violations();
+    var y = fl_alloc(100);
+    assert_eq(y, x, "a freed block whose meta still reads as fl is handed out again");
+    assert_eq(fl_poison_violations() - fv2b, 0, "and is not called a double free");
+    fl_free(y);
+}
+
+# ── 3. An fl list cycle (what 6.7.18's fl_alloc did at that second pop) ─────────────────────
+test_group("fl: a block linked twice on the fl list ends the sweep's walk");
+if (_fl_maps() == 0) {
+    assert_eq(fl_alloc(100), 0, "cx premise: fl_alloc answers 0; the fl list rows skip");
+} else {
+    var q = fl_alloc(100);
+    var qb = q - 72;
+    var n3 = _poison_fl_n;
+    var h3 = load64(qb + 24);        # the block listed after q, restored below
+    _fl_poison_fill(qb + 16, _fl_capacity(qb));
+    _fl_redzone_arm(qb, 100);        # refill + re-link a live block, as the old second pop did
+    assert_eq(_poison_fl_n - n3, 1, "premise: the block is listed twice");
+    assert_eq(load64(qb + 24), qb, "premise: it links to itself");
+    var v3 = poison_violations();
+    var c3 = _cap_begin();
+    var r3 = poison_sweep();
+    _cap_end(c3, out, 4096);
+    assert_eq(r3, 1, "poison_sweep() returns (it hung), counting the list that does not end");
+    assert_eq(poison_violations() - v3, 1, "counted in poison_violations()");
+    _text_row(c3, out, "poison: sweep stopped after ", "the fl walk's line");
+    _text_row(c3, out, " block(s): the fl list does not end\n", "names the fl list");
+    var t3 = _poison_next_sweep;
+    v3 = poison_violations();
+    c3 = _cap_begin();
+    while (_poison_npub < t3) { fl_free(fl_alloc(16)); }
+    _cap_end(c3, out, 4096);
+    assert_eq(_poison_npub, t3, "the fl_alloc that ran the automatic sweep returned (it hung)");
+    assert_eq(poison_violations() - v3, 1, "the automatic sweep reported the cycle");
+    _text_row(c3, out, " block(s): the fl list does not end\n", "with the same line");
+    store64(qb + 24, h3);            # undo the second link
+    if (h3 != 0) { store64(h3 + 16, qb); }
+    _poison_fl_n = n3;
+    assert_eq(poison_sweep(), 0, "restored: the sweep is clean");
+    fl_free(q);
+    assert_eq(poison_sweep(), 0, "and q frees cleanly");
+}
+
+# ── 4. A poison_allocator_over wrapper whose inner allocator was reset directly ─────────────
+test_group("wrapper: the inner allocator reset directly re-issues a block on both lists");
+var inner = allocator_new(&_ib_alloc, &_ib_realloc, &_ib_free, &_ib_reset, 0);
+var w = poison_allocator_over(inner);
+assert_nonnull(w, "poison_allocator_over(inner)");
+var w1 = alloc_via(w, 16);
+reset_via(inner);                    # not reset_via(w): the wrapper is never told
+var w2 = alloc_via(w, 16);
+assert_eq(w2, w1, "premise: the inner allocator re-issued the block");
+var wb = w2 - 56;
+assert_eq(load64(wb), wb, "premise: the bump list links it to itself");
+assert_eq(load64(wb + 16), wb, "premise: so does the wrapper's own list");
+var v4 = poison_violations();
+var c4 = _cap_begin();
+var n4 = poison_sweep();
+_cap_end(c4, out, 4096);
+assert_eq(n4, 1, "poison_sweep() returns (it hung), counting the list that does not end");
+assert_eq(poison_violations() - v4, 1, "counted in poison_violations()");
+_text_row(c4, out, "poison: sweep stopped after ", "the sweep's line");
+# The automatic sweep over the cycle, in both modes (section 1's runs only without the flag).
+var t4 = _poison_next_sweep;
+v4 = poison_violations();
+c4 = _cap_begin();
+while (_poison_npub < t4) { poison_alloc(8); }
+_cap_end(c4, out, 4096);
+assert_eq(_poison_npub, t4, "the allocation that ran the automatic sweep returned (it hung)");
+assert_eq(poison_violations() - v4, 1, "the automatic sweep reported the cycle");
+_text_row(c4, out, " block(s): the bump list does not end\n", "the bump list's line");
+# The wrapper's reset walks both lists.
+v4 = poison_violations();
+c4 = _cap_begin();
+reset_via(w);
+_cap_end(c4, out, 4096);
+assert_eq(poison_violations() - v4, 2, "reset_via(wrapper) returns (it hung), reporting both lists");
+_text_row(c4, out, "poison: reset stopped after 2 block(s): the wrapper list does not end\n",
+  "the wrapper's own list, by name");
+_text_row(c4, out, " block(s): the bump list does not end\n", "and the bump list");
+_text_row(c4, out, "poison: reset stopped after ", "each line names the reset");
+assert_eq(_bump_len(1000000), _poison_nlisted, "the reset cut the list where it stopped: the count is its length");
+assert_eq(_bump_has(wb, 1000000), 0, "and the re-issued block is no longer listed");
+assert_eq(poison_sweep(), 0, "so the next sweep has nothing to report");
+var w3 = alloc_via(w, 16);
+assert_eq(w3, w1, "the wrapper still serves after its reset");
+v4 = poison_violations();
+reset_via(w);
+assert_eq(poison_violations() - v4, 0, "and a clean reset reports nothing");
+assert_eq(poison_sweep(), 0, "the lists end clean");
+
+var r = assert_summary();

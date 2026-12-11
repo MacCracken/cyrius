@@ -6556,13 +6556,21 @@ allocators into poisoning ones (6.6.18, P6):
 - **When a write is seen.** Every poisoned allocation checks the previous block's redzones; a full
   `poison_sweep()` runs each time the poisoned-allocation count reaches a power of two (from
   1,024 on); `assert_summary()` sweeps before it reports. You can call `poison_sweep()` yourself —
-  it returns how many blocks are bad.
+  it returns how many blocks are bad, plus one for each list that does not end (below).
 - **What happens.** The first overwrite prints one line on stderr —
   `poison: redzone overwrite — <alloc|arena|fl|seam> block <addr> (<req> bytes): <n> byte(s)
   changed [leading|trailing|after-free|header]` — and the harness exits **86**, a code reserved for
   poison. A harness that wants to keep going (to assert on `poison_violations()`, say) calls
   `poison_trap_set(0)`; one may also assert on the stderr line. Without the compile flag,
   `fl_poison_enable()` at run time poisons `fl_alloc` blocks and only counts.
+- **A block linked twice.** A plain `fl_alloc` block freed twice (before poison mode was on) sits
+  on its class list twice; `fl_alloc` refuses it the second time, while it is still live, with
+  `poison: double free — fl block <addr> (<req> bytes)`, and takes the next block. A walk of a
+  live list stops at the list's count, so a list that does not end — a poisoned block
+  `alloc_reset()` re-issued without `poison_forget_all()`, or an `inner` allocator reset directly
+  under `poison_allocator_over` — is one line, `poison: <sweep|reset> stopped after N block(s):
+  the <bump|fl|wrapper> list does not end`, counted and trapped like an overwrite (6.7.19; until
+  then the sweep never returned, the automatic one included).
 - **Reads.** An overread does not trap: the harness reads the fill and carries on.
   `--poison=ab` catches it by compiling and running every harness twice — fill 0xA5, then 0x5A
   (`#define CYRIUS_POISON_B`) — and passing only when both legs exit 0 with byte-identical stdout
