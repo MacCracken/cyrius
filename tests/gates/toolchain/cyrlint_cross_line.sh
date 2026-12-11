@@ -627,6 +627,10 @@ check "lib/async_agnos.cyr: no untracked deferral (its _async_step comment descr
 # and element-typed `s[i]` was "a follow-up" — three untracked notes for features shipped in 5.8.x.
 lint_run --strict-deferrals "$ROOT/lib/slice.cyr" || :
 check "lib/slice.cyr: no untracked deferral (its header describes the slice surface as it is)" "0 0 untracked deferrals" "$LRC $(grep 'untracked deferrals' "$T/lo" "$T/le" | sed 's/^[^:]*://')"
+# 6.7.19: str_builder_add_json_str's comment told its v5.10.8 history ("Closes the agnosys 1.1.12
+# follow-up ... item") — an untracked note for a shipped fix; it now keeps the why and the pointer.
+lint_run --strict-deferrals "$ROOT/lib/str.cyr" || :
+check "lib/str.cyr: no untracked deferral (str_builder_add_json_str's comment keeps the why, not the history)" "0 0 untracked deferrals" "$LRC $(grep 'untracked deferrals' "$T/lo" "$T/le" | sed 's/^[^:]*://')"
 
 echo ""
 nhard=$(wc -l < "$T/hard" | tr -d ' ')
