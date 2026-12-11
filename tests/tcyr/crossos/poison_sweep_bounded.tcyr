@@ -116,10 +116,12 @@ fn _text_row(began, buf, needle, msg): i64 {
     return 0;
 }
 
-# 1 where alloc_reset() forgets the bump list itself: under CYRIUS_POISON where alloc() arms.
+# 1 where alloc_reset() forgets the bump list itself: under CYRIUS_POISON, on every target
+# (agnos and cx too since 6.7.19 — their alloc() is not armed, but poison_alloc's blocks still
+# live in its heap, and their reset left them listed: a re-issued one was linked twice).
 fn _reset_forgets(): i64 {
     #ifdef CYRIUS_POISON
-    return _poison_alloc_armed();
+    return 1;
     #endif
     return 0;
 }

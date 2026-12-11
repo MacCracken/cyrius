@@ -117,6 +117,13 @@ fn alloc(size): i64 {
 # alloc_reset is the only point this allocator hands an address to a new
 # owner. The break stays where it is. ⚠ Invalidates every pointer it has handed out.
 fn alloc_reset(): i64 {
+    # Under CYRIUS_POISON every listed block dies here and its address is re-issued, as on the
+    # other targets: a poison_alloc block re-issued while still listed was linked twice, a cycle
+    # in the bump list (`poison_forget_all`'s contract says the reset does this itself under the
+    # flag). CHANGELOG [6.7.19]
+    #ifdef CYRIUS_POISON
+    poison_forget_all();
+    #endif
     if (_heap_base == 0) { return 0; }
     var span = _heap_ptr - _heap_base;
     if (span > 0) { _alloc_zero(_heap_base, span); }

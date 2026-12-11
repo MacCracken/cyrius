@@ -90,6 +90,13 @@ fn alloc(size): i64 {
 # re-grown by fresh mmaps if needed again — agnos reclaims all at exit), so
 # this is a cheap reuse of the first chunk, not a full munmap sweep.
 fn alloc_reset(): i64 {
+    # Under CYRIUS_POISON every listed block dies here and its address is re-issued, as on the
+    # other targets: a poison_alloc block re-issued while still listed was linked twice, a cycle
+    # in the bump list (`poison_forget_all`'s contract says the reset does this itself under the
+    # flag). CHANGELOG [6.7.19]
+    #ifdef CYRIUS_POISON
+    poison_forget_all();
+    #endif
     _alloc_lock_acquire();
     # Scrub the reused span of the FIRST chunk before rewinding, so a later
     # alloc() can't read the prior occupant's bytes (memory-reuse info-leak,
