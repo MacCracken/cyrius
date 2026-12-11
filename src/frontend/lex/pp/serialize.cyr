@@ -325,8 +325,8 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
                     # <Name>_from_json_str for the full array-of-structs decode (svara's path). The
                     # reason given at R3, bayan_json_get_by_str cutting an array-of-objects value at
                     # its first inner comma, no longer holds (bayan 1.11.x returns the array's whole
-                    # source span; measured 2026-12-11); decoding it here would change what a valid
-                    # program gets back, so it waits on that decision.
+                    # source span; measured 2026-12-11). Decoding it here changes what a valid program
+                    # gets back: issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md.
                     op = op + PP_EMIT_STR(out, op, "store64(ptr + ");
                     op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
                     op = op + PP_EMIT_STR(out, op, ", vec_new());\n");
