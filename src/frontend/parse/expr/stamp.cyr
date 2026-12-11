@@ -810,13 +810,27 @@ fn _bx_op_rhs(S, fi, rb): i64 {
     if (pn < 0) { return _bx_refuse(S, rb, "cannot pass a value that is not a bool to a bool parameter of ", _fn_src_name(S, fi, _bx_fname(S, fi)), 0, 0 - 1); }
     return _bx_refuse(S, rb, "cannot pass a value that is not a bool to bool parameter ", pn, " of ", _fn_src_name(S, fi, _bx_fname(S, fi)));
 }
-# A capture read (`env[k]`): the snapshot carries the enclosing slot's whole depth word, bit 58 too.
+# A capture read (`env[k]`, rax its address): the snapshot carries the enclosing slot's whole depth word, bit 58 too.
+# ⛔ 6.7.19 — A CAPTURED NARROW INTEGER (i8 .. u32) IS READ AT ITS WIDTH, as the local it captures is (`EFLLOAD_W`). The
+# env word holds the extended value (`_cl_cap_narrow`), but a write at the variable's width through its address —
+# `*(&n) = 300` (6.7.16's D21 reaches captures: `_amp_cew`), `&n` into a `*i8` — leaves the word's upper bytes stale,
+# and the whole-word read took them: `*(&n) = 300; n` of a captured i8 -3 read 300 (44 in the fn). CHANGELOG [6.7.19]
 fn _cl_cap_load(S, esl): i64 {
-    ELOAD64(S);
+    var nw = _cl_cap_nw(esl);
+    if (nw != 0) { _arr_sub_load(S, nw); } else { ELOAD64(S); }
     if (_cl_snap == 0) { return 0; }
     if (((L64(_cl_snap + _cl_snap_n * 8 + esl * 8) >> 58) & 1) == 1) { _BX_MARK(S); }
     _cl_cap_ufv(S, esl);
     return 0;
+}
+# A captured narrow integer's load width — 1 / 2 / 4, negative when signed (`_ek_lw` of `_amp_cew`'s kind) — else 0
+# (any other capture loads its word). CHANGELOG [6.7.19]
+fn _cl_cap_nw(esl): i64 {
+    if (_cl_snap == 0) { return 0; }
+    var k = _amp_cew(esl);
+    if (k == 0) { return 0; }
+    if (_ek_fk(k) != 0) { return 0; }
+    return _ek_lw(k);
 }
 # 6.7.19 — a captured UNTYPED variable initialised from a float keeps its flag (`_lfi`, which the snapshot carries:
 # `_cl_save_locals`, `_cl_snap_cp`), as the variable's read does in its own fn (`_UFV_L`): `var c = 1.5;` then

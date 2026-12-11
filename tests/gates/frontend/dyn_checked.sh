@@ -652,13 +652,14 @@ refused f04h "${FN}${F4H} (\`var n: i64 = k;\`)" "F4h: a captured untyped local"
 refused f04i "${FF}${F4H} (\`var n: P = k;\`)" "F4i: a captured pointer-mode handle \`k: P\`" "${F4S}fn f(): i64 { var k: P = alloc(16); var c = || { var o: dyn Show = k; return 0; }; return 0; }\nsyscall(60, 0);\n"
 refused f04j "${FN}${F4H} (\`var n: f64 = k;\`)" "F4j: a nested closure's capture of an f64 parameter" "${F4S}fn f(k: f64): i64 { var c = || { var g = || { var o: dyn Num = k; return 0; }; return 0; }; return 0; }\nsyscall(60, 0);\n"
 refused f04k "${FN}${F4H} (\`var n: i8 = k;\`)" "F4k: a captured i8 parameter" "${F4S}fn f(k: i8): i64 {${F4E}"
-# 6.7.19 — `*(&k)` of a captured f64 / bool is k (6.7.16's D70 reaches captures: `_amp_cew`), so as a dyn source it is
-# the captured name, refused with its type's example as `= k` is (F4n / F4o). Through 6.7.18 the bool's was refused
-# "cannot form dyn Num from this expression" (it was the env word). Mutation (2026-12-11): `_amp_cew` without its bool
-# arm -> RED F4o.
+# 6.7.19 — `*(&k)` of a captured f64 / bool / narrow integer is k (6.7.16's D70 / D21 reach captures: `_amp_cew`), so as
+# a dyn source it is the captured name, refused with its type's example as `= k` is (F4n / F4o / F4p). Through 6.7.18
+# the bool's and the i16's were refused "cannot form dyn Num from this expression" (each was the env word). Mutations
+# (2026-12-11): `_amp_cew` without its bool arm -> RED F4o; without its narrow kinds -> RED F4p.
 F4A=' var c = || { var o: dyn Num = *(&k); return 0; }; return 0; }\nsyscall(60, 0);\n'
 refused f04n "${FN}${F4H} (\`var n: f64 = k;\`)" "F4n: \`*(&k)\` of a captured f64" "${F4S}fn f(): i64 { var k: f64 = 1.5;${F4A}"
 refused f04o "${FN}${F4H} (\`var n: bool = k;\`)" "F4o: \`*(&k)\` of a captured bool" "${F4S}fn f(): i64 { var k: bool = true;${F4A}"
+refused f04p "${FN}${F4H} (\`var n: i16 = k;\`)" "F4p: \`*(&k)\` of a captured i16" "${F4S}fn f(): i64 { var k: i16 = 3;${F4A}"
 for spec in 'f04l|F4l: a captured array|var k: i64[4];' 'f04m|F4m: a captured `**P`|var p = P { 1, 2 }; var q: *P = &p; var k: **P = &q;'; do
     id=${spec%%|*}; rest=${spec#*|}; what=${rest%%|*}; decl=${rest#*|}
     refused "$id" "${FN}${F4H}" "$what" "${F4S}fn f(): i64 { ${decl}${F4E}"

@@ -388,7 +388,7 @@ assert_eq(row_amp_narrow_after(), 0 - 2304, "D21 (6.7.16): *(&PS) of an i16 glob
 assert_eq(row_amp_narrow_for(), 19, "D21 (6.7.16): a for step *(&GQ) += 1 at 4 bytes, no carry into the next global");
 assert_eq(row_amp_narrow_expr(), 0, "D21 (6.7.16): *(&a) + 1 and an_id(*(&a)) of an i32 -1");
 assert_eq(row_amp_narrow_plus0(), 1, "D21 control: *(&GQ + 0) is still the byte pointer's word (6.7.11 D15)");
-assert_eq(row_amp_narrow_capture(), 0 - 1, "D21 control: *(&a) of a captured i32 -1 is its env word, -1");
+assert_eq(row_amp_narrow_capture(), 0 - 1, "D21 (6.7.19): *(&a) of a captured i32 -1 is a, read at its width: -1");
 assert_eq(row_amp_narrow_word(), 0x123456789, "D21 control: *(&n) of an i64 is the word");
 assert_eq(AN_TOPV, 79, "D21 (6.7.16): top level *(&TQ) = 7 and its read at 4 bytes");
 assert_eq(row_amp_float_local(), 25, "D70 (6.7.16): var g: f64 = *(&f) + 1.0 of an f64 local 1.5 is 2.5");

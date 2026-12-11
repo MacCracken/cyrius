@@ -3050,7 +3050,10 @@ as `x = v` / `x OP= v` do — `var y = *(&GQ);` of a packed `i32` global is GQ, 
 next global alone, `*(&a)` of an `i32` -1 is -1. ⚠ Through 6.7.15 it was the untyped word: the read took the next
 global's bytes (5 + (9 << 32) where 5 is right) and an `i32` -1's zero high half (4294967295), and the store wrote 8
 bytes, zeroing the next global. A parameter is x too since 6.7.16 (D72: a narrow parameter is narrowed in the fn; it
-kept the caller's word). A closure's capture keeps its env word, which holds the value. **And of an `f64` / `f32` /
+kept the caller's word). A closure's capture of one is x too (6.7.19): `*(&n) = 300` of a captured `i8` stores its byte
+and n reads 44, as in the fn, and the capture is read at its width, so a store through `&n` into a `*i8` is seen; through
+6.7.18 `*(&n)` was the env word (`*(&n) = 300` stored 300 into an `i8`) and the capture read the whole word (a byte
+stored through `&m` into a captured `i8` 5 read 249). **And of an `f64` / `f32` /
 `bool` variable** (6.7.16, the user's decision D70, 2026-10-20) `*(&f)` is f, with f's type: `var g: f64 = *(&f) + 1.0;`
 is 2.5, `*(&f) = 2.5` and `*(&f) += 1.0` store and add as floats (an `f32` at its 4 bytes; an f64 into an `f32` rounds
 and an integer constant warns, as `f = v` does), and `*(&b)` of a bool is a boolean value — a `b: bool` argument, a
@@ -3063,7 +3066,7 @@ right operand*), and `*(&b)` was an integer, refused into a bool and as a dyn so
 closure's copy, `*(&k) += 1.0` adds as a float; through 6.7.18 it was the env word, as the capture's own read was. So is
 `*(&b)` of a captured `bool` b (6.7.19): a boolean — a bool argument and a bool declaration take it — and `*(&b) = 5` /
 `*(&b) += 1` are refused naming b, as in the fn; through 6.7.18 it was the env word, an integer (refused into a bool, and
-the stores built clean). Any other capture keeps its env word.
+the stores built clean). Any other capture (an `i64`, an untyped one) keeps its env word, which is its value.
 **`*(&t)` of an inline `Str` is `t`** (6.7.16, the user's
 decision D71, 2026-10-20): wherever a `Str` value is taken, `*(&t)` / `*&t` is t's header's address, as `t` is (see
 *An inline `Str` passes its header*) — `var h: Str = *(&t);` (and the untyped `var h = *(&t);`) is a second handle on t's header,
@@ -7716,7 +7719,10 @@ zero-extended for an unsigned one — exactly as reading it in its own fn gives 
 6.7.12 the copy took the local's whole 8-byte slot: a captured `i8` holding -3 read 253 (65533 / 4294967293 at 16 /
 32 bits) on every target, and a positive one could read stale upper bytes (on aarch64 / cx: -249 for 7). A narrow
 parameter is captured as its value too (6.7.16, D72; through 6.7.15 it held the caller's whole word, which the capture
-copied: `y: u8` given `0x1FF` captured 511). Pinned by `tests/gates/frontend/closure_capture_narrow_scalar.sh`.
+copied: `y: u8` given `0x1FF` captured 511). The closure's copy is read at the variable's width, so a write at that width
+through its address — `*(&n) = 300` (a byte: n reads 44), `*(&w) += 5`, `&n` into a `*i8` — is what the copy then
+holds, as in the fn (6.7.19; through 6.7.18 `*(&n) = 300` stored 300 and a byte store through `&n` kept the old upper
+bytes). Pinned by `tests/gates/frontend/closure_capture_narrow_scalar.sh`.
 A captured `f64` / `f32` local or parameter is that float in the closure body, as the variable is in its own fn:
 with `k: f64` captured, `k * x`, `x * k`, `k + x`, `k - x`, `k / x` are float operations, `k < x` a float comparison,
 `var y = k;` declares an f64, `-k` a float negation, `var h: f32 = k;` rounds, and `*(&k)` is k (6.7.16's D70); a
