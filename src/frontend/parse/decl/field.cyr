@@ -778,8 +778,11 @@ fn _fsc_call(S, ft, fnoff, term): i64 {
     var cls = _ret_agg_class(S, fi);
     if (cls == 0) { return 0; }
     if (GINFN(S) != 1) { _refuse_toplevel_struct_call(S, PEEKV(S)); return 0; }
+    # Recorded AFTER the call is parsed: a struct-field argument (`_fla_take`) records itself in this same
+    # source record, and the copy read the argument (`l.u = V_half(l.v)` stored l.v). CHANGELOG [6.7.19]
+    var t = _struct_call_into_temp(S);
     _fsc_reset();
-    _fsc_li = _struct_call_into_temp(S);
+    _fsc_li = t;
     return 1;
 }
 

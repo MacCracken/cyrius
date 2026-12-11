@@ -2528,7 +2528,9 @@ returns a `P3` (`b.v = mk(1)`, `b.v = a.mk(1)`, `b.v = a + c`), a by-value `P3` 
 pointer-mode `P3` local (the struct it points at, not the pointer), a global, and another `P3`
 field (`b.v = o.b.v`) — and since 6.7.11 a `*P3` global, a call or method declared `: *P3`, a `*P3`
 field and pointer arithmetic on one (`b.v = GP`, `b.v = gp()`, `b.v = w.p`, `b.v = GP + 1`: the
-struct it points at; through 6.7.10 the field kept the pointer word). A struct of a different type is a compile error naming it, at every
+struct it points at; through 6.7.10 the field kept the pointer word). ⚠ Through 6.7.18 a free or generic call with a
+struct-typed field among its arguments, at any depth (`b.v = half(o.v)`, `b.v = add(w, o.v)`, `b.v = half(half(o.v))`),
+stored that field ARGUMENT instead of the call's result, at every size and on every target, silently (6.7.19). A struct of a different type is a compile error naming it, at every
 size — a method or operator result of 8 bytes or less included (v6.6.11). Before v6.6.10
 every one of these stored ONE word: `b.v.y` kept its old value, and from a parameter the stored
 word was the parameter's address. A source that is not a struct (an integer, an untyped
