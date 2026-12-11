@@ -5,7 +5,8 @@
 #        cyrfmt --check <file.cyr>         (exit 0 if formatted, 1 if not)
 # A continuation line's indent is 2 spaces per open paren level in the canonical form; --check
 # accepts 2 or 4, and formatting rewrites an accepted 4 as 2. `cyrius audit` asks --check, so it
-# agrees with it (6.7.12, D26).
+# agrees with it (6.7.12, D26). At paren depth 0, a line continuing string literals joined by `+` is canonical
+# one step (+4) past its statement (6.7.19, D1 / a3: `_cf_join_cont`).
 #        cyrfmt --write <file.cyr>         (format in-place — v5.5.22)
 #        cyrfmt -w <file.cyr>              (short form of --write)
 #
@@ -94,6 +95,68 @@ fn _cf_attr_len(buf, p, lim): i64 {
     return (w & 15) + 1;
 }
 
+# ⛔ 6.7.19 (the user's D1 / a3, 2026-12-11) — A JOIN'S CONTINUATION. String literals joined by `+` are one literal
+# (`"ab" +<LF>    "c"`), and at paren depth 0 a line that continues one is canonical one step (+4) past its
+# statement — inside parens the paren rule above applies as it is. A line continues a join when the previous CODE line
+# ends (outside strings and comments) with a string literal then `+` and this one opens with a string literal, or the
+# previous one ends with a string literal and this one opens `+ "`. A comment line between two pieces takes the
+# step too. fmt never joins or splits pieces, and no other `+`-ending line changes form. CHANGELOG [6.7.19]
+# How code line [s, e) ENDS (`le`): 0 anything, 1 a string literal's closing quote, 2 one then `+` (set by the scan).
+# 1 iff a code line opening at `start` (below `lim`) continues a join after a line ending `pe`.
+fn _cf_join_cont(buf, start, lim, pe): i64 {
+    var c = load8(buf + start);
+    if (pe == 2 && c == 34) { return 1; }
+    if (pe != 1 || c != 43) { return 0; }
+    var q = start + 1;
+    while (q < lim && (load8(buf + q) == 32 || load8(buf + q) == 9)) { q += 1; }
+    if (q < lim && load8(buf + q) == 34) { return 1; }
+    return 0;
+}
+# A conditional directive on line [s, e): 1 opens (`#if`, `#ifdef`, `#ifndef`, `#ifplat`), 2 starts another arm
+# (`#else`, `#elif`), 3 closes (`#endif`, `#endplat`), else 0. An arm between two pieces joins with the piece before the
+# conditional (the preprocessor keeps the taken arm), so at `#else` / `#elif` the join state is the one the conditional
+# opened with (`_cf_pe_stk`); a directive line itself is not stepped.
+fn _cf_dir_is(buf, s, e, w): i64 {
+    var k = 0;
+    while (load8(w + k) != 0) {
+        if (s + 1 + k >= e) { return 0; }
+        if (load8(buf + s + 1 + k) != load8(w + k)) { return 0; }
+        k += 1;
+    }
+    if (s + 1 + k >= e) { return 1; }
+    var c = load8(buf + s + 1 + k);
+    if (c == 32 || c == 9 || c == 13) { return 1; }
+    return 0;
+}
+fn _cf_dir(buf, s, e): i64 {
+    if (_cf_dir_is(buf, s, e, "ifdef") == 1 || _cf_dir_is(buf, s, e, "ifndef") == 1) { return 1; }
+    if (_cf_dir_is(buf, s, e, "if") == 1 || _cf_dir_is(buf, s, e, "ifplat") == 1) { return 1; }
+    if (_cf_dir_is(buf, s, e, "else") == 1 || _cf_dir_is(buf, s, e, "elif") == 1) { return 2; }
+    if (_cf_dir_is(buf, s, e, "endif") == 1 || _cf_dir_is(buf, s, e, "endplat") == 1) { return 3; }
+    return 0;
+}
+var _cf_pe_stk: i64[32];   # the join state each open conditional began with (nesting past 32 is not tracked)
+var _cf_pe_sp: i64 = 0;
+# The first non-blank byte of the next line from `pos` that is neither blank nor a `#` comment, or -1; `_cf_nc_eol` its
+# line's end.
+var _cf_nc_eol: i64 = 0;
+fn _cf_next_code(buf, pos, total): i64 {
+    while (pos < total) {
+        var e = pos;
+        while (e < total && load8(buf + e) != 10) { e += 1; }
+        var s = pos;
+        while (s < e && (load8(buf + s) == 32 || load8(buf + s) == 9 || load8(buf + s) == 13)) { s += 1; }
+        if (s < e) {
+            if (load8(buf + s) != 35 || _cf_attr_len(buf, s, e) != 0) {
+                _cf_nc_eol = e;
+                return s;
+            }
+        }
+        pos = e + 1;
+    }
+    return 0 - 1;
+}
+
 fn format_file(buf, total): i64 {
     var depth = 0;
     # v6.5.28 — PAREN depth, tracked across lines alongside brace depth. cyrfmt indented
@@ -120,6 +183,8 @@ fn format_file(buf, total): i64 {
     # stray apostrophe run away over the rest of the file.
     var in_string = 0;
     var in_char = 0;
+    var pe = 0;   # 6.7.19: how the previous code line ended (`_cf_join_cont`)
+    _cf_pe_sp = 0;
 
     while (pos < total) {
         # Find end of line
@@ -154,6 +219,7 @@ fn format_file(buf, total): i64 {
         var closes = 0;
         var popens = 0;
         var pcloses = 0;
+        var le = 0;   # 6.7.19: how this line ends (`_cf_join_cont`)
         var bi = pos;
         while (bi < eol) {
             var bc = load8(buf + bi);
@@ -164,6 +230,7 @@ fn format_file(buf, total): i64 {
                 }
                 elif (bc == 34) {
                     in_string = 0;
+                    le = 1;
                 }
             }
             elif (in_char == 1) {
@@ -182,6 +249,8 @@ fn format_file(buf, total): i64 {
                 }
             }
             else {
+                if (bc == 43) { if (le == 1) { le = 2; } else { le = 0; } }   # 6.7.19: `"a" +`
+                elif (bc != 32 && bc != 9 && bc != 13 && bc != 35) { le = 0; }
                 if (bc == 35) {
                     # `#` — comment to end of line, unless it opens an attribute token
                     var al = _cf_attr_len(buf, bi, eol);
@@ -199,6 +268,7 @@ fn format_file(buf, total): i64 {
         }
         # ...and does it END inside one (making the NEXT line interior)?
         var ends_in_str = in_string;
+        if (ends_in_str == 1) { le = 0; }
 
         # Trim trailing whitespace — UNLESS the line ends inside a literal, where
         # those spaces are string content and deleting them changes the program.
@@ -245,7 +315,18 @@ fn format_file(buf, total): i64 {
                 # `pdepth` is the paren depth as of the START of this line, so the statement
                 # that OPENS the call keeps its own brace indent and only its continuations
                 # are stepped in.
-                emit_spaces(depth * 4 + pdepth * _cont_step);
+                var jstep = 0;   # 6.7.19: a join's continuation at paren depth 0 (`_cf_join_cont`)
+                if (pdepth == 0 && pe != 0) {
+                    var js = start;
+                    var jl = end;
+                    if (load8(buf + start) == 35 && _cf_attr_len(buf, start, end) == 0) {
+                        js = _cf_next_code(buf, eol + 1, total);
+                        jl = _cf_nc_eol;
+                        if (_cf_dir(buf, start, end) != 0) { js = 0 - 1; }   # a directive line is not stepped
+                    }
+                    if (js >= 0) { if (_cf_join_cont(buf, js, jl, pe) == 1) { jstep = 4; } }
+                }
+                emit_spaces(depth * 4 + pdepth * _cont_step + jstep);
             }
             emit(buf + start, content_len);
             emit("\n", 1);
@@ -258,6 +339,20 @@ fn format_file(buf, total): i64 {
                 depth = depth + opens - closes;
             }
             if (depth < 0) { depth = 0; }
+        }
+        # 6.7.19: a code line sets how the previous code line ended; a blank or comment line leaves it, and a
+        # conditional's `#else` / `#elif` takes back the state it opened with.
+        if (content_len > 0) {
+            if (starts_in_str == 1 || load8(buf + start) != 35 || _cf_attr_len(buf, start, end) != 0) { pe = le; }
+            else {
+                var dk = _cf_dir(buf, start, end);
+                if (dk == 1) {
+                    if (_cf_pe_sp < 32) { _cf_pe_stk[_cf_pe_sp] = pe; }
+                    _cf_pe_sp += 1;
+                }
+                elif (dk == 2) { if (_cf_pe_sp > 0 && _cf_pe_sp <= 32) { pe = _cf_pe_stk[_cf_pe_sp - 1]; } }
+                elif (dk == 3) { if (_cf_pe_sp > 0) { _cf_pe_sp -= 1; } }
+            }
         }
         # v6.5.28 — carry paren depth. Done for EVERY line including blank/comment ones, so a
         # comment inside a wrapped argument list does not reset the continuation indent.
