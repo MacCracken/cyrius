@@ -1739,7 +1739,8 @@ _chk_gate "$ROOT/tests/gates/codegen/simd_intrinsic_operand_slots.sh"
 # C returns a POINTER or NULL — inverted in both directions. samvada's process HUNG inside
 # sd_bus_call_method; the link succeeded, no duplicate-symbol error, and the failure surfaced in a
 # function the cyrius author never called. mabda has hand-carried an `objcopy -L` list for this,
-# and that list is wrong in both directions. Now STV_HIDDEN for the 11 derived names.
+# and that list is wrong in both directions. Now STV_HIDDEN for the 12 derived names (memmove joined
+# in 6.7.19); the gate re-derives the intersection, so the list cannot fall behind lib/.
 _chk_gate "$ROOT/tests/gates/codegen/object_hides_libc_names.sh"
 
 _chk_gate "$ROOT/tests/gates/toolchain/boxed_union_primitives.sh"
