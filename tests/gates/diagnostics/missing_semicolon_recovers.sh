@@ -692,6 +692,8 @@ syscall(60, run() + g());
 ' "error:<source>:2:33: expected '}', got ';'
 error:<source>:3:22: $UZ"
 
+# The corpus floor: 73 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 292 ] || bad "floor: $((pass + fail)) row-legs ran (floor 292) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
