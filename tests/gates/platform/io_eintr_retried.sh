@@ -21,8 +21,9 @@
 #     answered -EINTR. 19 rows.
 #   tests/tcyr/crossos/net_connect_nb_eintr.tcyr — a connect left pending by a full loopback
 #     accept queue: a SIGALRM 100 ms into a 500 ms wait ends in TIMEOUT (not ERR), into a 5 s wait
-#     and a no-limit wait connects once the queue frees; 2^32 + 300 ms waits; 0 is one look; and
-#     _net_wait_ms itself under the signal. 17 rows.
+#     and a no-limit wait connects once the queue frees; 2^32 + 300 ms waits; 0 is one look;
+#     _net_wait_ms itself under the signal; and (every target) 2^32 + 100 ms against a closed port
+#     is the refusal — the Windows arm's WSAPoll cut it to 100 ms (cass is that row's leg). 19 rows.
 #
 # MUTATION LEDGER (6.7.19; each applied to a scratch copy of the tree, the gate run there, RED):
 #   M1 _tn_io_read_full without its `_tn_eintr(r) == 1 -> continue`   -> 4 TLS rows, x86 and a64
@@ -67,14 +68,14 @@ _row() {
 
 echo "x86_64 (native):"
 _row "$CC" tests/tcyr/crossos/tls_native_io_eintr.tcyr 19 "" x86
-_row "$CC" tests/tcyr/crossos/net_connect_nb_eintr.tcyr 17 "" x86
+_row "$CC" tests/tcyr/crossos/net_connect_nb_eintr.tcyr 19 "" x86
 
 echo "aarch64 (qemu-aarch64):"
 if command -v qemu-aarch64 > /dev/null 2>&1; then
     if "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> "$T/cc_a64.err" && [ -s "$T/cc_a64" ]; then
         chmod +x "$T/cc_a64"
         _row "$T/cc_a64" tests/tcyr/crossos/tls_native_io_eintr.tcyr 19 qemu-aarch64 a64
-        _row "$T/cc_a64" tests/tcyr/crossos/net_connect_nb_eintr.tcyr 17 qemu-aarch64 a64
+        _row "$T/cc_a64" tests/tcyr/crossos/net_connect_nb_eintr.tcyr 19 qemu-aarch64 a64
     else
         echo "  FAIL: cannot cross-build src/main_aarch64.cyr: $(grep -m1 error "$T/cc_a64.err")"
         fails=$((fails + 1))

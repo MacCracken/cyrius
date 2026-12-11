@@ -1145,11 +1145,15 @@ fn net_connect_sa_nb(fd, sa, salen, timeout_ms): i64 {
 }
 
 #ifdef CYRIUS_TARGET_WIN
-# net_connect_sa_nb on Windows: FIONBIO on, connect, WSAPoll for writability, SO_ERROR, FIONBIO
-# off on every exit path (the socket is always left BLOCKING — Windows cannot read FIONBIO back,
-# so there is no prior state to restore; see sock_set_nonblocking). Same sentinels.
+# net_connect_sa_nb on Windows: FIONBIO on, connect, WSAPoll for writability (_net_wait_ms, whose
+# fd_wait_ready is WSAPoll here), SO_ERROR, FIONBIO off on every exit path (the socket is always
+# left BLOCKING — Windows cannot read FIONBIO back, so there is no prior state to restore; see
+# sock_set_nonblocking). Same sentinels.
 # ⚠ WSAPoll before Windows 10 2004 does not report a REFUSED non-blocking connect: it waits out
 # the timeout, so on those builds a refusal reads as _NET_CONN_NB_TIMEOUT. CHANGELOG [6.6.11]
+# ⛔ 6.7.19 — WHY _net_wait_ms. The raw WSAPoll took `timeout_ms` as a C int: 2^32 + 100 waited
+# 100 ms, so a connect refused after Windows' ~2 s of SYN retries read as a TIMEOUT. The deadline
+# loop bounds any value, as on Linux and macOS. CHANGELOG [6.7.19]
 fn _net_win_connect_nb(fd, sa, salen, timeout_ms): i64 {
     if (_win_fd_aliases(fd) == 1) { return _NET_CONN_NB_ERR; }   # never a descriptor (6.7.16)
     if (_net_wsa_nbio(fd, 1) != 0) { return _NET_CONN_NB_ERR; }
@@ -1158,12 +1162,7 @@ fn _net_win_connect_nb(fd, sa, salen, timeout_ms): i64 {
     if (cr == 0) {
         result = _NET_CONN_NB_OK;
     } elif (cr == 0 - _NET_EINPROGRESS) {                   # WSAEWOULDBLOCK: under way
-        var pfd[16];                                        # WSAPOLLFD { SOCKET, short, short }
-        store64(&pfd, fd);
-        store16(&pfd + 8, 0x10);                            # POLLWRNORM (Windows' POLLOUT)
-        store16(&pfd + 10, 0);
-        store32(&pfd + 12, 0);
-        var pr = syscall(0xF04A, &pfd, 1, timeout_ms);      # WSAPoll
+        var pr = _net_wait_ms(fd, 1, timeout_ms);           # WSAPoll, POLLWRNORM (6.7.19)
         if (pr > 0) {
             var sb[8];
             var slen[8];

@@ -14,8 +14,10 @@
 # there; the macOS wait itself (poll's -EINTR) is the x86_64 Mac's leg. A forked child
 # sends SIGALRM — caught WITHOUT SA_RESTART (tests/fixtures/sig_interrupt.cyr) — 100 ms into the
 # wait, and in the "completes" rows accepts one held connection at 300 ms, which frees a slot.
-# Linux and macOS; Windows has no signals (and refuses a full backlog with a reset), agnos no
-# signals: nothing runs there.
+# Those rows run on Linux and macOS (Windows and agnos raise no signals). The last row runs on
+# every host target: a timeout above INT_MAX against a closed loopback port is the refusal, not
+# a TIMEOUT — Windows refuses after ~2 s of SYN retries, and its WSAPoll took the timeout as a C
+# int too (6.7.19).
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -25,13 +27,6 @@ include "lib/chrono.cyr"
 include "lib/assert.cyr"
 include "tests/fixtures/sig_interrupt.cyr"
 
-#ifndef CYRIUS_TARGET_WIN
-#ifndef CYRIUS_TARGET_AGNOS
-var _ce_lfd = 0 - 1;     # the listener (backlog 1)
-var _ce_held[8];         # the connections that fill its accept queue (8 slots)
-var _ce_nheld = 0;
-var _ce_port = 0;
-
 # The port (host order) socket `fd` is bound to, or -1.
 fn _ce_port_of(fd): i64 {
     var sa[16];
@@ -40,6 +35,13 @@ fn _ce_port_of(fd): i64 {
     if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
     return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
 }
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+var _ce_lfd = 0 - 1;     # the listener (backlog 1)
+var _ce_held[8];         # the connections that fill its accept queue (8 slots)
+var _ce_nheld = 0;
+var _ce_port = 0;
 
 # A loopback listener with backlog 1 whose accept queue is FULL: connections are made until one
 # stays pending (150 ms is ages on loopback). Linux holds two, Darwin one (a Darwin backlog of 0
@@ -254,6 +256,22 @@ if (_ce_setup_pair() == 1) {
     sock_close(_ce_pair_s);
 }
 #endif
+#endif
+
+# ── every host target: a timeout above INT_MAX against a closed loopback port is the refusal ──
+#    Windows refuses a loopback connect after ~2 s of SYN retries, and its WSAPoll took the
+#    timeout as a C int: 2^32 + 100 waited 100 ms and read the refusal as a TIMEOUT. Linux and
+#    macOS refuse at once (the row holds there either way).
+#ifndef CYRIUS_TARGET_AGNOS
+var cw_lt, cw_l = tcp_socket();
+var cw_bt, cw_bv = sock_bind(cw_l, INADDR_LOOPBACK(), 0);
+var cw_port = _ce_port_of(cw_l);
+sock_close(cw_l);                                    # nothing listens on cw_port now
+assert(cw_port > 0, "a closed loopback port");
+var cw_ct, cw_c = tcp_socket();
+var cw_r = net_connect_nb(cw_c, INADDR_LOOPBACK(), cw_port, 4294967396);
+sock_close(cw_c);
+assert_eq(cw_r, _NET_CONN_NB_ERR, "net_connect_nb(2^32 + 100 ms) to a closed loopback port: ERR (-1, refused), not TIMEOUT at 100 ms");
 #endif
 
 var r = assert_summary();
