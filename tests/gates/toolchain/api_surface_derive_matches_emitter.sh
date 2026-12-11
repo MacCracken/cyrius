@@ -351,9 +351,15 @@ echo "axis 6 — this tree's own surface (floors; the snapshot itself is gated b
 t_ok=""
 [ "$(grep -c '^yukti::' "$T/tree.snap")" -ge 300 ] || t_ok="$t_ok yukti-pub-fn"
 grep -qx 'sandhi::sandhi_h2_request_send/8' "$T/tree.snap" || t_ok="$t_ok wrapped-signature"
-grep -qx 'sigil::ima_status_to_json/2' "$T/tree.snap" || t_ok="$t_ok derived-to_json-arity"
-grep -qx 'sigil::ima_status_from_json_str/1' "$T/tree.snap" || t_ok="$t_ok derived-from_json_str"
-check "yukti's pub fns, sandhi_h2_request_send/8, sigil ima_status_to_json/2 + _from_json_str/1 all listed" "" "$t_ok"
+# The tree's derived fns: since sigil 3.14.0 (folded 6.7.19) no lib/ file carries a
+# `#derive(Serialize)` — `ima_status_from_json` / `_from_json_str` are gone and
+# `ima_status_to_json` is hand-written (sigil CHANGELOG [3.14.0]) — so the tree's derived probe
+# is sigil's `#derive(accessors) struct certpin_info`: a getter and a setter no `fn` spells. The
+# derive codecs stay covered by the fixture axes above. CHANGELOG [6.7.19]
+grep -qx 'sigil::certpin_info_subject/1' "$T/tree.snap" || t_ok="$t_ok derived-getter"
+grep -qx 'sigil::certpin_info_set_subject/2' "$T/tree.snap" || t_ok="$t_ok derived-setter"
+grep -qE '^[[:space:]]*fn certpin_info_(set_)?subject[[:space:]]*\(' "$ROOT/lib/sigil.cyr" && t_ok="$t_ok accessor-hand-written"
+check "yukti's pub fns, sandhi_h2_request_send/8, sigil's derived certpin_info_subject/1 + _set_subject/2 all listed" "" "$t_ok"
 
 echo ""
 if [ "$fails" -gt 0 ]; then
