@@ -658,9 +658,11 @@ fn _tlocal_win_block(): i64 {
 }
 
 # Install this thread's TLS block (and, first call, the process-global TLS
-# index). Idempotent. Returns 1 on success.
+# index). Idempotent. Returns 1 on success, 0 when the block cannot be had, as on Linux. It
+# answered 1 either way, so a refused block went unreported until the first slot access stored
+# through address 0. CHANGELOG [6.7.19]
 fn thread_local_init(): i64 {
-    _tlocal_win_block();
+    if (_tlocal_win_block() == 0) { return 0; }
     return 1;
 }
 
