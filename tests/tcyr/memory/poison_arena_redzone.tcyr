@@ -11,6 +11,19 @@ include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
 
+# alloc_used() keeps its non-poison value only where alloc() arms its own blocks (Linux, macOS,
+# Windows). On cx and agnos alloc() is not instrumented (lib/poison.cyr), so an arena's redzoned
+# blocks are plain alloc() blocks that count in it: those rows are skipped there, by name, as
+# tests/tcyr/memory/alloc_scope.tcyr's are. On cx they failed (3 rows). CHANGELOG [6.7.19]
+fn _par_used_eq(got, want, name): i64 {
+    if (_poison_alloc_armed() == 0) {
+        println("  SKIP (cx / agnos: alloc() is not instrumented; arena blocks count in alloc_used):");
+        println(name);
+        return 0;
+    }
+    return assert_eq(got, want, name);
+}
+
 fn main(): i64 {
     poison_trap_set(0);
     alloc_init();
@@ -39,10 +52,10 @@ fn main(): i64 {
     assert_eq(arena_remaining(b), 0, "arena_remaining == 0");
     var ua = alloc_used();
     var c = arena_new(100);
-    assert_eq(alloc_used() - ua, 176, "arena_new(100) costs the global heap 56 + 120 bytes, as without poison");
+    _par_used_eq(alloc_used() - ua, 176, "arena_new(100) costs the global heap 56 + 120 bytes, as without poison");
     ua = alloc_used();
     arena_alloc(c, 13);
-    assert_eq(alloc_used(), ua, "an arena request does not move alloc_used()");
+    _par_used_eq(alloc_used(), ua, "an arena request does not move alloc_used()");
     assert_eq(arena_used(c), 16, "arena_used counts the 8-rounded request");
     assert_eq(arena_remaining(c), 84, "arena_remaining likewise");
 
@@ -79,7 +92,7 @@ fn main(): i64 {
     var u0 = alloc_used();
     var sp = arena_alloc(s, 16);
     assert_nonnull(sp, "the spill is served");
-    assert_eq(alloc_used() - u0, 16, "one spill, its overhead counted once: alloc_used moves by 16");
+    _par_used_eq(alloc_used() - u0, 16, "one spill, its overhead counted once: alloc_used moves by 16");
     assert_eq(load8(sp + 16), fill, "the spilled block is redzoned");
     assert_eq(load8(sp - 1), fill, "and has its leading redzone");
 
