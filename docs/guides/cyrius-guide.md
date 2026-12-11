@@ -1986,7 +1986,10 @@ scope for 'x'* at `x.v` in the zone and bound after the first statement; a gener
 call makes, `mkg1(mkg1(P))` is `G1<G1<Pt>>` and `id(mkg1(P))` is `G1<Pt>`, where the zone refused them as *the
 declaration zone misread whether the initializer of 'x' is a struct value*), and one of 9-16 bytes is refused as
 `var x: P2 = mk2(30);` is (*'mk2' returns a struct by value, and a struct result needs storage in a fn's frame*;
-through 6.7.13 `x` held the first word, silently); over 16 bytes the call's own refusal is the one error. So does a
+through 6.7.13 `x` held the first word, silently); over 16 bytes the call's own refusal is the one error — either
+refusal is the one error at an `&x` of it too (6.7.19; through 6.7.18 `x` was typed a handle, so each `&x` into a `*S`
+parameter, declaration or assignment added *a pointer of another depth*, annotated or not, and so for the method,
+operator and `&f` results below). So does a
 whole method, operator or known `&f` result (6.7.15; the user's decisions D34 (a) and D35 (a), 2026-10-18): `var G =
 B1.mk1();`, `= B1 + B1;`, `= fncall0(&mk1);` or `= callptr(&mk1);` of 8 bytes or less is that struct (`G.a` was *no
 struct type in scope for 'G'*; in the declaration zone since 6.7.16 a generic method's result too, the instance its call

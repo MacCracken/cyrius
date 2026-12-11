@@ -1081,6 +1081,75 @@ var S = mks();
 var R = (mks());' 'str_len(S) + str_len(R) + 24'
 runs TUK1 34 "control: an untyped \`Str\` call at top level stays the handle (\`str_len(S)\`, wrapped too)"
 
+# 6.7.19 (met with issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md) — THE CALL'S OWN REFUSAL IS
+# THE ONE ERROR AT `&G` TOO. A top-level global whose whole initialiser is a struct value over 8 B (a free or generic
+# call, a method, an operator — annotated or not, wrapped or not, in the zone or after a first statement) is refused
+# ("needs storage in a fn's frame") and was registered a handle, so each `&G` into a `*S` parameter, declaration or
+# assignment added "a pointer of another depth" — in a fn body (compiled before the zone's replay) and at top level.
+# The slot is marked (`_gsr_*`, src/frontend/parse/decl/handle.cyr: the zone sweep's untyped typing, its annotated
+# notes, PARSE_VAR's global arm) and `_pa_amp` stands down at it. GR1-GR7 x {zone, after}: untyped 24 B, annotated
+# 16 / 24 B, untyped 16 B, an operator and a method result (24 B), an explicit generic; controls GRC1 a handle global
+# (`= 0`) and GRC3 a `: *P3` call keep their `**P3` refusal, GRC2 an 8 B `var G = mk1(33);` binds inline (`&G` a `*P1`).
+#   N103 `_gsr_amp` returning 0 (2026-12-11)             -> RED 56: GR1-GR7 x {zone, after} x4 legs (two or more
+#                                                           errors); GRC* and every other row green
+#   N104-N106 (x86_64, the same scratch-copy procedure): `_gu_set` marking nothing -> RED GR1zone GR4zone GR5zone (the
+#   zone's untyped notes); `_gz_sweep` without `_gsr_sweep` -> RED GR2zone GR3zone GR6zone GR7zone (its annotated
+#   notes); PARSE_VAR's global arm without `_gsr_judge` -> RED GR1after-GR7after
+GP='fn fp3(p: *P3): i64 { return p.a; }
+fn fp2(p: *P2): i64 { return p.a; }
+fn fp1(p: *P1): i64 { return p.a; }
+fn P3_add(l: P3, r: P3): P3 { var q: P3 = P3 { l.a + r.a, 0, 0 }; return q; }
+impl P3 { fn dup(self): P3 { var q: P3 = P3 { self.a, self.b, self.c }; return q; } }
+var A3: P3 = P3 { 1, 2, 3 };'
+# rowg <name> <zone|after> <declarations> <exit expression>: rowu with $GP above the first statement (an `impl` must be)
+rowg() {
+    if [ "$2" = zone ]; then printf '%s\n%s\n%s\nsyscall(60, %s);\n' "$TH" "$GP" "$3" "$4" > "$T/$1.cyr"
+    else printf '%s\n%s\n%s\n%s\nsyscall(60, %s);\n' "$TH" "$GP" "$TS" "$3" "$4" > "$T/$1.cyr"; fi
+}
+for zw in zone after; do
+    rowg "GR1$zw" $zw "
+var G = mk3(5);
+fn f(): i64 { var q: *P3 = &G; q = &G; return fp3(&G); }" 'f()'
+    refused "GR1$zw" "'mk3' $MNF" "top level ($zw): \`var G = mk3(5);\` (24 B), then \`&G\` into a *P3 parameter, declaration and assignment: one error"
+    rowg "GR2$zw" $zw "
+var G: P2 = mk2(5);
+fn f(): i64 { var q: *P2 = &G; return fp2(&G); }" 'f()'
+    refused "GR2$zw" "'mk2' $MNF" "top level ($zw): annotated 16 B \`var G: P2 = mk2(5);\` then \`&G\`: one error"
+    rowg "GR3$zw" $zw "
+var G: P3 = (mk3(5));
+fn f(): i64 { return fp3(&G); }" 'f() + fp3(&G)'
+    refused "GR3$zw" "'mk3' $MNF" "top level ($zw): annotated 24 B, wrapped, then \`&G\` in a fn and at top level: one error"
+    rowg "GR4$zw" $zw "
+var G = mk2(5);
+var Q: *P2 = &G;" 'fp2(&G)'
+    refused "GR4$zw" "'mk2' $MNF" "top level ($zw): untyped 16 B, then \`&G\` at top level: one error"
+    rowg "GR5$zw" $zw "
+var G = A3 + A3;
+fn f(): i64 { return fp3(&G); }" 'f()'
+    refused "GR5$zw" "returns a struct by value" "top level ($zw): an operator's 24 B result, then \`&G\`: one error"
+    rowg "GR6$zw" $zw "
+var G: P3 = A3.dup();
+fn f(): i64 { return fp3(&G); }" 'f()'
+    refused "GR6$zw" "returns a struct by value" "top level ($zw): a method's 24 B result, then \`&G\`: one error"
+    rowg "GR7$zw" $zw "
+var G: P2 = mkg<i64>(5);
+fn f(): i64 { return fp2(&G); }" 'f()'
+    refused "GR7$zw" "returns a struct by value" "top level ($zw): an explicit generic's 16 B result, then \`&G\`: one error"
+    rowg "GRC1$zw" $zw "
+var G: P3 = 0;
+fn f(): i64 { return fp3(&G); }" 'f()'
+    refused "GRC1$zw" "cannot pass '&G', a '**P3', to a '*P3' parameter" "control ($zw): a handle global (\`= 0\`) keeps its **P3 refusal"
+    rowg "GRC2$zw" $zw "
+var G = mk1(33);
+fn f(): i64 { return fp1(&G); }" 'f()'
+    runs "GRC2$zw" 33 "control ($zw): an 8 B \`var G = mk1(33);\` is inline, \`&G\` a *P1"
+    rowg "GRC3$zw" $zw "
+fn gp3(): *P3 { return &A3; }
+var G: P3 = gp3();
+fn f(): i64 { return fp3(&G); }" 'f()'
+    refused "GRC3$zw" "cannot pass '&G', a '**P3', to a '*P3' parameter" "control ($zw): a \`: *P3\` call's handle keeps its **P3 refusal"
+done
+
 # 6.7.15 — D34 (a) / D35 (a) (the user, 2026-10-18): AN UNTYPED TOP-LEVEL WHOLE METHOD, OPERATOR OR KNOWN `&f` RESULT
 # BINDS ITS STRUCT AS THE FREE CALL DOES (issues/2026-10-17-top-level-untyped-method-operator-or-known-callee-struct-
 # result-keeps-word.md). `var G = B1.mk1();`, `= B1 + B1;`, `= fncall0(&mk1);`, `= callptr(&mk1);` — wrapped or not, in
@@ -2291,7 +2360,7 @@ _u1=$("$CC" < "$T/TI22zone.cyr" 2>&1 >/dev/null | grep -o 'note: [0-9]* unreacha
 _u2=$("$CC" < "$T/TI22after.cyr" 2>&1 >/dev/null | grep -o 'note: [0-9]* unreachable fns' || true)
 if [ -n "$_u1" ] && [ "$_u1" = "$_u2" ]; then ok "TI33 the zone sweep instanced no fn: '$_u1' in both forms"
 else bad "TI33 the zone sweep moved the fn layout: zone '$_u1', after '$_u2'"; fi
-[ "$rows" -ge 569 ] || bad "only $rows rows ran (floor 569)"
+[ "$rows" -ge 589 ] || bad "only $rows rows ran (floor 589)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails check(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run (named above); the rest passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G ($rows rows) — \`var x = (mk());\` receives the struct (16 B, 24 B, a closure, a generic) and an annotation naming no struct (i64, u8, f64, bool, ...) is refused by name on x86_64 / aarch64 / cx / PE; the 8 B, \`Str\`, struct-annotated, field-bind, generic-base and dyn controls hold; a known fn-pointer call is refused as the direct call is (D28); and at top level, in the declaration zone and after a first statement (6.7.13); a method or operator result is refused as the free call is (D13); a struct over 8 B into a pointer annotation is refused by name in a fn (D14) and at top level (D28, 6.7.14); a generic \`: *T\` call into \`var h: S\` binds a handle, a \`: T\` one at a scalar instance stays refused (6.7.14); a wrapped \`Str\` call is a Str and a wrapped \`: f64\` call before an operator an f64 (6.7.14); an untyped top-level whole call binds its 8 B struct, a 9-16 B one is refused (D29 / D30, 6.7.14); and a whole method, operator or known \`&f\` result (D34 / D35, 6.7.15), and in the zone a generic call's generic struct instance (6.7.15), whatever carries its type argument, and a generic method's (6.7.16); and an if-expression of struct branches (D16, 6.7.16), whose branch refused as over 8 bytes leaves no cascade at the declared variable's uses (6.7.16)"

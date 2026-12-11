@@ -252,6 +252,7 @@ fn _pa_amp(S, a, e): i64 {
         _pa_d = 1;
         return t;
     }
+    if (_gsr_amp(S, noff) == 1) { return 0; }   # 6.7.19: a global its refused struct value declared
     t = _pa_hamp(S, noff);   # 6.7.17 (D11): `&h` of a handle is a `**S`
     if (t > 0) { return t; }
     t = _pa_aamp(S, n);   # 6.7.17: `&pa` of an array of `*S` is a `**S`

@@ -985,6 +985,7 @@ fn PARSE_VAR(S): i64 {
             if (pscale < 0 && pscale > 0 - 2048) {
                 _tup_svtype(S, vcnt, 0 - pscale, noff, ann_ti);   # 6.7.7: SVTYPE, never a pointer-mode tuple
                 SVPM(S, vcnt, _gz_late(S, 0 - pscale, scv_start));   # 6.7.10 (B7-1g): the handle line
+                _gsr_judge(S, vcnt, scv_start);   # 6.7.19: a refused struct value's `&G` stands down
             }
             EVSTORE(S, vcnt);
         }
