@@ -31,8 +31,10 @@ run() {   # run <label> <expected-exit>; source on stdin
   cat > "$T/p.cyr"
   "$CC" < "$T/p.cyr" > "$T/p" 2>"$T/p.err" || {
     echo "FAIL f64_exp_infinite_argument: $1 did not compile"
-    grep -E '^error' "$T/p.err" | head -3 | sed 's/^/    /'; exit 1; }
-  chmod +x "$T/p"; "$T/p"; got=$?
+    awk '/^error/ && n < 3 { print "    " $0; n++ }' "$T/p.err"; exit 1; }
+  # `got=0; … || got=$?`: the probe's exit IS the answer, so under bash -eo pipefail a bare
+  # `"$T/p"; got=$?` ended the gate at the first probe (rc 42, no verdict). CHANGELOG [6.7.19]
+  chmod +x "$T/p"; got=0; "$T/p" || got=$?
   [ "$got" -eq "$2" ] || { echo "FAIL f64_exp_infinite_argument: $1 -> $got, expected $2"; exit 1; }
 }
 

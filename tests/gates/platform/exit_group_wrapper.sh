@@ -71,10 +71,10 @@ EOF
 
 # Build + run, echoing the exit code. 124 = timed out (the process hung).
 runprobe() {
-    cat "$D/p.cyr" | "$CC" > "$D/p.bin" 2>/dev/null
-    chmod +x "$D/p.bin" 2>/dev/null
-    timeout 5 "$D/p.bin" >/dev/null 2>&1
-    echo $?
+    "$CC" < "$D/p.cyr" > "$D/p.bin" 2>/dev/null || true
+    chmod +x "$D/p.bin" 2>/dev/null || true
+    pr=0; timeout 5 "$D/p.bin" >/dev/null 2>&1 || pr=$?
+    echo "$pr"
 }
 
 # ── AXIS 1: the fix. A threaded program exiting via sys_exit_group terminates with its
@@ -95,9 +95,11 @@ echo "axis 3 — no cyrius init template ships a per-thread exit epilogue:"
 # and the getting-started docs now NAME the old form in order to warn against it (in a
 # `#` comment and in backticked prose respectively), so an unanchored match would flag
 # the warnings themselves.
-bad=$(grep -lE '^syscall\((SYS_EXIT|60), ' programs/cyrius-init-templates/* 2>/dev/null | tr '\n' ' ')
+# No raw exit left (the PASSING case) is grep's exit 1, which pipefail made the assignment's and
+# `-e` ended the gate on (rc 1, no verdict): `|| true`. CHANGELOG [6.7.19]
+bad=$(grep -lE '^syscall\((SYS_EXIT|60), ' programs/cyrius-init-templates/* 2>/dev/null | tr '\n' ' ' || true)
 check "no template ships syscall(SYS_EXIT|60, ...) as its epilogue" "" "$bad"
-n_eg=$(grep -lE '^sys_exit_group\(' programs/cyrius-init-templates/* 2>/dev/null | wc -l | tr -d ' ')
+n_eg=$(grep -lE '^sys_exit_group\(' programs/cyrius-init-templates/* 2>/dev/null | wc -l | tr -d ' ' || true)
 check "code templates using sys_exit_group" 7 "$n_eg"
 # The prose templates taught the old epilogue as THE idiom, which is how a consumer
 # learned it in the first place. They must now teach the portable one.
@@ -114,21 +116,21 @@ for peer in syscalls_linux_common syscalls_windows syscalls_x86_64_agnos; do
     check "lib/$peer.cyr" 1 "$n"
 done
 # Windows must route through SYS_EXIT, never 231 (no PE reroute for 231).
-win=$(awk '/^fn sys_exit_group\(/,/^}/' lib/syscalls_windows.cyr | grep -c 'SYS_EXIT_GROUP')
+win=$(awk '/^fn sys_exit_group\(/,/^}/' lib/syscalls_windows.cyr | grep -c 'SYS_EXIT_GROUP' || true)
 check "windows peer does NOT issue SYS_EXIT_GROUP" 0 "$win"
 
 # ── AXIS 5: macOS-x86 number-table hole. 231 must translate to Darwin exit (0x2000001),
 # or `syscall(SYS_EXIT_GROUP, ...)` SIGSYSes there — silently, since the unrouted-syscall
 # warning only fires on arm64.
 echo "axis 5 — EMACHO_SYSXLAT translates 231 (macOS-x86 would otherwise SIGSYS):"
-n231=$(grep -cE '_msx(32)?\(S, 231, 0x2000001\)' src/backend/x86/emit.cyr)
+n231=$(grep -cE '_msx(32)?\(S, 231, 0x2000001\)' src/backend/x86/emit.cyr || true)
 check "231 -> 0x2000001 entry present" 1 "$n231"
 
 # ── AXIS 6: the scaffolded test epilogue clamps its exit code. assert_summary() returns
 # the raw failure COUNT and a wait status is 8 bits, so an unclamped 256 / 512 / 768
 # failures exited 0 and scored PASS.
 echo "axis 6 — proj-tcyr clamps its failure count before exiting:"
-n_clamp=$(grep -cE 'if \(exit_code > 0\) \{ exit_code = 1; \}' programs/cyrius-init-templates/proj-tcyr)
+n_clamp=$(grep -cE 'if \(exit_code > 0\) \{ exit_code = 1; \}' programs/cyrius-init-templates/proj-tcyr || true)
 check "proj-tcyr clamp present" 1 "$n_clamp"
 
 echo ""

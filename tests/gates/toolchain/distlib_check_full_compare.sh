@@ -82,6 +82,13 @@ EOF
 
 # CYRIUS_RESOLVED=1: a fixture pinning another version would re-exec an older binary.
 run() { ( cd "$WORK/p" && CYRIUS_RESOLVED=1 "$CYRIUS" "$@" 2>&1 ); }
+# The first STALE / current word of `distlib --check`. Its output goes to a file and awk reads it
+# there: a STALE check exits 1 by design, and `run … | grep -o | head -1` made that the
+# assignment's status under bash -eo pipefail (rc 1 at axis 1, no verdict). CHANGELOG [6.7.19]
+check_word() {
+    run distlib --check > "$WORK/check.out" || true
+    awk 'match($0, /STALE|current/) { print substr($0, RSTART, RLENGTH); exit }' "$WORK/check.out"
+}
 
 run distlib >/dev/null 2>&1 || true
 B="$WORK/p/dist/a6probe.cyr"
@@ -93,7 +100,7 @@ cp "$B" "$WORK/pristine.cyr"
 flip_at() {  # flip one byte at offset $1, return the verdict word
     cp "$WORK/pristine.cyr" "$B"
     printf 'Z' | dd of="$B" bs=1 seek="$1" count=1 conv=notrunc status=none 2>/dev/null
-    run distlib --check | grep -oE 'STALE|current' | head -1
+    check_word
 }
 
 # ── axis 1: a byte inside the first megabyte is caught (premise check) ──────────────
@@ -107,13 +114,13 @@ V2=$(flip_at 1200000)
 # ── axis 3: truncation to exactly the old cap must be caught ───────────────────────
 cp "$WORK/pristine.cyr" "$B"
 head -c 1048575 "$WORK/pristine.cyr" > "$B"
-V3=$(run distlib --check | grep -oE 'STALE|current' | head -1)
+V3=$(check_word)
 [ "$V3" = "STALE" ] || fail "axis 3: a bundle truncated to 1,048,575 bytes reported '$V3'"
 
 # ── axis 4: ANTI-VACUOUS — an unmodified bundle reports current ─────────────────────
 # Without this, reporting STALE unconditionally passes axes 1-3.
 cp "$WORK/pristine.cyr" "$B"
-V4=$(run distlib --check | grep -oE 'STALE|current' | head -1)
+V4=$(check_word)
 [ "$V4" = "current" ] || fail "axis 4: an UNMODIFIED bundle reported '$V4' — --check now fails on correct bundles"
 
 echo "PASS: distlib_check_full_compare (drift caught before and after 1 MB, truncation caught, clean bundle still current)"

@@ -96,6 +96,21 @@
 #     assignment stopped the gate with rc 141 and no verdict (3 of 3 runs); `E=$(sort … | awk … exit)`
 #     the same shape, and `objdump --help | grep -q pei-x86-64` under `if !` could read a PE objdump
 #     as missing (a false SKIP). Every producer writes a file now; it is in NOPIPE too.
+#   * nineteen gates that cover the 6.7.19 net lane's functions, met running them under bash -eo
+#     pipefail (each stopped identically at the lane base fd8b0f9f1): a probe whose exit IS the
+#     answer, or a refusal that fails by design, read bare (`"$p"; got=$?`, `( … cycc … )`:
+#     aggregate_copy_assign_slots, f64_exp_infinite_argument,
+#     freelist_agnos_mmap, alloc_reset_default_allocator, mutex_single_owner, simd_param_inline_reach,
+#     decode_len_coverage, wholeprogram_nop_compaction, freelist_thread_safe, defer_misuse_refused,
+#     include_dir_resolution — rc 42 / 160 / 3 / 184 / 134 / 1); a zero count or an empty listing that
+#     is the PASSING case (`grep -c` / `grep -l` / `grep -vc` / `grep -v` over an empty allowlist:
+#     tls_sigil_include_warning_free, exit_group_wrapper, io_write_all_never_short,
+#     cli_path_reporting_leftovers, stdlib_alloc_checked_census — rc 1); a check that fails by
+#     design piped into `grep -o | head -1` (distlib_check_full_compare, rc 1); `sort -u | head -160`
+#     (distlib_leaf_lookup_memory, rc 141); `kill -9; wait` of the killed tracer
+#     (agnos_peer_fake_kernel, rc 137). Each is `x=0; … || x=$?` / `|| true` / a file read where it
+#     lies now, and the four whose last line did not start PASS (an `OK:` or a bare count) print
+#     `PASS:` / `FAIL:` verdicts.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -136,6 +151,8 @@
 # 6.7.19: ws_close_socket_route.sh at its pre-fix text -> RED (axis 2 STOPPED, rc 141; axis 3 names
 # its six early readers: the three `grep | head -3`, `--help | grep -q`, `sort | awk exit`,
 # `objdump -p | awk exit`).
+# 6.7.19: the nineteen above at their lane-base text (fd8b0f9f1) -> RED here, each STOPPED with its
+# rc (measured all nineteen at once in a scratch root).
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -175,7 +192,26 @@ tests/gates/toolchain/check_driver_dies_with_check_sh.sh
 tests/gates/toolchain/check_driver_requires_summary.sh
 tests/gates/toolchain/check_sh_targeted_path_cleans_up.sh
 tests/gates/toolchain/tracked_paths_portable.sh
-tests/gates/platform/ws_close_socket_route.sh"
+tests/gates/platform/ws_close_socket_route.sh
+tests/gates/diagnostics/tls_sigil_include_warning_free.sh
+tests/gates/frontend/include_dir_resolution.sh
+tests/gates/memory/freelist_thread_safe.sh
+tests/gates/toolchain/io_write_all_never_short.sh
+tests/gates/diagnostics/defer_misuse_refused.sh
+tests/gates/toolchain/cli_path_reporting_leftovers.sh
+tests/gates/memory/stdlib_alloc_checked_census.sh
+tests/gates/toolchain/distlib_check_full_compare.sh
+tests/gates/platform/exit_group_wrapper.sh
+tests/gates/codegen/wholeprogram_nop_compaction.sh
+tests/gates/platform/agnos_peer_fake_kernel.sh
+tests/gates/toolchain/distlib_leaf_lookup_memory.sh
+tests/gates/concurrency/mutex_single_owner.sh
+tests/gates/codegen/decode_len_coverage.sh
+tests/gates/codegen/simd_param_inline_reach.sh
+tests/gates/codegen/aggregate_copy_assign_slots.sh
+tests/gates/memory/alloc_reset_default_allocator.sh
+tests/gates/memory/freelist_agnos_mmap.sh
+tests/gates/codegen/f64_exp_infinite_argument.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }

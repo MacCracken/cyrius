@@ -156,7 +156,7 @@ else bad "R3 (rc=$rc): $(grep -m1 'not found in the local path' "$W/r3.out")"; f
 # ── R4: the error count is the count ─────────────────────────────────────────────────────────
 _mkp '"string"' '\n[deps.]\ngit = "file:///nonexistent"\ntag = "1"\n\n[deps..y]\ngit = "file:///nonexistent"\ntag = "1"\n'
 rc=0; _cy deps > "$W/r4.out" 2>&1 || rc=$?
-ne=$(grep -c '^error: \[deps\.' "$W/r4.out")
+ne=$(grep -c '^error: \[deps\.' "$W/r4.out" || true)
 if [ "$rc" -eq 1 ] && [ "$ne" -eq 2 ] && grep -q '^0 deps resolved, 2 errors$' "$W/r4.out"; then
     ok "R4 [deps.] + [deps..y]: two errors named, '0 deps resolved, 2 errors', rc 1"
 else bad "R4 (rc=$rc, $ne error lines): $(grep resolved "$W/r4.out")"; fi
@@ -191,9 +191,10 @@ for d in proj other; do
     printf '#ifdef FOO\nsyscall(SYS_EXIT, 0);\n#endif\nsyscall(SYS_EXIT, 1);\n' > "$T/$d/tests/sub/x.tcyr"
 done
 _ct() {   # $1 = the working directory as the shell spells it, $2 = the unit; prints the rc
+    _rc=0
     ( cd "$1" && HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 \
-      "$CLI" test "$2" ) > "$W/r2.out" 2>&1
-    echo $?
+      "$CLI" test "$2" ) > "$W/r2.out" 2>&1 || _rc=$?
+    echo "$_rc"
 }
 r=$(_ct "$T/link" "$T/link/tests/sub/x.tcyr")
 if [ "$r" -eq 0 ]; then ok "R2a cd link; cyrius test \$PWD/tests/sub/x.tcyr: test.cyml applies, rc 0"
@@ -214,10 +215,12 @@ _r7() {   # $1 = foo's path; leaves the `local:` line in r7.out and the git log 
     printf '[package]\nname = "p7"\nversion = "0.0.1"\nlanguage = "cyrius"\ncyrius = "%s"\n\n[deps]\nstdlib = ["string"]\n%s\n' "$V" "$(_foo "$1")" > "$W/p7l/cyrius.cyml"
     : > "$W/git.log"
     ( cd "$W/p7l" && HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 PATH="$W/fakegit:$PATH" \
-      "$CLI" deps --local ) > "$W/r7.out" 2>&1
+      "$CLI" deps --local ) > "$W/r7.out" 2>&1 || true
 }
-_r7 links/foo;        la=$(grep -m1 '^local: foo' "$W/r7.out"); ca=$(grep -m1 -- ' -C ' "$W/git.log" | sed 's/^CEIL=\([^ ]*\) .*/\1/')
-_r7 ../mono/libs/foo; lb=$(grep -m1 '^local: foo' "$W/r7.out"); cb=$(grep -m1 -- ' -C ' "$W/git.log" | sed 's/^CEIL=\([^ ]*\) .*/\1/')
+# Every look-up below ends `|| true`: a line that is not there (the failing case) is grep's exit 1,
+# which ended the gate under bash -eo pipefail before the row naming it. CHANGELOG [6.7.19]
+_r7 links/foo;        la=$(grep -m1 '^local: foo' "$W/r7.out" || true); ca=$(grep -m1 -- ' -C ' "$W/git.log" | sed 's/^CEIL=\([^ ]*\) .*/\1/' || true)
+_r7 ../mono/libs/foo; lb=$(grep -m1 '^local: foo' "$W/r7.out" || true); cb=$(grep -m1 -- ' -C ' "$W/git.log" | sed 's/^CEIL=\([^ ]*\) .*/\1/' || true)
 case "$la|$lb" in
     "local: foo <- links/foo (not a git checkout) — CI builds 1.0.0|local: foo <- ../mono/libs/foo (not a git checkout) — CI builds 1.0.0")
         ok "R7a links/foo and ../mono/libs/foo: both '(not a git checkout)'" ;;
@@ -233,7 +236,7 @@ mkdir -p "$W/elsewhere" && mv "$H/deps/foo/1.0.0" "$W/elsewhere/" && ln -s "$W/e
 rm -rf "$P/lib" "$P/cyrius.lock"; : > "$W/git.log"
 rc=0; ( cd "$P" && HOME="$W/nohome" CYRIUS_HOME="$H" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 PATH="$W/fakegit:$PATH" \
   "$CLI" deps ) > "$W/r7c.out" 2>&1 || rc=$?
-ceils=$(grep -- '--no-replace-objects' "$W/git.log" | sed 's/^CEIL=\([^ ]*\) .*/\1/' | sort -u)
+ceils=$(grep -- '--no-replace-objects' "$W/git.log" | sed 's/^CEIL=\([^ ]*\) .*/\1/' | sort -u || true)
 if [ "$rc" -eq 0 ] && [ "$ceils" = "$W/elsewhere" ]; then ok "R7c the cache behind a symlink: every cache git run's ceiling is the physical parent"
 else bad "R7c (rc $rc) ceilings: $(echo "$ceils" | tr '\n' ' ')"; fi
 
@@ -273,7 +276,7 @@ if command -v sha256sum > /dev/null 2>&1; then
     rc=0; _cy deps --lock > "$W/r8a.out" 2>&1 || rc=$?
     nf=$(cd "$P" && find lib -name '*.cyr' | wc -l | tr -d ' ')
     nr=$(grep -c '^[0-9a-f]\{64\}  ' "$P/cyrius.lock" 2>/dev/null); nr=${nr:-0}
-    nbad=$( cd "$P" && grep '^[0-9a-f]\{64\}  ' cyrius.lock 2>/dev/null | sha256sum -c 2>/dev/null | grep -vc ': OK$' )
+    nbad=$( cd "$P" && grep '^[0-9a-f]\{64\}  ' cyrius.lock 2>/dev/null | sha256sum -c 2>/dev/null | grep -vc ': OK$' || true )
     if [ "$rc" -eq 0 ] && [ "$nr" -eq "$nf" ] && [ "$nf" -gt 100 ] && [ "$nbad" -eq 0 ]; then
         ok "R8a deps --lock over the lib/ corpus + 18 edge sizes: $nr rows, every one sha256sum's"
     else bad "R8a (rc=$rc): $nr rows for $nf files, $nbad differ from sha256sum; $(head -2 "$W/r8a.out")"; fi
@@ -377,4 +380,5 @@ else
 fi
 
 echo "$G: $pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) failed"; exit 1; fi
+echo "PASS: $G — $pass rows"

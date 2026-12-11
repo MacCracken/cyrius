@@ -44,8 +44,9 @@ run() {
     ( cd "$D" && "$CC" < p.cyr > prog.bin 2>err.txt ) || { echo 90; return; }
     [ -s "$D/prog.bin" ] || { echo 90; return; }
     chmod +x "$D/prog.bin"
-    ( cd "$D" && timeout 30 ./prog.bin >/dev/null 2>&1 )
-    echo $?
+    # The program's exit IS the answer: `pr=0; … || pr=$?`. CHANGELOG [6.7.19]
+    pr=0; ( cd "$D" && timeout 30 ./prog.bin >/dev/null 2>&1 ) || pr=$?
+    echo "$pr"
 }
 
 # ── AXIS 1: the filed bug. A sibling include, and a nested one, both relative to
@@ -131,24 +132,26 @@ syscall(60, r);')"
 # ── AXIS 7: the include-name guards still fire WITH a marker set. The marker must
 # not become a way to smuggle a hostile name past checks that already exist.
 echo "axis 7 — the include dot-dot path bug/the absolute-include path bug still apply to the include NAME under a valid marker:"
-( cd "$D" && printf '#@incdir src/sub\ninclude "../../etc/hostname"\nvar r = 0;\n' > t2.cyr && "$CC" < t2.cyr > /dev/null 2>e2.txt )
+# Each refusal fails by design: `|| true`, or bash -eo pipefail ends the gate at the first one
+# (rc 1, no verdict). CHANGELOG [6.7.19]
+( cd "$D" && printf '#@incdir src/sub\ninclude "../../etc/hostname"\nvar r = 0;\n' > t2.cyr && "$CC" < t2.cyr > /dev/null 2>e2.txt ) || true
 check "traversal include name still rejected" 1 "$(grep -c 'path traversal rejected' "$D/e2.txt")"
-( cd "$D" && printf '#@incdir src/sub\ninclude "/etc/hostname"\nvar r = 0;\n' > t3.cyr && "$CC" < t3.cyr > /dev/null 2>e3.txt )
+( cd "$D" && printf '#@incdir src/sub\ninclude "/etc/hostname"\nvar r = 0;\n' > t3.cyr && "$CC" < t3.cyr > /dev/null 2>e3.txt ) || true
 check "absolute include name still rejected" 1 "$(grep -c 'absolute include path rejected' "$D/e3.txt")"
 
 # ── AXIS 8: the CLI's half of the guard — it must not emit a marker it knows cycc
 # would refuse, and must not emit one when there is no directory to report.
 echo "axis 8 — the CLI emits a marker only when it is safe and useful:"
-n_abs=$(awk '/^fn _source_incdir/,/^}/' "$ROOT/cbt/build.cyr" | grep -c 'if (load8(source) == 47) { return 0; }')
+n_abs=$(awk '/^fn _source_incdir/,/^}/' "$ROOT/cbt/build.cyr" | grep -c 'if (load8(source) == 47) { return 0; }' || true)
 check "absolute source path → no marker" 1 "$n_abs"
-n_dot=$(awk '/^fn _source_incdir/,/^}/' "$ROOT/cbt/build.cyr" | grep -c 'if (load8(source + j - 1) == 47) { return 0; }')
+n_dot=$(awk '/^fn _source_incdir/,/^}/' "$ROOT/cbt/build.cyr" | grep -c 'if (load8(source + j - 1) == 47) { return 0; }' || true)
 check ".. component → no marker" 1 "$n_dot"
 # v6.6.6 (bite 26b): the writer is `_mat_write` now — a CHECKED write, because every write
 # here used to discard its result and a short one compiled a truncated source. The claim this
 # axis makes is about ORDER (the marker is written before anything else, so it lands at byte
 # 0), which the awk range enforces; the pattern is deliberately writer-name-agnostic so the
 # next hardening pass does not read as a regression here.
-n_first=$(awk '/if \(tfd >= 0\) \{/,/Prepend dep includes/' "$ROOT/cbt/build.cyr" | grep -cE '[a-z_]*write\(tfd, "#@incdir ", 9\);')
+n_first=$(awk '/if \(tfd >= 0\) \{/,/Prepend dep includes/' "$ROOT/cbt/build.cyr" | grep -cE '[a-z_]*write\(tfd, "#@incdir ", 9\);' || true)
 check "marker written before the dep prepend (byte 0)" 1 "$n_first"
 
 # ── AXIS 9: the adjacent defect from the same filing, same command. A missing output
@@ -159,7 +162,7 @@ check "marker written before the dep prepend (byte 0)" 1 "$n_first"
 # so asserting on source text would test the wrong thing.
 echo "axis 9 — a missing output directory says which one (was a bare FAIL):"
 if [ -x "$ROOT/build/cyrius" ]; then
-    ( cd "$D" && CYRIUS_HOME="$D/nohome" "$ROOT/build/cyrius" build src/sub/app_ok.cyr build/nope/deeper/out ) > "$D/od.txt" 2>&1
+    ( cd "$D" && CYRIUS_HOME="$D/nohome" "$ROOT/build/cyrius" build src/sub/app_ok.cyr build/nope/deeper/out ) > "$D/od.txt" 2>&1 || true
     check "names the absent directory" 1 "$(grep -c 'output directory does not exist: build/nope/deeper' "$D/od.txt")"
     check "still reports failure" 1 "$(grep -c 'FAIL' "$D/od.txt")"
 else

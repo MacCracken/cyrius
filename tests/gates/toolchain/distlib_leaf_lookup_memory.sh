@@ -61,8 +61,10 @@ cp "$CC" "$WORK/cycc" && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/c
 # Fixture: reference ~160 REAL stdlib fn names with NO leaves declared, so each one comes
 # back undefined and drives one _distlib_leaf_defining lookup.
 P="$WORK/proj"; mkdir -p "$P/src"
+# `awk 'NR <= 160'` reads all of sort's output: `head -160` exited at its count, sort died of
+# SIGPIPE and bash -eo pipefail ended the gate there (rc 141, no verdict). CHANGELOG [6.7.19]
 grep -hoE '^(pub |public )?fn [a-z_][a-z_0-9]*' "$SNAP"/*.cyr \
-    | awk '{print $NF}' | sort -u | head -160 > "$WORK/syms"
+    | awk '{print $NF}' | sort -u | awk 'NR <= 160' > "$WORK/syms"
 NSYM=$(wc -l < "$WORK/syms")
 [ "$NSYM" -ge 100 ] || fail "fixture generator found only $NSYM stdlib fns — too few to load the lookup"
 

@@ -37,7 +37,9 @@ EOF
 
 # (1) default Linux path runs correct (small arena + large direct alloc round-trip).
 cat "$TMP/fl.cyr" | build/cycc > "$TMP/fl_lin" 2>/dev/null || { echo "FAIL: Linux freelist build"; exit 1; }
-chmod +x "$TMP/fl_lin"; "$TMP/fl_lin" >/dev/null 2>&1; el=$?
+# `el=0; … || el=$?`: the probe exits 42 when it passes, so under bash -eo pipefail a bare
+# `…; el=$?` ended the gate there (rc 42, no verdict). CHANGELOG [6.7.19]
+chmod +x "$TMP/fl_lin"; el=0; "$TMP/fl_lin" >/dev/null 2>&1 || el=$?
 [ "$el" = "42" ] || { echo "FAIL: Linux fl_alloc round-trip exit=$el (expect 42)"; exit 1; }
 
 # (2) agnos-target build compiles clean.
@@ -53,7 +55,7 @@ awk '/fn _fl_mmap\(/{f=1} f&&/#ifdef CYRIUS_TARGET_AGNOS/{a=1} f&&/syscall\(SYS_
 # ALL raw mmap syscalls must live in _fl_mmap's two branches (agnos 1-arg + else 6-arg)
 # = exactly 2 `syscall(SYS_MMAP` occurrences; a 3rd means an alloc site still calls
 # mmap directly instead of routing through _fl_mmap.
-nraw=$(grep -c "syscall(SYS_MMAP" "$F")
+nraw=$(grep -c "syscall(SYS_MMAP" "$F" || true)
 if [ "$nraw" != "2" ]; then
     echo "FAIL: expected exactly 2 raw mmap syscalls (the _fl_mmap agnos+else branches), found $nraw — an alloc site isn't routed through _fl_mmap"; exit 1
 fi
@@ -61,5 +63,5 @@ fi
 grep -q "_fl_mmap(FL_ARENA_SIZE)" "$F" || { echo "FAIL: _fl_arena_alloc doesn't route through _fl_mmap"; exit 1; }
 grep -q "_fl_mmap(total)" "$F" || { echo "FAIL: fl_alloc large path doesn't route through _fl_mmap"; exit 1; }
 
-echo "OK: freelist Linux round-trip=42; agnos build clean; _fl_mmap dispatches the agnos single-arg mmap ABI"
+echo "PASS: freelist_agnos_mmap — Linux round-trip=42; agnos build clean; _fl_mmap dispatches the agnos single-arg mmap ABI"
 exit 0

@@ -206,7 +206,9 @@ case "$v" in
     *)  fail "axis 4: file_write_atomic returned $v under the size limit — expected a negative errno"; a4=1 ;;
 esac
 [ "$(cksum < "$D/atom/w_atomic.txt")" = "$before" ] || { fail "axis 4: the original file was CHANGED by a failed atomic write ($(_sz "$D/atom/w_atomic.txt") bytes)"; a4=1; }
-left=$(ls -A "$D/atom" | grep '\.cyrtmp\.' | tr '\n' ' ')
+# No temp left (the PASSING case) is grep's exit 1, which pipefail made the assignment's (rc 1, no
+# verdict): `|| true`. CHANGELOG [6.7.19]
+left=$(ls -A "$D/atom" | grep '\.cyrtmp\.' | tr '\n' ' ' || true)
 [ -z "$left" ] || { fail "axis 4: a failed atomic write left a temp behind: $left"; a4=1; }
 [ "$a4" = 0 ] && echo "  ok: axis 4: file_write_atomic errors ($v), keeps the original byte-for-byte, leaves no .cyrtmp sibling"
 

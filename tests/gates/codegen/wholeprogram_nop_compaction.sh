@@ -47,7 +47,7 @@ chmod +x "$T/stage1"
 CYRIUS_IR=3 "$T/stage1" < "$R/src/main.cyr" > "$T/ir3" 2>"$T/e2" || {
   echo "FAIL wholeprogram_nop_compaction axis1: IR=3 build failed"; sed -n 1,3p "$T/e2"; exit 1; }
 chmod +x "$T/ir3"
-line=$(grep -a 'wp-compact:' "$T/e2" | head -1)
+line=$(awk '/wp-compact:/ { print; exit }' "$T/e2" || true)
 [ -n "$line" ] || { echo "FAIL wholeprogram_nop_compaction axis1: no wp-compact line — the pass did not run."; exit 1; }
 BYTES=$(echo "$line" | sed 's/wp-compact: \([0-9]*\) bytes.*/\1/')
 [ "$BYTES" -ge 5000 ] || {
@@ -59,8 +59,7 @@ BYTES=$(echo "$line" | sed 's/wp-compact: \([0-9]*\) bytes.*/\1/')
 # A compactor that deletes the right number of bytes and repairs one table wrongly still
 # passes axis 1. This is the assertion that catches it, and it is the one v6.5.54's
 # equivalent failure (`alloc_init: mmap failed`) would have tripped.
-"$T/ir3" < "$R/src/main.cyr" > "$T/ir3out" 2>"$T/e3"
-rc=$?
+rc=0; "$T/ir3" < "$R/src/main.cyr" > "$T/ir3out" 2>"$T/e3" || rc=$?
 [ $rc -eq 0 ] || {
   echo "FAIL wholeprogram_nop_compaction axis2: the compacted cycc cannot compile (rc=$rc)."
   echo "  A position table was moved without being repaired."; sed -n 1,3p "$T/e3"; exit 1; }
@@ -113,8 +112,10 @@ fn main(): i64 {
 }
 var e = main();
 EOF
-"$T/stage1" < "$T/probe.cyr" > "$T/p_d" 2>/dev/null; chmod +x "$T/p_d"; "$T/p_d"; want=$?
-CYRIUS_IR=3 "$T/stage1" < "$T/probe.cyr" > "$T/p_i" 2>/dev/null; chmod +x "$T/p_i"; "$T/p_i"; got=$?
+# Each probe's exit IS the answer: `want=0; … || want=$?`, or bash -eo pipefail ends the gate at
+# the first (no verdict). CHANGELOG [6.7.19]
+"$T/stage1" < "$T/probe.cyr" > "$T/p_d" 2>/dev/null || true; chmod +x "$T/p_d"; want=0; "$T/p_d" || want=$?
+CYRIUS_IR=3 "$T/stage1" < "$T/probe.cyr" > "$T/p_i" 2>/dev/null || true; chmod +x "$T/p_i"; got=0; "$T/p_i" || got=$?
 [ "$got" -eq "$want" ] || {
   echo "FAIL wholeprogram_nop_compaction axis5: IR=3+compaction gives $got where the default"
   echo "  path gives $want. A jump displacement or a fixup CP was repaired wrongly."

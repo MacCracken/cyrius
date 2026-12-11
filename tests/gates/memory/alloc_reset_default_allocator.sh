@@ -51,10 +51,10 @@ include "lib/syscalls.cyr"'
 
 runprobe() {
     printf '%s\n%s\n' "$PRE" "$1" > "$D/p.cyr"
-    "$CC" < "$D/p.cyr" > "$D/p.bin" 2>/dev/null
-    chmod +x "$D/p.bin" 2>/dev/null
-    timeout 30 "$D/p.bin" >/dev/null 2>&1
-    echo $?
+    "$CC" < "$D/p.cyr" > "$D/p.bin" 2>/dev/null || true
+    chmod +x "$D/p.bin" 2>/dev/null || true
+    pr=0; timeout 30 "$D/p.bin" >/dev/null 2>&1 || pr=$?
+    echo "$pr"
 }
 
 # ── AXIS 1: the filed repro. 139 = SIGSEGV (the bug), 42 = fixed.
@@ -115,30 +115,32 @@ fn main(): i64 {
 r = main();
 syscall(60, r);
 EOF
-    "$D/cybs" < "$D/clob.cyr" > "$D/cb.bin" 2>/dev/null; chmod +x "$D/cb.bin" 2>/dev/null
-    timeout 30 "$D/cb.bin" >/dev/null 2>&1
-    check "cybs: sentinel intact (9 = clobbered)" 42 "$?"
-    "$CC" < "$D/clob.cyr" > "$D/cc.bin" 2>/dev/null; chmod +x "$D/cc.bin" 2>/dev/null
-    timeout 30 "$D/cc.bin" >/dev/null 2>&1
-    check "cycc: sentinel intact" 42 "$?"
+    # Each probe's exit IS the answer: `pr=0; … || pr=$?`, so under bash -eo pipefail the first
+    # passing probe (42) no longer ends the gate with no verdict. CHANGELOG [6.7.19]
+    "$D/cybs" < "$D/clob.cyr" > "$D/cb.bin" 2>/dev/null || true; chmod +x "$D/cb.bin" 2>/dev/null || true
+    pr=0; timeout 30 "$D/cb.bin" >/dev/null 2>&1 || pr=$?
+    check "cybs: sentinel intact (9 = clobbered)" 42 "$pr"
+    "$CC" < "$D/clob.cyr" > "$D/cc.bin" 2>/dev/null || true; chmod +x "$D/cc.bin" 2>/dev/null || true
+    pr=0; timeout 30 "$D/cc.bin" >/dev/null 2>&1 || pr=$?
+    check "cycc: sentinel intact" 42 "$pr"
     # And prove the gate can SEE the bad form: the bare `[5]` must clobber under cybs.
     sed 's/^var probe: i64\[5\];$/var probe[5];/' "$D/clob.cyr" > "$D/bare.cyr"
-    "$D/cybs" < "$D/bare.cyr" > "$D/bb.bin" 2>/dev/null; chmod +x "$D/bb.bin" 2>/dev/null
-    timeout 30 "$D/bb.bin" >/dev/null 2>&1
-    check "bare [5] DOES clobber under cybs (proves this axis works)" 9 "$?"
+    "$D/cybs" < "$D/bare.cyr" > "$D/bb.bin" 2>/dev/null || true; chmod +x "$D/bb.bin" 2>/dev/null || true
+    pr=0; timeout 30 "$D/bb.bin" >/dev/null 2>&1 || pr=$?
+    check "bare [5] DOES clobber under cybs (proves this axis works)" 9 "$pr"
 fi
 
 # ── AXIS 4: structural. The declaration must stay typed, and the vtable must not go
 # back into the arena. A future "simplification" to allocator_new re-opens the bug.
 echo "axis 4 — structural: typed storage, vtable not arena-allocated:"
-n_typed=$(grep -c '^var _default_allocator_storage: i64\[5\];' lib/alloc.cyr)
+n_typed=$(grep -c '^var _default_allocator_storage: i64\[5\];' lib/alloc.cyr || true)
 check "typed i64[5] declaration present" 1 "$n_typed"
 body=$(awk '/^fn default_alloc\(/,/^}/' lib/alloc.cyr)
 # Code lines only — the body's comment NAMES bump_allocator/allocator_new to explain
 # which four slots are being written, and that prose must not trip the check.
 n_arena=$(printf '%s\n' "$body" | grep -vE '^[[:space:]]*#' | grep -c 'allocator_new(\|bump_allocator(' || true)
 check "default_alloc does not build into the arena" 0 "$n_arena"
-n_static=$(printf '%s\n' "$body" | grep -c '_default_allocator_storage')
+n_static=$(printf '%s\n' "$body" | grep -c '_default_allocator_storage' || true)
 check "default_alloc fills the static storage" 1 "$n_static"
 
 echo ""

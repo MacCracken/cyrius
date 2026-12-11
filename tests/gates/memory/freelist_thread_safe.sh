@@ -59,7 +59,7 @@ run_bounded() {
 }
 
 # ── A. exactly one owner for _threads_active ────────────────────────
-ndecl=$(grep -c '^var _threads_active' lib/*.cyr 2>/dev/null | awk -F: '{s+=$2} END {print s+0}')
+ndecl=$({ grep -c '^var _threads_active' lib/*.cyr 2>/dev/null || true; } | awk -F: '{s+=$2} END {print s+0}')
 [ "$ndecl" = "1" ] || fail "expected exactly 1 \`var _threads_active\` declaration in lib/, found $ndecl — two copies means one allocator's lock never engages"
 grep -q '^var _threads_active' lib/atomic.cyr || fail "_threads_active must be declared in lib/atomic.cyr (the module alloc.cyr, freelist.cyr and thread.cyr all share)"
 
@@ -74,15 +74,20 @@ done
 scan() {
     awk -v want="$2" 'index($0, "fn " want "(") == 1 {f=1} f {print} f && /^}/ {exit}' "$1"
 }
+# Each body is written to a file and grepped there: a `grep -q` below a pipe exits at its first
+# match, and under bash -eo pipefail its writer's SIGPIPE fails the pipeline — the
+# `_fl_arena_alloc` check below would read a PRESENT lock call as absent (a false PASS).
+# CHANGELOG [6.7.19]
 for fnname in fl_alloc fl_free fl_init; do
-    body=$(scan lib/freelist.cyr "$fnname")
-    [ -n "$body" ] || fail "could not locate fn $fnname in lib/freelist.cyr"
-    echo "$body" | grep -q '_fl_lock_acquire()' || fail "fn $fnname does not acquire _fl_lock"
-    echo "$body" | grep -q '_fl_lock_release()' || fail "fn $fnname does not release _fl_lock"
+    scan lib/freelist.cyr "$fnname" > "$TMP/body" || true
+    [ -s "$TMP/body" ] || fail "could not locate fn $fnname in lib/freelist.cyr"
+    grep -q '_fl_lock_acquire()' "$TMP/body" || fail "fn $fnname does not acquire _fl_lock"
+    grep -q '_fl_lock_release()' "$TMP/body" || fail "fn $fnname does not release _fl_lock"
 done
 # The arena helper must be documented as caller-locked — it is the R4/R5 pair and it
 # has no lock of its own by design (fl_alloc holds it across the mmap).
-scan lib/freelist.cyr _fl_arena_alloc | grep -q '_fl_lock_acquire()' \
+scan lib/freelist.cyr _fl_arena_alloc > "$TMP/body" || true
+grep -q '_fl_lock_acquire()' "$TMP/body" \
     && fail "_fl_arena_alloc takes the lock itself — fl_alloc already holds it, so this self-deadlocks (the spinlock is not recursive)"
 grep -q 'CALLER MUST HOLD' lib/freelist.cyr \
     || fail "_fl_arena_alloc's caller-locked contract is undocumented — the next editor will call it unlocked"
@@ -104,9 +109,9 @@ grep -q 'CALLER MUST HOLD' lib/freelist.cyr \
 # prove sensitivity. The invariant is textual and exact, so check it textually: every
 # call must be the gated one-liner, with no bare calls and no other wrapper.
 sites=$(grep -n '_fl_lock_acquire()\|_fl_lock_release()' lib/freelist.cyr \
-        | grep -v ':fn _fl_lock_' | grep -v ':[[:space:]]*#')
-nsites=$(printf '%s\n' "$sites" | grep -c '.')
-ngated=$(printf '%s\n' "$sites" | grep -c 'if (_threads_active != 0) { _fl_lock_')
+        | grep -v ':fn _fl_lock_' | grep -v ':[[:space:]]*#' || true)
+nsites=$(printf '%s\n' "$sites" | grep -c '.' || true)
+ngated=$(printf '%s\n' "$sites" | grep -c 'if (_threads_active != 0) { _fl_lock_' || true)
 # Anti-vacuous floor: fl_init 2, fl_alloc 3 (one acquire, two returns), fl_free 2.
 [ "$nsites" -ge 7 ] || fail "only $nsites _fl_lock_acquire/release call sites in lib/freelist.cyr (expected >= 7: fl_init 2, fl_alloc 3, fl_free 2) — a locked path has disappeared and axis E would pass on a shrinking set"
 if [ "$nsites" != "$ngated" ]; then
@@ -128,9 +133,9 @@ if cmp -s lib/freelist.cyr "$TMP/gate/freelist.cyr"; then
     fail "axis E's own mutation is a no-op — the gated-call spelling in lib/freelist.cyr changed, so the check above matches nothing and passes vacuously"
 fi
 msites=$(grep -n '_fl_lock_acquire()\|_fl_lock_release()' "$TMP/gate/freelist.cyr" \
-         | grep -v ':fn _fl_lock_' | grep -v ':[[:space:]]*#')
-mn=$(printf '%s\n' "$msites" | grep -c '.')
-mg=$(printf '%s\n' "$msites" | grep -c 'if (_threads_active != 0) { _fl_lock_')
+         | grep -v ':fn _fl_lock_' | grep -v ':[[:space:]]*#' || true)
+mn=$(printf '%s\n' "$msites" | grep -c '.' || true)
+mg=$(printf '%s\n' "$msites" | grep -c 'if (_threads_active != 0) { _fl_lock_' || true)
 [ "$mn" != "$mg" ] || fail "axis E scored a lock-gate-stripped copy as fully gated — the check cannot see the deadlock it exists to catch (vacuous)"
 
 # ── D. pinned race probe: PASS on the real stdlib, FAIL on a stripped copy ──
@@ -224,8 +229,9 @@ EOF
 
 "$ROOT/build/cycc" < "$TMP/probe.cyr" > "$TMP/good" 2> "$TMP/good.err" || fail "probe build against the real stdlib"
 chmod +x "$TMP/good"
-run_bounded "$TMP/good"
-gr=$?
+# The probe's exit IS the answer: `gr=0; … || gr=$?`, or bash -eo pipefail ends the gate at the
+# lock-stripped probe (which fails by design) with no verdict. CHANGELOG [6.7.19]
+gr=0; run_bounded "$TMP/good" || gr=$?
 [ "$gr" != "124" ] || fail "the pinned race probe HUNG (60 s) against the SHIPPED freelist — a lock is taken and not released; see axis E"
 [ "$gr" = "0" ] || fail "pinned race probe found corruption against the SHIPPED freelist (exit=$gr) — the lock is not holding"
 
@@ -237,13 +243,12 @@ cp lib/*.cyr "$TMP/mut/lib/" || exit 2
 sed -e 's/^\( *\)if (_threads_active != 0) { _fl_lock_acquire(); }/\1# stripped/' \
     -e 's/^\( *\)if (_threads_active != 0) { _fl_lock_release(); }/\1# stripped/' \
     lib/freelist.cyr > "$TMP/mut/lib/freelist.cyr" || exit 2
-nstrip=$(grep -c '# stripped' "$TMP/mut/lib/freelist.cyr")
+nstrip=$(grep -c '# stripped' "$TMP/mut/lib/freelist.cyr" || true)
 [ "$nstrip" -ge 6 ] || fail "the mutant strip matched only $nstrip lock call sites (expected >= 6) — the sed no longer matches the source, so axis D would pass vacuously"
 cp "$TMP/probe.cyr" "$TMP/mut/probe.cyr"
 ( cd "$TMP/mut" && "$ROOT/build/cycc" < probe.cyr > mut.bin 2> mut.err ) || fail "probe build against the stripped stdlib"
 chmod +x "$TMP/mut/mut.bin"
-run_bounded "$TMP/mut/mut.bin"
-mr=$?
+mr=0; run_bounded "$TMP/mut/mut.bin" || mr=$?
 [ "$mr" != "0" ] || fail "the pinned probe PASSED against a freelist with the lock stripped out — the gate cannot see the race it exists to catch (vacuous)"
 
 echo "PASS: freelist thread-safety (single _threads_active owner, 4 backends arm it, fl_alloc/fl_free/fl_init locked, all $nsites lock sites gated, pinned probe green on real stdlib and RED on a lock-stripped copy)"
