@@ -2365,7 +2365,7 @@ fn _lex_ix_grow(): i64 {
 # `sizeof(*i64)` / `sizeof(*fn( .. ))` (the user's D94) missed their message, which went into the program's string pool
 # — the binary carried every such message's bytes. CHANGELOG [6.7.17]
 fn _lex_is_dir_msg(S, tc): i64 {
-    if (tc >= 2) { if (TOKTYP(S, tc - 1) == 10) { if (TOKTYP(S, tc - 2) == 124) { return 1; } } }
+    if (tc >= 2) { if (TOKTYP(S, tc - 1) == 10) { if (TOKTYP(S, tc - 2) == 174) { return 1; } } }
     var a = tc - 1;
     var lo = tc - 64;
     if (lo < 0) { lo = 0; }

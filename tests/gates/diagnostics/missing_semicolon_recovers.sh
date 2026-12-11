@@ -581,7 +581,7 @@ row ZB7 "a stray #deprecated(..) line" 'var s = 1 +
 2;
 var t = zz;
 syscall(60, 3);
-' "error:<source>:2:1: unexpected '?'
+' "error:<source>:2:1: unexpected #deprecated
 error:<source>:4:9: $UZ"
 row ZB5 "control: var g = 1 before #inline fn — the attribute heads a fn, the entry ends at it" 'var g = 1
 #inline

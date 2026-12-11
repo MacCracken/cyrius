@@ -487,14 +487,12 @@ fn _gv_cut_tok(S, ti): i64 {
     if (_gv_attr_at(S, ti) == 1) { return _gv_attr_heads(S, ti); }
     return 0;
 }
-# 1 = token `k` begins a fn attribute: a one-token one (`_tl_flag_tok`) or `#deprecated("` (`?` shares its token).
+# 1 = token `k` is a fn attribute: a one-token one (`_tl_flag_tok`) or `#deprecated`.
 fn _gv_attr_at(S, k): i64 {
     var t = TOKTYP(S, k);
     if (_tl_flag_tok(t) == 1) { return 1; }
-    if (t != 124) { return 0; }
-    if (TOKTYP(S, k + 1) != 10) { return 0; }
-    if (TOKTYP(S, k + 2) != 30) { return 0; }
-    return 1;
+    if (t == 174) { return 1; }
+    return 0;
 }
 # ⛔ 6.7.19 — A FN ATTRIBUTE ENDS A ZONE ENTRY ONLY WHEN A DECLARATION FOLLOWS IT. An attribute is a fn's prefix, so
 # one no declaration follows is a stray token in the broken initializer, not the next declaration: `var s = 1 +<LF>
@@ -504,7 +502,7 @@ fn _gv_attr_at(S, k): i64 {
 fn _gv_attr_heads(S, k): i64 {
     var n = GTCNT(S) - 1;
     while (k < n && _gv_attr_at(S, k) == 1) {
-        if (TOKTYP(S, k) == 124) { k = _gv_paren_end(S, k + 1, n); }
+        if (TOKTYP(S, k) == 174 && TOKTYP(S, k + 1) == 10) { k = _gv_paren_end(S, k + 1, n); }
         else { k = k + 1; }
     }
     if (k >= n) { return 0; }

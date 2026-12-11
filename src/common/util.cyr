@@ -2856,9 +2856,10 @@ fn TOKNAME(typ): i64 {
     if (bn != 0) { return bn; }
     return "unknown";
 }
-# 6.7.17 — the `#` attribute tokens (LEXATTRWORD, src/frontend/lex/attr.cyr; `#deprecated` is 124, `?`'s, named there):
-# `var g = 1` then `#assert ..` said "expected ';', got unknown". A fn of its own (cybs's per-fn string-literal
-# ceiling). CHANGELOG [6.7.17]
+# 6.7.17 — the `#` attribute tokens (LEXATTRWORD, src/frontend/lex/attr.cyr): `var g = 1` then `#assert ..` said
+# "expected ';', got unknown". A fn of its own (cybs's per-fn string-literal ceiling). CHANGELOG [6.7.17]
+# 6.7.19: `#deprecated` has a token of its own (174); it was `?`'s (124), so a misplaced one was named "'?'" and read
+# as the `?` operator ("'?' propagation operator only valid inside a fn body"). CHANGELOG [6.7.19]
 fn TOKNAME_ATTR(typ): i64 {
     if (typ == 107) { return "#assert"; }
     if (typ == 109) { return "#regalloc"; }
@@ -2869,6 +2870,7 @@ fn TOKNAME_ATTR(typ): i64 {
     if (typ == 127) { return "#alloc"; }
     if (typ == 133) { return "#naked"; }
     if (typ == 163) { return "#inline"; }
+    if (typ == 174) { return "#deprecated"; }
     return 0;
 }
 

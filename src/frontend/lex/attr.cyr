@@ -86,7 +86,7 @@ fn _lex_attr_is(base, q, n, w, ap): i64 {
 #
 #   #assert      token 107 = HASH_ASSERT       ap   (v4.x)
 #   #regalloc    token 109 = HASH_REGALLOC          (4.8.4) opt-in register allocation
-#   #deprecated  token 124 = HASH_DEPRECATED   ap   (v5.6.4) warns at every call site
+#   #deprecated  token 174 = HASH_DEPRECATED   ap   (v5.6.4) warns at every call site; `?`'s 124 until 6.7.19
 #   #must_use    token 122 = HASH_MUST_USE          (v5.6.3) a dropped result warns
 #   #pure        token 125 = HASH_PURE              (v5.8.20)
 #   #io          token 126 = HASH_IO                (v5.8.20)
@@ -108,7 +108,7 @@ fn LEXATTRWORD(base, q, n): i64 {
     k = _lex_attr_is(base, q, n, "regalloc", 0);
     if (k > 0) { return 109 * 16 + k; }
     k = _lex_attr_is(base, q, n, "deprecated", 1);
-    if (k > 0) { return 124 * 16 + k; }
+    if (k > 0) { return 174 * 16 + k; }
     k = _lex_attr_is(base, q, n, "must_use", 0);
     if (k > 0) { return 122 * 16 + k; }
     k = _lex_attr_is(base, q, n, "pure", 0);

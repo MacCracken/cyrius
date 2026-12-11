@@ -68,9 +68,9 @@ cd "$R" || exit 1
 FORKS="main.cyr main_aarch64.cyr main_aarch64_macho.cyr main_aarch64_native.cyr main_win.cyr main_x86_macho.cyr main_cx.cyr"
 
 # ── axis 1 — STRUCTURE: one dispatcher, and nobody else dispatches ──────────────────────
-# The directive tokens: 107 #assert, 109 #regalloc, 122 #must_use, 124 #deprecated, 125 #pure,
+# The directive tokens: 107 #assert, 109 #regalloc, 122 #must_use, 174 #deprecated (6.7.19; 124 before), 125 #pure,
 # 126 #io, 127 #alloc, 133 #naked, 163 #inline. The pending flags they arm are listed below.
-TOKS='107|109|122|124|125|126|127|133|163'
+TOKS='107|109|122|174|125|126|127|133|163'
 FLAGS='_regalloc_pending|_must_use_pending|_deprecated_pending|_deprecated_msg_pending|_pure_pending|_io_pending|_alloc_pending|_naked_pending|_inline_pending'
 bad=""
 for f in $FORKS; do
