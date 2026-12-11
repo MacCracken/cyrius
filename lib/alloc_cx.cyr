@@ -30,6 +30,10 @@ var _heap_base = 0;       # start of the heap: the guest break alloc_init found 
 var _heap_ptr = 0;        # bump pointer
 var _heap_end = 0;        # the guest break: one past the last usable byte
 var _heap_used = 0;       # bytes handed out since the last init/reset
+# alloc_reset() calls that rewound a live heap. A memo kept on this heap compares it to know its
+# block was zeroed and issued again: lib/io.cyr's environment block, which every other target
+# keeps in a mapping cx cannot make. CHANGELOG [6.7.19]
+var _cx_heap_resets = 0;
 
 # Maximum single allocation — matches alloc.cyr so a size check written
 # against the Linux arm behaves the same here. The real bound is the guest break.
@@ -122,6 +126,7 @@ fn alloc_reset(): i64 {
     if (span > 0) { _alloc_zero(_heap_base, span); }
     _heap_ptr = _heap_base;
     _heap_used = 0;
+    _cx_heap_resets = _cx_heap_resets + 1;
     return 0;
 }
 

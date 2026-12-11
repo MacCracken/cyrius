@@ -9124,7 +9124,11 @@ until something else is allocated over it, then reads that. Reset only when noth
 previous epoch will be read again. (v6.5.7 fixed one instance of this biting the stdlib: the
 memoized default allocator cached its vtable *inside the arena it describes*, so `alloc_reset`
 invalidated the allocator itself. The vtable now lives in static storage — but consumer-held
-pointers are still the caller's problem.)
+pointers are still the caller's problem.) The environment block `getenv` and `env_block` read
+survives a reset too (6.7.19): it is a private mapping, not heap — it was heap, so after a reset
+every variable read as unset and, once the program had allocated again, as whatever `NAME=value`
+the new owner wrote there. On cx, which has no mapping, it stays heap and is read again after a
+reset. The values `getenv` returned before the reset are heap copies, and the reset's like the rest.
 
 ### Arenas and the exhaustion policy (v6.5.9)
 
@@ -9683,7 +9687,8 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
 -1/-2/-3/-4 contract.
 
 **Environment**
-- `getenv(name)` → pointer to value, or 0
+- `getenv(name)` → pointer to a heap copy of the value, or 0. The environment is read once and
+  kept for the life of the process, off the heap: `alloc_reset()` does not disturb it (6.7.19).
 - `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
   the stdlib, since `getenv` asks per name. On Linux and macOS it answers the whole environment
   `getenv` reads, NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a

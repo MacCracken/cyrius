@@ -131,6 +131,14 @@
 #       `<N> passed, 0 failed`, N derived from the source (21, floor 21), the whole file. Before the fix the impl
 #       above its struct was refused natively and, built, failed on cxvm "guest address out of range: 5"; the
 #       crossos leg runs the file natively on the four hosts, and nothing ran it on cx.
+#   R28 (6.7.19; issues/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md)
+#       tests/tcyr/crossos/getenv_survives_alloc_reset.tcyr — getenv and env_block answer the first
+#       call's value after alloc_reset() and after a request body planted where the heap restarts:
+#       native and cxvm each print `<N> passed, 0 failed`, N derived per target (n_tgt; floors 11
+#       native, 8 cx — the copy rows and the same-block row are not cx's). cx keeps the block on the
+#       heap (it has no mapping) and _env_load reads it again after a reset: lib/alloc_cx.cyr's
+#       `_cx_heap_resets`, which no other gate reads. Before the fix cx answered (unset), then the
+#       planted body, as natively.
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
 #   everywhere is impossible), each .tcyr must match a count derived from its source, and each
 #   inline success needs a stdout marker printed only when every row in it is right.
@@ -198,6 +206,10 @@
 #   o. (6.7.16, R27; the real tree 78/78) a scratch copy with the fix's src reverted (eafa5a40d: the end of pass 1
 #      re-reads an impl met above its struct), its cycc as CYCC and its main_cx.cyr's cycc_cx as CYCC_CX -> R27 RED on
 #      both legs ("no struct type in scope for 'self'" at 34:38), 76 green.
+#   p. (6.7.19, R28; the real tree 80/80) lib/io.cyr and lib/alloc_cx.cyr at 9bbe2b32f (the block from alloc(),
+#      no cx reset count) in a scratch copy -> R28 RED on both legs (native 6 passed, 4 failed of 10 run:
+#      R4's copy exiting 5, R1, R2, R3's entry; cxvm 5 passed, 3 failed: R1, R2, R3's bytes), 78 green;
+#      _env_load's cx reset check alone removed -> R28 cxvm RED (the same three), native green, 79 green.
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -768,8 +780,24 @@ echo "R27 — impl_self_typed.tcyr (6.7.16: an impl written above its struct), n
 tcyr_native tests/tcyr/crossos/impl_self_typed.tcyr 21
 tcyr_cx     tests/tcyr/crossos/impl_self_typed.tcyr 21
 
-WANT=78
+# ── R28 — getenv_survives_alloc_reset (6.7.19): the environment block outlives alloc_reset() on cx too ──
+src=tests/tcyr/crossos/getenv_survives_alloc_reset.tcyr
+echo "R28 — $src (getenv / env_block after alloc_reset(); cx reads its heap block again; 6.7.19):"
+w=$(n_tgt "$src" LINUX)
+if [ "$w" -lt 11 ]; then bad "R28 native: only $w x86_64-Linux assertions in $src (floor 11)"
+elif "$CC" < "$src" > "$T/gen" 2> "$T/gene"; then
+    chmod +x "$T/gen"; dirleg native "$T/gen" "$T/geno"
+    summary "R28 $src native" "$T/geno" "$RC" "$w"
+else bad "R28 native: does not compile: $(grep -m1 '^error' "$T/gene")"; fi
+w=$(n_tgt "$src" CX)
+if [ "$w" -lt 8 ]; then bad "R28 cxvm: only $w cx assertions in $src (floor 8)"
+elif "$CX" < "$src" > "$T/ge.cyx" 2> "$T/gece"; then
+    dirleg cx "$T/ge.cyx" "$T/geco"
+    summary "R28 $src cxvm" "$T/geco" "$RC" "$w"
+else bad "R28 cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/gece")"; fi
+
+WANT=80
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: cx_crossos_rows_run — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27)"
+echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28)"
 exit 0
