@@ -27,7 +27,10 @@
 #     dropping the -1 propagation in the walk    -> rc 1 at the nested row (k=4)
 #   * each of lib/ws.cyr's three checks (ws_new, the handshake buffer, CYRIUS-2026-0011's ws_recv_frame
 #     payload) and lib/ws_server.cyr's five (ws_server_new, concat, digest, ws_server_send_close,
-#     the recv message — 6.7.18 folded the recv buffer and its copy into it) -> rc 139 in its probe. (lib/ws.cyr's sender had a fourth,
+#     the recv message — 6.7.18 folded the recv buffer and its copy into it) -> rc 139 in its probe.
+#     (6.7.19: the handshake's concat and digest are stack buffers and its one allocation is the
+#     handle; sending the 101 before taking it fails the "sent the 101 with no handle" row, and
+#     restoring a header copy fails the allocates-nothing row "allocated MORE".) (lib/ws.cyr's sender had a fourth,
 #     its masked copy; 6.6.20 removed that allocation, and its two rows now pin that the sender
 #     allocates nothing — restoring an alloc there fails them "allocated MORE".)
 #   * every lib/ file at its pre-6.6.10 state   -> rc 139 at the first row
@@ -370,13 +373,12 @@ syscall(60, ec);
 CYR
 
 # ── the WebSocket server (lib/ws_server.cyr) ──
-# The handshake runs the REAL sandhi_server_find_header on a real upgrade request: since 6.6.19
-# R2 lib/ws_server.cyr includes lib/sandhi.cyr itself, and the stub this probe used to define
-# ahead of it is no longer what ws_server's calls bind to (it stayed in the binary and was never
-# called, so concat's k=1 row read "never reached"). find_header allocates one copy per header
-# found, so the handshake's first four allocations are the four lookups (k=1..4, each refused ->
-# that header reads absent -> 0) and its own follow: concat (k=5), digest (k=6). (sha1's two
-# were k=7, 8 until 6.7.19: sha1 allocates nothing now.)
+# The handshake runs on a real upgrade request through lib/sandhi.cyr's real header reader (since
+# 6.6.19 R2 lib/ws_server.cyr includes it itself). ⛔ 6.7.19 (bote's filing): its ONE allocation
+# is the handle. It made eight until then — the four header copies (k=1..4), the concatenation,
+# the digest and sha1's two — every one kept, a refused upgrade's included; the headers are
+# judged in place now and the scratch is on the stack. The handle is taken BEFORE the 101 is
+# sent, so a refused one (k=1) sends nothing: the row checks that the output file did not grow.
 # ⚠ ws_server_recv's two rows cover both payload shapes: an unchecked message allocation is
 # written through by the payload read for a non-empty frame and by the NUL store for an empty one.
 cat > "$W/fi/wss_probe.cyr" <<'CYR'
@@ -393,6 +395,8 @@ include "lib/ws_server.cyr"
 
 var _WSS_REQ = "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
 fn _wss_hs(fd): i64 { return ws_server_handshake(fd, _WSS_REQ, strlen(_WSS_REQ)); }
+var _WSS_BAD = "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 8\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+fn _wss_bad(fd): i64 { return ws_server_handshake(fd, _WSS_BAD, strlen(_WSS_BAD)); }
 include "rows.cyr"
 
 # A server handle reading one unmasked FIN|TEXT frame of `n` <= 3 bytes. Allocates — call it
@@ -415,10 +419,12 @@ fn main(): i64 {
     _fi_arm(1); _refused("ws_server_new", 1, ws_server_new(ofd), 0);
     _fi_arm(2); _served("ws_server_new", 2, ws_server_new(ofd) != 0);
 
-    var hk = 1;
-    while (hk <= 4) { _fi_arm(hk); _refused("ws_server_handshake header lookup", hk, _wss_hs(ofd), 0); hk = hk + 1; }
-    _fi_arm(5); _refused("ws_server_handshake concat", 5, _wss_hs(ofd), 0);
-    _fi_arm(6); _refused("ws_server_handshake digest", 6, _wss_hs(ofd), 0);
+    var at0 = sys_lseek(ofd, 0, 1);
+    _fi_arm(1); _refused("ws_server_handshake handle", 1, _wss_hs(ofd), 0);
+    if (sys_lseek(ofd, 0, 1) != at0) { return _bad("ws_server_handshake handle", 1, "sent the 101 with no handle to return"); }
+    _fi_arm(2); _served("ws_server_handshake", 2, _wss_hs(ofd) != 0);
+    if (sys_lseek(ofd, 0, 1) - at0 != 129) { return _bad("ws_server_handshake", 2, "did not send the 129-byte 101"); }
+    _fi_arm(1); _served("ws_server_handshake: a refused upgrade allocates nothing", 1, _wss_bad(ofd) == 0);
 
     var ws = ws_server_new(ofd);
     _fi_arm(1); _refused("ws_server_send_close payload", 1, ws_server_send_close(ws, 1000, "bye"), 0 - 1);
@@ -558,7 +564,7 @@ _run_probe probe; n=$_n
 _run_probe ws_probe; nw=$_n
 [ "$nw" -ge 15 ] || fail "only $nw rows ran in ws_probe (floor 15; 12 until 6.7.18 added the three pending-bytes rows)"
 _run_probe wss_probe; ns=$_n
-[ "$ns" -ge 13 ] || fail "only $ns rows ran in wss_probe (floor 13; 11 until 6.6.19 added the four header-lookup rows, 15 until 6.7.19's sha1 stopped allocating)"
+[ "$ns" -ge 10 ] || fail "only $ns rows ran in wss_probe (floor 10; 6.7.19's handshake allocates its handle only — its six refusal rows became two rows and an allocates-nothing row)"
 _run_probe http_probe; nh=$_n
 [ "$nh" -ge 6 ] || fail "only $nh rows ran in http_probe (floor 6)"
 echo "PASS: stdlib_alloc_refusal_sentinels ($n + $nw ws + $ns ws_server + $nh http rows: every refused alloc returned its sentinel, every count exact)"

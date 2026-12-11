@@ -4,13 +4,15 @@
 # WS_CLOSING / WS_CLOSED states are ws.cyr's enum constants, one home per name (a second copy here
 # made `cyrius distlib`'s owner rule refuse every WS_* name as a tie). CHANGELOG [6.7.12]
 # Self-sufficient: includes syscalls.cyr, alloc.cyr, string.cyr, str.cyr, net.cyr, ws.cyr, sha1.cyr and
-# two folds — bayan (base64_encode; base64.cyr was folded into it) and sandhi
-# (sandhi_server_find_header; http_server.cyr was folded into it) — whose bundles carry their
-# own requires blocks since 6.6.19 R1. CHANGELOG [6.6.19]
+# two folds — bayan (bayan_base64_encode_into; base64.cyr was folded into it) and sandhi
+# (`_hsv_header_span`, the in-place header reader under sandhi_server_find_header; http_server.cyr
+# was folded into it) — whose bundles carry their own requires blocks since 6.6.19 R1.
+# CHANGELOG [6.6.19], [6.7.19]
 #
 # Design: integrates with sandhi's HTTP server (formerly lib/http_server.cyr) — an HTTP
 # handler detects a WS upgrade request, calls ws_server_handshake(cfd, buf, n) to upgrade in
-# place, then runs the read/write loop. When the loop exits, the http
+# place (or ws_server_handshake_a(a, ...) to put the 24-byte handle on its connection arena),
+# then runs the read/write loop. When the loop exits, the http
 # handler returns and http_server_run closes cfd as normal.
 #
 # Shipped post-4.5.0. v5.6.13: SHA-1 extracted to lib/sha1.cyr.
@@ -56,16 +58,23 @@ fn _wss_sha1(data, len, digest_out): i64 {
 #   +8  state    WS_OPEN | WS_CLOSING | WS_CLOSED
 #   +16 partial  in-progress message buffer (or 0)
 
-# Allocate a new WebSocket server handle wrapping an already-upgraded fd.
-# Normally you get one back from ws_server_handshake; use this directly only
-# if you're driving the upgrade yourself.
-fn ws_server_new(fd): i64 {
-    var ws = alloc(24);
+# A new WebSocket server handle wrapping the already-upgraded `fd`, its 24 bytes taken from the
+# Allocator `a` (an arena the caller resets when the connection ends), or 0 when `a` refuses them.
+# Normally you get one back from ws_server_handshake_a. CHANGELOG [6.7.19]
+fn ws_server_new_a(a, fd): i64 {
+    var ws = alloc_via(a, 24);
     if (ws == 0) { return 0; }
     store64(ws, fd);
     store64(ws + 8, WS_OPEN);
     store64(ws + 16, 0);
     return ws;
+}
+
+# Allocate a new WebSocket server handle wrapping an already-upgraded fd, on the global heap
+# (ws_server_new_a on default_alloc()). Normally you get one back from ws_server_handshake; use
+# this directly only if you're driving the upgrade yourself.
+fn ws_server_new(fd): i64 {
+    return ws_server_new_a(default_alloc(), fd);
 }
 
 # Accessor: underlying socket file descriptor for a ws handle.
@@ -82,22 +91,77 @@ fn _wss_b64_char(c): bool {
     return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 43 || c == 47;
 }
 
-# Parse req_buf as a WebSocket upgrade. On success: send 101 Switching
-# Protocols + Sec-WebSocket-Accept, return upgraded ws handle. On failure
-# (not a valid WS upgrade): return 0 — caller should respond 400. Also 0 when
-# the 101 response could not be sent in full (v6.6.8): the peer never saw the
-# upgrade, so there is no WebSocket to hand back.
-fn ws_server_handshake(cfd, req_buf, req_len): i64 {
-    var upgrade = sandhi_server_find_header(req_buf, req_len, "Upgrade");
-    var conn    = sandhi_server_find_header(req_buf, req_len, "Connection");
-    var version = sandhi_server_find_header(req_buf, req_len, "Sec-WebSocket-Version");
-    var key     = sandhi_server_find_header(req_buf, req_len, "Sec-WebSocket-Key");
+# The 101 response the handshake sends: its fixed text (97 bytes), the 28-byte accept value and
+# the closing CRLF CRLF — 129 bytes; the buffer it is built in.
+const _WSS_RESP_MAX = 160;
+# The key and the RFC 6455 GUID the accept value is the SHA-1 of: 24 + 36 bytes.
+const _WSS_CONCAT_MAX = 64;
 
-    if (upgrade == 0 || conn == 0 || version == 0 || key == 0) { return 0; }
-    if (streq(version, "13") == 0) { return 0; }
+# Header `name`'s field value in req_buf[0, req_len), read IN PLACE (sandhi's own span reader, so
+# it is the value sandhi_server_find_header would copy: the line's CR and the SP / HTAB around the
+# value left out): its offset, with the length the handshake judges stored at out_len — up to a
+# NUL inside the value, where that copy ended — or -1 when the header is absent. The value is
+# read through a slice of exactly its bytes.
+fn _wss_header(req_buf, req_len, name, out_len): i64 {
+    var vl[8];
+    var vs = _hsv_header_span(req_buf, req_len, name, &vl);
+    if (vs < 0) { return 0 - 1; }
+    var n = load64(&vl);
+    var v: [u8] = 0;
+    slice_set(&v, req_buf + vs, n);
+    var i = 0;
+    while (i < n) {
+        if (v[i] == 0) { n = i; }
+        i += 1;
+    }
+    store64(out_len, n);
+    return vs;
+}
+
+# 1 when the n bytes at p are exactly the NUL-terminated `lit`.
+fn _wss_span_is(p, n, lit): bool {
+    if (n != strlen(lit)) { return false; }
+    return memeq(p, lit, n) == 1;
+}
+
+# Append the NUL-terminated `s` to buf at pos; the new pos.
+fn _wss_put(buf, pos, s): i64 {
+    var n = strlen(s);
+    memcpy(buf + pos, s, n);
+    return pos + n;
+}
+
+# Parse req_buf as a WebSocket upgrade. On success: send 101 Switching Protocols +
+# Sec-WebSocket-Accept and return the upgraded ws handle, its 24 bytes taken from the Allocator
+# `a`. On failure (not a valid WS upgrade): return 0 — caller should respond 400. Also 0 when `a`
+# refuses the handle (nothing is sent then) or the 101 response could not be sent in full (v6.6.8):
+# the peer never saw the upgrade, so there is no WebSocket to hand back.
+#
+# ⛔ 6.7.19 (bote's filing, issues/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md):
+# NOTHING BUT THE HANDLE IS ALLOCATED. The four headers were copied to the global heap
+# (sandhi_server_find_header) BEFORE any was judged, so a client's 60 KB Upgrade header was kept
+# whether the upgrade was refused or not (60,064 B per refused request), and every handshake also
+# kept the key/GUID concatenation, the digest, the base64 accept value, the 101's str_builder and
+# sha1's working buffers (1,600 B per upgrade, plus every byte of an unbounded Connection header).
+# The headers are now judged where they lie, so a refusal keeps nothing; the concatenation, the
+# digest, the accept value and the 101 are stack buffers; and the handle is the only allocation —
+# on `a`, taken BEFORE the 101 is sent. CHANGELOG [6.7.19]
+fn ws_server_handshake_a(a, cfd, req_buf, req_len): i64 {
+    var ul[8];
+    var cl[8];
+    var vl[8];
+    var kl[8];
+    var us = _wss_header(req_buf, req_len, "Upgrade", &ul);
+    var cs = _wss_header(req_buf, req_len, "Connection", &cl);
+    var vs = _wss_header(req_buf, req_len, "Sec-WebSocket-Version", &vl);
+    var ks = _wss_header(req_buf, req_len, "Sec-WebSocket-Key", &kl);
+
+    if (us < 0 || cs < 0 || vs < 0 || ks < 0) { return 0; }
+    if (!_wss_span_is(req_buf + vs, load64(&vl), "13")) { return 0; }
     # Upgrade header may be "websocket" (case-insensitive); accept the common form.
-    # sandhi_server_find_header preserves case. Tolerate "websocket" / "WebSocket".
-    if (streq(upgrade, "websocket") == 0 && streq(upgrade, "WebSocket") == 0) {
+    # The value keeps its case. Tolerate "websocket" / "WebSocket".
+    var up = req_buf + us;
+    if (!_wss_span_is(up, load64(&ul), "websocket") && !_wss_span_is(up, load64(&ul), "WebSocket")) {
         return 0;
     }
 
@@ -105,46 +169,48 @@ fn ws_server_handshake(cfd, req_buf, req_len): i64 {
     # — exactly 24 chars including the trailing `=` padding. Reject any
     # other length so we don't derive an Accept from malformed input.
     # See CHANGELOG [5.11.16].
-    var klen = strlen(key);
+    var klen = load64(&kl);
     if (klen != 24) { return 0; }
     # 6.7.18 (D1): the key's 24 bytes are read through a slice — 22 of the base64 alphabet and the
     # two '=' of a 16-byte value's padding; any other key is refused like a wrong length (its
     # Accept would be derived from bytes no client sent as a key). CHANGELOG [6.7.18]
-    var ks: [u8] = 0;
-    slice_set(&ks, key, klen);
+    var key: [u8] = 0;
+    slice_set(&key, req_buf + ks, klen);
     var ki = 0;
     while (ki < 22) {
-        if (!_wss_b64_char(ks[ki])) { return 0; }
+        if (!_wss_b64_char(key[ki])) { return 0; }
         ki += 1;
     }
-    if (ks[22] != 61 || ks[23] != 61) { return 0; }
+    if (key[22] != 61 || key[23] != 61) { return 0; }
+
     var magic = _WSS_MAGIC;
     var mlen = strlen(magic);
-    var concat_len = klen + mlen;
-    var concat = alloc(concat_len);
-    if (concat == 0) { return 0; }
-    memcpy(concat, key, klen);
-    memcpy(concat + klen, magic, mlen);
+    var concat[_WSS_CONCAT_MAX];
+    memcpy(&concat, req_buf + ks, klen);
+    memcpy(&concat + klen, magic, mlen);
+    var digest[24];
+    if (_wss_sha1(&concat, klen + mlen, &digest) != 0) { return 0; }
 
-    var digest = alloc(20);
-    if (digest == 0) { return 0; }
-    if (_wss_sha1(concat, concat_len, digest) != 0) { return 0; }
-    var accept_b64 = base64_encode(digest, 20);
-    if (accept_b64 == 0) { return 0; }
+    # The 101 response, built on the stack: the fixed lines, the accept value encoded in place.
+    var resp[_WSS_RESP_MAX];
+    var rlen = _wss_put(&resp, 0, "HTTP/1.1 101 Switching Protocols\r\n");
+    rlen = _wss_put(&resp, rlen, "Upgrade: websocket\r\n");
+    rlen = _wss_put(&resp, rlen, "Connection: Upgrade\r\n");
+    rlen = _wss_put(&resp, rlen, "Sec-WebSocket-Accept: ");
+    var al = bayan_base64_encode_into(&digest, 20, &resp + rlen, _WSS_RESP_MAX - 4 - rlen);
+    if (al < 0) { return 0; }
+    rlen = _wss_put(&resp, rlen + al, "\r\n\r\n");
 
-    # Send 101 response
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, "HTTP/1.1 101 Switching Protocols\r\n");
-    str_builder_add_cstr(sb, "Upgrade: websocket\r\n");
-    str_builder_add_cstr(sb, "Connection: Upgrade\r\n");
-    str_builder_add_cstr(sb, "Sec-WebSocket-Accept: ");
-    str_builder_add_cstr(sb, accept_b64);
-    str_builder_add_cstr(sb, "\r\n\r\n");
-    var resp = str_data(str_builder_build(sb));
-    var rlen = strlen(resp);
-    if (sock_send_all(cfd, resp, rlen) != rlen) { return 0; }
+    var ws = ws_server_new_a(a, cfd);
+    if (ws == 0) { return 0; }
+    if (sock_send_all(cfd, &resp, rlen) != rlen) { return 0; }
+    return ws;
+}
 
-    return ws_server_new(cfd);
+# ws_server_handshake_a with the handle on the global heap (default_alloc()): a refused upgrade
+# keeps nothing there, a completed one its 24-byte handle.
+fn ws_server_handshake(cfd, req_buf, req_len): i64 {
+    return ws_server_handshake_a(default_alloc(), cfd, req_buf, req_len);
 }
 
 # ================================================================

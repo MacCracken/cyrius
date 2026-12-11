@@ -1854,14 +1854,16 @@ WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automat
 
 ### ws_server.cyr
 
-WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects an upgrade request and calls `ws_server_handshake` on the connection; after the upgrade this module handles frame I/O, masking and control frames. Includes: syscalls, alloc, string, str, net, ws (the `WS_OP_*` opcodes and the `WS_OPEN` / `WS_CLOSING` / `WS_CLOSED` states are ws.cyr's enum constants since 6.7.12 — one home per name), sha1, and the bayan (`base64_encode`) and sandhi (`sandhi_server_find_header`) folds.
+WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects an upgrade request and calls `ws_server_handshake` on the connection; after the upgrade this module handles frame I/O, masking and control frames. Includes: syscalls, alloc, string, str, net, ws (the `WS_OP_*` opcodes and the `WS_OPEN` / `WS_CLOSING` / `WS_CLOSED` states are ws.cyr's enum constants since 6.7.12 — one home per name), sha1, and the bayan (`bayan_base64_encode_into`) and sandhi (`_hsv_header_span`, the in-place header reader under `sandhi_server_find_header`) folds.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `ws_server_new` | `ws_server_new(fd) → ws` | Create handle for upgraded socket |
+| `ws_server_new` | `ws_server_new(fd) → ws` | Create handle for upgraded socket (24 bytes of the global heap) |
+| `ws_server_new_a` | `ws_server_new_a(a, fd) → ws/0` | The same, the handle taken from the Allocator `a` (6.7.19) |
 | `ws_server_fd` | `ws_server_fd(ws) → fd` | Extract socket file descriptor |
 | `ws_server_state` | `ws_server_state(ws) → state` | Get connection state |
-| `ws_server_handshake` | `ws_server_handshake(cfd, req_buf, req_len) → ws/0` | Perform upgrade; reply 101 or 0 on failure — a `Sec-WebSocket-Key` must be 22 base64 characters and `==` (6.7.18) |
+| `ws_server_handshake` | `ws_server_handshake(cfd, req_buf, req_len) → ws/0` | Perform upgrade; reply 101 or 0 on failure — a `Sec-WebSocket-Key` must be 22 base64 characters and `==` (6.7.18). The headers are judged in place: a refused upgrade keeps nothing on the heap, a completed one only its 24-byte handle (6.7.19; they were heap copies, a refused 60 KB header kept 60 KB) |
+| `ws_server_handshake_a` | `ws_server_handshake_a(a, cfd, req_buf, req_len) → ws/0` | The same, the handle taken from the Allocator `a` before the 101 is sent (a refused handle sends nothing) — nothing of the global heap (6.7.19) |
 | `ws_server_recv_frame` | `ws_server_recv_frame(ws, payload_buf, max, opcode_out) → len/-1` | Receive frame and unmask |
 | `ws_server_recv` | `ws_server_recv(ws) → data/0` | Receive text/binary, handle ping/close. Each frame has its own buffer — a data frame the allocation returned, a control frame (125 bytes at most, RFC 6455 §5.5; longer fails the call) the call's stack — so connections on different threads never share one (6.7.18, CYRIUS-2026-0043) |
 | `ws_server_send_text` | `ws_server_send_text(ws, msg)` | Send text message |

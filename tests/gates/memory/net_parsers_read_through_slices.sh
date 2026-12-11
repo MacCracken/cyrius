@@ -253,7 +253,9 @@ caught "ws server unmask" lib/ws_server.cyr 'while (pi < len) {' 'while (pi <= l
 
 # ── the WebSocket server's upgrade handshake (lib/ws_server.cyr) ──
 echo "the WebSocket server's upgrade handshake:"
-no_raw lib/ws_server.cyr ws_server_handshake _wss_b64_char
+# 6.7.19: the handshake's body is ws_server_handshake_a, and its headers are judged in place
+# through _wss_header (bote's filing: they were heap copies).
+no_raw lib/ws_server.cyr ws_server_handshake ws_server_handshake_a _wss_header _wss_b64_char
 cat > "$T/wsh.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
