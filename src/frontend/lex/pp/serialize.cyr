@@ -294,9 +294,10 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
 # jump targets`): an `if` is one target, its `return` another, each `&&` / `||` two more, times the struct's fields.
 # 6.7.19's a6 / D5 arms (a `Str` / `cstring` value read quoted, `null` or as text) and the `Vec<#derive struct>` element
 # loop both decoders run cut the largest struct that built on x86 (ELF, PE, x86 Mach-O) below 6.7.18's: 42 `Str` fields
-# where 6.7.18 built 76, 21 `Vec<pt>` where it built 23, 139 nested structs where it built 164. So a field kind's work
-# is a SHARED helper emitted once per compilation (PP_DKIND_SHARED, PP_DVEC_SHARED), a field's arm is a call, and the
-# scanner finds a key's field ONCE (`_cy_json_key` over the field names, PP_DSCAN_KEYS) and runs its arm under one
+# where 6.7.18 built 76, 21 `Vec<pt>` where it built 23, 139 nested structs where it built 164, 97 integers (98), 46
+# `f64` / `f32` (47), 162 `bool` (164), 203 fields typed with a struct no derive registered (247). So a field kind's
+# work is a SHARED helper emitted once per compilation (PP_DKIND_SHARED, PP_DVEC_SHARED), a field's arm is a call, and
+# the scanner finds a key's field ONCE (`_cy_json_key` over the field names, PP_DSCAN_KEYS) and runs its arm under one
 # `if (_fi == k)`: at most three targets a field in any codec, so the derive's 256-field cap builds for every kind. A
 # refused nested or element decode clears `_vok` (a compare, no jump) and the decoder returns 0 at its end
 # (PP_DVEC_END), as a refused allocation has since 68d914ce6: the 0 it returned at once. CHANGELOG [6.7.19]

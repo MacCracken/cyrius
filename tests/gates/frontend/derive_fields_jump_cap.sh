@@ -11,10 +11,11 @@
 # target (its `return` another, each `&&` / `||` two more), times the struct's fields. 6.7.19's a6 / D5 arms (a `Str` /
 # `cstring` read quoted, `null` or as text), its refusal checks and the `Vec<#derive struct>` element loop both decoders
 # now run cut the largest struct that built below 6.7.18's: 42 `Str` fields where 6.7.18 built 76, 21 `Vec<pt>` where
-# it built 23, 139 nested structs where it built 164, 97 integers where it built 98 (x86_64 ELF; PE and x86 Mach-O
-# share the backend). Now every field kind's work is a shared helper emitted once per compilation and a field's arm a
-# call (src/frontend/lex/pp/serialize.cyr PP_DFKIND's note): the scanner finds a key's field once (`_cy_json_key`)
-# and runs its arm under one `if`, so every kind builds at the 256-field cap.
+# it built 23, 139 nested structs where it built 164, 97 integers where it built 98, 46 `f64` / `f32` where it built
+# 47, 162 `bool` where it built 164, 203 fields typed with a struct no derive registered where it built 247 (x86_64
+# ELF; PE and x86 Mach-O share the backend). Now every field kind's work is a shared helper emitted once per
+# compilation and a field's arm a call (src/frontend/lex/pp/serialize.cyr PP_DFKIND's note): the scanner finds a key's
+# field once (`_cy_json_key`) and runs its arm under one `if`, so every kind builds at the 256-field cap.
 #
 # Rows — one per field kind, each a program of two structs of that kind, `Big` of 256 fields (with
 # `#derive(accessors)` stacked: 512 accessors) and `Mid` of 6.7.18's largest count (measured with 6.7.18's own cycc

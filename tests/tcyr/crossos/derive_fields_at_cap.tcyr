@@ -6,8 +6,9 @@
 # Each codec the derive writes (`T_to_json`, the pairs form `T_from_json`, the scanner `T_from_json_str`) is ONE
 # function, and an x86 function holds at most 1023 jump targets (backend/x86/jump.cyr): through 6.7.19's integration
 # head a field's decode was inline branches, so the largest struct that built on x86 (ELF, PE, x86 Mach-O) was 42 `Str`
-# fields, 21 `Vec<pt>`, 97 integers — below 6.7.18's 76 / 23 / 98 — and this struct was refused there (`function
-# exceeds 1023 jump targets`; aarch64 and cx built it). A field's arm is now a call to a shared helper and the scanner
+# fields, 21 `Vec<pt>`, 139 nested structs, 97 integers, 46 `f64` / `f32`, 162 `bool` — below 6.7.18's 76 / 23 / 164 /
+# 98 / 47 / 164 — and this struct was refused there (`function exceeds 1023 jump targets`; aarch64 and cx built it). A
+# field's arm is now a call to a shared helper and the scanner
 # finds a key's field once (src/frontend/lex/pp/serialize.cyr PP_DFKIND's note). CHANGELOG [6.7.19]
 #
 # Rows: both decoders on `{}` give every field its zero, and five Vec fields an empty vec (6.7.19's a9: a non-zero

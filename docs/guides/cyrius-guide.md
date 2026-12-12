@@ -4690,8 +4690,8 @@ exceeded`), of any of the kinds above in any mix, and its codecs build at that s
 (6.7.19): a field's work is a call into a helper the derive writes once per compilation. Through
 6.7.18 each codec was one function holding every field's branches, and an x86 function (ELF, PE,
 x86 Mach-O) holds at most 1023 jump targets, so a struct of more than 76 `Str` fields, 42 `cstring`,
-98 integers, 47 `f64` / `f32`, 164 `bool` or nested structs, 109 `Vec` of integers or `f64` or 23
-`Vec<#derive struct>` was refused there with `function exceeds 1023 jump targets (x86 LASE cap) -
+98 integers, 47 `f64` / `f32`, 164 `bool` or nested structs, 109 `Vec` of integers or `f64`, 23
+`Vec<#derive struct>` or 247 fields typed with a struct no derive registered was refused there with `function exceeds 1023 jump targets (x86 LASE cap) -
 split the function`, a function the user could not split (aarch64 and cx built it). A struct needs
 at least one field for its codecs: `#derive(Serialize)` / `#derive(Deserialize)` on a struct with
 none is refused by name (`... applies to a struct with fields; E has none`; through 6.7.18 the
