@@ -4624,8 +4624,9 @@ and inside a `Vec<struct>` element alike). Through 6.7.18 the scanner left a mis
 0, which `vec_len` faulted on (both wrote it back `[]`, as they still do), and the pairs form left a
 missing key's field as allocated (6.7.19's `alloc_push` scopes made that visible: a reset arena hands
 its old bytes back, and a missing `Str` came back a wild pointer). Both return 0 when the struct's
-own allocation, a nested struct field's, or a `Vec` field's empty vec is refused (6.7.19; each wrote
-through the 0 and faulted, or stored it). It needs `lib/bayan.cyr` in scope.
+own allocation, a nested struct field's, or a `Vec` field's vec or its growth is refused (6.7.19; each
+wrote through the 0 and faulted, stored it, or exited the process on the growth). It needs
+`lib/bayan.cyr` in scope.
 
 ```cyrius
 include "lib/bayan.cyr"

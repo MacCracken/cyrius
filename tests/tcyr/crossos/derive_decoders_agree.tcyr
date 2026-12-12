@@ -89,6 +89,11 @@ struct Vo { vk: Vk; a; b; }
 #derive(Serialize)
 struct Vl { es: Vec<Vk>; m; }
 
+# The refused-vec rows' struct (at the very end): a Vec of each element kind, holding elements.
+#derive(accessors)
+#derive(Serialize)
+struct Wv { xs: Vec<i64>; fs: Vec<f64>; ps: Vec<pt>; }
+
 # The refused-allocation sweep's struct: a nested struct between two scalars (`In` is declared below).
 #derive(Serialize)
 struct In0 { x: i32; y: i64; }
@@ -647,5 +652,105 @@ assert_eq(vs_bad("{}", 1, 1, vs_n1), 0,
   "refused (a9): pairs V, never a 0 Vec field (6.7.18: the refused 0 stored)");
 assert_eq(vs_bad("{\"n\":5}", 1, 2, vs_n2), 0,
   "refused (a9): pairs Vk, never a 0 Vec field (6.7.18: the refused 0 stored)");
+
+# ── a refused allocation of a PRESENT array's vec, or of its growth, returns 0 in both decoders ──
+# (Met fixing a9; the derive's rule for a refused allocation, 6.7.19's a6.) The integer / f64 array helper and the
+# Vec<struct> element loop pushed into a refused vec_new()'s 0 (a fault) and grew through vec_push, which exits
+# the process when the growth is refused ("vec: alloc failed"). These rows run LAST: on the integration head's
+# compilers the first one faults (139), after every row above has reported. Mutations (2026-12-11): the helper's
+# vec check dropped 139; the helper's push back to vec_push exit 1; the element loop's vec check dropped 139, its
+# push check dropped 139; the call sites' check of the helper's 0 dropped 2 RED.
+var wv_doc = "{\"xs\":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17],\"fs\":[1.5,2.5],\"ps\":[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]}";
+var wv_pd = bayan_json_parse(str_from(wv_doc));
+fn wv_one(w): i64 {
+    if (w == 0) { return Wv_from_json_str(wv_doc); }
+    return Wv_from_json(wv_pd);
+}
+# 1 when `q` holds the whole document: 17 integers (the 17th grew the vec), 2 f64s, 2 elements.
+fn wv_whole(q): i64 {
+    if (q == 0) { return 0; }
+    if (Wv_xs(q) == 0 || Wv_fs(q) == 0 || Wv_ps(q) == 0) { return 0; }
+    if (vec_len(Wv_xs(q)) != 17 || vec_get(Wv_xs(q), 16) != 17) { return 0; }
+    if (vec_len(Wv_fs(q)) != 2 || vec_len(Wv_ps(q)) != 2) { return 0; }
+    return 1;
+}
+fn wv_count(w): i64 {
+    var t = test_allocator();
+    alloc_push(t);
+    var q = wv_one(w);
+    alloc_pop();
+    if (wv_whole(q) != 1) { return 0 - 1; }
+    return test_allocator_alloc_count(t);
+}
+# Every allocation from the k-th on refused (k = 0 .. n-1): the number of decodes that did not return 0.
+fn wv_from(w, n): i64 {
+    var bad = 0;
+    var k = 0;
+    while (k < n) {
+        var t = test_allocator();
+        alloc_push(t);
+        test_allocator_fail_after(t, k);
+        var q = wv_one(w);
+        alloc_pop();
+        if (q != 0) { bad = bad + 1; }
+        k = k + 1;
+    }
+    return bad;
+}
+# An allocator that refuses its k-th request only (the rest from the heap): a refused vec_new() followed by
+# served element allocations, which a refuse-from-k-on sweep never reaches.
+fn _once_alloc(st, size): i64 {
+    var c = load64(st) + 1;
+    store64(st, c);
+    if (c == load64(st + 8)) { return 0; }
+    return alloc(size);
+}
+fn _once_realloc(st, old, osz, nsz): i64 {
+    var np = _once_alloc(st, nsz);
+    if (np == 0) { return 0; }
+    var m = osz;
+    if (nsz < m) { m = nsz; }
+    memcpy(np, old, m);
+    return np;
+}
+fn _once_reset(st): i64 { return 0; }
+fn once_allocator(k): i64 {
+    var st = alloc(16);
+    store64(st, 0);
+    store64(st + 8, k);
+    return allocator_new(&_once_alloc, &_once_realloc, &_alloc_free_noop, &_once_reset, st);
+}
+# The k-th request alone refused (k = 1 .. n): the number of decodes that returned neither 0 nor a struct whose
+# every Vec field is a vec (`whole` 1: the scanner, which allocates no key, gives 0 or the whole document; the
+# pairs form a vec in every field — a refused KEY allocation still decodes its field as absent, item 2 of the
+# 2026-11-07 refused-allocation issue).
+fn wv_once(w, n, whole): i64 {
+    var bad = 0;
+    var k = 1;
+    while (k <= n) {
+        var t = once_allocator(k);
+        alloc_push(t);
+        var q = wv_one(w);
+        alloc_pop();
+        if (q != 0) {
+            if (whole == 1) {
+                if (wv_whole(q) != 1) { bad = bad + 1; }
+            } elif (Wv_xs(q) == 0 || Wv_fs(q) == 0 || Wv_ps(q) == 0) {
+                bad = bad + 1;
+            }
+        }
+        k = k + 1;
+    }
+    return bad;
+}
+var wv_n0 = wv_count(0);
+var wv_n1 = wv_count(1);
+assert(wv_n0 > 0 && wv_n1 > 0, "refused vec: both decode the whole document with nothing refused");
+assert_eq(wv_from(0, wv_n0), 0,
+  "refused vec: scanner, refusing from each allocation on returns 0 (6.7.18: 139 / exit 1)");
+assert_eq(wv_from(1, wv_n1), 0,
+  "refused vec: pairs, refusing from each allocation on returns 0 (6.7.18: 139 / exit 1)");
+assert_eq(wv_once(0, wv_n0, 1), 0, "refused vec: scanner, one refused allocation returns 0 (6.7.18: 139 / exit 1)");
+assert_eq(wv_once(1, wv_n1, 0), 0, "refused vec: pairs, one refused allocation never leaves a 0 Vec field");
 
 var r = assert_summary();
