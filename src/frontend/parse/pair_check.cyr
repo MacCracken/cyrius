@@ -688,8 +688,9 @@ fn _call_is_propagated(S, ti): i64 {
     return 0;
 }
 # 1 = token type `t`, right after a value's call, spares the call the lossy-pair refusals: a `?`, or a misplaced
-# `#deprecated` (`?`'s token until 6.7.19), so the parse names it at its own token — refused "bind both" first,
-# `var s = g(n) #deprecated + 3;` (6.7.18 built it as `g(n)? + 3`) never named the stray attribute. CHANGELOG [6.7.19]
+# `#deprecated` (`?`'s token until 6.7.19), so the parse names it at its own token; until then the refusal fired
+# first ("bind both") and never named the stray attribute in `var s = g(n) #deprecated + 3;` (6.7.18 built it as
+# `g(n)? + 3`). CHANGELOG [6.7.19]
 fn _q_slot_tok(t): i64 {
     if (t == 124) { return 1; }
     if (t == 174) { return 1; }
