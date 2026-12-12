@@ -53,7 +53,9 @@
 #          attribution everywhere satisfies 2c and throws away v6.5.50's whole point.
 #   Real tree -> GREEN.
 #
-# ⚠ NO `set -e`: a FAILING build is the DATA in rows 2/3.
+# ⚠ NO `set -e`: a FAILING build is the DATA in rows 2/3. Under `bash -eo pipefail` (GitHub's `run:` shell) every
+# run that fails by design is `|| true` / `RC=0; .. || RC=$?`: the gate stopped with rc 1 and no verdict at the first
+# one (row 2's `OUT=$(.. build src/bad.cyr ..)`). CHANGELOG [6.7.19]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 CY="$ROOT/build/cyrius"
@@ -80,9 +82,8 @@ OUT=$( cd "$D" && "$CY" build src/main.cyr build/explicit 2>&1 )
 r "$(echo "$OUT" | grep -c 'from cyrius.cyml')"            0 "fully explicit build claims no manifest provenance"
 
 # 2 + 3 — a failing build names the exit status AND still exits non-zero.
-OUT=$( cd "$D" && "$CY" build src/bad.cyr build/bad 2>&1 )
-( cd "$D" && "$CY" build src/bad.cyr build/bad > /dev/null 2>&1 )
-RC=$?
+OUT=$( cd "$D" && "$CY" build src/bad.cyr build/bad 2>&1 ) || true
+RC=0; ( cd "$D" && "$CY" build src/bad.cyr build/bad > /dev/null 2>&1 ) || RC=$?
 r "$(echo "$OUT" | grep -c 'FAILED (compiler exit [0-9]*)')" 1 "failure names the compiler exit status"
 r "$(echo "$OUT" | grep -c '^FAIL$')"                        0 "failure is no longer a bare 'FAIL'"
 if [ "$RC" = 0 ]; then echo "FAIL: a failing build exited 0 — the log change swallowed the status"; FAIL=1
@@ -98,13 +99,13 @@ cp "$CY" "$D/bin/cyrius" || { echo "FAIL: could not copy the CLI for the stub-co
 printf 'fn main(): i64 { return 42; }\nvar r = main();\n' > "$D/stub.cyr"
 "$ROOT/build/cycc" < "$D/stub.cyr" > "$D/bin/cycc" 2>/dev/null
 chmod +x "$D/bin/cycc" 2>/dev/null
-( ulimit -c 0; "$D/bin/cycc" >/dev/null 2>&1 ); STUB_RC=$?
+STUB_RC=0; ( ulimit -c 0; "$D/bin/cycc" >/dev/null 2>&1 ) || STUB_RC=$?
 if [ ! -s "$D/bin/cycc" ] || [ "$STUB_RC" = 0 ]; then
   echo "FAIL: the stub compiler did not build or does not exit non-zero (rc=$STUB_RC) — row 2b would be vacuous"
   FAIL=1
 else
   printf 'fn main(): i64 { return 0; }\n' > "$D/proj/m.cyr"
-  OUT=$( cd "$D/proj" || exit 1; ulimit -c 0; CYRIUS_RESOLVED=1 "$D/bin/cyrius" build m.cyr out.bin 2>&1 )
+  OUT=$( cd "$D/proj" || exit 1; ulimit -c 0; CYRIUS_RESOLVED=1 "$D/bin/cyrius" build m.cyr out.bin 2>&1 ) || true
   r "$(echo "$OUT" | grep -c "FAILED (compiler exit $STUB_RC)")" 1 \
     "failure names the compiler's REAL exit status ($STUB_RC), not compile()'s flat 1"
 fi
@@ -114,8 +115,8 @@ fi
 # with the compiler having exited 0 and written nothing. Anti-vacuous: the named error
 # must be PRESENT, or a build that printed nothing would satisfy both negative rows.
 mkdir -p "$D/build/blocking.d"
-OUT=$( cd "$D" || exit 1; ulimit -c 0; "$CY" build src/main.cyr build/blocking.d 2>&1 )
-( cd "$D" && "$CY" build src/main.cyr build/blocking.d > /dev/null 2>&1 ); RC2=$?
+OUT=$( cd "$D" || exit 1; ulimit -c 0; "$CY" build src/main.cyr build/blocking.d 2>&1 ) || true
+RC2=0; ( cd "$D" && "$CY" build src/main.cyr build/blocking.d > /dev/null 2>&1 ) || RC2=$?
 r "$(echo "$OUT" | grep -c 'error: could not rename the temp output onto')" 1 \
   "the CLI-raised rename failure is still named (row 2c is not vacuous)"
 r "$(echo "$OUT" | grep -c 'compiler exit')"                 0 \
@@ -141,25 +142,25 @@ r "$(echo "$OUT" | grep -c '^\[verbose\] compiler:')"      1 "-v still emits its
 # rejected-source rows require the compiler's status, so the over-fix (say nothing on
 # every failure) is as RED as the original.
 for v in run check; do
-  OUT=$( cd "$D" && "$CY" $v nothere.cyr 2>&1 ); RCV=$?
+  RCV=0; OUT=$( cd "$D" && "$CY" $v nothere.cyr 2>&1 ) || RCV=$?
   r "$(echo "$OUT" | grep -c '^error:')"                  1 "$v of a missing file prints ONE error line"
   r "$(echo "$OUT" | grep -c 'error: no such file: nothere.cyr')" 1 "…and that line names the cause"
   if [ "$RCV" = 0 ]; then echo "FAIL: $v of a missing file exited 0"; FAIL=1; fi
-  OUT=$( cd "$D" && "$CY" $v src/bad.cyr 2>&1 ); RCV=$?
+  RCV=0; OUT=$( cd "$D" && "$CY" $v src/bad.cyr 2>&1 ) || RCV=$?
   r "$(echo "$OUT" | grep -c '(compiler exit [0-9]*)')"   1 "$v of a rejected source names the compiler's exit status once"
   if [ "$RCV" = 0 ]; then echo "FAIL: $v of a rejected source exited 0"; FAIL=1; fi
 done
-OUT=$( cd "$D" && "$CY" check src/bad.cyr 2>/dev/null )
+OUT=$( cd "$D" && "$CY" check src/bad.cyr 2>/dev/null ) || true
 r "$(echo "$OUT" | grep -c 'bad.cyr')"                    0 "check's error verdict is whole on stderr (no name leaks to stdout)"
 # 6.7.6: `cyrius test`'s operands are checked before the dependency resolve (_cli_preflight), so a
 # missing one is refused there, named once — no FAIL row for a file that was never a unit.
-OUT=$( cd "$D" && "$CY" test nothere.tcyr 2>&1 ); RCV=$?
+RCV=0; OUT=$( cd "$D" && "$CY" test nothere.tcyr 2>&1 ) || RCV=$?
 r "$(echo "$OUT" | grep -c 'compile error')"              0 "test does not call a MISSING file a compile error"
 r "$(echo "$OUT" | grep -c '^error:')"                    1 "…it prints ONE error line"
 r "$(echo "$OUT" | grep -c 'error: no such file or directory: nothere.tcyr')" 1 "…and that line names the cause"
 if [ "$RCV" = 0 ]; then echo "FAIL: test of a missing file exited 0"; FAIL=1; fi
 cp "$D/src/bad.cyr" "$D/bad.tcyr"
-OUT=$( cd "$D" && "$CY" test bad.tcyr 2>&1 )
+OUT=$( cd "$D" && "$CY" test bad.tcyr 2>&1 ) || true
 r "$(echo "$OUT" | grep -c 'FAIL: bad.tcyr: compile error (compiler exit [0-9]*)')" 1 "test of a rejected source is a compile error WITH the compiler's status"
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: cyrius build's log is not informative"; exit 1; fi
