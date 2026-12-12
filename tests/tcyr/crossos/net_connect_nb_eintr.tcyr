@@ -14,10 +14,11 @@
 # there; the macOS wait itself (poll's -EINTR) is the x86_64 Mac's leg. A forked child
 # sends SIGALRM — caught WITHOUT SA_RESTART (tests/fixtures/sig_interrupt.cyr) — 100 ms into the
 # wait, and in the "completes" rows accepts one held connection at 300 ms, which frees a slot.
-# Those rows run on Linux and macOS (Windows and agnos raise no signals). The last row runs on
+# Those rows run on Linux and macOS (Windows, agnos and cx raise no signals). The last row runs on
 # every host target: a timeout above INT_MAX against a closed loopback port is the refusal, not
 # a TIMEOUT — Windows refuses after ~2 s of SYN retries, and its WSAPoll took the timeout as a C
-# int too (6.7.19).
+# int too (6.7.19). cx runs none of them (cxvm serves no socket-address call: bind and
+# getsockname answer -38); its premise rows say why.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -38,6 +39,7 @@ fn _ce_port_of(fd): i64 {
 
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
 var _ce_lfd = 0 - 1;     # the listener (backlog 1)
 var _ce_held[8];         # the connections that fill its accept queue (8 slots)
 var _ce_nheld = 0;
@@ -267,12 +269,14 @@ if (_ce_setup_pair() == 1) {
 }
 #endif
 #endif
+#endif
 
 # ── every host target: a timeout above INT_MAX against a closed loopback port is the refusal ──
 #    Windows refuses a loopback connect after ~2 s of SYN retries, and its WSAPoll took the
 #    timeout as a C int: 2^32 + 100 waited 100 ms and read the refusal as a TIMEOUT. Linux and
 #    macOS refuse at once (the row holds there either way).
 #ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
 var cw_lt, cw_l = tcp_socket();
 var cw_bt, cw_bv = sock_bind(cw_l, INADDR_LOOPBACK(), 0);
 var cw_port = _ce_port_of(cw_l);
@@ -282,6 +286,20 @@ var cw_ct, cw_c = tcp_socket();
 var cw_r = net_connect_nb(cw_c, INADDR_LOOPBACK(), cw_port, 4294967396);
 sock_close(cw_c);
 assert_eq(cw_r, _NET_CONN_NB_ERR, "net_connect_nb(2^32 + 100 ms) to a closed loopback port: ERR (-1, refused), not TIMEOUT at 100 ms");
+#endif
+#endif
+# agnos and cx: no row above runs, so premise rows assert why (a file with no assertion reads as a
+# test that did not run). CHANGELOG [6.7.19]
+#ifdef CYRIUS_TARGET_AGNOS
+assert_eq(_si_catch(14), 0 - 38, "premise: agnos raises no signals (_si_catch: -38), so nothing interrupts a wait");
+#endif
+#ifdef CYRIUS_TARGET_CX
+assert_eq(_si_catch(14), 0 - 38, "premise: cx raises no signals (_si_catch: -38), so nothing interrupts a wait");
+var cx_sa[16];
+memset(&cx_sa, 0, 16);
+store16(&cx_sa, 2);                                  # AF_INET, 127.0.0.1, port 0
+store32(&cx_sa + 4, 0x0100007F);
+assert_eq(sys_bind(0 - 1, &cx_sa, 16), 0 - 38, "premise: cxvm serves no socket-address call (bind: -38), so no loopback row can run");
 #endif
 
 var r = assert_summary();

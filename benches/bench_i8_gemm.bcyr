@@ -1,7 +1,8 @@
 # bench_i8_gemm.bcyr — dense int8 GEMM, the SIMD Phase 3b (v6.4.7) b1.58 acceptance
 # bench. C[MxN] (i32) = A[MxK] (u8 activations) · B[KxN] (i8 weights), with B pre-
 # transposed to Bt[NxK] so each cell is C[i][j] = iv_dp8(A_row_i, Bt_row_j, K) — the
-# widening int8 dot (pmaddubsw → pmaddwd → paddd accumulate → i32). This is the
+# widening int8 dot (pmovzxbw / pmovsxbw → pmaddwd → paddd accumulate → i32, exact since
+# 6.7.19 — pmaddubsw saturated each adjacent pair sum to i16 until then). This is the
 # BitNet/b1.58 quantized-matmul inner loop; ternary weights {-1,0,1} are just i8. The
 # SIMD path is compared to a scalar int8 baseline. iv_dp8 runs on every backend
 # (aarch64 NEON smlal since 6.4.30, cx since 6.4.32).

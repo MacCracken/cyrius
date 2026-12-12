@@ -287,8 +287,9 @@ fn runiv(w, op): i64 {
     return 0 - 1;
 }
 
-# ---- iv_dp8: u8 a[i] = (37i + 11) mod 256, i8 b[i] in [-64, 63] (pair sums stay in i16); past n
-# a holds 0xFF and b 0x7F, so a lane read past n adds 255 × 127.
+# ---- iv_dp8: u8 a[i] = (37i + 11) mod 256, i8 b[i] = (13i) mod 256 - 128 (the full range: the sum
+# is exact on every target since 6.7.19 — simd_iv_dp8_exact.tcyr); past n a holds 0xFF and b 0x7F,
+# so a lane read past n adds 255 × 127.
 fn rundp8(): i64 {
     var n = 0;
     while (n <= NMAX) {
@@ -298,7 +299,7 @@ fn rundp8(): i64 {
         i = 0;
         while (i < n) {
             var a = (i * 37 + 11) & 0xFF;
-            var b = (i * 13) % 128 - 64;
+            var b = (i * 13) % 256 - 128;
             store8(&A + i, a);
             store8(&B + i, b & 0xFF);
             s = s + a * b;

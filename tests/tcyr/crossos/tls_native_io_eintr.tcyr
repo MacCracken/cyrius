@@ -197,7 +197,12 @@ fn _ie_rows(how, name, big): i64 {
         sock_close(_ie_c);       # the drainer then sees the stream end: its status is not read
         _si_reap(xpid);
         if (_ie_eintr_expected(how) == 1) {
-            assert_eq(xw, 0 - 4, _ie_cat("witness: a raw blocking write(2) under SO_SNDTIMEO is interrupted (-EINTR) by ", name));
+            # Interrupted, write(2) answers -EINTR — or, when the send path took some bytes before
+            # the signal, the short count it moved (POSIX; measured on macOS, 16332 of 65536 in
+            # about one run in six). Not interrupted, it blocks until the drainer reads at 500 ms
+            # and returns 65536. CHANGELOG [6.7.19]
+            assert(xw == 0 - 4 || (xw > 0 && xw < 65536),
+              _ie_cat("witness: a raw blocking write(2) is interrupted (-EINTR or a short count) by ", name));
         } else {
             assert(xw == 0 - 4 || xw > 0, _ie_cat("witness: a raw blocking write(2) answers -EINTR or moves bytes across ", name));
         }
@@ -223,6 +228,14 @@ assert_eq(_si_catch(14), 0, "SIGALRM caught without SA_RESTART");
 _ie_rows(0, "a stop / continue", big);
 _ie_rows(1, "a SIGALRM handler", big);
 #endif
+#endif
+# On PE and agnos nothing above runs, so a row asserts why: a file with no assertion reports 0,
+# which the cross-OS lib-test reads as a test that did not run (cass failed it so). CHANGELOG [6.7.19]
+#ifdef CYRIUS_TARGET_WIN
+assert_eq(sys_fork(), 0 - 1, "premise: PE has no fork (sys_fork fails closed), so no child interrupts a call");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+assert_eq(_si_catch(14), 0 - 38, "premise: agnos raises no signals (_si_catch: -38), so nothing interrupts a call");
 #endif
 
 var r = assert_summary();
