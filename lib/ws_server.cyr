@@ -313,16 +313,25 @@ fn ws_server_recv_frame(ws, payload_buf, max, opcode_out): i64 {
 }
 
 # Send one frame whose payload is p1[0, l1) followed by p2[0, l2) (l2 may be 0). Server-to-client
-# frames are NOT masked per RFC 6455. Returns 0, or -errno when the frame could not be sent in
-# full. ws_server_send_frame is its one-part form; ws_server_send_close sends the status code from
-# its stack and the reason from where it lies, so nothing is allocated (6.7.19).
+# frames are NOT masked per RFC 6455. Returns 0, -22 (EINVAL) for a negative length or a control
+# frame over 125 bytes (lib/ws.cyr's _ws_control_too_long) — nothing is sent —, or -errno when the
+# frame could not be sent in full. ws_server_send_frame is its one-part form; ws_server_send_close
+# sends the status code from its stack and the reason from where it lies, so nothing is allocated
+# (6.7.19).
+# ⛔ 6.7.19 (a7): a CLOSE / PING / PONG over RFC 6455 §5.5's 125 bytes went out with a 16-bit length
+# (ws_server_send_close(ws, 1000, <200-byte reason>) wrote 88 7E 00 CA and returned 0), which a
+# conforming peer fails with 1002. It is refused before a byte is written. A negative length wrote
+# a 2-byte header announcing garbage (ws_server_send_frame(ws, WS_OP_TEXT, "x", -1): 81 FF) and
+# returned 0; it is refused the same way. CHANGELOG [6.7.19]
 # ⚠ v6.6.8: every write goes through sock_send_all. This used to call sock_send and drop its count,
 # so a short write (SO_SNDTIMEO, a signal) sent a TRUNCATED frame and returned 0 — the peer then
 # parsed the next frame's header out of this frame's missing payload. A failed frame leaves the
 # stream desynchronised; the caller must close the connection. CHANGELOG [6.6.8], [6.7.19]
 fn _wss_send_frame2(ws, opcode, p1, l1, p2, l2): i64 {
     var fd = ws_server_fd(ws);
+    if (l1 < 0 || l2 < 0) { return 0 - 22; }
     var len = l1 + l2;
+    if (_ws_control_too_long(opcode, len) == 1) { return 0 - 22; }
     var hdr[14];
     var pos = 0;
     store8(&hdr, 0x80 | (opcode & 0x0F));   # FIN=1
@@ -353,8 +362,10 @@ fn _wss_send_frame2(ws, opcode, p1, l1, p2, l2): i64 {
     return 0;
 }
 
-# Send a frame. Server-to-client frames are NOT masked per RFC 6455. Returns 0, or -errno when
-# the frame could not be sent in full (the caller must then close the connection).
+# Send a frame. Server-to-client frames are NOT masked per RFC 6455. Returns 0, -22 (EINVAL) with
+# nothing sent for a negative len or a control opcode (8-15 as `opcode & 0x0F` goes on the wire:
+# CLOSE, PING, PONG, the reserved ones) whose payload passes 125 bytes (RFC 6455 §5.5; 6.7.19),
+# or -errno when the frame could not be sent in full (the caller must then close the connection).
 fn ws_server_send_frame(ws, opcode, data, len): i64 {
     return _wss_send_frame2(ws, opcode, data, len, 0, 0);
 }
@@ -430,24 +441,30 @@ fn ws_server_send_text(ws, msg): i64 {
     return ws_server_send_frame(ws, WS_OP_TEXT, msg, strlen(msg));
 }
 
-# Send a BINARY frame. `data` is `len` bytes of arbitrary payload.
+# Send a BINARY frame. `data` is `len` bytes of arbitrary payload. Returns 0, -22 (EINVAL) with
+# nothing sent for a negative len (6.7.19), or -errno when the frame could not be sent in full.
 fn ws_server_send_binary(ws, data, len): i64 {
     return ws_server_send_frame(ws, WS_OP_BINARY, data, len);
 }
 
 # Send an empty PING frame. Peer is expected to reply with a PONG echoing
-# any (absent here) application data.
+# any (absent here) application data. Returns 0, or -errno when the frame could not be sent in
+# full. A ping WITH a payload is ws_server_send_frame(ws, WS_OP_PING, data, len): 125 bytes at most.
 fn ws_server_send_ping(ws): i64 {
     return ws_server_send_frame(ws, WS_OP_PING, "", 0);
 }
 
-# Send a PONG frame. When responding to a peer PING, echo the PING's payload.
+# Send a PONG frame. When responding to a peer PING, echo the PING's payload. Returns 0, -22
+# (EINVAL) with nothing sent when len is negative or passes 125 bytes (RFC 6455 §5.5's
+# control-frame limit; 6.7.19), or -errno when the frame could not be sent in full.
 fn ws_server_send_pong(ws, data, len): i64 {
     return ws_server_send_frame(ws, WS_OP_PONG, data, len);
 }
 
 # Send a Close frame with status code (e.g. 1000 = normal) and optional reason (a cstr, or 0).
-# Returns 0, or -errno when the frame could not be sent in full.
+# Returns 0, -22 (EINVAL) with nothing sent when the reason passes 123 bytes (the 2-byte code and
+# the reason are one control-frame payload: 125 bytes at most, RFC 6455 §5.5; 6.7.19), or -errno
+# when the frame could not be sent in full.
 # ⛔ 6.7.19: it allocates nothing. The code and the reason were copied into a heap buffer of
 # 2 + strlen(reason) bytes on every call, never freed — every connection ws_server_close ended
 # kept it. The code is sent from this call's stack and the reason from where it lies, in one

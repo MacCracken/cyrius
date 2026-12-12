@@ -25,7 +25,7 @@
 set -u
 cd "$(dirname "$0")/../../.." || exit 2
 CYCC="${CYCC:-build/cycc}"
-[ -x "$CYCC" ] || { printf 'mutex_single_owner: %s missing\n' "$CYCC" >&2; exit 2; }
+[ -x "$CYCC" ] || { echo "FAIL: mutex_single_owner: $CYCC missing"; exit 1; }
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: mutex_single_owner: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 rc=0

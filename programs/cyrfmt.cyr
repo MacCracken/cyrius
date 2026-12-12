@@ -54,7 +54,11 @@ var _MAX_FILE: i64 = 67108864;
 # _OUT_CAP nothing more is written, emit_spaces stops looping (so the run stays linear),
 # and the file fails LOUDLY instead of crashing or flooding stdout. The stdout mode formats
 # into the same buffer and writes it once, only when it is complete. CHANGELOG [6.6.5].
-var _OUT_CAP: i64 = 8421376;   # 8 × max(the file, 1028 KB): set per file by _fmt_one (6.7.19)
+# A file's output cap is 8 × max(its size, _OUT_FLOOR) — _fmt_out_cap, set per file by _fmt_one
+# (6.7.19); _OUT_FLOOR is the 1028 KB read buffer every file had until then. _fmt_overflow reports
+# _OUT_CAP itself, the number emit() compares against. CHANGELOG [6.7.19]
+var _OUT_FLOOR: i64 = 1052672;
+var _OUT_CAP: i64 = 8421376;   # _fmt_out_cap(0) until _fmt_one sets it
 var _out_cap_alloc: i64 = 0;   # the bytes _out_buf holds (it grows with _OUT_CAP)
 var _out_over: i64 = 0;
 var _in_rb[2];                 # { ptr, cap } of the input buffer, one for the whole run (grows)
@@ -397,8 +401,24 @@ fn _fmt_run(buf, n, step): i64 {
     return _out_over;
 }
 
+# The output cap for an n-byte file: 8 × max(n, _OUT_FLOOR).
+fn _fmt_out_cap(n): i64 {
+    var oc = n;
+    if (oc < _OUT_FLOOR) { oc = _OUT_FLOOR; }
+    return 8 * oc;
+}
+
+# The refusal states the cap the file was formatted under (_OUT_CAP, emit()'s bound) and the rule:
+# it said "8 MB" — the cap of every file under 1028 KB — while a larger file's is 8 × its size,
+# since 6.7.19 reads files whole. CHANGELOG [6.7.19]
 fn _fmt_overflow(path): i64 {
-    var m = "cyrfmt: formatted output would exceed 8 MB (an unbalanced ( or { ?) - not formatted: ";
+    var m = "cyrfmt: formatted output would exceed its cap of ";
+    sys_write(STDERR_FD, m, strlen(m));
+    fmt_int_fd(STDERR_FD, _OUT_CAP);
+    m = " bytes (8 x max(the file's size, ";
+    sys_write(STDERR_FD, m, strlen(m));
+    fmt_int_fd(STDERR_FD, _OUT_FLOOR / 1024);
+    m = " KB)) - an unbalanced ( or { ? - not formatted: ";
     sys_write(STDERR_FD, m, strlen(m));
     sys_write(STDERR_FD, path, strlen(path));
     sys_write(STDERR_FD, "\n", 1);
@@ -465,9 +485,7 @@ fn _fmt_one(path): i64 {
     }
     # The output cap is 8x the input (formatted output can be far larger — the v6.6.5 note at
     # _OUT_CAP), never under the 8 × 1028 KB every file had before 6.7.19.
-    var oc = n;
-    if (oc < 1052672) { oc = 1052672; }
-    _OUT_CAP = 8 * oc;
+    _OUT_CAP = _fmt_out_cap(n);
     if (_OUT_CAP > _out_cap_alloc) {
         _out_buf = alloc(_OUT_CAP);
         if (_out_buf == 0) {

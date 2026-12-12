@@ -9,7 +9,7 @@
 # runner executes a crossos .tcyr on cxvm, so the cx half of those fixes would otherwise ship as a
 # false green — a row in tests/tcyr/crossos/ proves nothing about cx until something runs it there.
 #
-# ROWS (85, all required — the count is checked, so a row that silently stops running is RED)
+# ROWS (89, all required — the count is checked, so a row that silently stops running is RED)
 #   R1  B01 inline rows (V1: plain / compound for steps and compound-op loads on packed u8 / i8 /
 #       u16 globals and narrow locals): exit 0 AND the `cx-rows B01 ok` marker — native, then cxvm.
 #       On cx this needs B06's width-correct EVSTORE_W / EFLSTORE_W as well as B01's frontend fix.
@@ -158,6 +158,15 @@
 #       sum wrapping past ±2^31 on cx as on x86 and aarch64: native and cxvm each print `<N> passed,
 #       0 failed`, N derived from the source (23, floor 23), the whole file. Until 6.7.19 cx
 #       returned the whole i64 sum (70000 × 255 × -128 gave -2284800000, not 2010167296).
+#   R32 (6.7.19's a8; lib/args.cyr's cx arm) tests/tcyr/crossos/args_survive_alloc_reset.tcyr — a cx
+#       guest has no arguments: args_init() 0, argc() 0, argv(n) 0 for n = 0, 1, -1, before and after
+#       alloc_reset() and a plant (C1); natively A1-A3. native and cxvm each print `<N> passed, 0
+#       failed`, N derived per target (n_tgt; floors 8 native, 8 cx). Before the fix cycc_cx refused
+#       the file (args_init / argc / argv undefined: no arm named cx), so nothing could run it there.
+#   R33 (6.7.19's a8, the filed repro) tests/tcyr/crossos/exec_cmd_forwards_environment.tcyr — it
+#       compiles for cx (it was refused: argv / args_init undefined) and its one cx row, argv(0) == 0,
+#       passes (E1-E3 re-run the program by its argv(0) through execve, neither of which cx has);
+#       natively E1-E3. N derived per target (floors 3 native, 1 cx).
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
 #   everywhere is impossible), each .tcyr must match a count derived from its source, and each
 #   inline success needs a stdout marker printed only when every row in it is right.
@@ -238,6 +247,11 @@
 #      guards alone neutralised (the premise rows kept) -> R30 cxvm RED (3 passed, 3 failed), 82 green.
 #   s. (6.7.19, R31; the real tree 85/85) the 5732d8515 cycc_cx (EMIT_IVEC_DP8 returning the i64 sum)
 #      as CYCC_CX -> R31 cxvm RED (19 passed, 4 failed: the wrap rows), native green, 84 green.
+#   t. (6.7.19, R32 / R33; the real tree 89/89 after the merge; measured 86/86 on the tidy lane) lib/args.cyr's CYRIUS_TARGET_CX arm removed in a scratch
+#      copy -> R28, R32 and R33 cxvm RED ("cycc_cx does not compile it": argv / argc / args_init
+#      undefined), 83 green; the arm's argc() answering 1 -> R32 cxvm RED (6 passed, 2 failed), 85
+#      green; its argv(n) answering n + 1 -> R32 cxvm (5 passed, 3 failed) and R33 cxvm (0 passed, 1
+#      failed) RED, 84 green.
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -844,8 +858,31 @@ echo "R31 — tests/tcyr/crossos/simd_iv_dp8_exact.tcyr (iv_dp8 exact, its i32 s
 tcyr_native tests/tcyr/crossos/simd_iv_dp8_exact.tcyr 23
 tcyr_cx     tests/tcyr/crossos/simd_iv_dp8_exact.tcyr 23
 
-WANT=85
+# tgt_pair ROW FILE NATIVE_FLOOR CX_FLOOR — FILE natively and on cxvm, each leg from a fresh directory,
+# each judged against its own target's assertion count (n_tgt).
+tgt_pair() {
+    w=$(n_tgt "$2" LINUX)
+    if [ "$w" -lt "$3" ]; then bad "$1 native: only $w x86_64-Linux assertions in $2 (floor $3)"
+    elif "$CC" < "$2" > "$T/tpn" 2> "$T/tpne"; then
+        chmod +x "$T/tpn"; dirleg native "$T/tpn" "$T/tpno"
+        summary "$1 $2 native" "$T/tpno" "$RC" "$w"
+    else bad "$1 native: does not compile: $(grep -m1 '^error' "$T/tpne")"; fi
+    w=$(n_tgt "$2" CX)
+    if [ "$w" -lt "$4" ]; then bad "$1 cxvm: only $w cx assertions in $2 (floor $4)"
+    elif "$CX" < "$2" > "$T/tp.cyx" 2> "$T/tpce"; then
+        dirleg cx "$T/tp.cyx" "$T/tpco"
+        summary "$1 $2 cxvm" "$T/tpco" "$RC" "$w"
+    else bad "$1 cxvm: cycc_cx does not compile it: $(grep -m1 '^error' "$T/tpce") $(grep -m1 '^  - ' "$T/tpce")"; fi
+}
+
+# ── R32 / R33 — lib/args.cyr's cx arm (6.7.19's a8): a cx guest has no arguments ──
+echo "R32 — args_survive_alloc_reset.tcyr (a cx guest has no arguments: argc() 0, argv(n) 0; 6.7.19's a8):"
+tgt_pair R32 tests/tcyr/crossos/args_survive_alloc_reset.tcyr 8 8
+echo "R33 — exec_cmd_forwards_environment.tcyr (the filed repro: argv() compiles for cx; 6.7.19's a8):"
+tgt_pair R33 tests/tcyr/crossos/exec_cmd_forwards_environment.tcyr 3 1
+
+WANT=89
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: cx_crossos_rows_run — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31)"
+echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and lib/args.cyr's cx arm answers no arguments (argc() 0, argv(n) 0) where cycc_cx refused argv() (R32 / R33)"
 exit 0

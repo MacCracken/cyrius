@@ -73,9 +73,12 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: truncated_input_terminates: mktem
 trap 'rm -rf "$T"' EXIT
 
 # run_src <label> <file> -> echoes the exit status; 124 = timed out (hang).
+# Every status below is taken as `x=0; cmd || x=$?`: a refused build and a probe whose exit IS the
+# answer (42, 10, 200) are non-zero on the PASSING path, and `cmd; x=$?` let `-e` end the gate there
+# (rc 42 at axis 2, no verdict) under `bash -eo pipefail` (GitHub's run: shell). CHANGELOG [6.7.19]
 run_src() {
-    timeout 20 "$CC" < "$2" > "$T/out" 2> "$T/err"
-    echo $?
+    _rs=0; timeout 20 "$CC" < "$2" > "$T/out" 2> "$T/err" || _rs=$?
+    echo "$_rs"
 }
 
 # A crash is exit >= 128 (the SHELL convention — correct here, unlike the Python
@@ -154,7 +157,7 @@ echo "axis 2 — ANTI-VACUOUS: valid programs still compile and run:"
 printf 'fn add(a, b) { return a + b; }\nfn main() { return add(17, 25); }\nvar r = main();\n' > "$T/ok.cyr"
 if "$CC" < "$T/ok.cyr" > "$T/ok.bin" 2> "$T/ok.err"; then
     chmod +x "$T/ok.bin"
-    "$T/ok.bin"; got=$?
+    got=0; "$T/ok.bin" || got=$?
     if [ "$got" = "42" ]; then echo "  ok: valid program compiles and returns 42"
     else echo "  FAIL: valid program returned $got, expected 42"; fails=$((fails + 1)); fi
 else
@@ -163,7 +166,7 @@ fi
 printf 'enum Color { RED = 1; GREEN = 2; }\nstruct P { x; y; }\nunion U { a; b; }\nfn pick(c) { match (c) { RED => { return 10; } _ => { return 20; } } }\nfn main() { return pick(RED); }\nvar r = main();\n' > "$T/ok2.cyr"
 if "$CC" < "$T/ok2.cyr" > "$T/ok2.bin" 2> "$T/ok2.err"; then
     chmod +x "$T/ok2.bin"
-    "$T/ok2.bin"; got2=$?
+    got2=0; "$T/ok2.bin" || got2=$?
     if [ "$got2" = "10" ]; then echo "  ok: enum/struct/union/match all still parse and run"
     else echo "  FAIL: enum/match program returned $got2, expected 10"; fails=$((fails + 1)); fi
 else
@@ -226,7 +229,7 @@ echo "axis 4 — ANTI-VACUOUS: a construct AT the 256 cap still compiles and is 
     echo 'var r = main();'
 } > "$T/capmatch.cyr"
 if "$CC" < "$T/capmatch.cyr" > "$T/cap.bin" 2> "$T/cap.err"; then
-    chmod +x "$T/cap.bin"; "$T/cap.bin"; g=$?
+    chmod +x "$T/cap.bin"; g=0; "$T/cap.bin" || g=$?
     if [ "$g" = "200" ]; then echo "  ok: 256-body match compiles and returns 200"
     else echo "  FAIL: 256-body match returned $g, expected 200"; fails=$((fails + 1)); fi
 else
@@ -258,7 +261,7 @@ fi
     echo 'var r = main();'
 } > "$T/capswitch.cyr"
 if "$CC" < "$T/capswitch.cyr" > "$T/caps.bin" 2> "$T/caps.err"; then
-    chmod +x "$T/caps.bin"; "$T/caps.bin"; g=$?
+    chmod +x "$T/caps.bin"; g=0; "$T/caps.bin" || g=$?
     if [ "$g" = "200" ]; then echo "  ok: 256-body switch compiles and returns 200"
     else echo "  FAIL: 256-body switch returned $g, expected 200"; fails=$((fails + 1)); fi
 else
@@ -271,7 +274,7 @@ fi
 echo "axis 5 — truncated input yields a SHORT diagnostic, not a spew:"
 for frag in 'enum' 'struct S {' 'fn f() { match' 'fn f<T'; do
     printf '%s' "$frag" > "$T/q.cyr"
-    timeout 20 "$CC" < "$T/q.cyr" > /dev/null 2> "$T/qerr"
+    timeout 20 "$CC" < "$T/q.cyr" > /dev/null 2> "$T/qerr" || true
     n=$(wc -l < "$T/qerr" | tr -d ' ')
     if [ "$n" -le 40 ]; then echo "  ok: [$frag] -> $n stderr lines"
     else echo "  FAIL: [$frag] -> $n stderr lines (spew; expected <= 40)"; fails=$((fails + 1)); fi

@@ -206,9 +206,21 @@ fn _ws_header_end(buf, from, n): i64 {
     return 0 - 1;
 }
 
-# Send a WebSocket frame. Returns len (0 for an empty frame such as a ping), or -1 when the
-# connection is not OPEN, len is negative or 4 GiB or more, the CSPRNG is unavailable, or a
-# write failed.
+# 1 when a frame with `opcode` and a `len`-byte payload breaks RFC 6455 §5.5: a control frame (the
+# opcode as it goes on the wire, `opcode & 0x0F`, is 8-15: CLOSE, PING, PONG and the reserved
+# ones) carries at most 125 bytes. A conforming peer fails the connection with 1002 on a longer
+# one, so the senders here and in lib/ws_server.cyr refuse it (-EINVAL) before a byte is sent
+# (6.7.19's a7). CHANGELOG [6.7.19]
+fn _ws_control_too_long(opcode, len): i64 {
+    if ((opcode & 0x0F) < 8) { return 0; }
+    if (len > 125) { return 1; }
+    return 0;
+}
+
+# Send a WebSocket frame. Returns len (0 for an empty frame such as a ping), -22 (EINVAL) for a
+# control frame over 125 bytes (_ws_control_too_long: nothing is sent, the state is unchanged), or
+# -1 when the connection is not OPEN, len is negative or 4 GiB or more, the CSPRNG is
+# unavailable, or a write failed.
 #
 # ⛔ 6.6.20: NO ALLOCATION. The masked payload used to be an alloc(len) copy taken AFTER the header
 # was on the wire: alloc(0) is 0 on every target, so every empty frame (ws_ping, ws_send_text(ws,
@@ -227,6 +239,9 @@ fn _ws_send_frame(ws, opcode, data, len): i64 {
     # accepts (CYRIUS-2026-0011) — so a frame of 4 GiB or more is refused before a byte is sent, not
     # announced as len mod 2^32 with the whole payload streamed after it. CHANGELOG [6.6.20]
     if (len > 0xFFFFFFFF) { return 0 - 1; }
+    # ⛔ 6.7.19 (a7): a CLOSE / PING / PONG over 125 bytes went out with a 16-bit length, which a
+    # conforming peer fails with 1002 — the auto-pong echoed any ping it was sent. CHANGELOG [6.7.19]
+    if (_ws_control_too_long(opcode, len) == 1) { return 0 - 22; }
     var fd = ws_fd(ws);
     var buf[4096];           # the header (<= 14 bytes), then masked payload; one write per fill
     var hlen = 0;
@@ -299,7 +314,8 @@ fn ws_send_binary(ws, data, len): i64 {
     return _ws_send_frame(ws, WS_OP_BINARY, data, len);
 }
 
-# Send ping
+# Send an empty ping frame. Returns 0, or -1 when the connection is not OPEN or the frame could not
+# be sent.
 fn ws_ping(ws): i64 {
     return _ws_send_frame(ws, WS_OP_PING, "", 0);
 }
@@ -362,6 +378,10 @@ fn _ws_recv_fail(ws): i64 {
 # Sets opcode_out to the frame opcode and len_out to the payload length. Returns 0, with
 # len_out 0 and the connection CLOSED, on EOF, a read error, a short frame, a length above
 # WS_RECV_MAX_PAYLOAD, or a failed allocation.
+#
+# A PING is answered with a PONG echoing its payload, and a CLOSE with an empty CLOSE. A ping over
+# 125 bytes (which RFC 6455 §5.5 forbids a peer to send) gets no pong: the echo would break the
+# same limit, so _ws_send_frame refuses it and nothing is written (6.7.19's a7). CHANGELOG [6.7.19]
 #
 # ⚠ It blocks until a frame arrives. A socket-level receive timeout (sock_set_recv_timeout,
 # SO_RCVTIMEO) that expires is a READ ERROR here and ends the connection, even before a frame's

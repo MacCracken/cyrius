@@ -106,6 +106,27 @@ include "lib/string.cyr"
 include "lib/args_agnos.cyr"
 #endif
 
+#ifdef CYRIUS_TARGET_CX
+# A cx guest has no command line: cxvm reads the program from stdin and hands it no arguments
+# (`cyrius run prog.cyx` refuses them). No arm named cx until 6.7.19, so a program calling argv()
+# did not compile for cx ("undefined function(s) called (cx backend)"). 6.7.19's a8. CHANGELOG [6.7.19]
+
+# Nothing to read on cx: 0, the count of bytes read (a negative errno is a failure elsewhere).
+fn args_init() {
+    return 0;
+}
+
+# The number of command-line arguments: 0 on cx (cxvm passes none).
+fn argc() {
+    return 0;
+}
+
+# The nth command-line argument: 0 on cx for every n: a cx guest has no arguments.
+fn argv(n) {
+    return 0;
+}
+#endif
+
 #ifdef CYRIUS_TARGET_LINUX
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"

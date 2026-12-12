@@ -1,0 +1,280 @@
+# ws_control_frame_limit.tcyr — 6.7.19 (a7): a WebSocket control frame (CLOSE, PING, PONG, and the
+# reserved opcodes 0xB-0xF) over RFC 6455 §5.5's 125-byte payload limit is refused with -EINVAL
+# (-22) and NOTHING is written — lib/ws_server.cyr's senders and lib/ws.cyr's client alike — on
+# every host target.
+#
+# ⛔ WHY. The frame writers took any length: ws_server_send_close(ws, 1000, <200-byte reason>)
+# returned 0 and wrote 88 7E 00 CA and 202 bytes — a close frame with a 16-bit length, which a
+# conforming peer fails with 1002 — and the client's auto-pong echoed a ping of any length the
+# same way. The one rule is lib/ws.cyr's _ws_control_too_long (the opcode as it goes on the wire,
+# `opcode & 0x0F`), checked by both writers before a byte is sent. CHANGELOG [6.7.19]
+#
+# Each refusal row is followed by a small marker frame from the same end: the peer reading the
+# marker's bytes NEXT is what proves the refused call wrote nothing.
+#
+# MUTATION (6.7.19): the check removed from _wss_send_frame2 fails the server's refusal rows, the
+# check removed from _ws_send_frame fails the client's, and _ws_control_too_long reading only
+# CLOSE fails the ping / pong rows, reading 125 as over the limit fails the 125-byte rows, missing
+# the reserved 0xB-0xF fails theirs, and reading the opcode as passed (not `& 0x0F`) fails 0x12's.
+# The negative-length rows (met beside a7) go RED with _wss_send_frame2's `l1 < 0 || l2 < 0`
+# removed, or either half of it.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/bayan.cyr"
+include "lib/ws_server.cyr"
+include "lib/assert.cyr"
+
+#ifndef CYRIUS_TARGET_AGNOS
+# The port (host order) socket `fd` is bound to, or -1.
+fn _cf_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+# A connected loopback pair off listener `lfd`: slot[0] the client fd, slot[8] the server's, each
+# with a 5 s receive timeout (a regression fails a row instead of hanging the suite). 1 on success.
+fn _cf_pair(lfd, slot): i64 {
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { return 0; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), _cf_port(lfd));
+    if (is_err_result(kt) == 1) { return 0; }
+    var at, afd = sock_accept(lfd);
+    if (is_err_result(at) == 1) { return 0; }
+    sock_set_recv_timeout(cfd, 5, 0);
+    sock_set_recv_timeout(afd, 5, 0);
+    store64(slot, cfd);
+    store64(slot + 8, afd);
+    return 1;
+}
+
+# Read exactly n bytes from `fd` into out: 1, or 0 on EOF / an error first.
+fn _cf_read(fd, out, n): i64 {
+    var got = 0;
+    while (got < n) {
+        var r = _net_os_recv(fd, out + got, n - got);
+        if (r == 0 - 4) { continue; }
+        if (r <= 0) { return 0; }
+        got += r;
+    }
+    return 1;
+}
+
+# `n` bytes of a pattern starting at `seed`, NUL-terminated (a reason is a cstr).
+fn _cf_bytes(n, seed): i64 {
+    var p = alloc(n + 1);
+    var i = 0;
+    while (i < n) {
+        store8(p + i, 0x41 + ((seed + i) % 26));
+        i += 1;
+    }
+    store8(p + n, 0);
+    return p;
+}
+
+# 1 when the next frame on `fd` (from the server: unmasked) is FIN|`op` with a one-byte length of
+# 2 + rlen (a CLOSE carrying `code`) or plen, and its payload is those bytes. `code` < 0: no code.
+fn _cf_srv_frame(fd, op, code, data, n): i64 {
+    var b[160];
+    var body = n;
+    if (code >= 0) { body = n + 2; }
+    if (body > 125) { return 0; }
+    if (_cf_read(fd, &b, 2 + body) == 0) { return 0; }
+    if ((load8(&b) & 0xFF) != (0x80 | op)) { return 0; }
+    if ((load8(&b + 1) & 0xFF) != body) { return 0; }
+    var at = 2;
+    if (code >= 0) {
+        if ((load8(&b + 2) & 0xFF) != ((code >> 8) & 0xFF)) { return 0; }
+        if ((load8(&b + 3) & 0xFF) != (code & 0xFF)) { return 0; }
+        at = 4;
+    }
+    if (n > 0) { return memeq(&b + at, data, n); }
+    return 1;
+}
+
+# 1 when the next frame on `fd` (from the client: masked) is FIN|`op` with MASK and a one-byte
+# length n (<= 125), and its payload unmasks to data[0, n).
+fn _cf_cli_frame(fd, op, data, n): i64 {
+    var b[160];
+    if (n > 125) { return 0; }
+    if (_cf_read(fd, &b, 6 + n) == 0) { return 0; }
+    if ((load8(&b) & 0xFF) != (0x80 | op)) { return 0; }
+    if ((load8(&b + 1) & 0xFF) != (0x80 | n)) { return 0; }
+    var i = 0;
+    while (i < n) {
+        var m = load8(&b + 2 + (i % 4)) & 0xFF;
+        if (((load8(&b + 6 + i) & 0xFF) ^ m) != (load8(data + i) & 0xFF)) { return 0; }
+        i += 1;
+    }
+    return 1;
+}
+
+# The server's marker: it sends TEXT "k" and the client end `cfd` must read exactly 81 01 'k'
+# NEXT — so the call before it wrote nothing.
+fn _cf_srv_marker(ws, cfd): i64 {
+    if (ws_server_send_text(ws, "k") != 0) { return 0; }
+    return _cf_srv_frame(cfd, WS_OP_TEXT, 0 - 1, "k", 1);
+}
+
+# The client's marker: TEXT "k", read masked off the server end `sfd`.
+fn _cf_cli_marker(ws, sfd): i64 {
+    if (ws_send_text(ws, "k") != 1) { return 0; }
+    return _cf_cli_frame(sfd, WS_OP_TEXT, "k", 1);
+}
+
+fn _cf_group(): i64 {
+    var lt, lfd = tcp_socket();
+    assert_eq(is_err_result(lt), 0, "listener tcp_socket");
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    assert_eq(is_err_result(bt), 0, "bind 127.0.0.1:0");
+    var st, sv = sock_listen(lfd, 8);
+    assert_eq(is_err_result(st), 0, "listen");
+    var pr[16];
+    assert_eq(_cf_pair(lfd, &pr), 1, "a loopback connection");
+    var cfd = load64(&pr);
+    var sfd = load64(&pr + 8);
+    var sws = ws_server_new(sfd);
+    var cws = ws_new(cfd);
+    store64(cws + 8, WS_OPEN);                  # skip the handshake: framing is what is tested
+    var r123 = _cf_bytes(123, 0);
+    var r124 = _cf_bytes(124, 1);
+    var p125 = _cf_bytes(125, 2);
+    var p126 = _cf_bytes(126, 3);
+
+    test_group("server: a close reason of 123 bytes is sent, 124 is refused (nothing written)");
+    assert_eq(ws_server_send_close(sws, 4000, r123), 0, "send_close(4000, 123-byte reason) is 0");
+    assert_eq(_cf_srv_frame(cfd, WS_OP_CLOSE, 4000, r123, 123), 1, "... the client reads 88 7D 0F A0 and the reason");
+    assert_eq(ws_server_send_close(sws, 4000, r124), 0 - 22, "send_close(4000, 124-byte reason) is -EINVAL (it was 0)");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... and wrote nothing (88 7E 00 7E and 126 bytes before)");
+    assert_eq(ws_server_send_close(sws, 1000, p126), 0 - 22, "a 126-byte reason (a 128-byte payload) is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+    assert_eq(ws_server_send_frame(sws, WS_OP_CLOSE, p125, 125), 0, "send_frame(CLOSE, 125 bytes) is 0");
+    assert_eq(_cf_srv_frame(cfd, WS_OP_CLOSE, 0 - 1, p125, 125), 1, "... 88 7D and the 125 bytes");
+    assert_eq(ws_server_send_frame(sws, WS_OP_CLOSE, p126, 126), 0 - 22, "send_frame(CLOSE, 126 bytes) is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+
+    test_group("server: a ping / pong of 125 bytes is sent, 126 is refused (nothing written)");
+    assert_eq(ws_server_send_pong(sws, p125, 125), 0, "send_pong(125 bytes) is 0");
+    assert_eq(_cf_srv_frame(cfd, WS_OP_PONG, 0 - 1, p125, 125), 1, "... 8A 7D and the 125 bytes");
+    assert_eq(ws_server_send_pong(sws, p126, 126), 0 - 22, "send_pong(126 bytes) is -EINVAL (it was 0)");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... and wrote nothing (8A 7E 00 7E and 126 bytes before)");
+    assert_eq(ws_server_send_frame(sws, WS_OP_PING, p125, 125), 0, "send_frame(PING, 125 bytes) is 0");
+    assert_eq(_cf_srv_frame(cfd, WS_OP_PING, 0 - 1, p125, 125), 1, "... 89 7D and the 125 bytes");
+    assert_eq(ws_server_send_frame(sws, WS_OP_PING, p126, 126), 0 - 22, "send_frame(PING, 126 bytes) is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+    assert_eq(ws_server_send_frame(sws, WS_OP_PONG, p126, 126), 0 - 22, "send_frame(PONG, 126 bytes) is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+    assert_eq(ws_server_send_ping(sws), 0, "send_ping (empty) is 0");
+    assert_eq(_cf_srv_frame(cfd, WS_OP_PING, 0 - 1, "", 0), 1, "... 89 00");
+
+    test_group("server: the limit is the opcode on the wire — reserved control opcodes too");
+    assert_eq(ws_server_send_frame(sws, 0x0B, p126, 126), 0 - 22, "reserved control opcode 0xB, 126 bytes: -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+    assert_eq(ws_server_send_frame(sws, 0x0F, p126, 126), 0 - 22, "0xF, 126 bytes, is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+    assert_eq(ws_server_send_frame(sws, 0x0B, p125, 125), 0, "0xB, 125 bytes, is sent");
+    assert_eq(_cf_srv_frame(cfd, 0x0B, 0 - 1, p125, 125), 1, "... 8B 7D and the 125 bytes");
+    assert_eq(ws_server_send_frame(sws, 0x18, p126, 126), 0 - 22, "0x18 (CLOSE on the wire), 126 bytes, is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+    assert_eq(ws_server_send_frame(sws, 0x12, p126, 126), 0, "0x12 (BINARY on the wire), 126 bytes, is sent");
+    var xb[160];
+    assert_eq(_cf_read(cfd, &xb, 130), 1, "... the client reads 4 + 126 bytes");
+    assert_eq(load8(&xb) & 0xFF, 0x82, "... FIN | BINARY");
+    assert_eq(load8(&xb + 1) & 0xFF, 126, "... a 16-bit length");
+
+    test_group("server: a data frame over 125 bytes is still sent");
+    assert_eq(ws_server_send_binary(sws, p126, 126), 0, "send_binary(126 bytes) is 0");
+    var db[160];
+    assert_eq(_cf_read(cfd, &db, 130), 1, "... the client reads 4 + 126 bytes");
+    assert_eq(load8(&db) & 0xFF, 0x82, "... FIN | BINARY");
+    assert_eq(load8(&db + 1) & 0xFF, 126, "... a 16-bit length");
+    assert_eq(((load8(&db + 2) & 0xFF) << 8) | (load8(&db + 3) & 0xFF), 126, "... of 126");
+    assert_eq(memeq(&db + 4, p126, 126), 1, "... and the payload");
+    assert_eq(ws_server_state(sws), WS_OPEN, "the refusals left the connection OPEN");
+
+    # A negative length (6.7.19, met beside a7): the server writer stored its low byte as the
+    # length — ws_server_send_frame(ws, WS_OP_TEXT, "x", -1) wrote 81 FF and returned 0.
+    test_group("server: a negative length is refused (nothing written)");
+    assert_eq(ws_server_send_frame(sws, WS_OP_TEXT, "x", 0 - 1), 0 - 22, "send_frame(TEXT, -1) is -EINVAL (it was 0)");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... and wrote nothing (81 FF before)");
+    assert_eq(ws_server_send_binary(sws, p126, 0 - 300), 0 - 22, "send_binary(-300) is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+    assert_eq(ws_server_send_pong(sws, p125, 0 - 1), 0 - 22, "send_pong(-1) is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+    assert_eq(_wss_send_frame2(sws, WS_OP_BINARY, "ab", 2, "cd", 0 - 1), 0 - 22, "a negative second part is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written (82 01 'ab' before)");
+
+    test_group("client: a 125-byte ping gets its pong, a 126-byte one gets none (nothing written)");
+    var op[8];
+    var ln[8];
+    assert_eq(ws_server_send_frame(sws, WS_OP_PING, p125, 125), 0, "the peer pings with 125 bytes");
+    var pl = ws_recv_frame(cws, &op, &ln);
+    assert_neq(pl, 0, "ws_recv_frame returns the ping");
+    assert_eq(load64(&op), WS_OP_PING, "... opcode PING");
+    assert_eq(load64(&ln), 125, "... 125 bytes");
+    assert_eq(_cf_cli_frame(sfd, WS_OP_PONG, p125, 125), 1, "... the peer reads the pong: 8A FD, mask, 125 bytes");
+    var ph[8];
+    store8(&ph, 0x89);
+    store8(&ph + 1, 126);
+    store8(&ph + 2, 0);
+    store8(&ph + 3, 126);
+    assert_eq(sock_send_all(sfd, &ph, 4), 4, "the peer pings with 126 bytes (89 7E 00 7E: RFC 6455 forbids it)");
+    assert_eq(sock_send_all(sfd, p126, 126), 126, "... and its payload");
+    pl = ws_recv_frame(cws, &op, &ln);
+    assert_neq(pl, 0, "ws_recv_frame returns the ping");
+    assert_eq(load64(&op), WS_OP_PING, "... opcode PING");
+    assert_eq(load64(&ln), 126, "... 126 bytes");
+    assert_eq(_cf_cli_marker(cws, sfd), 1, "... and no pong was written (8A FE 00 7E, a mask and 126 bytes before)");
+    assert_eq(ws_state(cws), WS_OPEN, "... the connection is still OPEN");
+
+    test_group("client: its frame writer refuses a close / ping / pong over 125 bytes (nothing written)");
+    var cb = alloc(128);
+    store8(cb, 0x0F);
+    store8(cb + 1, 0xA0);
+    memcpy(cb + 2, r123, 123);
+    assert_eq(_ws_send_frame(cws, WS_OP_CLOSE, cb, 125), 125, "CLOSE: code + 123-byte reason (125) is sent");
+    assert_eq(_cf_cli_frame(sfd, WS_OP_CLOSE, cb, 125), 1, "... 88 FD, the mask, the 125 bytes");
+    memcpy(cb + 2, r124, 124);
+    assert_eq(_ws_send_frame(cws, WS_OP_CLOSE, cb, 126), 0 - 22, "CLOSE: code + 124-byte reason (126) is -EINVAL");
+    assert_eq(_cf_cli_marker(cws, sfd), 1, "... nothing written");
+    assert_eq(_ws_send_frame(cws, WS_OP_PING, p125, 125), 125, "PING, 125 bytes, is sent");
+    assert_eq(_cf_cli_frame(sfd, WS_OP_PING, p125, 125), 1, "... 89 FD, the mask, the 125 bytes");
+    assert_eq(_ws_send_frame(cws, WS_OP_PING, p126, 126), 0 - 22, "PING, 126 bytes, is -EINVAL");
+    assert_eq(_cf_cli_marker(cws, sfd), 1, "... nothing written");
+    assert_eq(_ws_send_frame(cws, WS_OP_PONG, p125, 125), 125, "PONG, 125 bytes, is sent");
+    assert_eq(_cf_cli_frame(sfd, WS_OP_PONG, p125, 125), 1, "... 8A FD, the mask, the 125 bytes");
+    assert_eq(_ws_send_frame(cws, WS_OP_PONG, p126, 126), 0 - 22, "PONG, 126 bytes, is -EINVAL");
+    assert_eq(_cf_cli_marker(cws, sfd), 1, "... nothing written");
+    assert_eq(_ws_send_frame(cws, 0x0B, p126, 126), 0 - 22, "a reserved control opcode 0xB, 126 bytes, is -EINVAL");
+    assert_eq(_cf_cli_marker(cws, sfd), 1, "... nothing written");
+    assert_eq(_ws_send_frame(cws, 0x19, p126, 126), 0 - 22, "0x19 (PING on the wire), 126 bytes, is -EINVAL");
+    assert_eq(_cf_cli_marker(cws, sfd), 1, "... nothing written");
+    assert_eq(_ws_send_frame(cws, 0x12, p126, 126), 126, "0x12 (BINARY on the wire), 126 bytes, is sent");
+    var xc[160];
+    assert_eq(_cf_read(sfd, &xc, 134), 1, "... the peer reads 4 + 4 + 126 bytes");
+    assert_eq(load8(&xc) & 0xFF, 0x82, "... FIN | BINARY");
+    assert_eq(ws_ping(cws), 0, "ws_ping (empty) is 0");
+    assert_eq(_cf_cli_frame(sfd, WS_OP_PING, "", 0), 1, "... 89 80 and the mask");
+    assert_eq(ws_send_binary(cws, p126, 126), 126, "a 126-byte BINARY is still sent");
+    var cbin[160];
+    assert_eq(_cf_read(sfd, &cbin, 134), 1, "... the peer reads 4 + 4 + 126 bytes");
+    assert_eq(load8(&cbin + 1) & 0xFF, 0x80 | 126, "... MASK and a 16-bit length");
+    assert_eq(ws_state(cws), WS_OPEN, "the refusals left the connection OPEN");
+
+    sock_close(cfd);
+    sock_close(sfd);
+    sock_close(lfd);
+    return 0;
+}
+_cf_group();
+#endif
+
+var r = assert_summary();

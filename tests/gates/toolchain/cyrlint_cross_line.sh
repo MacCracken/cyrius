@@ -145,6 +145,9 @@
 #   L2  lib/async_agnos.cyr's "tasks not yet DONE" comment restored               1+0
 # 6.7.19 — axis 6's glued row:
 #   G1  a marker after a letter or digit reported again (_dp_glued returns 0)     1+0
+# 6.7.19 — axis 13's cap message (cyrfmt reads files whole; the cap is 8 × max(size, 1028 KB)):
+#   F1  _fmt_overflow back to "would exceed 8 MB"                                  9+0
+#   F2  the message prints the 1028 KB floor's cap (8421376), not _OUT_CAP         3+0
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -568,20 +571,29 @@ check "ANTI-VACUOUS: a flush-left body under '#inline fn' is still NOT canonical
 # round 3: the output buffer had no bound — 20K unclosed '(' or '{' lines indent line i by
 # ~2i or 4i spaces, and --check / --write SEGFAULTED (rc 139, at 6.6.4 too) while the
 # stdout mode streamed >100 MB. Now every mode fails loudly, fast (~60 ms), and writes
-# nothing. The sizes (70K / 50K lines, both under the 1 MB input cap) are chosen so an
-# indent loop that keeps spinning past the cap takes >10 s — mutant mFB.
+# nothing. The sizes (70K / 50K lines) are chosen so an indent loop that keeps spinning past
+# the cap takes >10 s — mutant mFB. 6.7.19: cyrfmt reads a file whole and its output cap is
+# 8 × max(the file's size, 1028 KB), and the refusal STATES that cap — it said "8 MB", the cap
+# of a file under 1028 KB only. deep_paren / deep_brace are under 1028 KB (cap 8 × 1052672);
+# deep_big (110K lines, 1.21 MB) is past it (cap 8 × its size). The gate computes each cap
+# itself, from the file's size — mutants F1 / F2. CHANGELOG [6.7.19]
 awk 'BEGIN { for (i = 0; i < 70000; i++) print "syscall(a," }' > "$T/deep_paren.cyr"
 awk 'BEGIN { for (i = 0; i < 50000; i++) print "if (a) {" }' > "$T/deep_brace.cyr"
-for f in deep_paren deep_brace; do
+awk 'BEGIN { for (i = 0; i < 110000; i++) print "syscall(a," }' > "$T/deep_big.cyr"
+for f in deep_paren deep_brace deep_big; do
+    sz=$(wc -c < "$T/$f.cyr" | tr -d ' ')
+    if [ "$sz" -lt 1052672 ]; then cap=$((8 * 1052672)); else cap=$((8 * sz)); fi
+    msg="cyrfmt: formatted output would exceed its cap of $cap bytes (8 x max(the file's size, 1028 KB)) - an unbalanced ( or { ? - not formatted: $T/fmt_w.cyr"
     for m in --check --write ""; do
         cp "$T/$f.cyr" "$T/fmt_w.cyr"
         rc=0
         timeout 10 "$BIN/cyrfmt" $m "$T/fmt_w.cyr" > "$T/fo" 2> "$T/fe" || rc=$?
         [ "$rc" -eq 124 ] && echo "TIMEOUT cyrfmt $m $f" >> "$T/hard"
-        got="rc=$rc out=$(wc -c < "$T/fo" | tr -d ' ') $(cmp -s "$T/fmt_w.cyr" "$T/$f.cyr" && echo untouched || echo REWRITTEN) $(grep -c 'would exceed 8 MB' "$T/fe" || :)"
-        check "cyrfmt ${m:-(stdout)} on 50K+ unclosed lines ($f): a loud refusal, fast, not a crash" "rc=1 out=0 untouched 1" "$got"
+        got="rc=$rc out=$(wc -c < "$T/fo" | tr -d ' ') $(cmp -s "$T/fmt_w.cyr" "$T/$f.cyr" && echo untouched || echo REWRITTEN) $(grep -cxF "$msg" "$T/fe" || :)"
+        check "cyrfmt ${m:-(stdout)} on 50K+ unclosed lines ($f, $sz B): a loud refusal naming its $cap-byte cap, fast, not a crash" "rc=1 out=0 untouched 1" "$got"
     done
 done
+check "  (premise: deep_big is past the 1028 KB floor, so its cap is 8 x its size)" yes "$([ "$(wc -c < "$T/deep_big.cyr")" -gt 1052672 ] && echo yes || echo no)"
 rc=0
 timeout 10 "$BIN/cyrfmt" "$LX/attr_brace.cyr" > "$T/fo" 2> /dev/null || rc=$?
 check "ANTI-VACUOUS: the buffered stdout mode still writes a canonical file back whole" "rc=0 same" "rc=$rc $(cmp -s "$T/fo" "$LX/attr_brace.cyr" && echo same || echo DIFFERS)"
