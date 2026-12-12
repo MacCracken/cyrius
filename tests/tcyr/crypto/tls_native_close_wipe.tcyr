@@ -236,26 +236,58 @@ fn _sc_add(src, n): i64 {
 # How many of the patterns occur in [base, end), and how many occurrences in all.
 var _sc_found = 0;
 var _sc_hits = 0;
+# Occurrences of pattern `i` in [base, end).
+fn _sc_count(i, base, end): i64 {
+    var pat = _sc_pats + i * 48;
+    var n = _sc_lens[i];
+    var c = 0;
+    var p = base;
+    while (p + n <= end) {
+        if (load8(p) == load8(pat)) {
+            if (_tn_ct_eq(p, pat, n) == 1) { c = c + 1; }
+        }
+        p = p + 1;
+    }
+    return c;
+}
 fn _sc_scan(base, end): i64 {
     _sc_found = 0;
     _sc_hits = 0;
     var i = 0;
     while (i < _sc_n) {
-        var pat = _sc_pats + i * 48;
-        var n = _sc_lens[i];
+        var c = _sc_count(i, base, end);
+        if (c > 0) { _sc_found = _sc_found + 1; }
+        _sc_hits = _sc_hits + c;
+        i = i + 1;
+    }
+    return 0;
+}
+# The same scan over everything arena `ar` handed out. Without the poison mode that is its chunk,
+# [base, pos). Under CYRIUS_POISON each request is its own redzoned block on the arena's owner list
+# (lib/poison.cyr: the head at ar+56, the next block at blk+16, the request in the low 48 bits of
+# the meta word at blk+8) and the chunk is never written — the chunk scan found nothing, the "before
+# the close" rows failed and the "after" rows passed vacuously — so there it walks the blocks.
+# CHANGELOG [6.7.19]
+fn _sc_scan_arena(ar): i64 {
+    #ifdef CYRIUS_POISON
+    _sc_found = 0;
+    _sc_hits = 0;
+    var i = 0;
+    while (i < _sc_n) {
         var c = 0;
-        var p = base;
-        while (p + n <= end) {
-            if (load8(p) == load8(pat)) {
-                if (_tn_ct_eq(p, pat, n) == 1) { c = c + 1; }
-            }
-            p = p + 1;
+        var b = load64(ar + 56);
+        while (b != 0) {
+            var u = b + _POISON_HDR + _POISON_RZ;
+            c = c + _sc_count(i, u, u + (load64(b + 8) & 0xFFFFFFFFFFFF));
+            b = load64(b + 16);
         }
         if (c > 0) { _sc_found = _sc_found + 1; }
         _sc_hits = _sc_hits + c;
         i = i + 1;
     }
     return 0;
+    #endif
+    return _sc_scan(load64(ar), load64(ar + 8));
 }
 
 var _sc_al = arena_allocator(1048576);
@@ -285,7 +317,7 @@ _sc_add(load64(_sc_srv + TLS_CTX_OFF_CLI_APP_KEY), _sc_kl);
 _sc_add(load64(_sc_srv + TLS_CTX_OFF_SRV_APP_IV), 12);
 _sc_add(load64(_sc_srv + TLS_CTX_OFF_CLI_APP_IV), 12);
 _sc_add(load64(_sc_srv + TLS_CTX_OFF_KEY_MAT), 32);   # the server's private scalar
-_sc_scan(load64(_sc_ar), load64(_sc_ar + 8));
+_sc_scan_arena(_sc_ar);
 assert_eq(_sc_found, _sc_n, "arena 1.3: before the close, the scan finds each secret the ctxs keep (16)");
 var _sc_kept = _sc_n;
 # The transient ones — the two Finished keys and the ticket's PSK — are not in the arena even before it.
@@ -298,11 +330,11 @@ _sc_add(&_sc_fk, _sc_hl);                           # the client Finished key
 tls_native_keysched_get_secret(_sc_ks, TLS_KS_RESUMPTION_MASTER, &_sc_b);
 tls_native_hkdf_expand_label(&_sc_b, _sc_hl, "resumption", 10, &_sc_nst + 13, 8, _sc_halg, &_sc_fk, _sc_hl);
 _sc_add(&_sc_fk, _sc_hl);                           # the ticket's resumption PSK (nonce at body + 9)
-_sc_scan(load64(_sc_ar), load64(_sc_ar + 8));
+_sc_scan_arena(_sc_ar);
 assert_eq(_sc_found, _sc_kept, "arena 1.3: the Finished keys and the ticket PSK were never left in it");
 tls_native_close(_sc_cl);
 tls_native_close(_sc_srv);
-_sc_scan(load64(_sc_ar), load64(_sc_ar + 8));
+_sc_scan_arena(_sc_ar);
 assert_eq(_sc_hits, 0, "arena 1.3: after both closes, no copy of any of them is left in the arena");
 
 var _sc_al2 = arena_allocator(65536);
@@ -318,7 +350,7 @@ _sc_add(load64(_sc_c12 + TLS_CTX_OFF_MASTER12), 48);
 _sc_add(load64(_sc_c12 + TLS_CTX_OFF_CLI_APP_KEY), 32);
 _sc_add(load64(_sc_c12 + TLS_CTX_OFF_SRV_APP_KEY), 32);
 tls_native_close(_sc_c12);
-_sc_scan(load64(_sc_ar2), load64(_sc_ar2 + 8));
+_sc_scan_arena(_sc_ar2);
 assert_eq(_sc_hits, 0,
   "arena 1.2: after the close, no copy of the master secret or a key is left (the key block's too)");
 
