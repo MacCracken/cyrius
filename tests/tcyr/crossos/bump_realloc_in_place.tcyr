@@ -23,7 +23,9 @@
 # Measured before the fix (x86_64, lib/ from the lane's base): 7 of the 35 rows fail — T's
 # pointer moved and alloc_used() counted the whole new block (4), A's row after the pop, and E's
 # in-place growth to the chunk's end (2); N, A's scope rows and E's copy pass either way.
-# Passes plain and under CYRIUS_POISON (the redzone rows are poison_realloc_in_place.tcyr).
+# Passes plain and under CYRIUS_POISON (the redzone rows are poison_realloc_in_place.tcyr); on cx /
+# agnos under the flag, A's global-heap row counts the scope arena's own redzoned block (poison does
+# not cover alloc() there, so the arena draws it from the global heap).
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/assert.cyr"
@@ -118,7 +120,19 @@ var sb = alloc_scope_used();
 alloc_pop();
 assert(t2 != t1, "A: the block moved into the scope");
 assert_eq(_has(t2, 32, 11), 1, "A: the bytes copied");
-assert_eq(alloc_used() - u0, 0, "A: the global heap did not grow");
+# cx / agnos under CYRIUS_POISON: alloc() is not instrumented there (the guide: poison does not
+# cover them), so the scope's arena arms its block itself, drawn from the global heap — that
+# redzoned block is all the global heap gains. Everywhere else alloc_used() gives it back.
+var a_heap = 0;
+#ifdef CYRIUS_POISON
+#ifdef CYRIUS_TARGET_CX
+a_heap = _poison_bump_total(256);
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+a_heap = _poison_bump_total(256);
+#endif
+#endif
+assert_eq(alloc_used() - u0, a_heap, "A: the global heap did not grow (cx / agnos under poison: the arena's block)");
 assert_eq(sb, 256, "A: the scope served the 256 bytes");
 var t4 = alloc(32);
 assert_eq(realloc_via(A, t4, 32, 64), t4, "A: after the pop, the top block grows in place again");
