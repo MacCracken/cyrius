@@ -6,10 +6,11 @@
 # checked that the OS saves the ymm state — CPUID.1:ECX.OSXSAVE (bit 27), then XCR0 bits 2:1 = 11b —
 # without which every VEX instruction #UDs, and simd_has_avx2() never checked that leaf 7 exists
 # (CPUID.0:EAX >= 7: a leaf above the maximum returns the HIGHEST basic leaf's data, and leaf 4's EBX
-# bit 5 is part of the cache line size). Under `noxsave`, a hypervisor masking XSAVE or a capped
-# CPUID leaf they said 1, and the ymm kernel they gate (every gated lib wrapper, every consumer
-# following the guide) died with SIGILL. Both now go through `_simd_os_ymm()` (Intel SDM vol. 1
-# §14.3, §14.5.3, §14.7.1). Filed: docs/development/issues/2026-11-19-simd-has-avx2-skips-the-os-check.md
+# bit 5 is part of the cache line size). Under `noxsave` or a hypervisor masking XSAVE both said 1, and
+# under a CPUID leaf capped below 7 simd_has_avx2() did (FMA3 is a leaf-1 bit: the cap leaves it standing),
+# and the ymm kernel they gate (every gated lib wrapper, every consumer following the guide) died with
+# SIGILL. Both now go through `_simd_os_ymm()` (Intel SDM vol. 1 §14.3, §14.5.3, §14.7.1).
+# Filed: docs/development/issues/2026-11-19-simd-has-avx2-skips-the-os-check.md
 #
 # x86_64 Linux only (qemu-x86_64 user mode stands in for each CPU; anything else is a named SKIP,
 # exit 77, as is a missing qemu-x86_64). Every run is under `ulimit -c 0` in the scratch dir: qemu
@@ -24,7 +25,9 @@
 #   A  the tcyr's printed answers per model: max,-xsave 0/0 · Haswell,level=4,-avx2 0/1 (no leaf 7;
 #      FMA and the ymm state are there) · Nehalem 0/0 · max,level=0 (Intel vendor),-xsave 0/0 (leaf
 #      1 then reads leaf 0's "ntel", whose bit 27 looks like OSXSAVE — xgetbv must not run) ·
-#      Haswell,-xsave 0/0 · max 1/1 (the positive control: the check does not over-refuse)
+#      Haswell,-xsave 0/0 · max 1/1 (the positive control: the check does not over-refuse) · Haswell,level=1
+#      and Haswell,level=6 0/1 (polish F4: the guide's exact rule — a leaf capped at 1-6 leaves the leaf-1 FMA
+#      bit standing, where the guide said "a capped CPUID leaf" answers 0 for both)
 #   N  the native answers equal the kernel's view in /proc/cpuinfo (the avx2 / fma flags, which
 #      Linux clears when it does not enable the ymm state) — an oracle independent of both probes
 #
@@ -44,6 +47,10 @@
 #   `_simd_avx2_rule` without its os_ymm line    -> RED: T's rule row every run; 132 under max,-xsave
 #   simd_has_fma() without `_simd_os_ymm()`      -> RED: T 132 and A 0/1 under max,-xsave,
 #                                                   max,level=0 and Haswell,-xsave
+#   simd_has_fma() also 0 below leaf 7 (the guide's old "a capped CPUID leaf" claim as code)
+#                                                -> RED: T (fma 0, the SDM check 1) and A 0/0 under
+#                                                   Haswell,level=4,-avx2, level=1 and level=6 (measured,
+#                                                   polish F4)
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 2
@@ -211,7 +218,8 @@ run() {
     fi
 }
 
-MODELS="max,-xsave Haswell,level=4,-avx2 Nehalem max,level=0,vendor=GenuineIntel,-xsave Haswell,-xsave max"
+MODELS="max,-xsave Haswell,level=4,-avx2 Haswell,level=1 Haswell,level=6 Nehalem"
+MODELS="$MODELS max,level=0,vendor=GenuineIntel,-xsave Haswell,-xsave max"
 
 # ---- R: the filed repro, verbatim ----
 if build repro "$T/repro.cyr"; then
@@ -228,6 +236,8 @@ expect() {
     case "$1" in
         max,-xsave) echo 0/0 ;;
         Haswell,level=4,-avx2) echo 0/1 ;;
+        Haswell,level=1) echo 0/1 ;;
+        Haswell,level=6) echo 0/1 ;;
         Nehalem) echo 0/0 ;;
         max,level=0,vendor=GenuineIntel,-xsave) echo 0/0 ;;
         Haswell,-xsave) echo 0/0 ;;

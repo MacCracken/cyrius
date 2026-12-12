@@ -5151,12 +5151,19 @@ trusted only when leaf 7 exists (`CPUID.0:EAX >= 7`) — **and** the OS saves
 the ymm state: `CPUID.1:ECX` OSXSAVE (bit 27) and AVX (bit 28), and `XCR0`
 bits 2:1 both set (`xgetbv`, run only once OSXSAVE reads 1). `simd_has_fma()`
 is 1 on the same OS check and `CPUID.1:ECX` bit 12 (FMA3, a *different* bit).
-Without the OS state every VEX instruction faults, so under `noxsave`, a
-hypervisor that masks XSAVE, or a capped CPUID leaf both answer 0 (until
-6.7.19 they read the CPU bit alone and the ymm kernel died with SIGILL
-there). Both are 0 off x86. The fma / dot wrappers read these,
-cached, and fall back to the 128-bit SSE ops (2 × 128-bit iterations) when a
-feature is absent, so consumer code stays correct on any x86 CPU:
+Without the OS state every VEX instruction faults. So `simd_has_avx2()` answers
+0 when the maximum basic leaf (`CPUID.0:EAX`) is below 7 or the OS has not
+enabled the ymm state (`noxsave`, a hypervisor that masks XSAVE), and
+`simd_has_fma()` answers 0 when the maximum basic leaf is 0 or the OS ymm state
+is off: FMA3 is a leaf-1 bit, so a leaf capped at 1-6 leaves it standing
+(`qemu-x86_64 -cpu Haswell,level=4` gives `simd_has_avx2()` 0 and
+`simd_has_fma()` 1). Each is also 0 where the CPU lacks its bit, and both are 0
+off x86. Until 6.7.19 they read the CPU bit alone: under `noxsave` or a masked
+XSAVE both said 1, and under a leaf capped below 7 `simd_has_avx2()` read a bit
+of the highest basic leaf instead, so the ymm kernel died with SIGILL there.
+The fma / dot wrappers read these, cached, and fall back to the 128-bit SSE
+ops (2 × 128-bit iterations) when a feature is absent, so consumer code stays
+correct on any x86 CPU:
 `f32v8_fma_ptr` (the FMA bit) and `f32v8_dot_ptr` (the AVX2 bit), and
 `f64v4_fmadd` / `f64v4_fmadd_ptr` and `f64v4_dot` / `f64v4_dot_ptr` (the AVX2
 bit). The f32v8 pair dispatches only under its `_ptr` name: `f32v8_fma` and
