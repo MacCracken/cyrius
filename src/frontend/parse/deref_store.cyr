@@ -356,17 +356,18 @@ fn _dst_word(S, h, sz): i64 {
 # `_amp_pw`), as `*(&pi) + n` already stepped; it stepped one byte. CHANGELOG [6.7.16]
 # 6.7.16 (D70): the value just stored by `*E = v` (`ti` its first token, `d` the `*`) through the element kind `ed` — an
 # f32's checks (an integer constant warns, an f64 rounds), and for `*(&x)` of an f64 x the integer-constant warning and
-# of a bool x the refusal of a non-bool, named at x, as `x = v` takes them.
+# of a bool x the refusal of a non-bool, named at x, as `x = v` takes them. The bool kind is `_amp_ew`'s alone, so b is
+# a bool however it resolved — 6.7.19: a closure's captured bool too (`_bx_asg_b`; `_bx_dest` sees no capture).
 fn _dst_fk_chk(S, ed, ti, d): i64 {
     var k = _ek_fk(ed);
     if (k == 0) { return 0; }
-    if (k == 16) { return _bx_asg(S, _dst_amp_nm(S, d), ti); }
+    if (k == 16) { return _bx_asg_b(S, _dst_amp_nm(S, d), ti); }
     return _ifs_bx(S, k, ti, 0);
 }
-# `*(&b) OP= v` of a bool b: refused as `b OP= v` is (6.7.16, D70).
+# `*(&b) OP= v` of a bool b: refused as `b OP= v` is (6.7.16, D70; a captured b too, 6.7.19).
 fn _dst_fk_cop(S, ed, d): i64 {
     if (_ek_fk(ed) != 16) { return 0; }
-    return _bx_compound(S, _dst_amp_nm(S, d));
+    return _bx_compound_b(S, _dst_amp_nm(S, d));
 }
 # The NAME of `*(& NAME)` / `*&NAME` whose `*` is token `d` (the shape `_amp_ew` vouched for: a bool kind is its alone).
 fn _dst_amp_nm(S, d): i64 {

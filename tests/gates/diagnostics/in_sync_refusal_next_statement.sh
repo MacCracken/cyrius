@@ -30,7 +30,7 @@
 # Every row on the x86_64, aarch64, cx, PE and Mach-O compilers built from this tree: the exact error lines, rc 1,
 # no binary. 6.7.16 (f16) adds the AS (#assert), H (block-head headers), R (a head's missing `{`), U (a top-level
 # `var c: S;`) and BB (a fn signature with no body) rows, each section with its own ledger below, and the corpus floor
-# at the end.
+# at the end. 6.7.19 adds the UZ rows (`var c: S;` in the declaration zone: its `&c` uses add nothing).
 #
 # MUTATION LEDGER (2026-10-19; a scratch copy of the tree with the one change, its 2-stage cycc, this gate run from
 # that copy with CYCC= it, so every leg's compiler carries the mutant):
@@ -793,6 +793,75 @@ syscall(60, zz);
 error:<source>:5:8: unknown type 'c' for variable 'x'
 error:<source>:6:13: undefined variable 'zz' (missing include or enum?)"
 
+# UZ — 6.7.19 (met with issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md): `var c: S;` IN THE
+# DECLARATION ZONE (before the first statement; the replay refuses it, "uninitialized variable not allowed") IS
+# REGISTERED AS IT WAS WRITTEN, AN INLINE STRUCT GLOBAL. PARSE_GVAR_REG gave it the layout of a non-literal initializer
+# — a handle over 8 bytes — so each `&c` the program meant as its `*S` was typed `**S` and added "a pointer of another
+# depth" after the one refusal: into a `*S` parameter, a `*S` declaration (top level and in a fn) and a `*S`
+# assignment. `_gvr_bare_struct` (src/frontend/parse/decl/gvar.cyr) registers it inline. UZ1 is the program it was met
+# in. Controls: UZ4 the same uses of an initialised inline global build and run; UZ5 a handle global (`= 0`) keeps
+# its `**S` refusal; UZ6 a `Str` keeps its handle registration (a `Str` is a heap handle).
+# MUTATION (2026-12-11, the scratch-copy procedure above): `_gvr_bare_struct` returning 0 -> RED UZ1 UZ2 UZ3 on every
+# leg (15: the `**S` lines back); UZ4 UZ5 UZ6 green.
+row UZ1 "the program it was met in: f(&GL) after var GL: L;" 'struct L { a; b; c; }
+var GL: L;
+fn f(p: *L): i64 { return p.a; }
+fn main() { GL.a = 3; return f(&GL) + zz; }
+var r = main();
+syscall(60, r);
+' "error:<source>:2:10: uninitialized variable not allowed; use \`var X = 0;\` or initial value
+error:<source>:4:39: undefined variable 'zz' (missing include or enum?)"
+
+row UZ2 "every *S site of &c: a parameter, a declaration and an assignment, top level and in a fn" 'struct Rec { p; n; }
+fn tp(x: *Rec): i64 { return 0; }
+fn tv(x: Rec): i64 { return 0; }
+var c: Rec;
+var q = 0;
+q = 1;
+c.p = 4;
+q = c.p + tp(&c) + tv(c) + tv(&c);
+var pc: *Rec = &c;
+pc = &c;
+fn h(): i64 { var w: Rec = c; var pw: *Rec = &c; pw = &c; return w.p + c.n + tp(&c); }
+syscall(60, zz);
+' "error:<source>:4:11: uninitialized variable not allowed; use \`var X = 0;\` or initial value
+error:<source>:12:13: undefined variable 'zz' (missing include or enum?)"
+
+row UZ3 "a generic instance, var b: Box<i64>;" 'struct Box<T> { v: T; n; }
+fn tb(x: *Box<i64>): i64 { return 0; }
+var b: Box<i64>;
+fn main(): i64 { var pb: *Box<i64> = &b; return tb(&b) + zz; }
+syscall(60, main());
+' "error:<source>:3:16: uninitialized variable not allowed; use \`var X = 0;\` or initial value
+error:<source>:4:58: undefined variable 'zz' (missing include or enum?)"
+
+okrow UZ4 "control: the same uses of an initialised inline global build and run" 'struct Rec { p; n; }
+fn tp(x: *Rec): i64 { return x.p; }
+var c: Rec = Rec { 1, 2 };
+var q = 0;
+q = 1;
+c.p = 4;
+var pc: *Rec = &c;
+pc = &c;
+fn h(): i64 { var pw: *Rec = &c; return pw.p + c.n + tp(&c); }
+syscall(60, h() + tp(pc));
+' 14
+
+row UZ5 "control: a handle global (= 0) keeps its **S refusal" 'struct Rec { p; n; }
+fn tp(x: *Rec): i64 { return 0; }
+var c: Rec = 0;
+fn main(): i64 { return tp(&c); }
+syscall(60, main());
+' "error:<source>:4:28: cannot pass '&c', a '**Rec', to a '*Rec' parameter in a call to 'tp' - a pointer of another depth"
+
+row UZ6 "control: a Str keeps its handle registration (a Str is a heap handle)" 'struct Str { p; n; }
+fn tp(x: *Str): i64 { return 0; }
+var c: Str;
+fn main(): i64 { return tp(&c); }
+syscall(60, main());
+' "error:<source>:3:11: uninitialized variable not allowed; use \`var X = 0;\` or initial value
+error:<source>:4:28: cannot pass '&c', a '**Str', to a '*Str' parameter in a call to 'tp' - a pointer of another depth"
+
 # BB — 6.7.16 (f16 FG2, met with issues/archived/2026-10-20-fn-pointer-return-type-refused-as-reserved-keyword-identifier.md):
 # A FN SIGNATURE WITH NO BODY (`fn h(): i64;`, a trait member's shape) IS ONE ERROR, "expected '{', got ';'". PARSE_FN_DEF
 # took the `;` for the `{`, so the declarations after it were read as the body ("fn 'main' is defined inside fn 'h'",
@@ -878,9 +947,9 @@ fn main(): i64 { var p = P { 1 }; return h() + p.k() + g(1); }
 syscall(60, main());
 ' 3
 
-# The corpus floor (6.7.16): 89 rows on five legs, 90 with 6.7.17's AS21. The gate had none, so a row lost from the
-# list, or a leg that stopped running, read green.
-FLOOR=450
+# The corpus floor (6.7.16): 89 rows on five legs, 90 with 6.7.17's AS21, 96 with 6.7.19's UZ rows. The gate had none,
+# so a row lost from the list, or a leg that stopped running, read green.
+FLOOR=480
 if [ $((pass + fail)) -lt "$FLOOR" ]; then bad "$G ran $((pass + fail)) row-legs (floor $FLOOR) - rows or legs were lost"; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

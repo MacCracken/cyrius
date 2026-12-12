@@ -1,0 +1,146 @@
+# field_store_struct_call_field_arg.tcyr — 6.7.19 — `s.f = g(.., t.e, ..)`, a struct-returning call stored into a
+# struct-typed FIELD with a struct-typed field among its arguments (at any depth), stores the CALL's result.
+#
+# Through 6.7.18 the field store recorded its copy source, then parsed the call into its temp, and a struct-field
+# argument records ITSELF in that same source record (`_fla_take`): the copy read the argument. `l.u = V_half(l.v)` left
+# l.u equal to l.v, at every size (16 B in two registers, 24 / 72 B through the hidden return pointer, 12 B of f32),
+# silently (issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md, from impetus's `b.inv_inertia =
+# ImMat3_inverse(b.inertia)`, pravash's merge and sharira's f32 vectors). The record is now made after the call parses.
+# The filed repro's seven wrong forms, sharira's 12-byte f32 shape, the shapes the same record takes (an explicit
+# generic, a wrap, a classic-for step, a global's field, a nested field, a closure, a method in the argument), and the
+# filed controls that were already right.
+#
+# CROSS-HOST: a frontend record, the same on every backend; run on ecb / ach (Mach-O), cass (PE) and pi (aarch64) by
+# the release gate.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+struct W { x: f64; y: f64; }
+struct V { x: f64; y: f64; z: f64; }
+struct M { a: V; b: V; c: V; }
+struct L { v: V; u: V; w: W; t: W; m: M; n: M; }
+struct F3 { x: f32; y: f32; z: f32; }
+struct FP { v: F3; u: F3; }
+struct I2 { a; b; }
+struct IP { i: I2; j: I2; }
+struct N { l: L; }
+struct G2 { v: V; u: V; }
+
+fn V_half(q: V): V { var r: V; r.x = q.x * 0.5; r.y = q.y; r.z = q.z; return r; }
+fn V_add(a: V, b: V): V { var r: V; r.x = a.x + b.x; r.y = a.y + b.y; r.z = a.z + b.z; return r; }
+fn V_mk(x: f64): V { var r: V; r.x = x * 0.5; r.y = 0.0; r.z = 0.0; return r; }
+fn W_half(q: W): W { var r: W; r.x = q.x * 0.5; r.y = q.y; return r; }
+fn M_half(q: M): M { var r: M; r = q; r.a.x = q.a.x * 0.5; return r; }
+fn F3_half(q: F3): F3 { var r: F3; r.x = q.x * f32_from(0.5); r.y = q.y; r.z = q.z; return r; }
+fn I2_dbl(q: I2): I2 { var r: I2; r.a = q.a * 2; r.b = q.b; return r; }
+fn idp<T>(x: T): T { return x; }
+fn gv_half<T>(q: T): V { var r: V; r.x = q.x * 0.5; r.y = 0.0; r.z = 0.0; return r; }
+
+impl V {
+    fn halved(self): V { return V_half(self); }
+    fn halfof(self, q: V): V { return V_half(q); }
+}
+
+var GL: G2 = G2 { 4.0, 0.0, 0.0, 100.0, 0.0, 0.0 };
+
+fn mil(x: f64): i64 { return f64_to(x * 1000.0); }
+fn reset(l: *L): i64 {
+    l.v.x = 4.0; l.v.y = 0.0; l.v.z = 0.0;
+    l.u.x = 100.0; l.u.y = 0.0; l.u.z = 0.0;
+    l.w.x = 4.0; l.w.y = 0.0;
+    l.t.x = 100.0; l.t.y = 0.0;
+    l.m.a = l.v; l.m.b = l.v; l.m.c = l.v;
+    l.n = l.m;
+    l.n.a.x = 100.0;
+    return 0;
+}
+
+# -- the filed repro's seven wrong forms (each stored the field argument: x 4.0) --
+fn s_24(): i64 { var l: L; reset(&l); l.u = V_half(l.v); return mil(l.u.x); }
+fn s_16(): i64 { var l: L; reset(&l); l.t = W_half(l.w); return mil(l.t.x); }
+fn s_72(): i64 { var l: L; reset(&l); l.n = M_half(l.m); return mil(l.n.a.x); }
+fn s_ptr(): i64 { var l: L; var p: *L = &l; reset(&l); p.u = V_half(p.v); return mil(l.u.x); }
+fn s_other(): i64 { var l: L; var o: L; reset(&l); reset(&o); l.u = V_half(o.v); return mil(l.u.x); }
+fn s_second(): i64 { var l: L; reset(&l); var w: V = l.v; w.x = 1.0; l.u = V_add(w, l.v); return mil(l.u.x); }
+fn s_nested(): i64 { var l: L; reset(&l); l.u = V_half(V_half(l.v)); return mil(l.u.x); }
+
+# -- sharira's 12-byte f32 struct (2026-12-02) and a 16-byte integer pair --
+fn s_f32(): i64 {
+    var l: FP;
+    l.v.x = f32_from(4.0); l.v.y = f32_from(0.0); l.v.z = f32_from(0.0);
+    l.u.x = f32_from(100.0); l.u.y = f32_from(0.0); l.u.z = f32_from(0.0);
+    l.u = F3_half(l.v);
+    return mil(f32_to(l.u.x));
+}
+fn s_ints(): i64 {
+    var l: IP;
+    l.i.a = 4; l.i.b = 3; l.j.a = 100; l.j.b = 0;
+    l.j = I2_dbl(l.i);
+    return l.j.a * 10 + l.j.b;
+}
+
+# -- the other shapes the same record takes --
+fn s_generic(): i64 { var l: L; reset(&l); l.u = gv_half<V>(l.v); return mil(l.u.x); }
+fn s_idp(): i64 { var l: L; reset(&l); l.u = idp<V>(l.v); l.u = V_half(idp<V>(l.v)); return mil(l.u.x); }
+fn s_wrap(): i64 { var l: L; reset(&l); l.u = ((V_half(l.v))); return mil(l.u.x); }
+fn s_step(): i64 {
+    var l: L;
+    reset(&l);
+    var i = 0;
+    for (i = 0; i < 1; l.u = V_half(l.v)) { i = i + 1; }
+    return mil(l.u.x);
+}
+fn s_gsrc(): i64 { var l: L; reset(&l); l.u = V_half(GL.v); return mil(l.u.x); }
+fn s_gdst(): i64 { GL.v.x = 4.0; GL.u.x = 100.0; GL.u = V_half(GL.v); return mil(GL.u.x); }
+fn s_deep(): i64 {
+    var n: N;
+    n.l.v.x = 4.0; n.l.v.y = 0.0; n.l.v.z = 0.0; n.l.u.x = 100.0;
+    n.l.u = V_half(n.l.v);
+    return mil(n.l.u.x);
+}
+fn s_twice(): i64 { var l: L; reset(&l); l.u = V_add(l.v, l.v); return mil(l.u.x); }
+fn s_marg(): i64 { var l: L; reset(&l); l.u = V_half(l.v.halfof(l.v)); return mil(l.u.x); }
+fn s_closure(): i64 {
+    var l: L;
+    reset(&l);
+    var c = |k| { l.u = V_half(l.v); return mil(l.u.x); };
+    return fncall1(c, 1);
+}
+
+# -- the filed controls (right before the fix too) --
+fn c_local(): i64 { var l: L; reset(&l); var t: V = V_half(l.v); l.u = t; return mil(l.u.x); }
+fn c_larg(): i64 { var l: L; reset(&l); var w: V = l.v; w.x = 1.0; l.u = V_half(w); return mil(l.u.x); }
+fn c_f64(): i64 { var l: L; reset(&l); l.u = V_mk(l.v.x); return mil(l.u.x); }
+fn c_method(): i64 { var l: L; reset(&l); l.u = l.v.halved(); return mil(l.u.x); }
+fn c_mfarg(): i64 { var l: L; reset(&l); var w: V = l.v; l.u = w.halfof(l.v); return mil(l.u.x); }
+fn c_op(): i64 { var l: L; reset(&l); l.u = l.u + V_half(l.v); return mil(l.u.x); }
+
+assert_eq(s_24(), 2000, "l.u = V_half(l.v): 24 B through the hidden return pointer (the filed repro)");
+assert_eq(s_16(), 2000, "l.t = W_half(l.w): 16 B in two registers");
+assert_eq(s_72(), 2000, "l.n = M_half(l.m): 72 B");
+assert_eq(s_ptr(), 2000, "p.u = V_half(p.v) through a *L");
+assert_eq(s_other(), 2000, "l.u = V_half(o.v): another struct's field");
+assert_eq(s_second(), 5000, "l.u = V_add(w, l.v): the field argument second");
+assert_eq(s_nested(), 1000, "l.u = V_half(V_half(l.v)): the field one call down");
+assert_eq(s_f32(), 2000, "l.u = F3_half(l.v): sharira's 12 B of f32");
+assert_eq(s_ints(), 83, "l.j = I2_dbl(l.i): a 16 B integer pair");
+assert_eq(s_generic(), 2000, "l.u = gv_half<V>(l.v): an explicit generic");
+assert_eq(s_idp(), 2000, "l.u = V_half(idp<V>(l.v)): a generic in the argument");
+assert_eq(s_wrap(), 2000, "l.u = ((V_half(l.v))): parentheses around the call");
+assert_eq(s_step(), 2000, "for (..; ..; l.u = V_half(l.v)): a classic-for step");
+assert_eq(s_gsrc(), 2000, "l.u = V_half(GL.v): a global's field as the argument");
+assert_eq(s_gdst(), 2000, "GL.u = V_half(GL.v): a global's field as the destination");
+assert_eq(s_deep(), 2000, "n.l.u = V_half(n.l.v): a nested field");
+assert_eq(s_twice(), 8000, "l.u = V_add(l.v, l.v): two field arguments");
+assert_eq(s_marg(), 1000, "l.u = V_half(l.v.halfof(l.v)): a method with a field argument, in the argument");
+assert_eq(s_closure(), 2000, "l.u = V_half(l.v) inside a closure (its captured copy)");
+assert_eq(c_local(), 2000, "control: var t = V_half(l.v); l.u = t");
+assert_eq(c_larg(), 500, "control: l.u = V_half(w), a local argument");
+assert_eq(c_f64(), 2000, "control: l.u = V_mk(l.v.x), an f64-field argument");
+assert_eq(c_method(), 2000, "control: l.u = l.v.halved(), a method on a field");
+assert_eq(c_mfarg(), 2000, "control: l.u = w.halfof(l.v), a method with a field argument");
+assert_eq(c_op(), 102000, "control: l.u = l.u + V_half(l.v), the operator form");
+var r = assert_summary();

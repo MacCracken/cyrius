@@ -14,10 +14,14 @@
 # one (`EFLLOAD_W`, as the local-read arm loads it), so the env word holds the value; a nested closure's re-copy
 # reads that word. A narrow PARAMETER was always right (the controls).
 #
+# 6.7.19 — the tcyr's W rows: a write at a captured narrow's width through its address (`*(&n) = 300`, `*(&w) += 5`,
+# `&m` into a `*i8`, in a nested closure, of a captured parameter) is the variable's write and its read sees it, at the
+# variable's width (`_amp_cew` gives `*(&n)` n's kind; `_cl_cap_load` reads at width) — 300 / 140000 / 249 before.
+#
 # ROWS: R1-R5 the filed repro verbatim (its stdout) on x86_64 / CYRIUS_IR=3 / aarch64 (qemu — emulation, not
 # hardware) / cx (cxvm) / PE (wine, a private prefix); T1-T5 tests/tcyr/crossos/closure_capture_narrow_scalar.tcyr on
 # the same legs, each requiring exactly "N passed, 0 failed (N total)", N derived from the file (one per
-# `assert_eq(`, floor 31); A0 (CYRIUS_ASYNC=1, x86) a non-suspending `async fn` capturing an `i8` local reads -3 (it
+# `assert_eq(`, floor 41); A0 (CYRIUS_ASYNC=1, x86) a non-suspending `async fn` capturing an `i8` local reads -3 (it
 # read 253 too); A1 (CYRIUS_ASYNC=1) a narrow local in a suspending `async fn` — refused by name ("a sub-word local
 # in an `async fn` is not supported yet") until 6.7.17's D27 (2026-10-22) gave the coroutine frame the narrow ladder
 # — is captured as its value: the program compares it with -3 itself and exits 42 from the second force (the first
@@ -34,6 +38,11 @@
 #       by name ("a sub-word local in an `async fn` is not supported yet")
 #   (2026-10-22) `_ECORO_LOAD_W` zero-extends an i8 (movzx for movsx) -> RED 2: A1 (CYRIUS_ASYNC=1), A1 (CYRIUS_IR=3),
 #       exit 1 each (the A1 that exited `main() & 255` stayed green: -3 and 253 both exit 253)
+#   (2026-12-11) `_cl_cap_load` reads every capture whole again (`_cl_cap_nw` answering 0; CYCC = the mutant, the
+#       tree restored, so the aarch64 / cx legs are fixed compilers) -> RED 3: T1 T2 T5, 5 failed each (W1 W3 W5 W7
+#       W10: `*(&n)` stores at width and the whole-word read takes the stale bytes, -212 for 44); `_amp_cew` without
+#       its narrow kinds (both halves: `_cl_cap_nw` asks it) -> T1 T2 T5, 8 failed each (W1 W2 W4-W8 W10, the pre-fix
+#       values)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -60,7 +69,7 @@ bad() { echo "  FAIL $1"; fails=$((fails + 1)); }
 TC=tests/tcyr/crossos/closure_capture_narrow_scalar.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
 TN=$(awk '/^[[:space:]]*#/{next} /assert_eq\(/{n++} END{print n+0}' "$TC")
-FLOOR=31
+FLOOR=41
 if [ "$TN" -lt "$FLOOR" ]; then bad "T: only $TN rows in $TC (floor $FLOOR) — rows were lost"; fi
 
 # The filed repro, verbatim.

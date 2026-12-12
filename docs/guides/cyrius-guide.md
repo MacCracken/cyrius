@@ -95,7 +95,8 @@ knows, and `-v` is integer negation of the bits. Negate them with `f64_neg(v)`, 
 the variable `: f64`. Since 6.6.10 an untyped variable initialised from a float (`var c = 1.5;`,
 `var z = 0.0;`, `var x = f64_sqrt(u);`, or a copy of such a variable) WARNS when negated:
 `unary minus on an untyped variable holding a float is integer negation (declare it f64)`.
-`-c` of 1.5 is -3.0, `-z` of 0.0 is +0 and `-n` of -2.5 is 1.75. Since 6.6.11 every plain
+`-c` of 1.5 is -3.0, `-z` of 0.0 is +0 and `-n` of -2.5 is 1.75. A closure's capture of such a variable warns
+too (`var c = 1.5;` then `|z| -c`, in a nested closure as well; through 6.7.18 it was silent). Since 6.6.11 every plain
 assignment re-judges it: `var g = 0; g = 1.5; -g` warns and `var h = 1.5; h = 7; -h` does not
 (a compound assignment such as `h += 1` leaves the judgement as it was). The judgement is not
 flow-sensitive: it is whatever the last assignment the compiler READ said — source order
@@ -1986,7 +1987,10 @@ scope for 'x'* at `x.v` in the zone and bound after the first statement; a gener
 call makes, `mkg1(mkg1(P))` is `G1<G1<Pt>>` and `id(mkg1(P))` is `G1<Pt>`, where the zone refused them as *the
 declaration zone misread whether the initializer of 'x' is a struct value*), and one of 9-16 bytes is refused as
 `var x: P2 = mk2(30);` is (*'mk2' returns a struct by value, and a struct result needs storage in a fn's frame*;
-through 6.7.13 `x` held the first word, silently); over 16 bytes the call's own refusal is the one error. So does a
+through 6.7.13 `x` held the first word, silently); over 16 bytes the call's own refusal is the one error — either
+refusal is the one error at an `&x` of it too (6.7.19; through 6.7.18 `x` was typed a handle, so each `&x` into a `*S`
+parameter, declaration or assignment added *a pointer of another depth*, annotated or not, and so for the method,
+operator and `&f` results below). So does a
 whole method, operator or known `&f` result (6.7.15; the user's decisions D34 (a) and D35 (a), 2026-10-18): `var G =
 B1.mk1();`, `= B1 + B1;`, `= fncall0(&mk1);` or `= callptr(&mk1);` of 8 bytes or less is that struct (`G.a` was *no
 struct type in scope for 'G'*; in the declaration zone since 6.7.16 a generic method's result too, the instance its call
@@ -2528,7 +2532,9 @@ returns a `P3` (`b.v = mk(1)`, `b.v = a.mk(1)`, `b.v = a + c`), a by-value `P3` 
 pointer-mode `P3` local (the struct it points at, not the pointer), a global, and another `P3`
 field (`b.v = o.b.v`) — and since 6.7.11 a `*P3` global, a call or method declared `: *P3`, a `*P3`
 field and pointer arithmetic on one (`b.v = GP`, `b.v = gp()`, `b.v = w.p`, `b.v = GP + 1`: the
-struct it points at; through 6.7.10 the field kept the pointer word). A struct of a different type is a compile error naming it, at every
+struct it points at; through 6.7.10 the field kept the pointer word). ⚠ Through 6.7.18 a free or generic call with a
+struct-typed field among its arguments, at any depth (`b.v = half(o.v)`, `b.v = add(w, o.v)`, `b.v = half(half(o.v))`),
+stored that field ARGUMENT instead of the call's result, at every size and on every target, silently (6.7.19). A struct of a different type is a compile error naming it, at every
 size — a method or operator result of 8 bytes or less included (v6.6.11). Before v6.6.10
 every one of these stored ONE word: `b.v.y` kept its old value, and from a parameter the stored
 word was the parameter's address. A source that is not a struct (an integer, an untyped
@@ -3044,7 +3050,10 @@ as `x = v` / `x OP= v` do — `var y = *(&GQ);` of a packed `i32` global is GQ, 
 next global alone, `*(&a)` of an `i32` -1 is -1. ⚠ Through 6.7.15 it was the untyped word: the read took the next
 global's bytes (5 + (9 << 32) where 5 is right) and an `i32` -1's zero high half (4294967295), and the store wrote 8
 bytes, zeroing the next global. A parameter is x too since 6.7.16 (D72: a narrow parameter is narrowed in the fn; it
-kept the caller's word). A closure's capture keeps its env word, which holds the value. **And of an `f64` / `f32` /
+kept the caller's word). A closure's capture of one is x too (6.7.19): `*(&n) = 300` of a captured `i8` stores its byte
+and n reads 44, as in the fn, and the capture is read at its width, so a store through `&n` into a `*i8` is seen; through
+6.7.18 `*(&n)` was the env word (`*(&n) = 300` stored 300 into an `i8`) and the capture read the whole word (a byte
+stored through `&m` into a captured `i8` 5 read 249). **And of an `f64` / `f32` /
 `bool` variable** (6.7.16, the user's decision D70, 2026-10-20) `*(&f)` is f, with f's type: `var g: f64 = *(&f) + 1.0;`
 is 2.5, `*(&f) = 2.5` and `*(&f) += 1.0` store and add as floats (an `f32` at its 4 bytes; an f64 into an `f32` rounds
 and an integer constant warns, as `f = v` does), and `*(&b)` of a bool is a boolean value — a `b: bool` argument, a
@@ -3052,7 +3061,12 @@ bool declaration, an if-expression's bool branch take it, and as a dyn source it
 integer's `*(&h)` its type's) — while `*(&b) = 5` and `*(&b) += 1` are refused naming b, as `b = 5` and `b += 1` are;
 a local, a parameter or a global, in a fn, a for step and at top level. ⚠ Through 6.7.15 it
 was the untyped word: `*(&f) + 1.0` added the two bit patterns as integers (warned *integer arithmetic with an f64
-right operand*), and `*(&b)` was an integer, refused into a bool and as a dyn source. A closure's captured f64 keeps its env word.
+right operand*), and `*(&b)` was an integer, refused into a bool and as a dyn source. `*(&k)` of a closure's captured
+`f64` / `f32` k is k too, since 6.7.19 (*Closures*: a captured float is that float): `*(&k) + 1.0` is a float add on the
+closure's copy, `*(&k) += 1.0` adds as a float; through 6.7.18 it was the env word, as the capture's own read was. So is
+`*(&b)` of a captured `bool` b (6.7.19): a boolean — a bool argument and a bool declaration take it — and `*(&b) = 5` /
+`*(&b) += 1` are refused naming b, as in the fn; through 6.7.18 it was the env word, an integer (refused into a bool, and
+the stores built clean). Any other capture (an `i64`, an untyped one) keeps its env word, which is its value.
 **`*(&t)` of an inline `Str` is `t`** (6.7.16, the user's
 decision D71, 2026-10-20): wherever a `Str` value is taken, `*(&t)` / `*&t` is t's header's address, as `t` is (see
 *An inline `Str` passes its header*) — `var h: Str = *(&t);` (and the untyped `var h = *(&t);`) is a second handle on t's header,
@@ -3845,7 +3859,9 @@ Every other source is refused by name, at the source:
 - a **bare struct** `p` — there is no implicit `&`: write `&p`;
 - `&q` of a pointer (write `q`), `&n` of a scalar (write `n`: a scalar's dyn holds its value), `&o`
   of a dyn (copy it), and a pointer to a scalar such as `q: *i64` (bind the value: `var n: i64 = *q;`);
-- a closure's captured name (bind it to a declared local first);
+- a closure's captured name (bind it to a declared local of its type first: the refusal names it — `var n: f64 =
+  k;` for a captured f64, `var n: P = k;` then `&n` for a captured struct; through 6.7.18 it said `var n: i64 = k;`
+  whatever k was, and a captured f64 bound so took i64's impl);
 - any other expression — `alloc(..)`, arithmetic, a string literal, an enum constant, `&a + i *
   sizeof(T)`, a call returning an `i64`: bind it to a declared variable first (`&a[i]` and `&h.f` are
   not expressions at all — refused by name);
@@ -5227,7 +5243,22 @@ many modules you declare.
 - Honoured **once**, and it carries no filename, so unlike the `#@file` marker it cannot be
   used to re-point a file span (the hole v6.5.21 began closing for `private` and v6.6.6
   finished — see *Visibility*). The worst a forged `#@srcline` can do is misreport line
-  numbers.
+  numbers. One that is not honoured (a second, or one inside a module's lines) keeps its line
+  as a comment (6.7.19; through 6.7.18 it was dropped, and every later line of its file was
+  reported one line early).
+- **Each `[build]` / `[test]` module is its own file (6.7.19).** cbt writes
+  `#@module "<path>" <lines>` before each module's text, so a diagnostic in it names the
+  module and its own line (it named `<source>:N`, N counted in the materialized file),
+  `private` in a module covers that module alone, and `--strict` refuses one public fn
+  defined in two modules, or in a module and the entry, naming both. ⚠ Through 6.7.18 a
+  module's text was `<source>`'s: `private` in one module covered the entry and every other
+  module (so the entry could call that module's non-`public` fns, which is now refused as a
+  call into another file's private fn), and two modules' same-named private fns were one
+  file's duplicate (the last answered both modules' calls). The marker names a file, so it
+  is honoured only in the prelude cbt writes — above an honoured `#@srcline`, at column 0,
+  never inside an earlier module's own `<lines>` (nor is a `#@srcline` there): a module's
+  text, the entry and an included file cannot re-point a file span with it. You never write
+  it either.
 
 ### Kernel-mode module restriction — `#host_only` (v6.5.24)
 
@@ -5340,11 +5371,30 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   did not help, because visibility was checked only where a name was USED, on top of an
   unchanged global symbol table. Two libraries that each wrote a private `_stream_grow`
   disagreeing about return polarity would silently report every success as a failure.
-- Duplicate definitions between two **non-private** files are unchanged: still a
+- Duplicate definitions between two **non-private** files are, by default, still a
   `duplicate fn ... last definition wins` warning (a hard error if the two disagree about
-  arity, since v6.5.37). Two definitions **in one file** are likewise still a duplicate —
-  that is a redefinition of one symbol, not a collision between two files. Every call
-  reaches the last definition (6.6.20), and under `CYRIUS_DCE=1` an earlier one keeps
+  arity, since v6.5.37, or about the rest of the call signature, since 6.6.20) — and the last
+  definition answers every call, the first file's own included. **Under `--strict`**
+  (`cycc --strict`, `cyrius build --strict`, `[build] strict = true`; 6.7.19, the user's D6)
+  one public fn defined in two files is an **error** naming both, and nothing is written:
+
+  ```text
+  error:src/b.cyr:2:1: duplicate fn 'ideal_gas_pressure' is defined in src/a.cyr and src/b.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)
+  ```
+
+  A pair that disagrees about arity or signature gets that error alone. One file is one
+  file however an include spells or resolves it: the file is the path the include OPENS —
+  from the current directory first, then the store's `lib/`, then beside the entry file
+  (`#@incdir`) — with `./`, doubled `/` and `dir/..` folded, so `a.cyr`, `./a.cyr` and,
+  from `src/b.cyr` built as `cyrius build src/main.cyr`, `include "a.cyr"` reaching
+  `src/a.cyr` are one file, warned (a current-directory `a.cyr`, which that include opens
+  first, is another file). The main source is `<source>`, and each `[build]` / `[test]`
+  module is its own file (6.7.19 — see *Entry-file line attribution*: through 6.7.18 its
+  text was `<source>`'s, so two modules defining one public fn passed `--strict`). Through 6.7.18 `--strict` was accepted and did nothing
+  (issues/2026-11-11-duplicate-fn-across-bundles-last-wins.md: bundle A's own call reached
+  bundle B's same-signature fn). Two definitions **in one file** are still only a
+  duplicate, strict or not — that is a redefinition of one symbol, not a collision between
+  two files. Every call reaches the last definition (6.6.20), and under `CYRIUS_DCE=1` an earlier one keeps
   nothing alive: a fn only a losing body calls is unreachable and removed (6.7.14). A call is
   typed by the last definition's return too, wherever it sits: with `fn gp(): *H` then
   `fn gp(): i64`, `gp() + 1` adds 1 and `gp().n = 5;` is refused as for one `fn gp(): i64`
@@ -5736,10 +5786,12 @@ character (it would start a new source line in the compiled unit). `[build] targ
 (pass `--target` / `--aarch64` / `--win` / `--agnos`), `[build] features` is **dropped** (features
 are `[features]` + `--features`), and a key the vocabulary does not know — a typo — is warned
 by name instead of being silently inert; a declared synonym (`src`) is not unknown.
-`[build] strict` is **held** and warned when present: `cycc --strict` has had no effect since
-6.3.2 — a reachable undefined function is an error by default and `--allow-undef` downgrades it
-— so there is nothing for the key to switch. `cyrius build --strict` is still accepted and passed
-through, for scripts that spell it; it changes nothing.
+`[build] strict = true` (a bool), like `cyrius build --strict`, hands cycc `--strict`: one public
+fn defined in **two files** is then an error naming both (*Visibility* below has the rule; by
+default it is a warning and the last definition wins). The argument beats the manifest
+(`strict = false` with `--strict` is strict); there is no environment channel. (6.7.19, the
+user's D6. From 6.6.17 through 6.7.18 the key was **held** and warned when present: cycc's
+`--strict` had done nothing since 6.3.2.)
 
 **The toolchain pin.** cycc compares `[package] cyrius = "X.Y.Z"` in the working directory's
 `cyrius.cyml` with its own version on every compile: a drifted pin warns (`warning: cyrius.cyml
@@ -5759,7 +5811,7 @@ cyrius build configuration (argument > environment > manifest > default)
   build.entry = "src/main.cyr"  (manifest: [build] src)
   build.output = "build/hisab"  (manifest: [build] output)
   build.dce = true  (environment: CYRIUS_DCE)
-  build.strict = false  (default)  [held: no effect since 6.3.2]
+  build.strict = false  (default)
   build.defines = []  (default)
   ...
 ```
@@ -5780,7 +5832,7 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[build]` | `modules` | read | — | — | — | every compile: these files prepended before the entry |
 | `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce` | cyrius build: dead-code elimination (bool) |
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
-| `[build]` | `strict` | held | — | — | `--strict` | has had no effect since 6.3.2: a reachable undefined function is an error by default; --allow-undef downgrades it |
+| `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error (bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define per name |
 | `[build]` | `target` | held | — | — | — | pass --target / --aarch64 / --win / --agnos on the command line |
 | `[build]` | `features` | dropped | — | — | — | features are [features] + --features |
@@ -7787,7 +7839,19 @@ zero-extended for an unsigned one — exactly as reading it in its own fn gives 
 6.7.12 the copy took the local's whole 8-byte slot: a captured `i8` holding -3 read 253 (65533 / 4294967293 at 16 /
 32 bits) on every target, and a positive one could read stale upper bytes (on aarch64 / cx: -249 for 7). A narrow
 parameter is captured as its value too (6.7.16, D72; through 6.7.15 it held the caller's whole word, which the capture
-copied: `y: u8` given `0x1FF` captured 511). Pinned by `tests/gates/frontend/closure_capture_narrow_scalar.sh`.
+copied: `y: u8` given `0x1FF` captured 511). The closure's copy is read at the variable's width, so a write at that width
+through its address — `*(&n) = 300` (a byte: n reads 44), `*(&w) += 5`, `&n` into a `*i8` — is what the copy then
+holds, as in the fn (6.7.19; through 6.7.18 `*(&n) = 300` stored 300 and a byte store through `&n` kept the old upper
+bytes). Pinned by `tests/gates/frontend/closure_capture_narrow_scalar.sh`.
+A captured `f64` / `f32` local or parameter is that float in the closure body, as the variable is in its own fn:
+with `k: f64` captured, `k * x`, `x * k`, `k + x`, `k - x`, `k / x` are float operations, `k < x` a float comparison,
+`var y = k;` declares an f64, `-k` a float negation, `var h: f32 = k;` rounds, and `*(&k)` is k (6.7.16's D70); a
+nested closure's capture of it as well, and the same at f32. A closure's parameters are untyped words, so `k * x` with
+`x` one of them warns *f64 arithmetic with a non-f64 right operand*, as `k * x` does in a fn with `x` untyped: bind
+`var xf: f64 = x;` first. ⚠ Through 6.7.18 the capture read as an untyped word: `k * x` multiplied the two bit
+patterns (3.0 × 0.25 gave 0x0, under *integer arithmetic with an f64 right operand*), `k < x` compared them as
+integers, and at f32 every form was silent (`k + x` of 3.0 and 0.1 gave about 4.7 × 10^37). Pinned by
+`tests/tcyr/crossos/closure_captured_float_operands.tcyr` and `tests/gates/diagnostics/f64_int_mix_warn.sh` (axis 21).
 
 Because the environment is heap-allocated, a translation unit that constructs a
 capturing closure must `include "lib/alloc.cyr"` and call `alloc_init()` before
@@ -8664,7 +8728,9 @@ The Future reuses the same heap construction as a closure env. Requires
 `async`-fn call. The constructor and `lib/async.cyr` ship in lockstep: a program
 built by one release needs that release's `lib/async.cyr`. No call names `f$impl`,
 so `#inline` on an `async fn` cannot take effect: it is warned
-`#inline ignored: async fn 'f' runs through its Future` (6.7.14; it was silent).
+`#inline ignored: async fn 'f' runs through its Future` (6.7.14; it was silent). A diagnostic about
+the definition names it `f` as written — a duplicate's warning and errors (`duplicate fn 'f'`),
+`#regalloc`'s skip (6.7.19; each said `'f$impl'`).
 
 **Force-once.** An `async fn` whose body has no `await` builds a plain Future
 `[ &f$impl, argc|256, args…, done, value ]`. `await fut` lowers to
@@ -8806,7 +8872,9 @@ because the static path reserves 0 for "no value"; since 6.7.14 it emits no star
 below.) An uninitialized top-level `var x;` is an error — write `var x = 0;`. So is `var c: S;` of a struct or vector
 type at top level (only a fn's frame holds one uninitialized): after the first top-level statement it is refused once,
 *uninitialized struct locals only allowed inside a function*, and its uses add nothing (6.7.16; through 6.7.15 the
-statement after it was skipped and each use of `c` added *undefined variable 'c'*).
+statement after it was skipped and each use of `c` added *undefined variable 'c'*). In the declaration zone it is
+*uninitialized variable not allowed*, and its uses are typed as the inline struct it declares (6.7.19; through 6.7.18
+each `&c` into a `*S` parameter, declaration or assignment added *a pointer of another depth*: `c` was typed a handle).
 
 **An initializer that names an enum constant is a constant too (6.6.16).** `var x = A;`,
 `var x = E.A;`, `var x = A + 1;`, `var x: u8 = A;` — any initializer that folds once enum
@@ -10141,7 +10209,7 @@ code in `rdi`), not Linux `syscall(60)`. The binary is a valid x86_64 ELF64 at e
 `≥ 0x200000` (agnos user-range floor).
 
 **The cx compiler on agnos.** `CYRIUS_TARGET_AGNOS=1 cycc < src/main_cx.cyr` builds `cycc_cx` as an
-agnos program. It reads `--version` and `--syntax-only`, and its environment (every `CYRIUS_*` knob;
+agnos program. It reads `--version`, `--syntax-only` and `--strict` (6.7.19), and its environment (every `CYRIUS_*` knob;
 the first 256 entries, as `getenv` there), off the init stack agnos builds at exec (agnos has no
 `/proc`); maps its 246 MiB arena and the preprocessor's 24 MiB source buffer with agnos `mmap` (#27)
 — a buffer that cannot be mapped is named (`error: cannot map the preprocessor's 24 MiB source

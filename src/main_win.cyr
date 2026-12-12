@@ -70,8 +70,8 @@ include "src/backend/x86/fixup.cyr"
 # MAIN
 # ================================================================
 
-# Command-line flags (v5.4.19). `--strict` is ACCEPTED and does nothing — a reachable
-# undefined fn is a hard error by default since v6.3.2; see src/main.cyr. CHANGELOG [6.6.20]
+# Command-line flags (v5.4.19). `--strict` refuses one public fn defined in two files, as on
+# every fork (src/main.cyr; 6.7.19's D6), on both arms below. CHANGELOG [6.7.19]
 var _allow_undef = 0;   # v6.3.2: --allow-undef downgrades the now-default reachable-undef hard error (x86/fixup.cyr gates on `_allow_undef == 0`)
 # The TypeScript modes' flags and their argument scan (src/frontend/ts/driver_args.cyr).
 # CHANGELOG [6.7.15]
@@ -125,6 +125,8 @@ if (_vn > 0) {
                 }
             }
         }
+        # "--strict" (6.7.19's D6), the whole word (see _strict_mode, util.cyr). CHANGELOG [6.7.19]
+        if (_arg_is_strict(_vbuf + _vi, _vn - _vi) == 1) { _strict_mode = 1; }
         # Skip to next arg (past next \0)
         while (_vi < _vn && load8(_vbuf + _vi) != 0) { _vi = _vi + 1; }
         _vi = _vi + 1;
@@ -137,9 +139,11 @@ if (_vn > 0) {
 # so we walk it char-by-char (2 bytes each, ASCII low byte) and, at each
 # token start (string start or just after an unquoted space), test the
 # first four chars for "--ve" (--version → print + exit), "--sy" or "--al"
-# (set the flag). Reading +6 max stays inside the kernel-owned,
-# double-NUL-terminated buffer. ASCII-only, like lib/args_win.cyr; a path
-# containing "--version" mid-token is not at a token start, so no false hit.
+# (set the flag), and the whole token for "--strict" (`_warg_is_strict`, 6.7.19).
+# Reading +6 max stays inside the kernel-owned, double-NUL-terminated buffer
+# (`_warg_is_strict` reads past a char only while every char before it matched).
+# ASCII-only, like lib/args_win.cyr; a path containing "--version" mid-token is
+# not at a token start, so no false hit.
 #ifdef CYRIUS_TARGET_WIN
 var _vw = syscall(61446);              # GetCommandLineW → UTF-16LE LPWSTR in rax
 if (_vw != 0) {
@@ -178,6 +182,8 @@ if (_vw != 0) {
                                     _allow_undef = 1;
                                 }
                             }
+                            # "--strict" (6.7.19's D6): the whole token. CHANGELOG [6.7.19]
+                            if (_warg_is_strict(_vw + _wi) == 1) { _strict_mode = 1; }
                         }
                     }
                     _wtok = 0;

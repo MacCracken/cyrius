@@ -65,9 +65,8 @@ include "src/backend/aarch64/fixup.cyr"
 # Command-line flags from /proc/self/cmdline (v5.11.63), read whole by _cmdline_read
 # (src/common/util.cyr, CHANGELOG [6.7.16]), whose SYS_OPEN == 2 branch handles both the
 # x86_64 host (cross-compile path: plain open) and the aarch64 host (native path: SYS_OPEN
-# resolves to openat, needs AT_FDCWD = -100 as first arg). `--strict` is ACCEPTED and does
-# nothing — a reachable undefined fn is a hard error by default since v6.3.2; see
-# src/main.cyr. CHANGELOG [6.6.20]
+# resolves to openat, needs AT_FDCWD = -100 as first arg). `--strict` refuses one public fn
+# defined in two files, as on every fork (src/main.cyr; 6.7.19's D6). CHANGELOG [6.7.19]
 var _allow_undef = 0;   # v6.3.2: --allow-undef downgrades the now-default reachable-undef hard error (aarch64/fixup.cyr gates on `_allow_undef == 0`)
 # The TypeScript modes' flags and their argument scan (src/frontend/ts/driver_args.cyr).
 # CHANGELOG [6.7.15]
@@ -117,6 +116,9 @@ if (_vn > 0) {
                 }
             }
         }
+        # "--strict" (6.7.19's D6) — one public fn defined in two files is an error (see
+        # _strict_mode, src/common/util.cyr). The whole word. CHANGELOG [6.7.19]
+        if (_arg_is_strict(_vbuf + _vi, _vn - _vi) == 1) { _strict_mode = 1; }
         # "--pie" (v6.1.8) — position-independent codegen (aarch64). chars
         # p(112) i(105) e(101). Reuses the proven Mach-O adrp/add PIC path for
         # ELF PIE. Also honored via CYRIUS_PIE=1 env (set below).

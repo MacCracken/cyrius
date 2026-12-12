@@ -722,3 +722,54 @@ fn ISSRCLINE(S, pos, bl): i64 {
     if (PP_NAMEBOUND(S, pos + 9, bl) == 0) { return 0; }
     return 1;
 }
+
+# ⛔ 6.7.19 — `#@module "<path>" <lines>`: cbt's identity marker for one `[build]` / `[test]` module's text (cbt/build.cyr
+# `_mat_module`). That text is pasted into the translation unit, so it had no file of its own: every line was
+# `<source>`'s (a diagnostic named `<source>:N`, N counted in the temp), `private` in a module covered the entry and
+# every other module, and `--strict` (6.7.19's D6) never saw a public fn defined in two modules as two files. Like
+# `#@file` it names a file, so it may not be forgeable as `#@file` was (the file-marker forge, v6.5.21 / v6.6.6): it is
+# honoured only in the cbt prelude — the main source's lines above an honoured `#@srcline`, which must exist — at
+# column 0, and never inside an earlier module's own `<lines>` (`_pp_mod_scan`, `_pp_mod_open`): a module cannot
+# rename its own text, the entry is below `#@srcline`, an included file is never scanned for it. 1.. = `<lines>` of a
+# well-formed marker at `pos` (its name, 1..767 bytes with no `"` or control byte, at `_pmk_np` / `_pmk_nl`), else 0.
+# CHANGELOG [6.7.19]
+var _pmk_np = 0;
+var _pmk_nl = 0;
+fn _pp_modmark(S, pos, bl): i64 {
+    if (pos + 11 >= bl) { return 0; }
+    if (load64(S + pos) != 0x656C75646F6D4023) { return 0; }   # "#@module"
+    if (load8(S + pos + 8) != 32) { return 0; }
+    if (load8(S + pos + 9) != 34) { return 0; }
+    var q = pos + 10;
+    while (q < bl) {
+        var c = load8(S + q);
+        if (c == 34) { break; }
+        if (c < 32) { return 0; }
+        q = q + 1;
+    }
+    if (q >= bl) { return 0; }
+    var nl = q - pos - 10;
+    if (nl < 1) { return 0; }
+    if (nl > 767) { return 0; }
+    q = q + 1;
+    if (q >= bl) { return 0; }
+    if (load8(S + q) != 32) { return 0; }
+    q = q + 1;
+    var v = 0;
+    var d = 0;
+    while (q < bl) {
+        var c2 = load8(S + q);
+        if (c2 < 48) { break; }
+        if (c2 > 57) { break; }
+        if (d >= 12) { return 0; }
+        v = v * 10 + (c2 - 48);
+        d = d + 1;
+        q = q + 1;
+    }
+    if (d == 0) { return 0; }
+    if (v < 1) { return 0; }
+    if (q < bl) { if (load8(S + q) != 10) { return 0; } }
+    _pmk_np = pos + 10;
+    _pmk_nl = nl;
+    return v;
+}

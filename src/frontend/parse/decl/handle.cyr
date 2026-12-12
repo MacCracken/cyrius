@@ -456,6 +456,7 @@ fn _gz_sweep(S): i64 {
         ch = _gu_recheck(S);   # 6.7.15 (D34): a verdict the walk changed, and the walk again
     }
     if (_gz_v != 0) { _gz_shapes(S, vec_len(_gz_v)); }
+    _gsr_sweep(S);   # 6.7.19: an annotated global's refused struct value
     STI(S, sv);
     return 0;
 }
@@ -1681,6 +1682,7 @@ fn _gu_cut_at(gvi, w, i): i64 {
 fn _gu_set(S, i, sid): i64 {
     var gvi = vec_get(_gu_v, i);
     vec_set(_gu_v, i + 2, sid);
+    _gsr_set(gvi, _gsr_big(S, sid));   # 6.7.19: a struct over 8 B, refused at the replay
     if (sid > 0) {
         _gu_type(S, gvi, sid);
         if (_gu_hdl == 1) { SVPM(S, gvi, 1); }
@@ -2608,6 +2610,85 @@ fn _gu_type(S, gvi, sid): i64 {
     SVPM(S, gvi, 2);
     return 0;
 }
+# ⛔ 6.7.19 — A TOP-LEVEL GLOBAL WHOSE WHOLE INITIALISER IS A STRUCT VALUE OVER 8 BYTES (a free or generic call, a
+# method, an operator or a known `&f` result: refused at top level, "needs storage in a fn's frame") HAS THAT ONE
+# ERROR — an `&G` of it stands down (`_pa_amp`: untyped). It was registered a handle, so each `&G` into a `*S`
+# parameter, declaration or assignment added "a pointer of another depth", where the call's refusal is the one error.
+# The mark is per slot (`_gsr_v`): a zone global's untyped initialiser as the sweep types it (`_gu_set`), an annotated
+# one at the sweep's end (`_gsr_sweep`, noted by PARSE_GVAR_REG), and a global after the first statement as PARSE_VAR
+# registers it.
+# CHANGELOG [6.7.19]
+var _gsr_v = 0;   # per global slot: 1 = its initialiser is such a refused struct value
+var _gsr_n = 0;   # the zone's annotated notes: (slot, initialiser token)
+fn _gsr_set(gvi, on): i64 {
+    if (gvi < 0) { return 0; }
+    if (_gsr_v == 0) {
+        if (on == 0) { return 0; }
+        _gsr_v = vec_new();
+    }
+    while (vec_len(_gsr_v) <= gvi) { vec_push(_gsr_v, 0); }
+    vec_set(_gsr_v, gvi, on);
+    return 0;
+}
+# 1 = a top-level initialiser's by-value struct `sid` is refused there: over 8 B, not a `Str`, a tuple or a dyn.
+fn _gsr_big(S, sid): i64 {
+    if (sid <= 0) { return 0; }
+    if (sid >= 2048) { return 0; }
+    if (_dx_plain(S, sid) == 0) { return 0; }
+    if (STRUCTSZ(S, sid - 1) > 8) { return 1; }
+    return 0;
+}
+# The struct the whole initialiser at `ti` is by value, read from its tokens as `_gu_zsid` reads it (none of its marks):
+# a free or generic call's return, a generic struct's instance, a method / operator / known `&f` result; else 0.
+fn _gsr_tsid(S, ti): i64 {
+    var c = _gu_call(S, ti);
+    if (c >= 0) { if (_icall_open_at(S, c) < 0) {
+            var sid = _gu_ok(S, _gz_call_rs(S, c));
+            if (_gz_gb > 0) { sid = _gu_ok(S, _gu_gen(S, c)); }
+            return sid;
+        } }
+    return _gu_wsid(S, ti);
+}
+# Global `gvi`, its whole initialiser at `ti` (0: none): marked, or cleared.
+fn _gsr_judge(S, gvi, ti): i64 {
+    if (ti <= 0) { return 0; }
+    var sv = GTI(S);
+    var on = _gsr_big(S, _gsr_tsid(S, ti));
+    STI(S, sv);
+    return _gsr_set(gvi, on);
+}
+# PARSE_GVAR_REG: a struct-annotated zone global `gvi` (`sid` its struct, 0 when it is registered inline) whose
+# initialiser at `ti` is no literal — judged at the sweep's end, every fn registered.
+fn _gsr_reg(gvi, sid, ti): i64 {
+    if (sid <= 0) { return 0; }
+    if (ti <= 0) { return 0; }
+    if (_gsr_n == 0) { _gsr_n = vec_new(); }
+    vec_push(_gsr_n, gvi);
+    vec_push(_gsr_n, ti);
+    return 0;
+}
+fn _gsr_sweep(S): i64 {
+    if (_gsr_n == 0) { return 0; }
+    var n = vec_len(_gsr_n);
+    var i = 0;
+    while (i < n) {
+        _gsr_judge(S, vec_get(_gsr_n, i), vec_get(_gsr_n, i + 1));
+        i = i + 2;
+    }
+    return 0;
+}
+# 1 = `&NAME` names a global marked above (no local or capture of that name hides it).
+fn _gsr_amp(S, noff): i64 {
+    if (_gsr_v == 0) { return 0; }
+    if (GINFN(S) == 1) {
+        if (FINDLOCAL(S, noff) >= 0) { return 0; }
+        if (_hl_capn(S, noff) == 1) { return 0; }
+    }
+    var gvi = _findvar_core(S, noff);
+    if (gvi < 0) { return 0; }
+    if (gvi >= vec_len(_gsr_v)) { return 0; }
+    return vec_get(_gsr_v, gvi);
+}
 # 6.7.15 — after the end of pass 1's handle-line walk (`_gz_sweep`): a method / operator verdict read before it can name
 # a struct the walk took back (an operator whose left operand the walk made a handle: pointer arithmetic, no dispatch).
 # Each typed global's initialiser is read again; one that no longer gives its struct is untyped as it was registered.
@@ -2622,6 +2703,7 @@ fn _gu_recheck(S): i64 {
         if (sid > 0) { if (_gu_zsid(S, vec_get(_gu_v, i + 1)) != sid) {
                 SVTYPE(S, vec_get(_gu_v, i), 0);
                 SVPM(S, vec_get(_gu_v, i), 0);
+                _gsr_set(vec_get(_gu_v, i), 0);   # 6.7.19
                 vec_set(_gu_v, i + 2, 0);
                 ch = 1;
             } }

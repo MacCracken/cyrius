@@ -3023,6 +3023,43 @@ var _panic = 0;
 #
 # Default 0, so `cyrius build` is untouched and the self-host stays byte-identical.
 var _syntax_only = 0;
+# `--strict` (6.7.19's D6, the user, 2026-12-11): one public fn defined in TWO files with one call
+# signature — by default the duplicate warning, and the last definition answers every call, the
+# first file's own included — is refused, naming both files (`_fn_dup_strict`, parse/fn/def.cyr).
+# Two definitions in one file still only warn. `cyrius build --strict` and `[build] strict = true`
+# pass it. Every fork's argv walk sets it (`_arg_is_strict`); from 6.3.2 through 6.7.18 the flag was
+# accepted and read by nothing. Default 0: the self-host is byte-identical. CHANGELOG [6.7.19]
+var _strict_mode = 0;
+# 1 when the NUL-terminated argument at `p`, with `n` bytes of its buffer left, is exactly
+# `--strict` — never `--strict-pin` (CYRIUS_STRICT_PIN's spelling) or any other `--st…` word.
+# The compare stops at the first differing byte, so it never reads past a shorter argument's NUL.
+fn _arg_is_strict(p, n): i64 {
+    if (n < 9) { return 0; }
+    var w = "--strict";
+    var i = 0;
+    while (i < 9) {
+        if (load8(p + i) != load8(w + i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+#ifdef CYRIUS_TARGET_WIN
+# The GetCommandLineW twin (one UTF-16LE string, space-separated): 1 when the token at `w` is
+# exactly `--strict`, followed by a space, a tab or the end. CHANGELOG [6.7.19]
+fn _warg_is_strict(w): i64 {
+    var s = "--strict";
+    var i = 0;
+    while (i < 8) {
+        if (load8(w + i * 2) != load8(s + i)) { return 0; }
+        if (load8(w + i * 2 + 1) != 0) { return 0; }
+        i = i + 1;
+    }
+    if (load8(w + 17) != 0) { return 0; }
+    var c = load8(w + 16);
+    if (c == 0 || c == 32 || c == 9) { return 1; }
+    return 0;
+}
+#endif
 # Anti-hang watchdog state (see _wd_tick / PEEKT).
 var _wd_last = 0;
 var _wd_stall = 0;
@@ -4366,15 +4403,16 @@ fn _ARGV_FLAG_ONE(p): i64 {
     if (c == 118) { if (d == 101) { return 1; } }    # --ve(rsion)
     if (c == 97) { if (d == 108) { return 4; } }     # --al(low-undef)
     if (c == 115) { if (d == 121) { return 8; } }    # --sy(ntax-only), 6.6.20
+    if (c == 115) { if (d == 116) { return _arg_is_strict(p, 9) * 16; } }   # --strict, the whole word (6.7.19)
     return 0;
 }
 
 # Scan argv for cycc's flags on macOS and agnos. Returns a bitmask:
-#   1 = --version   4 = --allow-undef   8 = --syntax-only
+#   1 = --version   4 = --allow-undef   8 = --syntax-only   16 = --strict
 # Bit 8 (6.6.20): `cyrius lint` passes --syntax-only on every POSIX host; without it a file
 # whose only fault was a name defined in another file was refused as unparseable on macOS.
-# Bit 2 was --strict until 6.6.20: the flag is a no-op (a reachable undefined fn is a
-# hard error by default since v6.3.2) and the global it set was never read. Not reused.
+# Bit 2 was --strict until 6.6.20, when the flag was a no-op and the global it set was never
+# read; it is not reused. Bit 16 (6.7.19's D6) is --strict again, live: `_strict_mode`.
 #
 # WHY this exists (v6.6.6): macOS has no /proc/self/cmdline, so the /proc scan
 # every Linux driver uses reads NOTHING here — on Darwin the failed open()

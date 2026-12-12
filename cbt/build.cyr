@@ -602,6 +602,62 @@ fn _mat_write(fd, buf, len): i64 {
 
 fn _mat_write_cstr(fd, s): i64 { return _mat_write(fd, s, strlen(s)); }
 
+# ⛔ 6.7.19 — A `[build]` / `[test]` MODULE IS ITS OWN FILE. Its text is pasted into the translation unit, so it had
+# no identity: every line was `<source>`'s to cycc — a diagnostic in it named `<source>:N` (N counted in this temp),
+# `private` in a module covered the entry and every other module, and `--strict` (6.7.19's D6) never saw one public fn
+# defined in two modules as two files (a module's own call reached the other's body, silently). Before the text this
+# writes `#@module "<path>" <lines>` — <lines> the lines it occupies here, its newlines plus the one written after it,
+# counted from the bytes written, so nothing can drift — and cycc attributes those lines to <path> (the cbt prelude
+# only, never inside an earlier module's lines: src/frontend/lex/pp/directive.cyr `_pp_modmark`). A path the marker
+# cannot carry (a `"`, a control byte, over 767 bytes) gets none: its text stays `<source>`'s, as before. The module
+# open `mfd` is read whole first, then written. Returns 0, or -1 with `_mat_err` set. CHANGELOG [6.7.19]
+fn _mat_module(tfd, mfd, mpath): i64 {
+    var cap = 65536;
+    var buf = alloc(cap);
+    var n = 0;
+    var r = 1;
+    while (r > 0) {
+        if (n == cap) {
+            var nb = alloc(cap * 2);
+            memcpy(nb, buf, n);
+            buf = nb;
+            cap = cap * 2;
+        }
+        r = syscall(0, mfd, buf + n, cap - n);
+        if (r > 0) { n = n + r; }
+    }
+    if (r < 0) { _mat_err = _MAT_ERR_WRITE; return 0 - 1; }
+    if (_mat_mod_name_ok(mpath) == 1) {
+        var lines = 1;
+        var i = 0;
+        while (i < n) {
+            if (load8(buf + i) == 10) { lines = lines + 1; }
+            i = i + 1;
+        }
+        _mat_write(tfd, "#@module \"", 10);
+        _mat_write_cstr(tfd, mpath);
+        _mat_write(tfd, "\" ", 2);
+        var ls = str_from_int(lines);
+        _mat_write(tfd, str_data(ls), str_len(ls));
+        _mat_write(tfd, "\n", 1);
+    }
+    if (_mat_write(tfd, buf, n) != 0) { return 0 - 1; }
+    return _mat_write(tfd, "\n", 1);
+}
+# 1 when `#@module` can carry path `p`: 1..767 bytes, none a `"` or a control byte (cycc's `_pp_modmark`).
+fn _mat_mod_name_ok(p): i64 {
+    var i = 0;
+    while (load8(p + i) != 0) {
+        var c = load8(p + i);
+        if (c == 34) { return 0; }
+        if (c < 32) { return 0; }
+        i = i + 1;
+    }
+    if (i < 1) { return 0; }
+    if (i > 767) { return 0; }
+    return 1;
+}
+
 # Stream one open file into the temp. Returns 0, or -1 with `_mat_err` set — a read error
 # is a failure too: `while (n > 0)` treats -EIO exactly like EOF, which is the silent
 # short-copy this fn exists to stop.
@@ -863,9 +919,8 @@ fn _materialize_source(source): i64 {
                     # translation unit missing that whole file and the build failed (or
                     # worse, succeeded) with nothing pointing at the manifest.
                     if (mfd >= 0) {
-                        _mat_copy_fd(tfd, mfd);
+                        _mat_module(tfd, mfd, mpath);   # 6.7.19: under its `#@module` identity marker
                         sys_close(mfd);
-                        _mat_write(tfd, "\n", 1);
                     } else {
                         _err_ctx("build module cannot be read (declared in [build].modules)", mpath);
                         _mat_err = _MAT_ERR_NAMED;
@@ -880,9 +935,8 @@ fn _materialize_source(source): i64 {
                     var tpath = vec_get(_tc_cur_mods, ti);
                     var tmfd = sys_open(tpath, O_RDONLY, 0);
                     if (tmfd >= 0) {
-                        _mat_copy_fd(tfd, tmfd);
+                        _mat_module(tfd, tmfd, tpath);   # 6.7.19: its own file, as a [build] module
                         sys_close(tmfd);
-                        _mat_write(tfd, "\n", 1);
                     } else {
                         _err_ctx("test module cannot be read (declared in [test] modules)", tpath);
                         _mat_err = _MAT_ERR_NAMED;
@@ -1569,7 +1623,8 @@ fn _cc_env_same_name(e, f): i64 {
 # line joins it (`_win_compile_spawn_err`). There were two hand-kept copies, and the POSIX one
 # sat in a fixed `var argv[32]` — four slots — that v6.5.19's `--syntax-only` gave a fifth
 # writer (cc + three flags + NUL), unreachable only because no verb sets all three today.
-#   --strict       `cyrius build --strict`; accepted, no effect since 6.3.2 (back-compat).
+#   --strict       `cyrius build --strict` / `[build] strict`: one public fn defined in two files is
+#                  an error (6.7.19's D6; from 6.3.2 through 6.7.18 cycc read nothing of it).
 #   --allow-undef  the distlib bundle self-check and lint's pre-pass (`_cc_allow_undef`).
 #   --syntax-only  lint's pre-pass only: "does this PARSE?" without resolution, so a missing
 #                  include cannot hide a syntax error. The output is garbage under it — the

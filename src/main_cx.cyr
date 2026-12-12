@@ -83,6 +83,8 @@ fn _cx_cmdline_flags(): i64 {
                 }
             }
         }
+        # "--strict" (6.7.19's D6), the whole word, as on every fork. CHANGELOG [6.7.19]
+        if (_arg_is_strict(vb + i, n - i) == 1) { _strict_mode = 1; }
         while (i < n && load8(vb + i) != 0) { i = i + 1; }
         i = i + 1;
     }
@@ -99,13 +101,15 @@ if ((_vflags & 1) == 1) {
     syscall(SYS_EXIT, 0);
 }
 if ((_vflags & 8) == 8) { _syntax_only = 1; }   # --syntax-only. CHANGELOG [6.6.20]
+if ((_vflags & 16) == 16) { _strict_mode = 1; }   # --strict (6.7.19's D6). CHANGELOG [6.7.19]
 #endif
 #endif
 #ifdef CYRIUS_TARGET_WIN
 # GetCommandLineW → ONE UTF-16LE string (program path + args, space-separated).
 # Walk it 2 bytes at a time and test the first four chars of each token start
-# for "--ve" and "--sy". Mirrors main_win.cyr's block; reading +6 stays inside the
-# kernel-owned double-NUL-terminated buffer.
+# for "--ve" and "--sy", and the whole token for "--strict" (6.7.19). Mirrors
+# main_win.cyr's block; reading +6 stays inside the kernel-owned
+# double-NUL-terminated buffer.
 var _vw = syscall(61446);
 if (_vw != 0) {
     var _wi = 0;
@@ -134,6 +138,8 @@ if (_vw != 0) {
                                     _syntax_only = 1;
                                 }
                             }
+                            # "--strict" (6.7.19's D6): the whole token. CHANGELOG [6.7.19]
+                            if (_warg_is_strict(_vw + _wi) == 1) { _strict_mode = 1; }
                         }
                     }
                     _wtok = 0;

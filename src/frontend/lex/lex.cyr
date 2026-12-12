@@ -276,6 +276,128 @@ fn _fm_print_fid(S, v): i64 {
     return 0;
 }
 
+# ⛔ 6.7.19 — ONE FILE IS ONE FILE HOWEVER THE INCLUDE SPELLS OR RESOLVES IT. 1 when two stored `_fnt_fileid` values
+# (`_fm_print_fid`'s form, both > 0) name one file: the path each spelling OPENS, in READFILE's order (`_fm_resolve`),
+# folded (`_fm_canon`: `./`, doubled `/`, `dir/..`). Include-once keys the spelling as written, so `include "src/a.cyr"`
+# and, beside the entry, `include "a.cyr"` (READFILE's `#@incdir` retry) or `include "./a.cyr"` read one file twice;
+# comparing spellings alone judged those two files. 1 is the main source, `<source>` by name, which no spelling names.
+# Used by the `--strict` duplicate-fn check, where two definitions in one file only warn. CHANGELOG [6.7.19]
+fn _fm_same_fid(S, a, b): i64 {
+    if (a == b) { return 1; }
+    if (a <= 1) { return 0; }
+    if (b <= 1) { return 0; }
+    var ra[4096];
+    var rb[4096];
+    var ca[4096];
+    var cb[4096];
+    _fm_resolve(S + 0x721000 + (a - 2), &ra);
+    _fm_resolve(S + 0x721000 + (b - 2), &rb);
+    _fm_canon(&ra, &ca);
+    _fm_canon(&rb, &cb);
+    var i = 0;
+    while (load8(&ca + i) == load8(&cb + i)) {
+        if (load8(&ca + i) == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+# The path include spelling `p` opens, as READFILE resolves it — the local-development overlay's copy of a `lib/`
+# include, else `p` from the CWD, else the store slot's copy of a `lib/` include, else `p` beside the entry (`#@incdir`)
+# — written NUL-ended into `d` (4096 bytes); `p` itself when none opens. CHANGELOG [6.7.19]
+fn _fm_resolve(p, d): i64 {
+    var fd = _rf_ov_open(p);
+    if (fd >= 0) {
+        syscall(SYS_CLOSE, fd);
+        return _fm_cpy(d, _fm_cpy(d, 0, &_rf_ov, _rf_ov_len), p + 3, 4096);   # the overlay, then `/<rest>`
+    }
+    fd = _rf_open(p);
+    if (fd >= 0) {
+        syscall(SYS_CLOSE, fd);
+        return _fm_cpy(d, 0, p, 4096);
+    }
+    if (_cyrius_lib_len > 0) {
+        if (load8(p) == 108) { if (load8(p + 1) == 105) { if (load8(p + 2) == 98) { if (load8(p + 3) == 47) {
+                        _fm_cpy(d, _fm_cpy(d, 0, &_cyrius_lib, _cyrius_lib_len), p + 4, 4096);
+                        fd = _rf_open(d);
+                        if (fd >= 0) { syscall(SYS_CLOSE, fd); return 0; }
+                    } } } }
+    }
+    if (_pp_incdir_len > 0) {
+        _fm_cpy(d, _fm_cpy(d, _fm_cpy(d, 0, &_pp_incdir, _pp_incdir_len), "/", 1), p, 4096);
+        fd = _rf_open(d);
+        if (fd >= 0) { syscall(SYS_CLOSE, fd); return 0; }
+    }
+    return _fm_cpy(d, 0, p, 4096);
+}
+# Append at most `n` bytes of NUL-ended `s` to `d` (4096 bytes) at `o`, NUL-ended; the new length. An overlong path is
+# cut at 4095, as READFILE refuses one that does not fit (`_rf_fits`) — it opened nothing, so it names no file.
+fn _fm_cpy(d, o, s, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load8(s + i) == 0) { break; }
+        if (o >= 4095) { break; }
+        store8(d + o, load8(s + i));
+        o = o + 1;
+        i = i + 1;
+    }
+    store8(d + o, 0);
+    return o;
+}
+# Path `p` folded into `d` (4096 bytes, NUL-ended): empty and `.` components dropped, `x/..` removed (a leading `..`
+# of a relative path kept, one at the root dropped), a leading `/` kept. The length. CHANGELOG [6.7.19]
+fn _fm_canon(p, d): i64 {
+    var o = 0;
+    if (load8(p) == 47) { store8(d, 47); o = 1; }
+    var root = o;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        while (load8(p + i) == 47) { i = i + 1; }
+        var s = i;
+        while (load8(p + i) != 0) {
+            if (load8(p + i) == 47) { break; }
+            i = i + 1;
+        }
+        var n = i - s;
+        var keep = 1;
+        if (n == 0) { keep = 0; }
+        if (n == 1) { if (load8(p + s) == 46) { keep = 0; } }
+        if (n == 2) { if (load8(p + s) == 46) { if (load8(p + s + 1) == 46) { keep = _fm_up(d, o, root); } } }
+        if (keep == 1) { o = _fm_add(d, o, root, p + s, n); }
+        if (keep < 0) { o = 0 - keep - 1; }
+    }
+    store8(d + o, 0);
+    return o;
+}
+# A `..` met by `_fm_canon` with `d` holding `o` bytes (components from `root`): 1 = keep it (nothing to pop, or the
+# last component is `..` itself, in a relative path), 0 = drop it (at the root of an absolute path), else -(the
+# length after popping the last component) - 1.
+fn _fm_up(d, o, root): i64 {
+    if (o == root) {
+        if (root == 0) { return 1; }
+        return 0;
+    }
+    var t = o;
+    while (t > root) {
+        if (load8(d + t - 1) == 47) { break; }
+        t = t - 1;
+    }
+    if (o - t == 2) { if (load8(d + t) == 46) { if (load8(d + t + 1) == 46) { return 1; } } }
+    if (t > root) { t = t - 1; }
+    return 0 - t - 1;
+}
+# Component [s, s + n) appended to `d` (`o` bytes, components from `root`), after a `/` when one is already there.
+fn _fm_add(d, o, root, s, n): i64 {
+    if (o > root) { if (o < 4095) { store8(d + o, 47); o = o + 1; } }
+    var i = 0;
+    while (i < n) {
+        if (o >= 4095) { return o; }
+        store8(d + o, load8(s + i));
+        o = o + 1;
+        i = i + 1;
+    }
+    return o;
+}
+
 # Store a token
 fn ADDTOK(S, typ, val): i64 {
     var tc = GTCNT(S);

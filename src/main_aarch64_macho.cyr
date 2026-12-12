@@ -83,7 +83,8 @@ include "src/backend/aarch64/fixup.cyr"
 # reads the entry stack this driver already parks in x28 for _read_env — the
 # mechanism that has been carrying CYRIUS_MACHO_ARM since v6.0.33.
 # CHANGELOG [6.6.6]
-# `--strict` is ACCEPTED and does nothing since 6.6.20 (see src/main.cyr).
+# `--strict` refuses one public fn defined in two files, as on every fork (src/main.cyr;
+# 6.7.19's D6): bit 16 of the scan. CHANGELOG [6.7.19]
 var _allow_undef = 0;   # v6.3.2: --allow-undef downgrades the now-default reachable-undef hard error (aarch64/fixup.cyr gates on `_allow_undef == 0`)
 # The TypeScript modes' flags and their argument scan (src/frontend/ts/driver_args.cyr).
 # CHANGELOG [6.7.15]
@@ -103,6 +104,7 @@ if ((_vflags & 1) == 1) {
 }
 if ((_vflags & 4) == 4) { _allow_undef = 1; }
 if ((_vflags & 8) == 8) { _syntax_only = 1; }   # --syntax-only (see _syntax_only, util.cyr). CHANGELOG [6.6.20]
+if ((_vflags & 16) == 16) { _strict_mode = 1; }   # --strict (see _strict_mode, util.cyr; 6.7.19's D6). CHANGELOG [6.7.19]
 _ts_args_macho();   # --lex-ts / --parse-ts / --emit-js and the path after one. CHANGELOG [6.7.15]
 #endif
 

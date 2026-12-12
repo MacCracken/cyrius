@@ -29,7 +29,9 @@
 # 6.7.16 (D70, the user's decision, 2026-10-20) — `*(&f)` of an f64 / f32 / bool variable is f, with f's type (the
 # amp_float_* rows): `*(&f) + 1.0` is a float add (it was an integer add of f's bits, warned), `*(&f) = 2.5` and
 # `*(&f) += 1.0` store and add as floats (an f32 at its 4 bytes), and `*(&b)` of a bool is a boolean (a `b: bool`
-# argument, a bool declaration, an if-expression's bool branch). A capture keeps its env word (the control). As a dyn
+# argument, a bool declaration, an if-expression's bool branch). 6.7.19: a closure's captured f64 is f too (the
+# amp_float_capture row; through 6.7.18 it kept its env word, as the capture's own read did), and a captured bool b
+# (the amp_bool_capture row: `*(&b)` was the env word, an integer refused into a bool argument or declaration). As a dyn
 # source `*(&b)` is b, so it takes bool's impl (D70's "the bool overload"; `*(&f)` f64's, `*(&h)` of a narrow `h` its
 # type's — the amp_float_dyn rows; each was refused "cannot form dyn .. from this expression").
 # issues/archived/2026-10-19-dereference-of-address-of-float-variable-is-untyped-word.md
@@ -309,7 +311,21 @@ fn row_amp_float_for(): i64 {
     for (var i = 0; i < 3; *(&f) += 1.0) { i = i + 1; n = n + 1; }
     return f64_to(f * 10.0) * 10 + n;
 }
-fn row_amp_float_capture(): i64 { var f: f64 = 2.0; var k = |z| *(&f) + z; if (fncall1(k, 0) == load64(&f)) { return 1; } return 0; }
+fn row_amp_float_capture(): i64 {
+    var f: f64 = 2.0;
+    var k = |z| { var r: f64 = *(&f) + 1.0; return r; };
+    var g: f64 = fncall1(k, 0);
+    return f64_to(g * 10.0);
+}
+# 6.7.19: `*(&b)` of a captured bool is b, a boolean — a bool argument and a bool declaration take it, and a store of
+# a bool through it writes the closure's copy (the enclosing b keeps true).
+fn row_amp_bool_capture(): i64 {
+    var b: bool = true;
+    var g = |z| { return af_tb(*(&b)); };
+    var h = |z| { var v: bool = *(&b); return af_tb(v); };
+    var k = |z| { *(&b) = false; return af_tb(*(&b)) * 10 + af_tb(b); };
+    return fncall1(g, 0) * 1000 + fncall1(h, 0) * 100 + fncall1(k, 0) + af_tb(b) * 10000;
+}
 fn af_nk(o: dyn AfNum): i64 { var w: AfW = AfW { o }; return callptr(load64(load64(&w + 8)), load64(&w)); }
 fn af_rb(b: bool): dyn AfNum { return *(&b); }
 var AF_GF: f64 = 2.5;
@@ -372,7 +388,7 @@ assert_eq(row_amp_narrow_after(), 0 - 2304, "D21 (6.7.16): *(&PS) of an i16 glob
 assert_eq(row_amp_narrow_for(), 19, "D21 (6.7.16): a for step *(&GQ) += 1 at 4 bytes, no carry into the next global");
 assert_eq(row_amp_narrow_expr(), 0, "D21 (6.7.16): *(&a) + 1 and an_id(*(&a)) of an i32 -1");
 assert_eq(row_amp_narrow_plus0(), 1, "D21 control: *(&GQ + 0) is still the byte pointer's word (6.7.11 D15)");
-assert_eq(row_amp_narrow_capture(), 0 - 1, "D21 control: *(&a) of a captured i32 -1 is its env word, -1");
+assert_eq(row_amp_narrow_capture(), 0 - 1, "D21 (6.7.19): *(&a) of a captured i32 -1 is a, read at its width: -1");
 assert_eq(row_amp_narrow_word(), 0x123456789, "D21 control: *(&n) of an i64 is the word");
 assert_eq(AN_TOPV, 79, "D21 (6.7.16): top level *(&TQ) = 7 and its read at 4 bytes");
 assert_eq(row_amp_float_local(), 25, "D70 (6.7.16): var g: f64 = *(&f) + 1.0 of an f64 local 1.5 is 2.5");
@@ -387,7 +403,8 @@ assert_eq(row_amp_float_gf32(), 111, "D70 (6.7.16): *(&S) of an f32 global == S;
 assert_eq(row_amp_float_bool(), 11010, "D70 (6.7.16): *(&b) of a bool is a boolean: a bool argument, declaration, if-expression branch");
 assert_eq(row_amp_float_for(), 353, "D70 (6.7.16): a for step *(&f) += 1.0 adds 1.0 a turn");
 assert_eq(AF_TOPV, 15, "D70 (6.7.16): top level *(&TF) += 1.0 of an f64 global 0.5, then its read");
-assert_eq(row_amp_float_capture(), 1, "D70 control: *(&f) of a captured f64 is its env word (an integer + 0)");
+assert_eq(row_amp_float_capture(), 30, "D70 (6.7.19): *(&f) + 1.0 of a captured f64 2.0 is 3.0 (the env word's integer add before)");
+assert_eq(row_amp_bool_capture(), 11100, "D70 (6.7.19): *(&b) of a captured bool is a boolean: a bool argument, a bool declaration, a store of false (the closure's copy)");
 assert_eq(row_amp_float_dyn(), 1111111, "D70 (6.7.16): *(&b) / *&f / *(&s) / *(&h) as a dyn source take bool's / f64's / f32's / i16's impl");
 assert_eq(row_slot16(), 1, "*Ao16 (16 B) parameter: load64(&q) is q");
 assert_eq(row_slot24(), 1, "*Ao24 (24 B) parameter: load64(&q) is q");

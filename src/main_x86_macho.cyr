@@ -76,7 +76,8 @@ include "src/backend/x86/fixup.cyr"
 # compiled EMPTY input, and wrote a Mach-O binary to stdout with exit 0, and
 # --strict/--allow-undef silently did nothing. _ARGV_FLAGS_MACHO
 # (src/common/util.cyr) reads the same parked base. CHANGELOG [6.6.6]
-# `--strict` is ACCEPTED and does nothing since 6.6.20 (see src/main.cyr).
+# `--strict` refuses one public fn defined in two files, as on every fork (src/main.cyr;
+# 6.7.19's D6): bit 16 of the scan. CHANGELOG [6.7.19]
 var _allow_undef = 0;   # v6.3.2: --allow-undef downgrades the default reachable-undef hard error
 # The TypeScript modes' flags and their argument scan (src/frontend/ts/driver_args.cyr).
 # CHANGELOG [6.7.15]
@@ -93,6 +94,7 @@ if ((_vflags & 1) == 1) {
 }
 if ((_vflags & 4) == 4) { _allow_undef = 1; }
 if ((_vflags & 8) == 8) { _syntax_only = 1; }   # --syntax-only (see _syntax_only, util.cyr). CHANGELOG [6.6.20]
+if ((_vflags & 16) == 16) { _strict_mode = 1; }   # --strict (see _strict_mode, util.cyr; 6.7.19's D6). CHANGELOG [6.7.19]
 _ts_args_macho();   # --lex-ts / --parse-ts / --emit-js and the path after one. CHANGELOG [6.7.15]
 #endif
 

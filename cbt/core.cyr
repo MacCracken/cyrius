@@ -127,10 +127,9 @@ var _dep_decl_root = 0;
 # CI path for pin-faithful builds.
 var _strict_pin = 0;
 # v5.11.63: --strict flag — when 1, compile() passes --strict to
-# cycc/cycc_aarch64 in argv. NO EFFECT since 6.3.2: a reachable
-# undefined fn is an error by default (`--allow-undef` downgrades it)
-# and no compiler fork reads the flag; it is passed through so old CI
-# lines keep working. `cyrius build --help` says the same.
+# cycc/cycc_aarch64 in argv (cycc.exe on its command line). Since 6.7.19
+# (D6) cycc refuses one public fn defined in two files under it; from 6.3.2
+# through 6.7.18 no compiler fork read it. `[build] strict = true` sets it too.
 var _strict = 0;
 # v6.5.14: internal-only — makes compile() pass cycc `--allow-undef`. Set by the
 # `distlib` bundle self-check, which EXPECTS undefined fns (a bundle deliberately

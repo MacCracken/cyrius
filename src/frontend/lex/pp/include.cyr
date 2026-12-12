@@ -89,6 +89,17 @@ var _pp_curfile_base = 1;
 var _pp_srcline_bias = 0;
 # v6.5.24 — honour-once latch for `#@srcline` (see ISSRCLINE + its PP_PASS call site).
 var _pp_srcline_seen = 0;
+# 6.7.19 — the `[build]` / `[test]` module PP_PASS is in (`_pp_modmark`): its marker's offset (-1 = none yet), raw
+# line and last raw line, its name for the re-anchors (a top-level array: N*8 bytes under cycc, N under cybs — 768
+# holds the 767-byte cap in both), and whether this source has modules at all (a cbt prelude: `_pp_mod_scan`).
+var _pp_mod_cur = 0 - 1;
+var _pp_mod_l0 = 0;
+var _pp_mod_end = 0;
+var _pp_mod_name[768];
+var _pp_mod_ok = 0;
+var _pp_mod_lip = 0;   # `_pp_mod_line`'s walk: the offset it has counted to, and that offset's raw line
+var _pp_mod_lln = 1;
+var _pp_raw_src = 1;   # 1 while S + _SRCB holds the raw main source (until PP_PASS ends; later passes sync their input)
 # 6.6.12 — per-nesting-level bits (bit d = level d) for the native-aarch64 region markers;
 # see _pp_a64_open. nif / nel: the level's if-side / else-side is native aarch64; on: the
 # level wrote `#@a+` and owes the matching `#@a-`.
@@ -374,15 +385,24 @@ fn _pp_write_ident(p): i64 {
     return n;
 }
 
-# `error:<file>:<line>:<col>: ` — or a bare `error: ` for `base` 0. See _pp_err_at.
+# `error:<file>:<line>:<col>: ` — or a bare `error: ` for `base` 0. See _pp_err_at. 6.7.19: a line of a `[build]` /
+# `[test]` module's text names the module and its own line (`_pp_mod_scan`), as every later diagnostic does.
 fn _pp_err_head(S, base, pos): i64 {
     _ew("error:", 6);
     if (base == 0) { _ew(" ", 1); }
     else {
         var ln = 0;
         if (base == S + _SRCB) {
-            PRSTR("<source>");
-            ln = _pp_lineno_at(S, base, pos) - _pp_srcline_bias;
+            _pms_mod = 0 - 1;
+            if (_pp_raw_src == 1) { _pp_mod_scan(base, GBL(S), pos); }
+            if (_pms_mod >= 0) {
+                _pp_modmark(base, _pms_mod, GBL(S));
+                _ew(base + _pmk_np, _pmk_nl);
+                ln = _pp_lineno_at(S, base, pos) - _pms_l0;
+            } else {
+                PRSTR("<source>");
+                ln = _pp_lineno_at(S, base, pos) - _pp_srcline_bias;
+            }
         } else {
             PRSTR(_pp_curfile_ptr());
             ln = _pp_curfile_base + _pp_count_nl(base, _pp_curfile_anchor, pos);
@@ -458,9 +478,107 @@ fn PP_REANCHOR(S, out, op, name, srcline): i64 {
 }
 
 # Re-anchor to the MAIN source at input offset `ip` (PP_PASS: its input is the raw
-# source, so the line number is exact by counting).
+# source, so the line number is exact by counting). 6.7.19: inside a `[build]` / `[test]` module's lines, to that
+# module (`_pp_mod_open`) at its own line — an `include` in a module's text returned to `<source>`.
 fn PP_REANCHOR_SRC(S, out, op, ip): i64 {
-    return PP_REANCHOR(S, out, op, "<source>", _pp_lineno_at(S, S + _SRCB, ip) - _pp_srcline_bias);
+    var ln = _pp_lineno_at(S, S + _SRCB, ip);
+    if (_pp_mod_cur >= 0) { if (_pp_srcline_seen == 0) { if (ln <= _pp_mod_end) {
+                return PP_REANCHOR(S, out, op, &_pp_mod_name, ln - _pp_mod_l0);
+            } } }
+    return PP_REANCHOR(S, out, op, "<source>", ln - _pp_srcline_bias);
+}
+
+# ⛔ 6.7.19 — WHERE THE cbt PRELUDE'S MODULES ARE. A walk of the raw main source `base` (`n` bytes), line by line as
+# PP_PASS reads it (a line starts a directive outside a string — PP_LEXST's state 0, the same test `_bnd_entry_start`
+# made): a well-formed `#@module` marker at column 0 opens a module of its `<lines>` lines, inside which no marker —
+# `#@module` or `#@srcline` — is honoured; the walk ends at the first `#@srcline` honoured. Returns the offset past
+# that line, 0 when there is none (no cbt prelude: no module is honoured anywhere); `_pms_mod` / `_pms_l0` = the
+# honoured marker whose lines hold offset `pos` and its raw line, else -1 (pos -1 asks only for the srcline).
+var _pms_mod = 0 - 1;
+var _pms_l0 = 0;
+fn _pp_mod_scan(base, n, pos): i64 {
+    _pms_mod = 0 - 1;
+    var p = 0;
+    var st = 0;
+    var ln = 1;
+    var mend = 0;
+    var cur = 0 - 1;
+    var cl0 = 0;
+    var hit = 0 - 1;
+    var hl0 = 0;
+    while (p < n) {
+        if (st == 0) { if (ln > mend) {
+                var q = PP_SKIP_WS(base, p, n);
+                if (ISSRCLINE(base, q, n) == 1) {
+                    if (hit >= 0) { _pms_mod = hit; _pms_l0 = hl0; }
+                    return PP_SKIPLINE(base, q, n);
+                }
+                var c = _pp_modmark(base, p, n);
+                if (c > 0) { cur = p; cl0 = ln; mend = ln + c; }
+            } }
+        if (pos >= p) {
+            hit = 0 - 1;
+            if (cur >= 0) { if (ln > cl0) { if (ln <= mend) { hit = cur; hl0 = cl0; } } }
+        }
+        var go = 1;
+        while (go == 1) {
+            if (p >= n) { go = 0; }
+            else {
+                var b = load8(base + p);
+                if (load8(base + p) == 35) { st = PP_LEXST_AT(base, p, n, st); } else { st = PP_LEXST(st, load8(base + p)); }
+                p = p + 1;
+                if (b == 10) { go = 0; }
+            }
+        }
+        ln = ln + 1;
+    }
+    return 0;
+}
+# PP_PASS's module state, reset — and whether this source has a cbt prelude (a `#@srcline` `_pp_mod_scan` honours).
+fn _pp_mod_reset(S, bl): i64 {
+    _pp_mod_cur = 0 - 1;
+    _pp_mod_l0 = 0;
+    _pp_mod_end = 0;
+    _pp_mod_lip = 0;
+    _pp_mod_lln = 1;
+    _pp_mod_ok = 0;
+    if (_pp_mod_scan(S + _SRCB, bl, 0 - 1) > 0) { _pp_mod_ok = 1; }
+    return 0;
+}
+# The raw line of offset `ip` of the main source, counted on from the last call (PP_PASS walks forward).
+fn _pp_mod_line(S, ip): i64 {
+    if (ip < _pp_mod_lip) { _pp_mod_lip = 0; _pp_mod_lln = 1; }
+    while (_pp_mod_lip < ip) {
+        if (load8(S + _SRCB + _pp_mod_lip) == 10) { _pp_mod_lln = _pp_mod_lln + 1; }
+        _pp_mod_lip = _pp_mod_lip + 1;
+    }
+    return _pp_mod_lln;
+}
+# PP_PASS at the line starting `ip` (first non-blank `dip`): a `#@module` marker honoured as `_pp_mod_scan` honours
+# it — a cbt prelude, above `#@srcline`, at column 0, past the last module's lines — opens its module: the re-anchor
+# `#@file "<path>" 1` written for it, the new `op` returned. -1 = not one (the line is copied as the comment it is).
+fn _pp_mod_open(S, out, op, ip, dip, bl): i64 {
+    if (_pp_mod_ok == 0) { return 0 - 1; }
+    if (_pp_srcline_seen == 1) { return 0 - 1; }
+    if (dip != ip) { return 0 - 1; }
+    var c = _pp_modmark(S + _SRCB, ip, bl);
+    if (c <= 0) { return 0 - 1; }
+    var ln = _pp_mod_line(S, ip);
+    if (ln <= _pp_mod_end) { return 0 - 1; }
+    var i = 0;
+    while (i < _pmk_nl) { store8(&_pp_mod_name + i, load8(S + _SRCB + _pmk_np + i)); i = i + 1; }
+    store8(&_pp_mod_name + i, 0);
+    _pp_mod_cur = ip;
+    _pp_mod_l0 = ln;
+    _pp_mod_end = ln + c;
+    return PP_REANCHOR(S, out, op, &_pp_mod_name, 1);
+}
+# 1 when PP_PASS honours the `#@srcline` at `dip`: the first, and not inside a module's lines (a module's own text
+# cannot end the prelude). 6.7.19
+fn _pp_srcline_ok(S, dip): i64 {
+    if (_pp_srcline_seen == 1) { return 0; }
+    if (_pp_mod_cur >= 0) { if (_pp_mod_line(S, dip) <= _pp_mod_end) { return 0; } }
+    return 1;
 }
 
 # Re-anchor to whichever file PP_IFDEF_PASS is currently copying from. Its input is the

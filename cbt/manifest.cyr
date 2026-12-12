@@ -37,7 +37,7 @@ fn _mf_vocab_a(i): i64 {
     if (i == 10) { return "build|test_standalone|read|-|-|-|cyrius test: each test compiles standalone, its own includes only (no [deps] stdlib prepend; bool)"; }
     if (i == 11) { return "build|modules|read|-|-|-|every compile: these files prepended before the entry"; }
     if (i == 12) { return "build|dce|read|-|CYRIUS_DCE|--dce|cyrius build: dead-code elimination (bool)"; }
-    if (i == 13) { return "build|strict|held|-|-|--strict|has had no effect since 6.3.2: a reachable undefined function is an error by default; --allow-undef downgrades it"; }
+    if (i == 13) { return "build|strict|read|-|-|--strict|cyrius build: cycc --strict, one public fn defined in two files is an error (bool)"; }
     if (i == 14) { return "build|defines|read|-|CYRIUS_DEFINES|-D|cyrius build: one #define per name"; }
     if (i == 15) { return "build|target|held|-|-|-|pass --target / --aarch64 / --win / --agnos on the command line"; }
     if (i == 16) { return "build|features|dropped|-|-|-|features are [features] + --features"; }
@@ -1661,6 +1661,7 @@ fn _cfg_resolve_build(src_arg, out_arg): i64 {
     if (_cfg_mf_str(_CK_OUTPUT, "build", "output") != 0) { return 1; }
     if (_cfg_output_refused(_cfg_val(_CK_OUTPUT)) != 0) { return 1; }
     if (_cfg_mf_bool(_CK_DCE, "build", "dce") != 0) { return 1; }
+    if (_cfg_mf_bool(_CK_STRICT, "build", "strict") != 0) { return 1; }   # 6.7.19's D6: read, no longer held
     if (_cfg_mf_strs(_CK_DEFINES, "build", "defines") != 0) { return 1; }
     if (_cfg_defines_ok(_cfg_val(_CK_DEFINES), "cyrius.cyml [build] defines") != 0) { return 1; }
     if (_cfg_mf_strs(_CK_TEST, "build", "test") != 0) { return 1; }
@@ -1700,9 +1701,10 @@ fn _cfg_resolve_build(src_arg, out_arg): i64 {
     if (src_arg != 0) { _cfg_put(_CK_ENTRY, src_arg, _CFG_ARG, "<source>"); }
     if (_cli_has("--dce") == 1) { _cfg_put(_CK_DCE, 1, _CFG_ARG, "--dce"); }
     if (out_arg != 0) { _cfg_put(_CK_OUTPUT, out_arg, _CFG_ARG, "<output>"); }
-    # `strict` is HELD (cycc --strict has had no effect since 6.3.2); the argument is still
-    # accepted and passed through, the manifest key is warned and not read, and there is no
-    # environment channel — an inert key must not look like a setting.
+    # `strict` (6.7.19's D6, the user, 2026-12-11): cycc --strict refuses one public fn defined in
+    # two files. The argument beats the manifest; there is no environment channel. From 6.6.17
+    # through 6.7.18 the key was HELD — warned and not read — because the flag did nothing.
+    # CHANGELOG [6.7.19]
     if (_cli_has("--strict") == 1) { _cfg_put(_CK_STRICT, 1, _CFG_ARG, "--strict"); }
     var defs = _cli_values("-D");
     if (vec_len(defs) > 0) { _cfg_put(_CK_DEFINES, defs, _CFG_ARG, "-D"); }
@@ -2723,7 +2725,6 @@ fn _cfg_print_row(i): i64 {
         _cfg_out(w);
     }
     _cfg_out(")");
-    if (i == _CK_STRICT) { _cfg_out("  [held: no effect since 6.3.2]"); }
     _cfg_out("\n");
     return 0;
 }
