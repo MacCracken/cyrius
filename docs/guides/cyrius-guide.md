@@ -4703,7 +4703,10 @@ value that is not an object (`null`, a number, a string, an array), or a missing
 in both decoders — every field of it, a `Vec` field's handle too, which `vec_len` faults on and `T_to_json`
 writes `[]` (6.7.19: the pairs form decoded an array of objects' first element), and a field typed with
 a struct no `#derive(Serialize)` / `#derive(Deserialize)` above it registered (an accessors-only
-struct among them) is skipped. The scanner walks every value it does not
+struct among them) is skipped by the scanner. The pairs form decodes an object there through that
+type's own `<type>_from_json`, and `T_to_json` writes the field through its `<type>_to_json`: a
+program that calls either codec defines them by hand, or its build is refused naming the missing
+one (`undefined function 'q_from_json' (reachable call site)`). The scanner walks every value it does not
 take — that one, an unknown key's — WHOLE, string- and depth-aware, so an object, an array or a
 string holding `,` / `}` never derails it. Through 6.7.10 both skipped to the first `,` or `}` at
 any depth: the nested field stayed 0, the inner object's keys were read as the outer struct's (an
