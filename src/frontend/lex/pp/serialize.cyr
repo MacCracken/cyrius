@@ -344,9 +344,9 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
                     op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
                     op = op + PP_EMIT_STR(out, op, ", _cy_vecdec_");
                     if (_vk_p == 200) { op = op + PP_EMIT_STR(out, op, "f64"); } else { op = op + PP_EMIT_STR(out, op, "int"); }
-                    op = op + PP_EMIT_STR(out, op, "(str_data(v))); } else { store64(ptr + ");
-                    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
-                    op = op + PP_EMIT_STR(out, op, ", vec_new()); }\n");
+                    op = op + PP_EMIT_STR(out, op, "(str_data(v))); } else { ");
+                    op = PP_DVEC_EMPTY(out, op, "_ev", fi, load64(S + 0x200000 + fi * 8));
+                    op = op + PP_EMIT_STR(out, op, " }\n");
                 }
             } else { if (fj_f64 > 0) {
                     op = PP_DFLT_PAIRS(out, op, fj_f64, load64(S + 0x200000 + fi * 8));
@@ -506,9 +506,9 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
                     op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
                     op = op + PP_EMIT_STR(out, op, ", _cy_vecdec_");
                     if (_vk_s == 200) { op = op + PP_EMIT_STR(out, op, "f64"); } else { op = op + PP_EMIT_STR(out, op, "int"); }
-                    op = op + PP_EMIT_STR(out, op, "(json + _p)); } else { store64(ptr + ");
-                    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
-                    op = op + PP_EMIT_STR(out, op, ", vec_new()); }\n");
+                    op = op + PP_EMIT_STR(out, op, "(json + _p)); } else { ");
+                    op = PP_DVEC_EMPTY(out, op, "_ev", fi, load64(S + 0x200000 + fi * 8));
+                    op = op + PP_EMIT_STR(out, op, " }\n");
                 }
             } else { if (fjf > 0) {
                     op = PP_DFLT_SCAN(out, op, fjf, load64(S + 0x200000 + fi * 8));
@@ -565,7 +565,9 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     }
     # Skip an unknown key's value WHOLE (6.7.11: it stopped at the first `,` / `}`, at any depth).
     op = op + PP_EMIT_STR(out, op, "else { _p = _cy_json_skipval(json, _p); }\n");
-    op = op + PP_EMIT_STR(out, op, "} else { _p = _p + 1; }\n}\nreturn ptr;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "} else { _p = _p + 1; }\n}\n");
+    op = PP_DVEC_MISSING_SCAN(S, out, op, field_count);
+    op = op + PP_EMIT_STR(out, op, "return ptr;\n}\n");
     return op;
 }
 
@@ -695,9 +697,45 @@ fn PP_DVECS_PAIRS(S, out, op, fi): i64 {
     op = op + PP_EMIT_STR(out, op, "if (v != 0 && str_len(v) > 0 && load8(str_data(v)) == 91");
     op = op + PP_EMIT_STR(out, op, " && load8(str_data(v) - 1) != 34) { json = str_data(v); _p = 0;\n");
     op = PP_DVECS_SCAN(S, out, op, fi);
-    op = op + PP_EMIT_STR(out, op, "} else { store64(ptr + ");
-    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
-    op = op + PP_EMIT_STR(out, op, ", vec_new()); }\n");
+    op = op + PP_EMIT_STR(out, op, "} else { ");
+    op = PP_DVEC_EMPTY(out, op, "_ev", fi, load64(S + 0x200000 + fi * 8));
+    op = op + PP_EMIT_STR(out, op, " }\n");
+    return op;
+}
+# ⛔ 6.7.19 — A `Vec` FIELD'S EMPTY VEC, stored at `ptr + off` through the local `<pfx><fi>`: a missing key's (both
+# decoders) and a value's that is no array. A refused `vec_new()` is the reader's failure return, 0, as a refused
+# struct allocation is (6.7.19's a6); the 0 was stored, a handle `vec_len` faults on. CHANGELOG [6.7.19]
+fn PP_DVEC_EMPTY(out, op, pfx, fi, off): i64 {
+    op = op + PP_EMIT_STR(out, op, "var ");
+    op = op + PP_EMIT_STR(out, op, pfx);
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = vec_new(); if (");
+    op = op + PP_EMIT_STR(out, op, pfx);
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 0) { return 0; } store64(ptr + ");
+    op = op + PP_EMIT_INT(out, op, off);
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = op + PP_EMIT_STR(out, op, pfx);
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, ");");
+    return op;
+}
+# ⛔ 6.7.19 — THE SCANNER'S MISSING `Vec` KEY IS AN EMPTY VEC, as the pairs form's (6.7.19's a9: the two decoders
+# agree). The scanner stores a `Vec` field only in the arm of a key it reads, so a key the document lacks left the
+# memset's 0, which `vec_len` faulted on (both wrote it back `[]`). After the scan, a 0 handle is a key never read
+# (every `Vec` arm stores a vec), and gets one (PP_DVEC_EMPTY). CHANGELOG [6.7.19]
+fn PP_DVEC_MISSING_SCAN(S, out, op, field_count): i64 {
+    var i = 0;
+    while (i < field_count) {
+        if (_pp_vec_ok(_pp_vec_elem(S, S + 0x1FE000 + i * 32)) == 1) {
+            op = op + PP_EMIT_STR(out, op, "if (load64(ptr + ");
+            op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + i * 8));
+            op = op + PP_EMIT_STR(out, op, ") == 0) { ");
+            op = PP_DVEC_EMPTY(out, op, "_mv", i, load64(S + 0x200000 + i * 8));
+            op = op + PP_EMIT_STR(out, op, " }\n");
+        }
+        i = i + 1;
+    }
     return op;
 }
 # The pairs form's scratch, each declared only when a field needs it: `json` / `_p` for PP_DVECS_PAIRS (a

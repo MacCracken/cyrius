@@ -4619,11 +4619,13 @@ generates `T_to_json(p, sb)`, which appends the struct at `p` to a `str_builder`
 and two decoders that each return a newly `alloc`'d `T` filled from a document: the scanner
 `T_from_json_str(text)` over the JSON text, and the pairs form `T_from_json(pairs)` over
 `bayan_json_parse(..)`'s result. Both zero the struct first, so a key the document lacks leaves its
-field 0 — but a `Vec` field, which the pairs form gives an empty vec. Through 6.7.18 the pairs form
-left a missing key's field as allocated (6.7.19's `alloc_push` scopes made that visible: a reset
-arena hands its old bytes back, and a missing `Str` came back a wild pointer). Both return 0 when
-the struct's own allocation, or a nested struct field's, is refused (6.7.19; each wrote through the
-0 and faulted). It needs `lib/bayan.cyr` in scope.
+field 0 — but a `Vec` field, which both give an empty vec (6.7.19; at the top, inside a nested object
+and inside a `Vec<struct>` element alike). Through 6.7.18 the scanner left a missing `Vec` key's field
+0, which `vec_len` faulted on (both wrote it back `[]`, as they still do), and the pairs form left a
+missing key's field as allocated (6.7.19's `alloc_push` scopes made that visible: a reset arena hands
+its old bytes back, and a missing `Str` came back a wild pointer). Both return 0 when the struct's
+own allocation, a nested struct field's, or a `Vec` field's empty vec is refused (6.7.19; each wrote
+through the 0 and faulted, or stored it). It needs `lib/bayan.cyr` in scope.
 
 ```cyrius
 include "lib/bayan.cyr"
@@ -4714,7 +4716,8 @@ object or inside a `Vec<struct>` element alike: every scan stops at the NUL. Thr
 scan walked on to the next `"` anywhere in memory, so `{"k` returned fields read out of the next
 allocation, or faulted at a page end; an inner object or element cut off in a key came back as a
 field left 0 or a 0 element (which `T_to_json` then faulted on). Any other truncated document decodes
-as far as it goes, and a well-formed object with unknown keys is a success with every missing field 0.
+as far as it goes, and a well-formed object with unknown keys is a success with every missing field 0
+(a `Vec` field, an empty vec).
 In a `Vec<struct>` array, an element that is not an object is walked whole and skipped, and so is a
 stray `}` — the array does not close early, and the next whole element still decodes. Through 6.7.18
 a `}` at element position (`[}]`, `[1}]`, an element that lost its `{`) spun the decoder forever.
