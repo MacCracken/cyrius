@@ -87,22 +87,19 @@ fn argc() {
     return count;
 }
 
-# Pointer to the nth NUL-terminated argument (n=0 = program path), or 0 when n is negative or not
-# below argc(). (Identical to the Linux branch, whose comment has the why: argv(argc()) was a
-# pointer one past the blob. CHANGELOG [6.7.19])
+# Pointer to the nth NUL-terminated argument (n=0 = program path).
+# (Identical to the Linux branch.)
 fn argv(n) {
     var base = _args_base;
     if (base == 0) { return 0; }
-    if (n < 0) { return 0; }
     var blen = _args_len;
     var count: i64 = 0;
-    var start: i64 = 0;
     var i: i64 = 0;
+    if (n == 0) { return base; }
     while (i < blen) {
         if (load8(base + i) == 0) {
-            if (count == n) { return base + start; }
             count = count + 1;
-            start = i + 1;
+            if (count == n) { return base + i + 1; }
         }
         i = i + 1;
     }

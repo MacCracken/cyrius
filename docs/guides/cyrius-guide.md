@@ -10187,10 +10187,7 @@ reset `argc()` counted the zeroed bytes and `argv(n)` read whatever the heap's n
 A **cx** guest has no arguments (cxvm passes none; `cyrius run prog.cyx` refuses them):
 `args_init()` answers 0, `argc()` is 0 and `argv(n)` is 0 for every n (6.7.19). Before 6.7.19
 `lib/args.cyr` had no cx arm, and cycc_cx refused any program calling the three ("undefined
-function(s) called (cx backend)"). Past the last argument `argv(n)` is 0 on every target —
-`argv(argc())` included, as C's `argv[argc]` is NULL (6.7.19: on Linux and Windows it answered a
-pointer one past the argument blob, an empty string, so a `while (argv(i) != 0)` walk counted one
-argument more there than on macOS).
+function(s) called (cx backend)").
 
 ### Example: Directory Listing and File I/O
 
