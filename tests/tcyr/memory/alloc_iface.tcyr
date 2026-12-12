@@ -77,6 +77,17 @@ assert_eq(load8(p3 + 15), 115, "byte 15 of grown alloc preserved");
 # 6.6.20 (DEAD-09): every realloc entry copies through the one _alloc_copy_min — min(old,
 # new) bytes, nothing from a 0 old_ptr. Pinned on each allocator that uses it.
 test_group("realloc_via copies min(old, new) on bump / arena / test allocators");
+#ifdef CYRIUS_POISON
+# 1 when byte `b` past a shrunk block was written. Under CYRIUS_POISON the bytes past an armed
+# block are its trailing redzone, the fill — an arena's blocks everywhere, alloc()'s on Linux,
+# macOS and Windows; on cx / agnos alloc() is not instrumented and they are the 0 of plain heap.
+# Either is untouched; the copy-old_size mutant writes 15..38, neither. CHANGELOG [6.7.19]
+fn _rr_written(b): i64 {
+    if (b == 0) { return 0; }
+    if (b == poison_fill()) { return 0; }
+    return 1;
+}
+#endif
 var rr_als = vec_new();
 vec_push(rr_als, b1);
 vec_push(rr_als, arena_allocator(4096));
@@ -99,7 +110,11 @@ while (rr < 3) {
     var rpast = 0;
     rk = 8;
     while (rk < 32) {
+        #ifdef CYRIUS_POISON
+        rpast = rpast + _rr_written(load8(rshr + rk));
+        #else
         if (load8(rshr + rk) != 0) { rpast = rpast + 1; }
+        #endif
         rk = rk + 1;
     }
     assert_eq(rpast, 0, "shrink: nothing past new_size is written (the copy is min(old, new))");
@@ -133,7 +148,14 @@ assert(ap2 != 0, "post-reset alloc succeeds");
 # pre-reset). Don't assert exact equality since the arena alignment
 # might shift; instead verify ap2 != ap1's leaked address by checking
 # they have the same parent arena (same low bits modulo cap).
+# Under CYRIUS_POISON an arena never re-issues an address after a reset (each request is its own
+# redzoned block, quarantined by the reset — the guide's "Arenas under poison"), so the row there
+# is the opposite identity. CHANGELOG [6.7.19]
+#ifdef CYRIUS_POISON
+assert(ap2 != ap1, "CYRIUS_POISON: post-reset alloc is a fresh block, never the quarantined one");
+#else
 assert(ap2 == ap1, "post-reset alloc returned to arena base");
+#endif
 
 # ---- test_allocator behavior ----
 
