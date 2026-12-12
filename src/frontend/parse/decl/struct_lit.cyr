@@ -112,10 +112,13 @@ var _slit_tup = 0;
 # it — a kernel build's too. `P { 3 4 }` and `P { b: 1 a: 2 }` compiled, the values landing where the commas put them
 # (issues/archived/2026-10-16-struct-literal-elements-need-no-comma.md). A `;` / `)` / `]` / end of file after an element is
 # an unclosed literal, left to its own "expected '}'". CHANGELOG [6.7.15]
+# 6.7.19: a `#` attribute there (`P { g(n) #deprecated + 1, 2 }`) opens no element: "unexpected #deprecated", at it,
+# as in any other expression. CHANGELOG [6.7.19]
 fn _slit_sep(S): i64 {
     var t = PEEKT(S);
     if (t == 31) { STI(S, GTI(S) + 1); return 0; }
     if (t == 14 || t == 11 || t == 5 || t == 12 || t == 29) { return 0; }
+    if (TOKNAME_ATTR(t) != 0) { ERR(S); return 0; }
     if (_slit_tup == 1) {
         ERR_MSG(S, "expected ',' between tuple literal elements", 43);
         return 0;

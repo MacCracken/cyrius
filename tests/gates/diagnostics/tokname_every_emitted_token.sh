@@ -22,6 +22,17 @@
 #           #deprecated(..)` "expected ';', got '('" (`1?` taken), D3 a zone `var g = 1` before `#deprecated(..)` fn
 #           "'?' propagation operator only valid inside a fn body" at its `(`, D4 a type position "got '?'". Each
 #           names `#deprecated` at its own column now; D5 `f()?` is still the operator (compiles and runs).
+#           6.7.19 (polish F4) — WHERE A `?` COULD SIT, AND IN A LITERAL. D6 `var s = g(n) #deprecated + 3;` (g returns
+#           `Ok(n)`; 6.7.18 built it as `g(n)? + 3`) was refused first "a `: stack` enum returns two values — bind
+#           both" at the declaration: the lossy-pair refusals look for a `?` right after the value's call
+#           (`_call_is_propagated`) and fired before the parse met the stray attribute. A `#deprecated` there now
+#           spares the call (`_q_slot_tok`) and the parse names it: D6 the filed shape, D7 `s = ..`, D8 a field, D9 an
+#           element, D10 `*p`, D11 `+=`, D12 an argument (`store64(&buf, g(n) #deprecated + 3)`), D13 a wrap, D14
+#           `#deprecated("m")`, D15 the declaration zone. D16-D19: a struct / tuple literal's separator
+#           (`_slit_sep`) called an attribute "expected ',' between struct literal elements" — an attribute opens no
+#           element: "unexpected #deprecated" (D16 after a pair call, D17 positional and named, D18 a tuple) and
+#           "unexpected #assert" (D19, the zone). D20-D22 (named before, kept): after a plain call, before a binary
+#           operator, inside a call's arguments.
 #
 # MEASURED (6.7.17): on the parent (no TOKNAME_ATTR) axis 1 is RED naming 107 109 110 122 125 126 127 133
 # 163, axis 2 RED on the nine attribute rows.
@@ -29,6 +40,9 @@
 # MEASURED (6.7.19): on the parent (`#deprecated` = 124) axis 2 RED on the `#deprecated` row ("got '?'") and axis 3
 # RED D1-D4. MUTATION: TOKNAME_ATTR's `#deprecated` arm removed -> axis 1 RED naming 174, the axis 2 row and D1-D4
 # RED ("unknown").
+# MEASURED (6.7.19, polish F4): on the parent D6-D15 RED (the "bind both" refusal first), D16 too, D17-D19 RED
+# ("expected ',' between struct / tuple literal elements"). MUTATIONS: `_q_slot_tok`'s 174 arm removed -> D6-D16 RED;
+# `_slit_sep`'s attribute line removed -> D16-D19 RED.
 # MUTATION (measured, 6.7.14): TOKNAME_OP removed (the fn and TOKNAME's call) -> axis 1 RED naming
 # the 24 numbers, axis 2 RED on 24 of 25 rows (all but `>>>`, named since 6.7.5).
 set -u
@@ -97,13 +111,81 @@ fn f(): i64 { return 2; }
 syscall(60, f());' "error:<source>:2:1: expected ';', got #deprecated"
 drow D4 'var x: #deprecated("m") = 1;
 syscall(60, 3);' "error:<source>:1:8: expected a type for variable 'x', got #deprecated"
+RH='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/result.cyr"'
+PH="$RH"'
+struct P { a; b; }
+var buf[16];
+alloc_init();
+fn g(n) { return Ok(n); }
+fn k(n) { return n; }
+fn f(a, b) { return a + b; }'
+drow D6 "$RH"'
+alloc_init();
+fn g(n) { return Ok(n); }
+fn h(n) {
+    var s = g(n) #deprecated + 3;
+    return Ok(s);
+}
+var t, v = h(4);
+syscall(60, v);' "error:<source>:7:18: expected ';', got #deprecated"
+drow D7 "$PH"'
+fn h(n) { var s = 0; s = g(n) #deprecated + 3; return Ok(s); }
+var t, v = h(4); syscall(60, v);' "error:<source>:10:31: expected ';', got #deprecated"
+drow D8 "$PH"'
+fn h(n) { var p: P; p.a = g(n) #deprecated + 3; return Ok(p.a); }
+var t, v = h(4); syscall(60, v);' "error:<source>:10:32: expected ';', got #deprecated"
+drow D9 "$PH"'
+fn h(n) { var a: i64[4]; a[0] = g(n) #deprecated + 3; return Ok(a[0]); }
+var t, v = h(4); syscall(60, v);' "error:<source>:10:38: expected ';', got #deprecated"
+drow D10 "$PH"'
+fn h(n) { var p = &buf; *p = g(n) #deprecated + 3; return Ok(0); }
+var t, v = h(4); syscall(60, v);' "error:<source>:10:35: expected ';', got #deprecated"
+drow D11 "$PH"'
+fn h(n) { var s = 0; s += g(n) #deprecated + 3; return Ok(s); }
+var t, v = h(4); syscall(60, v);' "error:<source>:10:32: expected ';', got #deprecated"
+drow D12 "$PH"'
+fn h(n) { store64(&buf, g(n) #deprecated + 3); return Ok(0); }
+var t, v = h(4); syscall(60, v);' "error:<source>:10:30: expected ')', got #deprecated"
+drow D13 "$PH"'
+fn h(n) { var s = (g(n) #deprecated + 3); return Ok(s); }
+var t, v = h(4); syscall(60, v);' "error:<source>:10:25: expected ')', got #deprecated"
+drow D14 "$PH"'
+fn h(n) { var s = g(n) #deprecated("m") + 3; return Ok(s); }
+var t, v = h(4); syscall(60, v);' "error:<source>:10:24: expected ';', got #deprecated"
+drow D15 "$RH"'
+fn g(n) { return Ok(n); }
+var q = g(1) #deprecated + 3;
+syscall(60, 0);' "error:<source>:5:14: expected ';', got #deprecated"
+drow D16 "$PH"'
+fn h(n) { var p = P { g(n) #deprecated + 1, 2 }; return Ok(p.a); }
+var t, v = h(4); syscall(60, v);' 'error:<source>:10:28: unexpected #deprecated'
+drow D17 'struct P { a; b; }
+fn h(): i64 { var p = P { 1 #deprecated 2 }; var q = P { a: 1 #deprecated b: 2 }; return p.a + q.b; }
+syscall(60, h());' 'error:<source>:2:29: unexpected #deprecated
+error:<source>:2:63: unexpected #deprecated'
+drow D18 'fn h(): i64 { var t = (1, 2 #deprecated 3); return 0; }
+syscall(60, h());' 'error:<source>:1:29: unexpected #deprecated'
+drow D19 'struct P { a; b; }
+var p = P { 1 #assert 2 };
+syscall(60, p.a);' 'error:<source>:2:15: unexpected #assert'
+drow D20 "$PH"'
+fn h(n) { var s = k(n) #deprecated + 3; return s; }
+syscall(60, h(4));' "error:<source>:10:24: expected ';', got #deprecated"
+drow D21 "$PH"'
+fn h(n) { var s = f(1 #deprecated + 2, 3); return s; }
+syscall(60, h(4));' "error:<source>:10:23: expected ')', got #deprecated"
+drow D22 "$PH"'
+fn h(n) { var s = 1 #deprecated + 3; return s; }
+syscall(60, h(4));' "error:<source>:10:21: expected ';', got #deprecated"
 rows=$((rows + 1))
 printf 'include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/result.cyr"\nalloc_init();\nfn sd(n, d) { if (d == 0) { return Err(99); } return Ok(n / d); }\nfn ch(a, b) { var x = sd(a, b)?; return Ok(x + 2); }\nvar t, v = ch(10, 2);\nsyscall(60, v);\n' > "$D/q.cyr"
 rc=0; "$CC" < "$D/q.cyr" > "$D/q" 2> "$D/qe" || rc=$?
 if [ "$rc" -ne 0 ] || [ ! -s "$D/q" ]; then bad "A3 D5: \`g()?\` refused: $(grep '^error' "$D/qe" | head -2 | tr '\n' '|')"
 else chmod +x "$D/q"; xr=0; "$D/q" > /dev/null 2>&1 || xr=$?; [ "$xr" -eq 7 ] || bad "A3 D5: \`g()?\` ran to $xr, want 7"; fi
-[ "$rows" -ge 42 ] || bad "only $rows rows ran"
+[ "$rows" -ge 59 ] || bad "only $rows rows ran"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL tokname_every_emitted_token: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS tokname_every_emitted_token: $rows rows — all $ne token numbers the lexer emits have a name, and the 25 operator / literal rows and the ten attribute rows name their token (never 'got unknown'), and \`#deprecated\` is never \`?\`"
+echo "PASS tokname_every_emitted_token: $rows rows — all $ne token numbers the lexer emits have a name, and the 25 operator / literal rows and the ten attribute rows name their token (never 'got unknown'), and \`#deprecated\` is never \`?\` and is named where a \`?\` could sit and in a literal"
 exit 0

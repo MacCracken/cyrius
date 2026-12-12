@@ -1546,7 +1546,8 @@ The elements are separated by commas; a trailing comma is allowed (`Point { 10, 
 comma is one error at the second element, in either form and every position (6.7.15, the user's
 decision D1 (a), 2026-10-18): `var q = Point { 10 20 };` and `var q = Point { y: 20 x: 10 };` are
 `expected ',' between struct literal elements`. ⚠ Through 6.7.14 both compiled, the values landing
-where the commas would have put them. A tuple literal's missing comma is the same one error, named for
+where the commas would have put them. An attribute word there opens no element: `Point { 10 #deprecated 20 }`
+is `unexpected #deprecated` (6.7.19; it was called a missing comma). A tuple literal's missing comma is the same one error, named for
 the tuple: `var t = (1, 2 3);` is `expected ',' between tuple literal elements` (6.7.16; 6.7.15 said
 "struct literal"). A positional literal sets every leaf: one short of a field (`Point { 10 }`, `Rect { 0, 0 }`) is
 `missing struct field in initializer` at its `}`, as the named form short of one is (6.7.16; through 6.7.15
@@ -5615,7 +5616,9 @@ fn sha1_init() { ... }
 level (`fn();`); assignment, `return fn();`, and arg-passing use sites are
 unaffected. `#deprecated("reason")` requires a string argument and warns
 at every call site (unlike `#must_use`'s discard-only); a bare `#deprecated`
-is refused by name. These attributes (and `#pure`/`#io`/`#alloc`) warn the
+is refused by name, and so is one inside an expression, at its own token: `var s = g(n) #deprecated + 3;`
+is `expected ';', got #deprecated` even where `g` returns a `: stack` pair (6.7.19). ⚠ Through 6.7.18
+`#deprecated` shared `?`'s token, so that line built as `g(n)? + 3`. These attributes (and `#pure`/`#io`/`#alloc`) warn the
 same way on every target and whether they sit before or after the first
 top-level statement — before 6.6.9 only x86_64 honoured them ahead of it.
 A top-level `#assert` is a declaration-phase directive, on one line or
