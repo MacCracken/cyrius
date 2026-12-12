@@ -118,6 +118,10 @@
 #     through `grep -v '^[[:space:]]*$' allow | sort` (the PASSING case, rc 1); a refusal row's build
 #     `env … "$T/$4" …; rc=$?` (rc 1 at the first refusal). Each stopped with no verdict line; each is
 #     `X=0; cmd || X=$?` / `|| true` now, and the RED path's `grep -m2 '^error' | sed` too.
+#   * fmt_continuation_contract.sh (6.7.19, met running the polish lane's gates) — axis 5's `sec=$(audit_fmt …)`
+#     piped `cyrius audit` into awk: audit exits 1 when any stage fails (by design on these scratch projects),
+#     pipefail made that the assignment's status, and the gate stopped at its first shape with no verdict (rc 1,
+#     the same at the lane base 5732d8515). `{ ( … audit ) || true; } | awk` now.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -168,6 +172,7 @@
 # rc (measured all nineteen at once in a scratch root).
 # 6.7.19: the four 6.7.19 gates at their pre-fix text (the lane base 9bbe2b32f, run directly as
 # `bash -eo pipefail <gate>`) -> rc 42 / 1 / 1 / 1 with no verdict line: axis 2 reads each STOPPED.
+# 6.7.19: fmt_continuation_contract.sh at its pre-fix text -> RED here (axis 2 STOPPED, rc 1).
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -230,7 +235,8 @@ tests/gates/codegen/simd_param_inline_reach.sh
 tests/gates/memory/alloc_reset_default_allocator.sh
 tests/gates/memory/freelist_agnos_mmap.sh
 tests/gates/codegen/emitelf_obj_scratch_derived.sh
-tests/gates/platform/object_mode_non_elf_refused.sh"
+tests/gates/platform/object_mode_non_elf_refused.sh
+tests/gates/toolchain/fmt_continuation_contract.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }

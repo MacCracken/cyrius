@@ -83,7 +83,10 @@ fi
 # (cyim 1.11.0, the filed repro below). The contract stays; audit now asks `cyrfmt --check`.
 # Mutation: lib/audit_walk.cyr back on the byte compare -> axis 5 rows x and a8 RED.
 audit_fmt() {   # $1 project dir -> the audit's fmt section on stdout
-    ( cd "$1" && cyrius audit 2>&1 ) | awk '/── fmt ──/ { on = 1; next } /── lint ──/ { on = 0 } on'
+    # audit's own rc is not this axis's verdict (another stage may fail): read bare, it failed the pipeline
+    # under `bash -eo pipefail` and ended the gate at its first shape with no verdict (6.7.19).
+    { ( cd "$1" && cyrius audit 2>&1 ) || true; } \
+      | awk '/── fmt ──/ { on = 1; next } /── lint ──/ { on = 0 } on'
 }
 mkp() {   # $1 dir, $2 the src/main.cyr content source
     mkdir -p "$1/src"
