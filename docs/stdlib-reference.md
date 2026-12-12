@@ -209,10 +209,10 @@ File I/O wrappers around Linux syscalls.
 |----------|-----------|-------------|
 | `file_open` | `file_open(path, flags, mode) → fd` | Open file (legacy int-return) |
 | `file_close` | `file_close(fd)` | Close file |
-| `file_read` | `file_read(fd, buf, len) → n` | Read bytes |
-| `file_write` | `file_write(fd, buf, len) → n` | Write bytes |
-| `file_read_all` | `file_read_all(path, buf, max) → n` | Read entire file |
-| `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file |
+| `file_read` | `file_read(fd, buf, len) → n` | Read bytes: ONE request, as asked — on macOS a `len` over INT_MAX is -22, on Windows one of 4 GiB or more is cut mod 2^32 (the `*_all` helpers split it) |
+| `file_write` | `file_write(fd, buf, len) → n` | Write bytes: one request, as `file_read` |
+| `file_read_all` | `file_read_all(path, buf, max) → n` | Read entire file. Each request is at most 1 GiB, so any `max` works on every target (6.7.19: over INT_MAX it was -22 on macOS, and a `max` of 2^32 read as an empty file on Windows); the same for `file_read_all_r` and `file_read_whole*` |
+| `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file, at most 1 GiB per request (6.7.19: over INT_MAX it was -22 on macOS); the same for `file_write_all_r`, `file_write_atomic`, `file_replace_atomic` and `file_append_locked` |
 | `file_exists` | `file_exists(path) → 0/1` | Check if file exists |
 | `getenv` | `getenv(name) → cstr/0` | Look up an environment variable |
 | `print` | `print(msg, len)` | Write to stdout |
@@ -292,7 +292,7 @@ Formatting and printing utilities. Includes: string, vec.
 
 ### args.cyr
 
-CLI argument parsing via /proc/self/cmdline. Includes: syscalls + alloc on Linux, alloc + string on agnos, and the per-OS `args_*` peer elsewhere.
+CLI argument parsing via /proc/self/cmdline. Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -639,6 +639,11 @@ Process management with Result returns.
 | `exec_capture` | `exec_capture(args, buf, len) → n` | Capture stdout (cstr argv vec); the exit status is discarded |
 | `exec_capture_status` | `exec_capture_status(args, buf, len, st) → n` | Capture stdout AND report the end: `st[0]` = exit code / 128+sig / -2 deadline kill / -1 nothing ran or the end was never observed (e.g. an inherited SIGCHLD = SIG_IGN), `st[1]` = 1 on a signal death (6.6.7). Use it whenever a failed run must not read as short output |
 
+**Any capture length (6.7.19).** The capture reads ask for at most 1 GiB each, so `len` may be any size. Before,
+a `len` over INT_MAX captured nothing on macOS (Darwin refuses the one read, and the child then died of the SIGPIPE
+that caused) and a `len` of 2^32 captured nothing on Windows (ReadFile's DWORD count wrapped to 0). lib/regression.cyr's
+`regression_exec_capture_status` / `regression_pipe_read_all` / `regression_pipe_write_all` are the same.
+
 **The child's signal state (6.7.9).** Every child these verbs start on Linux and macOS (`run`, `run_capture`,
 `spawn`, `exec_*`, `exec_cmd`) begins with SIGPIPE and SIGXFSZ at `SIG_DFL` and, on Linux, an empty signal mask —
 not its parent's ignores and blocked set, which would otherwise survive fork and `execve`. Every other ignore (a
@@ -675,7 +680,7 @@ the sandhi fold) depend on that.
 | `sock_accept` | `sock_accept(fd) → Result<client_fd, errno>` | Accept. The accepted socket is BLOCKING on every target, whatever the listener's mode (6.6.16: Windows and macOS used to inherit a non-blocking listener's mode; Linux never did) — call `sock_set_nonblocking` on it if you want it non-blocking |
 | `sock_connect` | `sock_connect(fd, addr, port) → Result<0, errno>` | Connect |
 | `net_connect_nb` / `net_connect_nb6` / `net_connect_sa_nb` | `(fd, addr, port, timeout_ms)` · `(fd, addr16, port, timeout_ms)` · `(fd, sa, salen, timeout_ms) → 0/-1/-2` | Connect, waiting at most `timeout_ms` (0: one look; < 0 or above 10^12: no limit): `_NET_CONN_NB_OK` 0, `_NET_CONN_NB_ERR` -1 (refused, unreachable, a failed fcntl / getsockopt), `_NET_CONN_NB_TIMEOUT` -2; the socket is left blocking. A signal handler that interrupts the wait (-EINTR) does not end it: it waits again for what is left, and a `timeout_ms` above INT_MAX is no longer cut to its low 32 bits (6.7.19). agnos: v4 only, `timeout_ms` advisory |
-| `sock_send` / `sock_recv` | `(fd, buf, len) → Result<n, errno>` | Send/receive. A peer that reset the connection is `Err(EPIPE)` / `Err(ECONNRESET)`, never SIGPIPE — the same for `sock_send_all` (`-EPIPE` / `-ECONNRESET`) and `sock_send_a` (6.6.16: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS; `write(2)` for an fd that is not a socket) |
+| `sock_send` / `sock_recv` | `(fd, buf, len) → Result<n, errno>` | Send/receive. A peer that reset the connection is `Err(EPIPE)` / `Err(ECONNRESET)`, never SIGPIPE — the same for `sock_send_all` (`-EPIPE` / `-ECONNRESET`) and `sock_send_a` (6.6.16: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS; `write(2)` for an fd that is not a socket). One call asks the kernel for at most 1 GiB, so a `len` over that is a short count on every target (6.7.19: macOS refused one over INT_MAX with `EINVAL`, and real Windows a send of INT_MAX bytes with `WSAENOBUFS`); `sock_send_all` loops. `async_send` / `async_recv` / `async_relay_once` take the same cap |
 | `sock_close` / `sock_shutdown` | `(fd, [how]) → int` | Bare int — no Err variant since failure on a valid fd is essentially impossible |
 | `net_parse_ipv4` | `net_parse_ipv4(s) → addr \| -1` | Strict dotted-quad literal → packed network-byte-order address (the `sock_connect` form). Leading zeros refused (v6.6.9) |
 | `net_resolve_ipv4` | `net_resolve_ipv4(host) → addr \| -1` | Literal, then `localhost` / `*.localhost` (always 127.0.0.1), then `/etc/hosts`, then one DNS A query to the first IPv4 `nameserver` in `/etc/resolv.conf` (127.0.0.1 if none). IPv4 only, no `search` domains (v6.6.9) |
@@ -738,11 +743,12 @@ Pure-cyrius ELF shared-object loader (no libc, no dlopen).
 ### regex.cyr
 
 Glob matching, string search/replace, **and** a Thompson-NFA / Pike regex
-engine (v5.7.18). `private`-by-default since v6.5.0: 41 of its 52 fns are
+engine (v5.7.18). `private`-by-default since v6.5.0: 44 of its 55 fns are
 `_re_*` implementation detail and calling one from outside the file is now a
 diagnostic. The 11 `public` fns below are the whole API surface.
 (`lib/niyama.cyr` is the separate 5-engine regex fold — see
 [ecosystem.md](ecosystem.md); this module is the stdlib primitive.)
+Includes: alloc, string, str, vec, and mmap (6.7.19).
 
 **Glob + search/replace:**
 
@@ -764,6 +770,12 @@ diagnostic. The 11 `public` fns below are the whole API surface.
 | `regex_search_at` | `regex_search_at(nfa, s, len, from) → start/-1` | As `regex_search`, starting at `from` |
 | `regex_group_start` | `regex_group_start(nfa, n) → off/-1` | Capture-group `n` start (group 0 = whole match; `n` 0–9) |
 | `regex_group_end` | `regex_group_end(nfa, n) → off/-1` | Capture-group `n` end |
+
+The matcher's own state (two thread lists and a generation table, about 1.4 MB, set up by the
+first match) survives `alloc_reset()` (6.7.19): it is three private mappings, each bounded by
+`ALLOC_MAX`; on cx and agnos, which have none, it is heap and is taken again after a reset. Only
+the NFA `regex_compile` returned is the caller's heap, invalidated by a reset like any other
+allocation.
 
 ---
 
@@ -996,7 +1008,7 @@ OS thread creation and synchronization: clone + futex on Linux, where each threa
 |----------|-----------|-------------|
 | `thread_create` | `thread_create(fp, arg) → ptr` | Create and spawn a thread running `fn(arg)`; returns thread struct pointer or 0 on failure |
 | `thread_create_detached` | `thread_create_detached(fp, arg) → 1/0` | v6.5.8 — spawn a thread nobody joins; the child releases its own stack + TLS on exit. **Returns a boolean, not a handle, deliberately** — a handle would invite `thread_join`, whose `munmap_stack` would double-unmap a range the child already released. Fixes the leak that degraded a thread-per-request server to `thread_create` returning 0 after ~65 K spawns (`vm.max_map_count`) |
-| `thread_join` | `thread_join(t) → 0/-1` | Block until thread completes; frees its stack |
+| `thread_join` | `thread_join(t) → 0/-1` | Block until thread completes; frees its stack. On Linux the handle and the thread's TLS block live in that mapping too (6.7.19), so join frees them and the handle is gone after it |
 | `thread_is_done` | `thread_is_done(t) → 1/0/-1` | v6.5.8 — non-blocking "has it finished?" on a `thread_create` handle (-1 if null). Enables the reaper shape — poll while running, join once it returns 1. ⛔ **Valid only BEFORE `thread_join`**: join consumes the handle (on Windows it `CloseHandle`s it), so a post-join query inspects a closed handle and reports "not done". A detached thread has no handle by design |
 | `gettid` | `gettid() → i64` | Get current thread ID |
 | `mmap_stack` | `mmap_stack(size) → ptr` | Allocate thread stack via mmap (returns base or MAP_FAILED) |
@@ -1038,7 +1050,10 @@ block hangs off the CPU thread-pointer register (`%fs` on x86_64, `TPIDR_EL0` on
 worker gets a fresh one at clone time; Windows uses the Win32 TLS API (one TlsAlloc index, a block
 per thread); macOS owns its thread-pointer register, so each real thread's block is found through
 a `TPIDRRO_EL0`-keyed registry on arm64 (v6.5.44) and the gs base on x86 (6.6.19); agnos and cx,
-both single-threaded, keep one process-global array. Includes: syscalls, alloc, atomic.
+both single-threaded, keep one process-global array. Includes: syscalls, alloc, atomic, mmap.
+The Linux block `thread_local_init` installs and the Windows blocks are private mappings, never the
+bump heap, so a slot keeps its value across `alloc_reset()` (6.7.19; until then a reset handed the
+block to the program's next allocation).
 No thread is ever handed another thread's slots (6.7.18). On arm64 macOS the registry grows by
 64-entry chunks, so any number of threads may be live: `thread_create` returns 0 when a chunk, the
 thread's control block or its slot block cannot be allocated, or `pthread_create` fails. A slot access from a thread no `thread_create` started is refused with a
@@ -1050,8 +1065,8 @@ Slots 0–15 are reserved for applications that pick a fixed slot; a library tak
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `thread_local_init` | `thread_local_init() → 1/0` | Install the main thread's block (workers get theirs at creation); call on the main thread before spawning; returns 1 on success |
-| `thread_local_alloc` | `thread_local_alloc() → slot/-1` | Hand out the next free library slot (monotonic, ≥ 16), or -1 once the 128 are used. Call once at init, on the main thread, and keep the index in your own global (v6.4.65) |
+| `thread_local_init` | `thread_local_init() → 1/0` | Install the main thread's block (workers get theirs at creation); call on the main thread before spawning; returns 1 on success, 0 when the block cannot be had (on Windows too since 6.7.19; it answered 1 there) |
+| `thread_local_alloc` | `thread_local_alloc() → slot/-1` | Hand out the next free library slot (monotonic, ≥ 16), or -1 once the 128 are used. Call once, from any thread, and keep the index in your own global (v6.4.65). A claim is a CAS, so claims made at once on several threads get distinct slots (6.7.19; until then two could be handed the same slot) |
 | `thread_local_get` | `thread_local_get(slot) → i64` | Read value from slot (0 on fresh slots). No bounds check — the slot must be < 128 |
 | `thread_local_set` | `thread_local_set(slot, val) → 0` | Write value to slot |
 | `thread_local_use_foreign_tls` | `thread_local_use_foreign_tls() → 0` | For cyrius code hosted inside a glibc process (a C launcher): leave the thread-pointer register to glibc and keep the slots in one array, owned by the thread that calls this first. Call it on that thread, before any other `thread_local_*`. Any other thread's slot access is refused with a named line and exit 70; a fork child's first thread takes the array over (6.7.18). Each access costs one `gettid` in this mode |

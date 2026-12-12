@@ -325,13 +325,19 @@ fn _net_wsa_nbio(fd, on): i64 {
 fn _net_os_send(fd, buf, len): i64 {
     #ifdef CYRIUS_TARGET_WIN
     if (_win_fd_aliases(fd) == 1) { return 0 - 9; }    # never a descriptor (6.7.16)
-    if (len > 0x7FFFFFFF) { len = 0x7FFFFFFF; }    # send() takes an int length; a short write is legal
+    # At most 1 GiB per request (_io_rw_chunk): send() takes an int length, and on real Windows a
+    # send of INT_MAX bytes fails WSAENOBUFS (-10055, measured on cass, so sock_send_all of a 2 GiB
+    # buffer failed) where 1 GiB is taken whole. A short write is legal. CHANGELOG [6.7.19]
+    len = _io_rw_chunk(len);
     var n = syscall(0xF047, fd, buf, len, 0);
     if (n < 0) { return _net_wsa_io_err(); }
     return n;
     #endif
     #ifndef CYRIUS_TARGET_WIN
-    return _fd_write_nosigpipe(fd, buf, len);      # never SIGPIPE on a socket (CYRIUS-2026-0025)
+    # At most 1 GiB per request: Darwin refuses a write(2) over INT_MAX outright (-EINVAL, nothing
+    # sent), so sock_send_all of a buffer over 2 GiB - 1 failed on macOS; a short count is legal
+    # and every caller takes one, as on Windows above. CHANGELOG [6.7.19]
+    return _fd_write_nosigpipe(fd, buf, _io_rw_chunk(len));   # never SIGPIPE on a socket (CYRIUS-2026-0025)
     #endif
 }
 
@@ -339,13 +345,15 @@ fn _net_os_send(fd, buf, len): i64 {
 fn _net_os_recv(fd, buf, len): i64 {
     #ifdef CYRIUS_TARGET_WIN
     if (_win_fd_aliases(fd) == 1) { return 0 - 9; }    # never a descriptor (6.7.16)
-    if (len > 0x7FFFFFFF) { len = 0x7FFFFFFF; }
+    len = _io_rw_chunk(len);                       # recv takes an int length; as the send (6.7.19)
     var n = syscall(0xF048, fd, buf, len, 0);
     if (n < 0) { return _net_wsa_io_err(); }
     return n;
     #endif
     #ifndef CYRIUS_TARGET_WIN
-    return sys_read(fd, buf, len);                 # agnos: the peer routes a tagged fd to #49
+    # At most 1 GiB per request, as _net_os_send: a read(2) over INT_MAX is -EINVAL on macOS.
+    # CHANGELOG [6.7.19]
+    return sys_read(fd, buf, _io_rw_chunk(len));   # agnos: the peer routes a tagged fd to #49
     #endif
 }
 

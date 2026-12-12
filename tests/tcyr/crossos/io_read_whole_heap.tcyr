@@ -1,0 +1,394 @@
+# io_read_whole_heap.tcyr — 6.7.19
+#
+# file_read_whole* kept every buffer it outgrew. `_io_read_whole` started at 4 KiB and, each time
+# the buffer filled, allocated one twice the size, copied, and moved on: the old buffer stayed on
+# the heap (the bump heap cannot free, and nothing called free_via), and a buffer filled EXACTLY
+# was doubled before the read that would have seen end of file. A read took 4 KiB + 8 KiB + ...
+# + the final capacity, 2-4x the file: 12,304 bytes of heap for a 4096-byte file, 2,093,128 for
+# 1,000,000, 67,104,880 for 2^24 (kii's 255 MB inputs cost 517 MB of RSS).
+# issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md. Now:
+#   * the first buffer is the size the OPEN fd reports (lseek: SEEK_CUR, SEEK_END, back) plus
+#     one slack byte, so a regular file is read into ONE buffer of its own size;
+#   * a full buffer reads one byte into a local before it grows (end of file there: done);
+#   * a buffer the call outgrew goes back through free_via (a real free on a freeing Allocator).
+#
+# THE ROWS
+#   H   heap the read takes (alloc_used() delta) <= size + 16 at 4096, K = 2^20, K + 1, and a file
+#       of EXACTLY max; one allocation through _a; the bytes and the NUL (K is 2^18 on cx)
+#   E   max + 1 is still -EFBIG, and the buffer it allocated goes back to the Allocator
+#   U   file_read_whole_into: a buffer the file fits allocates 0, and one EXACTLY the file's size
+#       too (it used to double); a smaller one grows ONCE, to the size + 1; one buffer reused
+#       across 200 re-reads of a file growing 100 B each grows at most twice (it at least doubles)
+#   D   a directory still fails, and allocates nothing (an ext4 directory's SEEK_END is 2^63 - 1)
+#   N   the null device (/dev/null, NUL on Windows): length 0, a buffer, the NUL
+#   P   (Linux, macOS: a pipe, opened by path through /proc/self/fd or /dev/fd) no size, so the
+#       read grows by doubling: still read to end of file; each outgrown buffer freed; a pipe of
+#       exactly 8192 bytes takes 4097 + 8193 bytes, not a third, 16385-byte buffer; a refused
+#       growth is -ENOMEM; -EFBIG frees what it allocated; an empty pipe is length 0
+#   O   (Linux, macOS) the read starts where the fd stands: on macOS /dev/fd/N opens a dup that
+#       SHARES the caller's offset, so 3 bytes already read are not read again, and the offset
+#       ends at end of file, as before the fix; on Linux /proc/self/fd/N opens the file afresh
+# Measured before the fix (x86_64): H 4096 -> 12,304, 2^20 -> 4,190,288 (the delta rows FAIL);
+# _a took 3 allocations for 10,000 bytes; U's exact-size buffer doubled to 2^21; P's 8192-byte
+# pipe took 4097 + 8193 + 16385; D allocated 4104 bytes for the directory; no outgrown buffer was
+# ever freed. 21 of the 67 rows failed. P and O skip by name where there is no pipe (Windows, cx).
+# CHANGELOG [6.7.19]
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/assert.cyr"
+
+# Write `n` bytes of the pattern 'A' + i % 26 to `path`, from one shared pattern buffer.
+var _pat = 0;
+var _pat_n = 0;
+fn _mk(path, n): i64 {
+    if (n > _pat_n) {
+        _pat = alloc(n + 1);
+        if (_pat == 0) { return 0 - 12; }
+        var i = 0;
+        while (i < n) { store8(_pat + i, 65 + (i % 26)); i = i + 1; }
+        _pat_n = n;
+    }
+    return file_write_all(path, _pat, n);
+}
+
+# 1 when buf[0..n) is the pattern started at `from` and buf[n] is the NUL.
+fn _is_pat(buf, n, from): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load8(buf + i) != 65 + ((i + from) % 26)) { return 0; }
+        i = i + 1;
+    }
+    if (load8(buf + n) != 0) { return 0; }
+    return 1;
+}
+
+# ── a counting Allocator whose free SCRIBBLES the block (0xEE), so a buffer freed while still in
+# use shows in the bytes read; allocations through the global alloc(). ──
+var _ca_n = 0;
+var _ca_f = 0;
+var _ca_bytes = 0;
+var _ca_ptr[16];
+var _ca_sz[16];
+fn _ca_alloc(state, size): i64 {
+    var p = alloc(size);
+    if (p != 0) {
+        if (_ca_n < 16) {
+            store64(&_ca_ptr + _ca_n * 8, p);
+            store64(&_ca_sz + _ca_n * 8, size);
+        }
+    }
+    _ca_n = _ca_n + 1;
+    _ca_bytes = _ca_bytes + size;
+    return p;
+}
+fn _ca_free(state, ptr): i64 {
+    _ca_f = _ca_f + 1;
+    var i = 0;
+    while (i < 16) {
+        if (i < _ca_n) {
+            if (load64(&_ca_ptr + i * 8) == ptr) {
+                memset(ptr, 238, load64(&_ca_sz + i * 8));
+                store64(&_ca_ptr + i * 8, 0);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+fn _ca_realloc(state, old_ptr, old_size, new_size): i64 { return 0; }
+fn _ca_reset(state): i64 { return 0; }
+fn _ca_new(): i64 {
+    _ca_n = 0;
+    _ca_f = 0;
+    _ca_bytes = 0;
+    return allocator_new(&_ca_alloc, &_ca_realloc, &_ca_free, &_ca_reset, 0);
+}
+
+# K = 2^20; 2^18 on cx, whose guest heap is a few MB (a 2^20 run exhausts it).
+var K = 1048576;
+#ifdef CYRIUS_TARGET_CX
+K = 262144;
+#endif
+var f4k = test_scratch("_rwh_4k");
+var f1m = test_scratch("_rwh_1m");
+var f1m1 = test_scratch("_rwh_1m1");
+var f10k = test_scratch("_rwh_10k");
+var d = test_scratch("_rwh_dir");
+assert_eq(_mk(f1m1, K + 1), K + 1, "fixture: K + 1-byte file");
+assert_eq(_mk(f1m, K), K, "fixture: K-byte file");
+assert_eq(_mk(f10k, 10000), 10000, "fixture: 10000-byte file");
+assert_eq(_mk(f4k, 4096), 4096, "fixture: 4096-byte file");
+
+test_group("H: a read takes the file's size of heap");
+var n = 0 - 99;
+var u0 = alloc_used();
+var b = file_read_whole_max(f4k, 2 * K, &n);
+var du = alloc_used() - u0;
+assert_eq(n, 4096, "H 4096: the whole file");
+assert_eq(_is_pat(b, 4096, 0), 1, "H 4096: the bytes and the NUL");
+assert(du <= 4096 + 16, "H 4096: heap <= size + 16 (was 12304)");
+n = 0 - 99;
+u0 = alloc_used();
+b = file_read_whole_max(f1m, 2 * K, &n);
+du = alloc_used() - u0;
+assert_eq(n, K, "H K: the whole file");
+assert_eq(_is_pat(b, K, 0), 1, "H K: the bytes and the NUL");
+assert(du <= K + 16, "H K: heap <= size + 16 (was 4x: an empty 2K buffer on top)");
+n = 0 - 99;
+u0 = alloc_used();
+b = file_read_whole_max(f1m1, 2 * K, &n);
+du = alloc_used() - u0;
+assert_eq(n, K + 1, "H K + 1: the whole file");
+assert_eq(_is_pat(b, K + 1, 0), 1, "H K + 1: the bytes and the NUL");
+assert(du <= K + 1 + 16, "H K + 1: heap <= size + 16");
+n = 0 - 99;
+u0 = alloc_used();
+b = file_read_whole_max(f1m1, K + 1, &n);
+du = alloc_used() - u0;
+assert_eq(n, K + 1, "H exactly max: success");
+assert_eq(_is_pat(b, K + 1, 0), 1, "H exactly max: the bytes and the NUL");
+assert(du <= K + 1 + 16, "H exactly max: heap <= size + 16");
+n = 0 - 99;
+u0 = alloc_used();
+b = file_read_whole(f1m, &n);
+du = alloc_used() - u0;
+assert_eq(n, K, "H file_read_whole K: the whole file");
+assert(du <= K + 16, "H file_read_whole K: heap <= size + 16");
+var ca = _ca_new();
+n = 0 - 99;
+b = file_read_whole_a(ca, f10k, 100000, &n);
+assert_eq(n, 10000, "H _a 10000: the whole file");
+assert_eq(_is_pat(b, 10000, 0), 1, "H _a 10000: the bytes and the NUL");
+assert_eq(_ca_n, 1, "H _a 10000: ONE allocation (was 4096 -> 8192 -> 16384, three)");
+assert_eq(_ca_bytes, 10002, "H _a 10000: of the size + 1 slack + the NUL");
+assert_eq(_ca_f, 0, "H _a 10000: the returned buffer is not freed");
+
+test_group("E: max + 1 is -EFBIG, and its buffer goes back");
+n = 0 - 99;
+b = file_read_whole_max(f1m1, K, &n);
+assert_eq(b, 0, "E max + 1: no buffer");
+assert_eq(n, 0 - 27, "E max + 1: -EFBIG");
+ca = _ca_new();
+n = 0 - 99;
+b = file_read_whole_a(ca, f10k, 9999, &n);
+assert_eq(n, 0 - 27, "E _a max + 1: -EFBIG");
+assert_eq(_ca_n, 1, "E _a max + 1: one buffer, clamped to max");
+assert_eq(_ca_bytes, 10000, "E _a max + 1: of max + 1 bytes");
+assert_eq(_ca_f, 1, "E _a max + 1: freed through the Allocator");
+
+test_group("U: file_read_whole_into reuses what fits and grows once");
+var rb[16];
+var p0 = alloc(K + 2);
+store64(&rb, p0);
+store64(&rb + 8, K + 1);
+u0 = alloc_used();
+var rr = file_read_whole_into(&rb, f1m, 2 * K);
+assert_eq(rr, K, "U fits: the whole file");
+assert_eq(alloc_used() - u0, 0, "U fits: allocates 0");
+assert_eq(load64(&rb), p0, "U fits: the caller's buffer");
+store64(&rb + 8, K);
+u0 = alloc_used();
+rr = file_read_whole_into(&rb, f1m, 2 * K);
+assert_eq(rr, K, "U exactly the file's size: the whole file");
+assert_eq(alloc_used() - u0, 0, "U exactly the file's size: allocates 0 (it doubled to 2K)");
+assert_eq(load64(&rb), p0, "U exactly the file's size: the caller's buffer");
+assert_eq(_is_pat(p0, K, 0), 1, "U exactly the file's size: the bytes and the NUL");
+var p1 = alloc(4097);
+store64(&rb, p1);
+store64(&rb + 8, 4096);
+u0 = alloc_used();
+rr = file_read_whole_into(&rb, f1m, 2 * K);
+du = alloc_used() - u0;
+assert_eq(rr, K, "U smaller: the whole file");
+assert_eq(load64(&rb + 8), K + 1, "U smaller: grew ONCE, to the size + 1");
+assert(du <= K + 16, "U smaller: heap <= size + 16");
+assert_eq(_is_pat(load64(&rb), K, 0), 1, "U smaller: the bytes and the NUL");
+
+# A long-lived reader re-reading one file through one { ptr, cap }, the file growing 100 B
+# between reads (10,000 -> 30,000 B over 200 re-reads). Each read that outgrows the buffer must
+# at least double it: growing to exactly size + 1 took a fresh buffer on EVERY read (200
+# growths, 4,011,200 B of heap, measured). Counts land in the globals below.
+var _rg_grows = 0;
+var _rg_heap = 0;
+var _rg_bad = 0;
+fn _regrow(path, rb, n0, max): i64 {
+    var sz = n0;
+    var i = 0;
+    while (i < 200) {
+        sz = sz + 100;
+        if (_mk(path, sz) != sz) { _rg_bad = _rg_bad + 1; }
+        var before = load64(rb);
+        var h0 = alloc_used();
+        var got = file_read_whole_into(rb, path, max);
+        _rg_heap = _rg_heap + alloc_used() - h0;
+        if (got != sz) { _rg_bad = _rg_bad + 1; }
+        if (load64(rb) != before) { _rg_grows = _rg_grows + 1; }
+        i = i + 1;
+    }
+    return sz;
+}
+var fgrow = test_scratch("_rwh_grow");
+assert_eq(_mk(fgrow, 10000), 10000, "fixture: a 10000-byte file that grows");
+store64(&rb, 0);
+store64(&rb + 8, 0);
+rr = file_read_whole_into(&rb, fgrow, 2 * K);
+assert_eq(rr, 10000, "U re-read: the first read");
+var gsz = _regrow(fgrow, &rb, 10000, 2 * K);
+assert_eq(_rg_bad, 0, "U re-read: every re-read is the whole file");
+assert(_rg_grows <= 2, "U re-read: a file growing 100 B per read grows the buffer at most twice (was 200)");
+assert(_rg_heap <= 2 * gsz + 64, "U re-read: heap <= 2x the final size + 64 (was 4,011,200 B)");
+assert_eq(_is_pat(load64(&rb), gsz, 0), 1, "U re-read: the last read's bytes and the NUL");
+xunlink(fgrow);
+
+test_group("D: a directory fails and allocates nothing");
+xmkdir(d, 0x1ED);
+n = 0 - 99;
+u0 = alloc_used();
+b = file_read_whole_max(d, 2147483647, &n);
+assert_eq(b, 0, "D: no buffer");
+assert(n < 0, "D: a negative errno");
+assert_eq(alloc_used() - u0, 0, "D: allocates nothing");
+ca = _ca_new();
+b = file_read_whole_a(ca, d, 2147483647, &n);
+assert_eq(_ca_n, 0, "D _a: no allocation");
+xrmdir(d);
+
+test_group("N: the null device");
+var nul = "/dev/null";
+#ifdef CYRIUS_TARGET_WIN
+nul = "NUL";
+#endif
+n = 0 - 99;
+u0 = alloc_used();
+b = file_read_whole(nul, &n);
+assert(b != 0, "N: a buffer");
+assert_eq(n, 0, "N: length 0");
+assert_eq(load8(b), 0, "N: the NUL");
+assert(alloc_used() - u0 <= 16, "N: heap <= 16");
+
+# The path that opens a pipe end (or any fd) by number: /proc/self/fd/N on Linux, /dev/fd/N on
+# macOS; 0 where there is none.
+fn _fd_path(fd): i64 {
+    var pre = 0;
+    #ifdef CYRIUS_TARGET_LINUX
+    pre = "/proc/self/fd/";
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    pre = "/dev/fd/";
+    #endif
+    if (pre == 0) { return 0; }
+    var p = alloc(64);
+    var pl = strlen(pre);
+    memcpy(p, pre, pl);
+    fmt_int_buf(fd, p + pl);
+    return p;
+}
+
+# A pipe holding `len` pattern bytes with its write end closed: the read end's fd, or < 0.
+fn _pipe_with(len): i64 {
+    var fds[16];
+    if (sys_pipe(&fds) != 0) { return 0 - 1; }
+    var rd = load32(&fds);
+    var wr = load32(&fds + 4);
+    if (len > 0) {
+        var t = alloc(len);
+        var i = 0;
+        while (i < len) { store8(t + i, 65 + (i % 26)); i = i + 1; }
+        var off = 0;
+        while (off < len) {
+            var w = file_write(wr, t + off, len - off);
+            if (w <= 0) { file_close(wr); file_close(rd); return 0 - 1; }
+            off = off + w;
+        }
+    }
+    file_close(wr);
+    return rd;
+}
+
+test_group("P: a pipe has no size: read to end of file by doubling");
+var probe = _pipe_with(0);
+if (probe < 0 || _fd_path(probe) == 0) {
+    if (probe >= 0) { file_close(probe); }
+    println("  skip: no pipe opened by path on this target (Windows, cx): P not run");
+} else {
+    file_close(probe);
+    var pr = _pipe_with(10000);
+    ca = _ca_new();
+    n = 0 - 99;
+    b = file_read_whole_a(ca, _fd_path(pr), 100000, &n);
+    file_close(pr);
+    assert_eq(n, 10000, "P 10000: read to end of file");
+    assert_eq(_is_pat(b, 10000, 0), 1, "P 10000: the bytes and the NUL (no freed buffer in use)");
+    assert_eq(_ca_n, 3, "P 10000: 4096 -> 8192 -> 16384");
+    assert_eq(_ca_f, 2, "P 10000: each outgrown buffer freed");
+    pr = _pipe_with(8192);
+    ca = _ca_new();
+    n = 0 - 99;
+    b = file_read_whole_a(ca, _fd_path(pr), 100000, &n);
+    file_close(pr);
+    assert_eq(n, 8192, "P 8192: read to end of file");
+    assert_eq(_is_pat(b, 8192, 0), 1, "P 8192: the bytes and the NUL");
+    assert_eq(_ca_bytes, 4097 + 8193, "P 8192: 4097 + 8193 bytes, no empty 16385-byte third buffer");
+    assert_eq(_ca_f, 1, "P 8192: the outgrown buffer freed");
+    pr = _pipe_with(10000);
+    n = 0 - 99;
+    b = file_read_whole_a(fail_after_n_allocs(1), _fd_path(pr), 100000, &n);
+    file_close(pr);
+    assert_eq(b, 0, "P growth refused: no buffer");
+    assert_eq(n, 0 - 12, "P growth refused: -ENOMEM");
+    pr = _pipe_with(10000);
+    ca = _ca_new();
+    n = 0 - 99;
+    b = file_read_whole_a(ca, _fd_path(pr), 9999, &n);
+    file_close(pr);
+    assert_eq(n, 0 - 27, "P max + 1: -EFBIG");
+    assert_eq(_ca_f, _ca_n, "P max + 1: every buffer it allocated freed");
+    pr = _pipe_with(0);
+    n = 0 - 99;
+    b = file_read_whole(_fd_path(pr), &n);
+    file_close(pr);
+    assert(b != 0, "P empty: a buffer");
+    assert_eq(n, 0, "P empty: length 0");
+    assert_eq(load8(b), 0, "P empty: the NUL");
+}
+
+test_group("O: the read starts where the fd stands");
+var ofd = file_open(f4k, 0, 0);
+if (ofd < 0 || _fd_path(ofd) == 0) {
+    if (ofd >= 0) { file_close(ofd); }
+    println("  skip: no fd opened by path on this target (Windows, cx): O not run");
+} else {
+    var three[8];
+    assert_eq(file_read(ofd, &three, 3), 3, "O: 3 bytes read from the fd first");
+    n = 0 - 99;
+    b = file_read_whole(_fd_path(ofd), &n);
+    #ifdef CYRIUS_TARGET_MACOS
+    assert_eq(n, 4093, "O macOS: the dup reads on from byte 3");
+    assert_eq(_is_pat(b, 4093, 3), 1, "O macOS: the bytes from 3 on");
+    assert_eq(xlseek(ofd, 0, 1), 4096, "O macOS: the shared offset ends at end of file");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    assert_eq(n, 4096, "O Linux: /proc/self/fd opens the file afresh");
+    assert_eq(_is_pat(b, 4096, 0), 1, "O Linux: the bytes");
+    assert_eq(xlseek(ofd, 0, 1), 3, "O Linux: the fd's own offset is untouched");
+    #endif
+    file_close(ofd);
+}
+
+# The heap meter is LIVE to the end: Windows and macOS count only their first reserve (16 MB /
+# 256 MB) in alloc_used(), and a request past it maps on its own, uncounted, so an exhausted
+# reserve would pass every delta row above vacuously. A buffer as large as the largest measured
+# one is still counted.
+test_group("meter: alloc_used() still counts a K-byte buffer");
+u0 = alloc_used();
+var live = alloc(K + 2);
+assert(live != 0, "meter: the alloc");
+assert(alloc_used() - u0 >= K + 2, "meter: counted (the delta rows above were measured, not vacuous)");
+
+xunlink(f4k);
+xunlink(f1m);
+xunlink(f1m1);
+xunlink(f10k);
+var r = assert_summary();

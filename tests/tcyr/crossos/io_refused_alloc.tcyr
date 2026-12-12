@@ -8,6 +8,7 @@
 #   _io_link_join          `alloc(cut + tn + 1)`, then memcpy         -> 0 -> -12
 #   _io_replace_target     `alloc(4097)` / `alloc(n + 1)`, then used  -> -12
 #   getenv                 `alloc(vlen + 1)`, then memcpy             -> 0 (a miss)
+# (6.7.19: the environment block itself is a mapping now, still bounded by ALLOC_MAX — the first group.)
 #
 # HOW THE REFUSAL IS FORCED: `ALLOC_MAX = 0` makes every alloc() return 0 on EVERY target's
 # allocator arm (Linux, macOS, Windows, agnos and cx all test `size > ALLOC_MAX` first), with
@@ -39,6 +40,21 @@ fn main(): i64 {
     var probe = alloc(8);
     serve();
     assert_eq(probe, 0, "ALLOC_MAX = 0 refuses alloc() on this target");
+
+    # 6.7.19: the environment block is a mapping, off the heap alloc_reset() rewinds — and still
+    # bounded by ALLOC_MAX, so the knob refuses its load as it did when the block was alloc()'d.
+    # FIRST, before anything reads the environment. env_block allocates nothing else, so a block
+    # here is the load ignoring ALLOC_MAX. Windows has no block (env_block is 0 there either way).
+    test_group("the environment block (before anything loads it)");
+    var elen = 77;
+    refuse();
+    var eb = env_block(&elen);
+    serve();
+    assert_eq(eb, 0, "a refused environment block is no block");
+    assert_eq(elen, 0, "with a length of 0");
+    #ifndef CYRIUS_TARGET_WIN
+    assert_neq(env_block(0), 0, "and the next served call loads it (the refusal was not cached)");
+    #endif
 
     test_group("xmkdir_p on an existing directory");
     var dir = test_scratch("cyrius_io_oom_dir");

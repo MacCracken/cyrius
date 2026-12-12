@@ -1,0 +1,206 @@
+# getenv_survives_alloc_reset.tcyr — 6.7.19
+#
+# lib/io.cyr's getenv / env_block read the environment once and keep the block for the life of the
+# process. The block came from alloc(), so alloc_reset() zeroed it and issued its memory again while
+# getenv still read it: after a reset every name read as unset, and once the program had allocated
+# again getenv answered whatever `NAME=value` the new owner wrote there — a server loop that resets
+# per request answered a request body's text
+# (issues/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md, found by bayan 1.11.3's audit).
+# The block is a private anonymous mapping now; on cx, which has none, it is heap and _env_load reads
+# the environment again after a reset.
+#
+# THE ROWS — the filed repro's three lines, on whichever of CYRIUS_TEST_ENV / PATH is set (the
+# getenv_environment.tcyr rule: no environment-specific value is pinned; every answer is compared
+# with the first call's by length and hash):
+#   R1  after alloc_reset(), getenv answers the first call's value                (was 0: unset)
+#   R2  after a reset and 256 KB of `NAME=/from-a-request-body` entries written where the heap
+#       restarts, getenv still answers the first call's value                    (was the planted one)
+#   R3  env_block after the resets: the first call's length and the entry's bytes; natively the SAME
+#       block, never read again (cx reads it again, so its block may move)
+#   R4  (Linux and macOS) this test run again as a copy whose environment opens with a 40,000-byte
+#       variable: past the /proc read's first 16 KB buffer, so on Linux the block grows twice (16 ->
+#       32 -> 64 KB, each outgrown mapping unmapped). The copy reads that variable and the entry after
+#       it, resets, reads both, resets and plants, reads both: it exits 0, or the step that failed
+#       (3 / 4 the premise, 5 / 6 after the reset, 7 / 8 after the plant). The control, the same copy
+#       without the big variable, exits 3: the copy's checks can fail.
+# Windows has no block (getenv asks GetEnvironmentVariableA per name, a fresh copy each call): R1 and
+# R2 hold there too, and env_block answers 0 (env_block_matches_getenv.tcyr). CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+
+# A djb2 hash of the NUL-terminated bytes at p.
+fn _gsr_hash(p): i64 {
+    var h = 5381;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        h = h * 33 + load8(p + i);
+        i = i + 1;
+    }
+    return h;
+}
+
+# 256 KB of entries `a`, `b`, `a`, `b`, ... (each NUL-terminated), allocated where the heap restarts
+# after a reset: over wherever an alloc()'d environment block sat. 1 when it was written.
+fn _gsr_plant(a, b): i64 {
+    var sz = 262144;
+    var p = alloc(sz);
+    if (p == 0) { return 0; }
+    memset(p, 0, sz);
+    var al = strlen(a);
+    var bl = strlen(b);
+    var o = 0;
+    while (o + al + bl + 2 < sz) {
+        memcpy(p + o, a, al);
+        o = o + al + 1;
+        memcpy(p + o, b, bl);
+        o = o + bl + 1;
+    }
+    return 1;
+}
+
+# The value of the first `name=` entry in the block blk[0, n), or 0.
+fn _gsr_entry(blk, n, name): i64 {
+    var nl = strlen(name);
+    var pos = 0;
+    while (pos < n) {
+        var end = pos;
+        while (end < n && load8(blk + end) != 0) { end = end + 1; }
+        if (end - pos > nl) {
+            if (memeq(blk + pos, name, nl) == 1) { if (load8(blk + pos + nl) == 61) { return blk + pos + nl + 1; } }
+        }
+        pos = end + 1;
+    }
+    return 0;
+}
+
+# getenv(name) is a value of length `len` hashing to `h`: 1, else 0.
+fn _gsr_same(name, len, h): i64 {
+    var v = getenv(name);
+    if (v == 0) { return 0; }
+    if (strlen(v) != len) { return 0; }
+    if (_gsr_hash(v) != h) { return 0; }
+    return 1;
+}
+
+# "BIG=" and 40,000 'b's, NUL-terminated.
+fn _gsr_big(): i64 {
+    var b = alloc(40008);
+    memcpy(b, "BIG=", 4);
+    memset(b + 4, 98, 40000);
+    store8(b + 40004, 0);
+    return b;
+}
+
+# The copy (R4): its environment is exactly BIG, CY_GSR_PHASE=1 and GSR_AFTER=after, in that order.
+fn _gsr_copy(): i64 {
+    if (_gsr_same("GSR_AFTER", 5, _gsr_hash("after")) == 0) { return 4; }
+    var big = getenv("BIG");
+    if (big == 0) { return 3; }
+    var bh = _gsr_hash(big);
+    if (strlen(big) != 40000) { return 3; }
+    alloc_reset();
+    if (_gsr_same("BIG", 40000, bh) == 0) { return 5; }
+    if (_gsr_same("GSR_AFTER", 5, _gsr_hash("after")) == 0) { return 6; }
+    alloc_reset();
+    _gsr_plant("BIG=x", "GSR_AFTER=planted");
+    if (_gsr_same("BIG", 40000, bh) == 0) { return 7; }
+    if (_gsr_same("GSR_AFTER", 5, _gsr_hash("after")) == 0) { return 8; }
+    return 0;
+}
+
+# This test run again as a copy in exactly the environment `env` (a vec of "NAME=value"), its exit.
+# Not on cx: lib/args.cyr has no cx arm, and cx's backend refuses a call to an undefined fn even
+# where nothing reaches it.
+#ifndef CYRIUS_TARGET_CX
+fn _gsr_run(env): i64 {
+    var av = vec_new();
+    vec_push(av, argv(0));
+    return exec_env(av, env);
+}
+#endif
+
+fn _gsr_copy_rows(): i64 {
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_CX
+    #ifndef CYRIUS_TARGET_AGNOS
+    test_group("R4: a 40,000-byte variable (the /proc read grows its block), across resets");
+    var e = vec_new();
+    vec_push(e, _gsr_big());
+    vec_push(e, "CY_GSR_PHASE=1");
+    vec_push(e, "GSR_AFTER=after");
+    assert_eq(_gsr_run(e), 0,
+      "R4 the copy reads BIG whole and the entry after it, before and after alloc_reset() and a planted heap");
+    var c = vec_new();
+    vec_push(c, "CY_GSR_PHASE=1");
+    vec_push(c, "GSR_AFTER=after");
+    assert_eq(_gsr_run(c), 3, "R4 control: the same copy with no BIG exits 3 (its checks can fail)");
+    #endif
+    #endif
+    #endif
+    return 0;
+}
+
+# The name R1-R3 read, `name=/from-a-request-body` (R2's planted entry), and env_block's length.
+var _gsr_ent: i64[64];
+var _gsr_len0 = 0;
+var _gsr_len1 = 0;
+
+fn _gsr_rows(): i64 {
+    test_group("the filed repro's three lines, on CYRIUS_TEST_ENV or PATH");
+    var name = "CYRIUS_TEST_ENV";
+    if (getenv(name) == 0) { name = "PATH"; }
+    var v0 = getenv(name);
+    assert_neq(v0, 0, "getenv finds CYRIUS_TEST_ENV or PATH (the premise)");
+    if (v0 == 0) { return 0; }
+    var len = strlen(v0);
+    var h = _gsr_hash(v0);
+    var blk0 = env_block(&_gsr_len0);
+    alloc_reset();
+    assert_eq(_gsr_same(name, len, h), 1, "R1 after alloc_reset(), getenv answers the first call's value");
+    alloc_reset();
+    var nl = strlen(name);
+    memcpy(&_gsr_ent, name, nl);
+    memcpy(&_gsr_ent + nl, "=/from-a-request-body", 22);
+    assert_eq(_gsr_plant(&_gsr_ent, &_gsr_ent), 1, "R2 setup: the planted request body is written");
+    assert_eq(_gsr_same(name, len, h), 1,
+      "R2 after a reset and a request body of `NAME=/from-a-request-body`, getenv answers the first call's value");
+    #ifndef CYRIUS_TARGET_WIN
+    test_group("R3: env_block after the resets");
+    var blk1 = env_block(&_gsr_len1);
+    assert_neq(blk1, 0, "R3 env_block still answers a block");
+    assert_eq(_gsr_len1, _gsr_len0, "R3 of the first call's length");
+    if (blk1 != 0) {
+        var at = _gsr_entry(blk1, _gsr_len1, name);
+        assert_neq(at, 0, "R3 the block holds the name's entry");
+        if (at != 0) {
+            assert_eq(_gsr_hash(at), h, "R3 with the first call's bytes");
+        }
+    }
+    #ifndef CYRIUS_TARGET_CX
+    assert_eq(blk1, blk0, "R3 the same block as before the resets: it is never read again");
+    #endif
+    #endif
+    return 0;
+}
+
+alloc_init();
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+args_init();
+var _gsr_ph = getenv("CY_GSR_PHASE");
+if (_gsr_ph != 0) { sys_exit(_gsr_copy()); }
+#endif
+#endif
+#endif
+_gsr_copy_rows();
+_gsr_rows();
+var r = assert_summary();

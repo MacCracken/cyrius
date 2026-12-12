@@ -1,6 +1,6 @@
 # regex.cyr — Thompson NFA / Pike matcher (v5.7.18) + glob helpers.
 # Usage: include "lib/regex.cyr"
-# Includes its own definers (6.6.9): string.cyr, alloc.cyr, str.cyr, vec.cyr.
+# Includes its own definers (6.6.9): string.cyr, alloc.cyr, str.cyr, vec.cyr; and mmap.cyr (6.7.19).
 #
 # Glob helpers (top): glob_match, str_glob, find_all, str_replace, str_replace_all.
 # Full regex engine (below): regex_compile, regex_match, regex_search, regex_group_*.
@@ -11,12 +11,14 @@ include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/str.cyr"
 include "lib/vec.cyr"
+# 6.7.19: the matcher's memo is a private mapping (`_re_m_map`). CHANGELOG [6.7.19]
+include "lib/mmap.cyr"
 
 # Match a glob pattern against a string
 # Supports: * (zero or more chars), ? (exactly one char)
 # Returns 1 if match, 0 if not.
 # --- v6.5.0: this file is PRIVATE-BY-DEFAULT ---
-# 43 of its 52 fns are `_re_*` implementation detail with no caller outside this
+# 44 of its 55 fns are `_re_*` implementation detail with no caller outside this
 # file. `private` makes that structural instead of conventional: an external call
 # to one is now a diagnostic rather than something only a reviewer would catch.
 # The 11 fns below carrying `public` are the real API surface. NOTE: 9 have
@@ -215,20 +217,86 @@ var _re_class_n = 0;
 var _re_capture_n = 0;
 var _re_err = 0;
 
+# The matcher's memo, set up by the first match and kept for the life of the process: the two
+# thread lists (`_re_m_cur`, `_re_m_next`) and the last-generation table (`_re_m_lastgen`), about
+# 1.4 MB together.
+# ⛔ FOR THE LIFE OF THE PROCESS MEANS OFF THE RESETTABLE HEAP. The three buffers came from
+# alloc(), and alloc_reset() zeroes that memory and issues it again while these names still point
+# into it: every later match wrote its thread lists into the program's next allocation, and the
+# program's writes into them corrupted the match. Measured: a regex_search after alloc_reset()
+# and a 4 MiB block planted with 0x55 changed 736 of its bytes, its answer still right (silent).
+# So each buffer is a private mapping (`_re_m_map`), still bounded by ALLOC_MAX as each alloc()
+# was. cx and agnos have no such mapping (cyr_mmap refuses there): their buffers stay heap and are
+# taken again after a reset (the allocator's reset count), as lib/io.cyr's environment block is
+# on cx. (issues/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md) CHANGELOG [6.7.19]
 var _re_m_init = 0;
 var _re_m_cur = 0;
 var _re_m_next = 0;
 var _re_m_lastgen = 0;
 var _re_m_gen = 0;
+var _re_m_resets = 0;   # cx, agnos: the heap's alloc_reset() count when the buffers were taken
+
+# `n` bytes of the matcher's memo, or 0 when refused (the match then answers no match, and the
+# next one retries). A private mapping, which alloc_reset() never rewinds; heap on cx and agnos.
+# The heap's single-allocation bound, ALLOC_MAX, applies, as it did to each alloc(). CHANGELOG [6.7.19]
+fn _re_m_map(n): i64 {
+    if (n > ALLOC_MAX) { return 0; }
+    #ifdef CYRIUS_TARGET_CX
+    return alloc(n);
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return alloc(n);
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    #ifndef CYRIUS_TARGET_AGNOS
+    return mmap_anon(n);
+    #endif
+    #endif
+}
+
+# Give back a buffer `_re_m_map(n)` answered (a set-up that failed part way). Heap on cx and
+# agnos, which the bump allocator never frees one block of. CHANGELOG [6.7.19]
+fn _re_m_unmap(p, n): i64 {
+    #ifndef CYRIUS_TARGET_CX
+    #ifndef CYRIUS_TARGET_AGNOS
+    cyr_munmap(p, n);
+    #endif
+    #endif
+    return 0;
+}
+
+# How many times alloc_reset() has rewound the heap the memo lives on: cx's and agnos's count; 0
+# where the memo is a mapping, which no reset touches. CHANGELOG [6.7.19]
+fn _re_m_heap_resets(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return _cx_heap_resets;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return _agnos_heap_resets;
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    #ifndef CYRIUS_TARGET_AGNOS
+    return 0;
+    #endif
+    #endif
+}
 
 fn _re_m_lazy_init(): i64 {
+    # A reset since the buffers were taken (cx, agnos) zeroed them and issues their memory again.
+    if (_re_m_init == 1) { if (_re_m_resets != _re_m_heap_resets()) { _re_m_init = 0; } }
     if (_re_m_init == 1) { return 0; }
-    _re_m_cur     = alloc(8 + REGEX_MAX_INSTRS * 168);
-    if (_re_m_cur == 0) { return 0 - 1; }
-    _re_m_next    = alloc(8 + REGEX_MAX_INSTRS * 168);
-    if (_re_m_next == 0) { return 0 - 1; }
-    _re_m_lastgen = alloc(REGEX_MAX_INSTRS * 8);
-    if (_re_m_lastgen == 0) { return 0 - 1; }
+    var ln = 8 + REGEX_MAX_INSTRS * 168;
+    var gn = REGEX_MAX_INSTRS * 8;
+    var c = _re_m_map(ln);
+    if (c == 0) { return 0 - 1; }
+    var x = _re_m_map(ln);
+    if (x == 0) { _re_m_unmap(c, ln); return 0 - 1; }
+    var g = _re_m_map(gn);
+    if (g == 0) { _re_m_unmap(c, ln); _re_m_unmap(x, ln); return 0 - 1; }
+    _re_m_cur     = c;
+    _re_m_next    = x;
+    _re_m_lastgen = g;
+    _re_m_resets  = _re_m_heap_resets();
     var i = 0;
     while (i < REGEX_MAX_INSTRS) {
         store64(_re_m_lastgen + i * 8, 0);

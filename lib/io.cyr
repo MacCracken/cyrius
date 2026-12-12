@@ -16,6 +16,9 @@ include "lib/result.cyr"
 # CHANGELOG [6.6.6]
 include "lib/fmt.cyr"
 include "lib/string.cyr"
+# `_env_load` keeps the environment block in a private anonymous mapping (mmap_anon /
+# cyr_munmap), off the heap alloc_reset() rewinds. CHANGELOG [6.7.19]
+include "lib/mmap.cyr"
 # agnos has no /proc/self/environ, so `getenv` below delegates to args_agnos.cyr's
 # `_agnos_getenv` (it reads the r15-parked init stack). That was a bare forward reference —
 # fine when a program happened to include lib/args.cyr, `warning: undefined function
@@ -669,14 +672,31 @@ fn file_close(fd): i64 {
     return sys_close(fd);
 }
 
-# Read up to len bytes from fd into buf
+# Read up to len bytes from fd into buf. ONE request, passed as asked: on macOS a `len` over
+# INT_MAX is -EINVAL, and on Windows one of 4 GiB or more is cut mod 2^32 (see _io_rw_chunk).
 fn file_read(fd, buf, len): i64 {
     return sys_read(fd, buf, len);
 }
 
-# Write len bytes from buf to fd
+# Write len bytes from buf to fd. One request, as file_read: the "all" helpers below split it.
 fn file_write(fd, buf, len): i64 {
     return sys_write(fd, buf, len);
+}
+
+# The most ONE read(2) / write(2) request of an "all" loop below asks for: 1 GiB.
+#
+# ⛔ WHY. Every loop here passed the whole remainder to one request and looped only on a short
+# count. Linux caps a request at MAX_RW_COUNT (0x7ffff000) and answers short, so the loop went
+# round again; Darwin REFUSES a request over INT_MAX (-EINVAL, nothing moved), so on macOS
+# file_write_all / file_read_all / their _r forms / file_read_whole_into failed outright on a
+# buffer over 2 GiB - 1 bytes, and a single maximal alloc (ALLOC_MAX, 0x80000000) is one byte
+# over. Windows' ReadFile / WriteFile take a DWORD count, so a request of 4 GiB or more was cut
+# mod 2^32: an exact 4 GiB read asked for 0 bytes and looked like end of file. 1 GiB is under
+# all three limits, and each loop already takes a short count. Found by tula 1.6.1's macOS CI
+# (issues/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md). CHANGELOG [6.7.19]
+fn _io_rw_chunk(n): i64 {
+    if (n > 1073741824) { return 1073741824; }
+    return n;
 }
 
 # Read entire file into buffer. Returns bytes read, or a negative errno.
@@ -693,7 +713,7 @@ fn file_read_all(path, buf, maxlen): i64 {
     if (fd < 0) { return fd; }
     var total: i64 = 0;
     loop {
-        var n = file_read(fd, buf + total, maxlen - total);
+        var n = file_read(fd, buf + total, _io_rw_chunk(maxlen - total));
         if (n < 0) { file_close(fd); return n; }
         if (n == 0) { break; }
         total += n;
@@ -712,11 +732,11 @@ fn file_read_all(path, buf, maxlen): i64 {
 # `< 0` accepted a truncated file as a good one. Measured on this tree under `ulimit -f 2`:
 # file_write_all(p, buf, 4096) returned 1024 and left a 1024-byte file. Anything promising
 # "all" loops HERE; the fd-level file_write / file_write_r keep the raw one-shot semantics
-# and say so. CHANGELOG [6.6.6]
+# and say so. CHANGELOG [6.6.6] Each request is at most 1 GiB (_io_rw_chunk). CHANGELOG [6.7.19]
 fn _io_write_full(fd, buf, len): i64 {
     var off = 0;
     while (off < len) {
-        var w = file_write(fd, buf + off, len - off);
+        var w = file_write(fd, buf + off, _io_rw_chunk(len - off));
         if (w < 0) { return w; }         # negative errno from the kernel
         if (w == 0) { return -5; }       # no forward progress → -EIO
         off += w;
@@ -754,8 +774,9 @@ fn file_write_all(path, buf, len): i64 {
 # `cyriusly use 9.9.9` on a 144,090-byte cyrius.cyml left a 65,535-byte file cut mid-line and
 # printed "Pinned" (its cap was 65535); `cyrius update` migrated a >32 KB cyrius.toml to a
 # truncated cyrius.cyml and then deleted the toml. The buffer here GROWS instead, so there is no
-# cap to be wrong about and no size to race against (no stat: Windows has no POSIX stat here,
-# and a stat-then-read races a writer anyway).
+# cap to be wrong about and no size to race against: the read to end of file is the only
+# length. The size the OPEN fd reports (lseek, _io_size_left) only picks the capacity to grow
+# to, so a file that changes size mid-read costs a growth, never a wrong answer.
 #
 # ⛔ AND A FAILED READ IS NOT END-OF-FILE. The first cut exited the loop on `n <= 0`, so a read
 # that errored — immediately, or after 40 KB — returned the bytes so far as if that were the
@@ -776,6 +797,15 @@ fn file_write_all(path, buf, len): i64 {
 # first buffer is 4 KiB instead of 64 KiB (every call cost 64 KiB of never-reclaimed bump heap,
 # even for a 2-byte file — kybernet's PID 1 re-reads its config on every SIGHUP).
 # CHANGELOG [6.6.7]
+#
+# ⛔ 6.7.19 — A READ TAKES THE FILE'S SIZE, NOT 2-4x IT. Every doubling allocated a new buffer
+# and kept the old one (the bump heap cannot free, and nothing called free_via), and a buffer
+# filled exactly was doubled before the read that would have seen end of file, so a read took
+# 4 KiB + 8 KiB + ... + the final capacity: measured 67,104,880 bytes of heap for a 2^24-byte
+# file (4.0x), 2.09x for 1,000,000 bytes (kii's 255 MB inputs cost 517 MB of RSS). Now the
+# first buffer is the size the open fd reports plus one byte, a full buffer reads one byte into
+# a local before it grows, and a buffer this call outgrew goes back through free_via.
+# (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md) CHANGELOG [6.7.19]
 fn file_read_whole(path, len_out): i64 {
     return file_read_whole_max(path, ALLOC_MAX - 1, len_out);
 }
@@ -789,13 +819,20 @@ fn file_read_whole_max(path, max, len_out): i64 {
 }
 
 # `file_read_whole_max` with the buffers drawn from Allocator `a` (the `_a` convention — an
-# arena, or `fail_after_n_allocs(n)` in a test). CHANGELOG [6.6.7]
+# arena, or `fail_after_n_allocs(n)` in a test). CHANGELOG [6.6.7] A buffer the read outgrew,
+# or allocated before it failed, goes back through free_via(a, ...). CHANGELOG [6.7.19]
 fn file_read_whole_a(a, path, max, len_out): i64 {
     var rb[16];
     store64(&rb, 0);
     store64(&rb + 8, 0);
     var n = _io_read_whole(a, &rb, path, max);
-    if (n < 0) { store64(len_out, n); return 0; }
+    if (n < 0) {
+        # A buffer the read allocated before it failed (-EFBIG, a read error, a refused growth)
+        # is reachable from nowhere else: hand it back to `a`. CHANGELOG [6.7.19]
+        if (load64(&rb) != 0) { free_via(a, load64(&rb)); }
+        store64(len_out, n);
+        return 0;
+    }
     store64(len_out, n);
     return load64(&rb);
 }
@@ -807,6 +844,12 @@ fn file_read_whole_a(a, path, max, len_out): i64 {
 # — and the new { ptr, cap } is written back into `rb`, so take the pointer from `rb` AFTER the
 # call. Returns the byte count (data NUL-terminated), or a negative errno: -EFBIG when the file
 # is larger than `max`, -ENOMEM, -EINVAL, or the open's / read's errno. CHANGELOG [6.6.7]
+# It grows ONCE, to the size the open file reports plus one byte, and never to less than twice
+# the old `cap`: a fresh { 0, 0 } read writes back `cap` = size + 1, and a reused buffer that a
+# slowly growing file outgrows at least doubles, so re-reads cost log-many growths, not one each.
+# A source that reports no size (a pipe) doubles from 4 KiB. The caller's own buffer is never
+# freed; one the call allocated and then outgrew goes back to the default allocator.
+# CHANGELOG [6.7.19]
 fn file_read_whole_into(rb, path, max): i64 {
     return _io_read_whole(default_alloc(), rb, path, max);
 }
@@ -817,53 +860,105 @@ fn _io_rw_fail(fd, err): i64 {
     return err;
 }
 
+# The bytes `fd` reports from its position to its end: a STARTING CAPACITY for
+# _io_read_whole, never a length (the read to end of file is the length). 0 when the fd reports
+# no size: a pipe, a console, /proc and most character devices answer an error or 0. A negative
+# errno when the seek that puts the position back fails. The position is read first and put
+# back, because on macOS /dev/fd/N and /dev/stdin open as a dup that SHARES the caller's offset:
+# the read starts where that fd stands, as it did before the seek. lseek is the one size call
+# every target has (Windows: SetFilePointerEx, where a pipe or a console answers -29), so no
+# target needs a stat, and it asks the file already open, so it cannot name another one.
+# CHANGELOG [6.7.19]
+fn _io_size_left(fd): i64 {
+    var pos = xlseek(fd, 0, 1);                           # SEEK_CUR
+    if (pos < 0) { return 0; }
+    var end = xlseek(fd, 0, 2);                           # SEEK_END (a failed seek moves nothing)
+    if (end < 0) { return 0; }
+    if (end != pos) {
+        var back = xlseek(fd, pos, 0);                    # SEEK_SET
+        if (back < 0) { return back; }
+    }
+    if (end <= pos) { return 0; }
+    return end - pos;
+}
+
+# The capacity _io_read_whole grows to once `cap` bytes are full and one more byte has arrived.
+# When the open file reported more than `cap` (`left`, _io_size_left), that size plus one slack
+# byte, so the read that fills it is followed by the read that sees end of file: ONE growth. But
+# never less than twice `cap`: a reused { ptr, cap } re-reading a file that grew by a few bytes
+# would otherwise get a fresh exact-size buffer on every read (measured: 200 re-reads of a file
+# growing 100 B each took 200 buffers and 4,011,200 B of bump heap), where doubling grows it
+# log-many times. A fresh read (`cap` 0) still takes exactly size + 1. With no size, or a file
+# that outgrew the one it reported, twice `cap` (at least 4096). Never past `max`.
+# CHANGELOG [6.7.19]
+fn _io_grow_cap(cap, left, max): i64 {
+    if (left > cap) {
+        var w = left + 1;
+        if (w < cap + cap) { w = cap + cap; }
+        if (w > max) { w = max; }
+        return w;
+    }
+    var ncap = cap + cap;
+    if (ncap < 4096) { ncap = 4096; }
+    if (ncap > max) { ncap = max; }
+    return ncap;
+}
+
 # The one bounded reader behind every file_read_whole* entry point. See file_read_whole_into
 # for the { ptr, cap } contract.
-# ⚠ AT cap == max IT READS ONE MORE BYTE into a local — that is the only way to tell a file of
-# EXACTLY `max` bytes (EOF: success) from a larger one (a byte arrives: -EFBIG) without ever
-# growing the buffer past the ceiling.
+# ⚠ A FULL BUFFER (or none yet) READS ONE BYTE into a local before it grows. End of file there
+# means the buffer already holds the whole file, so nothing is allocated for it: an exactly full
+# buffer used to double before the read that would have seen end of file (a 2^24-byte file took
+# a 2^25-byte buffer it never used), and a file of EXACTLY `max` bytes is told from a larger one
+# (a byte arrives: -EFBIG) without growing past the ceiling. It also means a read that fails at
+# once (a directory: -EISDIR) allocates nothing. A buffer THIS call allocated and then outgrew
+# goes back through free_via (a no-op on the bump heap and an arena, a real free on a freeing
+# Allocator); the caller's own { ptr, cap } buffer is never freed. CHANGELOG [6.7.19]
 fn _io_read_whole(a, rb, path, max): i64 {
     if (max < 0) { return 0 - 22; }                       # -EINVAL
     var fd = file_open(path, 0, 0);
     if (fd < 0) { return fd; }
-    if (load64(rb) == 0) {
-        var c0 = 4096;
-        if (c0 > max) { c0 = max; }
-        var b0 = alloc_via(a, c0 + 1);
-        if (b0 == 0) { return _io_rw_fail(fd, 0 - 12); }  # -ENOMEM
-        store64(rb, b0);
-        store64(rb + 8, c0);
-    }
+    var left = _io_size_left(fd);
+    if (left < 0) { return _io_rw_fail(fd, left); }
     var buf = load64(rb);
-    var cap = load64(rb + 8);
+    var cap = 0;
+    if (buf != 0) { cap = load64(rb + 8); }
     if (cap > max) { cap = max; }
+    var own = 0;                                          # 1 once `buf` is a buffer this call allocated
     var total = 0;
     loop {
         if (total == cap) {
-            if (cap == max) {
-                var one[8];
-                var m = file_read(fd, &one, 1);
-                if (m < 0) { return _io_rw_fail(fd, m); }
-                if (m > 0) { return _io_rw_fail(fd, 0 - 27); }  # -EFBIG
-                break;
-            }
-            var ncap = cap + cap;
-            if (ncap < 4096) { ncap = 4096; }             # a caller's { ptr, 0 } must still grow
-            if (ncap > max) { ncap = max; }
+            var one[8];
+            var m = file_read(fd, &one, 1);
+            if (m < 0) { return _io_rw_fail(fd, m); }
+            if (m == 0) { break; }                        # end of file: `buf` holds all of it
+            if (cap >= max) { return _io_rw_fail(fd, 0 - 27); }  # -EFBIG
+            var ncap = _io_grow_cap(cap, left, max);
             var nb = alloc_via(a, ncap + 1);
             if (nb == 0) { return _io_rw_fail(fd, 0 - 12); }  # -ENOMEM
-            memcpy(nb, buf, total);
+            if (total > 0) { memcpy(nb, buf, total); }
+            if (own == 1) { free_via(a, buf); }
+            own = 1;
             buf = nb;
             cap = ncap;
             store64(rb, nb);
             store64(rb + 8, ncap);
+            store8(buf + total, load8(&one));
+            total += 1;
+            continue;
         }
-        var n = file_read(fd, buf + total, cap - total);
+        var n = file_read(fd, buf + total, _io_rw_chunk(cap - total));
         if (n < 0) { return _io_rw_fail(fd, n); }
         if (n == 0) { break; }
         total += n;
     }
     file_close(fd);
+    if (buf == 0) {                                       # an empty file, no buffer given: room for the NUL
+        buf = alloc_via(a, 1);
+        if (buf == 0) { return 0 - 12; }                  # -ENOMEM
+        store64(rb, buf);
+        store64(rb + 8, 0);
+    }
     store8(buf + total, 0);
     return total;
 }
@@ -1590,7 +1685,7 @@ fn file_read_all_r(path, buf, maxlen): Result {
     var total = 0;
     var rgo = 1;
     while (rgo == 1) {
-        var n = sys_read(fd, buf + total, maxlen - total);
+        var n = sys_read(fd, buf + total, _io_rw_chunk(maxlen - total));
         if (n < 0) { sys_close(fd); return Err(_io_errno_to_iorr(0 - n)); }
         if (n == 0) { rgo = 0; }
         else {
@@ -1631,12 +1726,21 @@ fn file_write_all_r(path, buf, len): Result {
 # no-free bump allocator every call that found a value also leaked a fresh copy. One read, one
 # buffer, for the life of the process.
 #
-# ⚠ THE HEAP BUFFER IS ALSO WHAT MAKES THE AGNOS GUARD UNNECESSARY. The old comment here
+# ⛔ FOR THE LIFE OF THE PROCESS MEANS OFF THE RESETTABLE HEAP. The block came from alloc(), and
+# alloc_reset() zeroes that memory and issues it again while `_env_blk` still names it: after a
+# reset every name read as unset, and once the program had allocated over it, getenv answered
+# whatever `NAME=value` the new owner wrote there (a request body's, in the server loop that
+# resets per request). So the block is a private anonymous mapping (`_env_map`), which no
+# reset touches. cx has no mapping (cyr_mmap refuses there): its block stays on the heap and
+# `_env_load` reads it again after a reset. The same shape as default_alloc()'s static vtable
+# (CHANGELOG [6.5.7]). CHANGELOG [6.7.19]
+#
+# ⚠ AN OFF-STACK BUFFER IS ALSO WHAT MAKES THE AGNOS GUARD UNNECESSARY. The old comment here
 # explained that the 8 KB `var buf[]` had to stay inside `#ifndef CYRIUS_TARGET_AGNOS` because
 # a function-local array in a statically-dead region STILL reserves stack at the prologue, and
-# agnos hands ring-3 only ~12 KB of init stack (agnoshi_147 #PF, CHANGELOG [6.1.12]). A heap
-# buffer reserves no frame at all, so that hazard is gone by construction — but the agnos
-# early-return stays, because agnos has no /proc at all and uses the init-stack envp instead.
+# agnos hands ring-3 only ~12 KB of init stack (agnoshi_147 #PF, CHANGELOG [6.1.12]). A mapped
+# (or heap) buffer reserves no frame at all, so that hazard is gone by construction — but the
+# agnos early-return stays, because agnos has no /proc at all and uses the init-stack envp instead.
 # v6.5.45: `_env_load`'s macOS branch reads the init-stack envp through the args peer's argv
 # anchor, so io.cyr must include its definer rather than free-ride on the caller's include order
 # (self-sufficient modules). args_macos.cyr is standalone, so there is no cycle.
@@ -1646,8 +1750,41 @@ include "lib/args_macos.cyr"
 
 var _env_blk = 0;      # cached environ bytes (0 = not loaded yet)
 var _env_len = 0 - 1;  # cached length; -1 = not loaded, 0 = loaded-but-empty/unavailable
+#ifdef CYRIUS_TARGET_CX
+var _env_resets = 0;   # cx: the heap's alloc_reset() count when the block was read
+#endif
+
+# `n` bytes for the environment block: a private anonymous mapping, which alloc_reset() never
+# rewinds; 0 when refused (each caller's failure path leaves the cache unset, so a later call
+# retries). The heap's single-allocation bound, ALLOC_MAX, still applies, as it did when the
+# block was alloc()'d — and so does lowering it to refuse every allocation (io_refused_alloc.tcyr).
+# cx answers from the heap: cyr_mmap refuses there, and `_env_load` re-reads the block after a
+# reset instead. CHANGELOG [6.7.19]
+fn _env_map(n): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return alloc(n);
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    if (n > ALLOC_MAX) { return 0; }
+    return mmap_anon(n);
+    #endif
+}
+
+# Give back a block `_env_map(n)` answered (the growth path's outgrown buffer, a failed load's).
+# On cx it is heap, which the bump allocator never frees one block of. CHANGELOG [6.7.19]
+fn _env_unmap(p, n): i64 {
+    #ifndef CYRIUS_TARGET_CX
+    cyr_munmap(p, n);
+    #endif
+    return 0;
+}
 
 fn _env_load(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    # A reset since the read zeroed the block and issues its memory again. CHANGELOG [6.7.19]
+    if (_env_len >= 0) { if (_env_resets != _cx_heap_resets) { _env_blk = 0; _env_len = 0 - 1; } }
+    _env_resets = _cx_heap_resets;
+    #endif
     if (_env_len >= 0) { return 0; }
     _env_len = 0;
     # ⛔ v6.5.45 — macOS HAS NO /proc, so the open below failed, `_env_len` stayed 0, and
@@ -1695,7 +1832,7 @@ fn _env_load(): i64 {
         me = load64(menvp + mi * 8);
     }
     if (mtot == 0) { return 0; }
-    var mbuf = alloc(mtot);
+    var mbuf = _env_map(mtot);
     if (mbuf == 0) { _env_len = 0 - 1; return 0; }   # unset, so a later call retries (6.6.7)
     var mo = 0;
     mi = 0;
@@ -1726,25 +1863,26 @@ fn _env_load(): i64 {
     # Grow-and-read to EOF. /proc files are not stat-sizeable, so the only honest
     # termination is a short read. Doubling keeps this O(log n) allocations.
     var cap = 16384;
-    var buf = alloc(cap);
+    var buf = _env_map(cap);
     if (buf == 0) { file_close(fd); _env_len = 0 - 1; return 0; }
     var n = 0;
     var done = 0;
     while (done == 0) {
-        var got = file_read(fd, buf + n, cap - n);
+        var got = file_read(fd, buf + n, _io_rw_chunk(cap - n));
         # v6.6.6: a read ERROR is not EOF. Folding the two cached a PREFIX of the environment
         # forever — every later getenv answering from a block that stops mid-variable, with no
         # way to tell that from a genuinely short environ. Leave the cache unset instead, the
         # same answer an open failure gives, so a later call retries. CHANGELOG [6.6.6]
-        if (got < 0) { file_close(fd); _env_len = 0 - 1; return 0; }
+        if (got < 0) { _env_unmap(buf, cap); file_close(fd); _env_len = 0 - 1; return 0; }
         if (got == 0) { done = 1; }
         else {
             n += got;
             if (n >= cap) {
                 var ncap = cap * 2;
-                var nb = alloc(ncap);
-                if (nb == 0) { file_close(fd); _env_len = 0 - 1; return 0; }
+                var nb = _env_map(ncap);
+                if (nb == 0) { _env_unmap(buf, cap); file_close(fd); _env_len = 0 - 1; return 0; }
                 memcpy(nb, buf, n);
+                _env_unmap(buf, cap);
                 buf = nb;
                 cap = ncap;
             }
@@ -1762,8 +1900,10 @@ fn _env_load(): i64 {
 # when there is no block: an empty or unreadable environment, and on Windows and agnos, where
 # `getenv` asks the system one name at a time (on Windows a `/proc/self/environ` read would open
 # `\proc\self\environ` on the current drive, a path any local user can create). The block is shared:
-# read it, never write it. A program forwarding its environment to a child builds the child's envp
-# from it rather than opening /proc itself, which macOS does not have. CHANGELOG [6.7.16]
+# read it, never write it. It is not on the alloc() heap, so alloc_reset() leaves it whole (6.7.19;
+# on cx, whose block is heap, a call after a reset reads the environment again and answers the new
+# block). A program forwarding its environment to a child builds the child's envp from it rather
+# than opening /proc itself, which macOS does not have. CHANGELOG [6.7.16]
 fn env_block(lenp): i64 {
     if (lenp != 0) { store64(lenp, 0); }
     #ifdef CYRIUS_TARGET_WIN
@@ -1780,7 +1920,9 @@ fn env_block(lenp): i64 {
 
 # Read environment variable by name. Returns pointer to a heap copy of the value, or 0 if
 # not found (or if that copy could not be allocated — v6.6.8).
-# Reads from /proc/self/environ (null-separated KEY=VALUE pairs).
+# Reads from /proc/self/environ (null-separated KEY=VALUE pairs), once: the block `env_block`
+# answers. alloc_reset() does not disturb it, so a call after a reset answers what a call before
+# it did (only the copies already handed out are the reset's). CHANGELOG [6.7.19]
 fn getenv(name): i64 {
     # agnos has no /proc/self/environ; the kernel stages envp on the exec init
     # stack (agnos 1.43.2). Delegate to args_agnos.cyr's _agnos_getenv, which

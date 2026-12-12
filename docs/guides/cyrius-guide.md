@@ -9297,7 +9297,24 @@ until something else is allocated over it, then reads that. Reset only when noth
 previous epoch will be read again. (v6.5.7 fixed one instance of this biting the stdlib: the
 memoized default allocator cached its vtable *inside the arena it describes*, so `alloc_reset`
 invalidated the allocator itself. The vtable now lives in static storage — but consumer-held
-pointers are still the caller's problem.)
+pointers are still the caller's problem.) The environment block `getenv` and `env_block` read
+survives a reset too (6.7.19): it is a private mapping, not heap — it was heap, so after a reset
+every variable read as unset and, once the program had allocated again, as whatever `NAME=value`
+the new owner wrote there. On cx, which has no mapping, it stays heap and is read again after a
+reset. The values `getenv` returned before the reset are heap copies, and the reset's like the rest.
+So does the argument blob `argc()` / `argv(n)` read (6.7.19). So do thread-local slots
+(`lib/thread_local.cyr`, 6.7.19): the slot block `thread_local_init` installs on Linux and each
+thread's Windows block are private mappings. They were heap, so after a reset a slot read whatever
+the program allocated over it, and a store to the slot wrote into the program's memory. So does
+each live thread's own memory (6.7.19): a `thread_create` worker's slot block, its handle on
+Linux, its control block on macOS and the arm64-macOS thread registry. On the heap, a reset with
+workers running handed them to the program: a worker's slots read the program's bytes, its exit
+wrote into the program's memory, and a join after the reset could unmap a range the program's
+bytes named. A handle taken before a reset can be joined after it. So does the matcher state
+`lib/regex.cyr` keeps for the process (6.7.19): it was heap, so every search after a reset wrote
+its thread lists into the program's next allocation. It is three private mappings now; on cx and
+agnos it stays heap and is taken again after a reset. A compiled NFA is the caller's heap and
+dies with the reset like any other allocation.
 
 ### Arenas and the exhaustion policy (v6.5.9)
 
@@ -9915,7 +9932,9 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
 -1/-2/-3/-4 contract.
 
 **Environment**
-- `getenv(name)` → pointer to value, or 0
+- `getenv(name)` → pointer to a heap copy of the value, or 0. The environment is read once and
+  kept for the life of the process, off the heap: `alloc_reset()` does not disturb it (6.7.19;
+  cx, which has no mapping, keeps it on its heap and reads it again after a reset).
 - `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
   the stdlib, since `getenv` asks per name. On Linux and macOS it answers the whole environment
   `getenv` reads, NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a
@@ -10117,7 +10136,9 @@ the entry stack), and a **negative errno** when the command line cannot be read:
 the read's on Linux, -12 when a buffer cannot be allocated, -5 / -12 on Windows. Test `< 0`,
 never `== 0` — 0 is macOS's success (6.7.12, D7). Linux reads `/proc/self/cmdline` to its end:
 ARG_MAX follows `ulimit -s` (up to 6 MiB), and a command line past 2 MiB is read whole (it was
-cut at 2,097,152 bytes with no error before 6.7.12).
+cut at 2,097,152 bytes with no error before 6.7.12). The blob `argc()` / `argv(n)` read survives
+`alloc_reset()` (6.7.19): on Linux and Windows it is a private mapping — it was heap, so after a
+reset `argc()` counted the zeroed bytes and `argv(n)` read whatever the heap's next owner wrote.
 
 ### Example: Directory Listing and File I/O
 

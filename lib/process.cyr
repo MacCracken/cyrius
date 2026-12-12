@@ -670,6 +670,8 @@ fn _proc_poll_in(fd, timeout_ms): i64 {
 # mid-output — it is then killed at the wait deadline, or dies of SIGPIPE on its next write,
 # and either way the capture is incomplete. `exec_capture_status` reports that as the
 # deadline (-2), not as the SIGPIPE "crash" the reader itself caused. CHANGELOG [6.6.7]
+# Each read asks for at most 1 GiB (lib/io.cyr _io_rw_chunk): a `buflen` over INT_MAX was one
+# request Darwin refuses (-EINVAL), so the capture ended empty on macOS. CHANGELOG [6.7.19]
 var _proc_read_cut = 0;
 
 fn _proc_read_pipe(fd, buf, buflen, timeout_ms): i64 {
@@ -688,7 +690,7 @@ fn _proc_read_pipe(fd, buf, buflen, timeout_ms): i64 {
             if (pr < 0) { rgo = 0; _proc_read_cut = 2; }
         }
         if (rgo == 1) {
-            var n = sys_read(fd, buf + total, buflen - total);
+            var n = sys_read(fd, buf + total, _io_rw_chunk(buflen - total));
             if (n <= 0) { rgo = 0; }
             else {
                 total += n;

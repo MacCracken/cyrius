@@ -624,9 +624,18 @@ fn async_accept(rt, listen_fd): i64 {
     return 0;
 }
 
-# recv task: a plain read inline in the task (no park). v6.4.39.
+# recv task: a plain read inline in the task (no park). v6.4.39. At most 1 GiB per request:
+# Darwin refuses a read(2) or write(2) over INT_MAX (-EINVAL, nothing moved), and a short count
+# is this verb's answer anyway. CHANGELOG [6.7.19]
 fn _async_recv_task(ctx): i64 {
-    return sys_read(load64(ctx + 8), load64(ctx + 16), load64(ctx + 24));
+    return sys_read(load64(ctx + 8), load64(ctx + 16), _asm_rw_chunk(load64(ctx + 24)));
+}
+
+# The most one socket read or write of the verbs here asks for: 1 GiB (lib/io.cyr's
+# _io_rw_chunk, inline: this peer does not include io.cyr). CHANGELOG [6.7.19]
+fn _asm_rw_chunk(n): i64 {
+    if (n > 1073741824) { return 1073741824; }
+    return n;
 }
 # Async single-shot recv: spawn a task that reads into buf; task_join yields the byte count.
 # Returns the task handle, or 0 if an allocation is refused. v6.4.39.
@@ -643,7 +652,7 @@ fn async_recv(rt, fd, buf, len): i64 {
 # send task: one write inline in the task (no park). v6.4.39. Through the SO_NOSIGPIPE leaf, so a
 # reset peer answers -EPIPE instead of killing the process with SIGPIPE. CHANGELOG [6.6.16]
 fn _async_send_task(ctx): i64 {
-    return _fd_write_nosigpipe(load64(ctx + 8), load64(ctx + 16), load64(ctx + 24));
+    return _fd_write_nosigpipe(load64(ctx + 8), load64(ctx + 16), _asm_rw_chunk(load64(ctx + 24)));
 }
 # Async single-shot send: spawn a task that writes from buf; task_join yields the byte count.
 # Returns the task handle, or 0 if an allocation is refused. v6.4.39.
@@ -739,8 +748,10 @@ fn async_wait_rw(rt, fd): i64 {
 # explains why no park): read once, write what was read. Returns bytes WRITTEN, 0 on clean EOF.
 # The write takes the SO_NOSIGPIPE leaf (a reset socket answers -EPIPE; a pipe keeps write(2)).
 # CHANGELOG [6.6.16]
+# The read asks for at most 1 GiB (_asm_rw_chunk): one over INT_MAX is -EINVAL on Darwin.
+# CHANGELOG [6.7.19]
 fn async_relay_once(rt, rfd, wfd, buf, len): i64 {
-    var n = sys_read(rfd, buf, len);
+    var n = sys_read(rfd, buf, _asm_rw_chunk(len));
     if (n <= 0) { return n; }
     return _fd_write_nosigpipe(wfd, buf, n);
 }

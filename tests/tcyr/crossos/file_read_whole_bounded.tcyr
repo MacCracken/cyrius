@@ -18,6 +18,13 @@
 # 10000); the growth alloc check removed -> the fail_after_n_allocs(1) row SIGSEGVs; the
 # one-byte probe at cap == max removed -> the max+1 rows FAIL; initial cap back to 65536 ->
 # the _a allocation-count row FAILS (1, not 3).
+#
+# ⭐ 6.7.19: a regular file is read into ONE buffer, the size its open fd reports plus one byte
+# (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md), so the growth steps above are no
+# longer a regular file's: the _a count is 1 and _into grows to 10001. The doubling path (a pipe,
+# which reports no size) and its refused growth are rows in io_read_whole_heap.tcyr (P); the max
+# 9999 row now pins the clamp of the reported size (10001 -> 9999); one alloc check serves the
+# first buffer and every growth, so the fail_after_n_allocs(0) rows reach it on every target.
 include "lib/io.cyr"
 include "lib/assert.cyr"
 
@@ -73,7 +80,7 @@ fn main(): i64 {
     assert_eq(n, 0 - 27, "size == max + 1: -EFBIG");
     n = 0 - 99;
     b = file_read_whole_max(big, 9999, &n);
-    assert_eq(n, 0 - 27, "size == max + 1 (max 9999, past the 8192 step): -EFBIG");
+    assert_eq(n, 0 - 27, "size == max + 1 (max 9999: the reported 10000 clamped to max): -EFBIG");
     n = 0 - 99;
     b = file_read_whole_max(big, 0 - 1, &n);
     assert_eq(n, 0 - 22, "negative max: -EINVAL");
@@ -98,13 +105,14 @@ fn main(): i64 {
     assert_eq(n, 0 - 12, "first alloc refused on an EMPTY file: -ENOMEM (was a NUL stored at 0)");
     n = 0 - 99;
     b = file_read_whole_a(fail_after_n_allocs(1), big, 100000, &n);
-    assert_eq(b, 0, "growth alloc refused: no buffer");
-    assert_eq(n, 0 - 12, "growth alloc refused: -ENOMEM");
+    assert(b != 0, "one alloc allowed: a regular file needs only one (6.7.19)");
+    assert_eq(n, 10000, "one alloc allowed: whole file");
     var ta = fail_after_n_allocs(0 - 1);
     n = 0 - 99;
     b = file_read_whole_a(ta, big, 100000, &n);
     assert_eq(n, 10000, "_a with a working allocator: whole file");
-    assert_eq(test_allocator_alloc_count(ta), 3, "_a: 4096 -> 8192 -> 16384 is three allocations");
+    assert_eq(test_allocator_alloc_count(ta), 1,
+      "_a: one allocation, the size the fd reports (6.7.19; was 4096 -> 8192 -> 16384)");
 
     # ── _into: the caller's buffer is reused, and grown (clamped) only when needed ──
     var rb[16];
@@ -112,7 +120,7 @@ fn main(): i64 {
     store64(&rb + 8, 0);
     var r = file_read_whole_into(&rb, big, 12000);
     assert_eq(r, 10000, "_into: first read, whole file");
-    assert_eq(load64(&rb + 8), 12000, "_into: grew 4096 -> 8192 -> 12000 (clamped to max)");
+    assert_eq(load64(&rb + 8), 10001, "_into: grew once, to the size + 1 (6.7.19; was 4096 -> 8192 -> 12000)");
     assert_eq(_is_pattern(load64(&rb), 10000), 1, "_into: bytes intact");
     var p0 = load64(&rb);
     var u0 = alloc_used();
