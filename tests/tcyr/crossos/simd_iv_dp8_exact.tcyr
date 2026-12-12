@@ -117,8 +117,28 @@ fn runall(): i64 {
     return 0;
 }
 
+# The sum is an i32 on every target: past ±2^31 it wraps, as x86's paddd and aarch64's smlal / madd
+# do. Until 6.7.19 cx returned the whole i64 sum (-2284800000 for 70000 × 255 × -128, where the
+# native targets give 2010167296). 65793 × 255 × -128 = -2147483520 still fits; 65794 does not.
+var W[8800];                     # 70400 bytes each
+var V[8800];
+fn wrap32(v): i64 { return ((v & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000; }
+fn runwrap(): i64 {
+    var i = 0;
+    while (i < 70000) { store8(&W + i, 255); store8(&V + i, 0x80); i = i + 1; }
+    assert_eq(iv_dp8(&W, &V, 65793), 0 - 2147483520, "iv_dp8 65793 x 255 x -128 = -2147483520 (fits i32)");
+    assert_eq(iv_dp8(&W, &V, 65794), 2147451136, "iv_dp8 65794 x 255 x -128 wraps to 2147451136");
+    assert_eq(iv_dp8(&W, &V, 70000), 2010167296, "iv_dp8 70000 x 255 x -128 wraps to 2010167296");
+    assert_eq(iv_dp8(&W, &V, 69999), wrap32(ref8(&W, &V, 69999)), "iv_dp8 69999 x 255 x -128 = the scalar loop's i32");
+    i = 0;
+    while (i < 70000) { store8(&V + i, 127); i = i + 1; }
+    assert_eq(iv_dp8(&W, &V, 70000), 0 - 2028017296, "iv_dp8 70000 x 255 x 127 wraps to -2028017296");
+    return 0;
+}
+
 runconst();
 runedge();
+runwrap();
 assert_eq(runrand(), 0 - 1, "iv_dp8 random u8 x i8 vs the scalar loop: first failing offset*1000+n (-1 = none)");
 runall();
 var r = assert_summary();

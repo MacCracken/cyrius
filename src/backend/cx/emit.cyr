@@ -1824,8 +1824,11 @@ fn EMIT_F32V_DOT(S, vbase): i64 {
 fn EMIT_F32V8_FMADD(S, vbase): i64 { EMIT_F32V_FMADD(S, vbase); return 0; }
 fn EMIT_F32V8_DOT(S, vbase): i64 { EMIT_F32V_DOT(S, vbase); return 0; }
 
-# int8 widening dot: a=u8 (zero-ext), b=i8 (sign-ext), acc in i32, result sign-
-# extended to i64 in r0. slots: a=vbase, b=vbase+1, n=vbase+2 (stride 1).
+# int8 widening dot: a=u8 (zero-ext), b=i8 (sign-ext), the sum an i32 sign-extended to i64 in
+# r0. slots: a=vbase, b=vbase+1, n=vbase+2 (stride 1). The i64 accumulator keeps only its low 32
+# bits at the end, as x86's paddd and aarch64's smlal / madd wrap: until 6.7.19 cx returned the
+# whole i64 sum, so a dot past ±2^31 (70000 × 255 × -128) differed from the native targets.
+# CHANGELOG [6.7.19]
 fn EMIT_IVEC_DP8(S, vbase): i64 {
     CX_EMIT(S, 2, 8, 0, 0);               # r8 = n (in r0)
     _cx_ld_local(S, 11, vbase);
@@ -1847,12 +1850,14 @@ fn EMIT_IVEC_DP8(S, vbase): i64 {
     CX_EMIT(S, 35, 14, 14, 15);           # r14 = bit7 << 8  (0 or 256)
     CX_EMIT(S, 17, 1, 1, 14);             # r1 = b − r14  → signed i8
     CX_EMIT(S, 18, 0, 0, 1);              # r0 = a*b (a=u8 ≥0, b=i8 signed)
-    CX_EMIT(S, 16, 3, 3, 0);              # acc += a*b  (i64 acc; corpus never overflows i32)
+    CX_EMIT(S, 16, 3, 3, 0);              # acc += a*b  (i64; wrapped to i32 below)
     CX_MOVI(S, 15, 1);
     CX_EMIT(S, 16, 9, 9, 15);
     EJMP(S, top);
     EPATCH(S, dp);
-    CX_EMIT(S, 2, 0, 3, 0);               # r0 = acc (already correctly signed i64)
+    CX_MOVI(S, 15, 32);
+    CX_EMIT(S, 35, 3, 3, 15);             # acc <<= 32 — the low 32 bits on top
+    CX_EMIT(S, 37, 0, 3, 15);             # r0 = acc >>> 32 (asr) — the i32 sum, sign-extended
     return 0;
 }
 # f64 unary ops on the f64 BITS in r0 (the frontend's EMOVQ_* around these are no-ops
