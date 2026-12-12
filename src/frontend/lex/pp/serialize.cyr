@@ -290,16 +290,16 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
 
 # ⛔ 6.7.19 — ONE CALL PER FIELD, NOT A BRANCH LADDER. Each codec the derive writes for a struct (`T_to_json`, the pairs
 # form `T_from_json`, the scanner `T_from_json_str`) is ONE function the user cannot split, and an x86 function holds at
-# most 1023 jump targets (the LASE table, backend/x86/jump.cyr; past it the build is refused: `function exceeds 1023 jump
-# targets`): an `if` is one target, its `return` another, each `&&` / `||` two more, times the struct's fields. 6.7.19's
-# a6 / D5 arms (a `Str` / `cstring` value read quoted, `null` or as text) and the `Vec<#derive struct>` element loop
-# both decoders run cut the largest struct that built on x86 (ELF, PE, x86 Mach-O) below 6.7.18's: 42 `Str` fields
+# most 1023 jump targets (the LASE table, backend/x86/jump.cyr; past it the build is refused: `function exceeds 1023
+# jump targets`): an `if` is one target, its `return` another, each `&&` / `||` two more, times the struct's fields.
+# 6.7.19's a6 / D5 arms (a `Str` / `cstring` value read quoted, `null` or as text) and the `Vec<#derive struct>` element
+# loop both decoders run cut the largest struct that built on x86 (ELF, PE, x86 Mach-O) below 6.7.18's: 42 `Str` fields
 # where 6.7.18 built 76, 21 `Vec<pt>` where it built 23, 139 nested structs where it built 164. So a field kind's work
 # is a SHARED helper emitted once per compilation (PP_DKIND_SHARED, PP_DVEC_SHARED), a field's arm is a call, and the
 # scanner finds a key's field ONCE (`_cy_json_key` over the field names, PP_DSCAN_KEYS) and runs its arm under one
 # `if (_fi == k)`: at most three targets a field in any codec, so the derive's 256-field cap builds for every kind. A
-# refused nested or element decode clears `_vok` (a compare, no jump) and the decoder returns 0 at its end (PP_DVEC_END),
-# as a refused allocation has since 68d914ce6: the 0 it returned at once. CHANGELOG [6.7.19]
+# refused nested or element decode clears `_vok` (a compare, no jump) and the decoder returns 0 at its end
+# (PP_DVEC_END), as a refused allocation has since 68d914ce6: the 0 it returned at once. CHANGELOG [6.7.19]
 #
 # Field `fi`'s kind, in the order every codec tests it: 1 untyped, 2 a `Vec` the derive takes (PP_DERIVE_SERIALIZE_BODY
 # refused `Vec<Str>`), 3 f64 / f32, 4 `Str`, 5 a builtin integer, 6 bool, 7 cstring, 8 any other type (a nested struct).
@@ -676,7 +676,8 @@ fn PP_DVECS_HELPERS(out, op): i64 {
 # `_cy_jdec_num` (f64 / f32; PP_DNUM_HELPER), 256 `_cy_jdec_bool` (PP_DBOOL_HELPER), 512 `_cy_jdec_str` /
 # `_cy_pdec_str` and 1024 `_cy_jdec_cstr` / `_cy_pdec_cstr` (PP_DTEXT_HELPERS), 2048 `_cy_pdec_isobj` / `_cy_nestcp`
 # (a nested field: PP_DNEST_PAIRS, PP_DNEST_SCAN). A family is emitted only where its kind is, so a program calls
-# only the library functions its fields did inline (str_json_unescape_cstr only with a cstring field). CHANGELOG [6.7.19]
+# only the library functions its fields did inline (str_json_unescape_cstr only with a cstring field).
+# CHANGELOG [6.7.19]
 fn PP_DKIND_SHARED(S, out, op, field_count): i64 {
     var i = 0;
     while (i < field_count) {

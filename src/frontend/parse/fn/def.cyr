@@ -866,11 +866,10 @@ fn _dl_in_say(S, ti, infn): i64 {
 # NAME(..) { .. }` units on the closing line, before the user's own tail (PP_DERIVE_SERIALIZE / _DESER / _ACCESSORS:
 # the bodies, then PP_COPY_TAIL), and every NAME is the type's (`Q_to_json`, `Q_from_json`, `Q_from_json_str`,
 # `Q_<field>`, `Q_set_<field>`; an enum's `E_to_json`, `E_from_json_str`) or a shared helper's (`_cy_enum_name_eq`,
-# `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's `_cy_json_key`, the `Vec` and the field kinds' (PP_DERIVE_FAM
-# bits 32 .. 2048, `_dl_dname_vec` / `_dl_dname_kind`)). So
-# only when the preprocessor derived that type (`PP_DERIVE_LAST`), only those units, each through its own balanced
-# braces (`_skip_nested_body`): the walk stops at anything else, and so never at a `}` that closes a brace opened
-# before it. CHANGELOG [6.7.16]
+# `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's `_cy_json_key`, the `Vec` and the field kinds'
+# (PP_DERIVE_FAM bits 32 .. 2048, `_dl_dname_vec` / `_dl_dname_kind`)). So only when the preprocessor derived that
+# type (`PP_DERIVE_LAST`), only those units, each through its own balanced braces (`_skip_nested_body`): the walk
+# stops at anything else, and so never at a `}` that closes a brace opened before it. CHANGELOG [6.7.16] [6.7.19]
 var _dl_dv_a = 0;    # the derived declaration being stepped: its first token
 var _dl_dv_e = 0;    # ... and the token past its `}`
 var _dl_dv_r = 0;    # ... its `#derive` registration (PP_DERIVE_LAST, 1-based)
@@ -939,11 +938,11 @@ fn _dl_dname_pair(p, a, b): i64 {
 }
 # ⛔ 6.7.16 — 1 = fn name `noff` is EXACTLY one the derive of type `tnoff` (`_dl_derived`'s declaration) wrote: a shared
 # helper its registration emitted (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, 6.7.19's
-# `_cy_json_key` and the `Vec` and field kinds' families: once per compilation, so not every derive's line holds one); when it
-# emitted the codecs, `<T>_to_json`, `<T>_from_json_str` and a struct's `<T>_from_json`; when it emitted accessors,
-# `<T>_<field>` / `<T>_set_<field>` for a field between the declaration's braces. Any `<T>_..` / `_cy_..` was taken, so
-# a user's `fn Q_h` on a derived refused struct's line was stepped as the derive's and its body never parsed (its
-# errors lost). CHANGELOG [6.7.16] [6.7.19]
+# `_cy_json_key` and the `Vec` and field kinds' families: once per compilation, so not every derive's line holds one);
+# when it emitted the codecs, `<T>_to_json`, `<T>_from_json_str` and a struct's `<T>_from_json`; when it emitted
+# accessors, `<T>_<field>` / `<T>_set_<field>` for a field between the declaration's braces. Any `<T>_..` / `_cy_..` was
+# taken, so a user's `fn Q_h` on a derived refused struct's line was stepped as the derive's and its body never parsed
+# (its errors lost). CHANGELOG [6.7.16] [6.7.19]
 fn _dl_dname(S, noff, tnoff): i64 {
     var p = S + 0xEC00000 + noff;
     var fam = PP_DERIVE_FAM(_dl_dv_r);
