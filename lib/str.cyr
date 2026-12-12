@@ -741,7 +741,7 @@ fn str_join(parts, sep: Str): Str {
 # ================================================================
 
 # Create Str from raw buffer (copies data, adds null terminator). `#derive(Serialize)` decodes a `Str` field
-# holding a JSON number, `true` / `false`, an object or an array through it: the value's text (6.7.19).
+# holding a JSON number, `true` / `false`, an object or an array through it: the value's text. CHANGELOG [6.7.19]
 fn str_from_buf(ptr, len): Str {
     var buf = alloc(len + 1);
     if (buf == 0) { return 0; }
