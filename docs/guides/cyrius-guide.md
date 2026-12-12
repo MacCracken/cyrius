@@ -9742,7 +9742,8 @@ VT or `"` goes as is; any other is quoted, each `"` escaped as `\"` and a run of
 before a `"` or before the closing quote doubled. Argument 0 (the program) is quoted when it
 is empty or holds whitespace and is never escaped: a `"` in it cannot be written (no Windows
 file name holds one), so the verb refuses it by name and reports that nothing ran (-1,
-`Err(1)`), as it does a line past Windows' 32,767 characters, its NUL included. The line is
+`Err(1)`), as it does a line past Windows' 32,767 characters, its NUL included, and a line
+the heap cannot hold (`error: out of memory for a Windows command line`). The line is
 UTF-16 and an element is UTF-8: a well-formed UTF-8 sequence is written as its character (a
 surrogate pair past U+FFFF), as the path reroutes write a path (6.6.11), so `café` reaches the
 child as `café`; a byte that begins no well-formed sequence (a stray continuation byte, an

@@ -755,7 +755,7 @@ fn _asw_wappend(wbuf, o, src): i64 {
 # The writable UTF-16LE command line for a NULL-terminated argv (char**): each element ONE
 # argument to the child, quoted by `_win_argv_wline`'s rules (lib/syscalls_windows.cyr) — they
 # were space-joined unquoted, so "a b" arrived as two arguments and "" as none (6.7.19's a12).
-# 0 after a named refusal or when the heap is exhausted: a failed spawn (6.6.10).
+# 0 after a named refusal, the heap's included: a failed spawn (6.6.10).
 # CHANGELOG [6.7.19]
 fn _asw_wcmdline(argv): i64 {
     var n = 0;

@@ -16,7 +16,9 @@
 # the same in parent and child) and exits 77 when they match — 30 a wrong count, 40 + k when element k
 # differs, 31 no marker. 77 is no code a failed spawn gives (-1 on Windows, 127 an exec failure). A
 # set code that starts with `d` (`--argq=dv`) also has it write a dump of its whole argv to stdout
-# (`<len>:<bytes>\n` per argument), for the capturing verbs to compare byte for byte.
+# (`<len>:<bytes>\n` per argument), for the capturing verbs to compare byte for byte. On Windows
+# `--argq=m` is W2's out-of-memory child instead (`_aq_oom_child`: 32-34 name the builder that
+# answered wrong).
 #
 # ROWS
 #   V1  every verb whose argv is a vec — exec_vec, exec_capture, exec_capture_status, exec_env and the
@@ -39,9 +41,11 @@
 #   W2  (Windows) refused by name, nothing spawned: an argument 0 holding a `"` (no Windows file name
 #       holds one) and a line past 32,767 characters; and every verb (run, run_capture, spawn, the
 #       exec_* family, async_run_process) answers a refused line as nothing run, without handing
-#       CreateProcessW a NULL line (it faults on one).
+#       CreateProcessW a NULL line (it faults on one). A heap that cannot hold the line is named too
+#       (`_win_line_oom`): a child with its heap refused builds a line through `_win_argv_wline`,
+#       `_win_wcmdline_vec` and exec_vec, and its stderr holds the message once for each.
 #
-# MEASURED (6.7.19): 132 / 132 under wine (in a UTF-8 locale: wine maps a non-ASCII file name to
+# MEASURED (6.7.19): 135 / 135 under wine (in a UTF-8 locale: wine maps a non-ASCII file name to
 # the host through it) and on cass (Windows 11); 79 / 79 on x86_64 Linux, pi, ecb and ach (the
 # premise legs). qemu-aarch64 cannot run it: a child it execve's is an aarch64 binary the host cannot
 # run without binfmt (tool_spawn_roundtrip.tcyr fails the same way there) — pi is the leg.
@@ -53,6 +57,8 @@
 #     cass (the UTF-8 elements in V1-V3, V4's argv(0), W1's UTF-8 rows, W3);
 #   * overlong / surrogate / past-U+10FFFF forms accepted as UTF-8 -> RED, W1's three rows for them;
 #   * `run`'s refused-line check dropped -> a page fault in kernelbase under wine, no summary.
+#   * `_win_line_oom` dropped from `_win_argv_wline`'s or from `_win_wcmdline_vec`'s heap check (the
+#     0 answered silently, as before the review fix) -> RED, W2's out-of-memory rows.
 # V4's plain rows stay green under the space-join: wine and Windows re-quote an unquoted program
 # path they found at its full length, which is why the plant row exists.
 # CHANGELOG [6.7.19]
@@ -194,6 +200,28 @@ fn _aq_dump_vec(av): i64 {
     return str_builder_build(sb);
 }
 
+#ifdef CYRIUS_TARGET_WIN
+# W2's out-of-memory child (`--argq=m`): with its heap refused (ALLOC_MAX = 0) it builds a command
+# line through `_win_argv_wline`, `_win_wcmdline_vec` and exec_vec. Each must answer nothing built
+# (0, 0, -1) — 32, 33 or 34 when one does not — and name it on stderr (the parent reads that).
+fn _aq_oom_child(): i64 {
+    var v = _aq_argv("p", 0, "q");                # built while the heap still serves
+    var av[16];
+    store64(&av, "p");
+    store64(&av + 8, "q");
+    var cap = ALLOC_MAX;
+    ALLOC_MAX = 0;
+    var a = _win_argv_wline(&av, 2);
+    var b = _win_wcmdline_vec(v, 0);
+    var c = exec_vec(v);
+    ALLOC_MAX = cap;
+    if (a != 0) { return 32; }
+    if (b != 0) { return 33; }
+    if (c != 0 - 1) { return 34; }
+    return AQ_OK;
+}
+#endif
+
 # The child: judge the elements against the marker's set, after writing the dump of its whole argv
 # when the set code asks for one.
 fn _aq_child(): i64 {
@@ -204,6 +232,9 @@ fn _aq_child(): i64 {
     if (code != 0) { first = 2; end = n; }
     else { code = _aq_marker(argv(n - 1)); }
     if (code == 0) { return 31; }
+    #ifdef CYRIUS_TARGET_WIN
+    if (load8(code) == 109) { return _aq_oom_child(); }
+    #endif
     if (load8(code) == 100) {
         var sb = str_builder_new();
         var i = 0;
@@ -594,6 +625,15 @@ fn _aq_w2(a0): i64 {
     var ev = alloc(8);
     store64(ev, 0);
     assert_eq(async_run_process(async_new(), bad, _aq_argv_raw(avb), ev, 0), 0 - 1, "W2 async_run_process: -1");
+    # A heap that cannot hold the line is named as well (`_win_line_oom`): cbt's `_win_cmdline` prints
+    # "refused, above" after any 0, and that 0 was silent. The child refuses its own heap.
+    var om = "error: out of memory for a Windows command line\n";
+    var omw = _aq_cat(_aq_cat(om, om), om);
+    var mb = alloc(512);
+    var nm = exec_capture_status(_aq_argv(a0, 0, "--argq=m"), mb, 512, st);
+    assert_eq(load64(st), AQ_OK, "W2 out of memory: each builder answered nothing built (child 77)");
+    assert_eq(nm, strlen(omw), "W2 out of memory: named once by each of the three");
+    assert_eq(memeq(mb, omw, strlen(omw)), 1, "W2 out of memory: the message says so");
     return 0;
 }
 #endif

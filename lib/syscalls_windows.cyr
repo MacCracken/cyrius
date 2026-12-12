@@ -1463,11 +1463,19 @@ fn _win_arg_put(wbuf, o, s, first): i64 {
     return o;
 }
 
+# Name a command line the heap cannot hold, so every 0 an argv builder answers has been named (cbt's
+# `_win_cmdline` prints "refused, above" after one; the heap path was silent). Returns 0.
+# CHANGELOG [6.7.19]
+fn _win_line_oom(): i64 {
+    _win_say("error: out of memory for a Windows command line\n");
+    return 0;
+}
+
 # A writable UTF-16LE command line (CreateProcessW may write into it) holding the `n` cstrs of the
 # argv array `av`, each ONE argument to the child, space-separated and NUL-terminated. 0 after a
-# NAMED refusal — an element 0 holding a `"`, or a line past Windows' 32,767 characters (the NUL
-# included), which CreateProcessW refuses anyway — or when the heap is exhausted: every caller then
-# reports a failed spawn.
+# NAMED refusal — an element 0 holding a `"`, a line past Windows' 32,767 characters (the NUL
+# included), which CreateProcessW refuses anyway, or a heap that cannot hold the line
+# (`_win_line_oom`): every caller then reports a failed spawn.
 fn _win_argv_wline(av, n): i64 {
     var total = 1;
     if (n > 0) { total = n; }                     # n - 1 separating spaces and the NUL
@@ -1488,7 +1496,7 @@ fn _win_argv_wline(av, n): i64 {
         return 0;
     }
     var wbuf = alloc(total * 2);
-    if (wbuf == 0) { return 0; }
+    if (wbuf == 0) { return _win_line_oom(); }
     var o = 0;
     var j = 0;
     while (j < n) {

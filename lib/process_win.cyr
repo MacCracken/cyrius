@@ -184,7 +184,7 @@ fn _w_cmd_operand_bad(s): i64 {
 # absent, as in the POSIX `_exec3`): each one ONE argument to the child, quoted by
 # `_win_argv_wline`'s rules (lib/syscalls_windows.cyr; 6.7.19's a12 — they were space-joined
 # unquoted). CreateProcessW may modify lpCommandLine in place, so it is writable heap. 0 after a
-# named refusal or when the heap is exhausted (6.6.10): every verb checks for it and reports a
+# named refusal, the heap's included (6.6.10): every verb checks for it and reports a
 # failed spawn without calling CreateProcessW, which faults on a NULL line (measured under wine:
 # a page fault in kernelbase, NULL program name and NULL line). CHANGELOG [6.7.19]
 fn _win_wcmdline3(cmd, arg1, arg2): i64 {
@@ -199,12 +199,12 @@ fn _win_wcmdline3(cmd, arg1, arg2): i64 {
 # The writable UTF-16LE command line for a vec of argv elements: `is_str` = 1 → Str fat
 # pointers (str_data extracted), 0 → cstrs. Each element is ONE argument to the child
 # (`_win_argv_wline`; 6.7.19's a12 — they were space-joined unquoted, so "a b" arrived as two
-# arguments and "" as none). 0 after a named refusal or when the heap is exhausted.
+# arguments and "" as none). 0 after a named refusal, the heap's included (`_win_line_oom`).
 # CHANGELOG [6.7.19]
 fn _win_wcmdline_vec(args, is_str): i64 {
     var argc = vec_len(args);
     var av = alloc(argc * 8 + 8);
-    if (av == 0) { return 0; }
+    if (av == 0) { return _win_line_oom(); }
     var i = 0;
     while (i < argc) {
         var e = vec_get(args, i);
