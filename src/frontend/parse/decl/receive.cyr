@@ -817,7 +817,9 @@ fn _dt_wrap_k(S, term): i64 {
     var e = _call_close(S, o) + 1;
     if (_dt_wrap_attr(S, e, a - st) == 1) { return a - st; }   # 6.7.19 (polish)
     if (_pair_unwrap_k(S, e, a - st, a) < 0) { return 0; }
-    if (TOKTYP(S, e + a - st) != term) { return 0; }
+    if (TOKTYP(S, e + a - st) != term) {
+        if (_dt_rhs_end(S, e + a - st) == 0) { return 0; }   # 6.7.19 (polish): `(two(3)) }`, the `;`'s error alone
+    }
     return a - st;
 }
 # 6.7.19 (polish) — 1 = a `#deprecated` follows the call's `)` at `e`, or one of the k wrapping `)` after it: `(g(n)
