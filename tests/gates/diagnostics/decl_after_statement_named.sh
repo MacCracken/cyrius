@@ -971,6 +971,28 @@ syscall(60, a + f() + zz);
 error:<source>:10:12: $ZZ
 error:<source>:15:1: a \`pub\` declaration must come before the first top-level statement (line 13)
 error:<source>:18:23: $ZZ"
+# DV4b — 6.7.19 (the #derive codecs' x86 jump-target cap: every field kind's work is a shared helper now, a family
+# per kind, PP_DERIVE_FAM bits 64 .. 2048, and the `Vec` family and `_cy_json_skipval`'s grew): a refused derived struct
+# at module scope (`pt`: `_cy_json_skipval` / `_cy_json_key`, the cstring pair) and one in a fn body (`Q`: the int,
+# num, bool, Str and nested families and the `Vec` one) still step every helper their lines hold. MUTATION LEDGER
+# (2026-12-11; a scratch copy of the tree with the one change, its 2-stage cycc as CYCC — the a64 / cx legs build their
+# compilers from the tree, so they stay green): `_dl_dname` without its `_dl_dname_kind` call -> RED 12: DV4 DV4b DV7c
+# DV7e on x86 / PE / Mach-O (the helpers parsed as the user's: "a `public` declaration must come before the first
+# top-level statement"); `_dl_dname_vec` without the `_cy_vecs_*` / `_cy_venc_more` names -> RED 6: DV4 DV4b.
+row5 DV4b "6.7.19: every field kind's helper family stepped on a refused derive's line" "${DH}var a = 1;
+a = 2;
+#derive(Serialize)
+struct pt { x: cstring; }
+fn f(): i64 {
+#derive(Serialize)
+struct Q { y: i8; s: Str; b: bool; n: pt; vp: Vec<pt>; g: f32; }
+return 7 + zz;
+}
+syscall(60, a + f() + zz);
+" "error:<source>:10:1: a \`struct\` declaration must come before the first top-level statement (line 8)
+error:<source>:13:1: a \`struct\` declaration $IR a fn body
+error:<source>:14:12: $ZZ
+error:<source>:16:23: $ZZ"
 row5 DV5 "an enum derive: its codecs stepped, the user's fn after them is not" "${DH}fn f(): i64 {
 #derive(Serialize)
 enum E { A; B; } fn h(): i64 { return 1; }
@@ -1378,7 +1400,7 @@ error:<source>:1:33: $ZZ"
 
 # The five-leg rows' floor: a row or a leg lost reads RED, never green. (6.7.17's merge of lanes fea and feg left two
 # assignments, 330 then 220; the later one ruled, so 130 lost row-legs read green.)
-F5FLOOR=370
+F5FLOOR=375
 [ "$N5" -ge "$F5FLOOR" ] || { printf '  FAIL: %-46s\n' "the five-leg rows ran $N5 row-legs (floor $F5FLOOR)"; fail=$((fail+1)); }
 
 echo "decl_after_statement_named: $pass passed, $fail failed"

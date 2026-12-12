@@ -1,0 +1,229 @@
+#!/bin/sh
+# tests/gates/frontend/derive_fields_jump_cap.sh — 6.7.19
+#
+# A `#derive(Serialize)` struct of 256 fields of any one field kind (the derive's cap, S+0x1FC000) builds on every x86
+# target, and so does one of 6.7.18's largest count of that kind; both decoders and the writer run on it.
+#
+# THE DEFECT (the 6.7.19 agree review, then its jumpcap unit). Each codec the derive writes for a struct (`T_to_json`,
+# `T_from_json` the pairs form, `T_from_json_str` the scanner) is ONE function the user cannot split, and an x86
+# function holds at most 1023 jump targets (the LASE table, src/backend/x86/jump.cyr; past it the build is refused:
+# `error: function exceeds 1023 jump targets (x86 LASE cap) - split the function`). An `if` in a field's code is one
+# target (its `return` another, each `&&` / `||` two more), times the struct's fields. 6.7.19's a6 / D5 arms (a `Str` /
+# `cstring` read quoted, `null` or as text), its refusal checks and the `Vec<#derive struct>` element loop both decoders
+# now run cut the largest struct that built below 6.7.18's: 42 `Str` fields where 6.7.18 built 76, 21 `Vec<pt>` where
+# it built 23, 139 nested structs where it built 164, 97 integers where it built 98 (x86_64 ELF; PE and x86 Mach-O
+# share the backend). Now every field kind's work is a shared helper emitted once per compilation and a field's arm a
+# call (src/frontend/lex/pp/serialize.cyr PP_DFKIND's note): the scanner finds a key's field once (`_cy_json_key`)
+# and runs its arm under one `if`, so every kind builds at the 256-field cap.
+#
+# Rows — one per field kind, each a program of two structs of that kind, `Big` of 256 fields (with
+# `#derive(accessors)` stacked: 512 accessors) and `Mid` of 6.7.18's largest count (measured with 6.7.18's own cycc
+# and lib, 2026-12-11), built from the tree root with the stdlib a derive needs, then run: both decoders on `{}` give
+# every field its zero (written back `0`, `0.0`, `false`, `null`, `{"x":0,"y":0}` or `[]`), and on a full document (a
+# distinct value in every field) give it back, written by `T_to_json`, byte for byte. A `Str` / `cstring` row's field
+# 1 is `null` (6.7.19's D5: 0, written `null`) and field 2 the number 5 (6.7.19's a6: its text, written `"5"`).
+#   kind        Mid (6.7.18)   kind        Mid (6.7.18)   kind          Mid (6.7.18)
+#   untyped     98             f64         47             nested `pt`   164
+#   i64         98             f32         47             Vec<i64>      109
+#   i8          98             bool        164            Vec<f64>      109
+#   u32         98             Str         76             Vec<pt>       23
+#   cstring     42             (`pt` is `#derive(Serialize) struct pt { x; y; }`)
+# on the x86 targets the cap applies to: x86_64 ELF (plain and CYRIUS_IR=3, where LASE runs), PE (CYRIUS_TARGET_WIN=1,
+# run under wine in a private prefix; without wine the PE rows are built only and the gate exits 77, a SKIP) and
+# x86_64 Mach-O (CYRIUS_MACHO=1, built: its magic checked; it runs on ach, outside this gate).
+#
+# MUTATION LEDGER (2026-12-11; a scratch copy of the tree with the one change, its 2-stage cycc as CYCC):
+#   the integration head's compiler (78eb34daa, before the jumpcap unit)  -> RED 52: every row on every leg refused by
+#                                                                            the LASE error (its Vec<i64> / Vec<f64>
+#                                                                            stop at 241, the rest at 6.7.19's counts)
+#   the scanner's key dispatch back to the `if` / `elif` chain of name    -> RED 52: the chain alone is four targets a
+#   compares (`_kl == n && memeq(..)`), the arms still helper calls          field, 1024 at 256 fields
+#   `_cy_json_key` answering the next field's index                        -> RED 39: every run leg exits 3 (the scanner's
+#                                                                            document), the Mach-O builds stay green
+# Its first form (the agree lane: 127 Vec<i64>, 127 Vec<f64>, 20 Vec<pt>, as derive_vec_fields_jump_cap.sh): the agree
+# lane's compiler before its review fix (9141b6cda) -> RED 12; the integration head before it (5710513b1) -> RED 9.
+set -u
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$ROOT" || exit 2
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
+G=derive_fields_jump_cap
+[ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
+D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+# A PRIVATE wine prefix under $D (never ~/.wine), torn down with its server dir on exit — the
+# derive_cstring_field.sh helper.
+WP="$D/wine"
+WHM="$D/whome"
+_wine_down() {
+    [ -d "$WP" ] || return 0
+    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
+    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
+    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
+    rm -rf "$_ws" || true
+}
+trap '_wine_down; rm -rf "$D"' EXIT
+ulimit -c 0 2>/dev/null
+
+fails=0
+pass=0
+ok()  { echo "  ok   $1"; pass=$((pass + 1)); }
+bad() { echo "  FAIL $1"; fails=$((fails + 1)); }
+
+WINE=0
+skips=0
+if command -v wine > /dev/null 2>&1; then WINE=1
+else echo "  SKIP: the PE rows' runs (wine not installed; the PE builds are still checked)"; skips=1; fi
+
+# gen <kind> <mid>: the row's program. It exits 0 and prints `ok`, or exits 1..8 naming the check that failed
+# (Big: 1 scanner `{}`, 2 pairs `{}`, 3 scanner document, 4 pairs document; Mid: 5..8).
+#   ty  the field's type; z the zero's text; V / W cyrius statements appending field i's value to `sb` as the
+#   document holds it (V) and as `T_to_json` writes it back (W, V when unset).
+gen() {
+    k=$1; mid=$2
+    W=''
+    case $k in
+        un)   ty='';              z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
+        i64)  ty=': i64';         z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
+        i8)   ty=': i8';          z='0';     V='str_builder_add_int(sb, i % 200 - 100);' ;;
+        u32)  ty=': u32';         z='0';     V='str_builder_add_int(sb, 4000000000 - i);' ;;
+        f64)  ty=': f64';         z='0.0';   V='str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5");' ;;
+        f32)  ty=': f32';         z='0.0';   V='str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5");' ;;
+        bool) ty=': bool';        z='false'; V='if (i % 2 == 0) { str_builder_add_cstr(sb, "true"); } else { str_builder_add_cstr(sb, "false"); }' ;;
+        str|cstr)
+              ty=': Str'; [ "$k" = cstr ] && ty=': cstring'
+              z='null'
+              V='if (i == 1) { str_builder_add_cstr(sb, "null"); } elif (i == 2) { str_builder_add_cstr(sb, "5"); } else { str_builder_add_cstr(sb, "\"s"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\""); }'
+              W='if (i == 1) { str_builder_add_cstr(sb, "null"); } elif (i == 2) { str_builder_add_cstr(sb, "\"5\""); } else { str_builder_add_cstr(sb, "\"s"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\""); }' ;;
+        nest) ty=': pt';          z='{"x":0,"y":0}'
+              V='str_builder_add_cstr(sb, "{\"x\":"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",\"y\":"); str_builder_add_int(sb, 0 - i); str_builder_add_cstr(sb, "}");' ;;
+        vi)   ty=': Vec<i64>';    z='[]'
+              V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ","); str_builder_add_int(sb, i + 1); str_builder_add_cstr(sb, "]");' ;;
+        vf)   ty=': Vec<f64>';    z='[]'
+              V='str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5]");' ;;
+        vp)   ty=': Vec<pt>';     z='[]'
+              V='str_builder_add_cstr(sb, "[{\"x\":"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",\"y\":1}]");' ;;
+    esac
+    [ -n "$W" ] || W=$V
+    zq=$(printf '%s' "$z" | sed 's/"/\\"/g')
+    for m in syscalls string str alloc fmt vec hashmap result fnptr io bayan; do printf 'include "lib/%s.cyr"\n' "$m"; done
+    printf '#derive(Serialize)\nstruct pt { x; y; }\n#derive(accessors)\n#derive(Serialize)\nstruct Big {\n'
+    i=0; while [ "$i" -lt 256 ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
+    printf '}\n#derive(Serialize)\nstruct Mid {\n'
+    i=0; while [ "$i" -lt "$mid" ]; do printf '    v%d%s;\n' "$i" "$ty"; i=$((i + 1)); done
+    printf '}\n'
+    cat <<EOF
+# field i's value as the document holds it (w 0) or as T_to_json writes it back (w 1)
+fn val(sb, i, w): i64 {
+    if (w == 0) { $V } else { $W }
+    return 0;
+}
+# the document of n fields: every field's value (z 0), or every field's zero (z 1, as written back)
+fn doc(n, w, z): i64 {
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < n) {
+        if (i == 0) { str_builder_add_cstr(sb, "{\""); } else { str_builder_add_cstr(sb, ",\""); }
+        str_builder_add_cstr(sb, "v"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\":");
+        if (z == 1) { str_builder_add_cstr(sb, "$zq"); } else { val(sb, i, w); }
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "}");
+    return str_builder_build(sb);
+}
+# T_to_json(p) through the writer at fn pointer \`enc\`, 0 for a 0 struct
+fn back(enc, p): i64 {
+    if (p == 0) { return 0; }
+    var sb = str_builder_new();
+    fncall2(enc, p, sb);
+    return str_builder_build(sb);
+}
+fn same(a, b): i64 {
+    if (a == 0) { return 0; }
+    return str_eq(a, b);
+}
+# one struct of n fields: its scanner \`ds\`, pairs form \`dp\` and writer \`enc\`; the failure codes from \`r\` + 1
+fn run(n, ds, dp, enc, r): i64 {
+    var zs = doc(n, 0, 1);
+    if (same(back(enc, fncall1(ds, "{}")), zs) != 1) { return r + 1; }
+    if (same(back(enc, fncall1(dp, bayan_json_parse(str_from("{}")))), zs) != 1) { return r + 2; }
+    var d = str_data(doc(n, 0, 0));
+    var want = doc(n, 1, 0);
+    if (same(back(enc, fncall1(ds, d)), want) != 1) { return r + 3; }
+    if (same(back(enc, fncall1(dp, bayan_json_parse(str_from(d)))), want) != 1) { return r + 4; }
+    return 0;
+}
+fn main(): i64 {
+    alloc_init();
+    var r = run(256, &Big_from_json_str, &Big_from_json, &Big_to_json, 0);
+    if (r != 0) { return r; }
+    r = run($mid, &Mid_from_json_str, &Mid_from_json, &Mid_to_json, 4);
+    if (r != 0) { return r; }
+    println("ok");
+    return 0;
+}
+var rc = main();
+syscall(SYS_EXIT, rc);
+EOF
+}
+
+# row <kind> <mid> <what>: build and run the row on each leg
+row() {
+    id=$1
+    gen "$1" "$2" > "$D/$id.cyr"
+    for leg in elf ir3 pe macho; do
+        o="$D/${id}_$leg"
+        crc=0
+        case $leg in
+            elf)   "$CC" < "$D/$id.cyr" > "$o" 2> "$o.err" || crc=$? ;;
+            ir3)   CYRIUS_IR=3 "$CC" < "$D/$id.cyr" > "$o" 2> "$o.err" || crc=$? ;;
+            pe)    CYRIUS_TARGET_WIN=1 "$CC" < "$D/$id.cyr" > "$o.exe" 2> "$o.err" || crc=$? ;;
+            macho) CYRIUS_MACHO=1 "$CC" < "$D/$id.cyr" > "$o" 2> "$o.err" || crc=$? ;;
+        esac
+        what="$3 $leg: 256 and $2 fields"
+        if [ "$crc" != 0 ]; then bad "$what: refused (rc $crc): $(grep -m1 '^error' "$o.err" || head -1 "$o.err")"; continue; fi
+        rc=0; out=''
+        case $leg in
+            elf|ir3)
+                chmod +x "$o"
+                out=$(timeout 60 "$o" 2>&1) || rc=$? ;;
+            pe)
+                [ -s "$o.exe" ] || { bad "$what: the PE build is empty"; continue; }
+                if [ "$WINE" = 1 ]; then
+                    # wine's own status (a pipe into `tr` would report tr's), its output CR-stripped after
+                    (cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+                        WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine "$o.exe" > "$o.out" 2> /dev/null) || rc=$?
+                    out=$(tr -d '\r' < "$o.out")
+                else ok "$what: built (not run: no wine)"; continue; fi ;;
+            macho)
+                m=$(od -An -tx1 -N4 "$o" | tr -d ' \n')
+                if [ "$m" = cffaedfe ]; then ok "$what: built (Mach-O, magic $m)"; else bad "$what: no Mach-O (magic '$m')"; fi
+                continue ;;
+        esac
+        if [ "$rc" = 0 ] && [ "$out" = ok ]; then ok "$what"
+        else bad "$what: exit $rc, printed [$out] (want 0, [ok])"; fi
+    done
+}
+
+echo "$G"
+row un 98 'untyped'
+row i64 98 'i64'
+row i8 98 'i8'
+row u32 98 'u32'
+row f64 47 'f64'
+row f32 47 'f32'
+row bool 164 'bool'
+row str 76 'Str'
+row cstr 42 'cstring'
+row nest 164 'nested pt'
+row vi 109 'Vec<i64>'
+row vf 109 'Vec<f64>'
+row vp 23 'Vec<pt>'
+
+# anti-vacuous: every row reached a verdict on each of the four legs
+total=$((pass + fails))
+if [ "$total" -ne 52 ]; then bad "the rows reached $total verdicts (want 52: 13 rows x 4 legs)"; fi
+echo "$G: $pass passed, $fails failed"
+if [ "$fails" -ne 0 ]; then echo "FAIL: $G"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — the PE rows were built, not run (no wine); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G"
+exit 0

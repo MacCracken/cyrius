@@ -1029,10 +1029,11 @@ _chk_gate "$ROOT/tests/gates/frontend/derive_with_public.sh"
 # cap, refused as "in one file"), 900 across two files answer, a registration made before a growth
 # reads back after it, 1,600 cross two doublings. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/derive_cap_compile_unit.sh"
-# 6.7.19 — a `#derive(Serialize)` struct with many `Vec` fields builds on every x86 target: each decoder is one
-# function under the 1023 jump-target (LASE) cap, and the `Vec` arms take no branch per field (127 `Vec<i64>`,
-# 127 `Vec<f64>` and 20 `Vec<#derive struct>` fields, decoded both ways). Mutation ledger in the header.
-_chk_gate "$ROOT/tests/gates/frontend/derive_vec_fields_jump_cap.sh"
+# 6.7.19 — a `#derive(Serialize)` struct of 256 fields (the derive's cap) of any one field kind, and of 6.7.18's largest
+# count of that kind, builds on every x86 target: each codec is one function under the 1023 jump-target (LASE) cap,
+# and a field's arm is a call to a shared helper (thirteen kinds, decoded both ways from `{}` and a full document,
+# written back). Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/frontend/derive_fields_jump_cap.sh"
 
 # v6.5.1: overload-suffix dispatch must be ARITY-AWARE and POSITION-CONSISTENT.
 # Asserts across assign / return-tail / nested-arg because the two defects it covers

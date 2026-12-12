@@ -1,0 +1,149 @@
+# derive_fields_at_cap.tcyr — 6.7.19 (the jumpcap unit): a `#derive(Serialize)` struct at the derive's 256-field cap,
+# its fields cycling through every field kind the derive takes (untyped, i64, i8, u32, f64, f32, bool, Str, cstring, a
+# nested `#derive` struct, Vec<i64>, Vec<f64>, Vec<#derive struct>), builds on every target and round-trips through
+# both decoders.
+#
+# Each codec the derive writes (`T_to_json`, the pairs form `T_from_json`, the scanner `T_from_json_str`) is ONE
+# function, and an x86 function holds at most 1023 jump targets (backend/x86/jump.cyr): through 6.7.19's integration
+# head a field's decode was inline branches, so the largest struct that built on x86 (ELF, PE, x86 Mach-O) was 42 `Str`
+# fields, 21 `Vec<pt>`, 97 integers — below 6.7.18's 76 / 23 / 98 — and this struct was refused there (`function
+# exceeds 1023 jump targets`; aarch64 and cx built it). A field's arm is now a call to a shared helper and the scanner
+# finds a key's field once (src/frontend/lex/pp/serialize.cyr PP_DFKIND's note). CHANGELOG [6.7.19]
+#
+# Rows: both decoders on `{}` give every field its zero; on a document holding a distinct value in every field (a
+# `Str` / `cstring` `null` and a number among them: 6.7.19's D5 / a6) they give it back, written by `T_to_json` byte
+# for byte; the accessors read the last fields' values. RED on the integration head 78eb34daa on every x86 target (the
+# build is refused).
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+#derive(Serialize)
+struct pt { x; y; }
+
+# field v<i> is of kind i % 13 (the order above)
+#derive(accessors)
+#derive(Serialize)
+struct Cap {
+    v0; v1: i64; v2: i8; v3: u32; v4: f64; v5: f32; v6: bool; v7: Str; v8: cstring; v9: pt; v10: Vec<i64>;
+    v11: Vec<f64>; v12: Vec<pt>; v13; v14: i64; v15: i8; v16: u32; v17: f64; v18: f32; v19: bool; v20: Str;
+    v21: cstring; v22: pt; v23: Vec<i64>; v24: Vec<f64>; v25: Vec<pt>; v26; v27: i64; v28: i8; v29: u32; v30: f64;
+    v31: f32; v32: bool; v33: Str; v34: cstring; v35: pt; v36: Vec<i64>; v37: Vec<f64>; v38: Vec<pt>; v39; v40: i64;
+    v41: i8; v42: u32; v43: f64; v44: f32; v45: bool; v46: Str; v47: cstring; v48: pt; v49: Vec<i64>; v50: Vec<f64>;
+    v51: Vec<pt>; v52; v53: i64; v54: i8; v55: u32; v56: f64; v57: f32; v58: bool; v59: Str; v60: cstring; v61: pt;
+    v62: Vec<i64>; v63: Vec<f64>; v64: Vec<pt>; v65; v66: i64; v67: i8; v68: u32; v69: f64; v70: f32; v71: bool;
+    v72: Str; v73: cstring; v74: pt; v75: Vec<i64>; v76: Vec<f64>; v77: Vec<pt>; v78; v79: i64; v80: i8; v81: u32;
+    v82: f64; v83: f32; v84: bool; v85: Str; v86: cstring; v87: pt; v88: Vec<i64>; v89: Vec<f64>; v90: Vec<pt>; v91;
+    v92: i64; v93: i8; v94: u32; v95: f64; v96: f32; v97: bool; v98: Str; v99: cstring; v100: pt; v101: Vec<i64>;
+    v102: Vec<f64>; v103: Vec<pt>; v104; v105: i64; v106: i8; v107: u32; v108: f64; v109: f32; v110: bool;
+    v111: Str; v112: cstring; v113: pt; v114: Vec<i64>; v115: Vec<f64>; v116: Vec<pt>; v117; v118: i64; v119: i8;
+    v120: u32; v121: f64; v122: f32; v123: bool; v124: Str; v125: cstring; v126: pt; v127: Vec<i64>; v128: Vec<f64>;
+    v129: Vec<pt>; v130; v131: i64; v132: i8; v133: u32; v134: f64; v135: f32; v136: bool; v137: Str; v138: cstring;
+    v139: pt; v140: Vec<i64>; v141: Vec<f64>; v142: Vec<pt>; v143; v144: i64; v145: i8; v146: u32; v147: f64;
+    v148: f32; v149: bool; v150: Str; v151: cstring; v152: pt; v153: Vec<i64>; v154: Vec<f64>; v155: Vec<pt>; v156;
+    v157: i64; v158: i8; v159: u32; v160: f64; v161: f32; v162: bool; v163: Str; v164: cstring; v165: pt;
+    v166: Vec<i64>; v167: Vec<f64>; v168: Vec<pt>; v169; v170: i64; v171: i8; v172: u32; v173: f64; v174: f32;
+    v175: bool; v176: Str; v177: cstring; v178: pt; v179: Vec<i64>; v180: Vec<f64>; v181: Vec<pt>; v182; v183: i64;
+    v184: i8; v185: u32; v186: f64; v187: f32; v188: bool; v189: Str; v190: cstring; v191: pt; v192: Vec<i64>;
+    v193: Vec<f64>; v194: Vec<pt>; v195; v196: i64; v197: i8; v198: u32; v199: f64; v200: f32; v201: bool;
+    v202: Str; v203: cstring; v204: pt; v205: Vec<i64>; v206: Vec<f64>; v207: Vec<pt>; v208; v209: i64; v210: i8;
+    v211: u32; v212: f64; v213: f32; v214: bool; v215: Str; v216: cstring; v217: pt; v218: Vec<i64>; v219: Vec<f64>;
+    v220: Vec<pt>; v221; v222: i64; v223: i8; v224: u32; v225: f64; v226: f32; v227: bool; v228: Str; v229: cstring;
+    v230: pt; v231: Vec<i64>; v232: Vec<f64>; v233: Vec<pt>; v234; v235: i64; v236: i8; v237: u32; v238: f64;
+    v239: f32; v240: bool; v241: Str; v242: cstring; v243: pt; v244: Vec<i64>; v245: Vec<f64>; v246: Vec<pt>; v247;
+    v248: i64; v249: i8; v250: u32; v251: f64; v252: f32; v253: bool; v254: Str; v255: cstring;
+}
+
+# field i's value as the document holds it (w 0) or as `Cap_to_json` writes it back (w 1)
+fn val(sb, i, w): i64 {
+    var k = i % 13;
+    if (k == 0 || k == 1) { str_builder_add_int(sb, i * 7 - 300); }
+    elif (k == 2) { str_builder_add_int(sb, i % 200 - 100); }
+    elif (k == 3) { str_builder_add_int(sb, 4000000000 - i); }
+    elif (k == 4 || k == 5) { str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5"); }
+    elif (k == 6) { if (i % 2 == 0) { str_builder_add_cstr(sb, "true"); } else { str_builder_add_cstr(sb, "false"); } }
+    elif (k == 7 || k == 8) {
+        # every third text field `null` (D5: 0, written `null`), every third a number (a6: its text, written quoted)
+        if (i % 3 == 0) { str_builder_add_cstr(sb, "null"); }
+        elif (i % 3 == 1) {
+            if (w == 1) { str_builder_add_cstr(sb, "\""); }
+            str_builder_add_int(sb, i);
+            if (w == 1) { str_builder_add_cstr(sb, "\""); }
+        } else { str_builder_add_cstr(sb, "\"s"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\""); }
+    }
+    elif (k == 9) {
+        str_builder_add_cstr(sb, "{\"x\":"); str_builder_add_int(sb, i);
+        str_builder_add_cstr(sb, ",\"y\":"); str_builder_add_int(sb, 0 - i); str_builder_add_cstr(sb, "}");
+    }
+    elif (k == 10) {
+        str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i);
+        str_builder_add_cstr(sb, ","); str_builder_add_int(sb, i + 1); str_builder_add_cstr(sb, "]");
+    }
+    elif (k == 11) { str_builder_add_cstr(sb, "["); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ".5]"); }
+    else { str_builder_add_cstr(sb, "[{\"x\":"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, ",\"y\":1}]"); }
+    return 0;
+}
+# field i's zero, as written back
+fn zero(sb, i): i64 {
+    var k = i % 13;
+    if (k == 4 || k == 5) { str_builder_add_cstr(sb, "0.0"); }
+    elif (k == 6) { str_builder_add_cstr(sb, "false"); }
+    elif (k == 7 || k == 8) { str_builder_add_cstr(sb, "null"); }
+    elif (k == 9) { str_builder_add_cstr(sb, "{\"x\":0,\"y\":0}"); }
+    elif (k >= 10) { str_builder_add_cstr(sb, "[]"); }
+    else { str_builder_add_cstr(sb, "0"); }
+    return 0;
+}
+# the document of every field: its value (z 0, as held, w 0, or written, w 1) or its zero (z 1)
+fn doc(w, z): i64 {
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < 256) {
+        if (i == 0) { str_builder_add_cstr(sb, "{\""); } else { str_builder_add_cstr(sb, ",\""); }
+        str_builder_add_cstr(sb, "v"); str_builder_add_int(sb, i); str_builder_add_cstr(sb, "\":");
+        if (z == 1) { zero(sb, i); } else { val(sb, i, w); }
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "}");
+    return str_builder_build(sb);
+}
+fn back(p): i64 {
+    if (p == 0) { return 0; }
+    var sb = str_builder_new();
+    Cap_to_json(p, sb);
+    return str_builder_build(sb);
+}
+fn same(a, b): i64 {
+    if (a == 0) { return 0; }
+    return str_eq(a, b);
+}
+
+alloc_init();
+test_group("a 256-field struct of every kind");
+var zs = doc(0, 1);
+assert(same(back(Cap_from_json_str("{}")), zs), "the scanner on {}: every field its zero");
+assert(same(back(Cap_from_json(bayan_json_parse(str_from("{}")))), zs), "the pairs form on {}: every field its zero");
+var d = str_data(doc(0, 0));
+var want = doc(1, 0);
+var a = Cap_from_json_str(d);
+var b = Cap_from_json(bayan_json_parse(str_from(d)));
+assert(same(back(a), want), "the scanner on the full document: every field back, written byte for byte");
+assert(same(back(b), want), "the pairs form on the full document: every field back, written byte for byte");
+# the accessors (512 of them) at the struct's end: v248 i64, v249 i8, v250 u32, v254 Str ("s254"), v242 cstring
+# ("s242"), v246 Vec<pt> (one element)
+assert_eq(Cap_v248(a), 248 * 7 - 300, "Cap_v248 (i64) through the scanner");
+assert_eq(Cap_v249(b), 249 % 200 - 100, "Cap_v249 (i8) through the pairs form");
+assert_eq(Cap_v250(a), 4000000000 - 250, "Cap_v250 (u32) through the scanner");
+assert(str_eq_cstr(Cap_v254(b), "s254"), "Cap_v254 (Str) through the pairs form");
+assert(streq(Cap_v242(a), "s242"), "Cap_v242 (cstring) through the scanner");
+assert_eq(vec_len(Cap_v246(b)), 1, "Cap_v246 (Vec<pt>) through the pairs form: one element");
+var r = assert_summary();

@@ -4685,6 +4685,15 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
   (6.7.19: `{"s":42}` gives the `Str` `42`). Through 6.7.18 the scanner left the field 0, which
   `T_to_json` then faulted on (as above), and the pairs form gave the text with its escapes decoded.
 
+**Size.** A derived struct holds up to 256 fields (a 257th is refused: `#derive struct field cap
+exceeded`), of any of the kinds above in any mix, and its codecs build at that size on every target
+(6.7.19): a field's work is a call into a helper the derive writes once per compilation. Through
+6.7.18 each codec was one function holding every field's branches, and an x86 function (ELF, PE,
+x86 Mach-O) holds at most 1023 jump targets, so a struct of more than 76 `Str` fields, 42 `cstring`,
+98 integers, 47 `f64` / `f32`, 164 `bool` or nested structs, 109 `Vec` of integers or `f64` or 23
+`Vec<#derive struct>` was refused there with `function exceeds 1023 jump targets (x86 LASE cap) -
+split the function`, a function the user could not split (aarch64 and cx built it).
+
 A **nested `#derive`d struct** decodes in both decoders: the scanner decodes the object through
 the inner struct's own `T_from_json_str` and copies it in place, as the pairs form does. A nested
 value that is not an object (`null`, a number, a string, an array), or a missing key, leaves the field 0
@@ -5494,7 +5503,9 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   and `T_from_json_str` for a struct; `E_to_json` and `E_from_json_str` for an enum), exactly
   as its `#derive(accessors)` getters already did. The codecs' shared helpers
   (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, and since 6.7.19
-  `_cy_json_arr`, `_cy_vecfill` and `_cy_vecpush`) are written ONCE
+  `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`, `_cy_vecs_open` / `_step` / `_next`,
+  `_cy_venc_more`, `_cy_jdec_int` / `_num` / `_bool` / `_str` / `_cstr`, `_cy_pdec_str` / `_cstr` /
+  `_isobj` and `_cy_nestcp`) are written ONCE
   per compilation, into the file of the first derive that needs each, and are always public,
   whatever that file and that struct declare — so every `private` file's derived codecs reach
   them (the enum helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second
