@@ -188,5 +188,121 @@ else
   FAILED=1
 fi
 
+# ── Axis 8 — 6.7.19 (the user's D1 / a3, 2026-12-11): STRING LITERALS JOINED BY `+` (one literal, the lexer's
+# `_lex_str_join`). At paren depth 0 a line that continues a join — the previous code line ends with a string literal
+# then `+` and this one opens with a string literal, or that line ends with a literal and this one opens `+ "` — is
+# canonical one step (+4) past its statement, a comment line between pieces too; a conditional's directive lines are
+# not stepped and its `#else` / `#elif` arm continues the join it interrupted. Inside parens the paren rule (2, 4
+# accepted) applies unchanged. NARROW: no other `+`-ending line changes form (8g), and fmt never joins or splits.
+#   8a fmt writes the +4 (from flush)     8b a canonical join is byte-identical and --check-clean
+#   8c --check rejects 0, +2 and +8       8d `+` leading the next line      8e comments, directives and arms
+#   8f in parens: 2 canonical, 4 accepted 8g a non-join `+` line keeps its form   8h idempotence   8i in a fn body
+#   8j an `#else` arm 64 conditionals deep (the preprocessor's cap) continues the join, as at depth 1
+# MUTATION LEDGER (2026-12-11, lane strcat S1; programs/cyrfmt.cyr with the one change):
+#   the +4 never applied (6.7.18)                         -> RED 8a 8b 8c0 8d 8e 8h 8i
+#   any `+`-ending line taken for a join                  -> RED 8g
+#   `#else` / `#elif` not restoring the join state        -> RED 8e
+#   a comment line between pieces not stepped             -> RED 8e
+#   the +4 applied inside parens too                      -> RED 8f 8f4
+#   the conditional stack 32 deep (the lane's first cut)  -> RED 8j
+fmt_want() {   # <id> <input> <want>: fmt(input) == want byte for byte, and --check accepts want
+  printf '%s\n' "$2" > "$W/$1.cyr"
+  printf '%s\n' "$3" > "$W/$1.want"
+  "$W/cyrfmt" "$W/$1.cyr" > "$W/$1.out" 2> "$W/$1.err" || { echo "FAIL [$1]: cyrfmt exited non-zero"; FAILED=1; return; }
+  if ! cmp -s "$W/$1.want" "$W/$1.out"; then
+    echo "FAIL [$1]: fmt's output differs from the canonical form"
+    diff "$W/$1.want" "$W/$1.out" | sed -n '1,12p' | sed 's/^/    /'
+    FAILED=1; return
+  fi
+  if ! "$W/cyrfmt" --check "$W/$1.want" > /dev/null 2>&1; then echo "FAIL [$1]: --check rejects the canonical form"; FAILED=1; return; fi
+  echo "  ok   [$1] canonical"
+}
+chk_is() {   # <id> <source> <0|1>: --check's verdict on source
+  printf '%s\n' "$2" > "$W/$1.cyr"
+  _rc=0; "$W/cyrfmt" --check "$W/$1.cyr" > /dev/null 2>&1 || _rc=$?
+  if [ "$_rc" = "$3" ]; then echo "  ok   [$1] --check rc $3"; else echo "FAIL [$1]: --check rc $_rc, want $3"; FAILED=1; fi
+}
+J0='var s = "verylongstringexample1" +
+    "varylongstringexamplept2";'
+fmt_want 8a 'var s = "verylongstringexample1" +
+"varylongstringexamplept2";' "$J0"
+fmt_want 8b "$J0" "$J0"
+chk_is 8c0 'var s = "a" +
+"b";' 1
+chk_is 8c2 'var s = "a" +
+  "b";' 1
+chk_is 8c8 'var s = "a" +
+        "b";' 1
+fmt_want 8d 'var t = "a"
++ "b";' 'var t = "a"
+    + "b";'
+fmt_want 8e 'var u = "a" +
+# a comment between pieces
+"b"   # one before the +
++ "c" +
+#ifdef CYRIUS_ARCH_AARCH64
+"d";
+#else
+"e";
+#endif
+var v = 1;' 'var u = "a" +
+    # a comment between pieces
+    "b"   # one before the +
+    + "c" +
+#ifdef CYRIUS_ARCH_AARCH64
+    "d";
+#else
+    "e";
+#endif
+var v = 1;'
+fmt_want 8f 'var q = g("a" +
+"b");' 'var q = g("a" +
+  "b");'
+chk_is 8f4 'var q = g("a" +
+    "b");' 0
+fmt_want 8g 'var n = 1 +
+2;
+var p = "abc" +
+n;
+var w = "a" +% 1 +
+"b";' 'var n = 1 +
+2;
+var p = "abc" +
+n;
+var w = "a" +% 1 +
+"b";'
+printf 'fn f(): i64 {\nvar s = "a" +\n          "b" +\n"c";\n  return 0;\n}\n' > "$W/a8h.cyr"
+"$W/cyrfmt" "$W/a8h.cyr" > "$W/a8h.p1" 2> /dev/null && "$W/cyrfmt" "$W/a8h.p1" > "$W/a8h.p2" 2> /dev/null || true
+if [ -s "$W/a8h.p1" ] && cmp -s "$W/a8h.p1" "$W/a8h.p2" && grep -qx '        "b" +' "$W/a8h.p1"; then
+  echo "  ok   [8h] idempotent on a messy join, at the +4 step"
+else
+  echo "FAIL [8h]: fmt(fmt(x)) != fmt(x), or the join not at +4"; sed -n '1,8p' "$W/a8h.p1" | sed 's/^/    /'; FAILED=1
+fi
+fmt_want 8i 'fn f(): i64 {
+return "a" +
+"b";
+}' 'fn f(): i64 {
+    return "a" +
+        "b";
+}'
+# 8j: 63 conditionals around the one whose `#else` arm continues the join — 64 open at `#else`.
+J8O=''; J8C=''; _i=1
+while [ "$_i" -le 63 ]; do J8O="$J8O
+#ifdef CYRIUS_FMT_NEST_$_i"; J8C="$J8C
+#endif"; _i=$((_i + 1)); done
+fmt_want 8j "var u = \"a\" +$J8O
+#ifdef CYRIUS_ARCH_AARCH64
+\"d\";
+#else
+\"e\";
+#endif$J8C
+var v = 1;" "var u = \"a\" +$J8O
+#ifdef CYRIUS_ARCH_AARCH64
+    \"d\";
+#else
+    \"e\";
+#endif$J8C
+var v = 1;"
+
 [ "$FAILED" -eq 0 ] || exit 1
-echo "PASS: cyrfmt preserves string-literal continuation lines (7 axes)"
+echo "PASS: cyrfmt preserves string-literal continuation lines, and steps a join's continuation +4 at paren depth 0 (8 axes)"

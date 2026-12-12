@@ -51,7 +51,7 @@ fn _warn_undefined_prepass(S): i64 {
 fn _tl_directive(S, arm): i64 {
     var t = PEEKT(S);
     if (t == 107) { _tl_assert(S, arm); return 1; }
-    if (t == 124) { _tl_deprecated(S, arm); return 1; }
+    if (t == 174) { _tl_deprecated(S, arm); return 1; }
     if (_tl_flag_tok(t) == 0) { return 0; }
     if (arm == 1) { _tl_arm(t); }
     else { _tl_arm1(t); }   # 6.7.14: pass 1's own `#io` / `#alloc` pair
@@ -105,7 +105,11 @@ fn _tl_deprecated(S, arm): i64 {
         if (PEEKT(S) == 10) {
             STI(S, GTI(S) + 1);
             var _pd_msg = 0 - 1;
-            if (PEEKT(S) == 30) { _pd_msg = PEEKV(S); STI(S, GTI(S) + 1); }
+            if (PEEKT(S) == 30) {
+                _pd_msg = PEEKV(S);
+                STI(S, GTI(S) + 1);
+                while (_strjoin_at(S, GTI(S)) == 1) { _pd_msg = 0 - 1; STI(S, GTI(S) + 2); }   # 6.7.19: pass 2 refuses
+            }
             if (PEEKT(S) == 11) {
                 STI(S, GTI(S) + 1);
                 if (_pd_msg != 0 - 1) { _pre_dep_pending = 1; _pre_dep_msg = _pd_msg; }
@@ -131,6 +135,9 @@ fn _tl_deprecated(S, arm): i64 {
     if (PEEKT(S) != 30) { ERR_EXPECT(S, 30); return 0; }
     _deprecated_msg_pending = PEEKV(S);
     STI(S, GTI(S) + 1);
+    # 6.7.19: an unjoined `"a" + "b"` (an attribute line's end stops a join) is refused, its pieces and `)` stepped,
+    # and no deprecation is recorded (its message would be the first piece alone), as on the other errors here.
+    if (_strjoin_refuse(S) == 1) { if (PEEKT(S) == 11) { STI(S, GTI(S) + 1); } return 0; }
     if (PEEKT(S) != 11) { ERR_EXPECT(S, 11); return 0; }
     STI(S, GTI(S) + 1);
     _deprecated_pending = 1;
@@ -442,7 +449,7 @@ fn _prescan_skip_stmt(S): i64 {
         # An attribute group before such a fn: `#deprecated("…")` is RECORDED for it, as the
         # top-level loop does, so a call parsed before the definition still warns; so are `#io` /
         # `#alloc` (6.7.14). The other one-token attributes need nothing in pass 1.
-        if (t == 124) { if (dep >= 1) { _tl_deprecated(S, 0); continue; } }
+        if (t == 174) { if (dep >= 1) { _tl_deprecated(S, 0); continue; } }
         if (dep >= 1) { _tl_arm1(t); }
         if (t == 10 || t == 13 || t == 28) { dep = dep + 1; }
         if (t == 14) { dep = dep - 1; }
@@ -513,7 +520,7 @@ fn _prescan_tail_loop(S): i64 {
         # stepped alone, so a `fn` after a per-item one is prescanned and a late declaration's names filled
         elif (t == 153) { STI(S, GTI(S) + 1); }
         elif (t == 109 || t == 122 || t == 125 || t == 126 || t == 127 || t == 133 || t == 163) { _tl_arm1(t); STI(S, GTI(S) + 1); }
-        elif (t == 124) { _tl_deprecated(S, 0); }       # the pass-1 arm itself, so it records too
+        elif (t == 174) { _tl_deprecated(S, 0); }       # the pass-1 arm itself, so it records too
         # ⚠ 6.6.16 — a statement holding a `fn` (a definition inside a top-level block, which
         # PARSE_PROG accepts) is where pass 2 hands a pending `#deprecated`. Since 6.6.17 that fn
         # is prescanned (`_prescan_block_fn`), which takes the pending itself; whatever is left

@@ -1635,6 +1635,12 @@ _chk_gate "$ROOT/tests/gates/frontend/include_once_long_spelling.sh"
 # in an included file too (the user's D100: PP_REF_LINE from PP_IFDEF_PASS). 36 rows on x86 / aarch64 / cx / PE.
 # Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/include_line_tail.sh"
+# 6.7.19 (the user's D1, 2026-12-11; defaults a1 / a2) — string literals joined by `+` are ONE literal (the lexer's
+# `_lex_str_join`: bytes in order, one NUL, one intern); `"ab" + "c"` used to compile as the sum of two addresses. The
+# stops (an include boundary, an attribute word, an attribute line's LF) hold, and a pair left unjoined is refused by
+# name at its `+`. 26 rows on x86 / aarch64 / cx / PE; the byte-exact rows are tests/tcyr/crossos/
+# string_literal_plus_join.tcyr. Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/frontend/string_literal_plus_join.sh"
 
 # v6.5.5: an IR_RAW_EMIT marker only shields raw bytes until the NEXT RECORDED node.
 # ESWITCH_DISPATCH_PRE recorded one marker at the top, then emitted four recorded nodes

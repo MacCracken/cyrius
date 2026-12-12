@@ -1533,6 +1533,32 @@ fn _pf_closure(S, typ): i64 {
     # closure value carries its own tag (ECLTAG above), so no SLTYPE is needed.
     return 0;
 }
+# ⛔ 6.7.19 (the user's D1 / a2, 2026-12-11) — A `"lit" + "lit"` THE LEXER LEFT UNJOINED IS REFUSED, never compiled as
+# pointer addition (it was: the sum of two addresses). The lexer joins string literals separated by `+`
+# (`_lex_str_join`); the pair reaches the parser only across one of its stops: an include boundary, an attribute word,
+# or the end of an attribute line. `"abc" + 1` (a pointer offset) is not a pair. CHANGELOG [6.7.19]
+# 1 iff token `i` is a plain `+` and a string literal follows it.
+fn _strjoin_at(S, i): i64 {
+    if (TOKTYP(S, i) != 6) { return 0; }
+    if (TOKTYP(S, i + 1) != 30) { return 0; }
+    return 1;
+}
+fn _strjoin_msg(): i64 {
+    return "string literals joined by '+' must be separated only by spaces, line breaks and comments (an include boundary, an attribute, or the end of an attribute line ends the join)";
+}
+# The refusal at the cursor (the `+`), once.
+fn _strjoin_err(S): i64 {
+    ERR_MSG(S, _strjoin_msg(), 171);
+    return 0;
+}
+# After a string literal: an unjoined `+ "piece"` is refused, and every one of them stepped, so the expression goes on
+# as if the literal were one (no second error for the same mistake). 1 = refused.
+fn _strjoin_refuse(S): i64 {
+    if (_strjoin_at(S, GTI(S)) == 0) { return 0; }
+    _strjoin_err(S);
+    while (_strjoin_at(S, GTI(S)) == 1) { STI(S, GTI(S) + 2); }
+    return 1;
+}
 fn _PARSE_FACTOR_IMPL(S): i64 {
     var typ = PEEKT(S);
     SPSC(S, 0);
@@ -1684,6 +1710,7 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
         STI(S, GTI(S) + 1);
         var soff = sval >> 32;
         ESADDR(S, soff);
+        _strjoin_refuse(S);   # 6.7.19: an unjoined `"a" + "b"` (D1 / a2)
         return 0;
     }
     # v6.6.2: callptr 111 -> 137 (was double-assigned with `stack`).

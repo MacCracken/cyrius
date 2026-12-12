@@ -136,7 +136,7 @@ fn _PUB_CAN_ARM(t): i64 {
     if (t == 168) { return 1; }    # const (6.7.2): `pub const X` / `pub const fn`
     if (t == 109) { return 1; }    # #regalloc
     if (t == 122) { return 1; }    # #must_use
-    if (t == 124) { return 1; }    # #deprecated
+    if (t == 174) { return 1; }    # #deprecated
     if (t == 125) { return 1; }    # #pure
     if (t == 126) { return 1; }    # #io
     if (t == 127) { return 1; }    # #alloc

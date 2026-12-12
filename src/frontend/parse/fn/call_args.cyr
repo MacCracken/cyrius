@@ -230,12 +230,14 @@ fn _src_span_nm(S, a, e, dflt): i64 {
         if (nx > GBL(S)) { return dflt; }
         var q = _ssn_tok_end(S, i, o, nx);
         if (i > a) { if (o > pend) { wp = _fsn_lit(S, wp, " ", lim); } }
-        while (o < q) {
-            if (wp >= lim) { o = q; }
-            else {
-                store8(S + 0xEC00000 + wp, load8(S + 0x459D000 + o));
-                wp = wp + 1;
-                o = o + 1;
+        wp = _ssn_put(S, wp, o, q, lim);
+        if (TOKTYP(S, i) == 30) {   # 6.7.19: a literal joined by `+` — each later piece, ` + ` before it
+            var jq = _lex_join_scan(S, q, nx, 0);
+            while (jq >= 0) {
+                q = _ssn_tok_end(S, i, jq, nx);
+                wp = _fsn_lit(S, wp, " + ", lim);
+                wp = _ssn_put(S, wp, jq, q, lim);
+                jq = _lex_join_scan(S, q, nx, 0);
             }
         }
         pend = q;
@@ -244,8 +246,19 @@ fn _src_span_nm(S, a, e, dflt): i64 {
     store8(S + 0xEC00000 + wp, 0);
     return b;
 }
+# Source bytes [o, q) written at `wp` (up to `lim`); the new `wp`.
+fn _ssn_put(S, wp, o, q, lim): i64 {
+    while (o < q) {
+        if (wp >= lim) { return wp; }
+        store8(S + 0xEC00000 + wp, load8(S + 0x459D000 + o));
+        wp = wp + 1;
+        o = o + 1;
+    }
+    return wp;
+}
 # The end of token `i`'s text, which starts at source offset `o` (the next token at `nx`): the first space, line break
-# or `#` comment before `nx`; a string literal runs to its closing quote.
+# or `#` comment before `nx`; a string literal (a piece of one, from its quote at `o`) runs to
+# its closing quote.
 fn _ssn_tok_end(S, i, o, nx): i64 {
     var q = o;
     if (TOKTYP(S, i) == 30) {

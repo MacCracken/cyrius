@@ -22,7 +22,7 @@ var _must_use_pending = 0;
 var _unsafe_depth = 0;
 
 # v5.6.4: pending `#deprecated("msg")` → next `fn` definition. Lexer
-# token 124 arms _deprecated_pending and the parser consumes the
+# token 174 (6.7.19; `?`'s 124 before) arms _deprecated_pending and the parser consumes the
 # `(STR)` args, storing the string token value (offset<<32 | length
 # into str_data at 0x21A000) in _deprecated_msg_pending. PARSE_FN_DEF
 # transfers both into fn_flags[fi] bit 2 + fn_deprecated_msg[fi].
