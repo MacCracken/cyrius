@@ -1,0 +1,234 @@
+# derive_decoders_agree.tcyr — 6.7.19's a6: the two decoders `#derive(Serialize)` emits for one struct, the scanner
+# `T_from_json_str(text)` and the pairs form `T_from_json(bayan_json_parse(..))`, return the same struct for the
+# same document.
+#
+# THE DIFFERENTIAL: one struct holding every field kind the guide lists (untyped, i8, i16, i64, u8, u16, u32, f64,
+# f32, bool, Str, cstring, a nested `#derive`d struct, Vec<i64>, Vec<f64>, Vec<#derive struct>) whose Vec<struct>
+# elements hold a nested struct, a Vec of structs holding a Str and a Vec<i64>, a Str and a cstring; a corpus of
+# valid documents (every key present: the pairs form leaves a missing key "as allocated", the scanner 0) decoded
+# both ways and compared FIELD BY FIELD, deep through the vecs. A row is one field of one document.
+#
+# Through 6.7.18 the pairs form stored an EMPTY vec for a Vec<#derive struct> field whatever the document held
+# (v6.4.x R3: bayan cut an array of objects at its first inner comma; bayan returns the array's whole span since
+# 1.5.10): `{"id":7,"pts":[{"x":1,"y":2}]}` gave pts 1 element through the scanner, 0 through the pairs form. It now
+# walks the array with the scanner's own element loop (issues/2026-12-11-derive-pairs-form-vec-struct-field-
+# decodes-empty.md; the filed repro is the first block below, verbatim but for its exit).
+#
+# ⭐ WHY THIS FILE IS IN crossos/: the decoders are code the preprocessor emits into the program, the same on every
+# target, but what they run on (bayan's parse, the Str and byte walks, the f64 parser) is each target's; the
+# release gate's cross-OS leg runs this directory on ecb / ach / cass / pi.
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+# The filed repro's structs (issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md), verbatim.
+#derive(Serialize)
+struct pt { x; y; }
+#derive(Serialize)
+struct seq { id: i64; pts: Vec<pt>; }
+
+# The differential's structs.
+#derive(accessors)
+#derive(Serialize)
+struct In { x: i32; y: i64; }
+
+#derive(accessors)
+#derive(Serialize)
+struct Ie { a: i64; s: Str; xs: Vec<i64>; }
+
+#derive(accessors)
+#derive(Serialize)
+struct Ee { inner: In; id: i64; kids: Vec<Ie>; name: Str; c: cstring; }
+
+#derive(accessors)
+#derive(Serialize)
+struct All { inn: In; u; i: i64; n8: i8; k16: i16; w8: u8; w16: u16; w32: u32; f: f64; g: f32; b: bool; s: Str; c: cstring; vi: Vec<i64>; vf: Vec<f64>; ve: Vec<Ee>; }
+
+# The document being compared, named in a failing row's line.
+var _doc = 0;
+fn chk(ok, field): i64 {
+    if (ok != 1) {
+        syscall(1, 2, "  in: ", 6);
+        syscall(1, 2, _doc, strlen(_doc));
+        syscall(1, 2, "\n", 1);
+    }
+    assert(ok, field);
+    return 0;
+}
+fn same_str(a, b): i64 {
+    if (a == 0 || b == 0) { if (a == b) { return 1; } return 0; }
+    return str_eq(a, b);
+}
+fn same_cs(a, b): i64 {
+    if (a == 0 || b == 0) { if (a == b) { return 1; } return 0; }
+    return streq(a, b);
+}
+fn same_vi(a, b): i64 {
+    if (a == 0 || b == 0) { if (a == b) { return 1; } return 0; }
+    if (vec_len(a) != vec_len(b)) { return 0; }
+    var i = 0;
+    while (i < vec_len(a)) {
+        if (vec_get(a, i) != vec_get(b, i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+# `In` sits at offset 0 of `All` and `Ee`, so their pointers are its pointers.
+fn same_in(a, b): i64 {
+    if (In_x(a) != In_x(b)) { return 0; }
+    if (In_y(a) != In_y(b)) { return 0; }
+    return 1;
+}
+fn same_ie(a, b): i64 {
+    if (a == 0 || b == 0) { if (a == b) { return 1; } return 0; }
+    if (Ie_a(a) != Ie_a(b)) { return 0; }
+    if (same_str(Ie_s(a), Ie_s(b)) != 1) { return 0; }
+    return same_vi(Ie_xs(a), Ie_xs(b));
+}
+fn same_vie(a, b): i64 {
+    if (a == 0 || b == 0) { if (a == b) { return 1; } return 0; }
+    if (vec_len(a) != vec_len(b)) { return 0; }
+    var i = 0;
+    while (i < vec_len(a)) {
+        if (same_ie(vec_get(a, i), vec_get(b, i)) != 1) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+fn same_ee(a, b): i64 {
+    if (a == 0 || b == 0) { if (a == b) { return 1; } return 0; }
+    if (same_in(a, b) != 1) { return 0; }
+    if (Ee_id(a) != Ee_id(b)) { return 0; }
+    if (same_vie(Ee_kids(a), Ee_kids(b)) != 1) { return 0; }
+    if (same_str(Ee_name(a), Ee_name(b)) != 1) { return 0; }
+    return same_cs(Ee_c(a), Ee_c(b));
+}
+fn same_vee(a, b): i64 {
+    if (a == 0 || b == 0) { if (a == b) { return 1; } return 0; }
+    if (vec_len(a) != vec_len(b)) { return 0; }
+    var i = 0;
+    while (i < vec_len(a)) {
+        if (same_ee(vec_get(a, i), vec_get(b, i)) != 1) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+fn all_json(p) {
+    var sb = str_builder_new();
+    All_to_json(p, sb);
+    return str_builder_build(sb);
+}
+# Document `d` through both decoders, field by field; then both written back, byte for byte.
+fn both(d): i64 {
+    _doc = d;
+    var a = All_from_json_str(d);
+    var b = All_from_json(bayan_json_parse(str_from(d)));
+    chk(a != 0, "the scanner decodes it");
+    chk(b != 0, "the pairs form decodes it");
+    if (a == 0 || b == 0) { return 0; }
+    chk(same_in(a, b), "inn (a nested struct)");
+    chk(All_u(a) == All_u(b), "u (untyped)");
+    chk(All_i(a) == All_i(b), "i (i64)");
+    chk(All_n8(a) == All_n8(b), "n8 (i8)");
+    chk(All_k16(a) == All_k16(b), "k16 (i16)");
+    chk(All_w8(a) == All_w8(b), "w8 (u8)");
+    chk(All_w16(a) == All_w16(b), "w16 (u16)");
+    chk(All_w32(a) == All_w32(b), "w32 (u32)");
+    chk(All_f(a) == All_f(b), "f (f64, its bits)");
+    chk(All_g(a) == All_g(b), "g (f32, its bits)");
+    chk(All_b(a) == All_b(b), "b (bool)");
+    chk(same_str(All_s(a), All_s(b)), "s (Str)");
+    chk(same_cs(All_c(a), All_c(b)), "c (cstring)");
+    chk(same_vi(All_vi(a), All_vi(b)), "vi (Vec<i64>)");
+    chk(same_vi(All_vf(a), All_vf(b)), "vf (Vec<f64>, its bits)");
+    chk(same_vee(All_ve(a), All_ve(b)), "ve (Vec<Ee>, deep)");
+    chk(str_eq(all_json(a), all_json(b)), "both written back identically");
+    return 0;
+}
+# The `ve` field's length through each decoder.
+fn ve_len(d, w): i64 {
+    var p = 0;
+    if (w == 0) { p = All_from_json_str(d); } else { p = All_from_json(bayan_json_parse(str_from(d))); }
+    if (p == 0) { return 0 - 1; }
+    return vec_len(All_ve(p));
+}
+
+alloc_init();
+
+# ── the filed repro (issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md), verbatim but for its
+# exit: `pairs pts len` was 0 ──
+var doc = "{\"id\":7,\"pts\":[{\"x\":1,\"y\":2}]}";
+var a = seq_from_json_str(doc);
+var b = seq_from_json(bayan_json_parse(str_from(doc)));
+var la = vec_len(load64(a + 8));
+var lb = vec_len(load64(b + 8));
+assert_eq(la, 1, "repro: scanner pts len 1");
+assert_eq(lb, 1, "repro: pairs pts len 1 (6.7.18: 0)");
+assert_eq(la, lb, "repro: the two decoders agree");
+var bxy = 0;
+if (lb == 1) { bxy = load64(vec_get(load64(b + 8), 0)) * 10 + load64(vec_get(load64(b + 8), 0) + 8); }
+assert_eq(bxy, 12, "repro: pairs pts[0] x 1, y 2");
+
+# ── Vec<#derive struct> through the pairs form: its elements, as the scanner gives them ──
+var v2 = "{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[{\"id\":1},{\"id\":2},{\"id\":3}]}";
+assert_eq(ve_len(v2, 1), 3, "pairs: three elements (6.7.18: 0)");
+assert_eq(ve_len(v2, 0), 3, "scanner: three elements");
+var v2p = All_ve(All_from_json(bayan_json_parse(str_from(v2))));
+var v2id = 0;
+if (vec_len(v2p) == 3) { v2id = Ee_id(vec_get(v2p, 2)); }
+assert_eq(v2id, 3, "pairs: the third element's id");
+var v3 = "{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":null}";
+assert_eq(ve_len(v3, 1), 0, "pairs: null is an empty vec");
+var v4 = "{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":\"[{\\\"id\\\":1}]\"}";
+assert_eq(ve_len(v4, 1), 0, "pairs: a string holding an array is no array (empty)");
+assert_eq(ve_len(v4, 0), 0, "scanner: a string holding an array is no array (empty)");
+
+# ── the differential ──
+# every kind, compact
+both("{\"inn\":{\"x\":-3,\"y\":4},\"u\":5,\"i\":-6,\"n8\":-7,\"k16\":-300,\"w8\":255,\"w16\":65535,\"w32\":4000000000,\"f\":1.5,\"g\":0.1,\"b\":true,\"s\":\"hi\",\"c\":\"ci\",\"vi\":[1,-2,3],\"vf\":[0.5,-1e3],\"ve\":[{\"inner\":{\"x\":1,\"y\":2},\"id\":9,\"kids\":[{\"a\":1,\"s\":\"k\",\"xs\":[4,5]}],\"name\":\"e\",\"c\":\"ec\"}]}");
+# whitespace, LF, TAB and CR after every colon and around every value
+both("{\n  \"inn\" :\n {\"x\":\t1 , \"y\" : 2 } ,\r\n  \"u\":\n5,\"i\":\t-6,\"n8\":\r\n7,\"k16\": 8,\"w8\":\t9,\"w16\": 9,\"w32\":\n10,\"f\":\n2.25,\"g\":\t-0.5,\"b\":\nfalse,\"s\":\n\"a b\",\"c\":\t\"c d\",\"vi\":\n[ 1 ,\n 2 ],\"vf\":\r\n[ 1.0 ,\t2.0 ],\"ve\":\n[ {\"inner\":\n{\"x\":3,\"y\":4},\"id\":\n1,\"kids\":\n[ {\"a\":\n2,\"s\":\n\"z\",\"xs\":\n[7]} ],\"name\":\n\"n\",\"c\":\n\"q\"} ]\n}\n");
+# empty arrays everywhere
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[]}");
+# one-element arrays, an element whose own arrays are empty
+both("{\"inn\":{\"x\":1,\"y\":1},\"u\":1,\"i\":1,\"n8\":1,\"k16\":1,\"w8\":1,\"w16\":1,\"w32\":1,\"f\":1.0,\"g\":1.0,\"b\":true,\"s\":\"1\",\"c\":\"1\",\"vi\":[1],\"vf\":[1.0],\"ve\":[{\"inner\":{\"x\":1,\"y\":1},\"id\":1,\"kids\":[],\"name\":\"\",\"c\":\"\"}]}");
+# nested arrays: arrays inside the int / f64 / struct arrays, elements with several kids
+both("{\"inn\":{\"x\":2,\"y\":3},\"u\":1,\"i\":2,\"n8\":3,\"k16\":4,\"w8\":5,\"w16\":4,\"w32\":6,\"f\":5.0,\"g\":6.0,\"b\":true,\"s\":\"x\",\"c\":\"y\",\"vi\":[[1,2],3,[4]],\"vf\":[[1.5],2.5],\"ve\":[[{\"id\":99}],{\"inner\":{\"x\":5,\"y\":6},\"id\":7,\"kids\":[{\"a\":1,\"s\":\"p\",\"xs\":[[9],1,2]},{\"a\":2,\"s\":\"q\",\"xs\":[]}],\"name\":\"m\",\"c\":\"n\"},{\"inner\":{\"x\":8,\"y\":9},\"id\":10,\"kids\":[{\"a\":3,\"s\":\"r\",\"xs\":[3]}],\"name\":\"o\",\"c\":\"p\"}]}");
+# a bare null and a quoted "null" in Str / cstring fields, at the top and in an element (6.7.19's D5)
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":null,\"c\":\"null\",\"vi\":[],\"vf\":[],\"ve\":[{\"inner\":{\"x\":0,\"y\":0},\"id\":0,\"kids\":[],\"name\":null,\"c\":null}]}");
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"null\",\"c\":null,\"vi\":[],\"vf\":[],\"ve\":[{\"id\":1,\"name\":\"null\",\"c\":\"null\"}]}");
+# escapes in Str / cstring fields
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"a\\\"b\\\\c\\u00e9\\n\",\"c\":\"\\t\\/\",\"vi\":[],\"vf\":[],\"ve\":[{\"id\":1,\"name\":\"\\ud83d\\ude00\",\"c\":\"\\\"\"}]}");
+# Vec fields holding something that is no array: null, a number, a string, an object
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":null,\"vf\":3,\"ve\":\"[{}]\"}");
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":{\"a\":[1]},\"vf\":\"[1.0]\",\"ve\":{\"inner\":{\"x\":1,\"y\":2}}}");
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":null}");
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":7}");
+# arrays holding elements of another kind: skipped whole in both
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[1,\"2\",{\"a\":3},null,true,4],\"vf\":[1.0,null,\"x\",2.0],\"ve\":[1,\"s\",null,{\"id\":5},true,[],{\"id\":6}]}");
+# a nested struct holding null, a number, a string
+both("{\"inn\":null,\"u\":1,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[]}");
+both("{\"inn\":7,\"u\":1,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[]}");
+both("{\"inn\":\"{\\\"x\\\":1}\",\"u\":1,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[]}");
+# numbers in other spellings: -0, the i64 extremes, exponents, a negative zero f64; a bool of 1 and of null
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":-0,\"i\":9223372036854775807,\"n8\":-128,\"k16\":32767,\"w8\":0,\"w16\":65535,\"w32\":4294967295,\"f\":-1.5E-2,\"g\":3e2,\"b\":1,\"s\":\"\",\"c\":\"\",\"vi\":[-9223372036854775807,0],\"vf\":[1E+2,-0.0,2.5e-3],\"ve\":[]}");
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":null,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[]}");
+# unknown keys holding objects and arrays, the keys in another order
+both("{\"zz\":{\"s\":\"no\",\"ve\":[{\"id\":1}]},\"ve\":[{\"name\":\"w\",\"id\":3,\"zz\":[{\"id\":4}],\"inner\":{\"y\":8,\"x\":7}}],\"vf\":[],\"vi\":[5],\"c\":\"c\",\"s\":\"s\",\"b\":true,\"g\":2.0,\"f\":1.0,\"w32\":3,\"w16\":2,\"w8\":2,\"k16\":2,\"n8\":1,\"i\":3,\"u\":4,\"inn\":{\"y\":1,\"x\":2},\"yy\":[[{\"u\":9}]]}");
+# Vec<struct> elements whose strings hold braces, brackets and escaped quotes
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[{\"inner\":{\"x\":1,\"y\":2},\"id\":1,\"kids\":[{\"a\":1,\"s\":\"}]{[\\\"\",\"xs\":[1]}],\"name\":\"a}b\",\"c\":\"]\"},{\"id\":2,\"name\":\"\\\"}\"}]}");
+# a long array of structs (64 elements), each holding a kid
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[{\"id\":0,\"kids\":[{\"a\":0}]},{\"id\":1,\"kids\":[{\"a\":1}]},{\"id\":2,\"kids\":[{\"a\":2}]},{\"id\":3,\"kids\":[{\"a\":3}]},{\"id\":4,\"kids\":[{\"a\":4}]},{\"id\":5,\"kids\":[{\"a\":5}]},{\"id\":6,\"kids\":[{\"a\":6}]},{\"id\":7,\"kids\":[{\"a\":7}]},{\"id\":8,\"kids\":[{\"a\":8}]},{\"id\":9,\"kids\":[{\"a\":9}]},{\"id\":10,\"kids\":[{\"a\":10}]},{\"id\":11,\"kids\":[{\"a\":11}]},{\"id\":12,\"kids\":[{\"a\":12}]},{\"id\":13,\"kids\":[{\"a\":13}]},{\"id\":14,\"kids\":[{\"a\":14}]},{\"id\":15,\"kids\":[{\"a\":15}]},{\"id\":16,\"kids\":[{\"a\":16}]},{\"id\":17,\"kids\":[{\"a\":17}]},{\"id\":18,\"kids\":[{\"a\":18}]},{\"id\":19,\"kids\":[{\"a\":19}]},{\"id\":20,\"kids\":[{\"a\":20}]},{\"id\":21,\"kids\":[{\"a\":21}]},{\"id\":22,\"kids\":[{\"a\":22}]},{\"id\":23,\"kids\":[{\"a\":23}]},{\"id\":24,\"kids\":[{\"a\":24}]},{\"id\":25,\"kids\":[{\"a\":25}]},{\"id\":26,\"kids\":[{\"a\":26}]},{\"id\":27,\"kids\":[{\"a\":27}]},{\"id\":28,\"kids\":[{\"a\":28}]},{\"id\":29,\"kids\":[{\"a\":29}]},{\"id\":30,\"kids\":[{\"a\":30}]},{\"id\":31,\"kids\":[{\"a\":31}]},{\"id\":32,\"kids\":[{\"a\":32}]},{\"id\":33,\"kids\":[{\"a\":33}]},{\"id\":34,\"kids\":[{\"a\":34}]},{\"id\":35,\"kids\":[{\"a\":35}]},{\"id\":36,\"kids\":[{\"a\":36}]},{\"id\":37,\"kids\":[{\"a\":37}]},{\"id\":38,\"kids\":[{\"a\":38}]},{\"id\":39,\"kids\":[{\"a\":39}]},{\"id\":40,\"kids\":[{\"a\":40}]},{\"id\":41,\"kids\":[{\"a\":41}]},{\"id\":42,\"kids\":[{\"a\":42}]},{\"id\":43,\"kids\":[{\"a\":43}]},{\"id\":44,\"kids\":[{\"a\":44}]},{\"id\":45,\"kids\":[{\"a\":45}]},{\"id\":46,\"kids\":[{\"a\":46}]},{\"id\":47,\"kids\":[{\"a\":47}]},{\"id\":48,\"kids\":[{\"a\":48}]},{\"id\":49,\"kids\":[{\"a\":49}]},{\"id\":50,\"kids\":[{\"a\":50}]},{\"id\":51,\"kids\":[{\"a\":51}]},{\"id\":52,\"kids\":[{\"a\":52}]},{\"id\":53,\"kids\":[{\"a\":53}]},{\"id\":54,\"kids\":[{\"a\":54}]},{\"id\":55,\"kids\":[{\"a\":55}]},{\"id\":56,\"kids\":[{\"a\":56}]},{\"id\":57,\"kids\":[{\"a\":57}]},{\"id\":58,\"kids\":[{\"a\":58}]},{\"id\":59,\"kids\":[{\"a\":59}]},{\"id\":60,\"kids\":[{\"a\":60}]},{\"id\":61,\"kids\":[{\"a\":61}]},{\"id\":62,\"kids\":[{\"a\":62}]},{\"id\":63,\"kids\":[{\"a\":63}]}]}");
+assert_eq(ve_len("{\"ve\":[{\"id\":0},{\"id\":1},{\"id\":2},{\"id\":3},{\"id\":4},{\"id\":5},{\"id\":6},{\"id\":7},{\"id\":8},{\"id\":9},{\"id\":10},{\"id\":11},{\"id\":12},{\"id\":13},{\"id\":14},{\"id\":15},{\"id\":16},{\"id\":17},{\"id\":18},{\"id\":19}]}", 1), 20, "pairs: twenty elements");
+
+var r = assert_summary();

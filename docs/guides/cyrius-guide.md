@@ -4643,8 +4643,7 @@ fn demo(): i64 {
 
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended),
 `u8` / `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of
-integers, `f64` or a `#derive`d struct (a JSON array; a `Vec` of structs decodes through the scanner
-only, see below), or a nested `#derive`d struct (an object).
+integers, `f64` or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object).
 A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `Vec<Str>`. Since
 6.7.10 (through 6.7.9 each of these four was refused as an undefined `u8_to_json` /
 `cstring_to_json` / …):
@@ -4712,9 +4711,10 @@ string, an object, `null`) is skipped whole (6.7.19). Through 6.7.18 the integer
 forward to the first `[`, so `{"xs":null,"k":5,"ys":[7,8]}` gave `xs` the array `[7,8]` and the scanner
 lost `k` and `ys`; and it skipped a byte at a time, so the digits inside a string or an object were read
 as elements (`["x1",{"a":2},3]` gave `[1,2,3]`) and a `]` inside a string ended the array.
-The pairs form decodes a `Vec<#derive struct>` field to an empty vec, even when its value is an array;
-use `T_from_json_str` for an array of structs
-(`docs/development/issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md`).
+A **`Vec<#derive struct>`** field decodes in both decoders, to the same vec (6.7.19): each object element
+through the element struct's own `T_from_json_str`, any other element (a number, a string, `null`, an array, a
+stray `}`) skipped whole. Through 6.7.18 the pairs form stored an empty vec for it whatever the document held
+(`{"id":7,"pts":[{"x":1,"y":2}]}` gave `pts` one element through the scanner, none through the pairs form).
 
 The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`
 (`null` for a 0 `s`, 6.7.19), `str_builder_add_json_cstr(sb, p)` (`null` for a NULL `p`),

@@ -303,6 +303,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "_from_json(pairs) {\nvar ptr = alloc(");
     op = op + PP_EMIT_INT(out, op, cumul_off);
     op = op + PP_EMIT_STR(out, op, ");\nvar v = 0;\n");
+    op = PP_DVECS_PAIRS_VARS(S, out, op, field_count);
     fi = 0;
     while (fi < field_count) {
         op = op + PP_EMIT_STR(out, op, "v = bayan_json_get_by_str(pairs, str_from(\"");   # 6.7.17: bayan 1.11.0 deprecates the bare name (the same answer). CHANGELOG [6.7.17]
@@ -322,15 +323,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
             var _vk_p = _pp_vec_elem(S, S + 0x1FE000 + fi * 32);
             if (_pp_vec_ok(_vk_p) == 1) {
                 if (_vk_p == 300) {
-                    # v6.4.x R3 — Vec<struct> (pairs form): decodes to an EMPTY vec — use
-                    # <Name>_from_json_str for the full array-of-structs decode (svara's path). The
-                    # reason given at R3, bayan_json_get_by_str cutting an array-of-objects value at
-                    # its first inner comma, no longer holds (bayan 1.11.x returns the array's whole
-                    # source span; measured 2026-12-11). Decoding it here changes what a valid program
-                    # gets back: issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md.
-                    op = op + PP_EMIT_STR(out, op, "store64(ptr + ");
-                    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
-                    op = op + PP_EMIT_STR(out, op, ", vec_new());\n");
+                    op = PP_DVECS_PAIRS(S, out, op, fi);
                 } else {
                     # v6.4.x R2 — Vec<int/f64> field (pairs form): bayan_json_get_by_str returns the
                     # array TEXT as a Str; re-scan it with the shared decoder, else empty vec.
@@ -483,83 +476,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
             var _vk_s = _pp_vec_elem(S, S + 0x1FE000 + fi * 32);
             if (_pp_vec_ok(_vk_s) == 1) {
                 if (_vk_s == 300) {
-                    # v6.4.x R3 — Vec<struct> (single-pass): _p is at the array '['. For each
-                    # '{' element, decode via the element's <Name>_from_json_str, then advance
-                    # _p past its matching '}' with a STRING-AWARE bracket-depth scan (a '}'/'{'
-                    # inside a "..." string must not count). The first recursive value-parse in
-                    # this single-pass scanner (pre-R3 it skipped nested objects).
-                    op = op + PP_EMIT_STR(out, op, "var _vh");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = vec_new();\nif (load8(json + _p) == 91) { _p = _p + 1;\nwhile (1 == 1) {\nwhile (load8(json+_p)==32||load8(json+_p)==10||load8(json+_p)==13||load8(json+_p)==9||load8(json+_p)==44) { _p = _p + 1; }\nvar _ec");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = load8(json + _p);\nif (_ec");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 93 || _ec");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 0) { break; }\nif (_ec");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    # An element the element's decoder refuses (0: an unterminated key inside it)
-                    # refuses the document, as a nested object does; it was pushed as a 0 element
-                    # and `T_to_json` faulted on it. CHANGELOG [6.7.19]
-                    op = op + PP_EMIT_STR(out, op, " == 123) {\nvar _el");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = ");
-                    op = op + PP_EMIT_VEC_ELEM(out, op, S + 0x1FE000 + fi * 32);
-                    op = op + PP_EMIT_STR(out, op, "_from_json_str(json + _p);\nif (_el");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 0) { return 0; }\nvec_push(_vh");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, ", _el");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, ");\nvar _dep");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = 0;\nvar _ins");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = 0;\nwhile (1 == 1) {\nvar _oc");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = load8(json + _p);\nif (_oc");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 0) { break; }\nif (_ins");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 1) {\nif (_oc");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 92) { _p = _p + 1; if (load8(json + _p) != 0) { _p = _p + 1; } } else { if (_oc");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 34) { _ins");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = 0; } _p = _p + 1; }\n} else {\nif (_oc");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 34) { _ins");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = 1; _p = _p + 1; }\nelif (_oc");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 123) { _dep");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = _dep");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " + 1; _p = _p + 1; }\nelif (_oc");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " == 125) { _dep");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = _dep");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " - 1; _p = _p + 1; if (_dep");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    # The element loop's fallback for a byte that does not start an object: walk the value
-                    # whole, and step one byte when the walk consumed nothing — `_cy_json_skipval` stops
-                    # AT a depth-0 `}`, so `[}]`, `[1}]` and an element that lost its `{` spun this loop
-                    # forever (the guard _cy_vecdec_int has). A stray byte is skipped, the array does not
-                    # close early. issues/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-
-                    # stray-brace.md, CHANGELOG [6.7.19]
-                    op = op + PP_EMIT_STR(out, op, " == 0) { break; } }\nelse { _p = _p + 1; }\n}\n}\n} else { var _sp");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, " = _p; _p = _cy_json_skipval(json, _p); if (_p == _sp");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, ") { _p = _p + 1; } }\n}\n} else { _p = _cy_json_skipval(json, _p); }\nstore64(ptr + ");
-                    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
-                    op = op + PP_EMIT_STR(out, op, ", _vh");
-                    op = op + PP_EMIT_INT(out, op, fi);
-                    op = op + PP_EMIT_STR(out, op, ");\n");
+                    op = PP_DVECS_SCAN(S, out, op, fi);
                 } else {
                     # v6.4.x R2 — Vec<int/f64> field (single-pass): decoded via the shared helper.
                     # 6.7.19: only an array value is decoded; any other value gives an empty vec, as a
@@ -666,6 +583,115 @@ fn PP_DNEST_SCAN(S, out, op, fi): i64 {
         op = op + PP_EMIT_STR(out, op, "); }\n");
     }
     op = op + PP_EMIT_STR(out, op, "_p = _cy_json_skipval(json, _p);\n");
+    return op;
+}
+# A `Vec<#derive struct>` field's decode, at `json + _p` (the value's first byte): the element loop both
+# decoders run. The scanner emits it in its arm; the pairs form (6.7.19) over the array bayan found.
+fn PP_DVECS_SCAN(S, out, op, fi): i64 {
+    # v6.4.x R3 — Vec<struct> (single-pass): _p is at the array '['. For each
+    # '{' element, decode via the element's <Name>_from_json_str, then advance
+    # _p past its matching '}' with a STRING-AWARE bracket-depth scan (a '}'/'{'
+    # inside a "..." string must not count). The first recursive value-parse in
+    # this single-pass scanner (pre-R3 it skipped nested objects).
+    op = op + PP_EMIT_STR(out, op, "var _vh");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = vec_new();\nif (load8(json + _p) == 91) { _p = _p + 1;\nwhile (1 == 1) {\nwhile (load8(json+_p)==32||load8(json+_p)==10||load8(json+_p)==13||load8(json+_p)==9||load8(json+_p)==44) { _p = _p + 1; }\nvar _ec");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = load8(json + _p);\nif (_ec");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 93 || _ec");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 0) { break; }\nif (_ec");
+    op = op + PP_EMIT_INT(out, op, fi);
+    # An element the element's decoder refuses (0: an unterminated key inside it)
+    # refuses the document, as a nested object does; it was pushed as a 0 element
+    # and `T_to_json` faulted on it. CHANGELOG [6.7.19]
+    op = op + PP_EMIT_STR(out, op, " == 123) {\nvar _el");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = ");
+    op = op + PP_EMIT_VEC_ELEM(out, op, S + 0x1FE000 + fi * 32);
+    op = op + PP_EMIT_STR(out, op, "_from_json_str(json + _p);\nif (_el");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 0) { return 0; }\nvec_push(_vh");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, ", _el");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, ");\nvar _dep");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = 0;\nvar _ins");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = 0;\nwhile (1 == 1) {\nvar _oc");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = load8(json + _p);\nif (_oc");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 0) { break; }\nif (_ins");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 1) {\nif (_oc");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 92) { _p = _p + 1; if (load8(json + _p) != 0) { _p = _p + 1; } } else { if (_oc");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 34) { _ins");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = 0; } _p = _p + 1; }\n} else {\nif (_oc");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 34) { _ins");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = 1; _p = _p + 1; }\nelif (_oc");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 123) { _dep");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = _dep");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " + 1; _p = _p + 1; }\nelif (_oc");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " == 125) { _dep");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = _dep");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " - 1; _p = _p + 1; if (_dep");
+    op = op + PP_EMIT_INT(out, op, fi);
+    # The element loop's fallback for a byte that does not start an object: walk the value
+    # whole, and step one byte when the walk consumed nothing — `_cy_json_skipval` stops
+    # AT a depth-0 `}`, so `[}]`, `[1}]` and an element that lost its `{` spun this loop
+    # forever (the guard _cy_vecdec_int has). A stray byte is skipped, the array does not
+    # close early. issues/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-
+    # stray-brace.md, CHANGELOG [6.7.19]
+    op = op + PP_EMIT_STR(out, op, " == 0) { break; } }\nelse { _p = _p + 1; }\n}\n}\n} else { var _sp");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, " = _p; _p = _cy_json_skipval(json, _p); if (_p == _sp");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, ") { _p = _p + 1; } }\n}\n} else { _p = _cy_json_skipval(json, _p); }\nstore64(ptr + ");
+    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
+    op = op + PP_EMIT_STR(out, op, ", _vh");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, ");\n");
+    return op;
+}
+# ⛔ 6.7.19 — THE PAIRS FORM'S `Vec<#derive struct>` FIELD (6.7.19's a6: the two decoders agree). It stored
+# an empty vec whatever the document held (v6.4.x R3: bayan cut an array of objects at its first inner
+# comma); bayan returns the array's whole span since 1.5.10, a Str borrowing the document. A bare array (the
+# `Vec<int>` arm's test: `[` first, its byte before no `"`) is walked by the scanner's own element loop
+# (PP_DVECS_SCAN, at `json` = the span, `_p` 0), so both decoders return the same vec; any other value, an
+# empty one. The span is bayan's, closed and string-checked, so the loop ends at its `]`.
+# issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md, CHANGELOG [6.7.19]
+fn PP_DVECS_PAIRS(S, out, op, fi): i64 {
+    op = op + PP_EMIT_STR(out, op, "if (v != 0 && str_len(v) > 0 && load8(str_data(v)) == 91 && load8(str_data(v) - 1) != 34) { json = str_data(v); _p = 0;\n");
+    op = PP_DVECS_SCAN(S, out, op, fi);
+    op = op + PP_EMIT_STR(out, op, "} else { store64(ptr + ");
+    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
+    op = op + PP_EMIT_STR(out, op, ", vec_new()); }\n");
+    return op;
+}
+# The pairs form's `json` / `_p`, for PP_DVECS_PAIRS: declared only when a field is a `Vec<#derive struct>`.
+fn PP_DVECS_PAIRS_VARS(S, out, op, field_count): i64 {
+    var i = 0;
+    while (i < field_count) {
+        if (_pp_vec_elem(S, S + 0x1FE000 + i * 32) == 300) {
+            op = op + PP_EMIT_STR(out, op, "var json = 0;\nvar _p = 0;\n");
+            return op;
+        }
+        i = i + 1;
+    }
     return op;
 }
 # The LAST `#derive` registration of the name at `tn` (NUL-terminated) this run, 1-based; 0 = none.
