@@ -225,5 +225,41 @@ else
     fail=1
 fi
 
+# --- axis 8 (6.7.19): a codec derive on a struct with NO fields is refused by name ---
+# An empty struct has no JSON codec (`T_to_json` opens its `{` with the first field's name; a decoder's struct is
+# `alloc(0)`, 0). Through 6.7.18 the build failed on the scanner's dangling `else` (`unexpected else`, naming nothing
+# about the derive); 6.7.19's key lookup (the jumpcap unit) let it build into codecs that wrote `}` and decoded to 0.
+# Every entry and stacking order that emits the codecs, either brace spelling; the message whole, never `unexpected
+# else`. MUTATION (2026-12-11): the lane before its review fix (8bff00c00, no PP_DERIVE_NOFIELDS) -> RED 6 (each
+# builds, rc 0); the integration head 78eb34daa -> RED 6 (each refused with `unexpected else`). CHANGELOG [6.7.19]
+nf_msg='error: #derive(Serialize) / #derive(Deserialize) applies to a struct with fields; nf_t has none (its JSON codecs need at least one)'
+# each spec: the directive lines, `|`, the declaration (`\n` a line break, expanded by printf's %b)
+for spec in '#derive(Serialize)|struct nf_t { }' '#derive(Deserialize)|struct nf_t { }' \
+    '#derive(Serialize)|struct nf_t {}' '#derive(Serialize)\n#derive(accessors)|struct nf_t { }' \
+    '#derive(accessors)\n#derive(Deserialize)|struct nf_t { }' '#derive(Deserialize)|public struct nf_t {\n}'; do
+    dv=${spec%%|*}; body=${spec#*|}
+    printf 'include "lib/syscalls.cyr"\n%b\n%b\nsyscall(60, 0);\n' "$dv" "$body" > "$T"
+    what=$(printf '%s %s' "$dv" "$body" | sed 's/\\n/ /g')
+    build
+    if [ "$rc" -eq 0 ]; then
+        echo "  FAIL axis 8: '$what' compiled rc=0 — an empty struct's codecs write '}' and decode to 0"
+        fail=1
+    elif grep -qx "$nf_msg" "$E" && ! grep -q 'unexpected else' "$E"; then
+        echo "  ok axis 8: '$what' is refused by name"
+    else
+        echo "  FAIL axis 8: '$what' refused, but not by name: $(head -c 160 "$E")"
+        fail=1
+    fi
+done
+# anti-vacuous: accessors alone on an empty struct emit nothing and still build
+printf 'include "lib/syscalls.cyr"\n#derive(accessors)\nstruct nf_t { }\nsyscall(60, 0);\n' > "$T"
+build
+if [ "$rc" -ne 0 ]; then
+    echo "  FAIL axis 8 (anti-vacuous): #derive(accessors) on an empty struct was refused (rc=$rc): $(head -c 160 "$E")"
+    fail=1
+else
+    echo "  ok axis 8: #derive(accessors) alone on an empty struct still builds"
+fi
+
 [ "$fail" -eq 0 ] || { echo "FAIL: derive-declaration-kinds"; exit 1; }
 echo "PASS: derive-declaration-kinds — struct and enum derives generate codecs; a payload enum and anything else is rejected loudly"

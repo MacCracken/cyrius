@@ -110,7 +110,7 @@ fn PP_DFLT_PAIRS(out, op, fk, off): i64 {
 # quoted value read as the bare one (`"3"` into an integer 3, `"1.5"` into an f64 1.5, `"true"` into a bool
 # true) where the scanner, at the `"`, reads 0 — the guide's rule (a scalar takes what its type can take, a
 # string where a number or a bool was expected leaves it 0). `_q` is the value's first byte as the scanner
-# sees it: the opening `"` of a quoted value (the byte before str_data(v), PP_DNULL_PAIRS's peek), else
+# sees it: the opening `"` of a quoted value (the byte before str_data(v), `_cy_pdec_str`'s peek), else
 # str_data(v). Opens `if (v != 0) {`; the arm closes it.
 fn PP_DPAIRS_Q(out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "if (v != 0) { _q = str_data(v); if (load8(_q - 1) == 34) { _q = _q - 1; } ");
@@ -129,11 +129,40 @@ fn PP_DPAIRS_INT(out, op, w, off): i64 {
     op = op + PP_EMIT_STR(out, op, ", atoi(_q)); }\n");
     return op;
 }
-# The scanner captures the numeric token (digits, sign, '.', exponent) at _p, then parses it.
+# The scanner captures the numeric token (digits, sign, '.', exponent) at _p, then parses it. The walk is the shared
+# `_cy_jdec_num` (PP_DKIND_SHARED): no branch per field in the decoder, the x86 jump-target cap. CHANGELOG [6.7.19]
 fn PP_DFLT_SCAN(out, op, fk, off): i64 {
-    op = op + PP_EMIT_STR(out, op, "_vs = _p;\nwhile (1 == 1) { var _fc = load8(json + _p); if ((_fc >= 48 && _fc <= 57) || _fc == 45 || _fc == 43 || _fc == 46 || _fc == 101 || _fc == 69) { _p = _p + 1; } else { break; } }\n");
+    op = op + PP_EMIT_STR(out, op, "_vs = _p; _p = _cy_jdec_num(json, _p);\n");
     op = PP_DFLT_STORE(out, op, fk, off, "bayan_f64_from_json(json + _vs)");
     op = op + PP_EMIT_STR(out, op, "\n");
+    return op;
+}
+# `_cy_jdec_num(json, p)`: past the numeric token at `p`.
+fn PP_DNUM_HELPER(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jdec_num(json, p) {\nwhile (1 == 1) { var c = load8(json + p); if ((c >= 48 && c <= 57) || c == 45 || c == 43 || c == 46 || c == 101 || c == 69) { p = p + 1; } else { break; } }\nreturn p;\n}\n");
+    return op;
+}
+# The scanner's integer field (untyped, `w` 64, or a builtin integer of width `w`): `_cy_jdec_int` reads `-`? digits
+# at `p` (the integer prefix of a number: `1.5` reads 1) and stores it at the field's width, returning the position
+# past them (PP_DKIND_SHARED). CHANGELOG [6.7.19]
+fn PP_DINT_HELPER(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jdec_int(json, p, a, w) {\nvar neg = 0; if (load8(json + p) == 45) { neg = 1; p = p + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "var iv = 0;\nwhile (load8(json + p) >= 48 && load8(json + p) <= 57) { iv = iv * 10 + load8(json + p) - 48; p = p + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (neg == 1) { iv = 0 - iv; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (w == 8) { store8(a, iv); } elif (w == 16) { store16(a, iv); } elif (w == 32) { store32(a, iv); } else { store64(a, iv); }\nreturn p;\n}\n");
+    return op;
+}
+# The scanner's arm through a field kind's helper: `_p = <hname>(json, _p, ptr + off[, w]);` (`w` 0: none).
+fn PP_DSCAN_CALL(out, op, hname, off, w): i64 {
+    op = op + PP_EMIT_STR(out, op, "_p = ");
+    op = op + PP_EMIT_STR(out, op, hname);
+    op = op + PP_EMIT_STR(out, op, "(json, _p, ptr + ");
+    op = op + PP_EMIT_INT(out, op, off);
+    if (w > 0) {
+        op = op + PP_EMIT_STR(out, op, ", ");
+        op = op + PP_EMIT_INT(out, op, w);
+    }
+    op = op + PP_EMIT_STR(out, op, ");\n");
     return op;
 }
 
@@ -174,12 +203,12 @@ fn PP_DBOOL_PAIRS(out, op, off): i64 {
 }
 # 6.7.13: any other value stores 0 and is left where it starts — the arm's closing `_cy_json_skipval`
 # walks it whole (its own walk to the first `,` / `}` stopped INSIDE an object). CHANGELOG [6.7.13]
+# 6.7.19: through the shared `_cy_jdec_bool` (PP_DKIND_SHARED), no branch in the decoder. CHANGELOG [6.7.19]
 fn PP_DBOOL_SCAN(out, op, off): i64 {
-    op = op + PP_EMIT_STR(out, op, "if (memeq(json + _p, \"true\", 4) == 1) { store64(ptr + ");
-    op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", 1); _p = _p + 4; } else { store64(ptr + ");
-    op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", 0); }\n");
+    return PP_DSCAN_CALL(out, op, "_cy_jdec_bool", off, 0);
+}
+fn PP_DBOOL_HELPER(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jdec_bool(json, p, a) {\nif (memeq(json + p, \"true\", 4) == 1) { store64(a, 1); return p + 4; }\nstore64(a, 0);\nreturn p;\n}\n");
     return op;
 }
 # 6.7.10 (B7-4) — a `: cstring` field (its type-name cell holds "cstring\0" — one load64; a
@@ -200,71 +229,61 @@ fn PP_DCSTR_SER(out, op, off): i64 {
     op = op + PP_EMIT_STR(out, op, "));\n");
     return op;
 }
-# The pairs form: `v` is bayan's Str over the value's source bytes, a quoted value WITHOUT its
-# quotes — so `null` and `"null"` are both the four bytes `null` there, told apart by the byte
-# before them (a quoted value's is its opening `"`, a bare one's the `:` or whitespace). A quoted
-# value stores `<fname>(its bytes)` — a `: cstring` field's str_json_unescape_cstr, a `Str` field's
-# str_json_unescape —, a bare `null` 0 (6.7.19's D5, the user, 2026-12-11: a `Str`'s gave the four-byte
-# Str `null`), and any other bare value (a number, `true` / `false`, an object, an array) `<tname>(its
-# bytes)`, a copy of its text as written: 6.7.19's a6 (the two decoders agree, as D8's
-# sandhi_json_get_string keeps a non-string's token text). Through 6.7.18 that text was unescaped
-# too, so an object holding `\"` lost the backslash. CHANGELOG [6.7.10] [6.7.19]
-fn PP_DNULL_PAIRS(out, op, off, fname, tname): i64 {
-    op = op + PP_EMIT_STR(out, op, "if (v != 0) { if (load8(str_data(v) - 1) == 34) { store64(ptr + ");
-    op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", ");
+# ⛔ 6.7.19 — ONE HELPER PAIR PER TEXT KIND, NO BRANCH PER FIELD. Each decoder is ONE emitted function the user cannot
+# split, and an x86 function holds at most 1023 jump targets (backend/x86/jump.cyr): the arms below were inline, about
+# 24 targets a field, so a struct of 43 `Str` fields was refused on every x86 target where 6.7.18 built 76. So the
+# arm is one call — the scanner's `_p = _cy_jdec_<sfx>(json, _p, ptr + off);`, the pairs form's
+# `_cy_pdec_<sfx>(v, ptr + off);` — to helpers emitted once per compilation (PP_DKIND_SHARED), `sfx` `str` for a `Str`
+# field (`fname` str_json_unescape, `tname` str_from_buf) and `cstr` for a `: cstring` one (str_json_unescape_cstr,
+# str_cstr_from_buf). CHANGELOG [6.7.19]
+#
+# `_cy_pdec_<sfx>(v, a)`, the pairs form: `v` is bayan's Str over the value's source bytes, a quoted value WITHOUT its
+# quotes — so `null` and `"null"` are both the four bytes `null` there, told apart by the byte before them (a quoted
+# value's is its opening `"`, a bare one's the `:` or whitespace). A quoted value stores `<fname>(its bytes)`, a bare
+# `null` 0 (6.7.19's D5, the user, 2026-12-11: a `Str`'s gave the four-byte Str `null`), and any other bare value (a
+# number, `true` / `false`, an object, an array) `<tname>(its bytes)`, a copy of its text as written: 6.7.19's a6 (the
+# two decoders agree, as D8's sandhi_json_get_string keeps a non-string's token text). Through 6.7.18 that text was
+# unescaped too, so an object holding `\"` lost the backslash. A missing key (`v` 0) leaves the field.
+#
+# `_cy_jdec_<sfx>(json, p, a)`, the scanner: at a quoted value, the position past its closing `"` (escape-aware: a `\"`
+# does not end it), the field `<fname>(its body)`. Any other value is walked with the shared `_cy_json_skipval`
+# (string- and depth-aware: an object or array value does not end at its first inner `,` / `}`) and its trailing
+# whitespace trimmed: a bare `null` stores 0 (6.7.19's D5 for a `Str` too, where a `null` for a key read twice kept
+# the earlier string); any other value `<tname>(its text)`, a copy as written (6.7.19's a6: a `Str` field was left as it
+# was — 0, which `T_to_json` faulted on through 6.7.18 — and a `cstring`'s text was unescaped); an empty value leaves
+# the field. CHANGELOG [6.7.10] [6.7.19]
+fn PP_DTEXT_HELPERS(out, op, sfx, fname, tname): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jdec_");
+    op = op + PP_EMIT_STR(out, op, sfx);
+    op = op + PP_EMIT_STR(out, op, "(json, p, a) {\nvar vs = 0;\nvar e = 0;\nif (load8(json + p) == 34) { p = p + 1; vs = p; while (load8(json + p) != 34 && load8(json + p) != 0) { if (load8(json + p) == 92 && load8(json + p + 1) != 0) { p = p + 1; } p = p + 1; }\nstore64(a, ");
     op = op + PP_EMIT_STR(out, op, fname);
-    op = op + PP_EMIT_STR(out, op, "(str_data(v), str_len(v))); } elif (str_eq_cstr(v, \"null\") == 1) { store64(ptr + ");
-    op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", 0); } else { store64(ptr + ");
-    op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", ");
+    op = op + PP_EMIT_STR(out, op, "(json + vs, p - vs));\nif (load8(json + p) == 34) { p = p + 1; }\nreturn p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "vs = p; p = _cy_json_skipval(json, p); e = p;\nwhile (e > vs && load8(json + e - 1) <= 32) { e = e - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (e - vs == 4 && memeq(json + vs, \"null\", 4) == 1) { store64(a, 0); } elif (e > vs) { store64(a, ");
     op = op + PP_EMIT_STR(out, op, tname);
-    op = op + PP_EMIT_STR(out, op, "(str_data(v), str_len(v))); } }\n");
+    op = op + PP_EMIT_STR(out, op, "(json + vs, e - vs)); }\nreturn p;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_pdec_");
+    op = op + PP_EMIT_STR(out, op, sfx);
+    op = op + PP_EMIT_STR(out, op, "(v, a) {\nif (v == 0) { return 0; }\nif (load8(str_data(v) - 1) == 34) { store64(a, ");
+    op = op + PP_EMIT_STR(out, op, fname);
+    op = op + PP_EMIT_STR(out, op, "(str_data(v), str_len(v))); } elif (str_eq_cstr(v, \"null\") == 1) { store64(a, 0); } else { store64(a, ");
+    op = op + PP_EMIT_STR(out, op, tname);
+    op = op + PP_EMIT_STR(out, op, "(str_data(v), str_len(v))); }\nreturn 0;\n}\n");
+    return op;
+}
+# The pairs form's arm through a field kind's helper: `<hname>(v, ptr + off);`.
+fn PP_DPAIRS_CALL(out, op, hname, off): i64 {
+    op = op + PP_EMIT_STR(out, op, hname);
+    op = op + PP_EMIT_STR(out, op, "(v, ptr + ");
+    op = op + PP_EMIT_INT(out, op, off);
+    op = op + PP_EMIT_STR(out, op, ");\n");
     return op;
 }
 fn PP_DCSTR_PAIRS(out, op, off): i64 {
-    return PP_DNULL_PAIRS(out, op, off, "str_json_unescape_cstr", "str_cstr_from_buf");
-}
-# The scanner at a quoted value: `_p` past its closing `"` (escape-aware: a `\"` does not end it),
-# the field `store64(ptr + off, <fname>(json + _vs, <its body's length>))`.
-fn PP_DQSTR_SCAN(out, op, off, fname): i64 {
-    op = op + PP_EMIT_STR(out, op, "if (load8(json + _p) == 34) { _p = _p + 1; _vs = _p; while (load8(json + _p) != 34 && load8(json + _p) != 0) { if (load8(json + _p) == 92 && load8(json + _p + 1) != 0) { _p = _p + 1; } _p = _p + 1; } store64(ptr + ");
-    op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", ");
-    op = op + PP_EMIT_STR(out, op, fname);
-    op = op + PP_EMIT_STR(out, op, "(json + _vs, _p - _vs)); if (load8(json + _p) == 34) { _p = _p + 1; } }");
-    return op;
-}
-# Any other value is walked with the shared `_cy_json_skipval` (string- and depth-aware: an object
-# or array value does not end at its first inner `,` / `}`) and its trailing whitespace trimmed
-# (`_iv`, the scanner's integer scratch, holds its end): a bare `null` stores 0. The `else` is left
-# open for PP_DTEXT_SCAN (6.7.19's D5 stores the 0 for a `Str` too, where a `null` for a key read
-# twice kept the earlier string). CHANGELOG [6.7.19]
-fn PP_DNULL_SCAN(out, op, off): i64 {
-    op = op + PP_EMIT_STR(out, op, " else { _vs = _p; _p = _cy_json_skipval(json, _p); _iv = _p; while (_iv > _vs && load8(json + _iv - 1) <= 32) { _iv = _iv - 1; } if (_iv - _vs == 4 && memeq(json + _vs, \"null\", 4) == 1) { store64(ptr + ");
-    op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", 0); }");
-    return op;
-}
-# Closes PP_DNULL_SCAN's `else`: any other value (a number, `true` / `false`, an object, an array)
-# stores `<tname>(its text)`, a copy as written — a `: cstring` field's str_cstr_from_buf, a `Str`
-# field's str_from_buf; an empty value leaves the field. 6.7.19's a6 (the two decoders agree, as the
-# pairs form reads it and D8's sandhi_json_get_string keeps a non-string's token text): a `Str` field
-# was left as it was (0, which `T_to_json` faulted on through 6.7.18), and a `cstring`'s text was
-# unescaped. CHANGELOG [6.7.19]
-fn PP_DTEXT_SCAN(out, op, off, tname): i64 {
-    op = op + PP_EMIT_STR(out, op, " elif (_iv > _vs) { store64(ptr + ");
-    op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", ");
-    op = op + PP_EMIT_STR(out, op, tname);
-    op = op + PP_EMIT_STR(out, op, "(json + _vs, _iv - _vs)); } }\n");
-    return op;
+    return PP_DPAIRS_CALL(out, op, "_cy_pdec_cstr", off);
 }
 fn PP_DCSTR_SCAN(out, op, off): i64 {
-    op = PP_DQSTR_SCAN(out, op, off, "str_json_unescape_cstr");
-    op = PP_DNULL_SCAN(out, op, off);
-    return PP_DTEXT_SCAN(out, op, off, "str_cstr_from_buf");
+    return PP_DSCAN_CALL(out, op, "_cy_jdec_cstr", off, 0);
 }
 fn PP_DGETTER_EXPR(out, op, fbits, off, zx): i64 {
     op = op + PP_EMIT_STR(out, op, "return ");
