@@ -780,3 +780,27 @@ The classification as hardening is correct: dead copies of traffic keys persist 
 **Fix (planned).** memset the previous secret/key/IV buffers in _tn_rotate_app_keys before replacing the pointers (or rotate in place), and zeroize the app-traffic secrets/keys/IVs in tls_native_close, matching the ephemeral-secret wipe discipline already used for ECDHE and Ed25519 key material.
 
 **Status:** FIXED in 6.7.18 — `3b043ec6b`, `3ad239fe6`, `6b6d7ef05` (tls): rotation in place, `tls_native_close` zeroises every secret the ctx holds, the handshake's working copies are `secret var`s; row `tests/tcyr/crypto/tls_native_close_wipe.tcyr`.
+
+## Addendum (6.7.19, 2026-12-11) — four filed issues judged vulnerabilities at the 6.7.19 integration
+
+Four of the issues 6.7.19 fixed came in as filed bugs, not from an audit. At the integration each was judged by this
+report's test — a peer that needs no credentials crossing into the process's memory or CPU — against the precedents
+CYRIUS-2026-0037 (TLS CPU), 0044 (a peer-chosen allocation never given back) and 0049 (a peer pinning a thread), and
+entered in the ledger (`2026-10-08-security-ledger.md`, its rows have the attacker, boundary and fix):
+
+- **CYRIUS-2026-0051 (P2)** — `ws_server_handshake` kept every client's request headers on the never-freeing heap
+  (issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md). Fixed in 6.7.19, the net
+  lane (`dbcf0dfad`, `b534c5799`, `0473b01c3`, `abab024e7`).
+- **CYRIUS-2026-0052 (P3)** — the native TLS path builder had no total work limit on an unauthenticated peer's chain
+  (issues/archived/2026-12-10-sigil-tls-path-builder-has-no-total-work-limit.md). Fixed in 6.7.19, `0a2ad9317`.
+- **CYRIUS-2026-0053 (P2)** — a derived `<Name>_from_json_str` read past the document's NUL, returning the next
+  allocation's bytes as a successful parse (issues/archived/2026-11-07-derive-serialize-key-scan-reads-past-nul.md).
+  Fixed in 6.7.19, the derive lane (`73f900e05`, `d52f09fd9`).
+- **CYRIUS-2026-0054 (P3)** — the same decoder looped forever on a `Vec<struct>` array holding a stray `}`
+  (issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md). Fixed in 6.7.19,
+  `b1e34a5e8`.
+
+Judged bugs at the same time (no id): bote's growable arena keeping a chunk per larger request (bounded growth, an
+allocation policy), getenv answering a request body's text after `alloc_reset()` (only a program that resets and then
+calls getenv; when in doubt, a bug), sigil's tables after `alloc_reset()` (fail closed), and `cyrius sign-efi`'s
+images that EDK2 refused (a broken signer that failed closed).
