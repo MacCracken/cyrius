@@ -386,6 +386,21 @@ fn _steady_alloc_rows(kind): i64 {
     return 0;
 }
 
+#ifdef CYRIUS_POISON
+# Under CYRIUS_POISON an armed alloc() (Linux, macOS, Windows) puts the array's trailing redzone,
+# then the canary's header and leading redzone, between the two, so the canary is not "right
+# after" the array: the redzone is, and a write past the count word lands in it (and is swept).
+# The anti-vacuous row there pins that the redzone starts where the count word ends; on cx / agnos
+# alloc() is not armed and the canary is adjacent as without the flag. CHANGELOG [6.7.19]
+fn _canary_near_row(cv, tail): i64 {
+    if (_poison_alloc_armed() == 1) {
+        return assert_eq(load8(tail + 8), poison_fill(),
+          "CYRIUS_POISON: the array's trailing redzone starts right after its count word (anti-vacuous)");
+    }
+    return assert(cv - tail <= 64, "the canary sits right after the array (anti-vacuous)");
+}
+#endif
+
 # Allocate a canary immediately after `m`'s entries array, run deletes, and check the canary.
 # Run right after the array was allocated, so the bump allocator places the canary next to it;
 # an array allocated without its trailing count word puts that word INSIDE the canary.
@@ -394,11 +409,18 @@ fn _canary_rows(kind, m, keys, n, what): i64 {
     store64(cv, CANARY);
     var tail = map_entries(m) + map_cap(m) * _slot_bytes(kind);
     assert(cv >= tail + 8, what);
+    #ifdef CYRIUS_POISON
+    _canary_near_row(cv, tail);
+    #else
     assert(cv - tail <= 64, "the canary sits right after the array (anti-vacuous)");
+    #endif
     var i = 0;
     while (i < n) { _m_del(kind, m, load64(keys + i * 8)); i = i + 1; }
     assert(_map_tomb_count(m) > 0, "the deletes counted tombstones (anti-vacuous)");
     assert_eq(load64(cv), CANARY, "deletes never wrote past the entries array");
+    #ifdef CYRIUS_POISON
+    assert_eq(poison_sweep(), 0, "CYRIUS_POISON: nor into the redzone past it");
+    #endif
     return 0;
 }
 
