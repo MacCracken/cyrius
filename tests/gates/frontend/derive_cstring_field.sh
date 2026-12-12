@@ -18,15 +18,17 @@
 #      \t`, \u0001, UTF-8, a surrogate pair -> 4 bytes, a lone surrogate, the empty string, NULL <->
 #      null, a quoted "null" kept in BOTH decoders, bare tokens / an object value copied as text with
 #      the fields after it decoded, missing keys, each decode a fresh copy, #derive(Deserialize)
-#      alone) — every leg the x86 run's total (floor 167; its checks run per decoder in helper fns,
-#      so the RUN total is the count)
+#      alone, an object / array holding escapes kept as written in both decoders, 6.7.19) — every leg
+#      the x86 run's total (floor 175; its checks run per decoder in helper fns, so the RUN total is
+#      the count)
 #   S  (B7-4b, the user's decision 2026-10-12) a `Str` field decodes through the same unescape, in BOTH
 #      decoders, and the pairs form gives a fresh copy: S1 a Str holding the bytes 01 08 22 is written
 #      {"s":"\u0001\b\"","n":7} and the scanner and the pairs form each decode it back so that it is
 #      written the same again (through 6.7.9 they wrote {"s":"u0001b\"","n":7} and
 #      {"s":"\\u0001\\b\\\"","n":7}); S2 tests/tcyr/derive/derive_str_deserialize.tcyr (every escape,
-#      a U+0000 kept, UTF-8, a surrogate pair, the fresh copy) — both on the legs above, S2 every leg
-#      the x86 run's total (floor 68)
+#      a U+0000 kept, UTF-8, a surrogate pair, the fresh copy; a number / true / false / an object /
+#      an array decoded to its text as written in both decoders, 6.7.19's a6) — both on the legs above,
+#      S2 every leg the x86 run's total (floor 233)
 # The cx leg (6.7.19): this gate had none, because the cx compiler's code buffer overflowed on
 # lib/bayan.cyr when it was written (6.7.10); cx builds and runs every row now, so it runs here — the
 # reason stood in this header after it stopped holding, and cx went unchecked behind it.
@@ -81,7 +83,7 @@ bad() { echo "  FAIL $1"; fails=$((fails + 1)); }
 
 TC=tests/tcyr/derive/derive_serialize_cstring.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
-TFLOOR=167
+TFLOOR=175
 
 # The legs this box can run: aarch64 under qemu, PE under wine.
 A64=""; WINE=0
@@ -217,7 +219,7 @@ for leg in $LEGS; do
     else ok "S1 $leg: $SW, written, scanned, paired"; fi
 done
 SC=tests/tcyr/derive/derive_str_deserialize.tcyr
-SFLOOR=68
+SFLOOR=233
 ST=""
 for leg in $LEGS; do
     n=$(printf 's2_%s' "$leg" | tr -c 'a-zA-Z0-9' '_')
