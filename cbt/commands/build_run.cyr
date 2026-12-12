@@ -270,10 +270,11 @@ fn cmd_run(source, args): i64 {
     if (str_ends_with(str_from(source), str_from(".cyx")) == 1) {
         # v6.6.5 (round-2 review) — REFUSE program arguments for a .cyx. The first cut
         # forwarded them onto cxvm's argv, which reads nothing but the .cyx on stdin: cx
-        # has no guest argv ABI (lib/args.cyr's args_init/argc are undefined under the cx
-        # backend), so `cyrius run p.cyx a b c` ran with the arguments DROPPED and exited
-        # with the guest's code — the one outcome the argument rule forbids. An operand
-        # that cannot be processed is rejected, by name. CHANGELOG [6.6.5].
+        # has no guest argv ABI (cxvm hands a guest no arguments: lib/args.cyr's cx arm
+        # answers argc() 0 and argv(n) 0, CHANGELOG [6.7.19]), so `cyrius run p.cyx a b c`
+        # ran with the arguments DROPPED and exited with the guest's code — the one outcome
+        # the argument rule forbids. An operand that cannot be processed is rejected, by
+        # name. CHANGELOG [6.6.5].
         if (args != 0) {
             if (vec_len(args) > 0) {
                 var cxm = "run: a .cyx program cannot receive arguments (cx has no guest argv yet); refusing to drop";
