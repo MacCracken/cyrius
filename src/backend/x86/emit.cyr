@@ -2697,6 +2697,8 @@ fn EGETPROC_PE(S): i64 {
 # syscall(0xF015, name, buf, size) → kernel32!GetEnvironmentVariableA(name, buf,
 # size). 3 args (LPCSTR→rcx, LPSTR→rdx, DWORD→r8). Returns the char count in rax.
 # v6.0.85 — the Windows env-read path for the cyrius wrapper's cycc resolution.
+# Kept routed for programs that call it; since 6.7.19 no first-party code does — getenv, _read_env
+# and the CLI read through 0xF050 GetEnvironmentVariableW (CHANGELOG [6.7.19]).
 fn EGETENV_PE(S): i64 {
     _pe_ensure_getenv(S);
     return _pe_call_3arg_aligned(S, _pe_getenv_get());
