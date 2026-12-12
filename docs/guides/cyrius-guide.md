@@ -9797,7 +9797,10 @@ child as `café`; a byte that begins no well-formed sequence (a stray continuati
 overlong or surrogate form) has no UTF-16 form and is written as its Latin-1 character, so the
 child reads it as that character's UTF-8 (6.7.19 — every byte was zero-extended that way, so any
 non-ASCII argument arrived re-encoded). A `cmd /s /c` line (`exec_cmd`) carries UTF-8 the same
-way; the environment block of `exec_env` keeps its bytes zero-extended.
+way, and so does the environment block `exec_env`, `exec_env_str`, `async_spawn_process` and
+`async_run_process` hand the child, name and value (6.7.19's a13 — it zero-extended every byte, so
+`café 日` reached a cyrius child's `getenv` as 9 bytes): the child's `getenv` reads a well-formed
+value back byte for byte.
 ⚠ `cmd.exe` does not split its line that way — `\"` is no escape to it — so an element
 holding a `"` reaches `cmd.exe /c` escaped. Hand cmd a line with `exec_cmd(line)`, or pass
 its words as elements none of which holds a `"`.
@@ -10077,9 +10080,17 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   macOS the child ran with an empty environment and on Linux every variable past the cut was lost.
 
 Windows has no `/proc/self/environ`; the lookup routes to
-`GetEnvironmentVariableA` (0xF015). The compiler reads its own `CYRIUS_*` knobs
-the same way — `CYRIUS_STATS`, `CYRIUS_DCE`, `CYRIUS_SYMS` and the rest all work
-against `cycc.exe` from v6.6.6 (before that `cycc.exe` saw none of them).
+`GetEnvironmentVariableW` (0xF050, since 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The
+name is written as UTF-16 and the value comes back as UTF-8: a value a cyrius parent set comes back
+byte for byte, a character Windows holds as an unpaired surrogate comes back as its 3-byte form (as
+`argv` gives one), and a byte a parent's value held that begins no well-formed UTF-8 sequence comes
+back as its Latin-1 character's UTF-8 (0x97 as C2 97 — the block writes it as that character,
+6.7.19's a13). The A call answered in the ANSI code page, where a character with no form there was
+lost. The compiler reads its own `CYRIUS_*` knobs the same way — `CYRIUS_STATS`, `CYRIUS_DCE`,
+`CYRIUS_SYMS` and the rest all work against `cycc.exe` from v6.6.6 (before that `cycc.exe` saw none
+of them), and a path in one (`CYRIUS_LIB_OVERLAY`, `CYRIUS_COVERAGE_FILE`) is the UTF-8 it names
+since 6.7.19; the CLI reads its home and `TEMP`, and sets the variables it hands the compiler and a
+test (`CYRIUS_TEST_DIR`, …), through the same W calls.
 
 > ⚠ Setting one from `cmd.exe`: write `set CYRIUS_STATS=1&& cycc.exe …` with **no
 > space before the `&&`**. `set VAR=1 & prog` puts a trailing space *in the value*,

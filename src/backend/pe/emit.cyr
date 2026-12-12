@@ -878,6 +878,19 @@ fn _pe_ensure_getfinalpath(S): i64 {
 }
 fn _pe_getfinalpath_get(): i64 { return _pe_getfinalpath_idx; }
 
+# 6.7.19 — kernel32!GetEnvironmentVariableW → DWORD, for `syscall(0xF050)` (EGETENVW_PE): getenv
+# reads a value as UTF-16 and gives it back as UTF-8, so a value round-trips (6.7.19's a13; the A
+# call answered in the ANSI code page, where a character with none was lost). CHANGELOG [6.7.19]
+var _pe_getenvw_ready = 0;
+var _pe_getenvw_idx   = 0;
+fn _pe_ensure_getenvw(S): i64 {
+    if (_pe_getenvw_ready == 1) { return 0; }
+    _pe_register_kernel32(S, &_pe_getenvw_idx, "GetEnvironmentVariableW");
+    _pe_getenvw_ready = 1;
+    return 0;
+}
+fn _pe_getenvw_get(): i64 { return _pe_getenvw_idx; }
+
 # v6.0.54: GetCommandLineW auto-import for the Windows args.cyr branch
 # (lib/args_win.cyr) and cycc's own --version/--syntax-only on Windows.
 # kernel32!GetCommandLineW() takes no args, returns the process's

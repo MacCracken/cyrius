@@ -33,7 +33,7 @@
 # the source pin fails. The unset rows stay green, which is the point of pairing them.
 #
 # HARDWARE. cycc_cx is a HOST binary: its env read is the host arm of _read_env
-# (/proc/self/environ, the macOS arm64 x28 / x86 r15 envp walk, GetEnvironmentVariableA). This
+# (/proc/self/environ, the macOS arm64 x28 / x86 r15 envp walk, GetEnvironmentVariableW). This
 # gate runs the Linux arm; the four hosts were measured by hand at 6.6.10 (CHANGELOG).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

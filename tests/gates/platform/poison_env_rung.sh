@@ -28,7 +28,7 @@
 #         aarch64_qemu, native_qemu                the aarch64 / native-aarch64 COMPILERS under
 #                                                  qemu-aarch64 (their own env read), output too
 #         cycc.exe_wine, cx.exe_wine               the PE compilers under wine (kernel32's
-#                                                  GetEnvironmentVariableA), outputs under wine / cxvm
+#                                                  GetEnvironmentVariableW since 6.7.19), outputs under wine / cxvm
 #       The two Mach-O forks cannot execute here; they share PREPROCESS (row S) and were probed by
 #       hand on ecb / ach at 6.7.11 (CHANGELOG). qemu and wine are emulation: pi and cass run the
 #       crossos leg at the release gate.
@@ -48,8 +48,9 @@
 #                                                                      cx.exe_wine 0
 #   M4  the 6.7.10 x86 cycc as $CYCC (the other forks still built      RED 5: x86 0 / empty / no, F5, F6
 #       from this tree's src/)
-# (Under wine an EMPTY variable reads as unset — GetEnvironmentVariableA — so the two wine compilers'
-# empty rows are off with the old test too: they hold the rule, they cannot tell the two apart.)
+# (Under wine an EMPTY variable reads as unset — the compiler's `_read_env` takes the W call's 0 for both
+# — so the two wine compilers' empty rows are off with the old test too: they hold the rule, they cannot
+# tell the two apart.)
 set -u
 G=poison_env_rung
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

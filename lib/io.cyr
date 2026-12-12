@@ -1947,29 +1947,32 @@ fn env_block(lenp): i64 {
 }
 
 #ifdef CYRIUS_TARGET_WIN
-# getenv's Windows arm: the value of `name` in a heap buffer sized to it, or 0 when it is not set
-# (or the buffer could not be allocated). GetEnvironmentVariableA(name, buf, size) answers the size
-# it needs, its NUL included, when `size` is too small, so the first call, with no buffer, is 0
-# only for a name that is not set (1 for a set and empty one); with room it answers the characters
-# it wrote, without the NUL. A value that grew between the two calls is asked for again at its new
-# size, and one that was emptied or removed between them is sized once more (four rounds at most).
-# 6.7.19: it read into a fixed 4,096-byte buffer and answered 0, the "not set" answer, for a set and
-# empty value (0 characters written) and for every value of 4,096 bytes or more. CHANGELOG [6.7.19]
+# getenv's Windows arm: the value of `name` as UTF-8 in a heap buffer sized to it, or 0 when it is
+# not set (or a buffer could not be allocated). The name and the value are UTF-16 to Windows: the name
+# is written as its characters (`_win_wide`) and the value read back as UTF-8 (`_win_u8_from_wide`,
+# lib/syscalls_windows.cyr), so a value a cyrius parent set (`exec_env`, `async_spawn_process`) comes
+# back byte for byte (6.7.19's a13; GetEnvironmentVariableA answered in the ANSI code page, where a
+# character with no form there was lost). GetEnvironmentVariableW (0xF050) answers the size it needs,
+# its NUL included, when the buffer is too small, so the first call, with no buffer, is 0 only for a
+# name that is not set (1 for a set and empty one); with room it answers the units it wrote, without
+# the NUL. A value that grew between the two calls is asked for again at its new size, and one that
+# was emptied or removed between them is sized once more (four rounds at most). 6.7.19: it read into
+# a fixed 4,096-byte buffer and answered 0, the "not set" answer, for a set and empty value and for
+# every value of 4,096 bytes or more. CHANGELOG [6.7.19]
 fn _getenv_win(name): i64 {
-    var need = syscall(0xF015, name, 0, 0) & 0xFFFFFFFF;     # a DWORD
+    var wname = _win_wide(name);
+    if (wname == 0) { return 0; }
+    var need = syscall(0xF050, wname, 0, 0);
     var tries = 0;
     while (need > 0 && tries < 4) {
-        var buf = alloc(need);
+        var buf = alloc(need * 2);
         if (buf == 0) { return 0; }
-        var got = syscall(0xF015, name, buf, need) & 0xFFFFFFFF;
+        var got = syscall(0xF050, wname, buf, need);
         if (got < need) {
-            if (got > 0 || need == 1) {
-                store8(buf + got, 0);
-                return buf;
-            }
-            need = syscall(0xF015, name, 0, 0) & 0xFFFFFFFF;   # none of a longer value: it changed
+            if (got > 0 || need == 1) { return _win_u8_from_wide(buf, got); }
+            need = syscall(0xF050, wname, 0, 0);        # none of a longer value: it changed
         } else {
-            need = got;                                         # it grew: the size it needs now
+            need = got;                                  # it grew: the size it needs now
         }
         tries = tries + 1;
     }

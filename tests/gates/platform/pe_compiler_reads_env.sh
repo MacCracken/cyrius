@@ -26,7 +26,9 @@
 #           list the emitter could drift from, and a compiler that always (or never)
 #           printed would fail this axis before axis 3 could read anything into it.
 #   axis 2  PE IMPORT TABLE (always, needs objdump). The PE compiler's kernel32 imports
-#           must include GetEnvironmentVariableA. Measured: 0 entries at 6.6.5, 1 at
+#           must include its environment reader: GetEnvironmentVariableA from 6.6.6,
+#           GetEnvironmentVariableW since 6.7.19 (6.7.19's a13: the value as UTF-8 —
+#           pe_getenv_wide_reroute.sh pins the rest). Measured: 0 entries at 6.6.5, 1 at
 #           6.6.6. This reads the BINARY's import directory, not the source, so it
 #           cannot be satisfied by a `_read_env` arm that is written but unreachable.
 #   axis 3  KNOB ONE, under wine (SKIPs without it; wine is NOT hardware). CYRIUS_STATS
@@ -130,16 +132,16 @@ elif ! command -v objdump > /dev/null 2>&1; then
     echo "  SKIP axis 2: objdump not available (a strings scan is NOT a substitute — cycc carries the name as a literal in its own reroute-warning text whether or not it imports it)"
     GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 else
-    nimp=$(objdump -x "$D/cycc.exe" 2>/dev/null | sed -n '/DLL Name/,$p' | grep -c 'GetEnvironmentVariableA' || true)
+    nimp=$(objdump -x "$D/cycc.exe" 2>/dev/null | sed -n '/DLL Name/,$p' | grep -c 'GetEnvironmentVariableW' || true)
     ncf=$(objdump -x "$D/cycc.exe" 2>/dev/null | sed -n '/DLL Name/,$p' | grep -c 'CreateFileW' || true)
     if [ "$ncf" -lt 1 ]; then
         echo "  FAIL axis 2 (anti-vacuous): the import directory could not be read at all (CreateFileW is missing too)"
         fail=1
     elif [ "$nimp" -lt 1 ]; then
-        echo "  FAIL axis 2: the PE compiler does not import GetEnvironmentVariableA — _read_env cannot see anything on Windows"
+        echo "  FAIL axis 2: the PE compiler does not import GetEnvironmentVariableW — _read_env cannot see anything on Windows"
         fail=1
     else
-        echo "  ok axis 2: the PE compiler imports GetEnvironmentVariableA from kernel32"
+        echo "  ok axis 2: the PE compiler imports GetEnvironmentVariableW from kernel32"
     fi
 fi
 
