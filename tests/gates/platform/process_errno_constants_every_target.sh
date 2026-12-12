@@ -18,6 +18,11 @@
 # MUTATION (6.6.10, run): delete `var PROC_ETIMEDOUT` from process_win.cyr → the PE row fails
 # with "undefined variable 'PROC_ETIMEDOUT'"; delete it from process_agnos.cyr → the agnos row
 # fails the same way. Every other row stays green.
+#
+# 6.7.19 (met): under `bash -eo pipefail` (GitHub's run shell) the gate stopped with rc 120 and no
+# verdict — its passing probe EXITS 120, and the run's `; rc=$?` let -e end the gate there; a refused
+# build (`; _rc=$?`) would have done the same. Each is `X=0; cmd || X=$?` now, and
+# gates_verdict_under_pipefail.sh lists the gate. CHANGELOG [6.7.19]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -43,8 +48,9 @@ chmod +x "$T/cc_a64"
 # row <label> <compiler> [VAR=1] — the probe must compile, with no undefined PROC_* name.
 row() {
     _lbl=$1; _cc=$2; shift 2
-    if [ $# -gt 0 ]; then env "$@" "$_cc" < "$T/p.cyr" > "$T/o.$_lbl" 2> "$T/e.$_lbl"; _rc=$?
-    else "$_cc" < "$T/p.cyr" > "$T/o.$_lbl" 2> "$T/e.$_lbl"; _rc=$?; fi
+    _rc=0
+    if [ $# -gt 0 ]; then env "$@" "$_cc" < "$T/p.cyr" > "$T/o.$_lbl" 2> "$T/e.$_lbl" || _rc=$?
+    else "$_cc" < "$T/p.cyr" > "$T/o.$_lbl" 2> "$T/e.$_lbl" || _rc=$?; fi
     _und=$(grep -c "undefined variable 'PROC_" "$T/e.$_lbl" || true)
     if [ "$_rc" = 0 ] && [ "$_und" = 0 ]; then
         echo "  ok: $_lbl — compiles"; pass=$((pass + 1))
@@ -61,7 +67,7 @@ row windows-pe "$CC" CYRIUS_TARGET_WIN=1
 row agnos "$CC" CYRIUS_TARGET_AGNOS=1
 
 chmod +x "$T/o.linux-x86_64"
-"$T/o.linux-x86_64"; rc=$?
+rc=0; "$T/o.linux-x86_64" || rc=$?
 if [ "$rc" = 120 ]; then echo "  ok: the values are ECHILD 10 + ETIMEDOUT 110 (exit 120)"; pass=$((pass + 1))
 else echo "  FAIL: expected exit 120 (10 + 110), got $rc"; fail=$((fail + 1)); fi
 

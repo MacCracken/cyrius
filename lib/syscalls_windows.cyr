@@ -1287,3 +1287,223 @@ fn _win_job_start(pi, kill_on_close): i64 {
 
 # End every process in `job` with exit code `code` (TerminateJobObject). Returns the BOOL.
 fn _win_job_kill(job, code): i64 { return syscall(0xF042, job, code); }
+
+# ================================================================
+# Command lines from argv (6.7.19) — one element is ONE argument
+# ================================================================
+# ⛔ 6.7.19 (a12) — Win32 hands a child ONE command-line string and the child splits it itself, by
+# the CommandLineToArgvW / MSVC CRT rules (lib/args_win.cyr's args_init is that split). The argv
+# verbs — lib/process_win.cyr's exec_* family and run / run_capture / spawn, lib/async_win.cyr's
+# async_spawn_process / async_run_process — joined the elements with spaces and quoted none, so
+# "a b" reached the child as two arguments and "" as none, where every other target's execve
+# passes each element as one (measured under wine: `exec_env([prog, "a b"])` gave the child argc
+# 3, `exec_env([prog, ""])` argc 1). Each element is now written so that split gives it back byte
+# for byte:
+#   * element 0, the program, has a rule of its own (CreateProcessW finds the program by it too):
+#     a quoted one runs to the NEXT `"`, with no escapes; a bare one to the first space or tab. It
+#     is quoted when it is empty or holds a space, tab, LF or VT, and written as is otherwise. A
+#     `"` in it cannot be written at all (no Windows file name holds one): refused by name.
+#   * any other element goes as is when it is non-empty and holds no space, tab, LF, VT or `"`.
+#     Otherwise it is quoted: a run of backslashes before a `"` is doubled, plus one that escapes
+#     the quote; a run at the end is doubled (the closing quote follows it); any other backslash
+#     is literal.
+# The `cmd /s /c` shell-line builders (exec_cmd, `_win_compile_spawn`, cbt's) take a shell line,
+# not an argv, and do not come here. CHANGELOG [6.7.19]
+
+# Write the NUL-terminated message `m` to stderr.
+fn _win_say(m): i64 {
+    var n = 0;
+    while (load8(m + n) != 0) { n = n + 1; }
+    return sys_write(2, m, n);
+}
+
+# Store the UTF-16LE unit `c` at byte offset `o` of `wbuf`. Returns the new offset.
+fn _win_wput(wbuf, o, c): i64 {
+    store8(wbuf + o, c & 0xFF);
+    store8(wbuf + o + 1, (c >> 8) & 0xFF);
+    return o + 2;
+}
+
+# ⛔ 6.7.19 — A COMMAND LINE IS UTF-16 AND A CYRIUS STRING IS UTF-8. Every byte was zero-extended
+# into one unit, so a non-ASCII argument reached the child re-encoded — `café 日😀`, 13 bytes,
+# arrived as 22 under wine (`cafÃ©…`) — and a program at a non-ASCII path could not be started at all
+# — the narrow-path reroutes have written a UTF-8 path as its characters since 6.6.11, so a file
+# cyrius created there was not the name a command line asked for. A well-formed UTF-8 sequence is
+# now written as its character (a surrogate pair past U+FFFF). A byte that begins none — a stray
+# continuation byte, an overlong or surrogate form, a cut sequence, past U+10FFFF — is still
+# zero-extended (as Latin-1): it has no UTF-16 form, and an overlong `"` (C0 A2) never becomes a
+# quote, so a byte check made on the UTF-8 (`_w_cmd_operand_bad`) still holds on the line.
+# CHANGELOG [6.7.19]
+
+# The length of the well-formed UTF-8 sequence at `p` — 2, 3 or 4 bytes, by Unicode's table of
+# well-formed sequences (no overlong form, no surrogate, nothing past U+10FFFF) — or 0 when the byte
+# there begins none (an ASCII byte included). Never reads past a NUL: the first byte out of range
+# stops it.
+fn _win_u8_len(p): i64 {
+    var c = load8(p);
+    if (c < 0xC2 || c > 0xF4) { return 0; }
+    var lo = 0x80;
+    var hi = 0xBF;
+    if (c == 0xE0) { lo = 0xA0; }
+    if (c == 0xED) { hi = 0x9F; }
+    if (c == 0xF0) { lo = 0x90; }
+    if (c == 0xF4) { hi = 0x8F; }
+    var n = 2;
+    if (c >= 0xE0) { n = 3; }
+    if (c >= 0xF0) { n = 4; }
+    var b = load8(p + 1);
+    if (b < lo || b > hi) { return 0; }
+    var k = 2;
+    while (k < n) {
+        b = load8(p + k);
+        if (b < 0x80 || b > 0xBF) { return 0; }
+        k = k + 1;
+    }
+    return n;
+}
+
+# The bytes the character at `p` spans: its well-formed UTF-8 sequence, else 1.
+fn _win_u8_step(p): i64 {
+    var n = _win_u8_len(p);
+    if (n == 0) { return 1; }
+    return n;
+}
+
+# The UTF-16 units the character at `p` takes: 2 for a 4-byte sequence (a surrogate pair), else 1.
+fn _win_u8_units(p): i64 {
+    if (_win_u8_len(p) == 4) { return 2; }
+    return 1;
+}
+
+# Store the character at `p` at byte offset `o` of UTF-16LE `wbuf`: a well-formed UTF-8 sequence
+# as its unit or surrogate pair, any other byte zero-extended. Returns the new offset; the caller
+# steps `p` by `_win_u8_step`.
+fn _win_put_char(wbuf, o, p): i64 {
+    var n = _win_u8_len(p);
+    var c = load8(p);
+    if (n == 0) { return _win_wput(wbuf, o, c); }
+    var cp = ((c & 0x1F) << 6) | (load8(p + 1) & 0x3F);
+    if (n == 3) { cp = ((c & 0x0F) << 12) | ((load8(p + 1) & 0x3F) << 6) | (load8(p + 2) & 0x3F); }
+    if (n == 4) {
+        cp = ((c & 0x07) << 18) | ((load8(p + 1) & 0x3F) << 12) | ((load8(p + 2) & 0x3F) << 6);
+        cp = (cp | (load8(p + 3) & 0x3F)) - 0x10000;
+        o = _win_wput(wbuf, o, 0xD800 + (cp >> 10));
+        return _win_wput(wbuf, o, 0xDC00 + (cp & 0x3FF));
+    }
+    return _win_wput(wbuf, o, cp);
+}
+
+# 1 when byte `c` makes an element need quotes: a space, tab, LF, VT or `"`.
+fn _win_arg_special(c): i64 {
+    if (c == 32 || c == 9 || c == 10 || c == 11 || c == 34) { return 1; }
+    return 0;
+}
+
+# 1 when element `s` is written as is: it is non-empty and holds no `_win_arg_special` byte.
+fn _win_arg_bare(s): i64 {
+    if (load8(s) == 0) { return 0; }
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (_win_arg_special(load8(s + i)) == 1) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# The UTF-16 units element `s` takes on the command line (element 0 when `first` is 1), quotes and
+# escapes included — exactly what `_win_arg_put` writes. -1 for an element 0 holding a `"`.
+fn _win_arg_wlen(s, first): i64 {
+    var n = 0;                                    # bytes
+    var u = 0;                                    # UTF-16 units, as written bare
+    while (load8(s + n) != 0) {
+        if (first == 1 && load8(s + n) == 34) { return 0 - 1; }
+        u = u + _win_u8_units(s + n);
+        n = n + _win_u8_step(s + n);
+    }
+    if (_win_arg_bare(s) == 1) { return u; }
+    if (first == 1) { return u + 2; }
+    var w = u + 2;                                # and the two quotes
+    var bs = 0;
+    var i = 0;
+    while (i < n) {
+        var c = load8(s + i);
+        if (c == 92) { bs = bs + 1; }
+        else {
+            if (c == 34) { w = w + bs + 1; }       # the run before it doubled, and its escape
+            bs = 0;
+        }
+        i = i + 1;
+    }
+    return w + bs;                                # a run before the closing quote: doubled
+}
+
+# Write element `s` at byte offset `o` of UTF-16LE `wbuf`, as `_win_arg_wlen` measures it (element
+# 0 when `first` is 1; the caller has refused an element 0 holding a `"`). Returns the new offset.
+fn _win_arg_put(wbuf, o, s, first): i64 {
+    var bare = _win_arg_bare(s);
+    if (bare == 0) { o = _win_wput(wbuf, o, 34); }
+    var i = 0;
+    var go = 1;
+    while (go == 1) {
+        var bs = 0;
+        if (bare == 0 && first == 0) {
+            while (load8(s + i) == 92) { bs = bs + 1; i = i + 1; }
+        }
+        var c = load8(s + i);
+        if (c == 34 || c == 0) { bs = bs * 2; }   # before a quote or the closing quote: doubled
+        if (c == 34) { bs = bs + 1; }             # and one more escapes the quote itself
+        while (bs > 0) { o = _win_wput(wbuf, o, 92); bs = bs - 1; }
+        if (c == 0) { go = 0; }
+        else {
+            o = _win_put_char(wbuf, o, s + i);
+            i = i + _win_u8_step(s + i);
+        }
+    }
+    if (bare == 0) { o = _win_wput(wbuf, o, 34); }
+    return o;
+}
+
+# Name a command line the heap cannot hold, so every 0 an argv builder answers has been named (cbt's
+# `_win_cmdline` prints "refused, above" after one; the heap path was silent). Returns 0.
+# CHANGELOG [6.7.19]
+fn _win_line_oom(): i64 {
+    _win_say("error: out of memory for a Windows command line\n");
+    return 0;
+}
+
+# A writable UTF-16LE command line (CreateProcessW may write into it) holding the `n` cstrs of the
+# argv array `av`, each ONE argument to the child, space-separated and NUL-terminated. 0 after a
+# NAMED refusal — an element 0 holding a `"`, a line past Windows' 32,767 characters (the NUL
+# included), which CreateProcessW refuses anyway, or a heap that cannot hold the line
+# (`_win_line_oom`): every caller then reports a failed spawn.
+fn _win_argv_wline(av, n): i64 {
+    var total = 1;
+    if (n > 0) { total = n; }                     # n - 1 separating spaces and the NUL
+    var i = 0;
+    while (i < n) {
+        var l = _win_arg_wlen(load64(av + i * 8), i == 0);
+        if (l < 0) {
+            _win_say("error: a Windows program path cannot hold a double quote: ");
+            _win_say(load64(av));
+            _win_say("\n");
+            return 0;
+        }
+        total = total + l;
+        i = i + 1;
+    }
+    if (total > 32767) {
+        _win_say("error: command line exceeds the Windows 32767-character limit\n");
+        return 0;
+    }
+    var wbuf = alloc(total * 2);
+    if (wbuf == 0) { return _win_line_oom(); }
+    var o = 0;
+    var j = 0;
+    while (j < n) {
+        if (j > 0) { o = _win_wput(wbuf, o, 32); }
+        o = _win_arg_put(wbuf, o, load64(av + j * 8), j == 0);
+        j = j + 1;
+    }
+    _win_wput(wbuf, o, 0);
+    return wbuf;
+}

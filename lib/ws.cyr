@@ -49,7 +49,7 @@ enum WsState {
 enum WsRecvStatus {
     WS_RECV_OK      = 0;   # a frame was read: its payload is returned
     WS_RECV_TIMEOUT = 1;   # no frame began within the wait: nothing was read, the state is unchanged
-    WS_RECV_CLOSED  = 2;   # the connection was not OPEN, or it ended while the frame was read
+    WS_RECV_CLOSED  = 2;   # not OPEN, or it ended while the frame was read (a refused frame too)
     WS_RECV_ERROR   = 3;   # the wait itself failed (agnos has no poll: -38); the state is unchanged
 }
 
@@ -217,6 +217,18 @@ fn _ws_control_too_long(opcode, len): i64 {
     return 0;
 }
 
+# 1 when a RECEIVED frame whose first header byte is `b0` and whose payload is `len` bytes breaks
+# RFC 6455 §5.5: a control frame (`b0 & 0x0F` is 8-15: CLOSE, PING, PONG, the reserved ones) that
+# is fragmented (FIN, `b0 & 0x80`, clear) or carries over 125 bytes (_ws_control_too_long). Both
+# frame readers — ws_recv_frame here and lib/ws_server.cyr's _wss_recv_header — fail the connection
+# on it as soon as the length is known, before the mask or a payload byte is read (6.7.19's a11).
+# CHANGELOG [6.7.19]
+fn _ws_control_frame_bad(b0, len): i64 {
+    if ((b0 & 0x0F) < 8) { return 0; }
+    if ((b0 & 0x80) == 0) { return 1; }
+    return _ws_control_too_long(b0, len);
+}
+
 # Send a WebSocket frame. Returns len (0 for an empty frame such as a ping), -22 (EINVAL) for a
 # control frame over 125 bytes (_ws_control_too_long: nothing is sent, the state is unchanged), or
 # -1 when the connection is not OPEN, len is negative or 4 GiB or more, the CSPRNG is
@@ -377,11 +389,15 @@ fn _ws_recv_fail(ws): i64 {
 # Receive a WebSocket frame, returns payload pointer (caller must check opcode)
 # Sets opcode_out to the frame opcode and len_out to the payload length. Returns 0, with
 # len_out 0 and the connection CLOSED, on EOF, a read error, a short frame, a length above
-# WS_RECV_MAX_PAYLOAD, or a failed allocation.
+# WS_RECV_MAX_PAYLOAD, a control frame RFC 6455 §5.5 forbids (one over 125 bytes, or fragmented:
+# FIN clear), or a failed allocation.
 #
-# A PING is answered with a PONG echoing its payload, and a CLOSE with an empty CLOSE. A ping over
-# 125 bytes (which RFC 6455 §5.5 forbids a peer to send) gets no pong: the echo would break the
-# same limit, so _ws_send_frame refuses it and nothing is written (6.7.19's a7). CHANGELOG [6.7.19]
+# A PING is answered with a PONG echoing its payload, and a CLOSE with an empty CLOSE.
+#
+# ⛔ 6.7.19 (a11): a control frame over 125 bytes or with FIN clear was returned as a valid frame
+# and the connection left OPEN (a fragmented PING was even answered). It now fails the connection
+# as soon as its length is read — the mask and the payload are never read — and gets no pong or
+# close (_ws_control_frame_bad). CHANGELOG [6.7.19]
 #
 # ⚠ It blocks until a frame arrives. A socket-level receive timeout (sock_set_recv_timeout,
 # SO_RCVTIMEO) that expires is a READ ERROR here and ends the connection, even before a frame's
@@ -428,6 +444,7 @@ fn ws_recv_frame(ws, opcode_out, len_out): i64 {
         plen = slice_get_be(&e, 4, 4);
     }
     if (plen > WS_RECV_MAX_PAYLOAD) { return _ws_recv_fail(ws); }
+    if (_ws_control_frame_bad(h[0], plen) == 1) { return _ws_recv_fail(ws); }   # 6.7.19's a11
 
     # Read mask if present
     var mask = 0;
@@ -480,7 +497,8 @@ fn ws_recv_frame(ws, opcode_out, len_out): i64 {
 # opcode_out and len_out set (a CLOSE frame included: the state is CLOSED after it, as
 # ws_recv_frame leaves it); WS_RECV_TIMEOUT returns 0 with nothing read and the connection still
 # OPEN, so the next call reads the frame that arrives later; WS_RECV_CLOSED returns 0 when the
-# connection was not OPEN or ended while the frame was read (a frame that stops part-way stays
+# connection was not OPEN or ended while the frame was read (a frame that stops part-way, or one
+# ws_recv_frame refuses — a control frame over 125 bytes or fragmented among them, 6.7.19 — stays
 # fatal: the stream position is lost); WS_RECV_ERROR returns 0 with the state unchanged when the
 # wait itself failed (agnos, which has no poll). Bytes ws_connect read past the 101 are a frame
 # already there: no wait. len_out is 0 unless a frame is returned.

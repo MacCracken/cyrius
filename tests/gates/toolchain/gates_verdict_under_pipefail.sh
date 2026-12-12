@@ -210,6 +210,9 @@
 # `OUT=$(.. build src/bad.cyr ..)`, a build that fails by design); with build/cyrius a stand-in that prints OK and
 # exits 0 it stopped at rc 42 (the 2b stub's `( .. ); STUB_RC=$?`) where the fixed text ends `FAIL: cyrius build's
 # log is not informative`.
+# 6.7.19 (wsproc, met): process_errno_constants_every_target.sh at its pre-fix text (9955f8054), run
+# directly as `bash -eo pipefail <gate>` -> rc 120 and no verdict line (its passing probe exits 120):
+# axis 2 reads it STOPPED.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -279,7 +282,8 @@ tests/gates/toolchain/fmt_continuation_contract.sh
 tests/gates/diagnostics/dead_static_hint_every_backend.sh
 tests/gates/diagnostics/truncated_input_terminates.sh
 tests/gates/toolchain/fuzz_driver_record_without_shared_page.sh
-tests/gates/toolchain/build_log_informative.sh"
+tests/gates/toolchain/build_log_informative.sh
+tests/gates/platform/process_errno_constants_every_target.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }

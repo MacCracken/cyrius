@@ -2638,82 +2638,27 @@ fn _emit_js_refuse(): i64 {
     return 1;
 }
 
-# v6.6.5 — Windows spawn for run_tool_vec. run_tool/run_tool_argvtail both use
-# sys_fork/sys_waitpid, which are -1 STUBS on PE (lib/syscalls_windows.cyr): the fork
-# "succeeds" with -1, the parent waits on nothing and returns 1, so `cyrius lint` /
-# `fmt` / `doc` / `vet` / `deny` / `api-surface` never ran their tool on Windows at
-# all. Each argument is quoted, because a PE cmdline is one string and a path with a
-# space would otherwise split into two arguments. See _win_compile_spawn_err (:578)
-# for the same pattern on the compiler spawn. CHANGELOG [6.6.5].
 #ifdef CYRIUS_TARGET_WIN
-fn _w_put(wbuf, o, c): i64 {
-    store8(wbuf + o, c);
-    store8(wbuf + o + 1, 0);
-    return o + 2;
-}
-
-# Append ONE argument, quoted by the MSVCRT / CommandLineToArgvW rules, so the child
-# receives exactly the bytes we hold: backslashes are literal EXCEPT in a run that ends
-# at a `"` (doubled, plus one to escape the quote) or at the closing quote (doubled).
-# v6.6.5 (round-3 review) — the first cut wrapped each argument in bare quotes, so a
-# forwarded `cyrius run p.cyr "a\"b"` or a directory argument ending in `\` reached the
-# program as a different argv. CHANGELOG [6.6.5].
-fn _w_append_arg(wbuf, o, s): i64 {
-    o = _w_put(wbuf, o, 34);
-    var i = 0;
-    var go = 1;
-    while (go == 1) {
-        var nb = 0;
-        while (load8(s + i) == 92) { nb = nb + 1; i = i + 1; }
-        var c = load8(s + i);
-        var reps = nb;
-        if (c == 0 || c == 34) { reps = nb * 2; }
-        var k = 0;
-        while (k < reps) { o = _w_put(wbuf, o, 92); k = k + 1; }
-        if (c == 0) { go = 0; }
-        else {
-            if (c == 34) { o = _w_put(wbuf, o, 92); }
-            o = _w_put(wbuf, o, c);
-            i = i + 1;
-        }
-    }
-    return _w_put(wbuf, o, 34);
-}
-
-# The UTF-16LE command line `"prog" "arg"...`, or 0 after a NAMED error.
-# v6.6.5 (round-2 review) — SIZED FROM THE ARGUMENTS, not a fixed 32768: this is the
-# one spawn in the CLI that can be handed an arbitrary-length list (`cyrius lint <130
-# files>`, a forwarded `cyrius run` tail), so a fixed buffer is a heap overwrite
-# waiting for a large enough project. Worst case per argument is every byte doubled
-# (all backslashes before a quote) + 2 quotes + 1 space, 2 bytes per wide char.
+# The UTF-16LE command line for `prog` and the cstr vec `args` (0 = none), each ONE argument to
+# the program, or 0 after a NAMED error. 6.7.19: it is lib/syscalls_windows.cyr's
+# `_win_argv_wline`, the builder lib/process_win.cyr's verbs use — cbt carried its own copy of the
+# quoting rules (6.6.5), which wrote every byte zero-extended, so `cyrius run p.cyr café` handed
+# the program `cafÃ©`, and its worst-case size refused a line that fitted; the shared one writes
+# UTF-8 as its characters, sizes the line exactly and refuses a program path holding a `"` by
+# name. CHANGELOG [6.7.19]
 fn _win_cmdline(prog, args): i64 {
-    var need = (strlen(prog) + 3) * 2 + 8;
     var n = 0;
     if (args != 0) { n = vec_len(args); }
-    var _wi = 0;
-    while (_wi < n) {
-        need = need + (strlen(vec_get(args, _wi)) * 2 + 3) * 2;
-        _wi = _wi + 1;
-    }
-    # Windows' own command line maxes at 32,767 characters; past that CreateProcessW
-    # fails anyway, so refuse with a NAMED error rather than building a buffer that
-    # cannot be spawned.
-    if (need > 65536) {
-        _err_ctx("command line exceeds the Windows 32767-character limit", prog);
-        return 0;
-    }
-    var wbuf = alloc(need);
-    var o = 0;
-    o = _w_put(wbuf, o, 34);
-    o = _w_append_cstr(wbuf, o, prog);
-    o = _w_put(wbuf, o, 34);
+    var av = alloc(n * 8 + 16);
+    if (av == 0) { _err_ctx("out of memory for the command line of", prog); return 0; }
+    store64(av, prog);
     var i = 0;
     while (i < n) {
-        o = _w_put(wbuf, o, 32);
-        o = _w_append_arg(wbuf, o, vec_get(args, i));
+        store64(av + (i + 1) * 8, vec_get(args, i));
         i = i + 1;
     }
-    _w_terminate(wbuf, o);
+    var wbuf = _win_argv_wline(av, n + 1);
+    if (wbuf == 0) { _err_ctx("not started (its command line was refused, above)", prog); }
     return wbuf;
 }
 

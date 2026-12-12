@@ -46,6 +46,17 @@ WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: dce_pe_macho_layout_decline
 trap 'rm -rf "$WORK"' EXIT INT TERM
 mkdir -p "$WORK/src" "$WORK/lib"
 
+# 6.7.19 (met): an include the vendored set below does not hold resolves through cycc's fallback,
+# CYRIUS_HOME/versions/<VERSION>/lib — and run outside check.sh (whose CYRIUS_HOME is a throwaway
+# staged from the tree) that was the LIVE store, the last release's lib: this gate went RED alone once
+# alloc.cyr included the new lib/alloc_scope.cyr ("cannot open include file: lib/alloc_scope.cyr"),
+# and green under check.sh. The fallback is this tree's lib now, wherever the gate runs.
+_VER=$(cat "$ROOT/VERSION")
+mkdir -p "$WORK/home/versions/$_VER" && cp -R "$ROOT/lib" "$WORK/home/versions/$_VER/lib" \
+    || fail "could not stage the tree's lib as the include fallback"
+CYRIUS_HOME="$WORK/home"
+export CYRIUS_HOME
+
 # The defect needs the (unreachable) stdlib set present — a bare file links nothing, yields a
 # ~2.5 KB image and does NOT reproduce. Vendor the same set the filed repro declares.
 for m in string alloc vec str fmt io syscalls fs tagged process args fnptr thread \

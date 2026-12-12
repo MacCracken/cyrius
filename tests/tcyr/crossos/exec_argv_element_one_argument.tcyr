@@ -1,0 +1,663 @@
+# exec_argv_element_one_argument.tcyr — CROSS-HOST, 6.7.19 (a12): every element of the argv an exec /
+# spawn verb is handed reaches the child as ONE argument, byte for byte, on every target.
+#
+# ⛔ WHY. Win32 hands a child one command-line string, and the child splits it itself
+# (CommandLineToArgvW: lib/args_win.cyr). lib/process_win.cyr's `_win_wcmdline_vec` / `_win_wcmdline3`
+# and lib/async_win.cyr's `_asw_wcmdline` joined the elements with spaces and quoted none, so
+# `exec_env([prog, "a b"], env)` reached the child as 3 arguments and `exec_env([prog, ""], env)` as 1,
+# where Linux gives 2 and 2 (measured under wine on the filed repro: rc 31, Linux 22). The verbs take an
+# argv, and every other target's execve passes each element as one. lib/syscalls_windows.cyr's
+# `_win_argv_wline` now writes each element by the split's own rules. On x86_64, aarch64 and macOS this
+# file is the PREMISE — execve passes each element as given, so the expected bytes below are checked
+# against the kernel there; wine and cass are the legs that test the quoting.
+#
+# THE MECHANISM: the test spawns ITSELF. A child learns what it was given from a MARKER element,
+# `--argq=<set>`, first or last on its argv: it compares the other arguments with that set (`_aq_set`,
+# the same in parent and child) and exits 77 when they match — 30 a wrong count, 40 + k when element k
+# differs, 31 no marker. 77 is no code a failed spawn gives (-1 on Windows, 127 an exec failure). A
+# set code that starts with `d` (`--argq=dv`) also has it write a dump of its whole argv to stdout
+# (`<len>:<bytes>\n` per argument), for the capturing verbs to compare byte for byte. On Windows
+# `--argq=m` is W2's out-of-memory child instead (`_aq_oom_child`: 32-34 name the builder that
+# answered wrong).
+#
+# ROWS
+#   V1  every verb whose argv is a vec — exec_vec, exec_capture, exec_capture_status, exec_env and the
+#       three Str forms — with the whole element list in one spawn: the child exits 77, and a capture
+#       holds a dump byte-identical to the argv sent.
+#   V2  run_capture(self, e, marker) and run_capture(self, marker, e) for every element e: the 3-arg
+#       builder, e inside the line and LAST on it (where a trailing backslash meets the end of the line).
+#   V3  run, spawn + wait_pid and async_run_process (lib/async_win.cyr's builder on Windows).
+#   V4  argument 0 holding a space and a non-ASCII character, `<dir>/argq é <pid>/../<self>`: it runs
+#       this program, and the child's argv(0) is that path byte for byte (on Windows quoted, never
+#       backslash-escaped: argument 0 has no escapes). On Windows, with a copy of this program planted
+#       at `<dir>argq.exe` — the prefix CreateProcessW tries first for an UNQUOTED path — the path given
+#       still runs, not the plant.
+#   V5  a line of exactly 32,767 characters, its NUL included — Windows' limit — still runs.
+#   W1  (Windows) the exact command line `_win_argv_wline` writes for each shape, and its NUL exactly
+#       where `_win_arg_wlen` measured it: the buffer is sized by that measure, so a mis-measure is a
+#       heap overrun, not a wrong argument.
+#   W3  (Windows) a `cmd /s /c` line (exec_cmd) carries UTF-8 as its characters: cmd.exe finds a
+#       directory named with U+00E9.
+#   W2  (Windows) refused by name, nothing spawned: an argument 0 holding a `"` (no Windows file name
+#       holds one) and a line past 32,767 characters; and every verb (run, run_capture, spawn, the
+#       exec_* family, async_run_process) answers a refused line as nothing run, without handing
+#       CreateProcessW a NULL line (it faults on one). A heap that cannot hold the line is named too
+#       (`_win_line_oom`): a child with its heap refused builds a line through `_win_argv_wline`,
+#       `_win_wcmdline_vec` and exec_vec, and its stderr holds the message once for each.
+#
+# MEASURED (6.7.19): 135 / 135 under wine (in a UTF-8 locale: wine maps a non-ASCII file name to
+# the host through it) and on cass (Windows 11); 79 / 79 on x86_64 Linux, pi, ecb and ach (the
+# premise legs). qemu-aarch64 cannot run it: a child it execve's is an aarch64 binary the host cannot
+# run without binfmt (tool_spawn_roundtrip.tcyr fails the same way there) — pi is the leg.
+# MUTATIONS:
+#   * the old space-join (`_win_arg_bare` answering 1 for every element) -> RED, 63 failed under wine,
+#     62 on cass (V1, V2, V3, V4's plant row, W1); the children read no marker behind the unbalanced
+#     quotes it writes, which is why a copy with ANY argument is a child (below);
+#   * every byte zero-extended again (`_win_u8_len` answering 0) -> RED, 26 failed under wine and on
+#     cass (the UTF-8 elements in V1-V3, V4's argv(0), W1's UTF-8 rows, W3);
+#   * overlong / surrogate / past-U+10FFFF forms accepted as UTF-8 -> RED, W1's three rows for them;
+#   * `run`'s refused-line check dropped -> a page fault in kernelbase under wine, no summary.
+#   * `_win_line_oom` dropped from `_win_argv_wline`'s or from `_win_wcmdline_vec`'s heap check (the
+#     0 answered silently, as before the review fix) -> RED, W2's out-of-memory rows.
+# V4's plain rows stay green under the space-join: wine and Windows re-quote an unquoted program
+# path they found at its full length, which is why the plant row exists.
+# CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/tagged.cyr"
+include "lib/chrono.cyr"
+include "lib/process.cyr"
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+include "lib/async.cyr"
+#endif
+#endif
+
+var AQ_OK = 77;
+var AQ_CAP = 262144;
+
+# The elements under test, the same list in the parent and the child.
+fn _aq_elems(): i64 {
+    var v = vec_new();
+    vec_push(v, "a b");                    # 0  a space
+    vec_push(v, "");                       # 1  empty
+    vec_push(v, "a\"b");                   # 2  a quote
+    vec_push(v, "a\\b");                   # 3  a backslash, not before a quote
+    vec_push(v, "a\\\\\"b");               # 4  two backslashes, then a quote
+    vec_push(v, "trailing\\");             # 5  a trailing backslash
+    vec_push(v, "x\\\\");                  # 6  two trailing backslashes
+    vec_push(v, "\t");                     # 7  a tab
+    vec_push(v, "plain");                  # 8  a plain word
+    vec_push(v, "\"");                     # 9  a lone quote
+    vec_push(v, "\\");                     # 10 a lone backslash
+    vec_push(v, "\\\"");                   # 11 a backslash, then a quote
+    vec_push(v, "\"\"");                   # 12 two quotes
+    vec_push(v, "a b\\");                  # 13 quoted, one trailing backslash
+    vec_push(v, "a b\\\\\\");              # 14 quoted, three trailing backslashes
+    vec_push(v, "a\\\\ b");                # 15 backslashes before a space stay as they are
+    vec_push(v, "\\\\srv\\share\\");       # 16 a UNC-shaped path ending in a backslash
+    vec_push(v, "  ");                     # 17 spaces only
+    vec_push(v, "a\nb");                   # 18 a line feed
+    vec_push(v, "a\vb");                   # 19 a vertical tab
+    vec_push(v, "\"a b\"");                # 20 already in quotes: arrives WITH them
+    vec_push(v, "a&b|c<d>e^f%PATH%!x!");   # 21 cmd.exe's metacharacters are bytes to a program
+    vec_push(v, "-k=v w");                 # 22 a flag whose value holds a space
+    vec_push(v, "\\\\\\\"");               # 23 three backslashes, then a quote
+    vec_push(v, "\"\\");                   # 24 a quote, then a trailing backslash
+    vec_push(v, "a\"\"b c");               # 25 two quotes inside a quoted element
+    vec_push(v, "caf\u00e9");               # 26 UTF-8, 2-byte (6.7.19: each byte was zero-extended)
+    vec_push(v, "\u65e5\u672c \u8a9e");    # 27 UTF-8, 3-byte, quoted
+    vec_push(v, "\u{1F600} x\\");          # 28 UTF-8, 4-byte (a surrogate pair), quoted, a trailing backslash
+    return v;
+}
+
+# `n` bytes of `a`, NUL-terminated.
+fn _aq_run_of_a(n): i64 {
+    var s = alloc(n + 1);
+    var i = 0;
+    while (i < n) { store8(s + i, 97); i = i + 1; }
+    store8(s + n, 0);
+    return s;
+}
+
+# The decimal number at `p` (digits only).
+fn _aq_dec(p): i64 {
+    var v = 0;
+    var i = 0;
+    while (load8(p + i) >= 48 && load8(p + i) <= 57) {
+        v = v * 10 + load8(p + i) - 48;
+        i = i + 1;
+    }
+    return v;
+}
+
+# A vec holding `x` alone.
+fn _aq_one(x): i64 {
+    var v = vec_new();
+    vec_push(v, x);
+    return v;
+}
+
+# The set a marker names: `v` every element, `n` none, `k<i>` element i alone, `a<len>` one run of
+# `len` a's. A vec of cstrs.
+fn _aq_set(code): i64 {
+    var c = load8(code);
+    if (c == 118) { return _aq_elems(); }
+    if (c == 107) { return _aq_one(vec_get(_aq_elems(), _aq_dec(code + 1))); }
+    if (c == 97) { return _aq_one(_aq_run_of_a(_aq_dec(code + 1))); }
+    return vec_new();
+}
+
+# The set code after `--argq=` when `s` is a marker, else 0.
+fn _aq_marker(s): i64 {
+    if (s == 0) { return 0; }
+    var m = "--argq=";
+    var i = 0;
+    while (i < 7) {
+        if (load8(s + i) != load8(m + i)) { return 0; }
+        i = i + 1;
+    }
+    return s + 7;
+}
+
+# `a` + `b` as one cstr.
+fn _aq_cat(a, b): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, a);
+    str_builder_add_cstr(sb, b);
+    return str_data(str_builder_build(sb));
+}
+
+# `a` + the decimal `k` as one cstr.
+fn _aq_catn(a, k): i64 {
+    return _aq_cat(a, str_data(str_from_int(k)));
+}
+
+# Append the dump of argument `s` — `<len>:<bytes>\n` — to builder `sb`.
+fn _aq_dump_one(sb, s): i64 {
+    str_builder_add_cstr(sb, str_data(str_from_int(strlen(s))));
+    str_builder_add_cstr(sb, ":");
+    str_builder_add_cstr(sb, s);
+    str_builder_add_cstr(sb, "\n");
+    return 0;
+}
+
+# The dump of a vec of cstrs, as a Str.
+fn _aq_dump_vec(av): i64 {
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < vec_len(av)) {
+        _aq_dump_one(sb, vec_get(av, i));
+        i = i + 1;
+    }
+    return str_builder_build(sb);
+}
+
+#ifdef CYRIUS_TARGET_WIN
+# W2's out-of-memory child (`--argq=m`): with its heap refused (ALLOC_MAX = 0) it builds a command
+# line through `_win_argv_wline`, `_win_wcmdline_vec` and exec_vec. Each must answer nothing built
+# (0, 0, -1) — 32, 33 or 34 when one does not — and name it on stderr (the parent reads that).
+fn _aq_oom_child(): i64 {
+    var v = _aq_argv("p", 0, "q");                # built while the heap still serves
+    var av[16];
+    store64(&av, "p");
+    store64(&av + 8, "q");
+    var cap = ALLOC_MAX;
+    ALLOC_MAX = 0;
+    var a = _win_argv_wline(&av, 2);
+    var b = _win_wcmdline_vec(v, 0);
+    var c = exec_vec(v);
+    ALLOC_MAX = cap;
+    if (a != 0) { return 32; }
+    if (b != 0) { return 33; }
+    if (c != 0 - 1) { return 34; }
+    return AQ_OK;
+}
+#endif
+
+# The child: judge the elements against the marker's set, after writing the dump of its whole argv
+# when the set code asks for one.
+fn _aq_child(): i64 {
+    var n = argc();
+    var first = 1;
+    var end = n - 1;
+    var code = _aq_marker(argv(1));
+    if (code != 0) { first = 2; end = n; }
+    else { code = _aq_marker(argv(n - 1)); }
+    if (code == 0) { return 31; }
+    #ifdef CYRIUS_TARGET_WIN
+    if (load8(code) == 109) { return _aq_oom_child(); }
+    #endif
+    if (load8(code) == 100) {
+        var sb = str_builder_new();
+        var i = 0;
+        while (i < n) {
+            _aq_dump_one(sb, argv(i));
+            i = i + 1;
+        }
+        var d = str_builder_build(sb);
+        sys_write(1, str_data(d), str_len(d));
+        code = code + 1;
+    }
+    var want = _aq_set(code);
+    if (end - first != vec_len(want)) { return 30; }
+    var k = 0;
+    while (k < vec_len(want)) {
+        if (streq(argv(first + k), vec_get(want, k)) == 0) { return 40 + k; }
+        k = k + 1;
+    }
+    return AQ_OK;
+}
+
+# A vec of cstrs: `a0`, then the elements of `mid` (0 = none), then `last` (0 = none).
+fn _aq_argv(a0, mid, last): i64 {
+    var av = vec_new();
+    vec_push(av, a0);
+    if (mid != 0) {
+        var i = 0;
+        while (i < vec_len(mid)) { vec_push(av, vec_get(mid, i)); i = i + 1; }
+    }
+    if (last != 0) { vec_push(av, last); }
+    return av;
+}
+
+# The same argv as Str elements.
+fn _aq_argv_str(av): i64 {
+    var sv = vec_new();
+    var i = 0;
+    while (i < vec_len(av)) { vec_push(sv, str_from(vec_get(av, i))); i = i + 1; }
+    return sv;
+}
+
+# The same argv as a NULL-terminated char** (async_run_process's shape).
+fn _aq_argv_raw(av): i64 {
+    var n = vec_len(av);
+    var p = alloc(n * 8 + 8);
+    var i = 0;
+    while (i < n) { store64(p + i * 8, vec_get(av, i)); i = i + 1; }
+    store64(p + n * 8, 0);
+    return p;
+}
+
+# 1 when the `n` captured bytes at `buf` are exactly the dump of argv `av`.
+fn _aq_same(buf, n, av): i64 {
+    var d = _aq_dump_vec(av);
+    if (n != str_len(d)) { return 0; }
+    return memeq(buf, str_data(d), n);
+}
+
+# 1 when run_capture's Result is the dump of argv `av`.
+fn _aq_same_r(buf, t, v, av): i64 {
+    return _aq_same(buf, result_unwrap_or(t, v, 0 - 1), av);
+}
+
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+# V1: the vec verbs, every element in one spawn.
+fn _aq_v1(a0, buf): i64 {
+    test_group("V1: the vec verbs pass every element as one argument");
+    var av = _aq_argv(a0, _aq_elems(), "--argq=v");
+    var avs = _aq_argv_str(av);
+    var cv = _aq_argv(a0, _aq_elems(), "--argq=dv");
+    var cvs = _aq_argv_str(cv);
+    var env = _aq_one("CY_ARGQ=1");
+    var envs = _aq_one(str_from("CY_ARGQ=1"));
+    var st = alloc(16);
+    assert_eq(exec_vec(av), AQ_OK, "V1 exec_vec: the child got every element whole");
+    var n = exec_capture(cv, buf, AQ_CAP);
+    assert_eq(_aq_same(buf, n, cv), 1, "V1 exec_capture: the child's argv is the vec, byte for byte");
+    store64(st, 0 - 1);
+    n = exec_capture_status(cv, buf, AQ_CAP, st);
+    assert_eq(load64(st), AQ_OK, "V1 exec_capture_status: the child got every element whole");
+    assert_eq(_aq_same(buf, n, cv), 1, "V1 exec_capture_status: the child's argv is the vec, byte for byte");
+    assert_eq(exec_env(av, env), AQ_OK, "V1 exec_env: the child got every element whole");
+    assert_eq(exec_vec_str(avs), AQ_OK, "V1 exec_vec_str: the child got every element whole");
+    n = exec_capture_str(cvs, buf, AQ_CAP);
+    assert_eq(_aq_same(buf, n, cv), 1, "V1 exec_capture_str: the child's argv is the vec, byte for byte");
+    assert_eq(exec_env_str(avs, envs), AQ_OK, "V1 exec_env_str: the child got every element whole");
+    return 0;
+}
+
+# V2: the 3-arg builder, each element inside the line and last on it.
+fn _aq_v2(a0, buf): i64 {
+    test_group("V2: run_capture passes each element as one argument, inside the line and last on it");
+    var all = _aq_elems();
+    var k = 0;
+    while (k < vec_len(all)) {
+        var e = vec_get(all, k);
+        var mk = _aq_catn("--argq=dk", k);
+        var t1, n1 = run_capture(a0, e, mk, buf, AQ_CAP);
+        assert_eq(_aq_same_r(buf, t1, n1, _aq_argv(a0, _aq_one(e), mk)), 1,
+          _aq_catn("V2 run_capture(self, e, marker): e whole, element ", k));
+        var t2, n2 = run_capture(a0, mk, e, buf, AQ_CAP);
+        assert_eq(_aq_same_r(buf, t2, n2, _aq_argv(a0, _aq_one(mk), e)), 1,
+          _aq_catn("V2 run_capture(self, marker, e): e whole as the LAST argument, element ", k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# V3: run, spawn + wait_pid, async_run_process.
+fn _aq_v3(a0): i64 {
+    test_group("V3: run, spawn and async_run_process pass each element as one argument");
+    var t1, v1 = run(a0, "a b", "--argq=k0");
+    assert_eq(result_unwrap_or(t1, v1, 0 - 1), AQ_OK, "V3 run(self, \"a b\", marker)");
+    var t2, v2 = run(a0, "--argq=k1", "");
+    assert_eq(result_unwrap_or(t2, v2, 0 - 1), AQ_OK, "V3 run(self, marker, \"\"): the empty last argument arrives");
+    var t3, v3 = spawn(a0, "a\\\\\"b", "--argq=k4");
+    var h = result_unwrap_or(t3, v3, 0 - 1);
+    assert_neq(h, 0 - 1, "V3 spawn started the child");
+    if (h != 0 - 1) {
+        var t4, v4 = wait_pid(h);
+        assert_eq(result_unwrap_or(t4, v4, 0 - 1), AQ_OK, "V3 spawn + wait_pid(self, a\\\\\"b, marker)");
+    }
+    var rt = async_new();
+    var ev = alloc(8);
+    store64(ev, 0);
+    var raw = _aq_argv_raw(_aq_argv(a0, _aq_elems(), "--argq=v"));
+    assert_eq(async_run_process(rt, a0, raw, ev, 0), AQ_OK, "V3 async_run_process: the child got every element whole");
+    return 0;
+}
+
+# V4: argument 0 holding a space.
+fn _aq_v4(a0, buf): i64 {
+    test_group("V4: an argument 0 holding a space runs the program, and arrives whole");
+    var sep = 47;
+    #ifdef CYRIUS_TARGET_WIN
+    sep = 92;
+    #endif
+    var cut = 0;
+    var i = 0;
+    while (load8(a0 + i) != 0) {
+        if (load8(a0 + i) == 47 || load8(a0 + i) == 92) { cut = i + 1; sep = load8(a0 + i); }
+        i = i + 1;
+    }
+    var sepstr = alloc(2);
+    store8(sepstr, sep);
+    store8(sepstr + 1, 0);
+    var dir = _aq_cat(".", sepstr);
+    if (cut > 0) {
+        dir = alloc(cut + 1);
+        memcpy(dir, a0, cut);
+        store8(dir + cut, 0);
+    }
+    var spdir = _aq_catn(_aq_cat(dir, "argq \u00e9 "), getpid());
+    assert_eq(xmkdir(spdir, 0x1ED), 0, "V4 premise: the directory with a space was made");
+    var a0sp = _aq_cat(_aq_cat(_aq_cat(_aq_cat(spdir, sepstr), ".."), sepstr), a0 + cut);
+    var st = alloc(16);
+    store64(st, 0 - 1);
+    var av = _aq_argv(a0sp, 0, "--argq=dn");
+    var n = exec_capture_status(av, buf, AQ_CAP, st);
+    assert_eq(load64(st), AQ_OK, "V4 exec_capture_status: the program ran from the path with a space");
+    assert_eq(_aq_same(buf, n, av), 1, "V4 its argv(0) is the path, byte for byte");
+    assert_eq(exec_vec(_aq_argv(a0sp, _aq_elems(), "--argq=v")), AQ_OK,
+      "V4 exec_vec: with every element after it, each one whole");
+    var t1, n1 = run_capture(a0sp, "--argq=dn", 0, buf, AQ_CAP);
+    assert_eq(_aq_same_r(buf, t1, n1, _aq_argv(a0sp, 0, "--argq=dn")), 1, "V4 run_capture: argv(0) whole");
+    #ifdef CYRIUS_TARGET_WIN
+    _aq_v4_plant(a0, dir, a0sp, buf);
+    #endif
+    assert_eq(xrmdir(spdir), 0, "V4 the directory is removed");
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_WIN
+# V4 (Windows): an UNQUOTED program path with a space is ambiguous to CreateProcessW, which tries
+# each prefix that ends at a space, `.exe` appended — so a program planted at `<dir>argq.exe` would
+# run in place of `<dir>argq é <pid>\..\<self>` (wine and Windows re-quote such a path only when
+# they found it at its full length). Plant a copy of this program there: the spawn must still run
+# the path it was given, which reports argv(0) whole; the planted copy would report `<dir>argq`.
+fn _aq_v4_plant(a0, dir, a0sp, buf): i64 {
+    var plant = _aq_cat(dir, "argq.exe");
+    var cp = _aq_cat(_aq_cat(_aq_cat(_aq_cat("copy /y \"", a0), "\" \""), plant), "\" >nul");
+    assert_eq(exec_cmd(cp), 0, "V4 premise (Windows): a copy of this program is planted at <dir>argq.exe");
+    var st = alloc(16);
+    store64(st, 0 - 1);
+    var av = _aq_argv(a0sp, 0, "--argq=dn");
+    var n = exec_capture_status(av, buf, AQ_CAP, st);
+    assert_eq(load64(st), AQ_OK, "V4 (Windows): the path with a space ran, not the program planted at its prefix");
+    assert_eq(_aq_same(buf, n, av), 1, "V4 (Windows): ... its argv(0) whole");
+    var k = 0;
+    while (k < 50 && sys_unlink(plant) != 0) { sleep_ms(100); k = k + 1; }
+    assert_eq(file_exists(plant), 0, "V4 (Windows): the planted copy is removed");
+    return 0;
+}
+#endif
+
+# 1 when argument 0 `s` is quoted on a Windows line: it is empty or holds a space, tab, LF or VT.
+fn _aq_quoted0(s): i64 {
+    if (load8(s) == 0) { return 1; }
+    var i = 0;
+    while (load8(s + i) != 0) {
+        var c = load8(s + i);
+        if (c == 32 || c == 9 || c == 10 || c == 11) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# V5: a line of exactly 32,767 characters, the NUL included, runs: argument 0, a space, `len` a's,
+# a space, the marker `--argq=a<len>` (13 characters for a 5-digit len) and the NUL.
+fn _aq_v5(a0): i64 {
+    test_group("V5: a line of exactly 32,767 characters (its NUL included) still runs");
+    var w0 = strlen(a0);
+    if (_aq_quoted0(a0) == 1) { w0 = w0 + 2; }
+    var len = 32751 - w0;
+    var mk = _aq_catn("--argq=a", len);
+    assert_eq(w0 + 1 + len + 1 + strlen(mk) + 1, 32767, "V5 premise: the line is 32,767 characters with its NUL");
+    var av = _aq_argv(a0, _aq_one(_aq_run_of_a(len)), mk);
+    assert_eq(exec_vec(av), AQ_OK, "V5 exec_vec: it ran, and its 32 KB argument arrived whole");
+    return 0;
+}
+#endif
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+# The UTF-16LE line at `w` narrowed to a cstr (every unit below 256 here), and its unit count.
+fn _aq_narrow(w): i64 {
+    var n = 0;
+    while (load16(w + n * 2) != 0) { n = n + 1; }
+    var s = alloc(n + 1);
+    var i = 0;
+    while (i < n) { store8(s + i, load16(w + i * 2)); i = i + 1; }
+    store8(s + n, 0);
+    return s;
+}
+
+# The narrowed command line the vec builder writes for `p` + `e`.
+fn _aq_wl(p, e): i64 {
+    var w = _win_wcmdline_vec(_aq_argv(p, 0, e), 0);
+    if (w == 0) { return "(refused)"; }
+    return _aq_narrow(w);
+}
+
+# The wide line the vec builder writes for `p` + `e`, after `p ` (0 when refused).
+fn _aq_wline(p, e): i64 {
+    var w = _win_wcmdline_vec(_aq_argv(p, 0, e), 0);
+    if (w == 0) { return 0; }
+    return w + (strlen(p) + 1) * 2;
+}
+
+var AQ_END = 0 - 1;
+
+# 1 when the UTF-16 units at `w` are `a` .. `h` up to the first AQ_END, and the line's NUL is there.
+fn _aq_wide_is(w, a, b, c, d, e, f, g, h): i64 {
+    if (w == 0) { return 0; }
+    var want: i64[8];
+    want[0] = a;
+    want[1] = b;
+    want[2] = c;
+    want[3] = d;
+    want[4] = e;
+    want[5] = f;
+    want[6] = g;
+    want[7] = h;
+    var i = 0;
+    while (i < 8) {
+        if (want[i] == AQ_END) { return load16(w + i * 2) == 0; }
+        if (load16(w + i * 2) != want[i]) { return 0; }
+        i = i + 1;
+    }
+    return load16(w + 16) == 0;
+}
+
+# W1: the exact lines, and the NUL where the measure put it.
+fn _aq_w1(): i64 {
+    test_group("W1: the command line written for each shape (Windows)");
+    assert_eq(streq(_aq_wl("p", "plain"), "p plain"), 1, "W1 a plain word goes as is");
+    assert_eq(streq(_aq_wl("p", "a b"), "p \"a b\""), 1, "W1 a space: quoted");
+    assert_eq(streq(_aq_wl("p", ""), "p \"\""), 1, "W1 empty: a pair of quotes");
+    assert_eq(streq(_aq_wl("p", "a\"b"), "p \"a\\\"b\""), 1, "W1 a quote: escaped inside quotes");
+    assert_eq(streq(_aq_wl("p", "a\\b"), "p a\\b"), 1, "W1 a backslash not before a quote: as is");
+    assert_eq(streq(_aq_wl("p", "a\\\\\"b"), "p \"a\\\\\\\\\\\"b\""), 1,
+      "W1 two backslashes before a quote: four, then the escaped quote");
+    assert_eq(streq(_aq_wl("p", "trailing\\"), "p trailing\\"), 1, "W1 a bare trailing backslash: as is");
+    assert_eq(streq(_aq_wl("p", "a b\\"), "p \"a b\\\\\""), 1, "W1 quoted, a trailing backslash: doubled");
+    assert_eq(streq(_aq_wl("p", "a\\\\ b"), "p \"a\\\\ b\""), 1, "W1 backslashes before a space: as is");
+    assert_eq(streq(_aq_wl("p", "\\\""), "p \"\\\\\\\"\""), 1, "W1 a backslash then a quote: three, then the quote");
+    assert_eq(streq(_aq_wl("p", "\t"), "p \"\t\""), 1, "W1 a tab: quoted");
+    assert_eq(streq(_aq_wl("C:\\a b\\p.exe", "x"), "\"C:\\a b\\p.exe\" x"), 1,
+      "W1 argument 0 with a space: quoted, its backslashes as they are");
+    assert_eq(streq(_aq_wl("C:\\a b\\", "x"), "\"C:\\a b\\\" x"), 1,
+      "W1 argument 0 ending in a backslash: never doubled (argument 0 has no escapes)");
+    assert_eq(streq(_aq_wl("", "x"), "\"\" x"), 1, "W1 an empty argument 0: a pair of quotes");
+    assert_eq(streq(_aq_wl("C:\\p.exe", "x"), "C:\\p.exe x"), 1, "W1 a bare argument 0: as is");
+    # UTF-8 is written as its characters; a byte that begins no well-formed sequence stays one unit.
+    var X = AQ_END;
+    assert_eq(_aq_wide_is(_aq_wline("p", "\u00e9"), 0xE9, X, X, X, X, X, X, X), 1, "W1 U+00E9 (C3 A9): one unit");
+    assert_eq(_aq_wide_is(_aq_wline("p", "\u65e5"), 0x65E5, X, X, X, X, X, X, X), 1, "W1 U+65E5 (3 bytes): one unit");
+    assert_eq(_aq_wide_is(_aq_wline("p", "\u{1F600}"), 0xD83D, 0xDE00, X, X, X, X, X, X), 1,
+      "W1 U+1F600 (4 bytes): a surrogate pair");
+    assert_eq(_aq_wide_is(_aq_wline("p", "\xC0\xA2"), 0xC0, 0xA2, X, X, X, X, X, X), 1,
+      "W1 an overlong `\"` (C0 A2): two units, never a quote");
+    assert_eq(_aq_wide_is(_aq_wline("p", "\xED\xA0\x80"), 0xED, 0xA0, 0x80, X, X, X, X, X), 1,
+      "W1 a surrogate's UTF-8 form (ED A0 80): three units");
+    assert_eq(_aq_wide_is(_aq_wline("p", "\xF4\x90\x80\x80"), 0xF4, 0x90, 0x80, 0x80, X, X, X, X), 1,
+      "W1 past U+10FFFF (F4 90 80 80): four units");
+    assert_eq(_aq_wide_is(_aq_wline("p", "\xE6\x97"), 0xE6, 0x97, X, X, X, X, X, X), 1,
+      "W1 a cut sequence (E6 97, then the end): two units");
+    assert_eq(_aq_wide_is(_aq_wline("p", "\x80\u00e9"), 0x80, 0xE9, X, X, X, X, X, X), 1,
+      "W1 a stray continuation byte, then U+00E9: two units");
+    assert_eq(_aq_wide_is(_aq_wline("p", "\u00e9\\\""), 34, 0xE9, 92, 92, 92, 34, 34, X), 1,
+      "W1 U+00E9, a backslash, a quote: quoted, the run before the quote tripled");
+    assert_eq(_aq_wide_is(_aq_wline("p", "\u{1F600} \\"), 34, 0xD83D, 0xDE00, 32, 92, 92, 34, X), 1,
+      "W1 U+1F600, a space, a backslash: quoted, the trailing run doubled");
+    assert_eq(streq(_aq_narrow(_win_wcmdline3("p", 0, "z")), "p z"), 1,
+      "W1 _win_wcmdline3: an absent arg1 is skipped");
+    assert_eq(streq(_aq_narrow(_win_wcmdline3("p", "", 0)), "p \"\""), 1,
+      "W1 _win_wcmdline3: an empty arg1 is one argument");
+    var raw = _aq_argv_raw(_aq_argv("p", _aq_one("a b"), "\\\""));
+    assert_eq(streq(_aq_narrow(_asw_wcmdline(raw)), "p \"a b\" \"\\\\\\\"\""), 1,
+      "W1 async_win's builder: the same rules");
+    # The measure and the writer agree on every element: the NUL lands on the measured unit.
+    var av = _aq_argv("C:\\a b\\p.exe", _aq_elems(), "--argq=v");
+    var want = vec_len(av);
+    var i = 0;
+    while (i < vec_len(av)) {
+        want = want + _win_arg_wlen(vec_get(av, i), i == 0);
+        i = i + 1;
+    }
+    var w = _win_wcmdline_vec(av, 0);
+    var got = 0;
+    while (load16(w + got * 2) != 0) { got = got + 1; }
+    assert_eq(got + 1, want, "W1 the NUL is exactly where _win_arg_wlen measured it (every element at once)");
+    return 0;
+}
+
+# W3: exec_cmd's line carries UTF-8 as its characters: `if exist` finds a directory named with
+# U+00E9 (cyrius's mkdir writes the UTF-8 name as its characters, 6.6.11). Each byte was
+# zero-extended, so cmd looked for `argq Ã© cmd <pid>` and answered 9.
+fn _aq_w3(): i64 {
+    test_group("W3: a cmd /s /c line carries UTF-8 as its characters (Windows)");
+    var d = _aq_catn("argq \u00e9 cmd ", getpid());
+    assert_eq(xmkdir(d, 0x1ED), 0, "W3 premise: a directory named with U+00E9 was made");
+    var line = _aq_cat(_aq_cat("if exist \"", d), "\" (exit 7) else (exit 9)");
+    assert_eq(exec_cmd(line), 7, "W3 exec_cmd: cmd.exe finds the directory by its real name");
+    assert_eq(xrmdir(d), 0, "W3 the directory is removed");
+    return 0;
+}
+
+# W2: refusals, nothing spawned.
+fn _aq_w2(a0): i64 {
+    test_group("W2: refused by name, nothing spawned (Windows)");
+    assert_eq(_win_wcmdline_vec(_aq_argv("C:\\x\"y.exe", 0, "z"), 0), 0, "W2 argument 0 holding a quote: refused");
+    assert_eq(exec_vec(_aq_argv("C:\\x\"y.exe", 0, "z")), 0 - 1, "W2 exec_vec reports nothing ran (-1)");
+    var q = alloc(20001);
+    var i = 0;
+    while (i < 20000) { store8(q + i, 34); i = i + 1; }
+    store8(q + 20000, 0);
+    assert_eq(_win_wcmdline_vec(_aq_argv("p", 0, q), 0), 0, "W2 20,000 quotes take 40,002 characters: refused");
+    assert_eq(exec_vec(_aq_argv(a0, _aq_one(q), "--argq=n")), 0 - 1, "W2 exec_vec reports nothing ran (-1)");
+    # `p`, a space, the a's and the NUL: 32,764 a's make 32,767 characters, 32,765 make 32,768.
+    assert_neq(_win_wcmdline_vec(_aq_argv("p", 0, _aq_run_of_a(32764)), 0), 0,
+      "W2 32,767 characters with the NUL: built");
+    assert_eq(_win_wcmdline_vec(_aq_argv("p", 0, _aq_run_of_a(32765)), 0), 0, "W2 32,768: refused");
+    # Every verb answers a refused line as nothing run, without calling CreateProcessW: it faults on
+    # a NULL line (a page fault in kernelbase under wine) — the out-of-memory path met it too.
+    var bad = "C:\\x\"y.exe";
+    var avb = _aq_argv(bad, 0, "--argq=n");
+    var avbs = _aq_argv_str(avb);
+    var env = _aq_one("CY_ARGQ=1");
+    var envs = _aq_one(str_from("CY_ARGQ=1"));
+    var buf = alloc(64);
+    var st = alloc(16);
+    var t1, v1 = run(bad, "--argq=n", 0);
+    assert_eq(is_err_result(t1), 1, "W2 run: Err (nothing ran)");
+    var t2, v2 = run_capture(bad, "--argq=n", 0, buf, 64);
+    assert_eq(is_err_result(t2), 1, "W2 run_capture: Err (nothing ran)");
+    var t3, v3 = spawn(bad, "--argq=n", 0);
+    assert_eq(is_err_result(t3), 1, "W2 spawn: Err (nothing ran)");
+    store64(st, 5);
+    assert_eq(exec_capture_status(avb, buf, 64, st), 0 - 1, "W2 exec_capture_status: -1");
+    assert_eq(load64(st), 0 - 1, "W2 exec_capture_status: status -1 (nothing ran)");
+    assert_eq(exec_capture(avb, buf, 64), 0 - 1, "W2 exec_capture: -1");
+    assert_eq(exec_env(avb, env), 0 - 1, "W2 exec_env: -1");
+    assert_eq(exec_vec_str(avbs), 0 - 1, "W2 exec_vec_str: -1");
+    assert_eq(exec_capture_str(avbs, buf, 64), 0 - 1, "W2 exec_capture_str: -1");
+    assert_eq(exec_env_str(avbs, envs), 0 - 1, "W2 exec_env_str: -1");
+    var ev = alloc(8);
+    store64(ev, 0);
+    assert_eq(async_run_process(async_new(), bad, _aq_argv_raw(avb), ev, 0), 0 - 1, "W2 async_run_process: -1");
+    # A heap that cannot hold the line is named as well (`_win_line_oom`): cbt's `_win_cmdline` prints
+    # "refused, above" after any 0, and that 0 was silent. The child refuses its own heap.
+    var om = "error: out of memory for a Windows command line\n";
+    var omw = _aq_cat(_aq_cat(om, om), om);
+    var mb = alloc(512);
+    var nm = exec_capture_status(_aq_argv(a0, 0, "--argq=m"), mb, 512, st);
+    assert_eq(load64(st), AQ_OK, "W2 out of memory: each builder answered nothing built (child 77)");
+    assert_eq(nm, strlen(omw), "W2 out of memory: named once by each of the three");
+    assert_eq(memeq(mb, omw, strlen(omw)), 1, "W2 out of memory: the message says so");
+    return 0;
+}
+#endif
+
+alloc_init();
+args_init();
+# Run with no arguments it is the parent; with any, a child. Every spawn below carries the marker, a
+# non-empty word with no space, so a child has at least two arguments whatever a broken builder does
+# to the rest — never judged a parent, which would spawn again (a fork bomb under the old builder,
+# whose unbalanced quotes hid the marker).
+if (argc() > 1) { sys_exit(_aq_child()); }
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+var _aq_buf = alloc(AQ_CAP);
+_aq_v1(argv(0), _aq_buf);
+_aq_v2(argv(0), _aq_buf);
+_aq_v3(argv(0));
+_aq_v4(argv(0), _aq_buf);
+_aq_v5(argv(0));
+#endif
+#endif
+#ifdef CYRIUS_TARGET_WIN
+_aq_w1();
+_aq_w2(argv(0));
+_aq_w3();
+#endif
+var r = assert_summary();

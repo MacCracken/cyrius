@@ -225,8 +225,12 @@ fn ws_server_handshake(cfd, req_buf, req_len): i64 {
 
 # Read one frame's header from `fd` into h (four i64 slots): h[0] the opcode, h[8] the payload
 # length, h[16] 1 when the frame is masked, h[24] the mask key (byte k at bits 8k). Returns 0, or
-# 0 - 1 on socket error / close, a length over `max` or WS_MAX_PAYLOAD, or a 64-bit length with
-# any of its top 32 bits set.
+# 0 - 1 on socket error / close, a length over `max` or WS_MAX_PAYLOAD, a 64-bit length with
+# any of its top 32 bits set, or a control frame RFC 6455 §5.5 forbids (over 125 bytes, or
+# fragmented: FIN clear) — the last refused as soon as its length is read, before the mask
+# (lib/ws.cyr's _ws_control_frame_bad, 6.7.19's a11: ws_server_recv_frame returned such a frame,
+# and ws_server_recv answered a fragmented PING with a pong and a fragmented CLOSE with a close).
+# CHANGELOG [6.7.19]
 #
 # ⚠ 6.6.10 (the CYRIUS-2026-0011 sweep). The header, extended-length and mask reads took ONE read each
 # and treated a short one as a dead connection, so a healthy client whose frame arrived split
@@ -260,6 +264,7 @@ fn _wss_recv_header(fd, max, h): i64 {
         len = slice_get_be(&e, 4, 4);
     }
 
+    if (_ws_control_frame_bad(hs[0], len) == 1) { return 0 - 1; }   # 6.7.19's a11
     if (len < 0 || len > max || len > WS_MAX_PAYLOAD) { return 0 - 1; }
 
     # Mask key (4 bytes) — required for client→server frames per RFC 6455
@@ -301,7 +306,8 @@ fn _wss_recv_payload(fd, h, buf, len): i64 {
 # Unmasks the payload in place (server reads MASKED client frames).
 # Writes the opcode to *opcode_out.
 # Returns the payload length, or 0 - 1 on socket error / close / a frame that breaks a bound
-# (_wss_recv_header).
+# (_wss_recv_header: over `max` or WS_MAX_PAYLOAD, or a control frame over 125 bytes or with FIN
+# clear, RFC 6455 §5.5, 6.7.19). After -1 the stream is mid-frame: the caller closes the connection.
 fn ws_server_recv_frame(ws, payload_buf, max, opcode_out): i64 {
     var fd = ws_server_fd(ws);
     var h: i64[4];
@@ -380,8 +386,9 @@ const _WSS_CBUF = 128;
 
 # Block until a TEXT or BINARY data frame arrives. Handles ping/pong/close
 # transparently. Returns the payload as an alloc'd cstr (NUL-terminated for
-# text safety) on success, or 0 if the peer closed the connection, a frame broke a bound, or the
-# message could not be allocated.
+# text safety) on success, or 0 if the peer closed the connection, a frame broke a bound (a control
+# frame over 125 bytes or fragmented among them: RFC 6455 §5.5, refused by _wss_recv_header with
+# nothing answered, 6.7.19's a11), or the message could not be allocated.
 #
 # ⛔ CYRIUS-2026-0043 (6.7.18): every call on every thread read into ONE process-global 1 MiB
 # buffer (`_wss_recv_buf`), so two connections served on two threads (sandhi_server_run_pooled)
@@ -389,9 +396,10 @@ const _WSS_CBUF = 128;
 # connection's message echoed back in its PONG — through its own mask key, in plaintext. Each frame
 # now has a buffer of its own: a data frame is read straight into the allocation this call returns
 # (its exact length + 1), a control frame into this call's stack — RFC 6455 §5.5 caps a control
-# payload at 125 bytes, and a longer one now fails the call — and a frame with a reserved
-# non-control opcode (3-7) is drained through that stack buffer and dropped, as before. Nothing is
-# shared, and no 1 MiB is held for the process's life. CHANGELOG [6.7.18]
+# payload at 125 bytes, and a longer one fails the call (_wss_recv_header refuses it since
+# 6.7.19) — and a frame with a reserved non-control opcode (3-7) is drained through that stack
+# buffer and dropped, as before. Nothing is shared, and no 1 MiB is held for the process's life.
+# CHANGELOG [6.7.18]
 fn ws_server_recv(ws): i64 {
     var fd = ws_server_fd(ws);
     var h: i64[4];
@@ -402,7 +410,9 @@ fn ws_server_recv(ws): i64 {
         var n = load64(&h + 8);
 
         if (op >= 8) {
-            # A control frame: CLOSE, PING, PONG, or a reserved 0xB-0xF (dropped).
+            # A control frame: CLOSE, PING, PONG, or a reserved 0xB-0xF (dropped). _wss_recv_header
+            # refuses one over 125 bytes or fragmented (6.7.19); this arm is cbuf's own bound, so a
+            # regression there can never write a peer's payload past this call's stack buffer.
             if (n > 125) { return 0; }
             if (_wss_recv_payload(fd, &h, &cbuf, n) != 0) { return 0; }
             if (op == WS_OP_CLOSE) {

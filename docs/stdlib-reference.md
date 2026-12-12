@@ -647,6 +647,17 @@ a `len` over INT_MAX captured nothing on macOS (Darwin refuses the one read, and
 that caused) and a `len` of 2^32 captured nothing on Windows (ReadFile's DWORD count wrapped to 0). lib/regression.cyr's
 `regression_exec_capture_status` / `regression_pipe_read_all` / `regression_pipe_write_all` are the same.
 
+**One element, one argument — on Windows too (6.7.19).** Every element of the argv these verbs take (`exec_*`'s
+vec, `run` / `run_capture` / `spawn`'s `cmd, a1, a2`, lib/async.cyr's `async_spawn_process` / `async_run_process`)
+reaches the child as exactly one argument, byte for byte. Windows has one command line that the child splits
+(CommandLineToArgvW), and the elements were joined with spaces, unquoted, so `"a b"` arrived as two arguments and
+`""` as none; each element is now quoted by the split's rules (6.7.19's a12). Windows refuses by name, nothing run
+(-1 / `Err(1)`): a program path (element 0) holding a `"`, a command line past 32,767 characters, and a line the
+heap cannot hold (`error: out of memory for a Windows command line`). A well-formed UTF-8 sequence reaches a
+Windows child as its character (every byte was zero-extended, so `café` arrived as `cafÃ©`), in `exec_cmd`'s line
+too; a byte that begins no well-formed sequence arrives as its Latin-1 character.
+`cmd.exe` does not read `\"` escapes: pass it a line through `exec_cmd`, or words none of which holds a `"`.
+
 **The child's signal state (6.7.9).** Every child these verbs start on Linux and macOS (`run`, `run_capture`,
 `spawn`, `exec_*`, `exec_cmd`) begins with SIGPIPE and SIGXFSZ at `SIG_DFL` and, on Linux, an empty signal mask —
 not its parent's ignores and blocked set, which would otherwise survive fork and `execve`. Every other ignore (a
@@ -1890,8 +1901,8 @@ WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automat
 | `ws_send_text` | `ws_send_text(ws, msg) → n` | Send a masked text message |
 | `ws_send_binary` | `ws_send_binary(ws, data, len) → n` | Send a masked binary message |
 | `ws_ping` | `ws_ping(ws) → 0/-1` | Send an empty ping frame |
-| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping; a ping over 125 bytes, which RFC 6455 §5.5 forbids a peer to send, gets no pong: the echo would break the same limit, 6.7.19). Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
-| `ws_recv_frame_timeout` | `ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out) → payload/0` | Receive a frame, waiting at most `ms` (0: only what is there; < 0 or above 10^12: no limit) for it to begin. `status_out`: `WS_RECV_OK` (the payload), `WS_RECV_TIMEOUT` (nothing read, still OPEN), `WS_RECV_CLOSED` (not OPEN, or it ended mid-read), `WS_RECV_ERROR` (the wait failed — agnos has no poll; state unchanged). Bytes kept past the 101 need no wait (6.7.19) |
+| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping). A control frame over 125 bytes or fragmented (FIN clear) — RFC 6455 §5.5 forbids both — fails the connection: 0, CLOSED, its payload unread and nothing answered (6.7.19). Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
+| `ws_recv_frame_timeout` | `ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out) → payload/0` | Receive a frame, waiting at most `ms` (0: only what is there; < 0 or above 10^12: no limit) for it to begin. `status_out`: `WS_RECV_OK` (the payload), `WS_RECV_TIMEOUT` (nothing read, still OPEN), `WS_RECV_CLOSED` (not OPEN, it ended mid-read, or `ws_recv_frame` refused the frame), `WS_RECV_ERROR` (the wait failed — agnos has no poll; state unchanged). Bytes kept past the 101 need no wait (6.7.19) |
 | `ws_recv` | `ws_recv(ws) → payload` | Receive a text/binary message (0 on close) |
 | `ws_close` | `ws_close(ws) → 0` | Send close frame + shut down |
 
@@ -1907,8 +1918,8 @@ WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects 
 | `ws_server_state` | `ws_server_state(ws) → state` | Get connection state |
 | `ws_server_handshake` | `ws_server_handshake(cfd, req_buf, req_len) → ws/0` | Perform upgrade; reply 101 or 0 on failure — a `Sec-WebSocket-Key` must be 22 base64 characters and `==` (6.7.18). The headers are judged in place: a refused upgrade keeps nothing on the heap, a completed one only its 24-byte handle (6.7.19; they were heap copies, a refused 60 KB header kept 60 KB) |
 | `ws_server_handshake_a` | `ws_server_handshake_a(a, cfd, req_buf, req_len) → ws/0` | The same, the handle taken from the Allocator `a` before the 101 is sent (a refused handle sends nothing) — nothing of the global heap (6.7.19) |
-| `ws_server_recv_frame` | `ws_server_recv_frame(ws, payload_buf, max, opcode_out) → len/-1` | Receive frame and unmask |
-| `ws_server_recv` | `ws_server_recv(ws) → data/0` | Receive text/binary, handle ping/close. Each frame has its own buffer — a data frame the allocation returned, a control frame (125 bytes at most, RFC 6455 §5.5; longer fails the call) the call's stack — so connections on different threads never share one (6.7.18, CYRIUS-2026-0043) |
+| `ws_server_recv_frame` | `ws_server_recv_frame(ws, payload_buf, max, opcode_out) → len/-1` | Receive frame and unmask. -1 on a socket error / close or a frame that breaks a bound — over `max` or `WS_MAX_PAYLOAD`, or a control frame over 125 bytes or fragmented (FIN clear; RFC 6455 §5.5, 6.7.19), refused before its payload is read; the caller then closes the connection |
+| `ws_server_recv` | `ws_server_recv(ws) → data/0` | Receive text/binary, handle ping/close. Each frame has its own buffer — a data frame the allocation returned, a control frame (125 bytes at most and unfragmented, RFC 6455 §5.5: one over 125 bytes or with FIN clear fails the call, nothing answered, 6.7.19) the call's stack — so connections on different threads never share one (6.7.18, CYRIUS-2026-0043) |
 | `ws_server_send_text` | `ws_server_send_text(ws, msg)` | Send text message |
 | `ws_server_send_binary` | `ws_server_send_binary(ws, data, len) → 0/-errno` | Send binary message; a negative `len` is -EINVAL (-22), nothing sent (6.7.19) |
 | `ws_server_send_ping` | `ws_server_send_ping(ws) → 0/-errno` | Send an empty ping frame (one with a payload: `ws_server_send_frame(ws, WS_OP_PING, data, len)`, 125 bytes at most) |
