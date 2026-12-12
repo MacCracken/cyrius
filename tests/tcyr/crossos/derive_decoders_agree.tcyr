@@ -14,8 +14,9 @@
 # walks the array with the scanner's own element loop (issues/2026-12-11-derive-pairs-form-vec-struct-field-
 # decodes-empty.md; the filed repro is the first block below, verbatim but for its exit).
 #
-# A `Str` field holding a JSON number, `true` / `false`, an object or an array gave 0 through the scanner (written
-# back `null`) and the value's text, its escapes decoded, through the pairs form; a `cstring` field gave that
+# A `Str` field holding a JSON number, `true` / `false`, an object or an array gave 0 through the scanner (which
+# `T_to_json` then faulted on through 6.7.18; 6.7.19's D5 makes a 0 Str write `null`) and the value's text, its
+# escapes decoded, through the pairs form; a `cstring` field gave that
 # decoded text in both. Both decoders now give the text as written, for both field types (6.7.19's a6, as D8's
 # sandhi_json_get_string keeps a non-string's token text); a bare `null` stays 0 (D5)
 # (issues/2026-12-11-derive-str-field-holding-a-number-decodes-differently-in-the-two-decoders.md; its repro is
@@ -218,8 +219,9 @@ var bxy = 0;
 if (lb == 1) { bxy = load64(vec_get(load64(b + 8), 0)) * 10 + load64(vec_get(load64(b + 8), 0) + 8); }
 assert_eq(bxy, 12, "repro: pairs pts[0] x 1, y 2");
 
-# ── the second filed repro, verbatim but for its exit: each pair printed one `"s":null` and one `"s":"42"`
-# (`"true"`), and it exited 2 ──
+# ── the second filed repro, verbatim but for its exit: on 6.7.18 it faulted (exit 139) writing the scanner's 0
+# Str back; between 6.7.19's D5 and a6 each pair printed one `"s":null` and one `"s":"42"` (`"true"`), and it
+# exited 2 ──
 var bad = 0;
 var d1 = "{\"n\":1,\"s\":42,\"m\":2}";
 var a1 = R_from_json_str(d1);
@@ -233,15 +235,15 @@ var b2 = R_from_json(bayan_json_parse(str_from(d2)));
 show("scanner: ", a2);
 show("pairs:   ", b2);
 if ((load64(a2 + 8) == 0) != (load64(b2 + 8) == 0)) { bad = bad + 1; }
-assert_eq(bad, 0, "repro 2: both decoders agree on s (6.7.18: 2)");
+assert_eq(bad, 0, "repro 2: both decoders agree on s (before a6: 2; 6.7.18 faulted first)");
 fn r_json(r) {
     var sb = str_builder_new();
     R_to_json(r, sb);
     return str_builder_build(sb);
 }
-assert_eq(str_eq_cstr(r_json(a1), "{\"n\":1,\"s\":\"42\",\"m\":2}"), 1, "repro 2: scanner s is the text 42 (6.7.18: null)");
+assert_eq(str_eq_cstr(r_json(a1), "{\"n\":1,\"s\":\"42\",\"m\":2}"), 1, "repro 2: scanner s is the text 42 (6.7.18: 0, and the write-back faulted)");
 assert_eq(str_eq_cstr(r_json(b1), "{\"n\":1,\"s\":\"42\",\"m\":2}"), 1, "repro 2: pairs s is the text 42");
-assert_eq(str_eq_cstr(r_json(a2), "{\"n\":1,\"s\":\"true\",\"m\":2}"), 1, "repro 2: scanner s is the text true (6.7.18: null)");
+assert_eq(str_eq_cstr(r_json(a2), "{\"n\":1,\"s\":\"true\",\"m\":2}"), 1, "repro 2: scanner s is the text true (6.7.18: 0, and the write-back faulted)");
 assert_eq(str_eq_cstr(r_json(b2), "{\"n\":1,\"s\":\"true\",\"m\":2}"), 1, "repro 2: pairs s is the text true");
 
 # ── Vec<#derive struct> through the pairs form: its elements, as the scanner gives them ──

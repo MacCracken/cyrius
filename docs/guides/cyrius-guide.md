@@ -4671,8 +4671,8 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
   is the four-byte string. Through 6.7.18 `T_to_json` faulted on a 0 `Str`, and the pairs form
   read a bare `null` as the four-byte string. Any other value — a number, `true` / `false`, an
   object, an array — decodes to its text as written in both decoders, as a `cstring`'s does
-  (6.7.19: `{"s":42}` gives the `Str` `42`). Through 6.7.18 the scanner left the field 0 (written
-  back `null`) and the pairs form gave the text with its escapes decoded.
+  (6.7.19: `{"s":42}` gives the `Str` `42`). Through 6.7.18 the scanner left the field 0, which
+  `T_to_json` then faulted on (as above), and the pairs form gave the text with its escapes decoded.
 
 A **nested `#derive`d struct** decodes in both decoders: the scanner decodes the object through
 the inner struct's own `T_from_json_str` and copies it in place, as the pairs form does. A nested

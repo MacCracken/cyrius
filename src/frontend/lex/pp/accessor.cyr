@@ -251,7 +251,8 @@ fn PP_DNULL_SCAN(out, op, off): i64 {
 # stores `<tname>(its text)`, a copy as written — a `: cstring` field's str_cstr_from_buf, a `Str`
 # field's str_from_buf; an empty value leaves the field. 6.7.19's a6 (the two decoders agree, as the
 # pairs form reads it and D8's sandhi_json_get_string keeps a non-string's token text): a `Str` field
-# was left as it was (0, written `null`), and a `cstring`'s text was unescaped. CHANGELOG [6.7.19]
+# was left as it was (0, which `T_to_json` faulted on through 6.7.18), and a `cstring`'s text was
+# unescaped. CHANGELOG [6.7.19]
 fn PP_DTEXT_SCAN(out, op, off, tname): i64 {
     op = op + PP_EMIT_STR(out, op, " elif (_iv > _vs) { store64(ptr + ");
     op = op + PP_EMIT_INT(out, op, off);

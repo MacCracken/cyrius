@@ -24,8 +24,8 @@
 # 6.7.19's a6 (the two decoders agree; issues/2026-12-11-derive-str-field-holding-a-number-decodes-differently-
 # in-the-two-decoders.md): a Str field holding a JSON number, `true` / `false`, an object or an array is that
 # value's text as written, in both decoders, as a cstring field's is (D8's sandhi_json_get_string keeps a
-# non-string's token text). Through 6.7.18 the scanner left it 0 (written back `null`) and the pairs form gave
-# the text with its escapes decoded.
+# non-string's token text). Through 6.7.18 the scanner left it 0, which `T_to_json` then faulted on (6.7.19's D5
+# makes a 0 Str write `null`), and the pairs form gave the text with its escapes decoded.
 
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -211,7 +211,7 @@ fn main(): i64 {
     # Written back, the text is a JSON string, and that decodes to the same text again.
     var j42 = str_from("{\"n\":1,\"s\":42,\"m\":2}");
     assert_eq(str_eq_cstr(r_json(R_from_json_str(str_data(j42))), "{\"n\":1,\"s\":\"42\",\"m\":2}"), 1,
-      "a6: the scanner's text writes back as the string \"42\" (6.7.18: null)");
+      "a6: the scanner's text writes back as the string \"42\" (6.7.18: 0, and the write-back faulted)");
     assert_eq(str_eq_cstr(r_json(R_from_json(bayan_json_parse(j42))), "{\"n\":1,\"s\":\"42\",\"m\":2}"), 1,
       "a6: the pairs form's text writes back as the string \"42\"");
     # A fresh copy in both: changing the document after the decode leaves the field.
