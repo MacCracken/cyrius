@@ -2,7 +2,9 @@
 # loop consumers wrote before it existed, shifting a buffer right by one byte (dst = src + 1, the
 # overlap a byte-forward memcpy smears) at 64 B and 4 KiB: the proposal's table
 # (docs/development/proposals/archived/2026-10-14-memmove.md). The shift-left rows time the
-# forward pass.
+# forward pass. A shift by one leaves src and dst differing mod 8 (aarch64 merges aligned loads
+# there, 6.7.19); the by-8 rows and memcpy_4k are the co-aligned copies, memcpy_mis1_4k a
+# disjoint copy whose src and dst differ mod 8.
 
 include "lib/string.cyr"
 include "lib/fmt.cyr"
@@ -12,6 +14,7 @@ include "lib/fnptr.cyr"
 include "lib/bench.cyr"
 
 var _mb_buf = 0;
+var _mb_dst = 0;
 
 # The consumers' gap-opening loop: one byte per iteration, from the end.
 fn _mb_byteloop(dst, src, n) {
@@ -29,6 +32,10 @@ fn work_memmove_left_64() { memmove(_mb_buf, _mb_buf + 1, 64); return 0; }
 fn work_byteloop_4k() { _mb_byteloop(_mb_buf + 1, _mb_buf, 4096); return 0; }
 fn work_memmove_4k() { memmove(_mb_buf + 1, _mb_buf, 4096); return 0; }
 fn work_memmove_left_4k() { memmove(_mb_buf, _mb_buf + 1, 4096); return 0; }
+fn work_memmove_8_4k() { memmove(_mb_buf + 8, _mb_buf, 4096); return 0; }
+fn work_memmove_left8_4k() { memmove(_mb_buf, _mb_buf + 8, 4096); return 0; }
+fn work_memcpy_4k() { memcpy(_mb_dst, _mb_buf, 4096); return 0; }
+fn work_memcpy_mis1_4k() { memcpy(_mb_dst, _mb_buf + 1, 4096); return 0; }
 
 fn _mb_row(all, name, fp, n) {
     var b = bench_new(name);
@@ -39,6 +46,7 @@ fn _mb_row(all, name, fp, n) {
 
 alloc_init();
 _mb_buf = alloc(4160);
+_mb_dst = alloc(4160);
 memset(_mb_buf, 0x5a, 4160);
 var all = vec_new();
 _mb_row(all, "memmove/byteloop_64", &work_byteloop_64, 10000);
@@ -47,5 +55,9 @@ _mb_row(all, "memmove/memmove_left_64", &work_memmove_left_64, 10000);
 _mb_row(all, "memmove/byteloop_4k", &work_byteloop_4k, 2000);
 _mb_row(all, "memmove/memmove_4k", &work_memmove_4k, 2000);
 _mb_row(all, "memmove/memmove_left_4k", &work_memmove_left_4k, 2000);
+_mb_row(all, "memmove/memmove_8_4k", &work_memmove_8_4k, 2000);
+_mb_row(all, "memmove/memmove_left8_4k", &work_memmove_left8_4k, 2000);
+_mb_row(all, "memmove/memcpy_4k", &work_memcpy_4k, 2000);
+_mb_row(all, "memmove/memcpy_mis1_4k", &work_memcpy_mis1_4k, 2000);
 bench_report_all(all);
 sys_exit(0);

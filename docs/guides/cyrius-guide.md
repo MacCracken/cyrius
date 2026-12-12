@@ -9235,10 +9235,12 @@ print_num(n)           # Print decimal to stdout
 println(s)             # Print string + newline
 ```
 
-`memcpy`, `memmove` and `memset` move 8-byte chunks (6.7.19), every chunk store 8-aligned. aarch64:
-with the MMU off (a bare-metal image before it enables it) or on a Device mapping, a copy whose src
-and dst differ mod 8 takes an alignment fault — copy with `load8` / `store8` there. `memset`, and a
-copy whose src and dst are equal mod 8, run anywhere.
+`memcpy`, `memmove` and `memset` move 8-byte chunks (6.7.19), every chunk store 8-aligned, and run
+anywhere — incl. an aarch64 image with the MMU off (a bare-metal image before it enables it) or a
+Device mapping, where an unaligned access takes an alignment fault. On aarch64 no access is wider
+than its own alignment: a copy whose src and dst differ mod 8 loads aligned words and merges each
+chunk from two of them by shifts. x86 and cx, which never fault on alignment, load such a copy's
+chunks unaligned (faster there).
 
 `println(x)` routes by its argument: a `Str` to `println_str`, a NUMBER to `println_int`. A number
 is a call declared to return `: i64`, or (6.7.6) a NAME declared an integer — a local, parameter,
@@ -9437,6 +9439,22 @@ reset_via(al);
 dispatch was previously five call frames deep, ~15 ns, and cyrius does not inline, so each was
 real; it is now ~11 ns). `allocator_alloc_fn` / `allocator_state` and friends remain as public
 accessors — the hot path simply stopped calling them.
+
+`realloc_via` on the bump heap (`default_alloc()`, `bump_allocator()`) **grows the top block in
+place** (6.7.19): when the block is the newest allocation (its end is the bump pointer) and the
+current chunk has room (macOS / Windows: the reserve; cx: the guest break, which moves), the same
+pointer comes back with its bytes kept, and every byte past `old_size` reads 0, as a fresh
+block's would. Anything else still allocates a new block and copies `min(old_size, new_size)`
+bytes, and the old block stays until `alloc_reset()` (the bump heap cannot free): a block that is
+not the top, a shrink or same-size call, a growth past the chunk's end, and any call inside an
+`alloc_push` scope (the block moves into the scope, as before). So a buffer that doubles with
+nothing allocated in between costs its final size, not every size it passed through —
+`file_read_whole*` grows a pipe's buffer this way on the bump heap (through any other Allocator,
+`file_read_whole_a` allocates the larger buffer, copies, and hands the old one to `free_via`, so
+a stub realloc is never called and a poison allocator quarantines what it outgrew). `alloc_used()`
+counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone moves to its new
+end; a block whose redzone was already written is copied instead, so the report keeps its
+evidence.
 
 ### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
 

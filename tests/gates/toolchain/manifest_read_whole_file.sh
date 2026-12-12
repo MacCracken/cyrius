@@ -92,6 +92,9 @@
 #   s. (6.7.19) _io_read_whole's empty-file `buf = alloc_via(a, 1)` check removed -> axis 6 FAIL
 #      (static: `unchecked:`); with the scan back to `var` sites only it stayed GREEN (and the
 #      site count fell to 4, under the floor, once the reader's first alloc became that site)
+#   t. (6.7.19) the reader's growth `nb = realloc_via(..)` check removed -> axis 6 FAIL (static:
+#      `unchecked:`); with the scan's `realloc_via` alternative dropped it stayed GREEN (the
+#      reader grows a buffer it allocated through realloc_via since 6.7.19)
 # Real tree -> PASS.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -386,8 +389,9 @@ nsites=$(awk '{ print $2 }' "$D/folds.n")
 # whole in ~6 s — too heavy for this gate, so the clamp is pinned at small sizes by
 # tests/tcyr/crossos/file_read_whole_bounded.tcyr). RUNTIME here, the filed repro: /dev/zero
 # under `ulimit -v 400000` must come back 0 / a negative errno (was rc 139, a NULL write), and under a
-# 1 MiB `file_read_whole_max` it is -EFBIG. STATIC: every `alloc(` / `alloc_via(` in the reader
-# core and every `alloc(` / `_env_map(` in `_env_load` is tested against 0 on the next code line
+# 1 MiB `file_read_whole_max` it is -EFBIG. STATIC: every `alloc(` / `alloc_via(` /
+# `realloc_via(` in the reader core and every `alloc(` / `_env_map(` in `_env_load` is tested
+# against 0 on the next code line
 # (6.7.19: the environment block is a mapping from `_env_map`, off the heap alloc_reset() rewinds —
 # a scan of alloc( alone found 2 sites, under its floor).
 mkdir -p "$D/a6"
@@ -426,7 +430,7 @@ END {
     for (i = 1; i <= n; i++) {
         line = L[i]
         if (line ~ /^[ \t]*#/) continue
-        if (!match(line, /(var[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*(alloc(_via)?|_env_map)\(/)) continue
+        if (!match(line, /(var[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*(alloc(_via)?|realloc_via|_env_map)\(/)) continue
         id = substr(line, RSTART, RLENGTH); sub(/^var[ \t]+/, "", id); sub(/[ \t]*=.*/, "", id)
         sites++
         ok = 0
@@ -444,7 +448,7 @@ AWK
 unchk=$(awk -f "$D/allocs.awk" lib/io.cyr 2> "$D/allocs.n")
 asites=$(awk '{ print $2 }' "$D/allocs.n")
 [ -n "$unchk" ] && { fail "axis 6: an allocation in the file_read_whole core / _env_load is used without a 0 check:"; printf '%s\n' "$unchk"; x=1; }
-[ "${asites:-0}" -ge 5 ] || { fail "axis 6: only ${asites:-0} allocation sites (alloc / alloc_via / _env_map) found in _io_read_whole + _env_load (floor 5) — the scan read nothing"; x=1; }
+[ "${asites:-0}" -ge 6 ] || { fail "axis 6: only ${asites:-0} allocation sites (alloc / alloc_via / realloc_via / _env_map) found in _io_read_whole + _env_load (floor 6) — the scan read nothing"; x=1; }
 # _env_load's /proc half: EVERY failure leaves the cache unset (-1) so a later getenv retries.
 # RUNTIME: `ulimit -n 3` leaves no free descriptor, so the first getenv's open of
 # /proc/self/environ fails (anti-vacuous: that getenv must miss, rc 1 otherwise); closing

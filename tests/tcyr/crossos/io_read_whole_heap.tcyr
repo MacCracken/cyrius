@@ -10,7 +10,8 @@
 #   * the first buffer is the size the OPEN fd reports (lseek: SEEK_CUR, SEEK_END, back) plus
 #     one slack byte, so a regular file is read into ONE buffer of its own size;
 #   * a full buffer reads one byte into a local before it grows (end of file there: done);
-#   * a buffer the call outgrew goes back through free_via (a real free on a freeing Allocator).
+#   * a buffer the call outgrew goes back through free_via (a real free on a freeing Allocator);
+#     on the bump heap (default_alloc(), bump_allocator()) it grows in place instead (G).
 #
 # THE ROWS
 #   H   heap the read takes (alloc_used() delta) <= size + 16 at 4096, K = 2^20, K + 1, and a file
@@ -22,21 +23,39 @@
 #   D   a directory still fails, and allocates nothing (an ext4 directory's SEEK_END is 2^63 - 1)
 #   N   the null device (/dev/null, NUL on Windows): length 0, a buffer, the NUL
 #   P   (Linux, macOS: a pipe, opened by path through /proc/self/fd or /dev/fd) no size, so the
-#       read grows by doubling: still read to end of file; each outgrown buffer freed; a pipe of
-#       exactly 8192 bytes takes 4097 + 8193 bytes, not a third, 16385-byte buffer; a refused
-#       growth is -ENOMEM; -EFBIG frees what it allocated; an empty pipe is length 0
+#       read grows by doubling: still read to end of file; each outgrown buffer freed (alloc +
+#       copy + free_via: the test Allocator's realloc is a stub that refuses, and off the bump
+#       heap the reader never calls it); a pipe of exactly 8192 bytes takes 4097 + 8193 bytes,
+#       not a third, 16385-byte buffer; a refused growth is -ENOMEM; -EFBIG frees what it
+#       allocated; an empty pipe is length 0; through poison_allocator() and
+#       poison_allocator_over(), whose realloc never frees, the two buffers a 10000-byte pipe
+#       outgrew are quarantined DEAD (free_via) and only the returned one is live
+#   G   (Linux, macOS) a source with no size on the DEFAULT heap grows in place (the bump heap's
+#       top block, _bump_realloc): a pipe of 2^24 + 1 bytes (a forked child writes it beside the
+#       read: more than a pipe holds) takes 2^25 + 8 bytes of heap, the final capacity alone
+#       (4096 * 2^k, the first that holds the data, + the NUL rounded: under twice the data,
+#       the data + its last growth step + 8), where 6.7.18 kept every size it passed through
+#       (67,104,880 B, 4.0x); a pipe of exactly 2^24 takes 2^24 + 8 (was 33,550,440: 2.0x); and
+#       (Linux) /proc/self/smaps, which reports no size either, the same bound for its length
+#       (qemu-user serves it as a sized file: one buffer, inside the bound too); a 10000-byte
+#       pipe through file_read_whole_a(bump_allocator(), ...) grows in place too (16384 + 8)
 #   O   (Linux, macOS) the read starts where the fd stands: on macOS /dev/fd/N opens a dup that
 #       SHARES the caller's offset, so 3 bytes already read are not read again, and the offset
 #       ends at end of file, as before the fix; on Linux /proc/self/fd/N opens the file afresh
 # Measured before the fix (x86_64): H 4096 -> 12,304, 2^20 -> 4,190,288 (the delta rows FAIL);
 # _a took 3 allocations for 10,000 bytes; U's exact-size buffer doubled to 2^21; P's 8192-byte
 # pipe took 4097 + 8193 + 16385; D allocated 4104 bytes for the directory; no outgrown buffer was
-# ever freed. 21 of the 67 rows failed. P and O skip by name where there is no pipe (Windows, cx).
+# ever freed. 21 of the 67 rows failed. P, G and O skip by name where there is no pipe (Windows,
+# cx). G before its fix (the reader's alloc_via + memcpy, the bump realloc's copy): the 2^24 + 1
+# pipe 67,104,880 B, the 2^24 pipe 33,550,440, /proc/self/smaps (7,727 B) 12,304: 3 rows fail.
+# P's poison rows with every Allocator's growth sent through realloc_via (a review of 6.7.19's
+# first cut): 3 blocks live, 0 DEAD; and P's stub-realloc reads came back -ENOMEM.
 # CHANGELOG [6.7.19]
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/io.cyr"
+include "lib/poison.cyr"
 include "lib/assert.cyr"
 
 # Write `n` bytes of the pattern 'A' + i % 26 to `path`, from one shared pattern buffer.
@@ -97,6 +116,8 @@ fn _ca_free(state, ptr): i64 {
     }
     return 0;
 }
+# A stub realloc that refuses: off the bump heap the reader grows by alloc + copy + free_via and
+# never calls it, so P's reads through this Allocator succeed (CHANGELOG [6.7.19]).
 fn _ca_realloc(state, old_ptr, old_size, new_size): i64 { return 0; }
 fn _ca_reset(state): i64 { return 0; }
 fn _ca_new(): i64 {
@@ -307,6 +328,41 @@ fn _pipe_with(len): i64 {
     return rd;
 }
 
+# Walk the poison live list from its head down to `h0` (the head before a read): the blocks the
+# read published, newest first (at most 64). Counts land in _pz_live / _pz_dead, the DEAD blocks'
+# requests summed in _pz_dead_req; returns how many blocks it walked. Under CYRIUS_POISON alloc()
+# lists its own blocks too, so only the DEAD ones are counted exactly.
+var _pz_live = 0;
+var _pz_dead = 0;
+var _pz_dead_req = 0;
+fn _pz_walk(h0): i64 {
+    _pz_live = 0;
+    _pz_dead = 0;
+    _pz_dead_req = 0;
+    var k = 0;
+    var b = _poison_head;
+    while (b != 0 && b != h0 && k < 64) {
+        var meta = load64(b + 8);
+        if (((meta >> 55) & 1) == 1) {
+            _pz_dead = _pz_dead + 1;
+            _pz_dead_req = _pz_dead_req + (meta & 0xFFFFFFFFFFFF);
+        } else {
+            _pz_live = _pz_live + 1;
+        }
+        b = load64(b);
+        k = k + 1;
+    }
+    return k;
+}
+
+# 1 when the newest block on the poison list is the one whose user bytes start at `u`, and live.
+fn _pz_newest_live(u): i64 {
+    var b = _poison_head;
+    if (b != u - _POISON_RZ - _POISON_HDR) { return 0; }
+    if (((load64(b + 8) >> 55) & 1) == 1) { return 0; }
+    return 1;
+}
+
 test_group("P: a pipe has no size: read to end of file by doubling");
 var probe = _pipe_with(0);
 if (probe < 0 || _fd_path(probe) == 0) {
@@ -352,6 +408,138 @@ if (probe < 0 || _fd_path(probe) == 0) {
     assert(b != 0, "P empty: a buffer");
     assert_eq(n, 0, "P empty: length 0");
     assert_eq(load8(b), 0, "P empty: the NUL");
+    # poison_allocator()'s realloc never frees the block it outgrew: the reader frees it
+    # (free_via quarantines it DEAD), so it grows by alloc + copy + free_via there.
+    pr = _pipe_with(10000);
+    var pzp = _fd_path(pr);
+    var pza = poison_allocator();
+    var pz0 = _poison_head;
+    n = 0 - 99;
+    b = file_read_whole_a(pza, pzp, 100000, &n);
+    file_close(pr);
+    assert_eq(n, 10000, "P poison_allocator(): read to end of file");
+    assert_eq(_is_pat(b, 10000, 0), 1, "P poison_allocator(): the bytes and the NUL");
+    assert(_pz_walk(pz0) >= 3, "P poison_allocator(): the read listed its buffers (4096 -> 8192 -> 16384)");
+    assert_eq(_pz_dead, 2, "P poison_allocator(): both outgrown buffers DEAD (was 0: its realloc never frees)");
+    assert_eq(_pz_dead_req, 4097 + 8193, "P poison_allocator(): the DEAD ones are 4097 + 8193 bytes");
+    assert_eq(_pz_newest_live(b), 1, "P poison_allocator(): the returned buffer is the newest block, live");
+    pr = _pipe_with(10000);
+    pzp = _fd_path(pr);
+    ca = _ca_new();
+    pza = poison_allocator_over(ca);
+    pz0 = _poison_head;
+    n = 0 - 99;
+    b = file_read_whole_a(pza, pzp, 100000, &n);
+    file_close(pr);
+    assert_eq(n, 10000, "P poison_allocator_over(): read to end of file");
+    assert_eq(_is_pat(b, 10000, 0), 1, "P poison_allocator_over(): the bytes and the NUL");
+    assert_eq(_ca_n, 3, "P poison_allocator_over(): three buffers drawn from the inner Allocator");
+    assert(_pz_walk(pz0) >= 3, "P poison_allocator_over(): the read listed its buffers");
+    assert_eq(_pz_dead, 2, "P poison_allocator_over(): both outgrown buffers quarantined DEAD (was 0)");
+    assert_eq(_pz_dead_req, 4097 + 8193, "P poison_allocator_over(): the DEAD ones are 4097 + 8193 bytes");
+    assert_eq(_pz_newest_live(b), 1, "P poison_allocator_over(): the returned buffer is the newest block, live");
+}
+
+# The capacity a source with no size doubles to for `n` bytes: 4096 * 2^k, the first that holds n.
+fn _dbl_cap(n): i64 {
+    var c = 4096;
+    while (c < n) { c = c + c; }
+    return c;
+}
+
+# A pipe a forked child fills with `len` pattern bytes and then closes — more than a pipe holds,
+# so the child writes while the parent reads. The read end's fd (the child's pid at *pid_out),
+# or < 0.
+fn _pipe_fed(len, pid_out): i64 {
+    var fds[16];
+    if (sys_pipe(&fds) != 0) { return 0 - 1; }
+    var rd = load32(&fds);
+    var wr = load32(&fds + 4);
+    var pid = sys_fork();
+    if (pid < 0) { file_close(rd); file_close(wr); return 0 - 1; }
+    if (pid == 0) {
+        file_close(rd);
+        var off = 0;
+        while (off < len) {
+            var w = len - off;
+            if (w > 65520) { w = 65520; }
+            var nw = file_write(wr, _pat + (off % 26), w);   # _pat holds K + 1 >= 65546 bytes
+            if (nw <= 0) { sys_exit(1); }
+            off = off + nw;
+        }
+        sys_exit(0);
+    }
+    file_close(wr);
+    store64(pid_out, pid);
+    return rd;
+}
+
+# Wait for the child `pid`. agnos's sys_waitpid takes the pid alone (G never runs there: no pipe
+# opened by path), so the Linux arity is per target for the file to compile everywhere.
+fn _reap(pid): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_waitpid(pid);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    var st[8];
+    return sys_waitpid(pid, &st, 0);
+    #endif
+}
+
+# Read a `len`-byte fed pipe with file_read_whole: the heap the read took, or -1 when the read
+# was not the whole pattern (the length and the bytes are checked here).
+fn _pipe_heap(len): i64 {
+    var pid = 0;
+    var rd = _pipe_fed(len, &pid);
+    if (rd < 0) { return 0 - 1; }
+    var path = _fd_path(rd);
+    var got = 0 - 99;
+    var h0 = alloc_used();
+    var buf = file_read_whole(path, &got);
+    var h = alloc_used() - h0;
+    file_close(rd);
+    _reap(pid);
+    if (got != len) { return 0 - 1; }
+    if (_is_pat(buf, len, 0) == 0) { return 0 - 1; }
+    return h;
+}
+
+test_group("G: a source with no size grows in place on the default heap");
+var gprobe = _pipe_with(0);
+if (gprobe < 0 || _fd_path(gprobe) == 0) {
+    if (gprobe >= 0) { file_close(gprobe); }
+    println("  skip: no pipe opened by path on this target (Windows, cx): G not run");
+} else {
+    file_close(gprobe);
+    var gh = _pipe_heap(16777217);
+    assert(gh > 0, "G pipe 2^24 + 1: read to end of file, the bytes and the NUL");
+    assert(gh <= _dbl_cap(16777217) + 8, "G pipe 2^24 + 1: heap <= the final capacity 2^25 + 8 (was 67,104,880)");
+    gh = _pipe_heap(16777216);
+    assert(gh > 0, "G pipe 2^24: read to end of file");
+    assert(gh <= 16777216 + 8, "G pipe 2^24: heap <= the data + 8 (was 33,550,440)");
+    # bump_allocator() is the bump heap too (its realloc slot is _bump_realloc), not only
+    # default_alloc(): the same in-place growth through file_read_whole_a.
+    var bpr = _pipe_with(10000);
+    var bpp = _fd_path(bpr);
+    var bpa = bump_allocator();
+    var bpn = 0 - 99;
+    var bh0 = alloc_used();
+    var bpb = file_read_whole_a(bpa, bpp, 100000, &bpn);
+    var bh = alloc_used() - bh0;
+    file_close(bpr);
+    assert_eq(bpn, 10000, "G bump_allocator(): read to end of file");
+    assert_eq(_is_pat(bpb, 10000, 0), 1, "G bump_allocator(): the bytes and the NUL");
+    assert(bh <= _dbl_cap(10000) + 8, "G bump_allocator(): heap <= the final capacity 16384 + 8 (a copy keeps 28,696)");
+    #ifdef CYRIUS_TARGET_LINUX
+    var sm = "/proc/self/smaps";
+    var smn = 0 - 99;
+    var sh0 = alloc_used();
+    var smb = file_read_whole(sm, &smn);
+    var sh = alloc_used() - sh0;
+    assert(smb != 0, "G /proc/self/smaps: read");
+    assert(smn > 4096, "G /proc/self/smaps: longer than the first 4 KiB buffer (it grows)");
+    assert(sh <= _dbl_cap(smn) + 8, "G /proc/self/smaps: heap <= its final capacity + 8 (was 4096 + 8192 + ...)");
+    #endif
 }
 
 test_group("O: the read starts where the fd stands");

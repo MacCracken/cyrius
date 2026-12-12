@@ -2389,7 +2389,8 @@ _chk_gate "$ROOT/tests/gates/platform/kmode_enum_initializer_baked.sh"
 
 # 6.7.19 — memset / memcpy / memmove move 8-byte chunks, every store 8-aligned: an aarch64 `kernel;`
 # image runs them with the MMU off (Device-nGnRnE, where an unaligned access faults) — memset at
-# every dst offset, co-aligned copies — booted under qemu-system-aarch64 (exit 77 without it).
+# every dst offset, co-aligned copies, and copies whose src and dst differ mod 8 (aligned loads
+# merged by shifts) — booted under qemu-system-aarch64 (exit 77 without it).
 _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
 
 # 6.6.13 (M3) — inside a closure, copying a captured struct copies its bytes

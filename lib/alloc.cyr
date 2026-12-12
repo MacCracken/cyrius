@@ -373,6 +373,22 @@ fn alloc(size): i64 {
     return ptr;
 }
 
+# Grow the heap block [blk, blk + o8) to n8 bytes where it stands: 1 when it is the current
+# chunk's TOP block (its end is the bump pointer) and the chunk has room, 0 when nothing changed.
+# The bytes it gains were never issued since the chunk was mapped or alloc_reset scrubbed it, so
+# they read zero, as a fresh block's do. _bump_realloc's in-place path (CHANGELOG [6.7.19]).
+fn _alloc_top_resize(blk, o8, n8): i64 {
+    _alloc_lock_acquire();
+    if (_heap_base == 0) { _alloc_lock_release(); return 0; }
+    if (blk < _heap_base) { _alloc_lock_release(); return 0; }
+    if (blk + o8 != _heap_ptr) { _alloc_lock_release(); return 0; }
+    if (blk + n8 > _heap_end) { _alloc_lock_release(); return 0; }
+    _heap_ptr = blk + n8;
+    _heap_used = _heap_used + n8 - o8;
+    _alloc_lock_release();
+    return 1;
+}
+
 # Batch-free: rewind to the first chunk. Later chunks stay mapped (re-bumped by
 # fresh mmaps if growth is needed again — reclaimed at process exit), so this is
 # a cheap reuse of the first chunk, not a munmap sweep. Locked so a concurrent
@@ -922,18 +938,29 @@ fn _alloc_free_noop(state, ptr): i64 {
     return 0;
 }
 
-# The copy every "alloc new + copy + leak old" realloc entry shares — _bump_realloc,
-# _arena_realloc, _test_realloc and lib/poison.cyr's _poison_va_realloc: min(old_size,
-# new_size) bytes from old_ptr to new_ptr, nothing when old_ptr is 0. The old block is not
-# freed (bump and arena memory comes back only at reset / exit). It replaced
-# `_alloc_realloc_via`, which claimed to be this shared shape but had no caller — it took
-# an Allocator where a vtable entry receives the STATE, so it could not be wired — while
-# each entry re-inlined the loop. CHANGELOG [6.6.20]
+# The copy every "alloc new + copy + leak old" realloc entry shares — _bump_realloc (a block
+# that is not the top one), _arena_realloc, _test_realloc and lib/poison.cyr's
+# _poison_va_realloc: min(old_size, new_size) bytes from old_ptr to new_ptr, nothing when
+# old_ptr is 0. The old block is not freed (bump and arena memory comes back only at reset /
+# exit). It replaced `_alloc_realloc_via`, which claimed to be this shared shape but had no
+# caller — it took an Allocator where a vtable entry receives the STATE, so it could not be
+# wired — while each entry re-inlined the loop. CHANGELOG [6.6.20]
+# Two 8-aligned blocks (every allocator here hands those out) copy a word at a time, then the
+# byte tail: file_read_whole* grows through realloc_via since 6.7.19, where it called memcpy,
+# and the byte loop made each copy it cannot avoid 6x slower (16 MiB on x86_64: 27.4 ms, now
+# 4.2; memcpy 3.8). Never a wider access than both pointers' alignment (aarch64 with the MMU
+# off faults on one). CHANGELOG [6.7.19]
 fn _alloc_copy_min(new_ptr, old_ptr, old_size, new_size): i64 {
     if (old_ptr == 0) { return 0; }
     var copy_size = old_size;
     if (new_size < copy_size) { copy_size = new_size; }
     var i = 0;
+    if (((new_ptr | old_ptr) & 7) == 0) {
+        while (i + 8 <= copy_size) {
+            store64(new_ptr + i, load64(old_ptr + i));
+            i = i + 8;
+        }
+    }
     while (i < copy_size) {
         store8(new_ptr + i, load8(old_ptr + i));
         i = i + 1;
@@ -951,20 +978,107 @@ fn _alloc_copy_min(new_ptr, old_ptr, old_size, new_size): i64 {
 # global allocation, so use carefully when other code on the same
 # heap might still hold pointers.
 #
-# free is the shared no-op and realloc copies through the shared
-# _alloc_copy_min — bump can't individually free, and realloc's
-# "alloc new + leak old" is the honest semantics.
+# free is the shared no-op. realloc GROWS THE TOP BLOCK IN PLACE (below); any other block is
+# "alloc new + copy (the shared _alloc_copy_min) + leak old" — bump can't individually free.
+#
+# ⛔ 6.7.19 — A GROWING BUFFER KEPT EVERY SIZE IT PASSED THROUGH. A buffer that doubles
+# (file_read_whole* on a pipe or /proc, which report no size) was always the newest block, yet
+# each growth allocated a new block and left the old one on the heap: 4 KiB + 8 KiB + ... + the
+# final capacity, twice that capacity — a pipe of 2^24 + 1 bytes took 67,104,880 bytes of heap
+# (4.0x). Now a realloc of the TOP block (its end is the bump pointer) extends it where it
+# stands, bounded by the current chunk / reserve as alloc() is (past it: the copy, as before), so
+# a doubling buffer costs its final capacity alone. The block keeps its address and its bytes;
+# the bytes it gains read zero, exactly as the copy's fresh block's do. A shrink, and a block
+# that is not the top, still copy. alloc_used() counts the growth only.
+# (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md) CHANGELOG [6.7.19]
 
 fn _bump_alloc(state, size): i64 {
     return alloc(size);
 }
 
 fn _bump_realloc(state, old_ptr, old_size, new_size): i64 {
+    if (_bump_grow_in_place(old_ptr, old_size, new_size) == 1) { return old_ptr; }
     var new_ptr = alloc(new_size);
     if (new_ptr == 0) { return 0; }
     _alloc_copy_min(new_ptr, old_ptr, old_size, new_size);
     return new_ptr;
 }
+
+# 1 when the alloc() block at `p` (old_size bytes) now holds new_size bytes where it stands: a
+# growth of the heap's top block with room before the chunk's (reserve's, guest break's) end.
+# 0 changes nothing: a shrink, a block that is not the top, no room, or an open alloc_push scope
+# (alloc() serves the scope, and the realloc moves the block into it, as before). The old
+# block's slack past old_size is zeroed, so every byte past old_size reads 0, as the copy's
+# fresh block's do. CHANGELOG [6.7.19]
+fn _bump_grow_in_place(p, old_size, new_size): i64 {
+    if (p == 0) { return 0; }
+    if (old_size <= 0) { return 0; }
+    if (new_size <= old_size) { return 0; }
+    if (new_size > ALLOC_MAX) { return 0; }
+    if (_alloc_routes() == 1) { return 0; }
+    #ifdef CYRIUS_POISON
+    if (_poison_alloc_armed() == 1) { return _poison_grow_top(p, old_size, new_size); }
+    #endif
+    var o8 = (old_size + 7) & (0 - 8);
+    if (_alloc_top_resize(p, o8, (new_size + 7) & (0 - 8)) == 0) { return 0; }
+    _alloc_zero(p + old_size, o8 - old_size);
+    return 1;
+}
+
+# CYRIUS_POISON, where alloc() arms its blocks (Linux, macOS, Windows): grow the armed block whose
+# user bytes start at `u` in place. Only alloc()'s own live block whose recorded request is
+# old_req qualifies, and only with both redzones intact (an overflow already written stays where
+# the report found it: the copy keeps the block). Its header is read only once the block is
+# known to end at the bump pointer (a pointer from anywhere else may have nothing mapped below
+# it). The whole step holds the poison lock (a sweep sees the old layout or the new one), with
+# the alloc lock inside it, the order alloc_fork_prepare takes them in. The old trailing redzone
+# becomes user bytes (zero), a new one is armed past new_req, and the header records new_req.
+# alloc_used() moves by the rounded growth, as without poison, except where the redzones change
+# whether the growth fits the chunk / reserve. CHANGELOG [6.7.19]
+#ifdef CYRIUS_POISON
+fn _poison_grow_top(u, old_req, new_req): i64 {
+    var blk = u - _POISON_RZ - _POISON_HDR;
+    var ot = _poison_bump_total(old_req);
+    _poison_lock_acquire();
+    if (_poison_is_top(blk, ot) == 0) { _poison_lock_release(); return 0; }
+    if (_poison_grow_ok(blk, old_req) == 0) { _poison_lock_release(); return 0; }
+    if (_alloc_top_resize(blk, ot, _poison_bump_total(new_req)) == 0) {
+        _poison_lock_release();
+        return 0;
+    }
+    _poison_set(u + old_req, ot - _POISON_HDR - _POISON_RZ - old_req, 0);
+    var meta = load64(blk + 8);
+    _poison_set(u + new_req, _POISON_RZ + ((new_req + 7) & (0 - 8)) - new_req, meta >> 56);
+    store64(blk + 8, meta - (meta & 0xFFFFFFFFFFFF) + new_req);
+    _poison_lock_release();
+    return 1;
+}
+
+# 1 when [blk, blk + ot) ends at the bump pointer, inside the heap's current chunk / reserve.
+fn _poison_is_top(blk, ot): i64 {
+    var top = 0;
+    _alloc_lock_acquire();
+    if (_heap_base != 0) {
+        if (blk >= _heap_base) {
+            if (blk + ot == _heap_ptr) { top = 1; }
+        }
+    }
+    _alloc_lock_release();
+    return top;
+}
+
+# 1 when `blk` is a live alloc() block (kind 1, not DEAD) recording a request of `req` bytes,
+# with both redzones intact. Under the poison lock.
+fn _poison_grow_ok(blk, req): i64 {
+    var meta = load64(blk + 8);
+    if (_poison_meta_ok(meta) == 0) { return 0; }
+    if (((meta >> 48) & 15) != 1) { return 0; }
+    if (((meta >> 55) & 1) == 1) { return 0; }
+    if ((meta & 0xFFFFFFFFFFFF) != req) { return 0; }
+    if (_poison_check_bump(blk) != 0) { return 0; }
+    return 1;
+}
+#endif
 
 fn _bump_reset(state): i64 {
     return alloc_reset();

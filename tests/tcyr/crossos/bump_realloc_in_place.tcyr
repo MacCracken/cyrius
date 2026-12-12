@@ -1,0 +1,176 @@
+# bump_realloc_in_place.tcyr — 6.7.19: realloc on the bump heap grows the TOP block where it
+# stands.
+#
+# ⛔ WHY. `_bump_realloc` (bump_allocator(), default_alloc()) always allocated a new block and
+# copied, keeping the old one: the bump heap cannot free. A buffer that doubles is always the
+# newest block, so every size it passed through stayed on the heap — file_read_whole* on a pipe
+# of 2^24 + 1 bytes took 67,104,880 bytes (4.0x the data), kept 4 KiB + 8 KiB + ... + 32 MiB.
+# Now a realloc of the top block (its end is the bump pointer) extends it in place, bounded by
+# the current chunk (macOS / Windows: the reserve; cx: the guest break, which moves).
+# (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md; CHANGELOG [6.7.19])
+#
+# THE ROWS (every target: the Linux arm, macOS, Windows and cx bodies of _alloc_top_resize)
+#   T   the top block grows in place: the same pointer, its bytes kept, every byte past old_size
+#       0 (its slack too, written past old_size before the growth: a fresh block's bytes are 0),
+#       alloc_used() moves by the rounded growth alone; again; the next block lands past it
+#   N   a block that is not the top still copies: a new block, the bytes, the old one untouched,
+#       alloc_used() counts the whole new block; a shrink, and a realloc to the same size, still
+#       copy; old_ptr 0 allocates and copies nothing
+#   A   inside an alloc_push scope the growth goes to the scope, as before: a new block, the
+#       global heap unchanged (alloc_used()), the scope counts it; after the pop, in place again
+#   E   (LAST: it fills the chunk) the chunk's end bounds the growth: growing to exactly the end
+#       is in place, one word more copies; on cx a growth past the guest break moves the break
+# Measured before the fix (x86_64, lib/ from the lane's base): 7 of the 35 rows fail — T's
+# pointer moved and alloc_used() counted the whole new block (4), A's row after the pop, and E's
+# in-place growth to the chunk's end (2); N, A's scope rows and E's copy pass either way.
+# Passes plain and under CYRIUS_POISON (the redzone rows are poison_realloc_in_place.tcyr); on cx /
+# agnos under the flag, A's global-heap row counts the scope arena's own redzoned block (poison does
+# not cover alloc() there, so the arena draws it from the global heap).
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+
+var A = default_alloc();
+
+# Write `n` bytes of the pattern (s + i) & 255 at `p`.
+fn _fill(p, n, s): i64 {
+    var i = 0;
+    while (i < n) { store8(p + i, (s + i) & 255); i = i + 1; }
+    return 0;
+}
+
+# 1 when p[0..n) holds the pattern _fill(p, n, s) wrote.
+fn _has(p, n, s): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load8(p + i) != ((s + i) & 255)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# How many bytes of p[a..b) are not 0.
+fn _nonzero(p, a, b): i64 {
+    var k = 0;
+    var i = a;
+    while (i < b) {
+        if (load8(p + i) != 0) { k = k + 1; }
+        i = i + 1;
+    }
+    return k;
+}
+
+alloc_init();
+
+test_group("T: the top block grows where it stands");
+var p = alloc(100);
+assert_nonnull(p, "T: alloc(100)");
+_fill(p, 100, 7);
+#ifndef CYRIUS_POISON
+store8(p + 100, 85);                  # the block's slack past old_size (it holds 104 bytes);
+store8(p + 103, 102);                 # under poison these are its trailing redzone
+#endif
+var u0 = alloc_used();
+var q = realloc_via(A, p, 100, 5000);
+assert_eq(q, p, "T: the same pointer (it allocated a new block and copied)");
+assert_eq(_has(q, 100, 7), 1, "T: its 100 bytes kept");
+assert_eq(_nonzero(q, 100, 5000), 0, "T: every byte past old_size reads 0, the slack too");
+assert_eq(alloc_used() - u0, 5000 - 104, "T: alloc_used() counts the growth alone (was 5000)");
+u0 = alloc_used();
+var q2 = realloc_via(A, q, 5000, 20001);
+assert_eq(q2, p, "T: a second growth, in place again");
+assert_eq(_has(q2, 100, 7), 1, "T: the bytes still there");
+assert_eq(_nonzero(q2, 100, 20001), 0, "T: the rest 0");
+assert_eq(alloc_used() - u0, 20008 - 5000, "T: alloc_used() counts the second growth alone");
+var nx = alloc(8);
+assert(nx >= p + 20008, "T: the next block lands past the grown one");
+
+test_group("N: a block that is not the top still copies");
+var a1 = alloc(61);
+_fill(a1, 61, 3);
+var a2 = alloc(16);                   # a1 is no longer the top block
+u0 = alloc_used();
+var a3 = realloc_via(A, a1, 61, 200);
+assert(a3 != a1, "N: a new block");
+assert(a3 != 0, "N: the alloc");
+assert_eq(_has(a3, 61, 3), 1, "N: the 61 bytes copied (7 words and a 5-byte tail)");
+assert_eq(_nonzero(a3, 61, 200), 0, "N: the rest 0");
+assert_eq(_has(a1, 61, 3), 1, "N: the old block untouched");
+assert_eq(alloc_used() - u0, 200, "N: alloc_used() counts the whole new block");
+var s1 = alloc(64);
+_fill(s1, 64, 9);
+var s2 = realloc_via(A, s1, 64, 16);
+assert(s2 != s1, "N: a shrink of the top block still copies");
+assert_eq(_has(s2, 16, 9), 1, "N: the shrink's 16 bytes");
+var z1 = realloc_via(A, 0, 32, 48);
+assert(z1 != 0, "N: realloc from old_ptr 0 allocates");
+assert_eq(_nonzero(z1, 0, 48), 0, "N: and copies nothing");
+var e0 = alloc(24);
+var e1 = realloc_via(A, e0, 24, 24);
+assert(e1 != e0, "N: a realloc to the same size still copies (only a growth is in place)");
+
+test_group("A: inside an alloc_push scope the growth goes to the scope");
+var sc = arena_allocator(65536);
+var t1 = alloc(32);
+_fill(t1, 32, 11);
+assert_eq(alloc_push(sc), 0, "A: alloc_push");
+u0 = alloc_used();
+var t2 = realloc_via(A, t1, 32, 256);
+var sb = alloc_scope_used();
+alloc_pop();
+assert(t2 != t1, "A: the block moved into the scope");
+assert_eq(_has(t2, 32, 11), 1, "A: the bytes copied");
+# cx / agnos under CYRIUS_POISON: alloc() is not instrumented there (the guide: poison does not
+# cover them), so the scope's arena arms its block itself, drawn from the global heap — that
+# redzoned block is all the global heap gains. Everywhere else alloc_used() gives it back.
+var a_heap = 0;
+#ifdef CYRIUS_POISON
+#ifdef CYRIUS_TARGET_CX
+a_heap = _poison_bump_total(256);
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+a_heap = _poison_bump_total(256);
+#endif
+#endif
+assert_eq(alloc_used() - u0, a_heap, "A: the global heap did not grow (cx / agnos under poison: the arena's block)");
+assert_eq(sb, 256, "A: the scope served the 256 bytes");
+var t4 = alloc(32);
+assert_eq(realloc_via(A, t4, 32, 64), t4, "A: after the pop, the top block grows in place again");
+
+test_group("E: the chunk's end bounds the growth");
+#ifdef CYRIUS_TARGET_CX
+# cx: the heap ends at the guest break, and a growth past it moves the break (as alloc() does).
+var c1 = alloc(8);
+_fill(c1, 8, 5);
+var croom = _heap_end - _heap_ptr;
+var c2 = realloc_via(A, c1, 8, 8 + croom + 65536);
+assert_eq(c2, c1, "E cx: a growth past the guest break moves the break: in place");
+assert(_heap_end >= c1 + 8 + croom + 65536, "E cx: the break moved");
+assert_eq(_has(c2, 8, 5), 1, "E cx: the bytes kept");
+assert_eq(_nonzero(c2, 8, 8 + croom + 65536), 0, "E cx: the rest 0");
+#endif
+#ifndef CYRIUS_TARGET_CX
+# Leave about 4 KiB in the current chunk / reserve: a filler nobody touches (virtual on every
+# target), then a top block, then grow it to exactly the end and one word past.
+var left = _heap_end - _heap_ptr;
+var fz = left - 4096;
+#ifdef CYRIUS_POISON
+fz = fz - _POISON_HDR - _POISON_RZ - _POISON_RZ;     # the filler's own redzones
+#endif
+var filler = alloc(fz);
+assert(filler != 0, "E: the filler");
+var b1 = alloc(8);
+_fill(b1, 8, 5);
+var room = _heap_end - _heap_ptr;
+assert(room > 0, "E: the chunk has room after the top block");
+assert(room < 8192, "E: and about 4 KiB of it (the filler fits the same chunk)");
+var b2 = realloc_via(A, b1, 8, 8 + room);
+assert_eq(b2, b1, "E: growing to exactly the chunk's end is in place");
+assert_eq(_heap_ptr, _heap_end, "E: the chunk is full");
+var b3 = realloc_via(A, b1, 8 + room, 8 + room + 8);
+assert(b3 != b1, "E: one word past the chunk's end copies");
+assert_eq(_has(b3, 8, 5), 1, "E: the copy's bytes");
+assert_eq(_nonzero(b3, 8, 8 + room + 8), 0, "E: the copy's rest 0");
+#endif
+
+var r = assert_summary();

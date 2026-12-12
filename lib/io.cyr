@@ -804,7 +804,8 @@ fn file_write_all(path, buf, len): i64 {
 # 4 KiB + 8 KiB + ... + the final capacity: measured 67,104,880 bytes of heap for a 2^24-byte
 # file (4.0x), 2.09x for 1,000,000 bytes (kii's 255 MB inputs cost 517 MB of RSS). Now the
 # first buffer is the size the open fd reports plus one byte, a full buffer reads one byte into
-# a local before it grows, and a buffer this call outgrew goes back through free_via.
+# a local before it grows, and a buffer this call allocated grows in place on the bump heap
+# (realloc_via), so a pipe that doubles to its end keeps none of the sizes it passed through.
 # (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md) CHANGELOG [6.7.19]
 fn file_read_whole(path, len_out): i64 {
     return file_read_whole_max(path, ALLOC_MAX - 1, len_out);
@@ -819,8 +820,11 @@ fn file_read_whole_max(path, max, len_out): i64 {
 }
 
 # `file_read_whole_max` with the buffers drawn from Allocator `a` (the `_a` convention — an
-# arena, or `fail_after_n_allocs(n)` in a test). CHANGELOG [6.6.7] A buffer the read outgrew,
-# or allocated before it failed, goes back through free_via(a, ...). CHANGELOG [6.7.19]
+# arena, or `fail_after_n_allocs(n)` in a test). CHANGELOG [6.6.7] On the bump heap
+# (default_alloc(), bump_allocator()) a buffer that must grow grows in place through
+# realloc_via; every other Allocator gets alloc + copy + free_via(a, ...) of the buffer it
+# outgrew, and a buffer allocated before the read failed goes back through free_via(a, ...).
+# CHANGELOG [6.7.19]
 fn file_read_whole_a(a, path, max, len_out): i64 {
     var rb[16];
     store64(&rb, 0);
@@ -847,9 +851,9 @@ fn file_read_whole_a(a, path, max, len_out): i64 {
 # It grows ONCE, to the size the open file reports plus one byte, and never to less than twice
 # the old `cap`: a fresh { 0, 0 } read writes back `cap` = size + 1, and a reused buffer that a
 # slowly growing file outgrows at least doubles, so re-reads cost log-many growths, not one each.
-# A source that reports no size (a pipe) doubles from 4 KiB. The caller's own buffer is never
-# freed; one the call allocated and then outgrew goes back to the default allocator.
-# CHANGELOG [6.7.19]
+# A source that reports no size (a pipe) doubles from 4 KiB. The caller's own buffer is copied
+# out of, never resized or freed; one the call allocated grows through the default allocator's
+# realloc, in place while it is the heap's top block. CHANGELOG [6.7.19]
 fn file_read_whole_into(rb, path, max): i64 {
     return _io_read_whole(default_alloc(), rb, path, max);
 }
@@ -904,6 +908,17 @@ fn _io_grow_cap(cap, left, max): i64 {
     return ncap;
 }
 
+# 1 when _io_read_whole grows its buffer through realloc_via: a buffer this call allocated
+# (`own`) from the bump heap (default_alloc(), bump_allocator(): the realloc slot is
+# _bump_realloc, which grows the top block in place). Every other Allocator gets alloc + copy +
+# free_via: its realloc may be a stub that refuses, and poison_allocator()'s never quarantines
+# the block it outgrew, where free_via does. CHANGELOG [6.7.19]
+fn _io_grows_in_place(a, own): i64 {
+    if (own != 1) { return 0; }
+    if (load64(a + 8) != &_bump_realloc) { return 0; }
+    return 1;
+}
+
 # The one bounded reader behind every file_read_whole* entry point. See file_read_whole_into
 # for the { ptr, cap } contract.
 # ⚠ A FULL BUFFER (or none yet) READS ONE BYTE into a local before it grows. End of file there
@@ -911,9 +926,16 @@ fn _io_grow_cap(cap, left, max): i64 {
 # buffer used to double before the read that would have seen end of file (a 2^24-byte file took
 # a 2^25-byte buffer it never used), and a file of EXACTLY `max` bytes is told from a larger one
 # (a byte arrives: -EFBIG) without growing past the ceiling. It also means a read that fails at
-# once (a directory: -EISDIR) allocates nothing. A buffer THIS call allocated and then outgrew
-# goes back through free_via (a no-op on the bump heap and an arena, a real free on a freeing
-# Allocator); the caller's own { ptr, cap } buffer is never freed. CHANGELOG [6.7.19]
+# once (a directory: -EISDIR) allocates nothing. CHANGELOG [6.7.19]
+# ⚠ ON THE BUMP HEAP A BUFFER THIS CALL ALLOCATED GROWS THROUGH realloc_via: it is the top
+# block — nothing else allocates during the loop — and grows where it stands, so a source with
+# no size (a pipe, /proc) that doubles to its end costs its final capacity alone, not every
+# buffer it passed through (a pipe of 2^24 + 1 bytes took 67,104,880 bytes of heap, 4.0x; now
+# 33,554,440: the final capacity is under twice the file). That holds while the buffer fits the
+# heap's current chunk (Linux: the 256 MiB grain; the macOS / Windows reserve); a growth past its
+# end copies, as before (a 2^27 + 1 pipe: 402,653,200, was 536,866,952). Every other Allocator
+# gets alloc + copy + free_via (_io_grows_in_place). The caller's own { ptr, cap } buffer is
+# copied out of, never resized or freed. CHANGELOG [6.7.19]
 fn _io_read_whole(a, rb, path, max): i64 {
     if (max < 0) { return 0 - 22; }                       # -EINVAL
     var fd = file_open(path, 0, 0);
@@ -934,10 +956,16 @@ fn _io_read_whole(a, rb, path, max): i64 {
             if (m == 0) { break; }                        # end of file: `buf` holds all of it
             if (cap >= max) { return _io_rw_fail(fd, 0 - 27); }  # -EFBIG
             var ncap = _io_grow_cap(cap, left, max);
-            var nb = alloc_via(a, ncap + 1);
-            if (nb == 0) { return _io_rw_fail(fd, 0 - 12); }  # -ENOMEM
-            if (total > 0) { memcpy(nb, buf, total); }
-            if (own == 1) { free_via(a, buf); }
+            var nb = 0;
+            if (_io_grows_in_place(a, own) == 1) {
+                nb = realloc_via(a, buf, cap + 1, ncap + 1);  # the bump heap's top block grows in place
+                if (nb == 0) { return _io_rw_fail(fd, 0 - 12); }  # -ENOMEM
+            } else {
+                nb = alloc_via(a, ncap + 1);
+                if (nb == 0) { return _io_rw_fail(fd, 0 - 12); }  # -ENOMEM
+                if (total > 0) { memcpy(nb, buf, total); }
+                if (own == 1) { free_via(a, buf); }
+            }
             own = 1;
             buf = nb;
             cap = ncap;

@@ -9,20 +9,27 @@
 # capacity: 67,104,880 bytes of heap for a 2^24-byte file (4.0x), and 536,866,952 for 2^28 (the
 # repro's max). kii's 255 MB inputs cost 517 MB of RSS.
 # THE FIX: the first buffer is the size the open fd reports (lseek) plus one slack byte; a full
-# buffer reads one byte into a local before it grows; a buffer the call outgrew goes back
-# through free_via.
+# buffer reads one byte into a local before it grows; a buffer the call allocated grows in place
+# on the bump heap (realloc_via: _bump_realloc extends the top block), and on every other
+# Allocator the buffer it outgrew goes back through free_via.
 #
 # ROWS (x86_64 Linux; the filed repro, verbatim, built with the stdlib its manifest names)
 #   1. regular files of 4096, 2^24, 2^24 + 1 and 2^28 (= the repro's max; sparse, so no disk):
 #      the whole file, and heap <= 1.01x the file. 6.7.18: 3.00x, 4.00x, 4.00x, 2.00x.
 #   2. 2^28 + 1 (max + 1): still refused (-EFBIG: "read failed", exit 1).
-#   3. a pipe on stdin (/dev/stdin: no size, so the read doubles): 2^24 bytes read to end of
-#      file with heap <= 2.01x (the probe: no empty 2^25 buffer; 6.7.18: 4.00x); 2^24 + 1 and an
-#      empty pipe read to end of file.
+#   3. a pipe on stdin (/dev/stdin: no size, so the read doubles): read to end of file, and the
+#      buffer grows IN PLACE (the bump heap's top block, _bump_realloc), so the read takes its
+#      final capacity alone: 2^24 bytes with heap <= 1.01x (6.7.18: 4.00x — every size it passed
+#      through, plus an empty 2^25 buffer), 2^24 + 1 with heap <= 2^25 + 8, the final capacity
+#      (under twice the data: the data + its last growth step + 8; 6.7.18: 67,104,880, 4.00x);
+#      an empty pipe.
 #
 # MUTATION LEDGER (6.7.19, x86_64): lib/io.cyr from 9bbe2b32f (the 6.7.18 reader) in a scratch
 # root -> rows 1 and 3 FAIL (4096 12304, 2^24 67104880, 2^24+1 67104880, 2^28 536866952; the
-# 2^24 pipe 67104880); row 2 and the pipe's byte counts stay green.
+# 2^24 pipe 67104880); row 2 and the pipe's byte counts stay green. lib/ from 5732d8515 (the
+# reader sized from the fd, the pipe still copied through alloc_via) -> row 3 FAILS (the 2^24
+# pipe 33550440, 2^24 + 1 67104880); so does that commit's lib/alloc.cyr alone (the bump realloc
+# that always copies) and its lib/io.cyr alone.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -86,14 +93,18 @@ else
 fi
 rm -f "$W/f"
 
-# Row 3: a pipe on stdin, read to end of file.
+# Row 3: a pipe on stdin, read to end of file, its buffer grown in place.
 for size in 0 16777216 16777217; do
     out=$(head -c "$size" /dev/zero | "$W/readwhole" /dev/stdin 2> /dev/null)
     got=${out% *}
     heap=${out#* }
     if [ "$got" != "$size" ]; then bad "pipe $size: read '$out', expected $size bytes"; continue; fi
-    if [ "$size" = 16777216 ] && [ $((heap * 100)) -gt $((size * 201)) ]; then
-        bad "pipe $size: heap $heap is over 2.01x (an empty buffer twice the pipe's size)"
+    if [ "$size" = 16777216 ] && [ $((heap * 100)) -gt $((size * 101)) ]; then
+        bad "pipe $size: heap $heap is over 1.01x (the sizes it passed through were kept)"
+        continue
+    fi
+    if [ "$size" = 16777217 ] && [ "$heap" -gt $((33554432 + 8)) ]; then
+        bad "pipe $size: heap $heap is over its final capacity 2^25 + 8 (the sizes it passed through were kept)"
         continue
     fi
     echo "  ok: pipe $size: read to end of file, heap $heap"
