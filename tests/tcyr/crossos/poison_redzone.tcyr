@@ -5,11 +5,14 @@
 # forks, and `lib/freelist.cyr` is ONE shared file across targets — which is precisely the
 # shape that rots silently. CLAUDE.md's rule, learned from the macOS port rotting for ~9
 # minors behind a green CI check: a feature that COMPILES on five targets is not a feature
-# that RUNS on them. The release gate's cross-OS leg executes the `crossos/` directory and
-# nothing else, so a poison test in `memory/` would never once run on ecb, ach, cass or pi.
+# that RUNS on them. When this was written the release gate's cross-OS leg executed the
+# `crossos/` directory and nothing else, so a poison test in `memory/` never once ran on ecb,
+# ach, cass or pi; since 6.7.14 the leg runs the whole corpus on all four, and `crossos/` is the
+# subset `CYRIUS_CROSS_OS_FULL=0` runs.
 #
 # ⚠ This asserts the DEFAULT (poison OFF) behaviour plus the runtime-enabled path, because a
-# .tcyr is compiled without CYRIUS_POISON (under it, the default asserted is ON). The compile-time predefine itself is covered by
+# .tcyr is compiled without CYRIUS_POISON (under it, the default asserted is ON). The
+# compile-time predefine itself is covered by
 # tests/gates/memory/poison_mode_observable.sh on the build host; what has to hold everywhere
 # is that the allocator's redzone arithmetic and quarantine are correct on each target's
 # pointer/mmap behaviour.
