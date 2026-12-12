@@ -1,0 +1,167 @@
+# env_value_round_trip.tcyr — CROSS-HOST, 6.7.19: a value a parent sets for a child is the value the
+# child's `getenv` answers, on every target.
+#
+# ⛔ WHY. On Windows `getenv` (lib/io.cyr) read through GetEnvironmentVariableA into a fixed
+# 4,096-byte buffer and took the call's answer, the characters it WROTE, as the length: 0 for a set
+# and empty variable, which it answered as "not set", and a value of 4,096 bytes or more was refused
+# as unset too (issues/2026-12-09-pe-getenv-reads-an-empty-value-as-unset.md, filed by bhava's port).
+# Linux answers "" for the first and the whole value for the second. `_getenv_win` now asks the size
+# first (0 only for a name that is not set) and reads into a buffer of that size. On Linux and macOS
+# this file is the PREMISE (the kernel hands the child the bytes); wine and cass are the legs that
+# test the Windows reader.
+#
+# THE MECHANISM: the test spawns ITSELF. A child is told which case it is by a marker argument,
+# `--envq=<k>`; it reads `EVQ_V` and exits 77 when the value is the case's (`_evq_want`, the same
+# list in parent and child), 31 when getenv answered "not set" for a value, 32 a value of another
+# length, 33 the same length but other bytes, 34 a value for a name that was not set. 77 is no code a
+# failed spawn gives (-1 on Windows, 127 an exec failure). The parent hands each child an
+# environment holding `EVQ_V=<value>` (none for the unset case) and `EVQ_PAD=1`.
+#
+# ROWS
+#   E   exec_env, one child per case: an empty value, values of 4,095, 4,096 and 20,000 bytes, and
+#       a name that is not set.
+#   U   (every target) a name that is not set reads as 0 in this process too.
+#
+# MEASURED (6.7.19): 6 / 6 on x86_64 Linux. Under wine before the fix: the empty value (child exit
+# 31) and the 4,096- and 20,000-byte values (31) failed.
+# qemu-aarch64 cannot run it: a child it execve's is an aarch64 binary the host cannot run without
+# binfmt (tool_spawn_roundtrip.tcyr fails the same way there) — pi is the leg. cx and agnos spawn
+# nothing: U alone.
+# CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/tagged.cyr"
+include "lib/process.cyr"
+
+var EVQ_OK = 77;
+var EVQ_NCASES = 5;
+
+# `n` bytes of `x`, NUL-terminated.
+fn _evq_run_of_x(n): i64 {
+    var s = alloc(n + 1);
+    var i = 0;
+    while (i < n) { store8(s + i, 120); i = i + 1; }
+    store8(s + n, 0);
+    return s;
+}
+
+# The value case `k` sets for EVQ_V, or 0 for the case that leaves it unset.
+fn _evq_sent(k): i64 {
+    if (k == 0) { return ""; }
+    if (k == 1) { return _evq_run_of_x(4095); }
+    if (k == 2) { return _evq_run_of_x(4096); }
+    if (k == 3) { return _evq_run_of_x(20000); }
+    return 0;
+}
+
+# The value the child must read for case `k` (0: not set).
+fn _evq_want(k): i64 {
+    return _evq_sent(k);
+}
+
+# What case `k` is, for a row's message.
+fn _evq_label(k): i64 {
+    if (k == 0) { return "a set and empty value reads as \"\", not as unset"; }
+    if (k == 1) { return "a 4,095-byte value reads whole"; }
+    if (k == 2) { return "a 4,096-byte value reads whole (it was refused as unset)"; }
+    if (k == 3) { return "a 20,000-byte value reads whole"; }
+    return "a name that is not set reads as 0";
+}
+
+# The decimal number at `p` (digits only).
+fn _evq_dec(p): i64 {
+    var v = 0;
+    var i = 0;
+    while (load8(p + i) >= 48 && load8(p + i) <= 57) {
+        v = v * 10 + load8(p + i) - 48;
+        i = i + 1;
+    }
+    return v;
+}
+
+# `a` + `b` as one cstr.
+fn _evq_cat(a, b): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, a);
+    str_builder_add_cstr(sb, b);
+    return str_data(str_builder_build(sb));
+}
+
+# `a` + the decimal `k` as one cstr.
+fn _evq_catn(a, k): i64 {
+    return _evq_cat(a, str_data(str_from_int(k)));
+}
+
+# The child: compare EVQ_V with case k's value.
+fn _evq_child(): i64 {
+    var m = argv(1);
+    var pre = "--envq=";
+    var i = 0;
+    while (i < 7) {
+        if (load8(m + i) != load8(pre + i)) { return 30; }
+        i = i + 1;
+    }
+    var k = _evq_dec(m + 7);
+    var want = _evq_want(k);
+    var v = getenv("EVQ_V");
+    if (want == 0) {
+        if (v != 0) { return 34; }
+        return EVQ_OK;
+    }
+    if (v == 0) { return 31; }
+    if (strlen(v) != strlen(want)) { return 32; }
+    if (memeq(v, want, strlen(want)) != 1) { return 33; }
+    return EVQ_OK;
+}
+
+# argv for case k: this program and its marker.
+fn _evq_argv(a0, k): i64 {
+    var v = vec_new();
+    vec_push(v, a0);
+    vec_push(v, _evq_catn("--envq=", k));
+    return v;
+}
+
+# The environment for case k: `EVQ_V=<value>` (none when the case leaves it unset) and `EVQ_PAD=1`.
+fn _evq_env(k): i64 {
+    var v = vec_new();
+    var s = _evq_sent(k);
+    if (s != 0) { vec_push(v, _evq_cat("EVQ_V=", s)); }
+    vec_push(v, "EVQ_PAD=1");
+    return v;
+}
+
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+# E: exec_env, one child per case.
+fn _evq_e(a0): i64 {
+    test_group("E: exec_env — the child reads the value it was given");
+    var k = 0;
+    while (k < EVQ_NCASES) {
+        assert_eq(exec_env(_evq_argv(a0, k), _evq_env(k)), EVQ_OK, _evq_cat("E exec_env: ", _evq_label(k)));
+        k = k + 1;
+    }
+    return 0;
+}
+#endif
+#endif
+
+alloc_init();
+args_init();
+# Run with no arguments it is the parent; with any, a child.
+if (argc() > 1) { sys_exit(_evq_child()); }
+test_group("U: a name that is not set");
+assert_eq(getenv("EVQ_DEFINITELY_UNSET_7Q"), 0, "U getenv of a name that is not set is 0");
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+_evq_e(argv(0));
+#endif
+#endif
+var r = assert_summary();

@@ -10062,7 +10062,10 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
 -1/-2/-3/-4 contract.
 
 **Environment**
-- `getenv(name)` → pointer to a heap copy of the value, or 0. The environment is read once and
+- `getenv(name)` → pointer to a heap copy of the value, or 0 when `name` is not set. A set and
+  empty variable answers `""` (a pointer to a NUL) on every target, and a value is read whole
+  whatever its length (6.7.19: on Windows the empty value answered 0, as an unset name does, and
+  a value of 4,096 bytes or more was refused as unset). The environment is read once and
   kept for the life of the process, off the heap: `alloc_reset()` does not disturb it (6.7.19;
   cx, which has no mapping, keeps it on its heap and reads it again after a reset).
 - `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
