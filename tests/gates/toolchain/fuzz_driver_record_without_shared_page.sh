@@ -45,6 +45,12 @@
 #   M5 _fz_wait's agnos arm removed (the POSIX wait on every target) -> RED 1: A1 (4 of 4 harnesses
 #      "'sys_waitpid' expects 1 argument, got 3")
 #
+# UNDER bash -eo pipefail (GitHub's `run:` shell) every failure path reaches its FAIL verdict: the
+# cx compiler's and cxvm's builds are `|| true` (their `[ -s ]` check names a refusal), the D2 copy's
+# sed is `|| true` (its grep row names a missing harness), and A1's first-error line is one awk (a
+# compile that died with an empty, or notes-only, stderr made `grep -v | sed` fail the assignment).
+# Each stopped the gate with no verdict until the 6.7.19 review; gates_verdict_under_pipefail.sh lists it.
+#
 # COMPILERS. CC=${CYCC:-build/cycc} builds the native legs and — unless CYCC_CX is set — the cx
 # compiler from THIS tree's src/main_cx.cyr, and cxvm from programs/cxvm.cyr (CXVM overrides it).
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
@@ -68,16 +74,16 @@ if [ -n "$CYCC_CX" ]; then
     CX=$CYCC_CX
 else
     CX=$T/cycc_cx
-    "$CC" < src/main_cx.cyr > "$CX" 2> "$T/eb"; chmod +x "$CX"
-    [ -s "$CX" ] || { echo "FAIL: $G — cannot build the cx compiler from src/main_cx.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
+    "$CC" < src/main_cx.cyr > "$CX" 2> "$T/eb" || true; chmod +x "$CX" 2>/dev/null || true
+    [ -s "$CX" ] || { sed -n '1,3s/^/    /p' "$T/eb" || true; echo "FAIL: $G — cannot build the cx compiler from src/main_cx.cyr"; exit 1; }
 fi
 if [ -n "$CXVM" ]; then
     [ -x "$CXVM" ] || { echo "FAIL: $G — CXVM=$CXVM is not executable"; exit 1; }
     VM=$CXVM
 else
     VM=$T/cxvm
-    "$CC" < programs/cxvm.cyr > "$VM" 2> "$T/eb"; chmod +x "$VM"
-    [ -s "$VM" ] || { echo "FAIL: $G — cannot build cxvm from programs/cxvm.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
+    "$CC" < programs/cxvm.cyr > "$VM" 2> "$T/eb" || true; chmod +x "$VM" 2>/dev/null || true
+    [ -s "$VM" ] || { sed -n '1,3s/^/    /p' "$T/eb" || true; echo "FAIL: $G — cannot build cxvm from programs/cxvm.cyr"; exit 1; }
 fi
 
 pass=0
@@ -127,7 +133,7 @@ var _ec = fz_run("fault", 10, &_c);
 sys_exit(_ec);
 EOF
 } > "$T/fault.cyr"
-sed 's/fz_run("memmove fuzz", 20000,/fz_run("memmove fuzz", 300,/' fuzz/string_memmove.fcyr > "$T/mm.cyr"
+sed 's/fz_run("memmove fuzz", 20000,/fz_run("memmove fuzz", 300,/' fuzz/string_memmove.fcyr > "$T/mm.cyr" || true
 
 # build LEG NAME — compile $T/NAME.cyr for LEG (native / cx) into $T/NAME.<leg>; 1 when it did not build.
 build() {
@@ -205,7 +211,7 @@ for h in $(find fuzz -name '*.fcyr' | sort); do
     grep -q '^include "fuzz/fz_driver.cyr"' "$h" || continue
     AN=$((AN + 1))
     CYRIUS_TARGET_AGNOS=1 "$CC" < "$h" > "$T/a.bin" 2> "$T/a.err" && [ -s "$T/a.bin" ] \
-        || { AF=$((AF + 1)); AW="$AW $h: $(grep -v '^note' "$T/a.err" | sed -n 1p);"; }
+        || { AF=$((AF + 1)); AW="$AW $h: $(awk '!/^note/ { print; f = 1; exit } END { if (!f) print "(no error line on stderr)" }' "$T/a.err");"; }
 done
 if [ "$AN" -lt 4 ]; then bad "A1: $AN harnesses include fuzz/fz_driver.cyr (floor 4) — moved or renamed?"
 elif [ "$AF" = 0 ]; then ok "A1: $AN of $AN driver harnesses compile for agnos"

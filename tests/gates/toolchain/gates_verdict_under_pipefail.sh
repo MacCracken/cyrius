@@ -129,6 +129,12 @@
 #     verdict to this gate: STOPPED at rc 0), and tls_sigil_include_warning_free.sh lost the `|| true`
 #     on axis 2's build (a RED compiler stopped it with no FAIL verdict); the net lane's text is back.
 #     fmt_continuation_contract.sh is in NOPIPE too: its `printf "$out" | grep -q` reads are file reads now.
+#   * fuzz_driver_record_without_shared_page.sh (6.7.19, new; met by the tidy lane's review) — its PASSING
+#     path was pipefail-clean, its failure paths were not: a refused build of the cx compiler or cxvm
+#     (`"$CC" < … > "$CX" 2> …; chmod …`) ended it under `-e` before the `[ -s ]` row naming the refusal
+#     (rc 1, NO output), and A1's first-error line `$(grep -v '^note' err | sed -n 1p)` failed the
+#     assignment when an agnos compile died with an empty or notes-only stderr (rc 1, no verdict). The
+#     builds are `|| true`, the line is one awk; listed so it stays so.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -183,6 +189,11 @@
 # 6.7.19 (wave 2): the five above at their pre-fix text, and mutex_single_owner / freelist_agnos_mmap at
 # their merged text (5732d8515), run in a scratch root -> RED here, each STOPPED with its rc (1 / 1 / 1 /
 # 42 / 1, and 0 with an `OK` last line for the two).
+# 6.7.19 (tidy review): fuzz_driver_record_without_shared_page.sh at its pre-fix text, run directly
+# as `bash -eo pipefail <gate>` with CYCC a stand-in that refuses every build -> rc 1 and NO output, and
+# with CYCC a wrapper that dies silently (exit 139) for CYRIUS_TARGET_AGNOS -> rc 1, last line `A1 — the
+# harnesses compile for agnos:`; the fixed text reaches `FAIL: fuzz_driver_record_without_shared_page`
+# on both (a red gate's own verdict; axis 2 reads its passing path).
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -250,7 +261,8 @@ tests/gates/concurrency/thread_join_single_load.sh
 tests/gates/toolchain/fmt_continuation_contract.sh
 tests/gates/diagnostics/dead_static_hint_every_backend.sh
 tests/gates/diagnostics/truncated_input_terminates.sh
-tests/gates/codegen/simd_param_inline.sh"
+tests/gates/codegen/simd_param_inline.sh
+tests/gates/toolchain/fuzz_driver_record_without_shared_page.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
