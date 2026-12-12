@@ -4676,7 +4676,8 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
 
 A **nested `#derive`d struct** decodes in both decoders: the scanner decodes the object through
 the inner struct's own `T_from_json_str` and copies it in place, as the pairs form does. A nested
-value that is not an object (`null`, a number, a string) leaves the field 0, and a field typed with
+value that is not an object (`null`, a number, a string, an array) leaves the field 0 in both
+decoders (6.7.19: the pairs form decoded an array of objects' first element), and a field typed with
 a struct no `#derive(Serialize)` / `#derive(Deserialize)` above it registered (an accessors-only
 struct among them) is skipped. The scanner walks every value it does not
 take — that one, an unknown key's — WHOLE, string- and depth-aware, so an object, an array or a
@@ -4691,6 +4692,11 @@ skips the rest of the value, so an object or an array where a number, a `bool` o
 leaves the field 0 (a `Str` or a `cstring`, its text) and its inner keys stay inside it — `{"a":{"q":7,"b":9},"b":4}`
 decodes with `b` 4, as the pairs form reads it. Through 6.7.12 those arms stopped at the value's `{` /
 `[` (a `bool` at the first inner `,`), and the scan read the inner keys as the outer struct's: `b` was 9.
+The pairs form reads every such value as the scanner does (6.7.19): a quoted value is a string, so `"3"`
+in an integer field, `"1.5"` in an `f64` and `"true"` in a `bool` read 0, 0.0 and false in both decoders,
+and an integer field takes a number's integer prefix (`1.5` and `1e3` read 1). Through 6.7.18 the pairs form
+read a quoted value as the bare one, and read an integer by skipping every byte that is not a digit (`1.5`
+gave 15, `1e3` 13, `{"a":1}` 1).
 
 A TAB, LF or CR before or after a key's `:` is whitespace to the scanner, as a space is (6.7.19; RFC 8259
 allows all four there). Through 6.7.18 the scanner skipped only spaces around the `:`, so `"k":\n5` or

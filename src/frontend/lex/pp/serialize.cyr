@@ -303,7 +303,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "_from_json(pairs) {\nvar ptr = alloc(");
     op = op + PP_EMIT_INT(out, op, cumul_off);
     op = op + PP_EMIT_STR(out, op, ");\nvar v = 0;\n");
-    op = PP_DVECS_PAIRS_VARS(S, out, op, field_count);
+    op = PP_DPAIRS_VARS(S, out, op, field_count);
     fi = 0;
     while (fi < field_count) {
         op = op + PP_EMIT_STR(out, op, "v = bayan_json_get_by_str(pairs, str_from(\"");   # 6.7.17: bayan 1.11.0 deprecates the bare name (the same answer). CHANGELOG [6.7.17]
@@ -313,9 +313,10 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
             # Typed field: Str / primitive integer / nested struct.
             var fj_str = 0;
             if (load8(S + 0x1FE000 + fi * 32) == 83) { if (load8(S + 0x1FE000 + fi * 32 + 1) == 116) { if (load8(S + 0x1FE000 + fi * 32 + 2) == 114) { if (load8(S + 0x1FE000 + fi * 32 + 3) == 0) { fj_str = 1; } } } }
-            # v5.9.35: a builtin integer field takes the str_to_int + storeW path (before, every
+            # v5.9.35: a builtin integer field takes the integer path + storeW (before, every
             # non-Str typed field was taken for a nested struct: `i64_from_json` undefined). The
             # store truncates to the field's width. PP_DFIELD_INT, as Serialize (6.7.10: u8..u32).
+            # 6.7.19: the scanner's reading, PP_DPAIRS_INT (it was str_to_int(v)).
             var fj_prim = PP_DFIELD_INT(S, fi);
             # v6.3.40 — an f64 field (6.7.10 an f32 one, narrowed): `v` is a Str (bayan_json_get_by_str),
             # parsed from str_data(v) (PP_DFLT_PAIRS).
@@ -365,28 +366,27 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
                         op = PP_DNULL_PAIRS(out, op, load64(S + 0x200000 + fi * 8), "str_json_unescape",
                           "str_from_buf");
                     } else { if (fj_prim > 0) {
-                            op = op + PP_EMIT_STR(out, op, "if (v != 0) { store");
-                            op = op + PP_EMIT_INT(out, op, fj_prim);
-                            op = op + PP_EMIT_STR(out, op, "(ptr + ");
-                            op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
-                            op = op + PP_EMIT_STR(out, op, ", str_to_int(v)); }\n");
+                            op = PP_DPAIRS_INT(out, op, fj_prim, load64(S + 0x200000 + fi * 8));
                         } elif (_pp_is_bool_ty(S + 0x1FE000 + fi * 32) == 1) {
                             op = PP_DBOOL_PAIRS(out, op, load64(S + 0x200000 + fi * 8));   # 6.7.3
                         } elif (PP_DFIELD_CSTR(S, fi) == 1) {
                             op = PP_DCSTR_PAIRS(out, op, load64(S + 0x200000 + fi * 8));   # 6.7.10
                         } else {
-                            op = op + PP_EMIT_STR(out, op, "if (v != 0) {\nvar np = ");
+                            # A nested struct decodes only from an object, as the scanner's arm
+                            # (PP_DNEST_SCAN): bayan_json_parse starts at the FIRST `{` anywhere in
+                            # `v`, so `[{"x":1}]` decoded its first element and a string holding an
+                            # object decoded it. 6.7.19's a6, CHANGELOG [6.7.19]
+                            op = PP_DPAIRS_Q(out, op);
+                            op = op + PP_EMIT_STR(out, op, "if (load8(_q) == 123) {\nvar np = ");
                             op = op + PP_EMIT_STR(out, op, S + 0x1FE000 + fi * 32);
                             op = op + PP_EMIT_STR(out, op, "_from_json(bayan_json_parse(v));\nmemcpy(ptr + ");
                             op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
                             op = op + PP_EMIT_STR(out, op, ", np, ");
                             op = op + PP_EMIT_INT(out, op, PP_DERIVE_TSZ(S + 0x1FE000 + fi * 32));
-                            op = op + PP_EMIT_STR(out, op, ");\n}\n");
+                            op = op + PP_EMIT_STR(out, op, ");\n} }\n");
                         } } } }
         } else {
-            op = op + PP_EMIT_STR(out, op, "if (v != 0) { store64(ptr + ");
-            op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
-            op = op + PP_EMIT_STR(out, op, ", str_to_int(v)); }\n");
+            op = PP_DPAIRS_INT(out, op, 64, load64(S + 0x200000 + fi * 8));
         }
         fi = fi + 1;
     }
@@ -685,17 +685,30 @@ fn PP_DVECS_PAIRS(S, out, op, fi): i64 {
     op = op + PP_EMIT_STR(out, op, ", vec_new()); }\n");
     return op;
 }
-# The pairs form's `json` / `_p`, for PP_DVECS_PAIRS: declared only when a field is a `Vec<#derive struct>`.
-fn PP_DVECS_PAIRS_VARS(S, out, op, field_count): i64 {
+# The pairs form's scratch, each declared only when a field needs it: `json` / `_p` for PP_DVECS_PAIRS (a
+# `Vec<#derive struct>` field), `_q` for PP_DPAIRS_Q (a field PP_DPAIRS_NEEDQ names).
+fn PP_DPAIRS_VARS(S, out, op, field_count): i64 {
+    var vs = 0;
+    var q = 0;
     var i = 0;
     while (i < field_count) {
-        if (_pp_vec_elem(S, S + 0x1FE000 + i * 32) == 300) {
-            op = op + PP_EMIT_STR(out, op, "var json = 0;\nvar _p = 0;\n");
-            return op;
-        }
+        if (_pp_vec_elem(S, S + 0x1FE000 + i * 32) == 300) { vs = 1; }
+        if (PP_DPAIRS_NEEDQ(S, i) == 1) { q = 1; }
         i = i + 1;
     }
+    if (vs == 1) { op = op + PP_EMIT_STR(out, op, "var json = 0;\nvar _p = 0;\n"); }
+    if (q == 1) { op = op + PP_EMIT_STR(out, op, "var _q = 0;\n"); }
     return op;
+}
+# 1 when field `fi`'s pairs arm reads through `_q`: an untyped, builtin integer, f64 / f32, bool or nested
+# struct field — any but a `Str`, a `cstring` and a `Vec`.
+fn PP_DPAIRS_NEEDQ(S, fi): i64 {
+    var t = S + 0x1FE000 + fi * 32;
+    if (load8(t) == 0) { return 1; }
+    if ((load64(t) & 0xFFFFFFFF) == 0x00727453) { return 0; }   # "Str\0"
+    if (PP_DFIELD_CSTR(S, fi) == 1) { return 0; }
+    if (_pp_vec_ok(_pp_vec_elem(S, t)) == 1) { return 0; }
+    return 1;
 }
 # The LAST `#derive` registration of the name at `tn` (NUL-terminated) this run, 1-based; 0 = none.
 fn PP_DERIVE_LAST(tn): i64 {

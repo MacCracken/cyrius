@@ -100,9 +100,33 @@ fn PP_DFLT_STORE(out, op, fk, off, src): i64 {
     return op;
 }
 fn PP_DFLT_PAIRS(out, op, fk, off): i64 {
-    op = op + PP_EMIT_STR(out, op, "if (v != 0) { ");
-    op = PP_DFLT_STORE(out, op, fk, off, "bayan_f64_from_json(str_data(v))");
+    op = PP_DPAIRS_Q(out, op);
+    op = PP_DFLT_STORE(out, op, fk, off, "bayan_f64_from_json(_q)");
     op = op + PP_EMIT_STR(out, op, " }\n");
+    return op;
+}
+# ⛔ 6.7.19 — THE PAIRS FORM READS A SCALAR AS THE SCANNER DOES (6.7.19's a6: the two decoders agree). `v` is
+# bayan's Str over the value's source bytes, a quoted value WITHOUT its quotes; the arms read str_data(v), so a
+# quoted value read as the bare one (`"3"` into an integer 3, `"1.5"` into an f64 1.5, `"true"` into a bool
+# true) where the scanner, at the `"`, reads 0 — the guide's rule (a scalar takes what its type can take, a
+# string where a number or a bool was expected leaves it 0). `_q` is the value's first byte as the scanner
+# sees it: the opening `"` of a quoted value (the byte before str_data(v), PP_DNULL_PAIRS's peek), else
+# str_data(v). Opens `if (v != 0) {`; the arm closes it.
+fn PP_DPAIRS_Q(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "if (v != 0) { _q = str_data(v); if (load8(_q - 1) == 34) { _q = _q - 1; } ");
+    return op;
+}
+# An integer field of width `w` (64 for an untyped one): the scanner's `-`? digits at `_q`, through atoi (it
+# stops at the first non-digit, as the scanner does). It was str_to_int(v), which skips EVERY non-digit:
+# `1.5` read 15, `1e3` 13, `-1.5E-2` -152 (104 in an i8), an object `{"a":1}` 1 and `[2]` 2, where the scanner
+# reads 1, 1, -1, 0 and 0. CHANGELOG [6.7.19]
+fn PP_DPAIRS_INT(out, op, w, off): i64 {
+    op = PP_DPAIRS_Q(out, op);
+    op = op + PP_EMIT_STR(out, op, "store");
+    op = op + PP_EMIT_INT(out, op, w);
+    op = op + PP_EMIT_STR(out, op, "(ptr + ");
+    op = op + PP_EMIT_INT(out, op, off);
+    op = op + PP_EMIT_STR(out, op, ", atoi(_q)); }\n");
     return op;
 }
 # The scanner captures the numeric token (digits, sign, '.', exponent) at _p, then parses it.
@@ -121,10 +145,10 @@ fn PP_DFLT_SCAN(out, op, fk, off): i64 {
 # A u8/u16/u32/f32 field (6.7.10) is the bare `loadW`, zero-extended as `p.x` reads it.
 # CHANGELOG [6.6.7] [6.7.10]
 # 6.7.3 (B2) — a `bool` field (its type-name slot holds "bool\0"). Serialize writes JSON `true` /
-# `false`; Deserialize stores 1 for `true` and 0 for any other value (the codecs' lenient
-# precedent: an integer field takes str_to_int of whatever is there), a missing key leaving the
-# field as allocated; the accessors are typed — the getter `: bool` (`!= 0`, so a raw store64 of
-# another pattern still reads 0 / 1) and the setter's `v: bool`, checked like any bool parameter.
+# `false`; Deserialize stores 1 for `true` and 0 for any other value (6.7.19: a quoted "true" too, in
+# both decoders), a missing key leaving the field as allocated; the accessors are typed — the getter
+# `: bool` (`!= 0`, so a raw store64 of another pattern still reads 0 / 1) and the setter's `v: bool`,
+# checked like any bool parameter.
 fn _pp_is_bool_ty(t): i64 {
     if (load8(t) != 98) { return 0; }
     if (load8(t + 1) != 111) { return 0; }
@@ -139,10 +163,13 @@ fn PP_DBOOL_SER(out, op, off): i64 {
     op = op + PP_EMIT_STR(out, op, ") != 0) { str_builder_add_cstr(sb, \"true\"); } else { str_builder_add_cstr(sb, \"false\"); }\n");
     return op;
 }
+# 6.7.19: `true` at `_q` (PP_DPAIRS_Q), as the scanner tests it — a quoted "true" is a string, 0 (it read
+# true). CHANGELOG [6.7.19]
 fn PP_DBOOL_PAIRS(out, op, off): i64 {
-    op = op + PP_EMIT_STR(out, op, "if (v != 0) { store64(ptr + ");
+    op = PP_DPAIRS_Q(out, op);
+    op = op + PP_EMIT_STR(out, op, "store64(ptr + ");
     op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", str_eq_cstr(v, \"true\")); }\n");
+    op = op + PP_EMIT_STR(out, op, ", memeq(_q, \"true\", 4)); }\n");
     return op;
 }
 # 6.7.13: any other value stores 0 and is left where it starts — the arm's closing `_cy_json_skipval`

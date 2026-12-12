@@ -21,6 +21,22 @@
 # (issues/2026-12-11-derive-str-field-holding-a-number-decodes-differently-in-the-two-decoders.md; its repro is
 # the second block below, verbatim but for its exit).
 #
+# Met building the differential (6.7.19's a6, the guide's rule for a value of another kind): the pairs form read
+# a QUOTED value as the bare one (`"3"` into an integer 3, `"1.5"` into an f64 1.5, `"true"` into a bool true),
+# read an integer through str_to_int, which skips every non-digit (`1.5` 15, `1e3` 13, `-1.5E-2` -152 — 104 in
+# an i8 —, `{"a":1}` 1, `[2]` 2), and decoded a nested struct from the first `{` anywhere in its value (an array
+# of objects gave its first element). The scanner reads 0 for a string where a number or a bool was expected,
+# an integer field the number's integer prefix, a nested struct only from an object; the pairs form now reads
+# each value from its first byte as the scanner sees it (the opening `"` of a quoted value).
+#
+# Mutations (2026-12-11; a scratch copy of the tree, its compiler rebuilt with the one change; RED rows here / in
+# the derive bucket): M1 the pairs Vec<struct> arm back to `vec_new()` 34 (derive_vec_struct.tcyr 17); M2a the
+# scanner's Str text arm dropped 15 (derive_str_deserialize.tcyr 8); M2b the pairs Str text back through
+# str_json_unescape 3 (2); M2c the cstring text back through str_json_unescape_cstr in both decoders 0 — they
+# agree on the wrong text — (derive_serialize_cstring.tcyr 4); M3a integers back to str_to_int(v) 21
+# (derive_scalar_field_shape.tcyr 8); M3b f64 / f32 back to str_data(v) 7 (3); M3c bool back to
+# str_eq_cstr(v, "true") 3 (1); M3d the nested arm's `{` guard dropped 3 (derive_nested_scanner.tcyr 1).
+#
 # ⭐ WHY THIS FILE IS IN crossos/: the decoders are code the preprocessor emits into the program, the same on every
 # target, but what they run on (bayan's parse, the Str and byte walks, the f64 parser) is each target's; the
 # release gate's cross-OS leg runs this directory on ecb / ach / cass / pi.
@@ -279,6 +295,12 @@ both("{\"inn\":\"{\\\"x\\\":1}\",\"u\":1,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w
 # numbers in other spellings: -0, the i64 extremes, exponents, a negative zero f64; a bool of 1 and of null
 both("{\"inn\":{\"x\":0,\"y\":0},\"u\":-0,\"i\":9223372036854775807,\"n8\":-128,\"k16\":32767,\"w8\":0,\"w16\":65535,\"w32\":4294967295,\"f\":-1.5E-2,\"g\":3e2,\"b\":1,\"s\":\"\",\"c\":\"\",\"vi\":[-9223372036854775807,0],\"vf\":[1E+2,-0.0,2.5e-3],\"ve\":[]}");
 both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":null,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[]}");
+# a value of another kind in every scalar field: objects, arrays, quoted numbers, a quoted "true", a nested array
+both("{\"inn\":[{\"x\":1,\"y\":2}],\"u\":{\"a\":1},\"i\":[2],\"n8\":\"3\",\"k16\":\"-4\",\"w8\":{\"w\":5},\"w16\":[6],\"w32\":\"7\",\"f\":\"1.5\",\"g\":\"2.5\",\"b\":\"true\",\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[]}");
+# numbers with a fraction or an exponent in the integer fields; a quoted "nan" / "-inf" in the float fields
+both("{\"inn\":{\"x\":2.9,\"y\":1e3},\"u\":1.5,\"i\":1e3,\"n8\":-1.5E-2,\"k16\":2.9,\"w8\":3e1,\"w16\":0.5,\"w32\":7E+2,\"f\":\"nan\",\"g\":\"-inf\",\"b\":true,\"s\":\"\",\"c\":\"\",\"vi\":[1.5,2e1],\"vf\":[],\"ve\":[{\"inner\":{\"x\":\"5\",\"y\":1.5},\"id\":\"9\",\"kids\":[{\"a\":2.5,\"s\":3}]}]}");
+# true / false / null where a number or a nested struct was expected; a nested string, a nested array of objects
+both("{\"inn\":\"{\\\"x\\\":1}\",\"u\":true,\"i\":false,\"n8\":null,\"k16\":true,\"w8\":null,\"w16\":false,\"w32\":true,\"f\":true,\"g\":false,\"b\":{\"b\":true},\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[{\"inner\":[{\"x\":1}],\"id\":true}]}");
 # unknown keys holding objects and arrays, the keys in another order
 both("{\"zz\":{\"s\":\"no\",\"ve\":[{\"id\":1}]},\"ve\":[{\"name\":\"w\",\"id\":3,\"zz\":[{\"id\":4}],\"inner\":{\"y\":8,\"x\":7}}],\"vf\":[],\"vi\":[5],\"c\":\"c\",\"s\":\"s\",\"b\":true,\"g\":2.0,\"f\":1.0,\"w32\":3,\"w16\":2,\"w8\":2,\"k16\":2,\"n8\":1,\"i\":3,\"u\":4,\"inn\":{\"y\":1,\"x\":2},\"yy\":[[{\"u\":9}]]}");
 # Vec<struct> elements whose strings hold braces, brackets and escaped quotes
@@ -286,6 +308,16 @@ both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w
 # a long array of structs (64 elements), each holding a kid
 both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[{\"id\":0,\"kids\":[{\"a\":0}]},{\"id\":1,\"kids\":[{\"a\":1}]},{\"id\":2,\"kids\":[{\"a\":2}]},{\"id\":3,\"kids\":[{\"a\":3}]},{\"id\":4,\"kids\":[{\"a\":4}]},{\"id\":5,\"kids\":[{\"a\":5}]},{\"id\":6,\"kids\":[{\"a\":6}]},{\"id\":7,\"kids\":[{\"a\":7}]},{\"id\":8,\"kids\":[{\"a\":8}]},{\"id\":9,\"kids\":[{\"a\":9}]},{\"id\":10,\"kids\":[{\"a\":10}]},{\"id\":11,\"kids\":[{\"a\":11}]},{\"id\":12,\"kids\":[{\"a\":12}]},{\"id\":13,\"kids\":[{\"a\":13}]},{\"id\":14,\"kids\":[{\"a\":14}]},{\"id\":15,\"kids\":[{\"a\":15}]},{\"id\":16,\"kids\":[{\"a\":16}]},{\"id\":17,\"kids\":[{\"a\":17}]},{\"id\":18,\"kids\":[{\"a\":18}]},{\"id\":19,\"kids\":[{\"a\":19}]},{\"id\":20,\"kids\":[{\"a\":20}]},{\"id\":21,\"kids\":[{\"a\":21}]},{\"id\":22,\"kids\":[{\"a\":22}]},{\"id\":23,\"kids\":[{\"a\":23}]},{\"id\":24,\"kids\":[{\"a\":24}]},{\"id\":25,\"kids\":[{\"a\":25}]},{\"id\":26,\"kids\":[{\"a\":26}]},{\"id\":27,\"kids\":[{\"a\":27}]},{\"id\":28,\"kids\":[{\"a\":28}]},{\"id\":29,\"kids\":[{\"a\":29}]},{\"id\":30,\"kids\":[{\"a\":30}]},{\"id\":31,\"kids\":[{\"a\":31}]},{\"id\":32,\"kids\":[{\"a\":32}]},{\"id\":33,\"kids\":[{\"a\":33}]},{\"id\":34,\"kids\":[{\"a\":34}]},{\"id\":35,\"kids\":[{\"a\":35}]},{\"id\":36,\"kids\":[{\"a\":36}]},{\"id\":37,\"kids\":[{\"a\":37}]},{\"id\":38,\"kids\":[{\"a\":38}]},{\"id\":39,\"kids\":[{\"a\":39}]},{\"id\":40,\"kids\":[{\"a\":40}]},{\"id\":41,\"kids\":[{\"a\":41}]},{\"id\":42,\"kids\":[{\"a\":42}]},{\"id\":43,\"kids\":[{\"a\":43}]},{\"id\":44,\"kids\":[{\"a\":44}]},{\"id\":45,\"kids\":[{\"a\":45}]},{\"id\":46,\"kids\":[{\"a\":46}]},{\"id\":47,\"kids\":[{\"a\":47}]},{\"id\":48,\"kids\":[{\"a\":48}]},{\"id\":49,\"kids\":[{\"a\":49}]},{\"id\":50,\"kids\":[{\"a\":50}]},{\"id\":51,\"kids\":[{\"a\":51}]},{\"id\":52,\"kids\":[{\"a\":52}]},{\"id\":53,\"kids\":[{\"a\":53}]},{\"id\":54,\"kids\":[{\"a\":54}]},{\"id\":55,\"kids\":[{\"a\":55}]},{\"id\":56,\"kids\":[{\"a\":56}]},{\"id\":57,\"kids\":[{\"a\":57}]},{\"id\":58,\"kids\":[{\"a\":58}]},{\"id\":59,\"kids\":[{\"a\":59}]},{\"id\":60,\"kids\":[{\"a\":60}]},{\"id\":61,\"kids\":[{\"a\":61}]},{\"id\":62,\"kids\":[{\"a\":62}]},{\"id\":63,\"kids\":[{\"a\":63}]}]}");
 assert_eq(ve_len("{\"ve\":[{\"id\":0},{\"id\":1},{\"id\":2},{\"id\":3},{\"id\":4},{\"id\":5},{\"id\":6},{\"id\":7},{\"id\":8},{\"id\":9},{\"id\":10},{\"id\":11},{\"id\":12},{\"id\":13},{\"id\":14},{\"id\":15},{\"id\":16},{\"id\":17},{\"id\":18},{\"id\":19}]}", 1), 20, "pairs: twenty elements");
+
+# The pairs form's values for a value of another kind, as the scanner's (6.7.18 in each row's name).
+var kd = All_from_json(bayan_json_parse(str_from("{\"inn\":[{\"x\":1,\"y\":2}],\"u\":1.5,\"i\":\"3\",\"n8\":-1.5E-2,\"b\":\"true\",\"f\":\"1.5\",\"w32\":{\"a\":1}}")));
+assert_eq(In_x(kd) * 10 + In_y(kd), 0, "pairs: a nested array of objects leaves inn 0 (6.7.18: 12)");
+assert_eq(All_u(kd), 1, "pairs: 1.5 into an untyped field is 1 (6.7.18: 15)");
+assert_eq(All_i(kd), 0, "pairs: a quoted \"3\" into an i64 is 0 (6.7.18: 3)");
+assert_eq(All_n8(kd), 0 - 1, "pairs: -1.5E-2 into an i8 is -1 (6.7.18: 104)");
+assert_eq(All_b(kd), 0, "pairs: a quoted \"true\" into a bool is false (6.7.18: true)");
+assert_eq(All_f(kd), 0, "pairs: a quoted \"1.5\" into an f64 is 0.0 (6.7.18: 1.5)");
+assert_eq(All_w32(kd), 0, "pairs: an object into a u32 is 0 (6.7.18: 1)");
 
 # The text is the value's bytes as written, a fresh copy: an object holding escapes keeps them (6.7.18: decoded).
 var tdoc = "{\"n\":1,\"s\": {\"k\":\"a\\\"b\\n\", \"j\" : [1, 2]} ,\"m\":2}";
