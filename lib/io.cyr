@@ -805,7 +805,8 @@ fn file_write_all(path, buf, len): i64 {
 # file (4.0x), 2.09x for 1,000,000 bytes (kii's 255 MB inputs cost 517 MB of RSS). Now the
 # first buffer is the size the open fd reports plus one byte, a full buffer reads one byte into
 # a local before it grows, and a buffer this call allocated grows in place on the bump heap
-# (realloc_via), so a pipe that doubles to its end keeps none of the sizes it passed through.
+# (realloc_via) while it fits the heap's current chunk, so a pipe that doubles to its end keeps
+# none of the sizes it passed through (past the chunk's end a growth copies, as any realloc does).
 # (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md) CHANGELOG [6.7.19]
 fn file_read_whole(path, len_out): i64 {
     return file_read_whole_max(path, ALLOC_MAX - 1, len_out);

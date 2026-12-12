@@ -5108,7 +5108,8 @@ is summed. Until 6.7.19 x86 added each adjacent pair of products in a
 SATURATING i16 (`pmaddubsw`), so a pair sum past ±32767 clamped: sixteen
 255 × 127 pairs gave 262136 on x86 and 518160 on aarch64 and cx. The sum is an
 i32 on every target, wrapping past ±2^31 (until 6.7.19 cx returned the whole i64
-sum). `n` is exact everywhere, but the float values are not identical on every
+sum). On x86 the widening needs SSE4.1 (`pmovzxbw` / `pmovsxbw`, as `iv_mul`'s
+32-bit lanes need `pmulld`); the saturating kernel needed only SSSE3. `n` is exact everywhere, but the float values are not identical on every
 target.
 `f64v_fmadd` / `f64v_dot` / `f64v_axpy` round once (`fmla`) on aarch64
 and twice on x86 and cx, while `f32v8_fma` rounds once on x86 and twice on
