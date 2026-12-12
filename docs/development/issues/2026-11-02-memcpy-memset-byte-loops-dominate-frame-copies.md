@@ -5,7 +5,7 @@
 `lib/string.cyr:61` (`memcpy`) and `:72` (`memset`) are still the pure-Cyrius byte loops that replaced the
 `rep movsb` / `rep stosb` asm.
 **Placement:** unpinned — 6.x-line backlog. The user places it. It is related to the
-[`memmove` proposal](../proposals/2026-10-14-memmove.md), which measured the same byte-loop cost and deliberately
+[`memmove` proposal](../proposals/archived/2026-10-14-memmove.md), which measured the same byte-loop cost and deliberately
 left speeding up `memcpy` as "a separate decision". This is that decision, filed.
 **Discovered:** 2026-11-02, ranga 2.3.1's benchmark pass (all 134 Rust benchmarks ported, plus GPU), and the
 mabda native GPU buffer copies it exposed.

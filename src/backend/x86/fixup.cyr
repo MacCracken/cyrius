@@ -1901,10 +1901,13 @@ fn _fx_nameq(np, lit): i64 {
 }
 
 # Derived, not guessed: the intersection of cyrius's stdlib public fns with the full symbol set of
-# a real libc. 11 names, three of which (`getpid`/`getppid`/`gettid`) the filing did not list.
+# a real libc. 12 names, three of which (`getpid`/`getppid`/`gettid`) the filing did not list;
+# `memmove` joined when the stdlib gained it (CHANGELOG [6.7.19]). object_hides_libc_names.sh
+# re-derives the intersection, so a new stdlib fn with a libc name fails the gate until listed.
 fn _fx_libc_reserved(np): i64 {
     if (_fx_nameq(np, "memchr") == 1) { return 1; }
     if (_fx_nameq(np, "memcpy") == 1) { return 1; }
+    if (_fx_nameq(np, "memmove") == 1) { return 1; }
     if (_fx_nameq(np, "memset") == 1) { return 1; }
     if (_fx_nameq(np, "strchr") == 1) { return 1; }
     if (_fx_nameq(np, "strlen") == 1) { return 1; }

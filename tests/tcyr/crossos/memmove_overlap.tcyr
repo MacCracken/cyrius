@@ -1,0 +1,161 @@
+# memmove_overlap.tcyr — memmove (lib/string.cyr, 6.7.19; D2, a4) copies n bytes so that dst[0..n)
+# holds what src[0..n) held, for ANY overlap. Each case is checked against a copy made through a
+# SEPARATE scratch buffer (byte loops, not memcpy), over the whole surrounding span, so a byte
+# written outside dst[0..n) is a failure too, and the returned pointer must be dst.
+#
+# The copy is 8-byte chunks with a byte head (backward, when dst lies inside (src, src + n)) or
+# a byte tail (forward, otherwise), unaligned: the sweep runs lengths 0-33 at eight source
+# alignments and every distance from -9 to 9 plus n - 1, n and n + 3 both ways, so every
+# head / tail split meets every chunk alignment. crossos/ because the unaligned 8-byte
+# loads and stores are a per-target question (x86_64, aarch64, Mach-O arm64, PE, cx).
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+
+alloc_init();
+
+var _mm_buf = alloc(4224);    # the buffer memmove runs in
+var _mm_want = alloc(4224);   # what it must hold afterwards
+var _mm_tmp = alloc(4224);    # the separate scratch copy of the source range
+var _mm_span = 128;           # bytes filled and compared per case
+
+# A pattern no shift in these rows can reproduce by accident (37 is odd, so 256 bytes in a row differ).
+fn _mm_fill(seed): i64 {
+    var k = 0;
+    while (k < _mm_span) {
+        store8(_mm_buf + k, (k * 37 + (k >> 8) * 11 + seed) & 255);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# memmove(buf + dsto, buf + srco, n) against the scratch-buffer copy: 1 when the whole span and the
+# returned pointer are right, else 0.
+fn _mm_case(dsto, srco, n): i64 {
+    _mm_fill(dsto * 7 + srco * 3 + n);
+    var k = 0;
+    while (k < _mm_span) { store8(_mm_want + k, load8(_mm_buf + k)); k = k + 1; }
+    k = 0;
+    while (k < n) { store8(_mm_tmp + k, load8(_mm_buf + srco + k)); k = k + 1; }
+    k = 0;
+    while (k < n) { store8(_mm_want + dsto + k, load8(_mm_tmp + k)); k = k + 1; }
+    var r = memmove(_mm_buf + dsto, _mm_buf + srco, n);
+    if (r != _mm_buf + dsto) { return 0; }
+    k = 0;
+    while (k < _mm_span) {
+        if (load8(_mm_buf + k) != load8(_mm_want + k)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+test_group("memmove: dst > src, overlapping (a shift right)");
+assert_eq(_mm_case(17, 16, 64), 1, "distance 1, n 64");
+assert_eq(_mm_case(23, 16, 64), 1, "distance 7, n 64");
+assert_eq(_mm_case(24, 16, 64), 1, "distance 8, n 64");
+assert_eq(_mm_case(25, 16, 64), 1, "distance 9, n 64");
+assert_eq(_mm_case(79, 16, 64), 1, "distance n - 1, n 64");
+assert_eq(_mm_case(17, 16, 61), 1, "distance 1, n 61 (a 5-byte head)");
+assert_eq(_mm_case(26, 19, 61), 1, "distance 7, n 61, odd offsets");
+assert_eq(_mm_case(76, 16, 61), 1, "distance n - 1, n 61");
+
+test_group("memmove: dst < src, overlapping (a shift left)");
+assert_eq(_mm_case(16, 17, 64), 1, "distance 1, n 64");
+assert_eq(_mm_case(16, 23, 64), 1, "distance 7, n 64");
+assert_eq(_mm_case(16, 24, 64), 1, "distance 8, n 64");
+assert_eq(_mm_case(16, 25, 64), 1, "distance 9, n 64");
+assert_eq(_mm_case(16, 79, 64), 1, "distance n - 1, n 64");
+assert_eq(_mm_case(16, 17, 61), 1, "distance 1, n 61 (a 5-byte tail)");
+assert_eq(_mm_case(19, 26, 61), 1, "distance 7, n 61, odd offsets");
+assert_eq(_mm_case(16, 76, 61), 1, "distance n - 1, n 61");
+
+test_group("memmove: dst == src");
+assert_eq(_mm_case(20, 20, 64), 1, "n 64");
+assert_eq(_mm_case(21, 21, 13), 1, "n 13, odd offset");
+
+test_group("memmove: disjoint ranges, both orders");
+assert_eq(_mm_case(0, 60, 40), 1, "dst below src, apart");
+assert_eq(_mm_case(60, 0, 40), 1, "dst above src, apart");
+assert_eq(_mm_case(40, 0, 40), 1, "dst == src + n (adjacent above)");
+assert_eq(_mm_case(0, 40, 40), 1, "src == dst + n (adjacent below)");
+assert_eq(_mm_case(3, 77, 45), 1, "dst below src, odd offsets");
+assert_eq(_mm_case(77, 3, 45), 1, "dst above src, odd offsets");
+
+test_group("memmove: n = 0 and n < 0 copy nothing and return dst");
+assert_eq(_mm_case(17, 16, 0), 1, "n 0, dst > src");
+assert_eq(_mm_case(16, 17, 0), 1, "n 0, dst < src");
+assert_eq(_mm_case(17, 16, 0 - 1), 1, "n -1, dst > src");
+assert_eq(_mm_case(16, 17, 0 - 8), 1, "n -8, dst < src");
+assert_eq(_mm_case(30, 20, 0 - 9223372036854775807 - 1), 1, "n = i64 min");
+
+test_group("memmove: the returned pointer");
+_mm_fill(5);
+assert_eq(memmove(_mm_buf + 9, _mm_buf + 4, 20), _mm_buf + 9, "backward pass returns dst");
+assert_eq(memmove(_mm_buf + 4, _mm_buf + 9, 20), _mm_buf + 4, "forward pass returns dst");
+assert_eq(memmove(_mm_buf + 4, _mm_buf + 9, 0), _mm_buf + 4, "n 0 returns dst");
+assert_eq(memmove(_mm_buf + 4, _mm_buf + 9, 0 - 3), _mm_buf + 4, "n < 0 returns dst");
+
+# Every length 0-33 at eight source alignments, every distance -9..9 and +-(n - 1), +-n, +-(n + 3):
+# each head / tail split (n mod 8) meets each chunk alignment, overlapped and not, both ways.
+fn _mm_sweep(): i64 {
+    var bad = 0;
+    var n = 0;
+    while (n <= 33) {
+        var base = 0;
+        while (base < 8) {
+            var srco = 40 + base;
+            var d = 0 - 9;
+            while (d <= 9) {
+                if (_mm_case(srco + d, srco, n) == 0) { bad = bad + 1; }
+                d = d + 1;
+            }
+            if (_mm_case(srco + n - 1, srco, n) == 0) { bad = bad + 1; }
+            if (_mm_case(srco - n + 1, srco, n) == 0) { bad = bad + 1; }
+            if (_mm_case(srco + n, srco, n) == 0) { bad = bad + 1; }
+            if (_mm_case(srco - n, srco, n) == 0) { bad = bad + 1; }
+            if (_mm_case(srco + n + 3, srco, n) == 0) { bad = bad + 1; }
+            if (_mm_case(srco - n - 3, srco, n) == 0) { bad = bad + 1; }
+            base = base + 1;
+        }
+        n = n + 1;
+    }
+    return bad;
+}
+test_group("memmove: lengths 0-33, every head / tail split, both directions");
+assert_eq(_mm_sweep(), 0, "cases that differ from the scratch-buffer copy");
+
+test_group("memmove: 4 KiB, the bench's shape");
+_mm_span = 4224;
+assert_eq(_mm_case(65, 64, 4096), 1, "4096 bytes right by 1");
+assert_eq(_mm_case(64, 65, 4096), 1, "4096 bytes left by 1");
+assert_eq(_mm_case(67, 64, 4093), 1, "4093 bytes right by 3");
+assert_eq(_mm_case(64, 67, 4093), 1, "4093 bytes left by 3");
+_mm_span = 128;
+
+# The consumers' shape: open a one-slot gap in an i64 slot array on the stack (a B-tree node
+# insert), then close it again.
+fn _mm_slots(): i64 {
+    var a: i64[16];
+    var k = 0;
+    while (k < 15) { a[k] = 1000 + k; k = k + 1; }
+    memmove(&a + 8, &a, 15 * 8);
+    a[0] = 77;
+    var ok = 1;
+    if (a[0] != 77) { ok = 0; }
+    k = 1;
+    while (k < 16) {
+        if (a[k] != 1000 + k - 1) { ok = 0; }
+        k = k + 1;
+    }
+    memmove(&a, &a + 8, 15 * 8);
+    k = 0;
+    while (k < 15) {
+        if (a[k] != 1000 + k) { ok = 0; }
+        k = k + 1;
+    }
+    return ok;
+}
+test_group("memmove: an i64 slot array on the stack, a gap opened and closed");
+assert_eq(_mm_slots(), 1, "slots shifted right by one, then back");
+
+var r = assert_summary();

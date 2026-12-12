@@ -19,8 +19,9 @@ Memory and string operations on null-terminated C strings.
 | `strlen` | `strlen(s) → len` | Length of null-terminated string |
 | `streq` | `streq(a, b) → 0/1` | Compare two strings for equality |
 | `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes |
-| `memcpy` | `memcpy(dst, src, n)` | Copy n bytes |
-| `memset` | `memset(dst, val, n)` | Fill n bytes with val |
+| `memcpy` | `memcpy(dst, src, n) → dst` | Copy n bytes; the ranges must not overlap |
+| `memmove` | `memmove(dst, src, n) → dst` | Copy n bytes, correct for any overlap (6.7.19) |
+| `memset` | `memset(dst, val, n) → dst` | Fill n bytes with the low byte of val |
 | `memchr` | `memchr(s, c, n) → idx/-1` | Find byte in buffer |
 | `strchr` | `strchr(s, c) → idx/-1` | Find byte in string |
 | `print_num` | `print_num(n)` | Print decimal integer to stdout |

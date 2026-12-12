@@ -111,6 +111,13 @@
 #     (agnos_peer_fake_kernel, rc 137). Each is `x=0; … || x=$?` / `|| true` / a file read where it
 #     lies now, and the four whose last line did not start PASS (an `OK:` or a bare count) print
 #     `PASS:` / `FAIL:` verdicts.
+#   * aggregate_copy_assign_slots.sh, emitelf_obj_scratch_derived.sh, stdlib_alloc_checked_census.sh,
+#     object_mode_non_elf_refused.sh (6.7.19, met running the memmove lane's gates) — a probe run
+#     `"$T/p"; got=$?` whose passing probe exits 42 (rc 42); a build `"$CC" < … ; rc=$?` and five
+#     zero-count `x=$(readelf … | grep -c …)` (rc 1 at axis 1, the PASSING case); an empty allowlist
+#     through `grep -v '^[[:space:]]*$' allow | sort` (the PASSING case, rc 1); a refusal row's build
+#     `env … "$T/$4" …; rc=$?` (rc 1 at the first refusal). Each stopped with no verdict line; each is
+#     `X=0; cmd || X=$?` / `|| true` now, and the RED path's `grep -m2 '^error' | sed` too.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -159,6 +166,8 @@
 # `objdump -p | awk exit`).
 # 6.7.19: the nineteen above at their lane-base text (fd8b0f9f1) -> RED here, each STOPPED with its
 # rc (measured all nineteen at once in a scratch root).
+# 6.7.19: the four 6.7.19 gates at their pre-fix text (the lane base 9bbe2b32f, run directly as
+# `bash -eo pipefail <gate>`) -> rc 42 / 1 / 1 / 1 with no verdict line: axis 2 reads each STOPPED.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -219,7 +228,9 @@ tests/gates/concurrency/mutex_single_owner.sh
 tests/gates/codegen/decode_len_coverage.sh
 tests/gates/codegen/simd_param_inline_reach.sh
 tests/gates/memory/alloc_reset_default_allocator.sh
-tests/gates/memory/freelist_agnos_mmap.sh"
+tests/gates/memory/freelist_agnos_mmap.sh
+tests/gates/codegen/emitelf_obj_scratch_derived.sh
+tests/gates/platform/object_mode_non_elf_refused.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }

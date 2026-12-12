@@ -1754,7 +1754,8 @@ _chk_gate "$ROOT/tests/gates/codegen/simd_intrinsic_operand_slots.sh"
 # C returns a POINTER or NULL — inverted in both directions. samvada's process HUNG inside
 # sd_bus_call_method; the link succeeded, no duplicate-symbol error, and the failure surfaced in a
 # function the cyrius author never called. mabda has hand-carried an `objcopy -L` list for this,
-# and that list is wrong in both directions. Now STV_HIDDEN for the 11 derived names.
+# and that list is wrong in both directions. Now STV_HIDDEN for the 12 derived names (memmove joined
+# in 6.7.19); the gate re-derives the intersection, so the list cannot fall behind lib/.
 _chk_gate "$ROOT/tests/gates/codegen/object_hides_libc_names.sh"
 
 _chk_gate "$ROOT/tests/gates/toolchain/boxed_union_primitives.sh"
@@ -2385,6 +2386,11 @@ _chk_gate "$ROOT/tests/gates/codegen/cx_array_initializer.sh"
 # and what the late replay still runs is named once per declaration — true only there (no warning
 # in a host build, an aarch64 kernel build, or an EFI build with efi_main).
 _chk_gate "$ROOT/tests/gates/platform/kmode_enum_initializer_baked.sh"
+
+# 6.7.19 — memset / memcpy / memmove move 8-byte chunks, every store 8-aligned: an aarch64 `kernel;`
+# image runs them with the MMU off (Device-nGnRnE, where an unaligned access faults) — memset at
+# every dst offset, co-aligned copies — booted under qemu-system-aarch64 (exit 77 without it).
+_chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
 
 # 6.6.13 (M3) — inside a closure, copying a captured struct copies its bytes
 # (tests/tcyr/crossos/closure_capture_struct_copy.tcyr runs the copies on every host). This pins
