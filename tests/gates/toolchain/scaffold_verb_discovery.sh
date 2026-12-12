@@ -39,8 +39,10 @@ if [ ! -x "$CYRIUS" ]; then
     exit 1
 fi
 
-# ── Scaffold once; all axes read the same project.
-( cd "$D" && "$CYRIUS" init vprobe --bin >/dev/null 2>&1 )
+# ── Scaffold once; all axes read the same project. A failed scaffold is axis 0's FAIL rows, so its
+# status is not the gate's: `|| true`, or `bash -eo pipefail` ended the gate here with no output.
+# CHANGELOG [6.7.19]
+( cd "$D" && "$CYRIUS" init vprobe --bin >/dev/null 2>&1 ) || true
 P="$D/vprobe"
 echo "axis 0 — the scaffolder writes all three corpora (and where):"
 for ext in tcyr bcyr fcyr; do
@@ -73,9 +75,9 @@ check "reports a passing harness" "1" "$(printf '%s' "$out" | grep -c 'passed, 0
 # "fix" this axis back to a flat scan.
 echo "axis 4 — a corpus file in a SUBFOLDER is discovered by the bare verb:"
 mkdir -p "$P/tests/unit" "$P/benches/perf" "$P/fuzz/deep"
-cp "$P/tests/vprobe.tcyr" "$P/tests/unit/nested.tcyr"
-cp "$P/tests/vprobe.bcyr" "$P/benches/perf/nested.bcyr"
-cp "$P/tests/vprobe.fcyr" "$P/fuzz/deep/nested.fcyr"
+cp "$P/tests/vprobe.tcyr" "$P/tests/unit/nested.tcyr" || true     # no scaffold: axis 0 is already red
+cp "$P/tests/vprobe.bcyr" "$P/benches/perf/nested.bcyr" || true
+cp "$P/tests/vprobe.fcyr" "$P/fuzz/deep/nested.fcyr" || true
 rm -f "$P/tests/vprobe.bcyr" "$P/tests/vprobe.fcyr"
 out=$(run_verb bench || true)
 check "bench finds benches/perf/nested.bcyr" "1" "$(printf '%s' "$out" | grep -c 'perf/nested.bcyr' || true)"
