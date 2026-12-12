@@ -45,8 +45,11 @@
 #        <proj>/../mono/libs/foo, with no `/./`
 #   R4   [deps.] + [deps..y]: two `error:` lines, `0 deps resolved, 2 errors`, rc 1
 #   R4b  256 refused sections: `0 deps resolved, 256 errors` and rc 1 (the exit-status clamp holds)
-#   R5   `lib sync --dry-run` for stdlib = ["string", "alloc"]: six `  would sync: lib/<f>.cyr` lines,
-#        exactly the files `lib sync` then writes; the dry run writes nothing
+#   R5   `lib sync --dry-run` for stdlib = ["string", "alloc"]: one `  would sync: lib/<f>.cyr` line
+#        per file of the declared set — string.cyr, alloc.cyr and each `<decl>_*.cyr` per-OS peer of
+#        the staged snapshot, DERIVED (6.7.19's lib/alloc_scope.cyr made it seven, and the "six" this
+#        row hard-coded read the new peer as a failure) — exactly the files `lib sync` then writes;
+#        the dry run writes nothing
 #   R2a  the filed repro: `cd link; cyrius test $PWD/tests/sub/x.tcyr` passes (test.cyml's FOO)
 #   R2b  …and the physical, the relative and the `link/./` spellings pass too
 #   R2c  a unit of ANOTHER project (its own test.cyml) is still outside: it gets no FOO, fails
@@ -55,7 +58,7 @@
 #   R7b  the logged ceiling for both spellings is the physical parent, <mono>/libs
 #   R7c  the clone cache reached through a symlink (`<home>/deps/foo/1.0.0 -> elsewhere/1.0.0`):
 #        the cache's git runs get the physical parent `elsewhere` as their ceiling
-#   R6a  `cyrius update` with stdlib = ["string", "alloc"]: lib/ holds exactly the six files
+#   R6a  `cyrius update` with stdlib = ["string", "alloc"]: lib/ holds exactly the files
 #        `lib sync` writes (R5's set), from versions/<pin>/lib
 #   R6b  `cyrius update --full`: lib/ holds every .cyr of the snapshot
 #   R6c  `current` names another installed version whose string.cyr differs: update copies the
@@ -171,16 +174,23 @@ if [ "$rc" -eq 1 ] && grep -q '^0 deps resolved, 256 errors$' "$W/r4b.out"; then
 else bad "R4b (rc=$rc): $(grep resolved "$W/r4b.out")"; fi
 
 # ── R5: lib sync --dry-run names the files ───────────────────────────────────────────────────
+# The declared set is derived from the staged snapshot (`<decl>.cyr` + each `<decl>_*.cyr`, the rule
+# of cbt/commands/lib_sync.cyr's _libsync_wanted), never a quoted count: a new per-OS peer (6.7.19's
+# alloc_scope.cyr) grows it. Floor: string.cyr, alloc.cyr and at least one peer. CHANGELOG [6.7.19]
+( cd "$H/versions/$V" && for f in lib/string.cyr lib/string_*.cyr lib/alloc.cyr lib/alloc_*.cyr; do
+      if [ -f "$f" ]; then echo "$f"; fi; done | sort ) > "$W/r5.want"
+nw=$(wc -l < "$W/r5.want" | tr -d ' ')
 _mkp '"string", "alloc"'
 rc=0; _cy lib sync --dry-run > "$W/r5.out" 2>&1 || rc=$?
-grep '^  would sync: ' "$W/r5.out" | sed 's/^  would sync: //' | sort > "$W/r5.dry"
+{ grep '^  would sync: ' "$W/r5.out" || true; } | sed 's/^  would sync: //' | sort > "$W/r5.dry"
 nolib=1; [ -e "$P/lib" ] && nolib=0
 _cy lib sync > "$W/r5s.out" 2>&1 || bad "R5 setup: lib sync failed: $(tail -2 "$W/r5s.out")"
 ( cd "$P" && find lib -name '*.cyr' | sort ) > "$W/r5.real"
-if [ "$rc" -eq 0 ] && [ "$(wc -l < "$W/r5.dry")" -eq 6 ] && cmp -s "$W/r5.dry" "$W/r5.real" && [ "$nolib" -eq 1 ] \
-   && grep -q '^dry-run: would sync 6 \.cyr files' "$W/r5.out"; then
-    ok "R5 lib sync --dry-run: six 'would sync: lib/<f>.cyr' lines, the files lib sync writes; nothing written"
-else bad "R5 (rc=$rc, lib/ written: $((1-nolib))): $(head -2 "$W/r5.dry" | tr '\n' ' ') vs $(head -2 "$W/r5.real" | tr '\n' ' ')"; fi
+if [ "$nw" -ge 3 ] && grep -qx 'lib/string.cyr' "$W/r5.want" && grep -qx 'lib/alloc.cyr' "$W/r5.want" \
+   && [ "$rc" -eq 0 ] && cmp -s "$W/r5.dry" "$W/r5.want" && cmp -s "$W/r5.dry" "$W/r5.real" && [ "$nolib" -eq 1 ] \
+   && grep -q "^dry-run: would sync $nw \\.cyr files" "$W/r5.out"; then
+    ok "R5 lib sync --dry-run: $nw 'would sync: lib/<f>.cyr' lines (the declared set + its per-OS peers), the files lib sync writes; nothing written"
+else bad "R5 (rc=$rc, lib/ written: $((1-nolib)), want $nw): dry [$(tr '\n' ' ' < "$W/r5.dry")] want [$(tr '\n' ' ' < "$W/r5.want")] real [$(tr '\n' ' ' < "$W/r5.real")]"; fi
 
 # ── R2: a unit under a symlinked working directory keeps its test.cyml ──────────────────────
 T="$W/t2"
@@ -245,7 +255,7 @@ _mkp '"string", "alloc"'
 rc=0; _cy update > "$W/r6a.out" 2>&1 || rc=$?
 ( cd "$P" && find lib -name '*.cyr' | sort ) > "$W/r6a.files"
 if [ "$rc" -eq 0 ] && cmp -s "$W/r6a.files" "$W/r5.real" && grep -qF "synced from $H/versions/$V/lib" "$W/r6a.out"; then
-    ok "R6a update: the six files lib sync writes, from versions/$V/lib"
+    ok "R6a update: the $(wc -l < "$W/r6a.files" | tr -d ' ') files lib sync writes, from versions/$V/lib"
 else bad "R6a (rc=$rc, $(wc -l < "$W/r6a.files") files): $(grep -m1 -E 'synced|updated|error' "$W/r6a.out")"; fi
 rc=0; _cy update --full > "$W/r6b.out" 2>&1 || rc=$?
 nl=$(cd "$P" && find lib -name '*.cyr' | wc -l | tr -d ' '); ns=$(cd "$H/versions/$V" && find lib -name '*.cyr' | wc -l | tr -d ' ')
