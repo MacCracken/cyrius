@@ -6193,8 +6193,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > canonical output and so flagged the 4-step file `--check` passed. Pinned by
 > `tests/gates/toolchain/fmt_continuation_contract.sh` axis 5. Since 6.7.19 a line continuing
 > [string literals joined by `+`](#string-literals-joined-by--6719) at paren depth 0 is canonical
-> one step (+4) past its statement; no other line ending in `+` changes form
-> (`tests/gates/toolchain/cyrfmt_string_continuation.sh` axis 8).
+> one step (+4) past its statement, and `--check`'s hint on such a line names that step; no other
+> line ending in `+` changes form (`tests/gates/toolchain/cyrfmt_string_continuation.sh` axis 8).
 
 > ⚠ **`coverage` does not count the entry point `main`** (v6.6.11). Coverage counts a public
 > fn as covered only when a test NAMES it, and a program's depth-0 `main` is invoked by its own
