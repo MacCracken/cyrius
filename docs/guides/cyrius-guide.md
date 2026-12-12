@@ -4617,9 +4617,12 @@ field as the negative number it holds (v6.6.8; it was zero-extended — `-1` in 
 `#derive(Serialize)` (or `#derive(Deserialize)`: either one gives both directions) on a struct
 generates `T_to_json(p, sb)`, which appends the struct at `p` to a `str_builder` as a JSON object,
 and two decoders that each return a newly `alloc`'d `T` filled from a document: the scanner
-`T_from_json_str(text)` over the JSON text (it zeroes the struct first, so a key the document
-lacks leaves its field 0), and the pairs form `T_from_json(pairs)` over `bayan_json_parse(..)`'s
-result (a missing key leaves the field as allocated). It needs `lib/bayan.cyr` in scope.
+`T_from_json_str(text)` over the JSON text, and the pairs form `T_from_json(pairs)` over
+`bayan_json_parse(..)`'s result. Both zero the struct first, so a key the document lacks leaves its
+field 0 — but a `Vec` field, which the pairs form gives an empty vec. Through 6.7.18 the pairs form
+left a missing key's field as allocated (6.7.19's `alloc_push` scopes made that visible: a reset
+arena hands its old bytes back, and a missing `Str` came back a wild pointer). It needs
+`lib/bayan.cyr` in scope.
 
 ```cyrius
 include "lib/bayan.cyr"

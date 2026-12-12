@@ -146,9 +146,9 @@ fn PP_DFLT_SCAN(out, op, fk, off): i64 {
 # CHANGELOG [6.6.7] [6.7.10]
 # 6.7.3 (B2) — a `bool` field (its type-name slot holds "bool\0"). Serialize writes JSON `true` /
 # `false`; Deserialize stores 1 for `true` and 0 for any other value (6.7.19: a quoted "true" too, in
-# both decoders), a missing key leaving the field as allocated; the accessors are typed — the getter
-# `: bool` (`!= 0`, so a raw store64 of another pattern still reads 0 / 1) and the setter's `v: bool`,
-# checked like any bool parameter.
+# both decoders), a missing key leaving it 0 (6.7.19 in the pairs form: it was left as allocated); the
+# accessors are typed — the getter `: bool` (`!= 0`, so a raw store64 of another pattern still reads
+# 0 / 1) and the setter's `v: bool`, checked like any bool parameter.
 fn _pp_is_bool_ty(t): i64 {
     if (load8(t) != 98) { return 0; }
     if (load8(t + 1) != 111) { return 0; }

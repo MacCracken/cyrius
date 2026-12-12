@@ -3,8 +3,9 @@
 # Before 6.7.3 a bool field fell into the codec's nested-struct arm and emitted calls to
 # `bool_to_json` / `bool_from_json`, which do not exist (an undefined-function refusal). Now
 # Serialize writes JSON `true` / `false`; both decoders store 1 for `true` and 0 for any other
-# value (a missing key leaves the field as allocated); `#derive(accessors)` gives a typed getter
-# `: bool` and a setter `v: bool`. Fields first, middle and last, whitespace and an unknown key.
+# value (a missing key leaves the field 0; 6.7.19 in the pairs form, which left it as allocated);
+# `#derive(accessors)` gives a typed getter `: bool` and a setter `v: bool`. Fields first, middle and
+# last, whitespace and an unknown key.
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"

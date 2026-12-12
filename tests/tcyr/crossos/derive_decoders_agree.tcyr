@@ -5,8 +5,9 @@
 # THE DIFFERENTIAL: one struct holding every field kind the guide lists (untyped, i8, i16, i64, u8, u16, u32, f64,
 # f32, bool, Str, cstring, a nested `#derive`d struct, Vec<i64>, Vec<f64>, Vec<#derive struct>) whose Vec<struct>
 # elements hold a nested struct, a Vec of structs holding a Str and a Vec<i64>, a Str and a cstring; a corpus of
-# valid documents (every key present: the pairs form leaves a missing key "as allocated", the scanner 0) decoded
-# both ways and compared FIELD BY FIELD, deep through the vecs. A row is one field of one document.
+# valid documents decoded both ways and compared FIELD BY FIELD, deep through the vecs. A row is one field of one
+# document. Documents that lack keys are their own rows, at the end (a missing key is 0 in both, a Vec field
+# aside: an empty vec through the pairs form, 0 through the scanner).
 #
 # Through 6.7.18 the pairs form stored an EMPTY vec for a Vec<#derive struct> field whatever the document held
 # (v6.4.x R3: bayan cut an array of objects at its first inner comma; bayan returns the array's whole span since
@@ -69,6 +70,10 @@ fn show(tag, r) {
     println(str_cat(str_from(tag), str_builder_build(sb)));
     return 0;
 }
+
+# The review's scope probe's struct (the missing-key rows at the end).
+#derive(Serialize)
+struct Kp { n; k; }
 
 # The differential's structs.
 #derive(accessors)
@@ -329,5 +334,89 @@ assert_eq(load64(ts + 16) * 10 + load64(tp + 16), 22, "the field after the objec
 var tnul = 0 - 1;
 if (load64(ts + 8) != 0) { tnul = load8(str_data(load64(ts + 8)) + str_len(load64(ts + 8))); }
 assert_eq(tnul, 0, "scanner: the text is NUL-terminated");
+
+# ── a key the document lacks leaves its field 0 in both decoders ──
+# Both zero the struct first (6.7.19: the pairs form left a missing key's field as allocated). Each decode below
+# runs in an alloc_push scope over an arena that was filled with 0xA5 and reset, so alloc() hands back old bytes,
+# as a step loop's reset arena does: a decoder that leaves its struct as allocated reads them (a Str / cstring
+# field a wild pointer). Without the scope alloc() is the bump heap, zeroed, and the rows could not tell.
+fn dirty_scope(): i64 {
+    var al = arena_allocator(1048576);
+    alloc_push(al);
+    var blk = alloc(1000000);
+    if (blk != 0) { memset(blk, 165, 1000000); }
+    reset_via(al);
+    return al;
+}
+# 1 when Vec field `v` holds nothing: the pairs form gives a missing Vec key an empty vec, the scanner 0.
+fn vnone(v): i64 {
+    if (v == 0) { return 1; }
+    if (vec_len(v) == 0) { return 1; }
+    return 0;
+}
+fn miss(d): i64 {
+    _doc = d;
+    dirty_scope();
+    var a = All_from_json_str(d);
+    var b = All_from_json(bayan_json_parse(str_from(d)));
+    alloc_pop();
+    chk(a != 0, "missing keys: the scanner decodes it");
+    chk(b != 0, "missing keys: the pairs form decodes it");
+    if (a == 0 || b == 0) { return 0; }
+    chk(In_x(a) == 0 && In_y(a) == 0 && In_x(b) == 0 && In_y(b) == 0, "missing inn: 0 in both");
+    chk(All_u(a) == 0 && All_u(b) == 0, "missing u (untyped): 0 in both");
+    chk(All_i(a) == 0 && All_i(b) == 0, "missing i (i64): 0 in both");
+    chk(All_n8(a) == 0 && All_n8(b) == 0, "missing n8 (i8): 0 in both");
+    chk(All_k16(a) == 0 && All_k16(b) == 0, "missing k16 (i16): 0 in both");
+    chk(All_w8(a) == 0 && All_w8(b) == 0, "missing w8 (u8): 0 in both");
+    chk(All_w16(a) == 0 && All_w16(b) == 0, "missing w16 (u16): 0 in both");
+    chk(All_w32(a) == 0 && All_w32(b) == 0, "missing w32 (u32): 0 in both");
+    chk(All_f(a) == 0 && All_f(b) == 0, "missing f (f64): 0.0 in both");
+    chk(All_g(a) == 0 && All_g(b) == 0, "missing g (f32): 0.0 in both");
+    chk(All_b(a) == 0 && All_b(b) == 0, "missing b (bool): false in both");
+    chk(All_s(a) == 0 && All_s(b) == 0, "missing s (Str): 0 in both");
+    chk(All_c(a) == 0 && All_c(b) == 0, "missing c (cstring): 0 in both");
+    chk(vnone(All_vi(a)) == 1 && vnone(All_vi(b)) == 1, "missing vi (Vec<i64>): no element in either");
+    chk(vnone(All_vf(a)) == 1 && vnone(All_vf(b)) == 1, "missing vf (Vec<f64>): no element in either");
+    chk(vnone(All_ve(a)) == 1 && vnone(All_ve(b)) == 1, "missing ve (Vec<Ee>): no element in either");
+    # Written back only when no Str / cstring field is a wild pointer (T_to_json would fault on one).
+    if (All_s(a) == 0 && All_s(b) == 0 && All_c(a) == 0 && All_c(b) == 0) {
+        chk(str_eq(all_json(a), all_json(b)), "missing keys: both written back identically");
+    } else {
+        chk(0, "missing keys: both written back identically (a Str / cstring field was not 0)");
+    }
+    return 0;
+}
+miss("{}");
+miss("{\"zz\":[1,{\"u\":2}]}");
+miss("{\"ve\":[]}");
+
+# The review's probe: a struct of two untyped fields, `k` missing, decoded after 1000 blocks of 77 were taken from
+# the scope's arena and the arena reset. The pairs form gave k 77.
+var kp_al = arena_allocator(65536);
+alloc_push(kp_al);
+var kp_i = 0;
+while (kp_i < 1000) {
+    var kp_b = alloc(8);
+    store64(kp_b, 77);
+    kp_i = kp_i + 1;
+}
+reset_via(kp_al);
+var kp_d = "{\"n\":1}";
+var kp_a = Kp_from_json_str(kp_d);
+var kp_p = Kp_from_json(bayan_json_parse(str_from(kp_d)));
+alloc_pop();
+assert_eq(load64(kp_a) * 10 + load64(kp_a + 8), 10, "scope probe: scanner n 1, k 0");
+assert_eq(load64(kp_p) * 10 + load64(kp_p + 8), 10, "scope probe: pairs n 1, k 0 (before: 77)");
+
+# A refused struct allocation is the pairs form's failure return, 0; it stored the fields through the 0.
+var rf_pairs = bayan_json_parse(str_from("{\"u\":1,\"s\":\"x\"}"));
+var rf_ta = test_allocator();
+alloc_push(rf_ta);
+test_allocator_fail_after(rf_ta, 0);
+var rf_p = All_from_json(rf_pairs);
+alloc_pop();
+assert_eq(rf_p, 0, "pairs: a refused struct allocation returns 0");
+assert_eq(test_allocator_alloc_count(rf_ta), 1, "pairs: it asked for the struct, then nothing more");
 
 var r = assert_summary();
