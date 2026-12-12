@@ -846,7 +846,7 @@ fn _async_process_task(ctx): i64 {
         var rt = load64(ctx + 48);
         var wcmd = _asw_wcmdline(load64(ctx + 56));
         var wenv = _asw_wenvblock(load64(ctx + 64));
-        if (wcmd == 0 || wenv == 0 - 1) { return 0 - 1; }                 # out of memory
+        if (wcmd == 0 || wenv == 0 - 1) { return 0 - 1; }   # refused, or out of memory: nothing ran
         var pi[24];
         if (_asw_create_process(wcmd, wenv, &pi, ctx + 96) == 0) { return 0 - 1; }   # spawn failed
         var hProcess = load64(&pi + 0);
