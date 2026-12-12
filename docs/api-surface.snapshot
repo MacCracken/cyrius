@@ -6107,13 +6107,16 @@ ws::ws_new/1
 ws::ws_ping/1
 ws::ws_recv/1
 ws::ws_recv_frame/3
+ws::ws_recv_frame_timeout/5
 ws::ws_send_binary/3
 ws::ws_send_text/2
 ws::ws_state/1
 ws_server::ws_server_close/1
 ws_server::ws_server_fd/1
 ws_server::ws_server_handshake/3
+ws_server::ws_server_handshake_a/4
 ws_server::ws_server_new/1
+ws_server::ws_server_new_a/2
 ws_server::ws_server_recv/1
 ws_server::ws_server_recv_frame/4
 ws_server::ws_server_send_binary/3

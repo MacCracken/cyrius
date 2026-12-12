@@ -71,8 +71,8 @@ fn main(): i64 {
 }
 EOF
 "$CC" < "$T/a0.cyr" > "$T/a0" 2>/dev/null || { echo "FAIL simd_param_inline_reach: axis1 control did not compile"; exit 1; }
-N1=$(llvm-objdump -d "$T/a1" 2>/dev/null | grep -c callq)
-N0=$(llvm-objdump -d "$T/a0" 2>/dev/null | grep -c callq)
+N1=$(llvm-objdump -d "$T/a1" 2>/dev/null | grep -c callq || true)
+N0=$(llvm-objdump -d "$T/a0" 2>/dev/null | grep -c callq || true)
 [ "$N0" -ge 1 ] || { echo "FAIL simd_param_inline_reach axis1: the control has $N0 callq — llvm-objdump read nothing"; exit 1; }
 N=$((N1 - N0))
 if [ "$N" -gt 4 ]; then
@@ -82,7 +82,9 @@ if [ "$N" -gt 4 ]; then
 fi
 
 # axis 1b — and the inlined result must be CORRECT, not merely smaller.
-chmod +x "$T/a1"; "$T/a1"; G=$?
+# The probe's exit IS the answer: `G=0; … || G=$?`, or bash -eo pipefail ends the gate there (rc 3,
+# no verdict). CHANGELOG [6.7.19]
+chmod +x "$T/a1"; G=0; "$T/a1" || G=$?
 [ "$G" -eq 3 ] || { echo "FAIL simd_param_inline_reach axis1b: inlined wrapper gave $G, expected 3 (1.0 doubled twice = 4.0 in lanes 0 and 3)"; exit 1; }
 
 # axis 2 — CONTROL: an i64-param wrapper must NOT be inlined. General inlining stays off.
@@ -97,9 +99,10 @@ fn main(): i64 {
 }
 EOF
 "$CC" < "$T/a2.cyr" > "$T/a2" 2>/dev/null || { echo "FAIL simd_param_inline_reach: axis2 fixture did not compile"; exit 1; }
-C=$(llvm-objdump -d "$T/a2" 2>/dev/null | grep -c callq)
+C=$(llvm-objdump -d "$T/a2" 2>/dev/null | grep -c callq || true)
 [ "$C" -ge 2 ] || { echo "FAIL simd_param_inline_reach axis2 (control): only $C callq — an i64-param fn was inlined, so general inlining leaked on"; exit 1; }
-chmod +x "$T/a2"; "$T/a2"; [ $? -eq 12 ] || { echo "FAIL simd_param_inline_reach axis2: control returned wrong value"; exit 1; }
+chmod +x "$T/a2"; G2=0; "$T/a2" || G2=$?
+[ "$G2" -eq 12 ] || { echo "FAIL simd_param_inline_reach axis2: control returned $G2, expected 12"; exit 1; }
 
 echo "PASS simd_param_inline_reach: 1-param 128-bit and 256-bit wrappers inline ($N callq over the control, bound 4), result correct, i64 control still calls"
 exit 0

@@ -215,12 +215,14 @@ echo "axis 3: the census against the shrink-only allowlist"
 cat > "$W/allow" <<'ALLOW'
 ALLOW
 awk '{split($1, a, ":"); print a[1], $2, $3}' "$W/hits" | sort > "$W/got"
-grep -v '^[[:space:]]*$' "$W/allow" | sort > "$W/want"
+# The allowlist is empty now (every site checked): no line is grep's exit 1, which pipefail made the
+# pipeline's and `-e` ended the gate on (rc 1, no verdict) — `|| true`. CHANGELOG [6.7.19]
+{ grep -v '^[[:space:]]*$' "$W/allow" || true; } | sort > "$W/want"
 comm -13 "$W/want" "$W/got" > "$W/new"
 comm -23 "$W/want" "$W/got" > "$W/gone"
 if [ -s "$W/new" ]; then
     _fail "axis 3: $(wc -l < "$W/new" | tr -d ' ') NEW unchecked alloc site(s) — check the result (return the fn's error sentinel) before the first use:"
-    while read -r f fn v; do grep -E "^$f:[0-9]+ $fn $v\$" "$W/hits" | sed 's/^/      /'; done < "$W/new" | sort -u
+    while read -r f fn v; do grep -E "^$f:[0-9]+ $fn $v\$" "$W/hits" | sed 's/^/      /' || true; done < "$W/new" | sort -u
 fi
 if [ -s "$W/gone" ]; then
     _fail "axis 3: $(wc -l < "$W/gone" | tr -d ' ') allowlisted site(s) are no longer hits — delete their lines from this gate's ALLOW list (it only shrinks):"
@@ -237,7 +239,8 @@ else
     mf=${M%%:*}; rest=${M#*:}; ml=${rest%%:*}; mv=${rest#*:}
     mkdir -p "$W/mut/$(dirname "$mf")"
     sed "${ml}d" "$mf" > "$W/mut/$mf"
-    if scan "$W/mut/$mf" | grep -qE "^$W/mut/$mf:$((ml - 1)) [A-Za-z0-9_<>]+ $mv\$"; then
+    scan "$W/mut/$mf" > "$W/mut.hits" || true
+    if grep -qE "^$W/mut/$mf:$((ml - 1)) [A-Za-z0-9_<>]+ $mv\$" "$W/mut.hits"; then
         echo "  ok: deleting $mf:$ml (the check of '$mv') is flagged"
     else
         _fail "axis 4: deleting the check at $mf:$ml did not make '$mv' a hit"

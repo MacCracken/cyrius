@@ -29,6 +29,11 @@ var _heap_end = 0;
 # startup + more RSS).
 var _WIN_HEAP_SIZE = 0x1000000;
 
+# ⚠ Each public fn here declares `: i64`, as its lib/alloc.cyr twin does. Until 6.7.19 none did, and
+# an untyped result is not i64-typed, so `println(alloc_used() - before)` dispatched to
+# println(cstring) instead of println_int and read the count as an address: a crash here and a
+# number on Linux. CHANGELOG [6.7.19]
+
 # Initialize the heap via mmap (syscall 9), which the PE backend
 # routes to VirtualAlloc(NULL, size, MEM_COMMIT|MEM_RESERVE,
 # PAGE_READWRITE) — the SAME reroute the main compiler heap uses.
@@ -45,7 +50,7 @@ var _WIN_HEAP_SIZE = 0x1000000;
 # works on both hosts (Linux: real mmap; Windows: VirtualAlloc). No grow
 # on Windows: `alloc()` returns 0 on overflow rather than corrupting.
 # See CHANGELOG [6.0.39].
-fn alloc_init() {
+fn alloc_init(): i64 {
     # Idempotent (v6.1.23): re-call is a no-op once the heap is up — pre-fix every
     # recall VirtualAlloc'd a fresh 16 MB reservation, abandoning the live one.
     # Free via alloc_reset(). See issue 2026-06-09-chunked-alloc-init-not-idempotent.
@@ -75,7 +80,7 @@ var ALLOC_MAX = 0x80000000;   # 2 GiB (v6.4.51: was 256 MiB; output_buf now allo
 
 # Allocate size bytes, 8-byte aligned. Returns 0 on overflow /
 # out-of-region.
-fn alloc(size) {
+fn alloc(size): i64 {
     # Pure validation OUTSIDE the v6.0.64 alloc lock (no shared state).
     if (size <= 0) { return 0; }
     if (size > ALLOC_MAX) { return 0; }
@@ -137,7 +142,7 @@ fn alloc(size) {
 # Reset the bump pointer back to base. All previously-allocated
 # memory is invalidated (same contract as Linux peer). Locked so a
 # concurrent alloc() can't observe a half-updated bump pointer.
-fn alloc_reset() {
+fn alloc_reset(): i64 {
     #ifdef CYRIUS_POISON
     poison_forget_all();     # 6.6.18: every listed block dies here, and its address is re-issued
     #endif
@@ -159,7 +164,7 @@ fn alloc_reset() {
 }
 
 # Bytes used from the heap.
-fn alloc_used() {
+fn alloc_used(): i64 {
     #ifdef CYRIUS_POISON
     return _poison_shadow - _poison_hidden;
     #endif

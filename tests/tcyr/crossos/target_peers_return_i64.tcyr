@@ -1,0 +1,77 @@
+# target_peers_return_i64.tcyr — 6.7.19: a target peer declares the return type its Linux twin
+# declares. The macOS and Windows heap peers (lib/alloc_macos.cyr, lib/alloc_windows.cyr) now
+# declare `: i64` on alloc_init / alloc / alloc_reset / alloc_used, as lib/alloc.cyr (and the
+# agnos and cx peers) always did; lib/syscalls_windows.cyr declares it on sys_read / write / open /
+# close / lseek / exit / exit_group / chdir / fchownat / mmap / munmap, as the Linux, macOS and
+# agnos peers do.
+#
+# ⛔ WHY. An undeclared return is not i64-typed, so the overload dispatch that sends an i64
+# argument of println to println_int did not fire for these fns on the peer that left it out:
+# `println(alloc_used() - before)` — the last line of bote's ws_server filing
+# (issues/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md) — printed the
+# number on Linux and read it as a string ADDRESS on macOS and Windows, a page fault at address 0
+# for a delta of 0 (measured under wine: rc 5); `println(sys_write(1, "ab\n", 3))` faulted at
+# address 3 on Windows. Each println row below crashed there; the `tkind` rows observe the
+# dispatch itself (1 = the cstring form, 2 = the i64 form), so a fn whose result would not crash
+# println (an mmap address, a -1) is held too. sys_exit / sys_exit_group cannot be called
+# mid-test: tests/gates/platform/target_peer_return_types_agree.sh holds them (and every other
+# lib/ peer) statically. CHANGELOG [6.7.19]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+
+# The dispatch witness: println's own shape (a cstring fn with an `_int` sibling).
+fn tkind(s: cstring): i64 { return 1; }
+fn tkind_int(n: i64): i64 { return 2; }
+
+test_group("println of an alloc_* result prints the number on every target");
+var before = alloc_used();
+println(alloc_used() - before);       # 0: read as an address it faulted at 0
+var p = alloc(16);
+println(alloc_used() - before);       # 16
+var u: i64 = alloc_used() - before;
+assert_eq(u, 16, "alloc_used() counts the 16-byte block");
+assert(p != 0, "alloc(16) is a block");
+assert(alloc_init() != 0, "alloc_init() is the heap base (idempotent once the heap is up)");
+assert_eq(tkind(alloc_used()), 2, "alloc_used() is i64-typed");
+assert_eq(tkind(alloc(8)), 2, "alloc() is i64-typed");
+
+test_group("println of a sys_* result prints the number on every target");
+println(sys_write(1, "", 0));         # 0: read as an address it faulted at 0
+assert_eq(sys_write(1, "", 0), 0, "sys_write of 0 bytes to stdout answers 0");
+var path = test_scratch("cyrius_target_peers_i64");
+var fd = sys_open(path, O_WRONLY | O_CREAT | O_TRUNC, 420);
+assert(fd >= 0, "sys_open creates the scratch file");
+println(sys_write(fd, "abc", 3));     # 3: read as an address it faulted at 3
+println(sys_lseek(fd, 0, 1));         # 3
+assert_eq(sys_lseek(fd, 0, 1), 3, "sys_lseek(SEEK_CUR) after a 3-byte write answers 3");
+println(sys_close(fd) + 0);           # 0
+var rfd = sys_open(path, O_RDONLY, 0);
+assert(rfd >= 0, "sys_open reopens the scratch file to read");
+var rb[8];
+assert_eq(sys_read(rfd, &rb, 8), 3, "sys_read reads back the 3 bytes");
+assert_eq(load8(&rb + 2), 99, "the third byte is 'c'");
+assert_eq(sys_close(rfd), 0, "sys_close of the open fd answers 0");
+sys_unlink(path);
+
+test_group("every sys_* wrapper's result takes the i64 overload");
+assert_eq(tkind(sys_write(1, "", 0)), 2, "sys_write is i64-typed");
+assert_eq(tkind(sys_read(0 - 1, &rb, 0)), 2, "sys_read is i64-typed");
+assert_eq(tkind(sys_open("cyrius_target_peers_absent_xyz", O_RDONLY, 0)), 2, "sys_open is i64-typed");
+assert_eq(tkind(sys_close(0 - 1)), 2, "sys_close is i64-typed");
+assert_eq(tkind(sys_close(0 - 1) + 0), 2, "sys_close(..) + 0 is i64-typed");
+assert_eq(tkind(sys_lseek(0 - 1, 0, 1)), 2, "sys_lseek is i64-typed");
+assert_eq(tkind(sys_chdir("cyrius_target_peers_absent_xyz")), 2, "sys_chdir is i64-typed");
+assert_eq(tkind(sys_fchownat(AT_FDCWD, "cyrius_target_peers_absent_xyz", 0 - 1, 0 - 1, 0)), 2,
+  "sys_fchownat is i64-typed");
+#ifdef CYRIUS_TARGET_WIN
+# sys_mmap / sys_munmap are Windows (and agnos) wrappers only: Linux programs map through
+# lib/mmap.cyr.
+var m = sys_mmap(0, 65536, 3, 34, 0 - 1, 0);
+assert(m > 0, "sys_mmap maps 64 KiB");
+assert_eq(tkind(sys_munmap(m, 65536)), 2, "sys_munmap is i64-typed");
+assert_eq(tkind(sys_mmap(0, 4096, 3, 34, 0 - 1, 0)), 2, "sys_mmap is i64-typed");
+#endif
+
+var r = assert_summary();

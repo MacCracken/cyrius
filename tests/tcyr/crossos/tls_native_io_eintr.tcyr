@@ -1,0 +1,228 @@
+# tls_native_io_eintr.tcyr — native TLS's blocking record I/O survives an interrupted read or
+# write (6.7.19, issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
+#
+# With no ctx deadline, _tn_io_read_full and the blocking loop of _tn_io_write_all failed the ctx
+# (TLS_ERR_IO) on a read(2) / write(2) a signal had interrupted (-EINTR). Linux never restarts a
+# socket call bounded by SO_RCVTIMEO / SO_SNDTIMEO, so stopping and continuing the process (job
+# control, a debugger) during a handshake, a read or a write ended the session for good; on Linux
+# and macOS a signal handler without SA_RESTART did the same. Both loops now make the
+# interrupted call again.
+#
+# Each row opens a loopback TCP pair and forks a CHILD that holds the server end. At 200 ms it
+# interrupts the parent — STOP then CONT 50 ms later, or SIGALRM, which the parent catches
+# without SA_RESTART (tests/fixtures/sig_interrupt.cyr) — and at 500 ms it serves what the parent
+# waits for. The parent is inside ONE blocking call with a 10 s socket timeout meanwhile. The
+# WITNESS rows make the same raw call under the same schedule and record what the platform
+# answers: -EINTR for the handler on Linux and macOS and for stop / continue on Linux (so those
+# TLS rows are the regression there); Darwin restarts a call across stop / continue, so its
+# stop / continue rows pass either way and still check the bytes. Windows has no fork and no
+# signals, agnos no signals: nothing runs there.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/tls_native.cyr"
+include "lib/assert.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+var _ie_c = 0 - 1;       # the current row's client end
+var _ie_s = 0 - 1;       # …and its accepted (server) end
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _ie_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+# A connected loopback TCP pair into _ie_c / _ie_s. 1, or a failed row and 0.
+fn _ie_open(): i64 {
+    var lt, lfd = tcp_socket();
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    var st, sv = sock_listen(lfd, 4);
+    var ct, cfd = tcp_socket();
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), _ie_port(lfd));
+    var at, afd = sock_accept(lfd);
+    sock_close(lfd);
+    if (is_err_result(kt) == 1 || is_err_result(at) == 1) {
+        assert(0 == 1, "a connected loopback pair");
+        sock_close(cfd);
+        return 0;
+    }
+    _ie_c = cfd;
+    _ie_s = afd;
+    return 1;
+}
+
+# The child's schedule. It first closes its copy of the client end (so the parent's close ends
+# the stream) and bounds its own reads at 5 s (a regression fails a row instead of hanging the
+# run); then at 200 ms it interrupts the parent — `how` 0: SIGSTOP, SIGCONT 50 ms later;
+# 1: SIGALRM — and waits until 500 ms.
+fn _ie_interrupt(how): i64 {
+    sock_close(_ie_c);
+    sock_set_recv_timeout(_ie_s, 5, 0);
+    var pp = sys_getppid();
+    _si_nap(200);
+    if (how == 0) {
+        sys_kill(pp, SIGSTOP);
+        _si_nap(50);
+        sys_kill(pp, SIGCONT);
+        _si_nap(250);
+    } else {
+        sys_kill(pp, 14);                            # SIGALRM, on Linux and Darwin
+        _si_nap(300);
+    }
+    return 0;
+}
+
+# Fork a child that interrupts the parent (`how`) and then sends "hello" on the server end.
+fn _ie_fork_writer(how): i64 {
+    var pid = sys_fork();
+    if (pid == 0) {
+        _ie_interrupt(how);
+        var w = sock_send_all(_ie_s, "hello", 5);
+        _si_nap(200);
+        if (w == 5) { sys_exit(0); }
+        sys_exit(1);
+    }
+    return pid;
+}
+
+# Fork a child that interrupts the parent (`how`) and then reads the server end until it has
+# `want` bytes (exit 0) or the stream ends short (exit 1).
+fn _ie_fork_drainer(how, want): i64 {
+    var pid = sys_fork();
+    if (pid == 0) {
+        _ie_interrupt(how);
+        var buf = alloc(65536);
+        var got = 0;
+        var go = 1;
+        while (go == 1 && got < want) {
+            var r = sys_read(_ie_s, buf, 65536);
+            if (r > 0) { got = got + r; } else { go = 0; }
+        }
+        if (got == want) { sys_exit(0); }
+        sys_exit(1);
+    }
+    return pid;
+}
+
+# Fill the client end's send path (its send buffer and the peer's receive buffer) until a
+# non-blocking write would block and still would 50 ms later — loopback moves queued bytes on
+# to the peer's receive buffer after the first would-block, so one pass is not full. Returns
+# the bytes queued, or -1.
+fn _ie_fill(buf): i64 {
+    var saved = sock_set_nonblocking(_ie_c);
+    if (saved < 0) { return 0 - 1; }
+    var total = 0;
+    var moved = 1;
+    while (moved > 0) {
+        moved = 0;
+        var go = 1;
+        while (go == 1) {
+            var w = sys_write(_ie_c, buf, 65536);
+            if (w > 0) { moved = moved + w; } else { go = 0; }
+        }
+        total = total + moved;
+        _si_nap(50);
+    }
+    sock_clear_nonblocking(_ie_c, saved);
+    return total;
+}
+
+# 1 when the platform answers -EINTR to the raw call under schedule `how`, as measured by the
+# witness rows: the handler everywhere here, stop / continue on Linux only.
+fn _ie_eintr_expected(how): i64 {
+    if (how == 1) { return 1; }
+    #ifdef CYRIUS_TARGET_LINUX
+    return 1;
+    #endif
+    return 0;
+}
+
+# "<a><b>" in a fresh arena string.
+fn _ie_cat(a, b): i64 {
+    var la = strlen(a);
+    var lb = strlen(b);
+    var p = alloc(la + lb + 1);
+    memcpy(p, a, la);
+    memcpy(p + la, b, lb);
+    store8(p + la + lb, 0);
+    return p;
+}
+
+# The four rows of one schedule: the raw-read witness, _tn_io_read_full, the raw-write witness,
+# _tn_io_write_all. `name` says which schedule.
+fn _ie_rows(how, name, big): i64 {
+    var buf[16];
+    if (_ie_open() == 1) {
+        sock_set_recv_timeout(_ie_c, 10, 0);
+        var wpid = _ie_fork_writer(how);
+        var wr = sys_read(_ie_c, &buf, 5);
+        _si_reap(wpid);
+        if (_ie_eintr_expected(how) == 1) {
+            assert_eq(wr, 0 - 4, _ie_cat("witness: a raw read(2) under SO_RCVTIMEO is interrupted (-EINTR) by ", name));
+        } else {
+            assert(wr == 0 - 4 || wr == 5, _ie_cat("witness: a raw read(2) answers -EINTR or completes across ", name));
+        }
+        sock_close(_ie_c);
+        sock_close(_ie_s);
+    }
+    if (_ie_open() == 1) {
+        sock_set_recv_timeout(_ie_c, 10, 0);
+        memset(&buf, 0, 16);
+        var rpid = _ie_fork_writer(how);
+        var rr = _tn_io_read_full(0, _ie_c, &buf, 5);
+        assert_eq(rr, 5, _ie_cat("_tn_io_read_full (no deadline) reads all 5 bytes across ", name));
+        assert_eq(memeq(&buf, "hello", 5), 1, "  …and they are the bytes sent");
+        assert_eq(_si_reap(rpid), 0, "  …the writer child sent them");
+        sock_close(_ie_c);
+        sock_close(_ie_s);
+    }
+    if (_ie_open() == 1) {
+        var xq = _ie_fill(big);
+        assert(xq > 0, "witness: the send path filled");
+        sock_set_send_timeout(_ie_c, 10, 0);
+        var xpid = _ie_fork_drainer(how, xq + 65536);
+        var xw = sys_write(_ie_c, big, 65536);
+        sock_close(_ie_c);       # the drainer then sees the stream end: its status is not read
+        _si_reap(xpid);
+        if (_ie_eintr_expected(how) == 1) {
+            assert_eq(xw, 0 - 4, _ie_cat("witness: a raw blocking write(2) under SO_SNDTIMEO is interrupted (-EINTR) by ", name));
+        } else {
+            assert(xw == 0 - 4 || xw > 0, _ie_cat("witness: a raw blocking write(2) answers -EINTR or moves bytes across ", name));
+        }
+        sock_close(_ie_s);
+    }
+    if (_ie_open() == 1) {
+        var q = _ie_fill(big);
+        assert(q > 0, "the send path filled before the write");
+        sock_set_send_timeout(_ie_c, 10, 0);
+        var dpid = _ie_fork_drainer(how, q + 65536);
+        var ww = _tn_io_write_all(0, _ie_c, big, 65536);
+        assert_eq(ww, 65536, _ie_cat("_tn_io_write_all (no deadline) writes all 65536 bytes across ", name));
+        sock_close(_ie_c);
+        assert_eq(_si_reap(dpid), 0, "  …and the peer read every byte queued and written");
+        sock_close(_ie_s);
+    }
+    return 0;
+}
+
+var big = alloc(65536);
+memset(big, 0x5A, 65536);
+assert_eq(_si_catch(14), 0, "SIGALRM caught without SA_RESTART");
+_ie_rows(0, "a stop / continue", big);
+_ie_rows(1, "a SIGALRM handler", big);
+#endif
+#endif
+
+var r = assert_summary();

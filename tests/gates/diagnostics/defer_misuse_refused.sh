@@ -43,7 +43,9 @@ pass=0
 # refuse <label> <needle> [env] — $T/r.cyr must fail to compile, NAME the reason, and emit no
 # binary.
 refuse() {
-  env ${3:-CYRIUS_X=0} "$T/stage1" < "$T/r.cyr" > "$T/r.out" 2>"$T/r.err"; rc=$?
+  # Each status is `x=0; … || x=$?`: a refusal fails by design and a probe's exit IS the answer,
+  # so under bash -eo pipefail a bare `…; rc=$?` ended the gate at the first one. CHANGELOG [6.7.19]
+  rc=0; env ${3:-CYRIUS_X=0} "$T/stage1" < "$T/r.cyr" > "$T/r.out" 2>"$T/r.err" || rc=$?
   if [ "$rc" -eq 0 ]; then
     echo "  FAIL: $1 COMPILED (exit 0) — it must be refused"; fail=$((fail+1)); return; fi
   if ! grep -q "$2" "$T/r.err"; then
@@ -56,8 +58,8 @@ refuse() {
 # runs <label> <want-exit> [env] — $T/r.cyr must compile and exit with <want-exit>.
 runs() {
   env ${3:-CYRIUS_X=0} "$T/stage1" < "$T/r.cyr" > "$T/r.x" 2>"$T/r.err" || {
-    echo "  FAIL: $1 did not compile"; grep -m2 '^error' "$T/r.err" | sed 's/^/        /'; fail=$((fail+1)); return; }
-  chmod +x "$T/r.x"; timeout 20 "$T/r.x" > "$T/r.stdout"; g=$?
+    echo "  FAIL: $1 did not compile"; awk '/^error/ && n < 2 { print "        " $0; n++ }' "$T/r.err"; fail=$((fail+1)); return; }
+  chmod +x "$T/r.x"; g=0; timeout 20 "$T/r.x" > "$T/r.stdout" || g=$?
   if [ "$g" -ne "$2" ]; then
     echo "  FAIL: $1 exited $g, want $2"; fail=$((fail+1)); return; fi
   echo "  ok:   $1 (exit $g)"; pass=$((pass+1))
@@ -236,5 +238,6 @@ EOF
 refuse "await (a suspend) inside a coroutine's defer body" "await cannot suspend inside a defer body" CYRIUS_ASYNC=1
 
 echo "defer_misuse_refused: $pass passed, $fail failed"
-[ "$fail" -eq 0 ] || exit 1
+if [ "$fail" -ne 0 ]; then echo "FAIL: defer_misuse_refused — $fail row(s) failed"; exit 1; fi
+echo "PASS: defer_misuse_refused — $pass rows"
 exit 0

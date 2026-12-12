@@ -661,6 +661,7 @@ the sandhi fold) depend on that.
 | `sock_listen` | `sock_listen(fd, backlog) → Result<0, errno>` | Listen |
 | `sock_accept` | `sock_accept(fd) → Result<client_fd, errno>` | Accept. The accepted socket is BLOCKING on every target, whatever the listener's mode (6.6.16: Windows and macOS used to inherit a non-blocking listener's mode; Linux never did) — call `sock_set_nonblocking` on it if you want it non-blocking |
 | `sock_connect` | `sock_connect(fd, addr, port) → Result<0, errno>` | Connect |
+| `net_connect_nb` / `net_connect_nb6` / `net_connect_sa_nb` | `(fd, addr, port, timeout_ms)` · `(fd, addr16, port, timeout_ms)` · `(fd, sa, salen, timeout_ms) → 0/-1/-2` | Connect, waiting at most `timeout_ms` (0: one look; < 0 or above 10^12: no limit): `_NET_CONN_NB_OK` 0, `_NET_CONN_NB_ERR` -1 (refused, unreachable, a failed fcntl / getsockopt), `_NET_CONN_NB_TIMEOUT` -2; the socket is left blocking. A signal handler that interrupts the wait (-EINTR) does not end it: it waits again for what is left, and a `timeout_ms` above INT_MAX is no longer cut to its low 32 bits (6.7.19). agnos: v4 only, `timeout_ms` advisory |
 | `sock_send` / `sock_recv` | `(fd, buf, len) → Result<n, errno>` | Send/receive. A peer that reset the connection is `Err(EPIPE)` / `Err(ECONNRESET)`, never SIGPIPE — the same for `sock_send_all` (`-EPIPE` / `-ECONNRESET`) and `sock_send_a` (6.6.16: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS; `write(2)` for an fd that is not a socket) |
 | `sock_close` / `sock_shutdown` | `(fd, [how]) → int` | Bare int — no Err variant since failure on a valid fd is essentially impossible |
 | `net_parse_ipv4` | `net_parse_ipv4(s) → addr \| -1` | Strict dotted-quad literal → packed network-byte-order address (the `sock_connect` form). Leading zeros refused (v6.6.9) |
@@ -1397,7 +1398,7 @@ SHA-1 message digest (FIPS 180-4). WARNING: SHA-1 is NOT collision-resistant (pr
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `sha1` | `sha1(data, len, digest_out) → 0` | Hash data[0..len) with FIPS 180-4 SHA-1, write 20-byte big-endian digest to digest_out (caller-allocated) |
+| `sha1` | `sha1(data, len, digest_out) → 0/-1` | Hash data[0..len) with FIPS 180-4 SHA-1, write 20-byte big-endian digest to digest_out (caller-allocated); -1 for a negative len (digest untouched); allocates nothing (6.7.19) |
 
 ### keccak.cyr (v5.4.15)
 
@@ -1653,8 +1654,8 @@ Sovereign TLS 1.2 + 1.3 stack — no OpenSSL. ECDSA (P-256/P-384) / RSA (PSS, PK
 | `tls_native_connect_12` | `tls_native_connect_12(ctx, fd) → TLS_OK/err` | TLS 1.2 client handshake |
 | `tls_native_accept` | `tls_native_accept(ctx, fd) → TLS_OK/err` | TLS 1.3 server handshake |
 | `tls_native_accept_12` | `tls_native_accept_12(ctx, fd) → TLS_OK/err` | TLS 1.2 server handshake; a ClientHello extension block, when present, fills the rest of the message — bytes after it or a block that overruns it are refused with decode_error (`TLS_ERR_BAD_HANDSHAKE`, 6.7.15; until then ignored); so is a ClientHello with no, an empty or an overrunning compression_methods, an extension overrunning its block, or a message too short for its random / session id / cipher_suites — the alert is sent (6.7.16; until then the first four negotiated and the short ones failed with no alert); a compression_methods list without the null method or an extension type named twice is illegal_parameter (6.7.16; until then both negotiated) |
-| `tls_native_write` | `tls_native_write(ctx, buf, len) → n/err` | Send application data (plaintext → AEAD record). A peer that reset the connection is `TLS_ERR_IO`, never SIGPIPE (6.6.14: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS) |
-| `tls_native_read` | `tls_native_read(ctx, buf, max) → n/err` | Receive application data (AEAD record → plaintext) |
+| `tls_native_write` | `tls_native_write(ctx, buf, len) → n/err` | Send application data (plaintext → AEAD record). A peer that reset the connection is `TLS_ERR_IO`, never SIGPIPE (6.6.14: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS). A write a signal interrupted (-EINTR: a stop / continue under SO_SNDTIMEO, a handler without SA_RESTART) is made again, deadline or not (6.7.19) |
+| `tls_native_read` | `tls_native_read(ctx, buf, max) → n/err` | Receive application data (AEAD record → plaintext). A read a signal interrupted (-EINTR) is made again, deadline or not (6.7.19); the handshake's reads and writes too |
 | `tls_native_close` | `tls_native_close(ctx) → TLS_OK/err` | Clean close handshake (sends close_notify alert) |
 
 **Configuration (pre-handshake):**
@@ -1785,7 +1786,7 @@ Sovereign TLS 1.2 + 1.3 stack — no OpenSSL. ECDSA (P-256/P-384) / RSA (PSS, PK
 | `tls_native_client_recv_flight` | `tls_native_client_recv_flight(ctx, record, record_len) → TLS_OK/err` | Process server flight record (accumulate for reassembly) |
 | `tls_native_client_seal_handshake` | `tls_native_client_seal_handshake(ctx, inner, inner_len, out, out_max) → len/err` | Encrypt client handshake message with handshake key |
 | `tls_native_client_finish` | `tls_native_client_finish(ctx, out, out_max) → len/err` | Build + encrypt Finished message, transition to CONNECTED |
-| `tls_native_client_verify_chain` | `tls_native_client_verify_chain(ctx, now_unix) → TLS_OK/err` | Verify peer certificate chain against trust store |
+| `tls_native_client_verify_chain` | `tls_native_client_verify_chain(ctx, now_unix) → TLS_OK/err` | Verify peer certificate chain against trust store (RFC 5280 path building; every CA's nameConstraints bind the path below it). The search the peer's certificates drive is bounded (6.7.19): 64 P-256 verifies of signature work — a P-384 check counts 3, an RSA one by modulus and exponent length, up to 8 — and 2^20 units of nameConstraints work; a chain that needs more is TLS_ERR_CERT_INVALID |
 | `tls_native_client_verify_hostname` | `tls_native_client_verify_hostname(ctx) → TLS_OK/err` | Verify SNI host against server cert SubjectAltName |
 | `tls_native_client_parse_server_hello_12` | `tls_native_client_parse_server_hello_12(ctx, sh, sh_len) → TLS_OK/err` | Parse the TLS 1.2 ServerHello answering the ctx's own 1.2 ClientHello (`tls_native_12_build_client_hello` first): every extension walked against it (one not offered: unsupported_extension; a type twice: illegal_parameter), the ALPN answer exactly one offered name, a session id of at most 32 bytes; every refusal records its alert, which `tls_native_connect_12` sends (6.7.14); the extension block, when present, fills the rest of the message — a byte after it is decode_error (6.7.15) |
 
@@ -1837,7 +1838,7 @@ sent as SNI, a DNS name against dNSName SANs only; leading-zero IPv4 is refused,
 
 ### ws.cyr
 
-WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net, and the bayan fold (`base64_encode`).
+WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net (whose `_net_wait_ms` `ws_recv_frame_timeout` waits through, on chrono's monotonic clock, 6.7.19), and the bayan fold (`base64_encode`).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1848,27 +1849,30 @@ WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automat
 | `ws_send_text` | `ws_send_text(ws, msg) → n` | Send a masked text message |
 | `ws_send_binary` | `ws_send_binary(ws, data, len) → n` | Send a masked binary message |
 | `ws_ping` | `ws_ping(ws) → n` | Send a ping frame |
-| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping) |
+| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping). Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
+| `ws_recv_frame_timeout` | `ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out) → payload/0` | Receive a frame, waiting at most `ms` (0: only what is there; < 0 or above 10^12: no limit) for it to begin. `status_out`: `WS_RECV_OK` (the payload), `WS_RECV_TIMEOUT` (nothing read, still OPEN), `WS_RECV_CLOSED` (not OPEN, or it ended mid-read), `WS_RECV_ERROR` (the wait failed — agnos has no poll; state unchanged). Bytes kept past the 101 need no wait (6.7.19) |
 | `ws_recv` | `ws_recv(ws) → payload` | Receive a text/binary message (0 on close) |
 | `ws_close` | `ws_close(ws) → 0` | Send close frame + shut down |
 
 ### ws_server.cyr
 
-WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects an upgrade request and calls `ws_server_handshake` on the connection; after the upgrade this module handles frame I/O, masking and control frames. Includes: syscalls, alloc, string, str, net, ws (the `WS_OP_*` opcodes and the `WS_OPEN` / `WS_CLOSING` / `WS_CLOSED` states are ws.cyr's enum constants since 6.7.12 — one home per name), sha1, and the bayan (`base64_encode`) and sandhi (`sandhi_server_find_header`) folds.
+WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects an upgrade request and calls `ws_server_handshake` on the connection; after the upgrade this module handles frame I/O, masking and control frames. Includes: syscalls, alloc, string, str, net, ws (the `WS_OP_*` opcodes and the `WS_OPEN` / `WS_CLOSING` / `WS_CLOSED` states are ws.cyr's enum constants since 6.7.12 — one home per name), sha1, and the bayan (`bayan_base64_encode_into`) and sandhi (`_hsv_header_span`, the in-place header reader under `sandhi_server_find_header`) folds.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `ws_server_new` | `ws_server_new(fd) → ws` | Create handle for upgraded socket |
+| `ws_server_new` | `ws_server_new(fd) → ws` | Create handle for upgraded socket (24 bytes of the global heap) |
+| `ws_server_new_a` | `ws_server_new_a(a, fd) → ws/0` | The same, the handle taken from the Allocator `a` (6.7.19) |
 | `ws_server_fd` | `ws_server_fd(ws) → fd` | Extract socket file descriptor |
 | `ws_server_state` | `ws_server_state(ws) → state` | Get connection state |
-| `ws_server_handshake` | `ws_server_handshake(cfd, req_buf, req_len) → ws/0` | Perform upgrade; reply 101 or 0 on failure — a `Sec-WebSocket-Key` must be 22 base64 characters and `==` (6.7.18) |
+| `ws_server_handshake` | `ws_server_handshake(cfd, req_buf, req_len) → ws/0` | Perform upgrade; reply 101 or 0 on failure — a `Sec-WebSocket-Key` must be 22 base64 characters and `==` (6.7.18). The headers are judged in place: a refused upgrade keeps nothing on the heap, a completed one only its 24-byte handle (6.7.19; they were heap copies, a refused 60 KB header kept 60 KB) |
+| `ws_server_handshake_a` | `ws_server_handshake_a(a, cfd, req_buf, req_len) → ws/0` | The same, the handle taken from the Allocator `a` before the 101 is sent (a refused handle sends nothing) — nothing of the global heap (6.7.19) |
 | `ws_server_recv_frame` | `ws_server_recv_frame(ws, payload_buf, max, opcode_out) → len/-1` | Receive frame and unmask |
 | `ws_server_recv` | `ws_server_recv(ws) → data/0` | Receive text/binary, handle ping/close. Each frame has its own buffer — a data frame the allocation returned, a control frame (125 bytes at most, RFC 6455 §5.5; longer fails the call) the call's stack — so connections on different threads never share one (6.7.18, CYRIUS-2026-0043) |
 | `ws_server_send_text` | `ws_server_send_text(ws, msg)` | Send text message |
 | `ws_server_send_binary` | `ws_server_send_binary(ws, data, len)` | Send binary message |
 | `ws_server_send_ping` | `ws_server_send_ping(ws)` | Send ping frame |
 | `ws_server_send_pong` | `ws_server_send_pong(ws, data, len)` | Send pong (echo client ping payload) |
-| `ws_server_send_close` | `ws_server_send_close(ws, code, reason)` | Send close frame with code + reason |
+| `ws_server_send_close` | `ws_server_send_close(ws, code, reason) → 0/-errno` | Send close frame with code + reason (allocates nothing since 6.7.19: the code and reason were a heap copy every close kept) |
 | `ws_server_send_frame` | `ws_server_send_frame(ws, opcode, data, len)` | Send raw frame |
 | `ws_server_close` | `ws_server_close(ws)` | Close handshake and free handle |
 

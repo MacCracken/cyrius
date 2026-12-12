@@ -798,14 +798,36 @@ fn _tn_nosigpipe(ctx, fd): i64 {
     return 0;
 }
 
+# 1 when `e`, a default leaf's negative result, is -EINTR: the call was interrupted by a signal
+# before it moved a byte, and the same call is made again. Linux and Darwin (EINTR is 4 on both);
+# Windows and agnos raise no EINTR, so a -4 there is no interruption and is never retried. A
+# custom transport's -4 is the transport's own answer: its callers never ask this.
+# ⛔ 6.7.19 (issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md) — WHY. With no
+# deadline the blocking loops below failed the ctx on -EINTR, and Linux never restarts a socket
+# call that SO_RCVTIMEO / SO_SNDTIMEO bounds: a stop/continue (job control, a debugger) or a
+# handler during a handshake, read or write ended the session for good. CHANGELOG [6.7.19]
+fn _tn_eintr(e): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    if (e == 0 - 4) { return 1; }
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    if (e == 0 - 4) { return 1; }
+    #endif
+    return 0;
+}
+
 # Read exactly `n` bytes from `fd` into `buf` (loops over partial reads) under ctx's deadline.
-# Returns n, TLS_ERR_TIMEOUT when the deadline passes first, or TLS_ERR_IO on EOF / error.
+# Returns n, TLS_ERR_TIMEOUT when the deadline passes first, or TLS_ERR_IO on EOF / error. A
+# default-transport read a signal interrupted (_tn_eintr) is made again, after the deadline's
+# wait when one is set.
 fn _tn_io_read_full(ctx, fd, buf, n): i64 {
     var dl = _tn_deadline(ctx);
     var rf = _tn_tx_read;
     var poll = 0;
+    var own = 0;
     if (rf == 0) {
         rf = &_tn_os_read;
+        own = 1;
         poll = _tn_can_poll();
         #ifdef CYRIUS_TARGET_AGNOS
         if (dl != 0) {
@@ -829,6 +851,9 @@ fn _tn_io_read_full(ctx, fd, buf, n): i64 {
             }
         }
         var r = fncall3(rf, fd, buf + got, n - got);
+        if (r < 0 && own == 1) {
+            if (_tn_eintr(r) == 1) { continue; }     # interrupted: read again (6.7.19)
+        }
         if (r <= 0) { return TLS_ERR_IO; }
         got = got + r;
     }
@@ -837,14 +862,17 @@ fn _tn_io_read_full(ctx, fd, buf, n): i64 {
 
 # Write all `len` bytes of `buf` to `fd` (loops over partial writes) under ctx's deadline.
 # Returns len, TLS_ERR_TIMEOUT when the deadline passes first (an expired one before any I/O), or
-# TLS_ERR_IO — a peer that reset the connection included (no SIGPIPE: _tn_os_write).
+# TLS_ERR_IO — a peer that reset the connection included (no SIGPIPE: _tn_os_write). A
+# default-transport write a signal interrupted (_tn_eintr) is made again, as _tn_nb_write_all's.
 fn _tn_io_write_all(ctx, fd, buf, len): i64 {
     var dl = _tn_deadline(ctx);
     var wf = _tn_tx_write;
+    var own = 0;
     if (dl != 0) {
         if (clock_now_ns() >= dl) { return TLS_ERR_TIMEOUT; }
     }
     if (wf == 0) {
+        own = 1;
         if (_tn_nosigpipe(ctx, fd) < 0) { return TLS_ERR_IO; }
         if (dl != 0) {
             #ifdef CYRIUS_TARGET_AGNOS
@@ -863,6 +891,9 @@ fn _tn_io_write_all(ctx, fd, buf, len): i64 {
             if (clock_now_ns() >= dl) { return TLS_ERR_TIMEOUT; }
         }
         var w = fncall3(wf, fd, buf + sent, len - sent);
+        if (w < 0 && own == 1) {
+            if (_tn_eintr(w) == 1) { continue; }     # interrupted: write again (6.7.19)
+        }
         if (w <= 0) { return TLS_ERR_IO; }
         sent = sent + w;
     }

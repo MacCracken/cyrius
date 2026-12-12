@@ -1,8 +1,9 @@
 # ws.cyr — WebSocket protocol (RFC 6455)
 # Usage: include "lib/ws.cyr"
-# Self-sufficient: includes syscalls.cyr, alloc.cyr, string.cyr, net.cyr and the bayan fold
-# (base64_encode — base64.cyr was folded into bayan), whose bundle carries its own requires
-# block since 6.6.19 R1. CHANGELOG [6.6.19]
+# Self-sufficient: includes syscalls.cyr, alloc.cyr, string.cyr, net.cyr (whose _net_wait_ms
+# ws_recv_frame_timeout waits through, 6.7.19) and the bayan fold (base64_encode — base64.cyr
+# was folded into bayan), whose bundle carries its own requires block since 6.6.19 R1.
+# CHANGELOG [6.6.19], [6.7.19]
 #
 # Client-side WebSocket over existing TCP connections.
 # Handles framing, masking, ping/pong, close handshake.
@@ -42,6 +43,14 @@ enum WsState {
     WS_OPEN       = 1;
     WS_CLOSING    = 2;
     WS_CLOSED     = 3;
+}
+
+# What ws_recv_frame_timeout stores through its status_out (6.7.19).
+enum WsRecvStatus {
+    WS_RECV_OK      = 0;   # a frame was read: its payload is returned
+    WS_RECV_TIMEOUT = 1;   # no frame began within the wait: nothing was read, the state is unchanged
+    WS_RECV_CLOSED  = 2;   # the connection was not OPEN, or it ended while the frame was read
+    WS_RECV_ERROR   = 3;   # the wait itself failed (agnos has no poll: -38); the state is unchanged
 }
 
 # WebSocket handle layout (56 bytes)
@@ -354,6 +363,12 @@ fn _ws_recv_fail(ws): i64 {
 # len_out 0 and the connection CLOSED, on EOF, a read error, a short frame, a length above
 # WS_RECV_MAX_PAYLOAD, or a failed allocation.
 #
+# ⚠ It blocks until a frame arrives. A socket-level receive timeout (sock_set_recv_timeout,
+# SO_RCVTIMEO) that expires is a READ ERROR here and ends the connection, even before a frame's
+# first byte (on Windows the socket is in an indeterminate state after one, so that is the only
+# portable answer). A bounded wait for the next frame is ws_recv_frame_timeout, which waits for
+# readiness first and reads nothing when the time passes. CHANGELOG [6.7.19]
+#
 # ⛔ CYRIUS-2026-0011 (6.6.10). The extended-length, mask and payload reads were single unchecked
 # sys_read calls: a short read (routine for any frame larger than one TCP segment) left stale
 # stack bytes as the length or mask, and the payload was reported complete when it was not.
@@ -437,6 +452,48 @@ fn ws_recv_frame(ws, opcode_out, len_out): i64 {
     }
 
     return payload;
+}
+
+# Receive one frame, waiting at most `ms` milliseconds (0: only what is already there; < 0 or above
+# 10^12: no limit, as _net_wait_ms reads it) for it to BEGIN. The status goes through status_out (a
+# WsRecvStatus) and the frame as ws_recv_frame gives it: WS_RECV_OK returns the payload with
+# opcode_out and len_out set (a CLOSE frame included: the state is CLOSED after it, as
+# ws_recv_frame leaves it); WS_RECV_TIMEOUT returns 0 with nothing read and the connection still
+# OPEN, so the next call reads the frame that arrives later; WS_RECV_CLOSED returns 0 when the
+# connection was not OPEN or ended while the frame was read (a frame that stops part-way stays
+# fatal: the stream position is lost); WS_RECV_ERROR returns 0 with the state unchanged when the
+# wait itself failed (agnos, which has no poll). Bytes ws_connect read past the 101 are a frame
+# already there: no wait. len_out is 0 unless a frame is returned.
+#
+# ⛔ 6.7.19 (yantra 1.2.1's filing,
+# issues/2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md): a client that bounded
+# its reads with sock_set_recv_timeout could not tell "no frame yet" from "the stream broke" — the
+# first expiry closed the connection for good. This waits for readiness (fd_wait_ready: poll on
+# Linux and macOS, WSAPoll on Windows) instead, so a timeout consumes nothing. CHANGELOG [6.7.19]
+fn ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out): i64 {
+    store64(len_out, 0);
+    if (ws_state(ws) != WS_OPEN) {
+        store64(status_out, WS_RECV_CLOSED);
+        return 0;
+    }
+    if (load64(ws + 32) == 0) {
+        var w = _net_wait_ms(ws_fd(ws), 0, ms);
+        if (w == 0) {
+            store64(status_out, WS_RECV_TIMEOUT);
+            return 0;
+        }
+        if (w < 0) {
+            store64(status_out, WS_RECV_ERROR);
+            return 0;
+        }
+    }
+    var p = ws_recv_frame(ws, opcode_out, len_out);
+    if (p == 0) {
+        store64(status_out, WS_RECV_CLOSED);
+        return 0;
+    }
+    store64(status_out, WS_RECV_OK);
+    return p;
 }
 
 # Receive text message (convenience — returns string or 0)

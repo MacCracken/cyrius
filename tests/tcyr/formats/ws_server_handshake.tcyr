@@ -8,11 +8,11 @@
 # ws_server_handshake, so a stale header-helper name is a REACHABLE-undefined
 # hard error right here.
 #
-# ws_server_handshake calls sandhi_server_find_header, which lib/ws_server.cyr brings itself (its
-# own `include "lib/sandhi.cyr"`, 6.6.19 R2), so this test runs sandhi's real fn — and a stale
-# `http_find_header` call, defined nowhere, is still a reachable-undefined hard error here. (The
-# test's own stand-in, from before that include, was a duplicate of it and is gone. CHANGELOG
-# [6.7.14]) Run with:
+# ws_server_handshake reads the headers through sandhi's header reader, which lib/ws_server.cyr
+# brings itself (its own `include "lib/sandhi.cyr"`, 6.6.19 R2) — since 6.7.19 the in-place
+# `_hsv_header_span` under sandhi_server_find_header, so nothing is copied — and a stale helper
+# name, defined nowhere, is still a reachable-undefined hard error here. (The test's own stand-in,
+# from before that include, was a duplicate of it and is gone. CHANGELOG [6.7.14], [6.7.19]) Run with:
 #   cyrius test tests/tcyr/formats/ws_server_handshake.tcyr
 
 include "lib/syscalls.cyr"
@@ -32,13 +32,13 @@ include "lib/assert.cyr"
 
 test_group("ws_server_handshake reject paths (rename regression)");
 
-# Plain GET, no Upgrade header — the FIRST sandhi_server_find_header("Upgrade")
-# returns 0 => handshake rejects immediately.
+# Plain GET, no Upgrade header — the Upgrade lookup finds nothing => handshake rejects
+# immediately.
 var r1 = "GET / HTTP/1.1\r\nHost: h\r\n\r\n";
 assert_eq(ws_server_handshake(0 - 1, r1, strlen(r1)), 0, "non-upgrade rejected");
 
-# All four WS headers present but Version != 13 — exercises all 4
-# sandhi_server_find_header calls, then rejects on the version check.
+# All four WS headers present but Version != 13 — exercises all 4 header lookups, then
+# rejects on the version check.
 var r2 = "GET /c HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 8\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
 assert_eq(ws_server_handshake(0 - 1, r2, strlen(r2)), 0, "bad version rejected");
 

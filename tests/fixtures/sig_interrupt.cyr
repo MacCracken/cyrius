@@ -1,0 +1,128 @@
+# sig_interrupt.cyr — test fixture: catch a signal WITHOUT SA_RESTART, so a blocking call it
+# lands in answers -EINTR (poll(2) always does; read / write on Linux whenever a socket timeout
+# bounds them, on Darwin whenever no SA_RESTART is set), and have a forked child send it.
+# The stdlib has no handler installer (signal_ignore and signal_default only set dispositions),
+# so this one is the tests' own, kept out of lib/ (6.7.19,
+# issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
+#
+# Per host:
+#   Linux x86_64   rt_sigaction #13 with SA_RESTORER; the restorer is _si_restorer (#naked:
+#                  rt_sigreturn reads the frame at the stack pointer the handler's ret left).
+#   Linux aarch64  rt_sigaction #134; the kernel returns through the vDSO's sigreturn.
+#   macOS (both)   BSD sigaction #46 (the Mach-O routes renumber 13 / 134) with a struct
+#                  __sigaction whose sa_tramp is _si_tramp: Darwin enters it as
+#                  tramp(catcher, infostyle, sig, sinfo, uctx, token), and it calls
+#                  __sigreturn(uctx, infostyle, token) (#184) at once — no handler body runs
+#                  there, so _si_hits counts on Linux only.
+# Windows, agnos and cx raise no signals: _si_catch answers -38 and nothing is installed.
+include "lib/syscalls.cyr"
+
+var _si_hits = 0;
+
+# The Linux handler: count the delivery and return (to the restorer / the vDSO).
+fn _si_on_signal(): i64 {
+    _si_hits = _si_hits + 1;
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_ARCH_X86
+#naked
+fn _si_restorer() {
+    asm {
+        0x48; 0xC7; 0xC0; 0x0F; 0x00; 0x00; 0x00;   # mov rax, 15   (rt_sigreturn)
+        0x0F; 0x05;                                  # syscall
+    }
+}
+#endif
+#endif
+
+#ifdef CYRIUS_TARGET_MACOS
+#ifdef CYRIUS_ARCH_X86
+#naked
+fn _si_tramp() {
+    asm {
+        0x4C; 0x89; 0xC7;                            # mov rdi, r8   uctx (esi: infostyle)
+        0x4C; 0x89; 0xCA;                            # mov rdx, r9   token
+        0xB8; 0xB8; 0x00; 0x00; 0x02;                # mov eax, 0x20000B8  (BSD 184 __sigreturn)
+        0x0F; 0x05;                                  # syscall
+    }
+}
+#endif
+#ifdef CYRIUS_ARCH_AARCH64
+#naked
+fn _si_tramp() {
+    asm {
+        0xE0; 0x03; 0x04; 0xAA;                      # mov x0, x4    uctx (w1: infostyle)
+        0xE2; 0x03; 0x05; 0xAA;                      # mov x2, x5    token
+        0x10; 0x17; 0x80; 0xD2;                      # movz x16, #184  (__sigreturn)
+        0x01; 0x10; 0x00; 0xD4;                      # svc #0x80
+    }
+}
+#endif
+#endif
+
+# Catch `sig` with no SA_RESTART. 0, or the sigaction error (-38 where there are no signals).
+fn _si_catch(sig): i64 {
+    var act[32];
+    var i = 0;
+    while (i < 32) { store8(&act + i, 0); i = i + 1; }
+    #ifdef CYRIUS_TARGET_LINUX
+    # struct kernel_sigaction: handler, flags, restorer, mask (u64, empty); sigsetsize 8.
+    store64(&act, &_si_on_signal);
+    #ifdef CYRIUS_ARCH_X86
+    store64(&act + 8, 0x04000000);                   # SA_RESTORER, and no SA_RESTART
+    store64(&act + 16, &_si_restorer);
+    return syscall(13, sig, &act, 0, 8);
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    return syscall(134, sig, &act, 0, 8);
+    #endif
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    # struct __sigaction: handler, sa_tramp, sa_mask (u32), sa_flags (i32: 0, no SA_RESTART).
+    store64(&act, &_si_on_signal);
+    store64(&act + 8, &_si_tramp);
+    #ifdef CYRIUS_ARCH_X86
+    return syscall(13, sig, &act, 0);
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    return syscall(134, sig, &act, 0);
+    #endif
+    #endif
+    return 0 - 38;
+}
+
+# Sleep `ms` milliseconds.
+fn _si_nap(ms): i64 {
+    var ts[16];
+    store64(&ts, ms / 1000);
+    store64(&ts + 8, (ms % 1000) * 1000000);
+    sys_nanosleep(&ts, 0);
+    return 0;
+}
+
+# Fork a child that sends `sig` to this process after `ms` milliseconds and exits 0. Its pid, or
+# a negative error (no fork).
+fn _si_send_after(sig, ms): i64 {
+    var pid = sys_fork();
+    if (pid == 0) {
+        _si_nap(ms);
+        sys_kill(sys_getppid(), sig);
+        sys_exit(0);
+    }
+    return pid;
+}
+
+# Reap child `pid`; its exit code, or 1000 + the signal that ended it, or -1. A wait the caught
+# signal interrupts (-EINTR) waits again.
+fn _si_reap(pid): i64 {
+    var st[8];
+    store64(&st, 0);
+    var w = sys_waitpid(pid, &st, 0);
+    while (w == 0 - 4) { w = sys_waitpid(pid, &st, 0); }
+    if (w != pid) { return 0 - 1; }
+    var s = load64(&st) & 0xFFFF;
+    if ((s & 0x7F) != 0) { return 1000 + (s & 0x7F); }
+    return (s >> 8) & 0xFF;
+}

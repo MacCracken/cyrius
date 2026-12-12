@@ -1,0 +1,117 @@
+# ws_server_close_heap.tcyr — 6.7.19: lib/ws_server.cyr's close frame keeps nothing on the heap,
+# and its bytes are unchanged, on every host target.
+#
+# ⛔ WHY. ws_server_send_close copied the status code and the reason into a heap buffer of
+# 2 + strlen(reason) bytes on every call and never freed it, so every connection ws_server_close
+# ended kept it — the per-connection retention bote's filing measured for the handshake
+# (issues/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md), at the other end
+# of the connection. The code goes from the call's stack and the reason from where it lies now,
+# in one frame. CHANGELOG [6.7.19]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/bayan.cyr"
+include "lib/ws_server.cyr"
+include "lib/assert.cyr"
+
+#ifndef CYRIUS_TARGET_AGNOS
+# The port (host order) socket `fd` is bound to, or -1.
+fn _ch_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+# A connected loopback pair off listener `lfd`: slot[0] the client fd, slot[8] the server's. 1 on
+# success.
+fn _ch_pair(lfd, slot): i64 {
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { return 0; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), _ch_port(lfd));
+    if (is_err_result(kt) == 1) { return 0; }
+    var at, afd = sock_accept(lfd);
+    if (is_err_result(at) == 1) { return 0; }
+    sock_set_recv_timeout(cfd, 5, 0);
+    store64(slot, cfd);
+    store64(slot + 8, afd);
+    return 1;
+}
+
+# Read exactly n bytes from `fd` into out: 1, or 0 on EOF / an error first.
+fn _ch_read(fd, out, n): i64 {
+    var got = 0;
+    while (got < n) {
+        var r = _net_os_recv(fd, out + got, n - got);
+        if (r == 0 - 4) { continue; }
+        if (r <= 0) { return 0; }
+        got += r;
+    }
+    return 1;
+}
+
+# 1 when the next frame on `cfd` is an unmasked FIN|CLOSE carrying `code` and the `rlen` bytes of
+# `reason` (rlen < 126).
+fn _ch_close_frame(cfd, code, reason, rlen): i64 {
+    var b[160];
+    if (_ch_read(cfd, &b, 4 + rlen) == 0) { return 0; }
+    if (load8(&b) != 0x88) { return 0; }
+    if (load8(&b + 1) != 2 + rlen) { return 0; }
+    if (load8(&b + 2) != ((code >> 8) & 0xFF)) { return 0; }
+    if (load8(&b + 3) != (code & 0xFF)) { return 0; }
+    if (rlen > 0) { return memeq(&b + 4, reason, rlen); }
+    return 1;
+}
+
+fn _ch_group(): i64 {
+    var lt, lfd = tcp_socket();
+    assert_eq(is_err_result(lt), 0, "listener tcp_socket");
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    assert_eq(is_err_result(bt), 0, "bind 127.0.0.1:0");
+    var st, sv = sock_listen(lfd, 8);
+    assert_eq(is_err_result(st), 0, "listen");
+    var pr[16];
+    var long = alloc(124);
+    memset(long, 0x72, 123);
+    store8(long + 123, 0);
+
+    test_group("ws_server_send_close keeps nothing, and sends the same frame");
+    assert_eq(_ch_pair(lfd, &pr), 1, "connection 1");
+    var cfd = load64(&pr);
+    var afd = load64(&pr + 8);
+    var ws = ws_server_new(afd);
+    var at = alloc_used();
+    assert_eq(ws_server_send_close(ws, 1000, "bye"), 0, "send_close(1000, \"bye\") succeeds");
+    assert_eq(alloc_used() - at, 0, "... 0 B kept (it kept 2 + strlen(reason))");
+    assert_eq(_ch_close_frame(cfd, 1000, "bye", 3), 1, "... the client reads 88 05 03 E8 'bye'");
+    at = alloc_used();
+    assert_eq(ws_server_send_close(ws, 1001, 0), 0, "send_close(1001, 0): no reason");
+    assert_eq(alloc_used() - at, 0, "... 0 B kept");
+    assert_eq(_ch_close_frame(cfd, 1001, "", 0), 1, "... 88 02 03 E9");
+    at = alloc_used();
+    assert_eq(ws_server_send_close(ws, 4000, long), 0, "send_close with a 123-byte reason (the RFC 6455 most)");
+    assert_eq(alloc_used() - at, 0, "... 0 B kept");
+    assert_eq(_ch_close_frame(cfd, 4000, long, 123), 1, "... 88 7D 0F A0 and the 123 bytes");
+
+    test_group("ws_server_close keeps nothing and closes the socket");
+    at = alloc_used();
+    assert_eq(ws_server_close(ws), 0, "ws_server_close");
+    assert_eq(alloc_used() - at, 0, "... 0 B kept");
+    assert_eq(ws_server_state(ws), WS_CLOSED, "... CLOSED");
+    assert_eq(_ch_close_frame(cfd, 1000, "", 0), 1, "... the client reads the 1000 close");
+    var eb[8];
+    assert_eq(_ch_read(cfd, &eb, 1), 0, "... then the end of the stream");
+    sock_close(cfd);
+    sock_close(lfd);
+    return 0;
+}
+_ch_group();
+#endif
+
+var r = assert_summary();

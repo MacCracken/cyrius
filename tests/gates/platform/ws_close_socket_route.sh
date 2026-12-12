@@ -28,6 +28,11 @@
 #
 # MUTATION (6.6.20): restoring `syscall(3, ws_fd(ws));` FAILS axis 1 (a #3, no #50, slot 1 handed
 # out), axis 2 (Err at cycle 8) and axis 3 (a CloseHandle call, no sock_close call).
+# PIPEFAIL (6.7.19, met in the net lane's review): axis 3 piped `objdump -p` and `sort` into an awk
+# that exits at its first match, so under bash -eo pipefail the producer died of SIGPIPE and the
+# gate stopped with rc 141 and no verdict (3 of 3 runs); `objdump --help | grep -q` could read a PE
+# objdump as missing (a false SKIP). Every producer writes a file now; listed in
+# gates_verdict_under_pipefail.sh.
 # Exit 77 = an axis could not run (the SKIP protocol). CHANGELOG [6.6.20]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -42,6 +47,9 @@ check() {
     if [ "$2" = "$3" ]; then echo "  ok: $1"
     else echo "  FAIL: $1 — expected [$2], got [$3]"; fails=$((fails + 1)); fi
 }
+# The first three error lines of a failed build (awk reads the whole file: no reader below a pipe
+# stops early, so the gate reaches its verdict under bash -eo pipefail).
+_errs() { awk '/^error/ && n < 3 { print; n++ }' "$1" || true; }
 
 "$CC" < tests/fixtures/agnos_sctrace.cyr > "$T/sct" 2>"$T/sct.err" && chmod +x "$T/sct" || {
     echo "FAIL: ws_close_socket_route: the fake-kernel tracer did not build"; head -3 "$T/sct.err"; exit 1; }
@@ -66,7 +74,7 @@ syscall(999, 3, g_t, g);
 sys_exit(0);
 EOF
 CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/a1.cyr" > "$T/a1.bin" 2>"$T/a1.err" && chmod +x "$T/a1.bin" || {
-    echo "  FAIL: the agnos probe did not build"; grep -E '^error' "$T/a1.err" | head -3; fails=$((fails + 1)); }
+    echo "  FAIL: the agnos probe did not build"; _errs "$T/a1.err"; fails=$((fails + 1)); }
 "$T/sct" "$T/a1.bin" plain > "$T/a1.log" 2>&1 || true
 # m <tag> <field> → field of marker <tag> (field 4 = a2, 5 = a3)
 m() { awk -v t="$1" -v f="$2" '$1 == "sc" && $2 == 999 && $3 == t { print $f; exit }' "$T/a1.log"; }
@@ -102,7 +110,7 @@ syscall(999, 4, ok);
 sys_exit(0);
 EOF
 CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/a2.cyr" > "$T/a2.bin" 2>"$T/a2.err" && chmod +x "$T/a2.bin" || {
-    echo "  FAIL: the agnos probe did not build"; grep -E '^error' "$T/a2.err" | head -3; fails=$((fails + 1)); }
+    echo "  FAIL: the agnos probe did not build"; _errs "$T/a2.err"; fails=$((fails + 1)); }
 "$T/sct" "$T/a2.bin" plain > "$T/a2.log" 2>&1 || true
 check "all 10 tcp_socket() calls are Ok (a leaked slot fails the 9th)" "10" \
     "$(awk '$1 == "sc" && $2 == 999 && $3 == 4 { print $4; exit }' "$T/a2.log")"
@@ -111,23 +119,33 @@ check "and no cycle issued a #3" "0" "$(awk '$1 == "sc" && $2 == 3 { c++ } END {
 # ── axis 3 — PE: ws_close reaches closesocket through sock_close, never CloseHandle ────────────
 echo "axis 3 — PE: ws_close calls sock_close, not the CloseHandle import:"
 OBJDUMP=$(command -v objdump 2>/dev/null || true)
-if [ -z "$OBJDUMP" ] || ! "$OBJDUMP" --help 2>/dev/null | grep -q 'pei-x86-64'; then
+PE_OBJDUMP=0
+if [ -n "$OBJDUMP" ]; then
+    "$OBJDUMP" --help > "$T/objdump.help" 2>&1 || true
+    if grep -q 'pei-x86-64' "$T/objdump.help"; then PE_OBJDUMP=1; fi
+fi
+if [ "$PE_OBJDUMP" = 0 ]; then
     echo "  SKIP: no objdump that reads PE (pei-x86-64)"; skips=$((skips + 1))
 else
     # A marker fn defined right after the include bounds ws_close's body from above, whatever
     # follows it in lib/ws.cyr.
     printf 'include "lib/ws.cyr"\nfn ws_probe_end(): i64 { return 7; }\nvar ws = ws_new(5);\nws_close(ws);\nsyscall(60, ws_probe_end());\n' > "$T/w.cyr"
     CYRIUS_TARGET_WIN=1 CYRIUS_SYMS="$T/w.syms" "$CC" < "$T/w.cyr" > "$T/w.exe" 2>"$T/w.err" || {
-        echo "  FAIL: the PE probe did not build"; grep -E '^error' "$T/w.err" | head -3; fails=$((fails + 1)); }
-    S=$(awk '$2 == "ws_close" { print $1; exit }' "$T/w.syms" 2>/dev/null)
-    E=$(sort "$T/w.syms" 2>/dev/null | awk -v s="$S" 'f { print $1; exit } $1 == s { f = 1 }')
-    SC=$(awk '$2 == "sock_close" { print $1; exit }' "$T/w.syms" 2>/dev/null | sed 's/^0*//')
-    CH=$("$OBJDUMP" -p "$T/w.exe" 2>/dev/null | awk '$NF == "CloseHandle" { print $1; exit }')
+        echo "  FAIL: the PE probe did not build"; _errs "$T/w.err"; fails=$((fails + 1)); }
+    # Each producer writes a file and awk reads it where it lies: an awk that exits at its first
+    # match below a pipe killed `objdump -p` with SIGPIPE, which ended the gate (rc 141, no verdict)
+    # under bash -eo pipefail. CHANGELOG [6.7.19]
+    sort "$T/w.syms" > "$T/w.sorted" 2>/dev/null || true
+    "$OBJDUMP" -p "$T/w.exe" > "$T/w.imports" 2>/dev/null || true
+    S=$(awk '$2 == "ws_close" { print $1; exit }' "$T/w.syms" 2>/dev/null || true)
+    E=$(awk -v s="$S" 'f { print $1; exit } $1 == s { f = 1 }' "$T/w.sorted" 2>/dev/null || true)
+    SC=$(awk '$2 == "sock_close" { a = $1; sub(/^0*/, "", a); print a; exit }' "$T/w.syms" 2>/dev/null || true)
+    CH=$(awk '$NF == "CloseHandle" { print $1; exit }' "$T/w.imports" 2>/dev/null || true)
     check "the symbol dump and import table name ws_close, its successor, sock_close and CloseHandle" "yes" \
         "$([ -n "$S" ] && [ -n "$E" ] && [ -n "$SC" ] && [ -n "$CH" ] && echo yes || echo no)"
     if [ -n "$S" ] && [ -n "$E" ] && [ -n "$SC" ] && [ -n "$CH" ]; then
         CHVA=$(printf '%x' $((0x140000000 + 0x$CH)))
-        "$OBJDUMP" -d --start-address=0x"$S" --stop-address=0x"$E" "$T/w.exe" > "$T/w.dis" 2>/dev/null
+        "$OBJDUMP" -d --start-address=0x"$S" --stop-address=0x"$E" "$T/w.exe" > "$T/w.dis" 2>/dev/null || true
         check "ws_close makes a direct call to sock_close (0x$SC)" "1" \
             "$(grep -c "call *0x$SC\$" "$T/w.dis")"
         check "ws_close makes no call through the CloseHandle import slot (0x$CHVA)" "0" \

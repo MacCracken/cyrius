@@ -91,6 +91,26 @@
 #   * tracked_paths_portable.sh (6.7.18) — `grep -P '[<>:"|?*]…' paths > r1`: no forbidden character
 #     (the PASSING case) is grep's exit 1 (rc 1). Its status is read now — and 2 (no -P) fails by name
 #     instead of reading as a clean scan.
+#   * ws_close_socket_route.sh (6.7.19, met in the net lane's review) — axis 3's `CH=$(objdump -p … |
+#     awk '… { print $1; exit }')`: awk exits at its first match, objdump dies of SIGPIPE, and the
+#     assignment stopped the gate with rc 141 and no verdict (3 of 3 runs); `E=$(sort … | awk … exit)`
+#     the same shape, and `objdump --help | grep -q pei-x86-64` under `if !` could read a PE objdump
+#     as missing (a false SKIP). Every producer writes a file now; it is in NOPIPE too.
+#   * nineteen gates that cover the 6.7.19 net lane's functions, met running them under bash -eo
+#     pipefail (each stopped identically at the lane base fd8b0f9f1): a probe whose exit IS the
+#     answer, or a refusal that fails by design, read bare (`"$p"; got=$?`, `( … cycc … )`:
+#     aggregate_copy_assign_slots, f64_exp_infinite_argument,
+#     freelist_agnos_mmap, alloc_reset_default_allocator, mutex_single_owner, simd_param_inline_reach,
+#     decode_len_coverage, wholeprogram_nop_compaction, freelist_thread_safe, defer_misuse_refused,
+#     include_dir_resolution — rc 42 / 160 / 3 / 184 / 134 / 1); a zero count or an empty listing that
+#     is the PASSING case (`grep -c` / `grep -l` / `grep -vc` / `grep -v` over an empty allowlist:
+#     tls_sigil_include_warning_free, exit_group_wrapper, io_write_all_never_short,
+#     cli_path_reporting_leftovers, stdlib_alloc_checked_census — rc 1); a check that fails by
+#     design piped into `grep -o | head -1` (distlib_check_full_compare, rc 1); `sort -u | head -160`
+#     (distlib_leaf_lookup_memory, rc 141); `kill -9; wait` of the killed tracer
+#     (agnos_peer_fake_kernel, rc 137). Each is `x=0; … || x=$?` / `|| true` / a file read where it
+#     lies now, and the four whose last line did not start PASS (an `OK:` or a bare count) print
+#     `PASS:` / `FAIL:` verdicts.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -134,6 +154,11 @@
 # (sixteen `cmd; rcN=$?` of runs that fail by design), distlib_all_profiles (`check … "$?"` after a
 # STALE --check) and distlib_check_full_compare (`run … | grep | head -1` on a STALE run) — each
 # STOPPED here at its pre-fix text.
+# 6.7.19: ws_close_socket_route.sh at its pre-fix text -> RED (axis 2 STOPPED, rc 141; axis 3 names
+# its six early readers: the three `grep | head -3`, `--help | grep -q`, `sort | awk exit`,
+# `objdump -p | awk exit`).
+# 6.7.19: the nineteen above at their lane-base text (fd8b0f9f1) -> RED here, each STOPPED with its
+# rc (measured all nineteen at once in a scratch root).
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -179,7 +204,22 @@ tests/gates/diagnostics/tls_sigil_include_warning_free.sh
 tests/gates/toolchain/io_write_all_never_short.sh
 tests/gates/toolchain/coverage_corpus_and_failopen.sh
 tests/gates/toolchain/distlib_all_profiles.sh
-tests/gates/toolchain/distlib_check_full_compare.sh"
+tests/gates/toolchain/distlib_check_full_compare.sh
+tests/gates/platform/ws_close_socket_route.sh
+tests/gates/frontend/include_dir_resolution.sh
+tests/gates/memory/freelist_thread_safe.sh
+tests/gates/diagnostics/defer_misuse_refused.sh
+tests/gates/toolchain/cli_path_reporting_leftovers.sh
+tests/gates/memory/stdlib_alloc_checked_census.sh
+tests/gates/platform/exit_group_wrapper.sh
+tests/gates/codegen/wholeprogram_nop_compaction.sh
+tests/gates/platform/agnos_peer_fake_kernel.sh
+tests/gates/toolchain/distlib_leaf_lookup_memory.sh
+tests/gates/concurrency/mutex_single_owner.sh
+tests/gates/codegen/decode_len_coverage.sh
+tests/gates/codegen/simd_param_inline_reach.sh
+tests/gates/memory/alloc_reset_default_allocator.sh
+tests/gates/memory/freelist_agnos_mmap.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
@@ -268,7 +308,8 @@ done
 # ── axis 3: no early-exiting reader below a pipe in the NOPIPE gates ────────────────────
 NOPIPE="tests/gates/toolchain/embed_link_race_pe.sh
 tests/gates/platform/pe_lockfileex_reroute.sh
-tests/gates/platform/pe_reroute_failure_errno.sh"
+tests/gates/platform/pe_reroute_failure_errno.sh
+tests/gates/platform/ws_close_socket_route.sh"
 # _early FILE: "LINE: text" for each command line with a reader below a single `|` that can stop
 # before its input ends.
 _early() {

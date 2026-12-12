@@ -2040,6 +2040,18 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_sock_send_deadline.sh"
 # TLS_ERR_TIMEOUT; no deadline, no change. Fake kernel (agnos has no poll and no SSH host).
 _chk_gate "$ROOT/tests/gates/platform/agnos_tls_deadline.sh"
 
+# 6.7.19 (issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md) — native TLS's blocking
+# record read / write and net_connect_nb's wait survive -EINTR (a stop / continue, a handler without
+# SA_RESTART): tls_native_io_eintr.tcyr + net_connect_nb_eintr.tcyr on x86_64 and under
+# qemu-aarch64 (SKIP by name without it); pi / ecb / ach run them in the cross-OS leg. Ledger in header.
+_chk_gate "$ROOT/tests/gates/platform/io_eintr_retried.sh"
+
+# 6.7.19 — every fn lib/ defines more than once (a target peer: alloc_*, syscalls_*, args / async /
+# process / sync / thread, an #ifdef arm) declares one return type: an untyped peer changed overload
+# dispatch on its target only (`println(sys_write(..))` / `println(alloc_used() - b)` read the count
+# as an address on Windows / macOS). Static; target_peers_return_i64.tcyr runs it on the hosts.
+_chk_gate "$ROOT/tests/gates/platform/target_peer_return_types_agree.sh"
+
 # 6.6.7 — a REFUSED MAPPING is 0 from fl_alloc (never a store through -ENOMEM), and PE
 # alloc_init aborts loudly on a refused VirtualAlloc like its Linux/macOS peers. Axis 2 is the
 # arena refill under `ulimit -v`, which the crossos .tcyr cannot reach portably.

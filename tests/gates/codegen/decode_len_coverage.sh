@@ -47,7 +47,7 @@ chmod +x "$T/stage1"
 audit() {   # audit <source-file> <label>; sets FNS CLEAN UNDEC DESYNC
   CYRIUS_DECODE_AUDIT=1 "$T/stage1" < "$1" > /dev/null 2>"$T/a.err" || {
     echo "FAIL decode_len_coverage $2: compile failed"; sed -n 1,3p "$T/a.err"; exit 1; }
-  line=$(grep -a 'decode-audit:' "$T/a.err" | head -1)
+  line=$(awk '/decode-audit:/ { print; exit }' "$T/a.err" || true)
   [ -n "$line" ] || { echo "FAIL decode_len_coverage $2: no decode-audit line — the audit did not run"; exit 1; }
   FNS=$(echo "$line" | sed 's/decode-audit: \([0-9]*\) fns.*/\1/')
   CLEAN=$(echo "$line" | sed 's/.*fns, \([0-9]*\) clean.*/\1/')
@@ -117,9 +117,11 @@ audit "$T/probe.cyr" axis3
 # A gate that only counted clean walks would stay green on a compiler that walks perfectly
 # and allocates wrongly.
 "$T/stage1" < "$T/probe.cyr" > "$T/probe" 2>/dev/null || { echo "FAIL decode_len_coverage axis4: probe did not compile"; exit 1; }
-chmod +x "$T/probe"; "$T/probe"; got=$?
+# Each probe's exit IS the answer: `got=0; … || got=$?`, or bash -eo pipefail ends the gate there
+# (rc 184, no verdict). CHANGELOG [6.7.19]
+chmod +x "$T/probe"; got=0; "$T/probe" || got=$?
 "$CC" < "$T/probe.cyr" > "$T/probe_ref" 2>/dev/null || { echo "FAIL decode_len_coverage axis4: probe did not compile with build/cycc"; exit 1; }
-chmod +x "$T/probe_ref"; "$T/probe_ref"; want=$?
+chmod +x "$T/probe_ref"; want=0; "$T/probe_ref" || want=$?
 [ "$got" -eq "$want" ] || { echo "FAIL decode_len_coverage axis4: the source-built compiler gives $got where build/cycc gives $want."; echo "  Decoder coverage feeds RA_SCAN_LOOPS, so this is a register-allocation divergence."; exit 1; }
 
 echo "PASS decode_len_coverage: $SELF_FNS-fn self-compile walks 100% clean (0 undecodable, 0 desynced) · CQO/imm8/MOVSXD classes covered · probe agrees with build/cycc"

@@ -1,0 +1,232 @@
+# ws_server_handshake_heap.tcyr — 6.7.19 (bote's filing,
+# issues/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md): lib/ws_server.cyr's
+# upgrade handshake keeps NOTHING on the heap for a refused upgrade, only the 24-byte handle for a
+# completed one, and nothing of the global heap through ws_server_handshake_a on an arena — on
+# every host target.
+#
+# ⛔ WHY. ws_server_handshake copied Upgrade, Connection, Sec-WebSocket-Version and
+# Sec-WebSocket-Key to the global heap (sandhi_server_find_header) before judging any of them, so
+# a client's 60 KB Upgrade header was kept for the life of the process although the upgrade was
+# refused (60,064 B per request), and every completed upgrade kept the key/GUID concatenation,
+# the digest, the base64 accept value, the 101's str_builder and sha1's buffers (1,600 B, plus
+# every byte of a Connection header nothing bounds: 61,600 B for 60 KB). alloc never frees, so a
+# client with no credentials grew the heap without limit. The headers are judged in place now,
+# the scratch is on the stack, and the handle (taken before the 101 is sent) is the only
+# allocation. CHANGELOG [6.7.19]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/bayan.cyr"
+include "lib/ws_server.cyr"
+include "lib/assert.cyr"
+
+test_group("the filed repro: a refused upgrade with a 60 KB Upgrade header keeps nothing");
+# ── the reporter's case, verbatim (it prints the delta: 0 now, about 60 KB through 6.7.18) ──
+var sp[16];
+sys_socketpair(1, 1, 0, &sp);
+var pad = alloc(60001);
+memset(pad, 120, 60000);
+store8(pad + 60000, 0);
+var sb = str_builder_new();
+str_builder_add_cstr(sb, "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket");
+str_builder_add_cstr(sb, pad);     # Upgrade is now "websocket" + 60 KB, so the upgrade is refused
+str_builder_add_cstr(sb, "\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+var req = str_data(str_builder_build(sb));
+ws_server_handshake(load32(&sp), req, strlen(req));
+var before = alloc_used();
+ws_server_handshake(load32(&sp), req, strlen(req));   # returns 0
+println(alloc_used() - before);                        # about 60 KB; 0 expected for a refusal
+# ── the same call, asserted ──
+var _fr_at = alloc_used();
+var _fr_ws = ws_server_handshake(load32(&sp), req, strlen(req));
+assert_eq(_fr_ws, 0, "the filed request is refused");
+assert_eq(alloc_used() - _fr_at, 0, "... and keeps 0 B of heap (60,064 B through 6.7.18)");
+
+#ifndef CYRIUS_TARGET_AGNOS
+# The port (host order) socket `fd` is bound to, or -1.
+fn _hh_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+# A connected loopback pair off listener `lfd`: slot[0] the client fd, slot[8] the server's. 1 on
+# success.
+fn _hh_pair(lfd, slot): i64 {
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { return 0; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), _hh_port(lfd));
+    if (is_err_result(kt) == 1) { return 0; }
+    var at, afd = sock_accept(lfd);
+    if (is_err_result(at) == 1) { return 0; }
+    sock_set_recv_timeout(cfd, 5, 0);
+    store64(slot, cfd);
+    store64(slot + 8, afd);
+    return 1;
+}
+
+# An upgrade request for the RFC 6455 sample key: `up` after "websocket" in Upgrade, `conn` after
+# "Upgrade" in Connection, `ver` the version and `key` the key. Allocates — call it before measuring.
+fn _hh_req(up, conn, ver, key): i64 {
+    var b = str_builder_new();
+    str_builder_add_cstr(b, "GET /chat HTTP/1.1\r\nHost: x\r\nUpgrade: websocket");
+    str_builder_add_cstr(b, up);
+    str_builder_add_cstr(b, "\r\nConnection: Upgrade");
+    str_builder_add_cstr(b, conn);
+    str_builder_add_cstr(b, "\r\nSec-WebSocket-Version: ");
+    str_builder_add_cstr(b, ver);
+    str_builder_add_cstr(b, "\r\nSec-WebSocket-Key: ");
+    str_builder_add_cstr(b, key);
+    str_builder_add_cstr(b, "\r\n\r\n");
+    return str_data(str_builder_build(b));
+}
+
+# The response the client end `cfd` received, read through its CRLF CRLF into out (at most cap
+# bytes): its length, or -1.
+fn _hh_read101(cfd, out, cap): i64 {
+    var got = 0;
+    while (got < cap) {
+        var n = _net_os_recv(cfd, out + got, cap - got);
+        if (n == 0 - 4) { continue; }
+        if (n <= 0) { return 0 - 1; }
+        got += n;
+        if (got >= 4 && memeq(out + got - 4, "\r\n\r\n", 4) == 1) { return got; }
+    }
+    return 0 - 1;
+}
+
+var _HH_101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";  #skip-lint: the exact 129-byte 101, one literal
+
+# 1 when the client end `cfd` received exactly the RFC 6455 sample key's 101.
+fn _hh_got101(cfd): i64 {
+    var buf[512];
+    var n = _hh_read101(cfd, &buf, 512);
+    if (n != strlen(_HH_101)) { return 0; }
+    return memeq(&buf, _HH_101, n);
+}
+
+fn _hh_group(): i64 {
+    var lt, lfd = tcp_socket();
+    assert_eq(is_err_result(lt), 0, "listener tcp_socket");
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    assert_eq(is_err_result(bt), 0, "bind 127.0.0.1:0");
+    var st, sv = sock_listen(lfd, 16);
+    assert_eq(is_err_result(st), 0, "listen");
+    var big = alloc(60001);
+    memset(big, 120, 60000);
+    store8(big + 60000, 0);
+    var key = "dGhlIHNhbXBsZSBub25jZQ==";
+    var ordinary = _hh_req("", "", "13", key);
+    var bigconn = _hh_req("", big, "13", key);
+    var bigup = _hh_req(big, "", "13", key);
+    var badver = _hh_req("", "", "8", key);
+    var bigkey = _hh_req("", "", "13", big);
+    var pr[16];
+
+    test_group("the 101 and the accept value are unchanged");
+    assert_eq(_hh_pair(lfd, &pr), 1, "connection 1");
+    var cfd = load64(&pr);
+    var afd = load64(&pr + 8);
+    var ws = ws_server_handshake(afd, ordinary, strlen(ordinary));
+    assert(ws != 0, "the RFC 6455 sample key upgrades");
+    if (ws != 0) {
+        assert_eq(ws_server_fd(ws), afd, "... the handle wraps the connection");
+        assert_eq(ws_server_state(ws), WS_OPEN, "... OPEN");
+    }
+    assert_eq(_hh_got101(cfd), 1,
+      "the client reads the 129-byte 101 with Accept s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    sock_close(afd);
+    sock_close(cfd);
+
+    test_group("a completed upgrade keeps its 24-byte handle and nothing else");
+    assert_eq(_hh_pair(lfd, &pr), 1, "connection 2");
+    cfd = load64(&pr);
+    afd = load64(&pr + 8);
+    var at = alloc_used();
+    ws = ws_server_handshake(afd, ordinary, strlen(ordinary));
+    var kept = alloc_used() - at;
+    assert(ws != 0, "an ordinary upgrade completes");
+    assert(kept <= 24, "... and keeps <= 24 B (1,600 B through 6.7.18)");
+    assert_eq(_hh_got101(cfd), 1, "... the client reads the 101");
+    sock_close(afd);
+    sock_close(cfd);
+
+    assert_eq(_hh_pair(lfd, &pr), 1, "connection 3");
+    cfd = load64(&pr);
+    afd = load64(&pr + 8);
+    at = alloc_used();
+    ws = ws_server_handshake(afd, bigconn, strlen(bigconn));
+    kept = alloc_used() - at;
+    assert(ws != 0, "an upgrade with a 60 KB Connection header completes");
+    assert(kept <= 24, "... and keeps <= 24 B (61,600 B through 6.7.18)");
+    assert_eq(_hh_got101(cfd), 1, "... the client reads the 101");
+    sock_close(afd);
+    sock_close(cfd);
+
+    test_group("a refused upgrade keeps nothing and sends nothing");
+    assert_eq(_hh_pair(lfd, &pr), 1, "connection 4");
+    cfd = load64(&pr);
+    afd = load64(&pr + 8);
+    at = alloc_used();
+    assert_eq(ws_server_handshake(afd, bigup, strlen(bigup)), 0, "a 60 KB Upgrade header: refused");
+    assert_eq(alloc_used() - at, 0, "... 0 B kept");
+    at = alloc_used();
+    assert_eq(ws_server_handshake(afd, badver, strlen(badver)), 0, "Sec-WebSocket-Version 8: refused");
+    assert_eq(alloc_used() - at, 0, "... 0 B kept");
+    at = alloc_used();
+    assert_eq(ws_server_handshake(afd, bigkey, strlen(bigkey)), 0, "a 60 KB Sec-WebSocket-Key: refused");
+    assert_eq(alloc_used() - at, 0, "... 0 B kept");
+    assert_eq(fd_wait_ready(cfd, 0, 0), 0, "... and the client was sent nothing");
+    sock_close(afd);
+    sock_close(cfd);
+
+    test_group("ws_server_handshake_a puts the handle on the caller's allocator");
+    var ar = arena_allocator(256);
+    assert(ar != 0, "a 256-byte arena");
+    assert_eq(_hh_pair(lfd, &pr), 1, "connection 5");
+    cfd = load64(&pr);
+    afd = load64(&pr + 8);
+    at = alloc_used();
+    ws = ws_server_handshake_a(ar, afd, bigconn, strlen(bigconn));
+    assert(ws != 0, "a 60 KB Connection header upgrades through the arena");
+    assert_eq(alloc_used() - at, 0, "... 0 B of the global heap kept");
+    assert_eq(arena_used(allocator_state(ar)), 24, "... the arena holds the 24-byte handle");
+    if (ws != 0) { assert_eq(ws_server_fd(ws), afd, "... wrapping the connection"); }
+    assert_eq(_hh_got101(cfd), 1, "... the client reads the 101");
+    sock_close(afd);
+    sock_close(cfd);
+
+    var h = ws_server_new_a(ar, 7);
+    assert(h != 0, "ws_server_new_a takes its handle from the arena");
+    if (h != 0) {
+        assert_eq(ws_server_fd(h), 7, "... fd");
+        assert_eq(ws_server_state(h), WS_OPEN, "... OPEN");
+        assert_eq(load64(h + 16), 0, "... no partial message");
+    }
+    assert_eq(arena_used(allocator_state(ar)), 48, "... 24 more arena bytes");
+
+    test_group("a refused handle: no WebSocket, and the 101 is never sent");
+    var ta = test_allocator();
+    test_allocator_fail_after(ta, 0);
+    assert_eq(_hh_pair(lfd, &pr), 1, "connection 6");
+    cfd = load64(&pr);
+    afd = load64(&pr + 8);
+    assert_eq(ws_server_handshake_a(ta, afd, ordinary, strlen(ordinary)), 0, "an allocator that refuses: 0");
+    assert_eq(test_allocator_alloc_count(ta), 1, "... after asking it for the handle once");
+    assert_eq(fd_wait_ready(cfd, 0, 0), 0, "... and the client never saw a 101");
+    sock_close(afd);
+    sock_close(cfd);
+    sock_close(lfd);
+    return 0;
+}
+_hh_group();
+#endif
+
+var r = assert_summary();

@@ -15,7 +15,8 @@
 # there is a Winsock SOCKET and must be closed with sock_close, never sys_close.
 # Usage: include "lib/net.cyr"
 # Includes its own definers (6.6.9): syscalls.cyr, alloc.cyr, string.cyr, result.cyr, and io.cyr
-# for the resolver, and slice.cyr for the DNS reply parser (6.7.18).
+# for the resolver, slice.cyr for the DNS reply parser (6.7.18), and chrono.cyr for the connect
+# wait's clock (6.7.19).
 
 # 6.6.9: the line above used to be a Requires list for the caller (naming a retired agnosys
 # path), and a bare include compiled with ~11 undefined functions — sys_read/sys_write, alloc,
@@ -31,6 +32,8 @@ include "lib/result.cyr"
 include "lib/io.cyr"
 # 6.7.18 (the user's D1): the DNS reply parser reads the datagram through a fn-local slice.
 include "lib/slice.cyr"
+# 6.7.19: _net_wait_ms (net_connect_sa_nb's wait) measures what is left on clock_now_ns.
+include "lib/chrono.cyr"
 
 # Syscall numbers
 var NSYS_SOCKET = 41;
@@ -983,13 +986,17 @@ fn net_set_multicast_if(fd, iface): i64 {
 #     shape as `sockaddr_in`'s addr field — `1 | (1<<8) |
 #     (1<<16) | (1<<24)` for 1.1.1.1).
 #   - `port` is host-byte-order; we swap it for the wire.
-#   - `timeout_ms` is the poll timeout. `0` = non-blocking
-#     poll (returns immediately); `-1` = block forever.
+#   - `timeout_ms` bounds the wait for the connect. `0` =
+#     one look (returns immediately); `< 0` (or above
+#     10^12, ~31 years) = no limit. A signal handler that
+#     interrupts the wait (-EINTR) does not end it: it waits
+#     again for what is left (6.7.19, _net_wait_ms).
 #
 # Returns:
 #   - 0 on connected (peer SYN-ACK'd within timeout).
-#   - `_NET_CONN_NB_TIMEOUT` (-2) on poll timeout (peer
-#     reachable enough to not RST, but didn't ACK in time).
+#   - `_NET_CONN_NB_TIMEOUT` (-2) when `timeout_ms` passed
+#     first (peer reachable enough to not RST, but didn't
+#     ACK in time).
 #   - `_NET_CONN_NB_ERR` (-1) on fcntl/connect/getsockopt
 #     failure (peer RST, route unreachable, etc.).
 #
@@ -999,8 +1006,8 @@ fn net_set_multicast_if(fd, iface): i64 {
 # the duplicated-twice version always got slightly wrong;
 # centralizing here makes it impossible to skip.
 #
-# Uses the Linux-x86_64 syscall numbers (fcntl=72, poll=7, getsockopt=55,
-# connect=42). On Mach-O these are translated to BSD by the backend SYSXLAT
+# Uses the Linux-x86_64 syscall numbers (fcntl=72, poll=7 — fd_wait_ready's since
+# 6.7.19 —, getsockopt=55, connect=42). On Mach-O these are translated to BSD by the backend SYSXLAT
 # (ESYSXLAT / EMACHO_SYSXLAT: 72→92, 7→230, 55→118, 42→98) — v6.0.59; v6.2.10
 # added the matching aarch64-Linux ESYSXLAT renumbers (socket 41→198, connect
 # 42→203, fcntl 72→25, poll 7→ppoll 73 w/ timespec shift, …), without which the
@@ -1014,6 +1021,42 @@ fn net_set_multicast_if(fd, iface): i64 {
 const _NET_CONN_NB_OK = 0;
 const _NET_CONN_NB_ERR = 0 - 1;
 const _NET_CONN_NB_TIMEOUT = 0 - 2;
+
+# A wait over this many milliseconds (10^12, about 31 years) has no limit: the deadline arithmetic
+# in _net_wait_ms stays inside an i64.
+const _NET_WAIT_MS_MAX = 1000000000000;
+
+# Wait until `fd` is readable (`want_write` == 0) or writable, or until `ms` milliseconds pass (0:
+# one look, no wait; < 0 or above _NET_WAIT_MS_MAX: no limit). Returns 1 ready (an error or a
+# hang-up included: the call that follows reports it), 0 when the time passed, or the wait's own
+# negative error (agnos: -38, it has no poll). An interrupted (-EINTR) or early wake waits again
+# for what is left of `ms`, measured on the monotonic clock. The one wait under it is
+# fd_wait_ready: poll on Linux and macOS, WSAPoll on Windows.
+# ⛔ 6.7.19 (issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md) — WHY. poll(2) is
+# never restarted after a signal handler, SA_RESTART or not, and net_connect_sa_nb made one raw
+# poll and read its -EINTR as a failed connect (_NET_CONN_NB_ERR) while the connect was still on
+# its way. That poll also took `timeout_ms` as a C int: 2^32 + 300 waited 300 ms. ws.cyr's
+# ws_recv_frame_timeout waits through this too. CHANGELOG [6.7.19]
+fn _net_wait_ms(fd, want_write, ms): i64 {
+    var lim = ms;
+    if (lim > _NET_WAIT_MS_MAX) { lim = 0 - 1; }
+    var dl = 0;
+    if (lim > 0) { dl = clock_now_ns() + lim * 1000000; }
+    var left = lim;
+    while (1 == 1) {
+        var r = fd_wait_ready(fd, want_write, left);
+        if (r > 0) { return 1; }
+        if (r < 0 && r != 0 - 4) { return r; }
+        if (lim == 0) {
+            if (r == 0) { return 0; }
+        } elif (lim > 0) {
+            var rem = dl - clock_now_ns();
+            if (rem <= 0) { return 0; }
+            left = (rem + 999999) / 1000000;
+        }
+    }
+    return 0;
+}
 
 # Non-blocking TCP connect with bounded timeout. See top-of-fn
 # block above for full contract; returns 0 on connected,
@@ -1050,7 +1093,8 @@ fn net_connect_nb(fd, addr, port, timeout_ms): i64 {
 # bytes) — the generic core of net_connect_nb, also used by net_connect_nb6 and
 # composable by consumers that build their own sockaddr (e.g. sandhi's IPv6
 # path, retiring its hand-rolled Linux-only fcntl/poll dance). Sets O_NONBLOCK,
-# connect()s, polls POLLOUT for `timeout_ms` on EINPROGRESS, reads back SO_ERROR,
+# connect()s, waits for writability for `timeout_ms` on EINPROGRESS (_net_wait_ms:
+# an interrupted wait waits again for what is left — 6.7.19), reads back SO_ERROR,
 # and restores blocking mode on every exit path. Returns _NET_CONN_NB_OK /
 # _NET_CONN_NB_TIMEOUT / _NET_CONN_NB_ERR. Syscall numbers (72/42/7/55) are
 # Mach-O-translated by the backend SYSXLAT; the opt VALUES come from the
@@ -1077,11 +1121,7 @@ fn net_connect_sa_nb(fd, sa, salen, timeout_ms): i64 {
     if (cr == 0) {
         result = _NET_CONN_NB_OK;                           # immediate (localhost)
     } elif (cr == 0 - _NET_EINPROGRESS) {
-        var pfd[8];
-        store32(&pfd,     fd);
-        store16(&pfd + 4, 4);                               # POLLOUT
-        store16(&pfd + 6, 0);                               # revents
-        var pr = syscall(7, &pfd, 1, timeout_ms);           # poll
+        var pr = _net_wait_ms(fd, 1, timeout_ms);           # POLLOUT; -EINTR waits again (6.7.19)
         if (pr > 0) {
             # 6.6.20: connected only when getsockopt itself succeeded AND read 0 — the
             # buffer is primed non-zero, as the Windows arm's is. It was primed 0 with the
@@ -1105,11 +1145,15 @@ fn net_connect_sa_nb(fd, sa, salen, timeout_ms): i64 {
 }
 
 #ifdef CYRIUS_TARGET_WIN
-# net_connect_sa_nb on Windows: FIONBIO on, connect, WSAPoll for writability, SO_ERROR, FIONBIO
-# off on every exit path (the socket is always left BLOCKING — Windows cannot read FIONBIO back,
-# so there is no prior state to restore; see sock_set_nonblocking). Same sentinels.
+# net_connect_sa_nb on Windows: FIONBIO on, connect, WSAPoll for writability (_net_wait_ms, whose
+# fd_wait_ready is WSAPoll here), SO_ERROR, FIONBIO off on every exit path (the socket is always
+# left BLOCKING — Windows cannot read FIONBIO back, so there is no prior state to restore; see
+# sock_set_nonblocking). Same sentinels.
 # ⚠ WSAPoll before Windows 10 2004 does not report a REFUSED non-blocking connect: it waits out
 # the timeout, so on those builds a refusal reads as _NET_CONN_NB_TIMEOUT. CHANGELOG [6.6.11]
+# ⛔ 6.7.19 — WHY _net_wait_ms. The raw WSAPoll took `timeout_ms` as a C int: 2^32 + 100 waited
+# 100 ms, so a connect refused after Windows' ~2 s of SYN retries read as a TIMEOUT. The deadline
+# loop bounds any value, as on Linux and macOS. CHANGELOG [6.7.19]
 fn _net_win_connect_nb(fd, sa, salen, timeout_ms): i64 {
     if (_win_fd_aliases(fd) == 1) { return _NET_CONN_NB_ERR; }   # never a descriptor (6.7.16)
     if (_net_wsa_nbio(fd, 1) != 0) { return _NET_CONN_NB_ERR; }
@@ -1118,12 +1162,7 @@ fn _net_win_connect_nb(fd, sa, salen, timeout_ms): i64 {
     if (cr == 0) {
         result = _NET_CONN_NB_OK;
     } elif (cr == 0 - _NET_EINPROGRESS) {                   # WSAEWOULDBLOCK: under way
-        var pfd[16];                                        # WSAPOLLFD { SOCKET, short, short }
-        store64(&pfd, fd);
-        store16(&pfd + 8, 0x10);                            # POLLWRNORM (Windows' POLLOUT)
-        store16(&pfd + 10, 0);
-        store32(&pfd + 12, 0);
-        var pr = syscall(0xF04A, &pfd, 1, timeout_ms);      # WSAPoll
+        var pr = _net_wait_ms(fd, 1, timeout_ms);           # WSAPoll, POLLWRNORM (6.7.19)
         if (pr > 0) {
             var sb[8];
             var slen[8];

@@ -1,0 +1,287 @@
+# net_connect_nb_eintr.tcyr — net_connect_nb's wait survives a signal handler and honours a
+# timeout above INT_MAX (6.7.19, issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
+#
+# net_connect_sa_nb (under net_connect_nb / net_connect_nb6) made ONE raw poll for the connect's
+# completion. poll(2) is never restarted after a signal handler, SA_RESTART or not, so a handler
+# that ran during it made the connect _NET_CONN_NB_ERR at once, though the connect was still on
+# its way; the same poll took timeout_ms as a C int, so 2^32 + 300 waited 300 ms. The wait is
+# _net_wait_ms now: an interrupted wait waits again for what is left, on the monotonic clock.
+#
+# The pending connect needs no network: a loopback listener whose accept queue earlier connects
+# have filled drops the next SYN (Linux; x86_64 macOS 13), so that connect stays in progress
+# until the queue has room and the SYN is sent again (~1 s). A host that refuses that connect
+# instead (macOS 27 on arm64) keeps no connect pending: its rows say so by name and do not run
+# there; the macOS wait itself (poll's -EINTR) is the x86_64 Mac's leg. A forked child
+# sends SIGALRM — caught WITHOUT SA_RESTART (tests/fixtures/sig_interrupt.cyr) — 100 ms into the
+# wait, and in the "completes" rows accepts one held connection at 300 ms, which frees a slot.
+# Those rows run on Linux and macOS (Windows and agnos raise no signals). The last row runs on
+# every host target: a timeout above INT_MAX against a closed loopback port is the refusal, not
+# a TIMEOUT — Windows refuses after ~2 s of SYN retries, and its WSAPoll took the timeout as a C
+# int too (6.7.19).
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/assert.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _ce_port_of(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+var _ce_lfd = 0 - 1;     # the listener (backlog 1)
+var _ce_held[8];         # the connections that fill its accept queue (8 slots)
+var _ce_nheld = 0;
+var _ce_port = 0;
+
+# A loopback listener with backlog 1 whose accept queue is FULL: connections are made until one
+# stays pending (150 ms is ages on loopback). Linux holds two, Darwin one (a Darwin backlog of 0
+# means somaxconn). 0; -2 when the host REFUSED the connect past the full queue instead of
+# dropping its SYN (macOS 27 on arm64 does: no connect stays pending there); -1 otherwise.
+fn _ce_full_listener(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { sock_close(lfd); return 0 - 1; }
+    var st, sv = sock_listen(lfd, 1);
+    if (is_err_result(st) == 1) { sock_close(lfd); return 0 - 1; }
+    _ce_lfd = lfd;
+    _ce_port = _ce_port_of(lfd);
+    _ce_nheld = 0;
+    while (_ce_nheld < 8) {
+        var ht, hfd = tcp_socket();
+        var hr = net_connect_nb(hfd, INADDR_LOOPBACK(), _ce_port, 150);
+        if (hr != _NET_CONN_NB_OK) {
+            sock_close(hfd);
+            if (hr == _NET_CONN_NB_TIMEOUT && _ce_nheld > 0) { return 0; }
+            var refused = 0;
+            if (hr == _NET_CONN_NB_ERR && _ce_nheld > 0) { refused = 1; }
+            _ce_close_listener();
+            if (refused == 1) { return 0 - 2; }
+            return 0 - 1;
+        }
+        store64(&_ce_held + _ce_nheld * 8, hfd);
+        _ce_nheld = _ce_nheld + 1;
+    }
+    _ce_close_listener();
+    return 0 - 1;
+}
+
+# _ce_full_listener for one row: 1 when the queue filled, else a failed row and 0.
+fn _ce_setup(): i64 {
+    if (_ce_full_listener() == 0) { return 1; }
+    assert(0 == 1, "a loopback listener's accept queue fills (a connect stays pending)");
+    return 0;
+}
+
+fn _ce_close_listener(): i64 {
+    var i = 0;
+    while (i < _ce_nheld) { sock_close(load64(&_ce_held + i * 8)); i = i + 1; }
+    _ce_nheld = 0;
+    sock_close(_ce_lfd);
+    return 0;
+}
+
+# Fork a child that sends SIGALRM (14 on Linux and Darwin) to the parent at 100 ms when `sig` is
+# 1 and, when `free_ms` > 0, accepts one held connection at `free_ms` (freeing a queue slot),
+# then exits 0.
+fn _ce_fork(free_ms, sig): i64 {
+    var pid = sys_fork();
+    if (pid == 0) {
+        _si_nap(100);
+        if (sig == 1) { sys_kill(sys_getppid(), 14); }
+        if (free_ms > 0) {
+            _si_nap(free_ms - 100);
+            var at, afd = sock_accept(_ce_lfd);
+            _si_nap(3000);
+        }
+        sys_exit(0);
+    }
+    return pid;
+}
+
+var _ce_pair_c = 0 - 1;  # a connected loopback pair: the client end
+var _ce_pair_s = 0 - 1;  # …and the accepted end
+
+# A connected loopback pair into _ce_pair_c / _ce_pair_s: 1, or a failed row and 0.
+fn _ce_setup_pair(): i64 {
+    var lt, lfd = tcp_socket();
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    var st, sv = sock_listen(lfd, 1);
+    var ct, cfd = tcp_socket();
+    var kr = net_connect_nb(cfd, INADDR_LOOPBACK(), _ce_port_of(lfd), 2000);
+    var at, afd = sock_accept(lfd);
+    sock_close(lfd);
+    if (kr != _NET_CONN_NB_OK || is_err_result(at) == 1) {
+        assert(0 == 1, "a connected loopback pair");
+        sock_close(cfd);
+        return 0;
+    }
+    _ce_pair_c = cfd;
+    _ce_pair_s = afd;
+    return 1;
+}
+
+# Fork a child that sends SIGALRM to the parent at 100 ms and, when `send_ms` > 0, one byte to
+# the client end at `send_ms`; then exits 0.
+fn _ce_fork_pair(send_ms): i64 {
+    var pid = sys_fork();
+    if (pid == 0) {
+        _si_nap(100);
+        sys_kill(sys_getppid(), 14);
+        if (send_ms > 0) {
+            _si_nap(send_ms - 100);
+            sock_send_all(_ce_pair_s, "x", 1);
+        }
+        sys_exit(0);
+    }
+    return pid;
+}
+
+# One connect to the full listener under the child's schedule. Returns the result; *ms_out the
+# milliseconds it took.
+fn _ce_connect(timeout_ms, free_ms, ms_out, sig): i64 {
+    var ct, cfd = tcp_socket();
+    var kid = _ce_fork(free_ms, sig);
+    var t0 = clock_now_ns();
+    var r = net_connect_nb(cfd, INADDR_LOOPBACK(), _ce_port, timeout_ms);
+    store64(ms_out, (clock_now_ns() - t0) / 1000000);
+    sys_kill(kid, 9);
+    _si_reap(kid);
+    sock_close(cfd);
+    return r;
+}
+
+var ms[8];
+assert_eq(_si_catch(14), 0, "SIGALRM caught without SA_RESTART");
+
+# ── the precondition: a full backlog keeps a connect pending, with no signal ─────────────────
+var _ce_fill = _ce_full_listener();
+#ifdef CYRIUS_TARGET_LINUX
+assert_eq(_ce_fill, 0, "a loopback listener's accept queue fills (a connect stays pending)");
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+assert(_ce_fill == 0 || _ce_fill == 0 - 2, "a loopback listener's accept queue fills (a connect stays pending, or is refused)");
+if (_ce_fill == 0 - 2) {
+    println("  note: net_connect_nb_eintr: this host REFUSES a connect past a full accept queue, so no connect stays pending here: the pending-connect rows do not run on it (they run on Linux and on x86_64 macOS 13)");
+}
+#endif
+var _ce_can = 0;
+if (_ce_fill == 0) { _ce_can = 1; }
+if (_ce_can == 1) {
+    var pt, pfd = tcp_socket();
+    var t0 = clock_now_ns();
+    var pr = net_connect_nb(pfd, INADDR_LOOPBACK(), _ce_port, 300);
+    var pms = (clock_now_ns() - t0) / 1000000;
+    sock_close(pfd);
+    assert_eq(pr, _NET_CONN_NB_TIMEOUT, "a connect to the full listener is pending: 300 ms -> TIMEOUT");
+    assert(pms >= 280, "  …after the 300 ms");
+
+    # ── WITNESS: the handler interrupts the platform's poll ──────────────────────────────────
+    var wt, wfd = tcp_socket();
+    var saved = sock_set_nonblocking(wfd);
+    var sa[16];
+    var wc = syscall(42, wfd, _net_sa4_fill(&sa, INADDR_LOOPBACK(), _ce_port), 16);
+    assert_eq(wc, 0 - _NET_EINPROGRESS, "witness: the raw connect is in progress");
+    var wkid = _ce_fork(0, 1);
+    var ww = fd_wait_ready(wfd, 1, 2000);
+    _si_reap(wkid);
+    sock_close(wfd);
+    assert_eq(ww, 0 - 4, "witness: a poll for its completion is interrupted by the handler (-EINTR)");
+    _ce_close_listener();
+}
+
+# ── the signal lands 100 ms into a 500 ms wait: TIMEOUT at 500 ms, never ERR at 100 ms ─────
+if (_ce_can == 1 && _ce_setup() == 1) {
+    var r1 = _ce_connect(500, 0, &ms, 1);
+    assert_eq(r1, _NET_CONN_NB_TIMEOUT, "a SIGALRM 100 ms into net_connect_nb(500 ms) still ends in TIMEOUT (-2), not ERR (-1)");
+    assert(load64(&ms) >= 480, "  …after the whole 500 ms");
+    _ce_close_listener();
+}
+
+# ── the connect was still on its way: the slot frees at 300 ms, the SYN is sent again ────────
+if (_ce_can == 1 && _ce_setup() == 1) {
+    var r2 = _ce_connect(5000, 300, &ms, 1);
+    assert_eq(r2, _NET_CONN_NB_OK, "a SIGALRM 100 ms in, the queue freed at 300 ms: net_connect_nb(5000 ms) connects (0)");
+    assert(load64(&ms) >= 280, "  …after the slot was freed");
+    _ce_close_listener();
+}
+
+# ── a timeout above INT_MAX bounds the wait instead of being cut to its low 32 bits ──────────
+#    (no signal: 2^32 + 300 used to reach poll as 300 ms, a TIMEOUT before the slot frees)
+if (_ce_can == 1 && _ce_setup() == 1) {
+    var r3 = _ce_connect(4294967596, 300, &ms, 0);
+    assert_eq(r3, _NET_CONN_NB_OK, "net_connect_nb(2^32 + 300 ms), the queue freed at 300 ms: connects (0), not TIMEOUT at 300 ms");
+    _ce_close_listener();
+}
+
+# ── no limit (timeout_ms < 0): the signal at 100 ms, the slot freed at 300 ms: connects ────────
+if (_ce_can == 1 && _ce_setup() == 1) {
+    var r4 = _ce_connect(0 - 1, 300, &ms, 1);
+    assert_eq(r4, _NET_CONN_NB_OK, "a SIGALRM 100 ms into net_connect_nb(-1: no limit): connects (0), not ERR");
+    _ce_close_listener();
+}
+
+# ── 0 is one look: a pending connect is TIMEOUT at once ─────────────────────────────────────
+if (_ce_can == 1 && _ce_setup() == 1) {
+    var r5 = _ce_connect(0, 0, &ms, 0);
+    assert_eq(r5, _NET_CONN_NB_TIMEOUT, "net_connect_nb(0 ms) on a pending connect: TIMEOUT (-2) at once");
+    assert(load64(&ms) < 250, "  …without waiting");
+    _ce_close_listener();
+}
+# ── _net_wait_ms itself, on every host (no pending connect needed): a connected loopback pair,
+#    the signal 100 ms into a 500 ms wait for readability ──────────────────────────────────────
+if (_ce_setup_pair() == 1) {
+    var wkid2 = _ce_fork_pair(0);
+    var w0 = clock_now_ns();
+    var wr0 = _net_wait_ms(_ce_pair_c, 0, 500);
+    var wms0 = (clock_now_ns() - w0) / 1000000;
+    _si_reap(wkid2);
+    assert_eq(wr0, 0, "_net_wait_ms(500 ms), a SIGALRM 100 ms in, nothing sent: 0 (the time passed), not -EINTR");
+    assert(wms0 >= 480, "  …after the whole 500 ms");
+    var wkid3 = _ce_fork_pair(300);
+    var wr1 = _net_wait_ms(_ce_pair_c, 0, 0 - 1);
+    _si_reap(wkid3);
+    assert_eq(wr1, 1, "_net_wait_ms(no limit), a SIGALRM 100 ms in, a byte sent at 300 ms: 1 (readable)");
+    # Above 10^12 ms is no limit too (the stdlib-reference rows of net_connect_nb and
+    # ws_recv_frame_timeout say so): 2^62 x 10^6 wraps an i64 to exactly 0, so without the clamp
+    # the deadline is "now" and the first wake after the signal answers 0. The byte above is read
+    # first, so the socket is empty again.
+    var wdr[8];
+    sys_read(_ce_pair_c, &wdr, 1);
+    var wkid4 = _ce_fork_pair(300);
+    var wr2 = _net_wait_ms(_ce_pair_c, 0, 4611686018427387904);
+    _si_reap(wkid4);
+    assert_eq(wr2, 1, "_net_wait_ms(2^62 ms: above 10^12, no limit), a SIGALRM 100 ms in, a byte sent at 300 ms: 1 (readable), not 0 at the signal");
+    sock_close(_ce_pair_c);
+    sock_close(_ce_pair_s);
+}
+#endif
+#endif
+
+# ── every host target: a timeout above INT_MAX against a closed loopback port is the refusal ──
+#    Windows refuses a loopback connect after ~2 s of SYN retries, and its WSAPoll took the
+#    timeout as a C int: 2^32 + 100 waited 100 ms and read the refusal as a TIMEOUT. Linux and
+#    macOS refuse at once (the row holds there either way).
+#ifndef CYRIUS_TARGET_AGNOS
+var cw_lt, cw_l = tcp_socket();
+var cw_bt, cw_bv = sock_bind(cw_l, INADDR_LOOPBACK(), 0);
+var cw_port = _ce_port_of(cw_l);
+sock_close(cw_l);                                    # nothing listens on cw_port now
+assert(cw_port > 0, "a closed loopback port");
+var cw_ct, cw_c = tcp_socket();
+var cw_r = net_connect_nb(cw_c, INADDR_LOOPBACK(), cw_port, 4294967396);
+sock_close(cw_c);
+assert_eq(cw_r, _NET_CONN_NB_ERR, "net_connect_nb(2^32 + 100 ms) to a closed loopback port: ERR (-1, refused), not TIMEOUT at 100 ms");
+#endif
+
+var r = assert_summary();

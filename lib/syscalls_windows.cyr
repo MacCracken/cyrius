@@ -193,6 +193,12 @@ enum OFlags {
 # Thin wrappers around `syscall(N, ...)`. Parse-time rerouting in
 # src/backend/pe/emit.cyr picks up each SYS_* and emits the Win32
 # equivalent through the IAT.
+# ⚠ Each wrapper declares the return type its Linux / macOS / agnos twin declares (`: i64`).
+# Until 6.7.19 eleven here (sys_read / write / open / close / lseek / exit / exit_group / chdir /
+# fchownat / mmap / munmap) declared none, and an untyped result is not i64-typed, so
+# `println(sys_write(1, "ab\n", 3))` dispatched to println(cstring) and read the count as an
+# address: a crash here and a number on Linux. target_peer_return_types_agree.sh holds every
+# lib/ peer to it. CHANGELOG [6.7.19]
 
 # Write `count` bytes from `buf` to descriptor `fd`. Rerouted to
 # kernel32!WriteFile via the PE IAT at emit time (v5.4.7 reroute).
@@ -202,7 +208,7 @@ enum OFlags {
 # (the Win32 code mapped by the reroute: -9 a bad handle, -32 a closed
 # pipe, -28 a full disk, -13 no write access; -1 for a code with no
 # POSIX peer). Until 6.7.14 a failed write answered 0. CHANGELOG [6.7.14]
-fn sys_write(fd, buf, count) {
+fn sys_write(fd, buf, count): i64 {
     return syscall(SYS_WRITE, fd, buf, count);
 }
 
@@ -213,7 +219,7 @@ fn sys_write(fd, buf, count) {
 # negative errno when ReadFile fails (-9 a bad handle, -13 no read
 # access, ...; -1 for a code with no POSIX peer). Until 6.7.14 a failed
 # read answered 0, end of file. CHANGELOG [6.7.14]
-fn sys_read(fd, buf, count) {
+fn sys_read(fd, buf, count): i64 {
     return syscall(SYS_READ, fd, buf, count);
 }
 
@@ -234,7 +240,7 @@ fn sys_read(fd, buf, count) {
 # O_NOFOLLOW with write access / O_CREAT / O_TRUNC on a real directory
 # (O_DIRECTORY|O_NOFOLLOW on a link is -ENOTDIR, as on Linux and Darwin).
 # See the OFlags note. CHANGELOG [6.6.9]
-fn sys_open(path, flags, mode) {
+fn sys_open(path, flags, mode): i64 {
     # Neither O_NOFOLLOW nor O_DIRECTORY; or O_CREAT|O_EXCL, whose CREATE_NEW never follows.
     if ((flags & 196608) == 0) { return _win_open_eacces(path, flags, syscall(SYS_OPEN, path, flags, mode)); }
     if ((flags & 192) == 192) { return _win_open_eacces(path, flags, syscall(SYS_OPEN, path, flags, mode)); }
@@ -454,7 +460,7 @@ fn _win_truncate_verified(h, path): i64 {
 # the read / write / seek / fsync / ftruncate reroutes: the NT kernel
 # ignores a handle value's two low bits, so until 6.7.16
 # `sys_close(h + 3)` closed the open `h` and answered 0. CHANGELOG [6.7.16]
-fn sys_close(fd) {
+fn sys_close(fd): i64 {
     return syscall(SYS_CLOSE, fd);
 }
 
@@ -487,13 +493,13 @@ fn _win_fd_aliases(fd): i64 {
 # piped stdin; NUL still seeks, as /dev/null does. Until 6.7.16 real
 # Windows answered the asked offset (the stream did not move) and wine -1.
 # CHANGELOG [6.7.16]
-fn sys_lseek(fd, offset, whence) {
+fn sys_lseek(fd, offset, whence): i64 {
     return syscall(SYS_LSEEK, fd, offset, whence);
 }
 
 # Terminate the process with exit code `code`. Rerouted to
 # kernel32!ExitProcess (v5.4.4 reroute). Never returns.
-fn sys_exit(code) {
+fn sys_exit(code): i64 {
     syscall(SYS_EXIT, code);
     return 0;   # unreachable
 }
@@ -504,7 +510,7 @@ fn sys_exit(code) {
 # can call one name on every target. Do NOT issue SYS_EXIT_GROUP here — 231
 # has no PE reroute and would emit a raw `0F 05` (illegal instruction).
 # CHANGELOG [6.5.6]
-fn sys_exit_group(code) {
+fn sys_exit_group(code): i64 {
     syscall(SYS_EXIT, code);
     return 0;   # unreachable
 }
@@ -515,11 +521,11 @@ fn sys_exit_group(code) {
 # change (a new 0xF0xx pseudo-syscall + a PE emitter arm), not a stdlib one.
 # Returns -1, the same honest degrade xstat and xrmdir already make on PE.
 # Wire the reroute when a consumer actually needs it. CHANGELOG [6.5.7]
-fn sys_chdir(path) { return 0 - 1; }
+fn sys_chdir(path): i64 { return 0 - 1; }
 
 # fchownat — no Windows equivalent (no POSIX uid/gid model). Returns -1, the same
 # honest degrade xstat/xrmdir make on PE. CHANGELOG [6.5.7]
-fn sys_fchownat(dirfd, path, uid, gid, flags) { return 0 - 1; }
+fn sys_fchownat(dirfd, path, uid, gid, flags): i64 { return 0 - 1; }
 
 # at-family constants. The Linux values, defined here so the PORTABLE surface is
 # complete: this peer is STANDALONE (it does not include syscalls_linux_common.cyr,
@@ -534,7 +540,7 @@ var AT_REMOVEDIR = 512;          # 0x200
 # VirtualAlloc-backed allocation. The PE reroute intercepts
 # syscall(SYS_MMAP, ...) and emits a VirtualAlloc call with
 # MEM_COMMIT | MEM_RESERVE + PAGE_READWRITE.
-fn sys_mmap(addr, length, prot, flags, fd, offset) {
+fn sys_mmap(addr, length, prot, flags, fd, offset): i64 {
     return syscall(SYS_MMAP, addr, length, prot, flags, fd, offset);
 }
 
@@ -547,7 +553,7 @@ fn sys_mmap(addr, length, prot, flags, fd, offset) {
 # with its full length (lib/freelist.cyr's large blocks). ⛔ Until 6.6.20 this comment claimed
 # the reroute while none existed: syscall 11 returned -38 and every large fl_free on Windows
 # leaked its mapping (lib/freelist.cyr). CHANGELOG [6.6.20]
-fn sys_munmap(addr, length) {
+fn sys_munmap(addr, length): i64 {
     return syscall(SYS_MUNMAP, addr, length);
 }
 

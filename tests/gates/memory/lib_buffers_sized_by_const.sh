@@ -145,6 +145,14 @@ need lib/ws_server.cyr 1 'var cbuf\[_WSS_CBUF\];' "ws_server_recv's control-fram
 need lib/ws_server.cyr 1 'if \(part > _WSS_CBUF\) \{ part = _WSS_CBUF; \}' "the reserved-opcode drain reads the chunk it sized"
 need lib/ws.cyr 1 'var resp\[_WS_HS_MAX\];' "ws_connect's header-block buffer (audit finding 19)"
 need lib/ws.cyr 1 '_net_os_recv\(sock, &resp \+ got, _WS_HS_MAX - got\)' "the handshake read fills no more than it sized"
+# 6.7.19: ws_server_handshake builds the key + GUID and the 101 on its stack (bote's filing: both
+# were heap allocations every upgrade kept).
+need lib/ws_server.cyr 1 'var concat\[_WSS_CONCAT_MAX\];' "the key + GUID the accept value is the SHA-1 of"
+need lib/ws_server.cyr 1 'var resp\[_WSS_RESP_MAX\];' "the handshake's 101 response"
+need lib/ws_server.cyr 1 '&resp \+ rlen, _WSS_RESP_MAX - 4 - rlen\);' "...the accept value encoded into the room left, the CRLF CRLF kept"
+# 6.7.19: sha1 pads its last block or two in a stack buffer (it padded a heap copy of the message).
+need lib/sha1.cyr 1 'var tail\[_SHA1_TAIL\];' "sha1's padded-tail buffer"
+need lib/sha1.cyr 1 'memset\(&tail, 0, _SHA1_TAIL\);' "...cleared at the size it holds"
 # 6.7.18 (the lib review): pam_unix_authenticate's password copy was `pbuf[520]` beside the public
 # PAM_MAX_PASSWORD, which was also its bound — a caller that raised the var had a longer password
 # memcpy'd over the copy and the frame.
@@ -161,7 +169,8 @@ for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process
            "lib/thread_win.cyr:_chan_wp_cap" "lib/process_win.cyr:_WIN_JOB_SLOTS" "lib/async_macos.cyr:_KEV_BATCH" \
            "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_MAX_SPLITS" "lib/freelist.cyr:_FL_NCLASSES" \
            "lib/dynlib.cyr:_DYNLIB_MAX" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
-           "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX"; do
+           "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX" "lib/sha1.cyr:_SHA1_TAIL" \
+           "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws_server.cyr:_WSS_CONCAT_MAX"; do
     f=${row%%:*}; c=${row#*:}
     if grep -qE "^const $c *= " "$f" && ! grep -qE "^var $c\b" "$f"; then _ok "$f: $c is a const"
     else _fail "$f: $c is not a top-level const (or a var of its name is back) — a var cannot size a buffer, so the buffer and its bound split into two copies again"; fi
