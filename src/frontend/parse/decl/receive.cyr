@@ -587,9 +587,12 @@ fn _dt_dfr_say(S, d0): i64 {
 # 6.7.17 — 1 = token `k` after the call ends the statement with its `;` missing (`}`, EOF, a statement keyword): the
 # terminator's own "expected ';'" is the error (`a, b = two(3) }` was "needs a call on the right-hand side", and
 # `two(3)` is one). CHANGELOG [6.7.17]
+# 6.7.19 (polish): a `#deprecated` too — it opens no value, so the terminator's error names it at its own token:
+# `var a, b = g(n) #deprecated + 3;` was "needs a call on the right-hand side" (and `_call_ends_at`'s `return
+# mk(n) #deprecated + 3;` "return must be a bare local identifier"), never naming the attribute. CHANGELOG [6.7.19]
 fn _dt_rhs_end(S, k): i64 {
     var t = TOKTYP(S, k);
-    if (t == 14 || t == 12) { return 1; }
+    if (t == 14 || t == 12 || t == 174) { return 1; }
     return _sync_kw_at(S, k, t);
 }
 # ... inside the parentheses that wrap the whole call (6.7.14, D45: `_dt_wrap_k`): the cursor stepped in
@@ -812,9 +815,23 @@ fn _dt_wrap_k(S, term): i64 {
     STI(S, st);
     if (o < 0) { return 0; }
     var e = _call_close(S, o) + 1;
+    if (_dt_wrap_attr(S, e, a - st) == 1) { return a - st; }   # 6.7.19 (polish)
     if (_pair_unwrap_k(S, e, a - st, a) < 0) { return 0; }
     if (TOKTYP(S, e + a - st) != term) { return 0; }
     return a - st;
+}
+# 6.7.19 (polish) — 1 = a `#deprecated` follows the call's `)` at `e`, or one of the k wrapping `)` after it: `(g(n)
+# #deprecated + 3)`, `((g(n)) #deprecated + 3)`, `(g(n)) #deprecated + 3`. The wrap is stepped as for `(g(n))`, and the
+# attribute is named where the wrap's `)` (`_pw_close`) or the terminator belongs; it was "needs a call on the
+# right-hand side" / "not a tuple" first, never naming it. CHANGELOG [6.7.19]
+fn _dt_wrap_attr(S, e, k): i64 {
+    var j = 0;
+    while (j < k) {
+        if (TOKTYP(S, e + j) != 11) { break; }
+        j = j + 1;
+    }
+    if (TOKTYP(S, e + j) == 174) { return 1; }
+    return 0;
 }
 # ... the cursor stepped into that wrap: its k (0: none, the cursor kept).
 fn _dt_wrap_in(S, term): i64 {

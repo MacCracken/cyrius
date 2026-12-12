@@ -5626,12 +5626,17 @@ unaffected. `#deprecated("reason")` requires a string argument and warns at
 every call site (unlike `#must_use`'s discard-only); a bare `#deprecated` is
 refused by name, and so is one inside an expression, at its own token:
 `var s = g(n) #deprecated + 3;` is `expected ';', got #deprecated` even
-where `g` returns a `: stack` pair (6.7.19). ⚠ Through 6.7.18 `#deprecated`
-shared `?`'s token, so that line built as `g(n)? + 3`. These attributes (and
-`#pure`/`#io`/`#alloc`) warn the same way on every target and whether they
-sit before or after the first top-level statement — before 6.6.9 only x86_64
-honoured them ahead of it. A top-level `#assert` is a declaration-phase
-directive, on one line or wrapped: structs, enums and fns may follow it.
+where `g` returns a `: stack` pair, and so is one after a destructure's or a
+tuple capture's call (`var a, b = g(n) #deprecated + 3;`, `a, b = ..`,
+`var t: (i64, i64) = two(n) #deprecated + 3;`, and `expected ')'` inside a
+wrap); an error the call earns on its own, such as a destructure naming more
+values than its callee returns, is still reported first (6.7.19). ⚠ Through
+6.7.18 `#deprecated` shared `?`'s token, so that line built as `g(n)? + 3`.
+These attributes (and `#pure`/`#io`/`#alloc`) warn the same way on every
+target and whether they sit before or after the first top-level statement —
+before 6.6.9 only x86_64 honoured them ahead of it. A top-level `#assert` is
+a declaration-phase directive, on one line or wrapped: structs, enums and
+fns may follow it.
 
 An attribute belongs to the **fn definition it precedes**, with any statements in between:
 `#must_use` / `y = g<i32>(1);` / `fn b()` marks `b`, not the `g$i32` instance the statement
