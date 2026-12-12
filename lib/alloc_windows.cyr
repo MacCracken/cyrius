@@ -146,6 +146,27 @@ fn alloc(size): i64 {
     return ptr;
 }
 
+# Grow the heap block [blk, blk + o8) to n8 bytes where it stands: 1 when it is the
+# reservation's TOP block (its end is the bump pointer) and the reservation has room, 0 when
+# nothing changed (a `big` block has its own VirtualAlloc and is never the top). The bytes it
+# gains were never issued since the reservation was committed or alloc_reset scrubbed it, so
+# they read zero. Under CYRIUS_POISON `blk` is an armed block and the shadow count follows the
+# non-poison build's growth (_poison_shadow_grow). _bump_realloc's in-place path
+# (CHANGELOG [6.7.19]).
+fn _alloc_top_resize(blk, o8, n8): i64 {
+    _alloc_lock_acquire();
+    if (_heap_base == 0) { _alloc_lock_release(); return 0; }
+    if (blk < _heap_base) { _alloc_lock_release(); return 0; }
+    if (blk + o8 != _heap_ptr) { _alloc_lock_release(); return 0; }
+    if (blk + n8 > _heap_end) { _alloc_lock_release(); return 0; }
+    _heap_ptr = blk + n8;
+    #ifdef CYRIUS_POISON
+    _poison_shadow_grow(blk, n8 - o8, _heap_end - _heap_base);
+    #endif
+    _alloc_lock_release();
+    return 1;
+}
+
 # Reset the bump pointer back to base. All previously-allocated
 # memory is invalidated (same contract as Linux peer). Locked so a
 # concurrent alloc() can't observe a half-updated bump pointer.

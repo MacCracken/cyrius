@@ -9422,6 +9422,19 @@ dispatch was previously five call frames deep, ~15 ns, and cyrius does not inlin
 real; it is now ~11 ns). `allocator_alloc_fn` / `allocator_state` and friends remain as public
 accessors — the hot path simply stopped calling them.
 
+`realloc_via` on the bump heap (`default_alloc()`, `bump_allocator()`) **grows the top block in
+place** (6.7.19): when the block is the newest allocation (its end is the bump pointer) and the
+current chunk has room (macOS / Windows: the reserve; cx: the guest break, which moves), the same
+pointer comes back with its bytes kept, and every byte past `old_size` reads 0, as a fresh
+block's would. Anything else still allocates a new block and copies `min(old_size, new_size)`
+bytes, and the old block stays until `alloc_reset()` (the bump heap cannot free): a block that is
+not the top, a shrink or same-size call, a growth past the chunk's end, and any call inside an
+`alloc_push` scope (the block moves into the scope, as before). So a buffer that doubles with
+nothing allocated in between costs its final size, not every size it passed through —
+`file_read_whole*` grows a pipe's buffer this way. `alloc_used()` counts only the growth. Under
+`CYRIUS_POISON` the grown block's trailing redzone moves to its new end; a block whose redzone was
+already written is copied instead, so the report keeps its evidence.
+
 ### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
 
 A library that returns a fresh block per call allocates with `alloc()`, not `alloc_via`. A scope

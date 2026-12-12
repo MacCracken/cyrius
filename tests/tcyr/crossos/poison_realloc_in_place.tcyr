@@ -1,0 +1,116 @@
+#define CYRIUS_POISON
+# poison_realloc_in_place.tcyr — 6.7.19: under CYRIUS_POISON, a realloc that grows the bump
+# heap's top block in place keeps its redzones right.
+#
+# Since 6.7.19 _bump_realloc (bump_allocator(), default_alloc()) extends the TOP block where it
+# stands instead of allocating a new one and copying (bump_realloc_in_place.tcyr;
+# issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md). Under CYRIUS_POISON an alloc()
+# block is { header, leading redzone, the request, trailing redzone } (lib/poison.cyr), so a
+# growth in place must move the trailing redzone to the new end, make the old one user bytes,
+# and record the new request in the header, or the next sweep reads the user's own (zero) bytes
+# as a smashed redzone and misses a real overflow past the new end. CHANGELOG [6.7.19]
+#
+# THE ROWS (where alloc() arms its blocks: Linux, macOS, Windows; on cx and agnos alloc() is
+# not instrumented and only the plain rows run, named)
+#   G   the top block grows in place: the same pointer, its bytes kept, the old trailing
+#       redzone now 0 (user bytes), the new one armed from the new end's exact byte to its
+#       last, the leading redzone intact, a clean sweep, alloc_used() moves by the rounded
+#       growth alone (macOS / Windows: the shadow count, the non-poison build's number)
+#   O   an overflow past the GROWN end is seen by the sweep, and one past the old end is not a
+#       redzone any more
+#   K   not grown in place (the copy keeps the evidence and the header stays true): a block whose
+#       trailing redzone was already written (the overflow is reported once), a block poison_free
+#       quarantined, and an old_size that is not the request the header recorded
+# The test traps nothing (poison_trap_set(0)) and restores what it writes past a block, so the
+# assert_summary() sweep finds a clean heap.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+
+var A = default_alloc();
+
+# Write `n` bytes of the pattern (s + i) & 255 at `p`.
+fn _fill(p, n, s): i64 {
+    var i = 0;
+    while (i < n) { store8(p + i, (s + i) & 255); i = i + 1; }
+    return 0;
+}
+
+# 1 when p[0..n) holds the pattern _fill(p, n, s) wrote.
+fn _has(p, n, s): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load8(p + i) != ((s + i) & 255)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# How many bytes of p[a..b) are not `b8`.
+fn _not(p, a, b, b8): i64 {
+    var k = 0;
+    var i = a;
+    while (i < b) {
+        if (load8(p + i) != b8) { k = k + 1; }
+        i = i + 1;
+    }
+    return k;
+}
+
+poison_trap_set(0);
+alloc_init();
+poison_reset();
+var fill = poison_fill();
+
+test_group("G: the top block grows in place, its redzones moved");
+var p = alloc(100);
+_fill(p, 100, 7);
+var u0 = alloc_used();
+var q = realloc_via(A, p, 100, 1000);
+assert_eq(q, p, "G: the same pointer");
+assert_eq(_has(q, 100, 7), 1, "G: its 100 bytes kept");
+assert_eq(_not(q, 100, 1000, 0), 0, "G: past old_size reads 0, the old trailing redzone included");
+assert_eq(alloc_used() - u0, 1000 - 104, "G: alloc_used() counts the rounded growth alone");
+if (_poison_alloc_armed() == 1) {
+    assert_eq(_not(q, 1000, 1000 + _POISON_RZ, fill), 0, "G: the new trailing redzone, armed from the new end");
+    assert_eq(load8(q - 1), fill, "G: the leading redzone intact");
+    assert_eq(load8(q - _POISON_RZ), fill, "G: to its first byte");
+    assert_eq(poison_sweep(), 0, "G: a clean sweep (the header records 1000)");
+    var q2 = realloc_via(A, q, 1000, 1003);
+    assert_eq(q2, p, "G: a growth inside the rounding slack, in place");
+    assert_eq(_not(q2, 1000, 1003, 0), 0, "G: the 3 bytes it gained read 0");
+    assert_eq(_not(q2, 1003, 1008 + _POISON_RZ, fill), 0, "G: the redzone from the odd end on");
+    assert_eq(poison_sweep(), 0, "G: still clean");
+
+    test_group("O: the redzone guards the grown end");
+    store8(q2 + 1003, 65);
+    assert_eq(poison_sweep(), 1, "O: a byte past the grown end is seen");
+    store8(q2 + 1003, fill);
+    assert_eq(poison_sweep(), 0, "O: restored: clean");
+    store8(q2 + 100, 65);
+    assert_eq(poison_sweep(), 0, "O: a byte past the OLD end is user data now");
+
+    test_group("K: kept by a copy, the header true");
+    var v0 = poison_violations();
+    var b1 = alloc(40);
+    store8(b1 + 40, 65);              # an overflow the block already carries
+    var b2 = realloc_via(A, b1, 40, 400);
+    assert(b2 != b1, "K: a block with a written redzone is copied, not grown");
+    assert(poison_violations() > v0, "K: its overflow reported");
+    store8(b1 + 40, fill);
+    var d1 = alloc(24);
+    poison_free(d1);
+    v0 = poison_violations();
+    var d2 = realloc_via(A, d1, 24, 64);
+    assert(d2 != d1, "K: a quarantined (freed) block is copied, not revived");
+    assert_eq(poison_sweep(), 0, "K: the freed block's span is still all fill");
+    var w1 = alloc(45);               # 48 bytes either way: old_size 41 passes the top check
+    var w2 = realloc_via(A, w1, 41, 400);
+    assert(w2 != w1, "K: an old_size that is not the recorded request copies");
+    assert_eq(poison_sweep(), 0, "K: and the heap sweeps clean");
+} else {
+    println("  skip: alloc() is not instrumented on this target (cx, agnos): G / O / K redzone rows not run");
+}
+
+var r = assert_summary();

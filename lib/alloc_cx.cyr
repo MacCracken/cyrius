@@ -123,6 +123,23 @@ fn alloc(size): i64 {
     return ptr;
 }
 
+# Grow the heap block [blk, blk + o8) to n8 bytes where it stands: 1 when it is the TOP block
+# (its end is the bump pointer) and the guest break reaches, or can be moved to, blk + n8; 0 when
+# nothing changed (a refused break leaves the copy to alloc(), which reports the exhaustion). The
+# bytes it gains were never issued since alloc_reset scrubbed the heap, so they read zero.
+# _bump_realloc's in-place path (CHANGELOG [6.7.19]).
+fn _alloc_top_resize(blk, o8, n8): i64 {
+    if (_heap_base == 0) { return 0; }
+    if (blk < _heap_base) { return 0; }
+    if (blk + o8 != _heap_ptr) { return 0; }
+    if (blk + n8 > _heap_end) {
+        if (_cx_heap_grow(blk + n8) == 0) { return 0; }
+    }
+    _heap_ptr = blk + n8;
+    _heap_used = _heap_used + n8 - o8;
+    return 1;
+}
+
 # Batch-free: rewind the bump pointer. Scrubs the reused span first, for the
 # same memory-reuse information-leak reason alloc.cyr's Linux arm does —
 # alloc_reset is the only point this allocator hands an address to a new

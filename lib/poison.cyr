@@ -526,6 +526,23 @@ fn _poison_shadow_undo(req, counted): i64 {
     return 0;
 }
 
+# macOS / Windows alloc.cyr _alloc_top_resize, under its lock: the armed block `blk` grew in
+# place by `d` bytes (its rounded request grew by `d`). Without poison that growth is counted when
+# the reserve of `cap` bytes has room for it; when it has not, the non-poison realloc moves the
+# block to its own mapping, which is never counted. So a counted block advances the shadow by `d`
+# when the non-poison growth fits, and otherwise loses its COUNTED bit: the block it stands for is
+# no longer in the reserve. Returns 1 when it counted. CHANGELOG [6.7.19]
+fn _poison_shadow_grow(blk, d, cap): i64 {
+    var meta = load64(blk + 8);
+    if (((meta >> 52) & 1) == 0) { return 0; }
+    if (_poison_shadow - _poison_hidden + d > cap) {
+        store64(blk + 8, meta - (1 << 52));
+        return 0;
+    }
+    _poison_shadow = _poison_shadow + d;
+    return 1;
+}
+
 # Allocate `n` bytes with both redzones armed and the block on the live list, whatever the
 # compile flag. The `fn(n): ptr` shape a hook-style seam (sadish's sd_alloc) can point at.
 # Returns 0 when n <= 0 or the backing alloc() fails.
