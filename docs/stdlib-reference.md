@@ -1888,8 +1888,8 @@ WebSocket client (RFC 6455): handshake upgrade, frame masking/unmasking, automat
 | `ws_state` | `ws_state(ws) → state` | `WS_CONNECTING`/`OPEN`/`CLOSING`/`CLOSED` |
 | `ws_send_text` | `ws_send_text(ws, msg) → n` | Send a masked text message |
 | `ws_send_binary` | `ws_send_binary(ws, data, len) → n` | Send a masked binary message |
-| `ws_ping` | `ws_ping(ws) → n` | Send a ping frame |
-| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping). Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
+| `ws_ping` | `ws_ping(ws) → 0/-1` | Send an empty ping frame |
+| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping; a ping over 125 bytes, which RFC 6455 §5.5 forbids a peer to send, gets no pong: the echo would break the same limit, 6.7.19). Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
 | `ws_recv_frame_timeout` | `ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out) → payload/0` | Receive a frame, waiting at most `ms` (0: only what is there; < 0 or above 10^12: no limit) for it to begin. `status_out`: `WS_RECV_OK` (the payload), `WS_RECV_TIMEOUT` (nothing read, still OPEN), `WS_RECV_CLOSED` (not OPEN, or it ended mid-read), `WS_RECV_ERROR` (the wait failed — agnos has no poll; state unchanged). Bytes kept past the 101 need no wait (6.7.19) |
 | `ws_recv` | `ws_recv(ws) → payload` | Receive a text/binary message (0 on close) |
 | `ws_close` | `ws_close(ws) → 0` | Send close frame + shut down |
@@ -1910,10 +1910,10 @@ WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects 
 | `ws_server_recv` | `ws_server_recv(ws) → data/0` | Receive text/binary, handle ping/close. Each frame has its own buffer — a data frame the allocation returned, a control frame (125 bytes at most, RFC 6455 §5.5; longer fails the call) the call's stack — so connections on different threads never share one (6.7.18, CYRIUS-2026-0043) |
 | `ws_server_send_text` | `ws_server_send_text(ws, msg)` | Send text message |
 | `ws_server_send_binary` | `ws_server_send_binary(ws, data, len)` | Send binary message |
-| `ws_server_send_ping` | `ws_server_send_ping(ws)` | Send ping frame |
-| `ws_server_send_pong` | `ws_server_send_pong(ws, data, len)` | Send pong (echo client ping payload) |
-| `ws_server_send_close` | `ws_server_send_close(ws, code, reason) → 0/-errno` | Send close frame with code + reason (allocates nothing since 6.7.19: the code and reason were a heap copy every close kept) |
-| `ws_server_send_frame` | `ws_server_send_frame(ws, opcode, data, len)` | Send raw frame |
+| `ws_server_send_ping` | `ws_server_send_ping(ws) → 0/-errno` | Send an empty ping frame (one with a payload: `ws_server_send_frame(ws, WS_OP_PING, data, len)`, 125 bytes at most) |
+| `ws_server_send_pong` | `ws_server_send_pong(ws, data, len) → 0/-errno` | Send pong (echo client ping payload). Over 125 bytes is -EINVAL (-22) and nothing is sent — RFC 6455 §5.5's control-frame limit (6.7.19) |
+| `ws_server_send_close` | `ws_server_send_close(ws, code, reason) → 0/-errno` | Send close frame with code + reason (allocates nothing since 6.7.19: the code and reason were a heap copy every close kept). A reason over 123 bytes is -EINVAL (-22) and nothing is sent: the 2-byte code and the reason are one control payload, 125 bytes at most (RFC 6455 §5.5, 6.7.19) |
+| `ws_server_send_frame` | `ws_server_send_frame(ws, opcode, data, len) → 0/-errno` | Send raw frame. A control opcode (8-15 as `opcode & 0x0F` goes on the wire: CLOSE, PING, PONG, the reserved ones) over 125 bytes is -EINVAL (-22) and nothing is sent (RFC 6455 §5.5, 6.7.19) |
 | `ws_server_close` | `ws_server_close(ws)` | Close handshake and free handle |
 
 
