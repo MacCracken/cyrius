@@ -4239,11 +4239,68 @@ var _INLINE_OK = 0;
 # (NEON 128-bit vector regs hold v.2d = 2x f64). Index in x11
 # counts doubles; pair-step is +2 to match x86's `rsi += 2`.
 #
-# Tail behavior: identical to x86 — if n is odd, the last
-# iteration touches one element past the array (16-byte load/
-# store starting at index n-1). Caller contract: over-allocate
-# by one slot or pass even n. Pre-existing footgun preserved
-# for cross-arch parity; documented here, not silently fixed.
+# n is exact (6.7.19): the packed loop runs while i + L <= n and
+# a scalar tail (ldr/str d|s, the scalar fadd/fmul/fmadd/..)
+# finishes the rest. Until then the last iteration of an n that
+# was not a multiple of L loaded and stored a whole q register
+# past the end, as x86 did. See _VKA_OPEN below.
+
+# ----------------------------------------------------------------
+# The lane-loop frame every pointer+count kernel shares (the x86 twin is _VK_OPEN in
+# backend/x86/float.cyr, which says why). x10 = n, x11 = i, x12 = the element's address. The
+# kernel moves n into x10 itself (scale / axpy load their scalar through x0 first). With a tail
+# the packed loop runs while i + L <= n (x10 = n - (L-1) during it, restored after). A scalar
+# write to d / s zeroes the rest of its vector register, so the dots reduce first and add the
+# tail products to the scalar sum. CHANGELOG [6.7.19]
+fn _VKA_HEAD(S): i64 {
+    var top = GCP(S);
+    EW(S, 0xEB0A017F);                # cmp x11, x10
+    EW(S, 0x5400000A);                # b.ge done — at top + 4, patched by _VKA_CLOSE
+    return top;
+}
+fn _VKA_OPEN(S, lanes, tail): i64 {
+    EW(S, 0xD280000B);                # movz x11, #0 — i = 0
+    if (tail == 1) { EW(S, 0xD100014A | ((lanes - 1) << 10)); }   # sub x10, x10, #(L-1)
+    return _VKA_HEAD(S);
+}
+fn _VKA_CLOSE(S, top, step): i64 {
+    EW(S, 0x9100016B | (step << 10)); # add x11, x11, #step
+    EJMP(S, top);
+    EPATCH(S, top + 4);
+    return 0;
+}
+fn _VKA_TAIL(S, lanes): i64 {
+    EW(S, 0x9100014A | ((lanes - 1) << 10));   # add x10, x10, #(L-1) — back to n
+    return _VKA_HEAD(S);
+}
+# x12 = base(slot idx) + (x11 << the element shift: shw is the `add x12, x12, x11, lsl #k`
+# word), then one load / store word addressing [x12].
+fn _VKA_AT(S, idx, shw, word): i64 {
+    EFLLOAD(S, idx);                  # x0 = base
+    EW(S, 0xAA0003EC);                # mov x12, x0
+    EW(S, shw);                       # add x12, x12, x11, lsl #k
+    EW(S, word);
+    return 0;
+}
+# ldr / str of register `reg` at [x12]: kind 0 = q (the packed loop), 1 = d, 2 = s.
+fn _VKA_LD(kind, reg): i64 {
+    if (kind == 1) { return 0xFD400180 | reg; }
+    if (kind == 2) { return 0xBD400180 | reg; }
+    return 0x3DC00180 | reg;
+}
+fn _VKA_ST(kind, reg): i64 {
+    if (kind == 1) { return 0xFD000180 | reg; }
+    if (kind == 2) { return 0xBD000180 | reg; }
+    return 0x3D800180 | reg;
+}
+# dst[i] = a[i] <opw> b[i] — slots dst, a, b; v0 / v1 (or d|s 0 / 1).
+fn _VKA_BIN_BODY(S, vbase, shw, kind, opw): i64 {
+    _VKA_AT(S, vbase + 1, shw, _VKA_LD(kind, 0));
+    _VKA_AT(S, vbase + 2, shw, _VKA_LD(kind, 1));
+    EW(S, opw);
+    _VKA_AT(S, vbase, shw, _VKA_ST(kind, 0));
+    return 0;
+}
 
 # SIMD Phase 5 (v6.4.28) — f32v4 packed ops on aarch64 NEON. Mirrors EMIT_F64V_LOOP
 # but 4 f32 lanes/iter (128-bit q reg): index scales ×4 (lsl #2), the NEON op is
@@ -4251,55 +4308,44 @@ var _INLINE_OK = 0;
 # x0. op 0=fadd, 1=fsub, 2=fmul (.4s). Encodings verified via llvm-mc. This flips the
 # simd_f32v4 XFAIL → XPASS on real ARM (was x86-only in Phase 1).
 fn EMIT_F32V_LOOP(S, op, vbase): i64 {
+    var pw = 0x4E21D400; var sw = 0x1E212800;            # fadd v0.4s / fadd s0, s0, s1
+    if (op == 1) { pw = 0x4EA1D400; sw = 0x1E213800; }   # fsub
+    if (op == 2) { pw = 0x6E21DC00; sw = 0x1E210800; }   # fmul
+    var tail = _simd_tail(4);
     EW(S, 0xAA0003EA);                # mov x10, x0   — n
-    EW(S, 0xD280000B);                # movz x11, #0  — index = 0
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done (patched later)
-    EFLLOAD(S, vbase + 1);            # x0 = a base
-    EW(S, 0xAA0003EC);                # mov x12, x0
-    EW(S, 0x8B0B098C);                # add x12, x12, x11, lsl #2   (f32 stride)
-    EW(S, 0x3DC00180);                # ldr q0, [x12]
-    EFLLOAD(S, vbase + 2);            # b base
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B098C);
-    EW(S, 0x3DC00181);                # ldr q1, [x12]
-    if (op == 0) { EW(S, 0x4E21D400); }   # fadd v0.4s, v0.4s, v1.4s
-    if (op == 1) { EW(S, 0x4EA1D400); }   # fsub v0.4s, v0.4s, v1.4s
-    if (op == 2) { EW(S, 0x6E21DC00); }   # fmul v0.4s, v0.4s, v1.4s
-    EFLLOAD(S, vbase);               # dst base
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B098C);
-    EW(S, 0x3D800180);                # str q0, [x12]
-    EW(S, 0x9100116B);                # add x11, x11, #4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var top = _VKA_OPEN(S, 4, tail);
+    _VKA_BIN_BODY(S, vbase, 0x8B0B098C, 0, pw);   # ldr q, f{add,sub,mul} v0.4s, str q (lsl #2)
+    _VKA_CLOSE(S, top, 4);
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, 4);
+        _VKA_BIN_BODY(S, vbase, 0x8B0B098C, 2, sw);   # ldr s, f{add,sub,mul} s0, s0, s1, str s
+        _VKA_CLOSE(S, t, 1);
+    }
     return 0;
 }
 # SIMD Phase 5 (v6.4.28) — f32v4 fmadd / dot on aarch64 NEON.
 # EMIT_F32V_FMADD: dst[i] = a[i]*b[i] + c[i], done as fmul then fadd (NOT fused fmla)
 # to match the x86 mulps+addps rounding. Slots: vbase=dst, +1=a, +2=b, +3=c; n in x0.
 fn EMIT_F32V_FMADD(S, vbase): i64 {
+    var tail = _simd_tail(4);
     EW(S, 0xAA0003EA);                # mov x10, x0   — n
-    EW(S, 0xD280000B);                # movz x11, #0  — index
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done
-    EFLLOAD(S, vbase + 1);            # a
-    EW(S, 0xAA0003EC); EW(S, 0x8B0B098C); EW(S, 0x3DC00180);   # ldr q0, [x12]
-    EFLLOAD(S, vbase + 2);            # b
-    EW(S, 0xAA0003EC); EW(S, 0x8B0B098C); EW(S, 0x3DC00181);   # ldr q1, [x12]
-    EW(S, 0x6E21DC00);                # fmul v0.4s, v0.4s, v1.4s   (a*b)
-    EFLLOAD(S, vbase + 3);            # c
-    EW(S, 0xAA0003EC); EW(S, 0x8B0B098C); EW(S, 0x3DC00181);   # ldr q1, [x12] (c)
-    EW(S, 0x4E21D400);                # fadd v0.4s, v0.4s, v1.4s   (a*b + c)
-    EFLLOAD(S, vbase);                # dst
-    EW(S, 0xAA0003EC); EW(S, 0x8B0B098C); EW(S, 0x3D800180);   # str q0, [x12]
-    EW(S, 0x9100116B);                # add x11, x11, #4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var top = _VKA_OPEN(S, 4, tail);
+    _VKA_F32_FMADD_BODY(S, vbase, 0, 0x6E21DC00, 0x4E21D400);   # fmul / fadd v0.4s
+    _VKA_CLOSE(S, top, 4);
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, 4);
+        _VKA_F32_FMADD_BODY(S, vbase, 2, 0x1E210800, 0x1E212800);   # fmul / fadd s0, s0, s1
+        _VKA_CLOSE(S, t, 1);
+    }
+    return 0;
+}
+fn _VKA_F32_FMADD_BODY(S, vbase, kind, mulw, addw): i64 {
+    _VKA_AT(S, vbase + 1, 0x8B0B098C, _VKA_LD(kind, 0));   # a
+    _VKA_AT(S, vbase + 2, 0x8B0B098C, _VKA_LD(kind, 1));   # b
+    EW(S, mulw);                                           # 0 = a*b
+    _VKA_AT(S, vbase + 3, 0x8B0B098C, _VKA_LD(kind, 1));   # c
+    EW(S, addw);                                           # 0 = a*b + c
+    _VKA_AT(S, vbase, 0x8B0B098C, _VKA_ST(kind, 0));       # dst
     return 0;
 }
 
@@ -4308,23 +4354,24 @@ fn EMIT_F32V_FMADD(S, vbase): i64 {
 # Slots: vbase=a, +1=b; n in x0.
 fn EMIT_F32V_DOT(S, vbase): i64 {
     EW(S, 0x6E221C42);                # eor v2.16b, v2.16b, v2.16b — zero accumulator
+    var tail = _simd_tail(4);
     EW(S, 0xAA0003EA);                # mov x10, x0   — n
-    EW(S, 0xD280000B);                # movz x11, #0  — index
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done
-    EFLLOAD(S, vbase);                # a
-    EW(S, 0xAA0003EC); EW(S, 0x8B0B098C); EW(S, 0x3DC00180);   # ldr q0, [x12]
-    EFLLOAD(S, vbase + 1);            # b
-    EW(S, 0xAA0003EC); EW(S, 0x8B0B098C); EW(S, 0x3DC00181);   # ldr q1, [x12]
+    var top = _VKA_OPEN(S, 4, tail);
+    _VKA_AT(S, vbase, 0x8B0B098C, 0x3DC00180);       # ldr q0, a
+    _VKA_AT(S, vbase + 1, 0x8B0B098C, 0x3DC00181);   # ldr q1, b
     EW(S, 0x6E21DC00);                # fmul v0.4s, v0.4s, v1.4s   (a*b)
     EW(S, 0x4E20D442);                # fadd v2.4s, v2.4s, v0.4s   (accumulate)
-    EW(S, 0x9100116B);                # add x11, x11, #4
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VKA_CLOSE(S, top, 4);
     EW(S, 0x6E22D442);                # faddp v2.4s, v2.4s, v2.4s  (4 → 2)
     EW(S, 0x6E22D442);                # faddp v2.4s, v2.4s, v2.4s  (2 → 1, total in lane 0)
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, 4);
+        _VKA_AT(S, vbase, 0x8B0B098C, 0xBD400180);       # ldr s0, a
+        _VKA_AT(S, vbase + 1, 0x8B0B098C, 0xBD400181);   # ldr s1, b
+        EW(S, 0x1E210800);            # fmul s0, s0, s1
+        EW(S, 0x1E202842);            # fadd s2, s2, s0
+        _VKA_CLOSE(S, t, 1);
+    }
     EW(S, 0x1E260040);                # fmov w0, s2   — f32 bits → x0
     return 0;
 }
@@ -4335,10 +4382,10 @@ fn EMIT_F32V_DOT(S, vbase): i64 {
 # (SSE/NEON have no 8-bit vector mul — matched to x86, v6.4.53). Slots:
 # vbase=dst, +1=a, +2=b; n in x0. Mirrors EMIT_F32V_LOOP with a per-width stride/op. llvm-mc.
 fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
-    var shcode = 0x8B0B018C; var incr = 0x9100416B;   # w==1: add x12,x11,lsl#0 ; add x11,#16
-    if (w == 2) { shcode = 0x8B0B058C; incr = 0x9100216B; }   # lsl#1 ; +8
-    if (w == 4) { shcode = 0x8B0B098C; incr = 0x9100116B; }   # lsl#2 ; +4
-    if (w == 8) { shcode = 0x8B0B0D8C; incr = 0x9100096B; }   # lsl#3 ; +2
+    var shcode = 0x8B0B018C;                  # w==1: add x12, x12, x11, lsl #0
+    if (w == 2) { shcode = 0x8B0B058C; }      # lsl #1
+    if (w == 4) { shcode = 0x8B0B098C; }      # lsl #2
+    if (w == 8) { shcode = 0x8B0B0D8C; }      # lsl #3
     var opword = 0;
     if (op == 0) {   # add v0.T, v0.T, v1.T
         if (w == 1) { opword = 0x4E218400; }
@@ -4359,12 +4406,15 @@ fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
         if (w == 1) { ERR_MSG(S, "packed integer mul is i16/i32/i64 only", 38); }
         if (w == 8) { i64mul = 1; }   # NEON has no .2d integer mul — see the inline synthesis
     }
+    # A table, not 16 / w: a refused or unparsed width (0, 32, ..) still reaches here after its
+    # error, and 16 / 0 (or a literal count % 0 in _simd_tail) killed cycc with SIGFPE. CHANGELOG [6.7.19]
+    var lanes = 16;
+    if (w == 2) { lanes = 8; }
+    if (w == 4) { lanes = 4; }
+    if (w == 8) { lanes = 2; }
+    var tail = _simd_tail(lanes);
     EW(S, 0xAA0003EA);                # mov x10, x0   — n
-    EW(S, 0xD280000B);                # movz x11, #0  — index
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done
+    var top = _VKA_OPEN(S, lanes, tail);
     EFLLOAD(S, vbase + 1);            # a
     EW(S, 0xAA0003EC); EW(S, shcode); EW(S, 0x3DC00180);   # mov x12,x0 ; add x12,x11,lsl ; ldr q0
     EFLLOAD(S, vbase + 2);            # b
@@ -4387,9 +4437,31 @@ fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
     }
     EFLLOAD(S, vbase);               # dst
     EW(S, 0xAA0003EC); EW(S, shcode); EW(S, 0x3D800180);   # str q0, [x12]
-    EW(S, incr);                     # add x11, x11, #(16/w lanes)
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VKA_CLOSE(S, top, lanes);       # add x11, x11, #(16/w lanes)
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, lanes);
+        _VKA_IV_BODY(S, op, w, vbase, shcode);
+        _VKA_CLOSE(S, t, 1);
+    }
+    return 0;
+}
+
+# iv_* tail: one lane through w13 / w14 (x for w == 8) — ldr{b,h,,} a[i], b[i], {add,sub,mul},
+# str{b,h,,}. A 32-bit add / sub / mul's low bits are the narrow lane's, and strb / strh keep
+# them. x13 / x14 are free here (the i64 mul above uses them the same way). CHANGELOG [6.7.19]
+fn _VKA_IV_BODY(S, op, w, vbase, shcode): i64 {
+    var ldw = 0x3940018D; var stw = 0x3900018D;           # ldrb / strb w13, [x12]
+    if (w == 2) { ldw = 0x7940018D; stw = 0x7900018D; }   # ldrh / strh
+    if (w == 4) { ldw = 0xB940018D; stw = 0xB900018D; }   # ldr / str w13
+    if (w == 8) { ldw = 0xF940018D; stw = 0xF900018D; }   # ldr / str x13
+    var opw = 0x0B0E01AD;                                 # add w13, w13, w14
+    if (op == 1) { opw = 0x4B0E01AD; }                    # sub w13, w13, w14
+    if (op == 2) { opw = 0x1B0E7DAD; }                    # mul w13, w13, w14
+    if (w == 8) { opw = opw | 0x80000000; }               # the x forms (sf = 1)
+    _VKA_AT(S, vbase + 1, shcode, ldw);                   # w13 = a[i]
+    _VKA_AT(S, vbase + 2, shcode, ldw + 1);               # w14 = b[i]
+    EW(S, opw);
+    _VKA_AT(S, vbase, shcode, stw);                       # dst[i] = w13
     return 0;
 }
 
@@ -4400,12 +4472,9 @@ fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
 # pmaddubsw+pmaddwd (unsigned activations · signed weights). Slots: vbase=a(u8), +1=b(i8); n in x0.
 fn EMIT_IVEC_DP8(S, vbase): i64 {
     EW(S, 0x4F000410);                # movi v16.4s, #0 — i32 accumulator
+    var tail = _simd_tail(16);
     EW(S, 0xAA0003EA);                # mov x10, x0   — n
-    EW(S, 0xD280000B);                # movz x11, #0  — index (bytes; w=1)
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done
+    var top = _VKA_OPEN(S, 16, tail); # index in bytes (w=1)
     EFLLOAD(S, vbase);                # a (u8)
     EW(S, 0xAA0003EC); EW(S, 0x8B0B018C); EW(S, 0x3DC00180);   # add x12,x11,lsl#0 ; ldr q0
     EFLLOAD(S, vbase + 1);            # b (i8)
@@ -4418,10 +4487,20 @@ fn EMIT_IVEC_DP8(S, vbase): i64 {
     EW(S, 0x4E648050);                # smlal2 v16.4s, v2.8h, v4.8h
     EW(S, 0x0E658070);                # smlal  v16.4s, v3.4h, v5.4h
     EW(S, 0x4E658070);                # smlal2 v16.4s, v3.8h, v5.8h
-    EW(S, 0x9100416B);                # add x11, x11, #16
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VKA_CLOSE(S, top, 16);           # add x11, x11, #16
     EW(S, 0x4EB1BA00);                # addv s0, v16.4s — horizontal add 4×i32 → s0
+    if (tail == 1) {
+        # The sum moves to w13 (EFLLOAD below writes x0); each lane past the last 16 adds
+        # u8 a[i] × i8 b[i]: ldrb, ldrsb, madd. CHANGELOG [6.7.19]
+        EW(S, 0x1E26000D);            # fmov w13, s0
+        var t = _VKA_TAIL(S, 16);
+        _VKA_AT(S, vbase, 0x8B0B018C, 0x3940018E);       # ldrb  w14, a[i]
+        _VKA_AT(S, vbase + 1, 0x8B0B018C, 0x39C0018F);   # ldrsb w15, b[i]
+        EW(S, 0x1B0F35CD);            # madd w13, w14, w15, w13
+        _VKA_CLOSE(S, t, 1);
+        EW(S, 0x93407DA0);            # sxtw x0, w13
+        return 0;
+    }
     EW(S, 0x1E260000);                # fmov w0, s0
     EW(S, 0x93407C00);                # sxtw x0, w0 — sign-extend i32 sum → i64
     return 0;
@@ -4467,98 +4546,66 @@ fn EMIT_F32V8_LOOP(S, op, vbase): i64 { EMIT_F32V_LOOP(S, op, vbase); return 0; 
 fn EMIT_F32V8_FMADD(S, vbase): i64 { EMIT_F32V_FMADD(S, vbase); return 0; }
 fn EMIT_F32V8_DOT(S, vbase): i64 { EMIT_F32V_DOT(S, vbase); return 0; }
 fn EMIT_F64V_LOOP(S, op, vbase): i64 {
+    var pw = 0x4E61D400; var sw = 0x1E612800;            # fadd v0.2d / fadd d0, d0, d1
+    if (op == 1) { pw = 0x4EE1D400; sw = 0x1E613800; }   # fsub
+    if (op == 2) { pw = 0x6E61DC00; sw = 0x1E610800; }   # fmul
+    if (op == 3) { pw = 0x6E61FC00; sw = 0x1E611800; }   # fdiv
+    var tail = _simd_tail(2);
     EW(S, 0xAA0003EA);                # mov x10, x0   — n
-    EW(S, 0xD280000B);                # movz x11, #0  — index = 0
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done (patched later)
-    # v0 = a[index..index+1]
-    EFLLOAD(S, vbase + 1);            # x0 = a base
-    EW(S, 0xAA0003EC);                # mov x12, x0
-    EW(S, 0x8B0B0D8C);                # add x12, x12, x11, lsl #3
-    EW(S, 0x3DC00180);                # ldr q0, [x12]
-    # v1 = b[index..index+1]
-    EFLLOAD(S, vbase + 2);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3DC00181);                # ldr q1, [x12]
-    # NEON op: f{add,sub,mul,div} v0.2d, v0.2d, v1.2d
-    if (op == 0) { EW(S, 0x4E61D400); }
-    if (op == 1) { EW(S, 0x4EE1D400); }
-    if (op == 2) { EW(S, 0x6E61DC00); }
-    if (op == 3) { EW(S, 0x6E61FC00); }
-    # dst[index..index+1] = v0
-    EFLLOAD(S, vbase);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3D800180);                # str q0, [x12]
-    EW(S, 0x9100096B);                # add x11, x11, #2
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var top = _VKA_OPEN(S, 2, tail);
+    _VKA_BIN_BODY(S, vbase, 0x8B0B0D8C, 0, pw);   # ldr q, f{add,sub,mul,div} v0.2d, str q (lsl #3)
+    _VKA_CLOSE(S, top, 2);
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, 2);
+        _VKA_BIN_BODY(S, vbase, 0x8B0B0D8C, 1, sw);   # ldr d, f{add,sub,mul,div} d0, d0, d1, str d
+        _VKA_CLOSE(S, t, 1);
+    }
     return 0;
 }
 
 fn EMIT_F64V_UNARY(S, op, vbase): i64 {
+    var pw = 0x6EE1F800; var sw = 0x1E61C000;            # fsqrt v0.2d / fsqrt d0, d0
+    if (op == 1) { pw = 0x4EE0F800; sw = 0x1E60C000; }   # fabs
+    var tail = _simd_tail(2);
     EW(S, 0xAA0003EA);                # mov x10, x0
-    EW(S, 0xD280000B);                # movz x11, #0
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done
-    # v0 = src[index..index+1]
-    EFLLOAD(S, vbase + 1);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3DC00180);                # ldr q0, [x12]
-    # NEON unary: fsqrt or fabs v0.2d, v0.2d
-    if (op == 0) { EW(S, 0x6EE1F800); }
-    if (op == 1) { EW(S, 0x4EE0F800); }
-    # dst[index..index+1] = v0
-    EFLLOAD(S, vbase);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3D800180);                # str q0, [x12]
-    EW(S, 0x9100096B);                # add x11, x11, #2
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var top = _VKA_OPEN(S, 2, tail);
+    _VKA_F64_UNARY_BODY(S, vbase, 0, pw);
+    _VKA_CLOSE(S, top, 2);
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, 2);
+        _VKA_F64_UNARY_BODY(S, vbase, 1, sw);
+        _VKA_CLOSE(S, t, 1);
+    }
+    return 0;
+}
+fn _VKA_F64_UNARY_BODY(S, vbase, kind, opw): i64 {
+    _VKA_AT(S, vbase + 1, 0x8B0B0D8C, _VKA_LD(kind, 0));   # src
+    EW(S, opw);
+    _VKA_AT(S, vbase, 0x8B0B0D8C, _VKA_ST(kind, 0));       # dst
     return 0;
 }
 
 fn EMIT_F64V_FMADD(S, vbase): i64 {
+    var tail = _simd_tail(2);
     EW(S, 0xAA0003EA);                # mov x10, x0
-    EW(S, 0xD280000B);                # movz x11, #0
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done
+    var top = _VKA_OPEN(S, 2, tail);
     # FMLA v0.2d, v1.2d, v2.2d computes v0 = v0 + v1*v2.
     # We want dst = a*b + c, so load c → v0, a → v1, b → v2.
-    # v0 = c
-    EFLLOAD(S, vbase + 3);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3DC00180);                # ldr q0, [x12]
-    # v1 = a
-    EFLLOAD(S, vbase + 1);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3DC00181);                # ldr q1, [x12]
-    # v2 = b
-    EFLLOAD(S, vbase + 2);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3DC00182);                # ldr q2, [x12]
-    # fmla v0.2d, v1.2d, v2.2d
-    EW(S, 0x4E62CC20);
-    # dst = v0
-    EFLLOAD(S, vbase);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3D800180);                # str q0, [x12]
-    EW(S, 0x9100096B);                # add x11, x11, #2
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VKA_F64_FMADD_BODY(S, vbase, 0, 0x4E62CC20);   # fmla v0.2d, v1.2d, v2.2d
+    _VKA_CLOSE(S, top, 2);
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, 2);
+        _VKA_F64_FMADD_BODY(S, vbase, 1, 0x1F420020);   # fmadd d0, d1, d2, d0 (fused, as fmla)
+        _VKA_CLOSE(S, t, 1);
+    }
+    return 0;
+}
+fn _VKA_F64_FMADD_BODY(S, vbase, kind, opw): i64 {
+    _VKA_AT(S, vbase + 3, 0x8B0B0D8C, _VKA_LD(kind, 0));   # 0 = c
+    _VKA_AT(S, vbase + 1, 0x8B0B0D8C, _VKA_LD(kind, 1));   # 1 = a
+    _VKA_AT(S, vbase + 2, 0x8B0B0D8C, _VKA_LD(kind, 2));   # 2 = b
+    EW(S, opw);
+    _VKA_AT(S, vbase, 0x8B0B0D8C, _VKA_ST(kind, 0));       # dst = 0
     return 0;
 }
 
@@ -4573,29 +4620,23 @@ fn EMIT_F64V_FMADD(S, vbase): i64 {
 # (NEON pairwise add) to reduce to a scalar in d0; fmov x0, d0.
 fn EMIT_F64V_DOT(S, vbase): i64 {
     EW(S, 0x6E221C42);                # eor v2.16b, v2.16b, v2.16b — zero accumulator
+    var tail = _simd_tail(2);
     EW(S, 0xAA0003EA);                # mov x10, x0   — n
-    EW(S, 0xD280000B);                # movz x11, #0  — index
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done
-    # v0 = a[i..i+1]
-    EFLLOAD(S, vbase);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3DC00180);                # ldr q0, [x12]
-    # v1 = b[i..i+1]
-    EFLLOAD(S, vbase + 1);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3DC00181);                # ldr q1, [x12]
+    var top = _VKA_OPEN(S, 2, tail);
+    _VKA_AT(S, vbase, 0x8B0B0D8C, 0x3DC00180);       # ldr q0, a[i..i+1]
+    _VKA_AT(S, vbase + 1, 0x8B0B0D8C, 0x3DC00181);   # ldr q1, b[i..i+1]
     # fmla v2.2d, v0.2d, v1.2d  — v2 += v0 * v1
     EW(S, 0x4E61CC02);
-    EW(S, 0x9100096B);                # add x11, x11, #2
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    _VKA_CLOSE(S, top, 2);
     # faddp d0, v2.2d  — d0 = v2[0] + v2[1] (horizontal reduce)
     EW(S, 0x7E70D840);
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, 2);
+        _VKA_AT(S, vbase, 0x8B0B0D8C, 0xFD400181);       # ldr d1, a[i]
+        _VKA_AT(S, vbase + 1, 0x8B0B0D8C, 0xFD400182);   # ldr d2, b[i]
+        EW(S, 0x1F420020);            # fmadd d0, d1, d2, d0 (fused, as fmla)
+        _VKA_CLOSE(S, t, 1);
+    }
     # fmov x0, d0  — extract f64 bit pattern into x0
     EW(S, 0x9E660000);
     return 0;
@@ -4611,26 +4652,15 @@ fn EMIT_F64V_SCALE(S, vbase): i64 {
     EFLLOAD(S, vbase + 2);
     EW(S, 0x9E670003);                # fmov d3, x0
     EW(S, 0x4E080463);                # dup v3.2d, v3.d[0]
-    EW(S, 0xD280000B);                # movz x11, #0
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done
-    # v0 = a[i..i+1]
-    EFLLOAD(S, vbase + 1);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3DC00180);                # ldr q0, [x12]
-    # fmul v0.2d, v0.2d, v3.2d  — v0 *= scalar
-    EW(S, 0x6E63DC00);
-    # store v0 to dst[i..i+1]
-    EFLLOAD(S, vbase);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3D800180);                # str q0, [x12]
-    EW(S, 0x9100096B);                # add x11, x11, #2
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var tail = _simd_tail(2);
+    var top = _VKA_OPEN(S, 2, tail);
+    _VKA_F64_UNARY_BODY(S, vbase, 0, 0x6E63DC00);   # ldr q0, a; fmul v0.2d, v0.2d, v3.2d; str q0
+    _VKA_CLOSE(S, top, 2);
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, 2);
+        _VKA_F64_UNARY_BODY(S, vbase, 1, 0x1E630800);   # ldr d0, a; fmul d0, d0, d3; str d0
+        _VKA_CLOSE(S, t, 1);
+    }
     return 0;
 }
 
@@ -4642,31 +4672,22 @@ fn EMIT_F64V_AXPY(S, vbase): i64 {
     EFLLOAD(S, vbase + 2);
     EW(S, 0x9E670003);                # fmov d3, x0  — alpha bits → d3
     EW(S, 0x4E080463);                # dup v3.2d, v3.d[0]
-    EW(S, 0xD280000B);                # movz x11, #0
-    var loop_top = GCP(S);
-    EW(S, 0xEB0A017F);                # cmp x11, x10
-    var done_patch = GCP(S);
-    EW(S, 0x5400000A);                # b.ge done
-    # v0 = y[i..i+1]  (FMLA accumulates into v0)
-    EFLLOAD(S, vbase);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3DC00180);                # ldr q0, [x12]
-    # v1 = x[i..i+1]
-    EFLLOAD(S, vbase + 1);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3DC00181);                # ldr q1, [x12]
-    # fmla v0.2d, v1.2d, v3.2d  — v0 = v0 + v1 * v3 = y + x * alpha
-    EW(S, 0x4E63CC20);
-    # store v0 back to y[i..i+1]
-    EFLLOAD(S, vbase);
-    EW(S, 0xAA0003EC);
-    EW(S, 0x8B0B0D8C);
-    EW(S, 0x3D800180);                # str q0, [x12]
-    EW(S, 0x9100096B);                # add x11, x11, #2
-    EJMP(S, loop_top);
-    EPATCH(S, done_patch);
+    var tail = _simd_tail(2);
+    var top = _VKA_OPEN(S, 2, tail);
+    _VKA_F64_AXPY_BODY(S, vbase, 0, 0x4E63CC20);   # fmla v0.2d, v1.2d, v3.2d — y + x * alpha
+    _VKA_CLOSE(S, top, 2);
+    if (tail == 1) {
+        var t = _VKA_TAIL(S, 2);
+        _VKA_F64_AXPY_BODY(S, vbase, 1, 0x1F430020);   # fmadd d0, d1, d3, d0 (fused, as fmla)
+        _VKA_CLOSE(S, t, 1);
+    }
+    return 0;
+}
+fn _VKA_F64_AXPY_BODY(S, vbase, kind, opw): i64 {
+    _VKA_AT(S, vbase, 0x8B0B0D8C, _VKA_LD(kind, 0));       # 0 = y (the accumulator)
+    _VKA_AT(S, vbase + 1, 0x8B0B0D8C, _VKA_LD(kind, 1));   # 1 = x
+    EW(S, opw);
+    _VKA_AT(S, vbase, 0x8B0B0D8C, _VKA_ST(kind, 0));       # y = 0
     return 0;
 }
 

@@ -1,0 +1,68 @@
+# decode_len_opcode_maps.tcyr — the x86 length decoder (src/backend/x86/decode.cyr) counts the
+# three-byte opcode maps 0F 38 / 0F 3A whole (6.7.19).
+#
+# DECODE_LEN left the ModR/M byte of every 0F 38 xx / 0F 3A xx instruction uncounted, so each
+# came back one byte short — roundsd (f64_floor / ceil / round / trunc), pmulld (iv_mul w=4),
+# phaddd and pmaddubsw (the dots). A short length desynchronises the RA_SCAN_LOOPS walk, which
+# then decodes a ModR/M or an immediate as an opcode and can step over a real backward edge (the
+# class tests/gates/codegen/decode_len_coverage.sh names; its walk audit cannot see this one,
+# because the walk happened to resync inside every function measured). Each row is the encoding
+# llvm-mc gives and its true length; the walk row must land on every boundary of a run of them.
+# CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "src/backend/x86/decode.cyr"
+
+var BUF[8];   # 64 bytes
+
+# Write the `n` (<= 8) bytes of `w` (low byte first) at `at`.
+fn put(at, w, n): i64 {
+    var i = 0;
+    while (i < n) { store8(&BUF + at + i, (w >> (i * 8)) & 0xFF); i = i + 1; }
+    return at + n;
+}
+# DECODE_LEN of the instruction whose bytes are `w` then `w2` (n bytes in all), NOPs after.
+fn len_of2(w, w2, n): i64 {
+    store64(&BUF, 0x9090909090909090);
+    store64(&BUF + 8, 0x9090909090909090);
+    store64(&BUF + 16, 0x9090909090909090);
+    if (n > 8) { put(0, w, 8); put(8, w2, n - 8); }
+    else { put(0, w, n); }
+    return DECODE_LEN(&BUF, 0);
+}
+fn len_of(w, n): i64 { return len_of2(w, 0, n); }
+
+assert_eq(len_of(0xC104380F66, 5), 5, "pmaddubsw xmm0, xmm1 (66 0F 38 04 C1)");
+assert_eq(len_of(0xC140380F66, 5), 5, "pmulld xmm0, xmm1 (66 0F 38 40 C1)");
+assert_eq(len_of(0xD202380F66, 5), 5, "phaddd xmm2, xmm2 (66 0F 38 02 D2)");
+assert_eq(len_of(0x320430380F66, 6), 6, "pmovzxbw xmm0, [rdx+rsi] (SIB)");
+assert_eq(len_of(0x08326430380F66, 7), 7, "pmovzxbw xmm4, [rdx+rsi+8] (SIB + disp8)");
+assert_eq(len_of2(0xFFFE008500380F66, 0xFF, 9), 9, "pshufb xmm0, [rbp-512] (disp32)");
+assert_eq(len_of(0x01C00B3A0F66, 6), 6, "roundsd xmm0, xmm0, 1 (66 0F 3A 0B C0 01)");
+assert_eq(len_of(0x02F8450B3A0F66, 7), 7, "roundsd xmm0, [rbp-8], 2 (disp8 + imm8)");
+assert_eq(len_of(0x01C0163A0F66, 6), 6, "pextrd eax, xmm0, 1");
+assert_eq(len_of(0x01C8223A0F4866, 7), 7, "pinsrq xmm1, rax, 1 (REX.W)");
+# Controls: forms the decoder already counted right.
+assert_eq(len_of(0x3FF0BA0F48, 5), 5, "btr rax, 63 (0F BA + imm8)");
+assert_eq(len_of(0x9948, 2), 2, "cqo");
+assert_eq(len_of(0xC3F50F66, 4), 4, "pmaddwd xmm0, xmm3");
+
+# The walk: four map instructions back to back, then ret. Every step must land on the next
+# boundary and the walk must end exactly at the ret.
+var e = put(0, 0x01C00B3A0F66, 6);
+e = put(e, 0xC140380F66, 5);
+e = put(e, 0x08326430380F66, 7);
+e = put(e, 0xD202380F66, 5);
+var ret_at = e;
+e = put(e, 0xC3, 1);
+var p = 0;
+var steps = 0;
+while (p < ret_at) {
+    var l = DECODE_LEN(&BUF, p);
+    if (l <= 0) { p = 1000; }
+    else { p = p + l; steps = steps + 1; }
+}
+assert_eq(p, ret_at, "the walk lands exactly on the ret after roundsd, pmulld, pmovzxbw, phaddd");
+assert_eq(steps, 4, "four instructions walked");
+assert_eq(DECODE_LEN(&BUF, ret_at), 1, "ret");
+
+var r = assert_summary();

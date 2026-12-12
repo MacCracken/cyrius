@@ -5006,12 +5006,12 @@ lane byte-width literal `w` (1/2/4/8):
 ```
 # 128-bit f32 (x86 SSE) — v6.4.4/v6.4.5
 f32v_add(&dst, &a, &b, n);        # packed addps  (also f32v_sub / f32v_mul)
-f32v_fmadd(&dst, &a, &b, &c, n);  # a*b + c, fused (mulps + addps)
+f32v_fmadd(&dst, &a, &b, &c, n);  # a*b + c, two roundings (mulps + addps)
 var s = f32v_dot(&a, &b, n);      # horizontal dot → f32 bit pattern
 
 # Integer 128-bit — v6.4.6/v6.4.7
 iv_add(&dst, &a, &b, n, w);       # packed add   (also iv_sub / iv_mul)
-var acc = iv_dp8(&a, &b, n);      # u8·i8 → i32 widening dot (BitNet/b1.58 inner loop)
+var acc = iv_dp8(&a, &b, n);      # u8·i8 → i32 widening dot (x86: pair sums saturate, below)
 
 # 256-bit f32 (x86 AVX2) — v6.4.8/v6.4.9
 f32v8_add(&dst, &a, &b, n);       # packed vaddps ymm (also f32v8_sub / f32v8_mul)
@@ -5019,10 +5019,26 @@ f32v8_fma(&dst, &a, &b, &c, n);   # vfmadd231ps ymm (single-rounding FMA)
 var s8 = f32v8_dot(&a, &b, n);    # 8-lane vextractf128 reduce → f32 bit pattern
 ```
 
-`iv_mul` supports `i16` / `i32` widths only. The contract for `n` is
-"exactly the lane count, or over-allocate and zero-pad" — the dot builtins
-over-**read** and `f32v_fmadd` over-**writes** up to 3 destination lanes
-past `n`, so under-sizing `dst` is a memory-corruption footgun.
+`iv_mul` supports the `i16` / `i32` / `i64` widths (`w` 2 / 4 / 8; there is no
+8-bit vector multiply, so `w = 1` is refused). `n` is **exact** on every target
+(6.7.19): the packed loop runs over the whole registers and a scalar tail over
+the rest, so exactly `n` elements are read and written and a dot sums exactly
+`n` products — `dst` needs room for `n` elements, no more. A literal `n` that
+is a multiple of the lanes (`f32v_add(.., 8)`) emits no tail. Until 6.7.19 x86
+and aarch64 rounded `n` up to the lane count: `f64v_add(dst, a, b, 1)` wrote two
+elements, `f64v256_add(.., 5)` eight, and `f64v_dot(a, b, 3)` summed a fourth
+product (cx was always exact).
+
+`n` is exact everywhere, but the values are not identical on every target. On
+x86, `iv_dp8` adds each adjacent pair of u8 × i8 products in a SATURATING i16
+(`pmaddubsw`) before widening, so a pair sum past ±32767 clamps: sixteen
+255 × 127 pairs give 262136 on x86 and 518160 on aarch64 and cx, which are
+exact. Which of the two is `iv_dp8`'s meaning is an open decision (filed at
+6.7.19). `f64v_fmadd` / `f64v_dot` / `f64v_axpy` round once (`fmla`) on aarch64
+and twice on x86 and cx, while `f32v8_fma` rounds once on x86 and twice on
+aarch64 and cx (`docs/development/issues/2026-11-15-no-scalar-fma.md`); and a
+float dot sums in its target's order (lane accumulators on x86 and aarch64, one
+running sum on cx), so its last bits can differ.
 
 > The bare `f32v8_*` builtins emit **unconditional AVX2** (they `#UD` on a
 > pre-AVX2 CPU). Call them only when `simd_has_avx2()` is true, or use the
@@ -5080,8 +5096,15 @@ if (simd_has_avx2() == 1) { /* YMM path available */ }
 if (simd_has_fma()  == 1) { /* vfmadd231ps available */ }
 ```
 
-`simd_has_avx2()` tests `CPUID.7.EBX` bit 5; `simd_has_fma()` tests
-`CPUID.1.ECX` bit 12 (a *different* bit). The fma / dot wrappers read these,
+`simd_has_avx2()` is 1 when the CPU implements AVX2 — `CPUID.7.0:EBX` bit 5,
+trusted only when leaf 7 exists (`CPUID.0:EAX >= 7`) — **and** the OS saves
+the ymm state: `CPUID.1:ECX` OSXSAVE (bit 27) and AVX (bit 28), and `XCR0`
+bits 2:1 both set (`xgetbv`, run only once OSXSAVE reads 1). `simd_has_fma()`
+is 1 on the same OS check and `CPUID.1:ECX` bit 12 (FMA3, a *different* bit).
+Without the OS state every VEX instruction faults, so under `noxsave`, a
+hypervisor that masks XSAVE, or a capped CPUID leaf both answer 0 (until
+6.7.19 they read the CPU bit alone and the ymm kernel died with SIGILL
+there). Both are 0 off x86. The fma / dot wrappers read these,
 cached, and fall back to the 128-bit SSE ops (2 × 128-bit iterations) when a
 feature is absent, so consumer code stays correct on any x86 CPU:
 `f32v8_fma_ptr` (the FMA bit) and `f32v8_dot_ptr` (the AVX2 bit), and
@@ -5105,8 +5128,10 @@ Packed SIMD is **Phase 5 complete on all four backends** as of v6.4.32. The
 - **x86** — SSE + AVX2, CPUID runtime dispatch (v6.4.4–.9).
 - **aarch64 NEON** — the `EMIT_F32V_LOOP` / `EMIT_F32V_FMADD` / `EMIT_F32V_DOT`
   and `EMIT_IVEC_BINOP` / `EMIT_IVEC_DP8` emitters in
-  `src/backend/aarch64/emit.cyr` (v6.4.28–.30). NEON uses `fmul`+`fadd` (not
-  `fmla`) so results round bit-identically to the x86 path.
+  `src/backend/aarch64/emit.cyr` (v6.4.28–.30). The f32 kernels use `fmul`+`fadd`
+  (not `fmla`), rounding as the x86 SSE path does; the f64v fmadd / dot / axpy
+  kernels use `fmla` (one rounding, x86 rounds twice), and x86 `iv_dp8`
+  saturates its pair sums where NEON is exact — see *Packed-op builtins*.
 - **Windows PE** — value-form SIMD params *and* returns (by-pointer copy-in +
   retptr) (v6.4.31).
 - **cx bytecode** — every flat-array verb lowers to a per-lane scalar loop

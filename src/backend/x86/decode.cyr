@@ -82,13 +82,17 @@ fn DECODE_LEN(buf, off): i64 {
         # coverage claim is only as wide as the corpus it was measured on.
         #   0F 38 xx — ModR/M, no immediate.
         #   0F 3A xx — ModR/M plus an imm8 (every member of that map takes one).
+        # p is past the 38 / 3A: the length is that much + the third opcode byte + the ModR/M
+        # byte + what follows the ModR/M. Until 6.7.19 the ModR/M byte itself went uncounted,
+        # so every one of these (roundsd, pmulld, phaddd, pmaddubsw, ..) came back ONE BYTE
+        # SHORT — the desync class decode_len_coverage.sh names. CHANGELOG [6.7.19]
         if (op2 == 0x38) {
             var mr38 = load8(buf + p + 1);
-            return p - off + 1 + _MODRM_FOLLOW(mr38);
+            return p - off + 2 + _MODRM_FOLLOW(mr38);
         }
         if (op2 == 0x3A) {
             var mr3a = load8(buf + p + 1);
-            return p - off + 1 + _MODRM_FOLLOW(mr3a) + 1;
+            return p - off + 2 + _MODRM_FOLLOW(mr3a) + 1;
         }
         # Common two-byte opcodes Cyrius emits — all take ModR/M:
         #   80..8F  Jcc rel32          (no ModR/M, has rel32)

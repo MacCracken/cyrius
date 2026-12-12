@@ -29,6 +29,9 @@
 #   V   verbatim: the measured repros' exact lines
 #   N   a bare name as a statement (`p;`, `zq;`, `p 5;`, `p { 5 };`, `p` before the `}` or the next line's `return`): its
 #       one error, then the next statement's own (`zq2`) and g's
+#   W   a refused iv width (`iv_add(&d, &a, &b, 4, 0);`, 32, 17, a run-time count): its one error, then g's. 6.7.19's
+#       exact-n tail made the aarch64 iv emitter compute `16 / w`, and the emitter still runs after the width's error, so
+#       w = 0 died SIGFPE (rc 136) and w >= 17 divided a literal count by 0 lanes — every aarch64 fork (CHANGELOG [6.7.19])
 # Every row on the x86_64, aarch64, cx and PE-cross compilers built from this tree: rc 1, no binary.
 #
 # MUTATION LEDGER (2026-10-22, fea FA2; a scratch copy of the tree with the one change, its 2-stage cycc, this gate run
@@ -41,6 +44,10 @@
 #   `_asg_eq_step` without its `_refuse_in_sync`            -> RED N n_next n_for n_junk n_brk on every leg (16: zq2
 #                                                              lost to the resync; the for header misread)
 #   `_stmt_rest_skip` with no bracket balance               -> RED N n_brk on every leg (4)
+# (2026-12-11, 6.7.19 simd review fix; the lane head 764bbc1a8 with `var lanes = 16 / w;` in aarch64 EMIT_IVEC_BINOP)
+#   the aarch64 iv lanes as `16 / w`                        -> RED 26: X a64 iv_add / iv_sub / iv_mul in all four
+#                                                              shapes (12, rc 136) + V v_ivadd a64 + W a64 every row but
+#                                                              w_add3 (6: 16 / 3 is no crash)
 #
 # Exit 77 = could not run (no compiler); never 0 for that.
 set -u
@@ -121,6 +128,27 @@ vrow v_ret2    'var y = ret2;'       "error:<source>:4:17: expected '(', got ';'
 vrow v_ivadd   'var y = iv_add(p, p;' "error:<source>:4:24: expected ',', got ';'|$ZE"
 vrow v_callptr 'callptr;'            "error:<source>:4:12: expected '(', got ';'|$ZE"
 vrow v_mulh64  'var y = mulh64(p;'   "error:<source>:4:21: expected ',', got ';'|$ZE"
+echo "W — a refused iv width is its one error; the next fn is its own ($LEGS):"
+# wrow <name> <statement> <want error lines> — the same frame as vrow, with dst / a / b arrays and a run-time count n
+wrow() {
+    printf 'var gb: i64 = 7;\nfn main(): i64 {\n    var p = &gb; var n = 4; var d[64]; var a[64]; var b[64];\n    %s\n}\nfn g(): i64 { return zz; }\nsyscall(60, main());\n' "$2" > "$T/$1.cyr"
+    for leg in $LEGS; do
+        nw=$((nw + 1))
+        comp "$leg" "$T/$1.cyr" "$T/$1.$leg"
+        check "W $1 $leg: exits 1" 1 "$CRC"
+        check "W $1 $leg: error lines" "$3" "$CERR"
+        if [ -s "$T/$1.$leg" ]; then echo "  FAIL: W $1 $leg — wrote a binary"; fails=$((fails + 1)); fi
+    done
+}
+nw=0
+WE="error:<source>:4:27: iv width must be 1/2/4/8|$ZE"
+wrow w_add0   'iv_add(&d, &a, &b, 4, 0);'   "$WE"
+wrow w_add32  'iv_add(&d, &a, &b, 4, 32);'  "$WE"
+wrow w_sub17  'iv_sub(&d, &a, &b, 16, 17);' "error:<source>:4:28: iv width must be 1/2/4/8|$ZE"
+wrow w_mul32  'iv_mul(&d, &a, &b, 8, 32);'  "$WE"
+wrow w_sub0n  'iv_sub(&d, &a, &b, n, 0);'   "$WE"
+wrow w_add3   'iv_add(&d, &a, &b, 5, 3);'   "$WE"
+wrow w_ppp0   'iv_add(p, p, p, 4, 0);'      "error:<source>:4:24: iv width must be 1/2/4/8|$ZE"
 echo "N — a bare name as a statement is its one error; the next statement is its own, the block still closes ($LEGS):"
 # The assignment arm stepped the token after a missing `=`: `p;` took the `;`, the value then read the `}` and the next
 # fn was "defined inside fn 'main'" (`zq;` added "undefined variable" at the next line's first token). A missing `=` at
@@ -134,13 +162,15 @@ vrow n_kw     'p
 vrow n_for    'for (p; p < 3; p = p + 1) { }' "error:<source>:4:11: expected '=', got ';'|$ZE"
 vrow n_junk   'p 5; zq2 = 1;' "error:<source>:4:7: expected '=', got number 5|error:<source>:4:10: undefined variable 'zq2'|$ZE"
 vrow n_brk    'p { 5 }; zq2 = 1;' "error:<source>:4:7: expected '=', got '{'|error:<source>:4:14: undefined variable 'zq2'|$ZE"
-# The floor: 77 names x 4 shapes on four legs; 8 V + 8 N rows on four legs.
+# The floor: 77 names x 4 shapes on four legs; 8 V + 8 N rows on four legs; 7 W rows on four legs.
 X_FLOOR=1232
 V_FLOOR=64
+W_FLOOR=28
 [ "$nx" -ge "$X_FLOOR" ] || { echo "  FAIL: X ran $nx row-legs (floor $X_FLOOR) — names or legs were lost"; fails=$((fails + 1)); }
 [ "$nv" -ge "$V_FLOOR" ] || { echo "  FAIL: V ran $nv row-legs (floor $V_FLOOR)"; fails=$((fails + 1)); }
+[ "$nw" -ge "$W_FLOOR" ] || { echo "  FAIL: W ran $nw row-legs (floor $W_FLOOR)"; fails=$((fails + 1)); }
 if [ "$fails" = 0 ]; then
-    echo "PASS: builtin_call_malformed_keeps_block — $nx + $nv row-legs on $LEGS: a malformed builtin call is one error, the block still closes"
+    echo "PASS: builtin_call_malformed_keeps_block — $nx + $nv + $nw row-legs on $LEGS: a malformed builtin call is one error, the block still closes"
     exit 0
 fi
 echo "FAIL: builtin_call_malformed_keeps_block — $fails assertion(s) failed"

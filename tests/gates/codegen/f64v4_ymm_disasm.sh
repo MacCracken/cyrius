@@ -126,5 +126,57 @@ check "66 0f 7c d2 *[[:space:]]+haddpd"           "haddpd xmm2,xmm2 (final scala
 # All five extended kernels stride 4, same mutation-proven reasoning as the block above.
 check "48 83 c6 04 *[[:space:]]+add.*0x4.*rsi"    "add rsi,4 (4-lane stride, extended ops)"
 
+# A literal count that is a multiple of 4 (both probes above) emits NO scalar tail — the lib
+# wrappers' n = 4 keeps its bytes and size. 6.7.19: the tail's `sub rcx, 3`, its `movsd` and its
+# `add rsi, 1` must not appear in a probe whose every count is 4.
+if grep -qiE "48 83 e9 03 |f2 0f 10 04 f2|48 83 c6 01 " "$D"; then
+    echo "FAIL: a literal count of 4 emitted the scalar tail (sub rcx,3 / movsd / add rsi,1) — the multiple-of-4 skip is gone"; exit 1
+fi
+
+# ---------------------------------------------------------------------------------------
+# 6.7.19 — a RUN-TIME count: the ymm loop runs while i + 4 <= n (rcx = n - 3), then a scalar
+# loop finishes i < n with the scalar form of each op, after the vzeroupper. Until 6.7.19 the
+# loop ran while i < n, so n rounded up to 4: f64v256_add(.., 5) wrote 8 elements
+# (issues/2026-11-06-f64v-builtins-no-scalar-tail.md). Values: tests/tcyr/crossos/
+# simd_flat_verbs_exact_n.tcyr; this pins the shape and every scalar encoding.
+cat > "$T" <<'EOF'
+include "lib/syscalls.cyr"
+fn main(): i64 {
+    var a[64]; var b[64]; var c[64]; var r[64];
+    var n = load64(&a);
+    f64v256_add(&r, &a, &b, n);
+    f64v256_div(&r, &a, &b, n);
+    f64v256_fmadd(&r, &a, &b, &c, n);
+    f64v256_sqrt(&r, &a, n);
+    f64v256_abs(&r, &a, n);
+    f64v256_scale(&r, &a, 0, n);
+    return f64v256_dot(&a, &b, n);
+}
+var ec = main();
+syscall(60, ec);
+EOF
+"$CC" < "$T" > "$B" 2>/dev/null || { echo "FAIL: f64v4 run-time-count probe did not compile"; exit 1; }
+objdump -d "$B" 2>/dev/null > "$D" || { echo "SKIP: objdump could not disassemble"; exit 77; }
+LINES=$(wc -l < "$D")
+[ "$LINES" -ge 50 ] || { echo "FAIL: run-time-count disassembly only $LINES lines — objdump is blind"; exit 1; }
+check "48 83 e9 03 *[[:space:]]+sub.*0x3.*rcx"    "sub rcx,3 (the ymm loop stops while 4 lanes remain)"
+check "48 83 c1 03 *[[:space:]]+add.*0x3.*rcx"    "add rcx,3 (n restored for the scalar tail)"
+check "48 83 c6 01 *[[:space:]]+add.*0x1.*rsi"    "add rsi,1 (the scalar tail's step)"
+check "f2 0f 10 04 f2 *[[:space:]]+movsd.*xmm0"   "movsd xmm0,[rdx+rsi*8] (tail load)"
+check "f2 0f 10 0c f2 *[[:space:]]+movsd.*xmm1"   "movsd xmm1,[rdx+rsi*8] (tail load)"
+check "f2 0f 11 04 f2 *[[:space:]]+movsd.*xmm0"   "movsd [rdx+rsi*8],xmm0 (tail store)"
+check "f2 0f 58 c1 *[[:space:]]+addsd"            "addsd xmm0,xmm1 (add / fmadd tail)"
+check "f2 0f 5e c1 *[[:space:]]+divsd"            "divsd xmm0,xmm1 (div tail)"
+check "f2 0f 59 c1 *[[:space:]]+mulsd"            "mulsd xmm0,xmm1 (fmadd / dot tail)"
+check "f2 0f 51 c0 *[[:space:]]+sqrtsd"           "sqrtsd xmm0,xmm0 (sqrt tail)"
+check "66 0f 54 c2 *[[:space:]]+andpd"            "andpd xmm0,xmm2 (abs tail — the mask survives vzeroupper)"
+check "f2 0f 59 c2 *[[:space:]]+mulsd"            "mulsd xmm0,xmm2 (scale tail)"
+check "f2 0f 58 d0 *[[:space:]]+addsd"            "addsd xmm2,xmm0 (dot tail into the reduced sum)"
+# The tail is legacy SSE, so it must follow the vzeroupper: each pointwise ymm kernel's
+# `add rcx, 3` sits on the line right after one (dot's vzeroupper precedes its haddpd instead).
+NVZ=$(awk '/vzeroupper/ { v = 1; next } v && /48 83 c1 03/ { n++ } { v = 0 } END { print n + 0 }' "$D")
+[ "$NVZ" -ge 6 ] || { echo "FAIL: only $NVZ scalar tails start right after a vzeroupper (want >= 6) — legacy SSE on a dirty upper state"; exit 1; }
+
 echo "PASS: f64v4 256-bit AVX2 emits exact VEX bytes (vmovupd/vaddpd/vsubpd/vmulpd/vdivpd ymm + vzeroupper, stride 4)"
 echo "PASS: f64v4 extended ops (fmadd/dot/scale/abs/sqrt) emit exact 256-bit VEX bytes"
+echo "PASS: f64v4 exact n — a run-time count gets the scalar tail after the vzeroupper; a literal 4 gets none"

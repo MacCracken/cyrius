@@ -1438,6 +1438,11 @@ _chk_gate "$ROOT/tests/gates/codegen/inline_simd256_return_lanes.sh"
 # was the whole cost (~25 %); ymm at a fixed 4 lanes is free. Axes now measure behaviour.
 _chk_gate "$ROOT/tests/gates/codegen/simd_valueform_no_avx_transition.sh"
 
+# 6.7.19: simd_has_avx2() / simd_has_fma() answer 1 only where ymm code runs — the OS saves the ymm
+# state (OSXSAVE, AVX, XCR0 bits 2:1) and leaf 7 exists — or the ymm kernel they gate dies with
+# SIGILL (qemu-x86_64 -cpu max,-xsave / Haswell,level=4,-avx2 / max,level=0 rows).
+_chk_gate "$ROOT/tests/gates/platform/simd_avx2_os_check.sh"
+
 # v6.5.63: `#inline` must actually inline, must WARN when it cannot, and must not change results.
 # The directive had NO handler anywhere in src/ until now — it lexed as a comment and did nothing,
 # silently, while consumers wrote it (svara has four markers in src/formant.cyr, and its own
