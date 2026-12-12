@@ -4,10 +4,10 @@
 # Until 6.7.19 the x86 kernel (ELF, PE, Mach-O) multiplied with pmaddubsw, which adds each
 # ADJACENT pair of u8 × i8 products into a SATURATING i16 before widening: sixteen 255 × 127
 # gave 262136 (8 × 32767) on x86 and the exact 518160 on aarch64 and cx (met by the 6.7.19 simd
-# lane). Every row here holds pairs whose sum
-# leaves the i16 range, at whole-register lengths (16 / 32 / 64) and tail lengths, against a
-# scalar i64 reference; the random rows cover the full u8 × i8 range at n = 0 .. 99 from three
-# alignments. CHANGELOG [6.7.19]
+# lane). The constant rows hold pairs whose sum leaves the i16 range (plus the in-range 32767 /
+# -32768 controls), at whole-register lengths (16 / 32 / 64) and tail lengths, against the exact
+# sum; the random rows cover the full u8 × i8 range against a scalar i64 reference at n = 0 .. 99
+# from three alignments; the wrap rows hold the i32 sum past ±2^31. CHANGELOG [6.7.19]
 include "lib/assert.cyr"
 include "lib/simd.cyr"
 
@@ -107,8 +107,8 @@ fn runrand(): i64 {
     return 0 - 1;
 }
 
-# Every byte 255 / every weight 127 or -128 through a 16-byte register: the exact sum of the
-# extremes the old kernel clamped, in one call each.
+# Every byte 255 and every weight -128 at n = 320: the exact sum of the extreme the old kernel
+# clamped, in one call.
 fn runall(): i64 {
     var i = 0;
     while (i < 320) { store8(&A + i, 255); store8(&B + i, 0x80); i = i + 1; }
