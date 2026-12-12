@@ -46,7 +46,7 @@
 #   R4   [deps.] + [deps..y]: two `error:` lines, `0 deps resolved, 2 errors`, rc 1
 #   R4b  256 refused sections: `0 deps resolved, 256 errors` and rc 1 (the exit-status clamp holds)
 #   R5   `lib sync --dry-run` for stdlib = ["string", "alloc"]: one `  would sync: lib/<f>.cyr` line
-#        per file of the declared set — string.cyr, alloc.cyr and each `<decl>_*.cyr` per-OS peer of
+#        per file of the declared set — string.cyr, alloc.cyr and each `<decl>_*.cyr` peer in
 #        the staged snapshot, DERIVED (6.7.19's lib/alloc_scope.cyr made it seven, and the "six" this
 #        row hard-coded read the new peer as a failure) — exactly the files `lib sync` then writes;
 #        the dry run writes nothing
@@ -175,8 +175,9 @@ else bad "R4b (rc=$rc): $(grep resolved "$W/r4b.out")"; fi
 
 # ── R5: lib sync --dry-run names the files ───────────────────────────────────────────────────
 # The declared set is derived from the staged snapshot (`<decl>.cyr` + each `<decl>_*.cyr`, the rule
-# of cbt/commands/lib_sync.cyr's _libsync_wanted), never a quoted count: a new per-OS peer (6.7.19's
-# alloc_scope.cyr) grows it. Floor: string.cyr, alloc.cyr and at least one peer. CHANGELOG [6.7.19]
+# of cbt/commands/lib_sync.cyr's _libsync_wanted), never a quoted count: a new `<decl>_*.cyr` peer
+# (6.7.19's alloc_scope.cyr, which alloc.cyr includes on every target) grows it. Floor: string.cyr,
+# alloc.cyr and at least one peer. CHANGELOG [6.7.19]
 ( cd "$H/versions/$V" && for f in lib/string.cyr lib/string_*.cyr lib/alloc.cyr lib/alloc_*.cyr; do
       if [ -f "$f" ]; then echo "$f"; fi; done | sort ) > "$W/r5.want"
 nw=$(wc -l < "$W/r5.want" | tr -d ' ')
@@ -189,7 +190,7 @@ _cy lib sync > "$W/r5s.out" 2>&1 || bad "R5 setup: lib sync failed: $(tail -2 "$
 if [ "$nw" -ge 3 ] && grep -qx 'lib/string.cyr' "$W/r5.want" && grep -qx 'lib/alloc.cyr' "$W/r5.want" \
    && [ "$rc" -eq 0 ] && cmp -s "$W/r5.dry" "$W/r5.want" && cmp -s "$W/r5.dry" "$W/r5.real" && [ "$nolib" -eq 1 ] \
    && grep -q "^dry-run: would sync $nw \\.cyr files" "$W/r5.out"; then
-    ok "R5 lib sync --dry-run: $nw 'would sync: lib/<f>.cyr' lines (the declared set + its per-OS peers), the files lib sync writes; nothing written"
+    ok "R5 lib sync --dry-run: $nw 'would sync: lib/<f>.cyr' lines (the declared set + each <decl>_*.cyr peer), the files lib sync writes; nothing written"
 else bad "R5 (rc=$rc, lib/ written: $((1-nolib)), want $nw): dry [$(tr '\n' ' ' < "$W/r5.dry")] want [$(tr '\n' ' ' < "$W/r5.want")] real [$(tr '\n' ' ' < "$W/r5.real")]"; fi
 
 # ── R2: a unit under a symlinked working directory keeps its test.cyml ──────────────────────
