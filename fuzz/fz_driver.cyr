@@ -1,7 +1,11 @@
-# fuzz/fz_driver.cyr — the case driver sandhi's network-parser harnesses share (sandhi_hpack.fcyr,
-# sandhi_headers.fcyr, sandhi_dns.fcyr). Taken from sandhi 1.13.7's fuzz/fz_driver.cyr (release
-# commit 6e649a3) with only this header changed (6.7.18). Not a harness itself: `cyrius fuzz` runs
-# `*.fcyr` only.
+# fuzz/fz_driver.cyr — the case driver the fuzz/ harnesses share (sandhi_hpack.fcyr,
+# sandhi_headers.fcyr, sandhi_dns.fcyr, string_memmove.fcyr). cyrius's own copy: taken from sandhi
+# 1.13.7's fuzz/fz_driver.cyr (release commit 6e649a3) at 6.7.18, and no tool re-vendors it (a
+# refold copies lib/sandhi.cyr only). It differs from sandhi's in this header and in what fz_run
+# does when no shared page can be mapped (cx, agnos): sandhi's forks with a private page there, so
+# the parent read its own copy — every run printed `digest 0` and a failing case was named
+# `case -1`; this one has the child record into a file both processes hold, or runs the cases
+# in-process (CHANGELOG [6.7.19]). Not a harness itself: `cyrius fuzz` runs `*.fcyr` only.
 #
 # A harness's case fn `case(k)` builds case k's input from the LCG seeded
 # with `fz_seed(k)` (deterministic: the same k is the same bytes on every
@@ -9,7 +13,9 @@
 # the parser answered into the run's digest (`fz_mix`, `fz_mix_bytes`,
 # `fz_mix_cstr`). `fz_run(name, n, &case)`:
 #   - runs the n cases in ONE forked child, which records the case it is on
-#     in a shared page before running it;
+#     before running it, and the digest after the last, where the parent reads
+#     them: a shared page, else (no shared mapping: cx, agnos) a record file
+#     (`_fz_rec_open`);
 #   - when the child dies (a fault, a `slice bounds violation` exit 134, a
 #     poison trap exit 86) prints `<name>: FAIL case <k> seed <s> (exit <e>)`
 #     and answers 1. `FZ_CASE=<k>` runs that one case in-process, so the
@@ -17,12 +23,16 @@
 #   - otherwise prints `<name>: <n> cases, digest <d>` and answers 0. The
 #     digest is what `cyrius fuzz --poison=ab` compares: an over-read that
 #     changes an answer makes the two legs print different digests;
-#   - without fork (Windows) runs the cases in-process.
+#   - without fork (Windows), or with neither a shared page nor a record file,
+#     runs the cases in-process: the digest is the same, and a failing case
+#     ends the run with its own exit code, unnamed.
 
 var _fz_rng = 1;
 var _fz_dig = 0;
 var _fz_ar = 0;
 var _fz_shared = 0;
+var _fz_rec = 0 - 1;     # the record file's fd when no shared page was mapped, else -1
+var _fz_rec_name = 0;    # its name while it is still linked (a host that refused the unlink)
 
 # Case k's seed.
 fn fz_seed(k) {
@@ -169,11 +179,66 @@ fn _fz_all(n, fp) {
     var k = 0;
     while (k < n) {
         store64(_fz_shared, k);
+        _fz_note();
         fz_srand(fz_seed(k));
         fncall1(fp, k);
         k = k + 1;
     }
     store64(_fz_shared + 8, _fz_dig);
+    _fz_note();
+    return 0;
+}
+
+# The record (the case being run, the digest) copied into the record file when there is one: a
+# forked child's private page is its own, which the parent never sees. The bytes written (16).
+fn _fz_note() {
+    if (_fz_rec < 0) { return 16; }
+    xlseek(_fz_rec, 0, 0);
+    return file_write(_fz_rec, _fz_shared, 16);
+}
+
+# The record file a forked child writes when no shared page could be mapped (cx, agnos):
+# "<$TMPDIR, else /tmp>/fz_driver.<pid>.<t>", created exclusively and never through a link (a
+# name that exists is never opened: the next t is tried, up to 16), 0600, and unlinked at once,
+# so only the fd the parent and its child share reaches it. The fd, or -1 when none could be
+# made (the cases then run in-process). Never on Windows, which has no fork. CHANGELOG [6.7.19]
+fn _fz_rec_open() {
+    #ifdef CYRIUS_TARGET_WIN
+    return 0 - 1;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var base = getenv("TMPDIR");
+    if (base == 0) { base = "/tmp"; } elif (load8(base) != 47) { base = "/tmp"; }
+    var bl = strlen(base);
+    var p = alloc(bl + 64);
+    if (p == 0) { return 0 - 1; }
+    memcpy(p, base, bl);
+    memcpy(p + bl, "/fz_driver.", 11);
+    var o = bl + 11;
+    o = o + fmt_int_buf(sys_getpid(), p + o);
+    store8(p + o, 46);
+    o = o + 1;
+    var t = 0;
+    while (t < 16) {
+        fmt_int_buf(t, p + o);
+        var fd = file_open(p, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 384);
+        if (fd >= 0) {
+            if (xunlink(p) != 0) { _fz_rec_name = p; }
+            return fd;
+        }
+        t = t + 1;
+    }
+    return 0 - 1;
+    #endif
+}
+
+# Close the record file, and remove its name if the unlink at its creation was refused (a host
+# that cannot unlink an open file).
+fn _fz_rec_close() {
+    if (_fz_rec < 0) { return 0; }
+    file_close(_fz_rec);
+    _fz_rec = 0 - 1;
+    if (_fz_rec_name != 0) { xunlink(_fz_rec_name); _fz_rec_name = 0; }
     return 0;
 }
 
@@ -199,21 +264,36 @@ fn fz_run(name, n, fp) {
         print("\n", 1);
         return 0;
     }
-    _fz_shared = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
-    if (_fz_shared <= 0) { _fz_shared = alloc(16); }
+    var page = cyr_mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0 - 1, 0);
+    if (page > 0) { _fz_shared = page; }
+    else {
+        _fz_shared = alloc(16);
+        _fz_rec = _fz_rec_open();
+    }
     store64(_fz_shared, 0 - 1);
     store64(_fz_shared + 8, 0);
-    var pid = sys_fork();
+    if (_fz_note() != 16) { _fz_rec_close(); }
+    # Fork only when the child's record reaches the parent — the shared page or the record file.
+    # A private page was the child's own copy: the parent printed its own (case -1, digest 0).
+    # CHANGELOG [6.7.19]
+    var pid = 0 - 1;
+    if (page > 0 || _fz_rec >= 0) { pid = sys_fork(); }
     if (pid == 0) {
         _fz_all(n, fp);
         sys_exit(0);
     }
     if (pid < 0) {
+        _fz_rec_close();
         _fz_all(n, fp);
     } else {
         var st[8];
         store64(&st, 0);
         sys_waitpid(pid, &st, 0);
+        if (_fz_rec >= 0) {
+            xlseek(_fz_rec, 0, 0);
+            file_read(_fz_rec, _fz_shared, 16);
+            _fz_rec_close();
+        }
         var status = load64(&st) & 0xFFFFFFFF;
         if (status != 0) {
             var k = load64(_fz_shared);
