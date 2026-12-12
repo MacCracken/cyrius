@@ -44,10 +44,11 @@ fi
 
 # --- axis 2: --check must SAY WHAT DIFFERS. The silence was the uncontested half of the filing.
 mk "$W/b.cyr" 12
-out=$(cyrius fmt "$W/b.cyr" --check 2>&1 || true)
+cyrius fmt "$W/b.cyr" --check > "$W/b.out" 2>&1 || true
+out=$(cat "$W/b.out")
 if [ -z "$out" ]; then
     echo "  FAIL axis 2: --check produced ZERO bytes — a silent CI failure again"; fail=1
-elif printf '%s' "$out" | grep -q ":3:"; then
+elif grep -q ":3:" "$W/b.out"; then
     echo "  ok axis 2: --check names the file and the first differing line"
 else
     echo "  FAIL axis 2: --check said something but did not name the differing line: $out"; fail=1
@@ -82,8 +83,12 @@ fi
 # cyrfmt's CANONICAL output with the file, so it flagged the accepted 4-step file --check passes
 # (cyim 1.11.0, the filed repro below). The contract stays; audit now asks `cyrfmt --check`.
 # Mutation: lib/audit_walk.cyr back on the byte compare -> axis 5 rows x and a8 RED.
-audit_fmt() {   # $1 project dir -> the audit's fmt section on stdout
-    ( cd "$1" && cyrius audit 2>&1 ) | awk '/── fmt ──/ { on = 1; next } /── lint ──/ { on = 0 } on'
+# The audit is captured to a file first: it exits non-zero by design on a12 (and on any lint finding),
+# and through `| awk` pipefail made `sec=$(audit_fmt …)` fail, so `-e` ended the gate at axis 5 with
+# rc 1 and no verdict under `bash -eo pipefail`. CHANGELOG [6.7.19]
+audit_fmt() {   # $1 project dir -> the audit's fmt section in $W/sec
+    ( cd "$1" && cyrius audit > "$W/audit.out" 2>&1 ) || true
+    awk '/── fmt ──/ { on = 1; next } /── lint ──/ { on = 0 } on' "$W/audit.out" > "$W/sec"
 }
 mkp() {   # $1 dir, $2 the src/main.cyr content source
     mkdir -p "$1/src"
@@ -96,10 +101,11 @@ for shape in x a8 a6 a12; do
     [ -f "$W/$shape.cyr" ] || mk "$W/$shape.cyr" "${shape#a}"
     mkp "$W/p_$shape" "$W/$shape.cyr"
     chk=fail; cyrius fmt "$W/p_$shape/src/main.cyr" --check >/dev/null 2>&1 && chk=pass
-    sec=$(audit_fmt "$W/p_$shape")
+    audit_fmt "$W/p_$shape"
+    sec=$(cat "$W/sec")
     aud=other
-    printf '%s\n' "$sec" | grep -qF 'ok: format clean' && aud=pass
-    printf '%s\n' "$sec" | grep -qF 'files need reformatting' && aud=fail
+    if grep -qF 'ok: format clean' "$W/sec"; then aud=pass; fi
+    if grep -qF 'files need reformatting' "$W/sec"; then aud=fail; fi
     want=pass; [ "$shape" = a12 ] && want=fail
     if [ "$chk" = "$want" ] && [ "$aud" = "$want" ]; then
         echo "  ok axis 5: $shape — cyrfmt --check and cyrius audit both say $want"

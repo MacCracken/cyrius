@@ -48,7 +48,7 @@ n=0
 for m in sigil tls tls_native sakshi sandhi yantra; do
     printf 'include "lib/%s.cyr"\nsyscall(60, 0);\n' "$m" > "$T/$m.cyr"
     rc=0; "$CC" < "$T/$m.cyr" > "$T/$m" 2> "$T/$m.err" || rc=$?
-    w=$(grep -c '^warning' "$T/$m.err" || true)
+    w=$(grep -c '^warning' "$T/$m.err" || true)   # 0 (the passing case) is grep's exit 1: `|| true` (6.7.19)
     if [ "$rc" -ne 0 ]; then bad "axis 1: include \"lib/$m.cyr\" does not compile (rc $rc): $(grep -m1 '^error' "$T/$m.err")"; continue; fi
     if [ "$w" -ne 0 ]; then bad "axis 1: include \"lib/$m.cyr\" prints $w warning(s): $(grep -m1 '^warning' "$T/$m.err" | cut -c1-140)"; continue; fi
     chmod +x "$T/$m"; xr=0; "$T/$m" > /dev/null 2>&1 || xr=$?
@@ -62,7 +62,7 @@ cat > "$T/old.cyr" <<'EOF'
 fn f(): i64 { var buf[262144]; store8(&buf, 1); return load8(&buf); }
 syscall(60, f() - 1);
 EOF
-"$CC" < "$T/old.cyr" > "$T/old" 2> "$T/old.err"
+"$CC" < "$T/old.cyr" > "$T/old" 2> "$T/old.err" || true
 wo=$(grep -c '^warning' "$T/old.err" || true)
 if [ "$wo" -ge 2 ] && grep -q 'STATIC storage' "$T/old.err" && grep -q 'large static data' "$T/old.err"; then
     ok "axis 2: the old shape (a 262144 B fn-local array) prints both warnings ($wo) — the count is not blind"

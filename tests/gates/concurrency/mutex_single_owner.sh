@@ -25,7 +25,7 @@
 set -u
 cd "$(dirname "$0")/../../.." || exit 2
 CYCC="${CYCC:-build/cycc}"
-[ -x "$CYCC" ] || { printf 'mutex_single_owner: %s missing\n' "$CYCC" >&2; exit 2; }
+[ -x "$CYCC" ] || { echo "FAIL: mutex_single_owner: $CYCC missing"; exit 1; }
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: mutex_single_owner: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 rc=0
@@ -73,6 +73,8 @@ fn main(): i64 {
 EOF
 if "$CYCC" < "$TMP/ctr.cyr" > "$TMP/ctr.bin" 2> "$TMP/ctr.err"; then
     chmod +x "$TMP/ctr.bin"
+    # The probe's exit IS the answer (160): `got=0; … || got=$?`, or bash -eo pipefail ends the
+    # gate there with no verdict. CHANGELOG [6.7.19]
     got=0; "$TMP/ctr.bin" || got=$?
     if [ "$got" -ne 160 ]; then
         printf 'mutex_single_owner: FAIL (2) contended counter = %s, want 160 (4000 mod 256)\n' "$got" >&2
@@ -108,5 +110,9 @@ for f in lib/thread.cyr lib/thread_win.cyr lib/thread_agnos.cyr; do
 done
 grep -q 'include "lib/sync.cyr"' lib/thread.cyr || { printf 'mutex_single_owner: FAIL (4) lib/thread.cyr does not include lib/sync.cyr\n' >&2; rc=1; }
 
-[ "$rc" -eq 0 ] && printf 'mutex_single_owner: OK (single owner, no dup warnings, lock correct)\n'
+if [ "$rc" -eq 0 ]; then
+    printf 'PASS: mutex_single_owner — single owner, no dup warnings, lock correct\n'
+else
+    printf 'FAIL: mutex_single_owner — see the FAIL lines above\n'
+fi
 exit "$rc"

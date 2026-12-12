@@ -65,12 +65,15 @@ echo "axis 5 — the sibling futex waiters keep the same discipline:"
 # chan_send / chan_recv park on a seq value read once under the mutex (6.6.16); mutex_lock
 # passes a constant.
 # None of them may grow a fresh load in the expected-value slot.
-n_sib=$(grep -cE 'FUTEX_WAIT, load64\(' lib/thread.cyr lib/sync.cyr 2>/dev/null | awk -F: '{s+=$2} END{print s+0}')
+# grep -c over two files exits 1 when neither matches (the PASSING case): under pipefail that failed
+# the assignment and `-e` ended the gate here, rc 1, no verdict. CHANGELOG [6.7.19]
+n_sib=$({ grep -cE 'FUTEX_WAIT, load64\(' lib/thread.cyr lib/sync.cyr 2>/dev/null || true; } | awk -F: '{s+=$2} END{print s+0}')
 check "no re-loading waiter anywhere in thread.cyr/sync.cyr" 0 "$n_sib"
 
 echo "axis 6 — runtime: kernel semantics + join backstop:"
-"$CC" < tests/tcyr/concurrency/thread_join_single_load.tcyr > "$D/t.bin" 2>/dev/null
-chmod +x "$D/t.bin" 2>/dev/null
+crc=0; "$CC" < tests/tcyr/concurrency/thread_join_single_load.tcyr > "$D/t.bin" 2> "$D/t.err" || crc=$?
+check "thread_join_single_load.tcyr compiles" 0 "$crc"
+chmod +x "$D/t.bin" 2>/dev/null || true
 rc=0
 timeout 120 "$D/t.bin" > "$D/t.out" 2>&1 || rc=$?
 check "thread_join_single_load.tcyr exits 0" 0 "$rc"

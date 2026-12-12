@@ -59,10 +59,12 @@ fn main(): i64 { return nope(1); }
 var r = main();
 EOF
 
-# comp <env-assignment|-> <compiler> <fixture> — stderr in $T/e
+# comp <env-assignment|-> <compiler> <fixture> — stderr in $T/e. The rows read stderr, not the status:
+# the undef fixture is REFUSED by design, and its exit 1 ended the gate with no output under
+# `bash -eo pipefail` (GitHub's run: shell) — so the status is taken with `|| true`. CHANGELOG [6.7.19]
 comp() {
-  if [ "$1" = - ]; then env -u CYRIUS_TARGET_WIN -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$T/$2" < "$T/$3.cyr" > "$T/o" 2> "$T/e"
-  else env -u CYRIUS_TARGET_WIN -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$1" "$T/$2" < "$T/$3.cyr" > "$T/o" 2> "$T/e"; fi
+  if [ "$1" = - ]; then env -u CYRIUS_TARGET_WIN -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$T/$2" < "$T/$3.cyr" > "$T/o" 2> "$T/e" || true
+  else env -u CYRIUS_TARGET_WIN -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$1" "$T/$2" < "$T/$3.cyr" > "$T/o" 2> "$T/e" || true; fi
 }
 
 for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO=1 x86" "aarch64-ELF - aarch64" "arm64-Mach-O CYRIUS_MACHO_ARM=1 aarch64"; do

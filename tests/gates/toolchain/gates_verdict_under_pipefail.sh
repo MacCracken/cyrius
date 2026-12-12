@@ -118,6 +118,17 @@
 #     through `grep -v '^[[:space:]]*$' allow | sort` (the PASSING case, rc 1); a refusal row's build
 #     `env … "$T/$4" …; rc=$?` (rc 1 at the first refusal). Each stopped with no verdict line; each is
 #     `X=0; cmd || X=$?` / `|| true` now, and the RED path's `grep -m2 '^error' | sed` too.
+#   * thread_join_single_load.sh, fmt_continuation_contract.sh, dead_static_hint_every_backend.sh,
+#     truncated_input_terminates.sh, simd_param_inline.sh (6.7.19, the wave-2 re-measure of the merged
+#     tree) — `grep -cE … a b | awk` over two files with no match (the PASSING case, rc 1 at axis 5);
+#     `sec=$( ( cyrius audit ) | awk …)` over an audit that fails by design (rc 1 at axis 5); a compile
+#     helper whose refused fixture's exit 1 was its status (rc 1, NO output); `"$T/ok.bin"; got=$?` on
+#     probes that exit 42 / 10 / 200 (rc 42 at axis 2); axis 5's refused builds `…; rc=$?` and a
+#     zero-count `n=$(grep -c …)` (rc 1). And two the merge of the 6.7.19 lanes regressed:
+#     mutex_single_owner.sh and freelist_agnos_mmap.sh came back with their `OK` last lines (no
+#     verdict to this gate: STOPPED at rc 0), and tls_sigil_include_warning_free.sh lost the `|| true`
+#     on axis 2's build (a RED compiler stopped it with no FAIL verdict); the net lane's text is back.
+#     fmt_continuation_contract.sh is in NOPIPE too: its `printf "$out" | grep -q` reads are file reads now.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -168,6 +179,9 @@
 # rc (measured all nineteen at once in a scratch root).
 # 6.7.19: the four 6.7.19 gates at their pre-fix text (the lane base 9bbe2b32f, run directly as
 # `bash -eo pipefail <gate>`) -> rc 42 / 1 / 1 / 1 with no verdict line: axis 2 reads each STOPPED.
+# 6.7.19 (wave 2): the five above at their pre-fix text, and mutex_single_owner / freelist_agnos_mmap at
+# their merged text (5732d8515), run in a scratch root -> RED here, each STOPPED with its rc (1 / 1 / 1 /
+# 42 / 1, and 0 with an `OK` last line for the two).
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -230,7 +244,12 @@ tests/gates/codegen/simd_param_inline_reach.sh
 tests/gates/memory/alloc_reset_default_allocator.sh
 tests/gates/memory/freelist_agnos_mmap.sh
 tests/gates/codegen/emitelf_obj_scratch_derived.sh
-tests/gates/platform/object_mode_non_elf_refused.sh"
+tests/gates/platform/object_mode_non_elf_refused.sh
+tests/gates/concurrency/thread_join_single_load.sh
+tests/gates/toolchain/fmt_continuation_contract.sh
+tests/gates/diagnostics/dead_static_hint_every_backend.sh
+tests/gates/diagnostics/truncated_input_terminates.sh
+tests/gates/codegen/simd_param_inline.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
@@ -320,7 +339,8 @@ done
 NOPIPE="tests/gates/toolchain/embed_link_race_pe.sh
 tests/gates/platform/pe_lockfileex_reroute.sh
 tests/gates/platform/pe_reroute_failure_errno.sh
-tests/gates/platform/ws_close_socket_route.sh"
+tests/gates/platform/ws_close_socket_route.sh
+tests/gates/toolchain/fmt_continuation_contract.sh"
 # _early FILE: "LINE: text" for each command line with a reader below a single `|` that can stop
 # before its input ends.
 _early() {
