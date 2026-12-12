@@ -175,14 +175,22 @@ fn PP_DCSTR_SER(out, op, off): i64 {
 # The pairs form: `v` is bayan's Str over the value's source bytes, a quoted value WITHOUT its
 # quotes — so `null` and `"null"` are both the four bytes `null` there, told apart by the byte
 # before them (a quoted value's is its opening `"`, a bare one's the `:` or whitespace). The peek
-# is made only for a 4-byte `null` text.
-fn PP_DCSTR_PAIRS(out, op, off): i64 {
+# is made only for a 4-byte `null` text. A bare `null` stores 0, any other value
+# `<fname>(its bytes)` — a `: cstring` field's str_json_unescape_cstr, a `Str` field's
+# str_json_unescape: 6.7.19's D5 (the user, 2026-12-11) reads a bare `null` as 0 for a `Str` in both
+# decoders, where the pairs form gave the four-byte Str `null`. CHANGELOG [6.7.10] [6.7.19]
+fn PP_DNULL_PAIRS(out, op, off, fname): i64 {
     op = op + PP_EMIT_STR(out, op, "if (v != 0) { if (str_eq_cstr(v, \"null\") == 1 && load8(str_data(v) - 1) != 34) { store64(ptr + ");
     op = op + PP_EMIT_INT(out, op, off);
     op = op + PP_EMIT_STR(out, op, ", 0); } else { store64(ptr + ");
     op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", str_json_unescape_cstr(str_data(v), str_len(v))); } }\n");
+    op = op + PP_EMIT_STR(out, op, ", ");
+    op = op + PP_EMIT_STR(out, op, fname);
+    op = op + PP_EMIT_STR(out, op, "(str_data(v), str_len(v))); } }\n");
     return op;
+}
+fn PP_DCSTR_PAIRS(out, op, off): i64 {
+    return PP_DNULL_PAIRS(out, op, off, "str_json_unescape_cstr");
 }
 # The scanner at a quoted value: `_p` past its closing `"` (escape-aware: a `\"` does not end it),
 # the field `store64(ptr + off, <fname>(json + _vs, <its body's length>))`.
@@ -196,13 +204,20 @@ fn PP_DQSTR_SCAN(out, op, off, fname): i64 {
 }
 # Any other value is walked with the shared `_cy_json_skipval` (string- and depth-aware: an object
 # or array value does not end at its first inner `,` / `}`) and its trailing whitespace trimmed
-# (`_iv`, the scanner's integer scratch, holds its end): a bare `null` is NULL, anything else a
-# copy of its text, an empty value leaves the field NULL.
-fn PP_DCSTR_SCAN(out, op, off): i64 {
-    op = PP_DQSTR_SCAN(out, op, off, "str_json_unescape_cstr");
+# (`_iv`, the scanner's integer scratch, holds its end): a bare `null` stores 0. The `else` is left
+# open: a `: cstring` field adds its text arm (a copy of the text; an empty value leaves the field
+# NULL), a `Str` field closes it (any other value leaves the field as it was — 6.7.19's D5 stores
+# the 0 for a `Str` too, where a `null` for a key read twice kept the earlier string). CHANGELOG [6.7.19]
+fn PP_DNULL_SCAN(out, op, off): i64 {
     op = op + PP_EMIT_STR(out, op, " else { _vs = _p; _p = _cy_json_skipval(json, _p); _iv = _p; while (_iv > _vs && load8(json + _iv - 1) <= 32) { _iv = _iv - 1; } if (_iv - _vs == 4 && memeq(json + _vs, \"null\", 4) == 1) { store64(ptr + ");
     op = op + PP_EMIT_INT(out, op, off);
-    op = op + PP_EMIT_STR(out, op, ", 0); } elif (_iv > _vs) { store64(ptr + ");
+    op = op + PP_EMIT_STR(out, op, ", 0); }");
+    return op;
+}
+fn PP_DCSTR_SCAN(out, op, off): i64 {
+    op = PP_DQSTR_SCAN(out, op, off, "str_json_unescape_cstr");
+    op = PP_DNULL_SCAN(out, op, off);
+    op = op + PP_EMIT_STR(out, op, " elif (_iv > _vs) { store64(ptr + ");
     op = op + PP_EMIT_INT(out, op, off);
     op = op + PP_EMIT_STR(out, op, ", str_json_unescape_cstr(json + _vs, _iv - _vs)); } }\n");
     return op;

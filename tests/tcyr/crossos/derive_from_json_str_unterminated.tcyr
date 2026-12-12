@@ -1,0 +1,211 @@
+# derive_from_json_str_unterminated.tcyr — 6.7.19: `#derive(Serialize)`'s `T_from_json_str` stops at the NUL
+# inside a key and refuses the document (issues/2026-11-07-derive-serialize-key-scan-reads-past-nul.md, filed by
+# ghurni 2.7.2).
+#
+# Through 6.7.18 the emitted key scan was `while (load8(json + _p) != 34) { _p = _p + 1; }` with no NUL term:
+# an unterminated key walked to the next `"` anywhere in memory, so `{"k` returned a struct whose fields came
+# from the NEXT allocation, and the same text at a page end faulted. The scan now stops at the NUL and returns
+# 0, and the refusal reaches the top from every level the scanner decodes: a nested `#derive`d struct's object
+# (PP_DNEST_SCAN dropped the inner decoder's 0 and returned the outer struct with the field 0) and a
+# Vec<struct> element (pushed as a 0 element, and `T_to_json` then faulted on it).
+#
+# ⭐ WHY A GUARD PAGE: an overread that happens to end in a refusal looks the same as a correct parse, so
+# every prefix of a valid document is decoded with its NUL as the LAST readable byte before a PROT_NONE
+# page — a read past it faults here. The guard is 64 KiB (a whole page at 4 / 16 / 64 KiB: ecb's pages are
+# 16K) after 64 KiB of readable memory, as tests/tcyr/math/f64_parse_rounding.tcyr places it; on Windows
+# cyr_mprotect declines (-38), and on cx / agnos cyr_mmap refuses (-1), and the rows check values only. In
+# crossos/ because the guard's page size is the host's.
+#
+# THE ORACLE is independent of the scanner: a key is a JSON string whose next non-space byte is `:`, found
+# by a plain escape-aware walk of the WHOLE document; a prefix "ends inside a key" when it holds the key's
+# opening quote and not its closing one. Every such prefix must give 0; every other non-empty prefix must
+# give a struct (the refusal is exactly the unterminated key — a decoder answering 0 to everything fails).
+#
+# Mutations (2026-12-11, a scratch tree rebuilt with the one change): the key scan back to 6.7.18's (no `!= 0`,
+# no `return 0`) -> case 1 RED, then SIGSEGV at case 2 (exit 139); PP_DNEST_SCAN back to 6.7.18's
+# `if (_nq != 0) { memcpy .. }` -> the two nested rows and the sweep (4 prefixes) RED; the element pushed
+# whatever its decoder returned -> the two Vec<struct> rows and the sweep (8 prefixes) RED.
+#
+# The key scan is escape-aware too (6.7.19, met in the same loop): a key holding `\"` ended at that quote,
+# the rest of the key was read as a value, and the keys after it were lost (`{"x\"y":{..},"kind":3,..}` gave
+# kind 0; the pairs form read it right). Mutation: the scan's escape step deleted -> the two escaped-key
+# rows, the whole document's value (ok lost after the escaped key) and the sweep (9 prefixes) RED.
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+# The filed repro's struct, verbatim.
+#derive(accessors)
+#derive(Serialize)
+struct Ev {
+    kind: i64;
+    arg0: i64;
+}
+
+# The triage's nested and Vec<struct> shapes.
+#derive(Serialize)
+struct UkIn { t: f64; k: i64; }
+
+#derive(Serialize)
+struct UkOut { a: i64; n: UkIn; }
+
+#derive(Serialize)
+struct UkEl { t: f64; v: f64; }
+
+#derive(Serialize)
+struct UkC2 { a: Vec<UkEl>; }
+
+# Every field kind the scanner decodes, for the prefix sweep.
+#derive(Serialize)
+struct UkDoc { a: i64; f: f64; ok: bool; s: Str; c: cstring; n: UkIn; xs: Vec<i64>; fs: Vec<f64>; els: Vec<UkEl>; z: i32; }
+
+fn _uk_outk(o: *UkOut): i64 { return o.n.k; }
+fn _uk_docv(d: *UkDoc): i64 {
+    return d.a * 10000 + d.ok * 1000 + d.n.k * 100 + vec_len(d.xs) * 10 + vec_len(d.els) + d.z * 100000;
+}
+
+alloc_init();
+
+test_group("the filed repro: an unterminated key is refused, not read past");
+# Case 1: `{"k` with its NUL, then the next allocation holding the rest of a document.
+var _uk_h = alloc(32);
+memcpy(_uk_h, "{\"k", 3);
+store8(_uk_h + 3, 0);
+var _uk_g = alloc(64);
+memcpy(_uk_g, "\":0,\"kind\":3,\"arg0\":77}", 23);
+store8(_uk_g + 23, 0);
+assert_eq(Ev_from_json_str(_uk_h), 0, "case 1: {\"k then a neighbouring allocation -> 0 (6.7.18: kind=3 read from it)");
+
+# The guard: 64 KiB readable, then 64 KiB PROT_NONE. cx and agnos have no mmap — cyr_mmap refuses (-1) by
+# design (lib/mmap.cyr) — so there the rows run in 128 KiB of `alloc`'d memory and check values only; under
+# cxvm the guard rows failed and every row was written through the -1 "mapping". CHANGELOG [6.7.19]
+var _ukg_nomap = 0;
+#ifdef CYRIUS_TARGET_CX
+_ukg_nomap = 1;
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+_ukg_nomap = 1;
+#endif
+var _ukg = 0;
+var _ukg_noms = "  SKIP (cx / agnos): no mmap, so no PROT_NONE guard page: the rows check values only\n";
+if (_ukg_nomap == 1) {
+    assert_eq(cyr_mmap(0, 131072, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0), 0 - 1, "cyr_mmap refuses on cx / agnos (-1): why there is no guard page");
+    _ukg = alloc(131072);
+    assert_gt(_ukg, 0, "the rows' memory (alloc)");
+    sys_write(1, _ukg_noms, strlen(_ukg_noms));
+} else {
+    _ukg = cyr_mmap(0, 131072, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+    assert_gt(_ukg, 0, "guard mapping");
+    #ifndef CYRIUS_TARGET_WIN
+    assert_eq(cyr_mprotect(_ukg + 65536, 65536, 0), 0, "guard page PROT_NONE");
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    var _ukg_skip = "  SKIP (windows): no PROT_NONE guard page (cyr_mprotect declines): the rows check values only\n";
+    sys_write(1, _ukg_skip, strlen(_ukg_skip));
+    assert_eq(cyr_mprotect(_ukg + 65536, 65536, 0), 0 - 38, "cyr_mprotect declines on Windows (-38): why there is no guard page");
+    #endif
+}
+
+# The first `n` bytes of `s`, then a NUL that is the last byte before the guard. Returns the copy.
+fn _uk_at_guard(s, n) {
+    var p = _ukg + 65536 - n - 1;
+    memcpy(p, s, n);
+    store8(p + n, 0);
+    return p;
+}
+
+# Case 2: the same `{"k` with its NUL at the page end.
+assert_eq(Ev_from_json_str(_uk_at_guard("{\"k", 3)), 0, "case 2: {\"k at a page end -> 0 (6.7.18: SIGSEGV)");
+
+test_group("the refusal reaches the top from a nested object and a Vec<struct> element");
+var _uk_n1 = "{\"a\":5,\"n\":{\"k";
+assert_eq(UkOut_from_json_str(_uk_at_guard(_uk_n1, strlen(_uk_n1))), 0, "nested: {\"a\":5,\"n\":{\"k -> 0 (6.7.18: a struct, n dropped)");
+var _uk_n2 = "{\"a\":5,\"n\":{\"t\":1.0,\"k";
+assert_eq(UkOut_from_json_str(_uk_at_guard(_uk_n2, strlen(_uk_n2))), 0, "nested: an unterminated second inner key -> 0");
+var _uk_v1 = "{\"a\":[{\"t\":1.0,\"v";
+assert_eq(UkC2_from_json_str(_uk_at_guard(_uk_v1, strlen(_uk_v1))), 0, "Vec<struct>: {\"a\":[{\"t\":1.0,\"v -> 0 (6.7.18: a 0 element pushed)");
+var _uk_v2 = "{\"a\":[{\"t\":1.0,\"v\":2.0},{\"";
+assert_eq(UkC2_from_json_str(_uk_at_guard(_uk_v2, strlen(_uk_v2))), 0, "Vec<struct>: an unterminated key in the second element -> 0");
+# Anti-vacuous: the same shapes, terminated, decode — and the element writes back without a fault.
+var _uk_ok = UkOut_from_json_str("{\"a\":5,\"n\":{\"t\":1.0,\"k\":7}}");
+assert_nonnull(_uk_ok, "nested, terminated: a struct");
+assert_eq(_uk_outk(_uk_ok), 7, "nested, terminated: n.k = 7");
+var _uk_c2 = UkC2_from_json_str("{\"a\":[{\"t\":1.0,\"v\":2.0},{\"t\":3.0,\"v\":4.0}]}");
+assert_nonnull(_uk_c2, "Vec<struct>, terminated: a struct");
+assert_eq(vec_len(load64(_uk_c2)), 2, "Vec<struct>, terminated: 2 elements");
+var _uk_sb = str_builder_new();
+UkC2_to_json(_uk_c2, _uk_sb);
+assert_eq(str_eq(str_builder_build(_uk_sb), str_from("{\"a\":[{\"t\":1.0,\"v\":2.0},{\"t\":3.0,\"v\":4.0}]}")), 1, "Vec<struct>, terminated: round-trips");
+
+test_group("a key holding an escaped quote is one key (the scan is escape-aware)");
+# 6.7.19: the key scan ended at the `\"`, read the rest of the key as a value and lost every key after it;
+# the pairs form read it right. CHANGELOG [6.7.19]
+var _uk_e1 = Ev_from_json_str("{\"x\\\"y\":{\"kind\":9},\"kind\":3,\"arg0\":77}");
+assert_eq(Ev_kind(_uk_e1), 3, "{\"x\\\"y\":{..},\"kind\":3,..}: kind 3 (the unknown key's object skipped whole)");
+assert_eq(Ev_arg0(_uk_e1), 77, "... and arg0 77 (6.7.18: 0, the scan derailed)");
+var _uk_e2 = Ev_from_json(bayan_json_parse(str_from("{\"x\\\"y\":{\"kind\":9},\"kind\":3,\"arg0\":77}")));
+assert_eq(Ev_kind(_uk_e2) * 100 + Ev_arg0(_uk_e2), 377, "the pairs form agrees: kind 3, arg0 77");
+var _uk_e3 = Ev_from_json_str("{\"a\\\\\":1,\"kind\":4}");
+assert_eq(Ev_kind(_uk_e3), 4, "a key ending in an escaped backslash ends at its real quote: kind 4");
+var _uk_e4 = "{\"kind\":2,\"x\\";
+assert_eq(Ev_from_json_str(_uk_at_guard(_uk_e4, strlen(_uk_e4))), 0, "a key cut off after a backslash at a page end -> 0");
+
+# 1 = the prefix of length k of the well-formed `doc` ends inside a key: it holds a key's opening quote
+# and not its closing one. A key is a string whose next non-space byte is `:` (the oracle; see the head).
+fn _uk_inkey(doc, k) {
+    var i = 0;
+    var n = strlen(doc);
+    while (i < n) {
+        if (load8(doc + i) == 34) {
+            var q = i;
+            i = i + 1;
+            while (load8(doc + i) != 34) { if (load8(doc + i) == 92) { i = i + 1; } i = i + 1; }
+            var c = i;
+            i = i + 1;
+            var j = i;
+            while (load8(doc + j) == 32) { j = j + 1; }
+            if (load8(doc + j) == 58) { if (k > q) { if (k <= c) { return 1; } } }
+        } else { i = i + 1; }
+    }
+    return 0;
+}
+
+test_group("every prefix of a valid document, its NUL at the guard: no fault; inside a key -> 0");
+var _uk_doc = "{\"a\":-12, \"x\\\"y\":9,\"f\":2.5,\"ok\":true,\"s\":\"x\\\"y\",\"c\":\"cs\",\"n\":{\"t\":1.5,\"k\":7},\"xs\":[1,2],\"fs\":[0.5],\"els\":[{\"t\":1.0,\"v\":2.0},{ \"t\":3.0,\"v\":4.0}],\"z\":9}";
+var _uk_full = UkDoc_from_json_str(_uk_at_guard(_uk_doc, strlen(_uk_doc)));
+assert_nonnull(_uk_full, "the whole document decodes");
+assert_eq(_uk_docv(_uk_full), 900000 - 120000 + 1000 + 700 + 20 + 2, "z 9, a -12, ok true, n.k 7, 2 xs, 2 els");
+var _uk_L = strlen(_uk_doc);
+var _uk_k = 0;
+var _uk_nkey = 0;
+var _uk_bad0 = 0;
+var _uk_badnz = 0;
+while (_uk_k < _uk_L) {
+    var _uk_r = UkDoc_from_json_str(_uk_at_guard(_uk_doc, _uk_k));
+    if (_uk_inkey(_uk_doc, _uk_k) == 1) {
+        _uk_nkey = _uk_nkey + 1;
+        if (_uk_r != 0) { _uk_badnz = _uk_badnz + 1; }
+    } elif (_uk_k > 0) {
+        if (_uk_r == 0) { _uk_bad0 = _uk_bad0 + 1; }
+    }
+    _uk_k = _uk_k + 1;
+}
+assert_eq(_uk_badnz, 0, "every prefix ending inside a key (outer, nested, Vec<struct> element) -> 0");
+assert_eq(_uk_bad0, 0, "every other non-empty prefix -> a struct (the refusal is exactly the unterminated key)");
+# 17 keys (one unknown, `x\"y`, 4 bytes as written); a key of m bytes has m + 1 in-key prefixes (from its
+# opening quote to its last byte): 25 + 17.
+assert_eq(_uk_nkey, 42, "the oracle found all 42 in-key prefixes (not a vacuous sweep)");
+assert_eq(UkDoc_from_json_str(_uk_at_guard(_uk_doc, 0)), 0, "the empty prefix -> 0 (no object)");
+
+var r = assert_summary();

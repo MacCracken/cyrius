@@ -143,6 +143,8 @@
 # 6.6.12 (B11) — axis 15:
 #   L1  the length rule back on the byte span (linelen > 120)                     1+0
 #   L2  lib/async_agnos.cyr's "tasks not yet DONE" comment restored               1+0
+# 6.7.19 — axis 6's glued row:
+#   G1  a marker after a letter or digit reported again (_dp_glued returns 0)     1+0
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -338,6 +340,11 @@ expect "$F/clean.cyr" ""
 echo "axis 6 — case and whitespace (prose terms fold; markers do not)"
 printf '# For now the table is fixed.\nfn case_a(): i64 { return 0; }\n# NOT YET GREEN on hardware\nfn case_b(): i64 { return 0; }\n# Deferred until the port.\nfn case_c(): i64 { return 0; }\n# the table is fixed for  now\nfn case_d(): i64 { return 0; }\n# the table is not\t\tyet wide\nfn case_e(): i64 { return 0; }\nvar todo_list = 0;\n# a todo list and a fixme note\nfn case_f(): i64 { return todo_list; }\n' > "$T/case_ws.cyr"
 expect "$T/case_ws.cyr" "1:for now|3:not yet|5:deferred|7:for now|9:not yet"
+# 6.7.19 — a MARKER glued to a letter or digit before it is part of a longer token, not a marker:
+# `0x197XXX` (src/frontend/lex/pp/derive.cyr's band placeholder) and `\uXXXX` (json_engine.tcyr's
+# escape) were reported as untracked 'XXX'. A marker after any other byte still reports.
+printf '# the 0x197XXX band\nfn glued_a(): i64 { return 0; }\n# escapes such as \\uXXXX pairs\nfn glued_b(): i64 { return 0; }\n# MYTODO and NOTFIXME are names\nfn glued_c(): i64 { return 0; }\n# XXX: a real marker\nfn glued_d(): i64 { return 0; }\n#TODO tight\nfn glued_e(): i64 { return 0; }\n# (FIXME) bracketed\nfn glued_f(): i64 { return 0; }\n# E_SCAFFOLD after an underscore\nfn glued_g(): i64 { return 0; }\n' > "$T/glued.cyr"
+expect "$T/glued.cyr" "7:XXX|9:TODO|11:FIXME|13:SCAFFOLD"
 
 echo "axis 7 — ⭐ init-order across lines, with a RUNTIME oracle first"
 run_prog "$IO/multiline_forward.cyr"; FWD=$RUN_RC
@@ -627,6 +634,10 @@ check "lib/async_agnos.cyr: no untracked deferral (its _async_step comment descr
 # and element-typed `s[i]` was "a follow-up" — three untracked notes for features shipped in 5.8.x.
 lint_run --strict-deferrals "$ROOT/lib/slice.cyr" || :
 check "lib/slice.cyr: no untracked deferral (its header describes the slice surface as it is)" "0 0 untracked deferrals" "$LRC $(grep 'untracked deferrals' "$T/lo" "$T/le" | sed 's/^[^:]*://')"
+# 6.7.19: str_builder_add_json_str's comment told its v5.10.8 history ("Closes the agnosys 1.1.12
+# follow-up ... item") — an untracked note for a shipped fix; it now keeps the why and the pointer.
+lint_run --strict-deferrals "$ROOT/lib/str.cyr" || :
+check "lib/str.cyr: no untracked deferral (str_builder_add_json_str's comment keeps the why, not the history)" "0 0 untracked deferrals" "$LRC $(grep 'untracked deferrals' "$T/lo" "$T/le" | sed 's/^[^:]*://')"
 
 echo ""
 nhard=$(wc -l < "$T/hard" | tr -d ' ')

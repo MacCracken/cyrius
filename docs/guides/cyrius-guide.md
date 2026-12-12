@@ -4643,7 +4643,8 @@ fn demo(): i64 {
 
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended),
 `u8` / `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of
-integers, `f64` or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object).
+integers, `f64` or a `#derive`d struct (a JSON array; a `Vec` of structs decodes through the scanner
+only, see below), or a nested `#derive`d struct (an object).
 A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `Vec<Str>`. Since
 6.7.10 (through 6.7.9 each of these four was refused as an undefined `u8_to_json` /
 `cstring_to_json` / …):
@@ -4664,7 +4665,11 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
 - **`Str`** decodes every escape the same way in both decoders, into a fresh `Str` whose length
   counts a decoded U+0000. Through 6.7.9 the scanner decoded only `\n` `\t` `\r` and kept the letter
   of every other escape (`"\u0001\b"` read `u0001b`), and the pairs form stored bayan's value
-  itself — every escape raw, and a borrow into the parsed document rather than a copy.
+  itself — every escape raw, and a borrow into the parsed document rather than a copy. As for a
+  `cstring`, a 0 `Str` is `null` and back (6.7.19): a 0 field (what a document without the field
+  decodes to) is written `null`, and a bare `null` decodes to 0 in both decoders; a quoted `"null"`
+  is the four-byte string. Through 6.7.18 `T_to_json` faulted on a 0 `Str`, and the pairs form
+  read a bare `null` as the four-byte string.
 
 A **nested `#derive`d struct** decodes in both decoders: the scanner decodes the object through
 the inner struct's own `T_from_json_str` and copies it in place, as the pairs form does. A nested
@@ -4684,10 +4689,37 @@ leaves the field 0 (a `cstring`, its text) and its inner keys stay inside it —
 decodes with `b` 4, as the pairs form reads it. Through 6.7.12 those arms stopped at the value's `{` /
 `[` (a `bool` at the first inner `,`), and the scan read the inner keys as the outer struct's: `b` was 9.
 
-The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`,
-`str_builder_add_json_cstr(sb, p)` (`null` for a NULL `p`), `str_json_unescape(p, n)` (a fresh
-`Str`) and `str_json_unescape_cstr(p, n)` (a fresh C string), the last two over the `n` bytes
-between a JSON string's quotes.
+A TAB, LF or CR before or after a key's `:` is whitespace to the scanner, as a space is (6.7.19; RFC 8259
+allows all four there). Through 6.7.18 the scanner skipped only spaces around the `:`, so `"k":\n5` or
+`"k"\n:5` left a scalar, `bool`, `Str`, `cstring` or nested-struct field 0 and a `Vec<struct>` empty,
+where the pairs form decoded it. A `Vec` of integers or `f64` decoded there only because its decode
+scanned forward to the first `[` (the defect described below).
+
+**What the scanner refuses.** `T_from_json_str` returns 0 for a NULL pointer, for text with no `{`,
+and (6.7.19) for a key whose closing quote never comes before the NUL — at the top, inside a nested
+object or inside a `Vec<struct>` element alike: every scan stops at the NUL. Through 6.7.18 the key
+scan walked on to the next `"` anywhere in memory, so `{"k` returned fields read out of the next
+allocation, or faulted at a page end; an inner object or element cut off in a key came back as a
+field left 0 or a 0 element (which `T_to_json` then faulted on). Any other truncated document decodes
+as far as it goes, and a well-formed object with unknown keys is a success with every missing field 0.
+In a `Vec<struct>` array, an element that is not an object is walked whole and skipped, and so is a
+stray `}` — the array does not close early, and the next whole element still decodes. Through 6.7.18
+a `}` at element position (`[}]`, `[1}]`, an element that lost its `{`) spun the decoder forever.
+
+A **`Vec<T>` field whose value is not an array** (`null`, a number, a string, an object) decodes to an
+empty vec in both decoders, and in a `Vec` of integers or `f64` an element that is not a number (a
+string, an object, `null`) is skipped whole (6.7.19). Through 6.7.18 the integer / `f64` decode scanned
+forward to the first `[`, so `{"xs":null,"k":5,"ys":[7,8]}` gave `xs` the array `[7,8]` and the scanner
+lost `k` and `ys`; and it skipped a byte at a time, so the digits inside a string or an object were read
+as elements (`["x1",{"a":2},3]` gave `[1,2,3]`) and a `]` inside a string ended the array.
+The pairs form decodes a `Vec<#derive struct>` field to an empty vec, even when its value is an array;
+use `T_from_json_str` for an array of structs
+(`docs/development/issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md`).
+
+The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`
+(`null` for a 0 `s`, 6.7.19), `str_builder_add_json_cstr(sb, p)` (`null` for a NULL `p`),
+`str_json_unescape(p, n)` (a fresh `Str`) and `str_json_unescape_cstr(p, n)` (a fresh C string),
+the last two over the `n` bytes between a JSON string's quotes.
 
 ## Derive Serialize on an enum (v6.5.31)
 
@@ -4712,7 +4744,8 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
   `null` rather than a bogus name, so the surrounding document stays valid JSON.
 - **`E_from_json_str(json)`** returns `Ok(value)` or `Err(-1)`, so it composes with `?`. It
   accepts a quoted JSON value (`"OVERLAY"`) or a bare name (`OVERLAY`), which lets the same fn
-  read a config string as well as a value lifted out of a document.
+  read a config string as well as a value lifted out of a document. A NULL `json` is `Err(-1)`
+  (6.7.19; through 6.7.18 it was dereferenced and faulted).
 
 The generated code compares against the **enum constants**, never against baked-in numbers, so
 renumbering a variant cannot desynchronise the codec. Values need not be contiguous.
@@ -5425,7 +5458,12 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   exposes **every** bound name (it used to expose `a` only); and a `public struct` /
   `public enum` with `#derive(Serialize)` gets **public codecs** (`T_to_json`, `T_from_json`
   and `T_from_json_str` for a struct; `E_to_json` and `E_from_json_str` for an enum), exactly
-  as its `#derive(accessors)` getters already did.
+  as its `#derive(accessors)` getters already did. The codecs' shared helpers
+  (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`) are written ONCE
+  per compilation, into the file of the first derive that needs each, and are always public,
+  whatever that file and that struct declare — so every `private` file's derived codecs reach
+  them (the enum helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second
+  `private` file deriving a struct was refused with `'_cy_json_skipval' is private to its file`).
   A global declared after the first top-level statement is file-private like any other
   (it used to be unstamped on that path).
 - **Where the `private` marker sits in the file does not matter, and a FORWARD reference is
@@ -6813,8 +6851,9 @@ The untracked-deferral rule (`--strict-deferrals`) reads a **comment paragraph**
 comment-only lines, plus a code line's trailing comment and the comment lines continuing it —
 joined with one space, so a term wrapped by a formatter is still seen (`a later` / `bite`,
 `for` / `now`, `follow-` / `up`). The terms: `NOT_IMPLEMENTED`, `SCAFFOLD`, `TODO`, `FIXME`,
-`XXX` (exact case) and `deferred`, `follow-up`, `for now`, `not yet`, `later bite`,
-`future bite`, `out of scope` (any case, any run of spaces). A **tracking pointer** —
+`XXX` (exact case, and not after a letter or digit: `0x197XXX` and `\uXXXX` are placeholders,
+not markers — 6.7.19; they were reported) and `deferred`, `follow-up`, `for now`, `not yet`,
+`later bite`, `future bite`, `out of scope` (any case, any run of spaces). A **tracking pointer** —
 `CHANGELOG`, `roadmap`, `docs/`, `issue`, `See `, or a version such as `v6.6` / `v0.8.0` —
 counts only on a line the term itself touches; a pointer elsewhere in the paragraph does not
 track it. A blank `#` line, a code line or a `#skip-lint` line ends the paragraph.

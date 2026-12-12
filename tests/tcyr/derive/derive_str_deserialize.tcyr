@@ -40,6 +40,18 @@ struct Meta { title: Str; artist: Str; }
 #derive(Serialize)
 struct R { n; s: Str; m; }
 
+# 6.7.19 — the filed shape (issues/2026-11-11-derive-writer-faults-on-a-zero-str-field.md, ushma's M0
+# probe 11): a document without the Str field decodes it 0, and T_to_json wrote it through
+# str_builder_add_json_str, which read str_data(0) (SIGSEGV). A 0 Str is now JSON `null`.
+#derive(Serialize)
+struct Mat { name: Str; conductivity: f64; }
+
+fn mat_json(p) {
+    var sb = str_builder_new();
+    Mat_to_json(p, sb);
+    return str_builder_build(sb);
+}
+
 fn r_json(p) {
     var sb = str_builder_new();
     R_to_json(p, sb);
@@ -125,6 +137,62 @@ fn main(): i64 {
     var pr = R_from_json(bayan_json_parse(str_new(src, 23)));
     store8(src + 12, 88);
     chk_r(pr, "abc", 3, 1, 2, "pairs: a fresh copy, not a borrow");
+
+    # --- 6.7.19: a 0 Str is written `null` (it faulted) ---
+    var mz = Mat_from_json_str("{\"conductivity\":401.0}");   # the filed repro, verbatim
+    assert_nonnull(mz, "zero Str: the document without `name` decodes");
+    if (mz != 0) {
+        assert_eq(load64(mz), 0, "zero Str: the missing `name` is 0");
+        assert_eq(str_eq_cstr(mat_json(mz), "{\"name\":null,\"conductivity\":401.0}"), 1,
+          "zero Str: Mat_to_json writes name null, no fault (the filed repro)");
+    }
+    var rz = alloc(24);
+    store64(rz, 5); store64(rz + 8, 0); store64(rz + 16, 6);
+    var jz = r_json(rz);
+    assert_eq(str_eq_cstr(jz, "{\"n\":5,\"s\":null,\"m\":6}"), 1, "zero Str between two fields: s is null");
+    var rzs = R_from_json_str(str_data(jz));
+    assert_eq(load64(rzs), 5, "zero Str written, scanner: n");
+    assert_eq(load64(rzs + 8), 0, "zero Str written, scanner: s reads back 0");
+    assert_eq(load64(rzs + 16), 6, "zero Str written, scanner: m");
+    assert_eq(str_eq(r_json(rzs), jz), 1, "zero Str: the scanner's decode re-encodes identically");
+    var mt = Meta { 0, 0 };
+    var sbz = str_builder_new();
+    Meta_to_json(&mt, sbz);
+    assert_eq(str_eq_cstr(str_builder_build(sbz), "{\"title\":null,\"artist\":null}"), 1,
+      "zero Str: every Str field 0 writes every one null");
+
+    # --- 6.7.19's D5 (the user, 2026-12-11): a bare `null` is a 0 Str in BOTH decoders; a quoted
+    # "null" stays the four-byte string. The pairs form gave the Str `null` for a bare one. ---
+    var rzp = R_from_json(bayan_json_parse(jz));
+    assert_eq(load64(rzp), 5, "D5 pairs: n");
+    assert_eq(load64(rzp + 8), 0, "D5 pairs: a bare null reads back 0 (it was the Str `null`)");
+    assert_eq(load64(rzp + 16), 6, "D5 pairs: m");
+    assert_eq(str_eq(r_json(rzp), jz), 1, "D5 pairs: the 0 re-encodes as null, identically");
+    var jm = str_from("{\"name\":null,\"conductivity\":401.0}");
+    var mps = Mat_from_json_str(str_data(jm));
+    var mpp = Mat_from_json(bayan_json_parse(jm));
+    assert_eq(load64(mps), 0, "D5 the repro's output, scanner: name 0");
+    assert_eq(load64(mpp), 0, "D5 the repro's output, pairs: name 0");
+    assert_eq(str_eq(mat_json(mps), jm), 1, "D5 the repro's output round-trips through the scanner");
+    assert_eq(str_eq(mat_json(mpp), jm), 1, "D5 the repro's output round-trips through the pairs form");
+    var jw = str_from("{\"n\":1,\"s\" :  null  ,\"m\":2}");
+    assert_eq(load64(R_from_json_str(str_data(jw)) + 8), 0, "D5 scanner: a bare null between spaces is 0");
+    assert_eq(load64(R_from_json(bayan_json_parse(jw)) + 8), 0, "D5 pairs: a bare null between spaces is 0");
+    var jt = str_from("{\"n\":1,\"s\":null}");
+    assert_eq(load64(R_from_json_str(str_data(jt)) + 8), 0, "D5 scanner: a bare null closing the object is 0");
+    assert_eq(load64(R_from_json(bayan_json_parse(jt)) + 8), 0, "D5 pairs: a bare null closing the object is 0");
+    dec_r(str_from("{\"n\":3,\"s\":\"null\",\"m\":4}"), "null", 4, 3, 4, "D5 a quoted \"null\" stays the four-byte string");
+    round_r("null", 4, "{\"n\":5,\"s\":\"null\",\"m\":6}", "D5 the Str `null` is written quoted and comes back the string");
+    # The scanner takes a key's LAST value (as for every field type); a later bare null is that 0.
+    # (bayan's pairs form refuses a document with a duplicate key — 1.11.1.)
+    assert_eq(load64(R_from_json_str("{\"n\":1,\"s\":\"x\",\"s\":null,\"m\":2}") + 8), 0,
+      "D5 scanner: a key read twice, the later bare null is 0 (it kept \"x\")");
+    var rdx = R_from_json_str("{\"n\":1,\"s\":null,\"s\":\"x\",\"m\":2}");
+    chk_r(rdx, "x", 1, 1, 2, "D5 scanner: a key read twice, the later string wins over the null");
+    # 6.7.19: a TAB / LF / CR around the colon is whitespace — the scanner skipped only a space, so a Str
+    # after `:\n` stayed 0 (the pairs form read it).
+    dec_r(str_from("{\"n\":1,\"s\":\n\"ab\",\"m\":2}"), "ab", 2, 1, 2, "a Str after an LF following the colon: \"ab\", both decoders");
+    dec_r(str_from("{\"n\"\t:\r\n1,\"s\"\n:\t\"ab\",\"m\":\r2}"), "ab", 2, 1, 2, "TAB / LF / CR before and after every colon: n 1, s \"ab\", m 2");
 
     return assert_summary();
 }

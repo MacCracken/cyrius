@@ -209,5 +209,21 @@ for body in 'enum shape_e { Circle(r); Sq(s); }' 'enum opt_e { None(); Some(v); 
     fi
 done
 
+# --- axis 7 (6.7.19): a Vec<Str> field is refused by name, and the message states it plainly ---
+# It said "not yet supported", a deferral nothing tracks (cyrlint counted it in serialize.cyr);
+# the refusal itself is unchanged. CHANGELOG [6.7.19]
+printf 'include "lib/syscalls.cyr"\n#derive(Serialize)\nstruct vs_t { a: i64; xs: Vec<Str>; }\nsyscall(60, 0);\n' > "$T"
+build
+if [ "$rc" -eq 0 ]; then
+    echo "  FAIL axis 7: a #derive(Serialize) struct with a Vec<Str> field compiled rc=0"
+    fail=1
+elif grep -q 'error: #derive Vec<Str> field is not supported (use Vec<int>/Vec<f64>/Vec<#derive-struct>)$' "$E" \
+    && ! grep -q 'not yet' "$E"; then
+    echo "  ok axis 7: a Vec<Str> field is refused, its message whole and with no 'not yet'"
+else
+    echo "  FAIL axis 7: the Vec<Str> refusal's message: $(head -c 160 "$E")"
+    fail=1
+fi
+
 [ "$fail" -eq 0 ] || { echo "FAIL: derive-declaration-kinds"; exit 1; }
 echo "PASS: derive-declaration-kinds — struct and enum derives generate codecs; a payload enum and anything else is rejected loudly"

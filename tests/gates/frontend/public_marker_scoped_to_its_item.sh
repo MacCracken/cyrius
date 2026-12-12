@@ -289,5 +289,45 @@ if [ "$rc" != 0 ] || grep -q "is private to its file" "$d/err"; then
     echo "  FAIL: public_marker_scoped_to_its_item — enum_helper_shared: a second private file's enum codec was refused (rc=$rc): $(grep -m1 'private\|error' "$d/err")"; fail=1
 fi
 
-[ "$fail" = 0 ] && echo "  PASS: public_marker_scoped_to_its_item — $n rows: public struct/union/enum/impl/use consume the marker, fn/var/array still do, pass-2-only definitions are sealed, destructure covers every name, derive codecs inherit public"
+# 6.7.19 — the struct codecs' shared helpers (`_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`) are
+# emitted once per translation unit too, by the first derive that needs each: a second private file's
+# decoders were refused (`'_cy_json_skipval' is private to its file`, once per call, no binary —
+# issues/2026-11-12-derive-serialize-in-a-second-private-file-fails-to-compile.md). Both files derive a
+# struct with a Vec<i64>, a Vec<f64> and a scalar, so the FIRST emits all three helpers — a `public` struct
+# (the filed shape) and a file-private one (the helpers do not take the emitting struct's visibility); the
+# second file's scanner and pairs decoders must link, decode and re-encode its document unchanged.
+for vis in public private; do
+    d="$T/struct_helper_shared_$vis"; mkdir -p "$d/lib"; ln -s "$ROOT/lib"/* "$d/lib/" 2>/dev/null || true
+    pv="public "; [ "$vis" = private ] && pv=""
+    printf 'private\n\n#derive(Serialize)\n%sstruct One { xs: Vec<i64>; fs: Vec<f64>; k: i64; }\npublic fn api() { return 1; }\n' "$pv" > "$d/lib/p.cyr"
+    cat > "$d/lib/q.cyr" <<'QEOF'
+private
+
+#derive(Serialize)
+public struct Two { ys: Vec<i64>; gs: Vec<f64>; m: i64; }
+fn _q_back(t, doc) {
+    if (t == 0) { return 0; }
+    var sb = str_builder_new();
+    Two_to_json(t, sb);
+    return str_eq_cstr(str_builder_build(sb), doc);
+}
+public fn q_api() {
+    var doc = "{\"ys\":[1,-2,30],\"gs\":[1.5,-2.25],\"m\":7}";
+    if (_q_back(Two_from_json_str(doc), doc) != 1) { return 10; }
+    if (_q_back(Two_from_json(bayan_json_parse(str_from(doc))), doc) != 1) { return 11; }
+    return 0;
+}
+QEOF
+    printf '%sinclude "lib/bayan.cyr"\ninclude "lib/p.cyr"\ninclude "lib/q.cyr"\nfn main() { alloc_init(); return q_api(); }\nvar r = main();\nsyscall(SYS_EXIT, r);\n' "$LIBPRE" > "$d/m.cyr"
+    rc=0; ( cd "$d" && "$CC" < m.cyr > out 2> err ) || rc=$?
+    n=$((n + 1))
+    if [ "$rc" != 0 ] || grep -q "is private to its file" "$d/err"; then
+        echo "  FAIL: public_marker_scoped_to_its_item — struct_helper_shared_$vis: a second private file's struct decoders were refused (rc=$rc): $(grep -m1 'private\|error' "$d/err")"; fail=1
+    else
+        chmod +x "$d/out"; xrc=0; "$d/out" > /dev/null 2>&1 || xrc=$?
+        [ "$xrc" = 0 ] || { echo "  FAIL: public_marker_scoped_to_its_item — struct_helper_shared_$vis: the second file's decoders did not round-trip (exit $xrc: 10 = scanner, 11 = pairs)"; fail=1; }
+    fi
+done
+
+[ "$fail" = 0 ] && echo "  PASS: public_marker_scoped_to_its_item — $n rows: public struct/union/enum/impl/use consume the marker, fn/var/array still do, pass-2-only definitions are sealed, destructure covers every name, derive codecs inherit public, their shared helpers reach a second private file"
 exit $fail

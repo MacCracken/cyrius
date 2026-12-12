@@ -1024,6 +1024,10 @@ _chk_gate "$ROOT/tests/gates/frontend/visibility_private.sh"
 _chk_gate "$ROOT/tests/gates/frontend/string_token_decoders.sh"
 _chk_gate "$ROOT/tests/gates/frontend/public_marker_scoped_to_its_item.sh"
 _chk_gate "$ROOT/tests/gates/frontend/derive_with_public.sh"
+# 6.7.19 — the `#derive` registration tables grow: 513 registrations build (512 was a per-compile-unit
+# cap, refused as "in one file"), 900 across two files answer, a registration made before a growth
+# reads back after it, 1,600 cross two doublings. Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/frontend/derive_cap_compile_unit.sh"
 
 # v6.5.1: overload-suffix dispatch must be ARITY-AWARE and POSITION-CONSISTENT.
 # Asserts across assign / return-tail / nested-arg because the two defects it covers
