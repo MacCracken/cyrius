@@ -16,7 +16,10 @@
 #       resets, plants, and reads them again — exit 0, or the step that failed (3 the premise, 4 / 5
 #       argc / argv after the reset and plant)
 #   A3  the control: the copy run with one argument exits 3 (its checks can fail)
-# Not on cx: lib/args.cyr has no cx arm. CHANGELOG [6.7.19]
+#   C1  (cx) a guest has no arguments: args_init() is 0, argc() is 0 and argv(n) is 0 for every n,
+#       before and after alloc_reset() and the plant. Until 6.7.19 lib/args.cyr had no cx arm and
+#       cycc_cx refused this file (argc / argv / args_init undefined); A1-A3 are not cx's (no
+#       argv(0) to run again, and cxvm serves no execve). 6.7.19's a8. CHANGELOG [6.7.19]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -54,7 +57,6 @@ fn _asr_plant(): i64 {
     return 1;
 }
 
-#ifndef CYRIUS_TARGET_CX
 # The copy (A2 / A3): run with the arguments `first-arg second` it exits 0.
 fn _asr_copy(): i64 {
     if (argc() != 3) { return 3; }
@@ -79,7 +81,23 @@ fn _asr_run(a1, a2): i64 {
     return exec_env(av, env);
 }
 
+# What args_init() answered at the start (C1 reads it).
+var _asr_init = 0;
+
 fn _asr_rows(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    test_group("C1: a cx guest has no arguments, across alloc_reset() and a planted heap");
+    assert_eq(_asr_init, 0, "C1 args_init() reads nothing on cx: 0");
+    assert_eq(argc(), 0, "C1 argc() is 0");
+    assert_eq(argv(0), 0, "C1 argv(0) is 0");
+    assert_eq(argv(1), 0, "C1 argv(1) is 0");
+    assert_eq(argv(0 - 1), 0, "C1 argv(-1) is 0");
+    alloc_reset();
+    assert_eq(_asr_plant(), 1, "C1 setup: the planted request body is written");
+    assert_eq(argc(), 0, "C1 argc() is still 0 after the reset and the plant");
+    assert_eq(argv(0), 0, "C1 argv(0) is still 0");
+    #endif
+    #ifndef CYRIUS_TARGET_CX
     test_group("A2 / A3: a copy with known arguments, across alloc_reset() and a planted heap");
     var self0 = argv(0);
     assert_neq(self0, 0, "argv(0) is this program (the premise)");
@@ -101,12 +119,12 @@ fn _asr_rows(): i64 {
         assert_eq(strlen(a0), len, "A1 argv(0) has its length");
         assert_eq(_asr_hash(a0), h, "A1 and its bytes");
     }
+    #endif
     return 0;
 }
 
 alloc_init();
-args_init();
+_asr_init = args_init();
 if (getenv("CY_ASR_PHASE") != 0) { sys_exit(_asr_copy()); }
 _asr_rows();
-#endif
 var r = assert_summary();

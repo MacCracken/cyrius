@@ -10184,6 +10184,10 @@ ARG_MAX follows `ulimit -s` (up to 6 MiB), and a command line past 2 MiB is read
 cut at 2,097,152 bytes with no error before 6.7.12). The blob `argc()` / `argv(n)` read survives
 `alloc_reset()` (6.7.19): on Linux and Windows it is a private mapping — it was heap, so after a
 reset `argc()` counted the zeroed bytes and `argv(n)` read whatever the heap's next owner wrote.
+A **cx** guest has no arguments (cxvm passes none; `cyrius run prog.cyx` refuses them):
+`args_init()` answers 0, `argc()` is 0 and `argv(n)` is 0 for every n (6.7.19). Before 6.7.19
+`lib/args.cyr` had no cx arm, and cycc_cx refused any program calling the three ("undefined
+function(s) called (cx backend)").
 
 ### Example: Directory Listing and File I/O
 

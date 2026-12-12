@@ -293,13 +293,13 @@ Formatting and printing utilities. Includes: string, vec.
 
 ### args.cyr
 
-CLI argument parsing via /proc/self/cmdline. Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`).
+CLI argument parsing via /proc/self/cmdline. Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`). On cx (since 6.7.19) the arm includes nothing: a cx guest has no arguments (cxvm passes none), so `args_init()` is 0, `argc()` 0 and `argv(n)` 0 for every n — before 6.7.19 cycc_cx refused a call to any of the three (no arm named cx).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `args_init` | `args_init() → bytes` | Parse cmdline (call once); a negative errno when it cannot be read (6.7.12) |
-| `argc` | `argc() → count` | Number of arguments |
-| `argv` | `argv(n) → cstr` | Get argument n (0-based) |
+| `argc` | `argc() → count` | Number of arguments (0 on cx, 6.7.19) |
+| `argv` | `argv(n) → cstr` | Get argument n (0-based); 0 for every n on cx (6.7.19) |
 
 ### fnptr.cyr
 

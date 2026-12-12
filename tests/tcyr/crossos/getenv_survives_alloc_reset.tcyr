@@ -117,16 +117,14 @@ fn _gsr_copy(): i64 {
 }
 
 # This test run again as a copy in exactly the environment `env` (a vec of "NAME=value"), its exit.
-# Not on cx: lib/args.cyr has no cx arm, and cx's backend refuses a call to an undefined fn even
-# where nothing reaches it.
-#ifndef CYRIUS_TARGET_CX
 fn _gsr_run(env): i64 {
     var av = vec_new();
     vec_push(av, argv(0));
     return exec_env(av, env);
 }
-#endif
 
+# R4's rows (Linux and macOS). Not on cx: a cx guest has no arguments (argv(0) is 0, 6.7.19's a8),
+# so there is no path to run this program again by, and cxvm serves no execve.
 fn _gsr_copy_rows(): i64 {
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_CX
