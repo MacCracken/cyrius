@@ -20,6 +20,9 @@ include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/assert.cyr"
+#ifdef CYRIUS_TARGET_AGNOS
+include "lib/io.cyr"                  # O_RDONLY: agnos's O_* live in lib/io.cyr (its peer has AO_*)
+#endif
 
 # The dispatch witness: println's own shape (a cstring fn with an `_int` sibling).
 fn tkind(s: cstring): i64 { return 1; }
@@ -40,6 +43,14 @@ assert_eq(tkind(alloc(8)), 2, "alloc() is i64-typed");
 test_group("println of a sys_* result prints the number on every target");
 println(sys_write(1, "", 0));         # 0: read as an address it faulted at 0
 assert_eq(sys_write(1, "", 0), 0, "sys_write of 0 bytes to stdout answers 0");
+var rb[8];
+# agnos's sys_open takes (name, namelen, AO_* flags) and its sys_unlink a length, so the
+# Linux-shaped scratch-file round trip is skipped there by name; the i64-overload rows below
+# still hold its peers. CHANGELOG [6.7.19]
+#ifdef CYRIUS_TARGET_AGNOS
+println("  SKIP: target_peers_return_i64: the scratch-file round trip (agnos sys_open / sys_unlink take a length)");
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
 var path = test_scratch("cyrius_target_peers_i64");
 var fd = sys_open(path, O_WRONLY | O_CREAT | O_TRUNC, 420);
 assert(fd >= 0, "sys_open creates the scratch file");
@@ -49,11 +60,11 @@ assert_eq(sys_lseek(fd, 0, 1), 3, "sys_lseek(SEEK_CUR) after a 3-byte write answ
 println(sys_close(fd) + 0);           # 0
 var rfd = sys_open(path, O_RDONLY, 0);
 assert(rfd >= 0, "sys_open reopens the scratch file to read");
-var rb[8];
 assert_eq(sys_read(rfd, &rb, 8), 3, "sys_read reads back the 3 bytes");
 assert_eq(load8(&rb + 2), 99, "the third byte is 'c'");
 assert_eq(sys_close(rfd), 0, "sys_close of the open fd answers 0");
 sys_unlink(path);
+#endif
 
 test_group("every sys_* wrapper's result takes the i64 overload");
 assert_eq(tkind(sys_write(1, "", 0)), 2, "sys_write is i64-typed");
