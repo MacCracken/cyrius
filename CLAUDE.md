@@ -181,8 +181,10 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
 - **Tests**: `.tcyr` files end `var r = assert_summary();` (or an explicit exit) so success exits 0. Name tests
   topically, never temporally ("pass2", "v3").
 - **cyrfmt continuation indent is a formatter contract**: 2 spaces per open paren level (canonical); 4 is accepted by
-  `--check`; deeper is rejected. `cyrius fmt <file>` rewrites in place, `--dry` reports, `--check` exits 1 naming the
-  line.
+  `--check`; deeper is rejected. A line continuing a `"lit" +` string join at paren depth 0 (a literal after a line
+  ending `"lit" +`, a line opening `+ "`, a comment between pieces) is +4 past the statement — `--check` rejects 0, +2
+  and +8 there; inside parens the paren rule applies (6.7.19). `cyrius fmt <file>` rewrites in place, `--dry`
+  reports, `--check` exits 1 naming the line.
 - **`lib/` modules are self-sufficient**: a file that uses a flag constant (`O_WRONLY`, `MAP_PRIVATE`, …) includes its
   definer.
 - **`cbt/cyrius.cyr` (the CLI) cross-compiles to PE / Mach-O**: guard Linux-syscall includes with `#ifdef` + early
