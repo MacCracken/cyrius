@@ -15,10 +15,10 @@
 #       `one` / `two`, argv(3) is 0 — exit 0, or the step that failed (3 the count, 4 an argument,
 #       5 argv(argc()) not 0)
 #   P3  the copy with `one` and an EMPTY last argument: argc() is 3, argv(2) is "" (a real
-#       argument, not 0), argv(3) is 0 — the blob ends in two NULs. NOT compiled for Windows yet,
-#       and that is no coverage there: lib/process.cyr's Windows exec_env joins the vec with spaces,
-#       unquoted, so the "" never reaches the child (it sees argc() 2). 6.7.19's a12 (lane wsproc)
-#       passes each vec element as one argument; when it lands, this row's #ifndef comes off.
+#       argument, not 0), argv(3) is 0 — the blob ends in two NULs. Windows runs it too: its
+#       exec_env writes an empty element as `""` (6.7.19's a12, lib/syscalls_windows.cyr's
+#       `_win_argv_wline`), so the child's CommandLineToArgvW gives it back as one argument; a
+#       space-joined, unquoted line gave it none (the child saw argc() 2 and exited 3).
 #   P4  the control: the copy with only `one` exits 3 (its checks can fail)
 #   B1-B4  (Linux and Windows: the arms with a blob) argc() / argv(n) over hand-made blobs — empty
 #       (argc() 0, argv(0) 0), `p\0`, `p\0\0` (an empty last argument), and `p\0a` with no final NUL
@@ -136,10 +136,7 @@ fn _apl_rows(): i64 {
     #ifndef CYRIUS_TARGET_AGNOS
     test_group("P2-P4: a copy with known arguments");
     assert_eq(_apl_run("CY_APL_PHASE=1", "one", "two"), 0, "P2 the copy's `one two`: argc() 3, argv(3) 0");
-    # Off Windows until 6.7.19's a12 (see P3 in the header): not a pass there.
-    #ifndef CYRIUS_TARGET_WIN
     assert_eq(_apl_run("CY_APL_PHASE=2", "one", ""), 0, "P3 an empty last argument is \"\", and argv(3) is 0");
-    #endif
     assert_eq(_apl_run("CY_APL_PHASE=1", "one", 0), 3, "P4 control: the copy with only `one` exits 3");
     #endif
     #endif
