@@ -674,8 +674,7 @@ fn PP_DVECS_SCAN(S, out, op, fi): i64 {
 # comma); bayan returns the array's whole span since 1.5.10, a Str borrowing the document. A bare array (the
 # `Vec<int>` arm's test: `[` first, its byte before no `"`) is walked by the scanner's own element loop
 # (PP_DVECS_SCAN, at `json` = the span, `_p` 0), so both decoders return the same vec; any other value, an
-# empty one. The span is bayan's, closed and string-checked, so the loop ends at its `]`.
-# issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md, CHANGELOG [6.7.19]
+# empty one. The span is bayan's, closed and string-checked, so the loop ends at its `]`. CHANGELOG [6.7.19]
 fn PP_DVECS_PAIRS(S, out, op, fi): i64 {
     op = op + PP_EMIT_STR(out, op, "if (v != 0 && str_len(v) > 0 && load8(str_data(v)) == 91");
     op = op + PP_EMIT_STR(out, op, " && load8(str_data(v) - 1) != 34) { json = str_data(v); _p = 0;\n");

@@ -21,11 +21,11 @@
 # form kept every escape raw (`\\u0001\\b\\\"`). The rows below each run both ways; a Str keeps a
 # decoded U+0000 (its length counts it).
 #
-# 6.7.19's a6 (the two decoders agree; issues/2026-12-11-derive-str-field-holding-a-number-decodes-differently-
-# in-the-two-decoders.md): a Str field holding a JSON number, `true` / `false`, an object or an array is that
-# value's text as written, in both decoders, as a cstring field's is (D8's sandhi_json_get_string keeps a
-# non-string's token text). Through 6.7.18 the scanner left it 0, which `T_to_json` then faulted on (6.7.19's D5
-# makes a 0 Str write `null`), and the pairs form gave the text with its escapes decoded.
+# 6.7.19's a6 (the two decoders agree, CHANGELOG [6.7.19]): a Str field holding a JSON number, `true` / `false`,
+# an object or an array is that value's text as written, in both decoders, as a cstring field's is (D8's
+# sandhi_json_get_string keeps a non-string's token text). Through 6.7.18 the scanner left it 0, which
+# `T_to_json` then faulted on (6.7.19's D5 makes a 0 Str write `null`), and the pairs form gave the text with
+# its escapes decoded.
 
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"

@@ -11,16 +11,15 @@
 # Through 6.7.18 the pairs form stored an EMPTY vec for a Vec<#derive struct> field whatever the document held
 # (v6.4.x R3: bayan cut an array of objects at its first inner comma; bayan returns the array's whole span since
 # 1.5.10): `{"id":7,"pts":[{"x":1,"y":2}]}` gave pts 1 element through the scanner, 0 through the pairs form. It now
-# walks the array with the scanner's own element loop (issues/2026-12-11-derive-pairs-form-vec-struct-field-
-# decodes-empty.md; the filed repro is the first block below, verbatim but for its exit).
+# walks the array with the scanner's own element loop (CHANGELOG [6.7.19]; the staged repro is the first block
+# below, verbatim but for its exit).
 #
 # A `Str` field holding a JSON number, `true` / `false`, an object or an array gave 0 through the scanner (which
 # `T_to_json` then faulted on through 6.7.18; 6.7.19's D5 makes a 0 Str write `null`) and the value's text, its
-# escapes decoded, through the pairs form; a `cstring` field gave that
-# decoded text in both. Both decoders now give the text as written, for both field types (6.7.19's a6, as D8's
-# sandhi_json_get_string keeps a non-string's token text); a bare `null` stays 0 (D5)
-# (issues/2026-12-11-derive-str-field-holding-a-number-decodes-differently-in-the-two-decoders.md; its repro is
-# the second block below, verbatim but for its exit).
+# escapes decoded, through the pairs form; a `cstring` field gave that decoded text in both. Both decoders now
+# give the text as written, for both field types (6.7.19's a6, as D8's sandhi_json_get_string keeps a
+# non-string's token text); a bare `null` stays 0 (D5) (CHANGELOG [6.7.19]; its staged repro is the second
+# block below, verbatim but for its exit).
 #
 # Met building the differential (6.7.19's a6, the guide's rule for a value of another kind): the pairs form read
 # a QUOTED value as the bare one (`"3"` into an integer 3, `"1.5"` into an f64 1.5, `"true"` into a bool true),
@@ -55,14 +54,13 @@ include "lib/io.cyr"
 include "lib/bayan.cyr"
 include "lib/assert.cyr"
 
-# The filed repro's structs (issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md), verbatim.
+# The staged repro's structs (6.7.19's a6: the pairs form decodes a Vec<#derive struct>), verbatim.
 #derive(Serialize)
 struct pt { x; y; }
 #derive(Serialize)
 struct seq { id: i64; pts: Vec<pt>; }
 
-# The second filed repro's struct and fn
-# (issues/2026-12-11-derive-str-field-holding-a-number-decodes-differently-in-the-two-decoders.md), verbatim.
+# The second staged repro's struct and fn (6.7.19's a6: a Str holding a number is its text), verbatim.
 #derive(Serialize)
 struct R { n; s: Str; m; }
 
@@ -205,8 +203,7 @@ fn ve_len(d, w): i64 {
 
 alloc_init();
 
-# ── the filed repro (issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md), verbatim but for its
-# exit: `pairs pts len` was 0 ──
+# ── the staged repro (6.7.19's a6), verbatim but for its exit: `pairs pts len` was 0 ──
 var doc = "{\"id\":7,\"pts\":[{\"x\":1,\"y\":2}]}";
 var a = seq_from_json_str(doc);
 var b = seq_from_json(bayan_json_parse(str_from(doc)));
@@ -219,7 +216,7 @@ var bxy = 0;
 if (lb == 1) { bxy = load64(vec_get(load64(b + 8), 0)) * 10 + load64(vec_get(load64(b + 8), 0) + 8); }
 assert_eq(bxy, 12, "repro: pairs pts[0] x 1, y 2");
 
-# ── the second filed repro, verbatim but for its exit: on 6.7.18 it faulted (exit 139) writing the scanner's 0
+# ── the second staged repro (6.7.19's a6), verbatim but for its exit: on 6.7.18 it faulted (exit 139) writing the scanner's 0
 # Str back; between 6.7.19's D5 and a6 each pair printed one `"s":null` and one `"s":"42"` (`"true"`), and it
 # exited 2 ──
 var bad = 0;
