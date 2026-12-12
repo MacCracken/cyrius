@@ -21,7 +21,9 @@
 # and lib, 2026-12-11), built from the tree root with the stdlib a derive needs, then run: both decoders on `{}` give
 # every field its zero (written back `0`, `0.0`, `false`, `null`, `{"x":0,"y":0}` or `[]`), and on a full document (a
 # distinct value in every field) give it back, written by `T_to_json`, byte for byte. A `Str` / `cstring` row's field
-# 1 is `null` (6.7.19's D5: 0, written `null`) and field 2 the number 5 (6.7.19's a6: its text, written `"5"`).
+# 1 is `null` (6.7.19's D5: 0, written `null`) and field 2 the number 5 (6.7.19's a6: its text, written `"5"`). On a
+# `Vec` row every field of both decoders' `{}` result is an empty vec, a non-zero handle with no elements (6.7.19's a9:
+# a missing Vec key), read from the struct: `T_to_json` writes a 0 handle `[]` too, so the text cannot see it.
 #   kind        Mid (6.7.18)   kind        Mid (6.7.18)   kind          Mid (6.7.18)
 #   untyped     98             f64         47             nested `pt`   164
 #   i64         98             f32         47             Vec<i64>      109
@@ -40,6 +42,9 @@
 #   compares (`_kl == n && memeq(..)`), the arms still helper calls          field, 1024 at 256 fields
 #   `_cy_json_key` answering the next field's index                        -> RED 39: every run leg exits 3 (the scanner's
 #                                                                            document), the Mach-O builds stay green
+#   the scanner never fills a missing Vec key (PP_DVEC_END's `fill == 1`   -> RED 9: every Vec row's run legs exit 9
+#   made `fill == 9`; the jumpcap review's mutation)                         (Big's scanner `{}`: a 0 handle, written
+#                                                                            `[]` as an empty vec is); Mach-O builds green
 # Its first form (the agree lane: 127 Vec<i64>, 127 Vec<f64>, 20 Vec<pt>, as derive_vec_fields_jump_cap.sh): the agree
 # lane's compiler before its review fix (9141b6cda) -> RED 12; the integration head before it (5710513b1) -> RED 9.
 set -u
@@ -74,13 +79,16 @@ skips=0
 if command -v wine > /dev/null 2>&1; then WINE=1
 else echo "  SKIP: the PE rows' runs (wine not installed; the PE builds are still checked)"; skips=1; fi
 
-# gen <kind> <mid>: the row's program. It exits 0 and prints `ok`, or exits 1..8 naming the check that failed
-# (Big: 1 scanner `{}`, 2 pairs `{}`, 3 scanner document, 4 pairs document; Mid: 5..8).
+# gen <kind> <mid>: the row's program. It exits 0 and prints `ok`, or exits 1..12 naming the check that failed
+# (Big: 1 scanner `{}`, 2 pairs `{}`, 3 scanner document, 4 pairs document; Mid: 5..8; a `Vec` row's `{}` decode
+# holding a field that is not an empty vec: 9 Big's scanner, 10 its pairs form, 11 / 12 Mid's).
 #   ty  the field's type; z the zero's text; V / W cyrius statements appending field i's value to `sb` as the
-#   document holds it (V) and as `T_to_json` writes it back (W, V when unset).
+#   document holds it (V) and as `T_to_json` writes it back (W, V when unset); isv 1 on a `Vec` row.
 gen() {
     k=$1; mid=$2
     W=''
+    isv=0
+    case $k in vi|vf|vp) isv=1 ;; esac
     case $k in
         un)   ty='';              z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
         i64)  ty=': i64';         z='0';     V='str_builder_add_int(sb, i * 7 - 300);' ;;
@@ -141,11 +149,32 @@ fn same(a, b): i64 {
     if (a == 0) { return 0; }
     return str_eq(a, b);
 }
-# one struct of n fields: its scanner \`ds\`, pairs form \`dp\` and writer \`enc\`; the failure codes from \`r\` + 1
-fn run(n, ds, dp, enc, r): i64 {
+# 1 iff each of struct p's n fields (a Vec row: every field a Vec, 8 bytes at i * 8) is an empty vec, a non-zero
+# handle with no elements (6.7.19's a9: a missing Vec key). \`T_to_json\` writes a 0 handle \`[]\` as it writes an
+# empty vec, so the written-back text cannot tell them apart.
+fn empties(p, n): i64 {
+    if (p == 0) { return 0; }
+    var i = 0;
+    while (i < n) {
+        var v = load64(p + i * 8);
+        if (v == 0) { return 0; }
+        if (vec_len(v) != 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+# one struct of n fields: its scanner \`ds\`, pairs form \`dp\` and writer \`enc\`; the failure codes from \`r\` + 1, and
+# (a Vec row) the empty-vec codes from \`rv\` + 1
+fn run(n, ds, dp, enc, r, rv): i64 {
     var zs = doc(n, 0, 1);
-    if (same(back(enc, fncall1(ds, "{}")), zs) != 1) { return r + 1; }
-    if (same(back(enc, fncall1(dp, bayan_json_parse(str_from("{}")))), zs) != 1) { return r + 2; }
+    var ps = fncall1(ds, "{}");
+    if (same(back(enc, ps), zs) != 1) { return r + 1; }
+    var pp = fncall1(dp, bayan_json_parse(str_from("{}")));
+    if (same(back(enc, pp), zs) != 1) { return r + 2; }
+    if ($isv == 1) {
+        if (empties(ps, n) != 1) { return rv + 1; }
+        if (empties(pp, n) != 1) { return rv + 2; }
+    }
     var d = str_data(doc(n, 0, 0));
     var want = doc(n, 1, 0);
     if (same(back(enc, fncall1(ds, d)), want) != 1) { return r + 3; }
@@ -154,9 +183,9 @@ fn run(n, ds, dp, enc, r): i64 {
 }
 fn main(): i64 {
     alloc_init();
-    var r = run(256, &Big_from_json_str, &Big_from_json, &Big_to_json, 0);
+    var r = run(256, &Big_from_json_str, &Big_from_json, &Big_to_json, 0, 8);
     if (r != 0) { return r; }
-    r = run($mid, &Mid_from_json_str, &Mid_from_json, &Mid_to_json, 4);
+    r = run($mid, &Mid_from_json_str, &Mid_from_json, &Mid_to_json, 4, 10);
     if (r != 0) { return r; }
     println("ok");
     return 0;

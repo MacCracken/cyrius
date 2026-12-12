@@ -10,10 +10,12 @@
 # exceeds 1023 jump targets`; aarch64 and cx built it). A field's arm is now a call to a shared helper and the scanner
 # finds a key's field once (src/frontend/lex/pp/serialize.cyr PP_DFKIND's note). CHANGELOG [6.7.19]
 #
-# Rows: both decoders on `{}` give every field its zero; on a document holding a distinct value in every field (a
-# `Str` / `cstring` `null` and a number among them: 6.7.19's D5 / a6) they give it back, written by `T_to_json` byte
-# for byte; the accessors read the last fields' values. RED on the integration head 78eb34daa on every x86 target (the
-# build is refused).
+# Rows: both decoders on `{}` give every field its zero, and five Vec fields an empty vec (6.7.19's a9: a non-zero
+# handle with no elements, which the written text cannot tell from a 0 handle); on a document holding a distinct value
+# in every field (a `Str` / `cstring` `null` and a number among them: 6.7.19's D5 / a6) they give it back, written by
+# `T_to_json` byte for byte; the accessors read the last fields' values. RED on the integration head 78eb34daa on
+# every x86 target (the build is refused); RED 1 with the scanner's missing-Vec-key fill dropped (PP_DVEC_END's
+# `fill == 1` made `fill == 9`).
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/str.cyr"
@@ -126,12 +128,30 @@ fn same(a, b): i64 {
     if (a == 0) { return 0; }
     return str_eq(a, b);
 }
+# 1 iff `v` is an empty vec: a non-zero handle with no elements
+fn empty_vec(v): i64 {
+    if (v == 0) { return 0; }
+    if (vec_len(v) != 0) { return 0; }
+    return 1;
+}
+# how many of a decoded struct's Vec fields v10 (Vec<i64>), v11 (Vec<f64>), v12 (Vec<pt>), v245 (Vec<f64>) and v246
+# (Vec<pt>) are empty vecs
+fn empties(p): i64 {
+    if (p == 0) { return 0; }
+    return empty_vec(Cap_v10(p)) + empty_vec(Cap_v11(p)) + empty_vec(Cap_v12(p)) + empty_vec(Cap_v245(p))
+      + empty_vec(Cap_v246(p));
+}
 
 alloc_init();
 test_group("a 256-field struct of every kind");
 var zs = doc(0, 1);
-assert(same(back(Cap_from_json_str("{}")), zs), "the scanner on {}: every field its zero");
-assert(same(back(Cap_from_json(bayan_json_parse(str_from("{}")))), zs), "the pairs form on {}: every field its zero");
+var es = Cap_from_json_str("{}");
+var ep = Cap_from_json(bayan_json_parse(str_from("{}")));
+assert(same(back(es), zs), "the scanner on {}: every field its zero");
+assert(same(back(ep), zs), "the pairs form on {}: every field its zero");
+# a missing Vec key is an empty vec (6.7.19's a9), read through the accessors: `Cap_to_json` writes a 0 handle `[]` too
+assert_eq(empties(es), 5, "the scanner on {}: Cap_v10 / v11 / v12 / v245 / v246 each an empty vec");
+assert_eq(empties(ep), 5, "the pairs form on {}: Cap_v10 / v11 / v12 / v245 / v246 each an empty vec");
 var d = str_data(doc(0, 0));
 var want = doc(1, 0);
 var a = Cap_from_json_str(d);
