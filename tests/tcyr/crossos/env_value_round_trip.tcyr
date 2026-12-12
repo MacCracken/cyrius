@@ -11,7 +11,7 @@
 #   * a non-ASCII value did not round-trip (6.7.19's a13): the block `exec_env` / `exec_env_str` /
 #     `async_spawn_process` hand the child zero-extended every byte (`é` arrived as `Ã©`), and getenv
 #     read through GetEnvironmentVariableA, which answers in the ANSI code page, where a character with
-#     no form there is lost — `café 日` (10 bytes) arrived as 9. The writers now put each well-formed
+#     no form there is lost — `café 日` (9 bytes) arrived with its 0x97 as '?'. The writers now put each well-formed
 #     UTF-8 sequence as its character (a surrogate pair past U+FFFF) and any other byte as its Latin-1
 #     unit, as the command line has since a12; getenv asks GetEnvironmentVariableW (0xF050) and gives
 #     the value back as UTF-8, a lone surrogate as its 3-byte form. So a well-formed value comes back

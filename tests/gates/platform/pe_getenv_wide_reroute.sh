@@ -6,8 +6,8 @@
 #
 # ⛔ WHY: a cyrius string is UTF-8 and a Windows environment is UTF-16. The blocks zero-extended
 # every byte (`é` reached the child as `Ã©`), and every reader asked GetEnvironmentVariableA, which
-# answers in the ANSI code page, where a character with no form there is lost: `café 日` (10 bytes)
-# reached a cyrius child as 9 under wine and on cass, a CYRIUS_HOME or CYRIUS_LIB_OVERLAY holding a
+# answers in the ANSI code page, where a character with no form there is lost: `café 日` (9 bytes)
+# reached a cyrius child with its 0x97 turned to '?' (wine, cass), a CYRIUS_HOME or CYRIUS_LIB_OVERLAY holding a
 # CJK character named `?` (the CLI could not find its toolchain; the compiler could not open the
 # overlay's include). A value the CLI set with SetEnvironmentVariableA and a child read back with the
 # A call came through only while the ANSI code page was single-byte — so the readers and the writers

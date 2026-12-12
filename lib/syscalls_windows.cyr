@@ -1396,7 +1396,7 @@ fn _win_put_char(wbuf, o, p): i64 {
 # ⛔ 6.7.19 (a13) — AN ENVIRONMENT VALUE IS UTF-16 TOO. The block a parent hands a child
 # (`_win_wenvblock_vec`, lib/process_win.cyr; `_asw_wenvblock`, lib/async_win.cyr) zero-extended
 # every byte, and getenv read through GetEnvironmentVariableA, which answers in the ANSI code page:
-# `café 日` (10 bytes) reached a cyrius child as 9 bytes under wine and on Windows, 0x97 lost. The
+# `café 日` (9 bytes) reached a cyrius child with its 0x97 byte turned to '?' under wine and on Windows. The
 # writers now put each character as the command line's are put (`_win_put_char`), and getenv asks
 # GetEnvironmentVariableW (0xF050) with `_win_wide`'s name and gives the value back as UTF-8
 # (`_win_u8_from_wide`). CHANGELOG [6.7.19]
