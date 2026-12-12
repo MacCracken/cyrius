@@ -34,6 +34,15 @@
 #       3 — the parent's read answers 4, and it prints `short: the forked child's record could not
 #       be read back` and exits 1 (the read's result was dropped before, so a short or failed read
 #       named whatever the page held as the failing case)
+#   E1  a 10-case probe whose case 4 exits 0: native and cx each print `early: FAIL case 4 seed
+#       2027848955 (exit 0 before the last case, or a write of its record failed); rerun it alone
+#       with FZ_CASE=4` and exit 1 — the record ends at case n only after the last case, and the
+#       driver printed `early: 10 cases, digest 0` and exited 0 (cyrius fuzz read a PASS) for a
+#       run of four cases
+#   W1  the child's record writes are checked: on cx, case 3 closes the child's record fd (every
+#       later write fails) and case 6 exits 5 — the child stops at the failed write and the parent
+#       prints `wclose: FAIL case 3 … (exit 0 before the last case, or a write of its record
+#       failed) …`, exit 1; unchecked, the child ran on and case 6's exit was blamed on case 3
 #   A1  every fuzz/ harness that includes the driver (a recursive find, floor 4) compiles for agnos
 #       (CYRIUS_TARGET_AGNOS=1): its waitpid takes the pid alone and answers the status, and the
 #       driver called the POSIX three-argument form — "'sys_waitpid' expects 1 argument, got 3"
@@ -52,6 +61,11 @@
 #   M6 (6.7.19 review) the read-back unchecked again (116741056's `xlseek(..); file_read(..);`) ->
 #      RED 1: R1 (`short: FAIL case -4294967291 … FZ_CASE=-4294967291`: the 4 bytes read over the
 #      parent's -1, a case number nobody ran)
+#   M7 (6.7.19) fz_run's run-end check dropped (`if (e != n)`) -> RED 3: E1 native and E1 cx
+#      (`early: 10 cases, digest 0`, exit 0), W1 (`wclose: 10 cases, digest 0`, exit 0); the driver
+#      before it (83307c726) the same three, W1 as under M8
+#   M8 (6.7.19) _fz_all's record writes unchecked again (`_fz_note();` bare) -> RED 1: W1
+#      (`wclose: FAIL case 3 seed 1520896842 (exit 5)`: case 6's exit blamed on case 3)
 #
 # UNDER bash -eo pipefail (GitHub's `run:` shell) every failure path reaches its FAIL verdict: the
 # cx compiler's and cxvm's builds are `|| true` (their `[ -s ]` check names a refusal), the D2 copy's
@@ -69,7 +83,7 @@ CC=$(_abs "${CYCC:-$ROOT/build/cycc}")
 CYCC_CX=$(_abs "${CYCC_CX:-}")
 CXVM=$(_abs "${CXVM:-}")
 G=fuzz_driver_record_without_shared_page
-WANT=11
+WANT=14
 [ -x "$CC" ] || { echo "SKIP: $G — no compiler at $CC (exit 77: a SKIP, not a PASS)"; exit 77; }
 command -v timeout >/dev/null 2>&1 || { echo "SKIP: $G — no timeout(1) (exit 77: a SKIP, not a PASS)"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -151,6 +165,27 @@ var _ec = fz_run("short", 10, &_c);
 sys_exit(_ec);
 EOF
 } > "$T/short.cyr"
+{ head_src; cat <<'EOF'
+fn _c(k) {
+    fz_mix(fz_below(1000));
+    if (k == 4) { sys_exit(0); }
+    return 0;
+}
+var _ec = fz_run("early", 10, &_c);
+sys_exit(_ec);
+EOF
+} > "$T/early.cyr"
+{ head_src; cat <<'EOF'
+fn _c(k) {
+    fz_mix(fz_below(1000));
+    if (k == 3) { sys_close(_fz_rec); }
+    if (k == 6) { sys_exit(5); }
+    return 0;
+}
+var _ec = fz_run("wclose", 10, &_c);
+sys_exit(_ec);
+EOF
+} > "$T/wclose.cyr"
 sed 's/fz_run("memmove fuzz", 20000,/fz_run("memmove fuzz", 300,/' fuzz/string_memmove.fcyr > "$T/mm.cyr" || true
 
 # build LEG NAME — compile $T/NAME.cyr for LEG (native / cx) into $T/NAME.<leg>; 1 when it did not build.
@@ -177,12 +212,14 @@ run() {
     fi
 }
 
-for n in dig exit fault mm; do
+for n in dig exit fault mm early; do
     for leg in native cx; do
         build $leg $n || { bad "$n.cyr does not build for $leg: $(sed -n 1,2p "$T/$n.$leg.err" | tr '\n' ' ')"; }
     done
 done
-build cx short || bad "short.cyr does not build for cx: $(sed -n 1,2p "$T/short.cx.err" | tr '\n' ' ')"
+for n in short wclose; do
+    build cx $n || bad "$n.cyr does not build for cx: $(sed -n 1,2p "$T/$n.cx.err" | tr '\n' ' ')"
+done
 grep -q 'fz_run("memmove fuzz", 300,' "$T/mm.cyr" || bad "D2: fuzz/string_memmove.fcyr's fz_run line was not found (the count edit matched nothing)"
 
 echo "D1/D2 — the digest reaches the parent:"
@@ -228,6 +265,18 @@ echo "R1 — a record that cannot be read back names nothing:"
 W2="short: the forked child's record could not be read back"
 run cx short
 if [ "$RC" = 1 ] && [ "$OUT" = "$W2" ] && [ -z "$LEFT" ]; then ok "R1 cx: '$OUT', exit 1"; else bad "R1 cx: rc $RC '$OUT' (want exit 1 and '$W2'; TMPDIR left: '$LEFT')"; fi
+
+echo "E1/W1 — a child that exits 0 short of the last case is a FAIL, not a digest:"
+W3='early: FAIL case 4 seed 2027848955 (exit 0 before the last case, or a write of its record failed); rerun it alone with FZ_CASE=4'
+run native early
+if [ "$RC" = 1 ] && [ "$OUT" = "$W3" ]; then ok "E1 native: '$OUT'"; else bad "E1 native: rc $RC '$OUT'"; fi
+run cx early
+if [ "$RC" = 1 ] && [ "$OUT" = "$W3" ] && [ -z "$LEFT" ]; then ok "E1 cx: '$OUT'"; else bad "E1 cx: rc $RC '$OUT' (TMPDIR left: '$LEFT')"; fi
+run cx wclose
+case $OUT in
+    "wclose: FAIL case 3 seed "*" (exit 0 before the last case, or a write of its record failed); rerun it alone with FZ_CASE=3") { [ "$RC" = 1 ] && [ -z "$LEFT" ]; } && ok "W1 cx: '$OUT'" || bad "W1 cx: rc $RC '$OUT' (TMPDIR left: '$LEFT')" ;;
+    *) bad "W1 cx: rc $RC '$OUT'" ;;
+esac
 
 echo "A1 — the harnesses compile for agnos:"
 AF=0; AN=0; AW=""

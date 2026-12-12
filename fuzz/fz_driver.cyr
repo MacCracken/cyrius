@@ -22,6 +22,9 @@
 #     fault reproduces in front of a debugger;
 #   - when the record file cannot be read back whole, prints `<name>: the
 #     forked child's record could not be read back` and answers 1;
+#   - when the child exits 0 before its record reaches the run's end (a case
+#     that exits 0, or a record write that failed), prints `<name>: FAIL case
+#     <k> seed <s> (exit 0 before the last case, …)` and answers 1;
 #   - otherwise prints `<name>: <n> cases, digest <d>` and answers 0. The
 #     digest is what `cyrius fuzz --poison=ab` compares: an over-read that
 #     changes an answer makes the two legs print different digests;
@@ -180,25 +183,30 @@ fn fz_mutate(b, len, cap) {
     return len;
 }
 
+# Run the cases, recording each before it runs; after the last the record reads case n (the run's
+# end) and the digest. 0, or 1 when a record write failed (the run stops there: its record stays
+# short of case n, which the parent reports instead of a digest). CHANGELOG [6.7.19]
 fn _fz_all(n, fp) {
     var k = 0;
     while (k < n) {
         store64(_fz_shared, k);
-        _fz_note();
+        if (_fz_note() != 16) { return 1; }
         fz_srand(fz_seed(k));
         fncall1(fp, k);
         k = k + 1;
     }
+    store64(_fz_shared, n);
     store64(_fz_shared + 8, _fz_dig);
-    _fz_note();
+    if (_fz_note() != 16) { return 1; }
     return 0;
 }
 
 # The record (the case being run, the digest) copied into the record file when there is one: a
-# forked child's private page is its own, which the parent never sees. The bytes written (16).
+# forked child's private page is its own, which the parent never sees. The bytes written (16),
+# or -1 when the seek to its start failed.
 fn _fz_note() {
     if (_fz_rec < 0) { return 16; }
-    xlseek(_fz_rec, 0, 0);
+    if (xlseek(_fz_rec, 0, 0) != 0) { return 0 - 1; }
     return file_write(_fz_rec, _fz_shared, 16);
 }
 
@@ -269,9 +277,26 @@ fn _fz_say(name, what) {
     return 0;
 }
 
+# The forked child exited 0 with its record at case `e`, short of the run's end: say so, answer 1.
+fn _fz_short_run(name, e) {
+    if (e < 0) {
+        _fz_say(name, ": the forked child exited 0 before it recorded its first case (a write of its record failed)\n");
+        return 1;
+    }
+    _fz_say(name, ": FAIL case ");
+    fmt_int(e);
+    print(" seed ", 6);
+    fmt_int(fz_seed(e));
+    var why = " (exit 0 before the last case, or a write of its record failed); rerun it alone with FZ_CASE=";
+    print(why, strlen(why));
+    fmt_int(e);
+    print("\n", 1);
+    return 1;
+}
+
 # Run cases 0..n-1 of the case fn `fp` (the header says how): 0 when every case returned and the
-# digest line was printed, 1 when one failed and was named, or when the forked child's record
-# could not be read back (it says so, and names no case).
+# digest line was printed, 1 when one failed and was named, when the forked child exited 0 short of
+# the last case, or when its record could not be read back (it says so, and names no case).
 fn fz_run(name, n, fp) {
     var only = getenv("FZ_CASE");
     if (only != 0) {
@@ -340,6 +365,11 @@ fn fz_run(name, n, fp) {
             print("\n", 1);
             return 1;
         }
+        # An exit 0 before the record reached case n ran fewer cases than asked: a case that exits
+        # 0, or a record write that failed. Its digest is not the run's (it printed `n cases, digest
+        # 0`, exit 0). CHANGELOG [6.7.19]
+        var e = load64(_fz_shared);
+        if (e != n) { return _fz_short_run(name, e); }
     }
     _fz_dig = load64(_fz_shared + 8);
     _fz_say(name, ": ");
