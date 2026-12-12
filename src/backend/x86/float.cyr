@@ -704,28 +704,40 @@ fn _VK_IV_BODY(S, op, w, vbase, sib): i64 {
     return 0;
 }
 
+# `66 0F 38 opc modrm 32 [08]` — pmovzxbw (opc 30) / pmovsxbw (opc 20) xmm(reg) from the 8
+# bytes at [rdx+rsi] (hi 0) or [rdx+rsi+8] (hi 1): each byte widened to an i16 lane.
+fn _VK_PMOVBW(S, opc, reg, hi): i64 {
+    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x38); EB(S, opc);
+    if (hi == 1) { EB(S, 0x44 | (reg << 3)); EB(S, 0x32); EB(S, 0x08); return 0; }
+    EB(S, 0x04 | (reg << 3)); EB(S, 0x32);
+    return 0;
+}
+
 # v6.4.7 (Phase 3b) — EMIT_IVEC_DP8(S, vbase) — the b1.58 / int8 GEMM-cell primitive:
 # the widening int8 dot product sum(a[i]*b[i]) for i in [0,n), a=UNSIGNED u8, b=SIGNED
-# i8, accumulated in i32 and returned in eax/rax. Args at vbase: a, b; n in rax.
-# Per 16-byte iteration: pmaddubsw (u8×i8 → 8×i16, adjacent-pair sums, saturating) →
-# pmaddwd against an all-ones i16 vector (→ 4×i32 pair sums) → paddd into the i32
-# accumulator xmm2. Tail: two phaddd fold the 4 i32 lanes → movd eax. The ones vector
-# is built in xmm3 via pcmpeqw + psrlw 15 (no memory constant). SSSE3 (pmaddubsw/
-# phaddd) + SSE2. The lanes past the last 16 go through the scalar tail: one u8 × i8
-# product in eax, added to lane 0 of the folded sum.
+# i8, accumulated in i32 and returned sign-extended in rax. Args at vbase: a, b; n in rax.
+# Per 16-byte iteration: pmovzxbw a and pmovsxbw b (two 8-byte halves each → 8×i16, exact:
+# u8 and i8 both fit an i16) → pmaddwd (→ 4×i32 pair sums, exact: |255 × -128 × 2| < 2^31)
+# → paddd into the i32 accumulator xmm2. Reduce: two phaddd fold the 4 i32 lanes → movd eax.
+# The lanes past the last 16 go through the scalar tail: one u8 × i8 product in eax, added
+# to lane 0 of the folded sum. The i32 sum wraps exactly as aarch64's smlal / madd do.
+# pmaddubsw (u8 × i8 adjacent pairs into a SATURATING i16) was the kernel until 6.7.19: a pair
+# sum past ±32767 clamped (sixteen 255 × 127 gave 262136, not 518160). xmm0-xmm5 only (all
+# volatile on Win64 too). SSE4.1 (pmovzxbw / pmovsxbw) + SSSE3 (phaddd). CHANGELOG [6.7.19]
 fn EMIT_IVEC_DP8(S, vbase): i64 {
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0xEF); EB(S, 0xD2);         # pxor xmm2, xmm2 (i32 accumulator)
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x75); EB(S, 0xDB);         # pcmpeqw xmm3, xmm3 (all ones)
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x71); EB(S, 0xD3); EB(S, 0x0F);  # psrlw xmm3, 15 → each i16 lane = 1
     var tail = _simd_tail(16);
     var top = _VK_OPEN(S, 16, tail);
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase);                  # a base (u8)
-    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x04); EB(S, 0x32);   # movups xmm0, [rdx+rsi*1]
+    _VK_PMOVBW(S, 0x30, 0, 0);                            # pmovzxbw xmm0, [rdx+rsi]   (a 0..7)
+    _VK_PMOVBW(S, 0x30, 4, 1);                            # pmovzxbw xmm4, [rdx+rsi+8] (a 8..15)
     _EMIT_LOAD_RDX_FROM_LOCAL(S, vbase + 1);              # b base (i8)
-    EB(S, 0x0F); EB(S, 0x10); EB(S, 0x0C); EB(S, 0x32);   # movups xmm1, [rdx+rsi*1]
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0x38); EB(S, 0x04); EB(S, 0xC1);  # pmaddubsw xmm0, xmm1 → 8×i16
-    EB(S, 0x66); EB(S, 0x0F); EB(S, 0xF5); EB(S, 0xC3);   # pmaddwd xmm0, xmm3 (×ones) → 4×i32
+    _VK_PMOVBW(S, 0x20, 1, 0);                            # pmovsxbw xmm1, [rdx+rsi]   (b 0..7)
+    _VK_PMOVBW(S, 0x20, 5, 1);                            # pmovsxbw xmm5, [rdx+rsi+8] (b 8..15)
+    EB(S, 0x66); EB(S, 0x0F); EB(S, 0xF5); EB(S, 0xC1);   # pmaddwd xmm0, xmm1 → 4×i32
+    EB(S, 0x66); EB(S, 0x0F); EB(S, 0xF5); EB(S, 0xE5);   # pmaddwd xmm4, xmm5 → 4×i32
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0xFE); EB(S, 0xD0);   # paddd xmm2, xmm0 (accumulate)
+    EB(S, 0x66); EB(S, 0x0F); EB(S, 0xFE); EB(S, 0xD4);   # paddd xmm2, xmm4
     _VK_CLOSE(S, top, 16);                                # rsi += 16
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x38); EB(S, 0x02); EB(S, 0xD2);  # phaddd xmm2, xmm2 (4→2)
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x38); EB(S, 0x02); EB(S, 0xD2);  # phaddd xmm2, xmm2 (2→1)
@@ -741,7 +753,7 @@ fn EMIT_IVEC_DP8(S, vbase): i64 {
         _VK_CLOSE(S, t, 1);
     }
     EB(S, 0x66); EB(S, 0x0F); EB(S, 0x7E); EB(S, 0xD0);   # movd eax, xmm2 → i32 sum in eax
-    EB(S, 0x48); EB(S, 0x63); EB(S, 0xC0);               # movsxd rax, eax — SIGN-extend (signed dot; weights can be < 0)
+    EB(S, 0x48); EB(S, 0x63); EB(S, 0xC0);               # movsxd rax, eax — SIGN-extend (weights can be < 0)
     return 0;
 }
 

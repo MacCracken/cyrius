@@ -105,8 +105,8 @@ layout family bitnet.cpp's I2_S uses. Unpacking then needs only per-byte shifts 
 | `iv_shr` / `shl`, w = 1 | `psrlw` + `pand` with `0xFF >> k` per byte (SSE has no byte shift) | `ushr` / `shl` `.16b` #k | per-lane loop |
 | `iv_tbl8` (B) | `pand 0x0F` + `pshufb` (SSSE3) | `and 0x0F` + `tbl` (1 register) | per-lane loop |
 
-- **No new ISA floor.** `iv_dp8` already lowers to `pmaddubsw`, an SSSE3 instruction, so `pshufb` does not raise
-  x86's floor.
+- **No new ISA floor.** `iv_dp8` already reduces with `phaddd`, an SSSE3 instruction (and widens with SSE4.1's
+  `pmovzxbw` / `pmovsxbw` since 6.7.19), so `pshufb` does not raise x86's floor.
 - **The Pi 4 has them all.** On aarch64 every instruction above is base NEON, present on the Cortex-A72 that has
   no dot-product extension.
 - **Defined edge behaviour.** Masking `idx & 15` first gives `pshufb` (zero when bit 7 is set) and `tbl` (zero

@@ -424,7 +424,7 @@ f32v8_add|avx2|f32v8_add(d, a, b, 8)|F32|d32|3 4 5 6 7 8 9 10
 f32v8_fma|avx2 fma|f32v8_fma(d, a, b, c, 8)|F32|d32|3 5 7 9 11 13 15 17
 f32v8_dot|avx2|res = f32v8_dot(a, b, 8)|F32|r32|72
 iv_add|-|iv_add(d, a, b, 2, 8)|store64(a, 1); store64(a + 8, 2); store64(b, 2); store64(b + 8, 2);|di|3 4
-iv_dp8|ssse3|res = iv_dp8(a, b, 16)|k = 0; while (k < 16) { store8(a + k, k + 1); store8(b + k, 2); k = k + 1; }|ri|272
+iv_dp8|ssse3 sse4_1|res = iv_dp8(a, b, 16)|k = 0; while (k < 16) { store8(a + k, k + 1); store8(b + k, 2); k = k + 1; }|ri|272
 f64v_add_nonsetter|-|f64v_add(d, a, b, 2)|F64|d64|3 4|nonsetter
 f64v_add_diffobj|-|f64v_add(d, a, b, 2)|F64|d64|3 4|diffobj
 ROWS

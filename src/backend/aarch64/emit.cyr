@@ -4469,7 +4469,7 @@ fn _VKA_IV_BODY(S, op, w, vbase, shcode): i64 {
 # sign-extended into x0. NEON: widen each 16-byte chunk to i16 (uxtl a → u16 which is always
 # positive so signed math is exact; sxtl b → i16), then signed smlal (i16*i16→i32) accumulates
 # into v16.4s; tail `addv` reduces the 4 lanes + `sxtw` sign-extends. Matches x86's
-# pmaddubsw+pmaddwd (unsigned activations · signed weights). Slots: vbase=a(u8), +1=b(i8); n in x0.
+# pmovzxbw / pmovsxbw + pmaddwd (unsigned activations · signed weights) exactly. Slots: vbase=a(u8), +1=b(i8); n in x0.
 fn EMIT_IVEC_DP8(S, vbase): i64 {
     EW(S, 0x4F000410);                # movi v16.4s, #0 — i32 accumulator
     var tail = _simd_tail(16);

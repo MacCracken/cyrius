@@ -1,0 +1,124 @@
+# simd_iv_dp8_exact.tcyr — `iv_dp8(a, b, n)` is the exact u8 · i8 → i32 widening dot on every
+# target (6.7.19, a5).
+#
+# Until 6.7.19 the x86 kernel (ELF, PE, Mach-O) multiplied with pmaddubsw, which adds each
+# ADJACENT pair of u8 × i8 products into a SATURATING i16 before widening: sixteen 255 × 127
+# gave 262136 (8 × 32767) on x86 and the exact 518160 on aarch64 and cx (met by the 6.7.19 simd
+# lane). Every row here holds pairs whose sum
+# leaves the i16 range, at whole-register lengths (16 / 32 / 64) and tail lengths, against a
+# scalar i64 reference; the random rows cover the full u8 × i8 range at n = 0 .. 99 from three
+# alignments. CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/simd.cyr"
+
+var A[40];                       # 320 bytes each (top-level bare arrays are N × 8)
+var B[40];
+
+# a[i] = av, b[i] = bv (bv an i8 written as its byte) for i < n; past n a 0xFF / 0x7F guard, so a
+# lane read past n adds 255 × 127.
+fn fillc(av, bv, n): i64 {
+    var i = 0;
+    while (i < 320) {
+        if (i < n) { store8(&A + i, av); store8(&B + i, bv & 0xFF); }
+        else { store8(&A + i, 0xFF); store8(&B + i, 0x7F); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The scalar reference over the bytes at pa / pb: u8 × sign-extended i8, summed in i64.
+fn ref8(pa, pb, n): i64 {
+    var s = 0;
+    var i = 0;
+    while (i < n) {
+        var bv = load8(pb + i);
+        if (bv >= 128) { bv = bv - 256; }
+        s = s + load8(pa + i) * bv;
+        i = i + 1;
+    }
+    return s;
+}
+
+# The filed repro's shape: every pair 255 × 127 + 255 × 127 = 64770 (clamped to 32767 by the old
+# x86 kernel), and the mixed-sign extreme 255 × -128 (pair -65280, clamped to -32768).
+fn runconst(): i64 {
+    fillc(255, 127, 16);
+    assert_eq(iv_dp8(&A, &B, 16), 518160, "iv_dp8 sixteen 255 x 127 (the filed repro) = 518160");
+    fillc(255, 127, 32);
+    assert_eq(iv_dp8(&A, &B, 32), 1036320, "iv_dp8 255 x 127, n = 32");
+    fillc(255, 127, 64);
+    assert_eq(iv_dp8(&A, &B, 64), 2072640, "iv_dp8 255 x 127, n = 64");
+    fillc(255, 127, 35);
+    assert_eq(iv_dp8(&A, &B, 35), 35 * 32385, "iv_dp8 255 x 127, n = 35 (two registers + a tail)");
+    fillc(255, 0 - 128, 16);
+    assert_eq(iv_dp8(&A, &B, 16), 16 * (0 - 32640), "iv_dp8 255 x -128, n = 16");
+    fillc(255, 0 - 128, 32);
+    assert_eq(iv_dp8(&A, &B, 32), 32 * (0 - 32640), "iv_dp8 255 x -128, n = 32");
+    fillc(255, 0 - 128, 64);
+    assert_eq(iv_dp8(&A, &B, 64), 64 * (0 - 32640), "iv_dp8 255 x -128, n = 64");
+    fillc(255, 0 - 128, 19);
+    assert_eq(iv_dp8(&A, &B, 19), 19 * (0 - 32640), "iv_dp8 255 x -128, n = 19 (a tail of 3)");
+    fillc(255, 127, 17);
+    var n = 17;                  # a run-time count: the packed loop and the tail
+    assert_eq(iv_dp8(&A, &B, n), 17 * 32385, "iv_dp8 255 x 127, run-time n = 17");
+    return 0;
+}
+
+# Pairs at the i16 boundary, eight per 16-byte register: a pair summing to 32767 / -32768 fits,
+# 32768 / -32769 does not (the old kernel gave 32767 / -32768 for them).
+fn pairs(a0, b0, a1, b1, n): i64 {
+    var i = 0;
+    while (i < n) {
+        store8(&A + i, a0); store8(&B + i, b0 & 0xFF);
+        store8(&A + i + 1, a1); store8(&B + i + 1, b1 & 0xFF);
+        i = i + 2;
+    }
+    return iv_dp8(&A, &B, n);
+}
+fn runedge(): i64 {
+    assert_eq(pairs(255, 127, 191, 2, 16), 8 * 32767, "iv_dp8 pair sum 32767 (fits i16) x 8");
+    assert_eq(pairs(254, 127, 255, 2, 16), 8 * 32768, "iv_dp8 pair sum 32768 (past i16) x 8");
+    assert_eq(pairs(255, 0 - 128, 1, 0 - 128, 16), 8 * (0 - 32768), "iv_dp8 pair sum -32768 (fits i16) x 8");
+    assert_eq(pairs(255, 0 - 128, 129, 0 - 1, 16), 8 * (0 - 32769), "iv_dp8 pair sum -32769 (past i16) x 8");
+    assert_eq(pairs(254, 127, 255, 2, 64), 32 * 32768, "iv_dp8 pair sum 32768 x 32 (n = 64)");
+    assert_eq(pairs(255, 0 - 128, 129, 0 - 1, 34), 17 * (0 - 32769), "iv_dp8 pair sum -32769 x 17 (n = 34, a tail)");
+    return 0;
+}
+
+# A random differential: full-range u8 / i8 bytes from an LCG, every n from 0 to 99 at offsets
+# 0 / 1 / 7 into the buffers. Returns the first failing (offset * 1000 + n), or -1.
+var _seed = 0x2545F491;
+fn rnd(): i64 {
+    _seed = (_seed * 6364136223846793005 + 1442695040888963407);
+    return (_seed >> 33) & 0xFF;
+}
+fn runrand(): i64 {
+    var off = 0;
+    while (off < 8) {
+        var n = 0;
+        while (n < 100) {
+            var i = 0;
+            while (i < 112) { store8(&A + i, rnd()); store8(&B + i, rnd()); i = i + 1; }
+            if (iv_dp8(&A + off, &B + off, n) != ref8(&A + off, &B + off, n)) { return off * 1000 + n; }
+            n = n + 1;
+        }
+        if (off == 0) { off = 1; } else { off = off + 6; }
+    }
+    return 0 - 1;
+}
+
+# Every byte 255 / every weight 127 or -128 through a 16-byte register: the exact sum of the
+# extremes the old kernel clamped, in one call each.
+fn runall(): i64 {
+    var i = 0;
+    while (i < 320) { store8(&A + i, 255); store8(&B + i, 0x80); i = i + 1; }
+    assert_eq(iv_dp8(&A, &B, 320), 320 * (0 - 32640), "iv_dp8 255 x -128, n = 320");
+    assert_eq(iv_dp8(&A, &B, 320), ref8(&A, &B, 320), "iv_dp8 255 x -128, n = 320 equals the scalar loop");
+    return 0;
+}
+
+runconst();
+runedge();
+assert_eq(runrand(), 0 - 1, "iv_dp8 random u8 x i8 vs the scalar loop: first failing offset*1000+n (-1 = none)");
+runall();
+var r = assert_summary();
