@@ -229,5 +229,10 @@ _ie_rows(0, "a stop / continue", big);
 _ie_rows(1, "a SIGALRM handler", big);
 #endif
 #endif
+# On PE nothing above runs, so a row asserts why: a file with no assertion reports 0, which the
+# cross-OS lib-test reads as a test that did not run (cass failed it so). CHANGELOG [6.7.19]
+#ifdef CYRIUS_TARGET_WIN
+assert_eq(sys_fork(), 0 - 1, "premise: PE has no fork (sys_fork fails closed), so no child interrupts a call");
+#endif
 
 var r = assert_summary();
