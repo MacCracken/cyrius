@@ -10065,14 +10065,14 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
 -1/-2/-3/-4 contract.
 
 **Environment**
-- `getenv(name)` → pointer to a heap copy of the value, or 0 when `name` is not set. A set and
-  empty variable answers `""` (a pointer to a NUL) on every target, and a value is read whole
-  whatever its length (6.7.19: on Windows the empty value answered 0, as an unset name does, and
-  a value of 4,096 bytes or more was refused as unset). The environment is read once and
-  kept for the life of the process, off the heap: `alloc_reset()` does not disturb it (6.7.19;
-  cx, which has no mapping, keeps it on its heap and reads it again after a reset). Windows
-  keeps no copy: each call asks the system for the one name, so a variable the process set
-  since (`SetEnvironmentVariableW`) is seen.
+- `getenv(name)` → pointer to a heap copy of the value, or 0 when `name` is not set (or the copy
+  could not be allocated). A set and empty variable answers `""` (a pointer to a NUL) on every
+  target, and a value is read whole whatever its length (6.7.19: on Windows the empty value
+  answered 0, as an unset name does, and a value of 4,096 bytes or more was refused as unset). The
+  environment is read once and kept for the life of the process, off the heap: `alloc_reset()`
+  does not disturb it (6.7.19; cx, which has no mapping, keeps it on its heap and reads it again
+  after a reset). Windows keeps no copy: each call asks the system for the one name, so a variable
+  the process set since (`SetEnvironmentVariableW`) is seen.
 - `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
   the stdlib, since `getenv` asks per name. On Linux and macOS it answers the whole environment
   `getenv` reads, NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a
@@ -10081,18 +10081,18 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   from it since 6.7.16: it read `/proc/self/environ` itself, once and at most 65,535 bytes, so on
   macOS the child ran with an empty environment and on Linux every variable past the cut was lost.
 
-Windows has no `/proc/self/environ`; the lookup routes to
-`GetEnvironmentVariableW` (0xF050, since 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The
-name is written as UTF-16 and the value comes back as UTF-8: a value a cyrius parent set comes back
-byte for byte, a character Windows holds as an unpaired surrogate comes back as its 3-byte form (as
-`argv` gives one), and a byte a parent's value held that begins no well-formed UTF-8 sequence comes
-back as its Latin-1 character's UTF-8 (0x97 as C2 97 — the block writes it as that character,
-6.7.19's a13). The A call answered in the ANSI code page, where a character with no form there was
-lost. The compiler reads its own `CYRIUS_*` knobs the same way — `CYRIUS_STATS`, `CYRIUS_DCE`,
-`CYRIUS_SYMS` and the rest all work against `cycc.exe` from v6.6.6 (before that `cycc.exe` saw none
-of them), and a path in one (`CYRIUS_LIB_OVERLAY`, `CYRIUS_COVERAGE_FILE`) is the UTF-8 it names
-since 6.7.19; the CLI reads its home and `TEMP`, and sets the variables it hands the compiler and a
-test (`CYRIUS_TEST_DIR`, …), through the same W calls.
+Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
+6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value
+comes back as UTF-8: a well-formed UTF-8 value a cyrius parent set comes back byte for byte, a
+character Windows holds as an unpaired surrogate comes back as its 3-byte form (as `argv` gives
+one), and a byte a parent's value held that begins no well-formed UTF-8 sequence comes back as its
+Latin-1 character's UTF-8 (0x97 as C2 97 — the block writes it as that character, 6.7.19's a13). The
+A call answered in the ANSI code page, where a character with no form there was lost. The compiler
+reads its own `CYRIUS_*` knobs the same way — `CYRIUS_STATS`, `CYRIUS_DCE`, `CYRIUS_SYMS` and the
+rest all work against `cycc.exe` from v6.6.6 (before that `cycc.exe` saw none of them), and a path
+in one (`CYRIUS_LIB_OVERLAY`, `CYRIUS_COVERAGE_FILE`) is the UTF-8 it names since 6.7.19; the CLI
+reads its home and `TEMP`, and sets the variables it hands the compiler and a test
+(`CYRIUS_TEST_DIR`, …), through the same W calls.
 
 > ⚠ Setting one from `cmd.exe`: write `set CYRIUS_STATS=1&& cycc.exe …` with **no
 > space before the `&&`**. `set VAR=1 & prog` puts a trailing space *in the value*,
