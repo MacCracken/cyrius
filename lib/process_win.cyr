@@ -30,12 +30,14 @@
 # UTF-16LE command-line / environment construction
 # ================================================================
 
-# Append NUL-terminated UTF-8 cstr `src` to the UTF-16LE command line `wbuf` at byte offset
-# `woff`: each well-formed UTF-8 sequence as its character, any other byte zero-extended
+# Append NUL-terminated UTF-8 cstr `src` to a UTF-16LE command line or environment block `wbuf` at
+# byte offset `woff`: each well-formed UTF-8 sequence as its character, any other byte zero-extended
 # (`_win_put_char`, lib/syscalls_windows.cyr). A character never takes more units than bytes, so a
 # buffer sized from `strlen` holds it. Returns the new byte offset. 6.7.19: every byte was
 # zero-extended ("adequate for tool paths and flags"), so a non-ASCII path in a `cmd /s /c` line
-# named another file. CHANGELOG [6.7.19]
+# named another file. The environment block (`_win_wenvblock_vec`) writes each entry through it
+# since 6.7.19's a13, so a cyrius child's getenv reads back the UTF-8 the parent set.
+# CHANGELOG [6.7.19]
 fn _w_append_cstr(wbuf, woff, src): i64 {
     var i = 0;
     while (load8(src + i) != 0) {
