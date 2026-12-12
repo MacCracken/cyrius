@@ -197,7 +197,12 @@ fn _ie_rows(how, name, big): i64 {
         sock_close(_ie_c);       # the drainer then sees the stream end: its status is not read
         _si_reap(xpid);
         if (_ie_eintr_expected(how) == 1) {
-            assert_eq(xw, 0 - 4, _ie_cat("witness: a raw blocking write(2) under SO_SNDTIMEO is interrupted (-EINTR) by ", name));
+            # Interrupted, write(2) answers -EINTR — or, when the send path took some bytes before
+            # the signal, the short count it moved (POSIX; measured on macOS, 16332 of 65536 in
+            # about one run in six). Not interrupted, it blocks until the drainer reads at 500 ms
+            # and returns 65536. CHANGELOG [6.7.19]
+            assert(xw == 0 - 4 || (xw > 0 && xw < 65536),
+              _ie_cat("witness: a raw blocking write(2) is interrupted (-EINTR or a short count) by ", name));
         } else {
             assert(xw == 0 - 4 || xw > 0, _ie_cat("witness: a raw blocking write(2) answers -EINTR or moves bytes across ", name));
         }
