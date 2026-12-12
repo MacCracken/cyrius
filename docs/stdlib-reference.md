@@ -652,8 +652,10 @@ vec, `run` / `run_capture` / `spawn`'s `cmd, a1, a2`, lib/async.cyr's `async_spa
 reaches the child as exactly one argument, byte for byte. Windows has one command line that the child splits
 (CommandLineToArgvW), and the elements were joined with spaces, unquoted, so `"a b"` arrived as two arguments and
 `""` as none; each element is now quoted by the split's rules (6.7.19's a12). Windows refuses by name, nothing run
-(-1 / `Err(1)`): a program path (element 0) holding a `"`, and a command line past 32,767 characters. `cmd.exe`
-does not read `\"` escapes: pass it a line through `exec_cmd`, or words none of which holds a `"`.
+(-1 / `Err(1)`): a program path (element 0) holding a `"`, and a command line past 32,767 characters. A
+well-formed UTF-8 sequence reaches a Windows child as its character (every byte was zero-extended, so `café` arrived
+as `cafÃ©`), in `exec_cmd`'s line too; a byte that begins no well-formed sequence arrives as its Latin-1 character.
+`cmd.exe` does not read `\"` escapes: pass it a line through `exec_cmd`, or words none of which holds a `"`.
 
 **The child's signal state (6.7.9).** Every child these verbs start on Linux and macOS (`run`, `run_capture`,
 `spawn`, `exec_*`, `exec_cmd`) begins with SIGPIPE and SIGXFSZ at `SIG_DFL` and, on Linux, an empty signal mask —

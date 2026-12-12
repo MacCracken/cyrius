@@ -235,6 +235,9 @@ printf 'fn drift_fn(): i64 {\n\t\t\treturn 0;\n}\n' > "$W/drift.cyr"
 printf 'fn main(): i64 { return 0; }\nvar r = main();\nsyscall(60, r);\n' > "$W/ok.cyr"
 printf '#ifdef CLI_PROBE\nvar _p = 7;\n#endif\n#ifndef CLI_PROBE\nvar _p = 0;\n#endif\nfn main(): i64 { return _p; }\nvar r = main();\nsyscall(60, r);\n' > "$W/probe.cyr"
 printf 'include "lib/args.cyr"\nfn main(): i64 { args_init(); return argc(); }\nvar r = main();\nsyscall(60, r);\n' > "$W/argc.cyr"
+# argb.cyr: exits argc() * 10 + the BYTE length of argv(1) — what reached the program, byte for byte.
+printf 'include "lib/args.cyr"\ninclude "lib/string.cyr"\nfn main(): i64 { args_init(); return argc() * 10 + strlen(argv(1)); }\nvar r = main();\nsyscall(60, r);\n' > "$W/argb.cyr"
+CAFE=$(printf 'caf\303\251')   # U+00E9 as UTF-8: 5 bytes
 printf 'include "lib/assert.cyr"\nfn main(): i64 { assert_eq(1, 1, "ok"); return assert_summary(); }\nvar r = main();\nsyscall(60, r);\n' > "$W/pass.tcyr"
 printf 'include "lib/assert.cyr"\nfn main(): i64 { assert_eq(1, 2, "bad"); return assert_summary(); }\nvar r = main();\nsyscall(60, r);\n' > "$W/fail.tcyr"
 cp "$W/pass.tcyr" "$W/one.fcyr"
@@ -596,6 +599,8 @@ run_in "$W" "$CY" run argc.cyr a b c
 check "cyrius run argc.cyr a b c -> argc() == 1 + the arg count" "$((NARGS + 1))" "$RC"
 run_in "$W" "$CY" run argc.cyr
 check "ANTI-VACUOUS: with no args, argc() == 1" 1 "$RC"
+run_in "$W" "$CY" run argb.cyr "$CAFE"
+check "cyrius run argb.cyr café -> one argument of 5 bytes (2 * 10 + 5; the Windows row below)" 25 "$RC"
 # A .cyx cannot receive arguments — cx has no guest argv ABI, and cxvm reads nothing
 # but the program on stdin — so they are REFUSED by name rather than handed to cxvm
 # and silently ignored. The bare run is the anti-vacuous half, and also proves the
@@ -1093,7 +1098,7 @@ else
     build_pe "$ROOT/cbt/cyrius.cyr" "$WN/bin/cyrius.exe"
     build_pe "$ROOT/programs/cyrlint.cyr" "$WN/bin/cyrlint.exe"
     build_pe "$ROOT/src/main_win.cyr" "$WN/bin/cycc.exe"
-    cp "$W/d.cyr" "$W/clean.cyr" "$W/argc.cyr" "$W/pass.tcyr" "$W/fail.tcyr" "$WN/w/"
+    cp "$W/d.cyr" "$W/clean.cyr" "$W/argc.cyr" "$W/argb.cyr" "$W/pass.tcyr" "$W/fail.tcyr" "$WN/w/"
     printf 'fn bad(: i64 {\n    return 0;\n}\n' > "$WN/w/syn.cyr"
     ln -s "$HOME_DIR/versions/$(cat VERSION)/lib" "$WN/w/lib"
     WH=$(winepath -w "$WN" 2> /dev/null)
@@ -1119,6 +1124,13 @@ else
     check "  …via the cycc.exe syntax pre-pass (needs the private temp dir)" 1 "$(grep -c 'does not parse' "$T/err" || true)"
     wrun run argc.cyr a b c
     check "⭐ wine: cyrius.exe run argc.cyr a b c -> argc() == 1 + the arg count" "$((NARGS + 1))" "$RC"
+    # 6.7.19: the forwarded argument reaches the program byte for byte — cbt's command line wrote every
+    # byte zero-extended, so `café` arrived as `cafÃ©` (7 bytes: 27). It is lib's `_win_argv_wline` now,
+    # which writes UTF-8 as its characters. wine reads its own argv in the locale's encoding, so this row
+    # runs it in a UTF-8 one (the other wine gates do the same).
+    RC=0; ( cd "$WN/w" && LANG=C.UTF-8 LC_ALL=C.UTF-8 WINEDEBUG=-all CYRIUS_HOME="$WH" timeout 120 \
+        wine "$WN/bin/cyrius.exe" run argb.cyr "$CAFE" > "$T/out" 2> "$T/err" ) || RC=$?
+    check "⭐ wine: cyrius.exe run argb.cyr café -> one argument of 5 bytes, as on Linux (25)" 25 "$RC"
     wrun test pass.tcyr fail.tcyr
     ne_check "wine: cyrius.exe test pass fail fails" "$RC"
     check "  …having RUN both (1 passed, 1 failed)" 1 "$(grep -c '^1 passed, 1 failed' "$T/out" || true)"

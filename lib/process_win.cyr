@@ -30,10 +30,26 @@
 # UTF-16LE command-line / environment construction
 # ================================================================
 
-# Append NUL-terminated cstr `src` to UTF-16LE buffer `wbuf` at byte offset
-# `woff` (ASCII zero-extend — each byte becomes a 2-byte little-endian wide
-# char; adequate for tool paths and flags). Returns the new byte offset.
+# Append NUL-terminated UTF-8 cstr `src` to the UTF-16LE command line `wbuf` at byte offset
+# `woff`: each well-formed UTF-8 sequence as its character, any other byte zero-extended
+# (`_win_put_char`, lib/syscalls_windows.cyr). A character never takes more units than bytes, so a
+# buffer sized from `strlen` holds it. Returns the new byte offset. 6.7.19: every byte was
+# zero-extended ("adequate for tool paths and flags"), so a non-ASCII path in a `cmd /s /c` line
+# named another file. CHANGELOG [6.7.19]
 fn _w_append_cstr(wbuf, woff, src): i64 {
+    var i = 0;
+    while (load8(src + i) != 0) {
+        woff = _win_put_char(wbuf, woff, src + i);
+        i = i + _win_u8_step(src + i);
+    }
+    return woff;
+}
+
+# Append cstr `src` to UTF-16LE `wbuf` at byte offset `woff`, each byte zero-extended into one
+# unit: the environment block's encoding, left as it was by 6.7.19's command-line change — a
+# cyrius child reads a variable back through GetEnvironmentVariableA (lib/io.cyr), a code-page
+# call, so what a non-ASCII value becomes there is a contract of its own. Returns the new offset.
+fn _w_append_bytes(wbuf, woff, src): i64 {
     var i = 0;
     while (load8(src + i) != 0) {
         store8(wbuf + woff, load8(src + i));
@@ -219,7 +235,7 @@ fn _win_wenvblock_vec(env, is_str): i64 {
     while (j < envc) {
         var e = vec_get(env, j);
         if (is_str == 1) { e = str_data(e); }
-        o = _w_append_cstr(wbuf, o, e);
+        o = _w_append_bytes(wbuf, o, e);
         o = _w_terminate(wbuf, o);
         j = j + 1;
     }

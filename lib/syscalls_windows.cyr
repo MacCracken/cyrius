@@ -1324,6 +1324,75 @@ fn _win_wput(wbuf, o, c): i64 {
     return o + 2;
 }
 
+# ⛔ 6.7.19 — A COMMAND LINE IS UTF-16 AND A CYRIUS STRING IS UTF-8. Every byte was zero-extended
+# into one unit, so a non-ASCII argument reached the child re-encoded — `café 日😀`, 13 bytes,
+# arrived as 22 under wine (`cafÃ©…`) — and a program at a non-ASCII path could not be started at all
+# — the narrow-path reroutes have written a UTF-8 path as its characters since 6.6.11, so a file
+# cyrius created there was not the name a command line asked for. A well-formed UTF-8 sequence is
+# now written as its character (a surrogate pair past U+FFFF). A byte that begins none — a stray
+# continuation byte, an overlong or surrogate form, a cut sequence, past U+10FFFF — is still
+# zero-extended (as Latin-1): it has no UTF-16 form, and an overlong `"` (C0 A2) never becomes a
+# quote, so a byte check made on the UTF-8 (`_w_cmd_operand_bad`) still holds on the line.
+# CHANGELOG [6.7.19]
+
+# The length of the well-formed UTF-8 sequence at `p` — 2, 3 or 4 bytes, by Unicode's table of
+# well-formed sequences (no overlong form, no surrogate, nothing past U+10FFFF) — or 0 when the byte
+# there begins none (an ASCII byte included). Never reads past a NUL: the first byte out of range
+# stops it.
+fn _win_u8_len(p): i64 {
+    var c = load8(p);
+    if (c < 0xC2 || c > 0xF4) { return 0; }
+    var lo = 0x80;
+    var hi = 0xBF;
+    if (c == 0xE0) { lo = 0xA0; }
+    if (c == 0xED) { hi = 0x9F; }
+    if (c == 0xF0) { lo = 0x90; }
+    if (c == 0xF4) { hi = 0x8F; }
+    var n = 2;
+    if (c >= 0xE0) { n = 3; }
+    if (c >= 0xF0) { n = 4; }
+    var b = load8(p + 1);
+    if (b < lo || b > hi) { return 0; }
+    var k = 2;
+    while (k < n) {
+        b = load8(p + k);
+        if (b < 0x80 || b > 0xBF) { return 0; }
+        k = k + 1;
+    }
+    return n;
+}
+
+# The bytes the character at `p` spans: its well-formed UTF-8 sequence, else 1.
+fn _win_u8_step(p): i64 {
+    var n = _win_u8_len(p);
+    if (n == 0) { return 1; }
+    return n;
+}
+
+# The UTF-16 units the character at `p` takes: 2 for a 4-byte sequence (a surrogate pair), else 1.
+fn _win_u8_units(p): i64 {
+    if (_win_u8_len(p) == 4) { return 2; }
+    return 1;
+}
+
+# Store the character at `p` at byte offset `o` of UTF-16LE `wbuf`: a well-formed UTF-8 sequence
+# as its unit or surrogate pair, any other byte zero-extended. Returns the new offset; the caller
+# steps `p` by `_win_u8_step`.
+fn _win_put_char(wbuf, o, p): i64 {
+    var n = _win_u8_len(p);
+    var c = load8(p);
+    if (n == 0) { return _win_wput(wbuf, o, c); }
+    var cp = ((c & 0x1F) << 6) | (load8(p + 1) & 0x3F);
+    if (n == 3) { cp = ((c & 0x0F) << 12) | ((load8(p + 1) & 0x3F) << 6) | (load8(p + 2) & 0x3F); }
+    if (n == 4) {
+        cp = ((c & 0x07) << 18) | ((load8(p + 1) & 0x3F) << 12) | ((load8(p + 2) & 0x3F) << 6);
+        cp = (cp | (load8(p + 3) & 0x3F)) - 0x10000;
+        o = _win_wput(wbuf, o, 0xD800 + (cp >> 10));
+        return _win_wput(wbuf, o, 0xDC00 + (cp & 0x3FF));
+    }
+    return _win_wput(wbuf, o, cp);
+}
+
 # 1 when byte `c` makes an element need quotes: a space, tab, LF, VT or `"`.
 fn _win_arg_special(c): i64 {
     if (c == 32 || c == 9 || c == 10 || c == 11 || c == 34) { return 1; }
@@ -1344,27 +1413,28 @@ fn _win_arg_bare(s): i64 {
 # The UTF-16 units element `s` takes on the command line (element 0 when `first` is 1), quotes and
 # escapes included — exactly what `_win_arg_put` writes. -1 for an element 0 holding a `"`.
 fn _win_arg_wlen(s, first): i64 {
-    var n = 0;
+    var n = 0;                                    # bytes
+    var u = 0;                                    # UTF-16 units, as written bare
     while (load8(s + n) != 0) {
         if (first == 1 && load8(s + n) == 34) { return 0 - 1; }
-        n = n + 1;
+        u = u + _win_u8_units(s + n);
+        n = n + _win_u8_step(s + n);
     }
-    if (_win_arg_bare(s) == 1) { return n; }
-    if (first == 1) { return n + 2; }
-    var w = 2;
+    if (_win_arg_bare(s) == 1) { return u; }
+    if (first == 1) { return u + 2; }
+    var w = u + 2;                                # and the two quotes
     var bs = 0;
     var i = 0;
     while (i < n) {
         var c = load8(s + i);
         if (c == 92) { bs = bs + 1; }
         else {
-            if (c == 34) { w = w + bs * 2 + 2; }   # the run doubled, its escape, the quote
-            else { w = w + bs + 1; }              # the run as is, the byte
+            if (c == 34) { w = w + bs + 1; }       # the run before it doubled, and its escape
             bs = 0;
         }
         i = i + 1;
     }
-    return w + bs * 2;                            # a run before the closing quote: doubled
+    return w + bs;                                # a run before the closing quote: doubled
 }
 
 # Write element `s` at byte offset `o` of UTF-16LE `wbuf`, as `_win_arg_wlen` measures it (element
@@ -1385,8 +1455,8 @@ fn _win_arg_put(wbuf, o, s, first): i64 {
         while (bs > 0) { o = _win_wput(wbuf, o, 92); bs = bs - 1; }
         if (c == 0) { go = 0; }
         else {
-            o = _win_wput(wbuf, o, c);
-            i = i + 1;
+            o = _win_put_char(wbuf, o, s + i);
+            i = i + _win_u8_step(s + i);
         }
     }
     if (bare == 0) { o = _win_wput(wbuf, o, 34); }

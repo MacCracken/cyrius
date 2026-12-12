@@ -9742,7 +9742,14 @@ VT or `"` goes as is; any other is quoted, each `"` escaped as `\"` and a run of
 before a `"` or before the closing quote doubled. Argument 0 (the program) is quoted when it
 is empty or holds whitespace and is never escaped: a `"` in it cannot be written (no Windows
 file name holds one), so the verb refuses it by name and reports that nothing ran (-1,
-`Err(1)`), as it does a line past Windows' 32,767 characters, its NUL included.
+`Err(1)`), as it does a line past Windows' 32,767 characters, its NUL included. The line is
+UTF-16 and an element is UTF-8: a well-formed UTF-8 sequence is written as its character (a
+surrogate pair past U+FFFF), as the path reroutes write a path (6.6.11), so `café` reaches the
+child as `café`; a byte that begins no well-formed sequence (a stray continuation byte, an
+overlong or surrogate form) has no UTF-16 form and is written as its Latin-1 character, so the
+child reads it as that character's UTF-8 (6.7.19 — every byte was zero-extended that way, so any
+non-ASCII argument arrived re-encoded). A `cmd /s /c` line (`exec_cmd`) carries UTF-8 the same
+way; the environment block of `exec_env` keeps its bytes zero-extended.
 ⚠ `cmd.exe` does not split its line that way — `\"` is no escape to it — so an element
 holding a `"` reaches `cmd.exe /c` escaped. Hand cmd a line with `exec_cmd(line)`, or pass
 its words as elements none of which holds a `"`.

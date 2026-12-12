@@ -625,6 +625,10 @@ check "  ⭐ ANTI-VACUOUS: without the floor, two EMPTY files read as identical"
 # overwrite waiting for a large enough project") and 6.6.6's new `_win_capacity_spawn`
 # reintroduced it — which is why the rule is DERIVED from the sources here rather than
 # fixed once by hand. A builder is a fn that both ALLOCATES `wbuf` and appends to it.
+# 6.7.19: the argv command line is one shared builder, lib/syscalls_windows.cyr's `_win_argv_wline`
+# (cbt's `_win_cmdline` and lib/process_win.cyr's `_win_wcmdline3` / `_win_wcmdline_vec` hand it an
+# argv), sized by its exact measure `_win_arg_wlen`, and the environment block appends with
+# `_w_append_bytes`: both are scanned, so the floor still counts every builder.
 echo "axis 6 — ⭐ every UTF-16 command line is sized from its inputs:"
 cat > "$T/bld.awk" <<'AWK'
 function flush() {
@@ -633,7 +637,7 @@ function flush() {
         # A size with no identifier in it is a compile-time constant: the defect.
         if (alloc ~ /alloc\([0-9 +*()]*\)/) { v = "FIXED" }
         # Otherwise it must be derived from the caller's own lengths, one way or another.
-        if (v != "FIXED" && alloc !~ /_w_cmdbuf\(/ && body !~ /strlen\(/ && body !~ /vec_len\(/) { v = "UNSIZED" }
+        if (v != "FIXED" && alloc !~ /_w_cmdbuf\(/ && body !~ /strlen\(/ && body !~ /vec_len\(/ && body !~ /_win_arg_wlen\(/) { v = "UNSIZED" }
         printf "%s:%s %s | %s\n", FILENAME, fname, v, alloc
     }
     builder = 0; alloc = ""; body = ""
@@ -643,11 +647,11 @@ function flush() {
 /wbuf[ \t]*=[ \t]*alloc\(/ || /wbuf[ \t]*=[ \t]*_w_cmdbuf\(/ {
     alloc = $0; sub(/^[ \t]*/, "", alloc)
 }
-/_w_append_cstr\(wbuf/ || /_w_append_arg\(wbuf/ { builder = 1 }
+/_w_append_cstr\(wbuf/ || /_w_append_bytes\(wbuf/ || /_win_arg_put\(wbuf/ { builder = 1 }
 /^}/ { flush() }
 END { flush() }
 AWK
-awk -f "$T/bld.awk" $(find cbt -name '*.cyr' | LC_ALL=C sort) lib/process_win.cyr > "$T/builders"
+awk -f "$T/bld.awk" $(find cbt -name '*.cyr' | LC_ALL=C sort) lib/process_win.cyr lib/syscalls_windows.cyr > "$T/builders"
 NB=$(grep -c ':' "$T/builders" || true)
 check "the scan found the command-line builders (floor 8, found $NB)" yes \
     "$([ "$NB" -ge 8 ] && echo yes || echo no)"
