@@ -8,26 +8,45 @@
 # whenever dst was, so `memset(&buf + 3, 7, 21)` faulted in a `kernel;` image where 6.7.18's byte
 # loops ran. The fix (lib/string.cyr): a 1-, a 2- and a 4-byte step, each only if needed, to an
 # 8-aligned dst first, and 4- / 2-byte steps after the chunks, so every store is aligned to its
-# width, and every load too when src and dst are equal mod 8. A copy whose src and dst differ mod 8 still loads unaligned and faults there;
-# lib/string.cyr says so, and it is not a row.
+# width, and every load too when src and dst are equal mod 8.
+# THE SECOND DEFECT (6.7.19's release-docs pass, wave 2b). A copy whose src and dst DIFFER mod 8
+# still loaded its chunks (and its 2- / 4-byte steps) unaligned: `memcpy(b + 1, b + 516, 40)`
+# faulted where 6.7.18 ran it. The fix: on aarch64 such a copy goes through _mem_fwd_mis /
+# _mem_bwd_mis — bytes to an 8-aligned dst, then each chunk merged by shifts from the two aligned
+# source words it straddles, then bytes — so no access is wider than its own alignment.
 #
 # THE PROBE. A `kernel;` image (CYRIUS_KERNEL=1, the aarch64 cross compiler built from this tree's
-# src/main_aarch64.cyr) booted by qemu-system-aarch64 -M virt. It writes a PL011 marker, the
-# offset's digit, after each case, then powers off through PSCI SYSTEM_OFF (QEMU exits). At dst
-# offsets 1..7 mod 8 (every combination of the three steps):
+# src/main_aarch64.cyr) booted by qemu-system-aarch64 -M virt. It writes a PL011 marker, a digit,
+# after each group of cases, then powers off through PSCI SYSTEM_OFF (QEMU exits). Co-aligned, at
+# dst offsets 1..7 mod 8 (every combination of the three steps):
 #   S  memset, n 21: the bytes, and nothing on either side
 #   C  memcpy, src at the same offset mod 8, n 40, and nothing on either side
 #   F  memmove forward (dst 8 below src, overlapping), n 40
 #   B  memmove backward (dst 16 inside the source, so its end is at the offset too), n 40
+# Every shape, one digit per group (s: per dst offset 0..7; the rest: per dst - src mod 8, 1..7):
+#   s  memset at dst offset 0..7, every n 0..64: the bytes, and nothing on either side
+#   M  memcpy and memmove, disjoint, dst - src = d mod 8, dst offsets 0..7, n 8..64: the bytes, and
+#      nothing on either side of dst
+#   L  memmove forward, overlapping: dst = src - d and src - (8 + d), dst offsets 0..7, n 8..64
+#   R  memmove backward, overlapping: dst = src + d and src + (8 + d), dst offsets 0..7, n 8..64
+#      (L / R: the bytes, and the rest of the buffer as it was)
 # A wrong byte writes 'x'; a fault stops the stream (QEMU then runs to the timeout). Expected
-# serial: "S1234567C1234567F1234567B1234567". Exit 77 (a SKIP, never a pass) without
-# qemu-system-aarch64; a FAIL instead under CYRIUS_REQUIRE_BOOT=1, as scripts/qemu-boot-gate.sh
-# does.
+# serial: "S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567", compared whole, so
+# an image that prints nothing (or stops early) cannot pass. Exit 77 (a SKIP, never a pass)
+# without qemu-system-aarch64; a FAIL instead under CYRIUS_REQUIRE_BOOT=1, as
+# scripts/qemu-boot-gate.sh does.
 #
 # MUTATIONS (6.7.19, a scratch tree each): c64c1a44b's lib/string.cyr (no heads) -> serial "S"
 # (memset faults at offset 1); memset's head dropped -> "S"; memset's 2-byte step dropped -> "S";
 # memcpy's head -> "S1234567C"; memmove's forward head -> "S1234567C1234567F"; memmove's backward
-# head -> "S1234567C1234567F1234567B".
+# head -> "S1234567C1234567F1234567B". Wave 2b (P = "S1234567C1234567F1234567B1234567s01234567"):
+# 5732d8515's lib/string.cyr (no mutual-alignment rule) -> P"M" (memcpy faults at d 1); memcpy's
+# _mem_fwd_mis arm dropped, or its head entered on dst alone (`hd = dst`) -> P"M"; the same two in
+# memmove's forward pass -> P"M" (its memmove half); in its backward pass -> P"M1234567L1234567R";
+# _mem_fwd_mis's merge loading load64(src + i), or its head taking 2- / 4-byte steps -> P"M";
+# _mem_bwd_mis's merge loading load64(src + i), or its head stopping 4-aligned -> P"M1234567L1234567R";
+# memset's 1-byte step storing 16 bits -> "S". memset has no source: every store is aligned to its
+# width, so the s row is green on 5732d8515 too (it pins that, at offset 0 and every n 0-64).
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: mem_chunks_bare_metal_aarch64: cannot cd to $R"; exit 1; }
@@ -71,6 +90,79 @@ fn moved(b, d, s, n): i64 {
     }
     return 1;
 }
+# 1 when b[lo, hi) holds reset()'s pattern (b[k] = k - 511 above 512).
+fn pat_eq(b, lo, hi): i64 {
+    var k = lo;
+    while (k < hi) {
+        if (load8(b + k) != ((k - 511) & 255)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+# b[lo, hi) = reset()'s pattern again (lo >= 512; byte stores only).
+fn refill(b, lo, hi): i64 {
+    var k = lo;
+    while (k < hi) { store8(b + k, k - 511); k = k + 1; }
+    return 0;
+}
+# b[0, 128) = 0 (byte stores only).
+fn zero_lo(b): i64 {
+    var k = 0;
+    while (k < 128) { store8(b + k, 0); k = k + 1; }
+    return 0;
+}
+# memset at dst offset off, every n 0..64: 1 when each leaves the bytes and nothing else.
+fn set_all(b, off): i64 {
+    var ok = 1;
+    var n = 0;
+    while (n <= 64) {
+        zero_lo(b);
+        memset(b + off, 90, n);
+        ok = ok & all_eq(b, off, off + n, 90) & all_eq(b, 0, off, 0) & all_eq(b, off + n, 128, 0);
+        n = n + 1;
+    }
+    return ok;
+}
+# memcpy, then memmove, from b + 520.. (reset()'s pattern, which these copies never write) into
+# b + off (disjoint), dst - src = d mod 8, at every dst offset 0..7 and every n 8..64.
+fn copy_all(b, d): i64 {
+    reset(b);
+    var ok = 1;
+    var off = 0;
+    while (off <= 7) {
+        var s = 520 + ((off - d) & 7);
+        var n = 8;
+        while (n <= 64) {
+            zero_lo(b);
+            memcpy(b + off, b + s, n);
+            ok = ok & moved(b, off, s, n) & all_eq(b, 0, off, 0) & all_eq(b, off + n, 128, 0);
+            zero_lo(b);
+            memmove(b + off, b + s, n);
+            ok = ok & moved(b, off, s, n) & all_eq(b, 0, off, 0) & all_eq(b, off + n, 128, 0);
+            n = n + 1;
+        }
+        off = off + 1;
+    }
+    return ok;
+}
+# memmove inside the pattern, dst = src + dist (|dist| mod 8 = d, overlapping), at every dst offset
+# 0..7 and every n 8..64: the bytes, and b[520, 640) outside dst as it was.
+fn move_all(b, d, dist): i64 {
+    var ok = 1;
+    var off = 0;
+    while (off <= 7) {
+        var t = 560 + off;
+        var n = 8;
+        while (n <= 64) {
+            refill(b, 520, 648);
+            memmove(b + t, b + t - dist, n);
+            ok = ok & moved(b, t, t - dist, n) & pat_eq(b, 520, t) & pat_eq(b, t + n, 640);
+            n = n + 1;
+        }
+        off = off + 1;
+    }
+    return ok;
+}
 fn mark(ok, off): i64 {
     if (ok == 1) { uart(48 + off); } else { uart(120); }
     return 0;
@@ -109,6 +201,30 @@ fn kmain(): i64 {
         mark(moved(b, 536 + off, 520 + off, 40), off);
         off = off + 1;
     }
+    uart(115);
+    off = 0;
+    while (off <= 7) {
+        mark(set_all(b, off), off);
+        off = off + 1;
+    }
+    uart(77);
+    var d = 1;
+    while (d <= 7) {
+        mark(copy_all(b, d), d);
+        d = d + 1;
+    }
+    uart(76);
+    d = 1;
+    while (d <= 7) {
+        mark(move_all(b, d, 0 - d) & move_all(b, d, 0 - 8 - d), d);
+        d = d + 1;
+    }
+    uart(82);
+    d = 1;
+    while (d <= 7) {
+        mark(move_all(b, d, d) & move_all(b, d, 8 + d), d);
+        d = d + 1;
+    }
     uart(10);
     power_off();
     while (1 == 1) { }
@@ -136,10 +252,10 @@ QR=0
 timeout 60 "$QEMU" -M virt -cpu cortex-a72 -m 128M -display none -monitor none -no-reboot \
     -serial "file:$T/serial" -kernel "$T/k.elf" > "$T/qemu.out" 2>&1 || QR=$?
 OUT=$(tr -d '\r\n' < "$T/serial" 2>/dev/null || true)
-WANT=S1234567C1234567F1234567B1234567
+WANT=S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567
 if [ "$OUT" != "$WANT" ]; then
     echo "FAIL: mem_chunks_bare_metal_aarch64: the image wrote '$OUT' (QEMU exit $QR), want '$WANT' — the stream stops where a case faulted (an unaligned access on MMU-off Device memory); 'x' is a wrong byte"
     exit 1
 fi
-echo "PASS: mem_chunks_bare_metal_aarch64 (an aarch64 kernel image with the MMU off runs memset, and co-aligned memcpy and forward / backward memmove, at dst offsets 1-7: every access is aligned)"
+echo "PASS: mem_chunks_bare_metal_aarch64 (an aarch64 kernel image with the MMU off runs memset at every dst offset and n 0-64, and memcpy and forward / backward memmove co-aligned and at every dst - src mod 8, n 8-64: every access is aligned)"
 exit 0

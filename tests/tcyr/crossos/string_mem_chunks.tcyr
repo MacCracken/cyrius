@@ -9,7 +9,13 @@
 #   - memmove against a copy made through a SEPARATE scratch buffer;
 #   - memset against a store8 loop, for values whose high bits must not show.
 # The sweeps run n 0-33 and 4096, source and destination offsets 0-7, and (in one buffer) every
-# overlap distance from -16 to 16. Every case sits across a 4 KiB page boundary: the source starts
+# overlap distance from -16 to 16.
+# aarch64 copies a src and dst that differ mod 8 with aligned loads only (_mem_fwd_mis /
+# _mem_bwd_mis: aligned words merged by shifts; an unaligned access faults there with the MMU
+# off). The sweeps above reach them on aarch64; the helpers are also run directly, so every
+# target checks their bytes: _mem_fwd_mis against the forward byte loop (dst <= src, or dst at
+# least 8 above), _mem_bwd_mis against the scratch-buffer copy (dst above src), n 0-24, 57-64
+# and 1027, source offsets 0-7, distances -16..16. Every case sits across a 4 KiB page boundary: the source starts
 # 16 bytes before one plus its offset, so a chunk straddles it whenever a chunk can. crossos/
 # because unaligned 8-byte loads and stores are a per-target question (x86_64, aarch64 Linux and
 # macOS, PE, cx).
@@ -97,8 +103,8 @@ fn _mc_ref_move(dst, src, n): i64 {
 }
 
 # One copy inside one buffer: src at the point + so, dst at src + dist. which 0 is memcpy against
-# the byte loop, 1 is memmove against the scratch copy. 1 when the window and the returned pointer
-# are right.
+# the byte loop, 1 is memmove against the scratch copy, 2 is _mem_fwd_mis against the byte loop,
+# 3 is _mem_bwd_mis against the scratch copy. 1 when the window and the returned pointer are right.
 fn _mc_overlap(which, so, dist, n): i64 {
     _mc_cases = _mc_cases + 1;
     var d = so + dist;
@@ -110,9 +116,18 @@ fn _mc_overlap(which, so, dist, n): i64 {
     if (which == 0) {
         _mc_ref_fwd(_mc_ref + d, _mc_ref + so, n);
         r = memcpy(_mc_work + d, _mc_work + so, n);
-    } else {
+    }
+    if (which == 1) {
         _mc_ref_move(_mc_ref + d, _mc_ref + so, n);
         r = memmove(_mc_work + d, _mc_work + so, n);
+    }
+    if (which == 2) {
+        _mc_ref_fwd(_mc_ref + d, _mc_ref + so, n);
+        r = _mem_fwd_mis(_mc_work + d, _mc_work + so, n);
+    }
+    if (which == 3) {
+        _mc_ref_move(_mc_ref + d, _mc_ref + so, n);
+        r = _mem_bwd_mis(_mc_work + d, _mc_work + so, n);
     }
     if (r != _mc_work + d) { return 0; }
     return _mc_same(_mc_work + d - 48, _mc_ref + d - 48, wn);
@@ -175,6 +190,47 @@ fn _mc_overlap_sweep(which): i64 {
         n = n + 1;
     }
     return bad;
+}
+
+# The aligned-load helpers at every source offset 0-7, for one length: _mem_fwd_mis (which 2) at
+# the distances memcpy and memmove's forward pass give it (-16..0 and 8..16), _mem_bwd_mis
+# (which 3) at the backward pass's (1..16; dst >= src + n, disjoint, too).
+fn _mc_mis_n(which, n): i64 {
+    var bad = 0;
+    var so = 0;
+    while (so < 8) {
+        var dist = 0 - 16;
+        while (dist <= 16) {
+            var run = 0;
+            if (which == 2) { if (dist <= 0 || dist >= 8) { run = 1; } }
+            if (which == 3) { if (dist >= 1) { run = 1; } }
+            if (run == 1) {
+                if (_mc_overlap(which, so, dist, n) == 0) {
+                    bad = bad + 1;
+                    if (which == 2) { _mc_show("_mem_fwd_mis so / dist", so, dist, n); }
+                    else { _mc_show("_mem_bwd_mis so / dist", so, dist, n); }
+                }
+            }
+            dist = dist + 1;
+        }
+        so = so + 1;
+    }
+    return bad;
+}
+
+fn _mc_mis_sweep(which): i64 {
+    var bad = 0;
+    var n = 0;
+    while (n <= 24) {
+        bad = bad + _mc_mis_n(which, n);
+        n = n + 1;
+    }
+    n = 57;
+    while (n <= 64) {
+        bad = bad + _mc_mis_n(which, n);
+        n = n + 1;
+    }
+    return bad + _mc_mis_n(which, 1027);
 }
 
 # Every source offset 0-7 at every destination offset 0-7, for one length.
@@ -244,6 +300,14 @@ _mc_cases = 0;
 assert_eq(_mc_overlap_sweep(1), 0, "n 0-33: cases that differ from the scratch-buffer copy");
 assert_eq(_mc_overlap_n(1, 4096), 0, "n 4096: cases that differ from the scratch-buffer copy");
 assert_eq(_mc_cases, 35 * 8 * 33, "cases run");
+
+test_group("_mem_fwd_mis / _mem_bwd_mis (aarch64's path for a src and dst that differ mod 8), run directly");
+_mc_cases = 0;
+assert_eq(_mc_mis_sweep(2), 0, "_mem_fwd_mis: cases that differ from the forward byte loop");
+assert_eq(_mc_cases, 34 * 8 * 26, "_mem_fwd_mis: cases run");
+_mc_cases = 0;
+assert_eq(_mc_mis_sweep(3), 0, "_mem_bwd_mis: cases that differ from the scratch-buffer copy");
+assert_eq(_mc_cases, 34 * 8 * 16, "_mem_bwd_mis: cases run");
 
 test_group("memcpy / memmove: disjoint buffers, source and destination offsets 0-7");
 _mc_cases = 0;

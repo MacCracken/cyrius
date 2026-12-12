@@ -3,11 +3,13 @@
 # SEPARATE scratch buffer (byte loops, not memcpy), over the whole surrounding span, so a byte
 # written outside dst[0..n) is a failure too, and the returned pointer must be dst.
 #
-# The copy is 8-byte chunks with a byte head (backward, when dst lies inside (src, src + n)) or
-# a byte tail (forward, otherwise), unaligned: the sweep runs lengths 0-33 at eight source
-# alignments and every distance from -9 to 9 plus n - 1, n and n + 3 both ways, so every
-# head / tail split meets every chunk alignment. crossos/ because the unaligned 8-byte
-# loads and stores are a per-target question (x86_64, aarch64, Mach-O arm64, PE, cx).
+# The copy is 8-byte chunks (from the end when dst lies inside (src, src + n), else from the
+# start), with 1-, 2- and 4-byte steps before and after them to an 8-aligned dst; aarch64 copies
+# a src and dst that differ mod 8 with aligned loads only (_mem_bwd_mis / _mem_fwd_mis). The
+# first sweep runs lengths 0-33 at eight source alignments and every distance from -9 to 9 plus
+# n - 1, n and n + 3 both ways, so every head / tail split meets every chunk alignment; the
+# second runs every distance up to 15 that differs mod 8 at n 8-24 and 57-64. crossos/ because
+# the 8-byte loads and stores are a per-target question (x86_64, aarch64, Mach-O arm64, PE, cx).
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -123,6 +125,34 @@ fn _mm_sweep(): i64 {
 }
 test_group("memmove: lengths 0-33, every head / tail split, both directions");
 assert_eq(_mm_sweep(), 0, "cases that differ from the scratch-buffer copy");
+
+# src and dst that differ mod 8 (aarch64 copies them with aligned loads only, merging two aligned
+# words per chunk: an unaligned access faults there with the MMU off): every distance 1-15 that is
+# not a multiple of 8, both ways, at every dst offset 0-7, n 8-24 and 57-64 (one to seven chunks
+# after a head of up to 7 bytes).
+fn _mm_mis_sweep(): i64 {
+    var bad = 0;
+    var n = 8;
+    while (n <= 64) {
+        var base = 0;
+        while (base < 8) {
+            var d = 1;
+            while (d <= 15) {
+                if (d != 8) {
+                    if (_mm_case(40 + base, 40 + base - d, n) == 0) { bad = bad + 1; }
+                    if (_mm_case(40 + base, 40 + base + d, n) == 0) { bad = bad + 1; }
+                }
+                d = d + 1;
+            }
+            base = base + 1;
+        }
+        n = n + 1;
+        if (n == 25) { n = 57; }
+    }
+    return bad;
+}
+test_group("memmove: src and dst differ mod 8, distances +-1..15, dst offsets 0-7, n 8-24 and 57-64");
+assert_eq(_mm_mis_sweep(), 0, "cases that differ from the scratch-buffer copy");
 
 test_group("memmove: 4 KiB, the bench's shape");
 _mm_span = 4224;

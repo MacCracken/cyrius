@@ -50,15 +50,94 @@ fn memeq(a, b, n): i64 {
     return 1;
 }
 
+# The forward copy memcpy and memmove take on aarch64 when src and dst differ mod 8 (it is right
+# for any n, and for co-aligned ones too): bytes to an 8-aligned dst, then each 8-byte chunk merged
+# from the two aligned source words it straddles ((lo >> 8k) | (hi << (64 - 8k)), k = the source's
+# offset in its word), then a byte tail. Every access is aligned, so it runs with the MMU off; each word read holds a
+# byte of src[0..n), so it stays on the source's pages. A store reaches no source byte the pass
+# still reads, so it is memmove's forward pass, and it gives memcpy the forward byte loop's bytes
+# for every dst <= src or dst >= src + 8. CHANGELOG [6.7.19]
+fn _mem_fwd_mis(dst, src, n): i64 {
+    var i = 0;
+    while (i < n && ((dst + i) & 7) != 0) {
+        store8(dst + i, load8(src + i));
+        i = i + 1;
+    }
+    var last = n - 8;
+    if (i <= last) {
+        var k = (src + i) & 7;
+        if (k == 0) {
+            while (i <= last) {
+                store64(dst + i, load64(src + i));
+                i = i + 8;
+            }
+        } else {
+            var sh = k * 8;
+            var rs = 64 - sh;
+            var a = src + i - k;
+            var w = load64(a);
+            while (i <= last) {
+                a = a + 8;
+                var v = load64(a);
+                store64(dst + i, (w >> sh) | (v << rs));
+                w = v;
+                i = i + 8;
+            }
+        }
+    }
+    while (i < n) {
+        store8(dst + i, load8(src + i));
+        i = i + 1;
+    }
+    return dst;
+}
+
+# memmove's backward pass on aarch64 when src and dst differ mod 8 (dst inside (src, src + n)):
+# _mem_fwd_mis's mirror, from the end — bytes down to an 8-aligned dst + i, merged 8-byte chunks,
+# a byte head. Each store lands above every source byte still to be read. CHANGELOG [6.7.19]
+fn _mem_bwd_mis(dst, src, n): i64 {
+    var i = n;
+    while (i > 0 && ((dst + i) & 7) != 0) {
+        i = i - 1;
+        store8(dst + i, load8(src + i));
+    }
+    if (i >= 8) {
+        var k = (src + i) & 7;
+        if (k == 0) {
+            while (i >= 8) {
+                i = i - 8;
+                store64(dst + i, load64(src + i));
+            }
+        } else {
+            var sh = k * 8;
+            var rs = 64 - sh;
+            var a = src + i - k;
+            var v = load64(a);
+            while (i >= 8) {
+                i = i - 8;
+                a = a - 8;
+                var w = load64(a);
+                store64(dst + i, (w >> sh) | (v << rs));
+                v = w;
+            }
+        }
+    }
+    while (i > 0) {
+        i = i - 1;
+        store8(dst + i, load8(src + i));
+    }
+    return dst;
+}
+
 # Copy n bytes from src to dst. Returns dst; n <= 0 copies nothing. The ranges must not
 # overlap; use memmove when they may.
 #
 # Forward: a 1-, a 2- and a 4-byte step, each only if needed, to an 8-aligned dst, then 8-byte
 # chunks, then a 4-, a 2- and a 1-byte step for what is left; under 8 bytes only the byte loop
 # runs, so a tiny copy pays one compare for the chunks. Every store is aligned to its width, and
-# every load too when src and dst are equal mod 8. aarch64: with the MMU off (a bare-metal image
-# before it enables it) or on a Device mapping, a copy whose src and dst differ mod 8 takes an
-# alignment fault — copy with load8 / store8 there.
+# every load too when src and dst are equal mod 8. When they differ mod 8, aarch64 copies through
+# _mem_fwd_mis (aligned loads only): with the MMU off or on a Device mapping an unaligned access
+# faults there. x86 and cx never fault on alignment and keep the unaligned chunks (faster).
 # Pure cyrius, no asm: a per-target asm block (the old x86 `rep movsb`) was emitted unchanged by
 # the aarch64 backend and misaligned every instruction after it. A forward chunked copy leaves
 # the same bytes as a forward byte loop for every input, overlaps included, except when dst lies
@@ -69,7 +148,17 @@ fn memcpy(dst, src, n): i64 {
     if (n >= 8) {
         var gap = dst - src;
         if (gap <= 0 || gap >= 8) {
-            if ((dst & 7) != 0) {
+            # aarch64 also enters with only src unaligned, to send a src and dst that differ mod 8
+            # to _mem_fwd_mis (the mutual-alignment rule above).
+            #ifdef CYRIUS_ARCH_AARCH64
+            var hd = dst | src;
+            #else
+            var hd = dst;
+            #endif
+            if ((hd & 7) != 0) {
+                #ifdef CYRIUS_ARCH_AARCH64
+                if ((gap & 7) != 0) { return _mem_fwd_mis(dst, src, n); }
+                #endif
                 if ((dst & 1) != 0) {
                     store8(dst, load8(src));
                     i = 1;
@@ -113,17 +202,25 @@ fn memcpy(dst, src, n): i64 {
 # and a 4-byte step, each only if needed, to an 8-aligned dst, then 8-byte chunks, then a 4-, a
 # 2- and a 1-byte step for what is left. Each piece is loaded whole before it is stored, and
 # every store lands on bytes the pass has already read (above the next load going down, below it
-# going up), so any distance is safe. Stores and loads are aligned as memcpy's; aarch64: with the
-# MMU off (a bare-metal image before it enables it) or on a Device mapping, a copy whose src and
-# dst differ mod 8 takes an alignment fault — copy with load8 / store8 there. Pure cyrius, as
-# memcpy. CHANGELOG [6.7.19]
+# going up), so any distance is safe. Accesses are aligned as memcpy's, by the same rule: when src
+# and dst differ mod 8, aarch64 copies through _mem_bwd_mis / _mem_fwd_mis (aligned loads only).
+# Pure cyrius, as memcpy. CHANGELOG [6.7.19]
 fn memmove(dst, src, n): i64 {
     if (n <= 0) { return dst; }
     if (dst > src) {
         if (dst < src + n) {
             var i = n;
             if (n >= 8) {
-                if (((dst + n) & 7) != 0) {
+                # aarch64 also enters with only src unaligned (memcpy's rule): _mem_bwd_mis.
+                #ifdef CYRIUS_ARCH_AARCH64
+                var he = (dst + n) | (src + n);
+                #else
+                var he = dst + n;
+                #endif
+                if ((he & 7) != 0) {
+                    #ifdef CYRIUS_ARCH_AARCH64
+                    if (((dst - src) & 7) != 0) { return _mem_bwd_mis(dst, src, n); }
+                    #endif
                     if (((dst + n) & 1) != 0) {
                         i = i - 1;
                         store8(dst + i, load8(src + i));
@@ -161,7 +258,16 @@ fn memmove(dst, src, n): i64 {
     }
     var j = 0;
     if (n >= 8) {
-        if ((dst & 7) != 0) {
+        # aarch64 also enters with only src unaligned (memcpy's rule): _mem_fwd_mis.
+        #ifdef CYRIUS_ARCH_AARCH64
+        var hf = dst | src;
+        #else
+        var hf = dst;
+        #endif
+        if ((hf & 7) != 0) {
+            #ifdef CYRIUS_ARCH_AARCH64
+            if (((dst - src) & 7) != 0) { return _mem_fwd_mis(dst, src, n); }
+            #endif
             if ((dst & 1) != 0) {
                 store8(dst, load8(src));
                 j = 1;
