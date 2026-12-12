@@ -39,6 +39,7 @@ fn fz_seed(k) {
     return (k * 2654435761 + 40503) & 0x7fffffff;
 }
 
+# Seed the case LCG (fz_run seeds it with fz_seed(k) before case k).
 fn fz_srand(seed) {
     _fz_rng = seed;
     return 0;
@@ -72,6 +73,7 @@ fn fz_mix(v) {
     return 0;
 }
 
+# FNV-1a over the `n` bytes at `p`, then their count.
 fn fz_mix_bytes(p, n) {
     var i = 0;
     while (i < n) {
@@ -82,6 +84,7 @@ fn fz_mix_bytes(p, n) {
     return 0;
 }
 
+# fz_mix_bytes over a C string; a null pointer mixes -1.
 fn fz_mix_cstr(s) {
     if (s == 0) { fz_mix(0 - 1); return 0; }
     fz_mix_bytes(s, strlen(s));
@@ -264,6 +267,8 @@ fn _fz_say(name, what) {
     return 0;
 }
 
+# Run cases 0..n-1 of the case fn `fp` (the header says how): 0 when every case returned and the
+# digest line was printed, 1 when one failed and was named.
 fn fz_run(name, n, fp) {
     var only = getenv("FZ_CASE");
     if (only != 0) {
