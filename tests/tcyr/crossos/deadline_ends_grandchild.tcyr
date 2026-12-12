@@ -78,6 +78,32 @@ fn _shell(line): i64 {
     return a;
 }
 
+#ifdef CYRIUS_TARGET_WIN
+# argv for cmd.exe: `cmd.exe /c`, then each space-separated word of `words` as an element of its own,
+# then `tail` (0 = none) as ONE element. Since 6.7.19 (a12) an element holding a space or a `"`
+# reaches the child quoted by the CommandLineToArgvW rules, which cmd.exe does not read (`\"` is no
+# escape to cmd), so a line cmd must see as `cmd /c "a & b"` is built from bare words and one tail
+# holding no `"`: the line comes out exactly as it did when the elements were space-joined.
+fn _cmd_words(words, tail): i64 {
+    var a = vec_new();
+    vec_push(a, "cmd.exe");
+    vec_push(a, "/c");
+    var n = strlen(words);
+    var i = 0;
+    while (i < n) {
+        var j = i;
+        while (j < n && load8(words + j) != 32) { j = j + 1; }
+        var w = alloc(j - i + 1);
+        memcpy(w, words + i, j - i);
+        store8(w + j - i, 0);
+        vec_push(a, w);
+        i = j + 1;
+    }
+    if (tail != 0) { vec_push(a, tail); }
+    return a;
+}
+#endif
+
 # `pre` + `path` + `post` as one cstr.
 fn _cat3(pre, path, post): i64 {
     var sb = str_builder_new();
@@ -132,7 +158,7 @@ fn main(): i64 {
     prev = proc_set_timeout_ms(700);
     t0 = clock_now_ms();
     #ifdef CYRIUS_TARGET_WIN
-    var n4 = exec_capture_status(_shell("start \"\" /b ping -n 30 127.0.0.1"), buf, 65535, &st);
+    var n4 = exec_capture_status(_cmd_words("start /b ping -n 30 127.0.0.1", 0), buf, 65535, &st);
     #endif
     #ifndef CYRIUS_TARGET_WIN
     var n4 = exec_capture_status(_shell("sleep 30 & echo $!"), buf, 65535, &st);
@@ -157,7 +183,7 @@ fn main(): i64 {
     sys_unlink(mark);
     prev = proc_set_timeout_ms(400);
     #ifdef CYRIUS_TARGET_WIN
-    var rc = exec_vec(_shell(_cat3("cmd /c \"ping -n 3 127.0.0.1 >nul & echo x> ", mark, "\"")));
+    var rc = exec_vec(_cmd_words("cmd /c", _cat3("ping -n 3 127.0.0.1 >nul & echo x> ", mark, "")));
     #endif
     #ifndef CYRIUS_TARGET_WIN
     var rc = exec_vec(_shell(_cat3("(sleep 1; echo x > ", mark, ") & wait")));
@@ -175,7 +201,7 @@ fn main(): i64 {
     sys_unlink(mark2);
     prev = proc_set_timeout_ms(5000);
     #ifdef CYRIUS_TARGET_WIN
-    var rc2 = exec_vec(_shell(_cat3("start \"\" /b cmd /c \"ping -n 2 127.0.0.1 >nul & echo x> ", mark2, "\"")));
+    var rc2 = exec_vec(_cmd_words("start /b cmd /c", _cat3("ping -n 2 127.0.0.1 >nul & echo x> ", mark2, "")));
     #endif
     #ifndef CYRIUS_TARGET_WIN
     var rc2 = exec_vec(_shell(_cat3("(sleep 1; echo x > ", mark2, ") &")));
@@ -198,11 +224,13 @@ fn main(): i64 {
     test_group("async_run_process: the deadline ends the whole tree (Windows)");
     var mark3 = test_scratch("cyrius_deg_async");
     sys_unlink(mark3);
-    var av = alloc(32);
+    var av = alloc(48);
     store64(av, "cmd");
     store64(av + 8, "/c");
-    store64(av + 16, _cat3("cmd /c \"ping -n 3 127.0.0.1 >nul & echo x> ", mark3, "\""));
-    store64(av + 24, 0);
+    store64(av + 16, "cmd");
+    store64(av + 24, "/c");
+    store64(av + 32, _cat3("ping -n 3 127.0.0.1 >nul & echo x> ", mark3, ""));   # one element: see _cmd_words
+    store64(av + 40, 0);
     var ev = alloc(8);
     store64(ev, 0);
     var rt = async_new();

@@ -647,6 +647,14 @@ a `len` over INT_MAX captured nothing on macOS (Darwin refuses the one read, and
 that caused) and a `len` of 2^32 captured nothing on Windows (ReadFile's DWORD count wrapped to 0). lib/regression.cyr's
 `regression_exec_capture_status` / `regression_pipe_read_all` / `regression_pipe_write_all` are the same.
 
+**One element, one argument — on Windows too (6.7.19).** Every element of the argv these verbs take (`exec_*`'s
+vec, `run` / `run_capture` / `spawn`'s `cmd, a1, a2`, lib/async.cyr's `async_spawn_process` / `async_run_process`)
+reaches the child as exactly one argument, byte for byte. Windows has one command line that the child splits
+(CommandLineToArgvW), and the elements were joined with spaces, unquoted, so `"a b"` arrived as two arguments and
+`""` as none; each element is now quoted by the split's rules (6.7.19's a12). Windows refuses by name, nothing run
+(-1 / `Err(1)`): a program path (element 0) holding a `"`, and a command line past 32,767 characters. `cmd.exe`
+does not read `\"` escapes: pass it a line through `exec_cmd`, or words none of which holds a `"`.
+
 **The child's signal state (6.7.9).** Every child these verbs start on Linux and macOS (`run`, `run_capture`,
 `spawn`, `exec_*`, `exec_cmd`) begins with SIGPIPE and SIGXFSZ at `SIG_DFL` and, on Linux, an empty signal mask —
 not its parent's ignores and blocked set, which would otherwise survive fork and `execve`. Every other ignore (a

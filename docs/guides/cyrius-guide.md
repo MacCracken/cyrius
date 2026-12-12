@@ -9731,9 +9731,21 @@ platform variant at compile time, so sources stay target-agnostic.
 - `exec_capture_status(args, buf, buflen, st)` — capture plus the child's exit code in `st[0]` (6.6.7)
 - `exec_vec_str(args)`, `exec_capture_str(args, buf, buflen)`, `exec_env_str(args, env)` — Str fat-pointer forms
 
-All reroute to `CreateProcessW` with UTF-16LE command lines. Command arguments
-undergo full Unicode quoting via the real Windows `CommandLineToArgvW`, then
-convert back to UTF-8 for the cyrius API.
+All reroute to `CreateProcessW`, which takes ONE UTF-16LE command line that the child
+splits again (a cyrius child with the real `CommandLineToArgvW`, `lib/args_win.cyr`). Each
+argv element — of a vec verb, of `run` / `run_capture` / `spawn`'s `cmd, arg1, arg2`, and of
+`async_spawn_process` / `async_run_process`'s argv — is written so that split gives it back
+as ONE argument, byte for byte, as `execve` passes it on every other target (6.7.19's a12;
+until then the elements were joined with spaces and quoted none, so `"a b"` reached the child
+as two arguments and `""` as none). An element that is non-empty and holds no space, tab, LF,
+VT or `"` goes as is; any other is quoted, each `"` escaped as `\"` and a run of backslashes
+before a `"` or before the closing quote doubled. Argument 0 (the program) is quoted when it
+is empty or holds whitespace and is never escaped: a `"` in it cannot be written (no Windows
+file name holds one), so the verb refuses it by name and reports that nothing ran (-1,
+`Err(1)`), as it does a line past Windows' 32,767 characters, its NUL included.
+⚠ `cmd.exe` does not split its line that way — `\"` is no escape to it — so an element
+holding a `"` reaches `cmd.exe /c` escaped. Hand cmd a line with `exec_cmd(line)`, or pass
+its words as elements none of which holds a `"`.
 
 **Threading & Synchronization**
 - `thread_create(fp, arg)` → thread handle (CreateThread)

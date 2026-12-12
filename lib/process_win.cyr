@@ -44,13 +44,6 @@ fn _w_append_cstr(wbuf, woff, src): i64 {
     return woff;
 }
 
-# Append a single space (U+0020) at woff. Returns the new offset.
-fn _w_append_space(wbuf, woff): i64 {
-    store8(wbuf + woff, 32);
-    store8(wbuf + woff + 1, 0);
-    return woff + 2;
-}
-
 # Write the two-byte wide NUL terminator at woff. Returns the new offset.
 fn _w_terminate(wbuf, woff): i64 {
     store8(wbuf + woff, 0);
@@ -64,7 +57,7 @@ fn _w_terminate(wbuf, woff): i64 {
 # `_w_append_cstr` above does NOT bound-check — it stores until the source cstr's NUL —
 # so a FIXED buffer here is a heap overwrite waiting for a long enough path, and a
 # SILENT one. `_win_cmdline` (cbt/build.cyr) was changed from exactly this shape at
-# 6.6.5 for that reason, and `_win_wcmdline3` / `_win_wcmdline_vec` above have always
+# 6.6.5 for that reason, and `_win_wcmdline3` / `_win_wcmdline_vec` below have always
 # sized from their arguments; the two `cmd /s /c` builders in this file and the two in
 # cbt/build.cyr were the last fixed ones. `nchars` is the caller's own content; the
 # margin covers the literal `cmd /s /c ""`/`" < "`/`" > "` scaffolding.
@@ -171,50 +164,39 @@ fn _w_cmd_operand_bad(s): i64 {
     return 0;
 }
 
-# Build a writable UTF-16LE command line "cmd [arg1 [arg2]]" on the heap.
-# (CreateProcessW may modify lpCommandLine in place, so it must be writable
-# heap, never a read-only literal.) Returns the buffer pointer, 0 when the heap is exhausted
-# (6.6.10 — the three builders here stored through address 0 before; a 0 command line makes
-# CreateProcessW fail, so every verb reports a failed spawn).
+# The writable UTF-16LE command line for argv `cmd [arg1 [arg2]]` (an argument that is 0 is
+# absent, as in the POSIX `_exec3`): each one ONE argument to the child, quoted by
+# `_win_argv_wline`'s rules (lib/syscalls_windows.cyr; 6.7.19's a12 — they were space-joined
+# unquoted). CreateProcessW may modify lpCommandLine in place, so it is writable heap. 0 after a
+# named refusal or when the heap is exhausted (6.6.10): every verb checks for it and reports a
+# failed spawn without calling CreateProcessW, which faults on a NULL line (measured under wine:
+# a page fault in kernelbase, NULL program name and NULL line). CHANGELOG [6.7.19]
 fn _win_wcmdline3(cmd, arg1, arg2): i64 {
-    var total = strlen(cmd) + 1;
-    if (arg1 != 0) { total = total + strlen(arg1) + 1; }
-    if (arg2 != 0) { total = total + strlen(arg2) + 1; }
-    var wbuf = alloc((total + 1) * 2);
-    if (wbuf == 0) { return 0; }
-    var o = _w_append_cstr(wbuf, 0, cmd);
-    if (arg1 != 0) { o = _w_append_space(wbuf, o); o = _w_append_cstr(wbuf, o, arg1); }
-    if (arg2 != 0) { o = _w_append_space(wbuf, o); o = _w_append_cstr(wbuf, o, arg2); }
-    _w_terminate(wbuf, o);
-    return wbuf;
+    var av[24];
+    store64(&av, cmd);
+    var n = 1;
+    if (arg1 != 0) { store64(&av + n * 8, arg1); n = n + 1; }
+    if (arg2 != 0) { store64(&av + n * 8, arg2); n = n + 1; }
+    return _win_argv_wline(&av, n);
 }
 
-# Build a UTF-16LE command line from a vec of argv elements. `is_str` = 1 →
-# elements are Str fat-pointers (extract str_data); 0 → raw cstr. Elements
-# are space-joined. Returns the heap buffer pointer.
+# The writable UTF-16LE command line for a vec of argv elements: `is_str` = 1 → Str fat
+# pointers (str_data extracted), 0 → cstrs. Each element is ONE argument to the child
+# (`_win_argv_wline`; 6.7.19's a12 — they were space-joined unquoted, so "a b" arrived as two
+# arguments and "" as none). 0 after a named refusal or when the heap is exhausted.
+# CHANGELOG [6.7.19]
 fn _win_wcmdline_vec(args, is_str): i64 {
     var argc = vec_len(args);
-    var total = 0;
+    var av = alloc(argc * 8 + 8);
+    if (av == 0) { return 0; }
     var i = 0;
     while (i < argc) {
         var e = vec_get(args, i);
         if (is_str == 1) { e = str_data(e); }
-        total = total + strlen(e) + 1;
+        store64(av + i * 8, e);
         i = i + 1;
     }
-    var wbuf = alloc((total + 1) * 2);
-    if (wbuf == 0) { return 0; }
-    var o = 0;
-    var j = 0;
-    while (j < argc) {
-        var e = vec_get(args, j);
-        if (is_str == 1) { e = str_data(e); }
-        if (j > 0) { o = _w_append_space(wbuf, o); }
-        o = _w_append_cstr(wbuf, o, e);
-        j = j + 1;
-    }
-    _w_terminate(wbuf, o);
-    return wbuf;
+    return _win_argv_wline(av, argc);
 }
 
 # Build a UTF-16LE environment block from a vec of "KEY=VALUE" elements.
@@ -669,6 +651,7 @@ fn _win_drain(hRead, buf, buflen): i64 {
 # Run a command and wait for it. Returns Result(exit_code).
 fn run(cmd, arg1, arg2): Result {
     var wcmd = _win_wcmdline3(cmd, arg1, arg2);
+    if (wcmd == 0) { return Err(1); }             # refused, or out of memory: nothing ran
     var pi[24];
     var ok = _win_create_process(wcmd, 0, 0, &pi);
     if (ok == 0) { return Err(1); }
@@ -680,10 +663,11 @@ fn run(cmd, arg1, arg2): Result {
 
 # Run a command and capture stdout (+stderr) into buf. Returns Result(bytes).
 fn run_capture(cmd, arg1, arg2, buf, buflen): Result {
+    var wcmd = _win_wcmdline3(cmd, arg1, arg2);
+    if (wcmd == 0) { return Err(1); }             # refused, or out of memory: nothing ran
     var hWrite = 0;
     var hRead = _win_make_pipe(&hWrite);
     if (hRead == 0) { return Err(1); }
-    var wcmd = _win_wcmdline3(cmd, arg1, arg2);
     var pi[24];
     var ok = _win_create_process(wcmd, hWrite, 0, &pi);
     if (ok == 0) { syscall(3, hRead); syscall(3, hWrite); return Err(1); }
@@ -701,6 +685,7 @@ fn run_capture(cmd, arg1, arg2, buf, buflen): Result {
 # The handle is the "pid" token — pass it to wait_pid().
 fn spawn(cmd, arg1, arg2): Result {
     var wcmd = _win_wcmdline3(cmd, arg1, arg2);
+    if (wcmd == 0) { return Err(1); }             # refused, or out of memory: nothing ran
     var pi[24];
     var ok = _win_create_process_job(wcmd, 0, 0, &pi, 0);   # outlives us: no KILL_ON_JOB_CLOSE
     if (ok == 0) { return Err(1); }
@@ -734,6 +719,7 @@ fn getppid(): i64 { return 0; }
 fn exec_vec(args): i64 {
     if (vec_len(args) < 1) { return 0 - 1; }
     var wcmd = _win_wcmdline_vec(args, 0);
+    if (wcmd == 0) { return 0 - 1; }              # refused, or out of memory: nothing ran
     var pi[24];
     var ok = _win_create_process(wcmd, 0, 0, &pi);
     if (ok == 0) { return 0 - 1; }
@@ -750,10 +736,11 @@ fn exec_capture_status(args, buf, buflen, status_out): i64 {
     store64(status_out, 0 - 1);
     store64(status_out + 8, 0);
     if (vec_len(args) < 1) { return 0 - 1; }
+    var wcmd = _win_wcmdline_vec(args, 0);
+    if (wcmd == 0) { return 0 - 1; }              # refused, or out of memory: nothing ran
     var hWrite = 0;
     var hRead = _win_make_pipe(&hWrite);
     if (hRead == 0) { return 0 - 1; }
-    var wcmd = _win_wcmdline_vec(args, 0);
     var pi[24];
     var ok = _win_create_process(wcmd, hWrite, 0, &pi);
     if (ok == 0) { syscall(3, hRead); syscall(3, hWrite); return 0 - 1; }
@@ -781,7 +768,7 @@ fn exec_env(args, env): i64 {
     if (vec_len(args) < 1) { return 0 - 1; }
     var wcmd = _win_wcmdline_vec(args, 0);
     var wenv = _win_wenvblock_vec(env, 0);
-    if (wcmd == 0 || wenv == 0) { return 0 - 1; }   # out of memory (0 would mean "inherit the env")
+    if (wcmd == 0 || wenv == 0) { return 0 - 1; }   # refused / out of memory (a 0 env would mean "inherit")
     var pi[24];
     var ok = _win_create_process(wcmd, 0, wenv, &pi);
     if (ok == 0) { return 0 - 1; }
@@ -796,6 +783,7 @@ fn exec_env(args, env): i64 {
 fn exec_vec_str(args): i64 {
     if (vec_len(args) < 1) { return 0 - 1; }
     var wcmd = _win_wcmdline_vec(args, 1);
+    if (wcmd == 0) { return 0 - 1; }              # refused, or out of memory: nothing ran
     var pi[24];
     var ok = _win_create_process(wcmd, 0, 0, &pi);
     if (ok == 0) { return 0 - 1; }
@@ -805,10 +793,11 @@ fn exec_vec_str(args): i64 {
 # Run command with Str args vec and capture stdout. Returns bytes read.
 fn exec_capture_str(args, buf, buflen): i64 {
     if (vec_len(args) < 1) { return 0 - 1; }
+    var wcmd = _win_wcmdline_vec(args, 1);
+    if (wcmd == 0) { return 0 - 1; }              # refused, or out of memory: nothing ran
     var hWrite = 0;
     var hRead = _win_make_pipe(&hWrite);
     if (hRead == 0) { return 0 - 1; }
-    var wcmd = _win_wcmdline_vec(args, 1);
     var pi[24];
     var ok = _win_create_process(wcmd, hWrite, 0, &pi);
     if (ok == 0) { syscall(3, hRead); syscall(3, hWrite); return 0 - 1; }
@@ -827,7 +816,7 @@ fn exec_env_str(args, env): i64 {
     if (vec_len(args) < 1) { return 0 - 1; }
     var wcmd = _win_wcmdline_vec(args, 1);
     var wenv = _win_wenvblock_vec(env, 1);
-    if (wcmd == 0 || wenv == 0) { return 0 - 1; }   # out of memory (0 would mean "inherit the env")
+    if (wcmd == 0 || wenv == 0) { return 0 - 1; }   # refused / out of memory (a 0 env would mean "inherit")
     var pi[24];
     var ok = _win_create_process(wcmd, 0, wenv, &pi);
     if (ok == 0) { return 0 - 1; }
