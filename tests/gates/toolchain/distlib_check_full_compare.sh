@@ -90,10 +90,19 @@ SZ=$(wc -c < "$B" | tr -d ' ')
 [ "$SZ" -gt 1048576 ] || fail "fixture premise: bundle is only $SZ bytes, needs > 1048576 to exercise the cap"
 cp "$B" "$WORK/pristine.cyr"
 
+# The verdict word of one `distlib --check`. Its own exit status is NOT the verdict — STALE exits 1
+# by design — so it is read from the output, written to a file first: under `bash -eo pipefail` the
+# piped form `run … | grep | head -1` failed on every STALE run (and could take a SIGPIPE from
+# head), ending the gate with no verdict. CHANGELOG [6.7.19]
+verdict() {
+    run distlib --check > "$WORK/verdict.out" || true
+    grep -oE 'STALE|current' "$WORK/verdict.out" | sed -n 1p || true
+}
+
 flip_at() {  # flip one byte at offset $1, return the verdict word
     cp "$WORK/pristine.cyr" "$B"
     printf 'Z' | dd of="$B" bs=1 seek="$1" count=1 conv=notrunc status=none 2>/dev/null
-    run distlib --check | grep -oE 'STALE|current' | head -1
+    verdict
 }
 
 # ── axis 1: a byte inside the first megabyte is caught (premise check) ──────────────
@@ -107,13 +116,13 @@ V2=$(flip_at 1200000)
 # ── axis 3: truncation to exactly the old cap must be caught ───────────────────────
 cp "$WORK/pristine.cyr" "$B"
 head -c 1048575 "$WORK/pristine.cyr" > "$B"
-V3=$(run distlib --check | grep -oE 'STALE|current' | head -1)
+V3=$(verdict)
 [ "$V3" = "STALE" ] || fail "axis 3: a bundle truncated to 1,048,575 bytes reported '$V3'"
 
 # ── axis 4: ANTI-VACUOUS — an unmodified bundle reports current ─────────────────────
 # Without this, reporting STALE unconditionally passes axes 1-3.
 cp "$WORK/pristine.cyr" "$B"
-V4=$(run distlib --check | grep -oE 'STALE|current' | head -1)
+V4=$(verdict)
 [ "$V4" = "current" ] || fail "axis 4: an UNMODIFIED bundle reported '$V4' — --check now fails on correct bundles"
 
 echo "PASS: distlib_check_full_compare (drift caught before and after 1 MB, truncation caught, clean bundle still current)"

@@ -88,7 +88,12 @@ src/main|the seven per-target compiler forks, deliberately unformatted (CLAUDE.m
 
 # ── ratchets: prefix|ceiling|reason. Failing count must be <= ceiling AND the ceiling
 #    must not be stale (a count strictly below it means the ceiling was not lowered).
-RATCHET='lib/|2|VENDORED folds (sigil, mabda). CLAUDE.md: fix the SOURCE repo and re-vendor — a fix applied to the fold evaporates at the next `cyrius deps`.'
+RATCHET='lib/|0|VENDORED folds. CLAUDE.md: fix the SOURCE repo and re-vendor — a fix applied to the fold evaporates at the next `cyrius deps`.'
+# 6.7.19: 2 -> 0. The two (sigil, mabda) were never unformatted: cyrfmt refused every file over its
+# fixed 1028 KB read buffer as "file too large to format-check", and the 6.7.19 refold took three
+# more fold bundles past it (sankoch, bayan, sandhi). cyrfmt and cyrlint now read each file WHOLE
+# (a 64 MiB ceiling, _MAX_FILE below), and all five bundles are canonical. A fold bundle that is
+# not canonical is RED here — fixed in its source repo and re-vendored. CHANGELOG [6.7.19]
 # The `src/|16` ratchet is GONE, not lowered: bite 23c could only scope itself to cbt/ and
 # programs/ while five compiler lanes were editing src/, so the 16 files it could not touch
 # were parked here. They were swept at the 6.6.6 integration, once the lanes had merged, and
@@ -192,13 +197,13 @@ if [ -s "$D/rverdict" ] 2>/dev/null; then
   fail=1
 fi
 
-# ── headroom — 6.7.15. cyrfmt and cyrlint read at most _MAX_FILE bytes of a file (1028 KB, set
-# at 6.2.20); a file past it cannot be checked at all, and parse/fn.cyr had reached its last 3 KB
+# ── headroom — 6.7.15. cyrfmt and cyrlint refuse a file past _MAX_FILE; a file past it cannot be
+# checked at all, and parse/fn.cyr had reached its last 3 KB of the 1028 KB read buffer of the day
 # (split at 6.7.15, D25 A, the user, 2026-10-18). Every file this sweep checks stays 64 KB under
 # the cap, so the next one to approach it is caught a release early, not at the cap. The cap is
-# read from both tools, which must agree. lib/ is outside the row: its large files are the
-# vendored folds (sigil, mabda, sankoch are already past the cap — the `lib/` ratchet above), and a
-# fold's layout is its source repo's.
+# read from both tools, which must agree. Since 6.7.19 _MAX_FILE is a 64 MiB CEILING, not a buffer
+# (both tools read each file whole), so lib/'s fold bundles — skipped here while five of them were
+# past 1028 KB — are in the row too. CHANGELOG [6.7.19]
 # MUTATION (6.7.15): the limit set to the cap minus 300 KB -> RED, naming parse/fn.cyr. Re-measured at 6.7.18, once
 # the frontend's largest files were split by seam (parse/fn.cyr, decl.cyr, expr.cyr and types.cyr into folders,
 # parse.cyr's own body into the pieces beside it, lex/pp.cyr into lex/pp/): the cap minus 600 KB is green; the cap
@@ -213,7 +218,6 @@ else
   nbig=0
   while IFS= read -r f; do
     [ -f "$f" ] || continue
-    case "$f" in lib/*) continue ;; esac
     sz=$(wc -c < "$f" | tr -d ' ')
     if [ "$sz" -gt "$lim" ]; then
       echo "FAIL headroom: $f is $sz B, within 64 KB of the fmt / lint read cap ($capf B) — split it"
@@ -221,7 +225,7 @@ else
     fi
   done < "$D/checked"
   if [ "$nbig" -eq 0 ]; then
-    echo "  ok: every swept .cyr outside lib/ is at least 64 KB under the fmt / lint read cap ($capf B)"
+    echo "  ok: every swept .cyr is at least 64 KB under the fmt / lint read ceiling ($capf B)"
   else
     fail=1
   fi

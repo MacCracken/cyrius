@@ -96,7 +96,7 @@ fn main(): i64 {
     return 0;
 }
 CYR
-"$CC" < "$D/probe.cyr" > "$D/probe" 2> "$D/probe.err"; brc=$?
+brc=0; "$CC" < "$D/probe.cyr" > "$D/probe" 2> "$D/probe.err" || brc=$?
 if [ "$brc" -ne 0 ] || [ ! -s "$D/probe" ]; then
     echo "FAIL: the io write probe does not build (rc=$brc):"; tail -5 "$D/probe.err" | sed 's/^/      /'; exit 1
 fi
@@ -206,7 +206,7 @@ case "$v" in
     *)  fail "axis 4: file_write_atomic returned $v under the size limit — expected a negative errno"; a4=1 ;;
 esac
 [ "$(cksum < "$D/atom/w_atomic.txt")" = "$before" ] || { fail "axis 4: the original file was CHANGED by a failed atomic write ($(_sz "$D/atom/w_atomic.txt") bytes)"; a4=1; }
-left=$(ls -A "$D/atom" | grep '\.cyrtmp\.' | tr '\n' ' ')
+left=$(ls -A "$D/atom" | { grep '\.cyrtmp\.' || true; } | tr '\n' ' ')
 [ -z "$left" ] || { fail "axis 4: a failed atomic write left a temp behind: $left"; a4=1; }
 [ "$a4" = 0 ] && echo "  ok: axis 4: file_write_atomic errors ($v), keeps the original byte-for-byte, leaves no .cyrtmp sibling"
 

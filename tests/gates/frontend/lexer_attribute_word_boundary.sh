@@ -85,8 +85,9 @@
 #           attributed fns (F1), a multi-line `#inline` / `#naked` / `#deprecated("x")`
 #           fn no longer drops every later fn (F2, F3), `async fn` (F4) — each scored
 #           against the fns the COMPILER emits for the same source; F5 is anti-vacuous
-#           (`#ioctl notes {` is still a comment); F6/F7 an unreadable source and one at
-#           the 2 MiB read cap are errors by name, not a silently short snapshot.
+#           (`#ioctl notes {` is still a comment); F6 an unreadable source is an error by
+#           name, not a silently short snapshot; F7 (6.7.19) a source past 2 MiB is scanned
+#           WHOLE — its last fn is listed (the 2 MiB read cap is gone: mabda 4.5.3 reached it).
 #   F8/F8b  (6.7.3) the tool's `#derive` body walk reads an ATTRIBUTE line as code
 #           (PP_LEXST_AT), so a string opened there hides the `}` and the fn below
 #           it, as it does for the compiler; F8b is anti-vacuous.
@@ -896,7 +897,7 @@ if [ -x "$D/cyrius_api_surface" ] || build_tool cyrius_api_surface; then
         else echo code; fi
     }
     dprobe F9 'api-surface brace scan (_asf_attr_len)' dp_asf
-    # F6/F7 — a source the scan cannot see WHOLE is an error by name, never a short snapshot.
+    # F6/F7 — a source is scanned WHOLE, or it is an error by name: never a short snapshot.
     rm -rf "$D/apir"; mkdir -p "$D/apir/src" "$D/apir/lib"
     printf 'fn f_x() { return 0; }\n' > "$D/apir/src/x.cyr"
     printf 'fn f_y() { return 0; }\n' > "$D/apir/src/y.cyr"
@@ -913,7 +914,10 @@ if [ -x "$D/cyrius_api_surface" ] || build_tool cyrius_api_surface; then
     { printf 'fn f_x2() { return 0; }\n'; i=0; while [ "$i" -lt 34000 ]; do printf '# padding padding padding padding padding padding padding pad\n'; i=$((i + 1)); done; printf 'fn f_tail() { return 0; }\n'; } > "$D/apir/src/big.cyr"
     frc=0
     ( cd "$D/apir" && "$D/cyrius_api_surface" --update --scope=project --snapshot="$D/F7.snap" ) > "$D/F7.out" 2>&1 || frc=$?
-    faxis F7 "a source at the 2 MiB read cap ($(wc -c < "$D/apir/src/big.cyr" | tr -d ' ') B) is an error by name (rc 3)" "3 1" "$frc $(grep -c 'read cap: src/big.cyr' "$D/F7.out")"
+    # 6.7.19: the tool's fixed 2 MiB buffer (an error by name at the cap since 6.6.10) is a buffer
+    # that grows to the file, so a source past 2 MiB is scanned to its LAST fn at rc 0 — mabda
+    # 4.5.3's 2.66 MB bundle made the cap refuse the stdlib's own snapshot. CHANGELOG [6.7.19]
+    faxis F7 "a source past 2 MiB ($(wc -c < "$D/apir/src/big.cyr" | tr -d ' ') B) is scanned whole: rc 0, its first and last fn listed" "0 1 1" "$frc $(grep -cx 'big::f_x2/0' "$D/F7.snap" 2>/dev/null) $(grep -cx 'big::f_tail/0' "$D/F7.snap" 2>/dev/null)"
 fi
 
 if [ "$fail" -gt 0 ]; then

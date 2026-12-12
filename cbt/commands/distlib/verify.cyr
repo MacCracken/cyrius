@@ -440,6 +440,19 @@ fn _distlib_report_unowned(out_path, names, masks): i64 {
     return 0;
 }
 
+# The stdlib the hint attributes against. In the cyrius SOURCE repo it is the tree's own lib/ —
+# what this build compiles, as ./build/cycc is the compiler there since 6.5.37 (cbt/core.cyr) —
+# not the pinned store's: mid-release the two differ, and the store's snapshot named leaves for
+# names the tree no longer defines (sankoch 2.10.1 renamed ERR_CHECKSUM_MISMATCH; the hint still
+# said "defined by stdlib leaf 'sankoch'") and none for names only the tree has. Everywhere else
+# it is the pinned store's (_distlib_stdlib_root), what a consumer's build compiles. CHANGELOG [6.7.19]
+fn _cc_hint_stdlib_root(): i64 {
+    if (_dep_is_cyrius_source_repo() == 1) {
+        if (is_dir(str_from("lib")) == 1) { return "lib"; }
+    }
+    return _distlib_stdlib_root();
+}
+
 # 6.6.18 — for each undefined name in a failed compile's captured stderr, name the stdlib leaf
 # that defines it (see _cc_own_err_begin, cbt/build.cyr). Uses the distlib snapshot index (D1:
 # families included), the dispatcher rule (a peer's symbol is its dispatcher's) and the fold
@@ -452,7 +465,7 @@ fn _cc_undef_hints(path): i64 {
     var names = vec_new();
     _distlib_collect_undefined(b, n, names);
     if (vec_len(names) == 0) { return 0; }
-    var root = _distlib_stdlib_root();
+    var root = _cc_hint_stdlib_root();
     if (root == 0) { return 0; }
     if (_distlib_snap_cache(root) != 0) { return 0; }
     var i = 0;

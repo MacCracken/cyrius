@@ -56,10 +56,13 @@ var ENTRIES_BUF_USED = 0;
 var ENTRIES_BUF_CAP = 1048576;
 var ENTRIES_MAX = 16384;
 # Snapshot-file read buffer (the committed snapshot, ~130 KB, read back for the
-# diff). Source-file scanning uses a separate 2 MB `filebuf` (v6.0.53). Raised
+# diff). Source files are read whole into a separate, growing buffer (6.7.19). Raised
 # 256 KB -> 1 MB + fail-loud so a grown snapshot can't silently truncate into a
 # false diff.
 var SNAPSHOT_CAP = 1048576;
+# The ceiling on ONE source file (a larger one is an error by name, -EFBIG from
+# file_read_whole_into). Not a buffer size: the read buffer grows to the largest file scanned.
+var _ASF_SRC_MAX = 268435456;
 
 fn _reset_entries(): i64 {
     ENTRIES_COUNT = 0;
@@ -816,12 +819,14 @@ fn _scan_dir(dir_cstr) {
     }
     var n = vec_len(names);
     var dir_len = strlen(dir_cstr);
-    # v6.0.53: per-file read buffer alloc'd ONCE + reused. Was alloc(262144) PER
-    # FILE inside the loop — both too small for sigil 3.6.0's 610 KB dist (it
-    # truncated mid-file at 256 KB, dropping the tail P-384 fns as false
-    # "removed/changed" in the api-surface diff) and ×N-files wasteful. 2 MB
-    # handles the largest dep + growth; reused so it doesn't accumulate.
-    var filebuf = alloc(2097152);
+    # ONE read buffer for every file, grown to the largest (file_read_whole_into's { ptr, cap }
+    # pair, reused so it does not accumulate): each source is scanned WHOLE. A fixed buffer
+    # (256 KB, then 2 MiB at v6.0.53) is the same cap with a later threshold — since 6.6.10 it
+    # failed loud at the cap, and mabda 4.5.3's 2,657,514-byte bundle reached it, so the tool
+    # could not snapshot the stdlib at all. CHANGELOG [6.7.19]
+    var rb[16];
+    store64(&rb, 0);
+    store64(&rb + 8, 0);
     var i = 0;
     while (i < n) {
         var fname_str = vec_get(names, i);
@@ -839,16 +844,16 @@ fn _scan_dir(dir_cstr) {
                             var qi = 0;
                             while (qi < fname_len) { store8(path_buf + dir_len + 1 + qi, load8(fname + qi)); qi = qi + 1; }
                             store8(path_buf + dir_len + 1 + fname_len, 0);
-                            var nbytes = file_read_all(path_buf, filebuf, 2097152);
-                            # 6.6.10: an unreadable source and one at the read cap are
+                            var nbytes = file_read_whole_into(&rb, path_buf, _ASF_SRC_MAX);
+                            # 6.6.10: an unreadable source and one past the read ceiling are
                             # ERRORS. `if (nbytes > 0)` skipped the first silently and the
                             # second was scanned truncated, so `--update` wrote a snapshot
                             # missing the file (or its tail) at rc 0. CHANGELOG [6.6.10]
+                            if (nbytes == 0 - 27) { _asf_read_fail(path_buf, "source file over the 256 MiB read ceiling: "); }
                             if (nbytes < 0) { _asf_read_fail(path_buf, "cannot read source file: "); }
-                            if (nbytes >= 2097152) { _asf_read_fail(path_buf, "source file at or over the 2 MiB read cap: "); }
                             if (nbytes > 0) {
                                 var module_len = _module_name(fname, fname_len);
-                                _scan_file(filebuf, nbytes, fname, module_len);
+                                _scan_file(load64(&rb), nbytes, fname, module_len);
                             }
                         }
                     }

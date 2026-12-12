@@ -616,10 +616,10 @@ fn tls_available(): i64 {
 # handshake reaches and loads the system CA bundle cache (`_tls_native_warm`).
 # RECOMMENDED, NOT REQUIRED: since sigil 3.13.6 each of those inits is race-free and the CA cache
 # publishes once, so concurrent first use from workers is correct without this. What it buys is
-# the first handshake's latency (the P-256 comb, the bundle read) and an end to the thread-pointer
-# probe every `cbank()` makes until the main thread's block exists (two syscalls per call on an
-# x86 kernel without FSGSBASE). Idempotent and safe from any thread; once warmed a call allocates
-# nothing.
+# the first handshake's latency (the P-256 comb, the bundle read), and sigil's thread-local slot
+# settled on the main thread (since sigil 3.14.0 only its handle-less Poly1305 stream reads it —
+# the crypto lanes and `cbank()` are gone). Idempotent and safe from any thread; once warmed a
+# call allocates nothing.
 # libssl backend: `_tls_init()`. That backend is MAIN-THREAD ONLY — see the contract's Thread
 # safety section. Issue 2026-09-30-tls-first-use-thread-race; CHANGELOG [6.6.13].
 fn tls_init_main(): i64 {

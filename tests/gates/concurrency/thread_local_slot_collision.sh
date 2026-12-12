@@ -21,9 +21,12 @@ if ! grep -qE '_tlocal_next_slot = 16' "$ROOT/lib/thread_local.cyr"; then
     exit 1
 fi
 
-# 2. sigil must CLAIM its slot from the allocator, not hardcode a literal.
-if ! grep -qE '_SIGIL_CBANK_SLOT = 0 - 1' "$ROOT/lib/sigil.cyr"; then
-    echo "FAIL: sigil hardcodes _SIGIL_CBANK_SLOT instead of allocating it (re-collision risk)"
+# 2. sigil must CLAIM its slot from the allocator, not hardcode a literal. Since sigil 3.14.0
+#    (folded 6.7.19) the slot is `_SIGIL_TLS_SLOT` — the crypto lanes it held (`_SIGIL_CBANK_SLOT`)
+#    are retired; it now serves only the handle-less Poly1305 stream — claimed once by
+#    `_sigil_ensure_slot()` through thread_local_alloc(). CHANGELOG [6.7.19]
+if ! grep -qE '_SIGIL_TLS_SLOT = 0 - 1' "$ROOT/lib/sigil.cyr"; then
+    echo "FAIL: sigil hardcodes _SIGIL_TLS_SLOT instead of allocating it (re-collision risk)"
     exit 1
 fi
 if ! grep -qE 'thread_local_alloc\(\)' "$ROOT/lib/sigil.cyr"; then

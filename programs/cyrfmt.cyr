@@ -37,12 +37,14 @@ var _check_mode: i64 = 0;
 # keeps already-formatted trees from churning without turning the check into a no-op.
 var _cont_step: i64 = 2;
 var _write_mode: i64 = 0;
-# Max file size cyrfmt will read/format in one pass (1028KB). Largest real
-# source today is ~160KB; vendored stdlib bundles (mabda ~834KB) are the real
-# floor. file_read_all() caps at this; a file that hits the ceiling is flagged
-# fail-loud below rather than silently format-checked on a truncated buffer.
-# See CHANGELOG [6.2.20].
-var _MAX_FILE: i64 = 1052672;
+# The CEILING on one source file (64 MiB, as cyrdoc's), not a buffer size: each file is read
+# WHOLE into one buffer that grows to the largest file seen (file_read_whole_into's { ptr, cap }
+# pair, below).
+# A file past it is refused by name (-EFBIG), never format-checked on a truncated buffer. Until
+# 6.7.19 this was a fixed 1028 KB read buffer (6.2.20), so every vendored fold bundle past it
+# (sigil, mabda, sankoch, bayan, sandhi at 6.7.19) read as "too large" — dirty — with nothing
+# wrong in it. cyrlint holds the same number. CHANGELOG [6.7.19]
+var _MAX_FILE: i64 = 67108864;
 # v6.6.5, review round 3 — ONE output buffer with a HARD CAP, in every mode. emit() wrote
 # into a buffer the size of the INPUT cap with no bound, and formatted output can be far
 # larger than its input: 20K lines of an unclosed `syscall(a,` indent line i by 2·i
@@ -51,9 +53,10 @@ var _MAX_FILE: i64 = 1052672;
 # _OUT_CAP nothing more is written, emit_spaces stops looping (so the run stays linear),
 # and the file fails LOUDLY instead of crashing or flooding stdout. The stdout mode formats
 # into the same buffer and writes it once, only when it is complete. CHANGELOG [6.6.5].
-var _OUT_CAP: i64 = 8421376;   # 8 × _MAX_FILE
+var _OUT_CAP: i64 = 8421376;   # 8 × max(the file, 1028 KB): set per file by _fmt_one (6.7.19)
+var _out_cap_alloc: i64 = 0;   # the bytes _out_buf holds (it grows with _OUT_CAP)
 var _out_over: i64 = 0;
-var _in_buf: i64 = 0;          # the input buffer, one for the whole run
+var _in_rb[2];                 # { ptr, cap } of the input buffer, one for the whole run (grows)
 
 # Append len bytes from ptr to the output buffer (all three modes), or note the overflow.
 fn emit(ptr, len): i64 {
@@ -341,14 +344,17 @@ fn _cf_replace(path, buf, len): i64 {
 fn _fmt_one(path): i64 {
     # One input and one output buffer for the whole run: an alloc per file grew RSS by
     # the buffer size per file (nothing is freed); n bounds every reader of the input.
-    if (_in_buf == 0) { _in_buf = alloc(_MAX_FILE); }
-    if (_out_buf == 0) { _out_buf = alloc(_OUT_CAP); }
-    if (_in_buf == 0 || _out_buf == 0) {
+    # 6.7.19: the file is read WHOLE (the buffer grows to it; see _MAX_FILE). CHANGELOG [6.7.19]
+    var n = file_read_whole_into(&_in_rb, path, _MAX_FILE);
+    if (n == 0 - 27) {
+        println("cyrfmt: file too large to format-check (>64MB) — raise _MAX_FILE");
+        return 1;
+    }
+    if (n == 0 - 12) {
         syscall(1, 2, "cyrfmt: out of memory\n", 22);
         return 1;
     }
-    var buf = _in_buf;
-    var n = file_read_all(path, buf, _MAX_FILE);
+    var buf = load64(&_in_rb);
     # ⛔ 6.6.10 — `n <= 0` REFUSED AN EMPTY FILE. file_read_all has returned 0 for "opened,
     # zero bytes" and a NEGATIVE errno for a failed open/read since 6.6.6, and this folded
     # both into "cannot read file" (on stdout, with no path). An empty .cyr is a valid, empty
@@ -362,13 +368,19 @@ fn _fmt_one(path): i64 {
         syscall(1, 2, ")\n", 2);
         return 1;
     }
-    # Fail loud on a truncated read: file_read_all stops at _MAX_FILE, so
-    # n == _MAX_FILE means the file is at/over the cap and the tail was
-    # dropped. Format-checking a truncated buffer would silently pass (or
-    # spuriously fail mid-token) — surface it instead of guessing.
-    if (n >= _MAX_FILE) {
-        println("cyrfmt: file too large to format-check (>1028KB) — raise _MAX_FILE");
-        return 1;
+    # The output cap is 8x the input (formatted output can be far larger — the v6.6.5 note at
+    # _OUT_CAP), never under the 8 × 1028 KB every file had before 6.7.19.
+    var oc = n;
+    if (oc < 1052672) { oc = 1052672; }
+    _OUT_CAP = 8 * oc;
+    if (_OUT_CAP > _out_cap_alloc) {
+        _out_buf = alloc(_OUT_CAP);
+        if (_out_buf == 0) {
+            _out_cap_alloc = 0;
+            syscall(1, 2, "cyrfmt: out of memory\n", 22);
+            return 1;
+        }
+        _out_cap_alloc = _OUT_CAP;
     }
 
     if (_check_mode == 1) {

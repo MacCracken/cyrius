@@ -128,6 +128,12 @@
 # `neg=$(lno …)`); a build's `|| true` dropped -> axis 4 RED (the mutant stops at that build).
 # 6.7.18: each of the fifteen gates above back at its pre-fix text -> RED here, STOPPED, naming the
 # gate and its rc (1, 2 or 141) — measured all fifteen at once.
+# 6.7.19: seven more — aggregate_copy_assign_slots, f64_exp_infinite_argument (`"$T/p"; got=$?` on a
+# probe that exits 42), tls_sigil_include_warning_free (grep -c's exit 1 on a zero count),
+# io_write_all_never_short (a no-match grep in `$(… | grep | tr)`), coverage_corpus_and_failopen
+# (sixteen `cmd; rcN=$?` of runs that fail by design), distlib_all_profiles (`check … "$?"` after a
+# STALE --check) and distlib_check_full_compare (`run … | grep | head -1` on a STALE run) — each
+# STOPPED here at its pre-fix text.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -166,7 +172,14 @@ tests/gates/toolchain/check_driver_bounded.sh
 tests/gates/toolchain/check_driver_dies_with_check_sh.sh
 tests/gates/toolchain/check_driver_requires_summary.sh
 tests/gates/toolchain/check_sh_targeted_path_cleans_up.sh
-tests/gates/toolchain/tracked_paths_portable.sh"
+tests/gates/toolchain/tracked_paths_portable.sh
+tests/gates/codegen/aggregate_copy_assign_slots.sh
+tests/gates/codegen/f64_exp_infinite_argument.sh
+tests/gates/diagnostics/tls_sigil_include_warning_free.sh
+tests/gates/toolchain/io_write_all_never_short.sh
+tests/gates/toolchain/coverage_corpus_and_failopen.sh
+tests/gates/toolchain/distlib_all_profiles.sh
+tests/gates/toolchain/distlib_check_full_compare.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }

@@ -173,21 +173,21 @@ check "src sees 3 (callout differs from default)" 1 "$(grep -c 'Functions refere
 echo "axis 5 — an empty measurement FAILS instead of reporting 100%:"
 mkdir -p "$D/empty" && cd "$D/empty" || exit 2
 printf '[package]\nname = "e"\nversion = "0.1.0"\n' > cyrius.cyml
-"$CY" coverage > "$D/o5" 2>&1; rc5=$?
+rc5=0; "$CY" coverage > "$D/o5" 2>&1 || rc5=$?
 check "empty project exits non-zero" 1 "$([ "$rc5" -ne 0 ] && echo 1 || echo 0)"
 check "and says so as an error:" 1 "$(grep -c 'error: no public functions found' "$D/o5" || true)"
-"$CY" coverage --min 80 > "$D/o5b" 2>&1; rc5b=$?
+rc5b=0; "$CY" coverage --min 80 > "$D/o5b" 2>&1 || rc5b=$?
 check "--min on an empty project also fails" 1 "$([ "$rc5b" -ne 0 ] && echo 1 || echo 0)"
 
 # ── AXIS 6: argument hygiene — an unknown option must not be silently ignored.
 echo "axis 6 — bad arguments are rejected, not absorbed:"
 cd "$D/p" || exit 2
-"$CY" coverage --bogus > "$D/o6" 2>&1; rc6=$?
+rc6=0; "$CY" coverage --bogus > "$D/o6" 2>&1 || rc6=$?
 check "unknown option exits non-zero" 1 "$([ "$rc6" -ne 0 ] && echo 1 || echo 0)"
 check "and names it" 1 "$(grep -c 'unknown option' "$D/o6" || true)"
-"$CY" coverage no_such_dir > "$D/o7" 2>&1; rc7=$?
+rc7=0; "$CY" coverage no_such_dir > "$D/o7" 2>&1 || rc7=$?
 check "nonexistent callout exits non-zero" 1 "$([ "$rc7" -ne 0 ] && echo 1 || echo 0)"
-"$CY" coverage --min > "$D/o8" 2>&1; rc8=$?
+rc8=0; "$CY" coverage --min > "$D/o8" 2>&1 || rc8=$?
 check "--min without a value exits non-zero" 1 "$([ "$rc8" -ne 0 ] && echo 1 || echo 0)"
 
 # ── AXIS 7: the filed repro (issue 2026-09-23-samay-coverage-counts-substrings-and-
@@ -203,7 +203,7 @@ cat > tests/sched.tcyr <<'EOF'
 # str_lt() is only ever named in this comment.
 fn main() { return check_due_at(1); }
 EOF
-"$CY" coverage --min 100 > "$D/o9" 2>&1; rc9=$?
+rc9=0; "$CY" coverage --min 100 > "$D/o9" 2>&1 || rc9=$?
 check "exit 1 (the gate FAILS)" 1 "$rc9"
 check "1/3 referenced" 1 "$(grep -c 'Functions referenced: 1/3 (33%)' "$D/o9" || true)"
 check "gate FAILED is reported" 1 "$(grep -c 'coverage gate FAILED: 33% < --min 100%' "$D/o9" || true)"
@@ -257,11 +257,11 @@ echo "axis 10 — in a private file only pub/public fns count:"
 mkdir -p "$D/pv/src" "$D/pv/tests" && cd "$D/pv" || exit 2
 printf 'fn helper(): i64 { return 7; }\nprivate\npublic fn exported(): i64 { return helper(); }\npub fn exported2(): i64 { return 1; }\n' > src/m.cyr
 printf 'var e = exported() + exported2();\n' > tests/t.tcyr
-"$CY" coverage --min 100 > "$D/o12" 2>&1; rc12=$?
+rc12=0; "$CY" coverage --min 100 > "$D/o12" 2>&1 || rc12=$?
 check "10a: 2/2 — the untested bare helper is not public surface" 1 "$(grep -c 'Functions referenced: 2/2' "$D/o12" || true)"
 check "10a: --min 100 passes" 0 "$rc12"
 printf 'public fn exported3(): i64 { return 3; }\n' >> src/m.cyr
-"$CY" coverage --min 100 > "$D/o12b" 2>&1; rc12b=$?
+rc12b=0; "$CY" coverage --min 100 > "$D/o12b" 2>&1 || rc12b=$?
 check "10b: an untested public fn is counted (2/3)" 1 "$(grep -c 'Functions referenced: 2/3' "$D/o12b" || true)"
 check "10b: and fails --min 100" 1 "$rc12b"
 check "10b: and is named" 1 "$(grep -cx '  src/m.cyr: exported3' "$D/o12b" || true)"
@@ -287,7 +287,7 @@ mkdir -p "$D/big/src" "$D/big/tests" && cd "$D/big" || exit 2
   echo 'fn tail_fn(): i64 { return 2; }'; } > src/big.cyr
 check "source exceeds the old 256 KiB cap" 1 "$([ "$(wc -c < src/big.cyr)" -gt 262144 ] && echo 1 || echo 0)"
 printf 'var h = head_fn();\n' > tests/t.tcyr
-"$CY" coverage --min 100 > "$D/o13" 2>&1; rc13=$?
+rc13=0; "$CY" coverage --min 100 > "$D/o13" 2>&1 || rc13=$?
 check "the tail fn is counted (1/2)" 1 "$(grep -c 'Functions referenced: 1/2' "$D/o13" || true)"
 check "--min 100 fails on it" 1 "$rc13"
 check "and names it" 1 "$(grep -cx '  src/big.cyr: tail_fn' "$D/o13" || true)"
@@ -300,7 +300,7 @@ printf 'fn top_fn(): i64 { return 1; }\n' > src/main.cyr
 printf 'fn nested_lib(): i64 { return 1; }\n' > src/lib/x.cyr
 printf 'fn nested_dist(): i64 { return 1; }\n' > src/dist/y.cyr
 printf 'var t = top_fn();\n' > tests/t.tcyr
-"$CY" coverage --min 80 > "$D/o14" 2>&1; rc14=$?
+rc14=0; "$CY" coverage --min 80 > "$D/o14" 2>&1 || rc14=$?
 check "src/lib and src/dist are measured (1/3)" 1 "$(grep -c 'Functions referenced: 1/3' "$D/o14" || true)"
 check "--min 80 fails instead of reading a vacuous 1/1" 1 "$rc14"
 mkdir -p "$D/flat/lib" "$D/flat/dist" "$D/flat/sub/lib" "$D/flat/tests" && cd "$D/flat" || exit 2
@@ -350,21 +350,21 @@ else
     printf 'fn gamma(): i64 { return 3; }\nfn delta(): i64 { return 4; }\n' > src/sub/u.cyr
     printf 'var a = alpha();\n' > tests/a.tcyr
     printf 'var b = beta();\n' > tests/sub/b.tcyr
-    "$CY" coverage --min 40 > "$D/o19" 2>&1; rc19=$?
+    rc19=0; "$CY" coverage --min 40 > "$D/o19" 2>&1 || rc19=$?
     check "15 premise: the readable tree reads 2/4 (50%) and passes --min 40" "1 0" "$(grep -c 'Functions referenced: 2/4 (50%)' "$D/o19") $rc19"
     chmod 000 tests/sub/b.tcyr
-    "$CY" coverage --min 40 > "$D/o20" 2>&1; rc20=$?
+    rc20=0; "$CY" coverage --min 40 > "$D/o20" 2>&1 || rc20=$?
     chmod 644 tests/sub/b.tcyr
     check "15 an unreadable .tcyr: exit 1" 1 "$rc20"
     check "15 …and it is named" 1 "$(grep -c 'coverage: cannot read test: tests/sub/b.tcyr' "$D/o20" || true)"
     check "15 …and no percentage is reported as the answer" 0 "$(grep -c 'Functions referenced' "$D/o20" || true)"
     chmod 000 tests/sub
-    "$CY" coverage --min 40 > "$D/o21" 2>&1; rc21=$?
+    rc21=0; "$CY" coverage --min 40 > "$D/o21" 2>&1 || rc21=$?
     chmod 755 tests/sub
     check "16 an unreadable tests/ SUBDIRECTORY: exit 1" 1 "$rc21"
     check "16 …and it is named" 1 "$(grep -c 'cannot list directory: tests/sub' "$D/o21" || true)"
     chmod 000 src/sub
-    "$CY" coverage --min 60 > "$D/o22" 2>&1; rc22=$?
+    rc22=0; "$CY" coverage --min 60 > "$D/o22" 2>&1 || rc22=$?
     chmod 755 src/sub
     check "17 an unreadable src/ SUBDIRECTORY (was 100%, passing --min 60): exit 1" 1 "$rc22"
     check "17 …and it is named" 1 "$(grep -c 'cannot list directory: src/sub' "$D/o22" || true)"
@@ -412,7 +412,7 @@ mkdir -p "$D/ent/src" "$D/ent/tests" && cd "$D/ent" || exit 2
 printf '[package]\nname = "ent"\nversion = "0.1.0"\n' > cyrius.cyml
 printf 'fn helper(): i64 { return 1; }\nfn main(): i64 { return helper(); }\nsyscall(60, main());\n' > src/main.cyr
 printf 'var a = helper();\n' > tests/t.tcyr
-timeout 60 "$CY" coverage --min 100 > "$D/o25" 2>&1; rc25=$?
+rc25=0; timeout 60 "$CY" coverage --min 100 > "$D/o25" 2>&1 || rc25=$?
 check "20a main + a referenced helper reads 1/1 (100%)" 1 "$(grep -c 'Functions referenced: 1/1 (100%)' "$D/o25" || true)"
 check "20b …and --min 100 passes" 0 "$rc25"
 check "20c …and main is not named as a miss" 0 "$(grep -c ': main$' "$D/o25" || true)"
@@ -423,7 +423,7 @@ check "20d mainx and domain are still counted (1/3)" 1 "$(grep -c 'Functions ref
 check "20e …and named as misses" 2 "$(grep -cE '^  src/main.cyr: (mainx|domain)$' "$D/o26" || true)"
 # A src/ whose only public fn is main has nothing to measure — the existing error, not 100%.
 printf 'fn main(): i64 { return 0; }\nsyscall(60, main());\n' > src/main.cyr
-timeout 60 "$CY" coverage > "$D/o27" 2>&1; rc27=$?
+rc27=0; timeout 60 "$CY" coverage > "$D/o27" 2>&1 || rc27=$?
 check "20f only main: 'no public functions found', exit 1" "1 1" "$(grep -c 'no public functions found' "$D/o27") $rc27"
 
 cd "$ROOT" || exit 2

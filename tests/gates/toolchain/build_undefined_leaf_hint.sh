@@ -73,5 +73,23 @@ rc=0; OD=$(build "$D") || rc=$?
 [ "$rc" -eq 0 ] || fail "axis 4: the build with chrono declared failed (rc $rc): $(echo "$OD" | tail -4)"
 echo "$OD" | grep -q "^hint:" && fail "axis 4: a successful build printed a hint"
 
-echo "PASS: build_undefined_leaf_hint (a failed build names the stdlib leaf for each undefined name, dispatcher not peer, no advice for unknown names, silent on success)"
+# axis 5 (6.7.19): in the cyrius SOURCE repo ([package] name = "cyrius") the hint attributes
+# against the tree's own lib/ — what that build compiles (./build/cycc and ./lib win there) — not
+# the pinned store's snapshot. Mid-release the two differ: the store's named sankoch for the
+# ERR_CHECKSUM_MISMATCH the tree's sankoch 2.10.1 had renamed. So a name only the tree's lib/
+# defines is credited to its leaf, and a name only the store defines (chrono's clock_now_ns,
+# absent from this lib/) gets no advice. RED against the pre-6.7.19 CLI (it named chrono, and
+# nothing for the tree's name). CHANGELOG [6.7.19]
+E="$W/srcrepo"; mkdir -p "$E/src" "$E/lib"
+printf '[package]\nname = "cyrius"\nversion = "0.1.0"\ncyrius = "%s"\n\n[build]\nentry = "src/main.cyr"\noutput = "build/hp"\n\n[deps]\nstdlib = ["string"]\n' "$VER" > "$E/cyrius.cyml"
+cp "$ROOT/lib/string.cyr" "$E/lib/string.cyr"
+printf 'fn zz_tree_only_fn(): i64 { return 7; }\n' > "$E/lib/zz_tree_only.cyr"
+printf 'fn main(): i64 { return zz_tree_only_fn() + clock_now_ns(); }\nvar r = main();\nsyscall(60, r);\n' > "$E/src/main.cyr"
+rc=0; OE=$(build "$E") || rc=$?
+[ "$rc" -ne 0 ] || fail "axis 5 premise: the source-repo build succeeded"
+echo "$OE" | grep -q "^hint: 'zz_tree_only_fn' is defined by stdlib leaf 'zz_tree_only' " \
+    || fail "axis 5: in the source repo the tree's own lib/ leaf was not named: $(echo "$OE" | grep -i 'hint\|undefined' | head -4)"
+echo "$OE" | grep -q "^hint: 'clock_now_ns'" && fail "axis 5: in the source repo a name only the pinned store defines got advice: $(echo "$OE" | grep '^hint:')"
+
+echo "PASS: build_undefined_leaf_hint (a failed build names the stdlib leaf for each undefined name, dispatcher not peer, no advice for unknown names, silent on success; the source repo's own lib/ is the one it names)"
 exit 0

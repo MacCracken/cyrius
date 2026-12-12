@@ -13,10 +13,12 @@ include "src/frontend/lex/attr.cyr"    # LEXATTRWORD — the lexer's own `#` att
 
 var _warnings = 0;
 var _errors = 0;
-# Max file size cyrlint reads in one pass (1028KB); mirrors cyrfmt's _MAX_FILE.
-# A file that hits the ceiling is flagged fail-loud rather than linted on a
-# silently-truncated buffer. See CHANGELOG [6.2.20].
-var _MAX_FILE = 1052672;
+# The CEILING on one source file (64 MiB; cyrfmt's _MAX_FILE holds the same number), not a
+# buffer size: each file is read WHOLE into _lint_rb's buffer, which grows to the largest file
+# seen. A file past it is refused by name (-EFBIG), never linted on a truncated buffer. Until
+# 6.7.19 this was a fixed 1028 KB read buffer (6.2.20), which refused every vendored fold
+# bundle past it. CHANGELOG [6.7.19]
+var _MAX_FILE = 67108864;
 
 fn warn(line, msg): i64 {
     syscall(1, 2, "  warn line ", 12);
@@ -94,8 +96,8 @@ var _strict_deferrals = 0;
 # so main() cannot tell rc==1 "one warning" from rc==1 "could not read the file". Without
 # it the multi-file + --exit-with-count combination exited 0 on a missing file.
 var _lint_hard = 0;
-var _lint_buf = 0;    # the one file buffer, reused across files (see _lint_one)
-var _lint_buf_hi = 0; # high-water mark of bytes ever read into _lint_buf
+var _lint_rb[2];      # { ptr, cap } of the one file buffer, reused across files, grown to the largest (see _lint_one)
+var _lint_buf_hi = 0; # high-water mark of bytes ever read into _lint_rb's buffer
 
 # Bounded substring search within a line [start,end). Line buffers aren't
 # NUL-terminated, so strstr() can't be used directly.
@@ -2842,14 +2844,19 @@ fn _lint_one(path, strict, exit_with_count): i64 {
     # single process, and an alloc per file grew RSS ~0.73 MB per file (197 files
     # peaked at 143 MB) — nothing is ever freed. The read overwrites it in full and
     # `n` bounds every reader, so reuse cannot leak one file into the next.
-    if (_lint_buf == 0) { _lint_buf = alloc(_MAX_FILE); }
-    if (_lint_buf == 0) {
+    # 6.7.19: the file is read WHOLE (the buffer grows to it; see _MAX_FILE). CHANGELOG [6.7.19]
+    var n = file_read_whole_into(&_lint_rb, path, _MAX_FILE);
+    if (n == 0 - 27) {
+        println("cyrlint: file too large to lint (>64MB) — raise _MAX_FILE");
+        _lint_hard = 1;
+        return 1;
+    }
+    if (n == 0 - 12) {
         sys_write(STDERR_FD, "cyrlint: out of memory\n", 23);
         _lint_hard = 1;
         return 1;
     }
-    var buf = _lint_buf;
-    var n = file_read_all(path, buf, _MAX_FILE);
+    var buf = load64(&_lint_rb);
     # ⛔ 6.6.10 — `n <= 0` REFUSED AN EMPTY FILE (rc 1, no trailer), so `cyrius lint` and the
     # audit walker failed a valid empty module. file_read_all returns 0 for "opened, zero
     # bytes" and a NEGATIVE errno for a failed open/read (6.6.6); only the latter is an error.
@@ -2861,13 +2868,6 @@ fn _lint_one(path, strict, exit_with_count): i64 {
         sys_write(STDERR_FD, " (error ", 8);
         fmt_int_fd(STDERR_FD, 0 - n);
         sys_write(STDERR_FD, ")\n", 2);
-        _lint_hard = 1;
-        return 1;
-    }
-    # Fail loud on a truncated read (see cyrfmt _MAX_FILE rationale).
-    if (n >= _MAX_FILE) {
-        println("cyrlint: file too large to lint (>1028KB) — raise _MAX_FILE");
-        _lint_buf_hi = _MAX_FILE;
         _lint_hard = 1;
         return 1;
     }
