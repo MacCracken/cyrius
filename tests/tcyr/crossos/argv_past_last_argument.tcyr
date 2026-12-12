@@ -1,0 +1,151 @@
+# argv_past_last_argument.tcyr — 6.7.19
+#
+# argv(n) answers 0 when n is negative or not below argc(), on every target. lib/args.cyr's Linux
+# arm and lib/args_win.cyr took argument n to start after the nth NUL of the joined blob, so the NUL
+# ending the LAST argument started argument argc(): argv(argc()) answered a pointer one past the blob
+# (an empty string) while argv(argc() + 1) answered 0, and macOS, agnos and cx answer 0 for both.
+# A `while (argv(i) != 0)` walk saw one argument more on Linux and Windows, and an empty blob (argc()
+# 0) still answered argv(0). Met while giving lib/args.cyr its cx arm (6.7.19's a8). CHANGELOG [6.7.19]
+#
+# THE ROWS
+#   P1  in process: argv(argc()) and argv(argc() + 1) are 0, argv(-1) is 0, argv(argc() - 1) is an
+#       argument (every target; on cx argc() is 0, so the last row is not cx's)
+#   P2  this test run again as a copy with the arguments `one two`: argc() is 3, argv(1) / argv(2) are
+#       `one` / `two`, argv(3) is 0 — exit 0, or the step that failed (3 the count, 4 an argument,
+#       5 argv(argc()) not 0)
+#   P3  (POSIX) the copy with `one` and an EMPTY last argument: argc() is 3, argv(2) is "" (a real
+#       argument, not 0), argv(3) is 0 — the blob ends in two NULs. Windows joins a spawn's
+#       arguments with spaces, so an empty one does not reach the child there.
+#   P4  the control: the copy with only `one` exits 3 (its checks can fail)
+#   B1-B4  (Linux and Windows: the arms with a blob) argc() / argv(n) over hand-made blobs — empty
+#       (argc() 0, argv(0) 0), `p\0`, `p\0\0` (an empty last argument), and `p\0a` with no final NUL
+#       (a rewritten /proc/self/cmdline): argv answers exactly the argc() arguments argc() counts
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+
+# The copy (P2 / P3 / P4): the phase names what it was given — `1` one two, `2` one and "".
+fn _apl_copy(ph): i64 {
+    if (argc() != 3) { return 3; }
+    if (streq(argv(1), "one") == 0) { return 4; }
+    if (load8(ph) == 50) {
+        var e = argv(2);
+        if (e == 0) { return 4; }
+        if (load8(e) != 0) { return 4; }
+    } else {
+        if (streq(argv(2), "two") == 0) { return 4; }
+    }
+    if (argv(3) != 0) { return 5; }
+    if (argv(4) != 0) { return 5; }
+    return 0;
+}
+
+# This test run again as a copy with `a1` (and `a2` when not 0) after argv(0), CY_APL_PHASE=`ph`
+# its whole environment; its exit.
+fn _apl_run(ph, a1, a2): i64 {
+    var av = vec_new();
+    vec_push(av, argv(0));
+    vec_push(av, a1);
+    if (a2 != 0) { vec_push(av, a2); }
+    var env = vec_new();
+    vec_push(env, ph);
+    return exec_env(av, env);
+}
+
+# The blob argc() / argv(n) read, on the arms that keep one (Linux, Windows): its base and length
+# read and set, so B1-B4 can hand them a blob. Elsewhere (macOS, agnos and cx read no blob) there is
+# none, and B1-B4 do not run.
+#ifdef CYRIUS_TARGET_LINUX
+fn _apl_has_blob(): i64 { return 1; }
+fn _apl_base(): i64 { return _args_base; }
+fn _apl_len(): i64 { return _args_len; }
+fn _apl_set(b, n): i64 {
+    _args_base = b;
+    _args_len = n;
+    return 0;
+}
+#endif
+#ifdef CYRIUS_TARGET_WIN
+fn _apl_has_blob(): i64 { return 1; }
+fn _apl_base(): i64 { return _args_base; }
+fn _apl_len(): i64 { return _args_len; }
+fn _apl_set(b, n): i64 {
+    _args_base = b;
+    _args_len = n;
+    return 0;
+}
+#endif
+#ifndef CYRIUS_TARGET_LINUX
+#ifndef CYRIUS_TARGET_WIN
+fn _apl_has_blob(): i64 { return 0; }
+fn _apl_base(): i64 { return 0; }
+fn _apl_len(): i64 { return 0; }
+fn _apl_set(b, n): i64 { return 0; }
+#endif
+#endif
+
+# B1-B4: argc() and argv(n) over hand-made blobs; the real one restored after.
+var _apl_blob: i64[4];
+fn _apl_blob_rows(): i64 {
+    if (_apl_has_blob() == 0) { return 0; }
+    var keep_b = _apl_base();
+    var keep_n = _apl_len();
+    var b = &_apl_blob;
+    test_group("B1-B4: argv answers exactly the arguments argc() counts, over hand-made blobs");
+    _apl_set(b, 0);
+    assert_eq(argc(), 0, "B1 an empty blob: argc() is 0");
+    assert_eq(argv(0), 0, "B1 an empty blob: argv(0) is 0 (it was the blob)");
+    store8(b, 112);
+    store8(b + 1, 0);
+    store8(b + 2, 0);
+    _apl_set(b, 2);
+    assert_eq(argc(), 1, "B2 `p\\0`: argc() is 1");
+    assert_eq(argv(0), b, "B2 argv(0) is the blob");
+    assert_eq(argv(1), 0, "B2 argv(1) is 0 (it was the byte past the blob)");
+    _apl_set(b, 3);
+    assert_eq(argc(), 2, "B3 `p\\0\\0`: argc() is 2");
+    assert_eq(argv(1), b + 2, "B3 argv(1) is the empty last argument");
+    assert_eq(argv(2), 0, "B3 argv(2) is 0");
+    store8(b + 2, 97);
+    assert_eq(argc(), 1, "B4 `p\\0a` (no final NUL): argc() is 1");
+    assert_eq(argv(1), 0, "B4 argv(1) is 0: the unterminated tail is not an argument argc() counts");
+    _apl_set(keep_b, keep_n);
+    return 0;
+}
+
+fn _apl_rows(): i64 {
+    test_group("P1: past the last argument, argv is 0");
+    var n = argc();
+    assert_eq(argv(n), 0, "P1 argv(argc()) is 0");
+    assert_eq(argv(n + 1), 0, "P1 argv(argc() + 1) is 0");
+    assert_eq(argv(0 - 1), 0, "P1 argv(-1) is 0");
+    #ifndef CYRIUS_TARGET_CX
+    assert_neq(argv(n - 1), 0, "P1 argv(argc() - 1) is the last argument");
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    #ifndef CYRIUS_TARGET_AGNOS
+    test_group("P2-P4: a copy with known arguments");
+    assert_eq(_apl_run("CY_APL_PHASE=1", "one", "two"), 0, "P2 the copy's `one two`: argc() 3, argv(3) 0");
+    #ifndef CYRIUS_TARGET_WIN
+    assert_eq(_apl_run("CY_APL_PHASE=2", "one", ""), 0, "P3 an empty last argument is \"\", and argv(3) is 0");
+    #endif
+    assert_eq(_apl_run("CY_APL_PHASE=1", "one", 0), 3, "P4 control: the copy with only `one` exits 3");
+    #endif
+    #endif
+    _apl_blob_rows();
+    return 0;
+}
+
+alloc_init();
+args_init();
+var _apl_ph = getenv("CY_APL_PHASE");
+if (_apl_ph != 0) { sys_exit(_apl_copy(_apl_ph)); }
+_apl_rows();
+var r = assert_summary();

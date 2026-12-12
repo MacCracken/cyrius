@@ -222,19 +222,24 @@ fn argc() {
     return count;
 }
 
-# Return pointer to the nth command-line argument string
+# Return a pointer to the nth command-line argument (NUL-terminated), or 0 when n is negative or
+# not below argc() — the answer on every target. An argument is answered only once its own NUL is
+# found: argument n was taken to start after the nth NUL, so the NUL ending the last argument
+# started argument argc(), and argv(argc()) was a pointer one past the blob (an empty string).
+# CHANGELOG [6.7.19]
 fn argv(n) {
-    # Return pointer to nth null-terminated string
     var base = _args_base;
     if (base == 0) { return 0; }
+    if (n < 0) { return 0; }
     var blen = _args_len;
     var count: i64 = 0;
+    var start: i64 = 0;
     var i: i64 = 0;
-    if (n == 0) { return base; }
     while (i < blen) {
         if (load8(base + i) == 0) {
+            if (count == n) { return base + start; }
             count = count + 1;
-            if (count == n) { return base + i + 1; }
+            start = i + 1;
         }
         i = i + 1;
     }
