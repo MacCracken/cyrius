@@ -29,6 +29,11 @@
 #   P2  the same for F1: exit 3 (the case's own code) and no FAIL line — in-process, the failing
 #       case ends the run unnamed (the documented fallback)
 #   K1  FZ_CASE=5 on cx runs case 5 alone in-process: `probe: case 5 seed 387317420`, exit 3
+#   R1  a record that cannot be read back whole names nothing: on cx, case 5 cuts the record file
+#       to 4 bytes (sys_ftruncate on the driver's _fz_rec, the fd parent and child share) and exits
+#       3 — the parent's read answers 4, and it prints `short: the forked child's record could not
+#       be read back` and exits 1 (the read's result was dropped before, so a short or failed read
+#       named whatever the page held as the failing case)
 #   A1  every fuzz/ harness that includes the driver (a recursive find, floor 4) compiles for agnos
 #       (CYRIUS_TARGET_AGNOS=1): its waitpid takes the pid alone and answers the status, and the
 #       driver called the POSIX three-argument form — "'sys_waitpid' expects 1 argument, got 3"
@@ -44,6 +49,9 @@
 #      -1, rc 1)
 #   M5 _fz_wait's agnos arm removed (the POSIX wait on every target) -> RED 1: A1 (4 of 4 harnesses
 #      "'sys_waitpid' expects 1 argument, got 3")
+#   M6 (6.7.19 review) the read-back unchecked again (116741056's `xlseek(..); file_read(..);`) ->
+#      RED 1: R1 (`short: FAIL case -4294967291 … FZ_CASE=-4294967291`: the 4 bytes read over the
+#      parent's -1, a case number nobody ran)
 #
 # UNDER bash -eo pipefail (GitHub's `run:` shell) every failure path reaches its FAIL verdict: the
 # cx compiler's and cxvm's builds are `|| true` (their `[ -s ]` check names a refusal), the D2 copy's
@@ -61,7 +69,7 @@ CC=$(_abs "${CYCC:-$ROOT/build/cycc}")
 CYCC_CX=$(_abs "${CYCC_CX:-}")
 CXVM=$(_abs "${CXVM:-}")
 G=fuzz_driver_record_without_shared_page
-WANT=10
+WANT=11
 [ -x "$CC" ] || { echo "SKIP: $G — no compiler at $CC (exit 77: a SKIP, not a PASS)"; exit 77; }
 command -v timeout >/dev/null 2>&1 || { echo "SKIP: $G — no timeout(1) (exit 77: a SKIP, not a PASS)"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -133,6 +141,16 @@ var _ec = fz_run("fault", 10, &_c);
 sys_exit(_ec);
 EOF
 } > "$T/fault.cyr"
+{ head_src; cat <<'EOF'
+fn _c(k) {
+    fz_mix(fz_below(1000));
+    if (k == 5) { sys_ftruncate(_fz_rec, 4); sys_exit(3); }
+    return 0;
+}
+var _ec = fz_run("short", 10, &_c);
+sys_exit(_ec);
+EOF
+} > "$T/short.cyr"
 sed 's/fz_run("memmove fuzz", 20000,/fz_run("memmove fuzz", 300,/' fuzz/string_memmove.fcyr > "$T/mm.cyr" || true
 
 # build LEG NAME — compile $T/NAME.cyr for LEG (native / cx) into $T/NAME.<leg>; 1 when it did not build.
@@ -164,6 +182,7 @@ for n in dig exit fault mm; do
         build $leg $n || { bad "$n.cyr does not build for $leg: $(sed -n 1,2p "$T/$n.$leg.err" | tr '\n' ' ')"; }
     done
 done
+build cx short || bad "short.cyr does not build for cx: $(sed -n 1,2p "$T/short.cx.err" | tr '\n' ' ')"
 grep -q 'fz_run("memmove fuzz", 300,' "$T/mm.cyr" || bad "D2: fuzz/string_memmove.fcyr's fz_run line was not found (the count edit matched nothing)"
 
 echo "D1/D2 — the digest reaches the parent:"
@@ -204,6 +223,11 @@ if [ "$RC" = 3 ] && [ -z "$OUT" ]; then ok "P2: exit 3, no FAIL line"; else bad 
 echo "K1 — FZ_CASE runs one case in-process:"
 RC=0; OUT=$(cd "$T" && FZ_CASE=5 timeout 120 "$VM" < exit.cx 2> "$T/run.err") || RC=$?
 if [ "$RC" = 3 ] && [ "$OUT" = "probe: case 5 seed 387317420" ]; then ok "K1: '$OUT', exit 3"; else bad "K1: rc $RC '$OUT'"; fi
+
+echo "R1 — a record that cannot be read back names nothing:"
+W2="short: the forked child's record could not be read back"
+run cx short
+if [ "$RC" = 1 ] && [ "$OUT" = "$W2" ] && [ -z "$LEFT" ]; then ok "R1 cx: '$OUT', exit 1"; else bad "R1 cx: rc $RC '$OUT' (want exit 1 and '$W2'; TMPDIR left: '$LEFT')"; fi
 
 echo "A1 — the harnesses compile for agnos:"
 AF=0; AN=0; AW=""

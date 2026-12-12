@@ -20,6 +20,8 @@
 #     poison trap exit 86) prints `<name>: FAIL case <k> seed <s> (exit <e>)`
 #     and answers 1. `FZ_CASE=<k>` runs that one case in-process, so the
 #     fault reproduces in front of a debugger;
+#   - when the record file cannot be read back whole, prints `<name>: the
+#     forked child's record could not be read back` and answers 1;
 #   - otherwise prints `<name>: <n> cases, digest <d>` and answers 0. The
 #     digest is what `cyrius fuzz --poison=ab` compares: an over-read that
 #     changes an answer makes the two legs print different digests;
@@ -268,7 +270,8 @@ fn _fz_say(name, what) {
 }
 
 # Run cases 0..n-1 of the case fn `fp` (the header says how): 0 when every case returned and the
-# digest line was printed, 1 when one failed and was named.
+# digest line was printed, 1 when one failed and was named, or when the forked child's record
+# could not be read back (it says so, and names no case).
 fn fz_run(name, n, fp) {
     var only = getenv("FZ_CASE");
     if (only != 0) {
@@ -308,10 +311,16 @@ fn fz_run(name, n, fp) {
         _fz_all(n, fp);
     } else {
         var status = _fz_wait(pid);
+        # A record that cannot be read back whole names nothing: the page holds the parent's pre-fork
+        # values (case -1, digest 0), or part of the record over them, never the run's. CHANGELOG [6.7.19]
         if (_fz_rec >= 0) {
-            xlseek(_fz_rec, 0, 0);
-            file_read(_fz_rec, _fz_shared, 16);
+            var got = 0 - 1;
+            if (xlseek(_fz_rec, 0, 0) == 0) { got = file_read(_fz_rec, _fz_shared, 16); }
             _fz_rec_close();
+            if (got != 16) {
+                _fz_say(name, ": the forked child's record could not be read back\n");
+                return 1;
+            }
         }
         if (status != 0) {
             var k = load64(_fz_shared);
