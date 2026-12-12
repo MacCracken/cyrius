@@ -29,8 +29,8 @@
 #           tests/tcyr/crossos/env_value_round_trip.tcyr's PE build reports 0 failed, at least 60
 #           rows — values through exec_env, exec_env_str, async_spawn_process and async_run_process,
 #           the reader's conversion, the writers' blocks, values SetEnvironmentVariableW holds.
-#   axis 6  under wine: cycc.exe honours a CJK CYRIUS_LIB_OVERLAY (`ov日`) — `include "lib/q.cyr"`
-#           opens `ov日/q.cyr` and the program it builds exits 42.
+#   axis 6  under wine: cycc.exe honours a CJK CYRIUS_LIB_OVERLAY (`ov日`) —
+#           `include "lib/evqov.cyr"` opens `ov日/evqov.cyr` and the program it builds exits 42.
 #   axis 7  under wine: cyrius.exe, its CYRIUS_HOME a CJK directory, runs `cyrius test` on a unit in a
 #           Cyrillic + CJK project directory; the unit reads CYRIUS_TEST_DIR (the CLI's
 #           `_win_setenv`) as that path's UTF-8 and opens CYRIUS_TEST_FILE (exit 0).
