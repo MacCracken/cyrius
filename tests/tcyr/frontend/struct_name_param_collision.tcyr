@@ -31,6 +31,10 @@ include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/assert.cyr"
+# The derive's codecs call str_* and bayan_json_*: their definers are included, so the file builds
+# on cx, which refuses an undefined call even in a dead fn (x86 tolerated it). CHANGELOG [6.7.19]
+include "lib/str.cyr"
+include "lib/bayan.cyr"
 
 # Define a fn with a parameter whose name matches a struct defined
 # later in the source. This is the exact agnosys-1.1.12 shape: an

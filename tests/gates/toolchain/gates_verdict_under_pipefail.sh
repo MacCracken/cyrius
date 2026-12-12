@@ -124,8 +124,9 @@
 #     `grep -c` / `grep -w … | awk` and the RED path's `grep … | sed` stopped a failing run the same
 #     way. Each is `rc=0; … || rc=$?` / `|| true` / a file read where it lies now.
 #   * thread_join_single_load.sh, fmt_continuation_contract.sh, dead_static_hint_every_backend.sh,
-#     truncated_input_terminates.sh, simd_param_inline.sh (6.7.19, the wave-2 re-measure of the merged
-#     tree) — `grep -cE … a b | awk` over two files with no match (the PASSING case, rc 1 at axis 5);
+#     truncated_input_terminates.sh (6.7.19, the wave-2 re-measure of the merged tree; it met
+#     simd_param_inline.sh too, the bullet above) — `grep -cE … a b | awk` over two files with no match
+#     (the PASSING case, rc 1 at axis 5);
 #     `sec=$( ( cyrius audit ) | awk …)` over an audit that fails by design (rc 1 at axis 5); a compile
 #     helper whose refused fixture's exit 1 was its status (rc 1, NO output); `"$T/ok.bin"; got=$?` on
 #     probes that exit 42 / 10 / 200 (rc 42 at axis 2); axis 5's refused builds `…; rc=$?` and a
@@ -143,7 +144,8 @@
 #   * fmt_continuation_contract.sh (6.7.19, met running the polish lane's gates) — axis 5's `sec=$(audit_fmt …)`
 #     piped `cyrius audit` into awk: audit exits 1 when any stage fails (by design on these scratch projects),
 #     pipefail made that the assignment's status, and the gate stopped at its first shape with no verdict (rc 1,
-#     the same at the lane base 5732d8515). `{ ( … audit ) || true; } | awk` now.
+#     the same at the lane base 5732d8515). The text in the tree is the bullet above's (the audit written to
+#     a file, awk reading it); this lane's `{ ( … audit ) || true; } | awk`, the same fix, gave way at the merge.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,

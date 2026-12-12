@@ -38,7 +38,7 @@
 # MUTATION LEDGER (2026-12-11; a scratch copy of the tree with the one change, its 2-stage cycc as CYCC):
 #   the integration head's compiler (78eb34daa, before the jumpcap unit)  -> RED 52: every row on every leg refused by
 #                                                                            the LASE error (its Vec<i64> / Vec<f64>
-#                                                                            stop at 241, the rest at 6.7.19's counts)
+#                                                                            stop at 242, the rest at 6.7.19's counts)
 #   the scanner's key dispatch back to the `if` / `elif` chain of name    -> RED 52: the chain alone is four targets a
 #   compares (`_kl == n && memeq(..)`), the arms still helper calls          field, 1024 at 256 fields
 #   `_cy_json_key` answering the next field's index                        -> RED 39: every run leg exits 3 (the scanner's

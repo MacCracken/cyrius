@@ -1576,8 +1576,9 @@ fn _win_line_oom(): i64 {
 
 # A writable UTF-16LE command line (CreateProcessW may write into it) holding the `n` cstrs of the
 # argv array `av`, each ONE argument to the child, space-separated and NUL-terminated. 0 after a
-# NAMED refusal — an element 0 holding a `"`, a line past Windows' 32,767 characters (the NUL
-# included), which CreateProcessW refuses anyway, or a heap that cannot hold the line
+# NAMED refusal — an element 0 holding a `"`, a line past Windows' documented 32,767 characters
+# (the NUL included; wine ran a 40,000-character line, real Windows is documented to refuse it),
+# or a heap that cannot hold the line
 # (`_win_line_oom`): every caller then reports a failed spawn.
 fn _win_argv_wline(av, n): i64 {
     var total = 1;
