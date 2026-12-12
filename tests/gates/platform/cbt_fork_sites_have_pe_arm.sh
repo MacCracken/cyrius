@@ -628,7 +628,8 @@ check "  ⭐ ANTI-VACUOUS: without the floor, two EMPTY files read as identical"
 # 6.7.19: the argv command line is one shared builder, lib/syscalls_windows.cyr's `_win_argv_wline`
 # (cbt's `_win_cmdline` and lib/process_win.cyr's `_win_wcmdline3` / `_win_wcmdline_vec` hand it an
 # argv), sized by its exact measure `_win_arg_wlen`, and the environment block appends with
-# `_w_append_bytes`: both are scanned, so the floor still counts every builder.
+# `_w_append_cstr` too (its byte-per-unit `_w_append_bytes` is gone: 6.7.19's a13): both are
+# scanned, so the floor still counts every builder.
 echo "axis 6 — ⭐ every UTF-16 command line is sized from its inputs:"
 cat > "$T/bld.awk" <<'AWK'
 function flush() {
@@ -647,7 +648,7 @@ function flush() {
 /wbuf[ \t]*=[ \t]*alloc\(/ || /wbuf[ \t]*=[ \t]*_w_cmdbuf\(/ {
     alloc = $0; sub(/^[ \t]*/, "", alloc)
 }
-/_w_append_cstr\(wbuf/ || /_w_append_bytes\(wbuf/ || /_win_arg_put\(wbuf/ { builder = 1 }
+/_w_append_cstr\(wbuf/ || /_win_arg_put\(wbuf/ { builder = 1 }
 /^}/ { flush() }
 END { flush() }
 AWK

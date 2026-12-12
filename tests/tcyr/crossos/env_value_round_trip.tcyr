@@ -1,0 +1,387 @@
+# env_value_round_trip.tcyr — CROSS-HOST, 6.7.19: a value a parent sets for a child is the value the
+# child's `getenv` answers, on every target.
+#
+# ⛔ WHY. Two Windows defects, one reader:
+#   * getenv's PE arm (lib/io.cyr) read into a fixed 4,096-byte buffer and took the characters the
+#     call WROTE as the length: 0 for a set and empty variable, which it answered as "not set", and a
+#     value of 4,096 bytes or more refused as unset too
+#     (issues/2026-12-09-pe-getenv-reads-an-empty-value-as-unset.md, filed by bhava's port). Linux
+#     answers "" and the whole value. `_getenv_win` now asks the size first (0 only for a name that is
+#     not set) and reads into a buffer of that size.
+#   * a non-ASCII value did not round-trip (6.7.19's a13): the block `exec_env` / `exec_env_str` /
+#     `async_spawn_process` hand the child zero-extended every byte (`é` arrived as `Ã©`), and getenv
+#     read through GetEnvironmentVariableA, which answers in the ANSI code page, where a character with
+#     no form there is lost — `café 日` (10 bytes) arrived as 9. The writers now put each well-formed
+#     UTF-8 sequence as its character (a surrogate pair past U+FFFF) and any other byte as its Latin-1
+#     unit, as the command line has since a12; getenv asks GetEnvironmentVariableW (0xF050) and gives
+#     the value back as UTF-8, a lone surrogate as its 3-byte form. So a well-formed value comes back
+#     byte for byte, and a byte that begins no UTF-8 sequence comes back as its Latin-1 character's
+#     UTF-8 (0x97 as C2 97): the decided form (a13), not the byte, on Windows alone.
+# On Linux and macOS this file is the PREMISE (the kernel hands the child the bytes); wine and cass
+# are the legs that test the Windows writers and reader.
+#
+# THE MECHANISM: the test spawns ITSELF. A child is told which case it is by a marker argument,
+# `--envq=<k>`; it reads the case's name (`EVQ_V`, or a non-ASCII one) and exits 77 when the value is
+# the case's (`_evq_want`, the same list in parent and child), 31 when getenv answered "not set" for a
+# value, 32 a value of another length, 33 the same length but other bytes, 34 a value for a name that
+# was not set. 77 is no code a failed spawn gives (-1 on Windows, 127 an exec failure). The parent
+# hands each child an environment holding the case's entry (none for the unset case) and `EVQ_PAD=1`.
+#
+# ROWS
+#   E   exec_env, one child per case: an empty value; values of 4,095, 4,096 and 20,000 bytes; a name
+#       that is not set; `café 日` (the filed value); `plain`; a 4-byte character (a surrogate pair);
+#       a lone 0x97; a surrogate's UTF-8 form (ED A0 80, ill-formed); a sequence cut at the end; a
+#       non-ASCII NAME.
+#   S   exec_env_str (Str argv and environment), every case.
+#   A   async_spawn_process + task_join, and async_run_process, every case (lib/async_win.cyr's own
+#       block writer on Windows).
+#   U   (every target) a name that is not set reads as 0 in this process too.
+#   W1  (Windows) `_win_u8_from_wide`, the reader's conversion: a pair, a lone high / low surrogate, a
+#       high before a non-surrogate, U+0097, U+FFFF, nothing.
+#   W2  (Windows) the two block writers' bytes: `_win_wenvblock_vec` (cstr and Str) and
+#       `_asw_wenvblock` write `K=é日😀` / `B=<0x97>` as UTF-16 characters, double-NUL-terminated.
+#   W3  (Windows) values Windows holds, set in this process by SetEnvironmentVariableW: a lone
+#       surrogate reads as its 3-byte form, an empty value as "", `日本` as its UTF-8.
+#
+# MEASURED (6.7.19): 49 / 49 on x86_64 Linux, pi, ecb and ach (the premise legs); 68 / 68 under wine
+# (LANG=C.UTF-8) and on cass (Windows 11); cxvm 1 / 1 (U). Before the fixes 36 of the 49 shared rows
+# failed under wine and on cass (the empty, 4,096- and 20,000-byte values: child exit 31; every
+# non-ASCII case: 31-33); after the size fix alone, 24 under wine (the non-ASCII cases).
+# MUTATION: the byte-widened block writers restored (each byte one unit) -> RED, 15 failed under wine
+# and on cass (the non-ASCII child rows of E / S / A — café 日, the 4-byte character, the non-ASCII
+# name — and W2). The lone-byte cases stay green under it: a byte-widened byte IS its Latin-1 unit.
+# qemu-aarch64 cannot run it: a child it execve's is an aarch64 binary the host cannot run without
+# binfmt (tool_spawn_roundtrip.tcyr fails the same way there) — pi is the leg. cx and agnos spawn
+# nothing: U alone.
+# CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/tagged.cyr"
+include "lib/chrono.cyr"
+include "lib/process.cyr"
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+include "lib/async.cyr"
+#endif
+#endif
+
+var EVQ_OK = 77;
+var EVQ_NCASES = 12;
+
+# `n` bytes of `x`, NUL-terminated.
+fn _evq_run_of_x(n): i64 {
+    var s = alloc(n + 1);
+    var i = 0;
+    while (i < n) { store8(s + i, 120); i = i + 1; }
+    store8(s + n, 0);
+    return s;
+}
+
+# The name case `k` sets: `EVQ_V`, or a non-ASCII one for case 11.
+fn _evq_name(k): i64 {
+    if (k == 11) { return "EVQ_é日"; }
+    return "EVQ_V";
+}
+
+# The value case `k` sets, or 0 for the case that leaves the name unset.
+fn _evq_sent(k): i64 {
+    if (k == 0) { return ""; }
+    if (k == 1) { return _evq_run_of_x(4095); }
+    if (k == 2) { return _evq_run_of_x(4096); }
+    if (k == 3) { return _evq_run_of_x(20000); }
+    if (k == 5) { return "café 日"; }
+    if (k == 6) { return "plain"; }
+    if (k == 7) { return "x\u{1F600}y"; }
+    if (k == 8) { return "\x97"; }
+    if (k == 9) { return "\xED\xA0\x80"; }
+    if (k == 10) { return "caf\xC3"; }
+    if (k == 11) { return "n"; }
+    return 0;
+}
+
+# The value the child must read for case `k` (0: not set). The value sent, but on Windows for a byte
+# that begins no well-formed UTF-8 sequence: it is written as its Latin-1 character and read back as
+# that character's UTF-8 (6.7.19's a13).
+fn _evq_want(k): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    if (k == 8) { return "\xC2\x97"; }
+    if (k == 9) { return "\xC3\xAD\xC2\xA0\xC2\x80"; }
+    if (k == 10) { return "caf\xC3\x83"; }
+    #endif
+    return _evq_sent(k);
+}
+
+# What case `k` is, for a row's message.
+fn _evq_label(k): i64 {
+    if (k == 0) { return "a set and empty value reads as \"\", not as unset"; }
+    if (k == 1) { return "a 4,095-byte value reads whole"; }
+    if (k == 2) { return "a 4,096-byte value reads whole (it was refused as unset)"; }
+    if (k == 3) { return "a 20,000-byte value reads whole"; }
+    if (k == 4) { return "a name that is not set reads as 0"; }
+    if (k == 5) { return "café 日 (2- and 3-byte UTF-8) reads byte for byte"; }
+    if (k == 6) { return "an ASCII value reads byte for byte"; }
+    if (k == 7) { return "a 4-byte character (a surrogate pair) reads byte for byte"; }
+    if (k == 8) { return "a lone 0x97 reads as itself (Windows: its Latin-1 character, C2 97)"; }
+    if (k == 9) { return "a surrogate's UTF-8 form ED A0 80 (Windows: three Latin-1 characters)"; }
+    if (k == 10) { return "a sequence cut at the end (Windows: C3 as its Latin-1 character)"; }
+    return "a non-ASCII NAME is found";
+}
+
+# The decimal number at `p` (digits only).
+fn _evq_dec(p): i64 {
+    var v = 0;
+    var i = 0;
+    while (load8(p + i) >= 48 && load8(p + i) <= 57) {
+        v = v * 10 + load8(p + i) - 48;
+        i = i + 1;
+    }
+    return v;
+}
+
+# `a` + `b` as one cstr.
+fn _evq_cat(a, b): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, a);
+    str_builder_add_cstr(sb, b);
+    return str_data(str_builder_build(sb));
+}
+
+# `a` + the decimal `k` as one cstr.
+fn _evq_catn(a, k): i64 {
+    return _evq_cat(a, str_data(str_from_int(k)));
+}
+
+# The child: compare the case's variable with its value.
+fn _evq_child(): i64 {
+    var m = argv(1);
+    var pre = "--envq=";
+    var i = 0;
+    while (i < 7) {
+        if (load8(m + i) != load8(pre + i)) { return 30; }
+        i = i + 1;
+    }
+    var k = _evq_dec(m + 7);
+    var want = _evq_want(k);
+    var v = getenv(_evq_name(k));
+    if (want == 0) {
+        if (v != 0) { return 34; }
+        return EVQ_OK;
+    }
+    if (v == 0) { return 31; }
+    if (strlen(v) != strlen(want)) { return 32; }
+    if (memeq(v, want, strlen(want)) != 1) { return 33; }
+    return EVQ_OK;
+}
+
+# argv for case k: this program and its marker.
+fn _evq_argv(a0, k): i64 {
+    var v = vec_new();
+    vec_push(v, a0);
+    vec_push(v, _evq_catn("--envq=", k));
+    return v;
+}
+
+# The environment for case k: its `NAME=value` entry (none when the case leaves it unset) and
+# `EVQ_PAD=1`.
+fn _evq_env(k): i64 {
+    var v = vec_new();
+    var s = _evq_sent(k);
+    if (s != 0) { vec_push(v, _evq_cat(_evq_cat(_evq_name(k), "="), s)); }
+    vec_push(v, "EVQ_PAD=1");
+    return v;
+}
+
+# A vec of cstrs as a vec of Str.
+fn _evq_strs(cv): i64 {
+    var sv = vec_new();
+    var i = 0;
+    while (i < vec_len(cv)) { vec_push(sv, str_from(vec_get(cv, i))); i = i + 1; }
+    return sv;
+}
+
+# A vec of cstrs as a NULL-terminated char** (the async verbs' argv / envp).
+fn _evq_raw(cv): i64 {
+    var n = vec_len(cv);
+    var p = alloc(n * 8 + 8);
+    var i = 0;
+    while (i < n) { store64(p + i * 8, vec_get(cv, i)); i = i + 1; }
+    store64(p + n * 8, 0);
+    return p;
+}
+
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+# E: exec_env, one child per case.
+fn _evq_e(a0): i64 {
+    test_group("E: exec_env — the child reads the value it was given");
+    var k = 0;
+    while (k < EVQ_NCASES) {
+        assert_eq(exec_env(_evq_argv(a0, k), _evq_env(k)), EVQ_OK, _evq_cat("E exec_env: ", _evq_label(k)));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# S: exec_env_str, one child per case.
+fn _evq_s(a0): i64 {
+    test_group("S: exec_env_str — the child reads the value it was given");
+    var k = 0;
+    while (k < EVQ_NCASES) {
+        assert_eq(exec_env_str(_evq_strs(_evq_argv(a0, k)), _evq_strs(_evq_env(k))), EVQ_OK,
+          _evq_cat("S exec_env_str: ", _evq_label(k)));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# A: async_spawn_process + task_join, and async_run_process, one child each per case.
+fn _evq_a(a0): i64 {
+    test_group("A: async_spawn_process / async_run_process — the child reads the value it was given");
+    var rt = async_new();
+    var k = 0;
+    while (k < EVQ_NCASES) {
+        var h = async_spawn_process(rt, a0, _evq_raw(_evq_argv(a0, k)), _evq_raw(_evq_env(k)));
+        var got = 0 - 1;
+        if (h != 0) { got = task_join(rt, h); }
+        assert_eq(got, EVQ_OK, _evq_cat("A async_spawn_process: ", _evq_label(k)));
+        assert_eq(async_run_process(rt, a0, _evq_raw(_evq_argv(a0, k)), _evq_raw(_evq_env(k)), 0), EVQ_OK,
+          _evq_cat("A async_run_process: ", _evq_label(k)));
+        k = k + 1;
+    }
+    return 0;
+}
+#endif
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+# A UTF-16LE buffer of the `n` units in the i64 array `u`.
+fn _evq_w(u, n): i64 {
+    var w = alloc(n * 2 + 2);
+    var i = 0;
+    while (i < n) {
+        store8(w + i * 2, load64(u + i * 8) & 0xFF);
+        store8(w + i * 2 + 1, (load64(u + i * 8) >> 8) & 0xFF);
+        i = i + 1;
+    }
+    store8(w + n * 2, 0);
+    store8(w + n * 2 + 1, 0);
+    return w;
+}
+
+# 1 when `_win_u8_from_wide` of the `n` units in `u` is the cstr `want`.
+fn _evq_w1_is(u, n, want): i64 {
+    var got = _win_u8_from_wide(_evq_w(u, n), n);
+    if (got == 0) { return 0; }
+    if (strlen(got) != strlen(want)) { return 0; }
+    return memeq(got, want, strlen(want));
+}
+
+# W1: the reader's UTF-16 to UTF-8 conversion.
+fn _evq_w1(): i64 {
+    test_group("W1: _win_u8_from_wide gives UTF-8, a lone surrogate as its 3-byte form");
+    var u: i64[6];
+    u[0] = 0x63; u[1] = 0xE9; u[2] = 0x65E5;
+    assert_eq(_evq_w1_is(&u, 3, "cé日"), 1, "W1 1-, 2- and 3-byte characters");
+    u[0] = 0xD83D; u[1] = 0xDE00;
+    assert_eq(_evq_w1_is(&u, 2, "\u{1F600}"), 1, "W1 a surrogate pair is its 4-byte character");
+    u[0] = 0xD800;
+    assert_eq(_evq_w1_is(&u, 1, "\xED\xA0\x80"), 1, "W1 a lone high surrogate at the end is its 3-byte form");
+    u[0] = 0xDC00; u[1] = 0x41;
+    assert_eq(_evq_w1_is(&u, 2, "\xED\xB0\x80A"), 1, "W1 a lone low surrogate is its 3-byte form");
+    u[0] = 0xD800; u[1] = 0x41;
+    assert_eq(_evq_w1_is(&u, 2, "\xED\xA0\x80A"), 1, "W1 a high surrogate before a non-surrogate is its 3-byte form");
+    u[0] = 0x97; u[1] = 0xFFFF;
+    assert_eq(_evq_w1_is(&u, 2, "\xC2\x97\xEF\xBF\xBF"), 1, "W1 U+0097 and U+FFFF");
+    assert_eq(_evq_w1_is(&u, 0, ""), 1, "W1 no units: an empty string");
+    return 0;
+}
+
+# 1 when the `n` bytes at `blk` are the bytes of the i64 array `b`.
+fn _evq_bytes_are(blk, b, n): i64 {
+    if (blk == 0) { return 0; }
+    var i = 0;
+    while (i < n) {
+        if (load8(blk + i) != load64(b + i * 8)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# W2: the block writers write characters.
+fn _evq_w2(): i64 {
+    test_group("W2: the environment block holds UTF-16 characters");
+    # K=é日😀 \0 B=<U+0097> \0 \0, UTF-16LE: 12 units.
+    var b: i64[24];
+    var i = 0;
+    while (i < 24) { b[i] = 0; i = i + 1; }
+    b[0] = 0x4B; b[2] = 0x3D; b[4] = 0xE9; b[6] = 0xE5; b[7] = 0x65; b[8] = 0x3D; b[9] = 0xD8;
+    b[10] = 0x00; b[11] = 0xDE; b[14] = 0x42; b[16] = 0x3D; b[18] = 0x97;
+    var cv = vec_new();
+    vec_push(cv, "K=é日\u{1F600}");
+    vec_push(cv, "B=\x97");
+    assert_eq(_evq_bytes_are(_win_wenvblock_vec(cv, 0), &b, 24), 1, "W2 _win_wenvblock_vec (cstr) writes characters");
+    assert_eq(_evq_bytes_are(_win_wenvblock_vec(_evq_strs(cv), 1), &b, 24), 1,
+      "W2 _win_wenvblock_vec (Str) writes characters");
+    assert_eq(_evq_bytes_are(_asw_wenvblock(_evq_raw(cv)), &b, 24), 1, "W2 _asw_wenvblock writes characters");
+    return 0;
+}
+
+# SetEnvironmentVariableW(name, value) in this process, both UTF-16LE. 1 when it was set.
+fn _evq_setw(wname, wval): i64 {
+    var k32 = syscall(0xF013, "kernel32.dll");
+    if (k32 == 0) { return 0; }
+    var fp = syscall(0xF014, k32, "SetEnvironmentVariableW");
+    if (fp == 0) { return 0; }
+    if ((callptr(fp, wname, wval) & 0xFFFFFFFF) == 0) { return 0; }
+    return 1;
+}
+
+# W3: values Windows holds, read by getenv.
+fn _evq_w3(): i64 {
+    test_group("W3: getenv reads a value Windows holds as UTF-8");
+    var u: i64[4];
+    u[0] = 0xD800; u[1] = 0x78;
+    assert_eq(_evq_setw(_win_wide("EVQ_W3_LONE"), _evq_w(&u, 2)), 1,
+      "W3 SetEnvironmentVariableW took a lone surrogate");
+    var v = getenv("EVQ_W3_LONE");
+    assert_neq(v, 0, "W3 the lone-surrogate value is set");
+    if (v != 0) { assert_eq(streq(v, "\xED\xA0\x80x"), 1, "W3 a lone surrogate reads as its 3-byte form"); }
+    assert_eq(_evq_setw(_win_wide("EVQ_W3_EMPTY"), _win_wide("")), 1, "W3 SetEnvironmentVariableW took an empty value");
+    var e = getenv("EVQ_W3_EMPTY");
+    assert_neq(e, 0, "W3 a set and empty value is not unset");
+    if (e != 0) { assert_eq(load8(e), 0, "W3 a set and empty value reads as \"\""); }
+    assert_eq(_evq_setw(_win_wide("EVQ_W3_日"), _win_wide("日本")), 1,
+      "W3 SetEnvironmentVariableW took a CJK name and value");
+    var j = getenv("EVQ_W3_日");
+    assert_neq(j, 0, "W3 the CJK name is found");
+    if (j != 0) { assert_eq(streq(j, "日本"), 1, "W3 the CJK value reads as its UTF-8"); }
+    return 0;
+}
+#endif
+
+alloc_init();
+args_init();
+# Run with no arguments it is the parent; with any, a child.
+if (argc() > 1) { sys_exit(_evq_child()); }
+test_group("U: a name that is not set");
+assert_eq(getenv("EVQ_DEFINITELY_UNSET_7Q"), 0, "U getenv of a name that is not set is 0");
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+_evq_e(argv(0));
+_evq_s(argv(0));
+_evq_a(argv(0));
+#endif
+#endif
+#ifdef CYRIUS_TARGET_WIN
+_evq_w1();
+_evq_w2();
+_evq_w3();
+#endif
+var r = assert_summary();

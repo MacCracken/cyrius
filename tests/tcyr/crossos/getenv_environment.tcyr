@@ -9,12 +9,13 @@
 #
 # ⚠ THE SHAPE IS WHY THE TEST IS CROSS-HOST RATHER THAN A UNIT TEST. The AGNOS branch in
 # `getenv` exists precisely because THAT target has no /proc, and Windows is served by the PE
-# reroute to GetEnvironmentVariableA — macOS was the same class of target with no branch. The
-# general case had been handled once per target instead of once for the class, so the only
-# thing that catches the next instance is running it on every host.
+# reroute to GetEnvironmentVariableW (0xF050; GetEnvironmentVariableA before 6.7.19) — macOS was
+# the same class of target with no branch. The general case had been handled once per target
+# instead of once for the class, so the only thing that catches the next instance is running it
+# on every host.
 #
 # ⚠ ASSERTS ONLY WHAT IS TRUE EVERYWHERE. `PATH` is set by every shell and ssh session on
-# Linux, macOS and Windows alike (GetEnvironmentVariableA is case-insensitive, so it matches
+# Linux, macOS and Windows alike (GetEnvironmentVariableW is case-insensitive, so it matches
 # Windows's `Path`). Nothing here enumerates a VALUE — the v6.5.36 lesson: a crossos test that
 # pins environment-specific content fails for environmental reasons and reads as a port bug.
 include "lib/assert.cyr"

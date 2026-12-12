@@ -3194,6 +3194,16 @@ _chk_gate "$ROOT/tests/gates/platform/pe_socket_reroutes_routed.sh"
 # wine. Hardware: the same .tcyr + pe_path_utf8_long.tcyr on cass. Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/pe_last_error_reroute.sh"
 
+# 6.7.19 (a13) — a Windows environment value round-trips as UTF-8: kernel32!GetEnvironmentVariableW
+# is routed (0xF050) and getenv, the compiler's `_read_env` and the CLI read through it; the
+# exec_env / exec_env_str / async_spawn_process blocks and the CLI's `_win_setenv` write characters
+# (they zero-extended every byte, and every reader answered in the ANSI code page). Axes: 0xF050
+# routed at argc 4 and warned at argc 3, ENDS the routed-number note, imported by cycc.exe and
+# cyrius.exe in place of GetEnvironmentVariableA; no first-party code asks 0xF015; under wine
+# env_value_round_trip.tcyr, a CJK CYRIUS_LIB_OVERLAY, and `cyrius.exe test` with a CJK home in a
+# Cyrillic + CJK project. Hardware: the same .tcyr on cass. Whole-gate SKIP is exit 77.
+_chk_gate "$ROOT/tests/gates/platform/pe_getenv_wide_reroute.sh"
+
 # 6.7.12 (windows lane) — kernel32!LockFileEx / UnlockFileEx are routed on PE (0xF04C / 0xF04D)
 # and xflock's Windows arm emulates flock with them; it was `return -1`, so patra's open-time WAL
 # recovery never ran on Windows. Axes: routed at argc 7 / 6 and warned one short, named in the

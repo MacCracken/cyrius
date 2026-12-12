@@ -742,12 +742,16 @@ fn async_interval(rt, fp, arg, ms, tok): i64 {
 # in the container libs).
 # ================================================================
 
-# Append cstr `src` (ASCII zero-extended to UTF-16LE) into `wbuf` at byte offset `o`. Returns new o.
+# Append UTF-8 cstr `src` into UTF-16LE `wbuf` at byte offset `o`: each well-formed UTF-8 sequence
+# as its character, any other byte as its Latin-1 unit (`_win_put_char`, lib/syscalls_windows.cyr),
+# so a cyrius child's getenv reads the value the parent set (6.7.19's a13; every byte was
+# zero-extended). A character never takes more units than bytes. Returns the new o.
+# CHANGELOG [6.7.19]
 fn _asw_wappend(wbuf, o, src): i64 {
     var i = 0;
     while (load8(src + i) != 0) {
-        store8(wbuf + o, load8(src + i)); store8(wbuf + o + 1, 0);
-        o = o + 2; i = i + 1;
+        o = _win_put_char(wbuf, o, src + i);
+        i = i + _win_u8_step(src + i);
     }
     return o;
 }

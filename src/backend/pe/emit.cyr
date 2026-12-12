@@ -754,9 +754,11 @@ fn _pe_getmodh_get(): i64 { return _pe_getmodh_idx; }
 
 # v6.0.85 — kernel32!GetEnvironmentVariableA for the Windows env-read path.
 # (LPCSTR name→rcx, LPSTR buf→rdx, DWORD size→r8) returns the char count
-# written (0 = not set / error) in rax. The cyrius wrapper (cbt/core.cyr) uses
+# written (0 = not set / error) in rax. The cyrius wrapper (cbt/core.cyr) used
 # it to resolve CYRIUS_HOME / USERPROFILE on Windows — there is no
 # /proc/self/environ, so `cyrius build` could not find cycc before this.
+# Kept routed for programs that call it; since 6.7.19 no first-party code does — getenv, _read_env
+# and the CLI read through 0xF050 GetEnvironmentVariableW (CHANGELOG [6.7.19]).
 var _pe_getenv_ready = 0;
 var _pe_getenv_idx   = 0;
 fn _pe_ensure_getenv(S): i64 {
@@ -877,6 +879,19 @@ fn _pe_ensure_getfinalpath(S): i64 {
     return 0;
 }
 fn _pe_getfinalpath_get(): i64 { return _pe_getfinalpath_idx; }
+
+# 6.7.19 — kernel32!GetEnvironmentVariableW → DWORD, for `syscall(0xF050)` (EGETENVW_PE): getenv
+# reads a value as UTF-16 and gives it back as UTF-8, so a value round-trips (6.7.19's a13; the A
+# call answered in the ANSI code page, where a character with none was lost). CHANGELOG [6.7.19]
+var _pe_getenvw_ready = 0;
+var _pe_getenvw_idx   = 0;
+fn _pe_ensure_getenvw(S): i64 {
+    if (_pe_getenvw_ready == 1) { return 0; }
+    _pe_register_kernel32(S, &_pe_getenvw_idx, "GetEnvironmentVariableW");
+    _pe_getenvw_ready = 1;
+    return 0;
+}
+fn _pe_getenvw_get(): i64 { return _pe_getenvw_idx; }
 
 # v6.0.54: GetCommandLineW auto-import for the Windows args.cyr branch
 # (lib/args_win.cyr) and cycc's own --version/--syntax-only on Windows.

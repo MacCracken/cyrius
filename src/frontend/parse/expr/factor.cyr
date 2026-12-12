@@ -1045,6 +1045,9 @@ fn _pf_syscall(S): i64 {
                 # syscall(0xF015, name, buf, size) → GetEnvironmentVariableA.
                 # v6.0.85 — the Windows env-read path (cyrius wrapper cycc
                 # resolution; no /proc/self/environ on Windows).
+                # Kept routed for programs that call it; since 6.7.19 no
+                # first-party code does — getenv, _read_env and the CLI read
+                # through 0xF050 GetEnvironmentVariableW (CHANGELOG [6.7.19]).
                 EGETENV_PE(S);
                 _cfo = 0;
                 return 0;

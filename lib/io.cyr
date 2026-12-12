@@ -1947,11 +1947,50 @@ fn env_block(lenp): i64 {
     return _env_blk;
 }
 
+#ifdef CYRIUS_TARGET_WIN
+# getenv's Windows arm: the value of `name` as UTF-8 in a heap buffer sized to it, or 0 when it is
+# not set (or a buffer could not be allocated). The name and the value are UTF-16 to Windows: the
+# name is written as its characters (`_win_wide`) and the value read back as UTF-8
+# (`_win_u8_from_wide`, lib/syscalls_windows.cyr), so a well-formed UTF-8 value a cyrius parent set
+# (`exec_env`, `async_spawn_process`) comes back byte for byte, and a byte that begins no UTF-8
+# sequence comes back as its Latin-1 character's UTF-8, 0x97 as C2 97 (6.7.19's a13;
+# GetEnvironmentVariableA answered in the ANSI code page, where a character with no form there was
+# lost). GetEnvironmentVariableW (0xF050) answers the size it needs, its NUL included, when the
+# buffer is too small, so the first call, with no buffer, is 0 only for a name that is not set (1
+# for a set and empty one); with room it answers the units it wrote, without the NUL. A value that
+# grew between the two calls is asked for again at its new size, and one that was emptied or removed
+# between them is sized once more (four rounds at most). 6.7.19: it read into a fixed 4,096-byte
+# buffer and answered 0, the "not set" answer, for a set and empty value and for every value of
+# 4,096 bytes or more. CHANGELOG [6.7.19]
+fn _getenv_win(name): i64 {
+    var wname = _win_wide(name);
+    if (wname == 0) { return 0; }
+    var need = syscall(0xF050, wname, 0, 0);
+    var tries = 0;
+    while (need > 0 && tries < 4) {
+        var buf = alloc(need * 2);
+        if (buf == 0) { return 0; }
+        var got = syscall(0xF050, wname, buf, need);
+        if (got < need) {
+            if (got > 0 || need == 1) { return _win_u8_from_wide(buf, got); }
+            need = syscall(0xF050, wname, 0, 0);        # none of a longer value: it changed
+        } else {
+            need = got;                                  # it grew: the size it needs now
+        }
+        tries = tries + 1;
+    }
+    return 0;
+}
+#endif
+
 # Read environment variable by name. Returns pointer to a heap copy of the value, or 0 if
-# not found (or if that copy could not be allocated — v6.6.8).
+# not found (or if that copy could not be allocated — v6.6.8). A variable that is set and empty
+# answers "" (a pointer to a NUL), on Windows too since 6.7.19 (`_getenv_win`; it answered 0).
 # Reads from /proc/self/environ (null-separated KEY=VALUE pairs), once: the block `env_block`
 # answers. alloc_reset() does not disturb it, so a call after a reset answers what a call before
-# it did (only the copies already handed out are the reset's). CHANGELOG [6.7.19]
+# it did (only the copies already handed out are the reset's). Windows has no such block: each call
+# asks the system for the one name (`_getenv_win`), so a variable this process set since is seen.
+# CHANGELOG [6.7.19]
 fn getenv(name): i64 {
     # agnos has no /proc/self/environ; the kernel stages envp on the exec init
     # stack (agnos 1.43.2). Delegate to args_agnos.cyr's _agnos_getenv, which
@@ -1968,17 +2007,9 @@ fn getenv(name): i64 {
     # and NOTHING in the stdlib ever called it. An earlier draft of the comment above this
     # function asserted "Windows is served"; it was repeating the filing rather than checking,
     # and the reroute existing is not the same as the stdlib using it.
-    # GetEnvironmentVariableA(name, buf, size) returns the character count written, excluding
-    # the NUL, or 0 when the variable does not exist — so 0 is an honest miss, not an error.
     #ifdef CYRIUS_TARGET_WIN
     alloc_init();
-    var wbuf = alloc(4096);
-    if (wbuf == 0) { return 0; }
-    var wn = syscall(0xF015, name, wbuf, 4096);
-    if (wn <= 0) { return 0; }
-    if (wn >= 4096) { return 0; }        # truncated: refuse rather than hand back a cut value
-    store8(wbuf + wn, 0);
-    return wbuf;
+    return _getenv_win(name);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     _env_load();

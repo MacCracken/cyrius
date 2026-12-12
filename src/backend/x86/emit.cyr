@@ -2697,6 +2697,8 @@ fn EGETPROC_PE(S): i64 {
 # syscall(0xF015, name, buf, size) → kernel32!GetEnvironmentVariableA(name, buf,
 # size). 3 args (LPCSTR→rcx, LPSTR→rdx, DWORD→r8). Returns the char count in rax.
 # v6.0.85 — the Windows env-read path for the cyrius wrapper's cycc resolution.
+# Kept routed for programs that call it; since 6.7.19 no first-party code does — getenv, _read_env
+# and the CLI read through 0xF050 GetEnvironmentVariableW (CHANGELOG [6.7.19]).
 fn EGETENV_PE(S): i64 {
     _pe_ensure_getenv(S);
     return _pe_call_3arg_aligned(S, _pe_getenv_get());
@@ -2791,6 +2793,18 @@ fn EUNLOCKFILEEX_PE(S): i64 {
 fn EGETFINALPATH_PE(S): i64 {
     _pe_ensure_getfinalpath(S);
     _pe_call_4arg_aligned(S, _pe_getfinalpath_get());
+    EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (DWORD → zero-extended)
+    return 0;
+}
+
+# 6.7.19 — syscall(0xF050, wname, wbuf, units) → kernel32!GetEnvironmentVariableW (argc 4): the
+# units written (no NUL), the size needed (its NUL included) when `units` is too small, 0 for a name
+# that is not set; a DWORD, zero-extended. The name and the buffer are UTF-16LE: lib/io.cyr's getenv
+# and the compiler's `_read_env` convert, so a value round-trips as UTF-8 (6.7.19's a13).
+# CHANGELOG [6.7.19]
+fn EGETENVW_PE(S): i64 {
+    _pe_ensure_getenvw(S);
+    _pe_call_3arg_aligned(S, _pe_getenvw_get());
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (DWORD → zero-extended)
     return 0;
 }

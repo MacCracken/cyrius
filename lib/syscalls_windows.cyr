@@ -1393,6 +1393,109 @@ fn _win_put_char(wbuf, o, p): i64 {
     return _win_wput(wbuf, o, cp);
 }
 
+# ⛔ 6.7.19 (a13) — AN ENVIRONMENT VALUE IS UTF-16 TOO. The block a parent hands a child
+# (`_win_wenvblock_vec`, lib/process_win.cyr; `_asw_wenvblock`, lib/async_win.cyr) zero-extended
+# every byte, and getenv read through GetEnvironmentVariableA, which answers in the ANSI code page:
+# `café 日` (10 bytes) reached a cyrius child as 9 bytes under wine and on Windows, 0x97 lost. The
+# writers now put each character as the command line's are put (`_win_put_char`), and getenv asks
+# GetEnvironmentVariableW (0xF050) with `_win_wide`'s name and gives the value back as UTF-8
+# (`_win_u8_from_wide`). CHANGELOG [6.7.19]
+
+# A UTF-16LE copy, NUL-terminated, of the NUL-terminated UTF-8 cstr `s` on the heap: each well-formed
+# UTF-8 sequence as its character, any other byte as its Latin-1 unit (`_win_put_char`). 0 when the
+# heap cannot hold it. A character never takes more units than bytes, so `strlen` sizes it.
+fn _win_wide(s): i64 {
+    var n = 0;
+    while (load8(s + n) != 0) { n = n + 1; }
+    var w = alloc(n * 2 + 2);
+    if (w == 0) { return 0; }
+    var o = 0;
+    var i = 0;
+    while (load8(s + i) != 0) {
+        o = _win_put_char(w, o, s + i);
+        i = i + _win_u8_step(s + i);
+    }
+    _win_wput(w, o, 0);
+    return w;
+}
+
+# The UTF-16 unit at index `i` of UTF-16LE `w`.
+fn _win_wget(w, i): i64 {
+    return load8(w + i * 2) | (load8(w + i * 2 + 1) << 8);
+}
+
+# 1 when units `i` and `i + 1` of the `n` at `w` are a surrogate pair (a high, then a low), else 0.
+fn _win_wpair(w, i, n): i64 {
+    if (i + 1 >= n) { return 0; }
+    var hi = _win_wget(w, i);
+    var lo = _win_wget(w, i + 1);
+    if (hi < 0xD800 || hi > 0xDBFF) { return 0; }
+    if (lo < 0xDC00 || lo > 0xDFFF) { return 0; }
+    return 1;
+}
+
+# Store code point `cp` (at most U+10FFFF) as UTF-8 at byte offset `o` of `d`. Returns the new offset.
+fn _win_put_u8(d, o, cp): i64 {
+    if (cp < 0x80) {
+        store8(d + o, cp);
+        return o + 1;
+    }
+    if (cp < 0x800) {
+        store8(d + o, 0xC0 | (cp >> 6));
+        store8(d + o + 1, 0x80 | (cp & 0x3F));
+        return o + 2;
+    }
+    if (cp < 0x10000) {
+        store8(d + o, 0xE0 | (cp >> 12));
+        store8(d + o + 1, 0x80 | ((cp >> 6) & 0x3F));
+        store8(d + o + 2, 0x80 | (cp & 0x3F));
+        return o + 3;
+    }
+    store8(d + o, 0xF0 | (cp >> 18));
+    store8(d + o + 1, 0x80 | ((cp >> 12) & 0x3F));
+    store8(d + o + 2, 0x80 | ((cp >> 6) & 0x3F));
+    store8(d + o + 3, 0x80 | (cp & 0x3F));
+    return o + 4;
+}
+
+# The `n` UTF-16LE units at `w` as a NUL-terminated UTF-8 cstr on the heap, sized to it: a surrogate
+# pair as its 4-byte character, a lone surrogate as its 3-byte form (as lib/args.cyr's `_args_w2u8`
+# gives an argument back; a value Windows holds may carry one, a cyrius writer never makes one). So a
+# value `_win_wide` wrote comes back byte for byte, but for a byte it kept as Latin-1, which comes
+# back as that character's UTF-8 (0x97 as C2 97). 0 when the heap cannot hold it.
+fn _win_u8_from_wide(w, n): i64 {
+    var len = 0;
+    var i = 0;
+    while (i < n) {
+        var c = _win_wget(w, i);
+        if (_win_wpair(w, i, n) == 1) {
+            len = len + 4;
+            i = i + 2;
+        } else {
+            len = len + 1;
+            if (c >= 0x80) { len = len + 1; }
+            if (c >= 0x800) { len = len + 1; }
+            i = i + 1;
+        }
+    }
+    var d = alloc(len + 1);
+    if (d == 0) { return 0; }
+    var o = 0;
+    var j = 0;
+    while (j < n) {
+        var cp = _win_wget(w, j);
+        var k = 1;
+        if (_win_wpair(w, j, n) == 1) {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (_win_wget(w, j + 1) - 0xDC00);
+            k = 2;
+        }
+        o = _win_put_u8(d, o, cp);
+        j = j + k;
+    }
+    store8(d + o, 0);
+    return d;
+}
+
 # 1 when byte `c` makes an element need quotes: a space, tab, LF, VT or `"`.
 fn _win_arg_special(c): i64 {
     if (c == 32 || c == 9 || c == 10 || c == 11 || c == 34) { return 1; }

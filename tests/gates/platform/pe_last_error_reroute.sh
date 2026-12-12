@@ -31,8 +31,9 @@
 #           arm answers every LockFileEx / UnlockFileEx failure but LOCK_NB contention with it:
 #           6.7.17's D37, a closed fd -9 where it answered -1). (a) `syscall(0xF04F)` (argc 1)
 #           builds and is not reported; with one argument it IS. (b) the note names
-#           `0xF04F (kernel32: GetLastError as -errno)` and ENDS with it — the newest entry pins the
-#           note's hand-counted byte length (0xF04E's gate, embed_link_race_pe.sh, did until 6.7.17).
+#           `0xF04F (kernel32: GetLastError as -errno)` and is printed whole past it (6.7.19: 0xF050
+#           follows it, and the END — the note's hand-counted byte length — is pinned by the newest
+#           reroute's gate, pe_getenv_wide_reroute.sh; this one did from 6.7.17).
 #           (c) the build imports GetLastError. (d) under wine: after LockFileEx (0xF04C) of a closed
 #           handle fails it answers -9 (ERROR_INVALID_HANDLE), and after an open of a missing name
 #           -2 (ERROR_FILE_NOT_FOUND) — the table's answer, not a constant.
@@ -174,8 +175,9 @@ else bad "axis 6a: syscall(0xF04F, 0) (one argument too many) was not reported";
 if grep -q '^  note: CYRIUS_TARGET_WIN=1 routes' "$D/es.err"; then
     note=$(grep '^  note: CYRIUS_TARGET_WIN=1 routes' "$D/es.err" || true)
     case "$note" in
+        *'+ 0xF04F (kernel32: GetLastError as -errno) + '*) ok ;;
         *'+ 0xF04F (kernel32: GetLastError as -errno).') ok ;;
-        *'0xF04F (kernel32: GetLastError as -errno)'*) bad "axis 6b: the note names 0xF04F but does not END with it — its byte count is wrong" ;;
+        *'0xF04F (kernel32: GetLastError as -errno)'*) bad "axis 6b: the note names 0xF04F but is cut short after it — its byte count is wrong" ;;
         *) bad "axis 6b: the routed-number note does not name 0xF04F (kernel32: GetLastError as -errno) — or it is cut short: ...$(printf '%s' "$note" | tail -c 60)" ;;
     esac
 else
