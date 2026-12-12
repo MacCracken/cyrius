@@ -34,6 +34,7 @@ TS_PEEKLINE a64 a64m a64n win x86 x86m
 _EMIT_GVAR_STATIC_INITS cx
 _IR_REC a64 a64m a64n cx
 _IR_REC1 a64 a64m a64n cx
+_arg_is_strict win
 _asm_is_param_load cx
 _codebuf_grow cx
 _dce_drift_check a64 a64m a64n
@@ -67,6 +68,7 @@ _parse_hex_env a64m win x86m
 _prof_clock_ns a64 a64m a64n win x86m
 _prov_kill a64 a64m a64n cx
 _prov_read a64 a64m a64n cx
+_simd_tail cx
 _wp_data_end a64 a64m a64n cx
 _wp_data_fix a64 a64m a64n cx
 _wp_dead_xfer a64 a64m a64n cx

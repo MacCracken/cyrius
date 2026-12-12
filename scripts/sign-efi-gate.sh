@@ -63,6 +63,9 @@ import sys, struct
 pe = bytearray(i & 0xFF for i in range(int(sys.argv[2])))
 pe[0x3c:0x40] = struct.pack("<I", 0x40)        # e_lfanew
 pe[0x40:0x44] = b"PE\x00\x00"
+pe[0x46:0x48] = struct.pack("<H", 0)           # NumberOfSections = 0 (sigil 3.14.1, AUTH-6: a section
+                                                # table must lie inside the image; the filler declared 18,246)
+pe[0x54:0x56] = struct.pack("<H", 0x98)        # SizeOfOptionalHeader: through data directory 4 (6.7.19)
 pe[0x58:0x5a] = struct.pack("<H", 0x20b)        # PE32+ magic (opt = lfanew+24 = 0x58)
 pe[0xE8:0xF0] = b"\x00"*8                        # Security data-dir entry (secdir = opt+144) = 0
 open(sys.argv[1], "wb").write(pe)
@@ -99,11 +102,18 @@ for n, l in enumerate(lines):
         for m2 in range(n+1, len(lines)):
             if "cons:" in lines[m2] and "SEQUENCE" in lines[m2]:
                 soff = int(lines[m2].split(":")[0].strip())
-                spc = pkcs7[soff:soff+2+pkcs7[soff+1]]; break
+                # the TLV's header: short form, or 0x81 / 0x82 long form
+                ln = pkcs7[soff+1]; hl = 2
+                if ln == 0x81: ln = pkcs7[soff+2]; hl = 3
+                elif ln == 0x82: ln = (pkcs7[soff+2] << 8) | pkcs7[soff+3]; hl = 4
+                spc = pkcs7[soff+hl:soff+hl+ln]; break
         break
 if spc is None:
     print(f"  FAIL sign-efi-gate[{label}]: SpcIndirectData not found"); sys.exit(1)
-# (2) RSA signature: verifyrecover the 256-byte encryptedDigest, compare to SHA-256(SpcIndirectData)
+# (2) RSA signature: verifyrecover the 256-byte encryptedDigest, compare to SHA-256 of
+# SpcIndirectDataContent's CONTENTS (the SEQUENCE's value, its tag and length excluded) — what EDK2's
+# AuthenticodeVerify hashes, and what sigil signs since 3.14.1 (AUTH-1). Until 6.7.19 this oracle hashed
+# the whole TLV, the shape sigil signed through 3.14.0, which EDK2 never accepted. CHANGELOG [6.7.19]
 k = pkcs7.find(bytes([0x04, 0x82, 0x01, 0x00]))
 if k < 0: print(f"  FAIL sign-efi-gate[{label}]: encryptedDigest not found"); sys.exit(1)
 open(f"{tmp}/sig.bin", "wb").write(pkcs7[k+4:k+4+256])

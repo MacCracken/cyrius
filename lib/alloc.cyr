@@ -947,9 +947,9 @@ fn _alloc_free_noop(state, ptr): i64 {
 # wired — while each entry re-inlined the loop. CHANGELOG [6.6.20]
 # Two 8-aligned blocks (every allocator here hands those out) copy a word at a time, then the
 # byte tail: file_read_whole* grows a bump-heap buffer through realloc_via since 6.7.19 (every
-# other Allocator still memcpys), and the byte loop made each copy it cannot avoid 6x slower (16 MiB on x86_64: 27.4 ms, now
-# 4.2; memcpy 3.8). Never a wider access than both pointers' alignment (aarch64 with the MMU
-# off faults on one). CHANGELOG [6.7.19]
+# other Allocator still memcpys), and the byte loop made each copy it cannot avoid 6x slower
+# (16 MiB on x86_64: 27.4 ms, now 4.2; memcpy 3.8). Never a wider access than both pointers'
+# alignment (aarch64 with the MMU off faults on one). CHANGELOG [6.7.19]
 fn _alloc_copy_min(new_ptr, old_ptr, old_size, new_size): i64 {
     if (old_ptr == 0) { return 0; }
     var copy_size = old_size;

@@ -16,8 +16,8 @@
 #
 # ROWS
 #   R1  the filed repro: drop `vec` → rc 0, exactly one file named, lib/vec.cyr; the lock
-#       byte-unchanged (its vec row kept), lib/vec.cyr kept, `deps --verify` 16 verified
-#   R1b the remedy it names: `rm lib/vec.cyr && cyrius deps --lock` → no vec row, 15 verified,
+#       byte-unchanged (its vec row kept), lib/vec.cyr kept, `deps --verify` 17 verified
+#   R1b the remedy it names: `rm lib/vec.cyr && cyrius deps --lock` → no vec row, 16 verified,
 #       and the next `deps` says nothing
 #   R1q `deps -q` on the R1 state names nothing
 #   R2  the same manifest resolved into an empty directory: silent (anti-vacuous for R1)
@@ -68,6 +68,8 @@ NOTE='outside the declared footprint'
 named() { grep '^  lib/' "$1" | sed 's/^  //' | tr '\n' ' ' | sed 's/ $//'; }   # the files a note lists
 
 # ── R1: the filed repro ──────────────────────────────────────────────────────────────────────
+# The counts are alloc's closure: 6.7.19 added lib/alloc_scope.cyr to it (alloc.cyr includes it on every
+# target — the scoped allocators, alloc_push / alloc_pop), so 16 / 15 / 15 became 17 / 16 / 16. CHANGELOG [6.7.19]
 _mkp '"syscalls", "alloc", "vec"'
 _cy deps > "$W/r1a.out" 2>&1 || bad "R1 setup: the first deps failed: $(tail -2 "$W/r1a.out")"
 grep -q "$NOTE" "$W/r1a.out" && bad "R1 setup: the first resolve already named a file: $(named "$W/r1a.out")"
@@ -78,8 +80,8 @@ v=0; _cy deps --verify > "$W/r1v.out" 2>&1 || v=$?
 if [ "$rc" -eq 0 ] && grep -q "^note: 1 file in lib/ is $NOTE" "$W/r1.out" && [ "$(named "$W/r1.out")" = "lib/vec.cyr" ] \
    && grep -qF '`rm <file> && cyrius deps --lock` drops one from lib/ and cyrius.lock' "$W/r1.out" \
    && cmp -s "$W/r1.lock" "$P/cyrius.lock" && grep -q '  lib/vec.cyr$' "$P/cyrius.lock" && [ -f "$P/lib/vec.cyr" ] \
-   && [ "$v" -eq 0 ] && grep -q '^16 verified, 0 failed$' "$W/r1v.out"; then
-    ok "R1 vec dropped from [deps] stdlib: rc 0, the note names lib/vec.cyr alone; lock byte-unchanged, file kept, 16 verified"
+   && [ "$v" -eq 0 ] && grep -q '^17 verified, 0 failed$' "$W/r1v.out"; then
+    ok "R1 vec dropped from [deps] stdlib: rc 0, the note names lib/vec.cyr alone; lock byte-unchanged, file kept, 17 verified"
 else bad "R1 (rc=$rc, verify rc=$v '$(tail -1 "$W/r1v.out")', named '$(named "$W/r1.out")'): $(head -3 "$W/r1.out")"; fi
 
 # ── R1q: -q names nothing ──────────────────────────────────────────────────────────────────
@@ -92,16 +94,16 @@ rm -f "$P/lib/vec.cyr"
 rc=0; _cy deps --lock > "$W/r1b.out" 2>&1 || rc=$?
 v=0; _cy deps --verify > "$W/r1bv.out" 2>&1 || v=$?
 rc2=0; _cy deps > "$W/r1b2.out" 2>&1 || rc2=$?
-if [ "$rc" -eq 0 ] && ! grep -q 'lib/vec.cyr' "$P/cyrius.lock" && [ "$v" -eq 0 ] && grep -q '^15 verified, 0 failed$' "$W/r1bv.out" \
+if [ "$rc" -eq 0 ] && ! grep -q 'lib/vec.cyr' "$P/cyrius.lock" && [ "$v" -eq 0 ] && grep -q '^16 verified, 0 failed$' "$W/r1bv.out" \
    && [ "$rc2" -eq 0 ] && ! grep -q "$NOTE" "$W/r1b2.out"; then
-    ok "R1b rm lib/vec.cyr && cyrius deps --lock: no vec row, 15 verified, the next deps says nothing"
+    ok "R1b rm lib/vec.cyr && cyrius deps --lock: no vec row, 16 verified, the next deps says nothing"
 else bad "R1b (rc=$rc/$rc2, verify rc=$v '$(tail -1 "$W/r1bv.out")'): $(grep -c 'lib/vec.cyr' "$P/cyrius.lock") vec row(s); $(head -2 "$W/r1b2.out")"; fi
 
 # ── R2: the same manifest in an empty directory ──────────────────────────────────────────────
 _mkp '"syscalls", "alloc"'
 rc=0; _cy deps > "$W/r2.out" 2>&1 || rc=$?
 n=$(grep -c '^[0-9a-f]\{64\}  ' "$P/cyrius.lock" 2>/dev/null)
-if [ "$rc" -eq 0 ] && ! grep -q "$NOTE" "$W/r2.out" && [ "${n:-0}" -eq 15 ]; then ok "R2 a fresh resolve of the same manifest: 15 locked, no note"
+if [ "$rc" -eq 0 ] && ! grep -q "$NOTE" "$W/r2.out" && [ "${n:-0}" -eq 16 ]; then ok "R2 a fresh resolve of the same manifest: 16 locked, no note"
 else bad "R2 (rc=$rc, ${n:-0} rows): $(head -2 "$W/r2.out")"; fi
 
 # ── R3: a `lib sync --full` project ─────────────────────────────────────────────────────────

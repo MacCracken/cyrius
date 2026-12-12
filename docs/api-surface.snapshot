@@ -53,7 +53,10 @@ alloc_windows::alloc_init/0
 alloc_windows::alloc_reset/0
 alloc_windows::alloc_used/0
 args::argc/0
+args::argc/0
 args::args_init/0
+args::args_init/0
+args::argv/1
 args::argv/1
 args_agnos::argc/0
 args_agnos::args_init/0
