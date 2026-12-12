@@ -9471,7 +9471,11 @@ nothing allocated in between costs its final size, not every size it passed thro
 a stub realloc is never called and a poison allocator quarantines what it outgrew). `alloc_used()`
 counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone moves to its new
 end; a block whose redzone was already written is copied instead, so the report keeps its
-evidence.
+evidence. No built-in `realloc_via` releases the block it moved away from — the bump heap's stays
+until `alloc_reset()`, an arena's until its reset, a test allocator's until its own — and
+`poison_allocator()` follows the same contract: the outgrown block stays listed live, so a write
+through the old pointer is not a poison report. Code that runs over a freeing Allocator of its own
+must not use the old pointer after a moving realloc.
 
 ### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
 
