@@ -740,13 +740,25 @@ fn str_join(parts, sep: Str): Str {
 # Extended functions (added for yukti v1.1.0 stdlib inclusion)
 # ================================================================
 
-# Create Str from raw buffer (copies data, adds null terminator)
+# Create Str from raw buffer (copies data, adds null terminator). `#derive(Serialize)` decodes a `Str` field
+# holding a JSON number, `true` / `false`, an object or an array through it: the value's text (6.7.19).
 fn str_from_buf(ptr, len): Str {
     var buf = alloc(len + 1);
     if (buf == 0) { return 0; }
     memcpy(buf, ptr, len);
     store8(buf + len, 0);
     return str_new(buf, len);
+}
+
+# str_from_buf's C-string twin: a FRESH NUL-terminated copy of the `len` bytes at `ptr` (`alloc`'d), 0 when
+# the allocation is refused. `#derive(Serialize)` decodes a `: cstring` field holding a JSON number, `true` /
+# `false`, an object or an array through it: the value's text, as written. CHANGELOG [6.7.19]
+fn str_cstr_from_buf(ptr, len): i64 {
+    var buf = alloc(len + 1);
+    if (buf == 0) { return 0; }
+    memcpy(buf, ptr, len);
+    store8(buf + len, 0);
+    return buf;
 }
 
 # Compare Str to C string

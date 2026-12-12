@@ -4658,9 +4658,10 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
   escaper's bytes (`"`, `\` and U+0000..U+001F escaped, every other byte as is). Decoding gives NULL
   for `null` and otherwise a FRESH NUL-terminated copy (`alloc`'d; the field never points into the
   document): a JSON string unescaped per RFC 8259 — `\uHHHH` written as UTF-8, a surrogate pair
-  joined into one 4-byte code point, a lone surrogate U+FFFD — and any other value its text (`42`
-  gives `"42"`). A quoted `"null"` is the four-byte string `null` in both decoders, never NULL. A
-  decoded `\u0000` ends the C string there.
+  joined into one 4-byte code point, a lone surrogate U+FFFD — and any other value its text as
+  written (`42` gives `"42"`, `{"k":"a\"b"}` gives those 12 bytes; through 6.7.18 an object's or an
+  array's escapes were decoded too). A quoted `"null"` is the four-byte string `null` in both
+  decoders, never NULL. A decoded `\u0000` ends the C string there.
 - **`Str`** decodes every escape the same way in both decoders, into a fresh `Str` whose length
   counts a decoded U+0000. Through 6.7.9 the scanner decoded only `\n` `\t` `\r` and kept the letter
   of every other escape (`"\u0001\b"` read `u0001b`), and the pairs form stored bayan's value
@@ -4668,7 +4669,10 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
   `cstring`, a 0 `Str` is `null` and back (6.7.19): a 0 field (what a document without the field
   decodes to) is written `null`, and a bare `null` decodes to 0 in both decoders; a quoted `"null"`
   is the four-byte string. Through 6.7.18 `T_to_json` faulted on a 0 `Str`, and the pairs form
-  read a bare `null` as the four-byte string.
+  read a bare `null` as the four-byte string. Any other value — a number, `true` / `false`, an
+  object, an array — decodes to its text as written in both decoders, as a `cstring`'s does
+  (6.7.19: `{"s":42}` gives the `Str` `42`). Through 6.7.18 the scanner left the field 0 (written
+  back `null`) and the pairs form gave the text with its escapes decoded.
 
 A **nested `#derive`d struct** decodes in both decoders: the scanner decodes the object through
 the inner struct's own `T_from_json_str` and copies it in place, as the pairs form does. A nested
@@ -4684,7 +4688,7 @@ it was lost; an unknown key holding an object fed its keys to the outer struct.
 A **scalar field** — an integer (typed or untyped), `f64` / `f32`, `bool`, `Str`, `cstring` — whose value
 is another JSON shape is walked whole too (6.7.13): the scanner takes what its type can take and then
 skips the rest of the value, so an object or an array where a number, a `bool` or a string was expected
-leaves the field 0 (a `cstring`, its text) and its inner keys stay inside it — `{"a":{"q":7,"b":9},"b":4}`
+leaves the field 0 (a `Str` or a `cstring`, its text) and its inner keys stay inside it — `{"a":{"q":7,"b":9},"b":4}`
 decodes with `b` 4, as the pairs form reads it. Through 6.7.12 those arms stopped at the value's `{` /
 `[` (a `bool` at the first inner `,`), and the scan read the inner keys as the outer struct's: `b` was 9.
 

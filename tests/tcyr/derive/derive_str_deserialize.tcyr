@@ -20,6 +20,12 @@
 # text. Through 6.7.9 the scanner decoded only `\n \t \r` (`\u0001\b` read `u0001b`) and the pairs
 # form kept every escape raw (`\\u0001\\b\\\"`). The rows below each run both ways; a Str keeps a
 # decoded U+0000 (its length counts it).
+#
+# 6.7.19's a6 (the two decoders agree; issues/2026-12-11-derive-str-field-holding-a-number-decodes-differently-
+# in-the-two-decoders.md): a Str field holding a JSON number, `true` / `false`, an object or an array is that
+# value's text as written, in both decoders, as a cstring field's is (D8's sandhi_json_get_string keeps a
+# non-string's token text). Through 6.7.18 the scanner left it 0 (written back `null`) and the pairs form gave
+# the text with its escapes decoded.
 
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -193,6 +199,29 @@ fn main(): i64 {
     # after `:\n` stayed 0 (the pairs form read it).
     dec_r(str_from("{\"n\":1,\"s\":\n\"ab\",\"m\":2}"), "ab", 2, 1, 2, "a Str after an LF following the colon: \"ab\", both decoders");
     dec_r(str_from("{\"n\"\t:\r\n1,\"s\"\n:\t\"ab\",\"m\":\r2}"), "ab", 2, 1, 2, "TAB / LF / CR before and after every colon: n 1, s \"ab\", m 2");
+
+    # --- 6.7.19's a6: a number / true / false / an object / an array is its text as written, in both ---
+    dec_r(str_from("{\"n\":1,\"s\":42,\"m\":2}"), "42", 2, 1, 2, "a6: a number is its text (6.7.18 scanner: 0)");
+    dec_r(str_from("{\"n\":1,\"s\":true,\"m\":2}"), "true", 4, 1, 2, "a6: true is its text");
+    dec_r(str_from("{\"n\":1,\"s\":false}"), "false", 5, 1, 0, "a6: false closing the object is its text");
+    dec_r(str_from("{\"n\":1,\"s\":  -1.5e3  ,\"m\":2}"), "-1.5e3", 6, 1, 2, "a6: a number between spaces, trimmed");
+    dec_r(str_from("{\"n\":1,\"s\":[1, \"]\", {}],\"m\":2}"), "[1, \"]\", {}]", 12, 1, 2, "a6: an array's text");
+    dec_r(str_from("{\"n\":1,\"s\":{\"q\":\"x\\\"y\\u0041\"},\"m\":2}"), "{\"q\":\"x\\\"y\\u0041\"}", 18, 1, 2,
+      "a6: an object's text, its escapes as written (6.7.18 pairs: decoded)");
+    # Written back, the text is a JSON string, and that decodes to the same text again.
+    var j42 = str_from("{\"n\":1,\"s\":42,\"m\":2}");
+    assert_eq(str_eq_cstr(r_json(R_from_json_str(str_data(j42))), "{\"n\":1,\"s\":\"42\",\"m\":2}"), 1,
+      "a6: the scanner's text writes back as the string \"42\" (6.7.18: null)");
+    assert_eq(str_eq_cstr(r_json(R_from_json(bayan_json_parse(j42))), "{\"n\":1,\"s\":\"42\",\"m\":2}"), 1,
+      "a6: the pairs form's text writes back as the string \"42\"");
+    # A fresh copy in both: changing the document after the decode leaves the field.
+    var tsrc = alloc(32);
+    memcpy(tsrc, "{\"n\":1,\"s\":123,\"m\":2}", 22);
+    var tsc = R_from_json_str(tsrc);
+    var tpr = R_from_json(bayan_json_parse(str_new(tsrc, 21)));
+    store8(tsrc + 11, 57);
+    chk_r(tsc, "123", 3, 1, 2, "a6 scanner: the text is a fresh copy");
+    chk_r(tpr, "123", 3, 1, 2, "a6 pairs: the text is a fresh copy");
 
     return assert_summary();
 }

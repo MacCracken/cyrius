@@ -8,7 +8,8 @@
 #     every other byte verbatim);
 #   - decode: `null` is NULL; any other value a FRESH NUL-terminated copy (str_json_unescape_cstr:
 #     a JSON string unescaped — `\" \\ \/ \b \f \n \r \t \uHHHH`, UTF-8 out, a surrogate pair one
-#     4-byte code point, a lone surrogate U+FFFD — any other value its text); a decoded U+0000
+#     4-byte code point, a lone surrogate U+FFFD — any other value its text, as written: 6.7.19, an
+#     object's or an array's escapes were decoded too, str_cstr_from_buf); a decoded U+0000
 #     ends the C string; a missing key leaves the field as every other field type does.
 # Each row goes through `_to_json`, `_from_json_str` (the scanner) and `_from_json(bayan_json_parse(..))`
 # (the pairs form), which tells a quoted "null" from a bare null by the byte before bayan's value.
@@ -178,6 +179,8 @@ fn main(): i64 {
     dec("{\"name\": -1.5e3 ,\"bits\":11}", "-1.5e3", 11, 0, "a bare number between spaces");
     dec("{\"name\":{\"a\":1,\"b\":[2,3]},\"bits\":12,\"note\":\"after\"}", "{\"a\":1,\"b\":[2,3]}", 12, "after",
       "an object value: its text, the fields after it decoded");
+    dec("{\"name\":{\"k\":\"a\\\"b\\n\"},\"bits\":14,\"note\":[\"\\u0041\\\\\"]}", "{\"k\":\"a\\\"b\\n\"}", 14,
+      "[\"\\u0041\\\\\"]", "an object / array holding escapes: its text as written (6.7.18: decoded)");
 
     # --- a missing key leaves the field NULL ---
     dec("{\"bits\":13}", 0, 13, 0, "missing keys");

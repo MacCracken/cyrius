@@ -127,6 +127,8 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec.
 | `str_cat` | `str_cat(a, b) → Str` | Concatenate (allocates new) |
 | `str_sub` | `str_sub(s, start, len) → Str` | Substring (shares data) |
 | `str_clone` | `str_clone(s) → Str` | Deep copy |
+| `str_from_buf` | `str_from_buf(ptr, len) → Str` | A fresh Str holding a copy of the `len` bytes at `ptr` (NUL-terminated); 0 if alloc fails |
+| `str_cstr_from_buf` | `str_cstr_from_buf(ptr, len) → cstr` | A fresh NUL-terminated C string holding a copy of the `len` bytes at `ptr`; 0 if alloc fails (6.7.19) |
 | `str_contains` | `str_contains(s, needle) → 0/1` | Substring search |
 | `str_starts_with` | `str_starts_with(s, prefix) → 0/1` | Prefix check |
 | `str_ends_with` | `str_ends_with(s, suffix) → 0/1` | Suffix check |

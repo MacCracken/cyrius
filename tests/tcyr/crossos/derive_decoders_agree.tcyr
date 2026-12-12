@@ -14,6 +14,13 @@
 # walks the array with the scanner's own element loop (issues/2026-12-11-derive-pairs-form-vec-struct-field-
 # decodes-empty.md; the filed repro is the first block below, verbatim but for its exit).
 #
+# A `Str` field holding a JSON number, `true` / `false`, an object or an array gave 0 through the scanner (written
+# back `null`) and the value's text, its escapes decoded, through the pairs form; a `cstring` field gave that
+# decoded text in both. Both decoders now give the text as written, for both field types (6.7.19's a6, as D8's
+# sandhi_json_get_string keeps a non-string's token text); a bare `null` stays 0 (D5)
+# (issues/2026-12-11-derive-str-field-holding-a-number-decodes-differently-in-the-two-decoders.md; its repro is
+# the second block below, verbatim but for its exit).
+#
 # ⭐ WHY THIS FILE IS IN crossos/: the decoders are code the preprocessor emits into the program, the same on every
 # target, but what they run on (bayan's parse, the Str and byte walks, the f64 parser) is each target's; the
 # release gate's cross-OS leg runs this directory on ecb / ach / cass / pi.
@@ -36,6 +43,17 @@ include "lib/assert.cyr"
 struct pt { x; y; }
 #derive(Serialize)
 struct seq { id: i64; pts: Vec<pt>; }
+
+# The second filed repro's struct and fn
+# (issues/2026-12-11-derive-str-field-holding-a-number-decodes-differently-in-the-two-decoders.md), verbatim.
+#derive(Serialize)
+struct R { n; s: Str; m; }
+
+fn show(tag, r) {
+    var sb = str_builder_new(); R_to_json(r, sb);
+    println(str_cat(str_from(tag), str_builder_build(sb)));
+    return 0;
+}
 
 # The differential's structs.
 #derive(accessors)
@@ -123,6 +141,11 @@ fn same_vee(a, b): i64 {
     }
     return 1;
 }
+# 1 when Str `s` (or 0) holds the C string `want`.
+fn str_is(s, want): i64 {
+    if (s == 0) { return 0; }
+    return str_eq_cstr(s, want);
+}
 fn all_json(p) {
     var sb = str_builder_new();
     All_to_json(p, sb);
@@ -179,6 +202,32 @@ var bxy = 0;
 if (lb == 1) { bxy = load64(vec_get(load64(b + 8), 0)) * 10 + load64(vec_get(load64(b + 8), 0) + 8); }
 assert_eq(bxy, 12, "repro: pairs pts[0] x 1, y 2");
 
+# ── the second filed repro, verbatim but for its exit: each pair printed one `"s":null` and one `"s":"42"`
+# (`"true"`), and it exited 2 ──
+var bad = 0;
+var d1 = "{\"n\":1,\"s\":42,\"m\":2}";
+var a1 = R_from_json_str(d1);
+var b1 = R_from_json(bayan_json_parse(str_from(d1)));
+show("scanner: ", a1);
+show("pairs:   ", b1);
+if ((load64(a1 + 8) == 0) != (load64(b1 + 8) == 0)) { bad = bad + 1; }
+var d2 = "{\"n\":1,\"s\":true,\"m\":2}";
+var a2 = R_from_json_str(d2);
+var b2 = R_from_json(bayan_json_parse(str_from(d2)));
+show("scanner: ", a2);
+show("pairs:   ", b2);
+if ((load64(a2 + 8) == 0) != (load64(b2 + 8) == 0)) { bad = bad + 1; }
+assert_eq(bad, 0, "repro 2: both decoders agree on s (6.7.18: 2)");
+fn r_json(r) {
+    var sb = str_builder_new();
+    R_to_json(r, sb);
+    return str_builder_build(sb);
+}
+assert_eq(str_eq_cstr(r_json(a1), "{\"n\":1,\"s\":\"42\",\"m\":2}"), 1, "repro 2: scanner s is the text 42 (6.7.18: null)");
+assert_eq(str_eq_cstr(r_json(b1), "{\"n\":1,\"s\":\"42\",\"m\":2}"), 1, "repro 2: pairs s is the text 42");
+assert_eq(str_eq_cstr(r_json(a2), "{\"n\":1,\"s\":\"true\",\"m\":2}"), 1, "repro 2: scanner s is the text true (6.7.18: null)");
+assert_eq(str_eq_cstr(r_json(b2), "{\"n\":1,\"s\":\"true\",\"m\":2}"), 1, "repro 2: pairs s is the text true");
+
 # ── Vec<#derive struct> through the pairs form: its elements, as the scanner gives them ──
 var v2 = "{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[{\"id\":1},{\"id\":2},{\"id\":3}]}";
 assert_eq(ve_len(v2, 1), 3, "pairs: three elements (6.7.18: 0)");
@@ -216,6 +265,13 @@ both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w
 both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":7}");
 # arrays holding elements of another kind: skipped whole in both
 both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[1,\"2\",{\"a\":3},null,true,4],\"vf\":[1.0,null,\"x\",2.0],\"ve\":[1,\"s\",null,{\"id\":5},true,[],{\"id\":6}]}");
+# Str / cstring fields holding a number, true / false, an object, an array: the text as written, in both
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":42,\"c\":-1.5e3,\"vi\":[],\"vf\":[],\"ve\":[]}");
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":true,\"c\":false,\"vi\":[],\"vf\":[],\"ve\":[]}");
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":{\"k\":1,\"j\":[2]},\"c\":{\"k\":1},\"vi\":[],\"vf\":[],\"ve\":[]}");
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":[1, 2,3],\"c\":[\"a\"],\"vi\":[],\"vf\":[],\"ve\":[]}");
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\": {\"k\":\"a\\\"b\\n\", \"j\" : [1, 2]} ,\"c\":[\"\\u0041\\\\\"],\"vi\":[],\"vf\":[],\"ve\":[]}");
+both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[{\"inner\":{\"x\":1,\"y\":2},\"id\":1,\"kids\":[{\"a\":1,\"s\":12,\"xs\":[1]},{\"a\":2,\"s\":{\"q\":[1]},\"xs\":[]}],\"name\":false,\"c\":[1,2]}]}");
 # a nested struct holding null, a number, a string
 both("{\"inn\":null,\"u\":1,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[]}");
 both("{\"inn\":7,\"u\":1,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[]}");
@@ -230,5 +286,17 @@ both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w
 # a long array of structs (64 elements), each holding a kid
 both("{\"inn\":{\"x\":0,\"y\":0},\"u\":0,\"i\":0,\"n8\":0,\"k16\":0,\"w8\":0,\"w16\":0,\"w32\":0,\"f\":0.0,\"g\":0.0,\"b\":false,\"s\":\"\",\"c\":\"\",\"vi\":[],\"vf\":[],\"ve\":[{\"id\":0,\"kids\":[{\"a\":0}]},{\"id\":1,\"kids\":[{\"a\":1}]},{\"id\":2,\"kids\":[{\"a\":2}]},{\"id\":3,\"kids\":[{\"a\":3}]},{\"id\":4,\"kids\":[{\"a\":4}]},{\"id\":5,\"kids\":[{\"a\":5}]},{\"id\":6,\"kids\":[{\"a\":6}]},{\"id\":7,\"kids\":[{\"a\":7}]},{\"id\":8,\"kids\":[{\"a\":8}]},{\"id\":9,\"kids\":[{\"a\":9}]},{\"id\":10,\"kids\":[{\"a\":10}]},{\"id\":11,\"kids\":[{\"a\":11}]},{\"id\":12,\"kids\":[{\"a\":12}]},{\"id\":13,\"kids\":[{\"a\":13}]},{\"id\":14,\"kids\":[{\"a\":14}]},{\"id\":15,\"kids\":[{\"a\":15}]},{\"id\":16,\"kids\":[{\"a\":16}]},{\"id\":17,\"kids\":[{\"a\":17}]},{\"id\":18,\"kids\":[{\"a\":18}]},{\"id\":19,\"kids\":[{\"a\":19}]},{\"id\":20,\"kids\":[{\"a\":20}]},{\"id\":21,\"kids\":[{\"a\":21}]},{\"id\":22,\"kids\":[{\"a\":22}]},{\"id\":23,\"kids\":[{\"a\":23}]},{\"id\":24,\"kids\":[{\"a\":24}]},{\"id\":25,\"kids\":[{\"a\":25}]},{\"id\":26,\"kids\":[{\"a\":26}]},{\"id\":27,\"kids\":[{\"a\":27}]},{\"id\":28,\"kids\":[{\"a\":28}]},{\"id\":29,\"kids\":[{\"a\":29}]},{\"id\":30,\"kids\":[{\"a\":30}]},{\"id\":31,\"kids\":[{\"a\":31}]},{\"id\":32,\"kids\":[{\"a\":32}]},{\"id\":33,\"kids\":[{\"a\":33}]},{\"id\":34,\"kids\":[{\"a\":34}]},{\"id\":35,\"kids\":[{\"a\":35}]},{\"id\":36,\"kids\":[{\"a\":36}]},{\"id\":37,\"kids\":[{\"a\":37}]},{\"id\":38,\"kids\":[{\"a\":38}]},{\"id\":39,\"kids\":[{\"a\":39}]},{\"id\":40,\"kids\":[{\"a\":40}]},{\"id\":41,\"kids\":[{\"a\":41}]},{\"id\":42,\"kids\":[{\"a\":42}]},{\"id\":43,\"kids\":[{\"a\":43}]},{\"id\":44,\"kids\":[{\"a\":44}]},{\"id\":45,\"kids\":[{\"a\":45}]},{\"id\":46,\"kids\":[{\"a\":46}]},{\"id\":47,\"kids\":[{\"a\":47}]},{\"id\":48,\"kids\":[{\"a\":48}]},{\"id\":49,\"kids\":[{\"a\":49}]},{\"id\":50,\"kids\":[{\"a\":50}]},{\"id\":51,\"kids\":[{\"a\":51}]},{\"id\":52,\"kids\":[{\"a\":52}]},{\"id\":53,\"kids\":[{\"a\":53}]},{\"id\":54,\"kids\":[{\"a\":54}]},{\"id\":55,\"kids\":[{\"a\":55}]},{\"id\":56,\"kids\":[{\"a\":56}]},{\"id\":57,\"kids\":[{\"a\":57}]},{\"id\":58,\"kids\":[{\"a\":58}]},{\"id\":59,\"kids\":[{\"a\":59}]},{\"id\":60,\"kids\":[{\"a\":60}]},{\"id\":61,\"kids\":[{\"a\":61}]},{\"id\":62,\"kids\":[{\"a\":62}]},{\"id\":63,\"kids\":[{\"a\":63}]}]}");
 assert_eq(ve_len("{\"ve\":[{\"id\":0},{\"id\":1},{\"id\":2},{\"id\":3},{\"id\":4},{\"id\":5},{\"id\":6},{\"id\":7},{\"id\":8},{\"id\":9},{\"id\":10},{\"id\":11},{\"id\":12},{\"id\":13},{\"id\":14},{\"id\":15},{\"id\":16},{\"id\":17},{\"id\":18},{\"id\":19}]}", 1), 20, "pairs: twenty elements");
+
+# The text is the value's bytes as written, a fresh copy: an object holding escapes keeps them (6.7.18: decoded).
+var tdoc = "{\"n\":1,\"s\": {\"k\":\"a\\\"b\\n\", \"j\" : [1, 2]} ,\"m\":2}";
+var twant = "{\"k\":\"a\\\"b\\n\", \"j\" : [1, 2]}";
+var ts = R_from_json_str(tdoc);
+var tp = R_from_json(bayan_json_parse(str_from(tdoc)));
+assert_eq(str_is(load64(ts + 8), twant), 1, "scanner: an object's text, its escapes as written");
+assert_eq(str_is(load64(tp + 8), twant), 1, "pairs: an object's text, its escapes as written (6.7.18: decoded)");
+assert_eq(load64(ts + 16) * 10 + load64(tp + 16), 22, "the field after the object: m 2 in both");
+var tnul = 0 - 1;
+if (load64(ts + 8) != 0) { tnul = load8(str_data(load64(ts + 8)) + str_len(load64(ts + 8))); }
+assert_eq(tnul, 0, "scanner: the text is NUL-terminated");
 
 var r = assert_summary();
