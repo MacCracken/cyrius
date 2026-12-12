@@ -299,9 +299,10 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # === Also emit Name_from_json (Deserialize) ===
     # 6.7.19's a6 (the two decoders agree): the struct is zeroed first, as the scanner's is, so a key the
     # document lacks leaves its field 0 in both. It was left as allocated — zeroed while alloc() was only the
-    # bump heap, but an alloc_push scope's reset arena hands its old bytes back, and a missing Str / Vec field
-    # came back a wild pointer. The 0 check comes with the memset (a refused allocation is 0, the failure
-    # return; it was written through). CHANGELOG [6.7.19]
+    # bump heap, but an alloc_push scope's reset arena hands its old bytes back, and a missing Str / cstring
+    # field came back a wild pointer (a missing Vec field is an empty vec, its arm's own store). The 0 check
+    # comes with the memset (a refused allocation is 0, the failure return; it was written through).
+    # CHANGELOG [6.7.19]
     op = op + PP_EMIT_STR(out, op, _svis);
     op = op + PP_EMIT_STR(out, op, "fn ");
     op = op + PP_EMIT_STR(out, op, S + 0x197020);
@@ -389,7 +390,8 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
                             op = PP_DPAIRS_Q(out, op);
                             op = op + PP_EMIT_STR(out, op, "if (load8(_q) == 123) {\nvar np = ");
                             op = op + PP_EMIT_STR(out, op, S + 0x1FE000 + fi * 32);
-                            op = op + PP_EMIT_STR(out, op, "_from_json(bayan_json_parse(v));\nif (np == 0) { return 0; }\nmemcpy(ptr + ");
+                            op = op + PP_EMIT_STR(out, op, "_from_json(bayan_json_parse(v));\n");
+                            op = op + PP_EMIT_STR(out, op, "if (np == 0) { return 0; }\nmemcpy(ptr + ");
                             op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
                             op = op + PP_EMIT_STR(out, op, ", np, ");
                             op = op + PP_EMIT_INT(out, op, PP_DERIVE_TSZ(S + 0x1FE000 + fi * 32));

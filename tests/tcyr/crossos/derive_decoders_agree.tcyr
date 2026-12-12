@@ -227,9 +227,9 @@ var bxy = 0;
 if (lb == 1) { bxy = load64(vec_get(load64(b + 8), 0)) * 10 + load64(vec_get(load64(b + 8), 0) + 8); }
 assert_eq(bxy, 12, "repro: pairs pts[0] x 1, y 2");
 
-# ── the second staged repro (6.7.19's a6), verbatim but for its exit: on 6.7.18 it faulted (exit 139) writing the scanner's 0
-# Str back; between 6.7.19's D5 and a6 each pair printed one `"s":null` and one `"s":"42"` (`"true"`), and it
-# exited 2 ──
+# ── the second staged repro (6.7.19's a6), verbatim but for its exit: on 6.7.18 it faulted (exit 139) writing
+# the scanner's 0 Str back; between 6.7.19's D5 and a6 each pair printed one `"s":null` and one `"s":"42"`
+# (`"true"`), and it exited 2 ──
 var bad = 0;
 var d1 = "{\"n\":1,\"s\":42,\"m\":2}";
 var a1 = R_from_json_str(d1);
@@ -462,8 +462,10 @@ fn sweep(d, w): i64 {
     return zero;
 }
 var sw_d = "{\"a\":1,\"inn\":{\"x\":2,\"y\":3},\"b\":4}";
-assert_eq(sweep(sw_d, 0), 2, "scanner: refusing from each allocation on, none faults; the outer and the nested struct's return 0");
+assert_eq(sweep(sw_d, 0), 2,
+  "scanner: refusing from each allocation on, none faults; the outer and the nested struct's return 0");
 var sw_p = sweep(sw_d, 1);
-assert(sw_p >= 2, "pairs: refusing from each allocation on, none faults; the struct's and the nested decode's return 0");
+assert(sw_p >= 2,
+  "pairs: refusing from each allocation on, none faults; the struct's and the nested decode's return 0");
 
 var r = assert_summary();
