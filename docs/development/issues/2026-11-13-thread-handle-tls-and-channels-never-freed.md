@@ -1,6 +1,11 @@
 # `thread_join` keeps the thread's handle and TLS block, and a channel can't be freed — open
 
 **Status:** 🟡 **OPEN**, verified on cyrius 6.7.18 (x86_64), 2026-11-13.
+**Update (6.7.19, 2026-12-11):** item 1 is DONE on Linux — `thread_join` releases the handle and the TLS block
+(the iotls lane, lib/thread.cyr and lib/thread_local.cyr's `_tlocal_slab`; CHANGELOG [6.7.19]). On macOS and Windows
+the handle, control block and slot block now come from that never-freed slab: they are still never released, but
+`alloc_used()` no longer counts them, so pravash's `alloc_used()` measurement reads 0 there WITHOUT a real fix —
+measure those targets by the slab's mapped bytes instead. Item 2 (`chan_free`) is untouched.
 **Discovered:** 2026-11-13, by pravash 2.0.1's hardening review (its worker pool, `pravash/src/par.cyr`).
 **Reporter:** pravash (conversion ledger L17; `pravash/docs/development/pravash-port-plan.md` §8).
 **Also affects:** sandhi's pooled servers (`sandhi_server_run_pooled` / `_run_pooled_tls`), added 2026-12-08 by sandhi 1.14.7 — the `chan_free` half; re-verified that day against cyrius main (`lib/` unchanged since the 6.7.18 tag): lib/thread.cyr still has no `chan_free`.
