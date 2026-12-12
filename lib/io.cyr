@@ -1788,10 +1788,12 @@ var _env_resets = 0;   # cx: the heap's alloc_reset() count when the block was r
 # retries). The heap's single-allocation bound, ALLOC_MAX, still applies, as it did when the
 # block was alloc()'d — and so does lowering it to refuse every allocation (io_refused_alloc.tcyr).
 # cx answers from the heap: cyr_mmap refuses there, and `_env_load` re-reads the block after a
-# reset instead. CHANGELOG [6.7.19]
+# reset instead. On cx it is the GLOBAL heap (`_alloc_unscoped`): a first getenv inside an
+# alloc_push scope put the block in the scope, whose reset no `_cx_heap_resets` count sees, and
+# getenv then read the scope's next owner's bytes. CHANGELOG [6.7.19]
 fn _env_map(n): i64 {
     #ifdef CYRIUS_TARGET_CX
-    return alloc(n);
+    return _alloc_unscoped(n);
     #endif
     #ifndef CYRIUS_TARGET_CX
     if (n > ALLOC_MAX) { return 0; }

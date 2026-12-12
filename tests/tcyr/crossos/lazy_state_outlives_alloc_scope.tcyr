@@ -1,0 +1,113 @@
+# lazy_state_outlives_alloc_scope.tcyr — 6.7.19
+#
+# Two stdlib blocks are set up lazily on first use and kept for the life of the process:
+# lib/io.cyr's environment block (getenv / env_block) and lib/regex.cyr's matcher memo. 6.7.19 moved
+# both off the resettable heap natively (private mappings); on cx (and agnos, for the memo), which
+# have no mapping, they stay on the heap and are taken again after an alloc_reset(), counted by the
+# heap's reset count. 6.7.19 also added alloc_push scopes (D7): inside one, alloc() draws from the
+# scope's Allocator. A FIRST getenv or regex search inside a scope put the block in the SCOPE — and
+# the scope's reset_via() moves no heap-reset count, so the block was read and written after the
+# scope's memory went to its next owner: on cx getenv answered 0 (the measured repro exited 4) and
+# a search wrote over the new owner's bytes. Both are taken from the global heap now
+# (`_alloc_unscoped`, lib/alloc.cyr). Natively the rows hold by construction (mappings).
+#
+# THE ROWS — one Allocator, an arena big enough for the memo (~1.4 MB):
+#   S1  getenv's first call inside the scope (CYRIUS_TEST_ENV, else PATH: no environment-specific
+#       value is pinned, the answer is compared by length and hash); then pop, reset the arena,
+#       and plant 0x55 bytes over the arena's memory through a second scope: getenv still answers
+#       the first value, and no planted word changed.
+#   S2  a regex compiled outside any scope, first searched inside one (the memo's set-up); then
+#       pop, reset the arena, plant: the next searches answer the right offsets, and no planted
+#       word changed.
+# CHANGELOG [6.7.19]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/regex.cyr"
+
+var ARENA = 2097152;
+var SPAN = 2093056;
+
+# A djb2 hash of the NUL-terminated bytes at p.
+fn _lso_hash(p): i64 {
+    var h = 5381;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        h = (h * 33 + load8(p + i)) & 0x7FFFFFFFFFFF;
+        i = i + 1;
+    }
+    return h;
+}
+
+# SPAN bytes of 0x55 drawn from `al` inside a scope (over the arena's memory after its reset).
+fn _lso_plant(al): i64 {
+    if (alloc_push(al) != 0) { return 0; }
+    var p = alloc(SPAN);
+    alloc_pop();
+    if (p == 0) { return 0; }
+    memset(p, 0x55, SPAN);
+    return p;
+}
+
+# The planted words that changed; -1 when there is no plant (every row line is an assert line, so
+# tests/gates/codegen/cx_crossos_rows_run.sh's count from the source is exact).
+fn _lso_changed(p): i64 {
+    if (p == 0) { return 0 - 1; }
+    var hit = 0;
+    var i = 0;
+    while (i < SPAN) {
+        if (load64(p + i) != 0x5555555555555555) { hit = hit + 1; }
+        i = i + 8;
+    }
+    return hit;
+}
+
+fn _lso_rows(): i64 {
+    var al = arena_allocator(ARENA);
+    assert(al != 0, "the arena");
+    if (al == 0) { return 0; }
+
+    test_group("S1: getenv first called inside an alloc_push scope");
+    assert_eq(alloc_push(al), 0, "S1: the scope opens");
+    var name = "CYRIUS_TEST_ENV";
+    var v0 = getenv(name);
+    if (v0 == 0) { name = "PATH"; v0 = getenv(name); }
+    var len0 = 0;
+    var h0 = 0;
+    if (v0 != 0) { len0 = strlen(v0); h0 = _lso_hash(v0); }
+    alloc_pop();
+    assert_neq(v0, 0, "S1: getenv finds CYRIUS_TEST_ENV or PATH inside the scope (the premise)");
+    reset_via(al);
+    var p = _lso_plant(al);
+    assert_neq(p, 0, "S1: the plant over the arena's memory");
+    var v1 = getenv(name);
+    assert_neq(v1, 0, "S1: after the scope's reset and a plant, getenv still finds the name (cx: was 0)");
+    if (v1 != 0) {
+        assert_eq(strlen(v1), len0, "S1: the first call's length");
+        assert_eq(_lso_hash(v1), h0, "S1: the first call's bytes");
+    }
+    assert_eq(_lso_changed(p), 0, "S1: no planted word changed");
+
+    test_group("S2: the regex memo first set up inside an alloc_push scope");
+    reset_via(al);
+    var re = regex_compile("a+b");
+    assert(re != 0, "S2: the NFA compiles (outside any scope)");
+    if (re == 0) { return 0; }
+    assert_eq(alloc_push(al), 0, "S2: the scope opens");
+    var o0 = regex_search(re, "xxaaab");
+    alloc_pop();
+    assert_eq(o0, 2, "S2: the first search inside the scope (the memo's set-up)");
+    reset_via(al);
+    var q = _lso_plant(al);
+    assert_neq(q, 0, "S2: the plant over the arena's memory");
+    assert_eq(regex_search(re, "zzzaab"), 3, "S2: after the scope's reset and a plant, the offset");
+    assert_eq(regex_search(re, "xxxx"), 0 - 1, "S2: a non-match is -1");
+    assert_eq(_lso_changed(q), 0, "S2: no planted word changed");
+    return 0;
+}
+
+alloc_init();
+_lso_rows();
+var r = assert_summary();

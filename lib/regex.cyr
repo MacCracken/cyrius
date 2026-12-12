@@ -237,15 +237,17 @@ var _re_m_gen = 0;
 var _re_m_resets = 0;   # cx, agnos: the heap's alloc_reset() count when the buffers were taken
 
 # `n` bytes of the matcher's memo, or 0 when refused (the match then answers no match, and the
-# next one retries). A private mapping, which alloc_reset() never rewinds; heap on cx and agnos.
+# next one retries). A private mapping, which alloc_reset() never rewinds; on cx and agnos the GLOBAL
+# heap (`_alloc_unscoped`: inside an alloc_push scope the memo must not land in the scope, whose
+# reset no heap-reset count sees).
 # The heap's single-allocation bound, ALLOC_MAX, applies, as it did to each alloc(). CHANGELOG [6.7.19]
 fn _re_m_map(n): i64 {
     if (n > ALLOC_MAX) { return 0; }
     #ifdef CYRIUS_TARGET_CX
-    return alloc(n);
+    return _alloc_unscoped(n);
     #endif
     #ifdef CYRIUS_TARGET_AGNOS
-    return alloc(n);
+    return _alloc_unscoped(n);
     #endif
     #ifndef CYRIUS_TARGET_CX
     #ifndef CYRIUS_TARGET_AGNOS
