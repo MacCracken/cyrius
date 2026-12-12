@@ -182,6 +182,8 @@ fn main(): i64 {
     var s = str_from("hello world");
     _fi_arm(1); _refused("str_cstr", 1, str_cstr(s), 0);
     _fi_arm(1); _refused("str_from_buf", 1, str_from_buf("abc", 3), 0);
+    _fi_arm(1); _refused("str_cstr_from_buf", 1, str_cstr_from_buf("abc", 3), 0);
+    _fi_arm(2); _served("str_cstr_from_buf", 2, str_cstr_from_buf("abc", 3) != 0);
     _fi_arm(1); _refused("str_glob", 1, str_glob(s, "h*"), 0);
     var wo = str_from("world");
     var th = str_from("there");
@@ -576,7 +578,7 @@ _run_probe() {
     [ -n "$_n" ] || fail "$_p printed no row count — it did not run to the end"
 }
 _run_probe probe; n=$_n
-[ "$n" -ge 63 ] || fail "only $n rows ran in probe (floor 63; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap) — the probe is not exercising the sites it names"
+[ "$n" -ge 65 ] || fail "only $n rows ran in probe (floor 65; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap, 63 until 6.7.19's str_cstr_from_buf added two) — the probe is not exercising the sites it names"
 _run_probe ws_probe; nw=$_n
 [ "$nw" -ge 15 ] || fail "only $nw rows ran in ws_probe (floor 15; 12 until 6.7.18 added the three pending-bytes rows)"
 _run_probe wss_probe; ns=$_n

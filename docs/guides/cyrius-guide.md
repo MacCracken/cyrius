@@ -4617,9 +4617,13 @@ field as the negative number it holds (v6.6.8; it was zero-extended — `-1` in 
 `#derive(Serialize)` (or `#derive(Deserialize)`: either one gives both directions) on a struct
 generates `T_to_json(p, sb)`, which appends the struct at `p` to a `str_builder` as a JSON object,
 and two decoders that each return a newly `alloc`'d `T` filled from a document: the scanner
-`T_from_json_str(text)` over the JSON text (it zeroes the struct first, so a key the document
-lacks leaves its field 0), and the pairs form `T_from_json(pairs)` over `bayan_json_parse(..)`'s
-result (a missing key leaves the field as allocated). It needs `lib/bayan.cyr` in scope.
+`T_from_json_str(text)` over the JSON text, and the pairs form `T_from_json(pairs)` over
+`bayan_json_parse(..)`'s result. Both zero the struct first, so a key the document lacks leaves its
+field 0 — but a `Vec` field, which the pairs form gives an empty vec. Through 6.7.18 the pairs form
+left a missing key's field as allocated (6.7.19's `alloc_push` scopes made that visible: a reset
+arena hands its old bytes back, and a missing `Str` came back a wild pointer). Both return 0 when
+the struct's own allocation, or a nested struct field's, is refused (6.7.19; each wrote through the
+0 and faulted). It needs `lib/bayan.cyr` in scope.
 
 ```cyrius
 include "lib/bayan.cyr"
@@ -4643,8 +4647,7 @@ fn demo(): i64 {
 
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended),
 `u8` / `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of
-integers, `f64` or a `#derive`d struct (a JSON array; a `Vec` of structs decodes through the scanner
-only, see below), or a nested `#derive`d struct (an object).
+integers, `f64` or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object).
 A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `Vec<Str>`. Since
 6.7.10 (through 6.7.9 each of these four was refused as an undefined `u8_to_json` /
 `cstring_to_json` / …):
@@ -4659,9 +4662,10 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
   escaper's bytes (`"`, `\` and U+0000..U+001F escaped, every other byte as is). Decoding gives NULL
   for `null` and otherwise a FRESH NUL-terminated copy (`alloc`'d; the field never points into the
   document): a JSON string unescaped per RFC 8259 — `\uHHHH` written as UTF-8, a surrogate pair
-  joined into one 4-byte code point, a lone surrogate U+FFFD — and any other value its text (`42`
-  gives `"42"`). A quoted `"null"` is the four-byte string `null` in both decoders, never NULL. A
-  decoded `\u0000` ends the C string there.
+  joined into one 4-byte code point, a lone surrogate U+FFFD — and any other value its text as
+  written (`42` gives `"42"`, `{"k":"a\"b"}` gives those 12 bytes; through 6.7.18 an object's or an
+  array's escapes were decoded too). A quoted `"null"` is the four-byte string `null` in both
+  decoders, never NULL. A decoded `\u0000` ends the C string there.
 - **`Str`** decodes every escape the same way in both decoders, into a fresh `Str` whose length
   counts a decoded U+0000. Through 6.7.9 the scanner decoded only `\n` `\t` `\r` and kept the letter
   of every other escape (`"\u0001\b"` read `u0001b`), and the pairs form stored bayan's value
@@ -4669,11 +4673,15 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
   `cstring`, a 0 `Str` is `null` and back (6.7.19): a 0 field (what a document without the field
   decodes to) is written `null`, and a bare `null` decodes to 0 in both decoders; a quoted `"null"`
   is the four-byte string. Through 6.7.18 `T_to_json` faulted on a 0 `Str`, and the pairs form
-  read a bare `null` as the four-byte string.
+  read a bare `null` as the four-byte string. Any other value — a number, `true` / `false`, an
+  object, an array — decodes to its text as written in both decoders, as a `cstring`'s does
+  (6.7.19: `{"s":42}` gives the `Str` `42`). Through 6.7.18 the scanner left the field 0, which
+  `T_to_json` then faulted on (as above), and the pairs form gave the text with its escapes decoded.
 
 A **nested `#derive`d struct** decodes in both decoders: the scanner decodes the object through
 the inner struct's own `T_from_json_str` and copies it in place, as the pairs form does. A nested
-value that is not an object (`null`, a number, a string) leaves the field 0, and a field typed with
+value that is not an object (`null`, a number, a string, an array) leaves the field 0 in both
+decoders (6.7.19: the pairs form decoded an array of objects' first element), and a field typed with
 a struct no `#derive(Serialize)` / `#derive(Deserialize)` above it registered (an accessors-only
 struct among them) is skipped. The scanner walks every value it does not
 take — that one, an unknown key's — WHOLE, string- and depth-aware, so an object, an array or a
@@ -4685,9 +4693,14 @@ it was lost; an unknown key holding an object fed its keys to the outer struct.
 A **scalar field** — an integer (typed or untyped), `f64` / `f32`, `bool`, `Str`, `cstring` — whose value
 is another JSON shape is walked whole too (6.7.13): the scanner takes what its type can take and then
 skips the rest of the value, so an object or an array where a number, a `bool` or a string was expected
-leaves the field 0 (a `cstring`, its text) and its inner keys stay inside it — `{"a":{"q":7,"b":9},"b":4}`
+leaves the field 0 (a `Str` or a `cstring`, its text) and its inner keys stay inside it — `{"a":{"q":7,"b":9},"b":4}`
 decodes with `b` 4, as the pairs form reads it. Through 6.7.12 those arms stopped at the value's `{` /
 `[` (a `bool` at the first inner `,`), and the scan read the inner keys as the outer struct's: `b` was 9.
+The pairs form reads every such value as the scanner does (6.7.19): a quoted value is a string, so `"3"`
+in an integer field, `"1.5"` in an `f64` and `"true"` in a `bool` read 0, 0.0 and false in both decoders,
+and an integer field takes a number's integer prefix (`1.5` and `1e3` read 1). Through 6.7.18 the pairs form
+read a quoted value as the bare one, and read an integer by skipping every byte that is not a digit (`1.5`
+gave 15, `1e3` 13, `{"a":1}` 1).
 
 A TAB, LF or CR before or after a key's `:` is whitespace to the scanner, as a space is (6.7.19; RFC 8259
 allows all four there). Through 6.7.18 the scanner skipped only spaces around the `:`, so `"k":\n5` or
@@ -4712,14 +4725,17 @@ string, an object, `null`) is skipped whole (6.7.19). Through 6.7.18 the integer
 forward to the first `[`, so `{"xs":null,"k":5,"ys":[7,8]}` gave `xs` the array `[7,8]` and the scanner
 lost `k` and `ys`; and it skipped a byte at a time, so the digits inside a string or an object were read
 as elements (`["x1",{"a":2},3]` gave `[1,2,3]`) and a `]` inside a string ended the array.
-The pairs form decodes a `Vec<#derive struct>` field to an empty vec, even when its value is an array;
-use `T_from_json_str` for an array of structs
-(`docs/development/issues/2026-12-11-derive-pairs-form-vec-struct-field-decodes-empty.md`).
+A **`Vec<#derive struct>`** field decodes in both decoders, to the same vec (6.7.19): each object element
+through the element struct's own `T_from_json_str`, any other element (a number, a string, `null`, an array, a
+stray `}`) skipped whole. Through 6.7.18 the pairs form stored an empty vec for it whatever the document held
+(`{"id":7,"pts":[{"x":1,"y":2}]}` gave `pts` one element through the scanner, none through the pairs form).
 
 The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`
 (`null` for a 0 `s`, 6.7.19), `str_builder_add_json_cstr(sb, p)` (`null` for a NULL `p`),
 `str_json_unescape(p, n)` (a fresh `Str`) and `str_json_unescape_cstr(p, n)` (a fresh C string),
-the last two over the `n` bytes between a JSON string's quotes.
+the last two over the `n` bytes between a JSON string's quotes; a value that is not a JSON string is
+copied as written by `str_from_buf(p, n)` (a `Str`) and `str_cstr_from_buf(p, n)` (a C string),
+6.7.19.
 
 ## Derive Serialize on an enum (v6.5.31)
 

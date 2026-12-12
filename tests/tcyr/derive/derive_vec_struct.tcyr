@@ -7,7 +7,13 @@
 # (pre-R3 it skipped nested objects). The scan is STRING-AWARE: a '}' / '{' inside a
 # "..." string element must not close the object early. Elements are stored as pointers
 # (a Vec<struct> slot holds the element struct's pointer). Vec<Str> stays R3-unsupported
-# (compile error); pairs-form Vec<struct> decodes to an empty vec (use from_json_str).
+# (compile error).
+#
+# 6.7.19 (a6: the two decoders agree) — the pairs form `T_from_json(bayan_json_parse(..))` decodes a Vec<struct>
+# field too: a bare array is walked by the scanner's own element loop over the span bayan found, so both give the
+# same vec. Through 6.7.18 the pairs form stored an empty vec whatever the document held (v6.4.x R3's reason, bayan
+# cutting an array of objects at its first inner comma, ended with bayan 1.5.10). The pairs rows below run the
+# scanner's documents through it (CHANGELOG [6.7.19]).
 #
 # 6.7.19 — a `}` at element position no longer spins the element loop forever (issues/2026-11-07-derive-
 # serialize-vec-struct-element-loop-hangs-on-stray-brace.md, svara 3.6.3's fuzz case 82): the loop sends a
@@ -67,6 +73,25 @@ struct tv { t: f64; v: f64; }
 
 #derive(Serialize)
 struct tv2 { a: Vec<tv>; b: Vec<tv>; }
+
+# The pairs form's decode of document `d` (a C string).
+fn pdec_seq(d) { return seq_from_json(bayan_json_parse(str_from(d))); }
+fn pdec_db(d) { return db_from_json(bayan_json_parse(str_from(d))); }
+fn pdec_geom(d) { return geom_from_json(bayan_json_parse(str_from(d))); }
+# `vec_get(v, i)`, or 0 when `v` is shorter (a row reads past nothing when the decode came back short).
+fn vat(v, i) {
+    if (i >= vec_len(v)) { return 0; }
+    return vec_get(v, i);
+}
+fn ld(p, off): i64 {
+    if (p == 0) { return 0 - 1; }
+    return load64(p + off);
+}
+# 1 when element `row` (a `rec`, or 0) has the name `want`.
+fn rname_is(row, want): i64 {
+    if (row == 0) { return 0; }
+    return str_eq(load64(row), str_from(want));
+}
 
 fn main(): i64 {
     # --- basic Vec<struct> round-trip ---
@@ -179,6 +204,42 @@ fn main(): i64 {
     var wsx = 0;
     if (vec_len(load64(ws1 + 8)) == 1) { wsx = load64(vec_get(load64(ws1 + 8), 0)) * 10 + load64(vec_get(load64(ws1 + 8), 0) + 8); }
     assert_eq(wsx, 12, "TAB / LF / CR around the colon: pts[0] x 1, y 2");
+
+    # --- 6.7.19: the pairs form decodes a Vec<struct> field as the scanner does (it gave an empty vec) ---
+    var pd = pdec_seq(str_data(js));
+    assert_eq(ld(pd, 0), 7, "pairs seq: id");
+    assert_eq(vec_len(load64(pd + 8)), 2, "pairs seq: pts len 2 (6.7.18: 0)");
+    assert_eq(ld(vat(load64(pd + 8), 0), 0), 1, "pairs pts[0].x");
+    assert_eq(ld(vat(load64(pd + 8), 1), 8), 4, "pairs pts[1].y");
+    assert_eq(vec_len(load64(pdec_seq(str_data(ejs)) + 8)), 0, "pairs: an empty array is an empty vec");
+    var pback = pdec_db(str_data(djs));
+    assert_eq(vec_len(load64(pback)), 2, "pairs string-aware: 2 rows (brace-in-string did not split)");
+    assert_eq(rname_is(vat(load64(pback), 0), "a}b{c"), 1, "pairs string-aware: name with braces");
+    assert_eq(ld(vat(load64(pback), 1), 8), 2, "pairs string-aware: row1 val");
+    var pws = pdec_seq("{ \"id\" : 9 , \"pts\" : [ { \"x\":10, \"y\":20 } , { \"x\":30,\"y\":40 } ] }");
+    assert_eq(vec_len(load64(pws + 8)), 2, "pairs ws: pts len");
+    assert_eq(ld(vat(load64(pws + 8), 1), 0), 30, "pairs ws: pts[1].x");
+    var pg1 = pdec_geom("{\"pts\":{\"a\":1},\"id\":7}");
+    assert_eq(ld(pg1, 8), 7, "pairs BUG-1: sibling id after a non-array Vec value");
+    assert_eq(vec_len(load64(pg1)), 0, "pairs BUG-1: an object is no array (empty vec)");
+    assert_eq(vec_len(load64(pdec_geom("{\"pts\":null,\"id\":9}"))), 0, "pairs BUG-1b: null is an empty vec");
+    assert_eq(vec_len(load64(pdec_geom("{\"pts\":\"[{\\\"x\\\":1}]\",\"id\":9}"))), 0, "pairs: a string holding an array is no array");
+    var pib = ibox_from_json(bayan_json_parse(str_builder_build(isb)));
+    assert_eq(ld(vat(load64(pib), 0), 0), 11, "pairs BUG-2: Vec<info> element value");
+    var pq = pdec_db(str_data(str_builder_build(qsb)));
+    assert_eq(rname_is(vat(load64(pq), 0), "say \"hi\" now"), 1, "pairs BUG-3: escaped-quote name un-escaped");
+    var pt3 = pdec_seq("{\"id\":1,\"pts\":[\"a]b\",{\"x\":5,\"y\":6}]}");
+    assert_eq(vec_len(load64(pt3 + 8)), 1, "pairs R-3: the string element skipped, the object decoded");
+    assert_eq(ld(vat(load64(pt3 + 8), 0), 8), 6, "pairs R-3: embedded-] string element did not truncate the array");
+    var pcv = Curve_from_json(bayan_json_parse(str_from("{\"points\":[{\"time\":0.0,\"value\":0.85},{\"time\":1.0,\"value\":1.25}],\"scale\":1.0}")));
+    assert_eq(vec_len(Curve_points(pcv)), 2, "pairs control: 2 points");
+    assert_eq(ld(vat(Curve_points(pcv), 0), 8), 0x3FEB333333333333, "pairs control: points[0].value 0.85");
+    var pws1 = pdec_seq("{\"id\":\n7,\"pts\"\t:\r\n[{\"x\":\n1,\"y\"\t:\t2}]}");
+    assert_eq(vec_len(load64(pws1 + 8)), 1, "pairs TAB / LF / CR around the colon: pts has its one element");
+    assert_eq(ld(vat(load64(pws1 + 8), 0), 0) * 10 + ld(vat(load64(pws1 + 8), 0), 8), 12, "pairs TAB / LF / CR: pts[0] x 1, y 2");
+    var pt2 = tv2_from_json(bayan_json_parse(str_from("{\"a\":[{\"t\":1.0,\"v\":2.0}],\"b\":[{\"t\":3.0,\"v\":4.0},{\"t\":5.0,\"v\":6.0}]}")));
+    var pt2b = str_builder_new(); tv2_to_json(pt2, pt2b);
+    assert_eq(str_eq(str_builder_build(pt2b), str_from("{\"a\":[{\"t\":1.0,\"v\":2.0}],\"b\":[{\"t\":3.0,\"v\":4.0},{\"t\":5.0,\"v\":6.0}]}")), 1, "pairs: two Vec<struct> fields decode and re-encode");
 
     return assert_summary();
 }

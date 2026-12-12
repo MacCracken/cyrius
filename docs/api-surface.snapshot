@@ -5134,6 +5134,7 @@ str::str_clone_a/2
 str::str_contains/2
 str::str_contains_cstr/2
 str::str_cstr/1
+str::str_cstr_from_buf/2
 str::str_data/1
 str::str_ends_with/2
 str::str_eq/2

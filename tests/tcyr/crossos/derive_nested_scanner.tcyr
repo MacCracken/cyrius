@@ -180,6 +180,17 @@ fn rows_null(): i64 {
     assert_eq(out(Out_from_json_str("{\"a\":1,\"inn\":null,\"b\":4,\"z\":{\"x\":9,\"y\":9}}")), 1004, "a nested null leaves the field 0 and decodes no LATER object");
     assert_eq(out(Out_from_json_str("{\"a\":1,\"inn\":\"{\\\"x\\\":9}\",\"b\":4}")), 1004, "a nested string (holding an object's text) leaves the field 0");
     assert_eq(out(Out_from_json_str("{\"a\":1,\"inn\":7,\"b\":4,\"q\":{\"x\":9,\"y\":9}}")), 1004, "a nested number leaves the field 0");
+    # 6.7.19's a6: the pairs form decodes a nested struct only from an object too. bayan_json_parse starts at the
+    # FIRST `{` anywhere in the value, so an array of objects decoded its first element (1984).
+    assert_eq(out(Out_from_json_str("{\"a\":1,\"inn\":[{\"x\":9,\"y\":8}],\"b\":4}")), 1004,
+      "scanner: a nested array of objects leaves the field 0");
+    assert_eq(out(Out_from_json(pairs("{\"a\":1,\"inn\":[{\"x\":9,\"y\":8}],\"b\":4}"))), 1004,
+      "pairs: a nested array of objects leaves the field 0 (6.7.18: 1984, its first element)");
+    assert_eq(out(Out_from_json(pairs("{\"a\":1,\"inn\":null,\"b\":4}"))), 1004, "pairs: a nested null leaves the field 0");
+    assert_eq(out(Out_from_json(pairs("{\"a\":1,\"inn\":\"{\\\"x\\\":9}\",\"b\":4}"))), 1004,
+      "pairs: a nested string holding an object's text leaves the field 0");
+    assert_eq(out(Out_from_json(pairs("{\"a\":1,\"inn\":7,\"b\":4}"))), 1004, "pairs: a nested number leaves the field 0");
+    assert_eq(out(Out_from_json(pairs("{\"a\":1,\"inn\":{\"x\":2,\"y\":3},\"b\":4}"))), 1234, "pairs: a nested object decodes");
     return 0;
 }
 

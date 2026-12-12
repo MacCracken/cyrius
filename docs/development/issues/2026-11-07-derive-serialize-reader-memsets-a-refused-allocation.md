@@ -2,6 +2,7 @@
 
 **Status:** 🟡 **OPEN**, filed 2026-11-07 against 6.7.18 @ a1cf8c026 with `repros/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.cyr` and `repros/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation-real-heap.cyr`.
 **Placement:** unpinned.
+**Progress (6.7.19):** item 1 is fixed in both readers. `Name_from_json(pairs)` now zeroes its struct (6.7.19's a6, the two decoders agree on a missing key), and that memset came with `if (ptr == 0) { return 0; }`, so a refused struct allocation returns 0 (repro case 5, N=1). `Name_from_json_str` checks its struct the same way before its memset (case 1, N=1, and a nested object's decode), and the pairs form's nested field returns 0 when the inner decoder does (the `np` copy in *Context*). Rows: `tests/tcyr/crossos/derive_decoders_agree.tcyr` ("a refused struct allocation returns 0", both decoders, and a sweep refusing every allocation from the k-th on, through both). Items 2 and 3 are open.
 **Discovered:** 2026-11-07, from garjan 2.6.3's audit (`docs/audit/2026-11-07-audit-3.md` §3), whose fault-injection sweep refused each allocation in turn across 9,238 cases. Each case was re-verified here.
 **Severity:** Medium. The reader segfaults or returns silently zeroed fields, and the writer can only exit. Reachable without a hook, under an address-space limit.
 **Affects:** cycc 6.7.18 (tag `6.7.18`, `a1cf8c026`, also `main`), the derive pass and `lib/str.cyr`.
