@@ -52,7 +52,7 @@ a port needs, besides the vector-array and tagged-variant ones above.
   - the f64 text is bayan's printer, not serde's (`9223372036854776000.0` against `9.223372036854776e+18`);
   - the decoders accept documents serde refuses: truncated, trailing data, a BOM, trailing commas, duplicate and
     missing fields, `null`, NaN and Infinity, `1e400`, leading zeros, `+1.5`, `.5`, `1.`, and a string or bool for an
-    f64. That is 49 of 51 disagreements; `2026-11-11-derive-writer-faults-on-a-zero-str-field.md` files the one
+    f64. That is 49 of 51 disagreements; `archived/2026-11-11-derive-writer-faults-on-a-zero-str-field.md` files the one
     that faults.
 
 ushma hand-writes its codecs on bayan's tree for now (its ADR 0005), as impetus and pravash do.

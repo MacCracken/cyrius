@@ -123,7 +123,7 @@ fn _shar_v3_add(out: *SharVec3, a: *SharVec3, b: *SharVec3) { … }   # every in
 ```
 
 The out-pointer form is the safe one. A struct returned by value goes through the hidden return pointer, and stored
-into a field it meets the open field-store miscompile (`issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md`).
+into a field it meets the open field-store miscompile (`issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md`).
 But each such helper has three parameters, at least two of them `*T`, so `#inline` refuses all of them on both counts.
 P9 mapped what `#inline` does take: one `return` expression of at most 32 tokens, at most 2 parameters, none of them
 `*T`.

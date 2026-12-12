@@ -6,6 +6,6706 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [6.7.19] — 2026-12-11
 
+**The two proposals, 25 issues and the twelve folds (the user, 2026-12-11, opening the release: "lets update to
+6.7.19; pickup proposals … adjacent-string-literal-concatenation … memmove; and fix 25 Critical / High
+@docs/development/issues/"; "all foldedin stdlibs have been updated to 6.7.18 and are ready for bringing into the next
+release"; "repair any additional issues if found that would be faster to fix than write up, you are allowed up to 5
+high / critical issues that arise that can be written up and done in a later release"). No Critical issue was open:
+the 25 are 9 High and the 16 top Medium (the triage premise-checked 40 candidates, all open), and all 25 are resolved.
+Nine decisions are the user's: D1 – D4 at the open (the string join spelled with `+`), D5 – D7 asked once at the open,
+D8 once for the sandhi patch, D9 once at integration. a1 – a13 are agent defaults, listed below for the user's review.
+All of it on the integration branch `l6719-integ` (cut from main `036f8edd7`), eighteen lanes, each reviewed once:
+wave 1 refold, net, strcat, simd, alloc, parse, iotls, derive and memmove; wave 2 (what wave 1 met but could not
+settle) dp8, derive2 and tidy; wave 2b (what the release-docs pass measured on the merged tree) memfix and polish;
+wave 2c agree and wsproc; wave 2d jumpcap and wenv. The twelve folds are vendored byte-identical from the user's tags,
+sandhi at 1.14.8, the patch the user asked for mid-release (D8; tagged and pushed by the user at `d5801b6`). Also
+mid-release: the macOS arm64 CI job moved off the retired macos-14 image, on main (`9bbe2b32f`; the user's ask: "The
+configuration 'macos-14-arm64-us-default' is not supported"); the box was reset once (paused, resumed); and at
+integration the user edited CLAUDE.md's cyrfmt rule through the session ("you can update the claude.md rule",
+`4bfdf7171`). The merged tree's one check.sh met six reds, each fixed on the integration branch. 32 issue files close:
+the 25, the refold's three, 2026-12-09's Windows getenv, and three that the lanes' reviews met, integration filed and a
+later wave fixed. Eight are filed: seven placed at 6.7.20 and the writer-only `#derive` ask unplaced. None is High or
+Critical, so D3's five write-ups are unused. What a program meets at this pin is
+[ecosystem-migration.md § 6.7.19](docs/development/ecosystem-migration.md).**
+
+**Release gate GREEN** (`release-gate.sh` on `3d872997b`): fixpoint (`build/cycc` reproduces itself and equals
+cycc(src)); ARM lockstep; seed-derive OK; check.sh 128 / 128 driver rows, 611 / 611 shell gates (0 SKIPs); ecb, ach, cass
+and pi `SELFHOST_OK` + `LIBTEST_OK` on the full `tests/tcyr` corpus. (Two earlier runs, both on `e32efd8d8`: the first
+was RED on a SKIP, header_spellings_and_size exiting 77 without clang, which is `/usr/lib/llvm22/bin/clang`, off PATH,
+where lanes had reported it not installed; the second, with clang on PATH, was GREEN: 128 / 128 driver rows,
+611 / 611 shell gates, the four hosts on the full corpus, self_compile 1,054 ms.)
+
+**Size:** cycc **2,963,840 B** (`.text` **2,789,016**); 6.7.18: 2,929,832 B (`.text` 2,762,608). The merged tree's fixpoint
+was 2,963,840 B (`639deaace`; the gate's second run): wave 1 +27,888 B (2,957,720 at its last merge, `5732d8515`;
+measured on their lanes, strcat's join +4,312 and simd's shared kernel frames −4,096), waves 2 – 2d +6,120, most of it
+the `#derive` codecs (derive2 +4,384, jumpcap +968, agree +392). `build/cycc-native-aarch64` **3,230,264 B** (6.7.18:
+3,155,368; the merged tree's lockstep 3,230,264). Dead-code floor **57 fns / 11,432 B** (x86; 6.7.18: 51 fns / 10,376 B).
+
+**Bench:** self_compile **1,071 ms** (the gate's run, the cross-OS legs running beside it). 6.7.18: 978 ms in its
+gate run; this release's second gate run, on `e32efd8d8`, 1,054 ms. Same-box A/B (min of 6, load ~2.7): 6.7.18
+compiling its own sources 1,056 ms → 6.7.19 compiling its own 1,072 ms (**+1.5 %**); on the same input (6.7.18's
+sources) 1,061 ms (+0.5 %) — the gate figures differ by the box's load, not the compiler.
+
+**Security:** four of the 25 filed issues are vulnerabilities by CLAUDE.md's test, judged at the integration (each a
+peer that needs no credentials, crossing into the process's memory or CPU — the CYRIUS-2026-0037 / 0044 / 0049
+classes) and entered in the ledger; the next id is `CYRIUS-2026-0055`.
+- **CYRIUS-2026-0051 (P2)** — `ws_server_handshake` copied the client's request headers onto the never-freeing heap
+  (60,064 B per refused upgrade; 61,600 B per accepted one with a 60 KB header). *Attacker:* any client of a server
+  taking WebSocket upgrades; *boundary:* the server's memory. Fixed: net, `dbcf0dfad`, `b534c5799`, `0473b01c3`,
+  `abab024e7` (a refused upgrade keeps 0 B, an accepted one the 24-byte handle).
+- **CYRIUS-2026-0052 (P3)** — the native TLS path builder had no total work limit (5.7–24 s of CPU per Certificate
+  message on a Raspberry Pi, measured on adversarial chains). *Attacker:* the TLS peer before it is authenticated;
+  *boundary:* CPU. Fixed: net, `0a2ad9317` (one budget per path search; 1.6–2.8 s on the Pi after).
+- **CYRIUS-2026-0053 (P2)** — a derived `<Name>_from_json_str`'s key scan read past the document's NUL: the next
+  allocation's bytes came back as a successful parse, or the process faulted. *Attacker:* whoever supplies a JSON
+  document a program decodes that way; *boundary:* the decoding process's memory (disclosure) and availability.
+  Fixed: derive, `73f900e05`, `d52f09fd9`.
+- **CYRIUS-2026-0054 (P3)** — the same decoder looped forever on a `Vec<struct>` array holding a stray `}`.
+  *Attacker / boundary:* as 0053; availability. Fixed: derive, `b1e34a5e8`.
+The other peer-reachable fixes stay bugs: bote's growable arena per request (bounded, an allocation policy), getenv
+after `alloc_reset()` (a request body read as the environment only in a program that resets and then calls getenv),
+sigil's tables after a reset (fail closed). `cyrius sign-efi` through 6.7.18 made images EDK2 firmware refused —
+sigil up to 3.14.0 hashed the whole SpcIndirectDataContent TLV where EDK2, osslsigncode and Windows hash its contents
+(sigil 3.14.1's AUTH-1, vendored here at 3.14.5; sign-efi-gate's oracle now hashes as EDK2 does, `276485a59`): a broken
+signer that failed closed, not a vulnerability. The folds' own security fixes (sigil 3.14.1's audit, sakshi 2.7.0's
+SK-2026-12-03, …) are in their CHANGELOGs; the folds block of the migration lists what a program meets.
+
+**Decisions** — the user's, 2026-12-11 (D5 – D9 are also recorded on the issues they decide, `4605d92f4`):
+- **D1** — the adjacent-string-literal proposal, spelled with `+` ("lets mimic other languages concat for strings
+  (like var strings = "string1" + "string2" [becomes 'string1string2']), where the string is on the return line"):
+  two or more literals joined by `+` are ONE literal (each piece's bytes in order, one NUL, one intern), the next
+  piece on the same line or a following one. Bare juxtaposition (`"a" "b"`) stays a parse error.
+- **D2** — the memmove proposal (`docs/development/proposals/archived/2026-10-14-memmove.md`) is picked up.
+- **D3** — fix 25 Critical / High issues; a find faster to fix than to write up is fixed in this release; at most five
+  High / Critical finds may be written up for a later release; the release must not end net-neutral.
+- **D4** — the twelve folds, each released against cyrius 6.7.18, are refolded.
+- **D5** — a bare JSON `null` in a `Str` field reads 0 in both `#derive` decoders (`T_from_json(bayan_json_parse(..))`
+  gave the 4-byte string "null"); a quoted "null" stays the string; a 0 `Str` writes `null`.
+- **D6** — "lean toward keeping it C - although if they are using strict it would be A": by default one public fn with
+  the same parameters in two files stays last-wins with the warning; under `cycc --strict` / `cyrius build --strict` /
+  `[build] strict = true` it is an error naming both files (two in one file only warn). `--strict` ("accepted, no
+  effect" since 6.3.2) and the HELD `[build] strict` become live; nothing else joins strict in this release.
+- **D7** — `alloc_push(al)` is refused (-1, nothing redirected) once the program has started a thread; a scope open
+  when the first thread starts stops routing. Single-threaded step loops are fully contained.
+- **D8** — sandhi 1.14.8 ("if sandhi needs another repair and its not blocked lets get it into a released version patch
+  so we foldin the fix"): `sandhi_json_get_string(_a)` returns a JSON string unescaped (`\uXXXX` with surrogate pairs
+  to UTF-8), `null` gives 0, a number / bool / object / array keeps its token text; the new `sandhi_json_get_raw(_a)`
+  returns the raw token; `sandhi_json_get_int(_a)` reads `true` as 1, `false` and `null` as 0.
+- **D9** — "Per module" (met at integration, the parse lane's review fix `7c4b57725`): each `[build]` / `[test]` module
+  is its own file, so its `private` covers that module only (through 6.7.18 the entry and every module), an entry
+  calling a module's non-public fn is refused, and D6's strict check sees a duplicate across modules.
+
+**Agent defaults for the user's review** — a1 – a13 (agent defaults, never the user's: a1 – a3 inside D1, a4 inside D2,
+a5 – a13 taken at integration) and every reading a lane took beyond its decision's text or where no decision reached,
+each implemented as written here (each a fork the user can still turn):
+1. **strcat (a1 – a3)** — a1: spaces, tabs, CR, LF and `#` comments may sit around ONE plain `+` between pieces (`+%`,
+   `+|`, `+?`, `+=`, `++` are not joins); an include boundary or an attribute word stops the join, and a literal opened
+   on an attribute line never joins across that line's end; a resolved `#ifdef` arm joins with the arm kept (the
+   proposal's original rule 2 ended a join at a comment or `#ifdef`). a2: a `"lit" + "lit"` the lexer could not join is
+   refused by name at its `+`, never compiled as pointer addition; newly refused where 6.7.18 built a pointer sum: a
+   pair split by an include boundary, and a literal opened on an attribute line and continued on a later one. a3:
+   cyrfmt puts a join's continuation at paren depth 0 one step (+4) past its statement (`--check` rejects 0, +2 and
+   +8 there; inside parens the paren rule); fmt never joins or splits pieces. ⚠ No decision covers: a misplaced
+   `#deprecated` where `?` parses is refused (S-11r); twelve of tokname_every_emitted_token.sh's shapes (rows D6 – D13,
+   D16, D20 – D22) built on 6.7.18, read as `?` (`var s = g(n) #deprecated + 3;` as `g(n)? + 3`). S-11r's commit says
+   "What compiles is unchanged", which is not exact.
+2. **memmove (a4)** — 8-byte chunks in both directions: memcpy, memmove and memset align dst with single 1-, 2- and
+   4-byte steps, move aligned chunks and finish with the same steps; on aarch64 a copy whose src and dst differ mod 8
+   merges each chunk from the two aligned source words it straddles, behind a byte head and tail (memfix F-1; it reads
+   up to 7 bytes beside the range, never another page). x86 and cx keep unaligned chunks, measured faster there.
+   Beyond the handoff's text: in `object;` / `shared;` outputs every fn named `memmove` is STV_HIDDEN, a program's own
+   included (6.7.18 exported it GLOBAL DEFAULT; 6.6.2's rule hides, by name, every stdlib fn libc also defines).
+3. **dp8 (a5)** — `iv_dp8` is exact on every target: x86's saturating `pmaddubsw` kernel is replaced (zero / sign-extend
+   to i16, `pmaddwd`; sixteen 255 × 127: 262136 → 518160, aarch64's and cx's value); bench_i8_gemm +13 %. ⚠ Beyond
+   a5's text: x86 `iv_dp8` now needs SSE4.1 (`pmovzxbw` / `pmovsxbw`) where it needed SSSE3 (no SSE2-only widening was
+   built or measured), and cx wraps the sum to i32 as x86 and aarch64 do (through 6.7.18 cx returned the exact i64 sum).
+4. **derive2 (a6)** — the two `#derive` decoders agree: the pairs form decodes a `Vec<#derive struct>` field; a `Str`
+   field holding a number, bool, object or array gives its token text in both; a bare `null` stays 0 (D5). As shipped,
+   beyond a6's first text and written into it at integration: a `cstring` field holding an object or array keeps its
+   escapes in both; through the pairs form a quoted scalar reads 0, an integer field takes the number's integer prefix
+   (`1.5` and `1e3` read 1), and a nested field decodes only from an object; a missing key is 0 in both (the pairs form
+   zeroes its struct).
+5. **tidy (a7, a8)** — a7: SENDING a ws control frame over 125 bytes is refused (-EINVAL, nothing sent): a close reason
+   over 123 bytes, a ping / pong payload over 125, server and client. ⚠ Beyond a7's text: the reserved control opcodes
+   0xB – 0xF, and any opcode argument whose low nibble is 8 – 15 (0x18 went out as CLOSE), are refused the same way.
+   a8: on cx, `lib/args.cyr` defines `args_init` / `argc` / `argv`, a cx guest having no arguments (each answers 0);
+   cycc_cx refused any program calling them.
+6. **agree (a9, a10)** — a9: a MISSING `Vec` key is an empty vec in both decoders (the scanner gave 0, which `vec_len`
+   faulted on); both still write `[]`. a10: `argv(n)` is 0 for every n not below `argc()` on every target (Linux and
+   Windows answered a pointer to "" at n == argc(), so a `while (argv(i) != 0)` walk counted one more). No decision
+   covers: a program with a derived `Vec` field emits public `_cy_json_arr`, `_cy_vecfill` and `_cy_vecpush`, so a
+   user fn of one of those names with another parameter count is refused for its arity (6.7.18 built it).
+7. **wsproc (a11, a12)** — a11: a RECEIVED ws control frame over 125 bytes or with FIN clear fails the connection in
+   `ws_recv_frame` (and `ws_recv_frame_timeout`) and `ws_server_recv_frame`, payload unread, nothing answered. ⚠ Beyond
+   a11's text: `ws_server_recv` takes the FIN-clear half too (it had only the 125-byte rule). a12: the Windows exec /
+   spawn verbs pass each argv element as one argument, quoted per CommandLineToArgvW, and well-formed UTF-8 as its
+   characters (W-3). ⚠ Beyond a12's text: a program path (element 0) holding `"` is refused by name (-1 / `Err(1)`,
+   nothing run); an argv command line past 32,767 characters is refused by name before CreateProcessW (wine ran
+   40,000); a `cmd /s /c` line (`exec_cmd`, `cyrius build`'s compile spawn) writes well-formed UTF-8 as its
+   characters, where a12 said those verbs were unchanged.
+8. **wenv (a13)** — a Windows environment value round-trips as UTF-8: `exec_env` / `exec_env_str` /
+   `async_spawn_process` / `async_run_process` write the block as UTF-16 characters, a byte that begins no well-formed
+   sequence as its Latin-1 unit (0x97 reads back C2 97); `getenv` reads the wide form through the new reroute 0xF050
+   and returns UTF-8. ⚠ Beyond a13's text: an unpaired surrogate reads back in its 3-byte form (ED A0 80 for
+   U+D800), not U+FFFD; `cycc.exe` reads its `CYRIUS_*` knobs through GetEnvironmentVariableW; `cyrius.exe` reads its
+   home, TEMP / TMP, CYRIUS_DEFINES and mode switches through that getenv and sets what it hands the compiler with
+   SetEnvironmentVariableW (an A-set value read by the W getenv arrived as mojibake: readers and writers moved
+   together).
+9. **refold (sandhi 1.14.8, D8)** — beyond D8's text, sandhi's own rule: an invalid escape, a lone surrogate or
+   `\u0000` in the string gives 0.
+10. **simd** — beyond the filing's proposed fix: `simd_has_avx2()` / `simd_has_fma()` also require a max basic CPUID
+    leaf ≥ 1 (capped at 0, leaf 1 read leaf 0's "ntel", which looks like OSXSAVE, and `xgetbv` then #UDs); no
+    decision's text covers it.
+11. **alloc** — ⚠ no decision covers: `arena_new` / `arena_new_growable` / `arena_allocator` return 0 for a negative
+    capacity (they returned an arena that wrote over other heap blocks; 0 is the constructor's documented failure).
+    ⚠ Beyond D7's text: inside an `alloc_push` scope the poison core's listed blocks (a `poison_alloc` block, a
+    poisoned arena take, the not-armed path) come from the global heap; only an arena's spill follows the scope.
+12. **parse** — ⚠ beyond D6's text: under `--strict` a cross-file arity / signature mismatch prints its one error
+    without the duplicate warning beside it, and a `[build] strict` that is not a bool is refused by name (the
+    manifest's rule for every read bool key). ⚠ 6.7.16's D3, D21 and D70 reaching closure captures, each against a
+    6.7.16 bullet (SS-17, ST-11: a capture keeps its 8-byte env word) — the user should confirm: `*(&k)` of a captured
+    float is k; `*(&b)` of a captured bool is b, and `*(&b) = 5` / `*(&b) += 1` are refused (they built and stored the
+    integer); a captured `i8` .. `u32` is read at its width (`*(&n) = 300` of an i8 reads 44).
+13. **iotls** — ⚠ no decision covers: lib/io.cyr, lib/args.cyr (Linux / Windows), lib/thread_local.cyr and
+    lib/regex.cyr now include lib/mmap.cyr, so a program's own `cyr_mmap`, `cyr_munmap`, `cyr_mprotect`,
+    `mmap_file_ro`, `mmap_file_rw` or `mmap_anon` with another parameter count stops compiling, and one with the same
+    count replaces the stdlib's (measured: `getenv` answered 0). None in this repo does.
+14. **derive** — no decision covers: a `Vec<int>` / `Vec<f64>` field decodes only a bare JSON array, in both decoders;
+    any other value is an empty vec (it took the next `[` in the text) and a non-number element is skipped whole
+    (`["x1",{"a":2},3]` is [3], `["1.5",2.5]` is [2.5]; they were [1,2,3] and [1.5,2.5]). Beyond D5's text: under
+    `T_from_json_str` a key read twice whose last value is `null` gives 0 (it kept the earlier string).
+15. **net** — four defaults of the lane's own: `ws_server_handshake` takes its 24-byte handle before it sends the 101
+    (no 101 when the handle cannot be had); the TLS path builder's signature budget is weighted (64 P-256 verifies;
+    P-384 counts 3, RSA by modulus × exponent length) beside its 2^20 nameConstraints bound; a blocking native-TLS read
+    or write retries -EINTR only on Linux and macOS (a -4 on Windows or agnos never spins); a `net_connect_nb*` or
+    `ws_recv_frame_timeout` wait above 10^12 ms has no limit (the nanosecond deadline stays inside an i64).
+16. **jumpcap** — no decision covers: a derived struct emits, once per compilation as its fields need them, fourteen
+    more public helpers (`_cy_json_key`, `_cy_jdec_*`, `_cy_pdec_*`, `_cy_nestcp`, `_cy_vecs_*`, `_cy_venc_more`), so a
+    user fn of one of those names with another parameter count is refused for its arity (6.7.18 built it); with the
+    same count the last definition wins, with the warning.
+
+memfix (F-1's shape is a4's text) and polish (its join hint states a3) took no default of their own.
+
+**Fixed beyond the plan** — the lanes fixed 72 defects they met, each in a commit of its own: 34 in lib/, the compiler
+and the tools, 38 in gates, tests, docs and comments. Counted from the lane sections below: every bite a section marks
+as met (beside its planned item, from its review's file-as-issue list, or at its lane gate), not the planned bites nor a
+review's must-fixes (those on a pre-existing defect included); a gate fix several lanes made in parallel is counted
+once, where the release head carries its text (so alloc A-10 and dp8 X-8 are not counted). Per lane: refold 3, net 5,
+strcat 3, simd 2, alloc 5, parse 8, iotls 5, derive 12, memmove 2, dp8 7, derive2 4, tidy 6, memfix 1, polish 2,
+agree 2, wsproc 3, jumpcap 1, wenv 1. Two regressions this release introduced were fixed before it: memfix F-1 (the
+memmove lane's 8-byte chunks loaded unaligned words on aarch64 when src and dst differ mod 8, a fault before the MMU is
+on; no release had it, 6.7.18's memcpy being a byte loop) and jumpcap H-1 (6.7.19's own decoder work had lowered the
+largest `#derive` struct x86 builds: 43 `Str` or 22 `Vec<#derive struct>` fields were refused at the integration head,
+where 6.7.18 built 76 / 23; every field kind now builds at the derive's 256-field cap). The docs reconciliation fixed
+one more, where two of this release's changes meet (D7's scopes, iotls's reset fixes; `2e27d3eee`): on cx getenv's
+environment block, and on cx / agnos the regex memo, set up by a first call inside an `alloc_push` scope landed in the
+scope, whose `reset_via()` moves no heap-reset count, so getenv answered 0 and a search wrote over the scope's next
+owner (cxvm: HOME read 0; 92 planted words changed). Both take `_alloc_unscoped()` now
+(lazy_state_outlives_alloc_scope.tcyr, 15 rows; cx_crossos_rows_run R34).
+
+### String literals joined by `+` — the proposal (D1, a1 – a3) (the strcat lane)
+
+Branch `l6719-strcat` (cut from `9bbe2b32f`), 11 commits, one review round: five must-fix, each fixed in its own commit
+with its row (S-4r – S-8r), and one file_as_issue item, fixed rather than filed (S-9r). Fixing that item met two more
+defects, both fixed in their own commits (S-10r, S-11r). Head `300d20a2d`, merged `b8df567a3`. Decision D1 (the user,
+2026-12-11: the `+` spelling; bare juxtaposition stays a parse error) with the agent defaults a1 – a3, which the user
+can still turn. The lane's item was the proposal (archived by S-3): it resolved no issue file and staged none. The unit
+resumed from the box-reset WIP (15 modified and 2 untracked files, checked against the backup patch). The WIP was
+complete but for one defect its own review found before the commit, which is folded into S-1 (rows J7f – J7h).
+`build/cycc` is not committed: the integration rebuilds it and the ARM binary.
+
+#### S-1 — string literals joined by `+` are one literal, and a pair the lexer cannot join is refused (lane strcat, commit b61614b65)
+
+- **Changed (D1, the user, 2026-12-11): `"ab" + "c"` is one string literal.** The literal is the bytes of each piece
+  in order, one NUL after the last and one intern: byte-identical to `"abc"` and the same pointer. The pieces may sit on
+  one line or continue on following lines, with the `+` ending a line or beginning the next, and any number of
+  pieces is allowed, empty ones included. Through 6.7.18 it compiled, with no diagnostic, as the SUM OF THE TWO
+  ADDRESSES. `var a = "ab" +<LF>    "c";` then `a == "abc" && strlen(a) == 3 ? 7 : 1` built clean and exited 1. A
+  `strlen(a)` evaluated first faults: exit 139 on the 6.7.18 compiler, 7 on 6.7.19's. In a `const`, an `#assert`
+  message and `#deprecated(..)`, 6.7.18 refused the form instead (`a string in arithmetic`, `#assert: expected ';' or
+  the end of the line after the message`, `expected ')', got '+'`). One-line joins there now compile:
+  `#assert 1 == 2, "a" + "b"` prints `#assert failed: ab`.
+- **Each piece is complete before it joins.** An escape never crosses a boundary (`"\x4" + "1"` is still `\x escape:
+  bad hex digit`), and `\<LF>` keeps its LF (the 6.5.18 contract). The token keeps its first piece's position and
+  line. LFs crossed between pieces are counted only when the join happens: with no join, LEX's own whitespace and
+  comment arms count them, so line numbers after a join are the source's. An unterminated later piece is named at
+  its own opening quote and line. The 2 MB string-data cap applies to the joined bytes through the arm's existing
+  per-byte check.
+- **a1 (the agent default inside D1): what may sit between pieces and what stops a join.** Only spaces, tabs, CR, LF
+  and `#` comments may sit around ONE plain `+`. `+%`, `+|`, `+?`, `+=` and `++` are not joins and are unchanged from
+  6.7.18; S-5r pins them. The scan STOPS, with no join, at three places:
+  - an include boundary (a `#@file` marker line), so an included file's last `"a" +` never takes the includer's `"b"`;
+  - an attribute word;
+  - any LF, when the literal OPENED on the line LEX last emitted an attribute token on. That is the attribute line's
+    end, even when a piece spans a raw LF so that its closing quote sits a line later. Any attribute counts:
+    `#assert`, `#deprecated`, `#pe_import`, and code after `#inline` / `#must_use` / … on that line.
+
+  `#@a±` region markers are comments to the scan, so a resolved `#ifdef` arm between pieces joins with the arm the
+  preprocessor kept, the same way on every target.
+- **a2 (the agent default inside D1): a pair the lexer left unjoined is refused by name, never compiled as pointer
+  addition.** The refusal comes once, at the `+`: "string literals joined by '+' must be separated only by spaces, line
+  breaks and comments (an include boundary, an attribute, or the end of an attribute line ends the join)". Every
+  following piece is stepped, so there is no cascade. It applies in the expression primary, the const evaluator, the
+  `#assert` message tail, `#deprecated` (refused, with nothing recorded, and the pass-1 pre-scan records nothing
+  either) and `#pe_import` (both operands). Two shapes are newly refused where 6.7.18 built a pointer sum:
+  - such a pair split by an include boundary, for example an included file ending `var s = "a" +` and the includer
+    then `"b";` (6.7.18: built, the probe's exit 5);
+  - a pair opened on an attribute line and continued on the next.
+
+  An attribute word between the pieces is itself the error (`unexpected #inline`), as in 6.7.18. Three shapes are not
+  pairs and are unchanged: `"abc" + 1` (a pointer offset), `"a" + 'b'` (the pointer plus 98; a char literal never
+  joins) and bare `"a" "b"` (`expected ';', got string`).
+- **How:**
+  - `src/frontend/lex/lex.cyr`: LEX's string arm calls `_lex_str_join(S, q, bl, sline)` at a closing quote. The scan
+    `_lex_join_scan` has no effects, so the parser uses it too. `_lex_attr_line` is set where LEX emits an attribute
+    token, and `_lex_jq` / `_lex_jl` send `_lex_unterm_str` to the joined piece's quote and line. The scan is kept out
+    of LEX because of cybs's per-fn cap.
+  - The parser: `_strjoin_at` / `_strjoin_msg` / `_strjoin_err` / `_strjoin_refuse` (`parse/expr/factor.cyr`),
+    `_ce_factor` (`parse/fn/const_eval.cyr`), `_asrt_unjoined` (`parse/builtin.cyr`), `parse/fn/def.cyr` and
+    `parse/stmt.cyr`.
+  - The parser's re-reads of a string token's source cover every piece, bounded by the next token's offset:
+    `_str_end_line` / `_str_tok_end` (`builtin.cyr`) and `_src_span_nm` / `_ssn_put` (`parse/fn/call_args.cyr`).
+  - Compiler source does not use the form. `src/` and the `lib/` files the compiler includes are also compiled by
+    cybs, whose lexer has no join, so seed → cybs → cycc stays byte-identical.
+- **Met in the unit's own review, before the commit:** the WIP's attribute-line stop compared the line of the piece's
+  CLOSING quote with the attribute's line. A message spanning a raw LF on an attribute line therefore joined past the
+  line's end: `#assert 1 == 1, "a<LF>b" +<LF>"c"` compiled with the message `a\nbc`. The stop now keys on the literal's
+  OPENING line (`sline`, passed to `_lex_str_join`) and the pair is refused by name at the `+` (rows J7f, J7g, J7h).
+- **Measured:**
+  - Under 6.7.18 the crossos `.tcyr` was refused at the const (`a string in arithmetic`) and at the `#assert` message.
+    Its var, argument and return shapes compiled silently as pointer sums.
+  - Under 6.7.19 the `.tcyr` gives 57 passed, 0 failed on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine).
+  - On hardware, each host's native compiler was built from the tree: ecb (main_aarch64_macho, codesigned), ach
+    (main_x86_macho), pi (main_aarch64_native) and cass (main_win, `C:\cyrius-tests`, `!errorlevel!`). Each ran the
+    `.tcyr` 57 / 57 and self-hosted byte-identical (ecb r1 == r2; ach, pi and cass cmp / fc clean, the cross-built
+    compiler equal to the native one).
+  - The tools with their own lexers were run over a project of multi-line joins with `"`, `{`, `}` and `fn …` text
+    inside pieces and comments between them: cyrlint, cyrfmt, cyrdoc, cyrius-lsp, `cyrius vet`, `cyrius coverage` and
+    cyrius_api_surface. None misreads it, so nothing needed fixing.
+  - No tree source uses `"lit" + "lit"` (lib, src, cbt, programs, benches, fuzz, tests, bootstrap).
+  - Fixpoint 2,934,128 B at the unit's head (6.7.18: 2,929,832 B); seed-derive OK; `note: 51 unreachable fns`
+    unchanged.
+- **Gate:** `tests/gates/frontend/string_literal_plus_join.sh`, new, registered in scripts/check.sh beside
+  `include_line_tail.sh`. Its legs:
+  - x86_64;
+  - aarch64, through the tree's cross compiler and qemu-aarch64;
+  - cx, through main_cx and cxvm;
+  - PE, through `CYRIUS_TARGET_WIN=1` and wine in a private prefix.
+
+  At this commit it has 26 rows × 4 legs = 104 row-legs, floor 104:
+  - J1 the pointer and the bytes; J2 one NUL;
+  - J3 / J3b line accounting; J4 / J4b an unterminated later piece;
+  - J5 `"\x4" + "1"`;
+  - J6 / J6b / J6c the include boundary (a var, a const, an included file opening `+ "b"`);
+  - J7 – J7h `#assert`: it joins on its line; a failing one prints the joined message; the LF ends it; a `+` leading
+    the next line; a last piece spanning a line; a piece spanning a raw LF on the attribute line, first or later; off
+    an attribute line it joins;
+  - J8 `"a" "b"`;
+  - J9 / J9b `include "x" + "y"` / `include "x" "y"`, already refused by name by 6.7.17's D29 include tail rule (no
+    fix needed);
+  - J10 `#deprecated`; J11 `#pe_import`; J12 an attribute word between pieces;
+  - J13 an `#ifdef` arm joins with the taken arm; J14 `"abc" + 1` / `"a" + 'b'`.
+
+  The mutation ledger is in the header. All nine were measured RED on four legs from a scratch tree copy:
+
+  | Mutant | RED rows |
+  |---|---|
+  | LFs counted on every scan | J3 J3b J4 J4b J6 J6b J6c J12 |
+  | LFs never committed on a join | J3 J4 J4b |
+  | a NUL per piece | J1 J2 J7b J7h J13 |
+  | the scan crossing `#@file` | J6 J6b J6c |
+  | the scan crossing the attribute LF | J7c J7d J7f J7g J10 J11 |
+  | the attribute stop keyed on the closing quote's line | J7f J7g |
+  | the parser refusal off | J6 J6b J6c J7c J7d J7f J7g J10 J11 |
+  | `_lex_unterm_str` without the joined piece's position | J4 J4b |
+  | `_str_tok_end` stopping at the first piece | J7e |
+
+  `tests/tcyr/crossos/string_literal_plus_join.tcyr` (57 assertions) checks byte-exactness (memeq, the NUL included)
+  and pointer identity for:
+  - one line; `+` ending the line; CR LF TAB between pieces; `+` leading the next line;
+  - three pieces; empty pieces;
+  - comments after the `+`, on their own line and before the `+`;
+  - `\0`, `\n`, `\x41`, `\u{1F600}` and `\"` on either side of a boundary; `\<LF>` keeping its LF;
+  - a join in a call argument, a return, a global initializer, a const and a one-line `#assert` message;
+  - an `#ifdef` arm between pieces;
+  - `"abc" + 1`, `"a" + 'b'`, no spaces, a `+` inside a piece, and `==` on a join.
+
+  The row's deliberate TAB (`"ab"<CR><LF><TAB>+ "c"`) drew the only lint warning in the 709-file tcyr corpus, so it is
+  marked `#skip-lint (the TAB is the row)`.
+- With S-2 and S-3, closes the proposal
+  [docs/development/proposals/archived/2026-10-13-adjacent-string-literal-concatenation.md](docs/development/proposals/archived/2026-10-13-adjacent-string-literal-concatenation.md)
+  (no issue file).
+
+#### S-2 — cyrfmt steps a join's continuation +4 at paren depth 0 (lane strcat, commit 1f55d1925)
+
+- **Changed (a3, the agent default inside D1): at paren depth 0, a line that continues a join is canonical one step
+  (+4) past its statement.** A line continues a join in two cases: the previous code line ends, outside strings and
+  comments, with a string literal and then `+`, and this line opens with a literal; or the previous line ends with a
+  literal and this one opens `+ "`.
+  - 6.7.18's cyrfmt wrote such a line at the statement's indent. Measured: `var s = "a" +<LF>"b";` in a fn put `"b"`
+    at 4 columns; now it goes to 8.
+  - `--check` rejects 0, +2 and +8 there.
+  - A comment line between pieces takes the step too. A conditional's directive lines are not stepped, and its
+    `#else` / `#elif` arm continues the join state the conditional opened with (a 32-deep stack at this commit, 64
+    from S-7r).
+  - Inside parens the existing rule (2 per open paren, 4 accepted) applies unchanged.
+  - fmt never joins or splits pieces, and no other `+`-ending line changes form. cyrfmt's `--check` verdicts and
+    formatted output are identical to 6.7.18's on all 1,102 `.cyr` / `.tcyr` files under lib, programs, cbt, src and
+    tests/tcyr, except the new join `.tcyr`.
+- **How:** `programs/cyrfmt.cyr` — `_cf_join_cont`, `_cf_dir` / `_cf_dir_is`, `_cf_next_code`, the `le` / `pe`
+  line-end state and the conditional stack.
+- **Gate:** `tests/gates/toolchain/cyrfmt_string_continuation.sh` axis 8 (8a – 8i):
+  - fmt writes the +4 from flush; a canonical join is byte-identical and `--check`-clean;
+  - `--check` rejects 0 / +2 / +8; `+` leading the line;
+  - comments, directives and an `#else` arm;
+  - in parens, 2 canonical and 4 accepted;
+  - non-join `+` lines keep their form; idempotence; a join in a fn body.
+
+  Its description in `programs/checks/main.cyr` names axis 8. Five mutants, each RED:
+
+  | Mutant | RED rows |
+  |---|---|
+  | the +4 never applied (6.7.18) | 8a 8b 8c0 8d 8e 8h 8i |
+  | any `+`-ending line taken for a join | 8g |
+  | `#else` / `#elif` not restoring | 8e |
+  | a comment line not stepped | 8e |
+  | the +4 applied inside parens | 8f 8f4 |
+- Part of the proposal (above).
+
+#### S-3 — the guide documents string literals joined by `+`; the proposal is archived as shipped (lane strcat, commit 249210e3c)
+
+- **Docs only.** `docs/guides/cyrius-guide.md` gains "String literals joined by `+` (6.7.19)", beside the string
+  escapes. It covers the rule, what may sit between pieces, what stops a join, the refusal of an unjoined pair, what
+  is not a join, the diagnostics and the cyrfmt +4 step. It also says that compiler source cannot use the form until
+  the seed chain does. The fmt continuation note and the cyrlint `#skip-lint` paragraph point at it: a line that is
+  long only because of a literal is split at a join instead of `#skip-lint`, which mutes every rule on its line.
+- The proposal moves with `git mv` to `docs/development/proposals/archived/`. Its status line is
+  `**Status:** ✅ SHIPPED 6.7.19 — spelled with `+` (D1)`, and it names a1 – a3 as 6.7.19's defaults. The roadmap's
+  link, the only one in the tree, is repointed.
+- Closes
+  [docs/development/proposals/archived/2026-10-13-adjacent-string-literal-concatenation.md](docs/development/proposals/archived/2026-10-13-adjacent-string-literal-concatenation.md).
+
+#### S-4r — a failing `#assert` whose message is refused reports the refusal alone (lane strcat, review fix, commit 75ec9b314)
+
+- **Fixed (no decision needed: diagnostics only, refused before and after).** Take `#assert 1 == 2, "a" +<LF>"b"`,
+  where the attribute line's end stops the join:
+  - 6.7.18 printed `#assert failed: a` (the first piece only), then `#assert: expected ';' or the end of the line
+    after the message`;
+  - S-1 replaced the second line with the join refusal. That still left two errors for one statement, against the
+    6.6.10 rule: an error the assert reports itself drops its failure line;
+  - now PARSE_STMT's `#assert` arm asks `_asrt_msg_refused` (`parse/builtin.cyr`) before printing, so `_assert_end`
+    prints the one refusal.
+
+  The same arm serves top level, a fn body and an impl body.
+- **Gate:** `string_literal_plus_join.sh` rows J7i (top level), J7j (fn body) and J7k (impl body) on 4 legs; floor
+  116. Mutant (the arm's `_asrt_msg_refused` line removed): RED J7i J7j J7k on 4 legs, 12. Fixpoint and seed-derive
+  OK.
+- No issue file (the review's must-fix).
+
+#### S-5r — rows pin `+%`, `++`, `+|`, `+?` and `+=` between two literals as not joins (lane strcat, review fix, commit 6af46125c)
+
+- **Rows only; no compiler change.** The guide and the CHANGELOG say these operators are not joins between two string
+  literals, but no row held it: a `_lex_join_scan` that stepped a character after the `+`, or accepted a second `+`,
+  passed every row. Each shape was measured identical to 6.7.18 and is now pinned on 4 legs:
+  - J14b `"a" +% "b"` — compiles: the wrapping add of two pointers;
+  - J14c `"a" ++ "b"` — `unexpected '+'`;
+  - J14d `"a" +| "b"` and `"a" +? "b"` — compile: lib/overflow.cyr's adds of two pointers;
+  - J14e `"a" += "b"` — `unexpected '='`.
+
+  Floor 132 (33 rows). Four mutants, each RED on 4 legs: the scan stepping a `%` after the `+` (J14b), accepting a
+  second `+` (J14c), stepping a `|` or `?` (J14d), stepping a `=` (J14e).
+- No issue file (the review's must-fix).
+
+#### S-6r — the guide says which stops the join refusal covers (lane strcat, review fix, commit 87d5d372a)
+
+- **Docs only.** The guide said every pair the lexer could not join is refused at its `+`. An attribute WORD between
+  the pieces never reaches that refusal, because the attribute itself is the error (`unexpected #inline`, row J12).
+  The bullet now names the two stops the refusal covers (an include boundary and an attribute line's end) and says the
+  attribute word is the error at the attribute.
+- The stop bullet now says any attribute line counts: `#assert`, `#deprecated`, `#pe_import`, and code after
+  `#inline` / `#must_use` / … on that line. Measured: a join opened on an `#inline fn` line and continued on the next
+  line is refused at its `+`. `guide_examples_compile` is green.
+- No issue file (the review's must-fix).
+
+#### S-7r — cyrfmt tracks a join across `#else` to the preprocessor's 64-level nesting cap (lane strcat, review fix, commit b8a21e76f)
+
+- **Fixed (inside a3).** cyrfmt's conditional stack (`_cf_pe_stk`) was 32 deep, while the preprocessor accepts 64
+  nested conditionals per file. Between depths 33 and 64, an `#else` / `#elif` arm did not restore the join state its
+  conditional opened with. A join continuing in that arm was therefore written at the statement indent, a different
+  canonical form from the shallow one. The stack is now 64 deep, with guards `< 64` / `<= 64`.
+- **Gate:** `cyrfmt_string_continuation.sh` row 8j: an `#else` arm 64 conditionals deep continues the join at +4.
+  Mutant (the stack back at 32): RED 8j.
+- No issue file (the review's must-fix).
+
+#### S-8r — dx_multi_error.sh no longer leaves its `$O.got` in TMPDIR (lane strcat, review fix, commit 5eb78a987)
+
+- **Gate hygiene** (pre-existing; met while running the gates the strcat bites touch). `ordered` / `ordered_legs`
+  write `"$O.got"`, but the gate's three EXIT traps removed only `"$O"`, so every run left a `tmp.XXXXXXXXXX.got`
+  behind. Each trap now removes it too; it is the only path the gate derives from its mktemp files. Measured in an
+  empty private TMPDIR: one `.got` file was left before, nothing after. The gate is green.
+- No issue file (the review's must-fix).
+
+#### S-9r — a stray fn attribute inside a top-level initializer is one error, not two (lane strcat, review fix, commit ca0e7bbd8)
+
+- **Fixed (no decision needed: diagnostics only, refused before and after). Pre-existing in 6.7.18; this was the
+  review's one file_as_issue item, fixed rather than filed (it was not a day-plus repair and needed no decision).**
+  Three shapes before the first statement, each measured on the 6.7.18 compiler:
+  - `var s = "a" +<LF>#inline<LF>"b";` (the review's repro);
+  - `var s = 1 +<LF>#inline<LF>2;` — `unexpected #inline`, then `unexpected number 2`;
+  - `const C = "a" +<LF>#must_use<LF>"b";` — `not a compile-time expression: …`, then `unexpected string`.
+
+  Each reported the attribute (or, for the const, the const refusal) and then the line after it again.
+  - **Why:** 6.7.17's zone-entry cut (`_gv_entry_cut`) ended the entry at any fn attribute on a later line, so the
+    stray tail was read as the first statement. A fn body steps to the `;` and reports once.
+  - **The fix:** an attribute is a fn's prefix, so it now ends a `;`-less entry only when a declaration follows the
+    attribute run (`_gv_attr_heads`, `src/frontend/parse/decl/gvar.cyr`; a `#deprecated(..)` is stepped through its
+    `)`). Otherwise the attribute is a stray token in the broken initializer and the entry runs to its `;`.
+  - **Kept:** 6.7.17's rule still holds where it matters. `var g = 1` then `#inline` / `fn f1` still ends at the
+    attribute (`expected ';', got #inline`), and f1 is parsed. The keyword list moved into `_gv_cut_tok`, unchanged.
+- **Gate:** `tests/gates/diagnostics/missing_semicolon_recovers.sh` on 4 legs. Rows ZB1 – ZB4 and ZB7: a var, the
+  string pieces, a const, a run of attributes, a `#deprecated(..)`. Controls ZB5 / ZB6: an attribute, or a run of
+  them, heading a fn still ends the entry. Mutant (`_gv_attr_heads` answering 1, 6.7.17's cut): RED ZB1 – ZB4 ZB7 on 4
+  legs, 20; ZB5 ZB6 green. Under sh, the 89 gates that name the zone's walkers and all of `diagnostics/` are green.
+  Fixpoint and seed-derive OK.
+- No issue file (fixed instead of filed).
+
+#### S-10r — missing_semicolon_recovers.sh carries a corpus floor (lane strcat, review fix, commit 1678b015d)
+
+- **Gate hygiene** (met while adding S-9r's rows). The gate had no floor, so a row lost from the file passed silently,
+  against the rule that every gate carries one. It required 292 row-legs at this commit (73 rows on four legs; 316
+  at the release head, polish Q-12's rows M4 – M9 added). Measured: with one row deleted, the floor reads RED ("288
+  row-legs ran (floor 292)").
+- No issue file.
+
+#### S-11r — `#deprecated` has a token of its own: a misplaced one is named, never read as `?` (lane strcat, review fix, commit 300d20a2d)
+
+- **Fixed (pre-existing in 6.7.18; met while probing S-9r's `#deprecated` shape).** LEX emitted `?`'s token (124) for
+  `#deprecated`; 6.7.17 had documented the sharing in TOKNAME_ATTR. A misplaced `#deprecated` was therefore named
+  "'?'" and parsed as the `?` operator:
+  - `1 + #deprecated("m")` said "unexpected '?'";
+  - `return 1 #deprecated("m")` took `1?`, then said "expected ';', got '('";
+  - a zone `var g = 1` before `#deprecated("m")` / fn said "'?' propagation operator only valid inside a fn body" at
+    its `(`;
+  - a type position said "got '?'".
+
+  `#deprecated` is now token 174, returned by LEXATTRWORD and named by TOKNAME_ATTR. Its readers move with it: the
+  directive dispatcher and the two pass-1 prescan arms (`parse/fn/def.cyr`), `_PUB_CAN_ARM` (`parse/vis.cyr`), the
+  directive-message check (`lex/lex.cyr`), and the zone cut (`_gv_attr_at`, which no longer needs the `( "` lookahead
+  that told it from `?`). Every `?` site is unchanged and now sees only `?`. Each shape above names `#deprecated` at
+  its own column (`unexpected #deprecated`, `expected ';', got #deprecated`).
+- ⚠ **What compiles is NOT entirely unchanged (the commit says it is).** Where the `?` operator parses, a
+  `#deprecated` written after an expression compiled as `?` through 6.7.18. Measured on the 6.7.18 compiler:
+  `var s = g(n) #deprecated + 3;`, with `g` returning `Ok(n)`, built and ran as `g(n)? + 3` (exit 7). It is a class,
+  not one shape: twelve of the row shapes polish Q-9 added to this gate built on 6.7.18 (D6 – D13 and D16; D20 – D22
+  built, then faulted with SIGSEGV). The lane head refuses them. At this commit the first error of
+  `var s = g(n) #deprecated + 3;` was `a `: stack` enum returns two values — bind both …` at the declaration, which
+  does not name `#deprecated`; polish Q-9 and Q-9r2 (below) make `expected ';', got #deprecated` the first error at
+  the release head, destructures and tuple captures included. No decision covers this newly refused class: an
+  attribute word read as an operator was never documented cyrius.
+- **Gate:** `tests/gates/diagnostics/tokname_every_emitted_token.sh`, 42 rows at this commit (70 at the release head:
+  polish Q-9 and Q-9r2 add D6 – D33):
+  - the `#deprecated` axis-2 row;
+  - axis 3, D1 – D4 (each shape above names `#deprecated` at its own column) and D5 (`g()?` still compiles and runs
+    to 7).
+
+  On the parent, the axis-2 row and D1 – D4 are RED. Mutant (TOKNAME_ATTR's arm removed): axis 1 RED naming 174, plus
+  the axis-2 row and D1 – D4 RED. `missing_semicolon_recovers.sh` ZB7 now reads "unexpected #deprecated", and
+  `directive_fork_parity.sh`'s token list names 174. The 28 gates naming `#deprecated`, LEXATTRWORD or `?` propagation
+  are green under sh; `header_spellings_and_size` is a named SKIP (no clang on this box). The 20 `.tcyr` that use `?`
+  or `#deprecated` exit 0. Fixpoint and seed-derive OK.
+- No issue file.
+
+#### strcat lane — the lane gate
+
+- **Fixpoint (head `300d20a2d`):** the 3-stage build gives c2 == c3, and `cat src/main.cyr | build/cycc` reproduces
+  `build/cycc`, **2,934,144 B**. It was 2,934,128 B at the unit's head `249210e3c`; 6.7.18 was 2,929,832 B.
+  Dead-code floor: `note: 51 unreachable fns` (10,376 B), unchanged. Not committed: the integration rebuilds it and
+  the ARM binary.
+- **Seed-derive:** `sh scripts/seed-derive-cycc.sh` OK (gen2 == build/cycc, diagnostics match). It was run after
+  every src change (S-1, S-4r, S-9r, S-11r) and on the head. S-2 and S-7r change only `programs/cyrfmt.cyr`.
+- **check.sh: NOT run on the lane, as directed.** The integration runs it on the merged tree. Instead, 52 gates were
+  run, each alone:
+  - every gate the lane edited or added;
+  - every gate `grep -rlw` finds naming a function the lane changed;
+  - the review's list.
+
+  50 ran in parallel, 4 at a time, under `sh` and under `bash -eo pipefail`. The two timing gates
+  (`lexid_buckets_by_content`, `string_intern_scale_linear`) ran alone afterwards, under both shells. **All 52 are
+  green under sh.**
+  - One fails under `bash -eo pipefail` only: `fmt_continuation_contract`. Its axis 5 runs
+    `sec=$(cyrius audit | awk ..)`, and `cyrius audit` exits non-zero. The lane base `9bbe2b32f` fails at the same
+    point. The handoff called this environmental and in need of no fix. At the release head the gate reaches its
+    verdict under that shell: tidy T-8 (`96d6bff87`) fixed it, and the head carries T-8's text (polish Q-13 fixed the
+    same stop).
+  - Beyond the required set, the 89 gates naming the zone's walkers and all of `tests/gates/diagnostics/` were run on
+    S-9r's compiler, and the 28 naming `#deprecated`, LEXATTRWORD or `?` propagation on the final compiler. All are
+    green under sh except `header_spellings_and_size`, a named SKIP (no clang on this box).
+  - Six of those fail only under `bash -eo pipefail`, each identically on the lane base:
+    `dead_static_hint_every_backend`, `defer_misuse_refused`, `truncated_input_terminates`,
+    `tls_sigil_include_warning_free`, `f64_exp_infinite_argument` and `coverage_corpus_and_failopen`. At the release
+    head each is in gates_verdict_under_pipefail.sh's list, fixed by other lanes: dead_static_hint_every_backend and
+    truncated_input_terminates by tidy T-8 (`96d6bff87`); defer_misuse_refused, tls_sigil_include_warning_free and
+    f64_exp_infinite_argument carry net N-14r's text (`ec5dc84c3`; the net merge dropped hunks of the last two, tidy
+    T-8 restored both and dp8 X-8 tls_sigil_include_warning_free; refold `65f8a0f91` also fixed both);
+    coverage_corpus_and_failopen carries refold's (`65f8a0f91`).
+  - At the unit's head, the two new gates were green, plus these through `check.sh <gate>`: `fmt_continuation_contract`,
+    `default_named_args_checked`, `check_gate_census`, `hidden_temp_census`, `tcyr_epilogue_shape`,
+    `gates_never_write_tree`, `cx_crossos_rows_run`, `tcyr_corpus_cross_compiles`, `cx_tcyr_runs` and `suite:tcyr`
+    (709 / 709 PASS).
+  - Also green at the unit's head, run standalone: `lexer_attribute_word_boundary`, `lexer_errors_name_file_line`,
+    `include_line_tail`, `pp_directive_inside_multiline_string`, `string_token_decoders`, `string_intern_scale_linear`,
+    `assert_enum_constants`, `inline_str_value`, `tracked_sources_canonically_formatted`, `guide_examples_compile`,
+    `cybs_call_arity_named`, `cybs_lexer_drops_nothing`, `cybs_diagnostics_named`, `tokname_every_emitted_token`,
+    `dce_eliminates` and `dead_code_floor`.
+- **Per-file exit-code loop:** `tests/tcyr/crossos/string_literal_plus_join.tcyr` gives 57 passed, 0 failed, exit 0 on
+  each target: x86_64, aarch64 (the tree's cross compiler + qemu-aarch64), cx (main_cx + cxvm) and PE (main_win + wine
+  in a private prefix). The 20 `.tcyr` that use `?` or `#deprecated` exit 0 on x86_64.
+- **Lint / fmt:** cyrlint's warning set is unchanged on every `.cyr` the review step touched (compared with
+  `249210e3c`). `programs/cyrfmt.cyr` passes `--check`, and `tracked_sources_canonically_formatted` is green. cyrfmt's
+  narrowness is measured at S-2: 1,102 files, identical but for the new join `.tcyr`.
+- **Hardware:** at the unit (S-1 – S-3), on ecb, ach, pi and cass, each host's native compiler built from the tree ran
+  the `.tcyr` 57 / 57 and self-hosted byte-identical (see S-1). The host scratch directories were removed. This was
+  **not re-run after the review fixes**: S-4r – S-11r change the shared front end's diagnostics, cyrfmt and gates,
+  and the emulators covered all four legs. The release gate's cross-OS step covers the merged tree.
+
+### `memmove`, and memcpy / memset in 8-byte chunks — the proposal (D2, a4) (the memmove lane)
+
+Branch `l6719-memmove` (cut from `9bbe2b32f`), 9 commits, one review round: five must-fix, two file-as-issue (head
+`46c444718`, merged `5732d8515`). One `src/` change, `src/backend/x86/fixup.cyr` (M-1r): build/cycc is the fixpoint and
+seed-derive is OK. Decisions: the user's D2 (2026-12-11) picked up the memmove proposal; the agent default a4 took its
+optional second bite, 8-byte chunks in both directions. a4's recorded text names the shipped shape: aligned 1-, 2- and
+4-byte steps around the chunks (M-2r3), and on aarch64, for a copy whose src and dst differ mod 8, chunks merged from
+aligned words (memfix F-1, below). The commit subjects of `542d02f01` and `c64c1a44b` name the pre-review shape. The
+memcpy / memset issue is one of D3's 25 and needed no semantic decision: nothing a caller computes changes. The
+review's two file-as-issue items are not filed by this lane:
+- `fuzz/fz_driver.cyr` forks with a private page when MAP_SHARED is refused, so the digest prints 0 under cxvm. It is
+  fixed in wave 2 (tidy T-4, `116741056`); the lane's staged note was never filed.
+- Three sigil comments still call the stdlib memset a byte loop. They ride in sigil's next patch:
+  [2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md](docs/development/issues/2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md).
+
+#### M-1 — `memmove(dst, src, n)` in lib/string.cyr, an overlap-safe copy (lane memmove, commit 542d02f01)
+
+- **`memmove(dst, src, n)`** (the 2026-10-14 proposal; the user's D2, 2026-12-11).
+  - Before: the stdlib had only `memcpy`, a forward byte loop whose comment said nothing about overlap. It smears an
+    overlapping shift right (`dst > src`), so every consumer that opened a gap in a buffer hand-rolled a backward
+    byte loop.
+  - Now: `memmove` copies so that afterwards `dst[0..n)` holds what `src[0..n)` held, for any overlap. It returns
+    `dst`, and `n <= 0` copies nothing.
+  - How: it copies from the end when `dst` lies inside `(src, src + n)`, and from the start otherwise, in 8-byte
+    chunks (a4). Each piece is loaded whole before it is stored, and a store lands only on bytes the pass has already
+    read, so any distance is safe.
+  - Shape: as committed, the chunks were unaligned, with a byte head / tail. As shipped, 1-, 2- and 4-byte steps
+    before and after them keep every store aligned (M-2r, M-2r3). At the release head, on aarch64, a copy whose src
+    and dst differ mod 8 merges aligned words instead (memfix F-1, below). It is pure cyrius with no asm.
+  - `memcpy`'s comment now says the ranges must not overlap.
+  - No fn named memmove existed in the tree before (lib/ with the folds, cbt/, programs/, tests/, fuzz/, benches/).
+- **Docs:** the stdlib reference's string.cyr table, the guide's String Standard Library listing and include line,
+  and the api-surface snapshot (`string::memmove/3`). The proposal is archived (✅ SHIPPED 6.7.19) and its two links
+  are repointed: the roadmap's Proposals line and the memcpy / memset issue.
+- **Rows:** each is checked against a copy made through a SEPARATE scratch buffer over the whole span, plus the
+  returned pointer.
+  - `tests/tcyr/crossos/memmove_overlap.tcyr`, 39 asserts:
+    - dst > src and dst < src at distances 1, 7, 8, 9 and n − 1 (n 64 and 61), plus odd offsets;
+    - dst == src; disjoint and adjacent ranges in both orders;
+    - n 0, −1, −8 and i64 min;
+    - lengths 0–33 at 8 source alignments × 25 distances (6,800 cases);
+    - 4 KiB right / left by 1 and by 3;
+    - an i64 slot array on the stack.
+  - `fuzz/string_memmove.fcyr`: 20,000 cases in one buffer (a third pinned to distance −9..9). A mismatch prints dst /
+    src / n with the case and seed. The fuzz corpus floor goes from 16 to 17.
+  - `benches/bench_memmove.bcyr`: the byte loop against memmove at 64 B and 4 KiB, shifting right and left.
+  - Five mutants each turn the test (5–20 asserts) and the fuzz harness RED: no backward pass, no forward tail, no
+    backward head, distances ≤ 8 sent forward, and a wrong returned pointer. A sixth (`while (i >= 9)`) is
+    equivalent.
+- **Verified** with the shipped lib:
+  - 39/39 on x86_64, qemu-aarch64, cxvm and wine, and natively on pi, ecb (codesigned), ach and cass (in
+    C:\cyrius-tests).
+  - Fuzz digest 2127002586028157322 on x86_64, qemu-aarch64, wine, pi, ecb, ach and cass. Under cxvm the cases pass
+    but the digest printed 0: that is fz_driver's private-page fallback above (fixed in wave 2, tidy T-4).
+- **Measured** (bench_memmove, shipped lib), shifting a buffer right by one byte, memmove vs the byte loop:
+
+  | host | 64 B | 4 KiB |
+  |---|---|---|
+  | ecb (Apple M) | 32–51 ns vs 141–240 ns | 1.14–1.38 µs vs 9.1–12.6 µs |
+  | ach (Intel) | 41–42 ns vs 149–199 ns | 1.11–1.17 µs vs 8.7–9.2 µs |
+  | pi | 367–408 ns vs 1.39 µs | 10.9 µs vs 85.6 µs |
+
+  - On aarch64 (ecb, pi) the release head copies this shift through memfix F-1's merge (below). On pi,
+    bench_memmove's memmove_64 then reads 490–502 ns, and the 4 KiB right shift 12.0 µs (mean over 16 code
+    placements). ecb was not re-measured after F-1. ach's row is the head's: x86 compiles memmove as this lane left it.
+
+[The proposal](docs/development/proposals/archived/2026-10-14-memmove.md).
+
+#### M-2 — memcpy and memset move 8 bytes at a time (lane memmove, commit c64c1a44b)
+
+- **`memcpy` / `memset`** (one of D3's 25; no semantic decision needed).
+  - Before: both were one-byte-per-iteration loops. They date from 5.3.15, which removed the x86 `rep movsb` /
+    `rep stosb` asm because the aarch64 backend pasted its bytes unchanged (SIGILL). They cost about 1.5–2 ns a byte
+    at every size on x86_64.
+  - Now: 8-byte chunks then a tail, in pure cyrius with no per-target code. Each fn is ONE byte loop with a chunk
+    prefix that runs only when `n >= 8`. So under 8 bytes, and for `n <= 0` (i64 min included), only the byte loop
+    runs and a tiny call pays one compare.
+  - memset stores `(val & 255) * 0x0101010101010101`.
+  - As committed, the chunks were unaligned with a byte tail. As shipped, aligned 1-, 2- and 4-byte steps sit around
+    them (M-2r, M-2r3). At the release head, on aarch64, a memcpy whose src and dst differ mod 8 merges aligned words
+    instead (memfix F-1, below).
+- **Bytes:** `memcpy` leaves the same bytes as before for EVERY input, overlaps included. A forward chunked copy
+  equals the forward byte loop whenever dst ≤ src or dst − src ≥ 8. When dst lies 1–7 bytes above src the chunks are
+  skipped, so the byte loop's smear is kept. `memset` writes the low byte of `val`, as before. Overlap is still
+  `memmove`'s job.
+- **`programs/cxvm.cyr`'s `cx_init`** zeroes its 8 MiB guest segment with `memset` again. Its 6.7.12 store64 loop was
+  the in-tree workaround the issue lists. Startup is unchanged: 50 runs took 0.133 s with memset and 0.144 s with the
+  loop.
+- **Measured, 6.7.18 → 6.7.19 as shipped.**
+  - Method: each binary was built from its lib with the manifest stdlib prepended. The runs alternated, two rounds
+    each. The rows are the 2026-12-09 repro's unless named.
+
+  | host | rows |
+  |---|---|
+  | ach (Intel x86_64) | memcpy 64 B 135–142 → 34–37 ns; 4 KiB 8.40–8.69 → 1.48–1.61 µs; memset 4 KiB 7.16–7.22 → 0.95–0.97 µs |
+  | pi (Cortex-A72) | 64 B 1.12 µs → 240–242 ns; 4 KiB 69.0–69.5 → 9.18–9.67 µs; memset 4 KiB 99.3 → 12.5–12.6 µs; 1080p frame copy (2026-11-02 repro) 140–142 → 22.2–22.5 ms |
+  | ecb (Apple M) | 4 KiB 9.04–9.10 → 1.14–1.18 µs |
+  | cass (PE, a noisy host) | 4 KiB 22.1–27.3 → 2.35–5.99 µs |
+  | x86_64 dev box (load 12–17) | frame copy 16.3 → 2.13 ms; frame fill 14.4 → 1.75 ms; 184 B struct copy (2026-11-09 repro) 353 → 51 ns |
+
+  - ach's 4 KiB copy lands in a code-layout band: across eight code shifts, both builds' medians are 1.07–1.08 µs.
+  - On aarch64 the repro rows' mutually misaligned offsets (s1d0 at 64 B, s1d0 and s3d5 at 4 KiB) take memfix F-1's
+    merge at the release head. Its cost is under F-1, below (pi, memcpy mis-by-1 4 KiB: 10.35 → 11.87 µs, mean over
+    16 code placements). ecb was not re-measured after F-1.
+  - Copies of 1–7 bytes are unchanged within each host's noise or code-layout band. On ecb that is ±1 ns. On ach the
+    medians across eight code shifts go 19 → 20 ns at 7 B.
+  - What a dst that is not 8-aligned pays is under M-2r3.
+- **Rows:** `tests/tcyr/crossos/string_mem_chunks.tcyr`, 23 asserts.
+  - How it checks: it asserts its case counts, so a sweep that stops early fails. The references are byte loops
+    only. Each case compares the destination plus 48 bytes before it and 80 after, and checks every returned pointer.
+    Every case sits across a 4 KiB page boundary.
+  - In one buffer: memcpy against the forward byte loop, and memmove against a scratch-buffer copy. n 0–33 and 4096 ×
+    source offsets 0–7 × distances −16..16, 9,240 cases each.
+  - From a separate buffer: both fns, source × destination offsets 0–7 (4,480 cases).
+  - memset against a store8 loop: offsets 0–7, n 0–33 and 4096, values 0, 0xA5, 255, −1, 0x1FF, 0x100 and −91 (1,960
+    cases).
+  - Written out: `memcpy(b + 1, b, 16)` repeats byte 0, and distance 7 at n 30 equals the byte loop.
+  - n 0, −1, −8 and i64 min write nothing and return dst.
+  - Passes 23/23 on x86_64, qemu-aarch64, cxvm (36 s), wine, and natively on pi, ecb, ach and cass.
+  - Mutation: eleven mutants turn it RED. memcpy: guard removed, guard at 7, chunk overrun, no tail, wrong return,
+    `i + 9`. memset: the word without `& 255`, a shifted word, overrun, no tail, wrong return. Two equivalent
+    survivors: the guard at 9, and dst == src through the byte loop.
+  - It is a correctness row for a speed change, so reverting the fix leaves it GREEN. The speed record is the table
+    above.
+  - The three filed repros (2026-11-02, 2026-11-09, 2026-12-09) still run and report a match against the new memcpy.
+- **mabda** (the triage's residual risk):
+  - lib/mabda.cyr's native buffer-object copies target amdgpu GEM mappings (GTT and CPU-visible VRAM).
+  - The kernel's TTM maps those cached or write-combined. On arm64 that is Normal memory, where unaligned accesses
+    are allowed.
+  - Checked against the code and the kernel's mapping rules, NOT run: no AMD GPU is attached to an aarch64 host here.
+
+[2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md](docs/development/issues/archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md).
+
+#### M-3 — cxvm's f64 <=, >= and != dispatch arms are one statement a line (lane memmove, commit 7d6b8056e)
+
+- **Met retiring cxvm's store64 workaround.** `cyrius lint programs/cxvm.cyr` warned about three lines over 120
+  characters. They were the arms for ops 91 / 93 / 95 (fle / fge / fne), 180–190 characters each.
+- Each arm is now a block with one statement a line. The token stream is unchanged, and lint goes from 3 warnings
+  to 0.
+- Rows: a probe of `<`, `>`, `<=`, `>=`, `==` and `!=` on f64 values exits 205 under the rebuilt cxvm and natively.
+  `cx_float_unary_ops_run` and `cx_relational_or_equal` pass.
+
+Met in M-2: [2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md](docs/development/issues/archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md).
+
+#### M-1r — memmove is HIDDEN in `object;` / `shared;` outputs (lane memmove, review fix, commit cb0eecc8d)
+
+- **The defect.** 6.6.2's `_fx_libc_reserved` hides the stdlib fns that libc also defines (the samvada fix).
+  memmove joined that set in M-1 but was not listed.
+  - So an `object;` build exported it GLOBAL DEFAULT, with memcpy beside it HIDDEN.
+  - Linked with `--export-dynamic`, its `.dynsym` carried memmove. That is the preemption shape, where a C
+    library's own calls bind to cyrius's fn.
+- **The fix.** In src/backend/x86/fixup.cyr, memmove is the 12th name: memchr, memcpy, memmove, memset, strchr,
+  strlen, strstr, atoi, getenv, getpid, getppid, gettid. The comment says 12 and points at `CHANGELOG [6.7.19]`.
+  - The rule matches by name, so a program's own fn named `memmove` is hidden too. 6.7.18 emitted it GLOBAL
+    DEFAULT.
+- **The gate**, `tests/gates/codegen/object_hides_libc_names.sh`: the probe calls memmove, and axis 1 lists it.
+  - New axis 5 re-derives the intersection: every public fn `lib/*.cyr` defines × every symbol the host's
+    `libc.so.6` defines, IFUNCs included. It fails on a name axis 1 does not list.
+  - An anti-vacuous floor requires memchr, memcpy, memmove, strlen and getenv to derive. A host with no libc.so.6
+    says so by name.
+  - On the dev box the derivation gives exactly the 12. check.sh's comment says 12.
+- **Rows:**
+  - The gate is RED against the pre-fix cycc (axis 1: `memmove(DEFAULT)`), and RED with memmove out of axis 1's
+    list (axis 5). It is GREEN under sh and bash -eo pipefail.
+  - The review's C program, linked with `-Wl,--export-dynamic`: `.dynsym` exported memmove before and does not now.
+    `app_touch` stays exported.
+  - A `shared;` object's dynsym marks memmove `st_other = 2`, like memcpy beside it.
+  - HIDDEN is local to the link. C code linked into the same executable still binds to cyrius's memmove: `nm` shows
+    it defined both before and after. What HIDDEN removes is the export, so another shared object's PLT calls cannot
+    preempt to it.
+- **Bootstrap:** build/cycc is the fixpoint (`cmp` OK) and seed-derive is OK. The aarch64 forks do not include
+  x86/fixup.cyr: `cycc_aarch64(src/main_aarch64_native.cyr)` equals the tracked build/cycc-native-aarch64.
+
+[The proposal](docs/development/proposals/archived/2026-10-14-memmove.md).
+
+#### M-2r — memset, memcpy and memmove align dst before their 8-byte chunks (lane memmove, review fix, commit 5abd7be7f)
+
+- **The defect.** An aarch64 image boots with the MMU off, where every data access is Device-nGnRnE and an
+  unaligned access takes an alignment fault.
+  - c64c1a44b's chunks were unaligned whenever dst was, and so were 542d02f01's in memmove.
+  - So a `kernel;` image hung in `memset(&kbuf + 3, 7, 21)` or `memcpy(&kbuf + 1, &kbuf + 17, 16)`, where
+    6.7.18's byte loops ran. The review's probe printed only `A` under qemu-system-aarch64 -M virt.
+- **The fix, as the review wrote it:** a byte loop to an 8-aligned dst before the chunks. memmove's backward pass
+  stores bytes down to one.
+  - The head is at most 7 bytes and runs only when `n >= 8`.
+  - Every pass keeps its direction, and memcpy keeps its 1–7 gap guard, so every byte every row checks is unchanged.
+  - M-2r3 replaced this head: it measured slower than 6.7.18 at 8–12 B.
+- **New gate:** `tests/gates/platform/mem_chunks_bare_metal_aarch64.sh`, wired in check.sh beside the kmode gates.
+  - It boots a `kernel;` image under qemu-system-aarch64 -M virt. The image is built with CYRIUS_KERNEL=1 by the
+    aarch64 cross compiler built from src/.
+  - The image writes a PL011 marker per case, then powers off through PSCI SYSTEM_OFF.
+  - Without qemu-system-aarch64 it exits 77; under CYRIUS_REQUIRE_BOOT=1 that is a FAIL.
+- **Docs:** the guide's String Standard Library section states the constraint. (At the release head it says the three
+  run anywhere, an aarch64 image with the MMU off included: memfix F-1, below.)
+
+[2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md](docs/development/issues/archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md).
+
+#### M-2r2 — the stdlib reference's memset row (lane memmove, review fix, commit bc567adeb)
+
+- **docs/stdlib-reference.md** now reads `memset(dst, val, n) → dst` | "Fill n bytes with the low byte of val".
+  - It read `memset(dst, val, n)` | "Fill n bytes with val". That disagreed with lib/string.cyr's contract.
+  - It also disagreed with memcpy's row beside it, which the lane had changed to return dst.
+
+[2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md](docs/development/issues/archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md).
+
+#### M-2r3 — the alignment is one 1-, 2- and 4-byte step each, before and after the chunks (lane memmove, review fix, commit 5a36306fe)
+
+- **Why.** M-2r's byte-loop head made an unaligned-dst copy of 8–12 B slower than 6.7.18's byte loop. On ecb,
+  memcpy at dst + 3 of 8 B took 25 ns, against 17 ns for 6.7.18 and 6 ns for c64c1a44b. The chunks also left up to
+  7 bytes to the byte tail even when n was a multiple of 8.
+- **Now:**
+  - Before the chunks, a 1-, a 2- and a 4-byte step, each only if the address needs it. An aligned dst pays one
+    `(dst & 7) != 0` test.
+  - After the chunks, a 4- and a 2-byte step, which leave at most one byte to the byte loop.
+  - Every store is aligned to its width. Every load is too when src and dst are equal mod 8.
+  - memmove's backward pass mirrors it from the end.
+  - Under 8 bytes, and in memcpy's 1–7 gap guard, the byte loop is unchanged. Every pass keeps its direction, so the
+    bytes are unchanged.
+- **aarch64, MMU off or a Device mapping, as this commit left it** (changed by memfix F-1, below: at the release head
+  every access on aarch64 is aligned and every copy runs there; no release had the fault):
+  - `memset` ran, and so did a copy whose src and dst are equal mod 8.
+  - A copy of 8 bytes or more whose src and dst differ mod 8 took an alignment fault, where 6.7.18's byte loop
+    ran. The exception was memcpy with dst 1–7 bytes above src, which keeps the byte loop.
+  - lib/string.cyr's comments and the guide said to copy with load8 / store8 there.
+- **Gate rows** (mem_chunks_bare_metal_aarch64.sh): memset (n 21), a co-aligned memcpy (n 40) and both memmove passes
+  (n 40), at every dst offset 1–7, so every combination of the steps runs. Expected serial:
+  `S1234567C1234567F1234567B1234567`.
+  - GREEN under sh and bash -eo pipefail. QEMU exits through PSCI in about 0.1 s; the cycc_aarch64 build is most of
+    the gate's 2.5 s.
+  - RED, with the stream stopping where the case faults:
+
+    | mutant | serial |
+    |---|---|
+    | c64c1a44b's lib | `S` |
+    | memset's head, or its 2-byte step, dropped | `S` |
+    | memset's 4-byte tail step at +2 | `S` |
+    | memcpy's head dropped | `S1234567C` |
+    | memmove's forward head dropped | `S1234567C1234567F` |
+    | memmove's backward head dropped | `S1234567C1234567F1234567B` |
+
+  - The review's k.cyr and ks.cyr print `ABC` (they printed `A`).
+- **Byte rows:**
+  - string_mem_chunks.tcyr goes RED on seven step mutants, 1–3 asserts each: a head / tail store16 or store32 of
+    `val` instead of the word, a tail load at +1, a tail step dropped, and a backward head step's store dropped.
+  - memmove_overlap.tcyr goes RED on the three memmove ones (1–8 asserts).
+  - One mutant is equivalent: memmove's forward 1-byte step without `j = 1` rewrites byte 0 through a misaligned
+    store16, with the same bytes. The kernel gate is the row for alignment.
+- **What the alignment costs** (c64c1a44b's unaligned chunks → shipped), in the rows where a step runs:
+
+  | row | ecb | ach | pi |
+  |---|---|---|---|
+  | memcpy 64 B, src + 3 / dst + 5 | 20 → 30–31 ns | 25–26 → 44–50 ns | 228 → 359–369 ns |
+  | the byte loop for that copy (6.7.18) | 140–141 ns | 137–138 ns | 1.12 µs |
+  | memset 64 B at dst + 3 | 16 → 24–26 ns | 23 → 33–45 ns | 226–227 → 315 ns |
+  | memmove 64 B right by one | 20–32 → 32–51 ns | 27–29 → 41–42 ns | 204 → 367–408 ns |
+
+  - At 8–15 B, a copy at dst + 3 sits at or below 6.7.18's byte loop on every host (ranges across n): ecb 17–33 →
+    12–17 ns, ach 21–47 → 19–25 ns, pi 152–275 → 141–203 ns.
+  - On ecb and pi the release head copies every row above whose src and dst differ mod 8 (the src + 3 / dst + 5 copy,
+    the right-by-one shift, a dst + 3 copy from an aligned src) through memfix F-1's merge (below). pi's memmove_64
+    reads 490–502 ns there; ecb was not re-measured. memset and ach's rows are the head's.
+  - The aligned rows that moved are code layout, not work. A padding fn shifted the code through eight offsets:
+    - ach memcpy 4 KiB medians go 1.069 → 1.077 µs;
+    - pi memcpy 4 KiB envelopes are 8.80–12.16 and 8.73–12.17 µs;
+    - so ach's memcpy 4 KiB 1.06–1.13 → 1.48–1.61 µs and pi's memmove-left 4 KiB (bench_memmove) 8.7–8.9 → 12.2 µs
+      are those bands.
+
+[2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md](docs/development/issues/archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md).
+
+#### M-4 — four gates reach their verdict under `bash -eo pipefail` (lane memmove, commit 0b0e54887)
+
+- **Met running the lane gate.** Four gates passed under sh and stopped under bash with no verdict line:
+
+  | gate | what stopped it | rc |
+  |---|---|---|
+  | aggregate_copy_assign_slots | `"$T/p"; got=$?`, where the passing probe exits 42 | 42 |
+  | emitelf_obj_scratch_derived | `rc=$?`, and seven `grep -c` counts that can be zero | 1 |
+  | stdlib_alloc_checked_census | an empty allowlist through `grep -v … \| sort` | 1 |
+  | object_mode_non_elf_refused | the refusal builds' `…; rc=$?`, and the RED path's `grep -m2 \| sed` | 1 |
+
+- Pre-existing: the lane base 9bbe2b32f gives the same rc. This commit made each `X=0; cmd || X=$?` / `|| true`.
+- Row: gates_verdict_under_pipefail.sh's list (axis 2) gains the four. It passes, 33 gates, under sh and bash
+  -eo pipefail.
+- At the merge (`5732d8515`) three of the four kept the text already on `l6719-integ`, which fixed the same class
+  first. The release head carries the net lane's `ec5dc84c3` for aggregate_copy_assign_slots (tidy T-8 restored it
+  after the net merge dropped its awk error lists) and stdlib_alloc_checked_census, and the derive lane's `36d90ec68`
+  for emitelf_obj_scratch_derived; those are credited there. This commit's text survives in
+  object_mode_non_elf_refused alone. The census lists all four at the release head.
+
+Met in the lane gate (no issue).
+
+#### M-1r2 — the archived proposal's SHIPPED line names the shipped shape (lane memmove, review fix, commit 46c444718)
+
+- **`proposals/archived/2026-10-14-memmove.md`**'s status line said "8-byte chunks with a byte head / tail in both
+  directions". Now it names the aligned 1-, 2- and 4-byte steps around the chunks, and the STV_HIDDEN symbol in
+  `object;` / `shared;` outputs.
+
+[The proposal](docs/development/proposals/archived/2026-10-14-memmove.md).
+
+#### memmove lane — the lane gate
+
+- **Bootstrap:**
+  - build/cycc is the fixpoint of the lane's src. src/ changed only in `src/backend/x86/fixup.cyr` (M-1r), and
+    bootstrap/ is untouched.
+  - `sh scripts/seed-derive-cycc.sh`: `=== OK: build/cycc is machine-derivable from the 29024-byte seed ===`.
+  - `cycc_aarch64(src/main_aarch64_native.cyr)` equals the tracked build/cycc-native-aarch64.
+  - Nothing under build/ is committed: integration rebuilds it.
+- **check.sh: not run on the lane** (the lane rule: integration runs the one full suite on the merged tree).
+  - In its place, 44 gates each ran alone under sh AND bash -eo pipefail: every gate that names memcpy / memset /
+    memmove or builds an `object;` / `shared;` output, plus the gates the lane edited or added.
+  - The latter: object_hides_libc_names, mem_chunks_bare_metal_aarch64, check_gate_census,
+    fuzz_corpus_plain_and_poison, guide_examples_compile, bench_fuzz_sources_compile, tcyr_epilogue_shape,
+    stdlib_modules_self_sufficient, removed_symbol_census, api_surface_variadic_arity, pe_reloc_cap_full_stdlib,
+    tcyr_corpus_cross_compiles, and the cx gates for cxvm.
+  - **43 PASS under both** (after M-4).
+  - **1 SKIP (77) under both: header_spellings_and_size.** Its H8 / H10 / H12 legs look for clang on PATH. The dev
+    box has clang only off PATH (`/usr/lib/llvm22/bin/clang`, package clang22); the lane's report that it had none was
+    wrong. Every check that ran passed. With `/usr/lib/llvm22/bin` on PATH the gate PASSES at the release head.
+  - gates_verdict_under_pipefail passes (33 gates) under both.
+- **Per-file exit-code loop** over the lane's rows with the final lib (memmove_overlap.tcyr 39/39,
+  string_mem_chunks.tcyr 23/23). Every one exits 0 on x86_64, qemu-aarch64, cxvm, wine (a private WINEPREFIX), and
+  natively on pi, ecb (codesigned), ach and cass (C:\cyrius-tests).
+- **Fuzz:** fuzz/string_memmove.fcyr runs 20,000 cases with digest 2127002586028157322 on x86_64, qemu-aarch64,
+  wine, pi, ecb, ach and cass.
+- **Earlier, at c64c1a44b** (before the review): the whole tcyr corpus per-file on x86_64, 710/710 compile rc 0 and
+  run rc 0. The gate tcyr_corpus_cross_compiles also passed (710).
+- **Tools:** lint, `fmt --check`, `cyrdoc --check` (string.cyr 17/17) and `cyrius_api_surface` (matches the
+  snapshot) are clean.
+- The host scratch dirs on pi, ecb, ach and cass are removed.
+
+### The SIMD verbs — the f64v scalar tails, the AVX2 OS check (the simd lane)
+
+Branch `l6719-simd` (wave 1, cut from main `9bbe2b32f`), six commits — four bites and two review fixes — one review
+round (head `30f7fd22c`, merged `12d12ff23` with every sha intact). It closes the two issues placed in the lane at the
+open: the pointer+count SIMD verbs' `n` (V-1, High, platform) and the AVX2 / FMA probes' OS check (V-4, Medium, stdlib).
+Two finds met while fixing V-1 are fixed in their own commits: the x86 length decoder's three-byte opcode maps (V-2) and
+stale SIMD docs (V-3). Two of the review's four must-fix are commits: V-1r (a SIGFPE V-1 had introduced in the aarch64
+compilers) and V-1r2 (the stdlib reference's "runs identically" sentence). The other two corrected the lane's handoff
+and touched no repository file. No user decision applies: both issues are defects (the briefs: "none needed").
+
+`src/` changes: V-1 (`src/backend/x86/float.cyr`, `src/backend/aarch64/emit.cyr`,
+`src/frontend/parse/expr/intrin.cyr`), V-2 (`src/backend/x86/decode.cyr`), V-1r (`src/backend/aarch64/emit.cyr`). V-4 is
+`lib/simd.cyr` + a test + a gate + the guide. V-3 and V-1r2 are docs and comments. No heap / brk layout changed. The
+lane's fixpoint went 2,929,832 → 2,925,736 B (−4,096 B: V-1's shared kernel frames replace the hand copies). Not
+committed in the lane: the integration rebuilt `build/cycc` at the merged tree and `build/cycc-native-aarch64` in
+lockstep (`639deaace`; the aarch64 emitter changed, so the ARM binary moved).
+
+Met by the lane and handled elsewhere in this release:
+- x86 `iv_dp8` (the pmaddubsw kernel) disagreed with aarch64 and cx when an adjacent pair sum left the i16 range.
+  Wave 2's dp8 lane replaces the x86 kernel (X-1, below; agent default a5) and makes cx wrap the i32 sum as x86 and
+  aarch64 do (X-2), so `iv_dp8` is exact on every target, the i32 sum wrapping past ±2^31. The lane's staged note on
+  it was resolved there and never filed.
+- The same missing max-leaf check exists in two folds, sigil's `sha_ni_available` (CPUID leaf 7) and sakshi's
+  `_sk_cpuid_invariant_tsc` (leaf 0x80000007). The lane did not edit them in `lib/`. The integration filed both as fold
+  issues, placed at 6.7.20 (each fixed at the fold's source):
+  [2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md](docs/development/issues/2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md),
+  [2026-12-11-sakshi-invariant-tsc-no-max-extended-leaf-check.md](docs/development/issues/2026-12-11-sakshi-invariant-tsc-no-max-extended-leaf-check.md).
+
+#### V-1 — the pointer+count SIMD verbs honour `n` exactly: a scalar tail on x86 and aarch64 (lane simd, commit 3ac9c239f)
+
+- **Fixed (no decision needed: a codegen defect).** The verbs take a count, the stdlib reference calls them
+  "pointer+count", and cx always stopped at `n`. On x86_64 (ELF, PE, Mach-O) and aarch64, every `f64v_*`, `f64v256_*`,
+  `f32v_*`, `f32v8_*` and `iv_*` kernel stepped a whole register while i < n, so `n` rounded up to the lane count. For
+  example, `f64v_add(dst, a, b, 1)` wrote two elements, `f64v256_add(.., 5)` wrote eight and `iv_add(.., 17, 1)` wrote
+  thirty-two. The sources were read just as far past `n`. `f64v_dot(a, b, 3)` over all-ones returned 4.0. This was a
+  silent heap overrun and a wrong value, with no diagnostic.
+  Now the packed loop runs while i + L ≤ n and a scalar loop finishes the elements below n with the scalar form of the
+  same op. Exactly `n` elements are read and written, and a dot sums exactly `n` products.
+- **How:**
+  - **The loop shape.** x86 runs `sub rcx, L-1` before the packed loop and `add rcx, L-1` after it; aarch64 does the
+    same on x10.
+  - **x86 SSE tails.** The same opcode with the F2 / F3 prefix in place of 66 / none: movsd / movss, addsd / addss,
+    subsd, mulsd, divsd, sqrtsd. abs is andpd on a movsd-loaded lane.
+  - **x86 VEX kernels** (`f64v256_*`, `f32v8_*`). Their tail is legacy SSE after the `vzeroupper`. `f32v8_fma`'s tail is
+    the fused `vfmadd231ss` (VEX.128), so every lane of one call rounds once.
+  - **`iv_*`.** One lane at a time through al / ax / eax / rax, which wraps as the packed lane does. `iv_dp8` adds each
+    tail product, widened, to the folded sum.
+  - **The dots** (`f64v_dot`, `f32v_dot`, `f64v256_dot`, `f32v8_dot`, `iv_dp8`). Each reduces its packed accumulator
+    first, then adds the tail products to the scalar sum. On aarch64 a scalar write to d / s zeroes the rest of its
+    vector register, so only that order works there; x86 uses it too, for parity.
+  - **aarch64.** The tails are `ldr` / `str d|s` with fadd / fsub / fmul / fdiv / fsqrt / fabs. Where the packed op is
+    `fmla` (`f64v` fmadd / dot / axpy) the tail is the fused `fmadd d`. For `f32v_fmadd` it is fmul + fadd s, as the
+    packed op is. `iv_*` goes through w13 / w14. The `f64v256_*` / `f32v8_*` delegations inherit the tails.
+  - **Shared frames.** One frame per backend replaces the hand-written copies: `_VK_OPEN` / `_VK_HEAD` / `_VK_CLOSE` /
+    `_VK_TAIL` plus body helpers in `src/backend/x86/float.cyr` (the 19 x86 kernels), and `_VKA_*` in
+    `src/backend/aarch64/emit.cyr`. A kernel with no tail is byte-identical to 6.7.18's. Every new encoding was checked
+    with llvm-mc on x86 and aarch64. cx is untouched (it was already per-lane).
+  - **Literal counts.** `_simd_n_mark` runs in all 21 handlers in `src/frontend/parse/expr/intrin.cyr`, right after the
+    count. `_simd_tail(lanes)` answers no tail when the count is a number literal that is a multiple of the kernel's
+    lanes. So the lib wrappers' 2 / 4 / 8 / 16 emit what they did.
+  - **Docs.** The guide's *Packed-op builtins* contract ("exactly the lane count, or over-allocate and zero-pad";
+    "over-**writes** up to 3 destination lanes") now says `n` is exact. Also updated: the stdlib reference's flat-array
+    paragraph, intrin.cyr's "n MUST be a multiple of 4", float.cyr's caller-contract notes, aarch64's "footgun
+    preserved" block, `lib/simd.cyr`'s f64v4 note and the three SIMD bench headers (bench_i8_gemm's names the dp8
+    lane's kernel since X-1, below).
+- **Measured:**
+  - The filed repro, verbatim, exits 0 on every target, and every row prints "wrote past n: 0":
+    - x86_64 on an AVX2 host: 9 → 0.
+    - qemu-aarch64: 5 → 0.
+    - wine PE: 0.
+    - cx: 0 under cxvm, which reads its program on stdin. The filing's "timed out under cxvm with no output" is what
+      cxvm does when the program is passed as an argument: it waits on stdin (reproduced on the release head).
+  - `simd_flat_verbs_exact_n.tcyr` with the 6.7.18 compilers: 47 of 52 FAIL on x86_64, qemu-aarch64 and wine PE (the
+    five that pass are literal-multiple rows). With this tree: 52 / 52 on x86_64, qemu-aarch64, cxvm and wine PE.
+  - On real hardware: 52 / 52 on pi, ecb and ach (an i7-7820HQ, so the 256-bit and `f32v8_fma` rows ran on real
+    Intel). cass is a Celeron J4125 without AVX2: 34 / 34, and its 256-bit rows print their "did not run" line by name.
+  - Literal-multiple programs: 20 of the 21 SIMD test binaries are byte-identical to 6.7.18's. `simd_cx.tcyr` differs:
+    its `f32v_add(.., 2)` and `iv_add(.., 2, 4)` are not multiples, so they now get a tail; before, they wrote past `n`
+    into spare room.
+  - Bench, on a loaded dev box (load 10 – 18, noise-level): bench_f32_gemm `f32_gemm_48_simd` 58 – 64 → 59 – 63 µs;
+    bench_f32v8_gemm avx2_256 81 – 91 → 70 – 88 and sse_128 114 – 116 → 70 – 122; bench_i8_gemm `i8_gemm_64_simd`
+    63 – 65 → 33 – 61. Their K is a global, not a literal, so they pay the tail's `sub` / `add rcx` and one compare per
+    call. Nothing is above the noise. (bench_i8_gemm's cost of the release is dp8 X-1's exact kernel, +13 %, below.)
+- **What changes for code that compiles today:** a count that is not a multiple of the kernel's lanes reads and writes
+  exactly `n`. Before, it wrote up to 1 (`f64v_*`), 3 (`f64v256_*`, `f32v_*`), 7 (`f32v8_*`) or 15 (`iv_*` on bytes)
+  elements past `dst`. A dot over such an `n` returns the sum of exactly `n` products; before, it added the products
+  past `n`. A literal multiple of the lanes emits the same bytes.
+- **Gate:**
+  - `tests/tcyr/crossos/simd_flat_verbs_exact_n.tcyr` (new, 52 rows on an AVX2 + FMA x86 and on aarch64 / cx, 34 on an
+    x86 without AVX2):
+    - Every verb of every family at every n from 0 to 35 (2 × 16 + 3): `f64v_` add sub mul div sqrt abs fmadd dot
+      scale axpy; `f64v256_` add sub mul div sqrt abs fmadd dot scale; `f32v_` add sub mul fmadd dot; `f32v8_` add sub
+      mul fma dot; `iv_add` / `iv_sub` w = 1 / 2 / 4 / 8; `iv_mul` w = 2 / 4 / 8; `iv_dp8`.
+    - The dst guard past `n` is a finite 12345.0 and the sources hold a NaN past `n`. Values are checked against a
+      scalar reference and the dots must be exact.
+    - Literal-count rows: 3 / 5 / 6 / 9 / 17 need the tail, 4 / 8 / 16 do not.
+    - On x86 the 256-bit rows run only when `simd_has_avx2()` is 1 (`f32v8_fma` on AVX2 + FMA); on aarch64 and cx they
+      always run.
+  - `tests/gates/codegen/f64v4_ymm_disasm.sh` (extended):
+    - The literal-4 probes carry no tail bytes.
+    - A run-time-count probe pins `sub rcx,3`, `add rcx,3`, `add rsi,1`, the movsd load / store, addsd, divsd, mulsd,
+      sqrtsd, andpd, mulsd xmm2 (scale) and addsd xmm2 (dot).
+    - At least six tails start right after a `vzeroupper`.
+  - `tests/gates/codegen/simd_f32v8_disasm.sh` (extended):
+    - The literal-8 probe carries no tail.
+    - A run-time count pins `sub rcx,7`, `add rcx,7`, `add rsi,1`, the movss loads / stores, addss, the fused
+      `vfmadd231ss`, and mulss + addss xmm2 (dot).
+    - At least two tails start right after a `vzeroupper`.
+  - Mutations: both gates are RED with the 6.7.18 compiler ("missing sub rcx,3" / "sub rcx,7"). Both are also RED with
+    a compiler whose `_simd_tail` never skips ("a literal count of 4/8 emitted the scalar tail").
+- Closes [docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md](docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md)
+  (with V-1r and V-1r2; reported by goonj 2.3.0).
+
+#### V-2 — the x86 length decoder counts the 0F 38 / 0F 3A opcode maps whole (lane simd, commit 9db375d5f)
+
+- **Fixed (no decision needed: a decoder defect, met while checking how the decoder reads V-1's new encodings).**
+  `DECODE_LEN` (`src/backend/x86/decode.cyr`) did not count the ModR/M byte of any three-byte-map instruction, so each
+  came back one byte short: `return p - off + 1 + …` is now `+ 2`. The affected instructions include roundsd
+  (`f64_floor` / `ceil` / `round` / `trunc`), pmulld (`iv_mul` w = 4), phaddd and pmaddubsw (the dots), pextrd and
+  pinsrq. (dp8 X-1, below, replaces `iv_dp8`'s pmaddubsw with pmovzxbw / pmovsxbw, also 0F 38 instructions.)
+  RA_SCAN_LOOPS walks fn bodies with this decoder to find the backward edges behind the register allocator's loop-aware
+  intervals. A short length desynchronises that walk (the class `decode_len_coverage.sh` names). The gate's walk audit
+  could not see this one, because the walk happened to resync inside every fn it measured: a probe with `f64_floor` /
+  `iv_dp8` / `iv_mul` loops audited 0 desynced before the fix.
+- **Measured:** a differential over the whole 709-file `.tcyr` corpus, V-1's compiler against this one. Two binaries
+  change, `simd_ints.tcyr` and `simd_ints_neon.tcyr`: in a loop holding pmulld / phaddd the allocator now picks rbx for
+  r12. Both are the same size and both pass. `decode_len_coverage` PASS (5,349 fns, 0 undecodable, 0 desynced), all
+  ten ir-opt gates PASS, seed-derive OK.
+- **What changes for code that compiles today:** nothing any program computes. A loop holding a 0F 38 / 0F 3A
+  instruction can get different registers.
+- **Gate:** `tests/tcyr/compiler/decode_len_opcode_maps.tcyr` (new; it includes `src/backend/x86/decode.cyr`, as the
+  `ts_*` / `cli_*` rows include `src/`).
+  - The llvm-mc lengths of ten 0F 38 / 0F 3A encodings: register, SIB, SIB + disp8, disp32, imm8, REX.W.
+  - Three controls: `btr rax, 63`, `cqo`, `pmaddwd`.
+  - A boundary walk over roundsd, pmulld, pmovzxbw, phaddd and `ret`.
+  - With the fix reverted, 12 of 16 FAIL (lengths 4 / 5 / 6 for 5 / 6 / 7, and the walk overshoots). With it, 16 / 16
+    on x86_64, qemu-aarch64, cxvm, wine, pi, ecb, ach and cass.
+- Met while fixing [docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md](docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md).
+
+#### V-3 — the guide, stdlib reference and `lib/simd.cyr` name `iv_mul`'s i64 width and `f32v_fmadd`'s two roundings (lane simd, commit da8f97b6d)
+
+- **Docs and comments only.** These were stale since 6.4.53 (the i64 `iv_mul`) and 6.4.32 (cx per-lane):
+  - The guide said "`iv_mul` supports `i16` / `i32` widths only"; the stdlib reference and `lib/simd.cyr`'s
+    integer-vector header said "mul is i16/i32 only". `iv_mul` has taken w = 8 since 6.4.53: pmuludq-synthesized on
+    x86, two scalar products on aarch64, per lane on cx.
+  - The header also called cx a "stub", but cx has run these verbs per lane since 6.4.32.
+  - The guide called `f32v_fmadd` "fused (mulps + addps)". That is two roundings.
+  - bench_f32_gemm / bench_i8_gemm called their builtins x86-only Phase-5 stubs on aarch64.
+- **Rows:** `simd_flat_verbs_exact_n.tcyr`'s `iv_mul` w = 8 and `f32v_fmadd` lines, on every target.
+- Met while fixing [docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md](docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md).
+
+#### V-4 — `simd_has_avx2()` / `simd_has_fma()` check the OS ymm state and the max CPUID leaf (lane simd, commit 764bbc1a8)
+
+- **Fixed (no decision needed: a library defect; the Intel SDM's detection rule, vol. 1 §14.3 / §14.5.3 / §14.7.1).**
+  Before, the two probes read the CPU's feature bit alone: CPUID.7.0:EBX bit 5 for AVX2 and CPUID.1:ECX bit 12 for
+  FMA. That breaks in three places:
+  - Under Linux `noxsave`, or a hypervisor that masks XSAVE (`qemu-x86_64 -cpu max,-xsave`), they answered 1. The ymm
+    kernel they gate then died with SIGILL (exit 132). That covers every gated lib wrapper (`f64v4_fmadd` /
+    `f64v4_dot`, `f32v8_fma_ptr` / `f32v8_dot_ptr`, the value forms) and every caller that follows the guide.
+  - Under a capped maximum CPUID leaf (`-cpu Haswell,level=4,-avx2`), leaf 7 returned leaf 4's EBX, whose bit 5 belongs
+    to the cache-line size. `simd_has_avx2()` answered 1 on a CPU without AVX2.
+  - Under a maximum leaf of 0 (`-cpu max,level=0,vendor=GenuineIntel,-xsave`), leaf 1 returned leaf 0's ECX ("ntel"),
+    whose bit 12 is set. `simd_has_fma()` answered 1.
+  Now both answers require the SDM's OS check first, through the cached `_simd_os_ymm()`: CPUID.0:EAX ≥ 1, OSXSAVE
+  (CPUID.1:ECX bit 27), AVX (bit 28), and XCR0 bits 2:1 both set. `xgetbv` runs only once OSXSAVE reads 1, because it
+  #UDs otherwise. AVX2 also requires CPUID.0:EAX ≥ 7.
+- **How (`lib/simd.cyr`):**
+  - One asm probe, `_simd_cpuid_probe(out, leaf)`, runs CPUID at sub-leaf 0 and stores EAX / EBX / ECX.
+    `_simd_xcr0_probe(out)` runs `xor ecx, ecx; xgetbv` (0F 01 D0). Every byte was checked with llvm-mc. Both are
+    `#ifdef CYRIUS_ARCH_X86`, so off x86 every answer is 0.
+  - `_simd_cpuid(leaf, reg)` writes into the caller's stack buffer, not the old shared BSS scratch, so a racing thread
+    can only compute the same answer twice.
+  - The rules are pure fns over raw values, `_simd_ymm_rule(max_leaf, ecx1, xcr0)` and
+    `_simd_avx2_rule(os_ymm, max_leaf, ebx7)`, so the test drives every bit. No qemu-user CPU model separates XCR0 or
+    the AVX bit from OSXSAVE.
+  - `simd_has_avx2()` is os_ymm, max leaf ≥ 7 and bit 5. `simd_has_fma()` is os_ymm and CPUID.1:ECX bit 12. The caches
+    keep their 2 / 0 / 1 shape, so the six wrappers that read `_avx2_cache` / `_fma_cache` directly are unchanged.
+  - The guide's *Runtime capability gating (x86)* says what the probes check. This commit's text there said that a
+    capped CPUID leaf zeroes both answers, which is false for `simd_has_fma()` with the maximum leaf at 1 – 6 (FMA3 is
+    a leaf-1 bit); polish Q-11 (`242ca90f7`, below) states the exact rule.
+  - Beyond the filing's proposed fix (same root cause, same fns): leaf 1 is read only when the maximum leaf is ≥ 1. With
+    the maximum at 0, an Intel part returns leaf 0's ECX for leaf 1 ("ntel", 0x6C65746E, bit 27 set). That looks like
+    OSXSAVE, and `xgetbv` then #UDs where XSAVE is off. A mutant without the guard SIGILLs under
+    `qemu-x86_64 -cpu max,level=0,vendor=GenuineIntel,-xsave`.
+- **Measured:**
+  - The filed repro, verbatim (the stdlib includes prepended), with the 6.7.18 lib matches the filing's table exactly:
+    native 0, `max,-xsave` 132 (SIGILL), `Haswell,level=4,-avx2` 1 (MISMATCH), `Nehalem` 0. With this tree every run
+    exits 0, including `Haswell,-xsave`, `max,level=0,vendor=GenuineIntel,-xsave` and `max`.
+  - Answers (avx2 / fma), 6.7.18's lib → this tree:
+
+    | Run | 6.7.18 | 6.7.19 |
+    |---|---|---|
+    | `max,-xsave` | 1 / 1 | 0 / 0 |
+    | `Haswell,-xsave` | 1 / 1 | 0 / 0 |
+    | `Haswell,level=4,-avx2` | 1 / 1 | 0 / 1 (FMA is a leaf-1 bit, and the ymm state is there) |
+    | `max,level=0,vendor=GenuineIntel,-xsave` | 0 / 1 | 0 / 0 |
+    | `Nehalem` | 0 / 0 | 0 / 0 |
+    | `max`, and native on the AVX2 dev box | 1 / 1 | 1 / 1 |
+
+  - The other 37 `.tcyr` files that include `lib/simd.cyr`, under qemu-x86_64. With the 6.7.18 lib, `max,-xsave`
+    passes 31 of 37 (six SIGILL) and `Haswell,level=4,-avx2` passes 35 of 37. With this tree 38 / 38 (the new file
+    included) under both, and 38 / 38 native.
+  - Real hardware (cross-built and run by hand):
+    - ach (i7-7820HQ, Mach-O x86_64): 43 / 43, answers 1 / 1. `xgetbv` ran on real Intel under macOS.
+    - cass (Celeron J4125, PE): 24 / 24, answers 0 / 0. That CPU has no AVX at all (CPUID read max leaf 24, OSXSAVE 1,
+      AVX 0, XCR0 0x1B), so `xgetbv` also ran on real hardware under Windows.
+    - pi (aarch64) and ecb (arm64 Mach-O): 26 / 26, 0 / 0.
+  - The public API surface is unchanged: `cyrius_api_surface --snapshot` reports 5,932 public fns, matching exactly.
+- **What changes for code that compiles today:** on x86, `simd_has_avx2()` answers 0 where the OS does not save the
+  ymm state or the maximum basic CPUID leaf is below 7. `simd_has_fma()` answers 0 where the OS does not save the ymm
+  state or the maximum leaf is 0. A caller that gates on them takes its SSE path there instead of dying with SIGILL.
+  Where the OS enables AVX nothing changes; off x86 both stay 0. The private probes `_avx2_cpuid_probe` /
+  `_fma_cpuid_probe` and their BSS buffers `_avx2_probe_buf` / `_fma_probe_buf` are gone.
+- **Gate:**
+  - `tests/tcyr/crossos/simd_has_avx2_consistent.tcyr` (new; 43 rows on an AVX2 + FMA x86, 24 – 27 elsewhere):
+    - Both answers equal an SDM check written apart from `lib/simd.cyr` (one asm probe per register). Cached answers
+      repeat. An answer of 1 implies the OS ymm state. Both are 0 off x86.
+    - 13 rule rows, each check alone: no leaf 1; no OSXSAVE; no AVX; XCR0 without bit 1, without bit 2, or x87 only;
+      EBX bit 5 clear; no ymm state; max leaf 4 with leaf 4's line size 63 in EBX; max leaf 6.
+    - When avx2 = 1, the `f64v256_*` and `f32v8_*` kernels at n = 11 and 8 match the SSE `f64v_*` / `f32v_*`. When
+      fma = 1, `f32v8_fma` matches `f32v_fmadd`. The dispatching wrappers always run and match.
+  - `tests/gates/platform/simd_avx2_os_check.sh` (new; registered in check.sh after
+    `simd_valueform_no_avx_transition.sh`; honours `$CYCC`; `ulimit -c 0`; a named SKIP, exit 77, off x86_64 Linux or
+    without qemu-x86_64; clean under `bash -eo pipefail`). 21 rows, 0.4 s:
+    - R: the filed repro, embedded verbatim and diffed against the repro file, natively and under six qemu models.
+    - T: the tcyr natively and under the same models.
+    - A: the tcyr's printed answers per model.
+    - N: the native answers against `/proc/cpuinfo`'s avx2 / fma flags, an oracle independent of both probes.
+  - Mutations (each a copy of `lib/` with one change; the ledger is in the gate's header), all RED: the 6.7.18
+    `lib/simd.cyr`; no max ≥ 1 guard; the rule without max < 1; the AVX2 rule without max < 7; `xgetbv` without the
+    OSXSAVE test; the rule without its OSXSAVE / AVX / XCR0 line; the AVX2 rule without os_ymm; `simd_has_fma` without
+    `_simd_os_ymm`.
+- Closes [docs/development/issues/archived/2026-11-19-simd-has-avx2-skips-the-os-check.md](docs/development/issues/archived/2026-11-19-simd-has-avx2-skips-the-os-check.md)
+  (reported by dhvani 2.3.3's P(-1) audit).
+
+#### V-1r — the aarch64 iv emitter takes its lanes from a width table, not `16 / w` (lane simd, review fix, commit f5a2be851)
+
+- **The review's first must-fix: a crash V-1 introduced; it never shipped.** 6.7.18's aarch64 iv emitter divides by
+  nothing. V-1 made aarch64 `EMIT_IVEC_BINOP` compute `var lanes = 16 / w;`. The emitter still runs after the parser
+  reports an error, so two shapes crashed every aarch64 compiler fork with SIGFPE (rc 136) instead of exit 1 with the
+  error: a malformed `iv_add` / `iv_sub` / `iv_mul` whose width was never parsed (`var y = iv_add(p, p;`, w = 0), and a
+  refused width of 0. A refused w ≥ 17 gave 0 lanes and divided a literal count by them in `_simd_tail`.
+  The lanes now come from a table, like x86's step table: 16 / 8 / 4 / 2, and 16 for anything else. The aarch64
+  compilers exit 1 with the one error, as x86 does.
+- **Gate:** `tests/gates/diagnostics/builtin_call_malformed_keeps_block.sh` W, seven refused-width rows: w = 0, 32, 17
+  and 3; literal and run-time counts; the review's `iv_add(p, p, p, 4, 0);`. They run on the x86, aarch64, cx and PE
+  legs: 28 row-legs, floor 28, each rc 1 with the one "iv width must be 1/2/4/8" error, the next fn's own error, and no
+  binary.
+  - Mutation: with V-1's `16 / w` the gate is RED 26 (12 X aarch64 iv rows, V `v_ivadd` aarch64, and every W row on
+    aarch64 but `w_add3`).
+  - Fixed: PASS, 1,232 + 64 + 28 row-legs, under `sh` and `bash -eo pipefail`.
+- **Measured:**
+  - The 58 SIMD-using `.tcyr` compile byte-identical with V-1's aarch64 compiler and the fixed one.
+  - On real hardware, the aarch64-native fork on pi and the Mach-O arm64 fork on ecb exit 1 with the one error on
+    w = 0, w = 32 and `iv_add(p, p;`; so does qemu-aarch64.
+  - x86 `build/cycc` is unchanged (the aarch64 emitter is not in `main.cyr`). Seed-derive OK.
+- Part of [docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md](docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md).
+
+#### V-1r2 — the stdlib reference and guide stop calling the flat-array verbs identical on every target (lane simd, review fix, commit 30f7fd22c)
+
+- **The review's second must-fix, docs only.** V-1 rewrote `docs/stdlib-reference.md`'s flat-array paragraph but kept
+  "the portable form that runs identically on every backend". `n` is exact everywhere, but the values are not
+  identical. The reference now says every verb runs on every backend with `n` exact, and names the value divergences:
+  - `f64v_fmadd` / `f64v_dot` / `f64v_axpy` are fused (`fmla`, one rounding) on aarch64, where `f64v256_fmadd` /
+    `f64v256_dot` delegate to them. On x86 and cx they round twice (`mulpd` + `addpd`, `vmulpd` + `vaddpd`).
+  - `f32v8_fma` is the reverse: fused (`vfmadd231ps`) on x86, `fmul` + `fadd` on aarch64 and cx
+    ([2026-11-15-no-scalar-fma.md](docs/development/issues/2026-11-15-no-scalar-fma.md)).
+  - A float dot sums in its target's order: lane accumulators reduced at the end on x86 and aarch64, one running sum on
+    cx. So its last bits can differ.
+- **The guide:** *Packed-op builtins* carries the same paragraph. Its *Portability* bullet no longer says NEON rounds
+  bit-identically to x86 for every kernel: the f32 kernels use `fmul` + `fadd` (rounding as x86 SSE does), and the
+  `f64v` fmadd / dot / axpy kernels use `fmla`. `guide_examples_compile` PASS.
+- **`iv_dp8` is exact on every target in this release.** The commit also wrote x86 `iv_dp8`'s saturating pair sums (a
+  pre-existing defect of its pmaddubsw kernel) into both docs as shipped behaviour: the stdlib reference's
+  integer-vectors parenthetical and a divergence bullet, and the guide's *Packed-op builtins* code comment and
+  paragraph and its *Portability* bullet; both docs called the value an open decision. dp8 X-1 (below; a5) replaces
+  the x86 kernel and removes every one of them. At the release head both docs say `iv_dp8` is exact on every target,
+  the i32 sum wrapping past ±2^31.
+- Part of [docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md](docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md).
+
+#### simd lane — the lane gate
+
+- **Fixpoint (head `30f7fd22c`):** cycc(src) == the lane's `build/cycc` (cmp), **2,925,736 B**; at the slot open it was
+  2,929,832 B (6.7.18's). Not committed in the lane: the integration rebuilt it at the merged tree with
+  `build/cycc-native-aarch64` (`639deaace`).
+- **Seed-derive:** `sh scripts/seed-derive-cycc.sh` OK after each `src/` commit (V-1, V-2, V-1r) and again at the end:
+  "build/cycc is machine-derivable from the 29024-byte seed". V-4 has no `src/` change.
+- **check.sh:** not run on the lane (the wave rule: the integration runs the one full suite on the merged tree). Gates
+  run alone, each under `sh` and `bash -eo pipefail`: 72 gates, 144 runs. They were the six the lane edited or whose fns
+  it changed:
+  - `decode_len_coverage`
+  - `f64v4_ymm_disasm`
+  - `simd_f32v8_disasm`
+  - `simd_valueform_no_avx_transition`
+  - `builtin_call_malformed_keeps_block`
+  - `simd_avx2_os_check`
+
+  plus:
+  - every gate naming a changed file (`aarch64/emit.cyr`, `expr/intrin.cyr`, `x86/decode.cyr`, `lib/simd.cyr`) or an
+    `iv_*` verb
+  - every `codegen/*simd*` and ir-opt gate
+  - `tcyr_corpus_cross_compiles`, `tcyr_epilogue_shape`, `corpus_walk_rules`
+  - `cx_crossos_rows_run`, `cx_backend_parity`
+  - `check_gate_census`, `removed_symbol_census`
+  - `guide_examples_compile`, `stdlib_modules_self_sufficient`, `gates_read_only_the_tree`,
+    `tracked_sources_canonically_formatted`
+
+  The two `# check: serial` gates ran alone: `simd_valueform_no_avx_transition` PASS in both modes, and `ir3_dce_corpus`
+  PASS in both modes (711 `.tcyr`).
+  - Under `sh`: 72 / 72 PASS. `syscall_xlat_generated` first failed only because the worktree had no `build/cyrius`
+    (check.sh stages one). Built locally and not committed, it PASS under both shells.
+  - Under `bash -eo pipefail`: 67 / 72 PASS. Five stop at their first deliberately non-zero probe (`"$D/a.bin"; rc=$?`):
+    `aggregate_copy_assign_slots`, `decode_len_coverage`, `simd_param_inline`, `simd_param_inline_reach` and
+    `exit_group_wrapper`. They give the same rc at the lane base `9bbe2b32f`, and all five PASS under `sh`, which
+    check.sh uses. At the release head all five reach their PASS verdict under `bash -eo pipefail` (re-run there):
+    `aggregate_copy_assign_slots`, `decode_len_coverage`, `simd_param_inline_reach` and `exit_group_wrapper` by the
+    net lane's N-14r (`ec5dc84c3`; aggregate_copy_assign_slots's text restored by tidy T-8 after the net merge, and
+    also fixed in refold `65f8a0f91`); `simd_param_inline` by dp8 X-9 (`57f87903e`, below; also fixed in tidy T-8).
+  - The integration's check.sh found `dead_code_floor` red, in part from V-1: `_simd_tail` (in `expr/intrin.cyr`,
+    which the cx compiler also includes) is unreachable on cx, which has no packed loop.
+    `tests/fixtures/dead_code_floor.txt` records it (`276485a59`).
+- **Per-file exit-code loop:** every `.tcyr` the lane added, compiled by the lane's compilers. Every run exits 0:
+
+  | File | x86_64 | qemu-aarch64 | cxvm | wine PE | pi | ecb | ach | cass |
+  |---|---|---|---|---|---|---|---|---|
+  | `decode_len_opcode_maps` | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 16 |
+  | `simd_flat_verbs_exact_n` | 52 | 52 | 52 | 52 | 52 | 52 | 52 | 34 |
+  | `simd_has_avx2_consistent` | 43 | 26 | 26 | 43 | 26 | 26 | 43 | 24 |
+
+  ach is Mach-O x86_64 and answers 1 / 1. cass is PE with no AVX2, so its 256-bit rows skip by name. The scratch dirs on
+  pi, ecb, ach and cass were removed.
+- **Hardware:** `CYRIUS_CROSS_OS_FULL=0 sh scripts/cross-os-selfhost.sh <host> crossos` gave `SELFHOST_OK` +
+  `LIBTEST_OK` as follows:
+  - On V-1's tree, and again after V-2 and V-3: pi, ecb, ach and cass, 392 / 392 crossos files of the 710-file corpus.
+    Under V-2's decoder, ach and cass self-host x86 (Mach-O and PE).
+  - After V-4: ach and cass, 393 / 393 of 711, with the new file included. That run was on the committed tree minus a
+    later comment-only edit to `lib/simd.cyr`.
+
+### The allocators — growable arenas, fork, the poison sweep, scoped allocators (D7) (the alloc lane)
+
+Branch `l6719-alloc` (cut from `9bbe2b32f`), 15 commits in four units (A1 – A4), one review round: five must-fix, each
+its own commit (A-7r, A-7r2, A-4r, A-1r, A-4r2), and two defects met while running the lane gate (A-9, A-10) (head
+`11039b5c3`, merged into `l6719-integ` with every sha intact by `65f8a0656`). The lane closes five issues. One decision:
+D7 (the user, 2026-12-11) — `alloc_push` is refused once the program has started a thread. `lib/alloc.cyr` is compiler
+source (every `src/main*.cyr` includes it): each bite that edits it was followed by a cycc fixpoint (build/cycc → c1 →
+c2 == c3) and `scripts/seed-derive-cycc.sh` OK. cycc 2,929,832 → **2,930,120 B** (+288 B, all of it A-7); the
+unreachable-fn note 51 → 58 (seven new lib fns cycc never calls; `dead_code_floor.sh` counts `src/` only and passes).
+No heap or brk layout moved. The API snapshot 5,932 → 5,940 public fns (+5 at A-3, +3 at A-7).
+
+#### A-1 — a GROW arena re-uses the first chunk with room and appends geometric chunks (lane alloc, commit f2f0baada)
+
+- **Fixed (no decision needed: what `arena_reset`'s own comment promised — "a request loop converges on its high-water
+  mark and then allocates nothing at all" — and both filings' proposed fix).** `_arena_grow` (lib/alloc.cyr) looked at
+  the NEXT chunk only. When that one was too small, it linked a fresh chunk sized to exactly the request after the full
+  chunk and kept both. So a request a little larger than any before it added a chunk for the life of the process
+  (`alloc` never frees), and a client could drive that on any server that rewinds a request arena.
+- **Now** a full chunk moves to the FIRST chunk ahead with room for the request; a smaller one is skipped for that
+  cycle only. When none has room, a chunk is APPENDED at the tail, sized by the new `_arena_chunk_want(cs, need)`:
+  - the chunk size, clamped to at least 16 (so `arena_new_growable(0)` cannot double for ever), doubled until it holds
+    the request;
+  - sized to the request instead where a doubling would pass ALLOC_MAX (the test is `want > ALLOC_MAX - want`, which
+    cannot overflow);
+  - a doubled chunk `alloc()` refuses is retried once at exactly the request.
+  The new `_arena_use_chunk(a, ch)` makes a chunk current (`arena_reset` uses it too). `arena_alloc`'s re-check of the
+  bound stays.
+- **Measured, the filed repros on Linux x86_64** (bytes kept / held):
+
+  | repro | 6.7.18 | 6.7.19 |
+  |---|---|---|
+  | the ramp: 200 rounds of 60000 B then 70000 + 512 i B, on a 65536 arena | 24,121,984 | 262,160 (bote's own number) |
+  | the same 200 rounds at one size | 0 | 0 |
+  | the rising need: 200 cycles of 900000 + 16 k | 180,383,936 | 1,114,112 |
+  | the same need, 200 cycles | 965,536 | 1,114,112 |
+
+  The chain is bounded by the largest request, not the request count: a ramp of sizes adds one chunk per power of two.
+  The rising-need repro needs `cyrius build`'s [deps] stdlib prepend (it calls `sys_exit_group`).
+- **What changes for code that compiles today:** an oversized request's chunk is `initial × 2^k`, up to about twice
+  the request, not exactly the request, so `arena_capacity_total` and `arena_remaining` read more after one (a 900000 B
+  request on a 65536 arena: 965,536 → 1,114,112 total). Allocator accounting only; every allocation still succeeds.
+- **Rows:** `tests/tcyr/crossos/arena_growable.tcyr`, 18 → 42 rows (the 42-row file reads 32 passed, 10 failed, exit 10,
+  on the 6.7.18 lib on x86_64, qemu-aarch64, wine, pi, ecb, ach and cass; on cxvm it dies "alloc: cx heap exhausted at
+  7121472 B"):
+  - the filed ramp: kept < 300,000, exactly 262,160, and one size keeps 0;
+  - the filed rising need: same and rising each ≤ 2 × max + initial, and rising == same;
+  - a sawtooth (1000 rounds, 16 KiB arena): adds ≤ 96 KiB (measured: exactly 98,304);
+  - a first-fit skip: chain [1024][1024][4096]; a 3000 B request takes the 4096 chunk and adds nothing;
+  - a random mix (a fixed LCG; 6 requests of 1..50000 B a round, 2000 rounds, 16 KiB arena): held ≤ 16 KiB + 6 ×
+    (16 + 32 + 64) KiB = 704,512 (measured 557,056), and the next 2000 rounds add 0;
+  - `arena_new_growable(0)` serves 100 B in a 128 B chunk; a request past 2^62 is refused and adds no chunk;
+  - under a lowered ALLOC_MAX, a doubling past the cap is sized to the request, and a doubled chunk `alloc()` refuses
+    (its header goes past the cap) is retried at the request.
+- **Mutations (each RED):** no 16 floor: hangs (timeout); no retry: 2 FAIL; no ALLOC_MAX test: the 2^62 row hangs; a
+  next-chunk-only walk: 6 FAIL; an exact-size append: 9 FAIL.
+- **The brief's "< 1 MB for six random allocations up to 200 KB" row is not this design's bound,** so the row asserts
+  the design's: at most about one chunk per request per size class. In a uniform 1..200000 mix a round with all six
+  requests over 128 KiB happens, and it needs six 256 KiB chunks (no two such requests fit in one). Measured at 200 KB
+  with a 64 KiB grain over 12 seeds: 1.64 – 2.56 MB, constant from round 2,000 to 20,000 and always under the 64K + 6 ×
+  448K bound; 6.7.18 held 11.25 MB at 2,000 rounds and was still growing. The filing's 786,480 B (bote's own arena)
+  comes from a size distribution the lane did not open (the consumer rule). The row uses 50 KB and a 16 KiB grain so
+  cx's ~7 MiB guest heap holds the file.
+- **Hardware:** the file (48 rows with A-2's) passes on x86_64, qemu-aarch64, cxvm (cx) and wine (PE), and on pi
+  (aarch64 ELF), ecb (Mach-O arm64, ad-hoc signed), ach (Mach-O x86_64) and cass (PE, in `C:\cyrius-tests`); 48 / 48
+  under `CYRIUS_POISON=1` on x86_64 (on cx under the flag the volume rows exhausted the guest heap — A-1r); the agnos
+  build compiles (rc 0, not runnable without an agnos kernel).
+- cycc's bytes change and its size does not (2,929,832 B, 51 unreachable fns); seed-derive OK. Gates: every
+  `tests/gates/memory/*.sh` (26), the six `cybs_*` gates, `dce_seed_pass_linear`, `removed_symbol_census`,
+  `guide_examples_compile`, the api-surface snapshot (5,932); all 33 `.tcyr` that use arenas or allocators pass. Docs:
+  the guide's GROW paragraph (first fit + geometric append, and that this costs accounting only) and the
+  stdlib-reference `arena_new_growable` row.
+- Closes, with A-1r and A-4r2 beside it,
+  [docs/development/issues/archived/2026-11-02-bote-growable-arena-keeps-a-chunk-per-larger-request.md](docs/development/issues/archived/2026-11-02-bote-growable-arena-keeps-a-chunk-per-larger-request.md)
+  and
+  [docs/development/issues/archived/2026-11-05-arena-grow-keeps-a-chunk-per-larger-allocation.md](docs/development/issues/archived/2026-11-05-arena-grow-keeps-a-chunk-per-larger-allocation.md).
+
+#### A-2 — `arena_new` refuses a negative capacity (lane alloc, commit 235d2bb5a)
+
+- **Fixed (met while sizing A-1's 16-byte floor; repaired faster than its issue could be written, with its own commit
+  and rows).** `arena_new(capacity)` took its chunk as `alloc(capacity + 16)`. For a negative capacity that is shorter
+  than the 16-byte chunk header, so `arena_new(-8)` stored its cap word into the NEXT heap block. Once that block's
+  owner wrote there, `arena_reset` set the arena's end from the owner's data (probe: the owner wrote 999999,
+  `arena_remaining` read 999999) and `arena_alloc` served memory over other allocations.
+- **Now** `arena_new` returns 0 for a capacity < 0. The check sits before the `CYRIUS_POISON` delegation, so
+  `_poison_arena_new`, `arena_new_growable` and `arena_allocator` refuse it too. `arena_new(0)` is unchanged: a valid
+  arena that serves nothing.
+- **What changes for code that compiles today:** a negative capacity (an overflowed `n * per + k`) gives 0, the
+  constructor's documented failure value, instead of an arena that writes into another block.
+- **Rows:** `arena_growable.tcyr` +6: `arena_new(-8)`, `arena_new(-1)`, `arena_new_growable(-8)` and
+  `arena_allocator(-8)` each return 0; `arena_new(0)` is still an arena and serves nothing. With the check removed: 4
+  FAIL. Passes in poison mode and on x86_64, qemu, cxvm, wine, pi, ecb, ach and cass (A-1's 48-row runs). Seed-derive
+  OK. Docs: the guide's arena section, the stdlib-reference `arena_new` row.
+- Met in passing at
+  [docs/development/issues/archived/2026-11-02-bote-growable-arena-keeps-a-chunk-per-larger-request.md](docs/development/issues/archived/2026-11-02-bote-growable-arena-keeps-a-chunk-per-larger-request.md).
+
+#### A-3 — `fork_safe()`: every allocator lock held across a fork (lane alloc, commit 3c415af53)
+
+- **Fixed (no decision needed: an additive API, the filing's proposed fix).** fork copies only the calling thread.
+  Once `_threads_active` is set, `alloc` and `fl_alloc` take spinlocks, and a lock another thread held at the moment of
+  the fork stayed held in the child, where no thread would release it: the child's first allocation spun for ever. The
+  only way to fork safely from a threaded program was to call the allocators' underscore-prefixed lock fns by name.
+- **New in lib/freelist.cyr** (a "Fork" section after `fl_init`):
+  - `fork_safe()` = `fl_fork_prepare(); sys_fork(); fl_fork_release();`. It returns what `sys_fork` returns: the pid in
+    the parent, 0 in the child, negative on failure, -1 on Windows (with the locks released). Without threads it is a
+    plain `sys_fork`.
+  - `fl_fork_prepare()` takes EVERY allocator lock — `_fl_lock`, then the poison core's `_poison_lock`, then
+    `_alloc_lock`; no path nests any two of them, so no order can deadlock against an allocation — and
+    `fl_fork_release()` releases them in reverse, in the parent and in the child alike (in the child the forking thread
+    is the only thread, so it may release what it took).
+- **New in lib/alloc.cyr:** `alloc_fork_prepare()` / `alloc_fork_release()` take and release `_alloc_lock` (and
+  `_poison_lock` first under `#ifdef CYRIUS_POISON`, where `alloc()` arms its blocks under it), for a threaded program
+  without lib/freelist.cyr that forks by hand. Both pairs are no-ops while `_threads_active` is 0.
+- **One pair, never both.** The triage plan had `fl_fork_prepare` take only the freelist and poison locks; calling both
+  pairs would then take `_poison_lock` twice under `CYRIUS_POISON`, and the spinlock is not recursive. Freelist's pair
+  is the superset instead, and both comments and the reference say "call one pair, never both".
+- **Scope:** the filing's "further locks" — arm64 macOS's thread-local registry (`_tls_reg`) is lock-free (CAS claims;
+  there is no lock to hold), and `chan` locks are the program's own objects; neither is an allocator lock. The stdlib's
+  own fork children (`process.cyr`'s `_exec3`) build their argv on the stack and never allocate.
+- **Measured.** "Before" is `fork_safe` mutated to a plain `sys_fork()` — 6.7.18's only option. The storm is the
+  reporter's shape: a thread takes and drops the lock (take, spin 300, drop, spin 300) while main forks 24 children that
+  allocate and answer within 3 s; the numbers are children answering of 24, `alloc` / `fl_alloc`:
+
+  | target | before (plain `sys_fork`) | after |
+  |---|---|---|
+  | linux-x86_64 | 10 FAIL; storm 6 – 18 / 9 – 17 across runs; the pinned rows 124 (hung) | 33 / 33 × 3; 35 / 35 under `CYRIUS_POISON` |
+  | qemu-aarch64 | (not run) | 33 / 33; 35 / 35 poison |
+  | pi (aarch64) | 10 FAIL; 16 / 9 | 33 / 33 × 4 |
+  | ecb (macOS arm64, ad-hoc signed) | 10 FAIL; 10 / 12 | 33 / 33 × 9 |
+  | ach (macOS x86_64) | 10 FAIL; 15 / 12 | 33 / 33 × 4 |
+  | cass (PE, `C:\cyrius-tests`) · wine | — | 10 / 10 |
+  | cxvm | — | 6 / 6 |
+  | agnos | — | compiles, rc 0 (not runnable) |
+
+- **Rows:** `tests/tcyr/crossos/fork_allocator_locks.tcyr` (new; 33 rows, 35 under `CYRIUS_POISON`). It sits in
+  `crossos/`, not the brief's `platform/`: a new syscall wrapper needs a crossos companion, and `fork_safe` wraps
+  `sys_fork`.
+  - single-threaded: `_threads_active` is 0, `fork_safe` forks, the child `fl_alloc`s and `alloc`s and exits 7, and
+    every lock is free afterwards (on cx the child checks `alloc()` only: `fl_alloc` answers 0 there by design, and the
+    row asserts that premise);
+  - with a thread started: on PE `fork_safe() == -1`, every lock is free after it, and `alloc` / `fl_alloc` still
+    serve; on agnos / cx the `THREADS_CONCURRENT == 0` premise;
+  - pinned (Linux, macOS, aarch64): a holder thread takes one lock, keeps it 100 ms and sets `_fal_released` INSIDE its
+    critical section; main forks once the holder has the lock; each case asserts the child answers 7 (124 = hung,
+    killed at a 3 s deadline) and that the fork WAITED (`_fal_released` read 1) — `fork_safe` × {alloc, fl, poison},
+    the alloc pair × alloc, the fl pair × {fl, alloc, poison}, and under `CYRIUS_POISON` the alloc pair × poison;
+  - the reporter's shape for the `alloc()` lock and the freelist lock: 24 forks, 24 exit-7, 24 pipe bytes, all reaped
+    under ONE 3 s deadline, and ≥ 24 holder cycles while main forked. Main waits for one more hold cycle after each fork
+    (1 s bound): without it ecb's unfair spinlock starved the holder in some runs (0 contended cycles), and the
+    anti-vacuous row read red there.
+- **Mutations (each RED):** prepare takes nothing, release kept: 6 FAIL (the "waited" rows); `fork_safe` = plain
+  `sys_fork`: 10 FAIL; `fl_fork_prepare` drops the alloc / poison / fl lock: 2 FAIL each; `alloc_fork_prepare` drops its
+  lock: 1 FAIL; release only in the parent: 7 FAIL; under poison, `alloc_fork_prepare` drops the poison lock: 1 FAIL.
+- cycc 2,929,832 B (bytes differ), 51 → 53 unreachable fns (the two new alloc.cyr fns); seed-derive OK. 44 gates rc 0
+  (every `tests/gates/memory/*.sh`, `freelist_thread_safe` 11 sites gated; `syscall_wrapper_pass`,
+  `macos_arm64_libsystem_fork`, `cbt_fork_sites_have_pe_arm` with its wine axis; `tcyr_epilogue_shape`, the api-surface,
+  `cybs_*`, `dce_seed_pass_linear` and `dead_code_floor` gates); 102 related `.tcyr` by exit code, all 0. Docs: the
+  stdlib-reference rows (`alloc_fork_prepare` / `_release`, `fork_safe`, `fl_fork_prepare` / `_release`) and a ⚠ note
+  under thread.cyr's capabilities ("fork from a threaded program with `fork_safe()`"); the guide's include list names
+  `fork_safe`; the API snapshot +5 (5,937).
+- Closes
+  [docs/development/issues/archived/2026-11-02-bote-fork-needs-the-allocator-locks.md](docs/development/issues/archived/2026-11-02-bote-fork-needs-the-allocator-locks.md).
+
+#### A-4 — `poison_sweep()` stops at each list's count, and `fl_alloc` refuses a live block (lane alloc, commit a6300b344)
+
+- **Fixed (no decision needed: the filing's proposed fix, items 1 and 2; `_poison_fl_listed`'s own comment already
+  called its walk "Bounded by _poison_fl_n, like the sweep it mirrors").** `poison_sweep()`'s two walks were
+  `while (b != 0)`, and nothing refused a second link, so a block linked into a live list twice made a cycle the sweep
+  never left. Two ways, both filed: a plain block freed twice links to itself on its class list, and two poisoned
+  `fl_alloc` of that class then both return it, the second linking it after itself on the fl live list; and without the
+  compile flag `poison_alloc`, `alloc_reset()`, `poison_alloc` publishes one block twice on the bump list. The
+  automatic sweep at the 1,024th poisoned allocation hung inside that allocation, holding `_poison_lock` once threads
+  exist.
+- **Now:**
+  - `poison_sweep()` stops each walk once `seen` reaches its list's count (`_poison_nlisted`, `_poison_fl_n`) with a
+    link still to follow, and reports it through the new `_poison_report_cycle`: `poison: sweep stopped after N
+    block(s): the <bump|fl> list does not end`. The line is counted in `poison_violations()`, exits 86 when trapping (as
+    `_poison_report` does), and adds 1 to the sweep's result for each list that does not end, so a
+    `poison_sweep() == 0` assertion sees it.
+  - `fl_alloc`'s poison-mode class-list pop refuses a popped block that is still live: the new `_fl_popped_live(blk)`
+    decodes the meta word at blk+32 as an fl block's (fill ≠ 0, kind 3, req ≤ capacity) and confirms by walking the
+    list with `_poison_fl_listed` — it never trusts the block's own links, which are user bytes on a plain block. The
+    new `_fl_refuse_live` counts it (`fl_poison_violations()` and `poison_violations()`), prints `poison: double free —
+    fl block <addr> (<req> bytes)` and pops again; the live block is left alone. (Reading blk+32 is safe: poison mode
+    classifies `size + 88`, so every block it pops is class ≥ 3.)
+  - A `poison_allocator_over` wrapper's reset (`_poison_va_reset`) bounds both of its walks: its own owner list, by a
+    new count in the wrapper state (16 → 24 B: `{ inner, owner head, owner count }`; 32 B after A-7r2), and the bump
+    list, by its count at entry. At a stop it reports `poison: reset stopped after N block(s): the <wrapper|bump> list
+    does not end`, cuts the bump list where the walk stopped and recounts it (`_poison_bump_count`) — the unlink loop
+    decrements the count once per visit, so a cycle drove it to 0 with the list still non-empty and every later sweep
+    stopped at once. The owner list needed its own bound because an inner allocator reset directly (not through the
+    wrapper) re-issues a block still on both lists.
+- **Measured:**
+
+  | target | before (the 6.7.18 lib) | after |
+  |---|---|---|
+  | linux-x86_64 | the three repros (default, `-D BUMP`, `-D AUTO`): exit 124 each (`timeout 5`); the new test 124 (hangs at its first sweep) | the repros exit 0 — default: the double free reported, `same block: 0`, sweep 0; BUMP: `sweep stopped after 2 block(s): the bump list does not end`, sweep 1; AUTO: the double free, `2000 more returned`; the test 59 / 59, 53 / 53 under `CYRIUS_POISON` |
+  | qemu-aarch64 | repros 124 each; the test 124 | repros exit 0; 59 / 59, 53 / 53 |
+  | wine (PE) | repros 124 each; the test 124 | repros exit 0; 47 / 47, 43 / 43 |
+  | pi · ecb (ad-hoc signed) · ach | — | repros exit 0; 59 / 59, 53 / 53 |
+  | cass (PE, `C:\cyrius-tests`, `.bat` errorlevel) | — | repros exit 0; 47 / 47, 43 / 43 |
+  | cxvm | — | the test 25 / 25, 21 / 21; the BUMP repro exits 0, the default and AUTO repros 1 (`fl_alloc` answers 0 on cx — no guest mapping — so both pointers are 0; cx is outside the filing's targets) |
+  | agnos | — | compiles in both modes (not runnable) |
+
+  The repros are built as the filing builds them (`#define BUMP` / `#define AUTO` prepended); they include everything
+  they call.
+- **Rows:** `tests/tcyr/crossos/poison_sweep_bounded.tcyr` (new; 59 rows, 53 under `CYRIUS_POISON`; PE 47 / 43, cx 25 /
+  21):
+  1. the filed bump shape — without the flag the block is listed twice, the sweep returns 1, the line is counted and
+     its text checked, the automatic sweep returns inside the allocation that reaches the next power of two, and
+     `poison_forget_all` clears it; under the flag the reset forgot the list (listed once, sweep 0);
+  2. the filed fl shape — a plain double free, `fl_poison_enable`, two `fl_alloc`: the second != the first, +1 in both
+     counters, the `double free … (100 bytes)` text, the live block's bytes untouched, each block listed once, the sweep
+     0, and a third `fl_alloc` another block; plus a poisoned block freed with the mode off (a kind-3 meta word, off the
+     list) handed out again, not called a double free;
+  3. an fl live-list cycle made as 6.7.18's second pop made it: the sweep returns 1 with the `fl list does not end`
+     line, the automatic sweep inside `fl_alloc` returns and reports, and with the list restored the sweep is clean;
+  4. a wrapper over a static-buffer inner allocator that is reset directly: both lists self-link (the premise), an
+     explicit sweep returns 1, the automatic sweep returns, `reset_via(wrapper)` returns naming both lists, after the
+     cut the count equals the list's length and the next sweep is 0, and the wrapper still serves.
+  Text rows run where stderr can be captured (Linux, macOS); PE, agnos and cx print a named SKIP and keep every counter
+  row; on cx the fl groups assert their premise (`fl_alloc == 0`) and skip.
+- **Mutations (both modes, each RED):** either sweep bound removed, the reset's wrapper-list or bump bound removed:
+  hang; `fl_alloc`'s live check removed: 17 / 18 FAIL; the cut + recount removed: 5 / 6 FAIL; the cycle not counted: 7 /
+  5 FAIL; no list-walk confirmation: 2 FAIL; the sweep's +1 dropped: 2 / 1 FAIL; the owner count never incremented: 3
+  FAIL.
+- No compiler source changed (lib/alloc.cyr and `src/` untouched; build/cycc is still A-3's fixpoint). Gates rc 0:
+  every `tests/gates/memory/*.sh`, `tcyr_epilogue_shape`, `tcyr_corpus_cross_compiles` (710 files), the api-surface
+  gates, `check_gate_census`, `fold_namespace_collisions`, `lazy_init_release_fence`, `pe_unrouted_warning_names_site`,
+  `cx_auto_call_main`. Docs: the guide's § Fuzzing with `--poison` ("A block linked twice", and the sweep's return
+  value); the stdlib-reference `fl_poison_enable`, `poison_sweep` and `poison_allocator_over` rows (reset an inner
+  allocator only through its wrapper).
+- The filing's optional item 3 is A-4r. Closes, with A-4r, A-4r2, A-5 and A-6 beside it,
+  [docs/development/issues/archived/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md](docs/development/issues/archived/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md).
+
+#### A-5 — under `CYRIUS_POISON`, `alloc_reset()` on cx and agnos forgets the poison lists (lane alloc, commit a8fd423c3)
+
+- **Fixed (met while writing A-4's rows; no decision needed: `poison_forget_all`'s documented contract, "with the
+  flag, alloc_reset does this itself").** The Linux, macOS and Windows resets called `poison_forget_all()` under the
+  flag; `lib/alloc_cx.cyr` and `lib/alloc_agnos.cyr` did not. Their `alloc()` is not armed, but `poison_alloc`'s blocks
+  live in its heap, so a block re-issued after the reset was published twice: a cycle in the bump list. Now both call
+  it under `#ifdef CYRIUS_POISON`.
+- **Measured on cxvm** (a probe: `poison_alloc`, `alloc_reset`, `poison_alloc`; exit = 10 for the same block + the
+  listed count): 12 before (listed twice), 11 after, as Linux gives.
+- **Row:** `poison_sweep_bounded.tcyr`'s flag arm now expects the forget on every target: cx under `CYRIUS_POISON`
+  21 / 21, RED (2 FAIL) with the cx line reverted; agnos compile-only. The agnos builds of `src/main.cyr` and
+  `src/main_cx.cyr` are byte-identical before and after (the line is under the flag).
+- Part of
+  [docs/development/issues/archived/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md](docs/development/issues/archived/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md).
+
+#### A-6 — two comments cyrlint flagged (lane alloc, commit ac96c96e5)
+
+- Comments only. lib/freelist.cyr's v6.5.29 note ("it deferred the more valuable half of the filing") points at
+  `CHANGELOG [6.5.29]`, which shipped it. lib/alloc_agnos.cyr's ALLOC_MAX comment said 256 MB / `0x10000000` above a
+  2 GiB value (stale since v6.4.51), and its "out of scope" (the Linux block an agnos build does not compile) read as a
+  deferral. cyrlint: 1 → 0 untracked deferrals in each file; the agnos compiler builds are unchanged. The row is cyrlint
+  on both files.
+- Met in the lint pass of
+  [docs/development/issues/archived/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md](docs/development/issues/archived/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md).
+
+#### A-7 — allocation scopes: `alloc_push` / `alloc_pop` / `alloc_scope_used` (D7) (lane alloc, commit c2d02d897)
+
+- **New (the filing's proposed fix; the thread rule is the user's decision).** `alloc` is a bump allocator with no
+  redirection, so a library that returns a fresh value per call (hisab's convention) allocated on the global heap no
+  matter what the caller wanted, and `alloc_reset()` — the only reclaim — also re-issued the caller's own live blocks.
+  `alloc_push(al)` now routes every `alloc()` to the Allocator `al` until the matching `alloc_pop()`: library code, and
+  every container growing through `default_alloc()`, draws from the scope, with no library change.
+  `alloc_scope_used()` reports what the innermost scope served since its push.
+- **The user's decision (D7, 2026-12-11):** `alloc_push` is refused (-1, nothing redirected) once the program has
+  started a thread, and a scope already open when the first thread starts stops routing — every thread, main included,
+  gets the global heap again (the scope is one process-wide word; a thread allocating into a scope another thread
+  resets would be a use-after-free). Single-threaded step loops are fully contained.
+- **The API:**
+  - `alloc_push(al)` → 0, or -1 when `al` is 0, 16 scopes are open, or a thread has started. Scopes nest 16 deep; each
+    push saves the scope it covers and that scope's byte count (`_alloc_scope_saved: i64[32]`, 256 B static).
+  - `alloc_pop()` → 0, or -1 with none open. Pop only a push that returned 0.
+  - `alloc_scope_used()` — bytes the innermost scope served since its push, each request rounded up to 8 as
+    `alloc_used()` counts; a nested scope's bytes are that scope's; 0 with none open.
+  - `alloc_reset()` is unchanged: it still means the global heap.
+- **How:** every backend's `alloc()` (lib/alloc.cyr's Linux arm, `alloc_windows`, `alloc_macos`, `alloc_agnos`,
+  `alloc_cx`), right after its size checks: `if (_alloc_scope != 0) { if (_threads_active == 0) { return
+  _alloc_scoped(size); } }`. `_alloc_scoped` saves the scope, clears it across `alloc_via(scope, size)` and restores
+  it, so the scope allocator's own `alloc()` calls (an arena's next chunk, `bump_allocator`, `test_allocator`) reach the
+  global heap instead of recursing. The state lives in the new peer `lib/alloc_scope.cyr`, which `alloc.cyr` and each
+  backend include (with `lib/atomic.cyr` for `_threads_active`), so a backend file read on its own names only declared
+  variables. (The triage plan put the variables in `alloc.cyr`'s shared section; there the four backends stopped
+  compiling alone and `bounds_mode_corpus.sh` axis L went RED, 89 modules alone under its floor of 90. With the peer:
+  94, green.)
+- **lib/poison.cyr, what a scope would otherwise break:** every block the poison core lists (a `poison_alloc` block, an
+  arena take, every block on the not-armed path — cx, agnos, the flag off) comes from the global heap through the new
+  `_alloc_unscoped`; only an arena's SPILL (alloc()'s own request) follows the scope, as a plain SPILL does. Before,
+  `poison_alloc` inside an arena scope was served by the arena and stayed listed, so the scope's reset re-issued a
+  listed block (plain build: sweep 1, 2 violations; under `CYRIUS_POISON` the arena's quarantine killed the user's
+  block and its `poison_free` exited 86 "double free"). `_poison_arena_new` reads the poison header before its block
+  only when the block did not come from a scope (a static-buffer scope whose preceding bytes were 0xFF read 8 low in
+  `alloc_used()`).
+- **Measured:** the filed step loop (1000 steps × 100 calls of a 24-byte vec add, hisab's convention) grew the global
+  heap by 2,400,000 B while its step arena received 0. With `alloc_push(step)` / `alloc_pop()` around the calls (the
+  reporter's program with `arena_new_growable(65536)` made `arena_allocator_growable(65536)`, the `alloc_reset` half
+  dropped — the scope replaces it): `global heap grew 0 bytes; the step arena received 2400 bytes` per step,
+  `world[0] is still 42`, exit 0, on x86_64, qemu-aarch64, cxvm, wine, pi, ecb, ach and cass. **The verbatim filed
+  repro** still prints `global heap grew 2400000 bytes; the step arena received 0 bytes` and exits 1, before and after,
+  on all eight: it calls no scope API (the filing's fix IS a new API), so no library change can make it pass as
+  written. Before this commit the scoped program and both row files did not compile (`undefined function
+  'alloc_push'`).
+- **Cost:** the unscoped path is one load and compare in every backend's `alloc()`. self_compile (min of 15,
+  interleaved, at load 7 – 9 of 16 cores with other lanes running): 1016 → 1015 ms (median 1082 → 1081; an earlier
+  min-of-10 pass, the commit's numbers: 1099 → 1098). `benches/bench_alloc.bcyr`: alloc/8B 12.2 – 13.6 → 12.5 – 13.2 ns,
+  alloc/64B 11.6 – 12.4 → 12.9 – 13.2 ns, alloc/burst_100x64 955 – 987 → 997 – 1033 ns (about +0.4 ns per alloc). cycc
+  2,929,832 → 2,930,120 B (+288), 53 → 58 unreachable fns (the five new lib fns cycc never calls); the other forks:
+  main_aarch64 2,741,928 → 2,742,216, main_aarch64_native 2,721,272 → 2,721,560, main_x86_macho 2,911,856 → 2,912,144,
+  main_win 2,916,488 → 2,920,872, main_cx 2,427,752 → 2,432,136. Seed-derive OK.
+- ⚠ **What a scope captures** (the guide's hazard list): everything `alloc()` returns inside a scope dies with that
+  allocator's reset — a container made before the push and grown inside it moves its buffer into the scope, and
+  library state built lazily on a first call inside a scope is the scope's (push `default_alloc()` around an allocation
+  that must outlive it). `alloc_used()` does not count scoped bytes; `alloc_scope_used()` does. `poison_alloc`'s blocks
+  always come from the global heap; push `poison_allocator_over(..)` to poison a scope.
+- **Rows:**
+  - `tests/tcyr/memory/alloc_scope.tcyr` (new, 88 rows; 116 / 117 plain / poison after A-7r and A-7r2): 1. the filed
+    step loop, the reporter's library fn verbatim, inside a scope (global growth 0 over 1000 × 100 calls; 2400 B in the
+    step arena and in `alloc_scope_used()` at every step; `world` stays 42; after the pop `alloc()` is global again);
+    2. nesting (each block in its scope; B's 24 / A's 64 bytes; a pop with none open is -1); 3. a GROW-arena scope (256
+    B arena, a 10000 B request: one chunk appended, 256 → 16384; the global heap paid exactly that chunk + header,
+    16400; no recursion); 4. bump / test_allocator scopes (no recursion; the test allocator's refusal is `alloc()`'s 0,
+    uncounted) and the `default_alloc()` escape; 5. 16 deep accepted, the 17th push -1, `alloc_push(0)` -1; 6.
+    containers (a Vec made inside is the scope's; one made before and grown inside keeps its header global and moves
+    its buffer — the hazard, pinned); 7. poison (a `poison_alloc` inside a scope is global; the scope's reset touches no
+    listed block; an `arena_new` in a static-buffer scope leaves `alloc_used()` alone; a scope pushed as
+    `poison_allocator_over(arena)` catches a one-byte overrun); 8. LAST, one-way: the thread rule (a push before any
+    thread routes; after `thread_create` + join the thread's `alloc()` was global, main's no longer routes, `alloc_push`
+    is -1 and redirects nothing, the pre-thread scope still pops; on cx `THREADS_CONCURRENT == 0`).
+  - `tests/tcyr/crossos/alloc_scope_backends.tcyr` (new, 22 rows): the step loop, nesting, GROW and bump scopes and the
+    thread rule on each target's own `alloc()` and thread backend (clone, bsdthread, CreateThread).
+  - On cx (and agnos) under `CYRIUS_POISON` the step loop is 200 steps (every poisoned block is fresh in a ~7 MiB guest
+    heap) and the `alloc_used` rows print a named SKIP (there `alloc()` is not instrumented).
+  - Results: x86_64, qemu-aarch64, wine, pi, ecb, ach and cass 88 / 88 and 22 / 22, plain and under the flag; cxvm 81 +
+    19 plain, 78 + 16 poison (3 named SKIPs each); agnos compiles in both modes.
+- **Mutations (`alloc_scope.tcyr`, each RED):** the Linux routing check removed: 30 FAIL; `_alloc_scoped` not clearing
+  the scope: SIGSEGV (the GROW scope recurses); routing with threads running: 2 FAIL (`thread_create`'s own block went
+  into the 4 KiB scope and the thread was refused); `alloc_push` accepted with threads: 2 FAIL; `_poison_block`'s
+  not-armed path through plain `alloc()`: 3 FAIL; under the flag, the armed path through plain `alloc()`: exit 86
+  "double free — seam block" + 1 FAIL; `_poison_arena_new` reading the header in a scope: 1 FAIL (`alloc_used` -8); the
+  stack bound 16 → 17: SIGSEGV after 4 FAIL; the saved byte count not restored at pop: 3 FAIL; `alloc_push(0)`
+  accepted: 2 FAIL.
+- **Gates (all rc 0):** every `tests/gates/memory/*.sh` (26), twice (`bounds_mode_corpus` axis L: 107 modules, 94
+  alone); `stdlib_modules_self_sufficient` (the peer classifies as an alloc peer), `tcyr_epilogue_shape` and
+  `tcyr_corpus_cross_compiles` (712 files), `crossos_runner_rejects_a_silent_binary`, `removed_symbol_census`,
+  `guide_examples_compile`, `fold_namespace_collisions`, `check_gate_census`, `cli_includes_all_used`,
+  `deps_lock_covers_every_file`, `lib_sync_relocks`, `cx_tcyr_runs`, `macho_fill_environ_bounded`, the api-surface and
+  `cybs_*` gates; codegen `dce_seed_pass_linear`, `dead_code_floor`, `dce_eliminates`, `cx_heap_guest_brk`,
+  `cx_backend_parity`, `cx_crossos_rows_run`; platform `macos_arm64_real_threads`, `darwin_syscall_literals_routed`,
+  `macho_route_parity`, `raw_syscall_literals_routed`, `syscall_wrapper_pass`, `agnos_peer_fake_kernel`;
+  `lazy_init_release_fence`. The whole `tests/tcyr` corpus on x86_64 by exit code: 712 / 712.
+- **Hardware:** `CYRIUS_CROSS_OS_FULL=0 sh scripts/cross-os-selfhost.sh <host> crossos` from this tree on ecb, ach, pi
+  and cass in parallel: `SELFHOST_OK` + `LIBTEST_OK`, 394 / 394 crossos `.tcyr` each (`alloc_scope_backends` among them,
+  compiled by each host's freshly self-hosted cycc; pi also self-hosted `src/main_aarch64_native.cyr`, n1 == n2).
+- Docs: the guide's Allocators & Arenas intro (four layers) and a new "Allocation scopes: `alloc_push` / `alloc_pop`
+  (6.7.19)" subsection (an example, the return values, D7's thread rule, the hazard list, `alloc_used` / poison
+  notes), its include list and poison seam paragraph; the stdlib-reference `alloc_push` / `alloc_pop` /
+  `alloc_scope_used` rows, a ⚠ hazard note, and `alloc_scope` in the platform sub-module list; the API snapshot +3
+  (5,940).
+- Closes, with A-7r, A-7r2 and A-8 beside it,
+  [docs/development/issues/archived/2026-11-09-no-scoped-allocator-for-alloc.md](docs/development/issues/archived/2026-11-09-no-scoped-allocator-for-alloc.md).
+
+#### A-8 — the Linux grain comment no longer reads as a deferral (lane alloc, commit 6235f6aa4)
+
+- Comment only. lib/alloc.cyr `_linux_grain`'s "0 = not yet chosen" (a state, not a postponed task) was the file's one
+  cyrlint untracked deferral, there since 6.6.8; it reads "0 = none chosen so far". cyrlint lib/alloc.cyr: 1 → 0. cycc
+  byte-identical, seed-derive OK.
+- Met in the lint pass of
+  [docs/development/issues/archived/2026-11-09-no-scoped-allocator-for-alloc.md](docs/development/issues/archived/2026-11-09-no-scoped-allocator-for-alloc.md).
+
+#### A-7r — under `CYRIUS_POISON`, an `arena_new` inside a scope keeps `alloc_used()` and `alloc_scope_used()` at their plain values (lane alloc, review fix, commit a6e6431e3)
+
+- The review's first must-fix. The poison arena header is larger than the plain 56 bytes (64 at this commit, 72 after
+  A-7r2), and `_poison_arena_new` hid the extra bytes only outside a scope (it reads them from the header's counted bit,
+  which a scope's block does not carry). Inside a scope whose allocator passes the request on to the global heap
+  (`default_alloc()` — the guide's escape — `bump_allocator()`, `test_allocator()`, a full SPILL arena), the header IS
+  an armed, counted `alloc()` block, so `alloc_used()` read 8 more per arena than the plain build (probe: 1080 against
+  1072 in a `default_alloc()` scope), and every scope's `alloc_scope_used()` read the same 8 high (144 for
+  `arena_new(64)` in a static-buffer scope, against 136).
+- Now a routed header hides its extra bytes when `alloc_used()` grew by exactly the header's size across the `alloc()`
+  call (a scope routes only while no thread exists, so nothing else moves it), and the scope's own count gives them back
+  in every scope. Still different under the flag (the guide's "Arenas under poison" bullet): the scope's own allocator
+  sees the larger request, so an arena scope's `arena_used` — and a `test_allocator`'s byte total — reads 16 more per
+  `arena_new` made inside it (8 at this commit); only a 56-byte poison header would remove that, and the header has no
+  free word.
+- Rows, `alloc_scope.tcyr` group 7: `arena_new(1000)` inside `default_alloc()`, `bump_allocator()`, `test_allocator()`
+  and arena scopes (`alloc_used()` += 56 + 1016, or 0 where an arena serves it; `alloc_scope_used()` == 56 + 1016), and
+  the static-buffer scope's count (136): 105 / 105 in both modes on x86_64, qemu-aarch64 and wine, 98 / 91 on cx (the
+  `alloc_used` rows skip there under the flag, by name). With the fix reverted: 8 RED under `CYRIUS_POISON`.
+- Part of
+  [docs/development/issues/archived/2026-11-09-no-scoped-allocator-for-alloc.md](docs/development/issues/archived/2026-11-09-no-scoped-allocator-for-alloc.md).
+
+#### A-7r2 — a poison arena header or wrapper state that outlives `alloc_reset()` drops its stale owner list (lane alloc, review fix, commit 1e7a43343)
+
+- The review's second must-fix. Scopes let an arena header (under `CYRIUS_POISON`) or a `poison_allocator_over`
+  wrapper state (in both builds) live outside the global heap — a static-buffer scope survives `alloc_reset()` — while
+  the blocks on its owner list came from the global heap and died there. Nothing dropped that list (before 6.7.19 every
+  header and wrapper state came from `alloc()` and died with its blocks), so:
+  - the next `arena_reset` filled a block `alloc()` had handed to a new owner, silently (probe: `x[0]` 42 →
+    -6510615555426900571, 0 violations, exit 1);
+  - the wrapper's reset wrote its FORGET bit into the new owner's bytes and reported a false `[header]` and `reset
+    stopped after 1 block(s): the wrapper list does not end` (both builds).
+- Now `poison_forget_all()` (which every backend's `alloc_reset()` calls under the flag, and which a program poisoning
+  without the flag calls after `alloc_reset()`) starts a new generation, `_poison_gen`. The poison arena header grows 64
+  → 72 B (a+64 = its owner list's generation; a+56 is still the owner-list head), and `alloc_used()` /
+  `alloc_scope_used()` hide 16 B now, not 8; the wrapper state grows 24 → 32 B (st+24 = the generation).
+  `_poison_arena_take` and `_poison_va_alloc` drop an older list before linking; `_poison_arena_quarantine` and
+  `_poison_va_reset` drop it instead of walking it (`_poison_owner_drop_stale`).
+- Probes: `p/arena_survive` (`CYRIUS_POISON`): `x[0]` 42 → fill, exit 1 → 42 kept, exit 0; `p/wrap_survive2` (both
+  builds): 1 word changed, `[header]` + "the wrapper list does not end" → 0 changed, 0 violations.
+- Rows, `alloc_scope.tcyr` group 7 (`_as_survive_rows`), both review shapes: the re-issued block keeps all 25 words
+  through two resets each of the arena and the wrapper, both still serve, the sweep is clean with 0 reports, and
+  (anti-vacuous) the re-issued block overlaps the old one: 116 / 116 plain, 117 / 117 under `CYRIUS_POISON` on x86_64,
+  qemu-aarch64 and wine, 109 / 103 on cx. With the generation check disabled: 3 RED plain, 5 RED under the flag.
+- lib/alloc.cyr's pointer comment names the 72-byte header (comment only: cycc byte-identical). Docs: the guide's
+  poison seam paragraph and "Arenas under poison" bullet, the stdlib-reference `poison_allocator_over` and
+  `poison_forget_all` rows.
+- Part of
+  [docs/development/issues/archived/2026-11-09-no-scoped-allocator-for-alloc.md](docs/development/issues/archived/2026-11-09-no-scoped-allocator-for-alloc.md).
+
+#### A-4r — a second `fl_free` of a poisoned block prints the double-free line (lane alloc, review fix, commit 925d4da52)
+
+- The review's third must-fix: the filing's item 3, which A-4 had neither shipped nor filed. The first poisoned free
+  fills the block's whole capacity (meta word and list links included) and pushes it, so a second `fl_free` found it off
+  the fl live list and printed `poison: redzone overwrite — fl block … (0 bytes): 8 byte(s) changed [header]`. It was
+  already counted and refused; only the line was wrong.
+- Now `_fl_free_poisoned` asks the new `_fl_quarantined(blk, fill)`: a class word that is a size class (0..8) and a
+  capacity that reads entirely as the fill below the user pointer is what the first free leaves, and the line is
+  `poison: double free — fl block <addr> (0 bytes)` (the request was filled over), as `poison_free` reports a bump
+  block. Still counted in `fl_poison_violations()` and `poison_violations()`, refused and never pushed; any other
+  unlisted block keeps the `[header]` line.
+- Rows, `poison_sweep_bounded.tcyr` group 2: +1 in each counter; the double-free text and no `[header]` (Linux, macOS;
+  skipped by name on PE / agnos / cx); the class list hands the block out once, and the next `fl_alloc` of the class is
+  another block with no live block refused. 66 / 66 plain, 60 / 60 under `CYRIUS_POISON` on x86_64 and qemu-aarch64; 52
+  / 48 on wine; cx 25 / 21 (the fl rows skipped as before). Reverted: 2 RED in each build.
+- Docs: the guide's "A block linked twice" bullet; the stdlib-reference `fl_poison_enable` row.
+- Part of
+  [docs/development/issues/archived/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md](docs/development/issues/archived/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md).
+
+#### A-1r — `arena_growable.tcyr` reaches its summary on cx under `CYRIUS_POISON` (lane alloc, review fix, commit a3f2ac802)
+
+- Test only. A-1's volume rows (the ramp, the rising need, the sawtooth, the random mix) take tens of MB of arena
+  requests, and on cx under the flag every accepted request is a fresh poisoned block of the ~7 MiB guest heap that is
+  never re-used: the file died `alloc: cx heap exhausted at 7091184 B …`, exit 1, before its summary (6.7.18's version
+  passed there, 18 / 18). There `alloc()` is also not instrumented, so the ramp's `alloc_used()` would count those
+  blocks. The four groups now print a named SKIP on cx under the flag (`_ag_volume_skipped`); the first-fit row moves to
+  `_arena_first_fit_rows`, so it still runs there with the edge rows.
+- 48 / 48 plain and under the flag on x86_64, qemu-aarch64 and wine, 48 / 48 plain on cx, 36 / 36 on cx under the flag.
+- Part of
+  [docs/development/issues/archived/2026-11-02-bote-growable-arena-keeps-a-chunk-per-larger-request.md](docs/development/issues/archived/2026-11-02-bote-growable-arena-keeps-a-chunk-per-larger-request.md).
+
+#### A-4r2 — two comments say what the code does (lane alloc, review fix, commit 9eae61dc0)
+
+- Comments only. `arena_growable.tcyr`'s sawtooth row called its largest request (42344) "three doublings of the
+  grain": it is two (16 KiB → 32 → 64 KiB), which is why the row's bound is 32 KiB + 64 KiB. lib/poison.cyr's
+  `poison_sweep` header said the automatic sweep hung "holding _poison_lock": that lock is a no-op until a thread exists
+  (the single-threaded repros took none), so it reads "holding _poison_lock once threads exist", as the filing says.
+  Both files' rows are unchanged (`arena_growable` 48 / 48); cyrfmt and cyrlint clean.
+- Part of
+  [docs/development/issues/archived/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md](docs/development/issues/archived/2026-12-09-poison-sweep-walks-its-lists-without-a-bound.md).
+
+#### A-9 — `poison_arena_redzone.tcyr` passes on cx (lane alloc, commit 682d9a720)
+
+- **Fixed (met running the poison tests on cx for the review fixes; test only).** The file defines `CYRIUS_POISON`
+  itself, and its three `alloc_used()` rows (`arena_new(100)` costs 56 + 120; an arena request does not move it; one
+  spill moves it by 16) hold only where `alloc()` arms its own blocks (Linux, macOS, Windows). On cx `alloc()` is not
+  instrumented, so the arena's redzoned blocks count in `alloc_used()`: 26 passed, 3 failed, exit 3, in both builds —
+  the same on the lane's base (`9bbe2b32f`). The rows now go through `_par_used_eq`, which prints `SKIP (cx / agnos:
+  alloc() is not instrumented; arena blocks count in alloc_used)` and the row's name where `_poison_alloc_armed()` is 0,
+  as `alloc_scope.tcyr`'s `_as_used_eq` does.
+- 29 / 29 on x86_64, qemu-aarch64, wine, pi, ecb, ach and cass (every row still asserted), 26 / 26 on cx, in both
+  builds.
+- Met at the lane gate (no issue).
+
+#### A-10 — four memory gates under `bash -eo pipefail` (lane alloc, commit 11039b5c3)
+
+- **Fixed (met running the lane gate under both shells; gate hygiene).** `alloc_reset_default_allocator.sh`,
+  `freelist_agnos_mmap.sh` and `freelist_thread_safe.sh` read a probe's exit code from `$?` on the line after it, and
+  the probes exit nonzero on purpose (42 = fixed, 9 = clobbered, the lock-stripped mutant's failure), so under `set -e`
+  the gate stopped at the probe: rc 42, 42 and 1 with no verdict. `stdlib_alloc_checked_census.sh` piped `grep -v` over
+  its shrink-only allowlist, which is empty, so grep's 1 failed the pipe: rc 1. The same four failed the same way on the
+  lane's base. Each capture became `r=0; probe || r=$?` and the grep `{ grep -v … || true; }`: the sh runs are unchanged
+  (each PASS, every ok line identical), and the `bash -eo pipefail` runs PASS with the same ok lines
+  (`alloc_reset_default_allocator` 8 / 8 including the bare-`[5]` self-proof at 9; `freelist_thread_safe`'s axis D
+  still RED on its lock-stripped copy; the census's axis-4 mutation still flagged).
+- **At the merge (`65f8a0656`)** three of the four conflicted with the net lane's `ec5dc84c3`, which fixed the same
+  gates for the same class in parallel; the merge kept the net lane's text for `alloc_reset_default_allocator.sh`,
+  `freelist_thread_safe.sh` and `stdlib_alloc_checked_census.sh`, and `freelist_agnos_mmap.sh`'s two-line fix is the
+  same as `65f8a0f91` already on `l6719-integ` and as `ec5dc84c3`. The release tree carries the net lane's N-14r text
+  for all four gates (freelist_agnos_mmap's restored by dp8 X-8 `2aaa7fe7e` / tidy T-8 after the net merge dropped
+  it), so the fix is credited there; this commit is the same fix met in parallel, and its own change survives in none
+  of them.
+- Met at the lane gate (no issue).
+
+#### alloc lane — the lane gate
+
+Head `11039b5c3`. The review: five must-fix, each its own commit above (A-7r, A-7r2, A-4r, A-1r, A-4r2); its
+file-as-issue list was empty, every red the gate met was fixed in a commit (A-9, A-10), and the lane staged no issue.
+
+- **Fixpoint:** `build/cycc` == cycc(src), and c2 == c3, **2,930,120 B**, 58 unreachable fns. The review fixes leave
+  cycc byte-identical to A-7's. The worktree's `build/cycc` is not committed (the integration rebuilds it).
+- **Seed-derive:** `sh scripts/seed-derive-cycc.sh` OK (6 / 6) at the head, and after each bite that edits lib/alloc.cyr
+  (A-1, A-2, A-3, A-7, A-8).
+- **check.sh:** not run in the lane — the brief leaves the one full check.sh to the integration. Instead 49 gates, each
+  run alone under `sh` and under `bash -eo pipefail`, all rc 0 with no unnamed SKIP: every `tests/gates/memory/*.sh`
+  (26); the gates that name a changed fn (`cx_auto_call_main`, `cx_heap_guest_brk`, `stack_enum_no_alloc`,
+  `cx_tcyr_runs`, `embed_build`); `stdlib_modules_self_sufficient`, the three api-surface gates (`ok: 5940 public fns,
+  surface matches snapshot exactly`), `removed_symbol_census`, `tcyr_epilogue_shape`, `tcyr_corpus_cross_compiles`,
+  `crossos_runner_rejects_a_silent_binary`, `dead_code_floor`, `guide_examples_compile`, `fold_namespace_collisions`,
+  `dce_seed_pass_linear` and the six `cybs_*` gates. The four `# check: serial` gates ran alone on the box; the CLI
+  gates used a throwaway `CYRIUS_HOME` built from the tree. Not run: the ~240 gates that merely contain the word `alloc`
+  (they compile some program) — the integration's full run. cyrfmt `--check`, cyrlint (0 deferrals, 0 warnings) and
+  cyrdoc `--check` are clean on every touched lib and test file.
+- **Per-file exit-code loop:** the lane's six `.tcyr`, plain and under `CYRIUS_POISON`: all 48 runs exit 0 on x86_64,
+  qemu-aarch64, cxvm and wine, and every run exits 0 on pi, ecb (ad-hoc signed), ach and cass (`C:\cyrius-tests`,
+  `.bat` errorlevel). Host scratch directories were removed, and the private wineserver has exited.
+
+  | File | plain | `CYRIUS_POISON` | where it differs |
+  |---|---|---|---|
+  | `memory/alloc_scope` | 116 | 117 | cx 109 / 103 |
+  | `crossos/poison_sweep_bounded` | 66 | 60 | PE 52 / 48; cx 25 / 21 |
+  | `crossos/arena_growable` | 48 | 48 | cx with the flag 36 |
+  | `crossos/fork_allocator_locks` | 33 | 35 | PE 10; cx 6 |
+  | `crossos/alloc_scope_backends` | 22 | 22 | cx 19 / 16 |
+  | `memory/poison_arena_redzone` | 29 | 29 | cx 26 |
+
+- **The whole corpus, x86_64:** 712 / 712 exit 0 plain. Under `CYRIUS_POISON` the same 9 files fail as on the base
+  (`9bbe2b32f`, run in a git-archive copy with its own `build/cycc`), with identical exit codes: `alloc_iface` 4,
+  `fl_poison_mode` 2, `fl_redzone_quarantine` 86, `freelist_thread_safe` 1, `hashmap_tombstones` 8,
+  `poison_arena_unarmed_alloc` 4, `poison_redzone` 86, `tls_native_close_wipe` 2, `tls_native_ed25519_sign_wipe` 2.
+  They assert non-poison layout or say "plain `cyrius test`" in their headers; check.sh documents `CYRIUS_POISON=1 sh
+  scripts/check.sh` as compiling every test in the mode, not as passing. Not a gate, and not this lane's; whether the
+  corpus should pass in the mode was left open here (not fixed, not filed). The polish lane (Q-1..Q-8, below) fixed
+  it: at the release head every file passes under `CYRIUS_POISON=1` (735 / 735 at polish's head), and check.sh compiles
+  the tests in the mode when asked (Q-8, `e352c4398`; before it, the poison run compiled them in the default mode). At
+  A-7, memory/ + crossos/ (414 files) under qemu-aarch64, cxvm and wine: every non-zero exit is identical with A-6's
+  lib (qemu 13 + one wall-clock flake under load, cx 98, wine 3).
+- **Hardware:** A-7's `CYRIUS_CROSS_OS_FULL=0 sh scripts/cross-os-selfhost.sh <host> crossos` on ecb, ach, pi and cass
+  (`SELFHOST_OK` + `LIBTEST_OK`, 394 / 394 crossos `.tcyr` each); the review fixes change no compiler byte, and the
+  per-file loop above re-ran the lane's files on the four hosts at the head. Not run in the lane:
+  `scripts/release-gate.sh`, `cyrius pulsar` and the full-corpus cross-OS legs — the integration's.
+- **At the merge:** `65f8a0656` merges the lane into `l6719-integ`. Its three conflicts are A-10's gates (above).
+
+### The parser — struct-call field stores, closure captures, strict duplicate fns (D6, D9) (the parse lane)
+
+Branch `l6719-parse` (cut from `9bbe2b32f`), 15 commits: three units (P1 – P3: the three issues, P-1, P-4 and P-7, and
+five defects met beside them), then one review round — four must-fix, each its own commit (P-4r, P-4r2, P-7r, P-7r2),
+and three defects met doing them and the lane gate (P-9 – P-11); nothing filed (head `8a6115d18`, merged `64f6ce1d5`).
+Decisions: D6 (the user, 2026-12-11, at the open) and D9 (the user, 2026-12-11, at the integration: "Per module"); ids
+of other releases are named with their release (6.7.14's D29 / D30, 6.7.16's D3, D21, D70). Closes
+[2026-11-09-field-store-of-struct-call-copies-a-field-argument.md](docs/development/issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md),
+[2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md](docs/development/issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md)
+and
+[2026-11-11-duplicate-fn-across-bundles-last-wins.md](docs/development/issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md).
+
+#### P-1 — a field store from a struct-returning call stores the call's result, not a struct-field argument (lane parse, commit fddfdd893)
+
+- **Fixed (no decision needed: a wrong value fixed to what the source says).** A struct-returning call stored into a
+  struct-typed FIELD with a struct-typed field among its arguments, at any depth — `l.u = V_half(l.v)`,
+  `l.u = V_add(w, l.v)`, `l.u = V_half(V_half(l.v))`, through a `*L`, another struct's or a global's field, an explicit
+  generic, wrapped, as a for step, in a closure — stored that field ARGUMENT, not the call's result: at every size (16 B
+  two-register, 24 / 72 B retptr, 12 B of f32, a 16 B integer pair), silently, on every target (impetus's
+  `b.inv_inertia = ImMat3_inverse(b.inertia)`, pravash's merge, sharira's f32 vectors). `_fsc_call`
+  (src/frontend/parse/decl/field.cyr) reset the field store's copy-source record and THEN parsed the call into its temp;
+  a by-value struct-field argument records itself in that same record (`_fla_take`), so `_fsc_copy` read the argument.
+  The record is now made after the call parses (`var t = _struct_call_into_temp(S); _fsc_reset(); _fsc_li = t;`,
+  struct_lit.cyr's order). Every other `_fsc_reset` site records after its parse; a variable, declaration, return or
+  argument destination never shared the record (correct before and after). Guide: the struct-field destination
+  paragraph names the old behaviour.
+- **Rows:** tests/tcyr/crossos/field_store_struct_call_field_arg.tcyr (25: the repro's 7 wrong forms, sharira's 12 B
+  f32, a 16 B integer pair, 10 more shapes of the same record, 6 controls incl. the operator form) — in `crossos/`, so
+  the `CYRIUS_CROSS_OS_FULL=0` subset runs it too.
+- **Measured** (before = the compilers built from `9bbe2b32f`'s src): the tcyr 19 of 25 FAIL → 25 of 25, and the filed
+  repro "7 stores wrong", exit 1 → "every store correct", exit 0, on x86_64, aarch64 (qemu-aarch64 and pi), cx (cxvm),
+  PE (wine and cass), Mach-O arm64 (ecb) and Mach-O x86_64 (ach); 25 / 25 under `CYRIUS_DCE=1` and `CYRIUS_IR=3`.
+  cycc(src) is byte-identical under the fix (no such shape in cycc). Differential over tests/tcyr, programs, lib,
+  benches and fuzz: only the new tcyr and tests/tcyr/crossos/generic_bind_field_method_struct.tcyr change — its F10e
+  `o.p = idt(pw.p)` is an identity call, so the old copy of the argument read the right value (a corpus blind spot the
+  new rows close).
+- Closes [2026-11-09-field-store-of-struct-call-copies-a-field-argument.md](docs/development/issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md).
+
+#### P-2 — `var c: S;` in the declaration zone is registered as written: its `&c` uses add nothing after the one refusal (lane parse, commit e4e57d034)
+
+- **Fixed (no decision needed: diagnostics on a refused program).** `var c: S;` of a struct type in the declaration
+  zone (refused: "uninitialized variable not allowed") was registered by PARSE_GVAR_REG with the layout of a non-literal
+  initializer — a handle over 8 B — so each `&c` the program meant as its `*S` (a `*S` parameter, declaration or
+  assignment, top level or in a fn) added "cannot pass '&c', a '**S' ... a pointer of another depth" after the one
+  refusal. It is registered as written, an inline struct global (`_gvr_bare_struct`, src/frontend/parse/decl/gvar.cyr);
+  a `Str`, tuple or dyn keeps its own registration. Its uses meet exactly what an initialised `var c: S = S { .. };`'s
+  meet: a compound assignment, subscript or multi-value use is still refused, a genuine second mistake (through 6.7.18
+  those passed as pointer arithmetic on the handle). Met writing P-1's probe. Guide: the top-level `var c: S;`
+  paragraph names the zone form and its old cascade.
+- **Rows:** tests/gates/diagnostics/in_sync_refusal_next_statement.sh UZ1 – UZ6 (UZ1 the met program; UZ2 every `*S`
+  site; UZ3 a generic instance `Box<i64>`; controls: UZ4 the initialised inline global builds and runs, 14; UZ5 a handle
+  `= 0` keeps its `**S` refusal; UZ6 a `Str` keeps its handle registration) on x86_64, aarch64, cx, PE and Mach-O;
+  FLOOR 450 → 480. Mutation (`_gvr_bare_struct` returning 0, the gate run from a scratch copy): RED 15 (UZ1 – UZ3 × 5
+  legs); with the fix 490 / 490.
+- **Measured:** the corpus differential (tests/tcyr, programs, lib, benches, fuzz) changes no compiled byte and no
+  diagnostic: only refused programs change.
+- Met with [2026-11-09-field-store-of-struct-call-copies-a-field-argument.md](docs/development/issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md) (no issue of its own).
+
+#### P-3 — a top-level global's refused struct-valued initialiser is the one error: an `&G` of it stands down (lane parse, commit f51b3c0e5)
+
+- **Fixed (no decision needed: diagnostics on a refused program — the guide's "the call's own refusal is the one
+  error").** A top-level global whose whole initialiser is a struct value over 8 bytes — a free or generic call, a
+  method, an operator, a known `&f`; annotated or not, wrapped or not, in the declaration zone or after the first
+  statement — is refused ("needs storage in a fn's frame"), and was registered a handle, so each `&G` into a `*S`
+  parameter, declaration or assignment (in a fn, compiled before the zone's replay, or at top level) added "a pointer
+  of another depth". The slot is marked (`_gsr_*`, src/frontend/parse/decl/handle.cyr) by the zone sweep's untyped
+  typing (`_gu_set`, cleared by `_gu_recheck`), the zone's annotated notes (PARSE_GVAR_REG's `_gsr_reg`, judged at
+  `_gz_sweep`'s end) and PARSE_VAR's global arm, and `_pa_amp` (types/ptr_ann.cyr) stands down at a marked global (an
+  untyped `&G`). Only refused programs are marked: a by-value struct over 8 B is always refused at top level; a `Str`,
+  tuple and dyn are excluded; a `: *S` call's handle and `= 0` keep their `**S` refusal. Met beside P-2 (the same
+  cascade, probed to see whether a valid global shared it). Guide: the paragraph of 6.7.14's D29 (a) / D30 (a) — the
+  refusal is the one error at an `&x` of it too.
+- **Rows:** tests/gates/frontend/struct_receive_inference_checked.sh GR1 – GR7 + GRC1 – GRC3 × {zone, after} (20 rows ×
+  x86_64, aarch64, cx, PE; FLOOR 569 → 589). Mutations: N103 (`_gsr_amp` returning 0, the full gate run from a scratch
+  copy) RED 56 — GR1 – GR7 × {zone, after} × 4 legs, nothing else; N104 / N105 / N106 (each mark site off) RED exactly
+  its own rows (x86 harness): `_gu_set` GR1 / 4 / 5 zone, `_gsr_sweep` GR2 / 3 / 6 / 7 zone, PARSE_VAR GR1 – GR7 after.
+- **Measured:** the corpus differential changes no compiled byte and no diagnostic (only refused programs change).
+- Met with [2026-11-09-field-store-of-struct-call-copies-a-field-argument.md](docs/development/issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md) (no issue of its own).
+
+#### P-4 — a closure's captured `f64` / `f32` is a float operand, and `*(&k)` of one is k (lane parse, commit c24968237)
+
+- **Fixed (no 6.7.19 decision: the operand twin of 6.7.16's D3 — the user, 2026-10-19: a captured f64 "binds f64, like
+  the local it captures" — and, for `*(&k)`, 6.7.16's D70, the user 2026-10-20: "f itself, with f's type").** Inside a
+  capturing closure a captured `f64` / `f32` (a local or a parameter of the enclosing fn) read as an untyped word in
+  arithmetic and comparison: `|x| k * x` with `k: f64` multiplied the two bit patterns (3.0 × 0.25 gave 0x0, under
+  "integer arithmetic with an f64 right operand"), `k + x` / `k - x` / `k / x` added, subtracted and divided the bits,
+  `k < x` compared them as integers (-1.0 < -0.5 was false), `x * k` was right but warned; at f32 every left-operand
+  form was wrong and SILENT (bhava: `k + x` of 3.0 and 0.1 was 0x7e0ccccd). The capture's read now carries the type the
+  variable was declared with, as the variable's own read does in its fn: `_CL_CAP_OPTYPE`
+  (src/frontend/parse/expr/closure.cyr) asks `_cl_cap_float` first, which stamps the enclosing slot's snapshot type
+  F64_TYID / F32_TYID (SESTYPE), as the factor's local arm does. One stamp covers each operator `+ - * /` on either
+  side, `< <= > >= == !=`, a captured parameter, a nested closure's capture (the snapshot extension copies the type), an
+  inner closure's capture of a closure body's own float, an expression body, `var y = k;` (an f64), `-k` (a float
+  negation), `var h: f32 = k;` (rounds), at f64 and f32. And `*(&k)` of a captured f64 / f32 is k: `_amp_ew`'s capture
+  arm (src/frontend/parse/expr/deref.cyr) answers `_amp_cew` — 0x28 / 0x24 for a scalar float capture — so
+  `*(&k) + 1.0` and `*(&k) += 1.0` are float operations on the closure's copy (it was the env word: an integer add). A
+  captured `*f64` keeps its pointer rung; an i64, narrow or struct capture is unchanged here. A closure's parameter is
+  still an untyped word, so `|x| k * x` with `k: f64` now warns "f64 arithmetic with a non-f64 right operand", as
+  `k * x` with an untyped x does in a fn (it was a silent integer multiply). Guide: § Closures (a captured f64 / f32 is
+  that float; the untyped closure parameter's warning; the through-6.7.18 note); § A dereference of an address-of
+  (`*(&k)` of a captured float, replacing "a closure's captured f64 keeps its env word").
+- ⚠ **`*(&k)` reverses an exception 6.7.16 wrote down.** 6.7.16's SS-17 bullet (D70) says "a closure's capture keeps
+  its env word". No 6.7.19 decision was asked; the change rests on D70's words reaching the capture, and it changes a
+  value (`*(&k) + 1.0` was an integer add on the env word). The user should confirm (P-4r and P-4r2 do the same for a
+  bool and a narrow integer).
+- **Rows:** tests/tcyr/crossos/closure_captured_float_operands.tcyr (40: F1 – F25 f64 — both sides of `+ - * /`, the
+  six comparisons incl. 0.0 == -0.0, a local, an expression body, two captures, nested, a body local, `var y = k;`,
+  `-k`, `var h: f32 = k;`, `*(&k)` read and `+=`; S1 – S13 f32 — bhava's table (k = 3.0, x = 0.1), both sides, the
+  compare -1.0 < 0.5, a parameter, nested, `-k`, `*(&k)`; C1 – C2 controls, a captured i64 and a captured `*f64`'s
+  step). tests/gates/diagnostics/f64_int_mix_warn.sh axis 21: the filed repro VERBATIM (with the `[deps]` prelude
+  `cyrius build` prepends) exits 0 with no kind 0 / 1 / 2 / 5 warning, and 14 built-and-run rows (lmul rmul ladd lsub
+  ldiv rdiv lt gt neg amp lf32 rf32 cf32 warning-free; `untyped`, `k * z` with z a closure parameter, warns kind 1
+  once). tests/tcyr/crossos/address_of_pointer_param.tcyr's D70 control row (it pinned "a captured f64's `*(&f)` is its
+  env word") asserts the float: `*(&f) + 1.0` of a captured 2.0 is 3.0. Mutations (scratch trees): the fix reverted →
+  axis 21 RED the repro + all 14 rows; `_cl_cap_float` answering 0 → RED the repro + every row but `amp`; `_amp_cew`
+  answering 0 → RED `amp` only.
+- **Measured** (before = the compilers built from `f51b3c0e5`'s src): the tcyr 14 of 40 passed (exit 26) → 40 of 40,
+  the filed repro "(|x| k * x)(0.25), k = 3.0 = 0x0 WRONG", exit 1 with two warnings → both 0x3fe8000000000000, exit 0,
+  no warning, and address_of_pointer_param.tcyr 71 / 72 → 72 / 72, on x86_64, aarch64 (qemu-aarch64 and pi), cx
+  (cxvm), PE (wine and cass), Mach-O arm64 (ecb) and Mach-O x86_64 (ach); 40 / 40 under `CYRIUS_DCE=1` and
+  `CYRIUS_IR=3`. cycc(src) byte-identical (no captured float in cycc). Differential over tests/tcyr, programs, benches,
+  fuzz and tests/gates/*.cyr (852 files) and every lib/*.cyr (the twelve folds included, with the `[deps]` prelude):
+  only the two tcyr above change (a corpus blind spot — no corpus or lib program reads a captured float as an operand).
+- Closes, with P-5, P-6, P-4r and P-4r2,
+  [2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md](docs/development/issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md)
+  (pramana's probe P3, bhava's f32 table).
+
+#### P-5 — a closure's capture of an untyped float-initialised variable warns when negated, as in its fn (lane parse, commit 7f0c7b808)
+
+- **Fixed (no decision needed: a missing warning — the guide's kind-3 rule, 6.6.10).** `var c = 1.5;` then `|z| -c`
+  negated 1.5's bits as an integer with NO warning, where `-c` in the fn warns kind 3 ("unary minus on an untyped
+  variable holding a float is integer negation"): the capture's read (`_cl_cap_load`, src/frontend/parse/expr/stamp.cyr)
+  carried the bool mark but not the untyped-float flag the snapshot already holds (`_lfi`, from `_cl_save_locals` /
+  `_cl_snap_cp`). `_cl_cap_ufv` marks kind 3 from the snapshot byte for an untyped, non-pointer capture, as `_UFV_L`
+  does for the local: the capture, a copy of it in the closure, a nested closure's capture and an inner closure's
+  capture of a closure body's own flagged local warn; the value is unchanged (integer negation, as before). Met probing
+  P-4's siblings. Guide: the kind-3 paragraph names the closure capture.
+- **Rows:** f64_int_mix_warn.sh axis 22 — lines 4 – 8 warn once each (the capture, a copy of it in the closure, a nested
+  closure's capture, an inner closure's capture of a closure body's flagged local, an expression body); lines 9 – 12 do
+  not (an integer, a typed f64, a parameter, a variable re-judged by `c = 3`). Mutation (the tree before, `_cl_cap_ufv`
+  absent) → RED (0 warnings). The same 5 warnings from the aarch64, cx, PE and Mach-O compilers.
+- **Measured:** diagnostics only — the corpus differential (852 files + every lib file) is byte-identical in binary and
+  stderr.
+- Part of [2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md](docs/development/issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md) (met with it).
+
+#### P-6 — a closure's captured name refused as a dyn source names its type in the fix-it (lane parse, commit a4f87eaf3)
+
+- **Fixed (no decision needed: a message's wording; what is refused is unchanged).** "cannot form dyn Num from 'k' - a
+  closure's captured name: bind it to a declared variable first (`var n: i64 = k;`)" named i64 whatever k was, so a
+  captured f64 bound as told formed the dyn through i64's impl with the double's bits (measured), as a captured f32 /
+  bool / narrow integer would, and a struct value cannot be bound to an i64 at all. `_dyn_f4`
+  (src/frontend/parse/types/dyn.cyr) names the type the capture's snapshot records (`_dyn_cap_tk` / `_dyn_cap_ptk` /
+  `_dyn_cap_tpr`): f64, f32, bool, i8 .. u32 (signed by the slice-width word), a struct (an inline one
+  `var n: P = k;`, then `&n`, as F2a asks of a struct local; a handle or `Str` `var n: P = k;`), a one-star `*S`, and
+  i64 for an untyped or i64 capture; a u128, a vector, an array, a scalar pointer and a `**S` get no example (no
+  declared copy of the first four is a dyn source; a `**S`'s spelling is not one snapshot word). Met checking `*(&k)` of
+  a captured f64 as a dyn source: P-4's D70 arm reaches `_dyn_amp_name`, so it gets the same refusal as `= k`. Guide:
+  § the dyn source refusals (the captured-name line).
+- **Rows:** tests/gates/frontend/dyn_checked.sh F4a – F4m (13 refusals, each once, with its example or none) + F4w
+  (every example followed — f64 / f32 / bool / i16 / P then `&n` / `*P` / i64 / a handle P — forms the dyn through its
+  type's impl, exit 0). Mutation (the tree before) → RED 12: F4a – F4g, F4i – F4m (F4h is i64 either way; F4w builds
+  either way). The same messages from the aarch64, cx and PE compilers; the F4w program runs 0 on qemu-aarch64 and cx.
+- **Measured:** diagnostics only — the corpus differential is byte-identical in binary and stderr.
+- Part of [2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md](docs/development/issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md) (met with it).
+
+#### P-7 — `--strict` refuses one public fn defined in two files; every fork reads it; `[build] strict` is read (lane parse, commit 04d3c6930)
+
+- **Changed (D6, the user, 2026-12-11: "lean toward keeping it C - although if they are using strict it would be
+  A").** Two files that define one public fn with one call signature compile, by default, with the duplicate warning
+  and the last definition answering every call — the first file's own calls included (ushma's port: bundle A's
+  `a_pressure_kpa` reached bundle B's `ideal_gas_pressure`, 2 for 2494); that default is unchanged. Under
+  `cycc --strict` — `cyrius build --strict`, or `[build] strict = true` — it is an error naming both files, nothing
+  written (`error:src/b.cyr:2:1: duplicate fn 'ideal_gas_pressure' is defined in src/a.cyr and src/b.cyr: under
+  --strict two files may not define one public fn (rename one, or make it private to its file)`). Two definitions in
+  one file still only warn; a private split, include-once and a forward call's placeholder never trip it; one file is
+  one file however an include spells or resolves it — the path it opens (for a `lib/` include a local-development
+  overlay's copy first, then the current directory, the store slot's `lib/`, then beside the entry), with `./`, doubled
+  `/` and `dir/..` folded: `src/main.cyr`'s `include "src/a.cyr"` and `src/b.cyr`'s `include "a.cyr"` are one file and
+  only warn under --strict (a current-directory `a.cyr`, which that include opens first, is another file and is
+  refused) (P-7r); an arity or signature mismatch stays its one error (under --strict without the warning beside it;
+  by default warning + error as before). `--strict` had been accepted and read by nothing since 6.3.2: all seven
+  compiler forks now read it — Linux /proc, the macOS and agnos entry stack, Windows' GetCommandLineW — as the whole
+  word only (`--strict-pin` never sets it). `[build] strict` is no longer a HELD key: a bool, read by `cyrius build`,
+  the argument beats it, no environment channel, no held warning, `--print-config`'s `[held: no effect since 6.3.2]`
+  mark gone, and a value that is not a bool (`strict = "yes"`) refused by name; `cyrius help manifest`,
+  `cyrius build --help`, the README and the guide say what it does.
+- **How:** `_strict_mode` (src/common/util.cyr, beside `_syntax_only`) is set by all seven forks' argv walks —
+  main.cyr, main_aarch64.cyr, main_aarch64_native.cyr (/proc), main_win.cyr (/proc + GetCommandLineW), main_cx.cyr
+  (/proc + the entry stack for macOS / agnos + GetCommandLineW), main_x86_macho.cyr and main_aarch64_macho.cyr
+  (`_ARGV_FLAGS_MACHO` bit 16; bit 2, --strict's write-only bit until 6.6.20, stays retired) — on the whole word
+  (`_arg_is_strict` / `_warg_is_strict`). parse/fn/def.cyr: the duplicate warning moved into `_fn_dup_warn`; under
+  --strict, when the two definitions are in two files (`_fn_dup_xfile`: both attributed, not one file), the warning is
+  withheld and `_fn_dup_strict` (after `_dsg_check`) prints the error and sets `_had_error` — unless the arity error
+  (`_fn_dup_arity`) or the call-signature error (`_dsg_report`) already refused the pair. File identity is the
+  compiler's (the FM fid, as include-once and `private` use); an unattributable pair (fid 0, or a file-map overflow)
+  keeps the warning, since the error must name both. cbt: `[build] strict` is a read key (cbt/manifest.cyr vocab row
+  13, `_cfg_mf_bool(_CK_STRICT, ..)`).
+- **Rows:** NEW tests/gates/frontend/duplicate_fn_across_files_strict.sh, registered in programs/checks/main.cyr beside
+  duplicate_fn_arity_mismatch (29 rows: axis 1, compiler rows R1 – R15b — one file, private splits, include-once, two
+  spellings, a forward call's placeholder, arity / signature, generic / impl / mod, three files, the whole word; axis
+  2, the filed repro VERBATIM — the decided default: the warning, `= 2`, exit 1 — then in its own project
+  `cyrius build --strict`, `[build] strict = true`, `--print-config`, `strict = false` + `--strict`, `strict = false`,
+  `strict = "yes"` refused by name, through a throwaway CYRIUS_HOME whose 6.7.18 slot is a copy of the tree's lib/).
+  tests/gates/toolchain/fork_flag_parity.sh's strict section on every runnable fork (x86, aarch64 cross, cx, PE host,
+  aarch64 + native under qemu, cycc.exe + cx.exe under wine): a clean program byte-identical with --strict, the
+  cross-file pair warned rc 0 without it and refused rc 1 naming both with no output with it, `--strict-pin` not the
+  flag; static rows: each src/main*.cyr sets `_strict_mode` in its argv arm(s) and none declares its own.
+  build_config_precedence.sh's strict rows flipped held → read (manifest true reaches cycc, false does not, the argument
+  beats it, no HELD warning, CYRIUS_STRICT still no channel); build_print_config.sh (no held mark). Mutations:
+  `_fn_dup_xfile` answering 0 → RED 32 checks (R2 R5s R6 R9 R11 R12 R13a – c B2 B3 B4); main.cyr's `--strict` arm
+  deleted → the same; `_fm_same_fid` answering 0 past `a == b` → RED R8; `_fn_dup_strict`'s call deleted → RED R2 R9
+  R11 R12 R13a – c B2 – B4; the pre-unit compiler reds the same 32; fork_flag_parity — main_aarch64.cyr's arm deleted →
+  RED its static row + a64_cross + aarch64_qemu, the two GetCommandLineW arms deleted → RED two static rows +
+  cycc.exe_wine + cx.exe_wine; build_config_precedence — the manifest read deleted → RED "strict manifest true reaches
+  cycc".
+- **Measured** (before = the compilers built from the lane head before the unit; probes: `da.cyr` / `db.cyr` both
+  `fn dupf()`, and the filed repro's src/a.cyr + src/b.cyr + main with its five stdlib leaves): before, `--strict`
+  compiled the pair rc 0 with a binary on every target (x86 4,448 B, pi native 65,888 B, ecb Mach-O arm64 49,660 B, ach
+  Mach-O x86 8,192 B, cass cycc.exe 1,536 B; the repro 81,896 / 135,064 / 147,964 / 90,112 / 110,080 B). After: rc 1,
+  0 bytes, the error naming da.cyr and db.cyr (and src/a.cyr and src/b.cyr) on x86_64, pi (native and main_aarch64 run
+  natively), qemu-aarch64 (both), ecb (Mach-O arm64, codesigned), ach (Mach-O x86 and the x86 Mach-O cycc_cx), cass
+  (cycc.exe and cx.exe; Get-MpThreat empty), cx and wine. By default on every host: rc 0, the warning, the pair runs 2,
+  the repro prints `a_pressure_kpa x 1000 = 2` (the decided default); `--strict-pin` leaves the warning; a clean
+  program's output is byte-identical with --strict. Differential (973 files: tests/tcyr, programs, benches, fuzz, every
+  lib/*.cyr), old vs new and new vs new --strict: byte-identical binaries and stderr, every rc equal — no corpus file
+  has a cross-file duplicate, and all 83 Linux lib modules included together define 0 duplicate fns. cycc(src)
+  byte-identical.
+- Closes, with P-7r and P-7r2,
+  [2026-11-11-duplicate-fn-across-bundles-last-wins.md](docs/development/issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md)
+  (the filed repro's default output is the decided default; under strict it is refused).
+
+#### P-8 — an async fn's duplicate and `#regalloc` diagnostics name it as written, not `'f$impl'` (lane parse, commit 74b85fe79)
+
+- **Fixed (no decision needed: a message's wording).** An `async fn f`'s body is minted `f$impl`, and the definition's
+  own diagnostics printed that minted name: the duplicate warning, P-7's --strict error, the arity and call-signature
+  errors and `#regalloc`'s "skipped — fn contains inline asm" warning all said `'af$impl'`, which no source spells.
+  `_fn_def_prname` (parse/fn/def.cyr, after `_mint_impl_name`) drops a trailing `$impl` (nothing else can end so: `$`
+  is no identifier byte and `impl` a keyword); six print sites use it (`_fn_redirect`'s internal error, `_dsg_report`,
+  the `#regalloc` warning, `_fn_dup_arity`, `_fn_dup_warn`, `_fn_dup_strict`). The coverage dump keeps the registered
+  `f$impl`, as the guide documents. Met probing P-7's sibling shapes (an `async fn` in two files). Guide: § async
+  Lowering (a diagnostic about the definition names it `f`).
+- **Rows:** duplicate_fn_across_files_strict.sh axis 3, A1 – A5 (`CYRIUS_ASYNC=1`: the warning, the --strict error, the
+  arity error, the warning + return-type error, the `#regalloc` warning — each naming 'af' / 'ra'). Mutation (P-7's
+  compiler, `_fn_def_prname` absent) → RED A1 – A5.
+- **Measured:** diagnostics only — the 973-file corpus differential (P-7's compiler vs this one) is byte-identical in
+  binary and stderr; cycc(src) byte-identical.
+- Part of [2026-11-11-duplicate-fn-across-bundles-last-wins.md](docs/development/issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md) (met with it).
+
+#### P-4r — `*(&b)` of a closure's captured bool is b, a boolean (lane parse, review fix, commit 0f62a476a)
+
+- **Changed (the review's must-fix 3; no 6.7.19 decision: 6.7.16's D70, the user 2026-10-20, "f itself, with f's
+  type", reaching captures — the 6.7.16 lane had kept a capture's env word).** P-4 made `*(&k)` of a captured f64 / f32
+  be k and left every other capture its env word. A captured bool's own read is a boolean (`_cl_cap_load` stamps bit
+  58), but inside a closure `*(&b)` was the env word, an integer: `tb(*(&b))` and `var v: bool = *(&b);` were refused
+  "not a bool", `*(&b) = 5` and `*(&b) += 1` built clean, and as a dyn source it was refused "from this expression". It
+  is b, a boolean, as in its fn: a bool argument and a bool declaration take it, `*(&b) = 5` / `*(&b) += 1` are refused
+  naming b ("cannot assign a value that is not a bool to bool 'b'"), and as a dyn source it gets the captured name's
+  refusal with `var n: bool = k;`. `_amp_cew` (src/frontend/parse/expr/deref.cyr) answers 0x68 for a snapshot entry
+  carrying the bool mark; the store checks take the destination's bool-ness from that kind (`_bx_asg_b` /
+  `_bx_compound_b`, stamp.cyr, split out of `_bx_asg` / `_bx_compound`, since `_bx_dest` does not look up a capture).
+  Guide: § A dereference of an address-of (the captured-bool sentence).
+- ⚠ **Code that compiled stops compiling, with no 6.7.19 decision.** `*(&b) = 5` / `*(&b) += 1` on a closure's
+  captured bool built through 6.7.18; 6.7.16's SS-17 bullet (D70) wrote down that a capture keeps its env word. The
+  lane relied on D70's words and the review's must-fix. The user should confirm.
+- **Rows:** address_of_pointer_param.tcyr row_amp_bool_capture (a bool argument, a bool declaration, a store of false
+  into the closure's copy: 11100; it did not build before); address_of_pointer_param.sh R5e (the closure's `*(&b) = 5`
+  / `+= 1` refused naming b, `*(&f) = 3` of a captured f64 warns, exactly 2 errors); dyn_checked.sh F4n / F4o (`*(&k)`
+  of a captured f64 / bool as a dyn source is the captured name, with its type's example). Mutation: the bool arm
+  removed → RED R5e, T (x86_64 × 4, PE), F4o.
+- Part of [2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md](docs/development/issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md).
+
+#### P-4r2 — `*(&n)` of a closure's captured narrow integer is n at its width, and the capture is read at its width (lane parse, review fix, commit f99490d2f)
+
+- **Changed (the review's must-fix 4; no 6.7.19 decision: 6.7.16's D21, the user 2026-10-19, "x's own width, as x
+  itself", reaching captures — the 6.7.16 lane had kept a capture's env word).** Inside a closure `*(&n)` of a captured
+  narrow integer (`i8` .. `u32`) was the 8-byte env word: `*(&n) = 300` of an `i8` stored 300 (44 in its fn),
+  `*(&u) = 70000` of a `u16` stored 70000, `*(&x) = -1` of a `u32` read -1; and a capture was read whole, so a store at
+  its width through its address (`*(&n)`, `&m` into a `*i8`) left the old upper bytes in what it read (`wr8(&m)` storing
+  -7 into a captured `i8` 5 read 249). `*(&n)` is n at its width, and a narrow capture is read at its width, as the
+  variable is in its fn: `_amp_cew` answers the narrow kinds from the snapshot (type 1 / 2 / 4, signed by its
+  slice-width word, as `_amp_lew` reads a local's); `_cl_cap_load` (stamp.cyr) reads a narrow capture at its width
+  (`_cl_cap_nw`, `_arr_sub_load`), as the local is read (`EFLLOAD_W`). Value-identical for every program that writes no
+  capture through its address (the env word holds the extended value, `_cl_cap_narrow`). Guide: § A dereference of an
+  address-of (the narrow sentence), § Closures (the narrow-capture paragraph).
+- ⚠ **Values change, with no 6.7.19 decision.** A value read back after a closure writes a narrow capture through its
+  address changes (300 → 44 for an `i8`); 6.7.16's ST-11 bullet (D21) kept a closure's capture as the 8-byte word
+  ("its environment copy is one word"). The lane relied on D21's words and the review's must-fix. The user should
+  confirm.
+- **Rows:** closure_capture_narrow_scalar.tcyr W1 – W10 (`*(&n) = 300` of an i8 reads 44, a u16's 70000 → 4464, an
+  i32's `+= 5`, a u32's -1 → 4294967295, `wr8(&m)` through a `*i8`, a nested closure's store, a captured parameter, an
+  i16's 0x12345, the read control, the enclosing variable kept; 8 of 10 fail before) on x86_64, IR=3, aarch64, cx and
+  PE via its gate (FLOOR 31 → 41); dyn_checked.sh F4p (`*(&k)` of a captured i16 as a dyn source is the captured name,
+  with `var n: i16 = k;`); address_of_pointer_param.tcyr's captured-i32 control reads "a, at its width". Mutations:
+  `_cl_cap_nw` answering 0 → RED T1 T2 T5 (W1 W3 W5 W7 W10); `_amp_cew` without its narrow kinds → 8 rows, F4p.
+- **Measured:** corpus differential (710 tcyr, before vs after): 4 binaries change — address_of_pointer_param,
+  closure_capture_narrow_scalar, narrow_param_width and small_struct_pointer_arg, the ones that capture narrow locals —
+  and all pass.
+- Part of [2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md](docs/development/issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md).
+
+#### P-7r — under --strict one file is one file however an include spells or resolves it (lane parse, review fix, commit 0a8bb6523)
+
+- **Fixed (the review's must-fix 1; D6's "two definitions in ONE file still only warn").** P-7 judged "one file" by the
+  include spellings, folding only `./` and doubled `/`. include-once keys the spelling as written, so one file reached
+  two ways is read twice — src/main.cyr's `include "src/a.cyr"` and src/b.cyr's `include "a.cyr"`, which READFILE
+  resolves beside the entry (`#@incdir`) to the same src/a.cyr — and under --strict that one-file duplicate was refused
+  as two files ("defined in src/a.cyr and a.cyr"). `_fm_same_fid` (src/frontend/lex/lex.cyr) now resolves each spelling
+  in READFILE's order (`_fm_resolve`: a `lib/` include's local-development overlay copy, the spelling from the current
+  directory, the store slot's `lib/` copy, the spelling beside the entry) and compares the folded paths (`_fm_canon`:
+  `./`, doubled `/`, `dir/..`). A current-directory `a.cyr`, which that include opens first, is another file and is
+  refused. `<source>` stays its own file. Only a --strict duplicate pair pays for it. Guide: § Visibility (what one
+  file is).
+- **Rows:** duplicate_fn_across_files_strict.sh R8b (`a.cyr` and `d/../a.cyr`: one file), R8c (`sub/a2.cyr` and
+  `a2.cyr` through `#@incdir sub`: one file, warned), R8d (with a current-directory a2.cyr too: refused naming both),
+  B7 / B7b (the reviewer's shape through `cyrius build --strict`: warned and built, runs 2; with a current-directory
+  a.cyr refused, nothing written); fork_flag_parity.sh's strict loop runs the `#@incdir` alias and its counter on every
+  runnable fork (x86, aarch64 cross / qemu / native, cx, the PE host stage, cycc.exe and cx.exe under wine). Mutations:
+  `_fm_resolve` copying the spelling → RED R8c B7 and "strict x86"; `_fm_canon` without its `..` arm → RED R8b.
+- Part of [2026-11-11-duplicate-fn-across-bundles-last-wins.md](docs/development/issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md).
+
+#### P-7r2 — a `[build]` / `[test]` module is its own file (lane parse, review fix, commit 7c4b57725)
+
+- **Changed (the review's must-fix 2; D9, the user, 2026-12-11, at the integration: "Per module").** cbt pasted each
+  module's text into the translation unit with no file identity, so its lines were `<source>`'s: `cyrius build
+  --strict` passed one public fn defined in two modules (mod/a.cyr's own `ga()` reached mod/b.cyr's `fa`, exit 2,
+  silently — the filed bug's shape passing under --strict), and a module's diagnostics read `<source>:N`, N counted in
+  the materialized file. cbt now writes `#@module "<path>" <lines>` before each module's text and cycc attributes those
+  lines to the module (honoured only in cbt's prelude, so it cannot be forged as `#@file` could): `--strict` refuses one
+  public fn in two modules, or in a module and the entry, naming both; a module's diagnostics name it and its own line;
+  and `private` in a module covers that module alone (D9) — the entry's call to a module's non-`public` fn is refused
+  "'fa' is private to its file" (through 6.7.18 the module's `private` covered `<source>`, the entry and every module,
+  and the call compiled: `modules = ["mod/a.cyr"]`, mod/a.cyr = `private` + `fn fa()` + `public fn ga()`,
+  src/main.cyr = `syscall(60, ga() + fa());` is refused now, built and exited 2 before), and two modules' private
+  same-named fns each bind to their own (they were one file's duplicate, the last answering both). This is the guide's
+  own rule ("`private` applies to the file it appears in"), applied to the file the module is.
+- **How:** cbt (`_mat_module`, cbt/build.cyr) reads each module whole and writes the marker before it, `<lines>` counted
+  from the bytes written (the text's newlines plus the one written after it); cycc's PP_PASS (`_pp_mod_open`,
+  lex/pp/include.cyr) re-anchors the file map to `<path>`, an `include` in a module's text returns to it
+  (PP_REANCHOR_SRC), and a preprocessor diagnostic in it names it (`_pp_err_head`, raw phase only). Anti-forge (the
+  file-marker forge of 6.5.21 / 6.6.6 stays closed): honoured only above an honoured `#@srcline`, which must exist
+  (`_pp_mod_scan`, now also `_bnd_entry_start`'s one walk), at column 0, and never inside an earlier module's own
+  `<lines>` (nor is a `#@srcline` there). A path the marker cannot carry (a `"`, a control byte, over 767 bytes) gets
+  none, as before. Guide: § Entry-file line attribution (each module is its own file; the marker's rules; the
+  through-6.7.18 `private` note), § Visibility.
+- **Rows:** duplicate_fn_across_files_strict.sh axis 4 (M1 two modules under --strict: refused naming mod/a.cyr and
+  mod/b.cyr, nothing written; M2 by default: the warning naming both, exit 2; M3 a module and the entry under --strict;
+  M4 a diagnostic past an include in a module names it and its line; M5 a preprocessor diagnostic in a module; M6 a
+  `[test]` module's diagnostic through `cyrius test`); file_marker_forge_refused.sh axes 27 – 30 (a module's own text,
+  the entry below `#@srcline` and a raw input without `#@srcline` cannot forge `#@module`, each against its twin; a real
+  one makes a module's private fn refused from the entry, its twin exits 42); fork_flag_parity.sh runs a two-module
+  prelude on every runnable fork; build_temp_source_write_checked.sh's census counts `_mat_module` beside
+  `_mat_copy_fd`. Mutations: `_pp_mod_open` answering -1 → RED M1 – M4 M6, axis 30, "strict x86"; cbt writing no marker
+  → RED M1 – M6; `_pp_mod_open` without its span / `_pp_srcline_seen` / `_pp_mod_ok` test → RED axis 27 / 28 / 29.
+- Part of [2026-11-11-duplicate-fn-across-bundles-last-wins.md](docs/development/issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md).
+
+#### P-9 — a `#@srcline` that is not honoured keeps its line (lane parse, commit 7167cc496)
+
+- **Fixed (no decision needed: diagnostic line numbers).** PP_PASS consumes a `#@srcline` line whether or not it
+  honours it, and wrote nothing in place of one it does not honour — a second marker (honour-once), or, since P-7r2,
+  one inside a `[build]` module's lines (a module's text cannot end the prelude). The expanded stream lost a line, so
+  every later diagnostic of that span was one line early: `#@srcline / fn g / #@srcline / <error>` reported
+  `<source>:2` for line 3, a module's `m.cyr:2` for its line 3 (the second-marker case measured on the lane base too).
+  The marker now keeps its line (a newline in its place, src/frontend/lex/pp/pass.cyr), as a consumed `#define` does.
+  Met with P-7r2. Guide: § Entry-file line attribution.
+- **Rows:** diag_line_after_include.sh — a second `#@srcline` (`<source>:3`) and one inside a module's lines
+  (`m.cyr:3`). Mutation: the pad removed → RED both (`<source>:2`, `m.cyr:2`).
+- Met with [2026-11-11-duplicate-fn-across-bundles-last-wins.md](docs/development/issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md) (no issue of its own).
+
+#### P-10 — pkgver_visible_in_includes.sh runs to the end under `bash -eo pipefail` (lane parse, commit 9a3274ced)
+
+- **Gate hygiene, no compiler or program change.** Axis 4 captured each compile's first diagnostic with
+  `a=$("$CC" < e.cyr 2>&1 >/dev/null | head -1 | sed ..)`; the compile is meant to fail (rc 1), so under
+  `bash -eo pipefail` — CI's shell — the pipeline failed and `set -e` ended the gate at axis 4 with rc 1, axes 4 – 6
+  never run (the lane base `9bbe2b32f`'s compiler gives the same). The compiles' rc is kept out of the pipeline
+  (`{ .. || true; }`). Measured: sh and `bash -eo pipefail` both PASS, 14 rows. Met running the lane gate (no issue).
+
+#### P-11 — four lane gates run to the end under `bash -eo pipefail` (lane parse, commit 8a6115d18)
+
+- **Gate hygiene, no compiler or program change.** Each ended early under CI's shell at an exit status it expects to
+  be nonzero, so the rows after it never ran: wholeprogram_nop_compaction.sh (`"$T/p_d"; want=$?` — the probe exits 134
+  by design: rc 134, axis 5 unrun), mutex_single_owner.sh (`"$TMP/ctr.bin"; got=$?` — 160 by design: rc 160, rows 2 – 4
+  unjudged), agnos_peer_fake_kernel.sh (`kill -9 "$tp"; wait "$tp"` — 137: the rows after the tracer kill unrun),
+  fork_shared_blocks_single_copy.sh (`pf=$(for ..; do .. | grep -q .. && echo; done)` — the loop's last grep miss made
+  the substitution 1: rc 1). Each status is now taken with `|| x=$?` / `|| true` / a trailing `true`. Proved
+  pre-existing: the lane base `9bbe2b32f` (a scratch copy, its own tracked compiler) gives the same four rcs under
+  `bash -eo pipefail` and passes under sh; with the fix all four PASS under both shells. Met running the lane gate (no
+  issue).
+- **At the release head** three of the four carry another lane's fix of the same stop, credited there:
+  wholeprogram_nop_compaction, agnos_peer_fake_kernel and mutex_single_owner net N-14r's (`ec5dc84c3`;
+  mutex_single_owner's restored by tidy T-8, `96d6bff87`, after the net merge dropped it, with a `FAIL:` line for a
+  missing compiler). fork_shared_blocks_single_copy carries this commit's text, as pkgver_visible_in_includes carries
+  P-10's.
+
+#### parse lane — the lane gate
+
+- **Fixpoint (head `8a6115d18`):** `cat src/main.cyr | build/cycc` == `build/cycc` (the handoff; re-checked at the
+  docs pass: **2,952,640 B**, +22,808 B over the lane base's 2,929,832 B). Not committed (as instructed): the
+  integration rebuilds it on the merged tree; `build/cycc-native-aarch64` needs the routine `cyrius pulsar` there (src/
+  changed, the native fork's argv walk among it).
+- **Seed-derive:** `sh scripts/seed-derive-cycc.sh` — "OK: build/cycc is machine-derivable from the 29024-byte seed" —
+  after every src/ commit and again at the head.
+- **check.sh:** NOT run in the lane (as instructed: the integration runs the one full check.sh on the merged tree), so
+  there is no check.sh summary line from this lane. In its place, 110 gates — every gate the lane edited or added, every
+  gate `grep -rlw` finds naming one of the 86 fns the lane's src/ / cbt/ diff touches, and every gate the P1 – P3 units
+  listed — each alone per slot (4 at a time), under sh AND `bash -eo pipefail`: under sh 110 / 110 PASS; under
+  `bash -eo pipefail` 106 PASS + the 4 of P-11 (pre-existing, proved on the base), fixed and re-run: PASS under both
+  (at the release head three of the four carry net N-14r's / tidy T-8's fix; see P-11). No timing gate went red.
+- **Per-file exit-code loop:** the four `.tcyr` the lane added or changed — address_of_pointer_param (73),
+  closure_capture_narrow_scalar (41), closure_captured_float_operands (40), field_store_struct_call_field_arg (25) —
+  exit 0, "N passed, 0 failed", on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix, its
+  wineserver stopped). The whole tcyr corpus on x86_64: 710 / 710 exit 0 (run from the repo root;
+  tls_native_ccs_deadline, f64_parse_rounding and unicode_normconf need it as cwd).
+- **Corpus differentials** (binary + rc + stderr, x86_64): P-1 only the two tcyr named there; P-2, P-3, P-5, P-6, P-8
+  byte-identical (only refused programs or diagnostics change); P-4 only the two tcyr named there (852 files + every
+  lib file); P-7 973 files byte-identical, old vs new and new vs new --strict; P-4r2 four tcyr binaries change, all
+  pass. cycc(src) byte-identical under each new compiler.
+- **Hardware (real hosts):** P-1's tcyr and filed repro, old and new, on pi, ecb, ach and cass; P-4's tcyr,
+  address_of_pointer_param.tcyr and the filed repro, old and new, on the same four (Get-MpThreat on cass empty); P-7's
+  --strict pair and filed repro, old and new, on the four (each host's own compiler). At the lane gate the four `.tcyr`
+  above on pi (aarch64 ELF), ecb (Mach-O arm64, codesigned), ach (Mach-O x86_64) and cass (PE, `C:\cyrius-tests`): all
+  pass with the counts above, Get-MpThreat 0; and the compile-time rows — two `#@module` texts (by default warned naming
+  both; --strict rc 1 naming both, 0 bytes), the `#@incdir` alias (one file, warned) and its current-directory counter
+  (refused naming both) — with each host's compiler built from the tree (ecb's main_aarch64_macho, ach's
+  main_x86_macho, pi's main_aarch64_native, cass's cycc.exe): identical on all four. Host scratch dirs removed. P-2,
+  P-3, P-5, P-6, P-8 and P-9 are compile-time diagnostics, run by their gates on the x86_64, aarch64, cx, PE (and
+  Mach-O) compilers.
+
+### Heap state across alloc_reset, one I/O request over INT_MAX (the iotls lane)
+
+Branch `l6719-iotls` (cut from `9bbe2b32f`), 16 commits: nine bites in the four units the merge message names (L1: L-1,
+L-2; L2: L-3 to L-6; L3: L-7, L-8; L4: L-9), then one review round with six must-fix items, each fixed in its own commit
+(L-9r, L-1r, L-7r, L-6r, L-2r, L-6r2), and one find met at the lane gate (L-9r2) (head `3732235e3`, merged `559260adb`).
+No `src/` or `bootstrap/` change (`git diff 9bbe2b32f -- src bootstrap` is empty; build/cycc is its own fixpoint). No
+decision of the user's applies to a bite: each is a fix to what the source says, and the finds the lane met are fixed
+under D3 (the user, 2026-12-11: a find faster to fix than to write up is fixed in this release). Four issues closed:
+getenv's block, the thread-local block, `thread_local_alloc`'s race and the INT_MAX requests. `file_read_whole`'s heap
+(2026-10-28) was closed for regular files here (L-9) and closes whole with memfix F-2, below, which takes the filing's
+fix 1. `cyrius_api_surface`: 5932 public fns, the snapshot unchanged (every new fn is private). Met and handed on, not
+this lane's bites: lib/args.cyr has no cx arm (fixed in wave 2, tidy T-3, agent default a8);
+`regression_pipe_read_all` / `regression_pipe_write_all` with a timeout return at once on Windows (filed at integration:
+[2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md](docs/development/issues/2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md),
+placed at 6.7.20); niyama's matcher memos and yantra's session registry are the regex class in folds (filed at
+integration:
+[2026-12-11-niyama-matcher-memos-do-not-survive-alloc-reset.md](docs/development/issues/2026-12-11-niyama-matcher-memos-do-not-survive-alloc-reset.md),
+placed at 6.7.20, to be fixed at niyama's source); the same one-request-over-INT_MAX shape in sigil, sandhi and patra
+(filed at integration:
+[2026-12-11-fold-io-loops-pass-one-request-over-int-max.md](docs/development/issues/2026-12-11-fold-io-loops-pass-one-request-over-int-max.md),
+placed at 6.7.20, to be fixed at each fold's source); sigil's stale comments on slots across a reset and on
+`thread_local_alloc` (`src/crypto_scratch.cyr:61-65`, `:185-188`, `poly1305_init`'s header), which ride in sigil's next
+patch with
+[2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md](docs/development/issues/2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md);
+nine gates that stop without a verdict under `bash -eo pipefail`, identically at `9bbe2b32f` (resolved in the release
+by the refold `65f8a0f91`, net `ec5dc84c3` and tidy T-7 / T-8 fixes; the lane's staged note was never filed).
+
+#### L-1 — `getenv` / `env_block` keep the environment block off the reset heap (lane iotls, commit 6fd1ee2ef)
+
+- **`getenv` / `env_block` read freed memory after `alloc_reset()`** (lib/io.cyr; found by the review of bayan 1.11.3's
+  audit fixes). `_env_load` reads the environment once and keeps it for the life of the process (6.5.36), in a block
+  from `alloc()`. A reset zeroed that block and issued it again while `_env_blk` still named it, so every later `getenv`
+  read as unset and, once the program allocated again, answered the new owner's `NAME=value`. The filed repro
+  (`HOME=/home/real`) printed `/home/real`, `(unset)`, `/from-a-request-body`, exit 1, on x86_64, aarch64 (qemu-aarch64
+  and pi), macOS arm64 and x86_64 (ecb, ach — the macOS branch measured RED for the first time; the filing had reasoned
+  it from the code) and cxvm. Windows asks per name, has no block, and was green before and after (cass, wine). Now the
+  block — the /proc read, its growth buffers and macOS's flattened envp copy — is a private anonymous mapping
+  (`_env_map`: mmap_anon, still bounded by ALLOC_MAX as the heap block was, so `ALLOC_MAX = 0` still refuses the load
+  and a later call retries); the growth path and the failure paths unmap the outgrown buffer (`_env_unmap`). cx has no
+  mapping (cyr_mmap refuses there): its block stays heap, and `_env_load` reads it again after a reset —
+  lib/alloc_cx.cyr's `alloc_reset` counts its resets in the private `_cx_heap_resets`. lib/io.cyr includes lib/mmap.cyr.
+  The repro now prints `/home/real` three times, exit 0, on each of those targets. Rows:
+  tests/tcyr/crossos/getenv_survives_alloc_reset.tcyr (new; 11 rows on x86_64 Linux, 8 on cx, 4 on PE: R1–R3 the repro's
+  three lines on CYRIUS_TEST_ENV or PATH, and `env_block` after the resets; R4 a self-run copy whose environment opens
+  with a 40,000-byte variable, so the /proc block grows 16 → 32 → 64 KB, reading it and the entry after it across resets
+  and a planted heap, its control exiting 3) — parent 6 passed / 4 failed on x86_64 and pi, 7 / 4 on ecb and ach, 5 / 3
+  on cxvm; after 11/11 there, 8/8 on cxvm, 4/4 on cass and wine both ways; qemu-aarch64 9/11 (R4's copy cannot be exec'd
+  without binfmt, 127, as exec_cmd_forwards_environment.tcyr; pi runs R4 green).
+  tests/gates/codegen/cx_crossos_rows_run.sh R28 runs it native and on cxvm (80/80, WANT 78 → 80; the pre-fix stdlib RED
+  on both legs, the cx reset check alone removed RED on cxvm). tests/tcyr/crossos/io_refused_alloc.tcyr gains a first
+  group (`ALLOC_MAX = 0` refuses the block: `env_block` 0, length 0; the next call loads it; 14 rows natively, 13 on PE;
+  the ALLOC_MAX bound removed from `_env_map`: 2 RED). tests/gates/toolchain/manifest_read_whole_file.sh axis 6 counts
+  `(alloc(_via)?|_env_map)\(` sites (with `alloc(` alone it found 2, under its floor of 5; the growth `_env_map` check
+  deleted: `unchecked:`; ledger q / r). The guide's alloc_reset section and Environment bullet, and the getenv /
+  env_block headers, say the block survives a reset. No decision needed (a fix to what getenv's header promised: one
+  read, one buffer, for the life of the process).
+- Issue:
+  [2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md](docs/development/issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md)
+
+#### L-2 — `argc` / `argv` keep the argument blob off the reset heap (lane iotls, commit d09c98182)
+
+- **`argc()` / `argv(n)` read freed memory after `alloc_reset()`** (lib/args.cyr's Linux arm, lib/args_win.cyr; met
+  while writing L-1's test). `args_init` kept the blob `argc()` / `argv(n)` read — /proc/self/cmdline on Linux,
+  CommandLineToArgvW's UTF-8 on Windows — in `alloc()` memory, so after a reset `argc()` counted the zeroed bytes and
+  `argv(1)` read `""` and then whatever the heap's next owner wrote there. Now `_args_map(n)`: mmap_anon (VirtualAlloc
+  on PE), bounded by ALLOC_MAX as the heap blob was, so args_read_to_eof.tcyr's growth-refusal row holds unchanged; the
+  Linux read loop unmaps each outgrown buffer and, on a failure, the one it held. lib/args.cyr's Linux arm and
+  lib/args_win.cyr include lib/mmap.cyr. macOS and agnos read the entry stack, have no blob, and were never affected.
+  Row: tests/tcyr/crossos/args_survive_alloc_reset.tcyr (new, 8 rows; none on cx, where lib/args.cyr had no arm: A1 this
+  process's `argc` / `argv(0)` across a reset and a planted heap; A2 a self-run copy with `first-arg second`; A3 its
+  control, exit 3) — parent 4 passed / 4 failed on x86_64, pi, cass and wine; after 8/8 on each, and 8/8 on ecb and ach
+  both ways. args_init_long_cmdline.sh (5.2 MB, two doublings, its M1 / M2 mutants) green. No decision needed (a fix to
+  what the source says).
+- Met in:
+  [2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md](docs/development/issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md)
+
+#### L-3 — thread-local slot blocks are private mappings (lane iotls, commit 59f68cc0f)
+
+- **A thread-local slot did not survive `alloc_reset()`** (lib/thread_local.cyr; found by the review of sigil 3.14.5).
+  On Linux `thread_local_init` took the thread's 4 KB slot block from `alloc()` and pointed `%fs` / `TPIDR_EL0` at it;
+  on Windows `_tlocal_win_block` took each thread's 1 KB block from `alloc()` and handed it to `TlsSetValue`. A reset
+  zeroed the block and handed it to the program while the register (or `TlsGetValue`) still named it: a slot read the
+  program's next allocation, and a store to it wrote into the program's memory (sigil's handle-less Poly1305 stream
+  finds its state through a slot). The filed repro (tl.cyr, verbatim) printed `1234 / 7777 / 1`, exit 1, on x86_64,
+  aarch64 (qemu-aarch64, pi) and Windows (wine, cass); it prints `1234 / 1234 / 0`, exit 0, now. ecb and ach print
+  `1234 / 1234 / 0` before and after, and cxvm prints it: macOS, agnos and cx keep the main thread's slots in a static
+  array. Now `thread_local_init` maps its block (`_tlocal_map`: mmap_anon, zero-filled, still bounded by ALLOC_MAX;
+  unmapped again when the install fails), and the Windows blocks are carved from private 64 KB mappings, so a thread
+  still costs 1 KB rather than a 64 KB VirtualAlloc reservation and a 4 KB commit. (This commit carved 64 blocks a
+  mapping under a CAS lock; L-6 replaced the carve with the lock-free `_tlocal_slab`, whose first 16 bytes hold the
+  mapping's bump offset: 63 blocks a mapping, L-6r.) lib/thread_local.cyr includes lib/mmap.cyr; its header, the guide's
+  alloc_reset section and stdlib-reference's thread_local section say the slots survive a reset. Rows:
+  tests/tcyr/crossos/thread_local_survives_alloc_reset.tcyr (new; no `fn main`: R1 the filed repro's shape; R2 a 1 MB
+  plant after a reset — the slot still reads 1234, a never-written slot 0, stores change no planted word; W,
+  Windows-only here and every real-thread target from L-6, 70 workers across a reset and a plant over the whole old
+  heap) — parent 5/10 on x86_64, qemu-aarch64 and pi, 11/18 on wine and cass (R1 ×2, R2 ×3, W ×2: 70 workers read the
+  plant, 70 planted words changed); after 10/10 and 18/18; ecb and ach 10/10 both ways; cxvm 10/10.
+  tests/gates/concurrency/tls_window_matches_max_slots.sh axis 3 pins the Windows block's size to the const (two mutants
+  RED). No decision needed.
+- Issue:
+  [2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md](docs/development/issues/archived/2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md)
+
+#### L-4 — `thread_local_alloc` claims a slot by CAS (lane iotls, commit 35c418a60)
+
+- **`thread_local_alloc()` could hand two threads the same slot** (lib/thread_local.cyr; from sandhi 1.14.1's audit). A
+  claim was an unlocked read-then-bump of `_tlocal_next_slot` under a "main thread, before any worker" contract a
+  library cannot always keep: sandhi claims lazily from a pooled server's workers, sigil on its first crypto use. Two
+  claims at once got the same slot, and two libraries overwrote each other's per-thread state. Now a claim is a CAS loop
+  — `atomic_load` the counter, -1 past the last slot, `atomic_cas` s → s + 1 (atomic_cas has x86, aarch64 and cx arms) —
+  callable from any thread at any time; the header's "NOT atomic / main thread only" contract is replaced, and
+  stdlib-reference's row says so. Row: tests/tcyr/crossos/thread_local_alloc_concurrent.tcyr (new: C1 100 rounds, the
+  counter reset to 16 white-box, four workers released together, each making 28 claims — all 112 library slots — no slot
+  handed out twice and none refused; C2 the next claim is -1; S the single-thread order 16..127, then -1, then -1 again,
+  on every target, cx and agnos included). Parent, duplicate hand-outs in 100 rounds (C1 and C2 RED on each): x86_64
+  7,148, qemu-aarch64 7,015, wine 7,658, cass 3,816, pi 3,373, ecb 7,553, ach 8,068; after 8/8 on all seven, cxvm 3/3
+  (S). No decision needed.
+- Issue:
+  [2026-12-08-thread-local-alloc-is-not-atomic.md](docs/development/issues/archived/2026-12-08-thread-local-alloc-is-not-atomic.md)
+
+#### L-5 — Windows `thread_local_init` answers 0 without a block (lane iotls, commit 4d4c23582)
+
+- **On Windows `thread_local_init()` answered 1 when its slot block could not be had** (lib/thread_local.cyr; met in
+  L-3). It returned 1 whatever `_tlocal_win_block()` answered, so a refused block went unreported until the first slot
+  access stored through address 0. It answers 0, as the Linux arm always has and as its header ("1 on success, 0 on
+  failure") said. Row: thread_local_survives_alloc_reset.tcyr R0 — with `ALLOC_MAX = 0`, `thread_local_init` answers 0
+  where it maps a block (Linux, Windows) and 1 where the main thread's slots are a static array (macOS, agnos, cx); with
+  the bound back, 1. Parent on wine and cass 19/20 (R0 got 1); after 20/20; x86_64, qemu-aarch64 and cxvm 12/12. No
+  decision needed (a fix to what the source says).
+- Met in:
+  [2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md](docs/development/issues/archived/2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md)
+
+#### L-6 — a live thread's own memory is off the reset heap (lane iotls, commit 6e7b28335)
+
+- **A thread's own memory did not survive `alloc_reset()`** (lib/thread.cyr, lib/thread_macos.cyr, lib/thread_local.cyr;
+  the issue's "same shape nearby", which it reasoned from the code — measured here; the L1 and L2 briefs had placed the
+  worker blocks with 2026-11-13, and the lane fixed them here under D3). Four things were heap: a
+  `thread_create` worker's slot block (Linux CLONE_SETTLS, arm64 macOS), its Linux handle, its macOS control block, and
+  the arm64-macOS thread registry's later chunks (`_tls_grow`). A reset with workers running handed them to the program:
+  a worker's slots read the program's bytes and its stores wrote there; its exit wrote into the program's memory (the
+  kernel's CLONE_CHILD_CLEARTID on Linux, the done word on macOS); on x86 macOS the worker handed program bytes to
+  bsdthread_terminate as its map base and size, and on Linux `thread_join` munmapped whatever (base, size) the program's
+  bytes named; on arm64 macOS a slot lookup past the 64th thread walked the program's bytes as a registry chunk (SIGSEGV
+  on ecb). Now on Linux one mapping holds the stack, the handle (16-aligned at the stack's top) and the TLS block above
+  it — fresh pages, so the zero loop is gone — and `thread_join`'s one munmap releases all three, as
+  `thread_create_detached`'s already did: `thread_create` takes nothing from the heap, and a handle is gone after its
+  join (join consumes it, as documented). Elsewhere the blocks come from lib/thread_local.cyr's `_tlocal_slab(n)`:
+  zeroed 16-aligned blocks carved from 64 KB private mappings and never freed (the heap blocks never were), lock-free (a
+  CAS installs a mapping, and each mapping's first word is its bump offset), so no lock is held across a fork. It
+  replaces L-3's Windows carve and serves the Windows slot blocks, macOS's control blocks (both arches), arm64 macOS's
+  slot blocks and its registry chunks (the loser's chunk is dropped, 1 KiB, as before). A handle taken before a reset
+  can be joined after it. Rows: thread_local_survives_alloc_reset.tcyr W on every real-thread target — 70 workers, past
+  a 64-entry registry chunk and a 63-block slab mapping, their handles in a static array: W1 each slot reads back its
+  own value, W2 stores change no planted word, W3 every worker is joined after the reset and the plant is still
+  unchanged. Parent: x86_64, qemu-aarch64 and pi 19/22 (W1 70, W2 70, W3 140 words), ecb rc 139, ach 21/22 (W3: 70 done
+  words in the plant), wine and cass already 22/22 after L-3; after 22/22 on all seven.
+  tests/gates/memory/stdlib_alloc_refusal_sentinels.sh: `thread_create`'s row pins that it allocates nothing (with the
+  parent's thread.cyr it says "allocated MORE"); the old row, which refused `thread_create`'s first alloc, became a
+  thread jumping to 0 (rc 139) once `thread_create` stopped allocating. tls_window_matches_max_slots.sh axis 3: the
+  Windows block is `_tlocal_slab(_TLOCAL_WIN_NB)` (a literal size RED). The 50 thread-using .tcyr pass on pi, ecb, ach
+  and cass; on qemu-aarch64 and wine two fail, identically on the parent (thread_detach's VA rows, qemu's documented
+  false leak; tls_first_use_threads' "a server ctx installs it", wine's system CA store). The guide's alloc_reset
+  section and stdlib-reference's `thread_join` row say so. `alloc_used()` no longer grows when a thread starts (Windows
+  from L-6r2). No decision needed: valid programs compute the same.
+- Met in:
+  [2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md](docs/development/issues/archived/2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md)
+  (its "same shape nearby"; it also does item 1 of the open
+  [2026-11-13-thread-handle-tls-and-channels-never-freed.md](docs/development/issues/2026-11-13-thread-handle-tls-and-channels-never-freed.md)
+  on Linux)
+
+#### L-7 — lib/io.cyr's read-all / write-all loops ask for at most 1 GiB a request (lane iotls, commit 117f2644d)
+
+- **lib/io.cyr's read-all / write-all helpers failed on macOS for a buffer over INT_MAX, and read a 2^32 bound as an
+  empty file on Windows** (filed by tula from its macOS CI). Each loop passed the whole remainder to one read(2) /
+  write(2) and looped only on a short count. Linux caps a request at MAX_RW_COUNT (0x7ffff000) and answers short, so the
+  loop went round; Darwin refuses a request over INT_MAX (-EINVAL, nothing moved), so on macOS `file_write_all`,
+  `file_write_all_r`, `file_write_atomic`, `file_replace_atomic`, `file_append_locked`, `file_read_all`,
+  `file_read_all_r` and `file_read_whole_into` failed outright on more than 2 GiB − 1 bytes (measured on ecb and ach
+  with one `alloc(0x80000000)` — ALLOC_MAX itself is one byte over — for each but the two atomic writers, which share
+  `_io_write_full`: -22 / `Err(IoOther)`). Windows' ReadFile / WriteFile take a DWORD count: a bound of exactly 2^32
+  asked for 0 bytes and the read answered 0, an empty file (measured on cass and wine). Now one private helper,
+  `_io_rw_chunk(n)` = min(n, 1 GiB), sets every loop's request — `_io_write_full` (behind file_write_all,
+  file_write_all_r, file_write_atomic, file_replace_atomic, `_io_replace_atomic_in`, file_append_locked),
+  `file_read_all`, `file_read_all_r`, `_io_read_whole` (the `file_read_whole*` family) and `_env_load`'s /proc read (for
+  completeness) — with the short-count handling unchanged. The raw `file_read` / `file_write` / `sys_*` keep their
+  one-request semantics; their comments and docs/stdlib-reference.md's io rows now say a request over INT_MAX is -EINVAL
+  on macOS and one of 4 GiB or more is cut mod 2^32 on Windows. Row: tests/tcyr/crossos/io_rw_over_int_max.tcyr (new; no
+  `fn main`: C `_io_rw_chunk` passes up to 1 GiB and cuts 1 GiB + 1, 0x80000000 and 2^32, on every target, cx too; W
+  0x80000000 bytes from one `alloc(0x80000000)` to the null device — /dev/null, NUL on Windows — through file_write_all,
+  file_write_all_r and file_append_locked; R the null device read with maxlen 0x80000000 through file_read_all and
+  file_read_all_r; F a 10-byte file read with a bound of 2^32 through file_read_all, file_read_all_r and
+  file_read_whole_into: 10, the bytes, the NUL; W / R / F skip by name when the 2 GiB alloc is refused, and on cx). The
+  mutant `_io_rw_chunk(n) = n` (the parent's requests): x86_64 20/23 (only the C rows), ecb and ach 6/23 (W, R, F all
+  -22 / `Err(IoOther)`), cass and wine 14/23 (F read 0: the wrapped count), pi 13/23 in that run (F -14: ASLR put the
+  buffer within 4 GiB of the address-space top; a later run passed F) and qemu-aarch64 13/23 (F -14: qemu-user checks
+  the whole 2^32 range); after 23/23 on each, cxvm 5/5 (W / R / F skipped by name). No decision needed.
+- Issue:
+  [2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md](docs/development/issues/archived/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md)
+
+#### L-8 — the capture readers and the regression pumps ask for at most 1 GiB a request (lane iotls, commit 158ae6fa0)
+
+- **A process capture into a buffer over INT_MAX was empty on macOS, and one with a 2^32 bound was empty on Windows**
+  (lib/process.cyr, lib/process_win.cyr, lib/regression.cyr; met in L-7). `run_capture`, `exec_capture`,
+  `exec_capture_status`, `exec_capture_str` and `exec_env*` (`_proc_read_pipe`; `_win_drain` on Windows), the regression
+  harness's capture verbs (`_regression_capture_read`, behind `regression_exec_capture_status` and its siblings),
+  `regression_pipe_read_all` and `regression_pipe_write_all`'s unbounded path (`_regression_pipe_write_loop`) handed the
+  whole remaining length to one read / write. On macOS a length over INT_MAX was refused: the capture answered 0 bytes
+  and the child then died of the SIGPIPE that caused (exit 141, ecb and ach), and `regression_pipe_write_all` wrote 0.
+  On Windows ReadFile's DWORD wrapped a 2^32 bound to 0 and the capture answered 0 bytes (cass, wine). Each request now
+  asks for at most 1 GiB, as L-7's loops (`_io_rw_chunk`; inline in process_win.cyr, which does not include io.cyr —
+  adding it would hand every PE process.cyr includer io.cyr's names). lib/process_agnos.cyr and lib/regression_agnos.cyr
+  are untouched (no evidence of a limit there). docs/stdlib-reference.md's process section: "Any capture length
+  (6.7.19)". Rows: io_rw_over_int_max.tcyr P (exec_capture_status into the 2 GiB buffer, then with a bound of 2^32:
+  26 bytes, the bytes, exit 73 — the child is the test itself) and G (POSIX: `regression_exec_capture_status` at both
+  bounds, `regression_pipe_read_all` on a pipe holding 3 bytes at both bounds, `regression_pipe_write_all` of
+  0x80000000 bytes to the null device). With the 6.7.18 libs: ecb and ach 10/40 (every P and G row: 0 bytes, P's child
+  dead of SIGPIPE, 141), cass and wine 18/29 (P2 0 bytes, plus L-7's F rows), x86_64 and pi 37/40 (only the C rows:
+  Linux clamps); after 40/40 on x86_64, pi, ecb and ach, 29/29 on cass and wine. qemu-aarch64 cannot exec the child copy
+  (no binfmt, 127) either way; cxvm compiles no P / G (lib/args.cyr had no cx arm) and runs 5/5. The 19 process /
+  regression crossos files: 19/19 on pi, ecb, ach and cass. No decision needed.
+- Met in:
+  [2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md](docs/development/issues/archived/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md)
+
+#### L-9 — `file_read_whole*` reads a regular file into one buffer of its size (lane iotls, commit 71464f478)
+
+- **A whole-file read took 2–4× the file's size of heap, never given back** (lib/io.cyr; filed from kii 1.9.1's
+  measurements). `file_read_whole`, `file_read_whole_max`, `file_read_whole_a` and `file_read_whole_into` started at
+  4 KiB and doubled, keeping every buffer they outgrew (the bump heap cannot free, and nothing called free_via), and a
+  buffer filled exactly was doubled before the read that would have seen end of file. Now, in `_io_read_whole`: (1) the
+  first buffer is the size the open fd reports — `_io_size_left`: SEEK_CUR, SEEK_END, then SEEK_SET back to the SAVED
+  position (on macOS /dev/fd/N and /dev/stdin open as a dup that shares the caller's offset), on every target (Windows
+  through SetFilePointerEx) — plus one slack byte, so a regular file is read into one buffer of its size; a source that
+  reports no size (a pipe, a console, a tty, procfs's seq files, /dev/kmsg) doubles from 4 KiB as before; (2) a full
+  buffer, or none yet, reads one byte into a local before it grows: end of file there means the buffer holds the whole
+  file and nothing is allocated, so a pipe of exactly 2^24 bytes no longer pays for an empty 2^25 buffer, and nothing is
+  allocated before the first byte (an ext4 directory answers SEEK_END with 2^63 − 1: without the probe
+  `file_read_whole("dir")` would have allocated 2 GiB before its -EISDIR); (3) a buffer this call allocated and outgrew
+  goes back through free_via (a real free on a freeing Allocator), never the caller's `{ ptr, cap }`, and
+  `file_read_whole_a` hands back to `a` a buffer the read allocated before it failed (-EFBIG, a read error, a refused
+  growth). The read to end of file stays the only length: a file that changes size mid-read costs a growth, never a
+  wrong answer. An empty file read with no buffer given takes 1 byte for the NUL (was 4097). The read keeps L-7's
+  `_io_rw_chunk` (io_rw_over_int_max.tcyr re-run: x86_64, ecb, ach, pi 40/40, cass 29/29). This bite does not take the
+  issue's fix 1 (grow in place in `_bump_realloc`): lib/alloc.cyr is compiler source. memfix F-2, below, takes it. The
+  filed repro (x86_64), heap the read took, parent → now: 4,096 B 12,304 → 4,104; 1,000,000 B 2,093,128 → 1,000,008;
+  2^20 4,190,288 → 1,048,584; 2^24 and 2^24 + 1 67,104,880 → 16,777,224; 2^28 (`max`) 536,866,952 → 268,435,464;
+  2^28 + 1 refused both ways; a pipe of 2^24 67,104,880 → 33,550,440; a pipe of 2^24 + 1 67,104,880 both ways (it needs
+  the 2^25 buffer, and the bump heap cannot free the ones before it; at the release head the two pipe rows are memfix
+  F-2's: 16,777,224 and 33,554,440); /proc/self/status and a sysfs file 4,104 both ways, /dev/null 4,104 → 8, a
+  directory 4,104 → 0. Rows: tests/tcyr/crossos/io_read_whole_heap.tcyr (new; no `fn main`: H `alloc_used()` delta ≤
+  size + 16 at 4096, K (2^20; 2^18 on cx), K + 1 and a file of exactly `max`, and through `_a` with a counting Allocator
+  ONE allocation of size + 2, not freed; E `max + 1` is -EFBIG, through `_a` its one buffer freed through the Allocator;
+  U a buffer the file fits allocates 0, one exactly the file's size allocates 0 (it doubled), a smaller one grows once;
+  D a directory fails and allocates 0; N the null device: length 0, a buffer, the NUL; P (Linux, macOS) a pipe through
+  /proc/self/fd/N or /dev/fd/N with a counting Allocator whose free scribbles 0xEE — 10000 bytes intact, 3 allocations /
+  2 frees, exactly 8192 bytes takes 4097 + 8193 and no third buffer, a refused growth -ENOMEM, -EFBIG frees what it
+  took, an empty pipe length 0; O (Linux, macOS) the shared offset — macOS reads 4093 bytes from byte 3, Linux reopens;
+  a meter row that `alloc_used()` still counts) — parent 48/69 on x86_64, qemu-aarch64, pi, ecb and ach, 37/50 on cass
+  and wine, 33/50 on cxvm; after 69/69 and 50/50. tests/tcyr/crossos/file_read_whole_bounded.tcyr takes the new truth
+  (`_a`'s count 3 → 1; `_into`'s cap 12000 → 10001; `fail_after_n_allocs(1)` on a regular file now succeeds, the
+  refused-growth row moved to P; the max-9999 row pins the clamp of the reported size): the parent's lib fails 4 on
+  x86_64, ecb, ach, pi and cass; after 37/37, 36/36 on cass and wine. tests/gates/memory/read_whole_heap.sh (new, x86_64
+  Linux, registered in check.sh after io_alloc_refused_per_call): the filed repro verbatim with its manifest stdlib,
+  files of 4096, 2^24, 2^24 + 1 and 2^28 (sparse) at ≤ 1.01×, 2^28 + 1 refused, a pipe on /dev/stdin of 0, 2^24 (≤
+  2.01×) and 2^24 + 1 bytes read to EOF (on the parent's io.cyr rows 1 and 3 FAIL). Mutations (x86_64 unless named),
+  each RED: the hint off (12 heap rows, 4 bounded), growth before the probe (U-exact, P 8192), no free_via after the
+  copy (3), no free on `_a`'s failure path (2), the hint not clamped to `max` (5 + 3), the restore to 0 instead of the
+  saved position (O on ecb and ach: 4096 read, not 4093). Met: manifest_read_whole_file.sh axis 6 scanned only `var X =
+  alloc...(` sites and saw 4 of its floor 5 once the reader re-assigns `buf`; it scans `(var )?X = alloc...(` (5 sites,
+  all checked; ledger row s: the empty-file alloc's check removed is `unchecked:`, which the var-only scan let through).
+  No decision needed (a fix to what the source says).
+- Issue:
+  [2026-10-28-file-read-whole-keeps-outgrown-buffers.md](docs/development/issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md)
+
+#### L-9r — a reused `file_read_whole_into` buffer at least doubles (lane iotls, review fix, commit 74bdcd13b)
+
+- **Review must-fix 1, a regression inside this release.** L-9's `_io_grow_cap` answered exactly size + 1 whenever the
+  open file reported more than `cap`, even for a `{ ptr, cap }` the caller reuses: a config re-read through one buffer
+  while the file grew 100 B a read took a fresh exact-size buffer every read — 200 growths and 4,011,200 B of bump heap
+  over 200 re-reads, where 6.7.18's doubling took 1 growth, 32,776 B. The hinted capacity is now
+  `min(max(size + 1, 2 × cap), max)`: a fresh `{ 0, 0 }` read still takes exactly size + 1 (H, E and bounded's 10001
+  unchanged), and a reused buffer the file outgrew at least doubles, so a slowly growing file re-read through one buffer
+  costs log-many growths. Row: io_read_whole_heap.tcyr "U re-read" (6 rows: 200 re-reads, 10,000 → 30,000 B, at most 2
+  growths, heap ≤ 2× the final size + 64, the last read's bytes; L-9's io.cyr: 2 FAIL, 200 growths) — 75/75 on x86_64,
+  qemu-aarch64, pi, ecb and ach, 56/56 on cass, wine and cxvm; the review's probe: 2 growths, 60,016 B.
+- Issue:
+  [2026-10-28-file-read-whole-keeps-outgrown-buffers.md](docs/development/issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md)
+
+#### L-1r — `lib/regex.cyr`'s matcher memo is off the reset heap (lane iotls, review fix, commit c25a40aac)
+
+- **Review must-fix 2: `lib/regex.cyr`'s matcher wrote into the program's memory after `alloc_reset()`** (lib/regex.cyr,
+  lib/alloc_agnos.cyr, lib/alloc_cx.cyr; `_re_m_lastgen` is in the getenv issue's "same shape elsewhere").
+  `_re_m_lazy_init` took the two thread lists and the generation table (`_re_m_cur`, `_re_m_next`, `_re_m_lastgen`,
+  about 1.4 MB) from `alloc()` once per process, at the first match. After a reset every search wrote its thread lists
+  into the program's next allocation, silently — its answer stayed right (the review's probe: one search after a reset
+  and a 4 MiB 0x55 plant changed 736 planted bytes). Each buffer is now a private mapping (`_re_m_map`: refused above
+  ALLOC_MAX as each `alloc()` was; a set-up that fails part way unmaps what it took, `_re_m_unmap`). cx and agnos have
+  no such mapping (cyr_mmap refuses there): the buffers stay heap and are taken again when the allocator's reset count
+  moved (`_re_m_heap_resets`: lib/alloc_cx.cyr's `_cx_heap_resets`, and a new private `_agnos_heap_resets` that
+  lib/alloc_agnos.cyr's `alloc_reset` bumps). The brief's fix (mmap_anon with a cx fallback) would have broken regex on
+  agnos, where mmap_anon answers 0: every match would have failed. regex.cyr includes lib/mmap.cyr. Rows:
+  tests/tcyr/crossos/regex_survives_alloc_reset.tcyr (new, 16: R0 with ALLOC_MAX below a thread list's 688,136 B the
+  first match is refused, then with the bound back the memo sets up; R1–R3 a search, a reset, a plant, a fresh compile
+  and search — the offset, a non-match, `regex_match`, no planted word changed) — 16/16 on x86_64, qemu-aarch64, pi,
+  ecb, ach, cass, wine, cxvm and agnos under the fake kernel's cli mode; with the parent's regex.cyr 14/16 natively, on
+  cx and on agnos (92 / 99 planted words changed). tests/gates/codegen/cx_crossos_rows_run.sh R29 (native + cxvm, floor
+  16; WANT 80 → 82; the parent's regex.cyr RED on both legs; the reset check alone removed RED on cxvm).
+  tests/gates/platform/agnos_peer_fake_kernel.sh axis 15 runs the agnos build whole under the cli mode (three mutants
+  RED: the parent's regex.cyr, the reset check removed, `alloc_reset`'s `_agnos_heap_resets` bump removed).
+  stdlib_alloc_refusal_sentinels.sh drops the three lazy-init heap rows (the memo takes no heap now; floor 67 → 64; with
+  the parent's regex.cyr the probe fails "regex_match k=3: allocated MORE"). stdlib-reference's regex entry (the
+  Includes line, the memo survives a reset, 44 of 55 fns private), the guide's alloc_reset paragraph and mmap.cyr's
+  includer list say so. No decision needed.
+- Issue (its "same shape elsewhere"):
+  [2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md](docs/development/issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md)
+
+#### L-7r — socket and async requests ask for at most 1 GiB (lane iotls, review fix, commit f0958b1d1)
+
+- **Review must-fix 3: a socket send or receive over INT_MAX failed on macOS, and on Windows a send of INT_MAX bytes and
+  a 2^32-byte async receive failed** (lib/net.cyr, lib/async.cyr, lib/async_macos.cyr, lib/async_win.cyr; L-7's root
+  cause). `_net_os_send` / `_net_os_recv` (behind `sock_send`, `sock_send_all`, `sock_send_a`, `sock_recv`,
+  `sock_recv_a`) handed the whole length to one write(2) / read(2): macOS refused one over INT_MAX (-EINVAL, nothing
+  sent; `sock_send_all(0x80000000)` = -22 on ecb). Met beside it, the same root cause: the Windows arm's INT_MAX cap is
+  too large for real Windows — a non-blocking send of 0x7FFFFFFF bytes is WSAENOBUFS (-10055 on cass; 1 GiB is taken
+  whole), so `sock_send_all` of a 2 GiB buffer failed there too; lib/async_macos.cyr's `async_recv` / `async_send` tasks
+  and `async_relay_once`'s read were one request (-22 on macOS); lib/async_win.cyr's `async_recv` / `async_send` stored
+  the length into WSABUF's 32-bit `len` (a 2^32-byte `async_recv` asked for 0 bytes, and its 0 read as a closed peer),
+  and the relay's ReadFile / WriteFile fallbacks took the uncapped length (a DWORD); lib/async.cyr's epoll arm (Linux
+  clamps, but a request past the buffer is EFAULT on qemu-aarch64 and on a high-mapped pi buffer, as L-7's F rows
+  found). Every arm now asks for at most 1 GiB (`_io_rw_chunk` in net.cyr and the epoll arm; `_asm_rw_chunk` in the
+  macOS peer and `_asw_buf_len` in the Windows peer, which do not include io.cyr); agnos's arms are untouched (no
+  evidence of a limit there; the net arm's cap reaches agnos and is harmless). A short count is legal and every caller
+  takes one. stdlib-reference's sock_send / sock_recv row says so. Row: tests/tcyr/crossos/net_rw_over_int_max.tcyr
+  (new: S1 `sock_send` of 0x80000000 on a non-blocking loopback pair, Ok with a short count; S2 `sock_send_all` of it —
+  the full socket's errno, -EAGAIN or WSAENOBUFS once 1 GiB is outstanding on real Windows, or all of it, never -22; R1
+  / R2 `sock_recv` with a length of 0x80000000 / 2^32 on 3 bytes; A1 `async_send` (POSIX; Windows skips by name: an
+  overlapped send waits for the peer); A2 `async_recv` with 2^32 (on Windows on an `async_connect` socket, which the
+  IOCP completes); A3 `async_relay_once` from a 3-byte file with 2^32; skips by name on cx / agnos and where the 2 GiB
+  alloc is refused). With the parent's net / async libs: ecb and ach 17/31 (S, R and A all -22), cass 20/26 (S1
+  `Err(10055)`, A2 / A3 0), wine 21/26 (A2 / A3 0), qemu-aarch64 A2 / A3 -14 (the uncapped epoll arm), x86_64 and pi
+  31/31; after 31/31, 26/26 on cass and wine; cxvm skips by name. No decision needed.
+- Issue (its root cause):
+  [2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md](docs/development/issues/archived/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md)
+
+#### L-6r — a 64 KB slab mapping holds 63 one-KiB blocks (lane iotls, review fix, commit 70d62cd9b)
+
+- **Review must-fix 4.** `_tlocal_slab` keeps the mapping's bump offset in its first 16 bytes, so a 64 KB mapping holds
+  63 one-KiB Windows blocks (16 + 63 × 1024 = 64,528; a 64th would end at 65,552).
+  thread_local_survives_alloc_reset.tcyr's header and TSR_K comment said 64; they say 63 (70 workers still cross a
+  mapping boundary, so the rows are unchanged). Comments only.
+- Issue:
+  [2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md](docs/development/issues/archived/2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md)
+
+#### L-2r — mmap.cyr's includer list and the args entry name the new include (lane iotls, review fix, commit c4ad5d628)
+
+- **Review must-fix 5.** L-2 made lib/args.cyr's Linux arm and lib/args_win.cyr include lib/mmap.cyr, but mmap.cyr's
+  header did not list them and docs/stdlib-reference.md's args entry said "Includes: syscalls + alloc on Linux". The
+  header names args (its Linux arm), args_win and regex; the args entry reads "Includes: syscalls + alloc + mmap on
+  Linux, alloc + string on agnos, alloc + mmap in the Windows peer". Docs only.
+- Met in:
+  [2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md](docs/development/issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md)
+
+#### L-6r2 — a Windows thread start takes no heap; the guide's getenv row names cx (lane iotls, review fix, commit 9095fd6e3)
+
+- **Review must-fix 6.** (a) lib/thread_win.cyr's `thread_create` took `alloc(48)` per start for CreateThread's
+  parameter block, never freed — the one heap block a thread start still took after L-6. The 0xF007 reroute loads all
+  six fields before CreateThread runs, so it is a 48-byte stack block now, and a Windows thread start takes no heap
+  either. Row: thread_local_survives_alloc_reset.tcyr H (`thread_create` and its join take 0 heap bytes) — with the
+  parent's thread_win.cyr 24/26 on wine and cass (it took 48), after 26/26; x86_64, qemu-aarch64, ecb, ach and pi 26/26,
+  cxvm 12/12. tests/gates/platform/macos_arm64_real_threads.sh's mechanism grep reads `syscall(61447, &a)` (a mutant
+  that drops the CreateThread argument is still RED). (b) The guide's getenv row said the environment is off the heap
+  everywhere; it says cx, which has no mapping, keeps it on its heap and reads it again after a reset.
+- Issues:
+  [2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md](docs/development/issues/archived/2026-12-10-sigil-thread-local-block-does-not-survive-alloc-reset.md),
+  [2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md](docs/development/issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md)
+
+#### L-9r2 — file_read_whole_bounded.tcyr fits the lint limit (lane iotls, review fix, commit 3732235e3)
+
+- **Met at the lane gate.** L-9 left one file_read_whole_bounded.tcyr assertion line at 128 columns: `cyrius lint`
+  warned "line exceeds 120 characters" (0 warnings at the parent). The call is wrapped with the formatter's 2-space
+  continuation; the row and its message are unchanged (37 assertion lines either way): 37/37 on x86_64, qemu-aarch64 and
+  cxvm, 36/36 on wine. Test hygiene.
+- Issue:
+  [2026-10-28-file-read-whole-keeps-outgrown-buffers.md](docs/development/issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md)
+
+#### iotls lane — the lane gate
+
+- **Fixpoint and seed.** build/cycc == cycc(src) == its own output (c2 == c3 == build/cycc, cmp).
+  `git diff 9bbe2b32f -- src bootstrap` is empty, so **seed-derive was not required and was not run** (at L-1 and L-9
+  cycc, cycc_aarch64, cycc_cx and cycc_win_cross, and at L-9 cxvm, were rebuilt from the tree: byte-identical to the
+  base's). Nothing under build/ is committed.
+- **check.sh was not run on the lane** — the integration runs the one full check.sh on the merged tree; there is no lane
+  check.sh summary line.
+- **Gates, each alone** (a throwaway CYRIUS_HOME staged from the tree as check.sh stages one; install.sh not run): 153
+  under `sh` — every gate naming one of the 47 functions the lane changed (derived from the diff), a lane-changed lib
+  file, or edited by the lane: 152 PASS; header_spellings_and_size exits 77 with clang off PATH and PASSES with
+  /usr/lib/llvm22/bin on PATH (environmental); the five `# check: serial` gates alone: PASS. 59 under
+  `bash -eo pipefail` (the lane-edited gates and the gates naming a changed function): 50 PASS; nine stop without a
+  verdict — mutex_single_owner (rc 160), thread_join_single_load (1), alloc_reset_default_allocator (42),
+  freelist_thread_safe (1), agnos_peer_fake_kernel (137), exit_group_wrapper (1), cli_path_reporting_leftovers (1),
+  coverage_corpus_and_failopen (1), io_write_all_never_short (1) — each identical (rc and stopping line) in a
+  `git archive 9bbe2b32f` copy and PASS under `sh`: pre-existing, resolved in the release by the refold `65f8a0f91`,
+  net `ec5dc84c3` and tidy T-7 / T-8 fixes (each reaches its verdict at the release head). After L-9r2, under both
+  shells: tcyr_epilogue_shape (716 .tcyr), tcyr_corpus_cross_compiles (716; agnos allowlist 1),
+  check_tcyr_home_has_helper, tracked_sources_canonically_formatted, manifest_read_whole_file, check_gate_census,
+  gates_never_write_tree, cx_tcyr_runs, removed_symbol_census, api_surface_derive_matches_emitter,
+  fold_namespace_collisions: PASS. dce_pe_macho_layout_declines_compaction run against the live ~/.cyrius resolves
+  `include "lib/thread_local.cyr"` from the released 6.7.18 slot and fails on `_tlocal_slab`; with a tree-staged
+  CYRIUS_HOME (check.sh's setup) it passes. (wsproc W-5, `b4b20a82b`, makes the gate read the tree's lib when run on
+  its own.)
+- **API and hygiene.** 5932 public fns, matching docs/api-surface.snapshot; `cyrius fmt --check`, `cyrius lint` and
+  `cyrius doc --check` clean on every lane-changed .cyr / .tcyr (the one or two untracked deferrals in io, regex, async,
+  async_win and alloc_agnos are the base's).
+- **Per-file exit-code loop**, the 11 .tcyr the lane added or changed, on every target: x86_64 (env -i, private HOME)
+  11/11 exit 0; ecb, ach and pi 11/11, every row; cass 11/11, every row (args 8, bounded 36, getenv 4, heap 56, refused
+  13, rw 29, net 26, regex 16, alloc_concurrent 8, survives 26, tls_first_use_threads 57); wine 10/11
+  (tls_first_use_threads' "a server ctx installs it", -12: wine's system CA store, the same at the base, green on cass);
+  qemu-aarch64 8/11 (args A2 / A3, getenv R4 and io_rw P1 / P2 exit 127: qemu-user cannot exec the self-spawned aarch64
+  copy, the same shape at the base; pi runs them green); cxvm: 10 compile (tls_first_use_threads is refused by name on
+  cx), each exit 0 (args and net skip by name).
+- **The whole native corpus**: 716 / 716 .tcyr exit 0 (env -i, private HOME, repo-root cwd).
+- **Hardware.** Every bite's rows ran before and after on ecb (macOS arm64), ach (macOS x86_64), pi (aarch64) and cass
+  (Windows), beside wine, qemu-aarch64 and cxvm, as each bite above records; the release gate's cross-OS self-host legs
+  are not a lane step (no compiler change). Hosts cleaned (no lane scratch dirs on ecb, ach, pi or cass); the private
+  wineserver stopped and its prefix removed.
+
+### `#derive(Serialize)` — the key scan, a zero Str, a second private file, the per-program cap (D5) (the derive lane)
+
+Branch `l6719-derive` (cut from `9bbe2b32f`), 21 commits in three units — D1 the scanner's refusals (the key scan, the
+stray `}`, and what the lane met beside them), D2 the zero `Str` (D5), D3 the second `private` file and the registration
+cap — then one review round with three must-fix (D-4r, D-6r, D-4r2) and six fixes met running the lane gate (head
+`0648d1301`, merged `b4b5dafbb`). Decision D5 (the user, 2026-12-11); the lane took every other bite as a fix to what
+the guide and the source say (D-4's array-only `Vec` decode changes what some documents that decoded before give, and no
+decision covers it: the user's to review). The `src/` changes are the derive's emitted strings and its registration
+tables (src/frontend/lex/pp/serialize.cyr, accessor.cyr, derive.cyr): seed-derive OK after every `src/` commit, no
+heap-layout change, `build/cycc` 2,929,944 → 2,930,280 B over the lane (+336). The rest is lib/str.cyr
+(`str_builder_add_json_str`), programs/cyrlint.cyr, the guide, tests and gates. Five issues closed. Two gaps the lane
+met and staged for the user — the pairs form's `Vec<#derive struct>` field, and a `Str` field holding a number / bool,
+each decoding differently in the two decoders — were taken at integration as agent default a6 and are fixed by wave 2's
+derive2 lane (its own section), which replaces D-6r's comment and D-4r2's guide text; neither staged issue is filed.
+
+#### D-1 — CYRIUS-2026-0053 — `T_from_json_str` refuses an unterminated key at every depth instead of reading past the NUL (lane derive, commit 73f900e05)
+
+- **`T_from_json_str` refuses an unterminated key instead of reading past the NUL** (ghurni 2.7.2). The emitted key
+  scan was `while (load8(json + _p) != 34) { _p = _p + 1; }`, with no NUL term: `{"k` returned fields read out of
+  the next allocation, and the same text at a page end faulted (SIGSEGV). The scan stops at the NUL and the decoder
+  returns 0 — at the top, inside a nested `#derive`d object (whose refusal `PP_DNEST_SCAN` dropped, the outer struct
+  coming back with the field 0) and inside a `Vec<struct>` element (pushed as a 0 element, which `T_to_json` then
+  faulted on): the nested-object and `Vec<struct>` scans the filing left unaudited are closed with it. The guide's
+  § Derive Serialize states what the scanner refuses. Row: tests/tcyr/crossos/derive_from_json_str_unterminated.tcyr
+  (new; in the cross-host bucket, because its guard is the host's page — 64 KiB-aligned for ecb's 16K pages, the
+  Windows `cyr_mprotect` -38 declined with a SKIP line, as tests/tcyr/math/f64_parse_rounding.tcyr places it) — the
+  repro's two cases (the next allocation; a PROT_NONE guard page), the nested `{"a":5,"n":{"k` and `Vec<struct>`
+  `{"a":[{"t":1.0,"v` shapes with their second-key / second-element variants, the terminated shapes decoding and
+  round-tripping, and every prefix of a document holding every scanner field kind (i64, f64, bool, a `Str` with an
+  escape, cstring, nested struct, `Vec<i64>`, `Vec<f64>`, `Vec<struct>`, i32) with its NUL at the guard: no fault,
+  each of the 37 in-key prefixes 0 (the oracle an independent escape-aware walk), every other non-empty prefix a
+  struct. Mutations: the key scan reverted → case 1 RED, then SIGSEGV (exit 139; SIGBUS, 138, on ecb);
+  `PP_DNEST_SCAN`'s old `if (_nq != 0) { memcpy }` → 2 nested rows + 4 sweep prefixes RED; the element pushed
+  regardless → 2 `Vec<struct>` rows + 8 sweep prefixes RED. Measured: the filed repro "case 1: parsed kind=3 out of
+  the next allocation", then exit 139 → "ok: both refused", exit 0 (x86_64, pi); the new file on the base 139
+  (x86_64, qemu-aarch64), 5 (an access violation, wine) → 19 / 19 at this commit, 24 / 24 after D-3 on x86_64,
+  qemu-aarch64, wine, ecb, ach, pi and cass.
+- Closes [docs/development/issues/archived/2026-11-07-derive-serialize-key-scan-reads-past-nul.md](docs/development/issues/archived/2026-11-07-derive-serialize-key-scan-reads-past-nul.md).
+
+#### D-2 — CYRIUS-2026-0054 — a stray `}` in a `Vec<struct>` array no longer spins `T_from_json_str` forever (lane derive, commit b1e34a5e8)
+
+- **A stray `}` in a `Vec<struct>` array no longer spins `T_from_json_str` forever** (svara 3.6.3, fuzz case 82). The
+  element loop sent a byte that does not start an object to `_cy_json_skipval`, which stops AT a depth-0 `}` without
+  consuming it, so `[}]`, `[1}]` and an element that lost its `{` met the same `}` forever. The fallback now steps one
+  byte when the walk consumed nothing (`_sp<fi>` — the guard `_cy_vecdec_int` already had): the stray byte is skipped,
+  the array does not close early, and the next whole element still decodes (jumpcap H-1, below, moves the walk into
+  `_cy_vecs_open` / `_cy_vecs_step` / `_cy_vecs_next`, these stopping points kept). The guide states the skip. Row:
+  tests/tcyr/derive/derive_vec_struct.tcyr — on the repro's own `Pt` / `Curve`: its two controls, `[}]`, `[1}]`, the
+  element that lost its `{` (the next element decodes: one point, `time` 1.0, `value` 1.25; `scale` 1.0), and a struct
+  with two `Vec<struct>` fields (`{"a":[}],"b":[1}, {"t":1.0,"v":2.0}]}` re-encodes `{"a":[],"b":[{"t":1.0,"v":2.0}]}`)
+  — plain decodes with no fork / alarm, so they run on every target and a regression is the runner's named timeout.
+  Mutation: the step deleted → the file never returns (timeout, exit 124). Measured: the filed repro "wrong rows: 3",
+  exit 3 → "wrong rows: 0", exit 0 (x86_64, pi); derive_vec_struct hangs on the base (timeout, 124) on x86_64,
+  qemu-aarch64 and wine → 40 / 40 on x86_64, qemu-aarch64, wine, ecb, ach, pi and cass.
+- Closes [docs/development/issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md](docs/development/issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md).
+
+#### D-3 — a key holding `\"` is one key (lane derive, commit d52f09fd9)
+
+- **`T_from_json_str` reads a key holding `\"` as one key.** The key scan ended at the first `"`, escaped or not, so
+  the rest of the key was read as a value and the keys after it were lost: `{"x\"y":{"kind":9},"kind":3,"arg0":77}`
+  gave kind 0 and arg0 0, where the pairs form read 3 and 77. The scan steps over a backslash's next byte, as the
+  `Str` value scan does — never past the NUL, so a key cut off after a backslash is refused (D-1). A key's bytes are
+  still compared as written: `\u006b` is no `k`, in either decoder (measured; the two agree). Rows:
+  crossos/derive_from_json_str_unterminated.tcyr — the escaped-quote key (kind 3, arg0 77; the row pins the
+  scanner's agreement with the pairs form), a key ending in an escaped backslash, a key cut off after a backslash at
+  the guard (0), and an escaped unknown key in the prefix sweep's document (42 in-key prefixes). Mutation: the escape
+  step deleted → those rows, the document's value and 9 sweep prefixes RED.
+- Met in the key-scan loop of
+  [docs/development/issues/archived/2026-11-07-derive-serialize-key-scan-reads-past-nul.md](docs/development/issues/archived/2026-11-07-derive-serialize-key-scan-reads-past-nul.md);
+  [the stray-`}` filing](docs/development/issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md)
+  names it among the decoder behaviours svara's validator works around. No issue file of its own.
+
+#### D-4 — a `Vec<int>` / `Vec<f64>` field decodes only an array, and skips a non-number element whole (lane derive, commit 83814c25d)
+
+- **A `Vec<int>` / `Vec<f64>` field decodes only an array, and skips a non-number element whole**, in both decoders. The
+  shared helpers `_cy_vecdec_int` / `_cy_vecdec_f64` scanned forward to the first `[`, so a field holding `null` (a
+  number, a string, an object) took a LATER field's array: `{"xs":null,"k":5,"ys":[7,8]}` gave `xs` [7,8] in both
+  decoders, and the scanner, walking to the first `]` after it, lost `k` and `ys` (k 0, ys never set). And they skipped
+  a non-number element a byte at a time, so the digits inside a string or an object were read as elements
+  (`["x1",{"a":2},3]` gave [1,2,3], `["1.5",2.5]` gave [1.5,2.5]) and a `]` inside a string ended the array. Now the
+  scanner arm decodes only a value that starts with `[` (after a TAB / LF / CR as well: D-4r) and walks it whole with
+  the arm's closing `_cy_json_skipval` (string- and depth-aware), not to the first `]`; the pairs arm decodes only a
+  bare array (`str_len(v) > 0`, first byte `[`, the byte before it no `"` — `PP_DCSTR_PAIRS`'s peek); any other value is
+  an empty vec, as for a `Vec<struct>` field; and a non-number element is walked whole with `_cy_json_skipval` (one byte
+  when that consumes nothing — a stray `}`). (agree G-1r, below, moves both tests into shared helpers — `_cy_vecdec_int`
+  / `_cy_vecdec_f64` take the value's first byte, `_cy_json_arr` is the pairs form's bare-array test — and the rule is
+  unchanged.) The guide states the rule. Rows: tests/tcyr/derive/derive_vec_primitive.tcyr — `vmid` / `fvmid`: a `Vec`
+  field holding `null`, `4`, `"[3]"`, `{"q":[9]}` and `[]`, each through both decoders; `[1,"]",2]` ([1,2]),
+  `["x1",{"a":2},3]` ([3]), `[null,true,[4,5],6]` ([6]) and `[}]` (empty); `Vec<f64>`'s `null` and `["1.5",2.5]`
+  ([2.5]). Mutations: the scanner's `[` test (5 RED), the pairs arm's tests (5 RED), the helpers' whole-element walk (8
+  RED), the old `]` walk restored (1 RED). Measured: derive_vec_primitive on the base 14 FAIL, then SIGSEGV, on x86_64
+  and qemu-aarch64 (wine exit 5) → 54 / 54 on all seven targets (60 after D-4r).
+- Met in `T_from_json_str`'s `Vec` arms, beside
+  [docs/development/issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md](docs/development/issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md).
+  No issue file of its own.
+
+#### D-5 — a derived enum's `E_from_json_str(0)` is `Err(-1)` (lane derive, commit 29ff9a6cf)
+
+- **A derived enum's `E_from_json_str(0)` is `Err(-1)`** — the emitted body handed `json` straight to
+  `_cy_enum_name_eq`, whose first statement loads from it (SIGSEGV), where the struct decoder has refused a NULL
+  since 6.5.37. It now begins `if (json == 0) { return Err(0 - 1); }`, the decoder's own failure value; the guide's
+  enum section states it. Row: tests/tcyr/derive/derive_enum_codec.tcyr — `from_json_str(0)` on a Serialize and a
+  Deserialize-only enum is `Err(-1)`. Mutation: the guard deleted → exit 139. Measured: SIGSEGV on x86_64 and
+  qemu-aarch64 (wine exit 5) → 24 / 24 on all seven targets.
+- Met beside
+  [docs/development/issues/archived/2026-11-07-derive-serialize-key-scan-reads-past-nul.md](docs/development/issues/archived/2026-11-07-derive-serialize-key-scan-reads-past-nul.md).
+  No issue file of its own.
+
+#### D-6 — two comments say what bayan's array value is (lane derive, commit 60baeebc6)
+
+- **Two comments said bayan cuts an array value at its first inner comma** — derive_vec_primitive.tcyr's RISK-A note
+  (a 3-byte `[10` for `[10,20,30]`, which `str_len` faulted on) and the pairs-form `Vec<struct>` arm's comment, which
+  gave the cut as the reason that arm decoded to an empty vec. Measured on the vendored bayan 1.11.x, the value is the
+  array's whole source span (`str_len` 10 for `[10,20,30]`, 17 for `[{"a":1},{"a":2}]`), a `Str` borrowing the
+  document — which D-4's pairs `Vec` arm relies on (`str_len(v)`, the byte before `str_data(v)`), as
+  `PP_DCSTR_PAIRS` already did; the refolded bayan 1.11.3 still borrows (`str_new_a(a, data + vs, ve - vs)`, checked
+  against its tag). Comments only: `build/cycc` byte-identical. (The `Vec<struct>` arm's comment is rewritten by
+  derive2, which decodes that field.)
+- Met beside
+  [docs/development/issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md](docs/development/issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md).
+  No issue file of its own.
+
+#### D-7 — a 0 `Str` is written `null` (lane derive, commit b0d4403f5)
+
+- **A 0 `Str` is written `null`** (the ushma 2.0.0 port's M0 probe 11; D5's third clause). `T_from_json_str` leaves
+  a `Str` field the document lacks 0, and `T_to_json` wrote it through `str_builder_add_json_str`, which read
+  `str_data(0)`: decoding then re-encoding a document that merely omits a string field faulted (SIGSEGV; 0xC0000005
+  on Windows). `str_builder_add_json_str(sb, 0)` now appends `null`, as `str_builder_add_json_cstr` does for a NULL —
+  for the derive's `Str` arm (no emitter change) and hand-written callers alike. The guide (§ Derive Serialize's
+  `Str` bullet and the lib/str.cyr fn list) and docs/stdlib-reference.md's row say `null` for 0. Rows:
+  tests/tcyr/derive/derive_str_deserialize.tcyr — the repro's `struct Mat { name: Str; conductivity: f64; }` and its
+  verbatim `Mat_from_json_str("{\"conductivity\":401.0}")` (name 0) → `{"name":null,"conductivity":401.0}`; a
+  hand-built `R` with `s` 0 → `{"n":5,"s":null,"m":6}`, read back 0 by the scanner and re-encoded identically; a
+  `Meta` with both `Str` fields 0 → `{"title":null,"artist":null}`. tests/tcyr/text/str_ext.tcyr —
+  `[null,"a\"b","null",null]` from `str_builder_add_json_str` of 0, of `a"b` and of the `Str` `null` (quoted), and
+  `str_builder_add_json_cstr(sb, 0)`; `str_builder_add_json_str(sb, 0)` returns 0. Mutation: the guard deleted → both
+  files exit 139. Measured: the filed repro exit 139 → 0, printing `{"name":null,"conductivity":401.0}`, on x86_64,
+  qemu-aarch64, pi, ecb and ach, and -1073741819 (0xC0000005) → 0 on cass; derive_str_deserialize against the old
+  lib 139 (x86_64, pi, ecb, ach), 0xC0000005 (cass) → green on all seven (77 rows at this commit, 123 after D-9);
+  str_ext 29 / 29 on all seven.
+- Closes, with D-9,
+  [docs/development/issues/archived/2026-11-11-derive-writer-faults-on-a-zero-str-field.md](docs/development/issues/archived/2026-11-11-derive-writer-faults-on-a-zero-str-field.md).
+
+#### D-8 — lib/str.cyr lints clean (lane derive, commit 3668a0c9b)
+
+- **lib/str.cyr lints clean** — `str_builder_add_json_str`'s comment told its v5.10.8 history ("Closes the agnosys
+  1.1.12 follow-up … filed at v5.10.7"), which `cyrius lint` counted as an untracked deferral (lib/str.cyr: 1 at
+  6.7.18); it keeps the why and a `CHANGELOG [5.10.8]` pointer. Row: cyrlint_cross_line.sh axis 15 — `lib/str.cyr:
+  no untracked deferral`, beside the async_agnos and slice rows. Mutation: the old lib/str.cyr → RED.
+- Met in the comment of the fn
+  [docs/development/issues/archived/2026-11-11-derive-writer-faults-on-a-zero-str-field.md](docs/development/issues/archived/2026-11-11-derive-writer-faults-on-a-zero-str-field.md)
+  fixes. No issue file of its own.
+
+#### D-9 — a bare `null` decodes a `Str` field to 0 in both decoders (D5) (lane derive, commit 6181b6363)
+
+- **A bare `null` decodes a `Str` field to 0 in both decoders** (D5, the user, 2026-12-11).
+  `T_from_json(bayan_json_parse(..))` read a bare `null` as the four-byte `Str` `null` — written back as the string
+  `"null"` — where `T_from_json_str` left the field 0; and for a key read twice the scanner kept an earlier string
+  over a later `null` (`{"s":"x","s":null}` gave "x", where a `cstring` field took the `null`; the scanner is
+  last-value-wins for every other type). Both decoders now give 0 — the guide's `cstring` rule extended to `Str` —
+  and a quoted `"null"` stays the four-byte string in both: a 0 `Str` round-trips through `null` whichever decoder
+  reads it. The pairs form tells a bare `null` from a quoted one by the byte before bayan's value: `PP_DCSTR_PAIRS`'s
+  emitter is `PP_DNULL_PAIRS(off, fname)`, shared by the `cstring` arm (`str_json_unescape_cstr`) and the `Str` arm
+  (`str_json_unescape`); the scanner's bare-null walk is `PP_DNULL_SCAN`, shared with the `cstring` arm. The
+  `cstring` emission is byte-identical (derive_serialize_cstring.tcyr's binary is the same from the pre- and post-D5
+  compilers). The guide's `Str` bullet states 0 ↔ `null` in both decoders and the quoted-`"null"` rule. Rows:
+  derive_str_deserialize.tcyr — `{"n":5,"s":null,"m":6}` through the pairs form (n 5, s 0, m 6, an identical
+  re-encode); the repro's own output `{"name":null,"conductivity":401.0}` through both decoders (name 0) and back
+  identically; `"s" :  null  ` and a `null` closing the object, each through both; `{"n":3,"s":"null","m":4}` gives
+  the four-byte string in both; a `Str` `null` written `"null"` (quoted) and read back as the string in both; the
+  scanner's key read twice (`"x"` then `null` → 0; `null` then `"x"` → "x"). bayan refuses a duplicate-key document
+  (6.7.18's finding 24), so that shape has no pairs row. Measured: the pre-D5 compiler on the new file → 7 RED (exit
+  7: the six pairs rows read the `Str` `null`, the key-read-twice row kept "x"). Mutations: the pairs arm back to the
+  plain unescape → 6 RED; no `PP_DNULL_SCAN` on the `Str` arm → 1 RED. After: 123 / 123 on x86_64, qemu-aarch64,
+  wine, pi, ecb, ach and cass (147 after D-4r).
+- Closes, with D-7,
+  [docs/development/issues/archived/2026-11-11-derive-writer-faults-on-a-zero-str-field.md](docs/development/issues/archived/2026-11-11-derive-writer-faults-on-a-zero-str-field.md).
+
+#### D-10 — a second `private` file's `#derive(Serialize)` links (lane derive, commit 1d374928d)
+
+- **A second `private` file's `#derive(Serialize)` links** (bijli's port). The struct codecs' shared helpers
+  (`_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`) are written once per compilation, into the file of the first
+  derive that needs each, and every later derive's decoders call them; in a `private` file they were private to it, so
+  every later private file's `T_from_json_str` / `T_from_json` was refused (`'_cy_json_skipval' is private to its file`,
+  once per call site, no binary) — a library could derive JSON for one private file only. They are emitted `public fn`
+  now, as 6.6.4 made `_cy_enum_name_eq`; in a file without `private` the marker changes nothing, and `_dl_dname` /
+  `_dl_derived_fn` already step a `public fn` helper (decl_after_statement_named's DV rows green). In a private library
+  that derives, the three helpers are now callable from any file, as `_cy_enum_name_eq` already was;
+  `cyrius api-surface` does not list them (it lists the per-type codecs only). The guide's § Visibility names the four
+  helpers (the agree and jumpcap lanes, below, add seventeen more to the list). Rows:
+  public_marker_scoped_to_its_item.sh struct_helper_shared_public and struct_helper_shared_private — the first private
+  file derives a struct (`public struct`, the filed shape, and a file-private one) with a `Vec<i64>`, a `Vec<f64>` and a
+  scalar, so it emits all three helpers; the second private file's `Two_from_json_str` and
+  `Two_from_json(bayan_json_parse(..))` link, decode and re-encode `{"ys":[1,-2,30],"gs":[1.5,-2.25],"m":7}` unchanged.
+  Mutations: each helper's `public` reverted alone (three scratch compilers) → both rows RED naming that helper; the
+  pre-fix compiler → RED. Measured — the filed shape (two private files, each a `#derive(Serialize) public struct` of
+  f64 fields, built from the issue text; bijli's probe was not opened): rc 1 on x86_64,
+  `error:pb.cyr:4:46: '_cy_json_skipval' is private to its file` ×3, no binary → rc 0, printing
+  `{"x":1.0,"y":2.0,"z":3.0}` / `{"re":1.0,"im":2.0}`, on x86_64, qemu-aarch64 (the native compiler), wine (the PE
+  compiler), pi, ecb, ach and cass. The filing's related note — a writer-only `#derive(Serialize, writer)` — is a new
+  directive form, the user's call, and not part of this fix; integration filed it as its own issue, unplaced:
+  [docs/development/issues/2026-12-11-derive-serialize-writer-only.md](docs/development/issues/2026-12-11-derive-serialize-writer-only.md).
+- Closes [docs/development/issues/archived/2026-11-12-derive-serialize-in-a-second-private-file-fails-to-compile.md](docs/development/issues/archived/2026-11-12-derive-serialize-in-a-second-private-file-fails-to-compile.md).
+
+#### D-11 — the `#derive` registrations have no 512 cap (lane derive, commit 1130af7ac)
+
+- **The `#derive` registrations have no 512 cap** (jalwa's move to 6.7.18). Every `#derive` registers its
+  declaration in six preprocessor tables (sizes, names at 32 B, layouts, the enum, codec and family flags) that hold
+  the WHOLE compile unit — the entry file, the `[deps] stdlib` prepend and every dependency bundle — and the 513th was
+  refused with `error: too many #derive structs in one file (max 512)`: jalwa's stack reached 524 (dhvani 2.11.2 and
+  its siblings bring 478). `PP_DERIVE_GROW` now allocates the tables at 512 on the first registration and doubles
+  them when full, the registrations so far copied over (`_pp_dgrow`, which refuses by name — `error: out of memory
+  growing the #derive registration table` — where the old code stored through an unchecked 0 allocation);
+  `_pp_derive_cap` holds the capacity. No heap-layout change: the tables were post-brk allocations since 6.0.53.
+  ADR-003's two `#derive` cap lines updated. Rows: tests/gates/frontend/derive_cap_compile_unit.sh (new; wired in
+  scripts/check.sh beside derive_with_public, `CC=${CYCC:-…}`) — R the filed generator verbatim with its `[deps]
+  stdlib` prepended as includes, at 512 (the control) and 513; S 900 accessor structs, 450 in the entry file and 450
+  in an included file, S1 / S450 / S451 / S900 answering; C a `#derive(Serialize) struct In { x: i32; y: i32; }`
+  registered FIRST, nested in an `Out` registered at #602 (past the first growth): `sizeof(Out)` 24 and both decoders
+  round-trip `{"a":1,"inn":{"x":2,"y":-3},"b":4}`; E 1,000 struct + 600 enum derives = 1,600 registrations (two
+  doublings). Mutations: the pre-fix tree → R513, S, C, E RED; `_pp_dgrow` copying nothing → C RED (exit 4: In's name
+  gone, Out skips the nested object). Measured: on x86_64 512 rc 0, 513 rc 1 with the refusal (S, C, E the same) →
+  R512, R513, S, C, E all build and print `ok` on x86_64, qemu-aarch64, wine, pi, ecb, ach and cass (each host's own
+  compiler, cross-built from the tree); E compiles in 334 ms on x86_64. The next ceiling is the parser's: 1,024
+  struct definitions (`too many struct definitions (max 1024)`) and 1,024 enums per compile unit, fixed regions —
+  raising either is a two-step bootstrap. The filing's speculative name index for the registration lookups was not
+  added (1,600 registrations compile in 334 ms).
+- Closes [docs/development/issues/archived/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md](docs/development/issues/archived/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md).
+
+#### D-12 — cyrlint reads `0x197XXX` and `\uXXXX` as text (lane derive, commit a90825412)
+
+- **cyrlint reads a deferral marker glued to a letter or digit as part of a longer token** — the markers
+  (`NOT_IMPLEMENTED`, `SCAFFOLD`, `TODO`, `FIXME`, `XXX`) matched as bare substrings, so
+  src/frontend/lex/pp/derive.cyr's `0x197XXX` band placeholder and tests/tcyr/formats/json_engine.tcyr's `\uXXXX`
+  were reported as untracked 'XXX' (`_dp_glued`). After any other byte (a space, `#`, `(`, `_`) a marker reports as
+  before; the prose terms still match anywhere. A differential over every tracked .cyr / .tcyr / .bcyr / .fcyr (the
+  old cyrlint against the new): exactly those two notes change (and the new comment's own examples). The guide's
+  lint-rule terms say so. Row: cyrlint_cross_line.sh axis 6 `glued.cyr` — `0x197XXX`, `\uXXXX`, `MYTODO`,
+  `NOTFIXME` silent; `# XXX:`, `#TODO`, `(FIXME)`, `E_SCAFFOLD` still report. Mutation G1 (`_dp_glued` returns 0) →
+  RED.
+- Met linting the files of
+  [docs/development/issues/archived/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md](docs/development/issues/archived/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md).
+  No issue file of its own.
+
+#### D-4r — `T_from_json_str` reads a TAB, LF or CR around a key's `:` as whitespace (lane derive, review fix, commit b6ad1f482)
+
+- The review's fix, a regression D-4 introduced inside this release. **`T_from_json_str` reads a TAB, LF or CR around
+  a key's `:` as whitespace, as RFC 8259 allows.** The emitted skip between a key and its value stepped over only a
+  space and the colon, so `"k":\n5` or `"k"\n:5` left a scalar, `bool`, `Str`, `cstring` or nested-struct field 0 and
+  a `Vec<struct>` empty, where the pairs form decoded it. A `Vec` of integers / `f64` decoded there only because its
+  decode scanned forward to the first `[`; with D-4's array-only decode that case also gave an empty vec
+  (`"xs":\n[1,2]`, `"fs":\t[1.5]`). The skip takes 9 / 10 / 13 as well (src/frontend/lex/pp/serialize.cyr:450).
+  Pretty-printed documents with `": "` were never affected. The guide's § Derive Serialize states it. Rows (each
+  through both decoders where the type has a pairs decode): derive_vec_primitive — `vmid` `{"xs":\n[1,2],"k":\t5,
+  "ys":\r\n[7]}` and `{"xs"\n:[1,2],"k" :\t5,"ys":[7]}` (21517), `fvmid` `{"fs":\t[1.5],"k"\r\n:\n5,"gs":\n[2.5,3.5]}`
+  (152); derive_scalar_field_shape — a whitespace row for every scalar kind (i64, untyped, f64, f32, bool, `Str`,
+  `cstring`), its neighbours checked, and `shape()` with an object value; derive_str_deserialize — `{"n":1,"s":\n"ab",
+  "m":2}` and every colon wrapped; derive_vec_struct — a `Vec<struct>` after `\t:\r\n` and an element's own fields
+  after `:\n`; crossos/derive_nested_scanner — a nested struct with every colon wrapped. Mutation: the lane compiler
+  before this commit → 3 / 28 / 4 / 3 / 1 RED in those five files (the `Vec<struct>` row reports a failed row rather
+  than aborting on `vec: index out of bounds`). Measured: the review's probe — the scanner `{"xs":[],"k":0,"s":null}`,
+  the pairs form `{"xs":[1,2],"k":5,"s":"a"}` → both `{"xs":[1,2],"k":5,"s":"a"}`; the five files pass on x86_64,
+  qemu-aarch64, wine, cxvm, pi, ach, ecb and cass (60 / 177 / 147 / 44 / 29).
+- Met in D-4; the svara filing
+  ([docs/development/issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md](docs/development/issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md))
+  names the spaces-only skip among the decoder behaviours its validator works around. No issue file of its own.
+
+#### D-6r — the pairs-form `Vec<struct>` arm's comment (lane derive, review fix, commit 4da233c23)
+
+- The review's fix to D-6's rewrite, which ended the pairs-form `Vec<struct>` arm's comment on a pending-decision
+  clause with no tracking pointer: the comment named a staged issue file. Comment only: `build/cycc` byte-identical.
+  Superseded in this release: the gap it pointed at was taken as agent default a6 at integration, wave 2's derive2
+  lane decodes the field in the pairs form and rewrites the comment, and the staged issue is not filed.
+- Met in D-6; no issue file.
+
+#### D-4r2 — the guide on the pairs form's `Vec<#derive struct>` field (lane derive, review fix, commit 9b8aca1d7)
+
+- The review's fix to the guide: § Derive Serialize on a struct listed a `Vec` of `#derive`d structs among the field
+  types, and D-4's `Vec` paragraph implied it decoded in both decoders, while the pairs form gave an empty vec for it
+  (`struct seq { id: i64; pts: Vec<pt>; }` over `{"id":7,"pts":[{"x":1,"y":2}]}`: `pts` length 1 from the scanner, 0
+  from the pairs form). The field list and the `Vec` paragraph said so and pointed at the staged issue. Docs only.
+  Superseded in this release: wave 2's derive2 lane (a6) makes the pairs form decode the field and states the agreed
+  behaviour in both places instead.
+- Met in D-4; no issue file.
+
+#### D-13 — the unterminated-key guard test runs on cx (lane derive, commit ee6f09ae1)
+
+- **derive_from_json_str_unterminated.tcyr runs on cx.** It builds its guard from `cyr_mmap` + `cyr_mprotect`; on cx
+  (and agnos) `cyr_mmap` refuses by design (-1, lib/mmap.cyr), so under cxvm the "guard mapping" and "guard page
+  PROT_NONE" rows failed and every sweep row wrote its document at -1 + 65536 - n - 1, an address the test never
+  owned. There the rows run in 128 KiB of `alloc`'d memory and check values only (a SKIP line, as the Windows arm
+  has for its -38), and a row pins the -1. Linux / macOS / Windows take the same path as before. Measured: cxvm 22 /
+  2 failed → 24 / 0; x86_64, qemu-aarch64, wine, pi, ach, ecb and cass 24 / 24.
+- Met running the lane's corpus under cxvm; no issue file.
+
+#### D-14 — f64_parse_rounding.tcyr's guard rows run on cx (lane derive, commit 999db8960)
+
+- **The same no-mmap arm in the file D-1's guard was copied from**, tests/tcyr/math/f64_parse_rounding.tcyr: under
+  cxvm "guard mapping" and "guard page PROT_NONE" failed and every `_fpg_row` wrote its span at -1 + 65536 - n. cx and
+  agnos run the rows in 128 KiB of `alloc`'d memory with a SKIP line and a row pinning the -1; Linux / macOS / Windows
+  unchanged. Measured: cxvm 143 / 2 failed → 145 / 0; x86_64, qemu-aarch64, wine, cxvm, pi, ach, ecb and cass 145 /
+  145 (the corpus rows read tests/data/f64parse at the cwd, copied to the hosts).
+- Met beside D-13; no issue file.
+
+#### D-15 — emitelf_obj_scratch_derived.sh reaches its verdict under `bash -eo pipefail` (lane derive, commit 36d90ec68)
+
+- **emitelf_obj_scratch_derived.sh runs under `bash -eo pipefail`.** Every `x=$(readelf … | grep -c …)` failed its
+  assignment when the count was 0 (grep -c prints 0 and exits 1 — the gate's data here), so under GitHub's shell the
+  gate ended at axis 1's first count with no output (exit 1), on the lane base `9bbe2b32f` as on the lane. The counts
+  are `|| true`'d and each compile's rc is `rc=0; … || rc=$?`, 6.7.18's shape. Rows: sh and `bash -eo pipefail` both
+  PASS; a scratch mutant wanting FUNC=5603 is RED under both (under bash it was never reached).
+- Met in the lane gate; no issue file.
+
+#### D-16 — derive_accessors_inlined.sh reaches its verdict under `bash -eo pipefail` (lane derive, commit 2ff30128c)
+
+- **derive_accessors_inlined.sh runs under `bash -eo pipefail`.** Each probe's exit code is its answer (120, 10, 42),
+  read as `"$T/a1"; got=$?`, so under GitHub's shell the probe's non-zero exit ended the gate with no output (exit
+  120), on the lane base as on the lane. Each is now `x=0; "$T/aN" || x=$?`, and the four callq counts are `|| true`'d.
+  Rows: sh and `bash -eo pipefail` both PASS; scratch mutants (axis 1 wanting 121, axis 3 wanting 9 callq over the
+  baseline) are RED under both.
+- Met in the lane gate; no issue file.
+
+#### D-17 — the two no-mmap guard arms are cyrfmt-canonical (lane derive, commit 53b669421)
+
+- D-13 and D-14 left the `#ifdef` / `#ifndef` / `#endif` lines inside their new `else { }` blocks at column 0, and
+  `cyrfmt --check` refused both files (lines 110 / 300) where the base passed. Layout only: the x86_64 binary is
+  byte-identical, and both files pass on x86_64, qemu-aarch64, wine and cxvm (24 / 24, 145 / 145).
+- Met in the lane gate; no issue file.
+
+#### D-18 — a `Vec<Str>` field's refusal says "is not supported" (lane derive, commit 0648d1301)
+
+- **A `Vec<Str>` field's refusal says "is not supported", not "not yet supported"** — `cyrlint
+  src/frontend/lex/pp/serialize.cyr` reported the message as an untracked deferral: it promised support that no issue
+  or roadmap entry tracks. It now reads `error: #derive Vec<Str> field is not supported (use
+  Vec<int>/Vec<f64>/Vec<#derive-struct>)`, as the guide says ("nor is `Vec<Str>`"); the refusal itself (rc 1, before
+  any codec is emitted) is unchanged, and serialize.cyr lints with 0 untracked deferrals. Row:
+  derive_non_struct_rejected.sh axis 7 — the refusal, its whole message, no "not yet". Mutation: the previous compiler
+  → axis 7 RED. sh and `bash -eo pipefail` green.
+- Met linting serialize.cyr in the lane gate; no issue file.
+
+#### derive lane — the lane gate
+
+- **Fixpoint:** `build/cycc` is the fixpoint of the head's `src/` (2,930,280 B; c2 == c3, and `cat src/main.cyr |
+  build/cycc` == `build/cycc`); not committed — integration rebuilds it. All seven compiler forks build from the tree.
+- **Seed-derive:** OK after every `src/` commit, and again at the head `0648d1301` ("build/cycc is machine-derivable
+  from the 29024-byte seed"); cybs_call_arity_named (row S's headroom) green.
+- **check.sh:** not run in the lane — integration runs the one full suite.
+- **Gates**, each run alone under sh AND `bash -eo pipefail`, all green: derive_cap_compile_unit,
+  public_marker_scoped_to_its_item (61 rows), cyrlint_cross_line (167), check_gate_census (the new gate registered
+  once, honouring `$CYCC`), decl_after_statement_named, derive_non_struct_rejected (axis 7 new), str_cstring_arg_shapes,
+  derive_cstring_field, derive_with_public, duplicate_fn_attribution, if_expr_checked, lexer_attribute_word_boundary,
+  narrow_fields_checked, heapmap, api_surface_derive_matches_emitter, emitelf_obj_scratch_derived,
+  derive_layout_backstop, derive_accessors_inlined, derive_directive_refused, cybs_call_arity_named,
+  tcyr_epilogue_shape, guide_examples_compile, tracked_sources_canonically_formatted, stdlib_modules_self_sufficient,
+  inline_str_value, str_field_method, cyrlint_overrun_and_write_length, lint_reports_unparseable,
+  darwin_syscall_literals_routed, cx_crossos_rows_run, removed_symbol_census, gates_never_write_tree,
+  diagnostic_writer_census, compiled_messages_name_live_files. emitelf_obj_scratch_derived and
+  derive_accessors_inlined were RED under bash only, and RED on the base too (D-15, D-16). lint_reports_unparseable
+  and gates_never_write_tree need check.sh's staged `build/cyrius`, `cyrfmt` and `cyrlint`: built from the tree and run
+  with `CYRIUS_HOME` an empty throwaway directory, which stayed empty; no install.sh.
+- **Per-file `.tcyr` exit-code loop** (each file's rc and a "0 failed" summary): every tests/tcyr/derive/*.tcyr,
+  crossos/derive*.tcyr and text/str_ext.tcyr — 25 files — on x86_64, qemu-aarch64 and wine PE (75 runs) and on cxvm,
+  with f64_parse_rounding on all four local targets; the 26 again on x86_64 with the final compiler. The other corpus
+  files using `#derive` green on x86_64 and qemu-aarch64 at D2, and all 34 `.tcyr` files using `#derive` on x86_64 at
+  D3.
+- **Real hardware** (pi aarch64, ecb Mach-O arm64 ad-hoc signed, ach Mach-O x86_64, cass PE under `C:\cyrius-tests`),
+  cross-compiled from the tree: D1's four touched test files and both filed repros (pi); D2's touched rows and the
+  filed repro; D3's filed private-file shape and derive_cap_compile_unit's R / S / C / E on each host's own compiler;
+  at the gate, the five files D-4r touched, derive_from_json_str_unterminated and f64_parse_rounding. Host scratch
+  directories, and cass's `C:\cyrius-tests` directory, removed.
+- **cyrfmt --check:** every `.cyr` / `.tcyr` the lane changed is canonical.
+
+### ws, the TLS path builder, EINTR (the net lane)
+
+Branch `l6719-net` (cut from the refold head `fd8b0f9f1`: sigil 3.14.5, sandhi 1.14.7, bayan 1.11.3), 14 commits in
+three units, one review round: six must-fix, all applied (head `ec5dc84c3`, merged `faef685e0`). No `src/` or
+`bootstrap/` change. No user decision: each issue's brief needed none. The lane took four defaults of its own, named in
+their bites and none of them among the integration's agent defaults a1–a13: the ws handle taken before the 101, the
+signature budget weighted by key, EINTR retried only where the target raises it, and a wait above 10^12 ms unlimited.
+Four issues resolved: bote's ws_server handshake (High), yantra's ws read timeout, sigil 3.14.1's path-builder residual
+and sandhi's EINTR ask. Four finds met beside them were fixed, each with its row: sha1's heap, the macOS / Windows
+peers' return types, ws_server_send_close's heap and the Windows connect wait. The PE, arm64 Mach-O and x86 Mach-O
+compilers cross-built before and after the lib/alloc_{macos,windows}.cyr and lib/syscalls_windows.cyr changes are
+byte-identical, so no cross-OS self-host input moved.
+
+#### N-1 — sha1 allocates nothing (lane net, commit dbcf0dfad)
+
+- **`sha1()` allocates nothing** (lib/sha1.cyr). Met while bounding the ws_server handshake's heap: the filing's
+  "an ordinary upgrade keeps ≤ 24 B" cannot hold while sha1 allocates. It copied the message into a padded heap
+  buffer (len + 9..72 B) and took its 640-byte schedule from the heap on every call, never freed. That is 768 B per
+  WebSocket upgrade (the 60-byte key + GUID pads to two blocks; 704 B for a message of 55 bytes or fewer). A negative
+  `len` also wrote the 0x80 pad byte in front of that buffer. Whole 64-byte blocks are now hashed where they lie
+  (`_sha1_block`). The last one or two go through a 128-byte stack tail (`_SHA1_TAIL`), and the 80-slot schedule is
+  a stack `i64[80]`. `len < 0` returns -1 with the digest untouched. Digests are unchanged (FIPS 180-4 vectors). It
+  can no longer return -1 for a refused allocation.
+- Rows: tests/tcyr/crypto/sha1.tcyr +14, 21 in all:
+  - 56 / 63 / 65 / 119 / 120 / 127 / 128 / 129 / 1000 × 'a';
+  - the FIPS million-'a' vector and a 0x00..0xFF pattern;
+  - alloc_used unchanged over three calls;
+  - len -1 → -1 with the digest untouched.
+
+  The old sha1 fails 3: the heap row and both negative-len rows. stdlib_alloc_refusal_sentinels.sh: sha1's three
+  refusal / served rows become two allocates-nothing rows, RED "allocated MORE" on the old sha1, and the probe floor
+  goes 67 → 66. lib_buffers_sized_by_const.sh pins `_SHA1_TAIL`.
+- Before → after (x86_64): three calls kept 3,136 B → 0. 21 / 21 on x86_64, qemu-aarch64, cxvm, wine, pi, ecb, ach
+  and cass. The comment's figure is corrected by N-10r, and the reference row by N-11r.
+- Issue: [2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md](docs/development/issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md).
+
+#### N-2 — the macOS and Windows heap peers declare `: i64` (lane net, commit b534c5799)
+
+- **lib/alloc_macos.cyr and lib/alloc_windows.cyr declare `: i64` on alloc_init / alloc / alloc_reset /
+  alloc_used**, as lib/alloc.cyr (Linux), agnos and cx always did. Met running bote's verbatim repro on PE: its last
+  line faulted. An undeclared return is not i64-typed, so the i64 overload of println never fired for these four.
+  `println(alloc_used() - before)` printed the number on Linux, and on macOS and Windows read it as a string address.
+  For a delta of 0 that was a fault: wine rc 5 (page fault at 0), ecb and ach rc 139, cass 0xC0000005. N-9r extends
+  the fix to lib/syscalls_windows.cyr and adds a gate for the whole class.
+- Row: tests/tcyr/crossos/alloc_peers_return_i64.tcyr, 3 rows: println of an alloc_used delta of 0 and of 16, a
+  16-byte block counted, alloc_init the heap base. It passes 3 / 3 on x86_64, qemu-aarch64, cxvm, wine, pi, ecb, ach
+  and cass. N-9r renames and extends it.
+- Issue: [2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md](docs/development/issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md).
+
+#### N-3 — CYRIUS-2026-0051 — ws_server_handshake judges the headers in place; ws_server_handshake_a / ws_server_new_a (lane net, commit 0473b01c3)
+
+- **`ws_server_handshake` keeps nothing for a refused upgrade and only its 24-byte handle for a completed one**
+  (bote's filing, High). Before, it copied Upgrade, Connection, Sec-WebSocket-Version and Sec-WebSocket-Key to the
+  global heap (`sandhi_server_find_header`) before judging any of them. A refused 60 KB Upgrade kept 60,064 B per
+  request. Every upgrade also kept the key / GUID concatenation, the digest, the accept value, the 101's
+  str_builder and sha1's buffers: 1,600 B, or 61,600 B with a 60 KB Connection header, which nothing bounds.
+- The four headers are now judged where they lie, through sandhi's in-place span reader `_hsv_header_span`. That is
+  the reader under find_header, so the judged value is the one the copy held, cut at an embedded NUL as the copy was.
+  Nothing accepted before is refused. The checks are Version "13", Upgrade `websocket` / `WebSocket`, a key of 22
+  base64 characters and "==", and Connection present.
+- These are stack buffers now: the concatenation (`_WSS_CONCAT_MAX` 64), the digest, the accept value
+  (`bayan_base64_encode_into`) and the 129-byte 101 (`_WSS_RESP_MAX` 160).
+- The handle is the one allocation, and it is taken BEFORE the 101 is sent (the lane's default). When the handle
+  cannot be allocated, nothing is sent; before, the 101 went out and the call returned 0. A 101 the socket does not
+  take in full still returns 0, and the handle taken for it stays allocated.
+- New: `ws_server_handshake_a(a, cfd, req_buf, req_len)` and `ws_server_new_a(a, fd)` put the handle on the
+  caller's Allocator, such as an arena reset per connection. `ws_server_handshake` / `ws_server_new` are those on
+  `default_alloc()`. The 101's bytes are unchanged.
+- bote's filing proposed `ws_server_handshake_a(a, ws_out, cfd, req_buf, req_len)`, writing the handle into storage
+  the caller owns. The shipped form allocates the handle on `a`. The filed goal holds: 0 B of the global heap per
+  upgrade, and 0 B for a refusal. (The filing measured 61,608 B for the 60 KB Connection case on bote's build; the
+  table below is the lane base's 61,600 B.)
+- Rows: tests/tcyr/crossos/ws_server_handshake_heap.tcyr, 42 rows:
+  - the filed repro VERBATIM, then the same call asserted 0 B;
+  - the exact 129-byte 101 with Accept `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`;
+  - ordinary and 60 KB-Connection upgrades keep ≤ 24 B;
+  - a 60 KB Upgrade, version 8 and a 60 KB key are refused with 0 B kept and nothing sent;
+  - the `_a` form keeps 0 B of the global heap and 24 B on the arena;
+  - ws_server_new_a's fields;
+  - a refusing allocator → 0, with no 101 sent.
+
+  The old ws_server fails 6 of them.
+- Gate changes:
+  - stdlib_alloc_refusal_sentinels.sh: the handshake's six refusal rows become three — a handle row (RED "sent the
+    101 with no handle" when the 101 goes first), a served row checking the 129 bytes written, and an
+    allocates-nothing row for a refusal. The wss floor goes 15 → 10.
+  - net_parsers_read_through_slices.sh reads ws_server_handshake_a and `_wss_header`.
+  - lib_buffers_sized_by_const.sh pins `_WSS_CONCAT_MAX` / `_WSS_RESP_MAX`.
+  - Also changed: formats/ws_server_handshake.tcyr (stale comments only), docs/api-surface.snapshot (+2) and
+    docs/stdlib-reference.md.
+- Before → after, identical on x86_64, pi, ecb, ach and cass (before = the lane base's ws_server and sha1):
+
+  | Request | Before | After |
+  |---|---|---|
+  | refused 60 KB Upgrade | 60,064 B | 0 |
+  | refused 60 KB key | 60,040 B | 0 |
+  | refused version 8 | 64 B | 0 |
+  | ordinary upgrade | 1,600 B | 24 B |
+  | 60 KB Connection | 61,600 B | 24 B |
+
+  42 / 42 on x86_64, qemu-aarch64, wine, pi, ecb, ach and cass. The filed repro's last line passes on macOS and
+  Windows through N-2.
+- Issue: [2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md](docs/development/issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md).
+
+#### N-4 — ws_server_send_close allocates nothing (lane net, commit abab024e7)
+
+- **`ws_server_send_close`, and so `ws_server_close`, allocates nothing.** Met beside the handshake: this is the close
+  end of the per-connection heap use bote measured. The code and reason were copied into a never-freed
+  `alloc(2 + strlen(reason))` on every close: 8 B kept per close, 128 B for a 123-byte reason.
+- The frame writer is `_wss_send_frame2(ws, op, p1, l1, p2, l2)`: the header, then each part through sock_send_all.
+  `ws_server_send_frame` is its one-part form. send_close sends the code from its stack and the reason from where it
+  lies. The wire bytes are identical, and it can no longer return -1 for a refused allocation.
+- Rows: tests/tcyr/crossos/ws_server_close_heap.tcyr, 18 rows:
+  - "bye", no reason and a 123-byte reason each keep 0 B, and the client reads the exact frames `88 05 03 E8 'bye'`,
+    `88 02 03 E9` and `88 7D 0F A0` + 123 bytes;
+  - ws_server_close keeps 0 B, sends the 1000 close and ends the stream.
+
+  The old ws_server fails its four heap rows (8 / 8 / 128 / 8 B). In stdlib_alloc_refusal_sentinels.sh,
+  send_close's refusal and served rows become one allocates-nothing row that checks the 7 bytes written; the wss floor
+  goes 10 → 9.
+- 18 / 18 on x86_64, qemu-aarch64, wine, pi, ecb, ach and cass.
+- A close reason over 123 bytes makes a control frame over RFC 6455 §5.5's 125-byte limit. The lane found such frames
+  sent unchanged; wave 2 refuses them (the tidy lane's T-1, agent default a7, below).
+- Issue: [2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md](docs/development/issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md).
+
+#### N-5 — ws_recv_frame_timeout (lane net, commit ba4a14285)
+
+- **`ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out)`** (lib/ws.cyr; yantra's filing, the filing's
+  second proposed shape) waits at most `ms` for the next frame to BEGIN. When the time passes it reads nothing and
+  the connection stays OPEN. `status_out` is a `WsRecvStatus`:
+  - `WS_RECV_OK`: the frame, as ws_recv_frame gives it;
+  - `WS_RECV_TIMEOUT`: nothing read and still OPEN, so the next call reads the frame that arrives later;
+  - `WS_RECV_CLOSED`: not OPEN, or the connection ended while the frame was read (a frame that stops part-way stays
+    fatal; since the wsproc lane's W-1, below, also a control frame over 125 bytes or fragmented);
+  - `WS_RECV_ERROR`: the wait itself failed, with the state unchanged (agnos has no poll: -38).
+- Bytes ws_connect kept past the 101 are a frame already there, so there is no wait. `ms` 0 is one look; < 0, or
+  above 10^12 (stated by N-11r), is no limit. The wait is fd_wait_ready (poll on Linux / macOS, WSAPoll on Windows) in
+  a loop on the monotonic clock that waits again after -EINTR or an early wake. Since N-7 it is net.cyr's
+  `_net_wait_ms`.
+- Before, a client that bounded ws_recv_frame with SO_RCVTIMEO had its connection closed by the first expiry: the
+  next frame was lost and every send refused.
+- **ws_recv_frame's timeout handling is unchanged**: an SO_RCVTIMEO expiry still ends the connection. Its comment now
+  says so (on Windows the socket is indeterminate after one) and points at ws_recv_frame_timeout. (What it does with a
+  received control frame over 125 bytes or fragmented is changed by the wsproc lane's W-1, below.)
+- The filing's first shape is not taken: ws_recv_frame reading -EAGAIN before the first byte as "no frame". It
+  changes what existing programs do, since a `while (ws_state(ws) == WS_OPEN)` loop would go round again instead of
+  ending. It cannot be made portable either: a Winsock socket is indeterminate after the expiry.
+- docs/api-surface.snapshot +1; docs/stdlib-reference.md.
+- Row: tests/tcyr/crossos/ws_recv_frame_timeout.tcyr, 41 rows:
+  - a 100 ms wait with nothing sent → TIMEOUT, OPEN, len 0, after ≥ 90 ms;
+  - the frame sent next is returned, and ws_send_text then sends a whole masked frame;
+  - a 0 ms wait answers at once and reads a frame already there;
+  - ms -1 has no limit;
+  - the peer closing → CLOSED, and not OPEN → CLOSED at once;
+  - a frame that came with the 101 is returned on a 0 ms wait, then the socket is waited on.
+
+  Mutants: the timeout path closing the connection → 14 rows RED; no pending-bytes check → the kept-frame row RED.
+- The filing's case (x86_64):
+
+  | Call | Result |
+  |---|---|
+  | ws_recv_frame + SO_RCVTIMEO 1 s, silent peer | 0, CLOSED; the later frame never read; ws_send_text -1 (as before) |
+  | ws_recv_frame_timeout(1000) | TIMEOUT, OPEN; the next call returns the frame; ws_send_text 1 |
+
+  41 / 41 on x86_64, qemu-aarch64, wine, pi, ecb, ach and cass.
+- Issue: [2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md](docs/development/issues/archived/2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md).
+
+#### N-6 — CYRIUS-2026-0052 — the native TLS path builder has one work budget per search (lane net, commit 0a2ad9317)
+
+- **The native TLS chain verifier bounds the work one peer's certificates can cause** (sigil 3.14.1's audit
+  residual, X509-NC-1). The greedy path builder (`_tn_verify_chain`) tried every issuer-matching intermediate (up to
+  16) at every depth (up to 17). Each cost a signature and up to depth + 2 nameConstraints checks: ~300 signatures
+  and ~3,000 constraint checks for one Certificate message, all before the peer is authenticated. And
+  `_tn_nc_below_ok` re-ran the nameConstraints check `_x509_verify_link` had just made on the same pair.
+- Each search (`_tn_chain_search`, its `spent` on the wrapper's stack) now pays for each step before it runs it, from
+  two budgets:
+  - **Signature work: 64 P-256 verifies** (`_TN_CHAIN_SIG_MAX`). `_tn_sig_cost` charges P-256 and Ed25519 1, P-384
+    3, and RSA ⌈n_len² × 8 × e_len / 2^22⌉: RSA-2048 1, RSA-4096 2, RSA-4096 with a 128-bit exponent 8.
+  - **nameConstraints: 2^20 units** (`_TN_CHAIN_NC_MAX`, a literal of its own, so a later raise of sigil's per-check
+    cap does not raise the total). `_tn_nc_cost` is sigil's names × subtree weight; a check past sigil's per-check
+    cap is charged the cap, so the budget holds 16 checks at the cap.
+
+  A step the budget cannot pay for ends the search: TLS_ERR_CERT_INVALID.
+- The link's own nameConstraints check is charged before the link. A child whose signature fails still pays for the
+  check it never reaches, and a self-issued CA child, which sigil exempts, costs nothing.
+- The pair the link checked is not checked again (`_tn_nc_below_ok` skips path[depth]). The exception is a
+  CA-flagged leaf: the link checks it as a CA (its commonName unread; nothing at all when it is self-issued), so it is
+  still checked as the leaf.
+- Both arms go through one `_tn_chain_try`, the same conjunction as before. This covers both roles: the client's
+  server chain and an mTLS server's client chain. No real chain comes near either cap. docs/stdlib-reference.md: the
+  tls_native_client_verify_chain row states the bound.
+- Why weighted (the lane's default; the brief's plan counted one per signature): one link verify on x86_64 measures
+  P-256 3.7–5.4 ms, P-384 15 ms, Ed25519 1.9 ms, RSA-4096 with e = 65537 2.8 ms, with e = 2^64 14.7 ms and with
+  e = 2^128 28.7 ms. sigil takes an exponent of up to 16 bytes, so a plain count of 64 allowed 64 × 28.7 ms ≈ 1.8 s.
+- Rows: tests/tcyr/crossos/tls_native_name_constraints.tcyr 84 → 156, the 84 old rows unchanged. The new fixture
+  families are generated with openssl 4.1.1: bud_* (self-issued cycling CAs, one key), cal_* (CA-flagged leaves) and
+  sig_* (one CA per key type, RSA-4096 with e = 2^128 − 15, a forged RSA leaf). Each [s, u] is the signature work and
+  units a search spent:
+  - real chains, exact spend: www ← int_nc ← root [2, 6] (12 units before); www ← root_nc [1, 6];
+    www ← nc-lower ← int_nc ← root [3, 10] (14 before); the audit's repro [1, 6];
+    victim ← nc-lower ← int_plain ← root_nc [3, 10];
+  - 16 × int_xv, all issuer-matching and all refusing the leaf → CERT_INVALID at [16, 144];
+  - the bud_x cycle → CERT_INVALID at exactly [64, 540] (unbudgeted: 270 signatures, 2,268 units);
+  - the bud_h cycle → CERT_INVALID at [18, 1,042,416], where the next check would not fit (unbudgeted: ~16.4 M
+    units);
+  - the per-key weights: an RSA-4096/e128 root chain [8, 0], P-384 [3, 0];
+  - a forged RSA leaf ← 16 × RSA-4096/e128 → refused after 8 checks at [64, 0];
+  - a self-issued CA leaf with SAN victim-bank.test ← cal_root_nc REFUSED at [1, 6];
+  - a CN=victim-bank.test CA leaf REFUSED at [1, 8] (the link 4 + the leaf 4), and the same at depth 1 under
+    cal_int_nc;
+  - www controls verify.
+- Mutants, each RED: never skip the link's pair (3 rows), skip it for a CA leaf too (6), no signature cap (4), no
+  unit cap (4), the link's check uncharged (9), a count instead of a weight (3), the checks below uncharged (8).
+  tls_native_name_constraints_openssl (19 rows) and tls_native_client_auth_openssl (68) stay green.
+- Before → after, `_tn_verify_chain` on the three adversarial fixtures (old = the lane base's lib, same compiler), in
+  ms:
+
+  | Host | bud_x cycle | bud_h cycle | forged leaf under 16 × RSA-4096-e128 |
+  |---|---|---|---|
+  | pi | 10,333 → 2,586 | 24,219 → 1,583 | 5,663 → 2,830 |
+  | cass | 3,116 → 730 | 9,002 → 1,098 | 1,533 → 744 |
+  | ecb | 1,185 → 304 | 2,200 → 145 | 714 → 356 |
+  | ach | 959 → 244 | 2,981 → 192 | 599 → 301 |
+  | x86_64 Linux (loaded box) | 1,087 → 345 | 4,360 → 352 | 822 → 347 |
+
+  Before: 5.7–24 s of CPU on the Pi and 0.6–9 s on the other hosts (cass 1.5–9 s). After: 1.6–2.8 s on the Pi,
+  0.73–1.1 s on cass, and 0.15–0.36 s on x86_64 Linux, ecb and ach.
+- 156 / 156 on x86_64, qemu-aarch64, wine, pi, ecb, ach and cass. cx refuses lib/tls.cyr by name, as before.
+- Issue: [2026-12-10-sigil-tls-path-builder-has-no-total-work-limit.md](docs/development/issues/archived/2026-12-10-sigil-tls-path-builder-has-no-total-work-limit.md).
+
+#### N-7 — native TLS's blocking I/O and net_connect_nb's wait survive -EINTR (lane net, commit 64730adde)
+
+- **Native TLS's blocking record I/O makes an interrupted call again** (from sandhi's ask 10). With no ctx deadline,
+  `_tn_io_read_full` and the blocking loop of `_tn_io_write_all` failed the session for good (TLS_ERR_IO) on a
+  read(2) / write(2) a signal interrupted (-EINTR). Linux never restarts a socket call that SO_RCVTIMEO /
+  SO_SNDTIMEO bounds. So a stop / continue (job control, a debugger) during a handshake, tls_native_read or
+  tls_native_write ended it, and so did a handler without SA_RESTART on Linux and macOS.
+- The default leaf's interrupted call is now made again. `_tn_eintr` matches -4 on Linux and macOS only (the lane's
+  default); Windows and agnos raise no EINTR, so a -4 there never spins. With a deadline, the read waits again
+  through `_tn_wait`. A custom transport's -4 is still its own answer (TLS_ERR_IO).
+- **`net_connect_nb` / `net_connect_nb6` / `net_connect_sa_nb` wait again for what is left.** The POSIX arm made one
+  raw poll, and poll(2) is never restarted after a handler, SA_RESTART or not. So a connect still on its way read
+  as _NET_CONN_NB_ERR.
+- It now waits through the new private `_net_wait_ms(fd, want_write, ms)`: fd_wait_ready on a monotonic deadline
+  (clock_now_ns), where -EINTR and early wakes wait again for what is left. 0 is one look; < 0, or above 10^12 ms
+  (`_NET_WAIT_MS_MAX`, ~31 years; the lane's default), is no limit.
+- A timeout_ms above INT_MAX is therefore no longer cut to its low 32 bits. On x86_64 Linux and macOS, 2^32 + 300
+  waited 300 ms. aarch64's ppoll timespec never cut it.
+- lib/net.cyr now includes lib/chrono.cyr. ws_recv_frame_timeout waits through the same loop: N-5's private copy
+  (`_ws_wait_readable`, `_WS_WAIT_MS_MAX`) is removed and so is ws.cyr's direct chrono include. Its behaviour is
+  identical (41 / 41 everywhere).
+- docs/stdlib-reference.md:
+  - a new net_connect_nb / nb6 / sa_nb row (none existed);
+  - the tls_native_read / _write rows say an interrupted call is made again;
+  - ws's Includes line.
+- Rows:
+  - tests/tcyr/crossos/tls_native_io_eintr.tcyr (19). Each runs under two schedules: a stop / continue, and a
+    SIGALRM caught without SA_RESTART.
+    - a raw read(2) witness;
+    - `_tn_io_read_full(0, ..)` reads 5 bytes sent after the interruption;
+    - a raw blocking write(2) witness with the send path full;
+    - `_tn_io_write_all(0, ..)` writes 65,536 bytes and the peer reads every byte.
+
+    It is inert on Windows and agnos at this commit. The dp8 lane (below) later gives it a premise row on PE (X-4)
+    and agnos (X-5), and lets the raw-write witness accept a short count (X-3).
+  - tests/tcyr/crossos/net_connect_nb_eintr.tcyr (17 rows at this commit). A loopback listener's accept queue is
+    filled until a connect stays pending. Then:
+    - SIGALRM 100 ms into net_connect_nb(500) → TIMEOUT after 500 ms, not ERR;
+    - (5000) and (-1), with the slot freed at 300 ms → connects;
+    - (2^32 + 300), no signal, the slot freed at 300 ms → connects;
+    - (0) → TIMEOUT at once;
+    - a raw-poll witness (-4);
+    - `_net_wait_ms` under the signal.
+
+    ecb (macOS 27 arm64) answers a connect past a full queue with a reset, as measured. A host like that prints a
+    named note and runs only the `_net_wait_ms` rows.
+  - tests/fixtures/sig_interrupt.cyr (new) installs a handler without SA_RESTART:
+    - x86_64 Linux: rt_sigaction with SA_RESTORER and a `#naked` rt_sigreturn stub;
+    - aarch64: the vDSO return;
+    - Darwin x86_64 / arm64: BSD sigaction with a `#naked` sa_tramp calling `__sigreturn(uctx, infostyle, token)`.
+  - tests/gates/platform/io_eintr_retried.sh (new, wired in check.sh beside agnos_tls_deadline). It runs both files
+    on x86_64 and under qemu-aarch64 (a named SKIP without qemu), with floors 19 / 19, and is green under
+    `bash -eo pipefail`. Mutants, each RED: the read retry removed, the write retry removed, `_tn_eintr` → 0,
+    `_net_wait_ms` returning -EINTR, and the connect back to one raw poll.
+- Before (the lane's lib at 0a2ad9317) → after (with N-8's row):
+
+  | Host | tls_native_io_eintr | net_connect_nb_eintr |
+  |---|---|---|
+  | x86_64 | 11 / 19 → 19 / 19 | 10 / 16 → 19 / 19 |
+  | qemu-aarch64 | 11 / 19 → 19 / 19 | 11 / 16 → 19 / 19 |
+  | pi | 11 / 19 → 19 / 19 | 11 / 16 → 19 / 19 |
+  | ach | 15 / 19 → 19 / 19 | 10 / 16 → 19 / 19 |
+  | ecb | 15 / 19 → 19 / 19 | 4 / 4 → 7 / 7 |
+  | wine, cass | inert | — |
+
+  - In the old tls_native_io_eintr runs, every TLS read / write row failed with -12, TLS_ERR_IO. On ecb and ach only
+    the handler rows failed, because Darwin restarts read / write across a stop / continue.
+  - The old net_connect_nb_eintr runs had no `_net_wait_ms` rows (the old lib lacks it). On x86_64 the six failures
+    were -1 ERR at 100 ms and 2^32 + 300 → TIMEOUT at 300 ms.
+
+  Every crossos .tcyr that includes net / ws / ws_server / tls_native / tls / http / sandhi (47) is green on x86_64,
+  pi, ecb, ach and cass.
+- Issue: [2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md](docs/development/issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
+
+#### N-8 — net_connect_nb's Windows wait honours a timeout above INT_MAX (lane net, commit 0c86ebf21)
+
+- **net_connect_nb on Windows honours a timeout_ms above INT_MAX** (met beside N-7). `_net_win_connect_nb` made its
+  own raw WSAPoll, which takes a C int. So 2^32 + 100 waited 100 ms, and a loopback connect that Windows refuses after
+  ~2 s of SYN retries read as _NET_CONN_NB_TIMEOUT instead of _NET_CONN_NB_ERR.
+- It now waits through `_net_wait_ms(fd, 1, timeout_ms)` as Linux and macOS do. fd_wait_ready is WSAPoll /
+  POLLWRNORM there, and POLLNVAL still ends in ERR.
+- Row: net_connect_nb_eintr.tcyr's last row, on every host target: net_connect_nb(a closed loopback port,
+  2^32 + 100) → ERR (-1). The file now has 19 rows on Linux and x86_64 macOS, 7 on ecb and 2 on Windows;
+  io_eintr_retried.sh's floors are raised to 19.
+- On cass, net_connect_nb(.., 5000) → -1 at 2,028 ms. (.., 2^32 + 100) answered TIMEOUT (-2) at 110 ms and now
+  answers ERR: the row goes 1 / 2 → 2 / 2. Under wine it is 2 / 2 both ways (the Linux stack refuses at once). All 47
+  net / tls / ws crossos PE builds are green on cass.
+- Issue: [2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md](docs/development/issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
+
+#### N-9r — the Windows syscall wrappers declare `: i64`; one return type per lib/ target peer (lane net, review fix, commit 60099d9b7)
+
+- The rest of N-2's class (review item 1). The review's census of every fn lib/ defines more than once found eleven
+  more untyped peers, all in lib/syscalls_windows.cyr, whose Linux / macOS / agnos twins declare `: i64`. They now
+  declare it too: sys_read / write / open / close / lseek / exit / exit_group / chdir / fchownat / mmap / munmap.
+  `println(sys_write(1, "ab\n", 3))` printed "ab" then "3" on Linux, and faulted at address 3 under wine. The PE
+  compiler (src/main_win.cyr through the PE cross compiler) is byte-identical before and after, so no cass self-host
+  input moved.
+- New gate: tests/gates/platform/target_peer_return_types_agree.sh, wired in check.sh after io_eintr_retried.
+  - It reads every top-level fn header in lib/ (multi-line headers joined; pub / public; tuple and dyn returns) and
+    refuses a name whose definitions declare different return types.
+  - Floors: 10,000 headers and 200 multiply-defined names (12,779 / 239 today). A fixture axis proves the reader.
+  - Mutants, each RED: alloc_used untyped in alloc_macos (named, with all five definitions); the base
+    syscalls_windows (all eleven named); the reader without multi-line joining; an empty PEER_LIB (both floors).
+  - Green under sh and `bash -eo pipefail`.
+- Row: alloc_peers_return_i64.tcyr is renamed tests/tcyr/crossos/target_peers_return_i64.tcyr and extended with:
+  - println of sys_write / sys_lseek / sys_close(..) + 0;
+  - an open / write / lseek / close / read round trip;
+  - a dispatch witness, a cstring fn with an `_int` sibling, for alloc_used, alloc, sys_write / read / open / close /
+    lseek / chdir / fchownat, and on Windows sys_mmap / munmap.
+- Results: 20 / 20 on x86_64, qemu-aarch64, cxvm, pi, ecb and ach; 23 / 23 under wine and on cass. With the base
+  syscalls_windows: wine rc 5, cass 0xC0000005. The dp8 lane's X-6 (below) makes the file compile for agnos.
+- Issue: [2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md](docs/development/issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md)
+  (the class N-2 met there).
+
+#### N-10r — sha1's comment states 768 B (lane net, review fix, commit e9fd99ace)
+
+- N-1, review item 3. The old sha1 kept 768 B per WebSocket upgrade, not ~700 B: for the 60-byte key + GUID,
+  60 + 9 > 64, so the padded buffer is 128 B beside the 640-byte schedule. 704 B is the figure for a message of 55
+  bytes or fewer. Measured on the lane base's sha1: an alloc_used delta of 768 for sha1(m, 60, d) and 704 for
+  sha1(m, 3, d). Comment only; N-1's commit message keeps the old "~704 B".
+- Issue: [2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md](docs/development/issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md).
+
+#### N-11r — sha1's reference row; ws_recv_frame_timeout's bound above 10^12 (lane net, review fix, commit 63ca81522)
+
+- N-1 and N-5, review item 5.
+  - docs/stdlib-reference.md now gives `sha1(data, len, digest_out) → 0/-1`: -1 for a negative len (the digest
+    untouched), and it allocates nothing. The row still said `→ 0` after N-1. lib/sha1.cyr's 'Public API' header
+    states the same.
+  - ws_recv_frame_timeout's `ms` reads "< 0 or above 10^12: no limit" in its comment and its reference row. That is
+    the value `_net_wait_ms` gives it; net_connect_nb's row already said so.
+- Row: net_connect_nb_eintr.tcyr calls `_net_wait_ms(2^62)` with a SIGALRM 100 ms in and a byte sent at 300 ms, and
+  expects 1. 2^62 × 10^6 wraps an i64 to exactly 0, so with the clamp removed the deadline is "now" and the first wake
+  answers 0. That mutant is RED on x86_64 and qemu-aarch64.
+- Results: 20 / 20 on x86_64, qemu-aarch64, pi and ach; 8 / 8 on ecb. The Windows build does not carry the row (2 / 2
+  under wine and on cass). io_eintr_retried.sh: the file's floor goes 19 → 20, and the mutant ledger gains M6.
+- Issues: [2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md](docs/development/issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md),
+  [2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md](docs/development/issues/archived/2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md).
+
+#### N-12r — ws_close_socket_route.sh reaches its verdict under bash -eo pipefail (lane net, review fix, commit ba3d0bc29)
+
+- Review item 6, pre-existing at the lane base. The gate passes under sh, which check.sh uses. Under
+  `bash -eo pipefail` (GitHub's run: shell), axis 3 piped `objdump -p` / `sort` into an awk that exits at its first
+  match: the gate stopped with rc 141 and no verdict (3 of 3 runs). In the same file:
+  - `objdump --help | grep -q pei-x86-64` under `if !` could read a PE-capable objdump as missing (a false SKIP);
+  - three `grep -E '^error' … | head -3` failure paths could stop the gate before its FAIL line.
+- Every producer now writes a file that awk reads, and the error listings go through one awk (`_errs`).
+- Row: gates_verdict_under_pipefail.sh lists the gate in GATES and NOPIPE. The pre-fix text is RED there (axis 2
+  STOPPED rc 141; axis 3 names six lines). The gate's own mutant, `syscall(3, ws_fd(ws))` restored, reaches its FAIL
+  verdict under pipefail (7 rows).
+- No issue (met by the review).
+
+#### N-13r — ws_recv_frame_timeout's comment rewrapped (lane net, review fix, commit e6663ca84)
+
+- Found by the lane gate. N-11r's in-place edit left a 131-character line in lib/ws.cyr, which cyrlint's stdlib row
+  refuses: audit_walk_fails_closed.sh D4 went RED under sh. The paragraph is rewrapped with its words unchanged.
+  cyrlint lib/ws.cyr now reports 0 warnings (1 before), and audit_walk_fails_closed is green under sh and
+  `bash -eo pipefail`.
+- Issue: [2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md](docs/development/issues/archived/2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md).
+
+#### N-14r — nineteen gates that cover the lane's functions reach their verdict under bash -eo pipefail (lane net, lane-gate fix, commit ec5dc84c3)
+
+- Met running the lane gate: each gate naming a function the lane changed, under sh and `bash -eo pipefail`. All of
+  them passed under sh. Nineteen stopped under pipefail before any verdict, with the same rc at the lane base. That is
+  the class gates_verdict_under_pipefail.sh has been closing since 6.7.15.
+- The causes and fixes:
+  - a probe's exit, or a refusal that fails by design, read bare: aggregate_copy_assign_slots,
+    f64_exp_infinite_argument, freelist_agnos_mmap, alloc_reset_default_allocator, mutex_single_owner,
+    simd_param_inline_reach, decode_len_coverage, wholeprogram_nop_compaction, freelist_thread_safe,
+    defer_misuse_refused, include_dir_resolution. Now `x=0; … || x=$?`.
+  - a zero count or empty listing that is the passing case: tls_sigil_include_warning_free, exit_group_wrapper,
+    io_write_all_never_short, cli_path_reporting_leftovers, stdlib_alloc_checked_census. Now `|| true`.
+  - distlib_check_full_compare ran `check | grep -o | head -1` over a check that exits 1 by design. The output now
+    goes to a file that awk reads (the head has the refold lane's equivalent text, a file read by grep: below).
+  - distlib_leaf_lookup_memory ran `sort -u | head -160` (rc 141). Now `awk 'NR <= 160'`.
+  - agnos_peer_fake_kernel ran `kill -9; wait` on the killed tracer (137). Now `|| true`.
+- Behind the first stop, the same gates' failure paths are pipefail-safe too. freelist_thread_safe's
+  `echo "$body" | grep -q` could read a present lock call as absent; it reads a file now.
+- freelist_agnos_mmap, mutex_single_owner, defer_misuse_refused and cli_path_reporting_leftovers now end with a
+  `PASS:` / `FAIL:` line (an `OK:` or a bare count before).
+- Row: gates_verdict_under_pipefail.sh lists all nineteen in GATES (49 gates; PASS, 92 s). At their lane-base text
+  the nineteen are RED there, each STOPPED with its rc (42 ×4, 1 ×9, 134, 137, 141, 160, 184, 3).
+- Other lanes fixed some of the same gates in parallel. Each fix is credited to the commit whose text is in the
+  release head:
+  - Seventeen of the nineteen are this commit's text at the head.
+  - Five of those were lost at the net merge `faef685e0` and restored: aggregate_copy_assign_slots,
+    f64_exp_infinite_argument, mutex_single_owner, tls_sigil_include_warning_free and freelist_agnos_mmap. The refold
+    lane's `65f8a0f91` (wave 1, merged first) had changed them too, and the merge resolved them to its first parent,
+    the refold text, which left mutex_single_owner and freelist_agnos_mmap ending `… OK …`, with no verdict. The dp8
+    lane's X-8 (`2aaa7fe7e`, three of them) and the tidy lane's T-8 (`96d6bff87`, all five) put this commit's text
+    back, byte for byte; tidy also turned mutex_single_owner's missing-compiler line into a `FAIL:` verdict.
+  - distlib_check_full_compare and io_write_all_never_short are the refold lane's text at the head (`65f8a0f91`,
+    credited there); also fixed here.
+  - The alloc lane's `11039b5c3` also fixed alloc_reset_default_allocator, freelist_agnos_mmap, freelist_thread_safe
+    and stdlib_alloc_checked_census; the head has this commit's text for all four.
+- No issue (met by the lane gate).
+
+#### net lane — the lane gate
+
+- **Seed-derive: not required, not run.** There is no `src/` or `bootstrap/` change: build/cycc is the fixpoint of
+  the lane's tree (c2 == c3 == build/cycc, cmp). The PE and both Mach-O compilers came out byte-identical across the
+  lib changes they read. Nothing is committed under build/.
+- **The gate set: 278 gates.** These are every gate under tests/gates that names a function the lane changed (46 fns
+  in 9 lib files), plus every gate the lane edited or added.
+  - Each ran alone under sh AND under `bash -eo pipefail`, in a pool of 6, with the `# check: serial` gates alone
+    after the pool.
+  - It ran in a throwaway CYRIUS_HOME: versions/6.7.18 was a copy of the released slot with the tree's lib/ and
+    tree-built bins. Nothing touched ~/.cyrius.
+  - First run: one red under sh (audit_walk_fails_closed, fixed by N-13r) and 20 stops under pipefail (that one
+    and the nineteen of N-14r).
+  - Final run, 556 runs: 554 rc 0, and 2 SKIPs by name. header_spellings_and_size exits 77 in both modes: no clang
+    on the dev box.
+- **The per-file exit-code loop** covers the 9 .tcyr the lane added or changed: crypto/sha1,
+  crossos/target_peers_return_i64, ws_server_handshake_heap, ws_server_close_heap, ws_recv_frame_timeout,
+  tls_native_name_constraints, tls_native_io_eintr, net_connect_nb_eintr and formats/ws_server_handshake.
+  - x86_64, qemu-aarch64 and wine: all rc 0.
+  - cass: all 9 PE builds rc 0, re-run after the syscalls_windows change.
+  - cxvm: target_peers_return_i64 20 / 20 and sha1 21 / 21. The TLS and ws_server files are refused by name on cx
+    (outside its scope). In the lane, net_connect_nb_eintr and ws_recv_frame_timeout failed there the way
+    net_loopback_tcp, net_connect_nb_so_error and ws_client_socket_reads already do: cxvm serves no socket calls
+    (-38), and no gate or cross-OS leg ran them on cx. The dp8 lane's X-5r (below) fences net_connect_nb_eintr's
+    signal and loopback rows off cx: 2 / 2 on cxvm, run by cx_crossos_rows_run R30.
+- **Hardware.** Every bite's rows ran on pi, ecb, ach and cass (counts in each bite). Host scratch was removed and
+  the private wineserver stopped. The cross-OS self-host leg was not run, because no compiler input moved.
+- **check.sh summary: not run in the lane.** The brief asks for no per-lane full suite; the integration runs the one
+  check.sh.
+- tracked_sources_canonically_formatted was RED at the lane base already and is untouched. The refold left
+  lib/bayan.cyr, sandhi.cyr and sankoch.cyr unformatted (the lib/ ratchet is 5, over its ceiling of 2). It names no
+  changed fn, so it is not in the lane's gate set.
+
+### x86 `iv_dp8` exact, cx's i32 wrap (a5) (the dp8 lane, wave 2)
+
+Branch `l6719-dp8` (wave 2, cut from the integration head `5732d8515`), 13 commits, one review round: all four verdicts
+passed, with three must-fix, each its own commit (head `79565a33a`, merged `72c80183d` with every sha intact). The
+unit's two `iv_dp8` bites are X-1 and X-2. X-3 – X-6 are four rows of the net lane's 6.7.19 files that failed a
+cross-OS leg or a target's corpus cross-compile. X-1r, X-2r and X-5r are the review fixes. X-7 – X-10 were met while
+running the lane gate. The lane resolves the simd lane's staged `simd/2026-12-11-iv-dp8-x86-saturates-pair-sums.md`,
+which was never filed into docs/development/issues/: there is no banner and nothing to archive. Decision: the agent
+default a5, taken at integration on 2026-12-11 — `iv_dp8` is exact on every target, the stdlib reference's
+"u8·i8 → i32 widening dot". The simd lane's section says `iv_dp8` is exact. This section gives the how and the cost
+(bench_i8_gemm +13 %).
+
+`src/` changes:
+- X-1: `src/backend/x86/float.cyr` (the one emitter the ELF, PE and x86 Mach-O compilers include), plus a comment in
+  `src/backend/aarch64/emit.cyr`.
+- X-2: `src/backend/cx/emit.cyr`.
+- X-2r: comments only in `src/backend/cx/emit.cyr` (cycc and cycc_cx byte-identical).
+
+No heap / brk layout changed. The lane's cycc size is unchanged (2,957,720 B before and after X-1). Not committed in
+the lane: `build/cycc` (the integration rebuilt it at the merged tree, `639deaace`). Everything else is tests, gates
+and docs.
+
+X-8 and X-9 overlap the tidy lane's T-8 (`96d6bff87`; its unit T4). Tidy was cut from the same base and repaired the
+same four gates in parallel. simd_param_inline.sh is this lane's text at the release head (X-9), credited here; T-8's
+is "also fixed". X-8 restores the net lane's N-14r text (`ec5dc84c3`), which the net merge dropped, so those pipefail
+fixes are credited to N-14r. The restored lines at the head are this lane's commit in freelist_agnos_mmap.sh and
+tls_sigil_include_warning_free.sh, and T-8's in mutex_single_owner.sh (N-14r's text plus one line: a missing compiler
+is a `FAIL:` verdict).
+
+#### X-1 — x86 `iv_dp8` is exact: `pmovzxbw` / `pmovsxbw` + `pmaddwd` replace the saturating `pmaddubsw` (lane dp8, commit b2da1879d)
+
+- **`iv_dp8` is exact on x86 (a5, the agent default at integration, 2026-12-11 — the stdlib reference's
+  "u8·i8 → i32 widening dot").** On x86_64 (ELF, PE and Mach-O share `EMIT_IVEC_DP8`; `iv_dp8` has no 256-bit form)
+  the kernel multiplied with `pmaddubsw`, which adds each ADJACENT pair of u8 × i8 products into a SATURATING i16.
+  A pair sum outside -32768 .. 32767 clamped, with no diagnostic: sixteen 255 × 127 gave 262136 (8 × 32767) on x86 and
+  518160 on aarch64 and cx. Since v6.4.7.
+- **How:**
+  - Per 16 bytes the kernel runs `pmovzxbw` on a[0..7] and a[8..15] and `pmovsxbw` on b[0..7] and b[8..15] (memory
+    forms through the new helper `_VK_PMOVBW`). Then two `pmaddwd` give 4 × i32 each, and two `paddd` add them into
+    the i32 accumulator.
+  - The `phaddd` reduce, the scalar tail (V-1's) and the `movsxd` are unchanged. So the i32 sum wraps as aarch64's
+    `smlal` / `madd` do.
+  - Only xmm0 – xmm5 are used, all volatile on Win64 too. The all-ones xmm3 constant (`pcmpeqw` + `psrlw`) is gone.
+  - Every new byte was checked with llvm-mc.
+- **ISA.** `iv_dp8` now executes SSE4.1 (`pmovzxbw` / `pmovsxbw`) beside SSSE3 (`phaddd`).
+  - `iv_mul` w = 4 (`pmulld`) and `f64_floor` / `ceil` / `round` / `trunc` (`roundsd`) were already SSE4.1.
+  - A CPU with SSSE3 but no SSE4.1 (65 nm Core 2, Bonnell / Saltwell Atom, AMD Bobcat) now faults on `iv_dp8`. A CPU
+    without SSSE3 (AMD K8 / K10, pre-Core-2 Intel) already faulted on the old kernel.
+  - tests/gates/codegen/simd_intrinsic_operand_slots.sh: the iv_dp8 row needs `ssse3 sse4_1` to execute.
+  - This commit stated the floor in no user doc and added no SSE4.1 probe to lib/simd.cyr. The integration's docs pass
+    (`651d7498b`) added it to the guide's *Packed-op builtins* and the stdlib reference's integer-vectors bullet; the
+    probe is still absent at the release head.
+- **Cost.** Measured on bench_i8_gemm `simd/i8_gemm_64_simd`: best-of-8 min, interleaved runs, on the dev box's Ryzen
+  7 5800H.
+  - 26.66 → 30.08 µs (+12.8 %); re-measured at the end, 26.75 → 30.32 µs (+13.4 %).
+  - The brief named a cheaper candidate: split a into `a & 0x7F` and `a & 0x80` so `pmaddubsw` cannot saturate (two
+    `pmaddubsw` + two `pmaddwd`, SSSE3 only). It was built and measured at 30.67 µs, slower than this kernel, and was
+    not kept.
+- **Docs.**
+  - docs/stdlib-reference.md: the flat-verb paragraph drops the "x86 `iv_dp8` saturates" divergence (the two float
+    divergences remain), and the integer-vectors bullet says exact on every target.
+  - The guide: *Packed-op builtins* (the code comment and the divergence paragraph) and *Portability* do the same.
+  - Comments that named the old kernel:
+    - aarch64 `EMIT_IVEC_DP8`'s "Matches x86's pmaddubsw+pmaddwd";
+    - simd_ints_neon.tcyr's header;
+    - bench_i8_gemm.bcyr's header;
+    - the ISA-floor line of the open proposal 2026-11-09-integer-vector-bitwise-shift-and-byte-shuffle.md (it said
+      `iv_dp8` lowers to `pmaddubsw`).
+- **Rows.** tests/tcyr/crossos/simd_iv_dp8_exact.tcyr is new (18 rows at this commit, 23 with X-2's):
+  - the filed repro's 255 × 127 at n = 16 / 32 / 64 / 35 and a run-time n = 17;
+  - 255 × -128 at n = 16 / 32 / 64 / 19;
+  - pair sums 32767 and -32768 × 8 (in range: the controls), 32768 and -32769 × 8, 32768 × 32 (n = 64) and -32769 × 17
+    (n = 34);
+  - a random full-range u8 × i8 differential against a scalar i64 loop, at every n = 0 .. 99 from offsets 0 / 1 / 7;
+  - n = 320 of 255 × -128 (two rows).
+
+  simd_flat_verbs_exact_n.tcyr's `rundp8` now uses the full i8 range. Its `b in [-64, 63]` ("pair sums stay in i16")
+  was the defect's workaround.
+- **Mutation.**
+  - With the `pmaddubsw` kernel (the `5732d8515` compiler), 16 of the 18 rows are RED on x86_64 and under wine. The
+    two in-range controls hold.
+  - The exact-n file's `rundp8` is RED at n = 32.
+  - Across the 736-file tcyr corpus, exactly the 5 files that call `iv_dp8` change bytes on x86.
+- **Measured.**
+  - The filed repro, verbatim: x86_64 262136 → 518160; wine PE 262136 → 518160; qemu-aarch64 and cxvm 518160 before and
+    after.
+  - simd_iv_dp8_exact, simd_flat_verbs_exact_n, simd_ints_neon, simd_cx and simd_ints pass (exit 0) on x86_64,
+    qemu-aarch64, cxvm and wine (23 / 52 / 10 / 17 / 26 rows on the final tree).
+  - Real hardware (the cross-OS self-host, crossos subset, on the unit's final tree): ach, pi, ecb and cass each gave
+    SELFHOST_OK + LIBTEST_OK, 417 / 417.
+    - ach runs the x86 Mach-O kernel on real Intel.
+    - cass (Celeron J4125) has no AVX2. `iv_dp8` has no 256-bit form, so every dp8 row ran there.
+- No issue file: the simd lane's staged `simd/2026-12-11-iv-dp8-x86-saturates-pair-sums.md` (its V-1 "Blocked" line).
+  This lane resolved it, and it was never filed into docs/development/issues/.
+
+#### X-2 — cx `iv_dp8` returns the i32 sum, wrapping past ±2^31 as x86 and aarch64 do (lane dp8, commit f9258a4c7)
+
+- **cx `iv_dp8` returns the i32 sum (a5; the wrap is the lane's reading of "→ i32", beyond a5's text).** Met beside
+  X-1.
+  - cx's `EMIT_IVEC_DP8` (src/backend/cx/emit.cyr) accumulated in an i64 register and returned the whole sum.
+  - The other definitions keep an i32: cx's own header ("acc in i32"), x86's `paddd` and aarch64's `smlal` / `madd`.
+  - So a dot past ±2^31 differed per target. 70000 × 255 × -128 gave -2284800000 on cxvm and 2010167296 on x86_64,
+    qemu-aarch64 and wine.
+- **The fix.** After the loop, the kernel keeps the accumulator's low 32 bits, sign-extended: `shl 32`, then the
+  arithmetic shift right. That is cx opcode 0x25, the one `>>>` uses (`>>`, 0x24, is logical on cxvm).
+- **Docs.** docs/stdlib-reference.md (the integer-vectors bullet and the flat-verb paragraph) and the guide's
+  *Packed-op builtins* say the i32 sum wraps past ±2^31 on every target. Until 6.7.19, cx returned the whole i64 sum.
+- **Rows.** simd_iv_dp8_exact.tcyr's `runwrap` (5 rows):
+  - 65793 × 255 × -128 = -2147483520 (it fits);
+  - 65794 → 2147451136;
+  - 70000 → 2010167296;
+  - 69999 against the scalar loop's i32;
+  - 70000 × 255 × 127 → -2028017296.
+
+  The `5732d8515` cx compiler turns 4 of the 5 RED on cxvm; the row that fits holds. The file gives 23 / 23 on x86_64,
+  qemu-aarch64, cxvm and wine. The cx half gets a gate in X-7 (cx_crossos_rows_run R31).
+- **Measured.**
+  - The probe (70000 × 255 × -128 and × 127): cxvm -2284800000 / 2266950000 → 2010167296 / -2028017296. x86_64,
+    qemu-aarch64 and wine give 2010167296 / -2028017296 before and after.
+  - cx_crossos_rows_run, cx_tcyr_runs and cross_os_legs_cx_parity pass.
+  - The cross-OS legs of X-1 ran after this commit, and their cx crossos files were included.
+- No issue file (the same staged issue).
+
+#### X-3 — tls_native_io_eintr's raw-write witness accepts a short count (lane dp8, commit 4842f95fb)
+
+- **What failed.** Met running X-1's cross-OS legs: ecb's lib-test failed tests/tcyr/crossos/tls_native_io_eintr.tcyr
+  (the net lane's N-7 row).
+  - Its witness asserted that a blocking write(2) interrupted by SIGALRM answers -EINTR.
+  - When the send path takes some bytes before the signal, POSIX has write(2) return the count it moved. On ecb the
+    witness read 16332 in 4 of 25 runs.
+- **The fix.** Not interrupted, the call blocks until the drainer reads at 500 ms and returns 65536. So the witness now
+  accepts -EINTR or 0 < count < 65536. The TLS rows (the regression) are untouched.
+- **Measured.** ecb failed 4 of 25 runs before and 0 of 30 after. x86_64 Linux passed 8 of 8. ecb's cross-OS leg gave
+  417 / 417 on the unit's final tree.
+- Issue: [2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md](docs/development/issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md)
+  (one of the net lane's N-7 rows; the net lane's N-7 and N-8 resolve the issue).
+
+#### X-4 — tls_native_io_eintr asserts its PE premise (lane dp8, commit a1c5d241a)
+
+- **What failed.** On PE every row of the file is compiled out (no fork, no signals). So it reported 0 assertions, and
+  cass's lib-test failed it ("assert summary reports 0 assertions").
+- **The fix.** A PE-only row asserts the skip's premise, as fork_then_thread.tcyr does: `sys_fork()` fails closed (-1).
+- **Measured.** wine 0 assertions → 1 passed. cass 1 passed (rc 0). x86_64 Linux 19 / 19, unchanged. cass's cross-OS
+  leg gave 417 / 417 on the unit's final tree.
+- Issue: [2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md](docs/development/issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md)
+  (one of the net lane's N-7 rows; the net lane's N-7 and N-8 resolve the issue).
+
+#### X-5 — net_connect_nb_eintr and tls_native_io_eintr compile for agnos (lane dp8, commit c5ee2b489)
+
+- **What failed.** tests/gates/toolchain/tcyr_corpus_cross_compiles.sh was RED on the lane base, with 3 agnos FAIL rows,
+  all in the net lane's 6.7.19 files. The lane met it while checking that X-1's new file cross-compiles to PE, Mach-O
+  and agnos (it does).
+  - tests/fixtures/sig_interrupt.cyr's `_si_send_after` / `_si_reap` called `sys_getppid`, which agnos lacks, and the
+    3-argument `sys_waitpid`; agnos's peer takes one argument.
+  - So both files failed with "'sys_waitpid' expects 1 argument, got 3", though their rows are compiled out on agnos.
+- **The fix.**
+  - On agnos, `_si_send_after` now answers -38 (no signals, as `_si_catch` already did) and `_si_reap` answers -1
+    (nothing forked). Other targets compile the same code as before.
+  - Each file then had no assertion on agnos. An agnos premise row now asserts why nothing runs: `_si_catch(14)`
+    answers -38.
+- **Measured.** On agnos both files build an ELF (they were compile errors). Rows (net_connect_nb_eintr /
+  tls_native_io_eintr): x86_64 and qemu-aarch64 20 / 19, wine 2 / 1, as before.
+- Issue: [2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md](docs/development/issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md)
+  (one of the net lane's N-7 rows; the net lane's N-7 and N-8 resolve the issue).
+
+#### X-6 — target_peers_return_i64 compiles for agnos (lane dp8, commit a6f0a2582)
+
+- **What failed.** tcyr_corpus_cross_compiles's third agnos FAIL row was tests/tcyr/crossos/target_peers_return_i64.tcyr
+  (the net lane's N-9r row).
+  - On agnos, `O_WRONLY` / `O_CREAT` / `O_TRUNC` / `O_RDONLY` come from lib/io.cyr; agnos's syscall peer has `AO_*`.
+  - agnos's `sys_open` takes (name, namelen, flags), and its `sys_unlink` takes a length. So the Linux-shaped
+    scratch-file round trip cannot mean the same there.
+- **The fix.**
+  - The round trip is guarded with a named SKIP on agnos.
+  - lib/io.cyr is included on agnos only, so the other targets' binaries keep their includes.
+  - `var rb[8]` moved above the guard, because the i64-overload group reads it.
+  - The i64-overload rows still hold the agnos peers.
+- **Measured.**
+  - agnos builds an ELF (it was a compile error).
+  - x86_64 / qemu-aarch64 / cxvm give 20 / 20 and wine 23 / 23, as before.
+  - tcyr_corpus_cross_compiles goes from RED (3 agnos rows) to PASS (736 files; allowlisted pe = 0, mx = 0, ma = 0,
+    agnos = 1).
+- Issue: [2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md](docs/development/issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md)
+  (the net lane's N-9r row, for the class its N-2 met there).
+
+#### X-2r — the cx vector emitter headers say n arrives in r0 (lane dp8, review fix, commit ab6df35f0)
+
+- **A review must-fix.**
+  - X-2 rewrote `EMIT_IVEC_DP8`'s header but kept `n=vbase+2`.
+  - In fact the frontend reserves two slots (`_SIMD_RESERVE(S, dpbase, 2)` in intrin.cyr), and the emitter's first
+    instruction takes n from r0.
+  - The same wrong slot claim stood on every sibling cx header whose emitter reads n from r0: `EMIT_F64V_UNARY`,
+    `EMIT_F64V_DOT`, `EMIT_F64V_SCALE`, `EMIT_F64V_AXPY`, `EMIT_F64V_FMADD` and `EMIT_F32V_DOT`.
+  - All seven now read "n in r0".
+- Comment only: cycc and cycc_cx are byte-identical.
+- No issue file.
+
+#### X-1r — simd_iv_dp8_exact's comments describe its rows (lane dp8, review fix, commit 7f04a4e1e)
+
+- **A review must-fix.**
+  - The header said that every row holds pairs whose sum leaves the i16 range. But the edge rows also hold the in-range
+    32767 / -32768 controls, the random differential holds full-range bytes, and X-2's wrap rows hold the i32 sum past
+    ±2^31.
+  - `runall`'s comment named weights 127 or -128, where it fills B with -128 only.
+- Comment only. The file still gives 23 / 23 on x86.
+- No issue file (the staged issue above).
+
+#### X-5r — net_connect_nb_eintr compiles no signal or loopback row for cx; cx_crossos_rows_run runs it on cxvm (R30) (lane dp8, review fix, commit 2d7f1c9f6)
+
+- **A review must-fix, pre-existing at the lane base.**
+  - The file kept its signal and loopback rows off PE and agnos but not off cx. tests/fixtures/sig_interrupt.cyr names
+    cx as the third target that raises no signals.
+  - On cxvm the rows compiled and three failed: 1 passed, 3 failed, rc 3. It was the same at `5732d8515`. The three:
+    - the SIGALRM row (`_si_catch` answers -38);
+    - the connected loopback pair;
+    - the closed loopback port. cxvm serves no socket-address call: bind and getsockname were measured at -38.
+  - No harness ran the file on cxvm.
+- **The fix.**
+  - Both row blocks now nest `#ifndef CYRIUS_TARGET_CX` inside the agnos guard.
+  - Two cx premise rows assert why: `_si_catch(14)` answers -38, and `sys_bind` answers -38.
+  - The second reason is why the closed-port row cannot run on cx either, though it needs no signal.
+- **Row.** tests/gates/codegen/cx_crossos_rows_run.sh R30 runs the file on cxvm, with the count derived per target
+  (`n_tgt CX`, floor 2).
+  - It runs the cx leg only: the native rows fork, signal and wait on the clock, and io_eintr_retried.sh runs them on
+    x86 and aarch64.
+  - The gate gives 83 / 83, and the header's stale row count (78) is corrected.
+  - Mutants, run in a scratch copy, each turn R30 RED: the `5732d8515` file (1 passed, 3 failed), and the cx guards
+    alone neutralised (3 passed, 3 failed).
+- **Measured.** Every run passes:
+
+  | Target | Rows |
+  |---|---|
+  | cxvm | 2 / 2, rc 0 |
+  | x86_64 / qemu-aarch64 | 20 / 20 (io_eintr_retried) |
+  | wine | 2 / 2 |
+  | agnos | the ELF still builds |
+  | pi | 20 / 20 |
+  | ach | 20 / 20 |
+  | ecb | 8 / 8 (arm64 macOS refuses the pending connect, as the file documents) |
+  | cass | 2 / 2 |
+- Issue: [2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md](docs/development/issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md)
+  (one of the net lane's N-7 rows; the net lane's N-7 and N-8 resolve the issue).
+
+#### X-7 — cx_crossos_rows_run runs simd_iv_dp8_exact on cxvm (R31) (lane dp8, lane-gate fix, commit 35d81cd34)
+
+- **Met running the lane gate: X-2's cx i32 wrap had no row that could go RED.** The crossos corpus runs natively on
+  the four hosts, and no gate ran simd_iv_dp8_exact.tcyr on cxvm.
+- **The fix.** R31 runs the file natively and on cxvm, with the count derived from the source (23, floor 23). The gate
+  gives 85 / 85.
+- **Mutant.** The `5732d8515` cycc_cx, passed as CYCC_CX, turns R31's cxvm leg RED (19 passed, 4 failed: the wrap
+  rows). The native leg stays green.
+- No issue file (the staged issue above).
+
+#### X-8 — mutex_single_owner and freelist_agnos_mmap print `PASS:` again (lane dp8, lane-gate fix, commit 2aaa7fe7e)
+
+- **Met running gates_verdict_under_pipefail.sh.** At the lane base it is RED. Its axis 2 reads mutex_single_owner and
+  freelist_agnos_mmap as STOPPED (rc 0, last line "mutex_single_owner: OK …" / "OK: freelist …"), though both are in
+  its GATES.
+- **The cause.** The net lane's N-14r (`ec5dc84c3`) gave both a `PASS:` / `FAIL:` verdict line. The net merge
+  `faef685e0` resolved the conflicting files to its first parent and lost those hunks, along with the ones beside them:
+  - freelist_agnos_mmap's zero-able `nraw` count (`|| true`) and its WHY comments;
+  - tls_sigil_include_warning_free's old-shape build (`|| true`; a refused build ended the gate under `-e`).
+- **The fix.** The three files are `ec5dc84c3`'s text again. Each is green under sh and `bash -eo pipefail`, and the
+  census's axis 2 reads both PASS.
+- **The tidy overlap.** Tidy T-8 (`96d6bff87`) restored the same three files in parallel, freelist_agnos_mmap and
+  tls_sigil_include_warning_free with identical text (also fixed there), and two more the merge regressed:
+  aggregate_copy_assign_slots and f64_exp_infinite_argument, whose awk error lists the merge had dropped. At the
+  release head mutex_single_owner is T-8's text, `ec5dc84c3`'s plus one line (a missing compiler is a `FAIL:`
+  verdict), so its repair is T-8's and this commit's is the duplicate.
+  Two more of `ec5dc84c3`'s files, distlib_check_full_compare and io_write_all_never_short, carry the first parent's
+  own equivalent fixes at the head, not its text.
+- From the net merge until this commit and T-8, N-14r's "now end with a `PASS:` / `FAIL:` line" did not hold for
+  mutex_single_owner and freelist_agnos_mmap.
+- This folds into the net lane's "the gates reach a verdict under `bash -eo pipefail`" bullet (N-14r). No issue (met
+  by the lane gate).
+
+#### X-9 — simd_param_inline reaches its verdict under `bash -eo pipefail` (lane dp8, lane-gate fix, commit 57f87903e)
+
+- **Met running the lane gate.** simd_param_inline covers the SIMD inline replay that the `iv_dp8` kernel sits behind.
+  - Under `bash -eo pipefail` it stopped at axis 5 with rc 1 and no verdict: its refusal builds fail by design
+    (`"$CC" < … 2> …; rc=$?`). It did the same at the lane base.
+  - Behind that, other commands stopped a failing run the same way: each axis's probe run and builds, a zero-able
+    `grep -c` / `grep -w … | awk`, and the RED path's `grep … | sed`. With CYCC=/bin/false, the base printed nothing at
+    all.
+- **The fix.** Each of those commands is now `rc=0; … || rc=$?`, `|| true` or a file read.
+  - Green under sh and `bash -eo pipefail`, with the same rows.
+  - With CYCC=/bin/false, the gate reaches `FAIL: simd_param_inline` under pipefail.
+- **Row.** gates_verdict_under_pipefail.sh lists the gate in GATES (axis 2: PASS). Mutant: the gate at its `5732d8515`
+  text, run as `bash -eo pipefail`, gives rc 1 with no verdict line, read as STOPPED.
+- **The tidy overlap.** Also fixed in tidy T-8 (`96d6bff87`), in parallel and with different text. The release head
+  has this commit's text, byte-identical, and the gate passes there under sh and `bash -eo pipefail` (re-run). The
+  census header still describes the gate twice: this lane's paragraph and T-8's list.
+- No issue.
+
+#### X-10 — scaffold_verb_discovery reaches its FAIL verdict under `bash -eo pipefail` when the scaffold fails (lane dp8, lane-gate fix, commit 79565a33a)
+
+- **Met while proving the census's CLI rows environmental.** Outside check.sh's staged CYRIUS_HOME there is no stdlib
+  slot to scaffold from, so `cyrius init` fails.
+  - Under `bash -eo pipefail` the bare `( cd "$D" && cyrius init … )` ended the gate with rc 1 and no output.
+  - Under sh the gate went on to `FAIL: scaffold-verb-discovery — 10 assertion(s) failed`.
+  - It was the same at the lane base.
+- **The fix.** A failed scaffold is axis 0's FAIL rows. So the init and axis 4's three copies of its files now carry
+  `|| true`.
+  - Under an isolated HOME, both shells print the same rows and the same FAIL verdict.
+  - The green path (the staged home, where the scaffold succeeds) is unchanged.
+  - The gate stays in the census's GATES.
+- No issue.
+
+#### dp8 lane — the lane gate
+
+- **Fixpoint** (head `79565a33a`): build/cycc equals cycc(src) (c2 == c3 == build/cycc). Not committed.
+- **Seed-derive:** `sh scripts/seed-derive-cycc.sh` was OK after each `src/` commit and again after X-2r, the last one:
+  "=== OK: build/cycc is machine-derivable from the 29024-byte seed ===".
+- **check.sh:** not run in the lane. The brief says integration runs the one full suite.
+- **Gates.** Each gate ran alone, under sh AND `bash -eo pipefail`, and all were green:
+  - cx_crossos_rows_run: 85 / 85, also from `/`;
+  - io_eintr_retried: x86 / aarch64 20 + 19;
+  - tcyr_corpus_cross_compiles: 736 files, agnos = 1 allowlisted;
+  - simd_intrinsic_operand_slots, intrinsic_names_reserved, f64v4_ymm_disasm, simd_param_inline,
+    target_peer_return_types_agree, tcyr_epilogue_shape, corpus_walk_rules, cx_backend_parity, decode_len_coverage,
+    guide_examples_compile, mutex_single_owner, freelist_agnos_mmap, tls_sigil_include_warning_free,
+    gates_read_only_the_tree and gates_run_from_foreign_cwd: each passed.
+- **The unit's own gate run** (after X-1 / X-2) also passed:
+  - simd_intrinsic_operand_slots: 24 rows, 24 executed; C / D / E on ELF / PE / Mach-O;
+  - inline_simd256_return_lanes, lase_simd_pairs, simd_direct_form, simd_f32v8_disasm, simd_param_inline_reach,
+    simd_pointer_param, simd_return_shapes, simd_valueform_no_avx_transition and simd_vec_reject;
+  - cx_tcyr_runs and cross_os_legs_cx_parity.
+
+  cyrfmt --check was clean, and cyrlint gave no new warning.
+- **gates_verdict_under_pipefail:** 49 of its 54 listed gates read PASS, including simd_param_inline,
+  mutex_single_owner and freelist_agnos_mmap.
+  - The 5 that do not are CLI rows that need check.sh's staged CYRIUS_HOME. That home holds the tree's stdlib slot,
+    which `install.sh --refresh-only` makes and a lane may not run. The five: distlib_bundle_selfcheck,
+    scaffold_verb_discovery, distlib_all_profiles, distlib_check_full_compare and cli_path_reporting_leftovers.
+  - They were measured with build/cyrius built from the tree and an isolated HOME. All five fail identically in a
+    scratch copy of `5732d8515`.
+  - With no build/cyrius at all, 11 CLI rows fail, the same 11 at the base.
+  - The integration's check.sh, with its staged home, is the run that reads them.
+- **The per-file exit-code loop** covers every .tcyr the lane added or changed. Every run exits 0:
+
+  | Target | net_connect_nb_eintr | simd_flat_verbs_exact_n | simd_ints_neon | simd_iv_dp8_exact | target_peers_return_i64 | tls_native_io_eintr |
+  |---|---|---|---|---|---|---|
+  | x86_64 | 20 | 52 | 10 | 23 | 20 | 19 |
+  | qemu-aarch64 | 20 | 52 | 10 | 23 | 20 | 19 |
+  | cxvm | 2 | 52 | 10 | 23 | 20 | refused by name at compile, by design |
+  | wine PE | 2 | 52 | 10 | 23 | 23 | 1 |
+  | agnos | builds an ELF | builds an ELF | builds an ELF | builds an ELF | builds an ELF | builds an ELF |
+  | pi | 20 | 52 | 10 | 23 | 20 | 19 |
+  | ach (x86 Mach-O) | 20 | 52 | 10 | 23 | 20 | 19 |
+  | ecb (arm64 Mach-O, ad-hoc codesign) | 8 | 52 | 10 | 23 | 20 | 19 |
+  | cass (real PE) | 2 | 34 | 10 | 23 | 23 | 1 |
+
+  cass's 34 on simd_flat_verbs_exact_n is expected: its Celeron J4125 has no AVX2, and the file prints by name that its
+  256-bit rows did not run.
+- **Hardware.** The cross-OS self-host ran on the crossos subset (`CYRIUS_CROSS_OS_FULL=0`, 417 files including the
+  new one), on the unit's final tree (`a6f0a2582`). ecb, ach, pi and cass each gave SELFHOST_OK + LIBTEST_OK,
+  417 / 417.
+  - The first ecb and cass runs gave 416 / 417. The one failure on each was tls_native_io_eintr, fixed by X-3 and X-4.
+  - The later commits change no compiler output: X-2r is comment-only, and cycc and cycc_cx are byte-identical. Their
+    rows ran per file on the four hosts (the table above).
+  - The whole-corpus legs are the release gate's.
+  - Remote scratch was removed on all four hosts, and the private wineserver was stopped.
+
+### The two `#derive` decoders agree (a6) (the derive2 lane, wave 2)
+
+Branch `l6719-derive2` (cut from the integration head `5732d8515`), 12 commits in one unit (E1): four bites (E-1 – E-4),
+then one review round with six must-fix (E-2r, E-1r, E-3r, E-4r, E-2r2, E-2r3) and two fixes met writing them (E-5, E-6)
+(head `c58be9687`, merged `e9aa73078`). Decision: agent default a6 (2026-12-11: the two decoders `#derive(Serialize)`
+emits for one struct, the scanner `T_from_json_str` and the pairs form `T_from_json(bayan_json_parse(..))`, agree),
+after D5 and D8 (the user, 2026-12-11); E-2's `cstring` half, E-3 and E-3r went beyond a6's first text, which named the
+`Vec<#derive struct>` and `Str` arms, and integration wrote them into a6's text as shipped (an agent default, for the
+user's review). The `src/` changes are the derive's emitted strings (src/frontend/lex/pp/serialize.cyr, accessor.cyr):
+seed-derive OK after every commit that changes the compiler, no heap-layout change, `build/cycc`'s fixpoint 2,957,720 →
+2,962,104 B over the lane (+4,384). The rest is lib/str.cyr (`str_cstr_from_buf`, new), the guide's § Derive Serialize
+on a struct, two gates and seven test files, one of them new (tests/tcyr/crossos/derive_decoders_agree.tcyr, 662 rows at
+the head). No issue file is closed: the derive lane's two staged a6 files (the pairs form's `Vec<#derive struct>` field;
+a `Str` field holding a number) are resolved by E-1 and E-2 and never filed (the `issues/2026-12-11-derive-…` paths in
+the subjects of `b12ae1201`, `766310303` and `0d06634a4` name those staged notes), and E-3r and E-5 fix item 1 of
+docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md, whose items 2 and 3 stay
+open. Two things this lane left are fixed by later waves and do not ship: a missing `Vec` key still differed between the
+decoders at the lane's head (the pairs form an empty vec, the scanner 0 — reported for the user, unchanged; E-3r) — the
+agree lane's a9 (wave 2c, its own section) makes it an empty vec in both; and the lane's arms deepened the x86 shortfall
+of the emitted decoders (each decoder is one function, and an x86 function holds at most 1,023 jump targets): the
+largest struct of one field kind that builds on x86_64 ELF, measured for this entry with each tree's own compiler, is
+`Str` 76 (6.7.18) → 46 (the lane's base, after wave 1's derive lane) → 42 (the lane's head; 43 is refused
+`error: function exceeds 1023 jump targets (x86 LASE cap) - split the function`), `Vec<pt>` 23 → 21 → 20, `cstring` 42 →
+42 → 42; integer (97), `f64` (46), `bool` (162) and nested-struct (139) fields unchanged by the lane. aarch64 and cx
+build them. At the release head every field kind builds at the derive's 256-field cap on x86 (wave 2d's jumpcap lane,
+H-1, its own section).
+
+#### E-1 — the pairs form decodes a `Vec<#derive struct>` field (lane derive2, commit b12ae1201)
+
+- **`#derive`: the pairs form decodes a `Vec<#derive struct>` field, as the scanner does.**
+  `T_from_json(bayan_json_parse(..))` stored an empty vec for it whatever the document held: v6.4.x R3's reason, bayan
+  cutting an array of objects at its first inner comma, ended with bayan 1.5.10, which returns the array's whole source
+  span (a `Str` borrowing the document). A bare array (the `Vec<int>` arm's test: `[` first, the byte before it no `"`)
+  is now walked by the scanner's own element loop over that span — one emitter, `PP_DVECS_SCAN`, emitted by both
+  decoders; the pairs fn declares `json` / `_p` only when a field needs them (`PP_DPAIRS_VARS`) — so both return the
+  same vec: each object element through the element struct's `T_from_json_str`, every other element (a number, a string,
+  `null`, an array, a stray `}`) skipped whole, and an element its decoder refuses refusing the document (0), as in the
+  scanner. Any other value is an empty vec, as before. The scanner's emitted text is byte-identical (a program without a
+  `Vec<#derive struct>` field compiles byte-identical). Undoes this release's workaround text — the derive lane's D-6r
+  comment (`4da233c23`) and D-4r2 guide lines (`9b8aca1d7`); the guide states the agreed behaviour. Rows:
+  tests/tcyr/crossos/derive_decoders_agree.tcyr (new; 410 rows at this commit: the staged repro verbatim but for its
+  exit, the pairs form's element count, a third element, `null` and a quoted array, and a field-by-field differential of
+  22 documents through both decoders over every field kind the guide lists — untyped, `i8`, `i16`, `i64`, `u8`, `u16`,
+  `u32`, `f64`, `f32`, `bool`, `Str`, `cstring`, a nested struct, `Vec<i64>`, `Vec<f64>`, `Vec<#derive struct>` — deep
+  through the vecs, with whitespace / LF / TAB / CR after colons, empty, one-element and nested arrays, 64 elements);
+  tests/tcyr/derive/derive_vec_struct.tcyr +23 pairs rows (every scanner case through the pairs form). On the base
+  compiler 28 and 17 RED; mutation M1 (the arm back to `vec_new()`, at the unit's end) 34 and 17 RED. Measured (the
+  staged repro, `{"id":7,"pts":[{"x":1,"y":2}]}`): `pairs   pts len: 0`, exit 1 on x86_64, qemu-aarch64, cxvm, wine, pi,
+  ecb, ach and cass (6.7.18 the same) → `pairs   pts len: 1`, exit 0 on x86_64, qemu-aarch64, cxvm, wine and cass (the
+  program) and pi, ecb and ach (its rows in the crossos file). a6 (agent default, 2026-12-11: the two decoders agree).
+- No issue file: the derive lane's staged repro for this gap is resolved here and not filed (a6).
+
+#### E-2 — a `Str` / `cstring` field holding a number, bool, object or array is its text as written, in both decoders (lane derive2, commit 766310303)
+
+- **`#derive`: a `Str` field holding a JSON number, `true` / `false`, an object or an array decodes to its text as
+  written, in both decoders** (as a `cstring` field's does; a bare `null` stays 0, D5). Through 6.7.18 `T_from_json_str`
+  left the field 0 — the scanner's `Str` arm had no text arm — which `T_to_json` then faulted on (6.7.19's D5 makes a 0
+  `Str` write `null`; the staged repro built with 6.7.18's compiler and lib exits 139 with no output), and the pairs
+  form gave the text with its escapes decoded. The same root cause in the `cstring` arm, fixed in the same bite: both
+  decoders ran `str_json_unescape_cstr` over a non-string's text, so an object or an array holding `\"` lost the
+  backslash (`{"k":"a\"b"}` read back as `{"k":"a"b"}`); it is now as written. In both decoders and for both field
+  types: a quoted value is unescaped as before, a bare `null` is 0, and any other value is a fresh copy of its text as
+  written — the scanner's `_cy_json_skipval` span with its trailing whitespace trimmed, bayan's span in the pairs form
+  (the same bytes). `PP_DTEXT_SCAN` closes the scanner's arm (`str_from_buf` for a `Str`, `str_cstr_from_buf` for a
+  `cstring`); `PP_DNULL_PAIRS` tells a quoted value, a bare `null` and any other bare value apart by the byte before
+  bayan's value. New public `str_cstr_from_buf(ptr, len)` (lib/str.cyr): `str_from_buf`'s C-string twin, a fresh
+  NUL-terminated copy, 0 when the allocation is refused; api-surface snapshot +1 (`str::str_cstr_from_buf/2`),
+  stdlib-reference rows for it and `str_from_buf`. The guide's `Str` / `cstring` bullets and the 6.7.13 scalar-shape
+  paragraph state the rule. Rows: derive_decoders_agree.tcyr +123 (533: the staged repro verbatim but for its exit, its
+  texts written back, six documents of `Str` / `cstring` fields holding each shape at the top and inside `Vec<struct>`
+  elements, an object's escapes kept in both); tests/tcyr/derive/derive_str_deserialize.tcyr +21 (each shape through
+  both decoders, written back as a JSON string, a fresh copy); tests/tcyr/derive/derive_serialize_cstring.tcyr +4 (an
+  object / array holding escapes). On the base compiler 46, 10 and 4 RED. Mutations: the scanner's text arm dropped → 15
+  RED (the crossos file) / 8 (derive_str_deserialize); the pairs `Str` text back through `str_json_unescape` → 3 / 2;
+  the `cstring` text back through `str_json_unescape_cstr` in both decoders → 0 in the crossos file (both decoders agree
+  on the wrong text), 4 in derive_serialize_cstring.tcyr and 7 in derive_cstring_field.sh (every leg, E-4). Measured
+  (the staged repro, `{"n":1,"s":42,"m":2}` and `"s":true`): at the lane's base (D5 in)
+  `scanner: {"n":1,"s":null,"m":2}` / `pairs:   {"n":1,"s":"42","m":2}` (and `"true"`), exit 2 on x86_64, qemu-aarch64,
+  cxvm, wine, pi, ecb, ach and cass → both decoders `"s":"42"` / `"s":"true"`, exit 0 on x86_64, qemu-aarch64, cxvm,
+  wine and cass (the program) and pi, ecb and ach (its rows). a6 (agent default, 2026-12-11), after D8 (the user,
+  2026-12-11: `sandhi_json_get_string` keeps a non-string's token text) and D5 (the user, 2026-12-11); the `cstring`
+  half went beyond a6's first text, which took a `cstring` field as already giving the token text (a6 as shipped names
+  it). (This entry carries E-2r's correction of the bite's first text.)
+- No issue file: the derive lane's staged repro for this gap is resolved here and not filed (a6).
+
+#### E-3 — the pairs form reads an integer, float, bool or nested-struct field as the scanner does (lane derive2, commit 0d06634a4)
+
+- **`#derive`: the pairs form reads a number, a `bool` and a nested struct as the scanner does.** Met in the
+  field-by-field differential E-1's rows asked for: on valid documents `T_from_json(bayan_json_parse(..))` disagreed
+  with `T_from_json_str` in four arms. It read a quoted value as the bare one (bayan's value has no quotes): `"3"` into
+  an integer 3, `"1.5"` into an `f64` / `f32` 1.5, `"nan"` NaN, `"true"` into a `bool` true — the scanner, at the `"`,
+  reads 0, 0.0, 0.0 and false. It read an integer field (typed or untyped) through `str_to_int(v)`, which skips every
+  byte that is not a digit: `1.5` gave 15, `1e3` 13, `-1.5E-2` -152 (104 in an `i8`), `{"a":1}` 1, `[2]` 2 — the scanner
+  reads 1, 1, -1, 0 and 0. And it decoded a nested struct from the first `{` anywhere in its value, so `[{"x":1,"y":2}]`
+  gave the array's first element and a string holding an object decoded it — the scanner leaves the field 0. Each arm
+  now reads at `_q`, the value's first byte as the scanner sees it (the opening `"` of a quoted value —
+  `PP_DNULL_PAIRS`'s peek — else `str_data(v)`): `PP_DPAIRS_Q` / `PP_DPAIRS_INT` (`atoi`, the scanner's `-`? digits),
+  `PP_DFLT_PAIRS` (`bayan_f64_from_json(_q)`, the scanner's call), `PP_DBOOL_PAIRS` (`memeq(_q, "true", 4)`, the
+  scanner's test) and the nested arm's `{` guard (`PP_DNEST_SCAN`'s); `var _q` is declared only when a field reads
+  through it. A well-formed value decodes as before. A hand-written `T_from_json(pairs)` for a non-derived nested type
+  is called only for an object value now: for `null`, a number, a string or an array it was called with
+  `bayan_json_parse` of that text and its result copied in. The guide's scalar-shape and nested-struct paragraphs say
+  so; accessor.cyr's `bool` comment drops the "str_to_int of whatever is there" precedent it named. Rows:
+  derive_decoders_agree.tcyr +64 (597: three documents with a value of another kind in every scalar field and inside
+  `Vec<struct>` elements, and the pairs form's value for seven of them);
+  tests/tcyr/derive/derive_scalar_field_shape.tcyr +60 (15 `ws_rows`, each kind's value through both decoders);
+  tests/tcyr/crossos/derive_nested_scanner.tcyr +6 (a nested array of objects, `null`, a string, a number and an object
+  through the pairs form). On the commit before 30, 12 and 1 RED. Mutations: integers back to `str_to_int(v)` → 21 RED
+  (the crossos file) / 8 (derive_scalar_field_shape); `f64` / `f32` back to `str_data(v)` → 7 / 3; `bool` back to
+  `str_eq_cstr` → 3 / 1; the nested arm's `{` guard dropped → 3 / 1 (derive_nested_scanner). Measured on x86_64, every
+  case above: the pairs form's values above before, the scanner's value in both decoders after. a6 (agent default,
+  2026-12-11: the two decoders agree), the side picked by the guide's own rule for a value of another kind (a scalar
+  takes what its type can take; a string where a number or a `bool` was expected is 0; a nested value that is not an
+  object leaves the field 0) and the derive lane's `Vec<int>` pairs arm (D-4: a quoted value is no array either, as in
+  the scanner) — beyond a6's first text, which named only the `Vec<#derive struct>` and `Str` arms (a6 as shipped names
+  it).
+- Met building E-1's differential; no issue file.
+
+#### E-4 — derive_cstring_field.sh runs its rows on cx (lane derive2, commit 1401ce45d)
+
+- **tests/gates/frontend/derive_cstring_field.sh runs on cx.** Its header said it had no cx leg because the cx
+  compiler's code buffer overflowed on lib/bayan.cyr, which every Serialize codec includes (6.7.10). Running E-2's rows
+  under cxvm, the cx compiler built and ran every one (derive_serialize_cstring.tcyr 175 / 175,
+  derive_str_deserialize.tcyr 233 / 233, the repro R and S1): the reason stood after it stopped holding, and cx went
+  unchecked behind it. The gate builds src/main_cx.cyr and programs/cxvm.cyr from the tree with `$CC` (a build failure
+  is a RED row, never a skip) and runs R, T, S1 and S2 on a seventh leg, cx; derive_serialize_cstring.tcyr's header
+  names the legs. Measured: 28 rows on 7 legs, PASS. Mutation M33 (E-2's `cstring` text back through
+  `str_json_unescape_cstr` in both decoders, a scratch tree's compiler): RED 7 — T on every leg, cx among them. Its row
+  floors follow the new rows in E-4r.
+- Met running E-2's rows on cxvm; no issue file.
+
+#### E-2r — 6.7.18 faulted writing back a number-holding `Str` (lane derive2, review fix, commit 13bc5ce78)
+
+- The review's fix to E-2's text: it said that through 6.7.18 the scanner left a `Str` holding a number / bool /
+  object / array 0 "(written back `null`)". On 6.7.18 writing a 0 `Str` back faulted — D5 (the derive lane's D-7) is
+  what makes it write `null`: the staged repro built with the 6.7.18 tag's compiler and lib exits 139 with no output;
+  it printed `"s":null` and exited 2 only between D5 and a6. Reworded in the guide's `Str` bullet, the
+  `PP_DTEXT_SCAN` comment, derive_str_deserialize.tcyr's header and a row label, and derive_decoders_agree.tcyr's
+  header, its second repro block and three row labels. Text only: the compiler is byte-identical; both files pass
+  (597 / 233). (E-2's commit message keeps the withdrawn words; E-2's entry above is corrected.)
+- Met in E-2; no issue file.
+
+#### E-1r — no pointer to the two staged a6 issue files (lane derive2, review fix, commit e8cc63713)
+
+- The review's fix: ten comments pointed at the two staged a6 issue files E-1 and E-2 resolved, which integration does
+  not file. Each now names 6.7.19's a6 and CHANGELOG [6.7.19] — `PP_DVECS_PAIRS`'s comment in serialize.cyr,
+  derive_vec_struct.tcyr's and derive_str_deserialize.tcyr's headers, derive_decoders_agree.tcyr's header and repro
+  blocks ("the filed repro" is "the staged repro (6.7.19's a6)"); `grep -rn` for either file name over src, lib,
+  tests and docs finds nothing. Text only: the compiler is byte-identical; the three files pass (597 / 233 / 67).
+- Met in E-1 and E-2; no issue file.
+
+#### E-3r — the pairs form zeroes its struct: a missing key is 0 in both decoders, a `Vec` key aside (lane derive2, review fix, commit 349dd7c06)
+
+- **`#derive`: the pairs form zeroes its struct first, as the scanner does, so a key the document lacks leaves its field
+  0 in both decoders** (a `Vec` field excepted: the next bullet). `T_from_json(pairs)` began `var ptr = alloc(N);` with
+  no memset, so a missing key's field (and a nested struct left alone) kept whatever `alloc()` returned — zeroed memory
+  while `alloc()` was only the bump heap, but inside an `alloc_push` scope (6.7.19) a reset arena hands its old bytes
+  back, and a missing `Str` / `cstring` field came back a wild pointer `T_to_json` faulted on. The prologue emits
+  `if (ptr == 0) { return 0; }` and `memset(ptr, 0, N);`, as the scanner does; the 0 check comes with the memset (a
+  refused allocation is 0, the failure return; it was written through — the pairs half of the 2026-11-07 filing's item
+  1, E-5 the rest). Measured: the review's probe (1000 `alloc(8)` of 77 in an arena scope, `reset_via`, then `{"n":1}`
+  into `struct R { n; k; }`) gave the scanner k 0 and the pairs form k 77 → 0 and 0; `{}` into a 16-field struct inside
+  a dirtied arena scope gave every pairs field 0xA5 / 77 garbage → 0. Rows: derive_decoders_agree.tcyr +61 (658: three
+  documents lacking keys — `{}`, only an unknown key holding an array of objects, only `"ve":[]` — each decoded both
+  ways inside an `alloc_push` scope over an arena filled with 0xA5 and reset, every field 0 (a `Vec` field: no element)
+  and both written back identically; the review's scope probe verbatim; a refused struct allocation returns 0 after one
+  request). Mutations (a scratch tree rebuilt): the memset dropped → 43 RED; the `ptr` check dropped → the file faults
+  (139) at the refused row. The guide (the section's first paragraph), accessor.cyr's `bool` comment and
+  derive_serialize_bool.tcyr's header no longer say "as allocated". No 6.7.18 program sees it (`alloc()` returned zeroed
+  memory before the scopes). a6 (agent default, 2026-12-11: the two decoders agree) — beyond a6's first text (a6 as
+  shipped names it).
+- A missing `Vec` key still differed at the lane's head: the pairs form's `Vec` arms store `vec_new()` for an absent
+  key, the scanner leaves 0 (`{}` into `struct V { xs: Vec<i64>; }`: an empty vec through `T_from_json`, 0 through
+  `T_from_json_str`, and `vec_len` of that 0 faults). It predates 6.7.19 and aligning either side changes what a 6.7.18
+  program computes, so the lane left it, stated it in the guide and reported it for the user; the agree lane's a9
+  (wave 2c, its own section) makes it an empty vec in both, so the difference does not ship.
+- Advances [docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
+  (a Progress line); the issue stays open (E-5).
+
+#### E-5 — both decoders return 0 for a refused struct allocation (lane derive2, commit 6899a21b8)
+
+- **`#derive`: both decoders return 0 when the struct's allocation, or a nested struct field's, is refused.** Met
+  writing E-3r's refused-allocation row: the same defect in the same emitter. `T_from_json_str` began
+  `var ptr = alloc(N); memset(ptr, 0, N);`, so a refused allocation faulted in the memset — at the top and in a nested
+  object's decode, whose 0 the outer arm already handled; and the pairs form's nested field ran
+  `var np = T_from_json(..); memcpy(ptr + off, np, size);`, which, with the pairs form returning 0 for a refused
+  allocation (E-3r), read the 0 and faulted (it faulted inside the inner decoder before). The scanner emits
+  `if (ptr == 0) { return 0; }` before its memset, the pairs form's nested arm `if (np == 0) { return 0; }`, as the
+  scanner's `_nq` arm does (jumpcap H-1, below, moves the nested refusal into `_cy_nestcp` and returns it at the
+  decoder's end — the same 0); a hand-written `T_from_json` for a non-derived nested type that returns 0 for an object
+  faulted in the memcpy before, and the outer decode returns 0 now. Every path changed faulted, so no working program
+  changes. Measured: the filing's repro (cases 1 and 5, N = 0 .. 5, built with this compiler) — N=1 returns 0 in both
+  decoders (it was SIGSEGV, 139); the N ≥ 2 rows are item 2 (a refused key or value allocation decodes the field as
+  absent), still open. Rows: derive_decoders_agree.tcyr +4 (662: the scanner's refused struct allocation returns 0 after
+  one request; a sweep refusing every allocation from the k-th on, k = 0 .. a whole decode's count, through each decoder
+  over `{"a":1,"inn":{"x":2,"y":3},"b":4}` — none faults, the scanner returns 0 exactly twice (the outer and the nested
+  struct), the pairs form at least twice). Mutations (a scratch tree rebuilt): the scanner's check dropped → 139; the
+  pairs nested check dropped → 139 (sweep k 3 .. 11). The guide says both return 0. (No decision needed: a fault fixed
+  to the decoders' own failure value.)
+- Item 1 of
+  [docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
+  is fixed in both readers, with E-3r (its Progress line says so); items 2 (a refused key or `Str` copy decodes the
+  field as absent) and 3 (the writer can only exit) stay open and unplaced, so the issue stays open.
+
+#### E-4r — derive_cstring_field.sh's row floors cover the a6 rows (lane derive2, review fix, commit dbee977eb)
+
+- The review's fix: the gate's floors sat below the lane's rows (TFLOOR 167 while derive_serialize_cstring.tcyr runs
+  175 checks, SFLOOR 68 while derive_str_deserialize.tcyr runs 233), so deleting those rows could not turn it RED. The
+  floors are the x86 totals at the head, T 175 and S 233; the header names them and what the a6 rows check. Measured:
+  PASS, 28 rows on 7 legs, under sh and `bash -eo pipefail`; a scratch tree with one a6 `dec_r` row deleted from
+  derive_str_deserialize.tcyr → RED on every S2 leg ("only 221 checks ran (floor 233)").
+- Met in E-4; no issue file.
+
+#### E-2r2 — stdlib_alloc_refusal_sentinels.sh pins `str_cstr_from_buf` (lane derive2, review fix, commit 8432efa97)
+
+- The review's fix: E-2's new public fn documents "0 when the allocation is refused", and its twin `str_from_buf` has
+  a row in the refusal-sentinel gate; it had none. Two rows after `str_from_buf`'s: k=1 refused → 0 (the `_refused`
+  helper also checks the armed allocation was reached), k=2 served → non-0 (the count is exact: one allocation); the
+  probe's floor 63 → 65. Measured: PASS (65 + 15 ws + 9 ws_server + 6 http rows) under sh and `bash -eo pipefail`; a
+  scratch tree with `str_cstr_from_buf`'s `if (buf == 0)` check deleted → RED ("probe exited 139 — a refused allocation
+  was written through").
+- Met in E-2; no issue file.
+
+#### E-2r3 — the guide names the derive's two text-copy decoders (lane derive2, review fix, commit fadd63e00)
+
+- The review's fix: the guide's "the escaper and the decoders are public in `lib/str.cyr`" sentence named
+  `str_builder_add_json_str` / `_cstr` and `str_json_unescape(_cstr)` only; E-2 has the derive call `str_from_buf` (a
+  `Str`) and the new `str_cstr_from_buf` (a C string) for a value that is not a JSON string, so both are named there
+  (6.7.19). `str_from_buf`'s comment ends with the `CHANGELOG [6.7.19]` pointer (it ended "(6.7.19)"). Text only;
+  lib/str.cyr: `cyrfmt --check` clean, `cyrlint` 0 warnings, `cyrdoc --check` 72 documented / 0 undocumented.
+- Met in E-2; no issue file.
+
+#### E-6 — the review fixes' comment and line lengths (lane derive2, commit c58be9687)
+
+- Met re-linting the review fixes. E-3r's comment said a missing "Str / Vec" field came back a wild pointer; a missing
+  `Vec` key was never left as allocated (its pairs arm stores `vec_new()` for an absent key), so it reads "Str /
+  cstring", the `Vec` case named. The review fixes' lines over cyrlint's 120 columns are wrapped: E-5's nested-arm emit
+  is two `PP_EMIT_STR` calls (the emitted text unchanged) and three lines of derive_decoders_agree.tcyr take cyrfmt's
+  2-space continuation. cyrlint: serialize.cyr 25 warnings (the lane base 26), accessor.cyr 5 (= the base), the
+  crossos file 38 (each a one-line JSON document). `build/cycc` is the fixpoint of this `src/` (2,962,104 B),
+  seed-derive OK, the 34 `.tcyr` naming `#derive` / `_from_json` / `_to_json` pass on x86_64.
+- Met in E-3r and E-5; no issue file.
+
+#### derive2 lane — the lane gate
+
+- **Fixpoint:** `build/cycc` is the fixpoint of the head's `src/` for every check below (c1 → c2 → c3, c2 == c3,
+  2,962,104 B; the base's 2,957,720: +4,328 for E-1 – E-3, +56 for the memset and the three 0 checks E-3r and E-5
+  emit); not committed — restored to the tracked binary.
+- **Seed-derive:** `sh scripts/seed-derive-cycc.sh` OK after every commit that changes the compiler — E-1, E-2, E-3,
+  E-3r, E-5 and the head E-6 ("build/cycc is machine-derivable from the 29024-byte seed"); E-2r and E-1r touch `src/`
+  comments only (the compiler byte-identical).
+- **check.sh:** not run in the lane — integration runs the one full suite on the merged tree.
+- **Gates**, each run alone under sh AND `bash -eo pipefail`, at `fadd63e00` and again at `c58be9687`, every log
+  scanned for a FAIL line, all PASS: derive_cstring_field (28 rows, 7 legs), stdlib_alloc_refusal_sentinels (65 + 15 +
+  9 + 6), stdlib_alloc_checked_census, derive_accessors_inlined, derive_cap_compile_unit, derive_directive_refused,
+  derive_with_public, derive_layout_backstop, derive_non_struct_rejected, decl_after_statement_named (556),
+  duplicate_fn_attribution, if_expr_checked, narrow_fields_checked, public_marker_scoped_to_its_item (61),
+  struct_field_separator (80), file_marker_forge_refused (49), api_surface_derive_matches_emitter (18),
+  api_surface_multiline_strings (22), api_surface_variadic_arity, removed_symbol_census, guide_examples_compile,
+  tracked_sources_canonically_formatted, tcyr_epilogue_shape (736); at E1's end every
+  tests/gates/{frontend,diagnostics}/derive_*.sh as well. `cyrius_api_surface --snapshot`: 6,579 public fns, matching
+  exactly; `cyrdoc --check lib/str.cyr` clean; cyrlint: lib/str.cyr 0 warnings, serialize.cyr 25 (the base 26),
+  accessor.cyr 5 (= the base); `cyrfmt --check` clean on every touched `.cyr` / `.tcyr`.
+- **Per-file `.tcyr` exit-code loop** at `c58be9687` (the cross compilers rebuilt from it): the 7 files the lane added
+  or changed, on x86_64 default / `CYRIUS_IR=1` / `CYRIUS_IR=3` / `CYRIUS_DCE=1`, qemu-aarch64, PE (wine, a private
+  prefix, its wineserver stopped) and cx (cxvm): 49 / 49 rc 0 — derive_decoders_agree 662, derive_nested_scanner 35,
+  derive_scalar_field_shape 237, derive_serialize_bool 8, derive_serialize_cstring 175, derive_str_deserialize 233,
+  derive_vec_struct 67. The other 27 `.tcyr` naming `#derive` / `_from_json` / `_to_json`, on x86_64, qemu-aarch64, PE
+  and cx: 107 / 108 rc 0 — tests/tcyr/frontend/struct_name_param_collision.tcyr does not build on cx (`undefined
+  function(s) called (cx backend)`: it derives Serialize without lib/str.cyr / lib/bayan.cyr, which x86 tolerates as
+  dead calls), identically with the lane base's cx compiler; no gate runs it on cx. The whole tests/tcyr corpus on
+  x86_64 with `6899a21b8`'s compiler (E-4r – E-6 change no emitted code): 736 / 736 rc 0, no summary with a failure;
+  the 34 derive files again at `c58be9687`: 34 / 34.
+- **Real hardware:** derive_decoders_agree.tcyr at `c58be9687`, built here (aarch64 ELF, Mach-O arm64 via
+  `CYRIUS_MACHO_ARM=1`, Mach-O x86_64 via `CYRIUS_MACHO=1`, PE): pi 662 / 662, ecb 662 / 662 (ad-hoc signed), ach
+  662 / 662, cass 662 / 662 (under `C:\cyrius-tests`, the exit read through a `.bat`). At E1's end the six touched test
+  files ran 0 failed on x86_64, qemu-aarch64, cxvm, wine, pi (the native aarch64 cycc from the tree), ecb, ach and
+  cass; with the base's compilers the E1 crossos file (597 rows) gave 518 passed, 79 failed on every one. Host scratch
+  directories removed on all four (cass `Test-Path` False).
+
+### ws control frames on send, args on cx, the fuzz driver, the pipefail census (a7, a8) (the tidy lane, wave 2)
+
+Branch `l6719-tidy` (cut from the merged integration head `5732d8515`), 17 commits in four units, one review round:
+five must-fix, all applied, and one defect met beside them (head `17a600f78`, merged `5710513b1`). No `src/` or
+`bootstrap/` change. Two agent defaults taken at integration (2026-12-11) are this lane's: a7 (a ws control frame over
+125 bytes is refused on send) and a8 (a cx guest has no arguments). The fuzz-driver and gate units needed no decision:
+their briefs' rows are the acceptance. No file under docs/development/issues/ is resolved here. a7 and a8 were met by
+the net and iotls lanes and handed over as defaults. The fuzz-driver and nine-gates notes were staged by the memmove
+and iotls lanes, resolved here and never filed; the `issues/2026-12-11-…` paths in the commit subjects name those staged
+notes.
+
+Units and bites: T1 ws (T-1, T-2), T2 args on cx (T-3), T3 the fuzz driver (T-4 – T-6), T4 the gates and cyrfmt
+(T-7 – T-10). The review's fixes are T-3r, T-4r, T-4r2, T-4r3, T-3r2 and T-7r. One lane commit is not described here:
+f20101256 (`argv(argc())` 0 on Linux and Windows) went beyond a8 with no decision. The review reverted it (T-3r), and
+the agree lane re-applied it as a10 (see there). Four other finds the lane met went elsewhere:
+- the receive side of a7: a11, the wsproc lane;
+- Windows argv quoting: a12, the wsproc lane;
+- argv past the last argument: a10, the agree lane;
+- sandhi's own fuzz driver: filed for 6.7.20,
+  docs/development/issues/2026-12-11-sandhi-fz-driver-private-page-fork-and-exit-zero-digest.md.
+
+#### T-1 — a ws control frame over 125 bytes is refused on send, server and client (lane tidy, commit 79400ceab)
+
+- **A WebSocket control frame over 125 bytes is refused** (6.7.19's a7, agent default at integration, 2026-12-11; met
+  by the net lane while bounding ws_server_send_close's heap). RFC 6455 §5.5 caps a CLOSE / PING / PONG payload at 125
+  bytes, and the frame writers took any length:
+  - `ws_server_send_close(ws, 1000, <200-byte reason>)` returned 0 and wrote `88 7E 00 CA` and 202 bytes (206 on the
+    wire);
+  - `ws_server_send_pong` and `ws_server_send_frame` did the same for any control opcode;
+  - the client's auto-pong in `ws_recv_frame` echoed a ping of any length.
+
+  A conforming peer fails the connection with 1002 on such a frame.
+- Now one rule decides it: `_ws_control_too_long(opcode, len)` in lib/ws.cyr. A frame is refused when its opcode as it
+  goes on the wire (`opcode & 0x0F`) is 8–15 (CLOSE, PING, PONG and the reserved 0xB–0xF) and its payload is over 125
+  bytes. Both frame writers check the rule before writing a byte and return -22 (EINVAL), leaving the connection state
+  unchanged:
+  - lib/ws_server.cyr's `_wss_send_frame2`. So `ws_server_send_close` refuses a reason over 123 bytes (the 2-byte code
+    shares the payload), `ws_server_send_pong` a payload over 125, and `ws_server_send_frame` any control opcode over
+    125.
+  - lib/ws.cyr's `_ws_send_frame`, the client's writer. So at this commit its auto-pong to a ping over 125 bytes
+    wrote nothing (changed by the wsproc lane's W-1, below: such a ping now fails the connection before any pong).
+- Unaffected: `ws_ping`, `ws_close` and `ws_server_send_ping`, which send empty frames, and data frames of any length
+  (TEXT, BINARY, and 0x12, which goes on the wire as BINARY). No `_a` variant writes a frame. The doc comments say so,
+  and so do the stdlib-reference rows (ws_ping, ws_recv_frame, ws_server_send_ping / _pong / _close / _frame).
+- The receive side is a11 (the wsproc lane, wave 2c): a control frame over 125 bytes, or a fragmented one, sent BY A
+  PEER. In the release head `ws_recv_frame` fails the connection on a 126-byte ping before any pong is considered, and
+  `ws_server_recv_frame` answers -1.
+- Rows: tests/tcyr/crossos/ws_control_frame_limit.tcyr (new; 82 rows at this commit), over a loopback TCP pair. Its
+  body is `#ifndef CYRIUS_TARGET_AGNOS`. It is not built for cx (lib/tls.cyr is outside cx's scope, as for every
+  ws*.tcyr).
+  - Server:
+    - a close reason of 123 bytes is sent (`88 7D 0F A0` + reason); 124 and 126 are refused;
+    - send_frame CLOSE / PING / PONG at 125 bytes are sent (one-byte length `7D`), at 126 refused;
+    - send_pong at 125 and 126; send_ping empty (`89 00`);
+    - the reserved 0xB and 0xF, and 0x18 (CLOSE on the wire), are refused at 126; 0xB is sent at 125;
+    - 0x12 (BINARY on the wire) and a 126-byte BINARY are still sent.
+  - Client:
+    - a 125-byte peer ping gets its pong (`8A FD` + mask + the ping's payload); a 126-byte one gets none (W-1,
+      below, moves the 126-byte rows into its refused cases);
+    - the writer's CLOSE with code + a 123- or 124-byte reason: 125 bytes sent, 126 refused;
+    - PING and PONG at 125 and 126; 0xB and 0x19 refused at 126; 0x12 sent at 126; ws_ping (`89 80` + mask).
+  - Every refusal is followed by a marker frame (TEXT "k") that the peer must read NEXT. That marker is what proves
+    nothing was written.
+  - Mutations, each RED:
+
+    | mutation | rows failed |
+    |---|---|
+    | the server check removed | 32 |
+    | the client check removed | 14 |
+    | the rule reading only CLOSE | 31 |
+    | 125 counted as over the limit | 37 |
+    | the reserved opcodes missed | 18 |
+    | the raw opcode instead of `& 0x0F` | 7 |
+    | the pre-fix lib (5732d8515) | 50 of 82 |
+- Before → after, on the 90-row file at the lane head (with T-2):
+  - the pre-fix lib: 33 passed / 57 failed on x86_64, qemu-aarch64, wine, pi, ecb, ach and cass;
+  - the fixed lib: 90 / 90 on all seven. On pi, ecb, ach and cass the file was compiled natively by compilers built
+    from the lane's tree and run on the hardware.
+
+  The filed shape: `ws_server_send_close(ws, 1000, <200-byte reason>)` returned 0 and wrote 206 bytes. It now returns
+  -22, and the peer's read times out. wsproc's a11 rows take the file to 287 rows: 287 / 287 on x86_64 at the
+  integration head (measured for this entry).
+- No issue file: agent default a7, handed over by the net lane.
+
+#### T-2 — ws_server's frame writer refuses a negative length (lane tidy, commit 4344f4419)
+
+- **`ws_server_send_frame` / `_binary` / `_pong` refuse a negative length** (-EINVAL, nothing sent; met beside a7).
+  `_wss_send_frame2` stored a negative length's low byte as the payload length. Each of these desynchronised the
+  stream:
+  - `ws_server_send_frame(ws, WS_OP_TEXT, "x", -1)` wrote `81 FF` (a header announcing a masked 64-bit length) and
+    returned 0;
+  - `ws_server_send_binary(ws, d, -300)` wrote `82 D4`;
+  - `ws_server_send_pong(ws, d, -1)` wrote `8A FF`;
+  - a negative second part under a positive first sent the first part under a short header.
+- Either part negative is now -22, before a byte is written. The client's `_ws_send_frame` has refused a negative
+  length (-1) since 6.6.20. No decision was needed: a negative length is not a valid call, and it now fails closed
+  with the server's -errno convention. The doc comments and the stdlib-reference rows ws_server_send_binary and
+  ws_server_send_frame say so.
+- Rows: ws_control_frame_limit.tcyr's "server: a negative length is refused" group (8). Each of these is -22 and
+  followed by the marker:
+  - send_frame(TEXT, -1);
+  - send_binary(-300);
+  - send_pong(-1);
+  - `_wss_send_frame2(.., "ab", 2, "cd", -1)`.
+
+  Mutations, each RED: the check removed (13 failed), `l1 < 0` removed (12), `l2 < 0` removed (7).
+- Before → after: an x86_64 probe went from rc 0 with 2 bytes written (`81 FF` / `82 D4` / `8A FF`) to -22 with
+  nothing written. The 90-row file is green on all seven targets (T-1).
+- No issue (met beside a7).
+
+#### T-3 — lib/args.cyr's cx arm: a cx guest has no arguments (lane tidy, commit dce008bb9)
+
+- **`lib/args.cyr` works on cx, where a guest has no arguments** (6.7.19's a8, agent default at integration,
+  2026-12-11; met by the iotls lane). The file had no arm named `CYRIUS_TARGET_CX`. So on cx,
+  `include "lib/args.cyr"` defined no `args_init` / `argc` / `argv`, and cycc_cx refused every program calling them:
+  `cat tests/tcyr/crossos/exec_cmd_forwards_environment.tcyr | build/cycc_cx` exited 1 with "undefined function(s)
+  called (cx backend): args_init, argv".
+- cxvm reads the program from stdin and hands it no arguments; `cyrius run prog.cyx` refuses them (cmd_run,
+  cbt/commands/build_run.cyr). A guest's open of /proc/self/cmdline would read cxvm's own command line. So the new
+  arm, which includes nothing, answers none: `args_init()` 0, `argc()` 0, and `argv(n)` 0 for every n. The guide's
+  args section and the stdlib reference (the args.cyr intro, the argc / argv rows) say so.
+- Rows:
+  - args_survive_alloc_reset.tcyr: its "Not on cx: lib/args.cyr has no cx arm" exclusion is lifted, and it gains C1 on
+    cx (8 rows). args_init() is 0, argc() is 0, and argv(0) / argv(1) / argv(-1) are 0. After `alloc_reset()` and a
+    256 KB plant, argc() and argv(0) are still 0. Natively, A1–A3 are unchanged (8 rows).
+  - exec_cmd_forwards_environment.tcyr, the brief's repro, compiles for cx and runs one cx row: argv(0) is 0. E1–E3 stay
+    off cx by name. They need a copy re-run by argv(0) through execve, and a cx guest has neither (cxvm answers execve
+    -38, measured).
+  - getenv_survives_alloc_reset.tcyr: the `#ifndef CYRIUS_TARGET_CX` around `_gsr_run` existed only for the missing
+    arm and is lifted. R4 stays off cx, with its reason restated.
+  - cx_crossos_rows_run.sh R30 / R31 run both files natively and on cxvm, counted per target (floors 8 / 8 and
+    3 / 1). WANT goes from 82 to 86, and the header's stale "ROWS (78" now reads 86. The dp8 lane added its own R30 /
+    R31 in parallel, so the tidy merge renumbered these two R32 / R33; the release head's gate counts 89 rows.
+  - Mutations, each RED on cxvm (the lane's row numbers):
+    - the arm removed: R28, R30 and R31 (83 green);
+    - argc() answering 1: R30 (6 passed, 2 failed);
+    - argv(n) answering n + 1: R30 (5 / 3) and R31 (0 / 1).
+- Before → after:
+  - the brief's repro: rc 1 on cycc_cx, now rc 0 and 1 / 1 on cxvm;
+  - args_survive_alloc_reset on cx: 0 rows (the whole body was excluded), now 8 / 8.
+
+  The three files on every other target, after (binaries from the lane's cross compilers, run on the hardware):
+
+  | target | args_survive_alloc_reset | exec_cmd_forwards_environment | getenv_survives_alloc_reset |
+  |---|---|---|---|
+  | x86_64 | 8/8 | 3/3 | 11/11 |
+  | wine | 8/8 | 3/3 | 4/4 |
+  | pi | 8/8 | 3/3 | 11/11 |
+  | ecb | 8/8 | 3/3 | 11/11 |
+  | ach | 8/8 | 3/3 | 11/11 |
+  | cass | 8/8 | 3/3 | 4/4 |
+
+  Under qemu-aarch64 the exec-copy rows read 127, the same as at the lane base: this box registers no aarch64 binfmt,
+  so a self-exec cannot start. pi runs them green.
+
+  Re-measured for this entry at the integration head: a cx probe calling `args_init()` / `argc()` / `argv(0)` /
+  `argv(1)` compiles and answers 0 for each on cxvm. Against 5732d8515's lib/args.cyr, cycc_cx refuses it (rc 1;
+  args_init, argc, argv undefined).
+- No issue file: agent default a8, handed over by the iotls lane.
+
+#### T-4 — the fuzz driver without a shared page: a record file, else in-process (lane tidy, commit 116741056)
+
+- **`fuzz/fz_driver.cyr` reports the real digest and names a failing case where no shared page can be mapped**
+  (cx). `fz_run` runs the cases in a forked child. The child records the case it is on, and the final digest, where
+  the parent can read them.
+- The defect: where `cyr_mmap(MAP_SHARED)` is refused (cx, by design), the page fell back to a private `alloc(16)` and
+  the driver still forked. The parent then read its own copy of the page:
+  - every cx run printed `digest 0`, so `cyrius fuzz --poison=ab`'s two legs could never differ there;
+  - a failing case was named `case -1` (`FZ_CASE=-1`).
+- The fix: `_fz_rec_open` makes a record file, `<$TMPDIR, else /tmp>/fz_driver.<pid>.<t>`.
+  - It opens with `O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW`, mode 0600, trying up to 16 names.
+  - It unlinks the file at once. If a host refuses the unlink of an open file, the name is removed at close.
+  - The child writes the 16-byte record into it before each case and after the last (`_fz_note`: lseek 0 and one
+    write). The parent reads it back after waitpid.
+  - fz_run forks only when the record reaches the parent, through a shared page or a record file. With neither, or
+    with no fork, the cases run in-process. The digest is the same, and a failing case ends the run with its own exit
+    code, unnamed.
+  - `_fz_rec_open` is -1 on Windows: there is no fork, and no drive-relative `\tmp` name is made.
+  - The header says what differs from sandhi 1.13.7's copy, and why, and that no tool re-vendors it.
+- The brief planned in-process alone. That cannot meet the brief's own second row (a forced-failing case named by its
+  number on cx). In-process, a case that exits or faults takes the driver with it: cyrius has no exit hook, and a fault
+  is not catchable. cx has fork, wait4 and file I/O, but no MAP_SHARED and no pipe. So the named case comes from the
+  record file, and in-process is the fallback, used when there is no usable TMPDIR or no fork (native Windows, and a
+  Windows-hosted cxvm, where fork answers -38). No decision covers this unit; the brief's rows are the acceptance.
+- Rows: tests/gates/toolchain/fuzz_driver_record_without_shared_page.sh (new; 9 rows at this commit; registered in
+  programs/checks/main.cyr after fuzz_corpus_plain_and_poison):
+  - D1, a 50-case digest probe, and D2, fuzz/string_memmove.fcyr cut to 300 cases, print native's digest on cxvm
+    (d ≠ 0);
+  - F1, a case that exits 3, and F2, a case that faults, are named by number on cxvm (and natively);
+  - no record file is left in TMPDIR;
+  - P1 / P2 cover the in-process fallback, with TMPDIR a missing directory: the digest prints, and a failing case exits
+    3 with no FAIL line;
+  - K1: `FZ_CASE=5` on cx.
+
+  Mutations, each RED: the pre-fix driver (6 rows), `_fz_note()` dropped from the loop (2), the parent's read-back
+  dropped (4), the fork ungated (2).
+- Before → after, on cx. The .cyx came from the lane's cycc_cx, and each host's cxvm was built from the lane's tree.
+  - On x86_64 Linux, pi, ecb and ach:
+    - the 50-case probe went from `dig: 50 cases, digest 0` to `digest -2679072390663680549` (native's);
+    - the filed 10-case repro went from `probe: FAIL case -1 seed 1640572038 (exit 3); rerun it alone with
+      FZ_CASE=-1` to `probe: FAIL case 5 seed 387317420 (exit 3); rerun it alone with FZ_CASE=5`, native's line
+      verbatim;
+    - a faulting case 7 now prints `FAIL case 7 … (exit 1)`, cxvm's trap.
+  - fuzz/string_memmove.fcyr (20000 cases) under cxvm prints `memmove fuzz: 20000 cases, digest 2127002586028157322`,
+    native's digest (180 s).
+  - cass's cxvm (a Windows host, where fork answers -38) runs in-process before and after: the digest is right, and a
+    failing case exits 3 unnamed.
+  - Native runs (shared page) are unchanged on x86_64, pi, ecb and ach; native Windows (in-process) is unchanged.
+  - Re-measured for this entry at the integration head, x86_64 and cxvm: the filed repro prints the `FAIL case 5 seed
+    387317420` line on both, rc 1, and TMPDIR is left empty.
+- T-4r2 adds a check on the parent's read-back and T-4r3 on the run's end. sandhi's own fuzz/fz_driver.cyr (sandhi's
+  test tooling, never vendored into lib/) keeps the private-page fork. It is filed for 6.7.20:
+  docs/development/issues/2026-12-11-sandhi-fz-driver-private-page-fork-and-exit-zero-digest.md.
+- No issue file: this is the memmove lane's staged note, 2026-12-11-fz-driver-private-page-fork-digest-zero.md,
+  resolved here and never filed. The note prescribed fixing sandhi's source first and re-copying; instead cyrius's copy
+  was fixed, and sandhi's copy is the 6.7.20 filing.
+
+#### T-5 — the fuzz driver compiles for agnos (lane tidy, commit 5b0de6167)
+
+- **`fuzz/fz_driver.cyr` compiles for agnos.** The driver called the POSIX three-argument `sys_waitpid(pid, &st, 0)`
+  on every target. agnos's `sys_waitpid` takes the pid alone, and `sys_waitpid_block(pid)` answers the status itself:
+  an exit is the code, a death by signal is `0x100 | sig`. So no harness that includes the driver compiled for agnos
+  ("error:fuzz/fz_driver.cyr:291: 'sys_waitpid' expects 1 argument, got 3").
+- `_fz_wait(pid)` now has an agnos arm. The status is decoded with each peer's WIFSIGNALED / WTERMSIG / WEXITSTATUS. On
+  Linux, macOS and cx these give the same answers as the hand decode they replace. Windows' are never reached, since
+  Windows has no fork.
+- Rows: the gate's A1. Every fuzz/ harness that includes the driver (found by a recursive find, floor 4; 4 today)
+  compiles with `CYRIUS_TARGET_AGNOS=1`. A1 is RED with the agnos arm removed (4 of 4) and on T-4's commit (4 of 4).
+  This is compile only: there is no agnos host here, so the record-file path on agnos is unexercised (fork, the
+  exclusive create, and the unlink of an open file).
+- Before → after: 0 of 4 driver harnesses compiled for agnos; now 4 of 4. The gate's other rows and the pi / ecb /
+  ach / cass outputs are unchanged. Re-measured for this entry at the integration head: sandhi_dns, sandhi_headers,
+  sandhi_hpack and string_memmove each compile for agnos with rc 0.
+- No issue (met beside T-4). The staged note's "cx, agnos" assumed agnos ran the private-page fork, but no driver
+  harness compiled there.
+
+#### T-6 — a doc comment on each of the driver's public fns (lane tidy, commit 23049bd84)
+
+- `cyrdoc --check fuzz/fz_driver.cyr` named four undocumented public fns: fz_srand, fz_mix_bytes, fz_mix_cstr and
+  fz_run. It went from rc 4 to rc 0 (12 documented). Comments only; no row.
+- The harnesses' own undocumented fns are left as they are (bayan_json, sandhi_*, sigil_x509 and str_coerce .fcyr): no
+  gate holds fuzz/ harnesses to `cyrdoc --check`.
+- No issue (met beside T-4).
+
+#### T-7 — cli_path_reporting_leftovers R5 derives the declared set from the snapshot (lane tidy, commit 766952ca9)
+
+- **cli_path_reporting_leftovers.sh R5 derives the stdlib declared set from the snapshot.** R5 hard-coded six
+  `would sync` lines for `stdlib = ["string", "alloc"]`. The alloc lane's lib/alloc_scope.cyr (D7) is an `alloc_*`
+  peer that alloc.cyr includes on every target, so `lib sync` now rightly pulls seven. The gate FAILED under plain sh
+  on the merged tree (22 passed, 1 failed): a check.sh RED.
+- The want set is now string.cyr and alloc.cyr plus each `<decl>_*.cyr` of the staged snapshot (`_libsync_wanted`'s
+  rule). Its floor is 3, with string.cyr and alloc.cyr present. The dry run must equal the want set AND what `lib sync`
+  writes. The listing's grep is `|| true`, so an empty listing reaches the FAIL row under `bash -eo pipefail`. R6a's
+  message names the count instead of "six".
+- Rows: R5 (7 files now). Mutation: `_libsync_wanted` without its `<decl>_*.cyr` arm makes R5 RED (dry 2, want 7). The
+  pre-fix text is RED on the merged tree (sh rc 1). The commit message's "per-OS peer" is corrected by T-7r.
+- No issue (met beside the nine-gates note).
+
+#### T-8 — five more gates reach their verdict under `bash -eo pipefail`; five the lane merge regressed are repaired (lane tidy, commit 96d6bff87)
+
+- **Five more gates reach their verdict under `bash -eo pipefail`, and five that the merge of the 6.7.19 wave-1
+  lanes regressed are repaired.** GitHub's `run:` shell is `bash -eo pipefail`.
+- How it was measured: on the merged tree (5732d8515), each of the brief's 19 candidates ran alone under sh and under
+  bash. They ran in a throwaway CYRIUS_HOME, staged from the tree the way check.sh stages one, with TMPDIR on disk.
+- Five passed under sh but stopped under bash with no PASS / FAIL line:
+  - **thread_join_single_load** stopped at axis 5 (rc 1). It ran `grep -cE … thread.cyr sync.cyr | awk`; no match in
+    either file is the PASSING case, and grep's exit 1 failed the assignment. It is now `{ grep … || true; } | awk`.
+    Axis 6's build is also checked now (`crc`), a new compile row.
+  - **fmt_continuation_contract** stopped at axis 5 (rc 1). It piped `cyrius audit`, which exits non-zero by design,
+    into awk. The audit is now captured to a file first, and the `printf "$x" | grep -q` reads are file greps. The
+    gate joins NOPIPE. The polish lane's `cde231db8` fixed it too; the polish merge kept this text, which is the
+    release head's.
+  - **dead_static_hint_every_backend** stopped with rc 1 and NO output. `comp`'s status was the refused undef
+    fixture's exit 1. The rows read stderr, and the status is now `|| true`.
+  - **truncated_input_terminates** stopped at axis 2 (rc 42). It ran `"$p"; got=$?` on probes that exit 42 / 10 / 200,
+    and axis 5's builds are refused by design. Every status is now `x=0; cmd || x=$?`.
+  - **simd_param_inline** stopped at axis 5 (rc 1). Its refused builds were read as `…; rc=$?`. Behind them were a zero
+    `grep -c`, axis 4's `grep -w chain | awk` and `objdump | grep -c`, and the RED paths' `grep | sed`. The dp8 lane
+    fixed the same gate in parallel (X-9, `57f87903e`). The tidy merge 5710513b1 kept dp8's text, and the release
+    head's simd_param_inline.sh is dp8's whole: the fix is credited there, and this one is the duplicate.
+- The census, gates_verdict_under_pipefail.sh, run whole on the merged tree, read two more gates STOPPED at rc 0:
+  mutex_single_owner and freelist_agnos_mmap.
+  - The net lane (ec5dc84c3) had given both `PASS:` / `FAIL:` verdicts. The refold lane's `65f8a0f91` had changed
+    the same files in parallel, and the net merge `faef685e0` resolved them to its first parent: the refold text,
+    whose last line reads `… OK …`.
+  - The same merge dropped the net lane's `|| true` on tls_sigil_include_warning_free's axis 2 build. With a RED
+    compiler the gate ended rc 1 with only indented `  FAIL:` rows and no verdict (measured with a stand-in compiler
+    that refuses everything). It now ends `FAIL: tls_sigil_include_warning_free`.
+  - The merge also dropped the net lane's awk error lists in aggregate_copy_assign_slots and f64_exp_infinite_argument.
+
+  Each of the five is the net lane's text again, byte-identical to ec5dc84c3's: the fix is credited to the net lane's
+  N-14r. The one addition: mutex_single_owner's missing-compiler line is now a `FAIL:` verdict. The dp8 lane's X-8
+  (`2aaa7fe7e`) restored three of the five in parallel (mutex_single_owner, freelist_agnos_mmap,
+  tls_sigil_include_warning_free).
+- Rows: gates_verdict_under_pipefail.sh's GATES goes from 53 to 58 (the five above), and NOPIPE from 4 to 5
+  (fmt_continuation_contract). Its header names the shapes, the merge regression and the mutation.
+  - Mutation, measured in a scratch clone: the five at their pre-fix text, with mutex_single_owner and
+    freelist_agnos_mmap at their merged text. The census is RED, FAIL (8): axis 2 reads STOPPED for all seven
+    (rc 0 / 0 / 1 / 1 / 1 (no output) / 42 / 1), and axis 3 names fmt_continuation_contract's three `printf | grep -q`
+    lines.
+  - Each fixed gate's sh output is unchanged, except for thread_join_single_load's new compile row.
+- The rest of the brief's 19 candidates already reached a verdict on the merged tree (the wave-1 lanes fixed them).
+  The exception is cli_path_reporting_leftovers, which was RED under sh too (T-7). At the lane's head (before T-4r),
+  the census passed under sh and under `bash -eo pipefail` itself: 58 gates, 5 NOPIPE. T-4r takes it to 59. The
+  release head lists 61 (the agree lane's build_log_informative, G-4, and the wsproc lane's
+  process_errno_constants_every_target, W-4), with 5 NOPIPE.
+- No issue file: this is the iotls lane's staged note,
+  2026-12-11-nine-gates-stop-without-a-verdict-under-bash-pipefail.md (nine gates). It was resolved by this lane and
+  the wave-1 lanes and never filed.
+
+#### T-9 — the census's assignment scanner reads a guarded `{ grep … || true; } | awk` as safe (lane tidy, commit 1992a7e4b)
+
+- gates_verdict_under_pipefail.sh axis 4's `_grep_assign` took `|| true` / `|| :` as a guard only when followed by a
+  space, `)` or the line's end. So `n=$({ grep -cE … a b || true; } | awk …)` read as an unguarded grep assignment.
+  That is the spelling thread_join_single_load (T-8) and io_write_all_never_short use, and any NOPIPE gate adopting it
+  got a false RED.
+- `|| true; }` (only blanks before the brace) now counts as guarded. An unguarded grep after `|| true;` still fails.
+- Fixtures: the safe set gains the guarded brace group (7 safe), and the failing set gains
+  `x=$(grep a f || true; grep b g)` (5 failing). Mutation: the old regex makes axis 4 RED (the brace-group fixture is
+  reported as failing).
+- No issue (met beside the nine-gates note).
+
+#### T-10 — cyrfmt's overflow refusal states the cap it applied (lane tidy, commit 6076090f8)
+
+- **cyrfmt's overflow refusal states its real cap.** Since this release's c744c3c25 (the refold lane: cyrfmt and
+  cyrlint read each source whole), a file's output cap is 8 × max(the file's size, 1028 KB). But `_fmt_overflow` still
+  said "formatted output would exceed 8 MB", which is right only under 1028 KB: a 1.21 MB unbalanced file was refused
+  at 9,680,000 bytes and told 8 MB.
+- The cap is now one expression, `_fmt_out_cap(n)`, with `_OUT_FLOOR` = 1052672 (1028 KB). `_fmt_one` sets `_OUT_CAP`
+  from it, and the refusal prints `_OUT_CAP` itself (the bound `emit()` compares against) and the rule:
+
+  `cyrfmt: formatted output would exceed its cap of 9680000 bytes (8 x max(the file's size, 1028 KB)) - an unbalanced ( or { ? - not formatted: <path>`
+
+  It was:
+
+  `cyrfmt: formatted output would exceed 8 MB (an unbalanced ( or { ?) - not formatted: <path>`
+
+  Otherwise nothing changed: rc 1, nothing written, nothing on stdout, about 0.1 s.
+- Rows: cyrlint_cross_line.sh axis 13, the gate that covers the overflow, matches the whole line, with the cap the gate
+  computes from each file's size:
+  - deep_paren (770,000 B) and deep_brace (450,000 B) at 8421376;
+  - a new deep_big (110,000 unclosed lines, 1,210,000 B, past the floor; a premise row says so) at 9680000.
+
+  Each runs in `--check`, `--write` and stdout modes (9 rows plus the premise). The gate's 171 checks are green under
+  sh and `bash -eo pipefail`. Mutations, measured in scratch clones: the old "8 MB" text gives 9 RED; printing the
+  floor's cap instead of `_OUT_CAP` gives deep_big's 3 RED.
+- Before → after:
+  - deep_big.cyr (1.21 MB) printed `… would exceed 8 MB …`; it now prints the line above. Measured on x86_64, the
+    aarch64 build under qemu-aarch64, and the PE build under wine.
+  - Re-measured for this entry at the integration head (x86_64): a 1,210,000-byte file of `syscall(a,` lines gives
+    `… exceed its cap of 9680000 bytes …`, rc 1, nothing on stdout. A 770,000-byte one gives `… 8421376 bytes …`.
+- No issue file: this is the brief's item 3. The commit subject cites the nine-gates note, which is the unit's other
+  item.
+
+#### T-3r — the revert of f20101256; the cx arm's comment says cx only (lane tidy, review fix, commit 0c35872a8)
+
+- The review reverted f20101256 whole. That lane commit made `argv(argc())` 0 on Linux and Windows (both answer a
+  pointer to ""), and an empty blob's `argv(0)` 0. It changed what valid Linux / Windows programs compute, beyond a8
+  (cx only), with no decision. The revert:
+  - restores lib/args.cyr's Linux argv and lib/args_win.cyr's argv to 5732d8515's;
+  - deletes tests/tcyr/crossos/argv_past_last_argument.tcyr;
+  - drops the guide's "Past the last argument `argv(n)` is 0 on every target …" sentence;
+  - returns the stdlib-reference argv row to "Get argument n (0-based); 0 for every n on cx (6.7.19)".
+- The cx arm's comment now reads "0 on cx for every n: a cx guest has no arguments". It had claimed 0 is argv's
+  out-of-range answer on every target.
+- The change shipped later under an agent default: the agree lane re-applied it as a10 (G-3, `c268e6669`; unit G2),
+  re-added argv_past_last_argument.tcyr and put back the every-target comment. See the agree lane.
+- Rows: none new. args_survive_alloc_reset 8/8, exec_cmd_forwards_environment 3/3 and getenv_survives_alloc_reset
+  11/11 on x86_64; every host in the lane gate's per-file loop.
+- No issue (met by the review). The inconsistency was staged for the user
+  (2026-12-11-argv-past-last-argument-differs-linux-windows-vs-macos.md), and a10 resolved it.
+
+#### T-4r — fuzz_driver_record_without_shared_page reaches its FAIL verdict under `bash -eo pipefail` (lane tidy, review fix, commit 708345260)
+
+- The gate's passing path was clean under pipefail, but its failure paths were not:
+  - The cx compiler's and cxvm's builds were bare `"$CC" < … > "$CX" 2> …; chmod …`. A refusing compiler ended the
+    gate under `-e` before the `[ -s ]` row that names the refusal: rc 1, no output.
+  - A1's `AW="… $(grep -v '^note' a.err | sed -n 1p);"` failed the assignment when an agnos compile died with an empty
+    or notes-only stderr: rc 1, last line `A1 — the harnesses compile for agnos:`.
+- The fix:
+  - the builds are `|| true`. The `[ -s ]` check names a refusal, with its FAIL verdict as the last line and the
+    compiler's stderr above it;
+  - the D2 copy's sed is `|| true`;
+  - A1's first-error line is one awk, which prints "(no error line on stderr)" when there is none.
+- Rows: gates_verdict_under_pipefail.sh's GATES goes from 58 to 59, with a ledger entry. Measured under
+  `bash -eo pipefail`:
+  - with a stand-in compiler that refuses every build, the pre-fix gate ended rc 1 with NO output. It now prints
+    `FAIL: fuzz_driver_record_without_shared_page — cannot build the cx compiler from src/main_cx.cyr` (and cxvm's own
+    FAIL line when CYCC_CX is given);
+  - with a wrapper that dies silently (139) for `CYRIUS_TARGET_AGNOS`, the pre-fix gate ended rc 1 with no verdict. It
+    now prints `FAIL: … (1 failed, 9 passed, want 10 rows; 10 ran)`, the same lines as under sh.
+
+  The real tree: PASS 10 / 10.
+- No issue (met by the review).
+
+#### T-4r2 — the fuzz driver checks the record it reads back (lane tidy, review fix, commit 83307c726)
+
+- In fz_run the parent read the child's record with `xlseek(_fz_rec, 0, 0); file_read(_fz_rec, _fz_shared, 16);` and
+  checked neither call, though the pre-fork write is checked. A short or failed read left the pre-fork values (case
+  -1, digest 0), or part of the record over them. The driver then printed `digest 0` or `FAIL case <a number nobody
+  ran>`, the wrong output T-4 exists to remove.
+- Now the read counts only after a seek to 0 that answered 0. Anything but 16 bytes prints `<name>: the forked child's
+  record could not be read back` and answers 1, naming no case. The header and fz_run's doc comment say so.
+- Rows: the gate's R1 (WANT 10 → 11). On cx, a case cuts the record file to 4 bytes (`sys_ftruncate` on the driver's
+  `_fz_rec`) and exits 3. The parent prints the line above and exits 1, and TMPDIR is left empty.
+  - Mutation M6, the read unchecked again, makes R1 RED: `short: FAIL case -4294967291 … FZ_CASE=-4294967291`.
+  - Green 11 / 11 under sh and `bash -eo pipefail`.
+- No issue (met by the review).
+
+#### T-4r3 — a child that exits 0 short of the last case is a FAIL; the record writes are checked (lane tidy, review fix step, met beside T-4r2, commit b45bae70b)
+
+- **A fuzz case that exits 0 no longer passes the run.** fz_run printed `<name>: <n> cases, digest <d>` and answered 0
+  whenever the forked child exited 0, so a case calling `exit(0)` ended the run early as a PASS. A 10-case probe whose
+  case 4 calls `sys_exit(0)` printed `early: 10 cases, digest 0` and exited 0, natively AND on cx. `cyrius fuzz` read
+  that as a PASS, with four cases run and the pre-fork digest.
+- The child's record writes (`_fz_note`: its seek and its write) were also unchecked. Once one failed, the child ran on,
+  and a later failing case was blamed on the last case recorded.
+- The fix:
+  - the record reads case n only after the last case, together with the digest;
+  - a child that exits 0 with its record short of n prints `<name>: FAIL case <k> seed <s> (exit 0 before the last
+    case, or a write of its record failed); rerun it alone with FZ_CASE=<k>` and answers 1;
+  - a child whose record is still at -1 prints `… exited 0 before it recorded its first case …`;
+  - `_fz_all` stops at a failed record write, and `_fz_note` answers -1 when its seek fails.
+- Rows: E1 native, E1 cx (case 4 exits 0), and W1 cx. In W1, case 3 closes the child's record fd and case 6 exits 5;
+  the driver prints `wclose: FAIL case 3 … (exit 0 before the last case, or a write of its record failed)`. WANT goes
+  from 11 to 14.
+  - Mutations:
+    - the run-end check dropped: RED 3 (`early: 10 cases, digest 0` twice, and `wclose: 10 cases, digest 0`);
+    - the writes unchecked: W1 RED, printing `FAIL case 3 … (exit 5)`, which blames case 6's exit on case 3;
+    - the driver before the commit: RED 3.
+  - fuzz_corpus_plain_and_poison (17 harnesses, plain and `--poison`), poison_ab_differential and corpus_walk_rules are
+    green under both shells.
+- Hardware: the dig / exit / early probes, run natively on pi, ecb and ach, give native's digest, `FAIL case 5`, and
+  the E1 line. ecb's binaries were ad-hoc signed: macOS SIGKILLs an unsigned cross-built arm64 Mach-O at exec (rc 137),
+  which is macOS's signing rule, not the driver.
+- Re-measured for this entry at the integration head: the early probe prints `early: FAIL case 4 seed 2027848955 (exit
+  0 before the last case, or a write of its record failed); rerun it alone with FZ_CASE=4`, rc 1, on x86_64 and on
+  cxvm.
+- No issue (met beside T-4r2).
+
+#### T-3r2 — cmd_run's .cyx comment no longer says lib/args.cyr is undefined on cx (lane tidy, review fix, commit a9b2472b4)
+
+- cbt/commands/build_run.cyr (cmd_run) explains why a `.cyx` refuses arguments. Its comment gave the reason as
+  "(lib/args.cyr's args_init/argc are undefined under the cx backend)", which T-3 made false. It now reads "(cxvm hands
+  a guest no arguments: lib/args.cyr's cx arm answers argc() 0 and argv(n) 0, CHANGELOG [6.7.19])".
+- The refusal and its message ("cx has no guest argv yet") are unchanged and still true. The change is a comment only:
+  cbt/cyrius.cyr builds byte-identical to build/cyrius.
+- No issue (met by the review).
+
+#### T-7r — R5 no longer calls lib/alloc_scope.cyr a per-OS peer (lane tidy, review fix, commit 17a600f78)
+
+- T-7's R5 header, inline comment and ok message called lib/alloc_scope.cyr a "per-OS peer" of alloc. It is not one.
+  It holds the allocation-scope state that alloc.cyr and every per-target backend include on every target. And
+  `_libsync_wanted` copies every `<decl>_*.cyr`, per-OS or not.
+- The three now say "each `<decl>_*.cyr` peer". Wording only: R5 is unchanged (7 files), and the gate is green under
+  sh and `bash -eo pipefail` (23 rows).
+- No issue (met by the review).
+
+#### tidy lane — the lane gate
+
+- **Seed-derive: not required, not run.** There is no `src/` or `bootstrap/` change in 5732d8515..17a600f78. The
+  worktree's build/cycc is the fixpoint of its src (c2 == c3 == build/cycc). Nothing is committed under build/.
+- **check.sh summary: not run in the lane.** The brief has integration run the one full suite on the merged tree, so
+  there is no summary line. T-7's R5 RED was on that path (plain sh), and integration's check.sh would have met it.
+- **The gate set: 64 gates.** Each ran alone, or pooled 4 at a time, under sh and then under `bash -eo pipefail`. The
+  CYRIUS_HOME was a throwaway, staged from the tree by a scratch script (install.sh was never run). The two
+  `# check: serial` gates ran alone after the pool.
+
+  Every gate ended rc 0 under both shells with a PASS last line. check_gate_census's last line is its own "every gate
+  registered once …" verdict. There was no SKIP. The set:
+  - **the 15 the lane edited or added:** aggregate_copy_assign_slots, cx_crossos_rows_run, f64_exp_infinite_argument,
+    simd_param_inline, mutex_single_owner, thread_join_single_load, dead_static_hint_every_backend,
+    tls_sigil_include_warning_free, truncated_input_terminates, freelist_agnos_mmap, cli_path_reporting_leftovers,
+    cyrlint_cross_line, fmt_continuation_contract, fuzz_driver_record_without_shared_page (14 / 14) and
+    gates_verdict_under_pipefail (59 gates, 5 NOPIPE; serial, alone, 172 s for both shells);
+  - **the 32 that name a changed fn or file** (`grep -rlw` over tests/gates for each fn the lane changed, and for
+    lib/args.cyr, lib/ws.cyr, lib/ws_server.cyr and fz_driver): net_parsers_read_through_slices,
+    stdlib_alloc_refusal_sentinels, win_cli_sign_efi_spawns, tls_libssl_hostname_binding, audit_walk_fails_closed,
+    pe_system_programs_absolute, args_init_long_cmdline, tls_native_name_constraints_openssl,
+    regression_capture_exclusive, check_targeted_run_selects, cli_args_never_dropped, check_driver_bounded,
+    distlib_owner_rule_shared, cli_home_matches_cycc, cli_pe_pinned_redirect, cli_child_redirect_closed_std_fds,
+    dev_helpers_match_golden, tls_native_client_auth_openssl, cli_temp_dir_no_leak, test_runner_bounded (serial,
+    alone), cli_includes_all_used, check_driver_dies_with_check_sh, stdlib_modules_self_sufficient,
+    fold_namespace_collisions, folds_agnos_parity, ws_close_socket_route, pe_reloc_cap_full_stdlib,
+    lib_buffers_sized_by_const, distlib_bundle_raw_includable, fn_redefinition_binds_last, lib_sync_relocks,
+    ws_tests_no_duplicate_fn;
+  - **the 17 named by the units or the review:** cx_tcyr_runs, target_peer_return_types_agree,
+    macos_peer_surface_parity, fuzz_corpus_plain_and_poison (17 harnesses, plain and `--poison`),
+    poison_ab_differential, corpus_walk_rules, bench_fuzz_sources_compile, check_gate_census, tcyr_epilogue_shape,
+    removed_symbol_census, tracked_sources_canonically_formatted, cyrfmt_string_continuation,
+    tool_writes_never_truncate, gates_never_write_tree, gates_read_only_the_tree, cx_cli, bounds_mode_corpus.
+
+  The pool took 1109 s at a load of about 6 (other sessions were running). Nothing was red, so no timing re-run was
+  needed.
+- **API surface:** `build/cyrius_api_surface --snapshot=docs/api-surface.snapshot` exited rc 0 ("6581 public fns, 3
+  added since snapshot (non-breaking)").
+- **The per-file .tcyr exit-code loop** covers the lane's added and changed files (argv_past_last_argument.tcyr is
+  deleted). Each cell is the rows passed; the exit code is 0 where none is given:
+
+  | file | x86_64 | qemu-aarch64 | pi | ecb | ach | wine | cass | cxvm |
+  |---|---|---|---|---|---|---|---|---|
+  | args_survive_alloc_reset | 8/8 | rc 2, 6/8* | 8/8 | 8/8 | 8/8 | 8/8 | 8/8 | 8/8 |
+  | exec_cmd_forwards_environment | 3/3 | rc 3, 0/3* | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 1/1 |
+  | getenv_survives_alloc_reset | 11/11 | rc 2, 9/11* | 11/11 | 11/11 | 11/11 | 4/4 | 4/4 | 8/8 |
+  | ws_control_frame_limit | 90/90 | 90/90 | 90/90 | 90/90 | 90/90 | 90/90 | 90/90 | † |
+
+  † Not built for cx: lib/tls.cyr is outside cx's scope.
+
+  The binaries came from the lane's compilers: cycc; cycc_aarch64; `CYRIUS_MACHO_ARM=1` cycc_aarch64 with an ad-hoc
+  codesign on ecb; `CYRIUS_MACHO=1` cycc; cycc_win_cross; and cycc_cx with cxvm. Each ran on its hardware. On cass the
+  binaries ran under C:\cyrius-tests, and a `.bat` read the exit code. Every host's scratch dir was removed.
+
+  \* Every failing qemu row is a self-exec copy reading 127. This box registers no aarch64 binfmt
+  (/proc/sys/fs/binfmt_misc holds only DOSWin), so the copy cannot start. The same rows fail the same way at the lane
+  base 5732d8515 (getenv 9/11, args 6/8, exec_cmd 0/3), and pi runs them all green. This is not a defect, and no issue
+  is filed.
+- **Hardware for the fuzz driver:** after T-4r3, the dig / exit / early probes ran natively on pi, ecb and ach. They
+  gave native's digest, `FAIL case 5`, and the E1 line.
+- **The cross-OS self-host leg was not run in the lane.** No compiler input moved.
+
+### memcpy / memmove on strict-alignment memory; file_read_whole of a pipe (the memfix lane, wave 2b)
+
+Branch `l6719-memfix` (cut from the integration head `5732d8515`), 6 commits: two units (F-1, F-2), then one review
+round with three must-fix items, each its own commit (F-2r, F-1r, F-1r2), and one find met at the lane gate (F-2r2)
+(head `5edcc5f99`, merged `87134681a`). No `src/` file changed, but lib/alloc.cyr is compiler source (src/main*.cyr
+include lib/alloc.cyr and lib/vec.cyr): build/cycc is the fixpoint of the lane's tree and seed-derive is OK. Not a
+heap-layout change (no region moved). lib/string.cyr is not compiler source. Decisions: F-1 keeps the user's D2
+(2026-12-11) and the agent default a4 (8-byte chunks in both directions) and makes that shape run on strict-alignment
+memory, with no new semantics. F-2 is the filing's fix 1 for the rest of an issue the iotls lane's L-9 opened. The issue
+is one of D3's 25 (the user, 2026-12-11); no decision covers its semantics. The review's one file-as-issue is not filed:
+`poison_allocator()`'s realloc keeps the outgrown block LIVE, so `poison_sweep()` does not report a write through the
+old pointer. Integration closed it as the documented contract (`7e1cffe93`, the guide: no built-in `realloc_via`
+releases the block it moved away from). `cyrius_api_surface` matches the snapshot: every new fn is `_`-private.
+
+#### F-1 — memcpy / memmove make no unaligned access on aarch64: a copy whose src and dst differ mod 8 merges aligned words (lane memfix, commit 36e2e5c33)
+
+- **A regression inside this release, met by the release-docs pass. No 6.7.18 program met it: 6.7.18's memcpy was a
+  byte loop.**
+  - Before: the memmove lane's chunked memcpy / memmove (M-2, M-2r3) aligned DST to 8, then moved 8-byte chunks. When
+    src and dst differ mod 8, the chunk loads and the 2- / 4-byte steps read src unaligned.
+  - An aarch64 image with the MMU off treats every data access as Device-nGnRnE, and so does a Device mapping. There an
+    unaligned access takes an alignment fault, where 6.7.18's byte loop ran: `memcpy(b + 1, b + 516, 40)` stopped a
+    `kernel;` image under qemu-system-aarch64 -M virt.
+  - lib/string.cyr's comment and the guide had written this down as a caller rule ("copy with load8 / store8 there").
+- **Now**, on aarch64 only (`#ifdef CYRIUS_ARCH_AARCH64`: Linux ELF, macOS arm64, the native and `kernel;` builds):
+  - memcpy and memmove's forward pass send a copy of 8 bytes or more whose src and dst differ mod 8 to `_mem_fwd_mis`.
+    memmove's backward pass sends it to `_mem_bwd_mis`.
+  - Each helper copies bytes up to an 8-aligned dst, then merges each 8-byte chunk from the two aligned source words it
+    straddles (`(lo >> 8k) | (hi << (64 - 8k))`, k = the source's offset in its word), then copies the remaining bytes.
+  - Every access is aligned to its width. Each word read holds a byte of src[0..n), so the copy never touches a page
+    beyond the source. It can read up to 7 bytes beside the range, inside those aligned words.
+  - Each store lands only on source bytes the pass has already read, so memmove stays overlap-safe. memcpy keeps the
+    forward byte loop's bytes for dst <= src and dst >= src + 8. With dst 1–7 above src it still takes the byte loop, as
+    before.
+  - memset has no source, and every store was already aligned to its width: unchanged.
+  - Same bytes for every input on every target.
+  - The brief's shift-merge option was taken over stepping down to the widest shared step. That option would have sent
+    every odd distance (the memmove proposal's headline shift-by-one) back to 6.7.18's byte loop.
+- **x86 (ELF, PE, Mach-O) and cx keep the unaligned chunks.** They never fault on alignment, and the merge measured
+  slower there: forced on x86_64, a 4 KiB mis-by-1 copy took 1.3–1.7× its 0.78 µs, and on cxvm 4 KiB went
+  0.64 → 1.08 ms. As shipped with F-1r, memcpy and memmove compile there exactly as at `5732d8515`.
+- **Cost on aarch64** (pi, Cortex-A72; mean over 16 code placements × 2 runs, `5732d8515` → shipped with F-1r):
+
+  | row | before | after |
+  |---|---|---|
+  | memcpy co-aligned 64 B | 238 ns | 249 ns |
+  | memmove by 8, 64 B | 211 ns | 221 ns |
+  | memcpy co-aligned 4 KiB | 10,455 ns | 10,702 ns |
+  | memmove right by 8, 4 KiB | 10,353 ns | 10,585 ns |
+  | memmove left by 8, 4 KiB | 11,393 ns | 11,102 ns |
+  | memcpy mis-by-1 4 KiB | 10,350 ns | 11,865 ns |
+  | memmove right by 1, 4 KiB | 10,359 ns | 12,032 ns |
+
+  - The co-aligned 64 B rows' ~+4 % is the one mutual-alignment compare the fix needs on aarch64; no cheaper form
+    measured.
+  - In bench_memmove's single layout, the mutually misaligned memmove rows read +4 % to +33 % (memmove_left_64
+    218–230 → 299–303 ns). memcpy_mis1_4k read 12.2–12.4 → 11.5–12.1 µs.
+  - 6.7.18's byte loop for a mis-by-1 copy took 1.39–1.45 µs at 64 B and 85–87 µs at 4 KiB. The merge stays about 7×
+    faster than 6.7.18 at 4 KiB, and 3–5× at 64 B (memmove_64 490–502 ns, memmove_left_64 299–303 ns).
+  - Placements matter: a single binary's rows swing up to 25 % with where the loop head lands mod 16, and the loops'
+    instructions are byte-identical (checked by disassembly).
+- **Rows:**
+  - `tests/gates/platform/mem_chunks_bare_metal_aarch64.sh` (an MMU-off `kernel;` image under qemu-system-aarch64)
+    gains four rows:
+    - s: memset at dst offsets 0–7, every n 0–64.
+    - M: memcpy and memmove disjoint, dst − src = 1..7 mod 8, dst offsets 0–7, n 8–64. It checks the bytes and that
+      nothing changed on either side.
+    - L / R: memmove forward / backward overlapping at distances d and 8 + d (d 1..7), dst offsets 0–7, n 8–64.
+    - Want `S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567`, compared whole. The gate takes 1.9 s.
+    - RED with `5732d8515`'s lib/string.cyr: the stream stops at `…s01234567M` (memcpy faults at d 1). The s row is
+      green there too: memset never faulted.
+    - Eleven mutants of the fix each turn it RED (the ledger as F-1r names them):
+      - each aarch64 arm dropped, or testing dst's alignment alone (`dst & 7`, or `(dst + n) & 7` going backward);
+      - each helper's merge loading unaligned;
+      - `_mem_fwd_mis`'s head taking 2- / 4-byte steps, and `_mem_bwd_mis`'s head stopping 4-aligned;
+      - memset's 1-byte step storing 16 bits.
+    - Green under `bash -eo pipefail` too. check.sh's comment for the gate names the new rows.
+  - `tests/tcyr/crossos/string_mem_chunks.tcyr` (23 → 27 asserts) runs the helpers directly, so every target checks the
+    merge's bytes, x86 included. It covers 7,072 + 4,352 cases: source offsets 0–7, n 0–24, 57–64 and 1027.
+    - `_mem_fwd_mis` is checked against the forward byte loop at distances −16..0 and 8..16.
+    - `_mem_bwd_mis` is checked against the scratch-buffer copy at distances 1..16.
+    - RED on x86 and qemu-aarch64 for each of these mutants: a wrong shift direction, a stale carried word, each
+      k == 0 arm, a chunk overrun, no byte tail.
+  - `tests/tcyr/crossos/memmove_overlap.tcyr` (39 → 40): every distance ±1..15 not a multiple of 8, dst offsets 0–7,
+    n 8–24 and 57–64 (5,600 cases). Its header now names the shipped shape; the old text said "a byte head … unaligned".
+  - `benches/bench_memmove.bcyr` gains memmove_8_4k, memmove_left8_4k (co-aligned), memcpy_4k and memcpy_mis1_4k.
+  - Green on x86_64, qemu-aarch64, cxvm, wine, and natively on pi, ecb (codesigned), ach and cass (C:\cyrius-tests).
+  - `fuzz/string_memmove.fcyr` gives the same digest on x86_64 and qemu-aarch64 (2127002586028157322).
+  - The 125 .tcyr that call memcpy / memmove / memset:
+    - x86_64: 125 / 125.
+    - qemu-aarch64: 118 / 125. The 7 fail the same way with `5732d8515`'s lib in the same run. They exec an aarch64
+      child, which this box's qemu-user cannot run without an aarch64 binfmt entry.
+- **Docs:** the guide's String Standard Library paragraph states the rule: the three run anywhere, including an aarch64
+  image with the MMU off. The load8 / store8 workaround is gone.
+
+[2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md](docs/development/issues/archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md)
+(F-1 repairs this release's fix for it) ·
+[the memmove proposal](docs/development/proposals/archived/2026-10-14-memmove.md)
+
+#### F-2 — the bump heap's realloc grows the top block in place; file_read_whole* of a pipe or /proc keeps no outgrown buffer (lane memfix, commit 9d731ac44)
+
+- **file_read_whole* of a source with no size still kept every buffer it outgrew** (issue 2026-10-28, its remainder).
+  - The iotls lane's L-9 sized a regular file's buffer from the open fd. A source that reports no size (a pipe,
+    /dev/stdin, /proc) still doubled from 4 KiB through `alloc_via` + `memcpy`.
+  - The bump heap's `_bump_realloc` was "alloc new + copy + leak old".
+  - At `5732d8515` (x86_64, the filed repro with its manifest stdlib), the heap a read took:
+    - a pipe of 2^24 + 1 bytes: 67,104,880 B (4.0×, as in 6.7.18);
+    - a pipe of 2^24: 33,550,440 (6.7.18: 67,104,880);
+    - a pipe of 1,000,000: 2,093,128;
+    - /proc/self/smaps (7,727 B): 12,304;
+    - /proc/kallsyms (20 MB): 67,104,880.
+- **`_bump_realloc` (`default_alloc()`, `bump_allocator()`) grows the TOP block in place** (the filing's fix 1).
+  - The top block is the newest allocation: its end is the bump pointer. A growth of that block extends it where it
+    stands when the current chunk has room.
+  - It goes through a per-backend `_alloc_top_resize(blk, o8, n8)` under the alloc lock:
+    - Linux (lib/alloc.cyr), agnos, macOS and Windows are bounded by the current chunk or reserve;
+    - cx grows to the guest break, which it moves as alloc() does.
+  - The same pointer comes back with its bytes. Every byte past old_size reads 0: the old block's slack is zeroed, as
+    the copy's fresh block reads. alloc_used() moves by the rounded growth.
+  - Still alloc new + copy, as before:
+    - a shrink or a same-size call;
+    - a block that is not on top;
+    - a growth past the chunk's end, or a request over ALLOC_MAX;
+    - any call while an `alloc_push` scope routes alloc() (the block moves into the scope, as the guide documents).
+- **Under CYRIUS_POISON**, on Linux, macOS and Windows, where alloc() arms its blocks:
+  - `_poison_grow_top` holds the poison lock, with the alloc lock inside it (alloc_fork_prepare's order). It reads the
+    header only once the block is known to end at the bump pointer.
+  - It grows only a live alloc() block whose recorded request is old_size and whose redzones are intact. An overflow
+    already written is reported and the block copied, so the report keeps its evidence.
+  - The old trailing redzone becomes user bytes (zero), a new one is armed past new_size, and the header records the
+    new request.
+  - macOS and Windows advance the shadow count as the non-poison growth would (`_poison_shadow_grow`).
+  - agnos and cx do not arm alloc() under the flag, so the plain path runs there.
+- **`_io_read_whole` grows a buffer it allocated through realloc_via.** As shipped with F-2r, that happens on the bump
+  heap only.
+  - Each allocation is checked on its next line.
+  - The caller's own `{ ptr, cap }` buffer is still copied out of, never resized or freed.
+- **`_alloc_copy_min`**, the copy every built-in realloc shares, moves 8-byte words when both pointers are 8-aligned. It
+  is never wider than both pointers' alignment. Through the byte loop, a copy the reader cannot avoid was 6× slower than
+  through memcpy (16 MiB on x86_64: 27.4 → 4.2 ms; memcpy 3.8).
+- **Now** (x86_64, the filed repro, heap the read took, `5732d8515` → shipped):
+  - pipe 2^24 + 1: 67,104,880 → 33,554,440 (the final capacity, 2^25 + 8);
+  - pipe 2^24: 33,550,440 → 16,777,224;
+  - pipe 1,000,000: 2,093,128 → 1,048,584;
+  - /proc/self/smaps: 12,304 → 8,200;
+  - /proc/kallsyms: 67,104,880 → 33,554,440;
+  - regular files: unchanged (L-9).
+  - CYRIUS_POISON gives identical numbers, and qemu-aarch64 the same 33,554,440 for the 2^24 + 1 pipe. A
+    2^24 + 1 pipe read takes 11 ms (was 22).
+- **The bound the rows prove.** A source with no size doubles from 4096. The buffer stays the top block, because nothing
+  else allocates in the loop.
+  - So the read takes C + 8 bytes, where C is the first 4096 × 2^k that holds the n bytes: under 2n + 8, and exactly
+    n + 8 when n is 4096 × 2^k.
+  - That holds while the buffer fits the current chunk: Linux's 256 MiB grain, macOS's 256 MiB reserve, Windows' 16 MiB
+    reserve, cx's guest break.
+  - A growth past that end copies, as the filing's fix 1 says. A pipe of 2^27 + 1 bytes crosses Linux's first chunk:
+    536,866,952 → 402,653,200 (3.0×; 158 → 125 ms).
+- **Rows:**
+  - `tests/tcyr/crossos/bump_realloc_in_place.tcyr` (new; 35 asserts, 31 on cx), plain and under CYRIUS_POISON:
+    - T: the top block grows in place. The pointer and bytes are kept, everything past old_size is 0 (a written slack
+      included), alloc_used() moves by 4,896 / 15,008, and the next block lands past it.
+    - N: a block that is not the top, a shrink, a same-size call and old_ptr 0 still copy (a 61-byte copy: 7 words + a
+      5-byte tail).
+    - A: an `alloc_push` scope takes the growth (a new block, the global heap unchanged, the scope counts 256). After
+      the pop it grows in place again.
+    - E (last): growing to exactly the chunk's end is in place, one word more copies. On cx a growth past the guest
+      break moves the break.
+    - With `5732d8515`'s lib: 7 of 35 fail on x86_64 (8 under poison), 6 of 31 on cxvm.
+  - `tests/tcyr/crossos/poison_realloc_in_place.tcyr` (new, `#define CYRIUS_POISON`, 21 asserts; cx and agnos run the
+    4 plain rows and skip the rest by name):
+    - G: the redzones moved. The old one is now 0, the new one is armed from the exact end, the leading one is intact,
+      the sweep is clean and alloc_used() moves by 896. A growth inside the rounding slack is covered too.
+    - O: an overflow past the grown end is seen, and a byte past the old end is user data.
+    - K: a written redzone, a poison_free'd block and an old_size that is not the recorded request are copied, not
+      grown.
+    - With the base lib: 3 of 21 fail.
+  - `tests/tcyr/crossos/io_read_whole_heap.tcyr` G (82 asserts at this commit):
+    - a pipe of 2^24 + 1 bytes (a forked child writes it beside the read): heap ≤ 2^25 + 8;
+    - a pipe of 2^24: heap ≤ 2^24 + 8;
+    - (Linux) /proc/self/smaps, over 4 KiB: heap ≤ its doubling capacity + 8;
+    - with the base lib: 3 of 82 fail on x86_64 and pi, 2 of 79 on ecb and ach (no /proc there).
+  - `tests/gates/memory/read_whole_heap.sh` row 3, the filed repro: a pipe of 2^24 at heap ≤ 1.01× (was ≤ 2.01×), and
+    2^24 + 1 at heap ≤ 2^25 + 8. With lib/ from `5732d8515`, or its alloc.cyr alone, or its io.cyr alone, row 3 FAILS.
+  - `tests/gates/toolchain/manifest_read_whole_file.sh` axis 6 also scans `realloc_via(` sites (6 sites, floor
+    5 → 6). Ledger row t: with the reader's realloc_via check removed, the gate FAILS.
+  - Mutants of the fix, each RED in a row file:
+    - poison file: the header's request not updated, the new redzone not armed, the old one not zeroed, no redzone
+      check, no DEAD check, no request check;
+    - plain file: the slack not zeroed, the scope ignored, the chunk end ignored (SIGSEGV), the growth not counted, a
+      block that is not the top accepted.
+  - Green on x86_64, qemu-aarch64, cxvm, wine, and natively on pi, ecb (codesigned), ach and cass (C:\cyrius-tests): the
+    three files, plain and poisoned, plus a 46-file allocator / io / poison / sandhi subset (46/46 on each).
+  - The whole corpus, at this commit:
+    - x86_64, plain: 737 / 737;
+    - x86_64 under a prepended `#define CYRIUS_POISON`: 726 / 737, with the 11 failing the same rows on the base tree
+      (at the release head every file passes under CYRIUS_POISON: polish Q-1..Q-8, below);
+    - qemu-aarch64: 720 / 737, with the 17 failing the same way on the base (child exec under qemu-user, among
+      others).
+- **Docs:** the guide's allocator-vtable section gains the realloc_via paragraph: the top block grows in place, what
+  still copies, alloc_used(), and CYRIUS_POISON. Not a heap-layout change: no region moved, no two-step bootstrap.
+
+[2026-10-28-file-read-whole-keeps-outgrown-buffers.md](docs/development/issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md)
+
+#### F-2r — file_read_whole_a grows through realloc_via on the bump heap only (lane memfix, review fix, commit 5d372d758)
+
+- **Review must-fix 1, a regression inside the lane.** `9d731ac44` sent every Allocator's growth through
+  `realloc_via`, beyond the filing's fix 1 (which covers the bump heap). Two regressions followed:
+  - An Allocator whose realloc refuses (a stub returning 0) made a growing read fail -ENOMEM. The base fixture's P, a
+    10,000-byte pipe, got -12, then SIGSEGV.
+  - `poison_allocator()` and `poison_allocator_over()`, whose realloc never frees, left every outgrown read buffer LIVE.
+    L-9 had quarantined it through free_via. The reviewer's probe read 4 live, 0 dead.
+  - The lane had also made io_read_whole_heap.tcyr's stub realloc a real one, so P still passed.
+- **Now** `_io_grows_in_place(a, own)` decides how the buffer grows:
+  - `realloc_via` only for a buffer this call allocated, and only when the Allocator's realloc slot is `_bump_realloc`
+    (`default_alloc()`, `bump_allocator()`);
+  - every other Allocator gets L-9's alloc + copy + free_via of the outgrown buffer.
+  - `_ca_realloc` is the base's `return 0` again, so P proves a stub-realloc Allocator still reads (3 allocations,
+    2 frees, 4,097 + 8,193 bytes).
+  - The io.cyr comments, read_whole_heap.sh's THE FIX line and the guide's realloc paragraph say so. The guide also
+    names the stub realloc and the poison quarantine.
+- **Rows** (io_read_whole_heap.tcyr 82 → 98):
+  - P `poison_allocator()` and `poison_allocator_over()`: a 10,000-byte pipe leaves its 4,097- and 8,193-byte buffers
+    DEAD, and the returned buffer is the newest live block.
+  - G `bump_allocator()`: a 10,000-byte pipe through file_read_whole_a takes ≤ 16,384 + 8 bytes of heap (a copy keeps
+    28,696).
+  - RED:
+    - `9d731ac44`'s io.cyr: P gets -12, then SIGSEGV.
+    - With the test's realloc made real, the 4 poison DEAD rows fail (0 DEAD).
+    - With `a == default_alloc()` as the test, G bump_allocator() fails.
+  - Green on x86_64, qemu-aarch64, cxvm, wine, pi, ecb, ach and cass, plain and under CYRIUS_POISON: 98 asserts, 95 on
+    macOS, 56 on cx and PE.
+  - The reviewer's probe now reads 1 live, 3 dead. read_whole_heap.sh (the 2^24 + 1 pipe: 33,554,440) and
+    manifest_read_whole_file.sh (axis 6: 6 sites) pass.
+
+[2026-10-28-file-read-whole-keeps-outgrown-buffers.md](docs/development/issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md)
+
+#### F-1r — the aarch64 mutual-alignment test is its own `#ifdef` line; x86, PE, Mach-O x86 and cx compile to 5732d8515's code (lane memfix, review fix, commit 9b7929a1a)
+
+- **Review must-fix 2.** `36e2e5c33` wrote the aarch64 entry test as new locals on EVERY target (`var hd = dst | src` /
+  `var hd = dst`, `he`, `hf`). That is a frame store and load per call on x86 and cx, where the copy was meant to stay
+  as it was. The `dst | src` pre-test was also redundant: src and dst differing mod 8 means one of them is unaligned.
+- **Now:**
+  - memcpy: `#ifdef CYRIUS_ARCH_AARCH64` / `if ((gap & 7) != 0) { return _mem_fwd_mis(..); }` / `#endif` sits just
+    inside `if (gap <= 0 || gap >= 8) {`, ahead of the base's `if ((dst & 7) != 0) {`.
+  - memmove: `((dst - src) & 7) != 0` sends the copy to `_mem_bwd_mis` / `_mem_fwd_mis` inside each pass's
+    `if (n >= 8) {`, ahead of the base's dst-alignment head.
+  - Each test carries a one-line WHY comment. `hd` / `he` / `hf` are gone, and `_mem_fwd_mis`'s 117-column comment
+    line is rewrapped.
+- **Byte-identical off aarch64.** Each program built from the shipped lib equals the one built from `5732d8515`'s
+  string.cyr with the two helpers inserted: mc.cyr, string_mem_chunks, memmove_overlap and bench_memmove, on x86 ELF,
+  PE, x86 Mach-O and cx. Only aarch64 differs.
+- **Cost:**
+  - On aarch64 the separate `if` costs what the lane's form cost (F-1's table).
+  - On x86, PE, Mach-O x86 and cx the code is the base's.
+  - cx bench_memmove, base / lane / fix (µs per op, 3 interleaved runs): memmove_64 20.53–20.81 / 19.96–20.61 /
+    20.49–20.62; memmove_left_64 15.71–15.95 / 15.38–15.87 / 15.73–15.84. Every 4 KiB row is 586–645 in all three.
+- **Rows:**
+  - mem_chunks_bare_metal_aarch64.sh passes under sh and `bash -eo pipefail`. Its ledger names the current mutants
+    (replacing `hd = dst`), each RED:
+    - memcpy's arm dropped, or tested on `(dst & 7)`, gives P"M";
+    - the same two in memmove's forward pass give P"M";
+    - the backward pass dropped, or tested on `(dst + n) & 7`, gives P"M1234567L1234567R".
+  - string_mem_chunks (27) and memmove_overlap (40) pass on x86_64, qemu-aarch64, cxvm, wine, pi, ecb and ach.
+  - fuzz/string_memmove gives digest 2127002586028157322 on x86_64 and qemu-aarch64.
+
+[2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md](docs/development/issues/archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md)
+
+#### F-1r2 — the bare-metal gate's s row is memset at dst offsets 0–7 (lane memfix, review fix, commit bf6cde2d6)
+
+- **Review must-fix 3.** The mutation ledger of mem_chunks_bare_metal_aarch64.sh said the s row pins memset "at offset
+  0 and every n 0-64". It runs dst offsets 0–7: its WANT string carries `s01234567`. The ledger line is corrected.
+- F-1's lead had the same kind of misstatement. Its commit title says memcpy / memmove "never load wider than src and
+  dst's shared alignment", but a copy whose src and dst share only 1-byte alignment loads aligned 8-byte words and
+  merges them. The lane's handoff and this entry say instead: memcpy / memmove on aarch64 never make an unaligned
+  access. `36e2e5c33`'s message keeps its words, since history is not rewritten.
+
+[2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md](docs/development/issues/archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md)
+
+#### F-2r2 — bump_realloc_in_place.tcyr's A row under CYRIUS_POISON on cx / agnos (lane memfix, met at the lane gate, commit 5edcc5f99)
+
+- **Met while running the lane gate; not a review item.**
+  - The file's header says it passes plain and under CYRIUS_POISON. On cxvm under the flag, row A ("the global heap did
+    not grow") read 344, and it reads 344 at `5732d8515`'s lib too.
+  - The cause: poison does not instrument alloc() on cx or agnos (the guide: not covered). So the scope's arena arms its
+    256-byte block itself, drawn from the global heap (`_poison_bump_total(256)` = 344). Those targets' alloc_used() has
+    no `_poison_hidden` to give it back.
+  - The row now expects that block on cx and agnos (0 everywhere else), and the header says so.
+- Green on x86_64, qemu-aarch64, cxvm (31) and wine, plain and under CYRIUS_POISON. It compiles for agnos, plain and
+  poisoned. This is test hygiene: no lib change.
+
+[2026-10-28-file-read-whole-keeps-outgrown-buffers.md](docs/development/issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md)
+
+#### memfix lane — the lane gate
+
+- **Bootstrap:**
+  - build/cycc is the fixpoint of the lane's src (c2 == c3 == build/cycc, 2,957,720 B; not committed).
+  - F-2 changed lib/alloc.cyr, which the compiler includes, so seed-derive ran. `sh scripts/seed-derive-cycc.sh`: OK,
+    machine-derivable from the 29024-byte seed.
+  - Not a heap-layout change.
+- **check.sh was not run on the lane.** Under the wave's rule, integration runs the one full check.sh on the merged
+  tree, so there is no lane check.sh summary line.
+- **Gates:** 49 ran, each alone, under sh AND `bash -eo pipefail`. The set:
+  - every gate `grep -rlw` finds naming a function the lane changed (memcpy, memmove, `_mem_fwd_mis`, `_mem_bwd_mis`,
+    `_alloc_copy_min`, `_bump_realloc`, `_io_read_whole`, realloc_via, …);
+  - every tests/gates/memory/*.sh;
+  - F-2's list.
+  - **46 PASS in both shells**, among them read_whole_heap, manifest_read_whole_file, mem_chunks_bare_metal_aarch64,
+    fuzz_corpus_plain_and_poison, poison_ab_differential, poison_mode_observable, cx_crossos_rows_run,
+    cx_heap_guest_brk, darwin_syscall_literals_routed, stdlib_modules_self_sufficient,
+    tracked_sources_canonically_formatted, bounds_mode_corpus and coverage_mode_corpus.
+  - **header_spellings_and_size: exit 77, a SKIP by name.**
+    - Its H8 / H10 / H12 clang legs look for clang on PATH, and the lane ran with it off PATH. The lane's report that
+      the box has none was wrong: clang is `/usr/lib/llvm22/bin/clang` (package clang22, which `pacman -Q clang` does
+      not name). With `/usr/lib/llvm22/bin` on PATH the gate PASSES at the release head.
+    - Every check that ran passed.
+    - Its first run failed only for want of build/cyrius, which the lane gate then built from cbt/ (gitignored).
+  - **tcyr_corpus_cross_compiles: RED in both shells** on 3 agnos files: net_connect_nb_eintr, target_peers_return_i64
+    and tls_native_io_eintr.
+    - The same 3 fail in a scratch copy of `5732d8515` with its fixpoint cycc: pre-existing, fixed by the dp8 lane
+      (`c5ee2b489`, `a6f0a2582`).
+    - Every file this lane added or changed compiles for every leg. A re-run after `5edcc5f99` fails the same 3.
+  - **gates_verdict_under_pipefail: RED (3)** once build/cyrius exists (13 without it).
+    - mutex_single_owner and freelist_agnos_mmap are STOPPED: the net merge lost their verdict lines (net N-14r,
+      `ec5dc84c3`, credited there). The release head carries them again, restored by tidy T-8 for mutex_single_owner
+      (`96d6bff87`; also restored by dp8 `2aaa7fe7e`) and by dp8 X-8 for freelist_agnos_mmap (`2aaa7fe7e`; also
+      restored by tidy T-8).
+    - cli_path_reporting_leftovers needs check.sh's staged CYRIUS_HOME when it runs alone (the iotls lane's gate met
+      the same).
+    - The same 3 fail at `5732d8515`. No new issue.
+- **Per-file exit-code loop:** every .tcyr the lane added or changed exits 0. Assert counts on x86_64 / qemu-aarch64 /
+  cxvm / wine (a private WINEPREFIX):
+
+  | file | plain | under CYRIUS_POISON |
+  |---|---|---|
+  | bump_realloc_in_place | 35 / 35 / 31 / 35 | the same |
+  | poison_realloc_in_place | 21 / 21 / 4 / 21 | (it defines the flag itself) |
+  | io_read_whole_heap | 98 / 98 / 56 / 56 | the same |
+  | string_mem_chunks | 27 on all four | — |
+  | memmove_overlap | 40 on all four | — |
+
+- **Hardware:**
+  - io_read_whole_heap ran natively on pi (98), ecb (95, codesigned), ach (95) and cass (56, C:\cyrius-tests,
+    `cmd /v` !errorlevel! 0), plain and poisoned.
+  - string_mem_chunks and memmove_overlap ran on pi, ecb and ach after F-1r, and on cass at F-1.
+  - The cross-OS self-host leg is the release gate's.
+- **Tools:** cyrfmt --check, cyrlint (0 warnings) and cyrdoc --check are clean on every touched file. No public fn was
+  added (`_io_grows_in_place`, `_mem_fwd_mis`, `_mem_bwd_mis`, `_alloc_top_resize`, `_poison_grow_top` are
+  `_`-private).
+- The scratch dirs on pi, ecb, ach and cass are removed, and the private WINEPREFIX's wineserver is stopped.
+
+### The corpus under `CYRIUS_POISON`, a misplaced `#deprecated`, cyrfmt's join hint (the polish lane, wave 2b)
+
+Branch `l6719-polish` (cut from `5732d8515`), 17 commits: unit F3 — the `.tcyr` corpus under `CYRIUS_POISON=1`, where
+the alloc lane's corpus runs (at A-7, its unit A4, and at its lane gate) met nine failing files and left them neither
+fixed nor filed (Q-1 – Q-8) — and unit F4, three
+small fixes the release-docs pass met (Q-9 – Q-11); then one review round, four must-fix, each its own commit (Q-9r,
+Q-9r2, Q-9r3, Q-4r), and two defects met doing them and running the lane's gates (Q-12, Q-13). Nothing filed; no issue
+file exists for any bite (head `cde231db8`, merged `50f43f005`). No decision governs F3, Q-9 or its review fixes; Q-10's
+hint names D1's agent default a3 (the join's +4 step), unchanged. `src/` changes (Q-9, Q-9r2, Q-12, Q-9r3) are frontend
+diagnostics only: every program that compiled compiles byte-identical. The rest is tests (Q-1 – Q-7, Q-4r), the check
+driver (Q-8), cyrfmt's hint (Q-10), the guide and comments (Q-11, Q-9r) and a gate (Q-13).
+
+#### Q-1 — three fl poison tests assert the mode's default and opt out of the trap under `CYRIUS_POISON` (lane polish, commit 6aabfe47a)
+
+- **Fixed (tests only; no decision needed: rows that asserted the plain build's default).** `memory/fl_poison_mode`,
+  `memory/fl_redzone_quarantine` and `crossos/poison_redzone` asserted `fl_poison_active() == 0` ("poison off by
+  default"). Under `CYRIUS_POISON` lib/freelist.cyr's predefine arm turns the fl mode on from the start, by design, so
+  that row read 1 and fl_poison_mode's OFF row then read the fill (165, not 0x42). The other two count detections
+  (`fl_poison_violations() == 1`), but under the flag a detection is fatal (lib/poison.cyr, 6.6.18: exit 86), so their
+  first deliberate overflow exited 86. Under `#ifdef CYRIUS_POISON` each now asserts the flag's default
+  (`fl_poison_active() == 1`, "on from the start"), turns the mode off where OFF rows follow (`fl_poison_disable()`:
+  fl_poison_mode, fl_redzone_quarantine) and opts out of the trap where it counts detections (`poison_trap_set(0)`:
+  fl_redzone_quarantine, poison_redzone — the guide's advice for a counting harness). Every row still runs in both
+  builds.
+- **Measured:** under `CYRIUS_POISON=1` exit 2 (7 / 9), 86 and 86 → 9 / 9, 11 / 11 and 7 / 7, on x86_64 and
+  qemu-aarch64. Plain binaries byte-identical to the base's on x86_64 and aarch64 ELF; poison_redzone's also on PE and
+  both Mach-O.
+- No issue file (met by the alloc lane's corpus run at A-7).
+
+#### Q-2 — alloc_iface reads the redzone past a shrunk block and a fresh block after `arena_reset` under `CYRIUS_POISON` (lane polish, commit 5109da3ea)
+
+- **Fixed (tests only; no decision needed: rows about the plain allocator's layout).** Under the flag the file exited 4
+  (57 / 61), on two rows. "shrink: nothing past new_size is written" counted the 24 bytes past an 8-byte block that are
+  not 0; under poison they are the block's trailing redzone, the fill (0xA5): 24 on each of the three allocators. Under
+  the flag a byte now counts as written when it is neither 0 nor `poison_fill()` (`_rr_written`). "post-reset alloc
+  returned to arena base" asserted pointer identity across `arena_reset`; under poison an arena never re-issues an
+  address after a reset (the guide's "Arenas under poison"), so under the flag the row asserts `ap2 != ap1` ("a fresh
+  block, never the quarantined one").
+- **Measured:** 61 / 61 under `CYRIUS_POISON=1` on x86_64 and qemu-aarch64; plain binaries byte-identical (x86_64,
+  aarch64). Mutant (`_alloc_copy_min` copying old_size): plain 3 FAIL as before; under the flag exit 86 (the trap), and
+  with the trap off 3 FAIL, on this row and the sweep row.
+- No issue file (met by the alloc lane's corpus run at A-7).
+
+#### Q-3 — freelist_thread_safe pops its plain block with the fl mode off under `CYRIUS_POISON` (lane polish, commit 0d6f9fcff)
+
+- **Fixed (tests only; no decision needed: a row about the plain layout).** Under the flag the file exited 1: "the
+  queued block was always issued" read 256 of 256 rounds never handed. Axis 1 arms the class-2 free list with a PLAIN
+  block (user pointer pg + 16) and expects `fl_alloc(64)` to pop it; a poisoned `fl_alloc(64)` classifies 64 +
+  `_FL_POVH` into a larger class and arms what it pops, so the block was never taken. The splice under test (load head /
+  read next / store, under `_fl_lock`) is the same code in both modes, so under the flag axis 1 prints a NOTE, runs
+  with `fl_poison_disable()` and turns the mode back on after; axes 2 and 3 run poisoned.
+- **Measured:** 13 / 13 under `CYRIUS_POISON=1` on x86_64 (3 runs) and qemu-aarch64. Plain binaries byte-identical on
+  x86_64 and aarch64 ELF, PE and both Mach-O.
+- No issue file (met by the alloc lane's corpus run at A-7).
+
+#### Q-4 — hashmap_tombstones' canary rows read the redzone where `alloc()` is armed (lane polish, commit 56d760796)
+
+- **Fixed (tests only; no decision needed: a row about the plain layout).** Under the flag the file exited 8
+  (271 / 279): "the canary sits right after the array (anti-vacuous)" failed at all eight canary sites. An armed
+  `alloc()` (Linux, macOS, Windows) puts the entries array's trailing redzone, then the canary's header and leading
+  redzone, between the two. Where `alloc()` is armed, `_canary_near_row` now checks the redzone in place of the
+  adjacency (cx and agnos, where it is not armed, keep the adjacency row), and a new row after the deletes asserts
+  `poison_sweep() == 0` ("nor into the redzone past it"). As committed the redzone row read only the fill at
+  `tail + 8`, which could not fail on the mutant it named; Q-4r replaced it.
+- **Measured:** 287 / 287 under `CYRIUS_POISON=1` on x86_64 and qemu-aarch64; plain binaries byte-identical (x86_64,
+  aarch64). Mutant (each entries array without its count word): plain fails the canary rows; under the flag exit 86 at
+  the first write, and with the trap off the new sweep row fails at all eight sites.
+- No issue file (met by the alloc lane's corpus run at A-7).
+
+#### Q-5 — poison_arena_unarmed_alloc skips its unarmed-path rows by name where `alloc()` is armed (lane polish, commit e2f24610b)
+
+- **Fixed (tests only; no decision needed: rows about the unarmed layout).** The file tests the poison arenas over an
+  `alloc()` that does NOT arm its blocks: plain builds, and cx / agnos under the flag. Under the flag on Linux, macOS
+  and Windows `alloc()` arms every block, so four rows failed (exit 4, 11 / 15): the anti-vacuous "alloc() does not arm
+  blocks" (got 1), the arena header right after its 0xFF neighbour (it sits past the neighbour's redzone and its own
+  header), and `_poison_hidden == 0` twice (32, then 48: an armed `alloc()` counts the 72-byte header's extra 16 and the
+  arena's block, and hides them by design so `alloc_used()` keeps its plain value). They now go through `_pau_eq`, which
+  prints `SKIP (CYRIUS_POISON on Linux / macOS / Windows: alloc() arms its blocks; an unarmed-path row):` and the row's
+  name where `_poison_alloc_armed()` is 1, as the alloc lane's A-9 (`682d9a720`) does for poison_arena_redzone; the
+  other 11 rows run. The armed path's accounting stays poison_arena_redzone.tcyr's.
+- **Measured:** under `CYRIUS_POISON=1` 11 / 11 and 4 named SKIPs, on x86_64 and qemu-aarch64. Plain: the binary
+  changes shape (the helper), its output is identical (15 / 15).
+- No issue file (met by the alloc lane's corpus run at A-7).
+
+#### Q-6 — the two TLS wipe tests scan the blocks an arena handed out under `CYRIUS_POISON`, not its unused chunk (lane polish, commit 722127a8b)
+
+- **Fixed (tests only; no decision needed: the scan read the plain layout, and its rows were vacuous under the
+  flag).** `crypto/tls_native_close_wipe` (exit 2, 35 / 37) and `crypto/tls_native_ed25519_sign_wipe` (exit 2, 7 / 9)
+  look for session secrets / the Ed25519 seed in the connection's arena by scanning its chunk, `[base, pos)`. Under the
+  flag every arena request is its own redzoned block on the arena's owner list (lib/poison.cyr) and the chunk is
+  allocated but never written: the controls ("before the close, the scan finds each secret the ctxs keep (16)", "after
+  load_creds: one copy") read 0, and every "no copy is left" row passed VACUOUSLY. Under the flag the scan now walks
+  the owner list (head at a+56, next block at blk+16, the request in the low 48 bits of the meta word at blk+8, the
+  user bytes at blk + `_POISON_HDR` + `_POISON_RZ`): `_sc_scan_arena` on a new per-pattern `_sc_count` (close_wipe),
+  `_arena_seed_count` (ed25519_sign_wipe). Without the flag both still scan the chunk.
+- **Measured:** the controls find 16 secrets / one seed under the flag, so the "no copy" rows are real there: 37 / 37
+  and 9 / 9 under `CYRIUS_POISON=1` on x86_64 and qemu-aarch64. Mutant (a planted secret copy in the arena, written
+  into each test): the after-close row reads 1 and the after-three-signatures row 2, in both builds. Plain: the binaries
+  change shape (the scan goes through a helper), their output is identical (37 / 37, 9 / 9).
+- No issue file (met by the alloc lane's corpus run at A-7).
+
+#### Q-7 — crossos/poison_redzone.tcyr's header (lane polish, commit 102a776ad)
+
+- **Comments only.** Q-1's header edit left a 129-column line (cyrlint: 1 warning, 0 before it), and the rationale
+  beside it said the cross-OS leg runs crossos/ "and nothing else", so a test in memory/ "would never once run" on the
+  hosts. Since 6.7.14 the leg runs the whole corpus on all four (cross-os-selfhost.sh's `CO_FULL_HOSTS`) and crossos/
+  is the `CYRIUS_CROSS_OS_FULL=0` subset; the header now says so, as history. cyrlint 0 warnings; the x86_64 and aarch64
+  plain binaries byte-identical to the base's.
+- No issue file.
+
+#### Q-8 — `CYRIUS_POISON=1 sh scripts/check.sh` compiles the `.tcyr` corpus in the poison mode (lane polish, commit e352c4398)
+
+- **Fixed (the repo's own check driver; not a security issue; no decision needed: the documented behaviour, made
+  real).** check.sh keeps an inherited `CYRIUS_POISON` for its suite on purpose (6.7.8: "`CYRIUS_POISON=1 sh
+  scripts/check.sh` compiles every test in the poison mode"; release-gate.sh: "a poison run of the suite is
+  `CYRIUS_POISON=1 sh scripts/check.sh`"), and selfbuild_poison_scrubbed.sh's header said the variable "still reaches
+  the tests". It did not: the check driver's `.tcyr` phase (`_tcyr_compile_and_run`, programs/checks/selfhost.cyr)
+  compiled each test through `_self_host_pipe`, which execs the compiler with an EMPTY environment — right for the
+  self-host rows, wrong here — so the poison run compiled all 735 tests in the default mode and read green. The gate's
+  P3 checked only that check.sh unsets nothing at top level, so it shared the defect and read green too.
+  `_self_host_pipe` is now `_self_host_pipe_envp(.., 0)` (an empty environment; its 59 callers unchanged); the `.tcyr`
+  phase, and the dead `_tcyr_relay_gate` (the same compile), pass `_tcyr_cc_envp()` (programs/checks/main.cyr's
+  `_TCYR_CC_ENVP`): an empty environment plus `CYRIUS_POISON=<the caller's value>` when one is set, passed as set so the
+  compiler's own refusal of anything but 0 / 1 / empty reaches it. Without the variable nothing changes. check.sh's
+  comment gains a one-line pointer.
+- **Row:** tests/gates/toolchain/selfbuild_poison_scrubbed.sh P3d — a driver built from the tree runs a staged root
+  holding ONE probe that asserts `#ifdef CYRIUS_POISON`: `=1` PASS, unset and `=0` `FAIL (1 failed)`, `=no`
+  `FAIL (compile)`. Mutation MP10 (the phase back on `_self_host_pipe`) is RED on `=1` and `=no` (the ledger is in the
+  gate's header).
+- **Measured:** with Q-1 – Q-6, the driver's `.tcyr` phase (built from the tree, `drv tcyr` at the root) reads
+  `PASS: test suite (735 files)` with 735 PASS rows both plain and under `CYRIUS_POISON=1` — the latter now really in
+  the poison mode. Gates green: selfbuild_poison_scrubbed (with P3d), check_tcyr_home_has_helper,
+  gates_never_write_tree, tcyr_epilogue_shape.
+- No issue file (met running the corpus under poison).
+
+#### Q-9 — a misplaced `#deprecated` is named first: after a `: stack` pair call, and in a struct / tuple literal (lane polish, commit 7b08e4bde)
+
+- **Fixed (diagnostics only; no decision needed: each shape is refused before and after).** The strcat lane's S-11r
+  (`300d20a2d`) gave `#deprecated` its own token (174; it had shared `?`'s 124), so `var s = g(n) #deprecated + 3;`
+  (`g` returning `Ok(n)`), which 6.7.18 built as `g(n)? + 3`, is refused. Its first error, though, was "a `: stack`
+  enum returns two values — bind both" at the declaration: the lossy-pair refusals (`_refuse_single_pair_bind`,
+  `_refuse_lossy_pair`, src/frontend/parse/pair_check.cyr) ask `_call_is_propagated` whether a `?` follows the value's
+  call, and fired before the parse met the stray attribute. The token after the call now goes through `_q_slot_tok`
+  (124 `?` or 174 `#deprecated` spares the call), so the parse names the attribute at its own token:
+  `expected ';', got #deprecated` (a var, an assignment, a field / element / `*p` store, `+=`, `#deprecated("m")`, the
+  declaration zone; `expected ')'` in an argument or a wrap). A struct / tuple literal's separator (`_slit_sep`,
+  src/frontend/parse/decl/struct_lit.cyr) called any attribute word "expected ',' between struct literal elements"; an
+  attribute opens no element, so it is `unexpected #deprecated` / `unexpected #assert`. Unchanged (the lexer's 6.6.6
+  word-boundary rule): `#deprecated;`, `#deprecated,` and `#deprecated)`, with no space, are comments, so
+  `var s = g(n) #deprecated;` reports "bind both", correctly. Guide: the `#deprecated` paragraph and the struct-literal
+  comma paragraph (`Point { 10 #deprecated 20 }` is `unexpected #deprecated`).
+- **Rows:** tests/gates/diagnostics/tokname_every_emitted_token.sh axis 3 D6 – D22 (59 rows, floor 59; each compares
+  ALL error lines exactly): D6 the shape verbatim, D7 `s = ..`, D8 a field, D9 an element, D10 `*p`, D11 `+=`, D12 an
+  argument (`store64(&buf, g(n) #deprecated + 3)`), D13 a wrap, D14 `#deprecated("m")`, D15 the declaration zone; D16 a
+  struct literal element after a pair call, D17 positional and named literals, D18 a tuple literal, D19 `#assert` in a
+  zone literal; D20 – D22 (named before, kept as rows) after a plain call, before a binary operator, inside a call's
+  arguments.
+- **Measured:** on the parent D6 – D19 RED (D6 – D16 "bind both" first, D17 – D19 "expected ',' between struct / tuple
+  literal elements"); after, D6 `7:18: expected ';', got #deprecated`, D16 `unexpected #deprecated`, D19
+  `unexpected #assert`. Mutants: `_q_slot_tok` without its 174 arm → D6 – D16 RED; `_slit_sep` without the attribute
+  line → D16 – D19 RED. The same first errors from the aarch64, cx and PE cross compilers and `--syntax-only`.
+  Differential: the 735 `.tcyr` compile byte-identical with the parent's compiler and this one (x86_64); the fixpoint
+  is unchanged; seed-derive OK. Green: the 27 gates naming `#deprecated`, "bind both" or the struct-literal message
+  (struct_literal_type_refused 120 / 120, in_sync_refusal_next_statement 490 / 490, missing_semicolon_recovers 292 / 292
+  on x86, PE, aarch64 and cx, dx_multi_error, stack_enum_lossy_context, tuple_checked, directive_fork_parity,
+  lexer_attribute_word_boundary, string_literal_plus_join, …).
+- **On 6.7.18** (measured at the docs pass, the installed 6.7.18 `cycc` on the rows): D6 – D13 and D16 built (`?`
+  read; D6 – D9, D11 and D13 ran to 7, D16 to 5), D20 – D22 built and faulted (SIGSEGV); D14, D15 and D17 – D19 were
+  refused.
+  The shapes that built are S-11r's newly refused class (see its entry); this bite changes which error comes first.
+- No issue file (met by the release-docs pass).
+
+#### Q-10 — `cyrfmt --check`'s hint on a depth-0 join continuation names the join's +4 step (lane polish, commit f970796ea)
+
+- **Fixed (the hint only; a3, the agent default inside the user's D1 of 2026-12-11, unchanged).** A line continuing
+  string literals joined by `+` at paren depth 0 is canonical one step (+4) past its statement (a3), but
+  `cyrfmt --check` reporting that line still quoted "canonical continuation indent is 2 spaces per open paren (4 also
+  accepted)" — the paren rule, which does not apply there. `format_file` now counts lines and, when `_cf_hint_ln` names
+  the line, sets `_cf_hint_join` if that line takes the join step (`jstep == 4`, `_cf_join_cont`; a comment line between
+  pieces and a leading `+ "` included). On a failing `--check` the report re-runs the canonical format with the reported
+  line marked, and prints "the line continues string literals joined by `+`: canonical is one step (+4) past its
+  statement" for a join line, the paren hint for every other line. Verdicts and output unchanged; `_fmt_overflow`
+  untouched (the tidy lane's). Guide: the fmt note.
+- **Rows:** tests/gates/toolchain/cyrfmt_string_continuation.sh 8k0, 8k2, 8k8, 8kc, 8kd, 8kf (the join hint at 0 /
+  +2 / +8, a comment line, a leading `+`, a fn body); 8l4, 8lp (a join inside parens and a plain misindented line keep
+  the paren hint). Mutants: the paren hint always → 8k* RED; the join hint always → 8l4, 8lp RED; the join hint for any
+  join line, not the reported one → 8lp RED.
+- **Measured:** `var s = "a" +<LF>"b";` → `…:2: not canonically formatted` with the paren hint before, the join hint
+  after. Green: fmt_continuation_contract (run with a throwaway `CYRIUS_HOME/bin` holding the tree's cyrius / cycc /
+  cyrfmt; install.sh not run), tracked_sources_canonically_formatted (463 swept), gates_never_write_tree; cyrfmt.cyr
+  fmt-clean, 0 lint warnings (the hint is split over `print` + `println` to stay under 120 columns).
+- No issue file (met by the release-docs pass).
+
+#### Q-11 — the guide states `simd_has_avx2` / `simd_has_fma`'s exact rule (lane polish, commit 242ca90f7)
+
+- **Fixed (docs and comments only; the code is the simd lane's V-4, `764bbc1a8`, unchanged; no decision).** The guide's
+  "Runtime capability gating" paragraph (written with V-4) said that under `noxsave`, a masked XSAVE "or a capped
+  CPUID leaf both answer 0". That is false for `simd_has_fma()` when the maximum basic leaf is 1 – 6: FMA3 is a leaf-1
+  bit. The paragraph now gives the rule: `simd_has_avx2()` answers 0 when the maximum basic leaf (`CPUID.0:EAX`) is
+  below 7 or the OS has not enabled the ymm state (`noxsave`, a hypervisor that masks XSAVE); `simd_has_fma()` answers
+  0 when the maximum basic leaf is 0 or the OS ymm state is off; each is also 0 where the CPU lacks its bit, and both
+  are 0 off x86. Its history says which probe a capped leaf fooled through 6.7.18: `simd_has_avx2()`, which read the
+  highest basic leaf's bit 5. The same overstatement in lib/simd.cyr's comment, the gate's header and
+  crossos/simd_has_avx2_consistent.tcyr's header is corrected. docs/stdlib-reference.md does not state the rule.
+- **Rows:** tests/gates/platform/simd_avx2_os_check.sh models `Haswell,level=1` and `Haswell,level=6` (R and T exit 0,
+  A 0 / 1) — the guide's 1 – 6 bounds; 27 rows green. Mutant: `simd_has_fma()` also 0 below leaf 7 (the old claim as
+  code) → T and A RED under level=1, level=4,-avx2 and level=6.
+- **Measured** (qemu-x86_64, avx2 / fma): `Haswell,level=0` 0 / 0 · level=1, 2, 4, 6 0 / 1 · level=7 1 / 1 · `Haswell`
+  1 / 1 · `max,-xsave` 0 / 0 · `Haswell,-xsave` 0 / 0 · `max,level=0` 0 / 0 · `max,level=4` 0 / 1 · `Nehalem` 0 / 0;
+  native 1 / 1. The 38 `.tcyr` that include lib/simd.cyr build byte-identical before and after on x86_64
+  (simd_has_avx2_consistent also on the aarch64 cross, and it runs 0 under qemu-aarch64).
+- No issue file (met by the release-docs pass).
+
+#### Q-9r — the guide's struct-literal comma and `#deprecated` paragraphs reflowed (lane polish, review fix, commit 07fe5d213)
+
+- **Docs layout (the review's must-fix 3).** Q-9's guide lines ran 104 – 134 columns inside paragraphs wrapped at
+  ~100 (the struct-literal comma paragraph) and ~76 (the `#deprecated` one). Both paragraphs reflowed whole, the text
+  unchanged (the whitespace-normalised diff is empty; no break inside a code span). guide_examples_compile,
+  manifest_key_inventory and the four frontend gates that read the guide green.
+- No issue file.
+
+#### Q-9r2 — a `#deprecated` after a destructure's or a tuple capture's call is named first (lane polish, review fix, commit 58f54b8f1)
+
+- **Fixed (the review's must-fix 1; diagnostics only; no decision needed).** Q-9 left the destructure twin of
+  `_call_is_propagated` standing: the whole-call lookaheads read a `#deprecated` after the call as more value and
+  refused before the parse met it. `var a, b = g(n) #deprecated + 3;` was "multi-value destructure needs a call on the
+  right-hand side" (also `a, b = ..`, both top-level zones, a classic-for step, `#deprecated("m")`, a method, an
+  explicit generic, `callptr`, and every wrap: `(g(n) #deprecated + 3)`, `((g(n)) #deprecated + 3)`,
+  `(g(n)) #deprecated + 3`); a tuple capture's was "cannot initialize tuple 't' with a value that is not a tuple" /
+  "cannot assign a value that is not a tuple" (a declaration, the zone, `t = ..`, a wrap); and
+  `return mk3(n) #deprecated + 3;` from a 24 B struct fn was "struct-return fn: return must be a bare local
+  identifier". The attribute opens no value, so it stands where the terminator or the wrap's `)` belongs: `_dt_rhs_end`
+  takes 174 (the destructure, and `_call_ends_at`'s struct receives / returns; src/frontend/parse/decl/receive.cyr,
+  struct_copy.cyr), `_dt_wrap_k` steps a wrap whose call or inner `)` a `#deprecated` follows (`_dt_wrap_attr`), and
+  the capture's new `_tup_cap_end` (decl/tuple_lit.cyr; in `_tup_cap_in` and pass 1's `_tup_gci_call`) takes it. Each
+  names it: `expected ';', got #deprecated`, `expected ')'` inside a wrap. An error the call earns on its own (more
+  names than its callee returns: `var a, b, c = g(n) #deprecated + 3;`) still comes first, as for a missing `;`
+  (6.7.17's `_dt_rhs_end`). Guide: the `#deprecated` paragraph names the destructure and capture shapes and that
+  exception (its "so is one inside an expression, at its own token" was false for the destructure; it holds now).
+- **Rows:** tokname_every_emitted_token.sh axis 3 D23 – D33 (70 rows, floor 70): D23 `var a, b = g(n) #deprecated + 3;`,
+  D24 `a, b = ..`, D25 the declaration zone, D26 after the first statement, D27 `(g(n) #deprecated + 3)`, D28
+  `((g(n)) #deprecated + 3)` and `(g(n)) #deprecated + 3`, D29 `#deprecated("m")`, D30 a classic-for step, D31 a method,
+  an explicit generic and `callptr`, D32 a tuple capture (a declaration, the zone, `t = ..`, a wrap), D33
+  `return mk3(n) #deprecated + 3;` from a 24 B struct fn.
+- **Measured:** on the parent D23 – D33 RED ("multi-value destructure needs a call on the right-hand side" / "cannot
+  initialize tuple 't' with a value that is not a tuple" / "struct-return fn: return must be a bare local
+  identifier"); after, `expected ';', got #deprecated` (`expected ')'` inside a wrap). Mutants: `_dt_rhs_end`'s 174 arm
+  removed → D23 – D27, D29 – D31, D33 RED; `_dt_wrap_attr` answering 0 → D27, D28, D32 RED; `_tup_cap_end`'s 174 arm
+  removed → D32 RED. The same first errors from the aarch64, cx and PE cross compilers and `--syntax-only`.
+  Differential: the 735 `.tcyr`, programs/, the CLI, the cross drivers, benches and fuzz (860 sources) compile
+  byte-identical with the parent's compiler and this one. Seed-derive OK. On 6.7.18 (measured at the docs pass) all
+  eleven shapes were refused, with the same lookahead errors.
+- No issue file (the review's finding).
+
+#### Q-12 — a tuple capture's or a wrapped call's missing `;` is the `;`'s error alone (lane polish, commit 234286206)
+
+- **Fixed (met fixing Q-9r2, in the same fns; diagnostics only; no decision needed).** 6.7.17 made a destructure's
+  call missing its `;` (`a, b = two(3) }`) the `;`'s error alone (`_dt_rhs_end`), but its twins kept the shape refusal
+  in the `;`'s place. A tuple capture — `var t: (i64, i64) = two(3)` before a `return`, `t = two(3) }`, the zone's
+  before a `var` — said "cannot initialize / assign a value that is not a tuple" and then "expected ';'". A wrapped
+  call — `var a, b = (two(3))`, `x, y = (two(3)) }` — said "multi-value destructure needs a call on the right-hand
+  side" and never named the `;`; a capture's `(two(3))` gave the tuple refusal first. `_tup_cap_end` (the capture and
+  pass 1's `_tup_gci_call`) and `_dt_wrap_k` now read the statement's end as `_dt_rhs_end` does: `expected ';', got
+  return` / `got '}'` / `got var`, and what follows is parsed.
+- **Rows:** tests/gates/diagnostics/missing_semicolon_recovers.sh M4 – M9 (79 rows; floor 316 row-legs on x86, PE,
+  aarch64 and cx). Mutants (scratch trees): `_tup_cap_end` taking `term` / `#deprecated` alone → M4 – M6 RED;
+  `_dt_wrap_k` without its `_dt_rhs_end` arm → M7 – M9 RED, each on every leg. Differential: the 860 sources
+  byte-identical. On 6.7.18 (measured at the docs pass) M4 – M6 and M8 gave the tuple refusal before the `;`, and M7
+  and M9 "needs a call" with no `;` error, as on the parent.
+- No issue file (met fixing the review's must-fix 1).
+
+#### Q-9r3 — `_slit_sep`'s and `_q_slot_tok`'s comments say what the compiler reports (lane polish, review fix, commit e75e3f46a)
+
+- **Comments only (the review's must-fix 4).** `_slit_sep`'s comment said an attribute between struct-literal elements
+  is reported "'unexpected #deprecated', at it, as in any other expression"; other expressions report
+  `expected ';' / ')', got #deprecated` (rows D6 and D16). It now says the attribute is named at its own token rather
+  than called a missing comma. `_q_slot_tok`'s tail, a broken sentence, is reworded. `build/cycc` byte-identical before
+  and after.
+- No issue file.
+
+#### Q-4r — hashmap_tombstones' poison anti-vacuous row pins the array's block, not the fill (lane polish, review fix, commit d75a5b94a)
+
+- **Fixed (the review's must-fix 2; tests only).** Q-4's row under the flag, "the array's trailing redzone starts right
+  after its count word (anti-vacuous)", read `load8(tail + 8) == poison_fill()`. The redzone is 32 bytes, so
+  `tail + 8` holds the fill whether the block's request ends at the count word's end or at `tail`: the row could not
+  fail on the mutant it named. `_canary_near_row` (under the flag, where `alloc()` is armed) now reads the armed block's
+  request from its header (blk+8, bits 0..47) and asserts it ends exactly at `tail + 8` ("the array's block ends right
+  after its count word (anti-vacuous)"), then the fill there ("its trailing redzone starts there"). Q-4's text, as it
+  stands at the release: the canary rows assert, from the armed block's header, that the array's request ends right
+  after its count word, and that the redzone past it stays intact (`poison_sweep() == 0`).
+- **Measured** (`CYRIUS_POISON=1`, trap off, lib/hashmap.cyr's five entries-array requests without their `+ 8` — the
+  three constructors and the two grow / rebuild sites `_map_grow_a` / `_map_u64_grow_a`, through which the grow and
+  no-EMPTY canary sites allocate): Q-4's row passed at all 8 canary sites (9 failures, all sweep rows — the sweep count
+  is cumulative, so it fails at every later site once any block is smashed); the new row is RED at all 8. With only the
+  three constructors mutated it is RED at the 3 constructor sites. Plain binaries byte-identical (x86_64, aarch64, PE);
+  279 / 279 plain and 295 / 295 under `CYRIUS_POISON=1` on x86_64 and qemu-aarch64.
+- No issue file (the review's finding).
+
+#### Q-13 — fmt_continuation_contract reaches its verdict under `bash -eo pipefail` (lane polish, commit cde231db8)
+
+- **Fixed (a gate; pre-existing at the lane base; met running the lane's gates).** Axis 5's `sec=$(audit_fmt …)` piped
+  `cyrius audit` into awk. audit exits 1 when any of its stages fails — by design on the gate's scratch projects — and
+  under `bash -eo pipefail` (GitHub's `run:` shell) that status became the assignment's, so the gate stopped at its
+  first shape with rc 1 and no verdict line (its last line "ok axis 4: cyrfmt tracks paren depth"). The same at the
+  lane base `5732d8515`, run in a scratch copy. audit's rc is not the axis's verdict, so the pipeline read
+  `{ ( … audit ) || true; } | awk`. This belongs with the release's other gates that now reach a verdict under
+  pipefail.
+- **Row:** listed in gates_verdict_under_pipefail.sh's GATES (axis 2 runs it under `bash -eo pipefail` and wants a PASS
+  verdict; at the old text it reads STOPPED); its header names the stop. PASS under sh and `bash -eo pipefail`.
+- **At the release head the fix is tidy T-8's (`96d6bff87`), credited there:** the tidy lane fixed the same stop
+  (audit captured to a file that awk reads, the `printf | grep -q` reads made file greps, the gate in NOPIPE), and
+  the polish merge `50f43f005` kept T-8's text. This commit's pipe form is not in the head; the census lists the gate
+  once.
+- No issue file (met running the lane's gates).
+
+#### polish lane — the lane gate
+
+- **Fixpoint (head `cde231db8`):** `build/cycc` is the fixpoint of the lane's src (c1 == c2 == c3;
+  `cat src/main.cyr | build/cycc` == `build/cycc`). Not committed: the integration rebuilds it.
+- **Seed-derive:** `sh scripts/seed-derive-cycc.sh` OK (all six steps) after Q-9, after Q-9r2 and again after the last
+  src commit, Q-9r3 — "build/cycc is machine-derivable from the 29024-byte seed". F3 (Q-1 – Q-8) touches no `src/`,
+  `bootstrap/` or `lib/`; Q-11 touches lib/simd.cyr's comment only.
+- **check.sh:** NOT run in the lane (the wave's rule: the integration runs the one full suite), so there is no check.sh
+  summary line from this lane. In its place, 55 gates — every gate the lane edited, or whose text names a fn or message
+  the lane changed. 52 ran in a pool of 4 under sh AND `bash -eo pipefail`, with a hand-staged throwaway `CYRIUS_HOME`
+  (the tree's tools; install.sh not run; `~/.cyrius` untouched) and `/usr/lib/llvm22/bin` on PATH (clang is installed
+  there; without it header_spellings_and_size exits 77 naming its clang legs): 51 green on both shells, and
+  fmt_continuation_contract red under bash only — fixed (Q-13), then green on both. The three `# check: serial` gates
+  ran alone: simd_valueform_no_avx_transition and string_intern_scale_linear green; gates_verdict_under_pipefail RED on
+  three listed gates, each pre-existing at `5732d8515` (proved in a scratch copy of the base with its own fixpoint
+  compiler) and already fixed on `l6719-integ` by other lanes — mutex_single_owner and freelist_agnos_mmap ended "OK:",
+  not "PASS:" (net N-14r's verdict lines, lost in a wave-1 merge, restored by dp8 X-8 `2aaa7fe7e` and tidy T-8
+  `96d6bff87`), and cli_path_reporting_leftovers R5 hard-coded six synced files where lib/alloc_scope.cyr makes seven
+  (tidy T-7 / T-7r, `766952ca9` / `17a600f78`). Not re-fixed in the lane (it would conflict with the integration).
+- **Per-file exit-code loop:** the 10 `.tcyr` the lane changed, plain and under `CYRIUS_POISON=1`: exit 0 on every file
+  and mode on x86_64 and qemu-aarch64. On cx, hashmap_tombstones, alloc_iface, poison_arena_unarmed_alloc and
+  simd_has_avx2_consistent exit 0; the four fl files (freelist_thread_safe, poison_redzone, fl_poison_mode,
+  fl_redzone_quarantine) fault plain and under the flag ("guest address out of range: 0": `fl_alloc` returns 0 on cx,
+  as lib/freelist.cyr documents), and the two TLS wipe tests are refused by name ("lib/tls_native.cyr is outside the cx
+  target's scope") — identically at the base.
+- **The whole corpus (x86_64, the lane's own runner:** each file `cat | cycc` from the root, a throwaway HOME, a 120 s
+  deadline): 735 / 735 exit 0 under `CYRIUS_POISON=1` (726 / 735 at the base — the nine files of Q-1 – Q-6) and
+  735 / 735 plain, unchanged; every output ends `N passed, 0 failed`. The check driver's own `.tcyr` phase (Q-8):
+  `PASS: test suite (735 files)` both ways. No gate runs the corpus under poison (fuzz_corpus_plain_and_poison.sh is
+  the fuzz corpus); the route is `CYRIUS_POISON=1 sh scripts/check.sh`, which Q-8 makes real. Re-run at the docs pass
+  on the integration head `78eb34daa` (742 `.tcyr`, each compiled by that head's own cycc(src), the same runner):
+  742 / 742 exit 0 under `CYRIUS_POISON=1` on x86_64, every output ending `N passed, 0 failed`. Re-run at the
+  reconcile pass on the release head `639deaace` (744 `.tcyr`, its tracked `build/cycc` — the fixpoint, checked —
+  the same runner from a `git archive` copy): 744 / 744 exit 0 under `CYRIUS_POISON=1`, every output ending
+  `N passed, 0 failed`.
+- **Corpus differentials:** Q-9 the 735 `.tcyr` byte-identical (the parent's compiler against this one, x86_64); Q-9r2
+  and Q-12 the 860 sources byte-identical; Q-9r3 `build/cycc` byte-identical. Of the nine poison files, six build plain
+  byte-identical to the base on x86_64 and aarch64 ELF (the two crossos files also on PE and both Mach-O);
+  poison_arena_unarmed_alloc and the two TLS wipe tests change shape (a helper), their plain output identical on x86_64
+  and qemu-aarch64. Lint: cyrfmt `--check` clean and cyrlint warning counts unchanged against the base on every file F3
+  touched (poison_redzone's 1, from Q-1, back to 0 at Q-7); cyrfmt.cyr fmt-clean with 0 warnings after Q-10.
+- **Hardware:** not run in the lane — the runtime-visible change is test rows (hashmap_tombstones' poison row among
+  them); the release gate's cross-OS leg runs the whole corpus on ecb, ach, cass and pi.
+
+### A missing `Vec` key, `argv` past the last argument (a9, a10) (the agree lane, wave 2c)
+
+Branch `l6719-agree` (cut from the integration head `5710513b1`, waves 1 and 2 merged), 7 commits in two units — G1 a
+missing `Vec` key (a9) and the refused allocations it met, G2 `argv` past the last argument (a10) — then one review
+round with three must-fix (G-1r, G-1r2, G-2r) and two file-as-issue, and one fix met running the lane gate (G-4) (head
+`44948eb83`, merged `f180f5c07`). Decisions: a9 and a10, agent defaults taken at integration (wave 2c, 2026-12-11),
+listed in the release head for the user's review; the refused-allocation returns are the reader's failure value, 0, as
+derive2 made a refused struct allocation (the lane's commits call it "6.7.19's a6 rule"; a6's text names no refusal —
+derive2's fix of the 2026-11-07 filing's item 1 needed no decision, and neither does this). The `src/` changes are the
+derive's emitted strings (src/frontend/lex/pp/serialize.cyr, derive.cyr) and the derived-declaration walker
+(src/frontend/parse/fn/def.cyr `_dl_dname`): seed-derive OK after each `src/` commit, no heap-layout change, the
+fixpoint 2,962,104 → 2,962,496 B over the lane (+392). The rest is lib/args.cyr, lib/args_win.cyr, the guide,
+docs/stdlib-reference.md, one open issue's Progress line, tests and gates. No issue file closes: a9 was met by derive2's
+fix step, a10 answers the tidy lane's staged note (resolved, not filed), and the 2026-11-07 refused-allocation filing
+stays open (items 2 and 3). The review's two file-as-issue were taken at integration and neither is filed: a nested
+struct field whose object is absent is closed as documented (G-1r2's guide rule — the decoders agree, so a6 / a9 do not
+reach it), and the x86 jump-target counts that derive2's `Str` arms and `Vec<struct>` element loop lowered below
+6.7.18's are wave 2d's jumpcap lane (its own section).
+
+#### G-1 — a missing `Vec` key is an empty vec in both decoders (lane agree, commit dd5e12b49)
+
+- **`#derive`: a `Vec` field whose key the document lacks is an empty vec in both decoders** (6.7.19's a9).
+  `T_from_json_str` stored a `Vec` field only in the arm of a key it read, so a key the document lacked kept the
+  memset's 0: `{}` decoded into `struct V { xs: Vec<i64>; }` left `xs` 0, and `vec_len(p.xs)` faulted, where
+  `T_from_json(bayan_json_parse(..))` gave an empty vec. After its scan loop the scanner now gives every `Vec` handle
+  still 0 an empty vec (a 0 handle there is a key never read: every `Vec` arm stores a vec) — every element kind
+  (`Vec<i8>` .. `Vec<i64>`, `Vec<f64>`, `Vec<#derive struct>`), at the top, inside a nested object the document holds
+  and inside `Vec<struct>` elements (which both decoders decode through the element's scanner, so there both gave 0).
+  Both still write it back `[]`. Every empty-vec store — a missing key's and a non-array value's, in both decoders —
+  goes through one emitter (`PP_DVEC_EMPTY`) whose refused `vec_new()` returns 0, the reader's failure return, where the
+  0 was stored (G-1r replaces the emitter and moves the return to the decoder's end). Programs without a `Vec` field
+  compile byte-identical. The guide's § Derive Serialize states the agreed behaviour (G-1r2 names its scope). Unchanged,
+  and closed as documented at integration: a nested struct field whose key is missing or whose value is not an object is
+  left 0 whole in both decoders, its `Vec` fields 0 handles. Rows: tests/tcyr/crossos/derive_decoders_agree.tcyr 662 →
+  724 — the reported shape verbatim (`V`, `{}`: a non-0 handle, `vec_len` 0 in both, written back `{"xs":[]}`); `Vk`
+  holding every `Vec` kind (`Vec<i8>`, `Vec<i16>`, `Vec<i32>`, `Vec<i64>`, `Vec<f64>`, `Vec<pt>`) through five documents
+  (`{}`, `{"n":5}`, an unknown key holding `Vec` key names, two partial ones), each missing field an empty vec, each
+  present one its element, the exact write-back in both; nested (`Vo { vk: Vk; a; b; }`, `{"a":1,"vk":{},"b":2}` and a
+  partial inner object); `Vec<struct>` elements lacking the keys and the `Vec<struct>` key itself missing
+  (`Vl { es: Vec<Vk>; m; }`); the `All` differential's missing-key rows now require an empty vec (they accepted "0 or
+  empty"); refusal sweeps (`V`, `Vk`, `Vo` through the scanner, `V` and `Vk` through the pairs form: a decode returns 0
+  or every `Vec` field is a vec, and the scanner asks for the struct plus each missing key's vec — 3 / 13 / 14
+  allocations). Mutations: the fix reverted (the integration head's compiler) → 27 RED on every leg; the empty-vec
+  emitter's refusal check dropped → 5 RED (the refused rows, both decoders). Measured: the repro on x86_64
+  `scanner xs: 0`, then `vec_len` exit 139 (pairs: a vec, length 0) → both a vec, length 0, written back `{"xs":[]}`;
+  the row file at this commit, the integration head's compilers → this commit's: 680 passed / 27 failed (17 rows never
+  reached: they return early after a failed shape check) → 724 / 0 on x86_64, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1,
+  qemu-aarch64, PE (wine, a private prefix) and cx (cxvm); pi, ecb and ach print the same 27 FAIL lines on the
+  integration head's binaries, then fault at G-2's rows, and run 729 / 0 after G-2.
+- No issue file of its own: met by derive2's fix step beside a6 (pre-existing on 6.7.18), taken at integration as
+  agent default a9.
+
+#### G-2 — a refused allocation of a `Vec` field's vec, or of its growth, returns 0 in both decoders (lane agree, commit 9141b6cda)
+
+- **`#derive`: both decoders return 0 when a `Vec` field's vec, or its growth, is refused** (met fixing G-1). The
+  integer / `f64` array decode both decoders share (`_cy_vecdec_int` / `_cy_vecdec_f64`) and the `Vec<#derive struct>`
+  element loop (both decoders) pushed into a refused `vec_new()`'s 0 — a fault: exit 139 on x86_64, an access
+  violation on PE, `cxvm: guest address out of range: 0` on cx — and grew through `vec_push`, which exits the process
+  when the growth is refused (`vec: alloc failed`, exit 1). Each now checks its vec and pushes through
+  `vec_push_a(default_alloc(), ..)` (`vec_push`'s own call, its abort replaced by the failure return): a refusal
+  returns 0, and every caller returns it (`PP_DVEC_DEC` at both decoders' call sites, the element loop itself) — the
+  reader's failure return, as derive2 made a refused struct allocation. With G-1, every `Vec` arm and the scanner's
+  missing-key fill store a vec or return 0 (G-1r keeps the result and moves the return to the decoder's end). The
+  guide: "Both return 0 when the struct's own allocation, a nested struct field's, or a `Vec` field's vec or its
+  growth is refused". Rows: derive_decoders_agree.tcyr 724 → 729, at its end (on the integration head's compilers the
+  first of them faults, after every earlier row has reported): `Wv { xs: Vec<i64>; fs: Vec<f64>; ps: Vec<pt>; }` over a
+  document of 17 integers (the 17th grows the vec), 2 `f64`s and 2 elements — refusing every allocation from the k-th
+  on, through each decoder, every decode returns 0; each allocation refused alone (an allocator in the file that
+  refuses only its k-th request, so a refused `vec_new` is followed by served elements): the scanner returns 0 or the
+  whole document, the pairs form never leaves a 0 `Vec` field. (G-1r gives every field 17 elements.) Mutations (a
+  scratch tree, the compiler rebuilt with the one change): the helper's vec check dropped → 139; its push back to
+  `vec_push` → exit 1; the element loop's vec check dropped → 139; its push check dropped → 139; the call sites'
+  check of the helper's 0 dropped → 2 RED. Measured (a probe, x86_64, the same `Wv`; k the refused-from allocation):
+  on G-1's compiler the scanner exits 139 at k = 1, 2, 4, 5 and exits 1 (`vec: alloc failed`) at k = 3, the pairs
+  form exits 139 at k = 2, 3, 6, 7 and 1 at k = 4; now every k returns 0, exit 0. The row file on the integration
+  head's compilers: 139 on x86_64, IR=1, IR=3, DCE and qemu-aarch64, a page fault reading 0x8 under wine,
+  `cxvm: guest address out of range: 0` on cx, 139 on pi, ecb and ach, 0xC0000005 (-1073741819) on cass (the PE's
+  buffered output lost with it); now 729 / 0 on every one of them — pi an aarch64 ELF cross-built from this tree, ecb
+  Mach-O arm64 (`CYRIUS_MACHO_ARM=1`, ad-hoc signed), ach Mach-O x86_64 (`CYRIUS_MACHO=1`), cass a PE under
+  `C:\cyrius-tests` (rc read with `cmd /v !errorlevel!`).
+- Progress on
+  [docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md):
+  item 1 now covers a `Vec` field's own allocations (G-2r writes it into the file); item 2 (a refused key or `Str`
+  copy still decodes its field as absent) and item 3 (the writer can only exit) stay open, and so does the file.
+
+#### G-3 — `argv(n)` is 0 for every n not below `argc()` on Linux and Windows too (lane agree, commit c268e6669)
+
+- **`argv(n)` is 0 for every n not below `argc()` on every target** (6.7.19's a10). lib/args.cyr's Linux arm and
+  lib/args_win.cyr took argument n to start after the nth NUL of the joined blob, so the NUL ending the LAST argument
+  started "argument `argc()`": `argv(argc())` answered a pointer one past the blob (an empty string) — only
+  `argv(argc() + 1)` was 0 — so a `while (argv(i) != 0)` walk counted one argument more there than on macOS, agnos and
+  cx; and an empty blob (`argc()` 0) answered `argv(0)` with the blob. Both arms now answer an argument only once its
+  own NUL is found, and a negative n is 0 up front (it was 0 at the loop's end before); macOS, agnos and cx are
+  unchanged (they answered 0). It re-applies the tidy lane's `f20101256` (reverted whole in the tidy lane's T-3r,
+  `0c35872a8`, for want of a decision), its comments naming a10, the cx arm's comment back to "argv's out-of-range
+  answer on every target". The guide's args section (after the cx paragraph) states it from cyrius's own reason — the
+  targets agree, so a `while (argv(i) != 0)` walk and an `i < argc()` loop see the same arguments — not from C's
+  `argv[argc]`; docs/stdlib-reference.md's `argv` row says 0 for every n not below `argc()` and every negative n, on
+  every target. Every argv walk in cbt/, programs/, lib/ and tests/ (and fuzz/, the guide's example) is bounded by
+  `argc()`, so none computes anything different; the one read at an index that can equal `argc()` — the envexec helper
+  of tests/gates/toolchain/cli_home_matches_cycc.sh (`prog = argv(i)` after `--`) — is never given a trailing `--` and
+  exits 127 either way (execve of "" ENOENT, of 0 EFAULT); cbt/core.cyr's `_wrapper_dir` already handles `argv(0) == 0`.
+  Rows: tests/tcyr/crossos/argv_past_last_argument.tcyr (new; `f20101256`'s, its header naming a10) — P1 in process
+  (`argv(argc())`, `argv(argc() + 1)`, `argv(-1)` 0; `argv(argc() - 1)` an argument), P2 a copy run with `one two`, P3
+  the copy with `one` and an empty last argument (it stays "", `argv(3)` 0), P4 the control (exits 3), B1–B4 hand-made
+  blobs on the arms that keep one (empty, `p\0`, `p\0\0`, `p\0a` with no final NUL). At this commit P3 is not compiled
+  for Windows (`#ifndef CYRIUS_TARGET_WIN`), and the header and the row say why rather than a SKIP: Windows `exec_env`
+  space-joined the vec unquoted, so the "" never reached the child (measured under wine with the fence lifted: P3 got
+  3, the copy saw `argc()` 2); a12 (lane wsproc) passes each element as one argument, and the wenv lane's unit H3 lifts
+  the fence (V2-4, `02a9a6386`, wave 2d: P3 runs on Windows, PE 16 → 17 rows). Not wired into cx_crossos_rows_run.sh
+  (its `tgt_pair` counts assertions statically, and the B rows return early on cx: 12 counted, 3 run); its R32 already
+  pins cx's `argv(n)` 0 for n = 0, 1, -1. Mutation: the lib before this commit → 7 RED on x86_64 (P1's `argv(argc())`,
+  P2, P3, B1–B4). Measured: the staged note's repro on x86_64 (`./p a b`) `3 / 1 / 0` → `3 / 0 / 0`; the row file, the
+  old lib → the new: x86_64 10 / 17 → 17 / 17 (CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1 17 / 17), pi (an aarch64 ELF
+  cross-built) 10 / 17 → 17 / 17, wine 10 / 16 → 16 / 16, cass (a PE under `C:\cyrius-tests`) 10 / 16 → 16 / 16,
+  qemu-aarch64 the 14 in-process rows 9 / 14 → 14 / 14 (P2–P4 exit 127 both ways: no aarch64 binfmt on the dev box, as
+  every self-spawning crossos row; pi runs them), ecb (Mach-O arm64, ad-hoc signed) and ach (Mach-O x86_64) 7 / 7 both
+  ways, cxvm 3 / 3 both ways. The args corpus (args_smoke, args_survive_alloc_reset, exec_cmd_forwards_environment,
+  getenv_survives_alloc_reset, args_win_utf8, args_read_to_eof) green on x86_64, pi, wine, cass and cxvm.
+- No issue file: the tidy lane's staged note (2026-12-11-argv-past-last-argument-differs-linux-windows-vs-macos.md,
+  which asked for the decision) is answered by a10 and not filed.
+
+#### G-1r — the decoders take no branch per `Vec` field, so a struct with many `Vec` fields builds on x86 again (lane agree, review fix, commit 68d914ce6)
+
+- **`#derive`: a `Vec` field adds no branch to the decoders, so a struct with many `Vec` fields builds on x86** (the
+  review's must-fix 1). Each decoder is one emitted function, and an x86 function holds at most 1023 jump targets (the
+  LASE table; past it the build is refused, `function exceeds 1023 jump targets (x86 LASE cap) - split the function`,
+  and the user cannot split an emitted function): an `if` costs a target, its `return` another, each `&&` two more.
+  G-1's fill and G-2's refusal checks cost about six per `Vec` field, so the largest struct that built on x86_64 ELF,
+  PE and x86 Mach-O fell from 127 `Vec<i64>` fields (the integration head) to 74, and from 20 `Vec<#derive struct>`
+  fields to 18. Now:
+  - A refused allocation clears the decoder's `_vok` (`_vok = _vok & (x != 0)`, a compare, no jump), declared only
+    when the struct has a `Vec` field; each decoder checks it once, at its end, and returns 0 (`PP_DVEC_END`). The
+    result of a refusal is the same, 0, but the decoder finishes its walk before returning it.
+  - `_cy_vecdec_int` / `_cy_vecdec_f64` take the value's first byte and read a value that is no array as an empty
+    vec; they no longer scan forward to the first `[`, and each arm's if/else is gone (`PP_DVEC_DEC`: store the
+    decode, then the `_vok` compare).
+  - Three helpers are emitted once per compilation, `public`, beside `_cy_vecdec_*` / `_cy_json_skipval`
+    (`PP_DERIVE_FAM` bit 32, which the derived-declaration walker `_dl_dname` steps through `_dl_dname_vec`):
+    `_cy_json_arr(v)`, the pairs form's bare-array test (`[` first, the byte before it no `"`; "" for no array), which
+    now serves both the `Vec<int>` / `Vec<f64>` arm and the `Vec<#derive struct>` arm; `_cy_vecfill(a)`, the
+    scanner's missing key — an empty vec into a 0 handle, 0 when that allocation is refused — one call per `Vec` field
+    after the scan; `_cy_vecpush(v, e)`, a `Vec<struct>` element's push, 0 for a 0 vec or a refused growth (the
+    element loop's `_vh == 0` return and its push check are gone).
+  - G-1's `PP_DVEC_EMPTY` and `PP_DVEC_MISSING_SCAN` are gone; the guide's shared-helper list names the three.
+
+  Measured, the largest struct that builds on x86_64 ELF with N fields of one kind, decoding `{}` (the same bound on PE
+  and x86 Mach-O) — 6.7.18 / the integration head / before this fix (`9141b6cda`) / now: `Vec<i64>` 109 / 127 / 74 /
+  242; `Vec<f64>` — / 127 / 74 / 242; `Vec<#derive struct>` 23 / 20 / 18 / 21; `Str` 76 / 42 / — / 42 and `i64` 98 / 97
+  / — / 97 (unchanged here). (The lane reported 241 for "now"; re-measured for this entry with a compiler built from
+  `68d914ce6`'s `src/`, both decoders and `T_to_json` called: 242 `Vec<i64>` or `Vec<f64>` fields build and run, 243 are
+  refused; `Vec<pt>` 21 / 22, `Str` 42 / 43.) The `Vec<#derive struct>` and `Str` counts stay under 6.7.18's — derive2's
+  element loop and `Str` arms, not this lane's branches — and are wave 2d's jumpcap lane, which builds every field kind
+  at the derive's 256-field cap on x86 (H-1, below). The review's vec100.cyr builds and runs rc 0 on ELF, CYRIUS_IR=3,
+  PE (`CYRIUS_TARGET_WIN=1 cycc` and cycc_win_cross) and x86 Mach-O; a program with no `Vec` field compiles
+  byte-identical to the integration head's compiler (the review's nov.cyr, cmp). Rows:
+  tests/gates/frontend/derive_vec_fields_jump_cap.sh (new, in check.sh beside derive_cap_compile_unit; jumpcap H-1
+  renames it derive_fields_jump_cap.sh and widens it to 13 field kinds at 256 fields) — I 127 `Vec<i64>`, F 127
+  `Vec<f64>` and P 20 `Vec<pt>` fields, each decoded both ways on `{}` (every field an empty vec) and on a document
+  holding the first and the last field, with the exact write-back, on x86_64 ELF, CYRIUS_IR=3, PE under wine (a private
+  prefix; without wine it builds the PE rows only and exits 77, a SKIP) and x86 Mach-O (built, its magic checked); RED
+  12 at `9141b6cda`'s compiler (the LASE refusal on every leg), RED 9 at the integration head's (exit 1: the scanner's
+  missing key left 0); GREEN under sh and `bash -eo pipefail`, and both RED verdicts reached under pipefail.
+  derive_decoders_agree.tcyr: the refused-vec document holds 17 elements in every `Vec` field (`xs`, `fs`, `ps`), so a
+  refused growth of every element kind is reached — a `Vec<struct>` or `f64` growth refusal ignored was GREEN before;
+  the pairs form's single-refusal row also refuses a vec cut short (a field holds its whole array, or none for a refused
+  key, item 2); still 729 rows. Mutations (scratch copies of `src/`, each compiler built with the one change, the row
+  file on x86_64): the scanner's `_cy_vecfill` pass dropped → 25 RED; `_cy_vecfill` answering 1 for a refused vec → 3;
+  the final `_vok` check dropped → 8; `_cy_vecpush`'s 0-vec check dropped → 139; `_cy_vecpush` ignoring a refused growth
+  → 4 (0 before the 17-element document); `_cy_vecdec_f64` ignoring one → 2; `_cy_vecdec_int`'s vec check dropped → 139;
+  its push back to `vec_push` → exit 1; `PP_DVEC_DEC`'s `_vok` compare dropped → 3; the forward scan to `[` restored →
+  2; `_cy_json_arr` without its quote test → 5; `_dl_dname`'s bit-32 arm dropped → decl_after_statement_named DV4 RED on
+  x86, PE and Mach-O; the integration head's compiler → the 27 a9 rows RED. Measured: derive_decoders_agree 729 / 0 on
+  x86_64, IR=1, IR=3, DCE=1, qemu-aarch64, PE (wine, both compilers) and cxvm, and on pi, ecb, ach and cass (rc from a
+  .bat); the 127 `Vec<i64>`, 127 `Vec<f64>` and 21 `Vec<pt>` probes rc 0 on all four hosts.
+- Review fix to G-1 and G-2 (their branches). No issue file: the review's staged x86-cap note (60 `Str` or 23
+  `Vec<#derive struct>` fields refused on x86_64, PE and x86 Mach-O, which 6.7.18 built) is resolved by wave 2d's
+  jumpcap lane (H-1) and not filed.
+
+#### G-1r2 — the guide's empty-vec rule names its scope (lane agree, review fix, commit c58c00fc2)
+
+- **The guide's empty-vec rule names its scope** (the review's must-fix 2). § Derive Serialize said a `Vec` field is an
+  empty vec in both decoders "at the top, inside a nested object and inside a `Vec<struct>` element alike", which read
+  as every `Vec` field being a handle after a successful decode. A nested struct field whose key is missing, or whose
+  value is not an object, is left 0 whole in both decoders, its `Vec` fields 0 handles (`vec_len` faults on them;
+  `T_to_json` writes them `[]`): `struct I { xs: Vec<i64>; }` inside `struct O { i: I; }` — `O_from_json_str("{}")`, the
+  pairs form of `{}` and `{"i":null}` leave `o.i.xs` 0, where `{"i":{}}` gives an empty vec. The first paragraph now
+  limits the empty vec to "a `Vec` field of an object the document holds" and says to test a nested struct's `Vec`
+  handle before `vec_len`; the nested-struct paragraph says a missing key or a non-object value leaves every field of it
+  0, a `Vec` handle too. Docs only.
+- Review fix to G-1. The review's staged question (give an absent nested object's `Vec` fields empty vecs) was closed
+  as documented at integration — the guide's existing rule, the decoders agreeing — and is not filed.
+
+#### G-2r — the refused-allocation issue's Progress line covers a `Vec` field's own allocations (lane agree, review fix, commit 7056c3813)
+
+- **The 2026-11-07 refused-allocation filing's Progress (6.7.19)** listed only the struct allocation and the nested
+  decode. Item 1 now also covers a `Vec` field's vec and its growth in both decoders — the integer / `f64` array decode
+  (`_cy_vecdec_int` / `_cy_vecdec_f64`), the `Vec<#derive struct>` element loop (`_cy_vecpush`) and the scanner's
+  missing-key fill (`_cy_vecfill`) — each refusal clearing the decoder's `_vok`, the decoder returning 0 at its end,
+  with the rows that pin it (derive_decoders_agree.tcyr's `refused (a9)` and `refused vec` rows). Item 2 (a refused
+  key, `str_from("<field>")`, or `Str` copy still decodes its field as absent) and item 3 (the writer can only exit)
+  stay open. Docs only.
+- Review fix to G-2:
+  [docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md](docs/development/issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
+  stays open.
+
+#### G-4 — build_log_informative reaches its verdict under `bash -eo pipefail` (lane agree, commit 44948eb83)
+
+- **tests/gates/toolchain/build_log_informative.sh** stopped with rc 1 and no verdict under `bash -eo pipefail`
+  (GitHub's `run:` shell), its last line row 4c's: the next run, `OUT=$(.. cyrius build src/bad.cyr ..)`, is a build
+  that fails by design, and `-e` ended the gate there — the same at the lane base `5710513b1` (a scratch `git archive`,
+  its tracked build/cycc, its CLI built from its cbt/). Every run that fails by design is now `|| true` or
+  `RC=0; .. || RC=$?` (rows 2, 2b's stub, 2b, 2c, and 6's run / check / test). Under sh the output is identical line
+  for line; under pipefail it reaches PASS. Row: gates_verdict_under_pipefail.sh lists it (axis 2; 60 gates), with
+  its ledger line — with build/cyrius a stand-in that prints OK and exits 0, the fixed text reaches
+  `FAIL: cyrius build's log is not informative`, where the pre-fix text stopped at rc 42 (the 2b stub's
+  `( .. ); STUB_RC=$?`).
+- Met running the lane gate. No issue file.
+
+#### agree lane — the lane gate
+
+- **Seed-derive.** `sh scripts/seed-derive-cycc.sh` OK ("build/cycc is machine-derivable from the 29024-byte seed")
+  after `dd5e12b49` and `9141b6cda`, at `68d914ce6`, and again at the head `44948eb83`; G-3 and the docs / gate
+  commits change no `src/`. The head's fixpoint is 2,962,496 B (c2 == c3), and build/cycc was that fixpoint for every
+  run below.
+- **check.sh** — not run by the lane; integration runs the one full check.sh.
+- **Gates** — 46, each run alone under sh AND `bash -eo pipefail`: 92 runs, all rc 0, every log ending PASS
+  (decl_after_statement_named's `556 passed, 0 failed`) with no FAIL line. They are every gate the lane added or
+  edited, every gate naming a changed fn (the serialize.cyr emitters, `_dl_dname`, the `_cy_` helpers,
+  `PP_DERIVE_FAM`, `argv(`), and G1's and G2's lists: cx_crossos_rows_run, emitelf_obj_scratch_derived,
+  decl_after_statement_named, derive_layout_backstop, derive_non_struct_rejected, derive_accessors_inlined,
+  derive_cap_compile_unit, derive_cstring_field, derive_directive_refused, derive_vec_fields_jump_cap,
+  derive_with_public, public_marker_scoped_to_its_item, stdlib_alloc_refusal_sentinels, agnos_peer_fake_kernel,
+  args_init_long_cmdline, pe_system_programs_absolute, tls_libssl_hostname_binding, tls_native_client_auth_openssl,
+  tls_native_name_constraints_openssl, ts_flags_every_driver, win_cli_sign_efi_spawns,
+  win_cyriusly_posix_verbs_refused, api_surface_derive_matches_emitter, audit_walk_fails_closed,
+  build_log_informative, check_driver_bounded, check_driver_dies_with_check_sh, check_targeted_run_selects,
+  cli_args_never_dropped, cli_child_redirect_closed_std_fds, cli_home_matches_cycc, cli_includes_all_used,
+  cli_pe_file_size_and_sibling_tools, cli_pe_pinned_redirect, compile_flag_list, cyrfmt_string_continuation,
+  cyrius_init_builds_for_pe, distlib_owner_rule_shared, fold_namespace_collisions, guide_examples_compile,
+  regression_capture_exclusive, stdlib_modules_self_sufficient, tcyr_epilogue_shape,
+  tracked_sources_canonically_formatted, wrapper_resolves_sibling_cycc and gates_verdict_under_pipefail. They ran
+  from the worktree with the tree's tools built into build/ the way install.sh's tool step builds them, build/ first
+  on PATH, as check.sh's staged home puts its bin/. A first round without those tools gave two non-green results,
+  both the tools' absence: build_log_informative FAIL (`cp: cannot stat build/cyrius`) and distlib_owner_rule_shared
+  exit 77 (`SKIP: no CLI at build/cyrius`); that round found G-4's stop.
+- **Per-file exit-code loops.** The whole tests/tcyr corpus on x86_64: 738 / 738 rc 0 at `9141b6cda`, 739 / 739 at
+  `c268e6669`. At the head: the 58 .tcyr naming `#derive` / `_from_json` / `argv(` 58 / 58 on x86_64; the 34 naming
+  `#derive` / `_from_json` green on IR=3, DCE, qemu-aarch64, PE (wine) and cx but
+  tests/tcyr/frontend/struct_name_param_collision.tcyr, which does not build on cx (`undefined function(s) called
+  (cx backend)`: it derives without lib/str.cyr / lib/bayan.cyr — cx's intended refusal, the same with the integration
+  head's cx compiler; no gate runs it there). derive_decoders_agree.tcyr 729 / 0 on x86_64, IR=1, IR=3, DCE,
+  qemu-aarch64, PE (wine, both compilers) and cx; argv_past_last_argument.tcyr 17 / 17 on x86_64, IR=1, IR=3 and DCE,
+  16 / 16 on PE (wine, both compilers), 3 / 3 on cx, and 14 / 17 on qemu-aarch64 (P2–P4 exit 127: this box registers
+  no aarch64 binfmt — /proc/sys/fs/binfmt_misc holds only DOSWin).
+- **Hardware.** derive_decoders_agree.tcyr 729 / 0 on pi (aarch64 ELF), ecb (Mach-O arm64, ad-hoc signed), ach
+  (Mach-O x86_64) and cass (PE under `C:\cyrius-tests`, rc from a .bat), with the 127 `Vec<i64>`, 127 `Vec<f64>` and
+  21 `Vec<pt>` probes rc 0 on all four; argv_past_last_argument.tcyr 17 / 17 on pi, 16 / 16 on cass, 7 / 7 on ecb and
+  ach. Host scratch removed (pi / ecb / ach `~/_g1agree_*`, `~/_g2agree`, `~/_agreefix*`; on cass Test-Path False);
+  the private WINEPREFIX's wineserver stopped.
+- **Cleanliness.** cyrfmt --check clean on every touched source (serialize.cyr, derive.cyr, def.cyr, lib/args.cyr,
+  lib/args_win.cyr and both row files); cyrlint: serialize.cyr 25 warnings at the head (= the base), lib/args.cyr,
+  lib/args_win.cyr and argv_past_last_argument.tcyr 0, derive_decoders_agree.tcyr 39 at `9141b6cda` (the base 38; one
+  more one-line JSON document, the file's form). Nothing under build/ committed.
+
+### Received ws control frames, Windows argv quoting (a11, a12) (the wsproc lane, wave 2c)
+
+Branch `l6719-wsproc` (cut from the integration head `5710513b1`), 8 commits in two units (G3: a11; G4: a12 and
+three finds met beside it), one review round: three must-fix, all applied (head `b22820681`, merged `78eb34daa`), and
+one file-as-issue, staged — a non-ASCII value in the Windows environment block does not round-trip. That one is not
+shipped here: integration filed it (`e32efd8d8`), and the wenv lane's V2-2 (wave 2d, a13) resolves it. No `src/` or
+`bootstrap/` change. Decisions: a11 and a12, agent defaults taken at integration (2026-12-11), which the user can
+turn. Two issues resolved, both found by the tidy lane's review: the received control frame beside its T-1 (a7, unit
+T1), the argv quoting while writing argv rows beside its T-3 (a8, unit T2). Three finds met beside a12 were fixed,
+each with its rows: a Windows command line now carries UTF-8 as its characters, and two gates now reach a verdict
+(one under `bash -eo pipefail`, one when run on its own).
+
+#### W-1 — a received ws control frame over 125 bytes or fragmented fails the connection (lane wsproc, commit 9955f8054)
+
+- **A WebSocket control frame received over 125 bytes, or fragmented, fails the connection** (a11, agent default
+  2026-12-11). RFC 6455 §5.5 limits a CLOSE / PING / PONG (and the reserved 0xB–0xF) to 125 bytes and forbids
+  fragmenting one. `ws_recv_frame` (and `ws_recv_frame_timeout`, which reads through it) and `ws_server_recv_frame`
+  returned such a frame from the peer as a valid one. The filed case: the peer writes `89 7E 00 7E` + 126 bytes, and
+  it came back as a 126-byte PING with the connection still OPEN. `ws_server_recv` already refused a control frame
+  over 125 bytes (6.7.18, CYRIUS-2026-0043), but it answered a FIN-clear PING with a pong and a FIN-clear CLOSE with
+  a close.
+- One rule, lib/ws.cyr's private `_ws_control_frame_bad(b0, len)`: the frame is refused when its opcode
+  (`b0 & 0x0F`) is 8–15 and FIN (`b0 & 0x80`) is clear, or when its payload is over 125 bytes (a7's
+  `_ws_control_too_long`). Both readers check it as soon as the length is decoded (after the 16- or 64-bit extended
+  length). The mask and the payload are never read. Each reader then fails the frame the way it already failed one
+  that breaks a bound. No reader sends a close on a protocol error, so none sends 1002:
+  - `ws_recv_frame` goes through `_ws_recv_fail`: it returns 0 with len_out 0 and the state CLOSED, and writes
+    nothing (no pong, no close). `ws_recv_frame_timeout` gives `WS_RECV_CLOSED`.
+  - `_wss_recv_header` (lib/ws_server.cyr) returns -1, so `ws_server_recv_frame` returns -1 and `ws_server_recv`
+    returns 0. Neither answers the frame, closes the socket or changes the state: after -1 the stream is mid-frame,
+    and the caller closes. This is how `ws_server_recv` gets the FIN rule.
+  - `ws_server_recv`'s own 6.7.18 arm, `if (n > 125) { return 0; }`, stays. It is re-commented as the bound of the
+    call's 128-byte stack buffer `cbuf`. With the header check also removed, a peer's 200-byte payload is written
+    past that buffer (measured: the test segfaults).
+  - A data frame with FIN clear is read as before.
+- Doc comments: ws_recv_frame, ws_recv_frame_timeout, the `WS_RECV_CLOSED` enum line, `_wss_recv_header`,
+  ws_server_recv_frame and ws_server_recv. docs/stdlib-reference.md updates the rows for `ws_recv_frame`,
+  `ws_recv_frame_timeout`, `ws_server_recv_frame` and `ws_server_recv`.
+- Rows: tests/tcyr/crossos/ws_control_frame_limit.tcyr grows from 90 to 287 rows. The tidy group "client: a 125-byte
+  ping gets its pong, a 126-byte one gets none" keeps its 125-byte rows. Its 126-byte rows, which pinned the old
+  accept, move into the refused cases.
+  - The refused cases: a 126-byte PING / PONG / CLOSE (16-bit length), a 200-byte CLOSE (64-bit length form), a
+    126-byte reserved 0xB, and a FIN-clear PING, PONG (5 bytes), CLOSE (code 1000) and reserved 0xF (empty). Each
+    runs on a loopback connection of its own for each reader (the client unmasked; the server masked under a zero
+    key).
+  - The client returns 0 with len_out 0 and CLOSED, and a second call returns 0. The payload and a following TEXT
+    "k" are still on the socket (read raw). The peer reads EOF after `ws_close`: nothing was written.
+  - `ws_server_recv_frame` returns -1, with the zero mask, the payload and the TEXT still on the socket.
+    `ws_server_recv` returns 0 (not the TEXT after it), leaves the same bytes unread and writes nothing back.
+  - `ws_recv_frame_timeout` on a 126-byte PING and on a FIN-clear PING: 0, `WS_RECV_CLOSED`, CLOSED.
+  - Still served: a 125-byte PONG (client), a 125-byte PING and CLOSE (`ws_server_recv_frame`), and a 125-byte PING
+    that `ws_server_recv` answers with its pong before returning the next TEXT. All three readers read a FIN-clear
+    TEXT.
+  - Mutations, each RED on the 287-row file:
+    - the check removed from ws_recv_frame: 53 failed;
+    - the check removed from `_wss_recv_header`: 32;
+    - the FIN test removed: 41;
+    - the length test removed: 44;
+    - the `< 8` early return removed: 8;
+    - the server check moved after the mask read: 18.
+- Before → after, the whole 287-row file. The a7 lib (`5710513b1`'s lib/ws.cyr + lib/ws_server.cyr) passes 202 and
+  fails 85 on x86_64, qemu-aarch64, wine, pi, ecb, ach and cass. The new lib passes 287 / 287 on all seven. The
+  binaries were cross-built from the lane's compilers and run on the hardware, not compiled natively there. The filed
+  repro: before, the PING came back with len 126 and the state stayed OPEN; now the call returns 0 with len_out 0,
+  the state is CLOSED, and the 126 bytes are unread.
+- Issue:
+  [2026-12-11-ws-recv-frame-accepts-oversized-or-fragmented-control-frame.md](docs/development/issues/archived/2026-12-11-ws-recv-frame-accepts-oversized-or-fragmented-control-frame.md).
+
+#### W-2 — Windows exec / spawn pass each argv element as one argument (lane wsproc, commit ad1bd7108)
+
+- **Windows exec / spawn pass each argv element as ONE argument** (a12, agent default 2026-12-11). Win32 hands a
+  child one command line, and the child splits it again (CommandLineToArgvW). Three builders joined the elements
+  with spaces and quoted none: lib/process_win.cyr's `_win_wcmdline_vec` and `_win_wcmdline3`, and lib/async_win.cyr's
+  `_asw_wcmdline`. So `exec_env([prog, "a b"], env)` reached the child as 3 arguments and `exec_env([prog, ""], env)`
+  as 1, where Linux gives 2 and 2. The filed repro exited 31 under wine and 22 on Linux; it exits 22 under wine now.
+- One shared builder writes the line, lib/syscalls_windows.cyr's private `_win_argv_wline(av, n)` (with `_win_arg_wlen`
+  / `_win_arg_put` / `_win_arg_bare` / `_win_wput` / `_win_say`). It sits beside the job helpers that process_win and
+  async_win already share.
+  - An element that is non-empty and holds no space, tab, LF, VT or `"` is written as is. Any other is quoted: each
+    `"` is escaped as `\"`, and a run of backslashes before a `"` or before the closing quote is doubled. Any other
+    backslash is literal.
+  - Element 0, the program, has a rule of its own, the one CommandLineToArgvW and CreateProcessW's program search
+    use. It is quoted when it is empty or holds whitespace, and never escaped. A `"` in it cannot be written (no
+    Windows file name holds one), so it is refused by name: `error: a Windows program path cannot hold a double
+    quote: <path>`.
+  - The buffer is sized by the exact measure. A line past 32,767 characters, its NUL included, is refused by name:
+    `error: command line exceeds the Windows 32767-character limit`. V5 runs a line of exactly 32,767 characters on
+    cass and under wine.
+- The callers:
+  - lib/process_win.cyr `_win_wcmdline3`, used by run / run_capture / spawn. `cmd, arg1, arg2` is argv-shaped, as
+    the POSIX `_exec3` is.
+  - lib/process_win.cyr `_win_wcmdline_vec`, used by every exec_* vec verb, cstr and Str.
+  - lib/async_win.cyr `_asw_wcmdline`, used by async_spawn_process / async_run_process. It had its own space-joining
+    builder, with the same defect.
+  - `_w_append_space` is removed (unused).
+  - The `cmd /s /c` shell-line builders (`exec_cmd`, `_win_compile_spawn`, cbt's) take a shell line, not an argv,
+    and are unchanged by this bite (W-3 changes how their non-ASCII bytes are written, below).
+- **A refused or unallocated line no longer reaches CreateProcessW.** Every verb answers a 0 line as nothing run:
+  -1, `Err(1)`, or `exec_capture_status`'s status -1. The 6.6.10 comment said "a 0 command line makes CreateProcessW
+  fail". Measured under wine, it is a page fault in kernelbase (a NULL program name and a NULL line), so the
+  out-of-memory path crashed before too. run_capture / exec_capture_status / exec_capture_str now build the line
+  before the pipe, so a refusal leaks no handle. W-8r names the out-of-memory case as well.
+- Pre-quoting callers: there are none in lib/, cbt/ or programs/. cbt's `_win_cmdline` had its own correct quoting
+  (W-3 replaces it with the shared builder).
+  - tests/tcyr/crossos/deadline_ends_grandchild.tcyr's Windows arms relied on the space-join. They handed cmd.exe a
+    line holding `"` as ONE element (`start "" /b …`, `cmd /c "ping … & echo x> mark"`), and cmd does not read
+    `\"`. They are rewritten with `_cmd_words(words, tail)`: bare words plus one `"`-free tail element, which
+    reproduces the old command line exactly. `start ""` is dropped (the title is optional).
+  - Measured: the new lib with the old test passes 16 / 19 under wine (3 rows red). Fixed: 19 / 19 under wine and
+    on cass, and 12 / 12 on Linux (only the Windows arms changed).
+- Docs: the guide's "What Works on Windows PE" process paragraph claimed "full Unicode quoting via
+  CommandLineToArgvW", which was the receiving side. It and docs/stdlib-reference.md's process.cyr section now state
+  the rule, the refusals and the cmd.exe caveat: hand cmd a line through `exec_cmd`, never as a vec element holding a
+  `"`.
+- Rows: new tests/tcyr/crossos/exec_argv_element_one_argument.tcyr. The test spawns itself. A child is any copy run
+  with arguments: every spawn carries a non-empty marker, `--argq=<set>`, so a broken builder can never make a child
+  think it is the parent.
+  - V1: the seven vec verbs with 26 shapes in one spawn. The shapes are the brief's nine (`a b`, `""`, `a"b`, `a\b`,
+    `a\\"b`, `trailing\`, `x\\`, a tab, a plain word), plus a lone `"`, a lone `\`, `\"`, `""`, quoted trailing
+    runs, backslashes before a space, a UNC path, spaces only, LF, VT, `"a b"` (arrives WITH its quotes), cmd
+    metacharacters, `-k=v w`, `\\\"`, `"\` and `a""b c`. The child exits 77, and a capture holds a byte-for-byte
+    argv dump.
+  - V2: run_capture with each shape inside the line and LAST on it.
+  - V3: run, spawn + wait_pid, and async_run_process.
+  - V4: an argument 0 holding a space. On Windows, a copy of the test is also planted at `<dir>argq.exe`, the prefix
+    CreateProcessW tries first for an UNQUOTED path. Wine and real Windows both re-quote an unquoted path they found
+    at full length, so only the plant row tests argument 0's quoting end to end.
+  - V5: a line of exactly 32,767 characters runs.
+  - W1 (Windows): the exact command line per shape, and the NUL exactly where `_win_arg_wlen` measured it.
+  - W2 (Windows): the refusals, on every verb.
+- Before → after (this commit, 113 rows):
+  - The space-join mutant (`_win_arg_bare` answering 1, which is the old builder): 57 failed under wine, 56 on cass.
+  - Fixed: 113 / 113 under wine and on cass, and 73 / 73 on x86_64 Linux, pi, ecb and ach. Those are premise legs,
+    cross-built from the lane's compilers and run on the hardware.
+  - Mutation: run's refused-line check dropped → a page fault under wine, no summary.
+  - qemu-aarch64 cannot run a self-spawning test (no aarch64 binfmt; tool_spawn_roundtrip fails the same way), so pi
+    is the aarch64 leg.
+  - The 31 spawn-related .tcyr under wine give identical verdicts with the lane-base lib and the new lib.
+- The agree lane (wave 2c, merged before this lane) re-added argv_past_last_argument.tcyr with its P3 row, an EMPTY
+  last argument, fenced off Windows (`#ifndef CYRIUS_TARGET_WIN`, G-3 `c268e6669`), because the space-join dropped
+  it. This lane does not edit that file. V2 / V3 here pin an empty last argument reaching a Windows child, so the
+  fence is no longer needed: the wenv lane's V2-4 (`02a9a6386`, wave 2d) lifts it.
+- Issue:
+  [2026-12-11-windows-exec-joins-arguments-unquoted.md](docs/development/issues/archived/2026-12-11-windows-exec-joins-arguments-unquoted.md).
+
+#### W-3 — a Windows command line carries UTF-8 as its characters (lane wsproc, commit 008f67899)
+
+- **A Windows command line carries UTF-8 as its characters.** This was met writing W-2's rows ("every element
+  arrives byte-identical"). Every Windows command-line builder zero-extended each byte into one UTF-16 unit, so a
+  non-ASCII argument reached the child re-encoded:
+  - `café 日😀` (13 bytes) reached a child as 22 bytes under wine (`cafÃ©…`; 99 97 102 195 131 194 169 …);
+  - `cyrius.exe run p.cyr café` handed the program `cafÃ©`;
+  - a `cmd /s /c` line naming a non-ASCII path (`exec_cmd`, `cyrius build`'s compile spawn) named a different file.
+    The path reroutes have written a UTF-8 path as its characters since 6.6.11.
+- New in lib/syscalls_windows.cyr: `_win_u8_len`, `_win_u8_step`, `_win_u8_units` and `_win_put_char`.
+  - `_win_u8_len` accepts well-formed sequences only: no overlong form, no surrogate, nothing past U+10FFFF. It never
+    reads past a NUL.
+  - A well-formed sequence is written as its UTF-16 unit, or as a surrogate pair past U+FFFF.
+  - Any other byte stays zero-extended (as Latin-1), because it has no UTF-16 form. So an overlong `"` (C0 A2) never
+    becomes a quote, and `_w_cmd_operand_bad`'s byte check still holds on the line.
+- Where the new rule applies:
+  - `_win_arg_wlen` / `_win_arg_put`, W-2's argv builder, so every argv verb;
+  - lib/process_win.cyr's `_w_append_cstr`, the `cmd /s /c` appender behind `exec_cmd`, `_win_compile_spawn` and
+    cbt's cmd builders. ⚠ a12 named those shell-line verbs "unchanged". Only their non-ASCII bytes change here.
+  - At this commit the environment block kept its bytes zero-extended, through a new `_w_append_bytes`, and
+    async_win's `_asw_wappend` was unchanged. A cyrius child read a variable back through GetEnvironmentVariableA
+    (lib/io.cyr), a code-page call. The review staged that round trip as an issue. Changed by the wenv lane's V2-2
+    (a13, below): the block is written as characters through `_w_append_cstr` (`_w_append_bytes` is removed), and
+    getenv reads GetEnvironmentVariableW.
+- cbt/build.cyr `_win_cmdline` covers `cyrius run`'s forwarded arguments and every tool spawn. It carried its own
+  copy of the quoting rules (6.6.5), with the same per-byte widening and an unchecked alloc.
+  - It now hands `_win_argv_wline` an argv, and cbt's `_w_put` / `_w_append_arg` are removed.
+  - The program is quoted only when the shared rule says so.
+  - The line is sized exactly. The old worst-case estimate refused past 65,536 bytes, which could refuse a line that
+    fitted.
+  - A refusal prints lib's reason plus `error: not started (its command line was refused, above): <prog>`. A failed
+    argv copy prints `error: out of memory for the command line of: <prog>`.
+- Gate: tests/gates/platform/cbt_fork_sites_have_pe_arm.sh axis 6 now scans lib/syscalls_windows.cyr too. It counts
+  `_win_arg_put(wbuf` / `_w_append_bytes(wbuf` appends, and accepts `_win_arg_wlen(` as a size derivation. It finds 8
+  builders (floor 8). (The wenv lane's V2-2 drops the `_w_append_bytes` pattern with the function; the floor holds.) The
+  a12 commit had silently taken the two lib argv builders out of its view (10 → 8), and the cbt change alone dropped the
+  count to 6 (RED) before this.
+- Rows:
+  - exec_argv_element_one_argument.tcyr adds elements 26–28 (`café`, `日本 語`, `😀 x\`) through V1–V3. V4's
+    directory is named `argq é <pid>` (a non-ASCII argument 0).
+  - W1 pins the exact units for 2-, 3- and 4-byte sequences, for five ill-formed shapes (overlong C0 A2, surrogate
+    ED A0 80, F4 90 80 80, cut E6 97, a stray 80), and for two quoted / escaped mixes.
+  - W3: `exec_cmd`'s `if exist "<dir named with é>"` answers 7.
+  - tests/gates/toolchain/cli_args_never_dropped.sh: `cyrius run argb.cyr café` exits 25 (2 × 10 + 5 bytes), on
+    Linux (axis 8) and under wine (axis 19, in LANG=C.UTF-8: wine decodes its own argv in the locale).
+- Before → after:
+  - The probe `[self, "café 日😀"]`: under wine the child's argv(1) went from 22 bytes to 13, byte-identical to Linux.
+  - `cyrius.exe run pa.cyr café` under wine: 99 97 102 195 131 194 169 → 99 97 102 195 169.
+  - The row file: 132 / 132 under wine (UTF-8 locale) and on cass, 79 / 79 on x86_64, pi, ecb and ach.
+- Mutations:
+  - every byte zero-extended (`_win_u8_len` → 0): 26 failed under wine and on cass;
+  - ill-formed forms accepted: W1's three rows red;
+  - the old cbt builder: cli_args_never_dropped's wine row 27 RED;
+  - the space-join mutant at the final file: 63 failed under wine, 62 on cass.
+- ⚠ Under wine with no UTF-8 locale (an empty LANG), every non-ASCII path reroute answers -2, because wine cannot map
+  the name to the host. V4 and W3 fail there for that reason alone, so the wine gates run in LANG=C.UTF-8, and the
+  cross-OS legs are real hardware.
+- No decision was taken. The lane's reasoning: valid UTF-8 now arrives as it does on every other target and as
+  6.6.11's paths are written, and an ill-formed byte keeps exactly its old encoding. (W-2's "as every other target's
+  execve does" carried to the bytes; a13's text calls this a12's builder.)
+- Issue (met beside it):
+  [2026-12-11-windows-exec-joins-arguments-unquoted.md](docs/development/issues/archived/2026-12-11-windows-exec-joins-arguments-unquoted.md).
+
+#### W-4 — process_errno_constants_every_target reaches its verdict under `bash -eo pipefail` (lane wsproc, commit 553f69f95)
+
+- **tests/gates/platform/process_errno_constants_every_target.sh** stopped under `bash -eo pipefail` (GitHub's run
+  shell) with rc 120 and no PASS / FAIL line. Its passing probe EXITS 120 (ECHILD 10 + ETIMEDOUT 110), and
+  `"$T/o.linux-x86_64"; rc=$?` let -e end the gate at that probe. `row`'s build (`…; _rc=$?`) would have stopped it
+  the same way on a refused build. Both are `X=0; cmd || X=$?` now, and
+  tests/gates/toolchain/gates_verdict_under_pipefail.sh lists the gate with its pre-fix measurement. It joins this
+  release's pipefail-hygiene list.
+- Rows: under `bash -eo pipefail` before, rc 120 with the last line `ok: agnos — compiles`; now `PASS
+  process_errno_constants_every_target (7 rows)`, and the same under sh. gates_verdict_under_pipefail's axis 2 reads
+  it PASS. That run's one red row, fmt_continuation_contract, was the worktree's unbuilt `./build/cyrfmt`. It passes
+  with the tools built, as check.sh builds them.
+- No issue (met running the gates a12 touches under `bash -eo pipefail`).
+
+#### W-5 — dce_pe_macho_layout_declines_compaction judges the tree's lib when run on its own (lane wsproc, commit b4b20a82b)
+
+- **tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh** vendors a subset of lib/ into a scratch dir.
+  Every include outside that subset (alloc_scope, mmap, result, the syscall peers, …) resolves through cycc's fallback,
+  `CYRIUS_HOME/versions/<VERSION>/lib`. Under check.sh that is the throwaway home staged from the tree. Run on its own
+  it is the LIVE store: the last release's lib, which has no lib/alloc_scope.cyr (6.7.19's D7). The gate was RED on
+  its own at the lane base ("cannot open include file: lib/alloc_scope.cyr") and green under check.sh. It now stages
+  the tree's lib as that fallback in a CYRIUS_HOME of its own, so it judges this tree wherever it runs.
+- Rows: run alone under `bash -eo pipefail` and under sh, the gate was rc 1 with the include error before (the lane
+  base, `9955f8054`) and PASSes now. gates_read_only_the_tree.sh PASSes: the copy is a read of this checkout.
+- No issue (met running the PE gates a12 touches).
+
+#### W-6r — cbt/build.cyr drops the orphaned 6.6.5 comment above `_win_cmdline` (lane wsproc, review fix, commit 627ac97ba)
+
+- The comment headed the `_w_put` / `_w_append_arg` helpers W-3 removed, and it said "Each argument is quoted".
+  Since a12 an element is quoted only when it is empty or holds whitespace or a `"`. `_win_spawn_vec`'s header
+  already carries the same history. Comment only.
+- Issue:
+  [2026-12-11-windows-exec-joins-arguments-unquoted.md](docs/development/issues/archived/2026-12-11-windows-exec-joins-arguments-unquoted.md).
+
+#### W-7r — async_win's process task names a refused command line beside out of memory (lane wsproc, review fix, commit f2ab7af8b)
+
+- lib/async_win.cyr `_async_process_task`: the trailing comment `# out of memory` now reads `# refused, or out of
+  memory: nothing ran`, as process_win's verbs read. Since a12, a 0 from `_asw_wcmdline` can also be a named refusal
+  (a `"` in argv[0], a line past 32,767 characters), the path W2's async_run_process row pins. Comment only.
+- Issue:
+  [2026-12-11-windows-exec-joins-arguments-unquoted.md](docs/development/issues/archived/2026-12-11-windows-exec-joins-arguments-unquoted.md).
+
+#### W-8r — a Windows command line the heap cannot hold is named (lane wsproc, review fix, commit b22820681)
+
+- **Windows: a command line the heap cannot hold is named, like the two refusals:** `error: out of memory for a
+  Windows command line`. Two allocations returned 0 silently: `_win_argv_wline`'s `alloc(total * 2)` and
+  `_win_wcmdline_vec`'s argv copy. Yet cbt's `_win_cmdline` printed `not started (its command line was refused,
+  above)` after any 0, pointing at a message that did not exist. Both now print it through lib/syscalls_windows.cyr's
+  new private `_win_line_oom`. `_win_wcmdline3` and `_asw_wcmdline` reach it through the shared builder, so every 0
+  an argv builder answers has been named. The doc comments, the guide and stdlib-reference list it beside the two
+  refusals.
+- Row: exec_argv_element_one_argument.tcyr W2 gains a child (`--argq=m`; exits 32 / 33 / 34 name the builder that
+  answered wrong). The child refuses its own heap (ALLOC_MAX = 0) and builds a line through `_win_argv_wline`,
+  `_win_wcmdline_vec` and exec_vec. Each answers "nothing built", and the child's stderr holds the message exactly
+  three times.
+- 135 / 135 under wine (LANG=C.UTF-8) and on cass; 79 / 79 on x86_64 (the new rows are Windows-only).
+- Mutations, each RED under wine (2 failed): drop the builder's `_win_line_oom` and stderr holds 96 bytes (144
+  expected); drop `_win_wcmdline_vec`'s and it holds 48.
+- Issue:
+  [2026-12-11-windows-exec-joins-arguments-unquoted.md](docs/development/issues/archived/2026-12-11-windows-exec-joins-arguments-unquoted.md).
+
+#### wsproc lane — the lane gate
+
+- **Seed-derive: not required, not run.** There is no `src/` or `bootstrap/` change from `5710513b1`. build/cycc is
+  the fixpoint of the lane's src (c2 == c3 == build/cycc). build/cycc_win_cross and build/cycc_aarch64 are
+  byte-identical to fresh builds from the tree, and build/cyrius, rebuilt from cbt/, came out identical. Nothing is
+  committed under build/.
+- **The gate set: 52 gates**, each run alone under sh AND under `bash -eo pipefail` (104 runs). The set:
+  - the five the lane edited;
+  - every gate `grep -rlw` finds naming a function the lane changed, the run / spawn callers among them;
+  - every gate naming lib/process_win, syscalls_windows, async_win, ws or ws_server;
+  - removed_symbol_census, stdlib_alloc_checked_census, guide_examples_compile, tcyr_epilogue_shape and
+    ws_tests_no_duplicate_fn.
+
+  The three `# check: serial` timing gates (bench_timer_floor_measured, test_runner_bounded,
+  gates_verdict_under_pipefail) ran one at a time on a quiet box.
+- **Result: 51 PASS under both shells.** toolchain/header_spellings_and_size exits 77, a named SKIP: "no clang on this
+  host" for H8 / H10 / H12's clang rows, with every check that ran passing. The lane base (`5710513b1`, a git-archive
+  copy) gives the same 77 with the same two SKIP lines: a missing dev-box tool, not a defect.
+- **check.sh summary: not run in the lane.** The integration runs the one full suite.
+- **The per-file exit-code loop** covered the lane's three .tcyr: deadline_ends_grandchild,
+  exec_argv_element_one_argument and ws_control_frame_limit. Each was cross-built from the lane's compilers and run
+  on the host, and every run exited 0:
+
+  | Target | deadline_ends_grandchild / exec_argv_element_one_argument / ws_control_frame_limit |
+  |---|---|
+  | x86_64 | 12 / 79 / 287 |
+  | qemu-aarch64 | 12 / — / 287 † |
+  | pi | 12 / 79 / 287 |
+  | wine | 19 / 135 / 287 |
+  | cass | 19 / 135 / 287 |
+  | ecb (`CYRIUS_MACHO_ARM=1 build/cycc_aarch64`) | 12 / 79 / 287 |
+  | ach (`CYRIUS_MACHO=1 build/cycc`) | 12 / 79 / 287 |
+
+  † exec_argv_element_one_argument's children are aarch64 binaries this host cannot run without a binfmt
+  registration; pi is the aarch64 leg.
+
+- **Hardware.** pi, ecb, ach and cass ran binaries cross-built from the lane's compilers; no host compiled them
+  natively, and the integration's cross-OS leg does that. `cyrius.exe run` with a UTF-8 argument was measured under
+  wine only (cli_args_never_dropped's row), not on cass. Host scratch was removed and the private wineserver stopped.
+- **Lint and docs:** cyrfmt --check, cyrlint (0 warnings) and cyrdoc --check pass on lib/syscalls_windows.cyr,
+  lib/process_win.cyr, lib/async_win.cyr and the test.
+- **Not fixed here (staged by the review):** a non-ASCII environment value set by `exec_env` / `exec_env_str` /
+  `async_spawn_process` / `async_run_process` reaches a cyrius child's `getenv` changed on Windows. At this lane's
+  head the repro exits 1 on Linux and 109 under wine and on cass: the block is byte-zero-extended, and getenv reads it
+  through GetEnvironmentVariableA. The wenv lane's V2-2 (wave 2d, a13) fixes it.
+
+### The `#derive` codecs fit the x86 jump-target table at the 256-field cap (the jumpcap lane, wave 2d)
+
+Branch `l6719-jumpcap` (cut from the integration head `78eb34daa`, waves 1, 2, 2b and 2c merged), 6 commits in one unit
+— H1, the codecs under the x86 jump-target cap — then one review round with four must-fix (H-1r, H-1r2, H-1r3, H-1r4)
+and zero file-as-issue, and one fix met measuring the review's counts (H-2) (head `4eaecd637`, merged `ee9c590dd`). A
+regression fix inside 6.7.19: derive2's a6 / D5 `Str` / `cstring` arms and the `Vec<#derive struct>` element loop both
+decoders now run had cut the largest struct that builds on x86 below 6.7.18's — at the integration head a struct of 43
+`Str` or 22 `Vec<#derive struct>` fields was refused, where 6.7.18 built 76 / 23 — and the lane goes past 6.7.18 to the
+derive's documented 256-field cap for every field kind. No new decision: a6 and a9 (agent defaults) and D5 (the user),
+2026-12-11, are kept as they are. The `src/` changes are the derive's emitted strings
+(src/frontend/lex/pp/serialize.cyr, accessor.cyr, derive.cyr) and the derived-declaration walker
+(src/frontend/parse/fn/def.cyr `_dl_dname`): seed-derive OK, no heap-layout change (the jump table itself is unchanged,
+so no two-step bootstrap), the fixpoint 2,962,496 → 2,963,464 B over the lane (+968; measured for this entry from the
+two trees' `src/`, two stages each). The rest is the guide, check.sh's gate line, tests and gates. No issue file closes:
+the agree review's staged note (2026-12-11-derive-decoders-x86-jump-cap-fewer-fields-than-6-7-18.md: 60 `Str` or 23
+`Vec<#derive struct>` fields refused on x86_64, PE and x86 Mach-O) is resolved by H1 and not filed — the 256 target was
+reached with helpers, with no jump-table growth, so integration files no remainder. Met beside it and filed at
+integration for 6.7.20 (`503f00d16`; refusing it changes what compiles, the user's call): a struct may declare two
+fields of the same name (`struct D { x; x; }` compiles; the scanner fills the first, the pairs form both) —
+[docs/development/issues/2026-12-11-struct-duplicate-field-name-compiles.md](docs/development/issues/2026-12-11-struct-duplicate-field-name-compiles.md).
+
+#### H-1 — the `#derive` codecs build at the 256-field cap on every x86 target: a field's arm is a call to a shared helper, the scanner finds a key's field once (lane jumpcap, commit 8bff00c00)
+
+- **`#derive(Serialize)` structs build at the derive's 256-field cap on every x86 target (ELF, PE, x86 Mach-O), of any
+  field kind or mix.** Each codec the derive writes for a struct (`T_to_json`, the pairs form `T_from_json`, the
+  scanner `T_from_json_str`) is ONE function the user cannot split, and an x86 function holds at most 1023 jump
+  targets (the LASE table, src/backend/x86/jump.cyr, 8 KB at S+0x19E000): an `if` in a field's emitted arm is one
+  target, a `return` inside it another, each `&&` / `||` two more, all times the struct's fields. Through 6.7.18 a
+  struct of more than 76 `Str` fields, 42 `cstring`, 98 integers (untyped, `i64`, `i8`, `u32`), 47 `f64` / `f32`, 164
+  `bool` or nested `#derive` structs, 109 `Vec<i64>` / `Vec<f64>`, 23 `Vec<#derive struct>` or 247 fields typed with a
+  struct no derive registered was refused on x86 with `error: function exceeds 1023 jump targets (x86 LASE cap) -
+  split the function` (aarch64 and cx built it). 6.7.19's own decoder work (a6 / D5 / a9 and the refusals beside them)
+  lowered several of those counts before release — among it derive2's a6 / D5 arms (PP_DQSTR_SCAN / PP_DNULL_SCAN /
+  PP_DTEXT_SCAN for the scanner, PP_DNULL_PAIRS for the pairs form: about 24 targets a `Str` field where 6.7.18 had
+  about 13) and the `Vec<#derive struct>` element loop both decoders now run (PP_DVECS_SCAN, with its refused-element
+  return and stray-`}` step: about 47 a field, 6.7.18's about 44) — to 42 `Str`, 21 `Vec<#derive struct>`, 139
+  nested, 97 integers, 46 `f64` / `f32`, 162 `bool` and 203 typed with a struct no derive registered (`cstring` stayed
+  at 42; `Vec<i64>` / `Vec<f64>` stood at 242, above 6.7.18's 109, after agree's G-1r). So the staged note's 60-`Str`
+  program, which 6.7.18 built and ran, was refused. Now:
+  - Every field kind's decode is a helper emitted ONCE per compilation, `public` (the shared-helper rule: 6.6.4's
+    enum helper, the derive lane's D-10), each with its own `PP_DERIVE_FAM` bit and emitted only when a field of its
+    kind is derived: 64 `_cy_jdec_int`, 128 `_cy_jdec_num`, 256 `_cy_jdec_bool`, 512 `_cy_jdec_str` /
+    `_cy_pdec_str`, 1024 `_cy_jdec_cstr` / `_cy_pdec_cstr`, 2048 `_cy_pdec_isobj` / `_cy_nestcp`. A program calls only
+    the lib fns its fields' arms called inline. The `Vec` family (bit 32) gains `_cy_vecs_open` / `_cy_vecs_step` /
+    `_cy_vecs_next` — the `Vec<#derive struct>` element walk both decoders run, its exact stopping points kept (the
+    stray-`}` step, the string-aware depth walk past an element; not `_cy_json_skipval`, which would swallow the second
+    element of `[{"x":1}{"x":2}]`) — and `_cy_venc_more` (`T_to_json`'s `Vec` loop: the 0 handle and the `,`);
+    `_cy_vecpush` also answers 0 for a refused element (`e` 0). Bit 16 gains `_cy_json_key`.
+  - The scanner looks a key up ONCE: `_fi = _cy_json_key(json + _ks, _kl, "<len byte><name>...")`, a length-prefixed
+    table of the field names (the length as one byte, `'0'` + 1 .. 31 — a field name is at most 31 bytes), which
+    answers the FIRST field of that name, as the `if` / `elif` chain of name compares did; then one
+    `if (_fi == k) { ARM }` per field (a field with an empty arm — a nested type no derive above decodes — has none),
+    then ONE common `_p = _cy_json_skipval(json, _p)`, which every arm and the unknown key's `else` ended with.
+  - A refused nested decode (the scanner's `T_from_json_str` 0, the pairs form's `T_from_json` 0) or a refused
+    `Vec<#derive struct>` element clears `_vok` (`_cy_nestcp` / `_cy_vecpush` answer 0), and the decoder returns 0 at
+    its end (`PP_DVEC_END`), as a refused allocation has since agree's G-1r (`68d914ce6`) — the same 0 it returned at
+    once. `_vok` is declared when the struct has a `Vec` or a nested field (`PP_DNEED_VOK`).
+  - The three codecs' per-field ladders moved into `PP_DSER_FIELD` / `PP_DPAIRS_FIELD` / `PP_DSCAN_FIELD` over one
+    classifier, `PP_DFKIND` (the test order every codec had); the scanner's unused `_neg` / `_iv` scratch is gone, and
+    the pairs form no longer declares `_q` for a nested field (its test is `_cy_pdec_isobj`).
+  - `_dl_dname` steps every new helper name on a refused derived declaration's line (`_dl_dname_kind`,
+    `_dl_dname_pair`; `_dl_dname_vec` extended).
+  - A field now costs at most three jump targets in any codec — the scanner 1 (its dispatch) plus 0 (2 for a
+    `Vec<#derive struct>` loop, 1 for a derived nested field), the pairs form 0 .. 2, `T_to_json` 0 .. 2 — so 256
+    fields of any kind or mix fit under 1023, `#derive(accessors)` stacked. A derived enum costs 2 targets a variant:
+    its 256 variants (its cap) already built on x86, so it has no sibling defect.
+  - Direct calls are kept, no fn pointers: `&T_from_json_str` of a type with no codec is a hard `undefined variable`
+    where a direct call is an error only when reachable, so no program stops compiling over a codec it never calls. (A
+    program defining a fn named like one of the new helpers does change: with the same parameter count the last
+    definition wins with the duplicate-fn warning, with another count the build is refused for the arity — 6.7.18 built
+    both; no decision covers it, for the user's review; ecosystem-migration § 6.7.19.) A `switch (_fi)` dispatch
+    measured 3.5 % faster but ties the arms to `switch`'s 256-body cap and its dense / sparse fallback (a sparse
+    if-chain switch costs 2 targets a case); not taken.
+  - The guide: § Derive Serialize gains a **Size.** paragraph (the 256-field cap on every target, 6.7.18's x86
+    limits); § Visibility's shared-helper list names the new helpers.
+
+  Unchanged, byte for byte (the brief's requirement): a differential of 40,000 random well-formed and corrupted
+  documents (unterminated strings and keys, stray braces, `[}`, `{..}{..}`, wrong-kind values, escapes, CR / LF / TAB)
+  through both decoders of a struct holding every kind (and of a `Vec<pt>` struct), written back, gives output identical
+  to the integration head's compiler, 3,031 refusals included (the differential's generator is not committed, so it
+  cannot be re-run from the tree); the derive bucket and the crossos derive files give identical counts on x86_64,
+  CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1, qemu-aarch64, cx and PE (both compilers) — derive_decoders_agree.tcyr 729
+  / 729. Cost (growth tax), a 16-field document holding every kind and a 2-element `Vec<pt>`, 200,000 decodes: the
+  scanner 572 → 653 ms (+14 %, 2.86 → 3.27 µs a decode: the helper calls and the key lookup; the length-prefixed table
+  brought it down from +24 %), the pairs form 1,990 → 2,000 ms (+0.5 %, bayan's parse dominates).
+
+  Measured — the largest struct of N fields of one kind that builds with both decoders called, x86_64 ELF (6.7.18
+  with its own `~/.cyrius/versions/6.7.18` cycc and lib, read-only):
+
+  | field kind | 6.7.18 | integration head `78eb34daa` | now |
+  |---|---:|---:|---:|
+  | `Str` | 76 | 42 | 256 |
+  | `cstring` | 42 | 42 | 256 |
+  | untyped / `i64` / `i8` / `u32` | 98 | 97 | 256 |
+  | `f64` / `f32` | 47 | 46 | 256 |
+  | `bool` | 164 | 162 | 256 |
+  | nested `pt` | 164 | 139 | 256 |
+  | `Vec<i64>` / `Vec<f64>` | 109 | 242 | 256 |
+  | `Vec<pt>` | 23 | 21 | 256 |
+  | typed with a struct no derive registered (its own hand-written codecs, all three codecs called; the scanner alone gives the same) | 247 | 203 | 256 |
+
+  (`pt` is `#derive(Serialize) struct pt { x; y; }`.) 256 is the derive's own cap: a 257th field is refused,
+  `#derive struct field cap exceeded (max 256 …)`. PE, CYRIUS_IR=3 and x86 Mach-O build every kind at 256 (the gate
+  below); aarch64 and cx had no such cap and no regression, and run the 256-field mixed row. The staged note's
+  programs (60 `Str`, 23 `Vec<pt>`) build and exit 0 on ELF and CYRIUS_IR=3, and build on PE and Mach-O.
+
+  Rows: tests/gates/frontend/derive_fields_jump_cap.sh — the agree lane's derive_vec_fields_jump_cap.sh renamed for
+  its topic and widened (check.sh rewired; the agree lane's G-1r entry names the old path) — 13 field kinds
+  (untyped, `i64`, `i8`, `u32`, `f64`, `f32`, `bool`, `Str`, `cstring`, nested `pt`, `Vec<i64>`, `Vec<f64>`,
+  `Vec<pt>`), each a program of `Big` (256 fields, `#derive(accessors)` stacked: 512 accessors) and `Mid` (6.7.18's
+  largest count of that kind), both decoders on `{}` and on a full document (a `Str` / `cstring` row holding a `null`
+  and a number), written back byte for byte; on x86_64 ELF, CYRIUS_IR=3, PE under wine (a private prefix; without wine
+  the PE rows are built only and the gate exits 77, a SKIP) and x86 Mach-O (built, its magic checked): 52 / 52, 37 s.
+  Mutations: the integration head's compiler (`78eb34daa`) → RED 52 (every row on every leg refused by the LASE
+  error); the key dispatch back to the `if` / `elif` name-compare chain (four targets a field, 1,024 at 256 fields) →
+  RED 52; `_cy_json_key` answering the next field's index → RED 39 (every run leg; the Mach-O builds stay green).
+  tests/tcyr/crossos/derive_fields_at_cap.tcyr (new): 256 fields cycling through the 13 kinds, accessors stacked, both
+  decoders on `{}` and on a full document written back, the accessors read at the end — 10 / 10 at this commit
+  (12 / 12 after H-1r2) on x86_64, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1, qemu-aarch64, cx and PE
+  (`CYRIUS_TARGET_WIN=1` and cycc_win_cross, under wine); the integration head's compiler refuses the build.
+  tests/gates/diagnostics/decl_after_statement_named.sh DV4b (new; the five-leg floor F5FLOOR 370 → 375, the measured
+  count): every helper family stepped on a refused derived declaration's line, at module scope after a statement and
+  in a fn body. Mutations: `_dl_dname` without its `_dl_dname_kind` call → RED 12 (DV4, DV4b, DV7c, DV7e on x86, PE
+  and Mach-O: the helpers parsed as the user's); `_dl_dname_vec` without the new names → RED 6 (DV4, DV4b). The derive
+  gates (derive_cstring_field, derive_accessors_inlined, derive_cap_compile_unit, derive_directive_refused,
+  derive_with_public, derive_layout_backstop, derive_non_struct_rejected, api_surface_derive_matches_emitter,
+  public_marker_scoped_to_its_item) and the 22 other gates using `#derive` (bool_checked, dyn_checked, tuple_checked,
+  guide_examples_compile, heapmap, coverage_exec_hits, …) pass; so do tcyr_epilogue_shape, tcyr_corpus_cross_compiles
+  and cx_tcyr_runs. Fixpoint and `sh scripts/seed-derive-cycc.sh` OK.
+
+  Real hardware (`CYRIUS_CROSS_OS_FULL=0 sh scripts/cross-os-selfhost.sh <host> crossos`, the bundle tarred from
+  this commit's `src/` and `tests/`): ecb, ach, pi and cass `SELFHOST_OK` and 424 / 424 crossos files, among them
+  derive_fields_at_cap, derive_decoders_agree and the other crossos derive files, built and run natively (ach and
+  cass are the x86 hosts the cap bites on). A first pass on the content before an amend (the key table
+  comma-separated) was green on ecb, ach and pi; its cass pass failed net_rw_over_int_max.tcyr alone while a second
+  cass pass ran beside it (2 GiB buffers, sensitive to WSAENOBUFS) and passed in the uncontended final pass — no
+  derive file involved. Remote staging removed on every host.
+- No issue file: the agree review's staged note
+  (2026-12-11-derive-decoders-x86-jump-cap-fewer-fields-than-6-7-18.md) is resolved by this unit and not filed. Its
+  second suggested shape — growing the per-function jump table, a heap-layout change — was not needed.
+
+#### H-1r — a codec derive on a struct with no fields is refused by name (lane jumpcap, review fix, commit eca8c58b2)
+
+- **`#derive(Serialize)` / `#derive(Deserialize)` on a struct with no fields is refused by name** (the review's
+  must-fix). Through 6.7.18, and at the integration head, `#derive(Serialize) struct E { }` failed on the scanner's
+  dangling `else` — `error:<source>:L:C: unexpected else`, which names nothing about the derive. H-1's key lookup
+  replaced that `if` / `else` chain, so at H-1's commit (never merged without this fix) the empty struct built into
+  wrong codecs: `E_to_json` wrote the 1-byte invalid JSON `}` (its `{` opens with the first field's name) and both
+  decoders returned 0 (`alloc(0)`, read as a refused allocation). Now PP_DERIVE_SERIALIZE_BODY refuses a struct with
+  no fields before it emits anything (`PP_DERIVE_NOFIELDS`, called right after the enum return, the
+  `PP_DERIVE_ACC_ENUM` shape): `error: #derive(Serialize) / #derive(Deserialize) applies to a struct with fields; E
+  has none (its JSON codecs need at least one)`. Every entry and stacking order that emits the codecs goes through that
+  body: Serialize, Deserialize, `{}`, accessors stacked under Serialize or above Deserialize, and `public struct E {`
+  with its `}` on the next line. `#derive(accessors)` alone on an empty struct emits nothing and still builds. The
+  6.7.18 status is kept — it does not build — and now says why. The derive corpus binaries (26 files) are
+  byte-identical with and without the fix. The guide's Size paragraph states it. Row:
+  tests/gates/diagnostics/derive_non_struct_rejected.sh axis 8 — the six shapes each refused with the message whole
+  and no `unexpected else`; anti-vacuous, accessors alone build. Mutations: H-1's compiler (`8bff00c00`) → RED 6
+  (every shape builds, rc 0); the integration head's (`78eb34daa`) → RED 6 (every shape refused with
+  `unexpected else`).
+- Review fix to H-1. No issue file.
+
+#### H-1r2 — the jump-cap rows check that a missing `Vec` key is an empty vec (6.7.19's a9) (lane jumpcap, review fix, commit 96ddfc849)
+
+- **The jump-cap rows read a missing `Vec` key's handle from the struct again** (the review's must-fix). The agree
+  lane's derive_vec_fields_jump_cap.sh asserted on `{}` that every `Vec` field is an empty vec — a non-zero handle
+  with `vec_len` 0 (a9). H-1's renamed gate and derive_fields_at_cap.tcyr checked `{}` only through `T_to_json`'s
+  text, and `T_to_json` writes a 0 handle `[]` as it writes an empty vec (`_cy_venc_more` answers 0 for a 0 handle),
+  so a missing-`Vec`-key regression passed both: with the scanner's fill dropped (`PP_DVEC_END`'s `fill == 1` made
+  `fill == 9`) the gate was 52 / 52 and the tcyr 10 / 10. Now derive_fields_jump_cap.sh's `Vec` rows (`Vec<i64>`,
+  `Vec<f64>`, `Vec<pt>`; every field a `Vec`, 8 bytes at i × 8) read every field of both decoders' `{}` result from
+  the struct — non-zero, `vec_len` 0 — for `Big` (256) and `Mid` (6.7.18's count), new exit codes 9 .. 12; the tcyr
+  asserts the same through the stacked accessors `Cap_v10` / `v11` / `v12` / `v245` / `v246` on both decoders' `{}`
+  result. Mutation (the review's, above): the gate → RED 9 (every `Vec` row's run legs exit 9; the Mach-O builds
+  green), the tcyr → RED 1; both added to the ledgers. Gate 52 / 52 (35 s); tcyr 12 / 12 on x86_64, CYRIUS_IR=1,
+  CYRIUS_IR=3, CYRIUS_DCE=1, qemu-aarch64, cx and PE (`CYRIUS_TARGET_WIN=1` and cycc_win_cross, under wine); on real
+  hardware 12 / 12, rc 0, on ach (x86 Mach-O), ecb (arm64 Mach-O, cross-built), pi (aarch64 ELF) and cass (PE under
+  `C:\cyrius-tests`, the rc read through a `.bat`); remote copies removed. Tests only.
+- Review fix to H-1. No issue file.
+
+#### H-1r3 — H-1's new comment lines at 120 columns (lane jumpcap, review fix, commit 63e7de68b)
+
+- **H-1's new comment lines are within 120 columns** (the review's must-fix). Five comment lines H-1 added ran past
+  120 characters — def.cyr's `_dl_dv_a` note and `_dl_dname`'s, serialize.cyr's `PP_DFKIND` note (two lines) and
+  `PP_DKIND_SHARED`'s — and derive.cyr's `_pp_dkind_done` line ran to 129 on its trailing comment; the rewrap of
+  def.cyr's derived-unit note had left a dangling `... So` sentence. Reflowed, the text unchanged but for the
+  derived-unit note's pointer, now `CHANGELOG [6.7.16] [6.7.19]` as `_dl_dname`'s is. cyrlint: def.cyr 59 → 57 and
+  derive.cyr 11 → 10 warnings (the integration head's counts); serialize.cyr's (+5) and accessor.cyr's (+6) remaining
+  new warnings are lines of emitted-code strings (`PP_EMIT_STR`), the files' existing pattern (25 / 5 of them at the
+  base). The compiler binary is byte-identical.
+- Review fix to H-1. No issue file.
+
+#### H-1r4 — the counts 6.7.19's decoder work lowered, listed whole (lane jumpcap, review fix, commit de30c3492)
+
+- **Every list of the x86 counts 6.7.19's decoder work lowered names all of them** (the review's must-fix). The
+  `PP_DFKIND` note (serialize.cyr), derive_fields_jump_cap.sh's header, derive_fields_at_cap.tcyr's header and the
+  lane's draft of H-1's entry named 42 `Str`, 21 `Vec<pt>`, 139 nested and 97 integers, and left out two kinds the
+  measurement held — `f64` / `f32` 47 → 46 and `bool` 164 → 162 — and one no list named: a field typed with a struct
+  no derive registered, 247 → 203 (measured with that struct's own hand-written `q_to_json` / `q_from_json` and all
+  three codecs called: 6.7.18 builds 247 and refuses 248, the integration head 203 / 204, the lane 256; the scanner
+  alone gives the same counts). Each list now names them (the tcyr's the six kinds it cycles), the guide's Size
+  paragraph adds that kind's 6.7.18 limit (247), and H-1's entry above is the corrected one. Comments and prose only:
+  the compiler binary is byte-identical.
+- Review fix to H-1. No issue file.
+
+#### H-2 — the guide: a field typed with a struct no derive registered is skipped by the scanner only (lane jumpcap, commit 4eaecd637)
+
+- **The guide says which codecs skip a `#derive` field typed with a struct no derive registered.** § Derive
+  Serialize's nested-struct paragraph said such a field (an accessors-only struct among them) "is skipped", inside a
+  sentence about both decoders. Only the scanner skips it (`PP_DNEST_SCAN`: no registered decoder, an empty arm). The
+  pairs form decodes an object value there through `<type>_from_json(bayan_json_parse(v))` (`PP_DNEST_PAIRS`), and
+  `T_to_json` writes the field through `<type>_to_json(ptr + off, sb)`; a program that calls either codec defines them
+  by hand, or its build is refused naming the missing one (`undefined function 'q_from_json' (reachable call site)`),
+  as through 6.7.18. With hand-written ones all three codecs build and run (247 such fields at 6.7.18, 256 now).
+  Wording only; behaviour unchanged. guide_examples_compile.sh PASS.
+- Met measuring H-1r4's counts. No issue file.
+
+#### jumpcap lane — the lane gate
+
+- **Fixpoint:** `build/cycc` is the fixpoint of the lane's `src/` (c2 == c3 == `build/cycc`; 2,963,464 B, measured
+  for this entry); not committed — integration rebuilds it.
+- **Seed-derive:** `sh scripts/seed-derive-cycc.sh` OK at H-1 and at the head ("build/cycc is machine-derivable from
+  the 29024-byte seed"); H-1r3 and H-1r4 leave the compiler byte-identical, H-1r2 and H-2 change no `src/`.
+- **check.sh:** not run in the lane (the brief) — integration runs the one full suite.
+- **Gates** — 34, each run alone under sh AND `bash -eo pipefail`: 34 / 34 green, none red, none skipped (box load
+  about 1 on 16 cores). They are the gates the lane edited (derive_fields_jump_cap, derive_non_struct_rejected,
+  decl_after_statement_named — 561 / 561), the gates that name a changed fn or emitted helper, every gate using
+  `#derive` (compile_time_strings_not_emitted, coverage_exec_hits, simd_intrinsic_operand_slots,
+  compiled_messages_name_live_files, derive_layout_backstop, dx_diag_format, bool_checked, derive_accessors_inlined,
+  derive_cap_compile_unit, derive_cstring_field, derive_directive_refused, derive_with_public, directive_fork_parity,
+  duplicate_fn_attribution, dyn_checked, file_marker_forge_refused, generic_struct_field, if_expr_checked,
+  lexer_attribute_word_boundary, lint_reports_unparseable, narrow_fields_checked, preprocessor_scratch_bounds,
+  public_marker_scoped_to_its_item, redefinition_layout_and_enum_over_var, struct_field_separator, tuple_checked,
+  heapmap, api_surface_derive_matches_emitter, api_surface_multiline_strings, guide_examples_compile) and
+  tcyr_epilogue_shape.
+- **Per-file exit-code loop:** tests/tcyr/derive/*.tcyr and tests/tcyr/crossos/derive_*.tcyr — 26 files,
+  derive_fields_at_cap.tcyr among them — on 8 legs: x86_64, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1, qemu-aarch64, cx
+  (cxvm), PE `CYRIUS_TARGET_WIN=1` and PE cycc_win_cross under wine (a private prefix, its server stopped): 208 / 208
+  exit 0.
+- **Real hardware:** derive_fields_at_cap.tcyr exits 0 (12 / 12) on ach, ecb, pi and cass at the head; at H-1, ecb,
+  ach, pi and cass `SELFHOST_OK` and 424 / 424 crossos files (H-1 above). Host scratch removed.
+
+### A Windows environment value round-trips as UTF-8 (a13) (the wenv lane, wave 2d)
+
+Branch `l6719-wenv` (cut from the integration head `78eb34daa`), 10 commits in two units (H2: the getenv size fix,
+a13, and a doc fix met beside them; H3: argv_past_last_argument.tcyr's P3 row on Windows), one review round: seven
+must-fix, all wording or placement. Six were applied as tree commits (V2-5r – V2-10r, comment and doc only, every
+binary byte-identical); the seventh rewrote the lane's own migration text so it names no consumer (head `2491e108e`,
+merged `11afad9b9`). No file-as-issue items, and nothing staged. `src/` changed (a new PE reroute and the compiler's
+own environment reader): seed-derive passed in the lane and is required again at integration. Decisions: a13, the
+agent default taken at integration (2026-12-11), which the user can turn. The getenv size fix (V2-1) needed none of
+its own. H3 applies a10 and a12, also agent defaults of 2026-12-11. Two issues resolved: one filed by bhava's port
+(2026-12-09), one staged by the wsproc lane's review (2026-12-11) and filed at integration (`e32efd8d8`).
+
+#### V2-1 — Windows `getenv` sizes the value first: a set and empty variable reads "", a value of 4,096 bytes or more reads whole (lane wenv, commit 8be4dcfe2)
+
+- **Fixed: Windows `getenv` read a set and empty variable as unset, and refused any value of 4,096 bytes or more**
+  (filed by bhava's port, probe P8-02). The PE arm read through GetEnvironmentVariableA (reroute 0xF015) into a fixed
+  4,096-byte buffer, and it took the characters WRITTEN as its answer. That count is 0 for an empty value, so `X=`
+  answered 0, the "not set" answer, where Linux answers "". A value of 4,096 or 20,000 bytes answered 0 too, where
+  Linux answers the value. The filing's table (cyrius 6.7.18, wine 11.23): `GE_EMPTY` `0 -1` and `GE_4096` `0 -1`,
+  against Linux's `1 0` and `1 4096`.
+- lib/io.cyr's new `_getenv_win` (getenv's Windows arm) asks the size first. The call with no buffer answers the
+  size it needs, its NUL included: 0 only for a name that is not set, 1 for a set and empty one. It then reads into a
+  buffer of that size.
+  - A value that grew between the two calls is asked for again at its new size.
+  - A value that was emptied or removed between them is sized once more. This closes the race the filing's sketch
+    left open ("a variable removed between its two calls reads as empty").
+  - Four rounds at most.
+  - V2-2 moves the same function to the W call; the sizing is unchanged.
+- getenv's header and the guide's getenv bullet state it: `""` for a set and empty variable on every target, and a
+  value read whole whatever its length.
+- Rows: new tests/tcyr/crossos/env_value_round_trip.tcyr, which spawns itself. A child is told its case by a
+  `--envq=<k>` marker argument. It exits 77 when the value is the case's, 31 when getenv answered "not set" for a
+  value, 32 for a value of another length, 33 for the same length but other bytes, and 34 for a value under a name
+  that was not set. E: `exec_env` with an empty value, 4,095-, 4,096- and 20,000-byte values, and an unset name. U:
+  an unset name, in-process. V2-2 grows the file.
+- Before → after: under wine the old arm failed 3 rows (the empty, 4,096- and 20,000-byte values: child exit 31);
+  the new arm passes 6 / 6. x86_64 6 / 6, cxvm 1 / 1 (U). cass ran the final file (V2-2).
+- Re-run by the docs pass at the integration head `639deaace`: the filed repro's probe (`genv.cyr`, verbatim) under
+  wine prints Linux's column (`1 0`, `1 4095`, `1 4096`, `0 -1`). Its 0xF015 size query still answers 1 / 4096 /
+  4097 / 0, because the reroute stays for programs that call it.
+- No decision of its own. It follows getenv's documented contract (0 = not set), the consumer-filed repro's Linux
+  column (the repro is the spec), and a13's brief row, which passes "" and expects it back exact.
+- Issue:
+  [2026-12-09-pe-getenv-reads-an-empty-value-as-unset.md](docs/development/issues/archived/2026-12-09-pe-getenv-reads-an-empty-value-as-unset.md).
+
+#### V2-2 — a Windows environment value round-trips as UTF-8 (lane wenv, commit 5d98e0263)
+
+- **Windows: an environment value round-trips as UTF-8** (a13, agent default 2026-12-11). There were two halves,
+  one class: UTF-8 bytes were treated as one UTF-16 unit, or one ANSI byte, each.
+  - The writers: the block that `exec_env` / `exec_env_str` / `async_spawn_process` / `async_run_process` hand a
+    child zero-extended every byte. These are lib/process_win.cyr's `_win_wenvblock_vec` (through `_w_append_bytes`)
+    and lib/async_win.cyr's `_asw_wenvblock` (through `_asw_wappend`). A non-cyrius child read `é` as `Ã©`.
+  - The reader: `getenv` asked GetEnvironmentVariableA, which answers in the ANSI code page.
+  - The filed value `café 日` is 9 bytes (63 61 66 C3 A9 20 E6 97 A5). It reached a cyrius child's getenv as 9
+    bytes with its 0x97 replaced, so the filed repro exited 109 (a 9-byte value that is not the one sent) under wine and
+    on cass, and 1 on Linux. The docs pass measured the bytes under wine against the lane-base lib (`78eb34daa`):
+    `99 97 102 195 169 32 230 63 165`, the 0x97 turned into `?`. (The staged filing, the lane's commit message and
+    three of its comments — lib/syscalls_windows.cyr, pe_getenv_wide_reroute.sh, env_value_round_trip.tcyr — said
+    the value is 10 bytes and arrived as 9. It is 9, and arrived as 9 with one byte replaced. Integration's
+    comment-only fix `e32efd8d8` corrects the three comments.)
+- The writers now put each well-formed UTF-8 sequence as its character (a surrogate pair past U+FFFF) and any other
+  byte as its Latin-1 unit, as the command line has since wsproc's W-3 (a12's builder; lib/syscalls_windows.cyr's
+  `_win_put_char`).
+  - `_win_wenvblock_vec` writes each entry through `_w_append_cstr`.
+  - `_asw_wappend` steps by `_win_u8_step` and writes through `_win_put_char`.
+  - `_w_append_bytes` is removed. It was private, had no other caller, and was added earlier in this release (W-3),
+    so it never shipped.
+- The reader: `_getenv_win` writes the name as UTF-16 (`_win_wide`) and asks kernel32!GetEnvironmentVariableW. It
+  gives the value back as UTF-8 (`_win_u8_from_wide`): a surrogate pair as its 4-byte character, and an unpaired
+  surrogate as its 3-byte form (ED A0 80 for U+D800). That is how lib/args.cyr's `_args_w2u8` gives an argument
+  back. The brief offered U+FFFD or the 3-byte form, matching a12's reverse direction, and the lane took the 3-byte
+  form. New in lib/syscalls_windows.cyr: `_win_wide`, `_win_u8_from_wide`, `_win_wget`, `_win_wpair` and
+  `_win_put_u8`.
+- **The new PE reroute: `syscall(0xF050, wname, wbuf, units)` → kernel32!GetEnvironmentVariableW, argc 4,
+  literal-only.**
+  - It answers the units written (no NUL), the size needed (its NUL included) when `units` is too small, and 0 for a
+    name that is not set. The answer is a DWORD, zero-extended.
+  - `_pe_ensure_getenvw` (src/backend/pe/emit.cyr) registers the import, and `EGETENVW_PE` (src/backend/x86/emit.cyr)
+    emits the call. `_PE_ROUTE_ENVW` (src/frontend/parse/expr/callee.cyr) is chained from `_PE_ROUTE_FILELOCK`
+    through a var, not `return f(...)`, because cybs miscompiles a tail call. The aarch64 and cx backends get stubs.
+  - The routed-number note, printed for an unrouted syscall under `CYRIUS_TARGET_WIN=1`, ends `+ 0xF050 (kernel32:
+    GetEnvironmentVariableW).`. It grew from 1730 to 1775 bytes.
+  - 0xF015 (GetEnvironmentVariableA) stays routed for programs that call it. No first-party code calls it now.
+- **The compiler and the CLI move to the W calls in the same bite.**
+  - The compiler: `_read_env`'s Windows arm (src/backend/common/env.cyr) asks 0xF050. It uses stack buffers,
+    because it runs in the gvar-init prologue before `alloc_init`. It converts the value into `_env_scratch` with the
+    new `_env_w2u8`, refusing by name past 255 bytes as before. So a path knob (`CYRIUS_LIB_OVERLAY`,
+    `CYRIUS_COVERAGE_FILE`) is the UTF-8 it names. The knobs' empty-is-off rule is unchanged, since the W call
+    answers 0 for an empty value too.
+  - The CLI reads: cbt/core.cyr's `_win_getenv_into` / `_win_getenv_alloc` now go through getenv. That covers
+    USERPROFILE, CYRIUS_HOME, TEMP / TMP, CYRIUS_DEFINES (via `_cfg_env`), the mode switches and the "is it 1"
+    probes.
+  - The CLI writes: cbt/manifest.cyr's `_win_setenv` calls SetEnvironmentVariableW with `_win_wide`'s name and
+    value. That covers CYRIUS_LIB_OVERLAY, CYRIUS_TEST_FILE / CYRIUS_TEST_DIR, and the coverage and injected
+    entries.
+  - Why they move together: a value cbt set with the A call and a test read with the new W getenv arrives as
+    mojibake (measured: the gate's axis-7 unit exits 14 with `_win_setenv` left on A). The A → A pair it replaced
+    came through only while the ANSI code page is single-byte.
+  - cbt/cyrius.cyr's `CYRIUS_RESOLVED=1` stays on SetEnvironmentVariableA (an ASCII constant).
+  - cycc.exe and cyrius.exe now import GetEnvironmentVariableW, not GetEnvironmentVariableA.
+- ⚠ **The brief's 0x97 row, as a13 sets it.** Under a13 a lone 0x97 is written as its Latin-1 unit U+0097, and getenv
+  returns UTF-8, so a cyrius child on Windows reads C2 97, not the byte 0x97. The row asserts the exact bytes on
+  Linux / macOS and a13's form on Windows (C2 97; likewise ED A0 80 → C3 AD C2 A0 C2 80, and a cut
+  `caf\xC3` → `caf` C3 83). Exact bytes for an ill-formed byte would need a lossless escape scheme a13 did not choose.
+- Guide: the process section says the env block carries UTF-8 as characters. The Environment section names 0xF050,
+  how a lone surrogate and a non-UTF-8 byte come back, and the compiler's and the CLI's reads.
+- Rows: env_value_round_trip.tcyr grows to 12 cases through four verbs: E `exec_env`; S `exec_env_str` (Str argv
+  and environment); and A, `async_spawn_process` + `task_join` and `async_run_process` (async_win's own block
+  writer).
+  - The 12 cases: empty; 4,095, 4,096 and 20,000 bytes; unset; `café 日` (the filed value); `plain`; `x😀y` (a
+    surrogate pair); a lone 0x97; ED A0 80; a cut sequence; and a non-ASCII NAME (`EVQ_é日`).
+  - Together with U that makes 49 shared rows.
+  - Windows only, 68 rows in all:
+    - W1 `_win_u8_from_wide`: 1-, 2- and 3-byte characters, a pair, lone high and low surrogates, a high before a
+      non-surrogate, U+0097, U+FFFF, and nothing.
+    - W2: the exact UTF-16 bytes `_win_wenvblock_vec` (cstr and Str) and `_asw_wenvblock` write.
+    - W3: values SetEnvironmentVariableW holds (a lone surrogate, an empty value, a CJK name and value).
+- New gate tests/gates/platform/pe_getenv_wide_reroute.sh (wired in scripts/check.sh after
+  pe_last_error_reroute.sh; floor 10 rows; any axis that cannot run is a SKIP, never a PASS).
+  - Static and import axes: the route works at argc 4 and is reported at argc 3; the note ENDS with 0xF050; the
+    probe, cycc.exe and cyrius.exe import GetEnvironmentVariableW and not ...A; no first-party code line calls
+    0xF015.
+  - Under wine: env_value_round_trip.tcyr (floor 60 rows); a CJK `CYRIUS_LIB_OVERLAY` (`ov日`), whose program exits
+    42; and `cyrius.exe test` with CYRIUS_HOME a CJK directory, in a Cyrillic + CJK project (the unit reads
+    CYRIUS_TEST_DIR and opens CYRIUS_TEST_FILE).
+  - Edited:
+    - pe_last_error_reroute.sh axis 6b: the note is printed whole past 0xF04F, and the END is now this gate's pin.
+    - pe_compiler_reads_env.sh axis 2: the W import.
+    - cbt_fork_sites_have_pe_arm.sh: the `_w_append_bytes` pattern is dropped.
+    - Comments in poison_env_rung.sh and cx_compiler_reads_env.sh.
+- Before → after:
+  - The filed repro (env.cyr, verbatim): x86_64 Linux 1. Wine (LANG=C.UTF-8) 109 → 1. cass 109 → 1. The docs pass
+    re-ran it at `639deaace`: 1 under wine with LANG unset and with LANG=C.UTF-8 (109 with the lane-base lib in
+    both).
+  - env_value_round_trip.tcyr: 49 / 49 on x86_64, pi, ecb and ach (the premise legs). 68 / 68 under wine and on
+    cass. cxvm 1 / 1.
+    - Before (the `78eb34daa` lib, the W rows left out): 36 of 49 failed under wine and on cass.
+    - With the size fix alone (V2-1's lib): 24 failed under wine.
+    - qemu-aarch64 cannot run it: a self-spawn execs an aarch64 binary, and this box has no aarch64 binfmt. pi is
+      the leg.
+  - A CJK `CYRIUS_LIB_OVERLAY` with cycc.exe on cass: the new compiler builds (0) and the program exits 42.
+    `78eb34daa`'s cycc.exe gave `error: cannot open include file: lib/evqov.cyr`. Same under wine.
+  - `cyrius.exe test` with CYRIUS_HOME `…\日new` in project `проект日`, on cass: the new toolchain exits 0. The
+    `78eb34daa` toolchain under `…\日old` exits 1. Under wine it names the cause: `cyrius.cyml pins version 6.7.18
+    but it is not installed at …/?old/…`, the home read through the ANSI code page.
+- Mutations:
+  - The block writers byte-widened again: RED, 15 failed under wine and on cass. These were `café 日`, the 4-byte
+    character and the non-ASCII name through every verb, plus W2. The lone-byte cases stay green under it, because a
+    byte-widened byte IS its Latin-1 unit.
+  - pe_getenv_wide_reroute.sh passed 10 / 10 under sh and under `bash -eo pipefail` (~16 s). Six mutants, each
+    built in a copy of the tree, are all RED:
+    - the route row removed: axes 1, 3, 5 (47 rows), 6 and 7;
+    - the note's count left at 1730: axis 2;
+    - the writers byte-widened: axis 5 (15 rows);
+    - `_win_setenv` on the A call: axis 7 (exit 14);
+    - `_win_getenv_alloc` on 0xF015: axes 3, 4 and 7;
+    - `_read_env` on 0xF015: axes 3, 4 and 6.
+- For whoever adds the next PE reroute: re-count the routed-number note (1775 bytes now) and move the "note ENDS
+  with" pin from pe_getenv_wide_reroute.sh axis 2 to the new gate.
+- Issue (staged by the wsproc lane's review, filed at integration):
+  [2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md](docs/development/issues/archived/2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md).
+
+#### V2-3 — getenv's header and the guide say Windows keeps no environment copy (lane wenv, commit 6b8524bd3)
+
+- The guide's getenv bullet and getenv's own header said the environment is read once and kept for the life of the
+  process. On Windows, `_getenv_win` asks the system for the one name on every call, so it sees a variable the
+  process has set since (SetEnvironmentVariableW; env_value_round_trip.tcyr W3 relies on it). Both now say so.
+  Comment and guide only; no row. (Before 6.7.19 the Windows arm also asked per call. Only the text was wrong.)
+- No issue (met while fixing V2-1 and V2-2).
+
+#### V2-4 — argv_past_last_argument.tcyr's P3 row (an empty last argument) runs on Windows (lane wenv, commit 02a9a6386)
+
+- The agree lane (G-3, `c268e6669`) compiled P3 out of the PE build with `#ifndef CYRIUS_TARGET_WIN`. Windows
+  `exec_env` joined the vec with spaces, unquoted, so the "" never reached the child. a12 (wsproc W-2, `ad1bd7108`,
+  lib/syscalls_windows.cyr's `_win_argv_wline`) writes an empty element as `""`, so the fence comes off.
+  - The header now says why Windows runs P3. A space-joined, unquoted line gave the child no argument (`argc()` 2,
+    exit 3).
+  - P3 passed on Windows at once: a12 needed no fix.
+  - Test only (no `src/`, `lib/` or gate change). No gate counts this file's rows: a grep of tests/gates, scripts
+    and programs/checks finds only the file naming itself.
+- Rows: the existing P3 row (`exec_env([prog, "one", ""], env)` reaches the child as `argc()` 3, `argv(2)` "",
+  `argv(3)` 0) now also runs on PE: 17 rows on Windows, 16 before.
+- Measured:
+  - x86_64: 17 / 17, also under CYRIUS_IR=1, IR=3 and DCE=1.
+  - PE under wine (LANG=C.UTF-8): 17 / 17 built by build/cycc_win_cross, and 17 / 17 built by cycc.exe under
+    wine. The two .exe are byte-identical.
+  - cass: 17 / 17 compiled natively by cycc.exe, and 17 / 17 for the cross-built .exe (`fc /b` equal).
+  - pi: 17 / 17, built by the native main_aarch64_native compiler from the tree.
+  - ecb 7 / 7 and ach 7 / 7, built by native Mach-O compilers from the tree. There is no blob there, so B1–B4 do
+    not run; P3 already ran there.
+  - cxvm: 3 / 3. P2–P4 are fenced off cx, as before.
+  - qemu-aarch64: 14 / 17, as before. P2–P4 exit 127 because this box registers no aarch64 binfmt; pi is the leg.
+- Mutation: `_win_arg_bare` answering 1 for "" (the empty element written bare, the pre-a12 shape) makes P3 RED
+  under wine and on cass: `FAIL: P3 … (got 3, expected 0)`, 16 passed / 1 failed.
+- tcyr_epilogue_shape.sh PASS; cyrfmt --check clean; cyrlint 0 warnings.
+- Decisions: a10 (`argv(n)` is 0 past `argc()` on every target; its row "green on every target") and a12 (each argv
+  element is one argument on Windows, "" included), both agent defaults of 2026-12-11. Nothing new.
+- No issue file. The tidy lane's staged note (2026-12-11-argv-past-last-argument-differs-linux-windows-vs-macos.md)
+  is answered by a10 and was not filed (G-3). This completes its row, and the note wsproc left for integration.
+
+#### V2-5r — the getenv crossos headers name GetEnvironmentVariableW as Windows' reader (lane wenv, review fix, commit 77f473bb7)
+
+- getenv_environment.tcyr (two places), getenv_survives_alloc_reset.tcyr and env_block_matches_getenv.tcyr still
+  said getenv asks GetEnvironmentVariableA. They now name GetEnvironmentVariableW (0xF050; GetEnvironmentVariableA
+  before 6.7.19) and say "GetEnvironmentVariableW is case-insensitive". Comment only; the rows do not change.
+- Issue:
+  [2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md](docs/development/issues/archived/2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md).
+
+#### V2-6r — the 0xF015 emitter comments say no first-party code calls it since 6.7.19 (lane wenv, review fix, commit a771253a9)
+
+- src/backend/pe/emit.cyr said in the present tense that the CLI uses GetEnvironmentVariableA (now "used it").
+  x86/emit.cyr's `EGETENV_PE` and parse/expr/factor.cyr called 0xF015 "the Windows env-read path". Each site now
+  says: "Kept routed for programs that call it; since 6.7.19 no first-party code does — getenv, _read_env and the
+  CLI read through 0xF050 GetEnvironmentVariableW (CHANGELOG [6.7.19])". pe_getenv_wide_reroute.sh axis 4 pins that.
+- The other GetEnvironmentVariableA mentions were checked and left alone, each historical or describing a program
+  that really calls 0xF015: cbt/commands/capacity.cyr, env.cyr's v6.6.6 block, the aarch64 `EGETENV_PE` stub label,
+  the build_config_windows_arm / cli_pe_pinned_redirect / cbt_self_builds_scrub_env / coverage_exec_cli stubs, and
+  cli_home_matches_cycc.
+- Comments only: cycc's fixpoint is byte-identical to the lane's build/cycc.
+- Issue:
+  [2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md](docs/development/issues/archived/2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md).
+
+#### V2-7r — `_env_refuse_long`'s header comment heads its own fn again (lane wenv, review fix, commit ef3441ec6)
+
+- V2-2 put the `#ifdef CYRIUS_TARGET_WIN … _env_w2u8 … #endif` block between the "A value longer than 255 B …"
+  comment and `fn _env_refuse_long` (src/backend/common/env.cyr), so the comment read as `_env_w2u8`'s. The block now
+  sits above the comment, as the base had it. Placement only: cycc's fixpoint and cycc_win_cross are byte-identical
+  to the lane's.
+- Issue:
+  [2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md](docs/development/issues/archived/2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md).
+
+#### V2-8r — `_w_append_cstr`'s header names the environment block it also writes (lane wenv, review fix, commit 06a30fbd2)
+
+- lib/process_win.cyr's `_w_append_cstr` header said it appends to "the UTF-16LE command line". It now says "a
+  UTF-16LE command line or environment block". It adds that `_win_wenvblock_vec` writes each entry through it since
+  6.7.19's a13, so a cyrius child's getenv reads back the UTF-8 the parent set. Comment only.
+- Issue:
+  [2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md](docs/development/issues/archived/2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md).
+
+#### V2-9r — the guide and `_getenv_win` state getenv's two zeros and the well-formed qualifier (lane wenv, review fix, commit af5c5cc2a)
+
+- The guide's getenv bullet said "or 0 when `name` is not set". That dropped the other 0, which getenv's header
+  states and `_getenv_win` returns: a copy that could not be allocated. It now reads "or 0 when `name` is not set (or
+  the copy could not be allocated)".
+- The guide's Environment paragraph and `_getenv_win`'s header said a value a cyrius parent set comes back "byte for
+  byte". Under a13 that holds only for well-formed UTF-8 (a lone 0x97 comes back C2 97). Both now say "a well-formed
+  UTF-8 value a cyrius parent set comes back byte for byte". `_getenv_win`'s header also gives the Latin-1 case
+  (0x97 as C2 97), which the guide already gave. Both paragraphs are reflowed. Doc and comment only.
+- Issues:
+  [2026-12-09-pe-getenv-reads-an-empty-value-as-unset.md](docs/development/issues/archived/2026-12-09-pe-getenv-reads-an-empty-value-as-unset.md),
+  [2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md](docs/development/issues/archived/2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md).
+
+#### V2-10r — pe_getenv_wide_reroute.sh's header names the file axis 6 really includes (lane wenv, review fix, commit 2491e108e)
+
+- The header said axis 6 builds `include "lib/q.cyr"`, opening `ov日/q.cyr`. The axis writes and includes
+  `lib/evqov.cyr` / `ov日/evqov.cyr`, and the header now names those. Comment only.
+- Issue:
+  [2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md](docs/development/issues/archived/2026-12-11-windows-non-ascii-environment-value-does-not-round-trip.md).
+
+#### wenv lane — the lane gate
+
+- **Fixpoint (head `2491e108e`):** c2 == c3 == build/cycc (cmp), equal to the lane's build/cycc before the review
+  fixes. Rebuilt from the tree, each byte-identical to build/: cycc_win_cross, cycc_aarch64, cycc_cx, cxvm, cyrius,
+  cyrfmt, cyrlint, cyrdoc and cyrius_check. main_aarch64_native, main_aarch64_macho and main_x86_macho compile (at
+  H2). Nothing under build/ is committed; integration rebuilds cycc and the ARM binary.
+- **Seed-derive: required (`src/` changed), OK.** `sh scripts/seed-derive-cycc.sh`: "build/cycc is
+  machine-derivable from the 29024-byte seed" (gen2 == build/cycc, gen2 == gen3, same diagnostics). It passed at
+  V2-2 and again at the head. Integration must run it again.
+- **The gate set: 69 gates**, each run alone (six at a time, load ≤ 7.4 on 16 cores) under sh AND
+  `bash -eo pipefail`. The set:
+  - the six the lane added or edited: pe_getenv_wide_reroute, pe_last_error_reroute, pe_compiler_reads_env,
+    cbt_fork_sites_have_pe_arm, cx_compiler_reads_env, poison_env_rung;
+  - every gate `grep -rlw` finds naming one of the lane's 40 changed functions or its five changed .tcyr files;
+  - the gates that read the guide;
+  - the 18 gates that run cyrius.exe under wine;
+  - removed_symbol_census, check_gate_census, cybs_call_arity_named, stdlib_alloc_checked_census,
+    tcyr_epilogue_shape, guide_examples_compile, the api_surface trio, build_config_windows_arm, coverage_exec_cli and
+    the PE reroute gates.
+- **Result: 138 runs, 0 red, 0 SKIP.** gates_verdict_under_pipefail (`# check: serial`) ran alone afterwards: sh 0,
+  bash 0 ("61 gates reach their verdict"). At H2 a wider set ran under sh: 73 gates naming a changed function, file,
+  reroute or the note, plus 15 that run cyrius.exe under wine, all exit 0.
+- **check.sh summary: not run in the lane.** The integration runs the one full suite.
+- **Lint and docs:** cyrfmt --check is clean on the changed files. cyrlint warning counts are unchanged for every
+  changed file: equal to `78eb34daa`'s at H2 and to `02a9a6386`'s at the head. cyrdoc --check is clean on lib/io.cyr
+  and lib/process_win.cyr.
+- **The per-file exit-code loop** covered every .tcyr the lane added or changed, and every run exited 0 with 0
+  failed:
+
+  Columns: env_value_round_trip (evrt), argv_past_last_argument (apla), getenv_environment (ge),
+  getenv_survives_alloc_reset (gsar), env_block_matches_getenv (ebmg).
+
+  | Target | how it was built and run | evrt | apla | ge | gsar | ebmg |
+  |---|---|---|---|---|---|---|
+  | x86_64 Linux | | 49 | 17 | 4 | 11 | 11 |
+  | cxvm | | 1 | 3 | 4 | 8 | 11 |
+  | wine | private prefix, LANG=C.UTF-8 | 68 | 17 | 4 | 4 | 3 |
+  | cass | cross-built .exe, rc from a .bat | 68 | 17 | 4 | 4 | 3 |
+  | pi | cross-built with the tree's cycc_aarch64 | 49 | 17 | 4 | 11 | 11 |
+  | ecb | Mach-O arm64 cross-built, ad-hoc codesigned | 49 | 7 | 4 | 11 | 11 |
+  | ach | Mach-O x86_64 cross-built | 49 | 7 | 4 | 11 | 11 |
+
+  The first ecb run without `codesign -s -` was SIGKILLed (137) by AMFI before main: an unsigned cross-built binary,
+  not a test result.
+- **Hardware.** The final loop ran cross-built binaries on pi, ecb, ach and cass. Native compiles were run in H2 and
+  H3:
+  - cass: cycc.exe compiled argv_past_last_argument natively and honoured a CJK CYRIUS_LIB_OVERLAY; cyrius.exe ran
+    `test` under a CJK home;
+  - pi: the tree's native aarch64 compiler;
+  - ecb and ach: native Mach-O compilers from the tree.
+
+  The integration's cross-OS leg runs the full self-host. Host scratch (`~/_evq_h2`, `~/_wenv_h3`, `~/_wenv_fix` on
+  pi / ecb / ach; `C:\cyrius-tests\…` on cass) was removed and checked gone, and the lane's private wineservers were
+  stopped.
+
+### Integration — on `l6719-integ`
+
+- **The merges**, each lane merged whole after one review round (`l6719-integ` cut from main `036f8edd7`): wave 1 —
+  refold `756218806`, net `faef685e0`, strcat `b8df567a3`, simd `12d12ff23`, alloc `65f8a0656`, parse `64f6ce1d5`,
+  iotls `559260adb`, derive `b4b5dafbb`, memmove `5732d8515`; wave 2, what wave 1 met but could not settle (cut from
+  `5732d8515`) — dp8 `72c80183d` (a5), derive2 `e9aa73078` (a6), tidy `5710513b1` (a7, a8); wave 2b, what the
+  release-docs pass measured on the merged tree (cut from `5732d8515`) — memfix `87134681a`, polish `50f43f005`;
+  wave 2c (cut from `5710513b1`) — agree `f180f5c07` (a9, a10), wsproc `78eb34daa` (a11, a12); wave 2d (cut from
+  `78eb34daa`) — jumpcap `ee9c590dd`, wenv `11afad9b9` (a13). a5 – a13 are agent defaults taken at integration, each
+  named in its lane's section. Two of the later lanes repair regressions earlier lanes of this release made, which no
+  release had: memfix (the memmove lane's chunked memcpy / memmove read src unaligned on aarch64 when src and dst
+  differ mod 8, a fault before the MMU is on) and jumpcap (6.7.19's own `#derive` decoder work cut the largest struct
+  that builds on x86 to 42 `Str` / 21 `Vec<#derive struct>` fields, where 6.7.18 built 76 / 23; now 256 for every
+  kind).
+- **The merge conflicts**, resolved on the merge commits:
+  - Lanes that fixed the same gate for `bash -eo pipefail`: net `faef685e0` (seven gates refold's `65f8a0f91` had
+    fixed too, and the census), alloc `65f8a0656` (three, against net's `ec5dc84c3`), parse `64f6ce1d5` (three,
+    against net's and refold's), memmove `5732d8515` (`emitelf_obj_scratch_derived.sh`, against derive's `36d90ec68`;
+    `stdlib_alloc_checked_census.sh`, against net's), tidy `5710513b1` (`simd_param_inline.sh`, against dp8's
+    `57f87903e`), polish `50f43f005` (`fmt_continuation_contract.sh`, against tidy's `96d6bff87`). The first parent's
+    copy was kept, so each fix is in the tree once, and `gates_verdict_under_pipefail.sh`'s GATES list and ledger
+    were unioned (agree `f180f5c07` and wsproc `78eb34daa` conflicted in that file alone).
+  - The net merge took the first parent's text for its conflicted files, which also dropped `ec5dc84c3` hunks that
+    had not conflicted: `mutex_single_owner.sh`'s and `freelist_agnos_mmap.sh`'s PASS / FAIL verdict lines,
+    `tls_sigil_include_warning_free.sh`'s `|| true` on a refused build, and the awk error lists of
+    `aggregate_copy_assign_slots.sh` / `f64_exp_infinite_argument.sh`. The census read the two verdict-less gates
+    STOPPED; dp8 (`2aaa7fe7e`, three files) and tidy (`96d6bff87`, all five) put the net lane's text back.
+  - iotls `559260adb`: the stdlib reference's `sock_send` row (the net lane's new `net_connect_nb` row beside iotls's
+    edit of it: both kept), and `stdlib_alloc_refusal_sentinels.sh`'s probe floor, 67 → 63 (sha1's three rows became
+    two allocates-nothing rows; regex's three lazy-init buffers left the heap).
+  - memmove `5732d8515`: roadmap.md's proposals line — strcat and memmove each archived its proposal; both links point
+    into `proposals/archived/`.
+  - tidy `5710513b1`: `cx_crossos_rows_run.sh` — tidy's two new rows renumbered R32 / R33 (dp8 had taken R30 / R31),
+    WANT 89.
+- **The rebuild** (`639deaace`): no lane committed `build/`, so build/cycc was rebuilt once, at the merged tree (waves
+  1 – 2d): the fixpoint, 2,963,840 B (`.text` 2,789,016; 6.7.18 released at 2,929,832 B, +34,008), and
+  build/cycc-native-aarch64 cross-built in lockstep, 3,230,264 B (6.7.18: 3,155,368); seed-derive OK. No compiler
+  source changed after it: `276485a59` touches lib/alloc.cyr's comment only, and `2e27d3eee`'s lib/io.cyr and
+  lib/regex.cyr are not compiler source (src/ includes lib/alloc.cyr and lib/vec.cyr alone).
+- **The merged tree's one full check.sh** (at `639deaace`): 611 / 611 shell gates gave a result, the driver 125 / 128;
+  6 red rows (the check binary, for 3 driver rows, and 5 shell gates) and 1 SKIP (`header_spellings_and_size.sh`, the
+  release gate's run 1, below). Each fixed in `276485a59` and re-run alone, PASS:
+  1. `scripts/sign-efi-gate.sh` — the refold's sigil (3.14.5) made it red twice, by two of sigil 3.14.1's fixes. Its
+     fixture was not a well-formed PE: the filler bytes declared 18,246 sections, and AUTH-6 refuses a section table
+     outside the image (the fixture declares 0 sections now, and an optional header through data directory 4). Its
+     independent oracle hashed the whole SpcIndirectDataContent TLV; AUTH-1 hashes its contents, as EDK2,
+     osslsigncode and Windows do — sigil through 3.14.0 hashed the TLV, "so EDK2 firmware refused every sigil-signed
+     image": `cyrius sign-efi` through 6.7.18 made images EDK2 refused. The oracle hashes the contents now (short and
+     0x81 / 0x82 long-form lengths).
+  2. `dead_code_floor.sh` — two fns newly unreachable in one fork each: `_arg_is_strict` in the win fork (Windows
+     reads `--strict` through `_warg_is_strict`) and `_simd_tail` in cx (no packed loop there); both recorded in
+     `tests/fixtures/dead_code_floor.txt`.
+  3. The driver's api-surface row — lib/args.cyr's new cx arm defines `argc` / `argv` / `args_init` a second time;
+     the snapshot lists each definition (+3 lines).
+  4. `deps_out_of_closure_named.sh` — lib/alloc.cyr includes lib/alloc_scope.cyr on every target now (`alloc_push`
+     / `alloc_pop`), so alloc's closure is one file larger: 16 / 15 / 15 → 17 / 16 / 16.
+  5. A lib/alloc.cyr comment line past 120 columns, integration's own edit in `651d7498b`, which made the driver's
+     lint row, `audit_walk_fails_closed.sh` (D4) and `check_driver_builds_its_tools.sh` (axis 2) red; rewrapped.
+  6. The driver's doc-stamp row — state.md's cycc row cited 6.7.18's size; it cites the live 2,963,840 B.
+- **What integration's review notes and the docs passes met in the tree**, each its own commit:
+  - `651d7498b` (the release-docs pass, on the merged tree after wave 2c): file_read_whole's header states the bound
+    — a buffer grows in place while it fits the bump heap's current chunk, and past the chunk's end a growth copies —
+    and `_alloc_copy_min`'s comment says only the bump heap grows through `realloc_via` (comment-only; the fixpoint is
+    identical); the 2026-11-07 issue's Progress line credits each empty vec to the code that makes it; x86 `iv_dp8`
+    needs SSE4.1 since its exact kernel (`pmovzxbw` / `pmovsxbw`), where the saturating one needed SSSE3 (the guide
+    and the stdlib reference); the two staged notes the wsproc lane resolved are filed, so the close archives them
+    with their banners.
+  - `7e1cffe93` (the memfix review's staged note, closed as the documented behaviour, not filed): the guide says no
+    built-in `realloc_via` releases the block it moved away from — the bump heap's stays until `alloc_reset()`, an
+    arena's until its reset — and `poison_allocator()` keeps the outgrown block listed live by the same contract, so
+    a write through the old pointer is not a poison report.
+  - `e32efd8d8`: `café 日` is 9 bytes, and its 0x97 (日's middle byte) arrived as `?` — three comments
+    (lib/syscalls_windows.cyr, `pe_getenv_wide_reroute.sh`, `env_value_round_trip.tcyr`) said 10 bytes arriving as 9;
+    the Windows environment note the wenv lane resolves is filed, so the close archives it with its banner.
+  - `2e27d3eee` — **a defect, where two of this release's changes meet** (the docs reconciliation met it; no release
+    had it). On cx getenv's environment block, and on cx and agnos lib/regex.cyr's matcher memo, are taken from the
+    heap on first use (no private mapping there) and taken again after a heap reset, which the heap's reset count
+    shows (`_cx_heap_resets`, `_agnos_heap_resets`; the iotls lane). Inside an `alloc_push` scope (D7, the alloc
+    lane) `alloc()` draws from the scope's Allocator, so a FIRST getenv or search inside a scope put the block in the
+    scope, whose `reset_via()` moves no heap-reset count: getenv then answered 0 (cxvm: `HOME` read 0) and a search
+    wrote over the scope's next owner (92 planted words changed). Both take `_alloc_unscoped()`, the global heap,
+    now; natively both are mappings, unchanged. Rows:
+    `tests/tcyr/crossos/lazy_state_outlives_alloc_scope.tcyr` (15 rows; cxvm 11 passed, 2 failed with the old lib;
+    15 / 15 on x86_64, cxvm, qemu-aarch64 and wine) and `cx_crossos_rows_run.sh` R34 (91 / 91).
+  - `3d872997b` (the reconciliation's tree finds): `struct_name_param_collision.tcyr` includes the derive codecs'
+    definers (lib/str.cyr, lib/bayan.cyr), so it builds on cx, which refuses an undefined call even in a dead fn
+    (13 / 13 on cx, x86_64, aarch64); the archived memmove proposal names memfix's aarch64 shape; the 2026-11-07
+    Progress line names `_cy_nestcp`; `derive_fields_jump_cap.sh`'s mutation ledger says 242, as measured (it said
+    241); `_win_argv_wline`'s comment no longer says CreateProcessW refuses a line past 32,767 characters (wine ran
+    40,000; Windows documents the limit); the pipefail census describes `simd_param_inline.sh` once and names the
+    `fmt_continuation_contract.sh` text the tree carries. `cx_crossos_rows_run.sh`'s R31 header, citing a5 rather
+    than an unfiled note, rode in `2e27d3eee`.
+- **Filed at integration** (`dde9f37dc`, `2245e6c9e`, `503f00d16`; *Filed, not fixed*, below), and the 2026-11-13
+  thread-handle issue notes what 6.7.19 did for its item 1. **The decisions on their issues** (`4605d92f4`): D5 – D9
+  written onto the issues they decide, before the close archives them. D9 was asked at integration: the parse lane's
+  review fix `7c4b57725` makes each `[build]` / `[test]` module its own file, and a module's `private` covers that
+  module only (the user: "Per module").
+- **CLAUDE.md's cyrfmt rule** (`4bfdf7171`, the user's edit, made through the session at the user's word: "you can
+  update the claude.md rule"): a line continuing a `"lit" +` string join at paren depth 0 is +4 past the statement,
+  `--check` rejects 0, +2 and +8 there, and inside parens the paren rule applies.
+- **On main, mid-release — the macOS arm64 CI job** (`9bbe2b32f`, the user's ask: "The configuration
+  'macos-14-arm64-us-default' is not supported"): the Mach-O ARM64 Native job ran on macos-14, an image GitHub has
+  retired, so every run failed at queue time; it runs on macos-26. `ci_steps_delegate_to_driver.sh`'s runner → host
+  map read only the macos-14 / -15 / -latest labels, so the move would have failed its axis 5: any hosted arm64 label
+  (a bare version, -latest, -xlarge) maps to ecb and the -intel / -large x64 labels to ach.
+  `install_pillars_ship_the_checksum.sh` stops naming the retired label. Seven wave-1 lanes were cut from it (refold
+  from `e0e3b532d`, before it; net from refold's `fd8b0f9f1`).
+- **The release gate.** Run 1 (at `e32efd8d8`): steps 1 – 3 green, then RED on check.sh's one SKIP —
+  `header_spellings_and_size.sh` exits 77 with no clang on PATH, and the gate passes no SKIP that `RG_SKIP_ALLOW`
+  does not name. clang is on the box, `/usr/lib/llvm22/bin/clang`, off PATH (lanes had reported it "not installed").
+  Run 2 (the same commit, clang on PATH): GREEN — the fixpoint 2,963,840 B, ARM lockstep 3,230,264 B, seed-derive OK,
+  check.sh ALL GREEN (the driver 128 / 128, 611 / 611 shell gates, 0 skips), ecb · ach · cass · pi `SELFHOST_OK` +
+  `LIBTEST_OK` on the full tcyr corpus, self_compile 1,054 ms. `2e27d3eee` and `3d872997b` landed after it; the run at
+  the release head gives the figures in this entry's head.
+
+### The twelve folds vendored from their tags (the refold lane)
+
+#### Twelve folds vendored byte-identical from their tags (lane refold, commits ce32914fb, 1ea4acee2, debcdcfd9, 11a9812bf, 7290c4337, 445b9063b, 20a3e4440, b3279f7a9, 7c863b5da, 1b8d9f0cb, bc1dedb13, fd8b0f9f1, ff6bc1895)
+
+The user had moved every fold to cyrius 6.7.18 before the open ("all foldedin stdlibs have been updated to 6.7.18 and
+are ready for bringing into the next release"). Each `lib/<fold>.cyr` is its tag's `dist/<fold>.cyr` byte for byte:
+sakshi 2.7.0 (`99ff6aa`), bayan 1.11.3 (`12ffad7`), sigil 3.14.5 (`b34b122`), sankoch 2.10.1 (`0ce04d7`), niyama 1.2.1
+(`5d0bbf9`), ganita 1.5.0 (`61170a8`), patra 1.17.1 (`1f99b95`), yukti 2.5.0 (`f375fea`), vani 1.3.1 (`b26f40b`), mabda
+4.5.3 (`8d4450c`), sandhi 1.14.7 (`61ef17a`) and then 1.14.8 (`d5801b6`, below), yantra 1.3.0 (`a4e2c93`; its `dist/` is
+untracked, so the bundle is `cyrius distlib` at the tag on a clean `git archive`, reproducible, sha256 `2955228d…`).
+Each fold's bundle compiles standalone; every gate, `.tcyr`, `.fcyr` and `.bcyr` that includes a fold (130 of each kind
+measured) passes under `sh` and `bash -eo pipefail`. The API surface grows 5,932 → 6,566 public fns; the 28 names the
+folds removed or made private are each in `docs/retired-symbols.allow` with what replaces it (sigil 7, sankoch 13,
+patra 3, mabda 1, yantra 4). `docs/ecosystem.md`'s fold table names each tag (`fold_table_matches_vendored.sh`). The
+in-tree callers the folds' renames met were moved: `tests/tcyr/crossos/tls_crypto_lanes_reclaimed.tcyr` is
+`tls_crypto_retired_workers.tcyr` (sigil 3.14.0 retired the crypto lanes), `docs/lib-tls-contract.md` and lib/tls.cyr's
+comment describe the per-call working buffers, `fuzz/bayan_json.fcyr` follows bayan 1.11.3's serde number rules, and
+`thread_local_slot_collision.sh` reads sigil's slot under its 3.14 name (`6a29c3701`).
+
+#### sandhi 1.14.8 — `sandhi_json_get_string` decodes (D8), the RPC calls take their options (lane refold, commit ff6bc1895; sandhi 666203c, 519d0c3, 34c992c, d5801b6)
+
+Two issues filed against sandhi (2026-12-06) were fixed at sandhi's source and released as sandhi 1.14.8, which the user
+tagged and pushed; the refold vendored it byte-identical (the user, at the open: "if sandhi needs another repair and its
+not blocked lets get it into a released version patch so we foldin the fix"). The user's D8 (2026-12-11):
+`sandhi_json_get_string(_a)` returns a JSON string DECODED — `\n`, `\"`, `\\`, `\/`, `\b \f \r \t`, `\uXXXX` with
+surrogate pairs to UTF-8 (an invalid escape, a lone surrogate or `\u0000` gives 0: sandhi's own rule, beyond D8's text)
+— a JSON `null` gives 0, and a number / bool / object / array keeps its token text; the new `sandhi_json_get_raw(_a)`
+returns the raw token the old call returned; `sandhi_json_get_int(_a)` reads `true` as 1, `false` and `null` as 0.
+`sandhi_http_put_opts(_a)` and `sandhi_http_delete_opts(_a)` are new, and every `sandhi_wd_*` / `sandhi_ap_*` verb takes
+its endpoint's registered options (`sandhi_rpc_set_default_options`). sandhi's CI ran isolated
+(`programs/folds/sibci.cyr`: rc 0, 58 ok, 0 failed); the re-vendor is byte-identical, +6 public fns, and the 23 sandhi
+gates and 10 sandhi / yantra tests pass under both shells.
+
+#### api-surface, cyrfmt and cyrlint read each source whole (lane refold, commits c30ac51a1, 23f105867, fcde2bf44, c744c3c25)
+
+mabda 4.5.3's bundle (2,657,514 B) passed `programs/cyrius_api_surface.cyr`'s fixed 2 MiB read buffer, so the refold
+made `cyrius api-surface` refuse the stdlib itself. cyrfmt and cyrlint read into a fixed 1,052,672-byte buffer and
+refused anything larger, so five fold bundles (sigil, mabda, sankoch, bayan, sandhi) read as unformatted to
+`cyrfmt --check` with nothing wrong in them. All three tools now read through `lib/io.cyr`'s `file_read_whole_into` with
+one buffer reused across a run, grown to the largest file; a file past a ceiling (256 MiB api-surface, 64 MiB cyrfmt /
+cyrlint) is refused by name (-EFBIG). cyrfmt's output cap is 8 × max(the file, 1028 KB), the old cap for every file at
+or under 1028 KB. The lib/ ratchet in `tracked_sources_canonically_formatted.sh` is 0 — the true count; the ceiling of 5
+that `fcde2bf44` first set is reverted, since the defect was the tools'. `audit_walk_fails_closed.sh` pins the refusal
+with a 64 MiB + 1 sparse file (C1 / E1) and the ~1.04 MB file the old tools refused as linted and checked clean (C1b /
+E1b); `lexer_attribute_word_boundary.sh` F7 scans a 2,108,050-byte source to its last fn. Old vs new cyrlint output is
+byte-identical over programs/ and every lib/ file under 1028 KB. `api_surface_derive_matches_emitter.sh`'s tree axis
+probes a derive the tree still has (sigil 3.14 dropped ImaStatus's).
+
+#### The undefined-name hint reads the tree's lib/ in the source repo (lane refold, commit 8e7d13a31)
+
+A failed build's "hint: 'X' is defined by stdlib leaf 'L'" read the pinned store's `versions/<pin>/lib` everywhere — in
+the cyrius source repo, the last release's lib/, while the build compiles the tree's. Met in the refold: sankoch 2.10.1
+renamed `ERR_CHECKSUM_MISMATCH` to `SANKOCH_ERR_CHECKSUM_MISMATCH`, and a test still using the old name was told to add
+a leaf that no longer defines it. The hint takes the tree's lib/ when the manifest is the source repo's, else the
+store's, as before (every consumer). Row: `build_undefined_leaf_hint.sh` axis 5.
+
+#### Nine gates reach their verdict under `bash -eo pipefail` (lane refold, commit 65f8a0f91)
+
+aggregate_copy_assign_slots, f64_exp_infinite_argument, mutex_single_owner, freelist_agnos_mmap,
+tls_sigil_include_warning_free, io_write_all_never_short, coverage_corpus_and_failopen, distlib_all_profiles and
+distlib_check_full_compare passed under `sh` and stopped with no verdict under GitHub's shell (a probe whose exit IS the
+answer read bare, a zero-count `grep -c`, a run that fails by design). Each keeps what it asserts; each is in
+`gates_verdict_under_pipefail.sh`'s list. The release head carries this commit's text for io_write_all_never_short,
+coverage_corpus_and_failopen, distlib_all_profiles and distlib_check_full_compare, credited here. The other five are
+the net lane's N-14r text at the head (`ec5dc84c3`, restored by dp8 X-8 / tidy T-8 after the net merge dropped it),
+credited there; also fixed here.
+
+### Filed, not fixed
+
+No High or Critical issue was filed. The user allowed up to five High / Critical finds to be written up for a later
+release (D3); none was needed. Of the eight below, seven are Low and niyama's is Medium. Each fold item is a fold
+patch release first: fixed at the fold's source, released as its patch, then vendored byte-identical by 6.7.20's
+refold — a fold is never patched in `lib/`.
+
+- [sigil's `sha_ni_available` reads CPUID leaf 7 with no max-leaf check](docs/development/issues/2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md)
+  — Low: SIGILL on a CPU without SHA-NI whose maximum basic leaf is below 7 and whose highest basic leaf has EBX bit
+  29 set (no common part or qemu model does). sigil's comments that still call the stdlib memset a byte loop, and its
+  thread-local comments, ride the same patch. A sigil patch first; placed 6.7.20.
+- [sakshi's invariant-TSC probe reads CPUID 0x80000007 with no max-extended-leaf check](docs/development/issues/2026-12-11-sakshi-invariant-tsc-no-max-extended-leaf-check.md)
+  — Low: under a capped extended leaf the answer is a bit of another leaf, so the clock trusts a TSC that is not
+  invariant or panics on a part that has one. A sakshi patch first; placed 6.7.20.
+- [niyama's matcher memos live on the reset heap](docs/development/issues/2026-12-11-niyama-matcher-memos-do-not-survive-alloc-reset.md)
+  — Medium: a search after `alloc_reset()` writes into the program's memory, the shape lib/regex.cyr's memo had until
+  this release; yantra's session registry is the same shape, by reading. A niyama patch (and yantra's) first; placed
+  6.7.20.
+- [sigil, sandhi and patra pass one I/O request over INT_MAX](docs/development/issues/2026-12-11-fold-io-loops-pass-one-request-over-int-max.md)
+  — Low: a loop that hands the whole remaining length to one read / write fails on macOS past 2^31 − 1 bytes and, on
+  Windows, wraps a 2^32 count to 0, the shape this release fixed in cyrius's own `lib/`. Each fold's patch first;
+  placed 6.7.20.
+- [sandhi's own fuzz driver](docs/development/issues/2026-12-11-sandhi-fz-driver-private-page-fork-and-exit-zero-digest.md)
+  — Low, in sandhi's test tooling: it forks with a private page where MAP_SHARED is refused (cx: `digest 0`, a
+  failing case named `case -1`) and reads a case exiting 0 as a pass. cyrius's `fuzz/fz_driver.cyr` is fixed in this
+  release (the tidy lane), and sandhi ports it. A sandhi patch first; placed 6.7.20.
+- [lib/regression.cyr's pipe timeouts return at once on Windows](docs/development/issues/2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md)
+  — Low: no in-tree caller meets it. The read side needs a PE reroute of a pipe-readiness call, and what a write
+  timeout means on an anonymous pipe is the user's decision. Placed 6.7.20.
+- [A struct may declare two fields of the same name](docs/development/issues/2026-12-11-struct-duplicate-field-name-compiles.md)
+  — Low: `struct D { x; x; }` compiles, and the two `#derive` decoders disagree on the second. Refusing it changes
+  what compiles: the user's call. Placed 6.7.20.
+- [`#derive(Serialize)` has no writer-only form](docs/development/issues/2026-12-11-derive-serialize-writer-only.md)
+  — Low, a feature ask carried out of the 2026-11-12 issue this release closed; what the attribute is spelled and does
+  is the user's call. Unplaced (the 6.x backlog).
+
+Closed as documented, not filed:
+- `poison_allocator()` keeps a realloc's outgrown block listed live, so a write through the old pointer is not a
+  poison report — the contract every built-in `realloc_via` keeps (the guide, `7e1cffe93`).
+- A nested `#derive` struct field whose object is absent, or is not an object, is left 0 whole, its `Vec` handles too,
+  in both decoders — the guide's rule, stated for `Vec` fields by the agree lane (`c58c00fc2`); the decoders agree.
+- The parser holds 1,024 struct definitions and 1,024 enum declarations per compile unit, each refused by name past
+  that (`too many struct definitions (max 1024)`, `enum table full (1024)`); the tables are fixed heap regions, so
+  raising either is a heap-layout change (a two-step bootstrap).
+
+Three notes filed at integration were fixed in this release, and the close archives them with their banners: a
+received ws control frame over 125 bytes or fragmented, and Windows exec joining argv unquoted (the wsproc lane), and a
+Windows environment value that did not round-trip (the wenv lane). The lanes' other staged notes were resolved inside
+the release and never filed: the simd lane's `iv_dp8` saturation (dp8, a5), the derive lane's two a6 notes (derive2),
+the nine pipefail gates (tidy), the memmove lane's fuzz-driver note (tidy), the tidy lane's argv note (agree, a10),
+the agree lane's jump-cap note (jumpcap) and the memfix review's poison-realloc note (above).
+
+For the user, fold-side and not cyrius work: yantra 1.2.1's CHANGELOG omits the four helpers it removed (`0eb6519`;
+it says "No verb is added, renamed or removed"); yukti 2.5.0's CHANGELOG heads its entry "Unreleased".
+
 ## [6.7.18] — 2026-10-23
 
 **The full security audit + the refactor / optimization review (roadmap § 6.7.18, the user 2026-10-09; opened

@@ -14,8 +14,8 @@ capacity, for the next start to reuse (`_sandhi_server_arena_take` / `_give`, sr
 its daimon resolver's per-lookup scratch is a small Allocator over `fl_alloc` / `fl_free`
 (`_sandhi_daimon_scratch_*`, src/discovery/daimon.cyr), not a per-lookup arena.
 
-Related, not the same ask: `2026-11-09-no-scoped-allocator-for-alloc.md` (routing `alloc` into an arena) and
-`2026-11-05-arena-grow-keeps-a-chunk-per-larger-allocation.md` (chunk growth within one arena).
+Related, not the same ask: `archived/2026-11-09-no-scoped-allocator-for-alloc.md` (routing `alloc` into an arena) and
+`archived/2026-11-05-arena-grow-keeps-a-chunk-per-larger-allocation.md` (chunk growth within one arena).
 
 ## Reproduction
 

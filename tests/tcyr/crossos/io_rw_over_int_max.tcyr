@@ -7,7 +7,7 @@
 # byte over. Windows' ReadFile / WriteFile take a DWORD count, so a request of 4 GiB or more was
 # cut mod 2^32: an exact 4 GiB read asked for 0 bytes and looked like end of file. Each request is
 # now at most 1 GiB (_io_rw_chunk). Found by tula 1.6.1's macOS CI;
-# issues/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md.
+# issues/archived/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md.
 #
 # THE ROWS
 #   C   _io_rw_chunk: 1 GiB past it, the count itself up to it (every target, cx too)

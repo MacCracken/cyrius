@@ -802,7 +802,7 @@ fn _tn_nosigpipe(ctx, fd): i64 {
 # before it moved a byte, and the same call is made again. Linux and Darwin (EINTR is 4 on both);
 # Windows and agnos raise no EINTR, so a -4 there is no interruption and is never retried. A
 # custom transport's -4 is the transport's own answer: its callers never ask this.
-# ⛔ 6.7.19 (issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md) — WHY. With no
+# ⛔ 6.7.19 (issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md) — WHY. With no
 # deadline the blocking loops below failed the ctx on -EINTR, and Linux never restarts a socket
 # call that SO_RCVTIMEO / SO_SNDTIMEO bounds: a stop/continue (job control, a debugger) or a
 # handler during a handshake, read or write ended the session for good. CHANGELOG [6.7.19]

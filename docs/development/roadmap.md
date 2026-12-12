@@ -14,7 +14,7 @@ unpinned watching list is [roadmap-future.md](roadmap-future.md), volatile state
 
 ## Where we are
 
-**Current head: v6.7.19** (2026-12-11) — the full security audit + the refactor / optimization review: the 2026-10-22 audit's 28 findings fixed in sixteen lanes after the moves (CYRIUS-2026-0038 – 0050; 0039 mitigated by the repository's fork-PR approval setting; pam's `nullok` kept, placed at 6.8.0); D1 the network parsers through fn-local slices and a fuzz harness per family; D2 the frontend's and the CLI's largest files in folders; self_compile −29 % same-box; the folds sigil 3.13.15, sandhi 1.13.7, bayan 1.11.1 · cycc **2,929,832 B** · `cycc-native-aarch64` **3,155,368 B** · **708** `.tcyr`, **391** in `crossos/` · **106** `lib/*.cyr` · **596** shell gates under `tests/gates/<bucket>/` · api-surface **5,932** · **10** open issues · **2** open proposals · next ledger id **CYRIUS-2026-0051**
+**Current head: v6.7.19** (2026-12-11) — repair release 1 after the 6.7.18 audit: the two proposals (string literals joined by `+`, `memmove`), the 25 High / top-Medium issues, the refold of all twelve folds (sandhi 1.14.8 released mid-release), four integration waves for what the lanes and the docs passes met; CYRIUS-2026-0051 – 0054 (four filed issues judged vulnerabilities) · cycc **2,963,840 B** · `cycc-native-aarch64` **3,230,264 B** · **745** `.tcyr`, **426** in `crossos/` · **107** `lib/*.cyr` · **607** shell gates under `tests/gates/<bucket>/` · api-surface **6,582** · **111** open issues (7 placed at 6.7.20, 97 unplaced) · **7** open proposals · next ledger id **CYRIUS-2026-0055**
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp
@@ -50,8 +50,8 @@ v6.6.x closed at 6.6.20. 6.7.0–6.7.6 shipped (2026-10-07 → 2026-10-08): [com
 
 | Release | Content |
 |---|---|
-| 6.7.0 – 6.7.18 | ✅ shipped — A traits · C3 trait-bounded generics · B1 `const` + C1 `const fn` · B2 `bool` · B3 the if-expression · B5 `loop` / `do` + B8 `OP=` on every lvalue · the W2 stdlib wave + Break 1 · B4 tuples + B6 default / named arguments (6.7.7) · checked `dyn` + C2 the bounds-checked mode (6.7.8) · the repair batch (6.7.9) · B7 packed narrow fields + the handle line + P5-B execution coverage (6.7.10) · Break 2 repair 1: multi-value receives, call arguments, struct copies and operators, generics + the frontend, cybs, the tools (6.7.11) · Break 2 repair 2: the platform release (6.7.12) · repair 3: struct values (6.7.13) · repair 4: generics, the frontend, infra (6.7.14) · repair 5: what 6.7.14 filed (6.7.15) · repair 6: what 6.7.15 filed and what 6.7.16's own waves found (6.7.16) · the cleanup: every remaining placed issue, the fold wave bayan / sandhi / sankoch (6.7.17) · the full security audit + the refactor / optimization review: the audit's findings fixed, the largest files in folders, the network parsers through slices and fuzzed (6.7.18) |
-| 6.7.19 → | what the 6.7.18 reviews produce — the number of releases is open, set at 6.7.18's close (user, 2026-10-09) |
+| 6.7.0 – 6.7.19 | ✅ shipped — A traits · C3 trait-bounded generics · B1 `const` + C1 `const fn` · B2 `bool` · B3 the if-expression · B5 `loop` / `do` + B8 `OP=` on every lvalue · the W2 stdlib wave + Break 1 · B4 tuples + B6 default / named arguments (6.7.7) · checked `dyn` + C2 the bounds-checked mode (6.7.8) · the repair batch (6.7.9) · B7 packed narrow fields + the handle line + P5-B execution coverage (6.7.10) · Break 2 repair 1: multi-value receives, call arguments, struct copies and operators, generics + the frontend, cybs, the tools (6.7.11) · Break 2 repair 2: the platform release (6.7.12) · repair 3: struct values (6.7.13) · repair 4: generics, the frontend, infra (6.7.14) · repair 5: what 6.7.14 filed (6.7.15) · repair 6: what 6.7.15 filed and what 6.7.16's own waves found (6.7.16) · the cleanup: every remaining placed issue, the fold wave bayan / sandhi / sankoch (6.7.17) · the full security audit + the refactor / optimization review: the audit's findings fixed, the largest files in folders, the network parsers through slices and fuzzed (6.7.18) · repair release 1 after the audit: string literals joined by `+`, `memmove`, 25 issues, the twelve-fold refold (6.7.19) |
+| 6.7.20 – 6.7.22 | repair releases 2 – 4: each picks two proposals and repairs 25 – 30 issues (the user, 2026-12-11) |
 | closeout | **after the review follow-ups** (number open): the closeout checklist ([cycle-discipline.md](cycle-discipline.md)) — the checklist, not an audit campaign |
 
 **Break 2 is 6.7.11 – 6.7.16** (user, 2026-10-09; 6.7.14 added 2026-10-15, 6.7.15 added 2026-10-16, 6.7.16 added 2026-10-18): repair the open queue to 0, so fuller audits can follow. Each repair
@@ -88,10 +88,15 @@ Sized from every open issue and the three remaining features (the 6.7.x release-
 
 6.7.18 — the full security audit + the refactor / optimization review — ✅ shipped: its record (the audit's 28 findings and CYRIUS-2026-0038 – 0050, the decisions D1 / D2 and the audit's four, the sixteen lanes, the folds sigil 3.13.15, sandhi 1.13.7, bayan 1.11.1) is CHANGELOG [6.7.18], one line in [completed-phases.md](completed-phases.md); the audit is [docs/audit/2026-10-22-security-audit.md](../audit/2026-10-22-security-audit.md); its issue is in [issues/archived/](issues/archived/). D2's standing rule stays: `src/`, `cbt/` and `programs/` are internal, free to move; `lib/` paths are the stdlib's public contract — reorganizing `lib/` keeps every old path working (a one-line include of the new home) and is the user's call per module.
 
-### 6.7.19 → — what the reviews produce, then the closeout (number open)
+6.7.19 — repair release 1 after the audit — ✅ shipped: its record (the decisions D1 – D9 and the agent defaults a1 – a13, the eight wave-1 lanes and the refold, the four integration waves, CYRIUS-2026-0051 – 0054, the twelve folds) is CHANGELOG [6.7.19], one line in [completed-phases.md](completed-phases.md); its resolved issues are in [issues/archived/](issues/archived/).
 
-The 6.7.18 reviews' findings that did not pack into 6.7.18 ship next, in as many releases as they take — sized and
-placed at 6.7.18's close, never squeezed into the closeout. Then the closeout:
+### 6.7.20 – 6.7.22 — repair releases 2 – 4, then the closeout (number open)
+
+The user, 2026-12-11: ".20-.22 will do the same thing, pickup two proposed items and repair 25-30 issues" — each release picks two proposals from [proposals/](proposals/) and repairs 25 – 30 issues from the open queue, fixing what
+its lanes meet and filing at most five High / Critical finds for a later one. 6.7.20 first takes the 7 issues 6.7.19
+placed there ([issues/README.md](issues/README.md) § 6.7.20): the fold defects — sigil, sakshi, niyama, sigil / sandhi /
+patra — each a fold patch release first, then the refold; lib/regression.cyr's pipe timeouts on Windows (a PE
+reroute and the user's call on write timeouts); a struct's duplicate field name (the user's call). Then the closeout:
 
 
 The [cycle-discipline.md](cycle-discipline.md) checklist, ticked into its ledger:

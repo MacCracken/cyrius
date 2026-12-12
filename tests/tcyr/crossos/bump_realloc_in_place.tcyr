@@ -7,7 +7,7 @@
 # of 2^24 + 1 bytes took 67,104,880 bytes (4.0x the data), kept 4 KiB + 8 KiB + ... + 32 MiB.
 # Now a realloc of the top block (its end is the bump pointer) extends it in place, bounded by
 # the current chunk (macOS / Windows: the reserve; cx: the guest break, which moves).
-# (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md; CHANGELOG [6.7.19])
+# (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md; CHANGELOG [6.7.19])
 #
 # THE ROWS (every target: the Linux arm, macOS, Windows and cx bodies of _alloc_top_resize)
 #   T   the top block grows in place: the same pointer, its bytes kept, every byte past old_size

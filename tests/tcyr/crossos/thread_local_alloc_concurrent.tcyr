@@ -5,7 +5,7 @@
 # always keep it: sandhi claims its request-arena slot lazily, from a pooled server's workers, and
 # sigil's first crypto use can come from a running TLS worker. Two claims at once read the same
 # counter and both returned it, so two libraries shared one slot and overwrote each other's
-# per-thread state (issues/2026-12-08-thread-local-alloc-is-not-atomic.md, from sandhi 1.14.1's audit;
+# per-thread state (issues/archived/2026-12-08-thread-local-alloc-is-not-atomic.md, from sandhi 1.14.1's audit;
 # the triage measured 45,806 duplicate hand-outs in 300 rounds on x86_64). The claim is a CAS loop
 # now, callable from any thread.
 #

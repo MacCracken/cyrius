@@ -137,7 +137,7 @@ fn _wss_put(buf, pos, s): i64 {
 # refuses the handle (nothing is sent then) or the 101 response could not be sent in full (v6.6.8):
 # the peer never saw the upgrade, so there is no WebSocket to hand back.
 #
-# ⛔ 6.7.19 (bote's filing, issues/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md):
+# ⛔ 6.7.19 (bote's filing, issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md):
 # NOTHING BUT THE HANDLE IS ALLOCATED. The four headers were copied to the global heap
 # (sandhi_server_find_header) BEFORE any was judged, so a client's 60 KB Upgrade header was kept
 # whether the upgrade was refused or not (60,064 B per refused request), and every handshake also

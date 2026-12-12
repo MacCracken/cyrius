@@ -9,7 +9,7 @@
 #   cyrius build docs/development/issues/repros/2026-11-09-no-scoped-allocator-for-alloc.cyr /tmp/nsa
 #   /tmp/nsa; echo "exit=$?"     # exit 1 while the issue is open
 #
-# Filed with docs/development/issues/2026-11-09-no-scoped-allocator-for-alloc.md. Found by impetus's
+# Filed with docs/development/issues/archived/2026-11-09-no-scoped-allocator-for-alloc.md. Found by impetus's
 # Cyrius port (M0 step 9, probing hisab on a physics step).
 
 include "lib/syscalls.cyr"

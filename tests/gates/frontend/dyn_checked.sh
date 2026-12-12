@@ -631,7 +631,7 @@ refused f03b "${FF}\`&h\` - it is a pointer already: write \`h\`" "F3b: \`&h\` o
 refused f03c "${FN}\`&n\` - a dyn of a scalar holds its value: write \`n\`" "F3c: \`&n\` of a declared scalar" "${SN}fn f(): i64 { var n: i64 = 5; var o: dyn Num = &n; return 0; }\nsyscall(60, 0);\n"
 refused f03d "${FF}\`&o\` - it is a dyn: copy it whole (\`= o\`)" "F3d: \`&o\` of a dyn" "${SN}fn f(o: dyn Show): i64 { var o2: dyn Show = &o; return 0; }\nsyscall(60, 0);\n"
 refused f04 "${FF}'p' - a closure's captured name: bind it to a declared variable first" "F4: a closure's captured name" "${SN}include \"lib/alloc.cyr\"\nfn f(): i64 { var p = P { 1, 2 }; var c = || { var o: dyn Show = p; return 0; }; return 0; }\nsyscall(60, 0);\n"
-# 6.7.19 (met with issues/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md) — F4's fix-it names the capture's
+# 6.7.19 (met with issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md) — F4's fix-it names the capture's
 # declared type (`_dyn_f4`): it said `var n: i64 = k;` whatever k was, so a captured f64 / f32 / bool / narrow integer
 # bound that way formed the dyn through i64's impl with its bits, and a struct value cannot be bound to an i64 at all.
 # F4a-F4k each refused once with the type's example; F4l (an array) and F4m (a `**P`) with none (no declared copy of

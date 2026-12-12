@@ -228,7 +228,7 @@ var _re_err = 0;
 # So each buffer is a private mapping (`_re_m_map`), still bounded by ALLOC_MAX as each alloc()
 # was. cx and agnos have no such mapping (cyr_mmap refuses there): their buffers stay heap and are
 # taken again after a reset (the allocator's reset count), as lib/io.cyr's environment block is
-# on cx. (issues/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md) CHANGELOG [6.7.19]
+# on cx. (issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md) CHANGELOG [6.7.19]
 var _re_m_init = 0;
 var _re_m_cur = 0;
 var _re_m_next = 0;

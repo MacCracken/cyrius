@@ -1,5 +1,5 @@
 # ws_server_handshake_heap.tcyr — 6.7.19 (bote's filing,
-# issues/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md): lib/ws_server.cyr's
+# issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md): lib/ws_server.cyr's
 # upgrade handshake keeps NOTHING on the heap for a refused upgrade, only the 24-byte handle for a
 # completed one, and nothing of the global heap through ws_server_handshake_a on an arena — on
 # every host target.

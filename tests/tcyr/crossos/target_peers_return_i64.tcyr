@@ -8,7 +8,7 @@
 # ⛔ WHY. An undeclared return is not i64-typed, so the overload dispatch that sends an i64
 # argument of println to println_int did not fire for these fns on the peer that left it out:
 # `println(alloc_used() - before)` — the last line of bote's ws_server filing
-# (issues/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md) — printed the
+# (issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md) — printed the
 # number on Linux and read it as a string ADDRESS on macOS and Windows, a page fault at address 0
 # for a delta of 0 (measured under wine: rc 5); `println(sys_write(1, "ab\n", 3))` faulted at
 # address 3 on Windows. Each println row below crashed there; the `tkind` rows observe the

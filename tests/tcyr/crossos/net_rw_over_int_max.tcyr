@@ -8,7 +8,7 @@
 # Windows refuses a non-blocking send of INT_MAX bytes WSAENOBUFS (-10055; 1 GiB is taken whole),
 # so there sock_send failed and sock_send_all of a 2 GiB buffer did too (measured on cass).
 # The same one-request shape as lib/io.cyr's loops
-# (issues/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md); each socket
+# (issues/archived/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md); each socket
 # request now asks for at most 1 GiB (`_io_rw_chunk`). Met beside it and fixed with it: the async
 # runtime's single-shot verbs — on macOS async_send / async_recv / async_relay_once's read were the
 # same one request; on Windows async_send / async_recv stored the length into WSABUF's 32-bit

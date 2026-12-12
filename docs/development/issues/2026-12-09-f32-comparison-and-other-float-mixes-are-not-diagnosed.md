@@ -52,7 +52,7 @@ And one text:
 - `var y: f32 = 0.1 * 0.1` is f64 constant arithmetic rounded once (6.7.6's rule);
 - a truth test of a float (`2026-11-16-f64-truth-test-is-not-diagnosed.md`), a float builtin's result as a
   comparison's operand (the subject of `2026-11-16-guide-builtin-result-compare-note-is-stale.md`), a captured float
-  in a closure (`2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md`) and an `# f32` fn's bits as an operand
+  in a closure (`archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md`) and an `# f32` fn's bits as an operand
   (`2026-11-15-f32-returns-consts-and-f16.md`) have issues of their own.
 
 ## Reproduction

@@ -59,7 +59,7 @@ if grep -qiE "48 83 e9 07 |f3 0f 10 04 b2|48 83 c6 01 " "$D"; then
 fi
 
 # 6.7.19 — a RUN-TIME count: the ymm loop runs while i + 8 <= n (rcx = n - 7) and a scalar loop
-# finishes i < n after the vzeroupper (issues/2026-11-06-f64v-builtins-no-scalar-tail.md: the
+# finishes i < n after the vzeroupper (issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md: the
 # loop ran while i < n, so n rounded up to 8). The fma tail stays FUSED (vfmadd231ss), so every
 # lane of one call rounds once.
 cat > "$T" <<'EOF'

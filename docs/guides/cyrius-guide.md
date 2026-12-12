@@ -5474,7 +5474,7 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   first, is another file). The main source is `<source>`, and each `[build]` / `[test]`
   module is its own file (6.7.19 — see *Entry-file line attribution*: through 6.7.18 its
   text was `<source>`'s, so two modules defining one public fn passed `--strict`). Through 6.7.18 `--strict` was accepted and did nothing
-  (issues/2026-11-11-duplicate-fn-across-bundles-last-wins.md: bundle A's own call reached
+  (issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md: bundle A's own call reached
   bundle B's same-signature fn). Two definitions **in one file** are still only a
   duplicate, strict or not — that is a redefinition of one symbol, not a collision between
   two files. Every call reaches the last definition (6.6.20), and under `CYRIUS_DCE=1` an earlier one keeps

@@ -20,7 +20,7 @@
 # the _a allocation-count row FAILS (1, not 3).
 #
 # ⭐ 6.7.19: a regular file is read into ONE buffer, the size its open fd reports plus one byte
-# (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md), so the growth steps above are no
+# (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md), so the growth steps above are no
 # longer a regular file's: the _a count is 1 and _into grows to 10001. The doubling path (a pipe,
 # which reports no size) and its refused growth are rows in io_read_whole_heap.tcyr (P); the max
 # 9999 row now pins the clamp of the reported size (10001 -> 9999); one alloc check serves the

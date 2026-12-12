@@ -1,13 +1,13 @@
 # closure_captured_float_operands.tcyr — 6.7.19: a closure's captured `f64` / `f32` is that float in the body.
 #
-# Inside a capturing closure a captured `k: f64` read as an untyped word, so as an operand it was an integer:
-# `|x| k * x` multiplied the two bit patterns (3.0 * 0.25 gave 0x0, under "integer arithmetic with an f64 right
-# operand"), `k + x` / `k - x` / `k / x` added, subtracted and divided the bits, and `k < x` compared them as integers;
-# at f32 every one of those forms was silent (`k + x` of 3.0 and 0.1 gave 0x7e0ccccd, about 4.7e37). `x * k` was right
-# but warned (docs/development/issues/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md, pramana's probe P3
-# and bhava's f32 table). The capture's read now carries the type the enclosing local or parameter was declared with
-# (`_cl_cap_float`, src/frontend/parse/expr/closure.cyr), as the local's own read does, so each operator, both sides,
-# a nested closure's capture, `var y = k;`, `-k`, an f32 initialised from a captured f64 and (6.7.16's D70) `*(&k)`
+# Inside a capturing closure a captured `k: f64` read as an untyped word, so as an operand it was an integer: `|x| k *
+# x` multiplied the two bit patterns (3.0 * 0.25 gave 0x0, under "integer arithmetic with an f64 right operand"), `k +
+# x` / `k - x` / `k / x` added, subtracted and divided the bits, and `k < x` compared them as integers; at f32 every one
+# of those forms was silent (`k + x` of 3.0 and 0.1 gave 0x7e0ccccd, about 4.7e37). `x * k` was right but warned
+# (docs/development/issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md, pramana's probe P3 and
+# bhava's f32 table). The capture's read now carries the type the enclosing local or parameter was declared with
+# (`_cl_cap_float`, src/frontend/parse/expr/closure.cyr), as the local's own read does, so each operator, both sides, a
+# nested closure's capture, `var y = k;`, `-k`, an f32 initialised from a captured f64 and (6.7.16's D70) `*(&k)`
 # compute the float. A captured i64 and a captured `*f64` are the controls. In this directory so the release gate runs
 # it on ecb / ach / cass / pi; tests/gates/diagnostics/f64_int_mix_warn.sh axis 21 pins the forms warning-free.
 include "lib/syscalls.cyr"

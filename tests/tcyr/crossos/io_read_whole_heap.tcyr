@@ -6,7 +6,7 @@
 # was doubled before the read that would have seen end of file. A read took 4 KiB + 8 KiB + ...
 # + the final capacity, 2-4x the file: 12,304 bytes of heap for a 4096-byte file, 2,093,128 for
 # 1,000,000, 67,104,880 for 2^24 (kii's 255 MB inputs cost 517 MB of RSS).
-# issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md. Now:
+# issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md. Now:
 #   * the first buffer is the size the OPEN fd reports (lseek: SEEK_CUR, SEEK_END, back) plus
 #     one slack byte, so a regular file is read into ONE buffer of its own size;
 #   * a full buffer reads one byte into a local before it grows (end of file there: done);

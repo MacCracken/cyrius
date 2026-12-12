@@ -5,7 +5,7 @@
 # getenv still read it: after a reset every name read as unset, and once the program had allocated
 # again getenv answered whatever `NAME=value` the new owner wrote there — a server loop that resets
 # per request answered a request body's text
-# (issues/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md, found by bayan 1.11.3's audit).
+# (issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md, found by bayan 1.11.3's audit).
 # The block is a private anonymous mapping now; on cx, which has none, it is heap and _env_load reads
 # the environment again after a reset.
 #

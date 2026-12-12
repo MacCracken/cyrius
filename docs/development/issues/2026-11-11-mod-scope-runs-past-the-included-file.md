@@ -45,7 +45,7 @@ file, so it applies to every declaration after it.
 Scope `mod NAME;` to the file that declares it: restore the previous prefix when that file's include ends. Mangle the
 module's globals, consts and enum members with its functions, and resolve a bare name inside the module to the
 module's own symbol before the global one. Then `mod` can namespace a bundle, and the collisions in
-`2026-11-11-duplicate-fn-across-bundles-last-wins.md` have a language fix.
+`archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md` have a language fix.
 
 ## Consumer-side workaround
 

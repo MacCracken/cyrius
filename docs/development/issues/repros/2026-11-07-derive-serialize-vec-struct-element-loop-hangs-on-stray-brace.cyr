@@ -10,7 +10,7 @@
 # repro. Self-proving: the exit code is the number of wrong rows. 0 when fixed, 3 on
 # cyrius 6.7.18. The two control rows pass either way.
 #
-# Filed with docs/development/issues/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md.
+# Filed with docs/development/issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md.
 #
 # Build and run from the cyrius repo root:
 #   cyrius build docs/development/issues/repros/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.cyr /tmp/derive-vec-hang

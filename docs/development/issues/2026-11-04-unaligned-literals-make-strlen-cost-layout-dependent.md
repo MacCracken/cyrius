@@ -6,7 +6,7 @@
 **Placement:** unpinned — 6.x-line backlog. The user places it. Related:
 [`2026-11-04-pkgver-declared-by-a-comment-mention.md`](2026-11-04-pkgver-declared-by-a-comment-mention.md), the
 trigger in hoosh's case, and
-[`2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md`](2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md),
+[`archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md`](archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md),
 the same byte-loop cost in `memcpy` / `memset`.
 **Discovered:** 2026-11-04, hoosh 2.9.11, tracing why 2.9.10's one-byte longer version string moved
 `cache_get_hit` from 119 to 146 ns.

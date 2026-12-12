@@ -990,7 +990,7 @@ fn _alloc_copy_min(new_ptr, old_ptr, old_size, new_size): i64 {
 # a doubling buffer costs its final capacity alone. The block keeps its address and its bytes;
 # the bytes it gains read zero, exactly as the copy's fresh block's do. A shrink, and a block
 # that is not the top, still copy. alloc_used() counts the growth only.
-# (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md) CHANGELOG [6.7.19]
+# (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md) CHANGELOG [6.7.19]
 
 fn _bump_alloc(state, size): i64 {
     return alloc(size);

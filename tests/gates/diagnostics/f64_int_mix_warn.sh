@@ -708,7 +708,7 @@ for spec in 'sadd@var c = (m +| x) * 3; return c & 255;@30@0@0@0' 'cadd@var c = 
 done
 
 # --- axis 21 (6.7.19): a closure's captured f64 / f32 is a float operand, warning-free on either side ---
-# issues/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md: a captured `k: f64` read as an untyped word, so
+# issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md: a captured `k: f64` read as an untyped word, so
 # `k * xf` was an integer multiply of the bits under kind 2, `xf * k` warned kind 1 (its value right), `k < xf` warned
 # kind 0 and compared the bits, and `*(&k) + 1.0` was kind 2; at f32 `g * yf` was wrong and SILENT, `yf * g` warned
 # kind 5. The filed repro (with the [deps] prelude `cyrius build` prepends) exits 0 with no warning (1 and two warnings
@@ -749,7 +749,7 @@ for spec in 'lmul@var r: f64 = k * xf; return f64_to(r);@3@0@0@0@0' 'rmul@var r:
 done
 
 # --- axis 22 (6.7.19): kind 3 on a closure's capture of an untyped float-initialised variable ---
-# Met with issues/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md: `var c = 1.5;` then `|z| -c` negated
+# Met with issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md: `var c = 1.5;` then `|z| -c` negated
 # 1.5's bits as an integer SILENTLY, where `-c` in the fn warns kind 3 (axis 7): the capture's read dropped the flag
 # the snapshot carries (`_cl_cap_ufv`). Lines 4-8 warn once each: the capture, a copy of it in the closure, a nested
 # closure's capture, a closure body's own flagged local captured by an inner closure, an expression body. Lines 9-12

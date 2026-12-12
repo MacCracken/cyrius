@@ -1081,7 +1081,7 @@ var S = mks();
 var R = (mks());' 'str_len(S) + str_len(R) + 24'
 runs TUK1 34 "control: an untyped \`Str\` call at top level stays the handle (\`str_len(S)\`, wrapped too)"
 
-# 6.7.19 (met with issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md) — THE CALL'S OWN REFUSAL IS
+# 6.7.19 (met with issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md) — THE CALL'S OWN REFUSAL IS
 # THE ONE ERROR AT `&G` TOO. A top-level global whose whole initialiser is a struct value over 8 B (a free or generic
 # call, a method, an operator — annotated or not, wrapped or not, in the zone or after a first statement) is refused
 # ("needs storage in a fn's frame") and was registered a handle, so each `&G` into a `*S` parameter, declaration or

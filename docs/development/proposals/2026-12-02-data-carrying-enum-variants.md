@@ -273,7 +273,7 @@ free.
   inline, static-dispatch counterpart to `dyn`'s open set.
 - **Cost.** Construction copies the payload twice (the parameter's copy and the return), and a copy moves all
   `sizeof(E)` bytes. Both ride `memcpy`, whose byte loop is
-  `issues/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md`.
+  `issues/archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md`.
 
 ## Alternatives considered
 

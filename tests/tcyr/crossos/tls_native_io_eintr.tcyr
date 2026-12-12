@@ -1,5 +1,5 @@
 # tls_native_io_eintr.tcyr — native TLS's blocking record I/O survives an interrupted read or
-# write (6.7.19, issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
+# write (6.7.19, issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
 #
 # With no ctx deadline, _tn_io_read_full and the blocking loop of _tn_io_write_all failed the ctx
 # (TLS_ERR_IO) on a read(2) / write(2) a signal had interrupted (-EINTR). Linux never restarts a

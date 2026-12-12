@@ -1,6 +1,6 @@
-# derive_from_json_str_unterminated.tcyr — 6.7.19: `#derive(Serialize)`'s `T_from_json_str` stops at the NUL
-# inside a key and refuses the document (issues/2026-11-07-derive-serialize-key-scan-reads-past-nul.md, filed by
-# ghurni 2.7.2).
+# derive_from_json_str_unterminated.tcyr — 6.7.19: `#derive(Serialize)`'s `T_from_json_str` stops at the NUL inside a
+# key and refuses the document (issues/archived/2026-11-07-derive-serialize-key-scan-reads-past-nul.md, filed by ghurni
+# 2.7.2).
 #
 # Through 6.7.18 the emitted key scan was `while (load8(json + _p) != 34) { _p = _p + 1; }` with no NUL term:
 # an unterminated key walked to the next `"` anywhere in memory, so `{"k` returned a struct whose fields came

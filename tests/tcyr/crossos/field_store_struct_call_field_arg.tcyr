@@ -4,11 +4,11 @@
 # Through 6.7.18 the field store recorded its copy source, then parsed the call into its temp, and a struct-field
 # argument records ITSELF in that same source record (`_fla_take`): the copy read the argument. `l.u = V_half(l.v)` left
 # l.u equal to l.v, at every size (16 B in two registers, 24 / 72 B through the hidden return pointer, 12 B of f32),
-# silently (issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md, from impetus's `b.inv_inertia =
-# ImMat3_inverse(b.inertia)`, pravash's merge and sharira's f32 vectors). The record is now made after the call parses.
-# The filed repro's seven wrong forms, sharira's 12-byte f32 shape, the shapes the same record takes (an explicit
-# generic, a wrap, a classic-for step, a global's field, a nested field, a closure, a method in the argument), and the
-# filed controls that were already right.
+# silently (issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md, from impetus's
+# `b.inv_inertia = ImMat3_inverse(b.inertia)`, pravash's merge and sharira's f32 vectors). The record is now made after
+# the call parses. The filed repro's seven wrong forms, sharira's 12-byte f32 shape, the shapes the same record takes
+# (an explicit generic, a wrap, a classic-for step, a global's field, a nested field, a closure, a method in the
+# argument), and the filed controls that were already right.
 #
 # CROSS-HOST: a frontend record, the same on every backend; run on ecb / ach (Mach-O), cass (PE) and pi (aarch64) by
 # the release gate.

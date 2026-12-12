@@ -3,7 +3,7 @@
 # bounds them, on Darwin whenever no SA_RESTART is set), and have a forked child send it.
 # The stdlib has no handler installer (signal_ignore and signal_default only set dispositions),
 # so this one is the tests' own, kept out of lib/ (6.7.19,
-# issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
+# issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
 #
 # Per host:
 #   Linux x86_64   rt_sigaction #13 with SA_RESTORER; the restorer is _si_restorer (#naked:

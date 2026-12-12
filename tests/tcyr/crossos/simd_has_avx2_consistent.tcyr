@@ -8,7 +8,7 @@
 # `noxsave` or a hypervisor masking XSAVE (`qemu-x86_64 -cpu max,-xsave`) both said 1, and under a
 # CPUID leaf capped below 7 (`-cpu Haswell,level=4,-avx2`) simd_has_avx2() did (simd_has_fma()'s
 # leaf-1 bit is real there), and the ymm kernel they gate died with SIGILL
-# (issues/2026-11-19-simd-has-avx2-skips-the-os-check.md). Here the two answers must equal the Intel
+# (issues/archived/2026-11-19-simd-has-avx2-skips-the-os-check.md). Here the two answers must equal the Intel
 # SDM check (vol. 1 §14.3, §14.5.3, §14.7.1), computed by probes written apart from lib/simd.cyr's;
 # whenever an answer is 1 the ymm kernels it gates run and match the 128-bit SSE path; and the lib
 # wrappers that dispatch on them (f64v4_fmadd / f64v4_dot, value and pointer forms, f32v8_fma_ptr,

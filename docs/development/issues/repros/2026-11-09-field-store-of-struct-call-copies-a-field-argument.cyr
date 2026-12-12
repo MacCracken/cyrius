@@ -8,7 +8,7 @@
 #   cyrius build docs/development/issues/repros/2026-11-09-field-store-of-struct-call-copies-a-field-argument.cyr /tmp/fsc
 #   /tmp/fsc; echo "exit=$?"     # exit 1 while the issue is open
 #
-# Filed with docs/development/issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md. Found by
+# Filed with docs/development/issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md. Found by
 # impetus's Cyrius port (M4: a body's inverse inertia `b.inv_inertia = ImMat3_inverse(b.inertia)` came back equal
 # to the inertia).
 

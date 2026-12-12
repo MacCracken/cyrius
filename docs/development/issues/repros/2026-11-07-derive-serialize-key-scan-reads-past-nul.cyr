@@ -7,7 +7,7 @@
 # Case 2 puts the same string against an unmapped page, so the overread faults.
 # Exit 0 when fixed. Exit 1 if case 1 reads the neighbour; SIGSEGV (139) in case 2.
 #
-# Filed with docs/development/issues/2026-11-07-derive-serialize-key-scan-reads-past-nul.md.
+# Filed with docs/development/issues/archived/2026-11-07-derive-serialize-key-scan-reads-past-nul.md.
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"

@@ -7,7 +7,7 @@
 # program's next allocation. Measured (x86_64): regex_search after alloc_reset() and a 4 MiB block
 # planted with 0x55 changed 736 of the planted bytes, and its answer was still right — silent
 # corruption. The same class as getenv's block
-# (issues/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md, "the same shape elsewhere").
+# (issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md, "the same shape elsewhere").
 # Each buffer is a private mapping now, still bounded by ALLOC_MAX as each alloc() was; cx and agnos
 # have no mapping, so there the buffers stay heap and are taken again after a reset.
 #

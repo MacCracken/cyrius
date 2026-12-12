@@ -5,7 +5,7 @@
 # alloc(), so alloc_reset() zeroed it and issued its memory again: after a reset argc() counted every
 # zeroed byte as an argument and argv(1) answered an empty string, then whatever the heap's next owner
 # wrote there (measured on x86_64 Linux: `argv(1)` "first-arg" before, "" after). The same defect as
-# issues/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md, in the args memo; met while
+# issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md, in the args memo; met while
 # writing that issue's test. The blob is a private mapping now. macOS and agnos read the entry stack
 # and keep no blob, so their rows hold either way.
 #

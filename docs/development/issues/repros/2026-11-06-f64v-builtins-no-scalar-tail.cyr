@@ -5,7 +5,7 @@
 # Each row runs a builtin over `n` elements of a buffer whose slots from `n` on hold a guard.
 # The exit code is the number of calls that wrote past `n`. It should be 0.
 #
-# Filed with docs/development/issues/2026-11-06-f64v-builtins-no-scalar-tail.md.
+# Filed with docs/development/issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md.
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"

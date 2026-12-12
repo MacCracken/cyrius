@@ -10,7 +10,7 @@
 # under a CPUID leaf capped below 7 simd_has_avx2() did (FMA3 is a leaf-1 bit: the cap leaves it standing),
 # and the ymm kernel they gate (every gated lib wrapper, every consumer following the guide) died with
 # SIGILL. Both now go through `_simd_os_ymm()` (Intel SDM vol. 1 §14.3, §14.5.3, §14.7.1).
-# Filed: docs/development/issues/2026-11-19-simd-has-avx2-skips-the-os-check.md
+# Filed: docs/development/issues/archived/2026-11-19-simd-has-avx2-skips-the-os-check.md
 #
 # x86_64 Linux only (qemu-x86_64 user mode stands in for each CPU; anything else is a named SKIP,
 # exit 77, as is a missing qemu-x86_64). Every run is under `ulimit -c 0` in the scratch dir: qemu

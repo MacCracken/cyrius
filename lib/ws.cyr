@@ -504,7 +504,7 @@ fn ws_recv_frame(ws, opcode_out, len_out): i64 {
 # already there: no wait. len_out is 0 unless a frame is returned.
 #
 # ⛔ 6.7.19 (yantra 1.2.1's filing,
-# issues/2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md): a client that bounded
+# issues/archived/2026-12-06-ws-read-timeout-between-frames-closes-the-connection.md): a client that bounded
 # its reads with sock_set_recv_timeout could not tell "no frame yet" from "the stream broke" — the
 # first expiry closed the connection for good. This waits for readiness (fd_wait_ready: poll on
 # Linux and macOS, WSAPoll on Windows) instead, so a timeout consumes nothing. CHANGELOG [6.7.19]

@@ -3,7 +3,7 @@
 #
 # The `#derive` registration tables grow; the compile unit has no 512 cap.
 #
-# THE DEFECT (issues/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md). Every
+# THE DEFECT (issues/archived/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md). Every
 # `#derive` registers its declaration (accessors, Serialize, Deserialize, an enum's codec) in six
 # preprocessor tables (sizes, names, layouts, the enum flag, the codec flag, the families), and the
 # tables hold the WHOLE compile unit: the entry file, the `[deps] stdlib` prepend and every vendored

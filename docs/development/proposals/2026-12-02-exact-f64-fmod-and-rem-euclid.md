@@ -317,7 +317,7 @@ Proposed gate rows:
     (it reads as a floored modulo, which neither fn is).
   - No repo under `~/Repos` defines `f64_rem_euclid` or `_f64_fmod`.
 - **Name collisions.** A library `f64_fmod` duplicates hisab's, with the duplicate-fn warning and last definition
-  winning ([`issues/2026-11-11-duplicate-fn-across-bundles-last-wins.md`](../issues/2026-11-11-duplicate-fn-across-bundles-last-wins.md)).
+  winning ([`issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md`](../issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md)).
   - hisab 3.4.1+ (one body; 3.5.0's was run) returns the same bits on all 7.0 M pairs, so either definition winning
     is harmless.
   - sankhya's `f64_fmod` is the floor form with a 1e-12 guard and has no callers. It should go on sankhya's side.

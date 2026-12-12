@@ -272,7 +272,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # document (returns 0): it walked to the next `"` anywhere in memory, so `{"k` parsed fields
     # out of the next allocation, or faulted at an unmapped page. A nested object's and a
     # Vec<struct> element's refusal reach the top the same way (PP_DNEST_SCAN, the element push).
-    # issues/2026-11-07-derive-serialize-key-scan-reads-past-nul.md. It is escape-aware, as the
+    # issues/archived/2026-11-07-derive-serialize-key-scan-reads-past-nul.md. It is escape-aware, as the
     # Str value scan is: a key holding `\"` ended at that quote, the rest of the key was read as a
     # value and every key after it was lost (the pairs form read it right). The key's bytes are
     # compared as written (`\u006b` is no `k`, in both decoders). CHANGELOG [6.7.19]
@@ -635,7 +635,7 @@ fn PP_DVEC_END(S, out, op, field_count, fill): i64 {
 # The element loop's walk keeps the stopping points the loop had inline: `_cy_vecs_next` skips whitespace and commas,
 # stops at a `{` (an element), the `]` or the NUL, and walks any other value whole — one byte when even that consumes
 # nothing: `_cy_json_skipval` stops AT a depth-0 `}`, so `[}]`, `[1}]` and an element that lost its `{` spun the loop
-# forever (issues/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md); a stray byte is
+# forever (issues/archived/2026-11-07-derive-serialize-vec-struct-element-loop-hangs-on-stray-brace.md); a stray byte is
 # skipped, the array does not close early. `_cy_vecs_step` steps past the element at its `{` with a STRING-AWARE
 # bracket-depth walk to its matching `}` (a `}` / `{` inside a "..." string does not count), NOT `_cy_json_skipval`:
 # `[{"x":1}{"x":2}]` keeps its second element. `_cy_vecs_open` at a `[` is `_cy_vecs_next` past it, at any other value

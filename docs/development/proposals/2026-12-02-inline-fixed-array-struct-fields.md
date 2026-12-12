@@ -18,7 +18,7 @@ kept by hand, and, for the nested-struct form, the open High-severity field-stor
 
 **Related:**
 - `proposals/archived/2026-07-06-array-typed-struct-fields-design.md`, the `Vec<T>` handle field (see below);
-- `issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md`;
+- `issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md`;
 - `issues/2026-11-11-derive-json-no-vector-array-or-tagged-variant-shapes.md`.
 
 No open issue, proposal or roadmap entry asks for inline array fields. The only earlier mention is
@@ -375,7 +375,7 @@ Both stand-ins sit in the proposal's table, but sharira adds two observations:
   (`sharira/scripts/probes/p0_lang.cyr`) stores `l.u = p0_half(l.v)` for a 12-byte struct of three f32: `l.u.x` comes
   back 4.0, the argument, instead of 2.0. That is a third size after impetus's 24 bytes and the 16 of mastishk's
   probe (`mastishk/scripts/probes/p2_layout.cyr`); sharira's section of
-  `issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md` has the details.
+  `issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md` has the details.
 - **On open question 1: a nested struct field needs an address too.** sharira's bones hold their rotation as a
   nested `SharQuat`, reached only through generated `: *T` helpers, because the refusal's `&x + offset` is wrong for a
   `*T` (`issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md`, filed with this section). If `&s.f`

@@ -131,7 +131,7 @@
 #       `<N> passed, 0 failed`, N derived from the source (21, floor 21), the whole file. Before the fix the impl
 #       above its struct was refused natively and, built, failed on cxvm "guest address out of range: 5"; the
 #       crossos leg runs the file natively on the four hosts, and nothing ran it on cx.
-#   R28 (6.7.19; issues/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md)
+#   R28 (6.7.19; issues/archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md)
 #       tests/tcyr/crossos/getenv_survives_alloc_reset.tcyr — getenv and env_block answer the first
 #       call's value after alloc_reset() and after a request body planted where the heap restarts:
 #       native and cxvm each print `<N> passed, 0 failed`, N derived per target (n_tgt; floors 11
@@ -146,7 +146,7 @@
 #       and cxvm each print `<N> passed, 0 failed`, N derived from the source (16, floor 16). cx
 #       keeps the memo on the heap and takes it again after a reset (`_cx_heap_resets`). Before the
 #       fix both legs changed 92 / 99 planted words (R2 / R3).
-#   R30 (6.7.19; issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md's rows)
+#   R30 (6.7.19; issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md's rows)
 #       tests/tcyr/crossos/net_connect_nb_eintr.tcyr on cxvm — cx raises no signals and cxvm serves
 #       no socket-address call (bind / getsockname answer -38), so the file compiles none of its
 #       signal or loopback rows for cx and its premise rows assert both: cxvm prints `<N> passed,

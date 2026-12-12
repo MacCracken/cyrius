@@ -1040,7 +1040,7 @@ const _NET_WAIT_MS_MAX = 1000000000000;
 # negative error (agnos: -38, it has no poll). An interrupted (-EINTR) or early wake waits again
 # for what is left of `ms`, measured on the monotonic clock. The one wait under it is
 # fd_wait_ready: poll on Linux and macOS, WSAPoll on Windows.
-# ⛔ 6.7.19 (issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md) — WHY. poll(2) is
+# ⛔ 6.7.19 (issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md) — WHY. poll(2) is
 # never restarted after a signal handler, SA_RESTART or not, and net_connect_sa_nb made one raw
 # poll and read its -EINTR as a failed connect (_NET_CONN_NB_ERR) while the connect was still on
 # its way. That poll also took `timeout_ms` as a C int: 2^32 + 300 waited 300 ms. ws.cyr's

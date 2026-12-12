@@ -4,7 +4,7 @@
 #
 # Since 6.7.19 _bump_realloc (bump_allocator(), default_alloc()) extends the TOP block where it
 # stands instead of allocating a new one and copying (bump_realloc_in_place.tcyr;
-# issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md). Under CYRIUS_POISON an alloc()
+# issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md). Under CYRIUS_POISON an alloc()
 # block is { header, leading redzone, the request, trailing redzone } (lib/poison.cyr), so a
 # growth in place must move the trailing redzone to the new end, make the old one user bytes,
 # and record the new request in the header, or the next sweep reads the user's own (zero) bytes

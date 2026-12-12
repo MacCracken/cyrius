@@ -1,5 +1,5 @@
 # net_connect_nb_eintr.tcyr — net_connect_nb's wait survives a signal handler and honours a
-# timeout above INT_MAX (6.7.19, issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
+# timeout above INT_MAX (6.7.19, issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md).
 #
 # net_connect_sa_nb (under net_connect_nb / net_connect_nb6) made ONE raw poll for the connect's
 # completion. poll(2) is never restarted after a signal handler, SA_RESTART or not, so a handler

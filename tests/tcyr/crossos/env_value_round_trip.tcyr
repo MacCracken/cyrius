@@ -5,7 +5,7 @@
 #   * getenv's PE arm (lib/io.cyr) read into a fixed 4,096-byte buffer and took the characters the
 #     call WROTE as the length: 0 for a set and empty variable, which it answered as "not set", and a
 #     value of 4,096 bytes or more refused as unset too
-#     (issues/2026-12-09-pe-getenv-reads-an-empty-value-as-unset.md, filed by bhava's port). Linux
+#     (issues/archived/2026-12-09-pe-getenv-reads-an-empty-value-as-unset.md, filed by bhava's port). Linux
 #     answers "" and the whole value. `_getenv_win` now asks the size first (0 only for a name that is
 #     not set) and reads into a buffer of that size.
 #   * a non-ASCII value did not round-trip (6.7.19's a13): the block `exec_env` / `exec_env_str` /

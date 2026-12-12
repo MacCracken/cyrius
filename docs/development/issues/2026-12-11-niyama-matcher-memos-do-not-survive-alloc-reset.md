@@ -7,7 +7,7 @@ shape (`src/bre.cyr:225`, `_bre_m_cur = alloc(...)`).
 niyama's source and released as a niyama patch, then vendored byte-identical by 6.7.20's refold; never patched in
 `lib/niyama.cyr`) — never 7.x.
 **Discovered:** 2026-12-11, by the review of the 6.7.19 iotls lane. The getenv issue's "same shape elsewhere"
-([2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md](2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md))
+([archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md](archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md))
 names "the matcher tables in lib/niyama.cyr"; the lane fixed getenv, the args blob, the thread-local blocks and
 `lib/regex.cyr`'s matcher memo, but niyama is a fold, so it is fixed at its source and re-vendored, never in `lib/`.
 **Severity:** Medium. Silent memory corruption: only a program that rewinds the default heap (`alloc_reset()`, or

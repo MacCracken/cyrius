@@ -793,7 +793,7 @@ syscall(60, zz);
 error:<source>:5:8: unknown type 'c' for variable 'x'
 error:<source>:6:13: undefined variable 'zz' (missing include or enum?)"
 
-# UZ — 6.7.19 (met with issues/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md): `var c: S;` IN THE
+# UZ — 6.7.19 (met with issues/archived/2026-11-09-field-store-of-struct-call-copies-a-field-argument.md): `var c: S;` IN THE
 # DECLARATION ZONE (before the first statement; the replay refuses it, "uninitialized variable not allowed") IS
 # REGISTERED AS IT WAS WRITTEN, AN INLINE STRUCT GLOBAL. PARSE_GVAR_REG gave it the layout of a non-literal initializer
 # — a handle over 8 bytes — so each `&c` the program meant as its `*S` was typed `**S` and added "a pointer of another

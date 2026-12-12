@@ -292,7 +292,7 @@ fi
 # 6.7.19 — the struct codecs' shared helpers (`_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`) are
 # emitted once per translation unit too, by the first derive that needs each: a second private file's
 # decoders were refused (`'_cy_json_skipval' is private to its file`, once per call, no binary —
-# issues/2026-11-12-derive-serialize-in-a-second-private-file-fails-to-compile.md). Both files derive a
+# issues/archived/2026-11-12-derive-serialize-in-a-second-private-file-fails-to-compile.md). Both files derive a
 # struct with a Vec<i64>, a Vec<f64> and a scalar, so the FIRST emits all three helpers — a `public` struct
 # (the filed shape) and a file-private one (the helpers do not take the emitting struct's visibility); the
 # second file's scanner and pairs decoders must link, decode and re-encode its document unchanged.

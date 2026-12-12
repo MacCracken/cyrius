@@ -1,7 +1,7 @@
 #!/bin/sh
 # Gate: a whole-file read takes the file's size of heap, not 2-4x it (6.7.19).
 #
-# ⛔ THE DEFECT (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md, from kii 1.9.1's
+# ⛔ THE DEFECT (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md, from kii 1.9.1's
 # release measurements). `_io_read_whole` (lib/io.cyr) started at 4 KiB and, each time the
 # buffer filled, allocated one twice the size and copied: the old buffer stayed on the heap (the
 # bump heap cannot free, and nothing called free_via), and a buffer filled EXACTLY was doubled

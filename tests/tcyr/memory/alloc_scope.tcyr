@@ -8,7 +8,7 @@
 # 2,400,000 B while the step arena received 0. `alloc_push(al)` / `alloc_pop()` route every
 # alloc() in between to `al`, so the same unchanged library code fills the step arena, and an
 # arena_reset per step reclaims exactly what the step allocated.
-# (issues/2026-11-09-no-scoped-allocator-for-alloc.md; CHANGELOG [6.7.19])
+# (issues/archived/2026-11-09-no-scoped-allocator-for-alloc.md; CHANGELOG [6.7.19])
 #
 # Rows: the filed step loop inside a scope; nesting and its byte counts; a GROW-arena scope and
 # a bump / test_allocator scope (the allocator's own alloc() reaches the global heap, never the

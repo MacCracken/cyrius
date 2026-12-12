@@ -137,7 +137,7 @@ fi
 # 6.7.19 — a RUN-TIME count: the ymm loop runs while i + 4 <= n (rcx = n - 3), then a scalar
 # loop finishes i < n with the scalar form of each op, after the vzeroupper. Until 6.7.19 the
 # loop ran while i < n, so n rounded up to 4: f64v256_add(.., 5) wrote 8 elements
-# (issues/2026-11-06-f64v-builtins-no-scalar-tail.md). Values: tests/tcyr/crossos/
+# (issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md). Values: tests/tcyr/crossos/
 # simd_flat_verbs_exact_n.tcyr; this pins the shape and every scalar encoding.
 cat > "$T" <<'EOF'
 include "lib/syscalls.cyr"

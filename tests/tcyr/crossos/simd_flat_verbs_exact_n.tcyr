@@ -3,7 +3,7 @@
 # Until 6.7.19 the x86 and aarch64 kernels stepped a whole register while i < n, so n rounded UP
 # to the lane count: `f64v_add(dst, a, b, 1)` wrote two elements, `f64v256_add(.., 5)` eight, and
 # `f64v_dot(a, b, 3)` over all-ones returned 4.0 — a silent heap overrun and a wrong value
-# (issues/2026-11-06-f64v-builtins-no-scalar-tail.md; cx was always exact). Every verb of every
+# (issues/archived/2026-11-06-f64v-builtins-no-scalar-tail.md; cx was always exact). Every verb of every
 # family runs here at every n from 0 to 35 (= 2 × 16 + 3: two whole registers and a tail for the
 # widest lane count, iv_*'s 16 bytes): the elements below n must equal the scalar reference and
 # the guard from n on must be untouched. The dst guard is a finite 12345.0 and the sources hold a

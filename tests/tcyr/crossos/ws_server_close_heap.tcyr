@@ -4,7 +4,7 @@
 # ⛔ WHY. ws_server_send_close copied the status code and the reason into a heap buffer of
 # 2 + strlen(reason) bytes on every call and never freed it, so every connection ws_server_close
 # ended kept it — the per-connection retention bote's filing measured for the handshake
-# (issues/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md), at the other end
+# (issues/archived/2026-11-02-bote-ws-server-handshake-keeps-client-headers-on-heap.md), at the other end
 # of the connection. The code goes from the call's stack and the reason from where it lies now,
 # in one frame. CHANGELOG [6.7.19]
 include "lib/syscalls.cyr"

@@ -603,14 +603,13 @@ fn _dyn_src_cap(S, nm, a): i64 {
     if (t < 0) { if (t > 0 - 2048) { if (_dyn_is(S, 0 - t) == 1) { return 0; } } }
     return _dyn_f4(S, a, esl);
 }
-# ⛔ 6.7.19 (met with issues/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md) — F4'S FIX-IT NAMES THE
-# CAPTURE'S TYPE. It said `var n: i64 = k;` whatever k was: a captured f64 bound so formed the dyn through i64's impl
-# with the double's bits, a bool, f32 or narrow integer took i64's impl too, and a struct value cannot be bound to an
-# i64 at all. The example is the type the capture's snapshot records (`_dyn_cap_tk`): f64 / f32 / bool / a narrow
+# ⛔ 6.7.19 (met with issues/archived/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic.md) — F4'S FIX-IT NAMES
+# THE CAPTURE'S TYPE. It said `var n: i64 = k;` whatever k was: a captured f64 bound so formed the dyn through i64's
+# impl with the double's bits, a bool, f32 or narrow integer took i64's impl too, and a struct value cannot be bound to
+# an i64 at all. The example is the type the capture's snapshot records (`_dyn_cap_tk`): f64 / f32 / bool / a narrow
 # integer / a struct (an inline one then `&n`, as F2a asks of a struct local) / a `*S` / i64 for an untyped or i64
 # capture. Any other pointer, a u128, a vector, an array or tuple gets none (no declared copy of a u128, a vector, an
-# array or a scalar pointer is a dyn source; a `**S`'s spelling is not one word of the snapshot).
-# CHANGELOG [6.7.19]
+# array or a scalar pointer is a dyn source; a `**S`'s spelling is not one word of the snapshot). CHANGELOG [6.7.19]
 fn _dyn_f4(S, a, esl): i64 {
     if (_dyn_fhead(S, a) == 0) { return 2; }
     PRSTR(" from ");

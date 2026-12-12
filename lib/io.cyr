@@ -693,7 +693,7 @@ fn file_write(fd, buf, len): i64 {
 # over. Windows' ReadFile / WriteFile take a DWORD count, so a request of 4 GiB or more was cut
 # mod 2^32: an exact 4 GiB read asked for 0 bytes and looked like end of file. 1 GiB is under
 # all three limits, and each loop already takes a short count. Found by tula 1.6.1's macOS CI
-# (issues/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md). CHANGELOG [6.7.19]
+# (issues/archived/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md). CHANGELOG [6.7.19]
 fn _io_rw_chunk(n): i64 {
     if (n > 1073741824) { return 1073741824; }
     return n;
@@ -807,7 +807,7 @@ fn file_write_all(path, buf, len): i64 {
 # a local before it grows, and a buffer this call allocated grows in place on the bump heap
 # (realloc_via) while it fits the heap's current chunk, so a pipe that doubles to its end keeps
 # none of the sizes it passed through (past the chunk's end a growth copies, as any realloc does).
-# (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md) CHANGELOG [6.7.19]
+# (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md) CHANGELOG [6.7.19]
 fn file_read_whole(path, len_out): i64 {
     return file_read_whole_max(path, ALLOC_MAX - 1, len_out);
 }

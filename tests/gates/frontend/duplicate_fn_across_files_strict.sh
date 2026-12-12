@@ -2,7 +2,7 @@
 # tests/gates/frontend/duplicate_fn_across_files_strict.sh — 6.7.19's D6 (the user, 2026-12-11)
 #
 # UNDER --strict, ONE PUBLIC FN DEFINED IN TWO FILES IS AN ERROR NAMING BOTH. Filed by ushma's port
-# (issues/2026-11-11-duplicate-fn-across-bundles-last-wins.md): bundle A defines
+# (issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md): bundle A defines
 # `ideal_gas_pressure` (Pa) and calls it from its own `a_pressure_kpa`; bundle B defines the same
 # name and signature (kPa). The program built with one warning among a bundle's others, and A's own
 # call reached B's body — 2 where 2494 was meant. The user's decision (D6: "lean toward keeping it C

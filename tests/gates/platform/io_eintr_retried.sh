@@ -1,5 +1,5 @@
 #!/bin/sh
-# io_eintr_retried.sh — 6.7.19 (issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md):
+# io_eintr_retried.sh — 6.7.19 (issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md):
 # native TLS's blocking record I/O and net_connect_nb's wait survive a call a signal interrupted
 # (-EINTR), on x86_64 natively and on aarch64 under qemu-aarch64. The cross-OS leg runs the same
 # two files on pi, ecb and ach (Windows and agnos raise no EINTR; the files are inert there).

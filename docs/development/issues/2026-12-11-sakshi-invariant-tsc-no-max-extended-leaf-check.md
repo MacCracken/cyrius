@@ -1,7 +1,7 @@
 # sakshi `_sk_cpuid_invariant_tsc` reads CPUID 0x80000007 without checking the maximum extended leaf — under a capped `xlevel` it answers from another leaf — open
 
 **Status:** 🟡 **OPEN**, met on the 6.7.19 simd lane (branch l6719-simd, cut from 9bbe2b32f), 2026-12-11, in the
-CPUID grep for issues/2026-11-19-simd-has-avx2-skips-the-os-check.md; confirmed by the lane's review and reproduced
+CPUID grep for issues/archived/2026-11-19-simd-has-avx2-skips-the-os-check.md; confirmed by the lane's review and reproduced
 below. Present in sakshi's source at its latest tag (2.7.0, `src/clock.cyr:106`) and in the vendored
 `lib/sakshi.cyr:249`.
 **Placement:** 6.7.20 — repair release 2 (filed at the 6.7.19 integration, 2026-12-11: a fold defect, fixed at

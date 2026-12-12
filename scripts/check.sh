@@ -2062,7 +2062,7 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_sock_send_deadline.sh"
 # TLS_ERR_TIMEOUT; no deadline, no change. Fake kernel (agnos has no poll and no SSH host).
 _chk_gate "$ROOT/tests/gates/platform/agnos_tls_deadline.sh"
 
-# 6.7.19 (issues/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md) — native TLS's blocking
+# 6.7.19 (issues/archived/2026-12-08-native-tls-io-and-nb-connect-fail-on-eintr.md) — native TLS's blocking
 # record read / write and net_connect_nb's wait survive -EINTR (a stop / continue, a handler without
 # SA_RESTART): tls_native_io_eintr.tcyr + net_connect_nb_eintr.tcyr on x86_64 and under
 # qemu-aarch64 (SKIP by name without it); pi / ecb / ach run them in the cross-OS leg. Ledger in header.
@@ -2245,7 +2245,7 @@ _chk_gate "$ROOT/tests/gates/memory/io_alloc_refused_per_call.sh"
 
 # 6.7.19 — a whole-file read takes the file's size of heap, not 2-4x it: the filed repro's
 # 2^24, 2^24 + 1 and max rows at <= 1.01x, max + 1 still -EFBIG, a pipe on stdin read to end
-# of file with no empty doubled buffer (issues/2026-10-28-file-read-whole-keeps-outgrown-buffers.md).
+# of file with no empty doubled buffer (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md).
 _chk_gate "$ROOT/tests/gates/memory/read_whole_heap.sh"
 
 # 6.6.8 (bite 6) — cx runtime foundations: cxvm's register file holds fp/sp, atomic_cas /

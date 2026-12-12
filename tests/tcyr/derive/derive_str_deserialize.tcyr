@@ -46,7 +46,7 @@ struct Meta { title: Str; artist: Str; }
 #derive(Serialize)
 struct R { n; s: Str; m; }
 
-# 6.7.19 — the filed shape (issues/2026-11-11-derive-writer-faults-on-a-zero-str-field.md, ushma's M0
+# 6.7.19 — the filed shape (issues/archived/2026-11-11-derive-writer-faults-on-a-zero-str-field.md, ushma's M0
 # probe 11): a document without the Str field decodes it 0, and T_to_json wrote it through
 # str_builder_add_json_str, which read str_data(0) (SIGSEGV). A 0 Str is now JSON `null`.
 #derive(Serialize)
