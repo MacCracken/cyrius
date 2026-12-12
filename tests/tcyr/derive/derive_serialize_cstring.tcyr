@@ -13,8 +13,8 @@
 #     ends the C string; a missing key leaves the field as every other field type does.
 # Each row goes through `_to_json`, `_from_json_str` (the scanner) and `_from_json(bayan_json_parse(..))`
 # (the pairs form), which tells a quoted "null" from a bare null by the byte before bayan's value.
-# The cross legs (aarch64, PE; not cx — its codebuf overflows on lib/bayan.cyr) and the IR / DCE
-# modes are tests/gates/frontend/derive_cstring_field.sh.
+# The cross legs (aarch64, PE and, since 6.7.19, cx) and the IR / DCE modes are
+# tests/gates/frontend/derive_cstring_field.sh.
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"

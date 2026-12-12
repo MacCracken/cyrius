@@ -8,11 +8,12 @@
 # is the user's (2026-10-12; sigil's `agnosys_json_emit_cstr_or_null`): a NULL pointer encodes as
 # JSON `null`, any other as an escaped JSON string (lib/str.cyr `str_builder_add_json_cstr`, the
 # `Str` field escaper over the bytes); decoding gives NULL for `null` and otherwise a FRESH
-# NUL-terminated copy (`str_json_unescape_cstr`: RFC 8259 unescape, UTF-8 out, any other value its
-# text). The pairs form tells a quoted "null" from a bare null by the byte before bayan's value.
+# NUL-terminated copy (a string through `str_json_unescape_cstr`: RFC 8259 unescape, UTF-8 out; any
+# other value its text as written, `str_cstr_from_buf`, 6.7.19). The pairs form tells a quoted "null"
+# from a bare null by the byte before bayan's value.
 #
 #   R  the issue's repro VERBATIM prints {"name":"example.org","bits":256}, exit 0 — on x86_64
-#      (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu) and PE (wine)
+#      (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), PE (wine) and cx (cxvm)
 #   T  tests/tcyr/derive/derive_serialize_cstring.tcyr on the same legs (escapes `" \ / \b \f \n \r
 #      \t`, \u0001, UTF-8, a surrogate pair -> 4 bytes, a lone surrogate, the empty string, NULL <->
 #      null, a quoted "null" kept in BOTH decoders, bare tokens / an object value copied as text with
@@ -26,8 +27,9 @@
 #      {"s":"\\u0001\\b\\\"","n":7}); S2 tests/tcyr/derive/derive_str_deserialize.tcyr (every escape,
 #      a U+0000 kept, UTF-8, a surrogate pair, the fresh copy) — both on the legs above, S2 every leg
 #      the x86 run's total (floor 68)
-# No cx leg: the cx compiler's code buffer overflows on lib/bayan.cyr (a filed cx issue), which
-# every Serialize codec includes.
+# The cx leg (6.7.19): this gate had none, because the cx compiler's code buffer overflowed on
+# lib/bayan.cyr when it was written (6.7.10); cx builds and runs every row now, so it runs here — the
+# reason stood in this header after it stopped holding, and cx went unchecked behind it.
 #
 # MUTATION LEDGER (2026-10-12; each a scratch copy of the tree with the one change, its compiler
 # built from that copy when the change is in src/, this gate run from the copy with
@@ -46,6 +48,10 @@
 #                                                                 {"s":"u0001b\"","n":7}) and S2 x6 (11 checks)
 #   M32 the pairs form's Str arm back to the borrow (`v` stored)       -> RED 12: S1 x6 (paired
 #                                                                 {"s":"\\u0001\\b\\\"","n":7}) and S2 x6 (14 checks)
+# 6.7.19 (the cx leg added; the rows run on seven legs):
+#   M33 a `: cstring` field's non-string text back through str_json_unescape_cstr in both decoders
+#                                                              -> RED 7: T x7, cx among them (4 checks:
+#                                                                 an object / array holding escapes)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -86,6 +92,12 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
 else echo "  SKIP: aarch64 leg (qemu-aarch64 not installed)"; skips=$((skips + 1)); fi
 if command -v wine > /dev/null 2>&1; then WINE=1
 else echo "  SKIP: PE leg (wine not installed)"; skips=$((skips + 1)); fi
+# cx: the cx compiler and its VM, built from this tree.
+CXC=""; CXVM=""
+if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
+    && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> /dev/null && [ -s "$D/cxvm" ]; then
+    chmod +x "$D/cc_cx" "$D/cxvm"; CXC="$D/cc_cx"; CXVM="$D/cxvm"
+else bad "cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 
 # run_leg <leg> <src> <out-binary>: compile <src> for <leg>, run it; sets RC (exit, -1 = no build),
 # OUT (its whole output, CR stripped) and LAST (the last line).
@@ -96,6 +108,7 @@ run_leg() {
         x86:*) env "${1#x86:}" "$CC" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         a64)   "$A64" < "$2" > "$3" 2> "$3.err" || return 0 ;;
         pe)    CYRIUS_TARGET_WIN=1 "$CC" < "$2" > "$3.exe" 2> "$3.err" || return 0 ;;
+        cx)    "$CXC" < "$2" > "$3.cyx" 2> "$3.err" || return 0 ;;
     esac
     RC=0
     case "$1" in
@@ -103,6 +116,7 @@ run_leg() {
         a64)  chmod +x "$3"; timeout 300 qemu-aarch64 "$3" > "$3.out" 2>&1 || RC=$? ;;
         pe)   (cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
                 WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine "$3.exe" > "$3.out" 2> /dev/null) || RC=$? ;;
+        cx)   timeout 600 "$CXVM" < "$3.cyx" > "$3.out" 2>&1 || RC=$? ;;
     esac
     OUT=$(tr -d '\r' < "$3.out")
     LAST=$(printf '%s\n' "$OUT" | tail -1)
@@ -110,6 +124,7 @@ run_leg() {
 LEGS="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1"
 [ -n "$A64" ] && LEGS="$LEGS a64"
 [ "$WINE" = 1 ] && LEGS="$LEGS pe"
+[ -n "$CXC" ] && LEGS="$LEGS cx"
 
 # The issue's reproduction, verbatim (docs/development/issues/archived/2026-10-08-derive-serialize-cstring-fields.md).
 cat > "$D/cert.cyr" <<'EOF'
@@ -218,4 +233,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a \`: cstring\` field in #derive(Serialize): the issue's repro (R) and the codec rows (T), and a Str field's escapes in both decoders (S), on x86_64 / IR / DCE / aarch64 / PE"
+echo "PASS: $G — a \`: cstring\` field in #derive(Serialize): the issue's repro (R) and the codec rows (T), and a Str field's escapes in both decoders (S), on x86_64 / IR / DCE / aarch64 / PE / cx"
