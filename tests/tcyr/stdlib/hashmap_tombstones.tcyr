@@ -390,12 +390,17 @@ fn _steady_alloc_rows(kind): i64 {
 # Under CYRIUS_POISON an armed alloc() (Linux, macOS, Windows) puts the array's trailing redzone,
 # then the canary's header and leading redzone, between the two, so the canary is not "right
 # after" the array: the redzone is, and a write past the count word lands in it (and is swept).
-# The anti-vacuous row there pins that the redzone starts where the count word ends; on cx / agnos
-# alloc() is not armed and the canary is adjacent as without the flag. CHANGELOG [6.7.19]
-fn _canary_near_row(cv, tail): i64 {
+# The anti-vacuous row there reads the armed block's request from its header (blk+8, bits 0..47, lib/poison.cyr):
+# it ends exactly where the count word ends, `tail + 8` — an array allocated without its count word ends at `tail`
+# (the fill alone cannot tell: the redzone is 32 bytes, so `tail + 8` holds fill either way) — and the trailing
+# redzone's fill starts there. On cx / agnos alloc() is not armed and the canary is adjacent as without the flag.
+# CHANGELOG [6.7.19]
+fn _canary_near_row(cv, tail, entries): i64 {
     if (_poison_alloc_armed() == 1) {
-        return assert_eq(load8(tail + 8), poison_fill(),
-          "CYRIUS_POISON: the array's trailing redzone starts right after its count word (anti-vacuous)");
+        var req = load64(entries - _POISON_RZ - _POISON_HDR + 8) & 0xFFFFFFFFFFFF;
+        assert_eq(entries + req, tail + 8,
+          "CYRIUS_POISON: the array's block ends right after its count word (anti-vacuous)");
+        return assert_eq(load8(tail + 8), poison_fill(), "CYRIUS_POISON: its trailing redzone starts there");
     }
     return assert(cv - tail <= 64, "the canary sits right after the array (anti-vacuous)");
 }
@@ -410,7 +415,7 @@ fn _canary_rows(kind, m, keys, n, what): i64 {
     var tail = map_entries(m) + map_cap(m) * _slot_bytes(kind);
     assert(cv >= tail + 8, what);
     #ifdef CYRIUS_POISON
-    _canary_near_row(cv, tail);
+    _canary_near_row(cv, tail, map_entries(m));
     #else
     assert(cv - tail <= 64, "the canary sits right after the array (anti-vacuous)");
     #endif
