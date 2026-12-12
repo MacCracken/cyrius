@@ -4619,14 +4619,16 @@ generates `T_to_json(p, sb)`, which appends the struct at `p` to a `str_builder`
 and two decoders that each return a newly `alloc`'d `T` filled from a document: the scanner
 `T_from_json_str(text)` over the JSON text, and the pairs form `T_from_json(pairs)` over
 `bayan_json_parse(..)`'s result. Both zero the struct first, so a key the document lacks leaves its
-field 0 — but a `Vec` field, which both give an empty vec (6.7.19; at the top, inside a nested object
-and inside a `Vec<struct>` element alike). Through 6.7.18 the scanner left a missing `Vec` key's field
-0, which `vec_len` faulted on (both wrote it back `[]`, as they still do), and the pairs form left a
-missing key's field as allocated (6.7.19's `alloc_push` scopes made that visible: a reset arena hands
-its old bytes back, and a missing `Str` came back a wild pointer). Both return 0 when the struct's
-own allocation, a nested struct field's, or a `Vec` field's vec or its growth is refused (6.7.19; each
-wrote through the 0 and faulted, stored it, or exited the process on the growth). It needs
-`lib/bayan.cyr` in scope.
+field 0 — but a `Vec` field of an object the document holds, which both give an empty vec (6.7.19; the
+top-level object, a nested struct's object and a `Vec<struct>` element's alike). A nested struct field
+whose key is missing, or whose value is not an object, is left 0 whole, its `Vec` fields included: 0
+handles, so test one before `vec_len` (the nested-struct rule below). Through 6.7.18 the scanner left
+a missing `Vec` key's field 0, which `vec_len` faulted on (both wrote it back `[]`, as they still do),
+and the pairs form left a missing key's field as allocated (6.7.19's `alloc_push` scopes made that
+visible: a reset arena hands its old bytes back, and a missing `Str` came back a wild pointer). Both
+return 0 when the struct's own allocation, a nested struct field's, or a `Vec` field's vec or its
+growth is refused (6.7.19; each wrote through the 0 and faulted, stored it, or exited the process on
+the growth). It needs `lib/bayan.cyr` in scope.
 
 ```cyrius
 include "lib/bayan.cyr"
@@ -4683,8 +4685,9 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
 
 A **nested `#derive`d struct** decodes in both decoders: the scanner decodes the object through
 the inner struct's own `T_from_json_str` and copies it in place, as the pairs form does. A nested
-value that is not an object (`null`, a number, a string, an array) leaves the field 0 in both
-decoders (6.7.19: the pairs form decoded an array of objects' first element), and a field typed with
+value that is not an object (`null`, a number, a string, an array), or a missing key, leaves the field 0
+in both decoders — every field of it, a `Vec` field's handle too, which `vec_len` faults on and `T_to_json`
+writes `[]` (6.7.19: the pairs form decoded an array of objects' first element), and a field typed with
 a struct no `#derive(Serialize)` / `#derive(Deserialize)` above it registered (an accessors-only
 struct among them) is skipped. The scanner walks every value it does not
 take — that one, an unknown key's — WHOLE, string- and depth-aware, so an object, an array or a
