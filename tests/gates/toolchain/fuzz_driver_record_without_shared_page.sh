@@ -29,8 +29,12 @@
 #   P2  the same for F1: exit 3 (the case's own code) and no FAIL line — in-process, the failing
 #       case ends the run unnamed (the documented fallback)
 #   K1  FZ_CASE=5 on cx runs case 5 alone in-process: `probe: case 5 seed 387317420`, exit 3
+#   A1  every fuzz/ harness that includes the driver (a recursive find, floor 4) compiles for agnos
+#       (CYRIUS_TARGET_AGNOS=1): its waitpid takes the pid alone and answers the status, and the
+#       driver called the POSIX three-argument form — "'sys_waitpid' expects 1 argument, got 3"
+#       for every harness. Compile only: no agnos host runs here.
 #
-# MUTATION LEDGER (6.7.19, measured; the real tree green 9/9):
+# MUTATION LEDGER (6.7.19, measured; the real tree green 10/10):
 #   M1 the driver before the fix (5732d8515's fuzz/fz_driver.cyr) -> RED 6: D1 cx and D2 cx (digest
 #      0), F1 cx and F2 cx (case -1), P1 (digest 0) and P2 (it still forked: FAIL case -1, rc 1)
 #   M2 `_fz_note();` removed from _fz_all's loop -> RED 2: F1 cx and F2 cx (case -1)
@@ -38,6 +42,8 @@
 #      (case -1)
 #   M4 the fork no longer gated (`pid = sys_fork();` always) -> RED 2: P1 (digest 0), P2 (FAIL case
 #      -1, rc 1)
+#   M5 _fz_wait's agnos arm removed (the POSIX wait on every target) -> RED 1: A1 (4 of 4 harnesses
+#      "'sys_waitpid' expects 1 argument, got 3")
 #
 # COMPILERS. CC=${CYCC:-build/cycc} builds the native legs and — unless CYCC_CX is set — the cx
 # compiler from THIS tree's src/main_cx.cyr, and cxvm from programs/cxvm.cyr (CXVM overrides it).
@@ -49,7 +55,7 @@ CC=$(_abs "${CYCC:-$ROOT/build/cycc}")
 CYCC_CX=$(_abs "${CYCC_CX:-}")
 CXVM=$(_abs "${CXVM:-}")
 G=fuzz_driver_record_without_shared_page
-WANT=9
+WANT=10
 [ -x "$CC" ] || { echo "SKIP: $G — no compiler at $CC (exit 77: a SKIP, not a PASS)"; exit 77; }
 command -v timeout >/dev/null 2>&1 || { echo "SKIP: $G — no timeout(1) (exit 77: a SKIP, not a PASS)"; exit 77; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -192,6 +198,18 @@ if [ "$RC" = 3 ] && [ -z "$OUT" ]; then ok "P2: exit 3, no FAIL line"; else bad 
 echo "K1 — FZ_CASE runs one case in-process:"
 RC=0; OUT=$(cd "$T" && FZ_CASE=5 timeout 120 "$VM" < exit.cx 2> "$T/run.err") || RC=$?
 if [ "$RC" = 3 ] && [ "$OUT" = "probe: case 5 seed 387317420" ]; then ok "K1: '$OUT', exit 3"; else bad "K1: rc $RC '$OUT'"; fi
+
+echo "A1 — the harnesses compile for agnos:"
+AF=0; AN=0; AW=""
+for h in $(find fuzz -name '*.fcyr' | sort); do
+    grep -q '^include "fuzz/fz_driver.cyr"' "$h" || continue
+    AN=$((AN + 1))
+    CYRIUS_TARGET_AGNOS=1 "$CC" < "$h" > "$T/a.bin" 2> "$T/a.err" && [ -s "$T/a.bin" ] \
+        || { AF=$((AF + 1)); AW="$AW $h: $(grep -v '^note' "$T/a.err" | sed -n 1p);"; }
+done
+if [ "$AN" -lt 4 ]; then bad "A1: $AN harnesses include fuzz/fz_driver.cyr (floor 4) — moved or renamed?"
+elif [ "$AF" = 0 ]; then ok "A1: $AN of $AN driver harnesses compile for agnos"
+else bad "A1: $AF of $AN driver harnesses do not compile for agnos:$AW"; fi
 
 total=$((pass + fail))
 if [ "$fail" = 0 ] && [ "$pass" = "$WANT" ]; then echo "PASS: $G ($pass/$WANT)"; exit 0; fi

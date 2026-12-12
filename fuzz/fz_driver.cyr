@@ -242,6 +242,22 @@ fn _fz_rec_close() {
     return 0;
 }
 
+# Wait for the forked child; its wait status (0: it exited 0), decoded with the peer's W*
+# helpers. agnos's waitpid takes the pid alone and answers the status itself (an exit is the
+# code, a death by signal 0x100 | sig), where POSIX stores it through a pointer — the driver
+# did not compile for agnos. CHANGELOG [6.7.19]
+fn _fz_wait(pid) {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_waitpid_block(pid);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    return load64(&st) & 0xFFFFFFFF;
+    #endif
+}
+
 fn _fz_say(name, what) {
     print(name, strlen(name));
     print(what, strlen(what));
@@ -286,27 +302,24 @@ fn fz_run(name, n, fp) {
         _fz_rec_close();
         _fz_all(n, fp);
     } else {
-        var st[8];
-        store64(&st, 0);
-        sys_waitpid(pid, &st, 0);
+        var status = _fz_wait(pid);
         if (_fz_rec >= 0) {
             xlseek(_fz_rec, 0, 0);
             file_read(_fz_rec, _fz_shared, 16);
             _fz_rec_close();
         }
-        var status = load64(&st) & 0xFFFFFFFF;
         if (status != 0) {
             var k = load64(_fz_shared);
             _fz_say(name, ": FAIL case ");
             fmt_int(k);
             print(" seed ", 6);
             fmt_int(fz_seed(k));
-            if ((status & 127) != 0) {
+            if (WIFSIGNALED(status) == 1) {
                 print(" (signal ", 9);
-                fmt_int(status & 127);
+                fmt_int(WTERMSIG(status));
             } else {
                 print(" (exit ", 7);
-                fmt_int((status >> 8) & 255);
+                fmt_int(WEXITSTATUS(status));
             }
             print("); rerun it alone with FZ_CASE=", 31);
             fmt_int(k);
