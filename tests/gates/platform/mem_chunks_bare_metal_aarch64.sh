@@ -41,8 +41,9 @@
 # memcpy's head -> "S1234567C"; memmove's forward head -> "S1234567C1234567F"; memmove's backward
 # head -> "S1234567C1234567F1234567B". Wave 2b (P = "S1234567C1234567F1234567B1234567s01234567"):
 # 5732d8515's lib/string.cyr (no mutual-alignment rule) -> P"M" (memcpy faults at d 1); memcpy's
-# _mem_fwd_mis arm dropped, or its head entered on dst alone (`hd = dst`) -> P"M"; the same two in
-# memmove's forward pass -> P"M" (its memmove half); in its backward pass -> P"M1234567L1234567R";
+# _mem_fwd_mis arm dropped, or testing dst alone (`(dst & 7) != 0`, not `gap & 7`) -> P"M"; the
+# same two in memmove's forward pass -> P"M" (its memmove half); in its backward pass (dropped, or
+# testing `(dst + n) & 7`) -> P"M1234567L1234567R";
 # _mem_fwd_mis's merge loading load64(src + i), or its head taking 2- / 4-byte steps -> P"M";
 # _mem_bwd_mis's merge loading load64(src + i), or its head stopping 4-aligned -> P"M1234567L1234567R";
 # memset's 1-byte step storing 16 bits -> "S". memset has no source: every store is aligned to its
