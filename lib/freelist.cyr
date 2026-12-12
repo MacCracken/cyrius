@@ -180,6 +180,47 @@ fn fl_init(): i64 {
     return 0;
 }
 
+# ================================================================
+# Fork (6.7.19) — every allocator lock held across the fork
+# ================================================================
+# fork copies only the calling thread. A lock another thread holds at that moment stays held
+# in the child, where no thread will ever release it, so the child's first fl_alloc / alloc()
+# spins for ever (bote, 2026-11-02: 13 of 24 children hung). These take EVERY allocator lock
+# before the fork (this file's, the poison core's and alloc()'s, in that order — no path
+# nests any two of them, so no order can deadlock against an allocation) and release them on
+# both sides after it. In the child the forking thread is the only thread, so it may release
+# what it took. Without threads all three are no-ops. They are a superset of lib/alloc.cyr's
+# alloc_fork_prepare / alloc_fork_release: call one pair, never both (the spinlocks are not
+# recursive). CHANGELOG [6.7.19]
+
+# Take every allocator lock before a fork made by hand; pair it with fl_fork_release() on both
+# sides of the fork. Returns 0.
+fn fl_fork_prepare(): i64 {
+    if (_threads_active != 0) { _fl_lock_acquire(); }
+    _poison_lock_acquire();
+    _alloc_lock_acquire();
+    return 0;
+}
+
+# Release what fl_fork_prepare() took, in the parent and in the child alike. Returns 0.
+fn fl_fork_release(): i64 {
+    _alloc_lock_release();
+    _poison_lock_release();
+    if (_threads_active != 0) { _fl_lock_release(); }
+    return 0;
+}
+
+# sys_fork() with every allocator lock held across it: the child may allocate at once, from a
+# program whose other threads were allocating when it forked. Returns what sys_fork returns:
+# the child's pid in the parent, 0 in the child, a negative value when the fork failed (-1 on
+# Windows, which has no fork). The locks are released on every path.
+fn fork_safe(): i64 {
+    fl_fork_prepare();
+    var pid = sys_fork();
+    fl_fork_release();
+    return pid;
+}
+
 # Map size to class index (0-8) or -1 for large
 fn _fl_class(size): i64 {
     if (size <= 16) { return 0; }
@@ -325,10 +366,10 @@ fn fl_poison_byte(): i64 { return poison_fill(); }
 # v6.5.29 — REDZONE + QUARANTINE. `.28` shipped the alloc-side FILL and deferred these two,
 # stating that a free-side poison "needs the block's original size, and the size-class path
 # stores only its class". ⛔ That reasoning was wrong and it is worth recording why, because
-# it deferred the more valuable half of the filing: the class DOES yield the block's capacity
-# (`_fl_block_size(cls) - 16`), and filling the WHOLE capacity on free is not merely possible,
-# it is strictly SAFER than filling the requested size — it cannot leave a live tail unpoisoned.
-# Quarantine needed no size at all.
+# it deferred the more valuable half of the filing (shipped in CHANGELOG [6.5.29]): the class
+# DOES yield the block's capacity (`_fl_block_size(cls) - 16`), and filling the WHOLE capacity
+# on free is not merely possible, it is strictly SAFER than filling the requested size — it
+# cannot leave a live tail unpoisoned. Quarantine needed no size at all.
 #
 # The redzone genuinely does need the requested size, and the class table has ZERO slack
 # (`_fl_class(16) = 0`, capacity exactly 16), so poison mode BUMPS THE CLASS: it classifies
@@ -397,6 +438,7 @@ fn _fl_poison_fill(p, n): i64 {
 # Free a block whose header decoded as POISONED (the byte below `ptr` is nonzero). It must
 # be on the fl live list — a header that is not (a double free, a plain block whose header an
 # underwrite smashed) is reported and NOT recycled: pushing it would corrupt the free list.
+# A block the first poisoned free already quarantined is reported as the double free it is.
 fn _fl_free_poisoned(ptr): i64 {
     var blk = ptr - _FL_PHDR - _POISON_RZ;
     _poison_lock_acquire();
@@ -405,7 +447,11 @@ fn _fl_free_poisoned(ptr): i64 {
     _poison_lock_release();
     if (ok == 0) {
         _fl_poison_viol = _fl_poison_viol + 1;
-        _poison_report(3, 4, ptr, 0, 8);
+        if (_fl_quarantined(blk, load8(ptr - 1)) == 1) {
+            _poison_report(3, 5, ptr, 0, 0);
+        } else {
+            _poison_report(3, 4, ptr, 0, 8);
+        }
         return 0;
     }
     if (_poison_fl_check(blk) > 0) { _fl_poison_viol = _fl_poison_viol + 1; }
@@ -417,6 +463,45 @@ fn _fl_free_poisoned(ptr): i64 {
     store64(&_fl_heads + cls * 8, blk);
     if (_threads_active != 0) { _fl_lock_release(); }
     return 0;
+}
+
+# 1 when an unlisted poisoned-looking block is one a poisoned fl_free already quarantined: its
+# class word is a size class (0..8) and its whole capacity reads as `fill` (the byte below the
+# user pointer), which is what that free leaves — the meta word and the list links included. A
+# second fl_free of it is then a double free, and says so; it read as a smashed `[header]` (the
+# meta word is fill, not an fl block's). A large block (cls > 8) was unmapped by its first free.
+# CHANGELOG [6.7.19]
+fn _fl_quarantined(blk, fill): i64 {
+    var cls = load64(blk + 8);
+    if (cls < 0) { return 0; }
+    if (cls > 8) { return 0; }
+    if (_poison_count_bad(blk + 16, _fl_capacity(blk), fill) != 0) { return 0; }
+    return 1;
+}
+
+# 1 when a block fl_alloc just popped off a class list is still LIVE on the fl live list: freed
+# twice as a plain block (the plain free path checks nothing), so the class list links it to
+# itself and hands it out a second time. The meta word decodes as an fl block's (a nonzero fill,
+# kind 3, a request within the capacity — a quarantined block's fill word fails the last test)
+# and _poison_fl_listed confirms it by walking the list, never trusting the block's own links,
+# which on a plain block are user bytes. Reading blk+32 is safe: poison mode classifies
+# `size + _FL_POVH`, so every block it pops is class 3 or larger. CHANGELOG [6.7.19]
+fn _fl_popped_live(blk): i64 {
+    var meta = load64(blk + 32);
+    if ((meta >> 56) == 0) { return 0; }
+    if (((meta >> 48) & 15) != 3) { return 0; }
+    if ((meta & 0xFFFFFFFFFFFF) > _fl_capacity(blk)) { return 0; }
+    return _poison_fl_listed(blk);
+}
+
+# The class list handed back a block that is still live: report the double free and pop again.
+# The live block is left alone — the pop has already moved the head past it. Handing it out
+# would refill a block in use and link it on the fl list a second time, a cycle poison_sweep()
+# followed for ever. CHANGELOG [6.7.19]
+fn _fl_refuse_live(blk, size): i64 {
+    _fl_poison_viol = _fl_poison_viol + 1;
+    _poison_report(3, 5, blk + _FL_PHDR + _POISON_RZ, load64(blk + 32) & 0xFFFFFFFFFFFF, 0);
+    return fl_alloc(size);
 }
 
 # Allocate size bytes. Returns a pointer to usable memory, or 0 when size <= 0 or the mapping
@@ -480,6 +565,7 @@ fn fl_alloc(size): i64 {
         # Poison AFTER the lock is dropped — the block is exclusively ours by now, and
         # filling inside the critical section would lengthen it for a fuzz-only mode.
         if (_fl_poison == 1) {
+            if (_fl_popped_live(head) == 1) { return _fl_refuse_live(head, size); }
             _fl_poison_fill(head + 16, _fl_capacity(head));
             return _fl_redzone_arm(head, size);
         }

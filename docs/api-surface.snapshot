@@ -1,6 +1,11 @@
 alloc::alloc/1
+alloc::alloc_fork_prepare/0
+alloc::alloc_fork_release/0
 alloc::alloc_init/0
+alloc::alloc_pop/0
+alloc::alloc_push/1
 alloc::alloc_reset/0
+alloc::alloc_scope_used/0
 alloc::alloc_used/0
 alloc::alloc_via/2
 alloc::allocator_alloc_fn/1
@@ -1037,6 +1042,8 @@ fnptr::fncall7/8
 fnptr::fncall8/9
 freelist::fl_alloc/1
 freelist::fl_calloc/1
+freelist::fl_fork_prepare/0
+freelist::fl_fork_release/0
 freelist::fl_free/1
 freelist::fl_init/0
 freelist::fl_poison_active/0
@@ -1045,6 +1052,7 @@ freelist::fl_poison_disable/0
 freelist::fl_poison_enable/0
 freelist::fl_poison_reset/0
 freelist::fl_poison_violations/0
+freelist::fork_safe/0
 fs::dir_list/1
 fs::dir_list_checked/2
 fs::dir_list_full/1

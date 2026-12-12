@@ -1,0 +1,550 @@
+# alloc_scope.tcyr — 6.7.19: an allocation scope routes alloc() to a consumer's Allocator.
+#
+# ⛔ WHY (impetus, 2026-11-09; pravash, 2026-11-11). A library that returns a fresh value per
+# call allocates from the global alloc() (hisab: every HVec3 / HQuat / matrix result). A
+# consumer calling it once per physics step had no way to contain that: its step arena could
+# not receive the library's allocations, and alloc_reset() reclaims the consumer's own blocks
+# too. The filed repro (1000 steps x 100 calls of a 24-byte vec add) grew the global heap by
+# 2,400,000 B while the step arena received 0. `alloc_push(al)` / `alloc_pop()` route every
+# alloc() in between to `al`, so the same unchanged library code fills the step arena, and an
+# arena_reset per step reclaims exactly what the step allocated.
+# (issues/2026-11-09-no-scoped-allocator-for-alloc.md; CHANGELOG [6.7.19])
+#
+# Rows: the filed step loop inside a scope; nesting and its byte counts; a GROW-arena scope and
+# a bump / test_allocator scope (the allocator's own alloc() reaches the global heap, never the
+# scope again), and default_alloc() pushed inside a scope as the escape to the global heap; a
+# full stack and a null allocator refused; containers (the documented hazard: a Vec made before
+# the push and grown inside it moves into the scope); the poison core's own blocks stay global,
+# and a scope pushed as poison_allocator_over(..) catches an overrun; and LAST, because it cannot
+# be undone, the thread rule (6.7.19's D7): once a thread has started, alloc_push returns -1 and
+# an open scope stops routing.
+# Passes plain and under CYRIUS_POISON (where an arena serves each request with a redzoned block
+# it owns, so "the scope's block" is checked on the arena's owner list instead of its chunks).
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/vec.cyr"
+include "lib/poison.cyr"
+include "lib/thread.cyr"
+
+# The filed library, verbatim: a 3-vector sum returned as a new 24-byte block, as hisab does.
+fn lib_vec_add(a, b): i64 {
+    var r = alloc(24);
+    if (r == 0) { return 0; }
+    store64(r, load64(a) + load64(b));
+    store64(r + 8, load64(a + 8) + load64(b + 8));
+    store64(r + 16, load64(a + 16) + load64(b + 16));
+    return r;
+}
+
+# 1 when `p` is a block arena `ar` handed out: inside one of its chunks, or (CYRIUS_POISON,
+# where an arena is an accounting shell) on its owner list.
+fn _as_owned(ar, p): i64 {
+    #ifdef CYRIUS_POISON
+    var b = load64(ar + 56);
+    while (b != 0) {
+        if (b + _POISON_HDR + _POISON_RZ == p) { return 1; }
+        b = load64(b + 16);
+    }
+    return 0;
+    #endif
+    var ch = load64(ar + 32);
+    while (ch != 0) {
+        if (p >= ch + 16) {
+            if (p < ch + 16 + load64(ch + 8)) { return 1; }
+        }
+        ch = load64(ch);
+    }
+    return 0;
+}
+
+# alloc_used() keeps its non-poison value wherever alloc() arms its own blocks. On cx and agnos
+# under CYRIUS_POISON those alloc() bodies are not instrumented (lib/poison.cyr), so an arena's
+# redzoned blocks are plain alloc() blocks that count in it: a row about it is skipped there, by name.
+fn _as_used_eq(got, want, name): i64 {
+    #ifdef CYRIUS_POISON
+    if (_poison_alloc_armed() == 0) {
+        println("  SKIP (cx / agnos, CYRIUS_POISON: alloc() is not instrumented; arena blocks count in alloc_used):");
+        println(name);
+        return 0;
+    }
+    #endif
+    return assert_eq(got, want, name);
+}
+
+fn _as_step_rows(): i64 {
+    var world = alloc(64);
+    store64(world, 42);
+    var a = alloc(24);
+    var b = alloc(24);
+    store64(a, 1); store64(a + 8, 2); store64(a + 16, 3);
+    store64(b, 10); store64(b + 8, 20); store64(b + 16, 30);
+    var al = arena_allocator_growable(65536);
+    var step_arena = allocator_state(al);
+    var before = alloc_used();
+    var bad_push = 0;
+    var bad_used = 0;
+    var bad_scope = 0;
+    var bad_val = 0;
+    var bad_own = 0;
+    # The filed 1000 steps; 200 under CYRIUS_POISON on cx, where every poisoned block is fresh
+    # (112 B for a 24-byte request, never re-used) and the guest heap is ~7 MiB.
+    var steps = 1000;
+    #ifdef CYRIUS_POISON
+    #ifdef CYRIUS_TARGET_CX
+    steps = 200;
+    #endif
+    #endif
+    for (var step = 0; step < steps; step = step + 1) {
+        arena_reset(step_arena);
+        if (alloc_push(al) != 0) { bad_push = bad_push + 1; }
+        var last = 0;
+        for (var k = 0; k < 100; k = k + 1) { last = lib_vec_add(a, b); }
+        var su = alloc_scope_used();
+        alloc_pop();
+        if (arena_used(step_arena) != 2400) { bad_used = bad_used + 1; }
+        if (su != 2400) { bad_scope = bad_scope + 1; }
+        if (last == 0) { bad_val = bad_val + 1; }
+        if (last != 0) {
+            if (load64(last + 16) != 33) { bad_val = bad_val + 1; }
+            if (_as_owned(step_arena, last) == 0) { bad_own = bad_own + 1; }
+        }
+    }
+    var leaked = alloc_used() - before;
+    assert_eq(bad_push, 0, "alloc_push(step arena) returns 0 on every step");
+    _as_used_eq(leaked, 0,
+      "1000 steps x 100 library calls inside alloc_push (200 steps: cx, poisoned): the global heap grew 0 B");
+    assert_eq(bad_used, 0, "each step's arena received exactly 100 x 24 = 2400 bytes");
+    assert_eq(bad_scope, 0, "alloc_scope_used() read 2400 at the end of each step");
+    assert_eq(bad_own, 0, "the library's blocks are the step arena's");
+    assert_eq(bad_val, 0, "the library's results are right (3 + 30 = 33)");
+    assert_eq(load64(world), 42, "the consumer's world, made before the scopes, is untouched");
+    assert_eq(alloc_scope_used(), 0, "no scope open: alloc_scope_used() is 0");
+    var g = alloc(24);
+    assert_eq(_as_owned(step_arena, g), 0, "after alloc_pop, alloc() is the global heap again");
+    return 0;
+}
+
+fn _as_nest_rows(): i64 {
+    var A = arena_allocator(4096);
+    var B = arena_allocator(4096);
+    var ga = allocator_state(A);
+    var gb = allocator_state(B);
+    var u0 = alloc_used();
+    var r1 = alloc_push(A);
+    var p1 = alloc(40);
+    var r2 = alloc_push(B);
+    var p2 = alloc(16);
+    var p3 = alloc(5);
+    var sb = alloc_scope_used();
+    var r3 = alloc_pop();
+    var p4 = alloc(24);
+    var sa = alloc_scope_used();
+    var r4 = alloc_pop();
+    var s0 = alloc_scope_used();
+    var r5 = alloc_pop();
+    var u1 = alloc_used();
+    var p5 = alloc(8);
+    var u2 = alloc_used();
+    assert_eq(r1, 0, "push A");
+    assert_eq(r2, 0, "push B inside A");
+    assert_eq(r3, 0, "pop B");
+    assert_eq(r4, 0, "pop A");
+    assert_eq(r5, 0 - 1, "a pop with no scope open is -1");
+    assert_eq(_as_owned(ga, p1), 1, "inside A: A's block");
+    assert_eq(_as_owned(gb, p2), 1, "inside B: B's block");
+    assert_eq(_as_owned(gb, p3), 1, "inside B: B's block (5 B)");
+    assert_eq(_as_owned(ga, p4), 1, "after B's pop: A's block again");
+    assert_eq(_as_owned(ga, p5), 0, "after A's pop: not A's");
+    assert_eq(arena_used(ga), 64, "A took 40 + 24");
+    assert_eq(arena_used(gb), 24, "B took 16 + 8 (5 rounded up)");
+    assert_eq(sb, 24, "alloc_scope_used() inside B counts B's bytes, rounded up to 8");
+    assert_eq(sa, 64, "back in A it counts A's own bytes, not what B took");
+    assert_eq(s0, 0, "with every scope closed it reads 0");
+    _as_used_eq(u1 - u0, 0, "nothing reached the global heap while A or B was open");
+    assert_eq(u2 - u1, 8, "after the last pop alloc() counts in alloc_used() again");
+    return 0;
+}
+
+fn _as_grow_rows(): i64 {
+    # The arena's next chunk is the arena's own alloc() call. Inside its own scope that call
+    # must reach the global heap: routed back into the scope it would recurse until the stack
+    # ran out.
+    var al = arena_allocator_growable(256);
+    var ar = allocator_state(al);
+    var u0 = alloc_used();
+    var r = alloc_push(al);
+    var p = alloc(10000);
+    var q = alloc(100);
+    var su = alloc_scope_used();
+    alloc_pop();
+    var grew = alloc_used() - u0;
+    assert_eq(r, 0, "push a GROW arena");
+    assert_neq(p, 0, "a request 40x the chunk is served (no recursion into the scope)");
+    assert_eq(_as_owned(ar, p), 1, "and it is the arena's");
+    assert_eq(_as_owned(ar, q), 1, "the next request too");
+    assert_eq(arena_capacity_total(ar), 256 + 16384, "one chunk appended: 256 doubled until 10000 fits");
+    _as_used_eq(grew, 16384 + 16, "the global heap paid for that chunk (and its header) only");
+    assert_eq(su, 10000 + 104, "the scope served 10000 + 104 bytes");
+    return 0;
+}
+
+fn _as_bump_rows(): i64 {
+    var bal = bump_allocator();
+    var u0 = alloc_used();
+    var r = alloc_push(bal);
+    var p = alloc(48);
+    var su = alloc_scope_used();
+    alloc_pop();
+    assert_eq(r, 0, "push bump_allocator()");
+    assert_neq(p, 0, "bump scope: alloc() serves (no recursion: _bump_alloc's alloc() is global)");
+    assert_eq(alloc_used() - u0, 48, "a bump scope IS the global heap");
+    assert_eq(su, 48, "and the scope counted it");
+
+    var ta = test_allocator();
+    test_allocator_fail_after(ta, 1);
+    var r2 = alloc_push(ta);
+    var q1 = alloc(8);
+    var q2 = alloc(8);
+    var su2 = alloc_scope_used();
+    alloc_pop();
+    assert_eq(r2, 0, "push test_allocator()");
+    assert_neq(q1, 0, "test_allocator scope: the first request is served");
+    assert_eq(q2, 0, "the scope's refusal is alloc()'s 0");
+    assert_eq(su2, 8, "a refused request is not counted");
+    assert_eq(test_allocator_alloc_count(ta), 2, "both requests reached the scope's allocator");
+
+    # The guide's escape: inside a scope, push default_alloc() around a block that must outlive it.
+    var al = arena_allocator(4096);
+    var ar = allocator_state(al);
+    alloc_push(al);
+    var s1 = alloc(16);
+    var r3 = alloc_push(default_alloc());
+    var keep = alloc(16);
+    alloc_pop();
+    var s2 = alloc(16);
+    alloc_pop();
+    assert_eq(r3, 0, "push default_alloc() inside a scope");
+    assert_eq(_as_owned(ar, s1), 1, "before it: the scope's block");
+    assert_eq(_as_owned(ar, keep), 0, "inside it: the global heap's (outlives the scope)");
+    assert_eq(_as_owned(ar, s2), 1, "after its pop: the scope's block again");
+    return 0;
+}
+
+fn _as_full_rows(): i64 {
+    var als: i64[17];
+    var i = 0;
+    while (i < 17) { als[i] = arena_allocator(256); i = i + 1; }
+    var bad = 0;
+    i = 0;
+    while (i < 16) {
+        if (alloc_push(als[i]) != 0) { bad = bad + 1; }
+        i = i + 1;
+    }
+    var r17 = alloc_push(als[16]);
+    var p = alloc(8);
+    var su = alloc_scope_used();
+    var badpop = 0;
+    i = 0;
+    while (i < 16) {
+        if (alloc_pop() != 0) { badpop = badpop + 1; }
+        i = i + 1;
+    }
+    var r_extra = alloc_pop();
+    var g = alloc(8);
+    assert_eq(bad, 0, "16 nested scopes are accepted");
+    assert_eq(r17, 0 - 1, "a 17th alloc_push is refused (-1)");
+    assert_eq(_as_owned(allocator_state(als[15]), p), 1, "and alloc() still routes to the 16th scope");
+    assert_eq(_as_owned(allocator_state(als[16]), p), 0, "never to the refused one");
+    assert_eq(su, 8, "the 16th scope's count");
+    assert_eq(badpop, 0, "16 pops close them");
+    assert_eq(r_extra, 0 - 1, "a 17th pop is -1");
+    assert_eq(_as_owned(allocator_state(als[0]), g), 0, "the global heap at the bottom");
+
+    var u0 = alloc_used();
+    assert_eq(alloc_push(0), 0 - 1, "alloc_push(0) is refused");
+    var h = alloc(16);
+    assert_eq(alloc_used() - u0, 16, "and alloc() stays the global heap");
+    assert_eq(alloc_pop(), 0 - 1, "a refused push opened nothing to pop");
+    return 0;
+}
+
+fn _as_container_rows(): i64 {
+    var al = arena_allocator(65536);
+    var ar = allocator_state(al);
+    var outside = vec_new();
+    alloc_push(al);
+    var inside = vec_new();
+    vec_push(inside, 5);
+    var i = 0;
+    while (i < 40) { vec_push(outside, i); i = i + 1; }
+    alloc_pop();
+    assert_eq(_as_owned(ar, inside), 1, "a Vec made inside a scope is the scope's");
+    assert_eq(_as_owned(ar, load64(inside)), 1, "its buffer too");
+    assert_eq(_as_owned(ar, outside), 0, "a Vec made before the push keeps its global header");
+    assert_eq(_as_owned(ar, load64(outside)), 1,
+      "⚠ but grown inside the scope its buffer moved INTO the scope (dies with the scope's reset)");
+    assert_eq(vec_get(outside, 39), 39, "its elements were copied across");
+    assert_eq(vec_get(inside, 0), 5, "the scoped Vec reads back");
+    return 0;
+}
+
+# A static-buffer Allocator: what it hands back has arbitrary bytes before it (0xFF here).
+var _as_sb: i64[512];
+var _as_sb_off = 128;
+fn _as_sb_alloc(state, n): i64 {
+    var r = (n + 7) & (0 - 8);
+    if (_as_sb_off + r > 4096) { return 0; }
+    var p = &_as_sb + _as_sb_off;
+    _as_sb_off = _as_sb_off + r;
+    return p;
+}
+fn _as_sb_realloc(state, old_ptr, old_size, new_size): i64 {
+    var p = _as_sb_alloc(state, new_size);
+    if (p == 0) { return 0; }
+    _alloc_copy_min(p, old_ptr, old_size, new_size);
+    return p;
+}
+fn _as_sb_reset(state): i64 { _as_sb_off = 128; return 0; }
+
+# arena_new(1000) inside a scope of `al` (made by the caller, so its own state is not counted):
+# alloc_used() moves by the header and the chunk where the scope's allocator passes them on to
+# the global heap, by 0 where an arena serves them; alloc_scope_used() reads 56 + 1016 either way.
+fn _as_arena_in(al, n_used, n_scope): i64 {
+    var global = 1;
+    if (allocator_alloc_fn(al) == &arena_alloc) { global = 0; }
+    var u0 = alloc_used();
+    alloc_push(al);
+    var a = arena_new(1000);
+    var su = alloc_scope_used();
+    alloc_pop();
+    var du = alloc_used() - u0;
+    assert_neq(a, 0, n_scope);
+    _as_used_eq(du, (56 + 1016) * global, n_used);
+    assert_eq(su, 56 + 1016, n_scope);
+    assert_neq(arena_alloc(a, 1000), 0, n_scope);
+    return 0;
+}
+
+fn _as_poison_rows(): i64 {
+    # poison_alloc's blocks sit on the poison live list until alloc_reset / poison_forget_all;
+    # a scope's reset would re-issue one still listed. They come from the global heap.
+    var al = arena_allocator(4096);
+    var ar = allocator_state(al);
+    var v0 = poison_violations();
+    alloc_push(al);
+    var pp = poison_alloc(40);
+    alloc_pop();
+    assert_neq(pp, 0, "poison_alloc inside a scope serves");
+    assert_eq(_as_owned(ar, pp), 0, "from the global heap, not the scope");
+    arena_reset(ar);
+    alloc_push(al);
+    var f = alloc(4000);
+    alloc_pop();
+    memset(f, 0x77, 4000);
+    assert_eq(poison_sweep(), 0, "the scope's reset and re-use touched no listed block");
+    poison_free(pp);
+    assert_eq(poison_violations() - v0, 0, "poison_free of it reports nothing (no double free, no smash)");
+
+    # An arena made inside a scope: its header is the scope's block, as without poison, and
+    # nothing reads before a block the scope's allocator handed back.
+    var i = 0;
+    while (i < 128) { store8(&_as_sb + i, 0xFF); i = i + 1; }
+    var sal = allocator_new(&_as_sb_alloc, &_as_sb_realloc, &_alloc_free_noop, &_as_sb_reset, 0);
+    var u0 = alloc_used();
+    alloc_push(sal);
+    var a2 = arena_new(64);
+    var su2 = alloc_scope_used();
+    alloc_pop();
+    assert_eq(a2, &_as_sb + 128, "arena_new inside a static-buffer scope: the header is the scope's first block");
+    assert_eq(alloc_used() - u0, 0, "alloc_used() did not move (nothing read the 0xFF bytes before it)");
+    assert_eq(su2, 56 + 80, "alloc_scope_used(): the 56-byte header and the 64 + 16 chunk, as without poison");
+    assert_neq(arena_alloc(a2, 16), 0, "and the arena serves");
+
+    # An arena made inside a scope whose allocator reaches the global heap: alloc_used() and
+    # alloc_scope_used() move by the non-poison 56 + 1016 in both builds (under CYRIUS_POISON the
+    # header is larger and was counted 8 bytes high).
+    _as_arena_in(default_alloc(), "arena_new(1000) in a default_alloc() scope: alloc_used() += 56 + 1016",
+      "arena_new(1000) in a default_alloc() scope: alloc_scope_used() == 56 + 1016, and it serves");
+    _as_arena_in(bump_allocator(), "arena_new(1000) in a bump_allocator() scope: alloc_used() += 56 + 1016",
+      "arena_new(1000) in a bump_allocator() scope: alloc_scope_used() == 56 + 1016, and it serves");
+    _as_arena_in(test_allocator(), "arena_new(1000) in a test_allocator() scope: alloc_used() += 56 + 1016",
+      "arena_new(1000) in a test_allocator() scope: alloc_scope_used() == 56 + 1016, and it serves");
+    _as_arena_in(arena_allocator(4096), "arena_new(1000) in an arena scope: alloc_used() += 0",
+      "arena_new(1000) in an arena scope: alloc_scope_used() == 56 + 1016, and it serves");
+
+    # The guide's way to poison a scope: push poison_allocator_over(the scope's allocator). A
+    # write one byte past a block the library allocated inside it is found.
+    var w = poison_allocator_over(arena_allocator(8192));
+    var trap = poison_trap_set(0);
+    var v1 = poison_violations();
+    alloc_push(w);
+    var q = alloc(40);
+    alloc_pop();
+    store8(q + 40, 0x41);
+    var bad = poison_sweep();
+    store8(q + 40, poison_fill());
+    var v2 = poison_violations();
+    assert_eq(reset_via(w), 0, "reset through the wrapper");
+    assert_eq(poison_sweep(), 0, "the wrapper's reset forgot its blocks");
+    poison_trap_set(trap);
+    assert_neq(q, 0, "a poisoned scope serves alloc()");
+    assert_gte(bad, 1, "a write one byte past a block a poisoned scope served is found by the sweep");
+    assert_gte(v2 - v1, 1, "and counted in poison_violations()");
+    _as_survive_rows();
+    return 0;
+}
+
+# 1 when [p, p+n) overlaps [x, x+xn).
+fn _as_overlaps(p, n, x, xn): i64 {
+    if (p + n <= x) { return 0; }
+    if (x + xn <= p) { return 0; }
+    return 1;
+}
+
+# Words of the 25-word block `x` (word i holds 1000 + i) that no longer hold their value.
+fn _as_changed(x): i64 {
+    var bad = 0;
+    var i = 0;
+    while (i < 25) {
+        if (load64(x + i * 8) != 1000 + i) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return bad;
+}
+
+fn _as_fill25(x): i64 {
+    var i = 0;
+    while (i < 25) { store64(x + i * 8, 1000 + i); i = i + 1; }
+    return 0;
+}
+
+# An arena header or a poison_allocator_over wrapper state that a static-buffer scope served
+# outlives alloc_reset(); the blocks on its owner list came from the global heap and did not.
+# alloc() re-issues them, and the arena's next reset (or the wrapper's) must leave the new
+# owner's bytes alone. Under CYRIUS_POISON arena_reset filled them (a silent overwrite: no
+# report), and the wrapper's reset wrote a FORGET bit into them and reported a smashed header
+# and a list that does not end — in both builds. The scope's Allocator is in static storage
+# too (allocator_new's would die at the reset). CHANGELOG [6.7.19]
+var _as_sb_vt: i64[5];
+
+# alloc_reset(), then poison_forget_all() as the guide says for poisoning without the flag (with
+# it, alloc_reset() has done it).
+fn _as_reset_all(): i64 {
+    alloc_reset();
+    poison_forget_all();
+    return 0;
+}
+
+fn _as_survive_rows(): i64 {
+    var sal = &_as_sb_vt;
+    store64(sal, &_as_sb_alloc);
+    store64(sal + 8, &_as_sb_realloc);
+    store64(sal + 16, &_alloc_free_noop);
+    store64(sal + 24, &_as_sb_reset);
+    store64(sal + 32, 0);
+    var trap = poison_trap_set(0);
+    var v0 = poison_violations();
+    _as_sb_reset(0);
+    _as_reset_all();
+    alloc_push(sal);
+    var ar = arena_new(256);
+    alloc_pop();
+    var t1 = arena_alloc(ar, 32);
+    store64(t1, 5);
+    _as_reset_all();
+    var x = alloc(200);
+    _as_fill25(x);
+    #ifdef CYRIUS_POISON
+    assert_eq(_as_overlaps(t1 - _POISON_RZ - _POISON_HDR, _poison_bump_total(32), x, 200), 1,
+      "ANTI-VACUOUS: alloc() re-issued the block the scope's arena handed out");
+    #endif
+    arena_reset(ar);
+    assert_eq(_as_changed(x), 0,
+      "arena_reset of an arena that outlived alloc_reset() leaves the re-issued bytes alone");
+    var t2 = arena_alloc(ar, 32);
+    assert_neq(t2, 0, "and the arena serves again");
+    arena_reset(ar);
+    assert_eq(_as_changed(x), 0, "its next reset too");
+
+    _as_sb_reset(0);
+    _as_reset_all();
+    alloc_push(sal);
+    var w = poison_allocator_over(test_allocator());
+    alloc_pop();
+    var p = alloc_via(w, 32);
+    store64(p, 5);
+    _as_reset_all();
+    var y = alloc(200);
+    _as_fill25(y);
+    assert_eq(_as_overlaps(p - _POISON_RZ - _POISON_HDR, _poison_bump_total(32), y, 200), 1,
+      "ANTI-VACUOUS: alloc() re-issued the block the scope's wrapper handed out");
+    assert_eq(reset_via(w), 0, "reset_via(a wrapper that outlived alloc_reset())");
+    assert_eq(_as_changed(y), 0, "leaves the re-issued bytes alone");
+    var p2 = alloc_via(w, 32);
+    assert_neq(p2, 0, "and the wrapper serves again");
+    assert_eq(reset_via(w), 0, "its next reset");
+    assert_eq(_as_changed(y), 0, "leaves them alone too");
+    assert_eq(poison_sweep(), 0, "the sweep is clean");
+    assert_eq(poison_violations() - v0, 0, "and nothing was reported (no [header], no list that does not end)");
+    poison_trap_set(trap);
+    return 0;
+}
+
+var _as_thr_p = 0;
+fn _as_thr_body(arg): i64 {
+    _as_thr_p = alloc(32);
+    return 0;
+}
+
+test_group("the filed step loop inside alloc_push / alloc_pop");
+_as_step_rows();
+test_group("nesting");
+_as_nest_rows();
+test_group("a GROW arena scope");
+_as_grow_rows();
+test_group("bump and test_allocator scopes");
+_as_bump_rows();
+test_group("16 deep, then refused");
+_as_full_rows();
+test_group("containers in a scope");
+_as_container_rows();
+test_group("the poison core's blocks stay global");
+_as_poison_rows();
+
+# LAST: starting a thread is for the life of the process.
+test_group("the thread rule (6.7.19's D7)");
+var _as_al = arena_allocator(4096);
+var _as_ar = allocator_state(_as_al);
+var _as_al2 = arena_allocator(4096);
+assert_eq(_threads_active, 0, "premise: no thread has started");
+assert_eq(alloc_push(_as_al), 0, "before any thread, alloc_push is accepted");
+var _as_p1 = alloc(16);
+assert_eq(_as_owned(_as_ar, _as_p1), 1, "and alloc() routes");
+var _as_t = thread_create(&_as_thr_body, 0);
+if (_as_t != 0) {
+    thread_join(_as_t);
+    assert_eq(_threads_active, 1, "a thread has started");
+    assert_neq(_as_thr_p, 0, "the thread allocated");
+    assert_eq(_as_owned(_as_ar, _as_thr_p), 0, "the thread's alloc() took the global heap, not the open scope");
+    var _as_su = alloc_scope_used();
+    var _as_u0 = alloc_used();
+    var _as_p2 = alloc(16);
+    assert_eq(_as_owned(_as_ar, _as_p2), 0,
+      "the scope open when the thread started no longer routes main's alloc() either");
+    assert_eq(alloc_used() - _as_u0, 16, "it is the global heap's");
+    assert_eq(alloc_scope_used(), _as_su, "and the scope counted nothing more");
+    assert_eq(alloc_push(_as_al2), 0 - 1, "alloc_push is refused (-1) once a thread has started");
+    var _as_p3 = alloc(16);
+    assert_eq(_as_owned(allocator_state(_as_al2), _as_p3), 0, "the refused push redirected nothing");
+    assert_eq(alloc_pop(), 0, "the scope pushed before the thread still pops");
+    assert_eq(alloc_pop(), 0 - 1, "and then none is open");
+}
+if (_as_t == 0) {
+    # cx: cxvm runs one guest thread, so thread_create refuses and nothing is armed.
+    assert_eq(THREADS_CONCURRENT, 0, "premise: no second thread on this target");
+    assert_eq(_threads_active, 0, "no thread started, so scopes still route");
+    assert_eq(alloc_pop(), 0, "pop the scope");
+}
+
+var r = assert_summary();

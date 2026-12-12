@@ -6635,13 +6635,23 @@ allocators into poisoning ones (6.6.18, P6):
 - **When a write is seen.** Every poisoned allocation checks the previous block's redzones; a full
   `poison_sweep()` runs each time the poisoned-allocation count reaches a power of two (from
   1,024 on); `assert_summary()` sweeps before it reports. You can call `poison_sweep()` yourself —
-  it returns how many blocks are bad.
+  it returns how many blocks are bad, plus one for each list that does not end (below).
 - **What happens.** The first overwrite prints one line on stderr —
   `poison: redzone overwrite — <alloc|arena|fl|seam> block <addr> (<req> bytes): <n> byte(s)
   changed [leading|trailing|after-free|header]` — and the harness exits **86**, a code reserved for
   poison. A harness that wants to keep going (to assert on `poison_violations()`, say) calls
   `poison_trap_set(0)`; one may also assert on the stderr line. Without the compile flag,
   `fl_poison_enable()` at run time poisons `fl_alloc` blocks and only counts.
+- **A block linked twice.** A plain `fl_alloc` block freed twice (before poison mode was on) sits
+  on its class list twice; `fl_alloc` refuses it the second time, while it is still live, with
+  `poison: double free — fl block <addr> (<req> bytes)`, and takes the next block. A poisoned block
+  freed twice is refused at the second `fl_free` with the same line (`(0 bytes)`: the first free
+  filled its record of the request) and is never on its class list twice (6.7.19). A walk of a
+  live list stops at the list's count, so a list that does not end — a poisoned block
+  `alloc_reset()` re-issued without `poison_forget_all()`, or an `inner` allocator reset directly
+  under `poison_allocator_over` — is one line, `poison: <sweep|reset> stopped after N block(s):
+  the <bump|fl|wrapper> list does not end`, counted and trapped like an overwrite (6.7.19; until
+  then the sweep never returned, the automatic one included).
 - **Reads.** An overread does not trap: the harness reads the fill and carries on.
   `--poison=ab` catches it by compiling and running every harness twice — fill 0xA5, then 0x5A
   (`#define CYRIUS_POISON_B`) — and passing only when both legs exit 0 with byte-identical stdout
@@ -6651,7 +6661,9 @@ allocators into poisoning ones (6.6.18, P6):
 - **Arenas under poison** run their bookkeeping on the request, so `arena_used` /
   `arena_remaining` and every accept / refuse decision are the non-poison values, but an arena
   never re-issues an address after `arena_reset` — do not assert pointer identity across a reset
-  in a fuzz harness.
+  in a fuzz harness. Its header is 72 bytes, not 56: `alloc_used()` and, inside an `alloc_push`
+  scope, `alloc_scope_used()` give the 16 back (6.7.19), but a scope's own allocator sees the
+  72-byte request — an arena scope's `arena_used` reads 16 more per `arena_new` made inside it.
 - **NOT covered:** a read that jumps a whole redzone into a live neighbour, a read past a logical
   bound inside one allocation, stack and static memory, agnos and cx. There are no guard pages.
 
@@ -6667,7 +6679,13 @@ compiler `CYRIUS_POISON=1` ahead of whatever the shell exported, so it wins over
 `poison_allocator()` (`vec_new_a(poison_allocator())`); an existing Allocator is wrapped with
 `poison_allocator_over(inner)`, which zeroes what it hands out and checks and forgets its blocks on
 reset. The seam needs no compile flag; after `alloc_reset()` such code calls `poison_forget_all()` to
-drop the live list.
+drop the live list. Inside an `alloc_push` scope, `poison_alloc` still draws from the global heap (its
+blocks stay listed, and a scope's reset would re-issue them); to poison what a scope serves, push
+`poison_allocator_over(<the scope's allocator>)` and reset through the wrapper (6.7.19). A wrapper
+(or, under the flag, an arena) made inside a scope whose memory outlives `alloc_reset()` — a static
+buffer — keeps working after it: `poison_forget_all()` also drops every wrapper's and arena's list
+of the blocks it handed out, which came from the global heap and died there, so its next reset
+leaves the bytes `alloc()` has since put there alone (6.7.19).
 `poison_reset()` resets the violation counter only.
 
 ## Linter
@@ -9108,6 +9126,7 @@ include "lib/string.cyr"  # strlen, streq, memcpy, memset, memchr, strchr, print
 include "lib/alloc.cyr"   # alloc_init, alloc, alloc_reset, alloc_used (bump allocator)
                           # + arenas (arena_new/_growable, arena_alloc, arena_reset, arena_free)
                           # + the allocator vtable (allocator_new, alloc_via/realloc_via/free_via/reset_via)
+                          # + allocation scopes (alloc_push / alloc_pop: route alloc() to an Allocator, 6.7.19)
 include "lib/str.cyr"     # Str type: str_from, str_len, str_eq, str_cat, str_sub, str_print
 include "lib/vec.cyr"     # Dynamic array: vec_new, vec_push, vec_pop, vec_get, vec_set, vec_len
 include "lib/io.cyr"      # File I/O: file_open, file_read, file_write, file_close, file_read_all
@@ -9119,6 +9138,9 @@ include "lib/thread.cyr"  # Threads (clone+mmap) incl. thread_create_detached / 
                           # mutex (three-state futex), MPMC channels (chan_send/recv + try_ variants; blocking where `CHAN_BLOCKING == 1`)
 include "lib/async.cyr"   # Async primitives
 include "lib/freelist.cyr"# Freelist allocator (free + reuse, O(1) alloc/free)
+                          # + fork_safe(): sys_fork with every allocator lock held across it, so the
+                          #   child of a threaded program can allocate (6.7.19; a bare sys_fork can
+                          #   hand it a lock another thread held, and its first alloc spins for ever)
 include "lib/math.cyr"    # Math functions: f64_atan and extended math ops
 include "lib/protobuf.cyr"# proto3 wire codec: pb_write_*/pb_read_* (needs string.cyr + str.cyr)
 ```
@@ -9190,8 +9212,9 @@ agnos host**. That leg is named as not run; it is not counted as coverage.
 
 ## Allocators & Arenas
 
-`lib/alloc.cyr` ships three layers: the process-wide bump allocator (`alloc`), independent
-**arenas**, and an **allocator vtable** so a library can take its memory source as a parameter.
+`lib/alloc.cyr` ships four layers: the process-wide bump allocator (`alloc`), independent
+**arenas**, an **allocator vtable** so a library can take its memory source as a parameter, and
+**allocation scopes** that route `alloc()` itself to an Allocator for a library that takes none.
 
 ### `alloc_reset()` invalidates everything
 
@@ -9220,6 +9243,10 @@ arena_reset(a);                        # rewind; the chunk chain is RETAINED
 arena_free(a);
 ```
 
+A negative capacity is refused: `arena_new` / `arena_new_growable` / `arena_allocator` return 0
+(before 6.7.19 the chunk was shorter than its own header, and the arena's end was read from
+the next block on the heap). `0` is a valid capacity.
+
 | policy | behaviour |
 |---|---|
 | `ARENA_FULL_NULL` (0) | return 0 — **the default**, unchanged from every prior release |
@@ -9238,6 +9265,18 @@ rewinds to the first chunk and re-uses the chain, so a request loop converges on
 high-water mark and then allocates nothing. Use `arena_capacity_total(a)` for the whole
 chain (`arena_used` cannot show it once the arena has grown).
 
+When the current chunk is full, a GROW arena moves to the **first chunk ahead with room** for
+the request (a smaller one is skipped for this cycle only). Only when none has room does it
+**append** a chunk at the end of the chain, sized the arena's chunk size (`initial`) doubled
+until the request fits. So a request a little larger than the last re-uses the chunk the
+last one made, and a rising need adds one chunk per power of two: what the chain keeps is
+bounded by the largest request, never by how many requests ran. (Before 6.7.19 a new chunk
+was sized to exactly its request and linked after the full one, so a client sending each
+message slightly larger than the last added a chunk per message, for the life of the
+process.) The cost is accounting only: an oversized request's chunk is rounded up to
+`initial × 2^k`, so `arena_capacity_total` / `arena_remaining` can read up to about twice
+the request.
+
 ### The allocator vtable
 
 ```
@@ -9250,6 +9289,49 @@ reset_via(al);
 dispatch was previously five call frames deep, ~15 ns, and cyrius does not inline, so each was
 real; it is now ~11 ns). `allocator_alloc_fn` / `allocator_state` and friends remain as public
 accessors — the hot path simply stopped calling them.
+
+### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
+
+A library that returns a fresh block per call allocates with `alloc()`, not `alloc_via`. A scope
+routes those calls to an Allocator of yours, so the library needs no allocator parameter:
+
+```
+var step = arena_allocator_growable(65536);
+while (running) {
+    reset_via(step);              # reclaims exactly what the last step's calls allocated
+    alloc_push(step);             # every alloc() below is served by `step`
+    simulate(world);              # unchanged library code, containers, str_* ...
+    alloc_pop();                  # back to the scope underneath (the global heap at the bottom)
+}
+```
+
+- `alloc_push(al)` returns 0, or -1 (nothing redirected) when `al` is 0, 16 scopes are already
+  open, or **a thread has started**. The scope is one process-wide word, so once threads exist
+  nothing routes: a scope open when the first thread starts stops routing, and every thread,
+  main included, gets the global heap again (the user's decision, 6.7.19's D7). Single-threaded
+  step loops are fully contained.
+- `alloc_pop()` returns to the scope it covered; -1 when none is open. Pop only a push that
+  returned 0.
+- `alloc_scope_used()` is the bytes the innermost scope served through `alloc()` since its push
+  (rounded up to 8, as `alloc_used()` counts); a nested scope's bytes are that scope's.
+- The scope's own allocator reaches the global heap: an arena's next chunk, `bump_allocator()`,
+  `test_allocator()` never recurse into the scope. A request the scope's allocator refuses is
+  `alloc()`'s 0. `alloc_reset()` still means the global heap.
+
+⚠ **Everything `alloc()` returns inside the scope belongs to the scope's allocator** and dies at
+its reset:
+- a `Vec`, `HashMap` or `str_builder` on the default allocator, made **before** the push and
+  **grown inside** it, moves its buffer into the scope and dangles after the reset — grow
+  long-lived containers outside the scope (growth through an explicit allocator,
+  `vec_push_a(a, ..)`, draws from `a`);
+- an arena made before the push that grows a chunk inside it keeps that chunk in the scope;
+- library state created lazily on its first call (a table, a cache) is the scope's if that first
+  call happens inside one. To allocate something that must outlive the scope from inside it, push
+  `default_alloc()` (the global heap) around that allocation.
+
+`alloc_used()` does not count what a scope served (`alloc_scope_used()` does); it counts the
+scope allocator's own chunks. `poison_alloc`'s blocks always come from the global heap (they stay
+on the poison live list); to fuzz a scope, push `poison_allocator_over(<your allocator>)`.
 
 ## Protobuf (proto3 wire codec)
 

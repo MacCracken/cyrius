@@ -1,0 +1,365 @@
+# fork_allocator_locks.tcyr — CROSS-HOST: a child made by `fork_safe()` (or between a prepare /
+# release pair) can allocate at once, even when another thread held an allocator lock at the
+# moment of the fork. Runs on Linux x86_64, pi (aarch64), ecb (macOS arm64) and ach (Intel Mac)
+# through the release gate's cross-OS leg. On Windows it asserts its premise (no fork) and that
+# fork_safe gives every lock back; on agnos and cx (no second thread) the threaded rows assert
+# their premise and are skipped (cx still forks, single-threaded).
+#
+# ⛔ WHY (6.7.19, bote 2026-11-02). fork copies only the calling thread. Once `_threads_active`
+# is set, alloc() and fl_alloc() take spinlocks, and a lock another thread held when the process
+# forked stays held in the child, where nothing will ever release it: the child's first
+# allocation spins for good. bote's repro (one thread holding `_alloc_lock` half the time while
+# main forks 24 children that each alloc(64) and answer within 3 s) hung 13 of 24 children
+# through a plain sys_fork on 6.7.18. Nothing in the stdlib knew a fork was happening; bote took
+# the underscore lock functions itself. fork_safe() takes freelist's, the poison core's and
+# alloc()'s locks before the fork and releases them on both sides. CHANGELOG [6.7.19]
+#
+# Two shapes:
+#   * PINNED (one per lock and per entry point): a thread takes the lock and keeps it ~100 ms;
+#     main forks once the holder has it. The holder sets `_fal_released` INSIDE its critical
+#     section, so a fork that waited for the lock sees 1 there, and the child must answer 7. A
+#     fork that does not take the lock forks while it is held, every time: the parent reads 0
+#     and the child hangs until the 3 s deadline kills it (124).
+#   * The reporter's shape: a thread takes and drops the lock in a loop (spin 300 / spin 300)
+#     while main forks 24 children through fork_safe(); all 24 answer, over a pipe and by exit
+#     status. Anti-vacuous: main waits for one more hold cycle after each fork, so the holder
+#     took and dropped the lock between every two forks (>= 24 cycles while main forked).
+#
+# The child never asserts — its verdict is its exit status (7 = it allocated), which the parent
+# decodes, so a crash reads as 100 + the signal number and a hang as 124.
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/atomic.cyr"
+include "lib/thread.cyr"
+include "lib/freelist.cyr"
+include "lib/chrono.cyr"
+
+# The lock a holder thread takes (`which`): alloc()'s, freelist's, the poison core's.
+var _FAL_ALLOC = 0;
+var _FAL_FL = 1;
+var _FAL_POISON = 2;
+# How main forks (`how`): fork_safe(), alloc()'s pair around sys_fork, freelist's pair.
+var _FAL_SAFE = 0;
+var _FAL_APAIR = 1;
+var _FAL_FLPAIR = 2;
+
+var _fal_held = 0;       # pinned holder: it has the lock
+var _fal_released = 0;   # pinned holder: set inside its critical section, just before it releases
+var _fal_stop = 0;       # ends the looping holder
+var _fal_cycles = 0;     # hold cycles the looping holder completed (its only writer)
+var _fal_waited = 0;     # the last pinned case: 1 = the fork proceeded only after the holder released
+var _fal_answered = 0;   # the last storm: children that exited 7
+var _fal_bytes = 0;      # the last storm: bytes the children wrote to the pipe
+var _fal_forked = 0;     # the last storm: forks that returned a pid
+var _fal_contended = 0;  # the last storm: holder cycles completed while main forked
+var _fal_pids: i64[24];
+
+fn _fal_take(which): i64 {
+    if (which == _FAL_ALLOC) { return _alloc_lock_acquire(); }
+    if (which == _FAL_FL) { return _fl_lock_acquire(); }
+    return _poison_lock_acquire();
+}
+
+fn _fal_give(which): i64 {
+    if (which == _FAL_ALLOC) { return _alloc_lock_release(); }
+    if (which == _FAL_FL) { return _fl_lock_release(); }
+    return _poison_lock_release();
+}
+
+fn _fal_spin(n): i64 {
+    var i = 0;
+    var s = 0;
+    while (i < n) {
+        s = s + i;
+        i = i + 1;
+    }
+    return s;
+}
+
+# Pinned holder: take the lock, say so, keep it ~100 ms, mark the release, release.
+fn _fal_hold_once(which): i64 {
+    _fal_take(which);
+    atomic_store(&_fal_held, 1);
+    var t0 = clock_now_ms();
+    while (clock_now_ms() - t0 < 100) { }
+    atomic_store(&_fal_released, 1);
+    _fal_give(which);
+    return 0;
+}
+
+# The reporter's holder: take, spin 300, drop, spin 300, until told to stop.
+fn _fal_hold_loop(which): i64 {
+    while (atomic_load(&_fal_stop) == 0) {
+        _fal_take(which);
+        _fal_spin(300);
+        _fal_give(which);
+        atomic_store(&_fal_cycles, _fal_cycles + 1);
+        _fal_spin(300);
+    }
+    return 0;
+}
+
+# The child: allocate through the allocator behind lock `which` (a poisoned fl_alloc takes the
+# poison core's lock), write the block, answer one byte on `wfd` (when >= 0) and exit 7.
+fn _fal_child(which, wfd): i64 {
+    var p = 0;
+    if (which == _FAL_ALLOC) { p = alloc(64); }
+    if (which == _FAL_FL) { p = fl_alloc(64); }
+    if (which == _FAL_POISON) {
+        fl_poison_enable();
+        p = fl_alloc(64);
+    }
+    if (p == 0) { sys_exit(5); }
+    store64(p, 7);
+    if (wfd >= 0) {
+        var b = 1;
+        sys_write(wfd, &b, 1);
+    }
+    sys_exit(load64(p));
+    return 0;
+}
+
+# Fork the way `how` says. Returns what the fork returned.
+fn _fal_fork(how): i64 {
+    if (how == _FAL_SAFE) { return fork_safe(); }
+    var pid = 0;
+    if (how == _FAL_APAIR) {
+        alloc_fork_prepare();
+        pid = sys_fork();
+        alloc_fork_release();
+        return pid;
+    }
+    fl_fork_prepare();
+    pid = sys_fork();
+    fl_fork_release();
+    return pid;
+}
+
+# agnos: sys_waitpid(pid) takes no options and there is no WNOHANG; nothing below runs there.
+#ifndef CYRIUS_TARGET_AGNOS
+# The child's exit status, 100 + the signal that ended it, 98 if the wait failed, or 124 when
+# it had not exited after 3 s (it is then killed and reaped).
+fn _fal_wait(pid): i64 {
+    var st = 0;
+    var t0 = clock_now_ms();
+    while (clock_now_ms() - t0 < 3000) {
+        var r = sys_waitpid(pid, &st, WNOHANG);
+        if (r == pid) {
+            if (WIFSIGNALED(st) == 1) { return 100 + WTERMSIG(st); }
+            return WEXITSTATUS(st);
+        }
+        if (r < 0) { return 98; }
+        sleep_ms(1);
+    }
+    sys_kill(pid, SIGKILL);
+    sys_waitpid(pid, &st, 0);
+    return 124;
+}
+
+# One pinned case: a thread holds lock `which` ~100 ms and main forks through `how` once the
+# holder has it. Returns the child's verdict (7 = it allocated; 99 = the fork failed) and sets
+# `_fal_waited`.
+fn _fal_case(which, how): i64 {
+    atomic_store(&_fal_held, 0);
+    atomic_store(&_fal_released, 0);
+    var th = thread_create(&_fal_hold_once, which);
+    if (th == 0) { return 97; }
+    while (atomic_load(&_fal_held) == 0) { }
+    var pid = _fal_fork(how);
+    if (pid == 0) { _fal_child(which, 0 - 1); }
+    _fal_waited = atomic_load(&_fal_released);
+    thread_join(th);
+    if (pid < 0) { return 99; }
+    return _fal_wait(pid);
+}
+
+# Reap the storm's children under ONE 3 s deadline, counting those that exited 7 into
+# `_fal_answered`; any still running then are hung, and are killed and reaped.
+fn _fal_reap_all(): i64 {
+    var left = _fal_forked;
+    var t0 = clock_now_ms();
+    while (left > 0 && clock_now_ms() - t0 < 3000) {
+        var i = 0;
+        while (i < 24) {
+            var p = load64(&_fal_pids + i * 8);
+            var st = 0;
+            if (p > 0) {
+                if (sys_waitpid(p, &st, WNOHANG) == p) {
+                    if (WIFEXITED(st) == 1 && WEXITSTATUS(st) == 7) { _fal_answered = _fal_answered + 1; }
+                    store64(&_fal_pids + i * 8, 0);
+                    left = left - 1;
+                }
+            }
+            i = i + 1;
+        }
+        if (left > 0) { sleep_ms(1); }
+    }
+    var j = 0;
+    while (j < 24) {
+        var q = load64(&_fal_pids + j * 8);
+        if (q > 0) {
+            var st2 = 0;
+            sys_kill(q, SIGKILL);
+            sys_waitpid(q, &st2, 0);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+# The reporter's shape: a thread takes and drops lock `which` in a loop while main forks 24
+# children through fork_safe(); each child allocates and answers on a pipe. Sets
+# `_fal_forked`, `_fal_answered`, `_fal_bytes` and `_fal_contended`. Returns 0, or 97 when the
+# thread or the pipe could not be made.
+fn _fal_storm(which): i64 {
+    _fal_forked = 0;
+    _fal_answered = 0;
+    _fal_bytes = 0;
+    _fal_contended = 0;
+    atomic_store(&_fal_stop, 0);
+    atomic_store(&_fal_cycles, 0);
+    var fds: i64[2];
+    store64(&fds, 0);
+    store64(&fds + 8, 0);
+    if (sys_pipe(&fds) < 0) { return 97; }
+    var rfd = load32(&fds);
+    var wfd = load32(&fds + 4);
+    var th = thread_create(&_fal_hold_loop, which);
+    if (th == 0) { return 97; }
+    while (atomic_load(&_fal_cycles) == 0) { }      # the holder is running before the first fork
+    var c0 = atomic_load(&_fal_cycles);
+    var i = 0;
+    while (i < 24) {
+        var pid = fork_safe();
+        if (pid == 0) { _fal_child(which, wfd); }
+        store64(&_fal_pids + i * 8, pid);
+        if (pid > 0) { _fal_forked = _fal_forked + 1; }
+        # Let the holder take and drop the lock once more before the next fork. A spinlock is
+        # not fair: on ecb the forking thread re-took it before the holder's CAS won, for all
+        # 24 forks of some runs, and then nothing was contended. 1 s bounds a stuck holder.
+        var seen = atomic_load(&_fal_cycles);
+        var tw = clock_now_ms();
+        while (atomic_load(&_fal_cycles) == seen && clock_now_ms() - tw < 1000) { }
+        i = i + 1;
+    }
+    _fal_contended = atomic_load(&_fal_cycles) - c0;
+    sys_close(wfd);
+    _fal_reap_all();
+    var buf[64];
+    var r = sys_read(rfd, &buf, 64);
+    while (r > 0) {
+        _fal_bytes = _fal_bytes + r;
+        r = sys_read(rfd, &buf, 64);
+    }
+    sys_close(rfd);
+    atomic_store(&_fal_stop, 1);
+    thread_join(th);
+    return 0;
+}
+#endif
+
+fn _fal_locks_free(): i64 {
+    if (_alloc_lock != 0) { return 0; }
+    if (_fl_lock != 0) { return 0; }
+    if (_poison_lock != 0) { return 0; }
+    return 1;
+}
+
+fn _fal_noop(arg): i64 { return arg; }
+
+alloc_init();
+
+test_group("fork_safe() without threads: no lock is taken, the child allocates");
+assert_eq(_threads_active, 0, "premise: no thread has started yet");
+#ifdef CYRIUS_TARGET_WIN
+assert_eq(fork_safe(), 0 - 1, "premise: PE has no fork (fork_safe returns sys_fork's -1)");
+#endif
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+# cx: fl_alloc answers 0 by design (cxvm maps no guest memory; lib/freelist.cyr _fl_mmap), so
+# the child there allocates through alloc() only.
+var _fal_fl_served = 1;
+#ifdef CYRIUS_TARGET_CX
+_fal_fl_served = 0;
+assert_eq(fl_alloc(64), 0, "premise (cx): fl_alloc answers 0, so the child checks alloc() only");
+#endif
+var _fal_p0 = fork_safe();
+if (_fal_p0 == 0) {
+    if (_fal_fl_served == 1) {
+        if (fl_alloc(64) == 0) { sys_exit(4); }
+    }
+    _fal_child(_FAL_ALLOC, 0 - 1);
+}
+assert_gt(_fal_p0, 0, "fork_safe returns the child's pid in the parent");
+assert_eq(_fal_wait(_fal_p0), 7, "the child allocates (fl_alloc, then alloc) and exits 7 (4 = fl_alloc failed)");
+#endif
+#endif
+assert_eq(_fal_locks_free(), 1, "every allocator lock is free after it");
+
+test_group("with a thread started, fork_safe() gives every lock back");
+if (THREADS_CONCURRENT == 1) {
+    var _fal_t = thread_create(&_fal_noop, 3);
+    assert_neq(_fal_t, 0, "thread_create returns a handle");
+    assert_eq(thread_join(_fal_t), 0, "and the thread joins");
+    assert_eq(_threads_active, 1, "the allocator locks are live from here on");
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(fork_safe(), 0 - 1, "PE: fork_safe still returns -1");
+    assert_eq(_fal_locks_free(), 1, "PE: every lock was released after the failed fork");
+    assert_neq(alloc(64), 0, "PE: alloc() still serves (no lock was left held)");
+    assert_neq(fl_alloc(64), 0, "PE: fl_alloc() still serves");
+    #endif
+}
+if (THREADS_CONCURRENT == 0) {
+    assert_eq(THREADS_CONCURRENT, 0,
+      "agnos / cx: thread bodies run inline or not at all, so no other thread holds a lock at a fork");
+}
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+if (THREADS_CONCURRENT == 1) {
+    test_group("pinned: another thread holds the lock when main forks");
+    assert_eq(_fal_case(_FAL_ALLOC, _FAL_SAFE), 7,
+      "fork_safe, alloc() lock held: the child's alloc(64) answers (124 = hung)");
+    assert_eq(_fal_waited, 1, "fork_safe waited for the holder to release alloc()'s lock");
+    assert_eq(_fal_case(_FAL_FL, _FAL_SAFE), 7, "fork_safe, freelist lock held: the child's fl_alloc(64) answers");
+    assert_eq(_fal_waited, 1, "fork_safe waited for the freelist lock");
+    assert_eq(_fal_case(_FAL_POISON, _FAL_SAFE), 7,
+      "fork_safe, poison lock held: the child's poisoned fl_alloc answers");
+    assert_eq(_fal_waited, 1, "fork_safe waited for the poison core's lock");
+    assert_eq(_fal_case(_FAL_ALLOC, _FAL_APAIR), 7,
+      "alloc_fork_prepare / release around sys_fork: the child's alloc(64) answers");
+    assert_eq(_fal_waited, 1, "alloc_fork_prepare waited for alloc()'s lock");
+    #ifdef CYRIUS_POISON
+    # Under the poison mode alloc() arms every block under the poison core's lock, so alloc()'s
+    # own pair takes that lock too.
+    assert_eq(_fal_case(_FAL_POISON, _FAL_APAIR), 7, "CYRIUS_POISON: alloc_fork_prepare covers the poison core's lock");
+    assert_eq(_fal_waited, 1, "CYRIUS_POISON: alloc_fork_prepare waited for the poison core's lock");
+    #endif
+    assert_eq(_fal_case(_FAL_FL, _FAL_FLPAIR), 7, "fl_fork_prepare / release: the child's fl_alloc(64) answers");
+    assert_eq(_fal_waited, 1, "fl_fork_prepare waited for the freelist lock");
+    assert_eq(_fal_case(_FAL_ALLOC, _FAL_FLPAIR), 7, "fl_fork_prepare covers alloc()'s lock too");
+    assert_eq(_fal_waited, 1, "fl_fork_prepare waited for alloc()'s lock");
+    assert_eq(_fal_case(_FAL_POISON, _FAL_FLPAIR), 7, "fl_fork_prepare covers the poison core's lock too");
+    assert_eq(_fal_waited, 1, "fl_fork_prepare waited for the poison core's lock");
+    assert_eq(_fal_locks_free(), 1, "every allocator lock is free afterwards");
+
+    test_group("the reporter's shape: 24 forks while a thread takes and drops the lock");
+    assert_eq(_fal_storm(_FAL_ALLOC), 0, "alloc() lock: the holder thread and the pipe are made");
+    assert_eq(_fal_forked, 24, "alloc() lock: 24 forks");
+    assert_eq(_fal_answered, 24, "alloc() lock: 24 of 24 children allocate and exit 7 within 3 s");
+    assert_eq(_fal_bytes, 24, "alloc() lock: 24 answers on the pipe");
+    assert_gte(_fal_contended, 24,
+      "alloc() lock: the holder took and dropped the lock between every two forks (the race was live)");
+    assert_eq(_fal_storm(_FAL_FL), 0, "freelist lock: the holder thread and the pipe are made");
+    assert_eq(_fal_forked, 24, "freelist lock: 24 forks");
+    assert_eq(_fal_answered, 24, "freelist lock: 24 of 24 children fl_alloc and exit 7 within 3 s");
+    assert_eq(_fal_bytes, 24, "freelist lock: 24 answers on the pipe");
+    assert_gte(_fal_contended, 24, "freelist lock: the holder took and dropped the lock between every two forks");
+    assert_eq(_fal_locks_free(), 1, "every allocator lock is free afterwards");
+}
+#endif
+#endif
+
+var r = assert_summary();

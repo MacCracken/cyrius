@@ -37,6 +37,19 @@ Bump allocator over anonymous-mmap chunks (v6.1.19; was `brk`-backed — switche
 | `alloc_reset` | `alloc_reset()` | Free all allocations (batch reset) |
 | `alloc_used` | `alloc_used() → bytes` | Current allocation total |
 | `default_alloc` | `default_alloc() → Allocator` | Process-wide default `Allocator` (static storage since v6.5.7 — see the reset warning) |
+| `alloc_fork_prepare` / `alloc_fork_release` | `() → 0` | 6.7.19 — for a fork made by hand in a threaded program WITHOUT `freelist.cyr`: take `alloc()`'s lock (and the poison core's under `CYRIUS_POISON`) before the fork, release it after the fork on both sides. A program with `freelist.cyr` uses `fork_safe()` / `fl_fork_prepare()` (below), which take this lock too — never both pairs |
+| `alloc_push` | `alloc_push(al) → 0/-1` | 6.7.19 — open an allocation scope: every `alloc()` (library code, and containers growing through `default_alloc()`) is served by Allocator `al` until the matching `alloc_pop()`. Scopes nest 16 deep. -1, nothing redirected, when `al` is 0, 16 are open, or a thread has started (once threads exist nothing routes, an open scope included — 6.7.19's D7) |
+| `alloc_pop` | `alloc_pop() → 0/-1` | 6.7.19 — close the innermost scope (back to the one it covered; the global heap at the bottom). -1 when none is open |
+| `alloc_scope_used` | `alloc_scope_used() → bytes` | 6.7.19 — bytes the innermost open scope served through `alloc()` since its push, each rounded up to 8 (0 with none open) |
+
+> ⚠ **A scope owns everything `alloc()` returns inside it**, and that memory
+> dies with the scope allocator's reset: a `Vec` / `HashMap` / `str_builder` on
+> the default allocator, made *before* the push and grown inside it, moves its
+> buffer into the scope, and library state made
+> lazily on a first call inside a scope is the scope's. Grow long-lived
+> containers outside the scope (or push `default_alloc()` around them).
+> `alloc_used()` does not count scoped bytes; `alloc_reset()` still means the
+> global heap. See the guide's *Allocation scopes*.
 
 > ⚠ **`alloc_reset()` invalidates every pointer the allocator has ever handed
 > out**, including ones the stdlib itself is holding — any `Str`, `vec`,
@@ -53,8 +66,8 @@ global bump.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `arena_new` | `arena_new(capacity) → arena` | Fixed-size arena; `arena_alloc` returns 0 once exhausted |
-| `arena_new_growable` | `arena_new_growable(initial) → arena` | v6.5.9 — chains another `initial`-sized chunk instead of failing |
+| `arena_new` | `arena_new(capacity) → arena` | Fixed-size arena; `arena_alloc` returns 0 once exhausted; a negative capacity returns 0 (6.7.19) |
+| `arena_new_growable` | `arena_new_growable(initial) → arena` | v6.5.9 — chains another chunk instead of failing: the first chunk ahead with room, else one appended at `initial` doubled until the request fits (6.7.19) |
 | `arena_set_on_full` | `arena_set_on_full(a, policy) → 0/-1` | v6.5.9 — set the exhaustion policy (`ARENA_FULL_*`) |
 | `arena_on_full` | `arena_on_full(a) → policy/-1` | v6.5.9 — read the policy back (-1 on a null handle) |
 | `arena_alloc` | `arena_alloc(a, size) → ptr` | Allocate from the arena (8-byte aligned); on exhaustion follows the policy |
@@ -1006,6 +1019,12 @@ a wait). Both capabilities: Linux 1 · macOS 1 (arm64 and x86) · Windows 1 · a
 (6.6.16; x86 macOS was 0 until 6.6.19 started real bsdthread threads there). A pool of workers
 that loops on `chan_recv` needs `CHAN_BLOCKING == 1`.
 
+⚠ **Fork from a threaded program with `fork_safe()`** (`freelist.cyr`, 6.7.19), not a bare
+`sys_fork()`. fork copies only the calling thread: an allocator lock another thread holds at
+that moment stays held in the child, and the child's first allocation spins for ever. A child
+that only `execve`s without allocating is unaffected (`process.cyr`'s `run` / `spawn` build
+their argv on the stack).
+
 ⚠ `chan_*` here is the **in-process MPMC thread channel**. agnos's kernel
 channel syscalls (`#97 chan_op`, minted v6.5.8) are deliberately named
 `sys_chan_*` — reusing `chan_send`/`chan_recv`/`chan_close` would have let
@@ -1098,8 +1117,10 @@ Segregated free-list allocator with individual free (v6.0.52: explicit mmap.cyr 
 | `fl_alloc` | `fl_alloc(size) → ptr` | Allocate size bytes (rounded to class or mmap'd if >4096) |
 | `fl_free` | `fl_free(ptr) → 0/-errno` | Free pointer returned by fl_alloc (chains onto class free list). A large (>4096) block is munmap'd; a refused munmap is returned as its -errno — the mapping is still there — never a silent 0 (6.6.20) |
 | `fl_calloc` | `fl_calloc(size) → ptr` | Allocate and zero-fill size bytes |
-| `fl_poison_enable` / `fl_poison_disable` / `fl_poison_active` | `() → 0` · `() → 0/1` | Run-time poison mode for this allocator (on from startup under `CYRIUS_POISON`): new blocks are filled and redzoned on both sides, and a freed block is checked and quarantined as fill (the poison core, `poison.cyr`, below). With only the run-time switch a detection is counted, not fatal |
+| `fl_poison_enable` / `fl_poison_disable` / `fl_poison_active` | `() → 0` · `() → 0/1` | Run-time poison mode for this allocator (on from startup under `CYRIUS_POISON`): new blocks are filled and redzoned on both sides, and a freed block is checked and quarantined as fill (the poison core, `poison.cyr`, below). A block the class list hands back while it is still live (a plain block freed twice) is reported as a double free and skipped — `fl_alloc` takes the next block — and a second `fl_free` of a poisoned block is refused as `poison: double free — fl block <addr> (0 bytes)` (it read as a smashed `[header]`; 6.7.19). With only the run-time switch a detection is counted, not fatal |
 | `fl_poison_byte` / `fl_poison_violations` / `fl_poison_reset` | `() → byte` · `() → n` · `() → 0` | The current fill byte, the redzone violations seen, and the counter reset |
+| `fork_safe` | `fork_safe() → pid/0/-1` | 6.7.19 — `sys_fork()` with every allocator lock held across it (freelist's, the poison core's, `alloc()`'s), released on both sides. fork copies only the calling thread, so a lock another thread held at that moment stayed held in the child for good and the child's first `alloc` / `fl_alloc` spun for ever. The child of a threaded program may allocate at once. Returns what `sys_fork` returns (-1 on Windows, with the locks released). Without threads it is a plain `sys_fork` |
+| `fl_fork_prepare` / `fl_fork_release` | `() → 0` | 6.7.19 — the same locks around a fork made by hand: `fl_fork_prepare()` before, `fl_fork_release()` after it in the parent AND in the child. A superset of `alloc_fork_prepare` / `alloc_fork_release`: call one pair, never both (the spinlocks are not recursive) |
 
 
 ## Math & SIMD
@@ -1984,10 +2005,10 @@ explicit `poison_*` entry points still work. Includes: atomic, syscalls, alloc.
 | `poison_alloc` | `poison_alloc(n) → ptr/0` | `n` zeroed bytes with both redzones armed and the block listed, whatever the flag |
 | `poison_free` | `poison_free(p) → 0` | Check, then quarantine: the bytes become fill and the block stays listed, so a later write is found; a second free is reported as a double free |
 | `poison_allocator` | `poison_allocator() → Allocator` | An `Allocator` over `poison_alloc` for any `_a` API |
-| `poison_allocator_over` | `poison_allocator_over(inner) → Allocator/0` | Wrap any Allocator with redzones; `reset_via` on it checks and forgets its blocks, then resets `inner` |
-| `poison_sweep` | `poison_sweep() → bad` | Check every listed block now; each bad one is reported and counted once |
+| `poison_allocator_over` | `poison_allocator_over(inner) → Allocator/0` | Wrap any Allocator with redzones; `reset_via` on it checks and forgets its blocks, then resets `inner`. Reset `inner` only through the wrapper: a direct reset re-issues listed blocks, and the wrapper's next reset reports the lists that then do not end (`poison: reset stopped after …`, 6.7.19). Its state is 32 B (`inner`, its list's head, count and generation); after `poison_forget_all()` a wrapper that outlived `alloc_reset()` (made in a static-buffer `alloc_push` scope) drops its list instead of walking blocks `alloc()` has re-issued (6.7.19) |
+| `poison_sweep` | `poison_sweep() → bad` | Check every listed block now; each bad one is reported and counted once. A list that does not end (a block linked twice) stops its walk at the list's count with one line — `poison: sweep stopped after N block(s): the <bump\|fl> list does not end` — counted, and adds 1 to `bad` (6.7.19; it hung) |
 | `poison_violations` / `poison_reset` | `() → n` · `() → 0` | Detections since the last reset / reset the counter (the lists are kept) |
-| `poison_forget_all` | `poison_forget_all() → 0` | Drop every listed bump block — call it after `alloc_reset()` when poisoning without the flag (with it, `alloc_reset` does this itself) |
+| `poison_forget_all` | `poison_forget_all() → 0` | Drop every listed bump block — call it after `alloc_reset()` when poisoning without the flag (with it, `alloc_reset` does this itself). Every `poison_allocator_over` wrapper's and poisoned arena's own block list is dropped with it, at its next use (6.7.19) |
 | `poison_fill` / `poison_fill_set` | `() → byte` · `(b) → previous/-1` | Read / set the fill (1..255; 0 is refused) for blocks armed from now on |
 | `poison_trap_set` | `poison_trap_set(on) → previous` | 1: a detection reports and exits 86; 0: reports and counts |
 
@@ -2074,7 +2095,7 @@ documented separately** — their public surface is the parent module's (above):
 - `thread.cyr` → `thread_win` / `thread_macos` / `thread_agnos`
 - `async.cyr` → `async_win` / `async_macos` / `async_agnos`
 - `regression.cyr` → `regression_agnos`
-- `alloc.cyr` → `alloc_windows` / `alloc_macos` / `alloc_agnos` / `alloc_cx` (the cx bytecode target, v6.6.6)
+- `alloc.cyr` → `alloc_windows` / `alloc_macos` / `alloc_agnos` / `alloc_cx` (the cx bytecode target, v6.6.6); `alloc_scope` (6.7.19: the allocation-scope state every backend's `alloc()` reads)
 - `syscalls.cyr` → `syscalls_{x86_64,aarch64}_linux` / `syscalls_windows` / `syscalls_macos` / `syscalls_x86_64_agnos` / `syscalls_linux_common`
 - `tls_native.cyr` → `tls_native_{lowlevel,keysched,ctx,hs13,hs12,conn}` (the v6.2.5 split; their public surface is documented under `tls_native.cyr` above)
 

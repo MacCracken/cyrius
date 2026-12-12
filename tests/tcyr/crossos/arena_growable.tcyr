@@ -26,6 +26,15 @@
 #   - arena_free actually invalidates a GROW arena — without clearing the policy and the
 #     chunk chain, a "freed" growable arena takes the grow path on the next alloc and
 #     SUCCEEDS, and reset would resurrect it from a stale first_chunk
+#   - ⭐ 6.7.19: a request a little LARGER than the last must not keep a new chunk. The
+#     grow looked at the next chunk only and sized a new one to exactly the request, so
+#     a ramp of sizes kept a chunk per request for good (bote: 24,121,984 B over 200
+#     rounds; agnostic: 180,383,936 B; issues/2026-11-02-bote-growable-arena-keeps-a-
+#     chunk-per-larger-request.md, issues/2026-11-05-arena-grow-keeps-a-chunk-per-
+#     larger-allocation.md). The grow now takes the first chunk ahead with room and
+#     otherwise appends one sized the chunk size doubled until the request fits: the
+#     ramp, the rising need, a sawtooth and a random mix are each held to a bound set
+#     by their largest request, and a mix that has converged allocates nothing more.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -33,6 +42,184 @@ include "lib/fmt.cyr"
 include "lib/str.cyr"
 include "lib/vec.cyr"
 include "lib/syscalls.cyr"
+
+# A fixed linear-congruential stream, so the random-mix row is the same on every target.
+var _ag_seed = 7919;
+fn _ag_rand(n): i64 {
+    _ag_seed = _ag_seed * 6364136223846793005 + 1442695040888963407;
+    return ((_ag_seed >> 33) & 0x7fffffff) % n;
+}
+
+# The two filed shapes, verbatim in their numbers (6.7.19).
+fn _arena_ramp_rows(): i64 {
+    # bote's ramp: a 65536 arena per request, 60000 B then a request 512 B larger each
+    # round. 6.7.18 kept 24,121,984 B; one chunk per power of two keeps 262,160.
+    var a = arena_allocator_growable(65536);
+    reset_via(a); alloc_via(a, 60000); alloc_via(a, 70000);
+    var base = alloc_used();
+    var fails = 0;
+    var i = 0;
+    while (i < 200) {
+        reset_via(a);
+        if (alloc_via(a, 60000) == 0) { fails = fails + 1; }
+        if (alloc_via(a, 70000 + i * 512) == 0) { fails = fails + 1; }
+        i = i + 1;
+    }
+    var kept = alloc_used() - base;
+    assert_eq(fails, 0, "ramp: every request served");
+    assert(kept < 300000, "ramp: 200 rounds each 512 B larger keep under 300000 B (6.7.18: 24121984)");
+    assert_eq(kept, 262160, "ramp: exactly one 256 KiB chunk was added");
+    base = alloc_used();
+    i = 0;
+    while (i < 200) {
+        reset_via(a);
+        alloc_via(a, 60000);
+        alloc_via(a, 70000);
+        i = i + 1;
+    }
+    assert_eq(alloc_used() - base, 0, "ramp: 200 rounds of one size keep 0");
+
+    # agnostic's rising need: 900000 B + 16 B more each cycle on a 65536 arena. 6.7.18
+    # held 180,383,936 B; the bound is twice the largest need plus the first chunk.
+    var same = arena_new_growable(65536);
+    var rising = arena_new_growable(65536);
+    var k = 0;
+    fails = 0;
+    while (k < 200) {
+        arena_reset(same);
+        if (arena_alloc(same, 900000) == 0) { fails = fails + 1; }
+        arena_reset(rising);
+        if (arena_alloc(rising, 900000 + k * 16) == 0) { fails = fails + 1; }
+        k = k + 1;
+    }
+    var bound = 2 * (900000 + 199 * 16) + 65536;
+    assert_eq(fails, 0, "rising: every need served");
+    assert(arena_capacity_total(same) <= bound, "same need: held <= 2 x need + first chunk");
+    assert(arena_capacity_total(rising) <= bound, "rising need: held <= 2 x largest + first chunk (6.7.18: 180383936)");
+    assert_eq(arena_capacity_total(rising), arena_capacity_total(same), "rising need holds what one size holds");
+    return 0;
+}
+
+# A sawtooth and a random mix (6.7.19): each held to a bound set by its largest request,
+# not by the number of requests.
+fn _arena_mix_rows(): i64 {
+    # Sawtooth: the second request climbs 256 B a round and drops back every 100 rounds,
+    # 1000 rounds on a 16384 arena. The largest (42344) is two doublings of the grain,
+    # so at most 32 KiB + 64 KiB are ever added. 6.7.18 kept one chunk per round of the
+    # first tooth (about 3 MB).
+    var t = arena_new_growable(16384);
+    var base = arena_capacity_total(t);
+    var i = 0;
+    while (i < 1000) {
+        arena_reset(t);
+        arena_alloc(t, 15000);
+        arena_alloc(t, 17000 + (i % 100) * 256);
+        i = i + 1;
+    }
+    assert(arena_capacity_total(t) - base <= 32768 + 65536, "sawtooth: 1000 rounds add at most 96 KiB");
+
+    # Random mix: six requests of 1..50000 B a round on a 16384 arena. Each request size
+    # class (16, 32 and 64 KiB) can hold at most about one chunk per request in a round,
+    # so the chain stays under 16 KiB + 6 x (16 + 32 + 64) KiB; and after 2000 rounds
+    # the next 2000 add nothing. 6.7.18 kept a chunk for most rounds.
+    var m = arena_new_growable(16384);
+    var j = 0;
+    var fails = 0;
+    i = 0;
+    while (i < 2000) {
+        arena_reset(m);
+        j = 0;
+        while (j < 6) {
+            if (arena_alloc(m, 1 + _ag_rand(50000)) == 0) { fails = fails + 1; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    var mcap = arena_capacity_total(m);
+    assert_eq(fails, 0, "random mix: every request served");
+    assert(mcap <= 16384 + 6 * (16384 + 32768 + 65536), "random mix: 2000 rounds held <= 16 KiB + 6 x 112 KiB");
+    i = 0;
+    while (i < 2000) {
+        arena_reset(m);
+        j = 0;
+        while (j < 6) { arena_alloc(m, 1 + _ag_rand(50000)); j = j + 1; }
+        i = i + 1;
+    }
+    assert_eq(arena_capacity_total(m), mcap, "random mix: the next 2000 rounds add nothing");
+    return 0;
+}
+
+# First fit (6.7.19): a chunk too small for this request is skipped, not replaced. Chain
+# [1024][1024][4096]: a 3000 B request after the first chunk walks past the second.
+fn _arena_first_fit_rows(): i64 {
+    var f = arena_new_growable(1024);
+    arena_alloc(f, 1000);
+    arena_alloc(f, 1000);
+    arena_alloc(f, 3000);
+    var fcap = arena_capacity_total(f);
+    assert_eq(fcap, 1024 + 1024 + 4096, "first fit: the chain is [1024][1024][4096]");
+    arena_reset(f);
+    arena_alloc(f, 1000);
+    var fp = arena_alloc(f, 3000);
+    assert(fp != 0, "first fit: the 3000 B request is served");
+    assert_eq(arena_capacity_total(f), fcap, "first fit: it took the 4096 chunk ahead, adding none");
+    return 0;
+}
+
+# 1 where the volume rows (the ramp, the rising need, the sawtooth, the random mix) cannot run:
+# cx under CYRIUS_POISON. There every accepted arena request is a fresh poisoned block of the
+# ~7 MiB guest heap, never re-used, so their tens of MB exhaust it; and alloc() is not
+# instrumented there, so the ramp's alloc_used() counts those blocks. The bookkeeping they check
+# is the same in both builds and runs on cx without the flag. Prints the named SKIP. 6.7.19
+fn _ag_volume_skipped(): i64 {
+    #ifdef CYRIUS_POISON
+    #ifdef CYRIUS_TARGET_CX
+    println("  SKIP (cx, CYRIUS_POISON: the guest heap cannot hold a poisoned block per request):");
+    println("  the ramp, rising-need, sawtooth and random-mix rows");
+    return 1;
+    #endif
+    #endif
+    return 0;
+}
+
+# The grow's edges (6.7.19): a zero chunk size, a request past what any doubling could
+# reach, and a doubled chunk alloc() refuses while the request itself fits.
+fn _arena_grow_edge_rows(): i64 {
+    # arena_new_growable(0): a chunk size of 0 doubles from 16, not forever.
+    var z = arena_new_growable(0);
+    var zp = arena_alloc(z, 100);
+    assert(zp != 0, "a 0-size growable arena serves a 100 B request");
+    assert_eq(arena_capacity_total(z), 128, "its chunk is 16 doubled to 128");
+    if (zp != 0) {
+        store8(zp, 1);
+        store8(zp + 99, 2);
+        assert_eq(load8(zp) + load8(zp + 99), 3, "and the 100 B are really there");
+    }
+
+    # A request no doubling can reach is refused, not an endless doubling past 2^63.
+    var h = arena_new_growable(65536);
+    assert_eq(arena_alloc(h, 0x4000000000000001), 0, "a request past 2^62 is refused (no endless doubling)");
+    assert_eq(arena_capacity_total(h), 65536, "and adds no chunk");
+
+    # Under a lowered ALLOC_MAX: a doubling that would pass the cap is sized to the
+    # request, and a doubled chunk alloc() refuses (its 16 B header past the cap) is
+    # retried at exactly the request.
+    var saved = ALLOC_MAX;
+    ALLOC_MAX = 200000;
+    var c1 = arena_new_growable(65536);
+    var cp = arena_alloc(c1, 150000);
+    var c1cap = arena_capacity_total(c1);
+    ALLOC_MAX = 262150;
+    var c2 = arena_new_growable(65536);
+    var rp = arena_alloc(c2, 140000);
+    var c2cap = arena_capacity_total(c2);
+    ALLOC_MAX = saved;
+    assert(cp != 0, "a doubling past ALLOC_MAX is sized to the request");
+    assert_eq(c1cap, 65536 + 150000, "that chunk is the request's size");
+    assert(rp != 0, "a doubled chunk alloc() refuses is retried at the request's size");
+    assert_eq(c2cap, 65536 + 140000, "the retried chunk is the request's size");
+    return 0;
+}
 
 fn main(): i64 {
     alloc_init();
@@ -67,8 +254,9 @@ fn main(): i64 {
     while (j < 500) { arena_alloc(g, 64); j = j + 1; }
     assert_eq(arena_capacity_total(g), cap1, "second identical cycle allocated ZERO new chunks");
 
-    # ── An allocation LARGER than the chunk size gets its own right-sized chunk;
-    # otherwise every oversize request would fail against a too-small fresh chunk.
+    # ── An allocation LARGER than the chunk size gets a chunk that holds it (the chunk
+    # size doubled until it fits); otherwise every oversize request would fail against
+    # a too-small fresh chunk.
     # ⚠ A non-zero pointer is NOT enough. Mutation testing showed a grow path can hand
     # back a pointer backed by a chunk far smaller than requested — a silent heap
     # overflow that `!= 0` cannot distinguish from success. Write to the FIRST and LAST
@@ -111,9 +299,28 @@ fn main(): i64 {
     assert_eq(arena_on_full(fg), ARENA_FULL_NULL, "arena_free reverts the policy");
     assert_eq(arena_capacity_total(fg), 0, "arena_free drops the chunk chain");
 
+    # ── A negative capacity is refused (6.7.19). Its chunk, alloc(capacity + 16), was
+    # shorter than the 16-byte chunk header, so the cap word went into the NEXT block and
+    # the arena's end became whatever that block's owner stored there: arena_new(-8) then
+    # served memory over other allocations. 0 is still a valid capacity.
+    assert_eq(arena_new(0 - 8), 0, "arena_new(-8) is refused");
+    assert_eq(arena_new(0 - 1), 0, "arena_new(-1) is refused");
+    assert_eq(arena_new_growable(0 - 8), 0, "arena_new_growable(-8) is refused");
+    assert_eq(arena_allocator(0 - 8), 0, "arena_allocator(-8) is refused");
+    var a0 = arena_new(0);
+    assert(a0 != 0, "arena_new(0) is still an arena");
+    assert_eq(arena_alloc(a0, 8), 0, "which serves nothing");
+
     # ── Policy setter rejects nonsense rather than storing it.
     assert_eq(arena_set_on_full(fg, 99), 0 - 1, "an out-of-range policy is refused");
     assert_eq(arena_set_on_full(0, ARENA_FULL_GROW), 0 - 1, "a null arena is refused");
+
+    if (_ag_volume_skipped() == 0) {
+        _arena_ramp_rows();
+        _arena_mix_rows();
+    }
+    _arena_first_fit_rows();
+    _arena_grow_edge_rows();
 
     var rc = assert_summary();
     return rc;
