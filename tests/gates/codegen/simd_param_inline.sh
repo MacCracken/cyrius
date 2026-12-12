@@ -51,7 +51,10 @@
 # MUTATION (2026-10-18, measured: `_inl_replay_body` without its `_panic` restore, two-stage mutant, CYCC=<it>):
 #   M-L1 -> RED 3: L1 on x86_64 / aarch64 / cx (2 errors: 10:16 and 11:12); L1 PE and L2 green (the controls).
 #
-# ⚠ NO `set -e`: exit codes are DATA.
+# ⚠ NO `set -e`: exit codes are DATA. Each status is still read as `rc=0; cmd || rc=$?` and each
+# zero-able grep carries `|| true`, so under `bash -eo pipefail` (GitHub's run shell) the gate reaches
+# its verdict: axis 5's refusal builds (rc 1 by design) stopped it there with no verdict line until
+# 6.7.19 (gates_verdict_under_pipefail.sh lists it). CHANGELOG [6.7.19]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: simd_param_inline: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
@@ -75,8 +78,8 @@ fn main(): i64 {
 var r = main();
 syscall(60, r);
 EOF
-"$CC" < "$D/a.cyr" > "$D/a.bin" 2>/dev/null; chmod +x "$D/a.bin" 2>/dev/null
-"$D/a.bin"; rc=$?
+"$CC" < "$D/a.cyr" > "$D/a.bin" 2>/dev/null || true; chmod +x "$D/a.bin" 2>/dev/null || true
+rc=0; "$D/a.bin" || rc=$?
 if [ "$rc" != 0 ]; then
     echo "FAIL: axis 1: two SIMD params did not keep distinct values (rc=$rc; 1=arg0 wrong, 2=arg1 wrong, 3=dot wrong)"
     FAIL=1
@@ -96,11 +99,11 @@ fn main(): i64 {
 var r2 = main();
 syscall(60, r2);
 EOF
-"$CC" < "$D/b.cyr" > "$D/b.bin" 2>"$D/b.err"; chmod +x "$D/b.bin" 2>/dev/null
-"$D/b.bin"; rc=$?
+"$CC" < "$D/b.cyr" > "$D/b.bin" 2>"$D/b.err" || true; chmod +x "$D/b.bin" 2>/dev/null || true
+rc=0; "$D/b.bin" || rc=$?
 if [ "$rc" != 0 ]; then
     echo "FAIL: axis 2: a caller local named 'r' collided with the inlined body's own 'r' (rc=$rc)"
-    grep -m1 "duplicate variable" "$D/b.err" | sed 's/^/        /'
+    { grep -m1 "duplicate variable" "$D/b.err" || true; } | sed 's/^/        /'
     FAIL=1
 else echo "  ok: an inlined body's local shadows a same-named caller local"; fi
 
@@ -119,8 +122,8 @@ fn main(): i64 {
 var r = main();
 syscall(60, r);
 EOF
-"$CC" < "$D/c.cyr" > "$D/c.bin" 2>"$D/c.err"; chmod +x "$D/c.bin" 2>/dev/null
-"$D/c.bin"; rc=$?
+"$CC" < "$D/c.cyr" > "$D/c.bin" 2>"$D/c.err" || true; chmod +x "$D/c.bin" 2>/dev/null || true
+rc=0; "$D/c.bin" || rc=$?
 if [ "$rc" != 0 ]; then
     echo "FAIL: axis 3: using the same SIMD wrapper twice failed (rc=$rc) — the replay teardown"
     echo "        is leaving the body's local names registered"
@@ -138,14 +141,15 @@ fn chain(a: f32v4, b: f32v4): i64 {
 fn main(): i64 { return 0; }
 var r = main();
 EOF
-CYRIUS_SYMS="$D/d.syms" "$CC" < "$D/d.cyr" > "$D/d.bin" 2>/dev/null
-ADDR=$(grep -w chain "$D/d.syms" | awk '{print $1}')
+CYRIUS_SYMS="$D/d.syms" "$CC" < "$D/d.cyr" > "$D/d.bin" 2>/dev/null || true
+ADDR=$({ grep -w chain "$D/d.syms" 2>/dev/null || true; } | awk '{print $1}')
 if [ -z "$ADDR" ]; then
     echo "FAIL: axis 4: could not locate 'chain' in the symbol dump"; FAIL=1
 else
     START=$(printf '0x%s' "$ADDR")
     STOP=$(printf '0x%x' $(( 0x$ADDR + 0x200 )))
-    N=$(llvm-objdump -d --start-address=$START --stop-address=$STOP --no-show-raw-insn "$D/d.bin" 2>/dev/null | grep -c callq)
+    llvm-objdump -d --start-address=$START --stop-address=$STOP --no-show-raw-insn "$D/d.bin" > "$D/d.dis" 2>/dev/null || true
+    N=$(grep -c callq "$D/d.dis" || true)
     # 5 before the arc (one per wrapper + the kernels). Anything at or above that means the
     # wrappers stopped being inlined.
     if [ "$N" -ge 5 ]; then
@@ -181,18 +185,19 @@ else echo "FAIL: axis 5: src/main_cx.cyr did not build"; FAIL=1; fi
 # latch_row <row> <src> <line:col>: rc 1 and exactly one error, at <line:col>, on every target
 latch_row() {
     for leg in x86 a64 cx pe; do
+        rc=0
         case $leg in
-            x86) "$CC" < "$2" > "$D/$1.$leg" 2> "$D/$1.$leg.err"; rc=$? ;;
-            a64) [ -n "$A64" ] || continue; "$A64" < "$2" > "$D/$1.$leg" 2> "$D/$1.$leg.err"; rc=$? ;;
-            cx)  [ -n "$CXC" ] || continue; "$CXC" < "$2" > "$D/$1.$leg" 2> "$D/$1.$leg.err"; rc=$? ;;
-            pe)  CYRIUS_TARGET_WIN=1 "$CC" < "$2" > "$D/$1.$leg" 2> "$D/$1.$leg.err"; rc=$? ;;
+            x86) "$CC" < "$2" > "$D/$1.$leg" 2> "$D/$1.$leg.err" || rc=$? ;;
+            a64) [ -n "$A64" ] || continue; "$A64" < "$2" > "$D/$1.$leg" 2> "$D/$1.$leg.err" || rc=$? ;;
+            cx)  [ -n "$CXC" ] || continue; "$CXC" < "$2" > "$D/$1.$leg" 2> "$D/$1.$leg.err" || rc=$? ;;
+            pe)  CYRIUS_TARGET_WIN=1 "$CC" < "$2" > "$D/$1.$leg" 2> "$D/$1.$leg.err" || rc=$? ;;
         esac
-        n=$(grep -c '^error' "$D/$1.$leg.err")
+        n=$(grep -c '^error' "$D/$1.$leg.err" || true)
         if [ "$rc" = 1 ] && [ "$n" = 1 ] && grep -q "^error:<source>:$3:" "$D/$1.$leg.err"; then
             echo "  ok: axis 5 $1 $leg: exactly one refusal ($3)"
         else
             echo "FAIL: axis 5 $1 $leg: rc $rc, $n error(s), want rc 1 and one at $3:"
-            grep '^error' "$D/$1.$leg.err" | sed 's/^/        /'
+            sed -n 's/^error/        error/p' "$D/$1.$leg.err"
             FAIL=1
         fi
     done

@@ -118,6 +118,11 @@
 #     through `grep -v '^[[:space:]]*$' allow | sort` (the PASSING case, rc 1); a refusal row's build
 #     `env … "$T/$4" …; rc=$?` (rc 1 at the first refusal). Each stopped with no verdict line; each is
 #     `X=0; cmd || X=$?` / `|| true` now, and the RED path's `grep -m2 '^error' | sed` too.
+#   * simd_param_inline.sh (6.7.19, met running the dp8 lane's gates) — axis 5's refusal builds
+#     `"$CC" < … 2> …; rc=$?` fail by design (rc 1), so `-e` ended the gate at the first with no
+#     verdict line; behind it each axis's probe run `"$D/a.bin"; rc=$?`, its builds, a zero-able
+#     `grep -c` / `grep -w … | awk` and the RED path's `grep … | sed` stopped a failing run the same
+#     way. Each is `rc=0; … || rc=$?` / `|| true` / a file read where it lies now.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -168,6 +173,8 @@
 # rc (measured all nineteen at once in a scratch root).
 # 6.7.19: the four 6.7.19 gates at their pre-fix text (the lane base 9bbe2b32f, run directly as
 # `bash -eo pipefail <gate>`) -> rc 42 / 1 / 1 / 1 with no verdict line: axis 2 reads each STOPPED.
+# 6.7.19: simd_param_inline.sh at its pre-fix text (5732d8515) -> rc 1 with no verdict line (green
+# compiler: stopped after axis 4; CYCC=/bin/false: no output at all): axis 2 reads it STOPPED.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -230,7 +237,8 @@ tests/gates/codegen/simd_param_inline_reach.sh
 tests/gates/memory/alloc_reset_default_allocator.sh
 tests/gates/memory/freelist_agnos_mmap.sh
 tests/gates/codegen/emitelf_obj_scratch_derived.sh
-tests/gates/platform/object_mode_non_elf_refused.sh"
+tests/gates/platform/object_mode_non_elf_refused.sh
+tests/gates/codegen/simd_param_inline.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
