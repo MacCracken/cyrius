@@ -52,6 +52,25 @@ fn _count_seed(lo, hi, seed): i64 {
     return n;
 }
 
+# Copies of the seed in what arena `st` handed out. Without the poison mode that is its chunk,
+# [base, pos). Under CYRIUS_POISON each request is its own redzoned block on the arena's owner list
+# (lib/poison.cyr: the head at st+56, the next block at blk+16, the request in the low 48 bits of
+# the meta word at blk+8) and the chunk is never written — the chunk scan found no copy at all, so
+# axis 1's control failed — so there it walks the blocks. CHANGELOG [6.7.19]
+fn _arena_seed_count(st, seed): i64 {
+    #ifdef CYRIUS_POISON
+    var n = 0;
+    var b = load64(st + 56);
+    while (b != 0) {
+        var u = b + _POISON_HDR + _POISON_RZ;
+        n = n + _count_seed(u, u + (load64(b + 8) & 0xFFFFFFFFFFFF), seed);
+        b = load64(b + 16);
+    }
+    return n;
+    #endif
+    return _count_seed(load64(st), load64(st + 8), seed);
+}
+
 # Copies of the seed in this fn's own UNINITIALISED array — i.e. in the stack the frames released
 # just before it was called. Keeps no copy of the seed itself (it compares through `seed`).
 fn _dead_scan(seed): i64 {
@@ -77,8 +96,7 @@ fn main(): i64 {
     assert_eq(tls_native_server_load_creds(ctx), TLS_OK, "the Ed25519 creds load");
 
     test_group("6.6.20 — the arena holds the seed once (KEY_MAT), and signing adds no copy");
-    var lo = load64(st);
-    assert_eq(_count_seed(lo, load64(st + 8), seed), 1, "after load_creds: one copy (KEY_MAT; the scan sees it)");
+    assert_eq(_arena_seed_count(st, seed), 1, "after load_creds: one copy (KEY_MAT; the scan sees it)");
     var msg = "TLS 1.3, server CertificateVerify -- a message to sign";
     var mlen = strlen(msg);
     var sig[128];
@@ -90,7 +108,7 @@ fn main(): i64 {
         k = k + 1;
     }
     assert_eq(ok, 3, "three Ed25519 signatures, 64 bytes each");
-    assert_eq(_count_seed(lo, load64(st + 8), seed), 1, "after three signatures: still one copy (it was 4)");
+    assert_eq(_arena_seed_count(st, seed), 1, "after three signatures: still one copy (it was 4)");
 
     test_group("6.6.20 — the signatures are still right");
     assert_eq(load64(&scheme), TLS_SIG_ED25519, "scheme ed25519 (0x0807)");

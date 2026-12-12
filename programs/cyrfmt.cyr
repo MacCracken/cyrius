@@ -37,6 +37,11 @@ var _check_mode: i64 = 0;
 # accept 4 but nothing more; else it wouldn't be a format check." A single accepted alternate
 # keeps already-formatted trees from churning without turning the check into a no-op.
 var _cont_step: i64 = 2;
+# 6.7.19 — --check's hint names the step of the line it reports: a run with `_cf_hint_ln` = N sets `_cf_hint_join` when
+# line N is a join's continuation at paren depth 0 (`_cf_join_cont`, +4), where "2 spaces per open paren (4 also
+# accepted)" was the wrong rule to quote. CHANGELOG [6.7.19]
+var _cf_hint_ln: i64 = 0;
+var _cf_hint_join: i64 = 0;
 var _write_mode: i64 = 0;
 # The CEILING on one source file (64 MiB, as cyrdoc's), not a buffer size: each file is read
 # WHOLE into one buffer that grows to the largest file seen (file_read_whole_into's { ptr, cap }
@@ -192,6 +197,7 @@ fn format_file(buf, total): i64 {
     var in_char = 0;
     var pe = 0;   # 6.7.19: how the previous code line ended (`_cf_join_cont`)
     _cf_pe_sp = 0;
+    var ln = 0;   # 6.7.19: this line's number (`_cf_hint_ln`); one output line per input line
 
     while (pos < total) {
         # Find end of line
@@ -205,6 +211,7 @@ fn format_file(buf, total): i64 {
         # the scan below advances the state.
         var starts_in_str = in_string;
         in_char = 0;
+        ln += 1;
 
         # Count all braces on this line — but skip any inside `#`
         # comments, `"..."` string literals, and `'...'` char
@@ -333,6 +340,7 @@ fn format_file(buf, total): i64 {
                     }
                     if (js >= 0) { if (_cf_join_cont(buf, js, jl, pe) == 1) { jstep = 4; } }
                 }
+                if (ln == _cf_hint_ln && jstep == 4) { _cf_hint_join = 1; }
                 emit_spaces(depth * 4 + pdepth * _cont_step + jstep);
             }
             emit(buf + start, content_len);
@@ -531,7 +539,16 @@ fn _fmt_one(path): i64 {
         print(":", 1);
         _cf_print_num(dl);
         println(": not canonically formatted (first differing line)");
-        println("  canonical continuation indent is 2 spaces per open paren (4 also accepted)");
+        _cf_hint_ln = dl;
+        _cf_hint_join = 0;
+        _fmt_run(buf, n, 2);
+        _cf_hint_ln = 0;
+        if (_cf_hint_join == 1) {
+            print("  the line continues string literals joined by `+`: ", 52);
+            println("canonical is one step (+4) past its statement");
+        } else {
+            println("  canonical continuation indent is 2 spaces per open paren (4 also accepted)");
+        }
         println("  run: cyrius fmt <file>            (rewrites in place)");
         println("       cyrius fmt <file> --dry      (report only)");
         return 1;

@@ -1546,11 +1546,13 @@ The elements are separated by commas; a trailing comma is allowed (`Point { 10, 
 comma is one error at the second element, in either form and every position (6.7.15, the user's
 decision D1 (a), 2026-10-18): `var q = Point { 10 20 };` and `var q = Point { y: 20 x: 10 };` are
 `expected ',' between struct literal elements`. ⚠ Through 6.7.14 both compiled, the values landing
-where the commas would have put them. A tuple literal's missing comma is the same one error, named for
-the tuple: `var t = (1, 2 3);` is `expected ',' between tuple literal elements` (6.7.16; 6.7.15 said
-"struct literal"). A positional literal sets every leaf: one short of a field (`Point { 10 }`, `Rect { 0, 0 }`) is
-`missing struct field in initializer` at its `}`, as the named form short of one is (6.7.16; through 6.7.15
-`unexpected '}'`).
+where the commas would have put them. An attribute word there opens no element:
+`Point { 10 #deprecated 20 }` is `unexpected #deprecated` (6.7.19; it was called a missing comma). A
+tuple literal's missing comma is the same one error, named for the tuple: `var t = (1, 2 3);` is
+`expected ',' between tuple literal elements` (6.7.16; 6.7.15 said "struct literal"). A positional
+literal sets every leaf: one short of a field (`Point { 10 }`, `Rect { 0, 0 }`) is
+`missing struct field in initializer` at its `}`, as the named form short of one is (6.7.16; through
+6.7.15 `unexpected '}'`).
 
 **A struct literal is an initializer.** It is the whole initializer of a declaration (`var p = P { .. };`,
 `var p: P = P { .. };`), and nothing else: as an assignment's right side (`G = P { 5 };`, a local, at top
@@ -5168,12 +5170,19 @@ trusted only when leaf 7 exists (`CPUID.0:EAX >= 7`) — **and** the OS saves
 the ymm state: `CPUID.1:ECX` OSXSAVE (bit 27) and AVX (bit 28), and `XCR0`
 bits 2:1 both set (`xgetbv`, run only once OSXSAVE reads 1). `simd_has_fma()`
 is 1 on the same OS check and `CPUID.1:ECX` bit 12 (FMA3, a *different* bit).
-Without the OS state every VEX instruction faults, so under `noxsave`, a
-hypervisor that masks XSAVE, or a capped CPUID leaf both answer 0 (until
-6.7.19 they read the CPU bit alone and the ymm kernel died with SIGILL
-there). Both are 0 off x86. The fma / dot wrappers read these,
-cached, and fall back to the 128-bit SSE ops (2 × 128-bit iterations) when a
-feature is absent, so consumer code stays correct on any x86 CPU:
+Without the OS state every VEX instruction faults. So `simd_has_avx2()` answers
+0 when the maximum basic leaf (`CPUID.0:EAX`) is below 7 or the OS has not
+enabled the ymm state (`noxsave`, a hypervisor that masks XSAVE), and
+`simd_has_fma()` answers 0 when the maximum basic leaf is 0 or the OS ymm state
+is off: FMA3 is a leaf-1 bit, so a leaf capped at 1-6 leaves it standing
+(`qemu-x86_64 -cpu Haswell,level=4` gives `simd_has_avx2()` 0 and
+`simd_has_fma()` 1). Each is also 0 where the CPU lacks its bit, and both are 0
+off x86. Until 6.7.19 they read the CPU bit alone: under `noxsave` or a masked
+XSAVE both said 1, and under a leaf capped below 7 `simd_has_avx2()` read a bit
+of the highest basic leaf instead, so the ymm kernel died with SIGILL there.
+The fma / dot wrappers read these, cached, and fall back to the 128-bit SSE
+ops (2 × 128-bit iterations) when a feature is absent, so consumer code stays
+correct on any x86 CPU:
 `f32v8_fma_ptr` (the FMA bit) and `f32v8_dot_ptr` (the AVX2 bit), and
 `f64v4_fmadd` / `f64v4_fmadd_ptr` and `f64v4_dot` / `f64v4_dot_ptr` (the AVX2
 bit). The f32v8 pair dispatches only under its `_ptr` name: `f32v8_fma` and
@@ -5631,13 +5640,21 @@ fn sha1_init() { ... }
 
 `#must_use` warns only when the result is dropped at expression-statement
 level (`fn();`); assignment, `return fn();`, and arg-passing use sites are
-unaffected. `#deprecated("reason")` requires a string argument and warns
-at every call site (unlike `#must_use`'s discard-only); a bare `#deprecated`
-is refused by name. These attributes (and `#pure`/`#io`/`#alloc`) warn the
-same way on every target and whether they sit before or after the first
-top-level statement — before 6.6.9 only x86_64 honoured them ahead of it.
-A top-level `#assert` is a declaration-phase directive, on one line or
-wrapped: structs, enums and fns may follow it.
+unaffected. `#deprecated("reason")` requires a string argument and warns at
+every call site (unlike `#must_use`'s discard-only); a bare `#deprecated` is
+refused by name, and so is one inside an expression, at its own token:
+`var s = g(n) #deprecated + 3;` is `expected ';', got #deprecated` even
+where `g` returns a `: stack` pair, and so is one after a destructure's or a
+tuple capture's call (`var a, b = g(n) #deprecated + 3;`, `a, b = ..`,
+`var t: (i64, i64) = two(n) #deprecated + 3;`, and `expected ')'` inside a
+wrap); an error the call earns on its own, such as a destructure naming more
+values than its callee returns, is still reported first (6.7.19). ⚠ Through
+6.7.18 `#deprecated` shared `?`'s token, so that line built as `g(n)? + 3`.
+These attributes (and `#pure`/`#io`/`#alloc`) warn the same way on every
+target and whether they sit before or after the first top-level statement —
+before 6.6.9 only x86_64 honoured them ahead of it. A top-level `#assert` is
+a declaration-phase directive, on one line or wrapped: structs, enums and
+fns may follow it.
 
 An attribute belongs to the **fn definition it precedes**, with any statements in between:
 `#must_use` / `y = g<i32>(1);` / `fn b()` marks `b`, not the `g$i32` instance the statement
@@ -6208,8 +6225,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > canonical output and so flagged the 4-step file `--check` passed. Pinned by
 > `tests/gates/toolchain/fmt_continuation_contract.sh` axis 5. Since 6.7.19 a line continuing
 > [string literals joined by `+`](#string-literals-joined-by--6719) at paren depth 0 is canonical
-> one step (+4) past its statement; no other line ending in `+` changes form
-> (`tests/gates/toolchain/cyrfmt_string_continuation.sh` axis 8).
+> one step (+4) past its statement, and `--check`'s hint on such a line names that step; no other
+> line ending in `+` changes form (`tests/gates/toolchain/cyrfmt_string_continuation.sh` axis 8).
 
 > ⚠ **`coverage` does not count the entry point `main`** (v6.6.11). Coverage counts a public
 > fn as covered only when a test NAMES it, and a program's depth-0 `main` is invoked by its own

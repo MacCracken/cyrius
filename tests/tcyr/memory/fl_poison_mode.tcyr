@@ -31,7 +31,15 @@ include "lib/assert.cyr"
 fn main(): i64 {
     alloc_init();
     test_group("fl poison mode (v6.5.28)");
+    # Under CYRIUS_POISON (`cyrius fuzz --poison`, `CYRIUS_POISON=1 cyrius test`) the mode is ON
+    # from the start — lib/freelist.cyr's predefine arm — so that is the default asserted there,
+    # and the OFF rows below run after turning it off. CHANGELOG [6.7.19]
+    #ifdef CYRIUS_POISON
+    assert_eq(fl_poison_active(), 1, "CYRIUS_POISON: poison is on from the start");
+    fl_poison_disable();
+    #else
     assert_eq(fl_poison_active(), 0, "poison off by default");
+    #endif
     # OFF: a recycled block still holds old contents (the invisible-overread condition)
     var a = fl_alloc(64); var i = 0;
     while (i < 64) { store8(a + i, 0x42); i = i + 1; }

@@ -296,9 +296,11 @@ fn f32v4_mul_ptr(a_ptr, b_ptr): f32v4 {
 # CPUID.1:ECX.OSXSAVE (bit 27 — the OS set CR4.OSXSAVE, which also makes xgetbv legal), then
 # CPUID.1:ECX.AVX (bit 28) and XCR0 bits 2:1 = 11b (the SSE and AVX state enabled). And a leaf
 # above CPUID.0:EAX (the maximum basic leaf) returns the HIGHEST basic leaf's data, so leaf 7's
-# EBX bit 5 means AVX2 only when that maximum is >= 7. Until 6.7.19 the probes read the feature
-# bit alone: under `noxsave`, a hypervisor masking XSAVE or a capped CPUID leaf they answered 1
-# and the ymm kernel died with SIGILL. CHANGELOG [6.7.19]
+# EBX bit 5 means AVX2 only when that maximum is >= 7 (FMA3 is a leaf-1 bit: a leaf capped at 1-6
+# leaves simd_has_fma's answer standing). Until 6.7.19 the probes read the feature bit alone: under
+# `noxsave` or a hypervisor masking XSAVE both answered 1, and under a leaf capped below 7
+# simd_has_avx2 read the highest basic leaf's bit 5, and the ymm kernel died with SIGILL.
+# CHANGELOG [6.7.19]
 # 2 = uncached, 0 = no, 1 = yes. CPUID and XCR0 are fixed for the life of the process and each
 # probe writes the caller's stack buffer, so — unlike sha_ni / aes_ni — no CAS latch is needed: a
 # race runs CPUID twice and stores the same answer.

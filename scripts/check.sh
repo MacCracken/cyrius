@@ -439,7 +439,8 @@ unset CYRIUS_BOUNDS CYRIUS_COVERAGE
 # the check driver would be built in the poison mode — different binaries, written into build/ and
 # kept for the next run — or, under any other non-0 value, not built at all.
 # Every self-build below runs through `_chk_selfbuild <cmd> <args...>` (the cyrius check driver's
-# own self-host rows already spawn the compiler with an empty environment).
+# own self-host rows already spawn the compiler with an empty environment; its .tcyr phase hands
+# each compile the caller's CYRIUS_POISON — `_tcyr_cc_envp`, CHANGELOG [6.7.19]).
 # Gate: tests/gates/toolchain/selfbuild_poison_scrubbed.sh. CHANGELOG [6.7.8]
 _chk_selfbuild() { ( unset CYRIUS_POISON; "$@" ); }
 _chk_home_is_owned() {

@@ -140,6 +140,10 @@
 #     (rc 1, NO output), and A1's first-error line `$(grep -v '^note' err | sed -n 1p)` failed the
 #     assignment when an agnos compile died with an empty or notes-only stderr (rc 1, no verdict). The
 #     builds are `|| true`, the line is one awk; listed so it stays so.
+#   * fmt_continuation_contract.sh (6.7.19, met running the polish lane's gates) — axis 5's `sec=$(audit_fmt …)`
+#     piped `cyrius audit` into awk: audit exits 1 when any stage fails (by design on these scratch projects),
+#     pipefail made that the assignment's status, and the gate stopped at its first shape with no verdict (rc 1,
+#     the same at the lane base 5732d8515). `{ ( … audit ) || true; } | awk` now.
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -201,6 +205,7 @@
 # with CYCC a wrapper that dies silently (exit 139) for CYRIUS_TARGET_AGNOS -> rc 1, last line `A1 — the
 # harnesses compile for agnos:`; the fixed text reaches `FAIL: fuzz_driver_record_without_shared_page`
 # on both (a red gate's own verdict; axis 2 reads its passing path).
+# 6.7.19: fmt_continuation_contract.sh at its pre-fix text -> RED here (axis 2 STOPPED, rc 1).
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 

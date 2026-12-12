@@ -198,6 +198,10 @@ fi
 #   8c --check rejects 0, +2 and +8       8d `+` leading the next line      8e comments, directives and arms
 #   8f in parens: 2 canonical, 4 accepted 8g a non-join `+` line keeps its form   8h idempotence   8i in a fn body
 #   8j an `#else` arm 64 conditionals deep (the preprocessor's cap) continues the join, as at depth 1
+#   8k (6.7.19, polish F4) --check's hint on a depth-0 join continuation (at 0, +2, +8; a comment line between pieces;
+#      a leading `+ "`; in a fn body) names the join's +4 step — it quoted "2 spaces per open paren (4 also
+#      accepted)", the paren rule, which does not apply there; 8l a join inside parens and a plain misindented line keep
+#      the paren hint
 # MUTATION LEDGER (2026-12-11, lane strcat S1; programs/cyrfmt.cyr with the one change):
 #   the +4 never applied (6.7.18)                         -> RED 8a 8b 8c0 8d 8e 8h 8i
 #   any `+`-ending line taken for a join                  -> RED 8g
@@ -205,6 +209,9 @@ fi
 #   a comment line between pieces not stepped             -> RED 8e
 #   the +4 applied inside parens too                      -> RED 8f 8f4
 #   the conditional stack 32 deep (the lane's first cut)  -> RED 8j
+#   the paren hint printed on every line (6.7.18)         -> RED 8k0 8k2 8k8 8kc 8kd 8kf (measured, polish F4)
+#   the join hint printed on every line                   -> RED 8l4 8lp (measured, polish F4)
+#   the join hint for any join line, not the reported one -> RED 8lp (measured, polish F4)
 fmt_want() {   # <id> <input> <want>: fmt(input) == want byte for byte, and --check accepts want
   printf '%s\n' "$2" > "$W/$1.cyr"
   printf '%s\n' "$3" > "$W/$1.want"
@@ -304,5 +311,42 @@ var v = 1;" "var u = \"a\" +$J8O
 #endif$J8C
 var v = 1;"
 
+# 8k / 8l: --check's hint. hint_is <id> <source> <line> <j|p>: --check exits 1 naming <line>, and its hint is the join's
+# (j) or the paren rule's (p), never both.
+HJ='the line continues string literals joined by `+`: canonical is one step (+4) past its statement'
+HP='canonical continuation indent is 2 spaces per open paren (4 also accepted)'
+hint_is() {
+  printf '%s\n' "$2" > "$W/$1.cyr"
+  _rc=0; "$W/cyrfmt" --check "$W/$1.cyr" > "$W/$1.chk" 2>&1 || _rc=$?
+  if [ "$_rc" != 1 ]; then echo "FAIL [$1]: --check rc $_rc, want 1"; FAILED=1; return; fi
+  if ! grep -q "^cyrfmt: $W/$1.cyr:$3: not canonically formatted" "$W/$1.chk"; then
+    echo "FAIL [$1]: --check did not name line $3: $(head -1 "$W/$1.chk")"; FAILED=1; return; fi
+  _hj=0; _hp=0; grep -qxF "  $HJ" "$W/$1.chk" && _hj=1; grep -qxF "  $HP" "$W/$1.chk" && _hp=1
+  if [ "$4" = j ] && [ "$_hj$_hp" = 10 ]; then echo "  ok   [$1] the hint names the join's +4 step"; return; fi
+  if [ "$4" = p ] && [ "$_hj$_hp" = 01 ]; then echo "  ok   [$1] the hint is the paren rule"; return; fi
+  echo "FAIL [$1]: want the $4 hint, got: $(sed -n 2p "$W/$1.chk")"; FAILED=1
+}
+hint_is 8k0 'var s = "a" +
+"b";' 2 j
+hint_is 8k2 'var s = "a" +
+  "b";' 2 j
+hint_is 8k8 'var s = "a" +
+        "b";' 2 j
+hint_is 8kc 'var u = "a" +
+# between the pieces
+    "b";' 2 j
+hint_is 8kd 'var t = "a"
++ "b";' 2 j
+hint_is 8kf 'fn f(): i64 {
+    return "a" +
+    "b";
+}' 3 j
+hint_is 8l4 'var q = g("a" +
+      "b");' 2 p
+hint_is 8lp 'var s = "a" +
+    "b";
+var n = 1;
+  var m = 2;' 4 p
+
 [ "$FAILED" -eq 0 ] || exit 1
-echo "PASS: cyrfmt preserves string-literal continuation lines, and steps a join's continuation +4 at paren depth 0 (8 axes)"
+echo "PASS: cyrfmt preserves string-literal continuation lines, and steps a join's continuation +4 at paren depth 0, and --check's hint names that step (8 axes)"

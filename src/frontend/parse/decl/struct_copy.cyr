@@ -268,7 +268,7 @@ fn _tup_gci_call(S, sid): i64 {
     if (_dt_wrap_k(S, 5) > 0) { return sid; }   # 6.7.14 (D45): `= (two(3));`
     var o = _dt_call_open_cp(S);   # 6.7.14: `callptr(..)` too. CHANGELOG [6.7.14]
     if (o < 0) { return 0 - 1; }
-    if (TOKTYP(S, _call_close(S, o) + 1) != 5) { return 0 - 1; }
+    if (_tup_cap_end(S, _call_close(S, o) + 1, 5) == 0) { return 0 - 1; }   # 6.7.19 (polish): `#deprecated` after it
     return sid;
 }
 # Record the RHS that `_gci_src` classified as a whole `sid` as the copy SOURCE (`_fsc_*`, read by

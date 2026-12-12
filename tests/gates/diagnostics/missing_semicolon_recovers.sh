@@ -46,6 +46,10 @@
 #       `return`, T5 a call's field `gp().n = 5` before the `}`
 #   M   a destructure's call missing its `;`: M1 `x, y = two(3)` before the `}`, M2 `var a, b = two(3)` before a
 #       `return` — "expected ';'", not "needs a call on the right-hand side"; M3 the control `two(3) + 1` keeps it
+#       6.7.19 (polish): a tuple capture's — M4 `var t: (i64, i64) = two(3)` before a `return`, M5 `t = two(3)` before
+#       the `}`, M6 the zone's before a `var` — was "cannot initialize / assign a value that is not a tuple" first; a
+#       wrapped call's — M7 `var a, b = (two(3))`, M8 a capture's, M9 `x, y = (two(3))` — was that, or "needs a call
+#       on the right-hand side" in the `;`'s place (`_tup_cap_end`, `_dt_wrap_k` reading `_dt_rhs_end`)
 #   G   a whole call missing its `;` still types what it initialises / returns: G1 `var r = mk()` then
 #       `return r.pick(1);` ("no struct type in scope for 'r'" after the `;`), G2 the same through a generic call
 #       (met by a `;`-deletion sweep of tests/tcyr/crossos/generic_method_struct_arg.tcyr), G3 `return mk() }` in a
@@ -85,6 +89,9 @@
 # On c3dea492b (before parse/expr.cyr's sites) RED: E1 E2. On 958534651 (before parse.cyr's `term` sites) RED: T1 T2.
 # On 063eeadf7 (before parse/decl/'s `term` sites) RED: T3-T5. On ed2f66ae0 (before `_dyn_asg`'s) RED: D3 D4.
 # On 36c6cb47f (before `_dt_rhs_end`) RED: M1 M2 ("multi-value destructure needs a call on the right-hand side").
+# On 58f54b8f1 (6.7.19 polish, before the capture and the wrap read `_dt_rhs_end`) RED: M4-M9 on every leg.
+# MUTATIONS: `_tup_cap_end` taking `term` / `#deprecated` alone -> M4-M6 RED; `_dt_wrap_k` without its `_dt_rhs_end`
+# arm -> M7-M9 RED (each on every leg).
 # On 82bef3a5b (before `_gv_entry_cut`) RED: S3 Z1 Z2 Z4-Z7 (the entry ran to the next depth-0 `;`: the fns, the
 # struct, `var h` swallowed, their errors never reported); Z3 ZA green. On 1094715eb (before `_cst_skip_decl`'s cut)
 # RED: C1 C2. On bd7abcdb4 (before `_for_empty`) RED: F7-F11 ("unexpected ';'" twice, "expected '=', got '{'").
@@ -461,6 +468,54 @@ syscall(60, f());
 ' "error:<source>:5:12: multi-value destructure needs a call on the right-hand side
 error:<source>:6:12: $UZ"
 
+row M4 "a tuple capture var t: (i64, i64) = two(3) then a return" 'fn two(a) { return (a, 4); }
+fn f(): i64 {
+    var t: (i64, i64) = two(3)
+    return zz;
+}
+syscall(60, f());
+' "error:<source>:4:5: expected ';', got return
+error:<source>:4:12: $UZ"
+row M5 "a capture t = two(3) before the fn's }" 'fn two(a) { return (a, 4); }
+fn f(): i64 {
+    var t: (i64, i64) = (0, 0);
+    t = two(3) }
+fn g(): i64 { return zz; }
+syscall(60, f() + g());
+' "error:<source>:4:16: expected ';', got '}'
+error:<source>:5:22: $UZ"
+row M6 "the zone's capture var z: (i64, i64) = two(4) then a var" 'fn two(a) { return (a, 4); }
+var z: (i64, i64) = two(4)
+var y = zz;
+syscall(60, z.0 + y);
+' "error:<source>:3:1: expected ';', got var
+error:<source>:3:9: $UZ"
+row M7 "a wrapped destructure var a, b = (two(3)) then a return" 'fn two(a) { return (a, 4); }
+fn f(): i64 {
+    var a, b = (two(3))
+    return zz;
+}
+syscall(60, f());
+' "error:<source>:4:5: expected ';', got return
+error:<source>:4:12: $UZ"
+row M8 "a wrapped capture var t: (i64, i64) = (two(3)) then a return" 'fn two(a) { return (a, 4); }
+fn f(): i64 {
+    var t: (i64, i64) = (two(3))
+    return zz;
+}
+syscall(60, f());
+' "error:<source>:4:5: expected ';', got return
+error:<source>:4:12: $UZ"
+row M9 "a wrapped x, y = (two(3)) before the fn's }" 'fn two(a) { return (a, 4); }
+fn f(): i64 {
+    var x = 0;
+    var y = 0;
+    x, y = (two(3)) }
+fn g(): i64 { return zz; }
+syscall(60, f() + g());
+' "error:<source>:5:21: expected ';', got '}'
+error:<source>:6:22: $UZ"
+
 # ---- G: a whole call missing its `;` still types what it initialises / returns (`_call_ends_at`)
 row G1 "var r = mk() (a struct) then return r.pick(1);" 'struct P { a; b; c; }
 impl P { fn pick(self, w): i64 { return self.a + w; } }
@@ -692,8 +747,8 @@ syscall(60, run() + g());
 ' "error:<source>:2:33: expected '}', got ';'
 error:<source>:3:22: $UZ"
 
-# The corpus floor: 73 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 292 ] || bad "floor: $((pass + fail)) row-legs ran (floor 292) - rows or legs were lost"
+# The corpus floor: 79 rows on four legs (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 316 ] || bad "floor: $((pass + fail)) row-legs ran (floor 316) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
