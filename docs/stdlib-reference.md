@@ -301,7 +301,7 @@ CLI argument parsing via /proc/self/cmdline. Includes: syscalls + alloc + mmap o
 |----------|-----------|-------------|
 | `args_init` | `args_init() → bytes` | Parse cmdline (call once); a negative errno when it cannot be read (6.7.12) |
 | `argc` | `argc() → count` | Number of arguments (0 on cx, 6.7.19) |
-| `argv` | `argv(n) → cstr` | Get argument n (0-based); 0 for every n on cx (6.7.19) |
+| `argv` | `argv(n) → cstr` | Get argument n (0-based); 0 for every n not below `argc()` and every negative n, on every target (6.7.19: Linux and Windows answered "" at n == `argc()`, a pointer one past the blob); 0 for every n on cx (6.7.19) |
 
 ### fnptr.cyr
 

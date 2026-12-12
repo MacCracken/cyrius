@@ -4621,11 +4621,16 @@ generates `T_to_json(p, sb)`, which appends the struct at `p` to a `str_builder`
 and two decoders that each return a newly `alloc`'d `T` filled from a document: the scanner
 `T_from_json_str(text)` over the JSON text, and the pairs form `T_from_json(pairs)` over
 `bayan_json_parse(..)`'s result. Both zero the struct first, so a key the document lacks leaves its
-field 0 — but a `Vec` field, which the pairs form gives an empty vec. Through 6.7.18 the pairs form
-left a missing key's field as allocated (6.7.19's `alloc_push` scopes made that visible: a reset
-arena hands its old bytes back, and a missing `Str` came back a wild pointer). Both return 0 when
-the struct's own allocation, or a nested struct field's, is refused (6.7.19; each wrote through the
-0 and faulted). It needs `lib/bayan.cyr` in scope.
+field 0 — but a `Vec` field of an object the document holds, which both give an empty vec (6.7.19; the
+top-level object, a nested struct's object and a `Vec<struct>` element's alike). A nested struct field
+whose key is missing, or whose value is not an object, is left 0 whole, its `Vec` fields included: 0
+handles, so test one before `vec_len` (the nested-struct rule below). Through 6.7.18 the scanner left
+a missing `Vec` key's field 0, which `vec_len` faulted on (both wrote it back `[]`, as they still do),
+and the pairs form left a missing key's field as allocated (6.7.19's `alloc_push` scopes made that
+visible: a reset arena hands its old bytes back, and a missing `Str` came back a wild pointer). Both
+return 0 when the struct's own allocation, a nested struct field's, or a `Vec` field's vec or its
+growth is refused (6.7.19; each wrote through the 0 and faulted, stored it, or exited the process on
+the growth). It needs `lib/bayan.cyr` in scope.
 
 ```cyrius
 include "lib/bayan.cyr"
@@ -4682,8 +4687,9 @@ A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `V
 
 A **nested `#derive`d struct** decodes in both decoders: the scanner decodes the object through
 the inner struct's own `T_from_json_str` and copies it in place, as the pairs form does. A nested
-value that is not an object (`null`, a number, a string, an array) leaves the field 0 in both
-decoders (6.7.19: the pairs form decoded an array of objects' first element), and a field typed with
+value that is not an object (`null`, a number, a string, an array), or a missing key, leaves the field 0
+in both decoders — every field of it, a `Vec` field's handle too, which `vec_len` faults on and `T_to_json`
+writes `[]` (6.7.19: the pairs form decoded an array of objects' first element), and a field typed with
 a struct no `#derive(Serialize)` / `#derive(Deserialize)` above it registered (an accessors-only
 struct among them) is skipped. The scanner walks every value it does not
 take — that one, an unknown key's — WHOLE, string- and depth-aware, so an object, an array or a
@@ -4716,7 +4722,8 @@ object or inside a `Vec<struct>` element alike: every scan stops at the NUL. Thr
 scan walked on to the next `"` anywhere in memory, so `{"k` returned fields read out of the next
 allocation, or faulted at a page end; an inner object or element cut off in a key came back as a
 field left 0 or a 0 element (which `T_to_json` then faulted on). Any other truncated document decodes
-as far as it goes, and a well-formed object with unknown keys is a success with every missing field 0.
+as far as it goes, and a well-formed object with unknown keys is a success with every missing field 0
+(a `Vec` field, an empty vec).
 In a `Vec<struct>` array, an element that is not an object is walked whole and skipped, and so is a
 stray `}` — the array does not close early, and the next whole element still decodes. Through 6.7.18
 a `}` at element position (`[}]`, `[1}]`, an element that lost its `{`) spun the decoder forever.
@@ -5486,7 +5493,8 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   `public enum` with `#derive(Serialize)` gets **public codecs** (`T_to_json`, `T_from_json`
   and `T_from_json_str` for a struct; `E_to_json` and `E_from_json_str` for an enum), exactly
   as its `#derive(accessors)` getters already did. The codecs' shared helpers
-  (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`) are written ONCE
+  (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, and since 6.7.19
+  `_cy_json_arr`, `_cy_vecfill` and `_cy_vecpush`) are written ONCE
   per compilation, into the file of the first derive that needs each, and are always public,
   whatever that file and that struct declare — so every `private` file's derived codecs reach
   them (the enum helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second
@@ -10244,7 +10252,11 @@ reset `argc()` counted the zeroed bytes and `argv(n)` read whatever the heap's n
 A **cx** guest has no arguments (cxvm passes none; `cyrius run prog.cyx` refuses them):
 `args_init()` answers 0, `argc()` is 0 and `argv(n)` is 0 for every n (6.7.19). Before 6.7.19
 `lib/args.cyr` had no cx arm, and cycc_cx refused any program calling the three ("undefined
-function(s) called (cx backend)").
+function(s) called (cx backend)"). `argv(n)` is 0 for every n that is negative or not below
+`argc()`, on every target — `argv(argc())` included, so a `while (argv(i) != 0)` walk and an
+`i < argc()` loop see the same arguments (6.7.19's a10: on Linux and Windows `argv(argc())`
+answered a pointer one past the argument blob, an empty string, so the walk counted one argument
+more there than on macOS, agnos and cx, and an empty blob's `argv(0)` answered the blob).
 
 ### Example: Directory Listing and File I/O
 

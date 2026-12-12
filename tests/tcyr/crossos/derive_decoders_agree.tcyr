@@ -6,8 +6,8 @@
 # f32, bool, Str, cstring, a nested `#derive`d struct, Vec<i64>, Vec<f64>, Vec<#derive struct>) whose Vec<struct>
 # elements hold a nested struct, a Vec of structs holding a Str and a Vec<i64>, a Str and a cstring; a corpus of
 # valid documents decoded both ways and compared FIELD BY FIELD, deep through the vecs. A row is one field of one
-# document. Documents that lack keys are their own rows, at the end (a missing key is 0 in both, a Vec field
-# aside: an empty vec through the pairs form, 0 through the scanner).
+# document. Documents that lack keys are their own rows, at the end (a missing key is 0 in both, a Vec field an
+# empty vec in both: 6.7.19's a9, the scanner left it 0).
 #
 # Through 6.7.18 the pairs form stored an EMPTY vec for a Vec<#derive struct> field whatever the document held
 # (v6.4.x R3: bayan cut an array of objects at its first inner comma; bayan returns the array's whole span since
@@ -74,6 +74,25 @@ fn show(tag, r) {
 # The review's scope probe's struct (the missing-key rows at the end).
 #derive(Serialize)
 struct Kp { n; k; }
+
+# The missing-Vec-key rows' structs (6.7.19's a9, at the end): the reported shape verbatim, then every Vec element
+# kind, the same struct nested in an object and as a Vec<struct> element.
+#derive(Serialize)
+struct V { xs: Vec<i64>; }
+#derive(accessors)
+#derive(Serialize)
+struct Vk { a8: Vec<i8>; a16: Vec<i16>; a32: Vec<i32>; a64: Vec<i64>; af: Vec<f64>; ae: Vec<pt>; n; }
+#derive(accessors)
+#derive(Serialize)
+struct Vo { vk: Vk; a; b; }
+#derive(accessors)
+#derive(Serialize)
+struct Vl { es: Vec<Vk>; m; }
+
+# The refused-vec rows' struct (at the very end): a Vec of each element kind, holding elements.
+#derive(accessors)
+#derive(Serialize)
+struct Wv { xs: Vec<i64>; fs: Vec<f64>; ps: Vec<pt>; }
 
 # The refused-allocation sweep's struct: a nested struct between two scalars (`In` is declared below).
 #derive(Serialize)
@@ -354,9 +373,10 @@ fn dirty_scope(): i64 {
     reset_via(al);
     return al;
 }
-# 1 when Vec field `v` holds nothing: the pairs form gives a missing Vec key an empty vec, the scanner 0.
-fn vnone(v): i64 {
-    if (v == 0) { return 1; }
+# 1 when Vec field `v` is an empty vec: a handle (never 0) holding no element. A missing Vec key's, in both decoders
+# (6.7.19's a9: the scanner left it 0, which `vec_len` faults on).
+fn vempty(v): i64 {
+    if (v == 0) { return 0; }
     if (vec_len(v) == 0) { return 1; }
     return 0;
 }
@@ -382,9 +402,9 @@ fn miss(d): i64 {
     chk(All_b(a) == 0 && All_b(b) == 0, "missing b (bool): false in both");
     chk(All_s(a) == 0 && All_s(b) == 0, "missing s (Str): 0 in both");
     chk(All_c(a) == 0 && All_c(b) == 0, "missing c (cstring): 0 in both");
-    chk(vnone(All_vi(a)) == 1 && vnone(All_vi(b)) == 1, "missing vi (Vec<i64>): no element in either");
-    chk(vnone(All_vf(a)) == 1 && vnone(All_vf(b)) == 1, "missing vf (Vec<f64>): no element in either");
-    chk(vnone(All_ve(a)) == 1 && vnone(All_ve(b)) == 1, "missing ve (Vec<Ee>): no element in either");
+    chk(vempty(All_vi(a)) == 1 && vempty(All_vi(b)) == 1, "missing vi (Vec<i64>): an empty vec in both (scanner: 0)");
+    chk(vempty(All_vf(a)) == 1 && vempty(All_vf(b)) == 1, "missing vf (Vec<f64>): an empty vec in both (scanner: 0)");
+    chk(vempty(All_ve(a)) == 1 && vempty(All_ve(b)) == 1, "missing ve (Vec<Ee>): an empty vec in both (scanner: 0)");
     # Written back only when no Str / cstring field is a wild pointer (T_to_json would fault on one).
     if (All_s(a) == 0 && All_s(b) == 0 && All_c(a) == 0 && All_c(b) == 0) {
         chk(str_eq(all_json(a), all_json(b)), "missing keys: both written back identically");
@@ -467,5 +487,318 @@ assert_eq(sweep(sw_d, 0), 2,
 var sw_p = sweep(sw_d, 1);
 assert(sw_p >= 2,
   "pairs: refusing from each allocation on, none faults; the struct's and the nested decode's return 0");
+
+# ── a MISSING Vec key is an empty vec in both decoders (6.7.19's a9) ──
+# The scanner stores a Vec field only in the arm of a key it reads, so a key the document lacked was left 0 (the
+# memset's), and `vec_len` on that 0 faulted; the pairs form gave an empty vec. Both wrote it back `[]`, and still
+# do. Every element kind, at the top, inside a nested struct's object and inside Vec<struct> elements (an element
+# is decoded by its own scanner in both decoders, so there the two agreed on 0). Mutations (2026-12-11): the fix
+# reverted (the integration head's compiler) 27 RED on every leg; with no branch per Vec field (a refused allocation
+# clears `_vok`, which each decoder checks once, at its end; x86_64): the scanner's `_cy_vecfill` pass dropped 25 RED,
+# `_cy_vecfill` answering 1 for a refused vec 3, the decoder's final `_vok` check dropped 8.
+
+# The reported shape, verbatim: `struct V { xs: Vec<i64>; }`, decode `{}`.
+var mv_a = V_from_json_str("{}");
+var mv_b = V_from_json(bayan_json_parse(str_from("{}")));
+assert(mv_a != 0 && mv_b != 0, "repro (a9): both decode {}");
+assert_eq(vempty(load64(mv_a)), 1, "repro (a9): scanner xs is an empty vec, vec_len 0 (6.7.18: 0, vec_len faulted)");
+assert_eq(vempty(load64(mv_b)), 1, "repro (a9): pairs xs is an empty vec, vec_len 0");
+fn v_json(p) {
+    var sb = str_builder_new();
+    V_to_json(p, sb);
+    return str_builder_build(sb);
+}
+assert_eq(str_eq_cstr(v_json(mv_a), "{\"xs\":[]}"), 1, "repro (a9): scanner writes it back []");
+assert_eq(str_eq_cstr(v_json(mv_b), "{\"xs\":[]}"), 1, "repro (a9): pairs writes it back []");
+
+fn vk_json(p) {
+    var sb = str_builder_new();
+    Vk_to_json(p, sb);
+    return str_builder_build(sb);
+}
+# Vk `p`'s six Vec fields as present / not: 1 per field that is an empty vec, 10 per field holding one element.
+fn vk_shape(p): i64 {
+    if (p == 0) { return 0 - 1; }
+    var r = 0;
+    var vs = vec_new();
+    vec_push(vs, Vk_a8(p)); vec_push(vs, Vk_a16(p)); vec_push(vs, Vk_a32(p));
+    vec_push(vs, Vk_a64(p)); vec_push(vs, Vk_af(p)); vec_push(vs, Vk_ae(p));
+    var i = 0;
+    while (i < 6) {
+        var v = vec_get(vs, i);
+        if (v == 0) { return 0 - 2; }
+        if (vec_len(v) == 0) { r = r + 1; }
+        elif (vec_len(v) == 1) { r = r + 10; }
+        else { return 0 - 3; }
+        i = i + 1;
+    }
+    return r;
+}
+# Document `d` into a Vk through both decoders: `shape` (vk_shape) and `want` (the write-back) in both.
+fn vk_rows(d, shape, want): i64 {
+    _doc = d;
+    var a = Vk_from_json_str(d);
+    var b = Vk_from_json(bayan_json_parse(str_from(d)));
+    chk(vk_shape(a) == shape, "Vk (a9): the scanner gives each missing Vec key an empty vec (6.7.18: 0)");
+    chk(vk_shape(b) == shape, "Vk (a9): the pairs form gives each missing Vec key an empty vec");
+    if (vk_shape(a) != shape || vk_shape(b) != shape) { return 0; }
+    chk(Vk_n(a) == Vk_n(b), "Vk (a9): n the same in both");
+    chk(str_eq_cstr(vk_json(a), want), "Vk (a9): the scanner's write-back");
+    chk(str_eq_cstr(vk_json(b), want), "Vk (a9): the pairs form's write-back");
+    return 0;
+}
+vk_rows("{}", 6, "{\"a8\":[],\"a16\":[],\"a32\":[],\"a64\":[],\"af\":[],\"ae\":[],\"n\":0}");
+vk_rows("{\"n\":5}", 6, "{\"a8\":[],\"a16\":[],\"a32\":[],\"a64\":[],\"af\":[],\"ae\":[],\"n\":5}");
+vk_rows("{\"zz\":{\"a8\":[1],\"ae\":[{\"x\":1}]},\"n\":5,\"yy\":[[2]]}", 6,
+  "{\"a8\":[],\"a16\":[],\"a32\":[],\"a64\":[],\"af\":[],\"ae\":[],\"n\":5}");
+vk_rows("{\"a8\":[1],\"af\":[2.5],\"n\":5}", 24,
+  "{\"a8\":[1],\"a16\":[],\"a32\":[],\"a64\":[],\"af\":[2.5],\"ae\":[],\"n\":5}");
+vk_rows("{\"a16\":[2],\"a32\":[3],\"a64\":[4],\"ae\":[{\"x\":1,\"y\":2}]}", 42,
+  "{\"a8\":[],\"a16\":[2],\"a32\":[3],\"a64\":[4],\"af\":[],\"ae\":[{\"x\":1,\"y\":2}],\"n\":0}");
+
+# Nested: the object is there and lacks the Vec keys (decoded by Vk's own decoders: the scanner's by
+# Vk_from_json_str, the pairs form's by Vk_from_json). `vk` sits at offset 0 of `Vo`, so a Vo's pointer is its Vk's.
+fn vo_rows(d, shape): i64 {
+    _doc = d;
+    var a = Vo_from_json_str(d);
+    var b = Vo_from_json(bayan_json_parse(str_from(d)));
+    chk(a != 0 && b != 0, "Vo (a9): both decode it");
+    if (a == 0 || b == 0) { return 0; }
+    chk(vk_shape(a) == shape, "Vo (a9): the scanner gives the nested missing Vec keys an empty vec (6.7.18: 0)");
+    chk(vk_shape(b) == shape, "Vo (a9): the pairs form gives the nested missing Vec keys an empty vec");
+    chk(Vo_a(a) == 1 && Vo_b(a) == 2 && Vo_a(b) == 1 && Vo_b(b) == 2, "Vo (a9): a 1 and b 2 in both");
+    return 0;
+}
+vo_rows("{\"a\":1,\"vk\":{},\"b\":2}", 6);
+vo_rows("{\"a\":1,\"vk\":{\"n\":3,\"a64\":[7]},\"b\":2}", 15);
+
+# Vec<struct> elements lacking the Vec keys, and the Vec<struct> key itself missing.
+fn vl_rows(d, n, s0, s1): i64 {
+    _doc = d;
+    var a = Vl_from_json_str(d);
+    var b = Vl_from_json(bayan_json_parse(str_from(d)));
+    chk(a != 0 && b != 0, "Vl (a9): both decode it");
+    if (a == 0 || b == 0) { return 0; }
+    chk(Vl_es(a) != 0 && Vl_es(b) != 0, "Vl (a9): es is a vec in both (missing: 6.7.18's scanner gave 0)");
+    if (Vl_es(a) == 0 || Vl_es(b) == 0) { return 0; }
+    chk(vec_len(Vl_es(a)) == n && vec_len(Vl_es(b)) == n, "Vl (a9): es's element count in both");
+    if (vec_len(Vl_es(a)) != n || vec_len(Vl_es(b)) != n) { return 0; }
+    if (n > 0) {
+        chk(vk_shape(vec_get(Vl_es(a), 0)) == s0 && vk_shape(vec_get(Vl_es(b), 0)) == s0,
+          "Vl (a9): element 0's missing Vec keys are empty vecs in both (6.7.18: 0 in both)");
+    }
+    if (n > 1) {
+        chk(vk_shape(vec_get(Vl_es(a), 1)) == s1 && vk_shape(vec_get(Vl_es(b), 1)) == s1,
+          "Vl (a9): element 1's missing Vec keys are empty vecs in both (6.7.18: 0 in both)");
+    }
+    chk(Vl_m(a) == 4 && Vl_m(b) == 4, "Vl (a9): m 4 in both");
+    return 0;
+}
+vl_rows("{\"es\":[{},{\"n\":1,\"ae\":[{\"x\":1,\"y\":2}]}],\"m\":4}", 2, 6, 15);
+vl_rows("{\"m\":4}", 0, 0, 0);
+vl_rows("{\"es\":[{\"a8\":[1],\"a16\":[1],\"a32\":[1],\"a64\":[1],\"af\":[1.0],\"ae\":[{}]}],\"m\":4}", 1, 60, 0);
+
+# A refused allocation of a missing key's vec is the reader's failure return, 0 (the derive's rule for a refused
+# allocation, 6.7.19's a6): every allocation from the k-th on refused, k = 0 .. a whole decode's count, through each
+# decoder — a decode either returns 0 or every Vec field is a vec (the pairs form stored the refused 0; a refused
+# KEY allocation still decodes its field as absent, item 2 of the 2026-11-07 refused-allocation issue).
+var vs_pd = 0;
+# The allocations a whole decode of `d` into a V (k = 1) / Vk (2) / Vo (3) makes through decoder `w` (0 scanner).
+fn vs_one(d, w, k): i64 {
+    if (k == 1) { if (w == 0) { return V_from_json_str(d); } return V_from_json(vs_pd); }
+    if (k == 2) { if (w == 0) { return Vk_from_json_str(d); } return Vk_from_json(vs_pd); }
+    if (w == 0) { return Vo_from_json_str(d); }
+    return Vo_from_json(vs_pd);
+}
+fn vs_count(d, w, k): i64 {
+    vs_pd = bayan_json_parse(str_from(d));
+    var t = test_allocator();
+    alloc_push(t);
+    var whole = vs_one(d, w, k);
+    alloc_pop();
+    if (whole == 0) { return 0 - 1; }
+    return test_allocator_alloc_count(t);
+}
+# The number of k (of `n`) whose decode breaks the rule (a non-0 result holding a 0 Vec handle).
+fn vs_bad(d, w, k, n): i64 {
+    vs_pd = bayan_json_parse(str_from(d));
+    var bad = 0;
+    var i = 0;
+    while (i < n) {
+        var t = test_allocator();
+        alloc_push(t);
+        test_allocator_fail_after(t, i);
+        var q = vs_one(d, w, k);
+        alloc_pop();
+        if (q != 0) {
+            if (k == 1) { if (load64(q) == 0) { bad = bad + 1; } }
+            if (k == 2) { if (vk_shape(q) < 0) { bad = bad + 1; } }
+            if (k == 3) { if (vk_shape(q) < 0) { bad = bad + 1; } }
+        }
+        i = i + 1;
+    }
+    return bad;
+}
+# The scanner's count: the struct, then each missing key's vec (vec_new: its header and its slots).
+assert_eq(vs_count("{}", 0, 1), 3, "refused (a9): scanner V {} asks for the struct and the vec (6.7.18: 1)");
+assert_eq(vs_count("{\"n\":5}", 0, 2), 13, "refused (a9): scanner Vk asks for the struct and six vecs (6.7.18: 1)");
+assert_eq(vs_count("{\"a\":1,\"vk\":{},\"b\":2}", 0, 3), 14,
+  "refused (a9): scanner Vo, the nested struct's six vecs too");
+assert_eq(vs_bad("{}", 0, 1, 3), 0, "refused (a9): scanner V, every refusal returns 0");
+assert_eq(vs_bad("{\"n\":5}", 0, 2, 13), 0, "refused (a9): scanner Vk, never a 0 Vec field");
+assert_eq(vs_bad("{\"a\":1,\"vk\":{},\"b\":2}", 0, 3, 14), 0, "refused (a9): scanner Vo, never a 0 Vec field");
+var vs_n1 = vs_count("{}", 1, 1);
+var vs_n2 = vs_count("{\"n\":5}", 1, 2);
+assert(vs_n1 > 2 && vs_n2 > 12, "refused (a9): pairs V / Vk ask for each missing key's vec");
+assert_eq(vs_bad("{}", 1, 1, vs_n1), 0,
+  "refused (a9): pairs V, never a 0 Vec field (6.7.18: the refused 0 stored)");
+assert_eq(vs_bad("{\"n\":5}", 1, 2, vs_n2), 0,
+  "refused (a9): pairs Vk, never a 0 Vec field (6.7.18: the refused 0 stored)");
+
+# ── a refused allocation of a PRESENT array's vec, or of its growth, returns 0 in both decoders ──
+# (Met fixing a9; the derive's rule for a refused allocation, 6.7.19's a6.) The integer / f64 array helper and the
+# Vec<struct> element loop pushed into a refused vec_new()'s 0 (a fault) and grew through vec_push, which exits
+# the process when the growth is refused ("vec: alloc failed"). These rows run LAST: on the integration head's
+# compilers the first one faults (139), after every row above has reported. Mutations (2026-12-11, x86_64): the
+# integer helper's vec check dropped 139, its push back to vec_push exit 1; `_cy_vecpush`'s check of a 0 vec dropped
+# 139, its refused growth ignored 4 RED, `_cy_vecdec_f64`'s 2 (every field holds 17 elements, so each vec grows); the
+# `_vok` compare after a helper's decode dropped 3 RED.
+# The document: 17 elements in each Vec field, so the 17th grows each vec (vec_new holds 16) — a refused growth of
+# every element kind is reached.
+fn wv_build(): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"xs\":[");
+    var i = 1;
+    while (i <= 17) {
+        if (i > 1) { str_builder_add_cstr(sb, ","); }
+        str_builder_add_int(sb, i);
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "],\"fs\":[");
+    i = 1;
+    while (i <= 17) {
+        if (i > 1) { str_builder_add_cstr(sb, ","); }
+        str_builder_add_int(sb, i);
+        str_builder_add_cstr(sb, ".5");
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "],\"ps\":[");
+    i = 1;
+    while (i <= 17) {
+        if (i > 1) { str_builder_add_cstr(sb, ","); }
+        str_builder_add_cstr(sb, "{\"x\":");
+        str_builder_add_int(sb, i);
+        str_builder_add_cstr(sb, ",\"y\":2}");
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "]}");
+    return str_data(str_builder_build(sb));
+}
+var wv_doc = wv_build();
+var wv_pd = bayan_json_parse(str_from(wv_doc));
+fn wv_one(w): i64 {
+    if (w == 0) { return Wv_from_json_str(wv_doc); }
+    return Wv_from_json(wv_pd);
+}
+# 1 when Vec field `v` holds all 17 elements.
+fn wv_full(v): i64 {
+    if (v == 0) { return 0; }
+    if (vec_len(v) != 17) { return 0; }
+    return 1;
+}
+# 1 when Vec field `v` is a vec holding all 17 elements or none (its key decoded as absent: a refused key
+# allocation, item 2 of the 2026-11-07 refused-allocation issue) — never a 0 handle, never a vec cut short.
+fn wv_field_ok(v): i64 {
+    if (v == 0) { return 0; }
+    if (vec_len(v) == 0) { return 1; }
+    return wv_full(v);
+}
+# 1 when `q` holds the whole document: 17 integers, 17 f64s and 17 elements (the 17th grew each vec).
+fn wv_whole(q): i64 {
+    if (q == 0) { return 0; }
+    if (wv_full(Wv_xs(q)) != 1 || wv_full(Wv_fs(q)) != 1 || wv_full(Wv_ps(q)) != 1) { return 0; }
+    if (vec_get(Wv_xs(q), 16) != 17) { return 0; }
+    if (load64(vec_get(Wv_ps(q), 16)) != 17) { return 0; }
+    return 1;
+}
+fn wv_count(w): i64 {
+    var t = test_allocator();
+    alloc_push(t);
+    var q = wv_one(w);
+    alloc_pop();
+    if (wv_whole(q) != 1) { return 0 - 1; }
+    return test_allocator_alloc_count(t);
+}
+# Every allocation from the k-th on refused (k = 0 .. n-1): the number of decodes that did not return 0.
+fn wv_from(w, n): i64 {
+    var bad = 0;
+    var k = 0;
+    while (k < n) {
+        var t = test_allocator();
+        alloc_push(t);
+        test_allocator_fail_after(t, k);
+        var q = wv_one(w);
+        alloc_pop();
+        if (q != 0) { bad = bad + 1; }
+        k = k + 1;
+    }
+    return bad;
+}
+# An allocator that refuses its k-th request only (the rest from the heap): a refused vec_new() followed by
+# served element allocations, which a refuse-from-k-on sweep never reaches.
+fn _once_alloc(st, size): i64 {
+    var c = load64(st) + 1;
+    store64(st, c);
+    if (c == load64(st + 8)) { return 0; }
+    return alloc(size);
+}
+fn _once_realloc(st, old, osz, nsz): i64 {
+    var np = _once_alloc(st, nsz);
+    if (np == 0) { return 0; }
+    var m = osz;
+    if (nsz < m) { m = nsz; }
+    memcpy(np, old, m);
+    return np;
+}
+fn _once_reset(st): i64 { return 0; }
+fn once_allocator(k): i64 {
+    var st = alloc(16);
+    store64(st, 0);
+    store64(st + 8, k);
+    return allocator_new(&_once_alloc, &_once_realloc, &_alloc_free_noop, &_once_reset, st);
+}
+# The k-th request alone refused (k = 1 .. n): the number of decodes that returned neither 0 nor a struct whose
+# every Vec field is a vec (`whole` 1: the scanner, which allocates no key, gives 0 or the whole document; the
+# pairs form, in every field, a vec holding its whole array or none — a refused KEY allocation still decodes its
+# field as absent, item 2 of the 2026-11-07 refused-allocation issue — never a 0 handle nor a vec cut short).
+fn wv_once(w, n, whole): i64 {
+    var bad = 0;
+    var k = 1;
+    while (k <= n) {
+        var t = once_allocator(k);
+        alloc_push(t);
+        var q = wv_one(w);
+        alloc_pop();
+        if (q != 0) {
+            if (whole == 1) {
+                if (wv_whole(q) != 1) { bad = bad + 1; }
+            } elif (wv_field_ok(Wv_xs(q)) != 1 || wv_field_ok(Wv_fs(q)) != 1 || wv_field_ok(Wv_ps(q)) != 1) {
+                bad = bad + 1;
+            }
+        }
+        k = k + 1;
+    }
+    return bad;
+}
+var wv_n0 = wv_count(0);
+var wv_n1 = wv_count(1);
+assert(wv_n0 > 0 && wv_n1 > 0, "refused vec: both decode the whole document with nothing refused");
+assert_eq(wv_from(0, wv_n0), 0,
+  "refused vec: scanner, refusing from each allocation on returns 0 (6.7.18: 139 / exit 1)");
+assert_eq(wv_from(1, wv_n1), 0,
+  "refused vec: pairs, refusing from each allocation on returns 0 (6.7.18: 139 / exit 1)");
+assert_eq(wv_once(0, wv_n0, 1), 0, "refused vec: scanner, one refused allocation returns 0 (6.7.18: 139 / exit 1)");
+assert_eq(wv_once(1, wv_n1, 0), 0,
+  "refused vec: pairs, one refused allocation never leaves a 0 Vec field nor a vec cut short");
 
 var r = assert_summary();

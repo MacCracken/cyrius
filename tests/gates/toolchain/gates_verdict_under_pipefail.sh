@@ -206,6 +206,10 @@
 # harnesses compile for agnos:`; the fixed text reaches `FAIL: fuzz_driver_record_without_shared_page`
 # on both (a red gate's own verdict; axis 2 reads its passing path).
 # 6.7.19: fmt_continuation_contract.sh at its pre-fix text -> RED here (axis 2 STOPPED, rc 1).
+# 6.7.19 (agree lane gate): build_log_informative.sh at its pre-fix text -> rc 1, no verdict, after row 4c (its
+# `OUT=$(.. build src/bad.cyr ..)`, a build that fails by design); with build/cyrius a stand-in that prints OK and
+# exits 0 it stopped at rc 42 (the 2b stub's `( .. ); STUB_RC=$?`) where the fixed text ends `FAIL: cyrius build's
+# log is not informative`.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -274,7 +278,8 @@ tests/gates/concurrency/thread_join_single_load.sh
 tests/gates/toolchain/fmt_continuation_contract.sh
 tests/gates/diagnostics/dead_static_hint_every_backend.sh
 tests/gates/diagnostics/truncated_input_terminates.sh
-tests/gates/toolchain/fuzz_driver_record_without_shared_page.sh"
+tests/gates/toolchain/fuzz_driver_record_without_shared_page.sh
+tests/gates/toolchain/build_log_informative.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
