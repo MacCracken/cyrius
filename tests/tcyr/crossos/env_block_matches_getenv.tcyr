@@ -6,8 +6,8 @@
 # and its children ran with no environment: issues/2026-10-19-cyrius-lsp-absent-from-macos-and-
 # reads-proc.md). Cross-host because the block comes from a different place on each: Linux reads
 # /proc/self/environ, macOS flattens the entry-stack envp, and Windows (where getenv asks
-# GetEnvironmentVariableA one name at a time) has no block — it answers 0, storing 0, and never opens
-# a `\proc\self\environ` on the current drive.
+# GetEnvironmentVariableW — 0xF050; GetEnvironmentVariableA before 6.7.19 — one name at a time) has
+# no block — it answers 0, storing 0, and never opens a `\proc\self\environ` on the current drive.
 #
 # As getenv_environment.tcyr: no environment-specific VALUE is pinned. The name is CYRIUS_TEST_ENV,
 # which the check.sh suite runner supplies, or PATH, which every shell-launched runner has; the block's
