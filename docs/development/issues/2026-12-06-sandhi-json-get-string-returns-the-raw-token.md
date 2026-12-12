@@ -1,6 +1,9 @@
 # sandhi: `sandhi_json_get_string` returns the raw JSON token — escapes undecoded, `null` as "null" — open
 
 **Status:** 🟡 **OPEN** — measured on cyrius 6.7.18 (sandhi 1.13.7, x86_64 Linux), 2026-12-06.
+**Decision (user, 2026-12-11, D8 — "Decode"):** `sandhi_json_get_string(_a)` decodes; `null` gives 0; a number / bool /
+object / array keeps its token text; `sandhi_json_get_raw(_a)` keeps the raw token; fixed at sandhi's source and
+released as sandhi 1.14.8.
 **Discovered:** 2026-12-06, by yantra 1.2.0. Its WebDriver / Appium string reads (`yantra_eval_str`, `yantra_url`,
 `yantra_mobile_source`) went through `sandhi_json_get_string(body, "value")` and returned escaped text. CDP's reads go
 through bayan and returned decoded text.

@@ -3,6 +3,12 @@
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-11-11. The repro exits 1. The behaviour is
 documented ("duplicate fn … last definition wins", guide L5268); this files its consequence for libraries.
 **Placement:** unpinned — 6.x-line backlog.
+**Decision (user, 2026-12-11, D6 — "lean toward keeping it C - although if they are using strict it would be A"):** by
+default a cross-file same-signature duplicate fn keeps the warning and the last definition wins; under `cycc --strict` /
+`cyrius build --strict` / `[build] strict = true` it is an error naming both files; `--strict` and `[build] strict`
+become live.
+**Decision (user, 2026-12-11, D9 — "Per module"):** each `[build]` / `[test]` module is its own file, so a module's
+`private` covers that module only.
 **Discovered:** 2026-11-11, by ushma's Rust → Cyrius port (M0 probe 6, `ushma/docs/development/port-parity.md` §3).
 **Reporter:** ushma 2.0.0 port (`ushma/docs/development/ushma-port-plan.md` §8)
 **Severity:** **High: silent wrong code across libraries.** A program that includes two bundles sharing a function

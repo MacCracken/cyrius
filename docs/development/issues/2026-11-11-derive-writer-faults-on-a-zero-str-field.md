@@ -2,6 +2,8 @@
 
 **Status:** 🔴 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-11-11. The repro exits 139 (SIGSEGV).
 **Placement:** unpinned — 6.x-line backlog.
+**Decision (user, 2026-12-11, D5 — "Both give 0"):** a bare JSON `null` decoded into a Str field reads as 0 in BOTH
+decoders; a quoted "null" stays the 4-byte string; a 0 Str writes `null`.
 **Discovered:** 2026-11-11, by ushma's Rust → Cyrius port (M0 probe 11, `ushma/docs/development/port-parity.md` §3),
 while re-encoding what `#derive(Serialize)` decoded from serde_json's missing-field documents.
 **Reporter:** ushma 2.0.0 port (`ushma/docs/development/ushma-port-plan.md` §8)

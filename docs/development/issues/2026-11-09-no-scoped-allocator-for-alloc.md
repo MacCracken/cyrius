@@ -2,6 +2,8 @@
 
 **Status:** 🟡 **OPEN** — verified on 6.7.18 (x86_64), 2026-11-09.
 **Placement:** unpinned — 6.x-line backlog.
+**Decision (user, 2026-12-11, D7 — "Refused once threads exist"):** `alloc_push(al)` is refused (returns -1, nothing
+redirected) once the program has started a thread; a scope already open when the first thread starts stops routing.
 **Discovered:** 2026-11-09, by impetus's Rust → Cyrius port (M0 step 9), probing hisab 3.4.1 on a physics step
 **Reporter:** impetus 2.0.0 port
 **Cyrius version at time of report:** 6.7.18
