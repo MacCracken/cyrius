@@ -1623,7 +1623,7 @@ fn EMIT_IVEC_BINOP(S, op, w, vbase): i64 {
     return 0;
 }
 
-# dst[i] = <uop>(src[i]). op 0 = sqrt (op 104), op 1 = abs (op 101). slots: dst,src,n.
+# dst[i] = <uop>(src[i]). op 0 = sqrt (op 104), op 1 = abs (op 101). slots: dst,src; n in r0.
 fn EMIT_F64V_UNARY(S, op, vbase): i64 {
     CX_EMIT(S, 2, 8, 0, 0);               # r8 = n (in r0 from last PCMPE)
     _cx_ld_local(S, 10, vbase);
@@ -1648,7 +1648,7 @@ fn EMIT_F64V_UNARY(S, op, vbase): i64 {
     return 0;
 }
 
-# sum(a[i]*b[i]) → f64 bits in r0. slots: a=vbase, b=vbase+1, n=vbase+2.
+# sum(a[i]*b[i]) → f64 bits in r0. slots: a=vbase, b=vbase+1; n in r0.
 fn EMIT_F64V_DOT(S, vbase): i64 {
     CX_EMIT(S, 2, 8, 0, 0);               # r8 = n (in r0)
     _cx_ld_local(S, 11, vbase);
@@ -1675,7 +1675,7 @@ fn EMIT_F64V_DOT(S, vbase): i64 {
     return 0;
 }
 
-# dst[i] = a[i] * scalar. slots: dst=vbase, a=+1, scalar(f64 bits)=+2, n=+3.
+# dst[i] = a[i] * scalar. slots: dst=vbase, a=+1, scalar(f64 bits)=+2; n in r0.
 fn EMIT_F64V_SCALE(S, vbase): i64 {
     CX_EMIT(S, 2, 8, 0, 0);               # r8 = n (in r0)
     _cx_ld_local(S, 10, vbase);
@@ -1700,7 +1700,7 @@ fn EMIT_F64V_SCALE(S, vbase): i64 {
     return 0;
 }
 
-# y[i] = y[i] + alpha*x[i]. slots: y=vbase, x=+1, alpha=+2, n=+3.
+# y[i] = y[i] + alpha*x[i]. slots: y=vbase, x=+1, alpha=+2; n in r0.
 fn EMIT_F64V_AXPY(S, vbase): i64 {
     CX_EMIT(S, 2, 8, 0, 0);               # r8 = n (in r0)
     _cx_ld_local(S, 10, vbase);
@@ -1727,7 +1727,7 @@ fn EMIT_F64V_AXPY(S, vbase): i64 {
     return 0;
 }
 
-# dst[i] = a[i]*b[i] + c[i]. slots: dst=vbase, a=+1, b=+2, c=+3, n=+4 (2 rounds).
+# dst[i] = a[i]*b[i] + c[i]. slots: dst=vbase, a=+1, b=+2, c=+3; n in r0 (2 rounds).
 fn EMIT_F64V_FMADD(S, vbase): i64 {
     CX_EMIT(S, 2, 8, 0, 0);               # r8 = n (in r0)
     _cx_ld_local(S, 10, vbase);
@@ -1791,7 +1791,7 @@ fn EMIT_F32V_FMADD(S, vbase): i64 {
     return 0;
 }
 
-# f32 dot: accumulator rounded to f32 each step (matches addps). slots a,b,n.
+# f32 dot: accumulator rounded to f32 each step (matches addps). slots a,b; n in r0.
 fn EMIT_F32V_DOT(S, vbase): i64 {
     CX_EMIT(S, 2, 8, 0, 0);               # r8 = n (in r0)
     _cx_ld_local(S, 11, vbase);
@@ -1825,7 +1825,7 @@ fn EMIT_F32V8_FMADD(S, vbase): i64 { EMIT_F32V_FMADD(S, vbase); return 0; }
 fn EMIT_F32V8_DOT(S, vbase): i64 { EMIT_F32V_DOT(S, vbase); return 0; }
 
 # int8 widening dot: a=u8 (zero-ext), b=i8 (sign-ext), the sum an i32 sign-extended to i64 in
-# r0. slots: a=vbase, b=vbase+1, n=vbase+2 (stride 1). The i64 accumulator keeps only its low 32
+# r0. slots: a=vbase, b=vbase+1; n in r0 (stride 1). The i64 accumulator keeps only its low 32
 # bits at the end, as x86's paddd and aarch64's smlal / madd wrap: until 6.7.19 cx returned the
 # whole i64 sum, so a dot past ±2^31 (70000 × 255 × -128) differed from the native targets.
 # CHANGELOG [6.7.19]
