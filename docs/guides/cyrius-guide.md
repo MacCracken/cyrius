@@ -4621,8 +4621,9 @@ and two decoders that each return a newly `alloc`'d `T` filled from a document: 
 `bayan_json_parse(..)`'s result. Both zero the struct first, so a key the document lacks leaves its
 field 0 — but a `Vec` field, which the pairs form gives an empty vec. Through 6.7.18 the pairs form
 left a missing key's field as allocated (6.7.19's `alloc_push` scopes made that visible: a reset
-arena hands its old bytes back, and a missing `Str` came back a wild pointer). It needs
-`lib/bayan.cyr` in scope.
+arena hands its old bytes back, and a missing `Str` came back a wild pointer). Both return 0 when
+the struct's own allocation, or a nested struct field's, is refused (6.7.19; each wrote through the
+0 and faulted). It needs `lib/bayan.cyr` in scope.
 
 ```cyrius
 include "lib/bayan.cyr"

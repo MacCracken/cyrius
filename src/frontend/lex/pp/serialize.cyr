@@ -383,10 +383,13 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
                             # (PP_DNEST_SCAN): bayan_json_parse starts at the FIRST `{` anywhere in
                             # `v`, so `[{"x":1}]` decoded its first element and a string holding an
                             # object decoded it. 6.7.19's a6, CHANGELOG [6.7.19]
+                            # `np` is 0 when the inner decoder's allocation was refused: the outer one
+                            # returns 0 too (the scanner's arm does), where the memcpy read the 0 and
+                            # faulted. CHANGELOG [6.7.19]
                             op = PP_DPAIRS_Q(out, op);
                             op = op + PP_EMIT_STR(out, op, "if (load8(_q) == 123) {\nvar np = ");
                             op = op + PP_EMIT_STR(out, op, S + 0x1FE000 + fi * 32);
-                            op = op + PP_EMIT_STR(out, op, "_from_json(bayan_json_parse(v));\nmemcpy(ptr + ");
+                            op = op + PP_EMIT_STR(out, op, "_from_json(bayan_json_parse(v));\nif (np == 0) { return 0; }\nmemcpy(ptr + ");
                             op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
                             op = op + PP_EMIT_STR(out, op, ", np, ");
                             op = op + PP_EMIT_INT(out, op, PP_DERIVE_TSZ(S + 0x1FE000 + fi * 32));
@@ -426,9 +429,13 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # ⚠ Scope deliberately stops at "is this an object?". A well-formed document with the
     # WRONG KEYS still returns a zeroed struct — that is a schema question, not a parse one,
     # and answering it here would break round-tripping a legitimately all-default struct.
+    #
+    # A refused struct allocation returns 0 too (6.7.19): the memset wrote through the 0 and faulted, at
+    # the top and in a nested object's or an element's decode (item 1 of
+    # issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). CHANGELOG [6.7.19]
     op = op + PP_EMIT_STR(out, op, "_from_json_str(json) {\nif (json == 0) { return 0; }\nvar ptr = alloc(");
     op = op + PP_EMIT_INT(out, op, cumul_off);
-    op = op + PP_EMIT_STR(out, op, ");\nmemset(ptr, 0, ");
+    op = op + PP_EMIT_STR(out, op, ");\nif (ptr == 0) { return 0; }\nmemset(ptr, 0, ");
     op = op + PP_EMIT_INT(out, op, cumul_off);
     op = op + PP_EMIT_STR(out, op, ");\nvar _p = 0;\nvar _neg = 0;\nvar _iv = 0;\nvar _vs = 0;\n");
     # Skip to opening {

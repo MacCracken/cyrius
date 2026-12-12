@@ -75,6 +75,12 @@ fn show(tag, r) {
 #derive(Serialize)
 struct Kp { n; k; }
 
+# The refused-allocation sweep's struct: a nested struct between two scalars (`In` is declared below).
+#derive(Serialize)
+struct In0 { x: i32; y: i64; }
+#derive(Serialize)
+struct On { a; inn: In0; b; }
+
 # The differential's structs.
 #derive(accessors)
 #derive(Serialize)
@@ -418,5 +424,46 @@ var rf_p = All_from_json(rf_pairs);
 alloc_pop();
 assert_eq(rf_p, 0, "pairs: a refused struct allocation returns 0");
 assert_eq(test_allocator_alloc_count(rf_ta), 1, "pairs: it asked for the struct, then nothing more");
+var rf_ts = test_allocator();
+alloc_push(rf_ts);
+test_allocator_fail_after(rf_ts, 0);
+var rf_s = All_from_json_str("{\"u\":1,\"s\":\"x\"}");
+alloc_pop();
+assert_eq(rf_s, 0, "scanner: a refused struct allocation returns 0 (it memset the 0)");
+assert_eq(test_allocator_alloc_count(rf_ts), 1, "scanner: it asked for the struct, then nothing more");
+
+# Every allocation from the k-th on refused, k = 0 .. a whole decode's count, through each decoder: none faults.
+# The scanner memset a refused struct (the outer one at k 0, the nested one's at k 1); the pairs form copied a
+# nested struct from the 0 its decoder returned for a refused allocation. Each now returns 0 for those. (A
+# refused key or value allocation still decodes the field as absent: item 2 of
+# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md.)
+fn sweep(d, w): i64 {
+    var pd = bayan_json_parse(str_from(d));
+    var t = test_allocator();
+    alloc_push(t);
+    var whole = 0;
+    if (w == 0) { whole = On_from_json_str(d); } else { whole = On_from_json(pd); }
+    alloc_pop();
+    var n = test_allocator_alloc_count(t);
+    if (whole == 0) { return 0 - 1; }
+    if (load64(whole) != 1 || load64(whole + 20) != 4) { return 0 - 1; }
+    var k = 0;
+    var zero = 0;
+    while (k < n) {
+        t = test_allocator();
+        alloc_push(t);
+        test_allocator_fail_after(t, k);
+        var q = 0;
+        if (w == 0) { q = On_from_json_str(d); } else { q = On_from_json(pd); }
+        alloc_pop();
+        if (q == 0) { zero = zero + 1; }
+        k = k + 1;
+    }
+    return zero;
+}
+var sw_d = "{\"a\":1,\"inn\":{\"x\":2,\"y\":3},\"b\":4}";
+assert_eq(sweep(sw_d, 0), 2, "scanner: refusing from each allocation on, none faults; the outer and the nested struct's return 0");
+var sw_p = sweep(sw_d, 1);
+assert(sw_p >= 2, "pairs: refusing from each allocation on, none faults; the struct's and the nested decode's return 0");
 
 var r = assert_summary();
