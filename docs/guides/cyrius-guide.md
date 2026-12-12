@@ -5481,7 +5481,8 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   `public enum` with `#derive(Serialize)` gets **public codecs** (`T_to_json`, `T_from_json`
   and `T_from_json_str` for a struct; `E_to_json` and `E_from_json_str` for an enum), exactly
   as its `#derive(accessors)` getters already did. The codecs' shared helpers
-  (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`) are written ONCE
+  (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, and since 6.7.19
+  `_cy_json_arr`, `_cy_vecfill` and `_cy_vecpush`) are written ONCE
   per compilation, into the file of the first derive that needs each, and are always public,
   whatever that file and that struct declare — so every `private` file's derived codecs reach
   them (the enum helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second

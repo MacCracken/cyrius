@@ -492,8 +492,10 @@ assert(sw_p >= 2,
 # The scanner stores a Vec field only in the arm of a key it reads, so a key the document lacked was left 0 (the
 # memset's), and `vec_len` on that 0 faulted; the pairs form gave an empty vec. Both wrote it back `[]`, and still
 # do. Every element kind, at the top, inside a nested struct's object and inside Vec<struct> elements (an element
-# is decoded by its own scanner in both decoders, so there the two agreed on 0). Mutations (2026-12-11, x86_64 and
-# every leg): the fix reverted (the integration head's compiler) 27 RED; the empty vec's refusal check dropped 5.
+# is decoded by its own scanner in both decoders, so there the two agreed on 0). Mutations (2026-12-11): the fix
+# reverted (the integration head's compiler) 27 RED on every leg; with no branch per Vec field (a refused allocation
+# clears `_vok`, which each decoder checks once, at its end; x86_64): the scanner's `_cy_vecfill` pass dropped 25 RED,
+# `_cy_vecfill` answering 1 for a refused vec 3, the decoder's final `_vok` check dropped 8.
 
 # The reported shape, verbatim: `struct V { xs: Vec<i64>; }`, decode `{}`.
 var mv_a = V_from_json_str("{}");
@@ -657,21 +659,66 @@ assert_eq(vs_bad("{\"n\":5}", 1, 2, vs_n2), 0,
 # (Met fixing a9; the derive's rule for a refused allocation, 6.7.19's a6.) The integer / f64 array helper and the
 # Vec<struct> element loop pushed into a refused vec_new()'s 0 (a fault) and grew through vec_push, which exits
 # the process when the growth is refused ("vec: alloc failed"). These rows run LAST: on the integration head's
-# compilers the first one faults (139), after every row above has reported. Mutations (2026-12-11): the helper's
-# vec check dropped 139; the helper's push back to vec_push exit 1; the element loop's vec check dropped 139, its
-# push check dropped 139; the call sites' check of the helper's 0 dropped 2 RED.
-var wv_doc = "{\"xs\":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17],\"fs\":[1.5,2.5],\"ps\":[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4}]}";
+# compilers the first one faults (139), after every row above has reported. Mutations (2026-12-11, x86_64): the
+# integer helper's vec check dropped 139, its push back to vec_push exit 1; `_cy_vecpush`'s check of a 0 vec dropped
+# 139, its refused growth ignored 4 RED, `_cy_vecdec_f64`'s 2 (every field holds 17 elements, so each vec grows); the
+# `_vok` compare after a helper's decode dropped 3 RED.
+# The document: 17 elements in each Vec field, so the 17th grows each vec (vec_new holds 16) — a refused growth of
+# every element kind is reached.
+fn wv_build(): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"xs\":[");
+    var i = 1;
+    while (i <= 17) {
+        if (i > 1) { str_builder_add_cstr(sb, ","); }
+        str_builder_add_int(sb, i);
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "],\"fs\":[");
+    i = 1;
+    while (i <= 17) {
+        if (i > 1) { str_builder_add_cstr(sb, ","); }
+        str_builder_add_int(sb, i);
+        str_builder_add_cstr(sb, ".5");
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "],\"ps\":[");
+    i = 1;
+    while (i <= 17) {
+        if (i > 1) { str_builder_add_cstr(sb, ","); }
+        str_builder_add_cstr(sb, "{\"x\":");
+        str_builder_add_int(sb, i);
+        str_builder_add_cstr(sb, ",\"y\":2}");
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "]}");
+    return str_data(str_builder_build(sb));
+}
+var wv_doc = wv_build();
 var wv_pd = bayan_json_parse(str_from(wv_doc));
 fn wv_one(w): i64 {
     if (w == 0) { return Wv_from_json_str(wv_doc); }
     return Wv_from_json(wv_pd);
 }
-# 1 when `q` holds the whole document: 17 integers (the 17th grew the vec), 2 f64s, 2 elements.
+# 1 when Vec field `v` holds all 17 elements.
+fn wv_full(v): i64 {
+    if (v == 0) { return 0; }
+    if (vec_len(v) != 17) { return 0; }
+    return 1;
+}
+# 1 when Vec field `v` is a vec holding all 17 elements or none (its key decoded as absent: a refused key
+# allocation, item 2 of the 2026-11-07 refused-allocation issue) — never a 0 handle, never a vec cut short.
+fn wv_field_ok(v): i64 {
+    if (v == 0) { return 0; }
+    if (vec_len(v) == 0) { return 1; }
+    return wv_full(v);
+}
+# 1 when `q` holds the whole document: 17 integers, 17 f64s and 17 elements (the 17th grew each vec).
 fn wv_whole(q): i64 {
     if (q == 0) { return 0; }
-    if (Wv_xs(q) == 0 || Wv_fs(q) == 0 || Wv_ps(q) == 0) { return 0; }
-    if (vec_len(Wv_xs(q)) != 17 || vec_get(Wv_xs(q), 16) != 17) { return 0; }
-    if (vec_len(Wv_fs(q)) != 2 || vec_len(Wv_ps(q)) != 2) { return 0; }
+    if (wv_full(Wv_xs(q)) != 1 || wv_full(Wv_fs(q)) != 1 || wv_full(Wv_ps(q)) != 1) { return 0; }
+    if (vec_get(Wv_xs(q), 16) != 17) { return 0; }
+    if (load64(vec_get(Wv_ps(q), 16)) != 17) { return 0; }
     return 1;
 }
 fn wv_count(w): i64 {
@@ -722,8 +769,8 @@ fn once_allocator(k): i64 {
 }
 # The k-th request alone refused (k = 1 .. n): the number of decodes that returned neither 0 nor a struct whose
 # every Vec field is a vec (`whole` 1: the scanner, which allocates no key, gives 0 or the whole document; the
-# pairs form a vec in every field — a refused KEY allocation still decodes its field as absent, item 2 of the
-# 2026-11-07 refused-allocation issue).
+# pairs form, in every field, a vec holding its whole array or none — a refused KEY allocation still decodes its
+# field as absent, item 2 of the 2026-11-07 refused-allocation issue — never a 0 handle nor a vec cut short).
 fn wv_once(w, n, whole): i64 {
     var bad = 0;
     var k = 1;
@@ -735,7 +782,7 @@ fn wv_once(w, n, whole): i64 {
         if (q != 0) {
             if (whole == 1) {
                 if (wv_whole(q) != 1) { bad = bad + 1; }
-            } elif (Wv_xs(q) == 0 || Wv_fs(q) == 0 || Wv_ps(q) == 0) {
+            } elif (wv_field_ok(Wv_xs(q)) != 1 || wv_field_ok(Wv_fs(q)) != 1 || wv_field_ok(Wv_ps(q)) != 1) {
                 bad = bad + 1;
             }
         }
@@ -751,6 +798,7 @@ assert_eq(wv_from(0, wv_n0), 0,
 assert_eq(wv_from(1, wv_n1), 0,
   "refused vec: pairs, refusing from each allocation on returns 0 (6.7.18: 139 / exit 1)");
 assert_eq(wv_once(0, wv_n0, 1), 0, "refused vec: scanner, one refused allocation returns 0 (6.7.18: 139 / exit 1)");
-assert_eq(wv_once(1, wv_n1, 0), 0, "refused vec: pairs, one refused allocation never leaves a 0 Vec field");
+assert_eq(wv_once(1, wv_n1, 0), 0,
+  "refused vec: pairs, one refused allocation never leaves a 0 Vec field nor a vec cut short");
 
 var r = assert_summary();
