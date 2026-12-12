@@ -185,6 +185,15 @@ fn test_freelist_pop_is_indivisible() {
     test_group("R2/R3 — a block on the free list reaches exactly one caller");
     _flr_mode_note();
     fl_init();
+    # The armed block is a PLAIN one: a class-2 head whose user pointer is pg + 16. Under
+    # CYRIUS_POISON fl_alloc(64) classifies 64 + _FL_POVH into a larger class and arms what it pops,
+    # so it never took the block (256 rounds "never handed"). The splice under test is the same code
+    # in both modes, so there the axis runs with the fl mode off and turns it back on after.
+    # CHANGELOG [6.7.19]
+    #ifdef CYRIUS_POISON
+    println("    NOTE: CYRIUS_POISON — this axis runs with the fl poison mode off (its armed block is plain)");
+    fl_poison_disable();
+    #endif
     var handed_twice = 0;
     var never_handed = 0;
     var r = 0;
@@ -202,6 +211,9 @@ fn test_freelist_pop_is_indivisible() {
         _flr_armed = _flr_armed + 1;
         r = r + 1;
     }
+    #ifdef CYRIUS_POISON
+    fl_poison_enable();
+    #endif
     assert_eq(_flr_armed, _FLR_ROUNDS, "every pinned round ran (anti-vacuous)");
     assert_eq(never_handed, 0, "the queued block was always issued (the arm is real, not a no-op)");
     assert_eq(handed_twice, 0, "no round handed the same free-list block to two threads");
