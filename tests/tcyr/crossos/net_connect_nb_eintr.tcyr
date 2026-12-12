@@ -283,5 +283,10 @@ var cw_r = net_connect_nb(cw_c, INADDR_LOOPBACK(), cw_port, 4294967396);
 sock_close(cw_c);
 assert_eq(cw_r, _NET_CONN_NB_ERR, "net_connect_nb(2^32 + 100 ms) to a closed loopback port: ERR (-1, refused), not TIMEOUT at 100 ms");
 #endif
+# agnos: no row above runs, so one asserts why (a file with no assertion reads as a test that did
+# not run). CHANGELOG [6.7.19]
+#ifdef CYRIUS_TARGET_AGNOS
+assert_eq(_si_catch(14), 0 - 38, "premise: agnos raises no signals (_si_catch: -38), so nothing interrupts a wait");
+#endif
 
 var r = assert_summary();

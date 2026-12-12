@@ -103,8 +103,14 @@ fn _si_nap(ms): i64 {
 }
 
 # Fork a child that sends `sig` to this process after `ms` milliseconds and exits 0. Its pid, or
-# a negative error (no fork).
+# a negative error (no fork). agnos raises no signals and has no getppid: -38, nothing forked
+# (its rows are compiled out; this keeps the file compiling there — the corpus cross-compile
+# gate, CHANGELOG [6.7.19]).
 fn _si_send_after(sig, ms): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0 - 38;
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
     var pid = sys_fork();
     if (pid == 0) {
         _si_nap(ms);
@@ -112,11 +118,17 @@ fn _si_send_after(sig, ms): i64 {
         sys_exit(0);
     }
     return pid;
+    #endif
 }
 
 # Reap child `pid`; its exit code, or 1000 + the signal that ended it, or -1. A wait the caught
-# signal interrupts (-EINTR) waits again.
+# signal interrupts (-EINTR) waits again. agnos: -1 (its sys_waitpid is a one-argument poll with
+# its own status word, and this fixture forks nothing there).
 fn _si_reap(pid): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0 - 1;
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
     var st[8];
     store64(&st, 0);
     var w = sys_waitpid(pid, &st, 0);
@@ -125,4 +137,5 @@ fn _si_reap(pid): i64 {
     var s = load64(&st) & 0xFFFF;
     if ((s & 0x7F) != 0) { return 1000 + (s & 0x7F); }
     return (s >> 8) & 0xFF;
+    #endif
 }
