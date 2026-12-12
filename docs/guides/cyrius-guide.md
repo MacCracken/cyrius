@@ -10070,7 +10070,9 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   whatever its length (6.7.19: on Windows the empty value answered 0, as an unset name does, and
   a value of 4,096 bytes or more was refused as unset). The environment is read once and
   kept for the life of the process, off the heap: `alloc_reset()` does not disturb it (6.7.19;
-  cx, which has no mapping, keeps it on its heap and reads it again after a reset).
+  cx, which has no mapping, keeps it on its heap and reads it again after a reset). Windows
+  keeps no copy: each call asks the system for the one name, so a variable the process set
+  since (`SetEnvironmentVariableW`) is seen.
 - `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
   the stdlib, since `getenv` asks per name. On Linux and macOS it answers the whole environment
   `getenv` reads, NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a

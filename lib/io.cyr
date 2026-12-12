@@ -1985,7 +1985,9 @@ fn _getenv_win(name): i64 {
 # answers "" (a pointer to a NUL), on Windows too since 6.7.19 (`_getenv_win`; it answered 0).
 # Reads from /proc/self/environ (null-separated KEY=VALUE pairs), once: the block `env_block`
 # answers. alloc_reset() does not disturb it, so a call after a reset answers what a call before
-# it did (only the copies already handed out are the reset's). CHANGELOG [6.7.19]
+# it did (only the copies already handed out are the reset's). Windows has no such block: each call
+# asks the system for the one name (`_getenv_win`), so a variable this process set since is seen.
+# CHANGELOG [6.7.19]
 fn getenv(name): i64 {
     # agnos has no /proc/self/environ; the kernel stages envp on the exec init
     # stack (agnos 1.43.2). Delegate to args_agnos.cyr's _agnos_getenv, which
