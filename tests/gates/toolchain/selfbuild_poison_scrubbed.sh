@@ -28,7 +28,14 @@
 #       (b) `_chk_selfbuild`, run out of check.sh itself, hands its command an environment with
 #       CYRIUS_POISON unset (from =1 and from an empty value) and leaves the caller's in place;
 #       (c) derived: every line of check.sh that runs the compiler ("$CC") or scripts/install.sh
-#       goes through `_chk_selfbuild` (floor 2: the staging refresh and the driver build).
+#       goes through `_chk_selfbuild` (floor 2: the staging refresh and the driver build);
+#       (d) the check driver's .tcyr phase hands the compiler the caller's CYRIUS_POISON: a driver
+#       built from this tree runs a staged root holding ONE probe that asserts `#ifdef
+#       CYRIUS_POISON` — PASS under CYRIUS_POISON=1, `FAIL (1 failed)` unset and under =0 (it
+#       discriminates, and the value goes as set), `FAIL (compile)` under =no (the compiler's
+#       refusal reaches it). Until 6.7.19 the phase compiled through `_self_host_pipe`, whose
+#       compiler gets an EMPTY environment, so (a)-(c) were green while a poison run of the suite
+#       compiled every .tcyr in the default mode. CHANGELOG [6.7.19]
 #
 # MUTATION LEDGER (each measured RED in a scratch copy of the tree):
 #   MP1 seed-derive-cycc.sh's `unset CYRIUS_POISON` removed            -> RED P1, P2
@@ -41,6 +48,7 @@
 #   MP7 `_chk_selfbuild` blanks the variable instead of unsetting it   -> RED P3b
 #   MP8 check.sh's staging refresh not routed through _chk_selfbuild   -> RED P3c
 #   MP9 check.sh's driver build not routed through _chk_selfbuild      -> RED P3c
+#   MP10 _tcyr_compile_and_run back on `_self_host_pipe` (empty env)   -> RED P3d (6.7.19)
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -118,6 +126,47 @@ else
     done < "$T/sites"
 fi
 [ "$FAIL" = "$x" ] && echo "  ok P3: check.sh keeps CYRIUS_POISON for its suite; _chk_selfbuild unsets it for the child (from =1 and from empty) and not for the caller; its $n self-build lines run through it"
+# (d) the driver's .tcyr phase: a staged root, ONE probe, a driver built from this tree.
+x=$FAIL
+R="$T/root"
+mkdir -p "$R/build" "$R/tests/tcyr/zz" "$T/tmp" "$T/home"
+ln -s "$CC" "$R/build/cycc"
+ln -s "$ROOT/lib" "$R/lib"
+echo 1 > "$R/tests/tcyr/CORPUS_FLOOR"
+cat > "$R/tests/tcyr/zz/poison_probe.tcyr" <<'EOF_PROBE'
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+alloc_init();
+var on = 0;
+#ifdef CYRIUS_POISON
+on = 1;
+#endif
+assert_eq(on, 1, "the .tcyr was compiled in the poison mode");
+var r = assert_summary();
+syscall(60, r);
+EOF_PROBE
+if ! ( unset CYRIUS_POISON; "$CC" < programs/checks/main.cyr > "$T/drv" 2> "$T/drv.err" ); then
+    fail "P3d: the check driver does not compile: $(grep -v '^note:' "$T/drv.err" | head -1)"
+else
+    chmod +x "$T/drv"
+    # drv_row <CYRIUS_POISON value, or - for unset> -> the probe's row, ANSI stripped
+    drv_row() {
+        if [ "$1" = - ]; then
+            ( cd "$R" && env -i PATH="$PATH" TMPDIR="$T/tmp" HOME="$T/home" \
+                CYRIUS_CHECK_TIMEOUT=120 timeout 300 "$T/drv" tcyr ) > "$T/drv.out" 2>&1
+        else
+            ( cd "$R" && env -i PATH="$PATH" TMPDIR="$T/tmp" HOME="$T/home" CYRIUS_POISON="$1" \
+                CYRIUS_CHECK_TIMEOUT=120 timeout 300 "$T/drv" tcyr ) > "$T/drv.out" 2>&1
+        fi
+        sed 's/\x1b\[[0-9;]*m//g' "$T/drv.out" | grep -E '^  zz/poison_probe ' | sed -E 's/^  zz\/poison_probe +//'
+    }
+    for c in "1|PASS" "-|FAIL (1 failed)" "0|FAIL (1 failed)" "no|FAIL (compile)"; do
+        v=${c%%|*}; want=${c#*|}
+        got=$(drv_row "$v")
+        [ "$got" = "$want" ] || fail "P3d: the .tcyr phase under CYRIUS_POISON=$v: want '$want', got '${got:-no probe row}'"
+    done
+fi
+[ "$FAIL" = "$x" ] && echo "  ok P3d: the driver's .tcyr phase compiles under the caller's CYRIUS_POISON (=1 PASS; unset and =0 FAIL; =no refused)"
 
 [ "$FAIL" = 0 ] || { echo "FAIL: selfbuild_poison_scrubbed ($FAIL)"; exit 1; }
 echo "PASS: selfbuild_poison_scrubbed (an inherited CYRIUS_POISON reaches no self-build; check.sh's suite keeps it)"

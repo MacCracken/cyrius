@@ -39,7 +39,7 @@ fn _tcyr_relay_gate(gate_name, inner_label, tcyr_basename): i64 {
     }
 
     var bin_path = _tmp_path("audit_relay_");
-    var rc1 = _self_host_pipe(tcyr_path, CC_PATH, bin_path);
+    var rc1 = _self_host_pipe_envp(tcyr_path, CC_PATH, bin_path, _tcyr_cc_envp());
     if (rc1 != 0) {
         _p("  ");
         _p(ANSI_RED);
@@ -445,7 +445,14 @@ fn _idpool_gate(): i64 {
 # the killed child's raw status, so a compile cut at the deadline read as an ordinary
 # failure (and the .tcyr row said `FAIL (compile)`). `_compile_capture_stderr` is the same.
 # CHANGELOG [6.6.8]
+# The compiler runs with an EMPTY environment, so no mode switch the caller exported reaches a
+# self-host row; `_self_host_pipe_envp` hands it `envp` instead (the .tcyr phase's).
 fn _self_host_pipe(src_path, compiler_path, out_path): i64 {
+    return _self_host_pipe_envp(src_path, compiler_path, out_path, 0);
+}
+
+# `_self_host_pipe` with the compiler's environment given: `envp`, or an empty one when it is 0.
+fn _self_host_pipe_envp(src_path, compiler_path, out_path, envp_in): i64 {
     var src_cap = 2000000;
     var src_buf = alloc(src_cap);
     var src_n = file_read_all(src_path, src_buf, src_cap);
@@ -488,7 +495,9 @@ fn _self_host_pipe(src_path, compiler_path, out_path): i64 {
         store64(&argv + 8, 0);
         var envp[16];
         store64(&envp, 0);
-        sys_execve(compiler_path, &argv, &envp);
+        var ep = &envp;
+        if (envp_in != 0) { ep = envp_in; }
+        sys_execve(compiler_path, &argv, ep);
         sys_exit(127);
     }
     sys_close(read_fd);
@@ -1126,9 +1135,29 @@ fn _tcyr_envp(): i64 {
     return envp;
 }
 
+# The compiler's environment for a .tcyr: empty, plus the caller's CYRIUS_POISON when it set one.
+# check.sh keeps an inherited CYRIUS_POISON for its suite (`CYRIUS_POISON=1 sh scripts/check.sh` is
+# the poison run of the corpus), but the .tcyr phase compiled through `_self_host_pipe`, whose
+# compiler gets an EMPTY environment (right for the self-host rows), so every test was compiled in
+# the default mode and the poison run tested nothing in the poison mode. The value goes as set: the
+# compiler itself refuses one that is not 0 / 1 / empty, by name. Returns 0 (an empty environment)
+# when the vector cannot be allocated. Gate: tests/gates/toolchain/selfbuild_poison_scrubbed.sh P3d.
+# CHANGELOG [6.7.19]
+fn _tcyr_cc_envp(): i64 {
+    if (_TCYR_CC_ENVP != 0) { return _TCYR_CC_ENVP; }
+    var envp = alloc(16);
+    if (envp == 0) { return 0; }
+    store64(envp, 0);
+    store64(envp + 8, 0);
+    var v = getenv("CYRIUS_POISON");
+    if (v != 0) { store64(envp, _cat2("CYRIUS_POISON=", v)); }
+    _TCYR_CC_ENVP = envp;
+    return envp;
+}
+
 fn _tcyr_compile_and_run(src_path): i64 {
     var bin_path = _tmp_path("audit_t_");
-    var rc1 = _self_host_pipe(src_path, CC_PATH, bin_path);
+    var rc1 = _self_host_pipe_envp(src_path, CC_PATH, bin_path, _tcyr_cc_envp());
     if (rc1 != 0) {
         sys_unlink(bin_path);
         if (rc1 == 0 - 2) { return 0 - 2; }   # 6.6.8: the compile hit the deadline

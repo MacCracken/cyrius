@@ -103,6 +103,9 @@ var EMPTY_ENVP = 0;
 # (`_tcyr_envp`, selfhost.cyr); _TCYR_HELPER is the helper it copied, 0 when there was none.
 var _TCYR_ENVP = 0;
 var _TCYR_HELPER = 0;
+# The compiler's environment for a .tcyr (`_tcyr_cc_envp`, selfhost.cyr): the caller's CYRIUS_POISON
+# and nothing else. CHANGELOG [6.7.19]
+var _TCYR_CC_ENVP = 0;
 
 # CO-02 (v6.1.35): the exit code of the most recent `_exec_capture_clean`,
 # captured via regression_exec_capture_status. Gates read this so a tcyr that
