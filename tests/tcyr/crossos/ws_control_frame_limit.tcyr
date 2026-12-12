@@ -16,6 +16,8 @@
 # check removed from _ws_send_frame fails the client's, and _ws_control_too_long reading only
 # CLOSE fails the ping / pong rows, reading 125 as over the limit fails the 125-byte rows, missing
 # the reserved 0xB-0xF fails theirs, and reading the opcode as passed (not `& 0x0F`) fails 0x12's.
+# The negative-length rows (met beside a7) go RED with _wss_send_frame2's `l1 < 0 || l2 < 0`
+# removed, or either half of it.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -197,6 +199,18 @@ fn _cf_group(): i64 {
     assert_eq(((load8(&db + 2) & 0xFF) << 8) | (load8(&db + 3) & 0xFF), 126, "... of 126");
     assert_eq(memeq(&db + 4, p126, 126), 1, "... and the payload");
     assert_eq(ws_server_state(sws), WS_OPEN, "the refusals left the connection OPEN");
+
+    # A negative length (6.7.19, met beside a7): the server writer stored its low byte as the
+    # length — ws_server_send_frame(ws, WS_OP_TEXT, "x", -1) wrote 81 FF and returned 0.
+    test_group("server: a negative length is refused (nothing written)");
+    assert_eq(ws_server_send_frame(sws, WS_OP_TEXT, "x", 0 - 1), 0 - 22, "send_frame(TEXT, -1) is -EINVAL (it was 0)");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... and wrote nothing (81 FF before)");
+    assert_eq(ws_server_send_binary(sws, p126, 0 - 300), 0 - 22, "send_binary(-300) is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+    assert_eq(ws_server_send_pong(sws, p125, 0 - 1), 0 - 22, "send_pong(-1) is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written");
+    assert_eq(_wss_send_frame2(sws, WS_OP_BINARY, "ab", 2, "cd", 0 - 1), 0 - 22, "a negative second part is -EINVAL");
+    assert_eq(_cf_srv_marker(sws, cfd), 1, "... nothing written (82 01 'ab' before)");
 
     test_group("client: a 125-byte ping gets its pong, a 126-byte one gets none (nothing written)");
     var op[8];
