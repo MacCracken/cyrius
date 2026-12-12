@@ -47,7 +47,7 @@
 # _mem_fwd_mis's merge loading load64(src + i), or its head taking 2- / 4-byte steps -> P"M";
 # _mem_bwd_mis's merge loading load64(src + i), or its head stopping 4-aligned -> P"M1234567L1234567R";
 # memset's 1-byte step storing 16 bits -> "S". memset has no source: every store is aligned to its
-# width, so the s row is green on 5732d8515 too (it pins that, at offset 0 and every n 0-64).
+# width, so the s row is green on 5732d8515 too (it pins that, at dst offsets 0-7, every n 0-64).
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: mem_chunks_bare_metal_aarch64: cannot cd to $R"; exit 1; }
