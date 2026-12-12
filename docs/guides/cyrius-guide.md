@@ -9431,9 +9431,12 @@ bytes, and the old block stays until `alloc_reset()` (the bump heap cannot free)
 not the top, a shrink or same-size call, a growth past the chunk's end, and any call inside an
 `alloc_push` scope (the block moves into the scope, as before). So a buffer that doubles with
 nothing allocated in between costs its final size, not every size it passed through —
-`file_read_whole*` grows a pipe's buffer this way. `alloc_used()` counts only the growth. Under
-`CYRIUS_POISON` the grown block's trailing redzone moves to its new end; a block whose redzone was
-already written is copied instead, so the report keeps its evidence.
+`file_read_whole*` grows a pipe's buffer this way on the bump heap (through any other Allocator,
+`file_read_whole_a` allocates the larger buffer, copies, and hands the old one to `free_via`, so
+a stub realloc is never called and a poison allocator quarantines what it outgrew). `alloc_used()`
+counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone moves to its new
+end; a block whose redzone was already written is copied instead, so the report keeps its
+evidence.
 
 ### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
 

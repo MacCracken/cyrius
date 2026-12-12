@@ -9,8 +9,9 @@
 # capacity: 67,104,880 bytes of heap for a 2^24-byte file (4.0x), and 536,866,952 for 2^28 (the
 # repro's max). kii's 255 MB inputs cost 517 MB of RSS.
 # THE FIX: the first buffer is the size the open fd reports (lseek) plus one slack byte; a full
-# buffer reads one byte into a local before it grows; a buffer the call outgrew goes back
-# through free_via.
+# buffer reads one byte into a local before it grows; a buffer the call allocated grows in place
+# on the bump heap (realloc_via: _bump_realloc extends the top block), and on every other
+# Allocator the buffer it outgrew goes back through free_via.
 #
 # ROWS (x86_64 Linux; the filed repro, verbatim, built with the stdlib its manifest names)
 #   1. regular files of 4096, 2^24, 2^24 + 1 and 2^28 (= the repro's max; sparse, so no disk):
