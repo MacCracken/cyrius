@@ -128,5 +128,25 @@ _rf5=$(grep '^warning' "$D/rf5.err" | sed 's/: syscall(<non-literal number>, ...
 [ "$_rf5" = "warning:<source>:1:23 warning:<source>:3:12 warning:<source>:5:30 " ] \
     || { bad "RF5: want one sited warning per non-literal call (1:23 3:12 5:30), got: $_rf5"; }
 
+# 6.7.20: a PE build of lib/regression.cyr warns at nothing. Its pipe pumps waited in poll(2) and
+# its deadline loops slept in a raw `syscall(7, 0, 0, ms)` — syscall 7, which no PE route takes —
+# and regression_network_probe opened its socket with a raw socket() (syscall 41, unrouted too),
+# so every PE build that included the module warned four times, and on Windows each call answered
+# -38: a timed pipe read returned 0 with bytes waiting, the probe 0 for every port
+# (issues/2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md). The build is the
+# file the issue names, tests/tcyr/crossos/regression_capture_exclusive.tcyr; the sub.cyr rows
+# above are its anti-vacuous half. tests/tcyr/crossos/regression_pipe_timeout_drain.tcyr runs the
+# Windows behaviour (wine, cass).
+# Mutants (6.7.20): _regression_poll_fd's raw poll no longer under `#ifndef CYRIUS_TARGET_WIN`;
+# _regression_kill_tree's sleep back to `syscall(7, 0, 0, 10)`; the probe's socket back to
+# `syscall(41, 2, 1, 0)` — each turns this row red at its line.
+( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < tests/tcyr/crossos/regression_capture_exclusive.tcyr > "$D/rg.exe" 2> "$D/rg.err" ) \
+    || { bad "PE compile of tests/tcyr/crossos/regression_capture_exclusive.tcyr failed:"; head -c 400 "$D/rg.err"; echo; }
+[ -s "$D/rg.exe" ] || bad "PE compile of regression_capture_exclusive.tcyr produced no binary"
+if grep -q 'is not routed' "$D/rg.err"; then
+    bad "a PE build of lib/regression.cyr (regression_capture_exclusive.tcyr) warns an unrouted syscall:"
+    grep 'is not routed' "$D/rg.err" | cut -c1-160
+fi
+
 [ "$fail" = 0 ] || exit 1
-echo "PASS: PE unrouted-syscall warning names n, its arity and <file>:<line>:<col>; the routed list is one note (6.6.10); a literal munmap is routed, unwarned, and the PE compiler build warns at neither runtime.cyr nor lex/pp/pass.cyr (6.6.20); the stdlib's sys_brk / cyr_mprotect stubs warn at nothing (6.7.9); a refused call warns at nothing (6.7.16)"
+echo "PASS: PE unrouted-syscall warning names n, its arity and <file>:<line>:<col>; the routed list is one note (6.6.10); a literal munmap is routed, unwarned, and the PE compiler build warns at neither runtime.cyr nor lex/pp/pass.cyr (6.6.20); the stdlib's sys_brk / cyr_mprotect stubs warn at nothing (6.7.9); a refused call warns at nothing (6.7.16); a PE build of lib/regression.cyr warns at nothing (6.7.20)"

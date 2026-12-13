@@ -1,0 +1,261 @@
+# regression_pipe_timeout_drain.tcyr — CROSS-HOST: lib/regression.cyr's pipe pumps honour a
+# timeout on EVERY target, Windows included, and regression_network_probe reaches a live port.
+# Runs on ecb (macOS arm64), ach (Intel Mac), cass (Windows) and pi (aarch64) through the release
+# gate's cross-OS leg, and under wine. agnos has its own regression peer (no pipes here): the body
+# is compiled out there.
+#
+# ⛔ WHY (6.7.20, issues/2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md). The pumps
+# waited through poll(2) (syscall 7), which no PE route takes: on Windows it answered -38 and both
+# pumps read that as "no progress" — `regression_pipe_read_all(rd, buf, 5, 1000)` returned 0 with
+# 5 bytes in the pipe, and `regression_pipe_write_all(wr, "WORLD", 5, 1000)` returned 0 without
+# writing, silently (measured on wine 11.23 and on cass). regression_network_probe's raw
+# socket() (syscall 41) was -38 there too, so the probe answered 0 for every port. Every PE build
+# of the module printed four unrouted-syscall warnings.
+#
+# THE FIX. Windows reads wait in PeekNamedPipe (kernel32, through GetModuleHandleA /
+# GetProcAddress) plus Sleep, bounded by the monotonic clock; a timed WRITE is refused by name
+# (the user's D8, 6.7.20: no Windows primitive answers "room in an anonymous pipe" — a
+# PIPE_NOWAIT write handle is refused on real Windows): it writes nothing, returns 0 and prints
+# one stderr line; timeout_ms = 0 writes everything, as on every target. The probe opens its
+# socket with tcp_socket() and closes it with sock_close(). CHANGELOG [6.7.20]
+#
+# THE GROUPS
+#   A. the filed repro: 5 bytes in a pipe, read_all(rd, buf, 5, 1000) is 5 — the bytes.
+#   B. a drain past the waiting bytes gives them and then stops after the idle timeout.
+#   C. an empty pipe whose writer is open answers 0 AFTER the timeout, not at once.
+#   D. a pipe whose writer closed drains to its end without waiting out the timeout.
+#   E. the write side: timeout_ms = 0 writes everything (every target); timeout_ms > 0 writes
+#      everything on POSIX, and on Windows writes nothing, returns 0 and prints its one stderr
+#      line (captured through SetStdHandle into a pipe and read back).
+#   F. regression_network_probe answers 1 for a listening loopback port.
+#   G. (Windows) fd 0 pointed at a pipe (SetStdHandle) drains with a timeout through its std
+#      handle, and an fd with a low bit set is refused at once (6.7.16's `_win_fd_aliases`).
+# No row races the host's speed: an elapsed time is bounded BELOW by the timeout a row asked
+# for, and "not waited out" is < 5 s against a 20 s timeout.
+# MUTATIONS (6.7.20, wine): the PE arm of _regression_poll_fd dropped (the raw poll back) -> A, B,
+# C, D and E's read-backs red (16 rows); regression_pipe_write_all's refusal dropped -> E's six
+# stderr rows red (the write still lands nothing: POLLOUT has no Windows wait); the probe's socket
+# back on syscall(41) -> F red; `_regression_peek_avail` without its std-handle lookup -> G HANGS
+# (fd 0's empty read blocks in ReadFile; the harness's deadline kills it); `_regression_peek_wait`
+# without its `_win_fd_aliases` refusal -> G's "at once" row red.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/tagged.cyr"
+include "lib/result.cyr"
+include "lib/chrono.cyr"
+include "lib/net.cyr"
+include "lib/regression.cyr"
+
+alloc_init();
+
+#ifndef CYRIUS_TARGET_AGNOS
+# A pipe: out[0] the read end, out[8] the write end. 0 or -1.
+fn _rpt_pipe(out): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var ph[16];
+    store64(&ph, 0);
+    store64(&ph + 8, 0);
+    if ((syscall(0xF004, &ph, &ph + 8, 0, 0) & 0xFFFFFFFF) == 0) { return 0 - 1; }   # CreatePipe
+    store64(out, load64(&ph));
+    store64(out + 8, load64(&ph + 8));
+    return 0;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var fds[16];
+    if (sys_pipe(&fds) != 0) { return 0 - 1; }
+    store64(out, load32(&fds));
+    store64(out + 8, load32(&fds + 4));
+    return 0;
+    #endif
+}
+
+# 1 when the n bytes at a equal the n at b.
+fn _rpt_eq(a, b, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load8(a + i) != load8(b + i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn _rpt_read_groups(): i64 {
+    var p = alloc(16);
+    var buf = alloc(64);
+    test_group("A. the filed repro: a pipe holding 5 bytes drains with timeout_ms = 1000");
+    assert_eq(_rpt_pipe(p), 0, "a pipe");
+    var rd = load64(p);
+    var wr = load64(p + 8);
+    assert_eq(sys_write(wr, "HELLO", 5), 5, "5 bytes written into it");
+    assert_eq(regression_pipe_read_all(rd, buf, 5, 1000), 5, "read_all(rd, buf, 5, 1000) is 5 (Windows answered 0)");
+    assert_eq(_rpt_eq(buf, "HELLO", 5), 1, "...and they are the bytes written");
+
+    test_group("B. a drain past the waiting bytes gives them, then stops after the idle timeout");
+    assert_eq(sys_write(wr, "abc", 3), 3, "3 bytes written, the writer left open");
+    var t0 = clock_now_ms();
+    assert_eq(regression_pipe_read_all(rd, buf, 64, 300), 3, "read_all(rd, buf, 64, 300) is 3");
+    var dt = clock_now_ms() - t0;
+    assert(dt >= 250, "...after waiting out the 300 ms idle timeout for more");
+    assert(dt < 5000, "...and not much longer (< 5 s)");
+    assert_eq(_rpt_eq(buf, "abc", 3), 1, "...the 3 bytes");
+
+    test_group("C. an empty pipe answers 0 after the timeout, not at once");
+    t0 = clock_now_ms();
+    assert_eq(regression_pipe_read_all(rd, buf, 64, 300), 0, "read_all on the empty pipe is 0");
+    dt = clock_now_ms() - t0;
+    assert(dt >= 250, "...after the 300 ms timeout (Windows returned at once)");
+    assert(dt < 5000, "...and not much longer (< 5 s)");
+
+    test_group("D. a pipe whose writer closed drains to its end without waiting out the timeout");
+    assert_eq(sys_write(wr, "xyz", 3), 3, "3 more bytes written");
+    sys_close(wr);
+    t0 = clock_now_ms();
+    assert_eq(regression_pipe_read_all(rd, buf, 64, 20000), 3, "read_all(rd, buf, 64, 20000) is 3");
+    dt = clock_now_ms() - t0;
+    assert(dt < 5000, "...and ends at the end, not after the 20 s timeout");
+    assert_eq(_rpt_eq(buf, "xyz", 3), 1, "...the 3 bytes");
+    sys_close(rd);
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_WIN
+# kernel32!<name>, or 0.
+fn _rpt_k32(name): i64 {
+    var k = syscall(0xF013, "kernel32.dll");             # GetModuleHandleA
+    if (k == 0) { return 0; }
+    return syscall(0xF014, k, name);                     # GetProcAddress
+}
+
+# The refused timed write with this process's stderr pointed at a pipe: the bytes the refusal
+# wrote to stderr land in cap (at most 255), their count at cap_n[0]. Returns the write's result.
+fn _rpt_refused_write(wr, cap, cap_n): i64 {
+    var gsh = _rpt_k32("GetStdHandle");
+    var ssh = _rpt_k32("SetStdHandle");
+    assert(gsh != 0 && ssh != 0, "GetStdHandle / SetStdHandle resolve");
+    var c = alloc(16);
+    assert_eq(_rpt_pipe(c), 0, "a pipe to capture stderr");
+    var err0 = callptr(gsh, 0 - 12);                     # STD_ERROR_HANDLE
+    assert_eq(callptr(ssh, 0 - 12, load64(c + 8)) & 0xFFFFFFFF, 1, "stderr redirected to the capture pipe");
+    var w = regression_pipe_write_all(wr, "WORLD", 5, 1000);
+    callptr(ssh, 0 - 12, err0);
+    sys_close(load64(c + 8));
+    store64(cap_n, regression_pipe_read_all(load64(c), cap, 255, 1000));
+    sys_close(load64(c));
+    return w;
+}
+
+# fd 0 names the std input handle on Windows (the read reroute asks GetStdHandle), so the wait
+# must peek THAT handle: pointed at a pipe, fd 0 drains with a timeout like the pipe itself, and
+# an empty one answers 0 after the timeout instead of blocking in ReadFile. An fd with a low bit
+# set is no descriptor (6.7.16's `_win_fd_aliases`: `h + 1` IS `h` to the NT kernel) and is
+# refused at once, not waited on.
+fn _rpt_std_group(): i64 {
+    test_group("G. (Windows) fd 0 pointed at a pipe drains with a timeout; an aliased fd is refused at once");
+    var gsh = _rpt_k32("GetStdHandle");
+    var ssh = _rpt_k32("SetStdHandle");
+    assert(gsh != 0 && ssh != 0, "GetStdHandle / SetStdHandle resolve");
+    var p = alloc(16);
+    var buf = alloc(64);
+    assert_eq(_rpt_pipe(p), 0, "a pipe");
+    var rd = load64(p);
+    var wr = load64(p + 8);
+    var in0 = callptr(gsh, 0 - 10);                      # STD_INPUT_HANDLE
+    assert_eq(callptr(ssh, 0 - 10, rd) & 0xFFFFFFFF, 1, "stdin pointed at the pipe");
+    assert_eq(sys_write(wr, "STDIN", 5), 5, "5 bytes written into it");
+    var got = regression_pipe_read_all(0, buf, 64, 300);
+    var t0 = clock_now_ms();
+    var empty = regression_pipe_read_all(0, buf + 32, 16, 300);
+    var dt = clock_now_ms() - t0;
+    callptr(ssh, 0 - 10, in0);
+    assert_eq(got, 5, "read_all(0, buf, 64, 300) is 5");
+    assert_eq(_rpt_eq(buf, "STDIN", 5), 1, "...the bytes written");
+    assert_eq(empty, 0, "read_all(0, ...) on the drained pipe is 0");
+    assert(dt >= 250, "...after the 300 ms timeout");
+    t0 = clock_now_ms();
+    assert_eq(regression_pipe_read_all(rd + 1, buf, 16, 20000), 0, "read_all(rd + 1, ...) is 0");
+    dt = clock_now_ms() - t0;
+    assert(dt < 5000, "...at once, not after the 20 s timeout");
+    sys_close(wr);
+    sys_close(rd);
+    return 0;
+}
+#endif
+
+fn _rpt_write_group(): i64 {
+    var p = alloc(16);
+    var buf = alloc(64);
+    test_group("E. the write side: timeout_ms = 0 writes everything; a timed write as decided (D8)");
+    assert_eq(_rpt_pipe(p), 0, "a pipe");
+    var rd = load64(p);
+    var wr = load64(p + 8);
+    assert_eq(regression_pipe_write_all(wr, "WORLD", 5, 0), 5, "write_all(wr, \"WORLD\", 5, 0) is 5");
+    assert_eq(regression_pipe_read_all(rd, buf, 5, 1000), 5, "...and the 5 bytes read back");
+    assert_eq(_rpt_eq(buf, "WORLD", 5), 1, "...as written");
+    #ifdef CYRIUS_TARGET_WIN
+    var cap = alloc(256);
+    var cap_n = alloc(8);
+    assert_eq(_rpt_refused_write(wr, cap, cap_n), 0, "write_all(wr, \"WORLD\", 5, 1000) is REFUSED on Windows: 0");
+    assert_eq(regression_pipe_read_all(rd, buf, 64, 300), 0, "...and nothing reached the pipe");
+    var n = load64(cap_n);
+    assert(n > 40, "...and the refusal printed its stderr line");
+    var nl = 0;
+    var i = 0;
+    while (i < n) {
+        if (load8(cap + i) == 10) { nl = nl + 1; }
+        i = i + 1;
+    }
+    assert_eq(nl, 1, "...ONE line");
+    assert_eq(load8(cap + n - 1), 10, "...ending in its newline");
+    assert_eq(_rpt_eq(cap, "regression: ", 12), 1, "...prefixed `regression: `");
+    store8(cap + n, 0);
+    assert(strstr(cap, "a timed write is not available on a Windows pipe") >= 0, "...naming why");
+    assert(strstr(cap, "timeout_ms = 0") >= 0, "...and what writes");
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    assert_eq(regression_pipe_write_all(wr, "WORLD", 5, 1000), 5, "write_all(wr, \"WORLD\", 5, 1000) is 5 on POSIX");
+    assert_eq(regression_pipe_read_all(rd, buf, 5, 1000), 5, "...and the 5 bytes read back");
+    #endif
+    sys_close(wr);
+    sys_close(rd);
+    return 0;
+}
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _rpt_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+fn _rpt_probe_group(): i64 {
+    test_group("F. regression_network_probe answers 1 for a listening loopback port");
+    var lt, lfd = tcp_socket();
+    assert_eq(is_err_result(lt), 0, "a listener socket");
+    if (is_err_result(lt) == 1) { return 0; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    assert_eq(is_err_result(bt), 0, "bound to 127.0.0.1:0");
+    var port = _rpt_port(lfd);
+    assert(port > 0, "the bound port reads back");
+    var st, sv = sock_listen(lfd, 4);
+    assert_eq(is_err_result(st), 0, "listening");
+    assert_eq(regression_network_probe(INADDR_LOOPBACK(), port, 5000), 1, "the probe reaches it (Windows answered 0)");
+    sock_close(lfd);
+    return 0;
+}
+
+_rpt_read_groups();
+_rpt_write_group();
+_rpt_probe_group();
+#ifdef CYRIUS_TARGET_WIN
+_rpt_std_group();
+#endif
+#endif
+
+var r = assert_summary();
