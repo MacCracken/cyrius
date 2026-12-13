@@ -10,6 +10,59 @@ fn _var_stmt(S): i64 {
     return 0;
 }
 
+# ⛔ v5.5.36 Phase 2b / v5.10.45 — A STRUCT-VALUED CALL INTO A STRUCT LOCAL: `var got: Point = make(args);` (or the
+# inferred `var got = make(args);`) for a struct over 8 bytes that is no Str, PARSE_VAR's lookahead deciding (asv_try:
+# over 16 bytes; asv_pair: 9-16). Cursor on the `=`, `pscale` 0 - the struct's sid, `rfi` the callee the lookahead
+# resolved (6.6.10: a generic's instance; -1 none). The local takes ceil(sz/8) inline slots named last (`_sci_slots`),
+# then `= IDENT [<typeargs>] (args);` is `_struct_call_emit`'s call, which picks the ABI from the callee: the hidden
+# result pointer `&got` (> 16 bytes: int arg 0 on x86 / cx — SysV RDI, Win64 RCX, pushed before the user args so
+# ECALLPOPS reverse-pops it into the first arg register — and X8 on aarch64), or rax:rdx stored into the slots (9-16
+# bytes, the callee's pair-return branch). 6.7.20: one receive — the asv_try and asv_pair blocks were the same code but
+# for asv_try's 8-byte floor, which changes the slot count only of a 0-byte annotation, refused by the struct-id check
+# either way. CHANGELOG [6.7.20]
+fn _var_srcv(S, noff, pscale, rfi): i64 {
+    var sid = 0 - pscale;
+    var sz = STRUCTSZ(S, sid - 1);
+    if (sz < 8) { sz = 8; }
+    var named = _sci_slots(S, noff, pscale, ((sz + 7) & (0 - 8)) / 8);   # 6.6.5: the call writes THROUGH / INTO them
+    STI(S, GTI(S) + 1);                         # consume '='
+    if (PEEKT(S) != 2) {
+        ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
+    }
+    var fnoff = PEEKV(S);
+    STI(S, GTI(S) + 1);                         # consume fn-name IDENT
+    # v6.3.37 (B1 half-B): skip a monomorph `<typeargs>` list between the fn-name
+    # and `(` so `var p: Pair<i64> = mk<i64>(...)` reaches the receive.
+    if (_MONOMORPH_OK == 1) { if (PEEKT(S) == 19) {
+            STI(S, GTI(S) + 1);   # consume `<`
+            _ta_pending_gt = 0;
+            _parse_one_type_arg(S);
+            _ta_rest_n(S, fnoff);   # 6.7.16 (D5)
+            _consume_gt(S);
+        } }
+    if (PEEKT(S) != 10) {
+        ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
+    }
+    var fi = FINDFN(S, fnoff);
+    if (rfi >= 0) { fi = rfi; }   # 6.6.10: the instance the lookahead resolved
+    if (fi < 0) { fi = REGFN(S, fnoff); }
+    _gen_own_call_check(S, fi, fnoff);
+    _callee_site_checks_here(S, fi, fnoff, 0);   # v6.6.4: the receive emits its own call (the inferred `var q = f()` too)
+    var csid = GFRS(S, fi);
+    if (csid == 0) {
+        ERR_MSG(S, "fn does not declare a struct return type", 40);
+    }
+    if (csid != sid) {
+        ERR_MSG(S, "fn return struct-id differs from declared var type", 50);
+    }
+    STI(S, GTI(S) + 1);                         # consume '('
+    # 6.6.6: the whole call is `_struct_call_emit`, shared with every other call site that needs a destination for
+    # a struct result (PARSE_FNCALL's temp, struct-param args, assignment, `return f()`), which had none. CHANGELOG [6.6.6]
+    _struct_call_emit(S, fi, fnoff, named);
+    _expect_step(S, 5);                         # consume ';'
+    return 0;
+}
+
 fn PARSE_VAR(S): i64 {
     STI(S, GTI(S) + 1);  # consume VAR
     # expect IDENT
@@ -308,12 +361,9 @@ fn PARSE_VAR(S): i64 {
     if (_vrcv_decl(S, noff, pscale, ann_ti) == 1) { return 0; }
     # v5.5.36 Phase 2b — struct-valued assignment from a fn call:
     #   `var got: Point = make(args);`
-    # Allocates `got` as a stack-local struct (same slot-trick as the
-    # no-init case above), then calls `make` with &got prepended as
-    # the hidden first arg. The callee's `return p;` copies bytes
-    # straight into &got, so `got` is populated when we fall through.
-    # No post-call rax-to-local store is needed; rax = &got (return
-    # convention) is discarded.
+    # The receive (`_var_srcv`, above) allocates `got` as a stack-local struct (same slot-trick
+    # as the no-init case above), then calls `make` with &got prepended as the hidden first arg
+    # (or, 9-16 bytes, stores the rax:rdx pair into it); this lookahead decides it.
     # Scope the branch strictly: (a) inside a fn, (b) struct type
     # annotation present, (c) next-token `=`, (d) RHS is IDENT `(`,
     # (e) that IDENT resolves to a fn with a declared struct return.
@@ -415,105 +465,7 @@ fn PARSE_VAR(S): i64 {
         }
     }
     if (GINFN(S) == 0) { if (pscale < 0) { if (PEEKT(S) == 4) { _refuse_toplevel_pair_init(S, pscale, GTI(S) + 1); } } }   # 6.6.6
-    if (asv_try == 1) {
-        var asv_sid = 0 - pscale;
-        var asv_sz = STRUCTSZ(S, asv_sid - 1);
-        if (asv_sz < 8) { asv_sz = 8; }
-        var asv_aligned = (asv_sz + 7) & (0 - 8);
-        # ceil(sz/8) inline slots named last (`_sci_slots`, 6.7.20); 6.6.5: the retptr callee writes THROUGH them.
-        var asv_named = _sci_slots(S, noff, pscale, asv_aligned / 8);
-        # Now `got` is allocated. Parse `= IDENT(args);`.
-        STI(S, GTI(S) + 1);                         # consume '='
-        if (PEEKT(S) != 2) {
-            ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
-        }
-        var asv_fnoff = PEEKV(S);
-        STI(S, GTI(S) + 1);                         # consume fn-name IDENT
-        # v6.3.37 (B1 half-B): skip a monomorph `<typeargs>` list between the fn-name
-        # and `(` so `var p: Pair<i64> = mk<i64>(...)` reaches the retptr-receive path.
-        if (_MONOMORPH_OK == 1) { if (PEEKT(S) == 19) {
-                STI(S, GTI(S) + 1);   # consume `<`
-                _ta_pending_gt = 0;
-                _parse_one_type_arg(S);
-                _ta_rest_n(S, asv_fnoff);   # 6.7.16 (D5)
-                _consume_gt(S);
-            } }
-        if (PEEKT(S) != 10) {
-            ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
-        }
-        var asv_fi = FINDFN(S, asv_fnoff);
-        if (_rcv_fi >= 0) { asv_fi = _rcv_fi; }   # 6.6.10: the instance the lookahead resolved
-        if (asv_fi < 0) { asv_fi = REGFN(S, asv_fnoff); }
-        _gen_own_call_check(S, asv_fi, asv_fnoff);
-        _callee_site_checks_here(S, asv_fi, asv_fnoff, 0);   # v6.6.4: retptr struct receive emits its own call
-        var asv_callee_sid = GFRS(S, asv_fi);
-        if (asv_callee_sid == 0) {
-            ERR_MSG(S, "fn does not declare a struct return type", 40);
-        }
-        if (asv_callee_sid != asv_sid) {
-            ERR_MSG(S, "fn return struct-id differs from declared var type", 50);
-        }
-        STI(S, GTI(S) + 1);                         # consume '('
-        # The hidden retptr is int arg 0 on x86/cx (SysV RDI, Win64 RCX — pushed before the user
-        # args so ECALLPOPS reverse-pops it into the first arg register) and X8 on aarch64 (the
-        # AAPCS64 indirect-result register, loaded after the user args are popped into X0..).
-        # 6.6.6: the whole call is `_struct_call_emit`, shared with every other call site that
-        # needs a destination for a struct result (PARSE_FNCALL's temp, struct-param args,
-        # assignment, `return f()`), which had none. CHANGELOG [6.6.6]
-        _struct_call_emit(S, asv_fi, asv_fnoff, asv_named);
-        _expect_step(S, 5);                         # consume ';'
-        return 0;
-    }
-    # v5.10.45 Phase 1 — asv_pair path for 9-16B int-class non-Str
-    # struct returns. Caller-side mirror of parse/fn.cyr's pair-
-    # return branch: allocate multi-slot for the receiver, call the
-    # fn normally (no retptr arg), receive rax+rdx into the slots
-    # via EFLSTORE_STRUCT_INT_PAIR. Same allocation shape as asv_try
-    # (multi-slot named-last + filler-above sentinel) so dot-syntax
-    # field access works.
-    if (asv_pair == 1) {
-        var asp_sid = 0 - pscale;
-        var asp_sz = STRUCTSZ(S, asp_sid - 1);
-        var asp_aligned = (asp_sz + 7) & (0 - 8);
-        # ceil(sz/8) inline slots named last (`_sci_slots`, 6.7.20); 6.6.5: rax/rdx land IN them.
-        var asp_named = _sci_slots(S, noff, pscale, asp_aligned / 8);
-        # Parse `= IDENT(args);`
-        STI(S, GTI(S) + 1);                         # consume '='
-        if (PEEKT(S) != 2) {
-            ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
-        }
-        var asp_fnoff = PEEKV(S);
-        STI(S, GTI(S) + 1);                         # consume fn-name IDENT
-        # v6.3.37 (B1 half-B): skip a monomorph `<typeargs>` list (see asv_try above).
-        if (_MONOMORPH_OK == 1) { if (PEEKT(S) == 19) {
-                STI(S, GTI(S) + 1);   # consume `<`
-                _ta_pending_gt = 0;
-                _parse_one_type_arg(S);
-                _ta_rest_n(S, asp_fnoff);   # 6.7.16 (D5)
-                _consume_gt(S);
-            } }
-        if (PEEKT(S) != 10) {
-            ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
-        }
-        var asp_fi = FINDFN(S, asp_fnoff);
-        if (_rcv_fi >= 0) { asp_fi = _rcv_fi; }   # 6.6.10: see asv_try
-        if (asp_fi < 0) { asp_fi = REGFN(S, asp_fnoff); }
-        _gen_own_call_check(S, asp_fi, asp_fnoff);
-        _callee_site_checks_here(S, asp_fi, asp_fnoff, 0);   # v6.6.4: pair struct receive emits its own call (also the inferred `var q = f()` form)
-        var asp_callee_sid = GFRS(S, asp_fi);
-        if (asp_callee_sid == 0) {
-            ERR_MSG(S, "fn does not declare a struct return type", 40);
-        }
-        if (asp_callee_sid != asp_sid) {
-            ERR_MSG(S, "fn return struct-id differs from declared var type", 50);
-        }
-        STI(S, GTI(S) + 1);                         # consume '('
-        # NO hidden retptr — pair-return uses rax/rdx, received into the 2-slot local.
-        # 6.6.6: `_struct_call_emit`, as in asv_try above. CHANGELOG [6.6.6]
-        _struct_call_emit(S, asp_fi, asp_fnoff, asp_named);
-        _expect_step(S, 5);                         # consume ';'
-        return 0;
-    }
+    if (asv_try + asv_pair > 0) { return _var_srcv(S, noff, pscale, _rcv_fi); }   # 6.7.20: one receive, both ABIs
     # Check for array: var buf[N];  (v6.2.1: `var buf: T[N]` passes the
     # element width via scalar_type so i64[N] reserves N slots, etc.;
     # bare `var buf[N]` has scalar_type==0 → legacy byte sizing.)
