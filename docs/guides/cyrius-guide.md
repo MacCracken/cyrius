@@ -6652,6 +6652,25 @@ Locked means nothing is written in ANY verb: under `CYRIUS_LOCKED=1` a verb whos
 (`error: cyrius update writes lib/ and cyrius.lock, and CYRIUS_LOCKED=1 means nothing is written —
 refused …`); `deps --verify` and `lib sync --dry-run`, which write nothing, still run.
 
+**An include of a module `[deps] stdlib` does not list (6.7.20).** `include "lib/X.cyr"` resolves
+CWD-first; when the project's `lib/` has no such file, the Linux-hosted compilers read the
+toolchain's own copy from their store slot (`$CYRIUS_HOME/versions/<cycc's version>/lib/`). That
+file is in neither `lib/` nor `cyrius.lock` — `deps --locked` and `--verify` pass over it, and a
+toolchain change changes it unseen — so for a project whose dependencies it resolves (in every mode,
+`--locked` and local included) a compiling verb names it, where the compiler's diagnostics go:
+
+```
+hint: include "lib/sakshi.cyr" compiled the toolchain's copy — lib/ and cyrius.lock do not cover it; add "sakshi" to [deps] stdlib in cyrius.cyml
+```
+
+Once per file per run (a test compile says `[deps] stdlib (or [test] stdlib)`); not for a file such
+a file includes (listing it vendors its includes too — `-v` shows their notes), and not under `-q`.
+The build itself is unchanged. Underneath is a compiler switch, `CYRIUS_NOTE_STORE_INCLUDES=1`:
+with it cycc writes `note: "lib/X.cyr" read from the toolchain store (<file>), included by
+"<includer>"` (`"<source>"` for the entry) for each such file; the CLI sets it for its compiles,
+and without it a raw `cycc` prints nothing new. The PE and Mach-O compilers have no store fallback
+(the include does not open there). Through 6.7.19 the build said nothing.
+
 **`cyrius update` (6.7.6).** `update` first refreshes `lib/` exactly as `cyrius lib sync` does
 (6.7.12, D18): the declared `[deps] stdlib` set, its per-OS peers and the test scope's leaves, from
 the snapshot of the manifest's `[package].cyrius` pin (the CLI's own version when the manifest pins

@@ -884,6 +884,31 @@ fn _rf_fits(path, skip, pre): i64 {
     return 0;
 }
 
+# ── 6.7.20 — CYRIUS_NOTE_STORE_INCLUDES=1: a `lib/` file read from the store slot is NAMED ──────
+# The store-slot fallback (READFILE, below) compiles the toolchain's own copy of a stdlib file the
+# project's lib/ does not hold. In a project that is a module its `[deps] stdlib` does not list:
+# neither lib/ nor cyrius.lock covers it, `cyrius deps --locked` passes, and a toolchain change
+# changes it unseen. With the switch each such file is named once on stderr (include-once: one
+# READFILE per path), with the file that included it ("<source>" for the entry):
+#     note: "lib/sakshi.cyr" read from the toolchain store (<slot>/sakshi.cyr), included by "<source>"
+# `cyrius build` sets it for a project whose dependencies it resolves and turns each note into a
+# `hint:` naming the leaf to list (cbt/build.cyr `_cc_relay_err`). Off by default, so a raw
+# compile's stderr is unchanged. Read once. CHANGELOG [6.7.20]
+var _rf_note_store = 0 - 1;
+
+fn _rf_store_note(path, full): i64 {
+    if (_rf_note_store < 0) { _rf_note_store = _env_var_is_1("CYRIUS_NOTE_STORE_INCLUDES"); }
+    if (_rf_note_store == 0) { return 0; }
+    _ew("note: \"", 7);
+    PRSTR(path);
+    _ew("\" read from the toolchain store (", 33);
+    PRSTR(full);
+    _ew("), included by \"", 16);
+    PRSTR(_pp_curfile_ptr());
+    _ew("\"\n", 2);
+    return 0;
+}
+
 # ── 6.7.6 — the local-development overlay, CYRIUS_LIB_OVERLAY ─────────────────────────────
 # `cyrius` in LOCAL mode (CYRIUS_LOCAL / --local: a `[deps.X] path` beside `git` / `tag` builds
 # the sibling working tree) vendors that resolution into build/local-deps/lib/ and leaves lib/ —
@@ -1056,6 +1081,7 @@ fn READFILE(path, dst, maxsz): i64 {
                             while (load8(path + pi) != 0) { store8(&fbuf + fi, load8(path + pi)); fi = fi + 1; pi = pi + 1; }
                             store8(&fbuf + fi, 0);
                             fd = _rf_open(&fbuf);
+                            if (fd >= 0) { _rf_store_note(path, &fbuf); }
                         } } } }
         }
     }
