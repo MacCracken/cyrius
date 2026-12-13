@@ -7,8 +7,8 @@
 #      the flags tracker). Each row's field disagrees with the flags the statement before it left.
 #      F9+ (6.7.6 follow-up, FE): the same skip after every other emit that wrote rax without
 #      clearing the tracker — a narrow typed LOCAL, mulh64, `~`, `&x` / `&g` / `&f` / a string
-#      literal, f64_floor and (F21, PE only) a Win32 syscall reroute. ECONDCMP now skips the test
-#      only when the flag-setting op was the last thing emitted.
+#      literal, f64_floor and (F21, PE only) a Win32 syscall reroute. `_cond_op` (ECONDCMP through
+#      6.7.19) now skips the test only when the flag-setting op was the last thing emitted.
 #   I  a name intrinsic's result (`mulh64`, `fncall0`..`fncall8`, `callptr`) is an untyped word: it
 #      inherited its LAST argument's struct type, so `fncall1(&f, n) + 1` with `n: Num` dispatched
 #      `Num_add` (100 where 8 is right). I8-I14 (FE): the one type the old leak got right is kept —

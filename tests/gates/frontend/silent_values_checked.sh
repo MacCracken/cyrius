@@ -99,7 +99,8 @@
 #       (S12) on every leg
 #   M37 `_w128_cmp_r` never takes a u128 on the right           -> RED AC on every leg (C23; C36 C37,
 #       the chain's hook is the same fn)
-#   M38 ECONDCMP's chain without its u128 hook                  -> RED AC on every leg (C36 C37)
+#   M38 `_cond_cmp_chain` without its `_w128_cmp_r` hook        -> RED AC on every leg (C36 C37)
+#       (parse/ctrl.cyr; ECONDCMP's chain through 6.7.19)
 #   M39 x86 EW128_CMP: `>` / `<=` without the operand swap      -> RED C1 C2 C3, AC on x86 and PE only
 #       (C5 C7 C10 C11 C16 C22 C30 C32 C35 C41 C44)
 #   M40 aarch64 EW128_CMP: `sbcs` (the high words) as `subs`    -> RED AC on aarch64 only (C27 C39)
@@ -112,7 +113,8 @@
 # D4 (the truth tests, 2026-10-08; the same method, the gate as it stands here run from each scratch
 # tree with CYCC=<mutant>; the AC rows named are the first the leg prints):
 #   M45 `_w128_truth` never takes a u128                        -> RED T1 T2 T3, AC on every leg (T1 T2 T3 ..)
-#   M46 ECONDCMP's bare-value path without its hook             -> RED T1 T2 T3, AC on every leg (T1 T2 T3 ..)
+#   M46 `_cond_atom` without its `_w128_truth`                  -> RED T1 T2 T3, AC on every leg (T1 T2 T3 ..)
+#       (parse/ctrl.cyr; ECONDCMP's bare-value path through 6.7.19)
 #   M47 `_PLOGIC_AND` without its two hooks                     -> RED T3, AC on every leg (T9 T10 T11)
 #   M48 PCMPE's `||` without its two hooks                      -> RED T3, AC on every leg (T9 T12 T13)
 #   M49 `!` (_bx_factor_tok) without its hook                   -> RED T1 T2 T3, AC on every leg (T15 T20 T35)
