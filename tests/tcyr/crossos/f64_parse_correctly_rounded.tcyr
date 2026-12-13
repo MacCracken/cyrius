@@ -171,6 +171,31 @@ fn _fcn_long(zeros, n) {
 assert_eq(_fcn_long(800, 0 - 1), 0x3FF0000000000001, "n: tie + 800 zeros + 1 -> rounds up");
 assert_eq(_fcn_long(800, 55 + 800), 0x3FF0000000000000, "n: the span stops before the 1 -> exact tie, even");
 
+test_group("a 7-digit exponent a long mantissa brings in range (issue 2026-11-17)");
+# The mantissa's own offset (one per digit) can bring an exponent of 1,000,000 into range: until
+# 6.7.20 the exponent saturated at 100000 and the first two rows read 0 and inf. `head`, then k
+# zeros, then `tail`, read by f64_parse_n with a digit after the span, then NUL-terminated.
+var _fcx = alloc(1000100);
+assert_gt(_fcx, 0, "the long tokens' buffer (alloc)");
+fn _fcx_row(head, k, tail, want, label) {
+    var n = strlen(head);
+    memcpy(_fcx, head, n);
+    memset(_fcx + n, 48, k);
+    memcpy(_fcx + n + k, tail, strlen(tail));
+    n = n + k + strlen(tail);
+    store8(_fcx + n, 55);
+    store8(_fcx + n + 1, 0);
+    assert_eq(f64_parse_n(_fcx, n), want, label);
+    store8(_fcx + n, 0);
+    return assert_eq(f64_parse(_fcx), want, label);
+}
+_fcx_row("0.", 999700, "1e1000000", 0x7E031CFD3999F7B0, "0.<999,700 zeros>1e1000000 = 1e299");
+_fcx_row("1", 999700, "e-1000000", 0x01A56E1FC2F8F359, "1<999,700 zeros>e-1000000 = 1e-300");
+_fcx_row("1", 999999, "e-999999", 0x3FF0000000000000, "1<999,999 zeros>e-999999 = 1.0");
+_fcx_row("0.", 999700, "17976931348623157e1000009", 0x7FEFFFFFFFFFFFFF, "... 17976931348623157e1000009 = DBL_MAX");
+_fcx_row("5", 999700, "e-1000024", 0x0000000000000001, "5<999,700 zeros>e-1000024 = 5e-324");
+_fcx_row("0.", 999700, "1e10000000", 0x7FF0000000000000, "0.<999,700 zeros>1e10000000 = +inf");
+
 test_group("f64_parse_ok shares the parser");
 var _fcr_o = 0;
 assert_eq(f64_parse_ok("123e-310", &_fcr_o), 1, "ok: 123e-310");
