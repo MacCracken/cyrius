@@ -45,6 +45,9 @@
 #           lgetxattr; under qemu-aarch64 it still exits 22 (mmap ran: warn only)
 #   axis 2  the 1009 control: silent, exits 0 under qemu (native lgetxattr → -ENOENT)
 #   axis 3  syscall(39) in a region names 172 (getpid) and 1039 for native umount2
+#   axis 3b the 6.7.20 fchdir filing's repro VERBATIM: raw 50 in a region names 201 (listen) and
+#           1050 for native fchdir (6.7.19: "no 1000+N alias exists … the chain has no 1050 row"),
+#           still prints listen's -88 under qemu; the 1050 spelling is silent and prints 0 (fchdir)
 #   axis 4  the same literal OUTSIDE a region prints no new warning
 #   axis 5  a region literal with no ELF row (134, a pass-through) stays silent
 #   axis 6  no alias: raw 1 in a region says no 1000+N alias exists for native io_destroy
@@ -133,6 +136,8 @@
 #                                                                      declared inside silent)
 #   (h) 6.7.14: fd_wait_ready back to a raw 7                       -> axis 9 FAILS (1 warning,
 #                                                                      lib/syscalls_linux_common.cyr)
+#   (n) 6.7.20: the ESYSXLAT ELF row 1050→50 deleted                -> axis 3b FAILS ("no 1000+N
+#                                                                      alias exists … no 1050 row")
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -194,6 +199,36 @@ _cc r39
 grep -q 'raw syscall 39 inside a native-aarch64 region is renumbered → 172 (getpid); write 1039 for native umount2' "$T/r39.err" \
   || fail "axis 3: syscall(39) in a region does not name 172 (getpid) and 1039: $(cat "$T/r39.err")"
 echo "  axis 3: syscall(39) in a region names 172 (getpid) and 1039 for native umount2"
+
+# ── axis 3b: 50 names 1050 (6.7.20) — the fchdir filing's repro, verbatim ───────────
+# issues/2026-11-03-stdlib-has-no-sys-fchdir.md: raw 50 (native fchdir) in a region is renumbered
+# to listen 201, and until 6.7.20 the warning said no alias existed ("the chain has no 1050 row"):
+# no number reached fchdir at all. The band's 1050 → 50 row now exists, so the warning names it;
+# the literal is still translated (6.7.12's D1), and the 1050 spelling runs fchdir. Compiled from
+# $ROOT: the repro includes the stdlib.
+FREPRO="$ROOT/docs/development/issues/repros/2026-11-03-stdlib-has-no-sys-fchdir.cyr"
+[ -f "$FREPRO" ] || fail "axis 3b: the filed repro is missing: $FREPRO"
+sed 's/syscall(50, fd)/syscall(1050, fd)/' "$FREPRO" > "$T/fcd_ctl.cyr"
+grep -q 'syscall(1050, fd)' "$T/fcd_ctl.cyr" || fail "axis 3b: the control's sed did not apply to the repro"
+for f in fcd fcd_ctl; do
+    src="$FREPRO"; [ "$f" = fcd_ctl ] && src="$T/fcd_ctl.cyr"
+    rc=0; (cd "$ROOT" && "$T/cca" < "$src" > "$T/$f.bin" 2> "$T/$f.err") || rc=$?
+    [ "$rc" = 0 ] && [ -s "$T/$f.bin" ] || fail "axis 3b: $f did not compile (rc $rc): $(head -3 "$T/$f.err")"
+    chmod +x "$T/$f.bin"
+done
+[ "$(_nw fcd)" = 1 ] || fail "axis 3b: the filed repro printed $(_nw fcd) native-region warnings, want 1: $(cat "$T/fcd.err")"
+grep -q '^warning:<source>:8:.*raw syscall 50 inside a native-aarch64 region is renumbered → 201 (listen); write 1050 for native fchdir$' "$T/fcd.err" \
+  || fail "axis 3b: the repro's warning does not name 201 (listen) and 1050 for native fchdir: $(cat "$T/fcd.err")"
+[ "$(_nw fcd_ctl)" = 0 ] || fail "axis 3b: the 1050 spelling warned: $(cat "$T/fcd_ctl.err")"
+if [ "$QEMU" = 1 ]; then
+    o1=$(cd "$T" && timeout 30 qemu-aarch64 ./fcd.bin 2>/dev/null) || true
+    o2=$(cd "$T" && timeout 30 qemu-aarch64 ./fcd_ctl.bin 2>/dev/null) || true
+    [ "$o1" = "-88" ] || fail "axis 3b: the repro printed '$o1' under qemu, want -88 — warn only: raw 50 must still run listen (-ENOTSOCK)"
+    [ "$o2" = "0" ] || fail "axis 3b: the 1050 control printed '$o2' under qemu, want 0 (native fchdir of /tmp)"
+    echo "  axis 3b: the fchdir filing's repro names 201 (listen) and 1050 for native fchdir, still runs listen (-88); 1050 is silent and runs fchdir (0)"
+else
+    echo "  axis 3b: the fchdir filing's repro names 1050 for native fchdir — its qemu runs SKIPPED: qemu-aarch64 absent"
+fi
 
 # ── axis 4: the same literal outside a region ───────────────────────────────────────
 printf '%s\n' 'fn f(): i64 { return syscall(9, 0, 4096, 3, 0x22, 0 - 1, 0); }' 'var x = f();' 'syscall(60, 0);' > "$T/out.cyr"

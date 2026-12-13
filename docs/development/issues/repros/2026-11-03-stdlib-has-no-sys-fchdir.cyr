@@ -1,0 +1,14 @@
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+fn native_fchdir(fd): i64 {
+    #ifdef CYRIUS_ARCH_AARCH64
+    return syscall(50, fd);
+    #endif
+    return 0;
+}
+var fd = sys_open("/tmp", O_DIRECTORY, 0);
+fmt_int(native_fchdir(fd)); println("");
+syscall(SYS_EXIT, 0);

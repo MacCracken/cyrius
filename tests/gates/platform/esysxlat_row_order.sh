@@ -37,6 +37,8 @@
 #   4. delete every EW() row (empty chain)              -> FAIL on the floor, not "0 found"
 #   5. (6.6.12) delete the statx row 1291→291           -> FAIL "MISSING … alias 1291"
 #   6. (6.6.12) move the 1009→9 row ABOVE mmap 9→222    -> FAIL (9→222 re-captures 1009→9)
+#   7. (6.7.20) move fchdir 1050→50 ABOVE listen 50→201 -> FAIL (50→201 re-captures 1050→50)
+#   8. (6.7.20) delete the fchdir row 1050→50            -> FAIL "MISSING … alias 1050"
 # Behaviourally, mutation 3 also fails **12** assertions in
 # tests/tcyr/crossos/syscall_shm_fd_passing.tcyr — MEASURED, not estimated: swap the pair,
 # rebuild the aarch64 fork, run under qemu-aarch64 -> "40 passed, 12 failed", exit 12.

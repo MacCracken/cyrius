@@ -775,6 +775,10 @@ fn sys_exit_group(code): i64 { return syscall(SYS_EXIT, code); }
 # CHANGELOG [6.5.7]
 fn sys_chdir(path): i64 { return 0 - 38; }
 
+# fchdir — NOT IMPLEMENTED on agnos (no cwd concept, as sys_chdir above). Returns -ENOSYS (-38),
+# an explicit stub so portable source naming it compiles for agnos. CHANGELOG [6.7.20]
+fn sys_fchdir(fd): i64 { return 0 - 38; }
+
 # fchownat — NOT IMPLEMENTED on agnos. Returns -ENOSYS (-38).
 #
 # agnos has no chown family at all. An EXPLICIT stub, not a missing symbol, and

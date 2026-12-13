@@ -523,6 +523,10 @@ fn sys_exit_group(code): i64 {
 # Wire the reroute when a consumer actually needs it. CHANGELOG [6.5.7]
 fn sys_chdir(path): i64 { return 0 - 1; }
 
+# fchdir — NOT WIRED on Windows, for sys_chdir's reason (no SetCurrentDirectoryW reroute, and a
+# Win32 handle names no path to enter). Declines with -ENOSYS (-38). CHANGELOG [6.7.20]
+fn sys_fchdir(fd): i64 { return 0 - 38; }
+
 # fchownat — no Windows equivalent (no POSIX uid/gid model). Returns -1, the same
 # honest degrade xstat/xrmdir make on PE. CHANGELOG [6.5.7]
 fn sys_fchownat(dirfd, path, uid, gid, flags): i64 { return 0 - 1; }
@@ -619,6 +623,9 @@ fn sys_chmod(path, mode): i64 { return 0; }
 # answering `newfd` read as a redirect that never happened, and a portable
 # `if (sys_dup2(a, b) < 0)` never saw the failure. CHANGELOG [6.7.15]
 fn sys_dup2(oldfd, newfd): i64 { return 0 - 38; }
+# dup — no route either (no DuplicateHandle reroute), so it fails closed with -ENOSYS (-38) as
+# sys_dup2 does. CHANGELOG [6.7.20]
+fn sys_dup(fd): i64 { return 0 - 38; }
 # pipe — Windows has no anonymous-pipe syscall on the reroute table. Fail closed with -1 so a
 # caller's `< 0` path runs (lib/regression.cyr, lib/pam.cyr's Linux-only body); before this the
 # name was UNDEFINED on PE and every call site compiled to a ud2 trap. CHANGELOG [6.6.9] bite 7.

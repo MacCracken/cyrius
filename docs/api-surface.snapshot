@@ -5282,12 +5282,14 @@ syscalls_linux_common::sys_chdir/1
 syscalls_linux_common::sys_chroot/1
 syscalls_linux_common::sys_close/1
 syscalls_linux_common::sys_connect/3
+syscalls_linux_common::sys_dup/1
 syscalls_linux_common::sys_epoll_create/0
 syscalls_linux_common::sys_epoll_ctl/4
 syscalls_linux_common::sys_execve/3
 syscalls_linux_common::sys_execveat/5
 syscalls_linux_common::sys_exit/1
 syscalls_linux_common::sys_exit_group/1
+syscalls_linux_common::sys_fchdir/1
 syscalls_linux_common::sys_fchmod/2
 syscalls_linux_common::sys_fchmodat/4
 syscalls_linux_common::sys_fchown/3
@@ -5436,10 +5438,12 @@ syscalls_windows::sys_chmod/2
 syscalls_windows::sys_chroot/1
 syscalls_windows::sys_close/1
 syscalls_windows::sys_connect/3
+syscalls_windows::sys_dup/1
 syscalls_windows::sys_dup2/2
 syscalls_windows::sys_execve/3
 syscalls_windows::sys_exit/1
 syscalls_windows::sys_exit_group/1
+syscalls_windows::sys_fchdir/1
 syscalls_windows::sys_fchown/3
 syscalls_windows::sys_fchownat/5
 syscalls_windows::sys_fcntl/3
@@ -5564,6 +5568,7 @@ syscalls_x86_64_agnos::sys_execwait/2
 syscalls_x86_64_agnos::sys_exit/1
 syscalls_x86_64_agnos::sys_exit_group/1
 syscalls_x86_64_agnos::sys_fbinfo/2
+syscalls_x86_64_agnos::sys_fchdir/1
 syscalls_x86_64_agnos::sys_fchmod/2
 syscalls_x86_64_agnos::sys_fchown/3
 syscalls_x86_64_agnos::sys_fchownat/5

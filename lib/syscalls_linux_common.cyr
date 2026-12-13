@@ -143,6 +143,14 @@ fn sys_close(fd): i64 {
     return syscall(SYS_CLOSE, fd);
 }
 
+# Duplicate `fd` onto the lowest free descriptor. Returns the new fd (it shares the file offset
+# and status flags, and FD_CLOEXEC is clear on it), or -errno. One definition covers x86-Linux
+# (32), aarch64-Linux (23) and both Macs (each routes to Darwin dup 41); Windows and agnos are
+# standalone peers with their own. Through 6.7.19 only agnos had it. CHANGELOG [6.7.20]
+fn sys_dup(fd): i64 {
+    return syscall(SYS_DUP, fd);
+}
+
 # Read bytes from fd into buffer. Returns bytes read.
 fn sys_read(fd, buf, count): i64 {
     return syscall(SYS_READ, fd, buf, count);
@@ -232,6 +240,17 @@ fn sys_exit_group(code): i64 {
 # CHANGELOG [6.5.7]
 fn sys_chdir(path): i64 {
     return syscall(SYS_CHDIR, path);
+}
+
+# Make the directory `fd` holds open the working directory. Returns 0, or -errno (-ENOTDIR for
+# an fd that is not a directory). Entering a directory by descriptor never re-resolves a path,
+# so a tree walker can run a command inside a directory it reached by fd without a symlink swap
+# in between (`find -execdir`'s model). x86-Linux and macOS-x86 issue 81 (the Mach-O backend
+# renumbers to Darwin 13); aarch64-Linux issues the private alias 1050 → native 50, which a raw
+# 50 cannot reach (the x86-compat listen row eats it). Windows and agnos decline with -38.
+# CHANGELOG [6.7.20]
+fn sys_fchdir(fd): i64 {
+    return syscall(SYS_FCHDIR, fd);
 }
 
 # execve: replace process image. argv and envp are null-terminated

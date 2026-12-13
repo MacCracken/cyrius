@@ -1278,6 +1278,8 @@ fn EMACHO_SYSXLAT(S): i64 {
     # 80 reaches Darwin unclassed → SIGSYS, the same shape as 231
     # one release earlier. Found by running the new vr01 wrapper
     # test on aarch64, which surfaced the sibling defect.)
+    _msx(S, 81, 0x200000D);   # fchdir   81 → 13 (6.7.20: sys_fchdir, the shared
+    # linux_common wrapper; the arm64 twin is ESYSXLAT's 1050 → 13)
     _msx(S, 61, 0x2000007);   # wait4    61 → 7
     _msx(S, 72, 0x200005C);   # fcntl    72 → 92
     _msx(S, 77, 0x20000C9);   # ftruncate 77 → 201

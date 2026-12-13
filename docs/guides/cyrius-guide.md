@@ -10652,6 +10652,13 @@ The rules, in order:
    `sys_getrlimit` are real (Darwin 123 / 194 — but `RLIMIT_NOFILE` is 8 there, not 7), and the
    xattr calls and `sys_statx` return -78: Darwin's xattr calls take two extra arguments and
    Darwin has no statx. PE and agnos decline all fifteen with -38.
+   ⭐ 6.7.20 added `sys_fchdir(fd)` — enter the directory an fd holds, never re-resolving a path
+   (`find -execdir`'s model) — through the same band: native fchdir 50 is the listen compat row's
+   source (raw 50 ran listen, -ENOTSOCK) and x86 81 is native sync, so the aarch64 peer spells
+   `SYS_FCHDIR` 1050 (row 1050 → 50, and → Darwin 13 on arm64-macOS); x86-Linux and x86-macOS
+   issue 81 (→ Darwin 13). A raw 50 in a native-aarch64 region is still listen, and its warning
+   now says `write 1050 for native fchdir`. `sys_dup(fd)` joined it in the shared Linux / macOS
+   peer (it was agnos-only). PE declines both with -38; agnos declines `sys_fchdir` with -38.
    ⭐ A stdlib wrapper with no route declines in the HOST's numbering: -78 on both Macs
    (Darwin's ENOSYS; Darwin's 38 is ENOTSOCK), -38 on Linux, Windows, agnos and cx. Until 6.7.16
    `sys_prctl`, `sys_gettid` and `sys_sched_kicks` answered -38 on macOS (6.7.16's D76);

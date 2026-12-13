@@ -203,10 +203,13 @@ namb=$(wc -l < "$D/amb" | tr -d ' ')
 # x86 fchown 93 is aarch64 exit, x86 lremovexattr 198 / fremovexattr 199 are aarch64 socket /
 # socketpair. exit, socket and socketpair must stay native, and the aarch64 side of the three new
 # calls already takes the private alias band (1055, 1015, 1016). CHANGELOG [6.6.12]
+# 6.7.20 added one more the same way: x86 fchdir 81 is aarch64 sync (a NEW x86-side name, so no
+# row was deleted). sync stays native; the aarch64 side of fchdir takes the alias 1050.
 cat > "$D/amb_want" <<'EOF'
 SYS_CHDIR 80 SYS_FSTAT
 SYS_CLONE 56 SYS_OPENAT
 SYS_EXECVE 59 SYS_PIPE2
+SYS_FCHDIR 81 SYS_SYNC
 SYS_FCHOWN 93 SYS_EXIT
 SYS_FCHOWNAT 260 SYS_WAIT4
 SYS_FREMOVEXATTR 199 SYS_SOCKETPAIR
@@ -220,7 +223,7 @@ SYS_UNAME 63 SYS_READ
 SYS_WAIT4 61 SYS_GETDENTS64
 EOF
 if ! diff -u "$D/amb_want" "$D/amb" > "$D/amb.diff"; then
-    echo "  FAIL  the AMBIGUOUS set moved (expected 14 entries, found $namb):"
+    echo "  FAIL  the AMBIGUOUS set moved (expected $(wc -l < "$D/amb_want" | tr -d ' ') entries, found $namb):"
     sed 's/^/        /' "$D/amb.diff"
     echo "        A LINE ADDED here means a new aarch64 declaration just DELETED a row from"
     echo "        src/common/syscall_xlat.cyr — raw use of that x86 number on ELF-aarch64 is now"

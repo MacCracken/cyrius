@@ -111,6 +111,55 @@ ln_cd=$(grep -n '0xD2800628);  # chdir 1049→49' src/backend/aarch64/emit.cyr |
 if [ -n "$ln_bind" ] && [ -n "$ln_cd" ] && [ "$ln_cd" -gt "$ln_bind" ]; then ord2=after; else ord2=BEFORE; fi
 check "chdir arm sits after bind 49→200 (else re-caught)" after "$ord2"
 
+# ── AXIS 1b (6.7.20): sys_fchdir and sys_dup. Neither existed outside agnos, and on aarch64 no
+# number reached fchdir (issues/2026-11-03-stdlib-has-no-sys-fchdir.md): native 50 is the listen
+# compat row's source and x86 81 is native sync, so fchdir is the band's next occupant (1050), with
+# chdir's three lockstep sites plus EMACHO_SYSXLAT's 81 → 13. The host run enters a directory by
+# fd and reads the move back through getcwd; tests/tcyr/crossos/syscall_alias_band_and_ioctl.tcyr
+# runs the same on every host.
+echo "axis 1b — sys_fchdir enters a directory by fd, sys_dup duplicates, every lockstep site:"
+mkprobe 'fn main(): i64 {
+    alloc_init();
+    xmkdir_p("@D@/cyx_fchdir", 493);
+    var fd = sys_open("@D@/cyx_fchdir", O_RDONLY | O_DIRECTORY, 0);
+    if (fd < 0) { return 3; }
+    var want[1024];
+    var cwd[1024];
+    if (sys_chdir("@D@/cyx_fchdir") != 0) { return 9; }
+    if (syscall(SYS_GETCWD, &want, 1024) <= 0) { return 10; }   # canonical, whatever TMPDIR is
+    if (sys_chdir("/") != 0) { return 11; }
+    if (sys_fchdir(fd) != 0) { return 4; }
+    if (syscall(SYS_GETCWD, &cwd, 1024) <= 0) { return 5; }
+    if (streq(&cwd, &want) != 1) { return 6; }
+    if (sys_fchdir(1) != 0 - 20) { if (sys_fchdir(1) != 0 - 9) { return 7; } }
+    var d = sys_dup(fd);
+    if (d < 0 || d == fd) { return 8; }
+    sys_close(d);
+    sys_close(fd);
+    return 42;
+}
+var r = main();
+sys_exit_group(r);'
+check "sys_fchdir(dirfd) moves the cwd there, sys_dup gives a new fd" 42 "$(runhost)"
+n_fcd=$(grep -lE '^fn sys_fchdir' lib/syscalls_linux_common.cyr lib/syscalls_windows.cyr \
+    lib/syscalls_x86_64_agnos.cyr 2>/dev/null | wc -l | tr -d ' ')
+check "sys_fchdir defined on all 3 peer families" 3 "$n_fcd"
+n_dup=$(grep -lE '^fn sys_dup\(' lib/syscalls_linux_common.cyr lib/syscalls_windows.cyr \
+    lib/syscalls_x86_64_agnos.cyr 2>/dev/null | wc -l | tr -d ' ')
+check "sys_dup defined on all 3 peer families" 3 "$n_dup"
+check "aarch64 peer uses the fchdir alias" 1 \
+    "$(grep -c '^    SYS_FCHDIR = 1050;' lib/syscalls_aarch64_linux.cyr)"
+check "x86 Linux and macOS peers spell fchdir 81" 2 \
+    "$(cat lib/syscalls_x86_64_linux.cyr lib/syscalls_macos.cyr | grep -c '^    SYS_FCHDIR = 81;')"
+check "aarch64-Linux ESYSXLAT arm 1050→50" 1 \
+    "$(grep -c '0xF110691F); EW(S, 0x54000041); EW(S, 0xD2800648)' src/backend/aarch64/emit.cyr)"
+check "macho ESYSXLAT arm 1050→13" 1 "$(grep -c '_esx_arm(S, 1050, 13);' src/backend/aarch64/emit.cyr)"
+check "EMACHO_SYSXLAT maps fchdir 81→Darwin 13" 1 "$(grep -c '_msx(S, 81, 0x200000D);' src/backend/x86/emit.cyr)"
+ln_lis=$(grep -n '0xD2801928);  # listen      50→201' src/backend/aarch64/emit.cyr | cut -d: -f1)
+ln_fcd=$(grep -n '0xD2800648);  # fchdir 1050→50' src/backend/aarch64/emit.cyr | cut -d: -f1)
+if [ -n "$ln_lis" ] && [ -n "$ln_fcd" ] && [ "$ln_fcd" -gt "$ln_lis" ]; then ord3=after; else ord3=BEFORE; fi
+check "fchdir arm sits after listen 50→201 (else re-caught)" after "$ord3"
+
 # ── AXIS 2: signal_default — the counterpart signal_ignore never had. SIG_IGN is
 # INHERITED across execve (a handler is not), so without this a process that ignores a
 # signal hands the ignore to every child it execs, permanently.
@@ -463,6 +512,9 @@ fn main(): i64 {
     sys_fsconfig(0 - 1, FSCONFIG_SET_STRING, "size", "1m", 0);
     sys_fsconfig(0 - 1, FSCONFIG_CMD_CREATE, FSCONFIG_SET_FLAG, 0, 0);
     sys_fsmount(0 - 1, FSMOUNT_CLOEXEC, MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC);
+    # 6.7.20 — fchdir and dup: shared on Linux / macOS, a -38 decline on PE (both) and agnos (fchdir).
+    sys_fchdir(3);
+    sys_dup(1);
     return 0;
 }
 var r = main();

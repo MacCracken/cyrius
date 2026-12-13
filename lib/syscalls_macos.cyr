@@ -66,6 +66,7 @@ enum SysNr {
     SYS_FCNTL = 72;
     SYS_GETCWD = 79;
     SYS_CHDIR = 80;
+    SYS_FCHDIR = 81;        # → Darwin fchdir 13 (EMACHO_SYSXLAT; 6.7.20)
     SYS_MKDIR = 83;
     SYS_RMDIR = 84;
     SYS_UNLINK = 87;

@@ -70,6 +70,8 @@
 #   * restore `_macho_reroute_argc`'s `tgt == 1` guard on 35 (6.6.10)                 → control: arm 35 argc 2
 #   * drop the `_macho_warn_short` call from _macho_warn_unrouted (6.6.10)             → control: x86 22, arm 59
 #   * drop the lib/alloc_cx.cyr exemption (6.7.14)                                    → axis 1: x86 12, arm 12
+#   * delete the fchdir rows `_msx(S, 81, 0x200000D)` + `_esx_arm(S, 1050, 13)` (6.7.20)  → axis 2: x86 81, arm 1050
+#     (456 of 513 builds per Mac: every build that includes lib/syscalls.cyr carries sys_fchdir)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
