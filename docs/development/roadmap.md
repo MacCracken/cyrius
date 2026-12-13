@@ -155,7 +155,8 @@ The [cycle-discipline.md](cycle-discipline.md) checklist, ticked into its ledger
 
 After Break 2 and the 6.7.18 audit; their release is set when the review follow-ups are:
 [adjacent string-literal concatenation](proposals/archived/2026-10-13-adjacent-string-literal-concatenation.md) (✅ 6.7.19, spelled with `+`) ·
-[`memmove`](proposals/archived/2026-10-14-memmove.md) (✅ 6.7.19).
+[`memmove`](proposals/archived/2026-10-14-memmove.md) (✅ 6.7.19) ·
+[`path_which`](proposals/archived/2026-11-06-path-which.md) (✅ 6.7.20).
 
 ### Placed arcs — open by design (moved out of the bug queue)
 

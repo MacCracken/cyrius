@@ -1,8 +1,13 @@
 # `path_which` — resolve a bare name against `$PATH`, in `lib/process.cyr`
 
 **Filed:** 2026-11-06 from commandress 1.5.1 (`src/pathlookup.cyr`, which says this belongs in the stdlib).
-**Status:** 🟡 **PROPOSED** — a missing stdlib primitive with measured consumer workarounds, not a capability gap.
-**Placement:** not set. Its release is chosen at the next backlog re-triage.
+**Status:** ✅ **SHIPPED 6.7.20** — `path_which(name)` / `path_which_in(path_env, name)` in `lib/process.cyr` on every
+target, with the rules below as written (6.7.20's D2, the user, 2026-12-12) and a2's Windows addition to rule 6: a name
+that already ends in `.exe` (any case) is tried as given, so `git` and `git.exe` both find `git.exe`; `.bat` / `.cmd`
+are never answers. On Windows a `;` inside double quotes is part of the entry (every `"` is dropped), and a symlink is
+followed. cxvm serves `access(2)` for the cx target. Rows: `tests/tcyr/crossos/path_which_rules.tcyr`,
+cx_crossos_rows_run R35, process_errno_constants_every_target's path_which rows. CHANGELOG [6.7.20].
+**Placement:** 6.7.20 (the user's D2, 2026-12-12).
 **Severity:** Quality-of-life, with a security edge. Nobody is blocked, but the hand-rolled walks disagree on what a
 `$PATH` entry means, and two of the differences decide whose binary runs.
 **Affects:** `lib/process.cyr`, plus `lib/process_win.cyr` for the Windows split. No compiler, IR or backend change.

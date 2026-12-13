@@ -9795,6 +9795,10 @@ platform variant at compile time, so sources stay target-agnostic.
 - `exec_vec(args)`, `exec_capture(args, buf, buflen)`, `exec_env(args, env)` — vec-based forms
 - `exec_capture_status(args, buf, buflen, st)` — capture plus the child's exit code in `st[0]` (6.6.7)
 - `exec_vec_str(args)`, `exec_capture_str(args, buf, buflen)`, `exec_env_str(args, env)` — Str fat-pointer forms
+- `path_which(name)` / `path_which_in(path_env, name)` — the program a bare name runs, looked up on `PATH` (6.7.20;
+  every target): `<dir>\<name>.exe` in each absolute `;` entry, or `<name>` as given when it ends in `.exe`; never a
+  `.bat` / `.cmd`. Hand that path to the exec verbs rather than a bare name, which CreateProcessW searches for in
+  this program's directory and the current directory before PATH
 
 All reroute to `CreateProcessW`, which takes ONE UTF-16LE command line that the child
 splits again (a cyrius child with the real `CommandLineToArgvW`, `lib/args_win.cyr`). Each
@@ -10510,7 +10514,8 @@ agnos has fork (#96) but no execve, so a program is started from disk by the par
 table (`SPAWN_F_CLEANFD`), waited for with WAIT_BLOCK (1.57.7), and captured through a pipe
 armed on the child's fd 1 by `exec_redirect` #62. The wrappers are `run`, `spawn`, `wait_pid`,
 `exec_vec`, `exec_capture` / `exec_capture_status`, `exec_env` and `exec_cmd`. argv[0] is an
-absolute path — there is no PATH search and no shell. `lib/regression.cyr`'s spawn and capture
+absolute path — there is no PATH search and no shell; `path_which(name)` (6.7.20) looks a bare name up on the
+staged `PATH`, a regular file being a hit (agnos has no `access(2)`). `lib/regression.cyr`'s spawn and capture
 verbs and `lib/async.cyr`'s `async_timeout` / `async_run_process` run real processes on agnos
 too (6.6.10).
 

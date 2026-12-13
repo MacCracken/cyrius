@@ -180,6 +180,11 @@
 #       refuses its sigil by name). cx keeps niyama's memos on the heap (`_ny_keep` = `_alloc_unscoped`)
 #       and takes them again after a reset (`_cx_heap_resets`), the only leg that runs that arm. Before
 #       the refold (niyama 1.2.1) both legs changed 600 / 681 / 1000 / 890 / 126 / 672 planted bytes.
+#   R36 (6.7.20; proposals/archived/2026-11-06-path-which.md, its B3) tests/tcyr/crossos/path_which_rules.tcyr —
+#       lib/process.cyr's path_which / path_which_in, whose hit is stat + access(X_OK): cxvm serves
+#       access (21) now (it answered -38, so every hit missed on cx). native and cxvm each print `<N>
+#       passed, 0 failed`, N derived per target (n_tgt; floors 45 native, 41 cx — the self-copy and
+#       exec_vec rows need argv(0) and execve, which cx has not).
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
 #   everywhere is impossible), each .tcyr must match a count derived from its source, and each
 #   inline success needs a stdout marker printed only when every row in it is right.
@@ -265,12 +270,15 @@
 #      undefined), 83 green; the arm's argc() answering 1 -> R32 cxvm RED (6 passed, 2 failed), 85
 #      green; its argv(n) answering n + 1 -> R32 cxvm (5 passed, 3 failed) and R33 cxvm (0 passed, 1
 #      failed) RED, 84 green.
-#   u. (6.7.20, R35; the real tree 93/93) lib/niyama.cyr and lib/yantra.cyr at f38764d7b (niyama 1.2.1, yantra
+#   u. (6.7.20, R35; the real tree 95/95) lib/niyama.cyr and lib/yantra.cyr at f38764d7b (niyama 1.2.1, yantra
 #      1.3.0: the memos and the registry from alloc(), taken once), swapped into the lane's tree and restored ->
 #      R35 RED on both legs (native 28 passed, 10 failed: six planted-byte rows, B's answer before its reset,
-#      three registry rows; cxvm 23 passed, 7 failed: the six planted-byte rows and B's answer), 91 green;
+#      three registry rows; cxvm 23 passed, 7 failed: the six planted-byte rows and B's answer), 93 green;
 #      niyama 1.2.2's `_ny_heap_resets` answering 0 on cx (the reset check alone removed) -> R35 cxvm RED (the
-#      same 7), native green, 92 green.
+#      same 7), native green, 94 green.
+#   v. (6.7.20, R36; the real tree 95/95) the cxvm before it (programs/cxvm.cyr at 4bac72c96: access
+#      answered -38) as CXVM -> R36 cxvm RED (27 passed, 14 failed: every hit, the X_OK premise, the
+#      long-entry rows whose next entry answers, the live path_which("sh")), native green, 94 green.
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -909,8 +917,12 @@ tgt_pair R34 tests/tcyr/crossos/lazy_state_outlives_alloc_scope.tcyr 15 15
 echo "R35 — niyama_survives_alloc_reset.tcyr (each engine's memo outlives alloc_reset(); cx takes its heap memo again; 6.7.20):"
 tgt_pair R35 tests/tcyr/crossos/niyama_survives_alloc_reset.tcyr 38 30
 
-WANT=93
+# ── R36 — path_which_rules (6.7.20): path_which's stat + access(X_OK) hit test runs on cx ──
+echo "R36 — path_which_rules.tcyr (path_which / path_which_in; cxvm serves access (21); 6.7.20):"
+tgt_pair R36 tests/tcyr/crossos/path_which_rules.tcyr 45 41
+
+WANT=95
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: cx_crossos_rows_run — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and lib/args.cyr's cx arm answers no arguments (argc() 0, argv(n) 0) where cycc_cx refused argv() (R32 / R33), and getenv's block and the regex memo set up inside an alloc_push scope survive the scope's reset on cxvm as natively (R34), and niyama's five engines write no planted byte after alloc_reset() on cxvm as natively (R35)"
+echo "PASS: cx_crossos_rows_run — $pass/$WANT rows: V1-V4 hold on cxvm and natively (B01/B02/B03 inline rows, narrow_slot_width + generic_struct_inference + struct_field_value_copy + tuple_values counts derived from source), every crossos file the 16 B pair kept off cx runs there in full, dyn_objects (the checked dyn's forming and calls) runs there whole, var t, v = fncallN(..) + method_pair_result build and run on cx as natively, a folded INT_MIN / -1 global never traps cxvm, the handle line for locals and globals (small_struct_handle_line, small_struct_global_handle_line) holds on cxvm as natively, a pointer into a small by-value struct parameter passes its struct (small_struct_pointer_arg), a struct copy through a small *T copies the struct (small_struct_pointer_copy), u8 / u16 / u32 / f32 fields are their widths (narrow_unsigned_f32_fields), the sakshi fold logs and spans on cx, cx's 4 MiB code region holds a ~4 MB program, refuses a larger one by name, and carries the yukti crossos file (R19-R21), and the path-call files (pe_open_failure_errno, open_flags_per_target, atomic_write_temp_exclusive) and the filed file_write_atomic run on cxvm as natively (R22-R25), and audit_walk_fifo's walk, FIFO and forked child (getdents64 / mknodat / wait4 / sleep) on cxvm as natively (R26), and an impl above its struct types its untyped self on cxvm as natively (R27), and getenv / env_block answer the environment after alloc_reset() on cxvm as natively (R28), and regex_search writes no planted byte after alloc_reset() on cxvm as natively (R29), and net_connect_nb_eintr compiles no signal or loopback row for cx and its premise rows pass there (R30), and iv_dp8's i32 sum wraps on cxvm as natively (R31), and lib/args.cyr's cx arm answers no arguments (argc() 0, argv(n) 0) where cycc_cx refused argv() (R32 / R33), and getenv's block and the regex memo set up inside an alloc_push scope survive the scope's reset on cxvm as natively (R34), and niyama's five engines write no planted byte after alloc_reset() on cxvm as natively (R35), and path_which finds a runnable file on cxvm as natively (R36)"
 exit 0

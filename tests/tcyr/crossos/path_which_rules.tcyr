@@ -1,0 +1,554 @@
+# path_which_rules.tcyr — 6.7.20: lib/process.cyr's path_which(name) / path_which_in(path_env, name),
+# a bare program name looked up on $PATH (proposals/archived/2026-11-06-path-which.md; 6.7.20's D2 and
+# a2). Every rule is a row: only absolute entries searched (empty, `.` and relative ones skipped, with
+# a runnable file of that name planted where they point); a hit is a regular file with execute
+# permission, symlinks followed (a directory, a 0644 file, a 0755 FIFO and a dangling symlink passed
+# over for a later hit); first hit wins; a trailing separator not doubled; an empty name or one holding
+# a `/` is 0; a 0 list is 0; PATH unset is 0; one allocation per hit and none per miss; an entry past,
+# filling, or a byte short of the candidate buffer is skipped (each target's own size). The rows build
+# their own fixtures under the system temp directory (absolute, as the rule needs), named by pid.
+#
+# path_which itself reads the environment, which a test cannot set, so this program runs ITSELF again
+# (argv(0), through exec_env, which hands the copy exactly the environment given) with CY_PW_PHASE set,
+# as exec_cmd_forwards_environment.tcyr does: the copy's exit code is the row's answer. cx has no
+# argv(0) and no execve, so those rows are not cx's; cxvm serves stat and (6.7.20) access, so every
+# other row runs there (tests/gates/codegen/cx_crossos_rows_run.sh R35).
+#
+# WINDOWS has its own rows: `;` lists, quotes (a `;` inside them part of the entry), `.exe` appended
+# unless the name ends in `.exe` in any case, `.bat` / `.cmd` never answers, `X:\` / `\\?\` absolute
+# and `C:dir` / `\dir` skipped, a directory named `<n>.exe` passed over, the live system directory's
+# cmd.exe; a symlink is followed when the host lets this process make one (Developer Mode), else
+# those rows print `not run`. agnos is not a lib-test host (tests/gates/platform/
+# process_errno_constants_every_target.sh compiles a path_which caller for it). CHANGELOG [6.7.20]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/process.cyr"
+
+alloc_init();
+args_init();
+
+# `a` then `b` (then `c`), NUL-terminated, on the heap.
+fn _cat(a, b): i64 {
+    var la = strlen(a);
+    var lb = strlen(b);
+    var r = alloc(la + lb + 1);
+    if (r == 0) { panic("path_which_rules: alloc refused a fixture path"); }
+    memcpy(r, a, la);
+    memcpy(r + la, b, lb);
+    store8(r + la + lb, 0);
+    return r;
+}
+fn _cat3(a, b, c): i64 { return _cat(_cat(a, b), c); }
+
+# `pre` followed by `x` bytes up to `n` bytes in all, NUL-terminated, on the heap: an absolute entry
+# of exactly `n` bytes, for the rows at and past the candidate buffer (_PWH_CAP).
+fn _xs(pre, n): i64 {
+    var lp = strlen(pre);
+    var r = alloc(n + 1);
+    if (r == 0) { panic("path_which_rules: alloc refused a long entry"); }
+    memcpy(r, pre, lp);
+    var i = lp;
+    while (i < n) {
+        store8(r + i, 120);
+        i = i + 1;
+    }
+    store8(r + n, 0);
+    return r;
+}
+
+# 1 when the C strings `a` and `b` are equal (0 never equals anything).
+fn _same(a, b): i64 {
+    if (a == 0 || b == 0) { return 0; }
+    var n = strlen(a);
+    if (n != strlen(b)) { return 0; }
+    return memeq(a, b, n);
+}
+
+# A file at `p` holding `body`, created with permission bits `mode`: 0 when made.
+fn _mkfile(p, body, mode): i64 {
+    var fd = file_open(p, O_WRONLY | O_CREAT | O_TRUNC, mode);
+    if (fd < 0) { return fd; }
+    var n = strlen(body);
+    var w = file_write(fd, body, n);
+    file_close(fd);
+    if (w != n) { return 0 - 1; }
+    return 0;
+}
+
+# The directory separator, as a string.
+fn _sep(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return "\\";
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return "/";
+    #endif
+}
+
+# Print a row this host cannot run, by name.
+fn _not_run(why): i64 {
+    var a = "  not run: ";
+    sys_write(1, a, strlen(a));
+    sys_write(1, why, strlen(why));
+    sys_write(1, "\n", 1);
+    return 0;
+}
+
+# An absolute directory for this run's fixtures: <temp>/cyrius_pw.<pid> (TMPDIR or /tmp; Windows TEMP).
+fn _fixture_root(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var t = getenv("TEMP");
+    if (t == 0) { t = getenv("TMP"); }
+    if (t == 0) { panic("path_which_rules: TEMP and TMP are unset"); }
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var t = getenv("TMPDIR");
+    if (t == 0) { t = "/tmp"; }
+    if (load8(t) != 47) { t = "/tmp"; }
+    #endif
+    return _cat3(t, _sep(), test_scratch("cyrius_pw"));
+}
+
+#ifdef CYRIUS_TARGET_WIN
+# The working directory as UTF-8 (GetCurrentDirectoryW through GetProcAddress, as cbt/deps/vendor.cyr's
+# _win_cwd_read calls it); 0 when it cannot be read.
+fn _win_cwd(): i64 {
+    var k32 = syscall(0xF013, "kernel32.dll");
+    if (k32 == 0) { return 0; }
+    var gcd = syscall(0xF014, k32, "GetCurrentDirectoryW");
+    if (gcd == 0) { return 0; }
+    var wb[2056];
+    var n = callptr(gcd, 1024, &wb) & 0xFFFFFFFF;
+    if (n == 0 || n >= 1024) { return 0; }
+    return _win_u8_from_wide(&wb, n);
+}
+#endif
+
+# ── the copy: run with CY_PW_PHASE set, its exit code is the row's answer ──
+#   1  path_which("tool") is "<CY_PW_DIR><sep>e<sep>tool" (Windows: `tool.exe`) -> 0, else 1
+#   2  path_which("tool") is 0                                                     -> 0, else 1
+#   3  (Windows) path_which("tool") is "<CY_PW_DIR>\q;r\tool.exe"                  -> 0, else 1
+fn _pw_copy(ph): i64 {
+    var got = path_which("tool");
+    if (load8(ph) == 50) {
+        if (got == 0) { return 0; }
+        return 1;
+    }
+    var d = getenv("CY_PW_DIR");
+    if (d == 0) { return 3; }
+    #ifdef CYRIUS_TARGET_WIN
+    var want = _cat3(d, "\\e\\", "tool.exe");
+    if (load8(ph) == 51) { want = _cat3(d, "\\q;r\\", "tool.exe"); }
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var want = _cat3(d, "/e/", "tool");
+    #endif
+    if (_same(got, want) == 1) { return 0; }
+    return 1;
+}
+
+#ifndef CYRIUS_TARGET_CX
+var _pw_phase = getenv("CY_PW_PHASE");
+if (_pw_phase != 0) { sys_exit(_pw_copy(_pw_phase)); }
+
+# This program run again as a copy in exactly the environment `env`: its exit code.
+fn _pw_run(env): i64 {
+    var av = vec_new();
+    vec_push(av, argv(0));
+    return exec_env(av, env);
+}
+#endif
+
+var D = _fixture_root();
+var DS = _cat(D, _sep());
+
+#ifndef CYRIUS_TARGET_WIN
+# ── POSIX (Linux, macOS, cx) ──────────────────────────────────────────────────────────────────────
+var Da = _cat(DS, "a");
+var Db = _cat(DS, "b");
+var Dc = _cat(DS, "c");
+var Dd = _cat(DS, "d");
+var De = _cat(DS, "e");
+var Df = _cat(DS, "f");
+var Dg = _cat(DS, "g");
+var Ea = _cat(Da, "/tool");
+var Eb = _cat(Db, "/tool");
+var Ec = _cat(Dc, "/tool");
+var Ed = _cat(Dd, "/tool");
+var Ee = _cat(De, "/tool");
+var Ef = _cat(Df, "/tool");
+var Eg = _cat(Dg, "/tool");
+var T = test_scratch("cyrius_pw_cwd");
+var R = test_scratch("cyrius_pw_rel");
+var RT = _cat3(R, "/", T);
+
+# Every fixture removed (what is not there is ignored): before the rows, since a pid can repeat and a
+# killed run leaves its tree, and after them.
+fn _pw_clean(): i64 {
+    xunlink(T);
+    xunlink(RT);
+    xrmdir(R);
+    xrmdir(Ea);
+    xunlink(Eb);
+    xunlink(Ec);
+    xunlink(Ed);
+    xunlink(Ee);
+    xunlink(Ef);
+    xunlink(Eg);
+    xrmdir(Da);
+    xrmdir(Db);
+    xrmdir(Dc);
+    xrmdir(Dd);
+    xrmdir(De);
+    xrmdir(Df);
+    xrmdir(Dg);
+    xrmdir(D);
+    return 0;
+}
+
+_pw_clean();
+test_group("fixtures");
+assert_eq(xmkdir(D, 493), 0, "premise: the fixture root was made (absolute, under the temp directory)");
+xmkdir(Da, 493);
+xmkdir(Db, 493);
+xmkdir(Dc, 493);
+xmkdir(Dd, 493);
+xmkdir(De, 493);
+xmkdir(Df, 493);
+xmkdir(Dg, 493);
+xmkdir(R, 493);
+assert_eq(xmkdir(Ea, 493), 0, "premise: a/tool is a directory (0755)");
+assert_eq(_mkfile(Eb, "#!/bin/sh\nexit 0\n", 420), 0, "premise: b/tool is a 0644 file");
+assert_eq(sys_mknodat(AT_FDCWD, Ec, 4096 | 493, 0), 0, "premise: c/tool is a 0755 FIFO");
+assert_eq(xsymlink(_cat(DS, "no_such_target"), Ed), 0, "premise: d/tool is a dangling symlink");
+assert_eq(_mkfile(Ee, "#!/bin/sh\nexit 0\n", 493), 0, "premise: e/tool is a 0755 file");
+assert_eq(xsymlink("/bin/sh", Ef), 0, "premise: f/tool is a symlink to /bin/sh");
+assert_eq(_mkfile(Eg, "#!/bin/sh\nexit 0\n", 493), 0, "premise: g/tool is a 0755 file");
+
+test_group("a hit is a regular file with execute permission, symlinks followed (rule 2)");
+assert(_same(path_which_in(De, "tool"), Ee) == 1, "a 0755 file is found: e/tool");
+assert_eq(path_which_in(Da, "tool"), 0, "a directory named tool is no hit");
+assert_eq(path_which_in(Db, "tool"), 0, "a 0644 file is no hit");
+assert_eq(path_which_in(Dc, "tool"), 0, "a 0755 FIFO is no hit");
+assert_eq(path_which_in(Dd, "tool"), 0, "a dangling symlink is no hit");
+var Lall = _cat(_cat3(Da, ":", Db), _cat3(":", Dc, ":"));
+Lall = _cat3(Lall, Dd, _cat(":", De));
+assert(_same(path_which_in(Lall, "tool"), Ee) == 1,
+  "the directory, the 0644 file, the FIFO and the dangling link are passed over for e/tool");
+assert(_same(path_which_in(Df, "tool"), Ef) == 1, "a symlink to /bin/sh is found (stat follows it)");
+
+test_group("first hit wins; a trailing / is not doubled (rule 5)");
+assert(_same(path_which_in(_cat3(Dg, ":", De), "tool"), Eg) == 1, "g:e answers g/tool");
+assert(_same(path_which_in(_cat3(De, ":", Dg), "tool"), Ee) == 1, "e:g answers e/tool");
+assert(_same(path_which_in(_cat(De, "/"), "tool"), Ee) == 1, "e/ answers e/tool, not e//tool");
+assert(_same(path_which_in(_cat3("::", De, "::"), "tool"), Ee) == 1,
+  "empty entries around e are skipped, e still answers");
+
+test_group("only absolute entries are searched (rule 1)");
+assert_eq(_mkfile(T, "#!/bin/sh\nexit 0\n", 493), 0, "premise: a 0755 file of the name is planted in the cwd");
+assert_eq(_mkfile(RT, "#!/bin/sh\nexit 0\n", 493), 0, "premise: and in a relative directory");
+assert_eq(sys_access(T, 1), 0, "premise: the planted file is executable (access X_OK by its relative name)");
+assert_eq(path_which_in("", T), 0, "an empty list finds nothing");
+assert_eq(path_which_in(":", T), 0, "an empty entry is not the cwd");
+assert_eq(path_which_in(".", T), 0, "`.` is skipped");
+assert_eq(path_which_in(R, T), 0, "a relative entry is skipped");
+assert_eq(path_which_in(_cat3("./", R, ":.:"), T), 0, "`./<dir>`, `.` and empty entries together find nothing");
+
+test_group("names and lists that find nothing (rules 3 and 4)");
+assert_eq(path_which_in(De, "e/tool"), 0, "a name holding / is 0 (the caller has a path)");
+assert_eq(path_which_in(DS, "e/tool"), 0, "even when <entry>/<name> exists");
+assert_eq(path_which_in(De, ""), 0, "an empty name is 0");
+assert_eq(path_which_in(De, 0), 0, "a 0 name is 0");
+assert_eq(path_which_in(0, "tool"), 0, "a 0 list is 0");
+var big = alloc(5008);
+store8(big, 47);
+var bi = 1;
+while (bi < 5000) {
+    store8(big + bi, 120);
+    bi = bi + 1;
+}
+store8(big + 5000, 0);
+assert(_same(path_which_in(_cat3(big, ":", De), "tool"), Ee) == 1,
+  "a 5,000-byte entry (past PATH_MAX) is skipped, the next one answers");
+# At the candidate buffer's edge (_PWH_CAP, 4,096): an entry that fills it has no room for the
+# separator, and one a byte shorter has room for the separator but not the name.
+assert(_same(path_which_in(_cat3(_xs("/", 4096), ":", De), "tool"), Ee) == 1,
+  "a 4,096-byte entry (fills the candidate buffer) is skipped, the next one answers");
+assert(_same(path_which_in(_cat3(_xs("/", 4095), ":", De), "tool"), Ee) == 1,
+  "a 4,095-byte entry (room for the separator, not the name) is skipped, the next one answers");
+
+test_group("one allocation per hit, none per miss (rule 8)");
+# 1,000 misses natively; 100 on cx, where every stat goes through cxvm (1,000 take ~10 s there). One
+# allocation per miss would show at 1.
+#ifdef CYRIUS_TARGET_CX
+var PW_N = 100;
+#endif
+#ifndef CYRIUS_TARGET_CX
+var PW_N = 1000;
+#endif
+var Lmiss = _cat3(Da, ":", _cat3(Db, ":", _cat3(Dc, ":", Dd)));
+var u0 = alloc_used();
+var k = 0;
+var hits = 0;
+while (k < PW_N) {
+    if (path_which_in(Lmiss, "tool") != 0) { hits = hits + 1; }
+    k = k + 1;
+}
+assert_eq(hits, 0, "PW_N path_which_in misses find nothing");
+assert_eq(alloc_used() - u0, 0, "PW_N path_which_in misses allocate nothing");
+path_which("cyrius_pw_no_such_tool");                # the first call reads the environment block
+var u1 = alloc_used();
+k = 0;
+while (k < PW_N) {
+    if (path_which("cyrius_pw_no_such_tool") != 0) { hits = hits + 1; }
+    k = k + 1;
+}
+assert_eq(alloc_used() - u1, 0, "PW_N path_which misses allocate nothing");
+var u2 = alloc_used();
+var h2 = path_which_in(Lall, "tool");
+var g2 = alloc_used() - u2;
+var u3 = alloc_used();
+alloc(strlen(Ee) + 1);
+var g3 = alloc_used() - u3;
+assert(g2 > 0 && g2 == g3, "a hit allocates exactly one copy of its answer");
+
+test_group("path_which reads PATH from the environment (rule 4)");
+var sh = path_which("sh");
+assert(sh != 0, "path_which(\"sh\") finds sh on this host's PATH");
+assert(sh != 0 && load8(sh) == 47, "its answer is absolute");
+#ifndef CYRIUS_TARGET_CX
+var xr = 0 - 99;
+if (sh != 0) {
+    var xa = vec_new();
+    vec_push(xa, sh);
+    vec_push(xa, "-c");
+    vec_push(xa, "exit 7");
+    xr = exec_vec(xa);
+}
+assert_eq(xr, 7, "the answer runs through exec_vec (sh -c 'exit 7' -> 7)");
+var e1 = vec_new();
+vec_push(e1, "CY_PW_PHASE=1");
+vec_push(e1, _cat("CY_PW_DIR=", D));
+vec_push(e1, _cat("PATHX=", Dg));
+vec_push(e1, _cat("XPATH=", Dg));
+vec_push(e1, _cat("Path=", Dg));
+vec_push(e1, _cat3("PATH=", Da, _cat(":", De)));
+assert_eq(_pw_run(e1), 0, "P1 the copy's path_which reads PATH= (not PATHX, XPATH or Path) and answers e/tool");
+var e2 = vec_new();
+vec_push(e2, "CY_PW_PHASE=2");
+vec_push(e2, _cat("Path=", De));
+assert_eq(_pw_run(e2), 0, "P2 PATH unset: the copy's path_which(\"tool\") is 0 (no default list)");
+var e3 = vec_new();
+vec_push(e3, "CY_PW_PHASE=2");
+vec_push(e3, _cat("PATH=", De));
+assert_eq(_pw_run(e3), 1, "P3 control: with PATH set the same copy finds tool (so P2's 0 is PATH's absence)");
+#endif
+
+_pw_clean();
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+# ── Windows ───────────────────────────────────────────────────────────────────────────────────────
+var SD = _win_sysdir();
+var wDa = _cat(DS, "a");
+var wDb = _cat(DS, "b");
+var wDe = _cat(DS, "e");
+var Dq = _cat(DS, "q;r");
+var Ds = _cat(DS, "s");
+var Dl = _cat(DS, "l");
+var wEa = _cat(wDa, "\\tool.exe");
+var wEe = _cat(wDe, "\\tool.exe");
+var Eq = _cat(Dq, "\\tool.exe");
+var Es = _cat(Ds, "\\tool.exe");
+var El = _cat(Dl, "\\tool.exe");
+var Bb = _cat(wDb, "\\tool.bat");
+var Bc = _cat(wDb, "\\tool.cmd");
+var Bn = _cat(wDb, "\\tool");
+var wT = test_scratch("cyrius_pw_cwd");
+var TX = _cat(wT, ".exe");
+var wR = test_scratch("cyrius_pw_rel");
+var RTX = _cat3(wR, "\\", TX);
+
+# Every fixture removed (what is not there is ignored): before the rows — a pid can repeat (wine's
+# do) and a killed run leaves its tree — and after them.
+fn _pw_clean(): i64 {
+    xunlink(Es);
+    xunlink(El);
+    xrmdir(Ds);
+    xrmdir(Dl);
+    xunlink(TX);
+    xunlink(RTX);
+    xrmdir(wR);
+    xrmdir(wEa);
+    xunlink(wEe);
+    xunlink(Eq);
+    xunlink(Bb);
+    xunlink(Bc);
+    xunlink(Bn);
+    xrmdir(wDa);
+    xrmdir(wDb);
+    xrmdir(wDe);
+    xrmdir(Dq);
+    xrmdir(D);
+    return 0;
+}
+
+_pw_clean();
+test_group("fixtures");
+assert_eq(xmkdir(D, 493), 0, "premise: the fixture root was made (absolute, under the temp directory)");
+xmkdir(wDa, 493);
+xmkdir(wDb, 493);
+xmkdir(wDe, 493);
+xmkdir(Dq, 493);
+xmkdir(Ds, 493);
+xmkdir(Dl, 493);
+xmkdir(wR, 493);
+assert(SD != 0, "premise: the system directory reads (GetSystemDirectoryW)");
+assert_eq(xmkdir(wEa, 493), 0, "premise: a\\tool.exe is a directory");
+assert_eq(_mkfile(wEe, "MZ", 493), 0, "premise: e\\tool.exe is a file");
+assert_eq(_mkfile(Eq, "MZ", 493), 0, "premise: `q;r`\\tool.exe is a file (a `;` in a directory name)");
+assert_eq(_mkfile(Bb, "@exit 0\r\n", 493), 0, "premise: b\\tool.bat is a batch file");
+assert_eq(_mkfile(Bc, "@exit 0\r\n", 493), 0, "premise: b\\tool.cmd is a batch file");
+assert_eq(_mkfile(Bn, "MZ", 493), 0, "premise: b\\tool has no extension");
+
+test_group("the candidate is <dir>\\<name>.exe, or <name> as given when it ends in .exe (a2)");
+var CMD = _cat(SD, "\\cmd.exe");
+assert(_same(path_which_in(SD, "cmd"), CMD) == 1, "the system directory's cmd is <sysdir>\\cmd.exe");
+assert(_same(path_which_in(SD, "cmd.exe"), CMD) == 1, "cmd.exe is tried as given, not as cmd.exe.exe");
+assert(_same(path_which_in(SD, "CMD.EXE"), _cat(SD, "\\CMD.EXE")) == 1, "CMD.EXE too (any case), spelled as given");
+assert(_same(path_which_in(wDe, "tool"), wEe) == 1, "e\\tool.exe is found by `tool`");
+assert_eq(path_which_in(wDb, "tool"), 0, "a .bat, a .cmd and an extensionless file are never the answer for `tool`");
+assert_eq(path_which_in(wDb, "tool.bat"), 0, "nor for `tool.bat` (tool.bat.exe is tried)");
+assert_eq(path_which_in(wDa, "tool"), 0, "a directory named tool.exe is no hit");
+assert(_same(path_which_in(_cat3(wDa, ";", wDe), "tool"), wEe) == 1, "the directory is passed over for e\\tool.exe");
+
+test_group("`;` lists, quotes, separators (rules 5 and 6)");
+assert(_same(path_which_in(_cat3("\"", SD, "\""), "cmd"), CMD) == 1, "a quoted entry: the quotes are dropped");
+assert(_same(path_which_in(_cat3("\"", Dq, "\""), "tool"), Eq) == 1, "a `;` inside quotes is part of the entry");
+assert_eq(path_which_in(Dq, "tool"), 0, "unquoted, `q;r` is two entries");
+assert(_same(path_which_in(_cat(SD, "\\"), "cmd"), CMD) == 1, "a trailing \\ is not doubled");
+assert(_same(path_which_in(_cat(wDe, "/"), "tool"), _cat(wDe, "/tool.exe")) == 1, "nor a trailing /");
+assert(_same(path_which_in(_cat3(";;", wDe, ";"), "tool"), wEe) == 1, "empty entries are skipped");
+assert(_same(path_which_in(_cat("\\\\?\\", wDe), "tool"), _cat3("\\\\?\\", wDe, "\\tool.exe")) == 1,
+  "a \\\\?\\ entry is absolute");
+
+test_group("an entry longer than the candidate buffer is skipped");
+# The Windows buffer (_PWH_CAP, 102,400 bytes) is its own constant: past it, filling it (no room for
+# the separator), and a byte shorter (room for the separator, not the name).
+assert(_same(path_which_in(_cat3(_xs("C:\\", 102503), ";", wDe), "tool"), wEe) == 1,
+  "an entry longer than the 102,400-byte frame buffer is skipped, the next one answers");
+assert(_same(path_which_in(_cat3(_xs("C:\\", 102400), ";", wDe), "tool"), wEe) == 1,
+  "a 102,400-byte entry (fills the candidate buffer) is skipped, the next one answers");
+assert(_same(path_which_in(_cat3(_xs("C:\\", 102399), ";", wDe), "tool"), wEe) == 1,
+  "a 102,399-byte entry (room for the separator, not the name) is skipped, the next one answers");
+
+test_group("only absolute entries are searched (rule 1)");
+assert_eq(_mkfile(TX, "MZ", 493), 0, "premise: <name>.exe is planted in the cwd");
+assert_eq(_mkfile(RTX, "MZ", 493), 0, "premise: and in a relative directory");
+assert_eq(sys_access(TX, 0), 0, "premise: the planted file exists by its relative name");
+assert_eq(path_which_in(".", wT), 0, "`.` is skipped");
+assert_eq(path_which_in(wR, wT), 0, "a relative entry is skipped");
+assert_eq(path_which_in(_cat3(";.;", wR, ";"), wT), 0, "`;;`, `.` and a relative entry together find nothing");
+# The same directory spelled the two ways that depend on the process: `X:<dir>` (relative to drive
+# X's current directory) and `\<path>` (the current drive's root). With X the cwd's own drive both
+# name the planted file, which the absolute `<cwd>\<dir>` finds.
+var CW = _win_cwd();
+assert(CW != 0 && load8(CW + 1) == 58, "premise: the working directory reads, drive-rooted");
+var CWR = _cat3(CW, "\\", wR);
+assert(_same(path_which_in(CWR, wT), _cat3(CWR, "\\", TX)) == 1,
+  "premise: <cwd>\\<dir> (absolute) finds the planted file");
+var DRL = alloc(3);
+store8(DRL, load8(CW));
+store8(DRL + 1, 58);
+store8(DRL + 2, 0);
+assert_eq(path_which_in(_cat(DRL, wR), wT), 0, "a drive-relative <drive>:<dir> on the cwd's drive is skipped");
+assert_eq(path_which_in(CWR + 2, wT), 0, "a current-drive-rooted \\<path> is skipped");
+assert_eq(path_which_in(SD + 2, "cmd"), 0, "a current-drive-rooted \\<sysdir> is skipped");
+
+test_group("names that find nothing (rule 3)");
+assert_eq(path_which_in(SD, "system32\\cmd"), 0, "a name holding \\ is 0");
+assert_eq(path_which_in(SD, "x/cmd"), 0, "a name holding / is 0");
+assert_eq(path_which_in(SD, "c:cmd"), 0, "a name holding : is 0");
+assert_eq(path_which_in(SD, ""), 0, "an empty name is 0");
+assert_eq(path_which_in(0, "cmd"), 0, "a 0 list is 0");
+
+test_group("a symlink is followed (rule 2)");
+var mk = xsymlink(wEe, Es);
+if (mk == 0) {
+    assert(_same(path_which_in(Ds, "tool"), Es) == 1, "a symlink to e\\tool.exe is found");
+} else { _not_run("no symlink here (Developer Mode off): a symlink to a file is found"); }
+var mk2 = xsymlink(_cat(DS, "no_such_target.exe"), El);
+if (mk2 == 0) {
+    assert_eq(path_which_in(Dl, "tool"), 0, "a dangling symlink is no hit (GetFileAttributesW answers for the link)");
+} else { _not_run("no symlink here (Developer Mode off): a dangling symlink is no hit"); }
+
+test_group("one allocation per hit, none per miss (rule 8)");
+var wLmiss = _cat3(wDa, ";", wDb);
+var wu0 = alloc_used();
+var wk = 0;
+var whits = 0;
+while (wk < 1000) {
+    if (path_which_in(wLmiss, "tool") != 0) { whits = whits + 1; }
+    wk = wk + 1;
+}
+assert_eq(whits, 0, "1,000 path_which_in misses find nothing");
+assert_eq(alloc_used() - wu0, 0, "1,000 path_which_in misses allocate nothing");
+var wu1 = alloc_used();
+wk = 0;
+while (wk < 1000) {
+    if (path_which("cyrius_pw_no_such_tool") != 0) { whits = whits + 1; }
+    wk = wk + 1;
+}
+assert_eq(alloc_used() - wu1, 0, "1,000 path_which misses allocate nothing (PATH read into the frame)");
+var wu2 = alloc_used();
+var wh2 = path_which_in(wDe, "tool");
+var wg2 = alloc_used() - wu2;
+var wu3 = alloc_used();
+alloc(strlen(wEe) + 1);
+var wg3 = alloc_used() - wu3;
+assert(wg2 > 0 && wg2 == wg3, "a hit allocates exactly one copy of its answer");
+
+test_group("path_which reads PATH from the environment (rule 4)");
+var lc = path_which("cmd");
+assert(lc != 0, "path_which(\"cmd\") finds cmd.exe on this host's PATH");
+var wxr = 0 - 99;
+if (lc != 0) {
+    var wxa = vec_new();
+    vec_push(wxa, lc);
+    vec_push(wxa, "/c");
+    vec_push(wxa, "exit 7");
+    wxr = exec_vec(wxa);
+}
+assert_eq(wxr, 7, "the answer runs through exec_vec (cmd /c exit 7 -> 7)");
+var we1 = vec_new();
+vec_push(we1, "CY_PW_PHASE=1");
+vec_push(we1, _cat("CY_PW_DIR=", D));
+vec_push(we1, _cat("PATHX=", wDa));
+vec_push(we1, _cat3("Path=", wDa, _cat(";", wDe)));
+assert_eq(_pw_run(we1), 0, "P1 the copy's path_which reads Path (Windows names fold case) and answers e\\tool.exe");
+var e4 = vec_new();
+vec_push(e4, "CY_PW_PHASE=3");
+vec_push(e4, _cat("CY_PW_DIR=", D));
+vec_push(e4, _cat3("Path=", wDa, _cat3(";\"", Dq, _cat("\";", wDe))));
+assert_eq(_pw_run(e4), 0,
+  "P4 in the environment's PATH too, a `;` inside quotes is part of the entry: `q;r`\\tool.exe");
+var we2 = vec_new();
+vec_push(we2, "CY_PW_PHASE=2");
+vec_push(we2, _cat("PATHX=", wDe));
+assert_eq(_pw_run(we2), 0, "P2 PATH unset: the copy's path_which(\"tool\") is 0 (no default list)");
+var we3 = vec_new();
+vec_push(we3, "CY_PW_PHASE=2");
+vec_push(we3, _cat("PATH=", wDe));
+assert_eq(_pw_run(we3), 1, "P3 control: with PATH set the same copy finds tool (so P2's 0 is PATH's absence)");
+
+_pw_clean();
+#endif
+
+var r = assert_summary();

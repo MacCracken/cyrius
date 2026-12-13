@@ -641,6 +641,32 @@ Process management with Result returns.
 | `wait_pid` | `wait_pid(pid) → Result(exit)` | Wait for pid |
 | `exec_capture` | `exec_capture(args, buf, len) → n` | Capture stdout (cstr argv vec); the exit status is discarded |
 | `exec_capture_status` | `exec_capture_status(args, buf, len, st) → n` | Capture stdout AND report the end: `st[0]` = exit code / 128+sig / -2 deadline kill / -1 nothing ran or the end was never observed (e.g. an inherited SIGCHLD = SIG_IGN), `st[1]` = 1 on a signal death (6.6.7). Use it whenever a failed run must not read as short output |
+| `path_which` | `path_which(name) → cstr/0` | The first runnable file named `name` on `$PATH`, as a fresh absolute path, or 0 (6.7.20). The answer feeds `exec_vec` / `exec_capture` / `exec_env`, which do no PATH lookup themselves |
+| `path_which_in` | `path_which_in(path_env, name) → cstr/0` | The same search over a PATH-shaped string (`:`-separated; `;` on Windows) the caller holds; 0 for a 0 list (6.7.20) |
+
+**`path_which` — a bare name looked up on `$PATH` (6.7.20).** `execve(2)` does no PATH lookup, so a program that runs
+a tool by name without a shell asks `path_which` for its path first. Its rules, on every target:
+- **Only absolute entries are searched.** An empty entry, `.` and any relative entry are skipped — what they name is
+  chosen by the current directory (POSIX searches the cwd for an empty entry; this does not).
+- **A hit is a regular file with execute permission**, symlinks followed (stat, `S_ISREG`, `access(X_OK)`): a
+  directory, a FIFO, a file without `x` and a dangling link are passed over. The first hit wins. agnos has no
+  `access(2)`, so there a regular file is a hit. `access` asks about the real uid, and the file can change between the
+  lookup and the exec.
+- **A name that is empty or holds a `/`** (on Windows also `\` or `:`) is 0: the caller already has a path.
+- **PATH unset is 0** — no built-in default list; pass your own to `path_which_in`.
+- **A trailing separator is not doubled**: `/usr/bin/` gives `/usr/bin/sh`.
+- **Windows**: entries split on `;` (one inside double quotes is part of the entry) and every `"` is dropped; the
+  candidate is `<dir>\<name>.exe`, or `<dir>\<name>` when the name already ends in `.exe` in any case, so `git` and
+  `git.exe` both find `git.exe`. A `.bat` / `.cmd` is never an answer (`exec_vec`'s arguments must not reach cmd.exe's
+  parser). Absolute is `X:\`, `X:/` or a UNC / `\\?\` path; `\dir` and `C:dir` depend on the current drive or
+  directory and are skipped. A hit is a file that is not a directory (a symlink is followed; an App Execution Alias
+  counts).
+- **One allocation per hit — the answer — and none per miss**: the candidate is built in a frame buffer and PATH is
+  read where it lies (`env_block`: on Linux `/proc/self/environ`, so without `/proc` PATH reads as unset, and on
+  macOS the entry envp; agnos: the staged envp; Windows: `GetEnvironmentVariableW` into the frame). A refused
+  allocation is 0. On cx the hit test needs cxvm's `access` route (6.7.20); a Windows host's cxvm serves no `stat`, so
+  there it finds nothing, and on a macOS host's cxvm a guest has no environment (no `/proc`), so `path_which` answers 0
+  there, while `path_which_in` works.
 
 **Any capture length (6.7.19).** The capture reads ask for at most 1 GiB each, so `len` may be any size. Before,
 a `len` over INT_MAX captured nothing on macOS (Darwin refuses the one read, and the child then died of the SIGPIPE

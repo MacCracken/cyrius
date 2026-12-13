@@ -61,6 +61,9 @@
 # PATH, cc present; and a PATH without clang), under sh and bash -eo pipefail: the gate exits 77
 # naming H8's guard rows and H11 (no clang: naming H8's clang guard rows and H10's cross-target
 # rows). Mutation: the 6.7.11 gate under the same fake uname exits 0 with PASS, 6 rows unrun.
+# 6.7.20 (met in the pathw lane gate): the clang SKIP lines said "no clang on this host" where the
+# gate looks on PATH only — the dev box has clang in /usr/lib/llvm22/bin, off PATH, and a lane wrote
+# "no clang on this box" from the line. They say "no clang on PATH" now. CHANGELOG [6.7.20]
 # 6.7.12 — H12, A `: stack` ENUM RETURN (issues/archived/2026-10-14-cyrius-header-stack-enum-return-prints-cyr-val.md,
 # D23, the user 2026-10-15): `: Result` / `: Option` / `: Tagged` / an own `enum E: stack` return is
 # cyr_val2 (tag w0, payload w1) under the x86_64 SysV guard — cycc lands the pair in x0:x2 on aarch64
@@ -420,7 +423,7 @@ if command -v clang > /dev/null 2>&1; then
         check "o7 + o8b: clang --target=$tg" 0 "$(clang --target=$tg -ffreestanding -std=c11 -pedantic-errors -fsyntax-only -x c o7 > /dev/null 2>&1 && clang --target=$tg -ffreestanding -std=c11 -pedantic-errors -fsyntax-only -x c o8b > /dev/null 2>&1; echo $?)"
     done
 else
-    echo "  SKIP (named): H8's clang guard rows and H10's cross-target rows — no clang on this host"; skips=$((skips + 1))
+    echo "  SKIP (named): H8's clang guard rows and H10's cross-target rows — no clang on PATH (an llvm install outside PATH, e.g. /usr/lib/llvm*/bin, is not looked for)"; skips=$((skips + 1))
 fi
 
 # ── H11: a real C caller, through the header, on x86_64 Linux (the one target whose cycc emits a
@@ -725,7 +728,7 @@ if [ "$CCX86" = 1 ]; then
             check "o12 + o12b: clang --target=$tg" 0 "$(clang --target=$tg -ffreestanding -std=c11 -pedantic-errors -fsyntax-only -x c o12 > /dev/null 2>&1 && clang --target=$tg -ffreestanding -std=c11 -pedantic-errors -fsyntax-only -x c o12b > /dev/null 2>&1; echo $?)"
         done
     else
-        echo "  SKIP (named): H12's clang guard rows — no clang on this host"; skips=$((skips + 1))
+        echo "  SKIP (named): H12's clang guard rows — no clang on PATH (an llvm install outside PATH, e.g. /usr/lib/llvm*/bin, is not looked for)"; skips=$((skips + 1))
     fi
     for f in o12 o12b o12p o12q o12r o12n; do
         check "$f: cc -std=c11 -pedantic-errors (and -D_WIN64)" "0 0" "$(cc -std=c11 -pedantic-errors -fsyntax-only -x c "$f" > /dev/null 2>&1; echo $?) $(cc -std=c11 -pedantic-errors -fsyntax-only -D_WIN64 -x c "$f" > /dev/null 2>&1; echo $?)"
