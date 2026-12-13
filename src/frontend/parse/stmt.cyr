@@ -1028,29 +1028,11 @@ fn _PARSE_STMT_IMPL(S): i64 {
         }
         var stk_aligned = (stk_size + 7) & (0 - 8);
         var stk_nslots = stk_aligned / 8;
-        # Reject duplicate name (same rule as regular locals)
-        var stk_existing = FINDLOCAL(S, stk_noff);
-        if (stk_existing >= 0) {
-            if (GLDEP(S, stk_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-        }
-        # Anonymous filler slots — FINDLOCAL skips `sn < 0` entries.
-        var stk_j = 0;
-        while (stk_j < stk_nslots - 1) {
-            var stk_li = GFLC(S);
-            SLNAME(S, stk_li, 0 - 1);
-            SLDEP(S, stk_li, GSDEP(S));
-            SLTYPE(S, stk_li, 0);
-            SFLC(S, stk_li + 1);
-            stk_j = stk_j + 1;
-        }
-        # Named slot at the deepest frame offset — this is where
-        # `&buf` and `buf` resolve via FINDLOCAL.
-        var stk_named = GFLC(S);
-        SLNAME(S, stk_named, stk_noff);
-        SLDEP(S, stk_named, GSDEP(S));
+        # The duplicate check (as a regular local's), the anonymous fillers (name -1: FINDLOCAL skips them) and the
+        # named slot at the deepest frame offset, where `&buf` and `buf` resolve (SLTYPE 0) — the stack array's
+        # reservation, `_sci_slots`. CHANGELOG [6.7.20]
+        var stk_named = _sci_slots(S, stk_noff, 0, stk_nslots);
         _stk_named_marks(S, stk_named, stk_nslots);   # 6.6.5: the slots ARE the buffer; 6.7.6: a bare array
-        SLTYPE(S, stk_named, 0);
-        SFLC(S, stk_named + 1);
         return 0;
     }
     # Block statement: { ... }
