@@ -54,6 +54,25 @@ fn _enum_mem_name(S, emit_code, enoff): i64 {
     return 0 - 1;
 }
 
+# A payload variant's constructor name, the variant's name `vnoff` copied into the name pool (NUL-terminated): its
+# offset. Pass 1 registers the constructor under it (REGFN), pass 2 looks it up (FINDFN). v5.11.65 (the compiler
+# heap guard-page gap): NPOS_GUARD bounded by the name's own length, not a magic 256. 6.7.20: one copy of what both
+# passes open-coded. CHANGELOG [6.7.20]
+fn _enum_ctor_noff(S, vnoff): i64 {
+    var n = 0;
+    while (load8(S + 0xEC00000 + vnoff + n) != 0) { n = n + 1; }
+    NPOS_GUARD(S, n + 1);
+    var w = GNPOS(S);
+    var i = 0;
+    while (i < n) {
+        store8(S + 0xEC00000 + w + i, load8(S + 0xEC00000 + vnoff + i));
+        i = i + 1;
+    }
+    store8(S + 0xEC00000 + w + n, 0);
+    SNPOS(S, w + n + 1);
+    return w;
+}
+
 # ⛔ 6.7.17 (the user's D101, 2026-10-22: "refuse it by name, as a fn's / struct's unknown bound") — AN ENUM'S
 # TYPE-PARAMETER BOUNDS ARE LOOKED UP: `enum E<T: Nope> { A }` compiled — the list was stepped (`_tpl_skip`) and no
 # bound read, where `struct B<T: Nope>` and `fn f<T: Nope>` are "unknown trait 'Nope' in the bound on type parameter
@@ -201,18 +220,7 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                     if (is_stack_enum == 1) {
                         if (ctor_arity > 1) { ERR_MSG(S, "stack enum variant takes 0 or 1 fields (the pair holds tag + one payload)", 73); }
                     }
-                    # v5.11.65 (the compiler heap guard-page gap): bound NPOS_GUARD by actual
-                    # variant-name length; was magic-256.
-                    var _vnlen2 = 0; while (load8(S + 0xEC00000 + vnoff + _vnlen2) != 0) { _vnlen2 = _vnlen2 + 1; }
-                    NPOS_GUARD(S, _vnlen2 + 1);
-                    var cwp2 = GNPOS(S);
-                    var cnoff2 = cwp2;
-                    var cri2 = 0;
-                    var crc2 = load8(S + 0xEC00000 + vnoff + cri2);
-                    while (crc2 != 0) { store8(S + 0xEC00000 + cwp2, crc2); cwp2 = cwp2 + 1; cri2 = cri2 + 1; crc2 = load8(S + 0xEC00000 + vnoff + cri2); }
-                    store8(S + 0xEC00000 + cwp2, 0); cwp2 = cwp2 + 1;
-                    SNPOS(S, cwp2);
-                    var cfi = FINDFN(S, cnoff2);
+                    var cfi = FINDFN(S, _enum_ctor_noff(S, vnoff));   # the constructor pass 1 registered
                     if (cfi >= 0) {
                         # v6.5.67 — MARK A STACK-ENUM CONSTRUCTOR AS PAIR-RETURNING (fn flag 256).
                         #
@@ -362,18 +370,7 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                     # intrinsic (the call lowers to the intrinsic, or SIGSEGVs). A unit variant
                     # declares no fn and stays accepted (`E.mulh64`). CHANGELOG [6.6.20]
                     _RSV_INTRINSIC_DECL(S, vnoff, vti, 0);
-                    # v5.11.65 (the compiler heap guard-page gap): bound NPOS_GUARD by actual
-                    # variant-name length; was magic-256.
-                    var _vnlen1 = 0; while (load8(S + 0xEC00000 + vnoff + _vnlen1) != 0) { _vnlen1 = _vnlen1 + 1; }
-                    NPOS_GUARD(S, _vnlen1 + 1);
-                    var cwp = GNPOS(S);
-                    var cnoff = cwp;
-                    var cri = 0;
-                    var crc = load8(S + 0xEC00000 + vnoff + cri);
-                    while (crc != 0) { store8(S + 0xEC00000 + cwp, crc); cwp = cwp + 1; cri = cri + 1; crc = load8(S + 0xEC00000 + vnoff + cri); }
-                    store8(S + 0xEC00000 + cwp, 0); cwp = cwp + 1;
-                    SNPOS(S, cwp);
-                    REGFN(S, cnoff);
+                    REGFN(S, _enum_ctor_noff(S, vnoff));
                 }
             } else {
                 # Pass 2 enum init (emit_code == 1): just set constant values
