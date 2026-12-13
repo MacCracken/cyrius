@@ -3724,12 +3724,14 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                 # standing between that change and a silent miscompile.
                 var _swn = L64(S + 0x1AC800);
                 if (_nrn > 0 && _nrn < 1024 && _jsn < 1024 && _swn <= 256) {
+                    # Sort the runs by CP and prefix-sum them first, so every stage's shift is a bisect
+                    # (`_nop_sort_prefix`). CHANGELOG [6.7.20]
+                    _nop_sort_prefix(S, _nrn);
                     # Stage 1: update intra-fn jump disp32s.
                     # For each tracked source CP: decode disp32, compute
                     # target, recompute new disp using shift_at(src) and
                     # shift_at(tgt). shift_at(p) = sum of nop lens where
-                    # nop_cp < p (linear scan; runs are emit-order which
-                    # may not be CP-sorted, so check all).
+                    # nop_cp < p.
                     var _ji = 0;
                     while (_ji < _jsn) {
                         var _src_cp = L64(S + 0x1A0008 + _ji * 8);
@@ -3737,17 +3739,7 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                         var _disp = load8(_da) | (load8(_da + 1) << 8) | (load8(_da + 2) << 16) | (load8(_da + 3) << 24);
                         if (_disp >= 0x80000000) { _disp = _disp - 0x100000000; }
                         var _tgt_cp = _src_cp + 4 + _disp;
-                        var _ssh = 0;
-                        var _tsh = 0;
-                        var _ni = 0;
-                        while (_ni < _nrn) {
-                            var _ncp = L64(S + 0x1A2010 + _ni * 16);
-                            var _nlen = L64(S + 0x1A2010 + _ni * 16 + 8);
-                            if (_ncp < _src_cp) { _ssh = _ssh + _nlen; }
-                            if (_ncp < _tgt_cp) { _tsh = _tsh + _nlen; }
-                            _ni = _ni + 1;
-                        }
-                        var _nd = _disp - _tsh + _ssh;
+                        var _nd = _disp - _nop_shift_at(S, _nrn, _tgt_cp) + _nop_shift_at(S, _nrn, _src_cp);
                         store8(_da + 0, _nd & 0xFF);
                         store8(_da + 1, (_nd >> 8) & 0xFF);
                         store8(_da + 2, (_nd >> 16) & 0xFF);
@@ -3768,14 +3760,7 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                     while (_fxi < _fcn) {
                         var _fa = _fixup_base + _fxi * 16;
                         var _fcp = L64(_fa);
-                        var _fsh = 0;
-                        var _ni2 = 0;
-                        while (_ni2 < _nrn) {
-                            var _ncp2 = L64(S + 0x1A2010 + _ni2 * 16);
-                            if (_ncp2 < _fcp) { _fsh = _fsh + L64(S + 0x1A2010 + _ni2 * 16 + 8); }
-                            _ni2 = _ni2 + 1;
-                        }
-                        S64(_fa, _fcp - _fsh);
+                        S64(_fa, _fcp - _nop_shift_at(S, _nrn, _fcp));
                         _fxi = _fxi + 1;
                     }
                     # Stage 3: shift jump-target table entries (used by LASE
@@ -3788,14 +3773,7 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                     while (_jti < _jtc) {
                         var _jta = S + 0x19E008 + _jti * 8;
                         var _jcp = L64(_jta);
-                        var _jsh = 0;
-                        var _ni3 = 0;
-                        while (_ni3 < _nrn) {
-                            var _ncp3 = L64(S + 0x1A2010 + _ni3 * 16);
-                            if (_ncp3 < _jcp) { _jsh = _jsh + L64(S + 0x1A2010 + _ni3 * 16 + 8); }
-                            _ni3 = _ni3 + 1;
-                        }
-                        S64(_jta, _jcp - _jsh);
+                        S64(_jta, _jcp - _nop_shift_at(S, _nrn, _jcp));
                         _jti = _jti + 1;
                     }
                     # Stage 3b (v6.5.20): repair switch jump-table entries. MUST run
@@ -3841,29 +3819,8 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                         }
                         IR_SCLO(_irn);
                     }
-                    # Stage 4: compact bytes. Sort NOP runs by CP first
-                    # (insertion sort; nrn ≤ 1024). Picker emit order isn't
-                    # strictly CP-monotone (multiple intervals patched in
-                    # interval order, not emit order).
-                    var _si = 1;
-                    while (_si < _nrn) {
-                        var _kcp = L64(S + 0x1A2010 + _si * 16);
-                        var _klen = L64(S + 0x1A2010 + _si * 16 + 8);
-                        var _sj = _si - 1;
-                        var _sd = 0;
-                        while (_sj >= 0 && _sd == 0) {
-                            var _pcp = L64(S + 0x1A2010 + _sj * 16);
-                            if (_pcp > _kcp) {
-                                S64(S + 0x1A2010 + (_sj + 1) * 16, _pcp);
-                                S64(S + 0x1A2010 + (_sj + 1) * 16 + 8, L64(S + 0x1A2010 + _sj * 16 + 8));
-                                _sj = _sj - 1;
-                            } else { _sd = 1; }
-                        }
-                        S64(S + 0x1A2010 + (_sj + 1) * 16, _kcp);
-                        S64(S + 0x1A2010 + (_sj + 1) * 16 + 8, _klen);
-                        _si = _si + 1;
-                    }
-                    # Now compact: walk save_cp..GCP, skip NOP-run bytes,
+                    # Stage 4: compact bytes, over the runs `_nop_sort_prefix` sorted by CP.
+                    # Walk save_cp..GCP, skip NOP-run bytes,
                     # copy non-NOP bytes back to write-pointer. From the save block, not fn_start:
                     # the dead saves' run lies below fn_start, and a run the walk starts past is
                     # never matched — every later run would be skipped with it. CHANGELOG [6.7.20]

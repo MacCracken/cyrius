@@ -129,17 +129,56 @@ fn IS_JUMP_TARGET(S, off): i64 {
     return 0;
 }
 
-# v6.5.20 — shift helper for the NOP-harvest compactor: total bytes deleted BEFORE
-# code position `p`. Same linear scan the jump/fixup/target stages run inline (runs
-# are emit-order, not CP-sorted, at the point these stages execute).
-fn _nop_shift_at(S, nrn, p): i64 {
-    var sh = 0;
-    var i = 0;
-    while (i < nrn) {
-        if (L64(S + 0x1A2010 + i * 16) < p) { sh = sh + L64(S + 0x1A2010 + i * 16 + 8); }
-        i = i + 1;
+# 6.7.20 — the compactor's first step: sort this fn's NOP runs by CP (the stable insertion sort stage 4 always ran —
+# the picker patches intervals in interval order, not emit order, so the table is not CP-sorted) and fill
+# `_nrs_pre` with their prefix sums (`_nrs_pre[k]` = the bytes of runs 0..k-1). Every repair stage only SUMS the
+# runs below a position, so sorting first changes no answer, and each answer becomes a bisect (`_nop_shift_at`)
+# instead of a scan of every run per jump source, fixup and target — up to 1024 x 1024 per fn. The same sort +
+# prefix + bisect as the whole-program table's (`_wp_sort_prefix` / `_wp_shift`, src/common/ir.cyr). The buffer
+# is allocated once, for the table's 1024 runs plus the total. CHANGELOG [6.7.20]
+var _nrs_pre = 0;
+fn _nop_sort_prefix(S, nrn): i64 {
+    var si = 1;
+    while (si < nrn) {
+        var kcp = load64(S + 0x1A2010 + si * 16);
+        var klen = load64(S + 0x1A2010 + si * 16 + 8);
+        var sj = si - 1;
+        var sd = 0;
+        while (sj >= 0 && sd == 0) {
+            var pcp = load64(S + 0x1A2010 + sj * 16);
+            if (pcp > kcp) {
+                store64(S + 0x1A2010 + (sj + 1) * 16, pcp);
+                store64(S + 0x1A2010 + (sj + 1) * 16 + 8, load64(S + 0x1A2010 + sj * 16 + 8));
+                sj = sj - 1;
+            } else { sd = 1; }
+        }
+        store64(S + 0x1A2010 + (sj + 1) * 16, kcp);
+        store64(S + 0x1A2010 + (sj + 1) * 16 + 8, klen);
+        si = si + 1;
     }
-    return sh;
+    if (_nrs_pre == 0) { _nrs_pre = alloc(1025 * 8); }
+    var cum = 0;
+    var k = 0;
+    while (k < nrn) {
+        store64(_nrs_pre + k * 8, cum);
+        cum = cum + load64(S + 0x1A2010 + k * 16 + 8);
+        k = k + 1;
+    }
+    store64(_nrs_pre + nrn * 8, cum);
+    return cum;
+}
+
+# v6.5.20 — shift helper for the NOP-harvest compactor: total bytes deleted BEFORE code position `p` (the runs with
+# cp < p). A bisect over the table `_nop_sort_prefix` sorted and prefix-summed, so it is valid only after that call
+# — every caller is a compactor stage, all of which run after it. CHANGELOG [6.7.20]
+fn _nop_shift_at(S, nrn, p): i64 {
+    var lo = 0;
+    var hi = nrn;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (load64(S + 0x1A2010 + mid * 16) < p) { lo = mid + 1; } else { hi = mid; }
+    }
+    return load64(_nrs_pre + lo * 8);
 }
 
 # v6.5.20 — compaction stage 3b: repair switch jump-table entries.
