@@ -2960,7 +2960,8 @@ the field or call the method exactly as without them, chains included, and `(s).
 was *expected ';', got '.'* (a statement *unexpected '('*). A postfix `?` on that statement propagates as
 `s.m(x)?;` does: `(s).m(x)?;`, `(*p).m(x)?;` (6.7.20; it was *expected ';', got '?'*) — when the chain ENDS at
 the method call; a field read followed by `?` (`(s).a?;`, `(mk()).a?;`, `(s).me().a?;`) stays *expected ';',
-got '?'*. Parentheses around a value that is no struct
+got '?'*, as the unwrapped `s.me().a?;` is (6.7.20, the user's D12; see *`?` Propagation Operator*). Parentheses
+around a value that is no struct
 (`(x + 1).a`) are refused by name, a store through them (`(s).a = v;`, `(s).a += v;`) is refused by name
 (write `s.a = v`; by `cyrius lint`'s `--syntax-only` too since 6.7.16 — it passed them), and at top level a struct result is refused once (no frame), as without them.
 A field READ alone through parentheses is not a statement, as `s.a;` is not (6.7.15, the user's D60, 2026-10-18):
@@ -7730,6 +7731,20 @@ chain(100, 0, 5);                # Err(1) from first ?
 `Ok` value is dropped, but the `Err` early-return still fires
 (v5.8.31 closed the parse-statement gap; v5.8.29 only handled the
 `var x = expr?;` form).
+
+The statement's operand is a CALL — the chain ENDS at it: `f(x)?;`,
+`g<i64>(x)?;`, `s.m(x)?;`, `s.me().m(x)?;`, `(s).m(x)?;`. A chain
+that ends at a field read is a field read, and a field read alone is
+no statement (6.7.15, the user's D60): `s.me().a?;`, `p.me().t.b?;`,
+`s.cp().a?;`, `mk().a?;`, `(s).a?;`, `(*p).a?;`, `(s).me().a?;` are
+refused *expected ';', got '?'* at the `?`, and the call-free
+`s.a?;` / `s.t.b?;` *expected '=', got '?'* (a statement beginning
+`name.field` is a store). Through 6.7.19 `s.me().a?;` compiled, read
+the field's word as a Result pointer and crashed (6.7.20, the user's
+D12, 2026-12-13); `cyrius lint` (`--syntax-only`)
+judges the shape the same way, a sibling file's struct included. The
+EXPRESSION is unchanged: `var y = s.a?;` and `var y = s.me().a?;`
+propagate the Result the field holds.
 
 `?` outside any fn body is a parse-time error
 (`?: '?' propagation operator only valid inside a fn body`). Inside a

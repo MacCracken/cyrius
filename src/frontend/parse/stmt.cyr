@@ -595,8 +595,20 @@ fn _stmt_method_call(S, noff): i64 {
     # by-value method refused itself (`_tsc_n` moved), the one error. CHANGELOG [6.7.14]
     if (_mcall_last < 0) { if (_asg_pair_at(S) == 1) { if (_tsc_n != tn) { _cst_skip_decl(S); return 0; } _asg_temp_refused(S); return 0; } }
     if (_mcall_last >= 0) { if (PEEKT(S) == 5) { _must_use_warn(S, L64(_fnt_names + _mcall_last * 8)); } }
-    _stmt_qmark(S, pair);
+    if (_qs_tail_ok(S) == 1) { _stmt_qmark(S, pair); }   # 6.7.20 (D12): not after a field read, `s.me().a?;`
     _expect_step(S, 5);
+    return 0;
+}
+# ⛔ 6.7.20 (the user's D12, 2026-12-13) — A STATEMENT'S POSTFIX `?` FOLLOWS A CALL, NEVER A FIELD READ. `s.me().a?;`
+# (and `p.me().t.b?;`, `s.t.mt().b?;`, `s.cp().a?;`, ...) compiled: the statement's `?` tail took the field's word
+# as a Result pointer (the value form) and the program SIGSEGV'd. A field read alone is not a statement (6.7.15's
+# D60), so the chain must END at the call — its `)` just before the `?` (`s.m(x)?;`, `s.me().m(x)?;`, `(s).m(x)?;`);
+# else "expected ';', got '?'" at the `?`, as `mk().a?;` and `(s).me().a?;` are refused. Read from the tokens, not
+# `_mcall_last`: `--syntax-only` (a sibling file's struct, no method record) judges as the build does. Cursor after
+# the chain; 1 = the `?` tail may be taken. CHANGELOG [6.7.20]
+fn _qs_tail_ok(S): i64 {
+    if (PEEKT(S) != 124) { return 1; }
+    if (TOKTYP(S, GTI(S) - 1) == 11) { return 1; }
     return 0;
 }
 
