@@ -40,8 +40,8 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
     if (cap_source == 0) { return 1; }
     var tmpout = _cbt_tmpfile("cap_out");
     var tmperr = _cbt_tmpfile("cap_err");
-    # v6.6.6 — PE arm. `/bin/sh` does not exist on Windows and `sys_fork` is a -1 stub,
-    # so this used to "wait" on -1 and decode an uninitialised status slot; whenever that
+    # v6.6.6 — PE arm. `/bin/sh` does not exist on Windows and `sys_fork` is a -38 stub,
+    # so this used to "wait" on -38 and decode an uninitialised status slot; whenever that
     # garbage happened to read as WIFEXITED/0, `cyrius capacity --check` then found no
     # stats lines in an empty stderr capture and reported `ok (all caps under 85%)` for a
     # compile that never ran — the exact placebo the guard further down exists to stop.

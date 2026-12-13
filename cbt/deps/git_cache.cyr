@@ -204,7 +204,7 @@ fn _git_fmode_arg(par): i64 {
 }
 
 # Can git be run at ALL on this platform? `lib/syscalls_windows.cyr` defines
-# `fn sys_fork(): i64 { return 0 - 1; }`, so on PE every `_git_run` returns -1 and every
+# `fn sys_fork(): i64 { return 0 - 38; }`, so on PE every `_git_run` returns -1 and every
 # verdict would be "git said no" when the truth is "git never ran". The whole git-dep flow
 # (the clone included) has always been POSIX-only there; this is the check ASKING, instead
 # of reading a fork failure as evidence about the cache. CHANGELOG [6.6.5].

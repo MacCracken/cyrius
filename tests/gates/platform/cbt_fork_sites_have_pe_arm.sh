@@ -4,9 +4,9 @@
 # EVERY `sys_fork()` site in `cbt/` must be unreachable on PE, behind an arm that either
 # spawns through CreateProcessW or refuses BY NAME. Never a silent nothing.
 #
-# THE DEFECT. `lib/syscalls_windows.cyr` defines `fn sys_fork(): i64 { return 0 - 1; }`
+# THE DEFECT. `lib/syscalls_windows.cyr` defines `fn sys_fork(): i64 { return 0 - 38; }`
 # and `sys_waitpid` the same. A fork/wait written for POSIX therefore does not fail on
-# Windows — it SUCCEEDS WRONGLY: `pid` is -1, so the parent takes the `pid != 0` branch,
+# Windows — it SUCCEEDS WRONGLY: `pid` is -38 (-1 through 6.7.19), so the parent takes the `pid != 0` branch,
 # "waits" on nothing, and decodes an UNINITIALISED stack slot as the child's status.
 # Whenever that garbage happens to read as WIFEXITED with status 0, the caller reports
 # success for a child that never existed. Of the 17 sites in cbt/, five were armed before 6.6.6
@@ -691,7 +691,7 @@ check "  …and does not count a fn that never appends" 2 "$(grep -c ':' "$T/bld
 
 # ── AXIS 7 — ⭐ EVERY EXEC-IN-PLACE `sys_execve` HAS A PE ARM (6.7.16). An execve that runs in
 # a forked child is covered by its fork's arm (axes 1-2); one that REPLACES the CLI itself (no
-# fork before it in its fn) is a -1 stub on PE just the same, and nothing above saw it: `cyrius
+# fork before it in its fn) is a -38 stub on PE just the same, and nothing above saw it: `cyrius
 # sign-efi` exec'd cyrsign-efi in place, so the Windows CLI fell through to "helper not found
 # (Linux-only …)" with cyrsign-efi.exe shipped beside it
 # (issues/archived/2026-10-19-windows-cli-sign-efi-cannot-run-the-shipped-helper.md). The rule: the site

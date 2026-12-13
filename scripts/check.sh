@@ -2607,10 +2607,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/capacity_spawn_argv.sh"
 # the ecb/ach half was verified by hand and is in the CHANGELOG. Exit 77 with no compiler.
 _chk_gate "$ROOT/tests/gates/toolchain/macho_fill_environ_bounded.sh"
 # 6.6.11 (B09: I3) — cyrius.exe honours CYRIUS_RESOLVED=1 and runs a pinned versions/<pin>/bin/
-# cyrius.exe as a child (sys_execve is a -1 stub on PE), propagating its exit code. Wine; 77 without.
+# cyrius.exe as a child (sys_execve is a -38 stub on PE), propagating its exit code. Wine; 77 without.
 _chk_gate "$ROOT/tests/gates/toolchain/cli_pe_pinned_redirect.sh"
 # 6.7.16 — `cyrius sign-efi` reaches the shipped helper on Windows: cyrius.exe runs cyrsign-efi.exe
-# as a child (`sys_execve` is a -1 stub on PE) and exits with its code; every target names a missing
+# as a child (`sys_execve` is a -38 stub on PE) and exits with its code; every target names a missing
 # helper (`.exe` on Windows) and the real source, and a failed POSIX execve its errno. Linux rows
 # always; wine rows W1-W4 (named SKIP without wine). The static half is cbt_fork_sites_have_pe_arm
 # axis 7; the hardware half the cass leg.
