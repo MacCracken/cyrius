@@ -767,16 +767,18 @@ fn sys_exit_group(code): i64 { return syscall(SYS_EXIT, code); }
 
 # Change the working directory — NOT IMPLEMENTED on agnos.
 #
-# agnos ring-3 has no cwd concept and no chdir number, so this returns
-# -ENOSYS (-38) rather than mis-dispatching to whatever occupies the Linux
-# number. An EXPLICIT stub is the point: without it a consumer calling
-# sys_chdir gets a link error on agnos only, which surfaces as "the stdlib
-# does not build for agnos" rather than "this call is unavailable here".
-# CHANGELOG [6.5.7]
+# This peer names no chdir number, so this returns -ENOSYS (-38) rather than
+# mis-dispatching to whatever occupies the Linux number. (agnos 1.57.18 gives
+# ring-3 a working directory with chdir #112 / getcwd #113; minting them here
+# waits on that tag: issues/2026-11-08-agnos-sys-chdir-getcwd-112-113-peer.md.)
+# An EXPLICIT stub is the point: without it a consumer calling sys_chdir gets
+# a link error on agnos only, which surfaces as "the stdlib does not build for
+# agnos" rather than "this call is unavailable here". CHANGELOG [6.5.7]
 fn sys_chdir(path): i64 { return 0 - 38; }
 
-# fchdir — NOT IMPLEMENTED on agnos (no cwd concept, as sys_chdir above). Returns -ENOSYS (-38),
-# an explicit stub so portable source naming it compiles for agnos. CHANGELOG [6.7.20]
+# fchdir — agnos mints no fd-based fchdir number (its cwd calls are chdir #112 / getcwd #113 from
+# agnos 1.57.18, by path), so this declines with -ENOSYS (-38): an explicit stub so portable source
+# naming it compiles for agnos. CHANGELOG [6.7.20]
 fn sys_fchdir(fd): i64 { return 0 - 38; }
 
 # fchownat — NOT IMPLEMENTED on agnos. Returns -ENOSYS (-38).

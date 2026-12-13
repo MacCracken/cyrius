@@ -277,7 +277,7 @@ assert_eq(sys_ioctl(0 - 1, 0x5401, 0), 0 - 38, "premise: cxvm serves no ioctl â€
 #endif
 #ifdef CYRIUS_TARGET_AGNOS
 test_group("agnos: signalfd + ioctl SKIPPED â€” the agnos peer is standalone and mints neither");
-assert_eq(sys_fchdir(0), 0 - 38, "agnos: sys_fchdir declines with -ENOSYS (no cwd concept)");
+assert_eq(sys_fchdir(0), 0 - 38, "agnos: sys_fchdir declines with -ENOSYS (agnos mints no fd-based fchdir)");
 #endif
 
 var r = assert_summary();
