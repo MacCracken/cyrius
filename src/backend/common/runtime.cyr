@@ -876,6 +876,23 @@ fn _dce_cover_build(S, fnc): i64 {
     _dce_cv_n = _dce_cover_merge(_dce_cv_base, n);
     return 0;
 }
+# THE GAPS: the code outside every fn is [0, start of range 0), [end of range k - 1, start of range k),
+# ..., [end of the last range, end) — what the seed passes read (6.7.20). `_dce_gap_end(k, end)` is where
+# gap k ends (range k's start, or `end` past the last range; never past `end`); `_dce_gap_next(k, lo)`
+# where gap k + 1 starts (range k's end, never below lo). k runs 0 .. _dce_cv_n.
+var _dce_seed_read = 0;   # the bytes the last seed pass read (CYRIUS_DEBUG_PHASES=1's `[dce] .. seed done read=`)
+fn _dce_gap_end(k, end): i64 {
+    if (k >= _dce_cv_n) { return end; }
+    var s = L64(_dce_cv_base + k * 8) >> 32;
+    if (s > end) { return end; }
+    return s;
+}
+fn _dce_gap_next(k, lo): i64 {
+    if (k >= _dce_cv_n) { return lo; }
+    var e = L64(_dce_cv_base + k * 8) & 0xFFFFFFFF;
+    if (e > lo) { return e; }
+    return lo;
+}
 # Merges n sorted packed ranges at b in place into disjoint ones; returns their count.
 fn _dce_cover_merge(b, n): i64 {
     var k = 0;

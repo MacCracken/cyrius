@@ -302,11 +302,7 @@ fn FIXUP(S): i64 {
     while (ci < 16384) { store8(&live + ci, 0); ci = ci + 1; }
     _dce_hash_build(fnc);   # fn start -> fn, shared with the x86 FIXUP (runtime.cyr)
     _dce_t3_roots(&live, fcnt_pre);   # address-taken fns are roots (runtime.cyr)
-    # Seed pass: scan emitted bytes for BL/B (4-byte stride).
-    # Classify by host fn; mark targets live when host is entry
-    # (outside all fn bodies). Like x86, this over-approximates
-    # (intra-fn B jumps that happen to target a fn_start are kept
-    # alive — safe for DCE).
+    # Seed pass: scan the code outside every fn for BL/B (_a64_dce_seed).
     var b_base = _codebuf_base;
     _dce_cover_build(S, fnc);   # 6.7.15: "inside any fn" by binary search (runtime.cyr)
     if (dce_dbg == 1) {
@@ -316,37 +312,12 @@ fn FIXUP(S): i64 {
         PRNUM(acp);
         syscall(SYS_WRITE, 2, "\n", 1);
     }
-    var scn = 0;
-    while (scn + 4 <= acp) {
-        var insn = load32(b_base + scn);
-        var op_hi = (insn >> 24) & 0xFF;
-        var is_bl = 0;
-        var is_b = 0;
-        if ((op_hi & 0xFC) == 0x94) { is_bl = 1; }
-        if ((op_hi & 0xFC) == 0x14) { is_b = 1; }
-        if (is_bl == 1 || is_b == 1) {
-            var imm26 = insn & 0x3FFFFFF;
-            if (imm26 >= 0x2000000) { imm26 = imm26 - 0x4000000; }
-            var tgt = scn + imm26 * 4;
-            if (tgt >= 0 && tgt < acp) {
-                # v6.1.5: probe hoisted to common/runtime.cyr (_dce_hash_lookup), shared
-                # with the x86 backend (arch delta is only the BL/B scan above).
-                var fnhit = _dce_hash_lookup(S, tgt);
-                if (fnhit >= 0) {
-                    # Inside some fn: no root. Outside every fn → entry = ROOT — unless scn lies
-                    # in a redefined fn's losing body (6.7.14, runtime.cyr _dce_in_loser). Which
-                    # fn holds it does not matter: `_dce_in_any_fn` (6.7.15, runtime.cyr).
-                    var host = 0;
-                    if (_dce_in_any_fn(S, scn, fnc) == 0) { host = 0 - 1 - _dce_in_loser(scn); }
-                    if (host == 0 - 1) {
-                        store8(&live + (fnhit >> 3), load8(&live + (fnhit >> 3)) | (1 << (fnhit & 7)));
-                    }
-                }
-            }
-        }
-        scn = scn + 4;
+    _a64_dce_seed(S, &live, fnc, cp, acp);
+    if (dce_dbg == 1) {
+        syscall(SYS_WRITE, 2, "[dce] aarch64 seed done read=", 29);
+        PRNUM(_dce_seed_read);
+        syscall(SYS_WRITE, 2, "\n", 1);
     }
-    if (dce_dbg == 1) { syscall(SYS_WRITE, 2, "[dce] aarch64 seed done\n", 24); }
     # Propagate: each live fn's body is scanned for its calls once (`_dce_a64_prop`). CHANGELOG [6.7.18]
     var scanned = _dce_a64_prop(S, &live, b_base, fnc, acp);
     if (dce_dbg == 1) {
@@ -410,6 +381,59 @@ fn FIXUP(S): i64 {
     # reachable undefined call exits 1 on both backends (runtime.cyr).
     _dce_undef_check(S, &live, fcnt_pre, fnc, 1);
     S64(S + 0x18FCD0, totvar);
+    return 0;
+}
+
+# The seed pass: every BL / B (4-byte stride) whose target is a fn start, from code outside every fn,
+# marks its target live. Like x86, this over-approximates (intra-fn B jumps that happen to target a
+# fn_start are kept alive — safe for DCE). 6.7.20 — only the gaps between the merged fn ranges are
+# read, up to the code's end `cp`, as on x86 (x86/fixup.cyr _fx_dce_seed): it read every word of
+# [0, acp), and under W^X acp is the 2 MB-aligned data base; without the merged ranges every word of
+# [0, cp) is read and asked. CHANGELOG [6.7.20]
+fn _a64_dce_seed(S, live, fnc, cp, acp): i64 {
+    _dce_seed_read = 0;
+    if (_dce_cv_base == 0) { return _a64_seed_scan(S, live, fnc, 0, cp, acp, 1); }
+    var lo = 0;
+    var k = 0;
+    while (k <= _dce_cv_n) {
+        var hi = _dce_gap_end(k, cp);
+        if (lo < hi) { _a64_seed_scan(S, live, fnc, lo, hi, acp, 0); }
+        lo = _dce_gap_next(k, lo);
+        k = k + 1;
+    }
+    return 0;
+}
+# The seed over the words that start in [lo, hi) on the 4-byte grid; `acp` bounds the read and the
+# target. `ask` = 1: whether a fn holds each site is asked (no merged ranges); 0: none does.
+fn _a64_seed_scan(S, live, fnc, lo, hi, acp, ask): i64 {
+    var scn = (lo + 3) & (0 - 4);
+    if (hi > scn) { _dce_seed_read = _dce_seed_read + (hi - scn); }
+    while (scn < hi && scn + 4 <= acp) {
+        var insn = load32(_codebuf_base + scn);
+        var op_hi = (insn >> 24) & 0xFF;
+        # BL (call): top 6 bits 100101; B (jump): 000101.
+        if ((op_hi & 0xFC) == 0x94 || (op_hi & 0xFC) == 0x14) {
+            var imm26 = insn & 0x3FFFFFF;
+            if (imm26 >= 0x2000000) { imm26 = imm26 - 0x4000000; }
+            var tgt = scn + imm26 * 4;
+            if (tgt >= 0 && tgt < acp) {
+                # v6.1.5: probe hoisted to common/runtime.cyr (_dce_hash_lookup), shared
+                # with the x86 backend (arch delta is only the BL/B scan above).
+                var fnhit = _dce_hash_lookup(S, tgt);
+                if (fnhit >= 0) {
+                    # Inside some fn: no root. Outside every fn → entry = ROOT — unless scn lies
+                    # in a redefined fn's losing body (6.7.14, runtime.cyr _dce_in_loser).
+                    var host = 0 - 1;
+                    if (ask == 1) { if (_dce_in_any_fn(S, scn, fnc) == 1) { host = 0; } }
+                    if (host == 0 - 1) { host = 0 - 1 - _dce_in_loser(scn); }
+                    if (host == 0 - 1) {
+                        store8(live + (fnhit >> 3), load8(live + (fnhit >> 3)) | (1 << (fnhit & 7)));
+                    }
+                }
+            }
+        }
+        scn = scn + 4;
+    }
     return 0;
 }
 

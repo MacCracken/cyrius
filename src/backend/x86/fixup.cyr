@@ -649,8 +649,12 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
         PRNUM(acp);
         syscall(SYS_WRITE, 2, "\n", 1);
     }
-    _fx_dce_seed(S, &live, fnc, acp);
-    if (dce_dbg == 1) { syscall(SYS_WRITE, 2, "[dce] x86 seed done\n", 20); }
+    _fx_dce_seed(S, &live, fnc, cp, acp);
+    if (dce_dbg == 1) {
+        syscall(SYS_WRITE, 2, "[dce] x86 seed done read=", 25);
+        PRNUM(_dce_seed_read);
+        syscall(SYS_WRITE, 2, "\n", 1);
+    }
     # Propagate: each live fn's body is scanned for its calls once (`_dce_x86_prop`). CHANGELOG [6.7.18]
     var scanned = _dce_x86_prop(S, &live, _codebuf_base, fnc, acp);
     if (dce_dbg == 1) {
@@ -725,10 +729,33 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
 # outside every fn, marks its target live. E9 counts because Cyrius uses it for tail calls
 # (ETAILJMP) as well as plain intra-fn jumps; an intra-fn jump that happens to target a fn start
 # only keeps extra things alive (safe), and jumps to arbitrary offsets match no fn start.
-fn _fx_dce_seed(S, live, fnc, acp): i64 {
+# 6.7.20 — ONLY THE CODE OUTSIDE EVERY FN IS READ: the gaps between the merged fn ranges
+# (`_dce_gap_end` / `_dce_gap_next`, runtime.cyr), up to the code's end `cp`. It read every byte of
+# [0, acp) and asked each E8 / E9 whether a fn held it; under W^X acp is the 2 MB-aligned data base,
+# so a self-compile read 2,096,976 bytes for 20,459 of top-level code. [cp, acp) is never in the
+# image (EMITELF_USER writes cp bytes of code, then pads to the data page): a call read there is the
+# stale tail of code the emitter took back, not a root. Without the merged ranges (an alloc failed,
+# or a range too wide to pack) every byte of [0, cp) is read and asked. CHANGELOG [6.7.20]
+fn _fx_dce_seed(S, live, fnc, cp, acp): i64 {
+    _dce_seed_read = 0;
+    if (_dce_cv_base == 0) { return _fx_seed_scan(S, live, fnc, 0, cp, acp, 1); }
+    var lo = 0;
+    var k = 0;
+    while (k <= _dce_cv_n) {
+        var hi = _dce_gap_end(k, cp);
+        if (lo < hi) { _fx_seed_scan(S, live, fnc, lo, hi, acp, 0); }
+        lo = _dce_gap_next(k, lo);
+        k = k + 1;
+    }
+    return 0;
+}
+# The seed over the code positions [lo, hi); `acp` bounds the rel32 read and its target. `ask` = 1:
+# whether a fn holds each site is asked (no merged ranges); 0: [lo, hi) lies outside every fn.
+fn _fx_seed_scan(S, live, fnc, lo, hi, acp, ask): i64 {
     var b_base = _codebuf_base;
-    var scn = 0;
-    while (scn < acp) {
+    var scn = lo;
+    _dce_seed_read = _dce_seed_read + (hi - lo);
+    while (scn < hi) {
         var op = load8(b_base + scn);
         if (op == 0xE8 || op == 0xE9) {
             if (scn + 5 <= acp) {
@@ -740,10 +767,10 @@ fn _fx_dce_seed(S, live, fnc, acp): i64 {
                     var fnhit = _dce_hash_lookup(S, tgt);
                     if (fnhit >= 0) {
                         # Inside some fn: no root. Outside every fn, entry = ROOT — unless scn lies
-                        # in a redefined fn's losing body (6.7.14, runtime.cyr _dce_in_loser). Which
-                        # fn holds it does not matter: `_dce_in_any_fn` (6.7.15, runtime.cyr).
-                        var host = 0;
-                        if (_dce_in_any_fn(S, scn, fnc) == 0) { host = 0 - 1 - _dce_in_loser(scn); }
+                        # in a redefined fn's losing body (6.7.14, runtime.cyr _dce_in_loser).
+                        var host = 0 - 1;
+                        if (ask == 1) { if (_dce_in_any_fn(S, scn, fnc) == 1) { host = 0; } }
+                        if (host == 0 - 1) { host = 0 - 1 - _dce_in_loser(scn); }
                         # 6.7.14: only from an instruction start (_dce_mark, above FIXUP).
                         if (host == 0 - 1) { _dce_mark(live, fnhit, scn); }
                     }

@@ -1616,6 +1616,10 @@ _chk_gate "$ROOT/tests/gates/codegen/dead_code_floor.sh"
 # binary search. Serial ratio rows (8x the fns under 10x) on x86 and aarch64, and an exactness row:
 # a call after a generic instance nested in a dead fn is still inside it.
 _chk_gate "$ROOT/tests/gates/codegen/dce_seed_pass_linear.sh"
+# 6.7.20 (refactor dce-seed-gaps) — the seed reads only the code outside every fn (the gaps between the merged
+# ranges, up to the code's end): it read all of [0, acp), the W^X data base — 2.1 MB for 20 KB of top-level code in
+# a self-compile. Counted (CYRIUS_DEBUG_PHASES=1's `read=`), x86 and aarch64, with a root in every gap.
+_chk_gate "$ROOT/tests/gates/codegen/dce_seed_reads_top_level.sh"
 # 6.7.18 (optimize) — the DCE propagation reaches every fn a live fn calls: it was a fixpoint capped at 512 rounds, and
 # a call chain defined callee-first needs a round per link, so a 700-deep chain's tail was noted unreachable and
 # CYRIUS_DCE=1 NOP-filled it (exit 132, not 188). A worklist now, each live body scanned once (x86 and aarch64).
