@@ -1123,9 +1123,24 @@ fn PP_IFDEF_PASS(S): i64 {
     return 0;
 }
 
+# 6.7.20: 1 iff the six bytes `#ref "` occur anywhere in `base[0, n)` — a superset of PP_REF_PASS's trigger (ISREF at
+# a line start outside a string, then the quote), as `_bnd_any` is for `#bounds`. Without one the pass changes
+# nothing: it walked the whole entry anyway (two machine calls per byte) into a copy it then discarded. CHANGELOG [6.7.20]
+fn _pp_ref_any(base, n): i64 {
+    var i = 0;
+    while (i + 6 <= n) {
+        if (load8(base + i) == 35) { if (load8(base + i + 1) == 114) {
+                if (ISREF(base, i, n) == 1) { if (load8(base + i + 5) == 34) { return 1; } }
+            } }
+        i = i + 1;
+    }
+    return 0;
+}
+
 # Pre-pass: expand #ref directives in the raw input (S + _SRCB) into S+0x459D000, copy back
 fn PP_REF_PASS(S): i64 {
     var bl = GBL(S);
+    if (_pp_ref_any(S + _SRCB, bl) == 0) { return 0; }   # no `#ref "`: nothing to expand (6.7.20)
     var out = S + 0x459D000;
     var op = 0;
     var ip = 0;
@@ -1188,8 +1203,7 @@ fn PP_REF_PASS(S): i64 {
         _die(1);
     }
     if (found == 1) {
-        var ci = 0;
-        while (ci < op) { store8(S + _SRCB + ci, load8(out + ci)); ci = ci + 1; }
+        _pp_copy(S + _SRCB, out, op);   # 6.7.20: a word at a time (the two regions do not overlap)
         SBL(S, op);
     }
     return 0;

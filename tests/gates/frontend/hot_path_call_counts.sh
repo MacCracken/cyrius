@@ -20,6 +20,10 @@
 #      tree 0 + 1 + 1. Bound: the three under one per 100 tokens. And LEX / PP_LEXST_AT ask LEXATTRWORD only for a
 #      `#` followed by a-z (its own first test, inline): row N's 4,001 lines of `# ...` comments — the parent 24,002
 #      calls, the tree 0. Bound: under one per 10 lines. src/frontend/lex/lex.cyr, pp/directive.cyr.
+#   R  (6.7.20) an entry with no `#ref "` skips PP_REF_PASS's walk (`_pp_ref_any`, src/frontend/lex/pp/pass.cyr):
+#      the pass stepped the whole entry — PP_LEXST and PP_LEXST_INSTR per byte, ISREF per line — into a copy it then
+#      discarded. Row N's entry (148,696 bytes, 4,001 lines): the parent 4,002 ISREF and 178,698 PP_LEXST_INSTR
+#      calls; the tree 1 and 30,002. Bound: ISREF under one per 10 lines, PP_LEXST_INSTR under one per 4 bytes.
 #   P  the preprocessor's walks over included text: PP_IFDEF_PASS skips blanks (PP_SKIP_WS) only at a line start,
 #      not from every byte, and it and PP_NEUT_FMARK advance the lexical machine (PP_LEXST) only for a byte that can
 #      move it (`"` `#` `'` in code, the newline in a comment — directive.cyr above PP_LEXST_INSTR). A self-compile
@@ -131,6 +135,7 @@
 # P2 (6.7.20): the parent of its fix -> RED (2 `_pp_copy` calls for 4,000 lines); the runs cut to one byte (a
 # `_pp_copy` per byte) -> RED on the upper bound.
 # P3 (6.7.20): the parent of its fix -> RED (12,016 calls for the included 4,000 lines; 16,006 for the entry).
+# R (6.7.20): the parent of its fix -> RED (4,002 ISREF, 178,698 PP_LEXST_INSTR).
 # A2 (6.7.20): the parent of its fix -> RED (42,067 calls for 18,028 tokens; 24,002 LEXATTRWORD calls on row N's).
 # N (6.7.20): the parent of its fix -> RED (14,001 FM_ATBOL calls for 4,001 lines; no `_lex_eol`).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -188,6 +193,9 @@ if run "$D/n.cyr"; then
     elif [ "$NA" -lt 1 ] || [ "$NA" -ge "$NL" ]; then echo "FAIL: $G [N]: $NA FM_ATBOL calls for $NL lines (bound: under one per line, at least 1)"; FAIL=1
     elif [ "$NE" -lt "$NL" ]; then echo "FAIL: $G [N]: $NE _lex_eol calls for $NL lines (bound: at least one per line)"; FAIL=1
     else echo "  ok [N] $NA FM_ATBOL calls and $NE _lex_eol calls for $NL lines"; fi
+    NR=$(count ISREF); NI=$(count PP_LEXST_INSTR); NB=$(wc -c < "$D/n.cyr" | tr -d ' ')   # R
+    if [ "$NR" -ge $((NL / 10)) ] || [ "$NI" -ge $((NB / 4)) ]; then echo "FAIL: $G [R]: $NR ISREF calls for $NL lines (bound $((NL / 10))), $NI PP_LEXST_INSTR calls for $NB bytes (bound $((NB / 4))) — an entry with no #ref is walked"; FAIL=1
+    else echo "  ok [R] $NR ISREF calls for $NL lines, $NI PP_LEXST_INSTR calls for $NB bytes of an entry with no #ref"; fi
     NW=$(count LEXATTRWORD)   # A2: a `#` not followed by a-z never asks the attribute list
     if [ "$NW" -ge $((NL / 10)) ]; then echo "FAIL: $G [A2]: $NW LEXATTRWORD calls for $NL lines of \`# ...\` comments (bound $((NL / 10)))"; FAIL=1
     else echo "  ok [A2] $NW LEXATTRWORD calls for $NL lines of comments (bound $((NL / 10)))"; fi
