@@ -8,7 +8,6 @@
 # which tests/tcyr/frontend/ts_lex_combined.tcyr calls.
 EADD_RSP_IMM8 win x86m
 EALIGN_RSP_16 win
-EMITMACHO_EXEC a64 a64m
 EMOV_R14_RCX win x86m
 EMOV_R15_RDX win x86m
 EMOV_RCX_R14 win x86m

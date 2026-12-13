@@ -58,6 +58,7 @@ var rp_vec = 0;
 
 include "src/frontend/parse/parse.cyr"
 include "src/backend/macho/emit.cyr"
+include "src/backend/macho/emit_x86.cyr"
 # pe/emit.cyr defines PE globals (_pe_text_rva, …) that x86/fixup.cyr
 # references unconditionally. Not emitted for Mach-O output, but must be
 # linked so the symbols resolve (same reason main.cyr includes it).

@@ -4,7 +4,7 @@
 # arm64 Mach-O: main_aarch64.cyr (the cross compiler, cycc_aarch64) and
 # main_aarch64_macho.cyr (the arm64-macOS compiler). Its sole caller is
 # backend/aarch64/fixup.cyr. Every x86-family fork (main.cyr, main_win.cyr,
-# main_x86_macho.cyr) includes macho/emit.cyr for the x86 writer and used to
+# main_x86_macho.cyr) includes macho/emit_x86.cyr for the x86 writer and used to
 # carry this one as ~15.8 KB of unreachable code; main_aarch64_native.cyr keeps
 # its own EMITMACHO_ARM64 stub. Shared primitives (_macho_w32, _macho_w64, _macho_wcstr,
 # _macho_wstr_pad, _macho_wname) stay in macho/emit.cyr, which must be included first.

@@ -996,7 +996,7 @@ fn _lint_pe_buf(buf, fsz): i64 {
 # LC_UNIXTHREAD entry (x86_THREAD_STATE64 rip @ LC+144 / ARM_THREAD_STATE64 pc @
 # LC+272) landing inside a segment with VM_PROT_EXECUTE (initprot & 4) — the
 # entry-in-text equivalent for Mach-O. cyrius emits LC_UNIXTHREAD, not LC_MAIN
-# (backend/macho/emit.cyr), so the entry IS the thread-state rip/pc.
+# (backend/macho/emit_x86.cyr), so the entry IS the thread-state rip/pc.
 fn _lint_macho_buf(buf, fsz): i64 {
     var fail = 0;
     if (fsz < 32) { return 1; }

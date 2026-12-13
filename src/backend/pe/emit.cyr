@@ -120,7 +120,6 @@ var _pe_reloc_file_off   = 0;
 var _pe_reloc_vsize      = 0;
 var _pe_reloc_file_size  = 0;
 var _pe_reloc_count      = 0;
-var _pe_reloc_hwm        = 0;   # high-water mark, for the capacity diagnostic below
 
 # Sub-regions within .idata. Offsets are relative to _pe_idata_file_off
 # (equivalently, to _pe_idata_rva — .idata sub-layout is
@@ -1042,7 +1041,6 @@ fn _pe_layout(S): i64 {
             }
             S64(_pe_reloc_base + rl_k * 8, rl_coff);
             _pe_reloc_count = _pe_reloc_count + 1;
-            if (_pe_reloc_count > _pe_reloc_hwm) { _pe_reloc_hwm = _pe_reloc_count; }
             # v6.5.26 — the cap check. It was `>= 8192` AFTER the write, which happened to be
             # safe (the insertion shift tops out at index count-1, so the last legal write is
             # slot 8191 and the error fires before slot 8192 is ever touched) — but it was safe

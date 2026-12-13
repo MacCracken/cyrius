@@ -63,6 +63,7 @@ var rp_vec = 0;
 
 include "src/frontend/parse/parse.cyr"
 include "src/backend/macho/emit.cyr"
+include "src/backend/macho/emit_x86.cyr"
 include "src/backend/pe/emit.cyr"
 include "src/backend/x86/fixup.cyr"
 
