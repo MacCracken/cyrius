@@ -5972,6 +5972,14 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[release]` | `scripts` | read | — | — | — | release.yml, install.sh, scripts/release-scripts.sh |
 | `[lsp]` | `skip` | read | — | — | — | cyrius-lsp: files it never compiles (paths from the project root) |
 
+A `[features]` entry's members are optional-dep names and other features, a `[groups]` entry's
+are stdlib leaves and other groups, each expanded to the end; a member that names its OWN entry is
+the dependency (or leaf) of that name, so `ranga = ["ranga", "mabda"]` beside an optional
+`[deps.ranga]` turns on ranga and mabda (6.7.20 — through 6.7.19 the self-member was read as a
+cycle and dropped, with no message). Any other cycle (`a = ["b"]`, `b = ["a"]`) ends without
+adding anything. `--features ranga` naming an optional dep that has no `[features]` entry turns it
+on (the implicit feature).
+
 `[lsp] skip` (6.7.16) lists files `cyrius-lsp` never compiles for diagnostics, as paths from the
 project root — a `.cyr` that is not cycc input, such as this repo's `bootstrap/cybs.cyr` (assembly
 for the seed's `bootstrap/asm`), which the server otherwise checked and covered in false errors, or

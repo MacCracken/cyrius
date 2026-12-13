@@ -207,33 +207,48 @@ fn _dep_list_has(list, name): i64 {
     return 0;
 }
 
-# v6.2.49 Phase B: look up a `[groups]` name → its member vec, or 0 if not a group.
-fn _dep_group_lookup(name): i64 {
-    if (_dep_group_names == 0) { return 0; }
+# A name table's entry `name` → its member vec, or 0 when the table (`names` / `lists`, parallel
+# vecs: `[groups]` or `[features]`) has no such entry.
+fn _dep_table_lookup(names, lists, name): i64 {
+    if (names == 0) { return 0; }
     var nl = strlen(name);
     var i = 0;
-    while (i < vec_len(_dep_group_names)) {
-        var gn = vec_get(_dep_group_names, i);
-        if (strlen(gn) == nl) { if (memeq(gn, name, nl) == 1) { return vec_get(_dep_group_members, i); } }
+    while (i < vec_len(names)) {
+        var en = vec_get(names, i);
+        if (strlen(en) == nl) { if (memeq(en, name, nl) == 1) { return vec_get(lists, i); } }
         i = i + 1;
     }
     return 0;
 }
 
-# v6.2.49 Phase B: expand one name into `out`. If it names a `[groups]` group,
-# recurse over its members (groups may reference groups); else append the bare
-# name (deduped). A self/mutual cycle is skipped via the `seen` guard.
-fn _dep_expand_one(out, name, seen): i64 {
-    var members = _dep_group_lookup(name);
+# v6.2.49 Phase B: look up a `[groups]` name → its member vec, or 0 if not a group.
+fn _dep_group_lookup(name): i64 {
+    return _dep_table_lookup(_dep_group_names, _dep_group_members, name);
+}
+
+# Expand `name` through a name table (`[groups]`, or `[features]`) into `out`: an entry recurses
+# over its members (an entry may name another entry); any other name is a leaf / dep name,
+# appended once. A member equal to its entry's OWN name is the leaf / dep of that name
+# (`ranga = ["ranga", "mabda"]` turns on the dep ranga): the cycle cannot be meant, and reading it
+# as one dropped the dep with no message. Every other self / mutual cycle is skipped through
+# `seen`. CHANGELOG [6.7.20]
+fn _dep_table_expand(names, lists, out, name, seen): i64 {
+    var members = _dep_table_lookup(names, lists, name);
     if (members == 0) {
         if (_dep_list_has(out, name) == 0) { vec_push(out, name); }
         return 0;
     }
     if (_dep_list_has(seen, name) == 1) { return 0; }   # cycle — skip
     vec_push(seen, name);
+    var nl = strlen(name);
     var j = 0;
     while (j < vec_len(members)) {
-        _dep_expand_one(out, vec_get(members, j), seen);
+        var m = vec_get(members, j);
+        if (strlen(m) == nl && memeq(m, name, nl) == 1) {
+            if (_dep_list_has(out, name) == 0) { vec_push(out, name); }
+        } else {
+            _dep_table_expand(names, lists, out, m, seen);
+        }
         j = j + 1;
     }
     return 0;
@@ -250,7 +265,7 @@ fn _dep_expand_groups(names): i64 {
     var seen = vec_new();
     var i = 0;
     while (i < vec_len(names)) {
-        _dep_expand_one(out, vec_get(names, i), seen);
+        _dep_table_expand(_dep_group_names, _dep_group_members, out, vec_get(names, i), seen);
         i = i + 1;
     }
     return out;
@@ -315,35 +330,15 @@ fn _dep_parse_features(buf, n): i64 {
 # v6.3.1 lever 2: look up a `[features]` name → its member vec, or 0 if `name`
 # is not a declared feature (then it's treated as a bare dep name by the caller).
 fn _dep_feature_lookup(name): i64 {
-    if (_dep_feature_names == 0) { return 0; }
-    var nl = strlen(name);
-    var i = 0;
-    while (i < vec_len(_dep_feature_names)) {
-        var fnm = vec_get(_dep_feature_names, i);
-        if (strlen(fnm) == nl) { if (memeq(fnm, name, nl) == 1) { return vec_get(_dep_feature_deps, i); } }
-        i = i + 1;
-    }
-    return 0;
+    return _dep_table_lookup(_dep_feature_names, _dep_feature_deps, name);
 }
 
-# v6.3.1 lever 2: expand `name` into the active-dep set `out`. If `name` is a
-# declared feature, recurse over its members (features may name other features);
-# otherwise it's a dep name → append (deduped). Self/mutual cycles skip via the
-# `seen` guard. Mirrors `_dep_expand_one` (the [groups] analog).
+# v6.3.1 lever 2: expand `name` into the active-dep set `out` (`_dep_table_expand`, the
+# [groups] expansion's own walk): a declared feature recurses over its members (features may
+# name other features, and a feature listing its own name turns on the dep of that name);
+# otherwise it's a dep name → append (deduped).
 fn _dep_feature_expand(out, name, seen): i64 {
-    var members = _dep_feature_lookup(name);
-    if (members == 0) {
-        if (_dep_list_has(out, name) == 0) { vec_push(out, name); }
-        return 0;
-    }
-    if (_dep_list_has(seen, name) == 1) { return 0; }   # cycle — skip
-    vec_push(seen, name);
-    var j = 0;
-    while (j < vec_len(members)) {
-        _dep_feature_expand(out, vec_get(members, j), seen);
-        j = j + 1;
-    }
-    return 0;
+    return _dep_table_expand(_dep_feature_names, _dep_feature_deps, out, name, seen);
 }
 
 # v6.3.1 lever 2: is the optional dep `dep_name` activated by the current feature

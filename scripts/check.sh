@@ -2606,6 +2606,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
 # dropped dep's module): they stayed vendored and locked and nothing said so. Notice only — lib/ and
 # cyrius.lock unchanged; silent for a `lib sync --full` lib/ and under -q.
 _chk_gate "$ROOT/tests/gates/toolchain/deps_out_of_closure_named.sh"
+# 6.7.20 — a [features] entry listing its own name (`ranga = ["ranga", "mabda"]`) turns on the optional
+# dep of that name, and a [groups] entry listing its own name vendors that leaf: both walks read the
+# self-member as a cycle and dropped it, rc 0, no message. Other cycles still end.
+_chk_gate "$ROOT/tests/gates/toolchain/deps_feature_names_own_dep.sh"
 # 6.7.12 — the 6.7.6 review's CLI leftovers: `_abs_path(".")` is the cwd (no `/./` in joined paths),
 # the deps summary counts every refused section (the exit status alone is clamped), and
 # `lib sync --dry-run` prints paths, not pointers.
