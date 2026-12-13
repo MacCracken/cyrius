@@ -7710,8 +7710,11 @@ enclosing fn → if `Ok`, yield the payload in rax. Highest precedence
 of `* / % << >> >>> *| *?` too) and `-foo()?` as `-(foo()?)` (`~`
 and `!` alike). Through 6.7.19 only a term's first factor took it:
 `3 * foo()?` was *expected ';', got '?'* and `-foo()?` compiled as
-`(-foo())?`, which crashed (6.7.20). It works in expression position
-(`var v = f()?;`) and as a bare statement (`f()?;`).
+`(-foo())?`, which crashed (6.7.20). `*p?` and `&x?` still read
+`(*p)?` / `(&x)?` — the dereference / address-of takes its operand
+first (pending the user's decision): `var v = *rp?;` loads the Result
+pointer `rp` points at, then propagates it. It works in expression
+position (`var v = f()?;`) and as a bare statement (`f()?;`).
 
 ⭐ **On the value form (v6.6.0) the Err path re-emits BOTH halves.**
 Propagating a Result *out of* the enclosing function means returning
