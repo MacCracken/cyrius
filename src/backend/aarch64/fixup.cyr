@@ -835,77 +835,8 @@ fn EMITELF(S): i64 {
     while (i < spos) { store8(O + op, load8(S + 0x21A000 + i)); op = op + 1; i = i + 1; }
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
-    # ---- .shstrtab (30 bytes) — "\0.text\0.rodata\0.bss\0.shstrtab\0" ----
-    store8(O + op, 0); op = op + 1;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x74); store8(O + op + 2, 0x65);
-    store8(O + op + 3, 0x78); store8(O + op + 4, 0x74); store8(O + op + 5, 0);
-    op = op + 6;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x72); store8(O + op + 2, 0x6F);
-    store8(O + op + 3, 0x64); store8(O + op + 4, 0x61); store8(O + op + 5, 0x74);
-    store8(O + op + 6, 0x61); store8(O + op + 7, 0);
-    op = op + 8;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x62); store8(O + op + 2, 0x73);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0);
-    op = op + 5;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x73); store8(O + op + 2, 0x68);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0x74); store8(O + op + 5, 0x72);
-    store8(O + op + 6, 0x74); store8(O + op + 7, 0x61); store8(O + op + 8, 0x62);
-    store8(O + op + 9, 0);
-    op = op + 10;
-    while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
-
-    # ---- Section headers (5 × 64 bytes) ----
-    # ELF64 Shdr layout (each 64 bytes):
-    #   u32 sh_name; u32 sh_type; u64 sh_flags; u64 sh_addr;
-    #   u64 sh_offset; u64 sh_size; u32 sh_link; u32 sh_info;
-    #   u64 sh_addralign; u64 sh_entsize;
-    # We pack (name|type) into a single 8-byte store.
-
-    # [0] SHT_NULL — 64 zero bytes
-    i = 0;
-    while (i < 64) { store8(O + op, 0); op = op + 1; i = i + 1; }
-
-    # [1] .text — SHT_PROGBITS, SHF_ALLOC|SHF_EXECINSTR
-    S64(O + op, (1 << 32) | 1);   op = op + 8;
-    S64(O + op, 6);               op = op + 8;
-    S64(O + op, text_addr);       op = op + 8;
-    S64(O + op, text_foff);       op = op + 8;
-    S64(O + op, text_size);       op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 4);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [2] .rodata — SHT_PROGBITS, SHF_ALLOC
-    S64(O + op, (1 << 32) | 7);   op = op + 8;
-    S64(O + op, 2);               op = op + 8;
-    S64(O + op, rod_addr);        op = op + 8;
-    S64(O + op, rod_foff);        op = op + 8;
-    S64(O + op, rod_size);        op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [3] .bss — SHT_NOBITS, SHF_WRITE|SHF_ALLOC
-    S64(O + op, (8 << 32) | 15);  op = op + 8;
-    S64(O + op, 3);               op = op + 8;
-    S64(O + op, bss_addr);        op = op + 8;
-    S64(O + op, bss_foff);        op = op + 8;
-    S64(O + op, bss_size);        op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [4] .shstrtab — SHT_STRTAB
-    S64(O + op, (3 << 32) | 20);  op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, shstrtab_foff);   op = op + 8;
-    S64(O + op, shstrtab_size);   op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
+    op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
+      bss_addr, bss_foff, bss_size, shstrtab_foff);   # .shstrtab + 5 section headers (runtime.cyr)
     S64(S + 0x1903F8, op);
     return 0;
 }
@@ -1011,77 +942,8 @@ fn EMITELF_KERNEL(S): i64 {
     while (i < spos) { store8(O + op, load8(S + 0x21A000 + i)); op = op + 1; i = i + 1; }
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
-    # ---- .shstrtab (30 bytes) — "\0.text\0.rodata\0.bss\0.shstrtab\0" ----
-    store8(O + op, 0); op = op + 1;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x74); store8(O + op + 2, 0x65);
-    store8(O + op + 3, 0x78); store8(O + op + 4, 0x74); store8(O + op + 5, 0);
-    op = op + 6;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x72); store8(O + op + 2, 0x6F);
-    store8(O + op + 3, 0x64); store8(O + op + 4, 0x61); store8(O + op + 5, 0x74);
-    store8(O + op + 6, 0x61); store8(O + op + 7, 0);
-    op = op + 8;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x62); store8(O + op + 2, 0x73);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0);
-    op = op + 5;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x73); store8(O + op + 2, 0x68);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0x74); store8(O + op + 5, 0x72);
-    store8(O + op + 6, 0x74); store8(O + op + 7, 0x61); store8(O + op + 8, 0x62);
-    store8(O + op + 9, 0);
-    op = op + 10;
-    while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
-
-    # ---- Section headers (5 × 64 bytes) ----
-    # ELF64 Shdr layout (each 64 bytes):
-    #   u32 sh_name; u32 sh_type; u64 sh_flags; u64 sh_addr;
-    #   u64 sh_offset; u64 sh_size; u32 sh_link; u32 sh_info;
-    #   u64 sh_addralign; u64 sh_entsize;
-    # We pack (name|type) and (link|info) into single 8-byte stores.
-
-    # [0] SHT_NULL — 64 zero bytes
-    i = 0;
-    while (i < 64) { store8(O + op, 0); op = op + 1; i = i + 1; }
-
-    # [1] .text — SHT_PROGBITS, SHF_ALLOC|SHF_EXECINSTR
-    S64(O + op, (1 << 32) | 1);   op = op + 8;
-    S64(O + op, 6);               op = op + 8;
-    S64(O + op, text_addr);       op = op + 8;
-    S64(O + op, text_foff);       op = op + 8;
-    S64(O + op, text_size);       op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 4);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [2] .rodata — SHT_PROGBITS, SHF_ALLOC
-    S64(O + op, (1 << 32) | 7);   op = op + 8;
-    S64(O + op, 2);               op = op + 8;
-    S64(O + op, rod_addr);        op = op + 8;
-    S64(O + op, rod_foff);        op = op + 8;
-    S64(O + op, rod_size);        op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [3] .bss — SHT_NOBITS, SHF_WRITE|SHF_ALLOC
-    S64(O + op, (8 << 32) | 15);  op = op + 8;
-    S64(O + op, 3);               op = op + 8;
-    S64(O + op, bss_addr);        op = op + 8;
-    S64(O + op, bss_foff);        op = op + 8;
-    S64(O + op, bss_size);        op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [4] .shstrtab — SHT_STRTAB
-    S64(O + op, (3 << 32) | 20);  op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, shstrtab_foff);   op = op + 8;
-    S64(O + op, shstrtab_size);   op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
+    op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
+      bss_addr, bss_foff, bss_size, shstrtab_foff);   # .shstrtab + 5 section headers (runtime.cyr)
     S64(S + 0x1903F8, op);
     return 0;
 }

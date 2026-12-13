@@ -414,6 +414,41 @@ fn _check_output_cap(S, filesz): i64 {
     return 0;
 }
 
+# One ELF64 section header at O + op; returns op + 64. The (name | type) and (link | info) u32 pairs
+# are each one 8-byte store; link / info and entsize are 0 in every header the writers emit.
+fn _elf64_shdr(O, op, nt, flags, addr, off, size, align): i64 {
+    S64(O + op, nt);
+    S64(O + op + 8, flags);
+    S64(O + op + 16, addr);
+    S64(O + op + 24, off);
+    S64(O + op + 32, size);
+    S64(O + op + 40, 0);
+    S64(O + op + 48, align);
+    S64(O + op + 56, 0);
+    return op + 64;
+}
+
+# The tail every ELF64 executable writer shares (x86 EMITELF_USER / EMITELF64_KERNEL, aarch64
+# EMITELF / EMITELF_KERNEL): the 30-byte .shstrtab "\0.text\0.rodata\0.bss\0.shstrtab\0" with its
+# 2-byte pad, then five section headers — NULL, .text, .rodata, .bss (NOBITS), .shstrtab — as
+# non-loaded metadata past the PT_LOAD filesz. `op` is the 8-aligned end of the loaded image, which
+# is `shstrtab_foff`; returns the offset past the table (the file size). The four writers carried
+# this as four identical copies. CHANGELOG [6.7.20]
+fn _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
+  bss_addr, bss_foff, bss_size, shstrtab_foff): i64 {
+    S64(O + op, 0x2E00747865742E00);        # "\0.text\0."
+    S64(O + op + 8, 0x2E00617461646F72);    # "rodata\0."
+    S64(O + op + 16, 0x7368732E00737362);   # "bss\0.shs"
+    S64(O + op + 24, 0x0000006261747274);   # "trtab\0" + the pad to 8
+    op = op + 32;
+    op = _elf64_shdr(O, op, 0, 0, 0, 0, 0, 0);
+    op = _elf64_shdr(O, op, (1 << 32) | 1, 6, text_addr, text_foff, text_size, 4);    # PROGBITS, ALLOC|EXEC
+    op = _elf64_shdr(O, op, (1 << 32) | 7, 2, rod_addr, rod_foff, rod_size, 1);       # PROGBITS, ALLOC
+    op = _elf64_shdr(O, op, (8 << 32) | 15, 3, bss_addr, bss_foff, bss_size, 1);      # NOBITS, WRITE|ALLOC
+    op = _elf64_shdr(O, op, (3 << 32) | 20, 0, 0, shstrtab_foff, 30, 1);             # STRTAB
+    return op;
+}
+
 # ================================================================
 # DCE shared probes (v6.1.5) — hoisted from the byte-identical copies
 # in x86/fixup.cyr + aarch64/fixup.cyr. The mark-and-sweep reachability
