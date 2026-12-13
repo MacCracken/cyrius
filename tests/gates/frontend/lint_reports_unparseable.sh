@@ -733,6 +733,22 @@ for f in a b; do
     check "ANTI-VACUOUS: src/$f.cyr with a real syntax error is still refused, naming it" "yes 1" \
         "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "unexpected ';'" "$T/e" || true)"
 done
+# A refused bound's method call is a TRAIT use, not a stand-down of the generic's other refusals (the 6.7.20 review): a
+# `.field` of T beside the sibling trait's call, the generic called with a scalar, is the build's own stub refusal —
+# refused joined, so refused alone — and a grammar error in the scalar call's own statement is reported. MUTANT
+# (2026-12-12): the compiler at 94fc7becc..8ff6d8b11 (`_refuse_gen_stub` stood down, `_panic` set silently) -> RED both.
+printf 'fn c_get<T: Transport>(t: T, n): i64 { return t.fd + t.send(n); }\nfn c_call(): i64 { return c_get(5, 1); }\n' > "$T/trl/src/c_fld.cyr"
+j_rc=0
+cat "$T/trl/src/a.cyr" "$T/trl/src/b.cyr" "$T/trl/src/c_fld.cyr" | "$CYCC" > /dev/null 2> "$T/trl/je" || j_rc=$?
+check "premise: c_fld.cyr joined to a.cyr + b.cyr is refused, by the stub" "yes 1" \
+    "$([ "$j_rc" != 0 ] && echo yes || echo no) $(grep -c "generic 'c_get' has no i64 (or other scalar) instance" "$T/trl/je" || true)"
+rc=$(trl_lint src/c_fld.cyr)
+check "ANTI-VACUOUS: c_fld.cyr (a .field of T beside the sibling trait's call, called with a scalar) is refused" "yes 1" \
+    "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "generic 'c_get' has no i64 (or other scalar) instance" "$T/e" || true)"
+printf 'fn c_snd<T: Transport>(t: T, n): i64 { return t.send(n); }\nfn c_call(): i64 { var a = c_snd(5, 1) + 1 2; return a; }\n' > "$T/trl/src/c_gram.cyr"
+rc=$(trl_lint src/c_gram.cyr)
+check "ANTI-VACUOUS: c_gram.cyr (a grammar error in the scalar call's statement) is refused, naming it" "yes 1" \
+    "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "expected ';', got number 2" "$T/e" || true)"
 
 # ── AXIS 18 (6.7.20, issues/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.md) — the stdlib the MANIFEST
 # supplies. `cyrius build` prepends the manifest's stdlib; lint's lone compile does not (one file, `_skip_deps`), so a

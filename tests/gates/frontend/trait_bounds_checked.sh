@@ -245,7 +245,12 @@
 #      a scalar call, `g<i64>(5)`, `&g`, `g(&p)`, a resolved + refused bound's miss (and its scalar call), a carrier
 #      field's miss: the bound's line alone. BUK1 (ANTI-VACUOUS) the other slot's contract still refuses; BUK2 another
 #      generic's stub refusal still prints. Mutant (2026-12-12): the compiler before (4bac72c96, CYCC= it) -> RED
-#      BU1-BU6, BUK1 BUK2 green.
+#      BU1-BU6, BUK1 BUK2 green. The 6.7.20 review: the call is a QUIET SITE the stub scan reads as a trait use
+#      (`_bnd_site_miss` tx -2, `_bs_tuse`; the receiver bounded though no trait resolved, `_bnd_slot_on`), not a
+#      stand-down of the stub refusal — BU7 a `.field` beside it and BU9 `g(&p)` still refused as the stub, BU8 a grammar
+#      error in the scalar call's statement reported, BU10 / BU11 the `var` and carrier-field receivers, BU12 a `*T`
+#      receiver (a struct use). Mutants (2026-12-12): the stand-down compiler (8ff6d8b11) -> RED BU7 BU8 BU9 BU12;
+#      `_bnd_slot_on` reading resolved traits alone -> RED BU1-BU4 BU8 BU10 BU11.
 #
 # Mutations (scratch trees, each RED here — run 2026-10-07): `_capture_tparams` not reading a bound
 #   (every identifier a type parameter again) -> D1 builds, D2-D4 refused only by the cascade;
@@ -1100,6 +1105,26 @@ errs buk1 2 "BUK1: ANTI-VACUOUS — U's refused name leaves T's contract: t.nope
 mk buk2 'fn g<T>(v: T): i64 { return v.x; }
 fn h<U: Shw>(u: U): i64 { return 1; }' 'return g(5);'
 errs buk2 2 "BUK2: ANTI-VACUOUS — another generic's stub refusal still prints" "error:<source>:11:9: $UTS 'U'" \
+    "generic 'g' has no i64 (or other scalar) instance"
+# BU7-BU12 (the 6.7.20 review) — the refused slot's call is a quiet TRAIT use, not a stand-down: a real error beside it
+# still prints (a `.field` of T is the stub's, a grammar error in the scalar call's statement its own), every receiver
+# shape of a slot whose only trait was refused is a bounded one, and a `*T` receiver's call stays a struct use
+mk bu7 'fn g<T: Shw>(v: T): i64 { return v.x + v.show(); }' 'return g(5);'
+errs bu7 2 "BU7: v.x beside v.show(), g(5) — the stub refusal still prints" "error:<source>:10:9: $UTS 'T'" \
+    "error:<source>:11:57: generic 'g' has no i64 (or other scalar) instance"
+mk bu8 'fn g<T: Shw>(v: T): i64 { return v.show(); }' 'var a = g(5) + 1 2; return a;'
+errs bu8 2 "BU8: a grammar error in the scalar call's statement is reported" "error:<source>:10:9: $UTS 'T'" \
+    "error:<source>:11:65: expected ';', got number 2"
+mk bu9 'fn g<T: Shw>(v: T): i64 { return v.x; }' 'return g(&p);'
+errs bu9 2 "BU9: g(&p) of a generic taking v.x — the stub refusal still prints" "error:<source>:10:9: $UTS 'T'" \
+    "generic 'g' has no i64 (or other scalar) instance"
+mk bu10 'fn g<T: Shw>(v: T): i64 { var w: T = v; var y = v; return w.show() + y.show(); }' 'return g(5);'
+errs bu10 1 "BU10: a var w: T and an untyped var y = v receiver under T: Shw alone" "error:<source>:10:9: $UTS 'T'"
+mk bu11 'struct Box<T> { v: T; n; }
+fn g<T: Shw>(b: Box<T>): i64 { return b.v.show(); }' 'var b: Box<i64>; b.v = 1; return g(b);'
+errs bu11 1 "BU11: a carrier field's b.v.show() under T: Shw alone" "error:<source>:11:9: $UTS 'T'"
+mk bu12 'fn g<T: Shw>(q: *T): i64 { return q.show(); }' 'var x = 5; return g(&x);'
+errs bu12 2 "BU12: a *T receiver's call is a struct use, as under a resolved bound" "error:<source>:10:9: $UTS 'T'" \
     "generic 'g' has no i64 (or other scalar) instance"
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: trait_bounds_checked — $fails row(s) red"; exit 1; fi

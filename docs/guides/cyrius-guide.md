@@ -8809,10 +8809,12 @@ describe<i32>(7);   # needs impl Show for i32
   instance.
 - **`T: A + B`** requires every impl. A bound names a declared trait (an undeclared one is refused,
   *unknown trait 'Shw' in the bound on type parameter 'T'*, and that is its one error: a method call on that
-  parameter no resolved trait of its bound declares, and the generic's scalar call, `&g` and `g<i64>(..)`, add
-  nothing — 6.7.20; through 6.7.19 they added *method 'show' is not in the bound* and *generic 'g' has no i64 (or
-  other scalar) instance*), takes no type arguments, and goes on a generic's one or two type parameters (a third is refused
-  itself, 6.7.16); up to 8 per parameter.
+  parameter no resolved trait of its bound declares is read as the unknown trait's, so it is neither *method 'show'
+  is not in the bound* nor a struct use that makes the generic's scalar call, `&g` and `g<i64>(..)` *generic 'g' has
+  no i64 (or other scalar) instance* — 6.7.20; through 6.7.19 both were added. An error of its own still prints: a
+  `.field` of that parameter beside it is the stub's, a `*T` receiver's call is a struct use under any bound, and a
+  grammar error in the calling statement is reported), takes no type arguments, and goes on a generic's one or two
+  type parameters (a third is refused itself, 6.7.16); up to 8 per parameter.
 - **Every instantiation is checked**, and is refused when its type has no impl — naming the trait
   and the `impl` it needs: an inferred or explicit type argument, the **i64 base** an i64 call
   reaches (`describe(5)` needs `impl Show for i64`; without one, `describe`'s base is not emitted and
