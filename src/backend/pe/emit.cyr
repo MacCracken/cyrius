@@ -1123,7 +1123,7 @@ fn _pe_layout(S): i64 {
     # the output_buf cap bug: enforce the output-buffer cap (_output_cap) once the final on-disk
     # image size is known (covers both _pe_image_file_size computation paths) —
     # EMITPE_EXEC writes the whole image to _output_base with no internal guard.
-    _check_output_cap(S, _pe_image_file_size);
+    _check_output_cap(S, _pe_image_file_size, _pe_rdata_totvar);   # FIXUP has not stored the data size yet
     return 0;
 }
 

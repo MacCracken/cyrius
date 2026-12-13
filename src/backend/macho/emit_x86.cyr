@@ -42,7 +42,7 @@ fn EMITMACHO_EXEC(S): i64 {
     # the old check left a ~4 KB slack window past the 16 MB output_buf (the same
     # filesz-slack class the output_buf cap bug closed for EMITELF_USER). Use the shared cap, which
     # also reports the top-3 offending vars.
-    _check_output_cap(S, seg_filesz);
+    _check_output_cap(S, seg_filesz, totvar);
 
     # ncmds=3: __PAGEZERO + __TEXT + LC_UNIXTHREAD
     # lc_total = 72 + 152 + 184 = 408

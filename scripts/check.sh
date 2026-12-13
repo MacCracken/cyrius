@@ -3407,5 +3407,10 @@ _chk_gate "$ROOT/tests/gates/platform/tls13_key_share_scan_linear.sh"
 # (the goldens under tests/fixtures/helpers/golden were taken from the scripts before they went).
 _chk_gate "$ROOT/tests/gates/toolchain/dev_helpers_match_golden.sh"
 
+# 6.7.20 (refactor FIXUP-split) — every image writer refuses an image over the output cap through one check
+# (`_check_output_cap`, runtime.cyr) that names the code / data / strings split and the three largest vars:
+# x86 ELF, `shared;`, `object;`, `kernel;`, PE, x86 Mach-O, aarch64 ELF, aarch64 `kernel;`, arm64 Mach-O.
+_chk_gate "$ROOT/tests/gates/diagnostics/output_cap_names_the_split.sh"
+
 # 6.7.0: a parallel run executes everything queued above, then reports (_chk_par_drain).
 _chk_par_drain

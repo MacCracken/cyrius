@@ -144,30 +144,13 @@ fn FIXUP(S): i64 {
     if (_wx_active(S) == 1) { acp = _wx_data_vaddr(S, entry, cp) - entry; }
     var dbase = entry + preamble + acp;
     _wx_dbase_frozen = dbase;   # v6.6.3: EMITELF_USER must use THIS, not a post-DCE re-derive
-    var vcnt = GVCNT(S);
-    var totvar = 0;
-    var vi = 0;
-    # v5.11.64: also populate the stable gvar_byte_off mirror so the
-    # EMIT_* paths can patch static-init literal values at the correct
-    # offset (see _EMIT_GVAR_STATIC_INITS in src/common/util.cyr).
-    # 6.6.13: each global starts at its natural alignment (_GV_ALIGN, util.cyr). Summed
-    # flat, a `u8[363]` left every later i64 misaligned and ldaxr/stlxr on it raised
-    # SIGBUS (Pi 4, Apple M5). The var-address patch below reads this offset via GVOFF.
-    while (vi < vcnt) {
-        totvar = _GV_ALIGN(totvar, L64(_vars_base + vi * 8));
-        S64(_vgoff_base + vi * 8, totvar);
-        totvar = totvar + L64(_vars_base + vi * 8);
-        vi = vi + 1;
-    }
-    # v5.11.59: undef-fn check relocated below the fixup patch loop
-    # so the new aarch64 DCE pass can populate live[] first and the
-    # check can suppress warnings for fixups whose host fn is
-    # unreachable from entry. Cross-arch parity with x86 (same slot,
-    # per feedback_cross_arch_propagation_mandatory). The aarch64
-    # DCE pass below is NEW infrastructure mirroring x86's seed +
-    # propagate passes with aarch64 BL/B (4-byte fixed-width)
+    # The globals at natural alignment, their offsets in _vgoff_base (the var-address patch below
+    # reads them via GVOFF; runtime.cyr _gv_layout).
+    var totvar = _gv_layout(S);
+    # v5.11.59: the undefined-fn verdict runs after the DCE pass below, so a fixup whose host fn
+    # is unreachable is not reported (runtime.cyr _dce_undef_check, shared with x86). The aarch64
+    # DCE pass mirrors x86's seed + propagate passes with aarch64 BL/B (4-byte fixed-width)
     # opcodes. See CHANGELOG [5.11.59].
-    var undef_count = 0;
     var fcnt_pre = GFCNT(S);
     # v6.3.23 (DX-01): function-symbol dump for crash localization — parity with
     # x86 (was x86-ELF-only). Shared _emit_sym_dump in runtime.cyr; base VA is the
@@ -270,7 +253,7 @@ fn FIXUP(S): i64 {
     if (fx_dbg == 1) { syscall(SYS_WRITE, 2, "[phase] aarch64 reloc-loop done\n", 32); }
     # ================================================================
     # v5.11.59: DCE-aware reachability pass (cross-arch parity with
-    # x86 fixup.cyr line 325-681). Mirrors the x86 mark-and-sweep
+    # x86 fixup.cyr _fx_dce). Mirrors the x86 mark-and-sweep
     # algorithm: build live[] bitmap by byte-scanning BL/B control
     # transfers, BFS-propagate from entry roots, then optionally
     # NOP-fill dead bodies gated on CYRIUS_DCE=1.
@@ -310,58 +293,15 @@ fn FIXUP(S): i64 {
     var ci = 0;
     # ⛔ v6.5.46 — THIS LOOP CLEARED 4096 OF 16384 BYTES. v6.5.40 raised the fn-table ceiling
     # 32768 -> 131072 and widened `live[]` from 4096 to 16384 bytes to match, but neither this
-    # clear loop nor the address-taken root-seed bound below came along. Three quarters of the
+    # clear loop nor the address-taken root-seed bound (runtime.cyr _dce_t3_roots) came along. Three quarters of the
     # bitmap therefore started as whatever the frame held, so with CYRIUS_DCE=1 the reachability
     # answer for any fn above index 32768 was stack garbage — sometimes "live" (a missed
     # elimination, harmless), sometimes "dead" (the fn is NOP-filled and the program faults).
     # ⚠ This is the SECOND time: v6.4.75 fixed exactly this loop for the 4096 ceiling, and the
     # v6.5.40 raise reintroduced it. A cap raise has to sweep every consumer of the cap.
     while (ci < 16384) { store8(&live + ci, 0); ci = ci + 1; }
-    # Build fn_start → fi+1 hash table at 0x114000 (16 KB region
-    # shared with x86 path; verified unused on aarch64 by reading
-    # x86 fixup.cyr's v5.10.41 comment). Knuth golden-ratio
-    # multiplicative hash; load factor 0.5 at 4096 fns → avg <2
-    # probes. Region zero-init from prior heap state isn't
-    # guaranteed; explicit per-slot reset.
-    var sh_clr = 0;
-    # v6.5.51: bound by the HASH SIZE, not the array cap. They were equal until the
-    # hash went to 2 slots per entry; `< _fnt_cap` now clears only half the table and
-    # leaves stale start-hash entries behind, which is a wrong-fn lookup, not a slowdown.
-    while (sh_clr <= _fnt_hash_mask) {
-        store32(_fnt_starthash + sh_clr * 4, 0);
-        sh_clr = sh_clr + 1;
-    }
-    var sh_i = 0;
-    while (sh_i < fnc) {
-        var sh_start = L64(_fnt_offsets + sh_i * 8);
-        if (sh_start >= 0) {
-            var sh_h = (sh_start * 0x9E3779B97F4A7C15) >> 16;
-            var sh_slot = sh_h & _fnt_hash_mask;
-            while (load32(_fnt_starthash + sh_slot * 4) != 0) {
-                sh_slot = (sh_slot + 1) & _fnt_hash_mask;
-            }
-            store32(_fnt_starthash + sh_slot * 4, sh_i + 1);
-        }
-        sh_i = sh_i + 1;
-    }
-    # Type-3 address-of fixups are conservative roots: fn pointers
-    # can dispatch indirectly in ways the static call graph misses.
-    var t3i = 0;
-    while (t3i < fcnt_pre) {
-        var t3a = _fixup_base + t3i * 16;
-        var t3r = L64(t3a + 8);
-        if ((t3r >> 56) == 3) {
-            var t3idx = t3r & 0x00FFFFFFFFFFFFFF;
-            # v6.5.46: 131072, matching the fn-table ceiling v6.5.40 raised it to. At 32768 an
-            # ADDRESS-TAKEN fn above that index was never seeded as a DCE root, so DCE decided it
-            # was dead and NOP-filled it — and the only reference to it is a pointer, which no
-            # reachability walk can follow back. That is unsound, not merely conservative.
-            if (t3idx < 131072) {
-                store8(&live + (t3idx >> 3), load8(&live + (t3idx >> 3)) | (1 << (t3idx & 7)));
-            }
-        }
-        t3i = t3i + 1;
-    }
+    _dce_hash_build(fnc);   # fn start -> fn, shared with the x86 FIXUP (runtime.cyr)
+    _dce_t3_roots(&live, fcnt_pre);   # address-taken fns are roots (runtime.cyr)
     # Seed pass: scan emitted bytes for BL/B (4-byte stride).
     # Classify by host fn; mark targets live when host is entry
     # (outside all fn bodies). Like x86, this over-approximates
@@ -419,7 +359,6 @@ fn FIXUP(S): i64 {
     # (0xD65F03C0) AND the instruction preceding the fn body must
     # also be RET (so control can't fall through). aarch64's fixed
     # 4-byte width removes the x86 decoder-validation step.
-    var dead_count = 0;
     var dce_bytes = 0;
     _dce_live_starts(S, &live, fnc);   # 6.7.14: for `_dce_holds_live` below (runtime.cyr)
     var dwi = 0;
@@ -428,7 +367,6 @@ fn FIXUP(S): i64 {
         if (dfoff >= 0) {
             var is_live = load8(&live + (dwi >> 3)) & (1 << (dwi & 7));
             if (is_live == 0) {
-                dead_count = dead_count + 1;
                 var dfend = GFNE(S, dwi);
                 if (dfend > dfoff && dfoff >= 4) {
                     var safe = 0;
@@ -461,100 +399,16 @@ fn FIXUP(S): i64 {
         }
         dwi = dwi + 1;
     }
-    if (dead_count > 0) {
-        syscall(SYS_WRITE, 2, "note: ", 6);
-        PRNUM(dead_count);
-        syscall(SYS_WRITE, 2, " unreachable fns (", 18);
-        PRNUM(dce_bytes);
-        if (dce_enabled == 1) {
-            # 6.6.18: aarch64 NOP-fills only (no wp_compact repair model), and now says so —
-            # one call site for aarch64 ELF, native aarch64 and arm64 Mach-O (runtime.cyr).
-            _dce_nop_tail(S, 1, _dce_compact_why(S, 1), dce_bytes);
-        } else {
-            _dce_hint_tail(S, 1, _dce_compact_why(S, 1));
-        }
-        if (dce_verbose == 1) {
-            var dni = 0;
-            while (dni < fnc) {
-                var dnoff = L64(_fnt_offsets + dni * 8);
-                if (dnoff >= 0) {
-                    var dn_live = load8(&live + (dni >> 3)) & (1 << (dni & 7));
-                    if (dn_live == 0) {
-                        syscall(SYS_WRITE, 2, "  dead: ", 8);
-                        PRSTR(S + 0xEC00000 + L64(_fnt_names + dni * 8));
-                        syscall(SYS_WRITE, 2, "\n", 1);
-                    }
-                }
-                dni = dni + 1;
-            }
-        }
-    }
+    # The note — 6.6.18: aarch64 NOP-fills only (no wp_compact repair model), and says so; one call
+    # site for aarch64 ELF, native aarch64 and arm64 Mach-O (runtime.cyr, shared with the x86 FIXUP).
+    _dce_dead_note(S, 1, _dce_compact_why(S, 1), dce_bytes, dce_enabled, dce_verbose, &live, fnc);
     # 6.6.10: the dead-static attribution for the "large static data" hint — this FIXUP had
     # live[] all along and never computed it, so the hint was x86-only. runtime.cyr.
     _dead_static_stash(S, &live, fnc);
-    # v5.11.59: reachability-filtered undef-fn check (moved from
-    # before the patch loop). Same shape as x86 — locate host fn
-    # for each undef'd fixup's coff; skip the warning if host is
-    # dead. The refusal below mirrors x86/fixup.cyr's, so a reachable
-    # undef ref exits 1 on both backends (v6.3.2 default; `--allow-undef`
-    # downgrades it).
-    var u59_ufi = 0;
-    while (u59_ufi < fcnt_pre) {
-        var u59_ufaddr = _fixup_base + u59_ufi * 16;
-        var u59_ucoff = L64(u59_ufaddr);
-        var u59_uraw = L64(u59_ufaddr + 8);
-        var u59_uftype = u59_uraw >> 56;
-        var u59_uidx = u59_uraw & 0x00FFFFFFFFFFFFFF;
-        # 6.6.9: mirror of x86's v6.5.72 skip — a CP of -1 is a call site inside a body
-        # dead-code ELIMINATION removed. This backend's DCE only NOP-fills today, so no such
-        # entry exists yet; the guard keeps the two loops the same shape. CHANGELOG [6.6.9]
-        if (u59_ucoff < 0) { u59_ufi = u59_ufi + 1; continue; }
-        # 6.6.9: ftype 4 is the aarch64 TAIL call (`B rel26`, recorded by the tail-call
-        # emitter and patched to UDF #0 above when the target is undefined). It was missing
-        # here, so `return nosuchfn(x)` built with rc 0 and no diagnostic and died SIGILL at
-        # run time, while x86 — whose tail calls are ftype 2 — refused it. On x86, ftype 4 is
-        # the PE IAT; the numbers are per-backend. CHANGELOG [6.6.9]
-        if (u59_uftype == 2 || u59_uftype == 3 || u59_uftype == 4) {
-            var u59_utarget = L64(_fnt_offsets + u59_uidx * 8);
-            if (u59_utarget == 0 - 1) {
-                # v6.1.5: host-scan hoisted to common/runtime.cyr (_dce_host_fn).
-                var u59_host = _dce_host_fn(S, u59_ucoff, fnc);
-                var u59_skip = 0;
-                if (u59_host >= 0) {
-                    var u59_lb = load8(&live + (u59_host >> 3)) & (1 << (u59_host & 7));
-                    if (u59_lb == 0) { u59_skip = 1; }
-                }
-                if (u59_skip == 0) {
-                    var u59_ufnoff = _fn_src_name(S, u59_uidx, L64(_fnt_names + u59_uidx * 8));   # 6.7.14: `S.nope`
-                    syscall(SYS_WRITE, 2, "warning: undefined function '", 29);
-                    var u59_unptr = S + 0xEC00000 + u59_ufnoff;
-                    var u59_unlen = 0;
-                    while (load8(u59_unptr + u59_unlen) != 0) { u59_unlen = u59_unlen + 1; }
-                    syscall(SYS_WRITE, 2, u59_unptr, u59_unlen);
-                    # 6.6.10: this line prints ONLY for a site judged reachable (u59_skip == 0);
-                    # it read "(call site may be unreachable)", the v5.11.56 wording from before
-                    # the reachability filter existed. CHANGELOG [6.6.10]
-                    syscall(SYS_WRITE, 2, "' (reachable call site)\n", 24);
-                    undef_count = undef_count + 1;
-                    # 6.6.9: marked REPORTED only when it was — marking a dead-host reference
-                    # hid every later LIVE call of the same fn from the refusal. CHANGELOG [6.6.9]
-                    S64(_fnt_offsets + u59_uidx * 8, 0 - 2);
-                }
-            }
-        }
-        u59_ufi = u59_ufi + 1;
-    }
-    # Filtered-out (dead-host) refs above did NOT bump undef_count, so
-    # the refusal fires only on reachable undef refs, as on x86.
-    # v6.3.2: REACHABLE undefined-fn call → hard error by DEFAULT (was
-    # --strict-only). `--allow-undef` (`_allow_undef`) downgrades to a warning.
-    # Byte-identical wording with x86/fixup.cyr (cross-arch parity).
-    if (_allow_undef == 0 && undef_count > 0) {
-        syscall(SYS_WRITE, 2, "error: refusing to emit binary with ", 36);
-        PRNUM(undef_count);
-        syscall(SYS_WRITE, 2, " reachable undefined function(s) (pass --allow-undef to downgrade)\n", 67);
-        syscall(SYS_EXIT, 1);
-    }
+    # v5.11.59: the reachability-filtered undefined-fn verdict (moved from before the patch loop),
+    # the same as x86's — with this backend's tail call `B rel26` (ftype 4) among the sites; a
+    # reachable undefined call exits 1 on both backends (runtime.cyr).
+    _dce_undef_check(S, &live, fcnt_pre, fnc, 1);
     S64(S + 0x18FCD0, totvar);
     return 0;
 }
@@ -713,7 +567,7 @@ fn EMITELF(S): i64 {
     # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size — the 5×64
     # section-header table sits past filesz, so a filesz-only check left a
     # ~370 B overrun window just under 16 MB. Mirror EMITELF_OBJ. See CHANGELOG.
-    _check_output_cap(S, shdr_off + 5 * 64);
+    _check_output_cap(S, shdr_off + 5 * 64, totvar);
 
     var O = _output_base;
     var op = 0;
@@ -820,7 +674,7 @@ fn EMITELF_KERNEL(S): i64 {
     var shdr_off = (shstrtab_foff + shstrtab_size + 7) & (0 - 8);
     # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size incl. the
     # 5×64 section-header table past filesz. Mirror EMITELF_OBJ. See CHANGELOG.
-    _check_output_cap(S, shdr_off + 5 * 64);
+    _check_output_cap(S, shdr_off + 5 * 64, totvar);
 
     var O = _output_base;
     var op = 0;

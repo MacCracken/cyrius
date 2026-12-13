@@ -382,18 +382,27 @@ fn RECFIX(S, idx): i64 {
 # (the section-header table sits past the PT_LOAD filesz, so the arg is
 # shdr_off + shnum*shentsize, NOT filesz — a filesz-only check left a
 # ~370 B/ELF64 (~240 B/ELF32) window just under 16 MB; mirror EMITELF_OBJ)
-# BEFORE its first output_buf store. Mirrors EMITELF_USER's top-3-largest-vars
-# diagnostic (so the user learns which `var buf[N]` blew the budget). Exits 1
+# BEFORE its first output_buf store. Names the code / data / strings split and the three
+# largest vars (bote feedback item 4: so the user learns which `var buf[N]` blew the budget). Exits 1
 # on overflow; a no-op for in-cap output → byte-identical valid builds. Kernel
 # images (the AGNOS authorship goal + v6.2.x bare-metal) were exactly the
 # unguarded path. See CHANGELOG [6.1.35].
-fn _check_output_cap(S, filesz): i64 {
+# 6.7.20: every writer calls this — EMITELF_USER carried its own copy (the only one that named the
+# split), and EMITELF_SHARED / EMITELF_OBJ refused with one line that named nothing
+# ("error: .so output too large"). `data` is the caller's data size: PE checks inside FIXUP
+# (`_pe_layout`), before FIXUP stores it at S+0x18FCD0. CHANGELOG [6.7.20]
+fn _check_output_cap(S, filesz, data): i64 {
     if (filesz > _output_cap) {
         _ew("error: output too large (", 25);
         PRNUM(filesz);
         _ew("/", 1);
         PRNUM(_output_cap);
-        _ew(" bytes)", 7);
+        _ew(" bytes)\n  code: ", 16);
+        PRNUM(GCP(S));
+        _ew(" data: ", 7);
+        PRNUM(data);
+        _ew(" strings: ", 10);
+        PRNUM(GSPOS(S));
         var vcount = GVCNT(S);
         var top1_sz = 0; var top1_ix = 0 - 1;
         var top2_sz = 0; var top2_ix = 0 - 1;
@@ -499,6 +508,181 @@ fn _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, 
 # (x86 E8/E9 + DECODE_LEN vs aarch64 BL/B fixed 4-byte), which stays inline
 # in each FIXUP. These two lookups read the same heap regions on both
 # arches, so they unify here. Logic-preserving — see CHANGELOG [6.1.5].
+
+# The globals laid out at natural alignment (6.6.13, _GV_ALIGN, util.cyr), no m128 pad: each one's
+# offset into _vgoff_base (v5.11.64: the stable gvar_byte_off mirror the EMIT_* paths and GVOFF read);
+# returns the data size. The aarch64 FIXUP's layout on every target, and the x86 FIXUP's for an
+# `object;` unit (.data's sh_addralign is 8, and EMITELF_OBJ's var relocation reads the offset back
+# through GVOFF). Summed flat, a `u8[363]` left every later i64 misaligned and ldaxr/stlxr on it raised
+# SIGBUS (Pi 4, Apple M5). The two FIXUPs carried it as two copies. CHANGELOG [6.7.20]
+fn _gv_layout(S): i64 {
+    var vcnt = GVCNT(S);
+    var totvar = 0;
+    var vi = 0;
+    while (vi < vcnt) {
+        totvar = _GV_ALIGN(totvar, L64(_vars_base + vi * 8));
+        S64(_vgoff_base + vi * 8, totvar);
+        totvar = totvar + L64(_vars_base + vi * 8);
+        vi = vi + 1;
+    }
+    return totvar;
+}
+
+# The dead-code pass's fn_start → fi+1 table at _fnt_starthash, built once per FIXUP before either
+# scan (v5.10.41: it replaced two O(N²) linear scans, each of which walked every fn per E8/E9 match).
+# `_fnt_hash_mask + 1` slots × 4 B (fi+1, 0 = empty), two slots per fn since v6.5.51 so the load stays
+# <= 0.5 — both DYNAMIC: the fixed 16 KB at 0x114000 (4096 slots, ending at 0x118000, below var_noffs at
+# 0x11A000) holds the first 2048 fns, then _fnt_grow re-allocs it off-heap. Hash: golden-ratio multiply,
+# shift down, mask. Knuth multiplicative constant 0x9E3779B97F4A7C15 = floor(2^64 / phi); load <= 0.5
+# → avg <2 probes. The explicit per-slot reset is required: _HEAP_INIT_SCRATCH does not zero the table.
+# The x86 and aarch64 FIXUPs carried it as two copies. CHANGELOG [6.7.20]
+fn _dce_hash_build(fnc): i64 {
+    var i = 0;
+    # v6.5.51: bound by the HASH SIZE, not the array cap. They were equal until the
+    # hash went to 2 slots per entry; `< _fnt_cap` cleared only half the table and
+    # left stale start-hash entries behind, which is a wrong-fn lookup, not a slowdown.
+    while (i <= _fnt_hash_mask) {
+        store32(_fnt_starthash + i * 4, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < fnc) {
+        var s = L64(_fnt_offsets + i * 8);
+        if (s >= 0) {
+            var slot = ((s * 0x9E3779B97F4A7C15) >> 16) & _fnt_hash_mask;
+            while (load32(_fnt_starthash + slot * 4) != 0) {
+                slot = (slot + 1) & _fnt_hash_mask;
+            }
+            store32(_fnt_starthash + slot * 4, i + 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Type-3 address-of fixups are dead-code roots: fn pointers can dispatch indirectly in ways the
+# static call graph misses. `live` is the FIXUP's reachability bitmap; fcnt the table's entries.
+# Shared by the x86 and aarch64 FIXUPs (two copies until 6.7.20).
+fn _dce_t3_roots(live, fcnt): i64 {
+    var i = 0;
+    while (i < fcnt) {
+        var r = L64(_fixup_base + i * 16 + 8);
+        if ((r >> 56) == 3) {
+            var t3idx = r & 0x00FFFFFFFFFFFFFF;
+            # v6.5.46: 131072, matching the fn-table ceiling v6.5.40 raised it to. At 32768 an
+            # ADDRESS-TAKEN fn above that index was never seeded as a DCE root, so DCE decided it
+            # was dead and NOP-filled it — and the only reference to it is a pointer, which no
+            # reachability walk can follow back. That is unsound, not merely conservative.
+            if (t3idx < 131072) {
+                store8(live + (t3idx >> 3), load8(live + (t3idx >> 3)) | (1 << (t3idx & 7)));
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The fns with a body that `live` does not mark.
+fn _dce_dead_count(live, fnc): i64 {
+    var n = 0;
+    var fi = 0;
+    while (fi < fnc) {
+        if (L64(_fnt_offsets + fi * 8) >= 0) {
+            if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) { n = n + 1; }
+        }
+        fi = fi + 1;
+    }
+    return n;
+}
+# The `note: N unreachable fns (B bytes ...)` line both FIXUPs print after their sweep (`a64` = 1
+# from the aarch64 one): `why` is _dce_compact_why's answer, `nbytes` the bytes the sweep covers.
+# v5.11.45: the per-fn name list (`  dead: name`) only under CYRIUS_DCE_VERBOSE=1 — it is dominated
+# by mode-dispatched false positives (TS_*, _macho_*, ir_*, aarch64-only), not safe to remove.
+# Shared since 6.7.20 (two copies).
+fn _dce_dead_note(S, a64, why, nbytes, dce_enabled, dce_verbose, live, fnc): i64 {
+    var dead = _dce_dead_count(live, fnc);
+    if (dead == 0) { return 0; }
+    _ew("note: ", 6);
+    PRNUM(dead);
+    _ew(" unreachable fns (", 18);
+    PRNUM(nbytes);
+    if (dce_enabled == 1) { _dce_nop_tail(S, a64, why, nbytes); }
+    else { _dce_hint_tail(S, a64, why); }
+    if (dce_verbose == 1) {
+        var fi = 0;
+        while (fi < fnc) {
+            if (L64(_fnt_offsets + fi * 8) >= 0) {
+                if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) {
+                    _ew("  dead: ", 8);
+                    PRSTR(S + 0xEC00000 + L64(_fnt_names + fi * 8));
+                    _ew("\n", 1);
+                }
+            }
+            fi = fi + 1;
+        }
+    }
+    return 0;
+}
+
+# v5.11.59 — THE REACHABLE-UNDEFINED VERDICT, after the dead-code pass: for each undefined fn's
+# fixup (a call, an address, and on aarch64 (`a64` = 1) its tail call `B rel26`, ftype 4 — on x86
+# ftype 4 is the PE IAT), the warning is skipped when the host fn whose [start, end) holds the site
+# is dead (the `vec_get`-from-dead-`vec_find` class from iron-boot papercut Item 3); top-level code
+# (no host) is always live. v6.3.2: a REACHABLE one is a hard error by DEFAULT (was --strict-only
+# since v5.4.19); `--allow-undef` (`_allow_undef`) downgrades it to a warning. Dead-host refs never
+# count. 6.6.9: aarch64's tail calls were missing, so `return nosuchfn(x)` built rc 0 and died
+# SIGILL at run time. The two FIXUPs carried it as two copies until 6.7.20. Returns the count.
+fn _dce_undef_check(S, live, fcnt, fnc, a64): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < fcnt) {
+        var coff = L64(_fixup_base + i * 16);
+        var raw = L64(_fixup_base + i * 16 + 8);
+        var ft = raw >> 56;
+        var idx = raw & 0x00FFFFFFFFFFFFFF;
+        # v6.5.72: a CP of -1 marks a call site inside a function body that dead-code
+        # ELIMINATION removed. It cannot be a reachable undefined call — the code containing it
+        # does not exist any more — and without this the host lookup below fails to place it,
+        # counts it as reachable, and turns a warning into a hard error. Measured: 186 of 301
+        # corpus programs stopped compiling under `CYRIUS_DCE=1` for exactly this reason.
+        if (coff >= 0) {
+            var kind = 0;
+            if (ft == 2 || ft == 3) { kind = 1; }
+            if (a64 == 1 && ft == 4) { kind = 1; }
+            if (kind == 1) {
+                if (L64(_fnt_offsets + idx * 8) == 0 - 1) { n = n + _dce_undef_site(S, live, coff, idx, fnc); }
+            }
+        }
+        i = i + 1;
+    }
+    if (_allow_undef == 0 && n > 0) {
+        _ew("error: refusing to emit binary with ", 36);
+        PRNUM(n);
+        _ew(" reachable undefined function(s) (pass --allow-undef to downgrade)\n", 67);
+        _die(1);
+    }
+    return n;
+}
+# One undefined fn idx's site at coff: 1 when it is reachable and so warned. Marked REPORTED (-2)
+# only when it was — 6.6.9: marking a dead-host reference too hid every later reachable call of the
+# same fn: `var x = nope(2)` in main built rc 0 whenever a dead fn above it also called nope().
+# 6.6.10: the line reads "(reachable call site)"; it said "(call site may be unreachable)", the
+# v5.11.56 wording from before the reachability filter existed.
+fn _dce_undef_site(S, live, coff, idx, fnc): i64 {
+    var host = _dce_host_fn(S, coff, fnc);   # v6.1.5: the shared host scan
+    if (host >= 0) {
+        if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }
+    }
+    var noff = _fn_src_name(S, idx, L64(_fnt_names + idx * 8));   # 6.7.14: `S.nope`
+    _ew("warning: undefined function '", 29);
+    var np = S + 0xEC00000 + noff;
+    var nl = 0;
+    while (load8(np + nl) != 0) { nl = nl + 1; }
+    _ew(np, nl);
+    _ew("' (reachable call site)\n", 24);
+    S64(_fnt_offsets + idx * 8, 0 - 2);
+    return 1;
+}
 
 # fn_start → fn-index lookup over the 8192-slot open-addressing hash at
 # S+0x114000 (built once per FIXUP before the DCE byte-scan). Knuth
