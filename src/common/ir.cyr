@@ -686,6 +686,7 @@ fn ir_apply_lase(S): i64 {
 # Forward state-machine sweep matching:
 #   LOAD_IMM(a), PUSH, LOAD_IMM(b), [POP_RCX | MOV_CA + POP_RAX], OP
 #   LOAD_IMM(a), LOAD_IMM_X1(b), OP          (6.7.20: x86's folded shuttle)
+#   LOAD_IMM(a), OP with flags 1 and a2 = b   (6.7.20: x86's `OP rax, imm`)
 # When matched, computes fold_val = a OP b, rewrites codebuf with
 # EMOVI(fold_val) at the start of the LHS LOAD_IMM and NOP-fills the
 # rest of the span. Marks consumed IR nodes as IR_NOP.
@@ -867,6 +868,8 @@ fn ir_const_fold(S): i64 {
             if (st == 5) { ok = 1; }   # commutative shuttle elim path
             if (st == 6) { ok = 1; }   # non-commutative shuttle path
             if (st == 7) { ok = 1; }   # 6.7.20: `mov eax, a; mov ecx, b; OP rax, rcx`
+            # 6.7.20: `mov eax, a; OP rax, b` — the op's own immediate (flags 1, a2 = b; x86 `_kfold_op`)
+            if (st == 1) { if (IR_NODE_FL(S, ni) == 1) { val_b = IR_NODE_A2(S, ni); ok = 1; } }
             if (ok == 1) {
                 var lhs = val_a;
                 var rhs = val_b;
@@ -886,7 +889,7 @@ fn ir_const_fold(S): i64 {
                     # Mark consumed IR nodes as IR_NOP. The bytes are
                     # already committed; this just keeps IR consistent.
                     _ir_set_node(S, ni_a, _ir_pack_op(IR_NOP, 0), 0, fv);
-                    # 6.7.20: the folded shape has no push / pop
+                    # 6.7.20: the folded shapes have no push / pop (and the immediate form no b)
                     if (ni_pu >= 0) { _ir_set_node(S, ni_pu, _ir_pack_op(IR_NOP, 0), 0, 0); }
                     if (ni_b >= 0) { _ir_set_node(S, ni_b, _ir_pack_op(IR_NOP, 0), 0, 0); }
                     if (ni_mv >= 0) {

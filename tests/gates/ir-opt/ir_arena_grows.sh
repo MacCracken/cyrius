@@ -17,9 +17,9 @@
 #      And the grown IR is the recorded IR: the IR=3 build's LASE / applied bytes / DSE are exactly
 #      8x those of the same generator at 50 fns, which never grows.
 #      ⚠ 6.7.20: the filed repro itself recorded 1.2M nodes until the constant-operand fold made each
-#      `y = y + K` four nodes, not six (`push; mov eax, K; pop rcx` is `mov ecx, K`): 804,022 now,
-#      under the old cap, so the past-the-cap rows moved to its 800-fn double (the anti-vacuous check
-#      named it). The filed repro still compiles and runs under every mode — it is the spec.
+#      `y = y + K` three nodes, not six (`push; mov eax, K; pop rcx; add rax, rcx` is `add rax, K`):
+#      604,021 now, under the old cap, so the past-the-cap rows moved to its 800-fn double (the
+#      anti-vacuous check named it). The filed repro still compiles and runs under every mode — it is the spec.
 #   2  a BB-heavy program (150 fns x 500 `if (y) { y = 0; }`): ~150,000 BBs, past the old
 #      131,072 cap, at ~450,000 nodes — under the old node cap, so the pre-fix compiler stopped
 #      on the BLOCK table. IR=1 and IR=3 compile it and the binaries exit 203; its IR=3 LASE is
@@ -80,7 +80,7 @@ HAVE_BIG=0
 if [ ! -f "$REPRO" ]; then bad "axis 1: the filed repro generator $REPRO is missing"
 else
     sh "$REPRO" > "$T/big.cyr"
-    # the same generator at 50 fns (an eighth): 100,522 nodes (6.7.20), inside the arena's first 262,144
+    # the same generator at 50 fns (an eighth): 75,521 nodes (6.7.20), inside the arena's first 262,144
     sed 's/f < 400/f < 50/' "$REPRO" | sh > "$T/big50.cyr"
     # 6.7.20: the same generator at 800 fns, past the old 1,048,576-node cap (see axis 1)
     sed 's/f < 400/f < 800/' "$REPRO" | sh > "$T/big800.cyr"

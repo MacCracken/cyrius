@@ -1,27 +1,32 @@
 #!/bin/sh
-# const_rhs_fold.sh — 6.7.20: an operator's constant right operand reaches rcx without a trip round the stack
-# (x86: ELF, PE, Mach-O x86).
+# const_rhs_fold.sh — 6.7.20: an operator's constant right operand reaches rcx without a trip round the stack, and
+# an add / sub / and / or / xor / cmp takes it as its own immediate (x86: ELF, PE, Mach-O x86).
 #
 # WHY. A binary operator evaluates its left side, pushes it, evaluates the right into rax, then `mov rcx, rax;
 # pop rax; OP rax, rcx`. With a literal on the right that is `push rax; mov eax, K; mov rcx, rax; pop rax` — 13
 # bytes (10 with `xor eax, eax`) that only put K in rcx: 27,464 sites in cycc before it (and 12,077 that the
 # commutative combine had made `push; mov eax, K; pop rcx`). EPOPR now takes the four back for `mov ecx, K` /
 # `xor ecx, ecx` when they are the last emit as EPUSHR / EMOVI / EMOVCA wrote them, with no landing since the
-# push (x86/emit.cyr `_kfold_pop`); rax, rcx, the stack and the flags are as they were.
+# push (x86/emit.cyr `_kfold_pop`); rax, rcx, the stack and the flags are as they were. And when that `mov ecx,
+# K` is still the last emit, an add / sub / and / or / xor / cmp takes K as its immediate (`_kfold_op`): `OP rax,
+# imm8` (K < 128), `OP rax, imm32` (K < 2^31), `test rax, rax` for `cmp rax, 0` — 29,342 in cycc.
 #
 # ROWS. All built by the compiler from src/ (GNU or LLVM objdump reads them: FAIL by name without one). The shapes
 # are counted on the instructions' bytes.
 #   (1) the crossos row (const_rhs_fold, every operator against 0 / 1 / 127 / 128 / 255 / 2^31 - 1 and the shapes
-#       round it) and the compiler's own build hold no `push; mov eax, K | xor eax, eax; mov rcx, rax; pop rax`;
-#       the row holds at least 200 `mov ecx, K` / `xor ecx, ecx` (the fold ran).
+#       round it) and the compiler's own build hold no `push; mov eax, K | xor eax, eax; mov rcx, rax; pop rax`
+#       and no `mov ecx, K | xor ecx, ecx` followed by `add / sub / and / or / xor / cmp rax, rcx`; the row holds
+#       at least 200 `OP rax, imm` / `test rax, rax` (the fold ran).
 #   (2) the crossos row, default, CYRIUS_DCE=1 and CYRIUS_IR=3: every assertion passes.
 #   (3) CYRIUS_IR=1 is analysis only: its build of src/ is the default build's bytes (the four IR nodes become one
 #       IR_LOAD_IMM_X1 with the bytes).
-#   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shape (`mov eax, a; mov ecx,
-#       b; OP`): `0 - 1`, `70000 * 3` and `70000 & 3` (none of them the parser's) fold, and compute.
+#   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shapes: `70000 * 3` (`mov
+#       eax, a; mov ecx, b; imul`) and `70000 & 3` (`mov eax, a; and rax, b`), neither of them the parser's, fold
+#       and compute (`0 - 1`, `xor eax, eax; sub rax, 1`, is shorter than its movabs and stays; it computes).
 # Mutations (6.7.20), each in a scratch copy: `_kfold_pop` answering 0 -> (1) RED (the row and the compiler hold
-# their shuttles); no fold under CYRIUS_IR -> (3) RED; ir_const_fold without the IR_LOAD_IMM_X1 arm -> (4) RED (0
-# folds). The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
+# their shuttles); `_kfold_op` answering 0 -> (1) RED (both hold `mov ecx, K; OP rax, rcx`); no fold under
+# CYRIUS_IR -> (3) RED; ir_const_fold without the IR_LOAD_IMM_X1 arm -> (4) RED (1 fold), without the immediate-
+# form arm -> (4) RED (1 fold). The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
 # row: the record requires the push, the load and the `mov rcx, rax` to be adjacent, which no construct lands
 # between — they are there for the one that someday does. CHANGELOG [6.7.20]
 set -u
@@ -47,7 +52,7 @@ build() {
     return 1
 }
 runrc() { rc=0; (cd "$T" && timeout 60 "./$1" > "$T/$1.out" 2>&1) || rc=$?; echo "$rc"; }
-# shapes <binary>: "<push / mov eax, K / mov rcx, rax / pop rax> <mov ecx, K / xor ecx, ecx>"
+# shapes <binary>: "<push / mov eax, K / mov rcx, rax / pop rax> <mov ecx, K then OP rax, rcx> <OP rax, imm>"
 shapes() {
     "$OD" -d "$1" 2> /dev/null | awk '
     /^ *[0-9a-f]+:/ {
@@ -56,12 +61,13 @@ shapes() {
         ins[n++] = s
     }
     END {
-        sh = 0; mc = 0;
+        sh = 0; mo = 0; oi = 0;
         for (i = 0; i < n; i++) {
             if (i + 3 < n && ins[i] == "50" && (ins[i+1] ~ /^b8 / || ins[i+1] == "31 c0") && ins[i+2] == "48 89 c1" && ins[i+3] == "58") sh++;
-            if (ins[i] ~ /^b9 / || ins[i] == "31 c9") mc++;
+            if (i + 1 < n && (ins[i] ~ /^b9 / || ins[i] == "31 c9") && ins[i+1] ~ /^48 (01|29|21|09|31|39) c8$/) mo++;
+            if (ins[i] ~ /^48 83 (c0|c8|e0|e8|f0|f8) / || ins[i] ~ /^48 (05|0d|25|2d|35|3d) / || ins[i] == "48 85 c0") oi++;
         }
-        print sh, mc
+        print sh, mo, oi
     }'
 }
 row=const_rhs_fold
@@ -71,13 +77,13 @@ src=tests/tcyr/crossos/$row.tcyr
 # ── row 1: no shuttle left, in the row and in the compiler ──────────────────────────────────────
 if build "$row" "$src"; then
     set -- $(shapes "$T/$row")
-    if [ "$1" = 0 ] && [ "$2" -ge 200 ]; then ok "(1) $row: no constant shuttle, $2 mov ecx, K"
-    else bad "(1) $row: $1 constant shuttles (want 0), $2 mov ecx, K (want >= 200)"; fi
+    if [ "$1" = 0 ] && [ "$2" = 0 ] && [ "$3" -ge 200 ]; then ok "(1) $row: no constant shuttle, no mov ecx, K; OP rax, rcx, $3 OP rax, imm"
+    else bad "(1) $row: $1 constant shuttles, $2 mov ecx, K; OP rax, rcx (want 0 0), $3 OP rax, imm (want >= 200)"; fi
 fi
 if "$T/cc" < src/main.cyr > "$T/cc2" 2> /dev/null && [ -s "$T/cc2" ]; then
     set -- $(shapes "$T/cc2")
-    if [ "$1" = 0 ]; then ok "(1) the compiler: no constant shuttle ($2 mov ecx, K)"
-    else bad "(1) the compiler holds $1 constant shuttles (want 0)"; fi
+    if [ "$1" = 0 ] && [ "$2" = 0 ]; then ok "(1) the compiler: no constant shuttle, no mov ecx, K; OP rax, rcx ($3 OP rax, imm)"
+    else bad "(1) the compiler holds $1 constant shuttles and $2 mov ecx, K; OP rax, rcx (want 0 0)"; fi
 else
     bad "(1) the src/-built compiler does not build src/"
 fi
@@ -112,10 +118,10 @@ PROBE
 if build fold "$T/fold.cyr" CYRIUS_IR=3; then
     rc=$(runrc fold)
     nf=$(sed -n 's/^ir: .* \([0-9][0-9]*\) folds.*/\1/p' "$T/fold.err" | head -1)
-    if [ "$rc" = 0 ] && [ "${nf:-0}" -ge 3 ]; then ok "(4) CYRIUS_IR=3 folds the three ($nf folds) and they compute"
-    else bad "(4) CYRIUS_IR=3: exit $rc (want 0), ${nf:-0} folds (want >= 3)"; fi
+    if [ "$rc" = 0 ] && [ "${nf:-0}" -ge 2 ]; then ok "(4) CYRIUS_IR=3 folds the two ($nf folds) and all three compute"
+    else bad "(4) CYRIUS_IR=3: exit $rc (want 0), ${nf:-0} folds (want >= 2)"; fi
 fi
 
-if [ "$fails" = 0 ]; then echo "PASS: const_rhs_fold — a constant right operand reaches rcx without a push / pop"; exit 0; fi
+if [ "$fails" = 0 ]; then echo "PASS: const_rhs_fold — a constant right operand reaches rcx without a push / pop, and is the op's immediate"; exit 0; fi
 echo "FAIL: const_rhs_fold — $fails check(s) failed"
 exit 1

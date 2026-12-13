@@ -10,8 +10,9 @@
 # against the same constant held in a run-time value (no fold), over left operands at the i64 extremes; and the
 # shapes round it: a constant the parser folded first (`x + 4 * 1024`), an if-expression on the right (a landing
 # between the push and the pop: no fold), compound assignments, stores of constants, pointer steps, `?`, `switch`
-# and `match` tests, `!`, `&&` / `||` links, unary minus, calls with constant arguments, an #inline fn, a closure, a
-# generic instance, a global left operand, the flags an add / sub / and leaves for the next `if`, and top level.
+# (a dense one's own `sub rax, case_min; cmp rax, range`) and `match` tests, `!`, `&&` / `||` links, unary minus,
+# calls with constant arguments, an #inline fn, a closure, a generic instance, a global left operand, the flags an
+# add / sub / and leaves for the next `if`, and top level.
 include "lib/assert.cyr"
 include "lib/fnptr.cyr"
 include "lib/result.cyr"
@@ -374,6 +375,17 @@ fn sw_dense(x): i64 {
     switch (x) { case 0: r = 1; case 1: r = 2; case 2: r = 3; case 3: r = 4; case 4: r = 5; default: r = 6; }
     return r;
 }
+# Dense switches from 1 (`sub rax, 1`) and from -2 (a movabs: no fold) — the table dispatch's own constants.
+fn sw_from1(x): i64 {
+    var r = 0;
+    switch (x) { case 1: r = 1; case 2: r = 2; case 3: r = 3; case 4: r = 4; default: r = 9; }
+    return r;
+}
+fn sw_neg(x): i64 {
+    var r = 0;
+    switch (x) { case -2: r = 1; case -1: r = 2; case 0: r = 3; case 1: r = 4; default: r = 9; }
+    return r;
+}
 fn mt(x): i64 {
     match x { 0 => { return 1; } 128 => { return 2; } _ => { return 3; } }
     return 0;
@@ -451,6 +463,8 @@ fn tmain(): i64 {
     assert_eq(qt2 * 1000 + qv2, 1009, "? on Err returns the Err");
     assert_eq(sw_sparse(0) + sw_sparse(127) + sw_sparse(128) + sw_sparse(100000) + sw_sparse(7), 150, "a sparse switch");
     assert_eq(sw_dense(0) + sw_dense(3) * 10 + sw_dense(9) * 100, 641, "a dense switch");
+    assert_eq(sw_from1(1) + sw_from1(4) * 10 + sw_from1(0) * 100 + sw_from1(5) * 1000, 9941, "a dense switch from 1");
+    assert_eq(sw_neg(0 - 2) + sw_neg(0 - 1) * 10 + sw_neg(1) * 100 + sw_neg(0 - 3) * 1000, 9421, "a dense switch from -2");
     assert_eq(mt(0) * 100 + mt(128) * 10 + mt(5), 123, "match on constants");
     assert_eq(nots(0) * 100 + nots(5), 1001, "! on values");
     assert_eq(links(1, 2), 1001, "&& / || values (1, 2)");
