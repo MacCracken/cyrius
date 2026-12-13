@@ -778,8 +778,10 @@ fn _wpsw_grow(S): i64 {
     _wpsw_cap = nc;
     return 1;
 }
+# 6.7.20: recorded on EVERY build, not only one that compacts — every x86 length walk steps over
+# these tables (decode.cyr `_dw_begin`; FIXUP's dead-code walks run on every build). A table costs
+# one record. CHANGELOG [6.7.20]
 fn _wpsw_add(S, table_cp, nent): i64 {
-    if (_wp_recording(S) == 0) { return 0; }
     if (_wpsw_n >= _wpsw_cap) {
         if (_wpsw_grow(S) == 0) { _wpsw_ovf = 1; return 0; }
     }

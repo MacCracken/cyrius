@@ -394,10 +394,16 @@ fn CF_TARGET(buf, off, kind): i64 {
 # information", and every caller must then fall back to the conservative
 # whole-function extent** — a partial edge list is worse than none, because the
 # picker would time-share across the loop this function failed to see.
-fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap): i64 {
+fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
+    _dw_tbl = tbl;   # 6.7.20: the fn's switch tables (`_dw_begin`)
+    _dw_tn = tn;
+    if (_dw_begin(lo, hi) < 0) { return 0 - 1; }
     var n = 0;
     var p = lo;
     while (p < hi) {
+        var tl = _dw_table_at(p);   # 6.7.20: a switch table is data — stepped over, never decoded
+        if (tl < 0) { return 0 - 1; }
+        if (tl > 0) { p = p + tl; continue; }
         var ilen = DECODE_LEN(base, p);
         if (ilen <= 0) { return 0 - 1; }
         var k = CLASSIFY_CF(base, p);
@@ -443,12 +449,83 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap): i64 {
 # check that walks REAL emitted code can tell the two apart. CHANGELOG [6.5.68]
 # ----------------------------------------------------------------
 fn DECODE_WALK_OK(base, lo, hi): i64 {
+    if (_dw_begin(lo, hi) < 0) { return 0; }
     var p = lo;
     while (p < hi) {
+        var tl = _dw_table_at(p);   # 6.7.20 (as RA_SCAN_LOOPS)
+        if (tl < 0) { return 0; }
+        if (tl > 0) { p = p + tl; continue; }
         var ilen = DECODE_LEN(base, p);
         if (ilen <= 0) { return 0; }
         p = p + ilen;
     }
     if (p != hi) { return 0 - 1; }
     return 1;
+}
+
+# ⛔ 6.7.20 — A SWITCH JUMP TABLE IS DATA. A dense `switch` puts its table (ESWITCH_DISPATCH_TABLE:
+# 4-byte `case body - table` deltas) right after its `jmp rax`, inside the fn's code, and every length
+# walk — RA_SCAN_LOOPS, DECODE_WALK_OK, FIXUP's dead-code walks — decoded those deltas as
+# instructions. An invalid byte (a delta of 0x27) stopped the walk: no loop-aware register
+# time-sharing in that fn, a fn the dead-code pass would not size, a decode audit that read the fn as
+# undecodable. A valid one (0x05 takes five bytes) carried the walk out of step into the case bodies,
+# where it could step over a real backward edge (the v5.6.22 miscompile the loop scan guards) or a
+# call (a live fn the dead-code pass then removed). Which happened depended on the deltas, i.e. on the
+# size of the case bodies. The walks now step over every recorded table: `_dw_tbl` holds `_dw_tn`
+# records of (table CP, entry count), 16 B each — the fn's own registry (S + 0x1AC808, passed to
+# RA_SCAN_LOOPS by the register picker), the whole program's (`_wpsw`, set by FIXUP for its walks);
+# `_dw_tn` < 0 means not known (a registry that overflowed) and every walk answers "cannot walk".
+# `_dw_begin` gathers the tables inside the walked range, start-sorted, and `_dw_table_at` answers at
+# each instruction start. CHANGELOG [6.7.20]
+var _dw_tbl = 0;
+var _dw_tn = 0;
+var _dw_tb[128];   # up to 64 (start, end) pairs: the tables inside the range being walked
+var _dw_n = 0;
+var _dw_ti = 0;
+# Gathers the recorded tables that start inside [lo, hi). Their count, or -1 when the tables are not
+# known or more than 64 lie there (the walk then answers "cannot walk").
+fn _dw_begin(lo, hi): i64 {
+    _dw_n = 0;
+    _dw_ti = 0;
+    if (_dw_tn < 0) { return 0 - 1; }
+    var i = 0;
+    while (i < _dw_tn) {
+        var t = load64(_dw_tbl + i * 16);
+        if (t >= lo) { if (t < hi) {
+                if (_dw_n >= 64) { return 0 - 1; }
+                _dw_put(t, t + load64(_dw_tbl + i * 16 + 8) * 4);
+            } }
+        i = i + 1;
+    }
+    return _dw_n;
+}
+# Inserts the pair (t, e) keeping the pairs sorted by start.
+fn _dw_put(t, e): i64 {
+    var j = _dw_n;
+    var go = 1;
+    while (go == 1) {
+        if (j == 0) { go = 0; }
+        elif (load64(&_dw_tb + (j - 1) * 16) <= t) { go = 0; }
+        else {
+            store64(&_dw_tb + j * 16, load64(&_dw_tb + (j - 1) * 16));
+            store64(&_dw_tb + j * 16 + 8, load64(&_dw_tb + (j - 1) * 16 + 8));
+            j = j - 1;
+        }
+    }
+    store64(&_dw_tb + j * 16, t);
+    store64(&_dw_tb + j * 16 + 8, e);
+    _dw_n = _dw_n + 1;
+    return 0;
+}
+# At an instruction start p of the walk `_dw_begin` opened: the length of the table starting at p (step
+# over it), 0 when none does (decode p), -1 when the walk has passed a table's start without landing
+# on it (out of step).
+fn _dw_table_at(p): i64 {
+    if (_dw_ti >= _dw_n) { return 0; }
+    var ts = load64(&_dw_tb + _dw_ti * 16);
+    if (p < ts) { return 0; }
+    if (p > ts) { return 0 - 1; }
+    var e = load64(&_dw_tb + _dw_ti * 16 + 8);
+    _dw_ti = _dw_ti + 1;
+    return e - ts;
 }

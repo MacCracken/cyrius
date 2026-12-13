@@ -3053,7 +3053,11 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 # interval falls back to `ra_end`, i.e. precisely the v5.6.22 behaviour.
                 var be_t[1024];   # 128 i64 slots
                 var be_s[1024];
-                var be_n = RA_SCAN_LOOPS(_codebuf_base, ra_start, ra_end, &be_t, &be_s, 128);
+                # 6.7.20: the scan steps over this fn's switch tables (its own registry; past its
+                # 256 records it is incomplete, and the scan answers -1). x86/decode.cyr `_dw_begin`
+                var be_tn = L64(S + 0x1AC800);
+                if (be_tn > 256) { be_tn = 0 - 1; }
+                var be_n = RA_SCAN_LOOPS(_codebuf_base, ra_start, ra_end, &be_t, &be_s, 128, S + 0x1AC808, be_tn);
 
                 # v6.5.35 — HOIST the per-candidate safety scan out of the picker loop.
                 #

@@ -240,7 +240,11 @@ fn _dce_span_walk(k): i64 {
     var hi = _dce_cm_n;
     if (k + 1 < _dce_sp_n) { hi = L64(_dce_sp + k * 16 + 16); }
     var st = 1;
+    if (_dw_begin(p, hi) < 0) { st = 2; p = hi; }
     while (p < hi) {
+        var tl = _dw_table_at(p);   # 6.7.20: a switch table is data (x86/decode.cyr `_dw_begin`)
+        if (tl < 0) { st = 2; p = hi; continue; }
+        if (tl > 0) { p = p + tl; continue; }
         var n = DECODE_LEN(_codebuf_base, p);
         var b = load8(_codebuf_base + p);
         if ((b & 0xF0) == 0x40) { b = load8(_codebuf_base + p + 1); }   # past a REX
@@ -377,6 +381,10 @@ fn FIXUP(S): i64 {
     # move carried them on below the moved code. CHANGELOG [6.7.20]
     var cp = GCP(S);
     _dce_code_end = cp;   # 6.7.14: where the code ends before the pad (_dce_cand_build)
+    # 6.7.20: every length walk below steps over the program's switch tables (decode.cyr `_dw_begin`)
+    _dw_tbl = _wpsw_base;
+    _dw_tn = _wpsw_n;
+    if (_wpsw_ovf == 1) { _dw_tn = 0 - 1; }
     cp = (cp + 7) & (0 - 8);
     _wp_pad_to(S, _dce_code_end, cp);
     # In object mode, skip fixup resolution — relocations go into .rela.text
@@ -921,17 +929,12 @@ fn FIXUP(S): i64 {
                         # understand in the body — refuse to NOP. Fail-safe
                         # against garbage, asm{} blocks, or future codegen
                         # changes that emit instructions outside our subset.
-                        var valid = 1;
-                        var vp = dfoff;
-                        while (vp < dfend) {
-                            var ilen = DECODE_LEN(_codebuf_base, vp);
-                            if (ilen == 0) { valid = 0; vp = dfend; }
-                            else { vp = vp + ilen; }
-                        }
                         # The walk should land EXACTLY at dfend. Overshoot
                         # means the decoder consumed bytes past fn_end —
-                        # the "fn" actually has spillover, refuse.
-                        if (vp != dfend) { valid = 0; }
+                        # the "fn" actually has spillover, refuse. 6.7.20: the
+                        # shared walk, which steps over the body's switch tables.
+                        var valid = 0;
+                        if (DECODE_WALK_OK(_codebuf_base, dfoff, dfend) == 1) { valid = 1; }
                         if (valid == 1) {
                             dce_bytes = dce_bytes + (dfend - dfoff);
                             if (dce_enabled == 1) {
