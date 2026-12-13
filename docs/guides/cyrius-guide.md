@@ -1299,6 +1299,9 @@ buf: u8[65536];`, `var n = 0;`, `var g = f();` (zero until its initializer runs)
 the file. The loader zero-fills them (ELF `p_memsz` > `p_filesz`, Mach-O `vmsize` > `filesize`, PE
 `VirtualSize` > `SizeOfRawData`; an `object;` unit's are a NOBITS `.bss`), so a 64 KiB zero buffer
 no longer adds 64 KiB to the executable, and a zero global larger than the 1 GiB output cap builds.
+The memory is bounded instead: an image whose code and globals reach 2 GiB is refused (`globals too
+large (N bytes of memory; ...)`, naming the three largest globals) — x86 `--pie` and `shared;` code
+reaches its globals through a 32-bit displacement, and PE's section and image sizes are 32-bit.
 Adjacency, packing and the gap above hold within each run: `var a: u8; var b: u8;` puts `b` at
 `&a + 1`, but `var a: u8 = 1; var b: u8;` does not put `b` next to `a`. The order globals are
 *initialised* in is unchanged.

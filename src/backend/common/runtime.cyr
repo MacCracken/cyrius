@@ -403,56 +403,76 @@ fn _check_output_cap(S, filesz, data): i64 {
         PRNUM(data);
         _ew(" strings: ", 10);
         PRNUM(GSPOS(S));
-        var vcount = GVCNT(S);
-        var top1_sz = 0; var top1_ix = 0 - 1;
-        var top2_sz = 0; var top2_ix = 0 - 1;
-        var top3_sz = 0; var top3_ix = 0 - 1;
-        var vi = 0;
-        while (vi < vcount) {
-            # 6.7.20: a zero global is not in the file (_gv_lay_part), so it never makes an image too large.
-            var vsz = L64(_vars_base + vi * 8) * _gv_has_bytes(S, vi);
-            if (vsz > top1_sz) {
-                top3_sz = top2_sz; top3_ix = top2_ix;
-                top2_sz = top1_sz; top2_ix = top1_ix;
-                top1_sz = vsz; top1_ix = vi;
-            } elif (vsz > top2_sz) {
-                top3_sz = top2_sz; top3_ix = top2_ix;
-                top2_sz = vsz; top2_ix = vi;
-            } elif (vsz > top3_sz) {
-                top3_sz = vsz; top3_ix = vi;
-            }
-            vi = vi + 1;
-        }
-        if (top1_ix >= 0) {
-            _ew("\n  largest vars:\n    ", 21);
-            PRNUM(top1_sz);
-            _ew(" bytes: ", 8);
-            var nptr = S + 0xEC00000 + L64(_varn_base + top1_ix * 8);
-            var nlen = 0;
-            while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
-            _ew(nptr, nlen);
-            if (top2_ix >= 0) {
-                _ew("\n    ", 5);
-                PRNUM(top2_sz);
-                _ew(" bytes: ", 8);
-                nptr = S + 0xEC00000 + L64(_varn_base + top2_ix * 8);
-                nlen = 0;
-                while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
-                _ew(nptr, nlen);
-            }
-            if (top3_ix >= 0) {
-                _ew("\n    ", 5);
-                PRNUM(top3_sz);
-                _ew(" bytes: ", 8);
-                nptr = S + 0xEC00000 + L64(_varn_base + top3_ix * 8);
-                nlen = 0;
-                while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
-                _ew(nptr, nlen);
-            }
-        }
+        _gv_largest_note(S, 1);
         _ew("\n  tip: heap-allocate large var buf[N] arrays (alloc(N) + pointer)\n", 67);
         _die(1);
     }
+    return 0;
+}
+
+# ⛔ 6.7.20 — THE MEMORY A GLOBAL TAKES IS BOUNDED, NOT ONLY ITS FILE BYTES. A zero global is memory only
+# (_gv_lay_part), so the output cap above no longer bounds the data area: with every global in the file, code and
+# globals over 2 GiB were a file over 1 GiB and refused there. `extent` is the bytes from the code's start to the
+# data area's memory end (the last zero global's end). At 2 GiB the image is refused: x86 --pie and `shared;`
+# code reaches its data through a rip-relative disp32 (+-2 GiB; _fx_rel32 keeps the low 32 bits without a word),
+# aarch64 --pie and arm64 Mach-O through ADRP (+-4 GiB), PE's VirtualSize and SizeOfImage are u32, as is the
+# multiboot1 kernel's p_memsz — and two 1.5 GB zero arrays built a --pie image that crashed and a PE whose .reloc
+# sat on its globals. One bound for every target, the same as one array's (`must stay under 2 GiB`,
+# _arr_size_ok); nothing the file cap accepted is refused. Not after a failed compile (no image is written, and
+# the writers' cap is not reached either). CHANGELOG [6.7.20]
+fn _check_mem_cap(S, extent): i64 {
+    if (_had_error == 1) { return 0; }
+    if (extent < 0x80000000) { return 0; }
+    _ew("error: globals too large (", 26);
+    PRNUM(extent);
+    _ew(" bytes of memory; an image's code and globals must stay under 2 GiB)", 68);
+    _gv_largest_note(S, 0);
+    _ew("\n  tip: heap-allocate large var buf[N] arrays (alloc(N) + pointer)\n", 67);
+    _die(1);
+    return 0;
+}
+
+# The `largest vars:` lines of a refused image: the three largest globals — with `file_only` 1 only the ones
+# the file holds bytes of (_check_output_cap: a zero global is not in the file), with 0 every global
+# (_check_mem_cap: every global takes memory). Prints nothing when no global has a size.
+fn _gv_largest_note(S, file_only): i64 {
+    var vcount = GVCNT(S);
+    var top1_sz = 0; var top1_ix = 0 - 1;
+    var top2_sz = 0; var top2_ix = 0 - 1;
+    var top3_sz = 0; var top3_ix = 0 - 1;
+    var vi = 0;
+    while (vi < vcount) {
+        var vsz = L64(_vars_base + vi * 8);
+        if (file_only == 1) { vsz = vsz * _gv_has_bytes(S, vi); }
+        if (vsz > top1_sz) {
+            top3_sz = top2_sz; top3_ix = top2_ix;
+            top2_sz = top1_sz; top2_ix = top1_ix;
+            top1_sz = vsz; top1_ix = vi;
+        } elif (vsz > top2_sz) {
+            top3_sz = top2_sz; top3_ix = top2_ix;
+            top2_sz = vsz; top2_ix = vi;
+        } elif (vsz > top3_sz) {
+            top3_sz = vsz; top3_ix = vi;
+        }
+        vi = vi + 1;
+    }
+    if (top1_ix < 0) { return 0; }
+    _ew("\n  largest vars:", 16);
+    _gv_size_line(S, top1_sz, top1_ix);
+    if (top2_ix >= 0) { _gv_size_line(S, top2_sz, top2_ix); }
+    if (top3_ix >= 0) { _gv_size_line(S, top3_sz, top3_ix); }
+    return 0;
+}
+
+# One `largest vars:` line: "\n    N bytes: name".
+fn _gv_size_line(S, sz, vi): i64 {
+    _ew("\n    ", 5);
+    PRNUM(sz);
+    _ew(" bytes: ", 8);
+    var nptr = S + 0xEC00000 + L64(_varn_base + vi * 8);
+    var nlen = 0;
+    while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
+    _ew(nptr, nlen);
     return 0;
 }
 

@@ -34,6 +34,17 @@
 #      with a zero buffer and a value, link with cyrld and run (exit 42), and with the system cc when present.
 #   L  a 1.12 GB zero global (output_cap_names_the_split.sh's `big`, there given a value) builds an x86 image
 #      under 16 KiB that writes its last byte and exits 42 — through 6.7.19 it was refused over the 1 GiB cap.
+#   M  the memory bound (runtime.cyr _check_mem_cap): the file cap no longer bounds the zero globals, so an image
+#      whose code and globals reach 2 GiB of memory is refused — two 1.5 GB zero arrays and a zero scalar exit 1
+#      with no output, `error: globals too large (N bytes of memory; ... must stay under 2 GiB)` and both arrays
+#      named, on x86 ELF, CYRIUS_WX=0, CYRIUS_PIE=1, `shared;`, `object;`, PE, EFI, x86 Mach-O, both x86 kernels,
+#      aarch64 ELF / CYRIUS_WX=0 / --pie, arm64 Mach-O and the aarch64 kernel. Before the bound the --pie image
+#      built and crashed (rip-relative disp32 truncated), aarch64 --pie too, and the PE's .rdata VirtualSize
+#      wrapped (4.5 GB -> 205 MB, .reloc on the globals). The same program with a syntax error prints only its
+#      error (a failed compile writes no image).
+#   N  under the bound: two 1.0 GB zero arrays (2,000,000,008 B of globals) build and run, writing both ends and
+#      the scalar (exit 42), where the reach is tightest: x86 ELF, x86 --pie, aarch64 --pie (qemu-aarch64), PE
+#      (wine).
 # Exit 77 (a SKIP, never a pass) when qemu-aarch64, wine, qemu-system-x86_64 or qemu-system-aarch64 is absent —
 # named; a FAIL instead under CYRIUS_REQUIRE_BOOT=1 for the two boots.
 # MUTATIONS (6.7.20, built and run, a scratch tree each): the cut point's tree and compiler -> 19 of 33 RED (L:
@@ -42,6 +53,8 @@
 # the multiboot2 .bss row and the object .bss row (R / K / D / the links stay green: it was correct, only large);
 # the aarch64 FIXUP's string address back to `dbase + totvar + idx` (the strings at the old offset) -> the three
 # aarch64 R rows (exit 1, the string) and the aarch64 boot (serial 'KZ123', no 'zg:') RED.
+# _check_mem_cap returning 0 (no bound) -> the 15 M refusal rows RED (each builds: rc 0); the bound at 1 GiB
+# instead of 2 -> the four N rows and L RED (refused).
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: zero_globals_memory_only: cannot cd to $R"; exit 1; }
@@ -444,8 +457,91 @@ if comp "$T/l.bin" "$CC" "$T/l.cyr"; then
   else _ok; fi
 else _bad "L: a 1.12 GB zero global did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"; fi
 
+# ---- M + N: the memory bound ----------------------------------------------------------------------------
+cat > "$T/huge.cyr" <<'EOF'
+var zh: u8[1500000000];
+var zh2: u8[1500000000];
+var zt = 0;
+fn run(): i64 {
+    zt = 42;
+    store8(&zh2 + 1499999999, 5);
+    if (load8(&zh2 + 1499999999) != 5) { return 3; }
+    return zt;
+}
+syscall(60, run());
+EOF
+cat > "$T/near.cyr" <<'EOF'
+var zh: u8[1000000000];
+var zh2: u8[1000000000];
+var zt = 0;
+fn run(): i64 {
+    zt = 40;
+    store8(&zh2 + 999999999, 2);
+    store8(&zh, 1);
+    if (load8(&zh2 + 999999999) != 2) { return 3; }
+    if (load8(&zh) != 1) { return 5; }
+    if (&zh2 < &zh + 1000000000) { return 7; }
+    return zt + load8(&zh2 + 999999999);
+}
+syscall(60, run());
+EOF
+# mrow <label> <compiler> <prefix-file|-> [VAR=val ...] — huge.cyr is refused: rc 1, no output, the line, both named
+mrow() {
+  lbl=$1; c=$2; pre=$3; shift 3
+  if [ "$pre" = - ]; then cp "$T/huge.cyr" "$T/m.cyr"; else cat "$pre" "$T/huge.cyr" > "$T/m.cyr"; fi
+  comp "$T/m.bin" "$c" "$T/m.cyr" "$@" || true
+  if [ "$(cat "$T/rc")" != 1 ]; then _bad "M $lbl: rc $(cat "$T/rc"), want 1 (code and globals of 3 GB): $(head -c 200 "$T/e")"
+  elif [ -s "$T/m.bin" ]; then _bad "M $lbl: refused, but wrote $(wc -c < "$T/m.bin") B of output"
+  elif ! grep -q "^error: globals too large ([0-9]* bytes of memory; an image's code and globals must stay under 2 GiB)" "$T/e"; then
+    _bad "M $lbl: the refusal line is missing: $(head -c 200 "$T/e")"
+  elif ! grep -q "^    1500000000 bytes: zh$" "$T/e" || ! grep -q "^    1500000000 bytes: zh2$" "$T/e"; then
+    _bad "M $lbl: the two arrays are not named: $(head -c 300 "$T/e")"
+  else _ok; fi
+}
+mrow x86-ELF "$CC" -
+mrow x86-ELF-WX0 "$CC" - CYRIUS_WX=0
+mrow x86-ELF-PIE "$CC" - CYRIUS_PIE=1
+mrow x86-shared "$CC" "$T/smode"
+echo 'object;' > "$T/omode"
+mrow x86-object "$CC" "$T/omode"
+mrow PE "$CC" - CYRIUS_TARGET_WIN=1
+mrow EFI "$CC" - CYRIUS_TARGET_EFI=1
+mrow x86-Mach-O "$CC" - CYRIUS_MACHO=1
+mrow x86-kernel-mb1 "$CC" "$T/kmode"
+mrow x86-kernel-mb2 "$CC" "$T/kmode" CYRIUS_ELF64_KERNEL=1
+mrow aarch64-ELF "$T/a64" -
+mrow aarch64-ELF-WX0 "$T/a64" - CYRIUS_WX=0
+mrow aarch64-ELF-PIE "$T/a64" - CYRIUS_PIE=1
+mrow arm64-Mach-O "$T/a64" - CYRIUS_MACHO_ARM=1
+mrow aarch64-kernel "$T/a64" "$T/kmode"
+# a failed compile prints its error, not the bound
+{ cat "$T/huge.cyr"; echo 'fn bad( { return 1; }'; } > "$T/merr.cyr"
+comp "$T/merr.bin" "$CC" "$T/merr.cyr" || true
+if [ "$(cat "$T/rc")" != 1 ] || ! grep -q "expected identifier" "$T/e" || grep -q "globals too large" "$T/e"; then
+  _bad "M error: want rc 1 and only the syntax error, got rc $(cat "$T/rc"): $(head -c 300 "$T/e")"
+else _ok; fi
+# nrow <label> <compiler> <runner: -|qemu|wine> [VAR=val ...] — near.cyr builds and exits 42
+nrow() {
+  lbl=$1; c=$2; run=$3; shift 3
+  if ! comp "$T/n.bin" "$c" "$T/near.cyr" "$@"; then _bad "N $lbl: 2.0 GB of zero globals did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"; return; fi
+  x=0
+  case $run in
+    -) timeout 60 "$T/n.bin" > /dev/null 2>&1 || x=$? ;;
+    qemu) timeout 120 qemu-aarch64 "$T/n.bin" > /dev/null 2>&1 || x=$? ;;
+    wine) cp "$T/n.bin" "$T/n.exe"; (cd "$T" && env WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+            WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 180 wine ./n.exe > /dev/null 2>&1) || x=$? ;;
+  esac
+  if [ "$x" = 42 ]; then _ok; else _bad "N $lbl: exits $x, want 42 (3 / 5 a write lost, 7 the arrays overlap)"; fi
+}
+nrow x86-ELF "$CC" -
+nrow x86-ELF-PIE "$CC" - CYRIUS_PIE=1
+if command -v qemu-aarch64 > /dev/null 2>&1; then nrow aarch64-ELF-PIE "$T/a64" qemu CYRIUS_PIE=1
+else skip="$skip qemu-aarch64(1 N row)"; fi
+if command -v wine > /dev/null 2>&1; then mkdir -p "$WP" "$WHM"; nrow PE "$CC" wine CYRIUS_TARGET_WIN=1
+else skip="$skip wine(1 N row)"; fi
+
 if [ "$fail" -ne 0 ]; then echo "FAIL zero_globals_memory_only: $fail of $((fail + pass)) rows"; exit 1; fi
 if [ -n "$skip" ]; then echo "SKIP zero_globals_memory_only: $pass rows green; not run (tool absent):$skip"; exit 77; fi
-[ "$pass" -eq 33 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 33"; exit 1; }
-echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the three kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link"
+[ "$pass" -eq 53 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 53"; exit 1; }
+echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the three kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link; code and globals of 2 GiB of memory are refused on every writer, 2.0 GB builds and runs"
 exit 0

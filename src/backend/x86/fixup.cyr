@@ -364,6 +364,7 @@ fn FIXUP(S): i64 {
         # 6.7.20: the zero globals go to .bss (EMITELF_OBJ), from a 16-aligned offset, and a >8-byte global
         # is 16-aligned in its section, as in an image (the m128 pad; runtime.cyr).
         S64(S + 0x18FCD0, _gv_layout(S, 0, 0, 1));
+        _check_mem_cap(S, cp + GSPOS(S) + _gv_zend);   # .text, .rodata, .data + .bss (runtime.cyr)
         return 0;
     }
     var acp = cp;
@@ -388,6 +389,9 @@ fn FIXUP(S): i64 {
     # the hot reader for the patch walk; _vgoff_base holds the same offsets for the EMIT_* paths.
     var pfx = _output_base + 131072;
     var totvar = _fx_var_layout(S, dbase, pfx);
+    # 6.7.20: a zero global is memory only, so the output cap no longer bounds the data area (runtime.cyr).
+    # PE's _pe_layout checked its own extent (from the image base) above.
+    _check_mem_cap(S, acp + _gv_zend);
     # The table's size before the dead-code pass: the address-taken roots and the
     # reachable-undefined verdict read the entries the program recorded (runtime.cyr).
     var fcnt_pre = GFCNT(S);
