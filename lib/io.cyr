@@ -1820,6 +1820,10 @@ fn _env_unmap(p, n): i64 {
 #   _CX_SYS_GETENV  (name, buf, cap)  -> the length of `name`'s value as the HOST looks it up (on
 #                                        Windows case-insensitively, as getenv is there natively), or
 #                                        -2 (-ENOENT) when it is not set; the same copy
+# Calls, not a virtual /proc/self/environ fd: no path that a host can lack (a Mac) or a local user can
+# plant (a Windows drive's root), no fake fd to keep apart from the host's through read / close /
+# lseek / fstat / dup, and a per-name call because Windows looks a name up case-insensitively, which
+# a scan of the block cannot.
 # Until 6.7.20 a guest opened /proc/self/environ through cxvm's host open: on a Linux host that read
 # cxvm's environment, but a Mac has no /proc and Windows none either, so there every variable read as
 # unset — and on Windows the open reached `\proc\self\environ` on the current drive, a path any local
