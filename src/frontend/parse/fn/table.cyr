@@ -458,7 +458,7 @@ fn _findfn_scoped(S, noff, slot, first): i64 {
         else {
             var fi = stored - 1;
             var sn = L64(_fnt_names + fi * 8);
-            if (STREQ(S, sn, noff) == 1) {
+            if (sn == noff || STREQ(S, sn, noff) == 1) {
                 if ((GFLG(S, fi) & 64) != 0) {
                     var owner = GFFI(S, fi) - 1;      # GFFI stores fid+1; 0 = unknown
                     if (owner >= 0) { if (owner == caller) { return fi; } }
@@ -483,7 +483,7 @@ fn FINDFN(S, noff): i64 {
         else {
             var fi = stored - 1;
             var sn = L64(_fnt_names + fi * 8);
-            if (STREQ(S, sn, noff) == 1) {
+            if (sn == noff || STREQ(S, sn, noff) == 1) {
                 # v6.5.38 — bit 7 (128) = "this NAME has more than one definition, and at
                 # least one of them is private". Set only by the split in PARSE_FN_DEF, so
                 # it is clear for every fn in a normal program: the common path still

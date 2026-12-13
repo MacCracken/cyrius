@@ -3,6 +3,9 @@
 # ================================================================
 # Split from parse/types.cyr at 6.7.18, unchanged; parse.cyr includes parse/types/ in source order. CHANGELOG [6.7.18]
 
+# Identifiers are interned (one pool offset per spelling), so a hash probe's hit is usually the very offset it
+# asks for: FINDFN, `_findfn_scoped`, FINDSTRUCT's chain and `_nm_probe` test `a == b` before calling this, which
+# answers 1 for it anyway — a self-compile's STREQ calls 387,217 -> 89,863. CHANGELOG [6.7.20]
 fn STREQ(S, a, b): i64 {
     var i = 0;
     var go = 1;
@@ -143,7 +146,8 @@ fn _nm_probe(S, m, noff): i64 {
     var mask = load64(m + 8);
     var s = FNV1A_NOFF(S, noff) & mask;
     while (load64(tab + s * 16 + 8) != 0) {
-        if (STREQ(S, load64(tab + s * 16), noff) == 1) { return tab + s * 16; }
+        var en = load64(tab + s * 16);
+        if (en == noff || STREQ(S, en, noff) == 1) { return tab + s * 16; }
         s = (s + 1) & mask;
     }
     return tab + s * 16;

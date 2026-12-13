@@ -162,6 +162,11 @@
 #      reads the answer (src/frontend/parse/expr/term.cyr): a self-compile made 247,925 calls, 42,811 after; fn
 #      entries 126,437,252 -> 121,353,726. Row A's program (6,006 terms, no `?`; each statement's assignment asks
 #      once, `_refuse_lossy_pair`): the parent 9,008 calls, the tree 3,002. Bound: under 0.75 per PARSE_TERM.
+#   K  (6.7.20) a hash probe whose slot holds the very name offset it asks for answers without STREQ (identifiers are
+#      interned): FINDFN, `_findfn_scoped`, FINDSTRUCT's chain, `_nm_probe` (src/frontend/parse/types/lookup.cyr above
+#      STREQ). A self-compile made 387,217 STREQ calls, 89,863 after. 3,000 statements `s = s + g(G) + sizeof(P);`
+#      (48,019 probes: FINDFN, `_nm_probe` for G, FINDSTRUCT for P): the parent 36,009 STREQ calls, the tree 3,003.
+#      Bound: under one per 10 probes; the program exits 96.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -195,6 +200,8 @@
 # I (6.7.20): the parent of its fix -> RED (3,000+ `_PARSE_INTRIN_IMPL` calls on row A's program); an arm
 # `if (ptyp == 61)` added to `_PARSE_INTRIN_IMPL` -> RED (the source floor).
 # Q (6.7.20): the parent of its fix -> RED (9,008 `_callee_returns_pair_at` calls for 6,006 terms).
+# K (6.7.20): the parent of its fix -> RED (36,009 STREQ calls for 48,019 probes); each probe site's `a == b` test
+# removed alone -> RED (FINDFN, `_nm_probe`, FINDSTRUCT).
 # R2 / M (6.7.20, the lane review): the parent of the fix -> RED on both (148,696 PP_LEXST_INSTR and 3 `_pp_copy`;
 # 148,692 PP_LEXST and -1 `_pp_run`); PP_REF_PASS's run copy removed (the guard kept) -> RED on R2 (`_pp_copy`);
 # `_pp_mod_scan`'s run step removed (the guard kept) -> RED on M (`_pp_run`).
@@ -595,6 +602,20 @@ if run "$D/f.cyr"; then
     elif [ "$FC" -lt 2000 ] || [ "$FT" -lt 1 ]; then echo "FAIL: $G [F]: $FC _FINDFN_CSTR calls — the fixture no longer takes the path"; FAIL=1
     elif [ "$FL" -ge $((FT * 40)) ]; then echo "FAIL: $G [F]: $FL L64 calls for $FT tokens ($((FL / FT)) per token, bound 40)"; FAIL=1
     else echo "  ok [F] $FL L64 calls for $FT tokens ($((FL / FT)) per token, bound 40; $FC _FINDFN_CSTR lookups)"; fi
+fi
+
+# ── K: a hash probe's interned hit skips STREQ ───────────────────────────────────────────────────────────────
+awk 'BEGIN { print "struct P { a: i64; b: i64; }"; print "var G = 3;"; print "fn g(k): i64 { return k + 1; }"
+             print "fn main(): i64 {"; print "    var s = 0;"
+             for (i = 0; i < 3000; i++) print "    s = s + g(G) + sizeof(P);"
+             print "    return s & 255;"; print "}"; print "syscall(60, main());" }' > "$D/k.cyr"
+if run "$D/k.cyr"; then
+    chmod +x "$D/prog"; krc=0; "$D/prog" || krc=$?
+    KQ=$(count STREQ); KP=$(( $(count FINDFN) + $(count _nm_probe) + $(count FINDSTRUCT) ))
+    if [ "$krc" -ne 96 ]; then echo "FAIL: $G [K]: the probe program exits $krc, not 96"; FAIL=1
+    elif [ "$KP" -lt 30000 ]; then echo "FAIL: $G [K]: only $KP FINDFN + _nm_probe + FINDSTRUCT calls — the fixture no longer takes the path"; FAIL=1
+    elif [ "$KQ" -ge $((KP / 10)) ]; then echo "FAIL: $G [K]: $KQ STREQ calls for $KP hash probes (bound $((KP / 10)); the parent read 36,009)"; FAIL=1
+    else echo "  ok [K] $KQ STREQ calls for $KP hash probes (bound $((KP / 10)))"; fi
 fi
 
 # ── DG: a #deprecated global's once-per-site memory ────────────────────────────────────────────────────────────
