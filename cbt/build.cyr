@@ -1203,7 +1203,7 @@ fn _cbt_tmpdir(): i64 {
     # `compile src/a.cyr -> out.bin [x86_64] error: cannot create a private temp
     # directory under /tmp (fail-closed)`. CHANGELOG [6.6.6].
     _progress_close();
-    sys_write(STDOUT_FD, "error: cannot create a private temp directory under ", 52);
+    _ow("error: cannot create a private temp directory under ");
     sys_write(STDOUT_FD, base, strlen(base));
     println(" (fail-closed)");
     println("  16 candidates were taken; remove stale cyrius-* dirs there and retry.");
@@ -1217,9 +1217,9 @@ fn _cbt_tmpdir(): i64 {
 # closes the progress line first and exits fail-closed (from inside `_cbt_tmpdir`, where nothing
 # has been created yet). CHANGELOG [6.6.9]
 fn _cbt_tmpbase_fail(base, e): i64 {
-    sys_write(STDOUT_FD, "error: cannot create a private temp directory under ", 52);
+    _ow("error: cannot create a private temp directory under ");
     sys_write(STDOUT_FD, base, strlen(base));
-    sys_write(STDOUT_FD, " (errno ", 8);
+    _ow(" (errno ");
     fmt_int_fd(STDOUT_FD, e);
     println(", fail-closed)");
     #ifdef CYRIUS_TARGET_WIN
@@ -1227,7 +1227,7 @@ fn _cbt_tmpbase_fail(base, e): i64 {
     #endif
     #ifndef CYRIUS_TARGET_WIN
     if (_cbt_tmpbase_env == 1) {
-        sys_write(STDOUT_FD, "  TMPDIR=", 9);
+        _ow("  TMPDIR=");
         sys_write(STDOUT_FD, base, strlen(base));
         println(" does not exist or is not writable; point TMPDIR at a writable directory, or unset it.");
     } else {
@@ -1385,7 +1385,7 @@ fn _cc_cut(p, n): i64 {
 # The line `ln` (`len` bytes) and its LF, to stderr.
 fn _cc_err_line(ln, len): i64 {
     sys_write(STDERR_FD, ln, len);
-    sys_write(STDERR_FD, "\n", 1);
+    _ew("\n");
     return 0;
 }
 
@@ -1965,15 +1965,15 @@ fn compile(source, output): i64 {
         return 1;
     }
     if (_verbose == 1) {
-        sys_write(STDERR_FD, "[verbose] compiler: ", 20);
+        _ew("[verbose] compiler: ");
         sys_write(STDERR_FD, cc, strlen(cc));
-        sys_write(STDERR_FD, "\n", 1);
-        sys_write(STDERR_FD, "[verbose] source: ", 18);
+        _ew("\n");
+        _ew("[verbose] source: ");
         sys_write(STDERR_FD, source, strlen(source));
-        sys_write(STDERR_FD, "\n", 1);
-        sys_write(STDERR_FD, "[verbose] output: ", 18);
+        _ew("\n");
+        _ew("[verbose] output: ");
         sys_write(STDERR_FD, output, strlen(output));
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
     }
     var actual_source = _materialize_source(source);
     # v6.6.6 (bite 26b) — 0 means the preprocessed source is not what was asked for and the
@@ -2164,11 +2164,11 @@ fn compile(source, output): i64 {
                 # stat at all where 4 is not routed.
                 var fsize = _artifact_size(output);
                 if (fsize >= 0) {
-                    sys_write(STDERR_FD, "[verbose] binary: ", 18);
+                    _ew("[verbose] binary: ");
                     var szbuf[24];
                     var szlen = fmt_int_buf(fsize, &szbuf);
                     sys_write(STDERR_FD, &szbuf, szlen);
-                    sys_write(STDERR_FD, " bytes\n", 7);
+                    _ew(" bytes\n");
                 }
             }
             return 0;
@@ -2178,11 +2178,11 @@ fn compile(source, output): i64 {
     # `output` (if any) is preserved untouched.
     _cbt_scratch_drop(tmp_out);
     if (_verbose == 1 && status >= 0) {
-        sys_write(STDERR_FD, "[verbose] compile failed (exit ", 31);
+        _ew("[verbose] compile failed (exit ");
         var ebuf[24];
         var elen = fmt_int_buf(WEXITSTATUS(status), &ebuf);
         sys_write(STDERR_FD, &ebuf, elen);
-        sys_write(STDERR_FD, ")\n", 2);
+        _ew(")\n");
     }
     return 1;
 }

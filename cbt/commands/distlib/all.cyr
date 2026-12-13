@@ -212,7 +212,7 @@ fn cmd_distlib_all(check): i64 {
     }
     _distlib_check = 0;
 
-    sys_write(STDOUT_FD, "  ", 2);
+    _ow("  ");
     fmt_int(n + 1);
     if (check == 1) { println(" bundle(s) checked (base + profiles)"); }
     else { println(" bundle(s) regenerated (base + profiles)"); }

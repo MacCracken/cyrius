@@ -271,7 +271,7 @@ fn _distlib_modular_emit(pkg_name, modules, mbuf, mlen): i64 {
     }
 
     sys_write(STDOUT_FD, moddir, strlen(moddir));
-    sys_write(STDOUT_FD, "/: ", 3);
+    _ow("/: ");
     fmt_int(count);
     println(" modules + index.cyml");
     return 0;

@@ -34,7 +34,7 @@ fn cmd_clean(): i64 {
         if (_clean_keeps(name) == 0) {
             var full = make_path("build", str_data(name));
             if (_dry_run == 1) {
-                sys_write(STDOUT_FD, "  would remove: ", 16);
+                _ow("  would remove: ");
                 println(full);
             } else {
                 sys_unlink(full);
@@ -44,7 +44,7 @@ fn cmd_clean(): i64 {
         ci = ci + 1;
     }
     if (_dry_run == 1) {
-        sys_write(STDOUT_FD, "dry-run: would remove ", 22);
+        _ow("dry-run: would remove ");
     } else {
         var cmsg = "cleaned build/ (preserved the toolchain and the tracked cycc, cc5, cycc-native-aarch64) — removed ";
         sys_write(STDOUT_FD, cmsg, strlen(cmsg));

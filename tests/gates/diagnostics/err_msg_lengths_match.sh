@@ -79,12 +79,32 @@ for path in sorted(set(files)):
 # axis 0 -- anti-vacuous: a regex that matches nothing reports nothing wrong and PASSES.
 # 6.7.20: 950 -> 900. Consolidation removes sites legitimately: the CYRIUS_STATS meter written once in
 # util.cyr instead of in each of the 7 drivers, and cbt's one environment reader, took 963 to 941. A
-# blind regex reads near 0, so 900 still trips on it. CHANGELOG [6.7.20]
-FLOOR = 900
+# blind regex reads near 0, so 900 still trips on it. 6.7.20 again: 900 -> 460 — cbt's 454 literal
+# writes to stdout / stderr went through `_ew` / `_ow` (cbt/core.cyr), which measure the literal, so
+# cbt declares no length beside one any more (axis C below holds it there); 487 remain in src/,
+# cbt/ and programs/. CHANGELOG [6.7.20]
+FLOOR = 460
 if tot < FLOOR:
     print("  FAIL: only %d declared-length sites parsed (floor %d) - the scanner is blind, not the source clean" % (tot, FLOOR))
     sys.exit(1)
 print("  ok: scanner sees %d declared-length sites across 3 call forms in src/ cbt/ programs/ (floor %d)" % (tot, FLOOR))
+
+# axis C -- the CLI writes a literal to stdout / stderr through `_ew` / `_ow` (cbt/core.cyr),
+# which measure it, so no count is written by hand beside one: a `sys_write(STDOUT_FD|STDERR_FD,
+# "...", N)` in cbt/ is the retired shape coming back (6.7.20 routed all 454). A write to any other
+# fd (a file) keeps its declared length, checked above. CHANGELOG [6.7.20]
+CBT_LIT = re.compile(r'sys_write\(\s*(?:STDOUT_FD|STDERR_FD|1|2)\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*(\d+)\s*\)', re.S)
+cbt_hand = []
+for path in sorted(glob.glob(os.path.join(root, 'cbt/**/*.cyr'), recursive=True)):
+    txt = open(path).read()
+    for m in CBT_LIT.finditer(txt):
+        cbt_hand.append((os.path.relpath(path, root), txt[:m.start()].count('\n') + 1, m.group(1)[:50]))
+if cbt_hand:
+    for rel, ln, t in cbt_hand:
+        print('  FAIL: %s:%d writes a literal to stdout/stderr with a hand-written length: _ew("%s") / _ow(...) measure it' % (rel, ln, t))
+    print("FAIL: err-msg-lengths-match - %d hand-counted literal write(s) in cbt/" % len(cbt_hand))
+    sys.exit(1)
+print("  ok: cbt/ writes every stdout/stderr literal through _ew / _ow (0 hand-counted lengths)")
 
 if bad:
     for rel, ln, act, dec, txt2 in bad:

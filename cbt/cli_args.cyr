@@ -424,11 +424,11 @@ fn _cli_print_spec(spec): i64 {
             if (last == 63) { k = 2; e = e - 1; }
         }
         if (e > s) {
-            sys_write(STDOUT_FD, " [", 2);
+            _ow(" [");
             sys_write(STDOUT_FD, spec + s, e - s);
-            if (k == 1) { sys_write(STDOUT_FD, " <value>", 8); }
-            if (k == 2) { sys_write(STDOUT_FD, "[=<value>]", 10); }
-            sys_write(STDOUT_FD, "]", 1);
+            if (k == 1) { _ow(" <value>"); }
+            if (k == 2) { _ow("[=<value>]"); }
+            _ow("]");
         }
         if (load8(spec + i) == 124) { i = i + 1; }
     }
@@ -439,28 +439,28 @@ fn _cli_print_spec(spec): i64 {
 # spec tables `_cli_kind` reads, so a flag the parser accepts always appears here and
 # a flag printed here is always accepted.
 fn _cli_usage(verb): i64 {
-    sys_write(STDOUT_FD, "Usage: cyrius ", 14);
+    _ow("Usage: cyrius ");
     sys_write(STDOUT_FD, verb, strlen(verb));
     _cli_print_spec(_cli_spec(verb));
     _cli_print_spec(_cli_extra_spec(verb));
     _cli_print_spec(_cli_global_spec());
     var ops = _cli_operands(verb);
     if (strlen(ops) > 0) {
-        sys_write(STDOUT_FD, " ", 1);
+        _ow(" ");
         sys_write(STDOUT_FD, ops, strlen(ops));
     }
-    sys_write(STDOUT_FD, "\n", 1);
+    _ow("\n");
     return 0;
 }
 
 fn _cli_fail(verb, msg, tok): i64 {
-    sys_write(STDERR_FD, "error: cyrius ", 14);
+    _ew("error: cyrius ");
     sys_write(STDERR_FD, verb, strlen(verb));
-    sys_write(STDERR_FD, ": ", 2);
+    _ew(": ");
     sys_write(STDERR_FD, msg, strlen(msg));
-    sys_write(STDERR_FD, " '", 2);
+    _ew(" '");
     sys_write(STDERR_FD, tok, strlen(tok));
-    sys_write(STDERR_FD, "'\n", 2);
+    _ew("'\n");
     _cli_usage(verb);
     return 1;
 }
@@ -633,9 +633,9 @@ fn _cli_int(s): i64 {
 fn _cli_operands_ok(verb, min, max): i64 {
     var n = vec_len(_cli_pos);
     if (n < min) {
-        sys_write(STDERR_FD, "error: cyrius ", 14);
+        _ew("error: cyrius ");
         sys_write(STDERR_FD, verb, strlen(verb));
-        sys_write(STDERR_FD, ": missing required argument\n", 28);
+        _ew(": missing required argument\n");
         _cli_usage(verb);
         return 0;
     }
@@ -760,9 +760,9 @@ fn _cli_host_refuses(flag, x86): i64 {
         tail = " (build agnos / x86_64 bare-metal images on x86_64 Linux)\n";
     }
     if (why == 0) { return 0; }
-    sys_write(STDERR_FD, "error: ", 7);
+    _ew("error: ");
     sys_write(STDERR_FD, flag, strlen(flag));
-    sys_write(STDERR_FD, " is not available from ", 23);
+    _ew(" is not available from ");
     sys_write(STDERR_FD, why, strlen(why));
     sys_write(STDERR_FD, tail, strlen(tail));
     return 1;
@@ -809,7 +809,7 @@ fn _cli_host_refuses_pie(): i64 {
 fn _cli_host_refuses_win(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     var mwhy = _cli_host_emits_only();
-    sys_write(STDERR_FD, "error: --win is not available from ", 35);
+    _ew("error: --win is not available from ");
     sys_write(STDERR_FD, mwhy, strlen(mwhy));
     var mtail = " (build PE images on x86_64 Linux or Windows)\n";
     sys_write(STDERR_FD, mtail, strlen(mtail));
@@ -818,7 +818,7 @@ fn _cli_host_refuses_win(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     #ifdef CYRIUS_ARCH_AARCH64
     var why = _cli_host_emits_no_x86();
-    sys_write(STDERR_FD, "error: --win is not available from ", 35);
+    _ew("error: --win is not available from ");
     sys_write(STDERR_FD, why, strlen(why));
     var tail = " (build PE images on x86_64 Linux or Windows)\n";
     sys_write(STDERR_FD, tail, strlen(tail));

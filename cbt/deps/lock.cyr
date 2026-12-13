@@ -189,7 +189,7 @@ fn _dep_lock_guard_stdlib_leaf(src, dst): i64 {
         # thing it checks (bite-5 review: then, no sha256sum on PATH → the moved leaf was vendored
         # and the lock rewritten with ZERO hash lines, exit 0). The hash is in-process since
         # 6.7.12, so this is the file itself. CHANGELOG [6.6.9]
-        sys_write(STDERR_FD, "error: ", 7);
+        _ew("error: ");
         sys_write(STDERR_FD, dst, strlen(dst));
         _ew(": cannot hash the pinned snapshot (");
         _sha_fail_why();
@@ -199,7 +199,7 @@ fn _dep_lock_guard_stdlib_leaf(src, dst): i64 {
     }
     if (memeq(snap, locked, 64) == 1) { return 0; }
     var pin = _dep_lock_pin_value();
-    sys_write(STDERR_FD, "error: ", 7);
+    _ew("error: ");
     sys_write(STDERR_FD, dst, strlen(dst));
     # worded as what is OBSERVED — the lock and the snapshot disagree — not as a cause: the
     # same shape appears when the LOCK moved (`cyrius update` + `--lock`) and the snapshot
@@ -268,12 +268,12 @@ var _dep_lock_unhashable_why = 0;     # its _sha_fail/_sha_errno, restored for t
 fn _dep_lock_unhashable_err(): i64 {
     if (_dep_lock_soft == 1) { _ew("warning: cyrius.lock NOT written — "); }
     else { _ew("error: "); }
-    sys_write(STDERR_FD, "cannot hash ", 12);
+    _ew("cannot hash ");
     sys_write(STDERR_FD, _dep_lock_unhashable_first, strlen(_dep_lock_unhashable_first));
     if (_dep_lock_unhashable > 1) {
-        sys_write(STDERR_FD, " (and ", 6);
+        _ew(" (and ");
         fmt_int_fd(STDERR_FD, _dep_lock_unhashable - 1);
-        sys_write(STDERR_FD, " more)", 6);
+        _ew(" more)");
     }
     # 6.6.9: say WHY (the first failure's reason) — a full temp dir is not an unreadable file.
     if (_dep_lock_unhashable_why != 0) {
@@ -287,7 +287,7 @@ fn _dep_lock_unhashable_err(): i64 {
         _ew("  Run `cyrius deps --relock` once every file reads.\n");
         return 2;
     }
-    sys_write(STDERR_FD, " — cyrius.lock would not cover it; left as it was\n", 52);
+    _ew(" — cyrius.lock would not cover it; left as it was\n");
     return 1;
 }
 
@@ -804,15 +804,15 @@ fn cmd_deps_lock(): i64 {
     _aw_write(lock_h, _pv, strlen(_pv));
     _aw_write(lock_h, "\n", 1);
     if (_aw_commit(lock_h) != 0) { _err("write failed: cyrius.lock (left as it was)"); return 1; }
-    sys_write(STDOUT_FD, "cyrius.lock: ", 13);
+    _ow("cyrius.lock: ");
     fmt_int(count);
-    sys_write(STDOUT_FD, " deps locked", 12);
+    _ow(" deps locked");
     if (_npinned > 0) {
-        sys_write(STDOUT_FD, ", ", 2);
+        _ow(", ");
         fmt_int(_npinned);
-        sys_write(STDOUT_FD, " commit-pinned (", 16);
+        _ow(" commit-pinned (");
         fmt_int(_dep_commit_fresh_count());
-        sys_write(STDOUT_FD, " re-verified)", 13);
+        _ow(" re-verified)");
     }
     println("");
     if (_dep_lock_only == 0) { _dep_say_kept_pins(); }   # 6.7.12 (D25): named, not dropped
@@ -886,7 +886,7 @@ fn cmd_deps_verify(): i64 {
         # that, not as a hasher failure. CHANGELOG [6.7.13]
         var actual_hash = 0;
         if (file_exists(path) == 0 && _dep_lib_entry(path) == 0) {
-            sys_write(STDERR_FD, "  FAIL: ", 8);
+            _ew("  FAIL: ");
             sys_write(STDERR_FD, path, plen);
             _ew(" (missing from lib/)\n");
             fail = fail + 1;
@@ -895,7 +895,7 @@ fn cmd_deps_verify(): i64 {
         }
         actual_hash = _sha256sum_file(path);
         if (actual_hash == 0) {
-            sys_write(STDERR_FD, "  FAIL: ", 8);
+            _ew("  FAIL: ");
             sys_write(STDERR_FD, path, plen);
             _ew(" (cannot hash: ");
             _sha_fail_why();
@@ -905,15 +905,15 @@ fn cmd_deps_verify(): i64 {
             pass = pass + 1;
         } elif (_sha_is_crlf_of(path, expected_hash) == 1) {
             # 6.7.12 (D10): still a failure — the lock proves the exact bytes — but named.
-            sys_write(STDERR_FD, "  FAIL: ", 8);
+            _ew("  FAIL: ");
             sys_write(STDERR_FD, path, plen);
             _ew(" (hash mismatch — CRLF checkout: add `lib/** -text` to .gitattributes)\n");
             fail = fail + 1;
             crlf = crlf + 1;
         } else {
-            sys_write(STDERR_FD, "  FAIL: ", 8);
+            _ew("  FAIL: ");
             sys_write(STDERR_FD, path, plen);
-            sys_write(STDERR_FD, " (hash mismatch)\n", 17);
+            _ew(" (hash mismatch)\n");
             fail = fail + 1;
         }
 
@@ -933,14 +933,14 @@ fn cmd_deps_verify(): i64 {
         var fp = vec_get(files, fi);
         fi = fi + 1;
         if (_lock_buf_hash_lookup(buf, n, fp) != 0) { continue; }
-        sys_write(STDERR_FD, "  FAIL: ", 8);
+        _ew("  FAIL: ");
         sys_write(STDERR_FD, fp, strlen(fp));
         _ew(" (not in cyrius.lock — run cyrius deps --relock to lock it)\n");
         fail = fail + 1;
     }
 
     fmt_int(pass);
-    sys_write(STDOUT_FD, " verified, ", 11);
+    _ow(" verified, ");
     fmt_int(fail);
     println(" failed");
     if (crlf > 0) { _deps_say_crlf(crlf); }

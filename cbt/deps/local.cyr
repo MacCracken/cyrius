@@ -979,19 +979,19 @@ fn _dep_say_sources(): i64 {
     i = 0;
     while (i < vec_len(_dep_visited)) {
         var nm = _shown(vec_get(_dep_visited, i));
-        sys_write(STDOUT_FD, "  ", 2);
+        _ow("  ");
         sys_write(STDOUT_FD, nm, strlen(nm));
         var p = strlen(nm);
-        while (p < w + 2) { sys_write(STDOUT_FD, " ", 1); p = p + 1; }
+        while (p < w + 2) { _ow(" "); p = p + 1; }
         var d = vec_get(_dep_vis_desc, i);
         sys_write(STDOUT_FD, d, strlen(d));
         var by = vec_get(_dep_vis_by, i);
         if (by != 0) {
             var bs = _shown(by);
-            sys_write(STDOUT_FD, " via ", 5);
+            _ow(" via ");
             sys_write(STDOUT_FD, bs, strlen(bs));
         }
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         i = i + 1;
     }
     return 0;

@@ -120,9 +120,9 @@ fn _dep_pull_leaves(stdlib_dir, dep_name, leaves): i64 {
             str_builder_add_cstr(_lp_sb, leaf);
             str_builder_add_cstr(_lp_sb, ".cyr");
             var _lp_src = str_data(str_builder_build(_lp_sb));
-            sys_write(STDERR_FD, "error: dep ", 11);
+            _ew("error: dep ");
             _ew_shown(dep_name);
-            sys_write(STDERR_FD, " requires '", 11);
+            _ew(" requires '");
             sys_write(STDERR_FD, leaf, strlen(leaf));
             # ⚠ BOTH declared lengths here were off by one and BOTH truncated visibly —
             # measured on the real bote tree at v6.5.24, which printed `(looked in./lib)`
@@ -133,14 +133,14 @@ fn _dep_pull_leaves(stdlib_dir, dep_name, leaves): i64 {
             # `ERR_MSG(S, "...", N)` under `src/` only, so `sys_write(STDERR_FD, "...", N)`
             # under `cbt/` is invisible to it. Gate widened at v6.5.25.
             if (file_exists(_lp_src) == 1) {
-                sys_write(STDERR_FD, "' — it IS in the stdlib (", 27);
+                _ew("' — it IS in the stdlib (");
                 sys_write(STDERR_FD, _lp_src, strlen(_lp_src));
                 _ew(") but could not be brought into ./lib. ");
                 _ew("Run `cyrius lib sync --full`; do NOT remove the declaration.\n");
             } else {
-                sys_write(STDERR_FD, "' but it is not in the cyrius stdlib (looked in ", 48);
+                _ew("' but it is not in the cyrius stdlib (looked in ");
                 sys_write(STDERR_FD, stdlib_dir, strlen(stdlib_dir));
-                sys_write(STDERR_FD, ")\n", 2);
+                _ew(")\n");
             }
             errs = errs + 1;
         }

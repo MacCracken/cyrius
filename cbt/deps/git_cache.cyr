@@ -25,24 +25,9 @@
 # LIVE ~/.cyrius/deps into its staged home, so a fix that wrote the real index would
 # corrupt the maintainer's cache. POSIX-only (mirrors the dep clone).
 
-# Write a NUL-terminated string to stderr. The refusals below are long and carry
-# em-dashes; a hand-written byte count beside a literal is its own defect class
-# (tests/gates/frontend/write_literal_lengths.sh), so they measure the literal.
-fn _ew(s): i64 {
-    sys_write(STDERR_FD, s, strlen(s));
-    return 0;
-}
-
 fn _ga(argv, i, s): i64 {
     store64(argv + i * 8, s);
     return i + 1;
-}
-
-fn _cat2(a, b): i64 {
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, a);
-    str_builder_add_cstr(sb, b);
-    return str_data(str_builder_build(sb));
 }
 
 # `git rev-parse --local-env-vars` plus GIT_NAMESPACE: every variable that RELOCATES the

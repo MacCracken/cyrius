@@ -160,9 +160,9 @@ fn _deps_resolve(buf, n, cdir): i64 {
                 var rr = _dep_copy_stdlib_recursive(stdlib_dir, mod_name, 1);
                 if (rr == 1) { errors = errors + 1; }
                 if (_verbose == 1 && rr == 0) {
-                    sys_write(STDERR_FD, "  stdlib: ", 10);
+                    _ew("  stdlib: ");
                     sys_write(STDERR_FD, mod_name, strlen(mod_name));
-                    sys_write(STDERR_FD, "\n", 1);
+                    _ew("\n");
                 }
                 mi = mi + 1;
             }
@@ -327,20 +327,20 @@ fn _deps_finish(errors, copied, locked_root): i64 {
         var nb[24];
         var nl = fmt_int_buf(copied, &nb);
         sys_write(STDOUT_FD, &nb, nl);
-        sys_write(STDOUT_FD, " deps resolved", 14);
+        _ow(" deps resolved");
         if (_dep_inert > 0) {
-            sys_write(STDOUT_FD, ", ", 2);
+            _ow(", ");
             nl = fmt_int_buf(_dep_inert, &nb);
             sys_write(STDOUT_FD, &nb, nl);
-            sys_write(STDOUT_FD, " vendored nothing", 17);
+            _ow(" vendored nothing");
         }
         if (errors > 0) {
-            sys_write(STDOUT_FD, ", ", 2);
+            _ow(", ");
             nl = fmt_int_buf(errors, &nb);
             sys_write(STDOUT_FD, &nb, nl);
-            sys_write(STDOUT_FD, " errors", 7);
+            _ow(" errors");
         }
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
     }
     # 6.7.6 (part L): --locked — the resolve above went to a private scratch; compare it with
     # lib/ and cyrius.lock, name every difference, write nothing.

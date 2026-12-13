@@ -77,13 +77,13 @@ fn _dep_find_stdlib_dir(): i64 {
         if (_dep_dir_has_stdlib(pinned_lib) == 1) { return pinned_lib; }
         # Pinned version not installed → hard error per acceptance bar
         # 6.6.20: the pin is a manifest string (and the path carries it), so both shown escaped.
-        sys_write(STDERR_FD, "error: cyrius.cyml pins version ", 32);
+        _ew("error: cyrius.cyml pins version ");
         _ew_shown(pin);
-        sys_write(STDERR_FD, " but it is not installed at ", 28);
+        _ew(" but it is not installed at ");
         _ew_shown(pinned_lib);
-        sys_write(STDERR_FD, "\n  run: cyrius install ", 23);
+        _ew("\n  run: cyrius install ");
         _ew_shown(pin);
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         _cbt_exit(1);   # sweeps the private temp dir — CHANGELOG [6.6.6]
     }
 
@@ -249,14 +249,14 @@ fn _dep_lib_dst_stem(dst): i64 {
 # obvious version grep (`v?[0-9]+\.[0-9]+\.[0-9]+`) matches an earlier unrelated string in
 # these bundles. Two exact paths cannot be misparsed and say strictly more.
 fn _dep_refuse_stdlib_clobber(stem, src, dst): i64 {
-    sys_write(STDERR_FD, "warning: refusing to overwrite stdlib leaf '", 44);
+    _ew("warning: refusing to overwrite stdlib leaf '");
     sys_write(STDERR_FD, stem, strlen(stem));
-    sys_write(STDERR_FD, "' -- a dependency resolves a package of the same name.\n", 55);
-    sys_write(STDERR_FD, "  kept (stdlib snapshot): ", 26);
+    _ew("' -- a dependency resolves a package of the same name.\n");
+    _ew("  kept (stdlib snapshot): ");
     sys_write(STDERR_FD, dst, strlen(dst));
-    sys_write(STDERR_FD, "\n  skipped (dep artifact): ", 27);
+    _ew("\n  skipped (dep artifact): ");
     _ew_shown(src);   # 6.6.20: it carries the manifest's `modules` entry
-    sys_write(STDERR_FD, "\n  declare it in [deps] stdlib OR depend on the package, not both.\n", 67);
+    _ew("\n  declare it in [deps] stdlib OR depend on the package, not both.\n");
     return 0;
 }
 

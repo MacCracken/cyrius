@@ -409,9 +409,9 @@ fn cmd_distlib(profile): i64 {
         sci = sci + 1;
     }
     if (sc_total > 0) {
-        sys_write(STDOUT_FD, "  sidecar: ", 11);
+        _ow("  sidecar: ");
         fmt_int(sc_total);
-        sys_write(STDOUT_FD, " leaf(s), compile-verified (", 28);
+        _ow(" leaf(s), compile-verified (");
         fmt_int(_verified_added);
         println(" derived by the verify)");
     }
@@ -457,7 +457,7 @@ fn cmd_distlib(profile): i64 {
         var stale_deps = str_data(str_builder_build(st_sb));
         if (file_exists(stale_deps) == 1) {
             xunlink(stale_deps);
-            sys_write(STDOUT_FD, "  sidecar: removed ", 19);
+            _ow("  sidecar: removed ");
             sys_write(STDOUT_FD, stale_deps, strlen(stale_deps));
             println(" (no stdlib leaves remain)");
         }
@@ -504,7 +504,7 @@ fn cmd_distlib(profile): i64 {
             }
             if (_aw_commit(dfd) != 0) { _err_ctx("distlib: write failed (previous sidecar left as it was)", sidecar_path); return 1; }
             sys_write(STDOUT_FD, sidecar_path, strlen(sidecar_path));
-            sys_write(STDOUT_FD, ": ", 2);
+            _ow(": ");
             fmt_int(written);
             println(" stdlib leaf requirements");
         }
@@ -572,9 +572,9 @@ fn cmd_distlib(profile): i64 {
         xunlink(out_path);
         if (same == 0) {
             _distlib_drift = _distlib_drift + 1;
-            sys_write(STDERR_FD, "  STALE: ", 9);
+            _ew("  STALE: ");
             sys_write(STDERR_FD, real_path, strlen(real_path));
-            sys_write(STDERR_FD, "\n", 1);
+            _ew("\n");
             # 6.6.18 (D5): every pre-6.6.18 bundle with leaves reads STALE — say why.
             if (rq_has == 1 && file_exists(real_path) == 1 && _distlib_has_requires(real_path) == 0) {
                 var rqm = "    the committed bundle predates cyrius 6.6.18's requires block — run cyrius distlib --all\n";
@@ -582,9 +582,9 @@ fn cmd_distlib(profile): i64 {
             }
             return 0;
         }
-        sys_write(STDOUT_FD, "  current: ", 11);
+        _ow("  current: ");
         sys_write(STDOUT_FD, real_path, strlen(real_path));
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         return 0;
     }
 
@@ -745,9 +745,9 @@ fn cmd_distlib(profile): i64 {
     }
     if (dl_retired != 0) {
         _err_ctx("distlib: the bundle calls a RETIRED stdlib name", out_path);
-        sys_write(STDERR_FD, "      symbol: ", 14);
+        _ew("      symbol: ");
         sys_write(STDERR_FD, dl_retired, strlen(dl_retired));
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         _info("      Undefined fns are downgraded here because a bundle omits the stdlib and the");
         _info("      consumer supplies it. This name is different: the stdlib RETIRED it, so no");
         _info("      consumer on any version can satisfy it. See docs/retired-symbols.allow.");
@@ -762,9 +762,9 @@ fn cmd_distlib(profile): i64 {
 
     # Report
     sys_write(STDOUT_FD, out_path, strlen(out_path));
-    sys_write(STDOUT_FD, ": ", 2);
+    _ow(": ");
     fmt_int(total_lines);
-    sys_write(STDOUT_FD, " lines (v", 9);
+    _ow(" lines (v");
     sys_write(STDOUT_FD, pkg_ver, strlen(pkg_ver));
     println(")");
     return 0;

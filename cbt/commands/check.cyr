@@ -42,11 +42,11 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
         # pre-v5.7.8 message fired even when source IS the entry,
         # producing the confusing "src/main.cyr is a module" tautology.
         if (streq(actual, source) == 0) {
-            sys_write(STDOUT_FD, "check via ", 10);
+            _ow("check via ");
             sys_write(STDOUT_FD, actual, strlen(actual));
-            sys_write(STDOUT_FD, " (", 2);
+            _ow(" (");
             sys_write(STDOUT_FD, source, strlen(source));
-            sys_write(STDOUT_FD, " is a module)\n", 14);
+            _ow(" is a module)\n");
         }
     } else {
         # Default: parse standalone — skip the manifest auto-prepend.
@@ -69,7 +69,7 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
     _cbt_scratch_drop(ck_out);
     _skip_deps = 0;
     if (r == 0) {
-        sys_write(STDOUT_FD, "ok: ", 4);
+        _ow("ok: ");
         println(source);
     } else {
         # 6.6.9 bite 10 — ONE verdict, whole on stderr. This printed `error: ` to stderr

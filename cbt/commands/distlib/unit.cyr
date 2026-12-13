@@ -386,9 +386,9 @@ fn _distlib_show_errors(buf, n): i64 {
             q = q + 1;
         }
         if (hit == 1) {
-            sys_write(STDERR_FD, "  ", 2);
+            _ew("  ");
             sys_write(STDERR_FD, buf + p, e - p);
-            sys_write(STDERR_FD, "\n", 1);
+            _ew("\n");
             shown = shown + 1;
         }
         p = e + 1;

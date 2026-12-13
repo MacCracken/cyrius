@@ -143,17 +143,17 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
             # outer scan at the next section header the key loop left `si` on.
             if (dep_optional == 1 && _dep_feature_active(dep_name) == 0) {
                 if (_verbose == 1) {
-                    sys_write(STDERR_FD, "  skip optional dep (no active feature): ", 41);
+                    _ew("  skip optional dep (no active feature): ");
                     _ew_shown(dep_name);
-                    sys_write(STDERR_FD, "\n", 1);
+                    _ew("\n");
                 }
                 continue;
             }
             if (dep_target != 0 && _dep_target_matches(dep_target) == 0) {
                 if (_verbose == 1) {
-                    sys_write(STDERR_FD, "  skip dep (target mismatch): ", 30);
+                    _ew("  skip dep (target mismatch): ");
                     _ew_shown(dep_name);
-                    sys_write(STDERR_FD, "\n", 1);
+                    _ew("\n");
                 }
                 continue;
             }
@@ -174,9 +174,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                 if (_dep_stdlib_seen == 0) { _dep_stdlib_seen_init(); }
                 var rq_dir = _dep_find_stdlib_dir();
                 if (rq_dir == 0) {
-                    sys_write(STDERR_FD, "error: dep ", 11);
+                    _ew("error: dep ");
                     _ew_shown(dep_name);
-                    sys_write(STDERR_FD, " declares requires but the cyrius stdlib was not found\n", 55);
+                    _ew(" declares requires but the cyrius stdlib was not found\n");
                     errors += 1;
                 } else {
                     # v6.2.49 Phase B: [groups] references expand here, against rq_dir (6.7.20's D15)
@@ -268,9 +268,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         }
                     }
                     if (git_ok == 0) {
-                        sys_write(STDERR_FD, "error: unsafe characters in git URL or tag — skipping ", 56);
+                        _ew("error: unsafe characters in git URL or tag — skipping ");
                         _ew_shown(dep_name);
-                        sys_write(STDERR_FD, "\n", 1);
+                        _ew("\n");
                         errors += 1;
                     }
                     # v6.6.6 — REFUSE BY NAME ON PE. `sys_fork` is `return 0 - 1` on
@@ -323,9 +323,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         store64(&gargv + gai * 8, clone_dir);   gai = gai + 1;
                         store64(&gargv + gai * 8, 0);
                         if (_verbose == 1) {
-                            sys_write(STDERR_FD, "  git clone: ", 13);
+                            _ew("  git clone: ");
                             _ew_shown(dep_git);
-                            sys_write(STDERR_FD, "\n", 1);
+                            _ew("\n");
                         }
                         # 6.7.14: tracked, the signal FORWARDED — a SIGTERM'd resolve left `git clone`
                         # running on to create the cache after the CLI died; sent the signal, git
@@ -424,9 +424,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                 } else {
                     var _exp = _lock_commit_lookup(dep_name, dep_git, dep_tag);
                     if (_exp == -1) {
-                        sys_write(STDERR_FD, "error: corrupt commit-pin line for dep '", 40);
+                        _ew("error: corrupt commit-pin line for dep '");
                         _ew_shown(dep_name);
-                        sys_write(STDERR_FD, "' in cyrius.lock — refusing (delete cyrius.lock to re-pin intentionally).\n", 76);
+                        _ew("' in cyrius.lock — refusing (delete cyrius.lock to re-pin intentionally).\n");
                         # These two branches refuse without going through `_git_cache_refuse`,
                         # so they clear the stderr capture themselves — `_git_head_sha` above
                         # created it. CHANGELOG [6.6.5].
@@ -434,15 +434,15 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         dep_pin_ok = 0;
                         errors = errors + 1;
                     } elif (_exp != 0 && _cstr_eq(_exp, _head) == 0) {
-                        sys_write(STDERR_FD, "error: commit-pin mismatch for dep '", 36);
+                        _ew("error: commit-pin mismatch for dep '");
                         _ew_shown(dep_name);
-                        sys_write(STDERR_FD, "' tag '", 7);
+                        _ew("' tag '");
                         _ew_shown(dep_tag);
-                        sys_write(STDERR_FD, "': cyrius.lock pins ", 20);
+                        _ew("': cyrius.lock pins ");
                         sys_write(STDERR_FD, _exp, strlen(_exp));
-                        sys_write(STDERR_FD, " but the tag now resolves to ", 29);
+                        _ew(" but the tag now resolves to ");
                         sys_write(STDERR_FD, _head, strlen(_head));
-                        sys_write(STDERR_FD, " (force-pushed/repointed tag) — refusing. Delete cyrius.lock to re-pin intentionally.\n", 88);
+                        _ew(" (force-pushed/repointed tag) — refusing. Delete cyrius.lock to re-pin intentionally.\n");
                         _git_err_clear();
                         dep_pin_ok = 0;
                         errors = errors + 1;
@@ -604,9 +604,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         continue;
                     }
                     if (file_exists(src) == 0) {
-                        sys_write(STDERR_FD, "error: [deps.", 13);
+                        _ew("error: [deps.");
                         _ew_shown(dep_name);
-                        sys_write(STDERR_FD, "] modules entry \"", 17);
+                        _ew("] modules entry \"");
                         _ew_shown(mod_path);
                         # 6.7.6 (R12): a dep resolved from a working tree has no tag to name
                         if (need_clone == 1 && dep_tag != 0) {
@@ -621,7 +621,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                             _ew("\" not found in the local path ");
                         }
                         _ew_shown(dep_path);
-                        sys_write(STDERR_FD, "\n", 1);
+                        _ew("\n");
                         errors = errors + 1;
                         mi = mi + 1;
                         continue;
@@ -738,11 +738,11 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         dep_had_success = 1;
                         if (cr2 == 0) {
                             if (_verbose == 1) {
-                                sys_write(STDERR_FD, "  ", 2);
+                                _ew("  ");
                                 _ew_shown(dep_name);
-                                sys_write(STDERR_FD, ": ", 2);
+                                _ew(": ");
                                 _ew_shown(base);
-                                sys_write(STDERR_FD, "\n", 1);
+                                _ew("\n");
                             }
                         }
                     } elif (cr2 == 1) { errors = errors + 1; }

@@ -23,7 +23,7 @@ fn cmd_package(): i64 {
     if (ver == 0) { return 1; }
 
     _status("=== cyrius package ===");
-    sys_write(STDOUT_FD, "  version: ", 11);
+    _ow("  version: ");
     println(ver);
 
     # A missing entry is refused by name, in compile()'s words (so `build` and `package` say the
@@ -46,8 +46,8 @@ fn cmd_package(): i64 {
         _err_ctx("package: entry does not compile", entry);
         return 1;
     }
-    sys_write(STDOUT_FD, "  package ready: ", 17);
+    _ow("  package ready: ");
     sys_write(STDOUT_FD, out, strlen(out));
-    sys_write(STDOUT_FD, "\n", 1);
+    _ow("\n");
     return 0;
 }

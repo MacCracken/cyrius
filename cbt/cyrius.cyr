@@ -155,11 +155,11 @@ var _HELP_PAD = "                                          ";   # _HELP_COL spac
 # two-space gap puts its description on the next line, at the same column.
 fn _help_row(syn, desc): i64 {
     var n = strlen(syn);
-    sys_write(STDOUT_FD, "  ", 2);
+    _ow("  ");
     sys_write(STDOUT_FD, syn, n);
     var at = 2 + n;
     if (at + 2 > _HELP_COL) {
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         at = 0;
     }
     sys_write(STDOUT_FD, _HELP_PAD, _HELP_COL - at);
@@ -314,7 +314,7 @@ fn _win_redirect_to_pinned(pinned_bin): i64 {
     var ok = 0;
     if (set_env != 0) { ok = callptr(set_env, "CYRIUS_RESOLVED", "1") & 4294967295; }   # BOOL
     if (ok == 0) {
-        sys_write(STDERR_FD, "error: could not set CYRIUS_RESOLVED for the pinned cyrius.exe\n", 63);
+        _ew("error: could not set CYRIUS_RESOLVED for the pinned cyrius.exe\n");
         return 1;
     }
     var av = vec_new();
@@ -443,9 +443,9 @@ fn _try_redirect_to_pinned(): i64 {
     # has repeatedly found going stale — so it is deliberately NOT a range check that would
     # silently widen: adding a future band means adding a row here and saying why.
     if (_pin_has_known_critical(pin) == 1) {
-        sys_write(STDERR_FD, "warning: cyrius.cyml pins ", 26);
+        _ew("warning: cyrius.cyml pins ");
         sys_write(STDERR_FD, pin, strlen(pin));
-        sys_write(STDERR_FD, ", which carries the v6.5.36 enum Critical (constants >= 2^62 read back as -1).\n         Re-pin to 6.5.36 or later.\n", 115);
+        _ew(", which carries the v6.5.36 enum Critical (constants >= 2^62 read back as -1).\n         Re-pin to 6.5.36 or later.\n");
     }
 
     # Build pinned binary path: ~/.cyrius/versions/<pin>/bin/cyrius. `pin` is one path component
@@ -463,13 +463,13 @@ fn _try_redirect_to_pinned(): i64 {
 
     if (file_exists(pinned_bin) == 0) {
         # 6.6.20: the pin is a manifest string (and the path carries it), so both shown escaped.
-        sys_write(STDERR_FD, "error: cyrius.cyml pins version ", 32);
+        _ew("error: cyrius.cyml pins version ");
         _ew_shown(pin);
-        sys_write(STDERR_FD, " but cyrius binary is not installed at ", 39);
+        _ew(" but cyrius binary is not installed at ");
         _ew_shown(pinned_bin);
-        sys_write(STDERR_FD, "\n  run: cyrius install ", 23);
+        _ew("\n  run: cyrius install ");
         _ew_shown(pin);
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         _cbt_exit(1);   # sweeps the private temp dir — CHANGELOG [6.6.6]
     }
 
@@ -501,7 +501,7 @@ fn _try_redirect_to_pinned(): i64 {
 
     sys_execve(pinned_bin, nargv, nenvp);
     # execve only returns on failure.
-    sys_write(STDERR_FD, "error: cyrius execve to pinned version failed\n", 46);
+    _ew("error: cyrius execve to pinned version failed\n");
     _cbt_exit(1);   # sweeps the private temp dir — CHANGELOG [6.6.6]
     return 0;
 }
@@ -563,7 +563,7 @@ fn _released_slot_guard_current(): i64 {
         if (ch == 95) { okc = 1; }
         if (ch == 45) { okc = 1; }
         if (okc == 0) {
-            sys_write(STDERR_FD, "error: refusing to write into the store: the active version name is not a plain version string\n", 95);
+            _ew("error: refusing to write into the store: the active version name is not a plain version string\n");
             return 1;
         }
         ci = ci + 1;
@@ -591,15 +591,15 @@ fn _released_slot_guard_current(): i64 {
     str_builder_add_cstr(home_sb, "[ \"$(cd \"$CYRIUS_HOME\" 2>/dev/null && pwd -P)\" = \"$(cd \"$HOME/.cyrius\" 2>/dev/null && pwd -P)\" ]");
     if (sys_system(str_data(str_builder_build(home_sb))) == 0) { live = 1; }
     if (live == 0) { return 0; }                                                # a throwaway home
-    sys_write(STDERR_FD, "error: refusing to write ", 25);
+    _ew("error: refusing to write ");
     sys_write(STDERR_FD, _home, strlen(_home));
-    sys_write(STDERR_FD, "/bin/cyrius-lsp: the active version ", 36);
+    _ew("/bin/cyrius-lsp: the active version ");
     sys_write(STDERR_FD, cur_buf, strlen(cur_buf));
-    sys_write(STDERR_FD, " is a CUT RELEASE (its tag exists) and the tree has moved past it;\n", 67);
-    sys_write(STDERR_FD, "       bin/ is a symlink into versions/", 39);
+    _ew(" is a CUT RELEASE (its tag exists) and the tree has moved past it;\n");
+    _ew("       bin/ is a symlink into versions/");
     sys_write(STDERR_FD, cur_buf, strlen(cur_buf));
-    sys_write(STDERR_FD, "/bin, which every consumer pinning it resolves. Bump first (scripts/version-bump.sh <next>),\n", 93);
-    sys_write(STDERR_FD, "       commit + re-tag (git tag -f <v> HEAD) if re-cutting, use a throwaway CYRIUS_HOME, or CYRIUS_REFRESH_RELEASED=1 to force.\n", 128);
+    _ew("/bin, which every consumer pinning it resolves. Bump first (scripts/version-bump.sh <next>),\n");
+    _ew("       commit + re-tag (git tag -f <v> HEAD) if re-cutting, use a throwaway CYRIUS_HOME, or CYRIUS_REFRESH_RELEASED=1 to force.\n");
     return 1;
 }
 
@@ -697,9 +697,9 @@ fn main(): i64 {
     # CHANGELOG [6.6.5].
     if (_cli_raw_tail(cmd) == 0) {
         if (_cli_known_verb(cmd) == 0) {
-            sys_write(STDERR_FD, "Unknown command: ", 17);
+            _ew("Unknown command: ");
             sys_write(STDERR_FD, cmd, strlen(cmd));
-            sys_write(STDERR_FD, "\n", 1);
+            _ew("\n");
             _cli_removed_verb_hint(cmd);
             println("Run 'cyrius help' for usage.");
             return 1;
@@ -942,9 +942,9 @@ fn main(): i64 {
                 tri = tri + 1;
             }
             if (_dry_run == 0) {
-                sys_write(STDOUT_FD, "\n", 1);
+                _ow("\n");
                 fmt_int(_pass);
-                sys_write(STDOUT_FD, " passed, ", 9);
+                _ow(" passed, ");
                 fmt_int(_fail);
                 println(" failed");
             }
@@ -985,9 +985,9 @@ fn main(): i64 {
             if (_fail > 0) { return 1; }
             return 0;
         }
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         fmt_int(_pass);
-        sys_write(STDOUT_FD, " passed, ", 9);
+        _ow(" passed, ");
         fmt_int(_fail);
         println(" failed");
         if (_fail > 0) { return 1; }
@@ -1339,12 +1339,12 @@ fn main(): i64 {
             # `<tmpdir>/lsp` behind (found in 6.6.5 bite 8, round 3, among the private temp
             # dirs the gates leave).
             sys_unlink(lsp_out);
-            sys_write(STDOUT_FD, "Installed: ", 11);
+            _ow("Installed: ");
             println(dest);
         } else {
             # It printed "/tmp/cyrius-lsp" — a path this build has not written since the
             # private temp dir replaced the fixed /tmp names (v6.4.81, CYRIUS-2026-0005/CYRIUS-2026-0006).
-            sys_write(STDOUT_FD, "Compiled: ", 10);
+            _ow("Compiled: ");
             println(lsp_out);
             println("Copy to your PATH manually.");
         }
@@ -1362,27 +1362,27 @@ fn main(): i64 {
         # have compared the wrong two numbers.
         if (_cli_has("--project") == 1) {
             sys_write(STDOUT_FD, _version, strlen(_version));
-            sys_write(STDOUT_FD, "\n", 1);
+            _ow("\n");
             return 0;
         }
         # cyrius version → THIS binary's compile-time version (v5.11.26: not
         # ~/.cyrius/current, which is the global default, not this binary).
-        sys_write(STDOUT_FD, "cyrius ", 7);
+        _ow("cyrius ");
         sys_write(STDOUT_FD, _VERSION_TOOLCHAIN, strlen(_VERSION_TOOLCHAIN));
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         # v5.11.58: inside a project tree, append a `manifest-pin:` line so consumers
         # spot toolchain drift the moment they check what wrapper they are running.
         var _ver_pin = _dep_read_cyml_cyrius_field();
         if (_ver_pin != 0) {
-            sys_write(STDOUT_FD, "manifest-pin: ", 14);
+            _ow("manifest-pin: ");
             var _vps = _shown(_ver_pin);   # 6.6.20: a manifest string, shown escaped
             sys_write(STDOUT_FD, _vps, strlen(_vps));
             if (streq(_ver_pin, _VERSION_TOOLCHAIN) != 1) {
-                sys_write(STDOUT_FD, " (drift — wrapper is ", 23);
+                _ow(" (drift — wrapper is ");
                 sys_write(STDOUT_FD, _VERSION_TOOLCHAIN, strlen(_VERSION_TOOLCHAIN));
-                sys_write(STDOUT_FD, ")", 1);
+                _ow(")");
             }
-            sys_write(STDOUT_FD, "\n", 1);
+            _ow("\n");
         }
         return 0;
     }
@@ -1421,7 +1421,7 @@ fn main(): i64 {
 
     # Unknown command. Unreachable for a '-'-free token (the classifier above rejects
     # an unknown verb before parsing), kept as the backstop for the raw-tail verbs.
-    sys_write(STDERR_FD, "Unknown command: ", 17);
+    _ew("Unknown command: ");
     println(cmd);
     println("Run 'cyrius help' for usage.");
     return 1;

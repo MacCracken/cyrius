@@ -168,7 +168,7 @@ fn cmd_publish(): i64 {
     if (ver == 0) { return 1; }
 
     _status("=== cyrius publish ===");
-    sys_write(STDOUT_FD, "  version: ", 11);
+    _ow("  version: ");
     println(ver);
 
     # Step 1: distlib if manifest has modules. 6.6.17: asked of the one reader — `[build]` or
@@ -197,7 +197,7 @@ fn cmd_publish(): i64 {
     }
 
     # Step 3: git tag
-    sys_write(STDOUT_FD, "  tag: v", 8);
+    _ow("  tag: v");
     println(ver);
 
     var tag_sb = str_builder_new();
@@ -220,12 +220,12 @@ fn cmd_publish(): i64 {
 
     println("");
     println("  Next steps:");
-    sys_write(STDOUT_FD, "    git push origin v", 21);
+    _ow("    git push origin v");
     println(ver);
     println("    # or if CI creates releases automatically, just push the tag");
     println("");
     println("  To create release manually:");
-    sys_write(STDOUT_FD, "    gh release create v", 23);
+    _ow("    gh release create v");
     sys_write(STDOUT_FD, ver, strlen(ver));
     println(" --generate-notes dist/* cyrius.lock");
 

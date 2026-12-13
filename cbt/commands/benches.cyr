@@ -6,9 +6,9 @@
 # form that runs a harness prints it — it used to live inline in the no-arg path
 # only, which made the single-file form unscriptable.
 fn _bench_summary(passed, failed): i64 {
-    sys_write(STDOUT_FD, "\n=== ", 5);
+    _ow("\n=== ");
     fmt_int(passed);
-    sys_write(STDOUT_FD, " passed, ", 9);
+    _ow(" passed, ");
     fmt_int(failed);
     println(" failed ===");
     if (failed > 0) { return 1; }
@@ -37,9 +37,9 @@ fn _bench_run_one(path): i64 {
 # One .bcyr for _corpus_walk_d: compile and run it, and count the verdict.
 fn _bench_walk_one(path, cd): i64 {
     store64(load64(cd + 48), 1);
-    sys_write(STDOUT_FD, "  ", 2);
+    _ow("  ");
     sys_write(STDOUT_FD, path, strlen(path));
-    sys_write(STDOUT_FD, "\n", 1);
+    _ow("\n");
     var cnt = load64(cd + 40);
     if (_bench_run_one(path) == 0) { cnt = load64(cd + 32); }
     store64(cnt, load64(cnt) + 1);

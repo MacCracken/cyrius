@@ -147,8 +147,8 @@ fn _mf_vocab_row(section, key): i64 {
 fn _mf_pad(s, w): i64 {
     var l = strlen(s);
     sys_write(STDOUT_FD, s, l);
-    while (l < w) { sys_write(STDOUT_FD, " ", 1); l = l + 1; }
-    sys_write(STDOUT_FD, " ", 1);
+    while (l < w) { _ow(" "); l = l + 1; }
+    _ow(" ");
     return 0;
 }
 
@@ -160,7 +160,7 @@ fn _mf_vocab_print(): i64 {
     println("Every key resolves argument > environment > manifest > default; `-` = no such channel.");
     println("`cyrius build --print-config` shows the value each key resolved to and where it came from.");
     println("");
-    sys_write(STDOUT_FD, "  ", 2);
+    _ow("  ");
     _mf_pad("section", 12); _mf_pad("key", 12); _mf_pad("status", 8); _mf_pad("synonyms", 8);
     _mf_pad("environment", 15); _mf_pad("argument", 22);
     println("read by");
@@ -171,7 +171,7 @@ fn _mf_vocab_print(): i64 {
         str_builder_add_cstr(sb, "[");
         str_builder_add_cstr(sb, _mf_vocab_field(row, 0));
         str_builder_add_cstr(sb, "]");
-        sys_write(STDOUT_FD, "  ", 2);
+        _ow("  ");
         _mf_pad(str_data(str_builder_build(sb)), 12);
         _mf_pad(_mf_vocab_field(row, 1), 12);
         _mf_pad(_mf_vocab_field(row, 2), 8);
@@ -180,7 +180,7 @@ fn _mf_vocab_print(): i64 {
         _mf_pad(_mf_vocab_field(row, 5), 22);
         var rb = _mf_vocab_field(row, 6);
         sys_write(STDOUT_FD, rb, strlen(rb));
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         i = i + 1;
         row = _mf_vocab(i);
     }
@@ -1098,7 +1098,7 @@ fn _proj_read(path, lenp, whyp, kind): i64 {
 }
 
 # "cyrius.cyml [embed] NAME = "path": why" (the path part only when there is one). The NAME and
-# the path are the manifest's own bytes, so they are shown through `_shown` (cbt/deps/names.cyr): a
+# the path are the manifest's own bytes, so they are shown through `_shown` (cbt/core.cyr): a
 # refused path is often refused BECAUSE it holds a control byte (`_proj_path_bad`), and since
 # 6.6.17 `\u001b` in a TOML string is one — echoed raw it was a terminal escape (an OSC title
 # set) out of the manifest. Shown escaped, an invisible HFS+-ignorable code point is visible too.

@@ -12,7 +12,7 @@ fn _fuzz_run_one(path, passcnt_ptr, failcnt_ptr, found_ptr): i64 {
     store64(found_ptr, 1);
     # 6.7.6 (part T): this harness's test-scope configuration, named before its line opens
     if (_tc_for(path) != 0) {
-        sys_write(STDOUT_FD, "  ", 2);
+        _ow("  ");
         sys_write(STDOUT_FD, path, strlen(path));
         println("  COMPILE FAIL (its test configuration was refused, above)");
         store64(failcnt_ptr, load64(failcnt_ptr) + 1);
@@ -20,10 +20,10 @@ fn _fuzz_run_one(path, passcnt_ptr, failcnt_ptr, found_ptr): i64 {
     }
     var tmpbin = _cbt_tmpexe("fuzz");
     var pl = strlen(path);
-    sys_write(STDOUT_FD, "  ", 2);
+    _ow("  ");
     sys_write(STDOUT_FD, path, pl);
     var pad = 26 - pl;
-    while (pad > 0) { sys_write(STDOUT_FD, " ", 1); pad = pad - 1; }
+    while (pad > 0) { _ow(" "); pad = pad - 1; }
     # v6.6.6 (bite 24 review) — the header above is left open so `PASS` lands on it, which
     # is bite 24d's shape at a caller bite 24d did not reach. Live, not latent:
     # `CYRIUS_HOME=<empty> cyrius fuzz h.fcyr` printed `  h.fcyr   error: cycc not found.
@@ -137,13 +137,13 @@ fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
     if (diff < 0 && na != nb) { diff = k; }
     var ok = 0;
     if (ea != 0 || eb != 0) {
-        sys_write(STDOUT_FD, "FAIL (A exit ", 13);
+        _ow("FAIL (A exit ");
         fmt_int_fd(STDOUT_FD, ea);
-        sys_write(STDOUT_FD, ", B exit ", 9);
+        _ow(", B exit ");
         fmt_int_fd(STDOUT_FD, eb);
         println(")");
     } elif (diff >= 0) {
-        sys_write(STDOUT_FD, "FAIL (A/B diverged at byte ", 27);
+        _ow("FAIL (A/B diverged at byte ");
         fmt_int_fd(STDOUT_FD, diff);
         println(")");
     } else {
@@ -152,7 +152,7 @@ fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
     }
     if (na > 0) {
         sys_write(STDOUT_FD, ba, na);
-        if (load8(ba + na - 1) != 10) { sys_write(STDOUT_FD, "\n", 1); }
+        if (load8(ba + na - 1) != 10) { _ow("\n"); }
     }
     _fuzz_relay_capture(errf);
     if (ok == 1) { store64(passcnt_ptr, load64(passcnt_ptr) + 1); return 0; }
@@ -229,9 +229,9 @@ fn cmd_fuzz(source): i64 {
         println("  Create `fuzz/*.fcyr` files to test library functions, or pass an explicit path.");
         return 1;
     }
-    sys_write(STDOUT_FD, "\n=== ", 5);
+    _ow("\n=== ");
     fmt_int(fuzz_pass);
-    sys_write(STDOUT_FD, " passed, ", 9);
+    _ow(" passed, ");
     fmt_int(fuzz_fail);
     println(" failed ===");
     if (fuzz_fail > 0) { return 1; }
