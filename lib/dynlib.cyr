@@ -652,6 +652,12 @@ fn dynlib_open(path): i64 {
     # handed back a handle (measured under qemu). CHANGELOG [6.6.4]
     return 0;
     #endif
+    # Windows: an ELF .so loader has no meaning on PE — 0 ("not found"), the body compiled out. Its
+    # raw fstat (5) has no PE route, so it warned in every PE build that linked this file (sandhi's
+    # TLS path does) and answered -38 — this returned 0 there already. CHANGELOG [6.7.20]
+    #ifdef CYRIUS_TARGET_WIN
+    return 0;
+    #else
     # Check if already loaded
     var existing = _dynlib_find_loaded(path);
     if (existing != 0) { return existing; }
@@ -893,6 +899,7 @@ fn dynlib_open(path): i64 {
     # dynlib_run_init(h) explicitly after dynlib_open succeeds.
 
     return h;
+    #endif
 }
 
 # Bootstrap a minimal x86_64 TLS block so libc entry points that
@@ -933,6 +940,12 @@ fn dynlib_bootstrap_tls(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     return 0;
     #endif
+    # Windows declines too, the body compiled out: no arch_prctl and no ld-linux there. Its raw 158
+    # has no PE route, so it warned in every PE build that linked this file, and the decline it
+    # reached after a -38 had already allocated (and leaked) the 4 KiB block. CHANGELOG [6.7.20]
+    #ifdef CYRIUS_TARGET_WIN
+    return 0;
+    #else
     var tls = alloc(4096);
     if (tls == 0) { return 0; }
     var i = 0;
@@ -954,6 +967,7 @@ fn dynlib_bootstrap_tls(): i64 {
     #endif
     #ifndef CYRIUS_ARCH_X86
     return 0;
+    #endif
     #endif
 }
 

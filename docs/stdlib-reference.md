@@ -742,7 +742,9 @@ instead of overflowing the request buffer (CYRIUS-2026-0010).
 
 ### dynlib.cyr
 
-Pure-cyrius ELF shared-object loader (no libc, no dlopen).
+Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 ELF objects only: on aarch64, agnos and Windows
+`dynlib_open` answers 0 and `dynlib_bootstrap_tls` 0 without a syscall — on Windows the loader's body is compiled out,
+so a PE build that links the file warns at nothing (6.7.20).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1948,7 +1950,7 @@ Memory-mapped I/O via direct syscalls. Includes nothing (raw `syscall()` numbers
 
 ### fdlopen.cyr
 
-Foreign-dlopen: glibc function access from static cyrius binaries via ld.so bootstrap (x86_64 Linux only). Includes: alloc, string, mmap, dynlib, fnptr.
+Foreign-dlopen: glibc function access from static cyrius binaries via ld.so bootstrap (x86_64 Linux only — elsewhere `fdlopen_helper_available` answers 0, and on Windows the file's raw syscalls are compiled out, so a PE build warns at nothing, 6.7.20). Includes: alloc, string, mmap, dynlib, fnptr.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

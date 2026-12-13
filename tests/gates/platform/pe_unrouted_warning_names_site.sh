@@ -148,5 +148,31 @@ if grep -q 'is not routed' "$D/rg.err"; then
     grep 'is not routed' "$D/rg.err" | cut -c1-160
 fi
 
+# 6.7.20: a PE build of lib/fdlopen.cyr + lib/dynlib.cyr warns at nothing. The two ELF loaders made six
+# raw syscalls no PE route takes — fdlopen_helper_available's stat (4), _fdlopen_mmap_elf_v's fstat
+# (5) and mprotect (10), _fdlopen_verify_trusted's lstat (6), dynlib_open's fstat (5),
+# dynlib_bootstrap_tls's arch_prctl (158) — so every PE build that linked them (sandhi's TLS path
+# does) warned six times, called or not. Each fn now declines on PE with its body compiled out, at
+# the value the -38 produced (issues/2026-11-11-fdlopen-dynlib-raw-syscalls-warn-on-every-pe-build.md).
+# The program is the filing's (its stdlib list prepended as `cyrius build` does) plus a call to each
+# of the other four fns; the sub.cyr rows above are its anti-vacuous half.
+# tests/tcyr/crossos/fdlopen_dynlib_decline.tcyr runs the PE values (wine, cass).
+# Mutants (6.7.20): any one of the five `#ifdef CYRIUS_TARGET_WIN` arms turned back into a bare
+# early return (the body compiled again) — this row red naming that file:line.
+{
+    for m in syscalls string alloc str fmt io vec fdlopen dynlib; do printf 'include "lib/%s.cyr"\n' "$m"; done
+    printf 'fn main(): i64 {\n    alloc_init();\n    var h = dynlib_open("libnothing.so");\n'
+    printf '    var info = alloc(256);\n    var s = fdlopen_helper_available() + _fdlopen_verify_trusted("x")\n'
+    printf '        + _fdlopen_mmap_elf("x", info) + dynlib_bootstrap_tls();\n'
+    printf '    if (h == 0 && s == 0 - 1) { return 0; }\n    return 1;\n}\n\nvar r = main();\nsys_exit_group(r);\n'
+} > "$D/fd.cyr"
+( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < "$D/fd.cyr" > "$D/fd.exe" 2> "$D/fd.err" ) \
+    || { bad "PE compile of the fdlopen + dynlib program failed:"; head -c 400 "$D/fd.err"; echo; }
+[ -s "$D/fd.exe" ] || bad "PE compile of the fdlopen + dynlib program produced no binary"
+if grep -q 'is not routed' "$D/fd.err"; then
+    bad "a PE build of lib/fdlopen.cyr + lib/dynlib.cyr warns an unrouted syscall:"
+    grep 'is not routed' "$D/fd.err" | cut -c1-160
+fi
+
 [ "$fail" = 0 ] || exit 1
-echo "PASS: PE unrouted-syscall warning names n, its arity and <file>:<line>:<col>; the routed list is one note (6.6.10); a literal munmap is routed, unwarned, and the PE compiler build warns at neither runtime.cyr nor lex/pp/pass.cyr (6.6.20); the stdlib's sys_brk / cyr_mprotect stubs warn at nothing (6.7.9); a refused call warns at nothing (6.7.16); a PE build of lib/regression.cyr warns at nothing (6.7.20)"
+echo "PASS: PE unrouted-syscall warning names n, its arity and <file>:<line>:<col>; the routed list is one note (6.6.10); a literal munmap is routed, unwarned, and the PE compiler build warns at neither runtime.cyr nor lex/pp/pass.cyr (6.6.20); the stdlib's sys_brk / cyr_mprotect stubs warn at nothing (6.7.9); a refused call warns at nothing (6.7.16); a PE build of lib/regression.cyr, or of lib/fdlopen.cyr + lib/dynlib.cyr, warns at nothing (6.7.20)"

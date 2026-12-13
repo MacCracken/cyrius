@@ -458,6 +458,12 @@ fn fdlopen_helper_available(): i64 {
     # agree, or a consumer (lib/tls.cyr:218) sees "available" and then fails to init.
     return 0;
     #endif
+    # An ELF / Linux facility: declined on Windows, and the body is compiled out there — its raw
+    # stat (4) has no PE route, so it warned in every PE build that linked this file (it answered
+    # -38, so the value is the same 0). CHANGELOG [6.7.20]
+    #ifdef CYRIUS_TARGET_WIN
+    return 0;
+    #else
     # A secure exec (or a caller that asked) has a helper only when the root-owned system one
     # verifies — never "available" for one that fdlopen_init_full would then refuse.
     # CHANGELOG [6.7.18]
@@ -472,6 +478,7 @@ fn fdlopen_helper_available(): i64 {
     var rc = syscall(4, pathbuf, statbuf);
     if (rc < 0) { return 0; }
     return 1;
+    #endif
 }
 
 # ================================================================
@@ -516,6 +523,12 @@ fn _fdlopen_mmap_elf_v(path, out_info, verify): i64 {
     # proceed into x86-only code. CHANGELOG [6.6.4]
     return 0 - 1;
     #endif
+    # Declined on Windows, the body compiled out: its raw fstat (5) and mprotect (10) have no PE
+    # route (each warned in every PE build; the fstat answered -38, so this returned -1 there
+    # too). CHANGELOG [6.7.20]
+    #ifdef CYRIUS_TARGET_WIN
+    return 0 - 1;
+    #else
     var oflags = 0;                    # O_RDONLY
     if (verify == 1) { oflags = 0x20000; }   # | O_NOFOLLOW (x86_64 Linux)
     var fd = syscall(2, path, oflags, 0);
@@ -637,6 +650,7 @@ fn _fdlopen_mmap_elf_v(path, out_info, verify): i64 {
     store64(out_info + 24, ephnum);
     store64(out_info + 32, ephent);
     return 0;
+    #endif
 }
 
 # ---------------------------------------------------------------
@@ -950,6 +964,11 @@ fn _fdlopen_verify_trusted(path): i64 {
     # fstatat(AT_SYMLINK_NOFOLLOW), so without this the check would SUCCEED and misread.
     return 0;
     #endif
+    # Windows: never trusted, the body compiled out — its raw lstat (6) has no PE route (it warned
+    # in every PE build and answered -38, so this returned 0 there too). CHANGELOG [6.7.20]
+    #ifdef CYRIUS_TARGET_WIN
+    return 0;
+    #else
     var st[144];
     var r = syscall(6, path, &st);              # lstat(path, &st)
     if (r < 0) { return 0; }
@@ -959,6 +978,7 @@ fn _fdlopen_verify_trusted(path): i64 {
     if (uid != 0) { return 0; }                    # not root-owned
     if ((mode & 0x12) != 0) { return 0; }          # group/other-writable (0o022)
     return 1;
+    #endif
 }
 
 # fdlopen using a TRUSTED, root-owned system helper — for setuid-root consumers
