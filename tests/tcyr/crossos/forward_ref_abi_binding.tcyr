@@ -72,13 +72,13 @@ fn fwd_free(): i64 {
 fn fwd_generic(): i64 { var v: i32 = fwd_gen<i32>(42); return v; }
 # ⛔ 6.6.5 round 3 — the WIN64 "OWN-CALL" argument loops. A 16/32-byte vector return is
 # written through a hidden retptr on Win64, so four paths emit their own call instead of
-# going through PARSE_FNCALL (`_try_vector_call_assign`, the `_f2c`/`_f4c` receives, and the
-# PE SIMD-return `_rc` path) — and each marshalled its arguments with the struct-pointer gate
-# ALONE. The `: Str` literal wrap was therefore missing on PE only: measured under wine on
-# 6.6.4 and on the first two cuts of this bite, `var v: f64v2 = fwd_mkv("abcde", 2)` gave
-# lo = 0 on PE where ELF gave 5, because the callee received a raw cstr. ⚠ x86-Linux CANNOT
-# see this row fail — the non-PE branch is the pair-register return, whose arguments DO go
-# through PARSE_FNCALL. It is here for cass.
+# going through PARSE_FNCALL (`_try_vector_call_assign`, PARSE_VAR's `_f2c` / `_f4c` — one
+# `_vrcv_pe_call` since 6.7.20 —, and the PE SIMD-return `_rc` path) — and each marshalled its
+# arguments with the struct-pointer gate ALONE. The `: Str` literal wrap was therefore missing on
+# PE only: measured under wine on 6.6.4 and on the first two cuts of this bite, `var v: f64v2 =
+# fwd_mkv("abcde", 2)` gave lo = 0 on PE where ELF gave 5, because the callee received a raw
+# cstr. ⚠ x86-Linux CANNOT see this row fail — the non-PE branch is the pair-register return,
+# whose arguments DO go through PARSE_FNCALL. It is here for cass.
 fn fwd_vret_str(): i64 {
     var v: f64v2 = fwd_mkv("abcde", 2);
     return f64v2_lo(&v) * 10 + f64v2_hi(&v);
