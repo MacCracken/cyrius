@@ -9,8 +9,7 @@
 - **Only `chrono` reads the clock:** the one portable monotonic read is
   `clock_now_ns()` in `lib/chrono.cyr:94`, which spells `syscall(228, …)` raw.
 
-**Placement:** unpinned — 6.x-line backlog. It is a `syscalls`-leaf wrapper and
-its peers, plus a two-line change to `chrono`. No compiler change.
+**Placement:** 6.7.22 — the stdlib pass, phase P3: print and walk syscalls, chrono (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout; was: unpinned — 6.x-line backlog. It is a `syscalls`-leaf wrapper and its peers, plus a two-line change to `chrono`. No compiler change.) — never 7.x.
 **Filed:** 2026-11-09 from taar 0.9.1 (the per-resolve deadline in its roadmap,
 0.8.x). yo 0.8.0 and dig 0.5.2 are the other evidence.
 **Severity:** Low. Nobody is blocked: a program can depend on `chrono` or issue

@@ -1,7 +1,7 @@
 # macOS: `thread_create_detached` keeps the thread's control block, and on arm64 its pthread stack, after it exits — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): lib/thread_macos.cyr's `thread_create_detached` (:239) is `thread_create` with the handle dropped; its own comment says the arm64 pthread is created joinable and never joined, and binding `_pthread_detach` is not done yet.
-**Placement:** unpinned — 6.x-line backlog (never 7.x).
+**Placement:** 6.7.22 — the stdlib pass, phase P2b: allocator and thread lifetimes (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout; was: unpinned — 6.x-line backlog (never 7.x).) — never 7.x.
 **Discovered:** 2026-12-08, while sandhi 1.14.7 freed its pooled servers' per-start records.
 **Severity:** Medium on macOS arm64. A program that starts and stops detached workers keeps each one's stack for the life of the process.
 **Affects:** cyrius ≤ 6.7.18 on macOS (`lib/thread_macos.cyr`).

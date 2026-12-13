@@ -3,11 +3,7 @@
 **Status:** 🟡 **OPEN**. Measured 2026-11-04 against cyrius 6.7.18 on x86_64 Linux (Ryzen 7 5800H, load 1.4) with
 [`repros/2026-11-04-strlen-alignment.bcyr`](repros/2026-11-04-strlen-alignment.bcyr). `lib/string.cyr:12`
 (`strlen`) still has the byte-by-byte alignment prologue.
-**Placement:** unpinned — 6.x-line backlog. The user places it. Related:
-[`2026-11-04-pkgver-declared-by-a-comment-mention.md`](2026-11-04-pkgver-declared-by-a-comment-mention.md), the
-trigger in hoosh's case, and
-[`archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md`](archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md),
-the same byte-loop cost in `memcpy` / `memset`.
+**Placement:** 6.7.21 — the stdlib pass, phase P1: string core (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout; was: unpinned — 6.x-line backlog. The user places it. Related: [`2026-11-04-pkgver-declared-by-a-comment-mention.md`](2026-11-04-pkgver-declared-by-a-comment-mention.md), the trigger in hoosh's case, and [`archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md`](archived/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md), the same byte-loop cost in `memcpy` / `memset`.) — never 7.x.
 **Discovered:** 2026-11-04, hoosh 2.9.11, tracing why 2.9.10's one-byte longer version string moved
 `cache_get_hit` from 119 to 146 ns.
 **Severity:** Low to Medium. No wrong value. But `strlen`, and `streq`, which calls it twice, cost up to 1.8× more

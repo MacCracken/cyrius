@@ -1,6 +1,7 @@
 # `thread_join` keeps the thread's handle and TLS block, and a channel can't be freed — open
 
 **Status:** 🟡 **OPEN**, verified on cyrius 6.7.18 (x86_64), 2026-11-13.
+**Placement:** 6.7.22 — the stdlib pass, phase P2b: allocator and thread lifetimes (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout) — never 7.x.
 **Update (6.7.19, 2026-12-11):** item 1 is DONE on Linux — `thread_join` releases the handle and the TLS block
 (the iotls lane, lib/thread.cyr and lib/thread_local.cyr's `_tlocal_slab`; CHANGELOG [6.7.19]). On macOS and Windows
 the handle, control block and slot block now come from that never-freed slab: they are still never released, but

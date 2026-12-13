@@ -1,7 +1,7 @@
 # `sock_bind` allocates its 16-byte sockaddr from the global heap on every call — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): `sock_bind` (lib/net.cyr:658) builds its address with `sockaddr_in()` (:166), an `alloc(16)` that is never freed.
-**Placement:** unpinned — 6.x-line backlog (never 7.x).
+**Placement:** 6.7.21 — the stdlib pass, phase P2a: growth paths (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout; was: unpinned — 6.x-line backlog (never 7.x).) — never 7.x.
 **Discovered:** 2026-12-07, by the review of sandhi 1.14.1's repairs (finding SERVER-1).
 **Severity:** Low. 16 bytes per bind, without bound.
 **Affects:** cyrius ≤ 6.7.18 (`lib/net.cyr`).

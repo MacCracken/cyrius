@@ -120,6 +120,13 @@ u128 parameters, returns and struct fields carried as a 16-byte value — a call
 after 6.7.7's aarch64 pair-register fix. 6.7.13 closes the bug half (the capture miscompile; the other shapes refused by
 name — [issue](issues/archived/2026-10-08-u128-params-returns-fields-captures.md)); this is the carriage half.
 
+### The test-suite pass's long tail (placed 2026-12-12)
+
+What 6.7.21 – 6.7.22's test-suite pass ([roadmap.md](roadmap.md) § 6.7.20 – 6.7.22) leaves by design: the 456 prose
+mutation ledgers in gate headers become re-runnable mutants under its ratchet (the prose-only count can only fall; a
+gate converts when it is next touched), and line / branch coverage joins phase E's executed-fn coverage. Acceptance:
+the prose-only count at 0, and a branch-coverage figure per core `lib/` module recorded with a ratchet floor.
+
 ### The syscall families still unnamed by the stdlib
 
 `setrlimit`, `ptrace`, `sched_getaffinity`, `pread64` / `pwrite64` — what remains of the surface v6.6.5 measured and

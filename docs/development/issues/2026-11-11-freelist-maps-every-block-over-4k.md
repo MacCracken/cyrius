@@ -1,6 +1,7 @@
 # `fl_alloc` maps and unmaps every block over 4 KB: a freed buffer is never reused, so each re-allocation pays an mmap and a page fault per page — open (performance finding)
 
 **Status:** 🟡 **OPEN** — measured on cyrius 6.7.18 (x86_64 Linux ELF), 2026-11-11.
+**Placement:** 6.7.22 — the stdlib pass, phase P2b: allocator and thread lifetimes (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout) — never 7.x.
 **Discovered:** 2026-11-11, by pravash's Rust → Cyrius port (M1 part 3, its `ParticleArena` and `ParticleSoa`
 benchmarks).
 **Reporter:** pravash 2.0.0 port (`pravash/docs/benchmarks-rust-v-cyrius.md`, M1 part 3).

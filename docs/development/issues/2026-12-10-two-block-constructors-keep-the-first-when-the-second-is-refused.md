@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-10 (x86_64 Linux; aarch64 under qemu-user, the same
 output). `lib/vec.cyr`, `lib/hashmap.cyr` and `lib/str.cyr` are unchanged on main since the tag.
-**Placement:** unpinned — 6.x-line backlog. Filed by bayan for triage.
+**Placement:** 6.7.21 — the stdlib pass, phase P2a: growth paths (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout; was: unpinned — 6.x-line backlog. Filed by bayan for triage.) — never 7.x.
 **Discovered:** 2026-12-10, by bayan 1.11.3's audit: sweeps that refuse each allocation in turn and then ask an Allocator
 that frees what is still live.
 **Severity:** Low. 3 to 32 bytes for each refused call, in a process already short of memory, and nothing at all on the

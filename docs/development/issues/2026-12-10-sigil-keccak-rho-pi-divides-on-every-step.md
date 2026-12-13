@@ -1,7 +1,7 @@
 # `_keccak_f1600` computes its rho-pi walk with two divides per step — open (performance)
 
 **Status:** 🟡 **OPEN** — a patch is below; measured 1.65x faster.
-**Placement:** unpinned.
+**Placement:** 6.7.22 — the stdlib pass, phase P4: keccak (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout; was: unpinned.) — never 7.x.
 **Discovered:** 2026-12-10, by sigil 3.14.1's audit (finding MLDSA-8).
 **Severity:** Low. Performance only.
 **Affects:** cyrius ≤ 6.7.18 (`lib/keccak.cyr`), so SHAKE-128 / SHAKE-256 and everything on them: most of sigil's ML-DSA-65

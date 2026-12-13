@@ -1,6 +1,7 @@
 # A string builder's grow never frees the outgrown buffer, whatever its allocator — open
 
 **Status:** 🟡 **OPEN**, verified on cyrius 6.7.18 (x86_64), 2026-11-13.
+**Placement:** 6.7.21 — the stdlib pass, phase P1: the str builder (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout) — never 7.x.
 **Discovered:** 2026-11-13, by pravash 2.0.1's hardening review (its JSON writers, `pravash/src/json.cyr`).
 **Severity:** Low–medium. Nothing is corrupted. A program that writes large texts into fresh builders grows the heap
 by about twice each text's size.
