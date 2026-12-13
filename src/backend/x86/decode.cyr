@@ -17,17 +17,26 @@
 
 # ----------------------------------------------------------------
 # ModR/M length helper.
-# Given the byte at `off` (the ModR/M byte) plus the address-size
-# prefix flag, return how many BYTES follow ModR/M (SIB + displacement).
-# Caller adds 1 for the ModR/M byte itself.
+# Given the ModR/M byte at buf+q, return how many BYTES follow it (SIB +
+# displacement). Caller adds 1 for the ModR/M byte itself.
+#
+# 6.7.20: mod=00 with a SIB byte whose base field is 101 has NO base register and a disp32
+# after the SIB (`[index*scale + disp32]`, `[disp32]` with SIB 25) — Intel SDM Vol 2 table 2-3,
+# note 1. The helper took the ModR/M byte alone and counted the SIB only, so it came back FOUR
+# BYTES SHORT and a walk went out of step (`lea rax, [rcx*8 + 0x27]` in an `asm` block: the
+# decode audit read the fn undecodable). It now reads the SIB byte. CHANGELOG [6.7.20]
 # ----------------------------------------------------------------
-fn _MODRM_FOLLOW(modrm): i64 {
+fn _MODRM_FOLLOW(buf, q): i64 {
+    var modrm = load8(buf + q);
     var mfld = (modrm >> 6) & 3;
     var rm = modrm & 7;
     if (mfld == 3) { return 0; }                # register operand: no extra
     var extra = 0;
     if (mfld == 0) {
-        if (rm == 4) { extra = 1; }            # SIB byte
+        if (rm == 4) {                         # SIB byte
+            extra = 1;
+            if ((load8(buf + q + 1) & 7) == 5) { extra = 5; }   # SIB base 101: no base, a disp32
+        }
         if (rm == 5) { extra = 4; }            # disp32 (RIP-rel in 64-bit)
     } elif (mfld == 1) {
         if (rm == 4) { extra = 2; }            # SIB + disp8
@@ -80,14 +89,8 @@ fn DECODE_LEN(buf, off): i64 {
         # byte + what follows the ModR/M. Until 6.7.19 the ModR/M byte itself went uncounted,
         # so every one of these (roundsd, pmulld, phaddd, pmaddubsw, ..) came back ONE BYTE
         # SHORT — the desync class decode_len_coverage.sh names. CHANGELOG [6.7.19]
-        if (op2 == 0x38) {
-            var mr38 = load8(buf + p + 1);
-            return p - off + 2 + _MODRM_FOLLOW(mr38);
-        }
-        if (op2 == 0x3A) {
-            var mr3a = load8(buf + p + 1);
-            return p - off + 2 + _MODRM_FOLLOW(mr3a) + 1;
-        }
+        if (op2 == 0x38) { return p - off + 2 + _MODRM_FOLLOW(buf, p + 1); }
+        if (op2 == 0x3A) { return p - off + 2 + _MODRM_FOLLOW(buf, p + 1) + 1; }
         # Common two-byte opcodes Cyrius emits — all take ModR/M:
         #   80..8F  Jcc rel32          (no ModR/M, has rel32)
         #   90..9F  SETcc r/m8         (ModR/M)
@@ -131,9 +134,7 @@ fn DECODE_LEN(buf, off): i64 {
           op2 == 0xA4 || op2 == 0xAC || op2 == 0xBA ||
           op2 == 0xC2 || op2 == 0xC4 || op2 == 0xC5 || op2 == 0xC6) { _imm8_after = 1; }
         # ModR/M-bearing forms
-        var mr = load8(buf + p);
-        p = p + 1;
-        return p - off + _MODRM_FOLLOW(mr) + _imm8_after;
+        return p - off + 1 + _MODRM_FOLLOW(buf, p) + _imm8_after;
     }
 
     # ----- One-byte opcodes -----
@@ -237,11 +238,7 @@ fn DECODE_LEN(buf, off): i64 {
         }
     }
 
-    if (has_modrm == 1) {
-        var mr = load8(buf + p);
-        p = p + 1;
-        return p - off + _MODRM_FOLLOW(mr) + imm_after_modrm;
-    }
+    if (has_modrm == 1) { return p - off + 1 + _MODRM_FOLLOW(buf, p) + imm_after_modrm; }
 
     # 0xA0..0xA3 — MOV moffs, A0/A1 are 8-byte addr in 64-bit mode
     if (op == 0xA0 || op == 0xA1 || op == 0xA2 || op == 0xA3) {
