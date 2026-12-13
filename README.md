@@ -238,7 +238,7 @@ networking (sovereign native TLS 1.3, HTTP/2, WebSockets), crypto, Unicode
 (UAX #15 normalization), regex, GPU, and OS interop.
 
 The twelve folded sibling libraries, at the versions `lib/` carries
-(each file's `# Version:` header): sakshi 2.7.1 (tracing) · patra 1.17.1
+(each file's `# Version:` header): sakshi 2.7.1 (tracing) · patra 1.17.2
 (storage) · sigil 3.14.6 (security / crypto) · vani 1.3.1 (audio) ·
 yukti 2.5.0 (hardware) · sankoch 2.10.1 (compression) · sandhi 1.14.8
 (HTTP/2, JSON-RPC, TLS policy) · niyama 1.2.1 (regex) · mabda 4.5.3
