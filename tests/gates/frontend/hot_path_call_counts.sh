@@ -76,6 +76,11 @@
 #      per compile, not on every include: each `_read_env` scans the whole environment, and a self-compile made 240
 #      of them, 198 for READFILE's two per include. One include against 40: the parent 40 -> 118 `_read_env` calls
 #      (two per include); the tree 40 -> 40. Bound: 40 includes under 4 calls more than 1. src/frontend/lex/lex.cyr.
+#   E2 (6.7.20) `_read_env` scans the environment inline, not through a `_re_step` call per byte: every name asked
+#      cost a call per environ byte. One include compiled under `env -i` with and without a 30,000-byte variable:
+#      the parent's fn entries grew by 1,200,202 (40 per added byte — 39 scans and the store-slot home scan's one);
+#      the tree's by 30,007. Bound: under 2 entries per added byte (the home scan, `_env_scan_homes`, keeps its
+#      one). src/backend/common/env.cyr.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -97,6 +102,7 @@
 # D: the parent of its fix -> RED (392%); `_tok_name_decl` never reusing its walk -> RED; `_gs_sval_big` without
 # the `_rbn_has` filter -> RED.
 # E (6.7.20): the parent of its fix (READFILE reading both switches per include) -> RED (40 -> 118).
+# E2 (6.7.20): the parent of its fix (`_read_env` calling `_re_step` per byte) -> RED (40 per byte).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=hot_path_call_counts
@@ -176,6 +182,19 @@ else
     elif [ "$E40" -ge $((E1 + 4)) ]; then echo "FAIL: $G [E]: _read_env calls $E1 (1 include) -> $E40 (40 includes): READFILE reads the environment per include (bound $((E1 + 3)))"; FAIL=1
     else echo "  ok [E] _read_env calls $E1 (1 include) -> $E40 (40 includes; bound $((E1 + 3)))"; fi
 fi
+# E2: the same one-include compile under `env -i`, with and without a 30,000-byte variable: every fn entry counted.
+etotal() {  # etotal [NAME=value]: all fn entries compiling one.cyr in an environment of just that
+    rm -f "$D/cov.txt"
+    erc=0; (cd "$D/e" && env -i "$@" "$D/cc_cov" < one.cyr > prog 2> prog.err) || erc=$?
+    if [ ! -s "$D/cov.txt" ] || [ "$erc" -ne 0 ]; then echo "FAIL: $G [E2]: one.cyr did not compile (rc $erc)" >&2; echo x; return; fi
+    awk '{ s += $1 } END { print s + 0 }' "$D/cov.txt"
+}
+EB=$(head -c 30000 /dev/zero | tr '\0' x)
+T0=$(etotal); T1=$(etotal PAD="$EB")
+if [ "$T0" = x ] || [ "$T1" = x ]; then FAIL=1
+elif [ "$T1" -le "$T0" ]; then echo "FAIL: $G [E2]: $T0 -> $T1 fn entries — the 30,000-byte variable cost nothing, the count broke"; FAIL=1
+elif [ $((T1 - T0)) -ge 60000 ]; then echo "FAIL: $G [E2]: a 30,000-byte variable adds $((T1 - T0)) fn entries ($(((T1 - T0) / 30000)) per byte; bound 2) — the environment is read through a call per byte"; FAIL=1
+else echo "  ok [E2] a 30,000-byte variable adds $((T1 - T0)) fn entries to a compile (bound 60,000)"; fi
 
 # ── S: struct names by index ─────────────────────────────────────────────────────────────────────────────────
 sgen() {  # sgen n > file: n structs, a fn taking a pointer to each, the last one called
