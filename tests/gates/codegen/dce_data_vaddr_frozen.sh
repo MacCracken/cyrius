@@ -186,31 +186,47 @@ done
 # 8. The filed k.cyr: `var A[32]` sits after G, padded to 16 against the OLD data base, and the
 #    plain move (cp - align8(cp - deleted)) is 8 mod 16 — so the new code end must carry 8 more
 #    bytes, zero, and A's address must still be 16-aligned and still be what the code uses.
-{ echo 'kernel;'
-  awk 'BEGIN { for (i = 0; i < 6; i++) printf "fn dead%d(x): i64 { var a = x * %d; var b = a + 7; var c = b * b; return c - a + %d; }\n", i, i + 3, i * 1000 + 7 }'
-  printf 'var G = 40;\nvar A[32];\nfn main(): i64 { var s = "kdata"; G = G + load8(s); store64(&A, G); return G; }\nmain();\n'
-} > "$WORK/ka.cyr"
-for KE in KERNEL32=1 CYRIUS_ELF64_KERNEL=1; do
+#    ⚠ 6.7.20 — WHICH PROBE MOVES 8 MOD 16 DEPENDS ON CODE SIZE. Frame-trim deleting the dead
+#    callee-saved saves (20 B per dead fn here) made the filed six-fn probe's move 672 B, 0 mod 16,
+#    and the row's anti-vacuous test went RED with nothing wrong. The row now walks 6..11 dead fns:
+#    every probe it builds is checked (the pad present exactly when the move is 8 mod 16), the
+#    filed six-fn shape always, and it stops once a probe exercised the pad on both kernels — none
+#    in the range doing so is the RED anti-vacuous verdict. Mutation (6.7.20): the +8 pad dropped
+#    from _wp_data_end -> RED "row 8 (KERNEL32=1, 7 fns): the compacted code ends at 160, want 168".
+#    CHANGELOG [6.7.20]
+R8_PAD=0
+NF=6
+while [ "$NF" -le 11 ] && [ "$R8_PAD" -lt 2 ]; do
+  R8_PAD=0
+  { echo 'kernel;'
+    awk -v nf="$NF" 'BEGIN { for (i = 0; i < nf; i++) printf "fn dead%d(x): i64 { var a = x * %d; var b = a + 7; var c = b * b; return c - a + %d; }\n", i, i + 3, i * 1000 + 7 }'
+    printf 'var G = 40;\nvar A[32];\nfn main(): i64 { var s = "kdata"; G = G + load8(s); store64(&A, G); return G; }\nmain();\n'
+  } > "$WORK/ka.cyr"
+  for KE in KERNEL32=1 CYRIUS_ELF64_KERNEL=1; do
     MB=0; [ "$KE" = KERNEL32=1 ] && MB=12   # the ELF32 .text section starts with the 12-byte multiboot1 header
-    env "$KE" CYRIUS_DCE=0 "$CC" < "$WORK/ka.cyr" > "$WORK/ka0.bin" 2> /dev/null || fail "row 8 ($KE): kernel build failed"
-    env "$KE" CYRIUS_DCE=1 "$CC" < "$WORK/ka.cyr" > "$WORK/ka1.bin" 2> "$WORK/ka1.err" || fail "row 8 ($KE): DCE kernel build failed"
-    N=$(grep 'bytes of dead code eliminated' "$WORK/ka1.err" | grep -o '[0-9][0-9]*' | head -1)
-    [ -n "$N" ] || fail "row 8 ($KE): no elimination: $(cat "$WORK/ka1.err")"
+    env "$KE" CYRIUS_DCE=0 "$CC" < "$WORK/ka.cyr" > "$WORK/ka0.bin" 2> /dev/null || fail "row 8 ($KE, $NF fns): kernel build failed"
+    env "$KE" CYRIUS_DCE=1 "$CC" < "$WORK/ka.cyr" > "$WORK/ka1.bin" 2> "$WORK/ka1.err" || fail "row 8 ($KE, $NF fns): DCE kernel build failed"
+    N=$(grep 'bytes of dead code eliminated' "$WORK/ka1.err" | grep -o '[0-9][0-9]*' | head -1 || true)
+    [ -n "$N" ] || fail "row 8 ($KE, $NF fns): no elimination: $(cat "$WORK/ka1.err")"
     set -- $(sect "$WORK/ka0.bin" .text); CP0=$((0x$3 - MB))
     set -- $(sect "$WORK/ka1.bin" .text); CP1=$((0x$3 - MB)); CODE1=$((0x$2 + MB))
     WP=$((CP0 - N)); AL=$(( (WP + 7) / 8 * 8 ))
-    # anti-vacuous: the plain move must be 8 mod 16, or this row does not exercise the pad
-    [ $(( (CP0 - AL) % 16 )) = 8 ] || fail "row 8 ($KE): the plain move is $((CP0 - AL)) B, not 8 mod 16 — the probe no longer exercises the pad"
-    [ "$CP1" = $((AL + 8)) ] || fail "row 8 ($KE): the compacted code ends at $CP1, want $((AL + 8)) (align8($CP0 - $N) + the 8-byte pad)"
+    PADW=0
+    if [ $(( (CP0 - AL) % 16 )) = 8 ]; then PADW=8; R8_PAD=$((R8_PAD + 1)); fi
+    [ "$CP1" = $((AL + PADW)) ] || fail "row 8 ($KE, $NF fns): the compacted code ends at $CP1, want $((AL + PADW)) (align8($CP0 - $N) + a $PADW-byte pad)"
     PAD=$(od -An -tx1 -v -j $((CODE1 + WP)) -N $((CP1 - WP)) "$WORK/ka1.bin" | tr -d ' \n' | tr -d 0)
-    [ -z "$PAD" ] || fail "row 8 ($KE): the $((CP1 - WP)) bytes between the moved code and its new end are not zero"
+    [ -z "$PAD" ] || fail "row 8 ($KE, $NF fns): the $((CP1 - WP)) bytes between the moved code and its new end are not zero"
     set -- $(sect "$WORK/ka0.bin" .bss); A0=$((0x$1 + 0x$3 - 256))   # A is the last 256 bytes of .bss
     set -- $(sect "$WORK/ka1.bin" .bss); A1=$((0x$1 + 0x$3 - 256))
-    [ $((A0 % 16)) = 0 ] || fail "row 8 ($KE): A is at $A0 without compaction, not 16-aligned — the probe is wrong"
-    [ $((A1 % 16)) = 0 ] || fail "row 8 ($KE): A moved to $(printf 0x%x $A1), 8 mod 16 — the data move is not a multiple of 16"
-    [ $((A0 - A1)) = $((CP0 - CP1)) ] || fail "row 8 ($KE): A moved $((A0 - A1)) B while the code end moved $((CP0 - CP1)) B"
-    imm_in_text "$WORK/ka1.bin" "$(printf %x $A1)" || fail "row 8 ($KE): A is at $(printf 0x%x $A1) but no code addresses it"
+    [ $((A0 % 16)) = 0 ] || fail "row 8 ($KE, $NF fns): A is at $A0 without compaction, not 16-aligned — the probe is wrong"
+    [ $((A1 % 16)) = 0 ] || fail "row 8 ($KE, $NF fns): A moved to $(printf 0x%x $A1), 8 mod 16 — the data move is not a multiple of 16"
+    [ $((A0 - A1)) = $((CP0 - CP1)) ] || fail "row 8 ($KE, $NF fns): A moved $((A0 - A1)) B while the code end moved $((CP0 - CP1)) B"
+    imm_in_text "$WORK/ka1.bin" "$(printf %x $A1)" || fail "row 8 ($KE, $NF fns): A is at $(printf 0x%x $A1) but no code addresses it"
+  done
+  NF=$((NF + 1))
 done
+# anti-vacuous: some probe's plain move must be 8 mod 16 on both kernels, or this row does not exercise the pad
+[ "$R8_PAD" = 2 ] || fail "row 8: no probe of 6..11 dead fns has a plain move of 8 mod 16 on both kernels — the row no longer exercises the pad"
 
 # 9. Load base 0x100000 vs 0x200000, compacted: .text moves its imm64s, and NO byte of .bss
 #    (static initializers) or .rodata may differ — a data word holding a data address would, and

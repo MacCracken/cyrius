@@ -392,7 +392,9 @@ _le4() { printf '%02x%02x%02x%02x' $(( $1 & 255 )) $(( ($1 >> 8) & 255 )) $(( ($
 chmod +x "$T/a10b"; got=0; "$T/a10b" || got=$?
 [ "$got" = 0 ] || { echo "FAIL dce_eliminates axis10a: the probe exits $got, want 0"; exit 1; }
 CYRIUS_DCE=1 "$T/stage1" < "$T/a10b.cyr" > "$T/a10d" 2> "$T/a10d.err" || { echo "FAIL dce_eliminates axis10a: the CYRIUS_DCE=1 build failed"; exit 1; }
-grep -q '96 bytes of dead code eliminated' "$T/a10d.err" || { echo "FAIL dce_eliminates axis10a: CYRIUS_DCE=1 did not remove both fns: $(cat "$T/a10d.err")"; exit 1; }
+# 56 B = the two dead fns, 28 B each (prologue, `mov eax, imm`, return jmp, leave / ret). 96 through 6.7.19: each also
+# stored the five callee-saved registers it never used (20 B), until frame-trim deleted dead saves. CHANGELOG [6.7.20]
+grep -q '56 bytes of dead code eliminated' "$T/a10d.err" || { echo "FAIL dce_eliminates axis10a: CYRIUS_DCE=1 did not remove both fns: $(cat "$T/a10d.err")"; exit 1; }
 chmod +x "$T/a10d"; got=0; "$T/a10d" || got=$?
 [ "$got" = 0 ] || { echo "FAIL dce_eliminates axis10a: the CYRIUS_DCE=1 probe exits $got, want 0"; exit 1; }
 live10() {   # <row> <src> <want exit>: no `dead: callee`, and the CYRIUS_DCE=1 binary exits <want>

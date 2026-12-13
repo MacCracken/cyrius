@@ -203,23 +203,29 @@ fn _ra_plain_slot_mov(p): i64 {
 # v6.3.29 callee-saved frame-trim (CYRIUS_FRAMETRIM=0 opts out; default on). A regalloc fn's prologue saves and its
 # epilogue (and each tail call, ETAILJMP) restores all `_cur_fn_regalloc` callee-saved registers (rbx, r12-r15), but
 # the register picker assigned only the prefix [0, _ra_used_n) — `_ra_used_n` is its highest register + 1 — and only
-# the picker writes a callee-saved register. So the restores of [_ra_used_n, _cur_fn_regalloc) are dead: this records
-# them as NOP runs, and the compactor below deletes them with its jump / fixup / target / table / IR-CP repair. The
-# frame keeps every slot, so no local's displacement moves.
+# the picker writes a callee-saved register. So the saves and the restores of [_ra_used_n, _cur_fn_regalloc) are
+# dead: this records them as NOP runs, and the compactor (`_fn_nop_compact`) deletes them with its jump / fixup /
+# target / table / IR-CP repair. The frame keeps every slot, so no local's displacement moves.
+#
+# 6.7.20 — THE SAVES TOO. The save block (EREGALLOC_SAVE, at `save_cp`) is emitted before `fn_start`, and through
+# 6.7.19 only [fn_start, end) was searched, so every fn stored all five registers on each call and never read them
+# back (19,693 dead saves, 78,772 B of the 6.7.19 cycc). The compactor's walk starts at `save_cp` for that reason.
 #
 # ⛔ 6.7.20 — EXACTLY THE BLOCKS THE EMITTERS RECORDED, NEVER A BYTE PATTERN. Through 6.7.19 the trim walked the
 # fn's bytes one at a time for the 4-byte shapes `48/4C 89|8B <modrm> <disp8>`, and the same four bytes inside an
 # instruction's immediate (`movabs rax, 0xF85D8B48`) matched: the compactor deleted them from the middle of the
-# instruction and the fn ran on misaligned (SIGSEGV, or a wrong value). EREGALLOC_RESTORE and ETAILJMP now record
-# where each restore block starts (`_ra_rst_note`, in `_ra_rst_vec`, emptied at each fn's start); every block is
-# checked byte for byte before any run is recorded, and one that is not there (a rewound emission) means the trim
-# leaves the whole fn alone. No walk, so no switch-table data can be mistaken for a block either.
+# instruction and the fn ran on misaligned (SIGSEGV, or a wrong value). The save block is at `save_cp`;
+# EREGALLOC_RESTORE and ETAILJMP record where each restore block starts (`_ra_rst_note`, in `_ra_rst_vec`, emptied at
+# each fn's start).
+# Every block is checked byte for byte before any run is recorded, and one that is not there (a rewound emission)
+# means the trim leaves the whole fn alone. No walk, so no switch-table data can be mistaken for a block either.
 #
-# ALL OR NOTHING: the runs are counted before any is recorded, and the trim records none unless all of them fit
-# under the compactor's 1024-run gate (`_nrn < 1024`, `_fn_nop_compact`). A restore is therefore never deleted for one
-# block and kept for another. One run per block: the unused registers' quads are its first (n - _ra_used_n) — the
-# block restores r15 first. CHANGELOG [6.7.20]
-fn _ra_frame_trim(S, fn_start, fi): i64 {
+# ALL OR NOTHING: the runs are counted before any is recorded, and the trim records none unless all of them fit under
+# the compactor's 1024-run gate (`_nrn < 1024`). A register's save is therefore never deleted while one of its
+# restores stays (that restore would load the caller's register from a slot nothing wrote). One run per block: the
+# unused registers are the save block's last (n - _ra_used_n) quads and each restore block's first — a restore block
+# restores r15 first. A #naked fn has no save block and keeps the restore-only trim. CHANGELOG [6.7.20]
+fn _ra_frame_trim(S, save_cp, fn_start, fi): i64 {
     # v6.3.29: the trim's invariant is that the regalloc PICKER ran and its
     # lowest-first assignment is faithfully tracked in `_ra_used_n`. Two paths break
     # that, so skip them:
@@ -240,8 +246,14 @@ fn _ra_frame_trim(S, fn_start, fi): i64 {
     var n = _cur_fn_regalloc;
     if (n <= 0) { return 0; }
     if (_ra_used_n >= n) { return 0; }
-    if (_ra_rst_vec == 0) { return 0; }
-    var nb = vec_len(_ra_rst_vec);
+    var ns = 0;
+    if (_cur_fn_naked == 0) {
+        if (save_cp + n * 4 > fn_start) { return 0; }
+        if (_ra_blk_ok(save_cp, n, 0x89) == 0) { return 0; }
+        ns = 1;
+    }
+    var nb = 0;
+    if (_ra_rst_vec != 0) { nb = vec_len(_ra_rst_vec); }
     var lim = GCP(S);
     var nu = 0;
     var i = 0;
@@ -249,18 +261,24 @@ fn _ra_frame_trim(S, fn_start, fi): i64 {
         var r = vec_get(_ra_rst_vec, i);
         if (r < fn_start) { return 0; }
         if (r + n * 4 > lim) { return 0; }
-        if (_ra_rst_blk_ok(r, n) == 0) { return 0; }
+        if (_ra_blk_ok(r, n, 0x8B) == 0) { return 0; }
         if (_ra_rst_seen(i, r) == 0) { nu = nu + 1; }
         i = i + 1;
     }
     var nc = L64(S + 0x1A2008);
-    if (nc + nu > 1023) { return 0; }
+    if (nc + ns + nu > 1023) { return 0; }
+    var len = (n - _ra_used_n) * 4;
+    if (ns == 1) {
+        S64(S + 0x1A2010 + nc * 16, save_cp + _ra_used_n * 4);
+        S64(S + 0x1A2010 + nc * 16 + 8, len);
+        nc = nc + 1;
+    }
     i = 0;
     while (i < nb) {
         var r2 = vec_get(_ra_rst_vec, i);
         if (_ra_rst_seen(i, r2) == 0) {
             S64(S + 0x1A2010 + nc * 16, r2);
-            S64(S + 0x1A2010 + nc * 16 + 8, (n - _ra_used_n) * 4);
+            S64(S + 0x1A2010 + nc * 16 + 8, len);
             nc = nc + 1;
         }
         i = i + 1;
@@ -281,11 +299,14 @@ fn _ra_quad_is(p, k, op): i64 {
     if (load8(b + 3) != 0xF8 - k * 8) { return 0; }
     return 1;
 }
-# 1 when the 4 * n bytes at `cp` are a whole restore block for `n` registers (r15 first, rbx last). CHANGELOG [6.7.20]
-fn _ra_rst_blk_ok(cp, n): i64 {
+# 1 when the 4 * n bytes at `cp` are a whole block for `n` registers: the save block (`op` 0x89, rbx first) or a
+# restore block (`op` 0x8B, r15 first, rbx last). CHANGELOG [6.7.20]
+fn _ra_blk_ok(cp, n, op): i64 {
     var i = 0;
     while (i < n) {
-        if (_ra_quad_is(cp + i * 4, n - 1 - i, 0x8B) == 0) { return 0; }
+        var k = i;
+        if (op == 0x8B) { k = n - 1 - i; }
+        if (_ra_quad_is(cp + i * 4, k, op) == 0) { return 0; }
         i = i + 1;
     }
     return 1;

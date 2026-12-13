@@ -3385,7 +3385,7 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
     return 0;
 }
 # 6.7.18 — the NOP compaction, out of _PARSE_FN_DEF_IMPL (see _fn_lase). CHANGELOG [6.7.18]
-fn _fn_nop_compact(S, fi, fn_start, bp_x86): i64 {
+fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
     # v5.6.27: codebuf compaction (NOP harvest with jump+fixup repair).
     # Per-fn pass after picker. Walks the per-fn nop_run_tbl (populated
     # by picker patches above), updates every disp32 in the per-fn
@@ -3413,10 +3413,10 @@ fn _fn_nop_compact(S, fi, fn_start, bp_x86): i64 {
             # 670 -> 694 ms), and 10,748 of those were REGALLOC/frame-trim NOPs this very pass
             # would have collected. The blocker was stale IR node CPs, now repaired by stage 3c.
             if (1 == 1) {
-                # v6.3.29: append the dead callee-saved restore nop_runs BEFORE reading
+                # v6.3.29: append the dead callee-saved save / restore nop_runs BEFORE reading
                 # _nrn, so the compactor below harvests them (same jump/fixup repair as
                 # the regalloc picker's runs). Default on; CYRIUS_FRAMETRIM=0 opts out.
-                if (_FRAMETRIM_OK == 1) { _ra_frame_trim(S, fn_start, fi); }
+                if (_FRAMETRIM_OK == 1) { _ra_frame_trim(S, save_cp, fn_start, fi); }
                 var _nrn = L64(S + 0x1A2008);
                 var _jsn = L64(S + 0x1A0000);
                 # v6.5.20: `_swn <= 256` is the switch-table overflow gate. PARSE_SWITCH
@@ -3575,11 +3575,13 @@ fn _fn_nop_compact(S, fi, fn_start, bp_x86): i64 {
                         S64(S + 0x1A2010 + (_sj + 1) * 16 + 8, _klen);
                         _si = _si + 1;
                     }
-                    # Now compact: walk fn_start..GCP, skip NOP-run bytes,
-                    # copy non-NOP bytes back to write-pointer.
+                    # Now compact: walk save_cp..GCP, skip NOP-run bytes,
+                    # copy non-NOP bytes back to write-pointer. From the save block, not fn_start:
+                    # the dead saves' run lies below fn_start, and a run the walk starts past is
+                    # never matched — every later run would be skipped with it. CHANGELOG [6.7.20]
                     var _end = GCP(S);
-                    var _wp = fn_start;
-                    var _rp = fn_start;
+                    var _wp = save_cp;
+                    var _rp = save_cp;
                     var _ri = 0;
                     while (_rp < _end) {
                         var _skip = 0;
@@ -4660,6 +4662,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # enable regalloc → `_cur_fn_regalloc >= 1` never fires) but
     # defensive against future scheduling changes.
     # v5.11.35 path-A: dispatch lives in <backend>/emit.cyr.
+    var save_cp = GCP(S);   # 6.7.20: the save block's first byte — frame-trim deletes the dead saves too
     if (_cur_fn_naked == 0) { EREGALLOC_SAVE(S, _cur_fn_regalloc); }   # v6.2.27: #naked has no frame to save rbx into
     # v5.5.36 Phase 2b — stash the hidden retptr into the reserved
     # slot immediately after regalloc saves. ABI register varies:
@@ -5258,7 +5261,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     if (bp_x86 == 1) { DSE_PASS(S, fn_start); }
     _fn_lase(S, fn_start, bp_x86);
     _fn_ra_pick(S, fi, fn_start, pc, ra_pslots);
-    _fn_nop_compact(S, fi, fn_start, bp_x86);
+    _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86);
     # Patch frame size
     var flc = GFLC(S);
     # v6.3.37 (A3) — cover the inline-replay path's transient param-slot peak so a

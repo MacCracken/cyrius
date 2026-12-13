@@ -567,7 +567,7 @@ var _MONOMORPH_OK = 1;
 # even when the linear-scan picker used FEWER. Since the picker allocates lowest-first
 # and callee-saved regs are written ONLY by the picker, the regs it used are a prefix
 # {0.._ra_used_n-1}; the saves/restores for [_ra_used_n, _cur_fn_regalloc) are DEAD →
-# NOP them + let the existing compactor harvest them. ~2% cycc size + fewer mem-ops/call.
+# record them as NOP runs the compactor deletes (`_ra_frame_trim`; the saves too since 6.7.20).
 # v6.3.29: DEFAULT ON (CYRIUS_FRAMETRIM=0 opts out). Verified via self-host fixpoint +
 # full tcyr (exit-identical to default) + the two-step bootstrap.
 var _FRAMETRIM_OK = 1;
