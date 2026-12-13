@@ -25,7 +25,9 @@
 #   M-H1 no high-water line -> RED 10: V1 V2 on plain and IR=3 (94), on DCE (20); V3 on every mode (139); T (rc 139
 #        after "la(fncall2(&mkv, 4, 2)) (got 42463712, expected 42)"); S1 S2 green (controls)
 #
-# ⚠ NO `set -e`: exit codes are DATA.
+# ⚠ NO `set -e`: exit codes are DATA — and every build / run status is read as `rc=0; cmd || rc=$?`, so the gate reaches
+# its verdict under `bash -eo pipefail` too: `"$D/$1.bin"; got=$?` ended it at S1's passing run (exit 43) with no
+# output (the 6.7.20 pdecl lane gate, met; gates_verdict_under_pipefail.sh lists it). CHANGELOG [6.7.20]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: inline_replay_indirect_call_spill: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -53,11 +55,11 @@ prog V2 'la(fncall2(&mkv, 4, 2))'
 prog V3 'lc(callptr(&mkv, 4, 2), 0)'
 
 run_row() {   # row, mode label, env assignment or "", expected exit
-    if [ -n "$3" ]; then env "$3" "$CC" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err"; else "$CC" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err"; fi
-    rc=$?
+    rc=0
+    if [ -n "$3" ]; then env "$3" "$CC" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err" || rc=$?; else "$CC" < "$D/$1.cyr" > "$D/$1.bin" 2> "$D/$1.err" || rc=$?; fi
     if [ $rc -ne 0 ]; then bad "$1 ($2): compile rc $rc: $(grep -m1 error "$D/$1.err")"; return; fi
     chmod +x "$D/$1.bin"
-    "$D/$1.bin"; got=$?
+    got=0; "$D/$1.bin" || got=$?
     if [ "$got" -eq "$4" ]; then ok "$1 ($2): exit $got"; else bad "$1 ($2): exit $got, want $4"; fi
 }
 for m in plain IR3 DCE; do
@@ -76,14 +78,15 @@ N=$(awk '/^[[:space:]]*#/{next} /assert_eq\(/{n++} END{print n+0}' "$TC")
 FLOOR=15
 if [ "$N" -lt "$FLOOR" ]; then bad "T: only $N rows in $TC (floor $FLOOR) — rows were lost"
 else
-    "$CC" < "$TC" > "$D/t.bin" 2> "$D/t.err"
-    rc=$?
+    rc=0; "$CC" < "$TC" > "$D/t.bin" 2> "$D/t.err" || rc=$?
     if [ $rc -ne 0 ]; then bad "T: compile rc $rc: $(grep -m1 error "$D/t.err")"
     else
         chmod +x "$D/t.bin"
-        out=$("$D/t.bin" 2>&1); rc=$?
+        rc=0; out=$("$D/t.bin" 2>&1) || rc=$?
         want="$N passed, 0 failed ($N total)"
-        if [ $rc -eq 0 ] && printf '%s\n' "$out" | grep -qF "$want"; then ok "T: $want"
+        tw=no
+        case "$out" in *"$want"*) tw=yes ;; esac
+        if [ $rc -eq 0 ] && [ "$tw" = yes ]; then ok "T: $want"
         else bad "T: rc $rc, '$(printf '%s\n' "$out" | tail -1)' (want '$want')"; fi
     fi
 fi
