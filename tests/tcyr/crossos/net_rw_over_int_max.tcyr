@@ -15,13 +15,21 @@
 # `len`, so a 2^32-byte async_recv asked for 0 bytes and its 0 read as the peer having closed, and
 # the relay's ReadFile fallback took the uncapped length (a DWORD).
 #
+# 6.7.20: on Windows one send asks for at most 16 MiB (`_win_send_chunk`): Windows copies a send
+# whole into kernel memory charged to the system commit, and a busy cass refused the 1 GiB request
+# too (S1 Err(10055), measured with the 6.7.19 lib; agent default a10). S1 now also holds the
+# bound, S2 the full socket's -EAGAIN there (it was WSAENOBUFS once 1 GiB was outstanding), and A1
+# runs on real Windows (an IOCP-associated socket takes the bounded WSASend whole).
+#
 # THE ROWS (each on a fresh connected loopback TCP pair, the sender non-blocking)
-#   S1  sock_send of N = 0x80000000 bytes (INT_MAX + 1): Ok, a short count in (0, N)
-#   S2  sock_send_all of N: the full socket's errno (-EAGAIN; on Windows, which takes a
-#       non-blocking send whole, WSAENOBUFS once 1 GiB is outstanding), or N; never -22
+#   S1  sock_send of N = 0x80000000 bytes (INT_MAX + 1): Ok, a short count in (0, N); on Windows
+#       at most 16 MiB
+#   S2  sock_send_all of N: the full socket's errno (-EAGAIN), or N; never -22
 #   R1  sock_recv with len N on a socket holding 3 bytes: Ok(3), the bytes
 #   R2  sock_recv with len 2^32: Ok(3)
-#   A1  (POSIX) async_send of N on the async runtime: a short count > 0
+#   A1  async_send of N on the async runtime: a short count > 0 (Windows: at most 16 MiB, on the
+#       socket async_connect made; skipped BY NAME under wine, whose overlapped WSASend completes
+#       only once the peer drains it)
 #   A2  async_recv with len 2^32 on a socket holding 3 bytes: 3, the bytes      (Windows: was 0;
 #       there the reading end is async_connect's, since a WSARecv completes through the
 #       runtime's IOCP only on a socket associated with it)
@@ -32,8 +40,7 @@
 # x86_64 Linux, qemu-aarch64 and pi green (the kernel answers short).
 # The buffer is one alloc(N): the recv rows' 2^32 bound is larger than it ON PURPOSE — 3 bytes
 # arrive, and no request reaches past the buffer. Every row skips BY NAME when that alloc is
-# refused; the file skips on cx and agnos (no host sockets there). A1 skips on Windows: an
-# overlapped WSASend of a buffer the peer never reads completes only when the peer drains it.
+# refused; the file skips on cx and agnos (no host sockets there).
 # CHANGELOG [6.7.19]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -51,10 +58,16 @@ var EAG = 11;               # how sock_send_all reports a full non-blocking sock
 #ifdef CYRIUS_TARGET_MACOS
 EAG = 35;
 #endif
-var EAG2 = EAG;
-#ifdef CYRIUS_TARGET_WIN
-EAG2 = 10055;               # or WSAENOBUFS: real Windows takes a non-blocking send whole (1 GiB,
-#endif                      # measured on cass), so a peer that reads nothing ends in "no buffer"
+
+# 1 under wine: its ntdll exports wine_get_version, which no Windows ntdll has. 0 off Windows.
+fn _nr_is_wine(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var nt = syscall(0xF013, "ntdll.dll");
+    if (nt == 0) { return 0; }
+    if (syscall(0xF014, nt, "wine_get_version") != 0) { return 1; }
+    #endif
+    return 0;
+}
 
 # The port (host order) socket `fd` is bound to, or -1.
 fn _nr_port(fd): i64 {
@@ -129,11 +142,13 @@ fn _nr_rows(buf): i64 {
     assert_eq(is_err_result(t1), 0, "S1 sock_send of 0x80000000 bytes: Ok (was Err(22) on macOS)");
     assert(v1 > 0, "S1 sock_send: a positive count");
     assert(v1 < N, "S1 sock_send: a short count (the peer reads nothing)");
+    #ifdef CYRIUS_TARGET_WIN
+    assert(v1 <= 16777216, "S1 sock_send on Windows: at most 16 MiB a send (was 1 GiB, Err(10055) on a busy box)");
+    #endif
     var s2 = sock_send_all(fd, buf, N);
     var s2ok = 0;
     if (s2 == 0 - EAG) { s2ok = 1; }    # the socket filled
-    if (s2 == 0 - EAG2) { s2ok = 1; }
-    if (s2 == N) { s2ok = 1; }          # the kernel took every 1 GiB request whole
+    if (s2 == N) { s2ok = 1; }          # the kernel took every request whole
     if (s2ok == 0) { sys_write(2, "  S2 answered ", 14); fmt_int_fd(2, s2); sys_write(2, "\n", 1); }
     assert_eq(s2ok, 1, "S2 sock_send_all of 0x80000000 bytes: the full socket's errno or all of it (was -22 on macOS)");
     sock_close(fd);
@@ -175,7 +190,20 @@ fn _nr_rows(buf): i64 {
     sock_close(_nr_peer);
     #endif
     #ifdef CYRIUS_TARGET_WIN
-    println("  skip: A1 async_send of 0x80000000 bytes — Windows: an overlapped send waits for the peer");
+    if (_nr_is_wine() == 1) {
+        println("  skip: A1 async_send under wine — its overlapped WSASend waits for the peer to drain");
+    } else {
+        fd = _nr_async_pair(rt);
+        assert(fd >= 0, "A1: a loopback pair");
+        if (fd < 0) { return 0; }
+        var hw = async_send(rt, fd, buf, N);
+        assert(hw != 0, "A1: a task");
+        var aw = task_join(rt, hw);
+        assert(aw > 0, "A1 async_send of 0x80000000 bytes: a positive count");
+        assert(aw <= 16777216, "A1 async_send on Windows: at most 16 MiB a send (6.7.20)");
+        sock_close(fd);
+        sock_close(_nr_peer);
+    }
     #endif
     # A2 reads on `rcv` what `snd` sent. On Windows the reading end is the one async_connect made.
     fd = _nr_pair();

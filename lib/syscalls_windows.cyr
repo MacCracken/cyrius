@@ -479,6 +479,26 @@ fn _win_fd_aliases(fd): i64 {
     return 0;
 }
 
+# The most ONE Winsock send asks for: 16 MiB (`n`, or 16 MiB when `n` is larger). Every socket
+# send here takes it (lib/net.cyr's _net_os_send, lib/async_win.cyr's relay and WSASend,
+# lib/tls_native_conn.cyr's _tn_os_write); a short count is legal and the looping callers
+# (sock_send_all, the TLS writer) send the rest.
+# ⛔ WHY. Windows takes a non-blocking or an overlapped send WHOLE: it copies the request into
+# nonpaged pool, charged to the system commit, and answers its full length — or, when the commit
+# cannot cover it, refuses it with WSAENOBUFS (10055), which a caller reads as a hard error, not
+# as a full socket. Measured on cass (8 GB): one 1 GiB send moved Pool Nonpaged 216 -> 1,242 MB
+# and Committed Bytes up 1 GiB; the largest send taken was ~2 GiB on an idle box and under 1 GiB
+# with 1.5 GiB more commit held, so 6.7.19's 1 GiB cap failed 10055 on a busy box. Each accepted
+# call holds its size until the peer drains it (two calls before would-block on a non-blocking
+# socket), so 16 MiB holds at most ~32 MiB per socket; loopback throughput measured flat from
+# 1 MiB to 256 MiB a call. A recv's length is no such demand (a 1 GiB recv, pending or with
+# bytes waiting, was never refused under the same load), so the recv paths keep 1 GiB.
+# CHANGELOG [6.7.20]
+fn _win_send_chunk(n): i64 {
+    if (n > 16777216) { return 16777216; }
+    return n;
+}
+
 # Seek within `fd`. `whence`: 0=SEEK_SET, 1=SEEK_CUR, 2=SEEK_END.
 # Rerouted to kernel32!SetFilePointerEx (the 64-bit-capable form).
 # Returns the new offset, or a negative errno when the seek fails: -22

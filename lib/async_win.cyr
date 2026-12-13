@@ -331,13 +331,14 @@ fn _asw_relay_read(fd, buf, len): i64 {
 }
 
 # Write `len` bytes to `fd`: send on a socket (a short send is legal), WriteFile on any other HANDLE.
+# The send asks for at most 16 MiB (_win_send_chunk: Windows copies a send whole into kernel memory
+# and refuses a large one WSAENOBUFS, CHANGELOG [6.7.20]); WriteFile at most 1 GiB (its DWORD, 6.7.19).
 fn _asw_relay_write(fd, buf, len): i64 {
     if (_win_fd_aliases(fd) == 1) { return 0 - 9; }   # never a descriptor (6.7.16)
-    var n = _asw_buf_len(len);                       # send: INT_MAX is WSAENOBUFS (1 GiB: 6.7.19)
-    var w = syscall(0xF047, fd, buf, n, 0);          # send
+    var w = syscall(0xF047, fd, buf, _win_send_chunk(len), 0);    # send
     if (w >= 0) { return w; }
     var e = _asw_wsa_err();
-    if (_asw_notsock(e) == 1) { return sys_write(fd, buf, n); }  # WriteFile's DWORD: the capped n (6.7.19)
+    if (_asw_notsock(e) == 1) { return sys_write(fd, buf, _asw_buf_len(len)); }
     return e;
 }
 
@@ -454,12 +455,12 @@ fn async_accept(rt, listen_sock): i64 {
     return async_spawn(rt, &_async_accept_task, ctx);
 }
 
-# The most one socket or file request here asks for: 1 GiB. WSABUF.len is a 32-bit ULONG, so
+# The most one recv or file request here asks for: 1 GiB. WSABUF.len is a 32-bit ULONG, so
 # `store32` of the whole length cut it mod 2^32: a 2^32-byte async_recv asked for 0 bytes and its
-# 0 read as the peer having closed. recv / send take an int, ReadFile / WriteFile a DWORD, and a
-# send of INT_MAX bytes fails WSAENOBUFS on real Windows (measured on cass) where 1 GiB is taken
-# whole (lib/net.cyr's _net_os_send). A short count is legal for every verb that uses it.
-# CHANGELOG [6.7.19]
+# 0 read as the peer having closed. recv takes an int, ReadFile / WriteFile a DWORD. A short count
+# is legal for every verb that uses it. CHANGELOG [6.7.19] A SEND asks for at most 16 MiB
+# (_win_send_chunk, lib/syscalls_windows.cyr): Windows copies it whole into kernel memory and
+# refused 1 GiB WSAENOBUFS on a busy box (measured on cass). CHANGELOG [6.7.20]
 fn _asw_buf_len(n): i64 {
     if (n > 1073741824) { return 1073741824; }
     return n;
@@ -508,7 +509,7 @@ fn _async_send_task(ctx): i64 {
     if (load64(ctx + 40) == 0) {
         if (_win_fd_aliases(load64(ctx + 48)) == 1) { return 0 - 9; }   # never a descriptor (6.7.16)
         var rt = load64(ctx + 72);
-        store32(ctx + 80, _asw_buf_len(load64(ctx + 64)));   # WSABUF.len
+        store32(ctx + 80, _win_send_chunk(load64(ctx + 64)));    # WSABUF.len: 16 MiB at most (6.7.20)
         store64(ctx + 88, load64(ctx + 56));             # WSABUF.buf
         store64(ctx, 0); store64(ctx + 8, 0); store64(ctx + 16, 0); store64(ctx + 24, 0);
         store64(ctx + 32, load64(rt + 40));

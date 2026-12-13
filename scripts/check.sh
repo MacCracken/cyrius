@@ -3348,6 +3348,14 @@ _chk_gate "$ROOT/tests/gates/platform/pe_lockfileex_reroute.sh"
 # sites' shape, the filed close repro (exit 91).
 _chk_gate "$ROOT/tests/gates/platform/pe_reroute_failure_errno.sh"
 
+# 6.7.20 (w3lib lane, K2; agent default a10) — every Winsock send the stdlib makes asks for at most
+# 16 MiB (`_win_send_chunk`): Windows copies a send whole into kernel memory charged to the commit
+# and refuses one it cannot cover WSAENOBUFS, so a busy cass refused net_rw_over_int_max.tcyr's
+# 1 GiB send (S1). Axes: a static census (every send / WSASend site in lib/ and cbt/ passes the
+# bound) and net_send_chunk_bound.tcyr + net_rw_over_int_max.tcyr under wine. Hardware: the same
+# .tcyr on cass. Whole-gate SKIP is exit 77.
+_chk_gate "$ROOT/tests/gates/platform/win_send_chunk_bound.sh"
+
 # 6.7.15 (platform lane, P2) — a seek on fd 0 / 1 / 2 reaches the std stream on PE: ELSEEK_PE maps
 # them through GetStdHandle (`_pe_fd_to_handle_rcx`), as the read / write / flush reroutes do; they
 # reached SetFilePointerEx as the handle values 0 / 1 / 2 and failed -9. Axes: the filed repro

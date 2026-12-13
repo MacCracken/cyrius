@@ -11115,7 +11115,8 @@ The rules, in order:
    `sock_set_nonblocking` is the same call under a socket name. A socket that must deliver a
    whole buffer uses `sock_send_all(fd, buf, len)`, which completes or reports a short write
    (`len` or -errno) — a bare `sock_send` / `sys_write` can return fewer bytes under
-   SO_SNDTIMEO or a signal.
+   SO_SNDTIMEO or a signal, past 1 GiB a call, and on Windows past 16 MiB a call (6.7.20:
+   Windows copies a send whole into kernel memory and refuses a large one `WSAENOBUFS`).
 
 Same trap on the other side: `var SYS_FOO = <x86 number>` in your own source SHADOWS the
 stdlib's arch-aware definition (last definition wins), so it is right on x86 and wrong
