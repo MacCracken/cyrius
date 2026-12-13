@@ -81,6 +81,12 @@
 #      the parent's fn entries grew by 1,200,202 (40 per added byte — 39 scans and the store-slot home scan's one);
 #      the tree's by 30,007. Bound: under 2 entries per added byte (the home scan, `_env_scan_homes`, keeps its
 #      one). src/backend/common/env.cyr.
+#   N  (6.7.20) a comment and a line are stepped over a word at a time (`_lex_eol`, src/frontend/lex/lex.cyr: an
+#      LF found by a has-zero test over 8 bytes), not a byte at a time: LEX's comment arm, and FM_BUILD's marker
+#      walk, which goes from line start to line start, so FM_ATBOL (the marker's line-start test) is asked once per
+#      line that starts with `#`, not at every `#` byte. 4,000 lines, each with four `#` (half are comments): the
+#      parent 14,001 FM_ATBOL calls and no `_lex_eol`; the tree 2,001 and 8,003. Bound: FM_ATBOL under one per
+#      line, `_lex_eol` at least one per line.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -103,6 +109,7 @@
 # the `_rbn_has` filter -> RED.
 # E (6.7.20): the parent of its fix (READFILE reading both switches per include) -> RED (40 -> 118).
 # E2 (6.7.20): the parent of its fix (`_read_env` calling `_re_step` per byte) -> RED (40 per byte).
+# N (6.7.20): the parent of its fix -> RED (14,001 FM_ATBOL calls for 4,001 lines; no `_lex_eol`).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=hot_path_call_counts
@@ -142,6 +149,19 @@ if run "$D/a.cyr"; then
     K=$(( $(count CCLASS) + $(count ISALNUM) )); AB=$(wc -c < "$D/a.cyr" | tr -d ' ')
     if [ "$K" -ge $((AB / 10)) ]; then echo "FAIL: $G [C]: $K CCLASS + ISALNUM calls for $AB source bytes (bound $((AB / 10)))"; FAIL=1
     else echo "  ok [C] $K CCLASS + ISALNUM calls for $AB source bytes (bound $((AB / 10)))"; fi
+fi
+
+# ── N: comments and lines stepped over a word at a time ──────────────────────────────────────────────────────
+awk 'BEGIN { for (i = 0; i < 2000; i++) { printf "# note %d # with # four # hashes\n", i
+                                          printf "var m%d = %d;   # a # trailing # one\n", i, i }
+             print "syscall(60, m1999 & 255);" }' > "$D/n.cyr"
+if run "$D/n.cyr"; then
+    chmod +x "$D/prog"; nrc=0; "$D/prog" || nrc=$?
+    NL=$(wc -l < "$D/n.cyr" | tr -d ' '); NA=$(count FM_ATBOL); NE=$(count _lex_eol)
+    if [ "$nrc" -ne $((1999 & 255)) ]; then echo "FAIL: $G [N]: the program exits $nrc, not $((1999 & 255))"; FAIL=1
+    elif [ "$NA" -lt 1 ] || [ "$NA" -ge "$NL" ]; then echo "FAIL: $G [N]: $NA FM_ATBOL calls for $NL lines (bound: under one per line, at least 1)"; FAIL=1
+    elif [ "$NE" -lt "$NL" ]; then echo "FAIL: $G [N]: $NE _lex_eol calls for $NL lines (bound: at least one per line)"; FAIL=1
+    else echo "  ok [N] $NA FM_ATBOL calls and $NE _lex_eol calls for $NL lines"; fi
 fi
 
 # ── P: the preprocessor's per-byte walks ─────────────────────────────────────────────────────────────────────

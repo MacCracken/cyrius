@@ -48,6 +48,24 @@ fn FM_ATBOL(buf, pos): i64 {
     return 0;
 }
 
+# The offset of the first LF in `b[p, n)`, or `n` when there is none, found a word at a time: the bytes of `w ^
+# 0x0A..0A` hold a zero exactly where `w` holds an LF, and the has-zero test `(x - 0x01..01) & ~x & 0x80..80` is
+# nonzero iff some byte of `x` is zero; the byte tail then names it. A self-compile's comments and line walks
+# stepped 1 byte at a time — LEX's comment arm, FM_BUILD's line walk and PP_IFDEF_PASS's comment runs share this.
+# CHANGELOG [6.7.20]
+fn _lex_eol(b, p, n): i64 {
+    while (p + 8 <= n) {
+        var x = load64(b + p) ^ 0x0A0A0A0A0A0A0A0A;
+        if (((x - 0x0101010101010101) & (x ^ 0xFFFFFFFFFFFFFFFF) & 0x8080808080808080) != 0) { break; }
+        p = p + 8;
+    }
+    while (p < n) {
+        if (load8(b + p) == 10) { return p; }
+        p = p + 1;
+    }
+    return n;
+}
+
 fn FM_BUILD(S): i64 {
     _fm_count = 0;
     _fm_str_pos = 0;
@@ -56,7 +74,8 @@ fn FM_BUILD(S): i64 {
     var bl = GBL(S);
     var line = 1;
     var pos = 0;
-    # First pass: find all markers and their start lines
+    # First pass: find all markers and their start lines. `pos` is always a line start — a marker is recognised
+    # only there (FM_ATBOL) — and the walk goes from line start to line start (_lex_eol). CHANGELOG [6.7.20]
     while (pos < bl) {
         if (load8(buf + pos) == 35 && pos + 7 < bl && FM_ATBOL(buf, pos) == 1) {
             if (load8(buf + pos + 1) == 64 && load8(buf + pos + 2) == 102 && load8(buf + pos + 3) == 105 && load8(buf + pos + 4) == 108 && load8(buf + pos + 5) == 101 && load8(buf + pos + 6) == 32 && load8(buf + pos + 7) == 34) {
@@ -131,8 +150,8 @@ fn FM_BUILD(S): i64 {
                 }
             }
         }
-        if (load8(buf + pos) == 10) { line = line + 1; }
-        pos = pos + 1;
+        pos = _lex_eol(buf, pos, bl);
+        if (pos < bl) { line = line + 1; pos = pos + 1; }
     }
     # v6.5.19 — a buffer that does not END in a newline still has a final, REAL line.
     # `line` counts newlines + 1, so when the last byte is `\n` it already sits one past
@@ -2643,16 +2662,9 @@ fn LEX(S): i64 {
                     p = p + 1 + (atk & 15);
                     continue;
                 }
-                # Regular comment — skip to newline
-                p = p + 1;
-                var cgo = 1;
-                while (cgo == 1) {
-                    if (p >= bl) { cgo = 0; }
-                    if (cgo == 1) {
-                        if (load8(S + 0x459D000 + p) == 10) { SCLINE(S, GCLINE(S) + 1); p = p + 1; cgo = 0; }
-                        else { p = p + 1; }
-                    }
-                }
+                # Regular comment — skip past its newline, found a word at a time (_lex_eol). CHANGELOG [6.7.20]
+                p = _lex_eol(S + 0x459D000, p + 1, bl);
+                if (p < bl) { SCLINE(S, GCLINE(S) + 1); p = p + 1; }
             }
             # Digit
             else { if (cl == 2) { p = LEXNUM(S, p); }
