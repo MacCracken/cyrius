@@ -27,7 +27,8 @@
 # Hermetic: a mktemp CYRIUS_HOME holding the CLI, cyrius-init, cyrfmt, cyrlint and cyrdoc built
 # FROM SOURCE, the tree's compiler ($CYCC, else build/cycc), lib/ and the init templates; HOME and
 # git config are throwaway. Rows: K (dry run), P (port), B (bench / audit), V (VERSION), L (lock
-# negation vs git check-ignore), Y (python arm), I (init scaffolds audit clean).
+# negation vs git check-ignore), Y (python arm), M (a refused move undone), I (init scaffolds
+# audit clean).
 #
 # Mutation ledger (MEASURED: the gate copied into a scratch tree holding the mutant source, CYCC the
 # tree's compiler):
@@ -38,6 +39,7 @@
 #   `_gi_class` reading every `[` as a literal                           -> L12 L14 RED (x2 each)
 #   the templates' fn doc comments removed                               -> B3 B4 I1 I2 RED
 #   cyrius-cyml-port back to `stdlib = ["assert"]`                       -> P12 B1 B2 RED
+#   `_port_move` dropping a refused rename (59994ee0a, rc 0)             -> M1-M5 RED
 # Written pipefail-safe (no `cmd; x=$?` after a failing command), and listed in
 # gates_verdict_under_pipefail.sh so it stays so.
 set -u
@@ -211,6 +213,26 @@ is "Y2 the poetry.lock negation" 1 "$(grep -cx '!/python-old/poetry.lock' "$Y/.g
 rc=0; ( cd "$Y" && git check-ignore -q python-old/poetry.lock ) || rc=$?; is "Y3 git: python-old/poetry.lock not ignored" 1 "$rc"
 is "Y4 the old ci.yml under python-old/.github/workflows/" "name: py-ci" "$(cat "$Y/python-old/.github/workflows/ci.yml" 2>/dev/null)"
 is "Y5 no Rust vocabulary in the appended .gitignore" 0 "$(grep -ci rust "$Y/.gitignore")"
+
+# ── M: a name the OS will not move stops the port with the project as it was ──────────────────
+# benches/ without write permission cannot be renamed (its `..` entry must change); 6.7.19 dropped
+# the refusal, printed "Moved Rust to rust-old/" and scaffolded around the half-moved tree, rc 0.
+echo "M — a refused move is named and undone:"
+if [ "$(id -u)" = 0 ]; then
+    echo "  skip: M rows (root ignores the directory permission that makes the rename fail)"
+else
+    M="$W/m/mv"; mkdir -p "$M/src" "$M/benches"; printf '[package]\nname = "mv"\n' > "$M/Cargo.toml"
+    printf 'fn main() {}\n' > "$M/src/main.rs"; printf 'x\n' > "$M/benches/b.rs"; chmod 555 "$M/benches"
+    snap "$M" > "$W/m.before"
+    rc=0; ( cd "$M" && "$CY" port . ) > "$W/m.out" 2>&1 || rc=$?; is "M1 the port exits 1" 1 "$rc"
+    has "M2 the refused name is named" 'error: cannot move benches to rust-old/benches' "$W/m.out"
+    has "M3 and the undo is said" 'nothing was ported' "$W/m.out"
+    hasnt "M4 no 'Moved Rust to rust-old/'" 'Moved Rust to rust-old/' "$W/m.out"
+    snap "$M" > "$W/m.after"
+    if cmp -s "$W/m.before" "$W/m.after" && [ ! -e "$M/rust-old" ]; then ok "M5 the project is as it was (src/ back, no rust-old/)"
+    else bad "M5 the project changed: $(diff "$W/m.before" "$W/m.after" | head -3 | tr '\n' ' ')"; fi
+    chmod 755 "$M/benches"
+fi
 
 # ── I: `cyrius init`'s scaffolds share the templates — both shapes audit clean ─────────────────
 echo "I — cyrius init scaffolds audit clean:"

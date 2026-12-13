@@ -1249,18 +1249,54 @@ fn _port_move_items(): i64 {
     return items;
 }
 
-fn _port_move(target) {
+# Move each existing `_port_move_items` name into <old>/ (`ro`). 0 when all moved. A move the OS
+# refuses (a file open elsewhere on Windows, a directory without write permission) is named; every
+# name already moved goes back, <old>/ is removed, and the port stops (1): the scaffold written over
+# a half-moved tree mixes the two (src/main.cyr in the old src/). Through 6.7.19 the refusal was
+# dropped and "Moved <lang> to <old>/" printed. CHANGELOG [6.7.20]
+fn _port_move(target): i64 {
     var ro = _join(target, _sv_olddir);
     var items = _port_move_items();
+    var done = vec_new();
     var i = 0;
     while (i < vec_len(items)) {
         var it = vec_get(items, i);
-        var srcp = _join(target, it);
-        if (file_exists(srcp) == 1) {
-            sys_rename(srcp, _join(ro, it));
-        }
         i = i + 1;
+        var srcp = _join(target, it);
+        if (file_exists(srcp) == 0) { continue; }
+        var r = sys_rename(srcp, _join(ro, it));
+        if (r != 0) {
+            _eprint("error: cannot move "); _eprint(it); _eprint(" to "); _eprint(_sv_olddir); _eprint("/");
+            _eprint(it); _eprint(" (errno "); _eprint(str_data(str_from_int(0 - r))); _eprint(")\n");
+            _port_unmove(target, ro, done);
+            return 1;
+        }
+        vec_push(done, it);
     }
+    return 0;
+}
+
+# Undo `_port_move`: the names in `done` back out of `ro`, newest first, then `ro` itself removed.
+# A name that cannot go back is named where it is.
+fn _port_unmove(target, ro, done) {
+    var left = 0;
+    var k = vec_len(done) - 1;
+    while (k >= 0) {
+        var it = vec_get(done, k);
+        k = k - 1;
+        if (sys_rename(_join(ro, it), _join(target, it)) != 0) {
+            _eprint("  error: cannot move "); _eprint(_sv_olddir); _eprint("/"); _eprint(it);
+            _eprint(" back to "); _eprint(it); _eprint("\n");
+            left = left + 1;
+        }
+    }
+    if (left == 0) {
+        sys_rmdir(ro);
+        _eprint("  nothing was ported: every name moved so far is back where it was\n");
+        return 0;
+    }
+    _eprint("  the port stopped half-way: move the names above back by hand\n");
+    return 0;
 }
 
 # One row of `_port_files`.
@@ -1748,7 +1784,7 @@ fn _run_port(start): i64 {
 
     # move the original tree aside, under the language's preserved-source directory
     sys_mkdir(_join(target, _sv_olddir), 493);
-    _port_move(target);
+    if (_port_move(target) != 0) { return 1; }
     _print("  Moved "); _print(_sv_srclang); _print(" to "); _print(_sv_olddir); _print("/\n");
     var locbuf = str_builder_new();
     str_builder_add_cstr(locbuf, str_data(str_from_int(loc)));
