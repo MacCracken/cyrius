@@ -831,6 +831,49 @@ check "ANTI-VACUOUS: tg_bad, a grammar error in the call's arguments, is reporte
     "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error' "$T/se") $(grep -c "^error:<source>:2:21: expected ')'" "$T/se" || true)"
 rc=$(lint tg_bad.cyr)
 check "ANTI-VACUOUS: tg_bad still refuses lint" "yes" "$([ "$rc" != 0 ] && echo yes || echo no)"
+# (b) The generic HERE, the struct a sibling's: `f6<Sq>(p)`, `var c: Bx<Sq>;`, a parameter's / a return's / a field's
+# `Bx<Sq>`, `Bx<Bx<Sq>>`, `Vec<Bx<Sq>>`, `sizeof(Bx<Sq>)`, `q.m<Sq>(p)`, a literal `Bx<Sq> { .. }` — each "unknown type
+# 'Sq' as a type argument (..)", not in the context set though its `for struct field` twin is (axis 6's class). Now
+# it is. Rows: premise (joined it compiles; alone, only that line, once per position), lint lints it; ANTI-VACUOUS:
+# an ENUM as a type argument (`f6<Color>(p)`, "'Color' is an enum, not a type argument") and the fixture with a real
+# syntax error are still refused. MUTANT (2026-12-12, installed as build/cyrius): the CLI before (cbt/ at b80a35d26) ->
+# RED 1: tg3's LINTED row.
+printf 'struct Sq { s; }\n' > "$T/w/tg3_sib.cyr"
+cat > "$T/w/tg3.cyr" <<'EOF'
+struct Bx<T> { v: T; n; }
+struct Pp { k; }
+impl Pp { fn m<V>(self, x: *V): i64 { return 2; } }
+struct W { b: Bx<Sq>; k; }
+fn f6<T>(x: *T): i64 { return 1; }
+fn a(p: *Sq, q: *Pp, b: *Bx<Sq>): *Bx<Sq> {
+    var c: Bx<Sq>;
+    var d: Bx<Bx<Sq>>;
+    var w: Vec<Bx<Sq>> = 0;
+    var e = f6<Sq>(p) + sizeof(Bx<Sq>) + q.m<Sq>(p) + c.n + d.n;
+    return b;
+}
+fn a2(b: Bx<Sq>): i64 { var l = Bx<Sq> { 0, 1 }; return b.n + l.n; }
+EOF
+cat "$T/w/tg3_sib.cyr" "$T/w/tg3.cyr" > "$T/w/joined_tg3.cyr"
+j_rc=0
+( cd "$T/w" && "$CYCC" < "joined_tg3.cyr" > /dev/null 2> "$T/sj" ) || j_rc=$?
+check "premise: tg3 compiles once Sq is in front" 0 "$j_rc"
+s_rc=0
+( cd "$T/w" && "$CYCC" --allow-undef --syntax-only < "tg3.cyr" > /dev/null 2> "$T/se" ) || s_rc=$?
+tg3_n=$(grep -c '^error' "$T/se" || true)
+tg3_m=$(grep -c "^error:<source>:[0-9]*:[0-9]*: unknown type 'Sq' as a type argument (" "$T/se" || true)
+check "premise: tg3 alone is refused under lint's flags, by \"unknown type 'Sq' as a type argument\" alone (8 lines: a statement's first)" "yes 8 8" \
+    "$([ "$s_rc" != 0 ] && echo yes || echo no) $tg3_n $tg3_m"
+rc=$(lint tg3.cyr)
+check "tg3 is LINTED, not refused (exit 0)" 0 "$rc"
+printf 'enum Color { R, G }\nfn f6<T>(x: *T): i64 { return 1; }\nfn a(p: *Sq): i64 { return f6<Color>(p); }\n' > "$T/w/tg3_enum.cyr"
+rc=$(lint tg3_enum.cyr)
+check "ANTI-VACUOUS: an enum as a type argument is still refused, by name" "yes 1" \
+    "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "'Color' is an enum, not a type argument" "$T/e" || true)"
+{ cat "$T/w/tg3.cyr"; printf 'fn broken(): i64 { var x = ; return 0; }\n'; } > "$T/w/tg3_bad.cyr"
+rc=$(lint tg3_bad.cyr)
+check "ANTI-VACUOUS: tg3 with a real syntax error is still refused, naming it" "yes 1" \
+    "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "unexpected ';'" "$T/e" || true)"
 
 echo ""
 if [ "$fails" = "0" ]; then

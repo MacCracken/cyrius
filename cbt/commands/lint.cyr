@@ -48,7 +48,8 @@
 #
 # ⚠ `no struct type in scope for` is in the context set on purpose: the 6.5.19 cross-file
 # struct shape (`e.size` with `Entry` declared in a SIBLING module — the ordinary layout of a
-# manifest that concatenates modules) must still lint. Gate axis 6 pins it. So are a trait's
+# manifest that concatenates modules) must still lint. Gate axis 6 pins it, axis 19 the same struct named as a
+# type argument (6.7.20). So are a trait's
 # three (6.7.20, axis 17): an `impl` of, or a bound naming, a trait a sibling module declares, and
 # a bounded generic's type argument whose `impl` a sibling module holds. The trade-off is the
 # struct entries' own: a name misspelled in a one-file project lints clean, and the build refuses it.
@@ -92,6 +93,9 @@ fn _lint_msg_is_context(p, n): i64 {
     # …and the same struct named as a field's type (the 6.6.11 sweep:
     # 23 sibling-repo files, e.g. samay's `name: Str` with lib/str.cyr not in the file)
     if (_lint_pfx(p, n, "unknown type '") == 1 && _lint_has(p, n, "' for struct field '") == 1) { return 1; }
+    # …and as a type argument, in any position (`f<Sq>(p)`, `var b: Bx<Sq>;`, a parameter's, a return's, a field's,
+    # `sizeof(Bx<Sq>)`, `Vec<Bx<Sq>>`, `q.m<Sq>(p)`; CHANGELOG [6.7.20], gate axis 19)
+    if (_lint_pfx(p, n, "unknown type '") == 1 && _lint_has(p, n, "' as a type argument (") == 1) { return 1; }
     # a trait a sibling module declares: its `impl` here, a bound naming it — and, the trait here, a bounded
     # generic's type argument whose `impl` a sibling holds (a trait in one [lib] module, its impls in others;
     # CHANGELOG [6.7.20], gate axis 17)
