@@ -135,7 +135,8 @@ fn _dep_pull_leaves(stdlib_dir, dep_name, leaves): i64 {
             if (file_exists(_lp_src) == 1) {
                 sys_write(STDERR_FD, "' — it IS in the stdlib (", 27);
                 sys_write(STDERR_FD, _lp_src, strlen(_lp_src));
-                sys_write(STDERR_FD, ") but could not be brought into ./lib. Run `cyrius lib sync --full`; do NOT remove the declaration.\n", 100);
+                _ew(") but could not be brought into ./lib. ");
+                _ew("Run `cyrius lib sync --full`; do NOT remove the declaration.\n");
             } else {
                 sys_write(STDERR_FD, "' but it is not in the cyrius stdlib (looked in ", 48);
                 sys_write(STDERR_FD, stdlib_dir, strlen(stdlib_dir));
@@ -389,8 +390,8 @@ fn _dep_arch_is_a64(): i64 {
 # target? Arch axis reads `_dep_arch_is_a64()` (6.7.14; `_arch` before); OS axis reads the
 # `_win_target` / `_agnos_target` / `_baremetal_target` flags the cyrius.cyr
 # pre-scan set before resolution. "linux" means a native userland build (not
-# windows/agnos/bare-metal) — note it also matches a native macOS host today
-# (no separate macOS target flag yet; a follow-up if a consumer needs it). An
+# windows/agnos/bare-metal) — note it also matches a native macOS host (there is
+# no separate macOS target value). An
 # unrecognized target string never matches (a typo skips the dep, doesn't pull it
 # everywhere). Callers only invoke this when dep_target != 0.
 fn _dep_target_matches(t): i64 {
