@@ -2604,7 +2604,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/api_surface_variadic_arity.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
 # 6.7.12 — `cyrius deps` names each lib/ file it did not vendor (a leaf dropped from [deps] stdlib, a
 # dropped dep's module): they stayed vendored and locked and nothing said so. Notice only — lib/ and
-# cyrius.lock unchanged; silent for a `lib sync --full` lib/ and under -q.
+# cyrius.lock unchanged; silent for a `lib sync --full` lib/ and under -q. 6.7.20: a lock written after a
+# resolve keeps such a file's row (an edit to it stays an edit for --verify / --locked; --relock accepts).
 _chk_gate "$ROOT/tests/gates/toolchain/deps_out_of_closure_named.sh"
 # 6.7.20 — a [features] entry listing its own name (`ranga = ["ranga", "mabda"]`) turns on the optional
 # dep of that name, and a [groups] entry listing its own name vendors that leaf: both walks read the

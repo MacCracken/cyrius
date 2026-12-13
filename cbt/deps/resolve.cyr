@@ -378,6 +378,11 @@ fn _deps_finish(errors, copied, locked_root): i64 {
             } elif (pstale != 0) {
                 # 6.7.13: `cyrius deps` would refuse (D19), so it is not the remedy — D19's ways are
                 _deps_locked_pin_move_remedy(pstale);
+            } elif (_dep_locked_edit == ld) {
+                # 6.7.20: every difference is an edit `cyrius deps` keeps (`_dep_lock_scope`)
+                _ew(" difference(s) between what the tags resolve and the committed lib/ + cyrius.lock");
+                _ew(" (named above); nothing was written — the tags do not produce these files and `cyrius deps`");
+                _ew(" keeps their rows: restore them, or run `cyrius deps --relock` and commit the result\n");
             } else {
                 _ew(" difference(s) between what the tags resolve and the committed lib/ + cyrius.lock (named above); nothing was written — run `cyrius deps` and commit the result\n");
             }

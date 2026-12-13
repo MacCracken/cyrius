@@ -310,6 +310,25 @@ fn _dep_path_in(v, path): i64 {
 # resolution from symlink to file-copy (`_dep_copy_file`): every
 # resolved dep became a real file, `readlink` returned -EINVAL on all
 # of them, and the lock came out empty ecosystem-wide.
+# ⛔ 6.7.20 — when non-zero, the lib/ paths THIS resolve vendored (`_dep_closure_lib()`, set by
+# cmd_deps_lock for a lock written after a resolve, never under `--relock`): a lib/ file outside
+# them keeps its loaded row, as `lib sync`'s unwritten files do (6.6.17). A resolve re-hashed
+# every lib/ file, so a hand edit to one it did not vendor — an optional dep's module with its
+# feature off, a leaf dropped from [deps] stdlib — became its row, and `deps --verify` and
+# `--locked` passed on it while the run's note said "lib/ and cyrius.lock keep it". A file with
+# no loaded row is hashed, as before; `--relock` and the bare `--lock` accept edits.
+# CHANGELOG [6.7.20] (issues/2026-12-09-deps-relocks-an-edited-lib-file-outside-the-footprint.md)
+var _dep_lock_scope = 0;
+
+# One `<sha256hex>  <path>` row of cyrius.lock (`hash`: 64 hex bytes, not NUL-terminated).
+fn _deps_lock_row(lock_h, hash, path): i64 {
+    _aw_write(lock_h, hash, 64);
+    _aw_write(lock_h, "  ", 2);
+    _aw_write(lock_h, path, strlen(path));
+    _aw_write(lock_h, "\n", 1);
+    return 0;
+}
+
 fn _deps_lock_dir(dir, lock_h): i64 {
     var count = 0;
     # 6.6.9: the file list comes from `_deps_lock_files`, the ONE walker `deps --verify` also
@@ -325,13 +344,19 @@ fn _deps_lock_dir(dir, lock_h): i64 {
         if (_dep_lock_only != 0 && _dep_path_in(_dep_lock_only, path) == 0) {
             var kept = _lock_file_hash_lookup(path);
             if (kept != 0) {
-                _aw_write(lock_h, kept, 64);
-                _aw_write(lock_h, "  ", 2);
-                _aw_write(lock_h, path, strlen(path));
-                _aw_write(lock_h, "\n", 1);
+                _deps_lock_row(lock_h, kept, path);
                 count = count + 1;
             }
             continue;
+        }
+        # 6.7.20: a resolve keeps the loaded row of a file outside its footprint (see above)
+        if (_dep_lock_scope != 0 && _dep_path_in(_dep_lock_scope, path) == 0) {
+            var held = _lock_file_hash_lookup(path);
+            if (held != 0) {
+                _deps_lock_row(lock_h, held, path);
+                count = count + 1;
+                continue;
+            }
         }
         var hash = _sha256sum_file(path);
         if (hash == 0) {
@@ -345,10 +370,7 @@ fn _deps_lock_dir(dir, lock_h): i64 {
             }
             continue;
         }
-        _aw_write(lock_h, hash, 64);
-        _aw_write(lock_h, "  ", 2);
-        _aw_write(lock_h, path, strlen(path));
-        _aw_write(lock_h, "\n", 1);
+        _deps_lock_row(lock_h, hash, path);
         count = count + 1;
     }
     return count;
@@ -753,7 +775,11 @@ fn cmd_deps_lock(): i64 {
         _prev = _line;
         _cc = _cc + 1;
     }
+    # 6.7.20: after a resolve, a lib/ file outside its footprint keeps its loaded row
+    _dep_lock_scope = 0;
+    if (_dep_closure != 0 && _dep_relock == 0 && _dep_lock_only == 0) { _dep_lock_scope = _dep_closure_lib(); }
     var count = _deps_lock_dir("lib", lock_h);
+    _dep_lock_scope = 0;
     if (_deps_lock_unlisted != 0) {
         _aw_abort(lock_h);
         _err("cyrius.lock: a directory under lib/ could not be listed (named above) — left as it was");
@@ -933,6 +959,6 @@ fn _deps_say_crlf(n): i64 {
     if (n == 1) { _ew(" file in lib/ differs"); } else { _ew(" files in lib/ differ"); }
     _ew(" only by CRLF line endings: git converted lib/ on checkout (core.autocrlf), and cyrius.lock");
     _ew(" holds the exact bytes. Commit `lib/** -text` in .gitattributes and check lib/ out again");
-    _ew(" (before any `cyrius deps`, which would lock the converted bytes)\n");
+    _ew(" (before any `cyrius deps --lock` or `--relock`, which would lock the converted bytes)\n");
     return 0;
 }

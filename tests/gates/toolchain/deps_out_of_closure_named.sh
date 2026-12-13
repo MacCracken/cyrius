@@ -25,9 +25,31 @@
 #   R4  a named dep's module (lib/dd.cyr) and a `[test] stdlib` leaf are never named — on the
 #       first resolve (written) and the second (unchanged)
 #   R5  the named dep dropped from the manifest: its module IS named, alone
-# Mutations (measured, one at a time on cbt/deps.cyr): the notice call dropped → R1 R5 RED; the
+# Mutations (measured, one at a time on cbt/deps/): the notice call dropped → R1 R5 RED; the
 # identical-copy path not recorded in the closure → R1 R1b R4 R5 RED (every unchanged file named;
 # R3 stays silent, its lib/ holding the whole snapshot).
+#
+# ⛔ 6.7.20 — THE NOTE WAS FALSE FOR AN EDITED FILE (issues/2026-12-09-deps-relocks-an-edited-lib-file-
+# outside-the-footprint.md, from a port's dependency-bundle probe). A resolve that owed a lock
+# write re-hashed EVERY lib/ file, so a hand edit to one it did not vendor became its row in the
+# same run that printed "lib/ and cyrius.lock keep it", and `deps --verify` and `--locked` passed.
+# Now a lock written after a resolve keeps the loaded row of every lib/ file outside the resolve's
+# footprint (`_dep_lock_scope`, lib sync's 6.6.17 rule); `--relock` (and the bare `--lock`) accept.
+#   R6  the filed row A: optional aa / bb, `deps --features fa,fb`, lib/bb.cyr edited, `build
+#       --features fa` (rc 0, the note names lib/bb.cyr): cyrius.lock BYTE-IDENTICAL to the lock
+#       before (bb's row kept, every unedited row with it); `deps --verify` FAIL names lib/bb.cyr;
+#       `deps --locked --features fa` rc 1 naming it, the remedy restore / `--relock`, not "run
+#       `cyrius deps`" (which keeps the row)
+#   R7  the filed row C: vec dropped from [deps] stdlib, lib/vec.cyr edited, aa / bb plain named
+#       deps, `build` (rc 0): vec's row kept, --verify and --locked name lib/vec.cyr
+#   R8  the explicit accept: `deps --relock` on R7's state stamps the edit (vec's row = its bytes'
+#       hash), --verify green, --locked green
+#   R9  control (row B): a build that owes no lock write leaves the lock alone, --verify names the edit
+#   R10 a lib/ file outside the footprint with NO loaded row is hashed, as before (lib/mine.cyr)
+# Mutations (measured, each built from cbt/ and run as CYRIUS_BIN): the 6.7.19 CLI → R6 R7 R10 RED
+# (R10 through vec's re-stamped row);
+# the scope set under `--relock` too → R8 RED; a file with no loaded row skipped instead of
+# hashed → R10 RED.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=deps_out_of_closure_named
@@ -43,8 +65,12 @@ bad() { echo "  FAIL: $1"; fail=$((fail+1)); }
 ulimit -c 0 2>/dev/null
 
 mkdir -p "$W/bin"
-"$CC" < cbt/cyrius.cyr > "$W/bin/cyrius" 2> "$W/cli.err" && [ -s "$W/bin/cyrius" ] \
-  || { echo "FAIL: $G: cbt/cyrius.cyr does not build:"; tail -3 "$W/cli.err" | sed 's/^/      /'; exit 1; }
+if [ -n "${CYRIUS_BIN:-}" ]; then
+    cp "$CYRIUS_BIN" "$W/bin/cyrius" || { echo "FAIL: $G: CYRIUS_BIN=$CYRIUS_BIN cannot be copied"; exit 1; }
+else
+    "$CC" < cbt/cyrius.cyr > "$W/bin/cyrius" 2> "$W/cli.err" && [ -s "$W/bin/cyrius" ] \
+      || { echo "FAIL: $G: cbt/cyrius.cyr does not build:"; tail -3 "$W/cli.err" | sed 's/^/      /'; exit 1; }
+fi
 chmod +x "$W/bin/cyrius"
 CLI="$W/bin/cyrius"
 V=$(tr -d '[:space:]' < VERSION)
@@ -132,5 +158,84 @@ if [ "$rc" -eq 0 ] && [ "$(named "$W/r5.out")" = "lib/dd.cyr" ] && [ -f "$P/lib/
     ok "R5 [deps.dd] dropped: lib/dd.cyr named alone, kept"
 else bad "R5 (rc=$rc): named '$(named "$W/r5.out")'"; fi
 
+# ── 6.7.20: a lock written after a resolve keeps the row of every file outside its footprint ──
+cp "$CC" "$W/bin/cycc" && chmod +x "$W/bin/cycc" || { echo "FAIL: $G: cannot stage the compiler beside the CLI"; exit 1; }
+for d in aa bb; do
+    mkdir -p "$W/o/$d/dist" && printf 'fn %s_f(): i64 { return 1; }\n' "$d" > "$W/o/$d/dist/$d.cyr" \
+      && ( cd "$W/o/$d" && git init -q . && git add -A && git commit -qm v1 && git tag 1.0.0 ) \
+      || { echo "FAIL: $G: cannot build the $d origin"; exit 1; }
+done
+OPT="\n[deps.aa]\ngit = \"file://$W/o/aa\"\ntag = \"1.0.0\"\nmodules = [\"dist/aa.cyr\"]\noptional = true\n"
+OPT="$OPT\n[deps.bb]\ngit = \"file://$W/o/bb\"\ntag = \"1.0.0\"\nmodules = [\"dist/bb.cyr\"]\noptional = true\n"
+OPT="$OPT\n[features]\ndefault = []\nfa = [\"aa\"]\nfb = [\"bb\"]\n"
+row() { grep "  lib/$1\$" "$P/cyrius.lock" | cut -c1-64; }
+sha() { sha256sum "$P/lib/$1" | cut -c1-64; }
+EDIT_LOCKED='the tags do not produce it, so `cyrius deps` keeps its row: restore it, or `cyrius deps --relock` locks the edit'
+EDIT_REMEDY='the tags do not produce these files and `cyrius deps` keeps their rows: restore them, or run `cyrius deps --relock` and commit the result'
+
+# ── R6: the filed row A — a feature subset's build ──────────────────────────────────────────
+_mkp '"syscalls", "alloc"' "$OPT"
+_cy deps --features fa,fb > "$W/r6a.out" 2>&1 || bad "R6 setup: deps --features fa,fb failed: $(tail -2 "$W/r6a.out")"
+r0=$(row bb.cyr); cp "$P/cyrius.lock" "$W/r6.lock"
+printf '# edited\n' >> "$P/lib/bb.cyr"
+rc=0; _cy build --features fa > "$W/r6.out" 2>&1 || rc=$?
+v=0; _cy deps --verify > "$W/r6v.out" 2>&1 || v=$?
+l=0; _cy deps --locked --features fa > "$W/r6l.out" 2>&1 || l=$?
+if [ "$rc" -eq 0 ] && [ -x "$P/build/main" ] && [ "$(named "$W/r6.out")" = "lib/bb.cyr" ] && [ -n "$r0" ] \
+   && cmp -s "$W/r6.lock" "$P/cyrius.lock" && [ "$(row bb.cyr)" = "$r0" ] && [ "$(sha bb.cyr)" != "$r0" ] \
+   && [ "$v" -eq 1 ] && grep -qxF '  FAIL: lib/bb.cyr (hash mismatch)' "$W/r6v.out" \
+   && [ "$l" -eq 1 ] && grep -qxF "  differs: lib/bb.cyr: its bytes do not match cyrius.lock — $EDIT_LOCKED" "$W/r6l.out" \
+   && grep -qF "error: --locked: 1 difference(s) between what the tags resolve and the committed lib/ + cyrius.lock (named above); nothing was written — $EDIT_REMEDY" "$W/r6l.out" \
+   && ! grep -qF 'run `cyrius deps` and commit' "$W/r6l.out"; then
+    ok "R6 row A: build --features fa with lib/bb.cyr edited: the lock byte-identical (bb's row kept), --verify and --locked name it, remedy --relock"
+else bad "R6 (build rc=$rc verify rc=$v locked rc=$l, bb row ${r0%${r0#????????????????}} -> $(row bb.cyr | cut -c1-16), named '$(named "$W/r6.out")'): $(grep -m2 'differs\|error' "$W/r6l.out" | tr '\n' '|') $(tail -1 "$W/r6v.out")"; fi
+
+# ── R9: control (row B) — a build that owes no lock write ───────────────────────────────────
+_cy deps --features fa,fb > /dev/null 2>&1
+cp "$P/cyrius.lock" "$W/r9.lock"
+printf '# edited\n' >> "$P/lib/aa.cyr"
+rc=0; _cy build > "$W/r9.out" 2>&1 || rc=$?
+v=0; _cy deps --verify > "$W/r9v.out" 2>&1 || v=$?
+if [ "$rc" -eq 0 ] && cmp -s "$W/r9.lock" "$P/cyrius.lock" && [ "$v" -eq 1 ] && grep -qxF '  FAIL: lib/aa.cyr (hash mismatch)' "$W/r9v.out"; then
+    ok "R9 control: a default build (no named dep resolved) with lib/aa.cyr edited leaves the lock alone; --verify names it"
+else bad "R9 (build rc=$rc verify rc=$v): $(head -2 "$W/r9.out") $(tail -1 "$W/r9v.out")"; fi
+
+# ── R7: the filed row C — a leaf dropped from [deps] stdlib, kept and edited ─────────────────
+PLAIN="\n[deps.aa]\ngit = \"file://$W/o/aa\"\ntag = \"1.0.0\"\nmodules = [\"dist/aa.cyr\"]\n"
+PLAIN="$PLAIN\n[deps.bb]\ngit = \"file://$W/o/bb\"\ntag = \"1.0.0\"\nmodules = [\"dist/bb.cyr\"]\n"
+_mkp '"syscalls", "alloc", "vec"' "$PLAIN"
+_cy deps > "$W/r7a.out" 2>&1 || bad "R7 setup: deps failed: $(tail -2 "$W/r7a.out")"
+sed -i 's/, "vec"\]/]/' "$P/cyrius.cyml"
+r0=$(row vec.cyr)
+printf 'fn vec_edited(): i64 { return 42; }\n' >> "$P/lib/vec.cyr"
+printf 'include "lib/vec.cyr"\nsyscall(SYS_EXIT, vec_edited());\n' > "$P/main.cyr"
+rc=0; _cy build > "$W/r7.out" 2>&1 || rc=$?
+v=0; _cy deps --verify > "$W/r7v.out" 2>&1 || v=$?
+l=0; _cy deps --locked > "$W/r7l.out" 2>&1 || l=$?
+if [ "$rc" -eq 0 ] && grep -q 'deps resolved' "$W/r7.out" && [ "$(named "$W/r7.out")" = "lib/vec.cyr" ] && [ -n "$r0" ] \
+   && [ "$(row vec.cyr)" = "$r0" ] && [ "$(sha vec.cyr)" != "$r0" ] \
+   && [ "$v" -eq 1 ] && grep -qxF '  FAIL: lib/vec.cyr (hash mismatch)' "$W/r7v.out" \
+   && [ "$l" -eq 1 ] && grep -qxF "  differs: lib/vec.cyr: its bytes do not match cyrius.lock — $EDIT_LOCKED" "$W/r7l.out" \
+   && grep -qF "nothing was written — $EDIT_REMEDY" "$W/r7l.out"; then
+    ok "R7 row C: vec dropped and lib/vec.cyr edited, build (aa / bb resolved): vec's row kept, --verify and --locked name it"
+else bad "R7 (build rc=$rc verify rc=$v locked rc=$l, vec row kept: $([ "$(row vec.cyr)" = "$r0" ] && echo yes || echo no)): $(grep -m2 'differs\|error' "$W/r7l.out" | tr '\n' '|') $(tail -1 "$W/r7v.out")"; fi
+
+# ── R10: a file outside the footprint the lock has no row for is hashed, as before ───────────
+printf 'fn mine(): i64 { return 7; }\n' > "$P/lib/mine.cyr"
+rc=0; _cy deps > "$W/r10.out" 2>&1 || rc=$?
+if [ "$rc" -eq 0 ] && [ "$(row mine.cyr)" = "$(sha mine.cyr)" ] && [ "$(row vec.cyr)" = "$r0" ] \
+   && [ "$(named "$W/r10.out")" = "lib/mine.cyr lib/vec.cyr" ]; then
+    ok "R10 lib/mine.cyr (outside the footprint, no row): locked at its hash; vec's kept row still the old one"
+else bad "R10 (rc=$rc): mine row '$(row mine.cyr | cut -c1-16)' sha '$(sha mine.cyr | cut -c1-16)', named '$(named "$W/r10.out")'"; fi
+
+# ── R8: --relock is the explicit accept ──────────────────────────────────────────────────────
+rc=0; _cy deps --relock > "$W/r8.out" 2>&1 || rc=$?
+v=0; _cy deps --verify > "$W/r8v.out" 2>&1 || v=$?
+l=0; _cy deps --locked > "$W/r8l.out" 2>&1 || l=$?
+if [ "$rc" -eq 0 ] && [ "$(row vec.cyr)" = "$(sha vec.cyr)" ] && [ "$v" -eq 0 ] && grep -q ' 0 failed$' "$W/r8v.out" && [ "$l" -eq 0 ]; then
+    ok "R8 deps --relock stamps the edit (vec's row = its bytes), --verify and --locked green"
+else bad "R8 (relock rc=$rc verify rc=$v locked rc=$l): $(tail -1 "$W/r8v.out") $(grep -m1 differs "$W/r8l.out")"; fi
+
 echo "$G: $pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+[ "$pass" -ge 12 ] || { echo "FAIL: $G: only $pass rows ran (floor 12)"; exit 1; }
