@@ -1502,6 +1502,13 @@ fn main(): i64 {
             _run_tmp_cleanup();
             return G_FAIL;
         }
+        # `--cap-drift-row`: the cap-drift row alone, over the root — how a gate proves a missing inline cap is
+        # named in the file that lost it. CHANGELOG [6.7.20]
+        if (streq(argv(sel_idx), "--cap-drift-row") == 1) {
+            _cap_drift_gate();
+            _run_tmp_cleanup();
+            return G_FAIL;
+        }
     }
     if (argc() > sel_idx + 1) {
         if (streq(argv(sel_idx), "--gate-row") == 1) {

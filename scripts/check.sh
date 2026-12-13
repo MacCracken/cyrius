@@ -1268,6 +1268,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/check_parse_drift_reads_whole.sh"
 # 6.7.18: the CVE-05 NPOS_GUARD scan fails BY NAME on a file it names and cannot find — it skipped one in
 # silence, so a split or a rename under its list scanned nothing and read PASS.
 _chk_gate "$ROOT/tests/gates/toolchain/check_cve05_scan_names_missing.sh"
+# 6.7.20: the cap-drift row names the file a lost inline cap was read from (it said lex.cyr for main.cyr's
+# read bound), and its PASS line the caps' sizes (it said 1MB / 512KB for 24 MB / 8 MB).
+_chk_gate "$ROOT/tests/gates/toolchain/check_cap_drift_names_its_file.sh"
 # 6.6.12 B12 (T4): a .tcyr whose data file is missing fails WITH A COUNT, never a signal.
 # text/unicode_normconf.tcyr run outside the repo root printed its FAIL, then stored its
 # terminator at corpus + (-ENOENT) — 2 bytes before a fresh mapping — and died of SIGSEGV
