@@ -44,7 +44,8 @@ CC=${CYCC:-"$R/build/cycc"}
 "$CC" < src/main.cyr > "$T/cc" 2> "$T/cc.err" && [ -s "$T/cc" ] \
     || { echo "FAIL: jmp_to_next: the compiler does not build from src/"; sed -n 1,3p "$T/cc.err"; exit 1; }
 chmod +x "$T/cc"
-JMP0_CEIL=64   # 6.7.20: 64, every one an in-loop tail-call selector
+JMP0_CEIL=65   # 6.7.20: every one an in-loop tail-call selector (64 on the x86cg lane; the integration adds
+               # cbt's `_ugc_bare`, `return _ugc_block(S, k);` inside its walk — the same shape)
 fails=0
 ok()  { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fails=$((fails + 1)); }

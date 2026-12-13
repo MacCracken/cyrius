@@ -956,6 +956,7 @@ _fixed_port() { awk -f "$W/ports.awk" "$1"; }
 # file|literal|reason — literals that are not paths the test opens, or the head of a per-process name (the reason says how)
 PORT_ALLOW=''
 TMPLIT_ALLOW='tests/tcyr/crossos/flags.tcyr|/tmp/out.s|argv string for the flag parser; never opened
+tests/tcyr/crossos/mount_api_wrappers.tcyr|/tmp/cyr_mount_api_ro|opened only inside the forked child mount namespace (unshare CLONE_NEWUSER + CLONE_NEWNS), after its own read-only tmpfs is moved onto /tmp: the open must fail EROFS and creates nothing; no other run sees that /tmp (6.7.20)
 tests/fixtures/aarch64_cluster/syscalls_combined.cyr|/tmp/out|argv string for the flag parser; never opened
 tests/tcyr/crossos/regression_capture_exclusive.tcyr|/tmp/audit_xc_|the CYRIUS-2026-0036 repro, verbatim: the name a capture verb tries first in /tmp, suffixed with the pid of the child that plants a link there and removes it, so no two runs share it (6.7.15)'
 mkdir -p "$W/fx6"

@@ -77,7 +77,10 @@ for path in sorted(set(files)):
                 bad.append((rel, ln, len(lit.encode('utf-8')), int(m.group(2)), lit[:50]))
 
 # axis 0 -- anti-vacuous: a regex that matches nothing reports nothing wrong and PASSES.
-FLOOR = 950
+# 6.7.20: 950 -> 900. Consolidation removes sites legitimately: the CYRIUS_STATS meter written once in
+# util.cyr instead of in each of the 7 drivers, and cbt's one environment reader, took 963 to 941. A
+# blind regex reads near 0, so 900 still trips on it. CHANGELOG [6.7.20]
+FLOOR = 900
 if tot < FLOOR:
     print("  FAIL: only %d declared-length sites parsed (floor %d) - the scanner is blind, not the source clean" % (tot, FLOOR))
     sys.exit(1)
