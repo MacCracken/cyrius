@@ -10,8 +10,9 @@
 # open reached `\proc\self\environ` on the current drive, a path any local user can create — measured on
 # cass at the base (22830e640): with C:\proc\self\environ planted as `PATH=C:\planted`, the guest's
 # getenv("PATH") answered C:\planted and its env_block was the planted 16 bytes. Under wine the same
-# open reaches the LINUX /proc through Z: (wine maps a `/`-rooted path to the Unix root), so a PE cxvm
-# there served the guest wine's Unix environment, not the Windows one.
+# open reaches the LINUX /proc through Z: (wine maps a `/`-rooted path that exists on the Unix side to
+# it, through Z:, and roots any other on the current drive), so a PE cxvm there served the guest wine's
+# Unix environment, not the Windows one.
 #
 # THE FIX. cxvm serves its own process environment through two cx host calls lib/io.cyr defines
 # (_CX_SYS_ENVIRON = 0x10000: the block; _CX_SYS_GETENV = 0x10001: one name, as the host looks it up —
@@ -52,16 +53,20 @@
 #       verbatim), //?/unix/proc (wine's Unix namespace), \\?\Z:\..\proc, access of `/proc. ` (the
 #       trailing dot and space go) and stat of /PROC/self — while a drive-relative `Z:proc/…`, a
 #       relative `PROC/…` and `<dir>/PROC/…` from a working directory below the root reach the host
-#   (named SKIP for E6-E9 without wine; cass runs the filed repro and a planted C:\proc for real)
+#   E10 the plant itself, under wine with the working directory on its C: (the prefix's drive_c) and
+#       C:\proc\self\environ planted as `PATH=C:\planted` (wine roots a `/` path on the current drive
+#       when the Unix side lacks it): /PROC/…, \proc\…, C:/proc/…, /x/../Proc./… and \\?\C:\proc\…
+#       answer -2, and neither getenv("PATH") nor env_block holds the planted value
+#   (named SKIP for E6-E10 without wine; cass runs the filed repro and a planted C:\proc for real)
 #
 # MUTATION LEDGER (6.7.20, measured; each a scratch copy of the tree with the gate run from it):
-#   MU1 the base cxvm (programs/cxvm.cyr at 22830e640) -> RED 11 of 12: E1-E3 on x86 and E5 on aarch64
+#   MU1 the base cxvm (programs/cxvm.cyr at 22830e640) -> RED 12 of 13: E1-E3 on x86 and E5 on aarch64
 #       (the repro exits 7, the block 0 B, every value unset: the guest's host calls answer -38), E6
 #       (exit 7, every value unset), E7 (`block none`), E8 (mask 0x08fd: the /proc opens, access, stat
 #       and readlink reach wine's Unix /proc through Z:, and CY_DIR reads unset), E9 (mask 0x41bfff:
-#       MU6's, and CY_DIR unset); E4 stays green
-#   MU2 `_cx_hostpath` without either /proc rule -> RED 2: E8 (mask 0x00fd — `//proc/…` is a UNC name
-#       to wine, and mkdir / unlink under /proc answer the host's -2 either way) and E9 (MU6's mask)
+#       MU6's, and CY_DIR unset), E10 (mask 0x7f: MU6's, and no environment served); E4 stays green
+#   MU2 `_cx_hostpath` without either /proc rule -> RED 3: E8 (mask 0x00fd — `//proc/…` is a UNC name
+#       to wine, and mkdir / unlink under /proc answer the host's -2 either way), E9 and E10 (MU6's)
 #   MU3 `_cx_win_env_read` keeping the entries with an empty name -> RED 1: E7
 #       (`block HAS AN ENTRY WITH AN EMPTY NAME`)
 #   MU4 `_cx_host_getenv` reading the block on Windows too (no GetEnvironmentVariableW) -> RED 1: E6
@@ -71,10 +76,11 @@
 #       while getenv still answers; `block none`) and E7 (`block none`); the Linux legs stay green,
 #       because a Linux host's /proc is its kernel's
 #   MU6 `_cx_hostpath` without `_cx_win_names_proc` (the Linux reading alone, as first committed —
-#       the 6.7.20 review's find) -> RED 1: E9 (mask 0x01bfff: every open but \\?\Z:\..\proc, which
+#       the 6.7.20 review's find) -> RED 2: E9 (mask 0x01bfff: every open but \\?\Z:\..\proc, which
 #       wine answers -2 itself, OPENED the Linux /proc/self/environ through Z:, access of `/proc. `
 #       reached /proc, and stat of /PROC/self answered -38, the PE cxvm's missing stat, not the
-#       refusal); E8 stays green
+#       refusal) and E10 (mask 0x1f: all five spellings read the planted C:\proc\self\environ, the
+#       served environment stayed the real one); E8 stays green
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86, aarch64, PE) and the aarch64 / PE cross
 # compilers are built from THIS tree (CYCC_CX / CXVM override the first two). Exit 77 = could not run.
@@ -295,7 +301,40 @@ if (bad != 0) { syscall(60, 1); }
 syscall(60, 0);
 EOF
 
-for f in repro dump look oldproc procpath procwin; do
+# A planted C:\proc\self\environ (`PATH=C:\planted`) is never read: the spellings answer -2, and the
+# served environment is not the plant. One bit per row.
+cat > "$T/plantc.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+alloc_init();
+var bad = 0;
+if (syscall(2, "/PROC/self/environ", 0, 0) != 0 - 2) { bad = bad | 0x1; }
+if (syscall(2, "\\proc\\self\\environ", 0, 0) != 0 - 2) { bad = bad | 0x2; }
+if (syscall(2, "C:/proc/self/environ", 0, 0) != 0 - 2) { bad = bad | 0x4; }
+if (syscall(2, "/x/../Proc./self/environ", 0, 0) != 0 - 2) { bad = bad | 0x8; }
+if (syscall(2, "\\\\?\\C:\\proc\\self\\environ", 0, 0) != 0 - 2) { bad = bad | 0x10; }
+var p = getenv("PATH");
+if (p == 0) { bad = bad | 0x20; } elif (streq(p, "C:\\planted") == 1) { bad = bad | 0x20; }
+var len = 0;
+var b = env_block(&len);
+var i = 0;
+while (b != 0 && i + 10 <= len) {
+    if (memeq(b + i, "C:\\planted", 10) == 1) { bad = bad | 0x40; }
+    i = i + 1;
+}
+if (b == 0) { bad = bad | 0x40; }
+var hx = "0123456789abcdef";
+syscall(1, 1, "plantc bad=0x", 13);
+syscall(1, 1, hx + ((bad >> 4) & 15), 1);
+syscall(1, 1, hx + (bad & 15), 1);
+syscall(1, 1, "\n", 1);
+if (bad != 0) { syscall(60, 1); }
+syscall(60, 0);
+EOF
+
+for f in repro dump look oldproc procpath procwin plantc; do
     "$CX" < "$T/$f.cyr" > "$T/$f.cyx" 2> "$T/$f.cxerr" || true
     [ -s "$T/$f.cyx" ] || { echo "FAIL: $G — the $f fixture does not build for cx: $(grep -m1 '^error' "$T/$f.cxerr")"; exit 1; }
 done
@@ -367,14 +406,14 @@ else
     _linux_leg aarch64 qemu-aarch64 "$T/cxvm_a64"
 fi
 
-# E6-E9 — a PE cxvm under wine.
+# E6-E10 — a PE cxvm under wine.
 # _wine [VAR=VAL...] PROG ARGS... — PROG with VAR=VAL set, under wine's settings; the private prefix and
 # wine's own HOME are exported below, before the first wine call (the last thing this gate runs).
 _wine() { env LANG=C.UTF-8 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' "$@"; }
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: E6-E9 — wine not installed (cass runs the repro and a planted C:\\proc for real)"
-    skip=$((skip + 5))
-elif ! _build "$T/cycc_win" src/main_win.cyr; then bad "E6-E9: cannot build the PE cross compiler from src/main_win.cyr"
+    echo "  SKIP: E6-E10 — wine not installed (cass runs the repro and a planted C:\\proc for real)"
+    skip=$((skip + 6))
+elif ! _build "$T/cycc_win" src/main_win.cyr; then bad "E6-E10: cannot build the PE cross compiler from src/main_win.cyr"
 else
     "$T/cycc_win" < programs/cxvm.cyr > "$T/cxvm.exe" 2> "$T/cxvm_pe.err" || true
     # The premise probe: how many entries with an empty name this process's block holds.
@@ -392,7 +431,7 @@ while (load16(w + u * 2) != 0) {
 syscall(60, eq);
 EOF
     "$T/cycc_win" < "$T/weq.cyr" > "$T/weq.exe" 2> "$T/weq.err" || true
-    if [ ! -s "$T/cxvm.exe" ]; then bad "E6-E9: the PE cross compiler does not build cxvm: $(grep -m1 '^error' "$T/cxvm_pe.err")"
+    if [ ! -s "$T/cxvm.exe" ]; then bad "E6-E10: the PE cross compiler does not build cxvm: $(grep -m1 '^error' "$T/cxvm_pe.err")"
     elif [ ! -s "$T/weq.exe" ]; then bad "E7: the PE premise probe does not build: $(grep -m1 '^error' "$T/weq.err")"
     else
         export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache"
@@ -426,10 +465,22 @@ EOF
         if [ "$rc" = 0 ] && grep -q '^procwin bad=0x000000' "$T/e9.out"; then
             ok "E9: on the PE cxvm every spelling Windows resolves to <drive>:\\proc answers -2 (case, \\, .., a trailing dot, a drive, \\\\?\\, \\\\.\\, \\??\\); Z:proc/, PROC/ and <dir>/PROC/ reach the host"
         else bad "E9: the Windows reading of /proc on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/e9.out" | head -c 120)"; fi
+        # E10: the plant on wine's C: (the prefix's drive_c), the working directory there.
+        DC="$WP/drive_c"
+        if [ ! -d "$DC" ]; then bad "E10: the wine prefix has no drive_c ($DC)"
+        else
+            mkdir -p "$DC/cy_e10" "$DC/proc/self"
+            printf 'PATH=C:\\planted\000' > "$DC/proc/self/environ"
+            cp "$T/cxvm.exe" "$T/plantc.cyx" "$DC/cy_e10/"
+            rc=0; (cd "$DC/cy_e10" && _wine timeout 180 wine cxvm.exe < plantc.cyx > "$T/e10.out" 2>&1) || rc=$?
+            if [ "$rc" = 0 ] && grep -q '^plantc bad=0x00' "$T/e10.out"; then
+                ok "E10: with C:\\proc\\self\\environ planted on wine's C: and the working directory there, no spelling reads it and the served environment is not the plant"
+            else bad "E10: the C: plant on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/e10.out" | head -c 120)"; fi
+        fi
     fi
 fi
 
-WANT=$((12 - skip))
+WANT=$((13 - skip))
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: $G — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
 echo "PASS: $G — $pass/$WANT rows ($skip named SKIP): a cx guest's env_block and getenv answer cxvm's own environment — exactly the host's on Linux (x86_64 and aarch64), as the host looks a name up on Windows, its '=X:' records left out — and off Linux a guest path naming /proc never reaches the host"
