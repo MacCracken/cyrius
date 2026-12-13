@@ -244,7 +244,8 @@ fn _lint_syntax_prepass(file): i64 {
         if (pe != 0) { return _lint_prepass_tmp_fail(file, pe); }
         _ew("warning: ");
         _ew(file);
-        _ew(": the syntax pre-pass could not tell whether it parses (the compiler failed with no diagnostic); linting anyway\n");
+        _ew(": the syntax pre-pass could not tell whether it parses ");
+        _ew("(the compiler failed with no diagnostic); linting anyway\n");
         return 0;
     }
     sys_unlink(outf);
