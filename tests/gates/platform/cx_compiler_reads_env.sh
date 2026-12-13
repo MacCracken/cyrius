@@ -7,7 +7,7 @@
 # src/backend/cx/emit.cyr. Every CYRIUS_* knob reachable from the cx driver was dead — ten call
 # sites: CYRIUS_ASYNC, CYRIUS_STACK_ARRAYS (parse/vis.cyr), CYRIUS_DCE, CYRIUS_STATS (util.cyr),
 # CYRIUS_POISON, CYRIUS_MONOMORPH (main_cx.cyr), CYRIUS_ALLOW_PARENT_INCLUDES,
-# CYRIUS_ALLOW_ABSOLUTE_INCLUDES (lex.cyr), CYRIUS_TYPE_CHECK, CYRIUS_FILEID_DUMP (parse/fn/def.cyr).
+# CYRIUS_ALLOW_ABSOLUTE_INCLUDES (lex/readfile.cyr), CYRIUS_TYPE_CHECK, CYRIUS_FILEID_DUMP (parse/fn/def.cyr).
 # Derive the list, do not trust this one:
 #   grep -ho '_read_env("[A-Z_]*")' <every file main_cx.cyr includes> | sort -u
 # And the refusals that NAME a knob were unactionable: `CYRIUS_ASYNC=1 cycc_cx` still said
@@ -18,7 +18,7 @@
 #
 # THE ROWS — three knobs read in THREE different source files, each with its unset twin, so a
 # compiler that always (or never) honoured a knob fails the pair:
-#   lex.cyr       CYRIUS_ALLOW_PARENT_INCLUDES  unset: rc 1 + the traversal refusal; set: rc 0 and
+#   readfile.cyr  CYRIUS_ALLOW_PARENT_INCLUDES  unset: rc 1 + the traversal refusal; set: rc 0 and
 #                                               the .cyx runs under cxvm to the included fn's value
 #   parse/vis.cyr CYRIUS_ASYNC                  unset: rc 1 + the gate message; set: a plain async
 #                                               fn compiles and `await` yields its value under cxvm;
@@ -61,7 +61,7 @@ run() {
 }
 vm() { vrc=0; "$T/cxvm" < "$T/o.cyx" > /dev/null 2>&1 || vrc=$?; }
 
-# ── lex.cyr: CYRIUS_ALLOW_PARENT_INCLUDES ──────────────────────────────────────────────────
+# ── lex/readfile.cyr: CYRIUS_ALLOW_PARENT_INCLUDES ─────────────────────────────────────────────────
 mkdir -p "$T/inc/sub"
 printf 'fn from_parent(): i64 { return 7; }\n' > "$T/inc/x.cyr"
 printf 'include "../x.cyr"\nsyscall(60, from_parent());\n' > "$T/inc/sub/m.cyr"

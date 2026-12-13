@@ -916,7 +916,7 @@ fn _sc_arity_skip(sc_num, got): i64 {
     # openat shape: syscall(SYS_OPEN=2, AT_FDCWD, path,
     # flags, mode) — 4 user args instead of open()'s 3.
     # Source: arch-conditional wrappers in
-    # lib/syscalls_*_linux.cyr and src/frontend/lex/lex.cyr
+    # lib/syscalls_*_linux.cyr and src/frontend/lex/readfile.cyr
     # keep both open()/openat() shapes for cross-arch
     # source compatibility; the dead branch on the
     # running arch is not a bug. Open() is never called

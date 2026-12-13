@@ -1,0 +1,481 @@
+# LEXER — string literals and the lexer's errors: the one diagnostic head (`_lex_err_head`, `_lex_die`), a literal left
+# open (`_lex_unterm_str`, `_lex_fmark_line`, `_lex_str_lf`), literals joined by `+` (`_lex_str_join`,
+# `_lex_join_scan`), the stray-byte reject (`_lex_stray`), the EOF token (`_lex_eof_tok`), a directive message moved to
+# the side table (`_lex_dir_msg_fix`, `_lex_is_dir_msg`, `_lit_ptr`) and the intern index (`_lex_intern*`,
+# `_lex_ix_*`) — the helpers LEX keeps out of its own body.
+# ================================================================
+# Split from lex.cyr at 6.7.20, unchanged; lex.cyr includes it in its old place. CHANGELOG [6.7.20]
+
+# ⛔ 6.6.10 — THE LEXER'S ONE DIAGNOSTIC HEAD: `error:<file>:<line>:<col>: `.
+# The lexer's error sites printed `error:<N>:` with N the raw EXPANDED line — every
+# `#@file` marker line and every included file's body counted — and no file and no
+# column, so `$` on line 1 of a one-line source said `error:2:`, and a defect in an
+# included file named a line of nothing. FM_BUILD runs before LEX in every fork, so the
+# parser's own FM_LOOKUP maps the line and `_err_col` gives the column from the byte
+# offset. ⚠ The message text after the head is load-bearing: `cyrius lint` classifies
+# on it through `_lint_err_msg` / `_lint_capture_verdict` (cbt/commands/lint.cyr), which
+# parse exactly this shape. Kept small and separate: LEX is far past the size cybs compiles comfortably.
+# CHANGELOG [6.6.10]
+fn _lex_err_head(S, p): i64 {
+    _ew("error:", 6);
+    FM_LOOKUP(S, GCLINE(S));
+    _ew(":", 1);
+    PRNUM(_err_col(S, p));
+    _ew(": ", 2);
+    return 0;
+}
+
+# Report `msg` (a cstr, no newline) at expanded-source offset `p`, and stop: a lexer
+# error leaves no token stream to recover in. CHANGELOG [6.6.10]
+fn _lex_die(S, p, msg): i64 {
+    _lex_err_head(S, p);
+    PRSTR(msg);
+    _ew("\n", 1);
+    _die(1);
+    return 0;
+}
+
+# A string literal still open at EOF: report it at its opening quote `p`, on the line
+# the literal STARTED (`sline`) -- the loop has already counted any LFs inside it, and
+# `_lex_err_head` reads the current line. Kept out of LEX (the cybs per-fn cap).
+# CHANGELOG [6.6.12]
+fn _lex_unterm_str(S, p, sline): i64 {
+    if (_lex_jq > 0) { p = _lex_jq; sline = _lex_jl; }   # a joined piece: its own quote and line. CHANGELOG [6.7.19]
+    SCLINE(S, sline);
+    _lex_die(S, p, "unterminated string literal");
+    return 0;
+}
+
+# 1 iff offset `q` starts a WHOLE preprocessor file-marker line, in PP_FMARK's exact
+# shape: `#@file "<name>" <digits>` then LF. The whole line, not just the `#@file "`
+# prefix FM_BUILD keys on: a string that is CLOSED by a `"` right after `#@file ` on its
+# own line is valid source, and must not be refused as unterminated. CHANGELOG [6.6.12]
+fn _lex_fmark_line(S, q): i64 {
+    var bl = GBL(S);
+    if (q + 11 >= bl) { return 0; }
+    var b = S + 0x459D000;
+    if (load8(b + q) != 35 || load8(b + q + 1) != 64 || load8(b + q + 2) != 102 || load8(b + q + 3) != 105) { return 0; }
+    if (load8(b + q + 4) != 108 || load8(b + q + 5) != 101 || load8(b + q + 6) != 32 || load8(b + q + 7) != 34) { return 0; }
+    var e = q + 8;
+    while (e < bl && load8(b + e) != 34 && load8(b + e) != 10) { e = e + 1; }
+    if (e == q + 8 || e + 2 >= bl) { return 0; }
+    if (load8(b + e) != 34 || load8(b + e + 1) != 32) { return 0; }
+    e = e + 2;
+    var d = e;
+    while (e < bl && load8(b + e) >= 48 && load8(b + e) <= 57) { e = e + 1; }
+    if (e == d || e >= bl) { return 0; }
+    if (load8(b + e) != 10) { return 0; }
+    return 1;
+}
+
+# A LF inside a string literal: count the line, and refuse the literal if the next line
+# (offset `q`) is a preprocessor file marker. Inside a string that marker can only be the
+# one PP_FMARK writes where an INCLUDED file ends, so the literal was still open at the
+# end of its file -- unterminated exactly as one open at EOF is. It used to run on into
+# the marker, close on the marker's own quote and pair every later quote wrongly, so the
+# error named the main file, or a VALID literal in it. Kept out of LEX (the cybs per-fn
+# cap). CHANGELOG [6.6.12]
+fn _lex_str_lf(S, q, sline): i64 {
+    SCLINE(S, GCLINE(S) + 1);
+    if (_lex_fmark_line(S, q) == 1) { _lex_unterm_str(S, _tok_start, sline); }
+    return 0;
+}
+
+# ⛔ 6.7.19 (the user's D1, 2026-12-11) — STRING LITERALS JOINED BY `+` ARE ONE LITERAL. `"ab" + "c"` is the bytes of
+# each piece in order, one NUL and one intern: the same pointer as `"abc"`. At a piece's closing quote (`q`, just past
+# it) LEX asks this whether another piece follows: spaces, tabs, CR, LF and `#` comments, ONE plain `+` (`+%`, `+=`,
+# `++` are not), then a `"`. A piece is complete before it joins, so an escape never crosses a boundary. The scan STOPS
+# (no join) at an include boundary (a `#@file` marker line: the included file's `"a" +` never takes the includer's
+# `"b"`), at an attribute word, and, when the literal OPENED (`sline`, its first piece's line) on the line LEX last
+# emitted an attribute token on (`_lex_attr_line`), at any LF: that line's end, even when a piece spans a raw LF so
+# its closing quote sits a line later (a1). On no join it returns `q` and LEX's own arms count the LFs; on a join
+# it commits the LFs it crossed and returns the offset just past the next piece's opening quote, which becomes the
+# unterminated-literal report's position and line (`_lex_jq` / `_lex_jl`) while the token keeps the first piece's
+# (`_tok_start`, LEX's `sline`). Kept out of LEX (the cybs per-fn cap). A `"a" + "b"` left unjoined is refused by
+# the parser (`_strjoin_err`). CHANGELOG [6.7.19]
+var _lex_attr_line = 0;   # the line LEX last emitted an attribute token on (lines start at 1)
+var _lex_jgo = 0;         # 1 iff the last `_lex_str_join` joined
+var _lex_jq = 0;          # the opening quote of the joined piece being lexed, else 0
+var _lex_jl = 0;          # that piece's line
+var _lex_jnl = 0;         # the LFs the last `_lex_join_scan` crossed
+fn _lex_str_join(S, q, bl, sline): i64 {
+    var attr = 0;
+    if (sline == _lex_attr_line) { attr = 1; }
+    var e = _lex_join_scan(S, q, bl, attr);
+    if (e < 0) {
+        _lex_jgo = 0;
+        _lex_jq = 0;
+        return q;
+    }
+    SCLINE(S, GCLINE(S) + _lex_jnl);
+    _lex_jgo = 1;
+    _lex_jq = e;
+    _lex_jl = GCLINE(S);
+    return e + 1;
+}
+# The scan itself, without effects: from `q` (just past a piece's closing quote) to below `bl`, the offset of the next
+# piece's opening quote, or -1 (no join). `attr` 1 stops it at a LF. `_lex_jnl` = the LFs it crossed. The parser's
+# re-reads of a string token's source (`_str_tok_end`, `_src_span_nm`) pass the next token's offset as `bl`: a piece
+# the lexer did not join is that next token. CHANGELOG [6.7.19]
+fn _lex_join_scan(S, q, bl, attr): i64 {
+    var b = S + 0x459D000;
+    var plus = 0;
+    var nl = 0;
+    var e = q;
+    while (e < bl) {
+        var c = load8(b + e);
+        if (c == 34) {
+            if (plus == 0) { return 0 - 1; }
+            _lex_jnl = nl;
+            return e;
+        }
+        if (c == 43) {
+            if (plus == 1) { return 0 - 1; }
+            plus = 1;
+            e = e + 1;
+        }
+        elif (c == 10) {
+            if (attr == 1) { return 0 - 1; }
+            nl = nl + 1;
+            e = e + 1;
+        }
+        elif (c == 32 || c == 9 || c == 13) { e = e + 1; }
+        elif (c == 35) {
+            if (LEXATTRWORD(b, e, bl) != 0) { return 0 - 1; }
+            if (_lex_fmark_line(S, e) == 1) { return 0 - 1; }
+            while (e < bl && load8(b + e) != 10) { e = e + 1; }
+        }
+        else { return 0 - 1; }
+    }
+    return 0 - 1;
+}
+
+# Byte `c` as two lowercase hex digits on stderr.
+fn _lex_hex2(c): i64 {
+    var b = 0;
+    var hi = (c >> 4) & 15;
+    var lo = c & 15;
+    if (hi < 10) { store8(&b, 48 + hi); } else { store8(&b, 87 + hi); }
+    if (lo < 10) { store8(&b + 1, 48 + lo); } else { store8(&b + 1, 87 + lo); }
+    _ew(&b, 2);
+    return 0;
+}
+
+# ⛔ 6.6.10 (the dropped-at-sign lexer bug) — a byte at offset `p` that begins no token is an ERROR, whatever
+# the byte. the silent broken-input bug (v6.1.35) made every unmatched ASCII byte and every non-ASCII one an
+# error, but never touched the `@` arm, which since v5.6.3 skipped any `@` that did not
+# spell `@unsafe`: `return @@@;` compiled and returned 0, `5 @- 3` was 2, `a @* 2` was
+# a*2, and `cyrius lint` passed all of it, because every gate that trusts cycc's rc
+# inherited the rc 0. All three routes now share this one reject. CHANGELOG [6.6.10]
+fn _lex_stray(S, p, c): i64 {
+    _lex_err_head(S, p);
+    if (c > 127) {
+        _ew("non-ASCII byte (0x", 18);
+        _lex_hex2(c);
+        _ew(") -- only ASCII allowed in source (UTF-8 ok in strings)\n", 56);
+    } else {
+        _ew("unexpected character (0x", 24);
+        _lex_hex2(c);
+        _ew(")\n", 2);
+    }
+    _die(1);
+    return 0;
+}
+
+# 6.6.17 — the EOF token sits just past the last byte of real source: trailing whitespace and
+# the preprocessor's `#@` marker lines are skipped (an include on the last line leaves a
+# `<source>` RESUME marker there, which belongs to no file-map span). It used to carry the
+# cursor's line at the end of the buffer — one past the last span — so `expected '}', got end
+# of file` lost its `<source>:` prefix and named a line the file does not have (`error:3:24:`
+# for a one-line file). A buffer of only whitespace and markers keeps the end position.
+fn _lex_eof_tok(S, bl): i64 {
+    var q = _lex_eof_last(S, bl);
+    if (q < 0) { ADDTOK(S, 12, 0); return 0; }
+    var nl = 0;
+    var i = q + 1;
+    while (i < bl) { if (load8(S + 0x459D000 + i) == 10) { nl = nl + 1; } i = i + 1; }
+    var sv = GCLINE(S);
+    SCLINE(S, sv - nl);
+    _tok_start = q + 1;
+    ADDTOK(S, 12, 0);
+    SCLINE(S, sv);
+    return 0;
+}
+
+# Offset of the last byte that is neither whitespace nor inside a `#@` marker line, or -1.
+fn _lex_eof_last(S, bl): i64 {
+    var buf = S + 0x459D000;
+    var q = bl - 1;
+    while (q >= 0) {
+        var c = load8(buf + q);
+        if (CCLASS(c) == 1) { q = q - 1; }
+        else {
+            var ls = q;
+            while (ls > 0) { if (load8(buf + ls - 1) == 10) { break; } ls = ls - 1; }
+            if (load8(buf + ls) != 35) { return q; }
+            if (load8(buf + ls + 1) != 64) { return q; }
+            q = ls - 1;                          # a `#@` marker line: skip it
+        }
+    }
+    return 0 - 1;
+}
+
+# 6.6.17 — A COMPILE-TIME-ONLY STRING IS NOT EMITTED. The whole string pool (str_data) is copied
+# into every binary, so a `#deprecated("use new_f")` or `#assert .., "msg"` message — read only by
+# a diagnostic, never by code — cost every binary its bytes (+16 B for "use new_f"). Right after
+# such a literal is lexed it is moved to a side table and the pool is wound back to where it
+# began: it is the LAST string in the pool (an interned one shares bytes another literal needs and
+# stays), so no other offset moves. Its token value keeps the (offset << 32) | length shape with
+# bit 30 of the offset set; the two readers (`_DEPRECATED_WARN`, the #assert failure printer)
+# resolve it through `_lit_ptr`. The side table is alloc'd on first use: no heap-map region.
+var _lex_side = 0;
+var _lex_side_n = 0;
+var _lex_side_cap = 0;
+fn _lex_dir_msg_fix(S, interned): i64 {
+    if (interned >= 0) { return 0; }
+    var tc = GTCNT(S) - 1;
+    if (_lex_is_dir_msg(S, tc) == 0) { return 0; }
+    var v = TOKVAL(S, tc);
+    var off = v >> 32;
+    var n = v & 0xFFFFFFFF;
+    var so = _lex_side_put(S + 0x21A000 + off, n + 1);
+    if (so < 0) { return 0; }
+    SSPOS(S, off);
+    S64(S + 0xAC00000 + tc * 8, ((so | 0x40000000) << 32) | n);
+    return 0;
+}
+# Copy `n` bytes to the side table; its offset, or -1 when it cannot grow (the literal stays in
+# the pool, as before).
+fn _lex_side_put(src, n): i64 {
+    if (_lex_side_n + n > _lex_side_cap) {
+        var nc = _lex_side_cap * 2;
+        if (nc < 4096) { nc = 4096; }
+        while (nc < _lex_side_n + n) { nc = nc * 2; }
+        if (nc >= 0x40000000) { return 0 - 1; }
+        var nb = alloc(nc);
+        if (nb == 0) { return 0 - 1; }
+        var i = 0;
+        while (i < _lex_side_n) { store8(nb + i, load8(_lex_side + i)); i = i + 1; }
+        _lex_side = nb;
+        _lex_side_cap = nc;
+    }
+    var o = _lex_side_n;
+    var k = 0;
+    while (k < n) { store8(_lex_side + o + k, load8(src + k)); k = k + 1; }
+    _lex_side_n = o + n;
+    return o;
+}
+# 6.6.19 — STRING INTERNING LOOKS A LITERAL UP IN AN INDEX instead of scanning the pool. LEX used
+# to compare every new literal against EVERY segment of str_data, byte by byte, so N literals cost
+# N x pool bytes: 3,000 small literals 573 ms, 9,000 4,983 ms, and one 1.9 MB literal ahead of
+# 3,000 small ones 11.4 s (the same program with it after them: 0.92 s).
+#
+# Why the output is BYTE-IDENTICAL. The scan visits segment starts (offset 0 and every offset
+# after a NUL) in pool order and takes the first whose window (slen + 1 bytes) equals the literal
+# and its terminator. For a literal with NO NUL that window is a whole segment: it starts after a
+# NUL and holds none before its last byte. So the first match is the FIRST segment equal to the
+# literal, which is exactly what the index keeps (an equal segment indexed later never replaces
+# it). A literal holding a NUL can match across segments, so it keeps the scan VERBATIM
+# (`_lex_intern_scan`, B0a's committed-window rule). CHANGELOG [6.6.19]
+#
+# The index is synced LAZILY over [upto, sstart) before each lookup. That is sound because only
+# the lexer writes str_data and the committed pool always ends in a terminator, so `upto` is
+# always a segment start; the one writer that winds the pool back (`_lex_dir_msg_fix`) goes back
+# only to the current literal's own start, which is >= upto. A wind-back below `upto` (a re-lex)
+# rebuilds the index from 0. The handle is alloc'd on first use — no heap-map region:
+#   +0 table (16-byte entries: FNV-1a of the segment, its pool offset + 1; 0 = empty)
+#   +8 mask (slots - 1)   +16 entries in use   +24 upto
+var _lex_ix = 0;
+# The pool offset `interned` resolves to, or -1: a new literal is appended.
+fn _lex_intern(S, sstart, slen): i64 {
+    var lit = S + 0x21A000 + sstart;
+    var i = 0;
+    while (i < slen) {
+        if (load8(lit + i) == 0) {
+            var r = _lex_intern_scan(S, sstart, slen);
+            return r;
+        }
+        i = i + 1;
+    }
+    _lex_intern_catchup(S, sstart);
+    var f = _lex_intern_find(S, sstart, slen);
+    return f;
+}
+# ⛔ The window compared at `si` (slen + 1 bytes) must lie wholly in the COMMITTED pool,
+# below sstart: past it is this literal's own copy, which the next literal overwrites once
+# this one is interned. A literal holding a NUL matched there and aliased onto bytes that
+# were not its own (`"a"`, `"a\0a"`, `"zzzz"`: X+2 read 'z'). A NUL-free literal never
+# reaches sstart (the byte before it is a terminator), so it is unaffected. CHANGELOG [6.6.15]
+fn _lex_intern_scan(S, sstart, slen): i64 {
+    var interned = 0 - 1;
+    var si = 0;
+    while (si + slen < sstart) {
+        var eq = 1;
+        var sk = 0;
+        while (sk <= slen) {
+            if (load8(S + 0x21A000 + si + sk) != load8(S + 0x21A000 + sstart + sk)) { eq = 0; break; }
+            sk = sk + 1;
+        }
+        if (eq == 1) { interned = si; si = sstart; }
+        else {
+            while (si < sstart) { if (load8(S + 0x21A000 + si) == 0) { si = si + 1; break; } si = si + 1; }
+        }
+    }
+    return interned;
+}
+# The first pool offset whose segment is the (NUL-free) literal at `sstart`, or -1.
+fn _lex_intern_find(S, sstart, slen): i64 {
+    var pool = S + 0x21A000;
+    var a = _lex_ix_probe(pool, _lex_fnv(pool + sstart, slen), sstart, slen);
+    var o = load64(a + 8);
+    return o - 1;
+}
+# Index the segments in [upto, end); a pool wound back below `upto` is re-indexed from 0.
+fn _lex_intern_catchup(S, end): i64 {
+    if (_lex_ix == 0) { _lex_ix = alloc(32); _lex_ix_alloc(4096); }
+    if (end < load64(_lex_ix + 24)) { _lex_ix_alloc(4096); }
+    var pool = S + 0x21A000;
+    var p = load64(_lex_ix + 24);
+    while (p < end) {
+        var q = p;
+        while (q < end) { if (load8(pool + q) == 0) { break; } q = q + 1; }
+        _lex_ix_add(pool, p, q - p);
+        p = q + 1;
+    }
+    store64(_lex_ix + 24, end);
+    return 0;
+}
+# A fresh, empty table of `slots` entries; nothing indexed.
+fn _lex_ix_alloc(slots): i64 {
+    store64(_lex_ix, alloc(slots * 16));
+    store64(_lex_ix + 8, slots - 1);
+    store64(_lex_ix + 16, 0);
+    store64(_lex_ix + 24, 0);
+    return 0;
+}
+fn _lex_fnv(p, n): i64 {
+    var h = 0xcbf29ce484222325;
+    var i = 0;
+    while (i < n) {
+        h = h ^ load8(p + i);
+        h = h * 0x100000001b3;
+        i = i + 1;
+    }
+    return h;
+}
+# The entry whose segment is the `n` bytes at pool + `off` (hash `h`), or the empty entry it
+# would go in. A stored segment matches when its first `n` bytes are those and its NUL is next.
+fn _lex_ix_probe(pool, h, off, n): i64 {
+    var tab = load64(_lex_ix);
+    var mask = load64(_lex_ix + 8);
+    var s = h & mask;
+    while (load64(tab + s * 16 + 8) != 0) {
+        var e = tab + s * 16;
+        if (load64(e) == h) {
+            if (_lex_seg_eq(pool + load64(e + 8) - 1, pool + off, n) == 1) { return e; }
+        }
+        s = (s + 1) & mask;
+    }
+    return tab + s * 16;
+}
+fn _lex_seg_eq(a, b, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load8(a + i) != load8(b + i)) { return 0; }
+        i = i + 1;
+    }
+    if (load8(a + n) != 0) { return 0; }
+    return 1;
+}
+# Index the segment at pool + `off` (`n` bytes): an equal segment already indexed keeps its
+# entry, so every entry is the FIRST offset of its bytes. Doubles at half full.
+fn _lex_ix_add(pool, off, n): i64 {
+    var h = _lex_fnv(pool + off, n);
+    var e = _lex_ix_probe(pool, h, off, n);
+    if (load64(e + 8) != 0) { return 0; }
+    store64(e, h);
+    store64(e + 8, off + 1);
+    var used = load64(_lex_ix + 16) + 1;
+    store64(_lex_ix + 16, used);
+    if (used * 2 > load64(_lex_ix + 8)) { _lex_ix_grow(); }
+    return 0;
+}
+# Re-home every entry into a table twice the size (entries are distinct: no compare needed).
+fn _lex_ix_grow(): i64 {
+    var old = load64(_lex_ix);
+    var n = load64(_lex_ix + 8) + 1;
+    var tab = alloc(n * 32);
+    var mask = n * 2 - 1;
+    var i = 0;
+    while (i < n) {
+        var h = load64(old + i * 16);
+        var v = load64(old + i * 16 + 8);
+        if (v != 0) {
+            var s = h & mask;
+            while (load64(tab + s * 16 + 8) != 0) { s = (s + 1) & mask; }
+            store64(tab + s * 16, h);
+            store64(tab + s * 16 + 8, v);
+        }
+        i = i + 1;
+    }
+    store64(_lex_ix, tab);
+    store64(_lex_ix + 8, mask);
+    return 0;
+}
+# 1 when string token `tc` is a directive's message: `#deprecated ( STRING`, or the message slot of
+# an `#assert ATOM [OP ATOM] [,] STRING` (the grammar `_tl_assert` / PARSE_STMT's arm consume).
+# ⛔ 6.7.17 — A `sizeof ( .. )` ATOM IS ITS WHOLE PARENTHESES, and the `#assert` is looked for 64 tokens back (it was
+# 12): the atom stepped one name inside, so `#assert sizeof(Box<i64>) == 16, "m"` (6.6.17's `T<..>`) and 6.7.17's
+# `sizeof(*i64)` / `sizeof(*fn( .. ))` (the user's D94) missed their message, which went into the program's string pool
+# — the binary carried every such message's bytes. CHANGELOG [6.7.17]
+fn _lex_is_dir_msg(S, tc): i64 {
+    if (tc >= 2) { if (TOKTYP(S, tc - 1) == 10) { if (TOKTYP(S, tc - 2) == 174) { return 1; } } }
+    var a = tc - 1;
+    var lo = tc - 64;
+    if (lo < 0) { lo = 0; }
+    while (a >= lo) {
+        if (TOKTYP(S, a) == 107) {
+            if (_lex_assert_msg_at(S, a, tc) == tc) { return 1; }
+            return 0;
+        }
+        a = a - 1;
+    }
+    return 0;
+}
+fn _lex_assert_msg_at(S, a, tc): i64 {
+    var i = _lex_assert_atom(S, a + 1, tc);
+    var op = TOKTYP(S, i);
+    if (op >= 17) { if (op <= 22) { i = _lex_assert_atom(S, i + 1, tc); } }
+    if (TOKTYP(S, i) == 31) { i = i + 1; }
+    return i;
+}
+# `_assert_skip_atom` over token indices: a number, `sizeof ( .. )` (to its balancing `)`, never past `e`, the string
+# being judged), `E.N`, or a name.
+fn _lex_assert_atom(S, i, e): i64 {
+    var t = TOKTYP(S, i);
+    if (t == 1) { return i + 1; }
+    if (t != 2) { return i; }
+    if (_is_sizeof_word(S, TOKVAL(S, i)) != 1) {
+        if (TOKTYP(S, i + 1) == 41) { if (TOKTYP(S, i + 2) == 2) { return i + 3; } }
+        return i + 1;
+    }
+    if (TOKTYP(S, i + 1) != 10) { return i + 1; }
+    var j = i + 1;
+    var d = 0;
+    while (j < e) {
+        var tj = TOKTYP(S, j);
+        if (tj == 10) { d = d + 1; }
+        elif (tj == 11) {
+            d = d - 1;
+            if (d == 0) { return j + 1; }
+        }
+        j = j + 1;
+    }
+    return j;
+}
+# A string token value's bytes: the pool, or the side table for a directive message (bit 30).
+fn _lit_ptr(S, v): i64 {
+    var off = v >> 32;
+    if ((off & 0x40000000) != 0) { return _lex_side + (off & 0x3FFFFFFF); }
+    return S + 0x21A000 + off;
+}

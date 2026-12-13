@@ -98,13 +98,13 @@
 #   E  (6.7.20) READFILE reads its include-policy switches (CYRIUS_ALLOW_PARENT_INCLUDES / _ABSOLUTE_INCLUDES) once
 #      per compile, not on every include: each `_read_env` scans the whole environment, and a self-compile made 240
 #      of them, 198 for READFILE's two per include. One include against 40: the parent 40 -> 118 `_read_env` calls
-#      (two per include); the tree 40 -> 40. Bound: 40 includes under 4 calls more than 1. src/frontend/lex/lex.cyr.
+#      (two per include); the tree 40 -> 40. Bound: 40 includes under 4 calls more than 1. src/frontend/lex/readfile.cyr.
 #   E2 (6.7.20) `_read_env` scans the environment inline, not through a `_re_step` call per byte: every name asked
 #      cost a call per environ byte. One include compiled under `env -i` with and without a 30,000-byte variable:
 #      the parent's fn entries grew by 1,200,202 (40 per added byte — 39 scans and the store-slot home scan's one);
 #      the tree's by 30,007. Bound: under 2 entries per added byte (the home scan, `_env_scan_homes`, keeps its
 #      one). src/backend/common/env.cyr.
-#   N  (6.7.20) a comment and a line are stepped over a word at a time (`_lex_eol`, src/frontend/lex/lex.cyr: an
+#   N  (6.7.20) a comment and a line are stepped over a word at a time (`_lex_eol`, src/frontend/lex/filemap.cyr: an
 #      LF found by a has-zero test over 8 bytes), not a byte at a time: LEX's comment arm, and FM_BUILD's marker
 #      walk, which goes from line start to line start, so FM_ATBOL (the marker's line-start test) is asked once per
 #      line that starts with `#`, not at every `#` byte. 4,000 lines, each with four `#` (half are comments): the

@@ -354,8 +354,8 @@ rm -f "$D/9.bin"
 
 # ── axis 10 — census for the consumer half: FM_BUILD's marker scan must be gated
 #    on FM_ATBOL. Counted from the source, a different way from axis 9's behaviour.
-nbol=$(grep -c 'FM_ATBOL(buf, pos) == 1' src/frontend/lex/lex.cyr || true)
-nfmb=$(grep -c 'fn FM_ATBOL(buf, pos)' src/frontend/lex/lex.cyr || true)
+nbol=$(grep -c 'FM_ATBOL(buf, pos) == 1' src/frontend/lex/filemap.cyr || true)
+nfmb=$(grep -c 'fn FM_ATBOL(buf, pos)' src/frontend/lex/filemap.cyr || true)
 if [ "$nbol" -ge 1 ] && [ "$nfmb" = 1 ]; then
     printf '  ok: axis 10 — FM_BUILD gates its marker scan on FM_ATBOL (%s call site)\n' "$nbol"
     pass=$((pass+1))

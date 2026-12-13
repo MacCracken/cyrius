@@ -496,7 +496,7 @@ var _fnvb_base = 0;       # was 0x1C8000 fn_var_bytes (per-fn array-bytes attrib
 
 # v6.5.28 — FLOAT LITERAL side table, one i64 slot per literal: its correctly rounded binary64
 # BITS (since 6.6.10 — the lexer converts the digits exactly, _flit_bits in
-# src/frontend/lex/lex.cyr). The EMIT_FLOAT_LIT backends load FLIT_NUM as a 64-bit immediate. The
+# src/frontend/lex/number.cyr). The EMIT_FLOAT_LIT backends load FLIT_NUM as a 64-bit immediate. The
 # history below is why the table exists; the i64 numer/denom pair it describes overflowed in
 # its turn (past 18 fraction digits or a 2^63 digit string) and was double-rounded by the
 # runtime divide, both silently. CHANGELOG [6.6.10] (6.6.12: the unused denominator slot and
@@ -3386,7 +3386,7 @@ fn _wd_tick(S): i64 {
 #
 # This one is called from PEEKT's PAST-EOF branch, unconditionally. That costs nothing
 # on a clean compile because a clean compile NEVER takes that branch: LEX appends the
-# EOF token (`ADDTOK(S, 12, 0)`, lex.cyr:1730) so the EOF token itself sits at
+# EOF token (`ADDTOK(S, 12, 0)`, `_lex_eof_tok` in lex/string.cyr) so the EOF token itself sits at
 # GTCNT - 1 and reading it leaves GTI < GTCNT. Past-EOF PEEKT reads on valid input are
 # exactly ZERO — measured, not assumed (the self-host is byte-identical either way).
 #

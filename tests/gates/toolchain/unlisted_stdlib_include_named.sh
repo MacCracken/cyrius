@@ -5,7 +5,7 @@
 # (issues/2026-11-16-unlisted-stdlib-include-resolves-from-the-toolchain.md)
 #
 # WHY. cycc retries a `lib/` include its CWD cannot open against the toolchain's store slot
-# (src/frontend/lex/lex.cyr, READFILE). For a project that is a module the manifest does not list:
+# (src/frontend/lex/readfile.cyr, READFILE). For a project that is a module the manifest does not list:
 # `cyrius deps` vendors and locks the listed leaves, the build compiles the unlisted one from the
 # store, and `cyrius deps --locked` still passes — the lock's contract silently does not cover it, and
 # a toolchain upgrade changes it unseen (rasayan's port compiled sakshi, then sandhi and its TLS stack,

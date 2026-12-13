@@ -105,7 +105,7 @@ done
 DISTINCT=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$A" "$B" "$G" "$Z" "$Dl" "$E" | sort -u | wc -l | tr -d ' ')
 [ "$DISTINCT" = "3" ] || { echo "  FAIL: fileid-substrate — expected 3 distinct file ids, got $DISTINCT"; fail=1; }
 
-# 5. (6.7.20) MANY SPANS: a file's span is found by bisecting the file map (`_fm_span`, src/frontend/lex/lex.cyr),
+# 5. (6.7.20) MANY SPANS: a file's span is found by bisecting the file map (`_fm_span`, src/frontend/lex/filemap.cyr),
 #    not by walking every entry, so the partition is asserted at every position of a map of ~150 entries — 60 files
 #    each included from the main source between fns of its own, every fourth one with a NESTED include between its
 #    two fns (a resume marker each). fa_K / fb_K straddle the nested include: one id; every file its own id; the

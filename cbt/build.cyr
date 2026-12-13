@@ -1279,7 +1279,7 @@ fn _cc_own_err_end(own, rc): i64 {
 
 # ⭐ 6.7.20 — NAME A STDLIB FILE THE BUILD READ FROM THE TOOLCHAIN STORE. A project's
 # `include "lib/X.cyr"` that its lib/ does not hold — a module `[deps] stdlib` does not list —
-# compiles the pinned toolchain's copy (cycc's store-slot fallback, src/frontend/lex/lex.cyr), so
+# compiles the pinned toolchain's copy (cycc's store-slot fallback, src/frontend/lex/readfile.cyr), so
 # neither lib/ nor cyrius.lock covers it, `cyrius deps --locked` passes, and a toolchain change
 # changes it unseen. It was silent (rasayan's port compiled sakshi, then sandhi and its TLS stack,
 # that way). For a project whose dependencies this run resolved (`_dep_lock_active`: a resolve ran

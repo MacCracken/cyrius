@@ -4,7 +4,7 @@
 # pointer. Spaces, tabs, CR, LF and `#` comments may sit between a piece, the `+` and the next piece (a1); the `+` may
 # end a line or begin the next. Each piece is complete before it joins, so an escape never crosses a boundary, and
 # `\<LF>` keeps its LF inside its piece (6.5.18). Until 6.7.19 `"ab" + "c"` compiled as the SUM OF TWO ADDRESSES.
-# The lexer does the join (src/frontend/lex/lex.cyr `_lex_str_join`), so every target inherits it: this file is in
+# The lexer does the join (src/frontend/lex/string.cyr `_lex_str_join`), so every target inherits it: this file is in
 # crossos/ so ecb / ach / cass / pi run it, and the gate tests/gates/frontend/string_literal_plus_join.sh runs the
 # diagnostics, the stops (an include boundary, an attribute word, an attribute line's end) and the refusal of an
 # unjoined `"a" + "b"` (a2) on x86_64, aarch64, cx and PE.

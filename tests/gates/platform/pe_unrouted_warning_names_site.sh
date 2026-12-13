@@ -17,15 +17,17 @@ fail=0
 bad() { echo "FAIL: pe_unrouted_warning_names_site: $*"; fail=1; }
 
 # 6.6.20: the PE compiler's own build (install.sh's cycc_win recipe) does not warn at READFILE's
-# three openat shims in src/frontend/lex/lex.cyr. Each is the `else` arm of `if (SYS_OPEN == 2)`,
+# three openat shims in src/frontend/lex/readfile.cyr. Each is the `else` arm of `if (SYS_OPEN == 2)`,
 # dead in a PE compiler (main_win.cyr: SYS_OPEN = 2), and its 4-argument open is not a PE
 # route, so every cycc_win build printed three "not routed" warnings for calls that cannot run
 # — noise that buries a real one. They are compiled out under CYRIUS_TARGET_WIN.
 ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < src/main_win.cyr > "$D/cycc_win" 2> "$D/cw.err" ) \
     || bad "the PE compiler (CYRIUS_TARGET_WIN=1, src/main_win.cyr) did not build:"
 [ -s "$D/cycc_win" ] || bad "the PE compiler build produced no binary"
-nlex=$(grep -c '^warning:src/frontend/lex/lex\.cyr:[0-9]*:[0-9]*: syscall [0-9]* with [0-9]* argument(s) is not routed' "$D/cw.err" || true)
-[ "$nlex" = 0 ] || { bad "the cycc_win build warns $nlex unrouted syscall(s) in src/frontend/lex/lex.cyr:"; grep 'lex\.cyr:' "$D/cw.err" | head -c 400; echo; }
+# Any file of src/frontend/lex/: 6.7.20 split lex.cyr (the shims are in readfile.cyr), and a row naming one file
+# reads 0 once its sites move. CHANGELOG [6.7.20]
+nlex=$(grep -c '^warning:src/frontend/lex/[a-z_/]*\.cyr:[0-9]*:[0-9]*: syscall [0-9]* with [0-9]* argument(s) is not routed' "$D/cw.err" || true)
+[ "$nlex" = 0 ] || { bad "the cycc_win build warns $nlex unrouted syscall(s) in src/frontend/lex/:"; grep '^warning:src/frontend/lex/' "$D/cw.err" | head -c 400; echo; }
 # Anti-vacuous: the sub.cyr rows below run the SAME compiler and require it to warn at two real
 # unrouted sites, so a compiler that stopped warning altogether cannot pass this row with them.
 

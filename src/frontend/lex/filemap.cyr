@@ -1,0 +1,420 @@
+# LEXER — the file map: the `#@file` spans FM_BUILD reads from the preprocessed stream, the file and line of an
+# expanded line (`_fm_span`, FM_FILEID, FM_SITE, FM_LOOKUP — every diagnostic's file:line and a fn's file id), and the
+# one file an include spelling names (`_fm_same_fid`, `_fm_resolve`, `_fm_canon`); with them the current token's start
+# offset `_tok_start` (ADDTOK packs it) and `_lex_eol`, the word-at-a-time line-end scan LEX, FM_BUILD and the
+# preprocessor share.
+# ================================================================
+# Split from lex.cyr at 6.7.20, unchanged; lex.cyr includes it in its old place. CHANGELOG [6.7.20]
+
+# File map: tracks #@file markers for file:line error messages.
+# the silent broken-input bug (v6.1.35): relocated into the freed 0x71A000 band (the old 2 MB
+# output_buf slot, vacated when .27 moved output_buf to heap-top) so the cap
+# could grow 128 → 1024 without colliding with file_map_str; the TS frontend's
+# scratch starts at 0x800000, so we stay below it.
+# S+0x71A000: entry count (8 bytes)              (was 0x19A100)
+# S+0x71A040: entries[1024], each 24 bytes: (start_line, line_count, fname_offset)  (was 0x19A108[128])
+# S+0x721000: filename strings (32 KB scratch)   (was 0x19D000[4 KB])
+
+var _fm_count = 0;
+var _fm_str_pos = 0;
+var _fm_overflowed = 0;
+# v6.4.60 (DX diagnostics): byte offset into preprocess_out (S+0x459D000) of the
+# CURRENT token, set at the top of the LEX loop body and read by ADDTOK, which
+# packs it into the high 32 bits of the tok_lines word (line stays in the low 32).
+# The error emitters recover it via GTOFF() to derive the column + source-excerpt.
+var _tok_start = 0;
+
+# 1 iff `buf[pos]` sits at the START OF A LINE. the file-marker forge (private visibility) bug's consumer half: FM_BUILD
+# scanned for `#@file` at ANY offset, so a span could be minted by bytes that merely
+# CONTAINED the marker. Bite 5b closed the producer routes (PP_NEUT_FMARK neutralises
+# user bytes at both entry points) but deliberately skips STRING LITERALS, so a
+# program's own DATA could still mint one: `var q = "#@file ";` ends its literal with
+# the very quote the scan wants, and the "filename" then ran from there to the next
+# `"` in the file — a real span, with `;\nvar w = ` for a name, which showed up as the
+# filename in a diagnostic. It could not defeat `private` (a string's closing quote is
+# always followed by punctuation in valid cyrius, so the name is not attacker-chosen),
+# but a marker is a compiler-internal control line and only the compiler should be able
+# to mint one. `#@incdir` has required byte 0 since v6.5.7 for the same reason; this is
+# the same rule one notch weaker, and it closes the class at the CONSUMER instead of at
+# every producer.
+#
+# SAFE FOR REAL MARKERS, measured AND argued. Measured: instrumenting FM_BUILD to report
+# any marker not at a line start found ZERO across the compiler's own build (100+ includes)
+# and all 330 `.tcyr`. Argued: all four PP_FMARK call sites emit at a line start, and
+# ⭐ PP_REANCHOR ALREADY SAID SO AND ENFORCED IT — `# A marker must own its line.` followed
+# by `if (op > 0) { if (load8(out + op - 1) != 10) { store8(out + op, 10); op = op + 1; } }`.
+# The producer has required this since v6.5.19; FM_BUILD simply never checked what
+# PP_FMARK already guarantees. (Same shape as ISELSE in lex/pp/directive.cyr: an invariant written
+# down and enforced at one site while its siblings went without.) CHANGELOG [6.6.6]
+fn FM_ATBOL(buf, pos): i64 {
+    if (pos == 0) { return 1; }
+    if (load8(buf + pos - 1) == 10) { return 1; }
+    return 0;
+}
+
+# The offset of the first LF in `b[p, n)`, or `n` when there is none, found a word at a time: the bytes of `w ^
+# 0x0A..0A` hold a zero exactly where `w` holds an LF, and the has-zero test `(x - 0x01..01) & ~x & 0x80..80` is
+# nonzero iff some byte of `x` is zero; the byte tail then names it. A self-compile's comments and line walks
+# stepped 1 byte at a time — LEX's comment arm, FM_BUILD's line walk and PP_IFDEF_PASS's comment runs share this.
+# CHANGELOG [6.7.20]
+fn _lex_eol(b, p, n): i64 {
+    while (p + 8 <= n) {
+        var x = load64(b + p) ^ 0x0A0A0A0A0A0A0A0A;
+        if (((x - 0x0101010101010101) & (x ^ 0xFFFFFFFFFFFFFFFF) & 0x8080808080808080) != 0) { break; }
+        p = p + 8;
+    }
+    while (p < n) {
+        if (load8(b + p) == 10) { return p; }
+        p = p + 1;
+    }
+    return n;
+}
+
+fn FM_BUILD(S): i64 {
+    _fm_count = 0;
+    _fm_str_pos = 0;
+    _fm_overflowed = 0;
+    var buf = S + 0x459D000;
+    var bl = GBL(S);
+    var line = 1;
+    var pos = 0;
+    # First pass: find all markers and their start lines. `pos` is always a line start — a marker is recognised
+    # only there (FM_ATBOL) — and the walk goes from line start to line start (_lex_eol). CHANGELOG [6.7.20]
+    while (pos < bl) {
+        if (load8(buf + pos) == 35 && pos + 7 < bl && FM_ATBOL(buf, pos) == 1) {
+            if (load8(buf + pos + 1) == 64 && load8(buf + pos + 2) == 102 && load8(buf + pos + 3) == 105 && load8(buf + pos + 4) == 108 && load8(buf + pos + 5) == 101 && load8(buf + pos + 6) == 32 && load8(buf + pos + 7) == 34) {
+                var fstart = pos + 8;
+                var fend = fstart;
+                while (fend < bl && load8(buf + fend) != 34) { fend = fend + 1; }
+                var flen = fend - fstart;
+                if (flen > 0) {
+                    if (_fm_count < 1024 && _fm_str_pos + flen + 1 <= 32768) {
+                        # v6.5.0 Phase 1 — CANONICAL identity. One physical file now
+                        # produces SEVERAL markers (one on entry plus a RESUME after each
+                        # include it contains), so the entry index is no longer a file
+                        # identity. Reuse the fname_offset of the first entry already
+                        # carrying this name; FM_FILEID then derives the id from that
+                        # offset, and every span belonging to one file answers alike.
+                        # Also stops the 32 KB name scratch being consumed N times over
+                        # for a file with N includes.
+                        var canon = 0 - 1;
+                        var ci = 0;
+                        while (ci < _fm_count) {
+                            var coff = load64(S + 0x71A040 + ci * 24 + 16);
+                            var same = 1;
+                            var k = 0;
+                            while (k < flen) {
+                                if (load8(S + 0x721000 + coff + k) != load8(buf + fstart + k)) { same = 0; k = flen; }
+                                else { k = k + 1; }
+                            }
+                            if (same == 1) { if (load8(S + 0x721000 + coff + flen) != 0) { same = 0; } }
+                            if (same == 1) { canon = coff; ci = _fm_count; }
+                            else { ci = ci + 1; }
+                        }
+                        store64(S + 0x71A040 + _fm_count * 24, line + 1);
+                        # v6.5.3 — parse the trailing ` BASE` the marker now carries and
+                        # stash it in the HIGH 32 bits of the line-count word. The entry
+                        # MUST stay 24 B (1024 of them have to fit 0x71A040..0x721000), and
+                        # a line count never approaches 2^32, so the word has room. Pass 2
+                        # ORs the count into the low half. Absent/garbage -> 1, i.e. the
+                        # pre-v6.5.3 behaviour, so an old marker still parses.
+                        var _fb = 0;
+                        var _fp = fend + 1;
+                        if (_fp < bl) { if (load8(buf + _fp) == 32) {
+                                _fp = _fp + 1;
+                                while (_fp < bl && load8(buf + _fp) >= 48 && load8(buf + _fp) <= 57) {
+                                    _fb = _fb * 10 + (load8(buf + _fp) - 48);
+                                    _fp = _fp + 1;
+                                }
+                            } }
+                        if (_fb < 1) { _fb = 1; }
+                        store64(S + 0x71A040 + _fm_count * 24 + 8, _fb * 4294967296);
+                        if (canon >= 0) {
+                            store64(S + 0x71A040 + _fm_count * 24 + 16, canon);
+                        } else {
+                            store64(S + 0x71A040 + _fm_count * 24 + 16, _fm_str_pos);
+                            var fi = 0;
+                            while (fi < flen) {
+                                store8(S + 0x721000 + _fm_str_pos + fi, load8(buf + fstart + fi));
+                                fi = fi + 1;
+                            }
+                            store8(S + 0x721000 + _fm_str_pos + flen, 0);
+                            _fm_str_pos = _fm_str_pos + flen + 1;
+                        }
+                        _fm_count = _fm_count + 1;
+                    } else {
+                        # the silent broken-input bug: past the cap (or str scratch full), drop the marker
+                        # but warn ONCE — silently dropping mis-attributes file:line in
+                        # later error messages on big multi-include consumer builds.
+                        if (_fm_overflowed == 0) {
+                            _ew("warning: file map full (1024 entries) -- file:line attribution truncated past here\n", 83);
+                            _fm_overflowed = 1;
+                        }
+                    }
+                }
+            }
+        }
+        pos = _lex_eol(buf, pos, bl);
+        if (pos < bl) { line = line + 1; pos = pos + 1; }
+    }
+    # v6.5.19 — a buffer that does not END in a newline still has a final, REAL line.
+    # `line` counts newlines + 1, so when the last byte is `\n` it already sits one past
+    # the last line, which is what the span arithmetic below wants. When it is not, it
+    # names the last line instead of one past it, the LAST entry's count comes out one
+    # short, and that final line falls OUT of every span. FM_LOOKUP then fell through to
+    # PRNUM(expanded_line): a source with no trailing newline reported its last line as
+    # a RAW EXPANDED line — past the file's own EOF, and with no `<file>:` prefix at all.
+    # Measured on a 4-line source ending in an unterminated defect: `error:9:11:`, now
+    # `error:<source>:4:11:`. Only the LAST span is affected; earlier spans are sized by
+    # `next_start - start - 1` and an included file that lacks its final newline already
+    # gets one from PP_REANCHOR.
+    # NOT a `private`-visibility bug, though FM_FILEID shares this arithmetic: the last
+    # marker in the stream is always the `<source>` RESUME (every include and every
+    # derive re-anchors after itself), so a line falling out of it returns 0 = main
+    # source, which is the same answer it would have given. Verified, not assumed —
+    # a private fn on the unterminated last line of an included file warns identically
+    # with and without this line. CHANGELOG [6.5.19].
+    if (bl > 0) { if (load8(buf + bl - 1) != 10) { line = line + 1; } }
+    # Second: compute line counts from start_line gaps
+    var i = 0;
+    while (i < _fm_count) {
+        var start = load64(S + 0x71A040 + i * 24);
+        var next_start = 0;
+        if (i + 1 < _fm_count) {
+            next_start = load64(S + 0x71A040 + (i + 1) * 24);
+            store64(S + 0x71A040 + i * 24 + 8, (next_start - start - 1) | (load64(S + 0x71A040 + i * 24 + 8) & 0xFFFFFFFF00000000));
+        } else {
+            # Last file: count remaining lines to EOF
+            store64(S + 0x71A040 + i * 24 + 8, (line - start) | (load64(S + 0x71A040 + i * 24 + 8) & 0xFFFFFFFF00000000));
+        }
+        i = i + 1;
+    }
+    store64(S + 0x71A000, _fm_count);
+    return 0;
+}
+
+# Look up file:line for an expanded line number. Prints to stderr.
+# Returns 1 if found, 0 if fallback to raw line number.
+# v6.5.0 Phase 1 (public/private visibility) — the index-returning sibling of
+# FM_LOOKUP below. FM_LOOKUP *prints* `file:line` for a diagnostic; this returns the
+# identity instead, so a fn can be attributed to its origin file.
+#
+# Returns a **1-based file id**:
+#     0        the line is not inside any included file -> the MAIN source
+#     1..cnt   the file at file_map index (id - 1)
+#    -1        the map OVERFLOWED and this line is past the last mapped file
+#
+# ⚠ THE -1 CASE IS LOAD-BEARING, do not fold it into 0. `file_map` caps at 1024
+# entries / 32 KB of filename scratch (`_fm_overflowed`), and FM_LOOKUP's fall-through
+# reports "main source" for anything it cannot find. That is fine for a diagnostic —
+# it degrades to printing a raw line number. It is NOT fine for visibility: past the
+# cap, EVERY unmapped file would collapse to the same identity, so `private` fns in
+# two genuinely different files would be judged same-file and see each other. Silent
+# mis-scoping, in the direction of wrongly ALLOWING access. Callers must fail closed
+# on -1 rather than treat it as a file id.
+# The index of the file-map entry whose span holds `expanded_line`, or -1 (none does). FM_BUILD records the markers in
+# stream order, one per line, so the entries' start lines strictly ascend and each span [start, start + count) ends
+# before the next one's marker: the last entry starting at or before the line is the only one that can hold it, and
+# a bisection finds it — FM_FILEID and FM_SITE each walked every entry (a self-compile's 16,119 FM_FILEID calls made
+# 1.6 M loop steps over 202 entries). CHANGELOG [6.7.20]
+fn _fm_span(S, expanded_line): i64 {
+    var lo = 0;
+    var hi = load64(S + 0x71A000);
+    while (lo < hi) {   # entries below `lo` start at or before the line; those from `hi` after it
+        var mid = (lo + hi) / 2;
+        if (load64(S + 0x71A040 + mid * 24) <= expanded_line) { lo = mid + 1; } else { hi = mid; }
+    }
+    if (lo == 0) { return 0 - 1; }
+    var e = S + 0x71A040 + (lo - 1) * 24;
+    # v6.5.3: MASK — the high 32 bits of the count word carry the span's source-line base. Left unmasked, `start +
+    # lines` overflows into the billions and the range check is always true: every line resolves to one file id,
+    # which is silent `private` mis-scoping (two different files judged same-file, access wrongly ALLOWED), not
+    # just a bad diagnostic.
+    if (expanded_line < load64(e) + (load64(e + 8) & 0xFFFFFFFF)) { return lo - 1; }
+    return 0 - 1;
+}
+
+fn FM_FILEID(S, expanded_line): i64 {
+    var cnt = load64(S + 0x71A000);
+    if (cnt == 0) { return 0; }
+    var k = _fm_span(S, expanded_line);
+    # Canonical: the NAME offset, not the entry index — one file spans several entries once resume markers exist.
+    # +1 keeps it 1-based so 0 stays available for "not in any mapped file".
+    if (k >= 0) { return load64(S + 0x71A040 + k * 24 + 16) + 1; }
+    # Not in any mapped file. If the map is complete that genuinely means the main
+    # source; if it overflowed we cannot tell, so say so instead of guessing.
+    if (_fm_overflowed != 0) { return 0 - 1; }
+    return 0;
+}
+
+# 6.7.8 (C2-8) — FM_LOOKUP's arithmetic without the printing: the file-name offset (into the
+# filename scratch at S + 0x721000) of the span holding `expanded_line`, or -1 when no span does
+# (an empty map, or a line past an overflowed one); `_fm_site_line` receives the line within that
+# file (the expanded line itself when -1). The bounds-checked mode's site names its file and line
+# this way (parse/expr/subscript.cyr `_bck_file`); FM_LOOKUP prints the same answer.
+var _fm_site_line = 0;
+fn FM_SITE(S, expanded_line): i64 {
+    _fm_site_line = expanded_line;
+    var k = _fm_span(S, expanded_line);   # the span holding the line (6.7.20)
+    if (k < 0) { return 0 - 1; }
+    var e = S + 0x71A040 + k * 24;
+    # v6.5.3: low 32 = line count, high 32 = the source line this span STARTS on.
+    var _base = load64(e + 8) >> 32;   # `>>` is LOGICAL in cyrius (`>>>` is arithmetic)
+    if (_base < 1) { _base = 1; }
+    _fm_site_line = expanded_line - load64(e) + _base;
+    return load64(e + 16);
+}
+
+fn FM_LOOKUP(S, expanded_line): i64 {
+    _eb_at(S, expanded_line);   # 6.7.17: a diagnostic's head keys its record (util.cyr `_eb_put`)
+    var foff = FM_SITE(S, expanded_line);
+    if (foff >= 0) {
+        var fptr = S + 0x721000 + foff;
+        var flen = 0;
+        while (load8(fptr + flen) != 0) { flen = flen + 1; }
+        _ew(fptr, flen);
+        _ew(":", 1);
+    }
+    # Line not in any included file — it's the main source
+    PRNUM(_fm_site_line);
+    if (foff >= 0) { return 1; }
+    return 0;
+}
+
+# v6.5.19 — print the file that a stored `_fnt_fileid` value names. SFFI stores
+# FM_FILEID(...) + 1, and FM_FILEID returns the filename-scratch offset + 1 (0 = main
+# source, -1 = the map overflowed), so the stored word is `foff + 2` for an included
+# file, 1 for the main source, and 0 when nothing was recorded.
+# Used by the `duplicate fn` warning to name where the LOSING definition came from —
+# the filing's point was that one position cannot answer "which copy wins" on its own.
+fn _fm_print_fid(S, v): i64 {
+    if (v <= 0) { _ew("<unknown>", 9); return 0; }
+    if (v == 1) { _ew("<source>", 8); return 0; }
+    var p = S + 0x721000 + (v - 2);
+    var n = 0;
+    while (load8(p + n) != 0) { n = n + 1; }
+    _ew(p, n);
+    return 0;
+}
+
+# ⛔ 6.7.19 — ONE FILE IS ONE FILE HOWEVER THE INCLUDE SPELLS OR RESOLVES IT. 1 when two stored `_fnt_fileid` values
+# (`_fm_print_fid`'s form, both > 0) name one file: the path each spelling OPENS, in READFILE's order (`_fm_resolve`),
+# folded (`_fm_canon`: `./`, doubled `/`, `dir/..`). Include-once keys the spelling as written, so `include "src/a.cyr"`
+# and, beside the entry, `include "a.cyr"` (READFILE's `#@incdir` retry) or `include "./a.cyr"` read one file twice;
+# comparing spellings alone judged those two files. 1 is the main source, `<source>` by name, which no spelling names.
+# Used by the `--strict` duplicate-fn check, where two definitions in one file only warn. CHANGELOG [6.7.19]
+fn _fm_same_fid(S, a, b): i64 {
+    if (a == b) { return 1; }
+    if (a <= 1) { return 0; }
+    if (b <= 1) { return 0; }
+    var ra[4096];
+    var rb[4096];
+    var ca[4096];
+    var cb[4096];
+    _fm_resolve(S + 0x721000 + (a - 2), &ra);
+    _fm_resolve(S + 0x721000 + (b - 2), &rb);
+    _fm_canon(&ra, &ca);
+    _fm_canon(&rb, &cb);
+    var i = 0;
+    while (load8(&ca + i) == load8(&cb + i)) {
+        if (load8(&ca + i) == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+# The path include spelling `p` opens, as READFILE resolves it — the local-development overlay's copy of a `lib/`
+# include, else `p` from the CWD, else the store slot's copy of a `lib/` include, else `p` beside the entry (`#@incdir`)
+# — written NUL-ended into `d` (4096 bytes); `p` itself when none opens. CHANGELOG [6.7.19]
+fn _fm_resolve(p, d): i64 {
+    var fd = _rf_ov_open(p);
+    if (fd >= 0) {
+        syscall(SYS_CLOSE, fd);
+        return _fm_cpy(d, _fm_cpy(d, 0, &_rf_ov, _rf_ov_len), p + 3, 4096);   # the overlay, then `/<rest>`
+    }
+    fd = _rf_open(p);
+    if (fd >= 0) {
+        syscall(SYS_CLOSE, fd);
+        return _fm_cpy(d, 0, p, 4096);
+    }
+    if (_cyrius_lib_len > 0) {
+        if (load8(p) == 108) { if (load8(p + 1) == 105) { if (load8(p + 2) == 98) { if (load8(p + 3) == 47) {
+                        _fm_cpy(d, _fm_cpy(d, 0, &_cyrius_lib, _cyrius_lib_len), p + 4, 4096);
+                        fd = _rf_open(d);
+                        if (fd >= 0) { syscall(SYS_CLOSE, fd); return 0; }
+                    } } } }
+    }
+    if (_pp_incdir_len > 0) {
+        _fm_cpy(d, _fm_cpy(d, _fm_cpy(d, 0, &_pp_incdir, _pp_incdir_len), "/", 1), p, 4096);
+        fd = _rf_open(d);
+        if (fd >= 0) { syscall(SYS_CLOSE, fd); return 0; }
+    }
+    return _fm_cpy(d, 0, p, 4096);
+}
+# Append at most `n` bytes of NUL-ended `s` to `d` (4096 bytes) at `o`, NUL-ended; the new length. An overlong path is
+# cut at 4095, as READFILE refuses one that does not fit (`_rf_fits`) — it opened nothing, so it names no file.
+fn _fm_cpy(d, o, s, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load8(s + i) == 0) { break; }
+        if (o >= 4095) { break; }
+        store8(d + o, load8(s + i));
+        o = o + 1;
+        i = i + 1;
+    }
+    store8(d + o, 0);
+    return o;
+}
+# Path `p` folded into `d` (4096 bytes, NUL-ended): empty and `.` components dropped, `x/..` removed (a leading `..`
+# of a relative path kept, one at the root dropped), a leading `/` kept. The length. CHANGELOG [6.7.19]
+fn _fm_canon(p, d): i64 {
+    var o = 0;
+    if (load8(p) == 47) { store8(d, 47); o = 1; }
+    var root = o;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        while (load8(p + i) == 47) { i = i + 1; }
+        var s = i;
+        while (load8(p + i) != 0) {
+            if (load8(p + i) == 47) { break; }
+            i = i + 1;
+        }
+        var n = i - s;
+        var keep = 1;
+        if (n == 0) { keep = 0; }
+        if (n == 1) { if (load8(p + s) == 46) { keep = 0; } }
+        if (n == 2) { if (load8(p + s) == 46) { if (load8(p + s + 1) == 46) { keep = _fm_up(d, o, root); } } }
+        if (keep == 1) { o = _fm_add(d, o, root, p + s, n); }
+        if (keep < 0) { o = 0 - keep - 1; }
+    }
+    store8(d + o, 0);
+    return o;
+}
+# A `..` met by `_fm_canon` with `d` holding `o` bytes (components from `root`): 1 = keep it (nothing to pop, or the
+# last component is `..` itself, in a relative path), 0 = drop it (at the root of an absolute path), else -(the
+# length after popping the last component) - 1.
+fn _fm_up(d, o, root): i64 {
+    if (o == root) {
+        if (root == 0) { return 1; }
+        return 0;
+    }
+    var t = o;
+    while (t > root) {
+        if (load8(d + t - 1) == 47) { break; }
+        t = t - 1;
+    }
+    if (o - t == 2) { if (load8(d + t) == 46) { if (load8(d + t + 1) == 46) { return 1; } } }
+    if (t > root) { t = t - 1; }
+    return 0 - t - 1;
+}
+# Component [s, s + n) appended to `d` (`o` bytes, components from `root`), after a `/` when one is already there.
+fn _fm_add(d, o, root, s, n): i64 {
+    if (o > root) { if (o < 4095) { store8(d + o, 47); o = o + 1; } }
+    var i = 0;
+    while (i < n) {
+        if (o >= 4095) { return o; }
+        store8(d + o, load8(s + i));
+        o = o + 1;
+        i = i + 1;
+    }
+    return o;
+}

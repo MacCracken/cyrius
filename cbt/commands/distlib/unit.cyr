@@ -99,7 +99,7 @@ fn _distlib_vec_has_n(v, n, name): i64 {
 # which READFILE tries FIRST) for the verify and for the bundle self-check alike.
 # ⛔ 6.7.14 — WHY THE OVERLAY. cycc resolves `lib/<leaf>.cyr` against the overlay, then the CWD,
 # then ONE store slot — CYRIUS_HOME/versions/<cycc's OWN version>/lib — and only then the entry's
-# directory (`#@incdir`, lex.cyr READFILE). So a leaf the project had not vendored read the CLI's
+# directory (`#@incdir`, lex/readfile.cyr READFILE). So a leaf the project had not vendored read the CLI's
 # own slot, not the pin: with both slots present the bundle was verified against a stdlib it does
 # not pin, and with only the pinned slot the self-check (which had no mirror at all) failed
 # "cannot open include file". The mirror therefore holds the pinned snapshot MINUS what the
@@ -187,7 +187,7 @@ fn _distlib_mirror_copy_dir(from, to, depth, rel, ov, over): i64 {
 
 # Copy snapshot `root` to `dist/.dlverify-<pid>/lib/` minus what the project's ./lib holds, lay
 # the overlay this run already set (if any) over it, and make that lib/ the compiler's overlay
-# (CYRIUS_LIB_OVERLAY, relative and `..`-free as lex.cyr requires) until _distlib_mirror_drop
+# (CYRIUS_LIB_OVERLAY, relative and `..`-free as lex/readfile.cyr requires) until _distlib_mirror_drop
 # restores the previous one — see the WHY above. Returns the directory, or 0 after naming the
 # failure.
 fn _distlib_mirror_make(root): i64 {
