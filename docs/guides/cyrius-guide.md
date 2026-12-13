@@ -4299,7 +4299,10 @@ var hi, lo, bexp = dd_pow10(k);
 # `fn idv<V>(self, x: V): V` continue through the struct V binds (`P`; a `: *V` return too), a `: G<V>` through
 # that instance of G. A chain ending in a method on a step that is no struct reports that step's own error, as the
 # one-name bind does (6.7.17): `var a, b = q.one().m2();` with `one` an i64 is "cannot take a field of the result of
-# 'P.one': it does not return a struct" — through 6.7.16 "needs a call on the right-hand side".
+# 'P.one': it does not return a struct" — through 6.7.16 "needs a call on the right-hand side". So does a call whose
+# type-argument list the call refuses (6.7.20): `var t, v = g<u8>(a);` is "unknown type 'u8' as a type argument", as
+# `var v = g<u8>(a);` is (`g<*i64>`, `nf<i64>` of a fn that is not generic, an undefined `nofn<i64>` likewise) —
+# through 6.7.19 "needs a call on the right-hand side".
 # Parentheses around the whole call are transparent: `var a, b = (f(7));`, `a, b = ((f()));`, a for
 # step and both top-level zones destructure as unwrapped (6.7.14, the user's decision of 2026-10-16;
 # they were refused "needs a call"). `(f(7)) + 1` and `(f(7) + 1)` are not one call.

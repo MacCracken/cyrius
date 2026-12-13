@@ -561,7 +561,33 @@ refused7 dc_ctl_op "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.one().m2()
 refused7 dc_ctl_fld "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.k.m2(); return a + b; }\nsyscall(60, r());\n" "4:43: $DCN"
 runs7 dc_ctl_ok "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.me().m2(); return a + b; }\nsyscall(60, r());\n" 7
 
-if [ "$rows" -lt 195 ]; then echo "FAIL: destructure_one_value_refused: only $rows rows ran (floor 195)"; exit 1; fi
+echo "axis 11 - a free call's type-argument list the call refuses reports its own error, not the destructure's (6.7.20):"
+# Met landing 6.7.20's D12 (pexpr E0): `var t, v = g<u8>(a);` (u8 is no type argument) was "multi-value destructure
+# needs a call on the right-hand side" while `var v = g<u8>(a);` names the mistake — the call lookahead opens no call on
+# a list the call refuses (`_gcall_open`, 6.7.17's B1). The refusal is deferred (`_dt_tlist_m` -> `_dt_dfr_push`) as
+# axis 10's is: the list's own words, once. dt_repro the met shape; the assignment, wrapped, a for step, both zones;
+# `<*i64>`, `<Pt<i64>>` of a non-generic struct, an unknown name, a non-generic fn, an undefined one. Controls: a
+# comparison spelled like a list (`x < y > (z)`) and an operator after the call keep the destructure's refusal; resolved
+# lists run (19). RED with the D12 commit's cycc as CYCC (the x86_64 and PE legs; aarch64 / cx build from the tree):
+# dt_repro .. dt_nofn (11 rows, 22 checks).
+DT11="unknown type 'u8' as a type argument"
+G11='fn g<U>(x: U): (i64, i64) { return (3, 4); }\nfn nf(x): (i64, i64) { return (5, 6); }\nstruct Pt { a; }\n'
+refused7 dt_repro "${G11}fn r(): i64 { var a: u8 = 1; var t, v = g<u8>(a); return t + v; }\nsyscall(60, r());\n" "4:43: $DT11"
+refused7 dt_asg "${G11}fn r(): i64 { var a: u8 = 1; var t = 0; var v = 0; t, v = g<u8>(a); return t + v; }\nsyscall(60, r());\n" "4:61: $DT11"
+refused7 dt_wrap "${G11}fn r(): i64 { var a: u8 = 1; var t, v = ((g<u8>(a))); return t + v; }\nsyscall(60, r());\n" "4:45: $DT11"
+refused7 dt_for "${G11}fn r(): i64 { var a: u8 = 1; var t = 0; var v = 0; for (t = 0; t < 3; t, v = g<u8>(a)) { } return t + v; }\nsyscall(60, r());\n" "4:80: $DT11"
+refused7 dt_zone "${G11}var t, v = g<u8>(1);\nsyscall(60, t + v);\n" "4:14: $DT11"
+refused7 dt_top "${G11}syscall(1, 1, \"\", 0);\nvar t, v = g<u8>(1);\nsyscall(60, t + v);\n" "5:14: $DT11"
+refused7 dt_ptr "${G11}fn r(): i64 { var a = 1; var t, v = g<*i64>(a); return t + v; }\nsyscall(60, r());\n" "4:39: a type argument is a type name, got '*'"
+refused7 dt_ngs "${G11}fn r(): i64 { var a = 1; var t, v = g<Pt<i64>>(a); return t + v; }\nsyscall(60, r());\n" "4:39: 'Pt' is not a generic struct"
+refused7 dt_unk "${G11}fn r(): i64 { var a = 1; var t, v = g<Zz>(a); return t + v; }\nsyscall(60, r());\n" "4:39: unknown type 'Zz' as a type argument"
+refused7 dt_nf "${G11}fn r(): i64 { var a = 1; var t, v = nf<i64>(a); return t + v; }\nsyscall(60, r());\n" "4:37: 'nf' is not a generic fn"
+refused7 dt_nofn "${G11}fn r(): i64 { var a = 1; var t, v = nofn<i64>(a); return t + v; }\nsyscall(60, r());\n" "4:37: undefined function 'nofn'"
+refused7 dt_ctl_cmp "${G11}fn r(): i64 { var x = 1; var y = 2; var z = 3; var t, v = x < y > (z); return t + v; }\nsyscall(60, r());\n" "4:59: $DCN"
+refused7 dt_ctl_op "${G11}fn r(): i64 { var a: u8 = 1; var t, v = g<u8>(a) + 1; return t + v; }\nsyscall(60, r());\n" "4:41: $DCN"
+runs7 dt_ctl_ok "${G11}fn r(): i64 { var a = 1; var t, v = g<i64>(a); var c, d = (g<i32>(a)); return t + v + c * d; }\nsyscall(60, r());\n" 19
+
+if [ "$rows" -lt 211 ]; then echo "FAIL: destructure_one_value_refused: only $rows rows ran (floor 211)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: destructure_one_value_refused: $fails check(s) failed"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: destructure_one_value_refused - $skips leg(s) of axis 7 could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: destructure_one_value_refused ($rows rows)"

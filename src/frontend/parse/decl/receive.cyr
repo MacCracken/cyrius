@@ -486,6 +486,7 @@ fn _dt_rhs_check_t(S, term): i64 {
     var sc = _dt_call_open_cp(S);   # 6.7.13: `callptr(fp, ..)` too. CHANGELOG [6.7.13]
     if (sc < 0) {
         if (_dt_chain_m(S, term) == 1) { return _dt_dfr_push(S); }   # 6.7.17: the chain's own error first
+        if (_dt_tlist_m(S, term) == 1) { return _dt_dfr_push(S); }   # 6.7.20: `g<u8>(a)`, the list's own error
         ERR_MSG(S, "multi-value destructure needs a call on the right-hand side", 59);
         sc = GTI(S) + 1;
     }
@@ -544,6 +545,31 @@ fn _dt_chain_m(S, term): i64 {
     if (TOKTYP(S, o - 1) != 2) { return 0; }
     if (TOKTYP(S, o - 2) != 41) { return 0; }
     if (o - 2 <= a) { return 0; }
+    return 1;
+}
+# ⛔ 6.7.20 — `name<..>(..)` THAT THE CALL'S PARSE REFUSES REPORTS ITS OWN ERROR, NOT THE DESTRUCTURE'S. `var t, v =
+# g<u8>(a);` (u8 is no type argument), `g<*i64>(a)`, `g<Pt<i32>>(a)`, `g<Zz>(a)`, `nf<i64>(a)` (nf not generic) and
+# `nofn<i64>(a)` (undefined) were "multi-value destructure needs a call on the right-hand side" — the call lookahead
+# opens no call on a list the call refuses (`_gcall_open`, 6.7.17's B1) — where `var v = g<u8>(a);` names the mistake
+# ("unknown type 'u8' as a type argument"). That right-hand side, inside wrapping parentheses too, ending at `term`,
+# defers the refusal (`_dt_dfr_push`) as a method chain's does: said only when the value's parse says nothing.
+# CHANGELOG [6.7.20]
+fn _dt_tlist_m(S, term): i64 {
+    var a = GTI(S);
+    while (TOKTYP(S, a) == 10) { a = a + 1; }
+    var w = a - GTI(S);
+    if (TOKTYP(S, a) != 2) { return 0; }
+    if (TOKTYP(S, a + 1) != 19) { return 0; }
+    var e = _tok_targs_close(S, a + 2);
+    if (e < 0) { return 0; }
+    if (TOKTYP(S, e + 1) != 10) { return 0; }
+    var k = _call_close(S, e + 1) + 1;
+    while (w > 0) {
+        if (TOKTYP(S, k) != 11) { return 0; }
+        k = k + 1;
+        w = w - 1;
+    }
+    if (TOKTYP(S, k) != term) { return 0; }
     return 1;
 }
 fn _dt_dfr_push(S): i64 {
