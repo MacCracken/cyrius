@@ -69,6 +69,8 @@
 # C7k / C10 (6.7.20): the agnos drivers' alloc_init check removed -> signal 11 (C7k, C10 FAIL).
 # C7l (6.7.20): the agnos self-host fixpoint. Mutant measured: the arena asking 12 again -> exit 1 (C7l
 # FAIL, beside C7b-C7g).
+# C7m (6.7.20): runtime.cyr _emit_sym_dump's agnos arm removed (the openat shape again) -> FAIL, the
+# CYRIUS_SYMS open logged as `sc 7 -100 <ptr> 577 420` and no dump written.
 # C3 / C4: the agnos cycc_cx reads its flags off the init stack — `--version` prints the version
 # and exits 0 with no open#7; `--syntax-only` lets an unresolved name compile. Mutant measured: the
 # /proc/self/cmdline arm restored (main_cx.cyr's agnos `_cx_cmdline_flags()`, _cmdline_read with
@@ -966,6 +968,22 @@ if CYRIUS_TARGET_AGNOS=1 "$CC" < src/main.cyr > "$T/mag" 2> "$T/mag.err"; then
     check "C7k a refused first heap chunk (mmap#27 of 2 MiB answers 0) is named, not a fault: exit 1" \
         "error: cannot map the compiler's heap (agnos mmap refused it)| / exit 1" \
         "$(e7 "$T/c7k.log") / $(x7 "$T/c7k.log")"
+    # C7m: the CYRIUS_SYMS dump opens its file in agnos's open#7(name, namelen, flags) shape, flags
+    # AO_WRONLY | AO_CREAT | AO_TRUNC = 0x301 (769): the openat shape (`sc 7 -100 <ptr> 577 420`)
+    # named no file there, so no dump was written and nothing said so. The tracer opens a name
+    # read-only, so syms.txt is made first; its write#1s on the fd it answers are logged (`txt <fd>`),
+    # and they spell the Linux cycc's dump of the same program, byte for byte.
+    printf 'fn seven(): i64 { return 7; }\nfn eight(): i64 { return 8; }\nsyscall(60, seven() + eight());\n' > "$T/m7/syms.cyr"
+    : > "$T/m7/syms.txt"
+    (cd "$T/m7" && env -i CYRIUS_SYMS=syms.txt "$T/sct" "$T/mag" cli < syms.cyr > "$T/c7m.log" 3> /dev/null 2>&1) || true
+    (cd "$T/m7" && env -i CYRIUS_SYMS="$T/c7ml.syms" "$CC" < syms.cyr > /dev/null 2>&1) || true
+    mfd=$(awk '$1 == "sc" && $2 == 7 && $4 == 8 && $5 == 769 { on = 1; next } on && $1 == "sc" && $2 == 1 && $3 >= 3 { print $3; exit }' "$T/c7m.log")
+    mdump=$(awk -v f="${mfd:-x}" '$1 == "txt" && $2 == f { sub(/^txt [0-9]+ /, ""); printf "%s", $0 }' "$T/c7m.log")
+    mwant=$(tr '\n' '|' < "$T/c7ml.syms" 2> /dev/null)
+    same=no; [ -n "$mwant" ] && [ "$mdump" = "$mwant" ] && same=yes
+    check "C7m CYRIUS_SYMS=syms.txt opens the dump as open#7(name, 8, 0x301), never in openat's shape, and writes the Linux cycc's dump; exit 0" \
+        "1 / 0 / yes / exit 0" \
+        "$(awk '$1 == "sc" && $2 == 7 && $4 == 8 && $5 == 769 { c++ } END { print c + 0 }' "$T/c7m.log") / $(awk '$1 == "sc" && $2 == 7 && $3 == -100 { c++ } END { print c + 0 }' "$T/c7m.log") / $same / $(x7 "$T/c7m.log")"
 else
     echo "  FAIL: src/main.cyr did not build for agnos"; grep -E '^error' "$T/mag.err" | head -3; fails=$((fails + 1))
 fi
