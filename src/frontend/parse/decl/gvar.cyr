@@ -1201,23 +1201,9 @@ fn PARSE_GVAR_REG(S): i64 {
     # returned early so none of the annotation / struct / static-init logic below has to learn
     # about multi-name declarations. CHANGELOG [6.6.0].
     if (PEEKT(S) == 31) {
-        STI(S, GTI(S) + 1);   # consume ,
-        if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
-        var dg2 = PEEKV(S);
-        _RSV_INTRINSIC_DECL(S, dg2, GTI(S), 0);
-        STI(S, GTI(S) + 1);
-        _dt_annk(S);
-        var dg3 = 0;
-        var dgn = 2;
-        if (PEEKT(S) == 31) {
-            STI(S, GTI(S) + 1);
-            if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
-            dg3 = PEEKV(S);
-            _RSV_INTRINSIC_DECL(S, dg3, GTI(S), 0);
-            STI(S, GTI(S) + 1);
-            _dt_annk(S);
-            dgn = 3;
-        }
+        var dgn = _dt_names(S, 1);   # 6.7.20: the later names, as PARSE_VAR reads them
+        var dg2 = _dtn2;
+        var dg3 = _dtn3;
         # v6.6.4: ONE `public` covers EVERY name of the declaration. _GVAR_VIS clears the
         # marker after each stamp, so `public var A, B = f();` exposed A and stamped B
         # (and C) private. Restore it before each later name; the last stamp leaves it

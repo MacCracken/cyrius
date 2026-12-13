@@ -476,6 +476,30 @@ fn _dt_annk(S): i64 {
     if (t != 31 && t != 4 && t != 5) { return 0; }
     return _dt_ann_say(S, GTI(S) - 1, e);
 }
+# A destructure's LATER names, cursor on the `,` after its first: `, NAME [: T]` once or twice — each a name
+# (ERR_EXPECT), a reserved intrinsic refused when `rsv` is 1 (`_RSV_INTRINSIC_DECL`; the declaration zone's replay
+# passes 0: pass 1 checked them), its annotation refused and stepped (`_dt_annk`). The count of names, 2 or 3;
+# `_dtn2` / `_dtn3` their offsets (`_dtn3` 0 for two). PARSE_VAR, PARSE_GVAR_REG and EMIT_GVAR_INITS' replay read
+# them alike — three open-coded copies before 6.7.20. CHANGELOG [6.7.20]
+var _dtn2 = 0;
+var _dtn3 = 0;
+fn _dt_names(S, rsv): i64 {
+    _dtn3 = 0;
+    _dtn2 = _dt_name_at(S, rsv);
+    if (PEEKT(S) != 31) { return 2; }
+    _dtn3 = _dt_name_at(S, rsv);
+    return 3;
+}
+# One of them: the `,` stepped, the name read (its offset), checked and stepped, its annotation stepped.
+fn _dt_name_at(S, rsv): i64 {
+    STI(S, GTI(S) + 1);   # consume ,
+    if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
+    var n = PEEKV(S);
+    if (rsv == 1) { _RSV_INTRINSIC_DECL(S, n, GTI(S), 0); }
+    STI(S, GTI(S) + 1);
+    _dt_annk(S);
+    return n;
+}
 
 # The right-hand side of a destructure (cursor on it) must be ONE whole call: `f(`, `g<..>(` or
 # `x.m(`, with `;` right after its `)`. `dm(17, 5) + (k / 9) - 11` opens with the same tokens and
