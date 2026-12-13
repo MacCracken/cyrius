@@ -130,12 +130,13 @@ fn IS_JUMP_TARGET(S, off): i64 {
 }
 
 # 6.7.20 — the compactor's first step: sort this fn's NOP runs by CP (the stable insertion sort stage 4 always ran —
-# the picker patches intervals in interval order, not emit order, so the table is not CP-sorted) and fill
-# `_nrs_pre` with their prefix sums (`_nrs_pre[k]` = the bytes of runs 0..k-1). Every repair stage only SUMS the
-# runs below a position, so sorting first changes no answer, and each answer becomes a bisect (`_nop_shift_at`)
-# instead of a scan of every run per jump source, fixup and target — up to 1024 x 1024 per fn. The same sort +
-# prefix + bisect as the whole-program table's (`_wp_sort_prefix` / `_wp_shift`, src/common/ir.cyr). The buffer
-# is allocated once, for the table's 1024 runs plus the total. CHANGELOG [6.7.20]
+# the picker's rewrites (`_ra_rewrite`) arrive in CP order, but the frame trim (`_ra_frame_trim`) then appends its
+# dead-save run, which lies below fn_start, and its restore blocks, and `_nopf_flush` its fills, so the table is
+# not CP-sorted) and fill `_nrs_pre` with their prefix sums (`_nrs_pre[k]` = the bytes of runs 0..k-1). Every
+# repair stage only SUMS the runs below a position, so sorting first changes no answer, and each answer becomes a
+# bisect (`_nop_shift_at`) instead of a scan of every run per jump source, fixup and target — up to 1024 x 1024
+# per fn. The same sort + prefix + bisect as the whole-program table's (`_wp_sort_prefix` / `_wp_shift`,
+# src/common/ir.cyr). The buffer is allocated once, for the table's 1024 runs plus the total. CHANGELOG [6.7.20]
 var _nrs_pre = 0;
 fn _nop_sort_prefix(S, nrn): i64 {
     var si = 1;
