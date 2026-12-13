@@ -1767,8 +1767,9 @@ another narrow kind of the same width (`i8` vs `u8`, `i32` vs `f32`, 6.7.10) and
 another 8-byte type — `f64`, `bool` or a `*T` where the other definition has an untyped field, or
 a `*T` with another pointee (`*u8` vs `*i64`, `*A` vs `*B`, `*Box<i32>` vs `*Box<i64>`). Through
 6.7.19 those 8-byte changes were silent, and code written against the second definition computed
-with the first one's type (an `f64` add of an untyped field's bits). `u64` and `i64` compile alike
-and do not warn; an identical redefinition is silent.
+with the first one's type (an `f64` add of an untyped field's bits). `u64` and `i64` — as fields,
+or as the pointee of a `*u64` / `*i64` — compile alike and do not warn; an identical redefinition is
+silent.
 
 Anything else is a **compile error that names the type**. Before v6.6.10 an unknown name was
 silently an 8-byte i64, and three cases were silent miscompiles:

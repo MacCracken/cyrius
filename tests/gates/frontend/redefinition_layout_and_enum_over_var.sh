@@ -12,7 +12,8 @@
 #     prani DcBlocker shape, an 8-byte struct type — which still builds and warns, now at line 5.)
 #     6.7.20: an 8-byte field's type counts too — f64, bool and a `*T`'s pointee (sp_f64, sp_f64r,
 #     sp_bool, sp_ptr, sp_step, sp_elem, sp_pab, sp_ppab, sp_genw, un_ptr, un_bool) — while u64 / i64
-#     (no recorded kind) and every identically spelled pointer field stay silent (sp_u64, sp_pself,
+#     (no recorded kind), a `*u64` / `*i64` pointee (stepped alike: sp_pu64, as the guide says) and every
+#     identically spelled pointer field stay silent (sp_u64, sp_pself,
 #     sp_pbelow, sp_ppbelow, sp_ppself, sp_fsame, sp_semi): the 6.6.11 note that "f64 / i64 / untyped
 #     do not differ to the parser" was stale from 6.6.10 (GFFK) on
 #     (issues/2026-12-09-struct-redefinition-ignores-an-8-byte-fields-type.md).
@@ -107,6 +108,9 @@ syscall(60, sizeof(U));'
 fx sp_u64 'struct SP { a; b; }
 struct SP { a; b: u64; }
 syscall(60, sizeof(SP));'
+fx sp_pu64 'struct SP { a; b: *u64; }
+struct SP { a; b: *i64; }
+syscall(60, sizeof(SP));'
 fx sp_pself 'struct SP { a; p: *SP; }
 struct SP { a; p: *SP; }
 syscall(60, sizeof(SP));'
@@ -172,7 +176,7 @@ for c in x86 aarch64; do
   for f in sp_f64 sp_f64r sp_bool sp_ptr sp_step sp_elem sp_pab sp_ppab sp_genw; do expect "$c" $f "struct 'SP' $LAY" 1; done
   expect "$c" un_ptr      "union 'U' $LAY" 1
   expect "$c" un_bool     "union 'U' $LAY" 1
-  for f in sp_u64 sp_pself sp_pbelow sp_ppbelow sp_ppself sp_fsame sp_semi; do expect "$c" $f "$LAY" 0; done
+  for f in sp_u64 sp_pu64 sp_pself sp_pbelow sp_ppbelow sp_ppself sp_fsame sp_semi; do expect "$c" $f "$LAY" 0; done
   expect "$c" ev_call      "duplicate symbol 'A' $EOV" 1
   expect "$c" ev_str       "duplicate symbol 'A' $EOV" 1
   expect "$c" ev_zero      "duplicate symbol 'A' redefined with conflicting value" 1   # 6.7.12 (D30): a constant zero is compared
