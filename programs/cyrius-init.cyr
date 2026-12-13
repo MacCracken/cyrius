@@ -28,7 +28,7 @@
 # pass walks each byte and replaces `{KEY}` from the module-level _sv_*
 # context globals (set once per scaffold before any render). Known keys:
 #   {PROJ} {DESCRIPTION} {CYRIUS_VER} {DATE} {PROJ_TYPE} {BUILD_HINT}
-#   {RUST_LOC} {SRC_LOC} {SRC_LANG} {OLD_DIR} {CI_SRC} {CI_OUT} {VERSION}
+#   {RUST_LOC} {SRC_LOC} {SRC_LANG} {OLD_DIR} {CI_SRC} {CI_OUT} {VERSION} {NEXT_MAJOR}
 # {SRC_LOC} is the language-neutral name for {RUST_LOC}; both resolve to the same
 # value and {RUST_LOC} is kept only so an out-of-tree template does not break.
 # ci.yml / release.yml use {CI_SRC}/{CI_OUT} so --lib swaps the build
@@ -70,6 +70,9 @@ var _sv_olddir  = 0;
 # keeps an existing VERSION, so state.md must say that number, not the template's 0.1.0.
 # CHANGELOG [6.7.20]
 var _sv_version = 0;
+# {NEXT_MAJOR}: the major release after {VERSION} (`1.0` for a 0.x project, `2.0` for 1.3.0) — the roadmap's
+# stability target, so it stays true of a project that keeps a VERSION past 1.0. CHANGELOG [6.7.20]
+var _sv_next_major = 0;
 
 # ────────────────────────────────────────────────────────────
 # tiny IO helpers
@@ -268,6 +271,25 @@ fn _read_trimmed_line(path): i64 {
     return vbuf;
 }
 
+# {VERSION} and {NEXT_MAJOR} for the project at `root` (`_proj_version`, `_next_major`).
+fn _set_version(templates_dir, root): i64 {
+    _sv_version = _proj_version(templates_dir, root);
+    _sv_next_major = _next_major(_sv_version);
+    return 0;
+}
+# The major release after version `v` ("<major>.…"): "<major + 1>.0"; "1.0" when v starts with no digit (or with
+# more than nine).
+fn _next_major(v): i64 {
+    var n = 0;
+    var i = 0;
+    while (load8(v + i) >= 48 && load8(v + i) <= 57) {
+        if (i >= 9) { return "1.0"; }
+        n = n * 10 + load8(v + i) - 48;
+        i = i + 1;
+    }
+    if (i == 0) { return "1.0"; }
+    return _port_cat3(str_data(str_from_int(n + 1)), ".0", "");
+}
 # The project's version for {VERSION}: <root>/VERSION's first line when it has one (a port or an
 # in-place init keeps it), else the `version` template's (what a scaffold writes), else "?".
 fn _proj_version(templates_dir, root): i64 {
@@ -428,6 +450,7 @@ fn _subst_lookup(keyptr, keylen): i64 {
     if (keylen == 10) {
         if (memeq(keyptr, "CYRIUS_VER", 10) == 1) { return _sv_ver; }
         if (memeq(keyptr, "BUILD_HINT", 10) == 1) { return _sv_bhint; }
+        if (memeq(keyptr, "NEXT_MAJOR", 10) == 1) { return _sv_next_major; }
     }
     if (keylen == 9) {
         if (memeq(keyptr, "PROJ_TYPE", 9) == 1) { return _sv_ptype; }
@@ -1037,7 +1060,7 @@ fn _run_init(start): i64 {
 
     # files (skip-if-exists in in-place mode)
     _rw_wia(templates_dir, "version", proj_root, "VERSION", inplace);
-    _sv_version = _proj_version(templates_dir, proj_root);   # state.md's {VERSION}
+    _set_version(templates_dir, proj_root);   # state.md's {VERSION}, roadmap.md's {VERSION} / {NEXT_MAJOR}
     _rw_wia(templates_dir, "gitignore", proj_root, ".gitignore", inplace);
     # `lib/** -text`: cyrius.lock holds lib/'s exact bytes, so an autocrlf checkout fails
     # `deps --verify` / `--locked` (6.7.12, D10). CHANGELOG [6.7.12]
@@ -1790,7 +1813,7 @@ fn _run_port(start): i64 {
     if (ver == 0) { _eprint("  error: no cyrius toolchain detected — install first or set CYRIUS_VER\n"); return 1; }
     _sv_ver = ver;
 
-    _sv_version = _proj_version(templates_dir, target);   # state.md / roadmap.md {VERSION}
+    _set_version(templates_dir, target);   # state.md / roadmap.md {VERSION}, roadmap.md {NEXT_MAJOR}
     if (dry == 1) { _port_dry_run(templates_dir, target, name, loc); return 0; }
     if (_require_templates(templates_dir) != 0) { return 1; }
 

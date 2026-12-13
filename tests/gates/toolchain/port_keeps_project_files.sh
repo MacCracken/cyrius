@@ -19,7 +19,9 @@
 # existing ci.yml / release.yml moves to rust-old/.github/workflows/ (GitHub does not run it there:
 # a crate's release.yml publishes on every tag) and the Cyrius one is written; the manifest reads
 # `${file:VERSION}` (VERSION written only when absent) and state.md / the roadmap's M0 say its
-# number; `[test] stdlib` carries bench; every template fn has a doc comment (init's too); the dry
+# number — and every version the roadmap names follows it (6.7.20 review: lines still said v0.1.0 /
+# v0.2.0 beside an M0 of v1.3.0; the stability target is {NEXT_MAJOR}, the major after VERSION; init
+# in place, its CHANGELOG too); `[test] stdlib` carries bench; every template fn has a doc comment (init's too); the dry
 # run lists each moved name (target/ with its `cargo clean` note), each move-aside and each path as
 # create / skip / append; the .gitignore report names its lines, and `!/<old>/<lock>` is appended
 # for a moved lock file the .gitignore ignores (git's matching rules, checked against git itself).
@@ -42,6 +44,8 @@
 #   `_port_move` dropping a refused rename (59994ee0a, rc 0)             -> M1-M5 RED
 #   programs/cyrius-init.cyr before its lint cleanup (8 warnings, 2 deferrals) -> Z1 Z2 RED
 #   the move list without build.rs, .cargo/, uv.lock (85eed5c5e)        -> K12 K13 P19 Y6 Y7 Y8 RED
+#   the roadmap / changelog templates and cyrius-init.cyr at 5cdead16f (M0 the only {VERSION}; v0.1.0,
+#   v0.2.0, v0.3.0, v1.0 hard-coded)                                      -> V10 V11 V12 V13 RED
 # Written pipefail-safe (no `cmd; x=$?` after a failing command), and listed in
 # gates_verdict_under_pipefail.sh so it stays so.
 set -u
@@ -175,6 +179,17 @@ is "V6 state.md says VERSION's number" 1 "$(grep -c '^\*\*2\.5\.0\*\* — ported
 is "V7 the roadmap's M0 says it" 1 "$(grep -c '^### M0 — Port scaffold (v2\.5\.0)' "$P3/docs/development/roadmap.md")"
 is "V8 VERSION kept" "2.5.0" "$(tr -d '[:space:]' < "$P3/VERSION")"
 is "V9 state.md lists bench in the test stdlib" 1 "$(grep -c '(`\[test\] stdlib`, test / bench / fuzz builds only) — assert, bench$' "$P3/docs/development/state.md")"
+# V10-V13 (the 6.7.20 review): the roadmap (and init's CHANGELOG) say no version but the project's — its M1 / M2 name no
+# number, its stability target is the major after VERSION ({NEXT_MAJOR}); a 0.x project's still reads v1.0
+is "V10 a VERSION 2.5.0 port's roadmap names no 0.x version" 0 "$(grep -c 'v0\.' "$P3/docs/development/roadmap.md")"
+is "V11 ... its criteria are the next major's, defined before tagging VERSION" "1 1 1" \
+    "$(grep -c '^## v3\.0 criteria$' "$P3/docs/development/roadmap.md") $(grep -c '^_Define before tagging v2\.5\.0:_$' "$P3/docs/development/roadmap.md") $(grep -c '^- \[ \] CHANGELOG complete from v2\.5\.0 onward$' "$P3/docs/development/roadmap.md")"
+is "V12 a port with no VERSION: the roadmap's M0 v0.1.0, its target v1.0, M1 the next release" "1 1 1" \
+    "$(grep -c '^### M0 — Port scaffold (v0\.1\.0)' "$P2/docs/development/roadmap.md") $(grep -c '^## v1\.0 criteria$' "$P2/docs/development/roadmap.md") $(grep -c '^### M1 — Surface parity (next release)$' "$P2/docs/development/roadmap.md")"
+P4="$W/v/inplace"; mkdir -p "$P4"; printf '3.0.0\n' > "$P4/VERSION"
+rc=0; ( cd "$P4" && "$CY" init . ) > "$W/v13.out" 2>&1 || rc=$?
+is "V13 init in place keeps VERSION 3.0.0: state.md, the roadmap's M0, its v4.0 target and CHANGELOG.md say it, no 0.x" "0 1 1 1 1 0" \
+    "$rc $(grep -c '^\*\*3\.0\.0\*\* — scaffolded' "$P4/docs/development/state.md") $(grep -c '^### M0 — Scaffold (v3\.0\.0)' "$P4/docs/development/roadmap.md") $(grep -c '^## v4\.0 criteria$' "$P4/docs/development/roadmap.md") $(grep -c '^## \[3\.0\.0\]$' "$P4/CHANGELOG.md") $(cat "$P4/docs/development/roadmap.md" "$P4/CHANGELOG.md" | grep -c '0\.1\.0\|v0\.')"
 
 # ── L: `!/<old>/Cargo.lock` exactly when the .gitignore ignores the moved lock (git decides) ──
 echo "L — the lock negation follows git's own matching:"
