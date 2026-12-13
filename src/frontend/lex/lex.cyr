@@ -208,28 +208,35 @@ fn FM_BUILD(S): i64 {
 # two genuinely different files would be judged same-file and see each other. Silent
 # mis-scoping, in the direction of wrongly ALLOWING access. Callers must fail closed
 # on -1 rather than treat it as a file id.
+# The index of the file-map entry whose span holds `expanded_line`, or -1 (none does). FM_BUILD records the markers in
+# stream order, one per line, so the entries' start lines strictly ascend and each span [start, start + count) ends
+# before the next one's marker: the last entry starting at or before the line is the only one that can hold it, and
+# a bisection finds it — FM_FILEID and FM_SITE each walked every entry (a self-compile's 16,119 FM_FILEID calls made
+# 1.6 M loop steps over 202 entries). CHANGELOG [6.7.20]
+fn _fm_span(S, expanded_line): i64 {
+    var lo = 0;
+    var hi = load64(S + 0x71A000);
+    while (lo < hi) {   # entries below `lo` start at or before the line; those from `hi` after it
+        var mid = (lo + hi) / 2;
+        if (load64(S + 0x71A040 + mid * 24) <= expanded_line) { lo = mid + 1; } else { hi = mid; }
+    }
+    if (lo == 0) { return 0 - 1; }
+    var e = S + 0x71A040 + (lo - 1) * 24;
+    # v6.5.3: MASK — the high 32 bits of the count word carry the span's source-line base. Left unmasked, `start +
+    # lines` overflows into the billions and the range check is always true: every line resolves to one file id,
+    # which is silent `private` mis-scoping (two different files judged same-file, access wrongly ALLOWED), not
+    # just a bad diagnostic.
+    if (expanded_line < load64(e) + (load64(e + 8) & 0xFFFFFFFF)) { return lo - 1; }
+    return 0 - 1;
+}
+
 fn FM_FILEID(S, expanded_line): i64 {
     var cnt = load64(S + 0x71A000);
     if (cnt == 0) { return 0; }
-    var i = 0;
-    while (i < cnt) {
-        var start = load64(S + 0x71A040 + i * 24);
-        # v6.5.3: MASK — the high 32 bits now carry the span's source-line base. Left
-        # unmasked, `start + lines` overflows into the billions, the range check below is
-        # true for the FIRST entry always, and every line resolves to one file id. That is
-        # silent `private` mis-scoping (two different files judged same-file, access
-        # wrongly ALLOWED), not just a bad diagnostic.
-        var lines = load64(S + 0x71A040 + i * 24 + 8) & 0xFFFFFFFF;
-        if (expanded_line >= start) {
-            if (expanded_line < start + lines) {
-                # Canonical: the NAME offset, not the entry index — one file spans
-                # several entries once resume markers exist. +1 keeps it 1-based so 0
-                # stays available for "not in any mapped file".
-                return load64(S + 0x71A040 + i * 24 + 16) + 1;
-            }
-        }
-        i = i + 1;
-    }
+    var k = _fm_span(S, expanded_line);
+    # Canonical: the NAME offset, not the entry index — one file spans several entries once resume markers exist.
+    # +1 keeps it 1-based so 0 stays available for "not in any mapped file".
+    if (k >= 0) { return load64(S + 0x71A040 + k * 24 + 16) + 1; }
     # Not in any mapped file. If the map is complete that genuinely means the main
     # source; if it overflowed we cannot tell, so say so instead of guessing.
     if (_fm_overflowed != 0) { return 0 - 1; }
@@ -244,23 +251,14 @@ fn FM_FILEID(S, expanded_line): i64 {
 var _fm_site_line = 0;
 fn FM_SITE(S, expanded_line): i64 {
     _fm_site_line = expanded_line;
-    var cnt = load64(S + 0x71A000);
-    # Find which file contains this line
-    var i = 0;
-    while (i < cnt) {
-        var start = load64(S + 0x71A040 + i * 24);
-        # v6.5.3: low 32 = line count, high 32 = the source line this span STARTS on.
-        var _lw = load64(S + 0x71A040 + i * 24 + 8);
-        var lines = _lw & 0xFFFFFFFF;
-        var _base = _lw >> 32;          # `>>` is LOGICAL in cyrius (`>>>` is arithmetic)
-        if (_base < 1) { _base = 1; }
-        if (expanded_line >= start && expanded_line < start + lines) {
-            _fm_site_line = expanded_line - start + _base;
-            return load64(S + 0x71A040 + i * 24 + 16);
-        }
-        i = i + 1;
-    }
-    return 0 - 1;
+    var k = _fm_span(S, expanded_line);   # the span holding the line (6.7.20)
+    if (k < 0) { return 0 - 1; }
+    var e = S + 0x71A040 + k * 24;
+    # v6.5.3: low 32 = line count, high 32 = the source line this span STARTS on.
+    var _base = load64(e + 8) >> 32;   # `>>` is LOGICAL in cyrius (`>>>` is arithmetic)
+    if (_base < 1) { _base = 1; }
+    _fm_site_line = expanded_line - load64(e) + _base;
+    return load64(e + 16);
 }
 
 fn FM_LOOKUP(S, expanded_line): i64 {
