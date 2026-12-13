@@ -24,6 +24,16 @@
 #      the pass stepped the whole entry — PP_LEXST and PP_LEXST_INSTR per byte, ISREF per line — into a copy it then
 #      discarded. Row N's entry (148,696 bytes, 4,001 lines): the parent 4,002 ISREF and 178,698 PP_LEXST_INSTR
 #      calls; the tree 1 and 30,002. Bound: ISREF under one per 10 lines, PP_LEXST_INSTR under one per 4 bytes.
+#   R2 (6.7.20) an entry that holds a `#ref "` is walked as the line passes walk theirs: the machine skipped for a
+#      byte that cannot move it, a run inside a line copied whole (`_pp_run` / `_pp_copy`). Row N's entry with a
+#      `#ref "r.toml"` line in front, against row N's: the parent added 148,696 PP_LEXST_INSTR calls (one per byte)
+#      and 3 `_pp_copy`; the tree 8,000 and 6,004. Bound: under one PP_LEXST_INSTR per 10 bytes, at least one
+#      `_pp_copy` per line. src/frontend/lex/pp/pass.cyr.
+#   M  (6.7.20) `_pp_mod_scan` (src/frontend/lex/pp/include.cyr), which looks for the cbt prelude's `#@module` /
+#      `#@srcline` lines and on a raw entry walks every line of it on every compile, walks a line the same way.
+#      Row N's entry against itself with a `#@srcline` line in front (the scan stops there): the parent's
+#      difference was 148,692 PP_LEXST calls and no `_pp_run`; the tree's 7,996 and 6,000. Bound: under one
+#      PP_LEXST per 10 bytes, at least one `_pp_run` per line.
 #   P  the preprocessor's walks over included text: PP_IFDEF_PASS skips blanks (PP_SKIP_WS) only at a line start,
 #      not from every byte, and it and PP_NEUT_FMARK advance the lexical machine (PP_LEXST) only for a byte that can
 #      move it (`"` `#` `'` in code, the newline in a comment — directive.cyr above PP_LEXST_INSTR). A self-compile
@@ -138,6 +148,9 @@
 # R (6.7.20): the parent of its fix -> RED (4,002 ISREF, 178,698 PP_LEXST_INSTR).
 # A2 (6.7.20): the parent of its fix -> RED (42,067 calls for 18,028 tokens; 24,002 LEXATTRWORD calls on row N's).
 # N (6.7.20): the parent of its fix -> RED (14,001 FM_ATBOL calls for 4,001 lines; no `_lex_eol`).
+# R2 / M (6.7.20, the lane review): the parent of the fix -> RED on both (148,696 PP_LEXST_INSTR and 3 `_pp_copy`;
+# 148,692 PP_LEXST and -1 `_pp_run`); PP_REF_PASS's run copy removed (the guard kept) -> RED on R2 (`_pp_copy`);
+# `_pp_mod_scan`'s run step removed (the guard kept) -> RED on M (`_pp_run`).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=hot_path_call_counts
@@ -202,6 +215,35 @@ if run "$D/n.cyr"; then
     ND=$(( $(count ISDEFINE) + $(count ISIFDEF) ))   # P3 for the entry's own lines (PP_PASS, then PP_IFDEF_PASS)
     if [ "$ND" -ge $((NL / 10)) ]; then echo "FAIL: $G [P3]: $ND ISDEFINE + ISIFDEF calls for an entry of $NL lines (bound $((NL / 10)))"; FAIL=1
     else echo "  ok [P3] $ND ISDEFINE + ISIFDEF calls for an entry of $NL lines (bound $((NL / 10)))"; fi
+fi
+
+# ── R2 / M: the entry's other whole-text walks step runs, not bytes ──────────────────────────────────────────
+# Row N's entry with one line in front, against row N's own: `#ref "r.toml"` makes PP_REF_PASS walk the entry (row
+# R's early return no longer applies) and `#@srcline` stops `_pp_mod_scan` at line 1 (on a raw entry it walks every
+# line). Each difference is the one walk's calls.
+printf 'K = 7\n' > "$D/r.toml"
+{ printf '#ref "r.toml"\n'; cat "$D/n.cyr"; } > "$D/nr.cyr"
+{ printf '#@srcline\n'; cat "$D/n.cyr"; } > "$D/ns.cyr"
+pcount() {  # pcount <file in $D>: "PP_LEXST PP_LEXST_INSTR _pp_copy _pp_run" compiling it from $D, or x
+    rm -f "$D/cov.txt"
+    prc=0; (cd "$D" && "$D/cc_cov" < "$1" > prog 2> prog.err) || prc=$?
+    if [ ! -s "$D/cov.txt" ] || [ "$prc" -ne 0 ]; then echo x; return; fi
+    chmod +x "$D/prog"; xrc=0; "$D/prog" || xrc=$?
+    if [ "$xrc" -ne $((1999 & 255)) ]; then echo x; return; fi
+    echo "$(count PP_LEXST) $(count PP_LEXST_INSTR) $(count _pp_copy) $(count _pp_run)"
+}
+CN=$(pcount n.cyr); CR=$(pcount nr.cyr); CS=$(pcount ns.cyr)
+if [ "$CN" = x ] || [ "$CR" = x ] || [ "$CS" = x ]; then
+    echo "FAIL: $G [R2/M]: row N's entry with a #ref or #@srcline line did not compile to its exit $((1999 & 255)) ($CN / $CR / $CS)"; FAIL=1
+else
+    NB=$(wc -c < "$D/n.cyr" | tr -d ' '); NL=$(wc -l < "$D/n.cyr" | tr -d ' ')
+    set -- $CN; nL=$1; nI=$2; nC=$3; nR=$4
+    set -- $CR; dI=$(($2 - nI)); dC=$(($3 - nC))
+    if [ "$dI" -ge $((NB / 10)) ] || [ "$dC" -lt "$NL" ]; then echo "FAIL: $G [R2]: PP_REF_PASS over a $NB-byte entry: $dI PP_LEXST_INSTR calls (bound $((NB / 10))), $dC _pp_copy calls (bound: at least $NL, one per line)"; FAIL=1
+    else echo "  ok [R2] PP_REF_PASS over a $NB-byte entry: $dI PP_LEXST_INSTR calls, $dC run copies for $NL lines"; fi
+    set -- $CS; dL=$((nL - $1)); dR=$((nR - $4))
+    if [ "$dL" -ge $((NB / 10)) ] || [ "$dR" -lt "$NL" ]; then echo "FAIL: $G [M]: _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 10))), $dR _pp_run calls (bound: at least $NL, one per line)"; FAIL=1
+    else echo "  ok [M] _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls, $dR runs stepped for $NL lines"; fi
 fi
 
 # ── P: the preprocessor's per-byte walks ─────────────────────────────────────────────────────────────────────

@@ -524,14 +524,22 @@ fn _pp_mod_scan(base, n, pos): i64 {
             hit = 0 - 1;
             if (cur >= 0) { if (ln > cl0) { if (ln <= mend) { hit = cur; hl0 = cl0; } } }
         }
+        # The line's bytes are walked as the line passes walk them — the machine skipped for a byte that cannot move
+        # it, and a run that cannot move it stepped over whole (directive.cyr, above PP_LEXST_INSTR and
+        # `_pp_code_end`): PP_PASS runs this over the whole entry on every compile without a cbt prelude.
+        # CHANGELOG [6.7.20]
         var go = 1;
         while (go == 1) {
             if (p >= n) { go = 0; }
             else {
                 var b = load8(base + p);
-                if (load8(base + p) == 35) { st = PP_LEXST_AT(base, p, n, st); } else { st = PP_LEXST(st, load8(base + p)); }
+                var adv = 1;
+                if (st == 0) { if (b != 34) { if (b != 35) { if (b != 39) { adv = 0; } } } } elif (st == 3) { if (b != 10) { adv = 0; } }
+                if (adv == 1) {
+                    if (load8(base + p) == 35) { st = PP_LEXST_AT(base, p, n, st); } else { st = PP_LEXST(st, load8(base + p)); }
+                }
                 p = p + 1;
-                if (b == 10) { go = 0; }
+                if (b == 10) { go = 0; } else { p = _pp_run(base, p, n, st, 0); }
             }
         }
         ln = ln + 1;
