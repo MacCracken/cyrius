@@ -29,6 +29,14 @@
 #       of a cut name (`AbcdefghijAbc…("div", …)` for a 77-byte `…Abcdefghij.create`), exit 0. The
 #       copy takes the env reader's whole value: 77 and 255 bytes are called whole; 256 is the
 #       reader's own refusal (6.6.20: a warning naming the variable, the default `h` + prelude).
+#   R5  (met with it, once R1's cut was gone) the emitter decodes each token's span, `offset << 24 |
+#       length` with bit 48 the async flag: past 16 MiB the offset wrapped into the flag. A
+#       16,800,046-byte source ending `function fff() { return 1; }` `let zzz = 42;` emitted
+#       `async function aaa() { return a; }` `let aaa = aa;`, exit 0. --emit-js refuses a source
+#       over 16,777,215 bytes by name (src/frontend/ts/driver.cyr; --lex-ts / --parse-ts decode no
+#       span and keep the 24 MiB cap): 16,777,215 bytes ending in that tail -> whole, the fn plain
+#       and both names right (R5a); one byte more -> rc 1, nothing written, the message (R5b);
+#       the tail again past 16 MiB (the measured shape) -> refused the same way (R5c).
 #
 # MUTATION LEDGER (6.7.20, each a scratch copy of src/ + this gate, build/cycc rebuilt from it):
 #   M1  `_ej` back to `if (_js_len >= 2097152) { return 0; }`            -> RED R1, R2a
@@ -37,6 +45,8 @@
 #   M4  `_js_cap = 1073741824;` (a literal, not `_output_cap`)           -> RED R2b
 #   M5  the type-name count clamped to 512 again                         -> RED R3
 #   M6  the pragma copy bounded at 63 again                              -> RED R4 (77, 255)
+#   M7  the driver's `bl > 16777215` refusal deleted                     -> RED R5b, R5c (async aaa)
+#   M8  the refusal one byte early (`bl > 16777214`)                     -> RED R5a
 #   Real tree -> GREEN.
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -177,6 +187,48 @@ if [ "$rc" = 0 ] && [ "$(cat "$T/r4.err")" = 'warning: ignoring CYRIUS_JSX_PRAGM
 else
     _bad "R4 — a 256-byte CYRIUS_JSX_PRAGMA: rc $rc, stderr '$(cat "$T/r4.err")', last line '$(tail -n 1 "$T/r4.js" | head -c 120)'"
 fi
+
+# ── R5 — a source the 24-bit spans cannot address is refused, the last one they can is whole ─
+# A filler of `let` lines and a tail whose fn would read as async and whose names would come
+# from the wrong offset if a span wrapped; the expected JS is the filler + the tail as the
+# emitter re-indents it (streamed into cmp: two 16 MiB files at most under $T, never three).
+TAIL='function fff() { return 1; }
+let zzz = 42;
+'
+TAILJS='function fff() {
+  return 1;
+}
+let zzz = 42;
+'
+FILL=$((16777215 - ${#TAIL}))
+_gen $FILL "$T/r5.ts"
+printf '%s' "$TAIL" >> "$T/r5.ts"
+n5=$(wc -c < "$T/r5.ts" | tr -d ' ')
+_emit "$CC" "$T/r5.ts" r5
+if [ "$n5" != 16777215 ]; then
+    _bad "R5a — the generator wrote $n5 bytes, not 16,777,215"
+elif [ "$_rc" = 0 ] && { head -c $FILL "$T/r5.ts"; printf '%s' "$TAILJS"; } | cmp -s - "$T/r5.js"; then
+    _ok "R5a — a 16,777,215-byte source: rc 0, whole, its last fn not async and its names its own"
+else
+    _bad "R5a — a 16,777,215-byte source: rc $_rc, tail '$(tail -n 4 "$T/r5.js" | tr '\n' '|' | head -c 120)' (want '$(printf '%s' "$TAILJS" | tr '\n' '|')')"
+fi
+rm -f "$T/r5.js"
+# R5b one byte more (2^24: a token as long as the source would not fit the length field);
+# R5c the tail again, past 16 MiB — the shape that came out async and misnamed.
+printf ' ' >> "$T/r5.ts"
+for row in b c; do
+    [ "$row" = c ] && printf '%s' "$TAIL" >> "$T/r5.ts"
+    n5=$(wc -c < "$T/r5.ts" | tr -d ' ')
+    _emit "$CC" "$T/r5.ts" r5
+    want="error: --emit-js: the source is $n5 bytes, over the 16777215 that 24-bit token spans address; nothing written"
+    o=$(wc -c < "$T/r5.js" | tr -d ' ')
+    if [ "$_rc" = 1 ] && [ "$o" = 0 ] && [ "$(cat "$T/r5.err")" = "$want" ]; then
+        _ok "R5$row — a $n5-byte source: rc 1, nothing written, refused by name"
+    else
+        _bad "R5$row — a $n5-byte source: rc $_rc, $o bytes written (tail '$(tail -n 4 "$T/r5.js" | tr '\n' '|' | head -c 120)'), stderr '$(head -c 200 "$T/r5.err")' (want rc 1, 0 bytes, '$want')"
+    fi
+done
+rm -f "$T/r5.ts" "$T/r5.js"
 
 if [ "$fail" = 0 ]; then echo "PASS $G"; exit 0; fi
 echo "FAIL $G"

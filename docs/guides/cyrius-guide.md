@@ -11088,8 +11088,15 @@ is out of range. The output is tested to round-trip through `node --check`
 The JavaScript is built in the compiler's output buffer (1 GiB) and written whole. Output that
 would pass the buffer is refused by name — `error: --emit-js: output exceeds 1073741824 bytes;
 nothing written`, exit 1, nothing on stdout. Before 6.7.20 the emitter stopped storing at
-2 MiB and exited 0, so a module of more than 2,097,152 bytes of JS came out cut. Pinned by
-`tests/gates/toolchain/emit_js_size_caps.sh`. See CHANGELOG [6.7.20].
+2 MiB and exited 0, so a module of more than 2,097,152 bytes of JS came out cut.
+
+The source `--emit-js` reads is at most 16,777,215 bytes: the emitter decodes each token's span
+(a 24-bit offset and a 24-bit length), so a longer source is refused by name — `error:
+--emit-js: the source is N bytes, over the 16777215 that 24-bit token spans address; nothing
+written`, exit 1. Before 6.7.20 a span past 16 MiB wrapped: text came from the wrong offset and a
+plain function read as `async`, at exit 0. `--lex-ts` and `--parse-ts` decode no span and keep
+the 24 MiB source cap. Pinned by `tests/gates/toolchain/emit_js_size_caps.sh`. See CHANGELOG
+[6.7.20].
 
 ### Platform & Build Support
 
