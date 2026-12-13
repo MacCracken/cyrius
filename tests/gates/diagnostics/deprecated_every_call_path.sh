@@ -51,7 +51,8 @@
 #   b. the tail path names the cursor again                     -> 7 red (filed 4 and 15, verbatim row)
 #   c. one site back to `_vis_check` alone: `&fn` -> 13 red; method-dot 6; scalar operator 6;
 #        struct-result operator 6; retptr receive 6; pair receive 5; each PE vector path (`_f2c`,
-#        `_f4c`, `_try_vector_call_assign`, `_rc`) 4 (both PE compilers, lines and columns)
+#        `_f4c`, `_try_vector_call_assign`, `_rc`) 4 (both PE compilers, lines and columns). 6.7.20:
+#        the two receives are one `_var_srcv`, and `_f2c` / `_f4c` / the assignment one `_vrcv_pe_call`
 #   d. an instance does not inherit its base's bit              -> 6 red (generic 3 14)
 #   e. no one-warning-per-site record                           -> 11 red (generic 10 twice, 12 three
 #        times; vec 6 twice on x86, aarch64, cx and the native fork)

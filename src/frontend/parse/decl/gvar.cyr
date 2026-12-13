@@ -1471,7 +1471,7 @@ fn PARSE_GVAR_REG(S): i64 {
     #
     # SLVAR(vcnt) keeps the "last var" pointer in sync with the runtime-
     # store path (which SLVAR's inside EMIT_GVAR_INITS's replay loop —
-    # see line ~900). Programs like `var x = 42;` with no main rely on
+    # `_gv_slvar` after each store). Programs like `var x = 42;` with no main rely on
     # the entry-trailing `EVLOAD(GLVAR())` → EEXIT to use the last var
     # as the exit code (aarch64 ci's literal-only test cases hit this
     # exact shape: `var x = 42;` expects exit 42). Without this call,

@@ -1284,7 +1284,7 @@ fn PARSE_FIELD_LOAD(S, noff): i64 {
             # + ELODC) rather than direct EFLLOAD against the slot
             # number. Reason: the regalloc post-body peephole pins
             # hot user-locals to callee-saved registers via "time-
-            # sliced sharing" (parse/fn.cyr v5.6.20). The picker
+            # sliced sharing" (`_fn_ra_pick`, parse/fn/def.cyr; v5.6.20). The picker
             # treats any slot accessed only through `mov rax,
             # [rbp+disp]` / `mov [rbp+disp], rax` as eligible for
             # register routing — it bars `&local` (lea) accesses,

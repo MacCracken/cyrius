@@ -392,9 +392,9 @@ fn PARSE_VAR(S): i64 {
                     # generic call — `var m: M<i32> = mk<i32>(...)` — annotated pscale as the
                     # packed instance sid (M$i32), but the generic callee returns the BASE
                     # layout (proven: the inferred `var x = mk<i32>(...)` path re-derives from
-                    # the base at line ~1670 and reads the right values). The instance-sized
+                    # the base in the v6.3.16 block below and reads the right values). The instance-sized
                     # receive then mis-routed the ABI (base 16B → asv_pair) AND hard-errored at
-                    # the base≠instance sid check (:1760/:1860). Reset pscale to 0 so the
+                    # the base≠instance sid check (`_var_srcv`'s). Reset pscale to 0 so the
                     # inferred logic below re-derives the receive from the callee's BASE return,
                     # unifying explicit with the (correct) inferred path. Gated on a GENERIC
                     # callee (GFTP!=0) so non-generic struct-returning fns are untouched; the
@@ -418,8 +418,8 @@ fn PARSE_VAR(S): i64 {
                         if (_inf_sz > 16) { pscale = 0 - _look_sid; }
                         elif ((_inf_sz > 8) && (_look_sid != _STR_SID(S))) { pscale = 0 - _look_sid; }
                     }
-                    # v5.10.2 paired with parse/fn.cyr's
-                    # rough-scan: ≤16-byte struct returns (Str,
+                    # v5.10.2 paired with the fn definition's
+                    # rough-scan (`_fn_ret_stash_scan`, parse/fn/def.cyr): ≤16-byte struct returns (Str,
                     # any small struct) flow through scalar
                     # rax/rdx — NOT retptr. asv path uses
                     # retptr/multi-slot machinery; gate it on
