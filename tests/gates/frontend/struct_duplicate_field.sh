@@ -23,11 +23,15 @@
 #   (6.7.19: `5` `5`); --strict refuses it, nothing written.
 # Axis 3 (cyrius build, a throwaway CYRIUS_HOME): the default warns and builds; `cyrius build --strict` and
 #   `[build] strict = true` refuse it, nothing written.
+# Axis 4 (the seed-built gen1, cybs's compile of src/main.cyr): a 48-field `#derive(accessors)` struct, distinct (C1)
+#   and with a duplicate at field 40 (C2), compiles byte-identically to cycc — the derive's shadow table is sized for
+#   cybs too (6.7.20 fe review fix).
 #
 # MUTATIONS (6.7.20, measured): `_sfield_dup` returning 0 at its top -> RED 48 rows (every row but the controls and E1);
 # its `_sname_minted` early return deleted -> RED G1 / G2 on the four forks (the instance `Box$i32` reported too);
 # `_strict_mode` read as 0 there -> RED 21 rows (S2 U2 G2 T1s on the four forks, R2, B2, B3); its `TOKTYP` guard
-# deleted -> RED E1 / E1s on the four forks (`declares field 't' twice` after "expected identifier").
+# deleted -> RED E1 / E1s on the four forks (`declares field 't' twice` after "expected identifier"); `_pp_dshadow`
+# declared `[32]` (32 bytes under cybs) -> RED C1 / C2 (gen1's bytes differ; exit 80, want 87).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: struct_duplicate_field: cannot cd to $ROOT"; exit 1; }
@@ -178,6 +182,47 @@ bld "B1 cyrius build (the default)" - 0
 bld "B2 cyrius build --strict" - 1 --strict
 bld "B3 [build] strict = true" "strict = true" 1
 [ "$FAIL" = "$x" ] && echo "  ok axis 3: cyrius build warns and builds; --strict and [build] strict = true refuse it, nothing written"
+
+# ── axis 4: the seed-built gen1 (cybs's compile of src/main.cyr) derives like cycc ─────────
+# The derive's per-field shadow table (`_pp_dshadow`, src/frontend/lex/pp/serialize.cyr) holds one byte per field, up
+# to 256. It was declared `[32]`: 256 bytes under cycc (a top-level array is N*8 bytes there) but 32 under cybs (N
+# bytes), so in gen1 a derive past 32 fields wrote into the next globals — the `#define` flag table's count was zeroed
+# and both flags were lost (exit 80, not 87). Measured (6.7.20 fe review fix): the table back at `[32]` -> C1 and C2
+# RED. Each row: gen1's binary is byte-identical to cycc's, the diagnostics alike, and the exit.
+x=$FAIL
+[ -x bootstrap/asm ] || { echo "FAIL: struct_duplicate_field: bootstrap/asm (the seed) is missing — axis 4 cannot run"; exit 1; }
+bootstrap/asm < bootstrap/cybs.cyr > "$W/cybs" 2> /dev/null || true
+chmod +x "$W/cybs" 2> /dev/null || true
+[ -s "$W/cybs" ] || { echo "FAIL: struct_duplicate_field: the seed did not assemble bootstrap/cybs.cyr"; exit 1; }
+"$W/cybs" < src/main.cyr > "$W/gen1" 2> /dev/null || true
+chmod +x "$W/gen1" 2> /dev/null || true
+[ -s "$W/gen1" ] || { echo "FAIL: struct_duplicate_field: cybs produced no gen1 from src/main.cyr"; exit 1; }
+# wide <file> <index of a duplicate of f3, or -1>: a 48-field `#derive(accessors)` struct, two `#define`s above it
+wide() {
+    { printf '#define FA\n#define FB\n#derive(accessors)\nstruct W {'
+      i=0; while [ "$i" -lt 48 ]; do if [ "$i" = "$2" ]; then printf ' f3;'; else printf ' f%d;' "$i"; fi; i=$((i + 1)); done
+      printf ' }\nvar A = 0;\nvar B = 0;\n#ifdef FA\nA = 3;\n#endif\n#ifdef FB\nB = 4;\n#endif\n'
+      printf 'fn t(): i64 { var w: W; W_set_f3(&w, 30); W_set_f47(&w, 2); return A + B + w.f3 + W_f47(&w) + sizeof(W) / 8; }\n'
+      printf 'syscall(60, t());\n'; } > "$D/$1"
+}
+wide c1.cyr -1
+wide c2.cyr 40
+# g1row <row> <file> <want exit> <want diagnostics, exactly>
+g1row() {
+    ROWS=$((ROWS + 1))
+    RC=0; ( cd "$D" && "$W/gen1" < "$2" > "$W/g1o" 2> "$W/g1e" ) || RC=$?
+    RC2=0; ( cd "$D" && "$W/x86" < "$2" > "$W/cco" 2> "$W/cce" ) || RC2=$?
+    [ "$RC" = 0 ] && [ "$RC2" = 0 ] || { fail "$1: gen1 rc $RC, cycc rc $RC2 (want 0, 0)"; sed 's/^/      /' "$W/g1e" | head -3; return; }
+    cmp -s "$W/g1o" "$W/cco" || fail "$1: gen1 and cycc emit different bytes"
+    [ "$(grep -v '^note: ' "$W/g1e")" = "$4" ] || { fail "$1: gen1's diagnostics differ"; sed 's/^/      /' "$W/g1e"; }
+    [ "$(grep -v '^note: ' "$W/cce")" = "$4" ] || { fail "$1: cycc's diagnostics differ"; sed 's/^/      /' "$W/cce"; }
+    chmod +x "$W/g1o"; EX=0; "$W/g1o" > /dev/null 2>&1 || EX=$?
+    [ "$EX" = "$3" ] || fail "$1: gen1's program exited $EX (want $3)"
+}
+g1row "C1 48 distinct fields, the #define flags survive the derive" c1.cyr 87 ""
+g1row "C2 a duplicate at field 40, the warning and the first field" c2.cyr 87 \
+    "warning:<source>:4:202: struct 'W' declares field 'f3' twice (first at 4:24) $WS"
+[ "$FAIL" = "$x" ] && echo "  ok axis 4: the seed-built gen1 derives a 48-field struct byte-identically to cycc (the #define flags kept, a duplicate past field 32 the first)"
 
 if [ "$FAIL" -ne 0 ]; then echo "FAIL: struct_duplicate_field — $FAIL of $ROWS rows red"; exit 1; fi
 echo "PASS: struct_duplicate_field — $ROWS rows: a field name declared twice is a warning naming both positions, an error under --strict (cycc, cyrius build, [build] strict), on x86, aarch64, PE and cx; a generic struct once; the filed repro's decoders agree on the first field"

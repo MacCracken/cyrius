@@ -26,7 +26,7 @@ fn PP_DERIVE_NOFIELDS(S): i64 {
 # as `d.x` does. The layout is unchanged: the second field keeps its bytes, zeroed by the decoders. Read from
 # `_pp_dshadow`, which each derive body fills once (PP_DSHADOW_SCAN): the compare is quadratic in the fields, and a
 # body asks it of every field in several loops. CHANGELOG [6.7.20]
-var _pp_dshadow[32];   # one byte per field (a bare top-level array is N x 8 bytes: 256, the derive's field cap)
+var _pp_dshadow[256];   # one byte per field: a top-level array, N*8 bytes under cycc, N under cybs — 256 fits both
 fn PP_DFIELD_SHADOW(S, fi): i64 {
     if (fi >= 256) { return 0; }
     return load8(&_pp_dshadow + fi);
