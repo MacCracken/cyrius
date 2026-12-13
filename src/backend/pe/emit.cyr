@@ -1036,10 +1036,13 @@ fn _pe_layout(S): i64 {
     # ExitProcess at imp_idx 0 is kernel32 (dll id 0).
     if (_TARGET_EFI_APPLICATION == 0) { _pe_imp_add("ExitProcess"); store8(&_pe_imp_dll, 0); }
 
-    # Consume `#pe_import` declarations collected at parse time.
+    # Consume the pending queue (`#pe_import` lines and the reroutes'
+    # imports, in emission order) collected at parse time.
     # ExitProcess stays at imp_idx=0 (EEXIT hardcodes that slot);
-    # user imports start at imp_idx=1. Duplicates of ExitProcess
-    # are allowed and harmless (extra IAT slot with same target).
+    # queued imports start at imp_idx=1. ExitProcess is never on the
+    # pending queue: `_pe_imp_dll_of` answers it as imp_idx 0 (a
+    # `#pe_import` of it from kernel32 is that entry; from another DLL
+    # it is refused, the user's D13). CHANGELOG [6.7.20]
     # Tag each import with its DLL id (parallel to the name) BEFORE
     # _pe_imp_add increments _pe_imp_count, so _pe_imp_dll is keyed by
     # the same imp_idx the ftype=4 fixups already captured.
