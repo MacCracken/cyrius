@@ -1,7 +1,6 @@
 #!/bin/sh
 # deps_feature_names_own_dep.sh — a `[features]` entry that lists its OWN name turns on the
-# optional dependency of that name, and a `[groups]` entry that lists its own name vendors the
-# stdlib leaf of that name.
+# optional dependency of that name.
 #
 # 6.7.20 (issues/2026-12-03-feature-naming-its-own-optional-dep-never-activates-it.md, filed from a
 # port's manifest). `ranga = ["ranga", "mabda"]` beside an optional [deps.ranga] is the natural way
@@ -9,15 +8,16 @@
 # 6.7.19 (row F1): `cyrius -v deps --features ranga` vendored mabda, printed
 # `skip optional dep (no active feature): ranga` and never vendored ranga, rc 0. The expansion
 # marked the feature seen and then met its own name as a member, still a feature name, and skipped
-# it as a cycle, so the dep name never reached the active set. [groups] ran the same walk
-# (`fmt = ["fmt", "string"]` vendored string and not fmt, row G1). One walk (`_dep_table_expand`,
-# cbt/deps/leaves.cyr) now serves both tables: a member equal to its entry's own name is the
-# dep / leaf of that name; every other cycle is still skipped.
+# it as a cycle, so the dep name never reached the active set. One walk (`_dep_table_expand`,
+# cbt/deps/leaves.cyr) serves [features] and [groups]; for [features] a member equal to its
+# entry's own name is the dep of that name; every other cycle is still skipped. [groups] keeps
+# the cycle reading (G1): a group listing its own name that no leaf has (`std = ["std", "fmt"]`)
+# resolves today, and reading the self-member as a leaf would refuse it — the user's call.
 #
 # Anti-vacuous rows: a feature that does NOT list ranga leaves it off (F2); the implicit feature
 # (an optional dep named by --features with no [features] entry) still turns it on (F3); a
 # two-feature cycle and a group cycle terminate (F4, G2); `default` and --no-default-features
-# (F5); the dry run reads the same set (F6).
+# (F5); the dry run reads the same set (F6); [groups] unchanged (G1).
 #
 # Hermetic: a mktemp CYRIUS_HOME with the CLI built FROM SOURCE as the pin's own wrapper, local
 # file:// origins, no system / global gitconfig. Expected bytes come from the origins
@@ -25,8 +25,8 @@
 # CYRIUS_GATE_CLI=<built cyrius> runs it where build/cycc is foreign; else a non-Linux host SKIPs.
 #
 # Mutation ledger (MEASURED, each mutant built from cbt/ and run via CYRIUS_GATE_CLI):
-#   the 6.7.19 CLI (cbt/ before the fix)                         -> F1 F4 F5 F6 G1 red
-#   [groups] on the old walk (the self-name rule for [features]) -> G1 red
+#   the 6.7.19 CLI (cbt/ before the fix)                         -> F1 F4 F5 F6 red
+#   the self-name rule applied to [groups] too                   -> G1 red (rc 1: lib/std.cyr)
 #   the walk without its `seen` guard                            -> F4 G2 red (rc 139: it never ends)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -176,17 +176,18 @@ if [ "$rc" -eq 0 ] && grep -q '^  ranga  tag 1\.0\.0 from file://' "$P.out" && g
     ok "F6 deps --dry-run --features ranga lists ranga and mabda, neither skipped"
 else bad "F6 (rc=$rc): $(tr '\n' '|' < "$P.out")"; fi
 
-# ── G1 / G2: [groups] — the same walk: a group listing its own name vendors that leaf ─────────
+# ── G1 / G2: [groups] runs the same walk with the cycle reading kept ────────────────────────
+# (no leaf is named std: reading the self-member as a leaf would refuse this manifest, rc 1)
 P="$W/g1"; mkp "$P" <<'EOF'
 [groups]
-fmt = ["fmt", "string"]
+std = ["std", "fmt"]
 
 [deps]
-stdlib = ["fmt"]
+stdlib = ["std"]
 EOF
 run "$P" deps
-if [ "$rc" -eq 0 ] && cmp -s "$P/lib/fmt.cyr" "$ROOT/lib/fmt.cyr" && cmp -s "$P/lib/string.cyr" "$ROOT/lib/string.cyr"; then
-    ok "G1 [groups] fmt = [\"fmt\", \"string\"], stdlib = [\"fmt\"]: lib/fmt.cyr and lib/string.cyr vendored"
+if [ "$rc" -eq 0 ] && cmp -s "$P/lib/fmt.cyr" "$ROOT/lib/fmt.cyr" && lacks "$P" std; then
+    ok "G1 [groups] std = [\"std\", \"fmt\"], stdlib = [\"std\"]: resolves as through 6.7.19 (fmt vendored, rc 0)"
 else bad "G1 (rc=$rc lib=[$(libls "$P")]): $(head -2 "$P.err")"; fi
 P="$W/g2"; mkp "$P" <<'EOF'
 [groups]
@@ -204,4 +205,4 @@ else bad "G2 (rc=$rc lib=[$(libls "$P")]): $(head -2 "$P.err")"; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 [ "$pass" -ge 8 ] || { echo "FAIL: $G: only $pass axes ran (floor 8)"; exit 1; }
-echo "PASS: $G — a [features] / [groups] entry listing its own name turns on the dep / leaf of that name; other cycles still end"
+echo "PASS: $G — a [features] entry listing its own name turns on the optional dep of that name; other cycles still end"
