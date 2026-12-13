@@ -5748,7 +5748,8 @@ Under `--strict` the same report is an error (`…, and --strict refuses an attr
 no binary is written. Statements still pass: `#must_use` / `x = 1;` / `fn f` marks `f`, and one
 before a top-level `if` / `while` passes over its block (a `var` inside it included) to the fn after
 it; one INSIDE a top-level block belongs to a fn that block defines, or is reported at the block's own
-`var` or `}`. One written before an `impl` is still the impl's FIRST method's, as through 6.7.19.
+`var`, `const` (or another declaration, refused there) or `}`. One written before an `impl` is still the impl's
+FIRST method's, as through 6.7.19.
 Through 6.7.19 the attribute marked the next fn defined anywhere below — an unrelated fn warned
 `#must_use result of 'f' is discarded` or `'f' is deprecated: <the var's message>`, took `#inline`
 silently, or failed the build as `#naked`.
