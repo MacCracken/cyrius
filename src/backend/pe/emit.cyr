@@ -1022,8 +1022,8 @@ fn _pe_layout(S): i64 {
     # Walk fixup table, collect coffs for every absolute 64-bit
     # patch site (ftype 0 = gvar, 1 = string, 3 = fn address).
     # ftype 2 (fn call) and 4 (IAT ref) are rel32, no reloc needed.
-    # Insertion-sort keeps the coff buffer ascending so the emit
-    # pass can group by 4 KB page in one linear walk.
+    # An insertion sort (an append, in practice) keeps the coff buffer
+    # ascending so the emit pass can group by 4 KB page in one linear walk.
     _pe_reloc_count = 0;
     # v6.5.26 — lazily allocate the coff buffer (see _PE_RELOC_CAP). Allocated here, once,
     # before the collection walk, so every access below has a valid base. Only a PE build
@@ -1042,9 +1042,17 @@ fn _pe_layout(S): i64 {
         rl_ft = rl_raw >> 56;
         if (rl_ft == 0 || rl_ft == 1 || rl_ft == 3) {
             rl_coff = L64(_fixup_base + rl_fi * 16);
-            # Find insertion index (first slot where stored > rl_coff)
+            # The insertion index is the first slot holding a greater coff, so equal coffs keep their
+            # arrival order. Fixups arrive in ascending coff order (every relocation of cycc.exe and
+            # of each PE build of the test corpus), so that slot is the end: append, no scan. Only a
+            # coff below the last one scans from slot 0; its tail shift is linear anyway. Scanning
+            # from 0 for EVERY relocation was n²/2 L64 calls: cycc.exe has 16,794 relocations, and
+            # building it took 2.2 s of CPU, 1.5 s with the append. CHANGELOG [6.7.20]
             rl_k = _pe_reloc_count;
-            var rl_j = 0;
+            var rl_j = _pe_reloc_count;
+            if (rl_k > 0) {
+                if (L64(_pe_reloc_base + (rl_k - 1) * 8) > rl_coff) { rl_j = 0; }
+            }
             while (rl_j < _pe_reloc_count) {
                 rl_prev = L64(_pe_reloc_base + rl_j * 8);
                 if (rl_prev > rl_coff) {
