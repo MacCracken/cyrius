@@ -141,7 +141,8 @@
 #       (the receive takes them before the reset)
 #   ME3 `_vrcv_decl` deferring an explicit instance (no `_vrcv_g` arm) -> RED 20: E2 E3 E6 E8 on all five legs (0;
 #       cx 154 / 88, PE 195 / 244: the scalar init); E1 (`_try_vector_call_assign` takes the assignment) and E9 (a
-#       wrap) green
+#       wrap) green. (6.7.20: `_vrcv_decl` defers no by-name call — PARSE_VAR's two inline receives are gone — so
+#       there is no `_vrcv_g` arm left to remove.)
 #   ME4 `_vcall_enter` stepping two tokens (`IDENT (` only) -> RED 8: win64 E1-E4 E6-E9 ("undefined variable 'i64'":
 #       the type argument parsed as the first argument) — PE's own call alone
 #
@@ -401,8 +402,9 @@
 #   M-TL4 no vector-global guard (zone, late)         -> RED 10: TLV1 TLV2 on five legs (a second error)
 # 6.7.16 (D24 A, the user's decision, 2026-10-19; issues/2026-10-18-operator-after-vector-call-into-vector-local-
 # dropped.md) — an operator after a vector call: every by-name receive takes the call only when it is the WHOLE source
-# (`_vrcv_src`, PARSE_VAR's inline 16- / 32-byte receives through `_vrcv_wcall`, the assignment's `_vrcv_other` and the
-# declaration's `_vrcv_decl_err` through `_vrcv_vcall`), so a vector destination meets the value-form refusal, and an
+# (`_vrcv_src` — since 6.7.20 for PARSE_VAR's plain by-name call too, whose two inline 16- / 32-byte receives tested
+# it through `_vrcv_wcall` —, the assignment's `_vrcv_other` and the declaration's `_vrcv_decl_err` through
+# `_vrcv_vcall`), so a vector destination meets the value-form refusal, and an
 # untyped declaration whose initialiser a vector call of any spelling STARTS but is not takes that call's vector
 # (`_vin_ustart`) and is refused the same way; at top level the untyped declaration's start is refused as its whole
 # call is (`_vtop_ref`, 6.7.15's D26 words). Before (re-measured on this lane): `var w = mk2(41, 7) + 1;`, `var w:
@@ -412,8 +414,10 @@
 # OPC1 (the whole call at every destination, width and spelling: 161) on host / host IR=3 / cx / aarch64 / win64.
 # Mutations (2026-10-20, measured):
 #   M-OP1 `_vrcv_src` taking a by-name call that only starts the source (the tree before) -> RED 15: OP3 OP9 OP14 on five
-#       legs (the assignment's by-name arm, an explicit instance's declaration)
+#       legs (the assignment's by-name arm, an explicit instance's declaration); re-measured 6.7.20, with PARSE_VAR's
+#       plain by-name receive through `_vrcv_src` too -> RED 50: OP1-OP3 OP7-OP10 OP14 OP19 VSK4 on five legs
 #   M-OP2 `_vrcv_wcall` reading `IDENT (` only (the tree before) -> RED 30: OP1 OP2 OP7 OP8 OP10 OP19 on five legs
+#       (6.7.20: `_vrcv_wcall` is gone with PARSE_VAR's inline receives; their whole-source test is M-OP1's line)
 #   M-OP3 `_vrcv_vcall` exempting any by-name call (the tree before) -> RED 45: OP1-OP3 OP7-OP10 OP14 OP19 on five legs
 #   M-OP4 `_vin_decl` without `_vin_ustart`            -> RED 25: OP4 OP12 OP13 OP15 OP16 on five legs
 #   M-OP5 `_vtop_ref` asking a whole call when untyped (the tree before) -> RED 15: OP6 OP17 OP18 on five legs

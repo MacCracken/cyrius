@@ -322,6 +322,10 @@ fn PARSE_VAR(S): i64 {
     # local struct variable (as opposed to a fn call, handled by the asv paths).
     if (ann_ti == 0) { if (pscale == 0) { pscale = _uci_ps(S); } }   # 6.7.12 (D29): untyped `var q = p;`
     if (_try_struct_copy_init(S, noff, pscale) == 1) { return 0; }
+    # A 16- / 32-byte vector receive — `var x: f64v2 = f();` (v5.10.28; f64v4 / f32v8 v5.10.37 / v6.4.8), on Win64
+    # through the hidden result pointer (v5.10.31) — is `_vrcv_decl`'s at every spelling of its source. 6.7.20: the
+    # plain by-name call too, which two inline copies of that receive took here. CHANGELOG [6.7.20]
+    if (_vrcv_decl(S, noff, pscale, ann_ti) == 1) { return 0; }
     # v5.5.36 Phase 2b — struct-valued assignment from a fn call:
     #   `var got: Point = make(args);`
     # Allocates `got` as a stack-local struct (same slot-trick as the
@@ -337,146 +341,6 @@ fn PARSE_VAR(S): i64 {
     # `var a: Num = 20;` (where Num is a wrapper struct and the
     # init expression is a plain scalar) falls through to PCMPE-
     # as-usual instead of being rejected here.
-    # v5.10.28 — `var x: f64v2 = f();` caller-side path.
-    # f64v2 returns split rax+rdx (pair-register on SysV/aarch64/cx).
-    # Caller must:
-    #  (a) allocate 2-slot stack-local (16 bytes) for x
-    #  (b) compile RHS (the fn call) — result lands in rax (lo) + rdx (hi)
-    #  (c) store rax → x's named slot (lo, &x+0)
-    #      store rdx → x's filler slot (hi, &x+8)
-    # Detected via pscale == -20 (f64v2 sentinel from the type
-    # annotation parser) AND RHS is `IDENT(...)` whose target fn
-    # was annotated `: f64v2` (GFRS == -20).
-    #
-    # v5.10.31 — Win64 PE branch: ≤16B composite returns use
-    # retptr-style. Caller allocates the 16B local up front,
-    # pushes &local as hidden first arg (RCX on Win64), the
-    # callee writes through the retptr. No post-call store needed
-    # (the local is already populated). Mirror of the existing
-    # big-struct asv path at line ~1063.
-    if (_vrcv_decl(S, noff, pscale, ann_ti) == 1) { return 0; }   # 6.7.11: wrapped, or through fncallN / callptr (6.7.13: a method; untyped)
-    if ((_is_simd128(S, pscale) == 1) && (PEEKT(S) == 4) && (GINFN(S) == 1)) {  # any 16B/1-XMM vector receive
-        var _f2c_look_ti = GTI(S) + 1;
-        if (TOKTYP(S, _f2c_look_ti) == 2) {
-            if (_vrcv_wcall(S, _f2c_look_ti) == 1) {   # 6.7.16 (D24): the whole initialiser
-                var _f2c_look_noff = TOKVAL(S, _f2c_look_ti);
-                var _f2c_look_fi = FINDFN(S, _f2c_look_noff);
-                if (_f2c_look_fi >= 0) {
-                    if (GFRS(S, _f2c_look_fi) == pscale) {  # callee's ret sid matches the var's f64v2/f32v4 tag
-                        # Allocate 2-slot stack-local (filler + named, like
-                        # the v5.5.36 Phase 2 struct-local pattern).
-                        var _f2c_existing = FINDLOCAL(S, noff);
-                        if (_f2c_existing >= 0) {
-                            if (GLDEP(S, _f2c_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-                        }
-                        # Filler slot (hi half = &x+8)
-                        var _f2c_fill = GFLC(S);
-                        S64(S + 0x5D9D000 + _f2c_fill * 8, 0 - 1);
-                        SLDEP(S, _f2c_fill, GSDEP(S));
-                        SLTYPE(S, _f2c_fill, 0);
-                        SFLC(S, _f2c_fill + 1);
-                        # Named slot (lo half = &x+0)
-                        var _f2c_named = GFLC(S);
-                        S64(S + 0x5D9D000 + _f2c_named * 8, noff);
-                        SLDEP(S, _f2c_named, GSDEP(S));
-                        SLAGG(S, _f2c_named, 2);   # 6.6.5: inline 2-slot vector receive
-                        SLTYPE(S, _f2c_named, pscale);  # tag the received local f64v2(-20) or f32v4(-2121)
-                        SFLC(S, _f2c_named + 1);
-                        STI(S, GTI(S) + 1);  # consume '='
-                        if (_TARGET_PE == 1) {
-                            # Win64 retptr-style call. Mirror of asv
-                            # path at line ~1063: push &named first,
-                            # then user args, ECALLPOPS pops into RCX
-                            # (retptr) + RDX/R8/R9 (user args).
-                            _f2c_look_fi = _pe_venter(S, _f2c_look_fi);   # v6.6.4: own-call path (6.7.14: routed)
-                            EFLADDR(S, _f2c_named);
-                            EPUSHR(S);
-                            # The user args (retptr is int arg 0): a value-form vector arg is
-                            # address-passed on Win64 (struct_mask), so `_owncall_args`' int arm
-                            # covers it. 6.6.6: it also runs the arity check this loop never had
-                            # (`var v: f64v2 = f(1)` on a 2-param `f` built clean). CHANGELOG [6.6.6]
-                            var _f2w_argc = _owncall_args(S, _f2c_look_fi, _f2c_look_noff, 1);
-                            var _f2w_target = L64(_fnt_offsets + _f2c_look_fi * 8);
-                            if (_f2w_target >= 0) { ECALLTO(S, _f2w_target); }
-                            else { ECALLFIX(S, _f2c_look_fi); }
-                            ECALLCLEAN(S, _f2w_argc);
-                            # No post-call store — callee wrote
-                            # directly to &named via retptr.
-                        } else {
-                            # SysV/aarch64/cx pair-register path.
-                            PCMPE(S);
-                            EFLSTORE_F64V2_PAIR(S, _f2c_named);
-                        }
-                        _expect_step(S, 5);   # consume ';'
-                        return 0;
-                    }
-                }
-            }
-        }
-    }
-    # v5.10.37 — `var x: f64v4 = f();` caller-side path.
-    # Same shape as v5.10.28's f64v2 caller path above, but
-    # 4-slot stack-local (32 bytes) and the post-call store is
-    # an EFLSTORE_F64V4_PAIR (two MOVUPDs on x86 / two STR Q on
-    # aarch64). On Win64 PE, retptr-style with size 32.
-    # v6.4.8 (SIMD Phase 4) — generalized from exact -21 (f64v4) to _is_simd256 so
-    # f32v8 (-2153) shares the 32-byte / EFLSTORE_F64V4_PAIR receive. GFRS==pscale
-    # keeps it type-exact (var type == callee return); byte-identical for f64v4.
-    if ((_is_simd256(S, pscale) == 1) && (PEEKT(S) == 4) && (GINFN(S) == 1)) {
-        var _f4c_look_ti = GTI(S) + 1;
-        if (TOKTYP(S, _f4c_look_ti) == 2) {
-            if (_vrcv_wcall(S, _f4c_look_ti) == 1) {   # 6.7.16 (D24): the whole initialiser
-                var _f4c_look_noff = TOKVAL(S, _f4c_look_ti);
-                var _f4c_look_fi = FINDFN(S, _f4c_look_noff);
-                if (_f4c_look_fi >= 0) {
-                    if (GFRS(S, _f4c_look_fi) == pscale) {
-                        # Allocate 4-slot stack-local (3 filler + 1 named).
-                        var _f4c_existing = FINDLOCAL(S, noff);
-                        if (_f4c_existing >= 0) {
-                            if (GLDEP(S, _f4c_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-                        }
-                        # 3 filler slots (top of struct, &x+8..31)
-                        var _f4c_fj = 0;
-                        while (_f4c_fj < 3) {
-                            var _f4c_fi = GFLC(S);
-                            S64(S + 0x5D9D000 + _f4c_fi * 8, 0 - 1);
-                            SLDEP(S, _f4c_fi, GSDEP(S));
-                            SLTYPE(S, _f4c_fi, 0);
-                            SFLC(S, _f4c_fi + 1);
-                            _f4c_fj = _f4c_fj + 1;
-                        }
-                        # Named slot (lo = &x+0, deepest disp)
-                        var _f4c_named = GFLC(S);
-                        S64(S + 0x5D9D000 + _f4c_named * 8, noff);
-                        SLDEP(S, _f4c_named, GSDEP(S));
-                        SLAGG(S, _f4c_named, 4);   # 6.6.5: inline 4-slot vector receive
-                        SLTYPE(S, _f4c_named, pscale);   # -21 f64v4 / -2153 f32v8
-                        SFLC(S, _f4c_named + 1);
-                        STI(S, GTI(S) + 1);  # consume '='
-                        if (_TARGET_PE == 1) {
-                            # Win64 retptr-style call (mirror f64v2 Win64 branch).
-                            _f4c_look_fi = _pe_venter(S, _f4c_look_fi);   # v6.6.4: own-call path (6.7.14: routed)
-                            EFLADDR(S, _f4c_named);
-                            EPUSHR(S);
-                            # 6.6.6: `_owncall_args`, as in the f64v2 branch above. CHANGELOG [6.6.6]
-                            var _f4w_argc = _owncall_args(S, _f4c_look_fi, _f4c_look_noff, 1);
-                            var _f4w_target = L64(_fnt_offsets + _f4c_look_fi * 8);
-                            if (_f4w_target >= 0) { ECALLTO(S, _f4w_target); }
-                            else { ECALLFIX(S, _f4c_look_fi); }
-                            ECALLCLEAN(S, _f4w_argc);
-                            # No post-call store — callee wrote via retptr.
-                        } else {
-                            # SysV/aarch64/cx pair-register path.
-                            PCMPE(S);
-                            EFLSTORE_F64V4_PAIR(S, _f4c_named);
-                        }
-                        _expect_step(S, 5);   # consume ';'
-                        return 0;
-                    }
-                }
-            }
-        }
-    }
     var asv_try = 0;
     var asv_pair = 0;
     var _rcv_fi = 0 - 1;   # 6.6.10: the fn the receive's call actually reaches (_gen_resolve_call)

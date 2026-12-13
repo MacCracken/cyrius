@@ -229,9 +229,10 @@ fn _callee_site_checks_here(S, fi, noff, back): i64 {
 # resolve a user identifier through FINDFN and emit their own call/fixup with no check:
 # `&fn` (parse/expr/term.cyr), `s.method()`, the asv retptr / asp pair struct receives (also
 # the inferred `var q = f()` form), and four PE-only SIMD receive/return paths
-# (parse/decl/vector.cyr _try_vector_call_assign / _f2c / _f4c, parse/fn/ret.cyr _rc). All eleven
-# now call it — since 6.6.16 through `_callee_site_checks`, its only caller, which adds the
-# `#deprecated` warning; `grep -n '_callee_site_checks' src/frontend/` is the list.
+# (parse/decl/vector.cyr _try_vector_call_assign, PARSE_VAR's _f2c / _f4c — one `_vrcv_pe_call`
+# since 6.7.20 —, parse/fn/ret.cyr _rc). All eleven now call it — since 6.6.16 through
+# `_callee_site_checks`, its only caller, which adds the `#deprecated` warning;
+# `grep -n '_callee_site_checks' src/frontend/` is the list.
 #
 # ⛔ 6.6.5 — "FAIL-OPEN ON UNKNOWNS … Phase 3 must revisit this" stood here for five
 # minors and WAS the hole. An unstamped callee (GFFI == 0) returned at the FIRST test
