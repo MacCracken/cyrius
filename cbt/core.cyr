@@ -92,7 +92,8 @@ var _dep_lock_buf = 0;
 var _dep_lock_len = 0;
 var _dep_lock_pin_same = 0;   # 1 iff the lock's `cyrius\t<pin>` line equals this run's pin
 var _dep_lock_refused = 0;    # leaves the guard refused this run; folded into `errors`
-var _dep_lock_has_trailer = 0;   # 1 iff the loaded lock carried a `cyrius\t<pin>` line (else it is re-written once to gain one)
+# 1 iff the loaded lock carried a `cyrius\t<pin>` line (else it is re-written once to gain one)
+var _dep_lock_has_trailer = 0;
 var _dep_lock_pin_rec = 0;    # 6.7.12: the pin that trailer records (0 = none) — the pin-move refusal names it
 # 6.6.9 bite 9: 1 iff this resolve vendored a lib/ file the loaded lock has NO line for — a
 # newly declared stdlib leaf, or any leaf when there is no lock yet (a stdlib-only project's
@@ -1075,7 +1076,8 @@ fn find_tools(): i64 {
     # (<current drive>:\root\.cyrius, which any local user can create, its bin\cycc.exe then run).
     # With neither variable set there is no home to trust: refuse by name. CHANGELOG [6.7.18]
     if (proc_home == 0 && cyrius_home == 0) {
-        _err("neither CYRIUS_HOME nor USERPROFILE is set, so there is no toolchain home (the POSIX default /root is drive-relative here) — set CYRIUS_HOME");
+        _err(_cat2("neither CYRIUS_HOME nor USERPROFILE is set, so there is no toolchain home ",
+            "(the POSIX default /root is drive-relative here) — set CYRIUS_HOME"));
         _cbt_exit(1);
     }
     #endif
