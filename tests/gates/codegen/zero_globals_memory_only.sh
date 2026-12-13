@@ -46,8 +46,18 @@ set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: zero_globals_memory_only: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: zero_globals_memory_only: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-WS=""
-trap 'if [ -n "$WS" ]; then WINEPREFIX="$T/wine" wineserver -k >/dev/null 2>&1 || true; fi; rm -rf "$T"' EXIT
+# A PRIVATE wine prefix and HOME under $T (never ~/.wine, ~/.cache), torn down with its server dir on exit — the
+# by_value_arg_copy.sh helper.
+WP="$T/wine"
+WHM="$T/whome"
+_wine_down() {
+    [ -d "$WP" ] || return 0
+    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
+    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
+    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
+    rm -rf "$_ws" || true
+}
+trap '_wine_down; rm -rf "$T"' EXIT
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: zero_globals_memory_only: no compiler at $CC"; exit 1; }
 ulimit -c 0
@@ -169,7 +179,8 @@ rrow() {
   case $run in
     -) timeout 60 "$T/p.bin" > /dev/null 2>&1 || x=$? ;;
     qemu) timeout 120 qemu-aarch64 "$T/p.bin" > /dev/null 2>&1 || x=$? ;;
-    wine) cp "$T/p.bin" "$T/p.exe"; WINEPREFIX="$T/wine" WINEDEBUG=-all timeout 120 wine "$T/p.exe" > /dev/null 2>&1 || x=$? ;;
+    wine) cp "$T/p.bin" "$T/p.exe"; (cd "$T" && env WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+            WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 120 wine ./p.exe > /dev/null 2>&1) || x=$? ;;
   esac
   if [ "$x" = 42 ]; then _ok; else _bad "R $lbl: P exits $x, want 42 (1-2 a string, 3 the first zero global, 4 the 64 KiB one, 5-7 a value, 8-9 the write)"; fi
 }
@@ -198,7 +209,7 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
   rrow aarch64-ELF-PIE "$T/a64" qemu CYRIUS_PIE=1
 else skip="$skip qemu-aarch64(3 R rows)"; fi
 if command -v wine > /dev/null 2>&1; then
-  mkdir -p "$T/wine"; WS=1
+  mkdir -p "$WP" "$WHM"
   rrow PE "$CC" wine CYRIUS_TARGET_WIN=1
 else skip="$skip wine(1 R row)"; fi
 
