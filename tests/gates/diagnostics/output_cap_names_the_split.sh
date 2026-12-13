@@ -16,8 +16,9 @@
 # Mach-O (CYRIUS_MACHO_ARM=1): each exits 1, writes no output, and prints the cap line, `code: N data: D strings: 0`
 # with D the fixture's data size (at least the 1,120,000,000 bytes of `big`), the largest vars naming `big`, and
 # the tip. ANTI-VACUOUS: the same fixture with `big` at 1,000 slots builds on every row.
-# MUTATION (6.7.20, built and run): EMITELF_SHARED back to its one-line refusal -> the `shared;` row RED; PE's call
-# reading the stored data size (L64(S + 0x18FCD0)) instead of `_pe_rdata_totvar` -> the PE row RED ("data: 0").
+# MUTATION (6.7.20, built and run): EMITELF_SHARED back to its one-line refusal -> the `shared;` row RED; PE's
+# `_check_output_cap` reading the stored data size (L64(S + 0x18FCD0)) instead of `_gv_isz` -> the PE row RED
+# ("data: 0").
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
