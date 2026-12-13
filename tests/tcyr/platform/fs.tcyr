@@ -56,7 +56,7 @@ fn _scratch(name, suffix): i64 {   # "/tmp/<name>.<pid><suffix>" (PE: "<name>.<p
 }
 var privdir = _scratch("cyrius_fs", "");
 if (xmkdir(privdir, 448) != 0) { panic("fs.tcyr: cannot create its private scratch dir"); }
-# PE's sys_chdir declines (-1, no SetCurrentDirectoryW reroute), so there the relative paths
+# PE's sys_chdir declines (-38, no SetCurrentDirectoryW reroute), so there the relative paths
 # below land in the current directory, which the PE runner already makes per-run.
 #ifndef CYRIUS_TARGET_WIN
 if (sys_chdir(privdir) != 0) { panic("fs.tcyr: cannot enter its private scratch dir"); }

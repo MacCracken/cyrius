@@ -1108,7 +1108,7 @@ case "$HOST" in
     # v6.6.5 (bite 8, round-3 review) — THE WINDOWS CLI SPAWN, ON THE HARDWARE. Until
     # 6.6.5 every `cyrius` verb that starts another process (lint/fmt/doc/vet/deny/
     # api-surface spawn a tool; run/test/tests/bench/fuzz run the program) went through
-    # sys_fork/sys_waitpid, which are -1 stubs on PE — so on a Windows install NONE of
+    # sys_fork/sys_waitpid, which are -38 stubs on PE — so on a Windows install NONE of
     # them ever worked, and nothing here ran the CLI at all (the legs above run cycc.exe
     # and programs it builds). tests/tcyr/crossos/tool_spawn_roundtrip.tcyr does not
     # cover it: it spawns through the same lib pair but never builds cyrius.exe.
@@ -1146,7 +1146,7 @@ case "$HOST" in
       exit 1
     fi
     # 6.7.16 — `cyrius sign-efi` reaches the cyrsign-efi.exe beside cyrius.exe (the Windows tarball
-    # ships it): rc 0 and its usage. The CLI exec'd the helper in place — `sys_execve` is a -1 stub
+    # ships it): rc 0 and its usage. The CLI exec'd the helper in place — `sys_execve` is a -38 stub
     # on PE — and said "helper not found (Linux-only …)", rc 127. With the helper removed, rc 127
     # naming cyrsign-efi.exe and programs/cyrsign-efi.cyr. The exit codes are graded on cass with
     # `if !errorlevel!`; the outputs come back here to be read (no cmd.exe quoting meets them).

@@ -2,9 +2,10 @@
 #
 # lib/syscalls_windows.cyr had no sys_pipe, so on PE every caller (lib/regression.cyr's
 # child-capture path, among others) compiled with an undefined function — a ud2 trap at the
-# call, not a link error. Windows now answers -1 (fail closed; there is no anonymous-pipe
-# reroute), and every POSIX target still creates a working pipe. Includes ONLY
-# lib/syscalls.cyr + lib/assert.cyr. CHANGELOG [6.6.9] bite 7.
+# call, not a link error. Windows now declines with -ENOSYS, -38 (fail closed; there is no
+# anonymous-pipe reroute; -1 from 6.6.9 through 6.7.19, 6.7.20's D17), and every POSIX target
+# still creates a working pipe. Includes ONLY lib/syscalls.cyr + lib/assert.cyr.
+# CHANGELOG [6.6.9] bite 7, [6.7.20].
 # 6.7.12 — the same pipe through a RUN-TIME number (`_pipe_rt`), the twin of the wrapper's
 # compile-time one: on both Macs a literal site now folds its translation (and x86-macOS keeps
 # only the pipe fixup half), while a run-time number calls the shared stub and keeps the run-time
@@ -35,7 +36,8 @@ fn main(): i64 {
     store64(&fds + 8, 0 - 1);
     #ifdef CYRIUS_TARGET_WIN
     test_group("sys_pipe on Windows fails closed");
-    assert_eq(sys_pipe(&fds), 0 - 1, "sys_pipe returns -1 on PE (no reroute), not a trap");
+    assert_eq(sys_pipe(&fds), 0 - 38, "sys_pipe returns -ENOSYS (-38) on PE (no reroute), not a trap");
+    assert_eq(load64(&fds), 0 - 1, "PE: the fd buffer is left as it was");
     #endif
     #ifdef CYRIUS_TARGET_CX
     # 6.7.12 (D13): cxvm does not translate pipe's fd-pair buffer (a guest offset: -EFAULT), so

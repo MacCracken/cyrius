@@ -272,7 +272,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         sys_write(STDERR_FD, "\n", 1);
                         errors += 1;
                     }
-                    # v6.6.6 — REFUSE BY NAME ON PE. `sys_fork` is `return 0 - 1` on
+                    # v6.6.6 — REFUSE BY NAME ON PE. `sys_fork` is `return 0 - 38` on
                     # Windows (lib/syscalls_windows.cyr), so the clone below never ran
                     # and the dep-cache tamper-check hardening item status check reported `git clone failed for dep
                     # '<name>' from <url>` — a statement about git that git never made,
@@ -386,7 +386,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                 #     floats by design (no pin) — that is not a reason to vendor
                 #     bytes its remote never published. CHANGELOG [6.6.5].
                 # POSIX-only (mirrors the clone) — and that is now SAID, not assumed:
-                # `sys_fork` is `return -1` on Windows, so every `_git_run` there fails
+                # `sys_fork` is `return 0 - 38` on Windows, so every `_git_run` there fails
                 # and the `_head == 0` refusal below would hard-fail a pre-populated
                 # cache (the only way a git dep can exist on native Windows) with a
                 # reason that is false and a recovery that cannot run. The platform

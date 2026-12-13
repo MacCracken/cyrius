@@ -1,0 +1,87 @@
+# pe_unrouted_stubs_answer_enosys.tcyr — 6.7.20 (D17): the nine PE wrappers with no route —
+# sys_chdir, sys_fchownat, sys_fork, sys_execve, sys_waitpid, sys_kill, sys_pipe, sys_getppid and
+# sys_socketpair — decline with -ENOSYS (-38), the guide's rule for a stdlib wrapper with no route
+# on the host. Through 6.7.19 each answered -1, which reads as EPERM ("not permitted") for a call
+# that does not exist on Windows, while the same peer's newer stubs (sys_fchdir, sys_dup,
+# sys_dup2, the mount API, the 6.7.9 fifteen) answered -38 — two errnos for one condition. The
+# filed repro (`var r = sys_chdir("/"); syscall(SYS_EXIT, 0 - r);`) exited 1 under wine; it
+# exits 38 now. A stub writes nothing: the fd pair and the wait status keep what the caller
+# stored.
+#
+# Off Windows the same nine are the real calls, and every case pins an answer only a real call
+# gives (a decline is never 0 and never -2 / -10): the parent pid, a signal-0 probe of this
+# process, a wait on a pid that is not a child (-ECHILD), chdir("."), a chown and an exec of a
+# path that does not exist (-ENOENT), a working pipe and socketpair. sys_fork is pinned off
+# Windows by the fork_* rows. agnos is outside this file (its sys_waitpid takes one argument).
+# On cx the guest contract serves getppid / kill / wait4 from the host and declines chdir,
+# fchownat, execve, pipe and socketpair with -38 (cxvm has no route for them); that group pins
+# the premise. CHANGELOG [6.7.20]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+var fds[16];
+var st[16];
+store64(&fds, 0 - 1);
+store64(&fds + 8, 0 - 1);
+store64(&st, 0x5A5A);
+
+#ifdef CYRIUS_TARGET_WIN
+test_group("Windows: the nine wrappers with no route decline with -ENOSYS (-38)");
+assert_eq(sys_chdir("/"), 0 - 38, "sys_chdir is -38 (the filed repro; was -1)");
+assert_eq(sys_fchownat(AT_FDCWD, "C:\\", 0 - 1, 0 - 1, 0), 0 - 38, "sys_fchownat is -38 (was -1)");
+assert_eq(sys_fork(), 0 - 38, "sys_fork is -38 (was -1)");
+assert_eq(sys_execve("C:\\Windows\\System32\\cmd.exe", 0, 0), 0 - 38, "sys_execve is -38 (was -1)");
+assert_eq(sys_waitpid(0 - 1, &st, 1), 0 - 38, "sys_waitpid is -38 (was -1)");
+assert_eq(load64(&st), 0x5A5A, "sys_waitpid leaves the status buffer as it was");
+assert_eq(sys_kill(sys_getpid(), 0), 0 - 38, "sys_kill is -38 (was -1)");
+assert_eq(sys_pipe(&fds), 0 - 38, "sys_pipe is -38 (was -1)");
+assert_eq(sys_getppid(), 0 - 38, "sys_getppid is -38 (was -1)");
+assert_eq(sys_socketpair(1, 1, 0, &fds), 0 - 38, "sys_socketpair is -38 (was -1)");
+assert_eq(load64(&fds), 0 - 1, "sys_pipe and sys_socketpair leave the fd pair as it was");
+assert_eq(load64(&fds + 8), 0 - 1, "and its second slot");
+#endif
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+test_group("off Windows the same wrappers are the real calls");
+assert_gt(sys_getppid(), 0, "sys_getppid is the parent's pid");
+assert_eq(sys_kill(sys_getpid(), 0), 0, "sys_kill(self, 0) finds this process");
+assert_eq(sys_waitpid(sys_getpid(), &st, WNOHANG), 0 - 10, "sys_waitpid on a pid that is not a child is -ECHILD");
+#ifdef CYRIUS_TARGET_CX
+test_group("cx: chdir, fchownat, execve, pipe and socketpair are not served (-38)");
+println("SKIP: cx - the five decline with -ENOSYS in the guest contract; their real-call rows are native");
+assert_eq(sys_chdir("."), 0 - 38, "cx: sys_chdir declines");
+assert_eq(sys_fchownat(AT_FDCWD, "/cyrius_no_such_path_6720_d17", 0 - 1, 0 - 1, 0), 0 - 38,
+  "cx: sys_fchownat declines");
+assert_eq(sys_execve("/cyrius_no_such_path_6720_d17", 0, 0), 0 - 38, "cx: sys_execve declines");
+assert_eq(sys_pipe(&fds), 0 - 38, "cx: sys_pipe declines");
+assert_eq(sys_socketpair(1, 1, 0, &fds), 0 - 38, "cx: sys_socketpair declines");
+assert_eq(load64(&fds), 0 - 1, "cx: the fd pair is left as it was");
+#endif
+#ifndef CYRIUS_TARGET_CX
+assert_eq(sys_chdir("."), 0, "sys_chdir(\".\") succeeds");
+assert_eq(sys_fchownat(AT_FDCWD, "/cyrius_no_such_path_6720_d17", 0 - 1, 0 - 1, 0), 0 - 2,
+  "sys_fchownat of an absent path is -ENOENT");
+var xargv[16];
+store64(&xargv, "/cyrius_no_such_path_6720_d17");
+store64(&xargv + 8, 0);
+var xenvp[8];
+store64(&xenvp, 0);
+assert_eq(sys_execve("/cyrius_no_such_path_6720_d17", &xargv, &xenvp), 0 - 2,
+  "sys_execve of an absent path is -ENOENT (this process goes on)");
+assert_eq(sys_pipe(&fds), 0, "sys_pipe makes a pipe");
+assert_eq(sys_close(load32(&fds)), 0, "its read end closes");
+assert_eq(sys_close(load32(&fds + 4)), 0, "its write end closes");
+store64(&fds, 0 - 1);
+store64(&fds + 8, 0 - 1);
+assert_eq(sys_socketpair(1, 1, 0, &fds), 0, "sys_socketpair(AF_UNIX, SOCK_STREAM) makes a pair");
+assert_eq(sys_close(load32(&fds)), 0, "its first socket closes");
+assert_eq(sys_close(load32(&fds + 4)), 0, "its second socket closes");
+#endif
+#endif
+#endif
+
+var r = assert_summary();

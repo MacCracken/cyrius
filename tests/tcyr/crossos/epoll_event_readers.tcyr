@@ -54,7 +54,7 @@ fn main(): i64 {
     #ifdef CYRIUS_TARGET_WIN
     test_group("Windows: no epoll layer");
     var wfds[16];
-    assert_eq(sys_pipe(&wfds), 0 - 1, "premise: PE has no anonymous pipe and no epoll (its reactor is IOCP) — nothing to read back");
+    assert_eq(sys_pipe(&wfds), 0 - 38, "premise: PE has no anonymous pipe and no epoll (its reactor is IOCP) — nothing to read back");
     #endif
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS

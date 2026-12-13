@@ -52,7 +52,7 @@ fn main(): i64 {
     # summary when the source calls assert_summary (a summary with no assertions cannot be told
     # from a body that was compiled away), and this row goes red the day PE grows a fork — the
     # signal to un-skip the body below. CHANGELOG [6.6.11]
-    assert_eq(sys_fork(), 0 - 1, "premise: PE has no fork (sys_fork fails closed), so there is no POSIX child to end");
+    assert_eq(sys_fork(), 0 - 38, "premise: PE has no fork (sys_fork declines with -ENOSYS), so there is no POSIX child to end");
     #endif
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS

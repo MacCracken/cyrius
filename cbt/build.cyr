@@ -75,7 +75,7 @@ fn _cbt_children_waitable(): i64 {
 # output file onto stdout. Every host fork has the TS front end since 6.7.15 (6.7.15's D38);
 # Windows has no spawn for it here (see `_win_emit_js_refuse`). See CHANGELOG [6.1.12].
 fn _emit_js(source, output): i64 {
-    # v6.6.6 — PE arm. The fork below is a -1 stub on Windows and the wait that follows
+    # v6.6.6 — PE arm. The fork below is a -38 stub on Windows and the wait that follows
     # it decodes an uninitialised status slot, so this used to report a plausible result
     # for a compiler that never ran. See `_win_emit_js_refuse`. CHANGELOG [6.6.6].
     #ifdef CYRIUS_TARGET_WIN
@@ -2819,8 +2819,8 @@ fn _win_cmdline(prog, args): i64 {
 }
 
 # v6.6.5 — Windows spawn for run_tool_vec. run_tool/run_tool_argvtail both used
-# sys_fork/sys_waitpid, which are -1 STUBS on PE (lib/syscalls_windows.cyr): the fork
-# "succeeds" with -1, the parent waits on nothing and returns 1, so `cyrius lint` /
+# sys_fork/sys_waitpid, which are -38 STUBS on PE (lib/syscalls_windows.cyr): the fork
+# "succeeds" with -38, the parent waits on nothing and returns 1, so `cyrius lint` /
 # `fmt` / `doc` / `vet` / `deny` / `api-surface` never ran their tool on Windows at
 # all. See _win_compile_spawn_err for the same pattern on the compiler spawn.
 fn _win_spawn_vec(tool, args): i64 {
@@ -2835,7 +2835,7 @@ fn _win_spawn_vec(tool, args): i64 {
 }
 
 # v6.6.5 (round-3 review) — the Windows arm of run_cx: the fork/dup2 body is dead on PE
-# (sys_fork is a -1 stub), so an installed cxvm.exe was never started. cxvm reads the
+# (sys_fork is a -38 stub), so an installed cxvm.exe was never started. cxvm reads the
 # program from STDIN, and Win32 has no dup2, so the redirect goes through cmd.exe exactly
 # as _win_compile_spawn does it (`/s` strips only the outer quote pair).
 fn _win_run_cx(vm, cyx): i64 {
@@ -2884,7 +2884,7 @@ fn _win_cmdline_cap(path, cap): i64 {
 }
 
 # v6.6.5 (round-3 review) — the Windows arm of run_binary_timed. The POSIX body is
-# fork/execve/waitpid, and on PE `sys_fork` is a -1 stub, so `cyrius run/test/tests/
+# fork/execve/waitpid, and on PE `sys_fork` is a -38 stub, so `cyrius run/test/tests/
 # bench/fuzz/soak/smoke/doctest` NEVER RAN THE PROGRAM on Windows: the parent
 # "waited" on pid -1 and decoded an UNINITIALISED status slot (measured under wine:
 # `run argc.cyr a b c` exited 111, `test t.tcyr` 199; 6.6.4 gave 48). A garbage code
@@ -2923,8 +2923,8 @@ fn _win_run_timed(path, timeout_ms, args): i64 {
 #
 # 6.6.5 gave a PE arm to the compile spawn, the tool spawn, the program run and the cx
 # run. It did NOT cover the other ten `sys_fork` call sites in cbt/, and `sys_fork` is
-# `return 0 - 1` on PE (lib/syscalls_windows.cyr) with `sys_waitpid` the same — so the
-# parent took the pid != 0 branch, "waited" on -1 and decoded an UNINITIALISED status
+# `return 0 - 38` on PE (lib/syscalls_windows.cyr) with `sys_waitpid` the same — so the
+# parent took the pid != 0 branch, "waited" on -38 and decoded an UNINITIALISED status
 # slot. `cyrius build --target=cx`, `--target=js`, `capacity`, `soak`, `self` and the
 # git-dep clone were therefore broken or SILENTLY WRONG on Windows: a garbage status
 # that happened to decode as WIFEXITED/0 reported success for a child that never ran.
@@ -2933,7 +2933,7 @@ fn _win_run_timed(path, timeout_ms, args): i64 {
 
 # `cyrius build --target=js` on Windows. cycc.exe has `--emit-js` since 6.7.15 (6.7.15's D38:
 # src/main_win.cyr includes the TypeScript front end), but `_emit_js` runs it through
-# fork + dup2 + execve, which are -1 stubs on PE, and no CreateProcessW spawn here redirects a
+# fork + dup2 + execve, which are -38 stubs on PE, and no CreateProcessW spawn here redirects a
 # child's stdout into the output file. So the CLI still refuses BY NAME, and says why and what
 # to run instead — it said "cycc.exe has no --emit-js" until 6.7.15. Kept as a named `_win_*`
 # arm because `_emit_js`'s PE guard is what `tests/gates/platform/cbt_fork_sites_have_pe_arm.sh`
@@ -3153,7 +3153,7 @@ fn run_tool_vec(tool, args): i64 {
 # Run an external tool by path, passing through up to 3 args.
 # v6.6.5 — a thin wrapper over run_tool_vec so every tool spawn in the CLI takes the
 # SAME path, including the Windows CreateProcessW one. It used to fork/execve
-# directly, and fork/waitpid are -1 stubs on PE, so `cyrius fmt/vet/deny/doc` never
+# directly, and fork/waitpid are -38 stubs on PE, so `cyrius fmt/vet/deny/doc` never
 # ran their tool on Windows.
 fn run_tool(tool, arg1, arg2, arg3): i64 {
     var av = vec_new();

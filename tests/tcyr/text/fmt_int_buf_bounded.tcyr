@@ -167,7 +167,7 @@ fn main(): i64 {
     #endif
     #ifdef CYRIUS_TARGET_WIN
     # 6.7.12: a named SKIP on Windows too — the capture needs an anonymous pipe and sys_dup2, and
-    # the PE peer has neither (sys_pipe is the documented -1 degrade, sys_dup2 a stub). The
+    # the PE peer has neither (sys_pipe is the documented -38 degrade, sys_dup2 a stub). The
     # fmt_float_buf rows above check the same text. The row pins the premise. CHANGELOG [6.7.12]
     var _win_skip = "  SKIP (windows): the 4 fmt_float stdout rows need a stdout capture (no anonymous pipe, no dup2 on PE)\n";
     sys_write(1, _win_skip, strlen(_win_skip));

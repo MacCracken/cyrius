@@ -2626,10 +2626,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/capacity_spawn_argv.sh"
 # the ecb/ach half was verified by hand and is in the CHANGELOG. Exit 77 with no compiler.
 _chk_gate "$ROOT/tests/gates/toolchain/macho_fill_environ_bounded.sh"
 # 6.6.11 (B09: I3) — cyrius.exe honours CYRIUS_RESOLVED=1 and runs a pinned versions/<pin>/bin/
-# cyrius.exe as a child (sys_execve is a -1 stub on PE), propagating its exit code. Wine; 77 without.
+# cyrius.exe as a child (sys_execve is a -38 stub on PE), propagating its exit code. Wine; 77 without.
 _chk_gate "$ROOT/tests/gates/toolchain/cli_pe_pinned_redirect.sh"
 # 6.7.16 — `cyrius sign-efi` reaches the shipped helper on Windows: cyrius.exe runs cyrsign-efi.exe
-# as a child (`sys_execve` is a -1 stub on PE) and exits with its code; every target names a missing
+# as a child (`sys_execve` is a -38 stub on PE) and exits with its code; every target names a missing
 # helper (`.exe` on Windows) and the real source, and a failed POSIX execve its errno. Linux rows
 # always; wine rows W1-W4 (named SKIP without wine). The static half is cbt_fork_sites_have_pe_arm
 # axis 7; the hardware half the cass leg.
@@ -3370,6 +3370,22 @@ _chk_gate "$ROOT/tests/gates/platform/pe_wsa_lasterr_masked.sh"
 # Also: every enum member under src/ fits cybs's unchecked 256-slot constant table, and a write +
 # read + mkdir PE build imports the stdio / widen bundles by name, once each. Static, plus one build.
 _chk_gate "$ROOT/tests/gates/platform/pe_import_table_order.sh"
+
+# 6.7.20 (rpe, R1; the user's D13) — `#pe_import("<dll>", "<name>")` imports the name from that DLL:
+# each DLL a program names is its own import descriptor (through 6.7.19 every name went under
+# kernel32.dll and a user32 import kept the program from loading on Windows). One entry per name,
+# the DLL matched as Windows matches it (case, a missing `.dll`); a name from two DLLs, an empty or
+# NUL-holding name and any import under CYRIUS_TARGET_EFI=1 refused by name; 59 DLLs beside the five;
+# ignored off a PE. The import table is read from each PE by a reader the gate builds. On hardware:
+# tests/tcyr/crossos/pe_import_dll_honoured.tcyr.
+_chk_gate "$ROOT/tests/gates/platform/pe_import_dll_honoured.sh"
+
+# 6.7.20 (rpe, R2; the user's D14) — under CYRIUS_TARGET_EFI=1 every syscall the PE backend
+# reroutes to a DLL is refused at the call, naming the import and its DLL (UEFI resolves no DLL
+# imports). Through 6.7.19 only kernel32 was refused: a ProcessPrng / shell32 / dxgi / ws2_32
+# reroute built at rc 0, calling through an IAT slot the image does not have. One error per call;
+# the same programs build for Windows with the import under its DLL and run under wine.
+_chk_gate "$ROOT/tests/gates/platform/efi_reroutes_refused.sh"
 
 # 6.6.20 (sec-pe SEC-08, the Windows bare-name process-start bug) — on Windows a System32 program is started by its absolute
 # GetSystemDirectoryW path, never by a bare name: CreateProcessW searches the PARENT'S CURRENT

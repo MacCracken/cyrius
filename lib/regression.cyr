@@ -1187,7 +1187,7 @@ fn _regression_capture_refused(name, err, taken): i64 {
 # ⛔ Until 6.7.16 the name was unlinked only after the child was reaped and the file read back BY
 # NAME: a process SIGKILLed mid-capture left `<base>/audit_x[ca]_<pid>[.N]` for ever, since O_EXCL
 # makes a later process with that pid skip the name instead of reusing it. CHANGELOG [6.7.16]
-# Windows: nothing is created — PE has no fork (sys_fork is the documented -1), so no capture can
+# Windows: nothing is created — PE has no fork (sys_fork is the documented -38), so no capture can
 # run there, and "/tmp" would be a drive-relative rooted path (C:\tmp) another user can create.
 fn _regression_capture_open(prefix): i64 {
     #ifdef CYRIUS_TARGET_WIN

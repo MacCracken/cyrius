@@ -9993,8 +9993,8 @@ zero globals and a 4 KB tail (6.7.20: through 6.7.19 every global was in the fil
 Cyrius compiles to Windows PE32+ (x86_64, win_amd64) from x86_64 Linux via the `--win`
 cross-compilation flag (on Windows `--win` is the native target). `cyrius build --win` sets
 `CYRIUS_TARGET_WIN=1` in the compiler's environment, routing platform-specific code paths
-through Windows syscall reroutes (kernel32 and shell32 imports) instead of POSIX
-syscalls.
+through Windows syscall reroutes (kernel32, ws2_32, shell32, dxgi and bcryptprimitives imports)
+instead of POSIX syscalls; `#pe_import` adds an import from any DLL (below).
 
 ### Cross-Building for Windows
 
@@ -10430,17 +10430,21 @@ Each routable pair emits the kernel32 call inline. Unknown syscalls return -38
 compile without being routed.
 
 > ⛔ **A POSIX fork path is NOT dead on Windows.** `fork`/`execve`/`waitpid`
-> are not unrouted syscalls returning -38 — they are **wrappers**
-> (`lib/syscalls_windows.cyr`) that `return 0 - 1`. So a POSIX fork/wait on PE does not
-> fail; it **succeeds wrongly**: `pid` is `-1`, the parent takes the `pid != 0` branch,
-> `sys_waitpid` also answers -1 without touching the buffer, and the caller then decodes
+> are **wrappers** (`lib/syscalls_windows.cyr`) that decline with -38, a value the caller
+> must test, not a stop. So a POSIX fork/wait on PE does not
+> fail; it **succeeds wrongly**: `pid` is `-38`, the parent takes the `pid != 0` branch,
+> `sys_waitpid` also answers -38 without touching the buffer, and the caller then decodes
 > an **uninitialised stack slot** as the child's exit status. Whenever that garbage reads
 > as `WIFEXITED` with status 0, the code reports success for a child that never existed —
 > measured on real cass, `cyrius self` printed its header and exited 0 without compiling
 > anything. **A fork path on Windows needs an `#ifdef CYRIUS_TARGET_WIN` arm that spawns
 > (`_win_compile_spawn`, `exec_cmd`, …) or refuses by name; "it is dead there" is not a
 > property the stub gives you.** Pinned by
-> `tests/gates/platform/cbt_fork_sites_have_pe_arm.sh`. See CHANGELOG [6.6.6].
+> `tests/gates/platform/cbt_fork_sites_have_pe_arm.sh`. See CHANGELOG [6.6.6]. The nine
+> PE wrappers with no route — `sys_chdir`, `sys_fchownat`, `sys_fork`, `sys_execve`,
+> `sys_waitpid`, `sys_kill`, `sys_pipe`, `sys_getppid`, `sys_socketpair` — answered -1
+> (EPERM) through 6.7.19; they answer -38 since 6.7.20 (6.7.20's D17), as the peer's
+> other declines do (`tests/tcyr/crossos/pe_unrouted_stubs_answer_enosys.tcyr`).
 
 ### Win64 MS-x64 ABI Details
 
@@ -10477,6 +10481,29 @@ see `programs/efi_probe.cyr`, whose deliberately asymmetric `sub rsp,0x20` / `ad
 is the worked example. **R13 is reserved from the register allocator in UEFI builds**
 (`#regalloc` caps at rbx + r12 there); inline asm that clobbers R13 breaks the exit path.
 
+**A UEFI image imports nothing, so no syscall reroute reaches it.** Firmware resolves no DLL —
+the image has no import directory — so under `CYRIUS_TARGET_EFI=1` every syscall the PE backend
+reroutes to a Win32 function is refused at the call, naming the function and its DLL (rc 1):
+kernel32's (stdio, files, clocks, threads, `syscall(<a var>, …)`'s runtime switch), shell32's
+`CommandLineToArgvW` (0xF010), dxgi's `CreateDXGIFactory1` (0xF012), bcryptprimitives'
+`ProcessPrng` (0xF01A) and ws2_32's socket calls (0xF01E, 0xF022, …). It is said once per
+compile — the first such call the compile meets, then a note that every one is refused (a program
+that includes the stdlib reroutes from dozens of sites, most in fns it never calls) — and the
+compile goes on, so the program's other errors are still reported:
+
+```text
+error:<source>:2:9: ProcessPrng (bcryptprimitives.dll): UEFI resolves no DLL imports; this call has no EFI route (CYRIUS_TARGET_EFI=1)
+    var r = syscall(0xF01A, &b, 16);
+            ^
+  note: every syscall the PE backend reroutes to a DLL is refused in a UEFI image; this is the first this compile met
+```
+
+`syscall(60, status)` is not a reroute there (it returns to firmware); firmware services are reached
+through the system table, as `programs/efi_probe.cyr` does. ⚠ Through 6.7.19 only a kernel32
+reroute was refused (the compile stopped at the first one, naming no position); a shell32, dxgi,
+bcryptprimitives or ws2_32 reroute built at rc 0 and called through an IAT slot the image does not
+have (the user's decision D14, 2026-12-13; CHANGELOG [6.7.20]).
+
 ### macOS x86_64 (Mach-O) entry alignment
 
 **Darwin does not hand a static Mach-O executable a 16-byte-aligned RSP, and the parity is
@@ -10497,6 +10524,47 @@ read argv through R15, not through RSP.
 ⚠ **Re-running a test under one name is not a verification on Darwin.** Any check of entry
 alignment there has to sweep argv0 length and environment size; the recipe is in the header
 of `tests/gates/codegen/call_site_stack_alignment.sh`.
+
+### Importing from a DLL: `#pe_import`
+
+`#pe_import("<dll>", "<name>")` puts `<name>` from `<dll>` in a PE image's import table: the
+Windows loader loads the DLL and binds the import before the program's first line runs.
+
+```cyrius
+#pe_import("user32.dll", "CharUpperA")
+#pe_import("ws2_32.dll", "htons")
+```
+
+- **Each DLL a program names gets its own import descriptor** (its own IAT / ILT run) — any DLL,
+  not only the five the syscall reroutes use. The DLL is matched as Windows matches one: ASCII
+  case is ignored, and a name with no `.` is that name + `.dll`. So `KERNEL32.DLL` and `kernel32`
+  are kernel32.dll's descriptor, `WS2_32` is the ws2_32.dll one a socket reroute uses, and
+  `USER32`, `user32.dll` and `User32.DLL` are one descriptor, named as first written.
+  `foo.bar` and `foo.bar.dll` are two DLLs.
+- **A name imported twice from one DLL is one entry** — two `#pe_import` lines, or a `#pe_import`
+  of a name a reroute imports too (`WriteFile`, `GetCurrentProcessId`, …), which then share one
+  slot, whichever comes first.
+- **Refused at compile time, by name (rc 1):** one name from two DLLs — two `#pe_import` lines,
+  or a `#pe_import` and a reroute's import (refused at the call); export names are
+  case-sensitive, so `writefile` is another name — an empty DLL or import name, a NUL byte in
+  either, a DLL past 59 beside the five (64 descriptors), and any `#pe_import` under
+  `CYRIUS_TARGET_EFI=1` (UEFI resolves no DLL imports):
+
+```text
+error:<source>:2:28: #pe_import("kernel32.dll", "WriteFile"): already imported from user32.dll; a name is imported from one DLL
+error:<source>:2:1: this call imports WriteFile from kernel32.dll, which #pe_import imports from user32.dll; a name is imported from one DLL
+error:<source>:1:12: #pe_import("user32.dll", "MessageBoxA"): UEFI resolves no DLL imports (CYRIUS_TARGET_EFI=1)
+```
+
+- **Off a PE** (Linux, macOS, aarch64, agnos, cx) the line is read and ignored.
+
+An import gives the program no name to call: reach the function through the slot the loader bound
+(walk this image's import directory from `GetModuleHandleA(NULL)`, `syscall(0xF013, 0)`) or through
+`GetProcAddress` (`syscall(0xF014, hmod, name)`), and call it with `callptr` —
+`tests/tcyr/crossos/pe_import_dll_honoured.tcyr` does both. ⚠ Through 6.7.19 the DLL argument was
+ignored: every name went under kernel32.dll at rc 0, so a user32 import kept the program from
+loading on Windows (exit 0xC0000139, STATUS_ENTRYPOINT_NOT_FOUND), and a name imported twice took
+two slots (the user's decision D13, 2026-12-13; CHANGELOG [6.7.20]).
 
 ### Limitations
 

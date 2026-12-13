@@ -377,7 +377,7 @@ test_shared_system_roots();
 test_client_cert_pem();
 #ifdef CYRIUS_TARGET_WIN
 # 6.7.12: a named SKIP on Windows for the connect and libssl groups — each is a socketpair + fork
-# run, and Windows has no socketpair primitive (the documented -1 degrade) and no POSIX fork. The
+# run, and Windows has no socketpair primitive (the documented -38 degrade) and no POSIX fork. The
 # two groups above need neither and run. The row pins the premise. CHANGELOG [6.7.12]
 var _win_skip = "  SKIP (windows): the socketpair + fork connect and libssl groups (no socketpair; no POSIX fork)\n";
 sys_write(1, _win_skip, strlen(_win_skip));

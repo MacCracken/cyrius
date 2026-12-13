@@ -295,7 +295,7 @@ fn _pin_has_known_critical(pin): i64 {
     return 0;
 }
 
-# 6.6.11 (I3) — the Windows arm of the pin redirect. On PE `sys_execve` is a -1 stub, so
+# 6.6.11 (I3) — the Windows arm of the pin redirect. On PE `sys_execve` is a -38 stub, so
 # the POSIX re-exec below could never succeed: every repo pinning another version failed
 # every verb with "execve to pinned version failed" (and before that "not installed",
 # because the path had no .exe). Windows has no exec-in-place, so run the pinned
@@ -826,7 +826,7 @@ fn main(): i64 {
     # scratch is ~13 MB of reachable static data — folding it into `cyrius` would
     # bloat the CLI 24x). On POSIX execve replaces this process, so the helper's exit
     # code is ours. CHANGELOG [6.4.47] (arc #3 bite 1).
-    # Windows has no exec-in-place (`sys_execve` is a -1 stub on PE), so cyrius.exe runs the
+    # Windows has no exec-in-place (`sys_execve` is a -38 stub on PE), so cyrius.exe runs the
     # cyrsign-efi.exe the tarball ships beside it as a CHILD and exits with its code (the
     # `_win_redirect_to_pinned` shape). A missing helper is named on every target, and an
     # execve that fails on an installed one says why. CHANGELOG [6.7.16]

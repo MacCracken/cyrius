@@ -519,17 +519,18 @@ fn sys_exit_group(code): i64 {
 #
 # There is no SetCurrentDirectoryW reroute, and inventing one is a COMPILER
 # change (a new 0xF0xx pseudo-syscall + a PE emitter arm), not a stdlib one.
-# Returns -1, the same honest degrade xstat and xrmdir already make on PE.
-# Wire the reroute when a consumer actually needs it. CHANGELOG [6.5.7]
-fn sys_chdir(path): i64 { return 0 - 1; }
+# Declines with -ENOSYS (-38), as every PE wrapper with no route does: -1 read as
+# EPERM, "not permitted", for a call that does not exist here (6.7.20's D17).
+# Wire the reroute when a consumer actually needs it. CHANGELOG [6.7.20]
+fn sys_chdir(path): i64 { return 0 - 38; }
 
 # fchdir — NOT WIRED on Windows, for sys_chdir's reason (no SetCurrentDirectoryW reroute).
 # Declines with -ENOSYS (-38). CHANGELOG [6.7.20]
 fn sys_fchdir(fd): i64 { return 0 - 38; }
 
-# fchownat — no Windows equivalent (no POSIX uid/gid model). Returns -1, the same
-# honest degrade xstat/xrmdir make on PE. CHANGELOG [6.5.7]
-fn sys_fchownat(dirfd, path, uid, gid, flags): i64 { return 0 - 1; }
+# fchownat — no Windows equivalent (no POSIX uid/gid model). Declines with -ENOSYS (-38), as
+# sys_chdir does (6.7.20's D17). CHANGELOG [6.7.20]
+fn sys_fchownat(dirfd, path, uid, gid, flags): i64 { return 0 - 38; }
 
 # at-family constants. The Linux values, defined here so the PORTABLE surface is
 # complete: this peer is STANDALONE (it does not include syscalls_linux_common.cyr,
@@ -591,13 +592,18 @@ fn sys_getrandom(buf, len, flags): i64 {
 # DEAD on Windows (the CLI spawns via CreateProcessW reroutes, not fork/exec/
 # wait). Stubbed so the PE cross-build has no undefined-fn reference under the
 # v6.3.2 default reachable-undef hard error. Returns degrade safely (better than
-# the pre-v6.3.2 ud2 stub, which would SIGILL if ever hit).
-# Windows has no fork(); the CLI spawns via CreateProcessW. Returns -1.
-fn sys_fork(): i64 { return 0 - 1; }
-# No execve on Windows; CreateProcessW is used instead. Returns -1.
-fn sys_execve(path, argv, envp): i64 { return 0 - 1; }
-# No POSIX waitpid; process exit is read via GetExitCodeProcess. Returns -1.
-fn sys_waitpid(pid, status_ptr, options): i64 { return 0 - 1; }
+# the pre-v6.3.2 ud2 stub, which would SIGILL if ever hit). Each declines with
+# -ENOSYS (-38), as every PE wrapper with no route does (6.7.20's D17). ⚠ A
+# negative pid is still not a failed fork to a `pid != 0` test: a POSIX fork
+# path needs a PE arm (the guide's "A POSIX fork path is NOT dead on Windows").
+# CHANGELOG [6.7.20]
+# Windows has no fork(); the CLI spawns via CreateProcessW. Declines with -38.
+fn sys_fork(): i64 { return 0 - 38; }
+# No execve on Windows; CreateProcessW is used instead. Declines with -38.
+fn sys_execve(path, argv, envp): i64 { return 0 - 38; }
+# No POSIX waitpid; process exit is read via GetExitCodeProcess. Declines with -38 and
+# leaves the status buffer untouched.
+fn sys_waitpid(pid, status_ptr, options): i64 { return 0 - 38; }
 # POSIX wait-status accessor: on Windows the exit code IS the status. Pass-through.
 fn WEXITSTATUS(status): i64 { return status; }
 # POSIX wait-status predicate: Windows exits are always "exited" (no signals). 1.
@@ -609,13 +615,13 @@ fn WTERMSIG(status): i64 { return 0; }
 # v6.5.19: `cyrius test`'s child deadline polls `sys_waitpid(pid, &st, WNOHANG)`
 # and SIGKILLs on expiry (cbt/build.cyr `run_binary_timed`). Both names are
 # referenced OUTSIDE any target guard so the shared code stays single-path; on
-# Windows the loop is unreachable anyway (`sys_fork` above returns -1, so the poll
+# Windows the loop is unreachable anyway (`sys_fork` above declines with -38, so the poll
 # takes the `w < 0` exit on its first pass). Same stub contract as the block above:
 # degrade safely rather than leave an undefined reference for the PE cross-build.
 var WNOHANG = 1;
 # No POSIX signals on Windows; a process is terminated via TerminateProcess
-# (PE reroute 0xF01D), not kill(2). Returns -1.
-fn sys_kill(pid, sig): i64 { return 0 - 1; }
+# (PE reroute 0xF01D), not kill(2). Declines with -ENOSYS (-38) (6.7.20's D17).
+fn sys_kill(pid, sig): i64 { return 0 - 38; }
 # chmod has no Windows equivalent (ACL model differs); no-op success.
 fn sys_chmod(path, mode): i64 { return 0; }
 # dup2 — Win32 has no dup2, and the PE backend has no route for it (no DuplicateHandle /
@@ -626,10 +632,11 @@ fn sys_dup2(oldfd, newfd): i64 { return 0 - 38; }
 # dup — no route either (no DuplicateHandle reroute), so it fails closed with -ENOSYS (-38) as
 # sys_dup2 does. CHANGELOG [6.7.20]
 fn sys_dup(fd): i64 { return 0 - 38; }
-# pipe — Windows has no anonymous-pipe syscall on the reroute table. Fail closed with -1 so a
-# caller's `< 0` path runs (lib/regression.cyr, lib/pam.cyr's Linux-only body); before this the
-# name was UNDEFINED on PE and every call site compiled to a ud2 trap. CHANGELOG [6.6.9] bite 7.
-fn sys_pipe(fds): i64 { return 0 - 1; }
+# pipe — Windows has no anonymous-pipe syscall on the reroute table. Fail closed with -ENOSYS
+# (-38) so a caller's `< 0` path runs (lib/regression.cyr, lib/pam.cyr's Linux-only body), the
+# fd buffer untouched; before 6.6.9 the name was UNDEFINED on PE and every call site compiled to
+# a ud2 trap, and through 6.7.19 it answered -1 (EPERM). CHANGELOG [6.7.20] (6.7.20's D17)
+fn sys_pipe(fds): i64 { return 0 - 38; }
 # mkdir / unlink / rmdir answer 0 on success, or a negative errno as Linux does: the Win32
 # failure is mapped through the PE backend's GetLastError table, so an existing name is -17,
 # a missing path -2, a non-empty directory -39 (macOS answers its own -66 there) and a refused
@@ -662,9 +669,10 @@ fn sys_rmdir(path): i64 { return syscall(0xF03B, path); }
 # used by lib/process_win.cyr's portable getpid(). Only this raw-floor name was absent, so
 # `sys_getpid()` failed to COMPILE for PE while every other peer defines it.
 fn sys_getpid(): i64 { return syscall(61468); }
-# No POSIX parent-pid on Windows (a process does not retain its parent). Honest degrade,
-# matching lib/process_win.cyr's own documented behaviour.
-fn sys_getppid(): i64 { return 0 - 1; }
+# No POSIX parent-pid on Windows (a process does not retain its parent). Declines with
+# -ENOSYS (-38), as every PE wrapper with no route does (6.7.20's D17); lib/process_win.cyr's
+# portable getppid() is its own documented 0. CHANGELOG [6.7.20]
+fn sys_getppid(): i64 { return 0 - 38; }
 
 # ================================================================
 # Stat buffer contract — v6.5.30
@@ -741,8 +749,10 @@ fn sys_access(path, mode): i64 {
 # a loopback pair from, so this is an honest degrade rather than an emulation. A real one
 # needs a NEW PE pseudo-syscall plus fd↔HANDLE namespace decisions — a design-level task,
 # NOT the wrapper-parity item the roadmap bundled it with. Filed separately; this line only
-# stops the hard compile error, which is what blocked PE builds.
-fn sys_socketpair(domain, type, protocol, fds): i64 { return 0 - 1; }
+# stops the hard compile error, which is what blocked PE builds. Declines with -ENOSYS (-38),
+# the fd buffer untouched, as every PE wrapper with no route does (6.7.20's D17).
+# CHANGELOG [6.7.20]
+fn sys_socketpair(domain, type, protocol, fds): i64 { return 0 - 38; }
 
 # ── v6.6.5: PE peers for the new lib/syscalls_linux_common.cyr wrappers.
 # This peer is STANDALONE (it does not include linux_common), so a PE build of any

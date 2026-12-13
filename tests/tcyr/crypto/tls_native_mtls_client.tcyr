@@ -100,7 +100,7 @@ sys_write(1, _agnos_skip, strlen(_agnos_skip));
 #endif
 #ifdef CYRIUS_TARGET_WIN
 # 6.7.12: a named SKIP on Windows, as on agnos: this run is a socketpair + fork, and Windows has
-# no socketpair primitive (sys_socketpair is the documented -1 degrade) and no POSIX fork. Native
+# no socketpair primitive (sys_socketpair is the documented -38 degrade) and no POSIX fork. Native
 # TLS over Winsock is tests/tcyr/crossos/tls_native_socket_transport.tcyr. The row pins the premise:
 # the day Windows gains a socketpair it fails, and this run should be ported. CHANGELOG [6.7.12]
 var _win_skip = "  SKIP (windows): the socketpair + fork end-to-end run (no socketpair; no POSIX fork)\n";
