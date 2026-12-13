@@ -1980,6 +1980,12 @@ _chk_gate "$ROOT/tests/gates/codegen/wide_call_stack_unwind.sh"
 # Hardware: tests/tcyr/crossos/binop_one_word_operand.tcyr.
 _chk_gate "$ROOT/tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh"
 
+# 6.7.20: `cycc --emit-js` never cuts its output at a size cap. `_ej` dropped every byte past a
+# fixed 2 MiB at exit 0 (a 3,004,390-byte .ts gave 2,097,152 bytes of JS); the cap is now the
+# output buffer's own (`_output_cap`, 1 GiB) and output past it is refused by name, nothing
+# written — exercised through a scratch compiler built from this tree with a 4 MiB cap.
+_chk_gate "$ROOT/tests/gates/toolchain/emit_js_size_caps.sh"
+
 # 6.6.6: the CHECK DRIVER's own children are bounded, and none outlives the runner. Every
 # fork site in programs/checks/ and lib/regression.cyr was fork + execve + BLOCKING waitpid
 # with no deadline and no death signal, so one spinning .tcyr hung check.sh itself (measured

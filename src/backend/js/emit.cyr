@@ -19,6 +19,12 @@
 # ---- output buffer (_output_base = the otherwise-idle output_buf) ----
 var _js_buf = 0;
 var _js_len = 0;
+# The bytes _ej may store: the output buffer's own cap (`_output_cap`, 1 GiB, mapped
+# lazily). A fixed 2 MiB stood here and _ej dropped every byte past it at exit 0, so a
+# large module came out cut; output that reaches the cap is now refused by name and
+# nothing is written. CHANGELOG [6.7.20]
+var _js_cap = 0;
+var _js_full = 0;              # an _ej met the cap → TS_JS_EMIT refuses, non-zero exit
 var _js_walk_err = 0;          # revisit / out-of-range → non-zero exit
 # v6.1.12: structural-newline indent depth (2 spaces/level). Bumped only around
 # block bodies (class/block/switch); applied ONLY at structural newlines via
@@ -41,7 +47,7 @@ var _type_spans[512];          # up to 512 packed name-spans
 var _type_count = 0;
 
 fn _ej(b): i64 {
-    if (_js_len >= 2097152) { return 0; }
+    if (_js_len >= _js_cap) { _js_full = 1; return 0; }
     store8(_js_buf + _js_len, b & 0xFF);
     _js_len = _js_len + 1;
     return 0;
@@ -873,10 +879,22 @@ fn _ej_flush(): i64 {
     return 0;
 }
 
-# Entry: parse-result -> JS on stdout. Non-zero on a walk-integrity failure.
+# Output past the buffer is refused whole: a module cut at the cap still parses, as a
+# different program. CHANGELOG [6.7.20]
+fn _ej_refuse_full(): i64 {
+    _ew("error: --emit-js: output exceeds ", 33);
+    PRNUM(_js_cap);
+    _ew(" bytes; nothing written\n", 24);
+    return 1;
+}
+
+# Entry: parse-result -> JS on stdout. Non-zero on a walk-integrity failure or on
+# output past the buffer.
 fn TS_JS_EMIT(ts_base, src): i64 {
     _js_buf = _output_base;
+    _js_cap = _output_cap;
     _js_len = 0;
+    _js_full = 0;
     _js_walk_err = 0;
 
     # Pragma: CYRIUS_JSX_PRAGMA overrides the default `h` (and suppresses the
@@ -940,6 +958,7 @@ fn TS_JS_EMIT(ts_base, src): i64 {
         }
     }
 
+    if (_js_full == 1) { return _ej_refuse_full(); }
     _ej_flush();
     if (_js_walk_err == 1) {
         syscall(SYS_WRITE, 2, "AST walk error: overlapping/corrupt children list\n", 50);

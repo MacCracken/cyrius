@@ -11077,6 +11077,14 @@ if any node is reached twice (indicating a corrupted AST) or a list entry
 is out of range. The output is tested to round-trip through `node --check`
 (syntax validation) and a re-parse via `--parse-ts` (semantic consistency).
 
+### Size Limits
+
+The JavaScript is built in the compiler's output buffer (1 GiB) and written whole. Output that
+would pass the buffer is refused by name — `error: --emit-js: output exceeds 1073741824 bytes;
+nothing written`, exit 1, nothing on stdout. Before 6.7.20 the emitter stopped storing at
+2 MiB and exited 0, so a module of more than 2,097,152 bytes of JS came out cut. Pinned by
+`tests/gates/toolchain/emit_js_size_caps.sh`. See CHANGELOG [6.7.20].
+
 ### Platform & Build Support
 
 `cycc --lex-ts`, `--parse-ts` and `--emit-js` run the TypeScript front end on **every

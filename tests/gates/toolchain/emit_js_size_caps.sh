@@ -1,0 +1,126 @@
+#!/bin/sh
+# tests/gates/toolchain/emit_js_size_caps.sh — 6.7.20 (lane backref, a met find: no issue file)
+#
+# `cycc --emit-js` never cuts or garbles its output at a size cap: output up to the buffer is
+# written whole, and output past it is refused by name with nothing written.
+#
+# ⛔ WHAT IT DID BEFORE. `_ej` (src/backend/js/emit.cyr) stored a byte only while the length was
+# under a fixed 2,097,152 and dropped every byte past it, and TS_JS_EMIT never looked: a
+# 3,004,390-byte .ts of 300 `let vN = "<10,000 a>";` lines gave exit 0 and exactly 2,097,152 bytes
+# of JavaScript — a module cut mid-string. The buffer under it was already `_output_base`, the
+# 1 GiB lazily mapped output buffer (src/common/heap_regions.cyr), so the cap is now that buffer's
+# own, `_output_cap`, and reaching it is refused: rc 1, "error: --emit-js: output exceeds N bytes;
+# nothing written", stdout empty (a cut module still parses, as a different program).
+#
+#   R1  the filed shape, verbatim: the 300-line 3,004,390-byte .ts -> rc 0 and stdout
+#       byte-identical to the input (the emitter re-emits these lines unchanged; the expected text
+#       is the generator's, never the compiler's)
+#   R2  the refusal, at a cap a gate can reach: a scratch compiler built from THIS tree's src/
+#       with only heap_regions.cyr's `_output_cap = 1073741824;` line set to 4194304 (the buffer
+#       stays 1 GiB). Output of exactly 4,194,304 bytes -> rc 0, whole (R2a); 4,194,305 -> rc 1,
+#       nothing on stdout, the message naming 4194304 — so the JS cap IS `_output_cap`, no literal
+#       of its own (R2b). One GiB of output is not a gate's to make (a 1 GiB RSS and ~10 s).
+#
+# MUTATION LEDGER (6.7.20, each a scratch copy of src/ + this gate, build/cycc rebuilt from it):
+#   M1  `_ej` back to `if (_js_len >= 2097152) { return 0; }`            -> RED R1, R2a
+#   M2  TS_JS_EMIT's `if (_js_full == 1)` refusal deleted                -> RED R2b (rc 0, 4 MiB out)
+#   M3  `_ej`'s test `>` (one byte past the cap stored)                 -> RED R2b (rc 0, cap + 1)
+#   M4  `_js_cap = 1073741824;` (a literal, not `_output_cap`)           -> RED R2b
+#   Real tree -> GREEN.
+set -u
+R=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$R" || exit 1
+G=emit_js_size_caps
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL $G: no compiler at $CC"; exit 1; }
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$T"' EXIT INT TERM
+fail=0
+_ok()   { echo "  ok: $1"; }
+_bad()  { echo "  FAIL: $1"; fail=1; }
+
+A=$(head -c 10000 /dev/zero | tr '\0' a)
+A2=$(head -c 10100 /dev/zero | tr '\0' a)
+
+# _gen <bytes> <file> — `let vI = "<a…>";` lines, exactly <bytes> long (the last literal sized
+# to land on it). The emitter re-emits each line as written, so the file is its own expected JS.
+_gen() {
+    _n=$1; _sz=0; _i=0
+    {
+        while [ "$_sz" -lt "$_n" ]; do
+            _h="let v$_i = \""
+            _full=$((${#_h} + 10003))
+            _rem=$((_n - _sz))
+            if [ "$_rem" -ge $((_full + 64)) ]; then
+                printf '%s%s";\n' "$_h" "$A"; _sz=$((_sz + _full))
+            else
+                printf '%s%s";\n' "$_h" "$(printf '%s' "$A2" | head -c $((_rem - ${#_h} - 3)))"; _sz=$_n
+            fi
+            _i=$((_i + 1))
+        done
+    } > "$2"
+}
+
+# _emit <compiler> <in> <tag> — runs --emit-js; leaves $T/<tag>.js, $T/<tag>.err, _rc.
+_emit() {
+    _rc=0
+    "$1" --emit-js "$2" > "$T/$3.js" 2> "$T/$3.err" || _rc=$?
+}
+
+# ── R1 — the filed shape, verbatim ──────────────────────────────────────────────────────────
+i=0
+while [ $i -lt 300 ]; do printf 'let v%d = "%s";\n' $i "$A"; i=$((i + 1)); done > "$T/r1.ts"
+n1=$(wc -c < "$T/r1.ts" | tr -d ' ')
+_emit "$CC" "$T/r1.ts" r1
+o1=$(wc -c < "$T/r1.js" | tr -d ' ')
+if [ "$n1" != 3004390 ]; then
+    _bad "R1 — the generator wrote $n1 bytes, not the filed 3,004,390"
+elif [ "$_rc" = 0 ] && cmp -s "$T/r1.ts" "$T/r1.js"; then
+    _ok "R1 — the 3,004,390-byte .ts: rc 0, all $o1 bytes of JS, identical to the source"
+else
+    _bad "R1 — the 3,004,390-byte .ts: rc $_rc, $o1 bytes of JS (want rc 0 and $n1 identical bytes): $(head -c 200 "$T/r1.err")"
+fi
+rm -f "$T/r1.ts" "$T/r1.js"
+
+# ── R2 — the refusal, through a scratch compiler whose `_output_cap` is 4 MiB ───────────────
+HR=src/common/heap_regions.cyr
+CAPLINE='_output_cap = 1073741824;'
+if [ "$(grep -c "^$CAPLINE" "$HR")" != 1 ]; then
+    _bad "R2 — $HR has no single '$CAPLINE' line to lower (the gate's premise moved)"
+else
+    sed "s/^$CAPLINE/_output_cap = 4194304;/" "$HR" > "$T/hr.cyr"
+    awk -v f="$T/hr.cyr" '
+        $0 == "include \"src/common/heap_regions.cyr\"" { while ((getline l < f) > 0) print l; n++; next }
+        { print }
+        END { if (n != 1) exit 3 }' src/main.cyr > "$T/main_cap.cyr" \
+        || _bad "R2 — src/main.cyr does not include $HR exactly once"
+    crc=0
+    "$CC" < "$T/main_cap.cyr" > "$T/cc_cap" 2> "$T/cc_cap.err" || crc=$?
+    chmod +x "$T/cc_cap"
+    if [ "$crc" != 0 ] || [ ! -s "$T/cc_cap" ]; then
+        _bad "R2 — the 4 MiB-cap compiler did not build (rc $crc): $(grep -v '^note:' "$T/cc_cap.err" | head -3)"
+    else
+        _gen 4194304 "$T/r2a.ts"
+        _emit "$T/cc_cap" "$T/r2a.ts" r2a
+        o=$(wc -c < "$T/r2a.js" | tr -d ' ')
+        if [ "$_rc" = 0 ] && cmp -s "$T/r2a.ts" "$T/r2a.js"; then
+            _ok "R2a — output of exactly the cap (4,194,304 bytes): rc 0, whole"
+        else
+            _bad "R2a — output of exactly the cap: rc $_rc, $o bytes (want rc 0, 4194304 identical): $(head -c 200 "$T/r2a.err")"
+        fi
+        _gen 4194305 "$T/r2b.ts"
+        _emit "$T/cc_cap" "$T/r2b.ts" r2b
+        o=$(wc -c < "$T/r2b.js" | tr -d ' ')
+        want='error: --emit-js: output exceeds 4194304 bytes; nothing written'
+        if [ "$_rc" = 1 ] && [ "$o" = 0 ] && [ "$(cat "$T/r2b.err")" = "$want" ]; then
+            _ok "R2b — one byte past the cap: rc 1, nothing written, '$want'"
+        else
+            _bad "R2b — one byte past the cap: rc $_rc, $o bytes written, stderr '$(head -c 200 "$T/r2b.err")' (want rc 1, 0 bytes, '$want')"
+        fi
+        rm -f "$T"/r2?.ts "$T"/r2?.js
+    fi
+fi
+
+if [ "$fail" = 0 ]; then echo "PASS $G"; exit 0; fi
+echo "FAIL $G"
+exit 1
