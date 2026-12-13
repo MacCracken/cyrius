@@ -28,6 +28,13 @@
 #      PP_IFDEF_PASS) — compile silently with the arm the directives select.
 #   F  the forks share the preprocessor: the cross compilers built from this tree (aarch64, cx, PE) refuse the issue's
 #      else2.cyr at 6:1 and compile a valid chain.
+#   S  the shared handler's level stack stays the preprocessor's: an included file that leaves a level unclosed (its
+#      error does not stop the compile) must not move the parser's module scope — the entry's `struct` after a
+#      statement is "must come before the first top-level statement (line 3)", not "not inside a block". The stack's
+#      globals were first named `_pp_depth` / `_pp_skip`, and `_pp_depth` is also PARSE_PROG's nesting
+#      (parse/decl/static_init.cyr): two top-level `var`s of one name and one initialiser merge without a warning, so
+#      PARSE_PROG started at the preprocessor's final depth. S2 keeps the class shut: every top-level `var` of the
+#      single-copy shared compiler (src/frontend, src/common, src/backend/common) is declared once.
 #
 # MUTATION LEDGER (6.7.20, each applied to a scratch copy of src/, a compiler built from it, the gate run with
 # CYCC= that compiler):
@@ -39,6 +46,7 @@
 #                                               #else), and the three F forks (src/main_*.cyr no longer compile)
 #   M3 `_pp_else_after` never sets the bit   -> the same 40 rows as M1
 #   the parent (85138ea8e's cycc)            -> the same 40 rows (rc 0, no diagnostic)
+#   M4 the level stack's globals named `_pp_depth` / `_pp_skip` again (d4307e981's src/ and cycc) -> S1, S2 RED
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -187,6 +195,19 @@ DEEP=$(awk 'BEGIN { for (i = 0; i < 64; i++) printf "#ifdef CYRIUS_ARCH_X86\\n";
                     for (i = 0; i < 64; i++) printf "#else\\nr = 9;\\n#endif\\n" }')
 g_both deep64 "$DEEP" 5
 
+# ── S: the level stack does not reach the parser ────────────────────────────────────────────────────────────────
+S="$D/s"; mkdir -p "$S"
+printf '#ifndef NOPE\nvar b = 1;\n' > "$S/inc1.cyr"
+printf 'include "inc1.cyr"\nvar a = 2;\nsyscall(39);\nstruct P { x; }\nsyscall(60, a);\n' > "$S/m.cyr"
+refuse "S1 an included file's unclosed level leaves the entry at module scope" "$S" m.cyr \
+    "$(printf 'error:inc1.cyr:1:1: this #if / #ifdef / #ifndef / #ifplat has no matching #endif\nerror:<source>:4:1: a `struct` declaration must come before the first top-level statement (line 3)')"
+dups=$(find src/frontend src/common src/backend/common -name '*.cyr' -exec grep -hoE '^var [A-Za-z_][A-Za-z0-9_]*' {} + \
+    | sort | uniq -d | sed 's/^var //' | tr '\n' ' ')
+nvars=$(find src/frontend src/common src/backend/common -name '*.cyr' -exec grep -hoE '^var [A-Za-z_][A-Za-z0-9_]*' {} + | wc -l)
+if [ "$nvars" -lt 500 ]; then bad "S2 — only $nvars top-level vars found in the shared compiler (floor 500): the scan is broken"
+elif [ -z "$dups" ]; then ok "S2 the shared compiler's $nvars top-level vars are each declared once"
+else bad "S2 — top-level vars declared twice in src/frontend + src/common + src/backend/common (a same-initialiser twin merges silently): $dups"; fi
+
 # ── F: the forks share the preprocessor ─────────────────────────────────────────────────────────────────────────
 F="$D/f"; mkdir -p "$F/bad" "$F/good"
 cp "$R/else2.cyr" "$F/bad/m.cyr"
@@ -211,4 +232,4 @@ if [ "$fail" -gt 0 ]; then
     printf 'FAIL: pp_else_after_else — %s of %s rows failed\n' "$fail" "$((pass+fail))"
     exit 1
 fi
-printf 'PASS: pp_else_after_else — %s/%s rows green (a second #else / an #elif after #else refused at the directive: the issue'"'"'s programs through cyrius build, every opener in both passes, nesting, skipped blocks, the 64th level; valid chains, siblings and deep nesting compile; the forks agree)\n' "$pass" "$pass"
+printf 'PASS: pp_else_after_else — %s/%s rows green (a second #else / an #elif after #else refused at the directive: the issue'"'"'s programs through cyrius build, every opener in both passes, nesting, skipped blocks, the 64th level; valid chains, siblings and deep nesting compile; the forks agree; the level stack stays out of the parser)\n' "$pass" "$pass"

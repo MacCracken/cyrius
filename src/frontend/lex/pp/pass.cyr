@@ -383,21 +383,24 @@ fn _pp_run(b, p, n, st, xm): i64 {
 # Each returns the input offset past the line it consumed, or -1 when the line is not its directive; the output
 # offset comes back in `_pp_line_op` (`#derive`'s in S+0x197008, as its handlers always left it). CHANGELOG [6.7.20]
 #
-# The conditional level stack: `_pp_depth` open levels, one state byte each at S+0x197F10 (64 levels, PP_PUSH_LEVEL),
-# `_pp_skip` of them not emitting — a line is emitted iff `_pp_skip` is 0. A pass resets both (`_pp_cond_reset`) and
+# The conditional level stack: `_ppl_depth` open levels, one state byte each at S+0x197F10 (64 levels, PP_PUSH_LEVEL),
+# `_ppl_skip` of them not emitting — a line is emitted iff `_ppl_skip` is 0. A pass resets both (`_pp_cond_reset`) and
 # keeps local copies for its byte loop, refreshed from these after each conditional line (nothing else moves them).
 #   0 = EMITTING    — this arm emits; the outer emits
 #   1 = SEARCHING   — this arm skips, no true arm yet; the outer emits
 #   2 = DONE        — a true arm was taken; skip the rest
 #   3 = OUTER_SKIP  — the outer was skipping when the level opened; it stays skipped
-var _pp_depth = 0;
-var _pp_skip = 0;
+# ⚠ `_ppl_`, not `_pp_`: the parser's `_pp_depth` (parse/decl/static_init.cyr) is PARSE_PROG's nesting, and two
+# top-level `var`s of one name and one initialiser merge silently — the preprocessor's final depth (an included
+# file's unclosed level) then shifted module scope to 2. CHANGELOG [6.7.20]
+var _ppl_depth = 0;
+var _ppl_skip = 0;
 var _pp_line_op = 0;
 var _pp_inc_read = 0;   # `_pp_include_line`: 1 when the line read a file (not an include-once skip)
 
 fn _pp_cond_reset(): i64 {
-    _pp_depth = 0;
-    _pp_skip = 0;
+    _ppl_depth = 0;
+    _ppl_skip = 0;
     return 0;
 }
 
@@ -435,34 +438,34 @@ fn _pp_cond_open(S, base, dip, k, out, op): i64 {
     if (k == 2) { at = dip + 8; }
     if (k == 3) { at = dip + 4; }
     var _s = 3;
-    if (_pp_skip == 0) {
+    if (_ppl_skip == 0) {
         _s = 1;
         if (k == 0) { if (PP_DEFINED(S, base, at) == 1) { _s = 0; } }
         if (k == 1) { if (PP_DEFINED(S, base, at) == 0) { _s = 0; } }
         if (k == 2) { if (PP_IFPLAT_MATCH(S, base, at) == 1) { _s = 0; } }
         if (k == 3) { if (PP_EVAL_IF(S, base, at) == 1) { _s = 0; } }
     }
-    _pp_depth = PP_PUSH_LEVEL(S, base, dip, _pp_depth, _s);
-    if (_s != 0) { _pp_skip = _pp_skip + 1; }
-    return _pp_a64_open(base, at, k * 8 + _s, _pp_depth - 1, out, op);
+    _ppl_depth = PP_PUSH_LEVEL(S, base, dip, _ppl_depth, _s);
+    if (_s != 0) { _ppl_skip = _ppl_skip + 1; }
+    return _pp_a64_open(base, at, k * 8 + _s, _ppl_depth - 1, out, op);
 }
 
 # `#else` (`ev` 0) / `#elif COND` (`ev` 1) moves the innermost level on: 0 -> 2 (the taken arm is done: skip);
 # 1 -> 0 at #else, or at an #elif whose COND holds (else it keeps searching); 2 and 3 stay. With no open level it is
 # a stray (`_pp_stray`, 6.6.20); below the level's #else it is an error (`_pp_else_after`, 6.7.20).
 fn _pp_cond_else(S, base, dip, ev, out, op): i64 {
-    if (_pp_depth > 0) {
+    if (_ppl_depth > 0) {
         _pp_else_after(S, base, dip, ev);
-        var a = S + 0x197F10 + _pp_depth - 1;
+        var a = S + 0x197F10 + _ppl_depth - 1;
         var _s = load8(a);
-        if (_s == 0) { store8(a, 2); _pp_skip = _pp_skip + 1; }
+        if (_s == 0) { store8(a, 2); _ppl_skip = _ppl_skip + 1; }
         elif (_s == 1) {
             var take = 1;
             if (ev == 1) { take = PP_EVAL_IF(S, base, dip + 6); }
-            if (take == 1) { store8(a, 0); _pp_skip = _pp_skip - 1; }
+            if (take == 1) { store8(a, 0); _ppl_skip = _ppl_skip - 1; }
         }
     } else { _pp_stray(S, base, dip, ev); }
-    return _pp_a64_close(S, ev, _pp_depth - 1, out, op);
+    return _pp_a64_close(S, ev, _ppl_depth - 1, out, op);
 }
 
 # ⛔ 6.7.20 (D10, the user's decision, 2026-12-12) — A LEVEL TAKES ONE `#else`, AND IT IS THE LAST ARM: a second
@@ -474,7 +477,7 @@ fn _pp_cond_else(S, base, dip, ev, out, op): i64 {
 # #else a level is 0, 2 or 3, never 1), as GCC recovers, so the one error is all that is printed. Reported in a
 # skipped outer block too — it is the block's shape that is wrong, as with a stray #endif. CHANGELOG [6.7.20]
 fn _pp_else_after(S, base, dip, ev): i64 {
-    var b = 1 << (_pp_depth - 1);
+    var b = 1 << (_ppl_depth - 1);
     if ((_pp_else_seen & b) != 0) {
         if (ev == 0) { _pp_err_at(S, base, dip, "#else after #else"); }
         else { _pp_err_at(S, base, dip, "#elif after #else"); }
@@ -485,11 +488,11 @@ fn _pp_else_after(S, base, dip, ev): i64 {
 
 # `#endif` (`ek` 2) / `#endplat` (`ek` 3) pops the innermost level; with none open it is a stray (6.6.20).
 fn _pp_cond_end(S, base, dip, ek, out, op): i64 {
-    if (_pp_depth > 0) {
-        if (load8(S + 0x197F10 + _pp_depth - 1) != 0) { _pp_skip = _pp_skip - 1; }
-        _pp_depth = _pp_depth - 1;
+    if (_ppl_depth > 0) {
+        if (load8(S + 0x197F10 + _ppl_depth - 1) != 0) { _ppl_skip = _ppl_skip - 1; }
+        _ppl_depth = _ppl_depth - 1;
     } else { _pp_stray(S, base, dip, ek); }
-    return _pp_a64_close(S, 2, _pp_depth, out, op);
+    return _pp_a64_close(S, 2, _ppl_depth, out, op);
 }
 
 # v6.5.20 — `#derive` is LINE-EXACT and carries NO marker. v6.5.19 had it re-anchor here, because the expansion added
@@ -571,7 +574,7 @@ fn PP_PASS(S): i64 {
     var op = 0;
     var ip = 0;
     var bol = 1;
-    # The conditional level stack's depth and skip count: local copies of `_pp_depth` / `_pp_skip`, which only
+    # The conditional level stack's depth and skip count: local copies of `_ppl_depth` / `_ppl_skip`, which only
     # `_pp_cond_line` moves (its state machine is documented there). 6.7.20
     var skip_depth = 0;
     var pp_depth = 0;
@@ -712,7 +715,7 @@ fn PP_PASS(S): i64 {
             # The conditionals: one handler for both passes (`_pp_cond_line`, above). CHANGELOG [6.7.20]
             if (handled == 0) {
                 var cip = _pp_cond_line(S, S + _SRCB, ip, dip, bl, out, op);
-                if (cip >= 0) { ip = cip; op = _pp_line_op; pp_depth = _pp_depth; skip_depth = _pp_skip; bol = 1; handled = 1; }
+                if (cip >= 0) { ip = cip; op = _pp_line_op; pp_depth = _ppl_depth; skip_depth = _ppl_skip; bol = 1; handled = 1; }
             }
             # v6.5.24 — `#@srcline`: set the `<source>` line bias from THIS marker's own
             # position, so every cbt prepend above it stops shifting diagnostics. See
@@ -1045,7 +1048,7 @@ fn PP_IFDEF_PASS(S): i64 {
                 # The conditionals, `#derive` and `include`: the handlers PP_PASS calls (above it). CHANGELOG [6.7.20]
                 if (handled == 0) {
                     var cip = _pp_cond_line(S, tmp, ip, dip, bl, out, op);
-                    if (cip >= 0) { ip = cip; op = _pp_line_op; pp_depth = _pp_depth; skip_depth = _pp_skip; bol = 1; handled = 1; }
+                    if (cip >= 0) { ip = cip; op = _pp_line_op; pp_depth = _ppl_depth; skip_depth = _ppl_skip; bol = 1; handled = 1; }
                 }
                 if (handled == 0) { if (skip_depth == 0) {
                         var drp = _pp_derive_line(S, tmp, dip, bl, out, op);
