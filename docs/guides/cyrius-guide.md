@@ -1644,8 +1644,10 @@ function 'nofn'* the same way, once, at the name (6.7.16; its type arguments wer
 variable 'i64'*, *expected ';', got '>'* — as a statement *expected '=', got '<'* first), when every name between the
 `<` and `>` is a type here — or is nothing here at all (`nofn<Nope>(1)`, 6.7.20: comparisons do not chain, so
 `nofn < Nope > (1)` is no expression; through 6.7.19 it was those three lines). A `,` between such names reads as type
-arguments only at the statement's own level (`return nofn<A, B>(1, 2);`); inside a bracket, `take2(a < B, C > (d))`
-stays two comparisons. Under `--syntax-only` it is accepted, its arguments and its `.m(..)` chain parsed (6.7.20; a
+arguments only at the statement's own level (`return nofn<A, B>(1, 2);`) — in any statement block: an `if` / loop /
+`else` / `do` / `defer` / `@unsafe` / bare / match-arm / case-label / `for .. in` / closure body (6.7.20; outside an
+`if`'s, a loop's and a fn's own it was *expected '=', got '<'*); inside a bracket, `take2(a < B, C > (d))`, or a struct
+literal's braces, `P2 { a < B, C > (d) }`, it stays two comparisons. Under `--syntax-only` it is accepted, its arguments and its `.m(..)` chain parsed (6.7.20; a
 grammar error in them passed, and `f<Sq>(p)` with `f` and `Sq` both a sibling module's was *expected ';', got '>'*).
 Under `cyrius lint`'s
 `--syntax-only`, where that fn is a sibling module's, `gp().n = 5;` and the step `gp().n += 1` are accepted, their value

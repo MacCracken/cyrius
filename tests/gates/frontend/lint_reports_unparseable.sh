@@ -825,11 +825,28 @@ done
 # lint (the call was stepped unparsed: `nofn<i64>(p 2)` linted clean). MUTANT (2026-12-12, installed as build/cycc):
 # the compiler before (35ad1a078) -> RED 5: tg1's and tg2's --syntax-only and LINTED rows, tg_bad's position row (the
 # `>` reported, not the argument's error).
+# tg4 (the 6.7.20 review) the same call in an else, loop, bare, match-arm, defer and closure block. MUTANT (2026-12-13,
+# installed as build/cycc): the compiler at 1a1290541 (`_ugc_block` heads `)` / a fn header only) -> RED 2: tg4's
+# --syntax-only and LINTED rows.
 echo "axis 19 — a type argument naming a SIBLING file's struct passes --syntax-only and lint:"
 printf 'struct Sq { s; }\nstruct Pt { x; y; }\nfn f6<T>(x: *T): i64 { return 1; }\nfn h2<T, U>(x: *T, y: *U): i64 { return 2; }\n' > "$T/w/tg_sib.cyr"
 printf 'fn a(p: *Sq, q: *Pt): i64 {\n    var v = f6<Sq>(p);\n    h2<Sq, Pt>(p, q);\n    return v + h2<Sq, Pt>(p, q);\n}\n' > "$T/w/tg1.cyr"
 printf 'fn a(p: *Sq): i64 {\n    if (p != 0) { return f6<Sq>(p); }\n    return f6<i64>(0);\n}\n' > "$T/w/tg2.cyr"
-for f in tg1 tg2; do
+# tg4 (the 6.7.20 review): `h2<Sq, Pt>(p, q);` in every other statement block — else, loop, bare, match arm, defer,
+# closure — was still "expected '=', got '<'" (`_ugc_block` knew a `)` and a fn header only)
+cat > "$T/w/tg4.cyr" <<'EOF'
+fn a4(p: *Sq, q: *Pt): i64 {
+    var n = 0;
+    if (p == 0) { n = 1; } else { h2<Sq, Pt>(p, q); }
+    loop { h2<Sq, Pt>(p, q); break; }
+    { h2<Sq, Pt>(p, q); }
+    match n { 1 => { h2<Sq, Pt>(p, q); } _ => { n = 2; } }
+    defer { h2<Sq, Pt>(p, q); }
+    var c = |x| { h2<Sq, Pt>(x, x); return 0; };
+    return n;
+}
+EOF
+for f in tg1 tg2 tg4; do
     cat "$T/w/tg_sib.cyr" "$T/w/$f.cyr" > "$T/w/joined_$f.cyr"
     j_rc=0
     ( cd "$T/w" && "$CYCC" < "joined_$f.cyr" > /dev/null 2> "$T/sj" ) || j_rc=$?

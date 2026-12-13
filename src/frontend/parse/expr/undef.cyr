@@ -441,10 +441,11 @@ fn _ugc_bare(S, ti): i64 {
     }
     return 1;
 }
-# 1 = the `{` at token k opens a block: a `)` heads it (`if (..) {`), or a fn's header does (`fn f(..): T {`, back to
-# its `fn` over balanced groups). Anything else — a struct literal's `P {` — is not known to be one: 0.
+# 1 = the `{` at token k opens a block: its head token says so (`_ugc_bhead`), or a fn's header (`fn f(..): T {`) or a
+# `for .. in` header (`for x in 0..n {`) heads it, back to its `fn` / `for` over balanced groups. Anything else — a
+# struct literal's `P {` / `Bx<Sq> {` — is not known to be one: 0.
 fn _ugc_block(S, k): i64 {
-    if (TOKTYP(S, k - 1) == 11) { return 1; }
+    if (_ugc_bhead(S, k - 1) == 1) { return 1; }
     var d = 0;
     var j = k - 1;
     while (j >= 0) {
@@ -455,11 +456,24 @@ fn _ugc_block(S, k): i64 {
             d = d - 1;
         }
         elif (t == 5 || t == 13 || t == 14) { if (d == 0) { return 0; } }
-        elif (t == 32) { if (d == 0) { return 1; } }
+        elif (t == 32 || t == 55) { if (d == 0) { return 1; } }
         if (k - j > 512) { return 0; }
         j = j - 1;
     }
     return 0;
+}
+# ⛔ 1 = token h, right before a `{`, heads a statement block: `)` (`if` / `elif` / `while` / `for` / `switch`), `else`,
+# `do`, `defer`, `@unsafe`, the statement `loop`, a match arm's `=>`, a `case` / `default` label's `:`, a closure's
+# closing `|` / `||`, or `{` / `}` / `;` (a bare block). Only `)` and a fn header counted, so `h2<Sq, Pt>(p, q);` with
+# h2 / Sq / Pt a sibling's was still lint's false "expected '=', got '<'" in an else, loop, bare, arm, closure or
+# defer block. A `>` heads one only as `=>` (`Bx<Sq> {` is a literal). CHANGELOG [6.7.20]
+fn _ugc_bhead(S, h): i64 {
+    var t = TOKTYP(S, h);
+    if (t == 11 || t == 23 || t == 172 || t == 106 || t == 123) { return 1; }
+    if (t == 13 || t == 14 || t == 5 || t == 49) { return 1; }
+    if (t == 35 || t == 54) { return 1; }
+    if (t == 20) { if (TOKTYP(S, h - 1) == 4) { return 1; } return 0; }
+    return _TOK_IS_LOOP_AT(S, h);
 }
 # 1 = the name `noff` is a type here: one of the type-name vocabulary (`_tn_resolve`: a struct or union, a scalar, a
 # vector, Result / Option / .., an enum) or a type parameter in scope (`_targ_is_tp`).
