@@ -72,6 +72,13 @@
 #      5,000: 8 s); the tree 1,776,717 -> 2,354,317 (1.33x; 5,000: 1.3 s) — one forward walk whose cursor the next
 #      query advances. Bound: 1,600 under 2x the TOKTYP calls of 1,200; both refused with the cap's error and the
 #      same diagnostics as the walk gives (the corpus and the cap programs, byte-identical at the change).
+#   DG a `#deprecated` global warns once per site (`_dep_seen`, parse/fn/call.cyr), and every reference of it asks —
+#      re-resolutions included: the memory was a list scanned whole per question, so N reads cost O(N^2) — the
+#      parent: 499,511 vec_get calls at 1,000 reads, 1,999,011 at 2,000 (4.00x; a const read 20,000 times compiled in
+#      2.7 s against 0.4 s for its twin); the tree 11 -> 11. It is a per-token mark now (a second key at one token
+#      takes the list). One
+#      `#deprecated var DQ` read N times in one fn: bound 2,000 reads under 3x the vec_get calls of 1,000, one
+#      warning per read; the program exits 208.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -92,6 +99,8 @@
 # answers) -> RED.
 # D: the parent of its fix -> RED (392%); `_tok_name_decl` never reusing its walk -> RED; `_gs_sval_big` without
 # the `_rbn_has` filter -> RED.
+# DG (6.7.20): the parent of its fix -> RED (400%); `_dep_seen` straight to its list (the mark skipped, the same
+# answers) -> RED (400%).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=hot_path_call_counts
@@ -288,6 +297,26 @@ if run "$D/f.cyr"; then
     elif [ "$FC" -lt 2000 ] || [ "$FT" -lt 1 ]; then echo "FAIL: $G [F]: $FC _FINDFN_CSTR calls — the fixture no longer takes the path"; FAIL=1
     elif [ "$FL" -ge $((FT * 40)) ]; then echo "FAIL: $G [F]: $FL L64 calls for $FT tokens ($((FL / FT)) per token, bound 40)"; FAIL=1
     else echo "  ok [F] $FL L64 calls for $FT tokens ($((FL / FT)) per token, bound 40; $FC _FINDFN_CSTR lookups)"; fi
+fi
+
+# ── DG: a #deprecated global's once-per-site memory ────────────────────────────────────────────────────────────
+dggen() {  # dggen n > file: one #deprecated var read n times in one fn (each read warns once)
+    awk -v n="$1" 'BEGIN { print "#deprecated(\"q\")"; print "var DQ = 1;"; print "fn main(): i64 {"; print "    var s = 0;"
+                           for (i = 0; i < n; i++) print "    s = s + DQ;"
+                           print "    return s & 255;"; print "}"; print "syscall(60, main());" }'
+}
+dggen 1000 > "$D/dg1.cyr"; dggen 2000 > "$D/dg2.cyr"
+if run "$D/dg1.cyr"; then
+    V1=$(count vec_get); N1=$(grep -c "'DQ' is deprecated" "$D/prog.err")
+    if run "$D/dg2.cyr"; then
+        V2=$(count vec_get); N2=$(grep -c "'DQ' is deprecated" "$D/prog.err")
+        chmod +x "$D/prog"; grc=0; "$D/prog" || grc=$?
+        if [ "$grc" -ne $((2000 & 255)) ]; then echo "FAIL: $G [DG]: the program exits $grc, not $((2000 & 255))"; FAIL=1
+        elif [ "$N1" -ne 1000 ] || [ "$N2" -ne 2000 ]; then echo "FAIL: $G [DG]: $N1 / $N2 warnings for 1,000 / 2,000 reads (one per read)"; FAIL=1
+        elif [ "$V1" -lt 1 ] || [ "$V2" -ge $((V1 * 3)) ]; then
+            echo "FAIL: $G [DG]: vec_get calls $V1 (1,000 reads) -> $V2 (2,000): $((V2 * 100 / (V1 + 1)))% (bound 300%)"; FAIL=1
+        else echo "  ok [DG] vec_get calls $V1 (1,000 reads) -> $V2 (2,000), $((V2 * 100 / V1))% (bound 300%)"; fi
+    fi
 fi
 
 if [ "$FAIL" -ne 0 ]; then exit 1; fi
