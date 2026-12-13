@@ -512,8 +512,8 @@ var _in_defer = 0;
 # (0 = `continue` jumps to the loop top, 1 = it is pushed here). CHANGELOG [6.6.20]
 var _cont_vec = 0;
 # 6.6.7 — 1 when the fn being emitted has a `defer` / `secret var` anywhere in its body
-# (`_body_has_defer`, set at the body's `{`): its `return f(..);` must reach the walker, so it
-# never tail-calls (`_tc_frame_divert`). Per-fn: in the snapshot below.
+# (`_body_has_defer`, set at the body's `{` by `_defer_init_jmp`): its `return f(..);` must
+# reach the walker, so it never tail-calls (`_tc_frame_divert`). Per-fn: in the snapshot below.
 var _cur_fn_has_defer = 0;
 # 6.6.7 — a coroutine suspend exit returns 0 to the runtime WITHOUT completing the body, so it
 # must skip the defer walker; its jmp is recorded here (per suspend index) instead of rp_vec.
@@ -665,6 +665,39 @@ fn _defer_zero_flags(S): i64 {
     }
     return 0;
 }
+# ⛔ 6.7.20 — THE FN-ENTRY `jmp` EXISTS ONLY WHERE A DEFER CAN BE REGISTERED. It was emitted before
+# every body and, with no defer (and in every coroutine, which zeroes its flags at the state-0
+# landing), resolved to `body_cp` — its own end: a `jmp +0` executed on every call, ~5,450 of them
+# in cycc. `hd` is the body's lexical scan for `defer` / `secret var` (`_body_has_defer`), the only
+# statements that register one, so it has no false negatives (`#inline` refuses both tokens, a
+# generic instance re-scans its own body); `coro` is the fn's coroutine mode, known before its body
+# (`_pending_coro`). Sets `_cur_fn_has_defer` and returns the jmp's patch offset, or -1 for none.
+# CHANGELOG [6.7.20]
+fn _defer_init_jmp(S, hd, coro): i64 {
+    _cur_fn_has_defer = hd;
+    if (hd == 0 || coro == 1) { return 0 - 1; }
+    return EJMP0(S);
+}
+# A closure's body scan: a block body holding `defer` / `secret var` (just past the cursor's `{`);
+# an expression body cannot register one (the parser refuses a defer there). CHANGELOG [6.7.20]
+fn _cl_body_has_defer(S): i64 {
+    if (PEEKT(S) != 13) { return 0; }
+    return _body_has_tok(S, GTI(S) + 1, 106, 108);
+}
+# No entry jmp to resolve. Its EPATCH used to be the fn end's reset of the reload-elim tracker
+# (`_efl_store_cp`, which a landing clears), so the reset is kept here. A plain body that
+# registered a defer anyway would never zero its flags: refused by name. CHANGELOG [6.7.20]
+fn _defer_init_none(S, dc): i64 {
+    _efl_store_cp = 0 - 1;
+    if (dc > _defer_base) {
+        if (_cur_fn_coro == 0) {
+            if (_had_error == 0) {
+                ERR_MSG(S, "internal: a defer was registered in a body its defer scan passed over", 69);
+            }
+        }
+    }
+    return 0;
+}
 # Resolve the fn-entry `jmp` (emitted just before the body) — to a flag-zeroing trampoline that
 # returns to `body_cp` when this fn registered defers, else to `body_cp` itself. The body's
 # FALL-THROUGH end is routed round the trampoline to the return landing: without that jmp a body
@@ -674,6 +707,7 @@ fn _defer_zero_flags(S): i64 {
 # not reachable yet at fn entry — and must not be re-zeroed on each resume.
 fn _defer_emit_init(S, init_jmp, body_cp): i64 {
     var dc = L64(S + 0x1AC020);
+    if (init_jmp < 0) { return _defer_init_none(S, dc); }
     if (dc > _defer_base) {
         # The body's fall-through jumps round the trampoline to the return landing. Only a
         # plain fn / closure needs it: a coroutine's body end is already routed there (PARSE_FN_DEF),

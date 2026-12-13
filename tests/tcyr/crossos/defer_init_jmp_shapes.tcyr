@@ -1,0 +1,96 @@
+# defer_init_jmp_shapes.tcyr — 6.7.20: the fn-entry defer jmp is emitted only for a body that can register a defer.
+#
+# Every fn and block closure used to open its body with a `jmp` to the defer-flag zeroing trampoline, resolved to its
+# own end (a `jmp +0` run on every call) when the body registered no defer, 5,453 of them in cycc. It is now emitted
+# only when the body's lexical scan finds `defer` / `secret var`, the only statements that register one. These rows
+# hold both halves on every backend: a body that registers a defer still zeroes its flags on entry (a dirty frame
+# below it must not fire a defer that was not reached), and a body without one runs straight from its prologue into
+# its first statement, where the stack-parameter homing store and the first statement now sit side by side: the
+# reload of a parameter just homed is skipped and a homing store that the body overwrites is dead (x86).
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+
+var dlog = 0;
+
+# Fills the frame below the caller's next call with non-zero words, so an unzeroed defer flag reads as set (16
+# scalar locals, one address-taken so every slot is written to the frame).
+fn dirty(): i64 {
+    var a0 = 0x50; var a1 = 0x51; var a2 = 0x52; var a3 = 0x53; var a4 = 0x54; var a5 = 0x55; var a6 = 0x56;
+    var a7 = 0x57; var a8 = 0x58; var a9 = 0x59; var a10 = 0x5A; var a11 = 0x5B; var a12 = 0x5C; var a13 = 0x5D;
+    var a14 = 0x5E; var a15 = 0x5F;
+    var p = &a0;
+    return load64(p) + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15;
+}
+# A defer registered on one path only: its flag must be zeroed at every entry.
+fn cond_defer(c): i64 {
+    if (c == 1) { defer { dlog = dlog + 1; } }
+    return 5;
+}
+# The register picker may keep that flag in a callee-saved register, so call it with those registers holding
+# non-zero locals as well: 5 * 1000 + 18.
+fn via_regs(c): i64 {
+    var i = 0; var s = 0; var k = 3;
+    while (i < 4) { s = s + k + i; i = i + 1; }
+    return cond_defer(c) * 1000 + s;
+}
+# The defer sits in a nested closure only: the outer body scans as holding one (its jmp stays, resolved to its
+# own end), the closure registers it and zeroes its own flag.
+fn nested_defer(c): i64 {
+    var f = |x| {
+        if (x == 1) { defer { dlog = dlog + 10; } }
+        return x + 1;
+    };
+    return fncall1(f, c);
+}
+# A `secret var` registers its zeroing defer.
+fn sec(x): i64 {
+    secret var k = x * 3;
+    return k + 1;
+}
+# Closures without a defer: a block body and an expression body.
+fn closures(c): i64 {
+    var f = |x| { var y = x * 2; return y + 1; };
+    var g = |x| x + 100;
+    return fncall1(f, c) + fncall1(g, c);
+}
+# Eight parameters: the last two (SysV; five on Win64) are homed from the caller's stack through rax.
+fn p8(a, b, c, d, e, f, g, h): i64 { return h; }
+fn p8_g(a, b, c, d, e, f, g, h): i64 { return g * 10 + h; }
+# The body overwrites a homed parameter before any read: the homing store is dead.
+fn p8_over(a, b, c, d, e, f, g, h): i64 { h = 9; return h + g; }
+# A defer and stack parameters together: the trampoline returns to the body, which reads both.
+fn p8_defer(a, b, c, d, e, f, g, h): i64 {
+    defer { dlog = dlog + 100; }
+    return g * 10 + h;
+}
+
+dirty();
+assert_eq(cond_defer(0), 5, "a conditional defer not reached returns");
+assert_eq(dlog, 0, "a conditional defer not reached does not run (frame dirtied)");
+assert_eq(cond_defer(1), 5, "a conditional defer reached returns");
+assert_eq(dlog, 1, "a conditional defer reached runs once");
+dirty();
+assert_eq(cond_defer(0), 5, "the flag is zeroed again on the next entry");
+assert_eq(dlog, 1, "a conditional defer not reached after one that was does not run");
+assert_eq(via_regs(0), 5018, "a conditional defer not reached, called with live callee-saved registers");
+assert_eq(dlog, 1, "a conditional defer not reached does not run (registers dirtied)");
+assert_eq(via_regs(1), 5018, "a conditional defer reached, called with live callee-saved registers");
+assert_eq(dlog, 2, "a conditional defer reached runs once (registers dirtied)");
+assert_eq(via_regs(0), 5018, "the flag is zeroed again (registers dirtied)");
+assert_eq(dlog, 2, "a conditional defer not reached after one that was does not run (registers dirtied)");
+dirty();
+assert_eq(nested_defer(0), 1, "a closure's conditional defer not reached returns");
+assert_eq(dlog, 2, "a closure's conditional defer not reached does not run");
+assert_eq(nested_defer(1), 2, "a closure's conditional defer reached returns");
+assert_eq(dlog, 12, "a closure's conditional defer reached runs once");
+dirty();
+assert_eq(nested_defer(0), 1, "a closure's flag is zeroed again on the next entry");
+assert_eq(dlog, 12, "a closure's defer not reached after one that was does not run");
+assert_eq(sec(4), 13, "a secret var's value survives to the return");
+assert_eq(closures(3), 110, "a block closure and an expression closure with no defer");
+assert_eq(p8(1, 2, 3, 4, 5, 6, 7, 8), 8, "the last stack parameter read right after its homing");
+assert_eq(p8_g(1, 2, 3, 4, 5, 6, 7, 8), 78, "both stack parameters");
+assert_eq(p8_over(1, 2, 3, 4, 5, 6, 7, 8), 16, "a stack parameter overwritten before any read");
+assert_eq(p8_defer(1, 2, 3, 4, 5, 6, 7, 8), 78, "stack parameters behind the defer trampoline");
+assert_eq(dlog, 112, "the defer of the stack-parameter fn ran once");
+var r = assert_summary();
