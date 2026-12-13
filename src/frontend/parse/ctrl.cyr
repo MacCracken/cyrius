@@ -1034,7 +1034,7 @@ fn _for_step_assign(S, noff): i64 {
     # statement does (_asg_plain_chk, parse/assign.cyr).
     if (idx >= 0) { _for_step_tpw(S, idx, 0, step_ti, aps); _asg_plain_chk(S, idx, 0, step_ti); _asg_store_slot(S, idx, 0); _asg_rejudge(S, idx, GLTYPE(S, idx), 0); }
     else {
-        idx = FINDVAR(S, noff);
+        idx = FINDVAR_AT(S, noff, _asg_nti);   # 6.7.20: the target's token
         # 6.7.9: a name declared nowhere is the statement's "undefined variable" — this stored
         # nothing, silently, so `j = i + 1` / `yy += 1` as a step never moved the loop. Not under
         # --syntax-only (a sibling module's global; the statement skips it too). CHANGELOG [6.7.9]

@@ -876,7 +876,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
         if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }
         return 0;
     }
-    if (typ == 3) { PARSE_VAR(S); return 0; }
+    if (typ == 3) { _var_stmt(S); return 0; }
     if (typ == 168) { _cst_stmt(S); return 0; }   # 6.7.2 (B1): `const NAME = ..;` (no code)
     # secret var buf[N]; — declares an array that is memset(0) at every
     # function-return path. Implemented as a synthetic defer body: the
@@ -1306,7 +1306,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
             _asg_store_slot(S, idx, 0);             # 6.6.12: shared with the for step
         }
         else {
-            idx = FINDVAR(S, noff);
+            idx = FINDVAR_AT(S, noff, _asg_nti);   # 6.7.20: the target's token (the cursor is past the value)
             if (idx < 0) {
                 # v6.5.19: --syntax-only drops the STORE (there is nowhere to store to)
                 # but must still consume the statement's `;`, exactly as the tail of

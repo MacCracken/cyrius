@@ -1464,6 +1464,16 @@ fn SFAS(S, fi, v): i64 { if (_fnt_is_async == 0) { _fnt_is_async = alloc(131072 
 var _var_fileid = 0;
 fn GVFI(S, vi): i64 { if (_var_fileid == 0) { return 0; } return L64(_var_fileid + vi * 8); }
 fn SVFI(S, vi, v): i64 { if (_var_fileid == 0) { _var_fileid = alloc(1048576 * 8); } S64(_var_fileid + vi * 8, v); return 0; }
+# A `#deprecated("…")` global (a top-level `var` or `const`): its message token (off<<32|len) + 1 per var slot, 0 = not
+# deprecated — the fn twin is GFDM. Made at the first deprecated global, the `_var_fileid` shape (the hard cap, never
+# in the `_grow_g*` chain). The read / write warning is `_GDEP_WARN` (parse/fn/call.cyr). CHANGELOG [6.7.20]
+var _var_depmsg = 0;
+fn GVDEP(S, vi): i64 { if (_var_depmsg == 0) { return 0; } if (vi < 0) { return 0; } return L64(_var_depmsg + vi * 8); }
+fn SVDEP(S, vi, msg): i64 {
+    if (_var_depmsg == 0) { _var_depmsg = alloc(1048576 * 8); }
+    S64(_var_depmsg + vi * 8, msg + 1);
+    return 0;
+}
 
 # 6.6.5 — the GLOBAL half of the same recorded-layout question, and the global
 # dead-slot marker. Same lazy-alloc shape as `_var_fileid` above (never in the

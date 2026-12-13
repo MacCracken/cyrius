@@ -2,6 +2,14 @@
 # ================================================================
 # Split from parse/decl.cyr at 6.7.18, unchanged; parse.cyr includes parse/decl/ in source order. CHANGELOG [6.7.18]
 
+# A `var` statement. 6.7.20: at module scope (after the first top-level statement, a3) it is a declaration, and a
+# `#deprecated` before it is its own (`_gdep_take`): dropped at its end, never the next fn's. CHANGELOG [6.7.20]
+fn _var_stmt(S): i64 {
+    PARSE_VAR(S);
+    if (GINFN(S) == 0) { if (_pp_depth <= 1) { _dep_decl_end(); } }
+    return 0;
+}
+
 fn PARSE_VAR(S): i64 {
     STI(S, GTI(S) + 1);  # consume VAR
     # expect IDENT

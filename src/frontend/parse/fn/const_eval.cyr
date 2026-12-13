@@ -1568,8 +1568,9 @@ fn _cst_record(S, p, ini): i64 {
     SVDECL(S, vcnt, p + 1);   # 6.7.14: where it was declared (the native-region warning)
     _vcst_set(S, vcnt, _cst_n + 1);
     SVCNT(S, vcnt + 1);
-    var ispub = 0;
-    if (p > 0) { if (TOKTYP(S, p - 1) == 73) { ispub = 1; } }
+    var dm = _cst_lead(S, p);   # 6.7.20: `#deprecated("…")` and `pub`, in either order
+    if (dm >= 0) { SVDEP(S, vcnt, TOKVAL(S, dm)); }
+    var ispub = _cst_ldpub;
     if (ispub == 0) {
         var fid = FM_FILEID(S, GTLINE(S, p));
         if (_PRIV_FILE(fid) == 1) { SVFI(S, vcnt, fid + 1); }
@@ -1581,6 +1582,40 @@ fn _cst_record(S, p, ini): i64 {
     S64(e + 56, 0 - 1);
     _cst_n = _cst_n + 1;
     return 0;
+}
+# ⛔ 6.7.20 — A `#deprecated("…")` BEFORE A TOP-LEVEL `const` IS THE CONST'S (6.7.20's D2): each use of its name warns
+# (`_GDEP_WARN`). It is read HERE, before either pass, so a pass-1 const context above the declaration (an array size,
+# an enum value, another const) warns too; the scans drop the pending pair at the const (`_dep_decl_end`). The run of
+# tokens before `const` at p is read backwards: `pub` in either order with the attribute (`pub #deprecated("m") const
+# X` was stamped private in a private file: only the token right before `const` was asked), a one-token fn attribute
+# stepped; the message is the LAST `#deprecated ( STR )` written — the one pass 2 arms. A malformed one (pass 2
+# refuses it) marks nothing. Returns the message's token, or -1; `_cst_ldpub` 1 when the run holds `pub`.
+# CHANGELOG [6.7.20]
+var _cst_ldpub = 0;
+fn _cst_lead(S, p): i64 {
+    var k = p - 1;
+    var m = 0 - 1;
+    _cst_ldpub = 0;
+    while (k >= 0) {
+        var t = TOKTYP(S, k);
+        if (t == 73) { _cst_ldpub = 1; k = k - 1; }
+        elif (_tl_flag_tok(t) == 1) { k = k - 1; }
+        elif (_cst_dep_at(S, k) == 1) {
+            if (m < 0) { m = k - 1; }
+            k = k - 4;
+        }
+        else { return m; }
+    }
+    return m;
+}
+# 1 = the tokens ending at k are `#deprecated ( STR )`.
+fn _cst_dep_at(S, k): i64 {
+    if (k < 3) { return 0; }
+    if (TOKTYP(S, k) != 11) { return 0; }
+    if (TOKTYP(S, k - 1) != 30) { return 0; }
+    if (TOKTYP(S, k - 2) != 10) { return 0; }
+    if (TOKTYP(S, k - 3) != 174) { return 0; }
+    return 1;
 }
 fn _vcst_set(S, vi, v): i64 {
     if (_vcst == 0) { _vcst = alloc(1048576 * 4); }
@@ -2015,7 +2050,7 @@ fn _cst_is_top(S, ti): i64 {
 # LOCAL const — evaluated here, entered in the scoped table, no code and no frame slot.
 fn _cst_stmt(S): i64 {
     var ti = GTI(S);
-    if (_cst_is_top(S, ti) == 1) { _cst_skip_decl(S); return 0; }
+    if (_cst_is_top(S, ti) == 1) { _cst_skip_decl(S); _dep_decl_end(); return 0; }   # 6.7.20: its `#deprecated` its own
     STI(S, ti + 1);
     if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); return 0; }
     var name = PEEKV(S);

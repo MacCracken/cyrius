@@ -2436,6 +2436,12 @@ _chk_gate "$ROOT/tests/gates/diagnostics/nested_fn_refused.sh"
 # a tail call is reported at 14:18, not the next token. Binaries identical without the attribute.
 _chk_gate "$ROOT/tests/gates/diagnostics/deprecated_every_call_path.sh"
 
+# 6.7.20 (D2 / D7, a3) — its twin for a `#deprecated` `var` / `const`: every read, write, `&X` and const-context use
+# warns EXACTLY ONCE at the name's own line and column, on every compiler (folds and baked initializers included);
+# the attribute never reaches the next fn (zone, after the first statement, pass 1's tail walk); `--strict` does not
+# escalate it; binaries identical without it; the filed repro and the proposal's taar block through an include.
+_chk_gate "$ROOT/tests/gates/diagnostics/deprecated_every_read_path.sh"
+
 # 6.6.17 — C9's twin for `private`: a tail call's error names its own line, not the `}` after it;
 # and `expected '}', got end of file` names <file>:line:col just past the last source byte (it
 # had no file and a line past the end, and an included file's EOF showed a `#@file` marker).

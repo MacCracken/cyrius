@@ -641,6 +641,7 @@ fn _cf_gconst(S, vi, ti, e): i64 {
     if (GVECP(S, vi) != 1) { return 0; }
     _cf_v = L64(_vecv_base + vi * 8);
     _cf_e = e;
+    _GDEP_WARN(S, vi, TOKVAL(S, ti), ti);   # 6.7.20: a folded `#deprecated` const is still a use of it
     return 1;
 }
 # 0 = the token after a name makes it more than a value: a call, a field or range, a subscript, type

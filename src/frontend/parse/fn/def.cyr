@@ -144,6 +144,18 @@ fn _tl_deprecated(S, arm): i64 {
     return 0;
 }
 
+# 6.7.20 — the end of a top-level `var` / `const` declaration: a `#deprecated` before it was its own (`_gdep_take`, the
+# const pre-scan's `_cst_lead`), so neither pass's pending pair may reach the next fn — the leak of
+# issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md, in the declaration zone, after the first
+# statement and in pass 1's tail walk. CHANGELOG [6.7.20]
+fn _dep_decl_end(): i64 {
+    _pre_dep_pending = 0;
+    _pre_dep_msg = 0;
+    _deprecated_pending = 0;
+    _deprecated_msg_pending = 0;
+    return 0;
+}
+
 # #assert — arm=1 evaluates it through PARSE_STMT, which emits no code for it, so it stays a
 # declaration-phase directive instead of the first statement. Pass 1 (arm=0) must consume
 # EXACTLY the tokens PARSE_STMT's arm does — `#assert ATOM [OP ATOM] [,] <line tail>` —
@@ -521,6 +533,8 @@ fn _prescan_tail_loop(S): i64 {
         elif (t == 153) { STI(S, GTI(S) + 1); }
         elif (t == 109 || t == 122 || t == 125 || t == 126 || t == 127 || t == 133 || t == 163) { _tl_arm1(t); STI(S, GTI(S) + 1); }
         elif (t == 174) { _tl_deprecated(S, 0); }       # the pass-1 arm itself, so it records too
+        # 6.7.20: a late `var` / `const` is a declaration (a3): its `#deprecated` is its own, never the next fn's
+        elif (t == 3 || t == 168) { if (_prescan_skip_stmt(S) == 1) { _pre_attr_drop(); } _dep_decl_end(); }
         # ⚠ 6.6.16 — a statement holding a `fn` (a definition inside a top-level block, which
         # PARSE_PROG accepts) is where pass 2 hands a pending `#deprecated`. Since 6.6.17 that fn
         # is prescanned (`_prescan_block_fn`), which takes the pending itself; whatever is left
@@ -1731,10 +1745,10 @@ fn _tl_scan1(S, objok): i64 {
     if (_TL_VIS(S) == 1) { return 1; }
     if (t == 74) { _tl_use(S); return 1; }
     if (t == 40 || t == 101) { return _tl_decl1(S, t); }   # 6.7.16: a struct / union ends its refusal too
-    if (t == 3) { PARSE_GVAR_REG(S); return 1; }
+    if (t == 3) { PARSE_GVAR_REG(S); _dep_decl_end(); return 1; }   # 6.7.20: its `#deprecated` taken
     if (_tl_directive(S, 0) == 1) { return 1; }
     if (_IS_FN_KW(S) == 1) { _prescan_fn_sig(S); return 1; }   # v6.3.5 CO-01: register + ABI masks
-    if (t == 168) { _cst_skip_decl(S); return 1; }   # 6.7.2 (B1): recorded by `_cst_prepass`
+    if (t == 168) { _cst_skip_decl(S); _dep_decl_end(); return 1; }   # 6.7.2 (B1): recorded by `_cst_prepass`
     if (t == 60) { return _tl_decl1(S, t); }
     var r = _tl_scan1_mode(S, t, objok);
     return r;
@@ -1978,11 +1992,16 @@ fn _tl_scan2_def(S, t, objok): i64 {
         return 1;
     }
     if (t == 168) {   # 6.7.2 (B1): a top-level const (no code); one the pre-scan did not take is malformed
-        if (_cst_is_top(S, GTI(S)) == 0) { _cst_stmt(S); return 1; }
+        if (_cst_is_top(S, GTI(S)) == 0) { _cst_stmt(S); _dep_decl_end(); return 1; }
         _cst_skip_decl(S);
+        _dep_decl_end();   # 6.7.20: its `#deprecated` is the const's (`_cst_lead`)
         return 1;
     }
-    if (t == 3) { _skip_gvar_decl(S, GTI(S)); return 1; }   # 6.6.6: a `;` inside a closure body is not the end
+    if (t == 3) {   # 6.6.6: a `;` inside a closure body is not the end
+        _skip_gvar_decl(S, GTI(S));
+        _dep_decl_end();   # 6.7.20: its `#deprecated` was taken in pass 1
+        return 1;
+    }
     if (t == 77) { return _tl_impl2(S); }   # 6.7.16: its refusal ends at its `}`
     if (t == 167) { _tl_trait2(S); return 1; }   # 6.7.0 (A1)
     if (t == 78) { _tl_skip_mode(S); return 1; }

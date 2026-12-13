@@ -5682,6 +5682,26 @@ before 6.6.9 only x86_64 honoured them ahead of it. A top-level `#assert` is
 a declaration-phase directive, on one line or wrapped: structs, enums and
 fns may follow it.
 
+`#deprecated("…")` also marks a **top-level `var` or `const`** (6.7.20):
+
+```
+#deprecated("use TAAR_ERR_TIMEOUT; removed at taar 1.0.0")
+var _TAAR_ERR_TIMEOUT = 0 - 11;
+#deprecated("use NEW_LIMIT")
+pub const OLD_LIMIT = 64;
+```
+
+Every use of the name warns `'OLD_LIMIT' is deprecated: use NEW_LIMIT` once, at the name, on
+every target: a read, a write (`OLD = 3`, `OLD += 1`; `OLD = OLD + 1` warns twice, the target and
+the read), `&OLD`, and a const context (an array size, an enum value, another const, `#assert`, a
+parameter default), above the declaration as well as below it. The code is unchanged, and
+`--strict` does not make the warning an error: a deprecated var, const or fn stays usable under
+every flag. `pub` may stand before or after the attribute, one attribute before `var a, b = f();`
+covers both names, and a declaration after the first top-level statement takes it as one before
+it does. A parameter, local, field or method of the same name is not the global and does not
+warn. Through 6.7.19 the attribute skipped the declaration and marked the next fn: the global's
+readers heard nothing, and every call of that unrelated fn warned with the global's message.
+
 An attribute belongs to the **fn definition it precedes**, with any statements in between:
 `#must_use` / `y = g<i32>(1);` / `fn b()` marks `b`, not the `g$i32` instance the statement
 mints (before 6.6.17 the instance took it — `b();` was silent and every `g<i32>` call warned

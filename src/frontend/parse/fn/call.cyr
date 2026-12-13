@@ -96,6 +96,27 @@ fn _DEPRECATED_WARN(S, fi, noff, ti): i64 {
     return 1;
 }
 
+# 6.7.20 — the GLOBAL twin: a `#deprecated("…")` `var` / `const` (GVDEP, recorded where it is declared) warns at each
+# use of its name — a read, a write, `&X`, a const context — as a fn warns at each call. `ti` is the name's own token;
+# `_dep_seen` keys the global as -1 - vi, so it never shares a fn's pair. No byte of the binary changes.
+# (proposals/2026-11-09-deprecated-constants.md, 6.7.20's D2 / D7.) CHANGELOG [6.7.20]
+fn _GDEP_WARN(S, vi, noff, ti): i64 {
+    var m = GVDEP(S, vi) - 1;
+    if (m < 0) { return 0; }
+    if (_dep_seen(ti, 0 - 1 - vi) == 1) { return 0; }
+    _ew("warning:", 8);
+    _err_head_at(S, ti);
+    _ew(": '", 3);
+    PRSTR(S + 0xEC00000 + noff);
+    _ew("' is deprecated", 15);
+    if (m != 0) {
+        _ew(": ", 2);
+        _ew_msg(_lit_ptr(S, m), m & 0xFFFFFFFF);   # escaped, as the fn warning's
+    }
+    _ew("\n", 1);
+    return 1;
+}
+
 # 6.6.16 — ONE warning per call site. The same tokens are parsed more than once: an `#inline`
 # fn's body at its definition and again at every expansion, a generic's body for its base and
 # again for each instance. A re-parse names the same token for the same callee, so that pair
