@@ -1,0 +1,158 @@
+# pp_conditional_arms.tcyr — 6.7.20: the conditional directives select the arm their condition names, on every host.
+#
+# Since 6.7.20 PP_PASS (this file's own lines) and PP_IFDEF_PASS (its includes') run ONE conditional handler,
+# `_pp_cond_line` (src/frontend/lex/pp/pass.cyr), and it holds the D10 check (a second #else, or an #elif below the
+# #else, is an error at the directive). Every host's native compiler runs it, so this file is in crossos/: ecb / ach /
+# cass / pi compile it there. The refusals are compile errors, so they are rows of
+# tests/gates/frontend/pp_else_after_else.sh; this file holds the shapes that must keep compiling — #elif is in no
+# lib/ file, so nothing else here exercises it on a host.
+#
+# Rows: c1 an #if / #elif / #elif / #else chain takes the one arm whose condition holds (four selectors), c2 sibling
+# blocks at one depth each with its own #else, c3 #else at several depths and a skipped outer block holding a whole
+# inner chain, c4 #ifplat with #else / #elif agrees with #ifdef CYRIUS_ARCH_* (whatever the target), c5 indented
+# directives in a fn body.
+include "lib/assert.cyr"
+
+#define LA 1
+#define LB 2
+#define LC 3
+#define LD 4
+
+# c1
+var c1a = 0;
+#if LA == 1
+c1a = c1a + 1;
+#elif LA == 2
+c1a = c1a + 2;
+#elif LA == 3
+c1a = c1a + 4;
+#else
+c1a = c1a + 8;
+#endif
+assert_eq(c1a, 1, "c1 the #if arm");
+var c1b = 0;
+#if LB == 1
+c1b = c1b + 1;
+#elif LB == 2
+c1b = c1b + 2;
+#elif LB == 3
+c1b = c1b + 4;
+#else
+c1b = c1b + 8;
+#endif
+assert_eq(c1b, 2, "c1 the first #elif arm");
+var c1c = 0;
+#if LC == 1
+c1c = c1c + 1;
+#elif LC == 2
+c1c = c1c + 2;
+#elif LC == 3
+c1c = c1c + 4;
+#else
+c1c = c1c + 8;
+#endif
+assert_eq(c1c, 4, "c1 the second #elif arm");
+var c1d = 0;
+#if LD == 1
+c1d = c1d + 1;
+#elif LD == 2
+c1d = c1d + 2;
+#elif LD == 3
+c1d = c1d + 4;
+#else
+c1d = c1d + 8;
+#endif
+assert_eq(c1d, 8, "c1 the #else arm");
+
+# c2
+var c2 = 0;
+#ifdef NOPE
+c2 = c2 + 1;
+#else
+c2 = c2 + 2;
+#endif
+#ifndef NOPE
+c2 = c2 + 4;
+#else
+c2 = c2 + 8;
+#endif
+#if LB == 2
+c2 = c2 + 16;
+#else
+c2 = c2 + 32;
+#endif
+assert_eq(c2, 22, "c2 sibling blocks, each with its own #else");
+
+# c3
+var c3 = 0;
+#ifdef NOPE
+c3 = c3 + 1;
+#if LA == 1
+c3 = c3 + 2;
+#elif LA == 2
+c3 = c3 + 4;
+#else
+c3 = c3 + 8;
+#endif
+#else
+#ifndef NOPE
+#if LC == 1
+c3 = c3 + 16;
+#elif LC == 3
+c3 = c3 + 32;
+#else
+c3 = c3 + 64;
+#endif
+#else
+c3 = c3 + 128;
+#endif
+#endif
+assert_eq(c3, 32, "c3 #else at several depths; a skipped outer block holds a whole chain");
+
+# c4 (a4: 1 x86_64, 2 aarch64, 3 neither — the cx bytecode target defines no CYRIUS_ARCH_*)
+var a4 = 3;
+#ifdef CYRIUS_ARCH_X86
+a4 = 1;
+#endif
+#ifdef CYRIUS_ARCH_AARCH64
+a4 = 2;
+#endif
+var p4 = 3;
+#ifplat x86
+p4 = 1;
+#else
+#ifplat aarch64
+p4 = 2;
+#endplat
+#endif
+assert_eq(p4, a4, "c4 #ifplat x86 / #else / #ifplat aarch64 agrees with #ifdef CYRIUS_ARCH_*");
+var q4 = 0;
+#ifplat aarch64
+q4 = 2;
+#elif LA == 1
+q4 = 1;
+#endplat
+var w4 = 1;
+if (a4 == 2) { w4 = 2; }
+assert_eq(q4, w4, "c4 #ifplat aarch64 / #elif agrees with #ifdef CYRIUS_ARCH_AARCH64");
+
+# c5
+fn arm5(): i64 {
+    var v = 0;
+    #if LD == 4
+    v = 4;
+    #elif LD == 5
+    v = 5;
+    #else
+    v = 6;
+    #endif
+    #ifdef NOPE
+    v = v + 10;
+    #else
+    v = v + 20;
+    #endif
+    return v;
+}
+assert_eq(arm5(), 24, "c5 indented directives in a fn body");
+
+var r = assert_summary();
