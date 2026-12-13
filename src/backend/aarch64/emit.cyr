@@ -3171,20 +3171,17 @@ fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
 }
 
 # Pop into aarch64 arg register (x0-x7).
-# v5.6.25: when n == 0 and the immediately preceding instruction is
-# `push x0` (EPUSHR), the push+pop pair is a no-op — rewind past the
-# push rather than emitting the pop. Mirrors EPOPR's v5.6.9 cancel.
-# Applies to 1-arg call sites (and the trailing pop of any N-arg
-# call, but only the N=1 case has the pop's CP == _last_push_cp
-# since EPOPARG(N-1..1) push the emit cursor forward before this).
-# Pre-v5.6.25 cycc_aarch64 carried 2,569 such pairs.
+# Right after a push (EPUSHR), the value being popped is still in x0: the push goes and the pop is
+# `mov xN, x0`, or nothing at all for x0 (v5.6.25: 1-argument calls). That is the LAST argument of
+# every 2..6-argument call — `str x0, [sp, #-16]!; ldr xN, [sp], #16` (15,395 into x1 alone in the
+# native compiler, 8 B) becomes one 4-byte `mov`. x0 itself is unchanged either way, and the pops
+# after it (into x(N-1) .. x0) read the stack below as before. CHANGELOG [6.7.20]
 fn EPOPARG(S, n): i64 {
-    if (n == 0) {
-        if (GCP(S) == _last_push_cp) {
-            SCP(S, GCP(S) - 4);
-            _last_push_cp = 0 - 1;
-            return 0;
-        }
+    if (GCP(S) == _last_push_cp) {
+        SCP(S, GCP(S) - 4);
+        _last_push_cp = 0 - 1;
+        if (n != 0) { EW(S, 0xAA0003E0 | n); }   # mov xN, x0
+        return 0;
     }
     # ldr xN, [sp], #16
     EW(S, 0xF84107E0 | n);

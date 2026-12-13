@@ -8,13 +8,17 @@
 #       operator after it, commutative or not, reads the same registers.
 #   (b) a comparison used as a condition — `cmp x0, x1; cset x0, c; cmp x0, #0; b.eq` — branches on the
 #       comparison's own flags: `cmp; cset; b.<!c>` (JE; JNE takes b.<c>). x0 still holds the boolean.
+#   (c) the last argument of a 2..6-argument call, pushed and popped back to back (`str x0, [sp,
+#       #-16]!; ldr xN, [sp], #16`), is `mov xN, x0`.
 #
 #   A1  static, derived here from the encodings: `a - K` for K in $KS is `movz x1, #K; sub x0, x0,
 #       x1`, `b - a` of two parameters is `ldur x1, [x29, #-8]; sub`, and a two-word operand (65536)
 #       keeps the whole shuttle (the fold reads ONE word, never more)
 #   A2  census over the probe, every operator in $OPS against a literal and against a parameter: no
-#       push / one-word operand / `mov x1, x0` / pop is left, nor the 5.6.11 `ldr x1, [sp], #16`
-#       combine in front of a commutative op (the probe has no other code that emits those words)
+#       push / one-word operand / `mov x1, x0` / pop is left in front of an operator, nor the 5.6.11
+#       `ldr x1, [sp], #16` combine in front of a commutative op. (A 2-argument call whose last
+#       argument is one word keeps that shape in front of its `bl` — (c)'s `mov x1, x0` — and is not
+#       counted: folding it too is a follow-on, not this gate's.)
 #   A3  run, qemu-aarch64: the probe exits 42 (each row's value computed by the shell, 100 + its
 #       number when one is wrong) and tests/tcyr/crossos/binop_one_word_operand.tcyr prints
 #       `N passed, 0 failed` with N derived from its source (hardware: the .tcyr runs on pi and ecb)
@@ -32,15 +36,21 @@
 #       arrives with its own flags (EPATCH clears `_flags_cp`)
 #   B3  run, qemu-aarch64: the probe exits 42 (the join rows included) and tests/tcyr/crossos/
 #       branch_on_comparison.tcyr prints `N passed, 0 failed`
+#   C1  static: the call `wK(1, .., K)` of a K-argument fn (K = 2..6) is `movz x0, #K; mov x(K-1), x0;
+#       ldr x(K-2), [sp], #16`, derived here; no push / `ldr xN` pair (N > 0) is left in the probe
+#   C2  run, qemu-aarch64: the probe exits 42 and tests/tcyr/crossos/call_last_argument_register.tcyr
+#       prints `N passed, 0 failed`
 #
 # MUTATIONS (6.7.20, each in a scratch copy of src/, cycc_aarch64 built from it by build/cycc):
 #   M1 EPOPR's `_a64_opnd_fold` call removed               -> A1 RED (no `movz x1`), A2 RED
 #   M2 the fold's `_a64_stamps_void(c - 8, c)` removed       -> A4 RED (all five shapes compile)
 #   M3 the `_bxr_cp` line of `_a64_stamps_void` removed      -> A5 RED, A4 RED
 #   M4 the fold emits the word unchanged (Rd x0, not x1)     -> A1 RED, A3 RED
-#   M5 EJCC's `_a64_cset_branch` call removed                -> B1 RED, B2 RED (6 tests left)
+#   M5 EJCC's `_a64_cset_branch` call removed                -> B1 RED, B2 RED (30 tests left)
 #   M6 EPATCH no longer clears `_flags_cp`                   -> B2 RED (0 tests kept), B3 RED (the join)
 #   M7 JE branches on c, not !c (`nc ^ 1` for both)          -> B1 RED, B3 RED
+#   M8 EPOPARG emits `mov x0, xN` (operands swapped)          -> C1, C2, A3, B3 RED (every call)
+#   M9 EPOPARG back to the n == 0 cancel only                 -> C1 RED (5 pairs left)
 set -euf   # -f: the operator list holds `*`
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -129,7 +139,7 @@ if [ "$rc" = 0 ] && [ -s "$T/p" ]; then
             left = 0; fold = 0
             for (i = 1; i <= NR; i++) {
                 if (w[i] == 0xF81F0FE0 && one(w[i + 1])) {
-                    if (w[i + 2] == 0xAA0003E1 && w[i + 3] == 0xF84107E0) left++
+                    if (w[i + 2] == 0xAA0003E1 && w[i + 3] == 0xF84107E0 && and(w[i + 4], 0xFC000000) != 0x94000000) left++
                     if (w[i + 2] == 0xF84107E1 && comm(w[i + 3])) left++
                 }
                 if (onex1(w[i])) fold++
@@ -229,6 +239,62 @@ if [ -n "$QBIN" ]; then
     fi
 fi
 
+# ---- C1 / C2: the last argument ----
+TL=tests/tcyr/crossos/call_last_argument_register.tcyr
+[ -f "$TL" ] || { echo "FAIL: $G: $TL missing"; exit 1; }
+: > "$T/cf"; : > "$T/cm"
+k=2
+while [ "$k" -le 6 ]; do
+    ps=$(seq -f 'p%.0f' -s ', ' 1 "$k"); as=$(seq -s ', ' 1 "$k")
+    body="p1"; j=2
+    while [ "$j" -le "$k" ]; do body="($body) * 10 + p$j"; j=$((j + 1)); done
+    echo "fn w$k($ps): i64 { return $body; }" >> "$T/cf"
+    echo "    if (w$k($as) != $(seq -s '' 1 "$k")) { return $((100 + k)); }" >> "$T/cm"
+    k=$((k + 1))
+done
+{
+    cat "$T/cf"
+    echo 'fn main(): i64 {'
+    cat "$T/cm"
+    echo '    return 42;'
+    echo '}'
+    echo 'var r = main();'
+    echo 'syscall(60, r);'
+} > "$T/c.cyr"
+rc=0; "$T/cca" < "$T/c.cyr" > "$T/c" 2> "$T/c.err" || rc=$?
+NC1=0; NCP=-1
+if [ "$rc" = 0 ] && [ -s "$T/c" ]; then
+    chmod +x "$T/c"
+    _words "$T/c" > "$T/cw"
+    k=2
+    while [ "$k" -le 6 ]; do
+        sq="$(hx $(( 0xD2800000 | (k << 5) ))) $(hx $(( 0xAA0003E0 | (k - 1) ))) $(hx $(( 0xF84107E0 | (k - 2) )))"
+        if has_seq "$T/cw" "$sq"; then NC1=$((NC1 + 1)); else bad "C1: no \`movz x0, #$k; mov x$((k - 1)), x0; ldr x$((k - 2)), [sp], #16\` at the $k-argument call"; fi
+        k=$((k + 1))
+    done
+    NCP=$(awk '{ w[NR] = strtonum("0x" $1) }
+        END { n = 0; for (i = 1; i < NR; i++) if (w[i] == 0xF81F0FE0 && and(w[i + 1], 0xFFFFFFE0) == 0xF84107E0 && w[i + 1] != 0xF84107E0) n++; print n }' "$T/cw")
+else
+    bad "C1: the call probe did not compile for aarch64 (rc $rc): $(grep -v '^note' "$T/c.err" | head -2)"
+fi
+[ "$NC1" = 5 ] || fail=1
+[ "$NCP" = 0 ] || bad "C1: $NCP push / \`ldr xN, [sp], #16\` pairs left in the call probe"
+NC2=0
+NTL=$(grep -c 'assert_eq(' "$TL")
+rc=0; "$T/cca" < "$TL" > "$T/tl" 2> "$T/tl.err" || rc=$?
+[ "$rc" = 0 ] && [ -s "$T/tl" ] || bad "C2: $TL did not compile for aarch64 (rc $rc): $(grep -v '^note' "$T/tl.err" | head -2)"
+if [ -n "$QBIN" ]; then
+    if [ -x "$T/c" ]; then
+        rc=0; timeout 60 "$QBIN" "$T/c" > /dev/null 2>&1 || rc=$?
+        if [ "$rc" = 42 ]; then NC2=$((NC2 + 1)); else bad "C2: the call probe exited $rc under $QBIN (want 42; 100 + K: the K-argument call read a wrong parameter)"; fi
+    fi
+    if [ -s "$T/tl" ]; then
+        chmod +x "$T/tl"
+        rc=0; timeout 60 "$QBIN" "$T/tl" > "$T/tl.out" 2>&1 || rc=$?
+        if [ "$rc" = 0 ] && grep -qx "$NTL passed, 0 failed ($NTL total)" "$T/tl.out"; then NC2=$((NC2 + 1)); else bad "C2: $TL under $QBIN: exit $rc, want '$NTL passed, 0 failed': $(grep -m3 'FAIL' "$T/tl.out" | tr '\n' ' ')$(tail -1 "$T/tl.out")"; fi
+    fi
+fi
+
 # ---- A4: the stamps ----
 NA4=0
 for e in "x + ok" "x * true" "x - ok" "x ^ ok" "x | false"; do
@@ -268,10 +334,13 @@ echo "  B1: $NB1 of $NCMP comparisons branch on their own flags"
 echo "  B2: $NB2 comparison test kept (the if-expression join)"
 if [ -n "$QBIN" ]; then echo "  B3: $NB3 of 2 runs under $QBIN"; [ "$NB3" = 2 ] || fail=1
 else echo "  B3: NOT RUN (no qemu-aarch64) - pi and ecb run $TB"; fi
+echo "  C1: $NC1 of 5 last arguments moved, $NCP push / pop pairs left"
+if [ -n "$QBIN" ]; then echo "  C2: $NC2 of 2 runs under $QBIN"; [ "$NC2" = 2 ] || fail=1
+else echo "  C2: NOT RUN (no qemu-aarch64) - pi and ecb run $TL"; fi
 if [ "$fail" != 0 ]; then echo "FAIL $G"; exit 1; fi
 if [ -z "$QBIN" ]; then
-    echo "SKIP: $G - qemu-aarch64 absent: the run axes (A3, B3) did not run (exit 77: a SKIP, not a PASS)"
+    echo "SKIP: $G - qemu-aarch64 absent: the run axes (A3, B3, C2) did not run (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS $G: one-word right operands fold into x1 (every frontend stamp inside the fold voided); comparisons branch on their own flags"
+echo "PASS $G: one-word right operands fold into x1 (every frontend stamp inside the fold voided); comparisons branch on their own flags; a call's last argument is a register move"
 exit 0
