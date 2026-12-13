@@ -1,0 +1,110 @@
+# sigil_sha_ni_max_leaf.tcyr — 6.7.20
+#
+# sigil's sha_ni_available() read CPUID leaf 7 (EBX bit 29, SHA) without checking that the CPU
+# answers leaf 7. A leaf above the maximum basic leaf (CPUID.0:EAX) returns the HIGHEST basic
+# leaf's data (Intel SDM vol. 2A, CPUID), so where a BIOS "Limit CPUID Maxval" or a VM caps `level`
+# below 7, bit 29 is a bit of another leaf's EBX — leaf 1's is bit 5 of the initial APIC ID — and
+# a 1 there sent a CPU without SHA-NI into the `sha256rnds2` self-test: SIGILL. Fixed at sigil
+# 3.14.6 (`_sha_ni_cpuid_says_sha(maxleaf, ebx)` answers 0 below leaf 7; `_sha_ni_cpuid_max_basic`
+# reads CPUID.0:EAX) and refolded byte-identical by 6.7.20 — the max-leaf half of 6.7.19's
+# `_simd_avx2_rule` (tests/tcyr/crossos/simd_has_avx2_consistent.tcyr).
+# issues/2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md.
+#
+# THE ROWS
+#   R   the rule over raw words (no qemu model sets a foreign bit 29 below leaf 7, so the bits are
+#       driven here): R1 max leaf 6 with bit 29 set -> 0; R2 max leaf 7, bit 29 -> 1; R3 max leaf 7,
+#       bit 29 clear -> 0; R4 max leaf 1 (leaf 7 reads leaf 1: APIC ID 32 sets bit 29) -> 0;
+#       R5 max leaf 0 -> 0; R6 a high max leaf with bit 29 -> 1
+#   L   x86: sha_ni_available() equals the rule over the live CPUID words, read by probes written
+#       apart from sigil's (and answers the same again, cached); whichever way it answers, sha256 of
+#       "abc" is the FIPS 180-4 digest. Off x86 sha_ni_available() is 0.
+# Measured: before the refold (sigil 3.14.5) R does not build (no `_sha_ni_cpuid_says_sha`), and the
+# live rows pass, natively and under qemu-x86_64 — the defect needs hardware with a capped leaf and a
+# foreign bit 29. After it, every row green, sha_ni_available = 1 on the dev box and cass (Celeron
+# J4125), 0 on ach (i7-7820HQ: no SHA), ecb and pi (arm64: L0); under qemu-x86_64 1 for -cpu max, 0
+# for max,level=6, max,level=1, Haswell and Haswell,level=4. cx refuses the sigil bundle by name, so
+# this file is never built for it. CHANGELOG [6.7.20]
+include "lib/sigil.cyr"
+include "lib/assert.cyr"
+
+# CPUID.0:EAX (the maximum basic leaf) into *out.
+fn sn_max_leaf(out): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm {
+        param_load(rdi, 0);
+        0x53;                          # push rbx
+        0x31; 0xC0;                    # xor eax, eax  (leaf 0)
+        0x31; 0xC9;                    # xor ecx, ecx
+        0x0F; 0xA2;                    # cpuid
+        0x48; 0x89; 0x07;              # mov [rdi], rax
+        0x5B;                          # pop rbx
+    }
+    #endif
+    return 0;
+}
+
+# CPUID.7.0:EBX into *out (any max leaf: above it, the CPU answers its highest basic leaf).
+fn sn_leaf7_ebx(out): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm {
+        param_load(rdi, 0);
+        0x53;                          # push rbx
+        0xB8; 0x07; 0x00; 0x00; 0x00;  # mov eax, 7
+        0x31; 0xC9;                    # xor ecx, ecx  (sub-leaf 0)
+        0x0F; 0xA2;                    # cpuid
+        0x48; 0x89; 0x1F;              # mov [rdi], rbx
+        0x5B;                          # pop rbx
+    }
+    #endif
+    return 0;
+}
+
+# which: 0 the maximum basic leaf, 7 CPUID.7.0:EBX — the low 32 bits.
+fn sn_get(which): i64 {
+    var b[8];
+    store64(&b, 0);
+    if (which == 0) { sn_max_leaf(&b); }
+    if (which == 7) { sn_leaf7_ebx(&b); }
+    return load64(&b) & 0xFFFFFFFF;
+}
+
+# The SDM check, apart from sigil: leaf 7 exists, then its EBX bit 29.
+fn sn_says_sha(): i64 {
+    if (sn_get(0) < 7) { return 0; }
+    return (sn_get(7) >> 29) & 1;
+}
+
+test_group("R: the SHA-NI rule over raw CPUID words");
+var SHA = 1 << 29;
+assert_eq(_sha_ni_cpuid_says_sha(6, SHA), 0, "R1 max leaf 6, a foreign bit 29 -> 0");
+assert_eq(_sha_ni_cpuid_says_sha(7, SHA), 1, "R2 max leaf 7, bit 29 -> 1");
+assert_eq(_sha_ni_cpuid_says_sha(7, 0xFFFFFFFF ^ SHA), 0, "R3 max leaf 7, bit 29 clear -> 0");
+assert_eq(_sha_ni_cpuid_says_sha(1, SHA), 0, "R4 max leaf 1 (leaf 1's EBX: APIC ID 32 sets bit 29) -> 0");
+assert_eq(_sha_ni_cpuid_says_sha(0, SHA), 0, "R5 max leaf 0 -> 0");
+assert_eq(_sha_ni_cpuid_says_sha(0x20, SHA), 1, "R6 max leaf 0x20, bit 29 -> 1");
+
+test_group("L: sha_ni_available() on this CPU");
+var x86 = 0;
+#ifdef CYRIUS_ARCH_X86
+x86 = 1;
+#endif
+var have = sha_ni_available();
+syscall(1, 1, "sigil_sha_ni_max_leaf: sha_ni_available = ", 42);
+println_int(have);
+if (x86 == 1) {
+    assert_eq(have, sn_says_sha(), "L1 sha_ni_available() = the SDM check (max leaf >= 7, leaf 7 EBX bit 29)");
+    assert_eq(_sha_ni_cpuid_says_sha(sn_get(0), sn_get(7)), sn_says_sha(),
+      "L1 the rule over the live words = the SDM check");
+}
+if (x86 == 0) {
+    assert_eq(have, 0, "L0 off x86 sha_ni_available() is 0");
+}
+assert_eq(sha_ni_available(), have, "L2 sha_ni_available() answers the same again (cached)");
+var dg[32];
+sha256("abc", 3, &dg);
+# FIPS 180-4 B.1: SHA-256("abc") = ba7816bf 8f01cfea 414140de 5dae2223 b00361a3 96177a9c b410ff61 f20015ad.
+var want = "\xba\x78\x16\xbf\x8f\x01\xcf\xea\x41\x41\x40\xde\x5d\xae\x22\x23"
+    + "\xb0\x03\x61\xa3\x96\x17\x7a\x9c\xb4\x10\xff\x61\xf2\x00\x15\xad";
+assert_eq(memeq(&dg, want, 32), 1, "L3 sha256(\"abc\") is the FIPS 180-4 digest on the path sha_ni_available() chose");
+
+var r = assert_summary();

@@ -1,11 +1,12 @@
 # fuzz/fz_driver.cyr — the case driver the fuzz/ harnesses share (sandhi_hpack.fcyr,
 # sandhi_headers.fcyr, sandhi_dns.fcyr, string_memmove.fcyr). cyrius's own copy: taken from sandhi
 # 1.13.7's fuzz/fz_driver.cyr (release commit 6e649a3) at 6.7.18, and no tool re-vendors it (a
-# refold copies lib/sandhi.cyr only). It differs from sandhi's in this header and in what fz_run
-# does when no shared page can be mapped (cx, agnos): sandhi's forks with a private page there, so
-# the parent read its own copy — every run printed `digest 0` and a failing case was named
-# `case -1`; this one has the child record into a file both processes hold, or runs the cases
-# in-process (CHANGELOG [6.7.19]). Not a harness itself: `cyrius fuzz` runs `*.fcyr` only.
+# refold copies lib/sandhi.cyr only). Where no shared page can be mapped (cx, agnos) the child
+# records into a file both processes hold, or the cases run in-process (CHANGELOG [6.7.19]) — the
+# driver had forked with a private page there, so the parent read its own copy: every run printed
+# `digest 0` and a failing case was named `case -1`. sandhi 1.14.9 (e8a9bdd) ported that fix, and
+# the two copies now differ only in this header (CHANGELOG [6.7.20]). Not a harness itself:
+# `cyrius fuzz` runs `*.fcyr` only.
 #
 # A harness's case fn `case(k)` builds case k's input from the LCG seeded
 # with `fz_seed(k)` (deterministic: the same k is the same bytes on every

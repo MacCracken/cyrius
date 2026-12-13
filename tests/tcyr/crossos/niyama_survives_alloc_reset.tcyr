@@ -1,0 +1,179 @@
+# niyama_survives_alloc_reset.tcyr — 6.7.20
+#
+# niyama's engines set their matcher memos, queues and backtrack stacks up once per process with
+# alloc() and kept them (`_bre_lazy_init`, `_re2_lazy_init`, `_pcre_lazy_init`, `_fuzzy_lazy_init`,
+# `_vim_lazy_init`). alloc_reset() zeroed that memory and issued it again while the globals still
+# pointed into it, so a search after a reset wrote its thread lists into whatever the program
+# allocated there next — silently: the search's own answer stayed right. yantra's session registry
+# (`_yantra_sessions`, alloc()'d once) was the same shape, and its entries named sessions the same
+# reset freed. Fixed at the folds' sources and refolded byte-identical by 6.7.20: niyama 1.2.2
+# (`_ny_keep`: a private mapping natively, the global heap on cx and agnos, set up again when the
+# allocator's reset count moves) and yantra 1.3.1 (an alloc_reset() empties the registry — the
+# user's decision, 2026-12-12). issues/2026-12-11-niyama-matcher-memos-do-not-survive-alloc-reset.md.
+#
+# THE ROWS — each engine on a fresh heap (alloc_reset() first, so its memos are taken at the
+# heap's start, where the plant lands): compile, search, alloc_reset(), plant 4 MiB of 0x55,
+# compile again, search again. Each row asserts both compiles, both answers, the plant and no
+# planted byte changed.
+#   B0  the FILED repro's shape: BRE `a+b` (a literal +) in "xxaaab" -> -1 before and after
+#   B   BRE `a*b` -> 2        R  re2 `a+b` -> 2        P  pcre `a+b` -> 2
+#   F   fuzzy `aaab` -> 2     V  vim `a\+b` -> 2
+#   Y   yantra: a registered session is counted; after alloc_reset() and the plant the registry is
+#       empty (0) and a new registration counts 1, with no planted byte changed (cx refuses
+#       yantra's sigil by name, so Y is not built for cx; agnos builds it)
+# Measured before the refold (niyama 1.2.1, yantra 1.3.0), the same on x86_64, qemu-aarch64, wine,
+# cxvm, ecb, ach, pi and cass: the filed repro 600 planted bytes changed (696 when filed against
+# 1.1.0), B 681, R 1000, P 890, F 126, V 672 — and B's answer BEFORE its reset was -1, not 2: B0's
+# memo, left pointing into the rewound heap, overlapped B's freshly compiled program; Y's count 64
+# after the plant (every slot read 0x5555...). tests/gates/codegen/cx_crossos_rows_run.sh R35 runs
+# this file on cxvm, where niyama keeps its memos on the heap and takes them again after a reset
+# (`_cx_heap_resets`). CHANGELOG [6.7.20]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/niyama.cyr"
+#ifndef CYRIUS_TARGET_CX
+include "lib/yantra.cyr"
+#endif
+include "lib/assert.cyr"
+
+var PLANT = 4194304;
+var _ny_plant = 0;
+
+# Rewind the heap and fill its first 4 MiB with 0x55.
+fn ny_plant(): i64 {
+    alloc_reset();
+    _ny_plant = alloc(PLANT);
+    if (_ny_plant == 0) { return 0; }
+    memset(_ny_plant, 0x55, PLANT);
+    return 1;
+}
+
+# How many planted bytes no longer read 0x55 (a word at a time; the bytes of a changed word one by one).
+fn ny_changed(): i64 {
+    var hit = 0;
+    var i = 0;
+    while (i < PLANT) {
+        if (load64(_ny_plant + i) != 0x5555555555555555) {
+            var j = 0;
+            while (j < 8) {
+                if (load8(_ny_plant + i + j) != 0x55) { hit = hit + 1; }
+                j = j + 1;
+            }
+        }
+        i = i + 8;
+    }
+    return hit;
+}
+
+# One engine row: `e` 1 BRE, 2 re2, 3 pcre, 4 fuzzy, 5 vim.
+fn ny_compile(e, pat): i64 {
+    if (e == 1) { return niyama_bre_compile(pat); }
+    if (e == 2) { return niyama_re2_compile(pat); }
+    if (e == 3) { return niyama_pcre_compile(pat); }
+    if (e == 4) { return niyama_fuzzy_compile(pat); }
+    return niyama_vim_compile(pat);
+}
+
+fn ny_search(e, h, s): i64 {
+    if (e == 1) { return niyama_bre_search(h, s); }
+    if (e == 2) { return niyama_re2_search(h, s); }
+    if (e == 3) { return niyama_pcre_search(h, s); }
+    if (e == 4) { return niyama_fuzzy_search(h, s); }
+    return niyama_vim_search(h, s);
+}
+
+# One engine row on a fresh heap: compile, search, alloc_reset() and the plant, compile, search. Its
+# results land in these globals, which the row's assertions read (one assertion per line at top level,
+# so a gate can count them from the source).
+var _ny_built = 0;      # how many of the two compiles answered a handle
+var _ny_before = 0;     # the search's answer before the reset
+var _ny_planted = 0;    # 1 when the 4 MiB plant was allocated
+var _ny_after = 0;      # the search's answer after the reset and the plant
+var _ny_hit = 0;        # planted bytes the second compile and search changed
+fn ny_row(e, pat, subj): i64 {
+    _ny_built = 0;
+    _ny_after = 0 - 99;
+    _ny_hit = 0 - 1;
+    alloc_reset();
+    var h1 = ny_compile(e, pat);
+    if (h1 != 0) { _ny_built = _ny_built + 1; }
+    _ny_before = ny_search(e, h1, subj);
+    _ny_planted = ny_plant();
+    if (_ny_planted == 0) { return 0; }
+    var h2 = ny_compile(e, pat);
+    if (h2 != 0) { _ny_built = _ny_built + 1; }
+    _ny_after = ny_search(e, h2, subj);
+    _ny_hit = ny_changed();
+    return 0;
+}
+
+test_group("B0 BRE a+b (the filed repro; + is a literal) in xxaaab: -1");
+ny_row(1, "a+b", "xxaaab");
+assert_eq(_ny_built, 2, "B0 the pattern compiles before and after the reset");
+assert_eq(_ny_before, 0 - 1, "B0 the search's answer before the reset");
+assert_eq(_ny_planted, 1, "B0 the 4 MiB plant is allocated after alloc_reset()");
+assert_eq(_ny_after, 0 - 1, "B0 the search's answer after the reset and the plant");
+assert_eq(_ny_hit, 0, "B0 planted bytes changed by the compile and search");
+
+test_group("B  BRE a*b in xxaaab: 2");
+ny_row(1, "a*b", "xxaaab");
+assert_eq(_ny_built, 2, "B  the pattern compiles before and after the reset");
+assert_eq(_ny_before, 2, "B  the search's answer before the reset");
+assert_eq(_ny_planted, 1, "B  the 4 MiB plant is allocated after alloc_reset()");
+assert_eq(_ny_after, 2, "B  the search's answer after the reset and the plant");
+assert_eq(_ny_hit, 0, "B  planted bytes changed by the compile and search");
+
+test_group("R  re2 a+b in xxaaab: 2");
+ny_row(2, "a+b", "xxaaab");
+assert_eq(_ny_built, 2, "R  the pattern compiles before and after the reset");
+assert_eq(_ny_before, 2, "R  the search's answer before the reset");
+assert_eq(_ny_planted, 1, "R  the 4 MiB plant is allocated after alloc_reset()");
+assert_eq(_ny_after, 2, "R  the search's answer after the reset and the plant");
+assert_eq(_ny_hit, 0, "R  planted bytes changed by the compile and search");
+
+test_group("P  pcre a+b in xxaaab: 2");
+ny_row(3, "a+b", "xxaaab");
+assert_eq(_ny_built, 2, "P  the pattern compiles before and after the reset");
+assert_eq(_ny_before, 2, "P  the search's answer before the reset");
+assert_eq(_ny_planted, 1, "P  the 4 MiB plant is allocated after alloc_reset()");
+assert_eq(_ny_after, 2, "P  the search's answer after the reset and the plant");
+assert_eq(_ny_hit, 0, "P  planted bytes changed by the compile and search");
+
+test_group("F  fuzzy aaab in xxaaab: 2");
+ny_row(4, "aaab", "xxaaab");
+assert_eq(_ny_built, 2, "F  the pattern compiles before and after the reset");
+assert_eq(_ny_before, 2, "F  the search's answer before the reset");
+assert_eq(_ny_planted, 1, "F  the 4 MiB plant is allocated after alloc_reset()");
+assert_eq(_ny_after, 2, "F  the search's answer after the reset and the plant");
+assert_eq(_ny_hit, 0, "F  planted bytes changed by the compile and search");
+
+test_group("V  vim a\\+b in xxaaab: 2");
+ny_row(5, "a\\+b", "xxaaab");
+assert_eq(_ny_built, 2, "V  the pattern compiles before and after the reset");
+assert_eq(_ny_before, 2, "V  the search's answer before the reset");
+assert_eq(_ny_planted, 1, "V  the 4 MiB plant is allocated after alloc_reset()");
+assert_eq(_ny_after, 2, "V  the search's answer after the reset and the plant");
+assert_eq(_ny_hit, 0, "V  planted bytes changed by the compile and search");
+
+#ifndef CYRIUS_TARGET_CX
+test_group("Y  yantra: an alloc_reset() empties the session registry");
+alloc_reset();
+var ys = alloc(64);                 # a stand-in session: the registry stores and compares the pointer
+assert_eq(_yantra_register(ys), 1, "Y  a session registers");
+assert_eq(yantra_open_session_count(), 1, "Y  the registry counts it");
+assert_eq(ny_plant(), 1, "Y  the 4 MiB plant is allocated after alloc_reset()");
+assert_eq(yantra_open_session_count(), 0, "Y  after alloc_reset() the registry is empty");
+var ys2 = alloc(64);
+assert_eq(_yantra_register(ys2), 1, "Y  a new session registers after the reset");
+assert_eq(yantra_open_session_count(), 1, "Y  the new registry counts it alone");
+_yantra_unregister(ys2);
+assert_eq(yantra_open_session_count(), 0, "Y  unregistered, the count is 0");
+assert_eq(ny_changed(), 0, "Y  no planted byte changed");
+#endif
+#ifdef CYRIUS_TARGET_CX
+println("  skip: cx refuses yantra's sigil by name — Y not built");
+#endif
+
+var r = assert_summary();

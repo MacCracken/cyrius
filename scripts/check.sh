@@ -1452,6 +1452,13 @@ _chk_gate "$ROOT/tests/gates/codegen/simd_valueform_no_avx_transition.sh"
 # state (OSXSAVE, AVX, XCR0 bits 2:1) and leaf 7 exists — or the ymm kernel they gate dies with
 # SIGILL (qemu-x86_64 -cpu max,-xsave / Haswell,level=4,-avx2 / max,level=0 rows).
 _chk_gate "$ROOT/tests/gates/platform/simd_avx2_os_check.sh"
+# 6.7.20: sakshi's invariant-TSC probe answers 0 where the CPU answers no leaf 0x80000007 (sakshi 2.7.1,
+# refolded): under a capped `xlevel` EDX bit 8 was another leaf's (qemu-x86_64 level=1,xlevel=… rows).
+_chk_gate "$ROOT/tests/gates/platform/sakshi_invariant_tsc_capped_leaf.sh"
+# 6.7.20: patra's jsonl_read reads a file over 4 GiB whole on Windows (patra 1.17.2, refolded): the one
+# ReadFile's DWORD count wrapped 2^32 + 16 to 16. fold_io_rw_over_int_max.tcyr's J2, too slow for cass's
+# per-test budget, built with FOLD_IO_RUN_J2 and run under wine (named SKIP without wine).
+_chk_gate "$ROOT/tests/gates/platform/pe_jsonl_read_over_4gib.sh"
 
 # v6.5.63: `#inline` must actually inline, must WARN when it cannot, and must not change results.
 # The directive had NO handler anywhere in src/ until now — it lexed as a comment and did nothing,
