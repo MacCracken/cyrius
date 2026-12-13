@@ -148,8 +148,8 @@ fn FIXUP(S): i64 {
     # reads them via GVOFF; runtime.cyr _gv_layout): the ones the image holds bytes of, then the strings
     # on ELF (arm64 Mach-O keeps them in __TEXT), then the zero ones, past the file (6.7.20).
     var totvar = 0;
-    if (_TARGET_MACHO == 2) { totvar = _gv_layout(S, 0, 0); }
-    else { totvar = _gv_layout(S, GSPOS(S), _gv_str_gap()); }
+    if (_TARGET_MACHO == 2) { totvar = _gv_layout(S, 0, 0, 0); }
+    else { totvar = _gv_layout(S, GSPOS(S), _gv_str_gap(), 0); }
     # v5.11.59: the undefined-fn verdict runs after the DCE pass below, so a fixup whose host fn
     # is unreachable is not reported (runtime.cyr _dce_undef_check, shared with x86). The aarch64
     # DCE pass mirrors x86's seed + propagate passes with aarch64 BL/B (4-byte fixed-width)

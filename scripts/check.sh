@@ -1503,6 +1503,8 @@ _chk_gate "$ROOT/tests/gates/codegen/zero_globals_memory_only.sh"
 # 6.7.20 (met): cyrld starts each module's .data 16-aligned — after a 1-byte .data the next module's i64 sat at
 # an odd address.
 _chk_gate "$ROOT/tests/gates/codegen/cyrld_module_data_aligned.sh"
+# 6.7.20 (met): an `object;` unit's >8-byte globals are 16-aligned in .data / .bss (the m128 pad an image has).
+_chk_gate "$ROOT/tests/gates/codegen/object_globals_m128_aligned.sh"
 
 # v6.6.3: a directive must reach EVERY per-target fork, and must not be INERT on any of them.
 # cyrius has seven forks of the entry point and each carries its OWN copy of the top-level

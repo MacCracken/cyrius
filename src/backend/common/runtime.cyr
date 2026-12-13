@@ -607,16 +607,18 @@ fn _gv_lay_zero(S, fend, gap, va0, m128, pfx): i64 {
     return _gv_isz + _gv_zend - _gv_lead;
 }
 
-# The layout with no m128 pad: the aarch64 FIXUP's on every target and the x86 FIXUP's for an `object;`
-# unit. The zero globals start 16-aligned, `gap` bytes past the file part — the globals with a value and
-# `sp` bytes of strings (aarch64 ELF; 0 on arm64 Mach-O, whose strings are in __TEXT, and in an object,
-# whose strings are .rodata), so an object's .bss offsets keep each global's alignment against the section's
-# start. Summed flat (6.6.13), a `u8[363]` left every later i64 misaligned and ldaxr/stlxr on it raised
-# SIGBUS (Pi 4, Apple M5). CHANGELOG [6.7.20]
-fn _gv_layout(S, sp, gap): i64 {
-    _gv_lay_init(S, 0, 0, 0);
+# The section-relative layout: the aarch64 FIXUP's on every target (`m128` 0) and the x86 FIXUP's for an
+# `object;` unit (`m128` 1: a >8-byte global is 16-aligned within .data / .bss, both sh_addralign 16 —
+# 6.7.20, it was 8 and an SSE m128 operand on an object's array could sit at 8 mod 16). The zero globals
+# start 16-aligned, `gap` bytes past the file part — the globals with a value and `sp` bytes of strings
+# (aarch64 ELF; 0 on arm64 Mach-O, whose strings are in __TEXT, and in an object, whose strings are
+# .rodata), so an object's .bss offsets keep each global's alignment against the section's start. Summed
+# flat (6.6.13), a `u8[363]` left every later i64 misaligned and ldaxr/stlxr on it raised SIGBUS (Pi 4,
+# Apple M5). CHANGELOG [6.7.20]
+fn _gv_layout(S, sp, gap, m128): i64 {
+    _gv_lay_init(S, 0, m128, 0);
     var fend = _gv_isz + sp;
-    return _gv_lay_zero(S, fend, ((fend + 15) & (0 - 16)) - fend + gap, 0, 0, 0);
+    return _gv_lay_zero(S, fend, ((fend + 15) & (0 - 16)) - fend + gap, 0, m128, 0);
 }
 
 # The dead-code pass's fn_start → fi+1 table at _fnt_starthash, built once per FIXUP before either

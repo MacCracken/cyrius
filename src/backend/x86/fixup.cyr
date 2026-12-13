@@ -361,8 +361,9 @@ fn FIXUP(S): i64 {
     # In object mode, skip fixup resolution — relocations go into .rela.text; only .data's size
     # and offsets are computed (runtime.cyr _gv_layout).
     if (L64(S + 0x18FCA0) == 3) {
-        # 6.7.20: the zero globals go to .bss (EMITELF_OBJ), from a 16-aligned offset (runtime.cyr).
-        S64(S + 0x18FCD0, _gv_layout(S, 0, 0));
+        # 6.7.20: the zero globals go to .bss (EMITELF_OBJ), from a 16-aligned offset, and a >8-byte global
+        # is 16-aligned in its section, as in an image (the m128 pad; runtime.cyr).
+        S64(S + 0x18FCD0, _gv_layout(S, 0, 0, 1));
         return 0;
     }
     var acp = cp;
@@ -2091,7 +2092,8 @@ fn EMITELF_OBJ(S): i64 {
     # sh_entsize (8 bytes) = 0
     S64(O + op, 0); op = op + 8;
 
-    # Section 2: .data (SHT_PROGBITS=1, SHF_ALLOC|SHF_WRITE=3)
+    # Section 2: .data (SHT_PROGBITS=1, SHF_ALLOC|SHF_WRITE=3); align 16 — FIXUP pads a >8-byte global to 16
+    # within it (6.7.20; it was 8)
     store8(O + op, st_data & 0xFF); store8(O + op + 1, 0); store8(O + op + 2, 0); store8(O + op + 3, 0); op = op + 4;
     store8(O + op, 1); store8(O + op + 1, 0); store8(O + op + 2, 0); store8(O + op + 3, 0); op = op + 4;
     S64(O + op, 3); op = op + 8;
@@ -2099,7 +2101,7 @@ fn EMITELF_OBJ(S): i64 {
     S64(O + op, data_off); op = op + 8;
     S64(O + op, data_size); op = op + 8;
     S64(O + op, 0); op = op + 8;
-    S64(O + op, 8); op = op + 8;
+    S64(O + op, 16); op = op + 8;
     S64(O + op, 0); op = op + 8;
 
     # Section 3: .rodata (SHT_PROGBITS=1, SHF_ALLOC=2)
