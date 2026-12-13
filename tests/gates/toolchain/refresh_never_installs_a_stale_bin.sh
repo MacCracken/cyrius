@@ -199,7 +199,14 @@ _settle() {
     for b in cyrius cyrius-lsp ark; do touch -t 202101010000 "$L/build/$b"; done
 }
 _fresh() {  # _fresh <bin> <source> → $W/fresh.<bin>, compiled from the tree as install.sh does
-    ( cd "$L" && ./build/cycc < "$2" > "$W/fresh.$1" 2>/dev/null )
+    # install.sh's `_tool_cc` builds the x86_64 Linux CLI with CYRIUS_DCE=1 and every other bin
+    # plain (cli_ships_dce.sh pins that rule); an inherited CYRIUS_DCE reaches neither (install.sh
+    # unsets it), so it is set here for every bin — empty is off. CHANGELOG [6.7.20]
+    _fd=
+    if [ "$1" = cyrius ] && [ "$(uname -s)" = Linux ]; then
+        case "$(uname -m)" in x86_64|amd64) _fd=1 ;; esac
+    fi
+    ( cd "$L" && CYRIUS_DCE=$_fd ./build/cycc < "$2" > "$W/fresh.$1" 2>/dev/null )
 }
 # _edit_axis <name> <bin> <source> <file> <sed-expr> <what>
 _edit_axis() {
