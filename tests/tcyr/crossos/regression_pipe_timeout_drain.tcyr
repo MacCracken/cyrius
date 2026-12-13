@@ -30,6 +30,11 @@
 #   F. regression_network_probe answers 1 for a listening loopback port.
 #   G. (Windows) fd 0 pointed at a pipe (SetStdHandle) drains with a timeout through its std
 #      handle, and an fd with a low bit set is refused at once (6.7.16's `_win_fd_aliases`).
+#   H. a timeout over INT_MAX is not truncated: poll(2) takes a C int, so a drain asked to wait
+#      2^32 + 300 ms gave up after 300 ms (measured on x86_64 Linux: 0 bytes at 300 ms); it now
+#      waits for the byte a thread writes 800 ms later. Mutant: `_regression_poll_fd`'s clamp
+#      dropped -> H red on x86_64 Linux, ecb and ach (aarch64 Linux's ppoll route carried the
+#      whole value, and Windows' clock-bounded wait never truncated).
 # No row races the host's speed: an elapsed time is bounded BELOW by the timeout a row asked
 # for, and "not waited out" is < 5 s against a 20 s timeout.
 # MUTATIONS (6.7.20, wine): the PE arm of _regression_poll_fd dropped (the raw poll back) -> A, B,
@@ -49,6 +54,7 @@ include "lib/tagged.cyr"
 include "lib/result.cyr"
 include "lib/chrono.cyr"
 include "lib/net.cyr"
+include "lib/thread.cyr"
 include "lib/regression.cyr"
 
 alloc_init();
@@ -225,6 +231,36 @@ fn _rpt_write_group(): i64 {
     return 0;
 }
 
+var _rpt_late_wr = 0 - 1;
+
+# A thread body: 800 ms later, one byte into the pipe `_rpt_late_wr`.
+fn _rpt_late_writer(arg): i64 {
+    sleep_ms(800);
+    sys_write(_rpt_late_wr, "L", 1);
+    return 0;
+}
+
+fn _rpt_wide_timeout_group(): i64 {
+    test_group("H. a timeout over INT_MAX is not truncated to a C int");
+    var p = alloc(16);
+    var buf = alloc(16);
+    assert_eq(_rpt_pipe(p), 0, "a pipe");
+    var rd = load64(p);
+    _rpt_late_wr = load64(p + 8);
+    var t0 = clock_now_ms();
+    var t = thread_create(&_rpt_late_writer, 0);
+    assert(t != 0, "a writer thread, 800 ms from its byte");
+    if (t == 0) { return 0; }
+    var n = regression_pipe_read_all(rd, buf, 1, 4294967296 + 300);
+    var dt = clock_now_ms() - t0;
+    thread_join(t);
+    assert_eq(n, 1, "read_all(rd, buf, 1, 2^32 + 300) waits for the byte (it gave up after 300 ms)");
+    assert(dt >= 600, "...which came 800 ms later");
+    sys_close(_rpt_late_wr);
+    sys_close(rd);
+    return 0;
+}
+
 # The port (host order) socket `fd` is bound to, or -1.
 fn _rpt_port(fd): i64 {
     var sa[16];
@@ -253,6 +289,7 @@ fn _rpt_probe_group(): i64 {
 _rpt_read_groups();
 _rpt_write_group();
 _rpt_probe_group();
+_rpt_wide_timeout_group();
 #ifdef CYRIUS_TARGET_WIN
 _rpt_std_group();
 #endif

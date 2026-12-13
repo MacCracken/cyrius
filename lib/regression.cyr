@@ -805,9 +805,14 @@ fn _regression_wait_deadline(pid, stbuf, timeout_ms): i64 {
 # both pumps read that as "no progress": a timed read returned 0 with bytes in the pipe. POLLIN
 # waits in `_regression_peek_wait`; POLLOUT has no Windows peer (a timed write is refused before it
 # gets here — `regression_pipe_write_all`). CHANGELOG [6.7.20]
+# A timeout over INT_MAX waits INT_MAX ms (~24.8 days), the clamp fd_wait_ready and sleep_ms make:
+# poll(2) takes a C int, so on x86_64 Linux and macOS 2^32 + 300 waited 300 ms and 2^31 for ever
+# (a negative int is no limit; aarch64 Linux's ppoll route carried the whole value). CHANGELOG [6.7.20]
 fn _regression_poll_fd(fd, events, timeout_ms): i64 {
+    var ms = timeout_ms;
+    if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
     #ifdef CYRIUS_TARGET_WIN
-    if (events == 1) { return _regression_peek_wait(fd, timeout_ms); }
+    if (events == 1) { return _regression_peek_wait(fd, ms); }
     return 0 - 38;
     #endif
     #ifndef CYRIUS_TARGET_WIN
@@ -815,7 +820,7 @@ fn _regression_poll_fd(fd, events, timeout_ms): i64 {
     store32(&pfd,     fd);
     store16(&pfd + 4, events);
     store16(&pfd + 6, 0);
-    return syscall(7, &pfd, 1, timeout_ms);
+    return syscall(7, &pfd, 1, ms);
     #endif
 }
 
