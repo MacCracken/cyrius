@@ -38,7 +38,7 @@
 #
 # MUTATION LEDGER — every mutant BUILT AND RUN 2026-12-11 (x86_64 Linux + wine 11, each in a copy
 # of the tree; the compiler rows with the mutant as build/cycc):
-#   the 0xF050 row removed from _PE_ROUTE_ENVW                   axes 1, 3, 5 (47 rows), 6 and 7 FAIL
+#   the 0xF050 row removed from _pe_route_lit                    axes 1, 3, 5 (47 rows), 6 and 7 FAIL
 #   the note's byte count left at 1730                           axis 2 FAIL (the note is cut after 0xF04F)
 #   the block writers byte-widened again (process_win / async_win) axis 5 FAIL (15 rows)
 #   cbt's `_win_setenv` back on SetEnvironmentVariableA           axis 7 FAIL (the unit exits 14)

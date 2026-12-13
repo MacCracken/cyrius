@@ -4,7 +4,7 @@
 # lib/process_win.cyr, lib/async_win.cyr and cbt's `_win_run_timed` run every child in a
 # KILL_ON_JOB_CLOSE Job object so a deadline ends its whole tree (bite 11). They reach
 # CreateJobObjectW / AssignProcessToJobObject / TerminateJobObject / ResumeThread /
-# SetInformationJobObject through literal syscall ids that `_PE_ROUTE_JOB`
+# SetInformationJobObject through literal syscall ids that `_pe_route_lit`'s Job rows (`_PE_ROUTE_JOB` until 6.7.20)
 # (src/frontend/parse/expr/callee.cyr) sends to the ECREATEJOB_PE … ESETJOBINFO_PE emitters. Without
 # the parse-side route each id is an unrouted literal: a warning, and -38 (-ENOSYS) at run time,
 # so every PE spawn fails (measured: deadline_ends_grandchild.tcyr 13/19 under wine).

@@ -3776,7 +3776,7 @@ fn _pe_dyn_exit(S): i64 {
 # The arity-2 arm of `EPE_SYSCALL_DYNAMIC`, in its own function so that one does not grow
 # toward the cybs per-function reference limit (the bootstrap compiler fails SILENTLY past
 # it). Routes close(3), unlink(87), exit(60) and — since 6.6.9 — fsync(74) / fdatasync(75),
-# the same Linux numbers the LITERAL path routes at argc 2 (`_PE_ROUTE_FLUSH`). Before
+# the same Linux numbers the LITERAL path routes at argc 2 (`_pe_route_lit`). Before
 # 6.6.9 a `var n = 74; syscall(n, fd)` got -38 here while `syscall(74, fd)` flushed, and no
 # warning was printed: a number held in a var is only known at RUN time, so the compiler
 # warns only for an arity with NO routable member (`EPE_SYSCALL_DYNAMIC` → 2). At an arity
@@ -3799,7 +3799,7 @@ fn _pe_dyn_arity2(S, disp): i64 {
 
 # The arity-3 arm of `EPE_SYSCALL_DYNAMIC`, in its own function for the same cybs reason as
 # `_pe_dyn_arity2`. Routes mkdir(83), clock(228), nanosleep(35) and — since 6.6.20 — munmap(11),
-# the same Linux numbers the LITERAL path routes at argc 3 (11 through `_PE_ROUTE_FLUSH`). Before
+# the same Linux numbers the LITERAL path routes at argc 3 (`_pe_route_lit`). Before
 # 6.6.20 a `var n = 11; syscall(n, p, len)` returned -38 here with no compile-time warning (this
 # arity has members, so an unmatched number is only an honest -38 at run time). CHANGELOG [6.6.20]
 fn _pe_dyn_arity3(S, disp): i64 {

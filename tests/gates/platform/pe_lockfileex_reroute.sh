@@ -60,7 +60,7 @@
 # MUTATION LEDGER — every mutant BUILT AND RUN 2026-10-15 (6.7.12 windows lane, W1; x86_64 Linux
 # + wine; CYCC=<mutant cycc> for the compiler rows):
 #   mutant                                                       result
-#   the 0xF04C row removed from _PE_ROUTE_FILELOCK               axes 1, 3 and 5 FAIL
+#   the 0xF04C row removed from _pe_route_lit                    axes 1, 3 and 5 FAIL
 #   the note's byte count left at 1587                           axis 2 FAIL (the note ends at 0xF04B)
 #   xflock's Windows arm back to `return -1`                     axes 4 and 5 FAIL (repro exits 10)
 #   the sentinel offset 0 instead of 2^63 - 1 (locks real data)  axis 4 FAIL. ⚠ axis 5 PASSES: wine

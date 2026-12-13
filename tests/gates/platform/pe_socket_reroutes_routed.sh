@@ -7,7 +7,7 @@
 # could not work on Windows. net.cyr's PE arms now reach ws2_32 — the older band (WSASocketW,
 # bind, connect, listen, setsockopt, getsockopt, closesocket, getaddrinfo) plus six new reroutes
 # the blocking verbs need: accept, shutdown, send, recv, ioctlsocket (FIONBIO) and WSAPoll. They
-# reach the EACCEPT_PE … EWSAPOLL_PE emitters through `_PE_ROUTE_SOCK`
+# reach the EACCEPT_PE … EWSAPOLL_PE emitters through their `_pe_route_lit` rows (`_PE_ROUTE_SOCK` until 6.7.20)
 # (src/frontend/parse/expr/callee.cyr); without that route each id is an unrouted literal again.
 #
 # THE AXES (compile-only; the behaviour is tests/tcyr/crossos/net_loopback_tcp.tcyr and
@@ -25,7 +25,7 @@
 #           axis alone is skipped without an objdump that reads PE).
 #
 # MUTATION (built and run 2026-09-29, lane W bite B07): the cycc WITHOUT the `_PE_ROUTE_SOCK`
-# hunk FAILS axes 1, 3, 4 and 5 (and the row floor); `_PE_ROUTE_SOCK` accepting any arity FAILS
+# hunk (the socket rows) FAILS axes 1, 3, 4 and 5 (and the row floor); `_PE_ROUTE_SOCK` accepting any arity FAILS
 # axis 2; making net_connect_sa_nb's POSIX arm reachable on PE (its literal 42/7/55) FAILS axis 4.
 # Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.6.11]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

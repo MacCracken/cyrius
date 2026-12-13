@@ -21,16 +21,28 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 PE="$ROOT/src/frontend/parse/expr/factor.cyr"   # 6.7.18: parse/expr.cyr split by seam
+PC="$ROOT/src/frontend/parse/expr/callee.cyr"   # 6.7.20: the Mach-O reroute table, `_macho_route_lit`
 AE="$ROOT/src/backend/aarch64/emit.cyr"
 ME="$ROOT/src/backend/macho/emit_arm64.cyr"
 fail() { echo "FAIL macos_arm64_real_threads: $1" >&2; exit 1; }
 
 # ── axis 1: the reroute exists, is arm64-Mach-O-guarded, and matches the right arity ──
-grep -q 'sc_num == 1700' "$PE" || fail "the 1700 (pthread_create) reroute is missing from parse_expr"
-CTX=$(grep -B24 'sc_num == 1700' "$PE" | grep -c '_TARGET_MACHO == 2' || true)
-[ "$CTX" -ge 1 ] || fail "the 1700 reroute is not inside a _TARGET_MACHO == 2 (arm64 Mach-O) block — on any other target it would emit a GOT call into a binary with no GOT"
-grep -A4 'sc_num == 1700' "$PE" | grep -q 'argc == 5' \
+# 6.7.20: the 1700 row of `_macho_route_lit` (one table for every Mach-O parse-time reroute), in its `tgt == 2` block,
+# firing at argc 5; _pf_syscall routes Mach-O through that table (`_macho_routed`).
+MRL=$(awk 'index($0, "fn _macho_route_lit(") == 1 {s = 1} s {print} s && /^}/ {exit}' "$PC")
+[ -n "$MRL" ] || fail "_macho_route_lit (the Mach-O reroute table) is missing from callee.cyr"
+[ "$(printf '%s\n' "$MRL" | grep -c 'n == 1700')" = 1 ] || fail "the 1700 (pthread_create) reroute is missing from _macho_route_lit, or there are two"
+[ "$(cat "$PE" "$PC" | grep -c '== 1700)')" = 1 ] || fail "a 1700 reroute outside _macho_route_lit"
+L=$(printf '%s\n' "$MRL" | grep -n 'n == 1700' | cut -d: -f1)
+OPEN=$(printf '%s\n' "$MRL" | awk -v L="$L" 'NR < L && /if \(tgt == [0-9]\) \{/ {o = NR} END {print o}')
+[ -n "$OPEN" ] && printf '%s\n' "$MRL" | sed -n "${OPEN}p" | grep -q 'tgt == 2' \
+    || fail "the 1700 reroute is not inside the tgt == 2 (arm64 Mach-O) block — on any other target it would emit a GOT call into a binary with no GOT"
+DEPTH=$(printf '%s\n' "$MRL" | sed -n "${OPEN},$((L - 1))p" | sed 's/#.*//' \
+    | awk '{n = gsub(/\{/, "{"); m = gsub(/\}/, "}"); d += n - m} END {print d}')
+[ "$DEPTH" -ge 1 ] || fail "the 1700 row sits AFTER the tgt == 2 block closes (brace depth $DEPTH), so it is unguarded"
+printf '%s\n' "$MRL" | sed -n "${L}p" | grep -q 'if (a == 5) { EMACHO_PTHREAD_CREATE_ARM(S); } return 5; }' \
     || fail "the 1700 reroute does not require argc == 5 — pthread_create takes 4 args plus the number, and a wrong arity would mis-pop the stack"
+grep -q '_macho_routed(S, sc_num, argc)' "$PE" || fail "_pf_syscall does not route a Mach-O syscall through _macho_routed"
 
 # ── axis 2: the emitter calls through the GOT, not a syscall ──────────────────────────
 grep -q 'fn EMACHO_PTHREAD_CREATE_ARM' "$AE" || fail "EMACHO_PTHREAD_CREATE_ARM missing from the aarch64 backend"

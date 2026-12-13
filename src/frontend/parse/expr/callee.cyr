@@ -1,6 +1,6 @@
 # PARSER — expr: what a call's head names — the explicit type-argument lookahead (LOOKAHEAD_IS_TYPE_ARG_CALL),
 # _IS_FNCALL_NAME, indirect calls (PINDIRECT_CALL, `_icall_*`), mulh64, and the per-platform syscall reroutes and their
-# warnings (`_PE_ROUTE_*`, `_macho_*`).
+# warnings (`_pe_route_lit`, `_macho_*`).
 # ================================================================
 # Split from parse/expr.cyr at 6.7.18, unchanged; parse.cyr includes parse/expr/ in source order. CHANGELOG [6.7.18]
 
@@ -598,44 +598,160 @@ fn _lower_mulh64(S): i64 {
     return 0;
 }
 
-# v6.6.5 — the Windows MONOTONIC-clock reroutes, 0xF038 QueryPerformanceCounter and
-# 0xF039 QueryPerformanceFrequency, both `BOOL f(LARGE_INTEGER*)` → argc==2.
-#
-# ⚠ THEY LIVE IN THEIR OWN FUNCTION ON PURPOSE. The PE reroute chain inside
-# `_PARSE_FACTOR_IMPL` is the longest one in this file, and **cybs** — the hand-assembly
-# bootstrap compiler the 29 KB seed assembles, which must compile this file on the way to
-# cycc — fails SILENTLY past its per-function limit on global and call references. Adding
-# two more inline arms there risks losing the seed→cybs→cycc chain, which is days of
-# repair; one call ref does not. Returns 1 if it routed.
-#
-# The var-number switch (`EPE_SYSCALL_DYNAMIC`) is deliberately NOT extended for these:
-# every caller spells the number as a literal (lib/syscalls_windows.cyr's `sys_qpc`/
-# `sys_qpf`, and lib/chrono.cyr's `_chrono_qpc_ns` / lib/bench.cyr's `_bench_qpc_ns`,
-# which spell them raw to stay self-sufficient), and a non-literal number degrades to an
-# honest -38/-ENOSYS. ⚠ WITHOUT a compile-time warning at argc 2: the var-number warning
-# fires only for an arity with NO routable member, and argc 2 has several (the value is
-# known only at run time). Corrected 6.6.9; the claim that stood here said it warned.
-fn _PE_ROUTE_PERFCOUNTER(S, sc_num, argc): i64 {
-    if (argc != 2) { return 0; }
-    if (sc_num == 61496) { EQPC_PE(S); return 1; }
-    if (sc_num == 61497) { EQPF_PE(S); return 1; }
+# ⛔ THE PE (Windows) PARSE-TIME REROUTES — a LITERAL syscall number `n` with `a` values pushed (the number itself
+# counted) reaches a kernel32 / ws2_32 / shell32 / dxgi call through its emitter (src/backend/x86/emit.cyr; return-0
+# stubs on the aarch64 and cx backends), so the generic path never emits the Linux-only `syscall` (0F 05). One row per
+# route; 1 when it emitted. Linux numbers keep their Linux arity (`syscall(1, fd, buf, len)` is WriteFile); 0xF001+ is
+# an out-of-band block for calls with no Linux number (lib/syscalls_windows.cyr, process_win, thread_win, args_win,
+# fs_win, async_win, net, io, chrono name them). A number held in a var reaches EPE_SYSCALL_DYNAMIC instead (Linux
+# numbers only: a 0xF0xx id there is -38, with no warning at an arity that has a routable member); an unrouted literal
+# warns (`_pe_warn_unrouted`, whose note lists these rows) and is -38. Each row was its own `sc_num == N` arm, spread
+# over _pf_syscall and a chain of eight helpers kept apart for a cybs per-function reference limit that 6.7.18
+# measured does not exist; one table since 6.7.20. CHANGELOG [6.7.20]
+fn _pe_route_lit(S, n, a): i64 {
+    # Linux numbers
+    if (n == 0) { if (a == 4) { EREAD_PE(S); return 1; } }                # read -> GetStdHandle + ReadFile (5.5.1)
+    if (n == 1) { if (a == 4) { EWRITE_PE(S); return 1; } }               # write -> GetStdHandle + WriteFile (5.4.7)
+    if (n == 2) { if (a == 4) { EOPEN_PE(S); return 1; } }                # open -> CreateFileW (5.5.1)
+    if (n == 3) { if (a == 2) { ECLOSE_PE(S); return 1; } }               # close -> CloseHandle (5.5.1)
+    if (n == 8) { if (a == 4) { ELSEEK_PE(S); return 1; } }               # lseek -> SetFilePointerEx (5.5.1)
+    if (n == 9) { if (a == 7) { EMMAP_PE(S); return 1; } }                # mmap -> VirtualAlloc (5.5.1)
+    if (n == 11) { if (a == 3) { EMUNMAP_PE(S); return 1; } }             # munmap -> VirtualFree(MEM_RELEASE) (6.6.20)
+    if (n == 35) { if (a == 3) { ENANOSLEEP_PE(S); return 1; } }          # nanosleep -> Sleep(ms) (6.1.17)
+    if (n == 60) { if (a == 2) { EPOPR(S); EDROPI64(S); EEXIT(S); return 1; } }   # exit -> ExitProcess (5.4.4)
+    if (n == 74) { if (a == 2) { EFLUSHFB_PE(S); return 1; } }            # fsync -> FlushFileBuffers (6.6.7)
+    if (n == 75) { if (a == 2) { EFLUSHFB_PE(S); return 1; } }            # fdatasync -> FlushFileBuffers (6.6.7)
+    if (n == 83) { if (a == 3) { ECREATEDIR_PE(S); return 1; } }          # mkdir -> CreateDirectoryW (5.11.22)
+    if (n == 87) { if (a == 2) { EDELETEF_PE(S); return 1; } }            # unlink -> DeleteFileW (5.11.22)
+    if (n == 228) { if (a == 3) { EGETTICKS_PE(S); return 1; } }          # clock_gettime -> GetTickCount64 (5.6.6)
+    # 0xF001.. — process creation (6.0.51), the command line (6.0.54), threads and TLS (6.0.61)
+    if (n == 0xF001) { if (a == 3) { EWAIT_PE(S); return 1; } }           # WaitForSingleObject(h, ms)
+    if (n == 0xF002) { if (a == 3) { EGETEXIT_PE(S); return 1; } }        # GetExitCodeProcess(h, &code)
+    if (n == 0xF003) { if (a == 4) { ESETHANDLE_PE(S); return 1; } }      # SetHandleInformation(h, mask, flags)
+    if (n == 0xF004) { if (a == 5) { ECREATEPIPE_PE(S); return 1; } }     # CreatePipe(&rd, &wr, &sa, size)
+    if (n == 0xF005) { if (a == 2) { ECREATEPROC_PE(S); return 1; } }     # CreateProcessW(&args): 10 args from *args
+    if (n == 0xF006) { if (a == 1) { EGETCMDLINE_PE(S); return 1; } }     # GetCommandLineW()
+    if (n == 0xF007) { if (a == 2) { ECREATETHREAD_PE(S); return 1; } }   # CreateThread(&args6)
+    if (n == 0xF008) { if (a == 2) { EINITSRW_PE(S); return 1; } }        # InitializeSRWLock(&lock)
+    if (n == 0xF009) { if (a == 2) { EACQSRW_PE(S); return 1; } }         # AcquireSRWLockExclusive(&lock)
+    if (n == 0xF00A) { if (a == 2) { ERELSRW_PE(S); return 1; } }         # ReleaseSRWLockExclusive(&lock)
+    if (n == 0xF00B) { if (a == 1) { EGETCURTID_PE(S); return 1; } }      # GetCurrentThreadId()
+    if (n == 0xF00C) { if (a == 1) { ETLSALLOC_PE(S); return 1; } }       # TlsAlloc()
+    if (n == 0xF00D) { if (a == 2) { ETLSGET_PE(S); return 1; } }         # TlsGetValue(idx)
+    if (n == 0xF00E) { if (a == 3) { ETLSSET_PE(S); return 1; } }         # TlsSetValue(idx, val)
+    if (n == 0xF00F) { if (a == 2) { ESLEEP_PE(S); return 1; } }          # Sleep(ms) (6.0.65, sleep_ms)
+    if (n == 0xF010) { if (a == 3) { ECMDTOARGV_PE(S); return 1; } }      # shell32 CommandLineToArgvW (6.0.69)
+    if (n == 0xF011) { if (a == 2) { ELOCALFREE_PE(S); return 1; } }      # LocalFree(ptr) (6.0.69)
+    if (n == 0xF012) { if (a == 3) { ECREATEDXGI_PE(S); return 1; } }     # dxgi CreateDXGIFactory1(&iid, &pp) (6.0.70)
+    if (n == 0xF013) { if (a == 2) { EGETMODH_PE(S); return 1; } }        # GetModuleHandleA(name) (6.0.71)
+    if (n == 0xF014) { if (a == 3) { EGETPROC_PE(S); return 1; } }        # GetProcAddress(hmod, name) (6.0.71)
+    if (n == 0xF015) { if (a == 4) { EGETENV_PE(S); return 1; } }         # GetEnvironmentVariableA (6.0.85)
+    if (n == 0xF016) { if (a == 3) { EFINDFIRST_PE(S); return 1; } }      # FindFirstFileW(pattern, &data) (6.1.18)
+    if (n == 0xF017) { if (a == 3) { EFINDNEXT_PE(S); return 1; } }       # FindNextFileW(h, &data) (6.1.18)
+    if (n == 0xF018) { if (a == 2) { EFINDCLOSE_PE(S); return 1; } }      # FindClose(h) (6.1.18)
+    if (n == 0xF019) { if (a == 2) { EGETFATTR_PE(S); return 1; } }       # GetFileAttributesW(path) (6.1.18)
+    if (n == 0xF01A) { if (a == 3) { EPROCPRNG_PE(S); return 1; } }       # ProcessPrng(buf, len) (6.2.12)
+    if (n == 0xF01B) { if (a == 2) { EGETSYSTIME_PE(S); return 1; } }     # GetSystemTimeAsFileTime(&ft) (6.2.13)
+    if (n == 0xF01C) { if (a == 1) { EGETCURPID_PE(S); return 1; } }      # GetCurrentProcessId(), getpid (6.3.44)
+    if (n == 0xF01D) { if (a == 3) { ETERMINATE_PE(S); return 1; } }      # TerminateProcess(h, code) (6.4.26)
+    # 0xF01E.. — Winsock and IOCP for the async backend (6.4.43, 6.4.44, 6.4.66)
+    if (n == 0xF01E) { if (a == 3) { EWSASTARTUP_PE(S); return 1; } }     # ws2_32 WSAStartup(ver, &data)
+    if (n == 0xF01F) { if (a == 5) { ECREATEIOCP_PE(S); return 1; } }     # CreateIoCompletionPort
+    if (n == 0xF020) { if (a == 6) { EGETQCS_PE(S); return 1; } }         # GetQueuedCompletionStatus
+    if (n == 0xF021) { if (a == 5) { EPOSTQCS_PE(S); return 1; } }        # PostQueuedCompletionStatus
+    if (n == 0xF022) { if (a == 7) { EWSASOCKET_PE(S); return 1; } }      # ws2_32 WSASocketW
+    if (n == 0xF023) { if (a == 2) { ECLOSESOCKET_PE(S); return 1; } }    # ws2_32 closesocket
+    if (n == 0xF024) { if (a == 1) { EWSALASTERR_PE(S); return 1; } }     # ws2_32 WSAGetLastError
+    if (n == 0xF025) { if (a == 4) { EBIND_PE(S); return 1; } }           # ws2_32 bind
+    if (n == 0xF026) { if (a == 6) { EGETSOCKOPT_PE(S); return 1; } }     # ws2_32 getsockopt
+    if (n == 0xF027) { if (a == 10) { EWSAIOCTL_PE(S); return 1; } }      # ws2_32 WSAIoctl (the ConnectEx pointer)
+    if (n == 0xF028) { if (a == 4) { ECONNECT_PE(S); return 1; } }        # ws2_32 connect
+    if (n == 0xF029) { if (a == 8) { EWSARECV_PE(S); return 1; } }        # ws2_32 WSARecv
+    if (n == 0xF02A) { if (a == 8) { EWSASEND_PE(S); return 1; } }        # ws2_32 WSASend
+    if (n == 0xF02B) { if (a == 5) { EGETADDRINFO_PE(S); return 1; } }    # ws2_32 getaddrinfo
+    if (n == 0xF02C) { if (a == 2) { EFREEADDRINFO_PE(S); return 1; } }   # ws2_32 freeaddrinfo
+    if (n == 0xF02D) { if (a == 7) { EREGWAIT_PE(S); return 1; } }        # RegisterWaitForSingleObject
+    if (n == 0xF02E) { if (a == 4) { ECREATETIMER_PE(S); return 1; } }    # CreateWaitableTimerW
+    if (n == 0xF02F) { if (a == 7) { ESETTIMER_PE(S); return 1; } }       # SetWaitableTimer
+    if (n == 0xF030) { if (a == 3) { EUNREGWAIT_PE(S); return 1; } }      # UnregisterWaitEx
+    if (n == 0xF031) { if (a == 3) { ECANCELIO_PE(S); return 1; } }       # CancelIoEx
+    if (n == 0xF032) { if (a == 6) { ESETSOCKOPT_PE(S); return 1; } }     # ws2_32 setsockopt
+    if (n == 0xF033) { if (a == 3) { ELISTEN_PE(S); return 1; } }         # ws2_32 listen (6.4.44)
+    if (n == 0xF034) { if (a == 3) { EMOVEFILEEX_PE(S); return 1; } }     # MoveFileExW(old, new) (6.4.57)
+    if (n == 0xF035) { if (a == 2) { EDELETEF_PE(S); return 1; } }        # DeleteFileW(path) (6.4.58)
+    if (n == 0xF036) { if (a == 4) { EGETPEERNAME_PE(S); return 1; } }    # ws2_32 getpeername (6.4.66)
+    if (n == 0xF037) { if (a == 4) { EGETSOCKNAME_PE(S); return 1; } }    # ws2_32 getsockname (6.4.66)
+    # 0xF038.. — the monotonic clock, this executable's path, POSIX open, process trees, blocking sockets, locks, env
+    if (n == 0xF038) { if (a == 2) { EQPC_PE(S); return 1; } }            # QueryPerformanceCounter(&li) (6.6.5)
+    if (n == 0xF039) { if (a == 2) { EQPF_PE(S); return 1; } }            # QueryPerformanceFrequency(&li) (6.6.5)
+    if (n == 0xF03A) { if (a == 3) { EGETMODFILENAME_PE(S); return 1; } } # GetModuleFileNameW (6.6.6)
+    if (n == 0xF03B) { if (a == 2) { EREMOVEDIRW_PE(S); return 1; } }     # RemoveDirectoryW(path), xrmdir (6.6.6)
+    if (n == 0xF03D) { if (a == 5) { EGETFINFO_PE(S); return 1; } }       # GetFileInformationByHandleEx (6.6.9)
+    if (n == 0xF03E) { if (a == 4) { ESYMLINKW_PE(S); return 1; } }       # CreateSymbolicLinkW (6.6.9)
+    if (n == 0xF03F) { if (a == 2) { ESETEOF_PE(S); return 1; } }         # SetEndOfFile(h): 0 / -errno (6.6.9, 6.7.16)
+    if (n == 0xF040) { if (a == 3) { ECREATEJOB_PE(S); return 1; } }      # CreateJobObjectW(attrs, name) (6.6.10)
+    if (n == 0xF041) { if (a == 3) { EASSIGNJOB_PE(S); return 1; } }      # AssignProcessToJobObject(job, h) (6.6.10)
+    if (n == 0xF042) { if (a == 3) { ETERMJOB_PE(S); return 1; } }        # TerminateJobObject(job, code) (6.6.10)
+    if (n == 0xF043) { if (a == 2) { ERESUMETHREAD_PE(S); return 1; } }   # ResumeThread(h) (6.6.10)
+    if (n == 0xF044) { if (a == 5) { ESETJOBINFO_PE(S); return 1; } }     # SetInformationJobObject (6.6.10)
+    if (n == 0xF045) { if (a == 4) { EACCEPT_PE(S); return 1; } }         # ws2_32 accept (6.6.11)
+    if (n == 0xF046) { if (a == 3) { ESHUTDOWN_PE(S); return 1; } }       # ws2_32 shutdown (6.6.11)
+    if (n == 0xF047) { if (a == 5) { ESEND_PE(S); return 1; } }           # ws2_32 send (6.6.11)
+    if (n == 0xF048) { if (a == 5) { ERECV_PE(S); return 1; } }           # ws2_32 recv (6.6.11)
+    if (n == 0xF049) { if (a == 4) { EIOCTLSOCK_PE(S); return 1; } }      # ws2_32 ioctlsocket (6.6.11)
+    if (n == 0xF04A) { if (a == 4) { EWSAPOLL_PE(S); return 1; } }        # ws2_32 WSAPoll (6.6.11)
+    if (n == 0xF04B) { if (a == 1) { EGETLASTERR_PE(S); return 1; } }     # GetLastError(), after FindNextFileW (6.6.12)
+    if (n == 0xF04C) { if (a == 7) { ELOCKFILEEX_PE(S); return 1; } }     # LockFileEx, xflock (6.7.12)
+    if (n == 0xF04D) { if (a == 6) { EUNLOCKFILEEX_PE(S); return 1; } }   # UnlockFileEx (6.7.12)
+    if (n == 0xF04E) { if (a == 5) { EGETFINALPATH_PE(S); return 1; } }   # GetFinalPathNameByHandleW (6.7.12)
+    if (n == 0xF04F) { if (a == 1) { ELASTERRNO_PE(S); return 1; } }      # the last error as -errno (6.7.12)
+    if (n == 0xF050) { if (a == 4) { EGETENVW_PE(S); return 1; } }        # GetEnvironmentVariableW (6.7.19)
     return 0;
 }
 
-# v6.6.8 — the arity each Mach-O PARSE-TIME reroute fires at, or 0 if `n` is not one. `argc`
-# counts the number itself, as the reroute blocks in the syscall() parse do: 228 (clock) and 35
-# (nanosleep) at 3, 1700 (pthread_create, arm64 only) at 5, and 1701 (libSystem fork, arm64
-# only; 6.6.13) at 1. MUST mirror those blocks; the
-# Darwin syscall gate probes every in-tree literal site at its real argc through this diagnostic.
-# 6.6.10: 35 on BOTH backends. arm64 reroutes it inside ESYSXLAT (EMACHO_NANOSLEEP_ARM), which
-# used to fire at ANY arity — at argc 1 it dereferenced x0 = the number (SIGSEGV, no warning) —
-# and now fires at argc 3 only, so every other arity is SIGSYS, as on x86-macOS and PE.
-fn _macho_reroute_argc(tgt, n): i64 {
-    if (n == 228) { return 3; }
-    if (n == 35) { return 3; }
-    if (tgt == 2) { if (n == 1700) { return 5; } }
-    if (tgt == 2) { if (n == 1701) { return 1; } }
+# ⛔ THE MACH-O PARSE-TIME REROUTES — one row per route: the target (`_TARGET_MACHO`: 1 x86_64, 2 arm64), the literal
+# number `n`, the argc it fires at (the number itself counted, as the syscall() parse counts) and its emitter. With `a`
+# that argc the row emits; the answer is the row's argc either way (`a` < 0 asks without emitting, S unused), + 256 for
+# a number the backend's translation also routes at any arity (no arity warning), + 512 for a row with no parse-time
+# emitter (the backend's translation fires at that argc only). `_macho_routed` (the syscall() parse) and
+# `_macho_reroute_argc` (the arity warning) both read it — the warning's table was a hand-kept mirror until 6.7.20.
+#   arm64: libSystem routines bound into __DATA_CONST.__got (slots in macho/emit_arm64.cyr's bind order):
+#     1700 pthread_create (6.5.44) and 1701 fork, errno via ___error (6.6.13), the "__got-bound libSystem routine"
+#     sub-band (not BSD 700 / 701: bsdthread_create EINVALs in a libSystem process, and a raw BSD fork skips
+#     libpthread's child setup); exit / write / read (5.5.13, 5.5.14); 228 _clock_gettime_nsec_np (5.6.6); 35
+#     nanosleep is ESYSXLAT's EMACHO_NANOSLEEP_ARM, at argc 3 only since 6.6.10.
+#   x86_64: Darwin has neither clock_gettime nor nanosleep (6.5.16): 228 is ns from gettimeofday, 35 poll(NULL, 0, ms).
+# A wrong arity is neither rerouted nor run: it warns (`_macho_warn_unrouted`) and SIGSYSes. CHANGELOG [6.7.20]
+fn _macho_route_lit(S, tgt, n, a): i64 {
+    if (tgt == 1) {
+        if (n == 228) { if (a == 3) { EMACHO_CLOCK_X86(S); } return 3; }
+        if (n == 35) { if (a == 3) { EMACHO_NANOSLEEP_X86(S); } return 3; }
+    }
+    if (tgt == 2) {
+        if (n == 1700) { if (a == 5) { EMACHO_PTHREAD_CREATE_ARM(S); } return 5; }
+        if (n == 1701) { if (a == 1) { EMACHO_FORK_ARM(S); } return 1; }
+        if (n == 60) { if (a == 2) { EMACHO_EXIT_ARM(S); } return 2 + 256; }
+        if (n == 1) { if (a == 4) { EMACHO_WRITE_ARM(S); } return 4 + 256; }
+        if (n == 0) { if (a == 4) { EMACHO_READ_ARM(S); } return 4 + 256; }
+        if (n == 228) { if (a == 3) { EMACHO_CLOCK_ARM(S); } return 3; }
+        if (n == 35) { return 3 + 512; }
+    }
     return 0;
+}
+# 1 = the literal syscall number `n` with `a` values pushed was rerouted on this Mach-O target (`_macho_route_lit`).
+fn _macho_routed(S, n, a): i64 {
+    var r = _macho_route_lit(S, _TARGET_MACHO, n, a);
+    if (r == 0) { return 0; }
+    if (r >= 512) { return 0; }
+    if ((r & 255) != a) { return 0; }
+    return 1;
+}
+# The one arity number `n` runs at on Mach-O target `tgt` (its reroute's, `_macho_route_lit`), or 0 when it has none or
+# runs at any arity. The Darwin syscall gate probes every in-tree literal site at its real argc through this diagnostic.
+fn _macho_reroute_argc(tgt, n): i64 {
+    var r = _macho_route_lit(0, tgt, n, 0 - 1);
+    if (r >= 256) { if (r < 512) { return 0; } }
+    return r & 255;
 }
 
 # 6.6.10 — the MINIMUM arity of the Mach-O pipe emulations, or 0. Darwin pipe returns both fds in
@@ -837,155 +953,3 @@ fn _macho_warn_unrouted(sc_num, argc): i64 {
     return 0;
 }
 
-# v6.6.6 — 0xF03A GetModuleFileNameW(NULL, wbuf, cch) → argc == 3. The Windows source
-# for "the full path of THIS executable"; the cyrius-side wrapper is `sys_self_exe_w`
-# (lib/syscalls_windows.cyr), whose caller narrows the UTF-16 result with `_args_w2u8`.
-# Its own function for the same reason as _PE_ROUTE_PERFCOUNTER above — the inline PE
-# chain in `_PARSE_FACTOR_IMPL` is already near cybs's per-function global/call-reference
-# limit, past which cybs fails SILENTLY and the seed→cybs→cycc chain is lost. Returns 1
-# if it routed. Literal-only, like the perfcounter pair: the one caller spells the number
-# as a literal, and a non-literal degrades to an honest -38 with a warning.
-fn _PE_ROUTE_MODULEPATH(S, sc_num, argc): i64 {
-    if (argc != 3) { return 0; }
-    if (sc_num == 61498) { EGETMODFILENAME_PE(S); return 1; }
-    return 0;
-}
-
-# v6.6.7 — Linux fsync (74) / fdatasync (75), argc == 2 → kernel32!FlushFileBuffers
-# (EFLUSHFB_PE). The LINUX numbers are routed, not a new 0xF0xx id — the precedent of
-# 83 → CreateDirectoryW and 87 → DeleteFileW — so every caller that already spells
-# `syscall(SYS_FSYNC/SYS_FDATASYNC, fd)` (the vendored patra fold's raw fdatasync, which
-# was a loud -38 on Windows) flushes with no source change, and the Windows peer can
-# define sys_fsync/sys_fdatasync the way every other peer does. Windows has one flush for
-# data + metadata, so both numbers make the same call. Its own function for the cybs
-# per-function reference limit (see _PE_ROUTE_PERFCOUNTER). A number held in a var reaches
-# EPE_SYSCALL_DYNAMIC's argc-2 switch (`_pe_dyn_arity2`), which routes 74/75 the same way
-# since 6.6.9 — before that it carried 3/60/87 only, so `var n = 74; syscall(n, fd)` got
-# -38 with no warning while the literal flushed. CHANGELOG [6.6.7], [6.6.9]
-fn _PE_ROUTE_FLUSH(S, sc_num, argc): i64 {
-    if (argc == 2) {
-        if (sc_num == 74) { EFLUSHFB_PE(S); return 1; }
-        if (sc_num == 75) { EFLUSHFB_PE(S); return 1; }
-    }
-    # 6.6.20: munmap (11), argc == 3 → kernel32!VirtualFree(addr, 0, MEM_RELEASE) (EMUNMAP_PE).
-    # Another LINUX number routed by its own value, so it rides this helper rather than adding an
-    # inline arm (and its call reference) to `_PARSE_FACTOR_IMPL`. Before it every PE munmap
-    # returned -38 and released nothing — fl_free leaked each large block. A var-held 11 reaches
-    # `_pe_dyn_arity3`, which routes it the same way. CHANGELOG [6.6.20]
-    if (argc == 3) {
-        if (sc_num == 11) { EMUNMAP_PE(S); return 1; }
-    }
-    # 6.6.9: the file-handle table is reached THROUGH this helper, so the inline chain in
-    # `_PARSE_FACTOR_IMPL` gains no reference (see _PE_ROUTE_PERFCOUNTER on the cybs limit).
-    # Held in a var, not `return f(...)`: cybs miscompiles a tail call silently.
-    var fh = _PE_ROUTE_FILEHANDLE(S, sc_num, argc);
-    return fh;
-}
-
-# 6.6.9 — the reroutes behind POSIX open semantics on PE (lib/syscalls_windows.cyr):
-#   0xF03D GetFileInformationByHandleEx(h, class, buf, size) → argc 5 — sys_open's verify of
-#          the OPENED handle (name-surrogate reparse point → -ELOOP, O_DIRECTORY on a file →
-#          -ENOTDIR);
-#   0xF03E CreateSymbolicLinkW(link, target, flags) → argc 4 — sys_symlink / xsymlink; NARROW
-#          UTF-8 paths since 6.7.12 (the emitter widens them; the link, and an absolute target,
-#          get `\\?\` at 248+ units — a relative target is decoded only);
-#   0xF03F SetEndOfFile(h) → argc 2 — O_TRUNC|O_NOFOLLOW truncates only after the verify, and
-#          sys_ftruncate; 0 / -errno since 6.7.16 (the BOOL before).
-# Literal-only, like every 0xF0xx id: a number held in a var reaches EPE_SYSCALL_DYNAMIC,
-# which routes Linux numbers only and returns -38 for anything else. CHANGELOG [6.6.9]
-fn _PE_ROUTE_FILEHANDLE(S, sc_num, argc): i64 {
-    if (sc_num == 61501) { if (argc == 5) { EGETFINFO_PE(S); return 1; } }
-    if (sc_num == 61502) { if (argc == 4) { ESYMLINKW_PE(S); return 1; } }
-    if (sc_num == 61503) { if (argc == 2) { ESETEOF_PE(S); return 1; } }
-    # 6.6.10: the Job-object table is reached THROUGH this helper, so the inline chain in
-    # `_PARSE_FACTOR_IMPL` gains no reference (cybs's per-function limit — see
-    # _PE_ROUTE_PERFCOUNTER). Held in a var, not `return f(...)`: cybs miscompiles a tail call.
-    var jb = _PE_ROUTE_JOB(S, sc_num, argc);
-    return jb;
-}
-
-# 6.6.10 — the reroutes behind a Windows process TREE (lib/process_win.cyr, lib/async_win.cyr,
-# cbt's `_win_run_timed`): a child starts CREATE_SUSPENDED, joins a KILL_ON_JOB_CLOSE Job
-# object, then resumes, and a deadline ends the job — before, it could TerminateProcess the
-# direct child only, so a grandchild holding the capture pipe outlived the bound.
-#   0xF040 CreateJobObjectW(attrs, name)             → argc 3
-#   0xF041 AssignProcessToJobObject(job, hProcess)   → argc 3
-#   0xF042 TerminateJobObject(job, code)             → argc 3
-#   0xF043 ResumeThread(hThread)                     → argc 2
-#   0xF044 SetInformationJobObject(job, class, info, len) → argc 5
-# Literal-only, like every 0xF0xx id. The emitters are ECREATEJOB_PE … ESETJOBINFO_PE
-# (x86/emit.cyr; stubs on the aarch64 and cx backends). CHANGELOG [6.6.10]
-fn _PE_ROUTE_JOB(S, sc_num, argc): i64 {
-    if (sc_num == 61504) { if (argc == 3) { ECREATEJOB_PE(S); return 1; } }
-    if (sc_num == 61505) { if (argc == 3) { EASSIGNJOB_PE(S); return 1; } }
-    if (sc_num == 61506) { if (argc == 3) { ETERMJOB_PE(S); return 1; } }
-    if (sc_num == 61507) { if (argc == 2) { ERESUMETHREAD_PE(S); return 1; } }
-    if (sc_num == 61508) { if (argc == 5) { ESETJOBINFO_PE(S); return 1; } }
-    # 6.6.11: the ws2_32 socket table is reached THROUGH this helper, so the inline chain in
-    # `_PARSE_FACTOR_IMPL` gains no reference (cybs's per-function limit — see
-    # _PE_ROUTE_PERFCOUNTER). Held in a var, not `return f(...)`: cybs miscompiles a tail call.
-    var sk = _PE_ROUTE_SOCK(S, sc_num, argc);
-    return sk;
-}
-
-# 6.6.11 — the blocking ws2_32 verbs behind lib/net.cyr's PE arms (before them every net.cyr
-# socket verb returned -38 on Windows, so http_* and sandhi's v4 path could not work):
-#   0xF045 accept(s, addr, addrlen)       → argc 4
-#   0xF046 shutdown(s, how)               → argc 3
-#   0xF047 send(s, buf, len, flags)       → argc 5
-#   0xF048 recv(s, buf, len, flags)       → argc 5
-#   0xF049 ioctlsocket(s, cmd, argp)      → argc 4
-#   0xF04A WSAPoll(fds, nfds, timeout)    → argc 4
-# Literal-only, like every 0xF0xx id. The emitters are EACCEPT_PE … EWSAPOLL_PE
-# (x86/emit.cyr; stubs on the aarch64 and cx backends). CHANGELOG [6.6.11]
-fn _PE_ROUTE_SOCK(S, sc_num, argc): i64 {
-    if (sc_num == 61509) { if (argc == 4) { EACCEPT_PE(S); return 1; } }
-    if (sc_num == 61510) { if (argc == 3) { ESHUTDOWN_PE(S); return 1; } }
-    if (sc_num == 61511) { if (argc == 5) { ESEND_PE(S); return 1; } }
-    if (sc_num == 61512) { if (argc == 5) { ERECV_PE(S); return 1; } }
-    if (sc_num == 61513) { if (argc == 4) { EIOCTLSOCK_PE(S); return 1; } }
-    if (sc_num == 61514) { if (argc == 4) { EWSAPOLL_PE(S); return 1; } }
-    # 6.6.12: 0xF04B kernel32!GetLastError() → argc 1, the kernel32 peer of 0xF024 (lib/fs_win.cyr
-    # reads it after FindNextFileW returns 0). Routed HERE, at the end of the chain, so the inline
-    # chain in `_PARSE_FACTOR_IMPL` gains no reference (cybs's per-function limit). CHANGELOG [6.6.12]
-    if (sc_num == 61515) { if (argc == 1) { EGETLASTERR_PE(S); return 1; } }
-    # 6.7.12: the file-lock pair is reached THROUGH this helper, so this chain gains one
-    # reference (cybs's per-function limit). Held in a var, not `return f(...)`: cybs
-    # miscompiles a tail call.
-    var fl = _PE_ROUTE_FILELOCK(S, sc_num, argc);
-    return fl;
-}
-
-# 6.7.12 — kernel32's byte-range locks behind xflock's Windows arm (lib/io.cyr), which answered
-# -1 for every lock, so patra's open-time WAL recovery never ran on Windows; and where an opened
-# handle really is, for cbt's [embed] / ${file:} open (lib/fs_win.cyr win_handle_under — a
-# directory swapped for a junction after the per-prefix link check was followed on Windows):
-#   0xF04C LockFileEx(h, flags, 0, lenLo, lenHi, &ov)  → argc 7
-#   0xF04D UnlockFileEx(h, 0, lenLo, lenHi, &ov)       → argc 6
-#   0xF04E GetFinalPathNameByHandleW(h, buf, cch, fl)  → argc 5
-#   0xF04F the last error as -errno (the Win32 table)  → argc 1 (6.7.17: xflock's other
-#          failures answer it — a closed handle -9, 6.7.17's D37; it answered -1)
-# Literal-only, like every 0xF0xx id. The emitters are ELOCKFILEEX_PE / EUNLOCKFILEEX_PE /
-# EGETFINALPATH_PE / ELASTERRNO_PE (x86/emit.cyr; stubs on the aarch64 and cx backends). Routed here,
-# not in the inline chain, for cybs's per-function reference limit. CHANGELOG [6.7.12] [6.7.17]
-fn _PE_ROUTE_FILELOCK(S, sc_num, argc): i64 {
-    if (sc_num == 61516) { if (argc == 7) { ELOCKFILEEX_PE(S); return 1; } }
-    if (sc_num == 61517) { if (argc == 6) { EUNLOCKFILEEX_PE(S); return 1; } }
-    if (sc_num == 61518) { if (argc == 5) { EGETFINALPATH_PE(S); return 1; } }
-    if (sc_num == 61519) { if (argc == 1) { ELASTERRNO_PE(S); return 1; } }
-    # Reached through this helper, as the file-lock pair is: held in a var, not `return f(...)`
-    # (cybs miscompiles a tail call).
-    var ev = _PE_ROUTE_ENVW(S, sc_num, argc);
-    return ev;
-}
-
-# 6.7.19 — kernel32!GetEnvironmentVariableW behind getenv's Windows arm (lib/io.cyr) and the
-# compiler's own `_read_env` (src/backend/common/env.cyr), so an environment value round-trips as
-# UTF-8 (6.7.19's a13; the A call answered in the ANSI code page):
-#   0xF050 GetEnvironmentVariableW(wname, wbuf, units)  → argc 4
-# Literal-only. The emitter is EGETENVW_PE (x86/emit.cyr; stubs on the aarch64 and cx backends).
-# CHANGELOG [6.7.19]
-fn _PE_ROUTE_ENVW(S, sc_num, argc): i64 {
-    if (sc_num == 61520) { if (argc == 4) { EGETENVW_PE(S); return 1; } }
-    return 0;
-}
