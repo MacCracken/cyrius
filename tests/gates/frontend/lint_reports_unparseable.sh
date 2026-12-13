@@ -657,6 +657,83 @@ s_rc=0
 ( cd "$T/w" && "$CYCC" --syntax-only < "so16_bad.cyr" > /dev/null 2> "$T/se" ) || s_rc=$?
 check "ANTI-VACUOUS: so16_bad keeps 'expected identifier' under --syntax-only" "yes 1" "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error:<source>:2:[0-9]*: expected identifier' "$T/se" || true)"
 
+# ── AXIS 17 (6.7.20, issues/2026-12-06-lint-refuses-impl-of-a-sibling-module-trait.md) — a TRAIT a sibling module
+# declares. yantra's layout: `trait Transport` in src/main.cyr, an `impl Transport for ..` in each protocol module,
+# the modules concatenated by `[lib] modules`, each linted alone. Lint refused the impl module — "impl of undeclared
+# trait 'Transport' for 'YantraCdp'" — and a bound naming the trait ("unknown trait 'Transport' in the bound on type
+# parameter 'T'": a fn's, a struct's, a trait member's); and the trait's own module when it calls a bounded generic
+# with a type whose impl a sibling holds ("generic 'tp_use': its type argument does not implement trait"). Each is
+# now in the context set (`_lint_msg_is_context`), as the sibling struct's are (axis 6). The bounded generic called
+# with a scalar (`b_sum(k, 1)`, `b_sum<i64>(4, 1)`) also needed the compiler's cascade fix (trait_bounds_checked.sh
+# BU: the stub's "has no i64 instance" after the unknown bound). Rows: the filed repro verbatim (both halves); the
+# premise (the two modules joined compile and run: 40; each alone is refused under lint's flags, by the messages
+# named and nothing else); both modules lint; ANTI-VACUOUS: either module with a real syntax error is still refused.
+# MUTANTS (2026-12-12, installed as build/cyrius / build/cycc): the CLI before the context entries (cbt/ at 94fc7becc)
+# -> RED 8: impl_only's two rows, both modules' three LINTED rows each; the compiler before 94fc7becc (the bound's
+# cascade) -> RED 4: b.cyr's premise (6 lines: the stub's) and its three LINTED rows.
+echo "axis 17 — an impl of, a bound naming, a trait a SIBLING module declares (and its type argument's sibling impl) lints:"
+mkdir -p "$T/trl/src"
+printf 'impl Tr for P {\n    fn v(self): i64 { return 1; }\n}\n' > "$T/trl/impl_only.cyr"
+printf 'trait Tr { fn v(self): i64; }\nimpl Tr for P {\n    fn v(self): i64 { return 1; }\n}\n' > "$T/trl/both.cyr"
+cat > "$T/trl/src/a.cyr" <<'EOF'
+# the trait's module (yantra's src/main.cyr shape): the trait, a struct, a bounded generic
+trait Transport {
+    fn send(self, n): i64;
+    fn twice(self, n): i64 { return self.send(n) * 2; }
+}
+struct Cdp { fd; }
+fn tp_use<T: Transport>(t: *T, n): i64 { return t.send(n); }
+fn a_use(c: *Cdp): i64 { return tp_use<Cdp>(c, 1) + tp_use(c, 2); }
+EOF
+cat > "$T/trl/src/b.cyr" <<'EOF'
+# an impl module (yantra's src/protocol/cdp.cyr shape): impls of the sibling's trait, and bounds naming it
+impl Transport for Cdp {
+    fn send(self, n): i64 { return self.fd + n; }
+}
+impl Transport for i64 {
+    fn send(self, n): i64 { return self + n; }
+}
+fn b_sum<T: Transport>(t: T, n): i64 { return t.send(n) + t.twice(n); }
+fn b_call(): i64 { var k: i64 = 3; return b_sum(k, 1) + b_sum<i64>(4, 1); }
+struct Held<T: Transport> { v: T; n; }
+trait Wire { fn w<V: Transport>(self, v: V): i64; }
+EOF
+printf '[package]\nname = "trl"\nversion = "0.1.0"\n\n[lib]\nmodules = ["src/a.cyr", "src/b.cyr"]\n' > "$T/trl/cyrius.cyml"
+trl_lint() {  # <file relative to $T/trl> -> $T/o, $T/e; echoes rc
+    rc=0
+    ( cd "$T/trl" && timeout 300 "$CYRIUS" lint "$1" > "$T/o" 2> "$T/e" ) || rc=$?
+    echo "$rc"
+}
+rc=$(trl_lint impl_only.cyr)
+check "the filed repro: impl_only.cyr is LINTED (exit 0)" 0 "$rc"
+check "the filed repro: impl_only.cyr no parse-failure claim" 0 "$(grep -c 'does not parse or compile' "$T/e" || true)"
+rc=$(trl_lint both.cyr)
+check "the filed repro: both.cyr still lints (exit 0, 0 warnings)" "0 1" "$rc $(grep -c '^0 warnings' "$T/o" || true)"
+{ cat "$T/trl/src/a.cyr" "$T/trl/src/b.cyr"; printf 'fn main(): i64 { var c = Cdp { 5 }; return a_use(&c) + b_call(); }\nsyscall(60, main());\n'; } > "$T/trl/joined.cyr"
+j_rc=0
+"$CYCC" < "$T/trl/joined.cyr" > "$T/trl/joined.bin" 2> "$T/trl/je" || j_rc=$?
+j_ex=x
+if [ "$j_rc" = 0 ]; then chmod +x "$T/trl/joined.bin"; j_ex=0; "$T/trl/joined.bin" || j_ex=$?; fi
+check "premise: the two modules joined compile and run (13 + 27)" "0 40" "$j_rc $j_ex"
+s_rc=0
+"$CYCC" --allow-undef --syntax-only < "$T/trl/src/a.cyr" > /dev/null 2> "$T/trl/se" || s_rc=$?
+check "premise: a.cyr alone is refused under lint's flags — its type argument's impl is b.cyr's, nothing else" "yes 1 1" \
+    "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error' "$T/trl/se") $(grep -c "^error:<source>:8:33: generic 'tp_use': its type argument does not implement trait 'Transport'" "$T/trl/se" || true)"
+s_rc=0
+"$CYCC" --allow-undef --syntax-only < "$T/trl/src/b.cyr" > /dev/null 2> "$T/trl/se" || s_rc=$?
+check "premise: b.cyr alone is refused under lint's flags — two impls, three bounds (a fn's, a struct's, a member's), nothing else" "yes 5 2 3" \
+    "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error' "$T/trl/se") $(grep -c "impl of undeclared trait 'Transport' for '" "$T/trl/se" || true) $(grep -c "unknown trait 'Transport' in the bound on type parameter '" "$T/trl/se" || true)"
+for f in a b; do
+    rc=$(trl_lint "src/$f.cyr")
+    check "src/$f.cyr is LINTED, not refused (exit 0)" 0 "$rc"
+    check "src/$f.cyr reports a warning count" 1 "$(grep -c 'warnings' "$T/o" || true)"
+    check "src/$f.cyr no parse-failure claim" 0 "$(grep -c 'does not parse or compile' "$T/e" || true)"
+    { cat "$T/trl/src/$f.cyr"; printf 'fn broken_%s(): i64 { var x = ; return 0; }\n' "$f"; } > "$T/trl/src/${f}_bad.cyr"
+    rc=$(trl_lint "src/${f}_bad.cyr")
+    check "ANTI-VACUOUS: src/$f.cyr with a real syntax error is still refused, naming it" "yes 1" \
+        "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "unexpected ';'" "$T/e" || true)"
+done
+
 echo ""
 if [ "$fails" = "0" ]; then
     echo "PASS: lint-reports-unparseable — lint tells the truth about parsing AND still lints"

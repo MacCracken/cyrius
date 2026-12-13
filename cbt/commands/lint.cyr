@@ -48,7 +48,10 @@
 #
 # ⚠ `no struct type in scope for` is in the context set on purpose: the 6.5.19 cross-file
 # struct shape (`e.size` with `Entry` declared in a SIBLING module — the ordinary layout of a
-# manifest that concatenates modules) must still lint. Gate axis 6 pins it.
+# manifest that concatenates modules) must still lint. Gate axis 6 pins it. So are a trait's
+# three (6.7.20, axis 17): an `impl` of, or a bound naming, a trait a sibling module declares, and
+# a bounded generic's type argument whose `impl` a sibling module holds. The trade-off is the
+# struct entries' own: a name misspelled in a one-file project lints clean, and the build refuses it.
 #
 # COST: ~89 ms per lint against ~6 ms for cyrlint alone. It does NOT touch
 # `cyrius audit`: `audit_lint_walk` (lib/audit_walk.cyr) execs the cyrlint BINARY
@@ -86,6 +89,16 @@ fn _lint_msg_is_context(p, n): i64 {
     # …and the same struct named as a field's type (the 6.6.11 sweep:
     # 23 sibling-repo files, e.g. samay's `name: Str` with lib/str.cyr not in the file)
     if (_lint_pfx(p, n, "unknown type '") == 1 && _lint_has(p, n, "' for struct field '") == 1) { return 1; }
+    # a trait a sibling module declares: its `impl` here, a bound naming it — and, the trait here, a bounded
+    # generic's type argument whose `impl` a sibling holds (a trait in one [lib] module, its impls in others;
+    # CHANGELOG [6.7.20], gate axis 17)
+    if (_lint_pfx(p, n, "impl of undeclared trait '") == 1) { return 1; }
+    if (_lint_pfx(p, n, "unknown trait '") == 1) {
+        if (_lint_has(p, n, "' in the bound on type parameter '") == 1) { return 1; }
+    }
+    if (_lint_pfx(p, n, "generic '") == 1) {
+        if (_lint_has(p, n, "': its type argument does not implement trait '") == 1) { return 1; }
+    }
     return 0;
 }
 

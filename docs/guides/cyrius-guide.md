@@ -6859,6 +6859,16 @@ every file you pass is linted (⚠ before v6.6.5 it linted the FIRST one and rep
 for the lot). See
 `docs/development/issues/archived/2026-09-16-mabda-lint-wrapper-drops-strict-deferrals.md`.
 
+**A file the compiler refuses is not linted (6.5.19).** Before its rules run, `cyrius lint` compiles the file alone —
+no manifest, no stdlib, `--allow-undef --syntax-only` — and when the compiler refuses it, lint says *does not parse or
+compile, so lint checks were NOT run*, forwards the compiler's errors and exits 1. A module of a project is linted
+alone, so an error that only says another file of the unit is missing is not a refusal: a struct a sibling module
+declares (*no struct type in scope for ..*, a field's *unknown type '..'*), a const or enum constant in a const context,
+a stdlib include the manifest supplies (*.. requires include "lib/math.cyr"*), and a trait a sibling declares — an
+`impl` of it, a bound naming it, and a bounded generic's type argument whose `impl` a sibling holds (6.7.20; each was
+refused). A real error beside one of them still refuses the file. The cost is the same for each: such a name
+misspelled in a one-file project lints clean, and `cyrius build` refuses it.
+
 Rules: trailing whitespace, tabs, line length >120 chars, camelCase
 fn names, unclosed braces, **global-init forward-ref** (v5.7.32 —
 warns when a top-level `var X = expr;` references a var declared
