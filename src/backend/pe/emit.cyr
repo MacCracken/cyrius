@@ -146,11 +146,9 @@ var _pe_image_file_size    = 0;  # on-disk bytes (what FIXUP reads from 0x1903F8
 # Imports registry
 # ================================================================
 # Packed NUL-terminated C-strings for symbol names, plus per-import
-# offsets into that buffer. v5.4.2 populates a single ExitProcess
-# entry at EMITPE_EXEC time; v5.4.3+ replaces this with compiler-
-# driven registration (see roadmap). All imports resolve against
-# kernel32.dll for the foreseeable future; a multi-DLL table is a
-# later extension.
+# offsets into that buffer. `_pe_layout` fills it: ExitProcess at
+# imp_idx 0 (not in EFI mode), then the pending queue (below) in order.
+# Each import's DLL id is in `_pe_imp_dll`.
 
 var _pe_imp_name_buf[512];       # 4096 B (512 i64 slots) packed C-strings; bounded in _pe_imp_add
 var _pe_imp_name_offs[256];      # 256 entries (256 i64 slots); bounded in _pe_imp_add
@@ -165,13 +163,13 @@ var _pe_imp_buf_pos        = 0;
 # map a flat imp_idx → its physical IAT slot. kernel32 MUST be id 0:
 # ExitProcess is imp_idx 0 and EEXIT hardcodes IAT slot 0, so kernel32
 # (id 0) is laid out first → ExitProcess stays at physical slot 0.
-# DLL ids: 0=kernel32, 1=shell32, 2=dxgi, 3=bcryptprimitives. With a single
+# DLL ids: 0=kernel32, 1=shell32, 2=dxgi, 3=bcryptprimitives, 4=ws2_32. With a single
 # DLL the grouped layout is byte-identical to the old hardcoded path.
 var _pe_imp_dll[256];            # imp_idx → dll_id (u8 per slot)
 var _pe_pending_imp_dll[256];    # pending_idx → dll_id (u8 per slot)
-var _pe_iat_pos[256];            # imp_idx → physical IAT/ILT slot (u64, 32 slots)
-var _pe_imp_hn_off[256];         # imp_idx → hint/name sub-offset (u64, 32 slots)
-var _pe_dll_first[64];           # descriptor_idx → first physical slot (u64, 8 slots)
+var _pe_iat_pos[256];            # imp_idx → physical IAT/ILT slot (u64 per slot)
+var _pe_imp_hn_off[256];         # imp_idx → hint/name sub-offset (u64 per slot)
+var _pe_dll_first[64];           # descriptor_idx → first physical slot (u64 per slot)
 var _pe_dll_id_used[64];         # descriptor_idx → dll_id of that descriptor
 var _pe_dll_name_off[64];        # descriptor_idx → name offset within dll-name region
 var _pe_dll_count          = 0;  # number of distinct DLLs actually imported from
@@ -253,10 +251,9 @@ fn _pe_wpad(O, off, align): i64 {
 # Imports registration
 # ================================================================
 # Copies a NUL-terminated C-string into _pe_imp_name_buf, records
-# its offset in _pe_imp_name_offs, and bumps _pe_imp_count. v5.4.2
-# hardcodes a single call inside _pe_layout; v5.4.3+ will drive
-# registration from compiler source (either `#pe_import(...)` or
-# auto-discovery from kernel32-wrapper calls).
+# its offset in _pe_imp_name_offs, and bumps _pe_imp_count. Called by
+# `_pe_layout` only: ExitProcess first (not in EFI mode), then each
+# pending import.
 
 fn _pe_imp_add(name): i64 {
     # the PE import-registry bounds bug (v6.1.38): bounds-check before writing. _pe_imp_name_offs is 256 i64
@@ -289,17 +286,18 @@ fn _pe_imp_add(name): i64 {
 }
 
 # ================================================================
-# Pending imports — populated by `#pe_import` at parse time,
-# consumed by `_pe_layout` during FIXUP.
+# Pending imports — queued at parse time by `#pe_import` and by the
+# reroutes' `_pe_ens`, consumed by `_pe_layout` during FIXUP.
 # ================================================================
 # Kept separate from `_pe_imp_*` so `_pe_layout` can
 # deterministically place `ExitProcess` at imp_idx=0 (which
 # `EEXIT` hardcodes as the Win64 exit target) regardless of
 # what order `#pe_import` directives appeared in source.
 #
-# Layout mirrors the main imports registry (~700 B globals).
-# For v5.4.6, user-declared imports all resolve against
-# kernel32.dll; multi-DLL support is a v5.4.7+ item.
+# Layout mirrors the main imports registry (~700 B globals). A
+# `#pe_import` symbol resolves against kernel32.dll: the handler in
+# parse/stmt.cyr does not read the DLL argument, so its pending dll id
+# stays 0.
 
 var _pe_pending_imp_buf[512];     # 4096 B (512 i64 slots) packed C-strings; bounded in _pe_pending_imp_add
 var _pe_pending_imp_offs[256];    # 256 entries (256 i64 slots); bounded in _pe_pending_imp_add
