@@ -127,8 +127,9 @@ syscall(60, m());
 # it — before a var, a const, a struct, an enum and a union alike; in a fn body (a closure's too), at a top-level
 # block's end and an impl body's end (there: a trait default the impl inherits); and in pass 1's walk, so a
 # `#pure` caller ABOVE the next fn warned too. An attribute before an `impl` marked its FIRST method only: `#naked` /
-# `impl P { fn m(self): i64 { return 1; } }` failed the build ("return is not allowed in a #naked fn"), `#inline` /
-# `#regalloc` changed m's code, `#must_use` / `#deprecated` / `#pure` / `#io` / `#alloc` marked m — in both passes.
+# `impl P { fn m(self): i64 { return 1; } }` failed the build ("return is not allowed in a #naked fn") — and one whose
+# body is asm ending in its own `ret` / `iretq` compiled and ran frameless —, `#inline` / `#regalloc` changed m's
+# code, `#must_use` / `#deprecated` / `#pure` / `#io` / `#alloc` marked m — in both passes.
 # D11 (the user, 2026-12-13): it is a stray as the others are; the method's own attribute, inside the body, is its.
 #
 # ⭐ THE FIX (src/frontend/parse/fn/def.cyr): pass 2 records each armed attribute's token (`_attr_rec`, `_tl_arm2`,
@@ -154,8 +155,8 @@ syscall(60, m());
 # trait impl, `pub` / `public`, over `#assert`, the first method unmarked in both passes, a method's own attribute
 # still its (the control) — and its body's end), eof, pass1 (each declaration kind, an impl body's end and a late var
 # / const directly before a fn early() calls ahead of it); plus the filed repros verbatim (the issue's, and D11's
-# `#naked` / `impl P`, --strict too), and (x86) an impl member that is not a fn, a late struct and a late / block
-# impl, whose own refusals stand.
+# `#naked` / `impl P`, --strict too), D11's remedy (x86: `#naked` on an asm method inside the body runs 7), and (x86)
+# an impl member that is not a fn, a late struct and a late / block impl, whose own refusals stand.
 #
 # MUTATION LEDGER (6.7.20, measured: a scratch copy of the tree with ONE edit, its compilers rebuilt by this gate):
 #   a. `_attr_decl2` returns at once (the zone's declarations, an impl member)  -> 44 red (zone, zone --strict,
@@ -179,6 +180,8 @@ syscall(60, m());
 #   l2 / l3. the zone's trait / use without the drop                              -> 6 (pass1) / 18 red
 #   l4. `_attr_item_kw` names a trait impl by its trait alone (`impl 'Tr'`)       -> 7 red (impl, refused)
 #   m. `_prescan_impl_body` without its end drop                                 -> 12 red (impl, pass1)
+#   q. PARSE_IMPL's `_impl_attrs(S, 1)` -> `(S, 0)` (a method's own attribute dropped) -> 14 red (impl, pass1,
+#        refused, and the `#naked`-inside control: its asm method gets a frame and its own `ret` crashes, rc 139)
 
 "$CC" < src/main.cyr > "$T/x86" 2> "$T/eb" || { echo "FAIL attribute_lands_on_its_item: could not build src/main.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/x86"
@@ -727,6 +730,32 @@ if [ "$crc" -ne 0 ] || [ ! -s "$T/r.bin" ]; then rrc="no binary (compile rc $crc
 else chmod +x "$T/r.bin"; "$T/r.bin" > /dev/null 2>&1 || rrc=$?
 fi
 if [ "$rrc" = 0 ]; then pass=$((pass + 1)); else echo "  FAIL: D11 repro: the x86 program exits $rrc, want 0"; fail=$((fail + 1)); fi
+# D11's remedy, the control (the 6.7.20 pdecl review): `#naked` written on the method, INSIDE the impl body, is that
+# method's. Through 6.7.19 a `#naked` BEFORE the impl reached a first method whose asm body ends in its own `ret` and
+# it ran frameless; D11 drops that one with only the warning, the method gets a frame and its hand-written `ret`
+# returns through the saved rbp (rc 139). Written on the method it compiles with no warning and returns 7 (x86: the
+# asm is x86 bytes). Mutation q above.
+cat > "$T/fx/nk_in.cyr" <<'EOF'
+struct P { a; }
+impl P {
+    #naked
+    fn m(self): i64 {
+        asm {
+            0x48; 0xC7; 0xC0; 0x07; 0x00; 0x00; 0x00;   # mov rax, 7
+            0xC3;                                        # ret
+        }
+    }
+}
+fn main(): i64 { var p = P { a: 1 }; return p.m(); }
+syscall(60, main());
+EOF
+crc=0; "$T/x86" < "$T/fx/nk_in.cyr" > "$T/k.bin" 2> "$T/k.err" || crc=$?
+krc=0
+if [ "$crc" -ne 0 ] || [ ! -s "$T/k.bin" ]; then krc="no binary (compile rc $crc)"
+elif [ -n "$( { grep -v '^note' "$T/k.err" || true; } )" ]; then krc="a diagnostic: $( { grep -v '^note' "$T/k.err" || true; } | head -1)"
+else chmod +x "$T/k.bin"; "$T/k.bin" > /dev/null 2>&1 || krc=$?
+fi
+if [ "$krc" = 7 ]; then pass=$((pass + 1)); else echo "  FAIL: D11 control: #naked on the method inside the impl body: $krc, want a clean compile and exit 7"; fail=$((fail + 1)); fi
 
 # Refused declarations (x86; each refusal fails the build): an impl member that is not a fn (6.7.16), a struct after
 # the first statement (6.7.14), and an impl after it or inside a top-level block — the attributes before each are
