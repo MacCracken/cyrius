@@ -33,7 +33,9 @@
 # rather than asserting a Linux fact on a PC. macOS genuinely has the call — Darwin
 # statfs64(345) / fstatfs64(346), live-probed on ecb and ach — so it runs for real there,
 # through the STATFS_* offsets, because the Darwin struct is a different shape entirely with
-# a 32-bit f_bsize. CHANGELOG [6.6.6]
+# a 32-bit f_bsize. CHANGELOG [6.6.6] cx is guarded the same way: cxvm serves neither
+# statfs (137) nor fstatfs (138) and answers -38, so the cx group asserts that decline (6.7.14's
+# D55) and the offsets it compiles against. CHANGELOG [6.7.20]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
@@ -55,8 +57,27 @@ fn main(): i64 {
     assert_eq(STATFS_FRSIZE, 72, "STATFS_FRSIZE mirrors Linux's offset on PE");
     #endif
 
+    #ifdef CYRIUS_TARGET_CX
+    test_group("6.7.20 — cx: cxvm serves neither statfs (137) nor fstatfs (138)");
+    var cbuf[STATFS_BUFSZ];
+    assert_eq(sys_statfs("/", &cbuf), 0 - 38, "sys_statfs returns -ENOSYS on cx (cxvm serves no 137)");
+    assert_eq(sys_fstatfs(1, &cbuf), 0 - 38, "sys_fstatfs returns -ENOSYS on cx (cxvm serves no 138)");
+    # cx resolves the x86_64 peer, so the offsets are the Linux arm's.
+    assert_eq(STATFS_FILES, 40, "STATFS_FILES is Linux's offset on cx");
+    assert_eq(STATFS_FFREE, 48, "STATFS_FFREE is Linux's offset on cx");
+    assert_eq(STATFS_FRSIZE, 72, "STATFS_FRSIZE is Linux's offset on cx");
+    # statfs_frsize's fallback runs on a synthetic buffer, since no call fills one here.
+    var csb[STATFS_BUFSZ];
+    store64(&csb + STATFS_BSIZE, 4096);
+    store64(&csb + STATFS_FRSIZE, 0);
+    assert_eq(statfs_frsize(&csb), 4096, "cx: a 0 f_frsize falls back to f_bsize");
+    store64(&csb + STATFS_FRSIZE, 1024);
+    assert_eq(statfs_frsize(&csb), 1024, "cx: a non-zero f_frsize is returned as it is");
+    #endif
+
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS
+    #ifndef CYRIUS_TARGET_CX
     test_group("v6.6.6 — sys_statfs reaches statfs, not accept");
 
     var buf[STATFS_BUFSZ];
@@ -127,6 +148,7 @@ fn main(): i64 {
 
     # And fstatfs on a closed descriptor must fail for the same reason.
     assert_neq(sys_fstatfs(0 - 1, &fbuf), 0, "fstatfs on a bad descriptor fails");
+    #endif
     #endif
     #endif
 
