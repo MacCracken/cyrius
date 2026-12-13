@@ -2,7 +2,15 @@
 
 **Filed:** 2026-11-09 from taar 0.9.1. Its 1.0 surface review (taar ADR 0002) renamed three public constants, and
 cannot warn their readers.
-**Status:** 🟡 **PROPOSED** — an extension of an existing attribute, with a defect it would also close
+**Status:** ✅ SHIPPED 6.7.20 (archived) — the user, 2026-12-12: `#deprecated("…")` before a top-level `var` /
+`const` warns `'NAME' is deprecated: <msg>` at each use of the name — a read, a write, `&X`, a const context — on
+every target, the code unchanged (D2; a3: before or after the first statement, `pub` either order, every name of a
+destructure, enum members out of scope); `--strict` does not escalate it, for a var, a const or a fn (D7). The
+refusal half is NOT this file's always-refuse: every other attribute before a var / const / struct / enum / union
+(and trait / impl / use), `#deprecated` before a struct / enum / union, and any attribute in a fn body warn at the
+attribute and are dropped, an error under `--strict` (D9). CHANGELOG [6.7.20]; `docs/guides/cyrius-guide.md`
+"Attributes"; gates `tests/gates/diagnostics/deprecated_every_read_path.sh` and `attribute_lands_on_its_item.sh`.
+Original status: 🟡 **PROPOSED** — an extension of an existing attribute, with a defect it would also close
 (`issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md`).
 **Placement:** the 6.x-line backlog, after that issue's refusal lands. The refusal is the safe interim; this
 proposal turns the refused case into a supported one.

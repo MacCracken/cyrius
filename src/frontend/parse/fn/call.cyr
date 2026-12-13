@@ -99,7 +99,7 @@ fn _DEPRECATED_WARN(S, fi, noff, ti): i64 {
 # 6.7.20 — the GLOBAL twin: a `#deprecated("…")` `var` / `const` (GVDEP, recorded where it is declared) warns at each
 # use of its name — a read, a write, `&X`, a const context — as a fn warns at each call. `ti` is the name's own token;
 # `_dep_seen` keys the global as -1 - vi, so it never shares a fn's pair. No byte of the binary changes.
-# (proposals/2026-11-09-deprecated-constants.md, 6.7.20's D2 / D7.) CHANGELOG [6.7.20]
+# (proposals/archived/2026-11-09-deprecated-constants.md, 6.7.20's D2 / D7.) CHANGELOG [6.7.20]
 fn _GDEP_WARN(S, vi, noff, ti): i64 {
     var m = GVDEP(S, vi) - 1;
     if (m < 0) { return 0; }

@@ -1,0 +1,87 @@
+# attribute_on_declaration.tcyr — 6.7.20 (proposals/archived/2026-11-09-deprecated-constants.md B4; 6.7.20's D2
+# and D9, issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md).
+#
+# An attribute written before a top-level declaration that is not a fn:
+#   - `#deprecated("…")` before a `var` / `const` (a3: before or after the first statement, `pub` either order, every
+#     name of a destructure) is THAT global's: each use warns at compile time
+#     (tests/gates/diagnostics/deprecated_every_read_path.sh pins the lines) and the code is unchanged — here every
+#     read and write gives the value it would without the attribute;
+#   - any other fn attribute there, and any attribute in a fn body, is reported at its own token and DROPPED (D9;
+#     tests/gates/diagnostics/attribute_lands_on_its_item.sh pins the warnings). The fn after it is an ordinary fn.
+#     Through 6.7.19 the attribute reached that fn: `#naked` failed the build there ("return is not allowed in a #naked
+#     fn"; on cx it was never armed), `#inline` / `#regalloc` changed its code.
+#
+# Cross-OS: the parse is shared, but what a wrongly-taken `#naked` / `#inline` / `#regalloc` does is the backend's
+# (no frame; an inline replay; the register picker), so the fns below run on every host the release gate reaches.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+
+#deprecated("use AOD_NEW_COUNT")
+var aod_old_count = 40;
+#deprecated("use AOD_NEW_LIMIT")
+const AOD_OLD_LIMIT = 64;
+pub #deprecated("use AOD_NEW_FAIL")
+const AOD_OLD_FAIL = 0 - 1;
+#deprecated("use aod_lo / aod_hi")
+var aod_a, aod_b = aod_pair();
+fn aod_pair(): (i64, i64) { return (11, 22); }
+var aod_arr[AOD_OLD_LIMIT / 8];
+
+# D9: each attribute below is reported and dropped; the fn after it is plain.
+#naked
+var aod_naked_v = 5;
+fn aod_after_naked(a): i64 { var s = a + aod_naked_v; return s * 2; }
+#inline
+const AOD_INL = 3;
+fn aod_after_inline(a, b, c): i64 { return a * AOD_INL + b - c; }
+#regalloc
+struct AodPt { x; y; }
+fn aod_after_regalloc(a, b): i64 { var p = AodPt { a, b }; var t = p.x * 10 + p.y; return t; }
+#naked
+enum AodE { AOD_E0 = 4; }
+fn aod_after_enum(): i64 { return AOD_E0 + 1; }
+
+fn aod_body(x): i64 {
+    #naked
+    var q = x + 1;
+    #inline
+    q = q * 3;
+    return q;
+}
+#must_use
+fn aod_must(): i64 { return 9; }
+
+alloc_init();
+
+test_group("#deprecated var / const: values unchanged");
+assert_eq(aod_old_count, 40, "a deprecated var reads its value");
+aod_old_count = aod_old_count + 2;
+assert_eq(aod_old_count, 42, "a deprecated var written and read back");
+aod_old_count += AOD_OLD_LIMIT;
+assert_eq(aod_old_count, 106, "a compound write with a deprecated const");
+assert_eq(AOD_OLD_LIMIT, 64, "a deprecated const reads its value");
+assert_eq(AOD_OLD_FAIL, 0 - 1, "a pub-first deprecated const");
+assert_eq(aod_a + aod_b, 33, "both names of a deprecated destructure");
+store64(&aod_arr + 56, 7);
+assert_eq(load64(&aod_arr + 56), 7, "an array sized by a deprecated const holds its eight words");
+
+#deprecated("use AOD_NEW_LATE")
+var aod_late = 100;
+#deprecated("use AOD_NEW_LATE_C")
+const AOD_LATE_C = 5;
+assert_eq(aod_late + AOD_LATE_C, 105, "a late deprecated var and const (after the first statement)");
+
+test_group("an attribute no fn takes is dropped: the fn after it is ordinary");
+assert_eq(aod_after_naked(1), 12, "#naked before a var: the fn after it has its frame");
+assert_eq(aod_after_inline(2, 5, 1), 10, "#inline before a const: the three-parameter fn after it");
+assert_eq(aod_after_regalloc(3, 4), 34, "#regalloc before a struct");
+assert_eq(aod_after_enum(), 5, "#naked before an enum");
+assert_eq(aod_body(2), 9, "#naked / #inline in a fn body change nothing");
+#io
+var aod_tail = aod_must();
+assert_eq(aod_tail, 9, "#io before a late var: the var's initializer runs");
+
+var r = assert_summary();
