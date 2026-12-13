@@ -2032,6 +2032,8 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_syscall_a4_defined.sh"
 # spawn/redirect/endow argument packing and guards, the wait/kill/peer surface, the loopback
 # listen class; 6.6.17: the BSD socket verbs (sys_socket..sys_accept4) on the adapter, their
 # arity against the Linux-common wrappers, and the agnos build of the CLI (cbt/cyrius.cyr).
+# 6.7.20: the agnos build of src/main.cyr — the native agnos cycc — run whole (axis 14, C7):
+# every flag the Linux cycc reads, its refusals named, the agnos self-host fixpoint.
 _chk_gate "$ROOT/tests/gates/platform/agnos_peer_fake_kernel.sh"
 
 # 6.7.11 — on agnos a NEGATIVE fd is not a tagged socket fd: the filed repro (an agnos ELF run on

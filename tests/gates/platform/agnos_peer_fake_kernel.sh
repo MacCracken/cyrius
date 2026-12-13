@@ -67,6 +67,8 @@
 # -> 4 duplicate-symbol warnings (C7). C7j: driver_input.cyr's agnos arm removed (the openat shape
 # again) -> FAIL, each `<flag> <file>` exit 1 "cannot open"; stdin and the missing file still pass.
 # C7k / C10 (6.7.20): the agnos drivers' alloc_init check removed -> signal 11 (C7k, C10 FAIL).
+# C7l (6.7.20): the agnos self-host fixpoint. Mutant measured: the arena asking 12 again -> exit 1 (C7l
+# FAIL, beside C7b-C7g).
 # C3 / C4: the agnos cycc_cx reads its flags off the init stack — `--version` prints the version
 # and exits 0 with no open#7; `--syntax-only` lets an unresolved name compile. Mutant measured: the
 # /proc/self/cmdline arm restored (main_cx.cyr's agnos `_cx_cmdline_flags()`, _cmdline_read with
@@ -950,6 +952,14 @@ if CYRIUS_TARGET_AGNOS=1 "$CC" < src/main.cyr > "$T/mag" 2> "$T/mag.err"; then
     check "C7i a refused command-line copy (mmap#27 of 2 MiB answers 0) is named: exit 1" \
         "error: cannot map 2 MiB to copy the command line (agnos's argv is copied whole off its init stack; a cut copy is never scanned)| / exit 1" \
         "$(e7 "$T/c7i.log") / $(x7 "$T/c7i.log")"
+    # C7l: the whole compiler on agnos — the agnos cycc, run with CYRIUS_TARGET_AGNOS=1, compiles
+    # src/main.cyr (its ~100 includes opened through agnos's open#7, served from the tree) to its own
+    # bytes, the ones the Linux cycc builds for agnos: the agnos self-host fixpoint. (~10 s: the
+    # tracer copies every source byte into the child.)
+    (env -i CYRIUS_TARGET_AGNOS=1 "$T/sct" "$T/mag" cli < src/main.cyr > "$T/c7l.log" 3> "$T/c7l.out" 2>&1) || true
+    same=no; [ -s "$T/c7l.out" ] && cmp -s "$T/c7l.out" "$T/mag" && same=yes
+    check "C7l the agnos cycc compiles src/main.cyr for agnos to its own bytes (the agnos self-host fixpoint)" \
+        "exit 0 yes" "$(x7 "$T/c7l.log") $same"
     # C7k: with no argument nothing is copied, so the first 2 MiB mmap#27 is the heap's first chunk
     # (lib/alloc_agnos.cyr's alloc_init answers 0 for it; the driver refuses that by name).
     ag7 c7k.log /dev/null clicl < "$T/m7/c7.cyr"
