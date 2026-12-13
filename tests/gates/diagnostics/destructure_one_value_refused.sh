@@ -67,6 +67,13 @@
 #           , b = ..`, `var a, b: = ..`) is still refused. MUTATION (2026-10-22): the compiler before the review fix
 #           (l6717-integ 45c7ff467) -> RED dn_comma, dn_empty, dn_num, dn_zone on the x86_64 and PE legs (two lines;
 #           the aarch64 / cx legs are built from the tree's src); da_empty1 / da_emptyk green (controls).
+#   axis 11 6.7.20 (met in pdecl's C6, folding the three name-list readers into `_dt_names`) — a FOURTH name: `var a,
+#           b, c, d = three(1);` was "expected '=', got ','" at the third name's comma + "undefined variable 'd'" (the
+#           rest read as the initialiser); now "a multi-value destructure binds 2 or 3 names - a call returns at most 3
+#           values", once, at the fourth name (`_dt_more`), the extra names stepped and the destructure read on — a
+#           fifth name, an annotated fourth, both top-level zones, a for-init; no `=` is what `var a, b;` says; the next
+#           statement's errors its own; --syntax-only says it. MUTATION (2026-12-13): the compiler before (6a58bd094) ->
+#           RED dm_local dm_five dm_ann dm_zone dm_top dm_for dm_noeq on every leg, dm_two, dm_so (dm_ctl green).
 #   axis 6  6.7.13 — `callptr(fp, ..)` is a call (issues/archived/2026-10-13-destructure-of-callptr-refused.md): `var c, d =
 #           callptr(fp, 5);` was refused "needs a call on the right-hand side" where `fncall1(fp, 5)` destructures.
 #           Accepted in a fn (the repro verbatim, 22), as an assignment and a for step, in both top-level zones;
@@ -560,6 +567,25 @@ DCN="multi-value destructure needs a call on the right-hand side"
 refused7 dc_ctl_op "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.one().m2() + 1; return a + b; }\nsyscall(60, r());\n" "4:43: $DCN"
 refused7 dc_ctl_fld "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.k.m2(); return a + b; }\nsyscall(60, r());\n" "4:43: $DCN"
 runs7 dc_ctl_ok "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.me().m2(); return a + b; }\nsyscall(60, r());\n" 7
+
+echo "axis 11 - a fourth name is refused once, at it, as the multi-value assignment's is (6.7.20), on every target:"
+DM11="a multi-value destructure binds 2 or 3 names - a call returns at most 3 values"
+refused7 dm_local "${TH9}fn t(): i64 { var a, b, c, d = three(1); return a; }\nsyscall(60, t());\n" "2:28: $DM11"
+refused7 dm_five "${TH9}fn t(): i64 { var a, b, c, d, e = three(1); return a; }\nsyscall(60, t());\n" "2:28: $DM11"
+refused7 dm_ann "${TH9}fn t(): i64 { var a, b, c, d: i64 = three(1); return a; }\nsyscall(60, t());\n" "2:28: $DM11"
+refused7 dm_zone "${TH9}var a, b, c, d = three(1);\nsyscall(60, a);\n" "2:14: $DM11"
+refused7 dm_top "${TH9}syscall(1, 1, \"\", 0);\nvar a, b, c, d = three(1);\nsyscall(60, a);\n" "3:14: $DM11"
+refused7 dm_for "${TH9}fn t(): i64 { var s = 0; for (var a, b, c, d = three(1); a < 0; a = a + 1) { s = b; } return s; }\nsyscall(60, t());\n" "2:44: $DM11"
+refused7 dm_noeq "fn t(): i64 { var a, b, c, d; return 3; }\nsyscall(60, t());\n" "1:29: expected '=', got ';'"
+rows=$((rows + 1))
+printf "${TH9}fn t(): i64 { var a, b, c, d = three(1); var x, y, z, w = three(2); return a + zq; }\nsyscall(60, t());\n" > "$T/dm_two.cyr"
+"$CC" < "$T/dm_two.cyr" > "$T/dm_two.bin" 2> "$T/dm_two.err" || true   # refused (rc 1): bash -eo pipefail
+check "dm_two: two statements, one line each, then 'zq'" "2:28|2:55|2:80" \
+    "$(grep '^error' "$T/dm_two.err" | sed -n 's/^error:<source>:\([0-9]*:[0-9]*\): .*/\1/p' | tr '\n' '|' | sed 's/|$//')"
+rows=$((rows + 1))
+"$CC" --syntax-only < "$T/dm_local.cyr" > /dev/null 2> "$T/dm_local.so" || true
+check "dm_local: --syntax-only names it, once" 1 "$(grep -c "^error.*$DM11" "$T/dm_local.so")"
+runs7 dm_ctl "${TH9}${TWO8}fn t(): i64 { var a, b, c = three(4); var x, y = two(1); return a + b + c + x + y; }\nsyscall(60, t());\n" 15
 
 if [ "$rows" -lt 195 ]; then echo "FAIL: destructure_one_value_refused: only $rows rows ran (floor 195)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: destructure_one_value_refused: $fails check(s) failed"; exit 1; fi
