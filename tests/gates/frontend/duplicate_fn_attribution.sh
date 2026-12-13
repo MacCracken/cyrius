@@ -95,7 +95,7 @@
 #            (6->5 — it fails the OTHER WAY, so the wrapped assertion is load-bearing)
 #         -> green: 0-6, 8
 #   * delete FM_BUILD's `if (bl > 0) { if (load8(buf + bl - 1) != 10) ... }` last-line
-#     bump (src/frontend/lex/lex.cyr)
+#     bump (src/frontend/lex/filemap.cyr)
 #         -> RED: axis 5b only (the `<source>:` prefix vanishes AND the line runs past
 #            EOF) -> green: 0-5, 6, 7, 8
 #

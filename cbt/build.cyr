@@ -302,9 +302,15 @@ fn _emit_cx(source, output): i64 {
     # `_cbt_out_tmp_open`). CHANGELOG [6.7.18]
     tmp_out = _cbt_out_tmp_open(output, 0x1ED, &ofd);
     if (tmp_out == 0) { return _cbt_out_tmp_refused(output, ofd); }
+    # 6.7.20: a `lib/` file cycc_cx reads from the toolchain store is named as compile()'s are —
+    # through a capture of its stderr, relayed whole (`_cc_relay_err`) — only when this run
+    # resolved a project's dependencies; otherwise the child keeps our stderr and `_envp`.
+    var own = 0;
+    if (_cc_store_notes_wanted() == 1) { own = _cc_own_err_begin(); }
     var pid = sys_fork();
     if (pid < 0) {
         _cbt_fork_failed("the cx compiler (cycc_cx)", pid);   # 6.6.20
+        _cc_own_err_relay(own);
         sys_close(ofd);
         sys_unlink(tmp_out);
         return 1;
@@ -314,14 +320,25 @@ fn _emit_cx(source, output): i64 {
         if (sfd < 0) { sys_exit(1); }
         _cbt_redirect(sfd, 0);
         _cbt_redirect(ofd, 1);
+        var cenv = _envp;
+        if (own != 0) {
+            var efd = sys_open(own, O_WRONLY | O_CREAT | O_TRUNC, 0x1ED);
+            if (efd >= 0) {
+                _cbt_redirect(efd, 2);
+                var inj = vec_new();
+                vec_push(inj, "CYRIUS_NOTE_STORE_INCLUDES=1");
+                cenv = _cc_child_envp(inj, 0);
+            }
+        }
         var argv[16];   # N BYTES: cc + NUL = 2 slots. Was [8] = ONE slot, NUL overflowed (CHANGELOG [6.6.5])
         store64(&argv, cc);
         store64(&argv + 8, 0);
-        sys_execve(cc, &argv, _envp);
+        sys_execve(cc, &argv, cenv);
         sys_exit(127);
     }
     sys_close(ofd);
     var status = _cbt_wait_status(pid, "the cx compiler (cycc_cx)");   # 6.6.20
+    _cc_own_err_relay(own);
     if (status >= 0 && WIFEXITED(status) == 1) {
         if (WEXITSTATUS(status) == 0) {
             sys_unlink(output);
@@ -1243,12 +1260,133 @@ fn _cc_own_err_begin(): i64 {
     return p;
 }
 
+# `_cc_own_err_end` without the undefined-name hints — `_emit_cx`'s capture, whose failure output
+# is otherwise the child's own (6.7.20).
+fn _cc_own_err_relay(own): i64 {
+    if (own == 0) { return 0; }
+    _cc_stderr_to = 0;
+    _cc_relay_err(own);
+    _cbt_scratch_drop(own);
+    return 0;
+}
+
 fn _cc_own_err_end(own, rc): i64 {
     if (own == 0) { return 0; }
     _cc_stderr_to = 0;
-    _cbt_relay_file(own);
+    _cc_relay_err(own);
     if (rc != 0) { _cc_undef_hints(own); }
     _cbt_scratch_drop(own);
+    return 0;
+}
+
+# ⭐ 6.7.20 — NAME A STDLIB FILE THE BUILD READ FROM THE TOOLCHAIN STORE. A project's
+# `include "lib/X.cyr"` that its lib/ does not hold — a module `[deps] stdlib` does not list —
+# compiles the pinned toolchain's copy (cycc's store-slot fallback, src/frontend/lex/readfile.cyr), so
+# neither lib/ nor cyrius.lock covers it, `cyrius deps --locked` passes, and a toolchain change
+# changes it unseen. It was silent (rasayan's port compiled sakshi, then sandhi and its TLS stack,
+# that way). For a project whose dependencies this run resolved (`_dep_lock_active`: a resolve ran
+# and this is not the cyrius source repo, whose lib/ IS the stdlib) — in every mode, default, local
+# or --locked, as none of them covers a file read from the store — compile() asks the compiler to
+# note each one (CYRIUS_NOTE_STORE_INCLUDES=1, only with its own stderr capture, so every note is
+# read back here) and `_cc_relay_err` turns each into one hint:
+#     hint: include "lib/sakshi.cyr" compiled the toolchain's copy — lib/ and cyrius.lock do not
+#           cover it; add "sakshi" to [deps] stdlib in cyrius.cyml
+# A file included BY a store file is not hinted (listing the file that included it vendors its
+# include closure; under -v its note is relayed as the compiler wrote it), a leaf is hinted once
+# per run (`cyrius test` compiles many units), and --quiet drops the hints as it drops the
+# resolve's own. The hint is the note rewritten, where the note was — like the compiler's own
+# lines it does not close the open `compile ... ` progress line. The PE and Mach-O compilers have
+# no store fallback (an unvendored include does not open there), so this is the POSIX compile's.
+# CHANGELOG [6.7.20]
+fn _cc_store_notes_wanted(): i64 { return _dep_lock_active; }
+
+var _cc_store_hinted = 0;   # the include paths hinted this run (a vec of cstr)
+
+# Relay the captured compiler stderr at `path`, turning its store notes into hints when this run
+# asked for them; otherwise whole, as the compiler wrote it.
+fn _cc_relay_err(path): i64 {
+    if (_cc_store_notes_wanted() == 0) { return _cbt_relay_file(path); }
+    var n = 0;
+    var b = file_read_whole(path, &n);
+    if (b == 0) { return _cbt_relay_file(path); }
+    var seen = vec_new();   # the files this compile read from the store
+    var span = 0;           # the first byte not yet written
+    var i = 0;
+    while (i < n) {
+        var e = i;
+        while (e < n && load8(b + e) != 10) { e = e + 1; }
+        var next = e;
+        if (next < n) { next = next + 1; }
+        if (_cc_store_note_line(b + i, e - i, seen, b + span, i - span) == 1) { span = next; }
+        i = next;
+    }
+    if (n > span) { sys_write(STDERR_FD, b + span, n - span); }
+    return 0;
+}
+
+# `ln` (`len` bytes, no LF) when it is the compiler's store note
+#     note: "<path>" read from the toolchain store (<slot file>), included by "<includer>"
+# is answered here: the pending bytes (`pend`, `plen`) are written first, then the line's hint, the
+# line itself, or nothing (see above). 1 when the line was a note (consumed), else 0.
+fn _cc_store_note_line(ln, len, seen, pend, plen): i64 {
+    var mid = "\" read from the toolchain store (";
+    var tail = "), included by \"";
+    if (len < 9 || memeq(ln, "note: \"", 7) == 0) { return 0; }
+    var q = 7;
+    while (q < len && load8(ln + q) != 34) { q = q + 1; }
+    var ml = strlen(mid);
+    if (q + ml > len || memeq(ln + q, mid, ml) == 0) { return 0; }
+    if (load8(ln + len - 1) != 34) { return 0; }
+    var tl = strlen(tail);
+    var t = len - 1 - tl;   # the includer is after the LAST `), included by "`
+    while (t > q + ml && memeq(ln + t, tail, tl) == 0) { t = t - 1; }
+    if (t <= q + ml) { return 0; }
+    var path = _cc_cut(ln + 7, q - 7);
+    var from = _cc_cut(ln + t + tl, len - 1 - t - tl);
+    if (plen > 0) { sys_write(STDERR_FD, pend, plen); }
+    var via = _distlib_vec_has(seen, from);
+    vec_push(seen, path);
+    if (_quiet == 1) { return 1; }
+    if (via == 1) {
+        if (_verbose == 1) { _cc_err_line(ln, len); }
+        return 1;
+    }
+    var leaf = _cc_store_leaf(path);
+    if (leaf == 0) { _cc_err_line(ln, len); return 1; }
+    if (_cc_store_hinted == 0) { _cc_store_hinted = vec_new(); }
+    if (_distlib_vec_has(_cc_store_hinted, path) == 1) { return 1; }
+    vec_push(_cc_store_hinted, path);
+    _ew("hint: include \"");
+    _ew(path);
+    _ew("\" compiled the toolchain's copy — lib/ and cyrius.lock do not cover it; add \"");
+    _ew(leaf);
+    if (_test_scope == 1) { _ew("\" to [deps] stdlib (or [test] stdlib) in cyrius.cyml\n"); }
+    else { _ew("\" to [deps] stdlib in cyrius.cyml\n"); }
+    return 1;
+}
+
+# The `[deps] stdlib` leaf `lib/<leaf>.cyr` names (`unicode/casefold` for lib/unicode/casefold.cyr),
+# or 0 when `path` is not that shape or `<leaf>` is not a leaf name (the note is then relayed as is).
+fn _cc_store_leaf(path): i64 {
+    var n = strlen(path);
+    if (n <= 8 || memeq(path, "lib/", 4) == 0 || memeq(path + n - 4, ".cyr", 4) == 0) { return 0; }
+    var leaf = _cc_cut(path + 4, n - 8);
+    if (_dep_leaf_ok(leaf) == 0) { return 0; }
+    return leaf;
+}
+
+# A fresh NUL-terminated copy of the `n` bytes at `p`.
+fn _cc_cut(p, n): i64 {
+    var s = alloc(n + 1);
+    memcpy(s, p, n);
+    store8(s + n, 0);
+    return s;
+}
+
+# The line `ln` (`len` bytes) and its LF, to stderr.
+fn _cc_err_line(ln, len): i64 {
+    sys_write(STDERR_FD, ln, len);
+    sys_write(STDERR_FD, "\n", 1);
     return 0;
 }
 
@@ -1959,9 +2097,10 @@ fn compile(source, output): i64 {
         # v6.5.19 — opt-in stderr capture (see _cc_stderr_to). Fails OPEN: if the file
         # cannot be created the child keeps our stderr, exactly as before, rather than
         # losing the diagnostic entirely.
+        var cap = 0;
         if (_cc_stderr_to != 0) {
             var efd = sys_open(_cc_stderr_to, O_WRONLY | O_CREAT | O_TRUNC, 0x1ED);
-            if (efd >= 0) { _cbt_redirect(efd, 2); }
+            if (efd >= 0) { _cbt_redirect(efd, 2); cap = 1; }
         }
 
         # [cc, flags..., NUL], sized from THE flag list (`_cc_flags`, which the PE arm joins
@@ -1977,6 +2116,11 @@ fn compile(source, output): i64 {
             if (strlen(_cc_target_env) > 0) { vec_push(inj, _cc_target_env); }
         } else {
             strip = _cc_child_inject(inj);
+            # 6.7.20: name a `lib/` file read from the toolchain store — read back by this
+            # compile's own capture, so only with it (`_cc_relay_err`)
+            if (cap == 1 && own_err != 0 && _cc_store_notes_wanted() == 1) {
+                vec_push(inj, "CYRIUS_NOTE_STORE_INCLUDES=1");
+            }
         }
         sys_execve(cc, cc_argv, _cc_child_envp(inj, strip));
         sys_exit(127);

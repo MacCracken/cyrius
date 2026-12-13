@@ -173,7 +173,7 @@ FM_BUILD(S);
 LEX(S);
 
 # Mach-O x86_64 entry prologue (argv parking) is DEFERRED — it must live in
-# the shared macho entry emit, not here: cycc itself calls _read_env (lex.cyr
+# the shared macho entry emit, not here: cycc itself calls _read_env (lex/readfile.cyr
 # CYRIUS_ALLOW_PARENT_INCLUDES, fixup.cyr CYRIUS_DCE), and a driver-emitted
 # prologue only reaches OUTPUTS, leaving cross-built cycc's own r13 garbage →
 # crash. (arm64 gets away with a driver prologue only because Darwin leaves

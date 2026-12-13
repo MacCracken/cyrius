@@ -1,0 +1,640 @@
+# LEXER — reading a source file: READFILE (an include's traversal and absolute-path refusals, the local-development
+# `lib/` overlay `_rf_ov_*`, the CWD, the store slot, `#@incdir`; `_rf_open`, `_rf_fits`, `_rf_store_note`), the
+# store-slot `lib/` fallback it retries (`_init_cyrius_lib`, the environment scan `_env_*` / `_cl_*`), the shared
+# opt-out probe `_env_var_is_1`, and the `cyrius.cyml` pin-drift warning (`_check_cyml_pin_drift`).
+# ================================================================
+# Split from lex.cyr at 6.7.20, unchanged; lex.cyr includes it in its old place. CHANGELOG [6.7.20]
+
+# ── The `lib/...` include fallback: THIS cycc's own store slot ──────────────────────────
+# A `lib/<leaf>.cyr` include that does not open in the CWD is retried by READFILE (below)
+# against ONE store slot, the one named by this cycc's own version (`_VERSION_TOOLCHAIN`):
+#   CYRIUS_HOME/versions/<VERSION>/lib/      when CYRIUS_HOME is set and non-empty
+#   HOME/.cyrius/versions/<VERSION>/lib/     otherwise
+# — the home the CLI resolves (cbt `_home`), so `cyrius` and a raw cycc read one stdlib.
+# ⛔ A set CYRIUS_HOME is AUTHORITATIVE: no fall-through to HOME's slot when its slot lacks
+# a file (that compiles a mix of two stdlibs, the misattribution this exists to end), and
+# an over-long one disables the fallback rather than falling back to HOME. An EMPTY
+# CYRIUS_HOME (or HOME) is unset — not the root-anchored `/versions/...`. Until 6.6.16 only
+# `HOME=` was read, and only the first 4 KB of the environment. CHANGELOG [6.6.16]
+# Why version-PINNED (never the `~/.cyrius/lib` symlink): a cycc compiling against another
+# version's stdlib emits calls to helpers that lib lacks. CHANGELOG [5.10.9]
+# Linux-targeted builds only — /proc/self/environ; the macOS and PE-native cycc have no
+# fallback. CHANGELOG [5.5.9]
+var _cyrius_lib[256];    # 2048 B: a bare top-level array is N*8 bytes (v6.4.10)
+var _cyrius_lib_len = 0;
+
+#ifdef CYRIUS_TARGET_LINUX
+# Append the NUL-terminated `s` to the fallback path. 0, or -1 when it would not fit the
+# 2048-B buffer: the caller then disables the fallback, because a TRUNCATED path names a
+# DIFFERENT directory (the long-HOME overflow bug). CHANGELOG [6.6.16]
+fn _cl_append(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (_cyrius_lib_len >= 2047) { return 0 - 1; }
+        store8(&_cyrius_lib + _cyrius_lib_len, load8(s + i));
+        _cyrius_lib_len = _cyrius_lib_len + 1;
+        i = i + 1;
+    }
+    store8(&_cyrius_lib + _cyrius_lib_len, 0);
+    return 0;
+}
+
+# The environ scan's state, `st` (i64 slots), carried across reads so an entry split between
+# two chunks still matches:
+#   +0  bytes into the current entry      +8  name bits still matching: 1 CYRIUS_HOME=, 2 HOME=
+#   +16 capturing: 0 no, 1 CYRIUS_HOME, 2 HOME                +24 bytes captured
+#   +32 CYRIUS_HOME length  +40 HOME length: -1 absent, -2 over 1984 B (unusable, never
+#                                            truncated — the long-HOME overflow bug's bound), else the length
+#   +48 CYRIUS_HOME buffer  +56 HOME buffer (2048 B each, NUL-terminated)
+# A capture slot is at st + 24 + 8*which and its buffer at st + 40 + 8*which.
+
+# Keep `bit` in `mt` only while byte `ep` of the entry still spells `name` (`nl` bytes).
+fn _env_name_bit(mt, bit, name, nl, ep, c): i64 {
+    if ((mt & bit) == 0) { return mt; }
+    if (ep < nl) {
+        if (load8(name + ep) == c) { return mt; }
+    }
+    return mt - bit;
+}
+
+# `name=` just completed for variable `which`. The FIRST occurrence wins, as getenv and
+# _read_env do: a later duplicate is not captured.
+fn _env_cap_start(st, which): i64 {
+    store64(st + 8, 0);
+    if (load64(st + 24 + 8 * which) != 0 - 1) { return 0; }
+    store64(st + 16, which);
+    store64(st + 24, 0);
+    return 0;
+}
+
+# The entry being captured ended: record its length (-2 when it overflowed).
+fn _env_cap_end(st, which): i64 {
+    var k = load64(st + 24);
+    if (k > 1984) { store64(st + 24 + 8 * which, 0 - 2); return 0; }
+    store8(load64(st + 40 + 8 * which) + k, 0);
+    store64(st + 24 + 8 * which, k);
+    return 0;
+}
+
+# Feed one environ byte `c` to the scan.
+fn _env_step(st, c): i64 {
+    var cap = load64(st + 16);
+    if (c == 0) {
+        if (cap != 0) { _env_cap_end(st, cap); }
+        store64(st, 0);
+        store64(st + 8, 3);
+        store64(st + 16, 0);
+        return 0;
+    }
+    if (cap != 0) {
+        var k = load64(st + 24);
+        if (k < 1984) { store8(load64(st + 40 + 8 * cap) + k, c); }
+        if (k <= 1984) { store64(st + 24, k + 1); }
+        return 0;
+    }
+    var ep = load64(st);
+    store64(st, ep + 1);
+    var mt = load64(st + 8);
+    if (mt == 0) { return 0; }
+    mt = _env_name_bit(mt, 1, "CYRIUS_HOME=", 12, ep, c);
+    mt = _env_name_bit(mt, 2, "HOME=", 5, ep, c);
+    store64(st + 8, mt);
+    if ((mt & 1) != 0 && ep == 11) { _env_cap_start(st, 1); }
+    if ((mt & 2) != 0 && ep == 4) { _env_cap_start(st, 2); }
+    return 0;
+}
+
+# ONE pass over /proc/self/environ, read in chunks TO EOF (it was a single 4096-B read, so
+# a HOME past the first 4 KB of the environment was silently missed). No heap, and not
+# _read_env: this captures BOTH paths in one pass, each up to 1984 B, where _read_env holds
+# one value of at most 255 B. 0, or -1 (unreadable: no fallback). The open matches
+# READFILE's: aarch64 has only openat. CHANGELOG [5.11.27]
+fn _env_scan_homes(st): i64 {
+    var fd = 0;
+    if (SYS_OPEN == 2) { fd = syscall(SYS_OPEN, "/proc/self/environ", 0, 0); }
+    else { fd = syscall(SYS_OPEN, 0 - 100, "/proc/self/environ", 0, 0); }
+    if (fd < 0) { return 0 - 1; }
+    var buf[4096];
+    var n = syscall(SYS_READ, fd, &buf, 4096);
+    while (n > 0) {
+        var i = 0;
+        while (i < n) {
+            _env_step(st, load8(&buf + i));
+            i = i + 1;
+        }
+        n = syscall(SYS_READ, fd, &buf, 4096);
+    }
+    syscall(SYS_CLOSE, fd);
+    if (n < 0) { return 0 - 1; }
+    _env_step(st, 0);   # end an unterminated last entry
+    return 0;
+}
+
+# Build the slot path from the scan's two values (see the block comment above). 1, or 0
+# for no fallback.
+fn _cl_select(st): i64 {
+    var chl = load64(st + 32);
+    if (chl == 0 - 2) { return 0; }
+    if (chl > 0) {
+        if (_cl_append(load64(st + 48)) != 0) { return 0; }
+    } else {
+        if (load64(st + 40) <= 0) { return 0; }
+        if (_cl_append(load64(st + 56)) != 0) { return 0; }
+        if (_cl_append("/.cyrius") != 0) { return 0; }
+    }
+    if (_cl_append("/versions/") != 0) { return 0; }
+    if (_cl_append(_VERSION_TOOLCHAIN) != 0) { return 0; }
+    if (_cl_append("/lib/") != 0) { return 0; }
+    return 1;
+}
+#endif
+
+fn _init_cyrius_lib(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    var st[64];
+    var ch[2048];
+    var hm[2048];
+    store64(&st, 0);
+    store64(&st + 8, 3);
+    store64(&st + 16, 0);
+    store64(&st + 24, 0);
+    store64(&st + 32, 0 - 1);
+    store64(&st + 40, 0 - 1);
+    store64(&st + 48, &ch);
+    store64(&st + 56, &hm);
+    _cyrius_lib_len = 0;
+    var ok = 0;
+    if (_env_scan_homes(&st) == 0) { ok = _cl_select(&st); }
+    if (ok != 1) {
+        _cyrius_lib_len = 0;
+        store8(&_cyrius_lib, 0);
+        return 0;
+    }
+    # Once, after EITHER home selected the slot (it ran on the HOME branch only until
+    # 6.6.16). CHANGELOG [5.11.57]
+    _check_cyml_pin_drift();
+    return 1;
+    #endif
+    # 6.7.12 (D5): the macOS and Windows compilers have no fallback slot to choose, but the
+    # drift check (warn; fail under CYRIUS_STRICT_PIN) is the pin contract on EVERY host —
+    # `--strict-pin` built green on a drifted pin there, rc 0, no message. CHANGELOG [6.7.12]
+    #ifdef CYRIUS_TARGET_MACOS
+    _check_cyml_pin_drift();
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    _check_cyml_pin_drift();
+    #endif
+    # agnos too (the agnos cycc_cx): it had no arm, so CYRIUS_STRICT_PIN and
+    # CYRIUS_NO_WARN_PIN_DRIFT were dead there and a drifted pin built silently. CHANGELOG [6.7.16]
+    #ifdef CYRIUS_TARGET_AGNOS
+    _check_cyml_pin_drift();
+    #endif
+    return 0;
+}
+
+# v6.4.66: `_check_shadow_lib` + `_file_size` were RETIRED here. The one-line
+# shadow-lib note they emitted is superseded by the CLI wrapper's version-aware
+# `_check_lib_freshness` (cbt/, v6.4.63), which is stronger (names per-lib version
+# skew, works on all four hosts, no single-sentinel false negative). Removing them
+# also drops ~80 lines of global/call-heavy frontend from cycc (a cybs-ceiling
+# liability). `CYRIUS_NO_WARN_SHADOW_LIB` is still honored by the wrapper check.
+# See docs/development/issues/archived/2026-07-14-converge-cycc-shadow-lib-sentinel.md.
+
+# v5.11.57: the shared opt-out env probe — 1 when the FIRST entry named `name` has the value
+# exactly "1", else 0. Used by _check_cyml_pin_drift (CYRIUS_NO_WARN_PIN_DRIFT,
+# CYRIUS_STRICT_PIN) and READFILE's include-policy switches (6.7.20). 6.6.17 gave it its own chunked /proc/self/environ scan because
+# `_read_env` then read only the first 8 KB; 6.6.20 made `_read_env` read to EOF, so this is
+# that one walker again (a value over 255 B is refused there, and is not "1" anyway).
+# CHANGELOG [6.6.20]
+fn _env_var_is_1(name): i64 {
+    var v = _read_env(name);
+    if (v != 0) {
+        if (load8(v) == 49) { if (load8(v + 1) == 0) { return 1; } }
+    }
+    return 0;
+}
+
+# Its twin for the default-ON knobs: 1 when `name` is exactly "0" (CYRIUS_WX, CYRIUS_MONOMORPH,
+# CYRIUS_FRAMETRIM, CYRIUS_RELOADELIM, cycc_win's CYRIUS_TARGET_WIN). The drivers spelled both tests
+# inline, five lines a knob, 39 times. CHANGELOG [6.7.20]
+fn _env_var_is_0(name): i64 {
+    var v = _read_env(name);
+    if (v != 0) {
+        if (load8(v) == 48) { if (load8(v + 1) == 0) { return 1; } }
+    }
+    return 0;
+}
+
+# v5.11.57: detect toolchain drift between cwd's
+# cyrius.cyml [package].cyrius = "X.Y.Z" pin and cycc's own
+# compile-time version. Iron-boot papercut filing Item 1: the
+# wrapper has been stuck at .25 since 2026-05-12 (install.sh
+# rebuild-staleness misses src/version_str.cyr as transitive
+# dep), so consumers see `cyrius --version: 5.11.25` even when
+# they pin .55+ in cyml. cycc IS rebuilt every bump for
+# self-host, so cycc's compile-time _VERSION_STR_CYCC is the
+# authoritative current version. Emitting from cycc surfaces
+# the drift regardless of wrapper-rebuild state. Wrapper-side
+# fixes (--strict-pin CLI flag, --version manifest-pin line,
+# cyrius lib sync, install.sh rebuild fix) land in v5.11.58.
+# 6.7.12 (D5): no longer Linux-only — every host's compiler calls it (`_init_cyrius_lib`); the
+# raw open / read / close / write / exit below are routed on both Macs and rerouted on PE, and
+# `_read_env` has a macOS and a PE arm. CHANGELOG [6.7.12]
+# 6.7.16: and agnos (the agnos cycc_cx), whose open / read / close / exit are open#7(name,
+# namelen, flags) (`_rf_open`), read#5, close#6 and exit#0 — the raw x86 numbers below are
+# routed on every other host but name other calls there (0 is agnos exit, 3 spawn, 60 winsize).
+# Every other compiler's bytes are unchanged. CHANGELOG [6.7.16]
+fn _check_cyml_pin_drift(): i64 {
+    var _pd_no = "CYRIUS_NO_WARN_PIN_DRIFT";
+    if (_env_var_is_1(_pd_no) == 1) { return 0; }
+    var _pd_fd = 0;
+    #ifdef CYRIUS_TARGET_AGNOS
+    _pd_fd = _rf_open("cyrius.cyml");
+    #else
+    if (SYS_OPEN == 2) { _pd_fd = syscall(SYS_OPEN, "cyrius.cyml", 0, 0); }
+    # The openat arm is dead in a PE compiler (SYS_OPEN = 2) and a 4-argument open is no PE
+    # route — compiled out there, as READFILE's are (no "not routed" warning). CHANGELOG [6.7.12]
+    #ifndef CYRIUS_TARGET_WIN
+    else { _pd_fd = syscall(SYS_OPEN, 0 - 100, "cyrius.cyml", 0, 0); }
+    #endif
+    #endif
+    if (_pd_fd < 0) { return 0; }
+    var _pd_buf[32768];
+    #ifdef CYRIUS_TARGET_AGNOS
+    var _pd_clen = syscall(5, _pd_fd, &_pd_buf, 32767);
+    syscall(6, _pd_fd);
+    #else
+    var _pd_clen = syscall(0, _pd_fd, &_pd_buf, 32767);
+    syscall(3, _pd_fd);
+    #endif
+    if (_pd_clen <= 0) { return 0; }
+    store8(&_pd_buf + _pd_clen, 0);
+    var _pd_pos = 0;
+    var _pd_found_pkg = 0;
+    while (_pd_pos < _pd_clen - 8) {
+        if (load8(&_pd_buf + _pd_pos) == 91) {
+            if (load8(&_pd_buf + _pd_pos + 1) == 112) {
+                if (load8(&_pd_buf + _pd_pos + 2) == 97) {
+                    if (load8(&_pd_buf + _pd_pos + 3) == 99) {
+                        if (load8(&_pd_buf + _pd_pos + 4) == 107) {
+                            if (load8(&_pd_buf + _pd_pos + 5) == 97) {
+                                if (load8(&_pd_buf + _pd_pos + 6) == 103) {
+                                    if (load8(&_pd_buf + _pd_pos + 7) == 101) {
+                                        if (load8(&_pd_buf + _pd_pos + 8) == 93) {
+                                            _pd_found_pkg = 1;
+                                            _pd_pos = _pd_pos + 9;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        _pd_pos = _pd_pos + 1;
+    }
+    if (_pd_found_pkg == 0) { return 0; }
+    var _pd_pin_start = 0 - 1;
+    var _pd_pin_end = 0 - 1;
+    while (_pd_pos < _pd_clen) {
+        while (_pd_pos < _pd_clen && (load8(&_pd_buf + _pd_pos) == 10 || load8(&_pd_buf + _pd_pos) == 32 || load8(&_pd_buf + _pd_pos) == 9 || load8(&_pd_buf + _pd_pos) == 13)) {
+            _pd_pos = _pd_pos + 1;
+        }
+        if (_pd_pos >= _pd_clen) { break; }
+        if (load8(&_pd_buf + _pd_pos) == 91) { break; }
+        if (_pd_pos + 6 <= _pd_clen) {
+            if (load8(&_pd_buf + _pd_pos) == 99) {
+                if (load8(&_pd_buf + _pd_pos + 1) == 121) {
+                    if (load8(&_pd_buf + _pd_pos + 2) == 114) {
+                        if (load8(&_pd_buf + _pd_pos + 3) == 105) {
+                            if (load8(&_pd_buf + _pd_pos + 4) == 117) {
+                                if (load8(&_pd_buf + _pd_pos + 5) == 115) {
+                                    var _pd_after = _pd_pos + 6;
+                                    while (_pd_after < _pd_clen && (load8(&_pd_buf + _pd_after) == 32 || load8(&_pd_buf + _pd_after) == 9)) { _pd_after = _pd_after + 1; }
+                                    if (_pd_after < _pd_clen && load8(&_pd_buf + _pd_after) == 61) {
+                                        _pd_after = _pd_after + 1;
+                                        while (_pd_after < _pd_clen && (load8(&_pd_buf + _pd_after) == 32 || load8(&_pd_buf + _pd_after) == 9)) { _pd_after = _pd_after + 1; }
+                                        if (_pd_after < _pd_clen && load8(&_pd_buf + _pd_after) == 34) {
+                                            _pd_after = _pd_after + 1;
+                                            _pd_pin_start = _pd_after;
+                                            while (_pd_after < _pd_clen && load8(&_pd_buf + _pd_after) != 34) { _pd_after = _pd_after + 1; }
+                                            _pd_pin_end = _pd_after;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        while (_pd_pos < _pd_clen && load8(&_pd_buf + _pd_pos) != 10) { _pd_pos = _pd_pos + 1; }
+    }
+    if (_pd_pin_start < 0) { return 0; }
+    if (_pd_pin_end <= _pd_pin_start) { return 0; }
+    var _pd_pin_len = _pd_pin_end - _pd_pin_start;
+    # cycc self-version: skip "cycc " (5 chars), read until '\n'.
+    # v6.0.1: was 4 (correct for the old "cc5 " prefix), missed at
+    # v6.0.0 rename — substring read started at the trailing space so
+    # length-mismatch fired pin-drift warning even when cyml pin and
+    # cycc version matched. See CHANGELOG [6.0.1].
+    var _pd_self_start = 5;
+    var _pd_self_end = _pd_self_start;
+    while (_pd_self_end < _VERSION_LEN_CYCC && load8(_VERSION_STR_CYCC + _pd_self_end) != 10) {
+        _pd_self_end = _pd_self_end + 1;
+    }
+    var _pd_self_len = _pd_self_end - _pd_self_start;
+    if (_pd_pin_len == _pd_self_len) {
+        var _pd_match = 1;
+        var _pd_mi = 0;
+        while (_pd_mi < _pd_pin_len) {
+            if (load8(&_pd_buf + _pd_pin_start + _pd_mi) != load8(_VERSION_STR_CYCC + _pd_self_start + _pd_mi)) { _pd_match = 0; break; }
+            _pd_mi = _pd_mi + 1;
+        }
+        if (_pd_match == 1) { return 0; }
+    }
+    var _pd_strict_name = "CYRIUS_STRICT_PIN";
+    var _pd_strict = _env_var_is_1(_pd_strict_name);
+    if (_pd_strict == 1) {
+        _ew("error: cyrius.cyml pins ", 24);
+        _ew(&_pd_buf + _pd_pin_start, _pd_pin_len);
+        _ew(" but cycc is ", 13);
+        _ew(_VERSION_STR_CYCC + _pd_self_start, _pd_self_len);
+        _ew(" — toolchain drift (CYRIUS_STRICT_PIN)\n", 41);
+        _die(1);   # SYS_EXIT is agnos's 0 there (the driver's Sys enum)
+    }
+    _ew("warning: cyrius.cyml pins ", 26);
+    _ew(&_pd_buf + _pd_pin_start, _pd_pin_len);
+    _ew(" but cycc is ", 13);
+    _ew(_VERSION_STR_CYCC + _pd_self_start, _pd_self_len);
+    _ew(" — toolchain drift (snapshot may be stale; set CYRIUS_NO_WARN_PIN_DRIFT=1 to silence)\n", 88);
+    return 0;
+}
+
+# Read a file into buffer at dst, return bytes read. Path must be null-terminated.
+# 1 when a fallback path — `pre` bytes of prefix, then `path` from byte `skip` — fits READFILE's
+# 4096-B buffer with its NUL; else it names the include and returns 0 (the caller returns -1,
+# which the preprocessor turns into a hard error). CHANGELOG [6.6.17]
+fn _rf_fits(path, skip, pre): i64 {
+    var n = 0;
+    while (load8(path + n) != 0) { n = n + 1; }
+    if (pre + n - skip <= 4095) { return 1; }
+    _ew("error: include path too long for the fallback directory (", 57);
+    PRNUM(pre + n - skip);
+    _ew(" bytes, the limit is 4095): ", 28);
+    _ew(path, n);
+    _ew("\n", 1);
+    return 0;
+}
+
+# ── 6.7.20 — CYRIUS_NOTE_STORE_INCLUDES=1: a `lib/` file read from the store slot is NAMED ──────
+# The store-slot fallback (READFILE, below) compiles the toolchain's own copy of a stdlib file the
+# project's lib/ does not hold. In a project that is a module its `[deps] stdlib` does not list:
+# neither lib/ nor cyrius.lock covers it, `cyrius deps --locked` passes, and a toolchain change
+# changes it unseen. With the switch each such file is named once on stderr (include-once: one
+# READFILE per path), with the file that included it ("<source>" for the entry):
+#     note: "lib/sakshi.cyr" read from the toolchain store (<slot>/sakshi.cyr), included by "<source>"
+# `cyrius build` sets it for a project whose dependencies it resolves and turns each note into a
+# `hint:` naming the leaf to list (cbt/build.cyr `_cc_relay_err`). Off by default, so a raw
+# compile's stderr is unchanged. Read once. CHANGELOG [6.7.20]
+var _rf_note_store = 0 - 1;
+
+fn _rf_store_note(path, full): i64 {
+    if (_rf_note_store < 0) { _rf_note_store = _env_var_is_1("CYRIUS_NOTE_STORE_INCLUDES"); }
+    if (_rf_note_store == 0) { return 0; }
+    _ew("note: \"", 7);
+    PRSTR(path);
+    _ew("\" read from the toolchain store (", 33);
+    PRSTR(full);
+    _ew("), included by \"", 16);
+    PRSTR(_pp_curfile_ptr());
+    _ew("\"\n", 2);
+    return 0;
+}
+
+# ── 6.7.6 — the local-development overlay, CYRIUS_LIB_OVERLAY ─────────────────────────────
+# `cyrius` in LOCAL mode (CYRIUS_LOCAL / --local: a `[deps.X] path` beside `git` / `tag` builds
+# the sibling working tree) vendors that resolution into build/local-deps/lib/ and leaves lib/ —
+# the tag resolution, which is tracked — alone. It names that directory here, and an include of
+# `lib/<rest>` tries `<overlay>/<rest>` FIRST, then resolves as it always did. That is what lets a
+# source's own `include "lib/sigil.cyr"` read the override: include-once is keyed on the path
+# STRING, so prepending `build/local-deps/lib/sigil.cyr` beside it compiled BOTH copies and the
+# later one — the tag's, from lib/ — won ("last definition wins"). 11 of the 21 consumers that
+# declare a path override hand-include it (measured 2026-10-08).
+# The confinement is `#@incdir`'s (common/util.cyr): a RELATIVE directory with no `..` and at most
+# 480 bytes, composed with an include name that already passed the traversal and absolute guards
+# above, so the open stays inside the CWD subtree. Any other value is ignored. It is an
+# environment value, not an in-band marker, so no source can set it. Read once.
+var _rf_ov[512];          # a top-level array: N*8 bytes under cycc, N under cybs — 480 fits both
+var _rf_ov_len = 0 - 1;   # -1 = not read yet, 0 = no overlay
+
+fn _rf_ov_load(): i64 {
+    _rf_ov_len = 0;
+    var v = _read_env("CYRIUS_LIB_OVERLAY");
+    if (v == 0) { return 0; }
+    var n = 0;
+    while (load8(v + n) != 0) {
+        if (n >= 480) { return 0; }          # over-long → no overlay, never truncated
+        store8(&_rf_ov + n, load8(v + n));
+        n = n + 1;
+    }
+    while (n > 0) {                          # strip trailing separators
+        var t = load8(&_rf_ov + n - 1);
+        if (t != 47 && t != 92) { break; }
+        n = n - 1;
+    }
+    if (n == 0) { return 0; }
+    if (load8(&_rf_ov) == 47) { return 0; }  # '/'  absolute
+    if (load8(&_rf_ov) == 92) { return 0; }  # '\'  rooted / UNC
+    if (n > 1) { if (load8(&_rf_ov + 1) == 58) { return 0; } }   # 'X:' drive
+    var i = 0;
+    while (i < n) {
+        if (load8(&_rf_ov + i) == 46) { if (load8(&_rf_ov + i + 1) == 46) { return 0; } }
+        i = i + 1;
+    }
+    store8(&_rf_ov + n, 0);
+    _rf_ov_len = n;
+    return 0;
+}
+
+# The overlay's copy of `path` opened, or -1: no overlay, `path` is not `lib/<rest>`, or the
+# overlay has no such file. `path` is at most 767 bytes (PP_FNAME_TOO_LONG) and the overlay at
+# most 480, so the composed path always fits.
+fn _rf_ov_open(path): i64 {
+    if (_rf_ov_len < 0) { _rf_ov_load(); }
+    if (_rf_ov_len == 0) { return 0 - 1; }
+    if (load8(path) != 108) { return 0 - 1; }       # 'l'
+    if (load8(path + 1) != 105) { return 0 - 1; }   # 'i'
+    if (load8(path + 2) != 98) { return 0 - 1; }    # 'b'
+    if (load8(path + 3) != 47) { return 0 - 1; }    # '/'
+    var obuf[4096];
+    var o = 0;
+    while (o < _rf_ov_len) { store8(&obuf + o, load8(&_rf_ov + o)); o = o + 1; }
+    var pi = 3;                                     # from the '/'
+    while (load8(path + pi) != 0) {
+        if (o >= 4095) { return 0 - 1; }
+        store8(&obuf + o, load8(path + pi));
+        o = o + 1;
+        pi = pi + 1;
+    }
+    store8(&obuf + o, 0);
+    var fd = _rf_open(&obuf);
+    if (fd < 0) { return 0 - 1; }
+    return fd;
+}
+
+# READFILE's one read-only open of the NUL-terminated `p`, in the host's shape — every open it
+# makes (the overlay, the path, the store slot, `#@incdir`) is this one. x86_64 Linux / Mach-O /
+# PE: open(2); aarch64: openat(AT_FDCWD, …) — the arm is dead in a PE compiler (main_win.cyr
+# declares SYS_OPEN = 2) and a 4-argument open is not a PE route, so it is compiled out there (it
+# drew a "not routed" warning in every cycc_win build; CHANGELOG [6.6.20]). agnos: its open#7 is
+# open(name, namelen, flags) — every agnos path carries its length — and the openat shape named
+# no file there (the name pointer was -100), so the agnos cycc_cx could not open one include.
+# CHANGELOG [6.7.16]
+fn _rf_open(p): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    var n = 0;
+    while (load8(p + n) != 0) { n = n + 1; }
+    return syscall(SYS_OPEN, p, n, 0);
+    #else
+    if (SYS_OPEN == 2) { return syscall(SYS_OPEN, p, 0, 0); }
+    #ifndef CYRIUS_TARGET_WIN
+    return syscall(SYS_OPEN, 0 - 100, p, 0, 0);
+    #endif
+    return 0 - 1;
+    #endif
+}
+
+# READFILE's two include-policy switches, each read ONCE per compile (-1 = not read yet, else
+# `_env_var_is_1`'s answer): the environment cannot change during a compile. They were read on
+# every include — two whole scans of /proc/self/environ per file, 198 of a self-compile's 240
+# `_read_env` calls — and a value over 255 bytes said "ignoring ..." again for every include.
+# CHANGELOG [6.7.20]
+var _rf_allow_parent = 0 - 1;
+var _rf_allow_abs = 0 - 1;
+
+fn READFILE(path, dst, maxsz): i64 {
+    # the include dot-dot path bug: reject path traversal (.. components) UNLESS explicitly
+    # allowed via CYRIUS_ALLOW_PARENT_INCLUDES=1. Bote (and any project
+    # with sibling-directory deps via `[deps.X] path = "../foo"`) needs
+    # the override; default behavior stays strict for untrusted-source
+    # builds. `cyrius build` does not set it: a project whose deps sit at a
+    # relative `..` path sets CYRIUS_ALLOW_PARENT_INCLUDES=1 itself.
+    if (_rf_allow_parent < 0) { _rf_allow_parent = _env_var_is_1("CYRIUS_ALLOW_PARENT_INCLUDES"); }
+    if (_rf_allow_parent == 0) {
+        var pi = 0;
+        while (load8(path + pi) != 0) {
+            if (load8(path + pi) == 46 && load8(path + pi + 1) == 46) {
+                if (pi == 0 || load8(path + pi - 1) == 47) {
+                    _ew("error: path traversal rejected: ", 32);
+                    var plen = 0;
+                    while (load8(path + plen) != 0) { plen += 1; }
+                    _ew(path, plen);
+                    _ew(" (set CYRIUS_ALLOW_PARENT_INCLUDES=1 to permit)\n", 48);
+                    # the include dot-dot path bug/CO-02 (v6.1.41): return -1 so the PP's `nr < 0` guards fire
+                    # SYS_EXIT — a rejected hostile include must FAIL the build, not be
+                    # treated as a silent empty include (exit 0 after printing 'error:').
+                    return 0 - 1;
+                }
+            }
+            pi += 1;
+        }
+    }
+    # the absolute-include path bug (v6.1.33): reject absolute include paths (leading '/') UNLESS
+    # CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1 — completes the include dot-dot path bug spec (the v4.x fix
+    # landed only the '..' half). A hostile `.cyr` could `include "/home/u/.ssh/id_rsa"`
+    # and surface the contents via error text / embedded output. The store-slot
+    # `lib/` fallback below builds its own path from CYRIUS_HOME or HOME
+    # (`_init_cyrius_lib`) and opens it directly (not through this guard), so it
+    # is unaffected.
+    if (_rf_allow_abs < 0) { _rf_allow_abs = _env_var_is_1("CYRIUS_ALLOW_ABSOLUTE_INCLUDES"); }
+    if (_rf_allow_abs == 0) {
+        if (load8(path) == 47) {
+            _ew("error: absolute include path rejected: ", 39);
+            var alen = 0;
+            while (load8(path + alen) != 0) { alen += 1; }
+            _ew(path, alen);
+            _ew(" (set CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1 to permit)\n", 50);
+            # the absolute-include path bug/CO-02 (v6.1.41): return -1 (fatal) — see the parent-include reject.
+            return 0 - 1;
+        }
+    }
+    # 6.7.6: a `lib/` include tries the local-development overlay first (`_rf_ov_open`).
+    var fd = _rf_ov_open(path);
+    if (fd < 0) { fd = _rf_open(path); }
+    # Fallback: if open fails and path starts with "lib/", try the store slot
+    # `_init_cyrius_lib` chose — CYRIUS_HOME/versions/<VERSION>/lib/, else
+    # HOME/.cyrius/versions/<VERSION>/lib/ — with `lib/` replaced by it.
+    if (fd < 0) {
+        if (_cyrius_lib_len > 0) {
+            if (load8(path) == 108) { if (load8(path + 1) == 105) { if (load8(path + 2) == 98) { if (load8(path + 3) == 47) {
+                            # Build fallback path: _cyrius_lib + (path + 4)
+                            # v6.4.81 (the READFILE path-composition overflow bug): the copies were unbounded into a
+                            # 512-B
+                            # local. 6.6.17: a path that does not fit is REFUSED by
+                            # name (`_rf_fits`) — the loops used to stop at 4095 and
+                            # open the PREFIX, which can name a different file. Not
+                            # reachable today (`path` <= 767 B, PP_FNAME_TOO_LONG;
+                            # the slot prefix <= ~2013 B), enforced all the same.
+                            if (_rf_fits(path, 4, _cyrius_lib_len) == 0) { return 0 - 1; }
+                            var fbuf[4096];
+                            var fi = 0;
+                            while (fi < _cyrius_lib_len) { store8(&fbuf + fi, load8(&_cyrius_lib + fi)); fi = fi + 1; }
+                            var pi = 4;
+                            while (load8(path + pi) != 0) { store8(&fbuf + fi, load8(path + pi)); fi = fi + 1; pi = pi + 1; }
+                            store8(&fbuf + fi, 0);
+                            fd = _rf_open(&fbuf);
+                            if (fd >= 0) { _rf_store_note(path, &fbuf); }
+                        } } } }
+        }
+    }
+    # v6.5.7: LAST-RESORT fallback — retry relative to the top-level source's own
+    # directory (`#@incdir`, see common/util.cyr). Placed after every existing
+    # resolution step ON PURPOSE: CWD-first means no path that resolves today can
+    # change where it resolves to, so this is provably additive — it can only turn
+    # a build that fails into one that succeeds. It is what makes
+    # `cyrius build src/sub/a.cyr` able to `include "b.cyr"` for the sibling file
+    # sitting next to it.
+    #
+    # `path` has already cleared the include dot-dot path bug (`..`) and the absolute-include path bug (absolute) guards
+    # above, and `_pp_incdir` is relative and `..`-free by construction, so the
+    # composed path cannot escape the CWD subtree. The open is direct rather than
+    # recursive: re-entering READFILE would re-run guards that both halves have
+    # already passed, and would recurse.
+    if (fd < 0) {
+        if (_pp_incdir_len > 0) {
+            # 6.6.17: refused by name when it does not fit, as the store-slot copy above.
+            if (_rf_fits(path, 0, _pp_incdir_len + 1) == 0) { return 0 - 1; }
+            var ibuf[4096];
+            var ii2 = 0;
+            while (ii2 < _pp_incdir_len) { store8(&ibuf + ii2, load8(&_pp_incdir + ii2)); ii2 = ii2 + 1; }
+            store8(&ibuf + ii2, 47);
+            ii2 = ii2 + 1;
+            var pj = 0;
+            while (load8(path + pj) != 0) { store8(&ibuf + ii2, load8(path + pj)); ii2 = ii2 + 1; pj = pj + 1; }
+            store8(&ibuf + ii2, 0);
+            fd = _rf_open(&ibuf);
+        }
+    }
+    # the silent broken-input bug: distinguish open-fail from a legitimately-empty file. Return -1
+    # when the path could not be opened (after the store-slot `lib/` fallback
+    # and the `#@incdir` retry);
+    # the PP include sites hard-error on -1. A successfully-opened empty file
+    # still returns 0 (a valid, silent no-op include).
+    if (fd < 0) { return 0 - 1; }
+    var total = 0;
+    var rgo = 1;
+    while (rgo == 1) {
+        var n = syscall(SYS_READ, fd, dst + total, maxsz - total);
+        if (n <= 0) { rgo = 0; }
+        else {
+            total = total + n;
+            if (total >= maxsz) { rgo = 0; }
+        }
+    }
+    syscall(SYS_CLOSE, fd);
+    return total;
+}

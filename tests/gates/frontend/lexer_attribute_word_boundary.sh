@@ -38,7 +38,7 @@
 # form to produce a BYTE-IDENTICAL binary. The oracle is a different program.
 #
 # Group B is the over-correction guard: every attribute must still ARM. Its
-# attribute list is DERIVED from src/frontend/lex/lex.cyr itself (the
+# attribute list is DERIVED from src/frontend/lex/attr.cyr itself (the
 # `token NNN = HASH_*` table above LEXATTRWORD), and the gate fails if that
 # census does not match the probe table below or the rows of LEXATTRWORD (6.6.20;
 # before that, the LEXATTRBOUND call sites) — so a new attribute added without a
@@ -50,7 +50,7 @@
 #           to its spaced twin (A1 is the filed repro verbatim)
 #   A8..A9  the `(` shapes the first cut still refused: `#io(fd) reads a byte`,
 #           `#naked(truth) hurts`
-#   B0      census: lex.cyr's attribute set == the probe table == the boundary
+#   B0      census: attr.cyr's attribute set == the probe table == the boundary
 #           call-site count
 #   B1..B10 each attribute still arms, by its own observable effect
 #   B11     `#assert(` is STILL A LOUD ERROR (the deliberate exception above)

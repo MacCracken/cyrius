@@ -2235,7 +2235,7 @@ fn _compile_via_wrapper(unit, root, deps, selector): i64 {
 # `envp` (a NULL-terminated array, or 0 for none) for a check that reads no pin of its working
 # directory: `CYRIUS_RESOLVED=1` — the CLI's own loop guard, which skips its version redirect
 # (cbt/cyrius.cyr `_try_redirect_to_pinned`) — and `CYRIUS_NO_WARN_PIN_DRIFT=1` (cycc's drift
-# warning, src/frontend/lex/lex.cyr `_check_cyml_pin_drift`), any inherited entry of either name dropped
+# warning, src/frontend/lex/readfile.cyr `_check_cyml_pin_drift`), any inherited entry of either name dropped
 # (each reader takes the first). A fresh array. CHANGELOG [6.7.14]
 fn _lsp_envp_unpinned(envp): i64 {
     var n = 0;

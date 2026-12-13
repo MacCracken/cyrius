@@ -310,16 +310,19 @@ rm -f "$D/7.bin"
 #    STRAIGHT into `out` must be followed by a PP_NEUT_FMARK call, and the raw
 #    source must get one too. Counted a different way from the code itself: the
 #    include sites are found by their READFILE shape, the guards by their call.
+#    6.7.20: both passes read an include through ONE handler (`_pp_include_line`, scout lexpp C6) — a floor of one
+#    site, called from both passes. CHANGELOG [6.7.20]
 nreads=$(grep -c 'READFILE(fname, out + op' "$LPP" || true)
 nguards=$(grep -c 'PP_NEUT_FMARK(out + op, nr);' "$LPP" || true)
 npass=$(grep -c 'PP_NEUT_PASS(S);' "$LPP" || true)
-if [ "$nreads" = "$nguards" ] && [ "$nreads" -ge 2 ] && [ "$npass" -ge 1 ]; then
+ninc=$(grep -c '= _pp_include_line(S, ' "$LPP" || true)
+if [ "$nreads" = "$nguards" ] && [ "$nreads" -ge 1 ] && [ "$ninc" -ge 2 ] && [ "$npass" -ge 1 ]; then
     printf '  ok: axis 8 — %s include READFILE sites, %s neutralised, raw-source pass wired\n' \
         "$nreads" "$nguards"
     pass=$((pass+1))
 else
-    printf '  FAIL: axis 8 — census: %s include READFILE sites but %s guards, %s raw-source pass calls\n' \
-        "$nreads" "$nguards" "$npass"
+    printf '  FAIL: axis 8 — census: %s include READFILE sites but %s guards, %s raw-source pass calls, %s pass calls of the include handler (want 2)\n' \
+        "$nreads" "$nguards" "$npass" "$ninc"
     fail=$((fail+1))
 fi
 
@@ -351,8 +354,8 @@ rm -f "$D/9.bin"
 
 # ── axis 10 — census for the consumer half: FM_BUILD's marker scan must be gated
 #    on FM_ATBOL. Counted from the source, a different way from axis 9's behaviour.
-nbol=$(grep -c 'FM_ATBOL(buf, pos) == 1' src/frontend/lex/lex.cyr || true)
-nfmb=$(grep -c 'fn FM_ATBOL(buf, pos)' src/frontend/lex/lex.cyr || true)
+nbol=$(grep -c 'FM_ATBOL(buf, pos) == 1' src/frontend/lex/filemap.cyr || true)
+nfmb=$(grep -c 'fn FM_ATBOL(buf, pos)' src/frontend/lex/filemap.cyr || true)
 if [ "$nbol" -ge 1 ] && [ "$nfmb" = 1 ]; then
     printf '  ok: axis 10 — FM_BUILD gates its marker scan on FM_ATBOL (%s call site)\n' "$nbol"
     pass=$((pass+1))

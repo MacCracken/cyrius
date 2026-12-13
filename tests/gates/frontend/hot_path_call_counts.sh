@@ -14,12 +14,68 @@
 #      PEEKT made eight calls (GTI twice, GTCNT, TOKTYP, and an L64 under each) and each L64 frame saves five
 #      registers. A self-compile made 108 M L64 calls (25 M after); this row's 3,000-statement fn, 141 per lexed
 #      token (10.8 after). Bound: under 24 L64 calls per token (ADDTOK). src/common/util.cyr, backend/common/tokens.cyr.
+#   A2 (6.7.20) the token writer (ADDTOK) stores its cells with store64 / load64, not through STLINE / STCNT /
+#      GCLINE / GTCNT / two S64, and LEXID no longer re-asks `_cc_tab_init` per identifier (LEX fills the table):
+#      row A's program — the parent 18,028 STLINE + 18,029 STCNT + 6,010 `_cc_tab_init` calls for 18,028 tokens; the
+#      tree 0 + 1 + 1. Bound: the three under one per 100 tokens. And LEX / PP_LEXST_AT ask LEXATTRWORD only for a
+#      `#` followed by a-z (its own first test, inline): row N's 4,001 lines of `# ...` comments — the parent 24,002
+#      calls, the tree 0. Bound: under one per 10 lines. src/frontend/lex/lex.cyr, pp/directive.cyr.
+#   R  (6.7.20) an entry with no `#ref "` skips PP_REF_PASS's walk (`_pp_ref_any`, src/frontend/lex/pp/pass.cyr):
+#      the pass stepped the whole entry — PP_LEXST and PP_LEXST_INSTR per byte, ISREF per line — into a copy it then
+#      discarded. Row N's entry (148,696 bytes, 4,001 lines): the parent 4,002 ISREF and 178,698 PP_LEXST_INSTR
+#      calls; the tree 1 and 30,002. Bound: ISREF under one per 10 lines, PP_LEXST_INSTR under one per 4 bytes.
+#   R2 (6.7.20) an entry that holds a `#ref "` is walked as the line passes walk theirs: the machine skipped for a
+#      byte that cannot move it, a run inside a line copied whole (`_pp_run` / `_pp_copy`). Row N's entry with a
+#      `#ref "r.toml"` line in front, against row N's: the parent added 148,696 PP_LEXST_INSTR calls (one per byte)
+#      and 3 `_pp_copy`; the tree 8,000 and 6,004. Bound: under one PP_LEXST_INSTR per 10 bytes, at least one
+#      `_pp_copy` per line. src/frontend/lex/pp/pass.cyr.
+#   M  (6.7.20) `_pp_mod_scan` (src/frontend/lex/pp/include.cyr), which looks for the cbt prelude's `#@module` /
+#      `#@srcline` lines and on a raw entry walks every line of it on every compile, walks a line the same way.
+#      Row N's entry against itself with a `#@srcline` line in front (the scan stops there): the parent's
+#      difference was 148,692 PP_LEXST calls and no `_pp_run`; the tree's 7,996 and 6,000. Bound: under one
+#      PP_LEXST per 10 bytes, at least one `_pp_run` per line.
+#   B, X, H, V, Y, Z (6.7.20) the other text walks with the same per-byte machine, met fixing R2 / M — each skips the
+#      machine for a byte that cannot move it, and steps a run where nothing else is asked per byte:
+#      B  `_bnd_scan` (src/frontend/lex/pp/preprocess.cyr), on an entry that holds `#bounds`: row N's entry with
+#         `#bounds` in front (CYRIUS_BOUNDS=0) against row N's — with `_bnd_entry_start`'s `_pp_mod_scan` — the parent
+#         156,708 PP_LEXST calls and 6,005 `_pp_run`, the tree 16,004 and 12,007. Bound: under one PP_LEXST per 8
+#         bytes, at least two `_pp_run` per line.
+#      X  PP_MACRO_PASS (pass.cyr), on a unit with a function-like `#define`: the machine (guarded only — no run: a
+#         macro's name may start at any byte), and PP_MACRO_START asked only for an A-Z byte (its own first test).
+#         Row N's entry, which has no capital letter, with `#define F(a) a` in front: the parent 148,721 PP_LEXST and
+#         148,717 PP_MACRO_START calls, the tree 8,006 and 0. Bound: under one PP_LEXST per 10 bytes, under one
+#         PP_MACRO_START per 10 lines.
+#      H  PP_IS_HOST_ONLY (include.cyr), the first 4,096 bytes of each file the entry includes: row P's file included
+#         by the entry against the same file through a one-line file — the parent 4,059 PP_LEXST calls, the tree 163.
+#         Bound: under 1,024.
+#      V  PP_PARSE_STRUCT_DEF's copy of a `#derive`d struct (derive.cyr; guarded only — a brace is counted at its
+#         byte): a struct of 2,000 comment lines with and without `#derive(accessors)` — the parent 101,028, the
+#         tree 115. Bound: under one PP_LEXST per 10 bytes.
+#      Y  `_esx_rg_scan` (src/backend/aarch64/emit.cyr), the aarch64 compiler's walk to each syscall site: the cross
+#         compiler in the coverage mode on row N's entry against the x86 compiler — the parent 148,713 PP_LEXST and
+#         0 `_pp_run`, the tree 8,002 and 6,002.
+#      Z  PP_A64_NATIVE_AT (directive.cyr), asked from 0 for a raw syscall literal the aarch64 table renumbers: row
+#         N's entry with `syscall(102)` before its exit — the parent 148,731 and 3, the tree 8,002 and 6,006.
+#         Y and Z: under one PP_LEXST per 10 bytes, at least one `_pp_run` per line.
 #   P  the preprocessor's walks over included text: PP_IFDEF_PASS skips blanks (PP_SKIP_WS) only at a line start,
 #      not from every byte, and it and PP_NEUT_FMARK advance the lexical machine (PP_LEXST) only for a byte that can
 #      move it (`"` `#` `'` in code, the newline in a comment — directive.cyr above PP_LEXST_INSTR). A self-compile
 #      called PP_SKIP_WS 7.6 M and PP_LEXST 13.6 M times for its 7.5 M walked bytes. This row's included file of
 #      4,000 lines of code and comments: under 2 PP_SKIP_WS calls per line and under 1 PP_LEXST call per 4 bytes
 #      (the parent: one PP_SKIP_WS per byte, two PP_LEXST per byte). src/frontend/lex/pp/pass.cyr, directive.cyr.
+#   P2 (6.7.20) the same file: inside a line, PP_IFDEF_PASS and PP_PASS copy the run of bytes that cannot move the
+#      machine as one `_pp_copy` (`_pp_run`: in code to the next LF / `"` / `#` / `'`, in a comment to the LF), and
+#      PP_NEUT_FMARK steps over a comment to its LF or next `#` in one `_pp_eol_hash` — not a trip round the byte
+#      loop per byte (6.7.18 declined this fast path for want of a count: this is it). The parent: 2 `_pp_copy`
+#      calls (the pass's buffer copies) and no `_pp_eol_hash`; the tree 6,007 and 4,000. Bound: `_pp_copy` at least
+#      one call per included line and under four, `_pp_eol_hash` at least one per comment (one per line here).
+#   P3 (6.7.20) the same file: a line start runs the directive chain (ISDEFINE, `_bnd_inc_line`, the conditionals,
+#      `#derive`, ISREF, the include) only when its first bytes can start a directive (`_pp_dir_gate`,
+#      src/frontend/lex/pp/pass.cyr: `include` at column 0, or `#` then d / b / i / e / r / @) — a comment or a
+#      line of code made ~15 predicate calls. The parent: 4,006 ISDEFINE + 4,004 `_bnd_inc_line` + 4,006 ISREF
+#      calls for the 4,000 lines; the tree 4 + 3 + 5. Bound: the three under one per 10 lines — and on row N's entry
+#      of 4,001 lines, PP_PASS's chain and PP_IFDEF_PASS's over the same lines (ISDEFINE + ISIFDEF): the parent
+#      16,006, the tree 2.
 #   S  a struct name is looked up through FINDSTRUCT's name index (FNV-1a chains, parse/types/struct.cyr), not
 #      compared with every registered struct: N struct declarations and a fn of each (`p: *SK`, `p.a`) cost STREQ
 #      calls O(N^2) — the parent: 1,836,928 at 450 structs, 7,319,002 at 900 (3.98x). Bound: 900 structs under
@@ -79,6 +135,21 @@
 #      takes the list). One
 #      `#deprecated var DQ` read N times in one fn: bound 2,000 reads under 3x the vec_get calls of 1,000, one
 #      warning per read; the program exits 208.
+#   E  (6.7.20) READFILE reads its include-policy switches (CYRIUS_ALLOW_PARENT_INCLUDES / _ABSOLUTE_INCLUDES) once
+#      per compile, not on every include: each `_read_env` scans the whole environment, and a self-compile made 240
+#      of them, 198 for READFILE's two per include. One include against 40: the parent 40 -> 118 `_read_env` calls
+#      (two per include); the tree 40 -> 40. Bound: 40 includes under 4 calls more than 1. src/frontend/lex/readfile.cyr.
+#   E2 (6.7.20) `_read_env` scans the environment inline, not through a `_re_step` call per byte: every name asked
+#      cost a call per environ byte. One include compiled under `env -i` with and without a 30,000-byte variable:
+#      the parent's fn entries grew by 1,200,202 (40 per added byte — 39 scans and the store-slot home scan's one);
+#      the tree's by 30,007. Bound: under 2 entries per added byte (the home scan, `_env_scan_homes`, keeps its
+#      one). src/backend/common/env.cyr.
+#   N  (6.7.20) a comment and a line are stepped over a word at a time (`_lex_eol`, src/frontend/lex/filemap.cyr: an
+#      LF found by a has-zero test over 8 bytes), not a byte at a time: LEX's comment arm, and FM_BUILD's marker
+#      walk, which goes from line start to line start, so FM_ATBOL (the marker's line-start test) is asked once per
+#      line that starts with `#`, not at every `#` byte. 4,000 lines, each with four `#` (half are comments): the
+#      parent 14,001 FM_ATBOL calls and no `_lex_eol`; the tree 2,001 and 8,003. Bound: FM_ATBOL under one per
+#      line, `_lex_eol` at least one per line.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -101,6 +172,20 @@
 # the `_rbn_has` filter -> RED.
 # DG (6.7.20): the parent of its fix -> RED (400%); `_dep_seen` straight to its list (the mark skipped, the same
 # answers) -> RED (400%).
+# E (6.7.20): the parent of its fix (READFILE reading both switches per include) -> RED (40 -> 118).
+# E2 (6.7.20): the parent of its fix (`_read_env` calling `_re_step` per byte) -> RED (40 per byte).
+# P2 (6.7.20): the parent of its fix -> RED (2 `_pp_copy` calls for 4,000 lines); the runs cut to one byte (a
+# `_pp_copy` per byte) -> RED on the upper bound.
+# P3 (6.7.20): the parent of its fix -> RED (12,016 calls for the included 4,000 lines; 16,006 for the entry).
+# R (6.7.20): the parent of its fix -> RED (4,002 ISREF, 178,698 PP_LEXST_INSTR).
+# A2 (6.7.20): the parent of its fix -> RED (42,067 calls for 18,028 tokens; 24,002 LEXATTRWORD calls on row N's).
+# N (6.7.20): the parent of its fix -> RED (14,001 FM_ATBOL calls for 4,001 lines; no `_lex_eol`).
+# R2 / M (6.7.20, the lane review): the parent of the fix -> RED on both (148,696 PP_LEXST_INSTR and 3 `_pp_copy`;
+# 148,692 PP_LEXST and -1 `_pp_run`); PP_REF_PASS's run copy removed (the guard kept) -> RED on R2 (`_pp_copy`);
+# `_pp_mod_scan`'s run step removed (the guard kept) -> RED on M (`_pp_run`).
+# B / X / H / V / Y / Z (6.7.20): the parent of the fix -> RED on all six (the counts in the rows above); each run
+# step removed with its guard kept -> RED on its row's `_pp_run` bound (B 6,005, Y 0, Z 4); PP_MACRO_START asked at
+# every byte again -> RED on X (148,717 calls).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=hot_path_call_counts
@@ -140,6 +225,139 @@ if run "$D/a.cyr"; then
     K=$(( $(count CCLASS) + $(count ISALNUM) )); AB=$(wc -c < "$D/a.cyr" | tr -d ' ')
     if [ "$K" -ge $((AB / 10)) ]; then echo "FAIL: $G [C]: $K CCLASS + ISALNUM calls for $AB source bytes (bound $((AB / 10)))"; FAIL=1
     else echo "  ok [C] $K CCLASS + ISALNUM calls for $AB source bytes (bound $((AB / 10)))"; fi
+    K2=$(( $(count STLINE) + $(count STCNT) + $(count _cc_tab_init) ))
+    if [ "$K2" -ge $((T / 100)) ]; then echo "FAIL: $G [A2]: $K2 STLINE + STCNT + _cc_tab_init calls for $T tokens (bound $((T / 100)))"; FAIL=1
+    else echo "  ok [A2] $K2 STLINE + STCNT + _cc_tab_init calls for $T tokens (bound $((T / 100)))"; fi
+fi
+
+# ── N: comments and lines stepped over a word at a time ──────────────────────────────────────────────────────
+awk 'BEGIN { for (i = 0; i < 2000; i++) { printf "# note %d # with # four # hashes\n", i
+                                          printf "var m%d = %d;   # a # trailing # one\n", i, i }
+             print "syscall(60, m1999 & 255);" }' > "$D/n.cyr"
+if run "$D/n.cyr"; then
+    chmod +x "$D/prog"; nrc=0; "$D/prog" || nrc=$?
+    NL=$(wc -l < "$D/n.cyr" | tr -d ' '); NA=$(count FM_ATBOL); NE=$(count _lex_eol)
+    if [ "$nrc" -ne $((1999 & 255)) ]; then echo "FAIL: $G [N]: the program exits $nrc, not $((1999 & 255))"; FAIL=1
+    elif [ "$NA" -lt 1 ] || [ "$NA" -ge "$NL" ]; then echo "FAIL: $G [N]: $NA FM_ATBOL calls for $NL lines (bound: under one per line, at least 1)"; FAIL=1
+    elif [ "$NE" -lt "$NL" ]; then echo "FAIL: $G [N]: $NE _lex_eol calls for $NL lines (bound: at least one per line)"; FAIL=1
+    else echo "  ok [N] $NA FM_ATBOL calls and $NE _lex_eol calls for $NL lines"; fi
+    NR=$(count ISREF); NI=$(count PP_LEXST_INSTR); NB=$(wc -c < "$D/n.cyr" | tr -d ' ')   # R
+    if [ "$NR" -ge $((NL / 10)) ] || [ "$NI" -ge $((NB / 4)) ]; then echo "FAIL: $G [R]: $NR ISREF calls for $NL lines (bound $((NL / 10))), $NI PP_LEXST_INSTR calls for $NB bytes (bound $((NB / 4))) — an entry with no #ref is walked"; FAIL=1
+    else echo "  ok [R] $NR ISREF calls for $NL lines, $NI PP_LEXST_INSTR calls for $NB bytes of an entry with no #ref"; fi
+    NW=$(count LEXATTRWORD)   # A2: a `#` not followed by a-z never asks the attribute list
+    if [ "$NW" -ge $((NL / 10)) ]; then echo "FAIL: $G [A2]: $NW LEXATTRWORD calls for $NL lines of \`# ...\` comments (bound $((NL / 10)))"; FAIL=1
+    else echo "  ok [A2] $NW LEXATTRWORD calls for $NL lines of comments (bound $((NL / 10)))"; fi
+    ND=$(( $(count ISDEFINE) + $(count ISIFDEF) ))   # P3 for the entry's own lines (PP_PASS, then PP_IFDEF_PASS)
+    if [ "$ND" -ge $((NL / 10)) ]; then echo "FAIL: $G [P3]: $ND ISDEFINE + ISIFDEF calls for an entry of $NL lines (bound $((NL / 10)))"; FAIL=1
+    else echo "  ok [P3] $ND ISDEFINE + ISIFDEF calls for an entry of $NL lines (bound $((NL / 10)))"; fi
+fi
+
+# ── R2 / M: the entry's other whole-text walks step runs, not bytes ──────────────────────────────────────────
+# Row N's entry with one line in front, against row N's own: `#ref "r.toml"` makes PP_REF_PASS walk the entry (row
+# R's early return no longer applies) and `#@srcline` stops `_pp_mod_scan` at line 1 (on a raw entry it walks every
+# line). Each difference is the one walk's calls.
+printf 'K = 7\n' > "$D/r.toml"
+{ printf '#ref "r.toml"\n'; cat "$D/n.cyr"; } > "$D/nr.cyr"
+{ printf '#@srcline\n'; cat "$D/n.cyr"; } > "$D/ns.cyr"
+pcount() {  # pcount <file in $D>: "PP_LEXST PP_LEXST_INSTR _pp_copy _pp_run" compiling it from $D, or x
+    rm -f "$D/cov.txt"
+    prc=0; (cd "$D" && "$D/cc_cov" < "$1" > prog 2> prog.err) || prc=$?
+    if [ ! -s "$D/cov.txt" ] || [ "$prc" -ne 0 ]; then echo x; return; fi
+    chmod +x "$D/prog"; xrc=0; "$D/prog" || xrc=$?
+    if [ "$xrc" -ne $((1999 & 255)) ]; then echo x; return; fi
+    echo "$(count PP_LEXST) $(count PP_LEXST_INSTR) $(count _pp_copy) $(count _pp_run)"
+}
+CN=$(pcount n.cyr); CR=$(pcount nr.cyr); CS=$(pcount ns.cyr)
+if [ "$CN" = x ] || [ "$CR" = x ] || [ "$CS" = x ]; then
+    echo "FAIL: $G [R2/M]: row N's entry with a #ref or #@srcline line did not compile to its exit $((1999 & 255)) ($CN / $CR / $CS)"; FAIL=1
+else
+    NB=$(wc -c < "$D/n.cyr" | tr -d ' '); NL=$(wc -l < "$D/n.cyr" | tr -d ' ')
+    set -- $CN; nL=$1; nI=$2; nC=$3; nR=$4
+    set -- $CR; dI=$(($2 - nI)); dC=$(($3 - nC))
+    if [ "$dI" -ge $((NB / 10)) ] || [ "$dC" -lt "$NL" ]; then echo "FAIL: $G [R2]: PP_REF_PASS over a $NB-byte entry: $dI PP_LEXST_INSTR calls (bound $((NB / 10))), $dC _pp_copy calls (bound: at least $NL, one per line)"; FAIL=1
+    else echo "  ok [R2] PP_REF_PASS over a $NB-byte entry: $dI PP_LEXST_INSTR calls, $dC run copies for $NL lines"; fi
+    set -- $CS; dL=$((nL - $1)); dR=$((nR - $4))
+    if [ "$dL" -ge $((NB / 10)) ] || [ "$dR" -lt "$NL" ]; then echo "FAIL: $G [M]: _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 10))), $dR _pp_run calls (bound: at least $NL, one per line)"; FAIL=1
+    else echo "  ok [M] _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls, $dR runs stepped for $NL lines"; fi
+    # B / X: row N's entry with `#bounds` (`_bnd_scan`, and `_bnd_entry_start`'s `_pp_mod_scan`; the mode turned off
+    # by CYRIUS_BOUNDS=0 so the program is the same) or a function-like `#define` (PP_MACRO_PASS) in front.
+    { printf '#bounds\n'; cat "$D/n.cyr"; } > "$D/nb.cyr"
+    { printf '#define F(a) a\n'; cat "$D/n.cyr"; } > "$D/nx.cyr"
+    export CYRIUS_BOUNDS=0; CB=$(pcount nb.cyr); unset CYRIUS_BOUNDS
+    CX=$(pcount nx.cyr); XS=$(count PP_MACRO_START)
+    if [ "$CB" = x ] || [ "$CX" = x ]; then echo "FAIL: $G [B/X]: row N's entry with #bounds or a #define did not compile to its exit ($CB / $CX)"; FAIL=1
+    else
+        set -- $CB; dL=$(($1 - nL)); dR=$(($4 - nR))
+        if [ "$dL" -ge $((NB / 8)) ] || [ "$dR" -lt $((NL * 2)) ]; then echo "FAIL: $G [B]: _bnd_scan + _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 8))), $dR _pp_run calls (bound: at least $((NL * 2)), one per line each)"; FAIL=1
+        else echo "  ok [B] _bnd_scan + _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls, $dR runs stepped"; fi
+        set -- $CX; dL=$(($1 - nL))
+        if [ "$dL" -ge $((NB / 10)) ] || [ "$XS" -ge $((NL / 10)) ]; then echo "FAIL: $G [X]: PP_MACRO_PASS over a $NB-byte entry with no capital letter: $dL PP_LEXST calls (bound $((NB / 10))), $XS PP_MACRO_START calls (bound $((NL / 10)))"; FAIL=1
+        else echo "  ok [X] PP_MACRO_PASS over a $NB-byte entry: $dL PP_LEXST calls, $XS PP_MACRO_START calls"; fi
+    fi
+fi
+
+# ── H: PP_IS_HOST_ONLY reads the first 4,096 bytes of each file the entry includes ───────────────────────────
+# Row P's 4,000-line file included by the entry (the scan runs) against the same file included through a one-line
+# file (the scan reads that file instead). The other walks over the file's bytes are the same in both.
+mkdir -p "$D/h"
+awk 'BEGIN { for (i = 0; i < 2000; i++) { printf "# the note on g%d, a comment the walks pass over\n", i
+                                          printf "var g%d = %d;   # and a trailing one\n", i, i } }' > "$D/h/inc.cyr"
+printf 'include "inc.cyr"\n' > "$D/h/mid.cyr"
+printf 'include "inc.cyr"\nsyscall(60, g1999 & 255);\n' > "$D/h/d.cyr"
+printf 'include "mid.cyr"\nsyscall(60, g1999 & 255);\n' > "$D/h/i.cyr"
+hcount() {  # hcount <file in $D/h>: its PP_LEXST calls, or x
+    rm -f "$D/cov.txt"
+    hrc=0; (cd "$D/h" && "$D/cc_cov" < "$1" > prog 2> prog.err) || hrc=$?
+    if [ ! -s "$D/cov.txt" ] || [ "$hrc" -ne 0 ]; then echo x; return; fi
+    chmod +x "$D/h/prog"; xrc=0; "$D/h/prog" || xrc=$?
+    if [ "$xrc" -ne $((1999 & 255)) ]; then echo x; return; fi
+    count PP_LEXST
+}
+HD=$(hcount d.cyr); HI=$(hcount i.cyr)
+if [ "$HD" = x ] || [ "$HI" = x ]; then echo "FAIL: $G [H]: the direct / indirect include programs did not compile to their exit ($HD / $HI)"; FAIL=1
+elif [ $((HD - HI)) -ge 1024 ]; then echo "FAIL: $G [H]: PP_IS_HOST_ONLY over 4,096 bytes: $((HD - HI)) PP_LEXST calls (bound 1,024)"; FAIL=1
+else echo "  ok [H] PP_IS_HOST_ONLY over 4,096 bytes: $((HD - HI)) PP_LEXST calls (bound 1,024)"; fi
+
+# ── V: a `#derive` copies its struct's text with the machine skipped for a byte that cannot move it ──────────────
+for v in 0 1; do
+    awk -v d=$v 'BEGIN { if (d) print "#derive(accessors)"; else print "# no derive"; print "struct P {"
+                         for (i = 0; i < 2000; i++) printf "    # field note %d: a comment the copy walks over\n", i
+                         print "    a: i64;"; print "}"; print "syscall(60, 7);" }' > "$D/v$v.cyr"
+done
+V0=x; V1=x
+if run "$D/v0.cyr"; then V0=$(count PP_LEXST); fi
+if run "$D/v1.cyr"; then V1=$(count PP_LEXST); chmod +x "$D/prog"; vrc=0; "$D/prog" || vrc=$?; [ "$vrc" -eq 7 ] || V1=x; fi
+VB=$(wc -c < "$D/v1.cyr" | tr -d ' ')
+if [ "$V0" = x ] || [ "$V1" = x ]; then echo "FAIL: $G [V]: the derive programs did not compile to exit 7"; FAIL=1
+elif [ $((V1 - V0)) -ge $((VB / 10)) ]; then echo "FAIL: $G [V]: PP_PARSE_STRUCT_DEF over a $VB-byte struct: $((V1 - V0)) PP_LEXST calls (bound $((VB / 10)))"; FAIL=1
+else echo "  ok [V] PP_PARSE_STRUCT_DEF over a $VB-byte struct: $((V1 - V0)) PP_LEXST calls (bound $((VB / 10)))"; fi
+
+# ── Y / Z: the aarch64 backend's region scans (`_esx_rg_scan`, PP_A64_NATIVE_AT) ─────────────────────────────────
+# The cross compiler in the coverage mode, on row N's entry: the preprocessor is the x86 compiler's, so the extra
+# PP_LEXST calls are `_esx_rg_scan`'s walk to the closing syscall (Y); a raw `syscall(102)` (x86 getuid) before it
+# asks PP_A64_NATIVE_AT, which walks the entry from 0 (Z).
+(cd "$ROOT" && CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE="$D/cov.txt" "$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2> "$D/cc_a64.err") || true
+{ sed '$d' "$D/n.cyr"; printf 'var u = syscall(102);\nsyscall(60, m1999 & 255);\n'; } > "$D/nw.cyr"
+acount() {  # acount <file in $D>: "PP_LEXST _pp_run" compiling it for aarch64, or x
+    rm -f "$D/cov.txt"
+    arc=0; (cd "$D" && "$D/cc_a64" < "$1" > aprog 2> aprog.err) || arc=$?
+    if [ ! -s "$D/cov.txt" ] || [ "$arc" -ne 0 ] || [ ! -s "$D/aprog" ]; then echo x; return; fi
+    echo "$(count PP_LEXST) $(count _pp_run)"
+}
+if [ ! -s "$D/cc_a64" ]; then echo "FAIL: $G [Y/Z]: the coverage-mode build of src/main_aarch64.cyr produced nothing"; sed -n 1,5p "$D/cc_a64.err"; FAIL=1
+else
+    chmod +x "$D/cc_a64"
+    AN=$(acount n.cyr); AW=$(acount nw.cyr)
+    if [ "$AN" = x ] || [ "$AW" = x ] || [ "$CN" = x ]; then echo "FAIL: $G [Y/Z]: row N's entry did not compile for aarch64 ($AN / $AW)"; FAIL=1
+    else
+        set -- $CN; xL=$1; xR=$4
+        set -- $AN; aL=$1; aR=$2; dL=$((aL - xL)); dR=$((aR - xR))
+        if [ "$dL" -ge $((NB / 10)) ] || [ "$dR" -lt "$NL" ]; then echo "FAIL: $G [Y]: _esx_rg_scan over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 10))), $dR _pp_run calls (bound: at least $NL)"; FAIL=1
+        else echo "  ok [Y] _esx_rg_scan over a $NB-byte entry: $dL PP_LEXST calls, $dR runs stepped"; fi
+        set -- $AW; dL=$(($1 - aL)); dR=$(($2 - aR))
+        if [ "$dL" -ge $((NB / 10)) ] || [ "$dR" -lt "$NL" ]; then echo "FAIL: $G [Z]: PP_A64_NATIVE_AT over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 10))), $dR _pp_run calls (bound: at least $NL)"; FAIL=1
+        else echo "  ok [Z] PP_A64_NATIVE_AT over a $NB-byte entry: $dL PP_LEXST calls, $dR runs stepped"; fi
+    fi
 fi
 
 # ── P: the preprocessor's per-byte walks ─────────────────────────────────────────────────────────────────────
@@ -158,7 +376,48 @@ else
     elif [ "$W" -ge $((N * 2)) ]; then echo "FAIL: $G [P]: $W PP_SKIP_WS calls for $N included lines ($B bytes; bound $((N * 2)))"; FAIL=1
     elif [ "$X" -ge $((B / 4)) ]; then echo "FAIL: $G [P]: $X PP_LEXST calls for $B included bytes (bound $((B / 4)))"; FAIL=1
     else echo "  ok [P] $W PP_SKIP_WS calls for $N lines, $X PP_LEXST calls for $B bytes"; fi
+    PC=$(count _pp_copy); PH=$(count _pp_eol_hash)
+    if [ "$PC" -lt "$N" ] || [ "$PC" -ge $((N * 4)) ]; then echo "FAIL: $G [P2]: $PC _pp_copy calls for $N included lines (bound: at least one per line, under four)"; FAIL=1
+    elif [ "$PH" -lt "$N" ]; then echo "FAIL: $G [P2]: $PH _pp_eol_hash calls for $N comments (bound: at least one per comment)"; FAIL=1
+    else echo "  ok [P2] $PC _pp_copy calls, $PH _pp_eol_hash calls for $N included lines"; fi
+    PD=$(( $(count ISDEFINE) + $(count _bnd_inc_line) + $(count ISREF) ))
+    if [ "$PD" -ge $((N / 10)) ]; then echo "FAIL: $G [P3]: $PD ISDEFINE + _bnd_inc_line + ISREF calls for $N included lines (bound $((N / 10)))"; FAIL=1
+    else echo "  ok [P3] $PD ISDEFINE + _bnd_inc_line + ISREF calls for $N included lines (bound $((N / 10)))"; fi
 fi
+
+# ── E: READFILE's switches, read once per compile ───────────────────────────────────────────────────────────
+mkdir -p "$D/e"
+i=0; while [ $i -lt 40 ]; do printf 'var e%d = %d;\n' $i $i > "$D/e/i$i.cyr"; i=$((i + 1)); done
+printf 'include "i0.cyr"\nsyscall(60, e0 + 1);\n' > "$D/e/one.cyr"
+awk 'BEGIN { for (i = 0; i < 40; i++) printf "include \"i%d.cyr\"\n", i; print "syscall(60, e39 + 1);" }' > "$D/e/forty.cyr"
+ecount() {  # ecount <file>: `_read_env` calls compiling it, from its own directory (the includes are relative)
+    rm -f "$D/cov.txt"
+    erc=0; (cd "$D/e" && "$D/cc_cov" < "$1" > prog 2> prog.err) || erc=$?
+    if [ ! -s "$D/cov.txt" ] || [ "$erc" -ne 0 ]; then echo "FAIL: $G [E]: $1 did not compile (rc $erc)" >&2; echo x; return; fi
+    count _read_env
+}
+E1=$(ecount one.cyr); E40=$(ecount forty.cyr)
+if [ "$E1" = x ] || [ "$E40" = x ]; then FAIL=1
+else
+    chmod +x "$D/e/prog"; erc=0; "$D/e/prog" || erc=$?
+    if [ "$erc" -ne 40 ]; then echo "FAIL: $G [E]: the 40-include program exits $erc, not 40"; FAIL=1
+    elif [ "$E1" -lt 1 ]; then echo "FAIL: $G [E]: no _read_env call counted — the count broke"; FAIL=1
+    elif [ "$E40" -ge $((E1 + 4)) ]; then echo "FAIL: $G [E]: _read_env calls $E1 (1 include) -> $E40 (40 includes): READFILE reads the environment per include (bound $((E1 + 3)))"; FAIL=1
+    else echo "  ok [E] _read_env calls $E1 (1 include) -> $E40 (40 includes; bound $((E1 + 3)))"; fi
+fi
+# E2: the same one-include compile under `env -i`, with and without a 30,000-byte variable: every fn entry counted.
+etotal() {  # etotal [NAME=value]: all fn entries compiling one.cyr in an environment of just that
+    rm -f "$D/cov.txt"
+    erc=0; (cd "$D/e" && env -i "$@" "$D/cc_cov" < one.cyr > prog 2> prog.err) || erc=$?
+    if [ ! -s "$D/cov.txt" ] || [ "$erc" -ne 0 ]; then echo "FAIL: $G [E2]: one.cyr did not compile (rc $erc)" >&2; echo x; return; fi
+    awk '{ s += $1 } END { print s + 0 }' "$D/cov.txt"
+}
+EB=$(head -c 30000 /dev/zero | tr '\0' x)
+T0=$(etotal); T1=$(etotal PAD="$EB")
+if [ "$T0" = x ] || [ "$T1" = x ]; then FAIL=1
+elif [ "$T1" -le "$T0" ]; then echo "FAIL: $G [E2]: $T0 -> $T1 fn entries — the 30,000-byte variable cost nothing, the count broke"; FAIL=1
+elif [ $((T1 - T0)) -ge 60000 ]; then echo "FAIL: $G [E2]: a 30,000-byte variable adds $((T1 - T0)) fn entries ($(((T1 - T0) / 30000)) per byte; bound 2) — the environment is read through a call per byte"; FAIL=1
+else echo "  ok [E2] a 30,000-byte variable adds $((T1 - T0)) fn entries to a compile (bound 60,000)"; fi
 
 # ── S: struct names by index ─────────────────────────────────────────────────────────────────────────────────
 sgen() {  # sgen n > file: n structs, a fn taking a pointer to each, the last one called

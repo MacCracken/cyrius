@@ -32,16 +32,6 @@ fn PP_HASH_ID(S, pos): i64 {
     return h;
 }
 
-# 1 iff `b` can appear INSIDE an identifier (letter, digit or `_`). The macro pass
-# needs this to tell the START of a name from its middle. CHANGELOG [6.6.6]
-fn PP_IDBYTE(b): i64 {
-    if (b >= 65) { if (b <= 90) { return 1; } }
-    if (b >= 97) { if (b <= 122) { return 1; } }
-    if (b >= 48) { if (b <= 57) { return 1; } }
-    if (b == 95) { return 1; }
-    return 0;
-}
-
 # ⛔ v6.6.6 — IS `ip` THE START OF A MACRO INVOCATION?
 #
 # PP_MACRO_PASS decided that from the bytes alone: any upper-case byte began a
@@ -88,7 +78,7 @@ fn PP_MACRO_START(S, ip, lst): i64 {
     if (c < 65) { return 0; }
     if (c > 90) { return 0; }
     if (ip == 0) { return 1; }
-    if (PP_IDBYTE(load8(S + _SRCB + ip - 1)) == 1) { return 0; }
+    if (CCLASS(load8(S + _SRCB + ip - 1)) >= 2) { return 0; }   # an identifier byte before: the middle of a name
     return 1;
 }
 
@@ -101,7 +91,7 @@ fn PP_MACRO_LPAREN(S, ip, bl): i64 {
     while (mp < bl) {
         var mc = load8(S + _SRCB + mp);
         if (mc == 40) { return mp; }
-        if (PP_IDBYTE(mc) == 0) { return 0 - 1; }
+        if (CCLASS(mc) < 2) { return 0 - 1; }
         mp = mp + 1;
     }
     return 0 - 1;

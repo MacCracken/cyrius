@@ -230,8 +230,8 @@ fn GTCNT(S): i64 { return load64(S + 0x18C118); }
 fn STCNT(S, v): i64 { store64(S + 0x18C118, v); return 0; }
 fn GTI(S): i64 { return load64(S + 0x18C120); }
 fn STI(S, v): i64 { store64(S + 0x18C120, v); return 0; }
-fn GNPOS(S): i64 { return L64(S + 0x18C128); }
-fn SNPOS(S, v): i64 { S64(S + 0x18C128, v); return 0; }
+fn GNPOS(S): i64 { return load64(S + 0x18C128); }
+fn SNPOS(S, v): i64 { store64(S + 0x18C128, v); return 0; }
 
 # Phase 0 (v6.2.0): growable fixup table. The fixup entries — (codepos, var_idx)
 # pairs, 16 B each — lived in a FIXED 16 MiB region at S+0x107B000 hard-capped at
@@ -513,7 +513,7 @@ var _fnvb_base = 0;       # was 0x1C8000 fn_var_bytes (per-fn array-bytes attrib
 
 # v6.5.28 — FLOAT LITERAL side table, one i64 slot per literal: its correctly rounded binary64
 # BITS (since 6.6.10 — the lexer converts the digits exactly, _flit_bits in
-# src/frontend/lex/lex.cyr). The EMIT_FLOAT_LIT backends load FLIT_NUM as a 64-bit immediate. The
+# src/frontend/lex/number.cyr). The EMIT_FLOAT_LIT backends load FLIT_NUM as a 64-bit immediate. The
 # history below is why the table exists; the i64 numer/denom pair it describes overflowed in
 # its turn (past 18 fraction digits or a 2^63 digit string) and was double-rounded by the
 # runtime divide, both silently. CHANGELOG [6.6.10] (6.6.12: the unused denominator slot and
@@ -2708,8 +2708,8 @@ fn _write_out_failed(written, len, eno): i64 {
 # defer, secret, async, await, u128, bitget/bitset/bitclr, ret2/rethi).
 #
 # COUNT NOTE: 67, not the 51 a first pass finds. The lexer has TWO keyword paths —
-# `LEXKW_EXT` (lex.cyr:740, which `return`s a token) and the inline ADDTOK chain
-# (lex.cyr:900+) — and names longer than 8 chars are matched by a u64 compare PLUS
+# `LEXKW_EXT` (lex.cyr, which `return`s a token) and LEXID's inline ADDTOK chain
+# — and names longer than 8 chars are matched by a u64 compare PLUS
 # per-byte `load8` tails, so they never appear as a single decodable literal. Any
 # regex sweep over one path or over 8-byte literals alone silently under-counts by
 # 16 (f64_floor/f64_round/f64v_sqrt/f64v_fmadd/f64v_scale/f64v_axpy/f32v_fmadd/
@@ -2926,9 +2926,8 @@ fn TOKNAME(typ): i64 {
     # v6.4.77 — these two token numbers are DOUBLE-ASSIGNED by the lexer, so the
     # spelling cannot be recovered from the token type alone; name both. Verified
     # by decoding every keyword literal in lex.cyr (both the extended-keyword table
-    # that `return`s a token and the inline ADDTOK chain): 79 = `object`
-    # (lex.cyr:970) AND `f64_sqrt` (lex.cyr:1013); 111 = `stack` (lex.cyr:753) AND
-    # `callptr` (lex.cyr:990). They coexist because the grammar disambiguates by
+    # that `return`s a token, LEXKW_EXT, and LEXID's inline ADDTOK chain): 79 = `object`
+    # AND `f64_sqrt`; 111 = `stack` AND `callptr`. They coexist because the grammar disambiguates by
     # POSITION (`object;` is a top-level mode declaration, `f64_sqrt(x)` an
     # expression intrinsic; likewise `stack var b[N];` vs `callptr(...)`), and both
     # spellings still compile correctly — but the diagnostic previously picked one
@@ -3444,13 +3443,13 @@ var _pp_incdir_len = 0;
 var _pp_pkgver[128];
 var _pp_pkgver_len = 0;
 # v6.5.34 — where PP_EMIT_PKGVER put the declaration in the expanded buffer, and how long
-# it is. PP_PASS revisits that span at its tail: the declaration must be emitted at the TOP
-# (a global is NOT visible above its declaration — the assumption that it is, is what sent
-# the v6.5.33 attempt at this bug down an append-at-the-end path that could never work),
-# but "is it referenced?" cannot be answered until every include has been expanded. So it
-# is written optimistically and BLANKED WITH SPACES if the finished unit never names it —
-# same byte count, so no line or column moves, and whitespace emits no code, which is what
-# `auto_deps_verb_gate.sh` axis 5 actually requires.
+# it is. PP_RESOLVE_PKGVER (PREPROCESS's last step since 6.7.6) revisits that span: the
+# declaration must be emitted at the TOP (a global is NOT visible above its declaration — the
+# assumption that it is, is what sent the v6.5.33 attempt at this bug down an append-at-the-end
+# path that could never work), but "is it referenced?" cannot be answered until every include
+# has been expanded. So it is written optimistically and BLANKED WITH SPACES if the finished
+# unit never names it in code — same byte count, so no line or column moves, and whitespace
+# emits no code, which is what pkgver_visible_in_includes.sh axes 3 / 6 / 7 require.
 var _pp_pkgver_at = 0;
 var _pp_pkgver_declen = 0;
 
@@ -3488,7 +3487,7 @@ fn _wd_tick(S): i64 {
 #
 # This one is called from PEEKT's PAST-EOF branch, unconditionally. That costs nothing
 # on a clean compile because a clean compile NEVER takes that branch: LEX appends the
-# EOF token (`ADDTOK(S, 12, 0)`, lex.cyr:1730) so the EOF token itself sits at
+# EOF token (`ADDTOK(S, 12, 0)`, `_lex_eof_tok` in lex/string.cyr) so the EOF token itself sits at
 # GTCNT - 1 and reading it leaves GTI < GTCNT. Past-EOF PEEKT reads on valid input are
 # exactly ZERO — measured, not assumed (the self-host is byte-identical either way).
 #

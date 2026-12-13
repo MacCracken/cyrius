@@ -272,14 +272,56 @@ fn PP_LEXST_INSTR(st): i64 {
 # else { X = PP_LEXST(X, load8(B + I)); }` — never a bare PP_LEXST: this differs from PP_LEXST
 # only on a `#`, and the per-byte call into it cost ~3 % of self_compile (#inline refuses a
 # 4-parameter fn). file_marker_forge_refused.sh axis 26 is the census. CHANGELOG [6.7.11]
+# 6.7.20: LEXATTRWORD's own first test (a-z after the `#`) is asked inline first, as LEX asks it. CHANGELOG [6.7.20]
 fn PP_LEXST_AT(base, i, n, st): i64 {
     var c = load8(base + i);
     if (st == 0) {
         if (c == 35) {
-            if (LEXATTRWORD(base, i, n) != 0) { return 0; }
+            if (i + 2 < n) {
+                var c1 = load8(base + i + 1);
+                if (c1 >= 97) { if (c1 <= 122) { if (LEXATTRWORD(base, i, n) != 0) { return 0; } } }
+            }
         }
     }
     return PP_LEXST(st, c);
+}
+
+# ⚡ 6.7.20 — A WALK COPIES OR SKIPS A WHOLE RUN of the bytes that cannot move the machine (the rule above
+# PP_LEXST_INSTR), not one byte per trip round its loop: after a byte that leaves the walk inside a line, in code
+# (state 0) the run ends at the next LF, `"`, `#` or `'` (`_pp_code_end`); in a line comment (3) at the LF
+# (`_lex_eol`, a word at a time) — and PP_NEUT_FMARK's at a `#` too (`_pp_eol_hash`), so a `#@file` in the
+# middle of a comment still reaches its neutraliser. No byte inside a run moves the machine, ends a line or is a
+# directive's first byte, so the walk's state after the run is the state the byte loop reached; the run stops
+# before the next expansion-map record too (`_xm_next`, PP_IFDEF_PASS), which only the byte path translates.
+# PP_IFDEF_PASS and PP_PASS copy the run (_pp_copy); PP_NEUT_FMARK steps over it. CHANGELOG [6.7.20]
+fn _pp_code_end(b, p, lim): i64 {
+    while (p < lim) {
+        var c = load8(b + p);
+        if (c == 10) { return p; }
+        if (c == 34) { return p; }
+        if (c == 35) { return p; }
+        if (c == 39) { return p; }
+        p = p + 1;
+    }
+    return lim;
+}
+# The offset of the first LF or `#` in `b[p, n)`, or `n`: `_lex_eol`'s has-zero test over two patterns.
+fn _pp_eol_hash(b, p, n): i64 {
+    while (p + 8 <= n) {
+        var w = load64(b + p);
+        var x = w ^ 0x0A0A0A0A0A0A0A0A;
+        var y = w ^ 0x2323232323232323;
+        var t = ((x - 0x0101010101010101) & (x ^ 0xFFFFFFFFFFFFFFFF)) | ((y - 0x0101010101010101) & (y ^ 0xFFFFFFFFFFFFFFFF));
+        if ((t & 0x8080808080808080) != 0) { break; }
+        p = p + 8;
+    }
+    while (p < n) {
+        var c = load8(b + p);
+        if (c == 10) { return p; }
+        if (c == 35) { return p; }
+        p = p + 1;
+    }
+    return n;
 }
 
 # ⛔ v6.6.6 (the file-marker forge (private visibility) bug) — NEUTRALISE a forged `#@file` marker in a region of bytes.
@@ -335,6 +377,8 @@ fn PP_NEUT_FMARK(base, n): i64 {
             if (load8(base + i) == 35) { st = PP_LEXST_AT(base, i, n, st); } else { st = PP_LEXST(st, load8(base + i)); }
         }
         i = i + 1;
+        # 6.7.20: then the run that cannot move the machine nor hold a `#` (above `_pp_code_end`)
+        if (st == 3) { i = _pp_eol_hash(base, i, n); } elif (st == 0) { i = _pp_code_end(base, i, n); }
     }
     return 0;
 }
@@ -502,9 +546,15 @@ fn PP_A64_NATIVE_AT(S, off): i64 {
             if (m == 1) { dep = dep + 1; }
             if (m == 2) { if (dep > 0) { dep = dep - 1; } }
         }
-        if (load8(base + i) == 35) { st = PP_LEXST_AT(base, i, n, st); } else { st = PP_LEXST(st, load8(base + i)); }
-        if (c == 10) { bol = 1; } else { bol = 0; }
+        # A byte that cannot move the machine skips it, and inside a line the run that cannot move it is stepped over
+        # whole (above PP_LEXST_INSTR and `_pp_code_end`), as the preprocessor's walks do. CHANGELOG [6.7.20]
+        var adv = 1;
+        if (st == 0) { if (c != 34) { if (c != 35) { if (c != 39) { adv = 0; } } } } elif (st == 3) { if (c != 10) { adv = 0; } }
+        if (adv == 1) {
+            if (load8(base + i) == 35) { st = PP_LEXST_AT(base, i, n, st); } else { st = PP_LEXST(st, load8(base + i)); }
+        }
         i = i + 1;
+        if (c == 10) { bol = 1; } else { bol = 0; i = _pp_run(base, i, off, st, 0); }
     }
     if (dep > 0) { return 1; }
     return 0;
@@ -633,8 +683,12 @@ fn PP_EVAL_IF(S, src_base, pos): i64 {
     return 0;
 }
 
+# ⚠ 6.7.20 — the name may END the input: `pos + 6 == bl` is an `#endif` with no newline after it (the file's last
+# line). The bound was `>=`, so it was not a directive there — once 6.6.20 made an unclosed block an error, a valid
+# program whose last line is `#endif` (or `#endplat`, ISENDPLAT) was refused as "this #if ... has no matching #endif".
+# PP_NAMEBOUND takes the end of the input as a boundary; `#else` (ISELSE) always did. CHANGELOG [6.7.20]
 fn ISENDIF(S, pos, bl): i64 {
-    if (pos + 6 >= bl) { return 0; }
+    if (pos + 6 > bl) { return 0; }
     # "#endif" = 23 65 6E 64 69 66
     if (load8(S + pos) != 35) { return 0; }
     if (load8(S + pos + 1) != 101) { return 0; }
@@ -668,9 +722,9 @@ fn ISIFPLAT(S, pos, bl): i64 {
     return 1;
 }
 
-# "#endplat" = 23 65 6E 64 70 6C 61 74
+# "#endplat" = 23 65 6E 64 70 6C 61 74 — it may end the input, as ISENDIF's name may (6.7.20).
 fn ISENDPLAT(S, pos, bl): i64 {
-    if (pos + 8 >= bl) { return 0; }
+    if (pos + 8 > bl) { return 0; }
     if (load8(S + pos)     != 35)  { return 0; }
     if (load8(S + pos + 1) != 101) { return 0; }
     if (load8(S + pos + 2) != 110) { return 0; }

@@ -58,6 +58,7 @@
 #      → 2 FAIL / 5 ok: axis 5 and axis 7 (2 sites, 1 check). Axis 4 stays green,
 #      which is why the two include sites are separate axes.
 #   real tree → 7/7 green
+#   6.7.20 (one include handler for both passes): its pre-check deleted → axes 4, 5 and 7 (1 site, 0 checks)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -202,15 +203,18 @@ fi
 # ── axis 7 — census, derived from the source. Every place that HANDLES an
 #    ISINCLUDE match must carry the pre-check; the two counts are read from two
 #    different strings so one cannot be satisfied by editing the other.
+#    6.7.20: both passes call ONE handler (`_pp_include_line`, scout lexpp C6), so the floor is one site and two
+#    calls — PP_PASS's and PP_IFDEF_PASS's (axes 4 and 5 run each). CHANGELOG [6.7.20]
 nsites=$(grep -c 'if (ISINCLUDE(' src/frontend/lex/pp/pass.cyr || true)
 nchecks=$(grep -c 'PP_INCLUDE_NEEDS_QUOTE();' src/frontend/lex/pp/pass.cyr || true)
-if [ "$nsites" = "$nchecks" ] && [ "$nsites" -ge 2 ]; then
-    printf '  ok: axis 7 — %s ISINCLUDE handler sites, %s with the quote pre-check\n' \
-        "$nsites" "$nchecks"
+ncalls=$(grep -c '= _pp_include_line(S, ' src/frontend/lex/pp/pass.cyr || true)
+if [ "$nsites" = "$nchecks" ] && [ "$nsites" -ge 1 ] && [ "$ncalls" -ge 2 ]; then
+    printf '  ok: axis 7 — %s ISINCLUDE handler sites, %s with the quote pre-check, called from %s passes\n' \
+        "$nsites" "$nchecks" "$ncalls"
     pass=$((pass+1))
 else
-    printf '  FAIL: axis 7 — census: %s ISINCLUDE handler sites but %s pre-checks\n' \
-        "$nsites" "$nchecks"
+    printf '  FAIL: axis 7 — census: %s ISINCLUDE handler sites but %s pre-checks, %s pass calls (want 2)\n' \
+        "$nsites" "$nchecks" "$ncalls"
     fail=$((fail+1))
 fi
 

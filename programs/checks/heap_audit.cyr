@@ -30,12 +30,14 @@ fn _verify_heap_map(buf, n, anchor, byte_lit, human, region): i64 {
     return fail;
 }
 
-fn _verify_inline(buf, n, pattern, region): i64 {
+# `file` is the source `buf` holds, named in the failure: the input_buf row reads main.cyr, and its FAIL said "missing
+# from lex.cyr". CHANGELOG [6.7.20]
+fn _verify_inline(buf, n, pattern, region, file): i64 {
     var at = _find_str_from(buf, n, 0, pattern, strlen(pattern));
     if (at < 0) {
         _p("  "); _p(ANSI_RED); _p("FAIL"); _p(ANSI_RESET);
         _p(": cap-drift — "); _p(region); _p(" inline cap (");
-        _p(pattern); println(") missing from lex.cyr");
+        _p(pattern); _p(") missing from "); println(file);
         return 1;
     }
     return 0;
@@ -195,7 +197,7 @@ fn _cap_drift_gate(): i64 {
     # lex.cyr:240 (`if (tc >= 1048576)`), which has nothing to do with input_buf.
     # It therefore never verified the region it was labelled for. Now it scans
     # main.cyr for the actual read-loop bound.
-    fail = fail + _verify_inline(main_buf, main_n, "_SRC_CAP - bl", "input_buf");
+    fail = fail + _verify_inline(main_buf, main_n, "_SRC_CAP - bl", "input_buf", "src/main.cyr");
 
     # Cap 2: tok_names / identifier buffer (8 MB, v6.5.40 — relocated to the arena top and
     # grown from 512 KB; it was the third wall behind the 8 MB preprocess ceiling).
@@ -203,16 +205,16 @@ fn _cap_drift_gate(): i64 {
     # raised the pool 512 KB -> 8 MB and relocated it to the arena top, keeping the margin)
     # write window — see lex.cyr's NPOS_GUARD).
     fail = fail + _verify_heap_map(main_buf, main_n, "0xEC00000 tok_names", "[8388608]", "8MB", "tok_names");
-    fail = fail + _verify_inline(lex_buf, lex_n, ">= 8388336", "tok_names");
+    fail = fail + _verify_inline(lex_buf, lex_n, ">= 8388336", "tok_names", "src/frontend/lex/lex.cyr");
 
     # Cap 3: str_data (2 MB). Inline-only check — str_data's heap-map
     # line is structured differently; a _verify_heap_map call can be
     # added if a future refactor makes that line uniform.
-    fail = fail + _verify_inline(lex_buf, lex_n, ">= 2097152", "str_data");
+    fail = fail + _verify_inline(lex_buf, lex_n, ">= 2097152", "str_data", "src/frontend/lex/lex.cyr");
 
     if (fail == 0) {
         _p("  "); _p(ANSI_GREEN); _p("PASS"); _p(ANSI_RESET);
-        println(": cap-drift — input_buf (1MB) + tok_names (512KB) + str_data (2MB) all in sync");
+        println(": cap-drift — input_buf (24MB) + tok_names (8MB) + str_data (2MB) all in sync");
     }
     _check(label, fail);
     return fail;

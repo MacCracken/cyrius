@@ -55,9 +55,13 @@ Octal uses digits `0`–`7`; a `8` or `9` ends the literal. (There is no
 (`3.14`) is lexed as an `f64` float, and its value is the **correctly rounded** binary64 of
 the digits as written (round-half-even, any number of digits, subnormals, +inf past
 ~1.8e308) — the compiler converts it exactly and emits the bits as one immediate. There is
-no exponent form (`1e-9`): spell small constants out (`0.000000001`). Until 6.6.10 a literal
-with more than 18 fraction digits or a digit string ≥ 2^63 was silent garbage (often
-negative), and 16–18 digit literals were 1 ulp off on some values.
+no exponent form (`1e-9`): spell small constants out (`0.000000001`). A decimal literal that
+runs on into one — `1e-14`, `1.5e3`, `2E+3`, `1.e5` — is one error at the literal, `exponent
+notation is not supported in literals - write the value positionally (1e-14 is
+0.00000000000001)` (through 6.7.19 it was an integer-into-f64 warning and `expected ';', got
+identifier 'e'`). A hex `e` digit (`0x1e5`) and a name after a dot (`p.e5`) are untouched.
+Until 6.6.10 a literal with more than 18 fraction digits or a digit string ≥ 2^63 was silent
+garbage (often negative), and 16–18 digit literals were 1 ulp off on some values.
 
 An integer literal must fit in 64 bits: anything ≥ 2^64 — decimal, hex or octal — is a
 compile error (`integer literal does not fit in 64 bits`; until 6.6.10 it wrapped silently).
@@ -5643,7 +5647,10 @@ looked up a name ending in a tab and took the other arm, `#ifdef<TAB>X` was a co
 FOO as 0. An `#else` / `#elif` / `#endif` / `#endplat` with no open block, and a block
 still open at the end of the input, are ERRORS naming the directive's file and line
 (v6.6.20) — they used to be ignored, which is how the malformed openers above went
-unnoticed.
+unnoticed. A block takes ONE `#else`, and it is the block's last arm: a second `#else`,
+or an `#elif` below the `#else`, is an error at that directive — `#else after #else` /
+`#elif after #else`, with its file, line and column (6.7.20). Through 6.7.19 both were
+accepted silently and the arm after them never compiled.
 
 **Preprocessor limits.** Each table below is fixed-size, and past its limit the
 compile is refused with an error that names the limit (and the entry, where there
@@ -6803,6 +6810,25 @@ Locked means nothing is written in ANY verb: under `CYRIUS_LOCKED=1` a verb whos
 `cyrius update`, `deps --lock`, `deps --relock`, `lib sync` — is refused by name
 (`error: cyrius update writes lib/ and cyrius.lock, and CYRIUS_LOCKED=1 means nothing is written —
 refused …`); `deps --verify` and `lib sync --dry-run`, which write nothing, still run.
+
+**An include of a module `[deps] stdlib` does not list (6.7.20).** `include "lib/X.cyr"` resolves
+CWD-first; when the project's `lib/` has no such file, the Linux-hosted compilers read the
+toolchain's own copy from their store slot (`$CYRIUS_HOME/versions/<cycc's version>/lib/`). That
+file is in neither `lib/` nor `cyrius.lock` — `deps --locked` and `--verify` pass over it, and a
+toolchain change changes it unseen — so for a project whose dependencies it resolves (in every mode,
+`--locked` and local included) a compiling verb names it, where the compiler's diagnostics go:
+
+```
+hint: include "lib/sakshi.cyr" compiled the toolchain's copy — lib/ and cyrius.lock do not cover it; add "sakshi" to [deps] stdlib in cyrius.cyml
+```
+
+Once per file per run (a test compile says `[deps] stdlib (or [test] stdlib)`); not for a file such
+a file includes (listing it vendors its includes too — `-v` shows their notes), and not under `-q`.
+The build itself is unchanged. Underneath is a compiler switch, `CYRIUS_NOTE_STORE_INCLUDES=1`:
+with it cycc writes `note: "lib/X.cyr" read from the toolchain store (<file>), included by
+"<includer>"` (`"<source>"` for the entry) for each such file; the CLI sets it for its compiles,
+and without it a raw `cycc` prints nothing new. The PE and Mach-O compilers have no store fallback
+(the include does not open there). Through 6.7.19 the build said nothing.
 
 **`cyrius update` (6.7.6).** `update` first refreshes `lib/` exactly as `cyrius lib sync` does
 (6.7.12, D18): the declared `[deps] stdlib` set, its per-OS peers and the test scope's leaves, from

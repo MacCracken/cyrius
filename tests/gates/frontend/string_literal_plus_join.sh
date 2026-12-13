@@ -5,7 +5,7 @@
 #
 # THE CHANGE: `"ab" + "c"` is the bytes of each piece in order, one NUL and one intern — byte-identical to `"abc"` and the
 # same pointer. Until 6.7.19 it compiled as the SUM OF TWO ADDRESSES (no diagnostic). The lexer joins
-# (src/frontend/lex/lex.cyr `_lex_str_join` / `_lex_join_scan`): spaces, tabs, CR, LF and `#` comments may sit between
+# (src/frontend/lex/string.cyr `_lex_str_join` / `_lex_join_scan`): spaces, tabs, CR, LF and `#` comments may sit between
 # a piece, the `+` and the next piece; it STOPS at an include boundary (a `#@file` marker line), at an attribute word,
 # and, on the line an attribute token was emitted on, at that line's LF (a1). A `"a" + "b"` left unjoined reaches the
 # parser and is refused at its `+` (a2: `_strjoin_refuse` in the expression primary, the const evaluator, the #assert

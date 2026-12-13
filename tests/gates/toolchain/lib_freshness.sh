@@ -23,12 +23,11 @@
 #      NOT `file_exists("src/main.cyr")`, which downstream repos also satisfy
 #      (the v6.0.1 conflation bug).
 # PATTERN NOTE (v6.4.64): match `warning: ./lib/ shadows` EXACTLY, not the looser
-# "shadows version-pinned". cycc still emits its own legacy sentinel note
-# (`note: cwd ./lib/ shadows version-pinned ...`, src/frontend/lex/lex.cyr
-# _check_shadow_lib) which contains the same phrase — a loose grep here reports
-# cycc's note as ours and fails the fresh-lib case. The two mechanisms are
-# redundant by design for now; see
-# issues/archived/2026-07-14-converge-cycc-shadow-lib-sentinel.md.
+# "shadows version-pinned". cycc emitted its own legacy sentinel note until v6.4.66
+# (`note: cwd ./lib/ shadows version-pinned ...`, `_check_shadow_lib`, retired — see
+# src/frontend/lex/readfile.cyr) with the same phrase, so a loose grep reported cycc's
+# note as ours and failed the fresh-lib case; the exact match keeps a stray phrase from
+# passing for this check. issues/archived/2026-07-14-converge-cycc-shadow-lib-sentinel.md.
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CY="$ROOT/build/cyrius"

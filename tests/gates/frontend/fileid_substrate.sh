@@ -105,7 +105,58 @@ done
 DISTINCT=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$A" "$B" "$G" "$Z" "$Dl" "$E" | sort -u | wc -l | tr -d ' ')
 [ "$DISTINCT" = "3" ] || { echo "  FAIL: fileid-substrate — expected 3 distinct file ids, got $DISTINCT"; fail=1; }
 
+# 5. (6.7.20) MANY SPANS: a file's span is found by bisecting the file map (`_fm_span`, src/frontend/lex/filemap.cyr),
+#    not by walking every entry, so the partition is asserted at every position of a map of ~150 entries — 60 files
+#    each included from the main source between fns of its own, every fourth one with a NESTED include between its
+#    two fns (a resume marker each). fa_K / fb_K straddle the nested include: one id; every file its own id; the
+#    main source's 60 fns one id. And FM_SITE, the same lookup for a diagnostic: an error in the 38th file, in a
+#    nested one and on the main source's last line each names its file and line. Mutations (2026-12-12, a scratch
+#    tree): `_fm_span` answering the entry after the right one -> RED (1, 5a, 5b, 5c); the bisection stopping one
+#    entry short (`lo < hi - 1`) -> RED (1, 4, 5a, 5d).
+mkdir -p "$T/ms/lib"
+K=0
+while [ $K -lt 60 ]; do
+    {
+        printf 'fn fa_%d(): i64 { return %d; }\n' $K $K
+        if [ $((K % 4)) = 1 ]; then
+            printf 'include "lib/n%d.cyr"\n' $K
+            printf 'fn nn_%d(): i64 { return %d; }\n' $K $K > "$T/ms/lib/n$K.cyr"
+        fi
+        printf 'fn fb_%d(): i64 { return %d; }\n' $K $K
+    } > "$T/ms/lib/f$K.cyr"
+    printf 'fn mz_%d(): i64 { return %d; }\ninclude "lib/f%d.cyr"\n' $K $K $K >> "$T/ms/m.cyr"
+    K=$((K + 1))
+done
+printf 'fn main(): i64 { return fa_59() + fb_0() + mz_30(); }\nsyscall(60, main());\n' >> "$T/ms/m.cyr"
+( cd "$T/ms" && CYRIUS_FILEID_DUMP=1 "$CC" < m.cyr > /dev/null 2> dump.txt ) || true
+D5="$T/ms/dump.txt"
+fid5() { grep -E "^-?[0-9]+ [P-] $1\$" "$D5" | awk '{print $1}' | head -1; }
+M0=$(fid5 main); bad5=""
+K=0
+while [ $K -lt 60 ]; do
+    a=$(fid5 fa_$K); b=$(fid5 fb_$K); z=$(fid5 mz_$K)
+    if [ -z "$a" ] || [ "$a" != "$b" ]; then bad5="$bad5 f$K($a/$b)"; fi
+    if [ "$z" != "$M0" ]; then bad5="$bad5 mz_$K($z)"; fi
+    if [ $((K % 4)) = 1 ]; then n=$(fid5 nn_$K); if [ -z "$n" ] || [ "$n" = "$a" ]; then bad5="$bad5 n$K($n)"; fi; fi
+    K=$((K + 1))
+done
+DIST5=$(grep -E '^-?[0-9]+ [P-] (fa|nn)_[0-9]+$' "$D5" | awk '{print $1}' | sort -u | wc -l | tr -d ' ')
+NEG5=$(grep -cE '^-' "$D5" || true)
+if [ -n "$bad5" ] || [ "$DIST5" != 75 ] || [ -z "$M0" ] || [ "$NEG5" != 0 ]; then
+    echo "  FAIL: fileid-substrate — 5a many spans: partition broken:${bad5:- none}; $DIST5 distinct file ids (want 75), $NEG5 negative"; fail=1
+fi
+# 5b-5d: FM_SITE names the file and line of a diagnostic at three positions of the map.
+site5() {   # site5 <row> <file to break> <its new text> <expected error prefix>
+    rm -rf "$T/ms2"; cp -R "$T/ms" "$T/ms2"; printf '%b' "$3" > "$T/ms2/$2"
+    ( cd "$T/ms2" && "$CC" < m.cyr > /dev/null 2> err.txt ) || true
+    grep -qF "$4" "$T/ms2/err.txt" || { echo "  FAIL: fileid-substrate — $1: want '$4', got: $(grep -m1 error "$T/ms2/err.txt")"; fail=1; }
+}
+site5 5b lib/f37.cyr 'fn fa_37(): i64 { return 37; }\nfn fb_37(): i64 { return undefined_37; }\n' "error:lib/f37.cyr:2:"
+site5 5c lib/n41.cyr '\nfn nn_41(): i64 { return undefined_41; }\n' "error:lib/n41.cyr:2:"
+printf 'fn late(): i64 { return undefined_late; }\n' >> "$T/ms/m.cyr"
+site5 5d lib/f0.cyr 'fn fa_0(): i64 { return 0; }\nfn fb_0(): i64 { return 0; }\n' "error:<source>:123:"
+
 if [ "$fail" = "0" ]; then
-    printf "  PASS: fileid-substrate — fns partition by origin file (one.cyr=%s two.cyr=%s main=%s)\n" "$A" "$G" "$Dl"
+    printf "  PASS: fileid-substrate — fns partition by origin file (one.cyr=%s two.cyr=%s main=%s; 60 files + 15 nested: 75 ids, diagnostics at 3 map positions)\n" "$A" "$G" "$Dl"
 fi
 exit $fail

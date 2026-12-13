@@ -106,6 +106,10 @@ var _pp_raw_src = 1;   # 1 while S + _SRCB holds the raw main source (until PP_P
 var _pp_a64_nif = 0;
 var _pp_a64_nel = 0;
 var _pp_a64_on = 0;
+# 6.7.20 — bit d: level d's `#else` was seen, so a second `#else` or an `#elif` below it is an error
+# (`_pp_else_after`). PP_PUSH_LEVEL clears a level's bit; the state byte is left as it is (the #endif
+# arms read it as `!= 0`). CHANGELOG [6.7.20]
+var _pp_else_seen = 0;
 
 # v6.5.24 — bare-metal forbidden-module check (bare-metal deliverable #4, filed
 # 2026-06-28 as never-built and restored from `archived/` 2026-08-11 after being
@@ -212,10 +216,16 @@ fn PP_IS_HOST_ONLY(buf, n): i64 {
             }
         }
         var hc = load8(buf + i);
-        if (load8(buf + i) == 35) { lst = PP_LEXST_AT(buf, i, n, lst); } else { lst = PP_LEXST(lst, load8(buf + i)); }
-        in_string = PP_LEXST_INSTR(lst);
-        if (hc == 10) { bol = 1; } else { bol = 0; }
+        # A byte that cannot move the machine skips it, and inside a line the run that cannot move it is stepped over
+        # whole (directive.cyr, above PP_LEXST_INSTR and `_pp_code_end`), as the line passes do. CHANGELOG [6.7.20]
+        var adv = 1;
+        if (lst == 0) { if (hc != 34) { if (hc != 35) { if (hc != 39) { adv = 0; } } } } elif (lst == 3) { if (hc != 10) { adv = 0; } }
+        if (adv == 1) {
+            if (load8(buf + i) == 35) { lst = PP_LEXST_AT(buf, i, n, lst); } else { lst = PP_LEXST(lst, load8(buf + i)); }
+            in_string = PP_LEXST_INSTR(lst);
+        }
         i = i + 1;
+        if (hc == 10) { bol = 1; } else { bol = 0; i = _pp_run(buf, i, lim, lst, 0); }
     }
     return 0;
 }
@@ -378,7 +388,7 @@ fn _pp_err_name_at(S, base, pos, pre, npos, post): i64 {
 fn _pp_write_ident(p): i64 {
     var n = 0;
     while (n < 64) {
-        if (PP_IDBYTE(load8(p + n)) == 0) { break; }
+        if (CCLASS(load8(p + n)) < 2) { break; }
         n = n + 1;
     }
     _ew(p, n);
@@ -520,14 +530,22 @@ fn _pp_mod_scan(base, n, pos): i64 {
             hit = 0 - 1;
             if (cur >= 0) { if (ln > cl0) { if (ln <= mend) { hit = cur; hl0 = cl0; } } }
         }
+        # The line's bytes are walked as the line passes walk them — the machine skipped for a byte that cannot move
+        # it, and a run that cannot move it stepped over whole (directive.cyr, above PP_LEXST_INSTR and
+        # `_pp_code_end`): PP_PASS runs this over the whole entry on every compile without a cbt prelude.
+        # CHANGELOG [6.7.20]
         var go = 1;
         while (go == 1) {
             if (p >= n) { go = 0; }
             else {
                 var b = load8(base + p);
-                if (load8(base + p) == 35) { st = PP_LEXST_AT(base, p, n, st); } else { st = PP_LEXST(st, load8(base + p)); }
+                var adv = 1;
+                if (st == 0) { if (b != 34) { if (b != 35) { if (b != 39) { adv = 0; } } } } elif (st == 3) { if (b != 10) { adv = 0; } }
+                if (adv == 1) {
+                    if (load8(base + p) == 35) { st = PP_LEXST_AT(base, p, n, st); } else { st = PP_LEXST(st, load8(base + p)); }
+                }
                 p = p + 1;
-                if (b == 10) { go = 0; }
+                if (b == 10) { go = 0; } else { p = _pp_run(base, p, n, st, 0); }
             }
         }
         ln = ln + 1;
@@ -721,7 +739,7 @@ fn PP_MACRO_TEXT_FULL(): i64 {
 
 # ⛔ 6.6.20 (the if-nesting overflow bug) — push one #ifdef / #ifndef / #ifplat / #if level onto the per-level
 # state stack at S+0x197F10 and return the new depth. The stack is 64 bytes, one per level,
-# and none of the seven push sites (PP_PASS 4, PP_IFDEF_PASS 3) checked it: each deeper level
+# and none of the push sites (PP_PASS 4, PP_IFDEF_PASS 3; one, `_pp_cond_open`, since 6.7.20) checked it: each deeper level
 # wrote its state byte upward through live compiler state, and at ~344K levels into
 # gvar_initval, which _EMIT_GVAR_STATIC_INITS bakes into the image — a silent miscompile.
 # A hard error like PP_MACRO_TEXT_FULL, located: the matching #endif would pop a level that
@@ -732,6 +750,7 @@ fn PP_PUSH_LEVEL(S, base, pos, d, st): i64 {
         _die(1);
     }
     store8(S + 0x197F10 + d, st);
+    _pp_else_seen = _pp_else_seen & (0 - 1 - (1 << d));   # 6.7.20: a new level has seen no #else
     return d + 1;
 }
 
