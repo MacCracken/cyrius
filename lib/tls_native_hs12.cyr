@@ -3068,9 +3068,10 @@ fn tls_native_set_client_cert(ctx, cert, cert_len, is_der): i64 {
 
 # v6.2.8: mTLS client-auth — install the CLIENT's own private key (the signer
 # for the client CertificateVerify). `_tn_load_privkey` auto-detects PEM (0x2D)
-# vs DER and the algorithm (Ed25519 / ECDSA P-256 / P-384; RSA-PSS signing is
-# not yet wired in sigil → TLS_ERR_KEY_UNSUPPORTED). CLIENT role only. Pair with
-# `tls_native_set_client_cert`. Returns TLS_OK / negative TLS_ERR_*.
+# vs DER and the algorithm (Ed25519 / ECDSA P-256 / P-384). An RSA key is refused,
+# TLS_ERR_KEY_UNSUPPORTED: sigil ships the RSA signers, the TLS signer does not take
+# them (issues/2026-10-08-native-tls-capability-limits.md, item 1). CLIENT role only.
+# Pair with `tls_native_set_client_cert`. Returns TLS_OK / negative TLS_ERR_*.
 fn tls_native_set_client_key(ctx, key, key_len): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     if (load64(ctx + TLS_CTX_OFF_ROLE) != TLS_ROLE_CLIENT) { return TLS_ERR_PROTOCOL; }

@@ -662,6 +662,11 @@ check "lib/regression.cyr: no untracked deferral (a quoted codesign message is n
 # issue now. Met beside issues/2026-11-11-fdlopen-dynlib-raw-syscalls-warn-on-every-pe-build.md.
 lint_run --strict-deferrals "$ROOT/lib/dynlib.cyr" || :
 check "lib/dynlib.cyr: no untracked deferral (the closed NSS / TLS-bootstrap arc is cross-referenced)" "0 0 untracked deferrals" "$LRC $(grep 'untracked deferrals' "$T/lo" "$T/le" | sed 's/^[^:]*://')"
+# 6.7.20: tls_native_set_client_key's comment said "RSA-PSS signing is not yet wired in sigil" — an
+# untracked note, and a stale premise (sigil ships the RSA signers; the TLS signer is the gap). It
+# names the tracking issue now. Met beside issues/2026-12-07-atomic-has-no-acquire-load.md.
+lint_run --strict-deferrals "$ROOT/lib/tls_native_hs12.cyr" || :
+check "lib/tls_native_hs12.cyr: no untracked deferral (the RSA-key gap names its issue)" "0 0 untracked deferrals" "$LRC $(grep 'untracked deferrals' "$T/lo" "$T/le" | sed 's/^[^:]*://')"
 
 echo ""
 nhard=$(wc -l < "$T/hard" | tr -d ' ')
