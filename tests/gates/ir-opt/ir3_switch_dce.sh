@@ -70,20 +70,34 @@ check "CYRIUS_IR=3"  1 "$(run CYRIUS_IR=3)"
 # ── AXIS 2: the corpus test this closes. `switch_dispatch` was one of the EIGHT residual
 # default-vs-IR=3 exit mismatches the v6.5.2 gate recorded; it exited 18 under IR=3.
 echo "axis 2 — tests/tcyr/codegen/switch_dispatch.tcyr under CYRIUS_IR=3 (want 0, was 18):"
-cat tests/tcyr/codegen/switch_dispatch.tcyr | CYRIUS_IR=3 "$CC" > "$D/sd" 2>/dev/null
+CYRIUS_IR=3 "$CC" < tests/tcyr/codegen/switch_dispatch.tcyr > "$D/sd" 2>/dev/null || true
 chmod +x "$D/sd" 2>/dev/null
-timeout 60 "$D/sd" >/dev/null 2>&1
-check "switch_dispatch" 0 "$?"
+rc=0; timeout 60 "$D/sd" >/dev/null 2>&1 || rc=$?
+check "switch_dispatch" 0 "$rc"
 
 # ── AXIS 3: structural. Every raw byte emit inside ESWITCH_DISPATCH_PRE must be immediately
 # preceded by a marker. This is the invariant, not the instance — it fails if someone adds a
 # third raw emit without re-arming, which no behavioural test would catch until a consumer
-# miscompiled. Counts `_IR_REC0(...IR_RAW_EMIT)` vs `E3(S, 0x...)` inside the fn body.
+# miscompiled. Each `E3(S, 0x...)`-style line in the fn body must follow a
+# `_IR_REC0(S, IR_RAW_EMIT)` line (comment lines between them skipped).
+# 6.7.20: the prelude's `sub` / `cmp` go through ESUBR / ECMPR, which record IR_SUB / IR_CMP nodes of
+# their own, so no raw emit is left. The axis counted markers against raw emits with `grep -c`: its
+# zero count stopped the gate under bash -eo pipefail (grep -c exits 1 there), and with one marker
+# left at the top a first raw emit added unmarked passed the count. It now checks each raw emit's
+# own marker, awk reading the body from a file. Mutations (6.7.20, a scratch root): 6.7.19's prelude
+# with its second re-arm dropped, and this prelude with one unmarked `E3` added -> RED here, each "got 1"
+# (the count passed both). CHANGELOG [6.7.20]
 echo "axis 3 — ESWITCH_DISPATCH_PRE re-arms the marker before every raw emit:"
-body=$(awk '/^fn ESWITCH_DISPATCH_PRE/,/^}/' src/backend/x86/emit.cyr)
-raw=$(printf '%s\n' "$body" | grep -cE '^[[:space:]]*E[0-9]\(S, 0x')
-mark=$(printf '%s\n' "$body" | grep -cE '_IR_REC0\(S, IR_RAW_EMIT\)')
-check "markers >= raw emits" "yes" "$([ "$mark" -ge "$raw" ] && echo yes || echo "no ($mark markers, $raw raw emits)")"
+awk '/^fn ESWITCH_DISPATCH_PRE/,/^}/' src/backend/x86/emit.cyr > "$D/pre.body"
+if [ -s "$D/pre.body" ]; then
+    set -- $(awk '/^[[:space:]]*#/ { next }
+        /^[[:space:]]*E[0-9]\(S, 0x/ { raw++; if (prev !~ /_IR_REC0\(S, IR_RAW_EMIT\)/) bare++ }
+        { prev = $0 }
+        END { print raw + 0, bare + 0 }' "$D/pre.body")
+    check "raw emits without their own marker ($1 raw emits)" 0 "$2"
+else
+    check "ESWITCH_DISPATCH_PRE found in src/backend/x86/emit.cyr" "yes" "no"
+fi
 
 # ── AXIS 4: default codegen must be untouched. Markers emit no bytes, so a program built by
 # this compiler must be byte-identical to one built before the fix. Uses the tree's own
@@ -91,8 +105,8 @@ check "markers >= raw emits" "yes" "$([ "$mark" -ge "$raw" ] && echo yes || echo
 echo "axis 4 — default (non-IR) codegen is byte-identical for a sample of the corpus:"
 n_ok=0; n_bad=0
 for f in tests/tcyr/codegen/switch_dispatch.tcyr tests/tcyr/stdlib/vec_sort.tcyr programs/cyrfmt.cyr; do
-    cat "$f" | "$CC" > "$D/o1" 2>/dev/null
-    cat "$f" | "$CC" > "$D/o2" 2>/dev/null
+    "$CC" < "$f" > "$D/o1" 2>/dev/null || true
+    "$CC" < "$f" > "$D/o2" 2>/dev/null || true
     if cmp -s "$D/o1" "$D/o2"; then n_ok=$((n_ok + 1)); else n_bad=$((n_bad + 1)); fi
 done
 check "deterministic default builds" 0 "$n_bad"
