@@ -37,6 +37,40 @@ fn _pexpr_bit_ps(S, typ, ps): i64 {
     return ps;
 }
 
+# The lib/overflow.cyr helper `+|` / `+?` / `-|` / `-?` (token `typ`) calls, else 0. CHANGELOG [6.7.20]
+fn _pexpr_ovf_name(typ): i64 {
+    if (typ == 114) { return "_sat_add_i64"; }
+    if (typ == 115) { return "_chk_add_i64"; }
+    if (typ == 117) { return "_sat_sub_i64"; }
+    if (typ == 118) { return "_chk_sub_i64"; }
+    return 0;
+}
+# `&` / `|` / `^` (token `typ`, the cursor on it): a constant right term folds into the left constant when both and
+# the result are in 1..0xFFFF (6.7.14: a name, or a literal's whole term — _cf_can); else the term is evaluated and
+# combined. 1; 0 when `typ` is none of the three (the cursor unmoved). CHANGELOG [6.7.20]
+fn _pexpr_bitop(S, typ): i64 {
+    if (typ != 27) { if (typ != 35) { if (typ != 36) { return 0; } } }
+    STI(S, GTI(S) + 1);
+    if (_cf_can(S) == 1) {
+        var crv = _cf_v;
+        if (crv > 0) { if (crv < 0x10000) {
+                var cfr = _cfv & crv;
+                if (typ == 35) { cfr = _cfv | crv; }
+                if (typ == 36) { cfr = _cfv ^ crv; }
+                if (cfr > 0) { if (cfr < 0x10000) {
+                        STI(S, _cf_e); SCP(S, _cfp); EMOVI(S, cfr); _cfv = cfr;
+                        return 1;
+                    } }
+            } }
+    }
+    EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S);
+    if (typ == 27) { EANDR(S); }
+    elif (typ == 35) { EORR(S); }
+    else { EXORR(S); }
+    _cfo = 0;
+    return 1;
+}
+
 fn _PEXPR_IMPL(S): i64 {
     var _xbeg = GTI(S);   # every `+` / `-` dispatch's lhs starts here (left-assoc) (6.6.6)
     PARSE_TERM(S);
@@ -76,126 +110,47 @@ fn _PEXPR_IMPL(S): i64 {
             }
             if (addst <= 0) { _INT_F64_MIX(S); }
         }
-        else { if (typ == 7) {
-                var subst = _op_lst(S, _xbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
-                STI(S, GTI(S) + 1);
-                if (subst == F64_TYID) { ESPILL(S); PARSE_TERM(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 1); SESTYPE(S, F64_TYID); _cfo = 0; }
-                elif (subst == F32_TYID) { ESPILL(S); PARSE_TERM(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 1); SESTYPE(S, F32_TYID); _cfo = 0; }
-                elif (subst > 0) { EMIT_OP_DISPATCH(S, subst, "sub", 3, _xbeg); _cfo = 0; ps = GPSC(S); }   # 6.7.9
-                else {
-                    var sub_can_fold = _cf_can(S);   # 6.7.14
-                    if (sub_can_fold == 1) {
-                        var crv = _cf_v;
-                        if (crv == 0) { STI(S, _cf_e); }
-                        elif (crv > 0) {
-                            var cfr = _cfv - crv;
-                            if (cfr >= 0) {
-                                STI(S, _cf_e); SCP(S, _cfp); EMOVI(S, cfr); _cfv = cfr;
-                            } else { EPUSHR(S); SPSC(S, 0); _RHS_T(S); _ptr_sub(S, ps); ps = GPSC(S); _cfo = 0; }
-                        }
-                        else { EPUSHR(S); SPSC(S, 0); _RHS_T(S); _ptr_sub(S, ps); ps = GPSC(S); _cfo = 0; }
-                    } else { EPUSHR(S); SPSC(S, 0); _RHS_T(S); _ptr_sub(S, ps); ps = GPSC(S); _cfo = 0; }
-                }
-                if (subst <= 0) { _INT_F64_MIX(S); }
-            }
-            # v5.6.2: +| / +? / -| / -? — saturating / checked add/sub.
-            # Compiles to a call into lib/overflow.cyr. No constant-fold
-            # path; let the helper handle any corner cases. SPSC(0) during
-            # PARSE_TERM so pointer scaling doesn't apply (overflow ops
-            # are defined on integers only), and the RESULT is an integer
-            # too: no step, so with `q: *i32` `(q +| 1) + 1` is q + 2 — it
-            # restored q's step, q + 5 (6.6.17-6.7.10; the user's decision
-            # (a), 2026-10-13). CHANGELOG [6.7.11]
-            else { if (typ == 114) {
-                    STI(S, GTI(S) + 1);
-                    EPUSHR(S);
-                    SPSC(S, 0);
-                    PARSE_TERM(S);
-                    EPUSHR(S);
-                    EMIT_OVF_CALL(S, "_sat_add_i64");
-                    SPSC(S, 0); ps = 0;
-                    _cfo = 0;
-                }
-                else { if (typ == 115) {
-                        STI(S, GTI(S) + 1);
-                        EPUSHR(S);
-                        SPSC(S, 0);
-                        PARSE_TERM(S);
-                        EPUSHR(S);
-                        EMIT_OVF_CALL(S, "_chk_add_i64");
-                        SPSC(S, 0); ps = 0;
-                        _cfo = 0;
+        elif (typ == 7) {
+            var subst = _op_lst(S, _xbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
+            STI(S, GTI(S) + 1);
+            if (subst == F64_TYID) { ESPILL(S); PARSE_TERM(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 1); SESTYPE(S, F64_TYID); _cfo = 0; }
+            elif (subst == F32_TYID) { ESPILL(S); PARSE_TERM(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 1); SESTYPE(S, F32_TYID); _cfo = 0; }
+            elif (subst > 0) { EMIT_OP_DISPATCH(S, subst, "sub", 3, _xbeg); _cfo = 0; ps = GPSC(S); }   # 6.7.9
+            else {
+                var sub_can_fold = _cf_can(S);   # 6.7.14
+                if (sub_can_fold == 1) {
+                    var crv = _cf_v;
+                    if (crv == 0) { STI(S, _cf_e); }
+                    elif (crv > 0) {
+                        var cfr = _cfv - crv;
+                        if (cfr >= 0) {
+                            STI(S, _cf_e); SCP(S, _cfp); EMOVI(S, cfr); _cfv = cfr;
+                        } else { EPUSHR(S); SPSC(S, 0); _RHS_T(S); _ptr_sub(S, ps); ps = GPSC(S); _cfo = 0; }
                     }
-                    else { if (typ == 117) {
-                            STI(S, GTI(S) + 1);
-                            EPUSHR(S);
-                            SPSC(S, 0);
-                            PARSE_TERM(S);
-                            EPUSHR(S);
-                            EMIT_OVF_CALL(S, "_sat_sub_i64");
-                            SPSC(S, 0); ps = 0;
-                            _cfo = 0;
-                        }
-                        else { if (typ == 118) {
-                                STI(S, GTI(S) + 1);
-                                EPUSHR(S);
-                                SPSC(S, 0);
-                                PARSE_TERM(S);
-                                EPUSHR(S);
-                                EMIT_OVF_CALL(S, "_chk_sub_i64");
-                                SPSC(S, 0); ps = 0;
-                                _cfo = 0;
-                            }
-                            else { if (typ == 27) {
-                                    # AMPERSAND — binary AND
-                                    STI(S, GTI(S) + 1);
-                                    var and_can_fold = _cf_can(S);   # 6.7.14
-                                    if (and_can_fold == 1) {
-                                        var crv = _cf_v;
-                                        if (crv > 0) { if (crv < 0x10000) {
-                                                var cfr = _cfv & crv;
-                                                if (cfr > 0) { if (cfr < 0x10000) {
-                                                        STI(S, _cf_e); SCP(S, _cfp); EMOVI(S, cfr); _cfv = cfr;
-                                                    } else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EANDR(S); _cfo = 0; } }
-                                                else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EANDR(S); _cfo = 0; }
-                                            } else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EANDR(S); _cfo = 0; } }
-                                        else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EANDR(S); _cfo = 0; }
-                                    } else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EANDR(S); _cfo = 0; }
-                                }
-                                else { if (typ == 35) {
-                                        # PIPE — binary OR
-                                        STI(S, GTI(S) + 1);
-                                        var or_can_fold = _cf_can(S);   # 6.7.14
-                                        if (or_can_fold == 1) {
-                                            var crv = _cf_v;
-                                            if (crv > 0) { if (crv < 0x10000) {
-                                                    var cfr = _cfv | crv;
-                                                    if (cfr > 0) { if (cfr < 0x10000) {
-                                                            STI(S, _cf_e); SCP(S, _cfp); EMOVI(S, cfr); _cfv = cfr;
-                                                        } else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EORR(S); _cfo = 0; } }
-                                                    else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EORR(S); _cfo = 0; }
-                                                } else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EORR(S); _cfo = 0; } }
-                                            else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EORR(S); _cfo = 0; }
-                                        } else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EORR(S); _cfo = 0; }
-                                    }
-                                    else { if (typ == 36) {
-                                            # CARET — binary XOR
-                                            STI(S, GTI(S) + 1);
-                                            var xor_can_fold = _cf_can(S);   # 6.7.14
-                                            if (xor_can_fold == 1) {
-                                                var crv = _cf_v;
-                                                if (crv > 0) { if (crv < 0x10000) {
-                                                        var cfr = _cfv ^ crv;
-                                                        if (cfr > 0) { if (cfr < 0x10000) {
-                                                                STI(S, _cf_e); SCP(S, _cfp); EMOVI(S, cfr); _cfv = cfr;
-                                                            } else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EXORR(S); _cfo = 0; } }
-                                                        else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EXORR(S); _cfo = 0; }
-                                                    } else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EXORR(S); _cfo = 0; } }
-                                                else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EXORR(S); _cfo = 0; }
-                                            } else { EPUSHR(S); PARSE_TERM(S); EMOVCA(S); EPOPR(S); EXORR(S); _cfo = 0; }
-                                        }
-                                        else { go = 0; }
-                                    } } } } } } } }
+                    else { EPUSHR(S); SPSC(S, 0); _RHS_T(S); _ptr_sub(S, ps); ps = GPSC(S); _cfo = 0; }
+                } else { EPUSHR(S); SPSC(S, 0); _RHS_T(S); _ptr_sub(S, ps); ps = GPSC(S); _cfo = 0; }
+            }
+            if (subst <= 0) { _INT_F64_MIX(S); }
+        }
+        # v5.6.2: +| / +? / -| / -? — saturating / checked add/sub.
+        # Compiles to a call into lib/overflow.cyr (`_pexpr_ovf_name`). No constant-fold
+        # path; let the helper handle any corner cases. SPSC(0) during
+        # PARSE_TERM so pointer scaling doesn't apply (overflow ops
+        # are defined on integers only), and the RESULT is an integer
+        # too: no step, so with `q: *i32` `(q +| 1) + 1` is q + 2 — it
+        # restored q's step, q + 5 (6.6.17-6.7.10; the user's decision
+        # (a), 2026-10-13). CHANGELOG [6.7.11]
+        elif (_pexpr_ovf_name(typ) != 0) {
+            STI(S, GTI(S) + 1);
+            EPUSHR(S);
+            SPSC(S, 0);
+            PARSE_TERM(S);
+            EPUSHR(S);
+            EMIT_OVF_CALL(S, _pexpr_ovf_name(typ));
+            SPSC(S, 0); ps = 0;
+            _cfo = 0;
+        }
+        elif (_pexpr_bitop(S, typ) == 0) { go = 0; }   # `& | ^`
         ps = _pexpr_bit_ps(S, typ, ps);   # 6.7.9: `& | ^` give no pointer
     }
     return 0;
