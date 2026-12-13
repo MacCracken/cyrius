@@ -244,6 +244,15 @@
 #   M-U1 `_vrcv_nofnw` answering 0 (measured)       -> RED 24: H5 H12-H16 on all four legs (the refusal's line came
 #       back; H5 too: the declaration asks `_vrcv_nofnw` now)
 #   M-U2 `_ret_vec_rule` without its `_vrcv_nofnw` test (measured) -> RED 12: H14-H16 on all four legs
+# 6.7.20 (met in pdecl's C3, the struct receive's merge) — A CALL RETURNING A STRUCT INTO A VECTOR LOCAL IS THE RECEIVE'S
+# REFUSAL, NAMING IT, at every spelling. Unwrapped and by name (`var v: f64v2 = mq(41);`, a struct of 9 B or more, an
+# explicit or inferred generic one) PARSE_VAR's lookahead took it for the struct receive with the vector's descriptor
+# as the sid — the struct tables read at that index, out of their range — and refused it "fn return struct-id differs
+# from declared var type", where `(mq(41))`, `callptr(&mq, 41)`, `s.mq()` and an 8-byte struct got the receive's line.
+# Rows H (plain, "- got `mq`" / `mp` / `mb`): H17 a 16-byte struct into f64v2, H18 a 24-byte one into f64v4, H19 an
+# explicit generic `mb<i64>(41)` into f64v2, H20 an inferred `mb(41)` into i8v16; H21 the wrapped `(mq(41))`, as before.
+#   M-SV1 the lookahead without its `pscale > 0 - 2048` test (the tree before; measured) -> RED 16: H17-H20 on all four
+#       legs (the struct-id line)
 #
 # ⛔ 6.7.14 (D43, the user's decision, 2026-10-16; issues/archived/2026-10-15-ret2-in-vector-returning-fn-compiles.md) — `ret2(a, b)`
 # AS A STATEMENT IN A VECTOR-RETURNING FN IS REFUSED by the 6.6.6 rule's text, as `return (a, b);` (X10) and
@@ -4603,6 +4612,13 @@ fn mkv(a, b): f64v2 { var v: f64v2; store64(&v, a); store64(&v + 8, b); return v
 fn lanes(x: f64v2): i64 { return load64(&x) * 10 + load64(&x + 8); }
 fn sc(a, b) { return a + b; }
 '
+HSH="$HH"'struct Q2 { a: i64; b: i64; }
+struct Q3 { a: i64; b: i64; c: i64; }
+struct BX<T> { v: T; w: i64; u: i64; }
+fn mq(n: i64): Q2 { var q: Q2; q.a = n; q.b = 7; return q; }
+fn mp(n: i64): Q3 { var q: Q3; q.a = n; q.b = 7; q.c = 1; return q; }
+fn mb<T>(n: T): BX<T> { var b: BX<T>; b.v = n; b.w = 7; b.u = 1; return b; }
+'
 h_src() {  # $1 row id -> source on stdout
     case "$1" in
     H1) printf '%s' 'fn mkv(a, b): f64v2 { var v: f64v2; store64(&v, a); store64(&v + 8, b); return v; }
@@ -4659,9 +4675,24 @@ syscall(60, run());
     H16) printf '%s' 'fn bad(): f64v2 { return f64v2_splat(1.0); }
 syscall(60, 1);
 ' ;;
+    H17) printf '%s' "$HSH"'fn run(): i64 { var v: f64v2 = mq(41); return lanes(v); }
+syscall(60, run());
+' ;;
+    H18) printf '%s' "$HSH"'fn run(): i64 { var v: f64v4 = mp(41); return 1; }
+syscall(60, run());
+' ;;
+    H19) printf '%s' "$HSH"'fn run(): i64 { var v: f64v2 = mb<i64>(41); return lanes(v); }
+syscall(60, run());
+' ;;
+    H20) printf '%s' "$HSH"'fn run(): i64 { var v: i8v16 = mb(41); return 1; }
+syscall(60, run());
+' ;;
+    H21) printf '%s' "$HSH"'fn run(): i64 { var v: f64v2 = (mq(41)); return lanes(v); }
+syscall(60, run());
+' ;;
     esac
 }
-H_ROWS="H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11 H12 H13 H14 H15"
+H_ROWS="H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11 H12 H13 H14 H15 H17 H18 H19 H20 H21"
 h_kind() {  # undef = the undefined-function path alone; hint = refused with the hint; plain = refused without it
     case "$1" in
     H5|H9|H12|H13|H14|H15) echo undef;;
@@ -4672,7 +4703,7 @@ h_kind() {  # undef = the undefined-function path alone; hint = refused with the
 h_got() {  # what the refusal names
     case "$1" in
     H1) echo '5';; H2|H6) echo 'load64';; H3) echo '&w';; H4|H8) echo 'callptr';; H7) echo 'fncall2';;
-    H10) echo '*x';; H11) echo '(...)';; *) echo '';;
+    H10) echo '*x';; H11|H21) echo '(...)';; H17) echo 'mq';; H18) echo 'mp';; H19|H20) echo 'mb';; *) echo '';;
     esac
 }
 # ---- 6.7.14 (D43): `ret2` in a vector-returning fn (rows T refused once, rows U run) ----------

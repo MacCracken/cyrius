@@ -2458,7 +2458,9 @@ name (`a value-form vector local is initialised only
 from a local of its type, a call declared to return it (..) or a dereference of a pointer to its
 type (`*p`) - got `5``): a callee held in a variable (`callptr(fp, 41, 7)`, `fncall2(fp, 41, 7)`; an
 unannotated `var v = callptr(fp, ..)` is one word), a word (`5`, `load64(&w)`, `&w`, a scalar local
-or call), the dereference of an untyped word (`*x`). Through a fn pointer held in a variable — the
+or call), a call returning a struct (`var v: f64v2 = mq(41);` *… got `mq`* — 6.7.20: unwrapped and by name too,
+which through 6.7.19 a struct of 9 bytes or more turned into *fn return struct-id differs from declared var type*),
+the dereference of an untyped word (`*x`). Through a fn pointer held in a variable — the
 one source whose refusal adds `; through a fn pointer held in a variable, give the target an
 out-pointer` — give the target an out-pointer and have it store the lanes — `var v: f64v2 =
 mkv(0, 0); var ig = callptr(fp, &v, 41, 7);` — which carries every lane on every target. A call to a
