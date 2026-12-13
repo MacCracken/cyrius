@@ -128,6 +128,14 @@
 #      5,000: 8 s); the tree 1,776,717 -> 2,354,317 (1.33x; 5,000: 1.3 s) — one forward walk whose cursor the next
 #      query advances. Bound: 1,600 under 2x the TOKTYP calls of 1,200; both refused with the cap's error and the
 #      same diagnostics as the walk gives (the corpus and the cap programs, byte-identical at the change).
+#   TE (6.7.20) `_tok_enclosing_fn` (parse/types/tuple.cyr) — the fn whose signature or body holds a tuple type, an
+#      un-annotated tuple literal, a tuple return or a `dyn` (refused in a generic fn, R4 / T11) — walked back to the
+#      nearest `fn` and over that fn's whole body per question: N of them in one body read O(N x body) tokens, and a
+#      tuple global after the fn walked back to it and over its body too. One fn of N `var tK: (i64, i64) = (K, 2);
+#      var wK = (K, 3); var oK: dyn Sh = &q;` with N tuple globals after it: the parent read 84,344,204 TOKTYP at
+#      500, 334,936,454 at 1,000 (3.97x; 4,000 tuple locals alone: 3.6 s); the tree 1,173,501 -> 2,345,001 (2.00x) —
+#      one region memo (the fn token, its signature's end, its body's `}`) that the next question extends. Bound:
+#      1,000 under 3x the TOKTYP calls of 500, at least 4 questions per K; the program exits 204.
 #   DG a `#deprecated` global warns once per site (`_dep_seen`, parse/fn/call.cyr), and every reference of it asks —
 #      re-resolutions included: the memory was a list scanned whole per question, so N reads cost O(N^2) — the
 #      parent: 499,511 vec_get calls at 1,000 reads, 1,999,011 at 2,000 (4.00x; a const read 20,000 times compiled in
@@ -170,6 +178,8 @@
 # answers) -> RED.
 # D: the parent of its fix -> RED (392%); `_tok_name_decl` never reusing its walk -> RED; `_gs_sval_big` without
 # the `_rbn_has` filter -> RED.
+# TE (6.7.20): the parent of its fix -> RED (397%); `_tef_near` walking from `ti` every time (the memo's extent
+# never used, the same answers) -> RED (397%).
 # DG (6.7.20): the parent of its fix -> RED (400%); `_dep_seen` straight to its list (the mark skipped, the same
 # answers) -> RED (400%).
 # E (6.7.20): the parent of its fix (READFILE reading both switches per include) -> RED (40 -> 118).
@@ -522,6 +532,31 @@ if run_refused "$D/w1.cyr"; then
         elif [ "$W1" -lt 1 ] || [ "$W2" -ge $((W1 * 2)) ]; then
             echo "FAIL: $G [W]: TOKTYP calls $W1 (1,200 impls) -> $W2 (1,600): $((W2 * 100 / (W1 + 1)))% (bound 200%)"; FAIL=1
         else echo "  ok [W] TOKTYP calls $W1 (1,200 impls) -> $W2 (1,600), $((W2 * 100 / W1))% (bound 200%; $WA _arr_fn_tparam calls)"; fi
+    fi
+fi
+
+# ── TE: the fn enclosing a tuple or dyn type ─────────────────────────────────────────────────────────────────
+tegen() {  # tegen n > file: a fn of n tuple locals, tuple literals and dyn locals; n tuple globals after it
+    awk -v n="$1" 'BEGIN { print "trait Sh { fn area(self): i64; }"; print "struct Q { a: i64; }"
+                           print "impl Sh for Q { fn area(self): i64 { return self.a; } }"
+                           print "fn main(): i64 {"; print "    var q: Q; q.a = 1; var s = 0;"
+                           for (i = 0; i < n; i++) { printf "    var t%d: (i64, i64) = (%d, 2); var w%d = (%d, 3); var o%d: dyn Sh = &q;\n", i, i, i, i, i
+                                                     printf "    s = s + t%d.0 + w%d.1 + o%d.area();\n", i, i, i }
+                           print "    return s & 255;"; print "}"
+                           for (i = 0; i < n; i++) printf "var g%d: (i64, i64) = (%d, 1);\n", i, i
+                           print "syscall(60, main());" }'
+}
+tegen 500 > "$D/te1.cyr"; tegen 1000 > "$D/te2.cyr"
+if run "$D/te1.cyr"; then
+    E1=$(count TOKTYP)
+    if run "$D/te2.cyr"; then
+        E2=$(count TOKTYP); EF=$(count _tok_enclosing_fn)
+        chmod +x "$D/prog"; erc=0; "$D/prog" || erc=$?
+        if [ "$erc" -ne 204 ]; then echo "FAIL: $G [TE]: the 1,000-tuple program exits $erc, not 204"; FAIL=1
+        elif [ "$EF" -lt 4000 ]; then echo "FAIL: $G [TE]: only $EF _tok_enclosing_fn questions at 1,000 — the fixture no longer takes the path"; FAIL=1
+        elif [ "$E1" -lt 1 ] || [ "$E2" -ge $((E1 * 3)) ]; then
+            echo "FAIL: $G [TE]: TOKTYP calls $E1 (500 of each) -> $E2 (1,000): $((E2 * 100 / (E1 + 1)))% (bound 300%)"; FAIL=1
+        else echo "  ok [TE] TOKTYP calls $E1 (500 of each) -> $E2 (1,000), $((E2 * 100 / E1))% (bound 300%; $EF questions)"; fi
     fi
 fi
 
