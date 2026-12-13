@@ -243,9 +243,9 @@ fn _cov_rti(S, fi): i64 {
     return t;
 }
 
-# A closure's frame: `_PARSE_FACTOR_IMPL`'s one ESUBRSP, swapped 1-for-1 (that fn is at cybs's
-# per-fn reference ceiling). ESUBRSP, then the hit: after every parameter and the environment are
-# homed, before the defer-init jump, for both body forms (`{ .. }` and a single expression).
+# A closure's frame: `_pf_closure`'s one ESUBRSP, swapped 1-for-1. ESUBRSP, then the hit: after every
+# parameter and the environment are homed, before the defer-init jump, for both body forms (`{ .. }` and a
+# single expression).
 # Returns ESUBRSP's patch handle. The line is the closure's closing bar's (`|`, or the `||` of a
 # zero-parameter closure: the token just consumed). `_fnst_save` has cleared `_cur_fn_naked` — the
 # closure is its own fn with its own frame, even inside a `#naked` one. CHANGELOG [6.7.10]
@@ -286,8 +286,7 @@ fn _cov_call_dump(S): i64 {
 # lowering (the PE / Mach-O reroutes, ESCPOPS); the dump call leaves the pushed arguments where
 # they are. Not seen ("lost on a crash or kill"): an `asm` exit, a runtime-variable number, an exit
 # inside a `#naked` fn (it has no frame to call from), an exec, a signal.
-# `_PARSE_FACTOR_IMPL` calls this in place of `_macho_warn_unrouted` (a 1-for-1 swap: that fn is
-# at cybs's per-fn reference ceiling). CHANGELOG [6.7.10]
+# `_pf_syscall` calls this in place of `_macho_warn_unrouted` (a 1-for-1 swap). CHANGELOG [6.7.10]
 # The Mach-O routing warnings print once per site (`_warn_seen`: a generic body is parsed per instance, an
 # #inline one per call); what they say is decided by the number and the arity alone. CHANGELOG [6.7.15]
 fn _sc_args_done(S, sc_num, argc): i64 {

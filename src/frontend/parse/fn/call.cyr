@@ -202,9 +202,8 @@ fn _callee_site_checks(S, fi, noff, ti): i64 {
 # The same, naming a token relative to the cursor: `back` = 0 is the cursor itself (a path
 # whose cursor is still on the callee's name, its `(`, or the first token after that `(`), 1 is
 # the token just consumed (`&old_f`, whose name is behind the cursor — the token AFTER it can be
-# on the next line). ONE call with no nested one, so the hot parsers that use it (PARSE_VAR,
-# _PARSE_FACTOR_IMPL, PARSE_RETURN, PARSE_FNCALL) carry no more references than `_vis_check`
-# alone did — cybs's per-fn reference ceiling fails silently (CLAUDE.md, Release Gate 2).
+# on the next line). ONE call with no nested one, for the hot parsers that use it (PARSE_VAR,
+# _PARSE_FACTOR_IMPL, PARSE_RETURN, PARSE_FNCALL).
 fn _callee_site_checks_here(S, fi, noff, back): i64 {
     _callee_site_checks(S, fi, noff, GTI(S) - back);
     return 0;
@@ -571,7 +570,7 @@ fn _fnc_pe_vec(S, fi, noff): i64 {
 # (`return gsel(sizeof(T));`) the same. The replay runs with the caller's struct class masked — sid and
 # pair 0, the state an i64 caller already replays under — and restored after it. The caller's frame
 # layout (`_cur_fn_ret_stash`) is untouched. The body's own locals keep a nested replay safe. One call
-# in PARSE_FNCALL, as `_cov_body` was (cybs's per-fn reference ceiling). CHANGELOG [6.7.14]
+# in PARSE_FNCALL, as `_cov_body` was. CHANGELOG [6.7.14]
 # A panic latch the caller set (a refused argument) survives the replay: the body's statement ends clear
 # it (`_stmt_resync`), so x86_64 / aarch64 / cx went on to print the next statement's refusal, which a real
 # call (Win64's vector arm, a non-inline fn) leaves latched and skipped. CHANGELOG [6.7.15]
@@ -601,8 +600,8 @@ fn _inl_replay_body(S, fi): i64 {
 # temporaries at GFLC and above (a u128 operation's `_w128_tmp`, `_HTEMP`'s hidden temps) and give nothing to
 # `_flc_hwm`; the frame was sized from the parameter slots alone, so `id(a) + id(a + 1)` (a u128) put `a + 1`'s
 # temp past the frame, over the pushed left operand (84 for 83). As 6.7.13's INT-1 `_icall_slot` records its
-# slot. The v6.3.37 (A3) parameter-slot record is the second bump. A helper: PARSE_FNCALL sits at cybs's per-fn
-# reference ceiling. CHANGELOG [6.7.15]
+# slot. The v6.3.37 (A3) parameter-slot record is the second bump. A helper, out of PARSE_FNCALL.
+# CHANGELOG [6.7.15]
 fn _inl_flc_release(S, top): i64 {
     if (GFLC(S) > _flc_hwm) { _flc_hwm = GFLC(S); }
     SFLC(S, top);
@@ -612,8 +611,8 @@ fn _inl_flc_release(S, top): i64 {
 
 # PARSE_FNCALL's overload routing on the FIRST argument (cursor on it, just past `(`): the routed
 # callee, or -1 when the call is not routed (the caller then keeps its own `noff`, so a `use`
-# alias keeps its name). Out of PARSE_FNCALL's body, which sits at cybs's per-fn reference
-# ceiling. CHANGELOG [6.7.7]
+# alias keeps its name). Out of PARSE_FNCALL's body.
+# CHANGELOG [6.7.7]
 fn _fnc_route(S, fi, noff): i64 {
     if (_pd_named_at(S, GTI(S) - 1) == 1) { return _pd_route_named(S, fi, noff); }   # 6.7.7 (B6): C10
     var r = 0 - 1;
@@ -737,7 +736,7 @@ fn _fnc_ptr_sib(S, noff): i64 {
 # struct-ptr / retptr path. 6.6.20: nor a REDEFINED fn (flag 2048, pass 1) on any target —
 # replaying the body in hand bound the call to whichever definition came first; a plain call
 # reaches the last one. 6.7.7: nor a call that names an argument — the replay binds by position
-# (the one marshaller places names). Out of PARSE_FNCALL's body (cybs ceiling).
+# (the one marshaller places names). Out of PARSE_FNCALL's body.
 # CHANGELOG [6.6.20] [6.7.7]
 fn _fnc_no_inline(S, fi): i64 {
     if (_TARGET_PE == 1) {
@@ -773,7 +772,7 @@ fn PARSE_FNCALL(S, noff): i64 {
     # anonymous frame temp, and the expression's VALUE is its first word — exactly what a struct
     # local yields as an rvalue (`var k = r;`, `h(r)` into an untyped param), so the two agree.
     # At top level there is no frame to hold it: refused by name. CHANGELOG [6.6.6]
-    if (_fnc_agg(S, fi, noff) == 1) { return 0; }   # 6.7.6: out of this body (cybs ceiling)
+    if (_fnc_agg(S, fi, noff) == 1) { return 0; }   # 6.7.6: out of this body
     var _pe_no_inline = _fnc_no_inline(S, fi);   # 6.7.7: out of this body
     if (GFINL(S, fi) != 0) { if (GIDEP(S) < 3) { if (GINFN(S) == 1) { if (_pe_no_inline == 0) {
                     # INLINE PATH: replay function body tokens at call site

@@ -104,8 +104,7 @@ fn _cpt_vname(S, tnoff): i64 {
 #   -16/-17/-18/-19    : Result / Option / Tagged / cstring
 #   -20/-21            : f64v2 / f64v4
 #   0    : unrecognized (caller raises the "return type must be ..." error)
-# Mirrors the param classifier (one FINDSTRUCT call + byte-compares, no other
-# global-var refs → cybs-safe). Extracted verbatim from PARSE_FN_DEF so the
+# Mirrors the param classifier (one FINDSTRUCT call + byte-compares). Extracted verbatim from PARSE_FN_DEF so the
 # pass-1 _prescan_fn_sig writes the same struct-return / scalar ABI that the
 # pass-2 definition does — forward calls to struct-returning fns then emit the
 # hidden retptr correctly instead of reading SFRS=0.

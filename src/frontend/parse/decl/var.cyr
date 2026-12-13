@@ -262,7 +262,7 @@ fn PARSE_VAR(S): i64 {
     # 6.7.7 (B4): `_tup_var` runs it — first taking a tuple literal initializer, which declares the
     # whole tuple here (1: done).
     if (_tup_var(S, noff, pscale, ann_ti) == 1) { return 0; }
-    pscale = _vin_decl(S, pscale, scalar_type, ann_ti);   # 6.7.15: out of PARSE_VAR (cybs), + the top-level arm
+    pscale = _vin_decl(S, pscale, scalar_type, ann_ti);   # 6.7.15: out of PARSE_VAR, + the top-level arm
 
     # v5.5.36 Phase 2: `var p: StructName;` — stack-local struct
     # with no initializer. `pscale < 0` means the type annotation

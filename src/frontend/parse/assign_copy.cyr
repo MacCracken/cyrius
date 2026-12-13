@@ -34,7 +34,7 @@ fn _asg_rejudge(S, idx, t, g): i64 {
 # destination local's own struct type: `a = GP` (a pointer-mode struct global), `b = q.name()`
 # (a method declared `: Str`), `c = h.name` (a `: Str` field, nested fields walked). Each of those
 # warned "assigning non-pointer to typed pointer" about a value of exactly the local's type.
-# Its own fn so `_PARSE_STMT_IMPL` carries one reference here, not seven (cybs's ceiling).
+# Its own fn, so `_PARSE_STMT_IMPL` makes one call here, not seven.
 # ⛔ 6.7.16 — INTO A `*T`, ONLY ITS OWN STRUCT, AND ONLY THE WHOLE VALUE. The call arm kept ANY struct a call is declared
 # to return, whatever the local points at and whatever followed the call: `p = str_from(..);` into a `*P` local (a `Str`
 # header's address in a `*P`; `p.b` read the length), a `*i64` local or a `p: *P` parameter, `h = mkq();` (an 8-byte

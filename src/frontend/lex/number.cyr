@@ -88,8 +88,8 @@ fn LEXOCT(S, p): i64 {
 # between two of them has at most 767 significant digits), and anything below 1e-324 or at
 # or above 1e309 is decided before any bignum is built, so D < 10^1125 and both operands
 # stay under 3800 bits — inside _FLB_W.
-# Every fn here is small and plain on purpose: cybs (the seed's compiler) fails SILENTLY past
-# its per-fn limits. CHANGELOG [6.6.10]
+# Every fn here is plain integer code on purpose: cybs (the seed's compiler) has no float.
+# CHANGELOG [6.6.10]
 var _flb = 0;
 var _FLB_W = 136;
 var _FLIT_SIG = 800;
@@ -349,7 +349,7 @@ fn _lex_exp_at(S, p): i64 {
 # The guide's rule is "no exponent form": a decimal literal running on into one (`1e-14`,
 # `1.5e3`, `2E+3`, and C's `1.e5` when `dot` is 1) is refused at the literal, by name. The
 # parser used to see `1` then IDENT `e`, so the only errors were an integer-into-f64 warning
-# and "expected ';', got identifier 'e'". Out of LEXDEC (the cybs per-fn cap). CHANGELOG [6.7.20]
+# and "expected ';', got identifier 'e'". CHANGELOG [6.7.20]
 fn _lex_exp_chk(S, p0, p, dot): i64 {
     if (dot == 1) {
         if (p >= GBL(S)) { return 0; }

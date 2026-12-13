@@ -58,8 +58,8 @@
 var _pair_prescan_done = 0;
 
 # Token-stream skip helpers shared by the two pair scans (`_pair_prescan`,
-# `_warn_mixed_pair_returns`). Separate small fns, not inline loops: cybs (the seed-built
-# bootstrap compiler) fails SILENTLY on too many references in one fn.
+# `_warn_mixed_pair_returns`). Separate small fns, not inline loops: the two
+# scans share them.
 #
 # Does the `{` at token k open a CLOSURE body? Call only when TOKTYP(S, k) == 13. Closure grammar
 # is `|` IDENT (`,` IDENT)* `|` or `||`, then the body — untyped params, no return annotation

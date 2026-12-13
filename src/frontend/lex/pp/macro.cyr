@@ -84,8 +84,7 @@ fn PP_MACRO_START(S, ip, lst): i64 {
 
 # Offset of the `(` that closes the candidate macro name starting at `ip`, or -1 if
 # the name is followed by anything else. Lifted out of PP_MACRO_PASS unchanged (it
-# was an inline loop) so the callable test below can share it and so PP_MACRO_PASS
-# keeps few enough call/global references for cybs. CHANGELOG [6.6.6]
+# was an inline loop) so the callable test below can share it. CHANGELOG [6.6.6]
 fn PP_MACRO_LPAREN(S, ip, bl): i64 {
     var mp = ip;
     while (mp < bl) {

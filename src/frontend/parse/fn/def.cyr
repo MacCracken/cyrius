@@ -2579,10 +2579,7 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
 # than waiting for Phase 2 to justify it retroactively.
 #
 # `-1` prints for an unrecorded/overflowed fn; see FM_FILEID's fail-closed note.
-# Split into its own fn (not inlined at the record site) because PARSE_FN_DEF is
-# already large and cybs mis-compiles fns carrying too many global/literal references —
-# the `_var_grow` / `TOKNAME_BUILTIN` / `PP_FNAME_TOO_LONG` precedent. seed-derive is
-# the gate that catches that, and it is run below.
+# Split into its own fn (not inlined at the record site): PARSE_FN_DEF is already large.
 var _fileid_dump = 0;
 var _fileid_dump_init = 0;
 

@@ -451,9 +451,9 @@ fn _gv_narrow_sx(S, idx, vt, gvsz): i64 {
 
 # The factor's "undefined variable 'x'" (a read, or `&x`, of a name declared nowhere; `tail` closes the
 # quote), at the cursor — unless the const fn being parsed was refused naming x (`_ce_name_said`, 6.7.14).
-# Out of _PARSE_FACTOR_IMPL, a cybs-ceiling fn.
-# `syscall(N, ..)`'s arity warning (`argc` counts N), against the x86 table. Out of _PARSE_FACTOR_IMPL (cybs's
-# ceiling). 6.7.14: not after a refusal in the statement (the latch): an unclosed `syscall(39, 0;` has no
+# Out of _PARSE_FACTOR_IMPL.
+# `syscall(N, ..)`'s arity warning (`argc` counts N), against the x86 table. Out of `_pf_syscall`.
+# 6.7.14: not after a refusal in the statement (the latch): an unclosed `syscall(39, 0;` has no
 # argument count, and its warning followed the "expected ')'". CHANGELOG [6.7.14]
 fn _sc_arity_warn(S, sc_num, argc): i64 {
     if (_panic == 1) { return 0; }

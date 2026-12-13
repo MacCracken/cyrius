@@ -1380,8 +1380,8 @@ fn _mlist_step(S): i64 {
     STI(S, e + 1);
     return 1;
 }
-# 6.7.15 — the method arm's `sid == 0` refusal ("no struct type in scope for 'a'"), out of `_field_load_on`
-# (a cybs-ceiling fn): a const receiver is "const 'C' has no methods" (`_cst_fld_at`), and in the run-time body
+# 6.7.15 — the method arm's `sid == 0` refusal ("no struct type in scope for 'a'"), out of `_field_load_on`:
+# a const receiver is "const 'C' has no methods" (`_cst_fld_at`), and in the run-time body
 # of a const fn whose definition check refused (`_ce_fld_said`) it stands down — a method call is never in a
 # const fn, and the check named it ("a method call is not in a const fn") or stopped earlier. 1 = said.
 # CHANGELOG [6.7.15]
@@ -1389,7 +1389,7 @@ fn _meth_sid0_said(S, noff, pfl_beg, idx): i64 {
     if (_cst_fld_at(S, noff, 2, pfl_beg + 1) == 1) { return 1; }
     return _fld_sid0_said(S, noff, idx, 2);
 }
-# The `sid == 0` arms' stand-downs (the method call, the `.field` read and store; out of their cybs-ceiling fns): a
+# The `sid == 0` arms' stand-downs (the method call, the `.field` read and store; out of their fns): a
 # refused const fn's run-time body (`_ce_fld_said`, 6.7.14), and 6.7.15 a variable `noff` (resolved to `idx`)
 # whose annotation named a type a refused declaration declared (`_ann_refd_said`, parse/fn/def.cyr). 1 = said.
 # 6.7.17: and a zone global the sweep judged refused, before the replay has said (`_gu_phold`, report `kind`).
@@ -2119,8 +2119,8 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
 # The leaf field `_resolve_leaf_field` published (`_rlf_si` / `_rlf_fi`), its address in x1: loaded
 # through the per-backend `EFIELD_LOAD_W` (v5.9.40) at its width — negative (movsx) for an i8 / i16 /
 # i32 field, zero-extended for u8 / u16 / u32 / f32 (`_fld_lw`; through 6.7.9 a negative ftype was
-# always signed) — then typed (`_field_load_type`). Out of `_field_load_on`, a giant at cybs's per-fn
-# reference ceiling. CHANGELOG [6.7.10]
+# always signed) — then typed (`_field_load_type`). Out of `_field_load_on`.
+# CHANGELOG [6.7.10]
 fn _fld_leaf_load(S, beg, idx, sid): i64 {
     if (_fld_sval_ra(S, idx, sid) == 0) { EFIELD_LOAD_W(S, _fld_lw(S, _rlf_si, _rlf_fi)); }
     _field_load_type(S, _rlf_si, _rlf_fi);

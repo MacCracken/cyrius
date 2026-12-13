@@ -43,8 +43,8 @@ fn _eta_nm_say(S, lt): i64 {
     _dyn_err(S, lt, "explicit type arguments need monomorphization (CYRIUS_MONOMORPH=0 turns it off)", 0, 0 - 1, 0);
     return 0;
 }
-# The factor's explicit-call arm, cursor past the callee's name on its `<` (out of PARSE_FACTOR: cybs's per-fn reference
-# ceiling): a generic fn's `<..>(` call parsed — 1; a fn that is not generic has its list refused and stepped
+# The factor's explicit-call arm, cursor past the callee's name on its `<` (out of PARSE_FACTOR): a generic fn's
+# `<..>(` call parsed — 1; a fn that is not generic has its list refused and stepped
 # (`_eta_gen`), and the plain call is the factor's — 0.
 fn _eta_arm(S, noff): i64 {
     var fi = FINDFN(S, noff);
@@ -254,8 +254,7 @@ fn _IS_FNCALL_NAME(S, noff): i64 {
 # replay release GFLC back down after use. Both are restored afterwards, so the
 # enclosing top-level state is untouched; a nested top-level indirect call (one in
 # another's arguments) opens its own frame inside this one. The result stays in
-# rax / x0 / r0 across the close. Kept a SMALL separate fn with no tail call: cybs,
-# which builds this file on the seed chain, has a per-fn reference ceiling.
+# rax / x0 / r0 across the close.
 fn PINDIRECT_CALL(S): i64 {
     if (_cur_fn_ix >= 0) { _PINDIRECT_CALL_IN(S); return 0; }
     var tl_flc = GFLC(S);
@@ -585,7 +584,7 @@ fn _icall_untyped(S): i64 {
     return 0;
 }
 # `mulh64(a, b)` (cursor on the name): the high 64 bits of a 64x64 unsigned multiply. Out of
-# _PARSE_FACTOR_IMPL, whose body sits at cybs's silent per-fn reference ceiling. CHANGELOG [6.7.6]
+# _PARSE_FACTOR_IMPL. CHANGELOG [6.7.6]
 fn _lower_mulh64(S): i64 {
     STI(S, GTI(S) + 1);
     _expect_step(S, 10);
@@ -766,8 +765,8 @@ fn _macho_min_argc(tgt, n): i64 {
     return 0;
 }
 
-# The ELF-aarch64 raw-syscall-number warning (the comment at its call in _PARSE_FACTOR_IMPL), out of that
-# cybs-ceiling fn; once per site (`_warn_seen`: a generic body is parsed per instance, an #inline one per call).
+# The ELF-aarch64 raw-syscall-number warning (the comment at its call in `_pf_syscall`), out of that
+# fn; once per site (`_warn_seen`: a generic body is parsed per instance, an #inline one per call).
 # CHANGELOG [6.7.15]
 fn _sysx_raw_warn(S, sc_num): i64 {
     if (sc_num >= 0) {
@@ -814,8 +813,8 @@ fn _sysx_raw_warn(S, sc_num): i64 {
     return 0;
 }
 
-# Warns and returns 1 when `sc_num` is below its Mach-O emulation's minimum arity. Its own fn so
-# _macho_warn_unrouted does not grow past cybs's per-function reference limit. CHANGELOG [6.6.10]
+# Warns and returns 1 when `sc_num` is below its Mach-O emulation's minimum arity. Its own fn, out of
+# _macho_warn_unrouted. CHANGELOG [6.6.10]
 fn _macho_warn_short(sc_num, argc): i64 {
     var need = _macho_min_argc(_TARGET_MACHO, sc_num);
     if (need == 0) { return 0; }

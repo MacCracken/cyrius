@@ -318,7 +318,7 @@ fn _pf_err(S, e): i64 {
 # ⛔ 6.7.14 (D24 (a)) — a STATEMENT that begins `( .. ) . name`: a method call or a read (`(s).m();`, `(mk1()).a;`)
 # is parsed as unwrapped (PARSE_FACTOR's `_paren_field`, a discarded `#must_use` result warned); a store `(s).a = v;`
 # / `(s).a += v;` is refused by name, the statement stepped over in sync — it was "unexpected '('" for every one.
-# One call in PARSE_STMT (cybs's per-fn ceiling). 1 = the statement is consumed. CHANGELOG [6.7.14]
+# One call in PARSE_STMT. 1 = the statement is consumed. CHANGELOG [6.7.14]
 fn _stmt_paren_field(S): i64 {
     var st = GTI(S);
     if (_pf_wrap(S, st) == 0) { return _stmt_paren_dst(S, st, 1); }   # 6.7.15 (D19): `(*p) += 1;`
@@ -717,8 +717,8 @@ fn _cf_unres_fn(S, ti, fi): i64 {
 # 6.6.12 — the STATEMENT form, `mk(3).total();` / `mk(3).n;`. PARSE_STMT sends `IDENT (` straight
 # to PARSE_FNCALL and never reaches the factor, so `_call_field` above did not run there and the
 # `.` was "expected ';'" while `var t = mk(3).total();` worked. Cursor just past the callee IDENT;
-# 1 = the statement is consumed through its `;`. One call in PARSE_STMT: that body is near cybs's
-# per-function reference limit. A field of a temporary is not an lvalue: refused by name.
+# 1 = the statement is consumed through its `;`. One call in PARSE_STMT. A field of a temporary is not an
+# lvalue: refused by name.
 # CHANGELOG [6.6.12]
 # 6.7.5 (B8): `mk(3).n += 1;` too — refused as `= 1` is, the statement stepped over.
 fn _stmt_call_field(S): i64 {
@@ -772,7 +772,7 @@ fn _scf_qpair(S, st): i64 {
 # `.b` as a value, while `fncall1(&gp, 5).b = 40;` (an IDENT) reaches the call statement's field arms — D8 (a)'s store
 # through a `: *T` result, the refusal of a by-value temporary. The same known callee spelled `callptr` (6.7.13's
 # D16 (a)) takes that route when the call's `)` is followed by `.name`: 1 = the statement is consumed, 0 = not that
-# shape (cursor untouched). Cursor on `callptr`; one call in PARSE_STMT (cybs's per-fn ceiling). CHANGELOG [6.7.14]
+# shape (cursor untouched). Cursor on `callptr`; one call in PARSE_STMT. CHANGELOG [6.7.14]
 fn _stmt_callptr_field(S): i64 {
     var ti = GTI(S);
     if (TOKTYP(S, ti + 1) != 10) { return 0; }
@@ -805,8 +805,7 @@ fn _err_in_sync(S, msg, noff, tail): i64 {
 }
 
 # v6.3.10 (explicit): `foo<i64>(x)` / `foo<Pt>(p)` — cursor on the `<`. Out of
-# `_PARSE_FACTOR_IMPL` since 6.6.10: that body is near cybs's per-function reference limit, and
-# this path grew the stub refusal.
+# `_PARSE_FACTOR_IMPL` since 6.6.10, when this path grew the stub refusal.
 # ⛔ 6.6.10 — `_ta_explicit` tells the PARSE_FNCALL below not to re-infer, and a stub generic
 # (it uses T as a struct) is refused by name for ANY scalar type argument: `g<i64>(5)` ran the
 # `rax = 0` stub silently, and `g<i32>(5)` minted an instance that failed with "no struct type
