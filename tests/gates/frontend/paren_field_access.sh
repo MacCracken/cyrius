@@ -682,8 +682,43 @@ crc=0; "$CC" --syntax-only < "$T/QS9.cyr" > /dev/null 2> "$T/QS9.err" || crc=$?
 if [ "$crc" -ne 0 ] && [ "$(grep -c '^error' "$T/QS9.err" || true)" -eq 1 ] \
    && grep -qF "error:<source>:4:52: expected ';', got '?'" "$T/QS9.err"; then ok "QS9 --syntax-only: (s).chk(x)?; accepted, (s).me().a?; refused (a sibling's struct)"
 else bad "QS9 --syntax-only: rc $crc: $(grep '^error' "$T/QS9.err" | head -3 | tr '\n' '|')"; fi
+# QS10 / QS11 (6.7.20, met landing D12): the unwrapped twin of QS1's `(mk()).chk(x)?;` — a method call ending a free
+# call's result chain, as a statement with a postfix `?` — propagates: `mk().chk(x)?;`, `mk().me().chk(x)?;`,
+# `gp().chk(x)?;` (a `: *St` result), `gg<i64>(1).chk(x)?;`, `callptr(&gp).chk(x)?;`, `fncall0(&gp).chk(x)?;` (a #must_use
+# method: silent, as `s.m(x)?;`). Through 6.7.19 each was "expected ';', got '?'" (`_stmt_call_field` never took the
+# tail), while `s.me().chk(x)?;` and the expression `var y = mk().chk(x)?;` propagated. QS11: a field read there stays
+# refused at its `?` (`_qs_tail_ok`). Measured 2026-12-13 (scratch trees, every leg the mutant's): the tree before ->
+# QS10 RED on every leg (refused); `_scf_qpair` answering 0 (no pair flag: the boxed `?` lowering read the tag as a
+# pointer) -> QS10 RED on every leg (x86_64 / aarch64 exit 139, cx 1, PE 5).
+printf '%s\n' 'include "lib/result.cyr"' 'include "lib/fnptr.cyr"' 'struct St { a; }' 'var G = 0;' 'impl St {' '    #must_use' \
+  '    fn chk(self, x): Result { if (x < 0) { return Err(9); } G = G + 1; return Ok(x * 2); }' \
+  '    fn me(self): *St { return self; }' '}' 'fn mk(): St { var t: St = St { 3 }; return t; }' 'var GS = St { 5 };' \
+  'fn gp(): *St { return &GS; }' 'fn gg<U>(x: U): St { var t: St = St { 3 }; return t; }' \
+  'fn o1(x): Result { mk().chk(x)?; return Ok(x + 1); }' 'fn o2(x): Result { mk().me().chk(x)?; return Ok(x + 1); }' \
+  'fn o3(x): Result { gp().chk(x)?; return Ok(x + 1); }' 'fn o4(x): Result { gg<i64>(1).chk(x)?; return Ok(x + 1); }' \
+  'fn o5(x): Result { callptr(&gp).chk(x)?; return Ok(x + 1); }' 'fn o6(x): Result { fncall0(&gp).chk(x)?; return Ok(x + 1); }' \
+  'var t1, v1 = o1(0 - 1);' 'var t2, v2 = o1(3);' 'var t3, v3 = o2(0 - 1);' 'var t4, v4 = o2(3);' 'var t5, v5 = o3(0 - 1);' \
+  'var t6, v6 = o3(3);' 'var t7, v7 = o4(0 - 1);' 'var t8, v8 = o4(3);' 'var t9, v9 = o5(0 - 1);' 'var ta, va = o5(3);' \
+  'var tb, vb = o6(0 - 1);' 'var tc, vc = o6(3);' \
+  'syscall(60, v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + va + vb + vc + G);' > "$T/QS10.cyr"
+runs QS10 84 "mk().chk(x)?; mk().me().chk(x)?; gp().chk(x)?; gg<i64>(1).chk(x)?; callptr / fncall0 propagate"
+for leg in $(legs); do
+    if [ "$(grep -c '^warning' "$T/QS10.$leg.err" || true)" -ne 0 ]; then bad "QS10 ($leg): a warning: $(grep '^warning' "$T/QS10.$leg.err" | head -1)"; fi
+done
+printf '%s\n' 'include "lib/result.cyr"' 'struct St { a; }' 'impl St { fn me(self): *St { return self; } }' \
+  'fn mk(): St { var t: St = St { 3 }; return t; }' 'var GS = St { 5 };' 'fn gp(): *St { return &GS; }' \
+  'fn gg<U>(x: U): St { var t: St = St { 3 }; return t; }' \
+  'fn f1(x): Result { gp().a?; return Ok(4); }' 'fn f2(x): Result { mk().me().a?; return Ok(4); }' \
+  'fn f3(x): Result { callptr(&gp).a?; return Ok(4); }' 'fn f4(x): Result { gg<i64>(1).a?; return Ok(4); }' \
+  'var t, v = f1(0);' 'syscall(60, v);' > "$T/QS11.cyr"
+refused QS11 "<source>:8:26: expected ';', got '?'" "gp().a?; mk().me().a?; callptr(&gp).a?; gg<i64>(1).a?; stay refused" 4
+for leg in $(legs); do
+    for at in 9:31 10:34 11:32; do
+        grep -qF "error:<source>:$at: expected ';', got '?'" "$T/QS11.$leg.err" || bad "QS11 ($leg): no refusal at $at"
+    done
+done
 
-FLOOR=85   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS9
+FLOOR=87   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS11
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a .field / .m() after parentheses around a struct value reads it as unwrapped (D24 (a)), a non-struct / a store / a top-level struct result refused once by name; a parenthesised assignment destination refused once by name (D19); a call-free field-read statement through parentheses refused once by name (D60); a known &f callee's *S read through the wrap; a subscript store through parentheses refused once in the read's words (D22); a postfix \`?\` on a parenthesised method-call statement propagates, on a field read stays refused, wrapped or not (D12) ($skips legs skipped)"

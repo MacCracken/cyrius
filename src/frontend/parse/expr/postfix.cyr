@@ -723,6 +723,7 @@ fn _stmt_call_field(S): i64 {
     _cpf_st = st;   # 6.7.13 (D8 (a)): a field of a `: *T` result is stored through it (`_cpf_try`)
     _cpf_done = 0 - 1;
     var tn = _tsc_n;
+    var qp = _scf_qpair(S, st);   # 6.7.20: `mk().chk(x)?;`, read before the call is parsed
     var r = _call_field(S);
     _cpf_st = sv;
     if (r == 0) { return 0; }
@@ -735,8 +736,29 @@ fn _stmt_call_field(S): i64 {
         if (_cf_unres == st) { _synonly_fld_tail(S, 5); return 1; }   # 6.7.15: a sibling's call, not known
         return _asg_temp_refused(S);
     }
+    elif (PEEKT(S) == 124) { if (_qs_tail_ok(S) == 1) { _stmt_qmark(S, qp); } }   # 6.7.20: see `_scf_qpair`
     _expect_step(S, 5);
     return 1;
+}
+# ⛔ 6.7.20 — `mk().chk(x)?;` PROPAGATES: a postfix `?` on a method call ending a free call's result chain, as a
+# statement — `mk().chk(x)?;`, `mk().me().chk(x)?;`, `gp().chk(x)?;`, `g<i64>(1).chk(x)?;`, `callptr(&gp).chk(x)?;`,
+# `fncall0(&gp).chk(x)?;` — was "expected ';', got '?'" (through 6.7.19): this statement form never took the `?` tail,
+# while `s.me().chk(x)?;`, the expression `var y = mk().chk(x)?;` and (6.7.20) its parenthesised twin `(mk()).chk(x)?;`
+# propagate (the guide: `?` is valid as a bare statement, `expr?;`). Only a chain ENDING at a call takes it
+# (`_qs_tail_ok`, the user's D12): `mk().a?;` stays "expected ';', got '?'". This is the `?`'s pair flag, read before
+# the call is parsed as the other statement forms read theirs (`_callee_returns_pair_at`: the chain's last method) and
+# only when a `?` ends the chain (no lookup otherwise). Cursor past the callee token `st`. CHANGELOG [6.7.20]
+fn _scf_qpair(S, st): i64 {
+    var o = GTI(S);
+    if (TOKTYP(S, o) == 19) {
+        var e = _tok_targs_close(S, o + 1);
+        if (e < 0) { return 0; }
+        o = e + 1;
+    }
+    if (TOKTYP(S, o) != 10) { return 0; }
+    var x = _pf_chain_end(S, _call_close(S, o) + 1);
+    if (TOKTYP(S, x) != 124) { return 0; }
+    return _callee_returns_pair_at(S, st);
 }
 # ⛔ 6.7.14 — `callptr(&gp, 5).b = 40;` WAS "expected ';', got '='": a `callptr` statement went to PCMPE, which reads
 # `.b` as a value, while `fncall1(&gp, 5).b = 40;` (an IDENT) reaches the call statement's field arms — D8 (a)'s store

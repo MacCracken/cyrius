@@ -7747,7 +7747,11 @@ the field's word as a Result pointer and crashed (6.7.20, the user's
 D12, 2026-12-13); `cyrius lint` (`--syntax-only`)
 judges the shape the same way, a sibling file's struct included. The
 EXPRESSION is unchanged: `var y = s.a?;` and `var y = s.me().a?;`
-propagate the Result the field holds.
+propagate the Result the field holds. A method ending a free call's
+result chain is such a call too: `mk().chk(x)?;`, `mk().me().chk(x)?;`,
+`gp().chk(x)?;`, `g<i64>(1).chk(x)?;`, `callptr(&gp).chk(x)?;`
+propagate (6.7.20; through 6.7.19 *expected ';', got '?'*, while the
+expression `var y = mk().chk(x)?;` propagated).
 
 `?` outside any fn body is a parse-time error
 (`?: '?' propagation operator only valid inside a fn body`). Inside a
