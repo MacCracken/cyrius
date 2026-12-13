@@ -63,14 +63,16 @@ if [ -z "$OTHER" ]; then
 else
     # ── axis 1: THE FIX — a consumer WITH src/main.cyr honours its pin ───────────────
     mk a probe "$OTHER" yes
-    GOT=$(cd "$WORK/a" && "$CYRIUS" --version 2>/dev/null | head -1 | awk '{print $2}')
+    # awk reads the whole --version output: a `head -1` closed the pipe early and the CLI's SIGPIPE
+    # (141) ended the gate under pipefail before any axis ran
+    GOT=$(cd "$WORK/a" && "$CYRIUS" --version 2>/dev/null | awk 'NR == 1 { print $2 }')
     [ "$GOT" = "$OTHER" ] || fail "axis 1: consumer with src/main.cyr reported '$GOT', expected the pinned '$OTHER' — the redirect was skipped"
 
     # ── axis 1b: control — the same tree WITHOUT src/main.cyr already worked ─────────
     # If this ever diverges from axis 1, the identity test has started depending on a
     # file again, which is the whole defect class.
     mk b probe "$OTHER" no
-    GOTB=$(cd "$WORK/b" && "$CYRIUS" --version 2>/dev/null | head -1 | awk '{print $2}')
+    GOTB=$(cd "$WORK/b" && "$CYRIUS" --version 2>/dev/null | awk 'NR == 1 { print $2 }')
     [ "$GOTB" = "$OTHER" ] || fail "axis 1b: control reported '$GOTB', expected '$OTHER'"
     [ "$GOT" = "$GOTB" ] || fail "axis 1b: presence of src/main.cyr changed the result ($GOT vs $GOTB) — the conflation is back"
 
@@ -78,7 +80,7 @@ else
     # _dep_is_cyrius_source_repo matches [package].name exactly. A prefix/substring test
     # would silently exempt every cyrius-* project from pinning.
     mk c cyrius-x "$OTHER" yes
-    GOTC=$(cd "$WORK/c" && "$CYRIUS" --version 2>/dev/null | head -1 | awk '{print $2}')
+    GOTC=$(cd "$WORK/c" && "$CYRIUS" --version 2>/dev/null | awk 'NR == 1 { print $2 }')
     [ "$GOTC" = "$OTHER" ] || fail "axis 3: 'cyrius-x' reported '$GOTC' — it was wrongly treated as the cyrius source repo"
 fi
 
@@ -90,7 +92,7 @@ set +e
 OUT=$(cd "$WORK/d" && "$CYRIUS" --version 2>&1); RC=$?
 set -e
 [ "$RC" -eq 0 ] || fail "axis 2: a repo named 'cyrius' tried to redirect (exit $RC): $OUT"
-GOTD=$(printf '%s' "$OUT" | head -1 | awk '{print $2}')
+GOTD=$(printf '%s' "$OUT" | awk 'NR == 1 { print $2 }')
 [ "$GOTD" = "$VER" ] || fail "axis 2: repo named 'cyrius' reported '$GOTD', expected the running $VER"
 
 if [ -z "$OTHER" ]; then
