@@ -2534,6 +2534,11 @@ _chk_gate "$ROOT/tests/gates/toolchain/cli_pe_file_size_and_sibling_tools.sh"
 # on macOS, left `_envp` EMPTY. Linux/aarch64 axis here; the macOS half is the ecb/ach row in
 # cross-os-selfhost.sh. Exit 77 with no /proc/self/environ or no compiler.
 _chk_gate "$ROOT/tests/gates/toolchain/cli_child_env_complete.sh"
+# 6.7.20 (refactor cbt-env-one-reader) — the CLI reads its environment ONCE, whole, and finds every
+# variable it honours wherever it sits: five readers with 32 / 64 KiB caps lost a
+# CYRIUS_TEST_TIMEOUT, TMPDIR or CYRIUS_NO_WARN_SHADOW_LIB behind a 40 KB variable; the first of
+# duplicate entries wins. Exit 77 with no /proc/self/environ or no compiler.
+_chk_gate "$ROOT/tests/gates/toolchain/cli_env_one_reader.sh"
 # 6.6.12 (B10: S-B1) — cbt `_macho_fill_environ` returns <= cap - 1 and keeps only WHOLE entries.
 # Its per-entry NUL was stored unconditionally, so a macOS environment larger than the buffer
 # returned pos > cap and every caller's `store8(eb + en, 0)` landed past its allocation. The

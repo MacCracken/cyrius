@@ -5855,6 +5855,13 @@ a `---` line is prose, never configuration. Keys compare whole — `dev-stdlib` 
 `test-only` is not `test` — and that holds in `[deps.NAME]` too, where `path` / `git` / `tag` /
 `target` must be TOML strings (`tag = 'v1'` reads `v1`; a bare `tag = v1` is refused by name).
 
+**The environment is read whole, once (6.7.20).** Every variable the CLI honours is found wherever
+it sits in the environment — through 6.7.19 a `CYRIUS_TEST_TIMEOUT`, `TMPDIR` or
+`CYRIUS_NO_WARN_SHADOW_LIB` behind 32–64 KiB of other variables was silently ignored. Of
+duplicate entries of a name the FIRST wins (as `cycc` and `getenv` read them), an empty value is
+unset, and the on/off switches `CYRIUS_RESOLVED`, `CYRIUS_NO_WARN_SHADOW_LIB` and
+`CYRIUS_REFRESH_RELEASED` are on only at exactly `1`.
+
 `[build]` carries what used to be retyped on every CI line (6.6.17):
 
 ```toml
