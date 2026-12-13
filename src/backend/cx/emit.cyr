@@ -384,6 +384,9 @@ fn ESETCC(S, op): i64 {
     if (op == 22) { CX_EMIT(S, 51, 2, 0, 1); CX_EMIT(S, 48, 0, 0, 1); CX_EMIT(S, 33, 0, 0, 2); }  # gte = gt|eq
     return 0;
 }
+# 6.7.20: x86 takes a comparison's setCC / movzx back for the branch that follows (x86/emit.cyr); cx
+# has no flags, its condition keeps the computed 0 / 1 (parse/ctrl.cyr `_cond_op`). CHANGELOG [6.7.20]
+fn ESETCC_FUSE(S): i64 { return 0; }
 
 # Syscall: pop args from stack into r1-r6, syscall, result in r0
 fn ESYSCALL(S): i64 { CX_EMIT(S, 112, 0, 0, 0); return 0; }

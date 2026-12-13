@@ -675,7 +675,7 @@ fn _gvs_same(a, b): i64 {
 # folder's arming and the push depth go back to what they were, so the binary is the one the literal's absence
 # would give. A walk that made an IR basic block, a global or a string keeps its code (0).
 fn _gvs_mark(S): i64 {
-    if (_gvs_m == 0) { _gvs_m = alloc(160); }
+    if (_gvs_m == 0) { _gvs_m = alloc(176); }
     var m = _gvs_m;
     store64(m, GCP(S));
     store64(m + 8, GFCNT(S));
@@ -696,6 +696,8 @@ fn _gvs_mark(S): i64 {
     store64(m + 128, _wpsw_n);
     store64(m + 136, GVCNT(S));
     store64(m + 144, L64(S + 0x18FCC8));
+    store64(m + 152, _setcc_end);
+    store64(m + 160, _setcc_op);
     return 0;
 }
 fn _gvs_undo(S): i64 {
@@ -719,6 +721,8 @@ fn _gvs_undo(S): i64 {
     _cfv = load64(m + 112);
     _wpjs_n = load64(m + 120);
     _wpsw_n = load64(m + 128);
+    _setcc_end = load64(m + 152);
+    _setcc_op = load64(m + 160);
     return 1;
 }
 # The current IR basic block's node count (ir_emit counts each node there), when IR is recording.

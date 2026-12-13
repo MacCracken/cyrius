@@ -4430,7 +4430,52 @@ fn ESETCC(S, op): i64 {
     EB(S, 0xC0);
     # movzx rax, al (48 0F B6 C0)
     EB(S, 0x48); EB(S, 0x0F); EB(S, 0xB6); EB(S, 0xC0);
+    _setcc_end = GCP(S);   # 6.7.20: ESETCC_FUSE may take the 7 bytes back
+    _setcc_op = op;
     return 0;
+}
+# ⛔ 6.7.20 — A CONDITION THAT ENDS IN A COMPARISON BRANCHES ON THE COMPARE'S FLAGS. PCMPE parses every
+# comparison (_PLOGIC_ATOM) into a 0 / 1 in rax, so `if (a < b)`, `while (i < n)` and an `&&` / `||`
+# link's left operand emitted `cmp; setl al; movzx rax, al; test rax, rax; je` — 10 bytes and three
+# instructions more than `cmp; jge` (23,185 sites in 6.7.19's cycc). The branch op for that value is
+# asked here (`_cond_op`, parse/ctrl.cyr): when ESETCC's `setCC al; movzx rax, al` is still the last
+# emit — nothing after it, no landing since (EPATCH and `_cg_landing_reset` clear the record), its
+# bytes as ESETCC wrote them, and under CYRIUS_IR its node the last one (dropped with it, so
+# CYRIUS_IR=1 still emits the default build's bytes) — the 7 bytes are taken back and the op is
+# returned, so the caller's jcc reads the cmp's flags. Every caller branches on the flags and never
+# reads rax. A u128 compare (EW128_CMP / EW128_TST: the same byte shape, unsigned cc) never sets the
+# record; an f64 / f32 one does not go through ESETCC. 0 = no fusion. CHANGELOG [6.7.20]
+fn ESETCC_FUSE(S): i64 {
+    var e = _setcc_end;
+    if (e < 7 || GCP(S) != e) { return 0; }
+    var op = _setcc_op;
+    if (_setcc_shape(e, op) == 0) { return 0; }
+    if (IR_ENABLED(S) != 0) {
+        var k = ir_node_back(S, IR_SETCC, e - 7);
+        if (k < 0) { return 0; }
+        ir_drop(S, k);
+    }
+    SCP(S, e - 7);
+    _setcc_end = 0 - 1;
+    return op;
+}
+# 1 when the 7 bytes before `e` are `setCC al; movzx rax, al` for comparison op `op` (17-22) — what
+# ESETCC emitted after its compare.
+fn _setcc_shape(e, op): i64 {
+    if (op < 17 || op > 22) { return 0; }
+    var p = _codebuf_base + e - 7;
+    if (load8(p) != 0x0F || load8(p + 1) != _setcc_cc(op) || load8(p + 2) != 0xC0) { return 0; }
+    if (load32(p + 3) != 0xC0B60F48) { return 0; }
+    return 1;
+}
+# The setCC opcode byte for comparison op 17-22 (sete setne setl setg setle setge).
+fn _setcc_cc(op): i64 {
+    if (op == 17) { return 0x94; }
+    if (op == 18) { return 0x95; }
+    if (op == 19) { return 0x9C; }
+    if (op == 20) { return 0x9F; }
+    if (op == 21) { return 0x9E; }
+    return 0x9D;
 }
 
 # ================================================================

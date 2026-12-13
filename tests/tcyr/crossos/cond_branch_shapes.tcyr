@@ -122,6 +122,31 @@ fn or_do(n): i64 { var i = 0; do { i = i + 1; } while (i < 2 || i == n); return 
 # A left operand whose last emit set ZF from rax (an arithmetic result): the link skips its `test`.
 fn arith_and(n, m): i64 { if (n - 1 && m) { return 1; } return 0; }
 fn arith_or(n, m): i64 { if (n - 1 || m) { return 1; } return 0; }
+# Every op as a fused left operand: `||` jumps past its right operand on the op itself (non-inverted), `&&` on its
+# inverse. 1 when the left held, 2 when only the right did, 0 when neither.
+fn or_op(op, a, b, r): i64 {
+    calls = 0;
+    var t = 0;
+    if (op == 1) { if (a == b || bump(r)) { t = 1; } }
+    if (op == 2) { if (a != b || bump(r)) { t = 1; } }
+    if (op == 3) { if (a < b || bump(r)) { t = 1; } }
+    if (op == 4) { if (a > b || bump(r)) { t = 1; } }
+    if (op == 5) { if (a <= b || bump(r)) { t = 1; } }
+    if (op == 6) { if (a >= b || bump(r)) { t = 1; } }
+    if (t == 0) { return 0; }
+    return 1 + calls;
+}
+fn and_op(op, a, b): i64 {
+    calls = 0;
+    var t = 0;
+    if (op == 1) { if (a == b && bump(1)) { t = 1; } }
+    if (op == 2) { if (a != b && bump(1)) { t = 1; } }
+    if (op == 3) { if (a < b && bump(1)) { t = 1; } }
+    if (op == 4) { if (a > b && bump(1)) { t = 1; } }
+    if (op == 5) { if (a <= b && bump(1)) { t = 1; } }
+    if (op == 6) { if (a >= b && bump(1)) { t = 1; } }
+    return t * 10 + calls;
+}
 # Short-circuit: the right operand does not run when the left decides.
 fn sc_and(a): i64 { calls = 0; if (a > 0 && bump(1) == 1) { return calls; } return 10 + calls; }
 fn sc_or(a): i64 { calls = 0; if (a > 0 || bump(1) == 1) { return calls; } return 10 + calls; }
@@ -193,6 +218,20 @@ fn tmain(): i64 {
     assert_eq(or_do(5) * 10 + or_do(1), 22, "do .. while (a || b)");
     assert_eq(arith_and(2, 1) * 100 + arith_and(1, 1) * 10 + arith_and(2, 0), 100, "an arithmetic left operand, &&");
     assert_eq(arith_or(1, 0) * 100 + arith_or(1, 1) * 10 + arith_or(2, 0), 11, "an arithmetic left operand, ||");
+    # or_op: left true -> 1 (the right skipped); left false -> 2 when the right ran and held, 0 when it did not.
+    assert_eq(or_op(1, 4, 4, 0) * 10 + or_op(1, 4, 5, 1), 12, "|| after ==");
+    assert_eq(or_op(2, 4, 5, 0) * 10 + or_op(2, 4, 4, 1), 12, "|| after !=");
+    assert_eq(or_op(3, 4, 5, 0) * 100 + or_op(3, 5, 5, 1) * 10 + or_op(3, 6, 5, 0), 120, "|| after <");
+    assert_eq(or_op(4, 6, 5, 0) * 100 + or_op(4, 5, 5, 1) * 10 + or_op(4, 4, 5, 0), 120, "|| after > (jg, not jge)");
+    assert_eq(or_op(5, 5, 5, 0) * 100 + or_op(5, 4, 5, 0) * 10 + or_op(5, 6, 5, 1), 112, "|| after <=");
+    assert_eq(or_op(6, 5, 5, 0) * 100 + or_op(6, 6, 5, 0) * 10 + or_op(6, 4, 5, 1), 112, "|| after >= (jge, not jg)");
+    # and_op: left true -> 11 (the right ran and held); left false -> 0 (the right skipped).
+    assert_eq(and_op(1, 4, 4) * 100 + and_op(1, 4, 5), 1100, "&& after ==");
+    assert_eq(and_op(2, 4, 5) * 100 + and_op(2, 4, 4), 1100, "&& after !=");
+    assert_eq(and_op(3, 4, 5) * 100 + and_op(3, 5, 5), 1100, "&& after <");
+    assert_eq(and_op(4, 6, 5) * 100 + and_op(4, 5, 5), 1100, "&& after >");
+    assert_eq(and_op(5, 5, 5) * 100 + and_op(5, 6, 5), 1100, "&& after <=");
+    assert_eq(and_op(6, 5, 5) * 100 + and_op(6, 4, 5), 1100, "&& after >=");
     assert_eq(sc_and(0), 10, "&&: a false left skips the right");
     assert_eq(sc_and(1), 1, "&&: a true left runs the right once");
     assert_eq(sc_or(1), 0, "||: a true left skips the right");

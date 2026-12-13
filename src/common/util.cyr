@@ -598,6 +598,12 @@ var _RELOADELIM_OK = 1;
 # via CP-adjacency; loop-tops + EPATCH landings clear it for control-flow entries.
 var _efl_store_cp = 0 - 1;
 var _efl_store_idx = 0 - 1;
+# 6.7.20 compare-and-branch tracker (shared home for the same reason): the CP just past an integer
+# ESETCC's `setCC al; movzx rax, al` and its op. Only x86 ESETCC sets it; ESETCC_FUSE (x86/emit.cyr)
+# takes those 7 bytes back when they are still the last emit, so a condition branches on the cmp's
+# flags. Every landing clears it (EPATCH, `_cg_landing_reset`), the per-fn compactor too.
+var _setcc_end = 0 - 1;
+var _setcc_op = 0;
 # Copy an 8 B/slot table's live oc entries into a fresh nc-slot buffer. The tail
 # (oc..nc) is zeroed by alloc's fresh mmap pages — new fn slots default 0, which is
 # exactly what REGFN's mask/overload/body tables expect (they're only written when

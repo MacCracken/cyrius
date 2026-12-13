@@ -105,6 +105,7 @@ fn EPATCH(S, off): i64 {
     # preceding store, so kill the reload-elim store-tracker (this CP is a jump
     # target; a reload emitted here must NOT be skipped).
     _efl_store_cp = 0 - 1;
+    _setcc_end = 0 - 1;   # 6.7.20: and a comparison ending here is no longer the only way in (ESETCC_FUSE)
     # cycc: record landing pad with the patch offset for edge matching
     var _ire = IR_ENABLED(S);
     if (_ire >= 1) { ir_emit(S, IR_NOP, 0, off, 0); }

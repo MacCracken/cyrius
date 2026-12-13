@@ -16,24 +16,30 @@ fn ECONDOP(S, op): i64 {
     return 0;
 }
 
-# Emit NON-inverted jcc (for || true-branch)
+# Emit NON-inverted jcc (for || true-branch): the `||` link's jump past its right operand.
+# ⛔ 6.7.20 — `>` is jg and `>=` jge: the two were swapped (jge for `>`, jg for `>=`) while the fn was
+# unreachable (ECOND_OR, dead since v6.3.36); a fused `||` link (`a > 0 || f()`, `_cond_op`) reaches
+# every op. CHANGELOG [6.7.20]
 fn ECONDOPT(S, op): i64 {
     if (op == 17) { return EJCC(S, 0x84); }
     if (op == 18) { return EJCC(S, 0x85); }
     if (op == 19) { return EJCC(S, 0x8C); }
-    if (op == 20) { return EJCC(S, 0x8D); }
+    if (op == 20) { return EJCC(S, 0x8F); }
     if (op == 21) { return EJCC(S, 0x8E); }
-    if (op == 22) { return EJCC(S, 0x8F); }
+    if (op == 22) { return EJCC(S, 0x8D); }
     ERR(S);
     return 0;
 }
 
-# The branch op for the value in rax (ECONDCMP's bare value, an `&&` / `||` link's left operand): 18
-# (`!= 0`) after ZF is set from rax — `test rax, rax`, skipped when the last emit already set ZF
-# from rax (6.7.6: the setter must be the LAST emit, `_flags_cp`, x86/emit.cyr). The links tested
-# with `push; xor; mov rcx, rax; pop; cmp` (10 B) where ECONDCMP had used the test since v5.6.8.
-# CHANGELOG [6.7.20]
+# The branch op for the value in rax (ECONDCMP's bare value, an `&&` / `||` link's left operand): a
+# comparison that is still the last emit gives its own op, its setCC / movzx taken back so the jcc
+# reads the cmp's flags (ESETCC_FUSE: x86; 0 on aarch64 and cx); anything else 18 (`!= 0`) after ZF
+# is set from rax — `test rax, rax`, skipped when the last emit already set ZF from rax (6.7.6: the
+# setter must be the LAST emit, `_flags_cp`, x86/emit.cyr). The links tested with `push; xor; mov
+# rcx, rax; pop; cmp` (10 B) where ECONDCMP had used the test since v5.6.8. CHANGELOG [6.7.20]
 fn _cond_op(S): i64 {
+    var op = ESETCC_FUSE(S);
+    if (op != 0) { return op; }
     if (_flags_reflect_rax == 0 || GCP(S) != _flags_cp) { ETESTAZ(S); }
     return 18;
 }
@@ -783,7 +789,7 @@ fn PARSE_WHILE(S): i64 {
     var saved_cfw = L64(S + 0x18F898);
     S64(S + 0x18F898, 0);
     var loop_top = GCP(S);
-    _efl_store_cp = 0 - 1;   # v6.3.30: loop-top is a back-edge target → kill reload-elim tracker
+    _cg_landing_reset();   # v6.3.30: loop-top is a back-edge target → kill the landing-cleared trackers
     S64(S + 0x18F838, loop_top);
     S64(S + 0x18F840, 0);
     # v5.6.14: record IR_NOP landing pad so BB construction splits
@@ -833,14 +839,14 @@ fn _loop_stmt(S, typ): i64 {
 }
 # Every loop form DECLARES its own per-loop state at its top, and each one missed is a silent
 # miscompile: the `continue` mode (0 = a direct jump to the top; a nested loop must not inherit a
-# `for`'s forward mode — 6.6.3), the reload-elim tracker (the top is a back-edge target — v6.3.30)
-# and the IR_NOP landing pad (the BB split at the top — v5.6.14). `_flags_reflect_rax` is reset
-# too, defensively: every condition and statement emits a defining instruction first. Returns the
-# loop top; the caller has saved the enclosing loop's slots.
+# `for`'s forward mode — 6.6.3), the landing-cleared trackers (`_cg_landing_reset`: the top is a
+# back-edge target — v6.3.30) and the IR_NOP landing pad (the BB split at the top — v5.6.14).
+# `_flags_reflect_rax` is reset too, defensively: every condition and statement emits a defining
+# instruction first. Returns the loop top; the caller has saved the enclosing loop's slots.
 fn _loop_open(S): i64 {
     S64(S + 0x18F898, 0);
     var top = GCP(S);
-    _efl_store_cp = 0 - 1;
+    _cg_landing_reset();
     _flags_reflect_rax = 0;
     S64(S + 0x18F838, top);
     S64(S + 0x18F840, 0);
@@ -1226,7 +1232,7 @@ fn PARSE_FOR(S): i64 {
                 var fisbk = L64(S + 0x18F840);
                 var fiscfw = L64(S + 0x18F898);
                 var fitop = GCP(S);
-                _efl_store_cp = 0 - 1;   # v6.3.30: for-in loop-top back-edge → kill reload-elim tracker
+                _cg_landing_reset();   # v6.3.30: for-in loop-top back-edge → kill the landing-cleared trackers
                 S64(S + 0x18F838, fitop);
                 S64(S + 0x18F840, 0);
                 var ficfwb = _cont_open(S);   # 6.6.20: see `_cont_vec`
@@ -1299,7 +1305,7 @@ fn PARSE_FOR(S): i64 {
             var fisbk = L64(S + 0x18F840);
             var fiscfw = L64(S + 0x18F898);
             var fitop = GCP(S);
-            _efl_store_cp = 0 - 1;   # v6.3.30: range-for loop-top back-edge → kill reload-elim tracker
+            _cg_landing_reset();   # v6.3.30: range-for loop-top back-edge → kill the landing-cleared trackers
             S64(S + 0x18F838, fitop);
             S64(S + 0x18F840, 0);
             var ficfwb2 = _cont_open(S);   # 6.6.20: see `_cont_vec`
@@ -1352,7 +1358,7 @@ fn PARSE_FOR(S): i64 {
     var sbk = L64(S + 0x18F840);
     var scfw = L64(S + 0x18F898);
     var ltop = GCP(S);
-    _efl_store_cp = 0 - 1;   # v6.3.30: loop-top back-edge target → kill reload-elim tracker
+    _cg_landing_reset();   # v6.3.30: loop-top back-edge target → kill the landing-cleared trackers
     S64(S + 0x18F838, ltop);
     S64(S + 0x18F840, 0);
     # A nested loop must never start over the enclosing loop's pending `continue` jumps:

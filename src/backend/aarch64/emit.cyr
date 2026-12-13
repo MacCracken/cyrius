@@ -4084,6 +4084,9 @@ fn ESETCC(S, op): i64 {
     if (op == 22) { EW(S, 0x9A9FB7E0); }   # ge → csinc x0, xzr, xzr, lt  (cond=1011)
     return 0;
 }
+# 6.7.20: x86 takes a comparison's setCC / movzx back for the branch that follows (x86/emit.cyr); the
+# aarch64 condition keeps its `cset; cmp x0, #0; b.cc` (parse/ctrl.cyr `_cond_op`). CHANGELOG [6.7.20]
+fn ESETCC_FUSE(S): i64 { return 0; }
 
 # ================================================================
 # F64 — scalar double emitters (real since v5.7.30)
