@@ -1298,26 +1298,34 @@ fn _vsl_lit(S, j, n): i64 {
     }
     return 0;
 }
-# The `;` at token `j` ends a `for (..;` header's first part: the factor after it is the loop's condition.
-fn _vsl_forc(S, j): i64 {
-    var i = j - 1;
+# ⛔ 6.7.20 — the backward walk `_vsl_forc`, `_vsl_sbeg`, `_vsl_open` and parse/fn/def.cyr's `_fnw_stmt_start` each
+# carried a copy of: from token `j` back (to token `lo`) over balanced `( )` / `[ ]` groups to the first unmatched
+# `(` or `[`, or a `;` `{` `}` at depth 0 — that token, -1 past `lo`. (`_vop_ctx` / `_vop_mret` step through a
+# grouping `(`, `_vsl_lit` counts braces, `_vop_eq` also stops at `var` / `const`, `_dyn_opener` stops at any depth
+# and counts `<..>`, undef.cyr's `_ugc_block` stops at `fn` / `for` within 512 tokens: walks of their own.)
+# CHANGELOG [6.7.20]
+fn _bk_open(S, j, lo): i64 {
     var d = 0;
-    while (i >= 0) {
-        var t = TOKTYP(S, i);
+    while (j >= lo) {
+        var t = TOKTYP(S, j);
         if (t == 11 || t == 29) { d = d + 1; }
         elif (t == 10 || t == 28) {
-            if (d == 0) {
-                if (t != 10) { return 0; }
-                if (i < 1) { return 0; }
-                if (TOKTYP(S, i - 1) == 55) { return 1; }
-                return 0;
-            }
+            if (d == 0) { return j; }
             d = d - 1;
-        } elif (d == 0) { if (t == 5 || t == 13 || t == 14) { return 0; } }
-        i = i - 1;
+        } elif (d == 0) { if (t == 5 || t == 13 || t == 14) { return j; } }
+        j = j - 1;
     }
+    return 0 - 1;
+}
+# 1 = the `(` at token `o` follows a `for`.
+fn _bk_for(S, o): i64 {
+    if (o < 1) { return 0; }
+    if (TOKTYP(S, o) != 10) { return 0; }
+    if (TOKTYP(S, o - 1) == 55) { return 1; }
     return 0;
 }
+# The `;` at token `j` ends a `for (..;` header's first part: the factor after it is the loop's condition.
+fn _vsl_forc(S, j): i64 { return _bk_for(S, _bk_open(S, j - 1, 0)); }
 # The store whose `=` is token `eq`: 1 = its destination is a field (`s.a`, `p.x.y`), an element (`a[i]`) or a
 # dereference of a pointer to no vector (`_vsl_dst`); 0 = a declaration, a name (the receives'), `a, b = ..`, or none of
 # these.
@@ -1355,23 +1363,12 @@ fn _vsl_cstore(S, s, eq): i64 {
 }
 # The first token of the statement whose `=` is token `eq` (after `;` `{` `}`, or a `for (`), else -1.
 fn _vsl_sbeg(S, eq): i64 {
-    var i = eq - 1;
-    var d = 0;
-    while (i >= 0) {
-        var t = TOKTYP(S, i);
-        if (t == 11 || t == 29) { d = d + 1; }
-        elif (t == 10 || t == 28) {
-            if (d == 0) {
-                if (t != 10) { return 0 - 1; }
-                if (i < 1) { return 0 - 1; }
-                if (TOKTYP(S, i - 1) == 55) { return i + 1; }
-                return 0 - 1;
-            }
-            d = d - 1;
-        } elif (d == 0) { if (t == 5 || t == 13 || t == 14) { return i + 1; } }
-        i = i - 1;
-    }
-    return 0;
+    var k = _bk_open(S, eq - 1, 0);
+    if (k < 0) { return 0; }
+    var t = TOKTYP(S, k);
+    if (t == 5 || t == 13 || t == 14) { return k + 1; }
+    if (_bk_for(S, k) == 1) { return k + 1; }
+    return 0 - 1;
 }
 # 1 = a `,` at the depth of [s, eq) (`a, b = f()`).
 fn _vsl_comma(S, s, eq): i64 {
@@ -1967,19 +1964,9 @@ fn _vsl_bopen(S, ti0, e): i64 {
 }
 # The `(` that opens the argument list token `j` (a `(` or a `,`) is in, at its depth; -1 = none in the statement.
 fn _vsl_open(S, j): i64 {
-    var d = 0;
-    while (j >= 0) {
-        var t = TOKTYP(S, j);
-        if (t == 11 || t == 29) { d = d + 1; }
-        elif (t == 10 || t == 28) {
-            if (d == 0) {
-                if (t == 10) { return j; }
-                return 0 - 1;
-            }
-            d = d - 1;
-        } elif (d == 0) { if (t == 5 || t == 13 || t == 14) { return 0 - 1; } }
-        j = j - 1;
-    }
+    var k = _bk_open(S, j, 0);
+    if (k < 0) { return k; }
+    if (TOKTYP(S, k) == 10) { return k; }
     return 0 - 1;
 }
 # The accepted source of kind `k` (`_vrcv_src`; cursor on it) into the vector at slot `dst` of type
