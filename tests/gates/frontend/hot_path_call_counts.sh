@@ -150,6 +150,13 @@
 #      line that starts with `#`, not at every `#` byte. 4,000 lines, each with four `#` (half are comments): the
 #      parent 14,001 FM_ATBOL calls and no `_lex_eol`; the tree 2,001 and 8,003. Bound: FM_ATBOL under one per
 #      line, `_lex_eol` at least one per line.
+#   I  (6.7.20) PARSE_INTRIN (src/frontend/parse/expr/intrin.cyr), asked for every term and every factor, returns
+#      before `_PARSE_INTRIN_IMPL`'s ~50 token tests (and its `_bx_factor_tok` call) for a token below 62, the first
+#      token that chain dispatches: a self-compile made 411,476 `_PARSE_INTRIN_IMPL` calls and dispatched none; the
+#      tree 0. Row A's program (no intrinsic): bound 0 `_PARSE_INTRIN_IMPL` calls, at least 3,000 PARSE_INTRIN. And
+#      the floor holds by construction, read from the source: every `ptyp` comparison in `_PARSE_INTRIN_IMPL` and
+#      every `t` comparison in `_bx_factor_tok` names a token at or above PARSE_INTRIN's `if (ptyp < N)` floor — a
+#      new intrinsic below it would be skipped silently, so the row goes RED on it instead.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -180,6 +187,8 @@
 # R (6.7.20): the parent of its fix -> RED (4,002 ISREF, 178,698 PP_LEXST_INSTR).
 # A2 (6.7.20): the parent of its fix -> RED (42,067 calls for 18,028 tokens; 24,002 LEXATTRWORD calls on row N's).
 # N (6.7.20): the parent of its fix -> RED (14,001 FM_ATBOL calls for 4,001 lines; no `_lex_eol`).
+# I (6.7.20): the parent of its fix -> RED (3,000+ `_PARSE_INTRIN_IMPL` calls on row A's program); an arm
+# `if (ptyp == 61)` added to `_PARSE_INTRIN_IMPL` -> RED (the source floor).
 # R2 / M (6.7.20, the lane review): the parent of the fix -> RED on both (148,696 PP_LEXST_INSTR and 3 `_pp_copy`;
 # 148,692 PP_LEXST and -1 `_pp_run`); PP_REF_PASS's run copy removed (the guard kept) -> RED on R2 (`_pp_copy`);
 # `_pp_mod_scan`'s run step removed (the guard kept) -> RED on M (`_pp_run`).
@@ -228,7 +237,27 @@ if run "$D/a.cyr"; then
     K2=$(( $(count STLINE) + $(count STCNT) + $(count _cc_tab_init) ))
     if [ "$K2" -ge $((T / 100)) ]; then echo "FAIL: $G [A2]: $K2 STLINE + STCNT + _cc_tab_init calls for $T tokens (bound $((T / 100)))"; FAIL=1
     else echo "  ok [A2] $K2 STLINE + STCNT + _cc_tab_init calls for $T tokens (bound $((T / 100)))"; fi
+    PI=$(count PARSE_INTRIN); PII=$(count _PARSE_INTRIN_IMPL)   # I
+    if [ "$PI" -lt 3000 ]; then echo "FAIL: $G [I]: only $PI PARSE_INTRIN calls — the fixture no longer takes the path"; FAIL=1
+    elif [ "$PII" -ne 0 ]; then echo "FAIL: $G [I]: $PII _PARSE_INTRIN_IMPL calls for $PI PARSE_INTRIN calls on a program with no intrinsic (bound 0)"; FAIL=1
+    else echo "  ok [I] $PII _PARSE_INTRIN_IMPL calls for $PI PARSE_INTRIN calls (no intrinsic; bound 0)"; fi
 fi
+
+# ── I (source): every token the intrinsic chain dispatches is at or above PARSE_INTRIN's floor ───────────────
+IS="$ROOT/src/frontend/parse/expr/intrin.cyr"
+IFL=$(awk '/^fn PARSE_INTRIN\(/ { f = 1; next } /^fn / { f = 0 }
+           f && match($0, /if \(ptyp < [0-9]+\) \{ return 0; \}/) { s = substr($0, RSTART, RLENGTH); sub(/\).*/, "", s); gsub(/[^0-9]/, "", s); print s; exit }' "$IS")
+IMN=$(awk '/^fn _PARSE_INTRIN_IMPL\(/ { f = 1; v = "ptyp"; next } /^fn _bx_factor_tok\(/ { f = 1; v = "t"; next } /^fn / { f = 0 }
+           f { l = $0; sub(/#.*/, "", l)
+               while (match(l, "[^a-z_]" v " *(==|!=|>=|<=|<|>) *[0-9]+")) {
+                   s = substr(l, RSTART, RLENGTH); gsub(/[^0-9]/, "", s)
+                   n++; if (m == "" || s + 0 < m) m = s + 0; l = substr(l, RSTART + RLENGTH) } }
+           END { print n + 0, m }' "$IS")
+INN=${IMN%% *}; IMIN=${IMN#* }
+if [ -z "$IFL" ]; then echo "FAIL: $G [I]: PARSE_INTRIN has no \`if (ptyp < N) { return 0; }\` floor"; FAIL=1
+elif [ "$INN" -lt 40 ] || [ -z "$IMIN" ]; then echo "FAIL: $G [I]: read only $INN token tests from _PARSE_INTRIN_IMPL / _bx_factor_tok — the reader broke"; FAIL=1
+elif [ "$IMIN" -lt "$IFL" ]; then echo "FAIL: $G [I]: _PARSE_INTRIN_IMPL / _bx_factor_tok test token $IMIN, below PARSE_INTRIN's floor $IFL (that intrinsic is never dispatched)"; FAIL=1
+else echo "  ok [I] $INN token tests in _PARSE_INTRIN_IMPL / _bx_factor_tok, the lowest $IMIN, at or above the floor $IFL"; fi
 
 # ── N: comments and lines stepped over a word at a time ──────────────────────────────────────────────────────
 awk 'BEGIN { for (i = 0; i < 2000; i++) { printf "# note %d # with # four # hashes\n", i

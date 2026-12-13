@@ -801,6 +801,10 @@ fn _PARSE_F64V4_UNARY(S, op): i64 {
 fn PARSE_INTRIN(S, ptyp): i64 {
     _fbr_k = 0;
     if (ptyp == 15) { return PARSE_IF_EXPR(S); }   # 6.7.4 (B3): `if (c) { a } else { b }` as a value
+    # ⚠ Every token `_PARSE_INTRIN_IMPL` dispatches is 62 or above (the f64 builtins start at 62), so a name, a
+    # number or any other factor returns here instead of walking its ~50 tests: a new intrinsic token below 62
+    # must move this floor. hot_path_call_counts.sh row I reads both from this file. CHANGELOG [6.7.20]
+    if (ptyp < 62) { return 0; }
     var r = _PARSE_INTRIN_IMPL(S, ptyp);
     if (r != 1) { return r; }
     # 6.7.9: a builtin's result is a plain value (6.6.17's call rule, `_call_scale_fix`) at BOTH
