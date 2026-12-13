@@ -406,7 +406,10 @@ fn _cf_jump_target(buf, off): i64 {
         }
         return 0 - 1;
     }
-    if (op == 0xEB || (op >= 0x70 && op <= 0x7F)) {
+    # jmp rel8, or a jcc rel8 (70-7F) — tested by its high nibble: `op == 0xEB || (op >= 0x70 && op <= 0x7F)`
+    # computed the parenthesized `&&` as a value and branched on it (tests/gates/codegen/cond_branch_shapes.sh's
+    # ratchet). CHANGELOG [6.7.20]
+    if (op == 0xEB || (op & 0xF0) == 0x70) {
         var r = load8(buf + p + 1);
         if (r >= 0x80) { r = r - 0x100; }
         return p + 2 + r;
