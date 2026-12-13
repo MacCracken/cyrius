@@ -342,6 +342,27 @@ fn _pp_copy(dst, src, n): i64 {
     return 0;
 }
 
+# 6.7.20: 1 iff the line starting at `ip` of `base` (`bl` bytes; its first non-blank byte at `dip`) can hold a
+# directive a line pass handles: an `include` at column 0, or a `#` then the first letter of one — `d`efine /
+# `d`erive, `b`ounds, `i`fdef / `i`fndef / `i`fplat / `i`f, `e`lse / `e`lif / `e`ndif / `e`ndplat, `r`ef, or `@`
+# (#@srcline, #@module). Every predicate of the chain tests those first bytes before anything else and has no side
+# effect on a line it refuses, so a line refused here — a comment (`# ...`), a line of code — is one none of them
+# takes, and it costs one call instead of the chain's ~15 (ISDEFINE was called 154,026 times in a self-compile).
+# CHANGELOG [6.7.20]
+fn _pp_dir_gate(base, ip, dip, bl): i64 {
+    if (load8(base + ip) == 105) { return 1; }   # 'i' (include)
+    if (dip + 1 >= bl) { return 0; }
+    if (load8(base + dip) != 35) { return 0; }
+    var c = load8(base + dip + 1);
+    if (c == 100) { return 1; }   # d
+    if (c == 98) { return 1; }    # b
+    if (c == 105) { return 1; }   # i
+    if (c == 101) { return 1; }   # e
+    if (c == 114) { return 1; }   # r
+    if (c == 64) { return 1; }    # @
+    return 0;
+}
+
 # 6.7.20: the end of the run a line pass copies whole from input offset `p` of `b` (`n` bytes), the machine in
 # state `st` (directive.cyr, above `_pp_code_end`): in code up to the next LF / `"` / `#` / `'`, in a line comment
 # up to the LF; never past the next expansion-map record when `xm` is 1 (PP_IFDEF_PASS: `_xm_adv` translates a
@@ -620,7 +641,9 @@ fn PP_PASS(S): i64 {
         var d0 = pp_depth;
         if (bol == 1 && in_string == 0) {
             dip = PP_SKIP_WS(S + _SRCB, ip, bl);
-            if (ISDEFINE(S + _SRCB, dip, bl) == 1) {
+            # 6.7.20: a line no directive can start skips the chain (`_pp_dir_gate`); `handled` 3 until its end
+            if (_pp_dir_gate(S + _SRCB, ip, dip, bl) == 0) { handled = 3; }
+            if (handled == 0 && ISDEFINE(S + _SRCB, dip, bl) == 1) {
                 if (skip_depth == 0) {
                     # Check for macro with args: #define NAME(
                     # 6.6.20: the name follows a RUN of blanks and ends at a tab too — with
@@ -745,6 +768,7 @@ fn PP_PASS(S): i64 {
                     var inp = _pp_include_line(S, S + _SRCB, ip, bl, out, op, 1);
                     if (inp >= 0) { ip = inp; op = _pp_line_op; if (_pp_inc_read == 1) { had_include = 1; } bol = 1; handled = 1; }
                 } }
+            if (handled == 3) { handled = 0; }
         }
         if (d0 == 0) { if (pp_depth > 0) { open0 = dip; } }
         # Default: copy byte to output (if not skipping)
@@ -1007,7 +1031,9 @@ fn PP_IFDEF_PASS(S): i64 {
                 if (load8(tmp + dip) == 35) {
                     if (load8(tmp + dip + 1) == 64) { _pp_note_marker(tmp, dip, bl); }
                 }
-                if (ISDEFINE(tmp, dip, bl) == 1) {
+                # 6.7.20: a line no directive can start skips the chain (`_pp_dir_gate`); `handled` 3 until its end
+                if (_pp_dir_gate(tmp, ip, dip, bl) == 0) { handled = 3; }
+                if (handled == 0 && ISDEFINE(tmp, dip, bl) == 1) {
                     if (skip_depth == 0) { PP_DEFINE_INCLUDED(S, tmp, dip); }
                     ip = PP_SKIPLINE(tmp, ip, bl); store8(out + op, 10); op = op + 1; bol = 1; handled = 1;
                 }
@@ -1037,6 +1063,7 @@ fn PP_IFDEF_PASS(S): i64 {
                         var inp = _pp_include_line(S, tmp, ip, bl, out, op, 0);
                         if (inp >= 0) { ip = inp; op = _pp_line_op; if (_pp_inc_read == 1) { had_new_include = 1; } bol = 1; handled = 1; }
                     } }
+                if (handled == 3) { handled = 0; }
             }
             if (d0 == 0) { if (pp_depth > 0) { open0 = dip; } }
             if (handled == 0) {

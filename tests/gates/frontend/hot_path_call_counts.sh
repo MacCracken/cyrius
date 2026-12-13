@@ -26,6 +26,13 @@
 #      loop per byte (6.7.18 declined this fast path for want of a count: this is it). The parent: 2 `_pp_copy`
 #      calls (the pass's buffer copies) and no `_pp_eol_hash`; the tree 6,007 and 4,000. Bound: `_pp_copy` at least
 #      one call per included line and under four, `_pp_eol_hash` at least one per comment (one per line here).
+#   P3 (6.7.20) the same file: a line start runs the directive chain (ISDEFINE, `_bnd_inc_line`, the conditionals,
+#      `#derive`, ISREF, the include) only when its first bytes can start a directive (`_pp_dir_gate`,
+#      src/frontend/lex/pp/pass.cyr: `include` at column 0, or `#` then d / b / i / e / r / @) — a comment or a
+#      line of code made ~15 predicate calls. The parent: 4,006 ISDEFINE + 4,004 `_bnd_inc_line` + 4,006 ISREF
+#      calls for the 4,000 lines; the tree 4 + 3 + 5. Bound: the three under one per 10 lines — and on row N's entry
+#      of 4,001 lines, PP_PASS's chain and PP_IFDEF_PASS's over the same lines (ISDEFINE + ISIFDEF): the parent
+#      16,006, the tree 2.
 #   S  a struct name is looked up through FINDSTRUCT's name index (FNV-1a chains, parse/types/struct.cyr), not
 #      compared with every registered struct: N struct declarations and a fn of each (`p: *SK`, `p.a`) cost STREQ
 #      calls O(N^2) — the parent: 1,836,928 at 450 structs, 7,319,002 at 900 (3.98x). Bound: 900 structs under
@@ -117,6 +124,7 @@
 # E2 (6.7.20): the parent of its fix (`_read_env` calling `_re_step` per byte) -> RED (40 per byte).
 # P2 (6.7.20): the parent of its fix -> RED (2 `_pp_copy` calls for 4,000 lines); the runs cut to one byte (a
 # `_pp_copy` per byte) -> RED on the upper bound.
+# P3 (6.7.20): the parent of its fix -> RED (12,016 calls for the included 4,000 lines; 16,006 for the entry).
 # N (6.7.20): the parent of its fix -> RED (14,001 FM_ATBOL calls for 4,001 lines; no `_lex_eol`).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -170,6 +178,9 @@ if run "$D/n.cyr"; then
     elif [ "$NA" -lt 1 ] || [ "$NA" -ge "$NL" ]; then echo "FAIL: $G [N]: $NA FM_ATBOL calls for $NL lines (bound: under one per line, at least 1)"; FAIL=1
     elif [ "$NE" -lt "$NL" ]; then echo "FAIL: $G [N]: $NE _lex_eol calls for $NL lines (bound: at least one per line)"; FAIL=1
     else echo "  ok [N] $NA FM_ATBOL calls and $NE _lex_eol calls for $NL lines"; fi
+    ND=$(( $(count ISDEFINE) + $(count ISIFDEF) ))   # P3 for the entry's own lines (PP_PASS, then PP_IFDEF_PASS)
+    if [ "$ND" -ge $((NL / 10)) ]; then echo "FAIL: $G [P3]: $ND ISDEFINE + ISIFDEF calls for an entry of $NL lines (bound $((NL / 10)))"; FAIL=1
+    else echo "  ok [P3] $ND ISDEFINE + ISIFDEF calls for an entry of $NL lines (bound $((NL / 10)))"; fi
 fi
 
 # ── P: the preprocessor's per-byte walks ─────────────────────────────────────────────────────────────────────
@@ -192,6 +203,9 @@ else
     if [ "$PC" -lt "$N" ] || [ "$PC" -ge $((N * 4)) ]; then echo "FAIL: $G [P2]: $PC _pp_copy calls for $N included lines (bound: at least one per line, under four)"; FAIL=1
     elif [ "$PH" -lt "$N" ]; then echo "FAIL: $G [P2]: $PH _pp_eol_hash calls for $N comments (bound: at least one per comment)"; FAIL=1
     else echo "  ok [P2] $PC _pp_copy calls, $PH _pp_eol_hash calls for $N included lines"; fi
+    PD=$(( $(count ISDEFINE) + $(count _bnd_inc_line) + $(count ISREF) ))
+    if [ "$PD" -ge $((N / 10)) ]; then echo "FAIL: $G [P3]: $PD ISDEFINE + _bnd_inc_line + ISREF calls for $N included lines (bound $((N / 10)))"; FAIL=1
+    else echo "  ok [P3] $PD ISDEFINE + _bnd_inc_line + ISREF calls for $N included lines (bound $((N / 10)))"; fi
 fi
 
 # ── E: READFILE's switches, read once per compile ───────────────────────────────────────────────────────────
