@@ -1601,7 +1601,7 @@ var _cst_pdep = 0 - 1;
 fn _cst_pend(S, p, t): i64 {
     if (t == 174) { if (_cst_dep_at(S, p + 3) == 1) { _cst_pdep = p + 2; } return 0; }
     if (t == 3 || t == 168 || _cst_fn_at(S, p, t) == 1) { _cst_pdep = 0 - 1; return 0; }   # var, const, fn
-    if (_attr_decl_kind(t) == 1) { _cst_pdep = 0 - 1; }   # struct enum union trait impl use (an impl's method's)
+    if (_attr_decl_kind(t) == 1) { _cst_pdep = 0 - 1; }   # struct enum union trait impl use (6.7.20's D9 / D11)
     return 0;
 }
 # 1 = token p (type t) begins a fn definition: `fn` or `async` (`const fn` is the `const`), never a `*fn( .. )` type.

@@ -185,10 +185,10 @@ fn _dep_decl_end(): i64 {
 # ⛔ 6.7.20 (D9, the user, 2026-12-12: "Warn + drop; --strict errors") — AN ATTRIBUTE NO FN TAKES IS REPORTED AT ITS
 # OWN TOKEN AND DROPPED. A fn attribute (#must_use #pure #io #alloc #naked #inline #regalloc, and `#deprecated` where
 # no top-level var / const takes it) belongs to the next fn with only statements between (6.6.17); a declaration of
-# another kind (var, const, struct, enum, union, trait, use; an impl only where it is refused — before the zone's
-# impl it is the first method's, as through 6.7.19), the end of its block, of an impl body or of the file coming
-# first is "#X applies to a fn; it is followed by var 'X' (line N), so it is dropped" — an error under
-# --strict (6.7.19's D6 flag). Through 6.7.19 the pending flag reached the next fn defined anywhere below: an
+# another kind (var, const, struct, enum, union, trait, impl, use — 6.7.20's D11: an impl's first method no longer
+# takes one), the end of its block, of an impl body or of the file coming first is "#X applies to a fn; it is
+# followed by var 'X' (line N), so it is dropped" — an error under --strict (6.7.19's D6 flag). Through 6.7.19
+# the pending flag reached the next fn defined anywhere below: an
 # unrelated fn warned "#must_use result of 'f' is discarded" or "'f' is deprecated: <the var's message>", took
 # #inline silently or failed as #naked (issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). A
 # slot is cleared when a fn takes it (`_attr_taken`), parked around a generic instance (`_attr_park`).
@@ -247,8 +247,7 @@ fn _attr_taken(): i64 {
     _attr_n = 0;
     return 0;
 }
-# A declaration that is not a fn: struct enum union trait impl use (var / const are the callers' own test). The zone
-# scan does not ask it at an impl: there the attribute is the first method's (`_tl_scan2_def`).
+# A declaration that is not a fn: struct enum union trait impl use (var / const are the callers' own test).
 fn _attr_decl_kind(t): i64 {
     if (t == 40 || t == 60 || t == 101 || t == 167) { return 1; }
     if (t == 77 || t == 74) { return 1; }
@@ -333,7 +332,7 @@ fn _attr_item(S, ati, fti, what): i64 {
     PRSTR(")");
     return 0;
 }
-# A declaration as written — its keyword and name (`use`'s `m.f`) — or "a statement".
+# A declaration as written — its keyword and name (`use`'s `m.f`, a trait impl's `Tr for P`) — or "a statement".
 fn _attr_item_kw(S, fti): i64 {
     var t = TOKTYP(S, fti);
     if (t != 3 && t != 168 && t != 32 && _attr_decl_kind(t) == 0) { PRSTR("a statement"); return 0; }
@@ -344,12 +343,17 @@ fn _attr_item_kw(S, fti): i64 {
     if (TOKTYP(S, fti + 1) != 2) { return 0; }
     PRSTR(" '");
     PRSTR(S + 0xEC00000 + TOKVAL(S, fti + 1));
-    if (t == 74) {
-        if (TOKTYP(S, fti + 2) == 41) {
-            if (TOKTYP(S, fti + 3) == 2) { PRSTR("."); PRSTR(S + 0xEC00000 + TOKVAL(S, fti + 3)); }
-        }
-    }
+    if (t == 74) { _attr_item_tail(S, fti, 41, "."); }
+    if (t == 77) { _attr_item_tail(S, fti, 55, " for "); }   # 6.7.20 (D11): `impl 'Tr for P'`, not the trait alone
     PRSTR("'");
+    return 0;
+}
+# `use m.f`'s `.f` / `impl Tr for P`'s ` for P`: the name after token `fti + 2` of type `sep`, written after `txt`.
+fn _attr_item_tail(S, fti, sep, txt): i64 {
+    if (TOKTYP(S, fti + 2) != sep) { return 0; }
+    if (TOKTYP(S, fti + 3) != 2) { return 0; }
+    PRSTR(txt);
+    PRSTR(S + 0xEC00000 + TOKVAL(S, fti + 3));
     return 0;
 }
 # Pass 2's declaration zone (`_tl_scan2`) and an impl body: the declaration at the cursor; `dep` as `_attr_drop`'s.
@@ -2084,7 +2088,7 @@ fn _tl_scan1_mode(S, t, objok): i64 {
     if (_TOK_IS_KERNEL(S) == 1) { _tl_kmode(S, 1); return 1; }
     if (t == 78) { _tl_kmode(S, 2); return 1; }
     if (t == 79) { if (objok == 1) { _tl_kmode(S, 3); return 1; } }
-    if (t == 77) { _prescan_impl(S); return 1; }   # its first method's (`_tl_scan2_def`'s note)
+    if (t == 77) { _pre_attr_drop(); _prescan_impl(S); return 1; }   # 6.7.20 (D11): not its first method's
     if (t == 167) { _pre_attr_drop(); _tl_trait1(S); return 1; }   # 6.7.0 (A1): recorded by `_tr_prepass`
     return 0;
 }
@@ -2259,9 +2263,9 @@ fn _tl_scan2_def(S, t, objok): i64 {
         _dep_decl_end();   # 6.7.20: its `#deprecated` was taken in pass 1
         return 1;
     }
-    # An attribute before an `impl` is its first method's, as through 6.7.19: D9's warn + drop is not decided for it
-    # (the 6.7.20 dprop review). CHANGELOG [6.7.20]
-    if (t == 77) { return _tl_impl2(S); }   # 6.7.16: its refusal ends at its `}`
+    # 6.7.20 (D11, the user, 2026-12-13): an attribute before an `impl` is reported and dropped, as before any other
+    # declaration that is not a fn — through 6.7.19 it marked the impl's FIRST method. CHANGELOG [6.7.20]
+    if (t == 77) { _attr_decl2(S, 1); return _tl_impl2(S); }   # 6.7.16: its refusal ends at its `}`
     if (t == 167) { _attr_decl2(S, 1); _tl_trait2(S); return 1; }   # 6.7.0 (A1)
     if (t == 78) { _tl_skip_mode(S); return 1; }
     if (t == 79) { if (objok == 1) { _tl_skip_mode(S); return 1; } }
