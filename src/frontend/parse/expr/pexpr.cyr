@@ -320,30 +320,24 @@ fn _PLOGIC_ATOM(S): i64 {
 # with short-circuit codegen. Result normalized to a 0/1 boolean in rax when the
 # chain has >1 operand. Short-circuit (fixed 4.4.1 — the prior bitwise impl
 # evaluated both sides, miscompiling guards like `if (p != 0 && vec_len(p) > 0)`):
-#   eval left, cmp 0, je skip_right, eval right, cmp 0, setne al,
+#   eval left, test rax, je skip_right, eval right, cmp 0, setne al,
 #   jmp end, skip_right: xor rax,rax (0), end:
 fn _PLOGIC_AND(S): i64 {
     _PLOGIC_ATOM(S);
     var lop = PEEKT(S);
     while (lop == 53) {
-        # cmp rax, 0 ; je skip  — short-circuit && when the left side is false.
+        # test rax, rax ; je skip  — short-circuit && when the left side is false (6.7.20: `_cond_op`).
         _w128_truth(S, 18);          # 6.7.6 (D4): a u128 operand tests all 128 bits
-        EPUSHR(S);
-        EMOVI(S, 0);
-        EMOVCA(S);
-        EPOPR(S);
-        ECMPR(S);
-        var p_skip = EJCC(S, 0x84);
+        var p_skip = ECONDOP(S, _cond_op(S));
         STI(S, GTI(S) + 1);          # consume &&
         _PLOGIC_ATOM(S);             # right operand
         _w128_truth(S, 18);          # 6.7.6 (D4)
-        # normalize right side to boolean (cmp 0; setne al; movzx)
+        # normalize right side to boolean (rcx = 0; ESETCC's own cmp; setne al; movzx)
         EPUSHR(S);
         EMOVI(S, 0);
         EMOVCA(S);
         EPOPR(S);
-        ECMPR(S);
-        ESETCC(S, 18);               # 18 is !=, emits setne + movzx
+        ESETCC(S, 18);               # 18 is !=; it compares itself (6.7.20: the ECMPR before it was a second cmp)
         var p_end = EJMP0(S);
         EPATCH(S, p_skip);
         EMOVI(S, 0);                 # short-circuited (left false) → result 0
@@ -360,30 +354,24 @@ fn _PLOGIC_AND(S): i64 {
 # (v6.3.36 issue [3]: previously && and || shared one flat left-associative loop,
 # giving them equal precedence and mis-parsing this as `(a || b) && c`).
 # Returns value in rax (0 or 1 for comparisons).
-#   || codegen: eval left, cmp 0, jne skip_right, eval right, cmp 0, setne al,
+#   || codegen: eval left, test rax, jne skip_right, eval right, cmp 0, setne al,
 #               jmp end, skip_right: mov rax,1, end:
 fn PCMPE(S): i64 {
     _PLOGIC_AND(S);
     var lop = PEEKT(S);
     while (lop == 54) {
-        # cmp rax, 0 ; jne skip  — short-circuit || when the left side is true.
+        # test rax, rax ; jne skip  — short-circuit || when the left side is true (6.7.20: `_cond_op`).
         _w128_truth(S, 18);          # 6.7.6 (D4): a u128 operand tests all 128 bits
-        EPUSHR(S);
-        EMOVI(S, 0);
-        EMOVCA(S);
-        EPOPR(S);
-        ECMPR(S);
-        var p_skip = EJCC(S, 0x85);
+        var p_skip = ECONDOPT(S, _cond_op(S));
         STI(S, GTI(S) + 1);          # consume ||
         _PLOGIC_AND(S);              # right operand: a full && chain (tighter)
         _w128_truth(S, 18);          # 6.7.6 (D4)
-        # normalize right side to boolean (cmp 0; setne al; movzx)
+        # normalize right side to boolean (rcx = 0; ESETCC's own cmp; setne al; movzx)
         EPUSHR(S);
         EMOVI(S, 0);
         EMOVCA(S);
         EPOPR(S);
-        ECMPR(S);
-        ESETCC(S, 18);               # 18 is !=, emits setne + movzx
+        ESETCC(S, 18);               # 18 is !=; it compares itself (6.7.20: the ECMPR before it was a second cmp)
         var p_end = EJMP0(S);
         EPATCH(S, p_skip);
         EMOVI(S, 1);                 # short-circuited (left true) → result 1

@@ -28,6 +28,16 @@ fn ECONDOPT(S, op): i64 {
     return 0;
 }
 
+# The branch op for the value in rax (ECONDCMP's bare value, an `&&` / `||` link's left operand): 18
+# (`!= 0`) after ZF is set from rax — `test rax, rax`, skipped when the last emit already set ZF
+# from rax (6.7.6: the setter must be the LAST emit, `_flags_cp`, x86/emit.cyr). The links tested
+# with `push; xor; mov rcx, rax; pop; cmp` (10 B) where ECONDCMP had used the test since v5.6.8.
+# CHANGELOG [6.7.20]
+fn _cond_op(S): i64 {
+    if (_flags_reflect_rax == 0 || GCP(S) != _flags_cp) { ETESTAZ(S); }
+    return 18;
+}
+
 # Parse one comparison: expr OP expr — emit cmp, return op token
 fn ECONDCMP(S): i64 {
     PCMPE(S);
@@ -46,9 +56,7 @@ fn ECONDCMP(S): i64 {
     # before.
     if (op < 17 || op > 22) {
         _w128_truth(S, 18);   # 6.7.6 (D4): a bare u128 condition tests all 128 bits
-        # 6.7.6: the flags are rax's only if the setter was the LAST emit (`_flags_cp`, x86/emit.cyr)
-        if (_flags_reflect_rax == 0 || GCP(S) != _flags_cp) { ETESTAZ(S); }
-        return 18;
+        return _cond_op(S);
     }
     EPUSHR(S);
     STI(S, GTI(S) + 1);

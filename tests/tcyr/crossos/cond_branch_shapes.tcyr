@@ -1,0 +1,225 @@
+# cond_branch_shapes.tcyr — 6.7.20: a condition branches on its compare's flags; an `&&` / `||` link tests its
+# left operand with one `test` (x86 ELF, PE, Mach-O x86; aarch64 and cx keep their emission, every row runs there).
+#
+# PCMPE parses every comparison into a 0 / 1 in rax, so `if (a < b)` emitted `cmp; setl al; movzx rax, al; test
+# rax, rax; je`. A condition whose value is a comparison that is still the last thing emitted now takes the setCC /
+# movzx back and branches on the cmp itself (`cmp; jge`) — an `if` / `elif` / `while` / `for` / `do .. while` /
+# if-expression condition, and an `&&` / `||` link's left operand (the `||` one with the NON-inverted jcc). A link
+# tested its left operand with `push; xor; mov rcx, rax; pop; cmp` and normalized its right one with two `cmp`s; it
+# is one `test` (or none, when the operand is a fused comparison or an arithmetic result that set ZF) and one `cmp`.
+# The rows hold every op (signed, at the i64 extremes), each condition form, the link shapes (short-circuit side
+# effects, precedence, values), and the shapes the fusion must NOT take: a landing at the comparison's end (an
+# if-expression whose last arm is a comparison: the scout's first prototype jumped into the middle of the rewound
+# jcc — SIGSEGV), a u128 compare (the same byte shape, UNSIGNED), f64 / f32 compares, a stored comparison, a
+# comparison returned from a fn or an #inline fn, and comparisons inside closures and generic instances.
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+
+var MAXI = 0x7FFFFFFFFFFFFFFF;
+var MINI = 0x8000000000000000;
+var calls = 0;
+fn bump(v): i64 { calls = calls + 1; return v; }
+fn id(v): i64 { return v; }
+
+# Every op as an `if`, its taken and its fall-through side: 1 when the condition held.
+fn c_eq(a, b): i64 { if (a == b) { return 1; } return 0; }
+fn c_ne(a, b): i64 { if (a != b) { return 1; } return 0; }
+fn c_lt(a, b): i64 { if (a < b) { return 1; } return 0; }
+fn c_gt(a, b): i64 { if (a > b) { return 1; } return 0; }
+fn c_le(a, b): i64 { if (a <= b) { return 1; } return 0; }
+fn c_ge(a, b): i64 { if (a >= b) { return 1; } return 0; }
+# The same as an `else` arm (the false patch lands on the else).
+fn e_lt(a, b): i64 { var r = 0; if (a < b) { r = 1; } else { r = 2; } return r; }
+# An `elif` chain of comparisons.
+fn sign(a): i64 {
+    if (a < 0) { return 0 - 1; } elif (a == 0) { return 0; } elif (a > 100) { return 2; }
+    return 1;
+}
+# `!x` is ESETCC 17: fused into `cmp; jne`.
+fn notx(x): i64 { if (!x) { return 1; } return 0; }
+fn notcmp(a, b): i64 { if (!(a < b)) { return 1; } return 0; }
+# A chained `a < b < c` is `(a < b) < c`: its first comparison is a value, the second the fused one.
+fn chain(a, b, c): i64 { if (a < b < c) { return 1; } return 0; }
+# Loops.
+fn w_count(n): i64 { var i = 0; while (i < n) { i = i + 1; } return i; }
+fn f_sum(n): i64 { var s = 0; for (var i = 0; i <= n; i = i + 1) { s = s + i; } return s; }
+fn d_count(n): i64 { var i = 0; do { i = i + 1; } while (i < n); return i; }
+fn nested_break(n): i64 {
+    var s = 0;
+    var i = 0;
+    while (i < n) {
+        var j = 0;
+        while (j != i) {
+            if (j >= 3) { break; }
+            s = s + 1;
+            j = j + 1;
+        }
+        i = i + 1;
+        if (i == 5) { continue; }
+    }
+    return s;
+}
+# The landing shapes: an if-expression as the condition, its last arm a comparison (the label is at the setCC's
+# end), as an `if`, a `while` and a `do .. while` (loop_do_values D8).
+fn ie_if(k, n): i64 { if (if (k == 1) { n < 3 } else { n < 7 }) { return 1; } return 0; }
+fn ie_while(k): i64 { var n = 0; while (if (k == 1) { n < 3 } else { n < 7 }) { n = n + 1; } return n; }
+fn ie_do(k): i64 { var n = 0; do { n = n + 1; } while (if (k == 1) { n < 3 } else { n < 7 }); return n; }
+# An if-expression's own arm conditions are fused; its value is not.
+fn ie_val(a, b): i64 { return if (a < b) { 10 } elif (a == b) { 20 } else { 30 }; }
+# A comparison stored, then tested (the reload is elided: rax holds the 0 / 1, not the flags).
+fn stored(a, b): i64 { var t = a < b; if (t) { return 1; } return 0; }
+fn ret_lt(a, b): bool { return a < b; }
+fn via_ret(a, b): i64 { if (ret_lt(a, b)) { return 1; } return 0; }
+#inline
+fn inl_lt(a, b): i64 { return a < b; }
+fn via_inline(a, b): i64 { if (inl_lt(a, b)) { return 1; } return 0; }
+fn gmax<T>(a: T, b: T): T { if (a > b) { return a; } return b; }
+fn via_closure(a, b): i64 {
+    var f = |x| { if (x < b) { return 1; } return 0; };
+    return fncall1(f, a);
+}
+# Calls and loads on either side.
+fn calls_cmp(a, b): i64 { if (id(a) >= bump(b)) { return 1; } return 0; }
+fn load_cmp(p): i64 { if (load8(p) == 0x41) { return 1; } return 0; }
+# A comparison used as a value inside the condition is not the last emit.
+fn sum_cmp(a, b, c, d): i64 { if ((a < b) + (c < d) == 2) { return 1; } return 0; }
+# A u128 compare emits the same `setCC al; movzx` shape with an UNSIGNED cc (setb / setae) and never fuses; a
+# u128 truth test reads both words.
+fn set2(p, lo, hi): i64 { store64(p, lo); store64(p + 8, hi); return 0; }
+fn w_lt(lo1, hi1, lo2, hi2): i64 {
+    var x: u128 = 0;
+    var y: u128 = 0;
+    set2(&x, lo1, hi1);
+    set2(&y, lo2, hi2);
+    if (x < y) { return 1; }
+    return 0;
+}
+fn w_eq_and(lo1, hi1, lo2, hi2): i64 {
+    var x: u128 = 0;
+    var y: u128 = 0;
+    set2(&x, lo1, hi1);
+    set2(&y, lo2, hi2);
+    if (x == y && lo1 < 5) { return 1; }
+    return 0;
+}
+fn w_truth(lo, hi): i64 { var x: u128 = 0; set2(&x, lo, hi); if (x) { return 1; } return 0; }
+# f64 / f32 compares do not go through ESETCC.
+fn d_lt(a: f64, b: f64): i64 { if (a < b) { return 1; } return 0; }
+fn d_and(a: f64, b: f64, n): i64 { if (a <= b && n > 0) { return 1; } return 0; }
+fn s_ge(a: f32, b: f32): i64 { if (a >= b) { return 1; } return 0; }
+# A bare value: the `test` path.
+fn bare(x): i64 { if (x) { return 1; } return 0; }
+# The `&&` / `||` links in a condition.
+fn and2(a, b, c, d): i64 { if (a < b && c > d) { return 1; } return 0; }
+fn or2(a, b, c, d): i64 { if (a < b || c > d) { return 1; } return 0; }
+fn and3(a, b, c): i64 { if (a == 1 && b == 2 && c == 3) { return 1; } return 0; }
+fn or3(a, b, c): i64 { if (a == 1 || b == 2 || c == 3) { return 1; } return 0; }
+# `a || b && c` is `a || (b && c)` (v6.3.36), and `(a || b) && c` with parentheses.
+fn prec1(a, b, c): i64 { if (a == 1 || b == 1 && c == 1) { return 1; } return 0; }
+fn prec2(a, b, c): i64 { if ((a == 1 || b == 1) && c == 1) { return 1; } return 0; }
+fn and_while(n): i64 { var i = 0; var j = 10; while (i < n && j > 0) { i = i + 1; j = j - 2; } return i * 100 + j; }
+fn or_do(n): i64 { var i = 0; do { i = i + 1; } while (i < 2 || i == n); return i; }
+# A left operand whose last emit set ZF from rax (an arithmetic result): the link skips its `test`.
+fn arith_and(n, m): i64 { if (n - 1 && m) { return 1; } return 0; }
+fn arith_or(n, m): i64 { if (n - 1 || m) { return 1; } return 0; }
+# Short-circuit: the right operand does not run when the left decides.
+fn sc_and(a): i64 { calls = 0; if (a > 0 && bump(1) == 1) { return calls; } return 10 + calls; }
+fn sc_or(a): i64 { calls = 0; if (a > 0 || bump(1) == 1) { return calls; } return 10 + calls; }
+
+fn tmain(): i64 {
+    # Every op, both sides, signed, and at the extremes.
+    assert_eq(c_eq(3, 3) * 10 + c_eq(3, 4), 10, "== taken / not");
+    assert_eq(c_ne(3, 4) * 10 + c_ne(3, 3), 10, "!= taken / not");
+    assert_eq(c_lt(0 - 5, 2) * 10 + c_lt(2, 0 - 5), 10, "< signed");
+    assert_eq(c_lt(4, 4), 0, "< equal");
+    assert_eq(c_gt(2, 0 - 5) * 10 + c_gt(0 - 5, 2), 10, "> signed");
+    assert_eq(c_le(4, 4) * 10 + c_le(5, 4), 10, "<= equal / above");
+    assert_eq(c_ge(4, 4) * 10 + c_ge(3, 4), 10, ">= equal / below");
+    assert_eq(c_lt(MINI, MAXI) * 10 + c_gt(MINI, MAXI), 10, "< / > at the i64 extremes (signed)");
+    assert_eq(c_lt(0 - 1, 0) * 10 + c_ge(0 - 1, 0), 10, "-1 < 0 (signed, not unsigned)");
+    assert_eq(c_le(MAXI, MAXI) * 10 + c_ge(MINI, MINI), 11, "<= / >= at equal extremes");
+    assert_eq(e_lt(1, 2) * 10 + e_lt(2, 1), 12, "an else arm");
+    assert_eq(sign(0 - 9) * 100 + sign(0) * 10 + sign(500) + sign(50), 0 - 100 + 2 + 1, "an elif chain");
+    assert_eq(notx(0) * 10 + notx(7), 10, "!x");
+    assert_eq(notcmp(5, 2) * 10 + notcmp(2, 5), 10, "!(a < b)");
+    assert_eq(chain(1, 2, 2) * 10 + chain(2, 1, 1), 11, "a < b < c is (a < b) < c");
+    assert_eq(chain(1, 2, 1), 0, "a < b < c: 1 < 1 is false");
+    assert_eq(w_count(7), 7, "while (i < n)");
+    assert_eq(w_count(0), 0, "while: the condition false at once");
+    assert_eq(f_sum(10), 55, "for (..; i <= n; ..)");
+    assert_eq(d_count(4) * 10 + d_count(0), 41, "do .. while (i < n)");
+    assert_eq(nested_break(8), 1 + 2 + 3 * 5, "nested loops with break / continue");
+    # The landing shapes.
+    assert_eq(ie_if(1, 2) * 10 + ie_if(1, 5), 10, "if-expression condition, first arm");
+    assert_eq(ie_if(2, 5) * 10 + ie_if(2, 9), 10, "if-expression condition, last arm (a landing at its end)");
+    assert_eq(ie_while(1) * 10 + ie_while(2), 37, "while (if-expression)");
+    assert_eq(ie_do(1) * 10 + ie_do(2), 37, "do .. while (if-expression)");
+    assert_eq(ie_val(1, 2) + ie_val(2, 2) + ie_val(3, 2), 60, "an if-expression's arm conditions");
+    assert_eq(stored(1, 2) * 10 + stored(2, 1), 10, "a stored comparison");
+    assert_eq(via_ret(1, 2) * 10 + via_ret(2, 1), 10, "a comparison returned from a fn");
+    assert_eq(via_inline(1, 2) * 10 + via_inline(2, 1), 10, "a comparison returned from an #inline fn");
+    assert_eq(gmax(3, 9) + gmax(9, 3), 18, "a generic instance's condition");
+    assert_eq(gmax<i32>(0 - 4, 0 - 7), 0 - 4, "an i32 instance's condition");
+    assert_eq(via_closure(1, 2) * 10 + via_closure(2, 1), 10, "a closure's condition");
+    calls = 0;
+    assert_eq(calls_cmp(5, 5) * 10 + calls_cmp(4, 5), 10, "calls on both sides");
+    assert_eq(calls, 2, "... each right side ran once");
+    var buf = 0x4241;
+    var buf2 = 0x42;
+    assert_eq(load_cmp(&buf) * 10 + load_cmp(&buf2), 10, "a loaded byte");
+    assert_eq(sum_cmp(1, 2, 3, 4) * 10 + sum_cmp(1, 2, 4, 3), 10, "comparisons as values in a condition");
+    assert_eq(bare(9) * 10 + bare(0), 10, "a bare value");
+    assert_eq(w_lt(MINI, 0, 1, 0), 0, "u128 <: a low word of 2^63 is above 1 (unsigned)");
+    assert_eq(w_lt(1, 0, MINI, 0), 1, "u128 <: 1 is below 2^63 (unsigned)");
+    assert_eq(w_lt(0 - 1, 0, 0, 1), 1, "u128 <: the high words decide");
+    assert_eq(w_eq_and(5, 1, 5, 1) * 10 + w_eq_and(5, 1, 5, 2), 0, "u128 == && (lo1 < 5 false)");
+    assert_eq(w_eq_and(4, 1, 4, 1) * 10 + w_eq_and(4, 1, 4, 2), 10, "u128 == && an i64 compare");
+    assert_eq(w_truth(0, 1) * 10 + w_truth(0, 0), 10, "a u128 truth test reads the high word");
+    assert_eq(d_lt(1.5, 2.5) * 10 + d_lt(2.5, 1.5), 10, "f64 <");
+    assert_eq(d_lt(0.0 - 1.0, 0.0), 1, "f64 < on a negative");
+    assert_eq(d_and(2.0, 2.0, 1) * 10 + d_and(2.0, 2.0, 0), 10, "f64 <= && an i64 compare");
+    var f1: f32 = f32_from(f64_from(3));
+    var f2: f32 = f32_from(f64_from(2));
+    assert_eq(s_ge(f1, f2) * 10 + s_ge(f2, f1), 10, "f32 >=");
+    # The links.
+    assert_eq(and2(1, 2, 5, 4) * 1000 + and2(2, 1, 5, 4) * 100 + and2(1, 2, 4, 5) * 10 + and2(2, 1, 4, 5), 1000, "&&");
+    assert_eq(or2(1, 2, 5, 4) * 1000 + or2(2, 1, 5, 4) * 100 + or2(1, 2, 4, 5) * 10 + or2(2, 1, 4, 5), 1110, "||");
+    assert_eq(and3(1, 2, 3) * 10 + and3(1, 2, 4) + and3(0, 2, 3) + and3(1, 0, 3), 10, "&& && (three links)");
+    assert_eq(or3(0, 0, 3) * 100 + or3(0, 2, 0) * 10 + or3(1, 0, 0) + or3(0, 0, 0), 111, "|| || (three links)");
+    assert_eq(prec1(1, 0, 0) * 100 + prec1(0, 1, 1) * 10 + prec1(0, 1, 0), 110, "a || b && c");
+    assert_eq(prec2(1, 0, 0) * 100 + prec2(0, 1, 1) * 10 + prec2(1, 0, 1), 11, "(a || b) && c");
+    assert_eq(and_while(3), 304, "while (a && b): the left ends it");
+    assert_eq(and_while(9), 500, "while (a && b): the right ends it");
+    assert_eq(or_do(5) * 10 + or_do(1), 22, "do .. while (a || b)");
+    assert_eq(arith_and(2, 1) * 100 + arith_and(1, 1) * 10 + arith_and(2, 0), 100, "an arithmetic left operand, &&");
+    assert_eq(arith_or(1, 0) * 100 + arith_or(1, 1) * 10 + arith_or(2, 0), 11, "an arithmetic left operand, ||");
+    assert_eq(sc_and(0), 10, "&&: a false left skips the right");
+    assert_eq(sc_and(1), 1, "&&: a true left runs the right once");
+    assert_eq(sc_or(1), 0, "||: a true left skips the right");
+    assert_eq(sc_or(0), 1, "||: a false left runs the right once");
+    # The links as values: 0 / 1.
+    var a = 1;
+    var b = 2;
+    var t1 = a < b && b > a;
+    var t2 = a > b && b > a;
+    var t3 = a > b || b > a;
+    var t4 = a > b || b < a;
+    assert_eq(t1 * 1000 + t2 * 100 + t3 * 10 + t4, 1010, "&& / || as values");
+    var t5 = (a - 1) || (b - 2);
+    var t6 = (a + 4) && (b * 3);
+    assert_eq(t5 * 10 + t6, 1, "&& / || of arithmetic values normalize to 0 / 1");
+    var t7 = a == 1 || b == 9 && a == 9;
+    assert_eq(t7, 1, "a || b && c as a value");
+    return 0;
+}
+
+# The same at top level (no fn frame).
+var g = 0;
+if (MINI < 0 && MAXI > 0) { g = g + 1; }
+if (MINI > 0 || MAXI < 0) { g = g + 10; }
+var gi = 0;
+while (gi < 6) { gi = gi + 1; }
+if (gi == 6) { g = g + 100; }
+assert_eq(g, 101, "top-level conditions");
+tmain();
+var r = assert_summary();

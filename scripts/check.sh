@@ -1067,6 +1067,9 @@ _chk_gate "$ROOT/tests/gates/codegen/nop_fills_compacted.sh"
 # 6.7.20: no `jmp` to the next byte at a fn's entry (the defer-init jmp, emitted only for a body that can
 # register a defer) or after its last `return` (taken back unless a branch already lands past it).
 _chk_gate "$ROOT/tests/gates/codegen/jmp_to_next.sh"
+# 6.7.20: an `&&` / `||` link tests its left operand once (`test rax, rax`, not a push / xor / mov / pop / cmp
+# shuttle) and its right one is compared once (ESETCC compares itself).
+_chk_gate "$ROOT/tests/gates/codegen/cond_branch_shapes.sh"
 
 # v6.5.54: ir_build_edges must resolve jump targets within a function. Both BB finders
 # scanned the whole program per jump (one of them nesting a node scan inside that), which
