@@ -421,9 +421,9 @@ chmod +x "$T/a10b"; got=0; "$T/a10b" || got=$?
 [ "$got" = 0 ] || { echo "FAIL dce_eliminates axis10a: the probe exits $got, want 0"; exit 1; }
 CYRIUS_DCE=1 "$T/stage1" < "$T/a10b.cyr" > "$T/a10d" 2> "$T/a10d.err" || { echo "FAIL dce_eliminates axis10a: the CYRIUS_DCE=1 build failed"; exit 1; }
 # Both dead fns removed: the eliminated bytes are exactly the two fns' bytes the note counts (each is its prologue,
-# `mov eax, imm`, the return jmp and `leave; ret`: 23 B since 6.7.20 — 96 B for the two through 6.7.19, which also stored
-# the five callee-saved registers neither uses and opened with the defer-init `jmp +0`). Derived, not quoted: the fns'
-# size is the compiler's to change. CHANGELOG [6.7.20]
+# `mov eax, imm` and `leave; ret`: 18 B since 6.7.20 — 96 B for the two through 6.7.19, which also stored the five
+# callee-saved registers neither uses, opened with the defer-init `jmp +0` and ended in a return `jmp +0`). Derived,
+# not quoted: the fns' size is the compiler's to change. CHANGELOG [6.7.20]
 NB10=$(sed -n 's/^note: 2 unreachable fns (\([0-9][0-9]*\) bytes NOPed)$/\1/p' "$T/a10d.err")
 [ -n "$NB10" ] && grep -q "^note: $NB10 bytes of dead code eliminated" "$T/a10d.err" || { echo "FAIL dce_eliminates axis10a: CYRIUS_DCE=1 did not remove both fns: $(cat "$T/a10d.err")"; exit 1; }
 chmod +x "$T/a10d"; got=0; "$T/a10d" || got=$?

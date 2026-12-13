@@ -406,6 +406,42 @@ fn ir_emit0(S, op): i64 { return ir_emit(S, op, 0, 0, 0); }
 # Convenience: emit with opcode + arg1
 fn ir_emit1(S, op, arg1): i64 { return ir_emit(S, op, 0, arg1, 0); }
 
+# 6.7.20 — the node of an instruction its emitter is taking back (a return `jmp` to the next byte,
+# parse/state.cyr `_rp_retract`): `op` at code offset `cp`, the last node recorded or followed only
+# by zero-byte IR_NOP landing marks an SCP-patched jump left (the defer-init jmp resolved to the
+# body, an in-loop tail-call selector). Its index, or -1. `ir_drop` then removes it, keeping the
+# order of the rest. CHANGELOG [6.7.20]
+fn ir_node_back(S, op, cp): i64 {
+    var k = IR_NCNT(S) - 1;
+    while (k >= 0) {
+        var o = IR_NODE_OP(S, k);
+        if (o == op) {
+            if (IR_NODE_CP(S, k) == cp) { return k; }
+            return 0 - 1;
+        }
+        if (o != IR_NOP) { return 0 - 1; }
+        k = k - 1;
+    }
+    return 0 - 1;
+}
+fn ir_drop(S, k): i64 {
+    var n = IR_NCNT(S);
+    var i = k;
+    while (i < n - 1) {
+        var d = _ir_nodes_base + i * 16;
+        store64(d, load64(d + 16));
+        store64(d + 8, load64(d + 24));
+        store32(_ir_cp_base + i * 4, load32(_ir_cp_base + i * 4 + 4));
+        i = i + 1;
+    }
+    IR_SNCNT(S, n - 1);
+    var bi = IR_CURBB(S);
+    if (bi >= 0 && bi < _ir_bcap) {
+        var base = _ir_bb_base + bi * 32;
+        store64(base + 16, load64(base + 16) - 1);
+    }
+    return 0;
+}
 
 # Set BB successor (unconditional jump)
 fn ir_bb_set_succ(S, bi, target): i64 {
