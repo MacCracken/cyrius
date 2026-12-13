@@ -26,10 +26,13 @@
 #   (5) a field or slot offset (EADDIMM_X1) is `add rcx, imm8` up to 127 and `imm32` from 128: the row holds no
 #       `48 81 c1` with an immediate under 128, some `48 83 c1`, and its field at byte 128 as `48 81 c1 80 00 00 00`
 #       (an imm8 0x80 would be -128).
+#   (6) a struct literal's slots are zeroed from one base stepped 8 a word (`mov [rcx], rax; add rcx, 8; mov
+#       [rcx], rax`), not a `lea` and an offset per word: the row holds that chain.
 # Mutations (6.7.20), each in a scratch copy: `_kfold_pop` answering 0 -> (1) RED (the row and the compiler hold
 # their shuttles); `_kfold_op` answering 0 -> (1) RED (both hold `mov ecx, K; OP rax, rcx`); no fold under
 # CYRIUS_IR -> (3) RED; ir_const_fold without the IR_LOAD_IMM_X1 arm -> (4) RED (1 fold), without the immediate-
-# form arm -> (4) RED (1 fold); EADDIMM_X1 without its imm8 form -> (5) RED. The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
+# form arm -> (4) RED (1 fold); EADDIMM_X1 without its imm8 form -> (5) RED; `_sl_zero_slots` re-taking the base
+# per word -> (6) RED. The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
 # row: the record requires the push, the load and the `mov rcx, rax` to be adjacent, which no construct lands
 # between — they are there for the one that someday does. CHANGELOG [6.7.20]
 set -u
@@ -138,6 +141,15 @@ if [ -s "$T/$row" ]; then
         END { print small + 0, short + 0, at128 + 0 }')
     if [ "$1" = 0 ] && [ "$2" -ge 1 ] && [ "$3" -ge 1 ]; then ok "(5) $row: no add rcx, imm32 under 128, $2 add rcx, imm8, the byte-128 field an imm32"
     else bad "(5) $row: $1 add rcx, imm32 under 128 (want 0), $2 add rcx, imm8 (want >= 1), $3 add rcx, 0x80 as imm32 (want >= 1)"; fi
+    set -- $("$OD" -d "$T/$row" 2> /dev/null | awk '
+        /^ *[0-9a-f]+:/ {
+            sub(/^ *[0-9a-f]+:[ \t]*/, ""); k = split($0, t, /[ \t]+/); s = "";
+            for (j = 1; j <= k; j++) { if (t[j] ~ /^[0-9a-f][0-9a-f]$/) { s = s (s == "" ? "" : " ") t[j] } else { break } }
+            ins[n++] = s
+        }
+        END { c = 0; for (i = 0; i + 2 < n; i++) if (ins[i] == "48 89 01" && ins[i+1] == "48 83 c1 08" && ins[i+2] == "48 89 01") c++; print c }')
+    if [ "$1" -ge 19 ]; then ok "(6) $row: struct-literal slots zeroed along one stepped base ($1 store / add 8 / store)"
+    else bad "(6) $row: $1 store / add rcx, 8 / store (want >= 19: the 20-word literal's zeroing)"; fi
 fi
 
 if [ "$fails" = 0 ]; then echo "PASS: const_rhs_fold — a constant right operand reaches rcx without a push / pop, and is the op's immediate"; exit 0; fi

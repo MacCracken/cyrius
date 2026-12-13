@@ -827,12 +827,15 @@ fn PARSE_STRUCT_INIT(S, noff, sid): i64 {
 # answers a whole aggregate from its span. One base + a byte offset is exactly what
 # `EMIT_STRUCT_FIELD_W` does for the field stores, so both halves of the literal now ask the
 # same question and cannot disagree. CHANGELOG [6.6.5]
+# 6.7.20: the base is taken ONCE and stepped 8 per word (`add rcx, 8`; ESTOC leaves rcx), not re-taken
+# and offset by k * 8 for every word — the same addresses, 7 bytes a word instead of 14 (17 before
+# EADDIMM_X1's imm8 form). CHANGELOG [6.7.20]
 fn _sl_zero_slots(S, named, nslots): i64 {
     EMOVI(S, 0);
+    EFLADDR_X1(S, named);
     var k = 0;
     while (k < nslots) {
-        EFLADDR_X1(S, named);
-        if (k > 0) { EADDIMM_X1(S, k * 8); }
+        if (k > 0) { EADDIMM_X1(S, 8); }
         ESTOC(S);
         k = k + 1;
     }
