@@ -68,15 +68,15 @@ var _pe_idata_file_size  = 0;
 # in `src/backend/x86/fixup.cyr`) can resolve to a real PE VA
 # (ImageBase + _pe_rdata_rva + per-item offset) instead of the
 # ELF-style `entry + acp + …` that v5.4.7 emitted, which pointed
-# into unmapped memory on Windows. Sub-layout: gvars first (zero-
-# filled, `totvar` bytes) then string bytes (`spos` bytes).
+# into unmapped memory on Windows. Sub-layout (6.7.20, runtime.cyr
+# _gv_lay_part): the gvars with a value, the string bytes, then the
+# zero gvars — past SizeOfRawData (VirtualSize covers them; the
+# loader zero-fills).
 var _pe_rdata_rva        = 0;
 var _pe_rdata_file_off   = 0;
 var _pe_rdata_vsize      = 0;
 var _pe_rdata_file_size  = 0;
-var _pe_rdata_str_off    = 0;   # = totvar (strings follow gvars)
-var _pe_rdata_totvar     = 0;   # snapshot of totvar computed inside _pe_layout
-var _pe_rdata_spos       = 0;   # snapshot of GSPOS(S)
+var _pe_rdata_str_off    = 0;   # = _gv_isz (strings follow the gvars with a value)
 
 # .reloc section (base relocations — v5.5.35). Emitted when any
 # ftype=0/1/3 fixup produces an absolute 64-bit patch (the default
@@ -941,43 +941,21 @@ fn _pe_layout(S): i64 {
     _pe_idata_vsize = _pe_dll_name_sub_off + _pe_dll_name_size;
     _pe_idata_file_size = (_pe_idata_vsize + 0x1FF) & (0 - 0x200);
 
-    # .rdata — gvar storage (zero-filled) followed by string literals.
-    # totvar/spos are computed here from the same state FIXUP later
-    # walks; snapshotting them onto globals keeps EMITPE_EXEC and
-    # fixup.cyr's ftype=0/1 branches pulling from one source of truth.
-    # NOTE order: _pe_rdata_rva is needed to compute the gvar VA base for the
-    # m128-alignment padding below, so resolve it BEFORE the totvar loop. It
-    # is page-aligned (hence 16-aligned), and 0x140000000 is 16-aligned, so
-    # the gvar base's low 4 bits are 0 — but keep the full base in the padding
-    # arithmetic to stay textually identical to FIXUP's prefix-sum loop
-    # (src/backend/x86/fixup.cyr). Both MUST apply the same padding or the
-    # padded type-0 `&gvar` prefix sum diverges from this UNPADDED string
-    # offset and the array write overruns into the .rdata strings.
+    # .rdata — the gvars with a value, the string literals, then the zero gvars (VirtualSize only).
+    # Laid out by the fns FIXUP's _fx_var_layout calls (runtime.cyr _gv_lay_init / _gv_lay_zero), from
+    # the same VA base, so this string offset and FIXUP's `&gvar` agree by construction (6.7.20: this
+    # was a hand-kept mirror of FIXUP's prefix-sum loop, and the two had to apply the same m128 pad or
+    # the last array's write overran into the strings — v6.1.x's DXGI GetDesc1 bug).
+    # NOTE order: _pe_rdata_rva is the gvar VA base the m128 padding is computed against, so it is
+    # resolved first.
     _pe_rdata_rva = (_pe_idata_rva + _pe_idata_vsize + 0xFFF) & (0 - 0x1000);
-    var vcnt = GVCNT(S);
-    var totvar = 0;
-    var rvi = 0;
-    while (rvi < vcnt) {
-        var vsize = L64(_vars_base + rvi * 8);
-        # 6.6.13: mirror FIXUP's natural alignment (_GV_ALIGN) FIRST, then its m128 pad —
-        # same two steps, same order, or this offset and FIXUP's `&gvar` disagree.
-        totvar = _GV_ALIGN(totvar, vsize);
-        # Mirror FIXUP's m128 padding (arrays > 8 bytes 16-align their VA).
-        if (vsize > 8) {
-            var va = 0x140000000 + _pe_rdata_rva + totvar;
-            totvar = totvar + ((0 - va) & 15);
-        }
-        totvar = totvar + vsize;
-        rvi = rvi + 1;
-    }
-    var spos = GSPOS(S);
-    _pe_rdata_totvar = totvar;
-    _pe_rdata_spos   = spos;
-    _pe_rdata_str_off  = totvar;
+    var va0 = 0x140000000 + _pe_rdata_rva;
+    _pe_rdata_str_off = _gv_lay_init(S, va0, 1, 0);
+    _gv_lay_zero(S, _pe_rdata_str_off + GSPOS(S), _gv_str_gap(), va0, 1, 0);
 
     _pe_rdata_file_off = _pe_idata_file_off + _pe_idata_file_size;
-    _pe_rdata_vsize = totvar + spos;
-    _pe_rdata_file_size = (_pe_rdata_vsize + 0x1FF) & (0 - 0x200);
+    _pe_rdata_vsize = _gv_zend;
+    _pe_rdata_file_size = (_gv_fend + 0x1FF) & (0 - 0x200);
 
     _pe_image_file_size = _pe_rdata_file_off + _pe_rdata_file_size;
     # SizeOfImage is virtual: last section's virtual end, rounded to
@@ -1123,7 +1101,7 @@ fn _pe_layout(S): i64 {
     # the output_buf cap bug: enforce the output-buffer cap (_output_cap) once the final on-disk
     # image size is known (covers both _pe_image_file_size computation paths) —
     # EMITPE_EXEC writes the whole image to _output_base with no internal guard.
-    _check_output_cap(S, _pe_image_file_size, _pe_rdata_totvar);   # FIXUP has not stored the data size yet
+    _check_output_cap(S, _pe_image_file_size, _gv_isz);
     return 0;
 }
 
@@ -1386,10 +1364,12 @@ fn EMITPE_EXEC(S): i64 {
         store8(O + o + 6, 0);
         store8(O + o + 7, 0);
         o = o + 8;
-        o = _macho_w32(O, o, _pe_rdata_vsize);
+        o = _macho_w32(O, o, _pe_rdata_vsize);    # VirtualSize: the zero gvars too (6.7.20)
         o = _macho_w32(O, o, _pe_rdata_rva);
-        o = _macho_w32(O, o, _pe_rdata_file_size);
-        o = _macho_w32(O, o, _pe_rdata_file_off);
+        o = _macho_w32(O, o, _pe_rdata_file_size);   # SizeOfRawData: ends at the strings
+        # PointerToRawData: 0 for a section with no raw data (only zero gvars), as the spec asks.
+        if (_pe_rdata_file_size == 0) { o = _macho_w32(O, o, 0); }
+        else { o = _macho_w32(O, o, _pe_rdata_file_off); }
         o = _macho_w32(O, o, 0);
         o = _macho_w32(O, o, 0);
         o = _pe_w16(O, o, 0);
@@ -1528,21 +1508,15 @@ fn EMITPE_EXEC(S): i64 {
     o = _wzero_to(O, o, idata_pad_target);
 
     # ============================================================
-    # .rdata section — gvar storage (zero-filled) + string bytes.
+    # .rdata section — the gvars with a value + string bytes.
     # Strings are copied from the compiler's str_data region
     # (S + 0x21A000) so `movabs rax, imm64` fixups patched with
-    # ImageBase + _pe_rdata_rva + totvar + str_offset resolve to
-    # real content at runtime. gvars stay zero-initialized on PE
-    # (same treatment as ELF); runtime stores into them use the
-    # same movabs+store path that works once the VA is mapped.
+    # ImageBase + _pe_rdata_rva + _pe_rdata_str_off + str_offset
+    # resolve to real content at runtime. The zero gvars are past
+    # SizeOfRawData (runtime.cyr _gv_lay_part): the loader zero-fills
+    # [SizeOfRawData, VirtualSize).
     # ============================================================
-    var bss_o = o;
-    _wzero(O + o, _pe_rdata_totvar);
-    # v5.11.64: overwrite static-init slots with their literal values
-    _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-    o = o + _pe_rdata_totvar;
-    _wcopy(O + o, S + 0x21A000, _pe_rdata_spos);
-    o = o + _pe_rdata_spos;
+    o = _data_file_part(S, O, o);
     # Pad rdata to FileAlignment (the in-memory tail beyond vsize
     # stays zero; the file-aligned pad keeps the on-disk image
     # aligned so SizeOfImage / PointerToRawData arithmetic holds).

@@ -361,7 +361,8 @@ fn FIXUP(S): i64 {
     # In object mode, skip fixup resolution — relocations go into .rela.text; only .data's size
     # and offsets are computed (runtime.cyr _gv_layout).
     if (L64(S + 0x18FCA0) == 3) {
-        S64(S + 0x18FCD0, _gv_layout(S));
+        # 6.7.20: the zero globals go to .bss (EMITELF_OBJ), from a 16-aligned offset (runtime.cyr).
+        S64(S + 0x18FCD0, _gv_layout(S, 0, 0));
         return 0;
     }
     var acp = cp;
@@ -399,7 +400,7 @@ fn FIXUP(S): i64 {
     if (_TARGET_PE == 1) { sym_base = 0x140000000 + _pe_text_rva; }
     # 6.7.14: CYRIUS_DCE=1 compaction moves the code after this, so _fx_dce dumps again.
     _emit_sym_dump(S, sym_base, 0);
-    _fx_patch(S, entry, dbase, totvar, pfx, kmode);
+    _fx_patch(S, entry, dbase, _gv_isz, pfx, kmode);
     _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base);
     # Store data_size
     S64(S + 0x18FCD0, totvar);
@@ -422,58 +423,33 @@ fn _fx_code_pad(S): i64 {
     return cp;
 }
 
-# The executable layout of the globals: each one's offset into pfx (the patch walk's reader) and
+# The executable layout of the globals (runtime.cyr _gv_lay_*: the ones the image holds bytes of, the
+# strings, then the zero ones past the file): each one's offset into pfx (the patch walk's reader) and
 # _vgoff_base (v5.11.64: the stable gvar_byte_off mirror the EMIT_* paths read after output writing
-# passes 128 KB into output_buf, where pfx is overwritten); returns the data size.
+# passes 128 KB into output_buf, where pfx is overwritten); returns the globals' bytes.
+# Natural alignment first (6.6.13, _GV_ALIGN), then the m128 pad: v5.5.21 — arrays (size > 8) are SSE
+# m128 memory operands (PXOR xmm, m128 / MOVDQA / MOVAPS / AESENC m128), which #GP on an address that is
+# not 16-aligned (sigil 2.9.0's aes256_encrypt_block_ni `pxor xmm0, [rdi]` over `var round_keys[240]`),
+# so a >8-byte global's VA is 16-aligned; scalars stay 8-aligned. v6.1.x: the pad is computed against the
+# target's real VA base — PE's globals live at 0x140000000 + _pe_rdata_rva, not at dbase; a pad from
+# dbase misaligned them on Win64 and let the last array overrun the strings (the DXGI GetDesc1 bug).
+# _pe_layout lays them out through the same fns. A shared object's zero globals follow its dynamic
+# tables, the end of its file (_so_file_end). CHANGELOG [6.7.20]
 fn _fx_var_layout(S, dbase, pfx): i64 {
-    var vcnt = GVCNT(S);
-    var totvar = 0;
-    var vi = 0;
-    while (vi < vcnt) {
-        var vsize = L64(_vars_base + vi * 8);
-        # 6.6.13: natural alignment first (_GV_ALIGN, util.cyr) — 8 for anything not
-        # 1/2/4 bytes, so no odd-sized global misaligns the ones after it. The m128 pad
-        # below then lifts a >8-byte global from 8- to 16-alignment. _pe_layout mirrors
-        # both steps in this order.
-        totvar = _GV_ALIGN(totvar, vsize);
-        # v5.5.21: arrays (size > 8) used as SSE m128 memory operands —
-        # PXOR xmm, m128 / MOVDQA / MOVAPS / AESENC m128 form / etc. —
-        # require 16-byte alignment of the memory operand. 8-byte-aligned
-        # addresses (cyrius default) crash the CPU with #GP (SIGSEGV) on
-        # misaligned m128 loads. Pad totvar so the array's VA
-        # (dbase + totvar) is 16-aligned. Scalars stay at 8-byte alignment
-        # (no observed consumer uses a scalar i64 global as an m128
-        # operand). Surfaced by sigil 2.9.0's aes256_encrypt_block_ni
-        # `pxor xmm0, [rdi]` over `var round_keys[240]` — narrowed in
-        # v5.5.19, fixed here.
-        if (vsize > 8) {
-            # v6.1.x: the m128-alignment padding must be computed against the
-            # ACTUAL gvar VA base of the active target, not the ELF `dbase`.
-            # On PE gvars live at 0x140000000 + _pe_rdata_rva (16-aligned),
-            # NOT at dbase (= ELF entry + acp). Using dbase on PE injected a
-            # phantom +8 into pfx[idx] that (a) mis-aligned the gvar on Win64
-            # and (b) diverged the padded type-0 prefix sum from the UNPADDED
-            # _pe_rdata_str_off / physical gvar zone (pe/emit.cyr _pe_layout +
-            # the .rdata byte writer), so the last array's struct write
-            # overran the unpadded zone into the .rdata string literals
-            # (the DXGI GetDesc1 → corrupt "true" bug). _pe_layout mirrors
-            # the same padding so all four consumers agree. See CHANGELOG.
-            var va = dbase + totvar;
-            if (_TARGET_PE == 1) { va = 0x140000000 + _pe_rdata_rva + totvar; }
-            totvar = totvar + ((0 - va) & 15);
-        }
-        S64(pfx + vi * 8, totvar);
-        S64(_vgoff_base + vi * 8, totvar);
-        totvar = totvar + vsize;
-        vi = vi + 1;
+    var va0 = dbase;
+    if (_TARGET_PE == 1) { va0 = 0x140000000 + _pe_rdata_rva; }
+    var isz = _gv_lay_init(S, va0, 1, pfx);
+    if (L64(S + 0x18FCA0) == 2) {
+        var so_end = _so_file_end(S, dbase + isz + GSPOS(S)) - dbase;
+        return _gv_lay_zero(S, so_end, 0, va0, 1, pfx);
     }
-    return totvar;
+    return _gv_lay_zero(S, isz + GSPOS(S), _gv_str_gap(), va0, 1, pfx);
 }
 
 # The patch walk: every fixup the codegen recorded gets its target. Types: 2 a call (rel32), 3 a
 # fn's address, 1 a string's, 4 a PE IAT slot, anything else a global's (an index past the globals
 # is skipped — a failed compile's entry).
-fn _fx_patch(S, entry, dbase, totvar, pfx, kmode): i64 {
+fn _fx_patch(S, entry, dbase, soff, pfx, kmode): i64 {
     var vcnt = GVCNT(S);
     var fcnt = GFCNT(S);
     var fi = 0;
@@ -496,11 +472,12 @@ fn _fx_patch(S, entry, dbase, totvar, pfx, kmode): i64 {
             }
             _fx_patch_addr(coff, tgt3, entry, kmode);
         } elif (ftype == 1) {
-            # String address: dbase + totvar + string_offset.
+            # String address: dbase + soff + string_offset (soff = _gv_isz: the strings follow the
+            # globals the image holds bytes of, 6.7.20).
             # PE32+ (v5.4.8): strings live in .rdata at
             # ImageBase + _pe_rdata_rva + _pe_rdata_str_off + idx
-            # instead of the ELF `dbase + totvar + idx`.
-            var tgt1 = dbase + totvar + idx;
+            # instead of the ELF `dbase + soff + idx`.
+            var tgt1 = dbase + soff + idx;
             if (_TARGET_PE == 1) {
                 tgt1 = 0x140000000 + _pe_rdata_rva + _pe_rdata_str_off + idx;
             }
@@ -983,52 +960,58 @@ fn _fx_audit_live(S, live, fnc, pre_ok): i64 {
 # ELF EMISSION
 # ================================================================
 
+# One ELF32 section header (40 bytes) at O + op; returns op + 40. sh_link / sh_info / sh_entsize are 0.
+fn _elf32_shdr(O, op, name, type, flags, addr, off, size, align): i64 {
+    store32(O + op, name);
+    store32(O + op + 4, type);
+    store32(O + op + 8, flags);
+    store32(O + op + 12, addr);
+    store32(O + op + 16, off);
+    store32(O + op + 20, size);
+    store32(O + op + 24, 0);
+    store32(O + op + 28, 0);
+    store32(O + op + 32, align);
+    store32(O + op + 36, 0);
+    return op + 40;
+}
+
 # Kernel ELF: 32-bit ELF for multiboot1 boot, base 0x100000
-# v5.11.29: emit minimal section header table (.text/.rodata/.bss/
+# v5.11.29: emit minimal section header table (.text/.data/.rodata/.bss/
 # .shstrtab) so GRUB's multiboot ELF loader accepts the binary.
 # Without this, grub_elf32_get_shnum rejects e_shoff=0 binaries with
 # "invalid section header table offset in e_shoff" and the kernel
 # never loads.
+# 6.7.20: the zero globals are past p_filesz (runtime.cyr _gv_lay_part); the multiboot loader zero-fills
+# [p_filesz, p_memsz), and p_memsz still ends 64 KB past the data area. CHANGELOG [6.7.20]
 fn EMITELF_KERNEL(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
-    var spos = GSPOS(S);
     var mb_sz = 12;
     # ELF32 header = 52, PH32 = 32, total = 84, + multiboot 12 = 96
     var hdrsz = 84;
-    var filesz = hdrsz + mb_sz + cp + totvar + spos;
-    filesz = (filesz + 3) & (0 - 4);
-    var memsz = filesz + 65536;
+    var dfoff = hdrsz + mb_sz + cp;
+    var filesz = (dfoff + _gv_fend + 3) & (0 - 4);
+    var memsz = ((dfoff + _gv_zend + 3) & (0 - 4)) + 65536;
     var kbase = _kernel_load_base(S);   # v6.3.3 #5: settable load base (default 0x100000)
     # Entry = base + headers + pad + multiboot header
     var entry = kbase + hdrsz + mb_sz;
 
     # Section header table layout (loaded segment is unchanged):
-    #   .text     file 84       addr 0x100054   size = 12 + cp (incl mb1)
-    #   .bss      file 96+cp    addr 0x100000+96+cp   size = totvar  (NOBITS)
-    #   .rodata   file 96+cp+totvar             size = spos
+    #   .text     file 84            addr 0x100054        size = 12 + cp (incl mb1)
+    #   .data     file 96+cp         addr 0x100000+96+cp  size = _gv_isz
+    #   .rodata   file 96+cp+_gv_isz                      size = spos
+    #   .bss      past the file      addr ... + _gv_zbss  size = _gv_zend - _gv_zbss  (NOBITS)
     #   .shstrtab follows PT_LOAD (non-allocated metadata)
-    var text_foff = hdrsz;
-    var text_addr = kbase + hdrsz;
-    var text_size = mb_sz + cp;
-    var bss_foff = hdrsz + mb_sz + cp;
-    var bss_addr = kbase + bss_foff;
-    var bss_size = totvar;
-    var rod_foff = bss_foff + totvar;
-    var rod_addr = kbase + rod_foff;
-    var rod_size = spos;
-    # .shstrtab contents: "\0.text\0.rodata\0.bss\0.shstrtab\0" = 30 bytes
-    #   names at offsets 1, 7, 15, 20 (must match sh_name fields below)
-    var shstrtab_size = 30;
+    # .shstrtab contents: "\0.text\0.data\0.rodata\0.bss\0.shstrtab\0" = 36 bytes
+    #   names at offsets 1, 7, 13, 21, 26 (must match sh_name fields below)
     var shstrtab_foff = filesz;
-    var shdr_off = (shstrtab_foff + shstrtab_size + 3) & (0 - 4);
-    var shnum = 5;
+    var shdr_off = shstrtab_foff + 36;
+    var shnum = 6;
     var shentsize = 40;
-    var shstrndx = 4;
+    var shstrndx = 5;
     # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size incl. the
-    # shnum×shentsize (5×40) ELF32 section-header table past filesz. Mirror
+    # shnum×shentsize (6×40) ELF32 section-header table past filesz. Mirror
     # EMITELF_OBJ — a filesz-only check left a ~240 B overrun window. See CHANGELOG.
-    _check_output_cap(S, shdr_off + shnum * shentsize, totvar);
+    _check_output_cap(S, shdr_off + shnum * shentsize, _gv_isz);
 
     var O = _output_base;
     var op = 0;
@@ -1073,84 +1056,26 @@ fn EMITELF_KERNEL(S): i64 {
     store32(O + op, 0xE4524FFB); op = op + 4;    # checksum = -(magic + flags)
 
     # ---- Code ----
-    var i = 0;
     _wcopy(O + op, _codebuf_base, cp); op = op + cp;
-    # ---- Variable (bss) zeros ----
-    var bss_o = op;
-    _wzero(O + op, totvar); op = op + totvar;
-    # v5.11.64: overwrite static-init slots with their literal values
-    _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-    # ---- String (rodata) data ----
-    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
+    op = _data_file_part(S, O, op);   # .data + .rodata (runtime.cyr)
     while ((op & 3) != 0) { store8(O + op, 0); op = op + 1; }
 
-    # ---- .shstrtab (30 bytes) — "\0.text\0.rodata\0.bss\0.shstrtab\0" ----
-    store8(O + op, 0); op = op + 1;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x74); store8(O + op + 2, 0x65);
-    store8(O + op + 3, 0x78); store8(O + op + 4, 0x74); store8(O + op + 5, 0);
-    op = op + 6;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x72); store8(O + op + 2, 0x6F);
-    store8(O + op + 3, 0x64); store8(O + op + 4, 0x61); store8(O + op + 5, 0x74);
-    store8(O + op + 6, 0x61); store8(O + op + 7, 0);
-    op = op + 8;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x62); store8(O + op + 2, 0x73);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0);
-    op = op + 5;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x73); store8(O + op + 2, 0x68);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0x74); store8(O + op + 5, 0x72);
-    store8(O + op + 6, 0x74); store8(O + op + 7, 0x61); store8(O + op + 8, 0x62);
-    store8(O + op + 9, 0);
-    op = op + 10;
-    while ((op & 3) != 0) { store8(O + op, 0); op = op + 1; }
+    # ---- .shstrtab (36 bytes) — "\0.text\0.data\0.rodata\0.bss\0.shstrtab\0" ----
+    store32(O + op, 0x65742E00); store32(O + op + 4, 0x2E007478);    # "\0.te" "xt\0."
+    store32(O + op + 8, 0x61746164); store32(O + op + 12, 0x6F722E00);   # "data" "\0.ro"
+    store32(O + op + 16, 0x61746164); store32(O + op + 20, 0x73622E00);  # "data" "\0.bs"
+    store32(O + op + 24, 0x732E0073); store32(O + op + 28, 0x72747368);  # "s\0.s" "hstr"
+    store32(O + op + 32, 0x00626174);                                   # "tab\0"
+    op = op + 36;
 
-    # ---- Section headers (5 × 40 bytes) ----
-    # [0] SHT_NULL
-    i = 0;
-    while (i < 40) { store8(O + op, 0); op = op + 1; i = i + 1; }
-    # [1] .text — SHT_PROGBITS, ALLOC|EXECINSTR
-    store32(O + op, 1);          op = op + 4;   # sh_name
-    store32(O + op, 1);          op = op + 4;   # sh_type = SHT_PROGBITS
-    store32(O + op, 6);          op = op + 4;   # sh_flags = ALLOC|EXECINSTR
-    store32(O + op, text_addr);  op = op + 4;
-    store32(O + op, text_foff);  op = op + 4;
-    store32(O + op, text_size);  op = op + 4;
-    store32(O + op, 0);          op = op + 4;   # sh_link
-    store32(O + op, 0);          op = op + 4;   # sh_info
-    store32(O + op, 4);          op = op + 4;   # sh_addralign
-    store32(O + op, 0);          op = op + 4;   # sh_entsize
-    # [2] .rodata — SHT_PROGBITS, ALLOC
-    store32(O + op, 7);          op = op + 4;
-    store32(O + op, 1);          op = op + 4;
-    store32(O + op, 2);          op = op + 4;
-    store32(O + op, rod_addr);   op = op + 4;
-    store32(O + op, rod_foff);   op = op + 4;
-    store32(O + op, rod_size);   op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    store32(O + op, 1);          op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    # [3] .bss — SHT_NOBITS, ALLOC|WRITE
-    store32(O + op, 15);         op = op + 4;
-    store32(O + op, 8);          op = op + 4;   # sh_type = SHT_NOBITS
-    store32(O + op, 3);          op = op + 4;   # sh_flags = WRITE|ALLOC
-    store32(O + op, bss_addr);   op = op + 4;
-    store32(O + op, bss_foff);   op = op + 4;
-    store32(O + op, bss_size);   op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    store32(O + op, 1);          op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    # [4] .shstrtab — SHT_STRTAB
-    store32(O + op, 20);             op = op + 4;
-    store32(O + op, 3);              op = op + 4;   # sh_type = SHT_STRTAB
-    store32(O + op, 0);              op = op + 4;
-    store32(O + op, 0);              op = op + 4;
-    store32(O + op, shstrtab_foff);  op = op + 4;
-    store32(O + op, shstrtab_size);  op = op + 4;
-    store32(O + op, 0);              op = op + 4;
-    store32(O + op, 0);              op = op + 4;
-    store32(O + op, 1);              op = op + 4;
-    store32(O + op, 0);              op = op + 4;
+    # ---- Section headers (6 × 40 bytes) ----
+    var dbase = kbase + dfoff;
+    op = _elf32_shdr(O, op, 0, 0, 0, 0, 0, 0, 0);                                     # [0] SHT_NULL
+    op = _elf32_shdr(O, op, 1, 1, 6, kbase + hdrsz, hdrsz, mb_sz + cp, 4);            # [1] .text PROGBITS, ALLOC|EXEC
+    op = _elf32_shdr(O, op, 7, 1, 3, dbase, dfoff, _gv_isz, 8);                       # [2] .data PROGBITS, WRITE|ALLOC
+    op = _elf32_shdr(O, op, 13, 1, 2, dbase + _gv_isz, dfoff + _gv_isz, _gv_fend - _gv_isz, 1);   # [3] .rodata
+    op = _elf32_shdr(O, op, 21, 8, 3, dbase + _gv_zbss, dfoff + _gv_zbss, _gv_zend - _gv_zbss, 8);   # [4] .bss NOBITS
+    op = _elf32_shdr(O, op, 26, 3, 0, 0, shstrtab_foff, 36, 1);                        # [5] .shstrtab
 
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
     S64(S + 0x1903F8, op);
@@ -1175,11 +1100,11 @@ fn EMITELF_KERNEL(S): i64 {
 #   0x78   Multiboot2 hdr   (48 bytes; magic+arch+len+sum + EFI64 entry
 #                            tag + MODULE_ALIGN tag + END tag)
 #   0xA8   .text (entry)    (cp bytes)  ← kernel entry point
-#   ...    .bss zeros       (totvar bytes — included in p_filesz)
+#   ...    .data            (_gv_isz bytes — the globals with a value)
 #   ...    .rodata          (spos bytes)
-#   ...    .shstrtab        (30 bytes; non-allocated)
-#   ...    Section headers  (5 × 64 bytes — NULL, .text, .rodata, .bss,
-#                            .shstrtab — satisfies GRUB's
+#   ...    .shstrtab        (36 bytes; non-allocated)
+#   ...    Section headers  (6 × 64 bytes — NULL, .text, .data, .rodata,
+#                            .bss, .shstrtab — satisfies GRUB's
 #                            grub_elf64_get_shnum, the same gate that
 #                            cyrius 5.11.29 fixed for ELF32)
 #
@@ -1191,14 +1116,14 @@ fn EMITELF_KERNEL(S): i64 {
 #   verify:  (0xE85250D6 + 0 + 0x30 + 0x17ADAEFA) & 0xFFFFFFFF == 0
 fn EMITELF64_KERNEL(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
-    var spos = GSPOS(S);
     var mb_sz = 48;
     # ELF64 header = 64, PH64 = 56, total = 120, + multiboot2 = 168
     var hdrsz = 120;
-    var filesz = hdrsz + mb_sz + cp + totvar + spos;
-    filesz = (filesz + 7) & (0 - 8);
-    var memsz = filesz + 65536;
+    # 6.7.20: the zero globals are past p_filesz (runtime.cyr _gv_lay_part); p_memsz still ends 64 KB
+    # past the data area. CHANGELOG [6.7.20]
+    var dfoff = hdrsz + mb_sz + cp;
+    var filesz = (dfoff + _gv_fend + 7) & (0 - 8);
+    var memsz = ((dfoff + _gv_zend + 7) & (0 - 8)) + 65536;
     # v6.1.7: PIE kernel (--pie) is ET_DYN at base 0 so a KASLR boot shim
     # (AGNOS gnoboot) can slide it to a random base; non-PIE keeps the fixed
     # 0x100000 ET_EXEC layout. The .text is RIP-relative either way (via _IS_OBJ
@@ -1212,20 +1137,11 @@ fn EMITELF64_KERNEL(S): i64 {
     var entry = base + hdrsz + mb_sz;
 
     var text_foff = hdrsz + mb_sz;
-    var text_addr = base + text_foff;
-    var text_size = cp;
-    var bss_foff = hdrsz + mb_sz + cp;
-    var bss_addr = base + bss_foff;
-    var bss_size = totvar;
-    var rod_foff = bss_foff + totvar;
-    var rod_addr = base + rod_foff;
-    var rod_size = spos;
-    var shstrtab_size = 30;
     var shstrtab_foff = filesz;
-    var shdr_off = (shstrtab_foff + shstrtab_size + 7) & (0 - 8);
+    var shdr_off = shstrtab_foff + 40;   # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
     # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size incl. the
-    # 5×64 ELF64 section-header table past filesz. Mirror EMITELF_OBJ. See CHANGELOG.
-    _check_output_cap(S, shdr_off + 5 * 64, totvar);
+    # 6×64 ELF64 section-header table past filesz. Mirror EMITELF_OBJ. See CHANGELOG.
+    _check_output_cap(S, shdr_off + 6 * 64, _gv_isz);
 
     var O = _output_base;
     var op = 0;
@@ -1245,9 +1161,9 @@ fn EMITELF64_KERNEL(S): i64 {
     # e_flags(u32)=0, e_ehsize(u16)=64, e_phentsize(u16)=56
     # LE byte layout 48..55: 00 00 00 00 40 00 38 00
     S64(O + op, 0x0038004000000000); op = op + 8;
-    # e_phnum(u16)=1, e_shentsize(u16)=64, e_shnum(u16)=5, e_shstrndx(u16)=4
-    # LE byte layout 56..63: 01 00 40 00 05 00 04 00
-    S64(O + op, 0x0004000500400001); op = op + 8;
+    # e_phnum(u16)=1, e_shentsize(u16)=64, e_shnum(u16)=6, e_shstrndx(u16)=5
+    # LE byte layout 56..63: 01 00 40 00 06 00 05 00
+    S64(O + op, 0x0005000600400001); op = op + 8;
 
     # ---- Program header (56 bytes) ----
     # p_type=PT_LOAD(1), p_flags=RWX(7)
@@ -1281,17 +1197,10 @@ fn EMITELF64_KERNEL(S): i64 {
 
     # ---- Code ----
     _wcopy(O + op, _codebuf_base, cp); op = op + cp;
-    # ---- Variable (.bss) zeros — included in p_filesz, marked SHT_NOBITS ----
-    var bss_o = op;
-    _wzero(O + op, totvar); op = op + totvar;
-    # v5.11.64: overwrite static-init slots with their literal values
-    _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-    # ---- String (.rodata) data ----
-    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
+    op = _data_file_part(S, O, op);   # .data + .rodata; .bss is past p_filesz (runtime.cyr)
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
-    op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
-      bss_addr, bss_foff, bss_size, shstrtab_foff);   # .shstrtab + 5 section headers (runtime.cyr)
+    op = _elf64_shdr_tail(O, op, base + text_foff, text_foff, cp, base + dfoff, dfoff, shstrtab_foff);
     S64(S + 0x1903F8, op);
     return 0;
 }
@@ -1299,8 +1208,6 @@ fn EMITELF64_KERNEL(S): i64 {
 # Emit x86_64 ELF binary. etype: 2=ET_EXEC (default), 3=ET_DYN (shared)
 fn EMITELF_USER(S, etype): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
-    var spos = GSPOS(S);
     # v6.3.12 (W^X): layout. Non-W^X = the historical single-RWX layout (1 PH, .text at
     # file 120, data right after). W^X = 2 PHs (.text at 176), data page-aligned onto a
     # fresh 2 MB vaddr page with a ≤4 KB file gap. `dbase` MUST equal FIXUP's
@@ -1320,21 +1227,24 @@ fn EMITELF_USER(S, etype): i64 {
         dbase = _wx_data_vaddr(S, base + text_foff, cp);        # 2 MB-align data vaddr
         if (_wx_dbase_frozen != 0) { dbase = _wx_dbase_frozen; }
     }
-    var filesz = data_foff + totvar + spos;
-    filesz = (filesz + 7) & (0 - 8);
-    # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size — the 30-byte
-    # .shstrtab + 5×64 ELF64 section-header table sit past filesz (see shdr_off
+    # ⛔ 6.7.20: the file ends at the strings — the zero globals after them are memory only, p_memsz >
+    # p_filesz, zero-filled by the loader (runtime.cyr _gv_lay_part). The 4 KB runtime tail stays past
+    # the data area's end. CHANGELOG [6.7.20]
+    var filesz = (data_foff + _gv_fend + 7) & (0 - 8);
+    var memend = (data_foff + _gv_zend + 7) & (0 - 8);
+    # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size — the 36-byte
+    # .shstrtab + 6×64 ELF64 section-header table sit past filesz (see shdr_off
     # below), so a filesz-only check left a ~370 B overrun window just under
     # 16 MB on this (the most-exercised) user-binary path too. Mirror EMITELF_OBJ.
-    var final_sz = ((filesz + 30 + 7) & (0 - 8)) + 5 * 64;
-    _check_output_cap(S, final_sz, totvar);   # runtime.cyr — this writer carried its own copy until 6.7.20
+    var final_sz = filesz + 40 + 6 * 64;
+    _check_output_cap(S, final_sz, _gv_isz);   # runtime.cyr — this writer carried its own copy until 6.7.20
     # 6.6.9: the advisory is shared with every other executable backend. CHANGELOG [6.6.9]
-    _warn_large_static(totvar, L64(S + 0x18FCD8), L64(S + 0x18FCE0));
-    var memsz = filesz + 4096;
+    _warn_large_static(L64(S + 0x18FCD0), L64(S + 0x18FCD8), L64(S + 0x18FCE0));
+    var memsz = memend + 4096;
 
-    # Section header table — non-loaded metadata past PT_LOAD. Same
-    # 5-section pattern as 5.11.29 (x86 kernel) / 5.11.30 (aarch64 kernel)
-    # / 5.11.31 (cyrld). PT_LOAD's p_filesz/p_memsz are unchanged.
+    # Section header table — non-loaded metadata past PT_LOAD. The section
+    # pattern of 5.11.29 (x86 kernel) / 5.11.30 (aarch64 kernel), six since
+    # 6.7.20 (.data for the globals with a value; .bss is past p_filesz).
     # v6.1.6: PIE executables (--pie) are ET_DYN loaded at a random base, so
     # p_vaddr / the section VAs / e_entry must be load-bias-relative (base 0).
     # Non-PIE keeps the fixed 0x400000 ET_EXEC layout. The .text RIP-relative
@@ -1342,19 +1252,8 @@ fn EMITELF_USER(S, etype): i64 {
     # so a --pie .text is byte-identical to the proven shared-mode codegen — the
     # ELF wrapper (e_type/p_vaddr/e_entry) is the only delta. See CHANGELOG [6.1.6].
     # base / text_foff / data_foff / dbase computed at the top (W^X-aware).
-    var text_addr = base + text_foff;
-    var text_size = cp;
-    var bss_foff = data_foff;
-    var bss_addr = dbase;
-    var bss_size = totvar;
-    var rod_foff = data_foff + totvar;
-    var rod_addr = dbase + totvar;
-    var rod_size = spos;
-    # .shstrtab: "\0.text\0.rodata\0.bss\0.shstrtab\0" = 30 bytes
-    var shstrtab_size = 30;
     var shstrtab_foff = filesz;
-    # ELF64 shdrs are 64 bytes each; align table to 8 bytes
-    var shdr_off = (shstrtab_foff + shstrtab_size + 7) & (0 - 8);
+    var shdr_off = shstrtab_foff + 40;   # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
 
     var O = _output_base;
     var op = 0;
@@ -1367,9 +1266,9 @@ fn EMITELF_USER(S, etype): i64 {
     S64(O + op, 0x0000000000000040); op = op + 8;
     S64(O + op, shdr_off); op = op + 8;
     S64(O + op, 0x0038004000000000); op = op + 8;
-    # e_phnum=nph, e_shentsize=64, e_shnum=5, e_shstrndx=4
-    # LE byte layout 56..63: <nph> 00 40 00 05 00 04 00
-    S64(O + op, 0x0004000500400000 | nph); op = op + 8;
+    # e_phnum=nph, e_shentsize=64, e_shnum=6, e_shstrndx=5
+    # LE byte layout 56..63: <nph> 00 40 00 06 00 05 00
+    S64(O + op, 0x0005000600400000 | nph); op = op + 8;
     if (wx == 1) {
         # v6.3.12 (W^X): two PT_LOADs so the agnos loader maps code R+X and data R+W+NX.
         # PH 1 — text: R E (5), [0, text_foff+cp) = ELF hdr + PHs + .text (read-only code).
@@ -1381,14 +1280,14 @@ fn EMITELF_USER(S, etype): i64 {
         S64(O + op, tseg);              op = op + 8;     # p_filesz
         S64(O + op, tseg);              op = op + 8;     # p_memsz (no .bss in text)
         S64(O + op, 0x1000);            op = op + 8;     # p_align
-        # PH 2 — data: R W (6), [data_foff, filesz) = .data + .rodata, + a 4 KB runtime tail.
-        var dseg = filesz - data_foff;
+        # PH 2 — data: R W (6), [data_foff, filesz) = .data + .rodata; .bss + a 4 KB runtime tail
+        # are memory only.
         S64(O + op, 0x0000000600000001); op = op + 8;   # p_type=PT_LOAD, p_flags=R|W
         S64(O + op, data_foff);         op = op + 8;     # p_offset
         S64(O + op, dbase);             op = op + 8;     # p_vaddr
         S64(O + op, dbase);             op = op + 8;     # p_paddr
-        S64(O + op, dseg);              op = op + 8;     # p_filesz
-        S64(O + op, dseg + 4096);       op = op + 8;     # p_memsz
+        S64(O + op, filesz - data_foff); op = op + 8;    # p_filesz
+        S64(O + op, memsz - data_foff); op = op + 8;     # p_memsz
         S64(O + op, 0x1000);            op = op + 8;     # p_align
     } else {
         # Single PT_LOAD RWX (7) covering the whole file — historical layout.
@@ -1405,17 +1304,10 @@ fn EMITELF_USER(S, etype): i64 {
     # v6.3.12 (W^X): pad from end-of-code up to the 4 KB-aligned data file offset so the
     # data PT_LOAD's p_offset ≡ p_vaddr (mod page). Inert when W^X off (data_foff == op).
     op = _wzero_to(O, op, data_foff);
-    # Variable data (zeroed)
-    var bss_o = op;
-    _wzero(O + op, totvar); op = op + totvar;
-    # v5.11.64: overwrite static-init slots with their literal values
-    _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-    # String data
-    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
+    op = _data_file_part(S, O, op);   # .data + .rodata; .bss is past p_filesz (runtime.cyr)
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
-    op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
-      bss_addr, bss_foff, bss_size, shstrtab_foff);   # .shstrtab + 5 section headers (runtime.cyr)
+    op = _elf64_shdr_tail(O, op, base + text_foff, text_foff, cp, dbase, data_foff, shstrtab_foff);
     S64(S + 0x1903F8, op);
     return 0;
 }
@@ -1548,9 +1440,43 @@ fn _fn_exported(S, fi): i64 {
     return 1;
 }
 
+var _so_nsyms = 0;
+var _so_dynstr_sz = 0;
+# The exported fns of a `shared;` unit (_fn_exported): how many (_so_nsyms) and .dynstr's size
+# (_so_dynstr_sz: a leading NUL, then each name and its NUL).
+fn _so_exports(S): i64 {
+    var fnc = GFNC(S);
+    _so_nsyms = 0;
+    _so_dynstr_sz = 1;
+    var fi = 0;
+    while (fi < fnc) {
+        if (_fn_exported(S, fi) == 1) {
+            var np = S + 0xEC00000 + L64(_fnt_names + fi * 8);
+            var nl = 0;
+            while (load8(np + nl) != 0) { nl = nl + 1; }
+            _so_dynstr_sz = _so_dynstr_sz + nl + 1;
+            _so_nsyms = _so_nsyms + 1;
+        }
+        fi = fi + 1;
+    }
+    return 0;
+}
+
+# The end of a shared object's file when its strings end at `str_end`: .dynsym, .dynstr, .gnu.hash and
+# .dynamic follow them, each 8-aligned (EMITELF_SHARED). 6.7.20: FIXUP lays the zero globals out from
+# here — past the file, in the PT_LOAD's p_memsz. The dead-code pass never compacts a shared object
+# (_dce_compact_why), so the exports FIXUP counts are the ones EMITELF_SHARED writes. CHANGELOG [6.7.20]
+fn _so_file_end(S, str_end): i64 {
+    _so_exports(S);
+    var dynsym_off = (str_end + 7) & (0 - 8);
+    var dynstr_off = dynsym_off + (_so_nsyms + 1) * 24;
+    var gnuhash_off = (dynstr_off + _so_dynstr_sz + 7) & (0 - 8);
+    var dynamic_off = (gnuhash_off + 16 + 8 + 4 + _so_nsyms * 4 + 7) & (0 - 8);
+    return (dynamic_off + 16 * 8 + 7) & (0 - 8);
+}
+
 fn EMITELF_SHARED(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
     var spos = GSPOS(S);
     var fnc = GFNC(S);
     # _cyrius_init's code offset (stored at init_offset slot pre-FIXUP).
@@ -1568,33 +1494,22 @@ fn EMITELF_SHARED(S): i64 {
     # to emit) — small N, no scratch needed.
 
     # First pass: compute .dynstr size + symbol count.
-    var dynstr_size = 1;   # null byte at offset 0
-    var nsyms = 0;
+    _so_exports(S);
+    var dynstr_size = _so_dynstr_sz;   # null byte at offset 0
+    var nsyms = _so_nsyms;
     var fi = 0;
-    while (fi < fnc) {
-        var fo = L64(_fnt_offsets + fi * 8);
-        var noff = L64(_fnt_names + fi * 8);
-        var np = S + 0xEC00000 + noff;
-        if (_fn_exported(S, fi) == 1) {
-            # Defined, not underscore-prefixed.
-            var nl = 0;
-            while (load8(np + nl) != 0) { nl = nl + 1; }
-            dynstr_size = dynstr_size + nl + 1;
-            nsyms = nsyms + 1;
-        }
-        fi = fi + 1;
-    }
 
     # ---- Size/offset math ----
     # File layout: ELF hdr + 3 PHs + code + vars + strings + dynsym +
-    # dynstr + hash + dynamic. All 8-byte aligned.
+    # dynstr + hash + dynamic. All 8-byte aligned. 6.7.20: `vars` are the globals the image holds
+    # bytes of; the zero ones follow .dynamic in memory only (FIXUP, _so_file_end).
     # 3 PHs: PT_LOAD (covers file), PT_DYNAMIC, PT_GNU_STACK (RW, opts
     # out of Linux's default "exec stack" assumption which otherwise
     # fails dlopen on modern kernels).
     var hdr_size = 64 + 56 * 3;    # 64-byte ELF + 3 × 56-byte PHs = 232
     var code_off = hdr_size;
     var var_off = code_off + cp;
-    var str_off = var_off + totvar;
+    var str_off = var_off + _gv_isz;
     # Align to 8 before dynamic metadata.
     var dynsym_off = (str_off + spos + 7) & (0 - 8);
     var dynsym_size = (nsyms + 1) * 24;    # +1 for the null sym
@@ -1607,8 +1522,14 @@ fn EMITELF_SHARED(S): i64 {
     var dynamic_size = 16 * 8;     # 7 DT entries + DT_NULL
     var filesz = dynamic_off + dynamic_size;
     filesz = (filesz + 7) & (0 - 8);
-    var memsz = filesz + 4096;
-    _check_output_cap(S, filesz, totvar);   # runtime.cyr: the split and the largest vars, as every writer (6.7.20)
+    var memsz = ((var_off + _gv_zend + 7) & (0 - 8)) + 4096;
+    _check_output_cap(S, filesz, _gv_isz);   # runtime.cyr: the split and the largest vars, as every writer (6.7.20)
+    # The zero globals were laid out from the file's end FIXUP computed (_so_file_end); a different end here
+    # would put them over the dynamic tables.
+    if (filesz != var_off + _gv_fend) {
+        _ew("error: internal: the shared object's file end is not FIXUP's (zero globals would overlap .dynamic)\n", 99);
+        _die(1);
+    }
 
     # ---- Zero the output buffer ----
     _wzero(O, filesz);
@@ -1791,7 +1712,6 @@ fn EMITELF_SHARED(S): i64 {
 
 fn EMITELF_OBJ(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
     var spos = GSPOS(S);
     var fcnt = GFCNT(S);
     var fnc = GFNC(S);
@@ -1835,7 +1755,7 @@ fn EMITELF_OBJ(S): i64 {
     #
     # strtab needs the exact sum of the fn names, so walk them once before allocating rather
     # than guessing a per-name maximum — identifiers here have no length cap.
-    var st_need = 128;                      # null byte + the six section names + `_cyrius_init`
+    var st_need = 128;                      # null byte + the seven section names + `_cyrius_init`
     var stf = 0;
     while (stf < fnc) {
         var st_noff = L64(_fnt_names + stf * 8);
@@ -1848,7 +1768,7 @@ fn EMITELF_OBJ(S): i64 {
     var off_strtab = 0;
     var off_fnoff  = (st_need + 15) / 16 * 16;
     var off_symtab = off_fnoff + fnc * 8 + 16;
-    var off_rela   = off_symtab + (4 + fnc + 1) * 24 + 16;
+    var off_rela   = off_symtab + (5 + fnc + 1) * 24 + 16;
     var scratch_need = off_rela + fcnt * 24 + 4096;
     var scratch = alloc(scratch_need);
     if (scratch == 0) {
@@ -1886,6 +1806,10 @@ fn EMITELF_OBJ(S): i64 {
     sn = ".rela.text"; si = 0; while (load8(sn + si) != 0) { store8(strtab + sp, load8(sn + si)); sp = sp + 1; si = si + 1; }
     store8(strtab + sp, 0); sp = sp + 1;
 
+    var st_bss = sp;
+    sn = ".bss"; si = 0; while (load8(sn + si) != 0) { store8(strtab + sp, load8(sn + si)); sp = sp + 1; si = si + 1; }
+    store8(strtab + sp, 0); sp = sp + 1;
+
     # Function name offsets into strtab
     var fn_strtab_off = scratch + off_fnoff;   # v6.5.50: sized from the actual strtab, not 0x40000
     var fi = 0;
@@ -1907,8 +1831,8 @@ fn EMITELF_OBJ(S): i64 {
 
     # --- Symbol table (.symtab) ---
     # Entry: 24 bytes each (Elf64_Sym)
-    # Layout: null + 3 sections + functions + _cyrius_init
-    var nsyms = 4 + fnc + 1;  # null + 3 sections + functions + _cyrius_init
+    # Layout: null + 4 sections + functions + _cyrius_init
+    var nsyms = 5 + fnc + 1;  # null + 4 sections + functions + _cyrius_init
     var symtab_size = nsyms * 24;
     var symtab = scratch + off_symtab;         # v6.5.50: sized from fnc, not 0x48000
     # Zero symtab
@@ -1926,10 +1850,13 @@ fn EMITELF_OBJ(S): i64 {
     # Symbol 3: .rodata section
     store8(symtab + 72 + 4, 3); store8(symtab + 72 + 6, 3); store8(symtab + 72 + 7, 0);
 
-    # Function symbols (index 4+)
+    # Symbol 4: .bss section (section header 7, after .rela.text — 6.7.20: the zero globals)
+    store8(symtab + 96 + 4, 3); store8(symtab + 96 + 6, 7); store8(symtab + 96 + 7, 0);
+
+    # Function symbols (index 5+)
     fi = 0;
     while (fi < fnc) {
-        var symp = symtab + (4 + fi) * 24;
+        var symp = symtab + (5 + fi) * 24;
         # st_name (4 bytes)
         var name_off = L64(fn_strtab_off + fi * 8);
         store8(symp, name_off & 0xFF);
@@ -1963,7 +1890,7 @@ fn EMITELF_OBJ(S): i64 {
     }
 
     # _cyrius_init symbol (last entry)
-    var init_symp = symtab + (4 + fnc) * 24;
+    var init_symp = symtab + (5 + fnc) * 24;
     store8(init_symp, init_strtab_off & 0xFF);
     store8(init_symp + 1, (init_strtab_off >> 8) & 0xFF);
     store8(init_symp + 2, (init_strtab_off >> 16) & 0xFF);
@@ -1994,12 +1921,12 @@ fn EMITELF_OBJ(S): i64 {
     # Bonus: GLOBAL also fixes the spec-non-conformance the old
     # comment flagged (locals must precede globals in .symtab) —
     # the symbol now sits in the global block alongside the user
-    # functions, so sh_info=4 (set below) is correct.
+    # functions, so sh_info=5 (set below, first_global) is correct.
     store8(init_symp + 4, 0x12);  # STT_FUNC | STB_GLOBAL
     store8(init_symp + 6, 1); store8(init_symp + 7, 0);  # st_shndx = .text
     S64(init_symp + 8, L64(S + 0x1903F8));  # st_value = init offset
 
-    var first_global = 4;  # first non-local symbol index
+    var first_global = 5;  # first non-local symbol index
 
     # --- Relocation table (.rela.text) ---
     # Only emit relocations for UNRESOLVED fixups (external symbols).
@@ -2020,7 +1947,7 @@ fn EMITELF_OBJ(S): i64 {
         if (ftype == 2) {
             # Function call → R_X86_64_PC32 (type 2)
             S64(rp, coff);                              # r_offset
-            var sym_idx = 4 + idx;                      # function symbol index
+            var sym_idx = 5 + idx;                      # function symbol index
             S64(rp + 8, (sym_idx << 32) | 2);           # r_info = (sym << 32) | R_X86_64_PC32
             S64(rp + 16, 0 - 4);                        # r_addend = -4 (PC-relative adjustment)
             rela_cnt = rela_cnt + 1;
@@ -2028,7 +1955,7 @@ fn EMITELF_OBJ(S): i64 {
         elif (ftype == 3) {
             # Function pointer → R_X86_64_PC32 (PIC-safe)
             S64(rp, coff);
-            var sym_idx = 4 + idx;
+            var sym_idx = 5 + idx;
             S64(rp + 8, (sym_idx << 32) | 2);           # R_X86_64_PC32
             S64(rp + 16, 0 - 4);                        # r_addend = -4
             rela_cnt = rela_cnt + 1;
@@ -2047,6 +1974,11 @@ fn EMITELF_OBJ(S): i64 {
             var cumul = GVOFF(S, idx);
             S64(rp, coff);
             S64(rp + 8, (2 << 32) | 2);                 # sym=.data(2), type=R_X86_64_PC32
+            # 6.7.20: a zero global is in .bss (sym 4), at its offset past the zero part's start.
+            if (_gv_has_bytes(S, idx) == 0) {
+                S64(rp + 8, (4 << 32) | 2);
+                cumul = cumul - _gv_zoff;
+            }
             S64(rp + 16, cumul - 4);                     # r_addend = var offset - 4 (PC-relative)
             rela_cnt = rela_cnt + 1;
         }
@@ -2055,13 +1987,14 @@ fn EMITELF_OBJ(S): i64 {
     var rela_size = rela_cnt * 24;
 
     # --- Layout: ELF header + sections + section headers ---
-    # Sections: .text, .data, .rodata, .symtab, .strtab, .rela.text
+    # Sections: .text, .data, .rodata, .symtab, .strtab, .rela.text, .bss
     # Order in file: header(64), .text, .data, .rodata, .symtab, .strtab, .rela.text, shdr table
+    # 6.7.20: .data holds the globals with a value; .bss (NOBITS, no file bytes) the zero ones.
     var hdr_size = 64;
     var text_off = hdr_size;
     var text_size = cp;
     var data_off = text_off + text_size;
-    var data_size = totvar;
+    var data_size = _gv_isz;
     var rodata_off = data_off + data_size;
     var rodata_size = spos;
     var symtab_off = rodata_off + rodata_size;
@@ -2074,10 +2007,10 @@ fn EMITELF_OBJ(S): i64 {
     var shdr_off = rela_off + rela_size;
     # Align shdr to 8
     shdr_off = (shdr_off + 7) & (0 - 8);
-    var num_shdrs = 7;  # null + .text + .data + .rodata + .symtab + .strtab + .rela.text
+    var num_shdrs = 8;  # null + .text + .data + .rodata + .symtab + .strtab + .rela.text + .bss
     var total_size = shdr_off + num_shdrs * 64;
 
-    _check_output_cap(S, total_size, totvar);   # runtime.cyr: the split and the largest vars, as every writer (6.7.20)
+    _check_output_cap(S, total_size, _gv_isz);   # runtime.cyr: the split and the largest vars, as every writer (6.7.20)
 
     # --- Write ELF header (64 bytes) ---
     # e_ident (16 bytes)
@@ -2103,9 +2036,9 @@ fn EMITELF_OBJ(S): i64 {
     var i = 0;
     _wcopy(O + op, _codebuf_base, cp); op = op + cp;
 
-    # --- Write .data section (zeroed) ---
+    # --- Write .data section (the globals with a value) ---
     var bss_o = op;
-    _wzero(O + op, totvar); op = op + totvar;
+    _wzero(O + op, data_size); op = op + data_size;
     # v5.11.64: overwrite static-init slots with their literal values
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
 
@@ -2216,6 +2149,10 @@ fn EMITELF_OBJ(S): i64 {
     store8(O + op, 1); store8(O + op + 1, 0); store8(O + op + 2, 0); store8(O + op + 3, 0); op = op + 4;
     S64(O + op, 8); op = op + 8;
     S64(O + op, 24); op = op + 8;
+
+    # Section 7: .bss (SHT_NOBITS=8, SHF_ALLOC|SHF_WRITE=3) — the zero globals, no file bytes (6.7.20).
+    # sh_offset is where it would start (past .data, as ld writes it); align 16, as FIXUP laid it out.
+    op = _elf64_shdr(O, op, (8 << 32) | st_bss, 3, 0, rodata_off, _gv_zend - _gv_zoff, 16);
 
     S64(S + 0x1903F8, op);
     return 0;

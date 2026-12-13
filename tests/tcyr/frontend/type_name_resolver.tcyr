@@ -76,6 +76,7 @@ fn fillb(p, n, v): i64 {
 # The sentinel at `ps` lies at least `n` bytes above the array at `pa`, and filling the array's
 # n bytes neither reaches it nor loses a byte. A failed distance skips the fill (no smash).
 fn row(ps, pa, n, what): i64 {
+    store64(ps, SENT);   # the declaration-block sentinels are zero globals (6.7.20, below)
     var ok = 0;
     if (ps - pa >= n) { ok = 1; }
     assert(ok, what);
@@ -154,22 +155,25 @@ fn l_u8pair(): i64 { var s = SENT; var a: u8pair[3]; return row(&s, &a, 3 * size
 fn l_vec(): i64 { var s = SENT; var a: Vec[3]; return row(&s, &a, 3 * sizeof(Vec), "local Vec[3]"); }
 
 # ... and in the leading declaration block (each sentinel directly after its array).
+# 6.7.20: each sentinel is declared `= 0` and given SENT by row(): a global with a value is laid out
+# before the strings and a zero one after them, so a SENT literal would not follow its zero array
+# (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
 var d_f64: f64[3];
-var d_f64_s = 0x5AC3A55A3CA55AC3;
+var d_f64_s = 0;
 var d_f32: f32[3];
-var d_f32_s = 0x5AC3A55A3CA55AC3;
+var d_f32_s = 0;
 var d_u16: u16[3];
-var d_u16_s = 0x5AC3A55A3CA55AC3;
+var d_u16_s = 0;
 var d_bool: bool[3];
-var d_bool_s = 0x5AC3A55A3CA55AC3;
+var d_bool_s = 0;
 var d_enum: Color[3];
-var d_enum_s = 0x5AC3A55A3CA55AC3;
+var d_enum_s = 0;
 var d_vec: f64v4[3];
-var d_vec_s = 0x5AC3A55A3CA55AC3;
+var d_vec_s = 0;
 var d_p3: P3[3];
-var d_p3_s = 0x5AC3A55A3CA55AC3;
+var d_p3_s = 0;
 var d_u8pair: u8pair[3];
-var d_u8pair_s = 0x5AC3A55A3CA55AC3;
+var d_u8pair_s = 0;
 
 fn arrays(): i64 {
     test_group("(3) var a: T[N] reserves N * sizeof(T) (local)");

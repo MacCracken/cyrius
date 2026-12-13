@@ -65,10 +65,10 @@ fn _macho_wbindsym(O, off, s): i64 {
 #   page 0 (0..16383):              headers + LCs + padding
 #   page 1..N (16384..):            __TEXT (code, __cstring)
 #   page after __TEXT:              __DATA_CONST (__got, 1 page)
-#   (optional) page after:          __DATA (globals, N pages)
+#   (optional) page after:          __DATA (the globals with a value; the zero ones are vm only)
 #   last page:                      __LINKEDIT
 #
-# 15 load commands baseline (16 with __DATA), lc_total = 816:
+# 15 load commands baseline (16 with __DATA; +80 for its __bss section, 6.7.20), lc_total = 816:
 #   __PAGEZERO(72) + __TEXT(152) + __DATA_CONST(152) + __LINKEDIT(72)
 #   + DYLD_INFO_ONLY(48) + SYMTAB(24) + DYSYMTAB(80)
 #   + LOAD_DYLINKER(32) + UUID(24) + BUILD_VERSION(32)
@@ -80,8 +80,10 @@ fn _macho_wbindsym(O, off, s): i64 {
 
 fn EMITMACHO_ARM64(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
     var spos = GSPOS(S);
+    # 6.7.20: __DATA holds the globals with a value [0, _gv_isz) in the file and the zero ones past it,
+    # memory only (vmsize > filesize; runtime.cyr _gv_lay_part). CHANGELOG [6.7.20]
+    var totvar = _gv_zend;
 
     var PAGE = 16384;
     var TEXT_BASE = 0x100000000;
@@ -94,6 +96,9 @@ fn EMITMACHO_ARM64(S): i64 {
     if (spos > 0) { has_cstring = 1; }
     var has_data = 0;
     if (totvar > 0) { has_data = 1; }
+    # 6.7.20: a __bss section (S_ZEROFILL) names the zero globals past __DATA's filesize.
+    var has_bss = 0;
+    if (_gv_zend > _gv_zoff) { has_bss = 1; }
 
     # __TEXT content spans code + __cstring, rounded up to whole pages.
     # text_content_pages is the number of 16KB pages needed for that payload;
@@ -103,9 +108,11 @@ fn EMITMACHO_ARM64(S): i64 {
     # FIXUP places __got and __DATA by the same count (_macho_arm_text_pages, aarch64/fixup.cyr).
     var text_content_pages = _macho_arm_text_pages(code_aligned, spos);
     var data_pages = 0;
+    var data_file_pages = 0;
     if (has_data == 1) {
         data_pages = (totvar + PAGE - 1) / PAGE;
         if (data_pages < 1) { data_pages = 1; }
+        data_file_pages = (_gv_isz + PAGE - 1) / PAGE;
     }
     # the output_buf cap bug parity (v6.1.41): the code-only cap moved to the real FILE_END check
     # below (after the full segment layout is known) — `var buf[N]` globals (totvar,
@@ -139,12 +146,14 @@ fn EMITMACHO_ARM64(S): i64 {
     var DATA_VMADDR = DATA_CONST_VMADDR + DATA_CONST_VMSIZE;
     var DATA_FILEOFF = DATA_CONST_FILEOFF + DATA_CONST_VMSIZE;
     var DATA_VMSIZE = data_pages * PAGE;
+    var DATA_FILESIZE = data_file_pages * PAGE;
 
-    # __LINKEDIT follows everything else.
+    # __LINKEDIT follows everything else: in the file after __DATA's file pages, in memory after its
+    # vm pages.
     var LINKEDIT_FILEOFF = DATA_CONST_FILEOFF + DATA_CONST_VMSIZE;
     var LINKEDIT_VMADDR = DATA_CONST_VMADDR + DATA_CONST_VMSIZE;
     if (has_data == 1) {
-        LINKEDIT_FILEOFF = DATA_FILEOFF + DATA_VMSIZE;
+        LINKEDIT_FILEOFF = DATA_FILEOFF + DATA_FILESIZE;
         LINKEDIT_VMADDR = DATA_VMADDR + DATA_VMSIZE;
     }
 
@@ -161,7 +170,7 @@ fn EMITMACHO_ARM64(S): i64 {
     # = 32 for LC_DYLD_INFO_ONLY(48) = +16, plus __DATA_CONST LC(152).
     var lc_total = 816;
     if (has_cstring == 1) { lc_total = lc_total + 80; }
-    if (has_data == 1) { lc_total = lc_total + 152; }
+    if (has_data == 1) { lc_total = lc_total + 152 + has_bss * 80; }
 
     # ncmds: __PAGEZERO, __TEXT, __DATA_CONST, (__DATA?), __LINKEDIT,
     # DYLD_INFO_ONLY, SYMTAB, DYSYMTAB, LOAD_DYLINKER, UUID,
@@ -205,9 +214,9 @@ fn EMITMACHO_ARM64(S): i64 {
     var LINKEDIT_CONTENT_SIZE = INDIRECT_OFF + INDIRECT_SIZE - LINKEDIT_FILEOFF;
     var FILE_END = LINKEDIT_FILEOFF + LINKEDIT_CONTENT_SIZE;
 
-    # the output_buf cap bug parity (v6.1.41): cap on the TRUE max on-disk offset (code + totvar
-    # globals + strings + __LINKEDIT), before the first output_buf store below.
-    _check_output_cap(S, FILE_END, totvar);
+    # the output_buf cap bug parity (v6.1.41): cap on the TRUE max on-disk offset (code + the
+    # globals with a value + strings + __LINKEDIT), before the first output_buf store below.
+    _check_output_cap(S, FILE_END, _gv_isz);
 
     var O = _output_base;
     var o = 0;
@@ -309,32 +318,46 @@ fn EMITMACHO_ARM64(S): i64 {
     o = _macho_w32(O, o, 0); o = _macho_w32(O, o, 0);
 
     # ================================================================
-    # LC_SEGMENT_64 __DATA (optional — when totvar > 0)
-    # R|W segment holding zero-initialised global vars.
+    # LC_SEGMENT_64 __DATA (optional — when there are globals)
+    # R|W segment: __data, the globals with a value (in the file), and
+    # __bss (S_ZEROFILL), the zero globals past the segment's filesize
+    # (vmsize > filesize, zero-filled by the kernel). CHANGELOG [6.7.20]
     # ================================================================
     if (has_data == 1) {
         o = _macho_w32(O, o, 0x19);
-        o = _macho_w32(O, o, 152);
+        o = _macho_w32(O, o, 152 + has_bss * 80);
         o = _macho_wname(O, o, "__DATA");
         o = _macho_w64(O, o, DATA_VMADDR);
         o = _macho_w64(O, o, DATA_VMSIZE);
         o = _macho_w64(O, o, DATA_FILEOFF);
-        o = _macho_w64(O, o, DATA_VMSIZE);
+        o = _macho_w64(O, o, DATA_FILESIZE);
         o = _macho_w32(O, o, 3);               # maxprot = R|W
         o = _macho_w32(O, o, 3);               # initprot = R|W
-        o = _macho_w32(O, o, 1);
+        o = _macho_w32(O, o, 1 + has_bss);
         o = _macho_w32(O, o, 0);
 
         # section __data
         o = _macho_wname(O, o, "__data");
         o = _macho_wname(O, o, "__DATA");
         o = _macho_w64(O, o, DATA_VMADDR);
-        o = _macho_w64(O, o, totvar);
+        o = _macho_w64(O, o, _gv_isz);
         o = _macho_w32(O, o, DATA_FILEOFF);
         o = _macho_w32(O, o, 3);               # align 2^3 = 8
         o = _macho_w32(O, o, 0); o = _macho_w32(O, o, 0);
         o = _macho_w32(O, o, 0);               # flags = S_REGULAR
         o = _macho_w32(O, o, 0); o = _macho_w32(O, o, 0); o = _macho_w32(O, o, 0);
+        if (has_bss == 1) {
+            # section __bss — no file offset
+            o = _macho_wname(O, o, "__bss");
+            o = _macho_wname(O, o, "__DATA");
+            o = _macho_w64(O, o, DATA_VMADDR + _gv_zbss);
+            o = _macho_w64(O, o, _gv_zend - _gv_zbss);
+            o = _macho_w32(O, o, 0);
+            o = _macho_w32(O, o, 3);               # align 2^3 = 8
+            o = _macho_w32(O, o, 0); o = _macho_w32(O, o, 0);
+            o = _macho_w32(O, o, 1);               # flags = S_ZEROFILL
+            o = _macho_w32(O, o, 0); o = _macho_w32(O, o, 0); o = _macho_w32(O, o, 0);
+        }
     }
 
     # ================================================================
@@ -469,11 +492,11 @@ fn EMITMACHO_ARM64(S): i64 {
     o = _wzero_to(O, o, DATA_CONST_FILEOFF + DATA_CONST_VMSIZE);
 
     # ================================================================
-    # __DATA page (optional) — zero-initialised globals.
+    # __DATA pages (optional) — the globals with a value; the zero ones are past the file.
     # ================================================================
     if (has_data == 1) {
         var bss_o = o;
-        _wzero(O + o, totvar); o = o + totvar;
+        _wzero(O + o, _gv_isz); o = o + _gv_isz;
         # v5.11.64: overwrite static-init slots with their literal values
         _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
         o = _wzero_to(O, o, LINKEDIT_FILEOFF);

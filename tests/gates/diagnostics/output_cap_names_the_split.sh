@@ -9,7 +9,9 @@
 # split is printed from the caller's own data size: PE checks inside FIXUP (`_pe_layout`), before FIXUP stores the
 # data size, so a check that read the stored cell said "data: 0" for a 1.1 GB global (measured while writing this).
 #
-# ROWS (the fixture: `var big[140000000]` — 1,120,000,000 bytes — plus two small globals): x86 ELF, `shared;`,
+# ROWS (the fixture: `var big[140000000] = {1};` — 1,120,000,000 bytes with a value, so in the file — plus two
+# small globals; 6.7.20: a zero global is memory only, so a 1.12 GB zero `big` now builds a 4 KB image,
+# zero_globals_memory_only.sh row L): x86 ELF, `shared;`,
 # `object;`, `kernel;`, PE (CYRIUS_TARGET_WIN=1), x86 Mach-O (CYRIUS_MACHO=1), aarch64 ELF, aarch64 `kernel;`, arm64
 # Mach-O (CYRIUS_MACHO_ARM=1): each exits 1, writes no output, and prints the cap line, `code: N data: D strings: 0`
 # with D the fixture's data size (at least the 1,120,000,000 bytes of `big`), the largest vars naming `big`, and
@@ -36,7 +38,7 @@ _bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 # fixture <mode-line> <slots> — the program, with `mode-line` (or nothing) in front
 fixture() {
   { [ "$1" = - ] || echo "$1"
-    echo "var big[$2];"
+    echo "var big[$2] = {1};"
     echo "var small[64];"
     echo "var mid[4096];"
     echo "fn f(): i64 { store8(&big, 1); return 0; }"

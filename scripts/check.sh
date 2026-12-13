@@ -1495,6 +1495,11 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_data_vaddr_frozen.sh"
 # code becomes ud2, never a live address; the compacted kernel BOOTS under QEMU (exit 77 without it).
 _chk_gate "$ROOT/tests/gates/codegen/dce_kept_dead_calls.sh"
 _chk_gate "$ROOT/tests/gates/codegen/dce_kernel_compaction_boots.sh"
+# 6.7.20 (sakshi-filed): a zero-initialised global is memory only on every image writer — ELF p_memsz > p_filesz
+# (x86 / aarch64, W^X off, PIE, DCE, shared;, the three kernels), Mach-O vmsize > filesize, PE VirtualSize >
+# SizeOfRawData, object; a NOBITS .bss cyrld links; the issue's zbuf is no larger than nobuf; the probes run,
+# the kernels boot (exit 77 without qemu-aarch64 / wine / qemu-system).
+_chk_gate "$ROOT/tests/gates/codegen/zero_globals_memory_only.sh"
 
 # v6.6.3: a directive must reach EVERY per-target fork, and must not be INERT on any of them.
 # cyrius has seven forks of the entry point and each carries its OWN copy of the top-level

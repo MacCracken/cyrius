@@ -59,6 +59,9 @@ var MOD_RODATA_OFF[64];
 var MOD_RODATA_SIZE[64];
 var MOD_RODATA_BASE[64];    # offset in merged .rodata
 var MOD_RODATA_SHNDX[64];
+var MOD_BSS_SIZE[64];       # 6.7.20: the module's .bss (NOBITS: the zero globals, no file bytes)
+var MOD_BSS_BASE[64];       # offset in the merged .bss
+var MOD_BSS_SHNDX[64];
 var MOD_SYMTAB_OFF[64];
 var MOD_SYMTAB_SIZE[64];
 var MOD_STRTAB_OFF[64];
@@ -181,6 +184,9 @@ fn load_module(path): i64 {
     store64(&MOD_RODATA_SIZE + id * 8, 0);
     store64(&MOD_RODATA_BASE + id * 8, 0);
     store64(&MOD_RODATA_SHNDX + id * 8, 0);
+    store64(&MOD_BSS_SIZE + id * 8, 0);
+    store64(&MOD_BSS_BASE + id * 8, 0);
+    store64(&MOD_BSS_SHNDX + id * 8, 0);
     store64(&MOD_SYMTAB_OFF + id * 8, 0);
     store64(&MOD_SYMTAB_SIZE + id * 8, 0);
     store64(&MOD_STRTAB_OFF + id * 8, 0);
@@ -219,6 +225,16 @@ fn load_module(path): i64 {
                 store64(&MOD_RODATA_OFF + id * 8, sh_off);
                 store64(&MOD_RODATA_SIZE + id * 8, sh_size);
                 store64(&MOD_RODATA_SHNDX + id * 8, i);
+            }
+        }
+        if (sh_type == SHT_NOBITS) {
+            # 6.7.20: cycc's `object;` puts its zero globals in .bss (no file bytes).
+            var bname_off = read_u32(sh, 0);
+            var bshstr_off = read_u64(sh_base, read_u16(buf, 62) * 64 + 24);
+            var bname_ptr = buf + bshstr_off + bname_off;
+            if (memeq(bname_ptr, ".bss", 4) == 1 && load8(bname_ptr + 4) == 0) {
+                store64(&MOD_BSS_SIZE + id * 8, sh_size);
+                store64(&MOD_BSS_SHNDX + id * 8, i);
             }
         }
         if (sh_type == SHT_SYMTAB) {
@@ -274,9 +290,27 @@ fn assign_data_layout(): i64 {
         j = j + 1;
     }
     MERGED_RODATA_SIZE = rbase;
-    # Set VAs — data starts right after text (8-byte aligned).
+    # 6.7.20: each module's .bss, 16-aligned (its sh_addralign), past the file in memory.
+    var bbase = 0;
+    var k = 0;
+    while (k < MOD_COUNT) {
+        bbase = (bbase + 15) & (0 - 16);
+        store64(&MOD_BSS_BASE + k * 8, bbase);
+        bbase = bbase + load64(&MOD_BSS_SIZE + k * 8);
+        k = k + 1;
+    }
+    MERGED_BSS_SIZE = bbase;
+    set_data_vas();
+    return 0;
+}
+
+# The merged sections' VAs: data right after text (8-byte aligned), rodata after data, and the .bss
+# past the file's end — the _start stub (5 B per module + 9) follows rodata in emit_executable —
+# 16-aligned (6.7.20: memory only, p_memsz > p_filesz). Set after the layout and again after compaction.
+fn set_data_vas(): i64 {
     DATA_VA = align8(ENTRY_VA + MERGED_TEXT_SIZE);
     RODATA_VA = align8(DATA_VA + MERGED_DATA_SIZE);
+    BSS_VA = (align8(RODATA_VA + MERGED_RODATA_SIZE + 5 * MOD_COUNT + 9) + 15) & (0 - 16);
     return 0;
 }
 
@@ -482,6 +516,8 @@ var MERGED_RODATA_SIZE = 0;
 # Final VAs (set after layout assignment).
 var DATA_VA = 0;
 var RODATA_VA = 0;
+var MERGED_BSS_SIZE = 0;
+var BSS_VA = 0;
 
 # Build the merged .text buffer by concatenating each module's .text in
 # the order they were loaded. Returns 1 on success, 0 on failure.
@@ -568,6 +604,11 @@ fn resolve_sym_va(mi, sym_idx): i64 {
         }
         if (st_shndx == load64(&MOD_RODATA_SHNDX + mi * 8)) {
             return RODATA_VA + load64(&MOD_RODATA_BASE + mi * 8) + st_value;
+        }
+        if (load64(&MOD_BSS_SHNDX + mi * 8) != 0) {
+            if (st_shndx == load64(&MOD_BSS_SHNDX + mi * 8)) {
+                return BSS_VA + load64(&MOD_BSS_BASE + mi * 8) + st_value;
+            }
         }
         return 0 - 1;
     }
@@ -966,9 +1007,8 @@ fn compact_text(): i64 {
         }
         fk = fk + 1;
     }
-    # Data / rodata VAs shift because text got smaller.
-    DATA_VA = align8(ENTRY_VA + MERGED_TEXT_SIZE);
-    RODATA_VA = align8(DATA_VA + MERGED_DATA_SIZE);
+    # Data / rodata / bss VAs shift because text got smaller.
+    set_data_vas();
     return new_size;
 }
 
@@ -1102,7 +1142,10 @@ fn emit_executable(out_path): i64 {
     store64(O + 80, 0x400000);             # p_vaddr
     store64(O + 88, 0x400000);             # p_paddr
     store64(O + 96, total);                # p_filesz
-    store64(O + 104, total + 4096);        # p_memsz (headroom)
+    # p_memsz: 4 KB of headroom past the file, or past the merged .bss (the zero globals, memory only)
+    var memsz = total + 4096;
+    if (MERGED_BSS_SIZE > 0) { memsz = BSS_VA - 0x400000 + MERGED_BSS_SIZE + 4096; }
+    store64(O + 104, memsz);
     store64(O + 112, 0x1000);              # p_align
     # ---- Merged .text at text_off (= ENTRY_VA) ----
     var ci = 0;

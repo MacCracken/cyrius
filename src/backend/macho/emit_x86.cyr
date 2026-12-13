@@ -1,9 +1,10 @@
 # Mach-O emitter — macOS x86_64 executable output
 # Triggered by CYRIUS_MACHO=1 environment variable.
 #
-# Layout matches ELF model: code | vars (zeroed) | strings — contiguous
+# Layout matches ELF model: code | vars with a value | strings | zero vars — contiguous
 # in a single RWX __TEXT segment. FIXUP patches absolute addresses into
-# this flat layout, same as EMITELF_USER.
+# this flat layout, same as EMITELF_USER. 6.7.20: the zero vars are past the
+# segment's filesize (vmsize > filesize; the kernel zero-fills them).
 #
 #   mach_header_64          32 bytes
 #   LC_SEGMENT_64 __PAGEZERO  72 bytes
@@ -11,7 +12,7 @@
 #   LC_UNIXTHREAD           184 bytes
 #   (header total: 440 bytes)
 #   padding to 4096
-#   code + vars (zeroed) + strings + padding
+#   code + vars with a value + strings + padding (the zero vars: memory only)
 #
 # macOS x86_64 syscall numbers use 0x2000000 | bsd_nr prefix.
 # Programs must use macOS numbers — the compiler does not translate.
@@ -24,25 +25,25 @@
 
 fn EMITMACHO_EXEC(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
-    var spos = GSPOS(S);
 
     var PAGE = 4096;
     var TEXT_BASE = 0x100000000;
     var code_off = PAGE;
 
-    # Flat layout: code | vars (zeroed) | strings — matches FIXUP expectations
-    var content_sz = cp + totvar + spos;
+    # Flat layout: code | vars with a value | strings | zero vars — matches FIXUP expectations
+    # (runtime.cyr _gv_lay_part). The file holds the first three; the zero vars are memory only.
+    var content_sz = cp + _gv_fend;
     content_sz = (content_sz + 7) & (0 - 8);
     var seg_filesz = code_off + content_sz;
-    var seg_vmsz = (seg_filesz + PAGE - 1) & (0 - PAGE);
+    var seg_filepg = (seg_filesz + PAGE - 1) & (0 - PAGE);
+    var seg_vmsz = (code_off + cp + _gv_zend + PAGE - 1) & (0 - PAGE);
 
     # Size check — the output_buf cap bug parity (v6.1.41): the true max on-disk write offset is
     # seg_filesz (code_off=4096 header prefix + content_sz), not content_sz alone —
     # the old check left a ~4 KB slack window past the 16 MB output_buf (the same
     # filesz-slack class the output_buf cap bug closed for EMITELF_USER). Use the shared cap, which
     # also reports the top-3 offending vars.
-    _check_output_cap(S, seg_filesz, totvar);
+    _check_output_cap(S, seg_filesz, _gv_isz);
 
     # ncmds=3: __PAGEZERO + __TEXT + LC_UNIXTHREAD
     # lc_total = 72 + 152 + 184 = 408
@@ -86,9 +87,9 @@ fn EMITMACHO_EXEC(S): i64 {
     o = _macho_w32(O, o, 152);            # cmdsize (72 + 80)
     o = _macho_wname(O, o, "__TEXT");
     o = _macho_w64(O, o, TEXT_BASE);      # vmaddr
-    o = _macho_w64(O, o, seg_vmsz);       # vmsize (page-aligned)
+    o = _macho_w64(O, o, seg_vmsz);       # vmsize (page-aligned; the zero vars too)
     o = _macho_w64(O, o, 0);              # fileoff
-    o = _macho_w64(O, o, seg_vmsz);       # filesize
+    o = _macho_w64(O, o, seg_filepg);     # filesize (page-aligned; ends at the strings)
     o = _macho_w32(O, o, 7);              # maxprot = R|W|X
     o = _macho_w32(O, o, 7);              # initprot = R|W|X
     o = _macho_w32(O, o, 1);              # nsects = 1
@@ -136,17 +137,9 @@ fn EMITMACHO_EXEC(S): i64 {
     _wcopy(O + o, _codebuf_base, cp); o = o + cp;
 
     # ================================================================
-    # Variable data (zeroed — matches ELF layout)
+    # Variable data with a value, then the strings (runtime.cyr) — matches ELF layout
     # ================================================================
-    var bss_o = o;
-    _wzero(O + o, totvar); o = o + totvar;
-    # v5.11.64: overwrite static-init slots with their literal values
-    _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-
-    # ================================================================
-    # String data (from str_data)
-    # ================================================================
-    _wcopy(O + o, S + 0x21A000, spos); o = o + spos;
+    o = _data_file_part(S, O, o);
 
     # Pad to 8-byte alignment
     while (o % 8 != 0) { store8(O + o, 0); o = o + 1; }

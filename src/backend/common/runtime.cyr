@@ -389,8 +389,8 @@ fn RECFIX(S, idx): i64 {
 # unguarded path. See CHANGELOG [6.1.35].
 # 6.7.20: every writer calls this — EMITELF_USER carried its own copy (the only one that named the
 # split), and EMITELF_SHARED / EMITELF_OBJ refused with one line that named nothing
-# ("error: .so output too large"). `data` is the caller's data size: PE checks inside FIXUP
-# (`_pe_layout`), before FIXUP stores it at S+0x18FCD0. CHANGELOG [6.7.20]
+# ("error: .so output too large"). `data` is the bytes of globals the file holds (_gv_isz: a zero
+# global is memory only, _gv_lay_part), and the largest vars named are of those. CHANGELOG [6.7.20]
 fn _check_output_cap(S, filesz, data): i64 {
     if (filesz > _output_cap) {
         _ew("error: output too large (", 25);
@@ -409,7 +409,8 @@ fn _check_output_cap(S, filesz, data): i64 {
         var top3_sz = 0; var top3_ix = 0 - 1;
         var vi = 0;
         while (vi < vcount) {
-            var vsz = L64(_vars_base + vi * 8);
+            # 6.7.20: a zero global is not in the file (_gv_lay_part), so it never makes an image too large.
+            var vsz = L64(_vars_base + vi * 8) * _gv_has_bytes(S, vi);
             if (vsz > top1_sz) {
                 top3_sz = top2_sz; top3_ix = top2_ix;
                 top2_sz = top1_sz; top2_ix = top1_ix;
@@ -477,24 +478,40 @@ fn _elf64_shdr(O, op, nt, flags, addr, off, size, align): i64 {
     return op + 64;
 }
 
+# The data area's file part at O + op on a flat layout (_gv_lay_part): the globals the image holds bytes of
+# (zeroed, then their values: v5.11.64's static inits and 6.6.16's initializer lists), then the strings —
+# [0, _gv_fend). The gap and the zero globals after them are memory only. Returns op past the strings.
+# CHANGELOG [6.7.20]
+fn _data_file_part(S, O, op): i64 {
+    _wzero(O + op, _gv_isz);
+    _EMIT_GVAR_STATIC_INITS(S, O, op);
+    _wcopy(O + op + _gv_isz, S + 0x21A000, GSPOS(S));
+    return op + _gv_isz + GSPOS(S);
+}
+
 # The tail every ELF64 executable writer shares (x86 EMITELF_USER / EMITELF64_KERNEL, aarch64
-# EMITELF / EMITELF_KERNEL): the 30-byte .shstrtab "\0.text\0.rodata\0.bss\0.shstrtab\0" with its
-# 2-byte pad, then five section headers — NULL, .text, .rodata, .bss (NOBITS), .shstrtab — as
+# EMITELF / EMITELF_KERNEL): the 36-byte .shstrtab "\0.text\0.data\0.rodata\0.bss\0.shstrtab\0" with its
+# 4-byte pad, then six section headers — NULL, .text, .data, .rodata, .bss (NOBITS), .shstrtab — as
 # non-loaded metadata past the PT_LOAD filesz. `op` is the 8-aligned end of the loaded image, which
-# is `shstrtab_foff`; returns the offset past the table (the file size). The four writers carried
-# this as four identical copies. CHANGELOG [6.7.20]
-fn _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
-  bss_addr, bss_foff, bss_size, shstrtab_foff): i64 {
+# is `shstrtab_foff` (the table starts 40 bytes past it); returns the offset past the table (the file
+# size). The data area at `dbase` (file offset `dfoff`) is _gv_lay's: .data the globals the image holds
+# bytes of, .rodata the strings, .bss the zero globals past the file (6.7.20: .bss named every global,
+# and every global was in the file). The four writers carried this as four identical copies.
+# CHANGELOG [6.7.20]
+fn _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, dbase, dfoff, shstrtab_foff): i64 {
     S64(O + op, 0x2E00747865742E00);        # "\0.text\0."
-    S64(O + op + 8, 0x2E00617461646F72);    # "rodata\0."
-    S64(O + op + 16, 0x7368732E00737362);   # "bss\0.shs"
-    S64(O + op + 24, 0x0000006261747274);   # "trtab\0" + the pad to 8
-    op = op + 32;
+    S64(O + op + 8, 0x6F722E0061746164);    # "data\0.ro"
+    S64(O + op + 16, 0x73622E0061746164);   # "data\0.bs"
+    S64(O + op + 24, 0x72747368732E0073);   # "s\0.shstr"
+    S64(O + op + 32, 0x0000000000626174);   # "tab\0" + the pad to 8
+    op = op + 40;
     op = _elf64_shdr(O, op, 0, 0, 0, 0, 0, 0);
     op = _elf64_shdr(O, op, (1 << 32) | 1, 6, text_addr, text_foff, text_size, 4);    # PROGBITS, ALLOC|EXEC
-    op = _elf64_shdr(O, op, (1 << 32) | 7, 2, rod_addr, rod_foff, rod_size, 1);       # PROGBITS, ALLOC
-    op = _elf64_shdr(O, op, (8 << 32) | 15, 3, bss_addr, bss_foff, bss_size, 1);      # NOBITS, WRITE|ALLOC
-    op = _elf64_shdr(O, op, (3 << 32) | 20, 0, 0, shstrtab_foff, 30, 1);             # STRTAB
+    op = _elf64_shdr(O, op, (1 << 32) | 7, 3, dbase, dfoff, _gv_isz, 8);              # PROGBITS, WRITE|ALLOC
+    # .rodata: PROGBITS, ALLOC; .bss: NOBITS, WRITE|ALLOC
+    op = _elf64_shdr(O, op, (1 << 32) | 13, 2, dbase + _gv_isz, dfoff + _gv_isz, _gv_fend - _gv_isz, 1);
+    op = _elf64_shdr(O, op, (8 << 32) | 21, 3, dbase + _gv_zbss, dfoff + _gv_zbss, _gv_zend - _gv_zbss, 8);
+    op = _elf64_shdr(O, op, (3 << 32) | 26, 0, 0, shstrtab_foff, 36, 1);             # STRTAB
     return op;
 }
 
@@ -509,23 +526,97 @@ fn _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, 
 # in each FIXUP. These two lookups read the same heap regions on both
 # arches, so they unify here. Logic-preserving — see CHANGELOG [6.1.5].
 
-# The globals laid out at natural alignment (6.6.13, _GV_ALIGN, util.cyr), no m128 pad: each one's
-# offset into _vgoff_base (v5.11.64: the stable gvar_byte_off mirror the EMIT_* paths and GVOFF read);
-# returns the data size. The aarch64 FIXUP's layout on every target, and the x86 FIXUP's for an
-# `object;` unit (.data's sh_addralign is 8, and EMITELF_OBJ's var relocation reads the offset back
-# through GVOFF). Summed flat, a `u8[363]` left every later i64 misaligned and ldaxr/stlxr on it raised
-# SIGBUS (Pi 4, Apple M5). The two FIXUPs carried it as two copies. CHANGELOG [6.7.20]
-fn _gv_layout(S): i64 {
+# ⛔ 6.7.20 — A ZERO GLOBAL IS NOT IN THE FILE. The data area is laid out as
+#   [0, _gv_isz)          the globals the image holds bytes of (_gv_has_bytes), in declaration order
+#   [_gv_isz, _gv_fend)   the strings on a flat layout (+ a shared object's dynamic tables)
+#   [_gv_fend, _gv_zoff)  a zero gap (_gv_str_gap) after a flat layout's strings
+#   [_gv_zoff, _gv_zend)  the zero globals, in declaration order
+# and every writer ends the file at _gv_fend: the zero globals are memory only (ELF p_memsz > p_filesz,
+# Mach-O vmsize > filesize, PE VirtualSize > SizeOfRawData), which the loader zero-fills. The globals were
+# laid out in declaration order with the strings after them, and the writers put all of it in the file:
+# a `var buf: u8[65536];` added 65,536 zero bytes to the executable, and cycc's own 87,008-byte var
+# area held 1,866 non-zero bytes (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
+# The order of the globals in memory is not the language's (the guide promises the order they are
+# INITIALISED in, which is unchanged). Each global keeps its natural alignment (_GV_ALIGN) and, where
+# `m128` is 1 (x86), a >8-byte one its VA's 16-alignment from `va0` (FIXUP's m128 pad). CHANGELOG [6.7.20]
+var _gv_isz = 0;
+var _gv_fend = 0;
+var _gv_zoff = 0;
+var _gv_zbss = 0;   # where the first zero global starts (its alignment pad past _gv_zoff), or _gv_zend: .bss's start
+var _gv_zend = 0;
+var _gv_lead = 0;   # the offset of the first global the last _gv_lay_part placed (-1: none)
+
+# 1 when the image holds bytes of global vi: a static value (GVSI, written by _EMIT_GVAR_STATIC_INITS)
+# or an initializer blob (an array list, a constant struct literal: _gai_bake), even an all-zero one —
+# it keeps its place among the globals with a value, beside the ones declared around it. Every other
+# global is zero at program start, and the native layouts put it past the file
+# (_gv_lay_part). CHANGELOG [6.7.20]
+fn _gv_has_bytes(S, vi): i64 {
+    if (GVSI(S, vi) != 0) { return 1; }
+    if (GVGAI(S, vi) != 0) { return 1; }
+    return 0;
+}
+
+# The globals of one kind (`has` = _gv_has_bytes) from offset `off`, in declaration order: each one's
+# offset into _vgoff_base (the stable gvar_byte_off mirror the EMIT_* paths and GVOFF read) and, when
+# `pfx` != 0, into the x86 patch walk's scratch. Returns the end of the last one.
+fn _gv_lay_part(S, off, has, va0, m128, pfx): i64 {
     var vcnt = GVCNT(S);
-    var totvar = 0;
     var vi = 0;
+    _gv_lead = 0 - 1;
     while (vi < vcnt) {
-        totvar = _GV_ALIGN(totvar, L64(_vars_base + vi * 8));
-        S64(_vgoff_base + vi * 8, totvar);
-        totvar = totvar + L64(_vars_base + vi * 8);
+        if (_gv_has_bytes(S, vi) == has) {
+            var vsize = L64(_vars_base + vi * 8);
+            off = _GV_ALIGN(off, vsize);
+            if (m128 == 1) {
+                if (vsize > 8) { off = off + ((0 - (va0 + off)) & 15); }
+            }
+            if (_gv_lead < 0) { _gv_lead = off; }
+            if (pfx != 0) { S64(pfx + vi * 8, off); }
+            S64(_vgoff_base + vi * 8, off);
+            off = off + vsize;
+        }
         vi = vi + 1;
     }
-    return totvar;
+    return off;
+}
+
+# The globals the image holds bytes of, from offset 0; sets and returns _gv_isz.
+fn _gv_lay_init(S, va0, m128, pfx): i64 {
+    _gv_isz = _gv_lay_part(S, 0, 1, va0, m128, pfx);
+    return _gv_isz;
+}
+
+# The bytes of zero after a flat layout's strings, before the first zero global (memory only, like it): the
+# strings were the data area's end, followed by the file's pad and p_memsz's 4 KB tail, so a header read off
+# the end of the last literal read 0 — inline_str_value.sh D22a pins it (6.7.14's D22 (b): `var H = gt;`, an
+# inline Str global's first word, then `str_len(H)` is 0). 16 covers a 16-byte header laid over the last
+# literal. CHANGELOG [6.7.20]
+fn _gv_str_gap(): i64 { return 16; }
+
+# The zero globals, `gap` bytes past the file part's end `fend` (>= _gv_isz); sets _gv_fend / _gv_zoff /
+# _gv_zend and returns the globals' bytes (the data size FIXUP stores for the messages: _warn_large_static,
+# _check_output_cap's callers) — not the pad before the first zero one, which depends on where the strings
+# end, so every target reports the same figure.
+fn _gv_lay_zero(S, fend, gap, va0, m128, pfx): i64 {
+    _gv_fend = fend;
+    _gv_zoff = fend + gap;
+    _gv_zend = _gv_lay_part(S, _gv_zoff, 0, va0, m128, pfx);
+    if (_gv_lead < 0) { _gv_zbss = _gv_zend; return _gv_isz; }
+    _gv_zbss = _gv_lead;
+    return _gv_isz + _gv_zend - _gv_lead;
+}
+
+# The layout with no m128 pad: the aarch64 FIXUP's on every target and the x86 FIXUP's for an `object;`
+# unit. The zero globals start 16-aligned, `gap` bytes past the file part — the globals with a value and
+# `sp` bytes of strings (aarch64 ELF; 0 on arm64 Mach-O, whose strings are in __TEXT, and in an object,
+# whose strings are .rodata), so an object's .bss offsets keep each global's alignment against the section's
+# start. Summed flat (6.6.13), a `u8[363]` left every later i64 misaligned and ldaxr/stlxr on it raised
+# SIGBUS (Pi 4, Apple M5). CHANGELOG [6.7.20]
+fn _gv_layout(S, sp, gap): i64 {
+    _gv_lay_init(S, 0, 0, 0);
+    var fend = _gv_isz + sp;
+    return _gv_lay_zero(S, fend, ((fend + 15) & (0 - 16)) - fend + gap, 0, 0, 0);
 }
 
 # The dead-code pass's fn_start → fi+1 table at _fnt_starthash, built once per FIXUP before either

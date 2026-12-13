@@ -174,9 +174,13 @@ imm_in_text() {  # imm_in_text <bin> <hex vaddr> — the 8-byte little-endian im
 for KE in KERNEL32=1 CYRIUS_ELF64_KERNEL=1; do
     for D in 0 1; do
         env "$KE" CYRIUS_DCE=$D "$CC" < "$WORK/k.cyr" > "$WORK/k$D.bin" 2> "$WORK/k$D.err" || fail "row 7 ($KE DCE=$D): kernel build failed: $(tail -1 "$WORK/k$D.err")"
-        for SN in .bss .rodata; do
-            SA=$(sect "$WORK/k$D.bin" "$SN" | cut -d' ' -f1)
+        # 6.7.20: G has a value, so it is in .data; .bss holds the zero globals (memory only) and is empty here —
+        # an empty section's address is nobody's, so it is checked only when it holds something.
+        for SN in .data .rodata .bss; do
+            set -- $(sect "$WORK/k$D.bin" "$SN")
+            SA=${1:-}
             [ -n "$SA" ] || fail "row 7 ($KE DCE=$D): no $SN section in the kernel image"
+            if [ "$SN" = .bss ] && [ "$((0x${3:-0}))" = 0 ]; then continue; fi
             imm_in_text "$WORK/k$D.bin" "$SA" \
                 || fail "row 7 ($KE DCE=$D): $SN is at 0x$SA but no code addresses it — the data moved after the addresses were patched in"
         done
@@ -186,8 +190,8 @@ for KE in KERNEL32=1 CYRIUS_ELF64_KERNEL=1; do
     if grep -q 'compaction declined' "$WORK/k1.err"; then fail "row 7 ($KE): the kernel still declines compaction: $(cat "$WORK/k1.err")"; fi
     K0=$(wc -c < "$WORK/k0.bin"); K1=$(wc -c < "$WORK/k1.bin")
     [ "$K1" -lt "$K0" ] || fail "row 7 ($KE): the DCE kernel is $K1 B, not smaller than the plain one's $K0 B"
-    B0=$(sect "$WORK/k0.bin" .bss | cut -d' ' -f1); B1=$(sect "$WORK/k1.bin" .bss | cut -d' ' -f1)
-    [ $((0x$B1)) -lt $((0x$B0)) ] || fail "row 7 ($KE): .bss did not move down with the code (0x$B0 -> 0x$B1)"
+    B0=$(sect "$WORK/k0.bin" .data | cut -d' ' -f1); B1=$(sect "$WORK/k1.bin" .data | cut -d' ' -f1)
+    [ $((0x$B1)) -lt $((0x$B0)) ] || fail "row 7 ($KE): .data did not move down with the code (0x$B0 -> 0x$B1)"
 done
 
 # 8. The filed k.cyr: `var A[32]` sits after G, padded to 16 against the OLD data base, and the
@@ -250,9 +254,10 @@ done
 # anti-vacuous: some probe's plain move must be 8 mod 16 on both kernels, or this row does not exercise the pad
 [ "$R8_PAD" = 2 ] || fail "row 8: no probe of 6..11 dead fns has a plain move of 8 mod 16 on both kernels — the row no longer exercises the pad"
 
-# 9. Load base 0x100000 vs 0x200000, compacted: .text moves its imm64s, and NO byte of .bss
-#    (static initializers) or .rodata may differ — a data word holding a data address would, and
-#    the move above re-points code -> data sites only. The probe carries every static-init shape.
+# 9. Load base 0x100000 vs 0x200000, compacted: .text moves its imm64s, and NO byte of .data
+#    (static initializers; .bss until 6.7.20, when the zero globals left the file) or .rodata may
+#    differ — a data word holding a data address would, and the move above re-points code -> data
+#    sites only. The probe carries every static-init shape.
 { echo 'kernel;'
   awk 'BEGIN { for (i = 0; i < 6; i++) printf "fn dead%d(x): i64 { var a = x * %d; var b = a + 7; var c = b * b; return c - a + %d; }\n", i, i + 3, i * 1000 + 7 }'
   printf 'var G = 7;\nvar S = "hello";\nvar P = &G;\nvar Q: i64[2] = {1, 2};\nvar R = Q[1];\nfn main(): i64 { return G + load8(S) + load64(P) + R + Q[1]; }\nmain();\n'
@@ -262,7 +267,7 @@ for B in 0x100000 0x200000; do
     grep -q 'dead code eliminated' "$WORK/kb$B.err" || fail "row 9: the kernel at $B does not compact: $(cat "$WORK/kb$B.err")"
 done
 cmp -s "$WORK/kb0x100000.bin" "$WORK/kb0x200000.bin" && fail "row 9: the two load bases built identical images — CYRIUS_KERNEL_BASE is not reaching the probe"
-for SN in .bss .rodata; do
+for SN in .data .rodata; do
     set -- $(sect "$WORK/kb0x100000.bin" "$SN"); O1=$2; Z1=$3
     set -- $(sect "$WORK/kb0x200000.bin" "$SN"); O2=$2; Z2=$3
     [ "$Z1" = "$Z2" ] || fail "row 9: $SN is $Z1 B at one base and $Z2 B at the other"

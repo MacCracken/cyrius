@@ -16,12 +16,15 @@ include "lib/string.cyr"
 include "lib/simd.cyr"
 include "lib/assert.cyr"
 
+# 6.7.20: the sentinels are zero globals, given their values at run time (below): a global with a
+# value is laid out before the strings and a zero one after them, so a sentinel declared with a value
+# would not follow its vector (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
 var g2: f64v2 = 0;
-var after2: i64 = 0x55;
+var after2: i64 = 0;
 var g4: f64v4 = 0;
-var after4: i64 = 0x66;
+var after4: i64 = 0;
 var gi: i32v4 = 0;
-var afteri: i64 = 0x77;
+var afteri: i64 = 0;
 
 fn lane_sum2(p) { return load64(p) + load64(p + 8); }
 
@@ -54,6 +57,7 @@ var vgn: i64 = vg_lanes() + 1;
 var g5: f64v2 = 0;
 var vgf = vg_fill(&g5);
 
+after2 = 0x55; after4 = 0x66; afteri = 0x77;
 assert_eq(&after2 - &g2, 16, "f64v2 global is 16 B (declaration block)");
 assert_eq(&after4 - &g4, 32, "f64v4 global is 32 B (declaration block)");
 assert_eq(&afteri - &gi, 16, "i32v4 global is 16 B (declaration block)");

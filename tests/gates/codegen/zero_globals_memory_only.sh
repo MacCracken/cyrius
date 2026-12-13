@@ -1,0 +1,440 @@
+#!/bin/sh
+# zero_globals_memory_only.sh — 6.7.20. A zero-initialised global is memory only: no image writer puts its
+# bytes in the file.
+#
+# THE DEFECT (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md, filed by sakshi). The
+# writers laid the globals out in declaration order with the strings after them and put all of it in the file:
+# `p_filesz` covered every global, so a live `var zbuf: u8[65536];` added 65,544 B to an x86_64 executable and
+# 65,536 B to an aarch64 one, every byte zero (the issue's repro: nobuf 4,464 B / zbuf 70,008 B on x86_64). The
+# section table called the var area `.bss` (NOBITS) while the loader read it from the file. cycc's own var area
+# was 87,008 B, 1,866 of them non-zero.
+# THE FIX (runtime.cyr _gv_lay_*): the globals the image holds bytes of (a static value, an initializer list, a
+# constant struct literal) come first, then the strings, then the zero globals, and every writer ends the file
+# before them: ELF p_memsz > p_filesz (x86 / aarch64, W^X or not, --pie, `shared;`, the multiboot1 and multiboot2
+# kernels, the aarch64 kernel), Mach-O vmsize > filesize (x86's __TEXT; arm64's __DATA with an S_ZEROFILL __bss),
+# PE VirtualSize > SizeOfRawData (and EFI), and `object;` a NOBITS .bss that cyrld links past its file.
+#
+# ROWS (the count is checked)
+#   S  per image target: the issue's two programs (verbatim: nobuf, and zbuf with one live 64 KiB zero buffer)
+#      build, and zbuf's file is at most 256 B larger than nobuf's (it was 64 KiB larger); the zero bytes are
+#      memory: ELF the data LOAD's p_memsz - p_filesz >= 65,536, Mach-O the segment's vmsize - filesize, PE
+#      .rdata's VirtualSize - SizeOfRawData. Targets: x86 ELF, CYRIUS_WX=0, CYRIUS_PIE=1, CYRIUS_DCE=1,
+#      CYRIUS_WX=0 + CYRIUS_DCE=1 (the code and data move down), aarch64 ELF, aarch64 CYRIUS_WX=0 and --pie, PE,
+#      EFI, x86 Mach-O, arm64 Mach-O, `kernel;` (multiboot1, ELF32), CYRIUS_ELF64_KERNEL=1 (multiboot2), aarch64
+#      `kernel;`, `shared;`.
+#   R  the probe P runs and exits 42 where this host runs the target (x86 ELF x5, aarch64 under qemu-aarch64 x3,
+#      PE under wine): its first zero global — right after the strings, so in the file's last page, over the
+#      section table on ELF — reads zero (the loader zeroes the page past p_filesz); a 64 KiB zero global reads
+#      zero and takes a write; globals with a value declared after zero ones keep it; a string reads right.
+#   K  the kernels boot: the multiboot1 image under qemu-system-x86_64 and the aarch64 image under
+#      qemu-system-aarch64 print "zg:KZ123" (a value after a zero global, a u8 value, the first zero global and a
+#      64 KiB one read zero, a write lands); the multiboot2 image's .data holds the value bytes.
+#   D  `shared;`: a cyrius host dlopens the object (lib/dynlib.cyr) and its probe returns 42.
+#   O  `object;`: the zero globals are a NOBITS .bss (>= 64 KiB) and .data holds only the values; two objects, each
+#      with a zero buffer and a value, link with cyrld and run (exit 42), and with the system cc when present.
+#   L  a 1.12 GB zero global (output_cap_names_the_split.sh's `big`, there given a value) builds an x86 image
+#      under 16 KiB that writes its last byte and exits 42 — through 6.7.19 it was refused over the 1 GiB cap.
+# Exit 77 (a SKIP, never a pass) when qemu-aarch64, wine, qemu-system-x86_64 or qemu-system-aarch64 is absent —
+# named; a FAIL instead under CYRIUS_REQUIRE_BOOT=1 for the two boots.
+# MUTATIONS (6.7.20, built and run, a scratch tree each): the cut point's tree and compiler -> 19 of 33 RED (L:
+# "error: output too large"):
+# all 16 S rows (zbuf 64 KiB larger: x86 70,008 vs 4,464 B, aarch64 131,440 vs 65,904 B, PE 68,096 vs 2,560 B),
+# the multiboot2 .bss row and the object .bss row (R / K / D / the links stay green: it was correct, only large);
+# the aarch64 FIXUP's string address back to `dbase + totvar + idx` (the strings at the old offset) -> the three
+# aarch64 R rows (exit 1, the string) and the aarch64 boot (serial 'KZ123', no 'zg:') RED.
+set -u
+R=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$R" || { echo "FAIL: zero_globals_memory_only: cannot cd to $R"; exit 1; }
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: zero_globals_memory_only: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+WS=""
+trap 'if [ -n "$WS" ]; then WINEPREFIX="$T/wine" wineserver -k >/dev/null 2>&1 || true; fi; rm -rf "$T"' EXIT
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL: zero_globals_memory_only: no compiler at $CC"; exit 1; }
+ulimit -c 0
+fail=0
+pass=0
+skip=""
+_bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
+_ok() { pass=$((pass + 1)); }
+
+"$CC" < src/main_aarch64.cyr > "$T/a64" 2> "$T/eb" && [ -s "$T/a64" ] \
+  || { echo "FAIL: zero_globals_memory_only: cannot build src/main_aarch64.cyr: $(head -3 "$T/eb")"; exit 1; }
+"$CC" < programs/cyrld.cyr > "$T/cyrld" 2> "$T/eb" && [ -s "$T/cyrld" ] \
+  || { echo "FAIL: zero_globals_memory_only: cannot build programs/cyrld.cyr: $(head -3 "$T/eb")"; exit 1; }
+chmod +x "$T/a64" "$T/cyrld"
+
+# The issue's repro programs, verbatim.
+cat > "$T/nobuf.cyr" <<'EOF'
+var small: i64 = 0;
+fn main(): i64 { small = 1; return 0; }
+var exit_code = main(); syscall(60, exit_code);
+EOF
+cat > "$T/zbuf.cyr" <<'EOF'
+var small: i64 = 0;
+var zbuf: u8[65536];
+fn main(): i64 { small = 1; store8(&zbuf + 100, 1); return load8(&zbuf + 100) - 1; }
+var exit_code = main(); syscall(60, exit_code);
+EOF
+# P: exits 42 when every zero global reads zero and every value survives.
+cat > "$T/p.cyr" <<'EOF'
+var pz_head: u8[64];
+var pz_val = 0x1122334455667788;
+var pz_big: u8[65536];
+var pz_b: u8 = 7;
+var pz_tail = 77;
+fn pz_or(p, n): i64 { var t = 0; var i = 0; while (i < n) { t = t | load8(p + i); i = i + 1; } return t; }
+fn pz_run(): i64 {
+    var s = "pz-string";
+    if (load8(s) != 112) { return 1; }
+    if (load8(s + 8) != 103) { return 2; }
+    if (pz_or(&pz_head, 64) != 0) { return 3; }
+    if (pz_or(&pz_big, 65536) != 0) { return 4; }
+    if (pz_val != 0x1122334455667788) { return 5; }
+    if (pz_b != 7) { return 6; }
+    if (pz_tail != 77) { return 7; }
+    store8(&pz_big + 65535, 1);
+    if (load8(&pz_big + 65535) != 1) { return 8; }
+    if (pz_tail != 77) { return 9; }
+    return 42;
+}
+syscall(60, pz_run());
+EOF
+
+# comp <out> <compiler> <src> [VAR=val ...] — the build, its rc in $T/rc, stderr in $T/e
+comp() {
+  o=$1; c=$2; s=$3; shift 3
+  r=0; env -u CYRIUS_TARGET_WIN -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM -u CYRIUS_DCE -u CYRIUS_WX -u CYRIUS_PIE \
+    -u CYRIUS_TARGET_EFI -u CYRIUS_KERNEL -u CYRIUS_ELF64_KERNEL "$@" "$c" < "$s" > "$o" 2> "$T/e" || r=$?
+  echo "$r" > "$T/rc"; chmod +x "$o" 2>/dev/null
+  [ "$r" = 0 ] && [ -s "$o" ]
+}
+# elf_rw_gap <elf> — the writable LOAD's p_memsz - p_filesz (the single RWX LOAD without W^X)
+elf_rw_gap() {
+  readelf -lW "$1" 2>/dev/null | awk '$1 == "LOAD" && $7 ~ /W/ { printf "%d\n", strtonum($6) - strtonum($5); exit }'
+}
+# sect <elf> <name> — the section's type, offset and size (hex), by name (readelf -SW pads `[ n]` below 10)
+sect() {
+  readelf -SW "$1" 2>/dev/null | awk -v n="$2" '{ for (i = 1; i <= NF; i++) if ($i == n) { print $(i + 1), $(i + 3), $(i + 4); exit } }'
+}
+# u32 <file> <off> / u64 <file> <off> — little-endian reads
+u32() { od -An -tu4 -j "$2" -N 4 "$1" | tr -d ' '; }
+u64() { od -An -tu8 -j "$2" -N 8 "$1" | tr -d ' '; }
+# macho_gap <file> <segname> — the segment's vmsize - filesize (walks the load commands)
+macho_gap() {
+  nc=$(u32 "$1" 16); o=32; k=0
+  while [ "$k" -lt "$nc" ]; do
+    cmd=$(u32 "$1" "$o"); csz=$(u32 "$1" $((o + 4)))
+    if [ "$cmd" = 25 ]; then
+      nm=$(dd if="$1" bs=1 skip=$((o + 8)) count=16 2>/dev/null | tr -d '\000')
+      if [ "$nm" = "$2" ]; then echo $(( $(u64 "$1" $((o + 32))) - $(u64 "$1" $((o + 48))) )); return; fi
+    fi
+    o=$((o + csz)); k=$((k + 1))
+  done
+  echo none
+}
+# pe_gap <file> — .rdata's VirtualSize - SizeOfRawData
+pe_gap() {
+  lf=$(u32 "$1" 60); ns=$(od -An -tu2 -j $((lf + 6)) -N 2 "$1" | tr -d ' '); so=$((lf + 24 + 240)); k=0
+  while [ "$k" -lt "$ns" ]; do
+    nm=$(dd if="$1" bs=1 skip=$((so + k * 40)) count=8 2>/dev/null | tr -d '\000')
+    if [ "$nm" = .rdata ]; then echo $(( $(u32 "$1" $((so + k * 40 + 8))) - $(u32 "$1" $((so + k * 40 + 16))) )); return; fi
+    k=$((k + 1))
+  done
+  echo none
+}
+# srow <label> <compiler> <kind: elf|macho:SEG|pe> <prefix-file|-> [VAR=val ...] — the S row: nobuf and zbuf
+# build, zbuf <= nobuf + 256 B, the zero bytes are memory (>= 65,536). A prefix file goes in front of each
+# program (a mode line).
+srow() {
+  lbl=$1; c=$2; kind=$3; pre=$4; shift 4
+  for p in nobuf zbuf; do
+    if [ "$pre" = - ]; then cp "$T/$p.cyr" "$T/s.$p.cyr"; else cat "$pre" "$T/$p.cyr" > "$T/s.$p.cyr"; fi
+    if ! comp "$T/s.$p" "$c" "$T/s.$p.cyr" "$@"; then _bad "S $lbl: $p did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"; return; fi
+  done
+  n=$(wc -c < "$T/s.nobuf"); z=$(wc -c < "$T/s.zbuf")
+  case $kind in
+    elf) g=$(elf_rw_gap "$T/s.zbuf") ;;
+    pe) g=$(pe_gap "$T/s.zbuf") ;;
+    macho:*) g=$(macho_gap "$T/s.zbuf" "${kind#macho:}") ;;
+  esac
+  if [ "$z" -gt $((n + 256)) ]; then _bad "S $lbl: zbuf is $z B, nobuf $n B — the 64 KiB zero buffer is in the file"
+  elif [ -z "$g" ] || [ "$g" = none ] || [ "$g" -lt 65536 ]; then _bad "S $lbl: the zero bytes are not memory (memory - file = '$g', want >= 65536)"
+  else _ok; fi
+}
+# rrow <label> <compiler> <runner: -|qemu|wine> [VAR=val ...] — P builds and exits 42
+rrow() {
+  lbl=$1; c=$2; run=$3; shift 3
+  if ! comp "$T/p.bin" "$c" "$T/p.cyr" "$@"; then _bad "R $lbl: P did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"; return; fi
+  x=0
+  case $run in
+    -) timeout 60 "$T/p.bin" > /dev/null 2>&1 || x=$? ;;
+    qemu) timeout 120 qemu-aarch64 "$T/p.bin" > /dev/null 2>&1 || x=$? ;;
+    wine) cp "$T/p.bin" "$T/p.exe"; WINEPREFIX="$T/wine" WINEDEBUG=-all timeout 120 wine "$T/p.exe" > /dev/null 2>&1 || x=$? ;;
+  esac
+  if [ "$x" = 42 ]; then _ok; else _bad "R $lbl: P exits $x, want 42 (1-2 a string, 3 the first zero global, 4 the 64 KiB one, 5-7 a value, 8-9 the write)"; fi
+}
+
+# ---- S + R: the userland images -------------------------------------------------------------------
+srow x86-ELF "$CC" elf -
+srow x86-ELF-WX0 "$CC" elf - CYRIUS_WX=0
+srow x86-ELF-PIE "$CC" elf - CYRIUS_PIE=1
+srow x86-ELF-DCE "$CC" elf - CYRIUS_DCE=1
+srow x86-ELF-WX0-DCE "$CC" elf - CYRIUS_WX=0 CYRIUS_DCE=1
+srow aarch64-ELF "$T/a64" elf -
+srow aarch64-ELF-WX0 "$T/a64" elf - CYRIUS_WX=0
+srow aarch64-ELF-PIE "$T/a64" elf - CYRIUS_PIE=1
+srow PE "$CC" pe - CYRIUS_TARGET_WIN=1
+srow EFI "$CC" pe - CYRIUS_TARGET_EFI=1
+srow x86-Mach-O "$CC" macho:__TEXT - CYRIUS_MACHO=1
+srow arm64-Mach-O "$T/a64" macho:__DATA - CYRIUS_MACHO_ARM=1
+rrow x86-ELF "$CC" -
+rrow x86-ELF-WX0 "$CC" - CYRIUS_WX=0
+rrow x86-ELF-PIE "$CC" - CYRIUS_PIE=1
+rrow x86-ELF-DCE "$CC" - CYRIUS_DCE=1
+rrow x86-ELF-WX0-DCE "$CC" - CYRIUS_WX=0 CYRIUS_DCE=1
+if command -v qemu-aarch64 > /dev/null 2>&1; then
+  rrow aarch64-ELF "$T/a64" qemu
+  rrow aarch64-ELF-WX0 "$T/a64" qemu CYRIUS_WX=0
+  rrow aarch64-ELF-PIE "$T/a64" qemu CYRIUS_PIE=1
+else skip="$skip qemu-aarch64(3 R rows)"; fi
+if command -v wine > /dev/null 2>&1; then
+  mkdir -p "$T/wine"; WS=1
+  rrow PE "$CC" wine CYRIUS_TARGET_WIN=1
+else skip="$skip wine(1 R row)"; fi
+
+# ---- S + K: the kernels --------------------------------------------------------------------------------
+echo 'kernel;' > "$T/kmode"
+srow x86-kernel-mb1 "$CC" elf "$T/kmode"
+srow x86-kernel-mb2 "$CC" elf "$T/kmode" CYRIUS_ELF64_KERNEL=1
+srow aarch64-kernel "$T/a64" elf "$T/kmode"
+# multiboot1 enters in 32-bit protected mode: the long-mode shim of dce_kernel_compaction_boots.sh. The globals
+# are declared above it, in the declaration block, so the two values are baked into the image (.data) — below the
+# shim's asm statement they would be run-time stores.
+cat > "$T/k86.cyr" <<'EOF'
+kernel;
+var KZ_HEAD: u8[64];
+var KZ_VAL = 0x4B;
+var KZ_BIG: u8[65536];
+var KZ_B: u8 = 0x5A;
+asm {
+    0xFA;
+    0xBC; 0x00; 0x00; 0x09; 0x00;
+    0xBF; 0x00; 0x00; 0x07; 0x00;
+    0xB9; 0x00; 0x10; 0x00; 0x00;
+    0x31; 0xC0;
+    0xFC;
+    0xF3; 0xAB;
+    0xC7; 0x05; 0x00; 0x00; 0x07; 0x00; 0x03; 0x10; 0x07; 0x00;
+    0xC7; 0x05; 0x00; 0x10; 0x07; 0x00; 0x03; 0x20; 0x07; 0x00;
+    0xC7; 0x05; 0x00; 0x20; 0x07; 0x00; 0x83; 0x00; 0x00; 0x00;
+    0xC7; 0x05; 0x08; 0x20; 0x07; 0x00; 0x83; 0x00; 0x20; 0x00;
+    0xC7; 0x05; 0x0C; 0x30; 0x07; 0x00; 0x00; 0x9A; 0x20; 0x00;
+    0xC7; 0x05; 0x14; 0x30; 0x07; 0x00; 0x00; 0x92; 0x00; 0x00;
+    0x66; 0xC7; 0x05; 0x00; 0x31; 0x07; 0x00; 0x17; 0x00;
+    0xC7; 0x05; 0x02; 0x31; 0x07; 0x00; 0x00; 0x30; 0x07; 0x00;
+    0x0F; 0x01; 0x15; 0x00; 0x31; 0x07; 0x00;
+    0xB8; 0x00; 0x00; 0x07; 0x00;
+    0x0F; 0x22; 0xD8;
+    0x0F; 0x20; 0xE0;
+    0x83; 0xC8; 0x20;
+    0x0F; 0x22; 0xE0;
+    0xB9; 0x80; 0x00; 0x00; 0xC0;
+    0x0F; 0x32;
+    0x0D; 0x00; 0x01; 0x00; 0x00;
+    0x0F; 0x30;
+    0x0F; 0x20; 0xC0;
+    0x0D; 0x01; 0x00; 0x00; 0x80;
+    0x0F; 0x22; 0xC0;
+    0xE8; 0x00; 0x00; 0x00; 0x00;
+    0x5B;
+    0x83; 0xC3; 0x08;
+    0x6A; 0x08;
+    0x53;
+    0xCB;
+    0x48; 0xBC; 0x00; 0x00; 0x09; 0x00; 0x00; 0x00; 0x00; 0x00;
+    0x48; 0x89; 0xE5;
+}
+fn putc(c): i64 {
+    asm { 0x89; 0xF8; 0xBA; 0xF8; 0x03; 0x00; 0x00; 0xEE; }
+    return 0;
+}
+fn kz_or(p, n): i64 { var t = 0; var i = 0; while (i < n) { t = t | load8(p + i); i = i + 1; } return t; }
+fn main(): i64 {
+    var s = "zg:";
+    putc(load8(s)); putc(load8(s + 1)); putc(load8(s + 2));
+    putc(KZ_VAL); putc(KZ_B);
+    if (kz_or(&KZ_HEAD, 64) == 0) { putc(49); } else { putc(120); }
+    if (kz_or(&KZ_BIG, 65536) == 0) { putc(50); } else { putc(120); }
+    store8(&KZ_BIG + 65535, 1);
+    if (load8(&KZ_BIG + 65535) == 1) { putc(51); } else { putc(120); }
+    putc(10);
+    return 0;
+}
+main();
+asm {
+    0xB0; 0x10;
+    0xE6; 0xF4;
+    0xFA; 0xF4; 0xEB; 0xFE;
+}
+EOF
+# The aarch64 kernel: PL011 at 0x09000000, PSCI SYSTEM_OFF (mem_chunks_bare_metal_aarch64.sh).
+cat > "$T/ka.cyr" <<'EOF'
+kernel;
+var KZ_HEAD: u8[64];
+var KZ_VAL = 0x4B;
+var KZ_BIG: u8[65536];
+var KZ_B: u8 = 0x5A;
+fn uart(c): i64 { store8(0x09000000, c); return 0; }
+fn power_off(): i64 {
+    asm { 0x00; 0x01; 0x80; 0xD2; 0x00; 0x80; 0xB0; 0xF2; 0x02; 0x00; 0x00; 0xD4; }
+    return 0;
+}
+fn kz_or(p, n): i64 { var t = 0; var i = 0; while (i < n) { t = t | load8(p + i); i = i + 1; } return t; }
+fn kmain(): i64 {
+    var s = "zg:";
+    uart(load8(s)); uart(load8(s + 1)); uart(load8(s + 2));
+    uart(KZ_VAL); uart(KZ_B);
+    if (kz_or(&KZ_HEAD, 64) == 0) { uart(49); } else { uart(120); }
+    if (kz_or(&KZ_BIG, 65536) == 0) { uart(50); } else { uart(120); }
+    store8(&KZ_BIG + 65535, 1);
+    if (load8(&KZ_BIG + 65535) == 1) { uart(51); } else { uart(120); }
+    power_off();
+    while (1 == 1) { }
+    return 0;
+}
+kmain();
+EOF
+if comp "$T/k86.bin" "$CC" "$T/k86.cyr"; then
+  if command -v qemu-system-x86_64 > /dev/null 2>&1; then
+    QR=0
+    timeout 60 qemu-system-x86_64 -accel tcg -kernel "$T/k86.bin" -serial "file:$T/s86" -display none -no-reboot \
+      -device isa-debug-exit,iobase=0xf4,iosize=0x04 > /dev/null 2>&1 || QR=$?
+    OUT=$(tr -d '\n\000' < "$T/s86" 2>/dev/null || true)
+    if [ "$QR" = 33 ] && [ "$OUT" = "zg:KZ123" ]; then _ok; else _bad "K x86-kernel-mb1: QEMU exit $QR, serial '$OUT' (want 33, 'zg:KZ123')"; fi
+  else
+    [ "${CYRIUS_REQUIRE_BOOT:-0}" = 1 ] && _bad "K x86-kernel-mb1: qemu-system-x86_64 absent but CYRIUS_REQUIRE_BOOT=1"
+    skip="$skip qemu-system-x86_64(1 K row)"
+  fi
+else _bad "K x86-kernel-mb1: the probe did not build: $(head -c 200 "$T/e")"; fi
+if comp "$T/ka.bin" "$T/a64" "$T/ka.cyr" CYRIUS_KERNEL=1; then
+  if command -v qemu-system-aarch64 > /dev/null 2>&1; then
+    QR=0
+    timeout 60 qemu-system-aarch64 -M virt -cpu cortex-a72 -m 128M -display none -monitor none -no-reboot \
+      -serial "file:$T/sa" -kernel "$T/ka.bin" > /dev/null 2>&1 || QR=$?
+    OUT=$(tr -d '\r\n\000' < "$T/sa" 2>/dev/null || true)
+    if [ "$OUT" = "zg:KZ123" ]; then _ok; else _bad "K aarch64-kernel: serial '$OUT' (QEMU exit $QR), want 'zg:KZ123'"; fi
+  else
+    [ "${CYRIUS_REQUIRE_BOOT:-0}" = 1 ] && _bad "K aarch64-kernel: qemu-system-aarch64 absent but CYRIUS_REQUIRE_BOOT=1"
+    skip="$skip qemu-system-aarch64(1 K row)"
+  fi
+else _bad "K aarch64-kernel: the probe did not build: $(head -c 200 "$T/e")"; fi
+# multiboot2: QEMU's -kernel loads multiboot1 only — the value bytes are in .data, the zero ones are not in the file.
+if comp "$T/k2.bin" "$CC" "$T/k86.cyr" CYRIUS_ELF64_KERNEL=1; then
+  set -- $(sect "$T/k2.bin" .data) $(sect "$T/k2.bin" .bss)
+  doff=${2:-0}; dsz=${3:-0}; bsz=${6:-0}
+  if [ "$((0x$bsz))" -lt 65536 ]; then _bad "K x86-kernel-mb2: .bss is 0x$bsz B, want >= 65536"
+  elif ! od -An -tx1 -j "$((0x$doff))" -N "$((0x$dsz))" "$T/k2.bin" | tr -s ' \n' ' ' | grep -q ' 4b 00 00 00 00 00 00 00 '; then
+    _bad "K x86-kernel-mb2: .data (0x$doff, 0x$dsz B) does not hold KZ_VAL's bytes"
+  else _ok; fi
+else _bad "K x86-kernel-mb2: the probe did not build: $(head -c 200 "$T/e")"; fi
+
+# ---- S + D: shared; -----------------------------------------------------------------------------------
+echo 'shared;' > "$T/smode"
+srow x86-shared "$CC" elf "$T/smode"
+cat > "$T/so.cyr" <<'EOF'
+shared;
+var sz_head: u8[64];
+var sz_val = 0x1122334455667788;
+var sz_big: u8[65536];
+var sz_b: u8 = 7;
+fn sz_or(p, n): i64 { var t = 0; var i = 0; while (i < n) { t = t | load8(p + i); i = i + 1; } return t; }
+fn zprobe(): i64 {
+    var s = "sz-string";
+    if (load8(s) != 115) { return 1; }
+    if (sz_or(&sz_head, 64) != 0) { return 3; }
+    if (sz_or(&sz_big, 65536) != 0) { return 4; }
+    if (sz_val != 0x1122334455667788) { return 5; }
+    if (sz_b != 7) { return 6; }
+    store8(&sz_big + 65535, 1);
+    if (load8(&sz_big + 65535) != 1) { return 8; }
+    return 42;
+}
+EOF
+cat > "$T/host.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/mmap.cyr"
+include "lib/dynlib.cyr"
+include "lib/fnptr.cyr"
+fn host_run(): i64 {
+    alloc_init();
+    if (dynlib_bootstrap_cpu_features() != 0) { return 10; }
+    var h = dynlib_open("./zg.so");
+    if (h == 0) { return 11; }
+    if (dynlib_init(h) != 0) { return 12; }
+    var f = dynlib_sym(h, "zprobe");
+    if (f == 0) { return 13; }
+    return fncall0(f);
+}
+syscall(60, host_run());
+EOF
+if comp "$T/zg.so" "$CC" "$T/so.cyr" && comp "$T/host" "$CC" "$T/host.cyr"; then
+  x=0; (cd "$T" && timeout 60 ./host > /dev/null 2>&1) || x=$?
+  if [ "$x" = 42 ]; then _ok; else _bad "D shared: the dlopened probe returns $x, want 42 (10-13 the loader, 3-4 a zero global, 5-6 a value, 8 the write)"; fi
+else _bad "D shared: the object or its host did not build: $(head -c 200 "$T/e")"; fi
+
+# ---- O: object; -----------------------------------------------------------------------------------------
+cat > "$T/oa.cyr" <<'EOF'
+object;
+var oa_buf: u8[65536];
+var oa_val = 30;
+fn oa_get(): i64 { store8(&oa_buf + 65535, 2); return oa_val + load8(&oa_buf + 65535) + load8(&oa_buf + 7); }
+EOF
+cat > "$T/ob.cyr" <<'EOF'
+object;
+var ob_buf: u8[4096];
+var ob_val = 10;
+var ob_tail = 0;
+var r = oa_get() + ob_val + load8(&ob_buf + 4095) + ob_tail;
+syscall(60, r);
+EOF
+if comp "$T/oa.o" "$CC" "$T/oa.cyr" && comp "$T/ob.o" "$CC" "$T/ob.cyr"; then
+  set -- $(sect "$T/oa.o" .data) $(sect "$T/oa.o" .bss)
+  dsz=${3:-0}; btyp=${4:-none}; bsz=${6:-0}
+  if [ "$btyp" != NOBITS ] || [ "$((0x$bsz))" -lt 65536 ]; then _bad "O object: no NOBITS .bss of >= 65536 B ($btyp 0x$bsz)"
+  elif [ "$((0x$dsz))" -ge 4096 ]; then _bad "O object: .data is 0x$dsz B — the zero buffer is in it"
+  else _ok; fi
+  x=0; "$T/cyrld" -o "$T/oab" "$T/ob.o" "$T/oa.o" > "$T/ld.out" 2>&1 || x=$?
+  if [ "$x" != 0 ]; then _bad "O cyrld: the link failed (rc $x): $(head -c 200 "$T/ld.out")"
+  else
+    chmod +x "$T/oab"; x=0; timeout 60 "$T/oab" > /dev/null 2>&1 || x=$?
+    if [ "$x" = 42 ]; then _ok; else _bad "O cyrld: the linked program exits $x, want 42"; fi
+  fi
+  if command -v cc > /dev/null 2>&1; then
+    printf 'extern long oa_get(void);\nextern void _cyrius_init(void);\nint main(void) { _cyrius_init(); return (int)oa_get(); }\n' > "$T/c.c"
+    x=0; cc -no-pie -o "$T/cab" "$T/c.c" "$T/oa.o" > "$T/cc.out" 2>&1 || x=$?
+    if [ "$x" != 0 ]; then _bad "O cc: the link failed: $(head -c 200 "$T/cc.out")"
+    else x=0; timeout 60 "$T/cab" > /dev/null 2>&1 || x=$?; if [ "$x" = 32 ]; then _ok; else _bad "O cc: the C host exits $x, want 32"; fi; fi
+  else skip="$skip cc(1 O row)"; fi
+else _bad "O object: a unit did not build: $(head -c 200 "$T/e")"; fi
+
+# ---- L: a zero global larger than the output cap -------------------------------------------------------
+printf 'var big[140000000];\nvar lv = 40;\nfn lr(): i64 { store8(&big + 1119999999, 2); return lv + load8(&big + 1119999999); }\nsyscall(60, lr());\n' > "$T/l.cyr"
+if comp "$T/l.bin" "$CC" "$T/l.cyr"; then
+  x=0; timeout 60 "$T/l.bin" > /dev/null 2>&1 || x=$?
+  if [ "$(wc -c < "$T/l.bin")" -ge 16384 ]; then _bad "L: the image is $(wc -c < "$T/l.bin") B, want < 16384"
+  elif [ "$x" != 42 ]; then _bad "L: the image exits $x, want 42"
+  else _ok; fi
+else _bad "L: a 1.12 GB zero global did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"; fi
+
+if [ "$fail" -ne 0 ]; then echo "FAIL zero_globals_memory_only: $fail of $((fail + pass)) rows"; exit 1; fi
+if [ -n "$skip" ]; then echo "SKIP zero_globals_memory_only: $pass rows green; not run (tool absent):$skip"; exit 77; fi
+[ "$pass" -eq 33 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 33"; exit 1; }
+echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the three kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link"
+exit 0
