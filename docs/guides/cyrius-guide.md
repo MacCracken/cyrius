@@ -4939,6 +4939,11 @@ What a defer guarantees on the way out (v6.6.7):
   `#inline ignored: body has a defer/secret block`) and not by the implicit inlining of small
   generic and SIMD-parameter functions. Its defer runs at ITS return, once per call; before
   6.6.7 an inlined body's defer ran at the CALLER's return.
+- **Nor is a function whose body holds a `?`** — `#inline` on one warns `#inline ignored: body
+  has control flow or a var declaration`, and a small generic function stays a call. A `?` is an
+  early return, and an inlined body's return lands at the end of the copy, where no frame drops
+  what the expression had pushed: through 6.7.19 `return Ok(3 + f(x)?);` in a small generic
+  function left the 3 behind on `f`'s `Err`, and the caller's next operand read it (6.7.20).
 
 ## Math Builtins
 

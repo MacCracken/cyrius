@@ -243,7 +243,8 @@ fn _stmt_qmark(S, pair): i64 {
             _HTLOAD(S, qsval);            # Ok path: rax = payload (dropped by the
             # bare-statement convention)
             # Not inside an inline replay: its Err jump lands at the replay's end (the call's value), not
-            # the caller's epilogue — `_cur_fn_ix` is the caller there. CHANGELOG [6.7.13]
+            # the caller's epilogue — `_cur_fn_ix` is the caller there. CHANGELOG [6.7.13] (Since 6.7.20 no
+            # replayed body holds a `?`: `_fn_inline_decide` keeps it a call. CHANGELOG [6.7.20])
             if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); } }
         } else {
             var qsidx = _HTEMP(S);

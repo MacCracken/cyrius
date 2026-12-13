@@ -4404,6 +4404,10 @@ fn _fn_inline_decide(S, fi, pc, _is_async, _ipt_pack, _fn_inline_req, _async_nof
                 # 6.7.5 (B5): `do`, and the contextual `loop {` — no token, so the three tests above
                 # never see it, and a body holding a `loop` was the one loop form replayed.
                 if (st == 172 || _TOK_IS_LOOP_AT(S, sci) == 1) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
+                # A postfix `?` is control flow: its Err path is an early return, and a replay's return lands at the
+                # replay's end, where no frame unwinds what the expression had pushed — `3 + bx(x)?`, `3 * bx(x)?`,
+                # `-bx(x)?` left the operand on the stack and the caller's next pop read it. CHANGELOG [6.7.20]
+                if (st == 124) { can_inline = 0; if (_inl_why == 0) { _inl_why = 4; } }
                 # 6.6.7 — a `defer` / `secret var` belongs to the fn that REGISTERS it, and the
                 # replay re-parses this body inside the CALLER, so the block would join the
                 # caller's defer table and run at the CALLER's return (measured: `g(5); seen =

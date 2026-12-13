@@ -9,7 +9,10 @@
 # CROSS-HOST: the Err path leaves mid-expression with the left operand pushed. A native epilogue drops it with the
 # frame; cxvm keeps pushed operands on its own data stack, and its `ret` puts that stack back to its depth at the
 # call (6.7.20 — through 6.7.19 the CALLER's next pop read the callee's operand: rows C, where the caller has a
-# value of its own pushed across the call).
+# value of its own pushed across the call). An inline replay has no frame of its own: its return lands at the
+# replay's end with the operand still pushed, so a fn whose body holds a `?` is never replayed — neither a small
+# generic fn (inlined implicitly) nor an explicit `#inline` one, which warns `#inline ignored` (6.7.20 — through
+# 6.7.19 `3 + bx(x)?` there left the 3 for the caller's next pop on every target: rows I).
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/overflow.cyr"
@@ -51,6 +54,18 @@ fn c_padd(x): i64 { return ROk(3 + sp(x)?); }
 fn tagof(r): i64 { return load64(r); }
 fn payof(r): i64 { return load64(r + 8); }
 fn cpr(x): i64 { var t = 0; var v = 0; t, v = c_padd(x); return t * 100 + v; }
+
+# I: the C shapes in a fn the compiler would replay inline — small generic fns, and an explicit `#inline`
+fn i_add<T>(x: T): i64 { return BOk(3 + bx(x)?); }
+fn i_mul<T>(x: T): i64 { return BOk(3 * bx(x)?); }
+fn i_neg<T>(x: T): i64 { return BOk(-bx(x)?); }
+fn i_arg<T>(x: T): i64 { return BOk(add2(5, bx(x)?)); }
+fn i_two<T>(x: T, y: T): i64 { return BOk(bx(x)? + bx(y)?); }
+fn i_padd<T>(x: T): i64 { return ROk(3 + sp(x)?); }
+#inline
+fn h_add(x): i64 { return BOk(3 + bx(x)?); }
+fn tg(t): i64 { return t; }
+fn ipr(x): i64 { var t = 0; var v = 0; t, v = i_padd<i64>(x); return t * 100 + v; }
 
 # tag * 100 + payload of a pair-returning call
 fn pr(k, x): i64 {
@@ -111,4 +126,24 @@ assert_eq(1000 + payof(c_mul(4)), 1012, "C: the Ok half, 3 * bx(4)?");
 assert_eq(1000 + payof(c_neg(4)), 996, "C: the Ok half, -bx(4)?");
 assert_eq(1000 + payof(c_arg(4)), 1009, "C: the Ok half, add2(5, bx(4)?)");
 assert_eq(1000 + cpr(4), 1007, "C: the Ok half, a pair's 3 + sp(4)?");
+# The I rows run in a fn: a top-level call is never replayed inline.
+fn rows_i(): i64 {
+    assert_eq(1000 + tagof(i_add<i64>(0)), 1001, "I: 1000 + tag(i_add<i64>(0)) — 3 + bx(0)? (the 3 popped)");
+    assert_eq(1000 + tagof(i_mul<i64>(0)), 1001, "I: 1000 + tag(i_mul<i64>(0)) — 3 * bx(0)?");
+    assert_eq(1000 + tagof(i_neg<i64>(0)), 1001, "I: 1000 + tag(i_neg<i64>(0)) — -bx(0)?");
+    assert_eq(1000 + tagof(i_arg<i64>(0)), 1001, "I: 1000 + tag(i_arg<i64>(0)) — add2(5, bx(0)?)");
+    assert_eq(1000 + tagof(i_two<i64>(2, 0)), 1001, "I: 1000 + tag(i_two<i64>(2, 0)) — bx(2)? + bx(0)?");
+    assert_eq(1000 + tg(i_padd<i64>(0)), 1001, "I: 1000 + the tag of i_padd<i64>(0) — a pair's 3 + sp(0)?");
+    assert_eq(1000 + tagof(h_add(0)), 1001, "I: 1000 + tag(h_add(0)) — an #inline fn's 3 + bx(0)?");
+    assert_eq(1000 + payof(i_add<i64>(4)), 1007, "I: the Ok half, 3 + bx(4)?");
+    assert_eq(1000 + payof(i_mul<i64>(4)), 1012, "I: the Ok half, 3 * bx(4)?");
+    assert_eq(1000 + payof(i_neg<i64>(4)), 996, "I: the Ok half, -bx(4)?");
+    assert_eq(1000 + payof(i_arg<i64>(4)), 1009, "I: the Ok half, add2(5, bx(4)?)");
+    assert_eq(1000 + payof(i_two<i64>(2, 3)), 1005, "I: the Ok half, bx(2)? + bx(3)?");
+    assert_eq(1000 + ipr(0), 1109, "I: a pair's Err returns both halves, Err(9)");
+    assert_eq(1000 + ipr(4), 1007, "I: the Ok half, a pair's 3 + sp(4)?");
+    assert_eq(1000 + payof(h_add(4)), 1007, "I: the Ok half, an #inline fn's 3 + bx(4)?");
+    return 0;
+}
+rows_i();
 var r = assert_summary();
