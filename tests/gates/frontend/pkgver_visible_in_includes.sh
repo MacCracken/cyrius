@@ -25,8 +25,8 @@
 #
 # ⚠ The conditional is not optional (axis 3). Declaring unconditionally puts an unused
 # global plus its string data into every binary built through `cyrius build`, changing the
-# bytes of programs that never asked for the feature. `auto_deps_verb_gate.sh` axis 5
-# measures exactly that. ⚠ And the tail scan MUST skip the declaration's own bytes — it
+# bytes of programs that never asked for the feature. Axes 3, 6 and 7 below measure exactly
+# that (an `auto_deps_verb_gate.sh` axis 5 named here until 6.7.20 never did). ⚠ And the tail scan MUST skip the declaration's own bytes — it
 # contains the prefix being searched for, so a whole-buffer scan matches itself, keeps the
 # global on every build, and silently restores the unconditional behaviour while still
 # looking like it has a test.
@@ -145,6 +145,53 @@ if [ -s "$D/neu/p.bin" ]; then check "the nested no-marker build is non-trivial"
 else check "the nested no-marker build is non-trivial" "yes" "no"; fi
 if cmp -s "$D/neu/p.bin" "$D/neu/m.bin"; then check "nested: marked == unmarked" "yes" "yes"
 else check "nested: marked == unmarked" "yes" "no"; fi
+
+# ── AXIS 7 (6.7.20): A MENTION IS NOT A REFERENCE (issues/2026-11-04-pkgver-declared-by-a-comment-mention.md).
+# The scan matched `CYRIUS_PKG_` anywhere in the unit, so a bundle whose COMMENT named the constant
+# declared it in every unit that included the bundle, and the literal, first in .rodata, shifted every
+# later literal by the version's length. A comment, a string body and a longer name are not references
+# (each build byte-identical to the unmarked one); a real reference still keeps the declaration when it
+# follows an attribute on its line (LEX reads the rest of that line as code) or a char literal `'"'` /
+# `'#'` (which a naive string / comment skip would take for an opener).
+# Mutations (verified 6.7.20, CYCC=<mutant>): `_pp_pkgver_scan` matching in every state (the raw byte
+# scan) -> the six comment / string rows red; PP_LEXST in place of PP_LEXST_AT on `#` -> attr_line red;
+# the left-boundary test dropped -> longer_name red; `'` left out of the walk -> char_quote / char_hash red.
+echo "axis 7 — a comment, a string or a longer name naming the constant does not declare it:"
+mkdir -p "$D/men/src"
+MB='fn main(): i64 { var s = "hi"; syscall(1, 1, s, 2); return 0; }\nvar _r = main();\nsyscall(60, _r);\n'
+# men_row <name> <printf-fmt of the source>  — marked build == unmarked build, and no version bytes
+men_row() {
+    printf "$2" > "$D/men/$1.cyr"
+    printf '#@pkgver 7.7.7-mention\n' > "$D/men/$1.m.cyr"; cat "$D/men/$1.cyr" >> "$D/men/$1.m.cyr"
+    ( cd "$D/men" && "$CC" < "$1.cyr" > "$1.p" 2>/dev/null && "$CC" < "$1.m.cyr" > "$1.m" 2>/dev/null ); rc=$?
+    check "$1: both build" 0 "$rc"
+    if [ -s "$D/men/$1.p" ] && cmp -s "$D/men/$1.p" "$D/men/$1.m"; then check "$1: marked == unmarked" yes yes
+    else check "$1: marked == unmarked" yes no; fi
+    check "$1: no version literal" 0 "$(grep -c -a '7\.7\.7-mention' "$D/men/$1.m" || true)"
+}
+men_row comment_entry  "# A comment that only names CYRIUS_PKG_VERSION; no code uses it.\n$MB"
+printf '# --version is compiled in (CYRIUS_PKG_VERSION) since 2.5.5\nfn bundle_f(): i64 { return 1; }\n' > "$D/men/src/bundle.cyr"
+men_row comment_include "include \"src/bundle.cyr\"\n$MB"
+men_row comment_trailing "var a = 1;   # CYRIUS_PKG_VERSION\n$MB"
+men_row string_only    "var name = \"CYRIUS_PKG_VERSION\";\n$MB"
+men_row string_ml      "var name = \"line one\nCYRIUS_PKG_VERSION\";\n$MB"
+men_row string_escq    "var name = \"q \\\\\" CYRIUS_PKG_VERSION\";\n$MB"
+men_row longer_name    "var my_CYRIUS_PKG_X = 3;\n$MB"
+echo "axis 7 — ...and a real reference after an attribute or a char literal still declares it:"
+# ref_row <name> <printf-fmt of src/ref.cyr>  — the entry includes it; the binary prints the version
+ref_row() {
+    printf "$2" > "$D/men/src/$1.cyr"
+    printf '#@pkgver 0.7.0\ninclude "src/%s.cyr"\nfn main(): i64 { syscall(1, 1, pkg_v(), 5); return 0; }\nvar _r = main();\nsyscall(60, _r);\n' "$1" > "$D/men/$1.r.cyr"
+    ( cd "$D/men" && "$CC" < "$1.r.cyr" > "$1.r" 2> "$1.r.err" ); rc=$?
+    check "$1: compiles" 0 "$rc"
+    if [ "$rc" = 0 ]; then chmod +x "$D/men/$1.r"; check "$1: prints the version" 0.7.0 "$("$D/men/$1.r" 2>/dev/null)"
+    else echo "    compiler said: $(grep '^error' "$D/men/$1.r.err" | head -1 | head -c 160)"; fi
+}
+ref_row attr_line  '#must_use fn pkg_v(): i64 { return CYRIUS_PKG_VERSION; }\n'
+ref_row char_quote "fn pkg_v(): i64 { var q = '\"'; return CYRIUS_PKG_VERSION; }\n"
+ref_row char_hash  "fn pkg_v(): i64 { var h = '#'; return CYRIUS_PKG_VERSION; }\n"
+ref_row str_hash   'fn pkg_v(): i64 { var h = "# x"; return CYRIUS_PKG_VERSION; }\n'
+ref_row str_ml     'var pre = "a\n# b";\nfn pkg_v(): i64 { return CYRIUS_PKG_VERSION; }\n'
 
 echo ""
 if [ "$fails" = "0" ]; then

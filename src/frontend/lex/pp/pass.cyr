@@ -34,8 +34,8 @@ fn PP_EMIT_PKGVER(S, out, op, ip, bl): i64 {
     # ⚠ The conditional itself is NOT incidental and must survive any rework: declaring
     # unconditionally puts an unused global plus its string data into EVERY binary built
     # through `cyrius build`, changing the bytes of programs that never asked for the
-    # feature. `tests/gates/toolchain/auto_deps_verb_gate.sh` axis 5 catches exactly that
-    # and is right to. The fix widens what "referenced" is scanned OVER; it does not drop
+    # feature. `tests/gates/frontend/pkgver_visible_in_includes.sh` axes 3, 6 and 7 catch exactly
+    # that and are right to. The fix widens what "referenced" is scanned OVER; it does not drop
     # the test. See PP_RESOLVE_PKGVER (run by PREPROCESS, 6.7.6).
     var p = ip + 9;
     var n = 0;
@@ -106,7 +106,8 @@ fn PP_EMIT_PKGVER(S, out, op, ip, bl): i64 {
 #
 # ⚠ Scanning for the 11-byte prefix `CYRIUS_PKG_` rather than the full name is deliberate
 # and unchanged from v6.5.21: a false positive costs one unused global, a false negative is
-# impossible, and the prefix is distinctive enough that neither happens in practice.
+# impossible, and the prefix is distinctive enough that neither happens in practice. 6.7.20
+# narrowed WHERE it matches (code, at the start of a name — `_pp_pkgver_scan`), not what.
 #
 # ⛔ 6.7.6 — RUN ON THE FINISHED UNIT (PREPROCESS, after the macro pass). It ran at the tail of
 # PP_PASS, which expands only the ENTRY's includes — an included file's own `include` lines are
@@ -129,26 +130,19 @@ fn PP_RESOLVE_PKGVER(out, op): i64 {
     #
     # ⚠ SKIP THE DECLARATION'S OWN BYTES. It contains the very prefix being searched for,
     # so scanning the whole buffer would match itself and every build would keep the global
-    # — silently restoring the unconditional behaviour axis 5 of auto_deps_verb_gate.sh
-    # exists to forbid, while looking like it still had a test.
+    # — silently restoring the unconditional behaviour pkgver_visible_in_includes.sh axes 3 / 6
+    # exist to forbid, while looking like it still had a test.
+    #
+    # ⛔ A MENTION IS NOT A REFERENCE: a bundle whose COMMENT named the constant declared it in every
+    # unit that included the bundle, and the literal, first in `.rodata`, shifted every later literal
+    # by the version's length. `_pp_pkgver_scan` matches in code only. CHANGELOG [6.7.20]
+    if (_pp_pkgver_scan(out, op, _pp_pkgver_at, _pp_pkgver_at + _pp_pkgver_declen) == 1) { return op; }
     var declo = _pp_pkgver_at;
     var dechi = _pp_pkgver_at + _pp_pkgver_declen;
-    var sp = 0;
-    var seen = 0;
-    while (sp + 11 <= op) {
-        if (sp >= declo && sp < dechi) { sp = dechi; continue; }
-        if (load8(out + sp) == 67) {
-            if (load8(out + sp + 1) == 89 && load8(out + sp + 2) == 82 && load8(out + sp + 3) == 73 && load8(out + sp + 4) == 85 && load8(out + sp + 5) == 83 && load8(out + sp + 6) == 95 && load8(out + sp + 7) == 80 && load8(out + sp + 8) == 75 && load8(out + sp + 9) == 71 && load8(out + sp + 10) == 95) {
-                seen = 1;
-                break;
-            }
-        }
-        sp = sp + 1;
-    }
-    if (seen == 1) { return op; }
     # Not referenced: blank the declaration to spaces. Same byte count, so no line and no
     # column moves, and whitespace emits no code — the produced binary is byte-identical to
-    # a build that never saw the marker, which is what axis 5 measures.
+    # a build that never saw the marker, which is what pkgver_visible_in_includes.sh axes 3 / 6 / 7
+    # measure.
     var b = declo;
     while (b < dechi) {
         store8(out + b, 32);
@@ -156,6 +150,52 @@ fn PP_RESOLVE_PKGVER(out, op): i64 {
     }
     _pp_pkgver_len = 0;
     return op;
+}
+
+# 1 when the finished unit `out[0..op]` names `CYRIUS_PKG_` in CODE outside the declaration's own
+# bytes [declo, dechi): PP_LEXST runs beside the match, so a `#` comment, a string body (escapes and
+# raw LFs included), a char literal and a longer name holding the prefix are not references. An
+# attribute line's `#` is code, as LEX reads it (PP_LEXST_AT): `#must_use fn v(): i64 { return
+# CYRIUS_PKG_VERSION; }` keeps the declaration. The machine is advanced only for a byte that can
+# move it (the 6.7.18 rule above PP_LEXST_INSTR). CHANGELOG [6.7.20]
+fn _pp_pkgver_scan(out, op, declo, dechi): i64 {
+    var sp = 0;
+    var st = 0;
+    while (sp + 11 <= op) {
+        var c = load8(out + sp);
+        var adv = 1;
+        if (st == 0) {
+            if (c == 67) {
+                if (sp < declo || sp >= dechi) {
+                    if (_pp_pkgver_name_at(out, sp) == 1) { return 1; }
+                }
+            }
+            if (c != 34) { if (c != 35) { if (c != 39) { adv = 0; } } }
+        } elif (st == 3) { if (c != 10) { adv = 0; } }
+        if (adv == 1) {
+            if (load8(out + sp) == 35) { st = PP_LEXST_AT(out, sp, op, st); } else { st = PP_LEXST(st, load8(out + sp)); }
+        }
+        sp = sp + 1;
+    }
+    return 0;
+}
+
+# 1 when `out + sp` spells `CYRIUS_PKG_` at the START of a name (the byte before is no name byte).
+fn _pp_pkgver_name_at(out, sp): i64 {
+    if (sp > 0) {
+        var b = load8(out + sp - 1);
+        if (b == 95) { return 0; }
+        if (b >= 48 && b <= 57) { return 0; }
+        if (b >= 65 && b <= 90) { return 0; }
+        if (b >= 97 && b <= 122) { return 0; }
+    }
+    var w = "CYRIUS_PKG_";
+    var i = 0;
+    while (i < 11) {
+        if (load8(out + sp + i) != load8(w + i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
 }
 
 # 1 when `out[at..]` still begins with the declaration PP_EMIT_PKGVER wrote there (6.7.6).
