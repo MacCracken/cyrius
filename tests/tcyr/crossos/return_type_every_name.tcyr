@@ -1,0 +1,117 @@
+# return_type_every_name.tcyr — 6.7.20 (two refactors of the return classifier) — every return-type name the
+# classifier answers by its bytes keeps its return ABI, called before and after its definition.
+#
+# A fn's `: T` return decides two things in two places: the classifier (`_classify_return_type`, parse/fn/sig.cyr —
+# pass 1's signature prescan and pass 2's definition) gives the fn its return code, and the definition's rough scan
+# (`_fn_ret_stash_scan`, parse/fn/def.cyr) decides whether the fn takes a hidden return pointer. A name the rough scan
+# fails to call register-shaped gets the retptr: the caller's arguments shift by one (`a` read as 0). 6.7.20 made the
+# classifier's vector names `_cpt_vname`'s and the rough scan read the classifier (a 186-line byte cascade before):
+# this row is every name of both — the four integer scalars, f64, Result / Option / Tagged / cstring, bool, a type
+# parameter, and the twelve vectors (f64v2 f64v4 f32v4 f32v8, i8v16 .. u64v2; eight had no return row) — each with
+# two arguments after the return, so a wrong ABI shows as a wrong value. Each vector fn is called first from a fn
+# above its definition (the prescan's code) and again below it.
+#
+# CROSS-HOST: the vectors return in XMM0 (/ XMM0:XMM1) on SysV, V0 (/ V0:V1) on aarch64, by a hidden pointer on Win64
+# (the rough scan's `_TARGET_PE` arm); run on ecb / ach (Mach-O), cass (PE) and pi (aarch64) by the release gate.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/simd.cyr"
+include "lib/assert.cyr"
+
+# A returned vector's lanes as one number: two words (41, 7 -> 41007), four (41, 7, 3, 4 -> 41734).
+fn lanes2(p): i64 { return load64(p) * 1000 + load64(p + 8); }
+fn lanes4(p): i64 { return load64(p) * 1000 + load64(p + 8) * 100 + load64(p + 16) * 10 + load64(p + 24); }
+
+fn fw_f64v2(): i64 { var v: f64v2 = rv_f64v2(41, 7); return lanes2(&v); }
+fn fw_f32v4(): i64 { var v: f32v4 = rv_f32v4(41, 7); return lanes2(&v); }
+fn fw_i32v4(): i64 { var v: i32v4 = rv_i32v4(41, 7); return lanes2(&v); }
+fn fw_u32v4(): i64 { var v: u32v4 = rv_u32v4(41, 7); return lanes2(&v); }
+fn fw_i16v8(): i64 { var v: i16v8 = rv_i16v8(41, 7); return lanes2(&v); }
+fn fw_u16v8(): i64 { var v: u16v8 = rv_u16v8(41, 7); return lanes2(&v); }
+fn fw_i8v16(): i64 { var v: i8v16 = rv_i8v16(41, 7); return lanes2(&v); }
+fn fw_u8v16(): i64 { var v: u8v16 = rv_u8v16(41, 7); return lanes2(&v); }
+fn fw_i64v2(): i64 { var v: i64v2 = rv_i64v2(41, 7); return lanes2(&v); }
+fn fw_u64v2(): i64 { var v: u64v2 = rv_u64v2(41, 7); return lanes2(&v); }
+fn fw_f64v4(): i64 { var v: f64v4 = rv_f64v4(41, 7); return lanes4(&v); }
+fn fw_f32v8(): i64 { var v: f32v8 = rv_f32v8(41, 7); return lanes4(&v); }
+
+fn rv_f64v2(a, b): f64v2 { var v: f64v2; store64(&v, a); store64(&v + 8, b); return v; }
+fn rv_f32v4(a, b): f32v4 { var v: f32v4; store64(&v, a); store64(&v + 8, b); return v; }
+fn rv_i32v4(a, b): i32v4 { var v: i32v4; store64(&v, a); store64(&v + 8, b); return v; }
+fn rv_u32v4(a, b): u32v4 { var v: u32v4; store64(&v, a); store64(&v + 8, b); return v; }
+fn rv_i16v8(a, b): i16v8 { var v: i16v8; store64(&v, a); store64(&v + 8, b); return v; }
+fn rv_u16v8(a, b): u16v8 { var v: u16v8; store64(&v, a); store64(&v + 8, b); return v; }
+fn rv_i8v16(a, b): i8v16 { var v: i8v16; store64(&v, a); store64(&v + 8, b); return v; }
+fn rv_u8v16(a, b): u8v16 { var v: u8v16; store64(&v, a); store64(&v + 8, b); return v; }
+fn rv_i64v2(a, b): i64v2 { var v: i64v2; store64(&v, a); store64(&v + 8, b); return v; }
+fn rv_u64v2(a, b): u64v2 { var v: u64v2; store64(&v, a); store64(&v + 8, b); return v; }
+fn rv_f64v4(a, b): f64v4 {
+    var v: f64v4;
+    store64(&v, a); store64(&v + 8, b); store64(&v + 16, 3); store64(&v + 24, 4);
+    return v;
+}
+fn rv_f32v8(a, b): f32v8 {
+    var v: f32v8;
+    store64(&v, a); store64(&v + 8, b); store64(&v + 16, 3); store64(&v + 24, 4);
+    return v;
+}
+
+fn bk_f64v2(): i64 { var v: f64v2 = rv_f64v2(5, 9); return lanes2(&v); }
+fn bk_f32v4(): i64 { var v: f32v4 = rv_f32v4(5, 9); return lanes2(&v); }
+fn bk_i32v4(): i64 { var v: i32v4 = rv_i32v4(5, 9); return lanes2(&v); }
+fn bk_u32v4(): i64 { var v: u32v4 = rv_u32v4(5, 9); return lanes2(&v); }
+fn bk_i16v8(): i64 { var v: i16v8 = rv_i16v8(5, 9); return lanes2(&v); }
+fn bk_u16v8(): i64 { var v: u16v8 = rv_u16v8(5, 9); return lanes2(&v); }
+fn bk_i8v16(): i64 { var v: i8v16 = rv_i8v16(5, 9); return lanes2(&v); }
+fn bk_u8v16(): i64 { var v: u8v16 = rv_u8v16(5, 9); return lanes2(&v); }
+fn bk_i64v2(): i64 { var v: i64v2 = rv_i64v2(5, 9); return lanes2(&v); }
+fn bk_u64v2(): i64 { var v: u64v2 = rv_u64v2(5, 9); return lanes2(&v); }
+fn bk_f64v4(): i64 { var v: f64v4 = rv_f64v4(5, 9); return lanes4(&v); }
+fn bk_f32v8(): i64 { var v: f32v8 = rv_f32v8(5, 9); return lanes4(&v); }
+
+fn fw_scalars(): i64 { return rs_i8(40, 2) + rs_i16(40, 2) + rs_i32(40, 2) + rs_i64(40, 2) + rs_res(40, 2); }   # 210
+fn rs_i8(a, b): i8 { return a + b; }
+fn rs_i16(a, b): i16 { return a + b; }
+fn rs_i32(a, b): i32 { return a + b; }
+fn rs_i64(a, b): i64 { return a + b; }
+fn rs_res(a, b): Result { return a + b; }
+fn rs_opt(a, b): Option { return a + b; }
+fn rs_tag(a, b): Tagged { return a + b; }
+fn rs_cs(a, b): cstring { return a + b; }
+fn rs_bool(a, b): bool { return a < b; }
+fn rs_tp<T>(a: T, b): T { return a + b; }
+fn rs_f64(a, b): f64 { return f64_from(a + b); }
+
+assert_eq(fw_f64v2(), 41007, "f64v2 returned, called above its definition");
+assert_eq(bk_f64v2(), 5009, "f64v2 returned, called below its definition");
+assert_eq(fw_f32v4(), 41007, "f32v4 returned, called above its definition");
+assert_eq(bk_f32v4(), 5009, "f32v4 returned, called below its definition");
+assert_eq(fw_i32v4(), 41007, "i32v4 returned, called above its definition");
+assert_eq(bk_i32v4(), 5009, "i32v4 returned, called below its definition");
+assert_eq(fw_u32v4(), 41007, "u32v4 returned, called above its definition");
+assert_eq(bk_u32v4(), 5009, "u32v4 returned, called below its definition");
+assert_eq(fw_i16v8(), 41007, "i16v8 returned, called above its definition");
+assert_eq(bk_i16v8(), 5009, "i16v8 returned, called below its definition");
+assert_eq(fw_u16v8(), 41007, "u16v8 returned, called above its definition");
+assert_eq(bk_u16v8(), 5009, "u16v8 returned, called below its definition");
+assert_eq(fw_i8v16(), 41007, "i8v16 returned, called above its definition");
+assert_eq(bk_i8v16(), 5009, "i8v16 returned, called below its definition");
+assert_eq(fw_u8v16(), 41007, "u8v16 returned, called above its definition");
+assert_eq(bk_u8v16(), 5009, "u8v16 returned, called below its definition");
+assert_eq(fw_i64v2(), 41007, "i64v2 returned, called above its definition");
+assert_eq(bk_i64v2(), 5009, "i64v2 returned, called below its definition");
+assert_eq(fw_u64v2(), 41007, "u64v2 returned, called above its definition");
+assert_eq(bk_u64v2(), 5009, "u64v2 returned, called below its definition");
+assert_eq(fw_f64v4(), 41734, "f64v4 returned, called above its definition");
+assert_eq(bk_f64v4(), 5934, "f64v4 returned, called below its definition");
+assert_eq(fw_f32v8(), 41734, "f32v8 returned, called above its definition");
+assert_eq(bk_f32v8(), 5934, "f32v8 returned, called below its definition");
+assert_eq(fw_scalars(), 210, "i8 / i16 / i32 / i64 / Result returned, called above their definitions");
+assert_eq(rs_i8(40, 2) + rs_i16(40, 2) + rs_i32(40, 2) + rs_i64(40, 2), 168, "i8 / i16 / i32 / i64 returned");
+assert_eq(rs_res(40, 2) + rs_opt(40, 2) + rs_tag(40, 2) + rs_cs(40, 2), 168,
+  "Result / Option / Tagged / cstring returned");
+assert_eq(rs_bool(1, 2) * 10 + rs_bool(2, 1), 10, "bool returned");
+assert_eq(rs_tp<i64>(40, 2), 42, "a type parameter returned");
+assert_eq(f64_to(rs_f64(40, 2)), 42, "f64 returned");
+var r = assert_summary();
