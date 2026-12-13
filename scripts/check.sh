@@ -2763,6 +2763,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/deps_lock_new_leaf_locked.sh"
 # pin no lock writer — the resolve (6.7.12, D19), the bare `deps --lock` and a scoped `lib sync`
 # (6.7.13, D42) — stamps the new pin over lib/ files it did not write.
 _chk_gate "$ROOT/tests/gates/toolchain/lib_sync_relocks.sh"
+# 6.7.20 — `cyrius lib sync` and `cyrius update` read a [deps] stdlib list as `cyrius deps` does: a
+# [groups] name, the built-in `std` and a group's own leaf (D15) expand (they were "not in the
+# snapshot", rc 1, while deps resolved the same manifest). lib/ compared with a by-name control.
+_chk_gate "$ROOT/tests/gates/toolchain/lib_sync_reads_groups.sh"
 
 # 6.6.9 (bite 10, CYRIUS-2026-0009) — no cbt string literal names a shared /tmp/ path, and `cyrius self`
 # stages both compilers in the private 0700 temp dir (the /bin/sh script at /tmp/cyr_*_$$ is

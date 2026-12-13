@@ -6103,7 +6103,8 @@ self-member was read as a cycle and dropped, with no message). Any other cycle (
 `[features]` entry turns it on (the implicit feature).
 
 A `[groups]` entry's members are stdlib leaves and other groups, expanded to the end wherever a
-group is named (`[deps] stdlib`, a `[deps.NAME] requires`). A member that names its OWN group is
+group is named (`[deps] stdlib`, read alike by `cyrius deps`, `cyrius lib sync` and `cyrius
+update`; a `[deps.NAME] requires`). A member that names its OWN group is
 the stdlib leaf of that name when the stdlib holds one — a `<name>.cyr`, or a directory family
 such as `unicode` — so `fmt = ["fmt", "string"]` with `stdlib = ["fmt"]` vendors fmt and string
 (6.7.20 — through 6.7.19 the self-member was skipped as a cycle and fmt was never vendored). With

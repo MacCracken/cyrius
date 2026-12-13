@@ -5,10 +5,19 @@
 # v6.2.40: `[deps] stdlib = [...]` from the cwd's cyrius.cyml as a vec of declared module-name
 # cstrings, or 0 if absent / empty. 6.6.20: through `_dep_declared_stdlib` (cbt/deps/keys.cyr), the
 # one reader `cyrius deps` uses — this was the third copy of a raw byte scan for `stdlib`.
-fn _libsync_declared_mods(): i64 {
+# Group names expand as `cyrius deps` expands them (its [groups], the built-in `std`, a group's own
+# name against the snapshot `src_dir`): they were taken for leaf stems, so `stdlib = ["std"]`,
+# which deps resolves, made `lib sync` and `cyrius update` refuse "std" as not in the snapshot.
+# CHANGELOG [6.7.20]
+fn _libsync_declared_mods(src_dir): i64 {
     # 6.6.17: the WHOLE manifest through the one reader (this read 32,767 bytes).
     if (_mf_load() != 1) { return 0; }
     var mods = _dep_declared_stdlib(_mf_buf, _mf_len);
+    if (mods != 0) {
+        _dep_parse_groups(_mf_buf, _mf_len);
+        _dep_register_default_std_group();
+        mods = _dep_expand_groups(mods, src_dir);
+    }
     # 6.7.6 (part T): the test scope's leaves are vendored into lib/ too, so `lib sync` refreshes them
     var tl = _tc_resolve_leaves();
     if (tl > 0) { mods = _tc_cat(mods, tl); }
@@ -348,7 +357,7 @@ fn cmd_lib_sync(): i64 {
     # No declaration → full copy (a curated empty lib/ is never the intent).
     var declared = 0;
     if (_lib_sync_full == 0) {
-        declared = _libsync_declared_mods();
+        declared = _libsync_declared_mods(src_dir);
         if (declared != 0) { if (vec_len(declared) == 0) { declared = 0; } }
     }
     # 6.6.10: an unlistable snapshot is an error by name, not "copied 0 files".
