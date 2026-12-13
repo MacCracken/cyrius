@@ -23,6 +23,12 @@
 # verdict — its passing probe EXITS 120, and the run's `; rc=$?` let -e end the gate there; a refused
 # build (`; _rc=$?`) would have done the same. Each is `X=0; cmd || X=$?` now, and
 # gates_verdict_under_pipefail.sh lists the gate. CHANGELOG [6.7.19]
+#
+# 6.7.20 — path_which / path_which_in (lib/process.cyr) are defined on EVERY target, and a second
+# probe calls both, compiled for the six targets above and cx: each build must succeed with no
+# `undefined` line. lib/io.cyr (getenv, env_block, xstat) moved out of the module's POSIX-only block
+# to reach the PE and agnos arms. MUTATION (6.7.20, run): the io.cyr include put back inside the
+# POSIX block -> the agnos row fails ("undefined function 'xstat'"), 13 green. CHANGELOG [6.7.20]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -41,9 +47,18 @@ var b = PROC_ETIMEDOUT;
 syscall(SYS_EXIT, a + b);
 EOF
 
-# The aarch64 compiler, built from THIS tree (the tracked cross-bins can be stale).
+cat > "$T/pw.cyr" <<'EOF'
+include "lib/process.cyr"
+var a = path_which("sh");
+var b = path_which_in("/bin:/usr/bin", "sh");
+syscall(SYS_EXIT, 0);
+EOF
+
+# The aarch64 and cx compilers, built from THIS tree (the tracked cross-bins can be stale).
 "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> "$T/eb" || { echo "FAIL process_errno_constants_every_target: could not build src/main_aarch64.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
 chmod +x "$T/cc_a64"
+"$CC" < src/main_cx.cyr > "$T/cc_cx" 2> "$T/eb" || { echo "FAIL process_errno_constants_every_target: could not build src/main_cx.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
+chmod +x "$T/cc_cx"
 
 # row <label> <compiler> [VAR=1] — the probe must compile, with no undefined PROC_* name.
 row() {
@@ -66,12 +81,34 @@ row macos-arm64 "$T/cc_a64" CYRIUS_MACHO_ARM=1
 row windows-pe "$CC" CYRIUS_TARGET_WIN=1
 row agnos "$CC" CYRIUS_TARGET_AGNOS=1
 
+# pwrow <label> <compiler> [VAR=1] — the path_which probe must compile, with no `undefined` line.
+pwrow() {
+    _lbl=$1; _cc=$2; shift 2
+    _rc=0
+    if [ $# -gt 0 ]; then env "$@" "$_cc" < "$T/pw.cyr" > "$T/pwo.$_lbl" 2> "$T/pwe.$_lbl" || _rc=$?
+    else "$_cc" < "$T/pw.cyr" > "$T/pwo.$_lbl" 2> "$T/pwe.$_lbl" || _rc=$?; fi
+    _und=$(grep -c "undefined" "$T/pwe.$_lbl" || true)
+    if [ "$_rc" = 0 ] && [ "$_und" = 0 ] && [ -s "$T/pwo.$_lbl" ]; then
+        echo "  ok: path_which $_lbl — compiles"; pass=$((pass + 1))
+    else
+        echo "  FAIL: path_which $_lbl — rc $_rc, $(grep -m1 -E 'error|undefined' "$T/pwe.$_lbl")"; fail=$((fail + 1))
+    fi
+}
+
+pwrow linux-x86_64 "$CC"
+pwrow linux-aarch64 "$T/cc_a64"
+pwrow macos-x86_64 "$CC" CYRIUS_MACHO=1
+pwrow macos-arm64 "$T/cc_a64" CYRIUS_MACHO_ARM=1
+pwrow windows-pe "$CC" CYRIUS_TARGET_WIN=1
+pwrow agnos "$CC" CYRIUS_TARGET_AGNOS=1
+pwrow cx "$T/cc_cx"
+
 chmod +x "$T/o.linux-x86_64"
 rc=0; "$T/o.linux-x86_64" || rc=$?
 if [ "$rc" = 120 ]; then echo "  ok: the values are ECHILD 10 + ETIMEDOUT 110 (exit 120)"; pass=$((pass + 1))
 else echo "  FAIL: expected exit 120 (10 + 110), got $rc"; fail=$((fail + 1)); fi
 
-if [ "$pass" -lt 7 ] || [ "$fail" -ne 0 ]; then
+if [ "$pass" -lt 14 ] || [ "$fail" -ne 0 ]; then
     echo "FAIL process_errno_constants_every_target: $fail failed, $pass passed"
     exit 1
 fi
