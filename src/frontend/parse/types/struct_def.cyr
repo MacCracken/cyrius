@@ -70,12 +70,13 @@ fn _fld_ann_end(t): i64 {
     if (t == 5 || t == 14 || t == 12) { return 1; }   # `;`, `}`, EOF
     return 0;
 }
-# 1 when field i of structs a and b points at the same thing, or neither is a pointer field. ⛔ 6.7.20 — A `*T` FIELD'S
-# TYPE IS COMPARED: a redefinition that changed it was silent (issues/2026-12-09-struct-redefinition-ignores-an-8-byte-
-# fields-type.md). Spelled alike is alike; spelled otherwise, two plain step words (a scalar's or a vector's: step,
-# kind and vector) still answer for themselves — `*u64` and `*i64` step and load alike — while a struct pointee (a
-# token, sized at its use) or a `**T` (its pin numbered per field) can only be told by its spelling. The step-word
-# reader `_fld_ps_get` is not called here: a struct pointee declared below would be sized from its peek path.
+# 1 when field i of structs a and b points at the same thing, or neither is a pointer field. ⛔ 6.7.20 — A `*T`
+# FIELD'S TYPE IS COMPARED: a redefinition that changed it was silent
+# (issues/2026-12-09-struct-redefinition-ignores-an-8-byte-fields-type.md). Spelled alike is alike; spelled otherwise,
+# two plain step words (a scalar's or a vector's: step, kind and vector) still answer for themselves — `*u64` and
+# `*i64` step and load alike — while a struct pointee (a token, sized at its use) or a `**T` (its pin numbered per
+# field) can only be told by its spelling. The step-word reader `_fld_ps_get` is not called here: a struct pointee
+# declared below would be sized from its peek path.
 fn _fld_ptr_same(S, a, b, i): i64 {
     var wa = _fld_ps_raw(S, a, i);
     var wb = _fld_ps_raw(S, b, i);
@@ -875,6 +876,43 @@ fn _sfield_bound(S, si, fnoff, ftc): i64 {
     }
     return 0;
 }
+# ⛔ 6.7.20's D6 (the user, 2026-12-12: "warn if not --strict; fail if strict") — A STRUCT OR UNION DECLARING ONE
+# FIELD NAME TWICE IS REPORTED, as a fn defined twice is: a warning naming the field and both positions, an error under
+# `--strict` (`_strict_mode`), at the second. It compiled silently: `struct D { x; x; }` is 16 bytes and `d.x` the first
+# (FINDFIELD's first match), while `#derive(Serialize)`'s two decoders disagreed on the second. The layout is unchanged
+# and a name reaches the FIRST field (6.7.20's a1), as every derive does (PP_DFIELD_SHADOW). A minted generic instance
+# (`Box$i32`) is its definition's tokens again: reported once, at the definition. Field `fnoff` at token `ti`, before it
+# is added. (issues/2026-12-11-struct-duplicate-field-name-compiles.md) CHANGELOG [6.7.20]
+fn _sfield_dup(S, si, fnoff, ti, uni): i64 {
+    if (TOKTYP(S, ti) != 2) { return 0; }   # not a name: "expected identifier" is its one error
+    if (_sname_minted(S, si) == 1) { return 0; }
+    var j = FINDFIELD(S, si, fnoff);
+    if (j < 0) { return 0; }
+    if (_strict_mode == 1) { _ew("error:", 6); } else { _ew("warning:", 8); }
+    _err_head_at(S, ti);
+    if (uni == 1) { _ew(": union '", 9); } else { _ew(": struct '", 10); }
+    _sn_pr(S, si + 1);
+    _ew("' declares field '", 18);
+    PRSTR(S + 0xEC00000 + fnoff);
+    _ew("' twice (first at ", 18);
+    _ti_pos_pr(S, _fld_nti_get(S, si, j));
+    if (_strict_mode == 1) {
+        PRSTR("): under --strict a field name is declared once (rename one)\n");
+        _had_error = 1;
+        return 0;
+    }
+    PRSTR(") — a name reaches the FIRST field\n");
+    return 0;
+}
+# Token `ti`'s `line:column` within its file, printed — never a diagnostic's head (FM_LOOKUP keys the record).
+fn _ti_pos_pr(S, ti): i64 {
+    if (ti <= 0) { _ew("?", 1); return 0; }
+    FM_SITE(S, GTLINE(S, ti));
+    PRNUM(_fm_site_line);
+    _ew(":", 1);
+    PRNUM(_err_col(S, GTOFF(S, ti)));
+    return 0;
+}
 # A struct's or a union's body (`uni` 1), cursor on its `{`, through its `}` and the pins of its `**G<..>` fields.
 # 6.7.20: one loop for PARSE_STRUCT_DEF and PARSE_UNION_DEF. CHANGELOG [6.7.20]
 fn _sdef_fields(S, si, uni, stp, own): i64 {
@@ -891,6 +929,7 @@ fn _sdef_fields(S, si, uni, stp, own): i64 {
             var fnoff = PEEKV(S);
             var fti = GTI(S);
             var fc0 = GETFCOUNT(S, si);
+            _sfield_dup(S, si, fnoff, fti, uni);   # 6.7.20's D6
             STI(S, GTI(S) + 1);
             # Check for type annotation: field: Type
             if (PEEKT(S) == 49 && TOKTYP(S, GTI(S) + 1) == 8) { _add_ptr_field(S, si, fnoff); }   # 6.6.17: `: *T`

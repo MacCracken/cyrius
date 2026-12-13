@@ -1535,6 +1535,26 @@ with no `;` are `expected ';' between struct fields` (`... union fields`), once 
 6.7.15 each compiled, every field at the offset the separated form gives. A `,` is no field separator
 (*expected identifier, got ','*).
 
+A field name is declared once per struct or union. A second declaration of a name is reported as a
+fn defined twice is (6.7.20, the user's decision D6, 2026-12-12): a **warning** naming the field and
+both positions, and under `--strict` (`cycc --strict`, `cyrius build --strict`, `[build] strict =
+true`) an **error** at the second declaration:
+
+```text
+warning:<source>:1:15: struct 'D' declares field 'x' twice (first at 1:12) — a name reaches the FIRST field
+error:<source>:1:15: struct 'D' declares field 'x' twice (first at 1:12): under --strict a field name is declared once (rename one)
+```
+
+The layout is unchanged — `struct D { x; x; }` is 16 bytes, each field keeps its bytes — and the
+name reaches the **first** field: `d.x`, `#derive(accessors)`' `D_x` / `D_set_x`, and
+`#derive(Serialize)`'s key, writer and both decoders (6.7.20's a1). A later field of the name is
+reached by its offset or a positional literal only (`D { 5, 7 }`): a named literal cannot name it
+(`D { x: 5 }` is *missing struct field in initializer*, `D { x: 5, x: 7 }` *struct field
+initialized twice*). A generic struct is reported once, at its definition. ⚠ Through 6.7.19 it
+compiled silently under every flag; `d.x` was already the first field, but the pairs-form decoder
+filled both fields from the one key, the writer wrote the key once per field, and the accessors
+were defined once per field, the last — the second field — winning.
+
 Both forms initialise a global anywhere at top level and a local in a fn. Before 6.7.14 the **named**
 form was refused in the declaration section (top level, before the first top-level statement):
 `undefined variable 'x'`. The named form takes no nested struct field (*named init not supported for nested struct
@@ -4638,7 +4658,9 @@ and the pairs form left a missing key's field as allocated (6.7.19's `alloc_push
 visible: a reset arena hands its old bytes back, and a missing `Str` came back a wild pointer). Both
 return 0 when the struct's own allocation, a nested struct field's, or a `Vec` field's vec or its
 growth is refused (6.7.19; each wrote through the 0 and faulted, stored it, or exited the process on
-the growth). It needs `lib/bayan.cyr` in scope.
+the growth). It needs `lib/bayan.cyr` in scope. A field name declared twice (a warning; an error under
+`--strict`, see [Structs](#structs)) has one key, the first field's: the writer writes it once and both
+decoders fill only the first field, the later one left 0 (6.7.20; the pairs form filled both).
 
 ```cyrius
 include "lib/bayan.cyr"

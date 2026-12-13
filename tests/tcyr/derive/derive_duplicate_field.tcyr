@@ -1,0 +1,91 @@
+# derive_duplicate_field.tcyr — 6.7.20's D6 (the user, 2026-12-12) with 6.7.20's a1: a struct declaring one field name
+# twice compiles with a warning (an error under --strict; tests/gates/frontend/struct_duplicate_field.sh), the layout
+# unchanged, and the name reaches the FIRST field — `d.x`, both `#derive(Serialize)` decoders, the writer and the
+# accessors alike. Through 6.7.19 the scanner filled the first field and the pairs form both (the filed repro printed
+# 5 then 0, its pairs form 5 then 5), the writer wrote the key once per field, and `#derive(accessors)` defined the
+# getter and setter once per field, the last definition — the second field — winning.
+# (issues/2026-12-11-struct-duplicate-field-name-compiles.md)
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/math.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+#derive(Serialize)
+struct D { x; x; }
+
+# every later declaration of a name is shadowed, whatever its kind: a Vec, a typed scalar, an untyped word
+#derive(Serialize)
+#derive(accessors)
+struct M { x; y: f64; x: Vec<i64>; s: Str; y; x: i32; }
+
+# 1 when the writer's Str `o` is exactly the `n` bytes at `want`.
+fn json_is(o, want, n): i64 {
+    if (str_len(o) != n) { return 0; }
+    return memeq(str_data(o), want, n);
+}
+fn json_of_d(p): i64 {
+    var sb = str_builder_new();
+    D_to_json(p, sb);
+    return str_builder_build(sb);
+}
+fn json_of_m(p): i64 {
+    var sb = str_builder_new();
+    M_to_json(p, sb);
+    return str_builder_build(sb);
+}
+# M's fields after the decode: first x, y's bits, the Vec handle, the second y, the i32 x (offsets 0, 8, 16, 32, 40).
+fn m_rest(p): i64 {
+    return load64(p + 16) + load64(p + 32) + load32(p + 40);
+}
+
+fn run(): i64 {
+    alloc_init();
+    assert_eq(sizeof(D), 16, "L1: both fields keep their bytes");
+    assert_eq(sizeof(M), 44, "L2: ... in M too (8 + 8 + 8 + 8 + 8 + 4)");
+
+    # the filed repro: `D_from_json_str("{\"x\":5}")`, then the pairs form
+    var d = D_from_json_str("{\"x\":5}");
+    assert_eq(load64(d), 5, "R1: the scanner fills the first x");
+    assert_eq(load64(d + 8), 0, "R2: ... and leaves the second 0");
+    var e = D_from_json(bayan_json_parse(str_from("{\"x\":5}")));
+    assert_eq(load64(e), 5, "R3: the pairs form fills the first x");
+    assert_eq(load64(e + 8), 0, "R4: ... and leaves the second 0, as the scanner does (6.7.19: 5)");
+
+    store64(d + 8, 9);
+    var dj = json_of_d(d);
+    assert_eq(json_is(dj, "{\"x\":5}", 7), 1, "W1: the writer writes the first x, once (6.7.19: {\"x\":5,\"x\":9})");
+
+    var j = "{\"x\":5,\"y\":2.5,\"s\":\"hi\"}";
+    var a = M_from_json_str(j);
+    var b = M_from_json(bayan_json_parse(str_from(j)));
+    assert_eq(load64(a), 5, "M1: the scanner: the first x");
+    assert_eq(load64(b), 5, "M2: the pairs form: the first x");
+    assert_eq(load64(a + 8), load64(b + 8), "M3: both decoders: the first y");
+    assert_eq(m_rest(a), 0, "M4: the scanner leaves every later field 0 (6.7.19: the Vec field an empty vec)");
+    assert_eq(m_rest(b), 0, "M5: the pairs form leaves every later field 0 (6.7.19: the second y 2, the i32 x 5)");
+    var aj = json_of_m(a);
+    assert_eq(json_is(aj, "{\"x\":5,\"y\":2.5,\"s\":\"hi\"}", 24), 1, "M6: the writer writes each name once, the first field's");
+    var bj = json_of_m(b);
+    assert_eq(json_is(bj, str_data(aj), 24), 1, "M7: ... for the pairs form's struct too");
+
+    M_set_x(b, 77);
+    assert_eq(load64(b), 77, "A1: M_set_x writes the first x (6.7.19: the i32 x at offset 40)");
+    assert_eq(M_x(b), 77, "A2: M_x reads it");
+    assert_eq(load32(b + 40), 0, "A3: the i32 x is untouched");
+    store64(b + 32, 3);
+    assert_eq(M_y(b), load64(a + 8), "A4: M_y reads the first y, the f64's bits (6.7.19: the second y, 3)");
+    return 0;
+}
+var r0 = run();
+var r = assert_summary();
+syscall(60, r);

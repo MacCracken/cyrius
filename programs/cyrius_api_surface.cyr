@@ -367,6 +367,20 @@ fn _asf_ident(b, p, end): i64 {
     return p;
 }
 
+# 1 when the field name at `q` is an earlier field's in the body walked from `p` (6.7.20's a1: the compiler emits
+# accessors for the first field of a name only, src/frontend/lex/pp/serialize.cyr PP_DFIELD_SHADOW).
+fn _asf_fld_seen(b, p, q, end, is_enum): i64 {
+    var ql = _asf_ident(b, q, end) - q;
+    var r = _asf_triv(b, p, end);
+    while (r < q) {
+        if (_is_idstart(load8(b + r)) == 0) { return 0; }
+        var re = _asf_ident(b, r, end);
+        if (re - r == ql) { if (memeq(b + r, b + q, ql) == 1) { return 1; } }
+        r = _asf_triv(b, _asf_tail(b, re, end, is_enum), end);
+    }
+    return 0;
+}
+
 # A field type after `:` — ident, optionally `<` ident `>` (PP_DTYPE).
 fn _asf_type(b, p, end): i64 {
     p = _asf_triv(b, p, end);
@@ -535,8 +549,11 @@ fn _scan_derive_decl(b, n, module_off, module_len, p, first, stacked) {
         while (q < close && _asf_stop == 0) {
             if (_is_idstart(load8(b + q)) == 0) { break; }
             var fe = _asf_ident(b, q, close);
-            _push_synthesized(module_off, module_len, b + name, nlen, "_", b + q, fe - q, 1);
-            _push_synthesized(module_off, module_len, b + name, nlen, "_set_", b + q, fe - q, 2);
+            # 6.7.20's a1: a field name declared twice has the FIRST field's accessors only (PP_DFIELD_SHADOW)
+            if (_asf_fld_seen(b, p + 1, q, close, is_enum) == 0) {
+                _push_synthesized(module_off, module_len, b + name, nlen, "_", b + q, fe - q, 1);
+                _push_synthesized(module_off, module_len, b + name, nlen, "_set_", b + q, fe - q, 2);
+            }
             q = _asf_triv(b, _asf_tail(b, fe, close, is_enum), close);
         }
     }
