@@ -65,6 +65,9 @@
 #   A12 a comma inside a `#` comment in a wrapped signature counts                2
 #   A13 an enum's `: stack` header not skipped                                    3
 #   A14 `#derive(accessors)` on an enum listed again (no -1 refusal)             3
+# 6.7.20's a1: a field name declared twice has the FIRST field's accessors only (dv_dup: `x` once, the compiler's
+# PP_DFIELD_SHADOW and the tool's _asf_fld_seen). The 6.7.19 tool lists dv_dup_x / dv_dup_set_x twice (axes 1 and 5);
+# the 6.7.19 compiler emits them twice (the duplicate-fn warning, last definition wins: axes 1 and 8).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -106,6 +109,10 @@ pub struct dv_pb2 { c2 }
 
 #derive(Serialize)
 enum dv_en { EA = 0; EB = 1; }
+
+#derive(accessors)
+#derive(Serialize)
+struct dv_dup { x; y; x: i32; }
 
 #derive(Deserialize)
 enum dv_en2: stack { FA, FB, FC }
@@ -257,6 +264,13 @@ dv_plain::dv_da_to_json/2
 dv_plain::dv_de_from_json/1
 dv_plain::dv_de_from_json_str/1
 dv_plain::dv_de_to_json/2
+dv_plain::dv_dup_from_json/1
+dv_plain::dv_dup_from_json_str/1
+dv_plain::dv_dup_set_x/2
+dv_plain::dv_dup_set_y/2
+dv_plain::dv_dup_to_json/2
+dv_plain::dv_dup_x/1
+dv_plain::dv_dup_y/1
 dv_plain::dv_ea_from_json_str/1
 dv_plain::dv_ea_to_json/2
 dv_plain::dv_en2_from_json_str/1
@@ -320,6 +334,11 @@ dv_priv::dv_shown_from_json_str/1
 dv_priv::dv_shown_to_json/2
 EOF
 check "the fixture snapshot equals the literal table (diff lines)" 0 "$(diff "$T/expect.snap" "$T/A.snap" | grep -c '^[<>]')"
+
+echo "axis 8 — a field name declared twice: one accessor pair, the FIRST field's (6.7.20's a1)"
+check "no duplicate-fn warning for dv_dup's accessors" 0 "$(grep -c "duplicate fn 'dv_dup_" "$T/dce.txt")"
+check "the duplicate field is reported once, as a warning" 1 \
+    "$(grep -c "struct 'dv_dup' declares field 'x' twice" "$T/dce.txt")"
 
 echo "axis 7 — #derive(accessors) on an ENUM refuses the build, and the tool lists nothing for it"
 # Every route into the accessors body: the accessors entry, and accessors stacked below a

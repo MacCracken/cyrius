@@ -20,6 +20,75 @@ fn FINDFIELD(S, si, fnoff): i64 {
     return 0 - 1;
 }
 
+# 6.7.20 — each field's NAME token, per field-pool entry (0 = a field no source body declared: a tuple's, a `dyn`
+# pair's). `_sdef_fields` records it; the redefinition compare reads a pointer field's annotation after it, and the
+# duplicate-field report names the first field's position from it. alloc()'d at the first, so not a heap-LAYOUT
+# change. CHANGELOG [6.7.20]
+var _fld_nti = 0;
+# After a field's arm: struct si held `fc0` fields before it; when the arm stored one, record its name token `ti`.
+fn _fld_nti_note(S, si, fc0, ti): i64 {
+    if (GETFCOUNT(S, si) <= fc0) { return 0; }
+    var ent = (L64(S + 0x1AA018 + si * 8) + fc0) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= 8192) { return 0; }
+    if (_fld_nti == 0) { _fld_nti = alloc(8192 * 8); }
+    S64(_fld_nti + ent * 8, ti);
+    return 0;
+}
+fn _fld_nti_get(S, si, fi): i64 {
+    if (_fld_nti == 0) { return 0; }
+    var ent = (L64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= 8192) { return 0; }
+    return L64(_fld_nti + ent * 8);
+}
+# Field fi's raw `*T` word (`_fld_ps`: a step word, or 0 - T's token - 1 for a struct pointee), 0 for no pointer.
+fn _fld_ps_raw(S, si, fi): i64 {
+    if (_fld_ps == 0) { return 0; }
+    var ent = (L64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= 8192) { return 0; }
+    return L64(_fld_ps + ent * 8);
+}
+# 1 when two fields' annotations are spelled alike: the tokens after each name token (`ta`, `tb`) up to the field's
+# end (its `;` or the body's `}`), a name compared by its bytes, never by its token or pool offset.
+fn _fld_ann_same(S, ta, tb): i64 {
+    if (ta <= 0) { return 0; }
+    if (tb <= 0) { return 0; }
+    var n = GTCNT(S);
+    var k = 1;
+    while (ta + k < n && tb + k < n) {
+        var x = TOKTYP(S, ta + k);
+        var y = TOKTYP(S, tb + k);
+        var ex = _fld_ann_end(x);
+        if (ex == 1 || _fld_ann_end(y) == 1) { return ex & _fld_ann_end(y); }
+        if (x != y) { return 0; }
+        if (x == 2) { if (STREQ(S, TOKVAL(S, ta + k), TOKVAL(S, tb + k)) == 0) { return 0; } }
+        elif (TOKVAL(S, ta + k) != TOKVAL(S, tb + k)) { return 0; }
+        k = k + 1;
+    }
+    return 0;
+}
+fn _fld_ann_end(t): i64 {
+    if (t == 5 || t == 14 || t == 12) { return 1; }   # `;`, `}`, EOF
+    return 0;
+}
+# 1 when field i of structs a and b points at the same thing, or neither is a pointer field. ⛔ 6.7.20 — A `*T`
+# FIELD'S TYPE IS COMPARED: a redefinition that changed it was silent
+# (issues/2026-12-09-struct-redefinition-ignores-an-8-byte-fields-type.md). Spelled alike is alike; spelled otherwise,
+# two plain step words (a scalar's or a vector's: step, kind and vector) still answer for themselves — `*u64` and
+# `*i64` step and load alike — while a struct pointee (a token, sized at its use) or a `**T` (its pin numbered per
+# field) can only be told by its spelling. The step-word reader `_fld_ps_get` is not called here: a struct pointee
+# declared below would be sized from its peek path.
+fn _fld_ptr_same(S, a, b, i): i64 {
+    var wa = _fld_ps_raw(S, a, i);
+    var wb = _fld_ps_raw(S, b, i);
+    if (wa == 0) { if (wb == 0) { return 1; } return 0; }
+    if (wb == 0) { return 0; }
+    if (_fld_ann_same(S, _fld_nti_get(S, a, i), _fld_nti_get(S, b, i)) == 1) { return 1; }
+    if (wa < 0 || wb < 0) { return 0; }
+    if (_ps_pinned(wa) == 1 || _ps_pinned(wb) == 1) { return 0; }
+    if (wa == wb) { return 1; }
+    return 0;
+}
+
 # Parse: struct Name<T> { field; field; ... }
 # 6.6.9 — A SECOND `struct X` / `union X` WITH A DIFFERENT LAYOUT. REGSTRUCT appends and
 # FINDSTRUCT returns the FIRST match, so the second definition was registered and never read:
@@ -28,6 +97,10 @@ fn FINDFIELD(S, si, fnoff): i64 {
 # the 5-field offsets. Live in the older kavach several repos still vendor (two
 # `struct SpawnedProcess`). A WARNING, so those builds keep compiling; an identical
 # redefinition (same kind, same field names and types, in order) stays silent. CHANGELOG [6.6.9]
+# ⛔ 6.7.20 — AN 8-BYTE FIELD'S TYPE COUNTS: the float kind (f64) and the bool mark are compared for every field, not
+# only a narrow one, and a `*T` field's pointee (`_fld_ptr_same`). `{ a; b; }` then `{ a; b: f64; }` was silent, and
+# `b + b` added 1.5's bits as integers (+inf read as an f64). A u64 field records no kind (it compiles as an i64), so
+# i64 / u64 stay alike. The values stay the first definition's: only the warning is new. CHANGELOG [6.7.20]
 fn _struct_same_layout(S, a, b): i64 {
     if (L64(S + 0x1A8018 + a * 8) != L64(S + 0x1A8018 + b * 8)) { return 0; }   # count + union bit
     var n = GETFCOUNT(S, a);
@@ -35,11 +108,11 @@ fn _struct_same_layout(S, a, b): i64 {
     while (i < n) {
         if (STREQ(S, GETFNAME(S, a, i), GETFNAME(S, b, i)) == 0) { return 0; }
         if (GETFTYPE(S, a, i) != GETFTYPE(S, b, i)) { return 0; }
-        # 6.7.10 (B7): i8 / u8 and i32 / u32 / f32 share a width — the kind tells them apart.
-        if (GETFTYPE(S, a, i) < 0) {
-            if (GFUNS(S, a, i) != GFUNS(S, b, i)) { return 0; }
-            if (GFFK(S, a, i) != GFFK(S, b, i)) { return 0; }
-        }
+        if (GFFK(S, a, i) != GFFK(S, b, i)) { return 0; }
+        if (GFBOOL(S, a, i) != GFBOOL(S, b, i)) { return 0; }
+        # 6.7.10 (B7): i8 / u8 and i32 / u32 share a width — the unsigned mark tells them apart.
+        if (GETFTYPE(S, a, i) < 0) { if (GFUNS(S, a, i) != GFUNS(S, b, i)) { return 0; } }
+        if (_fld_ptr_same(S, a, b, i) == 0) { return 0; }
         i = i + 1;
     }
     return 1;
@@ -749,6 +822,131 @@ fn _sfield_tup(S, si, fnoff, uni): i64 {
     return 0;
 }
 
+# One field typed by a name, cursor on its `:` (`uni` 1 for a union; `stp` / `own` the struct's type parameters and
+# source name, 0 / the union's name for a union): under a generic instance's binding a struct's `: T` is the bound
+# type; otherwise a `Vec<T>` / bare `Vec`, a sized scalar, or a type name (`_sfield_named`). 6.7.20: one copy for
+# PARSE_STRUCT_DEF and PARSE_UNION_DEF (the union's was a parallel copy). CHANGELOG [6.7.20]
+fn _sfield_ty(S, si, fnoff, uni, stp, own): i64 {
+    STI(S, GTI(S) + 1);
+    if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
+    var tnoff = PEEKV(S);
+    # v6.3.10 (generic structs): a field `: T` under an active instance binding resolves to the concrete type —
+    # canonical token <0 = scalar -width, >0 = struct sid. Inert (no binding) → the normal field parse.
+    if (uni == 0) { if (_tp_c0 != 0) {
+            var ftc = _tp_resolve(S, tnoff);
+            if (ftc != 0) { return _sfield_bound(S, si, fnoff, ftc); }
+        } }
+    var ftname = L64(S + 0xEC00000 + tnoff);
+    var fscalar = _field_scalar_width(ftname);
+    STI(S, GTI(S) + 1);
+    # v6.4.x Pin 2 — Vec<T> array-typed field. `Vec` (0x636556) followed by `<` (token 19) is a typed handle field:
+    # an 8-byte pointer slot (like Str), element type T recorded in a far-negative sentinel via MKVEC. Non-generic
+    # structs only.
+    if (ftname & 0xFFFFFFFF == 0x636556) {
+        if (PEEKT(S) == 19) {
+            STI(S, GTI(S) + 1);   # consume <
+            var elemc = _vec_field_elem(S, si, fnoff);   # 6.6.17: + a nested `<..>`
+            ADDFIELDTYPED(S, si, fnoff, MKVEC(S, elemc));
+        } else {
+            _bare_vec_field(S, si, fnoff, tnoff);   # 6.7.13: declared below refused (D10 (b))
+        }
+    } elif (fscalar > 0) {
+        _ngt_skip(S);   # 6.7.16 (D7): `g: i64<u8>`
+        # Store as negative width for sized scalars, 0 for i64 (default)
+        if (fscalar < 8) { ADDFIELDTYPED(S, si, fnoff, 0 - fscalar); }
+        else { ADDFIELD(S, si, fnoff); }
+    } else {
+        _ngt_skip(S);   # 6.7.16 (D7): `f: Pt<i64>`, `h: f64<u8>` (a generic struct's list is `_sfield_named`'s)
+        _sfield_named(S, si, fnoff, tnoff, stp, own);   # 6.6.10: refuses an unknown name; 6.7.1: `Box<i32>`
+    }
+    return 0;
+}
+# A struct's `: T` bound by the instance being minted (`ftc`, `_tp_resolve`'s canonical token), cursor on T.
+fn _sfield_bound(S, si, fnoff, ftc): i64 {
+    STI(S, GTI(S) + 1);   # consume the type name
+    _ngt_skip(S);         # 6.7.17 (D6): an instance's `a: T<i64>` — its list stepped (the base said it)
+    if (ftc == 0 - 9) {
+        ADDFIELDFK(S, si, fnoff, 1);   # 6.6.10: `T` bound to f64 is an f64 field
+    } elif (ftc < 0) {
+        var fw = 0 - ftc;
+        if (fw < 8) { ADDFIELDTYPED(S, si, fnoff, 0 - fw); }
+        else { ADDFIELD(S, si, fnoff); }
+    } else {
+        ADDFIELDTYPED(S, si, fnoff, ftc);
+    }
+    return 0;
+}
+# ⛔ 6.7.20's D6 (the user, 2026-12-12: "warn if not --strict; fail if strict") — A STRUCT OR UNION DECLARING ONE
+# FIELD NAME TWICE IS REPORTED, as a fn defined twice is: a warning naming the field and both positions, an error under
+# `--strict` (`_strict_mode`), at the second. It compiled silently: `struct D { x; x; }` is 16 bytes and `d.x` the first
+# (FINDFIELD's first match), while `#derive(Serialize)`'s two decoders disagreed on the second. The layout is unchanged
+# and a name reaches the FIRST field (6.7.20's a1), as every derive does (PP_DFIELD_SHADOW). A minted generic instance
+# (`Box$i32`) is its definition's tokens again: reported once, at the definition. Field `fnoff` at token `ti`, before it
+# is added. (issues/2026-12-11-struct-duplicate-field-name-compiles.md) CHANGELOG [6.7.20]
+fn _sfield_dup(S, si, fnoff, ti, uni): i64 {
+    if (TOKTYP(S, ti) != 2) { return 0; }   # not a name: "expected identifier" is its one error
+    if (_sname_minted(S, si) == 1) { return 0; }
+    var j = FINDFIELD(S, si, fnoff);
+    if (j < 0) { return 0; }
+    if (_strict_mode == 1) { _ew("error:", 6); } else { _ew("warning:", 8); }
+    _err_head_at(S, ti);
+    if (uni == 1) { _ew(": union '", 9); } else { _ew(": struct '", 10); }
+    _sn_pr(S, si + 1);
+    _ew("' declares field '", 18);
+    PRSTR(S + 0xEC00000 + fnoff);
+    _ew("' twice (first at ", 18);
+    _ti_pos_pr(S, _fld_nti_get(S, si, j));
+    if (_strict_mode == 1) {
+        PRSTR("): under --strict a field name is declared once (rename one)\n");
+        _had_error = 1;
+        return 0;
+    }
+    PRSTR(") — a name reaches the FIRST field\n");
+    return 0;
+}
+# Token `ti`'s `line:column` within its file, printed — never a diagnostic's head (FM_LOOKUP keys the record).
+fn _ti_pos_pr(S, ti): i64 {
+    if (ti <= 0) { _ew("?", 1); return 0; }
+    FM_SITE(S, GTLINE(S, ti));
+    PRNUM(_fm_site_line);
+    _ew(":", 1);
+    PRNUM(_err_col(S, GTOFF(S, ti)));
+    return 0;
+}
+# A struct's or a union's body (`uni` 1), cursor on its `{`, through its `}` and the pins of its `**G<..>` fields.
+# 6.7.20: one loop for PARSE_STRUCT_DEF and PARSE_UNION_DEF. CHANGELOG [6.7.20]
+fn _sdef_fields(S, si, uni, stp, own): i64 {
+    if (PEEKT(S) != 13) { ERR_EXPECT(S, 13); }
+    STI(S, GTI(S) + 1);  # consume {
+    var go = 1;
+    while (go == 1) {
+        if (PEEKT(S) == 14) { go = 0; }
+        # v6.5.19: EOF guard — same class as the enum member loop above (the include-length ifdef bug).
+        # `struct`, `struct S`, `struct S {`, `struct S { a` all SIGSEGV'd at 6.5.18.
+        elif (PEEKT(S) == 12) { go = 0; }
+        else {
+            if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
+            var fnoff = PEEKV(S);
+            var fti = GTI(S);
+            var fc0 = GETFCOUNT(S, si);
+            _sfield_dup(S, si, fnoff, fti, uni);   # 6.7.20's D6
+            STI(S, GTI(S) + 1);
+            # Check for type annotation: field: Type
+            if (PEEKT(S) == 49 && TOKTYP(S, GTI(S) + 1) == 8) { _add_ptr_field(S, si, fnoff); }   # 6.6.17: `: *T`
+            elif (PEEKT(S) == 49 && _sfield_alt(S) == 1) { _sfield_tup(S, si, fnoff, uni); }   # 6.7.7: `: (T, ..)`
+            elif (PEEKT(S) == 49) { _sfield_ty(S, si, fnoff, uni, stp, own); }
+            else { ADDFIELD(S, si, fnoff); }
+            _fld_nti_note(S, si, fc0, fti);   # 6.7.20
+            _fld_sep(S, uni);   # 6.7.16 (D69): `;` between fields
+        }
+    }
+    # v6.5.19: verify the brace — the loop can now exit on EOF too. See PARSE_ENUM_DEF.
+    if (PEEKT(S) != 14) { ERR_EXPECT(S, 14); }
+    STI(S, GTI(S) + 1);  # consume }
+    _fld_pp_end(S, si);   # 6.7.16: its `**G<..>` fields' pins, the run closed
+    return 0;
+}
+
 fn PARSE_STRUCT_DEF(S): i64 {
     var _sdefstart = GTI(S);   # v6.3.10: the `struct` token, for generic instance re-emit
     STI(S, GTI(S) + 1);  # consume STRUCT
@@ -776,80 +974,7 @@ fn PARSE_STRUCT_DEF(S): i64 {
     _sdef_tp_ti = _sname_ti + 1;   # 6.6.10: its `<T>`, for _is_own_tparam
     if (_stp != 0) { SSTP(S, si, _stp); SSDS(S, si, _sdefstart + 1); }   # record for instantiation
     if (_sbnd != 0) { SSBND(S, si, _sbnd); }
-    if (PEEKT(S) != 13) { ERR_EXPECT(S, 13); }
-    STI(S, GTI(S) + 1);  # consume {
-    var go = 1;
-    while (go == 1) {
-        if (PEEKT(S) == 14) { go = 0; }
-        # v6.5.19: EOF guard — same class as the enum member loop above (the include-length ifdef bug).
-        # `struct`, `struct S`, `struct S {`, `struct S { a` all SIGSEGV'd at 6.5.18.
-        elif (PEEKT(S) == 12) { go = 0; }
-        else {
-            if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
-            var fnoff = PEEKV(S);
-            STI(S, GTI(S) + 1);
-            # Check for type annotation: field: Type
-            if (PEEKT(S) == 49 && TOKTYP(S, GTI(S) + 1) == 8) { _add_ptr_field(S, si, fnoff); }   # 6.6.17: `: *T`
-            elif (PEEKT(S) == 49 && _sfield_alt(S) == 1) { _sfield_tup(S, si, fnoff, 0); }   # 6.7.7: `: (T, ..)`
-            elif (PEEKT(S) == 49) {
-                STI(S, GTI(S) + 1);
-                if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
-                var tnoff = PEEKV(S);
-                # v6.3.10 (generic structs): a field `: T` under an active instance
-                # binding resolves to the concrete type — canonical token <0 = scalar
-                # -width, >0 = struct sid. Inert (no binding) → the normal field parse.
-                var _ftc = 0;
-                if (_tp_c0 != 0) { _ftc = _tp_resolve(S, tnoff); }
-                if (_ftc != 0) {
-                    STI(S, GTI(S) + 1);   # consume the type name
-                    _ngt_skip(S);         # 6.7.17 (D6): an instance's `a: T<i64>` — its list stepped (the base said it)
-                    if (_ftc == 0 - 9) {
-                        ADDFIELDFK(S, si, fnoff, 1);   # 6.6.10: `T` bound to f64 is an f64 field
-                    } elif (_ftc < 0) {
-                        var _fw = 0 - _ftc;
-                        if (_fw < 8) { ADDFIELDTYPED(S, si, fnoff, 0 - _fw); }
-                        else { ADDFIELD(S, si, fnoff); }
-                    } else {
-                        ADDFIELDTYPED(S, si, fnoff, _ftc);
-                    }
-                } else {
-                    # Check scalar types first
-                    var ftname = L64(S + 0xEC00000 + tnoff);
-                    var fscalar = _field_scalar_width(ftname);
-                    STI(S, GTI(S) + 1);
-                    # v6.4.x Pin 2 — Vec<T> array-typed field. `Vec` (0x636556)
-                    # followed by `<` (token 19) is a typed handle field: an
-                    # 8-byte pointer slot (like Str), element type T recorded in
-                    # a far-negative sentinel via MKVEC. Non-generic structs only.
-                    if (ftname & 0xFFFFFFFF == 0x636556) {
-                        if (PEEKT(S) == 19) {
-                            STI(S, GTI(S) + 1);   # consume <
-                            var elemc = _vec_field_elem(S, si, fnoff);   # 6.6.17: + a nested `<..>`
-                            var _vsent = MKVEC(S, elemc);
-                            ADDFIELDTYPED(S, si, fnoff, _vsent);
-                        } else {
-                            _bare_vec_field(S, si, fnoff, tnoff);   # 6.7.13: declared below refused (D10 (b))
-                        }
-                    } elif (fscalar > 0) {
-                        _ngt_skip(S);   # 6.7.16 (D7): `g: i64<u8>`
-                        # Store as negative width for sized scalars, 0 for i64 (default)
-                        if (fscalar < 8) { ADDFIELDTYPED(S, si, fnoff, 0 - fscalar); }
-                        else { ADDFIELD(S, si, fnoff); }
-                    } else {
-                        _ngt_skip(S);   # 6.7.16 (D7): `f: Pt<i64>`, `h: f64<u8>` (a generic struct's list is `_sfield_named`'s)
-                        _sfield_named(S, si, fnoff, tnoff, _stp, _sown);   # 6.6.10: refuses an unknown name; 6.7.1: `Box<i32>`
-                    }
-                }
-            } else {
-                ADDFIELD(S, si, fnoff);
-            }
-            _fld_sep(S, 0);   # 6.7.16 (D69): `;` between fields
-        }
-    }
-    # v6.5.19: verify the brace — the loop can now exit on EOF too. See PARSE_ENUM_DEF.
-    if (PEEKT(S) != 14) { ERR_EXPECT(S, 14); }
-    STI(S, GTI(S) + 1);  # consume }
-    _fld_pp_end(S, si);   # 6.7.16: its `**G<..>` fields' pins, the run closed
+    _sdef_fields(S, si, 0, _stp, _sown);
     _sdef_tp_ti = _sv_tp_ti;
     if (_sdef_bb > 0) { SSBB(S, si, _sdef_bb); }   # 6.7.1 (C3)
     _sdef_bb = _sv_sbb;
@@ -875,55 +1000,7 @@ fn PARSE_UNION_DEF(S): i64 {
     _sdef_tp_ti = _uname_ti + 1;   # 6.6.10: its `<T>`, for _is_own_tparam
     # Set union flag (high bit of fcount)
     S64(S + 0x1A8018 + si * 8, 1 << 63);
-    if (PEEKT(S) != 13) { ERR_EXPECT(S, 13); }
-    STI(S, GTI(S) + 1);
-    var go = 1;
-    while (go == 1) {
-        if (PEEKT(S) == 14) { go = 0; }
-        # v6.5.19: EOF guard — the union twin of the struct loop above (the include-length ifdef bug).
-        elif (PEEKT(S) == 12) { go = 0; }
-        else {
-            if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
-            var fnoff = PEEKV(S);
-            STI(S, GTI(S) + 1);
-            if (PEEKT(S) == 49 && TOKTYP(S, GTI(S) + 1) == 8) { _add_ptr_field(S, si, fnoff); }   # 6.6.17: `: *T`
-            elif (PEEKT(S) == 49 && _sfield_alt(S) == 1) { _sfield_tup(S, si, fnoff, 1); }   # 6.7.7: refused
-            elif (PEEKT(S) == 49) {
-                STI(S, GTI(S) + 1);
-                if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
-                var tnoff = PEEKV(S);
-                var ftname = L64(S + 0xEC00000 + tnoff);
-                var fscalar = _field_scalar_width(ftname);
-                STI(S, GTI(S) + 1);
-                # v6.4.x Pin 2 — Vec<T> array-typed field (PARSE_UNION_DEF
-                # parallel copy of the PARSE_STRUCT_DEF branch).
-                if (ftname & 0xFFFFFFFF == 0x636556) {
-                    if (PEEKT(S) == 19) {
-                        STI(S, GTI(S) + 1);   # consume <
-                        var elemc = _vec_field_elem(S, si, fnoff);   # 6.6.17: + a nested `<..>`
-                        var _vsent = MKVEC(S, elemc);
-                        ADDFIELDTYPED(S, si, fnoff, _vsent);
-                    } else {
-                        _bare_vec_field(S, si, fnoff, tnoff);   # 6.7.13: declared below refused (D10 (b))
-                    }
-                } elif (fscalar > 0) {
-                    _ngt_skip(S);   # 6.7.16: `g: i64<u8>`, as PARSE_STRUCT_DEF's (D7)
-                    if (fscalar < 8) { ADDFIELDTYPED(S, si, fnoff, 0 - fscalar); }
-                    else { ADDFIELD(S, si, fnoff); }
-                } else {
-                    _ngt_skip(S);   # 6.7.16: `f: Pt<i64>`, as PARSE_STRUCT_DEF's (D7)
-                    _sfield_named(S, si, fnoff, tnoff, 0, noff);   # 6.6.10: refuses an unknown name; 6.7.1: `Box<i32>`
-                }
-            } else {
-                ADDFIELD(S, si, fnoff);
-            }
-            _fld_sep(S, 1);   # 6.7.16 (D69): `;` between fields
-        }
-    }
-    # v6.5.19: verify the brace — the loop can now exit on EOF too. See PARSE_ENUM_DEF.
-    if (PEEKT(S) != 14) { ERR_EXPECT(S, 14); }
-    STI(S, GTI(S) + 1);
-    _fld_pp_end(S, si);   # 6.7.16: as PARSE_STRUCT_DEF's
+    _sdef_fields(S, si, 1, 0, noff);
     _sdef_tp_ti = _sv_tp_ti;
     _chk_struct_redef(S, _uprev, sid, _uname_ti);
     return 0;

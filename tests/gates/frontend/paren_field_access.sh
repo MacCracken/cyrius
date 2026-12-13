@@ -537,7 +537,57 @@ crc=0; "$CC" --syntax-only < "$T/FS11.cyr" > /dev/null 2> "$T/FS11.err" || crc=$
 if [ "$crc" -ne 0 ] && [ "$(grep -c '^error' "$T/FS11.err" || true)" -eq 1 ] && grep -qF "<source>:2:69: $FA" "$T/FS11.err"; then ok "FS11 --syntax-only refuses the step (s).a = 3"
 else bad "FS11 --syntax-only: rc $crc: $(grep '^error' "$T/FS11.err" | head -2 | tr '\n' '|')"; fi
 
-FLOOR=76   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store)
+# 6.7.20 (met by the fe lane landing issues/2026-11-16-must-use-warns-on-question-mark-propagation.md): a postfix `?` on a
+# parenthesised method call STATEMENT propagates as the unwrapped `s.m(x)?;` does — `(s).chk(x)?;`, `(*p).chk(x)?;`,
+# `(mk()).chk(x)?;` (a #must_use method: silent, as `s.m(x)?;`), and a method with no `: Result` on its return. It was
+# "expected ';', got '?'" (`_stmt_paren_field` stepped `;` after the factor, without the statement's `?` tail). QS2: a
+# discarded `(s).chk(x);` still warns, once. The tree before the fix -> QS1 RED on every leg (four refusals).
+printf '%s\n' 'include "lib/result.cyr"' 'struct St { a; }' 'var G = 0;' 'impl St {' '    #must_use' \
+  '    fn chk(self, x): Result { if (x < 0) { return Err(9); } G = G + 1; return Ok(x * 2); }' \
+  '    fn bx(self, x) { if (x < 0) { return Err(5); } G = G + 100; return Ok(x); }' '}' \
+  'fn mk(): St { var t: St = St { 3 }; return t; }' \
+  'fn o1(x): Result { var s = St { 1 }; (s).chk(x)?; return Ok(x + 1); }' \
+  'fn o3(x): Result { var s = St { 1 }; (s).bx(x)?; return Ok(x + 1); }' \
+  'fn o4(x): Result { var s = St { 1 }; var p: *St = &s; (*p).chk(x)?; return Ok(x + 1); }' \
+  'fn o5(x): Result { (mk()).chk(x)?; return Ok(x + 1); }' \
+  'var t, v = o1(0 - 1);' 'var t2, v2 = o1(3);' 'var t5, v5 = o3(0 - 1);' 'var t6, v6 = o3(3);' \
+  'var t7, v7 = o4(0 - 1);' 'var t8, v8 = o4(3);' 'var t9, v9 = o5(0 - 1);' 'var ta, va = o5(3);' \
+  'syscall(60, v + v2 * 10 + v5 + v6 * 10 + v7 + v8 + v9 + va + G);' > "$T/QS1.cyr"
+runs QS1 223 "(s).chk(x)?; (*p).chk(x)?; (mk()).chk(x)?; (s).bx(x)?; propagate (expected ';', got '?' before)"
+for leg in $(legs); do
+    if [ "$(grep -c '^warning' "$T/QS1.$leg.err" || true)" -ne 0 ]; then bad "QS1 ($leg): a warning: $(grep '^warning' "$T/QS1.$leg.err" | head -1)"; fi
+done
+printf '%s\n' 'include "lib/result.cyr"' 'struct St { a; }' 'impl St {' '    #must_use' \
+  '    fn chk(self, x): Result { if (x < 0) { return Err(9); } return Ok(x * 2); }' '}' \
+  'fn o6(x): Result { var s = St { 1 }; (s).chk(x); return Ok(x + 1); }' \
+  'var t, v = o6(3);' 'syscall(60, v);' > "$T/QS2.cyr"
+rows=$((rows + 1))
+crc=0; "$CC" < "$T/QS2.cyr" > "$T/QS2.bin" 2> "$T/QS2.err" || crc=$?
+if [ "$crc" -eq 0 ] && [ "$(grep -c '^warning' "$T/QS2.err" || true)" -eq 1 ] \
+   && grep -qF "warning:<source>:7:48: #must_use result of 'St.chk' is discarded" "$T/QS2.err"; then ok "QS2 a discarded (s).chk(x); still warns"
+else bad "QS2 (s).chk(x);: rc $crc: $(grep -E '^(warning|error)' "$T/QS2.err" | head -3 | tr '\n' '|')"; fi
+# QS3 (the 6.7.20 fe review): the `?` tail is taken only by a chain ENDING at a method call. A call-free field read
+# through parentheses followed by `?` stays refused as in 6.7.19 (6.7.15's D60: a field read alone is not a statement):
+# `(s).a?;`, `(*p).a?;`, `(mkq()).a?;`, `(s).t.b?;`, and `(s).me().a?;` (a field read after the call) — each "expected
+# ';', got '?'" at its `?`. The first QS1 commit took the tail for any chain: all five built (rc 0) and the value-form
+# `?` read the field's word as a Result pointer (SIGSEGV). Measured: CYCC = the lane's cycc before the fix -> QS3 RED
+# (x86_64, pe).
+printf '%s\n' 'include "lib/result.cyr"' 'struct Tq { b; }' 'struct Sq { a; t: Tq; }' 'impl Sq {' \
+  '    fn me(self): *Sq { return self; }' '}' 'fn mkq(): Sq { var s: Sq; s.a = 1; return s; }' \
+  'fn q1(x): Result { var s: Sq; s.a = 1; (s).a?; return Ok(4); }' \
+  'fn q2(x): Result { var s: Sq; var p: *Sq = &s; (*p).a?; return Ok(4); }' \
+  'fn q3(x): Result { (mkq()).a?; return Ok(4); }' \
+  'fn q4(x): Result { var s: Sq; s.t.b = 1; (s).t.b?; return Ok(4); }' \
+  'fn q5(x): Result { var s: Sq; s.a = 1; (s).me().a?; return Ok(4); }' \
+  'var t, v = q1(0);' 'syscall(60, v);' > "$T/QS3.cyr"
+refused QS3 "<source>:8:45: expected ';', got '?'" "(s).a?; (*p).a?; (mkq()).a?; (s).t.b?; (s).me().a?; stay refused" 5
+for leg in $(legs); do
+    for at in 9:54 10:29 11:49 12:50; do
+        grep -qF "error:<source>:$at: expected ';', got '?'" "$T/QS3.$leg.err" || bad "QS3 ($leg): no refusal at $at"
+    done
+done
+
+FLOOR=79   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS3
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a .field / .m() after parentheses around a struct value reads it as unwrapped (D24 (a)), a non-struct / a store / a top-level struct result refused once by name; a parenthesised assignment destination refused once by name (D19); a call-free field-read statement through parentheses refused once by name (D60); a known &f callee's *S read through the wrap; a subscript store through parentheses refused once in the read's words (D22) ($skips legs skipped)"
+echo "PASS: $G — $rows rows: a .field / .m() after parentheses around a struct value reads it as unwrapped (D24 (a)), a non-struct / a store / a top-level struct result refused once by name; a parenthesised assignment destination refused once by name (D19); a call-free field-read statement through parentheses refused once by name (D60); a known &f callee's *S read through the wrap; a subscript store through parentheses refused once in the read's words (D22); a postfix \`?\` on a parenthesised method-call statement propagates, on a field read stays refused ($skips legs skipped)"

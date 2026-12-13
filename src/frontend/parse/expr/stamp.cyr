@@ -314,8 +314,10 @@ fn _NEG_INTRIN_KIND(t): i64 {
 # builtin results into float compares, and 41 ecosystem sites compare those bit patterns on
 # purpose (hex constants, hisab's -0 check, ganita's `f64_floor(v) == v`) — NaN and ±0 would
 # change meaning. So a builtin-vs-builtin `<` stays an INTEGER compare (wrong for negative
-# values); the guide says so. A leaked argument estype that is not the builtin's own float
-# type is dropped (a struct id there dispatched an operator overload; an f32 one an f32 op).
+# values) — always for `f32_from(c) < x` — unless the last argument left the builtin's own float
+# type (kept below: an IEEE compare, as `f64_from` / `f32_to` always are); the guide says so
+# (CHANGELOG [6.7.20]). A leaked argument estype that is not the builtin's own float type is
+# dropped (a struct id there dispatched an operator overload; an f32 one an f32 op).
 # Kind 3 is the untyped-float-variable load marker (_UFV_*), which types nothing: it only
 # lets unary minus warn. CHANGELOG [6.6.10]
 var _fbr_k = 0;

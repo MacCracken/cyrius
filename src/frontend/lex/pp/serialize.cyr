@@ -18,6 +18,35 @@ fn PP_DERIVE_NOFIELDS(S): i64 {
     return 0;
 }
 
+# ⛔ 6.7.20's a1 (with the user's D6, 2026-12-12) — A FIELD NAME DECLARED TWICE REACHES THE FIRST FIELD, IN EVERY
+# DERIVE. 1 when field `fi`'s name is an earlier field's: it has no key, no accessor and no codec arm of its own (the
+# parser warns, or refuses under --strict: `_sfield_dup`). `struct D { x; x; }`'s scanner filled the first field, its
+# pairs form both (5 and 5), its writer wrote `"x"` twice and its accessors defined `D_x` twice, the last definition —
+# the second field — winning. Now both decoders give 5 and 0, `D_to_json` writes one `"x"`, and `D_x` reads offset 0,
+# as `d.x` does. The layout is unchanged: the second field keeps its bytes, zeroed by the decoders. Read from
+# `_pp_dshadow`, which each derive body fills once (PP_DSHADOW_SCAN): the compare is quadratic in the fields, and a
+# body asks it of every field in several loops. CHANGELOG [6.7.20]
+var _pp_dshadow[256];   # one byte per field: a top-level array, N*8 bytes under cycc, N under cybs — 256 fits both
+fn PP_DFIELD_SHADOW(S, fi): i64 {
+    if (fi >= 256) { return 0; }
+    return load8(&_pp_dshadow + fi);
+}
+# Fill `_pp_dshadow` for the struct the field tables hold (`fc` fields, at most 256: PP_DERIVE_FIELDS' cap).
+fn PP_DSHADOW_SCAN(S, fc): i64 {
+    var i = 0;
+    while (i < fc) {
+        var sh = 0;
+        var j = 0;
+        while (j < i) {
+            if (PP_CSEQ(S + 0x1FC000 + j * 32, S + 0x1FC000 + i * 32) == 1) { sh = 1; j = i; }
+            j = j + 1;
+        }
+        if (i < 256) { store8(&_pp_dshadow + i, sh); }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # This body emits `T_from_json_str` (Serialize, Deserialize, any stack of them): mark the
     # registration PP_PARSE_STRUCT_DEF just made, so PP_DNEST_SCAN calls only a decoder that exists
@@ -45,6 +74,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # therefore needs `lib/result.cyr` in scope.
     if (_pp_decl_is_enum == 1) { return PP_DERIVE_ENUM_BODY(S, out, op); }
     if (field_count == 0) { return PP_DERIVE_NOFIELDS(S); }
+    PP_DSHADOW_SCAN(S, field_count);   # 6.7.20's a1
     # Aliases: sname=S+0x197020, names=S+0x1FC000, types=S+0x1FE000, offsets=S+0x200000
     # v6.4.x R2 — emit the shared Vec<primitive> JSON-array decode helper(s) ONCE per
     # compilation, only for the element kinds actually present. Each takes a byte-ptr at
@@ -58,8 +88,10 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     var _vqi = 0;
     while (_vqi < field_count) {
         var _vek = _pp_vec_elem(S, S + 0x1FE000 + _vqi * 32);
-        if (_vek == 200) { _needf = 1; }
-        if (_vek >= 8) { if (_vek <= 64) { _needi = 1; } }
+        if (PP_DFIELD_SHADOW(S, _vqi) == 0) {   # 6.7.20's a1
+            if (_vek == 200) { _needf = 1; }
+            if (_vek >= 8) { if (_vek <= 64) { _needi = 1; } }
+        }
         # v6.4.x R3 — Vec<Str> (kind 201) is the only remaining unsupported element (R2
         # added int/f64; R3 added Vec<#derive-struct> = kind 300). Reject it up front with
         # an HONEST diagnostic rather than letting the raw "Vec<Str>" string reach
@@ -159,29 +191,17 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     var _has_f64 = 0;
     var _hf = 0;
     while (_hf < field_count) {
-        if (PP_DFIELD_FLT(S, _hf) > 0) { _has_f64 = 1; }
-        if (_pp_vec_elem(S, S + 0x1FE000 + _hf * 32) == 200) { _has_f64 = 1; }
+        if (PP_DFIELD_SHADOW(S, _hf) == 0) {   # 6.7.20's a1
+            if (PP_DFIELD_FLT(S, _hf) > 0) { _has_f64 = 1; }
+            if (_pp_vec_elem(S, S + 0x1FE000 + _hf * 32) == 200) { _has_f64 = 1; }
+        }
         _hf = _hf + 1;
     }
     if (_has_f64 == 1) { op = op + PP_EMIT_STR(out, op, "var _dfb[80];\n"); }
     # For each field
     var fi = 0;
     while (fi < field_count) {
-        var is_first = 0;
-        if (fi == 0) { is_first = 1; }
-        # str_builder_add_cstr(sb, "{\"name\":" or ",\"name\":");
-        op = op + PP_EMIT_STR(out, op, "str_builder_add_cstr(sb, \"");
-        if (is_first == 1) { store8(out + op, 123); op = op + 1; }
-        else { store8(out + op, 44); op = op + 1; }
-        # Escaped field name: \"fieldname\":
-        store8(out + op, 92); op = op + 1;
-        store8(out + op, 34); op = op + 1;
-        op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
-        store8(out + op, 92); op = op + 1;
-        store8(out + op, 34); op = op + 1;
-        store8(out + op, 58); op = op + 1;
-        op = op + PP_EMIT_STR(out, op, "\");\n");
-        op = PP_DSER_FIELD(S, out, op, fi);
+        if (PP_DFIELD_SHADOW(S, fi) == 0) { op = PP_DSER_KEY(S, out, op, fi); }   # 6.7.20's a1: the first field only
         fi = fi + 1;
     }
     # Close 2-arg form
@@ -213,10 +233,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     op = PP_DPAIRS_VARS(S, out, op, field_count);
     fi = 0;
     while (fi < field_count) {
-        op = op + PP_EMIT_STR(out, op, "v = bayan_json_get_by_str(pairs, str_from(\"");   # 6.7.17: bayan 1.11.0 deprecates the bare name (the same answer). CHANGELOG [6.7.17]
-        op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
-        op = op + PP_EMIT_STR(out, op, "\"));\n");
-        op = PP_DPAIRS_FIELD(S, out, op, fi);
+        if (PP_DFIELD_SHADOW(S, fi) == 0) { op = PP_DPAIRS_KEY(S, out, op, fi); }   # 6.7.20's a1: the first field only
         fi = fi + 1;
     }
     op = PP_DVEC_END(S, out, op, field_count, 0);
@@ -315,6 +332,22 @@ fn PP_DFKIND(S, fi): i64 {
     if (PP_DFIELD_CSTR(S, fi) == 1) { return 7; }
     return 8;
 }
+# `T_to_json`'s key and value for field `fi`: `str_builder_add_cstr(sb, "{\"name\":")` for the first field (`,` before
+# any other), then PP_DSER_FIELD. A field whose name an earlier field has writes nothing (PP_DFIELD_SHADOW).
+fn PP_DSER_KEY(S, out, op, fi): i64 {
+    op = op + PP_EMIT_STR(out, op, "str_builder_add_cstr(sb, \"");
+    if (fi == 0) { store8(out + op, 123); op = op + 1; }
+    else { store8(out + op, 44); op = op + 1; }
+    # Escaped field name: \"fieldname\":
+    store8(out + op, 92); op = op + 1;
+    store8(out + op, 34); op = op + 1;
+    op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
+    store8(out + op, 92); op = op + 1;
+    store8(out + op, 34); op = op + 1;
+    store8(out + op, 58); op = op + 1;
+    op = op + PP_EMIT_STR(out, op, "\");\n");
+    return PP_DSER_FIELD(S, out, op, fi);
+}
 # `T_to_json`'s field `fi` (after its `"name":`):
 #   untyped / a builtin integer — a bare JSON number through str_builder_add_int, a narrow field at its width
 #     (v5.9.30, agnosys 1.1.12: the arm emitted `<type>_to_json_sb(..)`, which no primitive has — SIGILL); ⛔ 6.6.8
@@ -397,6 +430,14 @@ fn PP_DVGET(out, op, fi): i64 {
     op = op + PP_EMIT_STR(out, op, ")");
     return op;
 }
+# The pairs form's key lookup and field `fi` (a field whose name an earlier field has is never read: PP_DFIELD_SHADOW).
+fn PP_DPAIRS_KEY(S, out, op, fi): i64 {
+    # 6.7.17: bayan 1.11.0 deprecates the bare name (the same answer). CHANGELOG [6.7.17]
+    op = op + PP_EMIT_STR(out, op, "v = bayan_json_get_by_str(pairs, str_from(\"");
+    op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
+    op = op + PP_EMIT_STR(out, op, "\"));\n");
+    return PP_DPAIRS_FIELD(S, out, op, fi);
+}
 # The pairs form's field `fi`, `v` holding bayan_json_get_by_str's Str for its key (0 for a missing key):
 #   untyped / a builtin integer — PP_DPAIRS_INT, the scanner's reading (v5.9.35: a typed integer was taken for a nested
 #     struct, `i64_from_json` undefined; 6.7.19: it was str_to_int(v)); f64 / f32 PP_DFLT_PAIRS (v6.3.40); bool
@@ -460,17 +501,23 @@ fn PP_DSCAN_KEYS(S, out, op, field_count): i64 {
     op = op + PP_EMIT_STR(out, op, "\");\n");
     i = 0;
     while (i < field_count) {
-        var o0 = op;
-        op = op + PP_EMIT_STR(out, op, "if (_fi == ");
-        op = op + PP_EMIT_INT(out, op, i);
-        op = op + PP_EMIT_STR(out, op, ") {\n");
-        var o1 = op;
-        op = PP_DSCAN_FIELD(S, out, op, i);
-        if (op == o1) { op = o0; } else { op = op + PP_EMIT_STR(out, op, "}\n"); }
+        # 6.7.20's a1: `_cy_json_key` answers the FIRST field of a name, so a later one of it has no arm
+        if (PP_DFIELD_SHADOW(S, i) == 0) { op = PP_DSCAN_ARM(S, out, op, i); }
         i = i + 1;
     }
     op = op + PP_EMIT_STR(out, op, "_p = _cy_json_skipval(json, _p);\n");
     return op;
+}
+# The scanner's `if (_fi == fi) { .. }` arm, none when the field's arm is empty.
+fn PP_DSCAN_ARM(S, out, op, fi): i64 {
+    var o0 = op;
+    op = op + PP_EMIT_STR(out, op, "if (_fi == ");
+    op = op + PP_EMIT_INT(out, op, fi);
+    op = op + PP_EMIT_STR(out, op, ") {\n");
+    var o1 = op;
+    op = PP_DSCAN_FIELD(S, out, op, fi);
+    if (op == o1) { return o0; }
+    return op + PP_EMIT_STR(out, op, "}\n");
 }
 # The scanner's field `fi`, `_p` at its value's first byte:
 #   untyped / a builtin integer — `_cy_jdec_int`, `-`? digits stored at the field's width (v5.9.35 / v5.9.36: a typed
@@ -581,7 +628,7 @@ fn PP_DVEC_DEC(out, op, off, vk, src): i64 {
 fn PP_DHAS_KIND(S, field_count, k): i64 {
     var i = 0;
     while (i < field_count) {
-        if (PP_DFKIND(S, i) == k) { return 1; }
+        if (PP_DFKIND(S, i) == k) { if (PP_DFIELD_SHADOW(S, i) == 0) { return 1; } }   # 6.7.20's a1
         i = i + 1;
     }
     return 0;
@@ -611,7 +658,7 @@ fn PP_DVEC_END(S, out, op, field_count, fill): i64 {
     if (PP_DNEED_VOK(S, field_count) == 0) { return op; }
     var i = 0;
     while (i < field_count) {
-        if (fill == 1) { if (PP_DFKIND(S, i) == 2) {
+        if (fill == 1) { if (PP_DFKIND(S, i) == 2 && PP_DFIELD_SHADOW(S, i) == 0) {   # 6.7.20's a1: as the pairs form
                 op = op + PP_EMIT_STR(out, op, "_vok = _vok & _cy_vecfill(ptr + ");
                 op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + i * 8));
                 op = op + PP_EMIT_STR(out, op, ");\n");
@@ -682,7 +729,7 @@ fn PP_DVECS_HELPERS(out, op): i64 {
 fn PP_DKIND_SHARED(S, out, op, field_count): i64 {
     var i = 0;
     while (i < field_count) {
-        op = PP_DKIND_ONE(out, op, PP_DFKIND(S, i));
+        if (PP_DFIELD_SHADOW(S, i) == 0) { op = PP_DKIND_ONE(out, op, PP_DFKIND(S, i)); }   # 6.7.20's a1
         i = i + 1;
     }
     return op;
@@ -717,8 +764,10 @@ fn PP_DPAIRS_VARS(S, out, op, field_count): i64 {
     var q = 0;
     var i = 0;
     while (i < field_count) {
-        if (_pp_vec_elem(S, S + 0x1FE000 + i * 32) == 300) { vs = 1; }
-        if (PP_DPAIRS_NEEDQ(S, i) == 1) { q = 1; }
+        if (PP_DFIELD_SHADOW(S, i) == 0) {   # 6.7.20's a1
+            if (_pp_vec_elem(S, S + 0x1FE000 + i * 32) == 300) { vs = 1; }
+            if (PP_DPAIRS_NEEDQ(S, i) == 1) { q = 1; }
+        }
         i = i + 1;
     }
     if (vs == 1) { op = op + PP_EMIT_STR(out, op, "var json = 0;\nvar _p = 0;\n"); }

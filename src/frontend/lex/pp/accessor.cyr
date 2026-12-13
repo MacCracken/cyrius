@@ -365,39 +365,45 @@ fn PP_DERIVE_ACCESSORS_BODY(S, out, op): i64 {
     # requiring 2N hand-written re-exports the author never wrote.
     var vis = "";
     if (_pp_decl_public == 1) { vis = "public "; }
+    PP_DSHADOW_SCAN(S, field_count);   # 6.7.20's a1
     var fi = 0;
     while (fi < field_count) {
-        var off = load64(S + 0x200000 + fi * 8);
-        op = op + PP_EMIT_STR(out, op, vis);
-        op = op + PP_EMIT_STR(out, op, "fn ");
-        op = op + PP_EMIT_STR(out, op, S + 0x197020);
-        store8(out + op, 95); op = op + 1;
-        op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
-        var fbits = PP_DFIELD_BITS(S, fi);
-        var fbool = _pp_is_bool_ty(S + 0x1FE000 + fi * 32);   # 6.7.3: typed bool accessors
-        if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p): bool { "); }
-        else { op = op + PP_EMIT_STR(out, op, "(p) { "); }
-        op = PP_DERIVE_EMIT_CHK(S, out, op);
-        op = PP_DGETTER_EXPR(out, op, fbits, off, PP_DFIELD_ZX(S, fi));   # 6.7.10: u8..u32 / f32 zero-extend
-        if (fbool == 1) { op = op + PP_EMIT_STR(out, op, " != 0"); }
-        op = op + PP_EMIT_STR(out, op, "; }\n");
-        # v6.5.71: record the GETTER for auto-inlining. The name is emitted in pieces and
-        # never exists as one string, so it is hashed the same way — see `_pp_inl_hash3`.
-        _pp_inl_add(_pp_inl_hash3(S + 0x197020, 0, S + 0x1FC000 + fi * 32));
-        op = op + PP_EMIT_STR(out, op, vis);
-        op = op + PP_EMIT_STR(out, op, "fn ");
-        op = op + PP_EMIT_STR(out, op, S + 0x197020);
-        op = op + PP_EMIT_STR(out, op, "_set_");
-        op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
-        if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p, v: bool) { store"); }
-        else { op = op + PP_EMIT_STR(out, op, "(p, v) { store"); }
-        op = op + PP_EMIT_INT(out, op, fbits);
-        op = op + PP_EMIT_STR(out, op, "(p + ");
-        op = op + PP_EMIT_INT(out, op, off);
-        op = op + PP_EMIT_STR(out, op, ", v); return 0; }\n");
-        _pp_inl_add(_pp_inl_hash3(S + 0x197020, "set_", S + 0x1FC000 + fi * 32));
+        if (PP_DFIELD_SHADOW(S, fi) == 0) { op = PP_DACC_ONE(S, out, op, fi, vis); }   # 6.7.20's a1: the first only
         fi = fi + 1;
     }
+    return op;
+}
+# Field `fi`'s getter and setter (`vis` "public " or "").
+fn PP_DACC_ONE(S, out, op, fi, vis): i64 {
+    var off = load64(S + 0x200000 + fi * 8);
+    op = op + PP_EMIT_STR(out, op, vis);
+    op = op + PP_EMIT_STR(out, op, "fn ");
+    op = op + PP_EMIT_STR(out, op, S + 0x197020);
+    store8(out + op, 95); op = op + 1;
+    op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
+    var fbits = PP_DFIELD_BITS(S, fi);
+    var fbool = _pp_is_bool_ty(S + 0x1FE000 + fi * 32);   # 6.7.3: typed bool accessors
+    if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p): bool { "); }
+    else { op = op + PP_EMIT_STR(out, op, "(p) { "); }
+    op = PP_DERIVE_EMIT_CHK(S, out, op);
+    op = PP_DGETTER_EXPR(out, op, fbits, off, PP_DFIELD_ZX(S, fi));   # 6.7.10: u8..u32 / f32 zero-extend
+    if (fbool == 1) { op = op + PP_EMIT_STR(out, op, " != 0"); }
+    op = op + PP_EMIT_STR(out, op, "; }\n");
+    # v6.5.71: record the GETTER for auto-inlining. The name is emitted in pieces and
+    # never exists as one string, so it is hashed the same way — see `_pp_inl_hash3`.
+    _pp_inl_add(_pp_inl_hash3(S + 0x197020, 0, S + 0x1FC000 + fi * 32));
+    op = op + PP_EMIT_STR(out, op, vis);
+    op = op + PP_EMIT_STR(out, op, "fn ");
+    op = op + PP_EMIT_STR(out, op, S + 0x197020);
+    op = op + PP_EMIT_STR(out, op, "_set_");
+    op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
+    if (fbool == 1) { op = op + PP_EMIT_STR(out, op, "(p, v: bool) { store"); }
+    else { op = op + PP_EMIT_STR(out, op, "(p, v) { store"); }
+    op = op + PP_EMIT_INT(out, op, fbits);
+    op = op + PP_EMIT_STR(out, op, "(p + ");
+    op = op + PP_EMIT_INT(out, op, off);
+    op = op + PP_EMIT_STR(out, op, ", v); return 0; }\n");
+    _pp_inl_add(_pp_inl_hash3(S + 0x197020, "set_", S + 0x1FC000 + fi * 32));
     return op;
 }
 

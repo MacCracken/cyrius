@@ -110,13 +110,21 @@ or after unary minus: `f64_sqrt(u) * 2.0`, `f64_sin(z) - f64_cos(z)`, `2.0 * f64
 builtin's arguments were typed. Until 6.6.10 they were INTEGER operations over the bit
 patterns — `f64_sqrt(u) * f64_sqrt(u)` was 0 and `f64_sin(0) - f64_cos(0)` -4.0 — and the
 answer depended on the ORDER of the arguments (`f64_add(p, u)` took the last argument's
-type). The result is still not a typed *value*: `==`, `!=`, `<` … on builtin results remain
-INTEGER compares of the bit patterns (so `f64_neg(z) == z` is 0 for z = 0.0, and
-`f64_neg(a) < f64_neg(b)` is wrong for negative values — compare with `f64_lt` /
-`f64_gt` / `f64_eq` / `f64_le` / `f64_ge`), and `var x = f64_sqrt(u);` declares an untyped
-`x` (declare it `: f64` to make later arithmetic on it float). Code that wants the integer
-ulp distance of two results goes through an untyped variable first:
-`var a = f64_atan(x); d = a - b;`.
+type). The result is still not a typed *value*: it keeps the type its LAST argument left only
+when that is the builtin's own float type. So, as a comparison's left operand (a comparison is
+typed by its left operand), a float builtin's result is an IEEE compare only when its last
+argument is a float of the builtin's result type — a typed one or a float literal:
+`f64_floor(w) < e` with `w: f64`, `f64_neg(a) < f64_neg(b)` with `a, b: f64`,
+`f64_neg(1.0) < f64_neg(2.0)` — and always for `f64_from` and `f32_to`. Otherwise it compares
+the bit patterns as integers: with untyped `z`, `a` and `b`, `f64_neg(z) == z` is 0 for z = 0.0
+and `f64_neg(a) < f64_neg(b)` is wrong for negative values, and `f32_from(c) < x` (`x: f32`) is
+always an integer compare (`f32_from(0.5) < x` is 1 for x = -1.0). Bind the result to a `: f64`
+or `: f32` local first (`var n: f64 = f64_neg(z);`), or compare with `f64_lt` / `f64_gt` /
+`f64_eq` / `f64_le` / `f64_ge`. (Through 6.7.19 this note said every such compare was an integer
+one, which a typed argument's is not; tests/tcyr/crossos/f64_builtin_result_typing.tcyr pins both
+halves.) Likewise `var x = f64_sqrt(u);` declares an untyped `x` (declare it `: f64` to make
+later arithmetic on it float). Code that wants the integer ulp distance of two results goes
+through an untyped variable first: `var a = f64_atan(x); d = a - b;`.
 
 An integer CONSTANT stored into an `f64` / `f32` slot keeps its integer bits — `var t: f64 =
 1;`, `t = 1;`, `p.x = 1;` (an `f64` field) and `P { 1, 2 }` store `0x1`, a subnormal — and
@@ -166,6 +174,16 @@ So do the saturating / checked `+| +? -| -? *| *?` (6.7.16, the user's decision 
 multiplies integers and `(n +| x) < 3` compares them, with no warning. Through 6.7.15 their result kept an f64 right
 operand's type, so `* 3` took the f64 arm (*f64 arithmetic with a non-f64 right operand*). An operand's own mix still
 warns (`n +| x * 3`: the `x * 3`). Only `+ - * /` keep an f64 right operand's type (they have f64 forms).
+
+**A truth test of a float tests its bits.** A bare condition (`if (x)`, `elif`, `while`, `do .. while`, a `for`
+condition, an if-expression's condition), an operand of `&&` / `||` and `!x` test the value's 64-bit word for zero,
+not the number: `-0.0` (`0x8000000000000000`) is true and `!(-0.0)` is 0, where `x != 0.0` says both zeros are zero
+(an `f32`'s whole 8-byte slot is tested, not its binary32). Since 6.7.20 each warns when the value tested is a float —
+a typed `f64` / `f32` (a variable, parameter, field, global or `: f64` call), an expression of one (`if (a * b)`,
+`while (a - b)`, `n > 0 && -x`, `d * e || n`) or a float builtin's result: `a truth test of a float tests its bits
+(-0.0 is true) - compare with 0.0`. The value is unchanged; write `x != 0.0` (`x == 0.0` for `!x`). A comparison's
+result is an integer, so `x != 0.0` and `a * b == f32_from(0.0)` are silent, as are integer, `bool` and `u128`
+tests; `CYRIUS_TYPE_CHECK=0` silences it with the other float warnings.
 
 **Compound assignment on a float (6.6.11).** `x += y`, `-=`, `*=` and `/=` on an `f64` /
 `f32` variable are float operations — for a local, a **global**, a top-level statement and a
@@ -1535,6 +1553,26 @@ with no `;` are `expected ';' between struct fields` (`... union fields`), once 
 6.7.15 each compiled, every field at the offset the separated form gives. A `,` is no field separator
 (*expected identifier, got ','*).
 
+A field name is declared once per struct or union. A second declaration of a name is reported as a
+fn defined twice is (6.7.20, the user's decision D6, 2026-12-12): a **warning** naming the field and
+both positions, and under `--strict` (`cycc --strict`, `cyrius build --strict`, `[build] strict =
+true`) an **error** at the second declaration:
+
+```text
+warning:<source>:1:15: struct 'D' declares field 'x' twice (first at 1:12) — a name reaches the FIRST field
+error:<source>:1:15: struct 'D' declares field 'x' twice (first at 1:12): under --strict a field name is declared once (rename one)
+```
+
+The layout is unchanged — `struct D { x; x; }` is 16 bytes, each field keeps its bytes — and the
+name reaches the **first** field: `d.x`, `#derive(accessors)`' `D_x` / `D_set_x`, and
+`#derive(Serialize)`'s key, writer and both decoders (6.7.20's a1). A later field of the name is
+reached by its offset or a positional literal only (`D { 5, 7 }`): a named literal cannot name it
+(`D { x: 5 }` is *missing struct field in initializer*, `D { x: 5, x: 7 }` *struct field
+initialized twice*). A generic struct is reported once, at its definition. ⚠ Through 6.7.19 it
+compiled silently under every flag; `d.x` was already the first field, but the pairs-form decoder
+filled both fields from the one key, the writer wrote the key once per field, and the accessors
+were defined once per field, the last — the second field — winning.
+
 Both forms initialise a global anywhere at top level and a local in a fn. Before 6.7.14 the **named**
 form was refused in the declaration section (top level, before the first top-level statement):
 `undefined variable 'x'`. The named form takes no nested struct field (*named init not supported for nested struct
@@ -1720,9 +1758,18 @@ reached such a struct by hand — `load64(p + 8)` for the second field, a litera
 written with `sizeof` — must be re-checked; the fields, `sizeof` and the `#derive(accessors)`
 functions follow the layout. **Packed means unaligned:** a `u32` / `f32` after a `u8` sits at
 offset 1. A plain field read or write is fine on every target, but an atomic or a futex word
-needs its natural alignment — declare it first, or pad explicitly (`_pad: u8; _pad2: u16;`). A
-struct redefined with another narrow kind of the same width (`i8` vs `u8`, `i32` vs `f32`)
-warns, as one with another layout does.
+needs its natural alignment — declare it first, or pad explicitly (`_pad: u8; _pad2: u16;`).
+
+A struct or union **defined twice** with another layout warns, `struct 'X' redefined with a
+different layout — the FIRST definition is the one used`, and the first definition is the one
+every access uses (6.6.9). Another layout is another kind, field count, field name or field type:
+another narrow kind of the same width (`i8` vs `u8`, `i32` vs `f32`, 6.7.10) and, since 6.7.20,
+another 8-byte type — `f64`, `bool` or a `*T` where the other definition has an untyped field, or
+a `*T` with another pointee (`*u8` vs `*i64`, `*A` vs `*B`, `*Box<i32>` vs `*Box<i64>`). Through
+6.7.19 those 8-byte changes were silent, and code written against the second definition computed
+with the first one's type (an `f64` add of an untyped field's bits). `u64` and `i64` — as fields,
+or as the pointee of a `*u64` / `*i64` — compile alike and do not warn; an identical redefinition is
+silent.
 
 Anything else is a **compile error that names the type**. Before v6.6.10 an unknown name was
 silently an 8-byte i64, and three cases were silent miscompiles:
@@ -2897,7 +2944,10 @@ A `.field` or `.m(..)` written AFTER the parentheses sees through them too (6.7.
 `(s).a`, `((s)).a`, `(p).a` and `(*p).a` for a `*S`, `(s).m()`, `(mk1()).a`, `(mk3(5)).b`, `(b.mk()).b`,
 `(x + y).b` with a struct operator, `(h.q).b` for a struct-typed field and `(gp()).a` for a `: *S` call read
 the field or call the method exactly as without them, chains included, and `(s).m();` is a statement — each
-was *expected ';', got '.'* (a statement *unexpected '('*). Parentheses around a value that is no struct
+was *expected ';', got '.'* (a statement *unexpected '('*). A postfix `?` on that statement propagates as
+`s.m(x)?;` does: `(s).m(x)?;`, `(*p).m(x)?;` (6.7.20; it was *expected ';', got '?'*) — when the chain ENDS at
+the method call; a field read followed by `?` (`(s).a?;`, `(mk()).a?;`, `(s).me().a?;`) stays *expected ';',
+got '?'*. Parentheses around a value that is no struct
 (`(x + 1).a`) are refused by name, a store through them (`(s).a = v;`, `(s).a += v;`) is refused by name
 (write `s.a = v`; by `cyrius lint`'s `--syntax-only` too since 6.7.16 — it passed them), and at top level a struct result is refused once (no frame), as without them.
 A field READ alone through parentheses is not a statement, as `s.a;` is not (6.7.15, the user's D60, 2026-10-18):
@@ -4630,7 +4680,9 @@ and the pairs form left a missing key's field as allocated (6.7.19's `alloc_push
 visible: a reset arena hands its old bytes back, and a missing `Str` came back a wild pointer). Both
 return 0 when the struct's own allocation, a nested struct field's, or a `Vec` field's vec or its
 growth is refused (6.7.19; each wrote through the 0 and faulted, stored it, or exited the process on
-the growth). It needs `lib/bayan.cyr` in scope.
+the growth). It needs `lib/bayan.cyr` in scope. A field name declared twice (a warning; an error under
+`--strict`, see [Structs](#structs)) has one key, the first field's: the writer writes it once and both
+decoders fill only the first field, the later one left 0 (6.7.20; the pairs form filled both).
 
 ```cyrius
 include "lib/bayan.cyr"
@@ -8114,7 +8166,7 @@ b itself, read and checked as b is — 6.7.16, D70.)
 
 **`!e`** is 1 when `e`'s word is 0, else 0. It binds like unary minus — its operand is a factor,
 so `!x + 1` is `(!x) + 1` — and an `f64` operand is tested by its raw bits, as `if (x)` tests it
-(`!(-0.0)` is 0). ⚠ Until 6.7.3 the lexer silently DROPPED a lone `!`, so `!x` compiled as `x`
+(`!(-0.0)` is 0; since 6.7.20 a float operand warns, as a float condition does — write `x == 0.0`). ⚠ Until 6.7.3 the lexer silently DROPPED a lone `!`, so `!x` compiled as `x`
 (the dropped-bang lexer bug).
 
 **`fn g(): bool`**: a bare `return;` in it is refused (it returns 0); running off the end

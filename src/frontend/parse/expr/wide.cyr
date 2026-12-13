@@ -612,6 +612,7 @@ fn _w128_cmp_emit(S, op, h, rk, rv): i64 {
 # The value the stamp names, when it is a u128: rax = (value == 0) (op 17) / (value != 0) (op 18),
 # a boolean (1, handled); else nothing (0).
 fn _w128_truth(S, op): i64 {
+    _flt_truth(S);
     if (_W128_IS(S) == 0) { return 0; }
     var k = _w128_k;
     _w128_k = 0;
@@ -621,6 +622,16 @@ fn _w128_truth(S, op): i64 {
     SPSC(S, 0);
     _cfo = 0;
     return 1;
+}
+# ⛔ 6.7.20 — A TRUTH TEST OF A FLOAT tests its word for zero, so -0.0 (0x8000000000000000) is true and `!(-0.0)` is 0
+# where `x != 0.0` says zero (issues/2026-11-16-f64-truth-test-is-not-diagnosed.md). The value stays the documented
+# raw-bits test; every truth site (`_w128_truth`'s callers: a condition, an `&&` / `||` operand, `!`) warns, judged by
+# the TESTED VALUE's type, never a name: a typed f64 / f32, an expression of one (`a * b`, `-x`), a float builtin's
+# result (`_FBR_ST`). A comparison's result is an integer (`_int_resb`), so `x != 0.0` is silent. CHANGELOG [6.7.20]
+fn _flt_truth(S): i64 {
+    var t = _FBR_ST(S);
+    if (t == F64_TYID || t == F32_TYID) { _FLT_TYPE_WARN(S, 6); }
+    return 0;
 }
 # A `match` / `switch` subject just parsed (the cursor on the token after it): when it is a u128, its
 # whole value into a temporary of its own — a `+` / `-` result is one already — as an integer subject

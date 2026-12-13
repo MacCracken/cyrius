@@ -18,6 +18,7 @@ include "lib/syscalls.cyr"
 include "lib/io.cyr"
 include "lib/vec.cyr"
 include "lib/str.cyr"
+include "lib/result.cyr"
 
 # A must_use fn whose result is captured — identical behavior to
 # bare fn, no warning fires at any call site below.
@@ -30,6 +31,29 @@ fn safe_add(a, b) {
 #must_use
 fn must_be_used() {
     return 99;
+}
+
+# 6.7.20: `f(..)?;` on a #must_use fn consumes the result (`?` propagates the Err), so it is not
+# warned as discarded; the build of this file is warning-free (the warning rows are
+# tests/gates/diagnostics/false_warnings_valid_shapes.sh MU). Here: the propagation is right.
+#must_use
+fn mu_check(x): Result {
+    if (x < 0) { return Err(7); }
+    return Ok(0);
+}
+#must_use
+fn mu_gcheck<T>(x: T): Result {
+    if (x < 0) { return Err(8); }
+    return Ok(0);
+}
+fn mu_outer(x): Result {
+    mu_check(x)?;
+    return Ok(x + 1);
+}
+fn mu_gouter(x): Result {
+    mu_gcheck<i64>(x)?;
+    mu_gcheck(x)?;
+    return Ok(x + 2);
 }
 
 fn main() {
@@ -45,6 +69,19 @@ fn main() {
     }
 
     assert_eq(must_be_used(), 99, "second must_use fn works");
+
+    test_group("#must_use under a postfix ? statement");
+    var t1, v1 = mu_outer(0 - 5);
+    assert_eq(is_err_result(t1), 1, "f(x)?; propagates the Err tag");
+    assert_eq(v1, 7, "f(x)?; propagates the Err payload");
+    var t2, v2 = mu_outer(3);
+    assert_eq(is_ok(t2), 1, "f(x)?; continues on Ok");
+    assert_eq(v2, 4, "f(x)?; then Ok(x + 1)");
+    var t3, v3 = mu_gouter(0 - 5);
+    assert_eq(is_err_result(t3), 1, "g<i64>(x)?; propagates the Err tag");
+    assert_eq(v3, 8, "g<i64>(x)?; propagates the Err payload");
+    var t4, v4 = mu_gouter(3);
+    assert_eq(v4, 5, "g<i64>(x)?; g(x)?; then Ok(x + 2)");
 
     test_group("@unsafe block body");
     # Block body executes normally; no scope change.

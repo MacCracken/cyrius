@@ -226,6 +226,9 @@
 # ps is guarded now; axis 5 holds the shape. Mutation: the sampler line at its pre-fix text -> axis 5
 # RED naming distlib_leaf_lookup_memory.sh:<line>; a `ps` shim that exits 1 first on PATH -> the
 # pre-fix gate under bash -eo pipefail exits 1 with no output, the fixed one reaches PASS.
+# 6.7.20 (fe lane gate, met): struct_duplicate_field.sh at its pre-fix text, run directly as `bash -eo pipefail
+# <gate>` -> rc 1 and no verdict line after axis 2 (`bld`'s last command `[ -e <binary> ] && fail ..` returned 1 on
+# the passing --strict row): axis 2 reads it STOPPED.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -296,7 +299,8 @@ tests/gates/diagnostics/dead_static_hint_every_backend.sh
 tests/gates/diagnostics/truncated_input_terminates.sh
 tests/gates/toolchain/fuzz_driver_record_without_shared_page.sh
 tests/gates/toolchain/build_log_informative.sh
-tests/gates/platform/process_errno_constants_every_target.sh"
+tests/gates/platform/process_errno_constants_every_target.sh
+tests/gates/frontend/struct_duplicate_field.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
