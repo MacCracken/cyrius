@@ -20,6 +20,74 @@ fn FINDFIELD(S, si, fnoff): i64 {
     return 0 - 1;
 }
 
+# 6.7.20 — each field's NAME token, per field-pool entry (0 = a field no source body declared: a tuple's, a `dyn`
+# pair's). `_sdef_fields` records it; the redefinition compare reads a pointer field's annotation after it, and the
+# duplicate-field report names the first field's position from it. alloc()'d at the first, so not a heap-LAYOUT
+# change. CHANGELOG [6.7.20]
+var _fld_nti = 0;
+# After a field's arm: struct si held `fc0` fields before it; when the arm stored one, record its name token `ti`.
+fn _fld_nti_note(S, si, fc0, ti): i64 {
+    if (GETFCOUNT(S, si) <= fc0) { return 0; }
+    var ent = (L64(S + 0x1AA018 + si * 8) + fc0) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= 8192) { return 0; }
+    if (_fld_nti == 0) { _fld_nti = alloc(8192 * 8); }
+    S64(_fld_nti + ent * 8, ti);
+    return 0;
+}
+fn _fld_nti_get(S, si, fi): i64 {
+    if (_fld_nti == 0) { return 0; }
+    var ent = (L64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= 8192) { return 0; }
+    return L64(_fld_nti + ent * 8);
+}
+# Field fi's raw `*T` word (`_fld_ps`: a step word, or 0 - T's token - 1 for a struct pointee), 0 for no pointer.
+fn _fld_ps_raw(S, si, fi): i64 {
+    if (_fld_ps == 0) { return 0; }
+    var ent = (L64(S + 0x1AA018 + si * 8) + fi) & 0x7FFFFFFFFFFFFFFF;
+    if (ent >= 8192) { return 0; }
+    return L64(_fld_ps + ent * 8);
+}
+# 1 when two fields' annotations are spelled alike: the tokens after each name token (`ta`, `tb`) up to the field's
+# end (its `;` or the body's `}`), a name compared by its bytes, never by its token or pool offset.
+fn _fld_ann_same(S, ta, tb): i64 {
+    if (ta <= 0) { return 0; }
+    if (tb <= 0) { return 0; }
+    var n = GTCNT(S);
+    var k = 1;
+    while (ta + k < n && tb + k < n) {
+        var x = TOKTYP(S, ta + k);
+        var y = TOKTYP(S, tb + k);
+        var ex = _fld_ann_end(x);
+        if (ex == 1 || _fld_ann_end(y) == 1) { return ex & _fld_ann_end(y); }
+        if (x != y) { return 0; }
+        if (x == 2) { if (STREQ(S, TOKVAL(S, ta + k), TOKVAL(S, tb + k)) == 0) { return 0; } }
+        elif (TOKVAL(S, ta + k) != TOKVAL(S, tb + k)) { return 0; }
+        k = k + 1;
+    }
+    return 0;
+}
+fn _fld_ann_end(t): i64 {
+    if (t == 5 || t == 14 || t == 12) { return 1; }   # `;`, `}`, EOF
+    return 0;
+}
+# 1 when field i of structs a and b points at the same thing, or neither is a pointer field. ⛔ 6.7.20 — A `*T` FIELD'S
+# TYPE IS COMPARED: a redefinition that changed it was silent (issues/2026-12-09-struct-redefinition-ignores-an-8-byte-
+# fields-type.md). Spelled alike is alike; spelled otherwise, two plain step words (a scalar's or a vector's: step,
+# kind and vector) still answer for themselves — `*u64` and `*i64` step and load alike — while a struct pointee (a
+# token, sized at its use) or a `**T` (its pin numbered per field) can only be told by its spelling. The step-word
+# reader `_fld_ps_get` is not called here: a struct pointee declared below would be sized from its peek path.
+fn _fld_ptr_same(S, a, b, i): i64 {
+    var wa = _fld_ps_raw(S, a, i);
+    var wb = _fld_ps_raw(S, b, i);
+    if (wa == 0) { if (wb == 0) { return 1; } return 0; }
+    if (wb == 0) { return 0; }
+    if (_fld_ann_same(S, _fld_nti_get(S, a, i), _fld_nti_get(S, b, i)) == 1) { return 1; }
+    if (wa < 0 || wb < 0) { return 0; }
+    if (_ps_pinned(wa) == 1 || _ps_pinned(wb) == 1) { return 0; }
+    if (wa == wb) { return 1; }
+    return 0;
+}
+
 # Parse: struct Name<T> { field; field; ... }
 # 6.6.9 — A SECOND `struct X` / `union X` WITH A DIFFERENT LAYOUT. REGSTRUCT appends and
 # FINDSTRUCT returns the FIRST match, so the second definition was registered and never read:
@@ -28,6 +96,10 @@ fn FINDFIELD(S, si, fnoff): i64 {
 # the 5-field offsets. Live in the older kavach several repos still vendor (two
 # `struct SpawnedProcess`). A WARNING, so those builds keep compiling; an identical
 # redefinition (same kind, same field names and types, in order) stays silent. CHANGELOG [6.6.9]
+# ⛔ 6.7.20 — AN 8-BYTE FIELD'S TYPE COUNTS: the float kind (f64) and the bool mark are compared for every field, not
+# only a narrow one, and a `*T` field's pointee (`_fld_ptr_same`). `{ a; b; }` then `{ a; b: f64; }` was silent, and
+# `b + b` added 1.5's bits as integers (+inf read as an f64). A u64 field records no kind (it compiles as an i64), so
+# i64 / u64 stay alike. The values stay the first definition's: only the warning is new. CHANGELOG [6.7.20]
 fn _struct_same_layout(S, a, b): i64 {
     if (L64(S + 0x1A8018 + a * 8) != L64(S + 0x1A8018 + b * 8)) { return 0; }   # count + union bit
     var n = GETFCOUNT(S, a);
@@ -35,11 +107,11 @@ fn _struct_same_layout(S, a, b): i64 {
     while (i < n) {
         if (STREQ(S, GETFNAME(S, a, i), GETFNAME(S, b, i)) == 0) { return 0; }
         if (GETFTYPE(S, a, i) != GETFTYPE(S, b, i)) { return 0; }
-        # 6.7.10 (B7): i8 / u8 and i32 / u32 / f32 share a width — the kind tells them apart.
-        if (GETFTYPE(S, a, i) < 0) {
-            if (GFUNS(S, a, i) != GFUNS(S, b, i)) { return 0; }
-            if (GFFK(S, a, i) != GFFK(S, b, i)) { return 0; }
-        }
+        if (GFFK(S, a, i) != GFFK(S, b, i)) { return 0; }
+        if (GFBOOL(S, a, i) != GFBOOL(S, b, i)) { return 0; }
+        # 6.7.10 (B7): i8 / u8 and i32 / u32 share a width — the unsigned mark tells them apart.
+        if (GETFTYPE(S, a, i) < 0) { if (GFUNS(S, a, i) != GFUNS(S, b, i)) { return 0; } }
+        if (_fld_ptr_same(S, a, b, i) == 0) { return 0; }
         i = i + 1;
     }
     return 1;
@@ -817,12 +889,15 @@ fn _sdef_fields(S, si, uni, stp, own): i64 {
         else {
             if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
             var fnoff = PEEKV(S);
+            var fti = GTI(S);
+            var fc0 = GETFCOUNT(S, si);
             STI(S, GTI(S) + 1);
             # Check for type annotation: field: Type
             if (PEEKT(S) == 49 && TOKTYP(S, GTI(S) + 1) == 8) { _add_ptr_field(S, si, fnoff); }   # 6.6.17: `: *T`
             elif (PEEKT(S) == 49 && _sfield_alt(S) == 1) { _sfield_tup(S, si, fnoff, uni); }   # 6.7.7: `: (T, ..)`
             elif (PEEKT(S) == 49) { _sfield_ty(S, si, fnoff, uni, stp, own); }
             else { ADDFIELD(S, si, fnoff); }
+            _fld_nti_note(S, si, fc0, fti);   # 6.7.20
             _fld_sep(S, uni);   # 6.7.16 (D69): `;` between fields
         }
     }

@@ -9,8 +9,13 @@
 #     redefinition with other field names, order or size is now a build error — the derive
 #     layout backstop, tests/gates/diagnostics/derive_layout_backstop.sh F — so `sp_derive`
 #     redefines SP with the same names at the same offsets and another field TYPE — the garjan +
-#     prani DcBlocker shape; an 8-byte struct type, because f64 / i64 / untyped do not differ to
-#     the parser — which still builds and warns, now at line 5.)
+#     prani DcBlocker shape, an 8-byte struct type — which still builds and warns, now at line 5.)
+#     6.7.20: an 8-byte field's type counts too — f64, bool and a `*T`'s pointee (sp_f64, sp_f64r,
+#     sp_bool, sp_ptr, sp_step, sp_elem, sp_pab, sp_ppab, sp_genw, un_ptr, un_bool) — while u64 / i64
+#     (no recorded kind) and every identically spelled pointer field stay silent (sp_u64, sp_pself,
+#     sp_pbelow, sp_ppbelow, sp_ppself, sp_fsame, sp_semi): the 6.6.11 note that "f64 / i64 / untyped
+#     do not differ to the parser" was stale from 6.6.10 (GFFK) on
+#     (issues/2026-12-09-struct-redefinition-ignores-an-8-byte-fields-type.md).
 # (2) An ENUM constant declared after a global of the same name whose value is ZERO or COMPUTED
 #     (`var A = 0;`, `var A = f();`, `var A = "s";`). CHK_ENUM_SHADOW refuses the opposite
 #     order and CHKDUPVAL compares two literals, but this pairing was silent. Every later use
@@ -60,6 +65,69 @@ syscall(60, sizeof(SP));'
 fx sp_distinct 'struct SP { a; b; }
 struct SQ { a; }
 syscall(60, sizeof(SP));'
+# 6.7.20: an 8-byte field's type (warn) and the identically spelled shapes (silent)
+fx sp_f64 'struct SP { a; b; }
+struct SP { a; b: f64; }
+syscall(60, sizeof(SP));'
+fx sp_f64r 'struct SP { a; b: f64; }
+struct SP { a; b; }
+syscall(60, sizeof(SP));'
+fx sp_bool 'struct SP { a; b; }
+struct SP { a; b: bool; }
+syscall(60, sizeof(SP));'
+fx sp_ptr 'struct SP { a; b; }
+struct SP { a; b: *u8; }
+syscall(60, sizeof(SP));'
+fx sp_step 'struct SP { a; b: *u8; }
+struct SP { a; b: *i64; }
+syscall(60, sizeof(SP));'
+fx sp_elem 'struct SP { a; b: *f64; }
+struct SP { a; b: *i64; }
+syscall(60, sizeof(SP));'
+fx sp_pab 'struct A { x; y; }
+struct B { x; y; }
+struct SP { a; p: *A; }
+struct SP { a; p: *B; }
+syscall(60, sizeof(SP));'
+fx sp_ppab 'struct A { x; y; }
+struct B { x; y; }
+struct SP { a; p: **A; }
+struct SP { a; p: **B; }
+syscall(60, sizeof(SP));'
+fx sp_genw 'struct Box<T> { v: T; }
+struct SP { a; p: *Box<i32>; }
+struct SP { a; p: *Box<i64>; }
+syscall(60, sizeof(SP));'
+fx un_ptr 'union U { a; p: *u8; }
+union U { a; p: *i64; }
+syscall(60, sizeof(U));'
+fx un_bool 'union U { a; b; }
+union U { a; b: bool; }
+syscall(60, sizeof(U));'
+fx sp_u64 'struct SP { a; b; }
+struct SP { a; b: u64; }
+syscall(60, sizeof(SP));'
+fx sp_pself 'struct SP { a; p: *SP; }
+struct SP { a; p: *SP; }
+syscall(60, sizeof(SP));'
+fx sp_pbelow 'struct SP { a; p: *B; }
+struct SP { a; p: *B; }
+struct B { x; y; }
+syscall(60, sizeof(SP));'
+fx sp_ppbelow 'struct SP { a; p: **B; }
+struct SP { a; p: **B; }
+struct B { x; y; }
+syscall(60, sizeof(SP));'
+fx sp_ppself 'struct SP { a; p: **SP; }
+struct SP { a; p: **SP; }
+syscall(60, sizeof(SP));'
+fx sp_fsame 'struct Box<T> { v: T; }
+struct SP { a; b: f64; c: bool; p: *u8; q: *Box<i64>; cb: *fn(i64): i64; }
+struct SP { a; b: f64; c: bool; p: *u8; q: *Box<i64>; cb: *fn(i64): i64; }
+syscall(60, sizeof(SP));'
+fx sp_semi 'struct SP { a; p: *u8 }
+struct SP { a; p: *u8; }
+syscall(60, sizeof(SP));'
 # (2) enum constant over a zero / computed global
 fx ev_call 'fn g() { return 9; }
 var A = g();
@@ -101,6 +169,10 @@ for c in x86 aarch64; do
   expect "$c" un_field    "union 'U' $LAY" 1
   expect "$c" sp_same     "$LAY" 0
   expect "$c" sp_distinct "$LAY" 0
+  for f in sp_f64 sp_f64r sp_bool sp_ptr sp_step sp_elem sp_pab sp_ppab sp_genw; do expect "$c" $f "struct 'SP' $LAY" 1; done
+  expect "$c" un_ptr      "union 'U' $LAY" 1
+  expect "$c" un_bool     "union 'U' $LAY" 1
+  for f in sp_u64 sp_pself sp_pbelow sp_ppbelow sp_ppself sp_fsame sp_semi; do expect "$c" $f "$LAY" 0; done
   expect "$c" ev_call      "duplicate symbol 'A' $EOV" 1
   expect "$c" ev_str       "duplicate symbol 'A' $EOV" 1
   expect "$c" ev_zero      "duplicate symbol 'A' redefined with conflicting value" 1   # 6.7.12 (D30): a constant zero is compared

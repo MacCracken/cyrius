@@ -1720,9 +1720,17 @@ reached such a struct by hand — `load64(p + 8)` for the second field, a litera
 written with `sizeof` — must be re-checked; the fields, `sizeof` and the `#derive(accessors)`
 functions follow the layout. **Packed means unaligned:** a `u32` / `f32` after a `u8` sits at
 offset 1. A plain field read or write is fine on every target, but an atomic or a futex word
-needs its natural alignment — declare it first, or pad explicitly (`_pad: u8; _pad2: u16;`). A
-struct redefined with another narrow kind of the same width (`i8` vs `u8`, `i32` vs `f32`)
-warns, as one with another layout does.
+needs its natural alignment — declare it first, or pad explicitly (`_pad: u8; _pad2: u16;`).
+
+A struct or union **defined twice** with another layout warns, `struct 'X' redefined with a
+different layout — the FIRST definition is the one used`, and the first definition is the one
+every access uses (6.6.9). Another layout is another kind, field count, field name or field type:
+another narrow kind of the same width (`i8` vs `u8`, `i32` vs `f32`, 6.7.10) and, since 6.7.20,
+another 8-byte type — `f64`, `bool` or a `*T` where the other definition has an untyped field, or
+a `*T` with another pointee (`*u8` vs `*i64`, `*A` vs `*B`, `*Box<i32>` vs `*Box<i64>`). Through
+6.7.19 those 8-byte changes were silent, and code written against the second definition computed
+with the first one's type (an `f64` add of an untyped field's bits). `u64` and `i64` compile alike
+and do not warn; an identical redefinition is silent.
 
 Anything else is a **compile error that names the type**. Before v6.6.10 an unknown name was
 silently an 8-byte i64, and three cases were silent miscompiles:
