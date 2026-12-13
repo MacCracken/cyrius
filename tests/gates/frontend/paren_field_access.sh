@@ -705,6 +705,10 @@ runs QS10 84 "mk().chk(x)?; mk().me().chk(x)?; gp().chk(x)?; gg<i64>(1).chk(x)?;
 for leg in $(legs); do
     if [ "$(grep -c '^warning' "$T/QS10.$leg.err" || true)" -ne 0 ]; then bad "QS10 ($leg): a warning: $(grep '^warning' "$T/QS10.$leg.err" | head -1)"; fi
 done
+# A3: tests/tcyr/crossos/question_statement_call_chain.tcyr, the release gate's real-hardware carrier of QS10 (each
+# spelling's Ok and Err halves, 14 asserts). The QS10 mutants: refused / 139 (x86_64).
+cp tests/tcyr/crossos/question_statement_call_chain.tcyr "$T/A3.cyr"
+runs A3 0 "tests/tcyr/crossos/question_statement_call_chain.tcyr (mk().chk(x)?; and its spellings, Ok and Err)"
 printf '%s\n' 'include "lib/result.cyr"' 'struct St { a; }' 'impl St { fn me(self): *St { return self; } }' \
   'fn mk(): St { var t: St = St { 3 }; return t; }' 'var GS = St { 5 };' 'fn gp(): *St { return &GS; }' \
   'fn gg<U>(x: U): St { var t: St = St { 3 }; return t; }' \
@@ -740,7 +744,7 @@ if [ "$crc" -eq 0 ] && [ "$qs12" -eq 0 ] && [ "$(grep -c '^warning' "$T/QS12.err
    && [ "$(grep -c '^error' "$T/QS12.err" || true)" -eq 0 ]; then ok "QS12 mk().chk(x); and its five spellings warn once each, the rest silent"
 else bad "QS12: rc $crc: $(grep -E '^(warning|error)' "$T/QS12.err" | head -3 | tr '\n' '|')"; fi
 
-FLOOR=88   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS12
+FLOOR=89   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS12, A3
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a .field / .m() after parentheses around a struct value reads it as unwrapped (D24 (a)), a non-struct / a store / a top-level struct result refused once by name; a parenthesised assignment destination refused once by name (D19); a call-free field-read statement through parentheses refused once by name (D60); a known &f callee's *S read through the wrap; a subscript store through parentheses refused once in the read's words (D22); a postfix \`?\` on a parenthesised method-call statement propagates, on a field read stays refused, wrapped or not (D12) ($skips legs skipped)"
