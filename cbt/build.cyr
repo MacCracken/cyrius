@@ -322,7 +322,9 @@ fn _emit_cx(source, output): i64 {
         _cbt_redirect(ofd, 1);
         var cenv = _envp;
         if (own != 0) {
-            var efd = sys_open(own, O_WRONLY | O_CREAT | O_TRUNC, 0x1ED);
+            # `own` is `_cc_stderr_to` (_cc_own_err_begin set both): compile()'s own capture, created
+            # O_EXCL in the CLI's private temp dir by the parent.
+            var efd = sys_open(_cc_stderr_to, O_WRONLY | O_CREAT | O_TRUNC, 0x1ED);
             if (efd >= 0) {
                 _cbt_redirect(efd, 2);
                 var inj = vec_new();
