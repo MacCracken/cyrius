@@ -313,9 +313,9 @@ fn _pwh_is_path_var(e): i64 {
 #ifdef CYRIUS_TARGET_WIN
 # path_which's Windows arm: PATH read with GetEnvironmentVariableW (0xF050) into this frame — a value
 # is at most 32,767 units — instead of getenv's two heap copies, then walked by _pwh_win_walk. The
-# size passed is exactly 32,768 units: GetEnvironmentVariableW keeps (size - 1) * 2 bytes in a 16-bit
-# UNICODE_STRING length, so a larger size wraps it (32,772 kept 6 bytes) and the call answers the
-# size it needs without writing — measured under wine 11.23.
+# size passed is exactly 32,768 units: wine 11.23 keeps (size - 1) * 2 bytes in a 16-bit length, so a
+# larger size wraps there and the call answers the size it needs without writing (32,772 answered 99
+# and wrote nothing); Windows 11 (cass) takes 32,772. 32,768 holds any value and is right on both.
 fn _pwh_win_path(name, nl): i64 {
     var w[65536];
     var wn[16];
