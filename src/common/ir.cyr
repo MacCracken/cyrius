@@ -1737,8 +1737,8 @@ fn _wp_sort_prefix(S): i64 {
 }
 
 # Bytes deleted strictly BELOW code position p — O(log n) over the sorted, prefix-summed
-# table. `_nop_shift_at`'s linear scan is correct but whole-program would be 32,438 sources
-# x 2,079 runs per stage.
+# table (the per-fn `_nop_shift_at` bisects its own table the same way since 6.7.20; a
+# linear scan would be 32,438 sources x 2,079 runs per stage here). CHANGELOG [6.7.20]
 fn _wp_shift(S, p): i64 {
     var lo = 0;
     var hi = _wpnr_n;
