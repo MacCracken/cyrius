@@ -119,7 +119,7 @@ fn DECODE_LEN(buf, off): i64 {
         # length that is merely one byte SHORT desynchronises the walk, and the walker then
         # decodes an immediate as an opcode. MEASURED across 39 corpus binaries (854,747
         # instructions): 559 sites, 489 of them `0F BA` — `48 0F BA F0 3F` (`btr rax, 63`,
-        # the f64 tag strip at emit.cyr:3164) is FIVE bytes and this function returned FOUR.
+        # ECLENV's closure-tag strip) is FIVE bytes and this function returned FOUR.
         #   70 PSHUFD/PSHUFLW/PSHUFHW · 71/72/73 the PSRL/PSRA/PSLL groups · A4 SHLD ·
         #   AC SHRD · BA the BT/BTS/BTR/BTC group · C2 CMPPS/CMPPD · C4 PINSRW ·
         #   C5 PEXTRW · C6 SHUFPS/SHUFPD
@@ -139,7 +139,7 @@ fn DECODE_LEN(buf, off): i64 {
     # ----- One-byte opcodes -----
     # No-operand single bytes (RET, NOPs, prefixes-as-opcodes, push/pop reg)
     if (op == 0xC3 || op == 0xC9 || op == 0x90 || op == 0xFC || op == 0xFD) { return p - off; }
-    # 0x98 CWDE/CDQE, 0x99 CWD/CDQ/CQO — no operands (v6.5.68). `ECQO` (emit.cyr:282) emits
+    # 0x98 CWDE/CDQE, 0x99 CWD/CDQ/CQO — no operands (v6.5.68). `ECQO` (x86/emit.cyr) emits
     # `48 99` before EVERY integer division, and without this case DECODE_LEN returned 0 for
     # all 81 of them in cycc's own `.text`. That is fail-safe but expensive: RA_SCAN_LOOPS
     # returns -1 on an undecodable byte and the picker then falls back to whole-function

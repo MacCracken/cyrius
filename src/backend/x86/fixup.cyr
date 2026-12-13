@@ -66,8 +66,8 @@ fn _entry_base(S): i64 {
 #
 # `_wx_data_vaddr` derives the data vaddr from the CODE SIZE, and FIXUP and EMITELF_USER
 # were each expected to compute it independently and agree. `CYRIUS_DCE=1` breaks that:
-# FIXUP computes dbase (line ~130) and bakes absolute gvar/string addresses into the code
-# through ~line 305, and only THEN does the DCE pass compact and SHRINK cp. EMITELF_USER
+# FIXUP computes dbase (`var dbase = entry + acp`) and bakes absolute gvar/string addresses into
+# the code in its fixup loop, and only THEN does the DCE pass compact and SHRINK cp. EMITELF_USER
 # then recomputed from the smaller cp and emitted a PT_LOAD at a DIFFERENT vaddr than the
 # code had been patched against.
 #
@@ -670,7 +670,7 @@ fn FIXUP(S): i64 {
     var b_base = _codebuf_base;
     # v5.10.41: build fn_start → fi+1 hash table at 0x114000 ONCE before
     # the DCE byte-scan passes. Replaces the two O(N²) linear scans in
-    # seed (line ~412) and propagate (line ~465) — each previously walked
+    # seed (Pass A, below) and propagate (`_dce_x86_prop`) — each previously walked
     # fnc per E8/E9 match. Layout: `_fnt_hash_mask + 1` slots × 4 B (fi+1, 0 = empty),
     # two slots per fn since v6.5.51 so the load stays <= 0.5 — both DYNAMIC: the fixed
     # 16 KB at 0x114000 (4096 slots, ending at 0x118000, below var_noffs at 0x11A000) holds the first
@@ -1054,7 +1054,7 @@ fn FIXUP(S): i64 {
     # ⛔ v6.6.1 — PE AND x86 MACH-O DECLINE FOR THE SAME REASON, AND SHIPPED BROKEN FOR
     # FOURTEEN RELEASES BECAUSE THEY DIDN'T. Both reach a live import/stub table through a
     # rip-relative disp32 that this pass cannot repair, and both compute their file geometry
-    # BEFORE it runs: `_pe_layout(S)` is called at the top of FIXUP (line 123) off the
+    # BEFORE it runs: `_pe_layout(S)` is called at the top of FIXUP off the
     # pre-elimination `GCP(S)`, then `SCP` below shrinks the code out from under it. The
     # measured PE result: the `.idata` payload is written at the post-compaction cursor
     # (`o = o + cp` in EMITPE_EXEC) while the section header still names the pre-compaction
@@ -2049,7 +2049,7 @@ fn EMITELF_OBJ(S): i64 {
     #     sized for 4096) overran into fn_strtab_off, producing an .o with rc=0 whose symbol
     #     names `readelf -sW` reports as `<corrupt>`. Bad output, no error.
     # ⚠ v6.5.45's audit recorded this function as having "no callers anywhere in the tree" and
-    # used that to classify a `brk` warning in it as benign. That was FALSE — fixup.cyr:2136
+    # used that to classify a `brk` warning in it as benign. That was FALSE — EMITELF
     # calls it when kernel_mode == 3, which src/main.cyr and src/main_win.cyr set for an
     # `object;` unit. A negative grep is not proof of unreachability.
     #
@@ -2204,9 +2204,9 @@ fn EMITELF_OBJ(S): i64 {
     # bijli / aethersafta / kiran on their next pin bump).
     #
     # cyrld safety: cyrld merges modules per-module — its
-    # `collect_functions` (programs/cyrld.cyr ~700) keys symbols
+    # `collect_functions` (programs/cyrld.cyr) keys symbols
     # by `(FN_MODULE, name)`, not by name alone, and `_start`
-    # synthesis (~line 1093) calls each module's own
+    # synthesis (`emit_executable`) calls each module's own
     # `_cyrius_init` via `find_local_sym(mi, ...)`. Multiple
     # GLOBAL `_cyrius_init`s across modules pass through cyrld
     # without collision. Standard `ld` linking *multiple*

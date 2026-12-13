@@ -8,14 +8,14 @@
 # NOTHING verified the decoder against the bytes cyrius actually emits, and two gaps had
 # accumulated:
 #
-#   * `0x99` (CQO) had NO CASE AT ALL. `ECQO` (backend/x86/emit.cyr:282) emits `48 99`
+#   * `0x99` (CQO) had NO CASE AT ALL. `ECQO` (backend/x86/emit.cyr) emits `48 99`
 #     before EVERY integer division, so `RA_SCAN_LOOPS` returned -1 — which the picker
 #     documents as "no information, NOT no loops" — for every function containing `/` or
 #     `%`. Register time-sharing was silently OFF there. 81 sites in cycc's own `.text`.
 #   * The two-byte opcodes carrying an imm8 AFTER the ModR/M byte — `0F BA` (BT/BTS/BTR/BTC),
 #     `0F 70`-`0F 73` (the PSRL/PSRA/PSLL groups), `0F C2`/`C4`/`C5`/`C6` — returned a length
 #     ONE BYTE SHORT. 559 sites across a 39-binary corpus. `48 0F BA F0 3F` (`btr rax, 63`,
-#     the f64 tag strip at emit.cyr:3164) is five bytes and the decoder said four.
+#     ECLENV's closure-tag strip) is five bytes and the decoder said four.
 #
 # ⭐ THE SECOND CLASS IS THE DANGEROUS ONE AND IT IS WHY THIS GATE MEASURES A WALK RATHER
 # THAN A SIZE. An INCOMPLETE decoder returns 0 and every caller falls back conservatively —

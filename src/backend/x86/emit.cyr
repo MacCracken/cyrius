@@ -171,8 +171,8 @@ fn ESPILL(S): i64 { EPUSHR(S); return 0; }
 fn EUNSPILL(S): i64 { EPOPR(S); return 0; }
 fn EMOVCA(S): i64 { if (_IR_REC0(S, IR_MOV_CA) == 1) { return 0; } E3(S, 0xC18948); _last_emovca_cp = GCP(S); return 0; }
 # v5.7.9: deleted the imm8-form `EADDIMM_X1(S, imm)` that lived
-# here. It was a silent name collision with the imm32-form at
-# line ~1390; the imm32-form (later definition) was winning at
+# here. It was a silent name collision with the imm32-form
+# (EADDIMM_X1, below); the imm32-form (later definition) was winning at
 # every call site since whenever it landed, and cycc self-builds
 # clean because imm32 handles all the small-immediate values
 # the call sites use (just 3 extra bytes per call). The collision
@@ -1442,7 +1442,7 @@ fn EMACHO_SYSXLAT(S): i64 {
     _msx(S, 77, 0x20000C9);   # ftruncate 77 → 201
     _msx(S, 82, 0x2000080);   # rename   82 → 128
     _msx(S, 74, 0x200005F);   # fsync    74 → BSD 95 (v6.4.57 xfsync durability half of file_write_atomic)
-    # v6.5.15: fchmod 91 → BSD 124. `lib/syscalls_linux_common.cyr:152` issues SYS_FCHMOD,
+    # v6.5.15: fchmod 91 → BSD 124. `sys_fchmod` (lib/syscalls_linux_common.cyr) issues SYS_FCHMOD,
     # which the x86-macOS peer sets to the x86-LINUX number 91 per this table's convention
     # (see fsync above) — but no route existed, so the number reached Darwin unprefixed and
     # every `sys_fchmod` on Intel-Mac died with SIGSYS (rc 140). Nothing in the corpus called
@@ -1562,7 +1562,7 @@ fn EMACHO_SYSXLAT(S): i64 {
     # same calls, which is the asymmetry the parity gate now blocks.
     # ⚠⚠ newfstatat targets **fstatat (469)**, NOT fstatat64 (470) — the number the arm64
     # branch uses. The two macOS peers carry DIFFERENT struct stat layouts and both are
-    # correct: this peer is legacy (STAT_MODE=8, STAT_SIZE=72, syscalls_macos.cyr:253) and
+    # correct: this peer is legacy (STAT_MODE=8, STAT_SIZE=72, lib/syscalls_macos.cyr) and
     # the aarch64 peer is stat64 (MODE=4, SIZE=96). Live-probed on ach against /etc/hosts:
     # 469 → mode@8=0100644 + size@72=400 (legacy ✓), 470 → mode@4 + size@96 (stat64 ✗).
     # Copying the arm64 target here would have returned rc=0 with every field silently
@@ -1787,7 +1787,7 @@ fn EMACHO_CLOCK_ARM(S): i64 {
 # EMITMACHO_ARM64; the x86 Mach-O writer (EMITMACHO_EXEC) emits a static LC_UNIXTHREAD
 # binary with no dylib and no __got at all, so there is nothing to bind through.
 # That is why syscall(228) has been dead on this target ("that arch is HELD",
-# lib/chrono.cyr:27) and why chrono / clock_monotonic / bench_elapsed / sakshi_full /
+# lib/chrono.cyr until 6.6.8) and why chrono / clock_monotonic / bench_elapsed / sakshi_full /
 # tls_native_realpeer — five of ach's twelve corpus failures — all died with SIGSYS.
 #
 # The composition below returns ns in rax, which is EXACTLY the contract the macOS arm
@@ -1861,7 +1861,7 @@ fn EMACHO_CLOCK_X86(S): i64 {
 # the aarch64 note next to _macho_arm_routes states outright that "portable sleeping goes
 # through lib/chrono.cyr sleep_ms (poll)". x86-macOS was the fork that never got it, so
 # `syscall(35, ...)` reached Darwin unclassed and SIGSYS'd — which is what killed
-# tests/tcyr/stdlib/sakshi_full on ach: lib/sakshi.cyr:272 sleeps 10 ms to calibrate the
+# tests/tcyr/stdlib/sakshi_full on ach: lib/sakshi.cyr's _sk_clock_init sleeps 10 ms to calibrate the
 # TSC, and its comment explicitly relies on this reroute existing ("the number 35 MUST be
 # a literal … so the PE reroute (and the macOS reroute) fires").
 #
@@ -2632,7 +2632,7 @@ fn EREAD_PE(S): i64 {
     # the Win11 loader randomises stack differently and the upper
     # bytes carry garbage — cycc_win.exe's main read loop then saw
     # `n = 0x29233B9948A` on a 74-byte stdin and tripped the
-    # "input exceeds 512KB buffer" overflow check at main.cyr:341.
+    # "input exceeds 512KB buffer" overflow check.
     # `mov eax, [rsp+0x28]` (4-byte opcode) implicitly zero-extends
     # rax on x86_64, so the upper 4 bytes are guaranteed zero
     # regardless of stack state. One byte shorter than the 64-bit
@@ -5642,7 +5642,7 @@ fn ECALLPOPS(S, n): i64 {
     # at R-8N+48 = R - (nextra*8 - 0) = R - nextra*8 = 8-aligned for odd
     # nextra. Without alignment, the next call's resolved-symbol prologue
     # (any libssl/libc fn that uses SSE on stack-saved values) SIGSEGVs at
-    # its first instruction. Win64 path already aligns via line ~1068.
+    # its first instruction. The Win64 path (the `_TARGET_PE` arm above) already aligns.
     # Sandhi-filed: 2026-04-25-cyrius-7arg-frame-tls-connect-segfault.md.
     #
     # Fix shape: for odd nextra, shift step-2 writes DOWN by 8 (write to
@@ -5736,7 +5736,7 @@ fn ECALLCLEAN(S, n): i64 {
         var extra = (n - 6) * 8;
         # v5.6.41: ECALLPOPS drops 5 (not 6) reg-arg slots when the parity is
         # odd, leaving 8 extra bytes on the stack for 16-alignment. Release
-        # those here too. See ECALLPOPS line ~1131 for the symmetric write.
+        # those here too. See ECALLPOPS for the symmetric write.
         # 6.6.5: read the pad ECALLPOPS actually emitted rather than recomputing
         # `nextra & 1` — the two must agree, and the depth term is only known there.
         if (_xcall_pad == 1) { extra = extra + 8; }

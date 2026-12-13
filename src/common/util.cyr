@@ -3368,7 +3368,7 @@ fn _xd_check(S, d0, tag): i64 {
 # ── v6.5.7: the include directory of the top-level source (`#@incdir`).
 #
 # THE PROBLEM. cycc reads its source from STDIN (`cyrius build` dup2's the file
-# onto fd 0, cbt/build.cyr:516), so it never learns where that file LIVES, and
+# onto fd 0 in the compile child, cbt/core.cyr `_cbt_redirect`), so it never learns where that file LIVES, and
 # every `include "…"` resolves against the process CWD. Build `src/sub/a.cyr` from
 # the project root and its `include "b.cyr"` — a file sitting right next to it —
 # does not resolve. Three fixes were considered and two are dead: `chdir` breaks
@@ -3897,8 +3897,8 @@ fn ERR(S): i64 {
 # v5.11.54: locate a registered fn by exact byte-match on its name.
 # Returns the fn-table index on hit, -1 on miss.
 #
-# Pre-v5.11.54 the `main` lookup (main.cyr:1338 for fn auto-call)
-# and the `efi_main` lookup (main.cyr:1369 for the EFI trampoline)
+# Pre-v5.11.54 the `main` lookup (main.cyr's fn auto-call)
+# and the `efi_main` lookup (main.cyr's EFI trampoline)
 # were each open-coded as 5-9-deep nested-if byte comparisons —
 # same shape, different name. This helper collapses both call
 # sites and pre-empts the next "scan fn_names for a magic name"
