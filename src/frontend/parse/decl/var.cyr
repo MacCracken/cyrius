@@ -292,29 +292,9 @@ fn PARSE_VAR(S): i64 {
         else { sv_sz = STRUCTSZ(S, sv_sid - 1); }
         if (sv_sz < 8) { sv_sz = 8; }
         var sv_aligned = (sv_sz + 7) & (0 - 8);
-        var sv_nslots = sv_aligned / 8;
-        # Duplicate-name check
-        var sv_existing = FINDLOCAL(S, noff);
-        if (sv_existing >= 0) {
-            if (GLDEP(S, sv_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-        }
-        # Anonymous filler slots
-        var sv_j = 0;
-        while (sv_j < sv_nslots - 1) {
-            var sv_li = GFLC(S);
-            S64(S + 0x5D9D000 + sv_li * 8, 0 - 1);
-            SLDEP(S, sv_li, GSDEP(S));
-            SLTYPE(S, sv_li, 0);
-            SFLC(S, sv_li + 1);
-            sv_j = sv_j + 1;
-        }
-        # Named slot with struct-type marker (ltype = -sid)
-        var sv_named = GFLC(S);
-        S64(S + 0x5D9D000 + sv_named * 8, noff);
-        SLDEP(S, sv_named, GSDEP(S));
-        SLAGG(S, sv_named, sv_nslots);   # 6.6.5: `var p: T;` is inline, at EVERY width and on every target
-        SLTYPE(S, sv_named, 0 - sv_sid);
-        SFLC(S, sv_named + 1);
+        # The duplicate check, the fillers, the named slot typed `pscale` (a struct's -sid, a vector's descriptor);
+        # 6.6.5: `var p: T;` is inline, at EVERY width and on every target. 6.7.20: `_sci_slots`. CHANGELOG [6.7.20]
+        _sci_slots(S, noff, pscale, sv_aligned / 8);
         STI(S, GTI(S) + 1);   # consume ';'
         return 0;
     }
@@ -440,29 +420,8 @@ fn PARSE_VAR(S): i64 {
         var asv_sz = STRUCTSZ(S, asv_sid - 1);
         if (asv_sz < 8) { asv_sz = 8; }
         var asv_aligned = (asv_sz + 7) & (0 - 8);
-        var asv_nslots = asv_aligned / 8;
-        # Duplicate-name check
-        var asv_existing = FINDLOCAL(S, noff);
-        if (asv_existing >= 0) {
-            if (GLDEP(S, asv_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-        }
-        # Reserve ceil(sz/8) fn-local slots; name the last (see Phase 2a for
-        # the anonymous-filler + named-last trick).
-        var asv_j = 0;
-        while (asv_j < asv_nslots - 1) {
-            var asv_li = GFLC(S);
-            S64(S + 0x5D9D000 + asv_li * 8, 0 - 1);
-            SLDEP(S, asv_li, GSDEP(S));
-            SLTYPE(S, asv_li, 0);
-            SFLC(S, asv_li + 1);
-            asv_j = asv_j + 1;
-        }
-        var asv_named = GFLC(S);
-        S64(S + 0x5D9D000 + asv_named * 8, noff);
-        SLDEP(S, asv_named, GSDEP(S));
-        SLAGG(S, asv_named, asv_nslots);   # 6.6.5: the retptr callee writes THROUGH these slots
-        SLTYPE(S, asv_named, 0 - asv_sid);
-        SFLC(S, asv_named + 1);
+        # ceil(sz/8) inline slots named last (`_sci_slots`, 6.7.20); 6.6.5: the retptr callee writes THROUGH them.
+        var asv_named = _sci_slots(S, noff, pscale, asv_aligned / 8);
         # Now `got` is allocated. Parse `= IDENT(args);`.
         STI(S, GTI(S) + 1);                         # consume '='
         if (PEEKT(S) != 2) {
@@ -516,28 +475,8 @@ fn PARSE_VAR(S): i64 {
         var asp_sid = 0 - pscale;
         var asp_sz = STRUCTSZ(S, asp_sid - 1);
         var asp_aligned = (asp_sz + 7) & (0 - 8);
-        var asp_nslots = asp_aligned / 8;
-        # Duplicate-name check
-        var asp_existing = FINDLOCAL(S, noff);
-        if (asp_existing >= 0) {
-            if (GLDEP(S, asp_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-        }
-        # Reserve ceil(sz/8) fn-local slots; name the last (deepest).
-        var asp_j = 0;
-        while (asp_j < asp_nslots - 1) {
-            var asp_li = GFLC(S);
-            S64(S + 0x5D9D000 + asp_li * 8, 0 - 1);
-            SLDEP(S, asp_li, GSDEP(S));
-            SLTYPE(S, asp_li, 0);
-            SFLC(S, asp_li + 1);
-            asp_j = asp_j + 1;
-        }
-        var asp_named = GFLC(S);
-        S64(S + 0x5D9D000 + asp_named * 8, noff);
-        SLDEP(S, asp_named, GSDEP(S));
-        SLAGG(S, asp_named, asp_nslots);   # 6.6.5: rax/rdx land IN these slots
-        SLTYPE(S, asp_named, 0 - asp_sid);
-        SFLC(S, asp_named + 1);
+        # ceil(sz/8) inline slots named last (`_sci_slots`, 6.7.20); 6.6.5: rax/rdx land IN them.
+        var asp_named = _sci_slots(S, noff, pscale, asp_aligned / 8);
         # Parse `= IDENT(args);`
         STI(S, GTI(S) + 1);                         # consume '='
         if (PEEKT(S) != 2) {

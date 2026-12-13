@@ -850,33 +850,14 @@ fn _STRUCT_LIT_LOCAL(S, noff, sid): i64 {
     var sz = STRUCTSZ(S, si);
     if (sz < 8) { sz = 8; }
     var nslots = ((sz + 7) & (0 - 8)) / 8;
-    var existing = FINDLOCAL(S, noff);
-    if (existing >= 0) { if (GLDEP(S, existing) == GSDEP(S)) { ERRDUPVAR(S); } }
+    # The duplicate check, the per-fn budget, the fillers and the named slot — anonymous until the initialisers are
+    # parsed — are a tuple literal's block (`_tup_lres`, 6.7.20; it was open-coded here). CHANGELOG [6.7.20]
     # ⚠ `ERR_MSG` IS NOT A TERMINATOR — it sets `_had_error`/`_panic` (v6.4.62 panic mode) and
-    # returns. Without the `return` the allocation loop below ran anyway and was stopped only
-    # by `SFLC`'s own `syscall(SYS_EXIT, 1)` at 16384 slots, which REPLACED this precise
+    # returns. Without the `return` the allocation loop ran anyway and was stopped only
+    # by `SFLC`'s own `syscall(SYS_EXIT, 1)` at 16384 slots, which REPLACED the budget's precise
     # message with the generic "too many stack slots in one function". Panic mode swallows the
     # cascade, so returning here loses nothing. CHANGELOG [6.6.5]
-    if (GFLC(S) + nslots + 1 >= 15360) {
-        ERR_MSG(S, "struct literal exceeds the per-fn stack-slot budget; build it through alloc() instead", 85);
-        return 0;
-    }
-    var k = 0;
-    while (k < nslots - 1) {
-        var fl = GFLC(S);
-        S64(S + 0x5D9D000 + fl * 8, 0 - 1);
-        SLDEP(S, fl, GSDEP(S));
-        SLTYPE(S, fl, 0);
-        SSLICE_W(S, fl, 0);
-        SFLC(S, fl + 1);
-        k = k + 1;
-    }
-    var named = GFLC(S);
-    S64(S + 0x5D9D000 + named * 8, 0 - 1);       # anonymous until the initialisers are parsed
-    SLDEP(S, named, GSDEP(S));
-    SLTYPE(S, named, 0);
-    SSLICE_W(S, named, 0);
-    # ⛔ 6.6.5 (review round 2) — THE SPAN MUST BE RECORDED BEFORE A SINGLE BYTE IS EMITTED.
+    # ⛔ 6.6.5 (review round 2) — THE SPAN MUST BE RECORDED BEFORE A SINGLE BYTE IS EMITTED (`_tup_lres`' SLAGG).
     # It used to land only at the bottom of this fn, after the initialisers. On the stack that
     # is invisible; inside a coroutine it SPLIT THE VARIABLE IN HALF, because `_ECORO_AGG_OFF`
     # reads `GLSPAN` and so answered `named` while the span was still 0 and `named-nslots+1`
@@ -884,8 +865,8 @@ fn _STRUCT_LIT_LOCAL(S, noff, sid): i64 {
     # returned 5 where 56 is right (6.6.4 answered 56) — and the field stores ran up to
     # `nslots-1` slots PAST the block, over whatever local follows. `SLDEP` below overwrites
     # the whole depth word, which is why the trailing `SLAGG` stays. CHANGELOG [6.6.5]
-    SLAGG(S, named, nslots);
-    SFLC(S, named + 1);
+    var named = _tup_lres(S, noff, nslots);
+    if (named < 0) { return 0; }
     # Zero every word first: a global literal lands in .bss, so the padding of a struct whose
     # size is not a multiple of 8 reads as zero. A frame slot holds the last call's bytes.
     _sl_zero_slots(S, named, nslots);
