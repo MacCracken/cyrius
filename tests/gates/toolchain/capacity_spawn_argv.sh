@@ -17,6 +17,11 @@
 #   C2  CYRIUS_HOME holding a quote, a `;` and a `$` (the same unquoted interpolation)
 #   C3  CYRIUS_STATS=0 inherited: the injected CYRIUS_STATS=1 still reaches the compiler
 #   C4  --check over the spaced home: "ok (all caps under 85%)", rc 0
+#   M1-M4  the meter (CYRIUS_STATS=1) on the drivers this host runs: main_aarch64.cyr, main_cx.cyr
+#       (code cap 4 MiB), main_win.cyr, main_aarch64_native.cyr under qemu-aarch64 (a named SKIP
+#       without it). 6.7.20 moved the meter into `_capacity_stats` (src/common/util.cyr); the
+#       aarch64, Mach-O and cx compilers printed none. The Mach-O drivers run only on a Mac: the
+#       cross-OS legs' CAP rows (ecb, ach; pi for the native aarch64 one).
 #   W1  (wine; a named SKIP without it) cyrius.exe capacity over a spaced CYRIUS_HOME — the PE
 #       arm (`_win_capacity_spawn`, cmd.exe with the path quoted)
 #
@@ -24,6 +29,7 @@
 #   the CLI built from 29899ef7d's cbt/ (the sh -c spawn)       -> C1, C2, C4 RED; C0, C3 GREEN
 #   the argv spawn passing `_envp` (CYRIUS_STATS not injected)   -> C0-C4 RED (no stats block)
 #   `_cc_child_envp(inj, 0)` -> `_cc_child_envp(vec_new(), 0)`   -> the same: C0-C4 RED
+#   src/ at 94fe172dd (the meter inline in main.cyr / main_win.cyr) -> M1, M2, M4 RED; M3 GREEN
 #
 # Exit 77 = could not run (the compiler is missing).
 set -u
@@ -92,6 +98,31 @@ if [ "$rc" = 0 ] && grep -q 'cyrius capacity --check: ok (all caps under 85%)' "
     ok "C4  --check over the spaced home: ok, rc 0"
 else bad "C4  --check over the spaced home: rc $rc: $(tail -2 "$T/c4.out" | tr '\n' ' ')"; fi
 
+# ── M1-M4: the meter itself on every driver this host can run (6.7.20: one `_capacity_stats`,
+# src/common/util.cyr, reached through `_capacity_warnings`; the aarch64, Mach-O and cx compilers
+# printed no meter, so `cyrius capacity` there said "no stats output from compiler"). ──────────
+meter() {  # meter <label> <code cap> <compiler...> — CYRIUS_STATS=1 over m.cyr
+    _l=$1; _cap=$2; shift 2
+    ( cd "$P" && CYRIUS_STATS=1 "$@" < m.cyr > /dev/null 2> "$T/m.err" ) || true
+    if grep -q '^cyrius stats:$' "$T/m.err" && grep -q "^  code_size: *[0-9]* / $_cap\$" "$T/m.err" \
+       && grep -q '^  fn_name_hash: ' "$T/m.err"; then ok "$_l: the meter, code_size against $_cap"
+    else bad "$_l: no meter under CYRIUS_STATS=1: $(head -3 "$T/m.err" | tr '\n' ' ')"; fi
+}
+mk() { ( cd "$ROOT" && "$CC" < "$1" > "$2" 2> /dev/null ) && chmod +x "$2"; }
+if mk src/main_aarch64.cyr "$T/cc_a64"; then meter "M1  main_aarch64.cyr (the aarch64 cross compiler)" 67108864 "$T/cc_a64"
+else bad "M1  could not build src/main_aarch64.cyr"; fi
+if mk src/main_cx.cyr "$T/cc_cx"; then meter "M2  main_cx.cyr (the cx compiler)" 4194304 "$T/cc_cx"
+else bad "M2  could not build src/main_cx.cyr"; fi
+if mk src/main_win.cyr "$T/cc_wx"; then meter "M3  main_win.cyr (the PE cross compiler)" 67108864 "$T/cc_wx"
+else bad "M3  could not build src/main_win.cyr"; fi
+if command -v qemu-aarch64 > /dev/null 2>&1 && [ -x "$T/cc_a64" ]; then
+    if ( cd "$ROOT" && "$T/cc_a64" < src/main_aarch64_native.cyr > "$T/cc_a64n" 2> /dev/null ) && chmod +x "$T/cc_a64n"; then
+        meter "M4  main_aarch64_native.cyr (qemu-aarch64)" 67108864 qemu-aarch64 "$T/cc_a64n"
+    else bad "M4  could not build src/main_aarch64_native.cyr"; fi
+else
+    echo "  SKIP: M4 — no qemu-aarch64 (the native aarch64 driver's meter is the pi leg's CAP row)"
+fi
+
 # ── W1 (wine): the PE arm over a spaced home ─────────────────────────────────────────────────
 if command -v wine > /dev/null 2>&1; then
     WH="$T/w home"
@@ -116,5 +147,5 @@ else
 fi
 
 [ "$fails" -eq 0 ] || { echo "FAIL: $NAME ($fails row(s))"; exit 1; }
-echo "PASS: $NAME (cyrius capacity execs the compiler by its path — a spaced or quote-bearing home reports the stats; CYRIUS_STATS=1 injected first)"
+echo "PASS: $NAME (cyrius capacity execs the compiler by its path — a spaced or quote-bearing home reports the stats; CYRIUS_STATS=1 injected first; every driver here prints the meter)"
 exit 0

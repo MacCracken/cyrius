@@ -1859,42 +1859,9 @@ if (IR_ENABLED(S) == 1) {
 # Fixup + ELF + write
 FIXUP(S);
 if (_prof_on == 1) { _prof_fixup_end = _prof_clock_ns(); }
-# v4.8.3-alpha1: capacity meter — opt-in via CYRIUS_STATS=1.
-# Bote and other consumer projects hit silent capacity walls (fn
-# table, identifier buffer); this exposes utilization at compile
-# time so refactors can size themselves.
-var _stats_env = _read_env("CYRIUS_STATS");
-if (_stats_env != 0) {
-    if (load8(_stats_env) == 49 && load8(_stats_env + 1) == 0) {
-        syscall(SYS_WRITE, 2, "cyrius stats:\n", 14);
-        syscall(SYS_WRITE, 2, "  fn_table:    ", 15); PRNUM(GFNC(S));
-        syscall(SYS_WRITE, 2, " / 131072\n",      10);   # v6.4.75: hard ceiling (_fnt_grow max), was a stale 8192
-        syscall(SYS_WRITE, 2, "  identifiers: ", 15); PRNUM(GNPOS(S));
-        syscall(SYS_WRITE, 2, " / 8388608\n",    11);   # v6.5.40: pool 512 KB → 8 MB (was a STALE 524288 — CI caught it reporting 200751/524288 against a live 8 MB pool)
-        syscall(SYS_WRITE, 2, "  var_table:   ", 15); PRNUM(GVCNT(S));
-        # ⛔ v6.5.40: 8192 was the INITIAL _var_cap, not the ceiling. `_var_grow` doubles it and
-        # refuses only past 1048576 (util.cyr:109), so this meter over-reported utilization by
-        # up to 128x — a project with 20,000 globals read as 244 % while being perfectly fine.
-        # THIRD occurrence of a stale denominator in this one block: code_size showed 269 % for
-        # the same reason until v6.4.73, identifiers was stale until v6.5.40, this was latent.
-        # `tests/gates/memory/capacity_meter_denominators.sh` now derives all six from the caps.
-        syscall(SYS_WRITE, 2, " / 1048576\n",    11);
-        syscall(SYS_WRITE, 2, "  fixup_table: ", 15); PRNUM(GFCNT(S));
-        syscall(SYS_WRITE, 2, " / 1048576\n",      11);
-        syscall(SYS_WRITE, 2, "  string_data: ", 15); PRNUM(GSPOS(S));
-        syscall(SYS_WRITE, 2, " / 2097152\n",    11);
-        syscall(SYS_WRITE, 2, "  code_size:   ", 15); PRNUM(GCP(S));
-        # v6.4.73: 67108864, was a stale 1048576. The code buffer became the 64 MiB
-        # growable off-heap region at v6.4.49 and `_capacity_warnings` was updated to
-        # match, but this meter kept the old 1 MiB denominator — so a healthy stiva
-        # 3.0.6 build reported `code_size: 2822736 / 1048576`, i.e. 269 %, and
-        # `cyrius capacity --json` published that ratio to anything consuming it.
-        syscall(SYS_WRITE, 2, " / 67108864\n",   12);
-        _fnhash_health(S);
-    }
-}
-# v4.8.3-alpha2: soft capacity warnings. Shared across all 7 drivers via
-# _capacity_warnings (util.cyr) since v6.4.50; 64 MiB growable codebuf here.
+# v4.8.3-alpha2: soft capacity warnings and (CYRIUS_STATS=1) the capacity meter, shared across
+# all 7 drivers via _capacity_warnings (util.cyr) since v6.4.50 / 6.7.20; 64 MiB growable codebuf
+# here.
 _capacity_warnings(S, 67108864, 1);
 EMITELF(S);
 _unp_run(S);   # 6.7.17: the bodies pass 2 never parsed, read for their syntax (parse/fn/def.cyr)

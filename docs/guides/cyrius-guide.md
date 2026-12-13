@@ -6243,6 +6243,13 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > `src/lib.cyr`, which is what a *non*-cyrius project — no per-target fork — has. Pinned by
 > `tests/gates/toolchain/capacity_meters_host_fork.sh`.
 >
+> ⚠ **`capacity` reports on every host** (6.7.20). The meter it reads (`CYRIUS_STATS=1`: each
+> table's use against the cap that refuses it, and code size against this target's code region)
+> was printed by the x86-64 Linux and Windows compilers only, so on macOS, aarch64 Linux and cx
+> `cyrius capacity` said `no stats output from compiler`; every compiler prints it now. And the
+> CLI runs the compiler by its path, so a toolchain home with a space in it
+> (`/Users/Jane Doe/.cyrius`) no longer fails with "compile failed — no capacity numbers".
+>
 > ⚠ **`pulsar` is an x86-64-Linux-HOST verb and now says so** (v6.6.6). It rebuilds the
 > *tracked* x86-64 Linux `build/cycc` from `src/main.cyr` and then the x86-hosted cross
 > compilers from it, so every stage execs an x86-64 Linux ELF. On ecb / ach / pi it used to
