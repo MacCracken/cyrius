@@ -84,14 +84,7 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
         }
     }
     # copy `<dep_src>/dist/<pkg>/<mod>.cyr` → `lib/<pkg>_<mod>.cyr`
-    var src_sb = str_builder_new();
-    str_builder_add_cstr(src_sb, dep_src);
-    str_builder_add_cstr(src_sb, "/dist/");
-    str_builder_add_cstr(src_sb, pkg);
-    str_builder_add_cstr(src_sb, "/");
-    str_builder_add_cstr(src_sb, submod);
-    str_builder_add_cstr(src_sb, ".cyr");
-    var src = str_data(str_builder_build(src_sb));
+    var src = _cyr_path(make_path(make_path(dep_src, "dist"), pkg), submod);
     var df_sb = str_builder_new();
     str_builder_add_cstr(df_sb, pkg);
     str_builder_add_cstr(df_sb, "_");

@@ -1882,11 +1882,7 @@ fn _tc_strs(buf, n, label, key): i64 {
 # `p` itself when `base` is "" or `p` is absolute.
 fn _tc_join(base, p): i64 {
     if (load8(base) == 0 || load8(p) == 47) { return p; }
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, base);
-    str_builder_add_cstr(sb, "/");
-    str_builder_add_cstr(sb, p);
-    return str_data(str_builder_build(sb));
+    return make_path(base, p);
 }
 
 # Read ONE [test] table from buf[0, n) — the project's (`label` "cyrius.cyml", `base` "") or a
@@ -2213,7 +2209,8 @@ fn _tc_cyml_path(dir): i64 {
     return _cat2(dir, "/test.cyml");
 }
 
-# The parent of project directory `dir` ("tests/net" -> "tests" -> "").
+# The parent of project directory `dir` ("tests/net" -> "tests" -> ""). Not `_dep_parent_dir`
+# (cbt/deps/local.cyr): the walk ends at "", the project root, where that answers "/" for "/x".
 fn _tc_parent(dir): i64 {
     var n = strlen(dir);
     var i = n;
@@ -2469,7 +2466,7 @@ fn _tc_incs_for(ls): i64 {
             k = k + 1;
             var el = strlen(en);
             if (el > 4 && memeq(en + el - 4, ".cyr", 4) == 1) {
-                _tc_push_inc(out, _dep_ipath(_cat2(_cat2(lf, "/"), en)));
+                _tc_push_inc(out, _dep_ipath(make_path(lf, en)));
             }
         }
     }

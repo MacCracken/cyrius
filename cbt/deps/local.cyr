@@ -192,7 +192,7 @@ fn _dep_writes_lib(): i64 {
 # include string every compile names it by. The second is always lib/<rel>: local mode's compiles
 # read lib/ through CYRIUS_LIB_OVERLAY, and --locked compiles from lib/ only once it is proved to
 # equal what the tags resolve (with no vendored lib/, from build/locked-deps/lib through the overlay).
-fn _dep_wpath(rel): i64 { return _cat2(_cat2(_dep_vroot, "/"), rel); }
+fn _dep_wpath(rel): i64 { return make_path(_dep_vroot, rel); }
 fn _dep_ipath(rel): i64 { return _cat2("lib/", rel); }
 
 # 6.7.6 — the switch for this run, from the arguments and the environment (see the rule above).

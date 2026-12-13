@@ -279,12 +279,7 @@ fn cmd_distlib(profile): i64 {
         if (prev_blank == 0) { _aw_write(ofd, "\n", 1); }
         _aw_write(ofd, "# --- ", 6);
         # Extract basename
-        var bn = mod_path;
-        var bni = 0;
-        while (load8(mod_path + bni) != 0) {
-            if (load8(mod_path + bni) == 47) { bn = mod_path + bni + 1; }
-            bni = bni + 1;
-        }
+        var bn = _path_base(mod_path);
         _aw_write(ofd, bn, strlen(bn));
         _aw_write(ofd, " ---\n\n", 6);
         prev_blank = 1;
@@ -417,18 +412,7 @@ fn cmd_distlib(profile): i64 {
     }
     # 6.6.18 (D5): the requires block — see _distlib_write_requires. Same under --check, so the
     # regenerated temp is compared WITH its block.
-    var rq_sb = str_builder_new();
-    var rqpl = strlen(real_path);
-    if (rqpl > 4 && memeq(real_path + rqpl - 4, ".cyr", 4) == 1) {
-        var rqstem = alloc(rqpl - 3);
-        memcpy(rqstem, real_path, rqpl - 4);
-        store8(rqstem + rqpl - 4, 0);
-        str_builder_add_cstr(rq_sb, rqstem);
-    } else {
-        str_builder_add_cstr(rq_sb, real_path);
-    }
-    str_builder_add_cstr(rq_sb, ".deps");
-    if (_distlib_write_requires(out_path, str_data(str_builder_build(rq_sb)), req_leaves, named_deps) != 0) {
+    if (_distlib_write_requires(out_path, _path_swap_ext(real_path, ".deps"), req_leaves, named_deps) != 0) {
         if (_distlib_check == 1) { xunlink(out_path); }
         return 1;
     }
@@ -532,16 +516,7 @@ fn cmd_distlib(profile): i64 {
     if (_distlib_check == 1) {
         var rq_has = _distlib_has_requires(out_path);
         var same = _distlib_files_same(out_path, real_path);
-        var dp_sb = str_builder_new();
-        var dopl = strlen(out_path);
-        if (dopl > 4) {
-            var dstem = alloc(dopl - 3);
-            memcpy(dstem, out_path, dopl - 4);
-            store8(dstem + dopl - 4, 0);
-            str_builder_add_cstr(dp_sb, dstem);
-        }
-        str_builder_add_cstr(dp_sb, ".deps");
-        var chk_deps = str_data(str_builder_build(dp_sb));
+        var chk_deps = _path_swap_ext(out_path, ".deps");   # out_path always ends in .cyr
         # The .deps sidecar counts too — sigil's CI already diff-checks dist/sigil.deps,
         # and a stale sidecar mis-resolves a consumer's stdlib leaves.
         # v6.5.37 (A7) — build the committed sidecar's path FIRST, because the
@@ -611,12 +586,7 @@ fn cmd_distlib(profile): i64 {
     str_builder_add_int(dl_ob, dl_pid);
     var dl_out = str_data(str_builder_build(dl_ob));
 
-    var dl_base = out_path;
-    var dl_bi = strlen(out_path);
-    while (dl_bi > 0) {
-        if (load8(out_path + dl_bi - 1) == 47) { dl_base = out_path + dl_bi; dl_bi = 0; }
-        else { dl_bi = dl_bi - 1; }
-    }
+    var dl_base = _path_base(out_path);
     # v6.5.17: the entry lives in the PROJECT ROOT, not beside the bundle, and
     # includes the bundle by its full relative path. v6.5.14 put it in dist/ so
     # the #@incdir marker would resolve the bundle's own name — but that also

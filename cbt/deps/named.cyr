@@ -503,11 +503,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
             # symlink guards, and marks the dep visited (closest-wins) + queued. A failed
             # or refused clone (`dep_pin_ok == 0`) has already been reported.
             if (dep_mod_default == 1 && dep_path != 0 && dep_pin_ok == 1) {
-                var dm_sb = str_builder_new();
-                str_builder_add_cstr(dm_sb, "dist/");
-                str_builder_add_cstr(dm_sb, dep_name);
-                str_builder_add_cstr(dm_sb, ".cyr");
-                var dm_rel = str_data(str_builder_build(dm_sb));
+                var dm_rel = _cyr_path("dist", dep_name);
                 var dm_full = _dep_join_path(dep_path, dm_rel);
                 # 6.6.20: a LINK there (even a dangling one) is taken too, so the copy loop
                 # refuses it by name rather than this warning calling the file absent.
@@ -566,11 +562,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                 var mi = 0;
                 while (mi < vec_len(dep_modules)) {
                     var mod_path = vec_get(dep_modules, mi);
-                    var sb = str_builder_new();
-                    str_builder_add_cstr(sb, dep_path);
-                    str_builder_add_cstr(sb, "/");
-                    str_builder_add_cstr(sb, mod_path);
-                    var src = str_data(str_builder_build(sb));
+                    var src = make_path(dep_path, mod_path);
                     # 6.6.20 (the modules dot-dot / symlink vendoring bug): the file — and below, its .deps sidecar — is
                     # read only
                     # from inside the dep's tree; a committed link is refused by name, uncopied.
@@ -579,12 +571,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                     var _dpl = strlen(dep_path);
                     var _slk = _dep_src_link(src, _dpl);
                     if (_slk == 0 && file_exists(src) == 0) {
-                        var fb = mod_path;
-                        var fbi = 0;
-                        while (load8(mod_path + fbi) != 0) {
-                            if (load8(mod_path + fbi) == 47) { fb = mod_path + fbi + 1; }
-                            fbi = fbi + 1;
-                        }
+                        var fb = _path_base(mod_path);
                         if (fb != mod_path) {
                             var sb_fb = str_builder_new();
                             str_builder_add_cstr(sb_fb, dep_path);
@@ -636,13 +623,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                     # also in `[deps].stdlib`/`requires` won't repeat).
                     var _src_l = strlen(src);
                     if (_src_l > 4 && memeq(src + _src_l - 4, ".cyr", 4) == 1) {
-                        var _sc_sb = str_builder_new();
-                        var _sc_stem = alloc(_src_l - 3);
-                        memcpy(_sc_stem, src, _src_l - 4);
-                        store8(_sc_stem + _src_l - 4, 0);
-                        str_builder_add_cstr(_sc_sb, _sc_stem);
-                        str_builder_add_cstr(_sc_sb, ".deps");
-                        var _sc_path = str_data(str_builder_build(_sc_sb));
+                        var _sc_path = _path_swap_ext(src, ".deps");
                         var _sc_lk = _dep_src_link(_sc_path, _dpl);
                         if (_sc_lk != 0) {
                             _dep_refuse_src_link(dep_name, _sc_path + _dpl + 1, _sc_lk);
@@ -661,12 +642,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                             }
                         }
                     }
-                    var base = mod_path;
-                    var bi = 0;
-                    while (load8(mod_path + bi) != 0) {
-                        if (load8(mod_path + bi) == 47) { base = mod_path + bi + 1; }
-                        bi = bi + 1;
-                    }
+                    var base = _path_base(mod_path);
                     var sb3 = str_builder_new();
                     var _dnl = strlen(dep_name);
                     var _bsd = 1;

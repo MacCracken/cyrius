@@ -266,13 +266,7 @@ fn _git_run(clone_dir, idx, a1, a2, a3, a4, outf, pol): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return 0 - 1;
     #endif
-    var cl = strlen(clone_dir);
-    var pe = cl;
-    while (pe > 0 && load8(clone_dir + pe - 1) != 47) { pe = pe - 1; }
-    if (pe > 1) { pe = pe - 1; }
-    var par = alloc(pe + 1);
-    memcpy(par, clone_dir, pe);
-    store8(par + pe, 0);
+    var par = _dep_parent_dir(clone_dir);
     # git IGNORES a non-absolute ceiling entry, and CYRIUS_HOME may be relative. (The child moves
     # it to the parent of the PHYSICAL cache directory, below.)
     var ceil = _cat2("GIT_CEILING_DIRECTORIES=", _abs_path(par));
@@ -575,7 +569,7 @@ fn _git_gitlink_scan(clone_dir, lb, sz): i64 {
             var q = rs;
             while (q < p && load8(lb + q) != 9) { q = q + 1; }
             if (q < p) {
-                var gp = _cat2(_cat2(clone_dir, "/"), lb + q + 1);
+                var gp = make_path(clone_dir, lb + q + 1);
                 var gl = str_from(gp);
                 if (is_dir(gl) == 0) { return 4; }
                 # 6.6.10: CHECKED. An unlistable gitlink directory read as EMPTY and passed —

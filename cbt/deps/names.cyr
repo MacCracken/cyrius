@@ -182,9 +182,9 @@ fn _dep_clone_dir(name, tag): i64 {
     var base = 0;
     if (_home != 0) { base = _cat2(_home, "/deps"); } else { base = _cbt_tmpfile("deps"); }
     sys_mkdir(base, 0x1ED);
-    var nd = _cat2(_cat2(base, "/"), name);
+    var nd = make_path(base, name);
     sys_mkdir(nd, 0x1ED);
     var key = tag;
     if (key == 0) { key = ".untagged"; }
-    return _cat2(_cat2(nd, "/"), key);
+    return make_path(nd, key);
 }

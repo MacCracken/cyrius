@@ -552,7 +552,9 @@ fn _cbt_out_tmp_refused(out, err): i64 {
 
 # v6.5.7: the directory component of any path, or 0 when there is none. Unlike
 # `_source_incdir` this has NO security constraints to honour — it feeds an error
-# message, not a file open — so absolute paths and `..` are reported as-is.
+# message, not a file open — so absolute paths and `..` are reported as-is. Not
+# `_dep_parent_dir` (cbt/deps/local.cyr): a Windows `\` cuts here too, and a bare name
+# answers 0, not "".
 fn _parent_dir(path): i64 {
     var n = strlen(path);
     var cut = 0 - 1;
@@ -1404,11 +1406,7 @@ fn _cbt_relay_file(path): i64 {
 }
 
 fn _cbt_tmpfile(name): i64 {
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, _cbt_tmpdir());
-    str_builder_add_cstr(sb, "/");
-    str_builder_add_cstr(sb, name);
-    return str_data(str_builder_build(sb));
+    return make_path(_cbt_tmpdir(), name);
 }
 
 # A temp path for a BINARY the CLI is about to execute. On Windows it ends ".exe":

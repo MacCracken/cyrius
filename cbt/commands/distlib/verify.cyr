@@ -38,10 +38,7 @@ var _dl_own_owner = 0;
 # its first 2 KB). Read through a stack buffer: this runs per candidate, and a whole-file read
 # of a 1 MB fold would be retained by the arena for every call.
 fn _distlib_is_fold(root, raw): i64 {
-    var fsb = str_builder_new();
-    str_builder_add_cstr(fsb, _distlib_join(root, raw));
-    str_builder_add_cstr(fsb, ".cyr");
-    var fd = sys_open(str_data(str_builder_build(fsb)), O_RDONLY, 0);
+    var fd = sys_open(_cyr_path(root, raw), O_RDONLY, 0);
     if (fd < 0) { return 0; }
     var hb[2048];
     var n = sys_read(fd, &hb, 2048);
@@ -216,7 +213,7 @@ fn _distlib_verify_rounds(leaves, out_path, named_deps, root, m): i64 {
         if (_distlib_splice_file(esb, out_path) != 0) {
             return _distlib_verify_fail("distlib: sidecar verify cannot read the bundle", out_path);
         }
-        var entry = _distlib_join(m, "entry.cyr");
+        var entry = make_path(m, "entry.cyr");
         var esrc = str_data(str_builder_build(esb));
         # In the mirror's root, so the kill handler unlinks it before it removes the mirror (a
         # name; the tree walk only knows the snapshot copy). CHANGELOG [6.7.13]
@@ -369,7 +366,7 @@ fn _distlib_nd_closure_step(root, nm, q): i64 {
         store8(fam + sl, 0);
         vec_push(q, fam);
     }
-    var fp = _cat2(_distlib_join(root, nm), ".cyr");
+    var fp = _cyr_path(root, nm);
     if (file_exists(fp) == 1) {
         var n = 0;
         var b = file_read_whole(fp, &n);
@@ -379,11 +376,11 @@ fn _distlib_nd_closure_step(root, nm, q): i64 {
         while (k < vec_len(incs)) {
             var inc = vec_get(incs, k);
             k = k + 1;
-            if (file_exists(_cat2(_distlib_join(root, inc), ".cyr")) == 1) { vec_push(q, inc); }
+            if (file_exists(_cyr_path(root, inc)) == 1) { vec_push(q, inc); }
         }
         return 0;
     }
-    var dp = _distlib_join(root, nm);
+    var dp = make_path(root, nm);
     if (is_dir(str_from(dp)) == 0) { return 0; }
     var ents = dir_list(dp);
     var e = 0;
@@ -395,7 +392,7 @@ fn _distlib_nd_closure_step(root, nm, q): i64 {
             var stem = alloc(el - 3);
             memcpy(stem, ed, el - 4);
             store8(stem + el - 4, 0);
-            vec_push(q, _distlib_join(nm, stem));
+            vec_push(q, make_path(nm, stem));
         }
     }
     return 0;

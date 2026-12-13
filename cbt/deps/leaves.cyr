@@ -114,12 +114,7 @@ fn _dep_pull_leaves(stdlib_dir, dep_name, leaves): i64 {
             # `[deps].stdlib` declaration. Filed from bote CI (also agnosai, majra).
             # Probe the SOURCE dir: if the module is there, the stdlib is fine and the
             # copy is what failed — a different problem with a different fix.
-            var _lp_sb = str_builder_new();
-            str_builder_add_cstr(_lp_sb, stdlib_dir);
-            str_builder_add_cstr(_lp_sb, "/");
-            str_builder_add_cstr(_lp_sb, leaf);
-            str_builder_add_cstr(_lp_sb, ".cyr");
-            var _lp_src = str_data(str_builder_build(_lp_sb));
+            var _lp_src = _cyr_path(stdlib_dir, leaf);
             _ew("error: dep ");
             _ew_shown(dep_name);
             _ew(" requires '");
@@ -225,7 +220,7 @@ fn _dep_group_lookup(name): i64 {
 fn _dep_stdlib_has_leaf(stdlib_dir, name): i64 {
     if (stdlib_dir == 0) { return 0; }
     if (_dep_leaf_ok(name) == 0) { return 0; }
-    var base = _cat2(_cat2(stdlib_dir, "/"), name);
+    var base = make_path(stdlib_dir, name);
     if (file_exists(_cat2(base, ".cyr")) == 1) { return 1; }
     return is_dir(str_from(base));
 }

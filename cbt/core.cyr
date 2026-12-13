@@ -625,6 +625,42 @@ fn _cat2(a, b): i64 {
     return str_data(str_builder_build(sb));
 }
 
+# `dir` + "/" + `name` + ".cyr": the cyrius source `name` in `dir`, as a fresh C string.
+# CHANGELOG [6.7.20]
+fn _cyr_path(dir, name): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, dir);
+    str_builder_add_cstr(sb, "/");
+    str_builder_add_cstr(sb, name);
+    str_builder_add_cstr(sb, ".cyr");
+    return str_data(str_builder_build(sb));
+}
+
+# The last component of path `p`: a pointer INTO `p` just past its last `/`, or `p` itself when
+# it has none. `/` only — `_parent_dir` (cbt/build.cyr) also honours `\`. CHANGELOG [6.7.20]
+fn _path_base(p): i64 {
+    var b = p;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        if (load8(p + i) == 47) { b = p + i + 1; }
+        i = i + 1;
+    }
+    return b;
+}
+
+# `p` with its `.cyr` extension replaced by `ext` (".deps": a module's or a bundle's sidecar), as
+# a fresh C string; `p` + `ext` when `p` does not end in `.cyr`. CHANGELOG [6.7.20]
+fn _path_swap_ext(p, ext): i64 {
+    var n = strlen(p);
+    if (n > 4 && memeq(p + n - 4, ".cyr", 4) == 1) {
+        var stem = alloc(n - 3);
+        memcpy(stem, p, n - 4);
+        store8(stem + n - 4, 0);
+        return _cat2(stem, ext);
+    }
+    return _cat2(p, ext);
+}
+
 # v6.6.5 — resolve a SIBLING TOOL by name, with the Windows `.exe` arm.
 #
 # ⛔ THE DEFECT: every tool the CLI spawns resolved as `make_path(_tools_dir, "cyrlint")`

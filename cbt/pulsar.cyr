@@ -286,11 +286,7 @@ fn cmd_pulsar(): i64 {
     var ti = 0;
     while (load64(&tools + ti * 8) != 0) {
         var tool = load64(&tools + ti * 8);
-        var src_sb = str_builder_new();
-        str_builder_add_cstr(src_sb, "programs/");
-        str_builder_add_cstr(src_sb, tool);
-        str_builder_add_cstr(src_sb, ".cyr");
-        var src_path = str_data(str_builder_build(src_sb));
+        var src_path = _cyr_path("programs", tool);
         if (file_exists(src_path) == 1) {
             var dst_sb = str_builder_new();
             str_builder_add_cstr(dst_sb, "build/");
