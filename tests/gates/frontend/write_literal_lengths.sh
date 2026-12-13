@@ -59,6 +59,9 @@ PATS = [
     re.compile(r'syscall\(\s*(?:1|SYS_WRITE)\s*,\s*[0-9A-Za-z_]+\s*,\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*(\d+)\s*\)'),
     re.compile(r'sys_write\(\s*[0-9A-Za-z_]+\s*,\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*(\d+)\s*\)'),
     re.compile(r'(?<![A-Za-z0-9_])_ew\(\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*(\d+)\s*\)'),   # 6.7.17: the compiler's stderr writer
+    # 6.7.20: cbt's checked file writer `_aw_write(h, "...", N)` (cbt/core.cyr) — 28 sites with a
+    # hand-written length that no pattern here read.
+    re.compile(r'(?<![A-Za-z0-9_])_aw_write\(\s*[0-9A-Za-z_]+\s*,\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*(\d+)\s*\)'),
     re.compile(r'ERR_MSG\(\s*S\s*,\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*(\d+)\s*\)'),
     re.compile(r'WARN\(\s*S\s*,\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*(\d+)\s*\)'),
 ]
