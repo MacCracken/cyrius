@@ -9,22 +9,73 @@
 # (`_sha256_file(p, 1)`, the CRLF-checkout diagnostic): CRLF -> LF, a lone CR kept, a CRLF split
 # across two reads, a CR held to the end of the file; an unreadable path answers 0 with
 # _sha_fail = 2. Fixtures are cwd-relative scratch names (test_scratch), so Windows runs it too.
+# The hasher is compiled as the CLI compiles it: cbt/cyrius.cyr's whole cbt/ include list, in its
+# order (cbt_readers_recursive.sh axis 2 holds every test that includes a cbt/ subfolder piece to
+# it). The CLI is built for neither AGNOS nor cx, so neither runs a row, as in the other CLI mirrors.
 # CHANGELOG [6.7.20]
 include "lib/assert.cyr"
 include "lib/syscalls.cyr"
 #ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/alloc.cyr"
 include "lib/io.cyr"
-
-# the one CLI helper the hasher prints through (cbt/core.cyr's, without the rest of the CLI)
-fn _ew(s): i64 {
-    sys_write(STDERR_FD, s, strlen(s));
-    return 0;
-}
-
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/fs.cyr"
+include "lib/process.cyr"
+include "lib/audit_walk.cyr"
+include "src/version_str.cyr"
+include "cbt/core.cyr"
+include "cbt/cli_args.cyr"
+include "cbt/manifest.cyr"
+include "cbt/sigclean.cyr"
+include "cbt/build.cyr"
+include "cbt/commands/build_run.cyr"
+include "cbt/commands/tests.cyr"
+include "cbt/commands/fuzz.cyr"
+include "cbt/commands/benches.cyr"
+include "cbt/commands/check.cyr"
+include "cbt/commands/self.cyr"
+include "cbt/commands/lib_sync.cyr"
+include "cbt/commands/clean.cyr"
+include "cbt/commands/fmt_hooks.cyr"
+include "cbt/commands/lint.cyr"
+include "cbt/commands/api_doc_vet.cyr"
+include "cbt/commands/audit.cyr"
+include "cbt/commands/capacity.cyr"
+include "cbt/commands/soak_smoke.cyr"
+include "cbt/commands/distlib/profile.cyr"
+include "cbt/commands/distlib/unit.cyr"
+include "cbt/commands/distlib/targets.cyr"
+include "cbt/commands/distlib/verify.cyr"
+include "cbt/commands/distlib/snapshot.cyr"
+include "cbt/commands/distlib/embed.cyr"
+include "cbt/commands/distlib/all.cyr"
+include "cbt/commands/distlib/modular.cyr"
+include "cbt/commands/distlib/distlib.cyr"
+include "cbt/commands/publish.cyr"
+include "cbt/project.cyr"
+include "cbt/quality.cyr"
+include "cbt/deps/vendor.cyr"
+include "cbt/deps/pin.cyr"
+include "cbt/deps/stdlib.cyr"
+include "cbt/deps/leaves.cyr"
+include "cbt/deps/names.cyr"
+include "cbt/deps/submodule.cyr"
+include "cbt/deps/keys.cyr"
+include "cbt/deps/local.cyr"
+include "cbt/deps/named.cyr"
+include "cbt/deps/dry_run.cyr"
+include "cbt/deps/resolve.cyr"
+include "cbt/deps/package.cyr"
+include "cbt/deps/update.cyr"
 include "cbt/deps/sha256.cyr"
+include "cbt/deps/git_cache.cyr"
+include "cbt/deps/lock.cyr"
+include "cbt/pulsar.cyr"
 
 alloc_init();
 
@@ -136,6 +187,7 @@ var nf = test_scratch("cyr_sha_absent");
 xunlink(nf);
 assert_eq(_sha256sum_file(nf), 0, "a missing file answers 0");
 assert_eq(_sha_fail, 2, "... with _sha_fail = 2");
+#endif
 #endif
 var r = assert_summary();
 syscall(SYS_EXIT, r);
