@@ -181,6 +181,38 @@ fn _nop_shift_at(S, nrn, p): i64 {
     return load64(_nrs_pre + lo * 8);
 }
 
+# The compactor's stage 4: delete this fn's NOP runs from the code buffer, walking [from, GCP) over the runs
+# `_nop_sort_prefix` sorted; returns the new end. Each stretch between runs moves down as one forward word copy
+# (`_wcopy`: the write position is never above the read position, so no store reaches a byte not yet read), and
+# the stretch below the first run, which does not move, is not copied at all. The rules are the byte walk's it
+# replaces: a run is deleted when the walk reaches its CP exactly, and a run the walk is already past (one below
+# `from`) is never matched, so every byte after it is kept. CHANGELOG [6.7.20]
+fn _nop_compact_bytes(S, nrn, from): i64 {
+    var end = GCP(S);
+    var wp = from;
+    var rp = from;
+    var ri = 0;
+    while (rp < end) {
+        var stop = end;
+        if (ri < nrn) {
+            var rc = load64(S + 0x1A2010 + ri * 16);
+            if (rc == rp) {
+                rp = rp + load64(S + 0x1A2010 + ri * 16 + 8);
+                ri = ri + 1;
+                stop = rp;
+            } elif (rc > rp) {
+                if (rc < end) { stop = rc; }
+            }
+        }
+        if (rp < stop) {
+            if (wp != rp) { _wcopy(_codebuf_base + wp, _codebuf_base + rp, stop - rp); }
+            wp = wp + stop - rp;
+            rp = stop;
+        }
+    }
+    return wp;
+}
+
 # v6.5.20 — compaction stage 3b: repair switch jump-table entries.
 #
 # THE P1 SILENT MISCOMPILE. A table-regime `switch` embeds a (range+1) x 4 byte

@@ -3819,32 +3819,10 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                         }
                         IR_SCLO(_irn);
                     }
-                    # Stage 4: compact bytes, over the runs `_nop_sort_prefix` sorted by CP.
-                    # Walk save_cp..GCP, skip NOP-run bytes,
-                    # copy non-NOP bytes back to write-pointer. From the save block, not fn_start:
+                    # Stage 4: compact bytes (`_nop_compact_bytes`), from the save block, not fn_start:
                     # the dead saves' run lies below fn_start, and a run the walk starts past is
                     # never matched — every later run would be skipped with it. CHANGELOG [6.7.20]
-                    var _end = GCP(S);
-                    var _wp = save_cp;
-                    var _rp = save_cp;
-                    var _ri = 0;
-                    while (_rp < _end) {
-                        var _skip = 0;
-                        if (_ri < _nrn) {
-                            var _nrcp = L64(S + 0x1A2010 + _ri * 16);
-                            if (_rp == _nrcp) {
-                                _rp = _rp + L64(S + 0x1A2010 + _ri * 16 + 8);
-                                _ri = _ri + 1;
-                                _skip = 1;
-                            }
-                        }
-                        if (_skip == 0) {
-                            store8(_codebuf_base + _wp, load8(_codebuf_base + _rp));
-                            _wp = _wp + 1;
-                            _rp = _rp + 1;
-                        }
-                    }
-                    SCP(S, _wp);
+                    SCP(S, _nop_compact_bytes(S, _nrn, save_cp));
                     # Invalidate emit-tracker globals — their CPs are stale.
                     _last_push_cp = 0 - 1;
                     _last_emovca_cp = 0 - 1;
