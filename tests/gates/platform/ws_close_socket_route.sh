@@ -138,7 +138,10 @@ else
     sort "$T/w.syms" > "$T/w.sorted" 2>/dev/null || true
     "$OBJDUMP" -p "$T/w.exe" > "$T/w.imports" 2>/dev/null || true
     S=$(awk '$2 == "ws_close" { print $1; exit }' "$T/w.syms" 2>/dev/null || true)
-    E=$(awk -v s="$S" 'f { print $1; exit } $1 == s { f = 1 }' "$T/w.sorted" 2>/dev/null || true)
+    # `$1 "" == s` compares STRINGS: two addresses that read as floats (`00000001400e1021` is 1400e1021, and so
+    # is `000000014000e836` — both overflow to inf) are equal to a numeric `==`, which picked the wrong
+    # successor (and an E below S) once ws_close landed at such an address. CHANGELOG [6.7.20]
+    E=$(awk -v s="$S" 'f { print $1; exit } $1 "" == s { f = 1 }' "$T/w.sorted" 2>/dev/null || true)
     SC=$(awk '$2 == "sock_close" { a = $1; sub(/^0*/, "", a); print a; exit }' "$T/w.syms" 2>/dev/null || true)
     CH=$(awk '$NF == "CloseHandle" { print $1; exit }' "$T/w.imports" 2>/dev/null || true)
     check "the symbol dump and import table name ws_close, its successor, sock_close and CloseHandle" "yes" \
