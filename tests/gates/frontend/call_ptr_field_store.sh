@@ -720,6 +720,23 @@ srow S8 'fn go(): i64 { mk().n = 5; return 0; }'
 synonly S8 1 "$MT" "control: a by-value callee this file defines keeps the refusal"
 srow S9 'fn go(): i64 { var i = 0; for (i = 0; i < 3; mk().n += 1) { i = i + 1; } return 0; }'
 synonly S9 1 "$MT" "control: ... as a for step too"
+# SC1-SC5 (6.7.20, met landing D12): --syntax-only walks EVERY step after a sibling's call (`_synonly_chain_call`): the
+# walk took one method, so `gp().me().chk(x);` and `var y = gp().me().chk(x);` were "expected ';', got '.'" at the
+# second step in `cyrius lint` (through 6.7.19), a store or read through such a chain too. A grammar error inside a
+# later step's arguments is still reported (SC4); a field read with `?` stays refused at its `?` (SC5, 6.7.20's D12).
+# Measured: the QS12 commit's cycc as CYCC -> RED 10: SC1-SC5 on the x86_64 and PE legs (aarch64 / cx build from the
+# tree) — "expected ';', got '.'" at the second step (SC4 named that, not its `)`), SC5 two errors.
+srow SC1 'fn go(x): i64 { gp().me().chk(x); var y = gp().me().chk(x); return y; }'
+synonly SC1 0 - "gp().me().chk(x); as a statement and a value"
+srow SC2 'fn go(x): i64 { gp().me().m<i64>(1).k(2); gp().a.me().chk(x); return 0; }'
+synonly SC2 0 - "a method's list, a field step, three calls"
+srow SC3 'fn go(x): i64 { gp().me().p[0] = 1; var z = gp().me().p[1]; gp().me().n = 2; return z; }'
+synonly SC3 0 - "a subscript store / read and a field store through gp().me()"
+srow SC4 'fn go(x): i64 { gp().me().chk(x +); return 0; }'
+synonly SC4 1 "3:34: unexpected ')'" "a grammar error in a later step's arguments is still reported"
+printf '%s\n%s\n%s\n' 'include "lib/result.cyr"' 'fn y1(x): Result { gp().me().chk(x)?; return Ok(4); }' \
+  'fn y2(x): Result { gp().me().a?; return Ok(4); }' > "$T/SC5.cyr"
+synonly SC5 1 "3:31: expected ';', got '?'" "gp().me().chk(x)?; accepted, gp().me().a?; refused at its ?"
 # SX (6.7.16): without --syntax-only the cx compiler still refuses a call to a fn nothing defines, and names it ONCE, as
 # the native gate does ("1 reachable undefined function(s)"): two plain calls of gp were listed `- gp` twice, once per
 # call site. Plain calls: the repro's `gp().n` sites are named by the frontend in a full compile (U1-U15, 6.7.15) and
@@ -900,9 +917,9 @@ syndup S24c 0 + "control: \`: Foo\` then \`: *Foo\` (the last a pointer), the ca
 printf '%s\n%s\n%s\n' 'fn gp() { return 0; }' 'fn go(): i64 { gp().n = 5; return 0; }' 'fn gp(): *Foo { return 0; }' > "$T/S24d.cyr"
 syndup S24d 0 + "control: no annotation then \`: *Foo\`, the call between (was the temporary)"
 
-FLOOR_ROWS=110  # 6.7.14: the base 11 + the structs lane's for-step / top-level rows (13) + the receives lane's CP rows (11);
+FLOOR_ROWS=115  # 6.7.14: the base 11 + the structs lane's for-step / top-level rows (13) + the receives lane's CP rows (11);
                 # 6.7.15: + U1-U15, S1-S9, T6-T18; 6.7.16: + SX, SA1, SA2 (tools), U16-U23, S10-S22 (structs), U24 (f16),
-                # S23-S24d (s16)
+                # S23-S24d (s16); 6.7.20: + SC1-SC5
 [ "$rows" -ge "$FLOOR_ROWS" ] || bad "only $rows rows ran (floor $FLOOR_ROWS) — rows were lost"
 echo "  $rows rows, $fails failed, $skips skipped"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails)"; exit 1; fi

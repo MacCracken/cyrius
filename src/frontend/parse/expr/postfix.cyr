@@ -337,7 +337,8 @@ fn _stmt_paren_field(S): i64 {
     if (_mcall_last >= 0) { if (PEEKT(S) == 5) { _must_use_warn(S, L64(_fnt_names + _mcall_last * 8)); } }
     # `(s).m(x)?;` propagates as `s.m(x)?;` does (it was "expected ';', got '?'"); only a chain ENDING at a call takes
     # the tail (`_qs_tail_ok`, the unwrapped statement's judge: from the tokens, so --syntax-only on a sibling file's
-    # struct agrees with the build) — `(s).a?;` / `(s).me().a?;` are field reads, refused (6.7.15's D60). CHANGELOG [6.7.20]
+    # struct agrees with the build) — `(s).a?;` / `(s).me().a?;` are field reads, refused (6.7.15's D60).
+    # CHANGELOG [6.7.20]
     if (PEEKT(S) == 124) { if (_qs_tail_ok(S) == 1) { _stmt_qmark(S, pair); } }
     _expect_step(S, 5);
     return 1;
@@ -611,7 +612,10 @@ fn _call_field(S): i64 {
         # a false "cannot subscript field 'p'". 6.7.16: whole, before the walk below — a method's explicit list
         # (`mk().mm<f64>(2.5)` at top level, `fs().mm<f64>(2.5)`) read `<` as less-than ("undefined variable 'f64'").
         # --syntax-only walks it, its arguments and index parsed. CHANGELOG [6.7.16]
+        # 6.7.20: every step of it (`_synonly_chain_call`) — the walk took one method, so `sib().me().chk(x)` on a
+        # sibling file's fn was "expected ';', got '.'" in `cyrius lint` (statement and value alike, through 6.7.19).
         if (_syntax_only == 0) { STI(S, _pf_chain_end(S, GTI(S))); }
+        else { _synonly_chain_call(S); }
         _synonly_skip_chain(S);
         # a method on the refused result: its arguments too, or `(` is a second error
         if (PEEKT(S) == 10) { STI(S, _call_close(S, GTI(S)) + 1); }
