@@ -64,7 +64,8 @@
 # C7a-C7i FAIL (9); the arena asking 12 again -> C7b-C7g FAIL (6); _cmdline_read's agnos arm answering
 # 0 -> C7a (it compiled stdin and wrote an ELF), C7c-C7g, C7i (signal 11) FAIL (7); the copy's bound
 # removed, or at 2097152 -> C7g FAIL (a 2097152-byte line read). main.cyr's Linux enum alone (6.7.16)
-# -> 4 duplicate-symbol warnings (C7).
+# -> 4 duplicate-symbol warnings (C7). C7j: driver_input.cyr's agnos arm removed (the openat shape
+# again) -> FAIL, each `<flag> <file>` exit 1 "cannot open"; stdin and the missing file still pass.
 # C3 / C4: the agnos cycc_cx reads its flags off the init stack — `--version` prints the version
 # and exits 0 with no open#7; `--syntax-only` lets an unresolved name compile. Mutant measured: the
 # /proc/self/cmdline arm restored (main_cx.cyr's agnos `_cx_cmdline_flags()`, _cmdline_read with
@@ -891,6 +892,24 @@ if CYRIUS_TARGET_AGNOS=1 "$CC" < src/main.cyr > "$T/mag" 2> "$T/mag.err"; then
     check "C7f \`--pie\` is seen: exit 0, the Linux cycc's --pie bytes (e_type ET_DYN)" \
         "exit 0 yes 3" \
         "$(x7 "$T/c7f.log") $same $(od -An -tu2 -j16 -N2 "$T/c7f.out" 2> /dev/null | tr -d ' ')"
+    # C7j: the TypeScript modes, from stdin and with their input named after the flag. The named file
+    # opens in agnos's shape, open#7(name, namelen, flags) (READFILE's _rf_open): the openat shape
+    # (`sc 7 -100 <ptr> 0 0`) named no file there, so every `<flag> <file>` was "cannot open".
+    printf 'let x: number = 1;\nfunction f(a: number): number { return a + 1; }\n' > "$T/m7/t.ts"
+    tsr=""
+    for fl in --lex-ts --parse-ts --emit-js; do
+        ag7 c7j.log "$T/c7j.out" cli "$fl" t.ts < /dev/null
+        lrc=0; li7 "$fl" t.ts < /dev/null > "$T/c7jl.out" || lrc=$?
+        same=no; cmp -s "$T/c7j.out" "$T/c7jl.out" && same=yes
+        tsr="$tsr$fl $(x7 "$T/c7j.log") $same ($lrc); "
+    done
+    ag7 c7js.log "$T/c7js.out" cli --emit-js < "$T/m7/t.ts"
+    li7 --emit-js < "$T/m7/t.ts" > "$T/c7jsl.out"
+    same=no; [ -s "$T/c7js.out" ] && cmp -s "$T/c7js.out" "$T/c7jsl.out" && same=yes
+    ag7 c7jm.log /dev/null cli --parse-ts nofile.ts < /dev/null
+    check "C7j --lex-ts / --parse-ts / --emit-js <file> and --emit-js < stdin give the Linux cycc's exit and bytes; a missing file is named" \
+        "--lex-ts exit 0 yes (0); --parse-ts exit 0 yes (0); --emit-js exit 0 yes (0); | stdin exit 0 yes | error: cannot open 'nofile.ts'| / exit 1" \
+        "$tsr| stdin $(x7 "$T/c7js.log") $same | $(e7 "$T/c7jm.log") / $(x7 "$T/c7jm.log")"
     # C7g: the copy keeps the /proc reader's bound — a line of 2097151 bytes (argv[0] and every NUL
     # counted) is read, one of 2097152 is refused by name. A line that long needs a stack rlimit
     # past 8 MiB (Linux caps argv at a quarter of it), so the run raises it in its own subshell.

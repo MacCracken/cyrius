@@ -6,11 +6,18 @@
 # it is not 0. Included before that loop; see driver_flags.cyr. CHANGELOG [6.7.15]
 var _input_fd = 0;
 if (_ts_input_path != 0) {
+    # agnos: its open#7 is open(name, namelen, flags) (READFILE's `_rf_open`, lex.cyr); the
+    # openat shape below named no file there, so the agnos cycc refused every `<flag> <file>`.
+    # CHANGELOG [6.7.20]
+    #ifdef CYRIUS_TARGET_AGNOS
+    _input_fd = _rf_open(_ts_input_path);
+    #else
     if (SYS_OPEN == 2) { _input_fd = syscall(SYS_OPEN, _ts_input_path, 0, 0); }
     # The openat arm is dead in a PE compiler (SYS_OPEN = 2) and a 4-argument open is no PE
     # route — compiled out there, as lex.cyr's are (no "not routed" warning). CHANGELOG [6.7.15]
     #ifndef CYRIUS_TARGET_WIN
     else { _input_fd = syscall(SYS_OPEN, 0 - 100, _ts_input_path, 0, 0); }
+    #endif
     #endif
     if (_input_fd < 0) {
         syscall(SYS_WRITE, 2, "error: cannot open '", 20);
