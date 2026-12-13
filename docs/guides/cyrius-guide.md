@@ -6864,10 +6864,11 @@ no manifest, no stdlib, `--allow-undef --syntax-only` — and when the compiler 
 compile, so lint checks were NOT run*, forwards the compiler's errors and exits 1. A module of a project is linted
 alone, so an error that only says another file of the unit is missing is not a refusal: a struct a sibling module
 declares (*no struct type in scope for ..*, a field's *unknown type '..'*), a const or enum constant in a const context,
-a stdlib include the manifest supplies (*.. requires include "lib/math.cyr"*), and a trait a sibling declares — an
-`impl` of it, a bound naming it, and a bounded generic's type argument whose `impl` a sibling holds (6.7.20; each was
-refused). A real error beside one of them still refuses the file. The cost is the same for each: such a name
-misspelled in a one-file project lints clean, and `cyrius build` refuses it.
+a stdlib include the manifest supplies (*.. requires include "lib/math.cyr"*; a capturing closure's, an async fn's
+and `await`'s *.. needs include "lib/alloc.cyr"* / *"lib/async.cyr"*, 6.7.20; it was refused), and a trait a sibling
+declares — an `impl` of it, a bound naming it, and a bounded generic's type argument whose `impl` a sibling holds
+(6.7.20; each was refused). A real error beside one of them still refuses the file. The cost is the same for each: such
+a name misspelled (or an include left out) in a one-file project lints clean, and `cyrius build` refuses it.
 
 Rules: trailing whitespace, tabs, line length >120 chars, camelCase
 fn names, unclosed braces, **global-init forward-ref** (v5.7.32 —

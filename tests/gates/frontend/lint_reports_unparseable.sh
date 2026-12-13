@@ -734,6 +734,73 @@ for f in a b; do
         "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "unexpected ';'" "$T/e" || true)"
 done
 
+# ── AXIS 18 (6.7.20, issues/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.md) — the stdlib the MANIFEST
+# supplies. `cyrius build` prepends the manifest's stdlib; lint's lone compile does not (one file, `_skip_deps`), so a
+# missing stdlib fn is no refusal there — but a capturing closure's "a capturing closure needs include "lib/alloc.cyr"
+# for its heap env" was one, as were an async fn's (`lib/alloc.cyr`) and `await`'s (`lib/async.cyr`, two wordings):
+# a library module that builds clean had to include them itself to lint. The compiler's whole "needs include" class
+# is a context entry now, beside "requires include". Rows: the filed repro verbatim (premise: with lib/alloc.cyr in
+# front it compiles and runs 0; alone under lint's flags it is refused by exactly that message; lint lints it); an
+# async fn awaiting another, awaited in a plain fn, under CYRIUS_ASYNC=1 (premise: with its includes it runs 6; alone,
+# only "needs include" lines, all three wordings; lint lints it); ANTI-VACUOUS: the closure beside a real syntax error,
+# before it and after it, is still refused. MUTANT (2026-12-12, installed as build/cyrius): the CLI before the entry
+# (cbt/ at 26fff58ce) -> RED 6: both files' three LINTED rows.
+echo "axis 18 — a capturing closure / async fn / await whose stdlib include the manifest supplies lints:"
+mkdir -p "$T/w18"
+cp "$ROOT/docs/development/issues/repros/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.cyr" "$T/w18/n_cl.cyr"
+cat > "$T/w18/n_as.cyr" <<'EOF'
+async fn five(): i64 { return 5; }
+async fn six(): i64 {
+    var a = await five();
+    return a + 1;
+}
+fn main(): i64 {
+    var f = six();
+    var s = await f;                    # six runs to its own await (a coroutine answers 0 there)
+    return s + await f;                 # resumed: five() forced, 5 + 1
+}
+alloc_init();
+var r = main();
+sys_exit_group(r);
+EOF
+lint18() {  # <file relative to $T/w18> [env assignment] -> $T/o, $T/e; echoes rc
+    rc=0
+    ( cd "$T/w18" && env $2 timeout 300 "$CYRIUS" lint "$1" > "$T/o" 2> "$T/e" ) || rc=$?
+    echo "$rc"
+}
+pre18() {  # <name> <includes, one per line> <env> <want exit> <errors alone> <of them "needs include"> <what>
+    { printf '%b' "$2"; cat "$T/w18/$1.cyr"; } > "$T/w18/joined_$1.cyr"
+    j_rc=0
+    ( cd "$ROOT" && env $3 "$CYCC" < "$T/w18/joined_$1.cyr" > "$T/w18/$1.bin" 2> "$T/w18/je" ) || j_rc=$?
+    j_ex=x
+    if [ "$j_rc" = 0 ]; then chmod +x "$T/w18/$1.bin"; j_ex=0; "$T/w18/$1.bin" || j_ex=$?; fi
+    check "premise: $7 with its includes in front compiles and runs" "0 $4" "$j_rc $j_ex"
+    s_rc=0
+    ( cd "$T/w18" && env $3 "$CYCC" --allow-undef --syntax-only < "$1.cyr" > /dev/null 2> "$T/w18/se" ) || s_rc=$?
+    check "premise: $7 alone is refused under lint's flags, by 'needs include' lines alone" "yes $5 $6" \
+        "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error' "$T/w18/se") $(grep -c '^error:[^ ]*: [a-z ]* needs include "lib/[a-z]*\.cyr"' "$T/w18/se" || true)"
+}
+pre18 n_cl 'include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\n' "" 0 1 1 "the filed repro"
+check "premise: the filed repro's line is the closure's" 1 \
+    "$(grep -c '^error:<source>:20:34: a capturing closure needs include "lib/alloc.cyr" for its heap env' "$T/w18/se" || true)"
+pre18 n_as 'include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/async.cyr"\n' CYRIUS_ASYNC=1 6 5 5 "async fns and awaits"
+check "premise: …in all three wordings (two async fns', main's two awaits', six's await's)" "2 2 1" \
+    "$(grep -c 'an async fn needs include "lib/alloc.cyr"' "$T/w18/se" || true) $(grep -c 'await needs include "lib/async.cyr" for future_force$' "$T/w18/se" || true) $(grep -c 'await needs include "lib/async.cyr" for future_force and future_pending' "$T/w18/se" || true)"
+for x in n_cl: n_as:CYRIUS_ASYNC=1; do
+    f=${x%%:*}; ev=${x#*:}
+    rc=$(lint18 "$f.cyr" "$ev")
+    check "$f is LINTED, not refused (exit 0)" 0 "$rc"
+    check "$f reports a warning count" 1 "$(grep -c 'warnings' "$T/o" || true)"
+    check "$f no parse-failure claim" 0 "$(grep -c 'does not parse or compile' "$T/e" || true)"
+done
+printf 'fn apply(f, x) { return fncall1(f, x); }\nfn c1(): i64 {\n    var k = 3;\n    var g = |x| { return k * x; };\n    return apply(g, 5);\n}\nfn bad(): i64 { var a = ; return 0; }\nvar r = c1();\n' > "$T/w18/n_bad1.cyr"
+printf 'fn bad(): i64 { var a = ; return 0; }\nfn apply(f, x) { return fncall1(f, x); }\nfn c1(): i64 {\n    var k = 3;\n    var g = |x| { return k * x; };\n    return apply(g, 5);\n}\nvar r = c1();\n' > "$T/w18/n_bad2.cyr"
+for f in n_bad1 n_bad2; do
+    rc=$(lint18 "$f.cyr" "")
+    check "ANTI-VACUOUS: $f, the closure beside a real syntax error, is still refused, naming it" "yes 1" \
+        "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "unexpected ';'" "$T/e" || true)"
+done
+
 echo ""
 if [ "$fails" = "0" ]; then
     echo "PASS: lint-reports-unparseable — lint tells the truth about parsing AND still lints"

@@ -77,8 +77,11 @@ fn _lint_has(p, n, s): i64 {
 # The CONTEXT set: messages that depend on what OTHER files of the unit supply, so a file
 # linted alone may legitimately produce them. Every other error is a refusal of the file itself.
 fn _lint_msg_is_context(p, n): i64 {
-    # f64_sin / f64_cos / … and the slice subscript: `<what> requires include "lib/<x>.cyr"`
+    # f64_sin / f64_cos / … and the slice subscript: `<what> requires include "lib/<x>.cyr"`; a capturing
+    # closure, an async fn and `await`: `<what> needs include "lib/<x>.cyr"` — the manifest's stdlib, which the
+    # build prepends and this lone compile does not (CHANGELOG [6.7.20], gate axis 18)
     if (_lint_has(p, n, " requires include \"") == 1) { return 1; }
+    if (_lint_has(p, n, " needs include \"") == 1) { return 1; }
     # an array sized by an enum constant (or a const) another file declares (lib/yukti.cyr) — since
     # 6.7.2 every const context names it `unknown name 'X' in a const context` (a const fn another
     # file declares: `unknown fn 'f' in a const context`)
