@@ -311,6 +311,22 @@ fn _ra_loop_extend(be_t, be_s, be_n, first, last, hi): i64 {
     return out;
 }
 
+# 1 when at least two locals in [lo, hi) are register candidates (a use count above 1 in `cnt`, i64 per local),
+# else 0. Only then can a loop edge change the picker's answer, so only then does `_fn_ra_pick` run RA_SCAN_LOOPS.
+# CHANGELOG [6.7.20]
+fn _ra_candidates_ge2(cnt, lo, hi): i64 {
+    var n = 0;
+    var li = lo;
+    while (li < hi) {
+        if (load64(cnt + li * 8) > 1) {
+            n = n + 1;
+            if (n >= 2) { return 1; }
+        }
+        li = li + 1;
+    }
+    return 0;
+}
+
 # THE ONE DEFINITION OF "A FRAME REFERENCE THE REGISTER PICKER CAN REWRITE".
 #
 # Returns the opcode (0x8B = load, 0x89 = store) when the bytes at codebuf offset `p` are

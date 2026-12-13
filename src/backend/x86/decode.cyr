@@ -9,14 +9,8 @@
 #
 # Public functions:
 #   DECODE_LEN(buf, off) -> N    instruction length at buf+off, 0 if undecodable
-#   CLASSIFY_CF(buf, off) -> tag control-flow class:
-#                                  0 = falls through (no CF instruction)
-#                                  1 = JMP rel (E9 / EB / FF /4)
-#                                  2 = JCC rel (0F 8x / 7x)
-#                                  3 = CALL rel (E8 / FF /2)
-#                                  4 = RET (C3 / C2 / C9-then-C3)
-#                                  5 = unknown / indirect / undecodable
-#   CF_TARGET(buf, off, kind) -> target offset (only meaningful for kinds 1/2/3)
+#   _cf_jump_target(buf, off)    target of the JMP rel / Jcc rel at buf+off, -1 for any other instruction
+#   RA_SCAN_LOOPS(...)           the backward edges of a range (the register picker's loop finder)
 #
 # Reference: https://github.com/gh-nomad/length-disassembler/blob/master/ldisasm.cpp
 # Plus Intel SDM Vol 2 §2.1 (instruction format) and §2.2.1 (REX).
@@ -274,77 +268,31 @@ fn DECODE_LEN(buf, off): i64 {
 }
 
 # ----------------------------------------------------------------
-# Classify the control-flow effect of the instruction at buf+off.
-# Returns:
-#   0 falls through (no CF effect; execution continues at off + length)
-#   1 JMP rel (E9 / EB)
-#   2 Jcc rel (0F 8x / 7x)
-#   3 CALL rel (E8)
-#   4 RET (C3 / C2 / C9 followed by C3)
-#   5 unknown / indirect / undecodable
-# Caller pairs this with DECODE_LEN to walk the binary.
+# The target offset of the JMP rel / Jcc rel at buf+off — E9 rel32, EB rel8, 70-7F rel8, 0F 80-8F rel32, after up
+# to 14 legacy / REX prefix bytes — or -1 for any other instruction (a call, a ret, an indirect jump, anything that
+# falls through). RA_SCAN_LOOPS asks it once per instruction and keeps a target only when it is >= the walk's
+# start (never negative), so -1 can stand for "not a jump".
+#
+# 6.7.20: it replaces CLASSIFY_CF (a 0-5 control-flow class) + CF_TARGET, whose only caller was RA_SCAN_LOOPS and
+# which kept only classes 1 and 2: one prefix skip and one opcode test per instruction instead of a classification
+# per instruction and a second prefix skip per jump. CHANGELOG [6.7.20]
 # ----------------------------------------------------------------
-fn CLASSIFY_CF(buf, off): i64 {
-    # Skip prefixes + REX so the opcode classification is clean.
+fn _cf_jump_target(buf, off): i64 {
     var p = off;
     var pi = 0;
     while (pi < 14) {
         var b = load8(buf + p);
-        if (b == 0x26 || b == 0x2E || b == 0x36 || b == 0x3E) { p = p + 1; pi = pi + 1; }
-        elif (b == 0x64 || b == 0x65 || b == 0x66 || b == 0x67) { p = p + 1; pi = pi + 1; }
-        elif (b == 0xF0 || b == 0xF2 || b == 0xF3) { p = p + 1; pi = pi + 1; }
-        elif (b >= 0x40 && b <= 0x4F) { p = p + 1; pi = pi + 1; }
+        if (b >= 0x40 && b <= 0x4F) { p = p + 1; pi = pi + 1; }   # REX, the common case first
+        elif (b == 0x66 || b == 0x67 || b == 0xF0 || b == 0xF2 || b == 0xF3) { p = p + 1; pi = pi + 1; }
+        elif (b == 0x26 || b == 0x2E || b == 0x36 || b == 0x3E || b == 0x64 || b == 0x65) { p = p + 1; pi = pi + 1; }
         else { pi = 14; }
     }
     var op = load8(buf + p);
-    if (op == 0xE8) { return 3; }
-    if (op == 0xE9 || op == 0xEB) { return 1; }
-    if (op >= 0x70 && op <= 0x7F) { return 2; }
-    if (op == 0xC3 || op == 0xC2) { return 4; }
-    if (op == 0xC9) {
-        if (load8(buf + p + 1) == 0xC3) { return 4; }
-        return 0;
-    }
-    if (op == 0x0F) {
-        var op2 = load8(buf + p + 1);
-        if (op2 >= 0x80 && op2 <= 0x8F) { return 2; }
-        return 0;
-    }
-    if (op == 0xFF) {
-        var modrm = load8(buf + p + 1);
-        var reg = (modrm >> 3) & 7;
-        if (reg == 2 || reg == 3) { return 5; }   # CALL r/m
-        if (reg == 4 || reg == 5) { return 5; }   # JMP r/m (treated as terminator-unknown)
-        return 0;
-    }
-    return 0;
-}
-
-# ----------------------------------------------------------------
-# For a JMP/Jcc/CALL with rel8 or rel32, return the target offset.
-# Returns -1 for undecodable / indirect.
-# Caller is expected to have already classified via CLASSIFY_CF.
-# ----------------------------------------------------------------
-fn CF_TARGET(buf, off, kind): i64 {
-    # Skip prefixes + REX.
-    var p = off;
-    var pi = 0;
-    while (pi < 14) {
-        var b = load8(buf + p);
-        if (b == 0x26 || b == 0x2E || b == 0x36 || b == 0x3E) { p = p + 1; pi = pi + 1; }
-        elif (b == 0x64 || b == 0x65 || b == 0x66 || b == 0x67) { p = p + 1; pi = pi + 1; }
-        elif (b == 0xF0 || b == 0xF2 || b == 0xF3) { p = p + 1; pi = pi + 1; }
-        elif (b >= 0x40 && b <= 0x4F) { p = p + 1; pi = pi + 1; }
-        else { pi = 14; }
-    }
-    var op = load8(buf + p);
-    # rel32 cases
-    if (op == 0xE8 || op == 0xE9) {
+    if (op == 0xE9) {
         var rel32 = load32(buf + p + 1);
         if (rel32 >= 0x80000000) { rel32 = rel32 - 0x100000000; }
         return p + 5 + rel32;
     }
-    # 0x0F 0x8x rel32
     if (op == 0x0F) {
         var op2 = load8(buf + p + 1);
         if (op2 >= 0x80 && op2 <= 0x8F) {
@@ -354,13 +302,7 @@ fn CF_TARGET(buf, off, kind): i64 {
         }
         return 0 - 1;
     }
-    # rel8 cases
-    if (op == 0xEB) {
-        var r = load8(buf + p + 1);
-        if (r >= 0x80) { r = r - 0x100; }
-        return p + 2 + r;
-    }
-    if (op >= 0x70 && op <= 0x7F) {
+    if (op == 0xEB || (op >= 0x70 && op <= 0x7F)) {
         var r = load8(buf + p + 1);
         if (r >= 0x80) { r = r - 0x100; }
         return p + 2 + r;
@@ -415,16 +357,13 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
         }
         var ilen = DECODE_LEN(base, p);
         if (ilen <= 0) { return 0 - 1; }
-        var k = CLASSIFY_CF(base, p);
-        if (k == 1 || k == 2) {
-            var tg = CF_TARGET(base, p, k);
-            if (tg >= lo) {
-                if (tg < p) {
-                    if (n >= cap) { return 0 - 1; }
-                    store64(out_t + n * 8, tg);
-                    store64(out_s + n * 8, p);
-                    n = n + 1;
-                }
+        var tg = _cf_jump_target(base, p);
+        if (tg >= lo) {
+            if (tg < p) {
+                if (n >= cap) { return 0 - 1; }
+                store64(out_t + n * 8, tg);
+                store64(out_s + n * 8, p);
+                n = n + 1;
             }
         }
         p = p + ilen;

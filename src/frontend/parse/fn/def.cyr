@@ -3297,13 +3297,23 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 # NOT "no loops". A partial edge list is worse than none — the picker would
                 # time-share across exactly the loop the scan failed to see. On -1 every
                 # interval falls back to `ra_end`, i.e. precisely the v5.6.22 behaviour.
+                #
+                # 6.7.20 — THE SCAN RUNS ONLY WHERE AN EDGE CAN CHANGE AN ANSWER. Loop edges only lengthen intervals
+                # (`_ra_loop_extend` moves `last` later), and a length is read only against ANOTHER assigned interval
+                # (the expire and spill tests). With fewer than two candidates (count > 1) at most one interval is ever
+                # assigned, and its patch range rewrites the same references either way: every reference it rewrites was
+                # counted, so it lies at or before its unextended last. So the decode walk is skipped there (`be_n` = 0:
+                # no extension); the -1 fallback would give the same patch set too. CHANGELOG [6.7.20]
                 var be_t[1024];   # 128 i64 slots
                 var be_s[1024];
                 # 6.7.20: the scan steps over this fn's switch tables (its own registry; past its
                 # 256 records it is incomplete, and the scan answers -1). x86/decode.cyr `_dw_begin`
                 var be_tn = L64(S + 0x1AC800);
                 if (be_tn > 256) { be_tn = 0 - 1; }
-                var be_n = RA_SCAN_LOOPS(_codebuf_base, ra_start, ra_end, &be_t, &be_s, 128, S + 0x1AC808, be_tn);
+                var be_n = 0;
+                if (_ra_candidates_ge2(&ra_counts, ra_pslots, ra_flc) == 1) {
+                    be_n = RA_SCAN_LOOPS(_codebuf_base, ra_start, ra_end, &be_t, &be_s, 128, S + 0x1AC808, be_tn);
+                }
 
                 # v6.5.35 — HOIST the per-candidate safety scan out of the picker loop.
                 #
