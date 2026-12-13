@@ -83,7 +83,8 @@ fn PF64CMP(S, tok): i64 {
 #
 # ⭐ THE CORRECT PATTERN WAS ALREADY IN THIS FILE, one screen below: `bitset`/`bitclr` reserve
 # and anonymise up front (v5.10.35) for exactly this reason. 21 handlers had the other order.
-# Factored into one helper so 21 copies cannot drift apart again.
+# Factored into one helper so 21 copies cannot drift apart again; since 6.7.20 the 21 take their
+# whole argument prologue from one (`_simd_args`), and bitset / bitclr reserve through `_stash_reserve`.
 #
 # Raising GFLC is a MAX, never an assignment: an argument's own parse may legitimately have
 # pushed the frame higher, and lowering it back is what corrupted live slots.
@@ -96,9 +97,14 @@ fn _SIMD_RESERVE(S, base, n): i64 {
     # release checked and segfaulted at run time, with or without the operand-slot fix above —
     # a silent crash, not a diagnostic. `bitset`/`bitclr` one screen below already refuse this
     # exact way (v5.10.35); the SIMD band never got the same guard.
-    # This is the single choke point: all 21 handlers call _SIMD_RESERVE before emitting
-    # anything, so one guard here covers the whole band rather than 21 copies that can drift.
+    # This is the single choke point: all 21 handlers reach _SIMD_RESERVE (through `_simd_args`)
+    # before emitting anything, so one guard here covers the whole band.
     if (GINFN(S) == 0) { ERR_MSG(S, "SIMD intrinsics must be called inside a function", 48); }
+    _stash_reserve(S, base, n);
+    return 0;
+}
+# Raise GFLC to at least base + n (a max) and anonymise the n slots from base. CHANGELOG [6.7.20]
+fn _stash_reserve(S, base, n): i64 {
     if (base + n > GFLC(S)) { SFLC(S, base + n); }
     var i = 0;
     while (i < n) {
@@ -130,6 +136,23 @@ fn _simd_n_mark(S): i64 {
 fn _simd_tail(lanes): i64 {
     if (_simd_nlit > 0) { if ((_simd_nlit - 1) % lanes == 0) { return 0; } }
     return 1;
+}
+# A vector intrinsic's first k + 1 arguments, the cursor past its `(`: k stash slots reserved from the frame's top
+# (before any argument is parsed, and again as a max after), each of the first k arguments stashed in its slot in
+# order, the (k+1)-th — the count — left in rax and marked (`_simd_n_mark`). Returns the first slot. CHANGELOG [6.7.20]
+fn _simd_args(S, k): i64 {
+    var vb = GFLC(S);
+    _SIMD_RESERVE(S, vb, k);
+    var i = 0;
+    while (i < k) {
+        PCMPE(S); _SIMD_STASH(S, vb + i);
+        _expect_step(S, 31);
+        i = i + 1;
+    }
+    PCMPE(S);
+    _SIMD_RESERVE(S, vb, k);   # max, never a lowering assignment
+    _simd_n_mark(S);
+    return vb;
 }
 
 # v6.5.64 — DIRECT FORM for a fixed-lane vector binary op on three `&local` operands.
@@ -208,17 +231,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
         if (_try_vec_direct(S, 3, 1, 2) == 1) { return 0; }
-        var vbase = GFLC(S);
-        _SIMD_RESERVE(S, vbase, 3);
-        PCMPE(S); _SIMD_STASH(S, vbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 2);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbase, 3);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbase = _simd_args(S, 3);
         EMIT_F64V_LOOP(S, 3, vbase);
         _expect_step(S, 11);
         return 0;
@@ -227,15 +240,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 94) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = GFLC(S);
-        _SIMD_RESERVE(S, vbase, 2);
-        PCMPE(S); _SIMD_STASH(S, vbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbase, 2);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbase = _simd_args(S, 2);
         EMIT_F64V_UNARY(S, 0, vbase);
         _expect_step(S, 11);
         return 0;
@@ -244,15 +249,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 95) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = GFLC(S);
-        _SIMD_RESERVE(S, vbase, 2);
-        PCMPE(S); _SIMD_STASH(S, vbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbase, 2);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbase = _simd_args(S, 2);
         EMIT_F64V_UNARY(S, 1, vbase);
         _expect_step(S, 11);
         return 0;
@@ -261,19 +258,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 96) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = GFLC(S);
-        _SIMD_RESERVE(S, vbase, 4);
-        PCMPE(S); _SIMD_STASH(S, vbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 2);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 3);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbase, 4);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbase = _simd_args(S, 4);
         EMIT_F64V_FMADD(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -282,15 +267,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 128) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = GFLC(S);
-        _SIMD_RESERVE(S, vbase, 2);
-        PCMPE(S); _SIMD_STASH(S, vbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbase, 2);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbase = _simd_args(S, 2);
         EMIT_F64V_DOT(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -300,19 +277,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 141) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = GFLC(S);
-        _SIMD_RESERVE(S, vbase, 4);
-        PCMPE(S); _SIMD_STASH(S, vbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 2);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 3);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbase, 4);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbase = _simd_args(S, 4);
         EMIT_F32V_FMADD(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -322,15 +287,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 142) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = GFLC(S);
-        _SIMD_RESERVE(S, vbase, 2);
-        PCMPE(S); _SIMD_STASH(S, vbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbase, 2);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbase = _simd_args(S, 2);
         EMIT_F32V_DOT(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -342,17 +299,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
             var ivop = ptyp - 143;
             STI(S, GTI(S) + 1);
             _expect_step(S, 10);
-            var ivbase = GFLC(S);
-            _SIMD_RESERVE(S, ivbase, 3);
-            PCMPE(S); _SIMD_STASH(S, ivbase);
-            _expect_step(S, 31);
-            PCMPE(S); _SIMD_STASH(S, ivbase + 1);
-            _expect_step(S, 31);
-            PCMPE(S); _SIMD_STASH(S, ivbase + 2);
-            _expect_step(S, 31);
-            PCMPE(S);
-            _SIMD_RESERVE(S, ivbase, 3);   # max, never a lowering assignment
-            _simd_n_mark(S);
+            var ivbase = _simd_args(S, 3);
             _expect_step(S, 31);
             if (PEEKT(S) != 1) { ERR_MSG(S, "iv width arg must be a literal 1/2/4/8", 38); }
             var ivw = PEEKV(S);
@@ -367,15 +314,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 146) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var dpbase = GFLC(S);
-        _SIMD_RESERVE(S, dpbase, 2);
-        PCMPE(S); _SIMD_STASH(S, dpbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, dpbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, dpbase, 2);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var dpbase = _simd_args(S, 2);
         EMIT_IVEC_DP8(S, dpbase);
         _expect_step(S, 11);
         return 0;
@@ -385,19 +324,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 150) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var fmbase = GFLC(S);
-        _SIMD_RESERVE(S, fmbase, 4);
-        PCMPE(S); _SIMD_STASH(S, fmbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, fmbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, fmbase + 2);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, fmbase + 3);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, fmbase, 4);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var fmbase = _simd_args(S, 4);
         EMIT_F32V8_FMADD(S, fmbase);
         _expect_step(S, 11);
         return 0;
@@ -407,15 +334,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 151) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var d8base = GFLC(S);
-        _SIMD_RESERVE(S, d8base, 2);
-        PCMPE(S); _SIMD_STASH(S, d8base);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, d8base + 1);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, d8base, 2);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var d8base = _simd_args(S, 2);
         EMIT_F32V8_DOT(S, d8base);
         _expect_step(S, 11);
         return 0;
@@ -424,17 +343,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 129) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = GFLC(S);
-        _SIMD_RESERVE(S, vbase, 3);
-        PCMPE(S); _SIMD_STASH(S, vbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 2);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbase, 3);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbase = _simd_args(S, 3);
         EMIT_F64V_SCALE(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -443,17 +352,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
     if (ptyp == 130) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbase = GFLC(S);
-        _SIMD_RESERVE(S, vbase, 3);
-        PCMPE(S); _SIMD_STASH(S, vbase);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 1);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbase + 2);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbase, 3);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbase = _simd_args(S, 3);
         EMIT_F64V_AXPY(S, vbase);
         _expect_step(S, 11);
         return 0;
@@ -517,16 +416,11 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
         var bsb = GFLC(S);
-        SFLC(S, bsb + 5);
         # v5.10.35 — anonymise stash slots up front (s4 = mask filled
         # below) so stale locname entries from prior fn-body parses
         # can't be picked up by post-call FINDLOCal lookups. Same fix
         # shape as _SIMD_STASH used by f64v_* intrinsics.
-        S64(S + 0x5D9D000 + bsb * 8, 0 - 1);
-        S64(S + 0x5D9D000 + (bsb + 1) * 8, 0 - 1);
-        S64(S + 0x5D9D000 + (bsb + 2) * 8, 0 - 1);
-        S64(S + 0x5D9D000 + (bsb + 3) * 8, 0 - 1);
-        S64(S + 0x5D9D000 + (bsb + 4) * 8, 0 - 1);
+        _stash_reserve(S, bsb, 5);
         PCMPE(S); EFLSTORE(S, bsb);              # s0 = val
         _expect_step(S, 31);
         PCMPE(S); EFLSTORE(S, bsb + 1);          # s1 = offset
@@ -560,11 +454,8 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
         var bcb = GFLC(S);
-        SFLC(S, bcb + 3);
         # v5.10.35 — anonymise stash slots (see bitset comment above).
-        S64(S + 0x5D9D000 + bcb * 8, 0 - 1);
-        S64(S + 0x5D9D000 + (bcb + 1) * 8, 0 - 1);
-        S64(S + 0x5D9D000 + (bcb + 2) * 8, 0 - 1);
+        _stash_reserve(S, bcb, 3);
         PCMPE(S); EFLSTORE(S, bcb);              # s0 = val
         _expect_step(S, 31);
         PCMPE(S); EFLSTORE(S, bcb + 1);          # s1 = offset
@@ -781,15 +672,7 @@ fn _TRY_MUL_BY_POW2(S): i64 {
 fn _PARSE_F64V4_UNARY(S, op): i64 {
     STI(S, GTI(S) + 1);
     _expect_step(S, 10);
-    var vbu = GFLC(S);
-    _SIMD_RESERVE(S, vbu, 2);
-    PCMPE(S); _SIMD_STASH(S, vbu);
-    _expect_step(S, 31);
-    PCMPE(S); _SIMD_STASH(S, vbu + 1);
-    _expect_step(S, 31);
-    PCMPE(S);
-    _SIMD_RESERVE(S, vbu, 2);   # max, never a lowering assignment
-    _simd_n_mark(S);
+    var vbu = _simd_args(S, 2);
     EMIT_F64V4_UNARY(S, op, vbu);
     _expect_step(S, 11);
     return 1;
@@ -918,17 +801,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
             STI(S, GTI(S) + 1);
             _expect_step(S, 10);
             if (_try_vec_direct(S, ptyp - 89, 1, 2) == 1) { return 1; }
-            var vbase = GFLC(S);
-            _SIMD_RESERVE(S, vbase, 3);
-            PCMPE(S); _SIMD_STASH(S, vbase);
-            _expect_step(S, 31);
-            PCMPE(S); _SIMD_STASH(S, vbase + 1);
-            _expect_step(S, 31);
-            PCMPE(S); _SIMD_STASH(S, vbase + 2);
-            _expect_step(S, 31);
-            PCMPE(S);
-            _SIMD_RESERVE(S, vbase, 3);   # max, never a lowering assignment
-            _simd_n_mark(S);
+            var vbase = _simd_args(S, 3);
             EMIT_F64V_LOOP(S, ptyp - 89, vbase);
             _expect_step(S, 11);
             return 1;
@@ -939,17 +812,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
             STI(S, GTI(S) + 1);
             _expect_step(S, 10);
             if (_try_vec_direct(S, ptyp - 138, 0, 4) == 1) { return 1; }
-            var vbf = GFLC(S);
-            _SIMD_RESERVE(S, vbf, 3);
-            PCMPE(S); _SIMD_STASH(S, vbf);
-            _expect_step(S, 31);
-            PCMPE(S); _SIMD_STASH(S, vbf + 1);
-            _expect_step(S, 31);
-            PCMPE(S); _SIMD_STASH(S, vbf + 2);
-            _expect_step(S, 31);
-            PCMPE(S);
-            _SIMD_RESERVE(S, vbf, 3);   # max, never a lowering assignment
-            _simd_n_mark(S);
+            var vbf = _simd_args(S, 3);
             EMIT_F32V_LOOP(S, ptyp - 138, vbf);
             _expect_step(S, 11);
             return 1;
@@ -959,17 +822,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     if (ptyp >= 147) { if (ptyp <= 149) {
             STI(S, GTI(S) + 1);
             _expect_step(S, 10);
-            var vbf8 = GFLC(S);
-            _SIMD_RESERVE(S, vbf8, 3);
-            PCMPE(S); _SIMD_STASH(S, vbf8);
-            _expect_step(S, 31);
-            PCMPE(S); _SIMD_STASH(S, vbf8 + 1);
-            _expect_step(S, 31);
-            PCMPE(S); _SIMD_STASH(S, vbf8 + 2);
-            _expect_step(S, 31);
-            PCMPE(S);
-            _SIMD_RESERVE(S, vbf8, 3);   # max, never a lowering assignment
-            _simd_n_mark(S);
+            var vbf8 = _simd_args(S, 3);
             EMIT_F32V8_LOOP(S, ptyp - 147, vbf8);
             _expect_step(S, 11);
             return 1;
@@ -982,17 +835,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     if (ptyp >= 154) { if (ptyp <= 157) {
             STI(S, GTI(S) + 1);
             _expect_step(S, 10);
-            var vb256 = GFLC(S);
-            _SIMD_RESERVE(S, vb256, 3);
-            PCMPE(S); _SIMD_STASH(S, vb256);
-            _expect_step(S, 31);
-            PCMPE(S); _SIMD_STASH(S, vb256 + 1);
-            _expect_step(S, 31);
-            PCMPE(S); _SIMD_STASH(S, vb256 + 2);
-            _expect_step(S, 31);
-            PCMPE(S);
-            _SIMD_RESERVE(S, vb256, 3);   # max, never a lowering assignment
-            _simd_n_mark(S);
+            var vb256 = _simd_args(S, 3);
             EMIT_F64V4_LOOP(S, ptyp - 154, vb256);
             _expect_step(S, 11);
             return 1;
@@ -1005,19 +848,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     if (ptyp == 158) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbf = GFLC(S);
-        _SIMD_RESERVE(S, vbf, 4);
-        PCMPE(S); _SIMD_STASH(S, vbf);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbf + 1);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbf + 2);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbf + 3);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbf, 4);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbf = _simd_args(S, 4);
         EMIT_F64V4_FMADD(S, vbf);
         _expect_step(S, 11);
         return 1;
@@ -1028,15 +859,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     if (ptyp == 159) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbd = GFLC(S);
-        _SIMD_RESERVE(S, vbd, 2);
-        PCMPE(S); _SIMD_STASH(S, vbd);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbd + 1);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbd, 2);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbd = _simd_args(S, 2);
         EMIT_F64V4_DOT(S, vbd);
         _expect_step(S, 11);
         return 1;
@@ -1047,17 +870,7 @@ fn _PARSE_INTRIN_IMPL(S, ptyp): i64 {
     if (ptyp == 160) {
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
-        var vbs = GFLC(S);
-        _SIMD_RESERVE(S, vbs, 3);
-        PCMPE(S); _SIMD_STASH(S, vbs);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbs + 1);
-        _expect_step(S, 31);
-        PCMPE(S); _SIMD_STASH(S, vbs + 2);
-        _expect_step(S, 31);
-        PCMPE(S);
-        _SIMD_RESERVE(S, vbs, 3);   # max, never a lowering assignment
-        _simd_n_mark(S);
+        var vbs = _simd_args(S, 3);
         EMIT_F64V4_SCALE(S, vbs);
         _expect_step(S, 11);
         return 1;
