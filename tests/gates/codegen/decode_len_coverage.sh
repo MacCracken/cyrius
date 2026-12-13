@@ -8,14 +8,14 @@
 # NOTHING verified the decoder against the bytes cyrius actually emits, and two gaps had
 # accumulated:
 #
-#   * `0x99` (CQO) had NO CASE AT ALL. `ECQO` (backend/x86/emit.cyr:282) emits `48 99`
+#   * `0x99` (CQO) had NO CASE AT ALL. `ECQO` (backend/x86/emit.cyr) emits `48 99`
 #     before EVERY integer division, so `RA_SCAN_LOOPS` returned -1 — which the picker
 #     documents as "no information, NOT no loops" — for every function containing `/` or
 #     `%`. Register time-sharing was silently OFF there. 81 sites in cycc's own `.text`.
 #   * The two-byte opcodes carrying an imm8 AFTER the ModR/M byte — `0F BA` (BT/BTS/BTR/BTC),
 #     `0F 70`-`0F 73` (the PSRL/PSRA/PSLL groups), `0F C2`/`C4`/`C5`/`C6` — returned a length
 #     ONE BYTE SHORT. 559 sites across a 39-binary corpus. `48 0F BA F0 3F` (`btr rax, 63`,
-#     the f64 tag strip at emit.cyr:3164) is five bytes and the decoder said four.
+#     ECLENV's closure-tag strip) is five bytes and the decoder said four.
 #
 # ⭐ THE SECOND CLASS IS THE DANGEROUS ONE AND IT IS WHY THIS GATE MEASURES A WALK RATHER
 # THAN A SIZE. An INCOMPLETE decoder returns 0 and every caller falls back conservatively —
@@ -190,5 +190,46 @@ while [ "$k" -lt 24 ]; do
   k=$((k + 1))
 done
 
-echo "PASS decode_len_coverage: $SELF_FNS-fn self-compile walks 100% clean (0 undecodable, 0 desynced) · CQO/imm8/MOVSXD classes covered · probe agrees with build/cycc · 24 switch-table probes walk clean and compute right"
+# ── axis 6 — a SIB byte with base 101 under mod=00 has a disp32 and no base (6.7.20) ──────
+# `[index*scale + disp32]` and `[disp32]` (SIB 25): `_MODRM_FOLLOW` counted the SIB byte and not the
+# disp32 after it, so every such operand came back FOUR BYTES SHORT and the walk went out of step. One
+# shape per opcode map the decoder reads a ModR/M in — the one-byte map with no immediate, with an imm8
+# and with an imm32, 0F, 0F 38 and 0F 3A — in `asm` blocks whose disp32 bytes trip the short walk (0x27 is
+# no instruction, 05 takes five bytes). `sib_run` executes (lea / multi-byte nop / prefetch touch no
+# memory) and returns 8n + 44; `sib_mem` is never called and holds the forms that would.
+# Mutation (6.7.20): `_MODRM_FOLLOW` without its SIB read -> RED ("2 undecodable and 0 desynced").
+cat > "$T/sib.cyr" <<'EOF'
+fn sib_run(n): i64 {
+    var r = 0;
+    asm {
+        0x48; 0x8B; 0x4D; 0xF8;                              # mov rcx, [rbp-8]  (n)
+        0x48; 0x8D; 0x04; 0xCD; 0x27; 0x00; 0x00; 0x00;      # lea rax, [rcx*8 + 0x27]
+        0x48; 0x8D; 0x14; 0x25; 0x05; 0x00; 0x00; 0x00;      # lea rdx, [0x5]
+        0x48; 0x01; 0xD0;                                    # add rax, rdx
+        0x0F; 0x1F; 0x04; 0xCD; 0x27; 0x00; 0x00; 0x00;      # nop dword [rcx*8 + 0x27]
+        0x0F; 0x18; 0x0C; 0x25; 0x05; 0x00; 0x00; 0x00;      # prefetcht0 [0x5]
+        0x48; 0x89; 0x45; 0xF0;                              # mov [rbp-16], rax  (r)
+    }
+    return r;
+}
+fn sib_mem(n): i64 {
+    var r = 0;
+    asm {
+        0xC7; 0x04; 0x25; 0x27; 0x00; 0x00; 0x00; 0x05; 0x00; 0x00; 0x00;   # mov dword [0x27], 5
+        0x80; 0x3C; 0xCD; 0x05; 0x00; 0x00; 0x00; 0x27;                    # cmp byte [rcx*8 + 0x5], 0x27
+        0x66; 0x0F; 0x38; 0x00; 0x04; 0xCD; 0x27; 0x00; 0x00; 0x00;        # pshufb xmm0, [rcx*8 + 0x27]
+        0x66; 0x0F; 0x3A; 0x0B; 0x04; 0x25; 0x05; 0x00; 0x00; 0x00; 0x01;  # roundsd xmm0, [0x5], 1
+    }
+    return r;
+}
+syscall(60, sib_run(3));
+EOF
+audit "$T/sib.cyr" axis6
+[ "$UNDEC" -eq 0 ] && [ "$DESYNC" -eq 0 ] || { echo "FAIL decode_len_coverage axis6: $UNDEC undecodable and $DESYNC desynced fn bodies in the SIB-without-base probe — a [index*scale + disp32] operand was read short"; exit 1; }
+[ "$FNS" -ge 2 ] || { echo "FAIL decode_len_coverage axis6: the audit saw $FNS fns in the SIB probe (want both)"; exit 1; }
+"$T/stage1" < "$T/sib.cyr" > "$T/sib" 2> /dev/null && [ -s "$T/sib" ] || { echo "FAIL decode_len_coverage axis6: the SIB probe did not compile"; exit 1; }
+chmod +x "$T/sib"; got=0; "$T/sib" || got=$?
+[ "$got" -eq 68 ] || { echo "FAIL decode_len_coverage axis6: the SIB probe exits $got, not 68 (8 * 3 + 0x27 + 5)"; exit 1; }
+
+echo "PASS decode_len_coverage: $SELF_FNS-fn self-compile walks 100% clean (0 undecodable, 0 desynced) · CQO/imm8/MOVSXD classes covered · probe agrees with build/cycc · 24 switch-table probes walk clean and compute right · SIB-without-base operands walk clean"
 exit 0

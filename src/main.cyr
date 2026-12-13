@@ -225,8 +225,8 @@
 #                                        [8192] (i.e. 8192 BYTES / 1024 slots)
 #                                        while v6.3.0 made this one of the SEVEN
 #                                        vcnt-indexed growable var-family tables:
-#                                        _vecv_base = S + 0x1D8000 (main.cyr:815,
-#                                        util.cyr:36, grown by _grow_g5) sized by
+#                                        _vecv_base = S + 0x1D8000 (set in
+#                                        heap_regions.cyr, grown by _grow_g5) sized by
 #                                        _var_cap = 8192 SLOTS × 8 B = 65536 B.
 #                                        The map understated it by 57,344 B, and
 #                                        because the map is MACHINE-READ that
@@ -259,16 +259,18 @@
 #   0x1A0008  jump_src_tbl  [8192]        v5.6.27: 1024 × 8B disp32 CP entries (count is separate
 #                                        at 0x1A0000, so these get the full [8192] — no off-by-one).
 #                                        Reset at fn start. Populated by EJCC/EJMP/EJMP0/ECALLTO.
-#                                        Read by compact_nops to remap intra-fn jump disps.
+#                                        Read by `_fn_nop_compact` to remap intra-fn jump disps.
 #                                        The count saturates at 1024 and the `_jsn < 1024` gate
 #                                        (parse/fn/def.cyr) then skips that fn's NOP compaction —
 #                                        correct, unoptimised. One fn in cycc itself saturates it
 #                                        (measured 6.6.20).
 #   0x1A2008  nop_run_cnt   [8]           v5.6.27: per-fn count of NOP runs
 #   0x1A2010  nop_run_tbl   [16384]       v5.6.27: 1024 × 16B (cp, len) NOP run entries.
-#                                        Reset at fn start. Populated by picker patches.
-#                                        Read by compact_nops to skip during byte copy.
-#   0x1A6010  fn_start_fcnt [8]           v5.6.27: GFCNT at fn start; compact_nops walks
+#                                        Reset at fn start. Written by the register picker (`_ra_rewrite`),
+#                                        the frame trim (`_ra_frame_trim`) and `_nopf_flush`; `_fn_nop_compact`
+#                                        sorts it by CP in place (`_nop_sort_prefix`), bisects it for every shift
+#                                        (`_nop_shift_at`) and deletes its runs (`_nop_compact_bytes`).
+#   0x1A6010  fn_start_fcnt [8]           v5.6.27: GFCNT at fn start; `_fn_nop_compact` walks
 #                                        new fixup entries [fn_start_fcnt, GFCNT) to
 #                                        shift their CPs.
 #   --- v6.0.47 cap-raise relocations (freed band 0x1A6018-0x1B0000) ---
@@ -1046,8 +1048,8 @@ var _is_agnos_build = 0;
 if (_env_var_is_1("CYRIUS_TARGET_AGNOS") == 1) { _is_agnos_build = 1; }
 # v6.4.81: CYRIUS_HAS_VAL_SIMD_PARAMS is predefined on EVERY branch below.
 # It used to be missing from the PE and Mach-O CROSS arms while all six NATIVE
-# forks defined it (main_win.cyr:459 since v6.4.31, main_cx.cyr:129 since .54,
-# main_x86_macho.cyr:163, main_aarch64*.cyr) — so the same source produced two
+# forks defined it (main_win.cyr since v6.4.31, main_cx.cyr since .54,
+# main_x86_macho.cyr, main_aarch64*.cyr) — so the same source produced two
 # different programs depending on WHERE it was built: value-form SIMD compiled
 # natively on cass/ecb/ach but died with `undefined function` when cross-built
 # from Linux. v6.4.31 shipped Win64 value-form SIMD and .32 shipped it on cx;
@@ -1141,7 +1143,7 @@ if (_ra_auto_cap_env != 0) {
 }
 
 # v5.10.0 — per-phase timing for CYRIUS_PROF=1. Each major phase
-# captures its end timestamp; the prof epilogue at line 1446
+# captures its end timestamp; the prof epilogue (`prof: compile`, below)
 # subtracts adjacent timestamps for the breakdown. Costs ~100 ns
 # per clock read (negligible vs second-scale phase totals); when
 # CYRIUS_PROF=0 the captures are skipped via the guard. Phase
@@ -1301,7 +1303,7 @@ _tl_pass1(S, 1);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/fron
 
 var _ir_env = _read_env("CYRIUS_IR");
 # v6.5.2 — SNAPSHOT the mode character; do NOT hold the pointer.
-# `_read_env` (src/backend/common/runtime.cyr:110) returns `&_env_scratch`, ONE shared
+# `_read_env` (src/backend/common/env.cyr) returns `&_env_scratch`, ONE shared
 # 256-byte global, so its result is only valid until the NEXT `_read_env` call. Further
 # down, the fixpoint block reads CYRIUS_FOLD_OFF and CYRIUS_LASE_OFF — which overwrite
 # that buffer — and the old code then did `load8(_ir_env) == 51`, reading whichever knob
@@ -1487,7 +1489,7 @@ if (_init_km == 1) {
     EMIT_GVAR_INITS(S);
 } else {
     # v6.4.59: the x86-macho argv/env capture is done by the r15 landing park at
-    # the entry (main.cyr's macho park + main_x86_macho.cyr:505), BEFORE the
+    # the entry (main.cyr's macho park + main_x86_macho.cyr's), BEFORE the
     # gvar-inits — the same fix agnos got in v6.1.32. The old post-gvar-init `call
     # _macho_capture_args` / `call _agnos_capture_rsp` here was wrong: a top-level
     # `var r = main(); syscall(60, r)` (cyrfmt/cyrlint/cyrdoc + the cyrius wrapper)
@@ -1515,7 +1517,7 @@ if (lv >= 0) { EVLOAD(S, lv); }
 # RAX as EFI_STATUS.
 #
 # Must run AFTER the GLVAR-load above (mirrors the main-fn auto-call
-# pattern at line ~1362) — that load otherwise clobbers efi_main's
+# pattern, v5.9.37's, below) — that load otherwise clobbers efi_main's
 # rax return. Must run BEFORE EEXIT so EEXIT's `ret` returns rax to
 # firmware.
 #

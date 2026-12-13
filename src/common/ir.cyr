@@ -165,21 +165,28 @@ enum IROp {
 }
 
 # Helper: record IR node and return 1 if should skip x86 (mode 2), 0 if should emit
+# 6.7.20: they read `_ir_enabled` (declared below) and return at once when recording is off — every
+# emitter calls one, ~560 K times a self-compile, and each made an IR_ENABLED call; so do the
+# emitters that read the mode themselves (x86/emit.cyr, x86/jump.cyr, util.cyr `_wp_recording`).
+# CHANGELOG [6.7.20]
 fn _IR_REC0(S, op): i64 {
-    var m = IR_ENABLED(S);
-    if (m >= 1) { ir_emit0(S, op); }
+    var m = _ir_enabled;
+    if (m < 1) { return 0; }
+    ir_emit0(S, op);
     if (m == 2) { return 1; }
     return 0;
 }
 fn _IR_REC1(S, op, a1): i64 {
-    var m = IR_ENABLED(S);
-    if (m >= 1) { ir_emit1(S, op, a1); }
+    var m = _ir_enabled;
+    if (m < 1) { return 0; }
+    ir_emit1(S, op, a1);
     if (m == 2) { return 1; }
     return 0;
 }
 fn _IR_REC(S, op, fl, a1, a2): i64 {
-    var m = IR_ENABLED(S);
-    if (m >= 1) { ir_emit(S, op, fl, a1, a2); }
+    var m = _ir_enabled;
+    if (m < 1) { return 0; }
+    ir_emit(S, op, fl, a1, a2);
     if (m == 2) { return 1; }
     return 0;
 }
@@ -1726,8 +1733,8 @@ fn _wp_sort_prefix(S): i64 {
 }
 
 # Bytes deleted strictly BELOW code position p — O(log n) over the sorted, prefix-summed
-# table. `_nop_shift_at`'s linear scan is correct but whole-program would be 32,438 sources
-# x 2,079 runs per stage.
+# table (the per-fn `_nop_shift_at` bisects its own table the same way since 6.7.20; a
+# linear scan would be 32,438 sources x 2,079 runs per stage here). CHANGELOG [6.7.20]
 fn _wp_shift(S, p): i64 {
     var lo = 0;
     var hi = _wpnr_n;

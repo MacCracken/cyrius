@@ -247,6 +247,15 @@
 # lane-base text (22830e640), run directly as `bash -eo pipefail <gate>` -> rc 43 / rc 1 and NO output: the first's
 # `"$D/$1.bin"; got=$?` on S1's passing run (exit 43), the second's `cmp -l` of the two images it compares (exit 1 on
 # the difference it lists). Each is `x=0; cmd || x=$?` / `|| true` now; axis 2 reads each pre-fix text STOPPED.
+# 6.7.20 (bfast lane gate, met): kmode_array_initializer_baked.sh at its pre-fix text, run directly as
+# `bash -eo pipefail <gate>` -> rc 1 and NO output: its row's bare `cmp -l <test> <control> > …` exits 1 on
+# the passing case (the images differ by design). Axis 2 reads it STOPPED.
+# 6.7.20 (bfast lane gate, met): fork_shared_blocks_single_copy.sh at its pre-fix text read a FALSE RED under
+# `bash -eo pipefail` on 2 of 3 runs ("the files whose code opens /proc/self/cmdline are ''"): its five
+# `code FILE | grep -q` tests read a match as a miss whenever grep stopped before sed had written the file
+# (SIGPIPE, rc 141). Each greps a file now (`has`); listed in GATES and NOPIPE, so axis 3 names any
+# early reader that comes back. Mutation: the gate at its pre-fix text -> axis 3 RED naming its five lines and
+# axis 4 its cmdline assignment (axis 2 alone is a race there: it read PASS on that run).
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -324,7 +333,8 @@ tests/gates/toolchain/port_language_arms.sh
 tests/gates/frontend/loop_do_checked.sh
 tests/gates/ir-opt/ir3_switch_dce.sh
 tests/gates/codegen/inline_replay_indirect_call_spill.sh
-tests/gates/platform/kmode_array_initializer_baked.sh"
+tests/gates/platform/kmode_array_initializer_baked.sh
+tests/gates/toolchain/fork_shared_blocks_single_copy.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
@@ -415,7 +425,8 @@ NOPIPE="tests/gates/toolchain/embed_link_race_pe.sh
 tests/gates/platform/pe_lockfileex_reroute.sh
 tests/gates/platform/pe_reroute_failure_errno.sh
 tests/gates/platform/ws_close_socket_route.sh
-tests/gates/toolchain/fmt_continuation_contract.sh"
+tests/gates/toolchain/fmt_continuation_contract.sh
+tests/gates/toolchain/fork_shared_blocks_single_copy.sh"
 # _early FILE: "LINE: text" for each command line with a reader below a single `|` that can stop
 # before its input ends.
 _early() {

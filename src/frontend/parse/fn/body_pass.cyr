@@ -129,17 +129,89 @@ fn IS_JUMP_TARGET(S, off): i64 {
     return 0;
 }
 
-# v6.5.20 — shift helper for the NOP-harvest compactor: total bytes deleted BEFORE
-# code position `p`. Same linear scan the jump/fixup/target stages run inline (runs
-# are emit-order, not CP-sorted, at the point these stages execute).
-fn _nop_shift_at(S, nrn, p): i64 {
-    var sh = 0;
-    var i = 0;
-    while (i < nrn) {
-        if (L64(S + 0x1A2010 + i * 16) < p) { sh = sh + L64(S + 0x1A2010 + i * 16 + 8); }
-        i = i + 1;
+# 6.7.20 — the compactor's first step: sort this fn's NOP runs by CP (the stable insertion sort stage 4 always ran —
+# the picker's rewrites (`_ra_rewrite`) arrive in CP order, but the frame trim (`_ra_frame_trim`) then appends its
+# dead-save run, which lies below fn_start, and its restore blocks, and `_nopf_flush` its fills, so the table is
+# not CP-sorted) and fill `_nrs_pre` with their prefix sums (`_nrs_pre[k]` = the bytes of runs 0..k-1). Every
+# repair stage only SUMS the runs below a position, so sorting first changes no answer, and each answer becomes a
+# bisect (`_nop_shift_at`) instead of a scan of every run per jump source, fixup and target — up to 1024 x 1024
+# per fn. The same sort + prefix + bisect as the whole-program table's (`_wp_sort_prefix` / `_wp_shift`,
+# src/common/ir.cyr). The buffer is allocated once, for the table's 1024 runs plus the total. CHANGELOG [6.7.20]
+var _nrs_pre = 0;
+fn _nop_sort_prefix(S, nrn): i64 {
+    var si = 1;
+    while (si < nrn) {
+        var kcp = load64(S + 0x1A2010 + si * 16);
+        var klen = load64(S + 0x1A2010 + si * 16 + 8);
+        var sj = si - 1;
+        var sd = 0;
+        while (sj >= 0 && sd == 0) {
+            var pcp = load64(S + 0x1A2010 + sj * 16);
+            if (pcp > kcp) {
+                store64(S + 0x1A2010 + (sj + 1) * 16, pcp);
+                store64(S + 0x1A2010 + (sj + 1) * 16 + 8, load64(S + 0x1A2010 + sj * 16 + 8));
+                sj = sj - 1;
+            } else { sd = 1; }
+        }
+        store64(S + 0x1A2010 + (sj + 1) * 16, kcp);
+        store64(S + 0x1A2010 + (sj + 1) * 16 + 8, klen);
+        si = si + 1;
     }
-    return sh;
+    if (_nrs_pre == 0) { _nrs_pre = alloc(1025 * 8); }
+    var cum = 0;
+    var k = 0;
+    while (k < nrn) {
+        store64(_nrs_pre + k * 8, cum);
+        cum = cum + load64(S + 0x1A2010 + k * 16 + 8);
+        k = k + 1;
+    }
+    store64(_nrs_pre + nrn * 8, cum);
+    return cum;
+}
+
+# v6.5.20 — shift helper for the NOP-harvest compactor: total bytes deleted BEFORE code position `p` (the runs with
+# cp < p). A bisect over the table `_nop_sort_prefix` sorted and prefix-summed, so it is valid only after that call
+# — every caller is a compactor stage, all of which run after it. CHANGELOG [6.7.20]
+fn _nop_shift_at(S, nrn, p): i64 {
+    var lo = 0;
+    var hi = nrn;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (load64(S + 0x1A2010 + mid * 16) < p) { lo = mid + 1; } else { hi = mid; }
+    }
+    return load64(_nrs_pre + lo * 8);
+}
+
+# The compactor's stage 4: delete this fn's NOP runs from the code buffer, walking [from, GCP) over the runs
+# `_nop_sort_prefix` sorted; returns the new end. Each stretch between runs moves down as one forward word copy
+# (`_wcopy`: the write position is never above the read position, so no store reaches an unread byte), and
+# the stretch below the first run, which does not move, is not copied at all. The rules are the byte walk's it
+# replaces: a run is deleted when the walk reaches its CP exactly, and a run the walk is already past (one below
+# `from`) is never matched, so every byte after it is kept. CHANGELOG [6.7.20]
+fn _nop_compact_bytes(S, nrn, from): i64 {
+    var end = GCP(S);
+    var wp = from;
+    var rp = from;
+    var ri = 0;
+    while (rp < end) {
+        var stop = end;
+        if (ri < nrn) {
+            var rc = load64(S + 0x1A2010 + ri * 16);
+            if (rc == rp) {
+                rp = rp + load64(S + 0x1A2010 + ri * 16 + 8);
+                ri = ri + 1;
+                stop = rp;
+            } elif (rc > rp) {
+                if (rc < end) { stop = rc; }
+            }
+        }
+        if (rp < stop) {
+            if (wp != rp) { _wcopy(_codebuf_base + wp, _codebuf_base + rp, stop - rp); }
+            wp = wp + stop - rp;
+            rp = stop;
+        }
+    }
+    return wp;
 }
 
 # v6.5.20 — compaction stage 3b: repair switch jump-table entries.
@@ -240,6 +312,22 @@ fn _ra_loop_extend(be_t, be_s, be_n, first, last, hi): i64 {
     return out;
 }
 
+# 1 when at least two locals in [lo, hi) are register candidates (a use count above 1 in `cnt`, i64 per local),
+# else 0. Only then can a loop edge change the picker's answer, so only then does `_fn_ra_pick` run RA_SCAN_LOOPS.
+# CHANGELOG [6.7.20]
+fn _ra_candidates_ge2(cnt, lo, hi): i64 {
+    var n = 0;
+    var li = lo;
+    while (li < hi) {
+        if (load64(cnt + li * 8) > 1) {
+            n = n + 1;
+            if (n >= 2) { return 1; }
+        }
+        li = li + 1;
+    }
+    return 0;
+}
+
 # THE ONE DEFINITION OF "A FRAME REFERENCE THE REGISTER PICKER CAN REWRITE".
 #
 # Returns the opcode (0x8B = load, 0x89 = store) when the bytes at codebuf offset `p` are
@@ -263,6 +351,167 @@ fn _ra_plain_slot_mov(p): i64 {
     var op = load8(b + 1);
     if (op == 0x8B) { return 0x8B; }
     if (op == 0x89) { return 0x89; }
+    return 0;
+}
+
+# The register picker's reference scan: ONE walk over the fn's bytes [lo, hi) fills both the use counts and
+# live intervals (`cnt` / `fst` / `lst`, i64 per local) and the unsafe map (`uns`, a byte per local). It was two
+# walks over the same range, with the same `p + 7 <= hi` bound and the same slot formula, and nothing between them
+# wrote the code; every position the use count accepts (`_ra_plain_slot_mov`'s `48 8B|89 85`) also passes the
+# unsafe trigger below, so one decode serves both. CHANGELOG [6.7.20]
+#
+# USE COUNTS (alpha8 + v5.6.19 O4a): a reference `_ra_plain_slot_mov` accepts counts for its local, whose first and
+# last such CP bound its interval — exactly the forms the patch pass rewrites. Only [rbp+neg] slots are user
+# locals (positive disps are stack args above rbp), and params (idx < pc) are skipped: their prologue stores are
+# ESTOREREGPARM, and the later moves must not steal a register from a hotter user local.
+#
+# THE UNSAFE MAP (v6.5.35): a local is barred from the picker by a `[rbp+disp32]` reference, with ANY reg field,
+# that `_ra_plain_slot_mov` rejects — a `lea` of the slot, any dest (a <=8-byte struct field store emits
+# `lea rcx,[rbp+disp]; mov [rcx],rax`, so the slot is address-taken; the v6.3.39 bug was a non-rax lea slipping
+# past an exact-0x85 test), a narrower move, an SSE move, the non-rax halves `EFLLOAD_F64V4_PAIR` and
+# `EFL{LOAD,STORE}_STRUCT_INT_PAIR` reference (`66 0F 10 8D`, `48 8B/89 95`).
+#
+# THE TRIGGER IS REG-FIELD AGNOSTIC, AND SO IS THE EXEMPTION (6.6.5). `(m & 0xC7) == 0x85` is mod=10, rm=101 — every
+# [rbp+disp32] reference, whatever its reg field. v6.5.64 widened the trigger to this from an exact `== 0x85` so
+# that `movupd -disp(%rbp),%xmm1` (66 0F 10 8D) and friends would disqualify their slot, and its comment claimed
+# `mov rdx,[rbp+disp32]` (48 8B 95) was now caught too. ⛔ It was not: the exemption still read only the prefix and
+# opcode (`48 8B` / `48 89`), so 48 8B 95 was waved through as a "plain mov" the patch pass would rewrite — and the
+# patch pass rewrites exact 0x85 only. `_EMIT_LOAD_RDX_FROM_LOCAL` emits exactly that form for every operand read
+# of every SIMD batch intrinsic (19 kernel emitters, 55 sites), so any operand slot that also carried two rax
+# references (a slot freed by a nested inline replay and reused by the intrinsic's `_SIMD_RESERVE`) was promoted,
+# its store rewritten into a register move, and the kernel read a slot nothing wrote. The exemption now asks the
+# same predicate the use count and the patch pass ask, so the three cannot disagree.
+#
+# ⚠ The scan sees disp32 only. An rbp disp8 or SIB reference to a local slot would be invisible to all three
+# stages; none is emitted into a regalloc fn (only ASM_PARAM_LOAD uses disp8, and inline-asm fns never enable the
+# picker). tests/gates/codegen/simd_intrinsic_operand_slots.sh axis F pins that census. An aggregate's non-base
+# words are reached through `lea`, never by an rbp disp, so `_fn_ra_pick` marks those separately (v6.5.57).
+fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns): i64 {
+    var p = lo;
+    while (p + 7 <= hi) {
+        if ((load8(_codebuf_base + p + 2) & 0xC7) == 0x85) {
+            var d = load32(_codebuf_base + p + 3);
+            if (d >= 0x80000000) { d = d - 0x100000000; }
+            if (d < 0) {
+                # disp = -(idx+1+N)*8 - stash where N = _cur_fn_regalloc and stash = _cur_fn_ret_stash (the retptr
+                # slot, bytes), so idx = (-disp - stash)/8 - 1 - N. v6.4.31: without `- stash` every local of a
+                # retptr-returning fn mapped one slot high, past the param exclusion. CHANGELOG [6.4.31]
+                var li = (0 - d - _cur_fn_ret_stash) / 8 - 1 - _cur_fn_regalloc;
+                # (the `0x48` test is a fast reject of the predicate's own first check, not a second definition)
+                var k = 0;
+                if (load8(_codebuf_base + p) == 0x48) { k = _ra_plain_slot_mov(p); }
+                if (k != 0) {
+                    if (li >= pc) { if (li < flc) {
+                            store64(cnt + li * 8, load64(cnt + li * 8) + 1);
+                            if (load64(fst + li * 8) == (0 - 1)) { store64(fst + li * 8, p); }
+                            store64(lst + li * 8, p);
+                        } }
+                } else {
+                    if (li >= 0) { if (li < 256) { store8(uns + li, 1); } }
+                }
+            }
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+# The register picker's patch pass: every assigned interval's local is rewritten into its register within its
+# interval, [first, last] (the last reference's 7 bytes inside the fn) — the `ivn` intervals in `iv_lidx` /
+# `iv_first` / `iv_last` / `iv_reg` (i64 each, reg -1 = spilled); their locals lie in [lo_li, hi_li).
+#
+# ONE WALK FOR EVERY INTERVAL (6.7.20; it was a walk per interval, 1.65x the fn's bytes on a self-compile). Each
+# local has at most one interval, so per-local tables answer "which register, from where to where" at each
+# matching position, and every match is rewritten exactly as the per-interval walks rewrote it. The order does not
+# matter: in a match `48 8B|89 85 d32` the disp's top two bytes are FF FF (a slot lies at most 2,096 bytes below rbp:
+# 256 locals, 5 saved registers, the 8-byte retptr stash), so no match can start at p+1..p+6 of another, and a
+# rewritten window (`rex 89 modrm 0F 1F 40 00`) can neither start one nor complete one that overlaps it. Only the
+# NOP-run records come in another order, and the compactor sorts them by CP first (`_nop_sort_prefix`); past the
+# table's 1024 runs it compacts nothing either way. CHANGELOG [6.7.20]
+fn _ra_patch_pass(S, ivn, iv_lidx, iv_first, iv_last, iv_reg, lo_li, hi_li, ra_end): i64 {
+    var preg[2048];     # per local, i64: its register + 1 (0 = not promoted)
+    var pfirst[2048];   # per local: its interval
+    var plast[2048];
+    var li = lo_li;
+    while (li < hi_li) { store64(&preg + li * 8, 0); li = li + 1; }
+    var lo = ra_end;
+    var hi = 0;
+    var k = 0;
+    while (k < ivn) {
+        var r = load64(iv_reg + k * 8);
+        if (r >= 0) {
+            var l = load64(iv_lidx + k * 8);
+            var f = load64(iv_first + k * 8);
+            var e = load64(iv_last + k * 8);
+            store64(&preg + l * 8, r + 1);
+            store64(&pfirst + l * 8, f);
+            store64(&plast + l * 8, e);
+            # the walk's reach: the last reference's 7 bytes, inside the fn
+            e = e + 7;
+            if (e > ra_end) { e = ra_end; }
+            if (f < lo) { lo = f; }
+            if (e > hi) { hi = e; }
+        }
+        k = k + 1;
+    }
+    var p = lo;
+    while (p + 7 <= hi) {
+        if (load8(_codebuf_base + p) == 0x48) {
+            var op = _ra_plain_slot_mov(p);
+            if (op != 0) {
+                var d = load32(_codebuf_base + p + 3);
+                if (d >= 0x80000000) { d = d - 0x100000000; }
+                if (d < 0) {
+                    var m = (0 - d - _cur_fn_ret_stash) / 8 - 1 - _cur_fn_regalloc;   # the slot formula, as the scan
+                    if (m >= lo_li) { if (m < hi_li) {
+                            var r1 = load64(&preg + m * 8);
+                            if (r1 > 0) {
+                                if (p >= load64(&pfirst + m * 8)) { if (p <= load64(&plast + m * 8)) {
+                                        # exactly this local's disp (v6.4.31: with the retptr stash), not one that
+                                        # only rounds to its slot
+                                        var hd = 0 - ((m + 1 + _cur_fn_regalloc) * 8) - _cur_fn_ret_stash;
+                                        if (load32(_codebuf_base + p + 3) == (hd & 0xFFFFFFFF)) {
+                                            _ra_rewrite(S, p, op, r1 - 1);
+                                        }
+                                    } }
+                            }
+                        } }
+                }
+            }
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+# Rewrites the plain slot move at p (`op` from `_ra_plain_slot_mov`) into a move between rax and register `reg`, then
+# a 4-byte NOP (`0F 1F 40 00`), and records the NOP run (v5.6.27) while the run table has room. The encodings:
+#   reg 0 (rbx): load = 48 89 D8, store = 48 89 C3
+#   reg 1 (r12): load = 4C 89 E0, store = 49 89 C4
+#   reg 2 (r13): load = 4C 89 E8, store = 49 89 C5
+#   reg 3 (r14): load = 4C 89 F0, store = 49 89 C6
+#   reg 4 (r15): load = 4C 89 F8, store = 49 89 C7
+# "load" (op 0x8B) = mov rax, reg; "store" (op 0x89) = mov reg, rax. CHANGELOG [6.7.20]
+fn _ra_rewrite(S, p, op, reg): i64 {
+    var b = _codebuf_base + p;
+    if (op == 0x8B) {
+        if (reg == 0) { store8(b, 0x48); store8(b + 2, 0xD8); }
+        else { store8(b, 0x4C); store8(b + 2, 0xE0 + (reg - 1) * 8); }
+    } else {
+        if (reg == 0) { store8(b, 0x48); store8(b + 2, 0xC3); }
+        else { store8(b, 0x49); store8(b + 2, 0xC4 + reg - 1); }
+    }
+    store8(b + 1, 0x89);
+    store8(b + 3, 0x0F);
+    store8(b + 4, 0x1F);
+    store8(b + 5, 0x40);
+    store8(b + 6, 0x00);
+    var n = L64(S + 0x1A2008);
+    if (n < 1024) {
+        S64(S + 0x1A2010 + n * 16, p + 3);
+        S64(S + 0x1A2010 + n * 16 + 8, 4);
+        S64(S + 0x1A2008, n + 1);
+    }
     return 0;
 }
 

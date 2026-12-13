@@ -1550,6 +1550,11 @@ _chk_gate "$ROOT/tests/gates/frontend/stack_enum_lossy_context.sh"
 # byte the SAME SIZE as the correct compiler, so no size or NOP-count assertion can see it.
 _chk_gate "$ROOT/tests/gates/codegen/decode_len_coverage.sh"
 
+# 6.7.20: DECODE_LEN answers a one-byte opcode from a class table (`_dlt`) and defers everything else
+# to the full decoder; the two must agree at every byte offset of cycc's own image and in every REX x
+# opcode x ModR/M x SIB case, and a class must never hide a jump from RA_SCAN_LOOPS.
+_chk_gate "$ROOT/tests/gates/codegen/decode_len_fast_path.sh"
+
 # 6.7.14 — an `asm { }` block assembles what its source says or refuses it by name (D16): `in` reaches
 # its emitter (it lexes as the for-in keyword), in / out encode the accumulator's width (out dx, eax
 # was EE), an operand they cannot take is refused naming it, and the guide's Inline Assembly block

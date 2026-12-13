@@ -71,9 +71,10 @@ row() {
     [ "$st" -eq "$sc" ] || bad "$id: the image is $st bytes against the control's $sc (code was emitted for the list)"
     m=$(marker "$T/$id.bin")
     [ "$m" -ge 0 ] || { bad "$id: no f4 f4 f4 f4 marker in the image"; return; }
-    # `|| true`: cmp exits 1 on the differing images it is here to list — `bash -eo pipefail` ended the gate there
-    # (rc 1, no output; the 6.7.20 pdecl lane gate, met). CHANGELOG [6.7.20]
-    cmp -l "$T/$id.bin" "$T/$id.ctl" > "$T/$id.cmp" 2>/dev/null || true
+    # cmp exits 1 on the passing case (the images differ by design): read its status, never let it
+    # end the gate under `bash -eo pipefail`; 2 is a real error. CHANGELOG [6.7.20]
+    crc=0; cmp -l "$T/$id.bin" "$T/$id.ctl" > "$T/$id.cmp" 2>/dev/null || crc=$?
+    [ "$crc" -le 1 ] || bad "$id: cmp could not compare the test and control images (rc $crc)"
     nd=$(awk 'END { print NR }' "$T/$id.cmp")
     early=$(awk -v m="$m" '$1 - 1 <= m + 3 { n++ } END { print n + 0 }' "$T/$id.cmp")
     [ "$early" = 0 ] || bad "$id: $early byte(s) differ at or before the program's marker (offset $m): the code changed"

@@ -19,7 +19,7 @@ fn EJCC(S, cc): i64 {
     # position simply continued into the next statement. Reachable only under
     # CYRIUS_IR=3, which is why default builds were unaffected.
     # Note: always emit x86 even in mode 2 — patch offsets needed by parse.cyr
-    var _ire = IR_ENABLED(S);
+    var _ire = _ir_enabled;
     if (_ire >= 1) { ir_emit(S, IR_JCC, cc, 0, GCP(S) + 2); }   # +2 = past 0F cc
     EB(S, 0x0F);
     EB(S, cc);
@@ -39,7 +39,7 @@ fn EJCC(S, cc): i64 {
 # Also records target as a jump target for basic-block analysis.
 # cycc: records IR_JMP_BACK with absolute target offset
 fn EJMP(S, target): i64 {
-    var _ire = IR_ENABLED(S);
+    var _ire = _ir_enabled;
     if (_ire >= 1) { ir_emit(S, IR_JMP_BACK, 0, 0, target); }
     EB(S, 0xE9);
     var cp = GCP(S);
@@ -82,7 +82,7 @@ fn EJMP(S, target): i64 {
 fn EJMP0(S): i64 {
     # v6.5.2 — RECORD BEFORE EMIT, for the same reason as EJCC above: the node's CP must
     # be the START of the jmp, or ir_const_fold's NOP-fill span swallows it.
-    var _ire = IR_ENABLED(S);
+    var _ire = _ir_enabled;
     if (_ire >= 1) { ir_emit(S, IR_JMP, 0, 0, GCP(S) + 1); }   # +1 = past E9
     EB(S, 0xE9);
     var patch = GCP(S);
@@ -108,7 +108,7 @@ fn EPATCH(S, off): i64 {
     _setcc_end = 0 - 1;   # 6.7.20: and a comparison ending here is no longer the only way in (ESETCC_FUSE)
     _kfold_reset();       # 6.7.20: nor a constant operand's push / load / pop (`_kfold_pop`)
     # cycc: record landing pad with the patch offset for edge matching
-    var _ire = IR_ENABLED(S);
+    var _ire = _ir_enabled;
     if (_ire >= 1) { ir_emit(S, IR_NOP, 0, off, 0); }
     var cp = GCP(S);
     var rel = cp - off - 4;
