@@ -247,8 +247,8 @@ fn sys_chdir(path): i64 {
 # so a tree walker can run a command inside a directory it reached by fd without a symlink swap
 # in between (`find -execdir`'s model). x86-Linux and macOS-x86 issue 81 (the Mach-O backend
 # renumbers to Darwin 13); aarch64-Linux issues the private alias 1050 → native 50, which a raw
-# 50 cannot reach (the x86-compat listen row eats it). Windows and agnos decline with -38.
-# CHANGELOG [6.7.20]
+# 50 cannot reach (the x86-compat listen row eats it); arm64-macOS issues 1050 too (→ Darwin 13).
+# cx answers -38 (cxvm serves no 81); Windows and agnos decline with -38. CHANGELOG [6.7.20]
 fn sys_fchdir(fd): i64 {
     return syscall(SYS_FCHDIR, fd);
 }

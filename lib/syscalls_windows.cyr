@@ -523,8 +523,8 @@ fn sys_exit_group(code): i64 {
 # Wire the reroute when a consumer actually needs it. CHANGELOG [6.5.7]
 fn sys_chdir(path): i64 { return 0 - 1; }
 
-# fchdir — NOT WIRED on Windows, for sys_chdir's reason (no SetCurrentDirectoryW reroute, and a
-# Win32 handle names no path to enter). Declines with -ENOSYS (-38). CHANGELOG [6.7.20]
+# fchdir — NOT WIRED on Windows, for sys_chdir's reason (no SetCurrentDirectoryW reroute).
+# Declines with -ENOSYS (-38). CHANGELOG [6.7.20]
 fn sys_fchdir(fd): i64 { return 0 - 38; }
 
 # fchownat — no Windows equivalent (no POSIX uid/gid model). Returns -1, the same
