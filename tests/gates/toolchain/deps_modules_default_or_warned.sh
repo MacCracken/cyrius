@@ -89,6 +89,8 @@ nohost() {
 }
 if [ -n "${CYRIUS_GATE_CLI:-}" ]; then
     [ -x "$CYRIUS_GATE_CLI" ] || { echo "FAIL: $G: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is not executable"; exit 1; }
+    # an EMPTY file "executes" (as an empty shell script, exit 0): named, not read as a CLI doing nothing
+    [ -s "$CYRIUS_GATE_CLI" ] || { echo "FAIL: $G: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is EMPTY"; exit 1; }
     cp "$CYRIUS_GATE_CLI" "$W/cyrius"
 else
     [ -x "$CC" ] || nohost "build/cycc missing"
