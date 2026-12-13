@@ -797,6 +797,23 @@ fn _ir_fold_consume_span(S, lo, hi): i64 {
     return 0;
 }
 
+# 1 when the next live node after `k - 1` is a JCC — a branch on the flags the op at `k - 1` set. A
+# condition skips its `test rax, rax` when an add / sub / and / or / xor was the last emit (`_cond_op`,
+# parse/ctrl.cyr: `_flags_reflect_rax`), so the jcc reads that op's ZF; a fold's `mov eax, imm` writes no
+# flags and would leave the jcc reading whatever set them before. An IR_ELIMINATED node is NOP-filled
+# and writes no flags either: skip it. CHANGELOG [6.7.20]
+fn _ir_flags_read_next(S, k, ncnt): i64 {
+    while (k < ncnt) {
+        var o = IR_NODE_OP(S, k);
+        if (o != IR_ELIMINATED) {
+            if (o == IR_JCC) { return 1; }
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 # Constant-fold pass. Returns (folds_count << 32) | bytes_saved.
 fn ir_const_fold(S): i64 {
     var ncnt = IR_NCNT(S);
@@ -878,6 +895,9 @@ fn ir_const_fold(S): i64 {
             if (st == 6) { ok = 1; }   # non-commutative shuttle path
             # 6.7.20: `mov eax, a; OP rax, b` — the op's own immediate (flags 1, a2 = b; x86 `_kfold_op`)
             if (st == 1) { if (IR_NODE_FL(S, ni) == 1) { val_b = IR_NODE_A2(S, ni); ok = 1; } }
+            # 6.7.20: never when a jcc reads the op's flags — `if (70000 - 69992)` took the wrong branch
+            # under CYRIUS_IR=3 (every arm; `_ir_flags_read_next`). CHANGELOG [6.7.20]
+            if (ok == 1) { if (_ir_flags_read_next(S, ni + 1, ncnt) == 1) { ok = 0; } }
             if (ok == 1) {
                 var lhs = val_a;
                 var rhs = val_b;

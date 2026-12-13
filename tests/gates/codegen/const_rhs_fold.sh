@@ -23,7 +23,12 @@
 #       IR_LOAD_IMM_X1 with the bytes).
 #   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shape (`mov eax, a; OP rax,
 #       b`): `70000 * 3` (`imul rax, rax, 3`) and `70000 & 3`, neither of them the parser's, fold and compute
-#       (`0 - 1`, `xor eax, eax; sub rax, 1`, is shorter than its movabs and stays; it computes).
+#       (`0 - 1`, `xor eax, eax; sub rax, 1`, is shorter than its movabs and stays; it computes). And it never
+#       folds an op whose flags a jcc reads (`if (70000 - 69992)`: the condition skips its `test rax, rax` after
+#       an add / sub / and / or / xor, and a folded `mov eax, imm` writes no flags): the immediate form (sub /
+#       and), the shuttle forms (constants past imm32: `push; movabs; mov rcx, rax; pop rax` and the commutative
+#       `push; movabs; pop rcx`), an `&&` link, an `||` alternative and a `while` condition all branch right;
+#       `70000 * 3` (imul writes no ZF the condition trusts: it tests) still folds.
 #   (5) a field or slot offset (EADDIMM_X1) is `add rcx, imm8` up to 127 and `imm32` from 128: the row holds no
 #       `48 81 c1` with an immediate under 128, some `48 83 c1`, and its field at byte 128 as `48 81 c1 80 00 00 00`
 #       (an imm8 0x80 would be -128).
@@ -31,7 +36,8 @@
 #       [rcx], rax`), not a `lea` and an offset per word: the row holds that chain.
 # Mutations (6.7.20), each in a scratch copy: `_kfold_pop` answering 0 -> (1) RED (the row and the compiler hold
 # their shuttles); `_kfold_op` answering 0 -> (1) RED (both hold `mov ecx, K; OP rax, rcx`); no fold under
-# CYRIUS_IR -> (3) RED; ir_const_fold without the immediate-form arm -> (4) RED (0 folds); EADDIMM_X1 without its
+# CYRIUS_IR -> (3) RED; ir_const_fold without the immediate-form arm -> (4) RED (0 folds); ir_const_fold without its
+# `_ir_flags_read_next` guard -> (4) RED (the branch shapes return 0); EADDIMM_X1 without its
 # imm8 form -> (5) RED; `_sl_zero_slots` re-taking the base per word -> (6) RED. The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
 # row: the record requires the push, the load and the `mov rcx, rax` to be adjacent, which no construct lands
 # between — they are there for the one that someday does. CHANGELOG [6.7.20]
@@ -116,17 +122,27 @@ cat > "$T/fold.cyr" <<'PROBE'
 fn neg1(): i64 { return 0 - 1; }
 fn mul3(): i64 { return 70000 * 3; }
 fn and3(): i64 { return 70000 & 3; }
+fn g1(x): i64 { var z = x - x; if (70000 - 69992) { return 1 + z; } return 0; }
+fn g2(x): i64 { var z = x - x; if (70000 & 24) { return 1 + z; } return 0; }
+fn g3(x): i64 { var z = x - x; if (70000 * 3) { return 1 + z; } return 0; }
+fn g4(x): i64 { var z = x - x; if (0x300000000 - 0x100000000) { return 1 + z; } return 0; }
+fn g5(x): i64 { var z = x - x; if (0x300000000 & 0x100000000) { return 1 + z; } return 0; }
+fn g6(x): i64 { var z = x - x; if (x == 5 && 70000 - 69992) { return 1 + z; } return 0; }
+fn g7(x): i64 { var z = x - x; if (70000 - 69992 || x == 9) { return 1 + z; } return 0; }
+fn g8(x): i64 { var z = x - x; var n = 0; while (70000 - 69992) { n = n + 1; if (n == 3) { return 1 + z; } } return 0; }
 var ok = 0;
 if (neg1() == 0 - 1) { ok = ok + 1; }
-if (mul3() == 210000) { ok = ok + 10; }
-if (and3() == 0) { ok = ok + 100; }
-syscall(60, 111 - ok);
+if (mul3() == 210000) { ok = ok + 2; }
+if (and3() == 0) { ok = ok + 4; }
+var br = g1(5) + g2(5) * 2 + g3(5) * 4 + g4(5) * 8 + g5(5) * 16 + g6(5) * 32 + g7(5) * 64 + g8(5) * 128;
+if (ok != 7) { syscall(60, 248 + ok); }
+syscall(60, 255 - br);
 PROBE
 if build fold "$T/fold.cyr" CYRIUS_IR=3; then
     rc=$(runrc fold)
     nf=$(sed -n 's/^ir: .* \([0-9][0-9]*\) folds.*/\1/p' "$T/fold.err" | head -1)
-    if [ "$rc" = 0 ] && [ "${nf:-0}" -ge 2 ]; then ok "(4) CYRIUS_IR=3 folds the two ($nf folds) and all three compute"
-    else bad "(4) CYRIUS_IR=3: exit $rc (want 0), ${nf:-0} folds (want >= 2)"; fi
+    if [ "$rc" = 0 ] && [ "${nf:-0}" -ge 2 ]; then ok "(4) CYRIUS_IR=3 folds the two ($nf folds), all three compute, and the eight branches on a constant go right"
+    else bad "(4) CYRIUS_IR=3: exit $rc (want 0; else the branch bits that went wrong, 1 g1 .. 128 g8, or 248 + the values that computed), ${nf:-0} folds (want >= 2)"; fi
 fi
 
 # ── row 5: EADDIMM_X1's imm8 form ──────────────────────────────────────────────────────────────
