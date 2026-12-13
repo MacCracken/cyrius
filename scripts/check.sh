@@ -431,7 +431,9 @@ unset CYRIUS_LOCAL CYRIUS_LOCKED CYRIUS_LIB_OVERLAY
 # sets it itself.
 # 6.7.10 — CYRIUS_COVERAGE too: an inherited execution-coverage mode would instrument (or, with no
 # CYRIUS_COVERAGE_FILE, refuse) every compile below. CHANGELOG [6.7.10]
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE
+# 6.7.20 — CYRIUS_DCE and CYRIUS_PIE too, the two other compile() modes that change what cycc
+# emits: an inherited one built a compacted / position-independent compiler. CHANGELOG [6.7.20]
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE
 # 6.7.8 — the allocator poison mode is the other way round: an inherited CYRIUS_POISON STAYS for
 # the suite (`CYRIUS_POISON=1 sh scripts/check.sh` compiles every test in the poison mode), but
 # never reaches a SELF-BUILD. The compiler and the toolchain include lib/alloc.cyr, which reads it

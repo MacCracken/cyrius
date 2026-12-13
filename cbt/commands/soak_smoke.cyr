@@ -78,7 +78,7 @@ fn cmd_soak(iters): i64 {
     # 6.7.12 — the two self-host steps build the DEFAULT compiler: they exec with `_envp` minus the
     # compile-mode switches (cbt/core.cyr `_envp_self_build`), as `cyrius pulsar` does; the test
     # suite and the .scyr harnesses below are the user's own compiles and keep `_envp`, on every
-    # host (the Windows arm clears the four around the step's spawn only). CHANGELOG [6.7.12]
+    # host (the Windows arm clears the switches around the step's spawn only). CHANGELOG [6.7.12]
     var soak_envp = _envp_self_build();
 
     var soak_pass = 0;

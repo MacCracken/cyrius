@@ -6391,7 +6391,10 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > default compiler, so an exported `CYRIUS_POISON=1` no longer turns their verdict into one about
 > two poison-mode compilers. Your own compiles still see them (`cyrius build --target=cx x.cyr`
 > hands them to `cycc_cx` for `x.cyr`, and `soak`'s test suite and `.scyr` harnesses compile
-> with them). Pinned by `tests/gates/toolchain/cbt_self_builds_scrub_env.sh`.
+> with them). Since 6.7.20 the list is six: `CYRIUS_DCE` and `CYRIUS_PIE` too (an exported one
+> rebuilt and installed a compacted or position-independent `build/cycc`), here and in every
+> self-build script. Pinned by `tests/gates/toolchain/cbt_self_builds_scrub_env.sh` and
+> `tests/gates/frontend/bounds_mode_checked.sh` (row E4).
 
 > ⚠ **`fmt`: a continuation line is canonical at 2, accepted at 4** (the 2026-08-18 contract).
 > Inside an open `(`, a wrapped line's indent is 2 spaces per open paren level beyond the

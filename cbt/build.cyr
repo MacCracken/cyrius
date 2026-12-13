@@ -215,7 +215,7 @@ fn _cx_jit_build(cc, src, out, what): i64 {
 # `_env_mode_switch` is saved (getenv, 6.7.19), deleted for the spawn, and put back by
 # `_win_mode_switches_restore` — a value inherited from the shell and one compile()'s own Windows
 # arm set earlier in this process (`_cc_win_env_apply`) alike. An EMPTY value reads as unset here
-# and is not put back: empty is off for all four. Returns the saved values (0 = was unset).
+# and is not put back: empty is off for every one. Returns the saved values (0 = was unset).
 # CHANGELOG [6.7.11]
 #ifdef CYRIUS_TARGET_WIN
 fn _win_mode_switches_clear(): i64 {

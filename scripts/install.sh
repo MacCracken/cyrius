@@ -20,7 +20,9 @@ set -e
 # (gate row E4, tests/gates/frontend/bounds_mode_checked.sh). CHANGELOG [6.7.9]
 # 6.7.10 — CYRIUS_COVERAGE too: an inherited execution-coverage mode would instrument (or, with no
 # CYRIUS_COVERAGE_FILE, refuse) every compile below. CHANGELOG [6.7.10]
-unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE
+# 6.7.20 — CYRIUS_DCE and CYRIUS_PIE too, the two other compile() modes that change what cycc
+# emits: an inherited one built a compacted / position-independent compiler. CHANGELOG [6.7.20]
+unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE
 
 # 6.6.17: whether CYRIUS_HOME was DEFAULTED — then it is the user's store by definition, and
 # the --refresh-only released-slot guard treats it as live whether or not it resolves.

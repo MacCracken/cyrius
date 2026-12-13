@@ -183,6 +183,9 @@ fn main(): i64 {
         hc_env_unset(benv, "CYRIUS_BOUNDS");
         hc_env_unset(benv, "CYRIUS_POISON");
         hc_env_unset(benv, "CYRIUS_COVERAGE");
+        # 6.7.20: the two other compile() modes that change what cycc emits. CHANGELOG [6.7.20]
+        hc_env_unset(benv, "CYRIUS_DCE");
+        hc_env_unset(benv, "CYRIUS_PIE");
         _xb_build(w, benv, cc_cx, "src/main_cx.cyr");
         _xb_build(w, benv, cxvm, "programs/cxvm.cyr");
         _xb_build(w, benv, cc_a64, "src/main_aarch64.cyr");

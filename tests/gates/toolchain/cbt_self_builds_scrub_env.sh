@@ -40,6 +40,11 @@
 #      cxvm build likewise unset; (6.7.12) `cyrius.exe self` and `cyrius.exe soak 1`: both steps
 #      unset, soak's test leg keeps all four. wine is not hardware: the cass leg is the real Windows.
 #
+# 6.7.20 — SIX switches: CYRIUS_DCE and CYRIUS_PIE, the other two modes compile() hands the compiler
+# that change what it emits, joined the list (`_env_mode_switch`): an inherited one built a compacted
+# (2,219,616 B) or position-independent (2,174,560 B) cycc whose two stages agreed, and pulsar
+# installed it over build/cycc. Every row reads all six (the stubs log them; `inherit` sets them).
+#
 # MUTATION PROOF (scratch copies of the tree with cbt/ mutated, run through THIS gate; GREEN 17/17
 # on the real tree):
 #   M0  the fix reverted (cbt/core.cyr, pulsar.cyr, build.cyr as before it)   RED 10: P1-P4, C1, C3,
@@ -56,6 +61,10 @@
 #   M8  cmd_soak: `_envp` scrubbed for the whole run (the test leg too)        RED 1: S4
 #   M9  _win_cmd_self: no clear / restore around its two spawns               RED 1: W5
 #   M10 _pulsar_raw_compile's PE arm: no clear / restore (soak's steps)       RED 1: W7
+# 6.7.20 (GREEN 29/29 on the real tree):
+#   M11 `_env_mode_switch` without CYRIUS_DCE / CYRIUS_PIE                     RED 14: P1-P4 (x6),
+#                                                                             C1, C3, S1, S3, W1, W3,
+#                                                                             W5, W7
 set -u
 G=cbt_self_builds_scrub_env
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -81,8 +90,8 @@ check() {
     if [ "$2" = "$3" ]; then echo "  ok: $1 ($3)"
     else echo "  FAIL: $1 — expected [$2], got [$3]"; fails=$((fails + 1)); fi
 }
-UNSET="POISON=unset BOUNDS=unset COVERAGE=unset COVFILE=unset"
-SET="POISON=1 BOUNDS=1 COVERAGE=1 COVFILE=cov.out"
+UNSET="POISON=unset BOUNDS=unset COVERAGE=unset COVFILE=unset DCE=unset PIE=unset"
+SET="POISON=1 BOUNDS=1 COVERAGE=1 COVFILE=cov.out DCE=1 PIE=1"
 # logged LOG MARK -> the variables every line tagged MARK saw, one distinct reading per line
 logged() { { grep "^MARK_$2 " "$1" 2> /dev/null || :; } | sed "s/^MARK_$2 //" | sort -u | paste -sd'|' -; }
 nlines() { { grep -c "^MARK_$2 " "$1" 2> /dev/null || :; } | head -n 1; }
@@ -99,13 +108,13 @@ mkstub() {
     cat > "$1/build/cycc" <<'EOF'
 #!/bin/sh
 m=$(grep -o 'MARK_[a-z0-9]*' | head -n 1)
-echo "${m:-MARK_none} POISON=${CYRIUS_POISON-unset} BOUNDS=${CYRIUS_BOUNDS-unset} COVERAGE=${CYRIUS_COVERAGE-unset} COVFILE=${CYRIUS_COVERAGE_FILE-unset}" >> "$STUBLOG"
+echo "${m:-MARK_none} POISON=${CYRIUS_POISON-unset} BOUNDS=${CYRIUS_BOUNDS-unset} COVERAGE=${CYRIUS_COVERAGE-unset} COVFILE=${CYRIUS_COVERAGE_FILE-unset} DCE=${CYRIUS_DCE-unset} PIE=${CYRIUS_PIE-unset}" >> "$STUBLOG"
 cat "$0"
 EOF
     chmod +x "$1/build/cycc"
 }
-# the four switches, inherited from the caller's shell
-inherit() { env CYRIUS_POISON=1 CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE=cov.out "$@"; }
+# the six switches, inherited from the caller's shell
+inherit() { env CYRIUS_POISON=1 CYRIUS_BOUNDS=1 CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE=cov.out CYRIUS_DCE=1 CYRIUS_PIE=1 "$@"; }
 
 echo "== P: cyrius pulsar =="
 P="$T/p"; mkstub "$P"; mkdir -p "$P/programs" "$P/cbt" "$P/scripts" "$T/home"
@@ -116,7 +125,7 @@ echo '# MARK_cyrfmt' > "$P/programs/cyrfmt.cyr"
 echo '# MARK_cli' > "$P/cbt/cyrius.cyr"
 echo 6.7.11 > "$P/VERSION"
 cat > "$P/scripts/install.sh" <<'EOF'
-echo "MARK_install POISON=${CYRIUS_POISON-unset} BOUNDS=${CYRIUS_BOUNDS-unset} COVERAGE=${CYRIUS_COVERAGE-unset} COVFILE=${CYRIUS_COVERAGE_FILE-unset}" >> "$STUBLOG"
+echo "MARK_install POISON=${CYRIUS_POISON-unset} BOUNDS=${CYRIUS_BOUNDS-unset} COVERAGE=${CYRIUS_COVERAGE-unset} COVFILE=${CYRIUS_COVERAGE_FILE-unset} DCE=${CYRIUS_DCE-unset} PIE=${CYRIUS_PIE-unset}" >> "$STUBLOG"
 EOF
 ino0=$(ls -i "$P/build/cycc" | awk '{print $1}')
 rc=0
@@ -144,7 +153,7 @@ rc=0
     timeout 120 "$T/cyrius" build --target=cx x.cyr out.cyx) > "$T/c.out" 2>&1 || rc=$?
 check "C0 build --target=cx exits 0" 0 "$rc"
 check "C1 the cycc_cx build (src/main_cx.cyr) reads every switch unset" "$UNSET" "$(logged "$T/c.log" cx)"
-check "C2 the user's x.cyr, compiled by it, keeps all four" "$SET" "$(logged "$T/c.log" user)"
+check "C2 the user's x.cyr, compiled by it, keeps all six" "$SET" "$(logged "$T/c.log" user)"
 (cd "$C" && inherit STUBLOG="$T/c.log" HOME="$T/home" CYRIUS_HOME="$T/home/.cyrius" PATH="$C/build:/usr/bin:/bin" \
     timeout 120 "$T/cyrius" run out.cyx) > "$T/r.out" 2>&1 || :
 check "C3 the cxvm build (programs/cxvm.cyr) reads every switch unset" "$UNSET" "$(logged "$T/c.log" cxvm)"
@@ -168,7 +177,7 @@ rc=0
 check "S2 cyrius soak 1 exits 0, its one iteration passed" "0 1" "$rc $(grep -c 'soak complete: 1/1 passed' "$T/s_soak.out")"
 check "S3 cyrius soak 1: both steps ran" 2 "$(nlines "$T/s_soak.log" self)"
 check "S3 cyrius soak 1: both steps read every switch unset" "$UNSET" "$(logged "$T/s_soak.log" self)"
-check "S4 cyrius soak 1: its test leg (the user's .tcyr through compile()) keeps all four" "$SET" "$(logged "$T/s_soak.log" utest)"
+check "S4 cyrius soak 1: its test leg (the user's .tcyr through compile()) keeps all six" "$SET" "$(logged "$T/s_soak.log" utest)"
 
 echo "== W: the PE arm, under wine =="
 if ! command -v wine > /dev/null 2>&1 || ! command -v winepath > /dev/null 2>&1; then
@@ -242,6 +251,8 @@ fn main(): i64 {
     o = _wv(out, o, " BOUNDS=", "CYRIUS_BOUNDS", eb);
     o = _wv(out, o, " COVERAGE=", "CYRIUS_COVERAGE", eb);
     o = _wv(out, o, " COVFILE=", "CYRIUS_COVERAGE_FILE", eb);
+    o = _wv(out, o, " DCE=", "CYRIUS_DCE", eb);
+    o = _wv(out, o, " PIE=", "CYRIUS_PIE", eb);
     store8(out + o, 10);
     o = o + 1;
     file_write_all(lp, out, o);
@@ -264,7 +275,7 @@ CYR
     (cd "$T/w/c" && inherit CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/home/bin/cyrius.exe" build --target=cx x.cyr out.cyx) > "$T/w.out" 2>&1 || rc=$?
     check "W0 cyrius.exe build --target=cx exits 0" 0 "$rc"
     check "W1 the cycc_cx self-build reads every switch unset" "$UNSET" "$(wlog cx)"
-    check "W2 the user's x.cyr next, in the same process, sees all four again (restored)" "$SET" "$(wlog user)"
+    check "W2 the user's x.cyr next, in the same process, sees all six again (restored)" "$SET" "$(wlog user)"
     (cd "$T/w/c" && inherit CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/home/bin/cyrius.exe" run out.cyx) > "$T/wr.out" 2>&1 || :
     check "W3 the cxvm self-build reads every switch unset" "$UNSET" "$(wlog cxvm)"
     # 6.7.12 — the PE self-host verifiers (src/main_win.cyr is the PE self-host source).
@@ -280,7 +291,7 @@ CYR
     (cd "$T/w/c" && inherit CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/home/bin/cyrius.exe" soak 1 < /dev/null) > "$T/wk.out" 2>&1 || rc=$?
     check "W6 cyrius.exe soak 1 exits 0, its one iteration passed" "0 1" "$rc $(tr -d '\r' < "$T/wk.out" | grep -c 'soak complete: 1/1 passed')"
     check "W7 cyrius.exe soak 1: both steps read every switch unset" "2 $UNSET" "$(wlines wself) $(wlog wself)"
-    check "W8 cyrius.exe soak 1: its test leg (the user's .tcyr) keeps all four" "$SET" "$(wlog wutest)"
+    check "W8 cyrius.exe soak 1: its test leg (the user's .tcyr) keeps all six" "$SET" "$(wlog wutest)"
     _wine_down
 fi
 
