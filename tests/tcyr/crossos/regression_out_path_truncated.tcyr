@@ -177,7 +177,7 @@ assert_eq(xrmdir(_dir), 0, "nothing left in it");
 
 #ifdef CYRIUS_TARGET_WIN
 test_group("Windows: no fork, so no verb that captures can run");
-assert_eq(sys_fork(), 0 - 1, "sys_fork is the documented -1");
+assert_eq(sys_fork(), 0 - 38, "sys_fork is the documented -ENOSYS (-38)");
 #endif
 #ifdef CYRIUS_TARGET_AGNOS
 test_group("agnos: lib/regression_agnos.cyr's verbs (file_open maps the neutral O_* bits)");

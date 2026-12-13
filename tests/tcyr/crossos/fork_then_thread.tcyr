@@ -65,7 +65,7 @@ fn main(): i64 {
     #ifdef CYRIUS_TARGET_WIN
     # The premise of the skip, asserted: this row goes red the day PE grows a fork, which is the
     # signal to un-skip the body below.
-    assert_eq(sys_fork(), 0 - 1, "premise: PE has no fork (sys_fork fails closed), so there is no child to test");
+    assert_eq(sys_fork(), 0 - 38, "premise: PE has no fork (sys_fork declines with -ENOSYS), so there is no child to test");
     #endif
     #ifdef CYRIUS_TARGET_AGNOS
     assert_eq(THREADS_CONCURRENT, 0, "agnos: thread bodies run inline, so a fork child never reaches a thread library");

@@ -62,7 +62,7 @@ fn main(): i64 {
     _aro_rt = async_new();
 
     #ifdef CYRIUS_TARGET_WIN
-    # Windows has no pipes (sys_pipe is -1 on PE): every row below needs two. The Windows relay is
+    # Windows has no pipes (sys_pipe is -38 on PE): every row below needs two. The Windows relay is
     # exercised between sockets and files by tests/tcyr/crossos/async_relay_once_socket.tcyr.
     println("    SKIP: no pipes on Windows — the socket / file relay is crossos/async_relay_once_socket.tcyr");
     var wp[16];

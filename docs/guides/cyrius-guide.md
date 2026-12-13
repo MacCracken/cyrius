@@ -10360,17 +10360,21 @@ Each routable pair emits the kernel32 call inline. Unknown syscalls return -38
 compile without being routed.
 
 > ⛔ **A POSIX fork path is NOT dead on Windows.** `fork`/`execve`/`waitpid`
-> are not unrouted syscalls returning -38 — they are **wrappers**
-> (`lib/syscalls_windows.cyr`) that `return 0 - 1`. So a POSIX fork/wait on PE does not
-> fail; it **succeeds wrongly**: `pid` is `-1`, the parent takes the `pid != 0` branch,
-> `sys_waitpid` also answers -1 without touching the buffer, and the caller then decodes
+> are **wrappers** (`lib/syscalls_windows.cyr`) that decline with -38, a value the caller
+> must test, not a stop. So a POSIX fork/wait on PE does not
+> fail; it **succeeds wrongly**: `pid` is `-38`, the parent takes the `pid != 0` branch,
+> `sys_waitpid` also answers -38 without touching the buffer, and the caller then decodes
 > an **uninitialised stack slot** as the child's exit status. Whenever that garbage reads
 > as `WIFEXITED` with status 0, the code reports success for a child that never existed —
 > measured on real cass, `cyrius self` printed its header and exited 0 without compiling
 > anything. **A fork path on Windows needs an `#ifdef CYRIUS_TARGET_WIN` arm that spawns
 > (`_win_compile_spawn`, `exec_cmd`, …) or refuses by name; "it is dead there" is not a
 > property the stub gives you.** Pinned by
-> `tests/gates/platform/cbt_fork_sites_have_pe_arm.sh`. See CHANGELOG [6.6.6].
+> `tests/gates/platform/cbt_fork_sites_have_pe_arm.sh`. See CHANGELOG [6.6.6]. The nine
+> PE wrappers with no route — `sys_chdir`, `sys_fchownat`, `sys_fork`, `sys_execve`,
+> `sys_waitpid`, `sys_kill`, `sys_pipe`, `sys_getppid`, `sys_socketpair` — answered -1
+> (EPERM) through 6.7.19; they answer -38 since 6.7.20 (6.7.20's D17), as the peer's
+> other declines do (`tests/tcyr/crossos/pe_unrouted_stubs_answer_enosys.tcyr`).
 
 ### Win64 MS-x64 ABI Details
 

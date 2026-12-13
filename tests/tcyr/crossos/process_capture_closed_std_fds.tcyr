@@ -232,7 +232,7 @@ assert_eq(_closed(4, 25), 64, "regression_pipe_to_bin_capture, fd 2 closed: stde
 
 #ifdef CYRIUS_TARGET_WIN
 test_group("Windows: no fork, no dup2 (process_win.cyr redirects through CreateProcessW)");
-assert_eq(sys_fork(), 0 - 1, "sys_fork is the documented -1");
+assert_eq(sys_fork(), 0 - 38, "sys_fork is the documented -ENOSYS (-38)");
 #endif
 #ifdef CYRIUS_TARGET_AGNOS
 test_group("agnos: no execve or dup2 (process_agnos.cyr)");

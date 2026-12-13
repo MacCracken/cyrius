@@ -274,7 +274,7 @@ alloc_init();
 test_group("fork_safe() without threads: no lock is taken, the child allocates");
 assert_eq(_threads_active, 0, "premise: no thread has started yet");
 #ifdef CYRIUS_TARGET_WIN
-assert_eq(fork_safe(), 0 - 1, "premise: PE has no fork (fork_safe returns sys_fork's -1)");
+assert_eq(fork_safe(), 0 - 38, "premise: PE has no fork (fork_safe returns sys_fork's -ENOSYS, -38)");
 #endif
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
@@ -305,7 +305,7 @@ if (THREADS_CONCURRENT == 1) {
     assert_eq(thread_join(_fal_t), 0, "and the thread joins");
     assert_eq(_threads_active, 1, "the allocator locks are live from here on");
     #ifdef CYRIUS_TARGET_WIN
-    assert_eq(fork_safe(), 0 - 1, "PE: fork_safe still returns -1");
+    assert_eq(fork_safe(), 0 - 38, "PE: fork_safe still returns -38");
     assert_eq(_fal_locks_free(), 1, "PE: every lock was released after the failed fork");
     assert_neq(alloc(64), 0, "PE: alloc() still serves (no lock was left held)");
     assert_neq(fl_alloc(64), 0, "PE: fl_alloc() still serves");

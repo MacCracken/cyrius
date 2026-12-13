@@ -169,7 +169,7 @@ fn main(): i64 {
     # body that was compiled away), and this row goes red the day PE grows an anonymous pipe —
     # the signal to un-skip the axes below. CHANGELOG [6.6.11]
     var wfds[16];
-    assert_eq(sys_pipe(&wfds), 0 - 1, "premise: PE has no anonymous pipe (sys_pipe fails closed), so there is no readiness fd to wait on");
+    assert_eq(sys_pipe(&wfds), 0 - 38, "premise: PE has no anonymous pipe (sys_pipe declines with -ENOSYS), so there is no readiness fd to wait on");
     #endif
     #ifndef CYRIUS_TARGET_WIN
 

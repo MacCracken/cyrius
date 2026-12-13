@@ -150,7 +150,7 @@ fn main(): i64 {
     args_init();
     #ifdef CYRIUS_TARGET_WIN
     # The premise of the skip, asserted: this row goes red the day PE grows a fork.
-    assert_eq(sys_fork(), 0 - 1, "premise: PE has no fork (sys_fork fails closed), so there is no refusal to test");
+    assert_eq(sys_fork(), 0 - 38, "premise: PE has no fork (sys_fork declines with -ENOSYS), so there is no refusal to test");
     #endif
     #ifdef CYRIUS_TARGET_AGNOS
     var arl: i64[2];

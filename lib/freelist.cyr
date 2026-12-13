@@ -208,7 +208,7 @@ fn fl_fork_release(): i64 {
 
 # sys_fork() with every allocator lock held across it: the child may allocate at once, from a
 # program whose other threads were allocating when it forked. Returns what sys_fork returns:
-# the child's pid in the parent, 0 in the child, a negative value when the fork failed (-1 on
+# the child's pid in the parent, 0 in the child, a negative value when the fork failed (-38 on
 # Windows, which has no fork). The locks are released on every path.
 fn fork_safe(): i64 {
     fl_fork_prepare();

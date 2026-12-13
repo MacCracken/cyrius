@@ -64,7 +64,7 @@ fn _lb_write(handle, buf, n): i64 {
 # then copy up to n bytes. Matches the sys_read contract _tn_sock_read_full expects.
 # ⛔ v6.5.25 — BOTH SPINS ARE NOW BOUNDED. They were bare `while (cond) { }` with no cap,
 # no timeout, no syscall and no yield, so if the peer never appears this fn NEVER RETURNS.
-# That is exactly what happened on cass: `sys_fork()` returns -1 on Windows
+# That is exactly what happened on cass: `sys_fork()` fails on Windows (-38; -1 then)
 # (lib/syscalls_windows.cyr), the `pid == 0` test below is false, so no server endpoint was
 # ever created and the client span here forever — the one undiagnosed
 # `tls_native_freestanding` HANG in the ecb/cass full-corpus issue, killed only by the
@@ -165,7 +165,7 @@ var pid = sys_fork();
 # ⛔ v6.5.25 — CHECK THE FORK RETURN. `if (pid == 0)` alone treats a FAILED fork as "I am
 # the parent", so on any platform without fork the client ran with no server on the other
 # end of the shared page and the bounded-now spin in `_lb_read` was reached with nothing to
-# read. On Windows `sys_fork()` returns -1 unconditionally
+# read. On Windows `sys_fork()` returns -38 unconditionally
 # (lib/syscalls_windows.cyr — Windows has no fork; the CLI spawns via CreateProcessW), and
 # this test's whole premise is two address spaces sharing a MAP_SHARED page, which Windows
 # offers no equivalent of (EMMAP_PE drops MAP_SHARED). So the honest outcome is a NAMED SKIP,
