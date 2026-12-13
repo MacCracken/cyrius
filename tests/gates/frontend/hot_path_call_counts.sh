@@ -157,6 +157,11 @@
 #      the floor holds by construction, read from the source: every `ptyp` comparison in `_PARSE_INTRIN_IMPL` and
 #      every `t` comparison in `_bx_factor_tok` names a token at or above PARSE_INTRIN's `if (ptyp < N)` floor — a
 #      new intrinsic below it would be skipped silently, so the row goes RED on it instead.
+#   Q  (6.7.20) a term asks whether its call returns a `: stack` pair (`_callee_returns_pair_at`: `_pair_unwrap`,
+#      `_pair_call_fn`, `_mcall_open`, `_mco_hgate`, ...) only when a postfix `?` follows the factor, the one arm that
+#      reads the answer (src/frontend/parse/expr/term.cyr): a self-compile made 247,925 calls, 42,811 after; fn
+#      entries 126,437,252 -> 121,353,726. Row A's program (6,006 terms, no `?`; each statement's assignment asks
+#      once, `_refuse_lossy_pair`): the parent 9,008 calls, the tree 3,002. Bound: under 0.75 per PARSE_TERM.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -189,6 +194,7 @@
 # N (6.7.20): the parent of its fix -> RED (14,001 FM_ATBOL calls for 4,001 lines; no `_lex_eol`).
 # I (6.7.20): the parent of its fix -> RED (3,000+ `_PARSE_INTRIN_IMPL` calls on row A's program); an arm
 # `if (ptyp == 61)` added to `_PARSE_INTRIN_IMPL` -> RED (the source floor).
+# Q (6.7.20): the parent of its fix -> RED (9,008 `_callee_returns_pair_at` calls for 6,006 terms).
 # R2 / M (6.7.20, the lane review): the parent of the fix -> RED on both (148,696 PP_LEXST_INSTR and 3 `_pp_copy`;
 # 148,692 PP_LEXST and -1 `_pp_run`); PP_REF_PASS's run copy removed (the guard kept) -> RED on R2 (`_pp_copy`);
 # `_pp_mod_scan`'s run step removed (the guard kept) -> RED on M (`_pp_run`).
@@ -241,6 +247,10 @@ if run "$D/a.cyr"; then
     if [ "$PI" -lt 3000 ]; then echo "FAIL: $G [I]: only $PI PARSE_INTRIN calls — the fixture no longer takes the path"; FAIL=1
     elif [ "$PII" -ne 0 ]; then echo "FAIL: $G [I]: $PII _PARSE_INTRIN_IMPL calls for $PI PARSE_INTRIN calls on a program with no intrinsic (bound 0)"; FAIL=1
     else echo "  ok [I] $PII _PARSE_INTRIN_IMPL calls for $PI PARSE_INTRIN calls (no intrinsic; bound 0)"; fi
+    QP=$(count _callee_returns_pair_at); QT=$(count PARSE_TERM)   # Q
+    if [ "$QT" -lt 6000 ]; then echo "FAIL: $G [Q]: only $QT PARSE_TERM calls — the fixture no longer takes the path"; FAIL=1
+    elif [ $((QP * 4)) -ge $((QT * 3)) ]; then echo "FAIL: $G [Q]: $QP _callee_returns_pair_at calls for $QT terms with no \`?\` (bound 0.75 per term)"; FAIL=1
+    else echo "  ok [Q] $QP _callee_returns_pair_at calls for $QT terms with no \`?\` (bound 0.75 per term)"; fi
 fi
 
 # ── I (source): every token the intrinsic chain dispatches is at or above PARSE_INTRIN's floor ───────────────

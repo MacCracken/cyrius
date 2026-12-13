@@ -22,15 +22,6 @@ fn _PARSE_TERM_IMPL(S): i64 {
     _cfo = 0;
     # Extended builtins — checked first
     var ptyp = PEEKT(S);
-    # v6.5.67 — note BEFORE the factor is consumed whether it is a call to a pair-returning
-    # (`: stack` enum) constructor, so the `?` handler below can refuse it. `?` dereferences its
-    # operand, so on a pair it reads the TAG (0 or 1) as a pointer: today that compiles with rc=0,
-    # no diagnostic, and SIGSEGVs at run time. The guide already states `?` does not apply to the
-    # stack form (docs/guides/cyrius-guide.md) — it just never said so to the compiler.
-    # ⚠ A LOCAL, captured before the operand is parsed. By the time `?` is seen the cursor is past
-    # the call, so this cannot be a peek at that point; and a global would be the `_cfo` re-arm
-    # shape, which this codebase has been bitten by four times.
-    var _tpair = _callee_returns_pair(S);
     if (PARSE_INTRIN(S, ptyp) == 1) { _cfo = 0; }
     else { PARSE_FACTOR(S); }
     # v5.8.29 — postfix `?` propagation operator. After the primary
@@ -60,7 +51,12 @@ fn _PARSE_TERM_IMPL(S): i64 {
         # propagating a Result out of the enclosing fn means returning a PAIR, so rdx has to be
         # reloaded on the way out. Restoring only rax hands the caller a correct tag with a stale
         # payload, which is the v6.5.67 silent-payload-loss class one level up.
-        if (_tpair == 1) {
+        # v6.5.67 / v6.6.0 — does the term's call (at `_tbeg`, its first token) return a `: stack` pair? Asked
+        # here, where a `?` follows, not before every factor: the lookahead chain ran for every term and only
+        # this arm read it. The question is the one asked before the factor, with the same answer: a generic
+        # instance it asks for is the one the factor's call just made (FINDFN's dedup), flagged by its own
+        # body. A method's instance first made here now follows its receiver's code. CHANGELOG [6.7.20]
+        if (_callee_returns_pair_at(S, _tbeg) == 1) {
             var qtag = _HTEMP(S);
             var qval = _HTEMP(S);
             _HTSTORE(S, qtag);                # tag  (rax as returned)

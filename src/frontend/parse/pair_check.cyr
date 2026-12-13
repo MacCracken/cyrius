@@ -137,7 +137,7 @@ fn _riv_icall(S, a, t): i64 {
 # is then reported. CHANGELOG [6.6.16]
 
 # Is the call at token t (`f(`, `g<..>(`, `x.m(` — `_tok_ret_callee`, `a` the unit's first token)
-# pair-returning (flag 256)? The test PARSE_RETURN and `?`'s `_tpair` apply while parsing
+# pair-returning (flag 256)? The test PARSE_RETURN and the term's `?` apply while parsing
 # (`_pair_callee_at`), read here with FINAL flags.
 fn _tok_call_is_pair(S, a, t): i64 {
     if (t < 0) { return 0; }
@@ -170,7 +170,7 @@ fn _tok_wrap_open(ct): i64 {
 }
 # Does the `?` at token q consume a pair (`f(..)?`, `g<..>(..)?`, `x.m(..)?` — the callee flagged
 # 256)? Walks back to the `(` that matches the `)` before it, then to the call's first token.
-# 6.6.16: a method or explicit generic call was never a pair here, as it was not in `_tpair`;
+# 6.6.16: a method or explicit generic call was never a pair here, as it was not to the term's `?`;
 # both now are, so both are here. CHANGELOG [6.6.16]
 fn _tok_q_is_pair(S, a, q): i64 {
     if (q < 1) { return 0; }
@@ -446,8 +446,8 @@ fn _ensure_pair_flags(S): i64 {
     return 0;
 }
 
-# ⛔ 6.6.16 — THE ONE CALLEE RESOLVER FOR "DOES THIS CALL RETURN A PAIR". Every asker — `?`'s
-# `_tpair`, the lossy-bind refusals (`var v = ..`, `x = ..`, store8/16/32/64), PARSE_RETURN's
+# ⛔ 6.6.16 — THE ONE CALLEE RESOLVER FOR "DOES THIS CALL RETURN A PAIR". Every asker — the term's
+# `?`, the lossy-bind refusals (`var v = ..`, `x = ..`, store8/16/32/64), PARSE_RETURN's
 # wrapper flag, the destructure — recognised only `name(`, so the explicit generic `g<i32>(..)`
 # and the method `p.m(..)` (its `T_m`) fell through all of them: `var v = g<i32>(n, d)?;` and
 # `var v = p.m(d)?;` took the BOXED `?` lowering and dereferenced the tag (rc 139), `var v =
@@ -708,15 +708,15 @@ fn _q_slot_tok(t): i64 {
 # Both are the v6.5.67 defect wearing a different statement, and `store64` is the one that
 # matters most: it is how every "collection of Results" is written, and the payload it drops is
 # the error code. Refused here rather than in a helper, for the same reason the bind-site check
-# is: `_callee_returns_pair` also feeds `_tpair`, which is what tells `?` it holds a pair.
+# is: `_callee_returns_pair_at` also answers the term's `?`, which is what tells `?` it holds a pair.
 # ⭐ ANTI-VACUOUS BY CONSTRUCTION: the flag tested is set only on `: stack` constructors, so a
 # BOXED Result — still the documented idiom at thousands of sites — is untouched.
 # ⛔ 6.7.7 (B4 T5b; the user's decision, 2026-10-09) — and at the other one-slot stores, which
 # compiled clean and kept the tag: a field (`h.n = f();`, any field type, a slice's `.len`, the
 # --syntax-only tail), an element (`a[i] = f();`), `*p = f();` and every compound `x += f();`
 # (`_asg_compound_op`: a field's, an element's, `*p`'s, a for step's; a u128 place's in
-# `_w128_binop`). Each call sits right before its PCMPE, where the term's own pair lookahead runs
-# (a generic callee is instantiated there, inline: earlier would move its bytes). CHANGELOG [6.7.7]
+# `_w128_binop`). Each call sits right before its PCMPE, at the value's first token (a generic callee
+# is instantiated there, inline: earlier would move its bytes). CHANGELOG [6.7.7]
 # 6.7.13: the `?` is looked for from the value's first token — a wrap's `(` scans to the `)` that
 # closes it, so `x = (f(7))?;` propagates (from `f` the scan stopped at the inner `)`). CHANGELOG [6.7.13]
 # 6.7.14 (D46): a wrap around the whole value is transparent too — the inside is judged (`_pair_vwrap`).
@@ -738,7 +738,7 @@ fn _refuse_lossy_pair(S): i64 {
 # tag kept as `3 + f(7)` keeps it), `(f(7) + 1) * 2` is no whole wrap. The call by its shape, as
 # `_pair_unwrap` reads it. Linear: the call's close, the run of `)` after it, one `_call_close` from
 # the innermost whole wrap (the outer ones close in the run after it). Asked at the refusal sites
-# only — never in `_callee_returns_pair_at`, which also feeds `_tpair`. CHANGELOG [6.7.14]
+# only — never in `_callee_returns_pair_at`, which also answers the term's `?`. CHANGELOG [6.7.14]
 # 6.7.16: the call may end a method chain on any receiver (`_pair_lead_open`), a parenthesised one too (`_pw_lead`).
 fn _pair_vwrap(S, st): i64 {
     if (TOKTYP(S, st) != 10) { return 0 - 1; }
@@ -833,8 +833,8 @@ fn _resync_close(S, before): i64 {
 # v6.5.67 — `var v = f();` with `f` returning a `: stack` pair (cursor on the `=`): one variable
 # keeps the tag and drops the payload, so it is refused. v6.6.0: unless `?` consumes it — `var v =
 # f()?;` binds ONE value by design (the operator propagates the Err half and yields the payload).
-# ⚠ The `?` check goes HERE and not inside `_callee_returns_pair_at`: that also feeds `_tpair`, which
-# tells `?` it holds a pair at all, and suppressing it there sends `?` down the boxed lowering that
+# ⚠ The `?` check goes HERE and not inside `_callee_returns_pair_at`: that also answers the term's `?`,
+# telling it whether it holds a pair at all, and suppressing it there sends `?` down the boxed lowering that
 # dereferences the tag as a pointer (measured: immediate SIGSEGV). 6.6.16: scanned from the callee's
 # first token, the right start for `f(`, `g<..>(` and `x.m(` alike.
 # ⛔ 6.7.6 (Break 1, lane D) — AT TOP LEVEL TOO (the user's decision, 2026-10-08). The check was gated
@@ -854,8 +854,8 @@ fn _refuse_single_pair_bind(S): i64 {
 fn _callee_returns_pair(S): i64 {
     var _crp = _callee_returns_pair_at(S, GTI(S));
     if (_crp == 0) { return 0; }
-    # ⚠ NO propagation check here either — this feeds `_tpair` in `_PARSE_TERM_IMPL`, the flag
-    # that tells `?` it is holding a pair. Both helpers answer "does this callee return a pair",
+    # ⚠ NO propagation check here either — `_callee_returns_pair_at` answers `_PARSE_TERM_IMPL`'s `?`,
+    # telling it whether it holds a pair. Both helpers answer "does this callee return a pair",
     # nothing more; whether a `?` then CONSUMES that pair is the binding site's question, and it
     # is asked there (parse/decl.cyr). Putting it in either helper silently routes `?` into the
     # boxed lowering, which dereferences the tag as a pointer.
