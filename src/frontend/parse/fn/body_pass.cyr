@@ -183,7 +183,7 @@ fn _nop_shift_at(S, nrn, p): i64 {
 
 # The compactor's stage 4: delete this fn's NOP runs from the code buffer, walking [from, GCP) over the runs
 # `_nop_sort_prefix` sorted; returns the new end. Each stretch between runs moves down as one forward word copy
-# (`_wcopy`: the write position is never above the read position, so no store reaches a byte not yet read), and
+# (`_wcopy`: the write position is never above the read position, so no store reaches an unread byte), and
 # the stretch below the first run, which does not move, is not copied at all. The rules are the byte walk's it
 # replaces: a run is deleted when the walk reaches its CP exactly, and a run the walk is already past (one below
 # `from`) is never matched, so every byte after it is kept. CHANGELOG [6.7.20]

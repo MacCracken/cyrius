@@ -326,7 +326,7 @@ fn _cf_jump_target(buf, off): i64 {
 #
 # The v5.6.22 note called the fix "extend last_cp to fn_end so expire never fires
 # → effectively greedy-equivalent assignment", with the proper fix — loop-aware
-# liveness extension — deferred. This is the substrate for that proper fix: find
+# liveness extension — left for later; v6.5.35 landed it. This is its substrate: find
 # every backward branch in a function's emitted range so an interval overlapping a
 # loop body can be extended to the loop's end instead of to the whole function's.
 #
