@@ -212,8 +212,8 @@ fn GTCNT(S): i64 { return load64(S + 0x18C118); }
 fn STCNT(S, v): i64 { store64(S + 0x18C118, v); return 0; }
 fn GTI(S): i64 { return load64(S + 0x18C120); }
 fn STI(S, v): i64 { store64(S + 0x18C120, v); return 0; }
-fn GNPOS(S): i64 { return L64(S + 0x18C128); }
-fn SNPOS(S, v): i64 { S64(S + 0x18C128, v); return 0; }
+fn GNPOS(S): i64 { return load64(S + 0x18C128); }
+fn SNPOS(S, v): i64 { store64(S + 0x18C128, v); return 0; }
 
 # Phase 0 (v6.2.0): growable fixup table. The fixup entries — (codepos, var_idx)
 # pairs, 16 B each — lived in a FIXED 16 MiB region at S+0x107B000 hard-capped at

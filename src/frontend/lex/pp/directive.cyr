@@ -272,11 +272,15 @@ fn PP_LEXST_INSTR(st): i64 {
 # else { X = PP_LEXST(X, load8(B + I)); }` — never a bare PP_LEXST: this differs from PP_LEXST
 # only on a `#`, and the per-byte call into it cost ~3 % of self_compile (#inline refuses a
 # 4-parameter fn). file_marker_forge_refused.sh axis 26 is the census. CHANGELOG [6.7.11]
+# 6.7.20: LEXATTRWORD's own first test (a-z after the `#`) is asked inline first, as LEX asks it. CHANGELOG [6.7.20]
 fn PP_LEXST_AT(base, i, n, st): i64 {
     var c = load8(base + i);
     if (st == 0) {
         if (c == 35) {
-            if (LEXATTRWORD(base, i, n) != 0) { return 0; }
+            if (i + 2 < n) {
+                var c1 = load8(base + i + 1);
+                if (c1 >= 97) { if (c1 <= 122) { if (LEXATTRWORD(base, i, n) != 0) { return 0; } } }
+            }
         }
     }
     return PP_LEXST(st, c);

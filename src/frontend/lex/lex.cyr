@@ -417,9 +417,12 @@ fn _fm_add(d, o, root, s, n): i64 {
     return o;
 }
 
-# Store a token
+# Store a token. Its four cells are read and written directly (load64 / store64 at the offsets GTCNT, STCNT, GCLINE
+# and STLINE use, src/common/util.cyr — the token count S+0x18C118, the line S+0x18FCB8, the three arrays at
+# 0x8C00000 / 0xAC00000 / 0xCC00000), not through six accessor calls per token (STLINE and STCNT 748,436 calls each
+# in a self-compile). CHANGELOG [6.7.20]
 fn ADDTOK(S, typ, val): i64 {
-    var tc = GTCNT(S);
+    var tc = load64(S + 0x18C118);
     # v6.5.39: 1048576 -> 4194304. The token arrays were 8 MiB each, boxed in between
     # fixup_tbl and preprocess_out; they are now 32 MiB each at the arena top. With the
     # preprocess ceiling raised 8 -> 24 MB, the OLD token cap became the new binding wall at
@@ -433,12 +436,12 @@ fn ADDTOK(S, typ, val): i64 {
         _ew(", cap is 4194304\n", 17);
         _die(1);
     }
-    S64(S + 0x8C00000 + tc * 8, typ);
-    S64(S + 0xAC00000 + tc * 8, val);
+    store64(S + 0x8C00000 + tc * 8, typ);
+    store64(S + 0xAC00000 + tc * 8, val);
     # v6.4.60 (DX): pack the token-start byte offset into the high 32 bits, line in
     # the low 32. GTLINE masks it off (line-only readers unaffected); GTOFF reads it.
-    STLINE(S, tc, (_tok_start << 32) | GCLINE(S));
-    STCNT(S, tc + 1);
+    store64(S + 0xCC00000 + tc * 8, (_tok_start << 32) | load64(S + 0x18FCB8));
+    store64(S + 0x18C118, tc + 1);
     return 0;
 }
 
@@ -1808,7 +1811,8 @@ fn LEXID(S, p, npos): i64 {
     var ws = npos;
     var go = 1;
     var c = 0;
-    _cc_tab_init();
+    # `_cc_tab` is filled by LEX before its loop (LEXID's only callers are LEX and its `_lex_dot`): 260,340 calls of
+    # `_cc_tab_init` in a self-compile were one per identifier. CHANGELOG [6.7.20]
     while (go == 1) {
         if (p >= bl) { go = 0; }
         if (go == 1) {
@@ -1864,10 +1868,11 @@ fn LEXID(S, p, npos): i64 {
     # invalidated it, and the sentence asserting the property is what made the gap invisible.
     # See the P0 note at the compare itself.
     var bucket = FNV1A_NOFF(S, bl) & 16383;
-    var hi = L64(S + 0x457C100 + bucket * 8);
+    # The chain is read and written with load64 / store64 directly. CHANGELOG [6.7.20]
+    var hi = load64(S + 0x457C100 + bucket * 8);
     while (hi > 0) {
         var idx = hi - 1;
-        var ent = L64(S + 0xF400000 + idx * 8);
+        var ent = load64(S + 0xF400000 + idx * 8);
         var eoff = ent & 0xFFFFFFFF;
         var dc = 0;
         c = 1;
@@ -1899,7 +1904,7 @@ fn LEXID(S, p, npos): i64 {
         hi = ent >> 32;
     }
     if (ws == bl) {
-        var ec = L64(S + 0x457C000);
+        var ec = load64(S + 0x457C000);
         # v6.5.40: 65536 -> 262144. This was the FIFTH cap behind the 8 MB preprocess
         # ceiling, reached at ~23 MB of realistic source. Real consumers already sit close:
         # thoth has 40,641 unique identifiers, agnostic 34,659. lexid_entries relocated
@@ -1909,15 +1914,15 @@ fn LEXID(S, p, npos): i64 {
             _ew("error: identifier dedup table full (262144 entries) - raise LEXID cap in lex.cyr\n", 81);
             _die(1);
         }
-        var prev_head = L64(S + 0x457C100 + bucket * 8);
-        S64(S + 0xF400000 + ec * 8, bl | (prev_head << 32));
-        S64(S + 0x457C100 + bucket * 8, ec + 1);
-        S64(S + 0x457C000, ec + 1);
+        var prev_head = load64(S + 0x457C100 + bucket * 8);
+        store64(S + 0xF400000 + ec * 8, bl | (prev_head << 32));
+        store64(S + 0x457C100 + bucket * 8, ec + 1);
+        store64(S + 0x457C000, ec + 1);
     }
     if (ws == bl) { npos = npos + 1; SNPOS(S, npos); }
     else { SNPOS(S, bl); }
     # Check keywords
-    var kw = L64(S + 0xEC00000 + ws);
+    var kw = load64(S + 0xEC00000 + ws);
     # Extended keywords (ret2, rethi, SIMD) in separate function
     if (klen >= 4) {
         var ext_tok = LEXKW_EXT(kw, klen, S, ws);
@@ -2655,7 +2660,13 @@ fn LEX(S): i64 {
                 # ⛔ 6.6.20 — the word list is LEXATTRWORD, and the preprocessor reads the
                 # SAME list (PP_LEXST_AT) so its lexical state cannot drift from this one.
                 # CHANGELOG [6.6.20]
-                var atk = LEXATTRWORD(S + 0x459D000, p, bl);
+                # 6.7.20: LEXATTRWORD's own first test inline — a `#` not followed by a-z (`# ...`, nearly every
+                # comment) opens a comment without the call (145,313 calls in a self-compile). CHANGELOG [6.7.20]
+                var atk = 0;
+                if (p + 2 < bl) {
+                    var ac1 = load8(S + 0x459D000 + p + 1);
+                    if (ac1 >= 97) { if (ac1 <= 122) { atk = LEXATTRWORD(S + 0x459D000, p, bl); } }
+                }
                 if (atk != 0) {
                     ADDTOK(S, atk >> 4, 0);
                     _lex_attr_line = GCLINE(S);   # `_lex_str_join`'s attribute-line stop. CHANGELOG [6.7.19]

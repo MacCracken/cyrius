@@ -14,6 +14,12 @@
 #      PEEKT made eight calls (GTI twice, GTCNT, TOKTYP, and an L64 under each) and each L64 frame saves five
 #      registers. A self-compile made 108 M L64 calls (25 M after); this row's 3,000-statement fn, 141 per lexed
 #      token (10.8 after). Bound: under 24 L64 calls per token (ADDTOK). src/common/util.cyr, backend/common/tokens.cyr.
+#   A2 (6.7.20) the token writer (ADDTOK) stores its cells with store64 / load64, not through STLINE / STCNT /
+#      GCLINE / GTCNT / two S64, and LEXID no longer re-asks `_cc_tab_init` per identifier (LEX fills the table):
+#      row A's program — the parent 18,028 STLINE + 18,029 STCNT + 6,010 `_cc_tab_init` calls for 18,028 tokens; the
+#      tree 0 + 1 + 1. Bound: the three under one per 100 tokens. And LEX / PP_LEXST_AT ask LEXATTRWORD only for a
+#      `#` followed by a-z (its own first test, inline): row N's 4,001 lines of `# ...` comments — the parent 24,002
+#      calls, the tree 0. Bound: under one per 10 lines. src/frontend/lex/lex.cyr, pp/directive.cyr.
 #   P  the preprocessor's walks over included text: PP_IFDEF_PASS skips blanks (PP_SKIP_WS) only at a line start,
 #      not from every byte, and it and PP_NEUT_FMARK advance the lexical machine (PP_LEXST) only for a byte that can
 #      move it (`"` `#` `'` in code, the newline in a comment — directive.cyr above PP_LEXST_INSTR). A self-compile
@@ -125,6 +131,7 @@
 # P2 (6.7.20): the parent of its fix -> RED (2 `_pp_copy` calls for 4,000 lines); the runs cut to one byte (a
 # `_pp_copy` per byte) -> RED on the upper bound.
 # P3 (6.7.20): the parent of its fix -> RED (12,016 calls for the included 4,000 lines; 16,006 for the entry).
+# A2 (6.7.20): the parent of its fix -> RED (42,067 calls for 18,028 tokens; 24,002 LEXATTRWORD calls on row N's).
 # N (6.7.20): the parent of its fix -> RED (14,001 FM_ATBOL calls for 4,001 lines; no `_lex_eol`).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -165,6 +172,9 @@ if run "$D/a.cyr"; then
     K=$(( $(count CCLASS) + $(count ISALNUM) )); AB=$(wc -c < "$D/a.cyr" | tr -d ' ')
     if [ "$K" -ge $((AB / 10)) ]; then echo "FAIL: $G [C]: $K CCLASS + ISALNUM calls for $AB source bytes (bound $((AB / 10)))"; FAIL=1
     else echo "  ok [C] $K CCLASS + ISALNUM calls for $AB source bytes (bound $((AB / 10)))"; fi
+    K2=$(( $(count STLINE) + $(count STCNT) + $(count _cc_tab_init) ))
+    if [ "$K2" -ge $((T / 100)) ]; then echo "FAIL: $G [A2]: $K2 STLINE + STCNT + _cc_tab_init calls for $T tokens (bound $((T / 100)))"; FAIL=1
+    else echo "  ok [A2] $K2 STLINE + STCNT + _cc_tab_init calls for $T tokens (bound $((T / 100)))"; fi
 fi
 
 # ── N: comments and lines stepped over a word at a time ──────────────────────────────────────────────────────
@@ -178,6 +188,9 @@ if run "$D/n.cyr"; then
     elif [ "$NA" -lt 1 ] || [ "$NA" -ge "$NL" ]; then echo "FAIL: $G [N]: $NA FM_ATBOL calls for $NL lines (bound: under one per line, at least 1)"; FAIL=1
     elif [ "$NE" -lt "$NL" ]; then echo "FAIL: $G [N]: $NE _lex_eol calls for $NL lines (bound: at least one per line)"; FAIL=1
     else echo "  ok [N] $NA FM_ATBOL calls and $NE _lex_eol calls for $NL lines"; fi
+    NW=$(count LEXATTRWORD)   # A2: a `#` not followed by a-z never asks the attribute list
+    if [ "$NW" -ge $((NL / 10)) ]; then echo "FAIL: $G [A2]: $NW LEXATTRWORD calls for $NL lines of \`# ...\` comments (bound $((NL / 10)))"; FAIL=1
+    else echo "  ok [A2] $NW LEXATTRWORD calls for $NL lines of comments (bound $((NL / 10)))"; fi
     ND=$(( $(count ISDEFINE) + $(count ISIFDEF) ))   # P3 for the entry's own lines (PP_PASS, then PP_IFDEF_PASS)
     if [ "$ND" -ge $((NL / 10)) ]; then echo "FAIL: $G [P3]: $ND ISDEFINE + ISIFDEF calls for an entry of $NL lines (bound $((NL / 10)))"; FAIL=1
     else echo "  ok [P3] $ND ISDEFINE + ISIFDEF calls for an entry of $NL lines (bound $((NL / 10)))"; fi
