@@ -1256,16 +1256,14 @@ fn EMITELF_KERNEL(S): i64 {
 
     # ---- Code ----
     var i = 0;
-    while (i < cp) { store8(O + op, load8(_codebuf_base + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, _codebuf_base, cp); op = op + cp;
     # ---- Variable (bss) zeros ----
     var bss_o = op;
-    i = 0;
-    while (i < totvar) { store8(O + op, 0); op = op + 1; i = i + 1; }
+    _wzero(O + op, totvar); op = op + totvar;
     # v5.11.64: overwrite static-init slots with their literal values
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
     # ---- String (rodata) data ----
-    i = 0;
-    while (i < spos) { store8(O + op, load8(S + 0x21A000 + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
     while ((op & 3) != 0) { store8(O + op, 0); op = op + 1; }
 
     # ---- .shstrtab (30 bytes) — "\0.text\0.rodata\0.bss\0.shstrtab\0" ----
@@ -1464,17 +1462,14 @@ fn EMITELF64_KERNEL(S): i64 {
     store32(O + op, 8); op = op + 4;
 
     # ---- Code ----
-    var i = 0;
-    while (i < cp) { store8(O + op, load8(_codebuf_base + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, _codebuf_base, cp); op = op + cp;
     # ---- Variable (.bss) zeros — included in p_filesz, marked SHT_NOBITS ----
     var bss_o = op;
-    i = 0;
-    while (i < totvar) { store8(O + op, 0); op = op + 1; i = i + 1; }
+    _wzero(O + op, totvar); op = op + totvar;
     # v5.11.64: overwrite static-init slots with their literal values
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
     # ---- String (.rodata) data ----
-    i = 0;
-    while (i < spos) { store8(O + op, load8(S + 0x21A000 + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
     op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
@@ -1650,20 +1645,17 @@ fn EMITELF_USER(S, etype): i64 {
         S64(O + op, 0x0000000000001000); op = op + 8;
     }
     # Code
-    var i = 0;
-    while (i < cp) { store8(O + op, load8(_codebuf_base + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, _codebuf_base, cp); op = op + cp;
     # v6.3.12 (W^X): pad from end-of-code up to the 4 KB-aligned data file offset so the
     # data PT_LOAD's p_offset ≡ p_vaddr (mod page). Inert when W^X off (data_foff == op).
-    while (op < data_foff) { store8(O + op, 0); op = op + 1; }
+    op = _wzero_to(O, op, data_foff);
     # Variable data (zeroed)
     var bss_o = op;
-    i = 0;
-    while (i < totvar) { store8(O + op, 0); op = op + 1; i = i + 1; }
+    _wzero(O + op, totvar); op = op + totvar;
     # v5.11.64: overwrite static-init slots with their literal values
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
     # String data
-    i = 0;
-    while (i < spos) { store8(O + op, load8(S + 0x21A000 + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
     op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
@@ -1866,8 +1858,7 @@ fn EMITELF_SHARED(S): i64 {
     }
 
     # ---- Zero the output buffer ----
-    var zi = 0;
-    while (zi < filesz) { store8(O + zi, 0); zi = zi + 1; }
+    _wzero(O, filesz);
     # v5.11.64: overwrite static-init slots with their literal values
     # (var area starts at var_off; the rest of the file image stays
     # zero until the structured writes below stomp the right bytes).
@@ -1915,12 +1906,10 @@ fn EMITELF_SHARED(S): i64 {
     S64(O + 176 + 48, 16);                   # p_align
 
     # ---- Code ----
-    var ci = 0;
-    while (ci < cp) { store8(O + code_off + ci, load8(_codebuf_base + ci)); ci = ci + 1; }
+    _wcopy(O + code_off, _codebuf_base, cp);
 
     # ---- Data (zeroed already by the fill above) + string data ----
-    var si = 0;
-    while (si < spos) { store8(O + str_off + si, load8(S + 0x21A000 + si)); si = si + 1; }
+    _wcopy(O + str_off, S + 0x21A000, spos);
 
     # ---- .dynsym ----
     # Entry 0 is null (all zeros, already from fill).
@@ -2170,7 +2159,7 @@ fn EMITELF_OBJ(S): i64 {
     var symtab_size = nsyms * 24;
     var symtab = scratch + off_symtab;         # v6.5.50: sized from fnc, not 0x48000
     # Zero symtab
-    var zi = 0; while (zi < symtab_size) { store8(symtab + zi, 0); zi = zi + 1; }
+    _wzero(symtab, symtab_size);
 
     # Symbol 0: null (already zeroed)
     # Symbol 1: .text section (STT_SECTION=3, STB_LOCAL=0)
@@ -2362,39 +2351,34 @@ fn EMITELF_OBJ(S): i64 {
 
     # --- Write .text section ---
     var i = 0;
-    while (i < cp) { store8(O + op, load8(_codebuf_base + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, _codebuf_base, cp); op = op + cp;
 
     # --- Write .data section (zeroed) ---
     var bss_o = op;
-    i = 0;
-    while (i < totvar) { store8(O + op, 0); op = op + 1; i = i + 1; }
+    _wzero(O + op, totvar); op = op + totvar;
     # v5.11.64: overwrite static-init slots with their literal values
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
 
     # --- Write .rodata section (string data) ---
-    i = 0;
-    while (i < spos) { store8(O + op, load8(S + 0x21A000 + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
 
     # --- Pad to symtab alignment ---
-    while (op < symtab_off) { store8(O + op, 0); op = op + 1; }
+    op = _wzero_to(O, op, symtab_off);
 
     # --- Write .symtab ---
-    i = 0;
-    while (i < symtab_size) { store8(O + op, load8(symtab + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, symtab, symtab_size); op = op + symtab_size;
 
     # --- Write .strtab ---
-    i = 0;
-    while (i < strtab_size) { store8(O + op, load8(strtab + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, strtab, strtab_size); op = op + strtab_size;
 
     # --- Pad to rela alignment ---
-    while (op < rela_off) { store8(O + op, 0); op = op + 1; }
+    op = _wzero_to(O, op, rela_off);
 
     # --- Write .rela.text ---
-    i = 0;
-    while (i < rela_size) { store8(O + op, load8(rela + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, rela, rela_size); op = op + rela_size;
 
     # --- Pad to shdr alignment ---
-    while (op < shdr_off) { store8(O + op, 0); op = op + 1; }
+    op = _wzero_to(O, op, shdr_off);
 
     # --- Write section headers (7 × 64 bytes) ---
     # Section 0: null (64 zero bytes)

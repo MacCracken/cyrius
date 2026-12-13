@@ -81,7 +81,7 @@
 # S: the parent of its fix -> RED (398%); FINDSTRUCT scanning the table before its chain (same answer) -> RED (397%).
 # L: the parent of its fix -> RED (1,999,011 STREQ calls); FINDLOCAL's word test skipped (every non-identical slot
 # to STREQ, same answer) -> RED.
-# G: the parent of its fix -> RED (1,918,276 calls); `_cl_wcopy` through L64 / S64 again -> RED.
+# G: the parent of its fix -> RED (1,918,276 calls); `_cl_save_locals` copying through L64 / S64 again -> RED.
 # T: the parent of its fix -> RED (399%); `_tix_cands` handing back every impl below `_ti_n` (the walk's list, the
 # same answers) -> RED.
 # T2: the parent of its fix -> RED (383%); `_tr_providers` walking every impl again (same answer) -> RED.

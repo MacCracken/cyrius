@@ -414,6 +414,14 @@ fn _check_output_cap(S, filesz): i64 {
     return 0;
 }
 
+# Zero O[o, end) and return end — or o when o >= end: the writers' pad-to-offset (util.cyr's _wzero). Here,
+# not in util.cyr, because only the native writers pad (the cx driver would carry it dead). CHANGELOG [6.7.20]
+fn _wzero_to(O, o, end): i64 {
+    if (o >= end) { return o; }
+    _wzero(O + o, end - o);
+    return end;
+}
+
 # One ELF64 section header at O + op; returns op + 64. The (name | type) and (link | info) u32 pairs
 # are each one 8-byte store; link / info and entsize are 0 in every header the writers emit.
 fn _elf64_shdr(O, op, nt, flags, addr, off, size, align): i64 {

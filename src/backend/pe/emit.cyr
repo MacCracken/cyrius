@@ -240,10 +240,7 @@ fn _pe_wstr(O, off, s): i64 {
 fn _pe_wpad(O, off, align): i64 {
     var mask = align - 1;
     var target = (off + mask) & (0 - align);
-    while (off < target) {
-        store8(O + off, 0);
-        off = off + 1;
-    }
+    _wzero_to(O, off, target);
     return target;
 }
 
@@ -1177,7 +1174,6 @@ fn EMITPE_EXEC(S): i64 {
     var nlen = 0;
     var idata_start = 0;
     var idata_pad_target = 0;
-    var ti = 0;
 
     # ============================================================
     # DOS header (64 bytes). "MZ" magic + e_lfanew at 0x3C pointing
@@ -1468,11 +1464,7 @@ fn EMITPE_EXEC(S): i64 {
     # ============================================================
     # .text section — copy codebuf verbatim, pad to FileAlignment
     # ============================================================
-    ti = 0;
-    while (ti < cp) {
-        store8(O + o + ti, load8(cb + ti));
-        ti = ti + 1;
-    }
+    _wcopy(O + o, cb, cp);
     o = o + cp;
     o = _pe_wpad(O, o, 0x200);
 
@@ -1558,10 +1550,7 @@ fn EMITPE_EXEC(S): i64 {
 
     # Pad .idata to FileAlignment.
     idata_pad_target = idata_start + _pe_idata_file_size;
-    while (o < idata_pad_target) {
-        store8(O + o, 0);
-        o = o + 1;
-    }
+    o = _wzero_to(O, o, idata_pad_target);
 
     # ============================================================
     # .rdata section — gvar storage (zero-filled) + string bytes.
@@ -1573,28 +1562,17 @@ fn EMITPE_EXEC(S): i64 {
     # same movabs+store path that works once the VA is mapped.
     # ============================================================
     var bss_o = o;
-    ti = 0;
-    while (ti < _pe_rdata_totvar) {
-        store8(O + o + ti, 0);
-        ti = ti + 1;
-    }
+    _wzero(O + o, _pe_rdata_totvar);
     # v5.11.64: overwrite static-init slots with their literal values
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
     o = o + _pe_rdata_totvar;
-    ti = 0;
-    while (ti < _pe_rdata_spos) {
-        store8(O + o + ti, load8(S + 0x21A000 + ti));
-        ti = ti + 1;
-    }
+    _wcopy(O + o, S + 0x21A000, _pe_rdata_spos);
     o = o + _pe_rdata_spos;
     # Pad rdata to FileAlignment (the in-memory tail beyond vsize
     # stays zero; the file-aligned pad keeps the on-disk image
     # aligned so SizeOfImage / PointerToRawData arithmetic holds).
     var rdata_pad_target = _pe_rdata_file_off + _pe_rdata_file_size;
-    while (o < rdata_pad_target) {
-        store8(O + o, 0);
-        o = o + 1;
-    }
+    o = _wzero_to(O, o, rdata_pad_target);
 
     # ============================================================
     # .reloc section — per-4KB-page DIR64 blocks (v5.5.35).
@@ -1660,10 +1638,7 @@ fn EMITPE_EXEC(S): i64 {
         }
         # Pad .reloc to FileAlignment on disk.
         var reloc_pad_target = _pe_reloc_file_off + _pe_reloc_file_size;
-        while (o < reloc_pad_target) {
-            store8(O + o, 0);
-            o = o + 1;
-        }
+        o = _wzero_to(O, o, reloc_pad_target);
     }
 
     # ============================================================
