@@ -721,7 +721,7 @@ fn PP_MACRO_TEXT_FULL(): i64 {
 
 # ⛔ 6.6.20 (the if-nesting overflow bug) — push one #ifdef / #ifndef / #ifplat / #if level onto the per-level
 # state stack at S+0x197F10 and return the new depth. The stack is 64 bytes, one per level,
-# and none of the seven push sites (PP_PASS 4, PP_IFDEF_PASS 3) checked it: each deeper level
+# and none of the push sites (PP_PASS 4, PP_IFDEF_PASS 3; one, `_pp_cond_open`, since 6.7.20) checked it: each deeper level
 # wrote its state byte upward through live compiler state, and at ~344K levels into
 # gvar_initval, which _EMIT_GVAR_STATIC_INITS bakes into the image — a silent miscompile.
 # A hard error like PP_MACRO_TEXT_FULL, located: the matching #endif would pop a level that

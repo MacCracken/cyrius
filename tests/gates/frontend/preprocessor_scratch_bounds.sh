@@ -47,11 +47,15 @@ NEXT=$(sed 's/#.*//' "$PP" \
 USABLE=$((NEXT - BASE))
 GUARDS=$(grep -oE '\(r?fi >= [0-9]+\) \{ PP_FNAME_TOO_LONG' "$PP" | grep -oE '[0-9]+' | sort -u)
 [ "$(printf '%s\n' "$GUARDS" | grep -c .)" -eq 1 ] \
-    || fail "the three filename capture loops disagree on their bound ($(printf '%s' "$GUARDS" | tr '\n' ' ')) — one of them is the hole"
+    || fail "the filename capture loops disagree on their bound ($(printf '%s' "$GUARDS" | tr '\n' ' ')) — one of them is the hole"
 [ "$GUARDS" -lt "$USABLE" ] \
     || fail "filename capture is bounded at $GUARDS but only $USABLE bytes are free above 0x190400 (next live writer at $(printf '0x%X' $NEXT)) — a long path corrupts it silently"
 NG=$(grep -cE '\(r?fi >= [0-9]+\) \{ PP_FNAME_TOO_LONG' "$PP")
-[ "$NG" -eq 3 ] || fail "expected 3 guarded filename capture loops, found $NG — the include filename-capture overflow bug bounded three and a fourth would be unguarded"
+# The capture loops are counted by their source-byte store, a different string from the guard: the include handler
+# (one for both passes since 6.7.20 — `_pp_include_line`; two copies before) and #ref's. CHANGELOG [6.7.20]
+NCAP=$(grep -cE 'store8\((fname \+ fi|rfn \+ rfi), [a-z]+c\)' "$PP")
+[ "$NCAP" -ge 2 ] || fail "found $NCAP filename capture stores (want the include handler's and #ref's) — the census is reading nothing"
+[ "$NG" -eq "$NCAP" ] || fail "$NCAP filename capture loops but $NG guards — the include filename-capture overflow bug bounded every one, and an unguarded one is the hole"
 
 # ── axis 2: the macro body copy is bounded, and on the ACCUMULATING position ──────────
 grep -q 'PP_MACRO_TEXT_FULL' "$PP" || fail "the #define body copy has no overflow guard (the define-body copy overflow bug)"
@@ -127,4 +131,4 @@ struct P { a: Vec< T$L40 >; }"
 printf '#derive(accessors)\nstruct P { %s: i64; }\nvar r = 0;\n' "$L31" > "$T/ok.cyr"
 "$CC" < "$T/ok.cyr" > "$T/ok.bin" 2> "$T/ok.err" || fail "a 31-byte field name was refused — the bound is off by one: $(head -1 "$T/ok.err")"
 
-echo "PASS preprocessor_scratch_bounds (filename capture bounded at $GUARDS of $USABLE free bytes across 3 loops; #define body bounded on the accumulating position; the #derive struct-name capture and the field/type appender bounded at $DERIVE_GUARDS, and refused at 40 bytes in all four shapes; map declares both)"
+echo "PASS preprocessor_scratch_bounds (filename capture bounded at $GUARDS of $USABLE free bytes across $NG loops; #define body bounded on the accumulating position; the #derive struct-name capture and the field/type appender bounded at $DERIVE_GUARDS, and refused at 40 bytes in all four shapes; map declares both)"
