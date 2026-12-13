@@ -2726,6 +2726,7 @@ fn _fn_lase(S, fn_start, bp_x86): i64 {
                                             store8(_codebuf_base + ln, 0x90);
                                             ln += 1;
                                         }
+                                        _nopf_note(lj, 7);   # 6.7.20: deleted by the compactor, not executed
                                         lase_count += 1;
                                     }
                                 }
@@ -2828,6 +2829,7 @@ fn _fn_lase(S, fn_start, bp_x86): i64 {
                                                     store8(_codebuf_base + sln, 0x90);
                                                     sln += 1;
                                                 }
+                                                _nopf_note(slj, 8);   # 6.7.20: as the integer arm
                                                 lase_count += 1;
                                             }
                                         }
@@ -3388,7 +3390,8 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
 fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
     # v5.6.27: codebuf compaction (NOP harvest with jump+fixup repair).
     # Per-fn pass after picker. Walks the per-fn nop_run_tbl (populated
-    # by picker patches above), updates every disp32 in the per-fn
+    # by the picker's patches, the frame-trim and, since 6.7.20, the noted
+    # NOP fills — `_nopf_flush`), updates every disp32 in the per-fn
     # jump_src_tbl (EJCC/EJMP/EJMP0/ECALLTO recorded their CPs at
     # emit time), shifts every fixup-table CP added during this fn,
     # shifts every jump-target table entry, then compacts bytes
@@ -3417,6 +3420,9 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                 # _nrn, so the compactor below harvests them (same jump/fixup repair as
                 # the regalloc picker's runs). Default on; CYRIUS_FRAMETRIM=0 opts out.
                 if (_FRAMETRIM_OK == 1) { _ra_frame_trim(S, save_cp, fn_start, fi); }
+                # 6.7.20: then the in-place NOP fills of DSE, LASE and the inline-param harvest, as far as
+                # the run table has room (`_nopf_flush`).
+                _nopf_flush(S, fn_start);
                 var _nrn = L64(S + 0x1A2008);
                 var _jsn = L64(S + 0x1A0000);
                 # v6.5.20: `_swn <= 256` is the switch-table overflow gate. PARSE_SWITCH
@@ -4629,6 +4635,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     S64(S + 0x1A0000, 0);  # v5.6.27: jump_src_cnt = 0 (per-fn compaction)
     S64(S + 0x1A2008, 0);  # v5.6.27: nop_run_cnt = 0
     if (_ra_rst_vec != 0) { vec_truncate(_ra_rst_vec, 0); }   # 6.7.20: this fn's restore blocks (`_ra_rst_note`)
+    if (_nopf_vec != 0) { vec_truncate(_nopf_vec, 0); }       # 6.7.20: and its NOP fills (`_nopf_note`)
     S64(S + 0x1AC800, 0);  # v6.5.20: sw_tbl_cnt = 0 (per-fn switch-table repair)
     S64(S + 0x1A6010, GFCNT(S));  # v5.6.27: fn_start_fcnt baseline
     _wp_fn_js0 = _wpjs_n;   # v6.5.68: whole-program registry watermarks for this fn

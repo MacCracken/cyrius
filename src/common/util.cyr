@@ -575,6 +575,10 @@ var _ra_used_n = 0;      # max callee-saved reg index the picker assigned, +1 (p
 # 6.7.20 — the code positions of this fn's callee-saved restore blocks, one per EREGALLOC_RESTORE / ETAILJMP (x86),
 # emptied at each fn's start. Frame-trim deletes exactly these blocks, never a byte pattern it finds. CHANGELOG [6.7.20]
 var _ra_rst_vec = 0;
+# 6.7.20 — the NOP fills this fn's byte passes made in place (DSE_PASS, both LASE arms, the inline-param copy
+# harvest), as (cp, len) pairs, emptied at each fn's start; `_nopf_flush` hands them to the compactor.
+# CHANGELOG [6.7.20]
+var _nopf_vec = 0;
 # v6.3.30 — redundant-reload elimination. Naive codegen emits, at statement
 # boundaries, `mov [rbp-N],rax` (store a just-computed value) immediately
 # followed by `mov rax,[rbp-N]` (reload it for the next use). The reload is

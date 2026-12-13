@@ -1061,6 +1061,9 @@ _chk_gate "$ROOT/tests/gates/platform/io_rdwr_agnos.sh"
 # `alloc_init: mmap failed` — mutation-proven, and that reproduction check, not the NOP
 # count, is what this gate is really asserting.
 _chk_gate "$ROOT/tests/gates/codegen/ir_nop_harvest.sh"
+# 6.7.20: the in-place NOP fills of DSE, both LASE arms and the inline-param harvest are deleted by the
+# per-fn compactor, not executed — none of them wrote its run table, so every fill stayed in the program.
+_chk_gate "$ROOT/tests/gates/codegen/nop_fills_compacted.sh"
 
 # v6.5.54: ir_build_edges must resolve jump targets within a function. Both BB finders
 # scanned the whole program per jump (one of them nesting a node scan inside that), which

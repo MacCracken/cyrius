@@ -59,11 +59,16 @@ LD0 = re.compile(r'^movupd\s+-0x[0-9a-f]+\(%rbp\),%xmm0$')
 LD1 = re.compile(r'^movupd\s+-0x[0-9a-f]+\(%rbp\),%xmm1$')
 OP  = re.compile(r'^(addps|addpd)\s+%xmm1,%xmm0$')
 ST  = re.compile(r'^movupd\s+%xmm0,-0x[0-9a-f]+\(%rbp\)$')
+# Elided = the store is not followed by its own reload (`movupd -d(%rbp),%xmm0`, the same d). Through 6.7.19 that
+# showed as the SLASE fill (`nop` x 8) after the store; since 6.7.20 the compactor deletes the fill, so the next
+# instruction is whatever followed the reload (`_nopf_flush`, parse/fn/body_pass.cyr). Mutation (6.7.20): the SIMD
+# LASE loop off in `_fn_lase` -> RED axis2 "NONE had the result reload elided". CHANGELOG [6.7.20]
 found = elided = 0
 for i in range(len(ins) - 4):
     if LD0.match(ins[i]) and LD1.match(ins[i+1]) and OP.match(ins[i+2]) and ST.match(ins[i+3]):
         found += 1
-        if ins[i+4].startswith('nop'):
+        d = re.search(r'(-0x[0-9a-f]+)\(%rbp\)', ins[i+3]).group(1)
+        if ins[i+4].startswith('nop') or not re.match(r'^movupd\s+' + d + r'\(%rbp\),%xmm', ins[i+4]):
             elided += 1
 if found == 0:
     print('FAIL simd_direct_form axis1: no direct-form sequence emitted.')

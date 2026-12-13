@@ -8,7 +8,8 @@
 # CYRIUS_RELOADELIM=0 opts out.
 #
 # Asserts: (1) the default (reload-elim) cycc self-hosts a fixpoint byte-identically;
-# (2) it is STRICTLY SMALLER than the CYRIUS_RELOADELIM=0 build (proves the pass fires);
+# (2) it is not larger than the CYRIUS_RELOADELIM=0 build, and a probe the compactor never runs on is STRICTLY
+# SMALLER with the pass (proves it fires; since 6.7.20 cycc itself cannot show it — see the row);
 # (3) the reload_elim.tcyr control-flow hazard suite passes (loops / forward-joins /
 # continue must NOT skip a reachable reload); (4) a sample of tcyr produce IDENTICAL
 # runtime exit codes reload-elim on vs off (behavior-preserving — no live value dropped).
@@ -23,11 +24,31 @@ chmod +x "$TMP/on"
 cat src/main.cyr | "$TMP/on" > "$TMP/on2" 2>/dev/null || { echo "FAIL: reload-elim cycc self-host"; exit 1; }
 cmp -s "$TMP/on" "$TMP/on2" || { echo "FAIL: reload-elim cycc not a self-host fixpoint"; exit 1; }
 
-# (2) reload-elim < opted-out (CYRIUS_RELOADELIM=0).
+# (2) the pass fires. ⚠ 6.7.20 — NOT MEASURABLE ON cycc ANY MORE: a reload this pass skips is one LASE (`_fn_lase`)
+# NOP-fills when the pass is off, and since 6.7.20 the compactor deletes LASE's fills in every fn it works on, so the
+# two cycc builds are byte-identical (6.7.19: 2,996,608 B opted out, 2,967,936 B on). cycc must not GROW with the pass
+# on; what only this pass removes is a reload in a fn the compactor never runs on — one holding a closure literal — so
+# the probe below must lose instructions with it on (measured 66 against 81). GNU objdump counts them. Mutation: the
+# pass off in src/ (`_RELOADELIM_OK = 0`) -> RED "probe has 81 instructions, opted-out 81". CHANGELOG [6.7.20]
 CYRIUS_RELOADELIM=0 sh -c "cat src/main.cyr | build/cycc > \"$TMP/off\"" 2>/dev/null || { echo "FAIL: build opted-out"; exit 1; }
 S_ON=$(wc -c < "$TMP/on"); S_OFF=$(wc -c < "$TMP/off")
-if [ "$S_ON" -ge "$S_OFF" ]; then
-    echo "FAIL: reload-elim cycc ($S_ON) not smaller than opted-out ($S_OFF) — pass not firing"; exit 1
+if [ "$S_ON" -gt "$S_OFF" ]; then
+    echo "FAIL: reload-elim cycc ($S_ON) is larger than opted-out ($S_OFF)"; exit 1
+fi
+command -v objdump >/dev/null 2>&1 || { echo "FAIL: reloadelim: objdump is not installed - the probe's instructions cannot be counted"; exit 1; }
+printf 'fn h(x): i64 {\n    var cl = |y| y + 1;\n    var r = x + 2;\n    var s = r * 3;\n    return s;\n}\nsyscall(60, h(2) - 12);\n' > "$TMP/rp.cyr"
+for m in 1 0; do
+    CYRIUS_RELOADELIM=$m "$TMP/on" < "$TMP/rp.cyr" > "$TMP/rp$m" 2>/dev/null && [ -s "$TMP/rp$m" ] \
+        || { echo "FAIL: reloadelim: the probe does not compile (RELOADELIM=$m)"; exit 1; }
+    chmod +x "$TMP/rp$m"
+    e=0; "$TMP/rp$m" || e=$?
+    [ "$e" = 0 ] || { echo "FAIL: reloadelim: the probe exits $e (RELOADELIM=$m)"; exit 1; }
+done
+I_ON=$(objdump -d --no-show-raw-insn "$TMP/rp1" 2>/dev/null | grep -cE '^ +[0-9a-f]+:' || true)
+I_OFF=$(objdump -d --no-show-raw-insn "$TMP/rp0" 2>/dev/null | grep -cE '^ +[0-9a-f]+:' || true)
+[ "${I_OFF:-0}" -ge 20 ] || { echo "FAIL: reloadelim: objdump read ${I_OFF:-0} instructions from the probe"; exit 1; }
+if [ "${I_ON:-0}" -ge "$I_OFF" ]; then
+    echo "FAIL: reload-elim probe has $I_ON instructions, opted-out $I_OFF — pass not firing"; exit 1
 fi
 
 # (3) control-flow hazard suite passes AND is behavior-identical to opted-out.
@@ -49,5 +70,5 @@ for t in tests/tcyr/compiler/reload_elim.tcyr tests/tcyr/lang/core.tcyr tests/tc
     fi
 done
 
-echo "OK: reload-elim self-hosts, shrinks cycc ($S_OFF -> $S_ON B), behavior-preserving"
+echo "OK: reload-elim self-hosts, cycc $S_OFF -> $S_ON B, probe $I_OFF -> $I_ON instructions, behavior-preserving"
 exit 0

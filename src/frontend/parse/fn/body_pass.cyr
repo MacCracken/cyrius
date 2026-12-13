@@ -33,6 +33,7 @@ fn DSE_PASS(S, fn_start): i64 {
                                                 store8(_codebuf_base + dse_ni, 0x90);
                                                 dse_ni = dse_ni + 1;
                                             }
+                                            _nopf_note(dse_i, dse_j - dse_i);   # 6.7.20: see `_nopf_flush`
                                         }
                                     }
                                 }
@@ -45,6 +46,71 @@ fn DSE_PASS(S, fn_start): i64 {
         dse_i = dse_i + 1;
     }
     return 0;
+}
+
+# ⛔ 6.7.20 — A NOP FILL IS RECORDED, OR IT EXECUTES. DSE_PASS, both LASE arms (`_fn_lase`) and the inline-param copy
+# harvest (`_prov_harvest`) delete an instruction by overwriting it with 0x90 in place, so no jump, fixup or table
+# moves. Their comments said the compactor collected the runs afterwards; it collects only what is in its run table
+# (S+0x1A2010), and none of them wrote there, so every fill stayed in the program and ran — 7 or 8 single-byte NOPs
+# per LASE hit, a 7-byte run per dead store, 16 or more per dead SIMD copy. Each fill is now noted (`_nopf_note`)
+# and appended to the run table after the frame-trim (`_nopf_flush`), only in a fn the register picker works on
+# (`_cur_fn_regalloc > 0`, no inline closure or generic instance in its range — the same fns whose picker runs the
+# compactor already deletes, so no new kind of code reaches it), and only while the table has room: a fill left out
+# is executed, as before. Each is checked when appended — inside the body, still all 0x90, clear of every switch
+# table and of every fill already appended. CHANGELOG [6.7.20]
+fn _nopf_note(cp, len): i64 {
+    if (_nopf_vec == 0) { _nopf_vec = vec_new(); }
+    vec_push(_nopf_vec, cp);
+    vec_push(_nopf_vec, len);
+    return 0;
+}
+fn _nopf_flush(S, fn_start): i64 {
+    if (_nopf_vec == 0) { return 0; }
+    if (_cur_fn_regalloc <= 0) { return 0; }
+    if (_cur_fn_has_closure != 0) { return 0; }
+    var nf = vec_len(_nopf_vec) / 2;
+    var nc0 = L64(S + 0x1A2008);
+    var nc = nc0;
+    var i = 0;
+    while (i < nf && nc < 1023) {
+        var cp = vec_get(_nopf_vec, i * 2);
+        var ln = vec_get(_nopf_vec, i * 2 + 1);
+        if (_nopf_ok(S, cp, ln, fn_start, nc0, nc) == 1) {
+            S64(S + 0x1A2010 + nc * 16, cp);
+            S64(S + 0x1A2010 + nc * 16 + 8, ln);
+            nc = nc + 1;
+        }
+        i = i + 1;
+    }
+    S64(S + 0x1A2008, nc);
+    return 0;
+}
+# 1 when fill [cp, cp + ln) lies in this fn's body, is still all 0x90, touches no switch table and overlaps none of the
+# fills appended before it (table entries [j0, j1)). CHANGELOG [6.7.20]
+fn _nopf_ok(S, cp, ln, fn_start, j0, j1): i64 {
+    if (ln <= 0) { return 0; }
+    if (cp < fn_start) { return 0; }
+    if (cp + ln > GCP(S)) { return 0; }
+    var k = 0;
+    while (k < ln) {
+        if (load8(_codebuf_base + cp + k) != 0x90) { return 0; }
+        k = k + 1;
+    }
+    var swn = L64(S + 0x1AC800);
+    if (swn > 256) { swn = 256; }
+    var si = 0;
+    while (si < swn) {
+        var tcp = L64(S + 0x1AC808 + si * 16);
+        if (cp < tcp + L64(S + 0x1AC808 + si * 16 + 8) * 4) { if (tcp < cp + ln) { return 0; } }
+        si = si + 1;
+    }
+    var j = j0;
+    while (j < j1) {
+        var q = L64(S + 0x1A2010 + j * 16);
+        if (cp < q + L64(S + 0x1A2010 + j * 16 + 8)) { if (q < cp + ln) { return 0; } }
+        j = j + 1;
+    }
+    return 1;
 }
 
 # Check if a codebuf offset is a jump target (recorded by EPATCH)
