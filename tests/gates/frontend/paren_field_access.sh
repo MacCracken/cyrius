@@ -670,8 +670,20 @@ crc=0; "$CC" --syntax-only < "$T/QS8.cyr" > /dev/null 2> "$T/QS8.err" || crc=$?
 if [ "$crc" -ne 0 ] && [ "$(grep -c '^error' "$T/QS8.err" || true)" -eq 1 ] \
    && grep -qF "error:<source>:4:50: expected ';', got '?'" "$T/QS8.err"; then ok "QS8 --syntax-only: s.me().a?; refused, s.chk(x)?; accepted (a sibling's struct)"
 else bad "QS8 --syntax-only: rc $crc: $(grep '^error' "$T/QS8.err" | head -3 | tr '\n' '|')"; fi
+# QS9 (6.7.20, met landing D12): the parenthesised statement's `?` tail is judged by the same `_qs_tail_ok`, from the
+# tokens. It read `_mcall_last`, which --syntax-only never sets on a struct declared in a sibling file, so `cyrius
+# lint` refused `(s).chk(x)?;` and `(s).me().chk(x)?;` "expected ';', got '?'" that the build (QS1) propagates.
+# Measured: the D12 commit's cycc -> QS9 RED (two more refusals, 3:52 and 3:70).
+printf '%s\n' 'include "lib/result.cyr"' 'fn mksib() { return 0; }' \
+  'fn y3(x): Result { var s: Sib = mksib(); (s).chk(x)?; (s).me().chk(x)?; return Ok(4); }' \
+  'fn y4(x): Result { var s: Sib = mksib(); (s).me().a?; return Ok(4); }' > "$T/QS9.cyr"
+rows=$((rows + 1))
+crc=0; "$CC" --syntax-only < "$T/QS9.cyr" > /dev/null 2> "$T/QS9.err" || crc=$?
+if [ "$crc" -ne 0 ] && [ "$(grep -c '^error' "$T/QS9.err" || true)" -eq 1 ] \
+   && grep -qF "error:<source>:4:52: expected ';', got '?'" "$T/QS9.err"; then ok "QS9 --syntax-only: (s).chk(x)?; accepted, (s).me().a?; refused (a sibling's struct)"
+else bad "QS9 --syntax-only: rc $crc: $(grep '^error' "$T/QS9.err" | head -3 | tr '\n' '|')"; fi
 
-FLOOR=84   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS8
+FLOOR=85   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS9
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a .field / .m() after parentheses around a struct value reads it as unwrapped (D24 (a)), a non-struct / a store / a top-level struct result refused once by name; a parenthesised assignment destination refused once by name (D19); a call-free field-read statement through parentheses refused once by name (D60); a known &f callee's *S read through the wrap; a subscript store through parentheses refused once in the read's words (D22); a postfix \`?\` on a parenthesised method-call statement propagates, on a field read stays refused, wrapped or not (D12) ($skips legs skipped)"

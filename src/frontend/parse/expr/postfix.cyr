@@ -335,9 +335,10 @@ fn _stmt_paren_field(S): i64 {
     if (TOKTYP(S, x) == 124) { pair = _callee_returns_pair_at(S, st); }   # read before the call is parsed
     PARSE_FACTOR(S);
     if (_mcall_last >= 0) { if (PEEKT(S) == 5) { _must_use_warn(S, L64(_fnt_names + _mcall_last * 8)); } }
-    # `(s).m(x)?;` propagates as `s.m(x)?;` does (it was "expected ';', got '?'"); only a chain ENDING at a method call
-    # takes the tail — `(s).a?;` / `(s).me().a?;` are field reads, refused (6.7.15's D60). CHANGELOG [6.7.20]
-    if (PEEKT(S) == 124) { if (_mcall_last >= 0) { _stmt_qmark(S, pair); } }
+    # `(s).m(x)?;` propagates as `s.m(x)?;` does (it was "expected ';', got '?'"); only a chain ENDING at a call takes
+    # the tail (`_qs_tail_ok`, the unwrapped statement's judge: from the tokens, so --syntax-only on a sibling file's
+    # struct agrees with the build) — `(s).a?;` / `(s).me().a?;` are field reads, refused (6.7.15's D60). CHANGELOG [6.7.20]
+    if (PEEKT(S) == 124) { if (_qs_tail_ok(S) == 1) { _stmt_qmark(S, pair); } }
     _expect_step(S, 5);
     return 1;
 }
