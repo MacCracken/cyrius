@@ -570,26 +570,10 @@ fn _fnst_get_coro(b): i64 {
     _coro_entry_cp = load64(b + 224);
     return 0;
 }
-# The pending `&&` false-exit patches (count + 8 entries) belong to the enclosing statement's
-# condition; a nested body re-runs ECOND/PATCHXP, which zero the count. Carried across for
-# completeness — no miscompile through this path was measured (a closure literal in a
-# condition did not reach it in the probes that were tried).
-fn _fnst_put_xp(S, b): i64 {
-    store64(b + 232, GXPC(S));
-    var i = 0;
-    while (i < 8) { store64(b + 240 + i * 8, L64(S + 0x18F848 + i * 8)); i = i + 1; }
-    SXPC(S, 0);
-    return 0;
-}
-fn _fnst_get_xp(S, b): i64 {
-    SXPC(S, load64(b + 232));
-    var i = 0;
-    while (i < 8) { S64(S + 0x18F848 + i * 8, load64(b + 240 + i * 8)); i = i + 1; }
-    return 0;
-}
 # Save EVERY per-fn global into a snapshot and enter a fresh fn: in-fn, no locals, scope 0, no
 # loop, the return-patch and defer ranges starting where the enclosing fn's end. The caller then
 # sets what is specific to it (`_cur_fn_ix`, captures, locals snapshot). Returns the snapshot.
+# Words 232..303 are free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36).
 fn _fnst_save(S): i64 {
     var b = alloc(328);
     store64(b, GLVAR(S));
@@ -608,7 +592,6 @@ fn _fnst_save(S): i64 {
     store64(b + 320, _tcp_base);        # 6.7.3: the in-loop tail calls' range, as rp_vec's
     _fnst_put_cg(b);
     _fnst_put_coro(b);
-    _fnst_put_xp(S, b);
     SINFN(S, 1);
     SFLC(S, 0);
     SSDEP(S, 0);
@@ -648,7 +631,6 @@ fn _fnst_restore(S, b): i64 {
     _tcp_base = load64(b + 320);
     _fnst_get_cg(b);
     _fnst_get_coro(b);
-    _fnst_get_xp(S, b);
     return 0;
 }
 

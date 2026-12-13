@@ -1,5 +1,5 @@
-# PARSER — control flow: ECONDOP/ECONDOPT/ECONDCMP/ECOND/ECOND_AND/
-# ECOND_OR / PATCHXP / PARSE_ELIF / PARSE_IF / PARSE_WHILE / PARSE_FOR.
+# PARSER — control flow: ECONDOP / ECONDOPT / ECONDCMP / ECOND / PARSE_ELIF /
+# PARSE_IF / PARSE_WHILE / PARSE_FOR.
 # ================================================================
 # Split out of src/frontend/parse/parse.cyr in v5.5.38 to keep single-file
 # LOC under ~1500. Included by parse.cyr at the same textual position
@@ -75,57 +75,14 @@ fn ECONDCMP(S): i64 {
     return op;
 }
 
-# Parse condition: expr OP expr [&& expr OP expr]* [|| expr OP expr]*
-# Returns patch offset for false branch. Extra patches stored via ADDXP.
+# Parse a condition (`&&` / `||` included: PCMPE consumes them) and branch past its body when it is
+# false. Returns the jcc's patch offset.
+# ⛔ 6.7.20 — ONE false exit. ECOND_AND / ECOND_OR (their extra patches in an 8-entry list, ADDXP /
+# PATCHXP) were reached only when ECONDCMP returned with the cursor on `&&` / `||`, which it never has
+# since v6.3.36 (_PLOGIC_AND and PCMPE loop until neither follows): the chain, the list, its snapshot
+# in `_fnst_save` and the "too many && conditions (max 8)" refusal are gone. CHANGELOG [6.7.20]
 fn ECOND(S): i64 {
-    SXPC(S, 0);
-    var op = ECONDCMP(S);
-    # Check for && or ||
-    if (PEEKT(S) == 53) {
-        return ECOND_AND(S, op);
-    }
-    if (PEEKT(S) == 54) {
-        return ECOND_OR(S, op);
-    }
-    return ECONDOP(S, op);
-}
-
-fn ECOND_AND(S, op): i64 {
-    var p1 = ECONDOP(S, op);
-    ADDXP(S, p1);
-    STI(S, GTI(S) + 1);
-    var op2 = ECONDCMP(S);
-    # Chain: support a && b && c
-    if (PEEKT(S) == 53) {
-        return ECOND_AND(S, op2);
-    }
-    return ECONDOP(S, op2);
-}
-
-fn ECOND_OR(S, op): i64 {
-    var ptrue = ECONDOPT(S, op);
-    STI(S, GTI(S) + 1);
-    var op2 = ECONDCMP(S);
-    # Chain: support a || b || c
-    if (PEEKT(S) == 54) {
-        EPATCH(S, ptrue);
-        return ECOND_OR(S, op2);
-    }
-    var pfalse = ECONDOP(S, op2);
-    EPATCH(S, ptrue);
-    return pfalse;
-}
-
-# Patch all extra condition patches (from &&) to current position
-fn PATCHXP(S): i64 {
-    var xc = GXPC(S);
-    var xi = 0;
-    while (xi < xc) {
-        EPATCH(S, L64(S + 0x18F848 + xi * 8));
-        xi = xi + 1;
-    }
-    SXPC(S, 0);
-    return 0;
+    return ECONDOP(S, ECONDCMP(S));
 }
 
 # ⛔ 6.7.16 — A REFUSAL LATCHED IN A BLOCK HEAD'S HEADER IS THE HEADER'S, CLEARED AT ITS `{`
@@ -247,8 +204,7 @@ fn PARSE_ELIF(S, cond_patch): i64 {
     var p0 = _panic;   # 6.7.16: see _blk_open
     # Emit jmp-to-end for previous branch
     var skip = EJMP0(S);
-    # Patch previous condition-false to land here (+ any && extras)
-    PATCHXP(S);
+    # Patch previous condition-false to land here
     EPATCH(S, cond_patch);
     # Parse new condition
     var he = _hdr_end(S, GTI(S));
@@ -268,7 +224,6 @@ fn PARSE_ELIF(S, cond_patch): i64 {
     } else { if (PEEKT(S) == 23) {
             STI(S, GTI(S) + 1);
             var skip2 = EJMP0(S);
-            PATCHXP(S);
             EPATCH(S, patch);
             var bb2 = _blk_open(S, 1, 0 - 1);
             SCOPE_PUSH(S);
@@ -277,7 +232,6 @@ fn PARSE_ELIF(S, cond_patch): i64 {
             _blk_close(S, bb2);
             EPATCH(S, skip2);
         } else {
-            PATCHXP(S);
             EPATCH(S, patch);
         } }
     # Patch our skip-to-end
@@ -307,7 +261,6 @@ fn PARSE_IF(S): i64 {
             # else
             STI(S, GTI(S) + 1);
             var skip = EJMP0(S);
-            PATCHXP(S);
             EPATCH(S, patch);
             var bb2 = _blk_open(S, 1, 0 - 1);
             SCOPE_PUSH(S);
@@ -316,7 +269,6 @@ fn PARSE_IF(S): i64 {
             _blk_close(S, bb2);
             EPATCH(S, skip);
         } else {
-            PATCHXP(S);
             EPATCH(S, patch);
         } }
     SLVAR(S, saved_lv);
@@ -330,9 +282,8 @@ fn PARSE_IF(S): i64 {
 # value over 8 bytes refused. At the start of a statement `if` stays the if statement (PARSE_STMT
 # never reaches an expression parse there). Dispatched from PARSE_INTRIN, so both factor tiers take it
 # and it binds as a factor (`if (c) {a} else {b} + 1` is `(if ..) + 1`).
-# Emission is the if statement's: ECONDOP(ECONDCMP) — ECOND without its XP list, which PCMPE leaves
-# empty (it consumes every && / ||) — then the branch, a jmp to the join, the next arm. The value is
-# in rax / x0 / r0 on every backend. Each branch is classified right after its PCMPE, before any
+# Emission is the if statement's: ECOND, then the branch, a jmp to the join, the next arm. The value
+# is in rax / x0 / r0 on every backend. Each branch is classified right after its PCMPE, before any
 # emit or token moves the result flags (the B2 stamp, the float-builtin flag), and by SHAPE for a
 # struct (GESTYPE leaks from an intrinsic's last argument). At the join, flags and peephole trackers
 # that describe only the LAST branch are reset (_ie_finish). CHANGELOG [6.7.4]
@@ -363,7 +314,7 @@ fn _ie_arm(S, st): i64 {
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 10) { ERR_EXPECT(S, 10); }
     STI(S, GTI(S) + 1);
-    var patch = ECONDOP(S, ECONDCMP(S));
+    var patch = ECOND(S);
     _hdr_rparen(S);
     _ie_branch(S, st);
     var skip = EJMP0(S);
@@ -808,7 +759,6 @@ fn PARSE_WHILE(S): i64 {
     _loop_body_b(S, 1, bb);   # 6.6.7: counts the loop for break/continue
     _blk_close(S, bb);
     EJMP(S, loop_top);
-    PATCHXP(S);
     EPATCH(S, patch);
     # Patch all break jumps (linked list through codebuf rel32 fields)
     var brk_patch = L64(S + 0x18F840);
@@ -916,7 +866,7 @@ fn PARSE_DO(S): i64 {
         _expect_step(S, 5);
     } else { ERR_EXPECT(S, 16); }
     EJMP(S, top);
-    if (patch >= 0) { PATCHXP(S); EPATCH(S, patch); }
+    if (patch >= 0) { EPATCH(S, patch); }
     _loop_close(S, ltop, brk, cfw, lv);
     return 0;
 }
@@ -1280,7 +1230,6 @@ fn PARSE_FOR(S): i64 {
                 EADDR(S);
                 _HTSTORE(S, fili);
                 EJMP(S, fitop);
-                PATCHXP(S);
                 EPATCH(S, ficond);
                 var fibrk = L64(S + 0x18F840);
                 while (fibrk > 0) { var _fba = _codebuf_base + fibrk; var _fnb = L64(_fba) & 0xFFFFFFFF; EPATCH(S, fibrk); fibrk = _fnb; }
@@ -1334,7 +1283,6 @@ fn PARSE_FOR(S): i64 {
             EADDR(S);
             _HTSTORE(S, fili);
             EJMP(S, fitop);
-            PATCHXP(S);
             EPATCH(S, ficond);
             var fibrk = L64(S + 0x18F840);
             while (fibrk > 0) { var _fba = _codebuf_base + fibrk; var _fnb = L64(_fba) & 0xFFFFFFFF; EPATCH(S, fibrk); fibrk = _fnb; }
@@ -1393,7 +1341,6 @@ fn PARSE_FOR(S): i64 {
     # Emit step: replay as assignment or compound assignment
     _for_step_at(S, sst, fsm);
     EJMP(S, ltop);
-    PATCHXP(S);
     EPATCH(S, cpat);
     var bpat = L64(S + 0x18F840);
     while (bpat > 0) { var _bpa = _codebuf_base + bpat; var _bnb = L64(_bpa) & 0xFFFFFFFF; EPATCH(S, bpat); bpat = _bnb; }

@@ -1866,20 +1866,6 @@ fn SIDEP(S, v): i64 { S64(S + 0x1903E8, v); return 0; }
 # (GLVR/SLVR for r12 loop-var cache removed — the feature was
 # reverted in v3.3.12 after a 2x perf regression; the 0x1903F8 slot is now
 # owned by init_offset / elf_out_len (see src/main.cyr heap map).)
-# Extra condition patches (for && chaining)
-fn GXPC(S): i64 { return L64(S + 0x18F888); }
-fn SXPC(S, v): i64 { S64(S + 0x18F888, v); return 0; }
-fn ADDXP(S, p): i64 {
-    var c = GXPC(S);
-    if (c >= 8) {
-        _ew("error: too many && conditions (max 8)\n", 38);
-        _die(1);
-    }
-    S64(S + 0x18F848 + c * 8, p);
-    SXPC(S, c + 1);
-    return 0;
-}
-
 # Line tracking
 fn GCLINE(S): i64 { return load64(S + 0x18FCB8); }
 fn SCLINE(S, v): i64 { store64(S + 0x18FCB8, v); return 0; }
@@ -4266,8 +4252,6 @@ fn _HEAP_INIT_SCRATCH(S): i64 {
     S64(S + 0x18DA10, 0);
     # Struct state
     S64(S + 0x18F830, 0);
-    # Condition patch state
-    S64(S + 0x18F888, 0);
     # continue mode (0 = to the loop top, 1 = to a for's step; jumps in _cont_vec)
     S64(S + 0x18F898, 0);
     # Global-var-init bookkeeping (gvar_cnt + scratch slots)

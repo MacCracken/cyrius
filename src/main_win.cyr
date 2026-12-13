@@ -318,7 +318,6 @@ S64(S + 0x18DA00, 0);       # fn_count
 S64(S + 0x18DA08, 0);       # in_fn
 S64(S + 0x18DA10, 0);       # local_cnt
 S64(S + 0x18F830, 0);       # struct_count
-S64(S + 0x18F888, 0);       # extra_patch_cnt
 S64(S + 0x18FCA0, 0);       # kernel_mode
 S64(S + 0x18FCB8, 1);       # cur_line (starts at 1)
 S64(S + 0x18FCC0, 0);       # scope_depth
