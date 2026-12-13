@@ -282,6 +282,44 @@ fn PP_LEXST_AT(base, i, n, st): i64 {
     return PP_LEXST(st, c);
 }
 
+# ⚡ 6.7.20 — A WALK COPIES OR SKIPS A WHOLE RUN of the bytes that cannot move the machine (the rule above
+# PP_LEXST_INSTR), not one byte per trip round its loop: after a byte that leaves the walk inside a line, in code
+# (state 0) the run ends at the next LF, `"`, `#` or `'` (`_pp_code_end`); in a line comment (3) at the LF
+# (`_lex_eol`, a word at a time) — and PP_NEUT_FMARK's at a `#` too (`_pp_eol_hash`), so a `#@file` in the
+# middle of a comment still reaches its neutraliser. No byte inside a run moves the machine, ends a line or is a
+# directive's first byte, so the walk's state after the run is the state the byte loop reached; the run stops
+# before the next expansion-map record too (`_xm_next`, PP_IFDEF_PASS), which only the byte path translates.
+# PP_IFDEF_PASS and PP_PASS copy the run (_pp_copy); PP_NEUT_FMARK steps over it. CHANGELOG [6.7.20]
+fn _pp_code_end(b, p, lim): i64 {
+    while (p < lim) {
+        var c = load8(b + p);
+        if (c == 10) { return p; }
+        if (c == 34) { return p; }
+        if (c == 35) { return p; }
+        if (c == 39) { return p; }
+        p = p + 1;
+    }
+    return lim;
+}
+# The offset of the first LF or `#` in `b[p, n)`, or `n`: `_lex_eol`'s has-zero test over two patterns.
+fn _pp_eol_hash(b, p, n): i64 {
+    while (p + 8 <= n) {
+        var w = load64(b + p);
+        var x = w ^ 0x0A0A0A0A0A0A0A0A;
+        var y = w ^ 0x2323232323232323;
+        var t = ((x - 0x0101010101010101) & (x ^ 0xFFFFFFFFFFFFFFFF)) | ((y - 0x0101010101010101) & (y ^ 0xFFFFFFFFFFFFFFFF));
+        if ((t & 0x8080808080808080) != 0) { break; }
+        p = p + 8;
+    }
+    while (p < n) {
+        var c = load8(b + p);
+        if (c == 10) { return p; }
+        if (c == 35) { return p; }
+        p = p + 1;
+    }
+    return n;
+}
+
 # ⛔ v6.6.6 (the file-marker forge (private visibility) bug) — NEUTRALISE a forged `#@file` marker in a region of bytes.
 #
 # FM_BUILD scans the FINAL buffer for `#@file` at ANY offset — no byte-0 rule and no
@@ -335,6 +373,8 @@ fn PP_NEUT_FMARK(base, n): i64 {
             if (load8(base + i) == 35) { st = PP_LEXST_AT(base, i, n, st); } else { st = PP_LEXST(st, load8(base + i)); }
         }
         i = i + 1;
+        # 6.7.20: then the run that cannot move the machine nor hold a `#` (above `_pp_code_end`)
+        if (st == 3) { i = _pp_eol_hash(base, i, n); } elif (st == 0) { i = _pp_code_end(base, i, n); }
     }
     return 0;
 }

@@ -342,6 +342,19 @@ fn _pp_copy(dst, src, n): i64 {
     return 0;
 }
 
+# 6.7.20: the end of the run a line pass copies whole from input offset `p` of `b` (`n` bytes), the machine in
+# state `st` (directive.cyr, above `_pp_code_end`): in code up to the next LF / `"` / `#` / `'`, in a line comment
+# up to the LF; never past the next expansion-map record when `xm` is 1 (PP_IFDEF_PASS: `_xm_adv` translates a
+# record at its byte copy). Any other state: no run (`p`).
+fn _pp_run(b, p, n, st, xm): i64 {
+    var lim = n;
+    if (xm == 1) { if (_xm_next < lim) { lim = _xm_next; } }
+    if (lim <= p) { return p; }
+    if (st == 3) { return _lex_eol(b, p, lim); }
+    if (st == 0) { return _pp_code_end(b, p, lim); }
+    return p;
+}
+
 # ⭐ 6.7.20 — THE DIRECTIVE HANDLERS BOTH LINE PASSES SHARE: the conditionals (`_pp_cond_line`), `#derive`
 # (`_pp_derive_line`) and `include` (`_pp_include_line`). PP_PASS (the entry's own lines, `base` S + _SRCB) and
 # PP_IFDEF_PASS (an included file's, `base` its copy of the stream) carried each arm twice, identical apart from the
@@ -602,9 +615,11 @@ fn PP_PASS(S): i64 {
         # not a directive. v5.8.40 — also gated on `in_string == 0`
         # so directive prefixes inside string literals aren't
         # processed.
-        var dip = PP_SKIP_WS(S + _SRCB, ip, bl);
+        # 6.7.20: `dip` is read only on a line start outside a string, as PP_IFDEF_PASS reads it (6.7.18).
+        var dip = ip;
         var d0 = pp_depth;
         if (bol == 1 && in_string == 0) {
+            dip = PP_SKIP_WS(S + _SRCB, ip, bl);
             if (ISDEFINE(S + _SRCB, dip, bl) == 1) {
                 if (skip_depth == 0) {
                     # Check for macro with args: #define NAME(
@@ -772,10 +787,20 @@ fn PP_PASS(S): i64 {
             # reset-at-every-newline, are gone; PP_LEXST is the one copy and its
             # string state CROSSES lines. See PP_LEXST for the full rationale.
             # CHANGELOG [6.6.6]
-            if (load8(S + _SRCB + ip) == 35) { lst = PP_LEXST_AT(S + _SRCB, ip, bl, lst); } else { lst = PP_LEXST(lst, load8(S + _SRCB + ip)); }
-            in_string = PP_LEXST_INSTR(lst);
+            # 6.7.18 / 6.7.20: a byte that cannot move the machine skips it (directive.cyr, above PP_LEXST_INSTR)
+            var adv = 1;
+            if (lst == 0) { if (c != 34) { if (c != 35) { if (c != 39) { adv = 0; } } } } elif (lst == 3) { if (c != 10) { adv = 0; } }
+            if (adv == 1) {
+                if (load8(S + _SRCB + ip) == 35) { lst = PP_LEXST_AT(S + _SRCB, ip, bl, lst); } else { lst = PP_LEXST(lst, load8(S + _SRCB + ip)); }
+                in_string = PP_LEXST_INSTR(lst);
+            }
             ip = ip + 1;
             if (c == 10) { bol = 1; } else { bol = 0; }
+            # 6.7.20: inside a line, the run that cannot move the machine is copied whole (`_pp_run`)
+            if (bol == 0) { if (skip_depth == 0) {
+                    var re = _pp_run(S + _SRCB, ip, bl, lst, 0);
+                    if (re > ip) { _pp_copy(out + op, S + _SRCB + ip, re - ip); op = op + re - ip; ip = re; }
+                } }
         }
     }
     if (pp_depth > 0) { _pp_unclosed(S, S + _SRCB, open0, bl); }   # 6.6.20
@@ -1031,6 +1056,11 @@ fn PP_IFDEF_PASS(S): i64 {
                 }
                 ip = ip + 1;
                 if (c == 10) { bol = 1; } else { bol = 0; }
+                # 6.7.20: inside a line, the run that cannot move the machine is copied whole (`_pp_run`)
+                if (bol == 0) { if (skip_depth == 0) {
+                        var re = _pp_run(tmp, ip, bl, lst, 1);
+                        if (re > ip) { _pp_copy(out + op, tmp + ip, re - ip); op = op + re - ip; ip = re; }
+                    } }
             }
         }
         if (pp_depth > 0) { _pp_unclosed(S, tmp, open0, bl); }   # 6.6.20

@@ -20,6 +20,12 @@
 #      called PP_SKIP_WS 7.6 M and PP_LEXST 13.6 M times for its 7.5 M walked bytes. This row's included file of
 #      4,000 lines of code and comments: under 2 PP_SKIP_WS calls per line and under 1 PP_LEXST call per 4 bytes
 #      (the parent: one PP_SKIP_WS per byte, two PP_LEXST per byte). src/frontend/lex/pp/pass.cyr, directive.cyr.
+#   P2 (6.7.20) the same file: inside a line, PP_IFDEF_PASS and PP_PASS copy the run of bytes that cannot move the
+#      machine as one `_pp_copy` (`_pp_run`: in code to the next LF / `"` / `#` / `'`, in a comment to the LF), and
+#      PP_NEUT_FMARK steps over a comment to its LF or next `#` in one `_pp_eol_hash` — not a trip round the byte
+#      loop per byte (6.7.18 declined this fast path for want of a count: this is it). The parent: 2 `_pp_copy`
+#      calls (the pass's buffer copies) and no `_pp_eol_hash`; the tree 6,007 and 4,000. Bound: `_pp_copy` at least
+#      one call per included line and under four, `_pp_eol_hash` at least one per comment (one per line here).
 #   S  a struct name is looked up through FINDSTRUCT's name index (FNV-1a chains, parse/types/struct.cyr), not
 #      compared with every registered struct: N struct declarations and a fn of each (`p: *SK`, `p.a`) cost STREQ
 #      calls O(N^2) — the parent: 1,836,928 at 450 structs, 7,319,002 at 900 (3.98x). Bound: 900 structs under
@@ -109,6 +115,8 @@
 # the `_rbn_has` filter -> RED.
 # E (6.7.20): the parent of its fix (READFILE reading both switches per include) -> RED (40 -> 118).
 # E2 (6.7.20): the parent of its fix (`_read_env` calling `_re_step` per byte) -> RED (40 per byte).
+# P2 (6.7.20): the parent of its fix -> RED (2 `_pp_copy` calls for 4,000 lines); the runs cut to one byte (a
+# `_pp_copy` per byte) -> RED on the upper bound.
 # N (6.7.20): the parent of its fix -> RED (14,001 FM_ATBOL calls for 4,001 lines; no `_lex_eol`).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -180,6 +188,10 @@ else
     elif [ "$W" -ge $((N * 2)) ]; then echo "FAIL: $G [P]: $W PP_SKIP_WS calls for $N included lines ($B bytes; bound $((N * 2)))"; FAIL=1
     elif [ "$X" -ge $((B / 4)) ]; then echo "FAIL: $G [P]: $X PP_LEXST calls for $B included bytes (bound $((B / 4)))"; FAIL=1
     else echo "  ok [P] $W PP_SKIP_WS calls for $N lines, $X PP_LEXST calls for $B bytes"; fi
+    PC=$(count _pp_copy); PH=$(count _pp_eol_hash)
+    if [ "$PC" -lt "$N" ] || [ "$PC" -ge $((N * 4)) ]; then echo "FAIL: $G [P2]: $PC _pp_copy calls for $N included lines (bound: at least one per line, under four)"; FAIL=1
+    elif [ "$PH" -lt "$N" ]; then echo "FAIL: $G [P2]: $PH _pp_eol_hash calls for $N comments (bound: at least one per comment)"; FAIL=1
+    else echo "  ok [P2] $PC _pp_copy calls, $PH _pp_eol_hash calls for $N included lines"; fi
 fi
 
 # ── E: READFILE's switches, read once per compile ───────────────────────────────────────────────────────────
