@@ -1,0 +1,107 @@
+# deadline_past_32_bits.tcyr — CROSS-HOST: a `proc_set_timeout_ms` deadline too large for the OS's
+# 32-bit timeout parameter is a LONG deadline on every host, never the short one its low bits name.
+#
+# ⛔ WHY (6.7.20). The deadline is an i64; the waits handed it to a 32-bit parameter whole:
+#   * Windows: WaitForSingleObject's DWORD (`_win_wait_handle`, `_win_wait_timeout`,
+#     `_win_wait_tree`) — a deadline of 2^32 + 300 ms waited 300 ms and ended the child
+#     (`cyrius.exe test --timeout 4294968` killed a 3 s test after 0.7 s);
+#   * POSIX: poll's int (`_proc_poll_in`, the capture verbs' idle deadline) — 2^32 + 300 ms
+#     read as 300 ms and cut the capture; 2^31 and up read as negative, i.e. no limit at all.
+# Now the Windows waits clamp to 0xFFFFFFFE ms (~49.7 days) and the POSIX poll to INT_MAX ms
+# (~24.8 days), as lib/chrono.cyr's sleep_ms already does. CHANGELOG [6.7.20]
+# Runs on ecb, ach, cass and pi through the release gate's cross-OS leg; agnos has no deadline
+# (process_agnos.cyr), so there the file only reports its summary.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/tagged.cyr"
+include "lib/chrono.cyr"
+include "lib/process.cyr"
+
+# argv for a ~1.5-2 s pause that exits 0 and prints "done", per host.
+fn _pause(): i64 {
+    var a = vec_new();
+    #ifdef CYRIUS_TARGET_WIN
+    vec_push(a, "cmd.exe");
+    vec_push(a, "/c");
+    vec_push(a, "ping");
+    vec_push(a, "-n");
+    vec_push(a, "3");
+    vec_push(a, "127.0.0.1");
+    vec_push(a, ">nul");
+    vec_push(a, "&");
+    vec_push(a, "echo");
+    vec_push(a, "done");
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    vec_push(a, "/bin/sh");
+    vec_push(a, "-c");
+    vec_push(a, "sleep 1.5; echo done");
+    #endif
+    return a;
+}
+
+alloc_init();
+#ifndef CYRIUS_TARGET_AGNOS
+var big = 4294967296 + 300;              # 2^32 + 300 ms: its low 32 bits are 300 ms
+
+test_group("premise: a 300 ms deadline does end the pause");
+var prev = proc_set_timeout_ms(300);
+var rc0 = exec_vec(_pause());
+proc_set_timeout_ms(prev);
+assert_eq(rc0, 0 - 2, "a 300 ms deadline reports -2 (the pause outlives it)");
+
+test_group("a 2^32 + 300 ms deadline is not 300 ms: exec_vec");
+prev = proc_set_timeout_ms(big);
+var t0 = clock_now_ms();
+var rc1 = exec_vec(_pause());
+var el1 = clock_now_ms() - t0;
+proc_set_timeout_ms(prev);
+assert_eq(rc1, 0, "the pause runs to its own exit (0), not the deadline (-2)");
+assert_eq(el1 >= 900, 1, "and it took its own time (>= 0.9 s)");
+
+test_group("a 2^32 + 300 ms deadline is not 300 ms: exec_capture_status");
+var cbuf = alloc(4096);
+var cst = alloc(16);
+prev = proc_set_timeout_ms(big);
+var cn = exec_capture_status(_pause(), cbuf, 4095, cst);
+proc_set_timeout_ms(prev);
+assert_eq(load64(cst), 0, "the captured pause exits 0, not the deadline (-2)");
+var got = 0;
+if (cn >= 4) { got = memeq(cbuf, "done", 4); }
+assert_eq(got, 1, "and its whole output was read (the capture was not cut at 300 ms)");
+
+#ifdef CYRIUS_TARGET_WIN
+test_group("Windows: _win_wait_timeout with 2^32 + 300 ms waits the pause out");
+var wc = _win_wcmdline_vec(_pause(), 0);
+var wpi = alloc(24);
+var wok = 0;
+if (wc != 0) { wok = _win_create_process(wc, 0, 0, wpi); }
+assert_eq(wok != 0, 1, "premise: the pause started");
+if (wok != 0) {
+    var wkilled = alloc(8);
+    var wec = _win_wait_timeout(wpi, big, wkilled);
+    assert_eq(load64(wkilled), 0, "the wait was not ended at 300 ms");
+    assert_eq(wec, 0, "and the pause's own exit code came back");
+}
+
+test_group("Windows: _win_wait_tree with 2^32 + 300 ms waits the pause out (cyrius.exe test's wait)");
+var tc = _win_wcmdline_vec(_pause(), 0);
+var tpi = alloc(24);
+var tok = 0;
+if (tc != 0) { tok = _win_create_process_job(tc, 0, 0, tpi, 1); }
+assert_eq(tok != 0, 1, "premise: the pause started in its job");
+if (tok != 0) {
+    var tkilled = alloc(8);
+    var tec = _win_wait_tree(tpi, big, tkilled);
+    assert_eq(load64(tkilled), 0, "the wait was not ended at 300 ms");
+    assert_eq(tec, 0, "and the pause's own exit code came back");
+}
+#endif
+#endif
+var r = assert_summary();

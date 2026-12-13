@@ -35,7 +35,10 @@
 #       "1" — the pin bites (through 6.7.19 POSIX took any value starting with 1; Windows took
 #       exactly "1"). R3: CYRIUS_RESOLVED=0 then =1 — the first wins, the pin bites.
 #   W1  (wine; a named SKIP without it) cyrius.exe: CYRIUS_TEST_TIMEOUT=1 kills a 3 s test at
-#       1 s — the PE arm of the lookup (getenv; no block, so no padding).
+#       1 s — the PE arm of the lookup (getenv; no block, so no padding). W2: `--timeout 4294968`
+#       (4,294,968,000 ms) lets it finish — WaitForSingleObject's DWORD took the low 32 bits,
+#       704 ms (`_win_wait_tree`, lib/process_win.cyr; the stdlib rows are
+#       tests/tcyr/crossos/deadline_past_32_bits.tcyr).
 # (`_envp` itself — every child seeing the whole environment — is cli_child_env_complete.sh.)
 #
 # MUTATION LEDGER (2026-12-12, 6.7.20; ENV_CLI=<a CLI> runs the rows against a prebuilt CLI):
@@ -48,6 +51,7 @@
 #                                                                alone removed -> O2 RED
 #   ENV_CLI_EXE=<a cyrius.exe whose getenv arm drops CYRIUS_TEST_TIMEOUT> -> W1 RED (the base
 #                                                                cyrius.exe passes W1: no regression row)
+#   ENV_CLI_EXE=<cyrius.exe built over 48525b98b's lib/process_win.cyr> -> W2 RED (killed at 0.7 s)
 #
 # Exit 77 = could not run (no compiler, no /proc/self/environ).
 set -u
@@ -292,6 +296,15 @@ if command -v wine > /dev/null 2>&1; then
             ok "W1  (wine) cyrius.exe: CYRIUS_TEST_TIMEOUT=1 kills the 3 s test at 1 s (rc $wr)"
         else
             bad "W1  (wine) cyrius.exe did not honour CYRIUS_TEST_TIMEOUT=1: rc $wr: $(tr -d '\r' < "$T/w1.out" | tail -2 | tr '\n' ' ')"
+        fi
+        wr=0
+        ( cd "$T/wq" && WINEPREFIX="$WP" HOME="$T/whm" XDG_CACHE_HOME="$T/whm/.cache" WINEDEBUG=-all \
+            WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' CYRIUS_HOME="Z:$T/wh" CYRIUS_RESOLVED=1 \
+            timeout 300 wine "$T/wh/bin/cyrius.exe" test --timeout 4294968 slp.tcyr ) > "$T/w2.out" 2>&1 < /dev/null || wr=$?
+        if [ "$wr" = 0 ]; then
+            ok "W2  (wine) cyrius.exe test --timeout 4294968 (2^32 + 704 ms): the 3 s test finishes"
+        else
+            bad "W2  (wine) cyrius.exe test --timeout 4294968 killed the 3 s test (rc $wr): $(tr -d '\r' < "$T/w2.out" | grep -o 'timed out after [0-9]*s')"
         fi
     else
         bad "W1  (wine) could not build the PE toolchain"

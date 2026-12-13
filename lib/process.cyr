@@ -649,13 +649,17 @@ fn _proc_wait_deadline(pid, stbuf, timeout_ms): i64 {
 
 # poll(POLLIN) one fd. >0 readable (or hung up / errored — poll reports POLLHUP and POLLERR
 # whether or not you asked for them, which is what ends the read loop when the child exits),
-# 0 timed out, <0 syscall error.
+# 0 timed out, <0 syscall error. A timeout past INT_MAX ms waits INT_MAX (~24.8 days): poll's is
+# a C int, so a deadline of 2^32 + 300 ms read as 300 ms and cut the capture, and 2^31 and up as
+# negative — no limit (lib/chrono.cyr's sleep_ms clamps the same way). CHANGELOG [6.7.20]
 fn _proc_poll_in(fd, timeout_ms): i64 {
+    var t = timeout_ms;
+    if (t > 0x7FFFFFFF) { t = 0x7FFFFFFF; }
     var pfd[8];
     store32(&pfd,     fd);
     store16(&pfd + 4, 1);   # POLLIN
     store16(&pfd + 6, 0);   # revents
-    return syscall(7, &pfd, 1, timeout_ms);
+    return syscall(7, &pfd, 1, t);
 }
 
 # Drain `fd` into `buf` (at most `buflen`), never blocking longer than `timeout_ms` WITHOUT
