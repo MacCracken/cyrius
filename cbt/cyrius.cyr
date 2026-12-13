@@ -303,17 +303,11 @@ fn _pin_has_known_critical(pin): i64 {
 # job object ends the child if this process dies), wait, and return its exit code for the
 # caller to exit with. The child inherits this process's environment (lpEnvironment NULL),
 # so CYRIUS_RESOLVED=1 — the loop guard POSIX appends to envp — is set on OURSELVES first,
-# through kernel32!SetEnvironmentVariableA resolved by GetProcAddress (no PE reroute exists
-# for it) and called with `callptr`, which is Win64-ABI correct since v6.0.71.
-# CHANGELOG [6.6.11]
+# through the CLI's one setter `_win_setenv` (cbt/manifest.cyr; kernel32!SetEnvironmentVariableW).
+# CHANGELOG [6.6.11]; 6.7.20: it had its own SetEnvironmentVariableA lookup.
 #ifdef CYRIUS_TARGET_WIN
 fn _win_redirect_to_pinned(pinned_bin): i64 {
-    var k32 = syscall(0xF013, "kernel32.dll");                    # GetModuleHandleA
-    var set_env = 0;
-    if (k32 != 0) { set_env = syscall(0xF014, k32, "SetEnvironmentVariableA"); }   # GetProcAddress
-    var ok = 0;
-    if (set_env != 0) { ok = callptr(set_env, "CYRIUS_RESOLVED", "1") & 4294967295; }   # BOOL
-    if (ok == 0) {
+    if (_win_setenv("CYRIUS_RESOLVED", "1") != 0) {
         _ew("error: could not set CYRIUS_RESOLVED for the pinned cyrius.exe\n");
         return 1;
     }

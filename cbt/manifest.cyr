@@ -2764,11 +2764,12 @@ fn _cfg_print_config(src_arg, out_arg): i64 {
 
 # Windows: set NAME=VALUE on this process, so the cmd.exe that runs the compiler inherits it
 # (there is no envp to hand CreateProcessW here); `val` 0 deletes it. kernel32!SetEnvironmentVariableW
-# by GetProcAddress — no PE reroute exists for it — as `_win_redirect_to_pinned` does, with the
-# name and value written as their characters (`_win_wide`), so the compiler (`_read_env`) and a
-# test program (getenv) read back the UTF-8 set here: a CYRIUS_LIB_OVERLAY or CYRIUS_TEST_DIR
-# holding a character the ANSI code page lacks reached them as another path through
-# SetEnvironmentVariableA (6.7.19's a13). 0 = set. CHANGELOG [6.7.19]
+# by GetProcAddress — no PE reroute exists for it — called with `callptr` (Win64-ABI correct
+# since v6.0.71), with the name and value written as their characters (`_win_wide`), so the
+# compiler (`_read_env`) and a test program (getenv) read back the UTF-8 set here: a
+# CYRIUS_LIB_OVERLAY or CYRIUS_TEST_DIR holding a character the ANSI code page lacks reached
+# them as another path through SetEnvironmentVariableA (6.7.19's a13). 0 = set. The CLI's one
+# setter: `_win_redirect_to_pinned` sets CYRIUS_RESOLVED through it too. CHANGELOG [6.7.19]
 #ifdef CYRIUS_TARGET_WIN
 fn _win_setenv(name, val): i64 {
     var k32 = syscall(0xF013, "kernel32.dll");                    # GetModuleHandleA
