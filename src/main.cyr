@@ -259,16 +259,18 @@
 #   0x1A0008  jump_src_tbl  [8192]        v5.6.27: 1024 × 8B disp32 CP entries (count is separate
 #                                        at 0x1A0000, so these get the full [8192] — no off-by-one).
 #                                        Reset at fn start. Populated by EJCC/EJMP/EJMP0/ECALLTO.
-#                                        Read by compact_nops to remap intra-fn jump disps.
+#                                        Read by `_fn_nop_compact` to remap intra-fn jump disps.
 #                                        The count saturates at 1024 and the `_jsn < 1024` gate
 #                                        (parse/fn/def.cyr) then skips that fn's NOP compaction —
 #                                        correct, unoptimised. One fn in cycc itself saturates it
 #                                        (measured 6.6.20).
 #   0x1A2008  nop_run_cnt   [8]           v5.6.27: per-fn count of NOP runs
 #   0x1A2010  nop_run_tbl   [16384]       v5.6.27: 1024 × 16B (cp, len) NOP run entries.
-#                                        Reset at fn start. Populated by picker patches.
-#                                        Read by compact_nops to skip during byte copy.
-#   0x1A6010  fn_start_fcnt [8]           v5.6.27: GFCNT at fn start; compact_nops walks
+#                                        Reset at fn start. Written by the register picker (`_ra_rewrite`),
+#                                        the frame trim (`_ra_frame_trim`) and `_nopf_flush`; `_fn_nop_compact`
+#                                        sorts it by CP in place (`_nop_sort_prefix`), bisects it for every shift
+#                                        (`_nop_shift_at`) and deletes its runs (`_nop_compact_bytes`).
+#   0x1A6010  fn_start_fcnt [8]           v5.6.27: GFCNT at fn start; `_fn_nop_compact` walks
 #                                        new fixup entries [fn_start_fcnt, GFCNT) to
 #                                        shift their CPs.
 #   --- v6.0.47 cap-raise relocations (freed band 0x1A6018-0x1B0000) ---
