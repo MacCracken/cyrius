@@ -41,10 +41,15 @@ ulimit -c 0
 fail=0; rows=0
 bad() { echo "  FAIL: fork_shared_blocks_single_copy $1"; fail=$((fail + 1)); }
 code() { sed 's/#.*//' "$1"; }   # comment-stripped (an `include "…"` line has no `#` in it)
+# has FILE GREP-ARGS…: FILE's code matches. The code is written to a file and grepped THERE: under
+# `bash -eo pipefail` a `code FILE | grep -q` read a MATCH as a miss whenever grep stopped before sed had
+# written the file (sed died of SIGPIPE, the pipeline's status 141) — the cmdline row read util.cyr's
+# early `/proc/self/cmdline` as absent on 2 of 3 runs. CHANGELOG [6.7.20]
+has() { _hf=$1; shift; code "$_hf" > "$T/code.txt"; grep -q "$@" "$T/code.txt"; }
 
 H=src/common/heap_regions.cyr
 rows=$((rows + 1))
-if [ ! -f "$H" ] || ! code "$H" | grep -q '^_fixup_base = S + 0x107B000;' || ! code "$H" | grep -q '^_codebuf_cap = 8388608;'; then
+if [ ! -f "$H" ] || ! has "$H" '^_fixup_base = S + 0x107B000;' || ! has "$H" '^_codebuf_cap = 8388608;'; then
     bad "regions: $H is missing or no longer holds the region block"
 fi
 
@@ -54,13 +59,13 @@ for f in src/main*.cyr; do
     n=$((n + 1)); rows=$((rows + 2))
     inc=$(code "$f" | grep -c '^include "src/common/heap_regions.cyr"' || true)
     [ "$inc" = 1 ] || bad "regions: $f includes $H $inc time(s) (want 1)"
-    if code "$f" | grep -qE '^(_fixup_base = S \+ 0x107B000|_fnt_names = S \+|_codebuf_cap = 8388608|_var_cap = 8192);'; then
+    if has "$f" -E '^(_fixup_base = S \+ 0x107B000|_fnt_names = S \+|_codebuf_cap = 8388608|_var_cap = 8192);'; then
         bad "regions: $f assigns the region bases itself again — they live in $H"
     fi
-    if code "$f" | grep -q '0xEC00000 + _main_noff'; then
+    if has "$f" '0xEC00000 + _main_noff'; then
         bad "main: $f open-codes the \`main\` lookup — call _find_fn_by_name(S, \"main\", 4)"
     fi
-    code "$f" | grep -q '_find_fn_by_name(S, "main", 4)' && nmain=$((nmain + 1))
+    if has "$f" '_find_fn_by_name(S, "main", 4)'; then nmain=$((nmain + 1)); fi
 done
 # Floors: the drivers that existed when this landed. A glob that broke must not score green.
 rows=$((rows + 1))
@@ -73,7 +78,7 @@ c=$(code src/main_cx.cyr | grep -c '^fn _cx_cmdline_flags(' || true)
 # 6.7.16 — one /proc/self/cmdline reader: the only src/ file whose code names the path is
 # src/common/util.cyr, and each /proc driver reads through _cmdline_read once.
 rows=$((rows + 1))
-pf=$(for f in $(find src -name '*.cyr' | sort); do code "$f" | grep -q '"/proc/self/cmdline"' && echo "$f"; done; true)   # 6.7.19: the loop's last grep miss is no `set -e` exit
+pf=$(for f in $(find src -name '*.cyr' | sort); do has "$f" '"/proc/self/cmdline"' && echo "$f"; done; true)   # 6.7.19: the loop's last miss is no `set -e` exit
 [ "$pf" = src/common/util.cyr ] || bad "cmdline: the files whose code opens /proc/self/cmdline are '$(echo $pf)' (want only src/common/util.cyr, _cmdline_read)"
 for f in src/main.cyr src/main_aarch64.cyr src/main_aarch64_native.cyr src/main_win.cyr src/main_cx.cyr; do
     rows=$((rows + 1))
