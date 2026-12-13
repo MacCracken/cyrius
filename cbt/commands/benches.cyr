@@ -2,10 +2,11 @@
 # ================================================================
 # Split from cbt/commands.cyr at 6.7.18, unchanged; cbt/cyrius.cyr includes the pieces in order. CHANGELOG [6.7.18]
 
-# Print the `=== N passed, M failed ===` tail. Factored out at v6.5.7 so EVERY
-# form that runs a harness prints it — it used to live inline in the no-arg path
-# only, which made the single-file form unscriptable.
-fn _bench_summary(passed, failed): i64 {
+# Print the `=== N passed, M failed ===` tail of a harness run and answer its exit code (1 when
+# any failed). Factored out at v6.5.7 so EVERY form that runs a harness prints it — it used to
+# live inline in the no-arg path only, which made the single-file form unscriptable. `cyrius
+# bench`, `fuzz` and `smoke` all end with it (6.7.20: fuzz's walk and smoke carried copies).
+fn _run_summary(passed, failed): i64 {
     _ow("\n=== ");
     fmt_int(passed);
     _ow(" passed, ");
@@ -84,13 +85,13 @@ fn cmd_bench(source): i64 {
                 _err_ctx("no benchmarks found under", source);
                 return 1;
             }
-            return _bench_summary(load64(&dpass), load64(&dfail));
+            return _run_summary(load64(&dpass), load64(&dfail));
         }
         var ec = _bench_run_one(source);
         # Print the summary for the single-file form too — only the no-arg form
         # used to, so a script grepping for it found nothing on a run that worked.
-        if (ec == 0) { return _bench_summary(1, 0); }
-        _bench_summary(0, 1);
+        if (ec == 0) { return _run_summary(1, 0); }
+        _run_summary(0, 1);
         return ec;
     }
     return _bench_all(1);
@@ -137,5 +138,5 @@ fn _bench_all(empty_fails): i64 {
         println("    cyrius bench path/to/subfolder");
         return 1;
     }
-    return _bench_summary(load64(&pass_store), load64(&fail_store));
+    return _run_summary(load64(&pass_store), load64(&fail_store));
 }

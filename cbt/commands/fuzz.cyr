@@ -205,7 +205,7 @@ fn cmd_fuzz(source): i64 {
             _err_ctx("no fuzz harnesses found under", source);
             return 1;
         }
-        return _bench_summary(load64(&pass_store), load64(&fail_store));
+        return _run_summary(load64(&pass_store), load64(&fail_store));
     }
     _fuzz_walk_dir("fuzz", &pass_store, &fail_store, &found_store);
     # v6.5.6 — also walk `tests/`. `cyrius init` scaffolds its fuzz harness to
@@ -229,11 +229,5 @@ fn cmd_fuzz(source): i64 {
         println("  Create `fuzz/*.fcyr` files to test library functions, or pass an explicit path.");
         return 1;
     }
-    _ow("\n=== ");
-    fmt_int(fuzz_pass);
-    _ow(" passed, ");
-    fmt_int(fuzz_fail);
-    println(" failed ===");
-    if (fuzz_fail > 0) { return 1; }
-    return 0;
+    return _run_summary(fuzz_pass, fuzz_fail);
 }
