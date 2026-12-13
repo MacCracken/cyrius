@@ -5586,7 +5586,10 @@ looked up a name ending in a tab and took the other arm, `#ifdef<TAB>X` was a co
 FOO as 0. An `#else` / `#elif` / `#endif` / `#endplat` with no open block, and a block
 still open at the end of the input, are ERRORS naming the directive's file and line
 (v6.6.20) — they used to be ignored, which is how the malformed openers above went
-unnoticed.
+unnoticed. A block takes ONE `#else`, and it is the block's last arm: a second `#else`,
+or an `#elif` below the `#else`, is an error at that directive — `#else after #else` /
+`#elif after #else`, with its file, line and column (6.7.20). Through 6.7.19 both were
+accepted silently and the arm after them never compiled.
 
 **Preprocessor limits.** Each table below is fixed-size, and past its limit the
 compile is refused with an error that names the limit (and the entry, where there

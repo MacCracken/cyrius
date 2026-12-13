@@ -106,6 +106,10 @@ var _pp_raw_src = 1;   # 1 while S + _SRCB holds the raw main source (until PP_P
 var _pp_a64_nif = 0;
 var _pp_a64_nel = 0;
 var _pp_a64_on = 0;
+# 6.7.20 — bit d: level d's `#else` was seen, so a second `#else` or an `#elif` below it is an error
+# (`_pp_else_after`). PP_PUSH_LEVEL clears a level's bit; the state byte is left as it is (the #endif
+# arms read it as `!= 0`). CHANGELOG [6.7.20]
+var _pp_else_seen = 0;
 
 # v6.5.24 — bare-metal forbidden-module check (bare-metal deliverable #4, filed
 # 2026-06-28 as never-built and restored from `archived/` 2026-08-11 after being
@@ -732,6 +736,7 @@ fn PP_PUSH_LEVEL(S, base, pos, d, st): i64 {
         _die(1);
     }
     store8(S + 0x197F10 + d, st);
+    _pp_else_seen = _pp_else_seen & (0 - 1 - (1 << d));   # 6.7.20: a new level has seen no #else
     return d + 1;
 }
 

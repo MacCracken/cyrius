@@ -415,9 +415,10 @@ fn _pp_cond_open(S, base, dip, k, out, op): i64 {
 
 # `#else` (`ev` 0) / `#elif COND` (`ev` 1) moves the innermost level on: 0 -> 2 (the taken arm is done: skip);
 # 1 -> 0 at #else, or at an #elif whose COND holds (else it keeps searching); 2 and 3 stay. With no open level it is
-# a stray (`_pp_stray`, 6.6.20).
+# a stray (`_pp_stray`, 6.6.20); below the level's #else it is an error (`_pp_else_after`, 6.7.20).
 fn _pp_cond_else(S, base, dip, ev, out, op): i64 {
     if (_pp_depth > 0) {
+        _pp_else_after(S, base, dip, ev);
         var a = S + 0x197F10 + _pp_depth - 1;
         var _s = load8(a);
         if (_s == 0) { store8(a, 2); _pp_skip = _pp_skip + 1; }
@@ -428,6 +429,24 @@ fn _pp_cond_else(S, base, dip, ev, out, op): i64 {
         }
     } else { _pp_stray(S, base, dip, ev); }
     return _pp_a64_close(S, ev, _pp_depth - 1, out, op);
+}
+
+# ⛔ 6.7.20 (D10, the user's decision, 2026-12-12) — A LEVEL TAKES ONE `#else`, AND IT IS THE LAST ARM: a second
+# `#else`, or an `#elif` below the `#else`, is an ERROR at the directive, naming its file and line, as a stray `#else`
+# with no open block is (6.6.20). Both were accepted silently: the state byte records no "#else seen", so a second
+# #else flipped the level again (0 -> 2 after a taken arm, nothing after a skipped one) and an #elif after the #else
+# was read as one of an emitting or done level — either way the arm after it never compiled, with no diagnostic.
+# Report-and-continue (`_pp_err_at`; the build fails): `_pp_cond_else`'s transitions then skip that arm (after an
+# #else a level is 0, 2 or 3, never 1), as GCC recovers, so the one error is all that is printed. Reported in a
+# skipped outer block too — it is the block's shape that is wrong, as with a stray #endif. CHANGELOG [6.7.20]
+fn _pp_else_after(S, base, dip, ev): i64 {
+    var b = 1 << (_pp_depth - 1);
+    if ((_pp_else_seen & b) != 0) {
+        if (ev == 0) { _pp_err_at(S, base, dip, "#else after #else"); }
+        else { _pp_err_at(S, base, dip, "#elif after #else"); }
+    }
+    if (ev == 0) { _pp_else_seen = _pp_else_seen | b; }
+    return 0;
 }
 
 # `#endif` (`ek` 2) / `#endplat` (`ek` 3) pops the innermost level; with none open it is a stray (6.6.20).
