@@ -1456,6 +1456,39 @@ fn _lex_u64_ovf10(v, d): i64 {
     return 0;
 }
 
+# 1 when the bytes at `p` are an exponent: `e` / `E`, an optional `+` / `-`, then a digit
+# (`_` separators skipped, as in the digits before it).
+fn _lex_exp_at(S, p): i64 {
+    var bl = GBL(S);
+    if (p + 1 >= bl) { return 0; }
+    var c = load8(S + 0x459D000 + p);
+    if (c != 101 && c != 69) { return 0; }
+    p = p + 1;
+    c = load8(S + 0x459D000 + p);
+    if (c == 43 || c == 45) { p = p + 1; }
+    while (p < bl && load8(S + 0x459D000 + p) == 95) { p = p + 1; }
+    if (p >= bl) { return 0; }
+    c = load8(S + 0x459D000 + p);
+    if (c >= 48 && c <= 57) { return 1; }
+    return 0;
+}
+
+# The guide's rule is "no exponent form": a decimal literal running on into one (`1e-14`,
+# `1.5e3`, `2E+3`, and C's `1.e5` when `dot` is 1) is refused at the literal, by name. The
+# parser used to see `1` then IDENT `e`, so the only errors were an integer-into-f64 warning
+# and "expected ';', got identifier 'e'". Out of LEXDEC (the cybs per-fn cap). CHANGELOG [6.7.20]
+fn _lex_exp_chk(S, p0, p, dot): i64 {
+    if (dot == 1) {
+        if (p >= GBL(S)) { return 0; }
+        if (load8(S + 0x459D000 + p) != 46) { return 0; }
+        p = p + 1;
+    }
+    if (_lex_exp_at(S, p) == 1) {
+        _lex_die(S, p0, "exponent notation is not supported in literals - write the value positionally (1e-14 is 0.00000000000001)");
+    }
+    return 0;
+}
+
 # Lex decimal number
 fn LEXDEC(S, p): i64 {
     var p0 = p;
@@ -1480,6 +1513,8 @@ fn LEXDEC(S, p): i64 {
             } else { go = 0; }
         }
     }
+    _lex_exp_chk(S, p0, p, 0);
+    _lex_exp_chk(S, p0, p, 1);
     # Float literal: digits.digits
     if (p < GBL(S)) { if (load8(S + 0x459D000 + p) == 46) {
             var np = p + 1;
@@ -1497,6 +1532,7 @@ fn LEXDEC(S, p): i64 {
                                 else { fgo = 0; }
                             }
                         }
+                        _lex_exp_chk(S, p0, p, 0);
                         # 6.6.10 — the token indexes the literal's correctly rounded binary64
                         # BITS (FLIT_NUM); the backends load them as one 64-bit immediate. See
                         # the block above _bn_muladd for what the i64 numer/denom pair did.

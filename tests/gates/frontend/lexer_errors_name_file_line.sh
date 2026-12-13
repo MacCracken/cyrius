@@ -30,6 +30,10 @@
 #     Make `_lex_str_lf` skip its `_lex_fmark_line` test -> str_unterm_inc* RED (the
 #     literal runs on into the resume marker and the error names the main file); make
 #     `_lex_fmark_line` match only the `#@file "` prefix -> the fmark_str rows RED.
+#   * (6.7.20) drop LEXDEC's `_lex_exp_chk` calls -> axis 7 RED (14 rows: the old warning +
+#     "got identifier 'e'"); drop only the `dot` = 1 call -> exp_cdot RED; drop only the call
+#     after the fraction loop -> exp_frac / exp_fneg RED.
+# AXIS 7 — an exponent literal (`1e-14`, `1.5e3`, `2E+3`, `1.e5`) is one lexer error naming the form.
 # AXIS 4 — the char/string-literal error sites, each by file:line:col (6.6.11: plus the
 #   unknown string escape, and the accepted `\<LF>` / `\<CR><LF>` escapes).
 # AXIS 6 — a newline inside a string literal advances the line (6.6.11).
@@ -163,6 +167,58 @@ refused ml_inc1    'var s = "a\nb";\ninclude "inc/ml_one.cyr"\n'                
 printf 'private\nvar ms = "1\n2\n3\n4\n5";\nfn sec(): i64 { return 7; }\n' > "$T/inc/ml_priv.cyr"
 printf 'var got = sec();\n' > "$T/inc/ml_user.cyr"
 refused ml_private 'include "inc/ml_priv.cyr"\ninclude "inc/ml_user.cyr"\nsyscall(60, got);\n' "error:inc/ml_user.cyr:1:15: 'sec' is private to its file"
+
+echo "axis 7 — an exponent literal is refused BY NAME, once, with no warning (6.7.20):"
+# The guide has no exponent form. Through 6.7.19 `1e-14` lexed as `1` then IDENT `e`: the parser
+# warned "an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)"
+# and then said "expected ';', got identifier 'e'" (`1.5e3`: "got identifier 'e3'"), and neither
+# named the form. The lexer now stops at the literal's first byte with one error.
+EXPM='exponent notation is not supported in literals - write the value positionally (1e-14 is 0.00000000000001)'
+# exp_refused <name> <printf-fmt> <line:col>  — the error, and NOTHING else on stderr
+exp_refused() {
+    refused "$1" "$2" "error:<source>:$3: $EXPM"
+    check "$1: the one diagnostic, no warning" 1 "$(grep -c -E '^(error|warning|note)' "$T/$1.err")"
+}
+# the reporter's case (issues/2026-11-16-exponent-literal-diagnostic-never-says-exponent.md), an f64 slot
+exp_refused exp_reporter 'fn main(): i64 {\n    var tol: f64 = 1e-14;\n    var big: f64 = 1.5e3;\n    return 0;\n}\n\nvar r = main();\n' 2:20
+exp_refused exp_frac   "${L}var x: f64 = 1.5e3;\n"    2:14
+exp_refused exp_upper  "${L}var x: f64 = 2E+3;\n"     2:14
+exp_refused exp_int    "${L}var n = 1e5;\n"           2:9
+exp_refused exp_fneg   "${L}var x: f64 = 2.25E-3;\n"  2:14
+exp_refused exp_cdot   "${L}var x: f64 = 1.e5;\n"     2:14
+exp_refused exp_sep    "${L}var n = 1_000e3;\n"       2:9
+exp_refused exp_sep2   "${L}var n = 1e_5;\n"          2:9
+exp_refused exp_zero   "${L}var n = 0e0;\n"           2:9
+exp_refused exp_eof    "${L}var n = 1e5"              2:9
+exp_refused exp_arg    "${L}syscall(60, 3e2);\n"      2:13
+printf 'var q = 2;\nvar w: f64 = 4e-2;\n' > "$T/inc/exp_inc.cyr"
+refused exp_in_include 'var a = 1;\ninclude "inc/exp_inc.cyr"\n' "error:inc/exp_inc.cyr:2:14: $EXPM"
+# ANTI-VACUOUS: every neighbour of the form still compiles, and keeps its value — a hex `e`
+# digit, a float, a tuple selector, fields and locals NAMED e / e5 / E3, a range bound named e5,
+# and `1e` / `2e+` (an `e` with no digit is no exponent: the parser's own error, as before).
+cat > "$T/exp_ok.cyr" <<'EOF'
+struct P { e; e5; }
+fn f(): i64 {
+    var t: (i64, i64) = (3, 4);
+    var p: P = P { 5, 6 };
+    var e5 = 2;
+    var E3 = 1;
+    var h = 0x1e5;
+    var x: f64 = 1.5;
+    var s = 0;
+    for i in 0..e5 { s = s + 1; }
+    var y: f64 = x + x;
+    if (f64_to(y) != 3) { return 99; }
+    return h - 485 + t.1 * 10 + p.e + p.e5 + s + E3;
+}
+syscall(60, f());
+EOF
+rc=0; ( cd "$T" && "$CC" < "$T/exp_ok.cyr" > "$T/exp_ok" 2> "$T/exp_ok.err" ) || rc=$?
+check "0x1e5 / 1.5 / t.1 / p.e / p.e5 / 0..e5 compile" 0 "$rc"
+chmod +x "$T/exp_ok"; rc=0; "$T/exp_ok" || rc=$?
+check "...and keep their values (0 + 40 + 5 + 6 + 2 + 1 = 54)" 54 "$rc"
+refused exp_bare_e  "${L}var n = 1e;\n"   "error:<source>:2:10: expected ';', got identifier 'e'"
+refused exp_bare_e2 "${L}var n = 2e+;\n"  "error:<source>:2:10: expected ';', got identifier 'e'"
 
 echo "axis 5 — the preprocessor flag-table cap names the #define, not \`error:0:1:\`:"
 # 16 slots shared with the builtin predefines, so 20 user #defines overflow on every

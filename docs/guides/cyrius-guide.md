@@ -55,9 +55,13 @@ Octal uses digits `0`–`7`; a `8` or `9` ends the literal. (There is no
 (`3.14`) is lexed as an `f64` float, and its value is the **correctly rounded** binary64 of
 the digits as written (round-half-even, any number of digits, subnormals, +inf past
 ~1.8e308) — the compiler converts it exactly and emits the bits as one immediate. There is
-no exponent form (`1e-9`): spell small constants out (`0.000000001`). Until 6.6.10 a literal
-with more than 18 fraction digits or a digit string ≥ 2^63 was silent garbage (often
-negative), and 16–18 digit literals were 1 ulp off on some values.
+no exponent form (`1e-9`): spell small constants out (`0.000000001`). A decimal literal that
+runs on into one — `1e-14`, `1.5e3`, `2E+3`, `1.e5` — is one error at the literal, `exponent
+notation is not supported in literals - write the value positionally (1e-14 is
+0.00000000000001)` (through 6.7.19 it was an integer-into-f64 warning and `expected ';', got
+identifier 'e'`). A hex `e` digit (`0x1e5`) and a name after a dot (`p.e5`) are untouched.
+Until 6.6.10 a literal with more than 18 fraction digits or a digit string ≥ 2^63 was silent
+garbage (often negative), and 16–18 digit literals were 1 ulp off on some values.
 
 An integer literal must fit in 64 bits: anything ≥ 2^64 — decimal, hex or octal — is a
 compile error (`integer literal does not fit in 64 bits`; until 6.6.10 it wrapped silently).
