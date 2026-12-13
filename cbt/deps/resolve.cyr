@@ -4,13 +4,6 @@
 
 fn cmd_deps(): i64 {
     _dep_vendor_mode = 1;   # v6.5.37 (A0): vendoring — symlinked destinations are refused
-    # Try cyrius.cyml first, fall back to cyrius.toml
-    var _manifest = "cyrius.cyml";
-    if (file_exists(_manifest) == 0) { _manifest = "cyrius.toml"; }
-    if (file_exists(_manifest) == 0) {
-        _err("no cyrius.cyml or cyrius.toml found");
-        return 1;
-    }
     # v6.0.1: removed unconditional `sys_mkdir("lib", 0x1ED)` here.
     # Pre-fix the upfront mkdir created `./lib` before
     # `_dep_find_stdlib_dir` ran, tripping its priority-(a) check
@@ -24,9 +17,11 @@ fn cmd_deps(): i64 {
     # `_dep_copy_file` prefix-walk (cbt/deps/vendor.cyr) already mkdir's
     # intermediate dirs lazily, so the upfront mkdir was redundant
     # AND wrong. See CHANGELOG [6.0.1].
-    # 6.6.17: the WHOLE manifest through the one reader (cbt/manifest.cyr) — this read 32,767
-    # bytes, so a `[deps]` past the cut was silently invisible. The CYML body is already cut.
-    if (_mf_load() != 1) { _err("cannot read manifest"); return 1; }
+    # cyrius.cyml, else cyrius.toml. 6.6.17: the WHOLE manifest through the one reader
+    # (cbt/manifest.cyr) — this read 32,767 bytes, so a `[deps]` past the cut was silently
+    # invisible. The CYML body is already cut.
+    var _manifest = _mf_require();
+    if (_manifest == 0) { return 1; }
     var buf = _mf_buf;
     var n = _mf_len;
     _dep_warn_manifest();            # 6.7.6 (R11): unknown sections / [deps] keys, named once

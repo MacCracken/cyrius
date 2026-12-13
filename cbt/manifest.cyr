@@ -630,6 +630,22 @@ fn _mf_load(): i64 {
     return 1;
 }
 
+# The project manifest's name — cyrius.cyml, else the legacy cyrius.toml — loaded whole by
+# `_mf_load` into `_mf_buf` / `_mf_len`; 0 after naming why not: "no cyrius.cyml or cyrius.toml
+# found", or `_mf_load`'s own reason and then "cannot read manifest". The preamble of the verbs
+# that cannot run without one (`cyrius deps`, `distlib`, `distlib --all`), which carried three
+# copies of it. CHANGELOG [6.7.20]
+fn _mf_require(): i64 {
+    var mf = "cyrius.cyml";
+    if (file_exists(mf) == 0) { mf = "cyrius.toml"; }
+    if (file_exists(mf) == 0) {
+        _err("no cyrius.cyml or cyrius.toml found");
+        return 0;
+    }
+    if (_mf_load() != 1) { _err("cannot read manifest"); return 0; }
+    return mf;
+}
+
 # `_mf_load` for a question that HAS an answer without the manifest: 1 / 0 as `_mf_load` answers,
 # or -1 — nothing printed — when the manifest exists and cannot be read. That failure is then
 # forgotten (`_mf_state` back to 0), so the next `_mf_load` reads the file again and names it. The
