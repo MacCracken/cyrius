@@ -407,16 +407,8 @@ fn ADDTOK(S, typ, val): i64 {
     # ~12 MB of realistic source (measured: 45 %-comment source tripped it at 12,582,940 B),
     # so raising preprocess_out alone would have moved the ceiling by only ~30 %, not 3x.
     if (tc >= 4194304) {
-        # v5.8.46 (sit-surfaced): diagnostic prints actual `tc + 1`
-        # so the next cap raise can be sized to an empirical M.
-        # Cap was 262144 pre-v5.8.46; raised 4× to absorb sandhi-
-        # consumer compile pressure (sit v0.7.2 with sandhi in
-        # [deps].stdlib threshold-aborted at the 262144 cap).
-        # Tok arrays relocated v5.8.46 from the 0x4D9D000 (overlap
-        # with output_buf) / 0xD4A000 / 0xF4A000 trio (each 2 MiB
-        # at those addresses) to the post-TS-region high block at
-        # 0x8C00000 / 0xAC00000 / 0xCC00000 (each 8 MiB), brk
-        # extended to S + 0x457C000 in every main_*.cyr.
+        # The diagnostic prints the count actually needed (`tc + 1`), so the next cap raise can be
+        # sized to a measured M. The arrays' layout is main.cyr's heap map. CHANGELOG [5.8.46]
         _ew("error: token limit exceeded: needed ", 36);
         PRNUM(tc + 1);
         _ew(", cap is 4194304\n", 17);
@@ -1746,8 +1738,8 @@ fn LEXKW_EXT(kw, klen, S, ws): i64 {
     return 0;
 }
 
-# Guard the identifier buffer (tok_names @ S+0x60000, 256 KB v5.11.18;
-# was 128 KB v4.6.2-v5.11.17). Called before any mangled-name write
+# Guard the identifier buffer (tok_names, 8 MB at S+0xEC00000 since v6.5.40 — see the
+# heap map in main.cyr). Called before any mangled-name write
 # (variant ctors, closure names, operator impls) so overflow emits the
 # clean diagnostic from where it actually occurs, not as a downstream
 # parse error after memory corruption. `need` is a pessimistic byte
@@ -1817,10 +1809,10 @@ fn LEXID(S, p, npos): i64 {
     #   0x457C000  lexid_count   [8]            entries in use
     #   0x457C100  lexid_heads   [131072]       16384 × 8B content-hashed chain heads (v6.5.50;
     #                                            was 256 length-keyed buckets — see main.cyr)
-    #   0xF400000  lexid_entries [524288]       65536 × 8B; low32 = canonical offset
-    #                                            into tok_names @ 0x60000, high32 =
+    #   0xF400000  lexid_entries [2097152]      262144 × 8B; low32 = canonical offset
+    #                                            into tok_names @ 0xEC00000, high32 =
     #                                            next-entry idx+1 (0 = chain tail).
-    #   CHANGELOG [6.4.21]: cap 16384 → 65536 (stiva + multi-bundle consumers).
+    #   CHANGELOG [6.4.21]: cap 16384 → 65536 (stiva + multi-bundle consumers); [6.5.40]: 262144.
     #   entries RELOCATED 0x457C900 → 0xF400000 (a fresh arena-top region above the
     #   x86 IR arena; the old 0x457C900 slot was boxed in by preprocess_out). All 7
     #   forks' arenas now extend to 0xF600000 (lazy mmap → no physical cost on the
@@ -1893,7 +1885,7 @@ fn LEXID(S, p, npos): i64 {
         # ceiling, reached at ~23 MB of realistic source. Real consumers already sit close:
         # thoth has 40,641 unique identifiers, agnostic 34,659. lexid_entries relocated
         # 0x7300000 -> 0xF400000 (arena top) and grown 512 KB -> 2 MiB.
-        # ⚠ The 65536 at lex.cyr:306/:318 is a UTF-8 codepoint WIDTH test, not this cap.
+        # ⚠ The 65536 in _LEX_EMIT_UTF8 is a UTF-8 codepoint WIDTH test, not this cap.
         if (ec >= 262144) {
             _ew("error: identifier dedup table full (262144 entries) - raise LEXID cap in lex.cyr\n", 81);
             _die(1);
@@ -2011,7 +2003,7 @@ fn LEXID(S, p, npos): i64 {
     }
     if (klen == 7) {
         # v6.5.0 — "private" = 0x65746176697270, token 153 (first genuinely free id;
-        # 152 is already taken by the `>` operator group at lex.cyr:1483).
+        # 152 is already taken by the `>>>` operator in LEX's `>` group).
         if (kw & 0xFFFFFFFFFFFFFF == 0x65746176697270) { ADDTOK(S, 153, 0); return p; }
         if (kw & 0xFFFFFFFFFFFFFF == 0x6C6C6163737973) { ADDTOK(S, 24, 0); return p; }
         if (kw & 0xFFFFFFFFFFFFFF == 0x363165726F7473) { ADDTOK(S, 45, 0); return p; }
@@ -2800,28 +2792,10 @@ fn LEX(S): i64 {
                                                                                                                                                     continue;
                                                                                                                                                 } } } } } }
                                                                                                                         }
-                                                                                                                        # Any
-                                                                                                                        # other
-                                                                                                                        # `@`
-                                                                                                                        # is
-                                                                                                                        # a
-                                                                                                                        # stray
-                                                                                                                        # byte
-                                                                                                                        # (the
-                                                                                                                        # dropped-at-sign
-                                                                                                                        # lexer
-                                                                                                                        # bug):
-                                                                                                                        # see
-                                                                                                                        # _lex_stray.
-                                                                                                                        # CHANGELOG
-                                                                                                                        # [6.6.10]
+                                                                                                                        # Any other `@` is a stray byte (the dropped-at-sign lexer bug): see _lex_stray. CHANGELOG [6.6.10]
                                                                                                                         _lex_stray(S, p, c);
                                                                                                                     }
                                                                                                                     else { if (c == 37) { ADDTOK(S, 34, 0); p = p + 1; }
-                                                                                                                        # << or <
-                                                                                                                        # (already handled < and <= above, need << separately)
-                                                                                                                        # >> or >
-                                                                                                                        # (already handled > and >= above, need >> separately)
                                                                                                                         # v5.9.37: char literal — `'X'` or `'\X'`. Emits a
                                                                                                                         # NUMBER token (type 1) with the byte value.
                                                                                                                         # Required by agnosys 1.1.12 verbatim repro at
@@ -2878,22 +2852,7 @@ fn LEX(S): i64 {
                                                                                                                                         # parser reported a misleading `expected ';'` at a later line). Named at the OPENING
                                                                                                                                         # quote's file:line:col. CHANGELOG [6.6.12]
                                                                                                                                         if (p >= bl) { _lex_unterm_str(S, _tok_start, sline); }
-                                                                                                                                        # the
-                                                                                                                                        # string-data
-                                                                                                                                        # region
-                                                                                                                                        # overflow
-                                                                                                                                        # bug:
-                                                                                                                                        # bounds
-                                                                                                                                        # check
-                                                                                                                                        # str_data
-                                                                                                                                        # (2MB
-                                                                                                                                        # at
-                                                                                                                                        # 0x21A000;
-                                                                                                                                        # v5.8.59
-                                                                                                                                        # was
-                                                                                                                                        # 256KB
-                                                                                                                                        # at
-                                                                                                                                        # 0x14A000)
+                                                                                                                                        # str_data is 2 MB at S+0x21A000: a literal that would run past it is refused here, not written over what follows (the string-data region overflow bug). CHANGELOG [5.8.59]
                                                                                                                                         if (spos >= 2097152) {
                                                                                                                                             _ew("error: string data overflow (2MB limit)\n", 40);
                                                                                                                                             _die(1);
@@ -3040,23 +2999,7 @@ fn LEX(S): i64 {
                                                                                                                                         _lex_stray(S, p, c);
                                                                                                                                     }
                                                                                                                                     else {
-                                                                                                                                        # the
-                                                                                                                                        # silent
-                                                                                                                                        # broken-input
-                                                                                                                                        # bug:
-                                                                                                                                        # a
-                                                                                                                                        # stray
-                                                                                                                                        # ASCII
-                                                                                                                                        # byte
-                                                                                                                                        # (`$`,
-                                                                                                                                        # backtick,
-                                                                                                                                        # a
-                                                                                                                                        # control
-                                                                                                                                        # char,
-                                                                                                                                        # ...)
-                                                                                                                                        # that
-                                                                                                                                        # matched no token was silently skipped -- error now, through the same
-                                                                                                                                        # reject as `@` and non-ASCII (_lex_stray). CHANGELOG [6.6.10]
+                                                                                                                                        # A stray ASCII byte (`$`, a backtick, a control char, ...) that matches no token is refused through the same reject as `@` and non-ASCII (_lex_stray); it was skipped silently (the silent broken-input bug). CHANGELOG [6.6.10]
                                                                                                                                         _lex_stray(S, p, c);
                                                                                                                                     }
                                                                                                                                     p = p + 1;
