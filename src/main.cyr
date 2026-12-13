@@ -1020,19 +1020,13 @@ if (_efi_env_early != 0) {
 # base turned into garbage and tool binaries exited 0 with no
 # output — see v5.5.15 project note). CYRIUS_MACHO selects the
 # x86_64 Mach-O path; CYRIUS_MACHO_ARM selects arm64 Darwin.
-var _macho_env_early = _read_env("CYRIUS_MACHO");
-var _macho_arm_env_early = _read_env("CYRIUS_MACHO_ARM");
+# 6.7.20: each knob is tested where it is read. `_read_env` answers with a pointer into ONE scratch
+# buffer, and this read CYRIUS_MACHO, then CYRIUS_MACHO_ARM, then tested the first: any
+# CYRIUS_MACHO_ARM in the environment overwrote its "1", so `CYRIUS_MACHO=1 CYRIUS_MACHO_ARM=0`
+# built a Mach-O against CYRIUS_TARGET_LINUX (lib/alloc.cyr's brk heap). CHANGELOG [6.7.20]
 var _is_macho_build = 0;
-if (_macho_env_early != 0) {
-    if (load8(_macho_env_early) == 49 && load8(_macho_env_early + 1) == 0) {
-        _is_macho_build = 1;
-    }
-}
-if (_macho_arm_env_early != 0) {
-    if (load8(_macho_arm_env_early) == 49 && load8(_macho_arm_env_early + 1) == 0) {
-        _is_macho_build = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_MACHO") == 1) { _is_macho_build = 1; }
+if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _is_macho_build = 1; }
 # AGNOS ring-3 userspace target (x86_64 ELF + agnos syscall ABI) via
 # CYRIUS_TARGET_AGNOS=1 — an emit target (cycc runs on the host, emits an
 # agnos binary). See agnos/docs/development/agnos-userland-abi.md.

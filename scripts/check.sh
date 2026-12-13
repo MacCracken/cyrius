@@ -1008,6 +1008,9 @@ _chk_gate "$ROOT/scripts/sign-efi-gate.sh"
 # built. Host-side by necessity: a tcyr runs natively on each host and therefore
 # exercises main_win.cyr (always correct), never the cross path.
 _chk_gate "$ROOT/tests/gates/platform/valform_simd_crosstarget.sh"
+# 6.7.20: the target predefines read each env knob where they test it — `_read_env` shares one
+# scratch buffer, and `CYRIUS_MACHO=1 CYRIUS_MACHO_ARM=0` predefined CYRIUS_TARGET_LINUX into a Mach-O.
+_chk_gate "$ROOT/tests/gates/platform/target_predefine_env_reads.sh"
 
 # v6.5.0 Phase 1 (public/private visibility): every fn must be attributed to the
 # source file its `fn` keyword is in. Phase 2 turns that partition into a visibility
