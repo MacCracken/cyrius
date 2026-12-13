@@ -2,8 +2,8 @@
 
 **Status:** 🟡 **OPEN** — met on the 6.7.19 iotls lane (unit L3, building io_rw_over_int_max.tcyr for PE), 2026-12-11.
 Older than 6.7.19.
-**Placement:** 6.7.20 — repair release 2 (filed at the 6.7.19 integration, 2026-12-11: the read side needs a PE
-reroute of a pipe-readiness call, and what a write timeout means on an anonymous pipe needs a decision) — never 7.x.
+**Placement:** 6.7.20 — repair release 2 (rt lane, wave 1, unit R1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
+**Decision (user, 2026-12-12, at the 6.7.20 open):** D8 — Refuse by name.
 **Discovered:** 2026-12-11, by the 6.7.19 iotls lane (L3's "Blocked" line).
 **Severity:** Low. No in-tree caller is affected: the module's child-spawning verbs never run on Windows (no fork). A
 program that calls the two pumps itself on Windows with `timeout_ms > 0` gets 0 bytes moved, silently.

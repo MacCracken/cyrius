@@ -1,6 +1,7 @@
 # `_f64_parse_n` drops exponent digits past six, so a long number with a 7-digit exponent reads wrong — open
 
 **Status:** 🟡 **OPEN** (bug): verified on cyrius 6.7.18 (x86_64), 2026-11-17; `lib/math.cyr:1364` at `c105c37fc`.
+**Placement:** 6.7.20 — repair release 2 (rt lane, wave 1, unit R4; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-17, by pramana's 2.0.1 bug audit of its JSON readers (bayan's float reader ends in
 `_f64_parse_n`).
 **Reporter:** pramana 2.0.1 (conversion ledger L16; `pramana/docs/development/pramana-port-plan.md` §10).

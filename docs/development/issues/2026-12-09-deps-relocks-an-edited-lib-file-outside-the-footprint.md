@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09: the
 [repro](repros/2026-12-09-deps-relocks-an-edited-lib-file-outside-the-footprint.sh) exits 1.
-**Placement:** Unplaced — filed by bhava for triage.
+**Placement:** 6.7.20 — repair release 2 (cbt lane, wave 1, unit B2; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-09, bhava's Rust → Cyrius port (M0 part 3b; the dependency-bundle probe P12,
 `bhava/docs/development/port-parity.md` §14.6, rounds r2 and r3v). A line appended to `lib/jantu.cyr` to test P12's
 name check was stamped into `cyrius.lock` by `cyrius build --features store`, whose footprint does not hold jantu.

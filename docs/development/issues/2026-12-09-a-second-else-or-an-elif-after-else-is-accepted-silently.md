@@ -2,7 +2,8 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09, with
 [`repros/2026-12-09-a-second-else-or-an-elif-after-else-is-accepted-silently.sh`](repros/2026-12-09-a-second-else-or-an-elif-after-else-is-accepted-silently.sh).
-**Placement:** Unplaced — filed by bhava for triage.
+**Placement:** 6.7.20 — repair release 2 (lex lane, wave 1, unit X2; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
+**Decision (user, 2026-12-12, at the 6.7.20 open):** D10 — Error at the directive.
 **Discovered:** 2026-12-09, bhava 3.0's port (M0), reading the preprocessor for its bundle name check (bhava
 `scripts/p12_names.py`). bhava's code does not hit it.
 **Severity:** Low. The build succeeds and drops an arm, with no diagnostic. The form is a slip (a pasted `#else`, an

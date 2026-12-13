@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-11-16, against `docs/guides/cyrius-guide.md` at that
 release. The repro exits 1.
-**Placement:** unpinned — 6.x-line backlog (documentation).
+**Placement:** 6.7.20 — repair release 2 (fe lane, wave 1, unit F2; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-16, by rasayan's Rust → Cyrius port (M0 step 9, probe 12, trap 11;
 `rasayan/docs/development/port-parity.md` §3).
 **Reporter:** rasayan 2.0.0 port.

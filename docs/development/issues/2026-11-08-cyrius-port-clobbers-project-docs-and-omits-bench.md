@@ -1,7 +1,7 @@
 # `cyrius port` overwrites an existing CLAUDE.md, roadmap and state.md, pins `version = "0.1.0"`, leaves `bench` out of `[test] stdlib`, and scaffolds stubs that fail `cyrius audit` — open
 
 **Status:** 🟡 **OPEN** — verified with the installed 6.7.18 `cyrius port`, on a copy of tanmatra and then on tanmatra itself, 2026-11-08.
-**Placement:** unpinned — 6.x-line backlog.
+**Placement:** 6.7.20 — repair release 2 (cbt lane, wave 1, unit B3; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-08, M0 of the tanmatra Rust → Cyrius port (`tanmatra/docs/development/tanmatra-port-plan.md` §2)
 **Reporter:** tanmatra 1.3.0 → 2.0.0 port
 **Cyrius version at time of report:** 6.7.18

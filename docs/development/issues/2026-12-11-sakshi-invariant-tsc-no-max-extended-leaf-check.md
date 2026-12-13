@@ -4,9 +4,7 @@
 CPUID grep for issues/archived/2026-11-19-simd-has-avx2-skips-the-os-check.md; confirmed by the lane's review and reproduced
 below. Present in sakshi's source at its latest tag (2.7.0, `src/clock.cyr:106`) and in the vendored
 `lib/sakshi.cyr:249`.
-**Placement:** 6.7.20 — repair release 2 (filed at the 6.7.19 integration, 2026-12-11: a fold defect, fixed at
-sakshi's source and released as a sakshi patch, then vendored byte-identical by 6.7.20's refold; never patched in
-`lib/sakshi.cyr`) — never 7.x.
+**Placement:** 6.7.20 — repair release 2 (refold lane, wave 1, unit F1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-11, by the 6.7.19 simd lane (unit V2's "Blocked" line).
 **Severity:** **Low: a silent wrong value.** Where CPUID.80000000h:EAX < 0x80000007 the answer is a bit of another
 leaf, so sakshi's clock init either trusts a TSC that is not invariant (timestamps drift with frequency changes) or

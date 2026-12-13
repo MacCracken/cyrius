@@ -2,8 +2,8 @@
 
 **Status:** 🟡 **OPEN** — met by the 6.7.19 jumpcap lane (unit H1, checking its key dispatch), 2026-12-11. The same on
 6.7.18 and at the 6.7.19 integration head.
-**Placement:** 6.7.20 — repair release 2 (filed at the 6.7.19 integration, 2026-12-11: refusing a duplicate field name
-changes what compiles, so the user decides) — never 7.x.
+**Placement:** 6.7.20 — repair release 2 (fe lane, wave 1, unit F1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
+**Decision (user, 2026-12-12, at the 6.7.20 open):** D6 — Warn by default; error under --strict.
 **Discovered:** 2026-12-11, by the 6.7.19 jumpcap lane (its "Blocked" line).
 **Severity:** Low. A struct with two fields of the same name compiles, plain or derived; `d.x` reaches one of them, and
 the two `#derive` decoders disagree on the second: `#derive(Serialize) struct D { x; x; }` then

@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-07, with
 [`repros/2026-12-07-frame-trim-keeps-dead-callee-saved-saves.sh`](repros/2026-12-07-frame-trim-keeps-dead-callee-saved-saves.sh).
-**Placement:** Unplaced — filed by sakshi for triage.
+**Placement:** 6.7.20 — repair release 2 (x86cg lane, wave 1, unit G1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-07, sakshi 2.6.1's P(-1) audit (size and performance lens).
 **Severity:** Low — no wrong code; size, and dead stores on every call. In cycc 6.7.18 itself: 19,156 dead saves,
 76,624 B (2.6 % of the 2,929,832 B binary).

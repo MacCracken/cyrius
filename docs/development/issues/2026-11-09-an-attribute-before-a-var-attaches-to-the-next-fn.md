@@ -1,7 +1,9 @@
 # An attribute before a `var` or `const` silently attaches to the next fn — OPEN
 
 **Status:** 🟡 **OPEN** — verified 2026-11-09 against cyrius 6.7.18 (`31c24ca9b`), x86_64.
-**Placement:** `src/frontend/parse/fn/def.cyr`. `_tl_directive` (:37-58) arms a pending flag "PARSE_FN_DEF
+**Placement:** 6.7.20 — repair release 2 (dprop lane, wave 1, unit D3; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
+**Decision (user, 2026-12-12, at the 6.7.20 open):** D9 — Warn + drop; --strict errors.
+**Site:** `src/frontend/parse/fn/def.cyr`. `_tl_directive` (:37-58) arms a pending flag "PARSE_FN_DEF
 transfers onto the next fn", and `_tl_deprecated` (:102) does the same for its message. Nothing clears the
 pending state when a top-level declaration that is not a fn (`var`, `const`, `struct`, `enum`) comes first.
 **Filed:** 2026-11-09 from taar 0.9.1, while deprecating its renamed constants (taar ADR 0002).

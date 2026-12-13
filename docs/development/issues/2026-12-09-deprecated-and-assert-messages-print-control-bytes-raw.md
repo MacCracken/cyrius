@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09, with
 [`repros/2026-12-09-deprecated-and-assert-messages-print-control-bytes-raw.sh`](repros/2026-12-09-deprecated-and-assert-messages-print-control-bytes-raw.sh).
-**Placement:** Unplaced — filed by bhava for triage.
+**Placement:** 6.7.20 — repair release 2 (dprop lane, wave 1, unit D1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-09, bhava 3.0's port (M0), building its probe harness (bhava `scripts/probes/run.sh`).
 **Severity:** Low. No wrong code. A message in any compiled file, a vendored dependency's bundle included, can print
 lines that read as the compiler's own `warning:` or `error:` diagnostics, and a CR in it hides the real warning on a

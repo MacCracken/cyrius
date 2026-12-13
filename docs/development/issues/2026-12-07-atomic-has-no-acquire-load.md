@@ -1,7 +1,7 @@
 # `lib/atomic.cyr` has no acquire load: `atomic_load` is a plain `ldr` on aarch64 — open
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-07 (`--aarch64` build, disassembled).
-**Placement:** Unplaced — filed by sakshi for triage.
+**Placement:** 6.7.20 — repair release 2 (rt lane, wave 1, unit R3; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-07, sakshi 2.6.1's P(-1) audit.
 **Severity:** Low. A missing primitive, not a wrong one: `lib/atomic.cyr:17-19` says `atomic_load` /
 `atomic_store` are atomicity-only. The workaround is a full `dmb ish` through an out-of-line call

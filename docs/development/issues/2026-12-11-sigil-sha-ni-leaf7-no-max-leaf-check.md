@@ -3,9 +3,7 @@
 **Status:** 🟡 **OPEN**, met on the 6.7.19 simd lane (branch l6719-simd, cut from 9bbe2b32f), 2026-12-11, in the
 CPUID grep for issues/archived/2026-11-19-simd-has-avx2-skips-the-os-check.md; confirmed by the lane's review. Present in
 sigil's source at its latest tag (3.14.5, `src/sha_ni.cyr:117`) and in the vendored `lib/sigil.cyr:5893`.
-**Placement:** 6.7.20 — repair release 2 (filed at the 6.7.19 integration, 2026-12-11: a fold defect, fixed at
-sigil's source and released as a sigil patch, then vendored byte-identical by 6.7.20's refold; never patched in
-`lib/sigil.cyr`) — never 7.x.
+**Placement:** 6.7.20 — repair release 2 (refold lane, wave 1, unit F1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-11, by the 6.7.19 simd lane (unit V2's "Blocked" line).
 **Severity:** **Low: a crash (SIGILL) on an unusual configuration.** It needs a CPU without SHA-NI whose maximum basic
 CPUID leaf is below 7 and whose highest basic leaf has EBX bit 29 set. No common part or qemu model does; not

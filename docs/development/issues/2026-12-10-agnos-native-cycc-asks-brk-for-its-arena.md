@@ -2,8 +2,7 @@
 
 **Status:** 🟡 **OPEN** — filed from agnosticos (2026-12-10) at the operator's request. The fix below was proven on a scratch
 copy of 6.7.18; nothing in this repo was changed.
-**Placement:** unpinned — for the operator to place. It is the first step of the AGNOS self-build loop (agnosticos
-`docs/development/roadmap.md`, "The self-build loop — fix AGNOS on AGNOS").
+**Placement:** 6.7.20 — repair release 2 (rt lane, wave 1, unit R2; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-10, while checking what AGNOS needs to build its own kernel.
 **Severity:** Medium — a hard failure with a workaround (build on another host). It blocks self-hosting on agnos and nothing else.
 **Affects:** cycc 6.7.18, `src/main.cyr` built with `CYRIUS_TARGET_AGNOS=1`. `cycc_cx` is not affected.

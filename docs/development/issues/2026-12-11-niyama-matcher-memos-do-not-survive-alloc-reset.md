@@ -3,9 +3,7 @@
 **Status:** 🟡 **OPEN** — reproduced on the 6.7.19 iotls lane (branch l6719-iotls, cut from 9bbe2b32f), 2026-12-11,
 x86_64 Linux, with the vendored niyama 1.1.0 (`lib/niyama.cyr`). Upstream `~/Repos/niyama` at tag 1.2.1 has the same
 shape (`src/bre.cyr:225`, `_bre_m_cur = alloc(...)`).
-**Placement:** 6.7.20 — repair release 2 (filed at the 6.7.19 integration, 2026-12-11: a fold defect, fixed at
-niyama's source and released as a niyama patch, then vendored byte-identical by 6.7.20's refold; never patched in
-`lib/niyama.cyr`) — never 7.x.
+**Placement:** 6.7.20 — repair release 2 (refold lane, wave 1, unit F1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-11, by the review of the 6.7.19 iotls lane. The getenv issue's "same shape elsewhere"
 ([archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md](archived/2026-12-10-getenv-reads-freed-memory-after-alloc-reset.md))
 names "the matcher tables in lib/niyama.cyr"; the lane fixed getenv, the args blob, the thread-local blocks and

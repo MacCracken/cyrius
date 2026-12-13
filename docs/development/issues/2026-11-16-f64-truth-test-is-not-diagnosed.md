@@ -1,7 +1,7 @@
 # `if (x)` and `!x` on an f64 compile without a diagnostic and test the bits, so −0.0 is true — open
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-11-16. The repro exits 1.
-**Placement:** unpinned — 6.x-line backlog.
+**Placement:** 6.7.20 — repair release 2 (fe lane, wave 1, unit F2; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-16, by rasayan's Rust → Cyrius port (M0 step 9, probe 12; `rasayan/docs/development/port-parity.md`
 §3). ushma's probe 12 measured the same and recorded it without filing.
 **Reporter:** rasayan 2.0.0 port (a coding rule covers it: rasayan's CLAUDE.md, "Never test an f64 for truth").

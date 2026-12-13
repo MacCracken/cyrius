@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — verified 2026-11-03 against cyrius 6.7.18. `lib/syscalls_linux_common.cyr` wraps
 `sys_chdir` (line 233), and has neither `sys_fchdir` nor an `SYS_FCHDIR` constant on either Linux peer.
-**Placement:** unpinned — 6.x-line backlog. A stdlib wrapper, plus the aarch64 `1000+N` alias it needs.
+**Placement:** 6.7.20 — repair release 2 (sys lane, wave 1, unit S2; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-03 by kriya (coreutils-equivalent), implementing `find -execdir` / `-okdir` for 1.8.2.
 **Severity:** Medium. On x86_64 a consumer can still issue the raw number. On aarch64 the native call is
 unreachable, so the consumer has to depend on `/proc` instead.

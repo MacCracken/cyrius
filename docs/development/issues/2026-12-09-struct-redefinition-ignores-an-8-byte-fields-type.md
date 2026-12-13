@@ -1,7 +1,7 @@
 # A struct or union redefined with only an 8-byte field's type changed does not warn — open
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09: the [repro] exits 1.
-**Placement:** Unplaced — filed by bhava for triage.
+**Placement:** 6.7.20 — repair release 2 (fe lane, wave 1, unit F1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-08, bhava's Rust → Cyrius port (M0 part 3b; probe P0, `bhava/scripts/probes/p0_lang.cyr`,
 the facts `P0_DUP_STRUCT_TYPE`, P0-09.24 and P0-09.25 in `bhava/scripts/probes/p0_lang.compile`).
 **Severity:** Low. The build is silent, and code written against the second definition computes with the first one's

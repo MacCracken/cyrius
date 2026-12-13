@@ -1,7 +1,7 @@
 # `f()?;` on a `#must_use` function warns that the result is discarded, though `?` consumes it — open
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-11-16. The repro exits 1.
-**Placement:** unpinned — 6.x-line backlog.
+**Placement:** 6.7.20 — repair release 2 (fe lane, wave 1, unit F2; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-16, by rasayan's Rust → Cyrius port (M1 part 1, `src/guard.cyr`;
 `rasayan/docs/development/port-parity.md` §4a).
 **Reporter:** rasayan 2.0.0 port.

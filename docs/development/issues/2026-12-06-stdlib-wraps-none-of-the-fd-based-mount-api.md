@@ -1,7 +1,7 @@
 # The stdlib wraps none of Linux's fd-based mount API (`fsopen` / `fsconfig` / `fsmount` / `move_mount` / `open_tree`) — open
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-12-06.
-**Placement:** unpinned — 6.x-line backlog. The user places it.
+**Placement:** 6.7.20 — repair release 2 (sys lane, wave 1, unit S1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Filed:** 2026-12-06, from yukti's 2.4.1 P(-1) audit (findings I024 and I163).
 **Severity:** Low (feature gap). Nothing breaks today. But a consumer that needs a mount which cannot be redirected
 between its check and the mount has no wrapper to call. The first-party rule against raw `syscall()` leaves it no

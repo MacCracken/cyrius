@@ -1,7 +1,7 @@
 # An `include "lib/X.cyr"` of a stdlib module the manifest does not list compiles the toolchain's copy, unvendored and unlocked, with no word — open
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-11-16. The repro exits 1.
-**Placement:** unpinned — 6.x-line backlog.
+**Placement:** 6.7.20 — repair release 2 (lex lane, wave 1, unit X3; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-16, by rasayan's Rust → Cyrius port: part 3a's probe 8 included `lib/sakshi.cyr`, which
 rasayan's `[deps] stdlib` did not list, and it built (`rasayan/docs/development/port-parity.md` §3, probes 8 and 10);
 part 3b's probes 7 and 10 compile sandhi and its TLS stack the same way.

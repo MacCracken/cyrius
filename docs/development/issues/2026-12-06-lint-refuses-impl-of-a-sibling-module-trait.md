@@ -1,6 +1,7 @@
 # `cyrius lint` refuses `impl Tr for T` when `Tr` is declared in a sibling `[lib]` module — open
 
 **Status:** 🟡 **OPEN** — measured on cyrius 6.7.18 (x86_64 Linux), 2026-12-06.
+**Placement:** 6.7.20 — repair release 2 (cbt lane, wave 1, unit B1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-06, by yantra 1.2.0's Transport trait. `src/main.cyr` declares `trait Transport`, and
 `src/protocol/cdp.cyr` and `src/protocol/webdriver.cyr` each hold their own `impl Transport for ...`. The modules are
 concatenated by `[lib] modules`, and yantra's CI lints each one with `cyrius lint <file>`.

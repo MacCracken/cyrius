@@ -1,7 +1,7 @@
 # `lib/fdlopen.cyr` and `lib/dynlib.cyr` make six raw syscalls with no PE route, so every `--win` build that links sandhi warns — open
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18, 2026-11-11. The repro exits 1.
-**Placement:** unpinned — 6.x-line backlog.
+**Placement:** 6.7.20 — repair release 2 (rt lane, wave 1, unit R3; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-11, by ushma's Rust → Cyrius port (M0 probe 10, `ushma/docs/development/port-parity.md` §3).
 **Reporter:** ushma 2.0.0 port (`ushma/docs/development/ushma-port-plan.md` §8)
 **Severity:** Low. The ELF loaders can't run on Windows anyway, and the warning says so. But it is a stdlib warning

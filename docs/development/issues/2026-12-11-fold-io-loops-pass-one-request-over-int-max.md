@@ -3,9 +3,7 @@
 **Status:** 🟡 **OPEN** — met by the 6.7.19 iotls lane (unit L3), 2026-12-11, while fixing the same shape in cyrius's
 own lib/ (issues/archived/2026-11-05-tula-io-loops-one-request-over-int-max-fails-on-macos.md). Present at the folds'
 6.7.19 tags (sigil 3.14.5, sandhi 1.14.8, patra 1.17.1).
-**Placement:** 6.7.20 — repair release 2 (filed at the 6.7.19 integration, 2026-12-11: fold defects, fixed at each
-fold's source and released as its patch, then vendored byte-identical by 6.7.20's refold; never patched in `lib/`) —
-never 7.x.
+**Placement:** 6.7.20 — repair release 2 (refold lane, wave 1, unit F1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-11, by the 6.7.19 iotls lane (its handoff's "Notes for integration").
 **Severity:** Low. Only a single request over 2^31 − 1 bytes meets it: macOS refuses a read / write count over INT_MAX
 (`EINVAL`), and Windows' `ReadFile` / `WriteFile` take a 32-bit count, so a 2^32 bound wraps to 0. A loop that

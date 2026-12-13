@@ -2,8 +2,7 @@
 
 **Status:** 🟡 **OPEN** — verified 2026-12-11 against sandhi 1.14.8 (d5801b6), with cyrius probes on the 6.7.19 tidy
 lane (branch l6719-tidy).
-**Placement:** 6.7.20 — repair release 2 (filed at the 6.7.19 integration, 2026-12-11: sandhi's own fuzz driver, fixed
-at sandhi's source — port cyrius's 6.7.19 fuzz/fz_driver.cyr fix — in sandhi's next patch release) — never 7.x.
+**Placement:** 6.7.20 — repair release 2 (refold lane, wave 1, unit F1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-12-11, by the 6.7.19 tidy review (cyrius's copy was fixed on the tidy lane; sandhi's was not).
 **Severity:** **Low: silent wrong values** in sandhi's fuzz tooling: on cx every run prints `digest 0` (so a
 `--poison=ab` differential cannot differ there) and a failing case is named `case -1`; on every target a case that

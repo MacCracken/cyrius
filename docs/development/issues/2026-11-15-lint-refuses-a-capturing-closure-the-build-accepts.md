@@ -1,6 +1,7 @@
 # `cyrius lint` compiles without the manifest's stdlib, so it refuses a capturing closure that `cyrius build` accepts — open
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-11-15.
+**Placement:** 6.7.20 — repair release 2 (cbt lane, wave 1, unit B1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-15, by pramana's Rust → Cyrius port (M0 step 9, probe P3;
 `pramana/docs/development/port-parity.md` §6.2).
 **Reporter:** pramana 2.0.0 port (filed with no stand-in: a coding rule covers it, `pramana-port-plan.md` §8.3, §10).

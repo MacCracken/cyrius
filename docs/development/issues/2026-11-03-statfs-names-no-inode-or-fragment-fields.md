@@ -1,7 +1,7 @@
 # `Statfs` names no inode or fragment field, so `df -i` hardcodes offsets — OPEN
 
 **Status:** 🟡 **OPEN** — verified 2026-11-03 against cyrius 6.7.18.
-**Placement:** unpinned — 6.x-line backlog. Three enum members, per OS.
+**Placement:** 6.7.20 — repair release 2 (sys lane, wave 1, unit S1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-03 by kriya (coreutils-equivalent), moving `df` off its private statfs offset table
 onto the stdlib's `Statfs` layout for 1.8.4.
 **Severity:** Low. The Linux offsets are right on x86_64 and aarch64 alike. The cost is that a consumer that

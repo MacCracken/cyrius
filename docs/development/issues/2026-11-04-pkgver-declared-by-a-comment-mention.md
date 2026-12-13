@@ -3,9 +3,7 @@
 **Status:** 🟡 **OPEN**. Verified 2026-11-04 against cyrius 6.7.18 on x86_64 Linux, with the repro below and with
 hoosh's real builds. `PP_RESOLVE_PKGVER` (`src/frontend/lex/pp/pass.cyr:119`) still matches the name inside
 comments.
-**Placement:** unpinned — 6.x-line backlog. The user places it. Related:
-[`2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md`](2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md),
-which explains why the extra literal costs consumers time, not just bytes.
+**Placement:** 6.7.20 — repair release 2 (lex lane, wave 1, unit X1; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
 **Discovered:** 2026-11-04, hoosh 2.9.10 → 2.9.11. Three hoosh benchmark rows moved by up to 25% when the version
 string grew from `2.9.9` to `2.9.10`, with no code change.
 **Severity:** Low. Nothing breaks, and the binary is correct. But a consumer that never asked for the constant gets

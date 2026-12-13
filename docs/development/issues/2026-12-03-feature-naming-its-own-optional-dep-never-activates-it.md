@@ -3,7 +3,8 @@
 **Status:** open.
 **Filed:** 2026-12-03, from soorat's Cyrius port, M6 part a (`soorat/docs/development/port-parity.md` §7.3; ledger row
 L29).
-**Placement:** `cbt/deps/leaves.cyr`, `_dep_feature_expand` and `_dep_feature_active`.
+**Placement:** 6.7.20 — repair release 2 (cbt lane, wave 1, unit B2; placed at the 6.7.20 open, 2026-12-12) — never 7.x.
+**Site:** `cbt/deps/leaves.cyr`, `_dep_feature_expand` and `_dep_feature_active`.
 **Severity:** **Low**: a silent no-op with a workaround (the dependency's implicit feature).
 **Affects:** cyrius 6.7.18.
 
