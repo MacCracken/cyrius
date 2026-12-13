@@ -8745,8 +8745,11 @@ describe<i32>(7);   # needs impl Show for i32
   called or not (6.7.15, the user's D5; through 6.7.14 it compiled and called the instance's own
   method). A `*T` field (`p: *T`), and a field whose type parameter has no bound, keep resolving per
   instance.
-- **`T: A + B`** requires every impl. A bound names a declared trait (an undeclared one is refused),
-  takes no type arguments, and goes on a generic's one or two type parameters (a third is refused
+- **`T: A + B`** requires every impl. A bound names a declared trait (an undeclared one is refused,
+  *unknown trait 'Shw' in the bound on type parameter 'T'*, and that is its one error: a method call on that
+  parameter no resolved trait of its bound declares, and the generic's scalar call, `&g` and `g<i64>(..)`, add
+  nothing — 6.7.20; through 6.7.19 they added *method 'show' is not in the bound* and *generic 'g' has no i64 (or
+  other scalar) instance*), takes no type arguments, and goes on a generic's one or two type parameters (a third is refused
   itself, 6.7.16); up to 8 per parameter.
 - **Every instantiation is checked**, and is refused when its type has no impl — naming the trait
   and the `impl` it needs: an inferred or explicit type argument, the **i64 base** an i64 call

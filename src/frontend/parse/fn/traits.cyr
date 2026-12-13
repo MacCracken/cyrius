@@ -1278,7 +1278,8 @@ fn _bnd_errm_at(S, ti, msg, len): i64 {
 
 # The bound block for the list `_capture_tparams` just read (`tp` its packed names), or 0 when it has
 # no bound. Each trait name is resolved here, once per definition: an undeclared one is refused.
-# Block: [0] count0, [1..8] trait indices; [9] count1, [10..17].
+# Block: [0] count0, [1..8] trait indices; [9] count1, [10..17]; [18] / [19] 1 when slot 0 / 1 named a trait it
+# refused (`_bnd_slot_refd`).
 # ⛔ 6.7.17 — each refusal here puts the panic latch back (as `_ctp_third`'s): it held through pass 1, which nothing
 # resyncs, so `fn c<U: Nope2>` swallowed the next generic's bound refusal and every later struct's field error.
 # A refused inner trait's stand-down keeps the latch it sets. CHANGELOG [6.7.17]
@@ -1299,7 +1300,9 @@ fn _bnd_make_r(S, tp): i64 {
         if (_ctp_badk == 4) { _bnd_err_at(S, bt, "a trait in a bound takes no type arguments: ", TOKVAL(S, bt), 0, 0 - 1); }
     }
     if (_ctp_n0 + _ctp_n1 == 0) { return 0; }
-    var blk = alloc(18 * 8);
+    var blk = alloc(20 * 8);
+    S64(blk + 144, 0);
+    S64(blk + 152, 0);
     var slot = 0;
     while (slot < 2) {
         var n = _ctp_n0;
@@ -1312,6 +1315,7 @@ fn _bnd_make_r(S, tp): i64 {
             var tx = 0 - 1;
             if (_tr_tab != 0) { tx = _tr_find(S, bn); }
             if (tx < 0) {
+                S64(blk + (18 + slot) * 8, 1);
                 if (_dl_refd_at(S, bn) == 1) { _panic = 1; _bnd_sd = 1; }   # 6.7.16: a refused (inner) trait's — its one error stands
                 else { _bnd_err_at(S, L64(_ctp_buf + (slot * 8 + k) * 16 + 8), "unknown trait ", bn, " in the bound on type parameter ", tpn); }
             } else {
@@ -1326,6 +1330,26 @@ fn _bnd_make_r(S, tp): i64 {
     _ctp_n0 = 0;
     _ctp_n1 = 0;
     return blk;
+}
+
+# ⛔ A BOUND THAT NAMED A TRAIT IT REFUSED IS NOT THE WHOLE CONTRACT THE SOURCE WROTE, so that name is its one error
+# (`fn g<T: Shw>(v: T)`): a method no resolved trait of the slot declares may be the refused trait's — consumed quietly
+# (`_bnd_site_miss`) — and the generic's stub refusal at a scalar call (`_refuse_gen_stub`) is the same name's cascade
+# (`v.show()` read as a struct use). A sibling module's trait is such a name under `cyrius lint`, which compiles one
+# module alone. CHANGELOG [6.7.20]
+fn _bnd_slot_refd(blk, slot): i64 { return L64(blk + (18 + slot) * 8); }
+# 1 = generic fi's bound named a trait it refused, in either slot.
+fn _bnd_fn_refd(S, fi): i64 {
+    var blk = GFBND(S, fi);
+    if (blk == 0) { return 0; }
+    if (L64(blk + 144) == 1) { return 1; }
+    return L64(blk + 152);
+}
+# A bounded call whose method (token mti, receiver at ri) no resolved trait of `slot` declares: refused by name — or,
+# when the slot named a trait it refused, consumed quietly (the method may be that trait's).
+fn _bnd_site_miss(S, blk, slot, ri, mti, tpn): i64 {
+    if (_bnd_slot_refd(blk, slot) == 1) { return _bs_add(S, mti, 0 - 1, 0, 0); }
+    return _bnd_site_refuse(S, ri, mti, 0 - 1, tpn);
 }
 
 # Scalar `conc` (-8 / -4 / -2 / -1, f64 -9) or struct sid: 1 iff `tn` names that type.
@@ -1563,7 +1587,7 @@ fn _bnd_site(S, tp, blk, i, r): i64 {
         k = k + 1;
     }
     var tpn = ((tp >> (slot * 32)) & 0xFFFFFFFF) - 1;
-    if (hit < 0) { return _bnd_site_refuse(S, i, i + 2, 0 - 1, tpn); }
+    if (hit < 0) { return _bnd_site_miss(S, blk, slot, i, i + 2, tpn); }
     _bs_add(S, i + 2, hit, tpn, L64(_bnr_tab + r * 24 + 16));
     return 0;
 }
@@ -1718,7 +1742,7 @@ fn _bnd_fsite(S, fi, blk, open, i): i64 {
         }
         k = k + 1;
     }
-    if (hit < 0) { return _bnd_site_refuse(S, i, i + 4, 0 - 1, tpn); }
+    if (hit < 0) { return _bnd_site_miss(S, blk, slot, i, i + 4, tpn); }
     _bs_add(S, i + 4, hit, tpn, 0);
     return 0;
 }
