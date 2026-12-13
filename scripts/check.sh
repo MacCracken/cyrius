@@ -1973,11 +1973,15 @@ _chk_gate "$ROOT/tests/gates/codegen/stack_param_homing_matrix.sh"
 # twin's cx rows). Hardware: tests/tcyr/crossos/wide_call_stack_unwind.tcyr.
 _chk_gate "$ROOT/tests/gates/codegen/wide_call_stack_unwind.sh"
 
-# 6.7.20 (D4, A64-PEEP): the aarch64 stack-machine shuttles fold — a one-word right operand goes
-# straight into x1 (push / mov / pop dropped), with every frontend result stamp inside the fold voided
-# (`x + ok` read as a bool otherwise). Words derived in the shell, a census, qemu runs (exit 77
-# without qemu), the bool refusals against x86, the stamp list against the frontend's `= GCP(S)`.
-# Hardware: tests/tcyr/crossos/binop_one_word_operand.tcyr.
+# 6.7.20 (D4, A64-PEEP): the aarch64 stack-machine shuttles fold, three ways. (a) A one-word right
+# operand goes straight into x1 (push / mov / pop dropped), with every frontend result stamp inside
+# the fold voided (`x + ok` read as a bool otherwise) — rows A1-A5. (b) A comparison used as a
+# condition branches on its own flags, `cmp; cset; b.<!c>` (the `cmp x0, #0` after the cset goes),
+# with EPATCH clearing `_flags_cp` so a label's other path keeps its test — rows B1-B3. (c) A call's
+# last argument is `mov xN, x0`, not a back-to-back push / `ldr xN` — rows C1-C2. Words derived in
+# the shell, censuses, qemu runs (exit 77 without qemu), the bool refusals against x86, the stamp
+# list against the frontend's `= GCP(S)`. Hardware: tests/tcyr/crossos/binop_one_word_operand.tcyr,
+# branch_on_comparison.tcyr and call_last_argument_register.tcyr.
 _chk_gate "$ROOT/tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh"
 
 # 6.7.20: `cycc --emit-js` never cuts its output at a size cap. `_ej` dropped every byte past a
