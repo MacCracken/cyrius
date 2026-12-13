@@ -1452,6 +1452,9 @@ _chk_gate "$ROOT/tests/gates/codegen/simd_valueform_no_avx_transition.sh"
 # state (OSXSAVE, AVX, XCR0 bits 2:1) and leaf 7 exists — or the ymm kernel they gate dies with
 # SIGILL (qemu-x86_64 -cpu max,-xsave / Haswell,level=4,-avx2 / max,level=0 rows).
 _chk_gate "$ROOT/tests/gates/platform/simd_avx2_os_check.sh"
+# 6.7.20: sakshi's invariant-TSC probe answers 0 where the CPU answers no leaf 0x80000007 (sakshi 2.7.1,
+# refolded): under a capped `xlevel` EDX bit 8 was another leaf's (qemu-x86_64 level=1,xlevel=… rows).
+_chk_gate "$ROOT/tests/gates/platform/sakshi_invariant_tsc_capped_leaf.sh"
 
 # v6.5.63: `#inline` must actually inline, must WARN when it cannot, and must not change results.
 # The directive had NO handler anywhere in src/ until now — it lexed as a comment and did nothing,
