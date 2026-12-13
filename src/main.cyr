@@ -666,11 +666,11 @@
 
 # x86_64 syscall number constants (used by shared cc/ modules). An agnos build takes agnos's own
 # (lib/syscalls.cyr defines them again there: with Linux's values that was four "redefined with
-# conflicting value" warnings, as main_cx.cyr had); SYS_BRK stays 12, which agnos answers as
-# sync(), so this driver's arena is refused by name there — it is no agnos compiler (cycc_cx
-# is). CHANGELOG [6.7.16]
+# conflicting value" warnings, as main_cx.cyr had). CHANGELOG [6.7.16] No SYS_BRK on agnos: its 12
+# is sync(), and the agnos cycc maps its arena with mmap#27 (the heap block below), so a brk
+# there would not compile. CHANGELOG [6.7.20]
 #ifdef CYRIUS_TARGET_AGNOS
-enum Sys { SYS_READ = 5; SYS_WRITE = 1; SYS_OPEN = 7; SYS_CLOSE = 6; SYS_BRK = 12; SYS_EXIT = 0; }
+enum Sys { SYS_READ = 5; SYS_WRITE = 1; SYS_OPEN = 7; SYS_CLOSE = 6; SYS_EXIT = 0; }
 #else
 enum Sys { SYS_READ = 0; SYS_WRITE = 1; SYS_OPEN = 2; SYS_CLOSE = 3; SYS_BRK = 12; SYS_EXIT = 60; }
 #endif
@@ -762,6 +762,8 @@ var _vn = 0;
 # instead (_ARGV_FLAGS_MACHO, src/common/util.cyr). See issue
 # 2026-06-02-macos-x86-release-no-compiler.md.
 #else
+# Linux reads /proc/self/cmdline; agnos, which has none, gets the same bytes copied off its init
+# stack (_cmdline_read's agnos arm), so every flag below works there too. CHANGELOG [6.7.20]
 _vn = _cmdline_read();
 _vbuf = _cmdline_buf;
 #endif
@@ -887,7 +889,19 @@ if (S < 0x100000) {
     syscall(1, 2, "cycc: mmap heap init failed\n", 28);
     syscall(60, 1);
 }
-#else
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+# agnos has no brk (its syscall 12 is sync(), which answers 0): userspace memory comes from
+# mmap#27 (length only; the kernel picks the base; zero-filled; 0 = failure), as main_cx.cyr's
+# agnos arm and lib/alloc_agnos.cyr take it. CHANGELOG [6.7.20]
+var S = syscall(27, 0xF600000);
+if (S < 0x100000) {
+    syscall(SYS_WRITE, 2, "error: cannot map the 246 MiB compiler arena (agnos mmap refused it)\n", 69);
+    syscall(SYS_EXIT, 1);
+}
+#endif
+#ifndef CYRIUS_TARGET_MACOS
+#ifndef CYRIUS_TARGET_AGNOS
 var S = syscall(SYS_BRK, 0);
 # v6.4.82: the brk no longer covers any TS region — the TS arena is
 # `alloc(TS_HEAP_SIZE)` and is taken only when a TS mode is active, so a normal
@@ -906,6 +920,7 @@ if (_arena_top < S + 0xF600000) {
     syscall(SYS_EXIT, 1);
 }
 #endif
+#endif
 
 # Zero scratch state (v5.8.63 extraction; see src/common/util.cyr for slot list)
 _HEAP_INIT_SCRATCH(S);
@@ -916,7 +931,16 @@ _HEAP_INIT_SCRATCH(S);
 # extension so its _heap_base sits past the fixed-heap region.
 # Keeping the explicit alloc_init over alloc.cyr's lazy-init for
 # narrower failure mode.
+# agnos: lib/alloc_agnos.cyr's alloc_init answers 0 when agnos refuses its first chunk (the Linux,
+# macOS and Windows peers exit by name there), and the vec_new below faulted on it. CHANGELOG [6.7.20]
+#ifdef CYRIUS_TARGET_AGNOS
+if (alloc_init() == 0) {
+    syscall(SYS_WRITE, 2, "error: cannot map the compiler's heap (agnos mmap refused it)\n", 62);
+    syscall(SYS_EXIT, 1);
+}
+#else
 alloc_init();
+#endif
 rp_vec = vec_new();
 # The region bases + caps, shared by six drivers. CHANGELOG [6.6.20]
 include "src/common/heap_regions.cyr"

@@ -197,7 +197,9 @@ atomic::atomic_cas/3
 atomic::atomic_fence/0
 atomic::atomic_fetch_add/2
 atomic::atomic_load/1
+atomic::atomic_load_acquire/1
 atomic::atomic_store/2
+atomic::atomic_store_release/2
 audit_walk::audit_doc_walk/2
 audit_walk::audit_fmt_walk/2
 audit_walk::audit_lint_walk/2

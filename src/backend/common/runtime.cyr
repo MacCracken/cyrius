@@ -215,12 +215,21 @@ fn _emit_sym_dump(S, base, skip): i64 {
     var sym_path = _read_env("CYRIUS_SYMS");
     if (sym_path == 0) { return 0; }
     var symfd = 0;
+    # agnos: its open#7 is open(name, namelen, flags) (READFILE's `_rf_open`, lex.cyr), flags
+    # AO_WRONLY | AO_CREAT | AO_TRUNC = 0x301; the openat shape below named no file there (the
+    # name was -100), so the agnos cycc wrote no CYRIUS_SYMS dump and said nothing. CHANGELOG [6.7.20]
+    #ifdef CYRIUS_TARGET_AGNOS
+    var sn = 0;
+    while (load8(sym_path + sn) != 0) { sn = sn + 1; }
+    symfd = syscall(SYS_OPEN, sym_path, sn, 0x301);
+    #else
     if (SYS_OPEN == 2) { symfd = syscall(SYS_OPEN, sym_path, 0x241, 0x1A4); }
     # The openat shim is dead in a PE compiler (main_win.cyr declares SYS_OPEN = 2) and its
     # 4-argument open is not a PE route, so it drew a "not routed" warning in every cycc.exe
     # build — noise that hides a real unrouted call. Compiled out there. CHANGELOG [6.6.20]
     #ifndef CYRIUS_TARGET_WIN
     else { symfd = syscall(SYS_OPEN, 0 - 100, sym_path, 0x241, 0x1A4); }
+    #endif
     #endif
     if (symfd < 0) { return 0; }
     var sym_fnc = GFNC(S);

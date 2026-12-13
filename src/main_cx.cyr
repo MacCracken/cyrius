@@ -199,8 +199,17 @@ if (S < 0x100000) {
 # Zero scratch state (v5.8.63 extraction; see src/common/util.cyr for slot list)
 _HEAP_INIT_SCRATCH(S);
 
-# v6.0.7 — init alloc and assign rp_vec (return-patch storage).
+# v6.0.7 — init alloc and assign rp_vec (return-patch storage). agnos: lib/alloc_agnos.cyr's
+# alloc_init answers 0 when agnos refuses its first chunk (the other peers exit by name there), and
+# the vec_new below faulted on it. CHANGELOG [6.7.20]
+#ifdef CYRIUS_TARGET_AGNOS
+if (alloc_init() == 0) {
+    syscall(SYS_WRITE, 2, "error: cannot map the compiler's heap (agnos mmap refused it)\n", 62);
+    syscall(SYS_EXIT, 1);
+}
+#else
 alloc_init();
+#endif
 rp_vec = vec_new();
 # Phase 0 (v6.2.0): growable fn-tables — bases start AT the original fixed
 # offsets; mask + cap are set below (4095 / 2048 since v6.5.40 / v6.5.51; REGFN grows

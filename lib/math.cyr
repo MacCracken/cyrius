@@ -1297,7 +1297,8 @@ fn _f64p_exact(s, n, xe, neg): i64 {
 
 # Parse a decimal number to an f64 bit pattern, reading at most `n` bytes from `s`
 # and stopping at the first non-number byte. Handles sign, integer/fraction, e/E
-# exponent, Inf/NaN. The exponent accumulator SATURATES (no O(exp) loop -> no DoS).
+# exponent, Inf/NaN. The exponent accumulator SATURATES past the mantissa text's length
+# + 400 (no O(exp) loop -> no DoS), so any exponent whose sum is in range is exact.
 # Any n/N start reads as NaN and any i/I start as +/-Inf (bayan's JSON leniency),
 # so this core stays internal: f64_parse_n is the public bounded entry and screens
 # those starts first with the strict front (bayan keeps its leniency on its side).
@@ -1359,9 +1360,14 @@ fn _f64_parse_n(s, n): i64 {
         var esign = 1;
         if (i < n && load8(s + i) == 45) { esign = 0 - 1; i = i + 1; }
         elif (i < n && load8(s + i) == 43) { i = i + 1; }
+        # SATURATE past any offset the mantissa text can make (|dexp| and tier 3's |dp|
+        # are at most its length), not at a fixed bound: an exponent cut short there still
+        # puts |dexp + xe| past 400, where both gross gates answer 0 or inf, and the loop
+        # stays O(n) with no O(exp) work -> no DoS. CHANGELOG [6.7.20]
+        var cap = (me - ms) + 400;
         var ev = 0;
         while (i < n && load8(s + i) >= 48 && load8(s + i) <= 57) {
-            if (ev < 100000) { ev = ev * 10 + (load8(s + i) - 48); }   # SATURATE -> no DoS
+            if (ev <= cap) { ev = ev * 10 + (load8(s + i) - 48); }
             i = i + 1;
         }
         xe = esign * ev;
@@ -1392,9 +1398,11 @@ fn _f64_parse_n(s, n): i64 {
 # n = 2, "na" is 0), any other n/N/i/I start -> 0. Otherwise digits, an optional
 # fraction and an optional e/E exponent; the scan stops at n or the first
 # non-number byte (a NUL inside the span is one). No digits, or n <= 0 -> 0;
-# "-0" -> -0.0. The exponent accumulator saturates at 100000 (CHANGELOG [6.4.69]:
-# "1e100000000" used to burn ~237 ms in an O(exp) loop), so the cost is O(n) and
-# tier 3's scaling is bounded by the gross range gates (|dp| <= 330).
+# "-0" -> -0.0. The exponent is exact whenever the value is finite and nonzero: its
+# accumulator saturates only past the mantissa text's length + 400, where the value is
+# 0 or +/-Inf whatever the remaining digits (CHANGELOG [6.7.20]). The cost is O(n),
+# with no O(exp) loop (CHANGELOG [6.4.69]), and tier 3's scaling is bounded by the
+# gross range gates (|dp| <= 330).
 fn f64_parse_n(s, n): i64 { return _f64p_strict_n(s, n); }
 
 # Parse a NUL-terminated cstring to the correctly rounded f64 bit pattern: the

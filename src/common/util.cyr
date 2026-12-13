@@ -4294,15 +4294,16 @@ fn _HEAP_INIT_SCRATCH(S): i64 {
 # that cannot be mapped or read, is refused by name: a cut copy is never scanned. Not a
 # top-level `var b[N]`: cybs sizes one as N bytes where cycc gives N * 8, and gen1 runs this.
 # CHANGELOG [6.7.16]
-# agnos has no /proc: its argv is on the init stack (_ARGV_FLAGS_MACHO below), and this
-# reader's open is Linux-shaped (agnos's 7 is open(name, namelen), its 9 mkdir), so an agnos
-# build answers 0 at once and opens nothing. CHANGELOG [6.7.16]
+# agnos has no /proc, and this reader's open is Linux-shaped (agnos's 7 is open(name, namelen),
+# its 9 mkdir): an agnos build copies the same bytes off its init stack (_cmdline_agnos) and
+# opens nothing, so src/main.cyr's agnos cycc reads every flag its Linux build reads.
+# CHANGELOG [6.7.20]
 #ifndef CYRIUS_TARGET_MACOS
 #ifndef CYRIUS_TARGET_WIN
 var _cmdline_buf = 0;
 fn _cmdline_read(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
-    return 0;
+    return _cmdline_agnos();
     #endif
     var fd = 0;
     if (SYS_OPEN == 2) { fd = syscall(SYS_OPEN, "/proc/self/cmdline", 0, 0); }
@@ -4326,10 +4327,57 @@ fn _cmdline_read(): i64 {
 fn _cmdline_refuse(why): i64 {
     PRSTR("error: ");
     PRSTR(why);
+    #ifdef CYRIUS_TARGET_AGNOS
+    PRSTR(" (agnos's argv is copied whole off its init stack; a cut copy is never scanned)\n");
+    #else
     PRSTR(" (/proc/self/cmdline is read whole; a cut copy is never scanned)\n");
+    #endif
     _die(1);
     return 0;
 }
+
+#ifdef CYRIUS_TARGET_AGNOS
+# agnos: argv[0 .. argc) copied off the init stack its entry landing parks in r15 (_macho_x28
+# below; argc and argv inline, lib/args_agnos.cyr's layout) into a 2 MiB mapping from agnos's
+# mmap#27 (length only, zero-filled, 0 = failure) — /proc/self/cmdline's layout and bound: a
+# NUL after each argument, a 0 after the last, a line of 2 MiB or more refused by name. argv[0]
+# alone carries no flag, so a plain `cycc` maps nothing for it (0, as when /proc is absent).
+# CHANGELOG [6.7.20]
+fn _cmdline_agnos(): i64 {
+    var base = _macho_x28();
+    if (base == 0) { return 0; }
+    var argc = load64(base);
+    if (argc < 2) { return 0; }
+    if (argc > 4096) { return 0; }
+    var b = syscall(27, 2097152);
+    if (b < 4096) { _cmdline_refuse("cannot map 2 MiB to copy the command line"); }
+    var n = 0;
+    var i = 0;
+    while (i < argc) {
+        var p = load64(base + 8 + i * 8);
+        if (p == 0) { break; }
+        n = _cmdline_agnos_arg(b, n, p);
+        i = i + 1;
+    }
+    _cmdline_buf = b;
+    return n;
+}
+
+# One argument at `p` and its NUL, copied to `b + n`; returns the new length. Byte 2097151 is
+# never written, so the copy always ends in a 0, as the /proc read's does.
+fn _cmdline_agnos_arg(b, n, p): i64 {
+    var j = 0;
+    var c = 1;
+    while (c != 0) {
+        c = load8(p + j);
+        if (n >= 2097151) { _cmdline_refuse("the command line is longer than 2097151 bytes"); }
+        store8(b + n, c);
+        n = n + 1;
+        j = j + 1;
+    }
+    return n;
+}
+#endif
 #endif
 #endif
 

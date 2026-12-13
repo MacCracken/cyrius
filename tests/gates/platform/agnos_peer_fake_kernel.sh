@@ -57,8 +57,20 @@
 # directory holding a cyrius.cyml exits 4 (C1 C2 C4 C6 C8 FAIL). 6.7.16 review.
 # C9: _read_env's envp walk stops after 256 entries on agnos (lib/args_agnos.cyr's bound). Mutant
 # measured: the bound removed -> the knob after 300 entries is read (11; C9 FAIL). 6.7.16 review.
-# C7: main.cyr's agnos build. Mutants measured: _cmdline_read's agnos return removed -> its first
-# syscall is `sc 7 -100 …` (C7 FAIL); main.cyr's Linux enum alone -> 4 duplicate-symbol warnings.
+# C7 (6.7.20): src/main.cyr built for agnos IS the native agnos cycc
+# (issues/2026-12-10-agnos-native-cycc-asks-brk-for-its-arena.md): its arena is mmap#27 and it reads
+# its command line off the init stack, so each flag gives the Linux cycc's answer and bytes. Mutants
+# measured: main.cyr + util.cyr at 6.7.19 (the arena asked brk#12; _cmdline_read answered 0) ->
+# C7a-C7i FAIL (9); the arena asking 12 again -> C7b-C7g FAIL (6); _cmdline_read's agnos arm answering
+# 0 -> C7a (it compiled stdin and wrote an ELF), C7c-C7g, C7i, C7j FAIL (8); the copy's bound
+# removed, or at 2097152 -> C7g FAIL (a 2097152-byte line read). main.cyr's Linux enum alone (6.7.16)
+# -> 4 duplicate-symbol warnings (C7). C7j: driver_input.cyr's agnos arm removed (the openat shape
+# again) -> FAIL, each `<flag> <file>` exit 1 "cannot open"; stdin and the missing file still pass.
+# C7k / C10 (6.7.20): the agnos drivers' alloc_init check removed -> signal 11 (C7k, C10 FAIL).
+# C7l (6.7.20): the agnos self-host fixpoint. Mutant measured: the arena asking 12 again -> exit 1 (C7l
+# FAIL, beside C7b-C7g).
+# C7m (6.7.20): runtime.cyr _emit_sym_dump's agnos arm removed (the openat shape again) -> FAIL, the
+# CYRIUS_SYMS open logged as `sc 7 -100 <ptr> 577 420` and no dump written.
 # C3 / C4: the agnos cycc_cx reads its flags off the init stack — `--version` prints the version
 # and exits 0 with no open#7; `--syntax-only` lets an unresolved name compile. Mutant measured: the
 # /proc/self/cmdline arm restored (main_cx.cyr's agnos `_cx_cmdline_flags()`, _cmdline_read with
@@ -766,6 +778,12 @@ if [ "$cxok" = 1 ]; then
     check "C2 a refused preprocessor buffer (mmap#27 of 24 MiB answers 0) is named: exit 1" \
         "txt 2 error: cannot map the preprocessor's 24 MiB source buffer| / exit 1" \
         "$(awk '$1 == "txt" && $2 == 2 { print; exit }' "$T/c2.log") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c2.log")"
+    # C10: the heap's first chunk refused (every 2 MiB mmap#27 answers 0; the 246 MiB arena is mapped
+    # first) is named: lib/alloc_agnos.cyr's alloc_init answers 0 there, and the first vec_new faulted.
+    env -i "$T/sct" "$T/cxag" clicl < "$T/c7.cyr" > "$T/c10.log" 2>&1 || true
+    check "C10 a refused first heap chunk (mmap#27 of 2 MiB answers 0) is named, not a fault: exit 1" \
+        "txt 2 error: cannot map the compiler's heap (agnos mmap refused it)| / exit 1" \
+        "$(awk '$1 == "txt" && $2 == 2 { print; exit }' "$T/c10.log") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c10.log")"
     # The flags come off the init stack (the tracer hands the child its arguments): agnos has no
     # /proc/self/cmdline. issues/archived/2026-10-19-cx-agnos-arm-reads-flags-from-proc-agnos-lacks.md
     env -i "$T/sct" "$T/cxag" cli --version < /dev/null > "$T/c3.log" 2>&1 || true
@@ -827,15 +845,145 @@ if [ "$cxok" = 1 ]; then
         "warning: cyrius.cyml pins 0.0.1 but cycc is $pdv / exit 0 | error: cyrius.cyml pins 0.0.1 but cycc is $pdv / exit 1 | 0 / exit 0" \
         "$(awk '$1 == "txt" && $2 == 2 { sub(/^txt 2 /, ""); printf "%s", $0 }' "$T/c8.log" | grep -o "^warning: cyrius.cyml pins 0.0.1 but cycc is [^ ]*") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c8.log") | $(awk '$1 == "txt" && $2 == 2 { sub(/^txt 2 /, ""); printf "%s", $0 }' "$T/c8s.log" | grep -o "^error: cyrius.cyml pins 0.0.1 but cycc is [^ ]*") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c8s.log") | $(grep -c 'pins 0.0.1' "$T/c8n.log" || true) / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c8n.log")"
 fi
-# C7: src/main.cyr built for agnos is no agnos compiler (its arena is brk, which agnos answers as
-# sync()), but it builds without the duplicate-symbol warnings and its first act is that arena —
-# refused by name — not a Linux-shaped open of /proc/self/cmdline (_cmdline_read answers 0 there).
+# ── axis 14, C7 — src/main.cyr built for agnos: the native agnos cycc (6.7.20) ──────────────────
+# issues/2026-12-10-agnos-native-cycc-asks-brk-for-its-arena.md. Its arena was brk — agnos's 12 is
+# sync(), which answers 0 — so every run stopped at "cannot map the 246 MiB compiler arena (brk
+# refused it…)", exit 1; it is mmap#27 now, as main_cx.cyr's. And _cmdline_read answered 0 on agnos
+# (no /proc), so every flag was ignored; it copies argv off the init stack now, and each flag gives
+# the Linux cycc's answer and output. Run under the cli mode, from $T/m7 (its include and its
+# cyrius.cyml probe are served from there); the Linux cycc ($CC) is the reference.
+echo "axis 14, C7 — src/main.cyr built for agnos compiles under the fake kernel (6.7.20):"
 if CYRIUS_TARGET_AGNOS=1 "$CC" < src/main.cyr > "$T/mag" 2> "$T/mag.err"; then
     chmod +x "$T/mag"
-    env -i "$T/sct" "$T/mag" cli --version < /dev/null > "$T/c7.log" 3> /dev/null 2>&1 || true
-    check "C7 main.cyr for agnos: 0 duplicate-symbol warnings; first syscall brk#12, the arena refused by name, exit 1" \
-        "0 | sc 12 | 1 | exit 1" \
-        "$(grep -c "^warning.*duplicate symbol" "$T/mag.err" || true) | $(awk '$1 == "sc" { print $1, $2; exit }' "$T/c7.log") | $(grep -c "cannot map the 246 MiB compiler arena" "$T/c7.log" || true) | $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c7.log")"
+    x7() { awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$1"; }
+    e7() { awk '$1 == "txt" && $2 == 2 { sub(/^txt 2 /, ""); printf "%s", $0 }' "$1"; }
+    ag7() { _l=$1; _o=$2; shift 2; (cd "$T/m7" && env -i "$T/sct" "$T/mag" "$@" > "$T/$_l" 3> "$_o" 2>&1) || true; }
+    li7() { (cd "$T/m7" && env -i "$CC" "$@" 2> /dev/null); }
+    mkdir -p "$T/m7"
+    printf 'var x = 7;\nsyscall(60, x);\n' > "$T/m7/c7.cyr"
+    printf 'var x = nope;\n' > "$T/m7/c4.cyr"
+    printf 'fn f(): i64 { return g(); }\nsyscall(60, f());\n' > "$T/m7/undef.cyr"
+    printf 'pub fn dup(): i64 { return 1; }\n' > "$T/m7/a.cyr"
+    printf 'include "a.cyr"\npub fn dup(): i64 { return 2; }\nsyscall(60, dup());\n' > "$T/m7/dup.cyr"
+    check "C7 main.cyr for agnos builds without a warning (no SYS_BRK there: its 12 is sync)" "0" \
+        "$(grep -c '^warning' "$T/mag.err" || true)"
+    ag7 c7a.log /dev/null cli --version < /dev/null
+    check "C7a \`cycc --version\` writes the version to fd 1 and exits 0, opening nothing; its first call copies argv (mmap#27, 2 MiB)" \
+        "txt 1 $("$CC" --version | tr '\n' '|') / exit 0 / 0 open#7 / sc 27 2097152" \
+        "$(awk '$1 == "txt" { print; exit }' "$T/c7a.log") / $(x7 "$T/c7a.log") / $(awk '$1 == "sc" && $2 == 7 { c++ } END { print c + 0 }' "$T/c7a.log") open#7 / $(awk '$1 == "sc" { print $1, $2, $3; exit }' "$T/c7a.log")"
+    ag7 c7b.log "$T/c7b.out" cli < "$T/m7/c7.cyr"
+    li7 < "$T/m7/c7.cyr" > "$T/c7bl.out"
+    vm=x; [ -s "$T/c7b.out" ] && { chmod +x "$T/c7b.out"; vm=0; "$T/c7b.out" || vm=$?; }
+    same=no; [ -s "$T/c7b.out" ] && cmp -s "$T/c7b.out" "$T/c7bl.out" && same=yes
+    check "C7b it compiles \`var x = 7; syscall(60, x);\`: exit 0, no #9 / #11 / #12, the Linux cycc's bytes, runs to 7" \
+        "exit 0 | 0 | yes | 7" \
+        "$(x7 "$T/c7b.log") | $(awk '$1 == "sc" && ($2 == 9 || $2 == 11 || $2 == 12) { c++ } END { print c + 0 }' "$T/c7b.log") | $same | $vm"
+    ag7 c7c.log /dev/null cli --syntax-only < "$T/m7/c4.cyr"
+    ag7 c7cn.log /dev/null cli < "$T/m7/c4.cyr"
+    check "C7c \`--syntax-only\` is seen: an unresolved name compiles (exit 0); without it, exit 1 naming it" \
+        "exit 0 / exit 1 undefined variable 'nope'" \
+        "$(x7 "$T/c7c.log") / $(x7 "$T/c7cn.log") $(e7 "$T/c7cn.log" | grep -o "undefined variable 'nope'")"
+    ag7 c7d.log "$T/c7d.out" cli --allow-undef < "$T/m7/undef.cyr"
+    li7 --allow-undef < "$T/m7/undef.cyr" > "$T/c7dl.out"
+    ag7 c7dn.log /dev/null cli < "$T/m7/undef.cyr"
+    same=no; [ -s "$T/c7d.out" ] && cmp -s "$T/c7d.out" "$T/c7dl.out" && same=yes
+    check "C7d \`--allow-undef\` is seen: a reachable undefined fn builds (exit 0, the Linux cycc's bytes); without it, exit 1 refusing" \
+        "exit 0 yes / exit 1 1" \
+        "$(x7 "$T/c7d.log") $same / $(x7 "$T/c7dn.log") $(e7 "$T/c7dn.log" | grep -c 'pass --allow-undef to downgrade')"
+    ag7 c7e.log /dev/null cli --strict < "$T/m7/dup.cyr"
+    ag7 c7en.log "$T/c7en.out" cli < "$T/m7/dup.cyr"
+    li7 < "$T/m7/dup.cyr" > "$T/c7enl.out"
+    same=no; [ -s "$T/c7en.out" ] && cmp -s "$T/c7en.out" "$T/c7enl.out" && same=yes
+    check "C7e \`--strict\` is seen: one public fn in two files is refused (exit 1); without it, exit 0 and the Linux cycc's bytes" \
+        "exit 1 1 / exit 0 yes" \
+        "$(x7 "$T/c7e.log") $(e7 "$T/c7e.log" | grep -c 'under --strict two files may not define one public fn') / $(x7 "$T/c7en.log") $same"
+    ag7 c7f.log "$T/c7f.out" cli --pie < "$T/m7/c7.cyr"
+    li7 --pie < "$T/m7/c7.cyr" > "$T/c7fl.out"
+    same=no; [ -s "$T/c7f.out" ] && cmp -s "$T/c7f.out" "$T/c7fl.out" && same=yes
+    check "C7f \`--pie\` is seen: exit 0, the Linux cycc's --pie bytes (e_type ET_DYN)" \
+        "exit 0 yes 3" \
+        "$(x7 "$T/c7f.log") $same $(od -An -tu2 -j16 -N2 "$T/c7f.out" 2> /dev/null | tr -d ' ')"
+    # C7j: the TypeScript modes, from stdin and with their input named after the flag. The named file
+    # opens in agnos's shape, open#7(name, namelen, flags) (READFILE's _rf_open): the openat shape
+    # (`sc 7 -100 <ptr> 0 0`) named no file there, so every `<flag> <file>` was "cannot open".
+    printf 'let x: number = 1;\nfunction f(a: number): number { return a + 1; }\n' > "$T/m7/t.ts"
+    tsr=""
+    for fl in --lex-ts --parse-ts --emit-js; do
+        ag7 c7j.log "$T/c7j.out" cli "$fl" t.ts < /dev/null
+        lrc=0; li7 "$fl" t.ts < /dev/null > "$T/c7jl.out" || lrc=$?
+        same=no; cmp -s "$T/c7j.out" "$T/c7jl.out" && same=yes
+        tsr="$tsr$fl $(x7 "$T/c7j.log") $same ($lrc); "
+    done
+    ag7 c7js.log "$T/c7js.out" cli --emit-js < "$T/m7/t.ts"
+    li7 --emit-js < "$T/m7/t.ts" > "$T/c7jsl.out"
+    same=no; [ -s "$T/c7js.out" ] && cmp -s "$T/c7js.out" "$T/c7jsl.out" && same=yes
+    ag7 c7jm.log /dev/null cli --parse-ts nofile.ts < /dev/null
+    check "C7j --lex-ts / --parse-ts / --emit-js <file> and --emit-js < stdin give the Linux cycc's exit and bytes; a missing file is named" \
+        "--lex-ts exit 0 yes (0); --parse-ts exit 0 yes (0); --emit-js exit 0 yes (0); | stdin exit 0 yes | error: cannot open 'nofile.ts'| / exit 1" \
+        "$tsr| stdin $(x7 "$T/c7js.log") $same | $(e7 "$T/c7jm.log") / $(x7 "$T/c7jm.log")"
+    # C7g: the copy keeps the /proc reader's bound — a line of 2097151 bytes (argv[0] and every NUL
+    # counted) is read, one of 2097152 is refused by name. A line that long needs a stack rlimit
+    # past 8 MiB (Linux caps argv at a quarter of it), so the run raises it in its own subshell.
+    A7=$(head -c 131000 /dev/zero | tr '\0' a)
+    big7() {   # big7 <log> <bytes>: run `cli <args>` on a command line of exactly <bytes> bytes
+        _bl=$1
+        _lp=$(printf '%s' "$T/mag" | wc -c)
+        _rest=$(($2 - _lp - 2))
+        _n=$((_rest / 131001))
+        _tl=$(head -c $((_rest - _n * 131001)) /dev/zero | tr '\0' b)
+        set --
+        _i=0; while [ "$_i" -lt "$_n" ]; do set -- "$@" "$A7"; _i=$((_i + 1)); done
+        (ulimit -s 65536 && cd "$T/m7" && env -i "$T/sct" "$T/mag" cli "$@" "$_tl" < c7.cyr > "$T/$_bl" 3> /dev/null 2>&1) || true
+    }
+    if (ulimit -s 65536) 2> /dev/null; then
+        big7 c7g1.log 2097151
+        big7 c7g2.log 2097152
+        check "C7g a command line of 2097151 bytes is read (exit 0); one of 2097152 is refused by name (exit 1)" \
+            "exit 0 / error: the command line is longer than 2097151 bytes (agnos's argv is copied whole off its init stack; a cut copy is never scanned)| / exit 1" \
+            "$(x7 "$T/c7g1.log") / $(e7 "$T/c7g2.log") / $(x7 "$T/c7g2.log")"
+    else
+        echo "  SKIP (named): C7g — this shell cannot raise its stack rlimit to 64 MiB (hard limit $(ulimit -Hs)), so no 2 MiB command line can be passed"
+    fi
+    # C7h / C7i: a refused mapping is named, never a fault — the arena (the mode's 246 MiB mmap#27
+    # answers 0) and the command-line copy (its 2 MiB mmap#27, the first call, answers 0).
+    ag7 c7h.log /dev/null cliar < "$T/m7/c7.cyr"
+    check "C7h a refused arena (mmap#27 of 246 MiB answers 0) is named: exit 1" \
+        "error: cannot map the 246 MiB compiler arena (agnos mmap refused it)| / exit 1" \
+        "$(e7 "$T/c7h.log") / $(x7 "$T/c7h.log")"
+    ag7 c7i.log /dev/null clicl --version < /dev/null
+    check "C7i a refused command-line copy (mmap#27 of 2 MiB answers 0) is named: exit 1" \
+        "error: cannot map 2 MiB to copy the command line (agnos's argv is copied whole off its init stack; a cut copy is never scanned)| / exit 1" \
+        "$(e7 "$T/c7i.log") / $(x7 "$T/c7i.log")"
+    # C7l: the whole compiler on agnos — the agnos cycc, run with CYRIUS_TARGET_AGNOS=1, compiles
+    # src/main.cyr (its ~100 includes opened through agnos's open#7, served from the tree) to its own
+    # bytes, the ones the Linux cycc builds for agnos: the agnos self-host fixpoint. (~10 s: the
+    # tracer copies every source byte into the child.)
+    (env -i CYRIUS_TARGET_AGNOS=1 "$T/sct" "$T/mag" cli < src/main.cyr > "$T/c7l.log" 3> "$T/c7l.out" 2>&1) || true
+    same=no; [ -s "$T/c7l.out" ] && cmp -s "$T/c7l.out" "$T/mag" && same=yes
+    check "C7l the agnos cycc compiles src/main.cyr for agnos to its own bytes (the agnos self-host fixpoint)" \
+        "exit 0 yes" "$(x7 "$T/c7l.log") $same"
+    # C7k: with no argument nothing is copied, so the first 2 MiB mmap#27 is the heap's first chunk
+    # (lib/alloc_agnos.cyr's alloc_init answers 0 for it; the driver refuses that by name).
+    ag7 c7k.log /dev/null clicl < "$T/m7/c7.cyr"
+    check "C7k a refused first heap chunk (mmap#27 of 2 MiB answers 0) is named, not a fault: exit 1" \
+        "error: cannot map the compiler's heap (agnos mmap refused it)| / exit 1" \
+        "$(e7 "$T/c7k.log") / $(x7 "$T/c7k.log")"
+    # C7m: the CYRIUS_SYMS dump opens its file in agnos's open#7(name, namelen, flags) shape, flags
+    # AO_WRONLY | AO_CREAT | AO_TRUNC = 0x301 (769): the openat shape (`sc 7 -100 <ptr> 577 420`)
+    # named no file there, so no dump was written and nothing said so. The tracer opens a name
+    # read-only, so syms.txt is made first; its write#1s on the fd it answers are logged (`txt <fd>`),
+    # and they spell the Linux cycc's dump of the same program, byte for byte.
+    printf 'fn seven(): i64 { return 7; }\nfn eight(): i64 { return 8; }\nsyscall(60, seven() + eight());\n' > "$T/m7/syms.cyr"
+    : > "$T/m7/syms.txt"
+    (cd "$T/m7" && env -i CYRIUS_SYMS=syms.txt "$T/sct" "$T/mag" cli < syms.cyr > "$T/c7m.log" 3> /dev/null 2>&1) || true
+    (cd "$T/m7" && env -i CYRIUS_SYMS="$T/c7ml.syms" "$CC" < syms.cyr > /dev/null 2>&1) || true
+    mfd=$(awk '$1 == "sc" && $2 == 7 && $4 == 8 && $5 == 769 { on = 1; next } on && $1 == "sc" && $2 == 1 && $3 >= 3 { print $3; exit }' "$T/c7m.log")
+    mdump=$(awk -v f="${mfd:-x}" '$1 == "txt" && $2 == f { sub(/^txt [0-9]+ /, ""); printf "%s", $0 }' "$T/c7m.log")
+    mwant=$(tr '\n' '|' < "$T/c7ml.syms" 2> /dev/null)
+    same=no; [ -n "$mwant" ] && [ "$mdump" = "$mwant" ] && same=yes
+    check "C7m CYRIUS_SYMS=syms.txt opens the dump as open#7(name, 8, 0x301), never in openat's shape, and writes the Linux cycc's dump; exit 0" \
+        "1 / 0 / yes / exit 0" \
+        "$(awk '$1 == "sc" && $2 == 7 && $4 == 8 && $5 == 769 { c++ } END { print c + 0 }' "$T/c7m.log") / $(awk '$1 == "sc" && $2 == 7 && $3 == -100 { c++ } END { print c + 0 }' "$T/c7m.log") / $same / $(x7 "$T/c7m.log")"
 else
     echo "  FAIL: src/main.cyr did not build for agnos"; grep -E '^error' "$T/mag.err" | head -3; fails=$((fails + 1))
 fi

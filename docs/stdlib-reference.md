@@ -768,7 +768,9 @@ instead of overflowing the request buffer (CYRIUS-2026-0010).
 
 ### dynlib.cyr
 
-Pure-cyrius ELF shared-object loader (no libc, no dlopen).
+Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 ELF objects only: on aarch64, agnos and Windows
+`dynlib_open` answers 0 and `dynlib_bootstrap_tls` 0 without a syscall — on Windows the loader's body is compiled out,
+so a PE build that links the file warns at nothing (6.7.20).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1130,14 +1132,16 @@ Slots 0–15 are reserved for applications that pick a fixed slot; a library tak
 
 ### atomic.cyr
 
-Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-modify-write and memory-ordering operations. Uses `lock cmpxchg`/`lock xadd`/`mfence` on x86_64; LL-SC loops + `dmb ish` on aarch64; plain load/compare/store on cx, whose VM is single-threaded (v6.6.8 — before that `atomic_cas` / `atomic_fetch_add` had empty bodies on cx and every CAS reported failure).
+Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-modify-write and memory-ordering operations. Uses `lock cmpxchg`/`lock xadd`/`mfence` on x86_64; LL-SC loops, `ldar` / `stlr` and `dmb ish` on aarch64; plain load/compare/store on cx, whose VM is single-threaded (v6.6.8 — before that `atomic_cas` / `atomic_fetch_add` had empty bodies on cx and every CAS reported failure).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `atomic_load` | `atomic_load(ptr) → i64` | Atomic 8-byte load (aligned i64 loads are atomic on both arches) |
-| `atomic_store` | `atomic_store(ptr, val) → 0` | Atomic 8-byte store |
-| `atomic_cas` | `atomic_cas(ptr, expected, new) → 1/0` | Compare-and-swap; returns 1 if swapped, 0 if not (full memory barrier) |
-| `atomic_fetch_add` | `atomic_fetch_add(ptr, delta) → old` | Atomic increment; returns old value (pre-add; full memory barrier) |
+| `atomic_load` | `atomic_load(ptr) → i64` | Atomic 8-byte load (aligned i64 loads are atomic on both arches); no ordering |
+| `atomic_store` | `atomic_store(ptr, val) → 0` | Atomic 8-byte store; no ordering |
+| `atomic_load_acquire` | `atomic_load_acquire(ptr) → i64` | Load-acquire: no later access of this thread is performed before it — the reader's half of a flag publish (6.7.20). aarch64 `ldar`; a plain load on x86_64 (TSO) and cx. `ptr` must be 8-aligned |
+| `atomic_store_release` | `atomic_store_release(ptr, val) → 0` | Store-release: every earlier access of this thread is performed before it — the writer's half (6.7.20). aarch64 `stlr`; a plain store on x86_64 and cx. `ptr` must be 8-aligned |
+| `atomic_cas` | `atomic_cas(ptr, expected, new) → 1/0` | Compare-and-swap; returns 1 if swapped, 0 if not. Acquire-release on aarch64 (`ldaxr` / `stlxr`), a full barrier on x86 (`lock cmpxchg`); bracket with `atomic_fence()` for a full barrier everywhere |
+| `atomic_fetch_add` | `atomic_fetch_add(ptr, delta) → old` | Atomic increment; returns old value (pre-add). Acquire-release on aarch64, a full barrier on x86 (`lock xadd`) |
 | `atomic_fence` | `atomic_fence() → 0` | Full memory barrier (`mfence` on x86; `dmb ish` on aarch64) |
 
 ### sync.cyr (v6.1.16)
@@ -1240,7 +1244,7 @@ the `_f64_trig_*` fns — remain private.)
 | `f64_fract` | `f64_fract(x) → i64` | Fractional part |
 | `gcd` | `gcd(a, b) → i64` | Greatest common divisor |
 | `lcm` | `lcm(a, b) → i64` | Least common multiple |
-| `f64_parse` | `f64_parse(s) → i64` | Parse null-terminated string to f64 — correctly rounded (the nearest double, ties to even, subnormals and both range ends included; 6.6.13). Strict `nan` / `inf` front matter; no digits → 0 |
+| `f64_parse` | `f64_parse(s) → i64` | Parse null-terminated string to f64 — correctly rounded (the nearest double, ties to even, subnormals and both range ends included; 6.6.13). An exponent of any length is read exactly when the value is finite and nonzero — a long mantissa can bring a 7-digit exponent into range: `"0." + 999,700 zeros + "1e1000000"` is 1e299 (6.7.20; it read 0) — and in O(n). Strict `nan` / `inf` front matter; no digits → 0 |
 | `f64_parse_n` | `f64_parse_n(s, n) → i64` | The span `s[0..n)` (no NUL needed; the bytes after it are never read) — `f64_parse`'s grammar and correct rounding, its strict `nan` / `inf` whole inside the span; `n <= 0` → 0. `f64_parse_n("2.57,", 3)` is 2.5 (6.7.9) |
 | `f64_parse_ok` | `f64_parse_ok(s, out) → i64` | Parse with success flag; on success `*out` is exactly `f64_parse(s)` |
 | `_f64_exp_polyfill` | `_f64_exp_polyfill(x) → i64` | e^x — ≤1 ulp, IEEE specials (+inf→+inf, -inf→+0, overflow→+inf, gradual underflow), **same bits on every target** (6.6.8) |
@@ -1991,7 +1995,7 @@ Memory-mapped I/O via direct syscalls. Includes nothing (raw `syscall()` numbers
 
 ### fdlopen.cyr
 
-Foreign-dlopen: glibc function access from static cyrius binaries via ld.so bootstrap (x86_64 Linux only). Includes: alloc, string, mmap, dynlib, fnptr.
+Foreign-dlopen: glibc function access from static cyrius binaries via ld.so bootstrap (x86_64 Linux only — elsewhere `fdlopen_helper_available` answers 0, and on Windows the file's raw syscalls are compiled out, so a PE build warns at nothing, 6.7.20). Includes: alloc, string, mmap, dynlib, fnptr.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -2109,13 +2113,15 @@ Testing-stdlib primitives: display formatting, buffer scanning, process executio
 | `regression_file_contains_substr` | `regression_file_contains_substr(path, substr) → 0/1` | Read file and check for substring |
 | `regression_pipe_to_bin_capture` | `regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp) → exit` | Pipe src to binary stdin; capture stdout to file; return exit code |
 | `regression_pipe_to_bin` | `regression_pipe_to_bin(bin_path, src_path, envp) → exit` | Thin wrapper: pipe to binary with /dev/null output |
+| `regression_pipe_read_all` | `regression_pipe_read_all(fd, buf, cap, timeout_ms) → bytes` | Drain `fd` into `buf` (at most `cap`); `timeout_ms > 0` gives up after that long with no new bytes, `<= 0` reads to the end. Windows waits by peeking the pipe (PeekNamedPipe + Sleep) — fd 0 / 1 / 2 peek their std handle; a console or a socket is no pipe and reads as with no timeout. Until 6.7.20 a Windows read with a timeout returned 0 at once, bytes waiting or not |
+| `regression_pipe_write_all` | `regression_pipe_write_all(fd, buf, n, timeout_ms) → bytes` | Write all `n` bytes; `timeout_ms > 0` gives up after that long with no room (writing PIPE_BUF chunks), `<= 0` writes everything. ⚠ Windows has no wait for room in a pipe: there a `timeout_ms > 0` write is REFUSED — nothing written, 0 returned, one stderr line — and `timeout_ms = 0` writes everything (the user's D8, 6.7.20; it returned 0 unwritten, silently) |
 | `regression_run_with_timeout` | `regression_run_with_timeout(bin_path, timeout_ms, envp) → exit` | Fork+exec with a wall-clock timeout (waited in 1 / 10 / 50 ms slices; the child's tree is ended at the deadline). Returns the exit code, 128+sig on a signal, -2 on timeout, -1 on a fork failure or a child that was never observed (waitpid failed — e.g. an inherited SIGCHLD = SIG_IGN). `timeout_ms <= 0` is an immediate kill (-2) (6.6.20) |
 | `regression_exec_capture` | `regression_exec_capture(bin_path, buf, buflen, envp) → bytes` | Run binary, capture stdout; returns bytes read. This verb and every `regression_exec_*_capture*` form (`_status`, `_with_arg_`, `_both`) capture through a file they create EXCLUSIVELY — `O_EXCL\|O_NOFOLLOW`, mode 0600, under `$TMPDIR` when it is absolute, else `/tmp`; a name that already exists (a planted link or file) is skipped, up to 64. With every name taken or the directory unusable, one stderr line names the refusal and the verb returns 0 (status -1), nothing run. The name is unlinked as soon as it is created and the capture is read back from the verb's own fd, so a process killed mid-capture leaves no file behind (6.7.16). POSIX; on Windows (no fork) nothing is created (6.7.15, CYRIUS-2026-0036) |
 | `regression_exec_run` | `regression_exec_run(bin_path, envp) → exit` | Run binary (no args), discard I/O; return exit code |
 | `regression_exec_with_arg_capture` | `regression_exec_with_arg_capture(bin_path, arg, buf, buflen, envp) → bytes` | Run binary with one arg, capture stdout |
 | `regression_exec_with_arg_capture_both` | `regression_exec_with_arg_capture_both(bin_path, arg, buf, buflen, envp) → bytes` | Run binary with arg, capture stdout+stderr |
 | `regression_exec_with_arg_capture_both_status` | `regression_exec_with_arg_capture_both_status(bin_path, arg, buf, buflen, envp, st) → bytes` | The same, and report how that ONE run ended: `st[0]` = exit / 128+sig / -2 deadline / -1 not observed, `st[1]` = 1 on a signal death (6.6.7). Count markers and judge the run from the same capture |
-| `regression_network_probe` | `regression_network_probe(addr_ipv4, port, timeout_ms) → 0/1` | TCP reachability probe (non-blocking connect + poll) |
+| `regression_network_probe` | `regression_network_probe(addr_ipv4, port, timeout_ms) → 0/1` | TCP reachability probe (non-blocking connect + poll), on every target: its socket is `tcp_socket()` / `sock_close()` — on Windows it was a raw socket() that answered -38, so the probe said 0 for every port until 6.7.20 |
 | `regression_ssh_target` | `regression_ssh_target(env_name, default_name) → name` | Resolve SSH target (env override or default) |
 | `regression_ssh_skip_check` | `regression_ssh_skip_check(target) → 0/1` | Test SSH reachability via ssh -o BatchMode; 0 also when the probe hit the deadline or was never observed (6.6.20) |
 | `regression_scp_to` | `regression_scp_to(target, local_path, remote_path, envp) → exit` | SCP local file to remote host. Returns scp's exit status, -2 on the deadline, -1 on a fork failure, a signal, or a child that was never observed (6.6.20) |

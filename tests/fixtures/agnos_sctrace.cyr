@@ -118,6 +118,9 @@
 # bytes of each write#1 on the child's fd 1 are also copied whole to the tracer's fd 3, when the
 # caller opened one (`3> out`): the program's own output, beside the log.
 #   clipp — cli, but a 25165824-byte mmap#27 (the preprocessor's 24 MiB source buffer) answers 0.
+#   cliar — cli, but a 257949696-byte mmap#27 (the agnos cycc's 246 MiB compiler arena) answers 0.
+#   clicl — cli, but every 2097152-byte mmap#27 answers 0: the agnos cycc's copy of its command line
+#           (its first mmap, given an argument), else the heap's first chunk. CHANGELOG [6.7.20]
 # In every mode sock_recv#49 answers 0 (WOULD_BLOCK) unless the mode says otherwise,
 # sock_connect#47 / sock_listen#56 answer id 0, sock_peer#106 answers 127.0.0.1:8080 packed
 # ((0x7F000001 << 16) | 8080) and net_config#61 field 0 (net_ip) answers 10.0.2.15.
@@ -581,6 +584,8 @@ fn _st_rg_answer(pid, mode, nr, k, regs): i64 {
 # ── cli (6.7.16): a command-line program run to its end (see the mode list at the top) ──
 fn _st_is_cli(mode): i64 {
     if (_st_mode_is(mode, "cli") == 1) { return 1; }
+    if (_st_mode_is(mode, "cliar") == 1) { return 1; }
+    if (_st_mode_is(mode, "clicl") == 1) { return 1; }
     return _st_mode_is(mode, "clipp");
 }
 
@@ -778,6 +783,8 @@ fn _st_cli_answer(pid, mode, nr, k, regs): i64 {
     }
     if (nr == 27) {
         if (a1 == 25165824 && _st_mode_is(mode, "clipp") == 1) { return 0; }
+        if (a1 == 257949696 && _st_mode_is(mode, "cliar") == 1) { return 0; }
+        if (a1 == 2097152 && _st_mode_is(mode, "clicl") == 1) { return 0; }
         return _st_cli_mmap(pid, regs, a1);
     }
     return _st_answer("plain", nr, k, a1, a3);

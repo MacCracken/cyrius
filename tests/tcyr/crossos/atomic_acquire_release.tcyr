@@ -1,0 +1,131 @@
+# atomic_acquire_release.tcyr — 6.7.20: lib/atomic.cyr's load-acquire and store-release
+# (issues/2026-12-07-atomic-has-no-acquire-load.md).
+#
+# atomic_load / atomic_store are atomicity-only — on aarch64 a plain `ldr` / `str` — so a reader
+# that checked a published flag and then read the data behind it had nothing ordering the second
+# load after the first, unless it paid a full `dmb ish` (atomic_fence) after every such read.
+# atomic_load_acquire is `ldar` and atomic_store_release `stlr` on aarch64; on x86_64 (TSO) and cx
+# (one guest thread) they are the plain load / store. tests/gates/concurrency/
+# atomic_acquire_release_lowered.sh pins the instructions; this file pins the behaviour.
+#
+# 1. Round trip: what atomic_store_release writes, atomic_load_acquire (and atomic_load) read
+#    back, on a global and on a heap cell, for the edge values; atomic_store_release returns 0.
+# 2. THREADS_CONCURRENT == 1: a single-producer / single-consumer ring carries 100000 two-word
+#    payloads from a second thread. The producer writes a slot with plain stores and publishes
+#    its index with atomic_store_release(&head); the consumer waits on atomic_load_acquire(&head),
+#    reads the slot with plain loads and frees it with atomic_store_release(&tail), which the
+#    producer reads with atomic_load_acquire before it reuses the slot. The consumer must see, for
+#    every index, the payload that index published — never the slot's previous one or its next.
+#    ⚠ What this can and cannot show: it is a liveness and value row, not an ordering proof.
+#    qemu-user does not exhibit aarch64 reordering (CHANGELOG [6.5.39]: 0 bad runs in 150 for a
+#    known-broken mutant), and measured at 6.7.20 the plain-access mutant (both fns a plain
+#    load64 / store64) passed this file 10 of 10 on pi (Cortex-A72) and on ecb (Apple M5 Pro) too —
+#    the out-of-line calls leave no window the cores reorder across at this rate. The ordering
+#    itself is pinned at the instruction level by atomic_acquire_release_lowered.sh. The spins
+#    are bounded so a stuck peer FAILS the row instead of hanging the cross-OS leg.
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/atomic.cyr"
+include "lib/thread.cyr"
+
+var _ar_cell = 0;
+
+fn _ar_round_trip(p, v, what): i64 {
+    assert_eq(atomic_store_release(p, v), 0, "atomic_store_release returns 0");
+    assert_eq(atomic_load_acquire(p), v, what);
+    assert_eq(atomic_load(p), v, "atomic_load reads what atomic_store_release wrote");
+    return 0;
+}
+
+alloc_init();
+test_group("round trip: atomic_store_release -> atomic_load_acquire");
+_ar_round_trip(&_ar_cell, 42, "a global: 42");
+_ar_round_trip(&_ar_cell, 0, "a global: 0");
+_ar_round_trip(&_ar_cell, 0 - 1, "a global: -1");
+_ar_round_trip(&_ar_cell, 0x7FFFFFFFFFFFFFFF, "a global: INT64_MAX");
+_ar_round_trip(&_ar_cell, 0x8000000000000000, "a global: INT64_MIN");
+var _ar_heap = alloc(16);
+assert_eq(_ar_heap & 7, 0, "the heap cell is 8-aligned (ldar / stlr require it)");
+_ar_round_trip(_ar_heap + 8, 0x0123456789ABCDEF, "a heap cell: 0x0123456789ABCDEF");
+atomic_store(&_ar_cell, 77);
+assert_eq(atomic_load_acquire(&_ar_cell), 77, "atomic_load_acquire reads what atomic_store wrote");
+
+# ── 2. the SPSC handoff ──────────────────────────────────────────────────────────────────
+var _AR_N = 100000;
+var _AR_SLOTS = 64;                 # power of two; 16 bytes a slot
+var _AR_SPIN = 400000000;           # per wait: a stuck peer fails the row (~1 s on hardware)
+var _ar_ring[1024];                 # 64 slots x 16 bytes
+var _ar_head = 0;                   # the last index published (producer -> consumer)
+var _ar_tail = 0;                   # the last index consumed (consumer -> producer)
+var _ar_abort = 0;                  # either side gave up waiting
+var _ar_bad = 0;
+var _ar_seen = 0;
+var _ar_prod_rc = 0 - 1;            # the producer's result (thread_join answers 0, not the body's)
+
+fn _ar_word1(i): i64 { return i * 2654435761 + 977; }
+
+fn _ar_producer(arg): i64 {
+    var i = 1;
+    while (i <= _AR_N) {
+        var spin = 0;
+        # Slot i reuses slot i - _AR_SLOTS: wait until the consumer has read that one.
+        while (i - atomic_load_acquire(&_ar_tail) > _AR_SLOTS) {
+            spin = spin + 1;
+            if (spin > _AR_SPIN || load64(&_ar_abort) == 1) {
+                atomic_store(&_ar_abort, 1);
+                _ar_prod_rc = 1;
+                return 1;
+            }
+        }
+        var slot = &_ar_ring + (i & (_AR_SLOTS - 1)) * 16;
+        store64(slot, i);
+        store64(slot + 8, _ar_word1(i));
+        atomic_store_release(&_ar_head, i);
+        i = i + 1;
+    }
+    _ar_prod_rc = 0;
+    return 0;
+}
+
+fn _ar_consumer(): i64 {
+    var i = 1;
+    while (i <= _AR_N) {
+        var spin = 0;
+        while (atomic_load_acquire(&_ar_head) < i) {
+            spin = spin + 1;
+            if (spin > _AR_SPIN || load64(&_ar_abort) == 1) {
+                atomic_store(&_ar_abort, 1);
+                return 1;
+            }
+        }
+        var slot = &_ar_ring + (i & (_AR_SLOTS - 1)) * 16;
+        if (load64(slot) != i) { _ar_bad = _ar_bad + 1; }
+        if (load64(slot + 8) != _ar_word1(i)) { _ar_bad = _ar_bad + 1; }
+        _ar_seen = _ar_seen + 1;
+        atomic_store_release(&_ar_tail, i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+#ifdef CYRIUS_ARCH_AARCH64
+# Both aarch64 targets (Linux, macOS) start real threads: the ordering row must not skip there.
+assert_eq(THREADS_CONCURRENT, 1, "aarch64: thread_create starts a real thread (the row is not skipped)");
+#endif
+if (THREADS_CONCURRENT == 1) {
+    test_group("100000 flag / payload handoffs between two threads");
+    var t = thread_create(&_ar_producer, 0);
+    assert_neq(t, 0, "thread_create returns a handle");
+    var crc = _ar_consumer();
+    assert_eq(thread_join(t), 0, "thread_join returns 0");
+    assert_eq(crc, 0, "the consumer never waited out its spin");
+    assert_eq(_ar_prod_rc, 0, "the producer ran to the end, never waiting out its spin");
+    assert_eq(load64(&_ar_abort), 0, "no side gave up");
+    assert_eq(_ar_seen, _AR_N, "every index was consumed (anti-vacuous)");
+    assert_eq(_ar_bad, 0, "every index read the payload it published");
+}
+
+var r = assert_summary();

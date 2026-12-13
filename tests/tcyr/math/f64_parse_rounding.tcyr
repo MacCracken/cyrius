@@ -138,7 +138,8 @@ fn _fpr_two_decimals() {
         store8(tb + w, 48 + fp % 10); w = w + 1;
         store8(tb + w, 0);
         var got = f64_parse(tb);
-        if (got != f64_div(f64_from(n), f64_from(100))) {
+        var want = f64_div(f64_from(n), f64_from(100));   # compared as bits, both i64-boxed
+        if (got != want) {
             if (bad < 3) { _fpr_out("  WRONG "); _fpr_out(tb); _fpr_out("\n"); }
             bad = bad + 1;
         }
@@ -153,7 +154,8 @@ fn _fpr_two_decimals() {
         }
         n = n + 1;
     }
-    assert_eq(bad, 0, "two-decimal literals that differ from n / 100 (or where f64_parse_n / bayan_f64_parse disagree)");
+    assert_eq(bad, 0,
+      "two-decimal literals that differ from n / 100 (or where f64_parse_n / bayan_f64_parse disagree)");
     assert_eq(n, 10000, "two-decimal literal count");
     return 0;
 }
@@ -290,7 +292,8 @@ _fpg_nomap = 1;
 var _fpg = 0;
 var _fpg_noms = "  SKIP (cx / agnos): no mmap, so no PROT_NONE guard page: the rows check values only\n";
 if (_fpg_nomap == 1) {
-    assert_eq(cyr_mmap(0, 131072, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0), 0 - 1, "cyr_mmap refuses on cx / agnos (-1): why there is no guard page");
+    assert_eq(cyr_mmap(0, 131072, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0), 0 - 1,
+      "cyr_mmap refuses on cx / agnos (-1): why there is no guard page");
     _fpg = alloc(131072);
     assert_gt(_fpg, 0, "the rows' memory (alloc)");
     sys_write(1, _fpg_noms, strlen(_fpg_noms));
@@ -306,7 +309,8 @@ if (_fpg_nomap == 1) {
     # there they check the values, not the bound. CHANGELOG [6.7.12]
     var _fpg_skip = "  SKIP (windows): no PROT_NONE guard page (cyr_mprotect declines): the rows check values only\n";
     sys_write(1, _fpg_skip, strlen(_fpg_skip));
-    assert_eq(cyr_mprotect(_fpg + 65536, 65536, 0), 0 - 38, "cyr_mprotect declines on Windows (-38): why there is no guard page");
+    assert_eq(cyr_mprotect(_fpg + 65536, 65536, 0), 0 - 38,
+      "cyr_mprotect declines on Windows (-38): why there is no guard page");
     #endif
 }
 fn _fpg_row(s, want) {
@@ -332,5 +336,65 @@ _fpg_row("9007199254740993", 0x4340000000000000);
 _fpg_row("12345678901234567890123", 0x4484EA15B273B38A);
 _fpg_row("2.2250738585072011e-308", 0x000FFFFFFFFFFFFF);
 _fpg_row("2.225073858507201136057409796709131975934819546351645648e-308", 0x000FFFFFFFFFFFFF);
+
+test_group("a 7-digit exponent the mantissa's offset brings in range is exact (issue 2026-11-17)");
+# A long mantissa moves the point by up to its own length, so an exponent of 1,000,000 can land in
+# range. Until 6.7.20 the exponent accumulator saturated at 100000 and the filed rows read 0 and inf;
+# it now saturates past the mantissa text's length + 400, where the value is 0 or inf whatever the
+# remaining digits (the last rows: the cut-short exponent still answers there). Every expected value
+# is Python float() (strtod), hard-coded. Each token is built in one buffer and read through
+# f64_parse_n with a digit written right after the span (a read past n changes the value), then
+# NUL-terminated through f64_parse, f64_parse_ok and bayan_f64_parse (bayan's JSON reader).
+var _fpx = alloc(1100000);
+assert_gt(_fpx, 0, "the long tokens' buffer (alloc)");
+# head, then k '0' bytes, then tail at _fpx; returns the length.
+fn _fpx_tok(head, k, tail) {
+    var n = strlen(head);
+    memcpy(_fpx, head, n);
+    memset(_fpx + n, 48, k);
+    n = n + k;
+    var t = strlen(tail);
+    memcpy(_fpx + n, tail, t);
+    return n + t;
+}
+fn _fpx_row(head, k, tail, len, want, label) {
+    var n = _fpx_tok(head, k, tail);
+    assert_eq(n, len, label);
+    store8(_fpx + n, 55);
+    store8(_fpx + n + 1, 0);
+    assert_eq(f64_parse_n(_fpx, n), want, label);
+    store8(_fpx + n, 0);
+    assert_eq(f64_parse(_fpx), want, label);
+    var o = 7;
+    assert_eq(f64_parse_ok(_fpx, &o), 1, label);
+    assert_eq(o, want, label);
+    assert_eq(bayan_f64_parse(_fpx, n), want, label);
+    return 0;
+}
+_fpx_row("0.", 999700, "1e1000000", 999711, 0x7E031CFD3999F7B0, "0.<999,700 zeros>1e1000000 = 1e299 (the filed row)");
+_fpx_row("1", 999700, "e-1000000", 999710, 0x01A56E1FC2F8F359, "1<999,700 zeros>e-1000000 = 1e-300 (the filed row)");
+_fpx_row("1", 999999, "e-999999", 1000008, 0x3FF0000000000000, "1<999,999 zeros>e-999999 = 1.0 (the filed control)");
+_fpx_row("0.", 999999, "15e1000000", 1000011, 0x3FF8000000000000, "0.<999,999 zeros>15e1000000 = 1.5 (bodh's row)");
+_fpx_row("-1e-1000000", 0, "", 11, 0x8000000000000000, "-1e-1000000 = -0 (bodh's row)");
+_fpx_row("-0.", 999700, "1e+1000000", 999713, 0xFE031CFD3999F7B0, "-0.<999,700 zeros>1e+1000000 = -1e299");
+_fpx_row("0.", 999700, "17976931348623157e1000009", 999727, 0x7FEFFFFFFFFFFFFF,
+  "0.<999,700 zeros>17976931348623157e1000009 = DBL_MAX");
+_fpx_row("5", 999700, "e-1000024", 999710, 0x0000000000000001, "5<999,700 zeros>e-1000024 = 5e-324 (subnormal)");
+_fpx_row("0.", 999700, "1e10000000", 999712, 0x7FF0000000000000, "0.<999,700 zeros>1e10000000 = +inf");
+_fpx_row("1", 999700, "e-10000000", 999711, 0, "1<999,700 zeros>e-10000000 = 0");
+_fpx_row("1e1", 999990, "", 999993, 0x7FF0000000000000, "1e1<999,990 zeros> = +inf (a million-digit exponent, O(n))");
+_fpx_row("-1e-1", 999990, "", 999995, 0x8000000000000000, "-1e-1<999,990 zeros> = -0");
+# The same tokens as whole JSON documents through bayan's tree reader (the filer's path): until
+# 6.7.20 the first read 0.0 and the second was refused ("number out of range").
+fn _fpx_json(head, k, tail, want, label) {
+    var n = _fpx_tok(head, k, tail);
+    var v = bayan_json_v_parse_buf(_fpx, n);
+    assert_gt(v, 0, label);
+    return assert_eq(bayan_json_v_float(v), want, label);
+}
+_fpx_json("0.", 999700, "1e1000000", 0x7E031CFD3999F7B0, "json: 0.<999,700 zeros>1e1000000 = 1e299");
+_fpx_json("1", 999700, "e-1000000", 0x01A56E1FC2F8F359, "json: 1<999,700 zeros>e-1000000 = 1e-300");
+_fpx_json("0.", 999999, "15e1000000", 0x3FF8000000000000, "json: 0.<999,999 zeros>15e1000000 = 1.5");
+_fpx_json("-1e-1000000", 0, "", 0x8000000000000000, "json: -1e-1000000 = -0");
 
 var r = assert_summary();
