@@ -1287,7 +1287,7 @@ So `var a: u8[363]; var lock = 0;` puts `lock` at `&a + 368`, not `&a + 363`, an
 size: the global after a `u8[363]`, a narrow scalar, an `i32[3]` or a 12-byte struct was
 misaligned, and the first atomic on it (`ldaxr`/`stlxr`) died with SIGBUS on a Raspberry Pi 4
 and on Apple Silicon (x86 tolerated it). Adjacent narrow globals stay **packed**
-(`var a: u8; var b: u8;` puts `b` at `&a + 1`), on purpose: an atomic needs only natural
+(`var a: u8 = 0; var b: u8 = 0;` puts `b` at `&a + 1`), on purpose: an atomic needs only natural
 alignment, and a store wider than its global still lands on the neighbour, where a test can
 see it, instead of vanishing into padding. Do not reach a global by adding an offset to the
 address of the one declared before it; the gap between them is the compiler's.
@@ -1302,9 +1302,9 @@ no longer adds 64 KiB to the executable, and a zero global larger than the 1 GiB
 The memory is bounded instead: an image whose code and globals reach 2 GiB is refused (`globals too
 large (N bytes of memory; ...)`, naming the three largest globals) — x86 `--pie` and `shared;` code
 reaches its globals through a 32-bit displacement, and PE's section and image sizes are 32-bit.
-Adjacency, packing and the gap above hold within each run: `var a: u8; var b: u8;` puts `b` at
-`&a + 1`, but `var a: u8 = 1; var b: u8;` does not put `b` next to `a`. The order globals are
-*initialised* in is unchanged.
+Adjacency, packing and the gap above hold within each run: `var a: u8 = 0; var b: u8 = 0;` puts `b`
+at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (on cx it does: a `.cyx`
+still holds every global, in declaration order). The order globals are *initialised* in is unchanged.
 
 ## Pointers
 

@@ -45,6 +45,9 @@
 #   N  under the bound: two 1.0 GB zero arrays (2,000,000,008 B of globals) build and run, writing both ends and
 #      the scalar (exit 42), where the reach is tightest: x86 ELF, x86 --pie, aarch64 --pie (qemu-aarch64), PE
 #      (wine).
+#   G  the guide's examples (the zero-global paragraph), spelled as it spells them: `var a: u8 = 0; var b: u8 = 0;`
+#      puts b at &a + 1, `var c: u8 = 1; var d: u8 = 0;` does not put d next to c — x86 ELF, aarch64
+#      (qemu-aarch64), PE (wine). Its earlier spelling, `var a: u8; var b: u8;`, does not compile.
 # Exit 77 (a SKIP, never a pass) when qemu-aarch64, wine, qemu-system-x86_64 or qemu-system-aarch64 is absent —
 # named; a FAIL instead under CYRIUS_REQUIRE_BOOT=1 for the two boots.
 # MUTATIONS (6.7.20, built and run, a scratch tree each): the cut point's tree and compiler -> 19 of 33 RED (L:
@@ -54,7 +57,8 @@
 # the aarch64 FIXUP's string address back to `dbase + totvar + idx` (the strings at the old offset) -> the three
 # aarch64 R rows (exit 1, the string) and the aarch64 boot (serial 'KZ123', no 'zg:') RED.
 # _check_mem_cap returning 0 (no bound) -> the 15 M refusal rows RED (each builds: rc 0); the bound at 1 GiB
-# instead of 2 -> the four N rows and L RED (refused).
+# instead of 2 -> the four N rows and L RED (refused). G spelled as the guide spelled it (`var a: u8; var b: u8;`)
+# -> the three G rows RED (`uninitialized variable not allowed`).
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: zero_globals_memory_only: cannot cd to $R"; exit 1; }
@@ -540,8 +544,29 @@ else skip="$skip qemu-aarch64(1 N row)"; fi
 if command -v wine > /dev/null 2>&1; then mkdir -p "$WP" "$WHM"; nrow PE "$CC" wine CYRIUS_TARGET_WIN=1
 else skip="$skip wine(1 N row)"; fi
 
+# ---- G: the guide's adjacency examples --------------------------------------------------------------------
+printf 'var a: u8 = 0;\nvar b: u8 = 0;\nvar c: u8 = 1;\nvar d: u8 = 0;\nvar r = 0;\nif (&b - &a == 1) { r = r + 1; }\nif (&d - &c != 1) { r = r + 2; }\nsyscall(60, r + 40);\n' > "$T/gd.cyr"
+# grow <label> <compiler> <runner: -|qemu|wine> [VAR=val ...] — gd.cyr exits 43 (1: b at &a + 1, 2: d not at &c + 1)
+grow() {
+  lbl=$1; c=$2; run=$3; shift 3
+  if ! comp "$T/gd.bin" "$c" "$T/gd.cyr" "$@"; then _bad "G $lbl: the guide's example did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"; return; fi
+  x=0
+  case $run in
+    -) timeout 60 "$T/gd.bin" > /dev/null 2>&1 || x=$? ;;
+    qemu) timeout 120 qemu-aarch64 "$T/gd.bin" > /dev/null 2>&1 || x=$? ;;
+    wine) cp "$T/gd.bin" "$T/gd.exe"; (cd "$T" && env WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+            WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 120 wine ./gd.exe > /dev/null 2>&1) || x=$? ;;
+  esac
+  if [ "$x" = 43 ]; then _ok; else _bad "G $lbl: exits $x, want 43 (40 + 1: b at &a + 1, + 2: d not at &c + 1)"; fi
+}
+grow x86-ELF "$CC" -
+if command -v qemu-aarch64 > /dev/null 2>&1; then grow aarch64-ELF "$T/a64" qemu
+else skip="$skip qemu-aarch64(1 G row)"; fi
+if command -v wine > /dev/null 2>&1; then mkdir -p "$WP" "$WHM"; grow PE "$CC" wine CYRIUS_TARGET_WIN=1
+else skip="$skip wine(1 G row)"; fi
+
 if [ "$fail" -ne 0 ]; then echo "FAIL zero_globals_memory_only: $fail of $((fail + pass)) rows"; exit 1; fi
 if [ -n "$skip" ]; then echo "SKIP zero_globals_memory_only: $pass rows green; not run (tool absent):$skip"; exit 77; fi
-[ "$pass" -eq 53 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 53"; exit 1; }
-echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the three kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link; code and globals of 2 GiB of memory are refused on every writer, 2.0 GB builds and runs"
+[ "$pass" -eq 56 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 56"; exit 1; }
+echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the three kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link; code and globals of 2 GiB of memory are refused on every writer, 2.0 GB builds and runs; the guide's adjacency examples hold"
 exit 0
