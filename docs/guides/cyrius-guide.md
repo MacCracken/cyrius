@@ -11008,6 +11008,10 @@ CYRIUS_JSX_PRAGMA=React.createElement cycc --emit-js app.tsx
 # Prelude is suppressed; consumer imports React
 ```
 
+The pragma is used whole, up to 255 bytes (a longer value is ignored with a warning naming
+the variable, as for every `CYRIUS_*` knob). Before 6.7.20 it was cut at 63 bytes, and the
+JSX called the cut name. See CHANGELOG [6.7.20].
+
 ### ESM Import/Export Pass-Through
 
 Named imports and exports pass through verbatim; type-only names are pruned:

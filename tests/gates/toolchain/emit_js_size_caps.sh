@@ -25,6 +25,10 @@
 #       `export { T512, x };` and node refused the module ("Export 'T512' is not defined"). The
 #       table is alloc()'d to the count; 600 declarations (interface / type alias / export
 #       interface) and two exports naming them -> exactly `const x = 1;` + `export { x };`.
+#   R4  (met with it) CYRIUS_JSX_PRAGMA was copied up to 63 bytes, so a longer one became a call
+#       of a cut name (`AbcdefghijAbc…("div", …)` for a 77-byte `…Abcdefghij.create`), exit 0. The
+#       copy takes the env reader's whole value: 77 and 255 bytes are called whole; 256 is the
+#       reader's own refusal (6.6.20: a warning naming the variable, the default `h` + prelude).
 #
 # MUTATION LEDGER (6.7.20, each a scratch copy of src/ + this gate, build/cycc rebuilt from it):
 #   M1  `_ej` back to `if (_js_len >= 2097152) { return 0; }`            -> RED R1, R2a
@@ -32,6 +36,7 @@
 #   M3  `_ej`'s test `>` (one byte past the cap stored)                 -> RED R2b (rc 0, cap + 1)
 #   M4  `_js_cap = 1073741824;` (a literal, not `_output_cap`)           -> RED R2b
 #   M5  the type-name count clamped to 512 again                         -> RED R3
+#   M6  the pragma copy bounded at 63 again                              -> RED R4 (77, 255)
 #   Real tree -> GREEN.
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -146,6 +151,31 @@ if [ "$_rc" = 0 ] && cmp -s "$T/r3.want" "$T/r3.js"; then
     _ok "R3 — 600 type declarations: every type name pruned from both exports, 'export { x };' left"
 else
     _bad "R3 — 600 type declarations: rc $_rc, JS '$(tr '\n' '|' < "$T/r3.js")' (want rc 0, 'const x = 1;|export { x };|')"
+fi
+
+# ── R4 — CYRIUS_JSX_PRAGMA is used whole ────────────────────────────────────────────────────
+printf 'const e = <div id="a">hi</div>;\n' > "$T/r4.tsx"
+for len in 77 255; do
+    P=$(head -c $((len - 7)) /dev/zero | tr '\0' P).create
+    rc=0
+    CYRIUS_JSX_PRAGMA=$P "$CC" --emit-js "$T/r4.tsx" > "$T/r4.js" 2> "$T/r4.err" || rc=$?
+    want="const e = $P(\"div\", { id: \"a\" }, \"hi\");"
+    if [ "$rc" = 0 ] && [ "$(cat "$T/r4.js")" = "$want" ] && [ ! -s "$T/r4.err" ]; then
+        _ok "R4 — a $len-byte CYRIUS_JSX_PRAGMA is called whole"
+    else
+        _bad "R4 — a $len-byte CYRIUS_JSX_PRAGMA: rc $rc, JS '$(head -c 160 "$T/r4.js")…' (want the whole name)"
+    fi
+done
+# One byte more is the env reader's refusal (6.6.20, every knob): a warning naming it, the default
+# `h` and its prelude — never a cut name.
+P=$(head -c 249 /dev/zero | tr '\0' P).create
+rc=0
+CYRIUS_JSX_PRAGMA=$P "$CC" --emit-js "$T/r4.tsx" > "$T/r4.js" 2> "$T/r4.err" || rc=$?
+if [ "$rc" = 0 ] && [ "$(cat "$T/r4.err")" = 'warning: ignoring CYRIUS_JSX_PRAGMA: its value is longer than 255 bytes' ] \
+    && [ "$(tail -n 1 "$T/r4.js")" = 'const e = h("div", { id: "a" }, "hi");' ] && grep -q '^function h(' "$T/r4.js"; then
+    _ok "R4 — a 256-byte CYRIUS_JSX_PRAGMA: the env reader's warning, the default h and its prelude"
+else
+    _bad "R4 — a 256-byte CYRIUS_JSX_PRAGMA: rc $rc, stderr '$(cat "$T/r4.err")', last line '$(tail -n 1 "$T/r4.js" | head -c 120)'"
 fi
 
 if [ "$fail" = 0 ]; then echo "PASS $G"; exit 0; fi
