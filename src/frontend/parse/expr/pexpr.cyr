@@ -232,6 +232,8 @@ fn _FLT_TYPE_WARN(S, kind): i64 {
         _ew(": an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)\n", 88);
     } elif (kind == 5) {
         _ew(": f32 arithmetic with a non-f32 right operand\n", 46);
+    } elif (kind == 6) {
+        _ew(": a truth test of a float tests its bits (-0.0 is true) - compare with 0.0\n", 75);   # 6.7.20: wide.cyr `_flt_truth`
     } else {
         _ew(": f64 arithmetic with a non-f64 right operand\n", 46);
     }

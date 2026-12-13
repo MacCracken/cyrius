@@ -167,6 +167,16 @@ multiplies integers and `(n +| x) < 3` compares them, with no warning. Through 6
 operand's type, so `* 3` took the f64 arm (*f64 arithmetic with a non-f64 right operand*). An operand's own mix still
 warns (`n +| x * 3`: the `x * 3`). Only `+ - * /` keep an f64 right operand's type (they have f64 forms).
 
+**A truth test of a float tests its bits.** A bare condition (`if (x)`, `elif`, `while`, `do .. while`, a `for`
+condition, an if-expression's condition), an operand of `&&` / `||` and `!x` test the value's 64-bit word for zero,
+not the number: `-0.0` (`0x8000000000000000`) is true and `!(-0.0)` is 0, where `x != 0.0` says both zeros are zero
+(an `f32`'s whole 8-byte slot is tested, not its binary32). Since 6.7.20 each warns when the value tested is a float —
+a typed `f64` / `f32` (a variable, parameter, field, global or `: f64` call), an expression of one (`if (a * b)`,
+`while (a - b)`, `n > 0 && -x`, `d * e || n`) or a float builtin's result: `a truth test of a float tests its bits
+(-0.0 is true) - compare with 0.0`. The value is unchanged; write `x != 0.0` (`x == 0.0` for `!x`). A comparison's
+result is an integer, so `x != 0.0` and `a * b == f32_from(0.0)` are silent, as are integer, `bool` and `u128`
+tests; `CYRIUS_TYPE_CHECK=0` silences it with the other float warnings.
+
 **Compound assignment on a float (6.6.11).** `x += y`, `-=`, `*=` and `/=` on an `f64` /
 `f32` variable are float operations — for a local, a **global**, a top-level statement and a
 `for` step alike — and the right operand is checked exactly as in `x = x + y` (`t += 1` on
@@ -8145,7 +8155,7 @@ b itself, read and checked as b is — 6.7.16, D70.)
 
 **`!e`** is 1 when `e`'s word is 0, else 0. It binds like unary minus — its operand is a factor,
 so `!x + 1` is `(!x) + 1` — and an `f64` operand is tested by its raw bits, as `if (x)` tests it
-(`!(-0.0)` is 0). ⚠ Until 6.7.3 the lexer silently DROPPED a lone `!`, so `!x` compiled as `x`
+(`!(-0.0)` is 0; since 6.7.20 a float operand warns, as a float condition does — write `x == 0.0`). ⚠ Until 6.7.3 the lexer silently DROPPED a lone `!`, so `!x` compiled as `x`
 (the dropped-bang lexer bug).
 
 **`fn g(): bool`**: a bare `return;` in it is refused (it returns 0); running off the end

@@ -817,8 +817,8 @@ fn PARSE_INTRIN(S, ptyp): i64 {
 # 6.7.3 (B2) — `true` (169), `false` (170) and `!` (171) as factor-level values, dispatched from
 # PARSE_INTRIN so both tiers that parse a factor (PARSE_TERM, _PARSE_FACTOR_IMPL) take them from
 # ONE place. `!e` binds like unary minus (its operand is a factor) and is `e == 0` on the operand's
-# word — an f64 operand is tested by its raw bits, as `if (x)` tests it. The value is a fresh i64:
-# no variable, no float type, no float-builtin mark. CHANGELOG [6.7.3]
+# word — an f64 operand is tested by its raw bits, as `if (x)` tests it (and warned: wide.cyr `_flt_truth`,
+# CHANGELOG [6.7.20]). The value is a fresh i64: no variable, no float type, no float-builtin mark. CHANGELOG [6.7.3]
 fn _bx_factor_tok(S, t): i64 {
     if (t < 169) { return 0; }
     if (t > 171) { return 0; }
