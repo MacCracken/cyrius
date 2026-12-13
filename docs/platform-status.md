@@ -168,9 +168,18 @@ guarantee:
   `symlink`'s link) answers -2 (`ENOENT`) without reaching the host when, read as Linux reads it, its
   first component is `proc` — past any run of `/` and any `.` / `..` at the root (`/proc`,
   `//proc/…`, `/./proc/…`, `/../proc/…`); a relative `proc/…` and a `proc` deeper in a path are other
-  names, and so are `/PROC` and `/proc\x`. A Linux host's `/proc` is its kernel's, so there the path
-  reaches the host as before. Until 6.7.20 a guest's `lib/io.cyr` opened `/proc/self/environ` through
-  the host `open`: a Mac has no `/proc` and Windows none either, so on ecb's, ach's and cass's cxvm
+  names. On a Windows host it is refused too when Windows resolves it to `<drive>:\proc` — the
+  reading the host itself applies, where `\` separates, names match in any case, `..` collapses
+  through any component, a component's trailing `.` goes and `C:/`, `\\?\`, `\\.\` and `\??\` are taken:
+  `GetFullPathNameW`'s form of the path, less a `\\?\` / `\\.\` prefix, whose first component under a
+  drive's `X:\` or a share's `\\server\share\` is `proc` in any case (in another device namespace,
+  `\\?\Volume{…}\` or `\\?\GLOBALROOT\…`, any `proc` component). So `/PROC/…`, `/proc\self`,
+  `\proc\…`, `/x/../proc/…`, `/proc./…`, `C:/proc/…`, `//?/C:/proc/…` and `\??\C:\proc\…` answer -2
+  there, while a drive-relative `C:proc\…` or a relative `proc\…` from a working directory below the
+  root reach the host. On a Mac the Linux reading is the only one: its root is the read-only system
+  volume, which holds no `/proc` and takes no new name. A Linux host's `/proc` is its kernel's, so
+  there the path reaches the host as before. Until 6.7.20 a guest's `lib/io.cyr` opened
+  `/proc/self/environ` through the host `open`: a Mac has no `/proc` and Windows none either, so on ecb's, ach's and cass's cxvm
   `env_block` answered 0 and `getenv` 0 for every name, and cass's open reached `\proc\self\environ` on
   the current drive, a directory any local user can create — measured on cass: a planted
   `C:\proc\self\environ` holding `PATH=C:\planted` became the guest's whole environment. A `.cyx`

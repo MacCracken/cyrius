@@ -10314,9 +10314,12 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   does, so on Windows `getenv("PATH")` finds `Path` (the block holds it as `Path=`). Until 6.7.20 a
   guest read `/proc/self/environ` through cxvm, so on a macOS or Windows host every variable read as
   unset, and a Windows host opened `\proc\self\environ` on the current drive, which any local user
-  can create. cxvm now answers a guest path naming `/proc` -2 on every host but Linux. A `.cyx`
-  built by the 6.7.20 `cycc_cx` needs a 6.7.20 cxvm to see its environment: an older one has no such
-  call, and `env_block` and `getenv` answer 0 there.
+  can create. cxvm now answers a guest path naming `/proc` -2 on every host but Linux — read as Linux
+  reads it, and on a Windows host also as Windows resolves it, so `/PROC/…`, `\proc\…`,
+  `/x/../proc/…`, `/proc./…`, `C:/proc/…` and `\\?\C:\proc\…` are refused there too
+  (`docs/platform-status.md` has the rule). A `.cyx` built by the 6.7.20 `cycc_cx` needs a 6.7.20
+  cxvm to see its environment: an older one has no such call, and `env_block` and `getenv` answer 0
+  there.
 
 Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value
