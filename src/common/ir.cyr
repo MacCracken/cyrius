@@ -1306,9 +1306,13 @@ fn ir_build_bbs(S): i64 {
 
     IR_SBCNT(S, 0);
 
-    # First BB starts at node 0
+    # First BB starts at node 0. ⚠ Set here: `ir_bb_new` stamps a BB's first node with the node
+    # COUNT and the loop below sets every later BB's own; BB 0's never was, so it began at node
+    # `ncnt` with a negative count and every per-BB pass (LASE, DSE, edges, liveness) skipped
+    # it — the program's first nodes up to its first jump went unoptimised. CHANGELOG [6.7.20]
     var cur_bb = ir_bb_new(S);
     ir_set_bb(S, cur_bb);
+    store64(_ir_bb_base + cur_bb * 32 + 8, 0);
 
     var i = 0;
     while (i < ncnt) {
