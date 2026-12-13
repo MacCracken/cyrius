@@ -5,9 +5,10 @@
 # still runs in those bytes, and nothing else changes: no other bin, no other target.
 #
 # WHY. The CLI carried ~320 stdlib fns it never reaches (`note: 324 unreachable fns (50998 bytes`);
-# `CYRIUS_DCE=1` drops them — 597,864 -> 544,616 B at 6.7.20 (-8.9 %). Compaction exists for x86_64
-# ELF only: the PE, Mach-O and aarch64 compilers decline it (they NOP-fill, the same size), so their
-# CLIs build as before. The builders: scripts/install.sh (`_tool_cc`, used by `_rebuild_stale` for
+# `CYRIUS_DCE=1` drops them — ~53 KB, -8.9 % at 6.7.20 (row D1 prints the bytes it measures).
+# Compaction exists for x86_64 ELF only: the PE, Mach-O and aarch64 compilers decline it (they
+# NOP-fill, the same size), so their CLIs build as before.
+# The builders: scripts/install.sh (`_tool_cc`, used by `_rebuild_stale` for
 # --refresh-only and `_build_tool` for a source install), release.yml's x86_64 job, `cyrius pulsar`
 # (row P3 of tests/gates/toolchain/cbt_self_builds_scrub_env.sh: its CLI compile alone gets
 # CYRIUS_DCE=1), both cyriusly setups — and the check driver, so the rows that run the CLI run the

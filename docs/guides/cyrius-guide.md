@@ -6399,8 +6399,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > ⚠ **The x86_64 Linux CLI ships DCE-compacted** (6.7.20). `scripts/install.sh` (a source install
 > and `--refresh-only`), the release tarball, `cyrius pulsar` and `cyriusly setup` build
 > `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the ~320 stdlib fns the CLI never reaches
-> (597,864 -> 544,616 B). Compaction exists for x86_64 ELF only, so the macOS, Windows and aarch64
-> CLIs build as before; every other tool is unchanged. Pinned by
+> (~53 KB, -8.9 % at 6.7.20). Compaction exists for x86_64 ELF only, so the macOS, Windows and
+> aarch64 CLIs build as before; every other tool is unchanged. Pinned by
 > `tests/gates/toolchain/cli_ships_dce.sh`.
 
 > ⚠ **`fmt`: a continuation line is canonical at 2, accepted at 4** (the 2026-08-18 contract).

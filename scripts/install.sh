@@ -450,8 +450,8 @@ case "$OS" in
 esac
 
 # 6.7.20 — `_tool_cc <bin>`: ./build/cycc, stdin to stdout, as <bin> ships. The x86_64 Linux CLI is
-# built with CYRIUS_DCE=1: compaction drops the ~320 stdlib fns it never reaches (544,616 B against
-# 597,864 B at 6.7.20). Only there — every other target's compiler declines compaction (it would
+# built with CYRIUS_DCE=1: compaction drops the ~320 stdlib fns it never reaches (~53 KB, -8.9 % at
+# 6.7.20). Only there — every other target's compiler declines compaction (it would
 # NOP-fill them, the same size), so those CLIs and every other bin build as before. Both builders
 # below (`_rebuild_stale` for --refresh-only, `_build_tool` for a source install) go through it;
 # release.yml, `cyrius pulsar`, cyriusly's setup and the check driver build the CLI the same way.
