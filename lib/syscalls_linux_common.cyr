@@ -1051,12 +1051,22 @@ fn sys_truncate(path, length): i64 {
 # Darwin's struct statfs64 is 2168 bytes and starts with a **32-bit** f_bsize. Both layouts
 # were read off real hardware (pi + the x86 host; ecb + ach), not from a header quote.
 # STATFS_BUFSZ is the max of both, the same "one buffer contract" STAT_BUFSZ = 144 uses.
+# STATFS_FILES / STATFS_FFREE (the inode total and free count `df -i` prints) and
+# STATFS_FRSIZE (the fragment size `df` counts blocks in) are named on every peer, so a
+# consumer never hardcodes them. Darwin's f_files / f_ffree are u64 at 32 / 40 (read off ecb
+# and ach: offsetof and the values agree with libc statfs() and `df -i`). Darwin has NO
+# f_frsize — its statvfs() reports statfs's f_bsize as f_frsize (4096 on both Macs) — so
+# STATFS_FRSIZE is STATFS_BSIZE there, a uint32: read it through statfs_frsize(), NOT load64.
+# CHANGELOG [6.7.20]
 #ifdef CYRIUS_TARGET_MACOS
 enum Statfs {
     STATFS_BSIZE = 0;       # uint32 — use statfs_bsize(), NOT load64
     STATFS_BLOCKS = 8;
     STATFS_BFREE = 16;
     STATFS_BAVAIL = 24;
+    STATFS_FILES = 32;
+    STATFS_FFREE = 40;
+    STATFS_FRSIZE = 0;      # no f_frsize on Darwin: f_bsize — use statfs_frsize(), NOT load64
     STATFS_BUFSZ = 2176;    # sizeof(struct statfs64) = 2168, rounded to 8
 }
 #endif
@@ -1066,6 +1076,9 @@ enum Statfs {
     STATFS_BLOCKS = 16;
     STATFS_BFREE = 24;
     STATFS_BAVAIL = 32;
+    STATFS_FILES = 40;
+    STATFS_FFREE = 48;
+    STATFS_FRSIZE = 72;     # after f_fsid (56) and f_namelen (64); use statfs_frsize()
     STATFS_BUFSZ = 2176;    # Linux needs 120; the contract is the max of both peers
 }
 #endif
@@ -1091,6 +1104,21 @@ fn statfs_bsize(buf): i64 {
     #endif
     #ifndef CYRIUS_TARGET_MACOS
     return load64(buf + STATFS_BSIZE);
+    #endif
+}
+
+# f_frsize — the fragment size `df` counts f_blocks / f_bfree / f_bavail in — out of a
+# filled statfs buffer, at the right width for this target. Darwin has no f_frsize, so it is
+# f_bsize there (a uint32, as statfs_bsize reads it; Darwin's statvfs() answers the same).
+# Linux fills f_frsize at 72; a kernel that leaves it 0 falls back to f_bsize, as df does.
+fn statfs_frsize(buf): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return load32(buf + STATFS_FRSIZE);
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    var fr = load64(buf + STATFS_FRSIZE);
+    if (fr == 0) { return statfs_bsize(buf); }
+    return fr;
     #endif
 }
 

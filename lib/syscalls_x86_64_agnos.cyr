@@ -1400,7 +1400,16 @@ fn sys_fd_kind(fd): i64 {
 # The RECORD, in contrast, is compatible enough to share accessor names: agnos's frozen
 # 32-byte layout is f_bsize@0 / f_blocks@8 / f_bfree@16 / f_bavail@24, all u64 — the same
 # four fields the `Statfs` enum below publishes on every peer. CHANGELOG [6.6.6]
-fn sys_statfs(path, pathlen, buf): i64 { return syscall(SYS_STATFS, path, pathlen, buf); }
+# The record carries no inode counts, so the wrapper zeroes STATFS_FILES / STATFS_FFREE
+# (past the 32 bytes the kernel writes) before the call: they read 0, which is what Linux
+# reports for a filesystem that keeps no inode count, never stale stack bytes. ⚠ So `buf` must
+# be STATFS_BUFSZ bytes here too, the contract every peer states: a buffer sized to the 32-byte
+# record alone is too small since 6.7.20. CHANGELOG [6.7.20]
+fn sys_statfs(path, pathlen, buf): i64 {
+    store64(buf + STATFS_FILES, 0);
+    store64(buf + STATFS_FFREE, 0);
+    return syscall(SYS_STATFS, path, pathlen, buf);
+}
 
 # Filesystem statistics by DESCRIPTOR — NOT IMPLEMENTED on agnos. Returns -ENOSYS (-38).
 #
@@ -1425,17 +1434,27 @@ fn sys_fstatfs(fd, buf): i64 { return 0 - 38; }
 # the frozen 32-byte record documented above; STATFS_BUFSZ is the ecosystem-wide max (Darwin
 # needs 2168) so one `var buf[STATFS_BUFSZ]` compiles everywhere. agnos writes only the
 # first 32 bytes — the call has no length parameter, so a larger buffer is inert, not a risk.
+# STATFS_FILES / STATFS_FFREE sit past that record (sys_statfs zeroes them: agnos keeps no
+# inode count) and STATFS_FRSIZE is f_bsize, as on Darwin: the record has no fragment size.
+# CHANGELOG [6.7.20]
 enum Statfs {
     STATFS_BSIZE = 0;
     STATFS_BLOCKS = 8;
     STATFS_BFREE = 16;
     STATFS_BAVAIL = 24;
+    STATFS_FILES = 40;
+    STATFS_FFREE = 48;
+    STATFS_FRSIZE = 0;
     STATFS_BUFSZ = 2176;
 }
 
 # f_bsize at the right width for this target — u64 on agnos (see the frozen record above).
 # The macOS peer's is uint32, which is why callers must go through this rather than load64.
 fn statfs_bsize(buf): i64 { return load64(buf + STATFS_BSIZE); }
+
+# f_frsize — the fragment size `df` counts blocks in. agnos's record has none, so it is
+# f_bsize (STATFS_FRSIZE names the same field), as statfs_bsize reads it.
+fn statfs_frsize(buf): i64 { return statfs_bsize(buf); }
 
 # ⭐ v6.5.37 — `fork`#96: a second process resuming at the caller's own fork site. Returns the
 # child's pid to the parent and 0 to the child, -1 on failure — the POSIX shape.

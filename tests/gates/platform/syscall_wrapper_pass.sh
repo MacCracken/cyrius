@@ -436,6 +436,11 @@ fn main(): i64 {
     sys_truncate("/a", 0);
     sys_sendmsg(1, 0, 0);
     sys_sendto(1, 0, 0, 0, 0, 0);
+    # 6.7.20 — the statfs inode / fragment names and statfs_frsize: every peer names them
+    # (Windows and agnos are standalone), so `df -i`-shaped source compiles on every target.
+    var sfb[STATFS_BUFSZ];
+    statfs_frsize(&sfb);
+    store64(&sfb + STATFS_FILES, load64(&sfb + STATFS_FFREE));
     return 0;
 }
 var r = main();

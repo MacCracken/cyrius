@@ -5273,6 +5273,7 @@ syscalls_linux_common::fd_restore_flags/2
 syscalls_linux_common::fd_set_nonblocking/1
 syscalls_linux_common::fd_wait_ready/3
 syscalls_linux_common::statfs_bsize/1
+syscalls_linux_common::statfs_frsize/1
 syscalls_linux_common::sys_accept4/4
 syscalls_linux_common::sys_bind/3
 syscalls_linux_common::sys_capget/2
@@ -5419,6 +5420,7 @@ syscalls_windows::fd_restore_flags/2
 syscalls_windows::fd_set_nonblocking/1
 syscalls_windows::fd_wait_ready/3
 syscalls_windows::statfs_bsize/1
+syscalls_windows::statfs_frsize/1
 syscalls_windows::sys_access/2
 syscalls_windows::sys_bind/3
 syscalls_windows::sys_brk/1
@@ -5514,6 +5516,7 @@ syscalls_x86_64_agnos::sigset_add/2
 syscalls_x86_64_agnos::sigset_has/2
 syscalls_x86_64_agnos::sigset_new/0
 syscalls_x86_64_agnos::statfs_bsize/1
+syscalls_x86_64_agnos::statfs_frsize/1
 syscalls_x86_64_agnos::sys_accept4/4
 syscalls_x86_64_agnos::sys_access/2
 syscalls_x86_64_agnos::sys_bind/3

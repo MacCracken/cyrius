@@ -48,6 +48,11 @@ fn main(): i64 {
     assert_eq(sys_fstatfs(1, &wbuf), 0 - 38, "sys_fstatfs returns -ENOSYS on Windows");
     # The offsets exist so cross-platform source COMPILES for PE; nothing populates them.
     assert_eq(statfs_bsize(&wbuf), 0, "statfs_bsize is 0 on PE (no buffer is ever filled)");
+    assert_eq(statfs_frsize(&wbuf), 0, "statfs_frsize is 0 on PE, as statfs_bsize (6.7.20)");
+    # The inode / fragment names exist on PE too, so `df -i`-shaped source compiles there.
+    assert_eq(STATFS_FILES, 40, "STATFS_FILES mirrors Linux's offset on PE");
+    assert_eq(STATFS_FFREE, 48, "STATFS_FFREE mirrors Linux's offset on PE");
+    assert_eq(STATFS_FRSIZE, 72, "STATFS_FRSIZE mirrors Linux's offset on PE");
     #endif
 
     #ifndef CYRIUS_TARGET_WIN
@@ -73,6 +78,32 @@ fn main(): i64 {
     assert_lte(bfree, blocks, "f_bfree <= f_blocks");
     assert_lte(bavail, bfree, "f_bavail <= f_bfree (reserved blocks are not available)");
 
+    # 6.7.20 — the inode pair and the fragment size `df` / `df -i` need, named on every peer
+    # (kriya's df hardcoded Linux's 40 / 48 / 72). Free inodes never exceed the total (both are
+    # 0 on a filesystem that keeps no inode count), and f_frsize is a block size like f_bsize.
+    # Darwin has no f_frsize: statfs_frsize is f_bsize there, as Darwin's own statvfs() says.
+    var files = load64(&buf + STATFS_FILES);
+    var ffree = load64(&buf + STATFS_FFREE);
+    assert_gte(ffree, 0, "f_ffree >= 0");
+    assert_lte(ffree, files, "f_ffree <= f_files (STATFS_FILES / STATFS_FFREE read the inode pair)");
+    var frs = statfs_frsize(&buf);
+    assert_gte(frs, 512, "statfs_frsize is at least 512");
+    assert_lte(frs, 1048576, "statfs_frsize is at most 1 MiB");
+    assert_eq(frs & (frs - 1), 0, "statfs_frsize is a power of two");
+    #ifdef CYRIUS_TARGET_MACOS
+    assert_eq(frs, bs, "Darwin has no f_frsize: statfs_frsize is f_bsize");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    assert_eq(frs, load64(&buf + STATFS_FRSIZE), "Linux fills f_frsize at STATFS_FRSIZE and statfs_frsize reads it");
+    # A kernel that leaves f_frsize 0 falls back to f_bsize, as df does.
+    var sb[STATFS_BUFSZ];
+    store64(&sb + STATFS_BSIZE, 4096);
+    store64(&sb + STATFS_FRSIZE, 0);
+    assert_eq(statfs_frsize(&sb), 4096, "a 0 f_frsize falls back to f_bsize");
+    store64(&sb + STATFS_FRSIZE, 1024);
+    assert_eq(statfs_frsize(&sb), 1024, "a non-zero f_frsize is returned as it is");
+    #endif
+
     # ⭐ THE DISCRIMINATING CASE. statfs and fstatfs are DIFFERENT syscall numbers — 43/44 on
     # aarch64, 137/138 on x86_64, 345/346 on Darwin — routed by separate ESYSXLAT rows. Both
     # describing the same filesystem is a fact no single wrong row can fake: the aarch64 bug
@@ -84,6 +115,8 @@ fn main(): i64 {
     sys_close(fd);
     assert_eq(statfs_bsize(&fbuf), bs, "fstatfs and statfs agree on f_bsize");
     assert_eq(load64(&fbuf + STATFS_BLOCKS), blocks, "fstatfs and statfs agree on f_blocks");
+    assert_eq(load64(&fbuf + STATFS_FILES), files, "fstatfs and statfs agree on f_files");
+    assert_eq(statfs_frsize(&fbuf), frs, "fstatfs and statfs agree on statfs_frsize");
 
     # A path that does not exist must FAIL. ⚠ Not asserting a specific errno: Linux returns
     # -ENOENT while Darwin returns the errno POSITIVE with the carry flag set, so a signed
@@ -108,6 +141,9 @@ fn main(): i64 {
     test_group("v6.6.6 — agnos declines fstatfs honestly (it has no fd-based statfs number)");
     var abuf[STATFS_BUFSZ];
     assert_eq(sys_fstatfs(1, &abuf), 0 - 38, "sys_fstatfs returns -ENOSYS on agnos");
+    # The record has no fragment size: statfs_frsize is f_bsize (6.7.20).
+    store64(&abuf + STATFS_BSIZE, 4096);
+    assert_eq(statfs_frsize(&abuf), 4096, "statfs_frsize is f_bsize on agnos");
     #endif
 
     return assert_summary();

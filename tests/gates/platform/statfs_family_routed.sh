@@ -69,6 +69,22 @@
 #  12. delete the `accept 43→202` compat row entirely -> the note fires AND the ok line now
 #      reads "with nothing above it claiming 43" instead of asserting a compat row that is
 #      gone; gate stays GREEN, because the borrow is then unforced but still correct
+#  6.7.20 — the inode pair and f_frsize (STATFS_FILES / STATFS_FFREE / STATFS_FRSIZE,
+#  statfs_frsize), named on every peer; each mutant measured RED, then restored:
+#  13. Linux arm STATFS_FILES = 32 (f_bavail)            -> FAIL axes D + E: "f_files
+#      (STATFS_FILES) 311002304, coreutils says 122036224" on both legs
+#  14. Linux arm STATFS_FRSIZE = 64 (f_namelen)          -> FAIL axes D + E: "statfs_frsize = 255
+#      is not a power of two"
+#  15. comment out the Darwin arm's STATFS_FRSIZE        -> FAIL axis B per ENUM ("enum Statfs #1
+#      does not define STATFS_FRSIZE"); a whole-file search read the Linux arm's and passed
+#  16. Darwin arm STATFS_FILES = 40                      -> FAIL axis B on the hardware pin (32)
+#  17. delete the Linux arm's STATFS_FFREE               -> FAIL axis B, and both probe legs fail to
+#      compile, naming the undefined variable
+#  18. delete statfs_frsize from the agnos / PE peer     -> FAIL axis B twice (the WRAP row and the
+#      derived family check)
+#  19. delete agnos's STATFS_FILES, or one of its sys_statfs zeroing stores -> FAIL axis B
+#  ⚠ Dropping statfs_frsize's Linux 0-fallback stays GREEN here: no live kernel leaves f_frsize 0.
+#  tests/tcyr/crossos/statfs_family.tcyr's synthetic-buffer rows are what pin it.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -293,12 +309,15 @@ WRAP = [
     ('lib/syscalls_linux_common.cyr', r'^fn sys_statfs\(path, buf\)',   'the 2-arg Linux/Darwin wrapper'),
     ('lib/syscalls_linux_common.cyr', r'^fn sys_fstatfs\(fd, buf\)',    'the fd wrapper'),
     ('lib/syscalls_linux_common.cyr', r'^fn statfs_bsize\(buf\)',       'the per-target f_bsize accessor'),
+    ('lib/syscalls_linux_common.cyr', r'^fn statfs_frsize\(buf\)',      'the per-target f_frsize accessor (6.7.20)'),
     ('lib/syscalls_windows.cyr',      r'^fn sys_statfs\(path, buf\)',   'the PE decline'),
     ('lib/syscalls_windows.cyr',      r'^fn sys_fstatfs\(fd, buf\)',    'the PE fd decline'),
     ('lib/syscalls_windows.cyr',      r'^fn statfs_bsize\(buf\)',       'the PE f_bsize accessor'),
+    ('lib/syscalls_windows.cyr',      r'^fn statfs_frsize\(buf\)',      'the PE f_frsize accessor'),
     ('lib/syscalls_x86_64_agnos.cyr', r'^fn sys_statfs\(path, pathlen, buf\)', "agnos's own 3-arg shape"),
     ('lib/syscalls_x86_64_agnos.cyr', r'^fn sys_fstatfs\(fd, buf\)',    "agnos's fd decline"),
     ('lib/syscalls_x86_64_agnos.cyr', r'^fn statfs_bsize\(buf\)',       "agnos's f_bsize accessor"),
+    ('lib/syscalls_x86_64_agnos.cyr', r'^fn statfs_frsize\(buf\)',      "agnos's f_frsize accessor"),
 ]
 for rel, pat, what in WRAP:
     p = os.path.join(ROOT, rel)
@@ -331,15 +350,63 @@ else:
                        f"fails to COMPILE for that target rather than to answer")
 
 # Every peer publishes the offset enum, so cross-platform source names the fields
-# unconditionally — the half-fix trap syscalls_windows.cyr's Stat comment records.
-for rel in ('lib/syscalls_linux_common.cyr', 'lib/syscalls_windows.cyr',
-            'lib/syscalls_x86_64_agnos.cyr'):
+# unconditionally — the half-fix trap syscalls_windows.cyr's Stat comment records. The inode
+# pair and f_frsize joined at 6.7.20: kriya's `df -i` hardcoded 40 / 48 / 72 because no peer
+# named them. CHANGELOG [6.7.20]
+# ⚠ PER ENUM, not per file: linux_common carries TWO (the Darwin arm and the Linux arm), and a
+# name missing from one arm is a compile error on that OS that a whole-file search reads green.
+STATFS_NAMES = ('STATFS_BSIZE', 'STATFS_BLOCKS', 'STATFS_BFREE', 'STATFS_BAVAIL',
+                'STATFS_FILES', 'STATFS_FFREE', 'STATFS_FRSIZE', 'STATFS_BUFSZ')
+ENUMS = {'lib/syscalls_linux_common.cyr': 2, 'lib/syscalls_windows.cyr': 1,
+         'lib/syscalls_x86_64_agnos.cyr': 1}
+darwin_arm = None
+for rel, want_n in sorted(ENUMS.items()):
     t = open(os.path.join(ROOT, rel), encoding='utf-8').read()
-    miss = [m for m in ('STATFS_BSIZE', 'STATFS_BLOCKS', 'STATFS_BFREE', 'STATFS_BAVAIL',
-                        'STATFS_BUFSZ') if not re.search(rf'\b{m}\s*=\s*\d+\s*;', t)]
-    if miss:
-        bad.append(f"axis B: {rel} does not define {', '.join(miss)} — a PE or agnos build of "
-                   f"a consumer that names them fails to COMPILE")
+    blocks = re.findall(r'^enum Statfs \{(.*?)^\}', t, re.M | re.S)
+    if len(blocks) != want_n:
+        bad.append(f"axis B: {rel} has {len(blocks)} `enum Statfs` block(s), want {want_n} — "
+                   f"the peer moved and this check would inspect the wrong set")
+        continue
+    for bi, blk in enumerate(blocks):
+        # Comments stripped first: a commented-out `# STATFS_FRSIZE = 0;` defines nothing.
+        code = '\n'.join(ln.split('#', 1)[0] for ln in blk.split('\n'))
+        vals = {n: int(v) for n, v in re.findall(r'\b(STATFS_[A-Z]+)\s*=\s*(\d+)\s*;', code)}
+        miss = [m for m in STATFS_NAMES if m not in vals]
+        if miss:
+            bad.append(f"axis B: {rel} enum Statfs #{bi + 1} does not define {', '.join(miss)} — "
+                       f"a build of a consumer that names them fails to COMPILE for that target")
+        if rel.endswith('linux_common.cyr') and vals.get('STATFS_BSIZE') == 0:
+            darwin_arm = vals
+# agnos's 32-byte record carries no inode counts, so its sys_statfs ZEROES STATFS_FILES /
+# STATFS_FFREE before the call: without it portable source reading them on agnos gets whatever
+# the caller's stack held there, a plausible-looking inode count. CHANGELOG [6.7.20]
+ag = open(os.path.join(ROOT, 'lib/syscalls_x86_64_agnos.cyr'), encoding='utf-8').read()
+m = re.search(r'^fn sys_statfs\(path, pathlen, buf\): i64 \{(.*?)^\}', ag, re.M | re.S)
+if not m:
+    bad.append("axis B: agnos's sys_statfs is not a block-bodied `fn sys_statfs(path, pathlen, buf)` "
+               "— the zeroing check below has nothing to read")
+else:
+    body = '\n'.join(ln.split('#', 1)[0] for ln in m.group(1).split('\n'))
+    call = body.find('syscall(')
+    for f in ('STATFS_FILES', 'STATFS_FFREE'):
+        z = body.find(f'store64(buf + {f}, 0);')
+        if z < 0 or call < 0 or z > call:
+            bad.append(f"axis B: agnos's sys_statfs does not zero {f} before the call — the field "
+                       f"lies past agnos's 32-byte record, so it reads the caller's stale bytes")
+
+# The Darwin arm's offsets are not derivable from the committed Linux tables, so they are pinned
+# here with their evidence: on ecb (macOS 27.2.1, arm64) and ach (13.7.8, x86_64), 2026-12-12, a C
+# probe printed sizeof(struct statfs) = 2168, offsetof f_files = 32 and f_ffree = 40, with values
+# equal to `df -i /`; statvfs() reported f_frsize = 4096 = statfs's f_bsize (Darwin has no
+# f_frsize, so STATFS_FRSIZE names f_bsize there). CHANGELOG [6.7.20]
+DARWIN_STATFS = {'STATFS_FILES': 32, 'STATFS_FFREE': 40, 'STATFS_FRSIZE': 0}
+if darwin_arm is None:
+    bad.append("axis B: no Darwin `enum Statfs` arm (STATFS_BSIZE = 0) in lib/syscalls_linux_common.cyr")
+else:
+    for n, v in sorted(DARWIN_STATFS.items()):
+        if darwin_arm.get(n) != v:
+            bad.append(f"axis B: the Darwin Statfs arm says {n} = {darwin_arm.get(n)}, the "
+                       f"hardware-read offset is {v}")
 
 for b in bad:
     print("FAIL: statfs_family_routed: " + b)
@@ -376,6 +443,9 @@ fn main(): i64 {
     put_num(statfs_bsize(&buf));
     put_num(load64(&buf + STATFS_BLOCKS));
     put_num(load64(&buf + STATFS_BAVAIL));
+    put_num(load64(&buf + STATFS_FILES));
+    put_num(load64(&buf + STATFS_FFREE));
+    put_num(statfs_frsize(&buf));
     sys_write(1, "\n", 1);
     # fstatfs on a descriptor for the same mount must describe the same filesystem.
     var fd = sys_open("/", 0, 0);
@@ -385,6 +455,8 @@ fn main(): i64 {
     sys_close(fd);
     if (statfs_bsize(&fbuf) != statfs_bsize(&buf)) { return 24; }
     if (load64(&fbuf + STATFS_BLOCKS) != load64(&buf + STATFS_BLOCKS)) { return 25; }
+    if (load64(&fbuf + STATFS_FILES) != load64(&buf + STATFS_FILES)) { return 26; }
+    if (statfs_frsize(&fbuf) != statfs_frsize(&buf)) { return 27; }
     return 0;
 }
 EOF
@@ -406,10 +478,15 @@ if stat --version 2>/dev/null | grep -q GNU; then
     # because ext4 sets both to 4096, so the oracle was not the comparison the header claims and
     # would have false-RED on any filesystem where the two differ (ext2 with a fragment size, UFS).
     # An oracle that happens to agree on the developer's box is the vacuous shape one step out.
-    WANT=$(stat -f -c '%s %b' / 2>/dev/null || true)
+    # 6.7.20: `%c` (total file nodes, f_files) and `%S` (the fundamental block size — f_frsize,
+    # the field `%S` names and the reason it was wrong for f_bsize above) join the oracle, for
+    # STATFS_FILES and statfs_frsize(). f_ffree is NOT compared: it moves whenever anything on
+    # the box creates a file between the two calls (measured 118692020 vs 118692014 at triage),
+    # so the probe holds it to the structural bound instead.
+    WANT=$(stat -f -c '%s %b %c %S' / 2>/dev/null || true)
     case "$WANT" in
-        [0-9]*" "[0-9]*) ;;
-        *) bad "axis D: GNU stat is installed but \`stat -f -c '%s %b' /\` gave '$WANT'; this
+        [0-9]*" "[0-9]*" "[0-9]*" "[0-9]*) ;;
+        *) bad "axis D: GNU stat is installed but \`stat -f -c '%s %b %c %S' /\` gave '$WANT'; this
       axis needs coreutils' own statfs to compare against and will not assert against itself"
            WANT="" ;;
     esac
@@ -435,14 +512,18 @@ run_leg() {   # run_leg <name> <compiler-src-fork> <runner...>
     rc=$?
     set -e
     if [ "$rc" != 0 ]; then
-        bad "$leg: the probe exited $rc (21 statfs failed, 22 open, 23 fstatfs, 24/25 the two
-      calls disagree) — $(head -c 200 "$D/r_$leg")"
+        bad "$leg: the probe exited $rc (21 statfs failed, 22 open, 23 fstatfs, 24-27 the two
+      calls disagree on bsize / blocks / files / frsize) — $(head -c 200 "$D/r_$leg")"
         return
     fi
     bs=$(echo "$out"  | awk '{print $1}')
     blk=$(echo "$out" | awk '{print $2}')
     av=$(echo "$out"  | awk '{print $3}')
-    case "$bs$blk$av" in ''|*[!0-9]*) bad "$leg: probe printed '$out', not three numbers"; return ;; esac
+    fil=$(echo "$out" | awk '{print $4}')
+    ffr=$(echo "$out" | awk '{print $5}')
+    frs=$(echo "$out" | awk '{print $6}')
+    case "$bs$blk$av$fil$ffr$frs" in ''|*[!0-9]*) bad "$leg: probe printed '$out', not six numbers"; return ;; esac
+    [ -n "$frs" ] || { bad "$leg: probe printed '$out', not six numbers"; return; }
     # Structural facts no wrong syscall produces: a power-of-two block size in range, a
     # non-empty filesystem, and free <= total.
     if [ "$bs" -lt 512 ] || [ "$bs" -gt 1048576 ] || [ $(( bs & (bs - 1) )) -ne 0 ]; then
@@ -451,15 +532,26 @@ run_leg() {   # run_leg <name> <compiler-src-fork> <runner...>
     if [ "$blk" -le 0 ] || [ "$av" -lt 0 ] || [ "$av" -gt "$blk" ]; then
         bad "$leg: f_blocks = $blk / f_bavail = $av is not a plausible filesystem"; return
     fi
-    if [ -n "$WANT" ]; then
-        wbs=$(echo "$WANT" | awk '{print $1}'); wblk=$(echo "$WANT" | awk '{print $2}')
-        [ "$bs" = "$wbs" ] || { bad "$leg: f_bsize $bs, coreutils says $wbs"; return; }
-        [ "$blk" = "$wblk" ] || { bad "$leg: f_blocks $blk, coreutils says $wblk"; return; }
+    # f_ffree <= f_files (both 0 on a filesystem that keeps no inode count), and f_frsize is a
+    # block size like f_bsize. CHANGELOG [6.7.20]
+    if [ "$ffr" -gt "$fil" ]; then
+        bad "$leg: f_ffree = $ffr exceeds f_files = $fil — STATFS_FILES / STATFS_FFREE read the wrong fields"; return
+    fi
+    if [ "$frs" -lt 512 ] || [ "$frs" -gt 1048576 ] || [ $(( frs & (frs - 1) )) -ne 0 ]; then
+        bad "$leg: statfs_frsize = $frs is not a power of two in [512, 1048576]"; return
     fi
     if [ -n "$WANT" ]; then
-        ok "$leg: statfs/fstatfs agree with each other and with coreutils (bsize $bs, blocks $blk)"
+        wbs=$(echo "$WANT" | awk '{print $1}'); wblk=$(echo "$WANT" | awk '{print $2}')
+        wfil=$(echo "$WANT" | awk '{print $3}'); wfrs=$(echo "$WANT" | awk '{print $4}')
+        [ "$bs" = "$wbs" ] || { bad "$leg: f_bsize $bs, coreutils says $wbs"; return; }
+        [ "$blk" = "$wblk" ] || { bad "$leg: f_blocks $blk, coreutils says $wblk"; return; }
+        [ "$fil" = "$wfil" ] || { bad "$leg: f_files (STATFS_FILES) $fil, coreutils says $wfil"; return; }
+        [ "$frs" = "$wfrs" ] || { bad "$leg: f_frsize (statfs_frsize) $frs, coreutils says $wfrs"; return; }
+    fi
+    if [ -n "$WANT" ]; then
+        ok "$leg: statfs/fstatfs agree with each other and with coreutils (bsize $bs, blocks $blk, files $fil, frsize $frs)"
     else
-        ok "$leg: statfs/fstatfs agree with each other, values structurally sane (bsize $bs, blocks $blk) — no oracle on this host"
+        ok "$leg: statfs/fstatfs agree with each other, values structurally sane (bsize $bs, blocks $blk, files $fil, frsize $frs) — no oracle on this host"
     fi
 }
 
@@ -493,4 +585,5 @@ fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: statfs_family_routed — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: statfs_family_routed (ELF rows ordered below the compat rows they produce, both"
-echo "      Mach-O backends agree, 4 peers name the pair, and the call RUNS on x86 + aarch64)"
+echo "      Mach-O backends agree, 4 peers name the pair, every Statfs enum names all eight"
+echo "      fields, and the call RUNS on x86 + aarch64 with files / frsize matching coreutils)"
