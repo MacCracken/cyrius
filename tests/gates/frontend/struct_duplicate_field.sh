@@ -89,7 +89,7 @@ x=$FAIL
 for C in x86 aarch64 win cx; do
     run $C s.cyr -;        want "S1 struct, default"  0 250 "warning:<source>:1:15: struct 'D' declares field 'x' twice (first at 1:12) $WS\n"
     run $C s.cyr --strict; want "S2 struct, --strict" 1 -   "error:<source>:1:15: struct 'D' declares field 'x' twice (first at 1:12)$ES\n"
-    [ "$RC" = 1 ] && [ -s "$W/o" ] && fail "S2 [$C]: --strict refused it, but an output was written"
+    if [ "$RC" = 1 ] && [ -s "$W/o" ]; then fail "S2 [$C]: --strict refused it, but an output was written"; fi
     run $C u.cyr -;        want "U1 union, default"   0 8   "warning:<source>:1:22: union 'U' declares field 'x' twice (first at 1:11) $WS\n"
     run $C u.cyr --strict; want "U2 union, --strict"  1 -   "error:<source>:1:22: union 'U' declares field 'x' twice (first at 1:11)$ES\n"
     run $C g.cyr -;        want "G1 a generic struct, two instances: once, at the definition" 0 32 "warning:<source>:1:26: struct 'Box' declares field 'v' twice (first at 1:17) $WS\n"
@@ -146,7 +146,7 @@ rm -f "$W/rs"
 RC=0; "$W/x86" --strict < "$W/repro.cyr" > "$W/rs" 2> "$W/rs.err" || RC=$?
 [ "$RC" = 1 ] || fail "R2 the repro under --strict: rc $RC (want 1)"
 grep -qxF "error:<source>:13:15: struct 'D' declares field 'x' twice (first at 13:12)$ES" "$W/rs.err" || { fail "R2: the --strict error is missing"; sed 's/^/      /' "$W/rs.err"; }
-[ -s "$W/rs" ] && fail "R2: --strict refused it, but an output was written"
+if [ -s "$W/rs" ]; then fail "R2: --strict refused it, but an output was written"; fi
 [ "$FAIL" = "$x" ] && echo "  ok axis 2: the filed repro warns and prints 5 then 0, its pairs form 5 then 0; --strict refuses it"
 
 # ── axis 3: cyrius build ──────────────────────────────────────────────────────────────────
@@ -175,7 +175,7 @@ bld() {
         [ -x "$W/p/build/dupfield" ] || fail "$row: no binary was written"
     else
         grep -qF "$BE" "$W/b.out" || { fail "$row: the --strict error is missing"; sed 's/^/      /' "$W/b.out" | head -5; }
-        [ -e "$W/p/build/dupfield" ] && fail "$row: a binary was written"
+        if [ -e "$W/p/build/dupfield" ]; then fail "$row: a binary was written"; fi
     fi
 }
 bld "B1 cyrius build (the default)" - 0
