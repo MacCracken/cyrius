@@ -1055,19 +1055,19 @@ if (_is_pe_build == 1) {
         PP_PREDEFINE(S, "CYRIUS_TARGET_MACOS");
         PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
     } else { if (_is_agnos_build == 1) {
-        # agnos ring-3: x86_64 ELF (default emit), agnos syscall ABI. NOT
-        # CYRIUS_TARGET_LINUX (no /proc, different syscall numbers); agnos-
-        # specific behavior is gated on #ifdef CYRIUS_TARGET_AGNOS.
-        PP_PREDEFINE(S, "CYRIUS_TARGET_AGNOS");
-        PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
-    } else {
-        PP_PREDEFINE(S, "CYRIUS_TARGET_LINUX");
-# v5.10.39 introduced the f64v2/f64v4 value-form param ABI; v6.4.31 added Win64
-# PE and v6.4.32 added cx, so this flag is now predefined on EVERY target and
-# `lib/simd.cyr`'s value-form wrappers exist everywhere. (The pointer-form `_ptr`
-# siblings remain available; they are no longer "the supported PE path".)
-PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
-    } } }
+            # agnos ring-3: x86_64 ELF (default emit), agnos syscall ABI. NOT
+            # CYRIUS_TARGET_LINUX (no /proc, different syscall numbers); agnos-
+            # specific behavior is gated on #ifdef CYRIUS_TARGET_AGNOS.
+            PP_PREDEFINE(S, "CYRIUS_TARGET_AGNOS");
+            PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
+        } else {
+            PP_PREDEFINE(S, "CYRIUS_TARGET_LINUX");
+            # v5.10.39 introduced the f64v2/f64v4 value-form param ABI; v6.4.31 added Win64
+            # PE and v6.4.32 added cx, so this flag is now predefined on EVERY target and
+            # `lib/simd.cyr`'s value-form wrappers exist everywhere. (The pointer-form `_ptr`
+            # siblings remain available; they are no longer "the supported PE path".)
+            PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
+        } } }
 
 # v5.6.5 O1: total compile-time instrumentation. Gated by the
 # CYRIUS_PROF env var (set to "1" to enable). Reads clock_gettime(
