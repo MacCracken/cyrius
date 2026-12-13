@@ -550,8 +550,7 @@ fn _gv_ufv(S, sti, typed): i64 {
     var gt = GVTYPE(S, vi);
     if (gt == F64_TYID) { return 1; }
     if (gt == F32_TYID) { return 1; }
-    if (_gfi_base == 0) { return 0; }
-    return load8(_gfi_base + vi);
+    return GGFI(S, vi);
 }
 # ⛔ 6.6.11 — AN UNTYPED `var` COPIED FROM A DECLARED f64 / f32 VALUE STAYED i64. `var t = p.y;`
 # (p.y an f64 field), `var t = y;` (y an f64 local or param) and `var t = G;` (G an f64 global)

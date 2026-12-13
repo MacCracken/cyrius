@@ -1085,61 +1085,46 @@ fn SLFI(S, li, f): i64 {
     store8(_lfi_base + li, f);
     return 0;
 }
-fn SGFI(S, vi, f): i64 {
+# ⛔ 6.7.20 — A BYTE PER GLOBAL, ONE WRITER AND ONE READER. Each per-global side table (this file's four, parse/types/
+# ptr.cyr's `*T` kind / `*V` vector / vector global / constant tables, parse/decl/vector.cyr's array of vectors) is
+# alloc'd at the var table's hard cap (1,048,576 entries) on its first nonzero byte, so a program with none allocates
+# nothing, and read as 0 until then; each carried its own copy of that. Table `t` (0 = not allocated) with global
+# `vi`'s byte set to `v`: the table, to be stored back. CHANGELOG [6.7.20]
+fn _gbt_put(t, vi, v): i64 {
+    if (vi < 0) { return t; }
+    if (vi >= 1048576) { return t; }
+    var b = t;
+    if (b == 0) {
+        if (v == 0) { return 0; }
+        b = alloc(1048576);
+    }
+    store8(b + vi, v);
+    return b;
+}
+# Global `vi`'s byte in table `t`; 0 when the table is not allocated or `vi` is outside it.
+fn _gbt_at(t, vi): i64 {
+    if (t == 0) { return 0; }
     if (vi < 0) { return 0; }
     if (vi >= 1048576) { return 0; }
-    if (_gfi_base == 0) { if (f == 0) { return 0; } _gfi_base = alloc(1048576); }
-    store8(_gfi_base + vi, f);
-    return 0;
+    return load8(t + vi);
 }
+fn SGFI(S, vi, f): i64 { _gfi_base = _gbt_put(_gfi_base, vi, f); return 0; }
+fn GGFI(S, vi): i64 { return _gbt_at(_gfi_base, vi); }
 # 6.7.3 (B2) — one byte per GLOBAL: declared `: bool` (a write into it is checked, a read is a
 # boolean value). Lazily allocated at the var table's hard cap, like `_gfi_base`; _gv_clear zeroes it.
 var _gvb_base = 0;
-fn SVBOOL(S, vi, b): i64 {
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    if (_gvb_base == 0) { if (b == 0) { return 0; } _gvb_base = alloc(1048576); }
-    store8(_gvb_base + vi, b);
-    return 0;
-}
-fn GVBOOL(S, vi): i64 {
-    if (_gvb_base == 0) { return 0; }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    return load8(_gvb_base + vi);
-}
+fn SVBOOL(S, vi, b): i64 { _gvb_base = _gbt_put(_gvb_base, vi, b); return 0; }
+fn GVBOOL(S, vi): i64 { return _gbt_at(_gvb_base, vi); }
 # 6.7.6 (Break 1, lane D) — one byte per GLOBAL: declared an integer (i8..i64 / u8..u64), the
 # global twin of SLINTD. Lazily allocated like `_gvb_base`; _gv_clear zeroes it.
 var _gvn_base = 0;
-fn SVINTD(S, vi, b): i64 {
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    if (_gvn_base == 0) { if (b == 0) { return 0; } _gvn_base = alloc(1048576); }
-    store8(_gvn_base + vi, b);
-    return 0;
-}
-fn GVINTD(S, vi): i64 {
-    if (_gvn_base == 0) { return 0; }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    return load8(_gvn_base + vi);
-}
+fn SVINTD(S, vi, b): i64 { _gvn_base = _gbt_put(_gvn_base, vi, b); return 0; }
+fn GVINTD(S, vi): i64 { return _gbt_at(_gvn_base, vi); }
 # 6.7.6 (Break 1, D2) — one byte per GLOBAL: declared `u128` (a global slice shares its 16-byte width
 # and GVTYPE 0), the global twin of SLW128. Lazily allocated like `_gvb_base`; _gv_clear zeroes it.
 var _gvw_base = 0;
-fn SVW128(S, vi, b): i64 {
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    if (_gvw_base == 0) { if (b == 0) { return 0; } _gvw_base = alloc(1048576); }
-    store8(_gvw_base + vi, b);
-    return 0;
-}
-fn GVW128(S, vi): i64 {
-    if (_gvw_base == 0) { return 0; }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    return load8(_gvw_base + vi);
-}
+fn SVW128(S, vi, b): i64 { _gvw_base = _gbt_put(_gvw_base, vi, b); return 0; }
+fn GVW128(S, vi): i64 { return _gbt_at(_gvw_base, vi); }
 # the locals-cap bug (v6.1.40): cap the per-fn stack-slot count. SFLC counts FRAME SLOTS
 # (a `stack var buf[N]` registers N/8 fillers), and the four slot-indexed local
 # tables — fn_local_names/local_depths/local_types/local_slice_widths, relocated

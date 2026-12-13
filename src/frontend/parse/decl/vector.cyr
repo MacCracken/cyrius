@@ -1658,14 +1658,12 @@ fn _lav_set(S, li, ann): i64 {
 }
 fn _gav_set(S, vi, ann): i64 {
     var vt = _arr_ann_vt(S, ann);
-    if (_gav == 0) {
-        if (vt == 0) { return 0; }
-        _gav = alloc(1048576);
+    var d = 0;
+    if (vt != 0) {
+        if (vi >= 0 && vi < 1048576) { _vty_any = 1; }
+        d = 0 - vt - 2048;
     }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    if (vt != 0) { _vty_any = 1; }
-    if (vt == 0) { store8(_gav + vi, 0); } else { store8(_gav + vi, 0 - vt - 2048); }
+    _gav = _gbt_put(_gav, vi, d);   # 6.7.20: `_gbt_put` (util.cyr)
     return 0;
 }
 # The vector element type of the array the declaration that the name `noff` at token `k` reaches declares (`var NAME:
@@ -1694,10 +1692,7 @@ fn _vnm_arr(S, noff, k): i64 {
         }
     }
     if (_gav == 0) { return 0; }
-    var vi = _findvar_core(S, noff);
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    var d = load8(_gav + vi);
+    var d = _gbt_at(_gav, _findvar_core(S, noff));
     if (d == 0) { return 0; }
     return 0 - 2048 - d;
 }
