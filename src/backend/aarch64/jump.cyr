@@ -18,10 +18,33 @@ fn EJCC(S, cc): i64 {
     if (cc == 0x8D) { acond = 10; }  # GE
     if (cc == 0x8E) { acond = 13; }  # LE
     if (cc == 0x8F) { acond = 12; }  # GT
+    if (cc == 0x84 || cc == 0x85) { acond = _a64_cset_branch(S, cc, acond); }
     var patch = GCP(S);
     # B.cond with 0 offset (placeholder): 0x54000000 | cond
     EW(S, 0x54000000 | acond);
     return patch;
+}
+
+# ⛔ 6.7.20 — A TRUTH TEST OF A COMPARISON BRANCHES ON THE COMPARISON. `cmp x0, x1; cset x0, c;
+# cmp x0, #0; b.eq` (a comparison as a condition: 22,829 in the native compiler) is `cmp x0, x1;
+# cset x0, c; b.<!c>`: the cset leaves the cmp's flags alone and x0 still holds the boolean, so
+# the `cmp x0, #0` goes and JE branches on !c, JNE on c. Every EJCC caller sets its own flags right
+# before it, so nothing reads the dropped test's flags. ESETCC records `_flags_cp` after its cset and
+# EPATCH clears it, so a label after the cset (an if-expression's join, its other path arriving with
+# its own flags) keeps the test; the three words are checked, never assumed. CHANGELOG [6.7.20]
+fn _a64_cset_branch(S, cc, acond): i64 {
+    var c = GCP(S);
+    if (_flags_cp + 4 != c) { return acond; }
+    var a = _codebuf_base + c - 12;
+    if ((L64(a) & 0xFFFFFFFF) != 0xEB01001F) { return acond; }         # cmp x0, x1
+    var cs = L64(a + 4) & 0xFFFFFFFF;
+    if ((cs & 0xFFFF0FFF) != 0x9A9F07E0) { return acond; }              # cset x0, c = csinc x0, xzr, xzr, !c
+    if ((L64(a + 8) & 0xFFFFFFFF) != 0xF100001F) { return acond; }      # cmp x0, #0
+    SCP(S, c - 4);
+    _flags_cp = 0 - 1;
+    var nc = (cs >> 12) & 0xF;
+    if (cc == 0x84) { return nc; }   # je: the boolean is 0 — the comparison is false
+    return nc ^ 1;                   # jne: the boolean is 1 — the comparison is true
 }
 
 # Unconditional branch to target
@@ -41,7 +64,14 @@ fn EJMP0(S): i64 {
 }
 
 # Patch a previously emitted branch at codebuf offset
+# The current CP becomes a jump target: a peephole that rewinds must never reach back across it, so
+# every rewind tracker is cleared here — a tracker is usable only while GCP equals it, and one equal
+# to this CP is exactly the label case. CHANGELOG [6.7.20]
 fn EPATCH(S, off): i64 {
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
+    _flags_cp = 0 - 1;
     var cp = GCP(S);
     var delta = (cp - off) / 4;  # offset in instructions
     var addr = _codebuf_base + off;

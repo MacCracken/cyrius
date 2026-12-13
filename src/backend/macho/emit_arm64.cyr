@@ -4,23 +4,13 @@
 # arm64 Mach-O: main_aarch64.cyr (the cross compiler, cycc_aarch64) and
 # main_aarch64_macho.cyr (the arm64-macOS compiler). Its sole caller is
 # backend/aarch64/fixup.cyr. Every x86-family fork (main.cyr, main_win.cyr,
-# main_x86_macho.cyr) includes macho/emit.cyr for the x86 writer and used to
+# main_x86_macho.cyr) includes macho/emit_x86.cyr for the x86 writer and used to
 # carry this one as ~15.8 KB of unreachable code; main_aarch64_native.cyr keeps
-# its own EMITMACHO_ARM64 stub. Shared primitives (_macho_w32, _macho_w64,
-# _macho_wname) stay in macho/emit.cyr, which must be included first.
+# its own EMITMACHO_ARM64 stub. Shared primitives (_macho_w32, _macho_w64, _macho_wcstr,
+# _macho_wstr_pad, _macho_wname) stay in macho/emit.cyr, which must be included first.
 # No #ifdef can select this file instead: CYRIUS_ARCH_AARCH64 names the TARGET
 # of the compiling compiler, and cycc_aarch64 is built by x86 cycc.
 # CHANGELOG [6.6.20]
-
-# v5.5.14 helper: write a NUL-terminated C string (no padding) at offset
-# and return the new offset. Used for strtab names and bind-opcode names
-# where symbol lengths are variable.
-fn _macho_wcstr(O, off, s): i64 {
-    var i = 0;
-    while (load8(s + i) != 0) { store8(O + off + i, load8(s + i)); i = i + 1; }
-    store8(O + off + i, 0);
-    return off + i + 1;
-}
 
 # v5.5.14 helper: write one undef nlist_64 symtab entry (libSystem import).
 # All undefs share n_type = 0x01 (N_EXT|N_UNDF), n_sect = 0, desc = 0x0100
@@ -88,13 +78,6 @@ fn _macho_wbindsym(O, off, s): i64 {
 #
 # MH_NOUNDEFS is dropped: _exit is a real undef resolved by dyld.
 
-fn _macho_wstr_pad(O, off, s, width): i64 {
-    var i = 0;
-    while (load8(s + i) != 0) { store8(O + off + i, load8(s + i)); i = i + 1; }
-    while (i < width) { store8(O + off + i, 0); i = i + 1; }
-    return off + width;
-}
-
 fn EMITMACHO_ARM64(S): i64 {
     var cp = GCP(S);
     var totvar = L64(S + 0x18FCD0);
@@ -117,12 +100,8 @@ fn EMITMACHO_ARM64(S): i64 {
     # __TEXT itself is 1 header page + content pages. Multi-page __TEXT
     # enables real toolchain binaries (cyrfmt, cyrlint, cyrdoc, cycc) — a
     # single page was the v5.3.1 bootstrap limit.
-    var text_content_sz = code_aligned + spos;
-    var text_content_pages = 1;
-    if (text_content_sz > 0) {
-        text_content_pages = (text_content_sz + PAGE - 1) / PAGE;
-        if (text_content_pages < 1) { text_content_pages = 1; }
-    }
+    # FIXUP places __got and __DATA by the same count (_macho_arm_text_pages, aarch64/fixup.cyr).
+    var text_content_pages = _macho_arm_text_pages(code_aligned, spos);
     var data_pages = 0;
     if (has_data == 1) {
         data_pages = (totvar + PAGE - 1) / PAGE;
@@ -466,41 +445,38 @@ fn EMITMACHO_ARM64(S): i64 {
     o = _macho_w32(O, o, 0);
 
     # Pad page 0 out to CODE_OFF
-    while (o < CODE_OFF) { store8(O + o, 0); o = o + 1; }
+    o = _wzero_to(O, o, CODE_OFF);
 
     # ================================================================
     # __text page — code + optional __cstring, padded to page boundary.
     # ================================================================
-    var i = 0;
-    while (i < cp) { store8(O + o, load8(_codebuf_base + i)); o = o + 1; i = i + 1; }
+    _wcopy(O + o, _codebuf_base, cp); o = o + cp;
     # Pad code to 4-byte alignment (matches FIXUP's acp, which determines
     # the string addresses).
     while ((o - CODE_OFF) < code_aligned) { store8(O + o, 0); o = o + 1; }
     # __cstring data (if any) sits immediately after padded code.
     if (has_cstring == 1) {
-        i = 0;
-        while (i < spos) { store8(O + o, load8(S + 0x21A000 + i)); o = o + 1; i = i + 1; }
+        _wcopy(O + o, S + 0x21A000, spos); o = o + spos;
     }
     # Zero-fill to end of __TEXT segment (next segment starts at TEXT_VMSIZE).
-    while (o < TEXT_VMSIZE) { store8(O + o, 0); o = o + 1; }
+    o = _wzero_to(O, o, TEXT_VMSIZE);
 
     # ================================================================
     # __DATA_CONST page — __got[0] is zero at rest; dyld writes the
     # resolved libSystem._exit pointer at load time via bind opcodes.
     # ================================================================
     o = _macho_w64(O, o, 0);
-    while (o < (DATA_CONST_FILEOFF + DATA_CONST_VMSIZE)) { store8(O + o, 0); o = o + 1; }
+    o = _wzero_to(O, o, DATA_CONST_FILEOFF + DATA_CONST_VMSIZE);
 
     # ================================================================
     # __DATA page (optional) — zero-initialised globals.
     # ================================================================
     if (has_data == 1) {
         var bss_o = o;
-        i = 0;
-        while (i < totvar) { store8(O + o, 0); o = o + 1; i = i + 1; }
+        _wzero(O + o, totvar); o = o + totvar;
         # v5.11.64: overwrite static-init slots with their literal values
         _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-        while (o < LINKEDIT_FILEOFF) { store8(O + o, 0); o = o + 1; }
+        o = _wzero_to(O, o, LINKEDIT_FILEOFF);
     }
 
     # ================================================================
@@ -633,7 +609,7 @@ fn EMITMACHO_ARM64(S): i64 {
     o = _macho_w32(O, o, 10);              # __got[8] → ___error (6.6.13)
 
     # Pad to FILE_END if not already there
-    while (o < FILE_END) { store8(O + o, 0); o = o + 1; }
+    o = _wzero_to(O, o, FILE_END);
 
     S64(S + 0x1903F8, o);
     return 0;

@@ -19,6 +19,12 @@
 # ---- output buffer (_output_base = the otherwise-idle output_buf) ----
 var _js_buf = 0;
 var _js_len = 0;
+# The bytes _ej may store: the output buffer's own cap (`_output_cap`, 1 GiB, mapped
+# lazily). A fixed 2 MiB stood here and _ej dropped every byte past it at exit 0, so a
+# large module came out cut; output that reaches the cap is now refused by name and
+# nothing is written. CHANGELOG [6.7.20]
+var _js_cap = 0;
+var _js_full = 0;              # an _ej met the cap → TS_JS_EMIT refuses, non-zero exit
 var _js_walk_err = 0;          # revisit / out-of-range → non-zero exit
 # v6.1.12: structural-newline indent depth (2 spaces/level). Bumped only around
 # block bodies (class/block/switch); applied ONLY at structural newlines via
@@ -32,16 +38,21 @@ var _js_ind = 0;
 # separator). Set only around the header binding, cleared immediately. See
 # CHANGELOG [6.1.12].
 var _js_omit_semi = 0;
-# JSX pragma (default "h") + whether to emit the standalone h prelude.
-var _jsx_pragma[64];
+# JSX pragma (default "h") + whether to emit the standalone h prelude. 32 slots = 256 bytes:
+# CYRIUS_JSX_PRAGMA's whole value (_read_env refuses one over 255 bytes). The copy stopped at
+# 63 bytes, so a longer pragma became a call of a cut name. CHANGELOG [6.7.20]
+var _jsx_pragma[32];
 var _jsx_pragma_len = 0;
 var _jsx_prelude = 1;
-# Type-only names (interfaces + type aliases) to prune from `export {}`.
-var _type_spans[512];          # up to 512 packed name-spans
+# Type-only names (interfaces + type aliases) to prune from `export {}`: one packed name-span
+# per top-level declaration, in a table alloc()'d to the count. A fixed 512-slot table stood
+# here and the 513th name was never recorded, so `export { T512 }` reached the JS and the
+# module failed to load ("Export 'T512' is not defined"). CHANGELOG [6.7.20]
+var _type_spans = 0;
 var _type_count = 0;
 
 fn _ej(b): i64 {
-    if (_js_len >= 2097152) { return 0; }
+    if (_js_len >= _js_cap) { _js_full = 1; return 0; }
     store8(_js_buf + _js_len, b & 0xFF);
     _js_len = _js_len + 1;
     return 0;
@@ -162,7 +173,7 @@ fn _span_eq(src, a, b): i64 {
 fn _is_type_name(src, span): i64 {
     var i = 0;
     while (i < _type_count) {
-        if (_span_eq(src, span, load64(&_type_spans + i * 8)) == 1) { return 1; }
+        if (_span_eq(src, span, load64(_type_spans + i * 8)) == 1) { return 1; }
         i = i + 1;
     }
     return 0;
@@ -797,35 +808,55 @@ fn _ej_import_specs(ts_base, src, off): i64 {
 # Setup + entry
 # ================================================================
 
-# Collect interface + type-alias names (incl. exported ones) so named
-# exports can drop type-only specifiers.
-fn _collect_type_names(ts_base, src, root): i64 {
-    _type_count = 0;
-    var off = TS_AST_PAYLOAD(ts_base, root, 0);
-    if (off <= 0) { return 0; }
+# The name-span a top-level statement declares as a type (an interface or a type alias,
+# exported or not), or -1.
+fn _type_name_of(ts_base, c): i64 {
+    var k = TS_AST_KIND(ts_base, c);
+    if (k == TS_AST_DECL_INTERFACE || k == TS_AST_DECL_TYPE_ALIAS) {
+        return TS_AST_PAYLOAD(ts_base, c, 0);
+    }
+    if (k == TS_AST_EXPORT && TS_AST_PAYLOAD(ts_base, c, 3) == 0) {
+        var d = TS_AST_PAYLOAD(ts_base, c, 0);
+        var dk = TS_AST_KIND(ts_base, d);
+        if (dk == TS_AST_DECL_INTERFACE || dk == TS_AST_DECL_TYPE_ALIAS) {
+            return TS_AST_PAYLOAD(ts_base, d, 0);
+        }
+    }
+    return 0 - 1;
+}
+
+# Walk the top-level list from `off`: count the type names, and store each in `tab` when
+# it is not 0. Returns the count.
+fn _type_names_walk(ts_base, off, tab): i64 {
     var nc = TS_AST_NODE_COUNT(ts_base);
+    var n = 0;
     var at = off;
     var c = TS_AST_CHILDREN_GET(ts_base, at);
     while (c != 0 - 1) {
-        if (c < 0 || c >= nc) { return 0; }
-        var k = TS_AST_KIND(ts_base, c);
-        var named = 0 - 1;
-        if (k == TS_AST_DECL_INTERFACE || k == TS_AST_DECL_TYPE_ALIAS) {
-            named = TS_AST_PAYLOAD(ts_base, c, 0);
-        } elif (k == TS_AST_EXPORT && TS_AST_PAYLOAD(ts_base, c, 3) == 0) {
-            var d = TS_AST_PAYLOAD(ts_base, c, 0);
-            var dk = TS_AST_KIND(ts_base, d);
-            if (dk == TS_AST_DECL_INTERFACE || dk == TS_AST_DECL_TYPE_ALIAS) {
-                named = TS_AST_PAYLOAD(ts_base, d, 0);
-            }
-        }
-        if (named >= 0 && _type_count < 512) {
-            store64(&_type_spans + _type_count * 8, named);
-            _type_count = _type_count + 1;
+        if (c < 0 || c >= nc) { return n; }
+        var named = _type_name_of(ts_base, c);
+        if (named >= 0) {
+            if (tab != 0) { store64(tab + n * 8, named); }
+            n = n + 1;
         }
         at = at + 1;
         c = TS_AST_CHILDREN_GET(ts_base, at);
     }
+    return n;
+}
+
+# Collect interface + type-alias names (incl. exported ones) so named
+# exports can drop type-only specifiers — every one: a counting walk sizes
+# the table. Non-zero when the table cannot be allocated.
+fn _collect_type_names(ts_base, src, root): i64 {
+    _type_count = 0;
+    var off = TS_AST_PAYLOAD(ts_base, root, 0);
+    if (off <= 0) { return 0; }
+    var n = _type_names_walk(ts_base, off, 0);
+    if (n == 0) { return 0; }
+    _type_spans = alloc(n * 8);
+    if (_type_spans == 0) { return 1; }
+    _type_count = _type_names_walk(ts_base, off, _type_spans);
     return 0;
 }
 
@@ -873,10 +904,22 @@ fn _ej_flush(): i64 {
     return 0;
 }
 
-# Entry: parse-result -> JS on stdout. Non-zero on a walk-integrity failure.
+# Output past the buffer is refused whole: a module cut at the cap still parses, as a
+# different program. CHANGELOG [6.7.20]
+fn _ej_refuse_full(): i64 {
+    _ew("error: --emit-js: output exceeds ", 33);
+    PRNUM(_js_cap);
+    _ew(" bytes; nothing written\n", 24);
+    return 1;
+}
+
+# Entry: parse-result -> JS on stdout. Non-zero on a walk-integrity failure or on
+# output past the buffer.
 fn TS_JS_EMIT(ts_base, src): i64 {
     _js_buf = _output_base;
+    _js_cap = _output_cap;
     _js_len = 0;
+    _js_full = 0;
     _js_walk_err = 0;
 
     # Pragma: CYRIUS_JSX_PRAGMA overrides the default `h` (and suppresses the
@@ -888,7 +931,7 @@ fn TS_JS_EMIT(ts_base, src): i64 {
     if (penv != 0) {
         if (load8(penv) != 0) {
             var pl = 0;
-            while (load8(penv + pl) != 0 && pl < 63) {
+            while (load8(penv + pl) != 0 && pl < 255) {
                 store8(&_jsx_pragma + pl, load8(penv + pl));
                 pl = pl + 1;
             }
@@ -915,7 +958,10 @@ fn TS_JS_EMIT(ts_base, src): i64 {
     var z = 0;
     while (z < zlim) { store64(cst + z * 8, 0); z = z + 1; }
 
-    _collect_type_names(ts_base, src, root);
+    if (_collect_type_names(ts_base, src, root) != 0) {
+        syscall(SYS_WRITE, 2, "error: cannot allocate the TS type-name table\n", 46);
+        return 1;
+    }
 
     if (_jsx_prelude == 1) {
         if (_has_jsx(ts_base) == 1) { _ej_prelude(); }
@@ -940,6 +986,7 @@ fn TS_JS_EMIT(ts_base, src): i64 {
         }
     }
 
+    if (_js_full == 1) { return _ej_refuse_full(); }
     _ej_flush();
     if (_js_walk_err == 1) {
         syscall(SYS_WRITE, 2, "AST walk error: overlapping/corrupt children list\n", 50);

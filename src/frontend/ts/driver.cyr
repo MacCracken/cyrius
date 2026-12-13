@@ -124,6 +124,17 @@ if (_ts_parse_only_mode == 1) {
 }
 
 if (_ts_emit_js_mode == 1) {
+    # The emitter decodes each token's packed span, `offset << 24 | length` with bit 48 the async
+    # flag: past 16 MiB the offset wrapped into the flag, so text came from the wrong place and a
+    # plain fn read as async (`let zzz = 42;` -> `let aaa = aa;`, exit 0). At most 2^24 - 1 bytes
+    # keeps every offset and every length (a token as long as the source) in 24 bits. --lex-ts /
+    # --parse-ts decode no span and keep the 24 MiB source cap. CHANGELOG [6.7.20]
+    if (bl > 16777215) {
+        _ew("error: --emit-js: the source is ", 32);
+        PRNUM(bl);
+        _ew(" bytes, over the 16777215 that 24-bit token spans address; nothing written\n", 75);
+        syscall(SYS_EXIT, 1);
+    }
     var _ej_lex_n = TS_LEX(_ts_base, S + _SRCB, bl);
     if (_ej_lex_n < 0) {
         syscall(SYS_WRITE, 2, "ts lex error before emit\n", 25);

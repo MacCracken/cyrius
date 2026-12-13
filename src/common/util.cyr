@@ -11,6 +11,26 @@ fn L64(a): i64 {
     return load64(a);
 }
 
+# Bulk copy / zero, 8 bytes per iteration and the 0-7 byte tail a byte at a time: the output writers move
+# the whole code buffer, string pool and var area through these (their pad-to-offset is runtime.cyr's
+# _wzero_to), and the table grows their used slots.
+# `n` is a byte count (any value; <= 0 does nothing); the regions must not overlap. Unaligned words are
+# fine — the compiler runs in user space on x86_64 and aarch64. CHANGELOG [6.7.20]
+fn _wcopy(dst, src, n): i64 {
+    var i = 0;
+    var nw = n & (0 - 8);
+    while (i < nw) { store64(dst + i, load64(src + i)); i = i + 8; }
+    while (i < n) { store8(dst + i, load8(src + i)); i = i + 1; }
+    return 0;
+}
+fn _wzero(dst, n): i64 {
+    var i = 0;
+    var nw = n & (0 - 8);
+    while (i < nw) { store64(dst + i, 0); i = i + 8; }
+    while (i < n) { store8(dst + i, 0); i = i + 1; }
+    return 0;
+}
+
 # ================================================================
 # STATE ACCESSORS
 # ================================================================
@@ -134,9 +154,7 @@ var _var_cap = 0;
 # work into this helper keeps every fn under cybs's local capacity. (DO NOT re-inline.)
 fn _grow_one(old_base, cap): i64 {
     var nb = alloc(cap * 2 * 8);
-    var bytes = cap * 8;
-    var i = 0;
-    while (i < bytes) { store64(nb + i, load64(old_base + i)); i = i + 8; }
+    _wcopy(nb, old_base, cap * 8);
     return nb;
 }
 # Grow the var family 2x, ONE table per function, CHAINED. cybs (the bootstrap
@@ -237,9 +255,7 @@ fn _fixup_grow(S): i64 {
         _die(1);
     }
     var nb = alloc(nc * 16);
-    var used = L64(S + 0x18FCA8) * 16;
-    var i = 0;
-    while (i < used) { store64(nb + i, load64(_fixup_base + i)); i = i + 8; }
+    _wcopy(nb, _fixup_base, L64(S + 0x18FCA8) * 16);
     _fixup_base = nb;
     _fixup_cap = nc;
     return 0;
@@ -250,8 +266,8 @@ fn _fixup_grow(S): i64 {
 fn GFCNT(S): i64 {
     var c = L64(S + 0x18FCA8);
     # _fixup_cap==0 → no grow: before a driver's init, and on cx for good — its table is the
-    # FIXED (cx only) cx_fixup_tbl in main.cyr's map, whose writers and FIXUP walk hardcode
-    # S + 0x150B000, so main_cx.cyr leaves the cap at 0 and the writers refuse at 1048576.
+    # FIXED (cx only) cx_fixup_tbl in main.cyr's map (S + 0x150B000, set once in main_cx.cyr), so
+    # main_cx.cyr leaves the cap at 0 and the writers refuse at 1048576.
     # (v6.5.13 had set it, which let this grow move the shared _fixup_base off that table.)
     if (_fixup_cap != 0 && c >= _fixup_cap) { _fixup_grow(S); }
     return c;
@@ -596,9 +612,7 @@ var _efl_store_idx = 0 - 1;
 # a fn actually has that property).
 fn _fnt_copy_table(old, oc, nc): i64 {
     var nb = alloc(nc * 8);
-    var i = 0;
-    var b = oc * 8;
-    while (i < b) { store64(nb + i, load64(old + i)); i = i + 8; }
+    _wcopy(nb, old, oc * 8);
     return nb;
 }
 
@@ -854,8 +868,7 @@ fn _codebuf_grow(S): i64 {
     }
     var nb = alloc(nc);
     var used = GCP(S);
-    var i = 0;
-    while (i < used) { store64(nb + i, load64(_codebuf_base + i)); i = i + 8; }
+    _wcopy(nb, _codebuf_base, (used + 7) & (0 - 8));   # whole words, as the word loop copied
     _codebuf_base = nb;
     _codebuf_cap = nc;
     return 0;
@@ -869,10 +882,7 @@ fn _codebuf_grow(S): i64 {
 # Linux and cx CYRIUS_STATS=1 printed nothing at all (the warnings below stand down under it)
 # and `cyrius capacity` said "no stats output from compiler". CHANGELOG [6.7.20]
 fn _capacity_stats(S, codebuf_cap): i64 {
-    var e = _read_env("CYRIUS_STATS");
-    if (e == 0) { return 0; }
-    if (load8(e) != 49) { return 0; }
-    if (load8(e + 1) != 0) { return 0; }
+    if (_env_var_is_1("CYRIUS_STATS") != 1) { return 0; }
     _ew("cyrius stats:\n", 14);
     _ew("  fn_table:    ", 15); PRNUM(GFNC(S));
     _ew(" / 131072\n", 10);   # v6.4.75: the hard ceiling (_fnt_grow's max), was a stale 8192

@@ -202,31 +202,16 @@ PP_PREDEFINE(S, "CYRIUS_ARCH_AARCH64");
 # the heap base (manifest as tool binaries exiting 0 with no output
 # on ecb per v5.5.15). Mirrors the main.cyr Mach-O early-check added
 # in the same minor.
-var _macho_arm_env_early = _read_env("CYRIUS_MACHO_ARM");
 var _is_macho_arm_build = 0;
-if (_macho_arm_env_early != 0) {
-    if (load8(_macho_arm_env_early) == 49 && load8(_macho_arm_env_early + 1) == 0) {
-        _is_macho_arm_build = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _is_macho_arm_build = 1; }
 # v6.1.8: CYRIUS_PIE=1 env mirrors the --pie cmdline flag (aarch64 ELF PIE).
-var _pie_env_early = _read_env("CYRIUS_PIE");
-if (_pie_env_early != 0) {
-    if (load8(_pie_env_early) == 49 && load8(_pie_env_early + 1) == 0) {
-        _pie_mode = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
 # v6.2.27: --target=aarch64-bare-metal-elf forces kernel_mode from the CLI
 # (CYRIUS_KERNEL=1) — the aarch64 mirror of the main.cyr force-kmode. Injected
 # before any pass/emit reads kernel_mode (read at the EMITELF site). State is
 # BRK-zeroed (no explicit init), so default unset → kernel_mode 0 →
 # cycc_aarch64 byte-identical. The `kernel;` dispatch only SETS it → composes.
-var _kern_env_a = _read_env("CYRIUS_KERNEL");
-if (_kern_env_a != 0) {
-    if (load8(_kern_env_a) == 49 && load8(_kern_env_a + 1) == 0) {
-        S64(S + 0x18FCA0, 1);
-    }
-}
+if (_env_var_is_1("CYRIUS_KERNEL") == 1) { S64(S + 0x18FCA0, 1); }
 # v6.3.3 #5: CYRIUS_KERNEL_BASE=0x<hex> -> kernel load base (cell 0x18FCE8). Mirrors
 # the x86 fork; default unset -> _kernel_load_base() returns 0x40000000 byte-identical.
 var _kbase_env_a = _read_env("CYRIUS_KERNEL_BASE");
@@ -280,24 +265,14 @@ var jmp_patch = EJMP0(S);
 # stayed here after the v6.3.33 fix landed in main.cyr ONLY) left generic structs
 # un-instantiated on aarch64 → `var h: Holder<Point>; h.v.x` parse-failed. Default (env
 # unset) → _MONOMORPH_OK stays 0 → pass-1 SKIP_GENERICS unchanged → byte-identical.
-var _mono_env = _read_env("CYRIUS_MONOMORPH");
-if (_mono_env != 0) {
-    if (load8(_mono_env) == 48 && load8(_mono_env + 1) == 0) {
-        _MONOMORPH_OK = 0;
-    }
-}
+if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 
 # 6.6.17 — the TARGET flags are read BEFORE pass 1: `_prescan_params` records each fn's
 # parameter shapes by `_TARGET_PE` (a Win64 vector parameter is passed by address), so with the
 # flag set after pass 1 a forward call to a vector-param fn was marshalled SysV-style and the PE
 # callee faulted. tests/tcyr/crossos/vector_param_forward_call.tcyr. CHANGELOG [6.6.17]
 # Mach-O output via CYRIUS_MACHO_ARM=1 (aarch64 cross-compiler path)
-var _macho_arm_env = _read_env("CYRIUS_MACHO_ARM");
-if (_macho_arm_env != 0) {
-    if (load8(_macho_arm_env) == 49 && load8(_macho_arm_env + 1) == 0) {
-        _TARGET_MACHO = 2;
-    }
-}
+if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _TARGET_MACHO = 2; }
 
 # Pass 1: Pre-scan to register all global vars and structs (no fn bodies)
 _tl_pass1(S, 0);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/frontend/parse/fn/def.cyr)

@@ -1008,6 +1008,9 @@ _chk_gate "$ROOT/scripts/sign-efi-gate.sh"
 # built. Host-side by necessity: a tcyr runs natively on each host and therefore
 # exercises main_win.cyr (always correct), never the cross path.
 _chk_gate "$ROOT/tests/gates/platform/valform_simd_crosstarget.sh"
+# 6.7.20: the target predefines read each env knob where they test it — `_read_env` shares one
+# scratch buffer, and `CYRIUS_MACHO=1 CYRIUS_MACHO_ARM=0` predefined CYRIUS_TARGET_LINUX into a Mach-O.
+_chk_gate "$ROOT/tests/gates/platform/target_predefine_env_reads.sh"
 
 # v6.5.0 Phase 1 (public/private visibility): every fn must be attributed to the
 # source file its `fn` keyword is in. Phase 2 turns that partition into a visibility
@@ -1976,6 +1979,23 @@ _chk_gate "$ROOT/tests/gates/codegen/stack_param_homing_matrix.sh"
 # and a frame probe (exit 77 without qemu) + the host oracle + a cxvm leg (frame probe, the
 # twin's cx rows). Hardware: tests/tcyr/crossos/wide_call_stack_unwind.tcyr.
 _chk_gate "$ROOT/tests/gates/codegen/wide_call_stack_unwind.sh"
+
+# 6.7.20 (D4, A64-PEEP): the aarch64 stack-machine shuttles fold, three ways. (a) A one-word right
+# operand goes straight into x1 (push / mov / pop dropped), with every frontend result stamp inside
+# the fold voided (`x + ok` read as a bool otherwise) — rows A1-A5. (b) A comparison used as a
+# condition branches on its own flags, `cmp; cset; b.<!c>` (the `cmp x0, #0` after the cset goes),
+# with EPATCH clearing `_flags_cp` so a label's other path keeps its test — rows B1-B3. (c) A call's
+# last argument is `mov xN, x0`, not a back-to-back push / `ldr xN` — rows C1-C2. Words derived in
+# the shell, censuses, qemu runs (exit 77 without qemu), the bool refusals against x86, the stamp
+# list against the frontend's `= GCP(S)`. Hardware: tests/tcyr/crossos/binop_one_word_operand.tcyr,
+# branch_on_comparison.tcyr and call_last_argument_register.tcyr.
+_chk_gate "$ROOT/tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh"
+
+# 6.7.20: `cycc --emit-js` never cuts its output at a size cap. `_ej` dropped every byte past a
+# fixed 2 MiB at exit 0 (a 3,004,390-byte .ts gave 2,097,152 bytes of JS); the cap is now the
+# output buffer's own (`_output_cap`, 1 GiB) and output past it is refused by name, nothing
+# written — exercised through a scratch compiler built from this tree with a 4 MiB cap.
+_chk_gate "$ROOT/tests/gates/toolchain/emit_js_size_caps.sh"
 
 # 6.6.6: the CHECK DRIVER's own children are bounded, and none outlives the runner. Every
 # fork site in programs/checks/ and lib/regression.cyr was fork + execve + BLOCKING waitpid
@@ -3303,6 +3323,16 @@ _chk_gate "$ROOT/tests/gates/toolchain/embed_link_race_pe.sh"
 # the defect is ABI-latent — cass zero-extends today), with a built-in clean-fixture + per-rule
 # mutant self-test. The values are pinned on cass by tests/tcyr/crossos/fd_wait_ready.tcyr.
 _chk_gate "$ROOT/tests/gates/platform/pe_wsa_lasterr_masked.sh"
+
+# 6.7.20 (backref, K1; the refactor pass) — the PE auto-import registry is one table: the PeImp
+# enum and the `_pe_imp_tab` records (src/backend/pe/emit.cyr) agree member for record, with one
+# `_pe_imp_ids` slot per id and a last record that ends its bundle; a slip calls the wrong Win32
+# function with no error anywhere. Each record's dll digit, read through `_pe_dll_name`, names the
+# DLL Win32 exports it from (axis G: ws2_32 for WSA* and the lower-case socket names, shell32 /
+# dxgi / bcryptprimitives for their one name each, kernel32 otherwise) — a wrong DLL does not load.
+# Also: every enum member under src/ fits cybs's unchecked 256-slot constant table, and a write +
+# read + mkdir PE build imports the stdio / widen bundles by name, once each. Static, plus one build.
+_chk_gate "$ROOT/tests/gates/platform/pe_import_table_order.sh"
 
 # 6.6.20 (sec-pe SEC-08, the Windows bare-name process-start bug) — on Windows a System32 program is started by its absolute
 # GetSystemDirectoryW path, never by a bare name: CreateProcessW searches the PARENT'S CURRENT

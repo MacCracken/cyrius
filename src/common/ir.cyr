@@ -234,12 +234,6 @@ fn _ir_arena_refused(): i64 {
     _die(1);
     return 0;
 }
-# Copy `n` bytes (a multiple of 8) from `src` to `dst`.
-fn _ir_copy8(dst, src, n): i64 {
-    var i = 0;
-    while (i < n) { store64(dst + i, load64(src + i)); i = i + 8; }
-    return 0;
-}
 # Double the node + CP tables. Called when the count reaches the cap, so both are full: the
 # whole old tables are copied. The old storage is leaked, as _fixup_grow's is (util.cyr).
 fn _ir_nodes_grow(): i64 {
@@ -250,8 +244,8 @@ fn _ir_nodes_grow(): i64 {
     }
     var b = alloc(nc * 20);
     if (b == 0) { _ir_arena_refused(); }
-    _ir_copy8(b, _ir_nodes_base, _ir_ncap * 16);
-    _ir_copy8(b + nc * 16, _ir_cp_base, _ir_ncap * 4);
+    _wcopy(b, _ir_nodes_base, _ir_ncap * 16);
+    _wcopy(b + nc * 16, _ir_cp_base, _ir_ncap * 4);
     _ir_nodes_base = b;
     _ir_cp_base = b + nc * 16;
     _ir_ncap = nc;
@@ -266,9 +260,9 @@ fn _ir_bbs_grow(): i64 {
     }
     var b = alloc(nc * 48);
     if (b == 0) { _ir_arena_refused(); }
-    _ir_copy8(b, _ir_bb_base, _ir_bcap * 32);
-    _ir_copy8(b + nc * 32, _ir_livein_base, _ir_bcap * 8);
-    _ir_copy8(b + nc * 40, _ir_liveout_base, _ir_bcap * 8);
+    _wcopy(b, _ir_bb_base, _ir_bcap * 32);
+    _wcopy(b + nc * 32, _ir_livein_base, _ir_bcap * 8);
+    _wcopy(b + nc * 40, _ir_liveout_base, _ir_bcap * 8);
     _ir_bb_base = b;
     _ir_livein_base = b + nc * 32;
     _ir_liveout_base = b + nc * 40;

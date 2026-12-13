@@ -530,9 +530,9 @@
 #                                        than the 262K ceiling allows).
 #   0x150B000 cx_fixup_tbl [16777216]    (cx only) 1048576 × 16 B — the cx driver's fixup table. Its
 #                                        writers (RECFIX / ECALLFIX / the closure fixup in
-#                                        backend/cx/emit.cyr, main_cx.cyr's FIXUP) hardcode S + 0x150B000
-#                                        and refuse fc >= 1048576; main_cx.cyr points the shared
-#                                        _fixup_base at the same table and leaves _fixup_cap 0, so
+#                                        backend/cx/emit.cyr, main_cx.cyr's FIXUP) read _fixup_base,
+#                                        which main_cx.cyr points at S + 0x150B000, and refuse
+#                                        fc >= 1048576; main_cx.cyr leaves _fixup_cap 0, so
 #                                        GFCNT never grows it elsewhere (6.6.20). It overlaps fixup_tbl,
 #                                        which the cx driver never touches. Ends 0x250B000.
 #
@@ -724,6 +724,7 @@ var rp_vec = 0;
 
 include "src/frontend/parse/parse.cyr"
 include "src/backend/macho/emit.cyr"
+include "src/backend/macho/emit_x86.cyr"
 include "src/backend/pe/emit.cyr"
 include "src/backend/x86/fixup.cyr"
 
@@ -1001,23 +1002,13 @@ PP_PREDEFINE(S, "CYRIUS_ARCH_X86");
 # produce PE output. Without this check the preprocessor saw
 # only CYRIUS_TARGET_LINUX and the Win64 blocks never fired,
 # silently falling back to SysV asm that crashed on Windows.
-var _pe_env_early = _read_env("CYRIUS_TARGET_WIN");
 var _is_pe_build = 0;
-if (_pe_env_early != 0) {
-    if (load8(_pe_env_early) == 49 && load8(_pe_env_early + 1) == 0) {
-        _is_pe_build = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_TARGET_WIN") == 1) { _is_pe_build = 1; }
 # v6.1.6: CYRIUS_PIE=1 env mirrors the --pie cmdline flag (parsed above from
 # /proc/self/cmdline). The cyrius-build wrapper + cross/test harnesses set the
 # env; either path sets _pie_mode: position-independent kernel codegen under
 # `kernel;`, and in a userland build an ET_DYN PIE executable (as --pie gives).
-var _pie_env_early = _read_env("CYRIUS_PIE");
-if (_pie_env_early != 0) {
-    if (load8(_pie_env_early) == 49 && load8(_pie_env_early + 1) == 0) {
-        _pie_mode = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
 # v5.11.52: CYRIUS_TARGET_EFI=1 implies the PE32+ container (Windows
 # and UEFI share MS x64 ABI, PE format, shadow space convention).
 # Setting _is_pe_build here makes downstream PP_PREDEFINE fire
@@ -1025,13 +1016,10 @@ if (_pie_env_early != 0) {
 # PE-targeting stdlib paths then activate for EFI builds. The
 # CYRIUS_TARGET_EFI predefine itself is added below so consumers
 # can target-discriminate when needed.
-var _efi_env_early = _read_env("CYRIUS_TARGET_EFI");
 var _is_efi_build = 0;
-if (_efi_env_early != 0) {
-    if (load8(_efi_env_early) == 49 && load8(_efi_env_early + 1) == 0) {
-        _is_pe_build = 1;
-        _is_efi_build = 1;
-    }
+if (_env_var_is_1("CYRIUS_TARGET_EFI") == 1) {
+    _is_pe_build = 1;
+    _is_efi_build = 1;
 }
 # v5.5.16: check the Mach-O env vars at the same early point so
 # `#ifdef CYRIUS_TARGET_MACOS` branches in stdlib (e.g. lib/alloc.cyr
@@ -1043,29 +1031,18 @@ if (_efi_env_early != 0) {
 # base turned into garbage and tool binaries exited 0 with no
 # output — see v5.5.15 project note). CYRIUS_MACHO selects the
 # x86_64 Mach-O path; CYRIUS_MACHO_ARM selects arm64 Darwin.
-var _macho_env_early = _read_env("CYRIUS_MACHO");
-var _macho_arm_env_early = _read_env("CYRIUS_MACHO_ARM");
+# 6.7.20: each knob is tested where it is read. `_read_env` answers with a pointer into ONE scratch
+# buffer, and this read CYRIUS_MACHO, then CYRIUS_MACHO_ARM, then tested the first: any
+# CYRIUS_MACHO_ARM in the environment overwrote its "1", so `CYRIUS_MACHO=1 CYRIUS_MACHO_ARM=0`
+# built a Mach-O against CYRIUS_TARGET_LINUX (lib/alloc.cyr's brk heap). CHANGELOG [6.7.20]
 var _is_macho_build = 0;
-if (_macho_env_early != 0) {
-    if (load8(_macho_env_early) == 49 && load8(_macho_env_early + 1) == 0) {
-        _is_macho_build = 1;
-    }
-}
-if (_macho_arm_env_early != 0) {
-    if (load8(_macho_arm_env_early) == 49 && load8(_macho_arm_env_early + 1) == 0) {
-        _is_macho_build = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_MACHO") == 1) { _is_macho_build = 1; }
+if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _is_macho_build = 1; }
 # AGNOS ring-3 userspace target (x86_64 ELF + agnos syscall ABI) via
 # CYRIUS_TARGET_AGNOS=1 — an emit target (cycc runs on the host, emits an
 # agnos binary). See agnos/docs/development/agnos-userland-abi.md.
-var _agnos_env_early = _read_env("CYRIUS_TARGET_AGNOS");
 var _is_agnos_build = 0;
-if (_agnos_env_early != 0) {
-    if (load8(_agnos_env_early) == 49 && load8(_agnos_env_early + 1) == 0) {
-        _is_agnos_build = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_TARGET_AGNOS") == 1) { _is_agnos_build = 1; }
 # v6.4.81: CYRIUS_HAS_VAL_SIMD_PARAMS is predefined on EVERY branch below.
 # It used to be missing from the PE and Mach-O CROSS arms while all six NATIVE
 # forks defined it (main_win.cyr:459 since v6.4.31, main_cx.cyr:129 since .54,
@@ -1084,19 +1061,19 @@ if (_is_pe_build == 1) {
         PP_PREDEFINE(S, "CYRIUS_TARGET_MACOS");
         PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
     } else { if (_is_agnos_build == 1) {
-        # agnos ring-3: x86_64 ELF (default emit), agnos syscall ABI. NOT
-        # CYRIUS_TARGET_LINUX (no /proc, different syscall numbers); agnos-
-        # specific behavior is gated on #ifdef CYRIUS_TARGET_AGNOS.
-        PP_PREDEFINE(S, "CYRIUS_TARGET_AGNOS");
-        PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
-    } else {
-        PP_PREDEFINE(S, "CYRIUS_TARGET_LINUX");
-# v5.10.39 introduced the f64v2/f64v4 value-form param ABI; v6.4.31 added Win64
-# PE and v6.4.32 added cx, so this flag is now predefined on EVERY target and
-# `lib/simd.cyr`'s value-form wrappers exist everywhere. (The pointer-form `_ptr`
-# siblings remain available; they are no longer "the supported PE path".)
-PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
-    } } }
+            # agnos ring-3: x86_64 ELF (default emit), agnos syscall ABI. NOT
+            # CYRIUS_TARGET_LINUX (no /proc, different syscall numbers); agnos-
+            # specific behavior is gated on #ifdef CYRIUS_TARGET_AGNOS.
+            PP_PREDEFINE(S, "CYRIUS_TARGET_AGNOS");
+            PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
+        } else {
+            PP_PREDEFINE(S, "CYRIUS_TARGET_LINUX");
+            # v5.10.39 introduced the f64v2/f64v4 value-form param ABI; v6.4.31 added Win64
+            # PE and v6.4.32 added cx, so this flag is now predefined on EVERY target and
+            # `lib/simd.cyr`'s value-form wrappers exist everywhere. (The pointer-form `_ptr`
+            # siblings remain available; they are no longer "the supported PE path".)
+            PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
+        } } }
 
 # v5.6.5 O1: total compile-time instrumentation. Gated by the
 # CYRIUS_PROF env var (set to "1" to enable). Reads clock_gettime(
@@ -1209,12 +1186,7 @@ S64(S + 0x18FCA0, 0);       # kernel_mode
 # directive — the triple is the complete bare-metal declaration. Default unset →
 # kernel_mode stays 0 → cycc byte-identical. The `kernel;` dispatch (PARSE_PROG)
 # only ever SETS it to 1, so forcing it here composes (never reset to 0).
-var _kern_env = _read_env("CYRIUS_KERNEL");
-if (_kern_env != 0) {
-    if (load8(_kern_env) == 49 && load8(_kern_env + 1) == 0) {
-        S64(S + 0x18FCA0, 1);
-    }
-}
+if (_env_var_is_1("CYRIUS_KERNEL") == 1) { S64(S + 0x18FCA0, 1); }
 # v6.3.3 #5: CYRIUS_KERNEL_BASE=0x<hex> sets the kernel load/link base — the
 # `[sections] base` manifest key flows in through this env (cbt appends it). Default
 # unset -> cell 0x18FCE8 stays 0 -> _kernel_load_base() returns the built-in 0x100000
@@ -1262,68 +1234,33 @@ _wpjs_add_raw(S, jmp_patch);
 # left every generic struct with GSTP==0, so `var x: Box<Conc>` never met the
 # instantiation condition and silently fell back to the base (i64) struct. Default
 # (env unset) → _MONOMORPH_OK stays 0 → pass-1 SKIP_GENERICS unchanged → byte-identical.
-var _mono_env = _read_env("CYRIUS_MONOMORPH");
-if (_mono_env != 0) {
-    if (load8(_mono_env) == 48 && load8(_mono_env + 1) == 0) {
-        _MONOMORPH_OK = 0;
-    }
-}
+if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 
 # 6.6.17 — the TARGET flags are read BEFORE pass 1: `_prescan_params` records each fn's
 # parameter shapes by `_TARGET_PE` (a Win64 vector parameter is passed by address), so with the
 # flag set after pass 1 a forward call to a vector-param fn was marshalled SysV-style and the PE
 # callee faulted. tests/tcyr/crossos/vector_param_forward_call.tcyr. CHANGELOG [6.6.17]
 # Mach-O output via CYRIUS_MACHO=1 (x86_64) or CYRIUS_MACHO_ARM=1 (ARM64)
-var _macho_env = _read_env("CYRIUS_MACHO");
-if (_macho_env != 0) {
-    if (load8(_macho_env) == 49 && load8(_macho_env + 1) == 0) {
-        _TARGET_MACHO = 1;
-    }
-}
-var _macho_arm_env = _read_env("CYRIUS_MACHO_ARM");
-if (_macho_arm_env != 0) {
-    if (load8(_macho_arm_env) == 49 && load8(_macho_arm_env + 1) == 0) {
-        _TARGET_MACHO = 2;
-    }
-}
+if (_env_var_is_1("CYRIUS_MACHO") == 1) { _TARGET_MACHO = 1; }
+if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _TARGET_MACHO = 2; }
 
 # PE32+ output via CYRIUS_TARGET_WIN=1 (x86_64 Windows .exe).
 # Routes final emit through src/backend/pe/emit.cyr's EMITPE_EXEC.
-var _pe_env = _read_env("CYRIUS_TARGET_WIN");
-if (_pe_env != 0) {
-    if (load8(_pe_env) == 49 && load8(_pe_env + 1) == 0) {
-        _TARGET_PE = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_TARGET_WIN") == 1) { _TARGET_PE = 1; }
 
 # v6.3.5 AR-01 — CYRIUS_MONOMORPH is now read BEFORE pass-1 (v6.3.33: generic-struct
 # GSTP is captured in pass-1, so the flag must be live then). See the read above.
 
 # v6.3.29 — callee-saved frame-trim. DEFAULT ON; CYRIUS_FRAMETRIM=0 opts out.
-var _ftrim_env = _read_env("CYRIUS_FRAMETRIM");
-if (_ftrim_env != 0) {
-    if (load8(_ftrim_env) == 48 && load8(_ftrim_env + 1) == 0) {
-        _FRAMETRIM_OK = 0;
-    }
-}
+if (_env_var_is_0("CYRIUS_FRAMETRIM") == 1) { _FRAMETRIM_OK = 0; }
 
 # v6.3.30 — redundant-reload elimination. DEFAULT ON; CYRIUS_RELOADELIM=0 opts out.
-var _relim_env = _read_env("CYRIUS_RELOADELIM");
-if (_relim_env != 0) {
-    if (load8(_relim_env) == 48 && load8(_relim_env + 1) == 0) {
-        _RELOADELIM_OK = 0;
-    }
-}
+if (_env_var_is_0("CYRIUS_RELOADELIM") == 1) { _RELOADELIM_OK = 0; }
 
 # AGNOS ring-3 output via CYRIUS_TARGET_AGNOS=1 (x86_64 ELF, agnos syscall
 # numbers + agnos exit=0). Shares the default ELF emit path (_TARGET_PE==0,
 # _TARGET_MACHO==0); EEXIT branches on _TARGET_AGNOS for syscall(0) exit.
-var _agnos_env = _read_env("CYRIUS_TARGET_AGNOS");
-if (_agnos_env != 0) {
-    if (load8(_agnos_env) == 49 && load8(_agnos_env + 1) == 0) {
-        _TARGET_AGNOS = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_TARGET_AGNOS") == 1) { _TARGET_AGNOS = 1; }
 
 # ELF64 kernel output via CYRIUS_ELF64_KERNEL=1. Same `kernel;` source
 # directive — flag decides ELF class. Routes the kernel-mode (==1)
@@ -1332,12 +1269,7 @@ if (_agnos_env != 0) {
 # (multiboot2 + EFI64-entry tag; GRUB-EFI hands off in long mode
 # without long-mode-exit — see iron-boot-testing-log.md § Diagnosis
 # 2026-05-13).
-var _elf64k_env = _read_env("CYRIUS_ELF64_KERNEL");
-if (_elf64k_env != 0) {
-    if (load8(_elf64k_env) == 49 && load8(_elf64k_env + 1) == 0) {
-        _TARGET_ELF64_KERNEL = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_ELF64_KERNEL") == 1) { _TARGET_ELF64_KERNEL = 1; }
 
 # UEFI Application output via CYRIUS_TARGET_EFI=1. Sibling of
 # CYRIUS_TARGET_WIN — implies _TARGET_PE=1 (PE32+ container + MS x64
@@ -1348,12 +1280,9 @@ if (_elf64k_env != 0) {
 # kernel32-rerouted syscall (UEFI has no kernel32; silent miscompile
 # avoided). Unblocks the gnoboot sovereign UEFI bootloader (AGNOS MVP
 # boot path; see issue 2026-05-13-gnoboot-uefi-application-emit.md).
-var _efi_env = _read_env("CYRIUS_TARGET_EFI");
-if (_efi_env != 0) {
-    if (load8(_efi_env) == 49 && load8(_efi_env + 1) == 0) {
-        _TARGET_PE = 1;
-        _TARGET_EFI_APPLICATION = 1;
-    }
+if (_env_var_is_1("CYRIUS_TARGET_EFI") == 1) {
+    _TARGET_PE = 1;
+    _TARGET_EFI_APPLICATION = 1;
 }
 
 # cycc: opt-in IR recording via CYRIUS_IR=1|2

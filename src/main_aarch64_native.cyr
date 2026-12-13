@@ -197,31 +197,18 @@ PP_PREDEFINE(S, "CYRIUS_ARCH_AARCH64");
 # backend/macho/emit.cyr; EMITMACHO_ARM64 above is a stub), so it used to predefine
 # CYRIUS_TARGET_MACOS, compile the whole program, and write ZERO bytes with exit 0. Mach-O
 # arm64 comes from the cross (cycc_aarch64) or from cycc on macOS. CHANGELOG [6.6.20]
-var _macho_arm_env_early = _read_env("CYRIUS_MACHO_ARM");
-if (_macho_arm_env_early != 0) {
-    if (load8(_macho_arm_env_early) == 49 && load8(_macho_arm_env_early + 1) == 0) {
-        syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1: this native aarch64-Linux cycc has no Mach-O emitter (use cycc_aarch64, or cycc on macOS)\n", 117);
-        syscall(SYS_EXIT, 1);
-    }
+if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {
+    syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1: this native aarch64-Linux cycc has no Mach-O emitter (use cycc_aarch64, or cycc on macOS)\n", 117);
+    syscall(SYS_EXIT, 1);
 }
 # CYRIUS_PIE=1 mirrors the --pie flag above, as in main_aarch64.cyr. Read before any
 # codegen: the aarch64 emitter picks adrp/add over absolute addresses on _pie_mode.
-var _pie_env_early = _read_env("CYRIUS_PIE");
-if (_pie_env_early != 0) {
-    if (load8(_pie_env_early) == 49 && load8(_pie_env_early + 1) == 0) {
-        _pie_mode = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
 # CYRIUS_KERNEL=1 (what `cyrius build --target=aarch64-bare-metal-elf` injects) forces
 # kernel_mode and CYRIUS_KERNEL_BASE=0x<hex> sets its load base, as in main_aarch64.cyr.
 # This fork read neither, so asked for a kernel image it wrote a USERLAND ELF, rc 0.
 # CHANGELOG [6.6.20]
-var _kern_env_n = _read_env("CYRIUS_KERNEL");
-if (_kern_env_n != 0) {
-    if (load8(_kern_env_n) == 49 && load8(_kern_env_n + 1) == 0) {
-        S64(S + 0x18FCA0, 1);
-    }
-}
+if (_env_var_is_1("CYRIUS_KERNEL") == 1) { S64(S + 0x18FCA0, 1); }
 var _kbase_env_n = _read_env("CYRIUS_KERNEL_BASE");
 if (_kbase_env_n != 0) {
     var _kb_n = _parse_hex_env(_kbase_env_n);
@@ -253,12 +240,7 @@ var jmp_patch = EJMP0(S);
 # here it was read after, so pass 1 ran with the default flag under CYRIUS_MONOMORPH=0: generic structs' GSTP captured
 # and every pass-1 type-argument refusal made (`p: *Color<i64>` in a struct refused, where every other driver steps
 # it). CHANGELOG [6.7.16]
-var _mono_env = _read_env("CYRIUS_MONOMORPH");
-if (_mono_env != 0) {
-    if (load8(_mono_env) == 48 && load8(_mono_env + 1) == 0) {
-        _MONOMORPH_OK = 0;
-    }
-}
+if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 
 # Pass 1: Pre-scan to register all global vars and structs (no fn bodies)
 _tl_pass1(S, 0);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/frontend/parse/fn/def.cyr)

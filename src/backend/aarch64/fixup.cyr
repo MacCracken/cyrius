@@ -44,27 +44,7 @@ fn _entry_base(S): i64 {
     return 0x400078;
 }
 
-# v6.3.12 (W^X): segment-level W^X for the userland ELF-executable path (EMITELF_USER):
-# ELF format (_emit_fmt==0) + kmode 0 (not kernel / shared / object). Default ON since
-# v6.3.12 shipped (the body returns 1 when CYRIUS_WX is unset); opt out with CYRIUS_WX=0.
-# This applies to the AGNOS userspace target too (it is ELF, kmode 0) — see the v6.3.23
-# SEC-AGNOS-01 assessment. Mirror of src/backend/x86/fixup.cyr — the aarch64 backend is a
-# separate compile.
-fn _wx_active(S): i64 {
-    if (_emit_fmt(S) != 0) { return 0; }
-    if (L64(S + 0x18FCA0) != 0) { return 0; }
-    var e = _read_env("CYRIUS_WX");
-    if (e == 0) { return 1; }                       # default ON — segment-level W^X for every userland ELF
-    if (load8(e) == 48) { if (load8(e + 1) == 0) { return 0; } }   # CYRIUS_WX=0 → opt out (explicit RWE)
-    return 1;
-}
-
-# Data-segment vaddr: round the code-area end up to a fresh 2 MB page so .data lands on
-# a different (huge) page than .text. The data file offset only needs the ELF p_align
-# (64 KB on aarch64) — 2 MB is a multiple of 64 KB, so p_vaddr ≡ p_offset (mod p_align).
-fn _wx_data_vaddr(S, entry, cp): i64 {
-    return (entry + cp + 0x1FFFFF) & (0 - 0x200000);
-}
+# _wx_active / _wx_data_vaddr: the shared W^X layout in src/backend/common/runtime.cyr (6.7.20).
 
 # v6.6.3 — see the x86 peer in src/backend/x86/fixup.cyr for the full account. Short form:
 # this vaddr is derived from CODE SIZE, FIXUP bakes absolute gvar/string addresses against
@@ -118,23 +98,25 @@ fn _dce_a64_prop(S, lv, b_base, fnc, acp): i64 {
     return wk;
 }
 
+# The 16 KB pages an arm64 Mach-O __TEXT's content (code + __cstring) spans, at least 1. FIXUP's __got and
+# __DATA addresses (pages 1 + n and 2 + n past TEXT_BASE) and EMITMACHO_ARM64's segment layout must agree,
+# so both read this one formula — it was written three times, two of them per fixup entry. Here, not in
+# macho/emit_arm64.cyr, because the native fork's FIXUP keeps the Mach-O arms without that file. CHANGELOG [6.7.20]
+fn _macho_arm_text_pages(code, spos): i64 {
+    var n = code + spos;
+    if (n <= 0) { return 1; }
+    return (n + 16383) / 16384;
+}
+
 fn FIXUP(S): i64 {
     _esx_stubs_drained();   # 6.6.18: a `bl .` placeholder left unpatched would loop for ever
-    # Check for Mach-O ARM64 output mode
-    var _ma_env = _read_env("CYRIUS_MACHO_ARM");
-    if (_ma_env != 0) {
-        if (load8(_ma_env) == 49 && load8(_ma_env + 1) == 0) {
-            _TARGET_MACHO = 2;
-        }
-    }
-    var fx_dbg = 0;
-    var fx_dbg_env = _read_env("CYRIUS_DEBUG_PHASES");
-    if (fx_dbg_env != 0) {
-        if (load8(fx_dbg_env) == 49 && load8(fx_dbg_env + 1) == 0) { fx_dbg = 1; }
-    }
+    # _TARGET_MACHO is the driver's: main_aarch64.cyr sets it from CYRIUS_MACHO_ARM=1, main_aarch64_macho.cyr
+    # always, and the native fork refuses the knob — so FIXUP no longer re-reads it (a whole environ scan).
+    # CHANGELOG [6.7.20]
+    var fx_dbg = _env_var_is_1("CYRIUS_DEBUG_PHASES");
     if (fx_dbg == 1) { syscall(SYS_WRITE, 2, "[phase] aarch64 FIXUP entry\n", 28); }
     # 6.6.10: `shared;` on ELF and `kernel;`/`shared;` on Mach-O have no emitter here —
-    # refused by name (after the CYRIUS_MACHO_ARM read above fixes the format). runtime.cyr.
+    # refused by name (the driver fixed the format before FIXUP). runtime.cyr.
     if (_mode_unsupported(S, 1) == 1) { syscall(SYS_EXIT, 1); }
     var cp = GCP(S);
     # v6.0.64: round the code size to 8 (was 4) so the var-area base
@@ -192,6 +174,11 @@ fn FIXUP(S): i64 {
     # aarch64 `entry` (ELF entry, or the Mach-O TEXT base via _entry_base's fmt
     # branch). Behind the CYRIUS_SYMS env guard → byte-identical when unset.
     _emit_sym_dump(S, entry, 0);
+    # Mach-O arm64: __DATA_CONST (__got, one page) follows __TEXT's header page and content pages, and
+    # __DATA follows it — the same layout EMITMACHO_ARM64 writes. Only ftype 5 and, on Mach-O, the
+    # var-address arm read these. CHANGELOG [6.7.20]
+    var m_got = 0x100000000 + (1 + _macho_arm_text_pages(acp, GSPOS(S))) * 16384;
+    var m_data = m_got + 16384;
     # Warning only — don't abort (partial includes are common in test files)
     var fcnt = GFCNT(S);
     var fi = 0;
@@ -209,20 +196,22 @@ fn FIXUP(S): i64 {
         # the reachable-undefined refusal) must still run, so a failed aarch64 compile reports
         # every error x86 does (the v6.4.62 multi-error contract). CHANGELOG [6.6.9]
         if (ftype > 5 && _had_error == 1) { fi = fi + 1; continue; }
-        if (ftype == 2) {
-            # Function call: patch BL rel26
+        if (ftype == 2 || ftype == 4) {
+            # Function call (2): patch BL rel26. Tail call (4): B rel26 — no link register update.
             var target = L64(_fnt_offsets + idx * 8);
             # v5.6.29-1: undef-fn sentinel — see x86 fixup.cyr:217 for the
             # full rationale (sandhi M2 silent-loop incident). aarch64 form:
-            # replace the 4-byte BL with `UDF #0` (0x00000000), which is
+            # replace the 4-byte BL / B with `UDF #0` (0x00000000), which is
             # the architecture's permanently-undefined encoding → SIGILL.
             if (target < 0) {
                 var pu = _codebuf_base + coff;
                 S64(pu, (L64(pu) >> 32 << 32) | 0);
             } else {
+                var bop = 0x94000000;
+                if (ftype == 4) { bop = 0x14000000; }
                 var rel = (target - coff) / 4;
                 var pa = _codebuf_base + coff;
-                var insn = 0x94000000 | (rel & 0x3FFFFFF);
+                var insn = bop | (rel & 0x3FFFFFF);
                 S64(pa, (L64(pa) >> 32 << 32) | (insn & 0xFFFFFFFF));
             }
         }
@@ -243,74 +232,39 @@ fn FIXUP(S): i64 {
                 if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, ftarget); }
                 else { FIXUP_MOV(S, coff, ftarget); }
             }
-            else { if (ftype == 4) {
-                    # Tail call: patch B rel26 (not BL — no link register update)
-                    var target = L64(_fnt_offsets + idx * 8);
-                    # v5.6.29-1: undef sentinel → UDF #0 (see ftype==2 above).
-                    if (target < 0) {
-                        var pu4 = _codebuf_base + coff;
-                        S64(pu4, (L64(pu4) >> 32 << 32) | 0);
-                    } else {
-                        var rel = (target - coff) / 4;
-                        var pa = _codebuf_base + coff;
-                        var insn = 0x14000000 | (rel & 0x3FFFFFF);
-                        S64(pa, (L64(pa) >> 32 << 32) | (insn & 0xFFFFFFFF));
-                    }
+            else { if (ftype == 1) {
+                    # String address: Linux flat layout vs Mach-O ARM __cstring section.
+                    var saddr = dbase + totvar + idx;
+                    if (_TARGET_MACHO == 2) { saddr = entry + acp + idx; }
+                    if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, saddr); }
+                    else { FIXUP_MOV(S, coff, saddr); }
                 }
-                else { if (ftype == 1) {
-                        # String address: Linux flat layout vs Mach-O ARM __cstring section.
-                        var saddr = dbase + totvar + idx;
-                        if (_TARGET_MACHO == 2) { saddr = entry + acp + idx; }
-                        if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, saddr); }
-                        else { FIXUP_MOV(S, coff, saddr); }
+                else { if (ftype == 5) {
+                        # Mach-O arm64 __got reference. idx = slot number. __got sits at the start of
+                        # __DATA_CONST, which follows __TEXT in VM (m_got, above the loop).
+                        var got_addr = m_got + idx * 8;
+                        # Slot 0 is page-aligned — the ADD's imm12 ends up 0, which
+                        # coincides with the LDR's imm12 at rest. Non-zero slots need
+                        # FIXUP_ADRP_LDR because the LDR encodes imm12 scaled by 8
+                        # (offset = imm12 * 8 for the 64-bit LDR variant); feeding
+                        # an ADD-style low12 in would multiply the intended offset
+                        # by 8 at load time.
+                        if (idx == 0) { FIXUP_ADRP_ADD(S, coff, got_addr); }
+                        else { FIXUP_ADRP_LDR(S, coff, got_addr); }
                     }
-                    else { if (ftype == 5) {
-                            # Mach-O arm64 __got reference. idx = slot number.
-                            # __got sits at the start of __DATA_CONST, which follows __TEXT
-                            # in VM. Layout matches EMITMACHO_ARM64's computation in
-                            # ftype=0 variable-address path (must stay in lockstep).
-                            var gfspos = GSPOS(S);
-                            var gfts = acp + gfspos;
-                            var gfp = 1;
-                            if (gfts > 0) {
-                                gfp = (gfts + 16384 - 1) / 16384;
-                                if (gfp < 1) { gfp = 1; }
-                            }
-                            var got_addr = 0x100000000 + (1 + gfp) * 16384 + idx * 8;
-                            # Slot 0 is page-aligned — the ADD's imm12 ends up 0, which
-                            # coincides with the LDR's imm12 at rest. Non-zero slots need
-                            # FIXUP_ADRP_LDR because the LDR encodes imm12 scaled by 8
-                            # (offset = imm12 * 8 for the 64-bit LDR variant); feeding
-                            # an ADD-style low12 in would multiply the intended offset
-                            # by 8 at load time.
-                            if (idx == 0) { FIXUP_ADRP_ADD(S, coff, got_addr); }
-                            else { FIXUP_ADRP_LDR(S, coff, got_addr); }
-                        }
-                        else {
-                            var cumul = GVOFF(S, idx);   # 6.6.13: the aligned offset, never a re-sum
-                            # Variable address: Linux flat layout vs Mach-O ARM __DATA segment.
-                            # Mach-O arm64 layout (v5.5.12+):
-                            #   page 0              headers
-                            #   page 1..mfp         __TEXT content (code + __cstring)
-                            #   page 1+mfp          __DATA_CONST (__got, 1 page; added v5.5.12)
-                            #   page 2+mfp..        __DATA (globals)
-                            # Must stay in lockstep with EMITMACHO_ARM64. Pre-v5.5.12 the
-                            # formula was (1 + mfp) × PAGE; the +1 below is the __DATA_CONST
-                            # page inserted between __TEXT and __DATA.
-                            var vaddr = dbase + cumul;
-                            if (_TARGET_MACHO == 2) {
-                                var mfspos = GSPOS(S);
-                                var mfts = acp + mfspos;
-                                var mfp = 1;
-                                if (mfts > 0) {
-                                    mfp = (mfts + 16384 - 1) / 16384;
-                                    if (mfp < 1) { mfp = 1; }
-                                }
-                                vaddr = 0x100000000 + (2 + mfp) * 16384 + cumul;
-                            }
-                            if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, vaddr); }
-                            else { FIXUP_MOV(S, coff, vaddr); }
-                        } } } } }
+                    else {
+                        var cumul = GVOFF(S, idx);   # 6.6.13: the aligned offset, never a re-sum
+                        # Variable address: Linux flat layout vs Mach-O ARM __DATA segment.
+                        # Mach-O arm64 layout (v5.5.12+):
+                        #   page 0              headers
+                        #   page 1..n           __TEXT content (code + __cstring)
+                        #   page 1+n            __DATA_CONST (__got, 1 page; added v5.5.12)
+                        #   page 2+n..          __DATA (globals) — m_data, above the loop
+                        var vaddr = dbase + cumul;
+                        if (_TARGET_MACHO == 2) { vaddr = m_data + cumul; }
+                        if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, vaddr); }
+                        else { FIXUP_MOV(S, coff, vaddr); }
+                    } } } }
         fi = fi + 1;
     }
     if (fx_dbg == 1) { syscall(SYS_WRITE, 2, "[phase] aarch64 reloc-loop done\n", 32); }
@@ -340,24 +294,12 @@ fn FIXUP(S): i64 {
     # corrupted reachability (iterating garbage fn slots). x86 always
     # used GFNC here. See CHANGELOG [6.0.4].
     var fnc = GFNC(S);
-    var dce_enabled = 0;
-    var dce_env = _read_env("CYRIUS_DCE");
-    if (dce_env != 0) {
-        if (load8(dce_env) == 49 && load8(dce_env + 1) == 0) { dce_enabled = 1; }
-    }
-    var dce_verbose = 0;
-    var dce_verbose_env = _read_env("CYRIUS_DCE_VERBOSE");
-    if (dce_verbose_env != 0) {
-        if (load8(dce_verbose_env) == 49 && load8(dce_verbose_env + 1) == 0) { dce_verbose = 1; }
-    }
+    var dce_enabled = _env_var_is_1("CYRIUS_DCE");
+    var dce_verbose = _env_var_is_1("CYRIUS_DCE_VERBOSE");
     # v6.0.4: CYRIUS_DEBUG_PHASES=1 emits DCE-pass progress markers to
     # stderr to localize the kybernet aarch64 hang (issue 2026-05-20).
-    # Env-gated → self-host byte-identical (unset during verify).
-    var dce_dbg = 0;
-    var dce_dbg_env = _read_env("CYRIUS_DEBUG_PHASES");
-    if (dce_dbg_env != 0) {
-        if (load8(dce_dbg_env) == 49 && load8(dce_dbg_env + 1) == 0) { dce_dbg = 1; }
-    }
+    # Env-gated → self-host byte-identical (unset during verify). Read once, at entry (6.7.20).
+    var dce_dbg = fx_dbg;
     # live[i] = 1 iff fn i is reachable from entry. v6.4.75: clear all 4096 bytes
     # (× 8 = 32768-fn cap, matching _fnt_grow's ceiling and the `t3idx < 32768`
     # root-seed bound). Array was already live[4096] since v6.0.4, but the clear
@@ -820,92 +762,20 @@ fn EMITELF(S): i64 {
         S64(O + op, 0x0000000000010000); op = op + 8;
     }
     # Code
-    var i = 0;
-    while (i < cp) { store8(O + op, load8(_codebuf_base + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, _codebuf_base, cp); op = op + cp;
     # v6.3.12 (W^X): pad to the 64 KB-aligned data file offset (inert when W^X off).
-    while (op < data_foff) { store8(O + op, 0); op = op + 1; }
+    op = _wzero_to(O, op, data_foff);
     # Variable data
     var bss_o = op;
-    i = 0;
-    while (i < totvar) { store8(O + op, 0); op = op + 1; i = i + 1; }
+    _wzero(O + op, totvar); op = op + totvar;
     # v5.11.64: overwrite static-init slots with their literal values
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
     # String data
-    i = 0;
-    while (i < spos) { store8(O + op, load8(S + 0x21A000 + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
-    # ---- .shstrtab (30 bytes) — "\0.text\0.rodata\0.bss\0.shstrtab\0" ----
-    store8(O + op, 0); op = op + 1;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x74); store8(O + op + 2, 0x65);
-    store8(O + op + 3, 0x78); store8(O + op + 4, 0x74); store8(O + op + 5, 0);
-    op = op + 6;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x72); store8(O + op + 2, 0x6F);
-    store8(O + op + 3, 0x64); store8(O + op + 4, 0x61); store8(O + op + 5, 0x74);
-    store8(O + op + 6, 0x61); store8(O + op + 7, 0);
-    op = op + 8;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x62); store8(O + op + 2, 0x73);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0);
-    op = op + 5;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x73); store8(O + op + 2, 0x68);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0x74); store8(O + op + 5, 0x72);
-    store8(O + op + 6, 0x74); store8(O + op + 7, 0x61); store8(O + op + 8, 0x62);
-    store8(O + op + 9, 0);
-    op = op + 10;
-    while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
-
-    # ---- Section headers (5 × 64 bytes) ----
-    # ELF64 Shdr layout (each 64 bytes):
-    #   u32 sh_name; u32 sh_type; u64 sh_flags; u64 sh_addr;
-    #   u64 sh_offset; u64 sh_size; u32 sh_link; u32 sh_info;
-    #   u64 sh_addralign; u64 sh_entsize;
-    # We pack (name|type) into a single 8-byte store.
-
-    # [0] SHT_NULL — 64 zero bytes
-    i = 0;
-    while (i < 64) { store8(O + op, 0); op = op + 1; i = i + 1; }
-
-    # [1] .text — SHT_PROGBITS, SHF_ALLOC|SHF_EXECINSTR
-    S64(O + op, (1 << 32) | 1);   op = op + 8;
-    S64(O + op, 6);               op = op + 8;
-    S64(O + op, text_addr);       op = op + 8;
-    S64(O + op, text_foff);       op = op + 8;
-    S64(O + op, text_size);       op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 4);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [2] .rodata — SHT_PROGBITS, SHF_ALLOC
-    S64(O + op, (1 << 32) | 7);   op = op + 8;
-    S64(O + op, 2);               op = op + 8;
-    S64(O + op, rod_addr);        op = op + 8;
-    S64(O + op, rod_foff);        op = op + 8;
-    S64(O + op, rod_size);        op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [3] .bss — SHT_NOBITS, SHF_WRITE|SHF_ALLOC
-    S64(O + op, (8 << 32) | 15);  op = op + 8;
-    S64(O + op, 3);               op = op + 8;
-    S64(O + op, bss_addr);        op = op + 8;
-    S64(O + op, bss_foff);        op = op + 8;
-    S64(O + op, bss_size);        op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [4] .shstrtab — SHT_STRTAB
-    S64(O + op, (3 << 32) | 20);  op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, shstrtab_foff);   op = op + 8;
-    S64(O + op, shstrtab_size);   op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
+    op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
+      bss_addr, bss_foff, bss_size, shstrtab_foff);   # .shstrtab + 5 section headers (runtime.cyr)
     S64(S + 0x1903F8, op);
     return 0;
 }
@@ -998,90 +868,18 @@ fn EMITELF_KERNEL(S): i64 {
     store8(O + op, 0x3F); store8(O + op + 1, 0x01); store8(O + op + 2, 0x00); store8(O + op + 3, 0x91);
     op = op + 4;
     # Code
-    var i = 0;
-    while (i < cp) { store8(O + op, load8(_codebuf_base + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, _codebuf_base, cp); op = op + cp;
     # Variable data
     var bss_o = op;
-    i = 0;
-    while (i < totvar) { store8(O + op, 0); op = op + 1; i = i + 1; }
+    _wzero(O + op, totvar); op = op + totvar;
     # v5.11.64: overwrite static-init slots with their literal values
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
     # String data
-    i = 0;
-    while (i < spos) { store8(O + op, load8(S + 0x21A000 + i)); op = op + 1; i = i + 1; }
+    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
-    # ---- .shstrtab (30 bytes) — "\0.text\0.rodata\0.bss\0.shstrtab\0" ----
-    store8(O + op, 0); op = op + 1;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x74); store8(O + op + 2, 0x65);
-    store8(O + op + 3, 0x78); store8(O + op + 4, 0x74); store8(O + op + 5, 0);
-    op = op + 6;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x72); store8(O + op + 2, 0x6F);
-    store8(O + op + 3, 0x64); store8(O + op + 4, 0x61); store8(O + op + 5, 0x74);
-    store8(O + op + 6, 0x61); store8(O + op + 7, 0);
-    op = op + 8;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x62); store8(O + op + 2, 0x73);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0);
-    op = op + 5;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x73); store8(O + op + 2, 0x68);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0x74); store8(O + op + 5, 0x72);
-    store8(O + op + 6, 0x74); store8(O + op + 7, 0x61); store8(O + op + 8, 0x62);
-    store8(O + op + 9, 0);
-    op = op + 10;
-    while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
-
-    # ---- Section headers (5 × 64 bytes) ----
-    # ELF64 Shdr layout (each 64 bytes):
-    #   u32 sh_name; u32 sh_type; u64 sh_flags; u64 sh_addr;
-    #   u64 sh_offset; u64 sh_size; u32 sh_link; u32 sh_info;
-    #   u64 sh_addralign; u64 sh_entsize;
-    # We pack (name|type) and (link|info) into single 8-byte stores.
-
-    # [0] SHT_NULL — 64 zero bytes
-    i = 0;
-    while (i < 64) { store8(O + op, 0); op = op + 1; i = i + 1; }
-
-    # [1] .text — SHT_PROGBITS, SHF_ALLOC|SHF_EXECINSTR
-    S64(O + op, (1 << 32) | 1);   op = op + 8;
-    S64(O + op, 6);               op = op + 8;
-    S64(O + op, text_addr);       op = op + 8;
-    S64(O + op, text_foff);       op = op + 8;
-    S64(O + op, text_size);       op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 4);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [2] .rodata — SHT_PROGBITS, SHF_ALLOC
-    S64(O + op, (1 << 32) | 7);   op = op + 8;
-    S64(O + op, 2);               op = op + 8;
-    S64(O + op, rod_addr);        op = op + 8;
-    S64(O + op, rod_foff);        op = op + 8;
-    S64(O + op, rod_size);        op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [3] .bss — SHT_NOBITS, SHF_WRITE|SHF_ALLOC
-    S64(O + op, (8 << 32) | 15);  op = op + 8;
-    S64(O + op, 3);               op = op + 8;
-    S64(O + op, bss_addr);        op = op + 8;
-    S64(O + op, bss_foff);        op = op + 8;
-    S64(O + op, bss_size);        op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    # [4] .shstrtab — SHT_STRTAB
-    S64(O + op, (3 << 32) | 20);  op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, shstrtab_foff);   op = op + 8;
-    S64(O + op, shstrtab_size);   op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-    S64(O + op, 1);               op = op + 8;
-    S64(O + op, 0);               op = op + 8;
-
-    while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
+    op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
+      bss_addr, bss_foff, bss_size, shstrtab_foff);   # .shstrtab + 5 section headers (runtime.cyr)
     S64(S + 0x1903F8, op);
     return 0;
 }

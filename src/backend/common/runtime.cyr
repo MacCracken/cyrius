@@ -194,6 +194,29 @@ fn _dce_drift_check(S, removed): i64 {
 # _env_scratch + _read_env live in env.cyr (6.6.10), shared with the cx driver.
 include "src/backend/common/env.cyr"
 
+# v6.3.12 (W^X): is segment-level W^X active for this output? Only the userland ELF-executable path
+# (x86 EMITELF_USER, aarch64 EMITELF): ELF format (_emit_fmt == 0, not Mach-O / PE) and kmode 0 (not
+# kernel / shared `.so` / object). Default ON — code R+X and data R+W+NX in two PT_LOADs (the agnos loader
+# maps PF_X segments executable and the rest NX, so the split needs no kernel work); CYRIUS_WX=0 opts out
+# (one RWX PT_LOAD). This applies to the AGNOS userspace target too (ELF, kmode 0 — the v6.3.23
+# SEC-AGNOS-01 assessment). Read fresh each emit. Both backends' identical copies moved here. CHANGELOG [6.7.20]
+fn _wx_active(S): i64 {
+    if (_emit_fmt(S) != 0) { return 0; }
+    if (L64(S + 0x18FCA0) != 0) { return 0; }
+    if (_env_var_is_0("CYRIUS_WX") == 1) { return 0; }   # CYRIUS_WX=0 → opt out (explicit RWE)
+    return 1;                                            # default ON — segment-level W^X for every userland ELF
+}
+
+# The data segment's vaddr for the W^X split: round the end of the code area up to a fresh 2 MB boundary,
+# so .data lands on a different (huge) page than .text — the agnos loader uses 2 MB pages, so 2 MB alignment
+# keeps the permission split from being lost to a shared page. The file offset only needs the ELF p_align:
+# x86's 4 KB (the virtual gap costs at most 4 KB of zero padding) and aarch64's 64 KB (up to 64 KB,
+# CHANGELOG [6.7.14]); 2 MB is a multiple of both, so p_vaddr ≡ p_offset (mod p_align). entry = base +
+# text_foff (== _entry_base for userland), so FIXUP and the ELF writer compute the SAME dbase.
+fn _wx_data_vaddr(S, entry, cp): i64 {
+    return (entry + cp + 0x1FFFFF) & (0 - 0x200000);
+}
+
 # v6.3.23 (DX-01): shared function-symbol dump — opt-in via the CYRIUS_SYMS env
 # var (value = output path). Writes "<16-hex VA> <name>\n" per emitted function so
 # a RIP captured by coredumpctl (or the AGNOS/Windows/macOS crash reporter) maps
@@ -421,6 +444,49 @@ fn _check_output_cap(S, filesz): i64 {
         _die(1);
     }
     return 0;
+}
+
+# Zero O[o, end) and return end — or o when o >= end: the writers' pad-to-offset (util.cyr's _wzero). Here,
+# not in util.cyr, because only the native writers pad (the cx driver would carry it dead). CHANGELOG [6.7.20]
+fn _wzero_to(O, o, end): i64 {
+    if (o >= end) { return o; }
+    _wzero(O + o, end - o);
+    return end;
+}
+
+# One ELF64 section header at O + op; returns op + 64. The (name | type) and (link | info) u32 pairs
+# are each one 8-byte store; link / info and entsize are 0 in every header the writers emit.
+fn _elf64_shdr(O, op, nt, flags, addr, off, size, align): i64 {
+    S64(O + op, nt);
+    S64(O + op + 8, flags);
+    S64(O + op + 16, addr);
+    S64(O + op + 24, off);
+    S64(O + op + 32, size);
+    S64(O + op + 40, 0);
+    S64(O + op + 48, align);
+    S64(O + op + 56, 0);
+    return op + 64;
+}
+
+# The tail every ELF64 executable writer shares (x86 EMITELF_USER / EMITELF64_KERNEL, aarch64
+# EMITELF / EMITELF_KERNEL): the 30-byte .shstrtab "\0.text\0.rodata\0.bss\0.shstrtab\0" with its
+# 2-byte pad, then five section headers — NULL, .text, .rodata, .bss (NOBITS), .shstrtab — as
+# non-loaded metadata past the PT_LOAD filesz. `op` is the 8-aligned end of the loaded image, which
+# is `shstrtab_foff`; returns the offset past the table (the file size). The four writers carried
+# this as four identical copies. CHANGELOG [6.7.20]
+fn _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
+  bss_addr, bss_foff, bss_size, shstrtab_foff): i64 {
+    S64(O + op, 0x2E00747865742E00);        # "\0.text\0."
+    S64(O + op + 8, 0x2E00617461646F72);    # "rodata\0."
+    S64(O + op + 16, 0x7368732E00737362);   # "bss\0.shs"
+    S64(O + op + 24, 0x0000006261747274);   # "trtab\0" + the pad to 8
+    op = op + 32;
+    op = _elf64_shdr(O, op, 0, 0, 0, 0, 0, 0);
+    op = _elf64_shdr(O, op, (1 << 32) | 1, 6, text_addr, text_foff, text_size, 4);    # PROGBITS, ALLOC|EXEC
+    op = _elf64_shdr(O, op, (1 << 32) | 7, 2, rod_addr, rod_foff, rod_size, 1);       # PROGBITS, ALLOC
+    op = _elf64_shdr(O, op, (8 << 32) | 15, 3, bss_addr, bss_foff, bss_size, 1);      # NOBITS, WRITE|ALLOC
+    op = _elf64_shdr(O, op, (3 << 32) | 20, 0, 0, shstrtab_foff, 30, 1);             # STRTAB
+    return op;
 }
 
 # ================================================================

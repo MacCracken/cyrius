@@ -1,0 +1,151 @@
+# binop_one_word_operand.tcyr — 6.7.20: a binary operator whose right operand is ONE instruction (a
+# literal under 65536, a local near the frame pointer) computes the same value on every backend.
+#
+# The aarch64 backend emits `a OP b` as `str x0, [sp, #-16]!` (a pushed), b into x0, `mov x1, x0`,
+# `ldr x0, [sp], #16` (a back), then OP x0, x1. When b is one word — `movz x0, #imm16` or
+# `ldur x0, [x29, #simm9]` — 6.7.20 emits that word with x1 as its target and drops the other three:
+# x0 never left a, x1 is b (A64-PEEP (a), 16 B -> 4 B). A fold that put the operands in the wrong
+# registers is invisible to a commutative operator, so these rows are the NON-commutative ones (`-`,
+# `/`, `%`, the shifts, the ordered compares) with operands whose swap gives a different number, next
+# to the commutative ones, each in a fn of its own parameters only (a tight frame: no local of the
+# caller's pads it). The edges of the one-word shapes are rows too: literal 0 and 0xFFFF (one `movz`)
+# beside 0x10000 (two words, not folded), a local at the last `ldur` slot (disp -256) beside the
+# first one past it (an x9 address, not folded). The expected values are literals, never a second
+# evaluation. tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh checks the folded words.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+fn sub_k(a): i64 { return a - 7; }
+fn div_k(a): i64 { return a / 7; }
+fn mod_k(a): i64 { return a % 7; }
+fn shl_k(a): i64 { return a << 3; }
+fn shr_k(a): i64 { return a >> 2; }
+fn sar_k(a): i64 { return a >>> 2; }
+fn lt_k(a): i64 { return a < 9; }
+fn gt_k(a): i64 { return a > 9; }
+fn le_k(a): i64 { return a <= 9; }
+fn ge_k(a): i64 { return a >= 9; }
+fn eq_k(a): i64 { return a == 9; }
+fn ne_k(a): i64 { return a != 9; }
+fn add_k(a): i64 { return a + 7; }
+fn mul_k(a): i64 { return a * 7; }
+fn and_k(a): i64 { return a & 7; }
+fn or_k(a): i64 { return a | 7; }
+fn xor_k(a): i64 { return a ^ 7; }
+fn sub_0(a): i64 { return a - 0; }
+fn sub_ffff(a): i64 { return a - 65535; }
+fn sub_10000(a): i64 { return a - 65536; }
+
+fn sub_l(a, b): i64 { return a - b; }
+fn div_l(a, b): i64 { return a / b; }
+fn mod_l(a, b): i64 { return a % b; }
+fn shl_l(a, b): i64 { return a << b; }
+fn shr_l(a, b): i64 { return a >> b; }
+fn lt_l(a, b): i64 { return a < b; }
+fn ge_l(a, b): i64 { return a >= b; }
+fn add_l(a, b): i64 { return a + b; }
+fn mul_l(a, b): i64 { return a * b; }
+
+fn chain_sub(a): i64 { return a - 1 - 2 - 3; }
+fn nest_sub(a, b): i64 { return a - (b - 3); }
+fn pair_mul(a, b): i64 { return (a - 3) * (b - 4); }
+fn cond_sub(a, b): i64 { if (a - 3 > b) { return 1; } return 2; }
+fn while_sub(n): i64 {
+    var s = 0;
+    while (n > 0) { s = s + n; n = n - 2; }
+    return s;
+}
+
+# 32 locals after the parameter: l29 is at x29 - 248, l30 at x29 - 256 (the last `ldur` reach), l31
+# at x29 - 264 goes through x9.
+fn far_locals(a): i64 {
+    var l0 = 1; var l1 = 1; var l2 = 1; var l3 = 1; var l4 = 1; var l5 = 1; var l6 = 1; var l7 = 1;
+    var l8 = 1; var l9 = 1; var l10 = 1; var l11 = 1; var l12 = 1; var l13 = 1; var l14 = 1;
+    var l15 = 1; var l16 = 1; var l17 = 1; var l18 = 1; var l19 = 1; var l20 = 1; var l21 = 1;
+    var l22 = 1; var l23 = 1; var l24 = 1; var l25 = 1; var l26 = 1; var l27 = 1; var l28 = 1;
+    var l29 = 9;
+    var l30 = 300;
+    var l31 = 70;
+    return (a - l29) * 1000000 + (a - l30) * 1000 + (a - l31);
+}
+
+# A bool or a comparison as the one-word right operand: the result is an integer, not a bool.
+fn with_bool(x): i64 {
+    var ok: bool = true;
+    var q = x - ok;
+    var r = x * true;
+    return q * 100 + r;
+}
+# A literal compared, then a constant term in the next statement: nothing folds across the two.
+fn fold_after_cmp(x, z): i64 {
+    var t = 0;
+    if (x == 3) { t = 1; }
+    var y = z + 4;
+    return t * 1000 + y;
+}
+
+fn literal_rows(): i64 {
+    assert_eq(sub_k(100), 93, "K1: a - 7");
+    assert_eq(sub_k(3), 0 - 4, "K2: a - 7, negative result");
+    assert_eq(div_k(100), 14, "K3: a / 7");
+    assert_eq(div_k(0 - 100), 0 - 14, "K4: a / 7, negative a");
+    assert_eq(mod_k(100), 2, "K5: a % 7");
+    assert_eq(shl_k(100), 800, "K6: a << 3");
+    assert_eq(shr_k(100), 25, "K7: a >> 2");
+    assert_eq(sar_k(0 - 100), 0 - 25, "K8: a >>> 2");
+    assert_eq(lt_k(5), 1, "K9: 5 < 9");
+    assert_eq(lt_k(20), 0, "K10: 20 < 9");
+    assert_eq(gt_k(20), 1, "K11: 20 > 9");
+    assert_eq(gt_k(5), 0, "K12: 5 > 9");
+    assert_eq(le_k(9), 1, "K13: 9 <= 9");
+    assert_eq(le_k(10), 0, "K14: 10 <= 9");
+    assert_eq(ge_k(9), 1, "K15: 9 >= 9");
+    assert_eq(ge_k(8), 0, "K16: 8 >= 9");
+    assert_eq(eq_k(9), 1, "K17: 9 == 9");
+    assert_eq(ne_k(9), 0, "K18: 9 != 9");
+    assert_eq(add_k(100), 107, "K19: a + 7");
+    assert_eq(mul_k(100), 700, "K20: a * 7");
+    assert_eq(and_k(100), 4, "K21: a & 7");
+    assert_eq(or_k(100), 103, "K22: a | 7");
+    assert_eq(xor_k(100), 99, "K23: a ^ 7");
+    assert_eq(sub_0(100), 100, "K24: a - 0 (movz #0)");
+    assert_eq(sub_ffff(100000), 34465, "K25: a - 65535 (the widest one-word literal)");
+    assert_eq(sub_10000(100000), 34464, "K26: a - 65536 (two words)");
+    return 0;
+}
+
+fn local_rows(): i64 {
+    assert_eq(sub_l(100, 7), 93, "L1: a - b");
+    assert_eq(div_l(100, 7), 14, "L2: a / b");
+    assert_eq(div_l(100, 0 - 7), 0 - 14, "L3: a / b, negative b");
+    assert_eq(mod_l(100, 7), 2, "L4: a % b");
+    assert_eq(shl_l(3, 4), 48, "L5: a << b");
+    assert_eq(shr_l(48, 4), 3, "L6: a >> b");
+    assert_eq(lt_l(3, 4), 1, "L7: 3 < 4");
+    assert_eq(lt_l(4, 3), 0, "L8: 4 < 3");
+    assert_eq(ge_l(3, 4), 0, "L9: 3 >= 4");
+    assert_eq(ge_l(4, 3), 1, "L10: 4 >= 3");
+    assert_eq(add_l(100, 7), 107, "L11: a + b");
+    assert_eq(mul_l(100, 7), 700, "L12: a * b");
+    return 0;
+}
+
+fn shape_rows(): i64 {
+    assert_eq(chain_sub(100), 94, "S1: a - 1 - 2 - 3");
+    assert_eq(nest_sub(100, 10), 93, "S2: a - (b - 3)");
+    assert_eq(pair_mul(10, 20), 112, "S3: (a - 3) * (b - 4)");
+    assert_eq(cond_sub(10, 6), 1, "S4: if (a - 3 > b), taken");
+    assert_eq(cond_sub(10, 7), 2, "S5: if (a - 3 > b), not taken");
+    assert_eq(while_sub(9), 25, "S6: while (n > 0) .. n = n - 2");
+    assert_eq(far_locals(1000), 991700930, "S7: locals at disp -248, -256 and -264");
+    assert_eq(with_bool(10), 910, "S8: x - ok and x * true are integers");
+    assert_eq(fold_after_cmp(3, 10), 1014, "S9: x == 3, then z + 4");
+    assert_eq(fold_after_cmp(4, 10), 14, "S10: x == 3 not taken, then z + 4");
+    return 0;
+}
+
+literal_rows();
+local_rows();
+shape_rows();
+var r = assert_summary();

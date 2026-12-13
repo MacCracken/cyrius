@@ -7,7 +7,10 @@
 # aarch64 work that switches to `adds`/`subs` (e.g. checked overflow
 # from v5.6.2) can start setting this flag and the peephole fires.
 var _flags_reflect_rax = 0;
-var _flags_cp = 0 - 1;   # 6.7.6: the setter's CP, read by ECONDCMP (x86/emit.cyr); never set here
+# 6.7.6: the setter's CP, read by ECONDCMP (x86/emit.cyr). Here ESETCC sets it after its cset (the
+# `cmp x0, x1` flags outlive the cset) and only EJCC reads it — `_flags_reflect_rax` stays 0, so
+# ECONDCMP still emits its test. CHANGELOG [6.7.20]
+var _flags_cp = 0 - 1;
 
 # v5.6.9 O2 category 3: redundant push/pop elimination. Tracks CP
 # immediately after the last EPUSHR/ESPILL. If the very next emit is
@@ -333,6 +336,7 @@ fn EPOPR(S): i64 {
         _last_push_cp = 0 - 1;
         return 0;
     }
+    if (GCP(S) == _last_emovca_cp) { if (_a64_opnd_fold(S) == 1) { return 0; } }
     # v5.6.11: remember if the pop landed immediately after EMOVCA,
     # so a commutative op next can collapse the 12-byte shuttle.
     var after_movca = 0;
@@ -346,6 +350,65 @@ fn EPOPR(S): i64 {
 # mov x1, x0 (scratch = result)
 # v5.6.11: record CP post-emit for combine-shuttle peephole.
 fn EMOVCA(S): i64 { EW(S, 0xAA0003E1); _last_emovca_cp = GCP(S); return 0; }
+
+# ⛔ 6.7.20 — `push; X; mov x1, x0; pop` IS X INTO x1, when X is one word that writes x0 from
+# nothing else: `movz x0, #imm16` (a literal) or `ldur x0, [x29, #simm9]` (a local). x0 keeps the
+# left operand the pop would have restored and x1 gets X's value, so every operator after it —
+# commutative or not, a compare, a shift, a divide — reads the same registers. 16 B -> 4 B (30,217
+# literal and 2,397 local operands in the native compiler). EPATCH clears the trackers this reads,
+# so no label sits inside the four words; every word is checked, never assumed. CHANGELOG [6.7.20]
+fn _a64_opnd_fold(S): i64 {
+    var c = GCP(S);
+    if (_last_push_cp + 8 != c) { return 0; }
+    var a = _codebuf_base + c - 12;
+    if ((L64(a) & 0xFFFFFFFF) != 0xF81F0FE0) { return 0; }       # str x0, [sp, #-16]!
+    var w = L64(a + 4) & 0xFFFFFFFF;
+    if (_a64_opnd_word(w) == 0) { return 0; }
+    if ((L64(a + 8) & 0xFFFFFFFF) != 0xAA0003E1) { return 0; }   # mov x1, x0
+    SCP(S, c - 12);
+    EW(S, w | 1);                                                 # X with Rd / Rt = x1
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
+    _flags_cp = 0 - 1;
+    _a64_stamps_void(c - 8, c);
+    return 1;
+}
+# 1 = `w` is `movz x0, #imm16` (no shift) or `ldur x0, [x29, #simm9]`.
+fn _a64_opnd_word(w): i64 {
+    if ((w & 0xFFE0001F) == 0xD2800000) { return 1; }
+    if ((w & 0xFFE00FFF) == 0xF84003A0) { return 1; }
+    return 0;
+}
+# ⛔ The frontend's result stamps (`_BX_MARK`, `_PK_MARK`, `_W128_MARK`, `_FBR_MARK`, the operand and
+# if-expression notes) say "the value in x0 is X's" while GCP still equals the CP recorded after X —
+# every operator emits after its right operand, so the result never ends there. The fold breaks that:
+# a one-word operator after it ends exactly where X did, and `x + ok` read as `ok`'s boolean
+# (`var b: bool = x + ok;` compiled). Every stamp inside the rewritten words [lo, hi] is dropped, and
+# so is a constant fold armed there (`_cfp`). Row A5 of
+# tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh keeps this list whole against the
+# frontend's `= GCP(S)` stamps. CHANGELOG [6.7.20]
+fn _a64_stamps_void(lo, hi): i64 {
+    if (_a64_in(_bxr_cp, lo, hi) == 1) { _bxr_cp = 0 - 1; }
+    if (_a64_in(_pk_cp, lo, hi) == 1) { _pk_cp = 0 - 1; }
+    if (_a64_in(_w128_cp, lo, hi) == 1) { _w128_cp = 0 - 1; }
+    if (_a64_in(_fbr_cp, lo, hi) == 1) { _fbr_cp = 0 - 1; }
+    if (_a64_in(_ifm_cp, lo, hi) == 1) { _ifm_cp = 0 - 1; }
+    if (_a64_in(_iep_cp, lo, hi) == 1) { _iep_cp = 0 - 1; }
+    if (_a64_in(_lsc_cp, lo, hi) == 1) { _lsc_cp = 0 - 1; }
+    if (_a64_in(_flo_cp, lo, hi) == 1) { _flo_cp = 0 - 1; }
+    if (_a64_in(_dlo_cp, lo, hi) == 1) { _dlo_cp = 0 - 1; }
+    if (_a64_in(_dvd_cp, lo, hi) == 1) { _dvd_cp = 0 - 1; }
+    if (_a64_in(_ppd_cp, lo, hi) == 1) { _ppd_cp = 0 - 1; }
+    if (_a64_in(_fnc_lcp, lo, hi) == 1) { _fnc_lcp = 0 - 1; }
+    if (_a64_in(_cfp, lo, hi) == 1) { _cfo = 0; }
+    return 0;
+}
+fn _a64_in(v, lo, hi): i64 {
+    if (v < lo) { return 0; }
+    if (v > hi) { return 0; }
+    return 1;
+}
 
 # v5.6.11: commutative-combine peephole. If current CP matches the
 # GCP recorded when EPOPR/EUNSPILL finished *immediately after*
@@ -3117,20 +3180,17 @@ fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
 }
 
 # Pop into aarch64 arg register (x0-x7).
-# v5.6.25: when n == 0 and the immediately preceding instruction is
-# `push x0` (EPUSHR), the push+pop pair is a no-op — rewind past the
-# push rather than emitting the pop. Mirrors EPOPR's v5.6.9 cancel.
-# Applies to 1-arg call sites (and the trailing pop of any N-arg
-# call, but only the N=1 case has the pop's CP == _last_push_cp
-# since EPOPARG(N-1..1) push the emit cursor forward before this).
-# Pre-v5.6.25 cycc_aarch64 carried 2,569 such pairs.
+# Right after a push (EPUSHR), the value being popped is still in x0: the push goes and the pop is
+# `mov xN, x0`, or nothing at all for x0 (v5.6.25: 1-argument calls). That is the LAST argument of
+# every 2..6-argument call — `str x0, [sp, #-16]!; ldr xN, [sp], #16` (15,395 into x1 alone in the
+# native compiler, 8 B) becomes one 4-byte `mov`. x0 itself is unchanged either way, and the pops
+# after it (into x(N-1) .. x0) read the stack below as before. CHANGELOG [6.7.20]
 fn EPOPARG(S, n): i64 {
-    if (n == 0) {
-        if (GCP(S) == _last_push_cp) {
-            SCP(S, GCP(S) - 4);
-            _last_push_cp = 0 - 1;
-            return 0;
-        }
+    if (GCP(S) == _last_push_cp) {
+        SCP(S, GCP(S) - 4);
+        _last_push_cp = 0 - 1;
+        if (n != 0) { EW(S, 0xAA0003E0 | n); }   # mov xN, x0
+        return 0;
     }
     # ldr xN, [sp], #16
     EW(S, 0xF84107E0 | n);
@@ -4090,6 +4150,7 @@ fn ESETCC(S, op): i64 {
     if (op == 20) { EW(S, 0x9A9FD7E0); }   # gt → csinc x0, xzr, xzr, le  (cond=1101)
     if (op == 21) { EW(S, 0x9A9FC7E0); }   # le → csinc x0, xzr, xzr, gt  (cond=1100)
     if (op == 22) { EW(S, 0x9A9FB7E0); }   # ge → csinc x0, xzr, xzr, lt  (cond=1011)
+    if (op >= 17 && op <= 22) { _flags_cp = GCP(S); }   # EJCC's fused branch (jump.cyr)
     return 0;
 }
 

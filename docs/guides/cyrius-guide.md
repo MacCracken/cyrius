@@ -11202,6 +11202,10 @@ CYRIUS_JSX_PRAGMA=React.createElement cycc --emit-js app.tsx
 # Prelude is suppressed; consumer imports React
 ```
 
+The pragma is used whole, up to 255 bytes (a longer value is ignored with a warning naming
+the variable, as for every `CYRIUS_*` knob). Before 6.7.20 it was cut at 63 bytes, and the
+JSX called the cut name. See CHANGELOG [6.7.20].
+
 ### ESM Import/Export Pass-Through
 
 Named imports and exports pass through verbatim; type-only names are pruned:
@@ -11221,7 +11225,9 @@ import { setup } from "./util";
 ```
 
 `export type` declarations and `import type` statements are dropped entirely
-since they have no runtime meaning.
+since they have no runtime meaning. Every interface and type alias the module declares is
+pruned, however many there are — before 6.7.20 only the first 512 were recorded, so a 513th
+named in `export { … }` reached the JS and the module failed to load. See CHANGELOG [6.7.20].
 
 ### String / Template Literals
 
@@ -11270,6 +11276,21 @@ The emitter keeps a walk-verification gate from v6.1.10: it exits non-zero
 if any node is reached twice (indicating a corrupted AST) or a list entry
 is out of range. The output is tested to round-trip through `node --check`
 (syntax validation) and a re-parse via `--parse-ts` (semantic consistency).
+
+### Size Limits
+
+The JavaScript is built in the compiler's output buffer (1 GiB) and written whole. Output that
+would pass the buffer is refused by name — `error: --emit-js: output exceeds 1073741824 bytes;
+nothing written`, exit 1, nothing on stdout. Before 6.7.20 the emitter stopped storing at
+2 MiB and exited 0, so a module of more than 2,097,152 bytes of JS came out cut.
+
+The source `--emit-js` reads is at most 16,777,215 bytes: the emitter decodes each token's span
+(a 24-bit offset and a 24-bit length), so a longer source is refused by name — `error:
+--emit-js: the source is N bytes, over the 16777215 that 24-bit token spans address; nothing
+written`, exit 1. Before 6.7.20 a span past 16 MiB wrapped: text came from the wrong offset and a
+plain function read as `async`, at exit 0. `--lex-ts` and `--parse-ts` decode no span and keep
+the 24 MiB source cap. Pinned by `tests/gates/toolchain/emit_js_size_caps.sh`. See CHANGELOG
+[6.7.20].
 
 ### Platform & Build Support
 

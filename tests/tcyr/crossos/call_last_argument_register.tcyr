@@ -1,0 +1,52 @@
+# call_last_argument_register.tcyr — 6.7.20: every argument of a 2..6-argument call reaches its own
+# parameter, whatever the last one is, on every backend.
+#
+# The aarch64 backend pushes each argument and pops them into x(n-1) .. x0 before the `bl`. The last
+# one is pushed and popped back to back — `str x0, [sp, #-16]!; ldr xN, [sp], #16` — and since 6.7.20
+# that pair is `mov xN, x0` (A64-PEEP (c)): the value is still in x0, the pops below it read the stack
+# as before. A move into the wrong register, or a stack left one slot off, shows here: each callee
+# weighs its parameters by position (a digit per parameter), the last argument is a literal, a local,
+# an expression, a call (itself a 2-argument call), a comparison and a negative number, and the
+# 7-argument call (stack arguments, no pop of the last one) is the control. The expected values are
+# literals.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+fn w2(a, b): i64 { return a * 10 + b; }
+fn w3(a, b, c): i64 { return a * 100 + b * 10 + c; }
+fn w4(a, b, c, d): i64 { return a * 1000 + b * 100 + c * 10 + d; }
+fn w5(a, b, c, d, e): i64 { return a * 10000 + b * 1000 + c * 100 + d * 10 + e; }
+fn w6(a, b, c, d, e, f): i64 { return a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f; }
+fn w7(a, b, c, d, e, f, g): i64 {
+    return a * 1000000 + b * 100000 + c * 10000 + d * 1000 + e * 100 + f * 10 + g;
+}
+
+fn last_local(x): i64 { return w3(1, 2, x); }
+fn last_expr(x): i64 { return w4(1, 2, 3, x - 4); }
+fn last_call(x): i64 { return w3(1, 2, w2(x, 5) - 70); }
+fn last_cmp(x): i64 { return w2(4, x < 9); }
+fn last_neg(x): i64 { return w2(x, 0 - 3); }
+fn all_locals(a, b, c, d, e, f): i64 { return w6(a, b, c, d, e, f); }
+fn nested(x): i64 { return w2(w2(x, 1), w2(2, x)); }
+
+fn call_rows(): i64 {
+    assert_eq(w2(1, 2), 12, "C1: 2 arguments, last a literal");
+    assert_eq(w3(1, 2, 3), 123, "C2: 3 arguments");
+    assert_eq(w4(1, 2, 3, 4), 1234, "C3: 4 arguments");
+    assert_eq(w5(1, 2, 3, 4, 5), 12345, "C4: 5 arguments");
+    assert_eq(w6(1, 2, 3, 4, 5, 6), 123456, "C5: 6 arguments");
+    assert_eq(w7(1, 2, 3, 4, 5, 6, 7), 1234567, "C6: 7 arguments (stack, the control)");
+    assert_eq(last_local(9), 129, "C7: last a local");
+    assert_eq(last_expr(11), 1237, "C8: last an expression");
+    assert_eq(last_call(7), 125, "C9: last a call");
+    assert_eq(last_cmp(5), 41, "C10: last a comparison, true");
+    assert_eq(last_cmp(12), 40, "C11: last a comparison, false");
+    assert_eq(last_neg(2), 17, "C12: last a negative literal");
+    assert_eq(all_locals(6, 5, 4, 3, 2, 1), 654321, "C13: six locals");
+    assert_eq(nested(3), 333, "C14: calls as both arguments");
+    return 0;
+}
+
+call_rows();
+var r = assert_summary();

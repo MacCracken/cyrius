@@ -120,7 +120,6 @@ var _pe_reloc_file_off   = 0;
 var _pe_reloc_vsize      = 0;
 var _pe_reloc_file_size  = 0;
 var _pe_reloc_count      = 0;
-var _pe_reloc_hwm        = 0;   # high-water mark, for the capacity diagnostic below
 
 # Sub-regions within .idata. Offsets are relative to _pe_idata_file_off
 # (equivalently, to _pe_idata_rva — .idata sub-layout is
@@ -146,11 +145,9 @@ var _pe_image_file_size    = 0;  # on-disk bytes (what FIXUP reads from 0x1903F8
 # Imports registry
 # ================================================================
 # Packed NUL-terminated C-strings for symbol names, plus per-import
-# offsets into that buffer. v5.4.2 populates a single ExitProcess
-# entry at EMITPE_EXEC time; v5.4.3+ replaces this with compiler-
-# driven registration (see roadmap). All imports resolve against
-# kernel32.dll for the foreseeable future; a multi-DLL table is a
-# later extension.
+# offsets into that buffer. `_pe_layout` fills it: ExitProcess at
+# imp_idx 0 (not in EFI mode), then the pending queue (below) in order.
+# Each import's DLL id is in `_pe_imp_dll`.
 
 var _pe_imp_name_buf[512];       # 4096 B (512 i64 slots) packed C-strings; bounded in _pe_imp_add
 var _pe_imp_name_offs[256];      # 256 entries (256 i64 slots); bounded in _pe_imp_add
@@ -165,13 +162,13 @@ var _pe_imp_buf_pos        = 0;
 # map a flat imp_idx → its physical IAT slot. kernel32 MUST be id 0:
 # ExitProcess is imp_idx 0 and EEXIT hardcodes IAT slot 0, so kernel32
 # (id 0) is laid out first → ExitProcess stays at physical slot 0.
-# DLL ids: 0=kernel32, 1=shell32, 2=dxgi, 3=bcryptprimitives. With a single
+# DLL ids: 0=kernel32, 1=shell32, 2=dxgi, 3=bcryptprimitives, 4=ws2_32. With a single
 # DLL the grouped layout is byte-identical to the old hardcoded path.
 var _pe_imp_dll[256];            # imp_idx → dll_id (u8 per slot)
 var _pe_pending_imp_dll[256];    # pending_idx → dll_id (u8 per slot)
-var _pe_iat_pos[256];            # imp_idx → physical IAT/ILT slot (u64, 32 slots)
-var _pe_imp_hn_off[256];         # imp_idx → hint/name sub-offset (u64, 32 slots)
-var _pe_dll_first[64];           # descriptor_idx → first physical slot (u64, 8 slots)
+var _pe_iat_pos[256];            # imp_idx → physical IAT/ILT slot (u64 per slot)
+var _pe_imp_hn_off[256];         # imp_idx → hint/name sub-offset (u64 per slot)
+var _pe_dll_first[64];           # descriptor_idx → first physical slot (u64 per slot)
 var _pe_dll_id_used[64];         # descriptor_idx → dll_id of that descriptor
 var _pe_dll_name_off[64];        # descriptor_idx → name offset within dll-name region
 var _pe_dll_count          = 0;  # number of distinct DLLs actually imported from
@@ -187,7 +184,7 @@ fn _pe_dll_name(id): i64 {
 
 # imp_idx → physical IAT slot. Read by the ftype=4 fixup in
 # src/backend/x86/fixup.cyr (cross-file global read kept behind a fn,
-# mirroring _pe_*_get). Populated by _pe_layout; identity for a single
+# as `_pe_ix` keeps the auto-import ids). Populated by _pe_layout; identity for a single
 # DLL (so the legacy single-kernel32 path is byte-identical).
 fn _pe_iat_slot(idx): i64 { return L64(&_pe_iat_pos + idx * 8); }
 
@@ -210,42 +207,15 @@ fn _pe_w16(O, off, v): i64 {
     return off + 2;
 }
 
-fn _pe_w32(O, off, v): i64 {
-    store8(O + off, v & 0xFF);
-    store8(O + off + 1, (v >> 8) & 0xFF);
-    store8(O + off + 2, (v >> 16) & 0xFF);
-    store8(O + off + 3, (v >> 24) & 0xFF);
-    return off + 4;
-}
-
-fn _pe_w64(O, off, v): i64 {
-    off = _pe_w32(O, off, v & 0xFFFFFFFF);
-    off = _pe_w32(O, off, (v >> 32) & 0xFFFFFFFF);
-    return off;
-}
-
-# Write a NUL-terminated C string including its terminator.
-fn _pe_wstr(O, off, s): i64 {
-    var i = 0;
-    var c = load8(s);
-    while (c != 0) {
-        store8(O + off + i, c);
-        i = i + 1;
-        c = load8(s + i);
-    }
-    store8(O + off + i, 0);
-    return off + i + 1;
-}
+# 32 / 64-bit and C-string writes: the shared _macho_w32 / _macho_w64 / _macho_wcstr (macho/emit.cyr, which
+# every PE-capable fork includes first). CHANGELOG [6.7.20]
 
 # Pad output with zeros up to the next multiple of `align`. Assumes
 # `align` is a power of two. Returns the new (aligned) offset.
 fn _pe_wpad(O, off, align): i64 {
     var mask = align - 1;
     var target = (off + mask) & (0 - align);
-    while (off < target) {
-        store8(O + off, 0);
-        off = off + 1;
-    }
+    _wzero_to(O, off, target);
     return target;
 }
 
@@ -253,10 +223,9 @@ fn _pe_wpad(O, off, align): i64 {
 # Imports registration
 # ================================================================
 # Copies a NUL-terminated C-string into _pe_imp_name_buf, records
-# its offset in _pe_imp_name_offs, and bumps _pe_imp_count. v5.4.2
-# hardcodes a single call inside _pe_layout; v5.4.3+ will drive
-# registration from compiler source (either `#pe_import(...)` or
-# auto-discovery from kernel32-wrapper calls).
+# its offset in _pe_imp_name_offs, and bumps _pe_imp_count. Called by
+# `_pe_layout` only: ExitProcess first (not in EFI mode), then each
+# pending import.
 
 fn _pe_imp_add(name): i64 {
     # the PE import-registry bounds bug (v6.1.38): bounds-check before writing. _pe_imp_name_offs is 256 i64
@@ -289,17 +258,18 @@ fn _pe_imp_add(name): i64 {
 }
 
 # ================================================================
-# Pending imports — populated by `#pe_import` at parse time,
-# consumed by `_pe_layout` during FIXUP.
+# Pending imports — queued at parse time by `#pe_import` and by the
+# reroutes' `_pe_ens`, consumed by `_pe_layout` during FIXUP.
 # ================================================================
 # Kept separate from `_pe_imp_*` so `_pe_layout` can
 # deterministically place `ExitProcess` at imp_idx=0 (which
 # `EEXIT` hardcodes as the Win64 exit target) regardless of
 # what order `#pe_import` directives appeared in source.
 #
-# Layout mirrors the main imports registry (~700 B globals).
-# For v5.4.6, user-declared imports all resolve against
-# kernel32.dll; multi-DLL support is a v5.4.7+ item.
+# Layout mirrors the main imports registry (~700 B globals). A
+# `#pe_import` symbol resolves against kernel32.dll: the handler in
+# parse/stmt.cyr does not read the DLL argument, so its pending dll id
+# stays 0.
 
 var _pe_pending_imp_buf[512];     # 4096 B (512 i64 slots) packed C-strings; bounded in _pe_pending_imp_add
 var _pe_pending_imp_offs[256];    # 256 entries (256 i64 slots); bounded in _pe_pending_imp_add
@@ -307,34 +277,26 @@ var _pe_pending_imp_count = 0;
 var _pe_pending_imp_pos   = 0;
 
 # ================================================================
-# Stdio auto-imports — GetStdHandle + WriteFile lazily registered
-# on the first `syscall(1, fd, buf, len)` the parser sees under
-# `CYRIUS_TARGET_WIN=1`. Replaces v5.4.6's #pe_import boilerplate
-# that every Win-targeted program would otherwise need. Idempotent:
-# the `_pe_stdio_ready` flag guards against duplicate registration
-# across many syscall(1) call sites.
-#
-# The final imp_idxs for these two symbols depend on how many
-# #pe_import directives were processed *before* the first
-# syscall(1). _pe_layout places ExitProcess at imp_idx=0 and then
-# walks the pending queue in order; we capture each symbol's future
-# imp_idx at registration time so EWRITE_PE can encode the correct
-# IAT-reference fixup (`ftype=4`) as it emits the call bytes.
+# Auto-imports — the Win32 functions the syscall reroutes call
 # ================================================================
+# A reroute in src/backend/x86/emit.cyr (EWRITE_PE, ECLOSE_PE, …) asks for its imports with
+# `_pe_ens(S, PEI_X)` and reads each one's imp_idx with `_pe_ix(PEI_X)` as it emits the
+# IAT-reference fixup (ftype=4). The first `_pe_ens` of an import queues it on the pending list
+# and fixes its imp_idx there: `_pe_layout` places ExitProcess at imp_idx 0 and then walks the
+# queue in order, so an import's imp_idx is 1 + its queue position — interleaved, in emission
+# order, with the user's `#pe_import` lines. It is never 0, so a non-zero `_pe_imp_ids` slot
+# means registered: no separate flag.
+#
+# Adding an import is a PeImp member and its `_pe_imp_tab` record at the same position
+# (tests/gates/platform/pe_import_table_order.sh reads the two against each other, and each
+# record's dll digit against the DLL that exports the name), plus one `_pe_imp_ids` slot. An import
+# from a sixth DLL is a `_pe_dll_name` arm and a line in that gate's axis G. CHANGELOG [6.7.20]
 
-# Generic kernel32 auto-import registration helper (v5.11.47 refactor).
-# Captures the future imp_idx before forwarding to _pe_pending_imp_add;
-# all 9 _pe_ensure_<X>(S) fns below funnel through here. Single point
-# for the EFI-mode guard: under `_TARGET_EFI_APPLICATION == 1` UEFI
-# firmware has no kernel32 — any kernel32-rerouted syscall in user
-# source is a compile-time error rather than a silent miscompile that
-# emits an unresolvable IAT reference.
-# Generic import registration (v6.0.69) — records the import's DLL id
-# (parallel to the pending name queue) so _pe_layout can group by DLL.
-# kernel32 imports go through _pe_register_kernel32 (dll_id 0); non-
-# kernel32 callers (shell32, dxgi) call this directly. The EFI guard
-# only fires for kernel32 — UEFI firmware has no kernel32, but a
-# non-kernel32 import in EFI mode is a different (future) error class.
+# Queues `name` (from `dll_id`: 0 kernel32, 1 shell32, 2 dxgi, 3 bcryptprimitives, 4 ws2_32) and
+# writes its future imp_idx to `idx_addr`. The one point for the EFI-mode guard: UEFI firmware
+# has no kernel32, so a kernel32-rerouted syscall under `_TARGET_EFI_APPLICATION == 1` is a
+# compile-time error, not an unresolvable IAT reference. A non-kernel32 import in EFI mode is a
+# different error class, not raised here.
 fn _pe_register_import(S, idx_addr, name, dll_id): i64 {
     if (dll_id == 0) {
         if (_TARGET_EFI_APPLICATION == 1) {
@@ -352,1163 +314,442 @@ fn _pe_register_import(S, idx_addr, name, dll_id): i64 {
     return 0;
 }
 
-fn _pe_register_kernel32(S, idx_addr, name): i64 {
-    return _pe_register_import(S, idx_addr, name, 0);
-}
-
-var _pe_stdio_ready       = 0;
-var _pe_stdio_getstd_idx  = 0;
-var _pe_stdio_writef_idx  = 0;
-
-fn _pe_ensure_stdio(S): i64 {
-    if (_pe_stdio_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_stdio_getstd_idx, "GetStdHandle");
-    _pe_register_kernel32(S, &_pe_stdio_writef_idx, "WriteFile");
-    _pe_stdio_ready = 1;
-    return 0;
-}
-
-# Accessors used by EWRITE_PE in x86/emit.cyr. Globals are visible
-# cross-file but accessing them via helper fns keeps the contract
-# one-way: pe/emit.cyr owns the idx state, x86/emit.cyr reads it.
-fn _pe_stdio_getstd_get(): i64 { return _pe_stdio_getstd_idx; }
-fn _pe_stdio_writef_get(): i64 { return _pe_stdio_writef_idx; }
-
-# ================================================================
-# v5.5.1 — additional kernel32 auto-imports for the remaining PE
-# syscall reroutes: ReadFile, CloseHandle, SetFilePointerEx,
-# VirtualAlloc, CreateFileW. Same lazy-register shape as
-# `_pe_ensure_stdio`: first-use captures the future imp_idx before
-# appending to the pending-imports queue; `_pe_layout` later walks
-# that queue in order. Imp_idxs are stable at that point because
-# every reroute goes through this pending path — ExitProcess sits
-# at imp_idx=0 (hardcoded by EEXIT) and user `#pe_import` symbols
-# are interleaved in registration order.
-# v5.11.47: all _pe_ensure_<X>(S) bodies funnel through
-# `_pe_register_kernel32` so the EFI-mode guard lives in one place.
-# ================================================================
-
-var _pe_readf_ready       = 0;
-var _pe_readf_idx         = 0;
-fn _pe_ensure_readf(S): i64 {
-    if (_pe_readf_ready == 1) { return 0; }
-    _pe_ensure_stdio(S);
-    _pe_register_kernel32(S, &_pe_readf_idx, "ReadFile");
-    _pe_readf_ready = 1;
-    return 0;
-}
-fn _pe_readf_get(): i64 { return _pe_readf_idx; }
-
-var _pe_closeh_ready      = 0;
-var _pe_closeh_idx        = 0;
-fn _pe_ensure_closeh(S): i64 {
-    if (_pe_closeh_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_closeh_idx, "CloseHandle");
-    _pe_closeh_ready = 1;
-    return 0;
-}
-fn _pe_closeh_get(): i64 { return _pe_closeh_idx; }
-
-# 6.7.16 — kernel32!SetStdHandle(nStdHandle, h) → BOOL, for a close of fd 0 / 1 / 2 (ECLOSE_PE's
-# std-close stub): the slot is set to INVALID_HANDLE_VALUE, so GetStdHandle stops answering the
-# closed HANDLE, which a later CreateFileW can reuse. CHANGELOG [6.7.16]
-var _pe_setstd_ready      = 0;
-var _pe_setstd_idx        = 0;
-fn _pe_ensure_setstd(S): i64 {
-    if (_pe_setstd_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_setstd_idx, "SetStdHandle");
-    _pe_setstd_ready = 1;
-    return 0;
-}
-fn _pe_setstd_get(): i64 { return _pe_setstd_idx; }
-
-# v6.0.51: Windows process-creation kernel32 imports (the ai-hwaccel
-# spawn arc). Mirror the _pe_ensure_closeh scaffold. Called from the
-# bespoke EWIN*_PE emit reroutes in src/backend/x86/emit.cyr; see
-# lib/process_win.cyr + issue 2026-06-03-windows-pe-syscall-surface.
-var _pe_waitobj_ready     = 0;
-var _pe_waitobj_idx       = 0;
-fn _pe_ensure_waitobj(S): i64 {
-    if (_pe_waitobj_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_waitobj_idx, "WaitForSingleObject");
-    _pe_waitobj_ready = 1;
-    return 0;
-}
-fn _pe_waitobj_get(): i64 { return _pe_waitobj_idx; }
-
-var _pe_getexit_ready     = 0;
-var _pe_getexit_idx       = 0;
-fn _pe_ensure_getexit(S): i64 {
-    if (_pe_getexit_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getexit_idx, "GetExitCodeProcess");
-    _pe_getexit_ready = 1;
-    return 0;
-}
-fn _pe_getexit_get(): i64 { return _pe_getexit_idx; }
-
-var _pe_createpipe_ready  = 0;
-var _pe_createpipe_idx    = 0;
-fn _pe_ensure_createpipe(S): i64 {
-    if (_pe_createpipe_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_createpipe_idx, "CreatePipe");
-    _pe_createpipe_ready = 1;
-    return 0;
-}
-fn _pe_createpipe_get(): i64 { return _pe_createpipe_idx; }
-
-var _pe_sethandle_ready   = 0;
-var _pe_sethandle_idx     = 0;
-fn _pe_ensure_sethandle(S): i64 {
-    if (_pe_sethandle_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_sethandle_idx, "SetHandleInformation");
-    _pe_sethandle_ready = 1;
-    return 0;
-}
-fn _pe_sethandle_get(): i64 { return _pe_sethandle_idx; }
-
-var _pe_createproc_ready  = 0;
-var _pe_createproc_idx    = 0;
-fn _pe_ensure_createproc(S): i64 {
-    if (_pe_createproc_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_createproc_idx, "CreateProcessW");
-    _pe_createproc_ready = 1;
-    return 0;
-}
-fn _pe_createproc_get(): i64 { return _pe_createproc_idx; }
-
-var _pe_seekfp_ready      = 0;
-var _pe_seekfp_idx        = 0;
-fn _pe_ensure_seekfp(S): i64 {
-    if (_pe_seekfp_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_seekfp_idx, "SetFilePointerEx");
-    _pe_seekfp_ready = 1;
-    return 0;
-}
-fn _pe_seekfp_get(): i64 { return _pe_seekfp_idx; }
-
-var _pe_vallo_ready       = 0;
-var _pe_vallo_idx         = 0;
-fn _pe_ensure_vallo(S): i64 {
-    if (_pe_vallo_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_vallo_idx, "VirtualAlloc");
-    _pe_vallo_ready = 1;
-    return 0;
-}
-fn _pe_vallo_get(): i64 { return _pe_vallo_idx; }
-
-# 6.6.20: VirtualFree, for the `syscall(11, addr, len)` (munmap) reroute, EMUNMAP_PE.
-# CHANGELOG [6.6.20]
-var _pe_vfree_ready       = 0;
-var _pe_vfree_idx         = 0;
-fn _pe_ensure_vfree(S): i64 {
-    if (_pe_vfree_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_vfree_idx, "VirtualFree");
-    _pe_vfree_ready = 1;
-    return 0;
-}
-fn _pe_vfree_get(): i64 { return _pe_vfree_idx; }
-
-var _pe_createf_ready     = 0;
-var _pe_createf_idx       = 0;
-fn _pe_ensure_createf(S): i64 {
-    if (_pe_createf_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_createf_idx, "CreateFileW");
-    _pe_createf_ready = 1;
-    return 0;
-}
-fn _pe_createf_get(): i64 { return _pe_createf_idx; }
-
-# v5.11.22: CreateDirectoryW / DeleteFileW auto-imports for the
-# `syscall(83, path, mode)` (mkdir) + `syscall(87, path)` (unlink)
-# PE reroute. ai-hwaccel 2.2.2 surfaced the need: their cache.cyr
-# uses mkdir + unlink via raw syscall numbers; without these
-# reroutes, cycc_win emitted the generic `0F 05` SYSCALL instruction
-# which fault with STATUS_ILLEGAL_INSTRUCTION (0xC000001D) on Windows.
-
-var _pe_createdir_ready   = 0;
-var _pe_createdir_idx     = 0;
-fn _pe_ensure_createdir(S): i64 {
-    if (_pe_createdir_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_createdir_idx, "CreateDirectoryW");
-    _pe_createdir_ready = 1;
-    return 0;
-}
-fn _pe_createdir_get(): i64 { return _pe_createdir_idx; }
-
-var _pe_deletef_ready     = 0;
-var _pe_deletef_idx       = 0;
-fn _pe_ensure_deletef(S): i64 {
-    if (_pe_deletef_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_deletef_idx, "DeleteFileW");
-    _pe_deletef_ready = 1;
-    return 0;
-}
-fn _pe_deletef_get(): i64 { return _pe_deletef_idx; }
-
-# v6.6.6: RemoveDirectoryW auto-import for the `syscall(0xF03B, path)` reroute
-# (lib/io.cyr's xrmdir). It is the last piece of the CLI's private temp directory
-# cleanup: `_cbt_tmpdir()` creates `<TEMP>/cyrius-<pid>-t<nonce>` on every run and
-# `xrmdir` degraded to -1 on PE with no reroute wired, so Windows leaked one empty
-# directory per invocation while POSIX stopped at 6.6.6. kernel32!RemoveDirectoryW
-# (LPCWSTR->rcx) has DeleteFileW's exact signature and BOOL return, so EREMOVEDIRW_PE
-# is EDELETEF_PE with a different import. CHANGELOG [6.6.6].
-var _pe_removedir_ready   = 0;
-var _pe_removedir_idx     = 0;
-fn _pe_ensure_removedir(S): i64 {
-    if (_pe_removedir_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_removedir_idx, "RemoveDirectoryW");
-    _pe_removedir_ready = 1;
-    return 0;
-}
-fn _pe_removedir_get(): i64 { return _pe_removedir_idx; }
-
-# 6.6.11 — the two kernel32 imports behind `_pe_widen_path` (x86/emit.cyr), the one
-# UTF-8 → UTF-16 path sequence every narrow-path reroute shares: MultiByteToWideChar
-# (CP_UTF8 + MB_ERR_INVALID_CHARS decodes and REFUSES invalid UTF-8) and GetFullPathNameW
-# (a path of 248+ units is made absolute and handed over with a `\\?\` prefix instead of
-# being cut at MAX_PATH). CHANGELOG [6.6.11]
-var _pe_mbtowc_ready      = 0;
-var _pe_mbtowc_idx        = 0;
-var _pe_fullpath_idx      = 0;
-fn _pe_ensure_widen(S): i64 {
-    if (_pe_mbtowc_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_mbtowc_idx, "MultiByteToWideChar");
-    _pe_register_kernel32(S, &_pe_fullpath_idx, "GetFullPathNameW");
-    _pe_mbtowc_ready = 1;
-    return 0;
-}
-fn _pe_mbtowc_get(): i64 { return _pe_mbtowc_idx; }
-fn _pe_fullpath_get(): i64 { return _pe_fullpath_idx; }
-
-# v6.6.7: FlushFileBuffers auto-import for the Linux fsync(74) / fdatasync(75)
-# reroute (EFLUSHFB_PE). kernel32!FlushFileBuffers(HANDLE->rcx) returns BOOL. Before
-# it existed, both numbers fell to the honest -38 and lib/io.cyr's xfsync hard-coded
-# success on Windows, so nothing cyrius wrote there was ever flushed. CHANGELOG [6.6.7].
-var _pe_flushfb_ready     = 0;
-var _pe_flushfb_idx       = 0;
-fn _pe_ensure_flushfb(S): i64 {
-    if (_pe_flushfb_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_flushfb_idx, "FlushFileBuffers");
-    _pe_flushfb_ready = 1;
-    return 0;
-}
-fn _pe_flushfb_get(): i64 { return _pe_flushfb_idx; }
-
-# 6.6.9 — the three kernel32 imports behind POSIX open semantics on PE (reroute ids
-# 0xF03D-0xF03F; the Windows peer's sys_open / sys_symlink / sys_ftruncate):
-#   0xF03D GetFileInformationByHandleEx(h, class, buf, size) — the FileAttributeTagInfo
-#          query that tells a name-surrogate reparse point (symlink, junction) from a file,
-#          and a directory from a file, ON THE OPENED HANDLE (no check-then-open race);
-#   0xF03E CreateSymbolicLinkW(link, target, flags) — BOOLEAN (a byte) return; the reroute takes
-#          NARROW paths since 6.7.12 and widens them in the emitter (ESYMLINKW_PE: the link and an
-#          absolute target get `\\?\` at 248+ units, a relative target is decoded only);
-#   0xF03F SetEndOfFile(h) — truncation of an ALREADY-VERIFIED handle, and sys_ftruncate; the
-#          reroute answers 0 / -errno since 6.7.16 (it was the BOOL).
-# CHANGELOG [6.6.9]
-var _pe_getfinfo_ready    = 0;
-var _pe_getfinfo_idx      = 0;
-fn _pe_ensure_getfinfo(S): i64 {
-    if (_pe_getfinfo_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getfinfo_idx, "GetFileInformationByHandleEx");
-    _pe_getfinfo_ready = 1;
-    return 0;
-}
-fn _pe_getfinfo_get(): i64 { return _pe_getfinfo_idx; }
-
-var _pe_symlinkw_ready    = 0;
-var _pe_symlinkw_idx      = 0;
-fn _pe_ensure_symlinkw(S): i64 {
-    if (_pe_symlinkw_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_symlinkw_idx, "CreateSymbolicLinkW");
-    _pe_symlinkw_ready = 1;
-    return 0;
-}
-fn _pe_symlinkw_get(): i64 { return _pe_symlinkw_idx; }
-
-var _pe_seteof_ready      = 0;
-var _pe_seteof_idx        = 0;
-fn _pe_ensure_seteof(S): i64 {
-    if (_pe_seteof_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_seteof_idx, "SetEndOfFile");
-    _pe_seteof_ready = 1;
-    return 0;
-}
-fn _pe_seteof_get(): i64 { return _pe_seteof_idx; }
-
-# 6.7.16 — kernel32!GetFileType(h) → DWORD and GetConsoleMode(h, &mode) → BOOL, for a seek
-# (ELSEEK_PE's seek-check stub): a pipe (FILE_TYPE_PIPE) or a console (FILE_TYPE_CHAR whose
-# GetConsoleMode succeeds) answers -29 (ESPIPE) as on Linux, where SetFilePointerEx succeeded on
-# real Windows without moving the stream. NUL is FILE_TYPE_CHAR with no console mode, and still
-# seeks. CHANGELOG [6.7.16]
-var _pe_ftype_ready       = 0;
-var _pe_ftype_idx         = 0;
-var _pe_conmode_idx       = 0;
-fn _pe_ensure_ftype(S): i64 {
-    if (_pe_ftype_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_ftype_idx, "GetFileType");
-    _pe_register_kernel32(S, &_pe_conmode_idx, "GetConsoleMode");
-    _pe_ftype_ready = 1;
-    return 0;
-}
-fn _pe_ftype_get(): i64 { return _pe_ftype_idx; }
-fn _pe_conmode_get(): i64 { return _pe_conmode_idx; }
-
-# 6.6.10 — the five kernel32 imports behind a Windows process TREE (reroute ids 0xF040-0xF044;
-# ECREATEJOB_PE … ESETJOBINFO_PE in x86/emit.cyr). A child is created CREATE_SUSPENDED,
-# assigned to a KILL_ON_JOB_CLOSE job and only then resumed, so nothing it starts can escape
-# the job; a deadline ends the job, not just the child. CHANGELOG [6.6.10]
-var _pe_createjob_ready = 0;
-var _pe_createjob_idx = 0;
-fn _pe_ensure_createjob(S): i64 {
-    if (_pe_createjob_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_createjob_idx, "CreateJobObjectW");
-    _pe_createjob_ready = 1;
-    return 0;
-}
-fn _pe_createjob_get(): i64 { return _pe_createjob_idx; }
-
-var _pe_assignjob_ready = 0;
-var _pe_assignjob_idx = 0;
-fn _pe_ensure_assignjob(S): i64 {
-    if (_pe_assignjob_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_assignjob_idx, "AssignProcessToJobObject");
-    _pe_assignjob_ready = 1;
-    return 0;
-}
-fn _pe_assignjob_get(): i64 { return _pe_assignjob_idx; }
-
-var _pe_termjob_ready = 0;
-var _pe_termjob_idx = 0;
-fn _pe_ensure_termjob(S): i64 {
-    if (_pe_termjob_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_termjob_idx, "TerminateJobObject");
-    _pe_termjob_ready = 1;
-    return 0;
-}
-fn _pe_termjob_get(): i64 { return _pe_termjob_idx; }
-
-var _pe_resumethread_ready = 0;
-var _pe_resumethread_idx = 0;
-fn _pe_ensure_resumethread(S): i64 {
-    if (_pe_resumethread_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_resumethread_idx, "ResumeThread");
-    _pe_resumethread_ready = 1;
-    return 0;
-}
-fn _pe_resumethread_get(): i64 { return _pe_resumethread_idx; }
-
-var _pe_setjobinfo_ready = 0;
-var _pe_setjobinfo_idx = 0;
-fn _pe_ensure_setjobinfo(S): i64 {
-    if (_pe_setjobinfo_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_setjobinfo_idx, "SetInformationJobObject");
-    _pe_setjobinfo_ready = 1;
-    return 0;
-}
-fn _pe_setjobinfo_get(): i64 { return _pe_setjobinfo_idx; }
-
-# v6.4.57: MoveFileExW auto-import for the portable atomic-write reroute
-# (syscall(0xF034, old, new) — lib/io.cyr file_rename). kernel32!MoveFileExW
-# (LPCWSTR lpExistingFileName->rcx, LPCWSTR lpNewFileName->rdx, DWORD dwFlags->r8)
-# with MOVEFILE_REPLACE_EXISTING (0x1) does the atomic same-volume replace that
-# rename(2) does on POSIX; MOVEFILE_WRITE_THROUGH (0x8) makes it durable. Lazily
-# registered on the first 0xF034 the parser sees under _TARGET_PE==1. See issue
-# 2026-07-12-thoth-portable-atomic-file-write.md. CHANGELOG [6.6.7]
-var _pe_movefileex_ready  = 0;
-var _pe_movefileex_idx    = 0;
-fn _pe_ensure_movefileex(S): i64 {
-    if (_pe_movefileex_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_movefileex_idx, "MoveFileExW");
-    _pe_movefileex_ready = 1;
-    return 0;
-}
-fn _pe_movefileex_get(): i64 { return _pe_movefileex_idx; }
-
-# v5.6.6: GetTickCount64 auto-import for CYRIUS_PROF profiling.
-# kernel32!GetTickCount64() takes no args, returns u64 ms in rax.
-# Lazily registered on the first `syscall(228, ...)` the parser sees
-# under `_TARGET_PE == 1`.
-var _pe_gettick_ready     = 0;
-var _pe_gettick_idx       = 0;
-fn _pe_ensure_gettick(S): i64 {
-    if (_pe_gettick_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_gettick_idx, "GetTickCount64");
-    _pe_gettick_ready = 1;
-    return 0;
-}
-fn _pe_gettick_get(): i64 { return _pe_gettick_idx; }
-
-# v6.0.71 — GetModuleHandleA / GetProcAddress for runtime symbol resolution
-# (real Win64 function pointers callable via callptr). kernel32!GetModuleHandleA
-# (LPCSTR→rcx) returns HMODULE in rax; kernel32!GetProcAddress (HMODULE→rcx,
-# LPCSTR→rdx) returns FARPROC in rax.
-var _pe_getmodh_ready = 0;
-var _pe_getmodh_idx   = 0;
-fn _pe_ensure_getmodh(S): i64 {
-    if (_pe_getmodh_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getmodh_idx, "GetModuleHandleA");
-    _pe_getmodh_ready = 1;
-    return 0;
-}
-fn _pe_getmodh_get(): i64 { return _pe_getmodh_idx; }
-
-# v6.0.85 — kernel32!GetEnvironmentVariableA for the Windows env-read path.
-# (LPCSTR name→rcx, LPSTR buf→rdx, DWORD size→r8) returns the char count
-# written (0 = not set / error) in rax. The cyrius wrapper (cbt/core.cyr) used
-# it to resolve CYRIUS_HOME / USERPROFILE on Windows — there is no
-# /proc/self/environ, so `cyrius build` could not find cycc before this.
-# Kept routed for programs that call it; since 6.7.19 no first-party code does — getenv, _read_env
-# and the CLI read through 0xF050 GetEnvironmentVariableW (CHANGELOG [6.7.19]).
-var _pe_getenv_ready = 0;
-var _pe_getenv_idx   = 0;
-fn _pe_ensure_getenv(S): i64 {
-    if (_pe_getenv_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getenv_idx, "GetEnvironmentVariableA");
-    _pe_getenv_ready = 1;
-    return 0;
-}
-fn _pe_getenv_get(): i64 { return _pe_getenv_idx; }
-
-var _pe_getproc_ready = 0;
-var _pe_getproc_idx   = 0;
-fn _pe_ensure_getproc(S): i64 {
-    if (_pe_getproc_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getproc_idx, "GetProcAddress");
-    _pe_getproc_ready = 1;
-    return 0;
-}
-fn _pe_getproc_get(): i64 { return _pe_getproc_idx; }
-
-# v6.1.18 — directory enumeration for lib/fs.cyr's Windows branch
-# (lib/fs_win.cyr). ⚠ Since 6.6.12 the 0xF016 / 0xF019 reroutes take a NARROW UTF-8 path and
-# widen it themselves (`_pe_widen_path`, x86/emit.cyr) before these wide APIs are called.
-# kernel32!FindFirstFileW(LPCWSTR pattern→rcx,
-# LPWIN32_FIND_DATAW→rdx)→HANDLE (INVALID_HANDLE_VALUE=-1 on fail);
-# FindNextFileW(HANDLE→rcx, LPWIN32_FIND_DATAW→rdx)→BOOL (0=end);
-# FindClose(HANDLE→rcx)→BOOL; GetFileAttributesW(LPCWSTR→rcx)→DWORD attrs
-# (INVALID_FILE_ATTRIBUTES=0xFFFFFFFF; bit 0x10=FILE_ATTRIBUTE_DIRECTORY).
-# All kernel32. See issue 2026-06-09-windows-dir-listing-findfirstfile-port.md.
-var _pe_findfirst_ready = 0;
-var _pe_findfirst_idx   = 0;
-fn _pe_ensure_findfirst(S): i64 {
-    if (_pe_findfirst_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_findfirst_idx, "FindFirstFileW");
-    _pe_findfirst_ready = 1;
-    return 0;
-}
-fn _pe_findfirst_get(): i64 { return _pe_findfirst_idx; }
-
-var _pe_findnext_ready = 0;
-var _pe_findnext_idx   = 0;
-fn _pe_ensure_findnext(S): i64 {
-    if (_pe_findnext_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_findnext_idx, "FindNextFileW");
-    _pe_findnext_ready = 1;
-    return 0;
-}
-fn _pe_findnext_get(): i64 { return _pe_findnext_idx; }
-
-var _pe_findclose_ready = 0;
-var _pe_findclose_idx   = 0;
-fn _pe_ensure_findclose(S): i64 {
-    if (_pe_findclose_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_findclose_idx, "FindClose");
-    _pe_findclose_ready = 1;
-    return 0;
-}
-fn _pe_findclose_get(): i64 { return _pe_findclose_idx; }
-
-var _pe_getfattr_ready = 0;
-var _pe_getfattr_idx   = 0;
-fn _pe_ensure_getfattr(S): i64 {
-    if (_pe_getfattr_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getfattr_idx, "GetFileAttributesW");
-    _pe_getfattr_ready = 1;
-    return 0;
-}
-fn _pe_getfattr_get(): i64 { return _pe_getfattr_idx; }
-
-# 6.6.12 — kernel32!GetLastError() → DWORD, for `syscall(0xF04B)` (EGETLASTERR_PE). The
-# kernel32 peer of 0xF024 (ws2_32!WSAGetLastError): lib/fs_win.cyr reads it right after
-# FindNextFileW returns 0, to tell ERROR_NO_MORE_FILES (18) — the end — from a real failure,
-# which used to end the listing as if it were complete. CHANGELOG [6.6.12]
-var _pe_getlasterr_ready = 0;
-var _pe_getlasterr_idx   = 0;
-fn _pe_ensure_getlasterr(S): i64 {
-    if (_pe_getlasterr_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getlasterr_idx, "GetLastError");
-    _pe_getlasterr_ready = 1;
-    return 0;
-}
-fn _pe_getlasterr_get(): i64 { return _pe_getlasterr_idx; }
-
-# 6.7.12 — kernel32!LockFileEx / UnlockFileEx → BOOL, for `syscall(0xF04C)` / `syscall(0xF04D)`
-# (ELOCKFILEEX_PE / EUNLOCKFILEEX_PE): xflock's Windows arm (lib/io.cyr) — it answered -1 for
-# every lock, so patra's open-time WAL recovery never ran on Windows. CHANGELOG [6.7.12]
-var _pe_lockfileex_ready = 0;
-var _pe_lockfileex_idx   = 0;
-fn _pe_ensure_lockfileex(S): i64 {
-    if (_pe_lockfileex_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_lockfileex_idx, "LockFileEx");
-    _pe_lockfileex_ready = 1;
-    return 0;
-}
-fn _pe_lockfileex_get(): i64 { return _pe_lockfileex_idx; }
-
-var _pe_unlockfileex_ready = 0;
-var _pe_unlockfileex_idx   = 0;
-fn _pe_ensure_unlockfileex(S): i64 {
-    if (_pe_unlockfileex_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_unlockfileex_idx, "UnlockFileEx");
-    _pe_unlockfileex_ready = 1;
-    return 0;
-}
-fn _pe_unlockfileex_get(): i64 { return _pe_unlockfileex_idx; }
-
-# 6.7.12 — kernel32!GetFinalPathNameByHandleW → DWORD, for `syscall(0xF04E)`
-# (EGETFINALPATH_PE): where an OPENED handle really is. `[embed]` / `${file:}` on Windows open the
-# whole path (no dirfd openat), so a directory swapped for a junction after the per-prefix link
-# check was followed; cbt now refuses a handle whose final path is not inside the project root's
-# (lib/fs_win.cyr win_handle_under). CHANGELOG [6.7.12]
-var _pe_getfinalpath_ready = 0;
-var _pe_getfinalpath_idx   = 0;
-fn _pe_ensure_getfinalpath(S): i64 {
-    if (_pe_getfinalpath_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getfinalpath_idx, "GetFinalPathNameByHandleW");
-    _pe_getfinalpath_ready = 1;
-    return 0;
-}
-fn _pe_getfinalpath_get(): i64 { return _pe_getfinalpath_idx; }
-
-# 6.7.19 — kernel32!GetEnvironmentVariableW → DWORD, for `syscall(0xF050)` (EGETENVW_PE): getenv
-# reads a value as UTF-16 and gives it back as UTF-8, so a value round-trips (6.7.19's a13; the A
-# call answered in the ANSI code page, where a character with none was lost). CHANGELOG [6.7.19]
-var _pe_getenvw_ready = 0;
-var _pe_getenvw_idx   = 0;
-fn _pe_ensure_getenvw(S): i64 {
-    if (_pe_getenvw_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getenvw_idx, "GetEnvironmentVariableW");
-    _pe_getenvw_ready = 1;
-    return 0;
-}
-fn _pe_getenvw_get(): i64 { return _pe_getenvw_idx; }
-
-# v6.0.54: GetCommandLineW auto-import for the Windows args.cyr branch
-# (lib/args_win.cyr) and cycc's own --version/--syntax-only on Windows.
-# kernel32!GetCommandLineW() takes no args, returns the process's
-# UTF-16LE command-line LPWSTR in rax. Lazily registered on the first
-# `syscall(0xF006)` the parser sees under `_TARGET_PE == 1`.
-var _pe_getcmdline_ready  = 0;
-var _pe_getcmdline_idx    = 0;
-fn _pe_ensure_getcmdline(S): i64 {
-    if (_pe_getcmdline_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getcmdline_idx, "GetCommandLineW");
-    _pe_getcmdline_ready = 1;
-    return 0;
-}
-fn _pe_getcmdline_get(): i64 { return _pe_getcmdline_idx; }
-
-# v6.0.61: real Windows threading kernel32 imports (lib/thread_win.cyr — the
-# CreateThread + SRWLOCK upgrade from the v6.0.53 serial fallback). Mirror the
-# _pe_ensure_closeh scaffold; lazily registered on the first 0xF007-0xF00A
-# syscall the parser sees under _TARGET_PE==1. (WaitForSingleObject + CloseHandle
-# for thread_join already exist — reused.) See thread issue + nuances issue.
-var _pe_createthread_ready = 0;
-var _pe_createthread_idx   = 0;
-fn _pe_ensure_createthread(S): i64 {
-    if (_pe_createthread_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_createthread_idx, "CreateThread");
-    _pe_createthread_ready = 1;
-    return 0;
-}
-fn _pe_createthread_get(): i64 { return _pe_createthread_idx; }
-
-var _pe_initsrw_ready = 0;
-var _pe_initsrw_idx   = 0;
-fn _pe_ensure_initsrw(S): i64 {
-    if (_pe_initsrw_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_initsrw_idx, "InitializeSRWLock");
-    _pe_initsrw_ready = 1;
-    return 0;
-}
-fn _pe_initsrw_get(): i64 { return _pe_initsrw_idx; }
-
-var _pe_acqsrw_ready = 0;
-var _pe_acqsrw_idx   = 0;
-fn _pe_ensure_acqsrw(S): i64 {
-    if (_pe_acqsrw_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_acqsrw_idx, "AcquireSRWLockExclusive");
-    _pe_acqsrw_ready = 1;
-    return 0;
-}
-fn _pe_acqsrw_get(): i64 { return _pe_acqsrw_idx; }
-
-var _pe_relsrw_ready = 0;
-var _pe_relsrw_idx   = 0;
-fn _pe_ensure_relsrw(S): i64 {
-    if (_pe_relsrw_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_relsrw_idx, "ReleaseSRWLockExclusive");
-    _pe_relsrw_ready = 1;
-    return 0;
-}
-fn _pe_relsrw_get(): i64 { return _pe_relsrw_idx; }
-
-# v6.0.65: kernel32 Sleep import — portable lib/chrono.cyr sleep_ms on Windows
-# (poll isn't routed on PE; raw nanosleep 35 faulted). 1-arg (dwMilliseconds).
-var _pe_sleep_ready = 0;
-var _pe_sleep_idx   = 0;
-fn _pe_ensure_sleep(S): i64 {
-    if (_pe_sleep_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_sleep_idx, "Sleep");
-    _pe_sleep_ready = 1;
-    return 0;
-}
-fn _pe_sleep_get(): i64 { return _pe_sleep_idx; }
-
-# v6.0.69 §3: full CommandLineToArgvW for lib/args_win.cyr. CommandLineToArgvW
-# lives in shell32.dll (DLL id 1) — the FIRST non-kernel32 import, the real
-# exercise of the v6.0.69 multi-DLL IAT foundation. LocalFree (kernel32, id 0)
-# frees the LPWSTR* the call returns.
-var _pe_cmdtoargv_ready = 0;
-var _pe_cmdtoargv_idx   = 0;
-fn _pe_ensure_cmdtoargv(S): i64 {
-    if (_pe_cmdtoargv_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_cmdtoargv_idx, "CommandLineToArgvW", 1);
-    _pe_cmdtoargv_ready = 1;
-    return 0;
-}
-fn _pe_cmdtoargv_get(): i64 { return _pe_cmdtoargv_idx; }
-
-var _pe_localfree_ready = 0;
-var _pe_localfree_idx   = 0;
-fn _pe_ensure_localfree(S): i64 {
-    if (_pe_localfree_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_localfree_idx, "LocalFree");
-    _pe_localfree_ready = 1;
-    return 0;
-}
-fn _pe_localfree_get(): i64 { return _pe_localfree_idx; }
-
-# v6.0.70 §0 — dxgi.dll!CreateDXGIFactory1 (dll_id 2), the direct (non-vtable)
-# entry point returning an IDXGIFactory1 COM object. The factory's virtual
-# methods (EnumAdapters1, GetDesc1, Release) are then dispatched via callptr
-# over the object's vtable. dxgi.dll is the 3rd import DLL — the v6.0.69
-# multi-DLL IAT foundation made non-kernel32 imports possible.
-var _pe_createdxgi_ready = 0;
-var _pe_createdxgi_idx   = 0;
-fn _pe_ensure_createdxgi(S): i64 {
-    if (_pe_createdxgi_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_createdxgi_idx, "CreateDXGIFactory1", 2);
-    _pe_createdxgi_ready = 1;
-    return 0;
-}
-fn _pe_createdxgi_get(): i64 { return _pe_createdxgi_idx; }
-
-# v6.2.12 — bcryptprimitives.dll!ProcessPrng (dll_id 3), the modern dependency-
-# light Win32 CSPRNG. `BOOL ProcessPrng(PBYTE pbData, SIZE_T cbData)` fills the
-# buffer with cryptographically-secure bytes and returns nonzero on success
-# (it does not fail in practice). The 4th import DLL — exercises the same
-# multi-DLL IAT foundation as dxgi (id 2). Backs lib/syscalls_windows.cyr's
-# sys_getrandom, replacing the fail-closed -1 stub. NO weak fallback (the entropy-fallback hardening item).
-# See issue 2026-06-11-windows-entropy-primitive.md.
-var _pe_procprng_ready = 0;
-var _pe_procprng_idx   = 0;
-fn _pe_ensure_procprng(S): i64 {
-    if (_pe_procprng_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_procprng_idx, "ProcessPrng", 3);
-    _pe_procprng_ready = 1;
-    return 0;
-}
-fn _pe_procprng_get(): i64 { return _pe_procprng_idx; }
-
-# v6.4.43 — ws2_32.dll!WSAStartup (dll_id 4), the Winsock init the async IOCP
-# backend (lib/async_win.cyr) calls once before any socket op. `int WSAStartup(
-# WORD wVersionRequested, LPWSADATA lpWSAData)` — 0x0202 (2.2) + a ~408-byte
-# WSADATA buffer; returns 0 on success. The 5th import DLL and the first ws2_32
-# symbol — from-scratch Winsock bring-up for the async arc 5b "W" step. See
-# issue 2026-07-08-async-epoll-only-blocks-win-transport.md.
-var _pe_wsastartup_ready = 0;
-var _pe_wsastartup_idx   = 0;
-fn _pe_ensure_wsastartup(S): i64 {
-    if (_pe_wsastartup_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_wsastartup_idx, "WSAStartup", 4);
-    _pe_wsastartup_ready = 1;
-    return 0;
-}
-fn _pe_wsastartup_get(): i64 { return _pe_wsastartup_idx; }
-
-# v6.4.43 — the IOCP core (all kernel32, dll_id 0): the async reactor's completion
-# engine. CreateIoCompletionPort(FileHandle, ExistingPort, Key, NumThreads) creates
-# the port / associates a socket (4-arg → handle); GetQueuedCompletionStatus(port,
-# &bytes, &key, &overlapped, ms) drains one completion (5-arg, 3 out-params);
-# PostQueuedCompletionStatus(port, bytes, key, &overlapped) posts one (4-arg — used
-# to wake the reactor for non-socket sources, e.g. a process-exit wait thread).
-var _pe_createiocp_ready = 0;
-var _pe_createiocp_idx   = 0;
-fn _pe_ensure_createiocp(S): i64 {
-    if (_pe_createiocp_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_createiocp_idx, "CreateIoCompletionPort");
-    _pe_createiocp_ready = 1;
-    return 0;
-}
-fn _pe_createiocp_get(): i64 { return _pe_createiocp_idx; }
-
-var _pe_getqcs_ready = 0;
-var _pe_getqcs_idx   = 0;
-fn _pe_ensure_getqcs(S): i64 {
-    if (_pe_getqcs_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getqcs_idx, "GetQueuedCompletionStatus");
-    _pe_getqcs_ready = 1;
-    return 0;
-}
-fn _pe_getqcs_get(): i64 { return _pe_getqcs_idx; }
-
-var _pe_postqcs_ready = 0;
-var _pe_postqcs_idx   = 0;
-fn _pe_ensure_postqcs(S): i64 {
-    if (_pe_postqcs_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_postqcs_idx, "PostQueuedCompletionStatus");
-    _pe_postqcs_ready = 1;
-    return 0;
-}
-fn _pe_postqcs_get(): i64 { return _pe_postqcs_idx; }
-
-# v6.4.43 — ws2_32 socket foundation (dll_id 4). WSASocketW(af, type, proto,
-# lpProtocolInfo, g, dwFlags) creates an OVERLAPPED socket (WSA_FLAG_OVERLAPPED=1)
-# associable with an IOCP; closesocket(s) closes it; WSAGetLastError() reads the
-# last Winsock error (WSA_IO_PENDING=997 detection after an overlapped op).
-var _pe_wsasocket_ready = 0;
-var _pe_wsasocket_idx   = 0;
-fn _pe_ensure_wsasocket(S): i64 {
-    if (_pe_wsasocket_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_wsasocket_idx, "WSASocketW", 4);
-    _pe_wsasocket_ready = 1;
-    return 0;
-}
-fn _pe_wsasocket_get(): i64 { return _pe_wsasocket_idx; }
-
-var _pe_closesocket_ready = 0;
-var _pe_closesocket_idx   = 0;
-fn _pe_ensure_closesocket(S): i64 {
-    if (_pe_closesocket_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_closesocket_idx, "closesocket", 4);
-    _pe_closesocket_ready = 1;
-    return 0;
-}
-fn _pe_closesocket_get(): i64 { return _pe_closesocket_idx; }
-
-var _pe_wsalasterr_ready = 0;
-var _pe_wsalasterr_idx   = 0;
-fn _pe_ensure_wsalasterr(S): i64 {
-    if (_pe_wsalasterr_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_wsalasterr_idx, "WSAGetLastError", 4);
-    _pe_wsalasterr_ready = 1;
-    return 0;
-}
-fn _pe_wsalasterr_get(): i64 { return _pe_wsalasterr_idx; }
-
-# v6.4.43 — ws2_32 connect prerequisites (dll_id 4). bind(s, &sockaddr, namelen)
-# binds a local address (ConnectEx REQUIRES a bound socket); getsockopt(s, level,
-# optname, &optval, &optlen) reads a socket option (SO_ERROR after a connect
-# completion confirms the handshake). Windows getsockopt is a DISTINCT ws2_32
-# symbol from Linux getsockopt(55) — same name, different DLL.
-var _pe_bind_ready = 0;
-var _pe_bind_idx   = 0;
-fn _pe_ensure_bind(S): i64 {
-    if (_pe_bind_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_bind_idx, "bind", 4);
-    _pe_bind_ready = 1;
-    return 0;
-}
-fn _pe_bind_get(): i64 { return _pe_bind_idx; }
-
-# v6.4.66: ws2_32!getpeername(s, name, namelen) — the peer-address reroute (3-arg,
-# same shape as bind). Closes the Windows half of the getpeername gap so sandhi's
-# per-IP rate limiting has a real peer address on PE. Filed:
-# docs/development/issues/archived/2026-07-14-windows-getpeername-reroute-missing.md
-var _pe_getpeername_ready = 0;
-var _pe_getpeername_idx   = 0;
-fn _pe_ensure_getpeername(S): i64 {
-    if (_pe_getpeername_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_getpeername_idx, "getpeername", 4);   # dll_id 4 = ws2_32
-    _pe_getpeername_ready = 1;
-    return 0;
-}
-fn _pe_getpeername_get(): i64 { return _pe_getpeername_idx; }
-
-# v6.4.66: ws2_32!getsockname(s, name, namelen) — the local-address peer of the above.
-var _pe_getsockname_ready = 0;
-var _pe_getsockname_idx   = 0;
-fn _pe_ensure_getsockname(S): i64 {
-    if (_pe_getsockname_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_getsockname_idx, "getsockname", 4);   # dll_id 4 = ws2_32
-    _pe_getsockname_ready = 1;
-    return 0;
-}
-fn _pe_getsockname_get(): i64 { return _pe_getsockname_idx; }
-
-# v6.4.44 R3: ws2_32!listen(s, backlog) — the AcceptEx server's listener prereq.
-var _pe_listen_ready = 0;
-var _pe_listen_idx   = 0;
-fn _pe_ensure_listen(S): i64 {
-    if (_pe_listen_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_listen_idx, "listen", 4);
-    _pe_listen_ready = 1;
-    return 0;
-}
-fn _pe_listen_get(): i64 { return _pe_listen_idx; }
-
-var _pe_getsockopt_ready = 0;
-var _pe_getsockopt_idx   = 0;
-fn _pe_ensure_getsockopt(S): i64 {
-    if (_pe_getsockopt_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_getsockopt_idx, "getsockopt", 4);
-    _pe_getsockopt_ready = 1;
-    return 0;
-}
-fn _pe_getsockopt_get(): i64 { return _pe_getsockopt_idx; }
-
-# v6.4.43 — ws2_32!WSAIoctl (dll_id 4), used with SIO_GET_EXTENSION_FUNCTION_POINTER
-# (0xC8000006) + the WSAID_CONNECTEX GUID to fetch the ConnectEx fn pointer at load
-# time (ConnectEx is not an exported symbol — it must be looked up per-socket). 9-arg.
-var _pe_wsaioctl_ready = 0;
-var _pe_wsaioctl_idx   = 0;
-fn _pe_ensure_wsaioctl(S): i64 {
-    if (_pe_wsaioctl_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_wsaioctl_idx, "WSAIoctl", 4);
-    _pe_wsaioctl_ready = 1;
-    return 0;
-}
-fn _pe_wsaioctl_get(): i64 { return _pe_wsaioctl_idx; }
-
-# v6.4.43 — ws2_32 client I/O (dll_id 4). connect(s, &sockaddr, namelen) is the
-# blocking TCP connect (3-arg; the reactor uses overlapped ConnectEx, but a blocking
-# connect is a valid primitive for a simple client). WSARecv/WSASend(s, &WSABUF,
-# count, &xferred, &flags, &overlapped, NULL) do the recv/send: BLOCKING when
-# lpOverlapped is NULL, OVERLAPPED (IOCP-completed) when non-NULL — same 7-arg reroute.
-var _pe_connect_ready = 0;
-var _pe_connect_idx   = 0;
-fn _pe_ensure_connect(S): i64 {
-    if (_pe_connect_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_connect_idx, "connect", 4);
-    _pe_connect_ready = 1;
-    return 0;
-}
-fn _pe_connect_get(): i64 { return _pe_connect_idx; }
-
-var _pe_wsarecv_ready = 0;
-var _pe_wsarecv_idx   = 0;
-fn _pe_ensure_wsarecv(S): i64 {
-    if (_pe_wsarecv_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_wsarecv_idx, "WSARecv", 4);
-    _pe_wsarecv_ready = 1;
-    return 0;
-}
-fn _pe_wsarecv_get(): i64 { return _pe_wsarecv_idx; }
-
-var _pe_wsasend_ready = 0;
-var _pe_wsasend_idx   = 0;
-fn _pe_ensure_wsasend(S): i64 {
-    if (_pe_wsasend_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_wsasend_idx, "WSASend", 4);
-    _pe_wsasend_ready = 1;
-    return 0;
-}
-fn _pe_wsasend_get(): i64 { return _pe_wsasend_idx; }
-
-# v6.4.43 — ws2_32 name resolution (dll_id 4). getaddrinfo(node, service, hints,
-# &result) resolves a host (ANSI node name — no UTF-16 needed) to an addrinfo list
-# (0 on success); freeaddrinfo(result) frees it. Blocking (system resolver); the
-# reactor's async_resolve runs it in a run-to-completion task for R1.
-var _pe_getaddrinfo_ready = 0;
-var _pe_getaddrinfo_idx   = 0;
-fn _pe_ensure_getaddrinfo(S): i64 {
-    if (_pe_getaddrinfo_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_getaddrinfo_idx, "getaddrinfo", 4);
-    _pe_getaddrinfo_ready = 1;
-    return 0;
-}
-fn _pe_getaddrinfo_get(): i64 { return _pe_getaddrinfo_idx; }
-
-var _pe_freeaddrinfo_ready = 0;
-var _pe_freeaddrinfo_idx   = 0;
-fn _pe_ensure_freeaddrinfo(S): i64 {
-    if (_pe_freeaddrinfo_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_freeaddrinfo_idx, "freeaddrinfo", 4);
-    _pe_freeaddrinfo_ready = 1;
-    return 0;
-}
-fn _pe_freeaddrinfo_get(): i64 { return _pe_freeaddrinfo_idx; }
-
-# v6.4.43 R2 — the non-IOCP-event → IOCP bridge (all kernel32). A process exit or a
-# timer expiry is not a native IOCP completion, so the reactor waits on the HANDLE via
-# RegisterWaitForSingleObject(&waitHandle, hObject, Callback, Context, ms, flags) — a
-# threadpool wait whose Callback (a cyrius fn) does PostQueuedCompletionStatus to wake
-# the reactor. CreateWaitableTimerW + SetWaitableTimer give the timer HANDLE that
-# async_with_timeout/async_interval wait on (the Windows analogue of the Linux timerfd).
-var _pe_regwait_ready = 0;
-var _pe_regwait_idx   = 0;
-fn _pe_ensure_regwait(S): i64 {
-    if (_pe_regwait_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_regwait_idx, "RegisterWaitForSingleObject");
-    _pe_regwait_ready = 1;
-    return 0;
-}
-fn _pe_regwait_get(): i64 { return _pe_regwait_idx; }
-
-var _pe_createtimer_ready = 0;
-var _pe_createtimer_idx   = 0;
-fn _pe_ensure_createtimer(S): i64 {
-    if (_pe_createtimer_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_createtimer_idx, "CreateWaitableTimerW");
-    _pe_createtimer_ready = 1;
-    return 0;
-}
-fn _pe_createtimer_get(): i64 { return _pe_createtimer_idx; }
-
-var _pe_settimer_ready = 0;
-var _pe_settimer_idx   = 0;
-fn _pe_ensure_settimer(S): i64 {
-    if (_pe_settimer_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_settimer_idx, "SetWaitableTimer");
-    _pe_settimer_ready = 1;
-    return 0;
-}
-fn _pe_settimer_get(): i64 { return _pe_settimer_idx; }
-
-# v6.4.43 R2 — reactor teardown: UnregisterWaitEx(waitHandle, INVALID_HANDLE) drains a
-# RegisterWaitForSingleObject callback + frees the wait registration (MANDATORY before
-# closing the waited-on handle — else UB + per-call leak + a late callback posting to a
-# closed IOCP). CancelIoEx(hFile, &overlapped) cancels a single in-flight overlapped op
-# (a timed-out recv/send) WITHOUT closing the caller-owned socket — so the kernel stops
-# writing into the caller's buffer. setsockopt (ws2_32) applies SO_UPDATE_CONNECT_CONTEXT
-# after ConnectEx so the connected socket enters full connected state. (async-win review.)
-var _pe_unregwait_ready = 0;
-var _pe_unregwait_idx   = 0;
-fn _pe_ensure_unregwait(S): i64 {
-    if (_pe_unregwait_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_unregwait_idx, "UnregisterWaitEx");
-    _pe_unregwait_ready = 1;
-    return 0;
-}
-fn _pe_unregwait_get(): i64 { return _pe_unregwait_idx; }
-
-var _pe_cancelio_ready = 0;
-var _pe_cancelio_idx   = 0;
-fn _pe_ensure_cancelio(S): i64 {
-    if (_pe_cancelio_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_cancelio_idx, "CancelIoEx");
-    _pe_cancelio_ready = 1;
-    return 0;
-}
-fn _pe_cancelio_get(): i64 { return _pe_cancelio_idx; }
-
-var _pe_setsockopt_ready = 0;
-var _pe_setsockopt_idx   = 0;
-fn _pe_ensure_setsockopt(S): i64 {
-    if (_pe_setsockopt_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_setsockopt_idx, "setsockopt", 4);
-    _pe_setsockopt_ready = 1;
-    return 0;
-}
-fn _pe_setsockopt_get(): i64 { return _pe_setsockopt_idx; }
-
-# 6.6.11 — the BLOCKING socket verbs lib/net.cyr's PE arms need beyond the async reactor's
-# overlapped set (dll_id 4 = ws2_32): accept(s, addr, addrlen), shutdown(s, how),
-# send(s, buf, len, flags), recv(s, buf, len, flags), ioctlsocket(s, cmd, argp) for FIONBIO,
-# and WSAPoll(fds, nfds, timeout) for net_connect_sa_nb. Reroutes 0xF045-0xF04A
-# (src/backend/x86/emit.cyr EACCEPT_PE ... EWSAPOLL_PE). CHANGELOG [6.6.11]
-var _pe_accept_ready = 0;
-var _pe_accept_idx   = 0;
-fn _pe_ensure_accept(S): i64 {
-    if (_pe_accept_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_accept_idx, "accept", 4);
-    _pe_accept_ready = 1;
-    return 0;
-}
-fn _pe_accept_get(): i64 { return _pe_accept_idx; }
-var _pe_shutdown_ready = 0;
-var _pe_shutdown_idx   = 0;
-fn _pe_ensure_shutdown(S): i64 {
-    if (_pe_shutdown_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_shutdown_idx, "shutdown", 4);
-    _pe_shutdown_ready = 1;
-    return 0;
-}
-fn _pe_shutdown_get(): i64 { return _pe_shutdown_idx; }
-var _pe_send_ready = 0;
-var _pe_send_idx   = 0;
-fn _pe_ensure_send(S): i64 {
-    if (_pe_send_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_send_idx, "send", 4);
-    _pe_send_ready = 1;
-    return 0;
-}
-fn _pe_send_get(): i64 { return _pe_send_idx; }
-var _pe_recv_ready = 0;
-var _pe_recv_idx   = 0;
-fn _pe_ensure_recv(S): i64 {
-    if (_pe_recv_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_recv_idx, "recv", 4);
-    _pe_recv_ready = 1;
-    return 0;
-}
-fn _pe_recv_get(): i64 { return _pe_recv_idx; }
-var _pe_ioctlsock_ready = 0;
-var _pe_ioctlsock_idx   = 0;
-fn _pe_ensure_ioctlsock(S): i64 {
-    if (_pe_ioctlsock_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_ioctlsock_idx, "ioctlsocket", 4);
-    _pe_ioctlsock_ready = 1;
-    return 0;
-}
-fn _pe_ioctlsock_get(): i64 { return _pe_ioctlsock_idx; }
-var _pe_wsapoll_ready = 0;
-var _pe_wsapoll_idx   = 0;
-fn _pe_ensure_wsapoll(S): i64 {
-    if (_pe_wsapoll_ready == 1) { return 0; }
-    _pe_register_import(S, &_pe_wsapoll_idx, "WSAPoll", 4);
-    _pe_wsapoll_ready = 1;
-    return 0;
-}
-fn _pe_wsapoll_get(): i64 { return _pe_wsapoll_idx; }
-
-# v6.2.13 — kernel32!GetSystemTimeAsFileTime for the Windows wall-clock
-# (chrono.clock_epoch_secs/ns). `void GetSystemTimeAsFileTime(LPFILETIME)` fills
-# an 8-byte FILETIME (100ns ticks since 1601-01-01) at the pointer arg; the
-# stdlib converts to Unix epoch. 1-arg kernel32 (id 0), lazily registered on the
-# first syscall(0xF01B). The monotonic clock reuses the existing GetTickCount64
-# (228) route; this is only for the wall-clock. See 2026-06-16 clock issue.
-var _pe_getsystime_ready = 0;
-var _pe_getsystime_idx   = 0;
-fn _pe_ensure_getsystime(S): i64 {
-    if (_pe_getsystime_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getsystime_idx, "GetSystemTimeAsFileTime");
-    _pe_getsystime_ready = 1;
-    return 0;
-}
-fn _pe_getsystime_get(): i64 { return _pe_getsystime_idx; }
-
-# v6.6.5 — kernel32!QueryPerformanceCounter / QueryPerformanceFrequency, the Windows
-# MONOTONIC clock (lib/chrono.cyr clock_now_ns, lib/bench.cyr now_ns). Both are
-# `BOOL f(LARGE_INTEGER*)`: 1-arg kernel32 (id 0), result in rax, the 64-bit count
-# written at the pointer. Lazily registered on the first syscall(0xF038/0xF039).
-#
-# ⛔ The monotonic clock reused GetTickCount64 (the 228 route) until now, and its
-# counter advances in **15 ms** steps — measured on cass, not assumed. That is five
-# orders of magnitude coarser than a micro-benchmark, so lib/bench.cyr's floor
-# calibrated to 0 on Windows and every duration under 15 ms read as 0 or as one whole
-# tick. GetTickCount64 stays the fallback in lib/syscalls_windows.cyr; it is no longer
-# the clock. See the 2026-09-16 bench-floor issue.
-var _pe_qpc_ready = 0;
-var _pe_qpc_idx   = 0;
-fn _pe_ensure_qpc(S): i64 {
-    if (_pe_qpc_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_qpc_idx, "QueryPerformanceCounter");
-    _pe_qpc_ready = 1;
-    return 0;
-}
-fn _pe_qpc_get(): i64 { return _pe_qpc_idx; }
-
-var _pe_qpf_ready = 0;
-var _pe_qpf_idx   = 0;
-fn _pe_ensure_qpf(S): i64 {
-    if (_pe_qpf_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_qpf_idx, "QueryPerformanceFrequency");
-    _pe_qpf_ready = 1;
-    return 0;
-}
-fn _pe_qpf_get(): i64 { return _pe_qpf_idx; }
-
-# v6.6.6 — kernel32!GetModuleFileNameW, the Windows answer to readlink("/proc/self/exe").
-# `DWORD GetModuleFileNameW(HMODULE, LPWSTR, DWORD)`; the emitter passes hModule = NULL
-# (= this executable), so the reroute takes only the wide buffer and its WCHAR capacity.
-#
-# ⛔ WHY IT EXISTS: programs/cyrius-init.cyr resolves its OWN path to find
-# <root>/programs/cyrius-init-templates, and had exactly two arms — macOS (F_GETPATH) and
-# "/proc/self/exe". Windows has neither, so the scaffolder reached an undefined
-# `sys_readlink` and `cyrius init` / `cyrius port` did not exist on a Windows install at
-# all. argv(0) is not a substitute: it is whatever the parent put on the command line, so
-# it can be relative or a bare name, and the templates path is its GRANDPARENT. See
-# docs/development/issues/archived/2026-09-18-cyrius-init-does-not-build-for-windows.md.
-var _pe_getmodfn_ready = 0;
-var _pe_getmodfn_idx   = 0;
-fn _pe_ensure_getmodfn(S): i64 {
-    if (_pe_getmodfn_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getmodfn_idx, "GetModuleFileNameW");
-    _pe_getmodfn_ready = 1;
-    return 0;
-}
-fn _pe_getmodfn_get(): i64 { return _pe_getmodfn_idx; }
-
-# v6.0.61 Stage 2: thread-local storage imports (lib/thread_local.cyr).
-var _pe_getcurtid_ready = 0;
-var _pe_getcurtid_idx   = 0;
-fn _pe_ensure_getcurtid(S): i64 {
-    if (_pe_getcurtid_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getcurtid_idx, "GetCurrentThreadId");
-    _pe_getcurtid_ready = 1;
-    return 0;
-}
-fn _pe_getcurtid_get(): i64 { return _pe_getcurtid_idx; }
-
-# v6.3.44: GetCurrentProcessId for getpid() on Windows. process_win.cyr's getpid()
-# was a documented 0-returning stub (the v6.0.51 process arc left self-PID out of
-# scope). syscall(0xF01C) → kernel32!GetCurrentProcessId(). Mirrors GetCurrentThreadId.
-var _pe_getcurpid_ready = 0;
-var _pe_getcurpid_idx   = 0;
-fn _pe_ensure_getcurpid(S): i64 {
-    if (_pe_getcurpid_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_getcurpid_idx, "GetCurrentProcessId");
-    _pe_getcurpid_ready = 1;
-    return 0;
-}
-fn _pe_getcurpid_get(): i64 { return _pe_getcurpid_idx; }
-
-# v6.4.26: TerminateProcess for the Windows timeout-kill (thoth's exec_shell_capture).
-# syscall(0xF01D, hProcess, uExitCode) → kernel32!TerminateProcess(HANDLE, UINT). The
-# Windows analogue of SIGKILL — the missing primitive that lets a spawned child which
-# ran past a wall-clock deadline be force-terminated. Mirrors GetCurrentProcessId's
-# kernel32 registration. See 2026-07-08-windows-pe-surface-no-terminateprocess.md.
-var _pe_terminateproc_ready = 0;
-var _pe_terminateproc_idx   = 0;
-fn _pe_ensure_terminateproc(S): i64 {
-    if (_pe_terminateproc_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_terminateproc_idx, "TerminateProcess");
-    _pe_terminateproc_ready = 1;
-    return 0;
-}
-fn _pe_terminateproc_get(): i64 { return _pe_terminateproc_idx; }
-
-var _pe_tlsalloc_ready = 0;
-var _pe_tlsalloc_idx   = 0;
-fn _pe_ensure_tlsalloc(S): i64 {
-    if (_pe_tlsalloc_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_tlsalloc_idx, "TlsAlloc");
-    _pe_tlsalloc_ready = 1;
-    return 0;
-}
-fn _pe_tlsalloc_get(): i64 { return _pe_tlsalloc_idx; }
-
-var _pe_tlsget_ready = 0;
-var _pe_tlsget_idx   = 0;
-fn _pe_ensure_tlsget(S): i64 {
-    if (_pe_tlsget_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_tlsget_idx, "TlsGetValue");
-    _pe_tlsget_ready = 1;
-    return 0;
-}
-fn _pe_tlsget_get(): i64 { return _pe_tlsget_idx; }
-
-var _pe_tlsset_ready = 0;
-var _pe_tlsset_idx   = 0;
-fn _pe_ensure_tlsset(S): i64 {
-    if (_pe_tlsset_ready == 1) { return 0; }
-    _pe_register_kernel32(S, &_pe_tlsset_idx, "TlsSetValue");
-    _pe_tlsset_ready = 1;
-    return 0;
-}
-fn _pe_tlsset_get(): i64 { return _pe_tlsset_idx; }
+# The auto-import ids: PEI_<the Win32 name, upper-cased>, numbered as `_pe_imp_tab`'s records.
+enum PeImp {
+    # stdio — EWRITE_PE (`syscall(1, fd, buf, len)`) and every reroute that turns fd 0 / 1 / 2
+    # into its HANDLE. One bundle: GetStdHandle + WriteFile register together. (It replaced 5.4.6's
+    # `#pe_import` boilerplate, which every Windows program needed.)
+    PEI_GETSTDHANDLE = 0;
+    PEI_WRITEFILE = 1;
+
+    # EREAD_PE. Needs the stdio bundle first (fd 0 is GetStdHandle's): its call site ensures
+    # PEI_GETSTDHANDLE, then PEI_READFILE.
+    PEI_READFILE = 2;
+    PEI_CLOSEHANDLE = 3;
+
+    # 6.7.16 — SetStdHandle(nStdHandle, h) → BOOL, for a close of fd 0 / 1 / 2 (ECLOSE_PE's
+    # std-close stub): the slot is set to INVALID_HANDLE_VALUE, so GetStdHandle stops answering the
+    # closed HANDLE, which a later CreateFileW can reuse. CHANGELOG [6.7.16]
+    PEI_SETSTDHANDLE = 4;
+
+    # Process creation (lib/process_win.cyr): the bespoke EWIN*_PE reroutes. See
+    # issue 2026-06-03-windows-pe-syscall-surface. CHANGELOG [6.0.51]
+    PEI_WAITFORSINGLEOBJECT = 5;
+    PEI_GETEXITCODEPROCESS = 6;
+    PEI_CREATEPIPE = 7;
+    PEI_SETHANDLEINFORMATION = 8;
+    PEI_CREATEPROCESSW = 9;
+
+    # lseek (ELSEEK_PE) and mmap (EMMAP_PE). CHANGELOG [5.5.1]
+    PEI_SETFILEPOINTEREX = 10;
+    PEI_VIRTUALALLOC = 11;
+
+    # 6.6.20 — the `syscall(11, addr, len)` (munmap) reroute, EMUNMAP_PE. CHANGELOG [6.6.20]
+    PEI_VIRTUALFREE = 12;
+
+    # open (EOPEN_PE). CHANGELOG [5.5.1]
+    PEI_CREATEFILEW = 13;
+
+    # `syscall(83, path, mode)` (mkdir) + `syscall(87, path)` (unlink). Without a reroute the
+    # generic `0F 05` SYSCALL was emitted, which faults with STATUS_ILLEGAL_INSTRUCTION (0xC000001D)
+    # on Windows (ai-hwaccel 2.2.2's cache.cyr met it). CHANGELOG [5.11.22]
+    PEI_CREATEDIRECTORYW = 14;
+    PEI_DELETEFILEW = 15;
+
+    # 6.6.6 — `syscall(0xF03B, path)` (lib/io.cyr's xrmdir): the CLI's private temp directory
+    # (`_cbt_tmpdir()`, `<TEMP>/cyrius-<pid>-t<nonce>`) leaked one empty directory per run on Windows
+    # without it. DeleteFileW's signature and BOOL return, so EREMOVEDIRW_PE is EDELETEF_PE with a
+    # different import. CHANGELOG [6.6.6]
+    PEI_REMOVEDIRECTORYW = 16;
+
+    # 6.6.11 — the bundle behind `_pe_widen_path` (x86/emit.cyr), the one UTF-8 → UTF-16 path
+    # sequence every narrow-path reroute shares: MultiByteToWideChar (CP_UTF8 + MB_ERR_INVALID_CHARS
+    # decodes and REFUSES invalid UTF-8) and GetFullPathNameW (a path of 248+ units is made absolute
+    # and handed over with a `\\?\` prefix instead of being cut at MAX_PATH). CHANGELOG [6.6.11]
+    PEI_MULTIBYTETOWIDECHAR = 17;
+    PEI_GETFULLPATHNAMEW = 18;
+
+    # 6.6.7 — fsync(74) / fdatasync(75) (EFLUSHFB_PE). Before it both numbers fell to the honest -38
+    # and lib/io.cyr's xfsync hard-coded success on Windows, so nothing cyrius wrote there was ever
+    # flushed. CHANGELOG [6.6.7]
+    PEI_FLUSHFILEBUFFERS = 19;
+
+    # 6.6.9 — POSIX open semantics on PE (reroutes 0xF03D-0xF03F; the Windows peer's sys_open /
+    # sys_symlink / sys_ftruncate):
+    #   0xF03D GetFileInformationByHandleEx(h, class, buf, size) — the FileAttributeTagInfo query
+    #          that tells a name-surrogate reparse point (symlink, junction) from a file, and a
+    #          directory from a file, ON THE OPENED HANDLE (no check-then-open race);
+    #   0xF03E CreateSymbolicLinkW(link, target, flags) — BOOLEAN (a byte) return; the reroute takes
+    #          NARROW paths since 6.7.12 and widens them in the emitter (ESYMLINKW_PE: the link and
+    #          an absolute target get `\\?\` at 248+ units, a relative target is decoded only);
+    #   0xF03F SetEndOfFile(h) — truncation of an ALREADY-VERIFIED handle, and sys_ftruncate; the
+    #          reroute answers 0 / -errno since 6.7.16 (it was the BOOL).
+    # CHANGELOG [6.6.9]
+    PEI_GETFILEINFORMATIONBYHANDLEEX = 20;
+    PEI_CREATESYMBOLICLINKW = 21;
+    PEI_SETENDOFFILE = 22;
+
+    # 6.7.16 — a bundle, GetFileType(h) → DWORD and GetConsoleMode(h, &mode) → BOOL, for a seek
+    # (ELSEEK_PE's seek-check stub): a pipe (FILE_TYPE_PIPE) or a console (FILE_TYPE_CHAR whose
+    # GetConsoleMode succeeds) answers -29 (ESPIPE) as on Linux, where SetFilePointerEx succeeded on
+    # real Windows without moving the stream. NUL is FILE_TYPE_CHAR with no console mode, and still
+    # seeks. CHANGELOG [6.7.16]
+    PEI_GETFILETYPE = 23;
+    PEI_GETCONSOLEMODE = 24;
+
+    # 6.6.10 — a Windows process TREE (reroutes 0xF040-0xF044; ECREATEJOB_PE … ESETJOBINFO_PE). A
+    # child is created CREATE_SUSPENDED, assigned to a KILL_ON_JOB_CLOSE job and only then resumed,
+    # so nothing it starts can escape the job; a deadline ends the job, not just the child.
+    # CHANGELOG [6.6.10]
+    PEI_CREATEJOBOBJECTW = 25;
+    PEI_ASSIGNPROCESSTOJOBOBJECT = 26;
+    PEI_TERMINATEJOBOBJECT = 27;
+    PEI_RESUMETHREAD = 28;
+    PEI_SETINFORMATIONJOBOBJECT = 29;
+
+    # `syscall(0xF034, old, new)` (lib/io.cyr file_rename): MoveFileExW with
+    # MOVEFILE_REPLACE_EXISTING (0x1) does the atomic same-volume replace rename(2) does on POSIX;
+    # MOVEFILE_WRITE_THROUGH (0x8) makes it durable. See issue
+    # 2026-07-12-thoth-portable-atomic-file-write.md. CHANGELOG [6.4.57]
+    PEI_MOVEFILEEXW = 30;
+
+    # `syscall(228, ...)`: GetTickCount64() → u64 ms (CYRIUS_PROF, and the 15 ms-step fallback
+    # clock). CHANGELOG [5.6.6]
+    PEI_GETTICKCOUNT64 = 31;
+
+    # Runtime symbol resolution (real Win64 function pointers, callable via callptr):
+    # GetModuleHandleA(LPCSTR) → HMODULE and GetProcAddress(HMODULE, LPCSTR) → FARPROC.
+    # CHANGELOG [6.0.71]
+    PEI_GETMODULEHANDLEA = 32;
+
+    # GetEnvironmentVariableA(LPCSTR name, LPSTR buf, DWORD size) → the char count (0 = not set /
+    # error). Kept routed for programs that call it; since 6.7.19 no first-party code does — getenv,
+    # _read_env and the CLI read through 0xF050 GetEnvironmentVariableW. CHANGELOG [6.0.85]
+    PEI_GETENVIRONMENTVARIABLEA = 33;
+    PEI_GETPROCADDRESS = 34;
+
+    # Directory enumeration (lib/fs_win.cyr). ⚠ Since 6.6.12 the 0xF016 / 0xF019 reroutes take a
+    # NARROW UTF-8 path and widen it themselves (`_pe_widen_path`) before these wide APIs are called.
+    # FindFirstFileW(LPCWSTR pattern, LPWIN32_FIND_DATAW) → HANDLE (-1 on failure);
+    # FindNextFileW(HANDLE, LPWIN32_FIND_DATAW) → BOOL (0 = end); FindClose(HANDLE) → BOOL;
+    # GetFileAttributesW(LPCWSTR) → DWORD attrs (0xFFFFFFFF = invalid; bit 0x10 = a directory). See
+    # issue 2026-06-09-windows-dir-listing-findfirstfile-port.md. CHANGELOG [6.1.18]
+    PEI_FINDFIRSTFILEW = 35;
+    PEI_FINDNEXTFILEW = 36;
+    PEI_FINDCLOSE = 37;
+    PEI_GETFILEATTRIBUTESW = 38;
+
+    # 6.6.12 — GetLastError() → DWORD, for `syscall(0xF04B)` (EGETLASTERR_PE), the kernel32 peer of
+    # 0xF024 (ws2_32!WSAGetLastError): lib/fs_win.cyr reads it right after FindNextFileW returns 0, to
+    # tell ERROR_NO_MORE_FILES (18) — the end — from a real failure, which used to end the listing as
+    # if it were complete. CHANGELOG [6.6.12]
+    PEI_GETLASTERROR = 39;
+
+    # 6.7.12 — LockFileEx / UnlockFileEx → BOOL, for `syscall(0xF04C)` / `syscall(0xF04D)`
+    # (ELOCKFILEEX_PE / EUNLOCKFILEEX_PE): xflock's Windows arm (lib/io.cyr) — it answered -1 for
+    # every lock, so patra's open-time WAL recovery never ran on Windows. CHANGELOG [6.7.12]
+    PEI_LOCKFILEEX = 40;
+    PEI_UNLOCKFILEEX = 41;
+
+    # 6.7.12 — GetFinalPathNameByHandleW → DWORD, for `syscall(0xF04E)` (EGETFINALPATH_PE): where an
+    # OPENED handle really is. `[embed]` / `${file:}` on Windows open the whole path (no dirfd
+    # openat), so a directory swapped for a junction after the per-prefix link check was followed;
+    # cbt now refuses a handle whose final path is not inside the project root's (lib/fs_win.cyr
+    # win_handle_under). CHANGELOG [6.7.12]
+    PEI_GETFINALPATHNAMEBYHANDLEW = 42;
+
+    # 6.7.19 — GetEnvironmentVariableW → DWORD, for `syscall(0xF050)` (EGETENVW_PE): getenv reads a
+    # value as UTF-16 and gives it back as UTF-8, so a value round-trips (6.7.19's a13; the A call
+    # answered in the ANSI code page, where a character with none was lost). CHANGELOG [6.7.19]
+    PEI_GETENVIRONMENTVARIABLEW = 43;
+
+    # `syscall(0xF006)`: GetCommandLineW() → the UTF-16LE command line (lib/args_win.cyr, and cycc's
+    # own --version / --syntax-only on Windows). CHANGELOG [6.0.54]
+    PEI_GETCOMMANDLINEW = 44;
+
+    # Real Windows threading (lib/thread_win.cyr; reroutes 0xF007-0xF00A): CreateThread + the
+    # SRWLOCK trio. thread_join reuses WaitForSingleObject + CloseHandle. CHANGELOG [6.0.61]
+    PEI_CREATETHREAD = 45;
+    PEI_INITIALIZESRWLOCK = 46;
+    PEI_ACQUIRESRWLOCKEXCLUSIVE = 47;
+    PEI_RELEASESRWLOCKEXCLUSIVE = 48;
+
+    # Sleep(dwMilliseconds) — lib/chrono.cyr's sleep_ms on Windows (poll is not routed on PE; a raw
+    # nanosleep (35) faulted). CHANGELOG [6.0.65]
+    PEI_SLEEP = 49;
+
+    # shell32.dll (dll id 1), the first non-kernel32 import: CommandLineToArgvW for
+    # lib/args_win.cyr; LocalFree (kernel32) frees the LPWSTR* it returns. CHANGELOG [6.0.69]
+    PEI_COMMANDLINETOARGVW = 50;
+    PEI_LOCALFREE = 51;
+
+    # dxgi.dll (dll id 2): CreateDXGIFactory1, the direct (non-vtable) entry point returning an
+    # IDXGIFactory1 COM object, whose methods (EnumAdapters1, GetDesc1, Release) are dispatched via
+    # callptr over its vtable. CHANGELOG [6.0.70]
+    PEI_CREATEDXGIFACTORY1 = 52;
+
+    # bcryptprimitives.dll (dll id 3): `BOOL ProcessPrng(PBYTE, SIZE_T)`, the dependency-light
+    # Win32 CSPRNG behind lib/syscalls_windows.cyr's sys_getrandom (it does not fail in practice).
+    # NO weak fallback. See issue 2026-06-11-windows-entropy-primitive.md. CHANGELOG [6.2.12]
+    PEI_PROCESSPRNG = 53;
+
+    # ws2_32.dll (dll id 4): `int WSAStartup(WORD, LPWSADATA)`, the Winsock init the async IOCP
+    # backend (lib/async_win.cyr) calls once before any socket op — 0x0202 (2.2) and a ~408-byte
+    # WSADATA; 0 on success. See issue 2026-07-08-async-epoll-only-blocks-win-transport.md.
+    # CHANGELOG [6.4.43]
+    PEI_WSASTARTUP = 54;
+
+    # The IOCP core, the async reactor's completion engine: CreateIoCompletionPort(FileHandle,
+    # ExistingPort, Key, NumThreads) creates the port / associates a socket; GetQueuedCompletionStatus
+    # (port, &bytes, &key, &overlapped, ms) drains one completion; PostQueuedCompletionStatus(port,
+    # bytes, key, &overlapped) posts one (to wake the reactor for a non-socket source, e.g. a
+    # process-exit wait thread). CHANGELOG [6.4.43]
+    PEI_CREATEIOCOMPLETIONPORT = 55;
+    PEI_GETQUEUEDCOMPLETIONSTATUS = 56;
+    PEI_POSTQUEUEDCOMPLETIONSTATUS = 57;
+
+    # ws2_32 socket foundation: WSASocketW(af, type, proto, lpProtocolInfo, g, dwFlags) creates an
+    # OVERLAPPED socket (WSA_FLAG_OVERLAPPED = 1) associable with an IOCP; closesocket(s) closes it;
+    # WSAGetLastError() reads the last Winsock error (WSA_IO_PENDING = 997 after an overlapped op).
+    # CHANGELOG [6.4.43]
+    PEI_WSASOCKETW = 58;
+    PEI_CLOSESOCKET = 59;
+    PEI_WSAGETLASTERROR = 60;
+
+    # bind(s, &sockaddr, namelen) — ConnectEx REQUIRES a bound socket. getpeername / getsockname
+    # (s, name, namelen) give sandhi's per-IP rate limiting a real peer address on PE (issue
+    # archived/2026-07-14-windows-getpeername-reroute-missing.md, CHANGELOG [6.4.66]); listen(s,
+    # backlog) is the AcceptEx server's listener prerequisite (6.4.44 R3); getsockopt(s, level,
+    # optname, &optval, &optlen) reads SO_ERROR after a connect completion — a DISTINCT ws2_32
+    # symbol from Linux getsockopt(55). CHANGELOG [6.4.43]
+    PEI_BIND = 61;
+    PEI_GETPEERNAME = 62;
+    PEI_GETSOCKNAME = 63;
+    PEI_LISTEN = 64;
+    PEI_GETSOCKOPT = 65;
+
+    # WSAIoctl with SIO_GET_EXTENSION_FUNCTION_POINTER (0xC8000006) + the WSAID_CONNECTEX GUID
+    # fetches the ConnectEx fn pointer (not an exported symbol — looked up per socket). 9 args.
+    # CHANGELOG [6.4.43]
+    PEI_WSAIOCTL = 66;
+
+    # ws2_32 client I/O: connect(s, &sockaddr, namelen), the blocking TCP connect; WSARecv / WSASend
+    # (s, &WSABUF, count, &xferred, &flags, &overlapped, NULL) — BLOCKING when lpOverlapped is NULL,
+    # IOCP-completed when not. CHANGELOG [6.4.43]
+    PEI_CONNECT = 67;
+    PEI_WSARECV = 68;
+    PEI_WSASEND = 69;
+
+    # Name resolution: getaddrinfo(node, service, hints, &result) (an ANSI node name, 0 on
+    # success) and freeaddrinfo(result). Blocking; the reactor's async_resolve runs it in a
+    # run-to-completion task. CHANGELOG [6.4.43]
+    PEI_GETADDRINFO = 70;
+    PEI_FREEADDRINFO = 71;
+
+    # The non-IOCP-event → IOCP bridge: a process exit or a timer expiry is not an IOCP completion,
+    # so the reactor waits on the HANDLE with RegisterWaitForSingleObject(&waitHandle, hObject,
+    # Callback, Context, ms, flags) — a threadpool wait whose Callback (a cyrius fn) posts to the
+    # port. CreateWaitableTimerW + SetWaitableTimer give the timer HANDLE async_with_timeout /
+    # async_interval wait on (the Windows timerfd). CHANGELOG [6.4.43] (R2)
+    PEI_REGISTERWAITFORSINGLEOBJECT = 72;
+    PEI_CREATEWAITABLETIMERW = 73;
+    PEI_SETWAITABLETIMER = 74;
+
+    # Reactor teardown: UnregisterWaitEx(waitHandle, INVALID_HANDLE) drains a
+    # RegisterWaitForSingleObject callback and frees the registration (MANDATORY before closing the
+    # waited-on handle — else UB, a per-call leak and a late callback posting to a closed port).
+    # CancelIoEx(hFile, &overlapped) cancels one in-flight overlapped op (a timed-out recv / send)
+    # WITHOUT closing the caller's socket, so the kernel stops writing into the caller's buffer.
+    # setsockopt (ws2_32) applies SO_UPDATE_CONNECT_CONTEXT after ConnectEx. CHANGELOG [6.4.43] (R2)
+    PEI_UNREGISTERWAITEX = 75;
+    PEI_CANCELIOEX = 76;
+    PEI_SETSOCKOPT = 77;
+
+    # 6.6.11 — the BLOCKING socket verbs lib/net.cyr's PE arms need beyond the reactor's overlapped
+    # set: accept(s, addr, addrlen), shutdown(s, how), send / recv(s, buf, len, flags),
+    # ioctlsocket(s, cmd, argp) for FIONBIO and WSAPoll(fds, nfds, timeout) for
+    # net_connect_sa_nb. Reroutes 0xF045-0xF04A (EACCEPT_PE … EWSAPOLL_PE). CHANGELOG [6.6.11]
+    PEI_ACCEPT = 78;
+    PEI_SHUTDOWN = 79;
+    PEI_SEND = 80;
+    PEI_RECV = 81;
+    PEI_IOCTLSOCKET = 82;
+    PEI_WSAPOLL = 83;
+
+    # `syscall(0xF01B)`: `void GetSystemTimeAsFileTime(LPFILETIME)`, the wall clock
+    # (chrono.clock_epoch_secs / ns): 100 ns ticks since 1601-01-01, which the stdlib converts to the
+    # Unix epoch. CHANGELOG [6.2.13]
+    PEI_GETSYSTEMTIMEASFILETIME = 84;
+
+    # 6.6.5 — `BOOL QueryPerformanceCounter / QueryPerformanceFrequency(LARGE_INTEGER*)`, the
+    # Windows MONOTONIC clock (lib/chrono.cyr clock_now_ns, lib/bench.cyr now_ns), syscall(0xF038 /
+    # 0xF039). ⛔ The monotonic clock reused GetTickCount64 (the 228 route) until then, and that
+    # counter advances in **15 ms** steps — measured on cass, not assumed — so lib/bench.cyr's floor
+    # calibrated to 0 on Windows and every duration under 15 ms read as 0 or one whole tick.
+    # GetTickCount64 stays the fallback in lib/syscalls_windows.cyr. CHANGELOG [6.6.5]
+    PEI_QUERYPERFORMANCECOUNTER = 85;
+    PEI_QUERYPERFORMANCEFREQUENCY = 86;
+
+    # 6.6.6 — `DWORD GetModuleFileNameW(HMODULE, LPWSTR, DWORD)`, the Windows answer to
+    # readlink("/proc/self/exe"); the emitter passes hModule = NULL (this executable), so the reroute
+    # takes only the wide buffer and its WCHAR capacity. ⛔ WHY: programs/cyrius-init.cyr resolves its
+    # OWN path to find <root>/programs/cyrius-init-templates, and Windows has neither F_GETPATH nor
+    # /proc/self/exe, so `cyrius init` / `cyrius port` did not exist on a Windows install. argv(0) is
+    # no substitute: it is whatever the parent wrote, relative or a bare name. See
+    # issues/archived/2026-09-18-cyrius-init-does-not-build-for-windows.md. CHANGELOG [6.6.6]
+    PEI_GETMODULEFILENAMEW = 87;
+
+    # Thread-local storage (lib/thread_local.cyr): GetCurrentThreadId and the Tls trio below.
+    # CHANGELOG [6.0.61]
+    PEI_GETCURRENTTHREADID = 88;
+
+    # `syscall(0xF01C)`: getpid() on Windows (it was a documented 0-returning stub).
+    # CHANGELOG [6.3.44]
+    PEI_GETCURRENTPROCESSID = 89;
+
+    # `syscall(0xF01D, hProcess, uExitCode)`: TerminateProcess(HANDLE, UINT), the Windows SIGKILL
+    # that lets a child run past a wall-clock deadline be force-terminated (thoth's
+    # exec_shell_capture). See 2026-07-08-windows-pe-surface-no-terminateprocess.md.
+    # CHANGELOG [6.4.26]
+    PEI_TERMINATEPROCESS = 90;
+    PEI_TLSALLOC = 91;
+    PEI_TLSGETVALUE = 92;
+    PEI_TLSSETVALUE = 93;
+}
+
+# One record per PeImp member, in member order: `<dll id digit><+|-><name>\0`, then the newline
+# that starts the next record. `+` bundles the record with the next one: the first `_pe_ens` of
+# either registers both, head first (stdio, the `_pe_widen_path` pair, the seek-check pair).
+var _pe_imp_tab = "
+0+GetStdHandle\0
+0-WriteFile\0
+0-ReadFile\0
+0-CloseHandle\0
+0-SetStdHandle\0
+0-WaitForSingleObject\0
+0-GetExitCodeProcess\0
+0-CreatePipe\0
+0-SetHandleInformation\0
+0-CreateProcessW\0
+0-SetFilePointerEx\0
+0-VirtualAlloc\0
+0-VirtualFree\0
+0-CreateFileW\0
+0-CreateDirectoryW\0
+0-DeleteFileW\0
+0-RemoveDirectoryW\0
+0+MultiByteToWideChar\0
+0-GetFullPathNameW\0
+0-FlushFileBuffers\0
+0-GetFileInformationByHandleEx\0
+0-CreateSymbolicLinkW\0
+0-SetEndOfFile\0
+0+GetFileType\0
+0-GetConsoleMode\0
+0-CreateJobObjectW\0
+0-AssignProcessToJobObject\0
+0-TerminateJobObject\0
+0-ResumeThread\0
+0-SetInformationJobObject\0
+0-MoveFileExW\0
+0-GetTickCount64\0
+0-GetModuleHandleA\0
+0-GetEnvironmentVariableA\0
+0-GetProcAddress\0
+0-FindFirstFileW\0
+0-FindNextFileW\0
+0-FindClose\0
+0-GetFileAttributesW\0
+0-GetLastError\0
+0-LockFileEx\0
+0-UnlockFileEx\0
+0-GetFinalPathNameByHandleW\0
+0-GetEnvironmentVariableW\0
+0-GetCommandLineW\0
+0-CreateThread\0
+0-InitializeSRWLock\0
+0-AcquireSRWLockExclusive\0
+0-ReleaseSRWLockExclusive\0
+0-Sleep\0
+1-CommandLineToArgvW\0
+0-LocalFree\0
+2-CreateDXGIFactory1\0
+3-ProcessPrng\0
+4-WSAStartup\0
+0-CreateIoCompletionPort\0
+0-GetQueuedCompletionStatus\0
+0-PostQueuedCompletionStatus\0
+4-WSASocketW\0
+4-closesocket\0
+4-WSAGetLastError\0
+4-bind\0
+4-getpeername\0
+4-getsockname\0
+4-listen\0
+4-getsockopt\0
+4-WSAIoctl\0
+4-connect\0
+4-WSARecv\0
+4-WSASend\0
+4-getaddrinfo\0
+4-freeaddrinfo\0
+0-RegisterWaitForSingleObject\0
+0-CreateWaitableTimerW\0
+0-SetWaitableTimer\0
+0-UnregisterWaitEx\0
+0-CancelIoEx\0
+4-setsockopt\0
+4-accept\0
+4-shutdown\0
+4-send\0
+4-recv\0
+4-ioctlsocket\0
+4-WSAPoll\0
+0-GetSystemTimeAsFileTime\0
+0-QueryPerformanceCounter\0
+0-QueryPerformanceFrequency\0
+0-GetModuleFileNameW\0
+0-GetCurrentThreadId\0
+0-GetCurrentProcessId\0
+0-TerminateProcess\0
+0-TlsAlloc\0
+0-TlsGetValue\0
+0-TlsSetValue\0
+";
+var _pe_imp_ids[94];   # PEI_X → its imp_idx; 0 until registered. One slot per PeImp member.
+
+# Registers import `id` once — with its whole bundle, from the bundle's head — on the pending
+# queue. A later call is a no-op.
+fn _pe_ens(S, id): i64 {
+    if (L64(&_pe_imp_ids + id * 8) != 0) { return 0; }
+    var p = _pe_imp_tab + 1;   # record 0, past the newline after the opening quote
+    var i = 0;
+    var h = 0;
+    var hp = p;
+    var mark = 0;
+    while (i < id) {   # find the head of id's bundle: a record after a `-` starts one
+        mark = load8(p + 1);
+        while (load8(p) != 0) { p = p + 1; }
+        p = p + 2;
+        i = i + 1;
+        if (mark == 45) {
+            h = i;
+            hp = p;
+        }
+    }
+    mark = 43;
+    while (mark == 43) {
+        _pe_register_import(S, &_pe_imp_ids + h * 8, hp + 2, load8(hp) - 48);
+        mark = load8(hp + 1);
+        while (load8(hp) != 0) { hp = hp + 1; }
+        hp = hp + 2;
+        h = h + 1;
+    }
+    return 0;
+}
+
+# Import `id`'s imp_idx, for the IAT-reference fixup; 0 if no `_pe_ens` registered it.
+fn _pe_ix(id): i64 { return L64(&_pe_imp_ids + id * 8); }
 
 # Called from `parse/stmt.cyr`'s `#pe_import("dll", "symbol")` handler
 # with `name` pointing at the NUL-terminated symbol string inside
@@ -1752,8 +993,8 @@ fn _pe_layout(S): i64 {
     # Walk fixup table, collect coffs for every absolute 64-bit
     # patch site (ftype 0 = gvar, 1 = string, 3 = fn address).
     # ftype 2 (fn call) and 4 (IAT ref) are rel32, no reloc needed.
-    # Insertion-sort keeps the coff buffer ascending so the emit
-    # pass can group by 4 KB page in one linear walk.
+    # An insertion sort (an append, in practice) keeps the coff buffer
+    # ascending so the emit pass can group by 4 KB page in one linear walk.
     _pe_reloc_count = 0;
     # v6.5.26 — lazily allocate the coff buffer (see _PE_RELOC_CAP). Allocated here, once,
     # before the collection walk, so every access below has a valid base. Only a PE build
@@ -1772,9 +1013,17 @@ fn _pe_layout(S): i64 {
         rl_ft = rl_raw >> 56;
         if (rl_ft == 0 || rl_ft == 1 || rl_ft == 3) {
             rl_coff = L64(_fixup_base + rl_fi * 16);
-            # Find insertion index (first slot where stored > rl_coff)
+            # The insertion index is the first slot holding a greater coff, so equal coffs keep their
+            # arrival order. Fixups arrive in ascending coff order (every relocation of cycc.exe and
+            # of each PE build of the test corpus), so that slot is the end: append, no scan. Only a
+            # coff below the last one scans from slot 0; its tail shift is linear anyway. Scanning
+            # from 0 for EVERY relocation was n²/2 L64 calls: cycc.exe has 16,794 relocations, and
+            # building it took 2.2 s of CPU, 1.5 s with the append. CHANGELOG [6.7.20]
             rl_k = _pe_reloc_count;
-            var rl_j = 0;
+            var rl_j = _pe_reloc_count;
+            if (rl_k > 0) {
+                if (L64(_pe_reloc_base + (rl_k - 1) * 8) > rl_coff) { rl_j = 0; }
+            }
             while (rl_j < _pe_reloc_count) {
                 rl_prev = L64(_pe_reloc_base + rl_j * 8);
                 if (rl_prev > rl_coff) {
@@ -1793,7 +1042,6 @@ fn _pe_layout(S): i64 {
             }
             S64(_pe_reloc_base + rl_k * 8, rl_coff);
             _pe_reloc_count = _pe_reloc_count + 1;
-            if (_pe_reloc_count > _pe_reloc_hwm) { _pe_reloc_hwm = _pe_reloc_count; }
             # v6.5.26 — the cap check. It was `>= 8192` AFTER the write, which happened to be
             # safe (the insertion shift tops out at index count-1, so the last legal write is
             # slot 8191 and the error fires before slot 8192 is ever touched) — but it was safe
@@ -1901,7 +1149,6 @@ fn EMITPE_EXEC(S): i64 {
     var nlen = 0;
     var idata_start = 0;
     var idata_pad_target = 0;
-    var ti = 0;
 
     # ============================================================
     # DOS header (64 bytes). "MZ" magic + e_lfanew at 0x3C pointing
@@ -1910,12 +1157,12 @@ fn EMITPE_EXEC(S): i64 {
     # ============================================================
     o = _pe_w16(O, o, 0x5A4D);          # "MZ"
     while (o < 60) { store8(O + o, 0); o = o + 1; }
-    o = _pe_w32(O, o, 64);              # e_lfanew
+    o = _macho_w32(O, o, 64);           # e_lfanew
 
     # ============================================================
     # PE signature (4 bytes)
     # ============================================================
-    o = _pe_w32(O, o, 0x00004550);      # "PE\0\0"
+    o = _macho_w32(O, o, 0x00004550);   # "PE\0\0"
 
     # ============================================================
     # COFF file header (20 bytes)
@@ -1934,9 +1181,9 @@ fn EMITPE_EXEC(S): i64 {
     if (_pe_rdata_vsize == 0) { _nsec = 2; }
     if (_pe_reloc_vsize != 0) { _nsec = _nsec + 1; }   # v5.5.35: .reloc
     o = _pe_w16(O, o, _nsec);
-    o = _pe_w32(O, o, 0);               # TimeDateStamp (0 = unbound)
-    o = _pe_w32(O, o, 0);               # PointerToSymbolTable
-    o = _pe_w32(O, o, 0);               # NumberOfSymbols
+    o = _macho_w32(O, o, 0);            # TimeDateStamp (0 = unbound)
+    o = _macho_w32(O, o, 0);            # PointerToSymbolTable
+    o = _macho_w32(O, o, 0);            # NumberOfSymbols
     o = _pe_w16(O, o, 240);             # SizeOfOptionalHeader
     # Characteristics: EXECUTABLE_IMAGE (0x0002) | LARGE_ADDRESS_AWARE
     # (0x0020) | RELOCS_STRIPPED (0x0001) by default. Clear
@@ -1965,27 +1212,27 @@ fn EMITPE_EXEC(S): i64 {
     o = _pe_w16(O, o, 0x020B);          # Magic = PE32+
     o = _pe_w8(O, o, 0);                # MajorLinkerVersion
     o = _pe_w8(O, o, 0);                # MinorLinkerVersion
-    o = _pe_w32(O, o, _pe_text_file_size);   # SizeOfCode
+    o = _macho_w32(O, o, _pe_text_file_size);   # SizeOfCode
     # SizeOfInitializedData covers .idata + .rdata (both CNT_INITIALIZED_DATA).
-    o = _pe_w32(O, o, _pe_idata_file_size + _pe_rdata_file_size);
-    o = _pe_w32(O, o, 0);                    # SizeOfUninitializedData
-    o = _pe_w32(O, o, _pe_text_rva);         # AddressOfEntryPoint
-    o = _pe_w32(O, o, _pe_text_rva);         # BaseOfCode
+    o = _macho_w32(O, o, _pe_idata_file_size + _pe_rdata_file_size);
+    o = _macho_w32(O, o, 0);                 # SizeOfUninitializedData
+    o = _macho_w32(O, o, _pe_text_rva);      # AddressOfEntryPoint
+    o = _macho_w32(O, o, _pe_text_rva);      # BaseOfCode
 
     # Windows-specific fields (88 bytes for PE32+)
-    o = _pe_w64(O, o, 0x140000000);     # ImageBase
-    o = _pe_w32(O, o, 0x1000);          # SectionAlignment
-    o = _pe_w32(O, o, 0x200);           # FileAlignment
+    o = _macho_w64(O, o, 0x140000000);  # ImageBase
+    o = _macho_w32(O, o, 0x1000);       # SectionAlignment
+    o = _macho_w32(O, o, 0x200);        # FileAlignment
     o = _pe_w16(O, o, 6);               # MajorOSVersion
     o = _pe_w16(O, o, 0);               # MinorOSVersion
     o = _pe_w16(O, o, 0);               # MajorImageVersion
     o = _pe_w16(O, o, 0);               # MinorImageVersion
     o = _pe_w16(O, o, 6);               # MajorSubsystemVersion
     o = _pe_w16(O, o, 0);               # MinorSubsystemVersion
-    o = _pe_w32(O, o, 0);               # Win32VersionValue (reserved)
-    o = _pe_w32(O, o, _pe_image_size);        # SizeOfImage (virtual)
-    o = _pe_w32(O, o, _pe_hdr_aligned_size);  # SizeOfHeaders
-    o = _pe_w32(O, o, 0);               # CheckSum (0 OK for user-mode)
+    o = _macho_w32(O, o, 0);            # Win32VersionValue (reserved)
+    o = _macho_w32(O, o, _pe_image_size);     # SizeOfImage (virtual)
+    o = _macho_w32(O, o, _pe_hdr_aligned_size);  # SizeOfHeaders
+    o = _macho_w32(O, o, 0);            # CheckSum (0 OK for user-mode)
     # Subsystem: 3 = WINDOWS_CUI (default); 10 = EFI_APPLICATION
     # (v5.11.47, CYRIUS_TARGET_EFI=1). Per MS PE/COFF spec § 5.2.
     var _subsys = 3;
@@ -2020,18 +1267,18 @@ fn EMITPE_EXEC(S): i64 {
     # ~4.2 MB, which fits the 8 MB default of Linux/macOS/aarch64 but NOT a 1 MB reserve.
     # Without this, a PE cycc would still SIGSEGV at ~60 levels, i.e. the bound would
     # have been a Linux-only fix — the half-fix shape CLAUDE.md forbids.
-    o = _pe_w64(O, o, 0x800000);        # SizeOfStackReserve (8 MB)
-    o = _pe_w64(O, o, 0x1000);          # SizeOfStackCommit  (4 KB)
-    o = _pe_w64(O, o, 0x100000);        # SizeOfHeapReserve  (1 MB)
-    o = _pe_w64(O, o, 0x1000);          # SizeOfHeapCommit   (4 KB)
-    o = _pe_w32(O, o, 0);               # LoaderFlags
-    o = _pe_w32(O, o, 16);              # NumberOfRvaAndSizes
+    o = _macho_w64(O, o, 0x800000);     # SizeOfStackReserve (8 MB)
+    o = _macho_w64(O, o, 0x1000);       # SizeOfStackCommit  (4 KB)
+    o = _macho_w64(O, o, 0x100000);     # SizeOfHeapReserve  (1 MB)
+    o = _macho_w64(O, o, 0x1000);       # SizeOfHeapCommit   (4 KB)
+    o = _macho_w32(O, o, 0);            # LoaderFlags
+    o = _macho_w32(O, o, 16);           # NumberOfRvaAndSizes
 
     # Data directories (16 × 8 bytes). Only [1] Import and [12] IAT
     # are populated; everything else is zero for v5.4.2.
     # [0] Export
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
     # [1] Import. v5.11.47: UEFI Application mode zeros this so the
     # UEFI PE loader skips import resolution entirely (UEFI has no
     # kernel32). The .idata section bytes still emit as a benign
@@ -2039,43 +1286,43 @@ fn EMITPE_EXEC(S): i64 {
     # == 0. A future slot could drop the section outright; for the
     # MVP, zeroed data-dirs are enough to make firmware happy.
     if (_TARGET_EFI_APPLICATION == 1) {
-        o = _pe_w32(O, o, 0);
-        o = _pe_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
     } else {
-        o = _pe_w32(O, o, _pe_idata_rva + _pe_imp_dir_sub_off);
-        o = _pe_w32(O, o, _pe_imp_dir_size);
+        o = _macho_w32(O, o, _pe_idata_rva + _pe_imp_dir_sub_off);
+        o = _macho_w32(O, o, _pe_imp_dir_size);
     }
     # [2..11] = zero, except [5] BaseRelocationTable when .reloc present (v5.5.35)
     dd_idx = 2;
     while (dd_idx < 12) {
         if (dd_idx == 5) {
             if (_pe_reloc_vsize != 0) {
-                o = _pe_w32(O, o, _pe_reloc_rva);
-                o = _pe_w32(O, o, _pe_reloc_vsize);
+                o = _macho_w32(O, o, _pe_reloc_rva);
+                o = _macho_w32(O, o, _pe_reloc_vsize);
             } else {
-                o = _pe_w32(O, o, 0);
-                o = _pe_w32(O, o, 0);
+                o = _macho_w32(O, o, 0);
+                o = _macho_w32(O, o, 0);
             }
         } else {
-            o = _pe_w32(O, o, 0);
-            o = _pe_w32(O, o, 0);
+            o = _macho_w32(O, o, 0);
+            o = _macho_w32(O, o, 0);
         }
         dd_idx = dd_idx + 1;
     }
     # [12] IAT. v5.11.47: zero in EFI mode (same rationale as [1]
     # Import above).
     if (_TARGET_EFI_APPLICATION == 1) {
-        o = _pe_w32(O, o, 0);
-        o = _pe_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
     } else {
-        o = _pe_w32(O, o, _pe_idata_rva + _pe_iat_sub_off);
-        o = _pe_w32(O, o, _pe_iat_size);
+        o = _macho_w32(O, o, _pe_idata_rva + _pe_iat_sub_off);
+        o = _macho_w32(O, o, _pe_iat_size);
     }
     # [13..15] = zero
     dd_idx = 13;
     while (dd_idx < 16) {
-        o = _pe_w32(O, o, 0);
-        o = _pe_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
         dd_idx = dd_idx + 1;
     }
 
@@ -2092,15 +1339,15 @@ fn EMITPE_EXEC(S): i64 {
     store8(O + o + 6, 0);
     store8(O + o + 7, 0);
     o = o + 8;
-    o = _pe_w32(O, o, _pe_text_vsize);       # VirtualSize
-    o = _pe_w32(O, o, _pe_text_rva);         # VirtualAddress
-    o = _pe_w32(O, o, _pe_text_file_size);   # SizeOfRawData
-    o = _pe_w32(O, o, _pe_text_file_off);    # PointerToRawData
-    o = _pe_w32(O, o, 0);                    # PointerToRelocations
-    o = _pe_w32(O, o, 0);                    # PointerToLinenumbers
+    o = _macho_w32(O, o, _pe_text_vsize);    # VirtualSize
+    o = _macho_w32(O, o, _pe_text_rva);      # VirtualAddress
+    o = _macho_w32(O, o, _pe_text_file_size);   # SizeOfRawData
+    o = _macho_w32(O, o, _pe_text_file_off); # PointerToRawData
+    o = _macho_w32(O, o, 0);                 # PointerToRelocations
+    o = _macho_w32(O, o, 0);                 # PointerToLinenumbers
     o = _pe_w16(O, o, 0);                    # NumberOfRelocations
     o = _pe_w16(O, o, 0);                    # NumberOfLinenumbers
-    o = _pe_w32(O, o, 0x60000020);           # CNT_CODE | MEM_EXECUTE | MEM_READ
+    o = _macho_w32(O, o, 0x60000020);        # CNT_CODE | MEM_EXECUTE | MEM_READ
 
     # .idata
     store8(O + o, 0x2E);        # '.'
@@ -2112,15 +1359,15 @@ fn EMITPE_EXEC(S): i64 {
     store8(O + o + 6, 0);
     store8(O + o + 7, 0);
     o = o + 8;
-    o = _pe_w32(O, o, _pe_idata_vsize);
-    o = _pe_w32(O, o, _pe_idata_rva);
-    o = _pe_w32(O, o, _pe_idata_file_size);
-    o = _pe_w32(O, o, _pe_idata_file_off);
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
+    o = _macho_w32(O, o, _pe_idata_vsize);
+    o = _macho_w32(O, o, _pe_idata_rva);
+    o = _macho_w32(O, o, _pe_idata_file_size);
+    o = _macho_w32(O, o, _pe_idata_file_off);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
     o = _pe_w16(O, o, 0);
     o = _pe_w16(O, o, 0);
-    o = _pe_w32(O, o, 0xC0000040);           # CNT_INIT_DATA | MEM_READ | MEM_WRITE
+    o = _macho_w32(O, o, 0xC0000040);        # CNT_INIT_DATA | MEM_READ | MEM_WRITE
 
     # .rdata — gvar storage + string literals (v5.4.8). Only emit the
     # section header when there's actually content: a 0-vsize/0-rsize
@@ -2139,12 +1386,12 @@ fn EMITPE_EXEC(S): i64 {
         store8(O + o + 6, 0);
         store8(O + o + 7, 0);
         o = o + 8;
-        o = _pe_w32(O, o, _pe_rdata_vsize);
-        o = _pe_w32(O, o, _pe_rdata_rva);
-        o = _pe_w32(O, o, _pe_rdata_file_size);
-        o = _pe_w32(O, o, _pe_rdata_file_off);
-        o = _pe_w32(O, o, 0);
-        o = _pe_w32(O, o, 0);
+        o = _macho_w32(O, o, _pe_rdata_vsize);
+        o = _macho_w32(O, o, _pe_rdata_rva);
+        o = _macho_w32(O, o, _pe_rdata_file_size);
+        o = _macho_w32(O, o, _pe_rdata_file_off);
+        o = _macho_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
         o = _pe_w16(O, o, 0);
         o = _pe_w16(O, o, 0);
         # CNT_INIT_DATA | MEM_READ | MEM_WRITE. For v5.4.8 gvar storage
@@ -2155,7 +1402,7 @@ fn EMITPE_EXEC(S): i64 {
         # (RO strings) + `.data` (RW gvars) is a follow-up cleanup —
         # harmless today because PE loaders honor section flags, not
         # section names.
-        o = _pe_w32(O, o, 0xC0000040);
+        o = _macho_w32(O, o, 0xC0000040);
     }
 
     # .reloc — base relocations (v5.5.35). 4th and last section when
@@ -2171,19 +1418,19 @@ fn EMITPE_EXEC(S): i64 {
         store8(O + o + 6, 0);
         store8(O + o + 7, 0);
         o = o + 8;
-        o = _pe_w32(O, o, _pe_reloc_vsize);
-        o = _pe_w32(O, o, _pe_reloc_rva);
-        o = _pe_w32(O, o, _pe_reloc_file_size);
-        o = _pe_w32(O, o, _pe_reloc_file_off);
-        o = _pe_w32(O, o, 0);
-        o = _pe_w32(O, o, 0);
+        o = _macho_w32(O, o, _pe_reloc_vsize);
+        o = _macho_w32(O, o, _pe_reloc_rva);
+        o = _macho_w32(O, o, _pe_reloc_file_size);
+        o = _macho_w32(O, o, _pe_reloc_file_off);
+        o = _macho_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
         o = _pe_w16(O, o, 0);
         o = _pe_w16(O, o, 0);
         # CNT_INITIALIZED_DATA (0x40) | MEM_DISCARDABLE (0x02000000)
         # | MEM_READ (0x40000000) = 0x42000040. DISCARDABLE lets the
         # loader drop .reloc from working set after relocations are
         # applied (it's never read at runtime).
-        o = _pe_w32(O, o, 0x42000040);
+        o = _macho_w32(O, o, 0x42000040);
     }
 
     # Pad headers to FileAlignment.
@@ -2192,11 +1439,7 @@ fn EMITPE_EXEC(S): i64 {
     # ============================================================
     # .text section — copy codebuf verbatim, pad to FileAlignment
     # ============================================================
-    ti = 0;
-    while (ti < cp) {
-        store8(O + o + ti, load8(cb + ti));
-        ti = ti + 1;
-    }
+    _wcopy(O + o, cb, cp);
     o = o + cp;
     o = _pe_wpad(O, o, 0x200);
 
@@ -2216,11 +1459,11 @@ fn EMITPE_EXEC(S): i64 {
         ii = 0;
         while (ii < imp_count) {
             if (load8(&_pe_imp_dll + ii) == ddll) {
-                o = _pe_w64(O, o, _pe_idata_rva + _pe_hint_name_sub_off + L64(&_pe_imp_hn_off + ii * 8));
+                o = _macho_w64(O, o, _pe_idata_rva + _pe_hint_name_sub_off + L64(&_pe_imp_hn_off + ii * 8));
             }
             ii = ii + 1;
         }
-        o = _pe_w64(O, o, 0);   # per-DLL IAT null terminator
+        o = _macho_w64(O, o, 0);   # per-DLL IAT null terminator
         dd = dd + 1;
     }
 
@@ -2228,19 +1471,19 @@ fn EMITPE_EXEC(S): i64 {
     # descriptor's ILT/IAT thunks point at this DLL's run start.
     dd = 0;
     while (dd < _pe_dll_count) {
-        o = _pe_w32(O, o, _pe_idata_rva + _pe_ilt_sub_off + L64(&_pe_dll_first + dd * 8) * 8);    # OriginalFirstThunk
-        o = _pe_w32(O, o, 0);                                                                       # TimeDateStamp
-        o = _pe_w32(O, o, 0);                                                                       # ForwarderChain
-        o = _pe_w32(O, o, _pe_idata_rva + _pe_dll_name_sub_off + L64(&_pe_dll_name_off + dd * 8));  # Name (DLL name RVA)
-        o = _pe_w32(O, o, _pe_idata_rva + _pe_iat_sub_off + L64(&_pe_dll_first + dd * 8) * 8);       # FirstThunk
+        o = _macho_w32(O, o, _pe_idata_rva + _pe_ilt_sub_off + L64(&_pe_dll_first + dd * 8) * 8); # OriginalFirstThunk
+        o = _macho_w32(O, o, 0);                                                                    # TimeDateStamp
+        o = _macho_w32(O, o, 0);                                                                    # ForwarderChain
+        o = _macho_w32(O, o, _pe_idata_rva + _pe_dll_name_sub_off + L64(&_pe_dll_name_off + dd * 8));  # Name (DLL name RVA)
+        o = _macho_w32(O, o, _pe_idata_rva + _pe_iat_sub_off + L64(&_pe_dll_first + dd * 8) * 8);    # FirstThunk
         dd = dd + 1;
     }
     # 20 bytes of zero — terminator descriptor
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
 
     # ILT — mirrors the IAT exactly (same grouped thunk RVAs + per-DLL
     # nulls). The loader strictly needs only the IAT, but emitting the
@@ -2251,11 +1494,11 @@ fn EMITPE_EXEC(S): i64 {
         ii = 0;
         while (ii < imp_count) {
             if (load8(&_pe_imp_dll + ii) == ddll) {
-                o = _pe_w64(O, o, _pe_idata_rva + _pe_hint_name_sub_off + L64(&_pe_imp_hn_off + ii * 8));
+                o = _macho_w64(O, o, _pe_idata_rva + _pe_hint_name_sub_off + L64(&_pe_imp_hn_off + ii * 8));
             }
             ii = ii + 1;
         }
-        o = _pe_w64(O, o, 0);   # per-DLL ILT null terminator
+        o = _macho_w64(O, o, 0);   # per-DLL ILT null terminator
         dd = dd + 1;
     }
 
@@ -2266,7 +1509,7 @@ fn EMITPE_EXEC(S): i64 {
         o = _pe_w16(O, o, 0);   # Hint (0 is fine — loader falls back to name)
         name_off = L64(&_pe_imp_name_offs + ii * 8);
         np = &_pe_imp_name_buf + name_off;
-        o = _pe_wstr(O, o, np);
+        o = _macho_wcstr(O, o, np);
         o = _pe_wpad(O, o, 2);
         ii = ii + 1;
     }
@@ -2275,17 +1518,14 @@ fn EMITPE_EXEC(S): i64 {
     # in the same layout order as _pe_dll_name_off recorded.
     dd = 0;
     while (dd < _pe_dll_count) {
-        o = _pe_wstr(O, o, _pe_dll_name(L64(&_pe_dll_id_used + dd * 8)));
+        o = _macho_wcstr(O, o, _pe_dll_name(L64(&_pe_dll_id_used + dd * 8)));
         o = _pe_wpad(O, o, 2);
         dd = dd + 1;
     }
 
     # Pad .idata to FileAlignment.
     idata_pad_target = idata_start + _pe_idata_file_size;
-    while (o < idata_pad_target) {
-        store8(O + o, 0);
-        o = o + 1;
-    }
+    o = _wzero_to(O, o, idata_pad_target);
 
     # ============================================================
     # .rdata section — gvar storage (zero-filled) + string bytes.
@@ -2297,28 +1537,17 @@ fn EMITPE_EXEC(S): i64 {
     # same movabs+store path that works once the VA is mapped.
     # ============================================================
     var bss_o = o;
-    ti = 0;
-    while (ti < _pe_rdata_totvar) {
-        store8(O + o + ti, 0);
-        ti = ti + 1;
-    }
+    _wzero(O + o, _pe_rdata_totvar);
     # v5.11.64: overwrite static-init slots with their literal values
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
     o = o + _pe_rdata_totvar;
-    ti = 0;
-    while (ti < _pe_rdata_spos) {
-        store8(O + o + ti, load8(S + 0x21A000 + ti));
-        ti = ti + 1;
-    }
+    _wcopy(O + o, S + 0x21A000, _pe_rdata_spos);
     o = o + _pe_rdata_spos;
     # Pad rdata to FileAlignment (the in-memory tail beyond vsize
     # stays zero; the file-aligned pad keeps the on-disk image
     # aligned so SizeOfImage / PointerToRawData arithmetic holds).
     var rdata_pad_target = _pe_rdata_file_off + _pe_rdata_file_size;
-    while (o < rdata_pad_target) {
-        store8(O + o, 0);
-        o = o + 1;
-    }
+    o = _wzero_to(O, o, rdata_pad_target);
 
     # ============================================================
     # .reloc section — per-4KB-page DIR64 blocks (v5.5.35).
@@ -2364,8 +1593,8 @@ fn EMITPE_EXEC(S): i64 {
             rl_blk_bytes = 8 + rl_ec * 2;
             rl_blk_size = (rl_blk_bytes + 3) & (0 - 4);
             # Block header
-            o = _pe_w32(O, o, rl_page << 12);   # PageRVA (4KB-aligned)
-            o = _pe_w32(O, o, rl_blk_size);
+            o = _macho_w32(O, o, rl_page << 12);   # PageRVA (4KB-aligned)
+            o = _macho_w32(O, o, rl_blk_size);
             # Entries
             rl_k2 = rl_ei;
             while (rl_k2 < rl_rj) {
@@ -2384,10 +1613,7 @@ fn EMITPE_EXEC(S): i64 {
         }
         # Pad .reloc to FileAlignment on disk.
         var reloc_pad_target = _pe_reloc_file_off + _pe_reloc_file_size;
-        while (o < reloc_pad_target) {
-            store8(O + o, 0);
-            o = o + 1;
-        }
+        o = _wzero_to(O, o, reloc_pad_target);
     }
 
     # ============================================================

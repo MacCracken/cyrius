@@ -38,10 +38,10 @@ if [ -n "$FORK_MAP" ]; then
 fi
 
 # 6.6.20 (review): the cx driver's fixup table is FIXED — cx_fixup_tbl, tagged (cx only) in the
-# map — because its writers and its FIXUP walk hardcode S + 0x150B000. GFCNT (util.cyr) grows
-# the SHARED _fixup_base whenever _fixup_cap is non-zero, so cx code that sets the cap re-arms
-# the split v6.5.13 introduced: the grow moves _fixup_base to an alloc'd copy those writers
-# never see. Only an explicit 0 may be assigned there.
+# map — its writers refuse fc >= 1048576 (the table's size). GFCNT (util.cyr) grows the SHARED
+# _fixup_base whenever _fixup_cap is non-zero, so cx code that sets the cap would move the table
+# off cx_fixup_tbl (v6.5.13's split; 6.7.20 made every cx writer read _fixup_base, set once in
+# main_cx.cyr). Only an explicit 0 may be assigned there.
 CX_CAP=$(grep -nE '^[^#]*_fixup_cap[[:space:]]*=[^=]' src/main_cx.cyr src/backend/cx/*.cyr \
     | grep -vE '_fixup_cap[[:space:]]*=[[:space:]]*0[[:space:]]*;' || true)
 if [ -n "$CX_CAP" ]; then
