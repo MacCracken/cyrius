@@ -22,11 +22,17 @@
 #   long     — CYRIUS_SYMS of 255 bytes is honoured; of 256 bytes it is refused with a warning
 #              naming CYRIUS_SYMS, writes nothing, and leaves the file at its 255-byte prefix
 #              untouched.
+#   once     — (6.7.20) READFILE reads CYRIUS_ALLOW_PARENT_INCLUDES / _ABSOLUTE_INCLUDES once per
+#              compile: 300-byte values over 5 includes give ONE "ignoring" line each (6.7.19:
+#              ten), and the program runs; `=1` read at the first include holds for the second
+#              (two `..` includes, two absolute ones), with the refusal as the control.
 #
 # MUTATION LEDGER (6.6.20, scratch copies of src/, never the repo):
 #   real tree                                       -> GREEN
 #   _read_env's Linux arm restored to the 6.6.19 single 8191-byte read (cycc rebuilt)
 #                                                   -> RED past8k x86 win + pie, straddle (8 pads), long 256
+#   (6.7.20) READFILE reading its switches per include again (6.7.19's compiler)
+#                                                   -> RED once long (5 + 5 lines)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: compiler_reads_whole_environment: cannot cd to $ROOT"; exit 1; }
@@ -116,6 +122,33 @@ grep -q 'ignoring CYRIUS_SYMS: its value is longer than 255 bytes' "$T/e" || bad
 [ "$(cat "$PRE")" = precious ] || bad "long: the 256-byte path's 255-byte prefix was overwritten (the value was cut, not refused)"
 [ ! -e "$P256" ] || bad "long: something was written at the 256-byte path"
 
+# ── once: READFILE's include-policy switches are read once per compile (6.7.20) ─────────
+# CYRIUS_ALLOW_PARENT_INCLUDES / CYRIUS_ALLOW_ABSOLUTE_INCLUDES were read on every include, so a
+# value over 255 bytes said "ignoring ..." again for each one (10 lines for 5 includes).
+O="$T/once"; mkdir -p "$O/sub"
+for i in 1 2 3 4 5; do printf 'var g%d = %d;\n' $i $i > "$O/sub/i$i.cyr"; done
+printf 'include "i1.cyr"\ninclude "i2.cyr"\ninclude "i3.cyr"\ninclude "i4.cyr"\ninclude "i5.cyr"\nsyscall(60, g1 + g2 + g3 + g4 + g5);\n' > "$O/sub/m.cyr"
+L300=$(pad 300)
+row; rc=0; (cd "$O/sub" && env -i CYRIUS_ALLOW_PARENT_INCLUDES="$L300" CYRIUS_ALLOW_ABSOLUTE_INCLUDES="$L300" "$CC" < m.cyr > "$T/o" 2> "$T/e") || rc=$?
+np=$(grep -c 'ignoring CYRIUS_ALLOW_PARENT_INCLUDES: its value is longer than 255 bytes' "$T/e")
+na=$(grep -c 'ignoring CYRIUS_ALLOW_ABSOLUTE_INCLUDES: its value is longer than 255 bytes' "$T/e")
+[ "$rc" = 0 ] && [ "$np" = 1 ] && [ "$na" = 1 ] && [ "$(wc -l < "$T/e" | tr -d ' ')" = 2 ] \
+    || bad "once long: 300-byte include switches over 5 includes: rc $rc, $np + $na 'ignoring' lines (want rc 0 and one line each)"
+row; chmod +x "$T/o"; xrc=0; "$T/o" || xrc=$?
+[ "$xrc" = 15 ] || bad "once long: the 5-include program exits $xrc (want 15)"
+# The value read at the first include answers every later one: two `..` includes, two absolute ones.
+printf 'var pa = 3;\n' > "$O/a.cyr"; printf 'var pb = 4;\n' > "$O/b.cyr"
+printf 'include "../a.cyr"\ninclude "../b.cyr"\nsyscall(60, pa + pb);\n' > "$O/sub/par.cyr"
+printf 'include "%s/a.cyr"\ninclude "%s/b.cyr"\nsyscall(60, pa * pb);\n' "$O" "$O" > "$O/sub/abs.cyr"
+for k in par:CYRIUS_ALLOW_PARENT_INCLUDES:7 abs:CYRIUS_ALLOW_ABSOLUTE_INCLUDES:12; do
+    f=${k%%:*}; r=${k#*:}; v=${r%%:*}; want=${r#*:}
+    row; rc=0; (cd "$O/sub" && env -i "$v=1" "$CC" < "$f.cyr" > "$T/o" 2> "$T/e") || rc=$?
+    xrc=x; [ "$rc" = 0 ] && { chmod +x "$T/o"; xrc=0; "$T/o" || xrc=$?; }
+    [ "$xrc" = "$want" ] || bad "once $f: $v=1 over two includes: rc $rc, exit $xrc (want $want — the switch read at the first include must hold for the second)"
+    row; rc=0; (cd "$O/sub" && env -i "$CC" < "$f.cyr" > "$T/o" 2> "$T/e") || rc=$?
+    { [ "$rc" = 1 ] && grep -q "set $v=1 to permit" "$T/e"; } || bad "once $f control: without $v rc $rc (want the refusal)"
+done
+
 if [ "$fail" -ne 0 ]; then echo "FAIL compiler_reads_whole_environment: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS compiler_reads_whole_environment: $rows rows — knobs past 8 KB honoured (x86, aarch64 cross + native, cx), a value straddling byte 8191 read whole, a 256-byte value refused by name"
+echo "PASS compiler_reads_whole_environment: $rows rows — knobs past 8 KB honoured (x86, aarch64 cross + native, cx), a value straddling byte 8191 read whole, a 256-byte value refused by name, READFILE's switches read once per compile"
 exit 0

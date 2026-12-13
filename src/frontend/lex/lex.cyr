@@ -707,7 +707,7 @@ fn _init_cyrius_lib(): i64 {
 
 # v5.11.57: the shared opt-out env probe — 1 when the FIRST entry named `name` has the value
 # exactly "1", else 0. Used by _check_cyml_pin_drift (CYRIUS_NO_WARN_PIN_DRIFT,
-# CYRIUS_STRICT_PIN). 6.6.17 gave it its own chunked /proc/self/environ scan because
+# CYRIUS_STRICT_PIN) and READFILE's include-policy switches (6.7.20). 6.6.17 gave it its own chunked /proc/self/environ scan because
 # `_read_env` then read only the first 8 KB; 6.6.20 made `_read_env` read to EOF, so this is
 # that one walker again (a value over 255 B is refused there, and is not "1" anyway).
 # CHANGELOG [6.6.20]
@@ -977,6 +977,14 @@ fn _rf_open(p): i64 {
     #endif
 }
 
+# READFILE's two include-policy switches, each read ONCE per compile (-1 = not read yet, else
+# `_env_var_is_1`'s answer): the environment cannot change during a compile. They were read on
+# every include — two whole scans of /proc/self/environ per file, 198 of a self-compile's 240
+# `_read_env` calls — and a value over 255 bytes said "ignoring ..." again for every include.
+# CHANGELOG [6.7.20]
+var _rf_allow_parent = 0 - 1;
+var _rf_allow_abs = 0 - 1;
+
 fn READFILE(path, dst, maxsz): i64 {
     # the include dot-dot path bug: reject path traversal (.. components) UNLESS explicitly
     # allowed via CYRIUS_ALLOW_PARENT_INCLUDES=1. Bote (and any project
@@ -984,14 +992,8 @@ fn READFILE(path, dst, maxsz): i64 {
     # the override; default behavior stays strict for untrusted-source
     # builds. `cyrius build` does not set it: a project whose deps sit at a
     # relative `..` path sets CYRIUS_ALLOW_PARENT_INCLUDES=1 itself.
-    var _env_parent = _read_env("CYRIUS_ALLOW_PARENT_INCLUDES");
-    var allow_parent = 0;
-    if (_env_parent != 0) {
-        if (load8(_env_parent) == 49 && load8(_env_parent + 1) == 0) {
-            allow_parent = 1;
-        }
-    }
-    if (allow_parent == 0) {
+    if (_rf_allow_parent < 0) { _rf_allow_parent = _env_var_is_1("CYRIUS_ALLOW_PARENT_INCLUDES"); }
+    if (_rf_allow_parent == 0) {
         var pi = 0;
         while (load8(path + pi) != 0) {
             if (load8(path + pi) == 46 && load8(path + pi + 1) == 46) {
@@ -1017,14 +1019,8 @@ fn READFILE(path, dst, maxsz): i64 {
     # `lib/` fallback below builds its own path from CYRIUS_HOME or HOME
     # (`_init_cyrius_lib`) and opens it directly (not through this guard), so it
     # is unaffected.
-    var _env_abs = _read_env("CYRIUS_ALLOW_ABSOLUTE_INCLUDES");
-    var allow_abs = 0;
-    if (_env_abs != 0) {
-        if (load8(_env_abs) == 49 && load8(_env_abs + 1) == 0) {
-            allow_abs = 1;
-        }
-    }
-    if (allow_abs == 0) {
+    if (_rf_allow_abs < 0) { _rf_allow_abs = _env_var_is_1("CYRIUS_ALLOW_ABSOLUTE_INCLUDES"); }
+    if (_rf_allow_abs == 0) {
         if (load8(path) == 47) {
             _ew("error: absolute include path rejected: ", 39);
             var alen = 0;

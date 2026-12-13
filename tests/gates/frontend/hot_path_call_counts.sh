@@ -72,6 +72,10 @@
 #      5,000: 8 s); the tree 1,776,717 -> 2,354,317 (1.33x; 5,000: 1.3 s) — one forward walk whose cursor the next
 #      query advances. Bound: 1,600 under 2x the TOKTYP calls of 1,200; both refused with the cap's error and the
 #      same diagnostics as the walk gives (the corpus and the cap programs, byte-identical at the change).
+#   E  (6.7.20) READFILE reads its include-policy switches (CYRIUS_ALLOW_PARENT_INCLUDES / _ABSOLUTE_INCLUDES) once
+#      per compile, not on every include: each `_read_env` scans the whole environment, and a self-compile made 240
+#      of them, 198 for READFILE's two per include. One include against 40: the parent 40 -> 118 `_read_env` calls
+#      (two per include); the tree 40 -> 40. Bound: 40 includes under 4 calls more than 1. src/frontend/lex/lex.cyr.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -92,6 +96,7 @@
 # answers) -> RED.
 # D: the parent of its fix -> RED (392%); `_tok_name_decl` never reusing its walk -> RED; `_gs_sval_big` without
 # the `_rbn_has` filter -> RED.
+# E (6.7.20): the parent of its fix (READFILE reading both switches per include) -> RED (40 -> 118).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=hot_path_call_counts
@@ -149,6 +154,27 @@ else
     elif [ "$W" -ge $((N * 2)) ]; then echo "FAIL: $G [P]: $W PP_SKIP_WS calls for $N included lines ($B bytes; bound $((N * 2)))"; FAIL=1
     elif [ "$X" -ge $((B / 4)) ]; then echo "FAIL: $G [P]: $X PP_LEXST calls for $B included bytes (bound $((B / 4)))"; FAIL=1
     else echo "  ok [P] $W PP_SKIP_WS calls for $N lines, $X PP_LEXST calls for $B bytes"; fi
+fi
+
+# ── E: READFILE's switches, read once per compile ───────────────────────────────────────────────────────────
+mkdir -p "$D/e"
+i=0; while [ $i -lt 40 ]; do printf 'var e%d = %d;\n' $i $i > "$D/e/i$i.cyr"; i=$((i + 1)); done
+printf 'include "i0.cyr"\nsyscall(60, e0 + 1);\n' > "$D/e/one.cyr"
+awk 'BEGIN { for (i = 0; i < 40; i++) printf "include \"i%d.cyr\"\n", i; print "syscall(60, e39 + 1);" }' > "$D/e/forty.cyr"
+ecount() {  # ecount <file>: `_read_env` calls compiling it, from its own directory (the includes are relative)
+    rm -f "$D/cov.txt"
+    erc=0; (cd "$D/e" && "$D/cc_cov" < "$1" > prog 2> prog.err) || erc=$?
+    if [ ! -s "$D/cov.txt" ] || [ "$erc" -ne 0 ]; then echo "FAIL: $G [E]: $1 did not compile (rc $erc)" >&2; echo x; return; fi
+    count _read_env
+}
+E1=$(ecount one.cyr); E40=$(ecount forty.cyr)
+if [ "$E1" = x ] || [ "$E40" = x ]; then FAIL=1
+else
+    chmod +x "$D/e/prog"; erc=0; "$D/e/prog" || erc=$?
+    if [ "$erc" -ne 40 ]; then echo "FAIL: $G [E]: the 40-include program exits $erc, not 40"; FAIL=1
+    elif [ "$E1" -lt 1 ]; then echo "FAIL: $G [E]: no _read_env call counted — the count broke"; FAIL=1
+    elif [ "$E40" -ge $((E1 + 4)) ]; then echo "FAIL: $G [E]: _read_env calls $E1 (1 include) -> $E40 (40 includes): READFILE reads the environment per include (bound $((E1 + 3)))"; FAIL=1
+    else echo "  ok [E] _read_env calls $E1 (1 include) -> $E40 (40 includes; bound $((E1 + 3)))"; fi
 fi
 
 # ── S: struct names by index ─────────────────────────────────────────────────────────────────────────────────
