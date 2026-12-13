@@ -21,7 +21,7 @@ fn cmd_deps(): i64 {
     # identify the cyrius source repo only — it returned "./lib"
     # for downstream repos and the stdlib copy failed because the
     # src path resolved into the empty just-mkdir'd `./lib/`. The
-    # `_dep_copy_file` prefix-walk at line ~85 already mkdir's
+    # `_dep_copy_file` prefix-walk (cbt/deps/vendor.cyr) already mkdir's
     # intermediate dirs lazily, so the upfront mkdir was redundant
     # AND wrong. See CHANGELOG [6.0.1].
     # 6.6.17: the WHOLE manifest through the one reader (cbt/manifest.cyr) — this read 32,767

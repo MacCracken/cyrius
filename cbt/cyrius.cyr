@@ -747,10 +747,10 @@ fn main(): i64 {
     # _dep_includes was empty and no prepend was possible. Any bundle reading a
     # stdlib `var` or enum constant was reported as a DEFECTIVE BUNDLE and
     # distlib exited 1 — hisab's `F64_ONE` (the ordinary way to write 1.0 in a
-    # language with no float literals), 44 of 69 [lib] repos on the filer s
+    # language with no float literals), 44 of 69 [lib] repos on the filer's
     # machine. The bundle was correct; the check asked the wrong question.
     # ⚠ Setting _skip_deps = 0 is NOT sufficient on its own — _materialize_source
-    # (cbt/build.cyr:378) also requires _dep_includes to be non-empty, and only
+    # (cbt/build.cyr) also requires _dep_includes to be non-empty, and only
     # _auto_deps() fills it. Both halves are needed; a first attempt at this fix
     # set the flag alone and changed nothing.
     # v6.5.19: `doctest` (filed by agnosai) is the FIFTH instance, and auditing the
