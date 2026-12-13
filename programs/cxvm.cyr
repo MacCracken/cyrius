@@ -460,19 +460,20 @@ fn _cx_lroot_at(p, i): i64 {
     return 0;
 }
 
-# 1 when the guest path `p` names a root as Windows resolves it: GetFullPathNameW's form (it maps `/`
-# to `\`, collapses `.` and `..`, drops a component's trailing dot and the path's trailing dots and
-# spaces, and resolves `C:etc` and a relative path against the working directories), less a `\\?\`
+# 1 when the guest path `p`, carrying its own root (`_cx_wrooted`), names a root as Windows resolves
+# it: GetFullPathNameW's form (it maps `/` to `\`, collapses `.` and `..`, drops a component's trailing
+# dot and the path's trailing dots and spaces, and roots `\etc` on the current drive), less a `\\?\`
 # or `\\.\` prefix (a verbatim path is collapsed again as the drive or share path it names), has a
 # root, in any case, as the first component under its root — a drive's `X:\` or a share's
 # `\\server\share\` (`\\localhost\C$\` is C:\). A path in another device namespace
 # (`\\?\Volume{…}\`, `\\?\GLOBALROOT\…`, or what `..` leaves of one) can name a drive's root at a
 # depth this does not resolve, so there any component that is a root counts. `\??\` is the NT
 # namespace CreateFileW takes verbatim, read as `\\?\`. A path that cannot be resolved (empty, longer
-# than Windows takes) answers 1: no host call could take it either. Not for null: `_cx_hostpath`
-# keeps it.
+# than Windows takes) answers 1: no host call could take it either. A relative path answers 0. Not for
+# null: `_cx_hostpath` keeps it.
 fn _cx_win_names_root(p): i64 {
     if (p == 0) { return 0; }
+    if (_cx_wrooted(p) == 0) { return 0; }
     if (_cx_wpa == 0) { _cx_wpa = alloc(65536); }
     if (_cx_wpb == 0) { _cx_wpb = alloc(65536); }
     if (_cx_wgfpn == 0) {
@@ -512,6 +513,22 @@ fn _cx_win_names_root(p): i64 {
         return _cx_wroot_at(w, r);
     }
     return _cx_wany_root(w);
+}
+
+# 1 when the guest path `p` carries its own root as Windows reads it: `/` or `\` first (the current
+# drive's root, a share's `//server`, a device's `\\?\`, `\\.\` or `\??\`), or a drive and then `/` or
+# `\`. A relative path — `etc\…`, `..\etc`, a drive-relative `C:etc` — names a file below a working
+# directory the user chose, not a root the guest names: resolved against the working directory, every
+# path a guest opened from one inside `C:\dev` or `C:\tmp` was refused (the a11 review).
+# CHANGELOG [6.7.20]
+fn _cx_wrooted(p): i64 {
+    var c = load8(p);
+    if (c == 47 || c == 92) { return 1; }
+    var l = c | 32;
+    if (l < 97 || l > 122 || load8(p + 1) != 58) { return 0; }
+    var d = load8(p + 2);
+    if (d == 47 || d == 92) { return 1; }
+    return 0;
 }
 
 # GetFullPathNameW(`src`, 32768, `dst`, NULL): its length in units, or 0 when it failed or did not fit.

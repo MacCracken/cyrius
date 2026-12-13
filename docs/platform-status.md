@@ -175,8 +175,11 @@ guarantee:
   drive's `X:\` or a share's `\\server\share\` is `proc` in any case (in another device namespace,
   `\\?\Volume{…}\` or `\\?\GLOBALROOT\…`, any `proc` component). So `/PROC/…`, `/proc\self`,
   `\proc\…`, `/x/../proc/…`, `/proc./…`, `C:/proc/…`, `//?/C:/proc/…` and `\??\C:\proc\…` answer -2
-  there, while a drive-relative `C:proc\…` or a relative `proc\…` from a working directory below the
-  root reach the host. On a Mac the Linux reading is the only one: its root is the read-only system
+  there, while a drive-relative `C:proc\…` or a relative `proc\…` reach the host: the Windows reading
+  is applied to a path that carries its own root (`/` or `\` first, or a drive and a separator), and a
+  relative one names a file below the working directory the user chose (6.7.20's a11 review — read
+  against the working directory, every relative path a guest opened from inside `C:\dev` or `C:\tmp`
+  was refused). On a Mac the Linux reading is the only one: its root is the read-only system
   volume, which holds no `/proc` and takes no new name. A Linux host's `/proc` is its kernel's, so
   there the path reaches the host as before. Until 6.7.20 a guest's `lib/io.cyr` opened
   `/proc/self/environ` through the host `open`: a Mac has no `/proc` and Windows none either, so on ecb's, ach's and cass's cxvm
@@ -201,8 +204,10 @@ guarantee:
   `/dev/urandom`, and `regression_exec_capture` made its capture file in a planted `C:\tmp` and left it
   there. Refused, never mapped: a guest's `pwd` / `grp` / `shadow` lookups find no database there, its
   entropy is `getrandom` (cxvm's ProcessPrng route — `lib/net.cyr`'s `/dev/urandom` fallback now fails
-  the lookup closed), and a temp file under `/tmp` fails closed. A Linux or macOS host's cxvm is
-  byte-identical (its guest reaches the host's own roots). `tests/gates/codegen/cx_guest_system_roots.sh`
+  the lookup closed), and a temp file under `/tmp` fails closed. A relative path reaches the host from
+  any working directory, `C:\dev\proj` included; an absolute path into a drive-root directory bearing
+  a root's name (`C:\dev\proj\x`, `\tmp\x`) is refused as the root is. A Linux or macOS host's cxvm
+  is byte-identical (its guest reaches the host's own roots). `tests/gates/codegen/cx_guest_system_roots.sh`
   holds the rows (wine, a `C:` plant among them) and the cx crossos leg runs
   `cx_guest_system_roots.tcyr` on every host's cxvm.
   **The directory, FIFO and child calls (6.7.16):** `getdents64` (217) translates its `n`-byte

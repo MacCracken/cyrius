@@ -10417,9 +10417,11 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   `/dev/urandom` open is refused — its entropy is `getrandom`, which cxvm serves through ProcessPrng,
   and lib/net.cyr's DNS id, which opens `/dev/urandom` only when `getrandom` fails, then fails the
   lookup closed; and a file it would make under `/tmp` (lib/regression.cyr's capture file, with no
-  absolute `TMPDIR`) fails closed: the verb names the file and runs nothing. A relative path from a
-  working directory below the drive's root, and a root's name deeper in a path, reach the host as
-  before. A Linux or macOS host's guest reaches the host's own roots.
+  absolute `TMPDIR`) fails closed: the verb names the file and runs nothing. A relative path reaches
+  the host from any working directory (`C:\dev\proj` included), and so does a root's name deeper in a
+  path; an absolute path into a drive-root directory bearing a root's name (`C:\dev\proj\x`,
+  `\tmp\x`) is refused as the root itself is. A Linux or macOS host's guest reaches the host's own
+  roots.
 
 Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value

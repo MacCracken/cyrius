@@ -18,11 +18,13 @@
 # THE FIX. programs/cxvm.cyr `_cx_hostpath`: on a Windows host a path every served call resolves answers
 # -ENOENT without reaching the host when EITHER reading names one of `_cx_sysroots` (bin dev etc lib lib64
 # proc run sbin sys tmp usr) — Linux's (`_cx_names_root`: absolute, past any run of `/` and any `.` / `..`
-# at the root, the name exact) or Windows's (`_cx_win_names_root`: GetFullPathNameW's form less a `\\?\` /
-# `\\.\` / `\??\` prefix, the name in any ASCII case first under a drive's or a share's root). A Linux or
-# macOS host's cxvm is byte-identical (the rule is compiled for the PE cxvm only). A guest's entropy is
-# getrandom, which cxvm serves through the host's ProcessPrng; lib/net.cyr's /dev/urandom fallback (only
-# after getrandom fails) is refused there now, so a failed draw fails the lookup closed.
+# at the root, the name exact) or Windows's (`_cx_win_names_root`: for a path carrying its own root — `/` or
+# `\` first, or a drive and a separator — GetFullPathNameW's form less a `\\?\` / `\\.\` / `\??\` prefix,
+# the name in any ASCII case first under a drive's or a share's root; a relative path names a file below
+# the working directory the user chose, and reaches the host). A Linux or macOS host's cxvm is
+# byte-identical (the rule is compiled for the PE cxvm only). A guest's entropy is getrandom, which cxvm
+# serves through the host's ProcessPrng; lib/net.cyr's /dev/urandom fallback (only after getrandom fails)
+# is refused there now, so a failed draw fails the lookup closed.
 #
 # ROWS
 #   R1  the x86_64 cxvm (Linux): the filed repro prints /root and exits 0, and a guest's /dev/urandom opens
@@ -47,23 +49,32 @@
 #   R6  /tmp fails closed: on that PE cxvm, TMPDIR unset (so lib/regression.cyr's capture file is
 #       `/tmp/<prefix><pid>`), regression_exec_capture prints its `cannot create the capture file /tmp/…
 #       (errno 2); nothing was run` line
-#   (named SKIP for R2-R6 without wine; cass runs the repro with a planted C:\etc\passwd for real, and the
+#   R7  a relative path is never refused: under wine with the working directory C:\dev\proj (inside a
+#       root-named directory, a common Windows layout), hello.txt, ./hello.txt, sub/../hello.txt, access
+#       and a create of made.txt reach the host, while the rooted C:/dev/proj/hello.txt and
+#       \dev\proj\hello.txt answer -2 (until the a11 review the Windows reading resolved a relative path
+#       against the working directory, so a guest there could open nothing: mask 0x01f)
+#   (named SKIP for R2-R7 without wine; cass runs the repro with a planted C:\etc\passwd for real, and the
 #   cx crossos leg runs tests/tcyr/crossos/cx_guest_system_roots.tcyr on every host's cxvm)
 #
 # MUTATION LEDGER (6.7.20, measured; each a scratch copy of programs/cxvm.cyr with the gate run against it
 # through CXVM_SRC):
-#   MU1 the base cxvm (programs/cxvm.cyr at f1864725b) -> RED 5 of 6: R2 (`/root`, exit 0: wine's Unix
+#   MU1 the base cxvm (programs/cxvm.cyr at f1864725b) -> RED 6 of 7: R2 (`/root`, exit 0: wine's Unix
 #       /etc/passwd), R3 (mask 0x001dfff: every row but /proc/self/environ, which D16 refused, reached the
 #       host), R4 (0x03ffbfff: every spelling but \\?\Z:\..\etc, which wine answers -2 itself), R5 (0x7f:
 #       all seven reached C:'s plant, and the create left C:\tmp\cy_r5_made), R6 (no refusal line: the
-#       capture file was made in wine's /tmp, removed by the row); R1 stays green
+#       capture file was made in wine's /tmp, removed by the row), R7 (0x300: C:/dev/proj/… and
+#       \dev\proj\… reached the host); R1 stays green
 #   MU2 `_cx_hostpath` without `_cx_names_root` (the Windows reading alone) -> RED R3 (0x0004000: access
 #       of //etc/passwd reached the host, which answered -1)
 #   MU3 `_cx_hostpath` without `_cx_win_names_root` (the Linux reading alone) -> RED R4 (0x03ffbfef: every
-#       spelling but /usr/../etc, which the Linux reading refuses as /usr, and \\?\Z:\..\etc) and R5 (0x7f)
-#   MU4 `_cx_sysroots` = "proc" (D16's rule alone) -> RED R2-R6, MU1's masks
+#       spelling but /usr/../etc, which the Linux reading refuses as /usr, and \\?\Z:\..\etc), R5 (0x7f)
+#       and R7 (0x300)
+#   MU4 `_cx_sysroots` = "proc" (D16's rule alone) -> RED R2-R7, MU1's masks
 #   MU5 `_cx_wroot_at` matching case exactly (no ASCII fold) -> RED R4 (0x03db0003: /ETC, /Etc and the
 #       upper-case roots) and R5 (0x04: /x/../Etc.)
+#   MU6 `_cx_win_names_root` without its `_cx_wrooted` test (a relative path resolved against the
+#       working directory, as first committed) -> RED R7 (0x01f)
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86, PE) and the PE cross compiler are built
 # from THIS tree (CYCC_CX overrides the first; CXVM_SRC names the cxvm source, programs/cxvm.cyr by
@@ -276,6 +287,34 @@ syscall(1, 1, "\n", 1);
 if (bad != 0) { syscall(60, 1); }
 syscall(60, 0);
 EOF
+# From a working directory inside a root-named directory (C:\dev\proj): relative paths reach the host,
+# rooted spellings of the same file are refused. One bit per row.
+cat > "$T/cwdin.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+alloc_init();
+var bad = 0;
+var c = syscall(2, "hello.txt", 0, 0);
+if (c < 0) { bad = bad | 0x1; } else { syscall(3, c); }
+c = syscall(2, "./hello.txt", 0, 0);
+if (c < 0) { bad = bad | 0x2; } else { syscall(3, c); }
+c = syscall(2, "sub/../hello.txt", 0, 0);
+if (c < 0) { bad = bad | 0x4; } else { syscall(3, c); }
+if (syscall(21, "hello.txt", 0) != 0) { bad = bad | 0x8; }
+var w = syscall(2, "made.txt", 0x41, 384);
+if (w < 0) { bad = bad | 0x10; } else { syscall(3, w); syscall(87, "made.txt"); }
+if (syscall(2, "C:/dev/proj/hello.txt", 0, 0) != 0 - 2) { bad = bad | 0x100; }
+if (syscall(2, "\\dev\\proj\\hello.txt", 0, 0) != 0 - 2) { bad = bad | 0x200; }
+var hx = "0123456789abcdef";
+syscall(1, 1, "cwdin bad=0x", 12);
+var sh = 8;
+while (sh >= 0) { syscall(1, 1, hx + ((bad >> sh) & 15), 1); sh = sh - 4; }
+syscall(1, 1, "\n", 1);
+if (bad != 0) { syscall(60, 1); }
+syscall(60, 0);
+EOF
 # lib/regression.cyr's capture verb, whose file is /tmp/audit_xc_<pid> with TMPDIR unset; then the pid, so a
 # file a cxvm without the rule leaves in wine's /tmp (the Unix one) can be removed.
 cat > "$T/tmpcap.cyr" <<'EOF'
@@ -291,7 +330,7 @@ syscall(1, 1, "\n", 1);
 syscall(60, 0);
 EOF
 
-for f in pwroot urand rootlin rootwin plant tmpcap; do
+for f in pwroot urand rootlin rootwin plant tmpcap cwdin; do
     "$CX" < "$T/$f.cyr" > "$T/$f.cyx" 2> "$T/$f.cxerr" || true
     [ -s "$T/$f.cyx" ] || { echo "FAIL: $G — the $f fixture does not build for cx: $(grep -m1 '^error' "$T/$f.cxerr")"; exit 1; }
 done
@@ -307,12 +346,12 @@ else bad "R1: on the x86_64 cxvm the repro exits $rc printing '$(head -c 80 "$T/
 # R2-R6 — a PE cxvm under wine.
 _wine() { env LANG=C.UTF-8 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' "$@"; }
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: R2-R6 — wine not installed (cass runs the repro with a planted C:\\etc\\passwd for real)"
-    skip=$((skip + 5))
-elif ! _build "$T/cycc_win" src/main_win.cyr; then bad "R2-R6: cannot build the PE cross compiler from src/main_win.cyr"
+    echo "  SKIP: R2-R7 — wine not installed (cass runs the repro with a planted C:\\etc\\passwd for real)"
+    skip=$((skip + 6))
+elif ! _build "$T/cycc_win" src/main_win.cyr; then bad "R2-R7: cannot build the PE cross compiler from src/main_win.cyr"
 else
     "$T/cycc_win" < "$VMSRC" > "$T/cxvm.exe" 2> "$T/cxvm_pe.err" || true
-    if [ ! -s "$T/cxvm.exe" ]; then bad "R2-R6: the PE cross compiler does not build cxvm: $(grep -m1 '^error' "$T/cxvm_pe.err")"
+    if [ ! -s "$T/cxvm.exe" ]; then bad "R2-R7: the PE cross compiler does not build cxvm: $(grep -m1 '^error' "$T/cxvm_pe.err")"
     else
         export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache"
         mkdir -p "$WHM" "$T/w/etc"
@@ -360,10 +399,21 @@ else
             rm -f "/tmp/audit_xc_$gp"
             echo "  (R6: removed /tmp/audit_xc_$gp, the file the guest made in wine's /tmp)"
         fi
+        # R7: relative paths from a working directory inside C:\dev (wine's drive_c/dev/proj).
+        if [ ! -d "$DC" ]; then bad "R7: the wine prefix has no drive_c ($DC)"
+        else
+            mkdir -p "$DC/dev/proj/sub"
+            printf 'hi\n' > "$DC/dev/proj/hello.txt"
+            cp "$T/cxvm.exe" "$T/cwdin.cyx" "$DC/dev/proj/"
+            rc=0; (cd "$DC/dev/proj" && _wine timeout 180 wine cxvm.exe < cwdin.cyx > "$T/r7.out" 2>&1) || rc=$?
+            if [ "$rc" = 0 ] && grep -q '^cwdin bad=0x000' "$T/r7.out" && [ ! -e "$DC/dev/proj/made.txt" ]; then
+                ok "R7: from C:\\dev\\proj a guest's relative paths reach the host (open, ./, sub/.., access, create); C:/dev/proj/… and \\dev\\proj\\… are refused"
+            else bad "R7: relative paths from C:\\dev\\proj on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/r7.out" | head -c 120)"; fi
+        fi
     fi
 fi
 
-WANT=$((6 - skip))
+WANT=$((7 - skip))
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: $G — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
 echo "PASS: $G — $pass/$WANT rows ($skip named SKIP): a Windows host's cxvm refuses every Linux system root a guest's stdlib opens, read as Linux reads the path and as Windows resolves it; a Linux host's cxvm opens them"
