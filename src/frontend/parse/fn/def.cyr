@@ -3221,26 +3221,7 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                         _rad_li = _rad_li + 1;
                     }
                 }
-                # v4.9.1: pick up to _cur_fn_regalloc hot locals.
-                # Register assignment table (3-byte mov encodings):
-                #   reg 0 (rbx): load=48 89 D8, store=48 89 C3
-                #   reg 1 (r12): load=4C 89 E0, store=49 89 C4
-                #   reg 2 (r13): load=4C 89 E8, store=49 89 C5
-                #   reg 3 (r14): load=4C 89 F0, store=49 89 C6
-                #   reg 4 (r15): load=4C 89 F8, store=49 89 C7
-                # "load" = mov rax, reg; "store" = mov reg, rax.
-                var ra_load_b0[5]; var ra_load_b1[5]; var ra_load_b2[5];
-                var ra_store_b0[5]; var ra_store_b1[5]; var ra_store_b2[5];
-                store8(&ra_load_b0, 0x48); store8(&ra_load_b1, 0x89); store8(&ra_load_b2, 0xD8);
-                store8(&ra_store_b0, 0x48); store8(&ra_store_b1, 0x89); store8(&ra_store_b2, 0xC3);
-                store8(&ra_load_b0+1, 0x4C); store8(&ra_load_b1+1, 0x89); store8(&ra_load_b2+1, 0xE0);
-                store8(&ra_store_b0+1, 0x49); store8(&ra_store_b1+1, 0x89); store8(&ra_store_b2+1, 0xC4);
-                store8(&ra_load_b0+2, 0x4C); store8(&ra_load_b1+2, 0x89); store8(&ra_load_b2+2, 0xE8);
-                store8(&ra_store_b0+2, 0x49); store8(&ra_store_b1+2, 0x89); store8(&ra_store_b2+2, 0xC5);
-                store8(&ra_load_b0+3, 0x4C); store8(&ra_load_b1+3, 0x89); store8(&ra_load_b2+3, 0xF0);
-                store8(&ra_store_b0+3, 0x49); store8(&ra_store_b1+3, 0x89); store8(&ra_store_b2+3, 0xC6);
-                store8(&ra_load_b0+4, 0x4C); store8(&ra_load_b1+4, 0x89); store8(&ra_load_b2+4, 0xF8);
-                store8(&ra_store_b0+4, 0x49); store8(&ra_store_b1+4, 0x89); store8(&ra_store_b2+4, 0xC7);
+                # v4.9.1: pick up to _cur_fn_regalloc hot locals, into rbx and r12-r15 (the encodings: `_ra_rewrite`).
                 # v5.6.20 Phase O4b: Poletto-Sarkar linear-scan picker.
                 # Replaces the greedy use-count picker. Operates over the
                 # v5.6.19 intervals (ra_first / ra_last / ra_counts).
@@ -3515,76 +3496,10 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                     }
                     pi = pi + 1;
                 }
-                # Patch pass: time-sliced rewrite. For each interval with
-                # assigned reg, rewrite disp32 matches ONLY within [first, last]
-                # (inclusive of last's 7-byte instruction).
-                var ra_ai = 0;
-                while (ra_ai < iv_n) {
-                    var ai_reg = load64(&iv_assigned + ra_ai * 8);
-                    if (ai_reg < 0) { ra_ai = ra_ai + 1; continue; }
-                    var ra_local = load64(&iv_lidx + ra_ai * 8);
-                    var ai_first = load64(&iv_first + ra_ai * 8);
-                    var ai_last = load64(&iv_last + ra_ai * 8);
-                    var hot_disp = 0 - ((ra_local + 1 + _cur_fn_regalloc) * 8) - _cur_fn_ret_stash;   # v6.4.31: include retptr stash
-                    var hot_disp32 = hot_disp & 0xFFFFFFFF;
-                    var lb0 = load8(&ra_load_b0 + ai_reg);
-                    var lb1 = load8(&ra_load_b1 + ai_reg);
-                    var lb2 = load8(&ra_load_b2 + ai_reg);
-                    var sb0 = load8(&ra_store_b0 + ai_reg);
-                    var sb1 = load8(&ra_store_b1 + ai_reg);
-                    var sb2 = load8(&ra_store_b2 + ai_reg);
-                    # Walk codebuf within interval bounds. Upper bound is
-                    # ai_last (start of last instruction) + 6 (so the 7-byte
-                    # mov fits within ra_end for the load8/load32 reads).
-                    var ra_p = ai_first;
-                    var ra_p_max = ai_last + 7;
-                    if (ra_p_max > ra_end) { ra_p_max = ra_end; }
-                    while (ra_p + 7 <= ra_p_max) {
-                        # Rewrites exactly the forms the use scan counted — the shared predicate
-                        # (same `0x48` fast reject as the use scan).
-                        var op1 = 0;
-                        if (load8(_codebuf_base + ra_p) == 0x48) { op1 = _ra_plain_slot_mov(ra_p); }
-                        if (op1 != 0) {
-                            if (load32(_codebuf_base + ra_p + 3) == hot_disp32) {
-                                if (op1 == 0x8B) {
-                                    # mov rax,[rbp+disp] → mov rax,REG; 4-byte NOP
-                                    store8(_codebuf_base + ra_p + 0, lb0);
-                                    store8(_codebuf_base + ra_p + 1, lb1);
-                                    store8(_codebuf_base + ra_p + 2, lb2);
-                                    store8(_codebuf_base + ra_p + 3, 0x0F);
-                                    store8(_codebuf_base + ra_p + 4, 0x1F);
-                                    store8(_codebuf_base + ra_p + 5, 0x40);
-                                    store8(_codebuf_base + ra_p + 6, 0x00);
-                                    # v5.6.27: record NOP run at ra_p+3, len 4
-                                    var _nrc_l = L64(S + 0x1A2008);
-                                    if (_nrc_l < 1024) {
-                                        S64(S + 0x1A2010 + _nrc_l * 16, ra_p + 3);
-                                        S64(S + 0x1A2010 + _nrc_l * 16 + 8, 4);
-                                        S64(S + 0x1A2008, _nrc_l + 1);
-                                    }
-                                }
-                                if (op1 == 0x89) {
-                                    # mov [rbp+disp],rax → mov REG,rax; 4-byte NOP
-                                    store8(_codebuf_base + ra_p + 0, sb0);
-                                    store8(_codebuf_base + ra_p + 1, sb1);
-                                    store8(_codebuf_base + ra_p + 2, sb2);
-                                    store8(_codebuf_base + ra_p + 3, 0x0F);
-                                    store8(_codebuf_base + ra_p + 4, 0x1F);
-                                    store8(_codebuf_base + ra_p + 5, 0x40);
-                                    store8(_codebuf_base + ra_p + 6, 0x00);
-                                    # v5.6.27: record NOP run at ra_p+3, len 4
-                                    var _nrc_s = L64(S + 0x1A2008);
-                                    if (_nrc_s < 1024) {
-                                        S64(S + 0x1A2010 + _nrc_s * 16, ra_p + 3);
-                                        S64(S + 0x1A2010 + _nrc_s * 16 + 8, 4);
-                                        S64(S + 0x1A2008, _nrc_s + 1);
-                                    }
-                                }
-                            } }
-                        ra_p = ra_p + 1;
-                    }
-                    ra_ai = ra_ai + 1;
-                }
+                # Patch pass: time-sliced rewrite. Each assigned interval's local is rewritten ONLY within
+                # [first, last] (inclusive of last's 7-byte instruction) — one walk for every interval since
+                # 6.7.20 (`_ra_patch_pass`). CHANGELOG [6.7.20]
+                _ra_patch_pass(S, iv_n, &iv_lidx, &iv_first, &iv_last, &iv_assigned, ra_pslots, ra_flc, ra_end);
             }
         }
     }
