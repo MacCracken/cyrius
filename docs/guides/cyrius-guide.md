@@ -10385,9 +10385,10 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   target, and a value is read whole whatever its length (6.7.19: on Windows the empty value
   answered 0, as an unset name does, and a value of 4,096 bytes or more was refused as unset). The
   environment is read once and kept for the life of the process, off the heap: `alloc_reset()`
-  does not disturb it (6.7.19; cx, which has no mapping, keeps it on its heap and reads it again
-  after a reset). Windows keeps no copy: each call asks the system for the one name, so a variable
-  the process set since (`SetEnvironmentVariableW`) is seen.
+  does not disturb it (6.7.19; cx, which has no mapping, keeps `env_block`'s block on its heap and
+  reads it again after a reset, and its `getenv` asks cxvm for each name, 6.7.20). Windows keeps no
+  copy: each call asks the system for the one name, so a variable the process set since
+  (`SetEnvironmentVariableW`) is seen.
 - `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
   the stdlib, since `getenv` asks per name. On Linux and macOS it answers the whole environment
   `getenv` reads, NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a
@@ -10395,6 +10396,18 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   `lib/process.cyr`'s `exec_cmd` (and so the compiled `cyriusly`) builds its child's environment
   from it since 6.7.16: it read `/proc/self/environ` itself, once and at most 65,535 bytes, so on
   macOS the child ran with an empty environment and on Linux every variable past the cut was lost.
+- A **cx** guest sees the environment cxvm serves: cxvm's own, on every host (6.7.20's D16).
+  `env_block` answers it as the host holds it — on a Windows host as UTF-8, without the `=C:`
+  entries that record each drive's working directory — and `getenv` looks a name up as the host
+  does, so on Windows `getenv("PATH")` finds `Path` (the block holds it as `Path=`). Until 6.7.20 a
+  guest read `/proc/self/environ` through cxvm, so on a macOS or Windows host every variable read as
+  unset, and a Windows host opened `\proc\self\environ` on the current drive, which any local user
+  can create. cxvm now answers a guest path naming `/proc` -2 on every host but Linux — read as Linux
+  reads it, and on a Windows host also as Windows resolves it, so `/PROC/…`, `\proc\…`,
+  `/x/../proc/…`, `/proc./…`, `C:/proc/…` and `\\?\C:\proc\…` are refused there too
+  (`docs/platform-status.md` has the rule). A `.cyx` built by the 6.7.20 `cycc_cx` needs a 6.7.20
+  cxvm to see its environment: an older one has no such call, and `env_block` and `getenv` answer 0
+  there.
 
 Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value

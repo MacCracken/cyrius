@@ -115,6 +115,7 @@ include "lib/string.cyr"
 include "lib/mmap.cyr"
 include "lib/dynlib.cyr"
 include "lib/fnptr.cyr"
+include "lib/io.cyr"         # env_block: the helper path's HOME (_fdlopen_helper_path)
 
 # Error codes — cyrius enums don't accept negative literals, so these
 # live as plain constants. Returned as negative values from init:
@@ -406,16 +407,14 @@ fn _fdlopen_helper_path(buf, bufsz): i64 {
         memcpy(buf, _FDL_SYSTEM_HELPER, c + 1);   # with its NUL
         return c;
     }
-    # Read HOME from environ via getenv-style walk. Since we may
-    # be called before any libc bootstrap, walk /proc/self/environ
-    # directly. Fallback: /home/$USER if HOME is empty.
-    var fd = syscall(2, "/proc/self/environ", 0, 0);  # O_RDONLY
-    if (fd < 0) { return 0; }
-    var envbuf = alloc(8192);
-    if (envbuf == 0) { syscall(3, fd); return 0; }
-    var n = syscall(0, fd, envbuf, 8192);
-    syscall(3, fd);
-    if (n <= 0) { return 0; }
+    # HOME from the environment block (lib/io.cyr's env_block, the one getenv reads): read whole and
+    # once. This read /proc/self/environ itself, ONE 8,192-byte read into a fresh alloc() per call,
+    # so a HOME past the first 8 KiB of the environment (a long PATH or LS_COLORS before it) was not
+    # seen and the helper read as absent — the window getenv lost in 6.5.36. The last HOME= entry
+    # wins, as it did. CHANGELOG [6.7.20]
+    var n = 0;
+    var envbuf = env_block(&n);
+    if (envbuf == 0) { return 0; }
 
     # Walk NUL-separated KEY=VALUE entries, find HOME=
     var i = 0;

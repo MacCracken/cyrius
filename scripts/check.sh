@@ -1279,6 +1279,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/check_driver_requires_summary.sh"
 # helper. With no HOME at all the libssl groups of tls_libssl_read_errors / _session_cache /
 # _worker_thread SKIPped on every check.sh run; the invoking HOME is still never reached.
 _chk_gate "$ROOT/tests/gates/toolchain/check_tcyr_home_has_helper.sh"
+# 6.7.20 — lib/fdlopen.cyr finds its helper wherever HOME sits in the environment: it read ONE 8 KiB
+# window of /proc/self/environ, so a HOME past it read as "no helper" (getenv's 6.5.36 window). It reads
+# lib/io.cyr's env_block now. Mutation in the header.
+_chk_gate "$ROOT/tests/gates/platform/fdlopen_helper_home_whole_environment.sh"
 # 6.6.17 (g4): the path-A drift row reads each src/frontend/parse/ file WHOLE, sized by fstat,
 # through its last fn. It read a fixed 256 KB, and parse_decl / parse_expr / parse_fn had
 # outgrown that, so a direct emit in their tails was never scanned.
@@ -3081,6 +3085,12 @@ _chk_gate "$ROOT/tests/gates/codegen/cx_guest_syscall_refusal.sh"
 # PE cxvm under wine; cxvm builds for both Mach-O targets with no unrouted number. Mutation ledger in
 # the header.
 _chk_gate "$ROOT/tests/gates/codegen/cx_host_dispatch.sh"
+# 6.7.20 (D16, the user 2026-12-13: "a cx guest sees the host's environment on every host") — cxvm
+# serves its own environment through two cx host calls (a guest opened /proc/self/environ, so on a Mac's
+# and a Windows host's cxvm every variable read as unset, and on cass a planted C:\proc\self\environ was
+# read), and off Linux a guest path naming /proc never reaches the host: x86 / aarch64 (qemu) exact
+# against the native oracle, PE (wine) as Windows looks a name up. Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/codegen/cx_guest_environment.sh"
 # 6.7.14 — cx alloc() bumps over the guest break cxvm serves (brk in guest space, the stack trapping
 # at the break) instead of a 128 KB static buffer written into every allocating .cyx: 3 MiB round
 # trip, the named exhaustion, zeroed reuse of stack memory, audit_walk_fifo past alloc. Mutation

@@ -18,8 +18,15 @@
 #   (their buffers and paths translated) and poll as poll(NULL, 0, ms), a sleep (6.7.16; each
 #   answered -38 until then — _cx_host_getdents, _cx_host_mknodat, _cx_host_wait4, _cx_host_poll),
 #   and access (its path translated, 6.7.20; -38 until then), so running an untrusted .cyx == running a
-#   native binary with cxvm's privileges over those calls. A served call answers in the .cyx ABI's
-#   terms, x86_64 Linux's, on every host: a Darwin host's errno is mapped back (6.7.16; a guest on
+#   native binary with cxvm's privileges over those calls. cxvm serves a guest ITS OWN environment on
+#   every host, through two cx host calls at cyrius-private numbers (lib/io.cyr's _CX_SYS_ENVIRON
+#   0x10000, the block, and _CX_SYS_GETENV 0x10001, one name as the host looks it up — on Windows
+#   case-insensitively), and off Linux a guest path naming /proc — read as Linux reads it, and on
+#   Windows also as Windows resolves it (`C:/PROC`, `\proc`, `/x/../proc`, `\\?\C:\proc` …) — answers
+#   -ENOENT without reaching the host (6.7.20's D16; until then a guest opened /proc/self/environ, so a
+#   Mac's and a Windows host's guest saw no environment, and cass's read a planted
+#   C:\proc\self\environ — _cx_hostpath, _cx_win_names_proc). A served call answers in the .cyx
+#   ABI's terms, x86_64 Linux's, on every host: a Darwin host's errno is mapped back (6.7.16; a guest on
 #   a Mac read Darwin's ELOOP -62 where Linux says -40 — _cx_errno_linux), and kill's signal goes to
 #   the host as the host's number (6.7.16; a guest's SIGUSR1 10 delivered Darwin's SIGBUS —
 #   _cx_sig_host), and F_GETFL's word is x86_64 Linux's, O_LARGEFILE included (6.7.16's D29 —
@@ -100,6 +107,7 @@
 include "lib/string.cyr"
 include "lib/syscalls.cyr"   # v6.6.8: sys_getrandom, per host peer (see _cx_host_getrandom)
 include "lib/chrono.cyr"     # v6.6.8: the host clocks (see _cx_host_clock_gettime)
+include "lib/io.cyr"         # 6.7.20: env_block, the environment a POSIX host serves (_cx_env_block)
 
 # VM state — heap-allocated to avoid code buffer overflow
 include "lib/alloc.cyr"
@@ -180,6 +188,376 @@ fn _cx_host_clock_gettime(clk, ts): i64 {
     if (clk == 0) { ns = clock_epoch_ns(); } else { ns = clock_now_ns(); }
     store64(ts, ns / 1000000000);
     store64(ts + 8, ns % 1000000000);
+    return 0;
+}
+
+# ── The guest's environment (6.7.20's D16) ──────────────────────────────────────────────────────
+# cxvm serves its OWN process environment to a guest on every host, through the two cx host calls
+# lib/io.cyr defines and a guest's env_block / getenv issue (_CX_SYS_ENVIRON, _CX_SYS_GETENV), and
+# never through a /proc path off Linux (_cx_hostpath below). A Linux or macOS host's block is
+# lib/io.cyr's env_block — /proc/self/environ on Linux, the entry-stack envp on macOS — and a lookup
+# reads it as getenv does there. A Windows host's block is GetEnvironmentStringsW's, as UTF-8, less
+# the entries whose name is empty (`=C:=C:\dir`, Windows's record of each drive's working directory —
+# not a variable); a lookup is GetEnvironmentVariableW's, case-insensitive as getenv is natively there,
+# so a guest's getenv("PATH") finds `Path`. Until 6.7.20 a guest opened /proc/self/environ through the
+# host open: on ecb's, ach's and cass's cxvm every variable read as unset (env_block 0, getenv 0,
+# path_which 0), and cass's open reached `\proc\self\environ` on the current drive, which any local
+# user can create — a planted C:\proc\self\environ was the guest's environment (measured).
+# CHANGELOG [6.7.20]
+
+# The environment block this host serves, its length stored at `lenp` (0 for an empty environment),
+# or -1 stored when cxvm could not read it (the guest's cache stays unset and it asks again).
+fn _cx_env_block(lenp): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return _cx_win_env_block(lenp);
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var b = env_block(lenp);
+    if (b == 0 && _env_len < 0) { store64(lenp, 0 - 1); }   # unreadable, as against empty
+    return b;
+    #endif
+}
+
+# _CX_SYS_ENVIRON (buf, cap): the block's length, its first min(length, cap) bytes copied to the
+# guest buffer `gbuf` (op 0x70 checked [gbuf, gbuf + cap)) when it is not null; -ENOMEM (-12) when
+# cxvm could not read its environment.
+fn _cx_host_environ(gbuf, cap): i64 {
+    var n = 0;
+    var b = _cx_env_block(&n);
+    if (n < 0) { return 0 - 12; }
+    if (gbuf != 0) { _cx_copy_out(gbuf, b, n, cap); }
+    return n;
+}
+
+# Copy min(n, cap) bytes from `src` to `dst`.
+fn _cx_copy_out(dst, src, n, cap): i64 {
+    var c = n;
+    if (c > cap) { c = cap; }
+    if (c > 0) { memcpy(dst, src, c); }
+    return 0;
+}
+
+# _CX_SYS_GETENV (name, buf, cap): the length of `name`'s value, its first min(length, cap) bytes
+# copied to `gbuf` when it is not null; -ENOENT (-2) when `name` is not set; -ENOMEM (-12) when cxvm
+# could not read its environment; -EFAULT (-14) for a null name.
+fn _cx_host_getenv(name, gbuf, cap): i64 {
+    if (name == 0) { return 0 - 14; }                 # -EFAULT: a null name (op 0x70 keeps it null)
+    #ifdef CYRIUS_TARGET_WIN
+    return _cx_win_getenv(name, gbuf, cap);
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var n = 0;
+    var b = _cx_env_block(&n);
+    if (n < 0) { return 0 - 12; }
+    var v = _cx_env_value(b, n, name);
+    if (v < 0) { return 0 - 2; }
+    var vl = 0;
+    while (v + vl < n && load8(b + v + vl) != 0) { vl = vl + 1; }
+    if (gbuf != 0) { _cx_copy_out(gbuf, b + v, vl, cap); }
+    return vl;
+    #endif
+}
+
+# The offset in the `n`-byte block `b` of the value of the first `name=` entry, or -1 — getenv's
+# match (lib/io.cyr): an entry is `name` when it starts with its bytes and an `=` follows them.
+fn _cx_env_value(b, n, name): i64 {
+    var nl = strlen(name);
+    var pos = 0;
+    while (pos < n) {
+        if (pos + nl < n) {
+            if (memeq(b + pos, name, nl) == 1 && load8(b + pos + nl) == 61) { return pos + nl + 1; }
+        }
+        while (pos < n && load8(b + pos) != 0) { pos = pos + 1; }
+        pos = pos + 1;
+    }
+    return 0 - 1;
+}
+
+#ifdef CYRIUS_TARGET_WIN
+var _cx_wenv = 0;           # the block, UTF-8, read once (nothing in cxvm changes its environment)
+var _cx_wenv_len = 0 - 1;   # its length; -1 until it has been read
+var _cx_wname = 0;          # 32,768 UTF-16 units each: a name and a value, for _cx_win_getenv
+var _cx_wval = 0;
+
+# A Windows host's block: GetEnvironmentStringsW's (through GetModuleHandleA / GetProcAddress,
+# 0xF013 / 0xF014, and callptr — no PE reroute takes it), converted to UTF-8 as getenv converts a
+# value (`_win_u8_from_wide`: an unpaired surrogate as its 3-byte form), the entries whose name is
+# empty left out; read once. -1 stored at `lenp` when it cannot be read (asked again next time).
+fn _cx_win_env_block(lenp): i64 {
+    if (_cx_wenv_len < 0) { _cx_win_env_read(); }
+    store64(lenp, _cx_wenv_len);
+    return _cx_wenv;
+}
+
+fn _cx_win_env_read(): i64 {
+    var k32 = syscall(0xF013, "kernel32.dll");                       # GetModuleHandleA
+    if (k32 == 0) { return 0; }
+    var ges = syscall(0xF014, k32, "GetEnvironmentStringsW");         # GetProcAddress
+    var fes = syscall(0xF014, k32, "FreeEnvironmentStringsW");
+    if (ges == 0 || fes == 0) { return 0; }
+    var w = callptr(ges);
+    if (w == 0) { return 0; }
+    var u = 0;                                  # the units of every entry, each with its NUL
+    while (_win_wget(w, u) != 0) {
+        while (_win_wget(w, u) != 0) { u = u + 1; }
+        u = u + 1;
+    }
+    var d = _win_u8_from_wide(w, u);            # NUL-terminated past the last entry's own NUL
+    callptr(fes, w);
+    if (d == 0) { return 0; }
+    var r = 0;
+    var o = 0;
+    while (load8(d + r) != 0) {
+        var e = r;
+        while (load8(d + e) != 0) { e = e + 1; }
+        if (load8(d + r) != 61) {               # `=C:=C:\dir`: no name, not a variable
+            while (r <= e) {
+                store8(d + o, load8(d + r));
+                o = o + 1;
+                r = r + 1;
+            }
+        }
+        r = e + 1;
+    }
+    _cx_wenv = d;
+    _cx_wenv_len = o;
+    return 0;
+}
+
+# A Windows host's lookup: GetEnvironmentVariableW (0xF050) for `name` as UTF-16 (`_win_put_char`, as
+# `_win_wide` writes one), the value back as UTF-8 into `gbuf` — the two calls getenv's Windows arm
+# makes (lib/io.cyr `_getenv_win`: the first, with no buffer, is 0 only for a name that is not set),
+# into two buffers allocated once, so a lookup allocates nothing. A value is at most 32,767 units, so
+# 32,768 always holds one (and is the size wine also takes, `_pwh_win_path`); a name that long cannot
+# be set. Answers as _cx_host_getenv.
+fn _cx_win_getenv(name, gbuf, cap): i64 {
+    if (_cx_wname == 0) { _cx_wname = alloc(65536); }
+    if (_cx_wval == 0) { _cx_wval = alloc(65536); }
+    if (_cx_wname == 0 || _cx_wval == 0) { return 0 - 12; }
+    var o = 0;
+    var i = 0;
+    while (load8(name + i) != 0) {
+        if (o > 65530) { return 0 - 2; }
+        o = _win_put_char(_cx_wname, o, name + i);
+        i = i + _win_u8_step(name + i);
+    }
+    _win_wput(_cx_wname, o, 0);
+    var need = syscall(0xF050, _cx_wname, 0, 0);
+    if (need == 0) { return 0 - 2; }
+    var got = syscall(0xF050, _cx_wname, _cx_wval, 32768);
+    if (got >= 32768) { return 0 - 2; }
+    if (got == 0 && need > 1) { return 0 - 2; }          # emptied or removed between the calls
+    return _cx_u8_into(_cx_wval, got, gbuf, cap);
+}
+
+# The UTF-8 of the `n` UTF-16 units at `w` (`_win_u8_from_wide`'s conversion): its length, and when
+# `dst` is not null the whole characters that fit in `cap` bytes written there.
+fn _cx_u8_into(w, n, dst, cap): i64 {
+    var t[8];
+    var o = 0;
+    var j = 0;
+    while (j < n) {
+        var cp = _win_wget(w, j);
+        var k = 1;
+        if (_win_wpair(w, j, n) == 1) {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (_win_wget(w, j + 1) - 0xDC00);
+            k = 2;
+        }
+        var e = _win_put_u8(&t, 0, cp);
+        if (dst != 0 && o + e <= cap) { memcpy(dst + o, &t, e); }
+        o = o + e;
+        j = j + k;
+    }
+    return o;
+}
+#endif
+
+# A guest path a served call resolves: `_cx_syspath`'s check and translation, and off Linux -ENOENT
+# (-2) without reaching the host for a path naming /proc (`_cx_names_proc`) — 6.7.20's D16: cxvm
+# never opens a /proc path off Linux. A Mac has no /proc, and a Windows host resolves `/proc/...` to
+# `\proc\...` on the current drive, a directory any local user can create: until 6.7.20 a guest's
+# open of /proc/self/environ there read whatever was planted (an older .cyx still opens it). A Linux
+# host's /proc is its kernel's, so there the path goes to the host as before. symlink's target is
+# text the call stores, not a path it resolves, so it takes `_cx_syspath` alone. CHANGELOG [6.7.20]
+fn _cx_hostpath(a, out): i64 {
+    var r = _cx_syspath(a, out);
+    if (r != 0) { return r; }
+    #ifndef CYRIUS_TARGET_LINUX
+    if (_cx_names_proc(load64(out)) == 1) { return 0 - 2; }
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    if (_cx_win_names_proc(load64(out)) == 1) { return 0 - 2; }
+    #endif
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_WIN
+# ── /proc as a Windows host resolves it (6.7.20's D16) ──────────────────────────────────────────
+# Windows does not read a guest path as Linux does: `\` separates too, names match in any case, `..`
+# collapses lexically through any component (one that does not exist included), a component's
+# trailing `.` goes, and `C:/`, `\\?\`, `\\.\` and `\??\` prefixes are taken. So `/PROC/self/environ`,
+# `/proc\self\environ`, `\proc\…`, `/x/../proc/…`, `/proc./…`, `C:/proc/…` and `//?/C:/proc/…` each
+# reach `<drive>:\proc\…`, which any local user can create (cass: BUILTIN\Users holds AD on C:\),
+# and the Linux reading (`_cx_names_proc`) passes every one. On a Windows host a path is refused
+# when EITHER reading names /proc — Linux's, the guest's own meaning (`//proc/…` is a UNC server
+# there), and this one, the host's. CHANGELOG [6.7.20]
+var _cx_wpa = 0;        # 32,768 UTF-16 units each: a guest path, and GetFullPathNameW's form of it
+var _cx_wpb = 0;
+var _cx_wgfpn = 0;      # GetFullPathNameW, resolved once
+
+# 1 when the guest path `p` names /proc as Windows resolves it: GetFullPathNameW's form (it maps `/`
+# to `\`, collapses `.` and `..`, drops a component's trailing dot and the path's trailing dots and
+# spaces, and resolves `C:proc` and a relative path against the working directories), less a `\\?\`
+# or `\\.\` prefix (a verbatim path is collapsed again as the drive or share path it names), has
+# `proc`, in any case, as the first component under its root — a drive's `X:\` or a share's
+# `\\server\share\` (`\\localhost\C$\` is C:\). A path in another device namespace
+# (`\\?\Volume{…}\`, `\\?\GLOBALROOT\…`, or what `..` leaves of one) can name a drive's root at a
+# depth this does not resolve, so there any `proc` component counts. `\??\` is the NT namespace
+# CreateFileW takes verbatim, read as `\\?\`. A path that cannot be resolved (empty, longer than
+# Windows takes) answers 1: no host call could take it either. Not for null: `_cx_hostpath` keeps it.
+fn _cx_win_names_proc(p): i64 {
+    if (p == 0) { return 0; }
+    if (_cx_wpa == 0) { _cx_wpa = alloc(65536); }
+    if (_cx_wpb == 0) { _cx_wpb = alloc(65536); }
+    if (_cx_wgfpn == 0) {
+        var k32 = syscall(0xF013, "kernel32.dll");                    # GetModuleHandleA
+        if (k32 != 0) { _cx_wgfpn = syscall(0xF014, k32, "GetFullPathNameW"); }
+    }
+    if (_cx_wpa == 0 || _cx_wpb == 0 || _cx_wgfpn == 0) { return 1; }
+    var o = 0;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        if (o > 65530) { return 1; }
+        o = _win_put_char(_cx_wpa, o, p + i);
+        i = i + _win_u8_step(p + i);
+    }
+    _win_wput(_cx_wpa, o, 0);
+    if (_cx_wpre(_cx_wpa, 92, 63, 63) == 1) { _win_wput(_cx_wpa, 2, 92); }   # `\??\` -> `\\?\`
+    if (_cx_wfull(_cx_wpa, _cx_wpb) == 0) { return 1; }
+    var w = _cx_wpb;
+    if (_cx_wdevice(w) == 1) {
+        if (_cx_wdrive(w + 8) == 1) {
+            if (_cx_wfull(w + 8, _cx_wpa) == 0) { return 1; }
+            w = _cx_wpa;
+        } elif (_cx_wunc(w + 8) == 1) {
+            _win_wput(w, 12, 92);                    # `\\?\UNC\srv\…` -> `\\srv\…`
+            if (_cx_wfull(w + 12, _cx_wpa) == 0) { return 1; }
+            w = _cx_wpa;
+        } else { return _cx_wany_proc(w + 8); }
+    }
+    if (_cx_wdrive(w) == 1) {
+        if (_win_wget(w, 2) != 92) { return 0; }
+        return _cx_wproc_at(w, 3);
+    }
+    if (_cx_wdevice(w) == 1) { return _cx_wany_proc(w + 8); }
+    if (_win_wget(w, 0) == 92 && _win_wget(w, 1) == 92) {
+        var r = _cx_wshare_rest(w);
+        if (r < 0) { return 0; }
+        return _cx_wproc_at(w, r);
+    }
+    return _cx_wany_proc(w);
+}
+
+# GetFullPathNameW(`src`, 32768, `dst`, NULL): its length in units, or 0 when it failed or did not fit.
+fn _cx_wfull(src, dst): i64 {
+    var m = callptr(_cx_wgfpn, src, 32768, dst, 0) & 0xFFFFFFFF;    # DWORD
+    if (m >= 32768) { return 0; }
+    return m;
+}
+
+# 1 when the UTF-16 path `w` starts with the units `a`, `b`, `c`, `\` (`\\?\`: 92, 92, 63).
+fn _cx_wpre(w, a, b, c): i64 {
+    if (_win_wget(w, 0) != a || _win_wget(w, 1) != b) { return 0; }
+    if (_win_wget(w, 2) != c || _win_wget(w, 3) != 92) { return 0; }
+    return 1;
+}
+
+# 1 when `w` starts with a device prefix, `\\?\` or `\\.\`.
+fn _cx_wdevice(w): i64 {
+    if (_cx_wpre(w, 92, 92, 63) == 1) { return 1; }
+    return _cx_wpre(w, 92, 92, 46);
+}
+
+# 1 when `w` starts with a drive, `X:`.
+fn _cx_wdrive(w): i64 {
+    var c = _win_wget(w, 0) | 32;
+    if (c < 97 || c > 122) { return 0; }
+    if (_win_wget(w, 1) != 58) { return 0; }
+    return 1;
+}
+
+# 1 when `w` starts `UNC\`, in any case (the share namespace past a device prefix).
+fn _cx_wunc(w): i64 {
+    if ((_win_wget(w, 0) | 32) != 117 || (_win_wget(w, 1) | 32) != 110) { return 0; }
+    if ((_win_wget(w, 2) | 32) != 99 || _win_wget(w, 3) != 92) { return 0; }
+    return 1;
+}
+
+# The unit index of the first component under `\\server\share\` at `w`, or -1 when there is none.
+fn _cx_wshare_rest(w): i64 {
+    var i = 2;
+    var k = 0;
+    while (k < 2) {
+        if (_win_wget(w, i) == 0 || _win_wget(w, i) == 92) { return 0 - 1; }
+        while (_win_wget(w, i) != 0 && _win_wget(w, i) != 92) { i = i + 1; }
+        if (_win_wget(w, i) == 0) { return 0 - 1; }
+        i = i + 1;
+        k = k + 1;
+    }
+    return i;
+}
+
+# 1 when the component at unit `i` of `w` is `proc` in any case: its four units, then `\`, the end
+# or `:` (a stream of the directory — `proc::$INDEX_ALLOCATION` is the directory itself).
+fn _cx_wproc_at(w, i): i64 {
+    if ((_win_wget(w, i) | 32) != 112 || (_win_wget(w, i + 1) | 32) != 114) { return 0; }
+    if ((_win_wget(w, i + 2) | 32) != 111 || (_win_wget(w, i + 3) | 32) != 99) { return 0; }
+    var t = _win_wget(w, i + 4);
+    if (t == 92 || t == 0 || t == 58) { return 1; }
+    return 0;
+}
+
+# 1 when any `\`-separated component of `w` is `proc` (`_cx_wproc_at`).
+fn _cx_wany_proc(w): i64 {
+    var i = 0;
+    var at = 1;
+    while (_win_wget(w, i) != 0) {
+        if (at == 1 && _cx_wproc_at(w, i) == 1) { return 1; }
+        at = 0;
+        if (_win_wget(w, i) == 92) { at = 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+#endif
+
+# 1 when the NUL-terminated path `p` names /proc or a path under it, read as Linux reads it: absolute,
+# its first component `proc`, past any run of `/` and any `.` or `..` component at the root (which
+# stay at the root). Case and `\` count as Linux counts them: `/PROC` and `/proc\x` are other names
+# here. A Mac's own reading differs (names match in any case on its default volume, `..` follows the
+# directory it names), but a spelling this passes there (`/PROC`, `/Users/../proc`) finds no /proc:
+# the root is the read-only system volume (ecb: `mkdir /x` answers EROFS), where a name is added
+# only through an administrator's synthetic.conf. A Windows host is also read as it resolves a path
+# (`_cx_win_names_proc`).
+fn _cx_names_proc(p): i64 {
+    if (p == 0) { return 0; }
+    if (load8(p) != 47) { return 0; }
+    var i = 1;
+    var more = 1;
+    while (more == 1) {
+        while (load8(p + i) == 47) { i = i + 1; }
+        more = 0;
+        if (load8(p + i) == 46) {
+            var j = i + 1;
+            if (load8(p + j) == 46) { j = j + 1; }
+            var c = load8(p + j);
+            if (c == 47 || c == 0) { i = j; more = 1; }
+        }
+    }
+    if (load8(p + i) != 112 || load8(p + i + 1) != 114) { return 0; }        # `pr`
+    if (load8(p + i + 2) != 111 || load8(p + i + 3) != 99) { return 0; }    # `oc`
+    var t = load8(p + i + 4);
+    if (t == 47 || t == 0) { return 1; }
     return 0;
 }
 
@@ -1153,7 +1531,7 @@ fn cx_run(code, code_len): i64 {
             var sfault = 0;
             var sx[1];
             if (sn == 0 || sn == 1) { sfault = _cx_sysbuf(s3, s4, &sx); s3 = load64(&sx); }
-            elif (sn == 2) { sfault = _cx_syspath(s2, &sx); s2 = load64(&sx); }
+            elif (sn == 2) { sfault = _cx_hostpath(s2, &sx); s2 = load64(&sx); }
             elif (sn == 318) { sfault = _cx_sysbuf(s2, s3, &sx); s2 = load64(&sx); }
             elif (sn == 228) { sfault = _cx_sysbuf(s3, 16, &sx); s3 = load64(&sx); }
             # 6.7.15: the path calls, served through the host's own wrappers like every listed
@@ -1169,17 +1547,24 @@ fn cx_run(code, code_len): i64 {
             # POSIX host): it answered -38, so lib/process.cyr's path_which found nothing on cx (a
             # hit is stat + access X_OK). A Windows host serves no stat, so there it still finds
             # nothing. CHANGELOG [6.7.20]
+            # Each path a call resolves goes through _cx_hostpath, which off Linux answers a path
+            # naming /proc -ENOENT without reaching the host (6.7.20's D16); symlink's target (s2) is
+            # text it stores, so it takes _cx_syspath alone. CHANGELOG [6.7.20]
             elif (sn == 83 || sn == 84 || sn == 87 || sn == 76 || sn == 21) {
-                sfault = _cx_syspath(s2, &sx); s2 = load64(&sx);
+                sfault = _cx_hostpath(s2, &sx); s2 = load64(&sx);
             }
-            elif (sn == 82 || sn == 88) {
+            elif (sn == 82) {
+                sfault = _cx_hostpath(s2, &sx); s2 = load64(&sx);
+                if (sfault == 0) { sfault = _cx_hostpath(s3, &sx); s3 = load64(&sx); }
+            }
+            elif (sn == 88) {
                 sfault = _cx_syspath(s2, &sx); s2 = load64(&sx);
-                if (sfault == 0) { sfault = _cx_syspath(s3, &sx); s3 = load64(&sx); }
+                if (sfault == 0) { sfault = _cx_hostpath(s3, &sx); s3 = load64(&sx); }
             }
             elif (sn == 89 || sn == 4) {
                 var sn_n = s4;
                 if (sn == 4) { sn_n = 144; }
-                sfault = _cx_syspath(s2, &sx); s2 = load64(&sx);
+                sfault = _cx_hostpath(s2, &sx); s2 = load64(&sx);
                 if (sfault == 0) { sfault = _cx_sysbuf(s3, sn_n, &sx); s3 = load64(&sx); }
             }
             # 6.7.16: getdents64(217) = (fd, buf, n) → the n-byte s3; mknodat(259) = (dirfd,
@@ -1191,12 +1576,20 @@ fn cx_run(code, code_len): i64 {
             # (_cx_host_poll). CHANGELOG [6.7.16]
             elif (sn == 217) { sfault = _cx_sysbuf(s3, s4, &sx); s3 = load64(&sx); }
             elif (sn == 259) {
-                sfault = _cx_syspath(s3, &sx); s3 = load64(&sx);
+                sfault = _cx_hostpath(s3, &sx); s3 = load64(&sx);
                 _cx_a4 = cx_reg_get(5);
             }
             elif (sn == 61) {
                 sfault = _cx_sysbuf(s3, 4, &sx); s3 = load64(&sx);
                 if (sfault == 0) { sfault = _cx_sysbuf(cx_reg_get(5), 144, &sx); _cx_a4 = load64(&sx); }
+            }
+            # 6.7.20 (D16): the guest's environment — _CX_SYS_ENVIRON = (buf, cap) → the cap-byte s2;
+            # _CX_SYS_GETENV = (name, buf, cap) → the NUL-terminated name s2 and the cap-byte s3.
+            # CHANGELOG [6.7.20]
+            elif (sn == _CX_SYS_ENVIRON) { sfault = _cx_sysbuf(s2, s3, &sx); s2 = load64(&sx); }
+            elif (sn == _CX_SYS_GETENV) {
+                sfault = _cx_syspath(s2, &sx); s2 = load64(&sx);
+                if (sfault == 0) { sfault = _cx_sysbuf(s3, s4, &sx); s3 = load64(&sx); }
             }
             # --- dispatch: getrandom and clock_gettime are served by the host's stdlib
             # (_cx_host_getrandom / _cx_host_clock_gettime, v6.6.8), brk in guest space
@@ -1212,6 +1605,8 @@ fn cx_run(code, code_len): i64 {
             elif (sn == 318) { result = _cx_host_getrandom(s2, s3, s4); }
             elif (sn == 228) { result = _cx_host_clock_gettime(s2, s3); }
             elif (sn == 12) { result = _cx_guest_brk(s2); }   # brk, in guest space (6.7.14)
+            elif (sn == _CX_SYS_ENVIRON) { result = _cx_host_environ(s2, s3); }       # 6.7.20 (D16)
+            elif (sn == _CX_SYS_GETENV) { result = _cx_host_getenv(s2, s3, s4); }
             else { result = _cx_host_sys(sn, s2, s3, s4); }
             cx_reg_set(0, result);
         }

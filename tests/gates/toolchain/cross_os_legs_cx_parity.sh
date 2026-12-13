@@ -23,6 +23,12 @@
 # `_co_cx.cyx`); delete the cass `nat.cyx` line → axis 2 red on cass (c); add a fifth host to
 # release-gate.sh's loop with no leg here → axis 1 red. (6.7.16) the pi leg's `_co_cxw_posix pi`
 # deleted → axis 3 red on pi; audit_walk_fifo dropped from CO_CXW → axis 3 red.
+# 6.7.20 (D16) — the environment files run on every host's cxvm too (getenv_environment and
+# env_block_matches_getenv in CO_CXW) and path_which_rules on the POSIX hosts' (CO_CXP, which
+# _co_cxw_posix runs and judges), every run with CYRIUS_TEST_ENV=1 as check.sh's suite runner sets it
+# (issues/2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md). Mutation ledger
+# (measured): getenv_environment dropped from CO_CXW → axis 3 red; CO_CXP dropped from _co_cxw_posix's
+# run → axis 3 red; the cass run without `set CYRIUS_TEST_ENV=1&&` → axis 3 red.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -67,10 +73,21 @@ done
 grep -q '^_co_cxw_posix() {$' "$CO" || fail "axis 3: $CO defines no _co_cxw_posix"
 grep -q '^_co_cxw_cass() {$' "$CO" || fail "axis 3: $CO defines no _co_cxw_cass"
 _cxw=$(sed -n 's/^CO_CXW="\(.*\)"$/\1/p' "$CO" | head -1)
-for f in pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo; do
+for f in pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo \
+    getenv_environment env_block_matches_getenv; do
     case " $_cxw " in *" $f "*) ;; *) fail "axis 3: CO_CXW ($_cxw) does not name $f" ;; esac
     [ -f "tests/tcyr/crossos/$f.tcyr" ] || fail "axis 3: CO_CXW names $f, which tests/tcyr/crossos/ lacks"
 done
+_cxp=$(sed -n 's/^CO_CXP="\(.*\)"$/\1/p' "$CO" | head -1)
+case " $_cxp " in *" path_which_rules "*) ;; *) fail "axis 3: CO_CXP ($_cxp) does not name path_which_rules (the POSIX hosts' cxvm)" ;; esac
+[ -f tests/tcyr/crossos/path_which_rules.tcyr ] || fail "axis 3: CO_CXP names path_which_rules, which tests/tcyr/crossos/ lacks"
+# _co_cxw_posix runs and judges CO_CXW and CO_CXP, each run with CYRIUS_TEST_ENV=1; _co_cxw_cass sets it too.
+_px=$(awk '/^_co_cxw_posix\(\) \{$/ { on = 1 } on { print } on && /^}$/ { exit }' "$CO")
+printf '%s\n' "$_px" | grep -q 'for f in $CO_CXW $CO_CXP; do' || fail "axis 3: _co_cxw_posix does not run CO_CXP's files"
+printf '%s\n' "$_px" | grep -q '_co_cxw_judge "$1" "$CO_CXW $CO_CXP"' || fail "axis 3: _co_cxw_posix does not judge CO_CXP's files"
+printf '%s\n' "$_px" | grep -q 'CYRIUS_TEST_ENV=1 \.\./cxvm' || fail "axis 3: _co_cxw_posix runs cxvm without CYRIUS_TEST_ENV=1"
+_cx=$(awk '/^_co_cxw_cass\(\) \{$/ { on = 1 } on { print } on && /^}$/ { exit }' "$CO")
+printf '%s\n' "$_cx" | grep -q 'set CYRIUS_TEST_ENV=1&& \.\.\\cxvm\.exe' || fail "axis 3: _co_cxw_cass runs cxvm.exe without CYRIUS_TEST_ENV=1"
 for h in $HOSTS; do
     L=$(leg "$h")
     if [ "$h" = cass ]; then want='_co_cxw_cass'; else want="_co_cxw_posix $h"; fi

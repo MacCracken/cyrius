@@ -22,8 +22,11 @@
 #   CYRIUS_SCRATCH     scratch root; the workdir is $CYRIUS_SCRATCH/sibci when no [workdir]
 #                      argument is given                (${XDG_CACHE_HOME:-$HOME/.cache}/c6)
 #   every tool a CI step calls, under /usr/local/bin:/usr/bin:/bin — the steps' PATH is reset to
-#   the slot's bin/, the qemu shim and those three (a CI image's shape); qemu-aarch64 on the
-#   caller's PATH, optional, is shimmed as qemu-aarch64-static (the name CI images use).
+#   the slot's bin/, the shim and those three (a CI image's shape); qemu-aarch64 on the caller's
+#   PATH, optional, is shimmed as qemu-aarch64-static (the name CI images use), and the caller's
+#   Rust tools — cargo / rustc / rustup from its PATH, else $HOME/.cargo/bin — under their own
+#   names, with RUSTUP_HOME and CARGO_HOME (the caller's, else $HOME/.rustup and $HOME/.cargo,
+#   each that is a directory) passed to the steps (_rust_shim, 6.7.20).
 # Outputs:
 #   stdout: one summary line, `<fold> @ <commit> (pin <v>): rc=N ok=N fail=N skip=N`;
 #   <workdir>/<fold>/ci.log: the step log (the OK / FAIL / SKIP lines, CI_VERBOSE tails);
@@ -105,6 +108,41 @@ fn _count(s, prefc): i64 {
     return k;
 }
 
+# The caller's Rust toolchain, exposed as the qemu one is: each of `cargo`, `rustc`, `rustup` on the
+# caller's PATH (an absolute hit), else in $HOME/.cargo/bin, linked into the shim under its name —
+# a rustup proxy reads which tool it is from that name — and RUSTUP_HOME / CARGO_HOME (the caller's,
+# else $HOME/.rustup and $HOME/.cargo, each passed when it is a directory) set in the steps' `env`,
+# so the proxy finds its toolchain and crate cache under the throwaway HOME. GitHub's runner has
+# both; until 6.7.20 the reset PATH hid a rustup cargo, so bayan's `fmtf vectors regenerate
+# identically` step failed here (`cargo: command not found`) and not on GitHub. CHANGELOG [6.7.20]
+fn _rust_shim(shim, home, env): i64 {
+    _rust_link(shim, home, "cargo");
+    _rust_link(shim, home, "rustc");
+    _rust_link(shim, home, "rustup");
+    _rust_home(env, "RUSTUP_HOME", hc_catc(home, "/.rustup"));
+    _rust_home(env, "CARGO_HOME", hc_catc(home, "/.cargo"));
+    return 0;
+}
+
+fn _rust_link(shim, home, namec): i64 {
+    var t = hc_which(namec);
+    if (t != 0 && load8(t) != 47) { t = 0; }
+    if (t == 0) {
+        var c = hc_cstr(hc_catc(hc_catc(home, "/.cargo/bin/"), namec));
+        if (hc_is_exec(c) == 1) { t = c; }
+    }
+    if (t != 0) { sys_symlink(t, hc_cstr(hc_catc(hc_catc(shim, "/"), namec))); }
+    return 0;
+}
+
+# `namec` in the steps' env: the caller's value, else `dflt`, when it names a directory.
+fn _rust_home(env, namec, dflt): i64 {
+    var v = hc_getenv_ne(namec);
+    if (v == 0) { v = dflt; }
+    if (hc_is_dir(hc_cstr(v)) == 1) { hc_env_set(env, namec, v); }
+    return 0;
+}
+
 fn _out3(a, b, c): i64 {
     hc_out(a);
     hc_out(b);
@@ -182,7 +220,7 @@ fn main(): i64 {
     sys_symlink(hc_cstr(hc_cat3(hc_s("versions/"), pin, hc_s("/lib"))), hc_cstr(hc_catc(hb, "/lib")));
     hc_write_new(hc_cstr(hc_catc(hb, "/current")), hc_catc(pin, "\n"));
     sys_symlink(hc_cstr(hb), hc_cstr(hc_catc(b, "/fh/.cyrius")));
-    # the qemu shim: a symlink made per run (a tracked symlink would pin one box's qemu path)
+    # the shim: symlinks made per run (a tracked symlink would pin one box's qemu or cargo path)
     var shim = 0;
     var tries = 0;
     while (shim == 0 && tries < 100) {
@@ -223,6 +261,7 @@ fn main(): i64 {
     hc_sba(path, shim);
     hc_sbc(path, ":/usr/local/bin:/usr/bin:/bin");
     hc_env_set(env, "PATH", hc_sbend(path));
+    _rust_shim(shim, home, env);
     hc_env_set(env, "REPO_NAME", r);
     hc_env_set(env, "CYRIUS_VERSION", pin);
     hc_env_set(env, "RUNNER_TEMP", hc_catc(b, "/rt"));
