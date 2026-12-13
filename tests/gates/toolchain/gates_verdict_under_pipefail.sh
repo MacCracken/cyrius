@@ -216,6 +216,10 @@
 # directly as `bash -eo pipefail <gate>` -> rc 120 and no verdict line (its passing probe exits 120):
 # axis 2 reads it STOPPED.
 # 6.7.20: port_keeps_project_files.sh — new, written pipefail-safe, and listed so it stays so.
+# 6.7.20 (met): port_language_arms.sh at its pre-fix text, run as `bash -eo pipefail <gate>` -> rc 1 and no
+# verdict, stopped at axis 3: `leaked=$(grep -rli rust … | grep -v …)` finds nothing on the passing case
+# (grep exits 1, pipefail fails the assignment); behind it, axis 4's refusals (`( port … ); check … "$?"`)
+# exit 1 by design. Each is `|| true` / `rc=0; … || rc=$?` now.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -287,7 +291,8 @@ tests/gates/diagnostics/truncated_input_terminates.sh
 tests/gates/toolchain/fuzz_driver_record_without_shared_page.sh
 tests/gates/toolchain/build_log_informative.sh
 tests/gates/platform/process_errno_constants_every_target.sh
-tests/gates/toolchain/port_keeps_project_files.sh"
+tests/gates/toolchain/port_keeps_project_files.sh
+tests/gates/toolchain/port_language_arms.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
