@@ -6,126 +6,132 @@
 # All lib includes + the 18 globals + the dispatcher/driver live in
 # programs/checks/main.cyr, which includes this file. See CHANGELOG [6.0.90].
 
+# The token cells' literal offsets agree with their accessors. The hot sites read and write the cells with load64 /
+# store64 at a literal offset, not through the accessor the rest of the compiler uses: ADDTOK writes all four cells
+# and reads the count and the lexer's line (6.7.20), the string arm rewrites a value cell (lex/string.cyr), PEEKT /
+# PEEKV read the cursor, the count and the arrays (6.7.18). Each site is checked against the getter
+# (src/common/util.cyr, src/backend/common/tokens.cyr), and each setter with it. The row used to read STLINE's
+# definition as "the lexer's line write", so ADDTOK's own write, which no longer calls STLINE, could drift with the
+# row green. A site the row cannot find is a failure, never a skip. CHANGELOG [6.7.20]
 fn _cx_token_offsets_gate(): i64 {
-    var label = "lex token writes match every backend's TOKTYP / TOKVAL reads (v5.7.28)";
+    var label = "token cells: literal offsets match the accessors (ADDTOK, string arm, PEEKT / PEEKV; v5.7.28, 6.7.20)";
     var fail = 0;
 
     var lex_n[1];
     var lex_buf = _read_source_for_grep(_root_path("src/frontend/lex/lex.cyr"), &lex_n);
+    var str_n[1];
+    var str_buf = _read_source_for_grep(_root_path("src/frontend/lex/string.cyr"), &str_n);
     var util_n[1];
     var util_buf = _read_source_for_grep(_root_path("src/common/util.cyr"), &util_n);
-    # v6.0.8 — TOKTYP / TOKVAL extracted from per-backend emit.cyr
-    # files into src/backend/common/tokens.cyr (shared by x86 +
-    # aarch64 + cx). One source of truth instead of three.
     var tok_n[1];
     var tok_buf = _read_source_for_grep(_root_path("src/backend/common/tokens.cyr"), &tok_n);
 
-    if (lex_buf == 0 || util_buf == 0 || tok_buf == 0) {
+    if (lex_buf == 0 || str_buf == 0 || util_buf == 0 || tok_buf == 0) {
         _p("  ");
         _p(ANSI_RED);
         _p("FAIL");
         _p(ANSI_RESET);
-        println(": could not read lex / util / common/tokens source files");
+        println(": could not read lex / lex string / util / common tokens source files");
         _check(label, 1);
         return 1;
     }
+    var ln = load64(&lex_n);
+    var sn = load64(&str_n);
+    var un = load64(&util_n);
+    var tn = load64(&tok_n);
 
-    var lex_typ  = _extract_hex_in_line_with(lex_buf,  load64(&lex_n),  "tc * 8, typ");
-    var lex_val  = _extract_hex_in_line_with(lex_buf,  load64(&lex_n),  "tc * 8, val");
-    var lex_line = _extract_hex_in_line_with(util_buf, load64(&util_n), "fn STLINE(");
-    var gtline   = _extract_hex_in_line_with(util_buf, load64(&util_n), "fn GTLINE(");
-
-    if (lex_typ == 0 || lex_val == 0 || lex_line == 0 || gtline == 0) {
+    var gtcnt  = _extract_hex_in_line_with(util_buf, un, "fn GTCNT(");
+    var gti    = _extract_hex_in_line_with(util_buf, un, "fn GTI(");
+    var gcline = _extract_hex_in_line_with(util_buf, un, "fn GCLINE(");
+    var gtline = _extract_hex_in_line_with(util_buf, un, "fn GTLINE(");
+    var toktyp = _extract_hex_in_line_with(tok_buf, tn, "fn TOKTYP(");
+    var tokval = _extract_hex_in_line_with(tok_buf, tn, "fn TOKVAL(");
+    if (gtcnt == 0 || gti == 0 || gcline == 0 || gtline == 0 || toktyp == 0 || tokval == 0) {
         _p("  ");
         _p(ANSI_RED);
         _p("FAIL");
         _p(ANSI_RESET);
-        println(": could not extract canonical lex/util write offsets");
+        println(": could not extract GTCNT / GTI / GCLINE / GTLINE / TOKTYP / TOKVAL's offsets");
         _check(label, 1);
         return 1;
     }
 
-    if (gtline != lex_line) {
-        if (streq(gtline, lex_line) != 1) {
-            _p("    ");
-            _p(ANSI_RED);
-            _p("case-FAIL");
-            _p(ANSI_RESET);
-            _p(": GTLINE reads ");
-            _p(gtline);
-            _p(", STLINE writes at ");
-            _p(lex_line);
-            println(" — drift!");
-            fail = fail + 1;
-        }
-    }
-
-    # v6.0.8 — one canonical check against src/backend/common/tokens.cyr
-    # (all backends share these defs). The per-backend cases were
-    # collapsed at the same slot.
-    fail = fail + _check_backend_token_offsets("common",
-        tok_buf, load64(&tok_n), lex_typ, lex_val);
+    fail = fail + _tok_cell("STCNT", util_buf, un, "fn STCNT(", 0, gtcnt, "GTCNT");
+    fail = fail + _tok_cell("STI", util_buf, un, "fn STI(", 0, gti, "GTI");
+    fail = fail + _tok_cell("SCLINE", util_buf, un, "fn SCLINE(", 0, gcline, "GCLINE");
+    fail = fail + _tok_cell("STLINE", util_buf, un, "fn STLINE(", 0, gtline, "GTLINE");
+    fail = fail + _tok_cell("ADDTOK's count read", lex_buf, ln, "var tc = load64(S + ", 1, gtcnt, "GTCNT");
+    fail = fail + _tok_cell("ADDTOK's type write", lex_buf, ln, "tc * 8, typ", 0, toktyp, "TOKTYP");
+    fail = fail + _tok_cell("ADDTOK's value write", lex_buf, ln, "tc * 8, val", 0, tokval, "TOKVAL");
+    fail = fail + _tok_cell("ADDTOK's line write", lex_buf, ln, "tc * 8, (_tok_start", 0, gtline, "GTLINE");
+    fail = fail + _tok_cell("ADDTOK's current-line read", lex_buf, ln, "(_tok_start << 32) | load64(S + ", 1, gcline,
+      "GCLINE");
+    fail = fail + _tok_cell("ADDTOK's count write", lex_buf, ln, ", tc + 1);", 0, gtcnt, "GTCNT");
+    fail = fail + _tok_cell("the string arm's value write", str_buf, sn, "tc * 8, ((so", 0, tokval, "TOKVAL");
+    fail = fail + _tok_cell("PEEKT's cursor read", tok_buf, tn, "var ti = load64(S + ", 1, gti, "GTI");
+    fail = fail + _tok_cell("PEEKT's count read", tok_buf, tn, "if (ti >= load64(S + ", 1, gtcnt, "GTCNT");
+    fail = fail + _tok_cell("PEEKT's type read", tok_buf, tn, "+ ti * 8);", 0, toktyp, "TOKTYP");
+    fail = fail + _tok_cell("PEEKV's value read", tok_buf, tn, "fn PEEKV(", 0, tokval, "TOKVAL");
+    fail = fail + _tok_cell("PEEKV's cursor read", tok_buf, tn, "+ load64(S + ", 1, gti, "GTI");
 
     if (fail == 0) {
         _p("  ");
         _p(ANSI_GREEN);
         _p("PASS");
         _p(ANSI_RESET);
-        _p(": lex tokens (typ=");
-        _p(lex_typ);
+        _p(": 16 token-cell sites (typ=");
+        _p(toktyp);
         _p(", val=");
-        _p(lex_val);
+        _p(tokval);
         _p(", line=");
-        _p(lex_line);
-        println(") — all backends in sync (v5.7.28)");
+        _p(gtline);
+        _p(", count=");
+        _p(gtcnt);
+        _p(", cursor=");
+        _p(gti);
+        _p(", cur_line=");
+        _p(gcline);
+        println(") — in sync");
     }
     _check(label, fail);
     return fail;
 }
 
-fn _check_backend_token_offsets(name, buf, n, lex_typ, lex_val): i64 {
-    var typ = _extract_hex_in_line_with(buf, n, "fn TOKTYP(");
-    var val = _extract_hex_in_line_with(buf, n, "fn TOKVAL(");
-    var fails = 0;
-    if (typ == 0 || val == 0) {
+# One site of the token-cell row: the hex offset on `marker`'s line (`after` 0: the line's first; 1: the first at or
+# after the marker) must equal `want`, `want_name`'s offset. 1 on a drift or a site the marker no longer finds.
+fn _tok_cell(site, buf, n, marker, after, want, want_name): i64 {
+    var got = 0;
+    if (after == 1) { got = _extract_hex_after(buf, n, marker); }
+    else { got = _extract_hex_in_line_with(buf, n, marker); }
+    if (got == 0) {
         _p("    ");
         _p(ANSI_RED);
         _p("case-FAIL");
         _p(ANSI_RESET);
         _p(": ");
-        _p(name);
-        println(" backend — missing TOKTYP / TOKVAL definitions");
+        _p(site);
+        _p(" — no offset found at `");
+        _p(marker);
+        println("` (the site moved or was respelled: re-point the row)");
         return 1;
     }
-    if (streq(typ, lex_typ) != 1) {
+    if (streq(got, want) != 1) {
         _p("    ");
         _p(ANSI_RED);
         _p("case-FAIL");
         _p(ANSI_RESET);
         _p(": ");
-        _p(name);
-        _p(" TOKTYP reads ");
-        _p(typ);
-        _p(", lex writes typ at ");
-        _p(lex_typ);
+        _p(site);
+        _p(" uses ");
+        _p(got);
+        _p(", ");
+        _p(want_name);
+        _p(" reads ");
+        _p(want);
         println(" — drift!");
-        fails = fails + 1;
+        return 1;
     }
-    if (streq(val, lex_val) != 1) {
-        _p("    ");
-        _p(ANSI_RED);
-        _p("case-FAIL");
-        _p(ANSI_RESET);
-        _p(": ");
-        _p(name);
-        _p(" TOKVAL reads ");
-        _p(val);
-        _p(", lex writes val at ");
-        _p(lex_val);
-        println(" — drift!");
-        fails = fails + 1;
-    }
-    return fails;
+    return 0;
 }
 
 fn _cx_syscall_run(cc_cx, cxvm, v): i64 {

@@ -278,6 +278,18 @@ fn _extract_hex_in_line_with(buf, n, marker): i64 {
     return 0;
 }
 
+# The first `0x` hex at or after the first `marker` in `buf`, on the marker's line (a copy), or 0 — for a line holding
+# more than one offset, where `_extract_hex_in_line_with` returns the line's first. CHANGELOG [6.7.20]
+fn _extract_hex_after(buf, n, marker): i64 {
+    var mlen = strlen(marker);
+    var i = 0;
+    while (i + mlen <= n) {
+        if (_buf_eq(buf + i, marker, mlen) == 1) { return _extract_hex_in_line_with(buf + i, n - i, marker); }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn _read_source_for_grep(path, len_out): i64 {
     var cap = 524288;
     var buf = alloc(cap + 1);
