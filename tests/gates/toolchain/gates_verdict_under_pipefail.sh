@@ -243,6 +243,9 @@
 # 6.7.20 (x86cg lane gate): loop_do_checked.sh and ir3_switch_dce.sh at their pre-fix text on the lane's
 # codegen, run directly as `bash -eo pipefail <gate>` -> rc 1 with no verdict line (after A6 / at axis 3):
 # axis 2 reads each STOPPED.
+# 6.7.20 (bfast lane gate, met): kmode_array_initializer_baked.sh at its pre-fix text, run directly as
+# `bash -eo pipefail <gate>` -> rc 1 and NO output: its row's bare `cmp -l <test> <control> > …` exits 1 on
+# the passing case (the images differ by design). Axis 2 reads it STOPPED.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -318,7 +321,8 @@ tests/gates/frontend/struct_duplicate_field.sh
 tests/gates/toolchain/port_keeps_project_files.sh
 tests/gates/toolchain/port_language_arms.sh
 tests/gates/frontend/loop_do_checked.sh
-tests/gates/ir-opt/ir3_switch_dce.sh"
+tests/gates/ir-opt/ir3_switch_dce.sh
+tests/gates/platform/kmode_array_initializer_baked.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
