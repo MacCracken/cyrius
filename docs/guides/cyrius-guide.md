@@ -7410,6 +7410,9 @@ under `CYRIUS_DCE=1`, and adding an unrelated global could change which. Code th
 cannot walk exactly keeps the old byte scan, so nothing called is ever counted dead: a fn holding a
 raw `asm { 0x.. }` byte (and all top-level code once the top level has one), a fn holding a
 switch's jump table, and code holding an instruction the decoder does not know (VEX, `in` / `out`).
+The note and the elimination belong to a build that succeeds: a compile that reported an error writes
+no image and prints neither (6.7.20; until then the note followed the error, and counted the fns whose
+only caller the error had cut, as in `fn m( { return d(); }`).
 
 ## Enums
 

@@ -598,8 +598,12 @@ fn _dce_dead_count(live, fnc): i64 {
 # from the aarch64 one): `why` is _dce_compact_why's answer, `nbytes` the bytes the sweep covers.
 # v5.11.45: the per-fn name list (`  dead: name`) only under CYRIUS_DCE_VERBOSE=1 — it is dominated
 # by mode-dispatched false positives (TS_*, _macho_*, ir_*, aarch64-only), not safe to remove.
-# Shared since 6.7.20 (two copies).
+# Shared since 6.7.20 (two copies). ⚠ 6.7.20 — NOT AFTER A FAILED COMPILE: the build writes no image, so
+# "set CYRIUS_DCE=1 to eliminate" offered nothing, and the count was the error's: the body of a fn whose
+# header an error cut (`fn m( { return d(); }`) is never compiled, so `d` read "unreachable". Printed
+# under the error, it read as one more diagnostic of the failed build. CHANGELOG [6.7.20]
 fn _dce_dead_note(S, a64, why, nbytes, dce_enabled, dce_verbose, live, fnc): i64 {
+    if (_had_error == 1) { return 0; }
     var dead = _dce_dead_count(live, fnc);
     if (dead == 0) { return 0; }
     _ew("note: ", 6);

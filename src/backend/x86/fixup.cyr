@@ -721,7 +721,9 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     # 6.6.18: the decline predicate is `_dce_compact_why` (runtime.cyr) — the same value the
     # unreachable-fns note above printed its reason from. _dce_drift_check names any refusal
     # inside wp_compact that the predicate does not know about.
-    if (dce_enabled == 1 && wp_why == 0) { _fx_dce_compact(S, &live, fnc, kmode, pre_ok, rmb, sym_base); }
+    # 6.7.20: not after a failed compile — it writes no image, and the elimination's own note
+    # ("N bytes of dead code eliminated") read as one more line of the failed build (_dce_dead_note).
+    if (dce_enabled == 1 && wp_why == 0 && _had_error == 0) { _fx_dce_compact(S, &live, fnc, kmode, pre_ok, rmb, sym_base); }
     return 0;
 }
 
