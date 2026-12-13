@@ -583,6 +583,58 @@ fn SLNAME(S, li, noff): i64 {
     if (li < _lnx_hw) { _lnx_out(li); } else { _lnx_reach(S, li); }
     store64(S + 0x5D9D000 + li * 8, noff);
     if (noff >= 0) { _lnx_in(S, li, noff); }
+    _ldx_upd(S, li);
+    return 0;
+}
+# ⛔ 6.7.20 — SCOPE_POP kills every slot below GFLC whose depth is at or past the scope's: it walked every slot per
+# `}`, so N blocks in a fn of N locals cost O(N^2) (`var aK = K; { var bK = aK; .. }` x 4,000: 16 M GLDEP calls, two
+# thirds of the compile). A slot it can change holds a name other than -1 and a depth other than 0 (a scope's depth
+# is 1 or more; a -1 rewritten -1 changes nothing); a bit per slot says so (`_ldx_bm`), kept by SLNAME and SLDEP and
+# recomputed after the closure snapshot's restore (`_ldx_fix`), so a pop reads a word per 64 slots and the slots of
+# the scopes still open. tests/gates/frontend/hot_path_call_counts.sh row SP. CHANGELOG [6.7.20]
+var _ldx_bm = 0;   # 16,384 bits (alloc'd at the first slot that sets one)
+fn _ldx_upd(S, li): i64 {
+    var on = 0;
+    if (load64(S + 0x5D9D000 + li * 8) != 0 - 1) { if ((load64(S + 0x5DBD000 + li * 8) & 0xFFFFFFFF) != 0) { on = 1; } }
+    if (_ldx_bm == 0) {
+        if (on == 0) { return 0; }
+        _ldx_bm = alloc(2048);
+    }
+    var p = _ldx_bm + (li >> 6) * 8;
+    var m = 1 << (li & 63);
+    if (on == 1) { store64(p, load64(p) | m); } elif ((load64(p) & m) != 0) { store64(p, load64(p) ^ m); }
+    return 0;
+}
+# Slots [0, n) after a snapshot's restore wrote their depths back.
+fn _ldx_fix(S, n): i64 {
+    var i = 0;
+    while (i < n) {
+        _ldx_upd(S, i);
+        i = i + 1;
+    }
+    return 0;
+}
+# SCOPE_POP at depth `dep` (> 0), GFLC `lc`: each slot below lc with its bit set and a depth at or past dep is killed.
+fn _ldx_pop(S, dep, lc): i64 {
+    if (_ldx_bm == 0) { return 0; }
+    var nw = (lc + 63) >> 6;
+    var w = 0;
+    while (w < nw) {
+        var x = load64(_ldx_bm + w * 8);
+        if (x != 0) { _ldx_popw(S, dep, lc, w, x); }
+        w = w + 1;
+    }
+    return 0;
+}
+fn _ldx_popw(S, dep, lc, w, x): i64 {
+    var b = 0;
+    while (b < 64) {
+        if (((x >> b) & 1) == 1) {
+            var si = w * 64 + b;
+            if (si < lc) { if (GLDEP(S, si) >= dep) { SLNAME(S, si, 0 - 1); } }
+        }
+        b = b + 1;
+    }
     return 0;
 }
 fn _lnx_alloc(): i64 {

@@ -109,6 +109,7 @@ fn _cl_restore_locals(S, buf, n): i64 {
     if (n <= 0) { return 0; }
     _cl_restore_names(S, buf, n);
     _wcopy(S + 0x5DBD000, buf + n * 8,  n * 8);
+    _ldx_fix(S, n);   # 6.7.20: SCOPE_POP's bitmap (parse/fn/table.cyr)
     _wcopy(S + 0x5DDD000, buf + n * 16, n * 8);
     _wcopy(S + 0x5DFD000, buf + n * 24, n * 8);
     _cl_lfi_copy(_lfi_base, buf + n * 32, n);

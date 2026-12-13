@@ -1950,7 +1950,7 @@ fn SSDEP(S, v): i64 { store64(S + 0x18FCC0, v); return 0; }
 # answers the question for field access, method self, argument passing, copy-init,
 # copy-assign and the regalloc picker. CHANGELOG [6.6.5]
 fn GLDEP(S, li): i64 { return load64(S + 0x5DBD000 + li * 8) & 0xFFFFFFFF; }
-fn SLDEP(S, li, v): i64 { S64(S + 0x5DBD000 + li * 8, v); return 0; }
+fn SLDEP(S, li, v): i64 { S64(S + 0x5DBD000 + li * 8, v); _ldx_upd(S, li); return 0; }   # 6.7.20: SCOPE_POP's bitmap
 # `n` is the SLOT SPAN, not a flag: 0 = not an inline aggregate, >= 1 = the slot is the
 # base of an inline aggregate `n` words wide, occupying slots li, li-1, ... li-(n-1).
 # Storing the width rather than one bit is what lets the coroutine emitters answer
@@ -2135,14 +2135,17 @@ fn SCOPE_POP(S): i64 {
     _gvs_pop(S, dep);   # 6.6.6: a TOP-LEVEL block's `var`s leave scope here too (see _gvs_push)
     _lc_pop(S, dep);    # 6.7.2: and the block's local consts
     _fs_pop(S, dep);   # 6.6.5: fn-local STATIC arrays leave scope here too (see _fs_push)
+    # Mark the scope's locals dead so FINDLOCAL won't match: every slot below GFLC at depth >= dep. 6.7.20: read
+    # from the bitmap of slots that are both named and below depth 0 (`_ldx_pop`, parse/fn/table.cyr) — the walk
+    # over every slot ran per `}`. CHANGELOG [6.7.20]
     var lc = GFLC(S);
-    var si = lc - 1;
-    while (si >= 0) {
-        if (GLDEP(S, si) >= dep) {
-            # Mark as dead so FINDLOCAL won't match
-            SLNAME(S, si, 0 - 1);
+    if (dep > 0) { _ldx_pop(S, dep, lc); }
+    else {
+        var si = lc - 1;
+        while (si >= 0) {
+            if (GLDEP(S, si) >= dep) { SLNAME(S, si, 0 - 1); }
+            si = si - 1;
         }
-        si = si - 1;
     }
     SSDEP(S, dep - 1);
     return 0;

@@ -95,6 +95,12 @@
 #      2,000 (3.97x; 4,000 typed locals 692 ms, 4,000 struct literals 474 ms); the tree 7,018 -> 14,178 (2.02x; 57 and
 #      57 ms). Bound: 2,000 under 3x the STREQ calls of 1,000, at least 23 FINDLOCAL calls per local; the program
 #      exits 152.
+#   SP (6.7.20) SCOPE_POP (util.cyr) kills a scope's locals from a bitmap of the slots it can change (`_ldx_*`,
+#      parse/fn/table.cyr: a name other than -1 and a depth other than 0, kept by SLNAME and SLDEP), not a walk over
+#      every slot below GFLC per `}`: N blocks in a fn of N locals cost O(N^2) GLDEP calls. `var aK = K; { var bK =
+#      aK; s = s + bK; }` x N: the parent 1,002,000 GLDEP calls at 1,000, 4,004,000 at 2,000 (4.00x; 4,000 blocks
+#      350 ms over the name index, 177 ms after); the tree 1,000 -> 2,000 (one per pop). Bound: 2,000 under 3x the
+#      GLDEP calls of 1,000; the program exits 152.
 #   G  a closure or generic instance parsed inside a fn snapshots the fn's n local slots (four tables) and puts
 #      them back after (`_cl_save_locals` / `_cl_restore_locals`, parse/expr/closure.cyr) with word loops, not an
 #      L64 and an S64 call per word: 100 struct instances of `id<T>` in a fn of 1,000 locals made 1,918,276 L64 +
@@ -175,6 +181,8 @@
 # to STREQ, same answer) -> RED.
 # L2 (6.7.20): the parent of its fix -> RED (397%); FINDLOCAL taking the walk every time (`_fl_walk` first, the same
 # answers) -> RED (397%).
+# SP (6.7.20): the parent of its fix -> RED (399%); `_ldx_pop` asking every slot again (each word read as all ones,
+# the same kills) -> RED (399%).
 # G: the parent of its fix -> RED (1,918,276 calls); `_cl_save_locals` copying through L64 / S64 again -> RED.
 # T: the parent of its fix -> RED (399%); `_tix_cands` handing back every impl below `_ti_n` (the walk's list, the
 # same answers) -> RED.
@@ -486,6 +494,26 @@ if run "$D/l21.cyr"; then
         elif [ "$LQ1" -lt 1 ] || [ "$LQ2" -ge $((LQ1 * 3)) ]; then
             echo "FAIL: $G [L2]: STREQ calls $LQ1 (1,000 locals) -> $LQ2 (2,000): $((LQ2 * 100 / (LQ1 + 1)))% (bound 300%)"; FAIL=1
         else echo "  ok [L2] STREQ calls $LQ1 (1,000 locals) -> $LQ2 (2,000), $((LQ2 * 100 / LQ1))% (bound 300%; $LF FINDLOCAL calls)"; fi
+    fi
+fi
+
+# ── SP: SCOPE_POP's kills ────────────────────────────────────────────────────────────────────────────────────
+spgen() {  # spgen n > file: n locals, each followed by a block with a local of its own
+    awk -v n="$1" 'BEGIN { print "fn main(): i64 {"; print "    var s = 0;"
+                           for (i = 0; i < n; i++) printf "    var a%d = %d; { var b%d = a%d; s = s + b%d; }\n", i, i, i, i, i
+                           print "    return s & 255;"; print "}"; print "syscall(60, main());" }'
+}
+spgen 1000 > "$D/sp1.cyr"; spgen 2000 > "$D/sp2.cyr"
+if run "$D/sp1.cyr"; then
+    SG1=$(count GLDEP)
+    if run "$D/sp2.cyr"; then
+        SG2=$(count GLDEP); SPN=$(count SCOPE_POP)
+        chmod +x "$D/prog"; src=0; "$D/prog" || src=$?
+        if [ "$src" -ne 152 ]; then echo "FAIL: $G [SP]: the 2,000-block program exits $src, not 152"; FAIL=1
+        elif [ "$SPN" -lt 2000 ]; then echo "FAIL: $G [SP]: only $SPN SCOPE_POP calls at 2,000 blocks — the fixture no longer takes the path"; FAIL=1
+        elif [ "$SG1" -lt 1 ] || [ "$SG2" -ge $((SG1 * 3)) ]; then
+            echo "FAIL: $G [SP]: GLDEP calls $SG1 (1,000 blocks) -> $SG2 (2,000): $((SG2 * 100 / (SG1 + 1)))% (bound 300%)"; FAIL=1
+        else echo "  ok [SP] GLDEP calls $SG1 (1,000 blocks) -> $SG2 (2,000), $((SG2 * 100 / SG1))% (bound 300%; $SPN pops)"; fi
     fi
 fi
 
