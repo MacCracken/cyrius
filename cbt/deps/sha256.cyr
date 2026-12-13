@@ -113,33 +113,51 @@ fn _lk_consts(): i64 {
     return k;
 }
 
+# ⛔ 6.7.20 — WRITTEN FOR THE CODE cycc EMITS. Every `cyrius build` / `run` / `test` / `deps` in a
+# project with a cyrius.lock re-hashes each locked stdlib leaf (6.6.4's D19 guard), so this is the
+# CLI's dominant cost there. cycc evaluates `l op r` as push l / eval r / pop, and folds only an
+# immediate right operand that fits 32 bits signed; so: a 32-bit rotation reads a DOUBLED word,
+# `y = x | (x << 32)`, where rotr(x, n) is bits n..n+31 of `y >> n` (one shift, not two and an
+# OR); the mask is `(v << 32) >> 32` (two immediate shifts, where `& 0xFFFFFFFF` loads a 64-bit
+# literal); only a value that is DOUBLED must be exactly 32 bits — every other one is summed, and
+# a sum's low 32 bits depend only on its addends' low 32 bits, so the high bits a rotation leaves
+# behind are cut once, by the mask of the word they end in. Ch = g ^ (e & (f ^ g)),
+# Maj = (a & b) | (c & (a | b)); the 64 rounds run as 8 groups of 8 with the eight words renamed
+# in place (no 8-word shuffle per round), each W[i] and K[i] read at a literal offset. K[i] is
+# added in the round, not folded into W[i] by a pass after the schedule: that pass costs a load
+# and a store per word where the round's add costs one load (measured slower). Digests are
+# byte-identical (tests/tcyr/crossos/cli_sha256_digests.tcyr); CHANGELOG [6.7.20]
+
 # The message schedule W[0..63] of the 64-byte block at `p` into `w` (64 words).
 fn _lk_schedule(p, w): i64 {
-    var i = 0;
-    while (i < 16) {
-        var o = p + i * 4;
-        var hi = ((load8(o) & 255) << 24) | ((load8(o + 1) & 255) << 16);
-        store64(w + i * 8, hi | ((load8(o + 2) & 255) << 8) | (load8(o + 3) & 255));
-        i = i + 1;
+    var q = w;
+    var qe = w + 128;
+    while (q < qe) {
+        store64(q, (load8(p) << 24) | (load8(p + 1) << 16) | (load8(p + 2) << 8) | load8(p + 3));
+        store64(q + 8, (load8(p + 4) << 24) | (load8(p + 5) << 16) | (load8(p + 6) << 8) | load8(p + 7));
+        p = p + 8;
+        q = q + 16;
     }
-    while (i < 64) {
-        var x = load64(w + (i - 15) * 8);
-        var y = load64(w + (i - 2) * 8);
-        # the rotations are written out (a call per rotation tripled the time); every value is
-        # below 2^32, so the bits a left shift carries past 31 are masked off at the end
-        var s0 = ((x >> 7) | (x << 25)) ^ ((x >> 18) | (x << 14)) ^ (x >> 3);
-        var s1 = ((y >> 17) | (y << 15)) ^ ((y >> 19) | (y << 13)) ^ (y >> 10);
-        var sum = load64(w + (i - 16) * 8) + (s0 & 0xFFFFFFFF) + load64(w + (i - 7) * 8) + (s1 & 0xFFFFFFFF);
-        store64(w + i * 8, sum & 0xFFFFFFFF);
-        i = i + 1;
+    qe = w + 512;
+    while (q < qe) {
+        # W[i] = σ1(W[i-2]) + W[i-7] + σ0(W[i-15]) + W[i-16]
+        var x = load64(q - 120);
+        var y = load64(q - 16);
+        var xx = x | (x << 32);
+        var yy = y | (y << 32);
+        var v = load64(q - 128) + ((xx >> 7) ^ (xx >> 18) ^ (x >> 3)) + load64(q - 56);
+        v = v + ((yy >> 17) ^ (yy >> 19) ^ (y >> 10));
+        store64(q, (v << 32) >> 32);
+        q = q + 8;
     }
     return 0;
 }
 
 # Compress one 64-byte block at `p` into the state `h` (8 words); `w` is 64 words of scratch.
+# Each group of 8 rounds names the words where they lie: round r writes its new e into the word
+# its d sits in and its new a into the word its h sits in, so after 8 rounds every name is back.
 fn _lk_block(h, p, w): i64 {
     _lk_schedule(p, w);
-    var k = _lk_consts();
     var a = load64(h);
     var b = load64(h + 8);
     var c = load64(h + 16);
@@ -148,23 +166,62 @@ fn _lk_block(h, p, w): i64 {
     var f = load64(h + 40);
     var g = load64(h + 48);
     var hh = load64(h + 56);
-    var i = 0;
-    while (i < 64) {
-        var s1 = (((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7))) & 0xFFFFFFFF;
-        var ch = (e & f) ^ ((e ^ 0xFFFFFFFF) & g);
-        var t1 = (hh + s1 + ch + load64(k + i * 8) + load64(w + i * 8)) & 0xFFFFFFFF;
-        var s0 = (((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10))) & 0xFFFFFFFF;
-        var mj = (a & b) ^ (a & c) ^ (b & c);
-        var t2 = (s0 + mj) & 0xFFFFFFFF;
-        hh = g;
-        g = f;
-        f = e;
-        e = (d + t1) & 0xFFFFFFFF;
-        d = c;
-        c = b;
-        b = a;
-        a = (t1 + t2) & 0xFFFFFFFF;
-        i = i + 1;
+    var wp = w;
+    var kp = _lk_consts();
+    var we = w + 512;
+    var t = 0;
+    var y = 0;
+    while (wp < we) {
+        # (a b c d e f g hh)
+        y = e | (e << 32);
+        t = hh + ((y >> 6) ^ (y >> 11) ^ (y >> 25)) + (g ^ (e & (f ^ g))) + load64(wp) + load64(kp);
+        d = ((d + t) << 32) >> 32;
+        y = a | (a << 32);
+        hh = ((t + ((y >> 2) ^ (y >> 13) ^ (y >> 22)) + ((a & b) | (c & (a | b)))) << 32) >> 32;
+        # (hh a b c d e f g)
+        y = d | (d << 32);
+        t = g + ((y >> 6) ^ (y >> 11) ^ (y >> 25)) + (f ^ (d & (e ^ f))) + load64(wp + 8) + load64(kp + 8);
+        c = ((c + t) << 32) >> 32;
+        y = hh | (hh << 32);
+        g = ((t + ((y >> 2) ^ (y >> 13) ^ (y >> 22)) + ((hh & a) | (b & (hh | a)))) << 32) >> 32;
+        # (g hh a b c d e f)
+        y = c | (c << 32);
+        t = f + ((y >> 6) ^ (y >> 11) ^ (y >> 25)) + (e ^ (c & (d ^ e))) + load64(wp + 16) + load64(kp + 16);
+        b = ((b + t) << 32) >> 32;
+        y = g | (g << 32);
+        f = ((t + ((y >> 2) ^ (y >> 13) ^ (y >> 22)) + ((g & hh) | (a & (g | hh)))) << 32) >> 32;
+        # (f g hh a b c d e)
+        y = b | (b << 32);
+        t = e + ((y >> 6) ^ (y >> 11) ^ (y >> 25)) + (d ^ (b & (c ^ d))) + load64(wp + 24) + load64(kp + 24);
+        a = ((a + t) << 32) >> 32;
+        y = f | (f << 32);
+        e = ((t + ((y >> 2) ^ (y >> 13) ^ (y >> 22)) + ((f & g) | (hh & (f | g)))) << 32) >> 32;
+        # (e f g hh a b c d)
+        y = a | (a << 32);
+        t = d + ((y >> 6) ^ (y >> 11) ^ (y >> 25)) + (c ^ (a & (b ^ c))) + load64(wp + 32) + load64(kp + 32);
+        hh = ((hh + t) << 32) >> 32;
+        y = e | (e << 32);
+        d = ((t + ((y >> 2) ^ (y >> 13) ^ (y >> 22)) + ((e & f) | (g & (e | f)))) << 32) >> 32;
+        # (d e f g hh a b c)
+        y = hh | (hh << 32);
+        t = c + ((y >> 6) ^ (y >> 11) ^ (y >> 25)) + (b ^ (hh & (a ^ b))) + load64(wp + 40) + load64(kp + 40);
+        g = ((g + t) << 32) >> 32;
+        y = d | (d << 32);
+        c = ((t + ((y >> 2) ^ (y >> 13) ^ (y >> 22)) + ((d & e) | (f & (d | e)))) << 32) >> 32;
+        # (c d e f g hh a b)
+        y = g | (g << 32);
+        t = b + ((y >> 6) ^ (y >> 11) ^ (y >> 25)) + (a ^ (g & (hh ^ a))) + load64(wp + 48) + load64(kp + 48);
+        f = ((f + t) << 32) >> 32;
+        y = c | (c << 32);
+        b = ((t + ((y >> 2) ^ (y >> 13) ^ (y >> 22)) + ((c & d) | (e & (c | d)))) << 32) >> 32;
+        # (b c d e f g hh a)
+        y = f | (f << 32);
+        t = a + ((y >> 6) ^ (y >> 11) ^ (y >> 25)) + (hh ^ (f & (g ^ hh))) + load64(wp + 56) + load64(kp + 56);
+        e = ((e + t) << 32) >> 32;
+        y = b | (b << 32);
+        a = ((t + ((y >> 2) ^ (y >> 13) ^ (y >> 22)) + ((b & c) | (d & (b | c)))) << 32) >> 32;
+        wp = wp + 64;
+        kp = kp + 64;
     }
     store64(h, (load64(h) + a) & 0xFFFFFFFF);
     store64(h + 8, (load64(h + 8) + b) & 0xFFFFFFFF);
@@ -220,15 +277,44 @@ fn _lk_finish(h, tail, tl, total, w): i64 {
     return out;
 }
 
+var _lk_cr = 0;   # 1 while _lk_crlf holds a CR it has not written (a CRLF may span two reads)
+
+# The `n` bytes at `src` with every CRLF as LF (a lone CR kept) into `dst`; answers the bytes
+# written. `n` = 0 is the end of the file: a CR still held is written then.
+fn _lk_crlf(src, n, dst): i64 {
+    var emit = 0;
+    if (n == 0) {
+        if (_lk_cr == 1) { store8(dst, 13); emit = 1; _lk_cr = 0; }
+        return emit;
+    }
+    var i = 0;
+    while (i < n) {
+        var b = load8(src + i);
+        i = i + 1;
+        if (_lk_cr == 1) {
+            _lk_cr = 0;
+            if (b != 10) { store8(dst + emit, 13); emit = emit + 1; }
+        }
+        if (b == 13) { _lk_cr = 1; }
+        else { store8(dst + emit, b); emit = emit + 1; }
+    }
+    return emit;
+}
+
 # The SHA-256 of the file at `path` as 64 lowercase hex digits (what `sha256sum` prints), or 0
-# with `_sha_fail` = 2 when it cannot be opened or read. Read 32 KiB at a time; every whole block
-# is compressed where it lies, the tail carried to the next read.
-fn _sha256sum_file(path): i64 {
+# with `_sha_fail` = 2 when it cannot be opened or read. `crlf` 1 hashes it READ WITH EVERY CRLF
+# AS LF (a lone CR kept) — `_sha_is_crlf_of`'s diagnostic. Read 32 KiB at a time; every whole
+# block is compressed where it lies, the tail carried to the next read. One reader for both
+# (6.7.12's two copies of this loop differed only in the fold); CHANGELOG [6.7.20]
+fn _sha256_file(path, crlf): i64 {
     _sha_fail = 0;
     _sha_errno = 0;
+    _lk_cr = 0;
     var fd = sys_open(path, O_RDONLY, 0);
     if (fd < 0) { _sha_fail = 2; _sha_errno = 0 - fd; return 0; }
-    var buf = alloc(32768 + 64);
+    var buf = alloc(32768 + 128);
+    var raw = 0;
+    if (crlf == 1) { raw = alloc(32768); }
     var h = alloc(64);
     var w = alloc(512);
     _lk_init(h);
@@ -236,68 +322,14 @@ fn _sha256sum_file(path): i64 {
     var total = 0;
     var go = 1;
     while (go == 1) {
-        var n = syscall(0, fd, buf + have, 32768);
+        var n = 0;
+        if (crlf == 1) { n = syscall(0, fd, raw, 32768); }
+        else { n = syscall(0, fd, buf + have, 32768); }
         if (n < 0) { sys_close(fd); _sha_fail = 2; _sha_errno = 0 - n; return 0; }
         if (n == 0) { go = 0; }
-        else {
-            total = total + n;
-            have = have + n;
-            var off = 0;
-            while (have - off >= 64) {
-                _lk_block(h, buf + off, w);
-                off = off + 64;
-            }
-            if (off > 0) {
-                memcpy(buf, buf + off, have - off);
-                have = have - off;
-            }
-        }
-    }
-    sys_close(fd);
-    return _lk_finish(h, buf, have, total, w);
-}
-
-# The SHA-256 of the file at `path` READ WITH EVERY CRLF AS LF (a lone CR kept), as
-# `_sha256sum_file` prints it, or 0 with `_sha_fail` set. A DIAGNOSTIC only: cyrius.lock proves
-# the exact bytes, so this never makes a file verify — when a file that fails its locked hash
-# matches it this way, the failure is named as a CRLF checkout (git's core.autocrlf rewrote lib/
-# on checkout) with the `.gitattributes` remedy instead of a bare mismatch. CHANGELOG [6.7.12]
-fn _sha256sum_file_lf(path): i64 {
-    _sha_fail = 0;
-    _sha_errno = 0;
-    var fd = sys_open(path, O_RDONLY, 0);
-    if (fd < 0) { _sha_fail = 2; _sha_errno = 0 - fd; return 0; }
-    var raw = alloc(32768);
-    var buf = alloc(32768 + 128);
-    var h = alloc(64);
-    var w = alloc(512);
-    _lk_init(h);
-    var have = 0;     # folded bytes at buf still to be compressed (< 64 between reads)
-    var total = 0;    # folded bytes in all
-    var cr = 0;       # 1 when the last byte read was a CR not yet written (a CRLF may span reads)
-    var go = 1;
-    while (go == 1) {
-        var n = syscall(0, fd, raw, 32768);
-        if (n < 0) { sys_close(fd); _sha_fail = 2; _sha_errno = 0 - n; return 0; }
-        var emit = 0;
-        if (n == 0) {
-            go = 0;
-            if (cr == 1) { store8(buf + have, 13); emit = 1; cr = 0; }
-        } else {
-            var i = 0;
-            while (i < n) {
-                var b = load8(raw + i) & 255;
-                i = i + 1;
-                if (cr == 1) {
-                    cr = 0;
-                    if (b != 10) { store8(buf + have + emit, 13); emit = emit + 1; }
-                }
-                if (b == 13) { cr = 1; }
-                else { store8(buf + have + emit, b); emit = emit + 1; }
-            }
-        }
-        total = total + emit;
-        have = have + emit;
+        if (crlf == 1) { n = _lk_crlf(raw, n, buf + have); }
+        total = total + n;
+        have = have + n;
         var off = 0;
         while (have - off >= 64) {
             _lk_block(h, buf + off, w);
@@ -312,11 +344,19 @@ fn _sha256sum_file_lf(path): i64 {
     return _lk_finish(h, buf, have, total, w);
 }
 
+# The SHA-256 of the file at `path` as 64 lowercase hex digits, or 0 with `_sha_fail` set.
+fn _sha256sum_file(path): i64 {
+    return _sha256_file(path, 0);
+}
+
 # 1 when `path`, read with CRLF as LF, hashes to the 64 hex digits at `want` (a CRLF checkout of
-# those bytes), else 0 — also when it cannot be read. CHANGELOG [6.7.12]
+# those bytes), else 0 — also when it cannot be read. A DIAGNOSTIC only: cyrius.lock proves the
+# exact bytes, so this never makes a file verify — when a file that fails its locked hash matches
+# it this way, the failure is named as a CRLF checkout (git's core.autocrlf rewrote lib/ on
+# checkout) with the `.gitattributes` remedy instead of a bare mismatch. CHANGELOG [6.7.12]
 fn _sha_is_crlf_of(path, want): i64 {
     if (want == 0) { return 0; }
-    var fh = _sha256sum_file_lf(path);
+    var fh = _sha256_file(path, 1);
     if (fh == 0) { return 0; }
     return memeq(fh, want, 64);
 }

@@ -1,0 +1,141 @@
+# cli_sha256_digests.tcyr — CROSS-HOST: the CLI's in-process SHA-256 (cbt/deps/sha256.cyr, the
+# digests cyrius.lock records and `deps --verify` / the pinned-snapshot guard compare) on each
+# host's own compiler. 6.7.20 rewrote the compression for the code cycc emits — a rotation reads a
+# DOUBLED word `x | (x << 32)`, a mask is `(v << 32) >> 32`, the rounds run 8 at a time with the
+# words renamed — so a digest now rests on `<<` dropping the bits past 63 and `>>` being a
+# LOGICAL 64-bit shift on every target. Rows: the FIPS 180-4 examples ("", "abc", the 448- and
+# 896-bit messages, a million 'a'); a patterned message at every padding edge (55..65, 119, 120)
+# and at the 32 KiB read boundary (32767..32833), digests from coreutils sha256sum; the CRLF fold
+# (`_sha256_file(p, 1)`, the CRLF-checkout diagnostic): CRLF -> LF, a lone CR kept, a CRLF split
+# across two reads, a CR held to the end of the file; an unreadable path answers 0 with
+# _sha_fail = 2. Fixtures are cwd-relative scratch names (test_scratch), so Windows runs it too.
+# CHANGELOG [6.7.20]
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+#ifndef CYRIUS_TARGET_AGNOS
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+
+# the one CLI helper the hasher prints through (cbt/core.cyr's, without the rest of the CLI)
+fn _ew(s): i64 {
+    sys_write(STDERR_FD, s, strlen(s));
+    return 0;
+}
+
+include "cbt/deps/sha256.cyr"
+
+alloc_init();
+
+var _sd_n = 0;
+
+# Write `len` bytes at `buf` to a fresh scratch file; answers its path.
+fn _sd_file(buf, len): i64 {
+    _sd_n = _sd_n + 1;
+    var nm = alloc(32);
+    memcpy(nm, "cyr_sha_", 8);
+    var dl = fmt_int_buf(_sd_n, nm + 8);
+    store8(nm + 8 + dl, 0);
+    var p = test_scratch(nm);
+    xunlink(p);
+    file_write_all(p, buf, len);
+    return p;
+}
+
+# `want` is the digest of the `len` bytes at `buf` (and, with `crlf` 1, of them read CRLF as LF).
+fn _sd_check(buf, len, crlf, want, what): i64 {
+    var p = _sd_file(buf, len);
+    var got = _sha256_file(p, crlf);
+    if (got == 0) { assert(0, what); xunlink(p); return 0; }
+    assert_streq(got, want, what);
+    xunlink(p);
+    return 0;
+}
+
+# `n` bytes of the pattern byte i = (i * 31 + 7) % 251 (no period that lines up with a block).
+fn _sd_pattern(n): i64 {
+    var b = alloc(n + 1);
+    var i = 0;
+    while (i < n) {
+        store8(b + i, (i * 31 + 7) % 251);
+        i = i + 1;
+    }
+    return b;
+}
+
+# `n` copies of byte `c`, then the `tl` bytes at `tail`.
+fn _sd_fill(n, c, tail, tl): i64 {
+    var b = alloc(n + tl + 1);
+    memset(b, c, n);
+    memcpy(b + n, tail, tl);
+    return b;
+}
+
+test_group("FIPS 180-4 examples");
+_sd_check("", 0, 0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "SHA-256(\"\")");
+_sd_check("abc", 3, 0, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256(\"abc\")");
+_sd_check("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, 0,
+  "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1", "SHA-256 of the 448-bit message");
+# the 896-bit message: the 14 eight-letter windows "abcdefgh", "bcdefghi", .. "nopqrstu" in a row
+var m896 = alloc(113);
+var mj = 0;
+while (mj < 14) {
+    var mk = 0;
+    while (mk < 8) {
+        store8(m896 + mj * 8 + mk, 97 + mj + mk);
+        mk = mk + 1;
+    }
+    mj = mj + 1;
+}
+_sd_check(m896, 112, 0, "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
+  "SHA-256 of the 896-bit message");
+_sd_check(_sd_fill(1000000, 97, "", 0), 1000000, 0,
+  "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0", "SHA-256 of a million 'a'");
+
+test_group("padding edges and the 32 KiB read boundary (patterned bytes; sha256sum's digests)");
+_sd_check(_sd_pattern(55), 55, 0, "e40272620990d5f772101e014a0fe168d9ab13215739a04bdcb4b9cadc303c75", "55 B");
+_sd_check(_sd_pattern(56), 56, 0, "5b3154594d65c2a11e797576e2b4ece47f48373d8acfc0ae2cc3b87ca7adaedc", "56 B");
+_sd_check(_sd_pattern(57), 57, 0, "bd73274967a968a1d4353b4096741c1c880d2356d44c63f0e7916c8efe59bccc", "57 B");
+_sd_check(_sd_pattern(63), 63, 0, "2caeed71c024d190f2f9633bdac2b8f283b1cb86dfe7709023ab70f11f747a1b", "63 B");
+_sd_check(_sd_pattern(64), 64, 0, "3483dc12a3fea6618642162f88124ea56e797597a97483d5ba597a42d98aaf6b", "64 B");
+_sd_check(_sd_pattern(65), 65, 0, "3a513663aae909c328f43e2d74265dc5ec35495c99dfde7b8f9dd37f297dfa40", "65 B");
+_sd_check(_sd_pattern(119), 119, 0, "c06b1fcfb8d206bb4fe8e8cde10de7af236f619ff29c720de0083f7377491fd9", "119 B");
+_sd_check(_sd_pattern(120), 120, 0, "f425d2567f5c636c99335e5e8bb04669475b3b8b6f7523bbabbd11115cef8550", "120 B");
+_sd_check(_sd_pattern(32767), 32767, 0, "6357ad564f415d831d8ce00f78dd236b47a098c57bb19d299264e6455f394c6d",
+  "32767 B");
+_sd_check(_sd_pattern(32768), 32768, 0, "8fab80708e7b47b8fe20405ed8b246ccd72d1d39933b6d2038f04bb5da05fa59",
+  "32768 B");
+_sd_check(_sd_pattern(32769), 32769, 0, "3ac0844681c4f38f332ee0e8aa967f3a334931576cc90bb23c55c6fbbc6556a7",
+  "32769 B");
+_sd_check(_sd_pattern(32831), 32831, 0, "f6ce9eb2e749d7ff7414f404160dd8ed6f4dcf0cc481658068721495ddd04673",
+  "32831 B");
+_sd_check(_sd_pattern(32832), 32832, 0, "38c225155c1355b52e523b4644b3a903a49d890b83c2769822f19a4f3c9a68b7",
+  "32832 B");
+_sd_check(_sd_pattern(32833), 32833, 0, "ebe97201a5ce7e5fe26bdd463bf881b31a42f5be7b145033b1e7d9b91ded62b5",
+  "32833 B");
+
+test_group("the CRLF fold (the CRLF-checkout diagnostic)");
+_sd_check("a\r\nb\r\n", 6, 1, "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2",
+  "CRLF reads as LF: the digest of \"a\\nb\\n\"");
+_sd_check("a\rb\r", 4, 1, "95214dcabd7c592744f2ed461262a22b05fc1b2fd6f332bc83d0acf23193f15b",
+  "a lone CR is kept, also as the last byte");
+_sd_check("\r\r\n", 3, 1, "7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6",
+  "CR CR LF reads as CR LF");
+_sd_check(_sd_fill(32767, 120, "\r\nend", 5), 32772, 1,
+  "fc074a7835490384b489243e1b8c4707df8048bc81dfbedc33ec3e79c5b77510",
+  "a CRLF split across the two 32 KiB reads reads as one LF");
+_sd_check(_sd_fill(32767, 120, "\r", 1), 32768, 1,
+  "b50041f9b236bd6bf271e1a51e7d45b4b95b164da89bf7d5d04d7c364a8f3ea0",
+  "a CR held at the end of a full read is written at the end of the file");
+_sd_check("a\r\nb\r\n", 6, 0, "58055bdcc73787eb88c78d36f0b4939e9c5dc1c3ad17e25cc85a6833cf1a0cab",
+  "without the fold the CRLF bytes are hashed as they are");
+
+test_group("an unreadable path");
+var nf = test_scratch("cyr_sha_absent");
+xunlink(nf);
+assert_eq(_sha256sum_file(nf), 0, "a missing file answers 0");
+assert_eq(_sha_fail, 2, "... with _sha_fail = 2");
+#endif
+var r = assert_summary();
+syscall(SYS_EXIT, r);
