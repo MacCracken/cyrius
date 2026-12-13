@@ -162,11 +162,14 @@ fn _stmt_call_pair(S, noff): i64 {
 # bare expression statement (result dropped). Called BEFORE the call is parsed, so the line
 # is the call site's, not the trailing ';'. Shared by the `IDENT (` statement arm and the
 # bare explicit-generic statement (`_stmt_explicit_generic`). CHANGELOG [6.6.12]
+# A call that is the operand of a postfix `?` (`f(..)?;`, `g<T>(..)?;`) is not discarded: `?` reads the tag and
+# propagates the Err, so it is silent, as `s.m(..)?;` was. CHANGELOG [6.7.20]
 fn _must_use_warn(S, noff): i64 {
     var _mu_fi = FINDFN(S, noff);
     if (_mu_fi >= 0) {
         var _mu_flags = GFLG(S, _mu_fi);
         if (_mu_flags & 1 != 0) {
+            if (_mu_qmark(S) == 1) { return 0; }
             if (_warn_seen(GTI(S), "_must_use_warn", _mu_fi * 31 + noff) == 1) { return 0; }   # 6.7.15: once
             _ew("warning:", 8);
             _err_head(S);
@@ -175,6 +178,14 @@ fn _must_use_warn(S, noff): i64 {
             _ew("' is discarded\n", 15);
         }
     }
+    return 0;
+}
+# 1 = the call whose callee name is the token before the cursor (`f(`, `g<..>(`) is followed by a postfix `?`. The
+# method and paren arms call `_must_use_warn` past the call's `)`, only when `;` follows: no name there, so 0.
+fn _mu_qmark(S): i64 {
+    var o = _gcall_open(S, GTI(S) - 1);
+    if (o < 0) { return 0; }
+    if (TOKTYP(S, _call_close(S, o) + 1) == 124) { return 1; }
     return 0;
 }
 

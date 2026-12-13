@@ -314,6 +314,93 @@ syscall(SYS_EXIT, r);
 EOF
 chk "SP1 (methods, a nested receiver, the zone, after the first statement)" sp1.cyr "assigning non-pointer to typed pointer" 0 112
 
+# MU (6.7.20; issues/2026-11-16-must-use-warns-on-question-mark-propagation.md): a call that is the operand of a postfix
+# `?` is not a discarded result — `?` reads the tag and propagates the Err — so `f(x)?;`, `g<i64>(x)?;` and an inferred
+# `g(x)?;` on a #must_use fn are silent, as `s.m(x)?;` already was. MU0 the filed program verbatim (after the line
+# standing in for the manifest's syscalls prelude: `sys_exit_group`); MU1 every `?` statement form beside the bare
+# `f(x);` / `g<i64>(x);` / `g(x);` / `s.m(x);` controls, which still warn at their own lines. With the fix reverted
+# (the lane's compiler before it, `_mu_qmark` absent): MU0 RED (13:10 warns) and MU1 RED (22:10 23:9 24:9 warn too).
+# chkl <row> <file> <needle> <want `L:C` list> <want exit>: exactly those lines carry the needle
+chkl() {
+  rc=0; "$CC" < "$D/$2" > "$D/$2.bin" 2> "$D/$2.err" || rc=$?
+  [ "$rc" = 0 ] || { bad "$1: did not compile (rc $rc): $(grep -m1 error "$D/$2.err")"; return; }
+  : > "$D/$2.want"
+  for lc in $4; do echo "$lc" >> "$D/$2.want"; done
+  grep -- "$3" "$D/$2.err" | sed -n 's/^warning:<source>:\([0-9]*:[0-9]*\):.*/\1/p' > "$D/$2.got" || true
+  cmp -s "$D/$2.got" "$D/$2.want" || { bad "$1: '$3' at $(tr '\n' ' ' < "$D/$2.got")want $4"; return; }
+  chmod +x "$D/$2.bin"; x=0; "$D/$2.bin" > /dev/null 2>&1 || x=$?
+  [ "$x" = "$5" ] || bad "$1: ran to $x, want $5"
+}
+{ echo 'include "lib/syscalls.cyr"'; cat <<'EOF'
+include "lib/result.cyr"
+
+# Refuses a negative x with Err(7).
+#must_use
+fn check(x): Result {
+    if (x < 0) { return Err(7); }
+    return Ok(0);
+}
+
+# check(x)?, then Ok(x + 1): Rust's `check(x)?; Ok(x + 1)`.
+fn outer(x): Result {
+    check(x)?;
+    return Ok(x + 1);
+}
+
+fn main(): i64 {
+    var t, v = outer(0 - 5);
+    var t2, v2 = outer(3);
+    if (is_err_result(t) == 1 && v == 7 && is_ok(t2) == 1 && v2 == 4) { return 0; }
+    return 1;
+}
+var rc = main();
+sys_exit_group(rc);
+EOF
+} > "$D/mu0.cyr"
+chkl "MU0 (the filed program: check(x)?; on a #must_use fn)" mu0.cyr "is discarded" "" 0
+cat > "$D/mu1.cyr" <<'EOF'
+include "lib/result.cyr"
+#must_use
+fn check(x): Result {
+    if (x < 0) { return Err(7); }
+    return Ok(0);
+}
+#must_use
+fn gchk<T>(x: T): Result {
+    if (x < 0) { return Err(8); }
+    return Ok(0);
+}
+struct St { a; }
+impl St {
+    #must_use
+    fn chk(self, x): Result {
+        if (x < 0) { return Err(9); }
+        return Ok(0);
+    }
+}
+fn q(x): Result {
+    var s = St { 1 };
+    check(x)?;
+    gchk<i64>(x)?;
+    gchk(x)?;
+    s.chk(x)?;
+    return Ok(x + 1);
+}
+fn bare(x): Result {
+    var s = St { 1 };
+    check(x);
+    gchk<i64>(x);
+    gchk(x);
+    s.chk(x);
+    return Ok(x);
+}
+var t, v = q(0 - 1);
+var t2, v2 = q(4);
+var t3, v3 = bare(0 - 1);
+syscall(60, v + v2 * 10 + v3 * 0);
+EOF
+chkl "MU1 (f(x)?; g<i64>(x)?; g(x)?; s.m(x)?; silent; the bare calls warn)" mu1.cyr "is discarded" "30:10 31:9 32:9 33:13" 57
+
 # ── the five-leg rows (6.7.16) ────────────────────────────────────────────────────────────────────
 # `fw5` compiles a row on x86_64, PE and Mach-O (the env legs of $CC) and on the aarch64 / cx compilers built from this
 # tree, and wants rc 0, a binary, and EXACTLY its typed-pointer warning lines (`L:C` each; no other error or warning
@@ -496,5 +583,5 @@ fw5 "SF3 (controls: an i64 field, wrapped too, and a value its parentheses do no
 [ "$F5N" -ge 20 ] || bad "SF: the five-leg rows ran $F5N row-legs (floor 20)"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL false_warnings_valid_shapes: $fail row(s) red"; exit 1; fi
-echo "PASS false_warnings_valid_shapes: fns in top-level blocks are not 'undefined' (a fn defined nowhere still is); a same-typed global / Str method / Str field (nested too) assigned into a typed local is not 'non-pointer' (int, foreign struct, i64 field and i64 method still are); \`*pp\` of a \`**T\` is a \`*T\` (D9 (a)); \`(0)\` wrapped whole is the null literal; a \`: Str\` call into a \`*Str\` is its pointer, and so are a \`: Str\` field, a \`Str\` name, a call's \`Str\` field or method, each wrapped whole (five legs)"
+echo "PASS false_warnings_valid_shapes: fns in top-level blocks are not 'undefined' (a fn defined nowhere still is); a same-typed global / Str method / Str field (nested too) assigned into a typed local is not 'non-pointer' (int, foreign struct, i64 field and i64 method still are); \`*pp\` of a \`**T\` is a \`*T\` (D9 (a)); \`(0)\` wrapped whole is the null literal; a \`: Str\` call into a \`*Str\` is its pointer, and so are a \`: Str\` field, a \`Str\` name, a call's \`Str\` field or method, each wrapped whole (five legs); \`f(x)?;\` / \`g<T>(x)?;\` on a #must_use fn is not 'discarded' (a bare \`f(x);\` still is)"
 exit 0
