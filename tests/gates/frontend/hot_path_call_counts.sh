@@ -34,6 +34,29 @@
 #      Row N's entry against itself with a `#@srcline` line in front (the scan stops there): the parent's
 #      difference was 148,692 PP_LEXST calls and no `_pp_run`; the tree's 7,996 and 6,000. Bound: under one
 #      PP_LEXST per 10 bytes, at least one `_pp_run` per line.
+#   B, X, H, V, Y, Z (6.7.20) the other text walks with the same per-byte machine, met fixing R2 / M — each skips the
+#      machine for a byte that cannot move it, and steps a run where nothing else is asked per byte:
+#      B  `_bnd_scan` (src/frontend/lex/pp/preprocess.cyr), on an entry that holds `#bounds`: row N's entry with
+#         `#bounds` in front (CYRIUS_BOUNDS=0) against row N's — with `_bnd_entry_start`'s `_pp_mod_scan` — the parent
+#         156,708 PP_LEXST calls and 6,005 `_pp_run`, the tree 16,004 and 12,007. Bound: under one PP_LEXST per 8
+#         bytes, at least two `_pp_run` per line.
+#      X  PP_MACRO_PASS (pass.cyr), on a unit with a function-like `#define`: the machine (guarded only — no run: a
+#         macro's name may start at any byte), and PP_MACRO_START asked only for an A-Z byte (its own first test).
+#         Row N's entry, which has no capital letter, with `#define F(a) a` in front: the parent 148,721 PP_LEXST and
+#         148,717 PP_MACRO_START calls, the tree 8,006 and 0. Bound: under one PP_LEXST per 10 bytes, under one
+#         PP_MACRO_START per 10 lines.
+#      H  PP_IS_HOST_ONLY (include.cyr), the first 4,096 bytes of each file the entry includes: row P's file included
+#         by the entry against the same file through a one-line file — the parent 4,059 PP_LEXST calls, the tree 163.
+#         Bound: under 1,024.
+#      V  PP_PARSE_STRUCT_DEF's copy of a `#derive`d struct (derive.cyr; guarded only — a brace is counted at its
+#         byte): a struct of 2,000 comment lines with and without `#derive(accessors)` — the parent 101,028, the
+#         tree 115. Bound: under one PP_LEXST per 10 bytes.
+#      Y  `_esx_rg_scan` (src/backend/aarch64/emit.cyr), the aarch64 compiler's walk to each syscall site: the cross
+#         compiler in the coverage mode on row N's entry against the x86 compiler — the parent 148,713 PP_LEXST and
+#         0 `_pp_run`, the tree 8,002 and 6,002.
+#      Z  PP_A64_NATIVE_AT (directive.cyr), asked from 0 for a raw syscall literal the aarch64 table renumbers: row
+#         N's entry with `syscall(102)` before its exit — the parent 148,731 and 3, the tree 8,002 and 6,006.
+#         Y and Z: under one PP_LEXST per 10 bytes, at least one `_pp_run` per line.
 #   P  the preprocessor's walks over included text: PP_IFDEF_PASS skips blanks (PP_SKIP_WS) only at a line start,
 #      not from every byte, and it and PP_NEUT_FMARK advance the lexical machine (PP_LEXST) only for a byte that can
 #      move it (`"` `#` `'` in code, the newline in a comment — directive.cyr above PP_LEXST_INSTR). A self-compile
@@ -151,6 +174,9 @@
 # R2 / M (6.7.20, the lane review): the parent of the fix -> RED on both (148,696 PP_LEXST_INSTR and 3 `_pp_copy`;
 # 148,692 PP_LEXST and -1 `_pp_run`); PP_REF_PASS's run copy removed (the guard kept) -> RED on R2 (`_pp_copy`);
 # `_pp_mod_scan`'s run step removed (the guard kept) -> RED on M (`_pp_run`).
+# B / X / H / V / Y / Z (6.7.20): the parent of the fix -> RED on all six (the counts in the rows above); each run
+# step removed with its guard kept -> RED on its row's `_pp_run` bound (B 6,005, Y 0, Z 4); PP_MACRO_START asked at
+# every byte again -> RED on X (148,717 calls).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=hot_path_call_counts
@@ -244,6 +270,85 @@ else
     set -- $CS; dL=$((nL - $1)); dR=$((nR - $4))
     if [ "$dL" -ge $((NB / 10)) ] || [ "$dR" -lt "$NL" ]; then echo "FAIL: $G [M]: _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 10))), $dR _pp_run calls (bound: at least $NL, one per line)"; FAIL=1
     else echo "  ok [M] _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls, $dR runs stepped for $NL lines"; fi
+    # B / X: row N's entry with `#bounds` (`_bnd_scan`, and `_bnd_entry_start`'s `_pp_mod_scan`; the mode turned off
+    # by CYRIUS_BOUNDS=0 so the program is the same) or a function-like `#define` (PP_MACRO_PASS) in front.
+    { printf '#bounds\n'; cat "$D/n.cyr"; } > "$D/nb.cyr"
+    { printf '#define F(a) a\n'; cat "$D/n.cyr"; } > "$D/nx.cyr"
+    export CYRIUS_BOUNDS=0; CB=$(pcount nb.cyr); unset CYRIUS_BOUNDS
+    CX=$(pcount nx.cyr); XS=$(count PP_MACRO_START)
+    if [ "$CB" = x ] || [ "$CX" = x ]; then echo "FAIL: $G [B/X]: row N's entry with #bounds or a #define did not compile to its exit ($CB / $CX)"; FAIL=1
+    else
+        set -- $CB; dL=$(($1 - nL)); dR=$(($4 - nR))
+        if [ "$dL" -ge $((NB / 8)) ] || [ "$dR" -lt $((NL * 2)) ]; then echo "FAIL: $G [B]: _bnd_scan + _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 8))), $dR _pp_run calls (bound: at least $((NL * 2)), one per line each)"; FAIL=1
+        else echo "  ok [B] _bnd_scan + _pp_mod_scan over a $NB-byte entry: $dL PP_LEXST calls, $dR runs stepped"; fi
+        set -- $CX; dL=$(($1 - nL))
+        if [ "$dL" -ge $((NB / 10)) ] || [ "$XS" -ge $((NL / 10)) ]; then echo "FAIL: $G [X]: PP_MACRO_PASS over a $NB-byte entry with no capital letter: $dL PP_LEXST calls (bound $((NB / 10))), $XS PP_MACRO_START calls (bound $((NL / 10)))"; FAIL=1
+        else echo "  ok [X] PP_MACRO_PASS over a $NB-byte entry: $dL PP_LEXST calls, $XS PP_MACRO_START calls"; fi
+    fi
+fi
+
+# ── H: PP_IS_HOST_ONLY reads the first 4,096 bytes of each file the entry includes ───────────────────────────
+# Row P's 4,000-line file included by the entry (the scan runs) against the same file included through a one-line
+# file (the scan reads that file instead). The other walks over the file's bytes are the same in both.
+mkdir -p "$D/h"
+awk 'BEGIN { for (i = 0; i < 2000; i++) { printf "# the note on g%d, a comment the walks pass over\n", i
+                                          printf "var g%d = %d;   # and a trailing one\n", i, i } }' > "$D/h/inc.cyr"
+printf 'include "inc.cyr"\n' > "$D/h/mid.cyr"
+printf 'include "inc.cyr"\nsyscall(60, g1999 & 255);\n' > "$D/h/d.cyr"
+printf 'include "mid.cyr"\nsyscall(60, g1999 & 255);\n' > "$D/h/i.cyr"
+hcount() {  # hcount <file in $D/h>: its PP_LEXST calls, or x
+    rm -f "$D/cov.txt"
+    hrc=0; (cd "$D/h" && "$D/cc_cov" < "$1" > prog 2> prog.err) || hrc=$?
+    if [ ! -s "$D/cov.txt" ] || [ "$hrc" -ne 0 ]; then echo x; return; fi
+    chmod +x "$D/h/prog"; xrc=0; "$D/h/prog" || xrc=$?
+    if [ "$xrc" -ne $((1999 & 255)) ]; then echo x; return; fi
+    count PP_LEXST
+}
+HD=$(hcount d.cyr); HI=$(hcount i.cyr)
+if [ "$HD" = x ] || [ "$HI" = x ]; then echo "FAIL: $G [H]: the direct / indirect include programs did not compile to their exit ($HD / $HI)"; FAIL=1
+elif [ $((HD - HI)) -ge 1024 ]; then echo "FAIL: $G [H]: PP_IS_HOST_ONLY over 4,096 bytes: $((HD - HI)) PP_LEXST calls (bound 1,024)"; FAIL=1
+else echo "  ok [H] PP_IS_HOST_ONLY over 4,096 bytes: $((HD - HI)) PP_LEXST calls (bound 1,024)"; fi
+
+# ── V: a `#derive` copies its struct's text with the machine skipped for a byte that cannot move it ──────────────
+for v in 0 1; do
+    awk -v d=$v 'BEGIN { if (d) print "#derive(accessors)"; else print "# no derive"; print "struct P {"
+                         for (i = 0; i < 2000; i++) printf "    # field note %d: a comment the copy walks over\n", i
+                         print "    a: i64;"; print "}"; print "syscall(60, 7);" }' > "$D/v$v.cyr"
+done
+V0=x; V1=x
+if run "$D/v0.cyr"; then V0=$(count PP_LEXST); fi
+if run "$D/v1.cyr"; then V1=$(count PP_LEXST); chmod +x "$D/prog"; vrc=0; "$D/prog" || vrc=$?; [ "$vrc" -eq 7 ] || V1=x; fi
+VB=$(wc -c < "$D/v1.cyr" | tr -d ' ')
+if [ "$V0" = x ] || [ "$V1" = x ]; then echo "FAIL: $G [V]: the derive programs did not compile to exit 7"; FAIL=1
+elif [ $((V1 - V0)) -ge $((VB / 10)) ]; then echo "FAIL: $G [V]: PP_PARSE_STRUCT_DEF over a $VB-byte struct: $((V1 - V0)) PP_LEXST calls (bound $((VB / 10)))"; FAIL=1
+else echo "  ok [V] PP_PARSE_STRUCT_DEF over a $VB-byte struct: $((V1 - V0)) PP_LEXST calls (bound $((VB / 10)))"; fi
+
+# ── Y / Z: the aarch64 backend's region scans (`_esx_rg_scan`, PP_A64_NATIVE_AT) ─────────────────────────────────
+# The cross compiler in the coverage mode, on row N's entry: the preprocessor is the x86 compiler's, so the extra
+# PP_LEXST calls are `_esx_rg_scan`'s walk to the closing syscall (Y); a raw `syscall(102)` (x86 getuid) before it
+# asks PP_A64_NATIVE_AT, which walks the entry from 0 (Z).
+(cd "$ROOT" && CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE="$D/cov.txt" "$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2> "$D/cc_a64.err") || true
+{ sed '$d' "$D/n.cyr"; printf 'var u = syscall(102);\nsyscall(60, m1999 & 255);\n'; } > "$D/nw.cyr"
+acount() {  # acount <file in $D>: "PP_LEXST _pp_run" compiling it for aarch64, or x
+    rm -f "$D/cov.txt"
+    arc=0; (cd "$D" && "$D/cc_a64" < "$1" > aprog 2> aprog.err) || arc=$?
+    if [ ! -s "$D/cov.txt" ] || [ "$arc" -ne 0 ] || [ ! -s "$D/aprog" ]; then echo x; return; fi
+    echo "$(count PP_LEXST) $(count _pp_run)"
+}
+if [ ! -s "$D/cc_a64" ]; then echo "FAIL: $G [Y/Z]: the coverage-mode build of src/main_aarch64.cyr produced nothing"; sed -n 1,5p "$D/cc_a64.err"; FAIL=1
+else
+    chmod +x "$D/cc_a64"
+    AN=$(acount n.cyr); AW=$(acount nw.cyr)
+    if [ "$AN" = x ] || [ "$AW" = x ] || [ "$CN" = x ]; then echo "FAIL: $G [Y/Z]: row N's entry did not compile for aarch64 ($AN / $AW)"; FAIL=1
+    else
+        set -- $CN; xL=$1; xR=$4
+        set -- $AN; aL=$1; aR=$2; dL=$((aL - xL)); dR=$((aR - xR))
+        if [ "$dL" -ge $((NB / 10)) ] || [ "$dR" -lt "$NL" ]; then echo "FAIL: $G [Y]: _esx_rg_scan over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 10))), $dR _pp_run calls (bound: at least $NL)"; FAIL=1
+        else echo "  ok [Y] _esx_rg_scan over a $NB-byte entry: $dL PP_LEXST calls, $dR runs stepped"; fi
+        set -- $AW; dL=$(($1 - aL)); dR=$(($2 - aR))
+        if [ "$dL" -ge $((NB / 10)) ] || [ "$dR" -lt "$NL" ]; then echo "FAIL: $G [Z]: PP_A64_NATIVE_AT over a $NB-byte entry: $dL PP_LEXST calls (bound $((NB / 10))), $dR _pp_run calls (bound: at least $NL)"; FAIL=1
+        else echo "  ok [Z] PP_A64_NATIVE_AT over a $NB-byte entry: $dL PP_LEXST calls, $dR runs stepped"; fi
+    fi
 fi
 
 # ── P: the preprocessor's per-byte walks ─────────────────────────────────────────────────────────────────────

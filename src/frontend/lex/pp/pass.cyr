@@ -869,8 +869,11 @@ fn PP_MACRO_PASS(S): i64 {
         var c = load8(S + _SRCB + ip);
         var expanded = 0;
         # v6.6.6 — an upper-case byte is not enough: it must START an identifier and
-        # must not be inside a string literal. See PP_MACRO_START.
-        if (PP_MACRO_START(S, ip, lst) == 1) {
+        # must not be inside a string literal. See PP_MACRO_START. Its own first byte test (A-Z) is asked here first,
+        # so a byte that cannot start a macro's name makes no call. CHANGELOG [6.7.20]
+        var ms = 0;
+        if (c >= 65) { if (c <= 90) { ms = PP_MACRO_START(S, ip, lst); } }
+        if (ms == 1) {
             var mmi = PP_FIND_MACRO(S, ip);
             if (mmi >= 0) {
                 # v6.6.6 — the `(` probe (was an inline loop here) plus the
@@ -899,7 +902,13 @@ fn PP_MACRO_PASS(S): i64 {
             if (ip >= _xm_next) { _xm_adv(ip, op, 0); }   # 6.7.17
             store8(out + op, c);
             op = op + 1;
-            if (load8(S + _SRCB + ip) == 35) { lst = PP_LEXST_AT(S + _SRCB, ip, bl, lst); } else { lst = PP_LEXST(lst, load8(S + _SRCB + ip)); }
+            # A byte that cannot move the machine skips it (directive.cyr, above PP_LEXST_INSTR). No run is copied
+            # whole here: PP_MACRO_START asks at every byte whether an invocation starts. CHANGELOG [6.7.20]
+            var adv = 1;
+            if (lst == 0) { if (c != 34) { if (c != 35) { if (c != 39) { adv = 0; } } } } elif (lst == 3) { if (c != 10) { adv = 0; } }
+            if (adv == 1) {
+                if (load8(S + _SRCB + ip) == 35) { lst = PP_LEXST_AT(S + _SRCB, ip, bl, lst); } else { lst = PP_LEXST(lst, load8(S + _SRCB + ip)); }
+            }
             ip = ip + 1;
         }
     }

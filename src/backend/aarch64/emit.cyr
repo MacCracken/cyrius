@@ -2314,9 +2314,15 @@ fn _esx_rg_scan(S, rb, off): i64 {
             }
             if (PP_NEUT_BOLMARK(base, i, n) == 1) { _esx_rg_file(rb, base, i + 8, n); }
         }
-        if (c == 35) { st = PP_LEXST_AT(base, i, n, st); } else { st = PP_LEXST(st, c); }
-        if (c == 10) { bol = 1; } else { bol = 0; }
+        # A byte that cannot move the machine skips it, and inside a line the run that cannot move it is stepped over
+        # whole, never past `off` (lex/pp/directive.cyr, above PP_LEXST_INSTR and `_pp_code_end`). CHANGELOG [6.7.20]
+        var adv = 1;
+        if (st == 0) { if (c != 34) { if (c != 35) { if (c != 39) { adv = 0; } } } } elif (st == 3) { if (c != 10) { adv = 0; } }
+        if (adv == 1) {
+            if (c == 35) { st = PP_LEXST_AT(base, i, n, st); } else { st = PP_LEXST(st, c); }
+        }
         i = i + 1;
+        if (c == 10) { bol = 1; } else { bol = 0; i = _pp_run(base, i, off, st, 0); }
     }
     store64(rb, i); store64(rb + 8, st); store64(rb + 16, bol);
     return 0;
