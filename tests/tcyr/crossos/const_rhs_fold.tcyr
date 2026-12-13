@@ -419,6 +419,15 @@ fn fl_and(x): i64 { if (x & 4) { return 1; } return 0; }
 fn fl_sub(x): i64 { var y = x - 3; if (y) { return 1; } return 0; }
 fn fl_add(x): i64 { var y = x + 1; if (y) { return 1; } return 0; }
 fn fl_or(x): i64 { var y = x | 0; if (y) { return 1; } return 0; }
+# Field and slot offsets: `add rcx, off` is an imm8 up to 127 and an imm32 from 128 (EADDIMM_X1) — a 20-word
+# struct's fields at 120 / 128 / 152, through a pointer, a local and a literal.
+struct W20 { a0; a1; a2; a3; a4; a5; a6; a7; a8; a9; a10; a11; a12; a13; a14; a15; a16; a17; a18; a19; }
+fn w20_ptr(p: *W20): i64 { p.a15 = 15; p.a16 = 16; p.a19 = 19; return p.a15 * 10000 + p.a16 * 100 + p.a19; }
+fn w20(): i64 {
+    var w = W20 { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 0, 17, 18, 0 };
+    var r = w20_ptr(&w);
+    return r + w.a14 * 1000000 + w.a17 * 100000000 + w.a18;
+}
 fn loop10(): i64 { var i = 0; var s = 0; while (i < 10) { s = s + i; i = i + 1; } return s; }
 fn loop_for(): i64 { var s = 0; for (var i = 0; i < 128; i = i + 1) { s = s + 2; } return s; }
 
@@ -480,6 +489,7 @@ fn tmain(): i64 {
     assert_eq(fl_sub(3) * 10 + fl_sub(4), 1, "y = x - 3; if (y)");
     assert_eq(fl_add(0 - 1) * 10 + fl_add(0), 1, "y = x + 1; if (y)");
     assert_eq(fl_or(0) * 10 + fl_or(8), 1, "y = x | 0; if (y)");
+    assert_eq(w20(), 151619 + 14 * 1000000 + 17 * 100000000 + 18, "fields at 120 / 128 / 152");
     assert_eq(loop10(), 45, "while (i < 10)");
     assert_eq(loop_for(), 256, "for (..; i < 128; ..)");
     return 0;

@@ -23,10 +23,13 @@
 #   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shapes: `70000 * 3` (`mov
 #       eax, a; mov ecx, b; imul`) and `70000 & 3` (`mov eax, a; and rax, b`), neither of them the parser's, fold
 #       and compute (`0 - 1`, `xor eax, eax; sub rax, 1`, is shorter than its movabs and stays; it computes).
+#   (5) a field or slot offset (EADDIMM_X1) is `add rcx, imm8` up to 127 and `imm32` from 128: the row holds no
+#       `48 81 c1` with an immediate under 128, some `48 83 c1`, and its field at byte 128 as `48 81 c1 80 00 00 00`
+#       (an imm8 0x80 would be -128).
 # Mutations (6.7.20), each in a scratch copy: `_kfold_pop` answering 0 -> (1) RED (the row and the compiler hold
 # their shuttles); `_kfold_op` answering 0 -> (1) RED (both hold `mov ecx, K; OP rax, rcx`); no fold under
 # CYRIUS_IR -> (3) RED; ir_const_fold without the IR_LOAD_IMM_X1 arm -> (4) RED (1 fold), without the immediate-
-# form arm -> (4) RED (1 fold). The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
+# form arm -> (4) RED (1 fold); EADDIMM_X1 without its imm8 form -> (5) RED. The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
 # row: the record requires the push, the load and the `mov rcx, rax` to be adjacent, which no construct lands
 # between — they are there for the one that someday does. CHANGELOG [6.7.20]
 set -u
@@ -120,6 +123,21 @@ if build fold "$T/fold.cyr" CYRIUS_IR=3; then
     nf=$(sed -n 's/^ir: .* \([0-9][0-9]*\) folds.*/\1/p' "$T/fold.err" | head -1)
     if [ "$rc" = 0 ] && [ "${nf:-0}" -ge 2 ]; then ok "(4) CYRIUS_IR=3 folds the two ($nf folds) and all three compute"
     else bad "(4) CYRIUS_IR=3: exit $rc (want 0), ${nf:-0} folds (want >= 2)"; fi
+fi
+
+# ── row 5: EADDIMM_X1's imm8 form ──────────────────────────────────────────────────────────────
+if [ -s "$T/$row" ]; then
+    set -- $("$OD" -d "$T/$row" 2> /dev/null | awk '
+        /^ *[0-9a-f]+:/ {
+            sub(/^ *[0-9a-f]+:[ \t]*/, ""); k = split($0, t, /[ \t]+/); s = "";
+            for (j = 1; j <= k; j++) { if (t[j] ~ /^[0-9a-f][0-9a-f]$/) { s = s (s == "" ? "" : " ") t[j] } else { break } }
+            if (s ~ /^48 81 c1 [0-7][0-9a-f] 00 00 00$/) small++;
+            if (s ~ /^48 83 c1 /) short++;
+            if (s == "48 81 c1 80 00 00 00") at128++;
+        }
+        END { print small + 0, short + 0, at128 + 0 }')
+    if [ "$1" = 0 ] && [ "$2" -ge 1 ] && [ "$3" -ge 1 ]; then ok "(5) $row: no add rcx, imm32 under 128, $2 add rcx, imm8, the byte-128 field an imm32"
+    else bad "(5) $row: $1 add rcx, imm32 under 128 (want 0), $2 add rcx, imm8 (want >= 1), $3 add rcx, 0x80 as imm32 (want >= 1)"; fi
 fi
 
 if [ "$fails" = 0 ]; then echo "PASS: const_rhs_fold — a constant right operand reaches rcx without a push / pop, and is the op's immediate"; exit 0; fi
