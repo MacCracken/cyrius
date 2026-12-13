@@ -267,7 +267,7 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 **6.7.18 — the full security audit + the refactor / optimization review (D91)** (0)
 
 
-**6.7.20 — repair release 2: two proposals, 30 issues, the refold, the src/ + cbt/ refactor pass (opened 2026-12-12)** (30)
+**6.7.20 — repair release 2: two proposals, 36 issues (30 at the open, 6 at the wave-1 integration), the refold, the src/ + cbt/ refactor pass (opened 2026-12-12)** (36)
 
 - [`Statfs` names no inode or fragment field, so `df -i` hardcodes offsets](2026-11-03-statfs-names-no-inode-or-fragment-fields.md)
 - [The stdlib has no `sys_fchdir`, and on aarch64 no literal reaches it](2026-11-03-stdlib-has-no-sys-fchdir.md)
@@ -287,6 +287,7 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [The stdlib wraps none of Linux's fd-based mount API (`fsopen` / `fsconfig` / `fsmount` / `move_mount` / `open_tree`) — open](2026-12-06-stdlib-wraps-none-of-the-fd-based-mount-api.md)
 - [`lib/atomic.cyr` has no acquire load: `atomic_load` is a plain `ldr` on aarch64 — open](2026-12-07-atomic-has-no-acquire-load.md)
 - [Frame-trim drops a dead callee-saved restore but keeps its save — open](2026-12-07-frame-trim-keeps-dead-callee-saved-saves.md)
+- [Zero-initialised globals are written into the executable as zero bytes — open](2026-12-07-zero-initialised-globals-are-written-into-the-file.md)
 - [A second `#else` in one conditional, or an `#elif` after its `#else`, is accepted silently, and the arm after it never compiles — open](2026-12-09-a-second-else-or-an-elif-after-else-is-accepted-silently.md)
 - [`#deprecated` and `#assert` messages are printed with their control bytes raw, so a message can forge a diagnostic line — open](2026-12-09-deprecated-and-assert-messages-print-control-bytes-raw.md)
 - [A lock-writing resolve re-hashes an edited `lib/` file outside its footprint, and says the lock keeps it — open](2026-12-09-deps-relocks-an-edited-lib-file-outside-the-footprint.md)
@@ -299,6 +300,11 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [sandhi's own `fuzz/fz_driver.cyr` still forks with a private `alloc(16)` page when MAP_SHARED is refused (cx: `digest 0`, a failing case named `case -1`), prints a digest for a run a case ended with exit 0, and does not compile for agnos — open (fold repo)](2026-12-11-sandhi-fz-driver-private-page-fork-and-exit-zero-digest.md)
 - [sigil `sha_ni_available` reads CPUID leaf 7 without checking the maximum basic leaf — a capped leaf can make it run the SHA-NI self-test on a CPU without SHA-NI (SIGILL) — open](2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md)
 - [A struct may declare two fields of the same name — `struct D { x; x; }` compiles, and `#derive` reads only the first — open](2026-12-11-struct-duplicate-field-name-compiles.md)
+- [bayan's TOML reader refuses a long float with a 7-digit exponent that `f64_parse_n` now reads exactly — open](2026-12-12-bayan-toml-refuses-long-float-f64-parse-n-now-reads.md)
+- [A cx guest has no environment on a macOS or Windows host: `env_block` / `getenv` / `path_which` answer 0](2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md)
+- [`CYRIUS_TARGET_EFI=1` accepts a ProcessPrng / ws2_32 / shell32 / dxgi syscall reroute at rc 0 — the image calls through an IAT slot that does not exist — open](2026-12-12-efi-target-accepts-non-kernel32-reroutes.md)
+- [`#pe_import("user32.dll", "MessageBoxA")` imports MessageBoxA from kernel32.dll at rc 0 — the program cannot load on Windows — open](2026-12-12-pe-import-ignores-its-dll-argument.md)
+- [Nine PE syscall stubs answer -1 (EPERM) where the guide says a wrapper with no route declines with -38](2026-12-13-pe-syscall-stubs-answer-eperm-not-enosys.md)
 
 **6.7.21 — repair release 3; the stdlib pass P0 – P2a and the test-suite pass A – C (roadmap.md, D5 of 6.7.20)** (6)
 
@@ -334,7 +340,7 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [`cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible](2026-10-08-poison-guard-pages-unbuilt.md)
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 
-**Unplaced** (59)
+**Unplaced** (58)
 
 - [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
 - [sigil (the crypto / trust fold) has no runtime logging: none of its 68 `src/` files calls sakshi](2026-10-12-sigil-has-no-runtime-logging.md)
@@ -377,7 +383,6 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [`CYRIUS_DCE=1` keeps a global that only dead fns use — open](2026-12-07-dce-keeps-globals-only-dead-fns-use.md)
 - [`CYRIUS_DCE=1` keeps a fn whose address is taken only inside a dead fn — open](2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md)
 - [The runtime never reopens a closed fd 0, 1 or 2 at start, even in a set-id exec — open](2026-12-07-runtime-does-not-reopen-closed-std-fds-at-start.md)
-- [Zero-initialised globals are written into the executable as zero bytes — open](2026-12-07-zero-initialised-globals-are-written-into-the-file.md)
 - [lib/async has no park with a deadline: a task parked on a quiet socket is never woken — open](2026-12-08-async-has-no-park-with-a-deadline.md)
 - [lib/hashmap has no lookup that returns the stored key, and its entry layout is not part of the contract — open](2026-12-08-hashmap-has-no-get-key-and-entry-layout-is-private.md)
 - [Native TLS: with a deadline set there is no inactivity timeout, and no way to ask whether plaintext is held — open](2026-12-08-native-tls-has-no-idle-timeout-beside-the-deadline.md)

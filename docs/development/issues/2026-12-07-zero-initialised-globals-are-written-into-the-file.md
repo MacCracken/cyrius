@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-07, with
 [`repros/2026-12-07-zero-initialised-globals-are-written-into-the-file.sh`](repros/2026-12-07-zero-initialised-globals-are-written-into-the-file.sh).
-**Placement:** Unplaced — filed by sakshi for triage.
+**Placement:** 6.7.20 — repair release 2 (zbss lane, wave 2, unit Z2: the user chose the full wave 2, D18, 2026-12-13; was: Unplaced — filed by sakshi for triage) — never 7.x.
 **Discovered:** 2026-12-07, sakshi 2.6.1's P(-1) audit (size and performance lens).
 **Severity:** Low — no wrong value; a file-size cost. Every byte of every global is a byte in the file, zero or not.
 **Affects:** cyrius 6.7.18 (the repro), x86_64 and aarch64 ELF executables. The kernel writers write the zeros the
