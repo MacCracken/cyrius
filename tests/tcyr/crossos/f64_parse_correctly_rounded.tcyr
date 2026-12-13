@@ -9,11 +9,12 @@
 #   * tier 3 (exact decimal) on i64 `/` digit arithmetic and on large stack
 #     locals (dg[800], tmp[832]) — the PE frame and the aarch64 frame both carry them.
 # The tcyr/math corpus test (tests/tcyr/math/f64_parse_rounding.tcyr) checks 8,064 vectors
-# but reads data files and runs on x86 only; this file is self-contained so the hosts run
-# it. Every expected value is Python float() (strtod), hard-coded: the filed rows of issue
-# 2026-09-30 (9 wrong + 3 controls on 6.6.12), the subnormal seam, both ends of the normal
-# range, exact ties, an input just above a tie, and inputs longer than tier 3's 800-digit
-# capacity, where only "is any nonzero digit dropped" decides the tie.
+# from data files; this file is self-contained, so the cross-host subset
+# (CYRIUS_CROSS_OS_FULL=0) runs it too. Every expected value is Python float() (strtod),
+# hard-coded: the filed rows of issue 2026-09-30 (9 wrong + 3 controls on 6.6.12), the
+# subnormal seam, both ends of the normal range, exact ties, an input just above a tie,
+# and inputs longer than tier 3's 800-digit capacity, where only "is any nonzero digit
+# dropped" decides the tie.
 
 include "lib/alloc.cyr"
 include "lib/string.cyr"

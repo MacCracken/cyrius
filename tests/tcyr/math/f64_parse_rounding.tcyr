@@ -138,7 +138,8 @@ fn _fpr_two_decimals() {
         store8(tb + w, 48 + fp % 10); w = w + 1;
         store8(tb + w, 0);
         var got = f64_parse(tb);
-        if (got != f64_div(f64_from(n), f64_from(100))) {
+        var want = f64_div(f64_from(n), f64_from(100));   # compared as bits, both i64-boxed
+        if (got != want) {
             if (bad < 3) { _fpr_out("  WRONG "); _fpr_out(tb); _fpr_out("\n"); }
             bad = bad + 1;
         }
@@ -153,7 +154,8 @@ fn _fpr_two_decimals() {
         }
         n = n + 1;
     }
-    assert_eq(bad, 0, "two-decimal literals that differ from n / 100 (or where f64_parse_n / bayan_f64_parse disagree)");
+    assert_eq(bad, 0,
+      "two-decimal literals that differ from n / 100 (or where f64_parse_n / bayan_f64_parse disagree)");
     assert_eq(n, 10000, "two-decimal literal count");
     return 0;
 }
@@ -290,7 +292,8 @@ _fpg_nomap = 1;
 var _fpg = 0;
 var _fpg_noms = "  SKIP (cx / agnos): no mmap, so no PROT_NONE guard page: the rows check values only\n";
 if (_fpg_nomap == 1) {
-    assert_eq(cyr_mmap(0, 131072, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0), 0 - 1, "cyr_mmap refuses on cx / agnos (-1): why there is no guard page");
+    assert_eq(cyr_mmap(0, 131072, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0), 0 - 1,
+      "cyr_mmap refuses on cx / agnos (-1): why there is no guard page");
     _fpg = alloc(131072);
     assert_gt(_fpg, 0, "the rows' memory (alloc)");
     sys_write(1, _fpg_noms, strlen(_fpg_noms));
@@ -306,7 +309,8 @@ if (_fpg_nomap == 1) {
     # there they check the values, not the bound. CHANGELOG [6.7.12]
     var _fpg_skip = "  SKIP (windows): no PROT_NONE guard page (cyr_mprotect declines): the rows check values only\n";
     sys_write(1, _fpg_skip, strlen(_fpg_skip));
-    assert_eq(cyr_mprotect(_fpg + 65536, 65536, 0), 0 - 38, "cyr_mprotect declines on Windows (-38): why there is no guard page");
+    assert_eq(cyr_mprotect(_fpg + 65536, 65536, 0), 0 - 38,
+      "cyr_mprotect declines on Windows (-38): why there is no guard page");
     #endif
 }
 fn _fpg_row(s, want) {
