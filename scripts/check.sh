@@ -431,7 +431,9 @@ unset CYRIUS_LOCAL CYRIUS_LOCKED CYRIUS_LIB_OVERLAY
 # sets it itself.
 # 6.7.10 — CYRIUS_COVERAGE too: an inherited execution-coverage mode would instrument (or, with no
 # CYRIUS_COVERAGE_FILE, refuse) every compile below. CHANGELOG [6.7.10]
-unset CYRIUS_BOUNDS CYRIUS_COVERAGE
+# 6.7.20 — CYRIUS_DCE and CYRIUS_PIE too, the two other compile() modes that change what cycc
+# emits: an inherited one built a compacted / position-independent compiler. CHANGELOG [6.7.20]
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE
 # 6.7.8 — the allocator poison mode is the other way round: an inherited CYRIUS_POISON STAYS for
 # the suite (`CYRIUS_POISON=1 sh scripts/check.sh` compiles every test in the poison mode), but
 # never reaches a SELF-BUILD. The compiler and the toolchain include lib/alloc.cyr, which reads it
@@ -2693,8 +2695,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
 # resolve keeps such a file's row (an edit to it stays an edit for --verify / --locked; --relock accepts).
 _chk_gate "$ROOT/tests/gates/toolchain/deps_out_of_closure_named.sh"
 # 6.7.20 — a [features] entry listing its own name (`ranga = ["ranga", "mabda"]`) turns on the optional
-# dep of that name: the walk read the self-member as a cycle and dropped it, rc 0, no message. Other
-# cycles still end; [groups] keeps the cycle reading.
+# dep of that name: the walk read the self-member as a cycle and dropped it, rc 0, no message. A
+# [groups] entry listing its own name is the stdlib leaf of that name when one exists (`fmt = ["fmt",
+# "string"]` vendors fmt; D15) and a cycle when none does (`std = ["std", "fmt"]`, as 6.7.19). Other
+# cycles still end.
 _chk_gate "$ROOT/tests/gates/toolchain/deps_feature_names_own_dep.sh"
 # 6.7.12 — the 6.7.6 review's CLI leftovers: `_abs_path(".")` is the cwd (no `/./` in joined paths),
 # the deps summary counts every refused section (the exit status alone is clamped), and
@@ -2780,6 +2784,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/deps_lock_new_leaf_locked.sh"
 # pin no lock writer — the resolve (6.7.12, D19), the bare `deps --lock` and a scoped `lib sync`
 # (6.7.13, D42) — stamps the new pin over lib/ files it did not write.
 _chk_gate "$ROOT/tests/gates/toolchain/lib_sync_relocks.sh"
+# 6.7.20 — `cyrius lib sync` and `cyrius update` read a [deps] stdlib list as `cyrius deps` does: a
+# [groups] name, the built-in `std` and a group's own leaf (D15) expand (they were "not in the
+# snapshot", rc 1, while deps resolved the same manifest). lib/ compared with a by-name control.
+_chk_gate "$ROOT/tests/gates/toolchain/lib_sync_reads_groups.sh"
 
 # 6.6.9 (bite 10, CYRIUS-2026-0009) — no cbt string literal names a shared /tmp/ path, and `cyrius self`
 # stages both compilers in the private 0700 temp dir (the /bin/sh script at /tmp/cyr_*_$$ is
@@ -2879,6 +2887,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/coverage_exec_cli.sh"
 # all nine executables it runs come from its private run dir, planted build/ stubs and a
 # ~/.cyrius/bin copy are ignored, and a tool that does not compile is a FAIL naming it.
 _chk_gate "$ROOT/tests/gates/toolchain/check_driver_builds_its_tools.sh"
+# 6.7.20 (cbt-ship-cli-dce) — the x86_64 Linux CLI ships DCE-compacted from every builder (install.sh
+# `_tool_cc`, release.yml, both cyriusly setups, the check driver; pulsar is cbt_self_builds_scrub_env
+# P3), and every verb runs in the compacted bytes as in the plain ones.
+_chk_gate "$ROOT/tests/gates/toolchain/cli_ships_dce.sh"
 
 # 6.6.16 (G1) — every gate runs from `/`: the --run-gate supervisor chdirs there before it
 # starts a gate and refuses a relative script path, so a gate that does not cd to the root it

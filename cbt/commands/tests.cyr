@@ -90,9 +90,9 @@ fn _test_grade_why(gv): i64 {
 # (6.7.10). The caller counts the failure.
 fn _test_fail_exit(source, exit_code): i64 {
     if (exit_code == _RUN_TIMEOUT_KILLED) {
-        sys_write(STDERR_FD, "  FAIL: ", 8);
+        _ew("  FAIL: ");
         sys_write(STDERR_FD, source, strlen(source));
-        sys_write(STDERR_FD, " (timed out after ", 18);
+        _ew(" (timed out after ");
         var tbuf[24];
         var tlen = fmt_int_buf(_run_timeout_ms() / 1000, &tbuf);
         sys_write(STDERR_FD, &tbuf, tlen);
@@ -122,7 +122,7 @@ fn _test_fail_exit(source, exit_code): i64 {
         # failure is the test's verdict, a SIGSEGV is the test never reaching one.
         # 6.7.6: read from the wait status (`_run_last_signal`), not from exit_code > 128 — a test
         # that exits 232 was "killed by signal 104".
-        sys_write(STDERR_FD, "  FAIL: ", 8);
+        _ew("  FAIL: ");
         sys_write(STDERR_FD, source, strlen(source));
         var sig = _run_last_signal;
         if (sig > 0) {
@@ -143,7 +143,7 @@ fn _test_fail_exit(source, exit_code): i64 {
             var ebuf[24];
             var elen = fmt_int_buf(exit_code, &ebuf);
             sys_write(STDERR_FD, &ebuf, elen);
-            sys_write(STDERR_FD, ")\n", 2);
+            _ew(")\n");
         }
     }
     return 0;
@@ -155,9 +155,9 @@ fn cmd_test(source): i64 {
     # nothing; the counters are left alone so a dry run cannot be mistaken for a
     # result.
     if (_dry_run == 1) {
-        sys_write(STDOUT_FD, "dry-run: compile + run ", 23);
+        _ow("dry-run: compile + run ");
         sys_write(STDOUT_FD, source, strlen(source));
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         return 0;
     }
     _total = _total + 1;
@@ -166,7 +166,7 @@ fn cmd_test(source): i64 {
     # test then fails, not compiled — never silently compiled the other way. CHANGELOG [6.7.6]
     var tsa = _cfg_test_standalone();
     if (tsa < 0) {
-        sys_write(STDERR_FD, "  FAIL: ", 8);
+        _ew("  FAIL: ");
         sys_write(STDERR_FD, source, strlen(source));
         var tsm = " (not compiled; see the error above)\n";
         sys_write(STDERR_FD, tsm, strlen(tsm));
@@ -175,7 +175,7 @@ fn cmd_test(source): i64 {
     }
     # 6.7.6 (part T): this unit's test-scope configuration — [test] defines / modules / timeout
     if (_tc_for(source) != 0) {
-        sys_write(STDERR_FD, "  FAIL: ", 8);
+        _ew("  FAIL: ");
         sys_write(STDERR_FD, source, strlen(source));
         var tcm = " (not compiled; its test configuration was refused, above)\n";
         sys_write(STDERR_FD, tcm, strlen(tcm));
@@ -192,7 +192,7 @@ fn cmd_test(source): i64 {
         # 6.6.9 bite 10 — the row stays (it is the suite's tally line and names the file),
         # but it no longer calls a failure cbt NAMED — a missing file, an unwritable temp —
         # a "compile error". See `_compile_fail_verdict` (cbt/build.cyr). CHANGELOG [6.6.9]
-        sys_write(STDERR_FD, "  FAIL: ", 8);
+        _ew("  FAIL: ");
         sys_write(STDERR_FD, source, strlen(source));
         if (_compile_fail_verdict(pre_err, STDERR_FD, ": compile error") == 1) {
             var tnc = " (not compiled; see the error above)\n";
@@ -217,9 +217,9 @@ fn cmd_test(source): i64 {
     var cfd0 = sys_open(cap, O_WRONLY | O_CREAT | O_EXCL, 0x180);   # fresh and empty: the child only opens it
     if (cfd0 < 0) {
         _err_ctx("cyrius test cannot capture the test's output (its assert summary is the verdict)", cap);
-        sys_write(STDERR_FD, "  FAIL: ", 8);
+        _ew("  FAIL: ");
         sys_write(STDERR_FD, source, strlen(source));
-        sys_write(STDERR_FD, " (not run)\n", 11);
+        _ew(" (not run)\n");
         _fail = _fail + 1;
         sys_unlink(tmpbin);
         return 1;
@@ -245,12 +245,12 @@ fn cmd_test(source): i64 {
             _pass = _pass + 1;
             return 0;
         }
-        sys_write(STDERR_FD, "  FAIL: ", 8);
+        _ew("  FAIL: ");
         sys_write(STDERR_FD, source, strlen(source));
-        sys_write(STDERR_FD, " (exit 0, but ", 14);
+        _ew(" (exit 0, but ");
         var gw = _test_grade_why(gv);
         sys_write(STDERR_FD, gw, strlen(gw));
-        sys_write(STDERR_FD, ")\n", 2);
+        _ew(")\n");
         _fail = _fail + 1;
         return 1;
     }
@@ -448,9 +448,9 @@ fn _test_path(p): i64 {
     _tests_found = 0;
     _tests_walk(p);
     if (_tests_found == 0 && _fail == pre_fail) {
-        sys_write(STDOUT_FD, "No .tcyr files found under ", 27);
+        _ow("No .tcyr files found under ");
         sys_write(STDOUT_FD, p, strlen(p));
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         _fail = _fail + 1;
     }
     return 0;
@@ -460,9 +460,9 @@ fn _test_path(p): i64 {
 fn cmd_tests(dir): i64 {
     _pass = 0; _fail = 0; _tests_found = 0;
     if (is_dir(str_from(dir)) == 0) {
-        sys_write(STDERR_FD, "cyrius test: not a directory: ", 30);
+        _ew("cyrius test: not a directory: ");
         sys_write(STDERR_FD, dir, strlen(dir));
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         return 1;
     }
     _tests_walk(dir);
@@ -470,23 +470,27 @@ fn cmd_tests(dir): i64 {
     # named), not "no tests".
     if (_tests_found == 0 && _fail > 0) { return 1; }
     if (_tests_found == 0) {
-        sys_write(STDOUT_FD, "No .tcyr files found under ", 27);
+        _ow("No .tcyr files found under ");
         sys_write(STDOUT_FD, dir, strlen(dir));
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         return 1;
     }
-    # v6.6.5 — a dry run has no verdict to report; printing "0 passed, 0 failed"
-    # would be a result for work that was never done. (6.6.10: an unlistable directory is
-    # still a failure — the dry run could not say what it would have run.)
-    if (_dry_run == 1) {
-        if (_fail > 0) { return 1; }
-        return 0;
+    return _tests_verdict();
+}
+
+# The end of a `cyrius test` run over more than one file: `\nP passed, F failed`, and 1 when any
+# test failed. v6.6.5 — a dry run has no verdict to report; printing "0 passed, 0 failed" would be
+# a result for work that was never done. (6.6.10: an unlistable directory is still a failure —
+# the dry run could not say what it would have run.) Bare `cyrius test`, `cyrius test a b` and
+# `cyrius test <dir>` all end with it (6.7.20: they carried three copies).
+fn _tests_verdict(): i64 {
+    if (_dry_run == 0) {
+        _ow("\n");
+        fmt_int(_pass);
+        _ow(" passed, ");
+        fmt_int(_fail);
+        println(" failed");
     }
-    sys_write(STDOUT_FD, "\n", 1);
-    fmt_int(_pass);
-    sys_write(STDOUT_FD, " passed, ", 9);
-    fmt_int(_fail);
-    println(" failed");
     if (_fail > 0) { return 1; }
     return 0;
 }

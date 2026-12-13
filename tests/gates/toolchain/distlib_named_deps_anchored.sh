@@ -30,8 +30,14 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: distlib-named-deps-anchored: no compiler at $CC"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: distlib-named-deps-anchored: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$W"' EXIT
-if [ -n "${CYRIUS_GATE_CLI:-}" ]; then cp "$CYRIUS_GATE_CLI" "$W/cyrius"
-else cat cbt/cyrius.cyr | "$CC" > "$W/cyrius" 2>/dev/null || { echo "FAIL: distlib-named-deps-anchored: cbt/cyrius.cyr does not build"; exit 1; }
+if [ -n "${CYRIUS_GATE_CLI:-}" ]; then
+    [ -x "$CYRIUS_GATE_CLI" ] || { echo "FAIL: distlib-named-deps-anchored: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is not executable"; exit 1; }
+    # an EMPTY file "executes" (as an empty shell script, exit 0): named, not read as a CLI doing nothing
+    [ -s "$CYRIUS_GATE_CLI" ] || { echo "FAIL: distlib-named-deps-anchored: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is EMPTY"; exit 1; }
+    cp "$CYRIUS_GATE_CLI" "$W/cyrius"
+else
+    cat cbt/cyrius.cyr | "$CC" > "$W/cyrius" 2>/dev/null || { echo "FAIL: distlib-named-deps-anchored: cbt/cyrius.cyr does not build"; exit 1; }
+    [ -s "$W/cyrius" ] || { echo "FAIL: distlib-named-deps-anchored: cbt/cyrius.cyr built an EMPTY binary"; exit 1; }
 fi
 chmod +x "$W/cyrius"
 P="$W/q"; mkdir -p "$P/src"

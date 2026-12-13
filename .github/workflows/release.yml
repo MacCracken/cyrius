@@ -62,8 +62,9 @@ jobs:
               cat programs/${tool}.cyr | ./build/cycc > ./build/${tool} && chmod +x ./build/${tool}
             fi
           done
-          # cyrius build tool — compiled from Cyrius (auto-include, deps, -v)
-          cat cbt/cyrius.cyr | ./build/cycc > ./build/cyrius && chmod +x ./build/cyrius
+          # cyrius build tool — compiled from Cyrius (auto-include, deps, -v). 6.7.20: DCE-compacted, as
+          # install.sh's `_tool_cc` builds the x86_64 Linux CLI (~53 KB of unreached stdlib fns dropped).
+          cat cbt/cyrius.cyr | CYRIUS_DCE=1 ./build/cycc > ./build/cyrius && chmod +x ./build/cyrius
           echo "cyrius tool: $(wc -c < ./build/cyrius) bytes"
           # Cross-compile aarch64 compiler for inclusion in x86_64 tarball
           cat src/main_aarch64.cyr | ./build/cycc > ./build/cycc_aarch64 && chmod +x ./build/cycc_aarch64

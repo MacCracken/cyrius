@@ -109,15 +109,8 @@ fn cmd_distlib(profile): i64 {
         _err("invalid profile name (allowed: [a-zA-Z0-9_-]{1,32})");
         return 1;
     }
-    # Read manifest
-    var mf = "cyrius.cyml";
-    if (file_exists(mf) == 0) { mf = "cyrius.toml"; }
-    if (file_exists(mf) == 0) {
-        _err("no cyrius.cyml or cyrius.toml found");
-        return 1;
-    }
-    # 6.6.17: the WHOLE manifest through the one reader (this read 32,767 bytes).
-    if (_mf_load() != 1) { _err("cannot read manifest"); return 1; }
+    # Read manifest — 6.6.17: the WHOLE manifest through the one reader (this read 32,767 bytes).
+    if (_mf_require() == 0) { return 1; }
     var mbuf = _mf_buf;
     var mlen = _mf_len;
 
@@ -279,12 +272,7 @@ fn cmd_distlib(profile): i64 {
         if (prev_blank == 0) { _aw_write(ofd, "\n", 1); }
         _aw_write(ofd, "# --- ", 6);
         # Extract basename
-        var bn = mod_path;
-        var bni = 0;
-        while (load8(mod_path + bni) != 0) {
-            if (load8(mod_path + bni) == 47) { bn = mod_path + bni + 1; }
-            bni = bni + 1;
-        }
+        var bn = _path_base(mod_path);
         _aw_write(ofd, bn, strlen(bn));
         _aw_write(ofd, " ---\n\n", 6);
         prev_blank = 1;
@@ -409,26 +397,15 @@ fn cmd_distlib(profile): i64 {
         sci = sci + 1;
     }
     if (sc_total > 0) {
-        sys_write(STDOUT_FD, "  sidecar: ", 11);
+        _ow("  sidecar: ");
         fmt_int(sc_total);
-        sys_write(STDOUT_FD, " leaf(s), compile-verified (", 28);
+        _ow(" leaf(s), compile-verified (");
         fmt_int(_verified_added);
         println(" derived by the verify)");
     }
     # 6.6.18 (D5): the requires block — see _distlib_write_requires. Same under --check, so the
     # regenerated temp is compared WITH its block.
-    var rq_sb = str_builder_new();
-    var rqpl = strlen(real_path);
-    if (rqpl > 4 && memeq(real_path + rqpl - 4, ".cyr", 4) == 1) {
-        var rqstem = alloc(rqpl - 3);
-        memcpy(rqstem, real_path, rqpl - 4);
-        store8(rqstem + rqpl - 4, 0);
-        str_builder_add_cstr(rq_sb, rqstem);
-    } else {
-        str_builder_add_cstr(rq_sb, real_path);
-    }
-    str_builder_add_cstr(rq_sb, ".deps");
-    if (_distlib_write_requires(out_path, str_data(str_builder_build(rq_sb)), req_leaves, named_deps) != 0) {
+    if (_distlib_write_requires(out_path, _path_swap_ext(real_path, ".deps"), req_leaves, named_deps) != 0) {
         if (_distlib_check == 1) { xunlink(out_path); }
         return 1;
     }
@@ -457,7 +434,7 @@ fn cmd_distlib(profile): i64 {
         var stale_deps = str_data(str_builder_build(st_sb));
         if (file_exists(stale_deps) == 1) {
             xunlink(stale_deps);
-            sys_write(STDOUT_FD, "  sidecar: removed ", 19);
+            _ow("  sidecar: removed ");
             sys_write(STDOUT_FD, stale_deps, strlen(stale_deps));
             println(" (no stdlib leaves remain)");
         }
@@ -504,7 +481,7 @@ fn cmd_distlib(profile): i64 {
             }
             if (_aw_commit(dfd) != 0) { _err_ctx("distlib: write failed (previous sidecar left as it was)", sidecar_path); return 1; }
             sys_write(STDOUT_FD, sidecar_path, strlen(sidecar_path));
-            sys_write(STDOUT_FD, ": ", 2);
+            _ow(": ");
             fmt_int(written);
             println(" stdlib leaf requirements");
         }
@@ -532,16 +509,7 @@ fn cmd_distlib(profile): i64 {
     if (_distlib_check == 1) {
         var rq_has = _distlib_has_requires(out_path);
         var same = _distlib_files_same(out_path, real_path);
-        var dp_sb = str_builder_new();
-        var dopl = strlen(out_path);
-        if (dopl > 4) {
-            var dstem = alloc(dopl - 3);
-            memcpy(dstem, out_path, dopl - 4);
-            store8(dstem + dopl - 4, 0);
-            str_builder_add_cstr(dp_sb, dstem);
-        }
-        str_builder_add_cstr(dp_sb, ".deps");
-        var chk_deps = str_data(str_builder_build(dp_sb));
+        var chk_deps = _path_swap_ext(out_path, ".deps");   # out_path always ends in .cyr
         # The .deps sidecar counts too — sigil's CI already diff-checks dist/sigil.deps,
         # and a stale sidecar mis-resolves a consumer's stdlib leaves.
         # v6.5.37 (A7) — build the committed sidecar's path FIRST, because the
@@ -572,9 +540,9 @@ fn cmd_distlib(profile): i64 {
         xunlink(out_path);
         if (same == 0) {
             _distlib_drift = _distlib_drift + 1;
-            sys_write(STDERR_FD, "  STALE: ", 9);
+            _ew("  STALE: ");
             sys_write(STDERR_FD, real_path, strlen(real_path));
-            sys_write(STDERR_FD, "\n", 1);
+            _ew("\n");
             # 6.6.18 (D5): every pre-6.6.18 bundle with leaves reads STALE — say why.
             if (rq_has == 1 && file_exists(real_path) == 1 && _distlib_has_requires(real_path) == 0) {
                 var rqm = "    the committed bundle predates cyrius 6.6.18's requires block — run cyrius distlib --all\n";
@@ -582,9 +550,9 @@ fn cmd_distlib(profile): i64 {
             }
             return 0;
         }
-        sys_write(STDOUT_FD, "  current: ", 11);
+        _ow("  current: ");
         sys_write(STDOUT_FD, real_path, strlen(real_path));
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         return 0;
     }
 
@@ -611,12 +579,7 @@ fn cmd_distlib(profile): i64 {
     str_builder_add_int(dl_ob, dl_pid);
     var dl_out = str_data(str_builder_build(dl_ob));
 
-    var dl_base = out_path;
-    var dl_bi = strlen(out_path);
-    while (dl_bi > 0) {
-        if (load8(out_path + dl_bi - 1) == 47) { dl_base = out_path + dl_bi; dl_bi = 0; }
-        else { dl_bi = dl_bi - 1; }
-    }
+    var dl_base = _path_base(out_path);
     # v6.5.17: the entry lives in the PROJECT ROOT, not beside the bundle, and
     # includes the bundle by its full relative path. v6.5.14 put it in dist/ so
     # the #@incdir marker would resolve the bundle's own name — but that also
@@ -745,9 +708,9 @@ fn cmd_distlib(profile): i64 {
     }
     if (dl_retired != 0) {
         _err_ctx("distlib: the bundle calls a RETIRED stdlib name", out_path);
-        sys_write(STDERR_FD, "      symbol: ", 14);
+        _ew("      symbol: ");
         sys_write(STDERR_FD, dl_retired, strlen(dl_retired));
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         _info("      Undefined fns are downgraded here because a bundle omits the stdlib and the");
         _info("      consumer supplies it. This name is different: the stdlib RETIRED it, so no");
         _info("      consumer on any version can satisfy it. See docs/retired-symbols.allow.");
@@ -762,9 +725,9 @@ fn cmd_distlib(profile): i64 {
 
     # Report
     sys_write(STDOUT_FD, out_path, strlen(out_path));
-    sys_write(STDOUT_FD, ": ", 2);
+    _ow(": ");
     fmt_int(total_lines);
-    sys_write(STDOUT_FD, " lines (v", 9);
+    _ow(" lines (v");
     sys_write(STDOUT_FD, pkg_ver, strlen(pkg_ver));
     println(")");
     return 0;

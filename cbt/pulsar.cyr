@@ -240,7 +240,7 @@ fn cmd_pulsar(): i64 {
     }
     sys_unlink(cc5_a); sys_unlink(cc5_b);
 
-    sys_write(STDOUT_FD, "  cycc: ", 8);
+    _ow("  cycc: ");
     fmt_int(_file_size("build/cycc"));
     println(" bytes (self-host OK)");
 
@@ -249,7 +249,7 @@ fn cmd_pulsar(): i64 {
     if (file_exists("src/main_aarch64.cyr") == 1) {
         _status("  cycc_aarch64 (cross)...");
         if (_pulsar_raw_compile("build/cycc", "src/main_aarch64.cyr", "build/cycc_aarch64") != 0) { _err("cycc_aarch64 compile failed"); return 1; }
-        sys_write(STDOUT_FD, "  cycc_aarch64: ", 16);
+        _ow("  cycc_aarch64: ");
         fmt_int(_file_size("build/cycc_aarch64"));
         println(" bytes");
     }
@@ -265,7 +265,7 @@ fn cmd_pulsar(): i64 {
         if (file_exists("build/cycc_aarch64") == 1) {
             _status("  cycc-native-aarch64 (via cross)...");
             if (_pulsar_raw_compile("build/cycc_aarch64", "src/main_aarch64_native.cyr", "build/cycc-native-aarch64") != 0) { _err("cycc-native-aarch64 compile failed"); return 1; }
-            sys_write(STDOUT_FD, "  cycc-native-aarch64: ", 23);
+            _ow("  cycc-native-aarch64: ");
             fmt_int(_file_size("build/cycc-native-aarch64"));
             println(" bytes");
         }
@@ -286,11 +286,7 @@ fn cmd_pulsar(): i64 {
     var ti = 0;
     while (load64(&tools + ti * 8) != 0) {
         var tool = load64(&tools + ti * 8);
-        var src_sb = str_builder_new();
-        str_builder_add_cstr(src_sb, "programs/");
-        str_builder_add_cstr(src_sb, tool);
-        str_builder_add_cstr(src_sb, ".cyr");
-        var src_path = str_data(str_builder_build(src_sb));
+        var src_path = _cyr_path("programs", tool);
         if (file_exists(src_path) == 1) {
             var dst_sb = str_builder_new();
             str_builder_add_cstr(dst_sb, "build/");
@@ -299,9 +295,14 @@ fn cmd_pulsar(): i64 {
         }
         ti = ti + 1;
     }
-    # Build cyrius tool from cbt/
+    # Build cyrius tool from cbt/ — DCE-compacted, as install.sh's `_tool_cc` builds the x86_64
+    # Linux CLI (pulsar runs on no other host): `_cfg_dce_inject` hands this one compile
+    # CYRIUS_DCE=1 (the self-build environment above drops an inherited one). CHANGELOG [6.7.20]
     if (file_exists("cbt/cyrius.cyr") == 1) {
+        var dce_was = _cfg_dce_inject;
+        _cfg_dce_inject = 1;
         compile("cbt/cyrius.cyr", "build/cyrius");
+        _cfg_dce_inject = dce_was;
     }
 
     # Step 4: install — v6.6.4: through `scripts/install.sh --refresh-only`, ONE writer.
@@ -312,7 +313,7 @@ fn cmd_pulsar(): i64 {
     # `cyrius pulsar` wrote the drifted tree into `versions/<released>`). install.sh has the
     # recursive copy, the atomic replace, the released-slot guard and the SOURCE_COMMIT
     # stamp; CYRIUS_HOME / CYRIUS_REFRESH_RELEASED pass through the environment.
-    sys_write(STDOUT_FD, "  install ", 10);
+    _ow("  install ");
     sys_write(STDOUT_FD, ver, strlen(ver));
     println("...");
     if (file_exists("scripts/install.sh") == 0) {
@@ -326,7 +327,7 @@ fn cmd_pulsar(): i64 {
     }
 
     # Verify
-    sys_write(STDOUT_FD, "pulsar: ", 8);
+    _ow("pulsar: ");
     sys_write(STDOUT_FD, ver, strlen(ver));
     println(" installed.");
     return 0;

@@ -147,8 +147,8 @@ fn _mf_vocab_row(section, key): i64 {
 fn _mf_pad(s, w): i64 {
     var l = strlen(s);
     sys_write(STDOUT_FD, s, l);
-    while (l < w) { sys_write(STDOUT_FD, " ", 1); l = l + 1; }
-    sys_write(STDOUT_FD, " ", 1);
+    while (l < w) { _ow(" "); l = l + 1; }
+    _ow(" ");
     return 0;
 }
 
@@ -160,7 +160,7 @@ fn _mf_vocab_print(): i64 {
     println("Every key resolves argument > environment > manifest > default; `-` = no such channel.");
     println("`cyrius build --print-config` shows the value each key resolved to and where it came from.");
     println("");
-    sys_write(STDOUT_FD, "  ", 2);
+    _ow("  ");
     _mf_pad("section", 12); _mf_pad("key", 12); _mf_pad("status", 8); _mf_pad("synonyms", 8);
     _mf_pad("environment", 15); _mf_pad("argument", 22);
     println("read by");
@@ -171,7 +171,7 @@ fn _mf_vocab_print(): i64 {
         str_builder_add_cstr(sb, "[");
         str_builder_add_cstr(sb, _mf_vocab_field(row, 0));
         str_builder_add_cstr(sb, "]");
-        sys_write(STDOUT_FD, "  ", 2);
+        _ow("  ");
         _mf_pad(str_data(str_builder_build(sb)), 12);
         _mf_pad(_mf_vocab_field(row, 1), 12);
         _mf_pad(_mf_vocab_field(row, 2), 8);
@@ -180,7 +180,7 @@ fn _mf_vocab_print(): i64 {
         _mf_pad(_mf_vocab_field(row, 5), 22);
         var rb = _mf_vocab_field(row, 6);
         sys_write(STDOUT_FD, rb, strlen(rb));
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         i = i + 1;
         row = _mf_vocab(i);
     }
@@ -628,6 +628,22 @@ fn _mf_load(): i64 {
     }
     _mf_state = 1;
     return 1;
+}
+
+# The project manifest's name — cyrius.cyml, else the legacy cyrius.toml — loaded whole by
+# `_mf_load` into `_mf_buf` / `_mf_len`; 0 after naming why not: "no cyrius.cyml or cyrius.toml
+# found", or `_mf_load`'s own reason and then "cannot read manifest". The preamble of the verbs
+# that cannot run without one (`cyrius deps`, `distlib`, `distlib --all`), which carried three
+# copies of it. CHANGELOG [6.7.20]
+fn _mf_require(): i64 {
+    var mf = "cyrius.cyml";
+    if (file_exists(mf) == 0) { mf = "cyrius.toml"; }
+    if (file_exists(mf) == 0) {
+        _err("no cyrius.cyml or cyrius.toml found");
+        return 0;
+    }
+    if (_mf_load() != 1) { _err("cannot read manifest"); return 0; }
+    return mf;
 }
 
 # `_mf_load` for a question that HAS an answer without the manifest: 1 / 0 as `_mf_load` answers,
@@ -1098,7 +1114,7 @@ fn _proj_read(path, lenp, whyp, kind): i64 {
 }
 
 # "cyrius.cyml [embed] NAME = "path": why" (the path part only when there is one). The NAME and
-# the path are the manifest's own bytes, so they are shown through `_shown` (cbt/deps/names.cyr): a
+# the path are the manifest's own bytes, so they are shown through `_shown` (cbt/core.cyr): a
 # refused path is often refused BECAUSE it holds a control byte (`_proj_path_bad`), and since
 # 6.6.17 `\u001b` in a TOML string is one — echoed raw it was a terminal escape (an OSC title
 # set) out of the manifest. Shown escaped, an invisible HFS+-ignorable code point is visible too.
@@ -1882,11 +1898,7 @@ fn _tc_strs(buf, n, label, key): i64 {
 # `p` itself when `base` is "" or `p` is absolute.
 fn _tc_join(base, p): i64 {
     if (load8(base) == 0 || load8(p) == 47) { return p; }
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, base);
-    str_builder_add_cstr(sb, "/");
-    str_builder_add_cstr(sb, p);
-    return str_data(str_builder_build(sb));
+    return make_path(base, p);
 }
 
 # Read ONE [test] table from buf[0, n) — the project's (`label` "cyrius.cyml", `base` "") or a
@@ -2213,7 +2225,8 @@ fn _tc_cyml_path(dir): i64 {
     return _cat2(dir, "/test.cyml");
 }
 
-# The parent of project directory `dir` ("tests/net" -> "tests" -> "").
+# The parent of project directory `dir` ("tests/net" -> "tests" -> ""). Not `_dep_parent_dir`
+# (cbt/deps/local.cyr): the walk ends at "", the project root, where that answers "/" for "/x".
 fn _tc_parent(dir): i64 {
     var n = strlen(dir);
     var i = n;
@@ -2469,7 +2482,7 @@ fn _tc_incs_for(ls): i64 {
             k = k + 1;
             var el = strlen(en);
             if (el > 4 && memeq(en + el - 4, ".cyr", 4) == 1) {
-                _tc_push_inc(out, _dep_ipath(_cat2(_cat2(lf, "/"), en)));
+                _tc_push_inc(out, _dep_ipath(make_path(lf, en)));
             }
         }
     }
@@ -2751,11 +2764,12 @@ fn _cfg_print_config(src_arg, out_arg): i64 {
 
 # Windows: set NAME=VALUE on this process, so the cmd.exe that runs the compiler inherits it
 # (there is no envp to hand CreateProcessW here); `val` 0 deletes it. kernel32!SetEnvironmentVariableW
-# by GetProcAddress — no PE reroute exists for it — as `_win_redirect_to_pinned` does, with the
-# name and value written as their characters (`_win_wide`), so the compiler (`_read_env`) and a
-# test program (getenv) read back the UTF-8 set here: a CYRIUS_LIB_OVERLAY or CYRIUS_TEST_DIR
-# holding a character the ANSI code page lacks reached them as another path through
-# SetEnvironmentVariableA (6.7.19's a13). 0 = set. CHANGELOG [6.7.19]
+# by GetProcAddress — no PE reroute exists for it — called with `callptr` (Win64-ABI correct
+# since v6.0.71), with the name and value written as their characters (`_win_wide`), so the
+# compiler (`_read_env`) and a test program (getenv) read back the UTF-8 set here: a
+# CYRIUS_LIB_OVERLAY or CYRIUS_TEST_DIR holding a character the ANSI code page lacks reached
+# them as another path through SetEnvironmentVariableA (6.7.19's a13). 0 = set. The CLI's one
+# setter: `_win_redirect_to_pinned` sets CYRIUS_RESOLVED through it too. CHANGELOG [6.7.19]
 #ifdef CYRIUS_TARGET_WIN
 fn _win_setenv(name, val): i64 {
     var k32 = syscall(0xF013, "kernel32.dll");                    # GetModuleHandleA

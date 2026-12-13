@@ -82,7 +82,7 @@ fn _embed_owner_dir(dir, ents, depth): i64 {
         i = i + 1;
         var el = strlen(ed);
         if (el == 0 || load8(ed) == 46) { continue; }
-        var fp = _distlib_join(dir, ed);
+        var fp = make_path(dir, ed);
         if (is_symlink(str_from(fp)) == 1) { continue; }
         if (is_dir(str_from(fp)) == 1) { n = n + _embed_owner_dir(fp, ents, depth + 1); continue; }
         if (el > 4 && memeq(ed + el - 4, ".cyr", 4) == 1) { n = n + _embed_owner_file(fp, ents); }

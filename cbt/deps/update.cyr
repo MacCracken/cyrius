@@ -30,7 +30,7 @@ fn cmd_update(): i64 {
             _err("write failed: .cyrius-toolchain (left as it was)");
             return 1;
         }
-        sys_write(STDOUT_FD, "  .cyrius-toolchain -> ", 23);
+        _ow("  .cyrius-toolchain -> ");
         println(cur);
     }
 
@@ -159,17 +159,17 @@ fn _dep_report_newer_tags(buf, n): i64 {
         var tag = load64(rec + _DS_TAG);
         if (git == 0 || tag == 0 || _dep_git_remote(git) == 0) { continue; }
         if (_dep_git_plaintext(git) != 0) {   # never asked over the clear (6.7.18)
-            sys_write(STDOUT_FD, "    ", 4);
+            _ow("    ");
             var pn = _shown(nm);
             sys_write(STDOUT_FD, pn, strlen(pn));
             println(": not listed — its git is a plaintext URL (refused; use https:// or ssh://)");
             continue;
         }
         var mine = _dep_ver_parts(tag);
-        sys_write(STDOUT_FD, "    ", 4);
+        _ow("    ");
         var sn = _shown(nm);
         sys_write(STDOUT_FD, sn, strlen(sn));
-        sys_write(STDOUT_FD, ": ", 2);
+        _ow(": ");
         var st = _shown(tag);
         sys_write(STDOUT_FD, st, strlen(st));
         if (mine == 0) { println(" pinned (not a version number: newer tags are not compared)"); continue; }
@@ -177,27 +177,27 @@ fn _dep_report_newer_tags(buf, n): i64 {
         var rc = _dep_wt_run(0, "ls-remote", "--tags", "--", git, tf);
         if (rc != 0) {
             _cbt_scratch_drop(tf);
-            sys_write(STDOUT_FD, " pinned; the remote's tags could not be listed", 46);
+            _ow(" pinned; the remote's tags could not be listed");
             var why = _dep_wt_why;
-            if (why != 0) { sys_write(STDOUT_FD, " (", 2); var sw = _shown(why); sys_write(STDOUT_FD, sw, strlen(sw)); sys_write(STDOUT_FD, ")", 1); }
-            sys_write(STDOUT_FD, "\n", 1);
+            if (why != 0) { _ow(" ("); var sw = _shown(why); sys_write(STDOUT_FD, sw, strlen(sw)); _ow(")"); }
+            _ow("\n");
             continue;
         }
         var newer = _dep_newer_tags(tf, mine);
         _cbt_scratch_drop(tf);
         if (vec_len(newer) == 0) { println(" pinned; it is the newest version tag"); continue; }
-        sys_write(STDOUT_FD, " pinned; newer tags: ", 21);
+        _ow(" pinned; newer tags: ");
         var k = 0;
         while (k < vec_len(newer) && k < 6) {
-            if (k > 0) { sys_write(STDOUT_FD, ", ", 2); }
+            if (k > 0) { _ow(", "); }
             var ns = _shown(vec_get(newer, k));
             sys_write(STDOUT_FD, ns, strlen(ns));
             k = k + 1;
         }
         if (vec_len(newer) > 6) {
-            sys_write(STDOUT_FD, " (and ", 6);
+            _ow(" (and ");
             fmt_int(vec_len(newer) - 6);
-            sys_write(STDOUT_FD, " more)", 6);
+            _ow(" more)");
         }
         println(" (cyrius.cyml is not edited)");
     }

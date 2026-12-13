@@ -26,12 +26,7 @@
 
 # 1 when the snapshot file root/<file>.cyr contains `include "lib/<leaf>.cyr"`.
 fn _distlib_file_includes(root, file, leaf): i64 {
-    var fsb = str_builder_new();
-    str_builder_add_cstr(fsb, root);
-    str_builder_add_cstr(fsb, "/");
-    str_builder_add_cstr(fsb, file);
-    str_builder_add_cstr(fsb, ".cyr");
-    var fp = str_data(str_builder_build(fsb));
+    var fp = _cyr_path(root, file);
     if (file_exists(fp) == 0) { return 0; }
     var n = 0;
     var b = file_read_whole(fp, &n);      # 6.6.9: whole, not _file_size-sized
@@ -91,13 +86,8 @@ fn _distlib_only_peers_include(root, pre, leaf): i64 {
 # 1 when some peer `<pre>_…` that root/<pre>.cyr includes itself includes `leaf`, and nothing
 # but those peers does (see above).
 fn _distlib_peer_includes(root, pre, leaf): i64 {
-    var dsb = str_builder_new();
-    str_builder_add_cstr(dsb, root);
-    str_builder_add_cstr(dsb, "/");
-    str_builder_add_cstr(dsb, pre);
-    str_builder_add_cstr(dsb, ".cyr");
     var n = 0;
-    var b = file_read_whole(str_data(str_builder_build(dsb)), &n);
+    var b = file_read_whole(_cyr_path(root, pre), &n);
     if (b == 0 || n <= 0) { return 0; }
     var pl = strlen(pre);
     var p = 0;
@@ -125,7 +115,7 @@ fn _distlib_peer_includes(root, pre, leaf): i64 {
 
 fn _distlib_resolve_dispatcher(root, leaf): i64 {
     # 6.6.18 (D1): a family directory is its own owner — never a `<pre>_…` peer of a flat file.
-    if (is_dir(str_from(_distlib_join(root, leaf))) == 1) { return leaf; }
+    if (is_dir(str_from(make_path(root, leaf))) == 1) { return leaf; }
     var ll = strlen(leaf);
     var i = 1;
     while (i < ll) {
@@ -133,12 +123,7 @@ fn _distlib_resolve_dispatcher(root, leaf): i64 {
             var pre = alloc(i + 1);
             memcpy(pre, leaf, i);
             store8(pre + i, 0);
-            var dsb = str_builder_new();
-            str_builder_add_cstr(dsb, root);
-            str_builder_add_cstr(dsb, "/");
-            str_builder_add_cstr(dsb, pre);
-            str_builder_add_cstr(dsb, ".cyr");
-            var dpath = str_data(str_builder_build(dsb));
+            var dpath = _cyr_path(root, pre);
             if (file_exists(dpath) == 1) {
                 var dg = 0;
                 var db = file_read_whole(dpath, &dg);   # 6.6.9: whole, not _file_size-sized
@@ -237,7 +222,7 @@ fn _distlib_snap_cache(root): i64 {
         var ed = str_data(e);
         var el = strlen(ed);
         if (el == 0 || load8(ed) == 46) { continue; }          # '.', '..', dotfiles
-        var fp = _distlib_join(root, ed);
+        var fp = make_path(root, ed);
         if (el <= 4 || memeq(ed + el - 4, ".cyr", 4) != 1) {
             # ⛔ 6.6.18 (D1) — A FAMILY DIRECTORY (`lib/unicode/`) IS A LEAF TOO. This loop read
             # depth-0 files only, so every family symbol read "not a stdlib symbol" and the
@@ -293,7 +278,7 @@ fn _distlib_snap_family(dir): i64 {
         fi = fi + 1;
         var fel = strlen(fe);
         if (fel <= 4 || memeq(fe + fel - 4, ".cyr", 4) != 1) { continue; }
-        var mp = _distlib_join(dir, fe);
+        var mp = make_path(dir, fe);
         var got = 0;
         var fb = file_read_whole(mp, &got);
         if (fb == 0) { _err_ctx("distlib: cannot read stdlib file", mp); return 0 - 1; }

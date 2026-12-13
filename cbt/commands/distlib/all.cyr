@@ -180,14 +180,8 @@ fn _distlib_files_same(a, b): i64 {
 # reports every bundle that DIFFERS — the CI shape, so a release cannot ship a stale
 # profile the way sankoch 2.7.6 nearly did. Exits non-zero on drift, naming each offender.
 fn cmd_distlib_all(check): i64 {
-    var mf = "cyrius.cyml";
-    if (file_exists(mf) == 0) { mf = "cyrius.toml"; }
-    if (file_exists(mf) == 0) {
-        _err("no cyrius.cyml or cyrius.toml found");
-        return 1;
-    }
     # 6.6.17: the WHOLE manifest through the one reader (this read 32,767 bytes).
-    if (_mf_load() != 1) { _err("cannot read manifest"); return 1; }
+    if (_mf_require() == 0) { return 1; }
     var mbuf = _mf_buf;
     var mlen = _mf_len;
 
@@ -212,7 +206,7 @@ fn cmd_distlib_all(check): i64 {
     }
     _distlib_check = 0;
 
-    sys_write(STDOUT_FD, "  ", 2);
+    _ow("  ");
     fmt_int(n + 1);
     if (check == 1) { println(" bundle(s) checked (base + profiles)"); }
     else { println(" bundle(s) regenerated (base + profiles)"); }

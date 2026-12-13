@@ -74,9 +74,10 @@ fn _dep_sec_read(buf, n, si, manifest_dir, rec): i64 {
             } elif (_dep_key_is(buf, ks, kl, "modules") == 1) {
                 store64(rec + _DS_MODULES, _parse_toml_str_array(buf, n, ks + kl));
             } elif (_dep_key_is(buf, ks, kl, "requires") == 1) {
-                # v6.2.46 (lever 1 / Phase A): the stdlib leaves a fold needs in scope; v6.2.49
-                # Phase B expands [groups] references
-                store64(rec + _DS_REQUIRES, _dep_expand_groups(_parse_toml_str_array(buf, n, ks + kl)));
+                # v6.2.46 (lever 1 / Phase A): the stdlib leaves a fold needs in scope; [groups]
+                # references expand where they are pulled (named.cyr), against the stdlib dir found
+                # there — a group's own name is a leaf only when that dir holds one. CHANGELOG [6.7.20]
+                store64(rec + _DS_REQUIRES, _parse_toml_str_array(buf, n, ks + kl));
             } elif (_dep_key_is(buf, ks, kl, "modular") == 1) {
                 # v6.2.50 Phase C: individual sub-modules from the dep's `dist/<name>/`
                 store64(rec + _DS_MODULAR, _parse_toml_str_array(buf, n, ks + kl));
@@ -191,7 +192,7 @@ fn _dep_writes_lib(): i64 {
 # include string every compile names it by. The second is always lib/<rel>: local mode's compiles
 # read lib/ through CYRIUS_LIB_OVERLAY, and --locked compiles from lib/ only once it is proved to
 # equal what the tags resolve (with no vendored lib/, from build/locked-deps/lib through the overlay).
-fn _dep_wpath(rel): i64 { return _cat2(_cat2(_dep_vroot, "/"), rel); }
+fn _dep_wpath(rel): i64 { return make_path(_dep_vroot, rel); }
 fn _dep_ipath(rel): i64 { return _cat2("lib/", rel); }
 
 # 6.7.6 — the switch for this run, from the arguments and the environment (see the rule above).
@@ -978,19 +979,19 @@ fn _dep_say_sources(): i64 {
     i = 0;
     while (i < vec_len(_dep_visited)) {
         var nm = _shown(vec_get(_dep_visited, i));
-        sys_write(STDOUT_FD, "  ", 2);
+        _ow("  ");
         sys_write(STDOUT_FD, nm, strlen(nm));
         var p = strlen(nm);
-        while (p < w + 2) { sys_write(STDOUT_FD, " ", 1); p = p + 1; }
+        while (p < w + 2) { _ow(" "); p = p + 1; }
         var d = vec_get(_dep_vis_desc, i);
         sys_write(STDOUT_FD, d, strlen(d));
         var by = vec_get(_dep_vis_by, i);
         if (by != 0) {
             var bs = _shown(by);
-            sys_write(STDOUT_FD, " via ", 5);
+            _ow(" via ");
             sys_write(STDOUT_FD, bs, strlen(bs));
         }
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         i = i + 1;
     }
     return 0;

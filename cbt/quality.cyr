@@ -67,7 +67,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
     if (full == 1) {
         println("  mode: --full (vendored stdlib in lib/); reference coverage");
     } else {
-        sys_write(STDOUT_FD, "  mode: local repo sources (", 28);
+        _ow("  mode: local repo sources (");
         sys_write(STDOUT_FD, root, strlen(root));
         # 6.6.8: only the '.' fallback excludes anything, and only its top-level lib/ +
         # dist/ — this line claimed the exclusion for every root. CHANGELOG [6.6.8]
@@ -81,7 +81,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
         if (vec_len(programs) > 0) {
             prog_files = _cov_expand_programs(programs, "programs");
             if (prog_files == 0) { return 1; }
-            sys_write(STDOUT_FD, "  corpus: tests/**/*.tcyr + ", 28);
+            _ow("  corpus: tests/**/*.tcyr + ");
             fmt_int(vec_len(prog_files));
             println(" RUN program(s), as text (references, not execution)");
         }
@@ -93,7 +93,7 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
             xprog_files = _cov_expand_programs(xprogs, "exec");
             if (xprog_files == 0) { return 1; }
         }
-        sys_write(STDOUT_FD, "  exec: tests/**/*.tcyr + ", 26);
+        _ow("  exec: tests/**/*.tcyr + ");
         fmt_int(vec_len(xprog_files));
         println(" RUN program(s), built instrumented and run (execution coverage)");
     }
@@ -357,21 +357,21 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
         # so the count ran into the name).
         var disp = str_data(path_basename(str_from(spath)));
         var dlen = strlen(disp);
-        sys_write(STDOUT_FD, "  ", 2);
+        _ow("  ");
         sys_write(STDOUT_FD, disp, dlen);
         var pad = 34 - dlen;
         if (pad < 1) { pad = 1; }
-        while (pad > 0) { sys_write(STDOUT_FD, " ", 1); pad = pad - 1; }
+        while (pad > 0) { _ow(" "); pad = pad - 1; }
         fmt_int(called);
-        sys_write(STDOUT_FD, "/", 1);
+        _ow("/");
         fmt_int(pub_fns);
-        if (xids == 0) { sys_write(STDOUT_FD, " fns\n", 5); }
+        if (xids == 0) { _ow(" fns\n"); }
         else {
-            sys_write(STDOUT_FD, " fns, ", 6);
+            _ow(" fns, ");
             fmt_int(xcalled);
-            sys_write(STDOUT_FD, "/", 1);
+            _ow("/");
             fmt_int(pub_fns);
-            sys_write(STDOUT_FD, " executed\n", 10);
+            _ow(" executed\n");
         }
     }
 
@@ -379,37 +379,37 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
     if (total_fns > 0) { pct = (covered_fns * 100) / total_fns; }
     println("");
     println("-- Summary --");
-    if (full == 1) { sys_write(STDOUT_FD, "  Modules referenced: ", 22); }
-    else           { sys_write(STDOUT_FD, "  Files referenced:   ", 22); }
+    if (full == 1) { _ow("  Modules referenced: "); }
+    else           { _ow("  Files referenced:   "); }
     fmt_int(covered_files);
-    sys_write(STDOUT_FD, "/", 1);
+    _ow("/");
     fmt_int(total_files);
     println("");
-    sys_write(STDOUT_FD, "  Functions referenced: ", 24);
+    _ow("  Functions referenced: ");
     fmt_int(covered_fns);
-    sys_write(STDOUT_FD, "/", 1);
+    _ow("/");
     fmt_int(total_fns);
-    sys_write(STDOUT_FD, " (", 2);
+    _ow(" (");
     fmt_int(pct);
     println("%)  [reference coverage — a floor, not a correctness proof]");
     # 6.7.10 (P5-B): the executed figure, and what the exec run did
     var xpct = 0;
     if (xids != 0) {
         if (total_fns > 0) { xpct = (xcovered_fns * 100) / total_fns; }
-        sys_write(STDOUT_FD, "  Functions executed: ", 22);
+        _ow("  Functions executed: ");
         fmt_int(xcovered_fns);
-        sys_write(STDOUT_FD, "/", 1);
+        _ow("/");
         fmt_int(total_fns);
-        sys_write(STDOUT_FD, " (", 2);
+        _ow(" (");
         fmt_int(xpct);
         println("%)  [execution coverage — entered at least once by a corpus run]");
-        sys_write(STDOUT_FD, "  Corpus runs: ", 15);
+        _ow("  Corpus runs: ");
         fmt_int(vec_len(xtests) + vec_len(xprog_files));
-        sys_write(STDOUT_FD, " (", 2);
+        _ow(" (");
         fmt_int(vec_len(xtests));
-        sys_write(STDOUT_FD, " .tcyr, ", 8);
+        _ow(" .tcyr, ");
         fmt_int(vec_len(xprog_files));
-        sys_write(STDOUT_FD, " program(s)), ", 14);
+        _ow(" program(s)), ");
         fmt_int(xfailed);
         println(" failed");
     }
@@ -438,18 +438,18 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
     var rc = 0;
     if (min_pct >= 0) {
         if (gate_fail == 1) {
-            sys_write(STDERR_FD, "coverage gate FAILED: ", 22);
+            _ew("coverage gate FAILED: ");
             fmt_int_fd(2, gpct);
-            if (xids != 0) { sys_write(STDERR_FD, "% executed < --min ", 19); }
-            else { sys_write(STDERR_FD, "% < --min ", 10); }
+            if (xids != 0) { _ew("% executed < --min "); }
+            else { _ew("% < --min "); }
             fmt_int_fd(2, min_pct);
-            sys_write(STDERR_FD, "%\n", 2);
+            _ew("%\n");
             rc = 1;
         } else {
-            sys_write(STDOUT_FD, "  gate OK: ", 11);
+            _ow("  gate OK: ");
             fmt_int(gpct);
-            if (xids != 0) { sys_write(STDOUT_FD, "% executed >= --min ", 20); }
-            else { sys_write(STDOUT_FD, "% >= --min ", 11); }
+            if (xids != 0) { _ow("% executed >= --min "); }
+            else { _ow("% >= --min "); }
             fmt_int(min_pct);
             println("%");
         }
@@ -459,9 +459,9 @@ fn cmd_coverage(full, min_pct, root_arg, programs, per_entry, xprogs): i64 {
     if (xfailed > 0) {
         _progress_close();
         _err_count = _err_count + 1;
-        sys_write(STDERR_FD, "error: coverage --exec: ", 24);
+        _ew("error: coverage --exec: ");
         fmt_int_fd(2, xfailed);
-        sys_write(STDERR_FD, " of ", 4);
+        _ew(" of ");
         fmt_int_fd(2, vec_len(xtests) + vec_len(xprog_files));
         var xfm = " corpus run(s) failed, each named above — the report is complete, the run is not a pass\n";
         sys_write(STDERR_FD, xfm, strlen(xfm));
@@ -513,11 +513,11 @@ fn _cov_unlisted(failed, what): i64 {
         var d = vec_get(failed, i);
         _progress_close();
         _err_count = _err_count + 1;
-        sys_write(STDERR_FD, "error: coverage: cannot list directory: ", 40);
+        _ew("error: coverage: cannot list directory: ");
         sys_write(STDERR_FD, str_data(d), str_len(d));
-        sys_write(STDERR_FD, " — ", 5);
+        _ew(" — ");
         sys_write(STDERR_FD, what, strlen(what));
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         i = i + 1;
     }
     if (vec_len(failed) > 0) { return 1; }
@@ -528,15 +528,15 @@ fn _cov_unlisted(failed, what): i64 {
 fn _cov_print_misses(miss_path, miss_name): i64 {
     var nm = vec_len(miss_name);
     println("");
-    sys_write(STDOUT_FD, "-- Unreferenced (", 17);
+    _ow("-- Unreferenced (");
     fmt_int(nm);
     println(") --");
     var mi = 0;
     while (mi < nm) {
         var mp = vec_get(miss_path, mi);
-        sys_write(STDOUT_FD, "  ", 2);
+        _ow("  ");
         sys_write(STDOUT_FD, mp, strlen(mp));
-        sys_write(STDOUT_FD, ": ", 2);
+        _ow(": ");
         var mn = vec_get(miss_name, mi);
         sys_write(STDOUT_FD, str_data(mn), str_len(mn));
         println("");
@@ -568,11 +568,11 @@ fn _cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name):
             fi = fi + 1;
         }
         var ep = vec_get(ent_path, ei);
-        sys_write(STDOUT_FD, "  ", 2);
+        _ow("  ");
         sys_write(STDOUT_FD, ep, strlen(ep));
-        sys_write(STDOUT_FD, ": ", 2);
+        _ow(": ");
         fmt_int(vec_len(hit));
-        sys_write(STDOUT_FD, " of ", 4);
+        _ow(" of ");
         fmt_int(vec_len(all_name));
         println(" public fns");
         var hi = 0;
@@ -580,9 +580,9 @@ fn _cov_print_per_entry(corpus, ent_path, ent_off, ent_len, all_path, all_name):
             var k = vec_get(hit, hi);
             var sp = vec_get(all_path, k);
             var sn = vec_get(all_name, k);
-            sys_write(STDOUT_FD, "      ", 6);
+            _ow("      ");
             sys_write(STDOUT_FD, sp, strlen(sp));
-            sys_write(STDOUT_FD, ": ", 2);
+            _ow(": ");
             sys_write(STDOUT_FD, str_data(sn), str_len(sn));
             println("");
             hi = hi + 1;
@@ -828,10 +828,10 @@ fn _covx_dump_path(n): i64 {
 }
 
 fn _covx_fail(path, why): i64 {
-    sys_write(STDERR_FD, "  FAIL: ", 8);
+    _ew("  FAIL: ");
     sys_write(STDERR_FD, path, strlen(path));
     sys_write(STDERR_FD, why, strlen(why));
-    sys_write(STDERR_FD, "\n", 1);
+    _ew("\n");
     return 1;
 }
 
@@ -1016,7 +1016,7 @@ fn _covx_prog_run(path): i64 {
     var bin = _cbt_tmpexe("covx_bin");
     var pre_err = _err_count;
     if (compile(path, bin) != 0) {
-        sys_write(STDERR_FD, "  FAIL: ", 8);
+        _ew("  FAIL: ");
         sys_write(STDERR_FD, path, strlen(path));
         if (_compile_fail_verdict(pre_err, STDERR_FD, ": compile error") == 1) {
             var nc = " (not compiled; see the error above)\n";
@@ -1128,7 +1128,7 @@ fn _covx_ids(sb): i64 {
 fn _covx_print_misses(miss_path, miss_name, kids): i64 {
     var nm = vec_len(miss_name);
     println("");
-    sys_write(STDOUT_FD, "-- Unexecuted (", 15);
+    _ow("-- Unexecuted (");
     fmt_int(nm);
     println(") --");
     var nk = "  (#naked: not instrumented)";
@@ -1136,9 +1136,9 @@ fn _covx_print_misses(miss_path, miss_name, kids): i64 {
     while (mi < nm) {
         var mp = vec_get(miss_path, mi);
         var mn = vec_get(miss_name, mi);
-        sys_write(STDOUT_FD, "  ", 2);
+        _ow("  ");
         sys_write(STDOUT_FD, mp, strlen(mp));
-        sys_write(STDOUT_FD, ": ", 2);
+        _ow(": ");
         sys_write(STDOUT_FD, str_data(mn), str_len(mn));
         if (_src_ids_has(kids, str_data(mn), str_len(mn)) == 1) { sys_write(STDOUT_FD, nk, strlen(nk)); }
         println("");
@@ -1173,9 +1173,9 @@ fn cmd_doctest(arg): i64 {
     var fn_read = 0;
     var fbuf = file_read_whole(arg, &fn_read);
     if (fbuf == 0) {
-        sys_write(STDERR_FD, "error: cannot read ", 19);
+        _ew("error: cannot read ");
         sys_write(STDERR_FD, arg, strlen(arg));
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         return 1;
     }
 
@@ -1228,13 +1228,13 @@ fn cmd_doctest(arg): i64 {
                 if (in_example == 1 && dt_over == 1) {
                     dt_total = dt_total + 1;
                     dt_fail = dt_fail + 1;
-                    sys_write(STDERR_FD, "  FAIL: ", 8);
+                    _ew("  FAIL: ");
                     sys_write(STDERR_FD, arg, strlen(arg));
-                    sys_write(STDERR_FD, ":", 1);
+                    _ew(":");
                     fmt_int_fd(STDERR_FD, line_num);
-                    sys_write(STDERR_FD, " (doc example exceeds the ", 26);
+                    _ew(" (doc example exceeds the ");
                     fmt_int_fd(STDERR_FD, _DT_CODE_CAP);
-                    sys_write(STDERR_FD, "-byte example buffer)\n", 22);
+                    _ew("-byte example buffer)\n");
                     code_len = 0;
                     in_example = 0;
                     dt_over = 0;
@@ -1278,24 +1278,24 @@ fn cmd_doctest(arg): i64 {
                             if (ec == expected) {
                                 dt_pass = dt_pass + 1;
                             } else {
-                                sys_write(STDERR_FD, "  FAIL: ", 8);
+                                _ew("  FAIL: ");
                                 sys_write(STDERR_FD, arg, strlen(arg));
-                                sys_write(STDERR_FD, ":", 1);
+                                _ew(":");
                                 fmt_int_fd(STDERR_FD, line_num);
-                                sys_write(STDERR_FD, " (expected ", 11);
+                                _ew(" (expected ");
                                 fmt_int_fd(STDERR_FD, expected);
-                                sys_write(STDERR_FD, ", got ", 6);
+                                _ew(", got ");
                                 fmt_int_fd(STDERR_FD, ec);
-                                sys_write(STDERR_FD, ")\n", 2);
+                                _ew(")\n");
                                 dt_fail = dt_fail + 1;
                             }
                             sys_unlink(tmpbin);
                         } else {
-                            sys_write(STDERR_FD, "  FAIL: ", 8);
+                            _ew("  FAIL: ");
                             sys_write(STDERR_FD, arg, strlen(arg));
-                            sys_write(STDERR_FD, ":", 1);
+                            _ew(":");
                             fmt_int_fd(STDERR_FD, line_num);
-                            sys_write(STDERR_FD, " (compile error)\n", 17);
+                            _ew(" (compile error)\n");
                             dt_fail = dt_fail + 1;
                         }
                         sys_unlink(tmpf);
@@ -1328,9 +1328,9 @@ fn cmd_doctest(arg): i64 {
 
     println("");
     fmt_int(dt_pass);
-    sys_write(STDOUT_FD, " passed, ", 9);
+    _ow(" passed, ");
     fmt_int(dt_fail);
-    sys_write(STDOUT_FD, " failed (", 9);
+    _ow(" failed (");
     fmt_int(dt_total);
     println(" total doc tests)");
     if (dt_fail > 0) { return 1; }
@@ -1839,19 +1839,19 @@ fn _hdr_ret_of(b, len, ps): i64 {
 
 # Name the refused fn on stderr: its return type and why. 1.
 fn _hdr_refuse(b, ns, nl): i64 {
-    sys_write(STDERR_FD, "error: cyrius header: '", 23);
+    _ew("error: cyrius header: '");
     sys_write(STDERR_FD, b + ns, nl);
-    sys_write(STDERR_FD, "' returns '", 11);
+    _ew("' returns '");
     sys_write(STDERR_FD, b + _hdr_rts, _hdr_rte - _hdr_rts);
-    sys_write(STDERR_FD, "': ", 3);
+    _ew("': ");
     # A failure inside the struct (a field's type) names that type; the struct itself is the return.
     var rl = _hdr_rte - _hdr_rts;
     var same = 0;
     if (_hdr_why_e - _hdr_why_s == rl) { same = memeq(b + _hdr_why_s, b + _hdr_rts, rl); }
     if (same == 0) {
-        sys_write(STDERR_FD, "its field type '", 16);
+        _ew("its field type '");
         sys_write(STDERR_FD, b + _hdr_why_s, _hdr_why_e - _hdr_why_s);
-        sys_write(STDERR_FD, "' is ", 5);
+        _ew("' is ");
     }
     sys_write(STDERR_FD, _hdr_why, strlen(_hdr_why));
     var t = "; no prototype written\n";
@@ -1895,40 +1895,40 @@ fn _hdr_words_typedef(nw): i64 {
         i = i + 1;
     }
     vec_push(_hdr_words_done, nw);
-    sys_write(STDOUT_FD, "typedef struct { int64_t w[", 27);
+    _ow("typedef struct { int64_t w[");
     fmt_int(nw);
-    sys_write(STDOUT_FD, "]; } cyr_val", 12);
+    _ow("]; } cyr_val");
     fmt_int(nw);
-    sys_write(STDOUT_FD, ";\n", 2);
+    _ow(";\n");
     return 0;
 }
 
 # The trailing comment of a pair / hidden-pointer prototype: `/* returns T, N B */` (a `: stack`
 # enum's: `/* returns Result: the tag in w0, the payload in w1 */`).
 fn _hdr_ret_note(b, rk): i64 {
-    sys_write(STDOUT_FD, "   /* returns ", 14);
+    _ow("   /* returns ");
     sys_write(STDOUT_FD, b + _hdr_rts, _hdr_rte - _hdr_rts);
     if (rk == 4) {
         var tw = ": the tag in w0, the payload in w1 */";
         sys_write(STDOUT_FD, tw, strlen(tw));
         return 0;
     }
-    sys_write(STDOUT_FD, ", ", 2);
+    _ow(", ");
     fmt_int(_hdr_rsz);
-    sys_write(STDOUT_FD, " B", 2);
+    _ow(" B");
     if (rk == 2 && (_hdr_rsz & 7) != 0) {
-        sys_write(STDOUT_FD, ", the callee writes ", 20);
+        _ow(", the callee writes ");
         fmt_int((_hdr_rsz + 7) / 8);
-        sys_write(STDOUT_FD, " words", 6);
+        _ow(" words");
     }
-    sys_write(STDOUT_FD, " */", 3);
+    _ow(" */");
     return 0;
 }
 
 # The other arm of a two-register prototype's guard: a named comment, no prototype.
 fn _hdr_guard_else(b, ns, nl, rk): i64 {
     println("#else");
-    sys_write(STDOUT_FD, "/* ", 3);
+    _ow("/* ");
     sys_write(STDOUT_FD, b + ns, nl);
     var t = ": no prototype on Win64 -- cycc returns its ";
     if (rk == 3 || rk == 4) { t = ": no prototype here -- cycc returns its "; }
@@ -1944,7 +1944,7 @@ fn _hdr_guard_else(b, ns, nl, rk): i64 {
         t = " in rax:rdx on Win64 (C passes a hidden result pointer) */";
     }
     sys_write(STDOUT_FD, t, strlen(t));
-    sys_write(STDOUT_FD, "\n", 1);
+    _ow("\n");
     println("#endif");
     return 0;
 }
@@ -2268,7 +2268,7 @@ fn _hdr_prop_of(b, ns, nl): i64 {
 
 # Name a refused propagated-pair fn on stderr: the call that makes it one. 1.
 fn _hdr_refuse_prop(b, f): i64 {
-    sys_write(STDERR_FD, "error: cyrius header: '", 23);
+    _ew("error: cyrius header: '");
     sys_write(STDERR_FD, b + load64(f), load64(f + 8));
     var t = "' returns a `: stack` enum's (tag, payload) pair through '";
     sys_write(STDERR_FD, t, strlen(t));
@@ -2314,9 +2314,9 @@ fn _hdr_vparam(b, ps, pe): i64 {
 
 # Name a fn refused for a vector parameter on stderr. 1.
 fn _hdr_refuse_vparam(b, ns, nl): i64 {
-    sys_write(STDERR_FD, "error: cyrius header: '", 23);
+    _ew("error: cyrius header: '");
     sys_write(STDERR_FD, b + ns, nl);
-    sys_write(STDERR_FD, "' takes '", 9);
+    _ew("' takes '");
     sys_write(STDERR_FD, b + _hdr_vp_s, _hdr_vp_e - _hdr_vp_s);
     var t = "': a SIMD vector parameter, which no C11 type carries; no prototype written\n";
     sys_write(STDERR_FD, t, strlen(t));
@@ -2339,9 +2339,9 @@ fn cmd_header(arg): i64 {
     var hn = 0;
     var hbuf = file_read_whole(arg, &hn);
     if (hbuf == 0) {
-        sys_write(STDERR_FD, "error: cannot read ", 19);
+        _ew("error: cannot read ");
         sys_write(STDERR_FD, arg, strlen(arg));
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         return 1;
     }
     _hdr_raw = alloc(hn + 1);                # 6.7.11: a struct body's `#ifdef` lines (_hdr_body_cond)
@@ -2423,24 +2423,24 @@ fn cmd_header(arg): i64 {
         if (rk == 1 || rk == 3 || rk == 4) {
             _hdr_pair_typedef();
             _hdr_guard_open(rk);
-            sys_write(STDOUT_FD, "cyr_val2 ", 9);
+            _ow("cyr_val2 ");
         } elif (rk == 2) {
             var nw = (_hdr_rsz + 7) / 8;
             _hdr_words_typedef(nw);
-            sys_write(STDOUT_FD, "cyr_val", 7);
+            _ow("cyr_val");
             fmt_int(nw);
-            sys_write(STDOUT_FD, " ", 1);
+            _ow(" ");
         } else {
-            sys_write(STDOUT_FD, "cyr_val ", 8);
+            _ow("cyr_val ");
         }
         sys_write(STDOUT_FD, hbuf + fname_start, fname_len);
-        sys_write(STDOUT_FD, "(", 1);
+        _ow("(");
         # 6.7.11 — a fully variadic `fn f(...)` is `(void)` in C: pre-C23 C refuses a bare
         # `(...)`, and the callee reads no argument (a cyrius variadic tail is never read:
         # tests/tcyr/lang/varargs.tcyr), so C passing none is the whole contract. CHANGELOG [6.7.11]
         var allva = _hdr_only_ellipsis(hbuf, ps, pe);
         if (_hdr_ws_nl(hbuf, ps, pe) == pe || allva == 1) {   # an empty list, blanks or newlines alone
-            sys_write(STDOUT_FD, "void", 4);
+            _ow("void");
         } else {
             # Count and emit params: the name, then its type and default skipped whole. A
             # defaulted parameter is still a parameter — C passes every argument.
@@ -2466,10 +2466,10 @@ fn cmd_header(arg): i64 {
                 # an address). CHANGELOG [6.7.7]
                 pi = _hdr_close(hbuf, pi, pe, 1);
                 if (pne > pns) {
-                    if (first == 0) { sys_write(STDOUT_FD, ", ", 2); }
+                    if (first == 0) { _ow(", "); }
                     # 6.7.11 — a variadic tail is C's `...` alone (it printed `cyr_val ...`, not
                     # C). The extras C passes are never read by the callee. CHANGELOG [6.7.11]
-                    if (_hdr_is_ellipsis(hbuf, pns, pne) == 0) { sys_write(STDOUT_FD, "cyr_val ", 8); }
+                    if (_hdr_is_ellipsis(hbuf, pns, pne) == 0) { _ow("cyr_val "); }
                     sys_write(STDOUT_FD, hbuf + pns, pne - pns);
                     first = 0;
                 }
@@ -2477,10 +2477,10 @@ fn cmd_header(arg): i64 {
                 if (pi < pe) { if (load8(hbuf + pi) == 44) { pi = pi + 1; } }
             }
         }
-        if (allva == 1) { sys_write(STDOUT_FD, "); /* variadic in cyrius: it reads no argument */", 49); }
-        else { sys_write(STDOUT_FD, ");", 2); }
+        if (allva == 1) { _ow("); /* variadic in cyrius: it reads no argument */"); }
+        else { _ow(");"); }
         if (rk > 0) { _hdr_ret_note(hbuf, rk); }
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
         if (rk == 1 || rk == 3 || rk == 4) { _hdr_guard_else(hbuf, fname_start, fname_len, rk); }
     }
 

@@ -13,7 +13,7 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
     if (cc == 0) { _err("cycc not found"); return 1; }
     if (source == 0) {
         _err("no file given");
-        sys_write(STDERR_FD, "usage: cyrius capacity [--check] [--json] [file.cyr]\n", 53);
+        _ew("usage: cyrius capacity [--check] [--json] [file.cyr]\n");
         return 1;
     }
     if (file_exists(source) == 0) { _err_ctx("file not found", source); return 1; }
@@ -164,15 +164,15 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
                     if (cap > 0) {
                         var pct = used * 100 / cap;
                         if (first == 0) { println(","); }
-                        sys_write(STDOUT_FD, "  \"", 3);
+                        _ow("  \"");
                         sys_write(STDOUT_FD, errbuf + ns, name_len);
-                        sys_write(STDOUT_FD, "\": {\"used\": ", 12);
+                        _ow("\": {\"used\": ");
                         fmt_int(used);
-                        sys_write(STDOUT_FD, ", \"cap\": ", 9);
+                        _ow(", \"cap\": ");
                         fmt_int(cap);
-                        sys_write(STDOUT_FD, ", \"pct\": ", 9);
+                        _ow(", \"pct\": ");
                         fmt_int(pct);
-                        sys_write(STDOUT_FD, "}", 1);
+                        _ow("}");
                         first = 0;
                     }
                 }
@@ -244,9 +244,9 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
             return 1;
         }
         if (hits > 0) {
-            sys_write(STDERR_FD, "cyrius capacity --check: ", 25);
+            _ew("cyrius capacity --check: ");
             fmt_int_fd(STDERR_FD, hits);
-            sys_write(STDERR_FD, " table(s) at >=85% -- failing\n", 30);
+            _ew(" table(s) at >=85% -- failing\n");
             return 1;
         }
         println("cyrius capacity --check: ok (all caps under 85%)");

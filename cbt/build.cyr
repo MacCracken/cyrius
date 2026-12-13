@@ -58,10 +58,7 @@ fn _cbt_wait_status(pid, what): i64 {
 # rather than the ignore; `_cbt_wait_status` stays as the backstop, refusing by name a status
 # it cannot read. No signals on Windows, so nothing to reset there. CHANGELOG [6.6.20]
 fn _cbt_children_waitable(): i64 {
-    #ifdef CYRIUS_TARGET_LINUX
-    signal_default(SIGCHLD);
-    #endif
-    #ifdef CYRIUS_TARGET_MACOS
+    #ifndef CYRIUS_TARGET_WIN
     signal_default(SIGCHLD);
     #endif
     return 0;
@@ -218,7 +215,7 @@ fn _cx_jit_build(cc, src, out, what): i64 {
 # `_env_mode_switch` is saved (getenv, 6.7.19), deleted for the spawn, and put back by
 # `_win_mode_switches_restore` — a value inherited from the shell and one compile()'s own Windows
 # arm set earlier in this process (`_cc_win_env_apply`) alike. An EMPTY value reads as unset here
-# and is not put back: empty is off for all four. Returns the saved values (0 = was unset).
+# and is not put back: empty is off for every one. Returns the saved values (0 = was unset).
 # CHANGELOG [6.7.11]
 #ifdef CYRIUS_TARGET_WIN
 fn _win_mode_switches_clear(): i64 {
@@ -411,7 +408,7 @@ fn _run_argv(path, args, qemu): i64 {
 
 # cx arc: run a .cyx bytecode file via cxvm. cxvm reads the .cyx from STDIN and
 # exits with the guest program's exit code — so the child dup2's the .cyx onto
-# fd 0, then execs cxvm. Mirrors run_binary's fork/waitpid/exit-status shape.
+# fd 0, then execs cxvm. Mirrors run_binary_timed's fork/waitpid/exit-status shape.
 fn run_cx(cyx_path): i64 {
     if (_ensure_cxvm() != 0) { return 1; }
     var vm = _cxvm;
@@ -555,7 +552,9 @@ fn _cbt_out_tmp_refused(out, err): i64 {
 
 # v6.5.7: the directory component of any path, or 0 when there is none. Unlike
 # `_source_incdir` this has NO security constraints to honour — it feeds an error
-# message, not a file open — so absolute paths and `..` are reported as-is.
+# message, not a file open — so absolute paths and `..` are reported as-is. Not
+# `_dep_parent_dir` (cbt/deps/local.cyr): a Windows `\` cuts here too, and a bare name
+# answers 0, not "".
 fn _parent_dir(path): i64 {
     var n = strlen(path);
     var cut = 0 - 1;
@@ -1206,7 +1205,7 @@ fn _cbt_tmpdir(): i64 {
     # `compile src/a.cyr -> out.bin [x86_64] error: cannot create a private temp
     # directory under /tmp (fail-closed)`. CHANGELOG [6.6.6].
     _progress_close();
-    sys_write(STDOUT_FD, "error: cannot create a private temp directory under ", 52);
+    _ow("error: cannot create a private temp directory under ");
     sys_write(STDOUT_FD, base, strlen(base));
     println(" (fail-closed)");
     println("  16 candidates were taken; remove stale cyrius-* dirs there and retry.");
@@ -1220,9 +1219,9 @@ fn _cbt_tmpdir(): i64 {
 # closes the progress line first and exits fail-closed (from inside `_cbt_tmpdir`, where nothing
 # has been created yet). CHANGELOG [6.6.9]
 fn _cbt_tmpbase_fail(base, e): i64 {
-    sys_write(STDOUT_FD, "error: cannot create a private temp directory under ", 52);
+    _ow("error: cannot create a private temp directory under ");
     sys_write(STDOUT_FD, base, strlen(base));
-    sys_write(STDOUT_FD, " (errno ", 8);
+    _ow(" (errno ");
     fmt_int_fd(STDOUT_FD, e);
     println(", fail-closed)");
     #ifdef CYRIUS_TARGET_WIN
@@ -1230,7 +1229,7 @@ fn _cbt_tmpbase_fail(base, e): i64 {
     #endif
     #ifndef CYRIUS_TARGET_WIN
     if (_cbt_tmpbase_env == 1) {
-        sys_write(STDOUT_FD, "  TMPDIR=", 9);
+        _ow("  TMPDIR=");
         sys_write(STDOUT_FD, base, strlen(base));
         println(" does not exist or is not writable; point TMPDIR at a writable directory, or unset it.");
     } else {
@@ -1388,7 +1387,7 @@ fn _cc_cut(p, n): i64 {
 # The line `ln` (`len` bytes) and its LF, to stderr.
 fn _cc_err_line(ln, len): i64 {
     sys_write(STDERR_FD, ln, len);
-    sys_write(STDERR_FD, "\n", 1);
+    _ew("\n");
     return 0;
 }
 
@@ -1407,11 +1406,7 @@ fn _cbt_relay_file(path): i64 {
 }
 
 fn _cbt_tmpfile(name): i64 {
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, _cbt_tmpdir());
-    str_builder_add_cstr(sb, "/");
-    str_builder_add_cstr(sb, name);
-    return str_data(str_builder_build(sb));
+    return make_path(_cbt_tmpdir(), name);
 }
 
 # A temp path for a BINARY the CLI is about to execute. On Windows it ends ".exe":
@@ -1968,15 +1963,15 @@ fn compile(source, output): i64 {
         return 1;
     }
     if (_verbose == 1) {
-        sys_write(STDERR_FD, "[verbose] compiler: ", 20);
+        _ew("[verbose] compiler: ");
         sys_write(STDERR_FD, cc, strlen(cc));
-        sys_write(STDERR_FD, "\n", 1);
-        sys_write(STDERR_FD, "[verbose] source: ", 18);
+        _ew("\n");
+        _ew("[verbose] source: ");
         sys_write(STDERR_FD, source, strlen(source));
-        sys_write(STDERR_FD, "\n", 1);
-        sys_write(STDERR_FD, "[verbose] output: ", 18);
+        _ew("\n");
+        _ew("[verbose] output: ");
         sys_write(STDERR_FD, output, strlen(output));
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
     }
     var actual_source = _materialize_source(source);
     # v6.6.6 (bite 26b) — 0 means the preprocessed source is not what was asked for and the
@@ -2167,11 +2162,11 @@ fn compile(source, output): i64 {
                 # stat at all where 4 is not routed.
                 var fsize = _artifact_size(output);
                 if (fsize >= 0) {
-                    sys_write(STDERR_FD, "[verbose] binary: ", 18);
+                    _ew("[verbose] binary: ");
                     var szbuf[24];
                     var szlen = fmt_int_buf(fsize, &szbuf);
                     sys_write(STDERR_FD, &szbuf, szlen);
-                    sys_write(STDERR_FD, " bytes\n", 7);
+                    _ew(" bytes\n");
                 }
             }
             return 0;
@@ -2181,11 +2176,11 @@ fn compile(source, output): i64 {
     # `output` (if any) is preserved untouched.
     _cbt_scratch_drop(tmp_out);
     if (_verbose == 1 && status >= 0) {
-        sys_write(STDERR_FD, "[verbose] compile failed (exit ", 31);
+        _ew("[verbose] compile failed (exit ");
         var ebuf[24];
         var elen = fmt_int_buf(WEXITSTATUS(status), &ebuf);
         sys_write(STDERR_FD, &ebuf, elen);
-        sys_write(STDERR_FD, ")\n", 2);
+        _ew(")\n");
     }
     return 1;
 }
@@ -2527,10 +2522,6 @@ fn _run_wait_timed(pid, timeout_ms): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return 1;
     #endif
-}
-
-fn run_binary(path): i64 {
-    return run_binary_timed(path, 0, 0);
 }
 
 # v6.6.5 — run a just-built program with its OWN arguments forwarded (go-run style).

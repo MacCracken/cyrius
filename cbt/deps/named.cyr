@@ -143,17 +143,17 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
             # outer scan at the next section header the key loop left `si` on.
             if (dep_optional == 1 && _dep_feature_active(dep_name) == 0) {
                 if (_verbose == 1) {
-                    sys_write(STDERR_FD, "  skip optional dep (no active feature): ", 41);
+                    _ew("  skip optional dep (no active feature): ");
                     _ew_shown(dep_name);
-                    sys_write(STDERR_FD, "\n", 1);
+                    _ew("\n");
                 }
                 continue;
             }
             if (dep_target != 0 && _dep_target_matches(dep_target) == 0) {
                 if (_verbose == 1) {
-                    sys_write(STDERR_FD, "  skip dep (target mismatch): ", 30);
+                    _ew("  skip dep (target mismatch): ");
                     _ew_shown(dep_name);
-                    sys_write(STDERR_FD, "\n", 1);
+                    _ew("\n");
                 }
                 continue;
             }
@@ -174,12 +174,13 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                 if (_dep_stdlib_seen == 0) { _dep_stdlib_seen_init(); }
                 var rq_dir = _dep_find_stdlib_dir();
                 if (rq_dir == 0) {
-                    sys_write(STDERR_FD, "error: dep ", 11);
+                    _ew("error: dep ");
                     _ew_shown(dep_name);
-                    sys_write(STDERR_FD, " declares requires but the cyrius stdlib was not found\n", 55);
+                    _ew(" declares requires but the cyrius stdlib was not found\n");
                     errors += 1;
                 } else {
-                    errors = errors + _dep_pull_leaves(rq_dir, dep_name, dep_requires);
+                    # v6.2.49 Phase B: [groups] references expand here, against rq_dir (6.7.20's D15)
+                    errors = errors + _dep_pull_leaves(rq_dir, dep_name, _dep_expand_groups(dep_requires, rq_dir));
                 }
             }
             # 6.6.13 (I10a): a block with NO `modules` and NO `modular` key means
@@ -267,9 +268,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         }
                     }
                     if (git_ok == 0) {
-                        sys_write(STDERR_FD, "error: unsafe characters in git URL or tag — skipping ", 56);
+                        _ew("error: unsafe characters in git URL or tag — skipping ");
                         _ew_shown(dep_name);
-                        sys_write(STDERR_FD, "\n", 1);
+                        _ew("\n");
                         errors += 1;
                     }
                     # v6.6.6 — REFUSE BY NAME ON PE. `sys_fork` is `return 0 - 38` on
@@ -322,9 +323,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         store64(&gargv + gai * 8, clone_dir);   gai = gai + 1;
                         store64(&gargv + gai * 8, 0);
                         if (_verbose == 1) {
-                            sys_write(STDERR_FD, "  git clone: ", 13);
+                            _ew("  git clone: ");
                             _ew_shown(dep_git);
-                            sys_write(STDERR_FD, "\n", 1);
+                            _ew("\n");
                         }
                         # 6.7.14: tracked, the signal FORWARDED — a SIGTERM'd resolve left `git clone`
                         # running on to create the cache after the CLI died; sent the signal, git
@@ -423,9 +424,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                 } else {
                     var _exp = _lock_commit_lookup(dep_name, dep_git, dep_tag);
                     if (_exp == -1) {
-                        sys_write(STDERR_FD, "error: corrupt commit-pin line for dep '", 40);
+                        _ew("error: corrupt commit-pin line for dep '");
                         _ew_shown(dep_name);
-                        sys_write(STDERR_FD, "' in cyrius.lock — refusing (delete cyrius.lock to re-pin intentionally).\n", 76);
+                        _ew("' in cyrius.lock — refusing (delete cyrius.lock to re-pin intentionally).\n");
                         # These two branches refuse without going through `_git_cache_refuse`,
                         # so they clear the stderr capture themselves — `_git_head_sha` above
                         # created it. CHANGELOG [6.6.5].
@@ -433,15 +434,15 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         dep_pin_ok = 0;
                         errors = errors + 1;
                     } elif (_exp != 0 && _cstr_eq(_exp, _head) == 0) {
-                        sys_write(STDERR_FD, "error: commit-pin mismatch for dep '", 36);
+                        _ew("error: commit-pin mismatch for dep '");
                         _ew_shown(dep_name);
-                        sys_write(STDERR_FD, "' tag '", 7);
+                        _ew("' tag '");
                         _ew_shown(dep_tag);
-                        sys_write(STDERR_FD, "': cyrius.lock pins ", 20);
+                        _ew("': cyrius.lock pins ");
                         sys_write(STDERR_FD, _exp, strlen(_exp));
-                        sys_write(STDERR_FD, " but the tag now resolves to ", 29);
+                        _ew(" but the tag now resolves to ");
                         sys_write(STDERR_FD, _head, strlen(_head));
-                        sys_write(STDERR_FD, " (force-pushed/repointed tag) — refusing. Delete cyrius.lock to re-pin intentionally.\n", 88);
+                        _ew(" (force-pushed/repointed tag) — refusing. Delete cyrius.lock to re-pin intentionally.\n");
                         _git_err_clear();
                         dep_pin_ok = 0;
                         errors = errors + 1;
@@ -502,11 +503,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
             # symlink guards, and marks the dep visited (closest-wins) + queued. A failed
             # or refused clone (`dep_pin_ok == 0`) has already been reported.
             if (dep_mod_default == 1 && dep_path != 0 && dep_pin_ok == 1) {
-                var dm_sb = str_builder_new();
-                str_builder_add_cstr(dm_sb, "dist/");
-                str_builder_add_cstr(dm_sb, dep_name);
-                str_builder_add_cstr(dm_sb, ".cyr");
-                var dm_rel = str_data(str_builder_build(dm_sb));
+                var dm_rel = _cyr_path("dist", dep_name);
                 var dm_full = _dep_join_path(dep_path, dm_rel);
                 # 6.6.20: a LINK there (even a dangling one) is taken too, so the copy loop
                 # refuses it by name rather than this warning calling the file absent.
@@ -565,11 +562,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                 var mi = 0;
                 while (mi < vec_len(dep_modules)) {
                     var mod_path = vec_get(dep_modules, mi);
-                    var sb = str_builder_new();
-                    str_builder_add_cstr(sb, dep_path);
-                    str_builder_add_cstr(sb, "/");
-                    str_builder_add_cstr(sb, mod_path);
-                    var src = str_data(str_builder_build(sb));
+                    var src = make_path(dep_path, mod_path);
                     # 6.6.20 (the modules dot-dot / symlink vendoring bug): the file — and below, its .deps sidecar — is
                     # read only
                     # from inside the dep's tree; a committed link is refused by name, uncopied.
@@ -578,12 +571,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                     var _dpl = strlen(dep_path);
                     var _slk = _dep_src_link(src, _dpl);
                     if (_slk == 0 && file_exists(src) == 0) {
-                        var fb = mod_path;
-                        var fbi = 0;
-                        while (load8(mod_path + fbi) != 0) {
-                            if (load8(mod_path + fbi) == 47) { fb = mod_path + fbi + 1; }
-                            fbi = fbi + 1;
-                        }
+                        var fb = _path_base(mod_path);
                         if (fb != mod_path) {
                             var sb_fb = str_builder_new();
                             str_builder_add_cstr(sb_fb, dep_path);
@@ -603,9 +591,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         continue;
                     }
                     if (file_exists(src) == 0) {
-                        sys_write(STDERR_FD, "error: [deps.", 13);
+                        _ew("error: [deps.");
                         _ew_shown(dep_name);
-                        sys_write(STDERR_FD, "] modules entry \"", 17);
+                        _ew("] modules entry \"");
                         _ew_shown(mod_path);
                         # 6.7.6 (R12): a dep resolved from a working tree has no tag to name
                         if (need_clone == 1 && dep_tag != 0) {
@@ -620,7 +608,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                             _ew("\" not found in the local path ");
                         }
                         _ew_shown(dep_path);
-                        sys_write(STDERR_FD, "\n", 1);
+                        _ew("\n");
                         errors = errors + 1;
                         mi = mi + 1;
                         continue;
@@ -635,13 +623,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                     # also in `[deps].stdlib`/`requires` won't repeat).
                     var _src_l = strlen(src);
                     if (_src_l > 4 && memeq(src + _src_l - 4, ".cyr", 4) == 1) {
-                        var _sc_sb = str_builder_new();
-                        var _sc_stem = alloc(_src_l - 3);
-                        memcpy(_sc_stem, src, _src_l - 4);
-                        store8(_sc_stem + _src_l - 4, 0);
-                        str_builder_add_cstr(_sc_sb, _sc_stem);
-                        str_builder_add_cstr(_sc_sb, ".deps");
-                        var _sc_path = str_data(str_builder_build(_sc_sb));
+                        var _sc_path = _path_swap_ext(src, ".deps");
                         var _sc_lk = _dep_src_link(_sc_path, _dpl);
                         if (_sc_lk != 0) {
                             _dep_refuse_src_link(dep_name, _sc_path + _dpl + 1, _sc_lk);
@@ -660,12 +642,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                             }
                         }
                     }
-                    var base = mod_path;
-                    var bi = 0;
-                    while (load8(mod_path + bi) != 0) {
-                        if (load8(mod_path + bi) == 47) { base = mod_path + bi + 1; }
-                        bi = bi + 1;
-                    }
+                    var base = _path_base(mod_path);
                     var sb3 = str_builder_new();
                     var _dnl = strlen(dep_name);
                     var _bsd = 1;
@@ -737,11 +714,11 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                         dep_had_success = 1;
                         if (cr2 == 0) {
                             if (_verbose == 1) {
-                                sys_write(STDERR_FD, "  ", 2);
+                                _ew("  ");
                                 _ew_shown(dep_name);
-                                sys_write(STDERR_FD, ": ", 2);
+                                _ew(": ");
                                 _ew_shown(base);
-                                sys_write(STDERR_FD, "\n", 1);
+                                _ew("\n");
                             }
                         }
                     } elif (cr2 == 1) { errors = errors + 1; }

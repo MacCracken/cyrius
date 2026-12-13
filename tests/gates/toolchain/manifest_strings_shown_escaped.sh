@@ -1,7 +1,7 @@
 #!/bin/sh
 # manifest_strings_shown_escaped.sh — a string read from a manifest (the project's own, or a
 # dependency's, which the user never wrote) reaches the terminal in an error ONLY through the one
-# escaping printer (`_shown` / `_ew_shown`, cbt/deps/names.cyr): a byte below 32, 127 or above is shown
+# escaping printer (`_shown` / `_ew_shown`, cbt/core.cyr): a byte below 32, 127 or above is shown
 # as `\xNN`. A raw ESC in an error line is a terminal escape sequence the manifest's author
 # chose (clear the screen, retitle the window, forge an earlier line); a raw newline forges a
 # whole line. And each refusal is ONE line, from the caller that knows what was refused.
@@ -68,6 +68,8 @@ nohost() {
 [ -x "$CC" ] || nohost "build/cycc missing"
 if [ -n "${CYRIUS_GATE_CLI:-}" ]; then
     [ -x "$CYRIUS_GATE_CLI" ] || { echo "FAIL: $G: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is not executable"; exit 1; }
+    # an EMPTY file "executes" (as an empty shell script, exit 0): named, not read as a CLI doing nothing
+    [ -s "$CYRIUS_GATE_CLI" ] || { echo "FAIL: $G: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is EMPTY"; exit 1; }
     cp "$CYRIUS_GATE_CLI" "$W/cyrius"
 else
     ( cd "$ROOT" && cat cbt/cyrius.cyr | "$CC" > "$W/cyrius" 2>/dev/null ) || nohost "could not build cbt/cyrius.cyr"

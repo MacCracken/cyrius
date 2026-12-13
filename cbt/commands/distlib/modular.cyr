@@ -87,12 +87,7 @@ fn _distlib_modular_emit(pkg_name, modules, mbuf, mlen): i64 {
         str_builder_add_cstr(eb_sb, _embed_e_name(ee));
         var ebase = str_data(str_builder_build(eb_sb));
         vec_push(seen_bases, ebase);
-        var eo_sb = str_builder_new();
-        str_builder_add_cstr(eo_sb, moddir);
-        str_builder_add_cstr(eo_sb, "/");
-        str_builder_add_cstr(eo_sb, ebase);
-        str_builder_add_cstr(eo_sb, ".cyr");
-        var e_out = str_data(str_builder_build(eo_sb));
+        var e_out = _cyr_path(moddir, ebase);
         var efd = _aw_open(e_out);
         if (efd == 0) { _err_ctx("distlib --modular: cannot write", e_out); return 1; }
         _aw_write(efd, "# ", 2);
@@ -117,12 +112,7 @@ fn _distlib_modular_emit(pkg_name, modules, mbuf, mlen): i64 {
             return 1;
         }
         # basename (last path component, strip `.cyr`)
-        var bn = mod_path;
-        var bi = 0;
-        while (load8(mod_path + bi) != 0) {
-            if (load8(mod_path + bi) == 47) { bn = mod_path + bi + 1; }
-            bi = bi + 1;
-        }
+        var bn = _path_base(mod_path);
         var bnl = strlen(bn);
         if (bnl > 4 && memeq(bn + bnl - 4, ".cyr", 4) == 1) { bnl = bnl - 4; }
         var base = alloc(bnl + 1);
@@ -138,14 +128,9 @@ fn _distlib_modular_emit(pkg_name, modules, mbuf, mlen): i64 {
         }
         vec_push(seen_bases, base);
 
-        var of_sb = str_builder_new();
-        str_builder_add_cstr(of_sb, moddir);
-        str_builder_add_cstr(of_sb, "/");
-        str_builder_add_cstr(of_sb, base);
-        str_builder_add_cstr(of_sb, ".cyr");
         # v6.6.6: each module file is written crash-safe and checked — an unwritable one used
         # to be skipped silently, and a short write truncated it, both with exit 0.
-        var mod_out = str_data(str_builder_build(of_sb));
+        var mod_out = _cyr_path(moddir, base);
         var mfd = _aw_open(mod_out);
         if (mfd == 0) { _err_ctx("distlib --modular: cannot write", _shown(mod_out)); return 1; }
         _aw_write(mfd, "# ", 2);
@@ -271,7 +256,7 @@ fn _distlib_modular_emit(pkg_name, modules, mbuf, mlen): i64 {
     }
 
     sys_write(STDOUT_FD, moddir, strlen(moddir));
-    sys_write(STDOUT_FD, "/: ", 3);
+    _ow("/: ");
     fmt_int(count);
     println(" modules + index.cyml");
     return 0;

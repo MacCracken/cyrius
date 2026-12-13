@@ -77,13 +77,13 @@ fn _dep_find_stdlib_dir(): i64 {
         if (_dep_dir_has_stdlib(pinned_lib) == 1) { return pinned_lib; }
         # Pinned version not installed → hard error per acceptance bar
         # 6.6.20: the pin is a manifest string (and the path carries it), so both shown escaped.
-        sys_write(STDERR_FD, "error: cyrius.cyml pins version ", 32);
+        _ew("error: cyrius.cyml pins version ");
         _ew_shown(pin);
-        sys_write(STDERR_FD, " but it is not installed at ", 28);
+        _ew(" but it is not installed at ");
         _ew_shown(pinned_lib);
-        sys_write(STDERR_FD, "\n  run: cyrius install ", 23);
+        _ew("\n  run: cyrius install ");
         _ew_shown(pin);
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         _cbt_exit(1);   # sweeps the private temp dir — CHANGELOG [6.6.6]
     }
 
@@ -184,10 +184,7 @@ fn _dep_stdlib_seen_add(name): i64 {
 # Needed because the seen-guard below now has to service a TOP-LEVEL request for a module that
 # a transitive pull already copied; without the once-check that would double-prepend.
 fn _dep_push_include_once(mod_name): i64 {
-    var pib = str_builder_new();
-    str_builder_add_cstr(pib, make_path("lib", mod_name));
-    str_builder_add_cstr(pib, ".cyr");
-    var want = str_data(str_builder_build(pib));
+    var want = _cyr_path("lib", mod_name);
     var pi = 0;
     while (pi < vec_len(_dep_includes)) {
         if (streq(vec_get(_dep_includes, pi), want) == 1) { return 0; }
@@ -249,14 +246,14 @@ fn _dep_lib_dst_stem(dst): i64 {
 # obvious version grep (`v?[0-9]+\.[0-9]+\.[0-9]+`) matches an earlier unrelated string in
 # these bundles. Two exact paths cannot be misparsed and say strictly more.
 fn _dep_refuse_stdlib_clobber(stem, src, dst): i64 {
-    sys_write(STDERR_FD, "warning: refusing to overwrite stdlib leaf '", 44);
+    _ew("warning: refusing to overwrite stdlib leaf '");
     sys_write(STDERR_FD, stem, strlen(stem));
-    sys_write(STDERR_FD, "' -- a dependency resolves a package of the same name.\n", 55);
-    sys_write(STDERR_FD, "  kept (stdlib snapshot): ", 26);
+    _ew("' -- a dependency resolves a package of the same name.\n");
+    _ew("  kept (stdlib snapshot): ");
     sys_write(STDERR_FD, dst, strlen(dst));
-    sys_write(STDERR_FD, "\n  skipped (dep artifact): ", 27);
+    _ew("\n  skipped (dep artifact): ");
     _ew_shown(src);   # 6.6.20: it carries the manifest's `modules` entry
-    sys_write(STDERR_FD, "\n  declare it in [deps] stdlib OR depend on the package, not both.\n", 67);
+    _ew("\n  declare it in [deps] stdlib OR depend on the package, not both.\n");
     return 0;
 }
 
@@ -360,12 +357,7 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
         # correct action here is to push NOTHING — guarded by the same file_exists test the
         # expansion itself keys on, so the two cannot disagree about what a family is.
         if (is_top == 1) {
-            var gsb = str_builder_new();
-            str_builder_add_cstr(gsb, stdlib_dir);
-            str_builder_add_cstr(gsb, "/");
-            str_builder_add_cstr(gsb, mod_name);
-            str_builder_add_cstr(gsb, ".cyr");
-            if (file_exists(str_data(str_builder_build(gsb))) == 1) {
+            if (file_exists(_cyr_path(stdlib_dir, mod_name)) == 1) {
                 _dep_push_include_once(mod_name);
             }
         }
@@ -373,12 +365,7 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
     }
     _dep_stdlib_seen_add(mod_name);
 
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, stdlib_dir);
-    str_builder_add_cstr(sb, "/");
-    str_builder_add_cstr(sb, mod_name);
-    str_builder_add_cstr(sb, ".cyr");
-    var src = str_data(str_builder_build(sb));
+    var src = _cyr_path(stdlib_dir, mod_name);
 
     # Directory-family expansion (v6.1.x): a bare family name like "unicode" is a
     # DIRECTORY (lib/unicode/*.cyr), not a single lib/unicode.cyr. When the
@@ -478,12 +465,7 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
         # silently skip non-stdlib includes (consumer
         # might `include "src/foo.cyr"` in stdlib if
         # someone got creative; not our concern).
-        var probe_sb = str_builder_new();
-        str_builder_add_cstr(probe_sb, stdlib_dir);
-        str_builder_add_cstr(probe_sb, "/");
-        str_builder_add_cstr(probe_sb, inc_name);
-        str_builder_add_cstr(probe_sb, ".cyr");
-        var probe_path = str_data(str_builder_build(probe_sb));
+        var probe_path = _cyr_path(stdlib_dir, inc_name);
         if (file_exists(probe_path) == 1) {
             # Transitive — is_top=0 so we copy the
             # file but DON'T push to `_dep_includes`.

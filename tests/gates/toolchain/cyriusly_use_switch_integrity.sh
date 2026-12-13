@@ -180,7 +180,8 @@ rc=0; _run "$D/a3b" "$D/a3b.out" || rc=$?
 for l in bin lib; do
     [ "$(_points_at "$D/a3b/$l")" = "9.9.9" ] || { fail "axis 3: fresh install left $l as $(_points_at "$D/a3b/$l")"; x=1; }
 done
-left=$(ls -A "$D/a3" "$D/a3b" | grep 'cyrtmp' | tr '\n' ' ')
+# no match is the passing case: `|| :` keeps grep's rc 1 from ending the gate under pipefail
+left=$(ls -A "$D/a3" "$D/a3b" | { grep 'cyrtmp' || :; } | tr '\n' ' ')
 [ -z "$left" ] || { fail "axis 3: a switch left a temp behind: $left"; x=1; }
 [ "$x" = 0 ] && echo "  ok: axis 3: a normal switch and a fresh install both re-point bin+lib, write current, leave no temp"
 

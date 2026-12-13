@@ -212,6 +212,57 @@ var _cli_no_default = 0;
 # Output helpers — consistent error/warn/info/status
 # ================================================================
 
+# Write the NUL-terminated string `s` to stderr. Every literal the CLI prints goes through
+# `_ew` / `_ow`, which measure it: a hand-written byte count beside a literal is its own defect
+# class (an em dash is 3 bytes; tests/gates/frontend/write_literal_lengths.sh). CHANGELOG [6.7.20]
+fn _ew(s): i64 {
+    sys_write(STDERR_FD, s, strlen(s));
+    return 0;
+}
+
+# Write the NUL-terminated string `s` to stdout (see `_ew`).
+fn _ow(s): i64 {
+    sys_write(STDOUT_FD, s, strlen(s));
+    return 0;
+}
+
+# A manifest string as it may be shown: `s` itself when every byte prints, else a fresh copy
+# with each non-printing byte (below 32, 127 and up) as `\xNN`, so an error line cannot carry a
+# terminal escape sequence (or a forged line) out of a hostile manifest. The ONE escaping rule
+# for manifest strings echoed in errors (the deps-tag dot-dot path bug's tag printer, generalised at 6.6.20).
+fn _shown(s): i64 {
+    var i = 0;
+    var c = load8(s);
+    while (c != 0) {
+        if (c < 32 || c >= 127) { break; }
+        i = i + 1;
+        c = load8(s + i);
+    }
+    if (c == 0) { return s; }
+    var hx = "0123456789abcdef";
+    var sb = str_builder_new();
+    i = 0;
+    c = load8(s);
+    while (c != 0) {
+        if (c < 32 || c >= 127) {
+            str_builder_add_cstr(sb, "\\x");
+            str_builder_add_byte(sb, load8(hx + (c >> 4)));
+            str_builder_add_byte(sb, load8(hx + (c & 15)));
+        } else {
+            str_builder_add_byte(sb, c);
+        }
+        i = i + 1;
+        c = load8(s + i);
+    }
+    return str_data(str_builder_build(sb));
+}
+
+# _shown, written to stderr.
+fn _ew_shown(s): i64 {
+    _ew(_shown(s));
+    return 0;
+}
+
 # v6.6.6 (bite 24d) — IS THERE AN UNTERMINATED PROGRESS LINE ON STDOUT?
 # `cmd_build` deliberately leaves `compile a.cyr -> out [x86_64] ` open so the `OK` lands
 # on the same line. When the verb then failed with a NAMED error, the error was spliced
@@ -225,7 +276,7 @@ var _progress_open = 0;
 fn _progress_close(): i64 {
     if (_progress_open == 0) { return 0; }
     _progress_open = 0;
-    sys_write(STDOUT_FD, "\n", 1);
+    _ow("\n");
     return 0;
 }
 
@@ -241,9 +292,9 @@ var _err_count = 0;
 fn _err(msg): i64 {
     _progress_close();
     _err_count = _err_count + 1;
-    sys_write(STDERR_FD, "error: ", 7);
+    _ew("error: ");
     sys_write(STDERR_FD, msg, strlen(msg));
-    sys_write(STDERR_FD, "\n", 1);
+    _ew("\n");
     return 0;
 }
 
@@ -251,11 +302,11 @@ fn _err(msg): i64 {
 fn _err_ctx(msg, ctx): i64 {
     _progress_close();
     _err_count = _err_count + 1;
-    sys_write(STDERR_FD, "error: ", 7);
+    _ew("error: ");
     sys_write(STDERR_FD, msg, strlen(msg));
-    sys_write(STDERR_FD, ": ", 2);
+    _ew(": ");
     sys_write(STDERR_FD, ctx, strlen(ctx));
-    sys_write(STDERR_FD, "\n", 1);
+    _ew("\n");
     return 0;
 }
 
@@ -273,13 +324,13 @@ fn _cbt_list_dir(dir, what): i64 {
     if (r >= 0) { return v; }
     _progress_close();
     _err_count = _err_count + 1;
-    sys_write(STDERR_FD, "error: cannot list directory: ", 30);
+    _ew("error: cannot list directory: ");
     sys_write(STDERR_FD, dir, strlen(dir));
-    sys_write(STDERR_FD, " (error ", 8);
+    _ew(" (error ");
     fmt_int_fd(STDERR_FD, 0 - r);
-    sys_write(STDERR_FD, ") — ", 6);
+    _ew(") — ");
     sys_write(STDERR_FD, what, strlen(what));
-    sys_write(STDERR_FD, "\n", 1);
+    _ew("\n");
     return 0;
 }
 
@@ -294,11 +345,11 @@ fn _cbt_find_files(dir, ext, what): i64 {
         var d = vec_get(failed, i);
         _progress_close();
         _err_count = _err_count + 1;
-        sys_write(STDERR_FD, "error: cannot list directory: ", 30);
+        _ew("error: cannot list directory: ");
         sys_write(STDERR_FD, str_data(d), str_len(d));
-        sys_write(STDERR_FD, " — ", 5);
+        _ew(" — ");
         sys_write(STDERR_FD, what, strlen(what));
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         i = i + 1;
     }
     return m;
@@ -307,9 +358,9 @@ fn _cbt_find_files(dir, ext, what): i64 {
 # Warning: prints to stderr unless --quiet
 fn _warn(msg): i64 {
     if (_quiet == 1) { return 0; }
-    sys_write(STDERR_FD, "warn: ", 6);
+    _ew("warn: ");
     sys_write(STDERR_FD, msg, strlen(msg));
-    sys_write(STDERR_FD, "\n", 1);
+    _ew("\n");
     return 0;
 }
 
@@ -319,7 +370,7 @@ fn _warn(msg): i64 {
 fn _info(msg): i64 {
     if (_quiet == 1) { return 0; }
     sys_write(STDERR_FD, msg, strlen(msg));
-    sys_write(STDERR_FD, "\n", 1);
+    _ew("\n");
     return 0;
 }
 
@@ -327,7 +378,7 @@ fn _info(msg): i64 {
 fn _status(msg): i64 {
     if (_quiet == 1) { return 0; }
     sys_write(STDOUT_FD, msg, strlen(msg));
-    sys_write(STDOUT_FD, "\n", 1);
+    _ow("\n");
     return 0;
 }
 
@@ -566,6 +617,50 @@ fn make_path(dir, name): i64 {
     return str_data(result);
 }
 
+# `a` followed by `b`, as a fresh C string.
+fn _cat2(a, b): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, a);
+    str_builder_add_cstr(sb, b);
+    return str_data(str_builder_build(sb));
+}
+
+# `dir` + "/" + `name` + ".cyr": the cyrius source `name` in `dir`, as a fresh C string.
+# CHANGELOG [6.7.20]
+fn _cyr_path(dir, name): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, dir);
+    str_builder_add_cstr(sb, "/");
+    str_builder_add_cstr(sb, name);
+    str_builder_add_cstr(sb, ".cyr");
+    return str_data(str_builder_build(sb));
+}
+
+# The last component of path `p`: a pointer INTO `p` just past its last `/`, or `p` itself when
+# it has none. `/` only — `_parent_dir` (cbt/build.cyr) also honours `\`. CHANGELOG [6.7.20]
+fn _path_base(p): i64 {
+    var b = p;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        if (load8(p + i) == 47) { b = p + i + 1; }
+        i = i + 1;
+    }
+    return b;
+}
+
+# `p` with its `.cyr` extension replaced by `ext` (".deps": a module's or a bundle's sidecar), as
+# a fresh C string; `p` + `ext` when `p` does not end in `.cyr`. CHANGELOG [6.7.20]
+fn _path_swap_ext(p, ext): i64 {
+    var n = strlen(p);
+    if (n > 4 && memeq(p + n - 4, ".cyr", 4) == 1) {
+        var stem = alloc(n - 3);
+        memcpy(stem, p, n - 4);
+        store8(stem + n - 4, 0);
+        return _cat2(stem, ext);
+    }
+    return _cat2(p, ext);
+}
+
 # v6.6.5 — resolve a SIBLING TOOL by name, with the Windows `.exe` arm.
 #
 # ⛔ THE DEFECT: every tool the CLI spawns resolved as `make_path(_tools_dir, "cyrlint")`
@@ -748,13 +843,19 @@ fn _envp_set_empty(): i64 {
 # on first use; each passed the CLI's whole environment, so an inherited CYRIUS_POISON=1 built a
 # poison-mode compiler whose two stages agreed — pulsar installed it — and an inherited
 # CYRIUS_COVERAGE=1 refused (or instrumented) every one of them. The self-build SCRIPTS unset the
-# same four (6.7.9 / 6.7.10). A user's own compile keeps `_envp`: there `--poison` / `--bounds`
+# same names (6.7.9 / 6.7.10). A user's own compile keeps `_envp`: there `--poison` / `--bounds`
 # inject them on purpose. CHANGELOG [6.7.11]
+# 6.7.20 — and the other two modes compile() hands the compiler that change what it emits,
+# CYRIUS_DCE (`--dce`, `[build] dce`) and CYRIUS_PIE (`--pie`): an inherited one built a compacted
+# (2,219,616 B) or position-independent (2,174,560 B) cycc whose two stages agreed, so pulsar
+# installed it over the tracked build/cycc. CHANGELOG [6.7.20]
 fn _env_mode_switch(i): i64 {
     if (i == 0) { return "CYRIUS_POISON"; }
     if (i == 1) { return "CYRIUS_BOUNDS"; }
     if (i == 2) { return "CYRIUS_COVERAGE"; }
     if (i == 3) { return "CYRIUS_COVERAGE_FILE"; }
+    if (i == 4) { return "CYRIUS_DCE"; }
+    if (i == 5) { return "CYRIUS_PIE"; }
     return 0;
 }
 

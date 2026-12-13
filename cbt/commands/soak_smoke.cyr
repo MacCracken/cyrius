@@ -31,9 +31,9 @@ fn _soak_step_failed(step, rc): i64 {
 fn cmd_soak(iters): i64 {
     if (iters <= 0) { iters = 100; }
     _status("=== cyrius soak test ===");
-    sys_write(STDOUT_FD, "  iterations: ", 14);
+    _ow("  iterations: ");
     fmt_int(iters);
-    sys_write(STDOUT_FD, "\n", 1);
+    _ow("\n");
 
     # v5.7.38: built-in self-host loop must NOT auto-prepend manifest
     # deps (sigil/sakshi/patra/yukti/mabda/sankoch in cyrius's own
@@ -78,7 +78,7 @@ fn cmd_soak(iters): i64 {
     # 6.7.12 — the two self-host steps build the DEFAULT compiler: they exec with `_envp` minus the
     # compile-mode switches (cbt/core.cyr `_envp_self_build`), as `cyrius pulsar` does; the test
     # suite and the .scyr harnesses below are the user's own compiles and keep `_envp`, on every
-    # host (the Windows arm clears the four around the step's spawn only). CHANGELOG [6.7.12]
+    # host (the Windows arm clears the switches around the step's spawn only). CHANGELOG [6.7.12]
     var soak_envp = _envp_self_build();
 
     var soak_pass = 0;
@@ -86,11 +86,11 @@ fn cmd_soak(iters): i64 {
     var si = 0;
     while (si < iters) {
         si = si + 1;
-        sys_write(STDOUT_FD, "[", 1);
+        _ow("[");
         fmt_int(si);
-        sys_write(STDOUT_FD, "/", 1);
+        _ow("/");
         fmt_int(iters);
-        sys_write(STDOUT_FD, "] ", 2);
+        _ow("] ");
 
         var iter_ok = 1;
 
@@ -133,7 +133,7 @@ fn cmd_soak(iters): i64 {
         # second "output differs" on top of it names the wrong cause.
         if (iter_ok == 1) {
             if (_self_host_same(cc5_t, cc4_t) == 0) {
-                sys_write(STDOUT_FD, "FAIL: self-host output differs\n", 31);
+                _ow("FAIL: self-host output differs\n");
                 iter_ok = 0;
             }
         }
@@ -165,9 +165,9 @@ fn cmd_soak(iters): i64 {
                     var ec = run_binary_timed(tmpbin, _run_timeout_ms(), 0);
                     sys_unlink(tmpbin);
                     if (ec != 0) {
-                        sys_write(STDOUT_FD, "FAIL: ", 6);
+                        _ow("FAIL: ");
                         sys_write(STDOUT_FD, tn, tl);
-                        sys_write(STDOUT_FD, "\n", 1);
+                        _ow("\n");
                         iter_ok = 0;
                         break;
                     }
@@ -188,11 +188,11 @@ fn cmd_soak(iters): i64 {
         }
     }
     println("");
-    sys_write(STDOUT_FD, "=== soak complete: ", 19);
+    _ow("=== soak complete: ");
     fmt_int(soak_pass);
-    sys_write(STDOUT_FD, "/", 1);
+    _ow("/");
     fmt_int(iters);
-    sys_write(STDOUT_FD, " passed, ", 9);
+    _ow(" passed, ");
     fmt_int(soak_fail);
     println(" failed ===");
 
@@ -236,10 +236,10 @@ fn cmd_soak(iters): i64 {
                 }
                 scyr_found = 1;
                 var stmpbin = _cbt_tmpexe("scyr");
-                sys_write(STDOUT_FD, "  ", 2);
+                _ow("  ");
                 sys_write(STDOUT_FD, snd, snl);
                 var spad = 44 - snl;
-                while (spad > 0) { sys_write(STDOUT_FD, " ", 1); spad = spad - 1; }
+                while (spad > 0) { _ow(" "); spad = spad - 1; }
                 # v6.6.6 (bite 24 review) — same open-header shape as `_fuzz_run_one`; a
                 # named compile() error would splice into this line. CHANGELOG [6.6.6].
                 _progress_open = 1;
@@ -266,9 +266,9 @@ fn cmd_soak(iters): i64 {
         sd = sd + 1;
     }
     if (scyr_found == 1) {
-        sys_write(STDOUT_FD, "=== ", 4);
+        _ow("=== ");
         fmt_int(scyr_pass);
-        sys_write(STDOUT_FD, " passed, ", 9);
+        _ow(" passed, ");
         fmt_int(scyr_fail);
         println(" failed ===");
     }
@@ -309,10 +309,10 @@ fn cmd_smoke(): i64 {
                 var nl = str_len(name);
                 found = 1;
                 var tmpbin = _cbt_tmpexe("smoke");
-                sys_write(STDOUT_FD, "  ", 2);
+                _ow("  ");
                 sys_write(STDOUT_FD, nd, nl);
                 var pad = 44 - nl;
-                while (pad > 0) { sys_write(STDOUT_FD, " ", 1); pad = pad - 1; }
+                while (pad > 0) { _ow(" "); pad = pad - 1; }
                 # v6.6.6 (bite 24 review) — same open-header shape as `_fuzz_run_one`, and
                 # live the same way: `CYRIUS_HOME=<empty> cyrius smoke` spliced `error:
                 # cycc not found` into this line. CHANGELOG [6.6.6].
@@ -332,9 +332,9 @@ fn cmd_smoke(): i64 {
                         # of trouble. Bail out — don't run the
                         # remainder; the canonical pattern is
                         # "fail fast, surface the first issue."
-                        sys_write(STDOUT_FD, "\n=== smoke aborted: ", 20);
+                        _ow("\n=== smoke aborted: ");
                         fmt_int(smoke_pass);
-                        sys_write(STDOUT_FD, " passed before fail ===\n", 24);
+                        _ow(" passed before fail ===\n");
                         return 1;
                     }
                 } else {
@@ -355,11 +355,5 @@ fn cmd_smoke(): i64 {
         println("  Create *.smcyr files to define quick-validation programs.");
         return 1;
     }
-    sys_write(STDOUT_FD, "\n=== ", 5);
-    fmt_int(smoke_pass);
-    sys_write(STDOUT_FD, " passed, ", 9);
-    fmt_int(smoke_fail);
-    println(" failed ===");
-    if (smoke_fail > 0) { return 1; }
-    return 0;
+    return _run_summary(smoke_pass, smoke_fail);
 }

@@ -14,16 +14,16 @@ fn _dep_clone_dir_peek(name, tag): i64 {
 # One `deps --dry-run` line: `  <name>  <where it would come from>[ via <owner>]`.
 fn _deps_dry_say(name, what, owner): i64 {
     var sn = _shown(name);
-    sys_write(STDOUT_FD, "  ", 2);
+    _ow("  ");
     sys_write(STDOUT_FD, sn, strlen(sn));
-    sys_write(STDOUT_FD, "  ", 2);
+    _ow("  ");
     sys_write(STDOUT_FD, what, strlen(what));
     if (owner != 0) {
         var so = _shown(owner);
-        sys_write(STDOUT_FD, " via ", 5);
+        _ow(" via ");
         sys_write(STDOUT_FD, so, strlen(so));
     }
-    sys_write(STDOUT_FD, "\n", 1);
+    _ow("\n");
     return 0;
 }
 
@@ -111,7 +111,7 @@ fn _deps_dry_walk(buf, n, dir, kind, owner, st, seen, qd, qk, qo): i64 {
 # (`local ../sigil @…`, `tag 3.9.9 from … (cached @…)`, `… via mid`), the transitive ones too as
 # far as a local checkout or the cache can show them; it fails where the real run fails.
 fn _deps_dry_list(manifest, buf, n): i64 {
-    sys_write(STDOUT_FD, "dry-run: would resolve deps from ", 33);
+    _ow("dry-run: would resolve deps from ");
     sys_write(STDOUT_FD, manifest, strlen(manifest));
     if (_dep_locked == 1) {
         if (_dep_lib_unvendored() == 1) { println(" and compare them with cyrius.lock — no vendored lib/ here (nothing written):"); }

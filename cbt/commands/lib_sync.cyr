@@ -5,10 +5,19 @@
 # v6.2.40: `[deps] stdlib = [...]` from the cwd's cyrius.cyml as a vec of declared module-name
 # cstrings, or 0 if absent / empty. 6.6.20: through `_dep_declared_stdlib` (cbt/deps/keys.cyr), the
 # one reader `cyrius deps` uses — this was the third copy of a raw byte scan for `stdlib`.
-fn _libsync_declared_mods(): i64 {
+# Group names expand as `cyrius deps` expands them (its [groups], the built-in `std`, a group's own
+# name against the snapshot `src_dir`): they were taken for leaf stems, so `stdlib = ["std"]`,
+# which deps resolves, made `lib sync` and `cyrius update` refuse "std" as not in the snapshot.
+# CHANGELOG [6.7.20]
+fn _libsync_declared_mods(src_dir): i64 {
     # 6.6.17: the WHOLE manifest through the one reader (this read 32,767 bytes).
     if (_mf_load() != 1) { return 0; }
     var mods = _dep_declared_stdlib(_mf_buf, _mf_len);
+    if (mods != 0) {
+        _dep_parse_groups(_mf_buf, _mf_len);
+        _dep_register_default_std_group();
+        mods = _dep_expand_groups(mods, src_dir);
+    }
     # 6.7.6 (part T): the test scope's leaves are vendored into lib/ too, so `lib sync` refreshes them
     var tl = _tc_resolve_leaves();
     if (tl > 0) { mods = _tc_cat(mods, tl); }
@@ -272,21 +281,21 @@ fn _check_lib_freshness(strict): i64 {
     if (drift == 0) { return 0; }
     var listed = str_data(str_builder_build(list_sb));
     if (strict == 1) {
-        sys_write(STDERR_FD, "error: ./lib/ is stale vs version-pinned ", 41);
+        _ew("error: ./lib/ is stale vs version-pinned ");
     } else {
-        sys_write(STDERR_FD, "warning: ./lib/ shadows version-pinned ", 39);
+        _ew("warning: ./lib/ shadows version-pinned ");
     }
     sys_write(STDERR_FD, snap, strlen(snap));
-    sys_write(STDERR_FD, " — ", 5);
+    _ew(" — ");
     fmt_int_fd(STDERR_FD, drift);
-    sys_write(STDERR_FD, " bundled lib(s) differ:\n      ", 30);
+    _ew(" bundled lib(s) differ:\n      ");
     sys_write(STDERR_FD, listed, strlen(listed));
-    sys_write(STDERR_FD, "\n  run `cyrius lib sync --full` to re-sync", 42);
+    _ew("\n  run `cyrius lib sync --full` to re-sync");
     if (strict == 1) {
-        sys_write(STDERR_FD, " (--check-lib-sync)\n", 20);
+        _ew(" (--check-lib-sync)\n");
         return drift;
     }
-    sys_write(STDERR_FD, ", or set CYRIUS_NO_WARN_SHADOW_LIB=1 to silence\n", 48);
+    _ew(", or set CYRIUS_NO_WARN_SHADOW_LIB=1 to silence\n");
     return drift;
 }
 
@@ -322,10 +331,10 @@ fn cmd_lib_sync(): i64 {
     # silently — the user typed the command, so say why it is refused.
     # See CLAUDE.md "Downstream repo setup" + cbt/deps/lock.cyr:_dep_is_cyrius_source_repo.
     if (_dep_is_cyrius_source_repo() == 1) {
-        sys_write(STDERR_FD, "error: `lib sync` refused in the cyrius source repo\n", 52);
-        sys_write(STDERR_FD, "  ./lib/ here is the CANONICAL source of the folded stdlib (sandhi pattern),\n", 77);
-        sys_write(STDERR_FD, "  not a resolved-dep cache — syncing would revert every fold.\n", 64);
-        sys_write(STDERR_FD, "  To refresh a folded dep: cp <upstream>/dist/<name>.cyr lib/<name>.cyr\n", 72);
+        _ew("error: `lib sync` refused in the cyrius source repo\n");
+        _ew("  ./lib/ here is the CANONICAL source of the folded stdlib (sandhi pattern),\n");
+        _ew("  not a resolved-dep cache — syncing would revert every fold.\n");
+        _ew("  To refresh a folded dep: cp <upstream>/dist/<name>.cyr lib/<name>.cyr\n");
         return 1;
     }
     var sync_ver = _dep_read_cyml_cyrius_field();
@@ -337,18 +346,18 @@ fn cmd_lib_sync(): i64 {
     str_builder_add_cstr(src_sb, "/lib");
     var src_dir = str_data(str_builder_build(src_sb));
     if (is_dir(str_from(src_dir)) == 0) {
-        sys_write(STDERR_FD, "error: snapshot lib not found at ", 33);
+        _ew("error: snapshot lib not found at ");
         sys_write(STDERR_FD, src_dir, strlen(src_dir));
-        sys_write(STDERR_FD, "\n  run: cyrius install ", 23);
+        _ew("\n  run: cyrius install ");
         sys_write(STDERR_FD, sync_ver, strlen(sync_ver));
-        sys_write(STDERR_FD, "\n", 1);
+        _ew("\n");
         return 1;
     }
     # Scope to declared [deps].stdlib (+ per-OS peers) unless --full.
     # No declaration → full copy (a curated empty lib/ is never the intent).
     var declared = 0;
     if (_lib_sync_full == 0) {
-        declared = _libsync_declared_mods();
+        declared = _libsync_declared_mods(src_dir);
         if (declared != 0) { if (vec_len(declared) == 0) { declared = 0; } }
     }
     # 6.6.10: an unlistable snapshot is an error by name, not "copied 0 files".
@@ -444,23 +453,20 @@ fn cmd_lib_sync(): i64 {
         while (ci < nd) {
             if (load64(sat + ci * 8) == 0) {
                 if (missing == 0) {
-                    sys_write(STDERR_FD, "error: declared [deps].stdlib module(s) not found in the snapshot:\n", 67);
+                    _ew("error: declared [deps].stdlib module(s) not found in the snapshot:\n");
                 }
-                sys_write(STDERR_FD, "  - ", 4);
+                _ew("  - ");
                 var mn = vec_get(declared, ci);
                 sys_write(STDERR_FD, mn, strlen(mn));
-                sys_write(STDERR_FD, "\n", 1);
+                _ew("\n");
                 missing = missing + 1;
             }
             ci = ci + 1;
         }
         if (missing > 0) {
-            sys_write(STDERR_FD, "  snapshot: ", 12);
+            _ew("  snapshot: ");
             sys_write(STDERR_FD, src_dir, strlen(src_dir));
-            # 68, not 66: the em-dash is THREE UTF-8 bytes. A short count here
-            # silently truncates the tail of the message (this one lost ".\n" on
-            # first write) — the `ERR_MSG` hardcoded-length class.
-            sys_write(STDERR_FD, "\n  nothing was dropped silently — fix the declaration or the pin.\n", 68);
+            _ew("\n  nothing was dropped silently — fix the declaration or the pin.\n");
             return 1;
         }
     }
@@ -475,15 +481,15 @@ fn cmd_lib_sync(): i64 {
     if (_dry_run == 1) {
         var wi = 0;
         while (wi < copied) {
-            sys_write(STDOUT_FD, "  would sync: ", 14);
+            _ow("  would sync: ");
             # the destination cstr, written as text: `println` of an i64 dispatched to println_int
             # and printed the pointer. CHANGELOG [6.7.12]
             var wd = vec_get(pd, wi);
             sys_write(STDOUT_FD, wd, strlen(wd));
-            sys_write(STDOUT_FD, "\n", 1);
+            _ow("\n");
             wi = wi + 1;
         }
-        sys_write(STDOUT_FD, "dry-run: would sync ", 20);
+        _ow("dry-run: would sync ");
     } else {
         # v6.6.5 — NOT under --dry-run: a dry run that creates ./lib changes the tree, and an
         # empty lib/ is load-bearing (_dep_find_stdlib_dir branch (a) keys on `is_dir("./lib")`).
@@ -499,9 +505,9 @@ fn cmd_lib_sync(): i64 {
             _dep_copy_file(vec_get(ps, wj), vec_get(pd, wj));
             wj = wj + 1;
         }
-        sys_write(STDOUT_FD, "synced from ", 12);
+        _ow("synced from ");
         sys_write(STDOUT_FD, src_dir, strlen(src_dir));
-        sys_write(STDOUT_FD, " — copied ", 12);
+        _ow(" — copied ");
     }
     fmt_int(copied);
     if (declared != 0) {

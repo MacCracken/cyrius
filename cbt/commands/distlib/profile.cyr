@@ -86,29 +86,13 @@ fn _distlib_leaf_is_stdlib(leaf): i64 {
     var pin = _dep_read_cyml_cyrius_field();
     if (_home != 0) {
         if (pin != 0) {
-            var psb = str_builder_new();
-            str_builder_add_cstr(psb, _home);
-            str_builder_add_cstr(psb, "/versions/");
-            str_builder_add_cstr(psb, pin);
-            str_builder_add_cstr(psb, "/lib/");
-            str_builder_add_cstr(psb, leaf);
-            var pbase = str_data(str_builder_build(psb));
-            var pfsb = str_builder_new();
-            str_builder_add_cstr(pfsb, pbase);
-            str_builder_add_cstr(pfsb, ".cyr");
-            if (file_exists(str_data(str_builder_build(pfsb))) == 1) { return 1; }
-            if (is_dir(str_from(pbase)) == 1) { return 1; }
+            var plib = _cat2(_cat2(_cat2(_home, "/versions/"), pin), "/lib");
+            if (file_exists(_cyr_path(plib, leaf)) == 1) { return 1; }
+            if (is_dir(str_from(make_path(plib, leaf))) == 1) { return 1; }
         }
-        var gsb = str_builder_new();
-        str_builder_add_cstr(gsb, _home);
-        str_builder_add_cstr(gsb, "/lib/");
-        str_builder_add_cstr(gsb, leaf);
-        var gbase = str_data(str_builder_build(gsb));
-        var gfsb = str_builder_new();
-        str_builder_add_cstr(gfsb, gbase);
-        str_builder_add_cstr(gfsb, ".cyr");
-        if (file_exists(str_data(str_builder_build(gfsb))) == 1) { return 1; }
-        if (is_dir(str_from(gbase)) == 1) { return 1; }
+        var glib = _cat2(_home, "/lib");
+        if (file_exists(_cyr_path(glib, leaf)) == 1) { return 1; }
+        if (is_dir(str_from(make_path(glib, leaf))) == 1) { return 1; }
         return 0;
     }
     # ⚠ In the cyrius source repo `./lib` IS the stdlib (branch (a) of _dep_find_stdlib_dir),
@@ -116,15 +100,8 @@ fn _distlib_leaf_is_stdlib(leaf): i64 {
     # never a filename probe — see the v6.5.37 pin-redirect fix for why that distinction is
     # load-bearing.
     if (_dep_is_cyrius_source_repo() == 1) {
-        var csb = str_builder_new();
-        str_builder_add_cstr(csb, "lib/");
-        str_builder_add_cstr(csb, leaf);
-        var cbase = str_data(str_builder_build(csb));
-        var cfsb = str_builder_new();
-        str_builder_add_cstr(cfsb, cbase);
-        str_builder_add_cstr(cfsb, ".cyr");
-        if (file_exists(str_data(str_builder_build(cfsb))) == 1) { return 1; }
-        if (is_dir(str_from(cbase)) == 1) { return 1; }
+        if (file_exists(_cyr_path("lib", leaf)) == 1) { return 1; }
+        if (is_dir(str_from(make_path("lib", leaf))) == 1) { return 1; }
         return 0;
     }
     # ⚠ FAIL OPEN: no snapshot reachable at all means nothing can be verified. Dropping

@@ -40,6 +40,9 @@ fn _compile_env(): i64 {
     hc_env_unset(env, "CYRIUS_POISON");
     hc_env_unset(env, "CYRIUS_COVERAGE");
     hc_env_unset(env, "CYRIUS_COVERAGE_FILE");
+    # 6.7.20: the two other compile() modes that change what cycc emits. CHANGELOG [6.7.20]
+    hc_env_unset(env, "CYRIUS_DCE");
+    hc_env_unset(env, "CYRIUS_PIE");
     return env;
 }
 

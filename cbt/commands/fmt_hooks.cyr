@@ -32,7 +32,7 @@ fn _cmd_fmt_one(cyrfmt, file, check_mode): i64 {
         # change" and "is not canonical" cannot drift apart — they are the same question.
         var drc = run_tool(cyrfmt, "--check", file, 0);
         if (drc == 0) {
-            sys_write(STDOUT_FD, "cyrius fmt --dry: already canonically formatted: ", 49);
+            _ow("cyrius fmt --dry: already canonically formatted: ");
             println(file);
             return 0;
         }

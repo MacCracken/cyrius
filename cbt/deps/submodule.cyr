@@ -84,14 +84,7 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
         }
     }
     # copy `<dep_src>/dist/<pkg>/<mod>.cyr` → `lib/<pkg>_<mod>.cyr`
-    var src_sb = str_builder_new();
-    str_builder_add_cstr(src_sb, dep_src);
-    str_builder_add_cstr(src_sb, "/dist/");
-    str_builder_add_cstr(src_sb, pkg);
-    str_builder_add_cstr(src_sb, "/");
-    str_builder_add_cstr(src_sb, submod);
-    str_builder_add_cstr(src_sb, ".cyr");
-    var src = str_data(str_builder_build(src_sb));
+    var src = _cyr_path(make_path(make_path(dep_src, "dist"), pkg), submod);
     var df_sb = str_builder_new();
     str_builder_add_cstr(df_sb, pkg);
     str_builder_add_cstr(df_sb, "_");
@@ -124,11 +117,11 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
         vec_push(_dep_includes, dst_full);
         vec_push(_dep_nd_modules, dst_full);   # 6.6.9: a named dep's module (distlib verify)
     } elif (cr == 1) {
-        sys_write(STDERR_FD, "error: modular sub-module ", 26);
+        _ew("error: modular sub-module ");
         _ew_shown(pkg);
-        sys_write(STDERR_FD, ":", 1);
+        _ew(":");
         _ew_shown(submod);
-        sys_write(STDERR_FD, " not found in dist/\n", 20);
+        _ew(" not found in dist/\n");
         errs = errs + 1;
     }
     return errs;

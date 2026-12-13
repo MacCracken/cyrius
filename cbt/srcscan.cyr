@@ -163,7 +163,33 @@ var _src_decl_pub = 0;
 # coverage, the LSP index, distlib, [embed] — and to cyrdoc and type-audit, which now ask this
 # same reader instead of keeping their own prefix rules. CHANGELOG [6.7.11]
 fn _src_decl_at(buf, ls, le): i64 {
-    _src_decl_pub = 0;
+    var si = _src_decl_prefix(buf, ls, le, 0);
+    _src_decl_pub = _src_pre_pub;
+    if (si < 0) { return 0 - 1; }
+    if (_src_word_at(buf, si, le, "async", 5) == 1) { si = _src_skip_ws(buf, si + 5, le); }
+    elif (_src_word_at(buf, si, le, "const", 5) == 1) { si = _src_skip_ws(buf, si + 5, le); }
+    if (si + 3 > le) { return 0 - 1; }
+    if (memeq(buf + si, "fn", 2) == 0) { return 0 - 1; }
+    var k = load8(buf + si + 2);
+    if (k != 32 && k != 9) { return 0 - 1; }
+    si = _src_skip_ws(buf, si + 2, le);
+    if (si >= le) { return 0 - 1; }
+    var c0 = load8(buf + si);
+    if (_src_ident_char(c0) == 0 || (c0 >= 48 && c0 <= 57)) { return 0 - 1; }
+    return si;
+}
+
+# Set by _src_decl_prefix: 1 iff the prefix carried `pub` / `public`. Its own global, so the
+# `var` / `enum` / `struct` reader (_src_kw_decl_at) leaves _src_decl_pub as it was.
+var _src_pre_pub = 0;
+
+# Offset of the first byte past the declaration PREFIX of line buf[ls, le), or -1 — the one walk
+# _src_decl_at and _src_kw_decl_at share (6.7.20: each carried a copy): indentation, `private;`
+# closing the file marker on the same line, then any number of attribute tokens (an attribute's
+# `(...)` argument list skipped, with or without a space before it) and `pub` / `public` — and,
+# with `with_secret` 1, `secret` — in any order. Sets _src_pre_pub. CHANGELOG [6.7.20]
+fn _src_decl_prefix(buf, ls, le, with_secret): i64 {
+    _src_pre_pub = 0;
     var si = _src_skip_ws(buf, ls, le);
     if (_src_word_at(buf, si, le, "private", 7) == 1) {
         var ps = _src_skip_ws(buf, si + 7, le);
@@ -178,21 +204,12 @@ fn _src_decl_at(buf, ls, le): i64 {
             if (al == 0) { return 0 - 1; }
             si = _src_skip_ws(buf, si + al, le);
             if (si < le && load8(buf + si) == 40) { si = _src_skip_parens(buf, si, le); }
-        } elif (_src_word_at(buf, si, le, "public", 6) == 1) { _src_decl_pub = 1; si = si + 6; }
-        elif (_src_word_at(buf, si, le, "pub", 3) == 1) { _src_decl_pub = 1; si = si + 3; }
+        } elif (_src_word_at(buf, si, le, "public", 6) == 1) { _src_pre_pub = 1; si = si + 6; }
+        elif (_src_word_at(buf, si, le, "pub", 3) == 1) { _src_pre_pub = 1; si = si + 3; }
+        elif (with_secret == 1 && _src_word_at(buf, si, le, "secret", 6) == 1) { si = si + 6; }
         else { more = 0; }
         si = _src_skip_ws(buf, si, le);
     }
-    if (_src_word_at(buf, si, le, "async", 5) == 1) { si = _src_skip_ws(buf, si + 5, le); }
-    elif (_src_word_at(buf, si, le, "const", 5) == 1) { si = _src_skip_ws(buf, si + 5, le); }
-    if (si + 3 > le) { return 0 - 1; }
-    if (memeq(buf + si, "fn", 2) == 0) { return 0 - 1; }
-    var k = load8(buf + si + 2);
-    if (k != 32 && k != 9) { return 0 - 1; }
-    si = _src_skip_ws(buf, si + 2, le);
-    if (si >= le) { return 0 - 1; }
-    var c0 = load8(buf + si);
-    if (_src_ident_char(c0) == 0 || (c0 >= 48 && c0 <= 57)) { return 0 - 1; }
     return si;
 }
 
@@ -288,30 +305,13 @@ var SRC_DECL_STRUCT = 4;
 var SRC_DECL_MEMBER = 5;
 
 # Offset of the NAME declared by the line buf[ls, le) with keyword `kw` (klen) — `var`, `enum`
-# or `struct` — or -1. The same prefix rules as _src_decl_at: indentation, `private;` closing
-# the file marker on the line, any attribute tokens (an attribute's `(...)` skipped), and
-# `pub` / `public` / `secret` in any order; then the keyword and at least one space or tab.
+# or `struct` — or -1. The prefix walk is _src_decl_at's (_src_decl_prefix: indentation,
+# `private;` closing the file marker on the line, any attribute tokens, an attribute's `(...)`
+# skipped), with `secret` beside `pub` / `public`; then the keyword and at least one space or
+# tab. It leaves _src_decl_pub as it was.
 fn _src_kw_decl_at(buf, ls, le, kw, klen): i64 {
-    var si = _src_skip_ws(buf, ls, le);
-    if (_src_word_at(buf, si, le, "private", 7) == 1) {
-        var ps = _src_skip_ws(buf, si + 7, le);
-        if (ps >= le) { return 0 - 1; }
-        if (load8(buf + ps) != 59) { return 0 - 1; }
-        si = _src_skip_ws(buf, ps + 1, le);
-    }
-    var more = 1;
-    while (more == 1 && si < le) {
-        if (load8(buf + si) == 35) {
-            var al = _src_attr_len(buf, si, le);
-            if (al == 0) { return 0 - 1; }
-            si = _src_skip_ws(buf, si + al, le);
-            if (si < le && load8(buf + si) == 40) { si = _src_skip_parens(buf, si, le); }
-        } elif (_src_word_at(buf, si, le, "public", 6) == 1) { si = si + 6; }
-        elif (_src_word_at(buf, si, le, "pub", 3) == 1) { si = si + 3; }
-        elif (_src_word_at(buf, si, le, "secret", 6) == 1) { si = si + 6; }
-        else { more = 0; }
-        si = _src_skip_ws(buf, si, le);
-    }
+    var si = _src_decl_prefix(buf, ls, le, 1);
+    if (si < 0) { return 0 - 1; }
     if (si + klen >= le) { return 0 - 1; }
     if (memeq(buf + si, kw, klen) == 0) { return 0 - 1; }
     var k = load8(buf + si + klen);

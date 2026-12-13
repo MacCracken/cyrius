@@ -4,13 +4,6 @@
 
 fn cmd_deps(): i64 {
     _dep_vendor_mode = 1;   # v6.5.37 (A0): vendoring — symlinked destinations are refused
-    # Try cyrius.cyml first, fall back to cyrius.toml
-    var _manifest = "cyrius.cyml";
-    if (file_exists(_manifest) == 0) { _manifest = "cyrius.toml"; }
-    if (file_exists(_manifest) == 0) {
-        _err("no cyrius.cyml or cyrius.toml found");
-        return 1;
-    }
     # v6.0.1: removed unconditional `sys_mkdir("lib", 0x1ED)` here.
     # Pre-fix the upfront mkdir created `./lib` before
     # `_dep_find_stdlib_dir` ran, tripping its priority-(a) check
@@ -21,12 +14,14 @@ fn cmd_deps(): i64 {
     # identify the cyrius source repo only — it returned "./lib"
     # for downstream repos and the stdlib copy failed because the
     # src path resolved into the empty just-mkdir'd `./lib/`. The
-    # `_dep_copy_file` prefix-walk at line ~85 already mkdir's
+    # `_dep_copy_file` prefix-walk (cbt/deps/vendor.cyr) already mkdir's
     # intermediate dirs lazily, so the upfront mkdir was redundant
     # AND wrong. See CHANGELOG [6.0.1].
-    # 6.6.17: the WHOLE manifest through the one reader (cbt/manifest.cyr) — this read 32,767
-    # bytes, so a `[deps]` past the cut was silently invisible. The CYML body is already cut.
-    if (_mf_load() != 1) { _err("cannot read manifest"); return 1; }
+    # cyrius.cyml, else cyrius.toml. 6.6.17: the WHOLE manifest through the one reader
+    # (cbt/manifest.cyr) — this read 32,767 bytes, so a `[deps]` past the cut was silently
+    # invisible. The CYML body is already cut.
+    var _manifest = _mf_require();
+    if (_manifest == 0) { return 1; }
     var buf = _mf_buf;
     var n = _mf_len;
     _dep_warn_manifest();            # 6.7.6 (R11): unknown sections / [deps] keys, named once
@@ -142,7 +137,7 @@ fn _deps_resolve(buf, n, cdir): i64 {
             # v5.10.19: per-cmd_deps invocation visited-set
             # for the include-chain follower below.
             _dep_stdlib_seen_init();
-            mods = _dep_expand_groups(mods);   # v6.2.49 Phase B: expand [groups] refs → leaves
+            mods = _dep_expand_groups(mods, stdlib_dir);   # v6.2.49 Phase B: expand [groups] refs → leaves
             var mi = 0;
             while (mi < vec_len(mods)) {
                 var mod_name = vec_get(mods, mi);
@@ -160,9 +155,9 @@ fn _deps_resolve(buf, n, cdir): i64 {
                 var rr = _dep_copy_stdlib_recursive(stdlib_dir, mod_name, 1);
                 if (rr == 1) { errors = errors + 1; }
                 if (_verbose == 1 && rr == 0) {
-                    sys_write(STDERR_FD, "  stdlib: ", 10);
+                    _ew("  stdlib: ");
                     sys_write(STDERR_FD, mod_name, strlen(mod_name));
-                    sys_write(STDERR_FD, "\n", 1);
+                    _ew("\n");
                 }
                 mi = mi + 1;
             }
@@ -327,20 +322,20 @@ fn _deps_finish(errors, copied, locked_root): i64 {
         var nb[24];
         var nl = fmt_int_buf(copied, &nb);
         sys_write(STDOUT_FD, &nb, nl);
-        sys_write(STDOUT_FD, " deps resolved", 14);
+        _ow(" deps resolved");
         if (_dep_inert > 0) {
-            sys_write(STDOUT_FD, ", ", 2);
+            _ow(", ");
             nl = fmt_int_buf(_dep_inert, &nb);
             sys_write(STDOUT_FD, &nb, nl);
-            sys_write(STDOUT_FD, " vendored nothing", 17);
+            _ow(" vendored nothing");
         }
         if (errors > 0) {
-            sys_write(STDOUT_FD, ", ", 2);
+            _ow(", ");
             nl = fmt_int_buf(errors, &nb);
             sys_write(STDOUT_FD, &nb, nl);
-            sys_write(STDOUT_FD, " errors", 7);
+            _ow(" errors");
         }
-        sys_write(STDOUT_FD, "\n", 1);
+        _ow("\n");
     }
     # 6.7.6 (part L): --locked — the resolve above went to a private scratch; compare it with
     # lib/ and cyrius.lock, name every difference, write nothing.

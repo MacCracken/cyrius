@@ -53,7 +53,6 @@ var _cli_names = 0;      # vec of cstr — canonical flag name as declared ("--s
 var _cli_vals = 0;       # vec, parallel to _cli_names — value cstr or 0
 var _cli_pos = 0;        # vec of cstr — operands, in argv order
 var _cli_tail = 0;       # vec of cstr — verbatim tokens after operand 0 (run only)
-var _cli_verb = 0;       # the verb this state belongs to
 var _pie_target = 0;     # --pie → CYRIUS_PIE=1 in the compiler's environment
 
 fn _cli_global_spec(): i64 {
@@ -199,35 +198,6 @@ fn _cli_raw_tail(verb): i64 {
     return 0;
 }
 
-# Every verb main() dispatches. Checked BEFORE parsing so an unknown command still
-# reports "Unknown command" rather than "unknown option". Split in two so neither
-# function carries an unreasonable number of call references.
-# ⚠ A verb dispatched by main() and missing from here falls through to "Unknown
-# command" — tests/gates/toolchain/cli_args_never_dropped.sh axis 0 derives the verb
-# list from main()'s own `streq(cmd, "…")` sites and fails on any that is not here.
-fn _cli_known_verb_a(verb): i64 {
-    if (streq(verb, "build") == 1) { return 1; }
-    if (streq(verb, "run") == 1) { return 1; }
-    if (streq(verb, "test") == 1) { return 1; }
-    if (streq(verb, "bench") == 1) { return 1; }
-    if (streq(verb, "fuzz") == 1) { return 1; }
-    if (streq(verb, "check") == 1) { return 1; }
-    if (streq(verb, "capacity") == 1) { return 1; }
-    if (streq(verb, "soak") == 1) { return 1; }
-    if (streq(verb, "smoke") == 1) { return 1; }
-    if (streq(verb, "doctest") == 1) { return 1; }
-    if (streq(verb, "distlib") == 1) { return 1; }
-    if (streq(verb, "publish") == 1) { return 1; }
-    if (streq(verb, "package") == 1) { return 1; }
-    if (streq(verb, "audit") == 1) { return 1; }
-    if (streq(verb, "self") == 1) { return 1; }
-    if (streq(verb, "clean") == 1) { return 1; }
-    if (streq(verb, "lib") == 1) { return 1; }
-    if (streq(verb, "pulsar") == 1) { return 1; }
-    if (streq(verb, "lsp") == 1) { return 1; }
-    return 0;
-}
-
 # A verb the CLI no longer has, named with its replacement after main()'s "Unknown command" line.
 # `cyrius tests [dir]` was the deprecated alias of `cyrius test <dir>` from 6.7.6 and was removed at
 # 6.7.12 (the user's decision D21); a bare `cyrius tests` walked tests/ and never read [test]
@@ -239,8 +209,20 @@ fn _cli_removed_verb_hint(verb): i64 {
     return 0;
 }
 
+# Every verb main() dispatches. Checked BEFORE parsing so an unknown command still
+# reports "Unknown command" rather than "unknown option". Every compiling verb is one
+# (`_cli_verb_compiles`, read first, so the two lists cannot drift: 6.7.20 dropped the 14-line
+# copy of it that opened this list); the rest follow.
+# ⚠ A verb dispatched by main() and missing from here falls through to "Unknown
+# command" — tests/gates/toolchain/cli_args_never_dropped.sh axis 0 derives the verb
+# list from main()'s own `streq(cmd, "…")` sites and fails on any that is not here.
 fn _cli_known_verb(verb): i64 {
-    if (_cli_known_verb_a(verb) == 1) { return 1; }
+    if (_cli_verb_compiles(verb) == 1) { return 1; }
+    if (streq(verb, "self") == 1) { return 1; }
+    if (streq(verb, "clean") == 1) { return 1; }
+    if (streq(verb, "lib") == 1) { return 1; }
+    if (streq(verb, "pulsar") == 1) { return 1; }
+    if (streq(verb, "lsp") == 1) { return 1; }
     if (streq(verb, "deps") == 1) { return 1; }
     if (streq(verb, "update") == 1) { return 1; }
     if (streq(verb, "install") == 1) { return 1; }
@@ -425,11 +407,11 @@ fn _cli_print_spec(spec): i64 {
             if (last == 63) { k = 2; e = e - 1; }
         }
         if (e > s) {
-            sys_write(STDOUT_FD, " [", 2);
+            _ow(" [");
             sys_write(STDOUT_FD, spec + s, e - s);
-            if (k == 1) { sys_write(STDOUT_FD, " <value>", 8); }
-            if (k == 2) { sys_write(STDOUT_FD, "[=<value>]", 10); }
-            sys_write(STDOUT_FD, "]", 1);
+            if (k == 1) { _ow(" <value>"); }
+            if (k == 2) { _ow("[=<value>]"); }
+            _ow("]");
         }
         if (load8(spec + i) == 124) { i = i + 1; }
     }
@@ -440,28 +422,28 @@ fn _cli_print_spec(spec): i64 {
 # spec tables `_cli_kind` reads, so a flag the parser accepts always appears here and
 # a flag printed here is always accepted.
 fn _cli_usage(verb): i64 {
-    sys_write(STDOUT_FD, "Usage: cyrius ", 14);
+    _ow("Usage: cyrius ");
     sys_write(STDOUT_FD, verb, strlen(verb));
     _cli_print_spec(_cli_spec(verb));
     _cli_print_spec(_cli_extra_spec(verb));
     _cli_print_spec(_cli_global_spec());
     var ops = _cli_operands(verb);
     if (strlen(ops) > 0) {
-        sys_write(STDOUT_FD, " ", 1);
+        _ow(" ");
         sys_write(STDOUT_FD, ops, strlen(ops));
     }
-    sys_write(STDOUT_FD, "\n", 1);
+    _ow("\n");
     return 0;
 }
 
 fn _cli_fail(verb, msg, tok): i64 {
-    sys_write(STDERR_FD, "error: cyrius ", 14);
+    _ew("error: cyrius ");
     sys_write(STDERR_FD, verb, strlen(verb));
-    sys_write(STDERR_FD, ": ", 2);
+    _ew(": ");
     sys_write(STDERR_FD, msg, strlen(msg));
-    sys_write(STDERR_FD, " '", 2);
+    _ew(" '");
     sys_write(STDERR_FD, tok, strlen(tok));
-    sys_write(STDERR_FD, "'\n", 2);
+    _ew("'\n");
     _cli_usage(verb);
     return 1;
 }
@@ -495,7 +477,6 @@ fn _cli_record(name, nlen, val): i64 {
 # ── the parser ─────────────────────────────────
 # Reads argv[start..]. Returns 0 on success, 1 after printing a named error.
 fn _cli_parse(verb, start): i64 {
-    _cli_verb = verb;
     _cli_names = vec_new();
     _cli_vals = vec_new();
     _cli_pos = vec_new();
@@ -574,16 +555,6 @@ fn _cli_val(name): i64 {
     return v;
 }
 
-fn _cli_count(name): i64 {
-    var n = 0;
-    var i = 0;
-    while (i < vec_len(_cli_names)) {
-        if (streq(vec_get(_cli_names, i), name) == 1) { n = n + 1; }
-        i = i + 1;
-    }
-    return n;
-}
-
 # Every value given for `name`, in argv order, as a fresh vec.
 fn _cli_values(name): i64 {
     var out = vec_new();
@@ -603,8 +574,6 @@ fn _cli_pos_at(i): i64 {
     if (i >= vec_len(_cli_pos)) { return 0; }
     return vec_get(_cli_pos, i);
 }
-fn _cli_ntail(): i64 { return vec_len(_cli_tail); }
-fn _cli_tail_at(i): i64 { return vec_get(_cli_tail, i); }
 fn _cli_tail_vec(): i64 { return _cli_tail; }
 fn _cli_pos_vec(): i64 { return _cli_pos; }
 
@@ -647,9 +616,9 @@ fn _cli_int(s): i64 {
 fn _cli_operands_ok(verb, min, max): i64 {
     var n = vec_len(_cli_pos);
     if (n < min) {
-        sys_write(STDERR_FD, "error: cyrius ", 14);
+        _ew("error: cyrius ");
         sys_write(STDERR_FD, verb, strlen(verb));
-        sys_write(STDERR_FD, ": missing required argument\n", 28);
+        _ew(": missing required argument\n");
         _cli_usage(verb);
         return 0;
     }
@@ -774,9 +743,9 @@ fn _cli_host_refuses(flag, x86): i64 {
         tail = " (build agnos / x86_64 bare-metal images on x86_64 Linux)\n";
     }
     if (why == 0) { return 0; }
-    sys_write(STDERR_FD, "error: ", 7);
+    _ew("error: ");
     sys_write(STDERR_FD, flag, strlen(flag));
-    sys_write(STDERR_FD, " is not available from ", 23);
+    _ew(" is not available from ");
     sys_write(STDERR_FD, why, strlen(why));
     sys_write(STDERR_FD, tail, strlen(tail));
     return 1;
@@ -823,7 +792,7 @@ fn _cli_host_refuses_pie(): i64 {
 fn _cli_host_refuses_win(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     var mwhy = _cli_host_emits_only();
-    sys_write(STDERR_FD, "error: --win is not available from ", 35);
+    _ew("error: --win is not available from ");
     sys_write(STDERR_FD, mwhy, strlen(mwhy));
     var mtail = " (build PE images on x86_64 Linux or Windows)\n";
     sys_write(STDERR_FD, mtail, strlen(mtail));
@@ -832,7 +801,7 @@ fn _cli_host_refuses_win(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     #ifdef CYRIUS_ARCH_AARCH64
     var why = _cli_host_emits_no_x86();
-    sys_write(STDERR_FD, "error: --win is not available from ", 35);
+    _ew("error: --win is not available from ");
     sys_write(STDERR_FD, why, strlen(why));
     var tail = " (build PE images on x86_64 Linux or Windows)\n";
     sys_write(STDERR_FD, tail, strlen(tail));

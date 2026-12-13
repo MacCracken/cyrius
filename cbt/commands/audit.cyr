@@ -32,12 +32,12 @@ fn _co_selfhost_leg(host, label): i64 {
     str_builder_add_cstr(sb, " crossos");
     var rc = _co_run_sh(str_data(str_builder_build(sb)));
     if (rc == 0) {
-        sys_write(STDOUT_FD, "  PASS: ", 8);
+        _ow("  PASS: ");
         sys_write(STDOUT_FD, label, strlen(label));
         println(" cycc self-host byte-identical + crossos libtest");
         return 0;
     }
-    sys_write(STDOUT_FD, "  FAIL: ", 8);
+    _ow("  FAIL: ");
     sys_write(STDOUT_FD, label, strlen(label));
     if (rc == 3) {
         println(" UNREACHABLE — host down/unresolvable, cannot verify (publish blocked)");
@@ -215,17 +215,17 @@ fn _audit_sweep(): i64 {
     # Say what was walked. A stage that reports a verdict without its scope reads as
     # authoritative when it is not — the same defect as the release gate's silent
     # `vr01_` subset (issues/archived/2026-07-14-release-gate-cross-os-runs-only-vr01-glob.md).
-    sys_write(STDOUT_FD, "  scope:", 8);
+    _ow("  scope:");
     var _sd = 0;
     while (_sd < vec_len(dirs)) {
-        sys_write(STDOUT_FD, " ", 1);
+        _ow(" ");
         var _sdn = vec_get(dirs, _sd);
         sys_write(STDOUT_FD, str_data(_sdn), str_len(_sdn));
         _sd = _sd + 1;
     }
     if (_in_cyrius_repo == 0) {
         if (is_dir(str_from("lib")) == 1) {
-            sys_write(STDOUT_FD, "  (lib/ excluded — vendored deps, not project source)", 55);
+            _ow("  (lib/ excluded — vendored deps, not project source)");
         }
     }
     println("");
@@ -239,11 +239,9 @@ fn _audit_sweep(): i64 {
     # no deadline — so a hung cyrfmt/cyrlint/cyrdoc hung `cyrius audit` for ever. Same knob and
     # default as the other batch verbs (`CYRIUS_TEST_TIMEOUT`, seconds, 300 by default, 0 = no
     # deadline), per tool run; put back before the tests stage, which bounds its own children.
-    # Windows has the deadline too since 6.6.8 (lib/process_win.cyr); agnos's process peer does
-    # not define it. CHANGELOG [6.6.8]
-    #ifndef CYRIUS_TARGET_AGNOS
+    # Windows has the deadline too since 6.6.8 (lib/process_win.cyr). The CLI is not built for
+    # agnos (cbt/cyrius.cyr's whole body is #ifndef CYRIUS_TARGET_AGNOS). CHANGELOG [6.6.8]
     var _aud_prev_dl = proc_set_timeout_ms(_run_timeout_ms());
-    #endif
     _status("── fmt ──");
     if (file_exists(cyrfmt) == 1) {
         audit_fmt_walk(cyrfmt, dirs);
@@ -270,13 +268,13 @@ fn _audit_sweep(): i64 {
                 var _fn_tot = vec_len(AW_FMT_FAIL_FILES);
                 while (_ff < _fn_tot) {
                     if (_ff >= 20) {
-                        sys_write(STDOUT_FD, "    … and ", 12);
+                        _ow("    … and ");
                         print_num(_fn_tot - 20);
                         println(" more");
                         _ff = _fn_tot;
                     } else {
                         var _fnm = vec_get(AW_FMT_FAIL_FILES, _ff);
-                        sys_write(STDOUT_FD, "    ", 4);
+                        _ow("    ");
                         sys_write(STDOUT_FD, str_data(_fnm), str_len(_fnm));
                         println("");
                         _ff = _ff + 1;
@@ -291,7 +289,7 @@ fn _audit_sweep(): i64 {
     _status("── lint ──");
     if (file_exists(cyrlint) == 1) {
         audit_lint_walk(cyrlint, dirs);
-        if (AW_LINT_TOTAL > 0) { sys_write(STDOUT_FD, "  ", 2); print_num(AW_LINT_TOTAL); println(" lint warnings"); rc = 1; }
+        if (AW_LINT_TOTAL > 0) { _ow("  "); print_num(AW_LINT_TOTAL); println(" lint warnings"); rc = 1; }
         # ⛔ 6.6.7 — "clean" only when EVERY file was actually linted. A file cyrlint refused
         # (too large, empty), crashed on or never ran for used to add 0 and print
         # "ok: lint clean" — live in rekha over a 1.65 MB file cyrlint never read.
@@ -306,7 +304,7 @@ fn _audit_sweep(): i64 {
     _status("── docs ──");
     if (file_exists(cyrdoc) == 1) {
         audit_doc_walk(cyrdoc, dirs);
-        if (AW_DOC_TOTAL > 0) { sys_write(STDOUT_FD, "  ", 2); print_num(AW_DOC_TOTAL); println(" undocumented public fns"); rc = 1; }
+        if (AW_DOC_TOTAL > 0) { _ow("  "); print_num(AW_DOC_TOTAL); println(" undocumented public fns"); rc = 1; }
         if (AW_DOC_ERRORS > 0) {
             println("  FAIL: cyrdoc did not finish on these files (NOT checked):");
             audit_print_errors(AW_DOC_ERROR_FILES);
@@ -315,9 +313,7 @@ fn _audit_sweep(): i64 {
         if (AW_DOC_TOTAL == 0 && AW_DOC_ERRORS == 0) { println("  ok: docs complete"); }
     } else { println("  skip: cyrdoc not built"); }
 
-    #ifndef CYRIUS_TARGET_AGNOS
     proc_set_timeout_ms(_aud_prev_dl);
-    #endif
 
     _status("── tests ──");
     # 6.7.6 (part T): the sweep compiles its tests and benches in the TEST SCOPE, as `cyrius test`

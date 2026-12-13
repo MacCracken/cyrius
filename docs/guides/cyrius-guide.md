@@ -6136,9 +6136,17 @@ A `[features]` entry's members are optional-dep names and other features, expand
 member that names its OWN feature is the dependency of that name, so `ranga = ["ranga", "mabda"]`
 beside an optional `[deps.ranga]` turns on ranga and mabda (6.7.20 — through 6.7.19 the
 self-member was read as a cycle and dropped, with no message). Any other cycle (`a = ["b"]`,
-`b = ["a"]`) ends without adding anything, and so does a `[groups]` entry's own name among its
-members (`std = ["std", "fmt"]` is fmt). `--features ranga` naming an optional dep that has no
+`b = ["a"]`) ends without adding anything. `--features ranga` naming an optional dep that has no
 `[features]` entry turns it on (the implicit feature).
+
+A `[groups]` entry's members are stdlib leaves and other groups, expanded to the end wherever a
+group is named (`[deps] stdlib`, read alike by `cyrius deps`, `cyrius lib sync` and `cyrius
+update`; a `[deps.NAME] requires`). A member that names its OWN group is
+the stdlib leaf of that name when the stdlib holds one — a `<name>.cyr`, or a directory family
+such as `unicode` — so `fmt = ["fmt", "string"]` with `stdlib = ["fmt"]` vendors fmt and string
+(6.7.20 — through 6.7.19 the self-member was skipped as a cycle and fmt was never vendored). With
+no leaf of that name (`std = ["std", "fmt"]`) it is a cycle and adds nothing (that group is fmt),
+as does any other group cycle (`g1 = ["g2"]`, `g2 = ["g1"]`).
 
 `[lsp] skip` (6.7.16) lists files `cyrius-lsp` never compiles for diagnostics, as paths from the
 project root — a `.cyr` that is not cycc input, such as this repo's `bootstrap/cybs.cyr` (assembly
@@ -6420,7 +6428,17 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > default compiler, so an exported `CYRIUS_POISON=1` no longer turns their verdict into one about
 > two poison-mode compilers. Your own compiles still see them (`cyrius build --target=cx x.cyr`
 > hands them to `cycc_cx` for `x.cyr`, and `soak`'s test suite and `.scyr` harnesses compile
-> with them). Pinned by `tests/gates/toolchain/cbt_self_builds_scrub_env.sh`.
+> with them). Since 6.7.20 the list is six: `CYRIUS_DCE` and `CYRIUS_PIE` too (an exported one
+> rebuilt and installed a compacted or position-independent `build/cycc`), here and in every
+> self-build script. Pinned by `tests/gates/toolchain/cbt_self_builds_scrub_env.sh` and
+> `tests/gates/frontend/bounds_mode_checked.sh` (row E4).
+>
+> ⚠ **The x86_64 Linux CLI ships DCE-compacted** (6.7.20). `scripts/install.sh` (a source install
+> and `--refresh-only`), the release tarball, `cyrius pulsar` and `cyriusly setup` build
+> `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the ~320 stdlib fns the CLI never reaches
+> (~53 KB, -8.9 % at 6.7.20). Compaction exists for x86_64 ELF only, so the macOS, Windows and
+> aarch64 CLIs build as before; every other tool is unchanged. Pinned by
+> `tests/gates/toolchain/cli_ships_dce.sh`.
 
 > ⚠ **`fmt`: a continuation line is canonical at 2, accepted at 4** (the 2026-08-18 contract).
 > Inside an open `(`, a wrapped line's indent is 2 spaces per open paren level beyond the

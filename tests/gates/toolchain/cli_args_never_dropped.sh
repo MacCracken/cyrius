@@ -191,8 +191,8 @@ cp -r "$ROOT/lib" "$HOME_DIR/versions/$(cat VERSION)/lib"
 # ── Build the CLI and every delegated tool from THIS tree. A compile that fails, or
 # that produces an EMPTY file, must stop the gate: cycc on empty stdin exits 0 and
 # emits a runnable binary, so an unbuilt tool would otherwise score a fake PASS.
-build_one() {   # $1 source, $2 dest
-    if ! "$ROOT/build/cycc" < "$1" > "$2" 2> "$T/build.err"; then
+build_one() {   # $1 source, $2 dest, [$3 = the CYRIUS_DCE value it is built with; empty = off]
+    if ! CYRIUS_DCE="${3:-}" "$ROOT/build/cycc" < "$1" > "$2" 2> "$T/build.err"; then
         echo "FAIL: cli-args-never-dropped — could not build $1"; sed -n '1,5p' "$T/build.err"; exit 1
     fi
     if [ ! -s "$2" ] || [ "$(wc -c < "$2")" -lt 20000 ]; then
@@ -200,7 +200,10 @@ build_one() {   # $1 source, $2 dest
     fi
     chmod +x "$2"
 }
-build_one "$ROOT/cbt/cyrius.cyr" "$HOME_DIR/bin/cyrius"
+# 6.7.20: the CLI as it SHIPS — on x86_64 Linux DCE-compacted (scripts/install.sh `_tool_cc`) — so
+# every verb this gate drives runs in the bytes a user installs.
+CLI_DCE=""; [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] && CLI_DCE=1
+build_one "$ROOT/cbt/cyrius.cyr" "$HOME_DIR/bin/cyrius" "$CLI_DCE"
 for t in cyrlint cyrfmt cyrdoc cyaudit cyrius_api_surface cxvm cyriusly ark cyrius-init cyrsign cyrsign-efi cyrld ts_test_runner; do
     build_one "$ROOT/programs/$t.cyr" "$HOME_DIR/bin/$t"
 done
