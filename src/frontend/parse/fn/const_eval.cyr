@@ -1808,7 +1808,7 @@ fn _lc_pop(S, dep): i64 {
 # deeper than the call (`dep` + 1) with no SCOPE_POP: its local consts end with it, as a block's do,
 # and the caller's depth is back. They outlived the replay, so a second call in the same scope met
 # the first one's `L` at the same (scope, inline) depth: "'L' is already declared in this scope".
-# A helper so PARSE_FNCALL (a cybs-ceiling fn) keeps its reference count. CHANGELOG [6.7.14]
+# A helper, out of PARSE_FNCALL. CHANGELOG [6.7.14]
 fn _inl_scope_end(S, dep): i64 {
     _lc_pop(S, dep + 1);
     SSDEP(S, dep);
@@ -2322,8 +2322,7 @@ fn _cex_ifx(S, ti): i64 {
 # run time, on x86-64 (SSE2) and on AArch64 alike. The compiler cannot borrow the host's FPU
 # for that: cybs (the seed's hand-assembly compiler, bootstrap/cybs.cyr) compiles no f64
 # builtin and no float literal, so everything here is integers, and plain enough for cybs —
-# no `>>>`, no unary minus, at most six parameters and six arguments, small fns (cybs fails
-# SILENTLY past its per-fn limits).
+# no `>>>`, no unary minus, at most six parameters and six arguments.
 #
 # Values are i64 holding binary64 bits. Round to nearest, ties to even; gradual underflow
 # (subnormal inputs and outputs, never flushed); overflow to infinity; IEEE signed zeros.

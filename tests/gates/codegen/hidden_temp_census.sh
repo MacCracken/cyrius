@@ -154,7 +154,8 @@ fi
 # not from the number this file would like to see.
 #   PARSE_SWITCH 1 | PARSE_MATCH 1 | _stmt_qmark 3 (`?` as a statement, pair + scalar; moved out
 #   of _PARSE_STMT_IMPL at 6.6.12 so `f(..)?;` and `g<T>(..)?;` share ONE copy — parse/stmt.cyr)
-#   _PARSE_TERM_IMPL 3 (`?` in an expression) | PARSE_FOR 4 (collection, length, range end,
+#   _term_q 3 (`?` in an expression: a term's first factor, and since 6.7.20 an operator's operand —
+#   one copy, out of _PARSE_TERM_IMPL, parse/expr/term.cyr) | PARSE_FOR 4 (collection, length, range end,
 #   and 6.6.8: the collection loop's hidden INDEX at top level — it was a frame slot there too,
 #   into a frame top-level code does not have; inside a fn it stays a frame slot)
 #   _gv_target 1 (6.6.6: the dead sink a superseded global initializer stores into; the
@@ -229,7 +230,7 @@ fi
 # 6.7.17 (D23 A): _dst_vec — `*pv = v` through a `*V` parks the pointer while `_dvec_rcv` copies the whole vector through
 # it (a frame slot in a fn, a dead global at top level; parse/deref_store.cyr — issues/2026-10-21-vector-value-in-a-word-position-
 # beyond-d100-d101.md row 1).
-HT_SPEC="PARSE_SWITCH:1 PARSE_MATCH:1 _stmt_qmark:3 _PARSE_TERM_IMPL:3 PARSE_FOR:4 _gv_target:1 _await_coro_suspend:1 _await_coro_force:1 _await_spill:1 _ptr_park:1 _w128_tmp:1 _pd_nreorder:1 _sarg_snap:2 _hl_gtemp:1 _hl_pval_ra:1 _hl_dx_src:1 _dlo_park:1 _hl_psrc_copy:1 _fsc_psrc:1 _ret_ptr_src:1 _ret_park_copy:1 _dst_struct:1 _dlo_vec:1 _pe_vtemp:1 _op_park_top:1 _vrcv_dparse:1 _dvi_park:1 _istr_rax_into:1 _psl_store:2 _istr_amp_cap:1 _dst_vec:1"
+HT_SPEC="PARSE_SWITCH:1 PARSE_MATCH:1 _stmt_qmark:3 _term_q:3 PARSE_FOR:4 _gv_target:1 _await_coro_suspend:1 _await_coro_force:1 _await_spill:1 _ptr_park:1 _w128_tmp:1 _pd_nreorder:1 _sarg_snap:2 _hl_gtemp:1 _hl_pval_ra:1 _hl_dx_src:1 _dlo_park:1 _hl_psrc_copy:1 _fsc_psrc:1 _ret_ptr_src:1 _ret_park_copy:1 _dst_struct:1 _dlo_vec:1 _pe_vtemp:1 _op_park_top:1 _vrcv_dparse:1 _dvi_park:1 _istr_rax_into:1 _psl_store:2 _istr_amp_cap:1 _dst_vec:1"
 ht_attr=$(for f in $(find src/frontend src/common src/backend -name '*.cyr'); do
     awk '/^fn /{fn=$2; sub(/\(.*/,"",fn)} /_HTEMP\(S\)/{ if ($0 !~ /fn _HTEMP/) print fn }' "$f"
 done | sort | uniq -c | awk '{print $2":"$1}')

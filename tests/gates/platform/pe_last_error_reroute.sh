@@ -41,13 +41,13 @@
 # MUTATION LEDGER — every mutant BUILT AND RUN 2026-09-30 (lane P, bite B08; x86_64 Linux +
 # wine 11.17; CYCC=<mutant cycc> for the compiler rows):
 #   mutant                                                       result
-#   the 0xF04B row removed from _PE_ROUTE_SOCK                   axes 1, 3 and 5 FAIL (5 wine rows)
+#   the 0xF04B row removed from _pe_route_lit                    axes 1, 3 and 5 FAIL (5 wine rows)
 #   the note's byte count left at 1550                           axis 2 FAIL (the note ends at 0xF04A)
 #   GetLastError read AFTER FindClose (_dir_list_into_vec)       axis 4 FAIL
 #   the `err != 18` check removed (_dir_list_into_win)           axis 4 FAIL
 #   _dir_list_into_vec's check reads `err != 17`                 axes 4 and 5 FAIL (1 wine row)
 # 6.7.17 (plat lane, PL3) — every mutant BUILT AND RUN 2026-10-22 (x86_64 Linux + wine 11.20):
-#   the 0xF04F row removed from _PE_ROUTE_FILELOCK               axes 6a, 6c and 6d FAIL (the probe
+#   the 0xF04F row removed from _pe_route_lit                    axes 6a, 6c and 6d FAIL (the probe
 #                                                                exits 12: -38)
 #   the note's byte count left at 1686                           axis 6b FAIL (the note is cut after 0xF04E)
 #   ELASTERRNO_PE emits EGETLASTERR_PE's raw GetLastError        axis 6d FAIL (exits 12: 6, not -9)

@@ -50,7 +50,7 @@ l=$(grep -c '^warning:sub.cyr' "$D/m.err")
 # 6.6.20: munmap (11) at argc 3 is ROUTED (kernel32!VirtualFree, EMUNMAP_PE) — the note lists it
 # and a literal call draws NO warning. Before 6.6.20 it was unrouted: every PE build of
 # lib/freelist.cyr warned at both munmap sites and the call returned -38, leaking the mapping.
-# The negative row is what catches a lost LITERAL arm (`_PE_ROUTE_FLUSH`): the unrouted-literal
+# The negative row is what catches a lost LITERAL arm (a `_pe_route_lit` row): the unrouted-literal
 # fallback runs the runtime switch, which routes 11 too, so behaviour alone cannot see it.
 grep '^  note: CYRIUS_TARGET_WIN=1 routes' "$D/m.err" | grep -q 'n=0,1,2,3,8,9,11,35,' \
     || bad "the routed-number note does not list 11 (munmap)"

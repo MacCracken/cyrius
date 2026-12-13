@@ -344,7 +344,7 @@ fn _dst_word(S, h, sz): i64 {
 # `*expr = v` / `*expr OP= v` (cursor on the `*`), ending at `term` — `;` for a statement, `)` for
 # a classic-for step: the address once, before the value, then the store. 6.7.5 (B8): the compound
 # form — it was "expected '=', got '+'" — loads, `_asg_compound_op`s it and stores it back. Out of
-# _PARSE_STMT_IMPL, whose body sits at cybs's silent per-fn reference ceiling. CHANGELOG [6.7.5]
+# _PARSE_STMT_IMPL. CHANGELOG [6.7.5]
 # 6.7.8 (C2-5): through a narrow `*T` (`_deref_ed`, parse/expr/deref.cyr) the element is written at its
 # width, as `p[0] = v` / `p[0] OP= v` write it: `=` checks the value as a store into an f32 element
 # (an f64 rounds, an integer constant warns), `OP=` loads the element at its width (sign- /

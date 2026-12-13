@@ -120,7 +120,8 @@ fn FINDSTRUCT(S, noff): i64 {
     var e = load64(_fsx_head + (FNV1A_NOFF(S, noff) & 1023) * 8);
     var r = 0;
     while (e != 0) {
-        if (STREQ(S, load64(S + 0x1A6018 + (e - 1) * 8), noff) == 1) { r = e; }
+        var en = load64(S + 0x1A6018 + (e - 1) * 8);
+        if (en == noff || STREQ(S, en, noff) == 1) { r = e; }
         e = load64(_fsx_next + (e - 1) * 8);
     }
     return r;

@@ -1159,7 +1159,7 @@ fn _ret_vt_done(S, t, n): i64 {
     vec_push(rp_vec, EJMP0(S));
     return 1;
 }
-# PARSE_RETURN's vector sources that emit their own return (one call there: cybs's per-fn ceiling): `callptr(&f, ..)` on
+# PARSE_RETURN's vector sources that emit their own return (one call there): `callptr(&f, ..)` on
 # Win64 (6.7.13's D29) and (6.7.14) a method on Win64 (D39), a dereference `*p` (D35). 1 = emitted. CHANGELOG [6.7.14]
 fn _ret_vec_take(S): i64 {
     if (_ret_vicall_pe(S) == 1) { return 1; }
@@ -1252,9 +1252,8 @@ fn _refuse_simd_return(S): i64 {
 }
 
 # 6.6.6 — the TUPLE spelling of the shape `_refuse_simd_return` names, called from
-# PARSE_RETURN's multi-return arm. Its own fn for the same reason the other refusals are:
-# cybs, the bootstrap compiler the seed assembles, fails SILENTLY when one fn accumulates too
-# many global/call references, and PARSE_RETURN is already the largest fn in the frontend.
+# PARSE_RETURN's multi-return arm. Its own fn, as the other refusals are:
+# PARSE_RETURN is already one of the largest fns in the frontend.
 fn _refuse_vector_tuple_return(S): i64 {
     _refuse_struct_tuple_return(S);
     if (_cur_fn_returns_vector(S) == 0) { return 0; }

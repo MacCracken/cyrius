@@ -1,0 +1,69 @@
+# question_statement_call_chain.tcyr — 6.7.20. A STATEMENT'S POSTFIX `?` ON A METHOD CALL THAT ENDS A CHAIN propagates
+# the Result the method returns, whatever the chain starts from (the user's D12, 2026-12-13: a chain that ENDS at a call
+# is a statement; a field read with `?` is refused — tests/gates/frontend/paren_field_access.sh QS3-QS11).
+#
+# ⛔ THE DEFECTS. `mk().chk(x)?;` (a method on a free call's result), `gp().chk(x)?;`, `g<i64>(1).chk(x)?;` and
+# `callptr(&gp).chk(x)?;` were "expected ';', got '?'" through 6.7.19 (`_stmt_call_field` never took the tail), while
+# `s.me().chk(x)?;` and the expression `var y = mk().chk(x)?;` propagated. A wrong pair flag sends `?` down the boxed
+# lowering, which reads the tag as a pointer (139 on x86_64 / aarch64, 1 on cx, 5 on PE — paren_field_access.sh QS10's
+# `_scf_qpair` mutant).
+#
+# ⚠ WHY crossos/: the Err path re-emits both halves of each target's return-register pair, through each statement form;
+# this file runs on pi, ecb, ach and cass at the release gate.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+include "lib/result.cyr"
+
+struct Qc { a; }
+var _qc_n = 0;
+impl Qc {
+    #must_use
+    fn chk(self, x): Result { if (x < 0) { return Err(0 - x); } _qc_n = _qc_n + 1; return Ok(x + self.a); }
+    fn me(self): *Qc { return self; }
+}
+fn _qc_mk(): Qc { var t: Qc = Qc { 3 }; return t; }
+var _qc_g = Qc { 5 };
+fn _qc_gp(): *Qc { return &_qc_g; }
+fn _qc_gg<U>(x: U): Qc { var t: Qc = Qc { 7 }; return t; }
+
+fn _qc1(x): Result { _qc_mk().chk(x)?; return Ok(x + 10); }
+fn _qc2(x): Result { _qc_mk().me().chk(x)?; return Ok(x + 20); }
+fn _qc3(x): Result { _qc_gp().chk(x)?; return Ok(x + 30); }
+fn _qc4(x): Result { _qc_gg<i64>(1).chk(x)?; return Ok(x + 40); }
+fn _qc5(x): Result { callptr(&_qc_gp).chk(x)?; return Ok(x + 50); }
+fn _qc6(x): Result { var s = Qc { 1 }; s.me().chk(x)?; (s).me().chk(x)?; return Ok(x + 60); }
+fn _qc7(x): Result { var y = _qc_mk().chk(x)?; return Ok(y + 70); }
+
+fn _qc_v(t, v): i64 { if (t != 0) { return 0 - v; } return v; }
+
+var _t1, _v1 = _qc1(2);
+assert_eq(_qc_v(_t1, _v1), 12, "mk().chk(x)?; Ok: the statement goes on");
+var _t2, _v2 = _qc1(0 - 4);
+assert_eq(_qc_v(_t2, _v2), 0 - 4, "mk().chk(x)?; Err: the tag and its payload propagate");
+var _t3, _v3 = _qc2(2);
+assert_eq(_qc_v(_t3, _v3), 22, "mk().me().chk(x)?; Ok");
+var _t4, _v4 = _qc2(0 - 5);
+assert_eq(_qc_v(_t4, _v4), 0 - 5, "mk().me().chk(x)?; Err");
+var _t5, _v5 = _qc3(2);
+assert_eq(_qc_v(_t5, _v5), 32, "gp().chk(x)?; (a : *Qc result) Ok");
+var _t6, _v6 = _qc3(0 - 6);
+assert_eq(_qc_v(_t6, _v6), 0 - 6, "gp().chk(x)?; Err");
+var _t7, _v7 = _qc4(2);
+assert_eq(_qc_v(_t7, _v7), 42, "gg<i64>(1).chk(x)?; Ok");
+var _t8, _v8 = _qc4(0 - 7);
+assert_eq(_qc_v(_t8, _v8), 0 - 7, "gg<i64>(1).chk(x)?; Err");
+var _t9, _v9 = _qc5(2);
+assert_eq(_qc_v(_t9, _v9), 52, "callptr(&gp).chk(x)?; Ok");
+var _ta, _va = _qc5(0 - 8);
+assert_eq(_qc_v(_ta, _va), 0 - 8, "callptr(&gp).chk(x)?; Err");
+var _tb, _vb = _qc6(2);
+assert_eq(_qc_v(_tb, _vb), 62, "s.me().chk(x)?; (s).me().chk(x)?; Ok");
+var _tc, _vc = _qc6(0 - 9);
+assert_eq(_qc_v(_tc, _vc), 0 - 9, "s.me().chk(x)?; Err (the first statement returns)");
+var _td, _vd = _qc7(2);
+assert_eq(_qc_v(_td, _vd), 75, "the expression var y = mk().chk(x)?; (5 + 70)");
+assert_eq(_qc_n, 8, "every Ok path ran its chk once (s.me() and (s).me() twice)");
+
+var r = assert_summary();

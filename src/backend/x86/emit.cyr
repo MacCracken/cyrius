@@ -1323,8 +1323,8 @@ var _msx_val = 0;
 # or -ENOSYS with SIGSYS ignored, and the fixup's sign test then skips the store. parse_expr
 # warns at compile time (`_macho_warn_short`). Query mode never gets here — the number IS
 # routed, at its arity. The rule lives in the row emitter, not as a guard in the table, so
-# EMACHO_SYSXLAT stays a flat list of rows (macho_route_parity.sh reads it as source, and cybs
-# caps its per-fn references). CHANGELOG [6.6.10]
+# EMACHO_SYSXLAT stays a flat list of rows (macho_route_parity.sh reads it as source).
+# CHANGELOG [6.6.10]
 fn _msx_short(lin): i64 {
     if (lin == 22) { if (_msx_argc < 2) { return 1; } }
     return 0;
@@ -1364,8 +1364,7 @@ fn _msx32(S, lin, classed): i64 {
 # through ESYSXLAT's chain-head default, so the two Macs have one contract. Unsigned `jae`,
 # so a negative number passes untouched. Gated by
 # tests/tcyr/crossos/darwin_unrouted_syscall_faults.tcyr. CHANGELOG [6.6.8]
-# Its own fn, not inline above: EMACHO_SYSXLAT already carries ~100 calls, and cybs (the
-# seed's bootstrap compiler) fails SILENTLY past its per-fn reference cap.
+# Its own fn, not inline above: EMACHO_SYSXLAT stays a flat list of rows.
 fn _msx_tail(S): i64 {
     if (_msx_qon != 0) { return 0; }
     EB(S, 0x48); EB(S, 0x3D); EB(S, 0x00); EB(S, 0x00); EB(S, 0x00); EB(S, 0x01);  # cmp rax, 0x1000000
@@ -1386,7 +1385,7 @@ fn _msx_fq(lin, classed): i64 {
 # `lit` at the current arity (`_msx_argc`), resolved from EMACHO_SYSXLAT's own rows: a row's
 # classed number; else _msx_tail's 0x200FFFF for an unclassed number (< 0x1000000, its unsigned
 # `jae`); else `lit` itself (already classed, e.g. EEXIT's 0x2000001). Its own fn, not a guard in
-# the table: cybs caps EMACHO_SYSXLAT's per-fn references (the note above _msx_tail).
+# the table: EMACHO_SYSXLAT stays a flat list of rows (the note above _msx_short).
 # CHANGELOG [6.7.12]
 fn _msx_fold(lit): i64 {
     _msx_qon = 2; _msx_q = lit; _msx_hit = 0; _msx_val = 0;
@@ -3773,10 +3772,9 @@ fn _pe_dyn_exit(S): i64 {
     return 0;
 }
 
-# The arity-2 arm of `EPE_SYSCALL_DYNAMIC`, in its own function so that one does not grow
-# toward the cybs per-function reference limit (the bootstrap compiler fails SILENTLY past
-# it). Routes close(3), unlink(87), exit(60) and — since 6.6.9 — fsync(74) / fdatasync(75),
-# the same Linux numbers the LITERAL path routes at argc 2 (`_PE_ROUTE_FLUSH`). Before
+# The arity-2 arm of `EPE_SYSCALL_DYNAMIC`, in its own function.
+# Routes close(3), unlink(87), exit(60) and — since 6.6.9 — fsync(74) / fdatasync(75),
+# the same Linux numbers the LITERAL path routes at argc 2 (`_pe_route_lit`). Before
 # 6.6.9 a `var n = 74; syscall(n, fd)` got -38 here while `syscall(74, fd)` flushed, and no
 # warning was printed: a number held in a var is only known at RUN time, so the compiler
 # warns only for an arity with NO routable member (`EPE_SYSCALL_DYNAMIC` → 2). At an arity
@@ -3797,9 +3795,9 @@ fn _pe_dyn_arity2(S, disp): i64 {
     return 0;
 }
 
-# The arity-3 arm of `EPE_SYSCALL_DYNAMIC`, in its own function for the same cybs reason as
-# `_pe_dyn_arity2`. Routes mkdir(83), clock(228), nanosleep(35) and — since 6.6.20 — munmap(11),
-# the same Linux numbers the LITERAL path routes at argc 3 (11 through `_PE_ROUTE_FLUSH`). Before
+# The arity-3 arm of `EPE_SYSCALL_DYNAMIC`, in its own function as
+# `_pe_dyn_arity2` is. Routes mkdir(83), clock(228), nanosleep(35) and — since 6.6.20 — munmap(11),
+# the same Linux numbers the LITERAL path routes at argc 3 (`_pe_route_lit`). Before
 # 6.6.20 a `var n = 11; syscall(n, p, len)` returned -38 here with no compile-time warning (this
 # arity has members, so an unmatched number is only an honest -38 at run time). CHANGELOG [6.6.20]
 fn _pe_dyn_arity3(S, disp): i64 {
@@ -4354,10 +4352,8 @@ fn EREMOVEDIRW_PE(S): i64 {
 }
 
 # 6.6.6 — decode the Linux open() flag word into CreateFileW's
-# (dwDesiredAccess, dwCreationDisposition) pair. Split out of EOPEN_PE so that
-# function does not grow past what cybs can compile (the bootstrap compiler
-# fails SILENTLY on too many refs in one fn), and so the mapping reads as a
-# table instead of hiding inside the frame arithmetic.
+# (dwDesiredAccess, dwCreationDisposition) pair. Split out of EOPEN_PE so the
+# mapping reads as a table instead of hiding inside the frame arithmetic.
 #
 # Stack on entry (top→bottom): [mode] [flags] [path] [sc_nr]. Both scalars are
 # popped (Win32 has no mode_t); `path` is left for the caller. Results:
@@ -4444,8 +4440,8 @@ fn _pe_open_flags(S): i64 {
 # r8d. EOPEN_PE passed a FIXED 0x80 (FILE_ATTRIBUTE_NORMAL) before this, so O_NOFOLLOW and
 # O_DIRECTORY were accepted and ignored — and CreateFileW resolves a final reparse point for
 # EVERY disposition, so plain O_CREAT|O_EXCL over a DANGLING symlink created the link's
-# target (measured on real cass, CHANGELOG [6.6.6]). Split out of `_pe_open_flags` for the
-# cybs per-function limit, and it runs FIRST: it only PEEKS the flag word at [rsp+8] (stack
+# target (measured on real cass, CHANGELOG [6.6.6]). Split out of `_pe_open_flags`, and
+# it runs FIRST: it only PEEKS the flag word at [rsp+8] (stack
 # top→bottom: [mode] [flags] [path] [sc_nr]) before `_pe_open_flags` pops it. r8 survives
 # `_pe_open_flags` (rax/rcx/rdx/r9/r10); EOPEN_PE parks it in a frame slot before the path
 # widen's API calls and stores it at [rsp+0x28] before it reuses r8d for dwShareMode.

@@ -1133,10 +1133,6 @@ fn ir_dce_capped(S, cap): i64 {
 # allocation/rewrite that would CONSUME this liveness is deferred to a later slot
 # (the in-place-patch emit model can't grow a `push`→`mov reg` instruction; see
 # docs/development/issues/archived/2026-07-02-ir-regalloc-rewrite-needs-reemit.md).
-#
-# cybs note (feedback_seed_derive_mandatory_cybs_limits): kept as several small
-# helpers chained by regular (non-tail) calls so no single fn trips the bootstrap
-# compiler's ref-density / tail-call limits. seed-derive after this bite.
 
 # Backward per-node transfer for ONE BB: returns live_in given live_out.
 # Same reg-effect model as ir_dce_capped's inner loop (lines 977-980), WITHOUT

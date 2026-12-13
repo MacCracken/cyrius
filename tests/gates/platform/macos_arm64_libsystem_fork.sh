@@ -13,9 +13,9 @@
 # The behaviour is held on real hardware by tests/tcyr/crossos/fork_then_thread.tcyr on the
 # release gate's ecb leg; this gate holds the couplings that leg cannot name:
 #
-#   axis 1  the 1701 reroute sits inside the `_TARGET_MACHO == 2` block, fires at argc 1, and
-#           _macho_reroute_argc agrees — anywhere else it would emit a GOT call into a binary
-#           with no GOT (x86 Mach-O, ELF, PE)
+#   axis 1  the 1701 reroute is the arm64 (`tgt == 2`) row of `_macho_route_lit`, fires at argc 1,
+#           and _macho_reroute_argc reads that row (6.7.20: one table) — anywhere else it would emit
+#           a GOT call into a binary with no GOT (x86 Mach-O, ELF, PE)
 #   axis 2  EMACHO_FORK_ARM calls the slots the Mach-O writer actually binds `_fork` and
 #           `___error` to (bind ORDER is the source of truth; a reorder would make it call
 #           whatever now sits there)
@@ -51,22 +51,29 @@ for f in "$PE" "$PC" "$AE" "$ME" "$SA" "$SM"; do [ -f "$f" ] || fail "missing $f
 _body() { awk -v n="fn $2(" 'index($0, n) == 1 {s = 1} s {print} s && /^}/ {exit}' "$1"; }
 
 # ── axis 1: the reroute is arm64-Mach-O-guarded, at argc 1, and the arity table agrees ─────────
-L=$(grep -n 'sc_num == 1701' "$PE" | head -1 | cut -d: -f1)
-[ -n "$L" ] || fail "the 1701 (libSystem fork) reroute is missing from parse_expr"
-[ "$(grep -c 'sc_num == 1701' "$PE")" = 1 ] || fail "more than one 1701 reroute in parse_expr"
-OPEN=$(awk -v L="$L" 'NR < L && /if \(_TARGET_MACHO == [0-9]\) \{/ {o = NR; t = $0} END {print o}' "$PE")
-[ -n "$OPEN" ] || fail "no _TARGET_MACHO block precedes the 1701 reroute"
-sed -n "${OPEN}p" "$PE" | grep -c '_TARGET_MACHO == 2' >/dev/null \
-    || fail "the nearest Mach-O block above the 1701 reroute is not _TARGET_MACHO == 2 (arm64) — elsewhere it emits a GOT call into a binary with no GOT"
-DEPTH=$(sed -n "${OPEN},$((L - 1))p" "$PE" | sed 's/#.*//' \
+# 6.7.20: the Mach-O parse-time reroutes are one table, `_macho_route_lit` (callee.cyr): the 1701 row sits in its
+# `tgt == 2` block, fires EMACHO_FORK_ARM at argc 1 and answers 1; _pf_syscall routes Mach-O through it
+# (`_macho_routed`) and the arity warning (`_macho_reroute_argc`) reads the same row, so they cannot disagree.
+MRL=$(_body "$PC" _macho_route_lit)
+[ -n "$MRL" ] || fail "_macho_route_lit (the Mach-O reroute table) is missing from callee.cyr"
+[ "$(printf '%s\n' "$MRL" | grep -c 'n == 1701')" = 1 ] || fail "not exactly one 1701 (libSystem fork) row in _macho_route_lit"
+[ "$(cat "$PE" "$PC" | grep -c '== 1701)')" = 1 ] || fail "a 1701 reroute outside _macho_route_lit"
+L=$(printf '%s\n' "$MRL" | grep -n 'n == 1701' | cut -d: -f1)
+printf '%s\n' "$MRL" | sed -n "${L}p" | grep -c 'if (a == 1) { EMACHO_FORK_ARM(S); } return 1; }' >/dev/null \
+    || fail "the 1701 row does not fire EMACHO_FORK_ARM at argc 1 and answer 1 — fork takes no arguments, and any other arity would mis-pop the stack"
+OPEN=$(printf '%s\n' "$MRL" | awk -v L="$L" 'NR < L && /if \(tgt == [0-9]\) \{/ {o = NR} END {print o}')
+[ -n "$OPEN" ] || fail "no target block precedes the 1701 row"
+printf '%s\n' "$MRL" | sed -n "${OPEN}p" | grep -c 'tgt == 2' >/dev/null \
+    || fail "the nearest target block above the 1701 row is not tgt == 2 (arm64) — elsewhere it emits a GOT call into a binary with no GOT"
+DEPTH=$(printf '%s\n' "$MRL" | sed -n "${OPEN},$((L - 1))p" | sed 's/#.*//' \
     | awk '{n = gsub(/\{/, "{"); m = gsub(/\}/, "}"); d += n - m} END {print d}')
-[ "$DEPTH" -ge 1 ] || fail "the 1701 reroute sits AFTER the _TARGET_MACHO == 2 block closes (brace depth $DEPTH), so it is unguarded"
-sed -n "$L,$((L + 4))p" "$PE" | grep -c 'argc == 1' >/dev/null \
-    || fail "the 1701 reroute does not require argc == 1 — fork takes no arguments, and any other arity would mis-pop the stack"
-sed -n "$L,$((L + 4))p" "$PE" | grep -c 'EMACHO_FORK_ARM(S);' >/dev/null \
-    || fail "the 1701 reroute does not call EMACHO_FORK_ARM"
-_body "$PC" _macho_reroute_argc | grep -c 'if (tgt == 2) { if (n == 1701) { return 1; } }' >/dev/null \
-    || fail "_macho_reroute_argc does not report 1701 at argc 1 on arm64 Mach-O (tgt 2) — it must mirror the reroute block"
+[ "$DEPTH" -ge 1 ] || fail "the 1701 row sits AFTER the tgt == 2 block closes (brace depth $DEPTH), so it is unguarded"
+_body "$PE" _pf_syscall | sed 's/#.*//' | tr -d '\n ' | grep -c 'if(_TARGET_MACHO!=0){if(_macho_routed(S,sc_num,argc)==1){' >/dev/null \
+    || fail "_pf_syscall does not route a Mach-O syscall through _macho_routed"
+_body "$PC" _macho_routed | grep -c '_macho_route_lit(S, _TARGET_MACHO, n, a)' >/dev/null \
+    || fail "_macho_routed does not read _macho_route_lit at the build's target"
+_body "$PC" _macho_reroute_argc | grep -c '_macho_route_lit(0, tgt, n, 0 - 1)' >/dev/null \
+    || fail "_macho_reroute_argc does not read _macho_route_lit — the arity warning must answer from the reroute rows, not a mirror"
 
 # ── axis 2: EMACHO_FORK_ARM's slots are the writer's _fork / ___error ────────────────────────
 FB=$(_body "$AE" EMACHO_FORK_ARM)

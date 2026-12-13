@@ -279,7 +279,8 @@ fn _ssn_tok_end(S, i, o, nx): i64 {
     return q;
 }
 # The method record for fn `fi` just registered at a definition inside an impl (pass 1: `_impl_tnoff` is the
-# impl's type, token `nti` the method's own name), or at a call `x.m(..)` of type name `tn` (`_mcall_note`).
+# impl's type, token `nti` the method's own name), or at a call `x.m(..)` of type name `tn` (`_field_load_on`, which
+# registers a method its call names before the definition).
 fn _fn_meth_note(S, fi, tn, mn): i64 {
     if (fi < 0) { return 0; }
     SFMETH(S, fi, ((tn + 1) << 32) | mn);

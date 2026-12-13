@@ -201,7 +201,7 @@ fn _mu_qmark(S): i64 {
 # payload-load on Ok. The unwrapped value lands in rax
 # and is dropped by the bare-statement convention.
 # 6.6.12: one copy for both statement forms, `f(..)?;` and `g<T>(..)?;`, out of
-# _PARSE_STMT_IMPL (the cybs per-fn cap). `pair` = the callee is pair-returning, read by name
+# _PARSE_STMT_IMPL. `pair` = the callee is pair-returning, read by name
 # BEFORE the call was parsed. Cursor on the token after the call; no-op unless it is `?`.
 fn _stmt_qmark(S, pair): i64 {
     if (PEEKT(S) == 28) { return _stmt_call_sub(S); }   # 6.7.8 (C2-4b): `f(..)[i] = v;` (parse/expr/subscript.cyr)
@@ -243,7 +243,8 @@ fn _stmt_qmark(S, pair): i64 {
             _HTLOAD(S, qsval);            # Ok path: rax = payload (dropped by the
             # bare-statement convention)
             # Not inside an inline replay: its Err jump lands at the replay's end (the call's value), not
-            # the caller's epilogue — `_cur_fn_ix` is the caller there. CHANGELOG [6.7.13]
+            # the caller's epilogue — `_cur_fn_ix` is the caller there. CHANGELOG [6.7.13] (Since 6.7.20 no
+            # replayed body holds a `?`: `_fn_inline_decide` keeps it a call. CHANGELOG [6.7.20])
             if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); } }
         } else {
             var qsidx = _HTEMP(S);
@@ -280,7 +281,6 @@ fn _stmt_qmark(S, pair): i64 {
 # (`_stmt_call_field`), the #must_use warning and a postfix `?`. Cursor just past the callee
 # IDENT; 1 = the statement is consumed through its `;`, 0 = not that shape (cursor untouched — but a list on a fn that
 # is not generic is refused and stepped, `_eta_gen`, 6.7.16, so the `IDENT (` arm parses the call).
-# One call in _PARSE_STMT_IMPL: that body is near cybs's per-function reference limit.
 # CHANGELOG [6.6.12]
 fn _stmt_explicit_generic(S, noff): i64 {
     if (PEEKT(S) == 31) { return _masg_stmt(S, 5); }   # 6.7.7 (T5): `a, b = f();` (it was "expected '='")
@@ -573,8 +573,8 @@ fn _masg_ebool(S, fi, k): i64 {
 # and `g<T>(..)?;`. The arm in _PARSE_STMT_IMPL called PARSE_FIELD_LOAD and then demanded `;`, so
 # `p.div(d)?;` was "expected ';', got unknown". `pair` is read BEFORE the call is parsed
 # (`_pair_callee_at`: the receiver's `T_m`), as the other two statement forms read theirs. Cursor
-# on the DOT after the receiver `noff`; consumes through the `;`. One call in _PARSE_STMT_IMPL
-# (the cybs per-function cap). CHANGELOG [6.6.16]
+# on the DOT after the receiver `noff`; consumes through the `;`. One call in _PARSE_STMT_IMPL.
+# CHANGELOG [6.6.16]
 # 6.6.17: and #must_use, as a discarded `f(..);` warns — an impl method takes the attribute since
 # 6.6.17 (`_impl_attrs`). The method the statement ENDED with is the one discarded (`_mcall_last`:
 # `p.bump().mu();` discards `mu`'s result; `p.mu().x;` used it).
@@ -595,8 +595,20 @@ fn _stmt_method_call(S, noff): i64 {
     # by-value method refused itself (`_tsc_n` moved), the one error. CHANGELOG [6.7.14]
     if (_mcall_last < 0) { if (_asg_pair_at(S) == 1) { if (_tsc_n != tn) { _cst_skip_decl(S); return 0; } _asg_temp_refused(S); return 0; } }
     if (_mcall_last >= 0) { if (PEEKT(S) == 5) { _must_use_warn(S, L64(_fnt_names + _mcall_last * 8)); } }
-    _stmt_qmark(S, pair);
+    if (_qs_tail_ok(S) == 1) { _stmt_qmark(S, pair); }   # 6.7.20 (D12): not after a field read, `s.me().a?;`
     _expect_step(S, 5);
+    return 0;
+}
+# ⛔ 6.7.20 (the user's D12, 2026-12-13) — A STATEMENT'S POSTFIX `?` FOLLOWS A CALL, NEVER A FIELD READ. `s.me().a?;`
+# (and `p.me().t.b?;`, `s.t.mt().b?;`, `s.cp().a?;`, ...) compiled: the statement's `?` tail took the field's word
+# as a Result pointer (the value form) and the program SIGSEGV'd. A field read alone is not a statement (6.7.15's
+# D60), so the chain must END at the call — its `)` just before the `?` (`s.m(x)?;`, `s.me().m(x)?;`, `(s).m(x)?;`);
+# else "expected ';', got '?'" at the `?`, as `mk().a?;` and `(s).me().a?;` are refused. Read from the tokens, not
+# `_mcall_last`: `--syntax-only` (a sibling file's struct, no method record) judges as the build does. Cursor after
+# the chain; 1 = the `?` tail may be taken. CHANGELOG [6.7.20]
+fn _qs_tail_ok(S): i64 {
+    if (PEEKT(S) != 124) { return 1; }
+    if (TOKTYP(S, GTI(S) - 1) == 11) { return 1; }
     return 0;
 }
 
@@ -798,243 +810,303 @@ fn _unsafe_nest_warn(S): i64 {
     _ew(": nested @unsafe block\n", 23);
     return 0;
 }
+
+# v5.6.3: @unsafe { ... } block. Body parses as a plain block
+# (no scope change). Nested unsafe triggers an advisory warning —
+# by design, @unsafe is for marking memory/FFI crossings and
+# wrapping an unsafe region in another one usually means the
+# outer-scope responsibility is being redelegated, which is what
+# the warning flags.
+fn _stmt_unsafe(S): i64 {
+    STI(S, GTI(S) + 1);
+    if (PEEKT(S) != 13) { _blk_nobrace(S, _panic); return 0; }   # 6.7.20: nothing ran since the head
+    STI(S, GTI(S) + 1);
+    _unsafe_depth = _unsafe_depth + 1;
+    if (_unsafe_depth > 1) { _unsafe_nest_warn(S); }
+    while (PEEKT(S) != 14) {
+        if (PEEKT(S) == 12) { break; }
+        _PARSE_STMT_NESTED(S);
+    }
+    STI(S, GTI(S) + 1);
+    _unsafe_depth = _unsafe_depth - 1;
+    return 0;
+}
+
+# #assert EXPR OP EXPR, "msg" — compile-time check
+fn _stmt_assert(S): i64 {
+    # 6.7.2 (C1): a CONST CONTEXT — any const expression (consts, enum constants, sizeof,
+    # const fn calls, arithmetic, `&&` / `||`); it used to be one atom, or two compared.
+    # 6.7.15: with the latch clear, refused in sync (`_assert_open` / `_assert_end`).
+    var as_p0 = _assert_open(S);
+    var lhs = _ce_eval_here(S);
+    _ce_asrt = 0;
+    if (_ce_err == 0) { if (_ce_k == 2) { ERR_MSG(S, "#assert of a string: an assertion is an integer or f64 condition", 64); } }
+    # lhs is now the assertion value (0 = fail, non-zero = pass)
+    _assert_operands_end(S);
+    if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); }
+    # 6.6.10: an operand (or a trailing token) that THIS assert reported has latched
+    # _panic; a "#assert failed" after it was a second error for the same mistake. Only
+    # this assert's own latch counts (6.7.15: it began clear) — an earlier, unresynced error
+    # must not swallow an independent failing #assert. CHANGELOG [6.6.10]
+    if (_asrt_msg_refused(S) == 1) { lhs = 1; }   # 6.7.19: `_assert_end` refuses the unjoined message
+    if (_panic == 1) { lhs = 1; }
+    if (lhs == 0) { if (GTI(S) > _assert_rep_ti) {
+            _assert_rep_ti = GTI(S);
+            _ew("error:", 6);
+            _err_head(S);
+            _ew(": #assert failed", 16);
+            if (PEEKT(S) == 30) {
+                # String token value is (offset << 32) | length
+                var sv = PEEKV(S);
+                var slen = sv & 0xFFFFFFFF;
+                _ew(": ", 2);
+                _ew_msg(_lit_ptr(S, sv), slen);   # 6.6.17: a side-table message; escaped (CHANGELOG [6.7.20])
+            }
+            _ew("\n", 1);
+            # 6.6.11: record, don't exit. A top-level #assert runs in the declaration phase,
+            # BEFORE PARSE_PROG parses the top-level `var` initialisers, so exiting here lost
+            # an earlier syntax error (`var x = ;` then a failing assert printed only the
+            # assert). Every fork's EMITELF refuses on _had_error and main exits with it.
+            _had_error = 1;
+        } }
+    _assert_end(S, as_p0);
+    return 0;
+}
+
+# #pe_import("kernel32.dll", "WriteFile"); — declare a PE32+ IAT
+# import symbol at parse time. The dll string is accepted but
+# ignored in v5.4.6 (kernel32.dll is the only supported DLL);
+# the symbol string is handed to the pe emitter's pending-
+# imports buffer, to be folded into the real imports registry
+# by `_pe_layout` during FIXUP.
+fn _stmt_pe_import(S): i64 {
+    STI(S, GTI(S) + 1);
+    if (PEEKT(S) != 10) { ERR_EXPECT(S, 10); }
+    STI(S, GTI(S) + 1);
+    # dll name (ignored for v5.4.6)
+    if (PEEKT(S) != 30) { ERR_EXPECT(S, 30); }
+    STI(S, GTI(S) + 1);
+    _strjoin_refuse(S);   # 6.7.19: an unjoined `"a" + "b"` (an attribute line's end stops a join)
+    if (PEEKT(S) != 31) { ERR_EXPECT(S, 31); }
+    STI(S, GTI(S) + 1);
+    # symbol name
+    if (PEEKT(S) != 30) { ERR_EXPECT(S, 30); }
+    var pe_sv = PEEKV(S);
+    var pe_soff = pe_sv >> 32;
+    _pe_pending_imp_add(S, S + 0x21A000 + pe_soff);
+    STI(S, GTI(S) + 1);
+    _strjoin_refuse(S);   # 6.7.19
+    if (PEEKT(S) != 11) { ERR_EXPECT(S, 11); }
+    STI(S, GTI(S) + 1);
+    if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }
+    return 0;
+}
+
+# secret var buf[N]; — declares an array that is memset(0) at every
+# function-return path. Implemented as a synthetic defer body: the
+# var is registered normally, then a zeroise loop is emitted into a
+# defer entry so the existing epilogue walker runs it. Only supports
+# array declarations in v5.3.5 scope — the crypto consumers (sigil,
+# sakshi) use arrays exclusively.
+fn _stmt_secret_var(S): i64 {
+    if (GINFN(S) != 1) {
+        ERR_MSG(S, "secret var only allowed inside a function", 41);
+    }
+    # A #naked fn has no epilogue to zeroise from: the wipe never ran. Refused. CHANGELOG [6.6.15]
+    if (_cur_fn_naked == 1) {
+        ERR_MSG(S, "secret var is not allowed in a #naked fn (it has no epilogue to zeroise it)", 75);
+    }
+    STI(S, GTI(S) + 1);
+    if (PEEKT(S) != 3) { ERR_EXPECT(S, 3); }
+    # v6.3.15: when array locals are per-thread STACK (CYRIUS_STACK_ARRAYS), the
+    # `var buf[N]` here is registered as fn-LOCAL slots, not a global var — so detect
+    # the array via FINDLOCAL + a slot-delta size and zeroise through the local
+    # address (`lea [rbp-disp]`) instead of the global `EVADDR`. Off (legacy global
+    # array) keeps the original VCNT/`_vars_base`/`EVADDR` path byte-identical.
+    var s_name = TOKVAL(S, GTI(S) + 1);   # the array's name token (after `var`)
+    var s_flc_pre = GFLC(S);
+    var vcnt_pre = GVCNT(S);
+    PARSE_VAR(S);
+    var sidx = 0;
+    var ssz = 0;
+    var s_lidx = 0;
+    # 6.6.5 — ASK WHERE THE ARRAY ACTUALLY WENT, not whether stack arrays are enabled.
+    # An array over the per-fn budget falls back to static storage even with the flag on,
+    # so the flag said "local", FINDLOCAL found nothing, and a perfectly good
+    # `secret var buf[200000];` was refused with "secret requires array declaration".
+    # Worse, with an outer local of the same name in scope FINDLOCAL DID find something
+    # and the zeroise ran against the wrong storage — the buffer was never cleared, which
+    # is the one thing `secret` exists to guarantee. The slot-count delta is the fact.
+    var s_stack = 0;
+    if (GFLC(S) > s_flc_pre) { s_stack = 1; }
+    if (s_stack == 1) {
+        s_lidx = FINDLOCAL(S, s_name);
+        if (s_lidx < 0) {
+            ERR_MSG(S, "secret requires array declaration: secret var buf[N];", 53);
+        }
+        ssz = (GFLC(S) - s_flc_pre) * 8;   # array slot count (incl. any 16-align pad) × 8
+    } else {
+        if (GVCNT(S) != vcnt_pre + 1) {
+            ERR_MSG(S, "secret requires array declaration: secret var buf[N];", 53);
+        }
+        sidx = vcnt_pre;
+        ssz = L64(_vars_base + sidx * 8);
+    }
+    # Flag local (initialized to 0 in prologue; set to 1 when this
+    # declaration is reached at runtime).
+    var sflag = GFLC(S);
+    SLNAME(S, sflag, 0 - 1);   # 6.6.5: anonymous — name 0 is the first lexed word
+    SLDEP(S, sflag, GSDEP(S));
+    SLTYPE(S, sflag, 0);
+    SFLC(S, sflag + 1);
+    EMOVI(S, 1);
+    EFLSTORE(S, sflag);
+    var sjmp = EJMP0(S);
+    var ssbody = GCP(S);
+    # Zeroise body: load &buf once, then unroll `store64 [ptr], 0; ptr += 8`.
+    # Stack array (flag on): rbp-relative `lea` of the local; global array
+    # (flag off, legacy): absolute `EVADDR`. Both leave the base in rax.
+    if (s_stack == 1) {
+        var s_disp = 0 - ((s_lidx + 1) * 8);
+        if (_cur_fn_regalloc > 0) { s_disp = s_disp - _cur_fn_regalloc * 8; }
+        if (_cur_fn_ret_stash > 0) { s_disp = s_disp - _cur_fn_ret_stash; }
+        ELOAD_LOCAL_ADDR(S, s_disp);
+    } else {
+        EVADDR(S, sidx);
+    }
+    EMOVCA(S);
+    EXORAA(S);
+    var sqw = ssz / 8;
+    var sqi = 0;
+    while (sqi < sqw) {
+        ESTORE64(S);
+        EADDIMM_X1(S, 8);
+        sqi = sqi + 1;
+    }
+    var ssend = EJMP0(S);
+    var sdci = L64(S + 0x1AC020);
+    if (sdci >= 64) {
+        _ew("error: too many defer/secret blocks (max 64)\n", 45);
+        _die(1);
+    }
+    S64(S + 0x1AC028 + sdci * 24, ssbody);
+    S64(S + 0x1AC028 + sdci * 24 + 8, ssend);
+    S64(S + 0x1AC028 + sdci * 24 + 16, sflag);
+    S64(S + 0x1AC020, sdci + 1);
+    EPATCH(S, sjmp);
+    return 0;
+}
+
+# v5.5.36: `stack var buf[N];` — stack-local array. Unlike the
+# default `var x[N]` which hoists to .bss as a global, this
+# reserves N bytes (aligned up to 8) on the call stack. Each fn
+# invocation gets its own copy (re-entrant-safe). Addressed via
+# rbp-relative displacement through the existing `&local`
+# codepath, so no emit-side changes are needed for access.
+#
+# Implementation: register ceil(N/8) fn-local slots. The first
+# nslots-1 are anonymous sentinels (name offset = -1; FINDLOCAL
+# skips them via its `sn >= 0` gate). The last slot carries the
+# user's name, so FINDLOCAL returns the deepest (lowest-address)
+# slot — `&buf` therefore points at the BOTTOM of the array,
+# with byte[0] at rbp-(nslots*8) and byte[N-1] immediately below
+# the regular locals block.
+#
+# __chkstk for frames ≥ 4 KB under _TARGET_PE is v5.5.36 Phase 1b
+# (pinned — same patch). For now, small-frame `stack var` lands
+# cleanly on Windows because Win11 happens to extend stack on
+# guard-page access for frames ≤ one-page-past-the-guard; deeper
+# frames need the chkstk walker to touch every page in order.
+fn _stmt_stack_var(S): i64 {
+    if (GINFN(S) != 1) {
+        ERR_MSG(S, "stack var only allowed inside a function", 40);
+    }
+    STI(S, GTI(S) + 1);                         # consume 'stack'
+    if (PEEKT(S) != 3) { ERR_EXPECT(S, 3); }    # need 'var'
+    STI(S, GTI(S) + 1);                         # consume 'var'
+    if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }    # need IDENT
+    var stk_noff = PEEKV(S);
+    _RSV_INTRINSIC_DECL(S, stk_noff, GTI(S), 0);   # 6.6.20: `stack var sizeof`
+    STI(S, GTI(S) + 1);                         # consume IDENT
+    if (PEEKT(S) != 28) { ERR_EXPECT(S, 28); }  # need '['
+    STI(S, GTI(S) + 1);                         # consume '['
+    if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); }    # need NUM
+    var stk_size = PEEKV(S);
+    STI(S, GTI(S) + 1);                         # consume NUM
+    if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }  # need ']'
+    STI(S, GTI(S) + 1);                         # consume ']'
+    _expect_step(S, 5);                         # consume ';'
+    if (stk_size <= 0) {
+        ERR_MSG(S, "stack var size must be > 0", 26);
+    }
+    var stk_aligned = (stk_size + 7) & (0 - 8);
+    var stk_nslots = stk_aligned / 8;
+    # The duplicate check (as a regular local's), the anonymous fillers (name -1: FINDLOCAL skips them) and the
+    # named slot at the deepest frame offset, where `&buf` and `buf` resolve (SLTYPE 0) — the stack array's
+    # reservation, `_sci_slots`. CHANGELOG [6.7.20]
+    var stk_named = _sci_slots(S, stk_noff, 0, stk_nslots);
+    _stk_named_marks(S, stk_named, stk_nslots);   # 6.6.5: the slots ARE the buffer; 6.7.6: a bare array
+    return 0;
+}
+
+# asm { ... } — raw bytes or mnemonic instructions
+fn _stmt_asm(S): i64 {
+    STI(S, GTI(S) + 1);
+    if (PEEKT(S) != 13) { _blk_nobrace(S, _panic); return 0; }   # 6.7.20: nothing ran since the head
+    STI(S, GTI(S) + 1);
+    # v5.6.12: inline asm block is opaque to IR — each byte is
+    # arbitrary user-provided machine code.
+    _IR_REC0(S, IR_RAW_EMIT);
+    var ago = 1;
+    while (ago == 1) {
+        if (PEEKT(S) == 14) { ago = 0; }
+        else {
+            if (PEEKT(S) == 1) {
+                # Raw byte — the dead-code call graph keeps the byte scan over its fn
+                # (util.cyr _dce_raw_note). CHANGELOG [6.7.14]
+                _dce_raw_note(_cur_fn_ix);
+                EB(S, PEEKV(S) & 0xFF);
+                STI(S, GTI(S) + 1);
+                if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }
+            }
+            elif (PEEKT(S) == 2) {
+                # Mnemonic — dispatch to ASM_MNEMONIC
+                ASM_MNEMONIC(S);
+            }
+            # `in` lexes as the for-in keyword: the backend's ASM_KW_IN (6.7.14)
+            elif (PEEKT(S) == 76) { ASM_KW_IN(S); }
+            else { ago = _asm_bad(S); }
+        }
+    }
+    if (PEEKT(S) == 14) { STI(S, GTI(S) + 1); }
+    # aarch64 requires every instruction 4-byte aligned. Existing
+    # lib/*.cyr asm blocks are x86-specific byte sequences that the
+    # aarch64 backend pastes verbatim; if the length isn't a multiple
+    # of 4, every downstream instruction decodes at the wrong offset
+    # and the program SIGILLs long before it ever reaches the x86
+    # bytes. Pad with zeros so downstream emit stays aligned. The x86
+    # backend is variable-length and doesn't care about alignment, so
+    # this costs nothing there — on aarch64 `_AARCH64_BACKEND == 1`.
+    # v6.4.58: cx bytecode is ALSO strictly 4-byte instructions (cxvm computes
+    # call/jump targets as off*4), so a raw asm block whose length isn't a
+    # multiple of 4 misaligns every following fn — same class as the v6.4.54
+    # DCE-stub bug. Pad on cx too. x86 is variable-length (both operands 0 →
+    # no padding, byte-identical). See issue 2026-07-11-cx-naked-asm-4byte-realign.
+    if (_AARCH64_BACKEND == 1 || _TARGET_CX == 1) {
+        while ((GCP(S) & 3) != 0) { EB(S, 0); }
+    }
+    return 0;
+}
+
 fn _PARSE_STMT_IMPL(S): i64 {
     var typ = PEEKT(S);
-    # v5.6.3: @unsafe { ... } block. Body parses as a plain block
-    # (no scope change). Nested unsafe triggers an advisory warning —
-    # by design, @unsafe is for marking memory/FFI crossings and
-    # wrapping an unsafe region in another one usually means the
-    # outer-scope responsibility is being redelegated, which is what
-    # the warning flags.
-    if (typ == 123) {
-        STI(S, GTI(S) + 1);
-        if (PEEKT(S) != 13) { _blk_nobrace(S, _panic); return 0; }   # 6.7.20: nothing ran since the head
-        STI(S, GTI(S) + 1);
-        _unsafe_depth = _unsafe_depth + 1;
-        if (_unsafe_depth > 1) { _unsafe_nest_warn(S); }
-        while (PEEKT(S) != 14) {
-            if (PEEKT(S) == 12) { break; }
-            _PARSE_STMT_NESTED(S);
-        }
-        STI(S, GTI(S) + 1);
-        _unsafe_depth = _unsafe_depth - 1;
-        return 0;
-    }
-    # #assert EXPR OP EXPR, "msg" — compile-time check
-    if (typ == 107) {
-        # 6.7.2 (C1): a CONST CONTEXT — any const expression (consts, enum constants, sizeof,
-        # const fn calls, arithmetic, `&&` / `||`); it used to be one atom, or two compared.
-        # 6.7.15: with the latch clear, refused in sync (`_assert_open` / `_assert_end`).
-        var as_p0 = _assert_open(S);
-        var lhs = _ce_eval_here(S);
-        _ce_asrt = 0;
-        if (_ce_err == 0) { if (_ce_k == 2) { ERR_MSG(S, "#assert of a string: an assertion is an integer or f64 condition", 64); } }
-        # lhs is now the assertion value (0 = fail, non-zero = pass)
-        _assert_operands_end(S);
-        if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); }
-        # 6.6.10: an operand (or a trailing token) that THIS assert reported has latched
-        # _panic; a "#assert failed" after it was a second error for the same mistake. Only
-        # this assert's own latch counts (6.7.15: it began clear) — an earlier, unresynced error
-        # must not swallow an independent failing #assert. CHANGELOG [6.6.10]
-        if (_asrt_msg_refused(S) == 1) { lhs = 1; }   # 6.7.19: `_assert_end` refuses the unjoined message
-        if (_panic == 1) { lhs = 1; }
-        if (lhs == 0) { if (GTI(S) > _assert_rep_ti) {
-                _assert_rep_ti = GTI(S);
-                _ew("error:", 6);
-                _err_head(S);
-                _ew(": #assert failed", 16);
-                if (PEEKT(S) == 30) {
-                    # String token value is (offset << 32) | length
-                    var sv = PEEKV(S);
-                    var slen = sv & 0xFFFFFFFF;
-                    _ew(": ", 2);
-                    _ew_msg(_lit_ptr(S, sv), slen);   # 6.6.17: a side-table message; escaped (CHANGELOG [6.7.20])
-                }
-                _ew("\n", 1);
-                # 6.6.11: record, don't exit. A top-level #assert runs in the declaration phase,
-                # BEFORE PARSE_PROG parses the top-level `var` initialisers, so exiting here lost
-                # an earlier syntax error (`var x = ;` then a failing assert printed only the
-                # assert). Every fork's EMITELF refuses on _had_error and main exits with it.
-                _had_error = 1;
-            } }
-        _assert_end(S, as_p0);
-        return 0;
-    }
-    # #pe_import("kernel32.dll", "WriteFile"); — declare a PE32+ IAT
-    # import symbol at parse time. The dll string is accepted but
-    # ignored in v5.4.6 (kernel32.dll is the only supported DLL);
-    # the symbol string is handed to the pe emitter's pending-
-    # imports buffer, to be folded into the real imports registry
-    # by `_pe_layout` during FIXUP.
-    if (typ == 110) {
-        STI(S, GTI(S) + 1);
-        if (PEEKT(S) != 10) { ERR_EXPECT(S, 10); }
-        STI(S, GTI(S) + 1);
-        # dll name (ignored for v5.4.6)
-        if (PEEKT(S) != 30) { ERR_EXPECT(S, 30); }
-        STI(S, GTI(S) + 1);
-        _strjoin_refuse(S);   # 6.7.19: an unjoined `"a" + "b"` (an attribute line's end stops a join)
-        if (PEEKT(S) != 31) { ERR_EXPECT(S, 31); }
-        STI(S, GTI(S) + 1);
-        # symbol name
-        if (PEEKT(S) != 30) { ERR_EXPECT(S, 30); }
-        var pe_sv = PEEKV(S);
-        var pe_soff = pe_sv >> 32;
-        _pe_pending_imp_add(S, S + 0x21A000 + pe_soff);
-        STI(S, GTI(S) + 1);
-        _strjoin_refuse(S);   # 6.7.19
-        if (PEEKT(S) != 11) { ERR_EXPECT(S, 11); }
-        STI(S, GTI(S) + 1);
-        if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }
-        return 0;
-    }
+    if (typ == 123) { _stmt_unsafe(S); return 0; }
+    if (typ == 107) { _stmt_assert(S); return 0; }
+    if (typ == 110) { _stmt_pe_import(S); return 0; }
     if (typ == 3) { _var_stmt(S); return 0; }
     if (typ == 168) { _cst_stmt(S); return 0; }   # 6.7.2 (B1): `const NAME = ..;` (no code)
-    # secret var buf[N]; — declares an array that is memset(0) at every
-    # function-return path. Implemented as a synthetic defer body: the
-    # var is registered normally, then a zeroise loop is emitted into a
-    # defer entry so the existing epilogue walker runs it. Only supports
-    # array declarations in v5.3.5 scope — the crypto consumers (sigil,
-    # sakshi) use arrays exclusively.
-    if (typ == 108) {
-        if (GINFN(S) != 1) {
-            ERR_MSG(S, "secret var only allowed inside a function", 41);
-        }
-        # A #naked fn has no epilogue to zeroise from: the wipe never ran. Refused. CHANGELOG [6.6.15]
-        if (_cur_fn_naked == 1) {
-            ERR_MSG(S, "secret var is not allowed in a #naked fn (it has no epilogue to zeroise it)", 75);
-        }
-        STI(S, GTI(S) + 1);
-        if (PEEKT(S) != 3) { ERR_EXPECT(S, 3); }
-        # v6.3.15: when array locals are per-thread STACK (CYRIUS_STACK_ARRAYS), the
-        # `var buf[N]` here is registered as fn-LOCAL slots, not a global var — so detect
-        # the array via FINDLOCAL + a slot-delta size and zeroise through the local
-        # address (`lea [rbp-disp]`) instead of the global `EVADDR`. Off (legacy global
-        # array) keeps the original VCNT/`_vars_base`/`EVADDR` path byte-identical.
-        var s_name = TOKVAL(S, GTI(S) + 1);   # the array's name token (after `var`)
-        var s_flc_pre = GFLC(S);
-        var vcnt_pre = GVCNT(S);
-        PARSE_VAR(S);
-        var sidx = 0;
-        var ssz = 0;
-        var s_lidx = 0;
-        # 6.6.5 — ASK WHERE THE ARRAY ACTUALLY WENT, not whether stack arrays are enabled.
-        # An array over the per-fn budget falls back to static storage even with the flag on,
-        # so the flag said "local", FINDLOCAL found nothing, and a perfectly good
-        # `secret var buf[200000];` was refused with "secret requires array declaration".
-        # Worse, with an outer local of the same name in scope FINDLOCAL DID find something
-        # and the zeroise ran against the wrong storage — the buffer was never cleared, which
-        # is the one thing `secret` exists to guarantee. The slot-count delta is the fact.
-        var s_stack = 0;
-        if (GFLC(S) > s_flc_pre) { s_stack = 1; }
-        if (s_stack == 1) {
-            s_lidx = FINDLOCAL(S, s_name);
-            if (s_lidx < 0) {
-                ERR_MSG(S, "secret requires array declaration: secret var buf[N];", 53);
-            }
-            ssz = (GFLC(S) - s_flc_pre) * 8;   # array slot count (incl. any 16-align pad) × 8
-        } else {
-            if (GVCNT(S) != vcnt_pre + 1) {
-                ERR_MSG(S, "secret requires array declaration: secret var buf[N];", 53);
-            }
-            sidx = vcnt_pre;
-            ssz = L64(_vars_base + sidx * 8);
-        }
-        # Flag local (initialized to 0 in prologue; set to 1 when this
-        # declaration is reached at runtime).
-        var sflag = GFLC(S);
-        SLNAME(S, sflag, 0 - 1);   # 6.6.5: anonymous — name 0 is the first lexed word
-        SLDEP(S, sflag, GSDEP(S));
-        SLTYPE(S, sflag, 0);
-        SFLC(S, sflag + 1);
-        EMOVI(S, 1);
-        EFLSTORE(S, sflag);
-        var sjmp = EJMP0(S);
-        var ssbody = GCP(S);
-        # Zeroise body: load &buf once, then unroll `store64 [ptr], 0; ptr += 8`.
-        # Stack array (flag on): rbp-relative `lea` of the local; global array
-        # (flag off, legacy): absolute `EVADDR`. Both leave the base in rax.
-        if (s_stack == 1) {
-            var s_disp = 0 - ((s_lidx + 1) * 8);
-            if (_cur_fn_regalloc > 0) { s_disp = s_disp - _cur_fn_regalloc * 8; }
-            if (_cur_fn_ret_stash > 0) { s_disp = s_disp - _cur_fn_ret_stash; }
-            ELOAD_LOCAL_ADDR(S, s_disp);
-        } else {
-            EVADDR(S, sidx);
-        }
-        EMOVCA(S);
-        EXORAA(S);
-        var sqw = ssz / 8;
-        var sqi = 0;
-        while (sqi < sqw) {
-            ESTORE64(S);
-            EADDIMM_X1(S, 8);
-            sqi = sqi + 1;
-        }
-        var ssend = EJMP0(S);
-        var sdci = L64(S + 0x1AC020);
-        if (sdci >= 64) {
-            _ew("error: too many defer/secret blocks (max 64)\n", 45);
-            _die(1);
-        }
-        S64(S + 0x1AC028 + sdci * 24, ssbody);
-        S64(S + 0x1AC028 + sdci * 24 + 8, ssend);
-        S64(S + 0x1AC028 + sdci * 24 + 16, sflag);
-        S64(S + 0x1AC020, sdci + 1);
-        EPATCH(S, sjmp);
-        return 0;
-    }
-    # v5.5.36: `stack var buf[N];` — stack-local array. Unlike the
-    # default `var x[N]` which hoists to .bss as a global, this
-    # reserves N bytes (aligned up to 8) on the call stack. Each fn
-    # invocation gets its own copy (re-entrant-safe). Addressed via
-    # rbp-relative displacement through the existing `&local`
-    # codepath, so no emit-side changes are needed for access.
-    #
-    # Implementation: register ceil(N/8) fn-local slots. The first
-    # nslots-1 are anonymous sentinels (name offset = -1; FINDLOCAL
-    # skips them via its `sn >= 0` gate). The last slot carries the
-    # user's name, so FINDLOCAL returns the deepest (lowest-address)
-    # slot — `&buf` therefore points at the BOTTOM of the array,
-    # with byte[0] at rbp-(nslots*8) and byte[N-1] immediately below
-    # the regular locals block.
-    #
-    # __chkstk for frames ≥ 4 KB under _TARGET_PE is v5.5.36 Phase 1b
-    # (pinned — same patch). For now, small-frame `stack var` lands
-    # cleanly on Windows because Win11 happens to extend stack on
-    # guard-page access for frames ≤ one-page-past-the-guard; deeper
-    # frames need the chkstk walker to touch every page in order.
-    if (typ == 111) {
-        if (GINFN(S) != 1) {
-            ERR_MSG(S, "stack var only allowed inside a function", 40);
-        }
-        STI(S, GTI(S) + 1);                         # consume 'stack'
-        if (PEEKT(S) != 3) { ERR_EXPECT(S, 3); }    # need 'var'
-        STI(S, GTI(S) + 1);                         # consume 'var'
-        if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }    # need IDENT
-        var stk_noff = PEEKV(S);
-        _RSV_INTRINSIC_DECL(S, stk_noff, GTI(S), 0);   # 6.6.20: `stack var sizeof`
-        STI(S, GTI(S) + 1);                         # consume IDENT
-        if (PEEKT(S) != 28) { ERR_EXPECT(S, 28); }  # need '['
-        STI(S, GTI(S) + 1);                         # consume '['
-        if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); }    # need NUM
-        var stk_size = PEEKV(S);
-        STI(S, GTI(S) + 1);                         # consume NUM
-        if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }  # need ']'
-        STI(S, GTI(S) + 1);                         # consume ']'
-        _expect_step(S, 5);                         # consume ';'
-        if (stk_size <= 0) {
-            ERR_MSG(S, "stack var size must be > 0", 26);
-        }
-        var stk_aligned = (stk_size + 7) & (0 - 8);
-        var stk_nslots = stk_aligned / 8;
-        # The duplicate check (as a regular local's), the anonymous fillers (name -1: FINDLOCAL skips them) and the
-        # named slot at the deepest frame offset, where `&buf` and `buf` resolve (SLTYPE 0) — the stack array's
-        # reservation, `_sci_slots`. CHANGELOG [6.7.20]
-        var stk_named = _sci_slots(S, stk_noff, 0, stk_nslots);
-        _stk_named_marks(S, stk_named, stk_nslots);   # 6.6.5: the slots ARE the buffer; 6.7.6: a bare array
-        return 0;
-    }
+    if (typ == 108) { _stmt_secret_var(S); return 0; }
+    if (typ == 111) { _stmt_stack_var(S); return 0; }
     # Block statement: { ... }
     if (typ == 13) {
         STI(S, GTI(S) + 1);
@@ -1058,54 +1130,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
     if (typ == 51) { _PARSE_BREAK(S); return 0; }
     if (typ == 106) { _PARSE_DEFER(S); return 0; }
     if (typ == 52) { _PARSE_CONTINUE(S); return 0; }
-    # asm { ... } — raw bytes or mnemonic instructions
-    if (typ == 48) {
-        STI(S, GTI(S) + 1);
-        if (PEEKT(S) != 13) { _blk_nobrace(S, _panic); return 0; }   # 6.7.20: nothing ran since the head
-        STI(S, GTI(S) + 1);
-        # v5.6.12: inline asm block is opaque to IR — each byte is
-        # arbitrary user-provided machine code.
-        _IR_REC0(S, IR_RAW_EMIT);
-        var ago = 1;
-        while (ago == 1) {
-            if (PEEKT(S) == 14) { ago = 0; }
-            else {
-                if (PEEKT(S) == 1) {
-                    # Raw byte — the dead-code call graph keeps the byte scan over its fn
-                    # (util.cyr _dce_raw_note). CHANGELOG [6.7.14]
-                    _dce_raw_note(_cur_fn_ix);
-                    EB(S, PEEKV(S) & 0xFF);
-                    STI(S, GTI(S) + 1);
-                    if (PEEKT(S) == 5) { STI(S, GTI(S) + 1); }
-                }
-                elif (PEEKT(S) == 2) {
-                    # Mnemonic — dispatch to ASM_MNEMONIC
-                    ASM_MNEMONIC(S);
-                }
-                # `in` lexes as the for-in keyword: the backend's ASM_KW_IN (6.7.14)
-                elif (PEEKT(S) == 76) { ASM_KW_IN(S); }
-                else { ago = _asm_bad(S); }
-            }
-        }
-        if (PEEKT(S) == 14) { STI(S, GTI(S) + 1); }
-        # aarch64 requires every instruction 4-byte aligned. Existing
-        # lib/*.cyr asm blocks are x86-specific byte sequences that the
-        # aarch64 backend pastes verbatim; if the length isn't a multiple
-        # of 4, every downstream instruction decodes at the wrong offset
-        # and the program SIGILLs long before it ever reaches the x86
-        # bytes. Pad with zeros so downstream emit stays aligned. The x86
-        # backend is variable-length and doesn't care about alignment, so
-        # this costs nothing there — on aarch64 `_AARCH64_BACKEND == 1`.
-        # v6.4.58: cx bytecode is ALSO strictly 4-byte instructions (cxvm computes
-        # call/jump targets as off*4), so a raw asm block whose length isn't a
-        # multiple of 4 misaligns every following fn — same class as the v6.4.54
-        # DCE-stub bug. Pad on cx too. x86 is variable-length (both operands 0 →
-        # no padding, byte-identical). See issue 2026-07-11-cx-naked-asm-4byte-realign.
-        if (_AARCH64_BACKEND == 1 || _TARGET_CX == 1) {
-            while ((GCP(S) & 3) != 0) { EB(S, 0); }
-        }
-        return 0;
-    }
+    if (typ == 48) { _stmt_asm(S); return 0; }
     if (typ == 8) { _deref_store(S, 5); return 0; }   # `*expr = v;` / `*expr OP= v;`
     # 6.7.17 (D32): a value builtin as the statement — `load8(p);`, `f64_sqrt(x);` — is refused by name. The arms
     # below are the effect builtins: a store through a destination, a call, `ret2`'s return.

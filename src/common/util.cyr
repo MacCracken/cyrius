@@ -147,20 +147,20 @@ var _vsgn_base = 0;    # v6.4.23: per-var signedness (1 = signed sub-i64 iN scal
 # "enum table full"). 8 MB lazy-mapped is ~free. See _var_grow's cap below.
 var _var_cap = 0;
 # Grow ONE var-family table 2x: alloc a new region (2x cap slots), copy the used
-# `cap` slots, return the new base. Kept tiny (3 locals) ON PURPOSE — cybs, the
-# bootstrap assembler-compiler, mis-compiles fns with too many locals, which broke
-# the seed chain (seed→cybs→cycc) when _var_grow inlined all 7 grows in one ~10-local
-# fn: cybs produced a gen1 that segfaulted compiling main.cyr. Splitting the per-table
-# work into this helper keeps every fn under cybs's local capacity. (DO NOT re-inline.)
+# `cap` slots, return the new base. Kept tiny ON PURPOSE: when _var_grow inlined all 7
+# grows in one ~10-local fn, cybs produced a gen1 that segfaulted compiling main.cyr (the seed
+# chain broke). The cause was never isolated; it is not a local count (cybs compiles a
+# 1,500-local fn correctly, measured 6.7.20). (DO NOT re-inline.)
 fn _grow_one(old_base, cap): i64 {
     var nb = alloc(cap * 2 * 8);
     _wcopy(nb, old_base, cap * 8);
     return nb;
 }
-# Grow the var family 2x, ONE table per function, CHAINED. cybs (the bootstrap
-# assembler-compiler) mis-compiles a fn with too many global/call references — the
-# seed chain (seed→cybs→cycc) segfaulted when _var_grow grew all 7 tables inline
-# (verified: 1 grow/fn self-hosts, 4 grows/fn desyncs cybs and gen1 segfaults). So
+# Grow the var family 2x, ONE table per function, CHAINED. The seed chain
+# (seed→cybs→cycc) segfaulted when _var_grow grew all 7 tables inline (verified: 1
+# grow/fn self-hosts, 4 grows/fn desyncs cybs and gen1 segfaults); the cause is not a
+# reference count (cybs compiles 3,000 calls and globals in one fn, 6.7.18) and was
+# never isolated. So
 # each fn grows ONE table with the CURRENT _var_cap and tail-calls the next; the
 # LAST (_grow_g7) bumps _var_cap, so every grow above sees the old cap. DO NOT
 # re-inline these into one fn — it re-breaks the seed. See seed-derive-cycc.sh.
@@ -2597,8 +2597,7 @@ fn PRNUM(n): i64 {
     var neg = 0;
     # i64::MIN — see lib/fmt.cyr:fmt_int. Diagnostic-only here, but it is the same
     # defect and the roadmap's seven-site list never named the two in-compiler ones.
-    # Kept inside the existing body (no new globals or calls) so cybs still compiles it
-    # — this file is on the seed path. CHANGELOG [6.5.8]
+    # Kept inside the existing body. CHANGELOG [6.5.8]
     if (n < 0) { neg = 1; }
     if (n == 0) { store8(&buf + i, 48); i = i - 1; }
     while (n != 0) {
@@ -2656,8 +2655,7 @@ fn _write_out_all(base, len): i64 {
 }
 
 # The diagnostic + exit half of _write_out_all. Split out so the loop keeps a handful
-# of statements and one string literal: this file is on the seed path and cybs
-# mis-compiles a fn carrying too many global references. `eno` is 0 when the kernel
+# of statements. `eno` is 0 when the kernel
 # reported a short count rather than an error (a full disk yields both, in that
 # order). CHANGELOG [6.6.6]
 fn _write_out_failed(written, len, eno): i64 {
@@ -2674,14 +2672,9 @@ fn _write_out_failed(written, len, eno): i64 {
 
 # v6.4.77 — printable names for the BUILTIN / INTRINSIC token types.
 #
-# WHY THIS IS SEPARATE FROM TOKNAME: 51 entries means 51 string-literal (global)
-# references. cybs — the bootstrap assembler-compiler the 29 KB seed assembles —
-# mis-compiles a fn with too many global references (the same limit that forced
-# `_var_grow` into the `_grow_g1.._grow_g7` tail-call chain; see this file's grow
-# chain and CLAUDE.md's Release Gate item 2). Folding these into TOKNAME's existing
-# ~48 literals risked the seed chain, so they live here and TOKNAME delegates.
-#
-# It is ALSO the single source of truth: `IS_KEYWORD_TOK` derives from this table
+# WHY THIS IS SEPARATE FROM TOKNAME: it is the single source of truth (TOKNAME delegates;
+# its split for a cybs per-fn global-reference limit retired at 6.7.20 — cybs compiles 2,000
+# string literals in one fn): `IS_KEYWORD_TOK` derives from this table
 # rather than repeating the list, so the "is it reserved?" set and the "what is it
 # called?" set can never drift apart. Returns 0 for a non-builtin token.
 #
@@ -2818,8 +2811,8 @@ fn IS_VALUE_BUILTIN(typ): i64 {
 }
 
 # The operator and literal tokens TOKNAME's own table never named: every one printed "got unknown"
-# (`var x <= 1;` -> "expected '=', got unknown"). A SEPARATE fn for the same reason as
-# TOKNAME_BUILTIN (cybs's per-fn string-literal ceiling), and NOT in TOKNAME_BUILTIN, because
+# (`var x <= 1;` -> "expected '=', got unknown"). A SEPARATE fn, and NOT in
+# TOKNAME_BUILTIN, because
 # IS_KEYWORD_TOK derives the reserved set from that table and none of these is a name. Spellings
 # from the lexer's operator chain (lex.cyr); tests/gates/diagnostics/tokname_every_emitted_token.sh
 # fails on any token number the lexer emits that no table names. CHANGELOG [6.7.14]
@@ -2931,8 +2924,8 @@ fn TOKNAME(typ): i64 {
     if (typ == 111) { return "stack"; }
     if (typ == 136) { return "f64_sqrt"; }
     if (typ == 137) { return "callptr"; }
-    # v6.4.77: the builtin/intrinsic names live in TOKNAME_BUILTIN (see the note
-    # there for the cybs global-reference limit that keeps them out of this fn).
+    # v6.4.77: the builtin/intrinsic names live in TOKNAME_BUILTIN, the table IS_KEYWORD_TOK
+    # derives the reserved set from.
     # v6.6.1: this line said "the 51 builtin/intrinsic names" while the table held 76 and
     # README/CLAUDE.md said 67 — THREE live counts for one set. The number is deleted rather
     # than corrected: it has no reader that can check it, and re-stamping only restarts the
@@ -2946,7 +2939,7 @@ fn TOKNAME(typ): i64 {
     return "unknown";
 }
 # 6.7.17 — the `#` attribute tokens (LEXATTRWORD, src/frontend/lex/attr.cyr): `var g = 1` then `#assert ..` said
-# "expected ';', got unknown". A fn of its own (cybs's per-fn string-literal ceiling). CHANGELOG [6.7.17]
+# "expected ';', got unknown". A fn of its own. CHANGELOG [6.7.17]
 # 6.7.19: `#deprecated` has a token of its own (174); it was `?`'s (124), so a misplaced one was named "'?'" and read
 # as the `?` operator ("'?' propagation operator only valid inside a fn body"). CHANGELOG [6.7.19]
 fn TOKNAME_ATTR(typ): i64 {
@@ -4525,8 +4518,7 @@ fn _macho_x28(): i64 {
 }
 
 # Classify ONE argv entry. Returns the flag bit it carries, 0 otherwise.
-# Split out of _ARGV_FLAGS_MACHO so neither fn carries enough call/global
-# references to trip cybs on the bootstrap path. `p` is NUL-terminated;
+# Split out of _ARGV_FLAGS_MACHO. `p` is NUL-terminated;
 # the third byte is tested before the fourth is read, so a bare "--"
 # never reads past its terminator.
 fn _ARGV_FLAG_ONE(p): i64 {

@@ -158,7 +158,37 @@ fn _paren_field(S): i64 {
     ps = _hl_psid(S, a, ie);
     if (ps > 0) { return _pf_ptr(S, st, a, k, ps); }
     if (_pf_iscall(S, a, ie) == 1) { return _pf_call(S, st, a, k); }
+    if (TOKTYP(S, a) == 10) {   # 6.7.20: a `*S` after a head in parentheses, `((s).me()).a` (`_pf_ty`)
+        ps = _pf_ty(S, a, ie);
+        if (ps > 0) { if (_hl_cp == 1) { return _pf_ptr(S, st, a, k, ps); } }
+    }
     return _pf_value(S, st, a, k);
+}
+# 6.7.20 — the struct of the inside [a, e) when it may begin with a head in PARENTHESES, `_hl_cp` 1 for a `*S`: a head
+# `( H )` is typed as H is (a name or call chain — `_hl_pchain`; `*E` of a `*S`, the struct value; a `*S` by
+# `_hl_psid`; another head in parentheses), then its `.field` / `.method(..)` steps (`_hl_psteps`). `_hl_psid` reads a
+# chain from its first NAME, so `((s).me()).a`, `((p).me()).a`, `((mk()).me()).a`, `((s).nx).a` (a `*S` field) were
+# refused "not a struct" while `(s.me()).a` and `((s).cp()).a` (a struct value: its stamp) read the field — the wrap
+# is transparent (the user's D24 (a)). 0 = no struct. CHANGELOG [6.7.20]
+fn _pf_ty(S, a, e): i64 {
+    a = _ie_unparen(S, a, e);
+    e = _ie_pe;
+    if (a >= e) { return 0; }
+    var t = _hl_psid(S, a, e);
+    if (t > 0) { _hl_cp = 1; return t; }
+    if (TOKTYP(S, a) == 8) {   # `*E`, E a `*S`: the struct value
+        t = _hl_psid(S, a + 1, e);
+        _hl_cp = 0;
+        return t;
+    }
+    if (TOKTYP(S, a) == 10) {
+        var c = _call_close(S, a);
+        if (c + 1 >= e) { return 0; }
+        t = _pf_ty(S, a, c + 1);
+        if (t <= 0) { return 0; }
+        return _hl_psteps(S, t, _hl_cp, c + 1, e);
+    }
+    return _hl_pchain(S, a, e);
 }
 # The wrap at `st` when `. name` follows it: its parentheses' count, `_pf_e` the `.`; 0 when not that shape (a tuple
 # literal is no wrap).
@@ -316,7 +346,7 @@ fn _pf_err(S, e): i64 {
 # ⛔ 6.7.14 (D24 (a)) — a STATEMENT that begins `( .. ) . name`: a method call or a read (`(s).m();`, `(mk1()).a;`)
 # is parsed as unwrapped (PARSE_FACTOR's `_paren_field`, a discarded `#must_use` result warned); a store `(s).a = v;`
 # / `(s).a += v;` is refused by name, the statement stepped over in sync — it was "unexpected '('" for every one.
-# One call in PARSE_STMT (cybs's per-fn ceiling). 1 = the statement is consumed. CHANGELOG [6.7.14]
+# One call in PARSE_STMT. 1 = the statement is consumed. CHANGELOG [6.7.14]
 fn _stmt_paren_field(S): i64 {
     var st = GTI(S);
     if (_pf_wrap(S, st) == 0) { return _stmt_paren_dst(S, st, 1); }   # 6.7.15 (D19): `(*p) += 1;`
@@ -333,9 +363,11 @@ fn _stmt_paren_field(S): i64 {
     if (TOKTYP(S, x) == 124) { pair = _callee_returns_pair_at(S, st); }   # read before the call is parsed
     PARSE_FACTOR(S);
     if (_mcall_last >= 0) { if (PEEKT(S) == 5) { _must_use_warn(S, L64(_fnt_names + _mcall_last * 8)); } }
-    # `(s).m(x)?;` propagates as `s.m(x)?;` does (it was "expected ';', got '?'"); only a chain ENDING at a method call
-    # takes the tail — `(s).a?;` / `(s).me().a?;` are field reads, refused (6.7.15's D60). CHANGELOG [6.7.20]
-    if (PEEKT(S) == 124) { if (_mcall_last >= 0) { _stmt_qmark(S, pair); } }
+    # `(s).m(x)?;` propagates as `s.m(x)?;` does (it was "expected ';', got '?'"); only a chain ENDING at a call takes
+    # the tail (`_qs_tail_ok`, the unwrapped statement's judge: from the tokens, so --syntax-only on a sibling file's
+    # struct agrees with the build) — `(s).a?;` / `(s).me().a?;` are field reads, refused (6.7.15's D60).
+    # CHANGELOG [6.7.20]
+    if (PEEKT(S) == 124) { if (_qs_tail_ok(S) == 1) { _stmt_qmark(S, pair); } }
     _expect_step(S, 5);
     return 1;
 }
@@ -608,7 +640,10 @@ fn _call_field(S): i64 {
         # a false "cannot subscript field 'p'". 6.7.16: whole, before the walk below — a method's explicit list
         # (`mk().mm<f64>(2.5)` at top level, `fs().mm<f64>(2.5)`) read `<` as less-than ("undefined variable 'f64'").
         # --syntax-only walks it, its arguments and index parsed. CHANGELOG [6.7.16]
+        # 6.7.20: every step of it (`_synonly_chain_call`) — the walk took one method, so `sib().me().chk(x)` on a
+        # sibling file's fn was "expected ';', got '.'" in `cyrius lint` (statement and value alike, through 6.7.19).
         if (_syntax_only == 0) { STI(S, _pf_chain_end(S, GTI(S))); }
+        else { _synonly_chain_call(S); }
         _synonly_skip_chain(S);
         # a method on the refused result: its arguments too, or `(` is a second error
         if (PEEKT(S) == 10) { STI(S, _call_close(S, GTI(S)) + 1); }
@@ -710,8 +745,8 @@ fn _cf_unres_fn(S, ti, fi): i64 {
 # 6.6.12 — the STATEMENT form, `mk(3).total();` / `mk(3).n;`. PARSE_STMT sends `IDENT (` straight
 # to PARSE_FNCALL and never reaches the factor, so `_call_field` above did not run there and the
 # `.` was "expected ';'" while `var t = mk(3).total();` worked. Cursor just past the callee IDENT;
-# 1 = the statement is consumed through its `;`. One call in PARSE_STMT: that body is near cybs's
-# per-function reference limit. A field of a temporary is not an lvalue: refused by name.
+# 1 = the statement is consumed through its `;`. One call in PARSE_STMT. A field of a temporary is not an
+# lvalue: refused by name.
 # CHANGELOG [6.6.12]
 # 6.7.5 (B8): `mk(3).n += 1;` too — refused as `= 1` is, the statement stepped over.
 fn _stmt_call_field(S): i64 {
@@ -720,6 +755,8 @@ fn _stmt_call_field(S): i64 {
     _cpf_st = st;   # 6.7.13 (D8 (a)): a field of a `: *T` result is stored through it (`_cpf_try`)
     _cpf_done = 0 - 1;
     var tn = _tsc_n;
+    var qp = _scf_qpair(S, st);   # 6.7.20: `mk().chk(x)?;`, read before the call is parsed
+    _mcall_last = 0 - 1;
     var r = _call_field(S);
     _cpf_st = sv;
     if (r == 0) { return 0; }
@@ -727,19 +764,43 @@ fn _stmt_call_field(S): i64 {
     # 6.7.14: at top level the by-value call refused itself (`_tsc_n` moved): that is the one error, whatever
     # follows (`= v`, `OP= v`, `.p[i] = v`). CHANGELOG [6.7.14]
     if (_tsc_n != tn) { _cst_skip_decl(S); return 1; }
+    # 6.7.20: the method the chain ENDED with is discarded (6.6.17's #must_use rule, `_stmt_method_call`'s):
+    # `mk().chk(x);` was silent while `(mk()).chk(x);` and `s.me().chk(x);` warn. CHANGELOG [6.7.20]
+    if (_mcall_last >= 0) { if (PEEKT(S) == 5) { _must_use_warn(S, L64(_fnt_names + _mcall_last * 8)); } }
     if (PEEKT(S) == 28) { _stmt_call_sub(S); }   # 6.7.8 (C2-4b): `mk(4).p[i] = v;`
     elif (_asg_pair_at(S) == 1) {
         if (_cf_unres == st) { _synonly_fld_tail(S, 5); return 1; }   # 6.7.15: a sibling's call, not known
         return _asg_temp_refused(S);
     }
+    elif (PEEKT(S) == 124) { if (_qs_tail_ok(S) == 1) { _stmt_qmark(S, qp); } }   # 6.7.20: see `_scf_qpair`
     _expect_step(S, 5);
     return 1;
+}
+# ⛔ 6.7.20 — `mk().chk(x)?;` PROPAGATES: a postfix `?` on a method call ending a free call's result chain, as a
+# statement — `mk().chk(x)?;`, `mk().me().chk(x)?;`, `gp().chk(x)?;`, `g<i64>(1).chk(x)?;`, `callptr(&gp).chk(x)?;`,
+# `fncall0(&gp).chk(x)?;` — was "expected ';', got '?'" (through 6.7.19): this statement form never took the `?` tail,
+# while `s.me().chk(x)?;`, the expression `var y = mk().chk(x)?;` and (6.7.20) its parenthesised twin `(mk()).chk(x)?;`
+# propagate (the guide: `?` is valid as a bare statement, `expr?;`). Only a chain ENDING at a call takes it
+# (`_qs_tail_ok`, the user's D12): `mk().a?;` stays "expected ';', got '?'". This is the `?`'s pair flag, read before
+# the call is parsed as the other statement forms read theirs (`_callee_returns_pair_at`: the chain's last method) and
+# only when a `?` ends the chain (no lookup otherwise). Cursor past the callee token `st`. CHANGELOG [6.7.20]
+fn _scf_qpair(S, st): i64 {
+    var o = GTI(S);
+    if (TOKTYP(S, o) == 19) {
+        var e = _tok_targs_close(S, o + 1);
+        if (e < 0) { return 0; }
+        o = e + 1;
+    }
+    if (TOKTYP(S, o) != 10) { return 0; }
+    var x = _pf_chain_end(S, _call_close(S, o) + 1);
+    if (TOKTYP(S, x) != 124) { return 0; }
+    return _callee_returns_pair_at(S, st);
 }
 # ⛔ 6.7.14 — `callptr(&gp, 5).b = 40;` WAS "expected ';', got '='": a `callptr` statement went to PCMPE, which reads
 # `.b` as a value, while `fncall1(&gp, 5).b = 40;` (an IDENT) reaches the call statement's field arms — D8 (a)'s store
 # through a `: *T` result, the refusal of a by-value temporary. The same known callee spelled `callptr` (6.7.13's
 # D16 (a)) takes that route when the call's `)` is followed by `.name`: 1 = the statement is consumed, 0 = not that
-# shape (cursor untouched). Cursor on `callptr`; one call in PARSE_STMT (cybs's per-fn ceiling). CHANGELOG [6.7.14]
+# shape (cursor untouched). Cursor on `callptr`; one call in PARSE_STMT. CHANGELOG [6.7.14]
 fn _stmt_callptr_field(S): i64 {
     var ti = GTI(S);
     if (TOKTYP(S, ti + 1) != 10) { return 0; }
@@ -772,8 +833,7 @@ fn _err_in_sync(S, msg, noff, tail): i64 {
 }
 
 # v6.3.10 (explicit): `foo<i64>(x)` / `foo<Pt>(p)` — cursor on the `<`. Out of
-# `_PARSE_FACTOR_IMPL` since 6.6.10: that body is near cybs's per-function reference limit, and
-# this path grew the stub refusal.
+# `_PARSE_FACTOR_IMPL` since 6.6.10, when this path grew the stub refusal.
 # ⛔ 6.6.10 — `_ta_explicit` tells the PARSE_FNCALL below not to re-infer, and a stub generic
 # (it uses T as a struct) is refused by name for ANY scalar type argument: `g<i64>(5)` ran the
 # `rax = 0` stub silently, and `g<i32>(5)` minted an instance that failed with "no struct type

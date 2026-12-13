@@ -37,8 +37,7 @@ fn _lex_die(S, p, msg): i64 {
 
 # A string literal still open at EOF: report it at its opening quote `p`, on the line
 # the literal STARTED (`sline`) -- the loop has already counted any LFs inside it, and
-# `_lex_err_head` reads the current line. Kept out of LEX (the cybs per-fn cap).
-# CHANGELOG [6.6.12]
+# `_lex_err_head` reads the current line. CHANGELOG [6.6.12]
 fn _lex_unterm_str(S, p, sline): i64 {
     if (_lex_jq > 0) { p = _lex_jq; sline = _lex_jl; }   # a joined piece: its own quote and line. CHANGELOG [6.7.19]
     SCLINE(S, sline);
@@ -73,8 +72,7 @@ fn _lex_fmark_line(S, q): i64 {
 # one PP_FMARK writes where an INCLUDED file ends, so the literal was still open at the
 # end of its file -- unterminated exactly as one open at EOF is. It used to run on into
 # the marker, close on the marker's own quote and pair every later quote wrongly, so the
-# error named the main file, or a VALID literal in it. Kept out of LEX (the cybs per-fn
-# cap). CHANGELOG [6.6.12]
+# error named the main file, or a VALID literal in it. CHANGELOG [6.6.12]
 fn _lex_str_lf(S, q, sline): i64 {
     SCLINE(S, GCLINE(S) + 1);
     if (_lex_fmark_line(S, q) == 1) { _lex_unterm_str(S, _tok_start, sline); }
@@ -91,7 +89,7 @@ fn _lex_str_lf(S, q, sline): i64 {
 # its closing quote sits a line later (a1). On no join it returns `q` and LEX's own arms count the LFs; on a join
 # it commits the LFs it crossed and returns the offset just past the next piece's opening quote, which becomes the
 # unterminated-literal report's position and line (`_lex_jq` / `_lex_jl`) while the token keeps the first piece's
-# (`_tok_start`, LEX's `sline`). Kept out of LEX (the cybs per-fn cap). A `"a" + "b"` left unjoined is refused by
+# (`_tok_start`, LEX's `sline`). A `"a" + "b"` left unjoined is refused by
 # the parser (`_strjoin_err`). CHANGELOG [6.7.19]
 var _lex_attr_line = 0;   # the line LEX last emitted an attribute token on (lines start at 1)
 var _lex_jgo = 0;         # 1 iff the last `_lex_str_join` joined

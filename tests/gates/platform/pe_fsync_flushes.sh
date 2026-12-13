@@ -58,7 +58,7 @@
 # is a one-edit scratch tree rebuilt with build/cycc, with a copy of this gate in it.
 #   mutant                                                   axis 1  axis 2   axis 3 (wine)
 #   the pre-bite compiler + stdlib (a full revert)           PASS    FAIL     FAIL (6 rows red)
-#   drop the _PE_ROUTE_FLUSH call site (74/75 → -38 again)   PASS    FAIL     FAIL (6 rows red)
+#   drop the 74/75 rows (`_pe_route_lit`; 74/75 → -38 again)   PASS    FAIL     FAIL (6 rows red)
 #   xfsync's PE arm back to `return 0;`                      PASS    FAIL     FAIL (2 rows red:
 #                                                                              xfsync(12345),
 #                                                                              O_RDONLY)

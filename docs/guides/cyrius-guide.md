@@ -2959,10 +2959,14 @@ A `.field` or `.m(..)` written AFTER the parentheses sees through them too (6.7.
 `(s).a`, `((s)).a`, `(p).a` and `(*p).a` for a `*S`, `(s).m()`, `(mk1()).a`, `(mk3(5)).b`, `(b.mk()).b`,
 `(x + y).b` with a struct operator, `(h.q).b` for a struct-typed field and `(gp()).a` for a `: *S` call read
 the field or call the method exactly as without them, chains included, and `(s).m();` is a statement — each
-was *expected ';', got '.'* (a statement *unexpected '('*). A postfix `?` on that statement propagates as
-`s.m(x)?;` does: `(s).m(x)?;`, `(*p).m(x)?;` (6.7.20; it was *expected ';', got '?'*) — when the chain ENDS at
-the method call; a field read followed by `?` (`(s).a?;`, `(mk()).a?;`, `(s).me().a?;`) stays *expected ';',
-got '?'*. Parentheses around a value that is no struct
+was *expected ';', got '.'* (a statement *unexpected '('*). The inside may itself begin in parentheses:
+`((s).me()).a` is `(s.me()).a`, and so are `((p).me()).a`, `((*p).me()).a`, `((mk()).me()).a`, `((s).nx).a` for a
+`*S` field and `(((s).me()).me()).a` (6.7.20; through 6.7.19 a `*S` after a head in parentheses was refused *the
+value in these parentheses is not a struct*, while `((s).cp()).a`, a struct value, read). A postfix `?` on that
+statement propagates as `s.m(x)?;` does: `(s).m(x)?;`, `(*p).m(x)?;` (6.7.20; it was *expected ';', got '?'*)
+— when the chain ENDS at the method call; a field read followed by `?` (`(s).a?;`, `(mk()).a?;`, `(s).me().a?;`)
+stays *expected ';', got '?'*, as the unwrapped `s.me().a?;` is (6.7.20, the user's D12; see *`?` Propagation
+Operator*). Parentheses around a value that is no struct
 (`(x + 1).a`) are refused by name, a store through them (`(s).a = v;`, `(s).a += v;`) is refused by name
 (write `s.a = v`; by `cyrius lint`'s `--syntax-only` too since 6.7.16 — it passed them), and at top level a struct result is refused once (no frame), as without them.
 A field READ alone through parentheses is not a statement, as `s.a;` is not (6.7.15, the user's D60, 2026-10-18):
@@ -4300,7 +4304,10 @@ var hi, lo, bexp = dd_pow10(k);
 # `fn idv<V>(self, x: V): V` continue through the struct V binds (`P`; a `: *V` return too), a `: G<V>` through
 # that instance of G. A chain ending in a method on a step that is no struct reports that step's own error, as the
 # one-name bind does (6.7.17): `var a, b = q.one().m2();` with `one` an i64 is "cannot take a field of the result of
-# 'P.one': it does not return a struct" — through 6.7.16 "needs a call on the right-hand side".
+# 'P.one': it does not return a struct" — through 6.7.16 "needs a call on the right-hand side". So does a call whose
+# type-argument list the call refuses (6.7.20): `var t, v = g<u8>(a);` is "unknown type 'u8' as a type argument", as
+# `var v = g<u8>(a);` is (`g<*i64>`, `nf<i64>` of a fn that is not generic, an undefined `nofn<i64>` likewise) —
+# through 6.7.19 "needs a call on the right-hand side".
 # Parentheses around the whole call are transparent: `var a, b = (f(7));`, `a, b = ((f()));`, a for
 # step and both top-level zones destructure as unwrapped (6.7.14, the user's decision of 2026-10-16;
 # they were refused "needs a call"). `(f(7)) + 1` and `(f(7) + 1)` are not one call.
@@ -4941,6 +4948,11 @@ What a defer guarantees on the way out (v6.6.7):
   `#inline ignored: body has a defer/secret block`) and not by the implicit inlining of small
   generic and SIMD-parameter functions. Its defer runs at ITS return, once per call; before
   6.6.7 an inlined body's defer ran at the CALLER's return.
+- **Nor is a function whose body holds a `?`** — `#inline` on one warns `#inline ignored: body
+  has control flow or a var declaration`, and a small generic function stays a call. A `?` is an
+  early return, and an inlined body's return lands at the end of the copy, where no frame drops
+  what the expression had pushed: through 6.7.19 `return Ok(3 + f(x)?);` in a small generic
+  function left the 3 behind on `f`'s `Err`, and the caller's next operand read it (6.7.20).
 
 ## Math Builtins
 
@@ -5784,7 +5796,8 @@ mints (before 6.6.17 the instance took it — `b();` was silent and every `g<i32
 `#deprecated`). Every directive also works **inside an `impl` body**, on the method it precedes
 (6.6.17; it was `expected '}', got unknown`), and the dot call `p.m(..)` gets the checks a
 plain call gets — `#deprecated` at every call (a call parsed before the `impl` included),
-`#must_use` when `p.m(..);` discards the result (the last method of a chain, `p.bump().m();`),
+`#must_use` when `p.m(..);` discards the result (the last method of a chain, `p.bump().m();`;
+on a call's result too, `mk().m();`, `gp().me().m();` — silent through 6.7.19, 6.7.20),
 `#pure`'s `#io` / `#alloc` check:
 
 ```
@@ -7704,8 +7717,15 @@ Postfix `?` on a `Result`-shaped expression desugars at the call
 site to: check the tag → if `Err`, return that same Result from the
 enclosing fn → if `Ok`, yield the payload in rax. Highest precedence
 (binds tighter than `*` / `/`), so `foo()? * bar` parses as
-`(foo()?) * bar`. It works in expression position (`var v = f()?;`)
-and as a bare statement (`f()?;`).
+`(foo()?) * bar`, `3 * foo()?` as `3 * (foo()?)` (the right operand
+of `* / % << >> >>> *| *?` too) and `-foo()?` as `-(foo()?)` (`~`
+and `!` alike). Through 6.7.19 only a term's first factor took it:
+`3 * foo()?` was *expected ';', got '?'* and `-foo()?` compiled as
+`(-foo())?`, which crashed (6.7.20). `*p?` and `&x?` still read
+`(*p)?` / `(&x)?` — the dereference / address-of takes its operand
+first (pending the user's decision): `var v = *rp?;` loads the Result
+pointer `rp` points at, then propagates it. It works in expression
+position (`var v = f()?;`) and as a bare statement (`f()?;`).
 
 ⭐ **On the value form (v6.6.0) the Err path re-emits BOTH halves.**
 Propagating a Result *out of* the enclosing function means returning
@@ -7738,6 +7758,24 @@ chain(100, 0, 5);                # Err(1) from first ?
 `Ok` value is dropped, but the `Err` early-return still fires
 (v5.8.31 closed the parse-statement gap; v5.8.29 only handled the
 `var x = expr?;` form).
+
+The statement's operand is a CALL — the chain ENDS at it: `f(x)?;`,
+`g<i64>(x)?;`, `s.m(x)?;`, `s.me().m(x)?;`, `(s).m(x)?;`. A chain
+that ends at a field read is a field read, and a field read alone is
+no statement (6.7.15, the user's D60): `s.me().a?;`, `p.me().t.b?;`,
+`s.cp().a?;`, `mk().a?;`, `(s).a?;`, `(*p).a?;`, `(s).me().a?;` are
+refused *expected ';', got '?'* at the `?`, and the call-free
+`s.a?;` / `s.t.b?;` *expected '=', got '?'* (a statement beginning
+`name.field` is a store). Through 6.7.19 `s.me().a?;` compiled, read
+the field's word as a Result pointer and crashed (6.7.20, the user's
+D12, 2026-12-13); `cyrius lint` (`--syntax-only`)
+judges the shape the same way, a sibling file's struct included. The
+EXPRESSION is unchanged: `var y = s.a?;` and `var y = s.me().a?;`
+propagate the Result the field holds. A method ending a free call's
+result chain is such a call too: `mk().chk(x)?;`, `mk().me().chk(x)?;`,
+`gp().chk(x)?;`, `g<i64>(1).chk(x)?;`, `callptr(&gp).chk(x)?;`
+propagate (6.7.20; through 6.7.19 *expected ';', got '?'*, while the
+expression `var y = mk().chk(x)?;` propagated).
 
 `?` outside any fn body is a parse-time error
 (`?: '?' propagation operator only valid inside a fn body`). Inside a

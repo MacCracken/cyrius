@@ -26,8 +26,8 @@ fn _ret_local_inline(S, li): i64 {
 # transparent, as for every other struct destination (`_pwrap_k`): `_ret_peel` steps inside them
 # and makes `)` the value's terminator (`_ret_term`), `_ret_end` closes them before the `;`, and a
 # call the rax:rdx class passes straight through is handed back to the scalar path wrap and all
-# (`_ret_unpeel`). The two class bodies moved out of PARSE_RETURN (cybs's per-fn reference
-# ceiling). CHANGELOG [6.7.6]
+# (`_ret_unpeel`). The two class bodies moved out of PARSE_RETURN.
+# CHANGELOG [6.7.6]
 var _ret_pk = 0;     # the parentheses `_ret_peel` stepped into
 var _ret_term = 5;   # the token that ends the return value: `;`, or the wrap's first `)`
 fn _ret_peel(S): i64 {
@@ -588,7 +588,7 @@ fn _rsr_print(S, ti, nm, usid, kind): i64 {
     _had_error = 1;
     return 0;
 }
-# `return IDENT;` forms after the struct classes, one call in PARSE_RETURN (cybs's per-fn ceiling).
+# `return IDENT;` forms after the struct classes, one call in PARSE_RETURN.
 fn _ret_var_forms(S): i64 {
     if (_ret_tuple_var(S) == 1) { return 1; }
     return _ret_small_ptrp(S);

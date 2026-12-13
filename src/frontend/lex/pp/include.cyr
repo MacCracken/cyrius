@@ -49,26 +49,21 @@ fn PP_ALREADY_INCLUDED(S, fname): i64 {
 # validated a fiction and reported PASS through three minors of audits. The map
 # entry is corrected alongside this bound. See CHANGELOG [6.4.81].
 #
-# Split into its own fn rather than inlined at the three sites because PREPROCESS
-# is already near cybs's per-fn literal/global ceiling (the `_var_grow` /
-# TOKNAME_BUILTIN precedent) and seed-derive is the gate that would catch it.
+# Split into its own fn rather than inlined at the three sites: one bound, not three.
 # v6.5.0 Phase 1 — emit one `#@file "<name>"\n` marker into `out` at `op`; returns the
 # new `op`. `name` is a NUL-terminated cstr.
 #
 # Factored out of three inline copies (the initial main-source marker, and the two
 # include-expansion sites in PP_PASS / PP_IFDEF_PASS) because v6.5.0 adds a fourth and
 # fifth caller — the RESUME markers below — and five copies of an 8-store block inside
-# two already-enormous fns is exactly the shape cybs mis-compiles. The `_var_grow`
-# `_grow_g1..g7` chain, `TOKNAME_BUILTIN` and `PP_FNAME_TOO_LONG` are all in this file
-# or its neighbours for the same reason; seed-derive is the gate that catches it.
+# two already-enormous fns is five copies to keep in step.
 # v6.5.0 Phase 1 — the file PP_IFDEF_PASS is currently copying FROM, so a nested
 # include can emit a correct resume marker. PP_PASS does not need this (it only ever
 # expands top-level includes, so its enclosing file is always the main source), but
 # PP_IFDEF_PASS runs over a stream that ALREADY carries `#@file` markers and expands
 # the nested ones, so it must remember which file it is inside.
 #
-# Its own 4 KB scratch rather than a heap band: the surrounding fns already sit near
-# cybs's per-fn global-reference ceiling, and a bare top-level `var x[N]` is N*8 bytes
+# Its own 4 KB scratch rather than a heap band. A bare top-level `var x[N]` is N*8 bytes
 # (the v6.4.10 contract — this is 512*8 = 4096, not 512).
 var _pp_curfile[512];
 var _pp_curfile_set = 0;

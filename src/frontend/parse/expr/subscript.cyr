@@ -607,9 +607,8 @@ fn _step_asg_at(S): i64 {
     return 0;
 }
 
-# The three factor arms below live out of _PARSE_FACTOR_IMPL, whose body sits at cybs's silent
-# per-fn reference ceiling: each is one call there, so C2's subscript, `*p` and step-word work
-# grows these and not the giant. Each emits exactly what its inline arm emitted; moving them out
+# The three factor arms below live out of _PARSE_FACTOR_IMPL: each is one call there, so C2's subscript,
+# `*p` and step-word work grows these and not the giant. Each emits exactly what its inline arm emitted; moving them out
 # also took the giant under the per-fn NOP compactor's 1024-entry caps (`_nrn` / `_jsn`,
 # parse/fn/def.cyr), so its last 499 NOPs are harvested (cycc .text -1,680 B). CHANGELOG [6.7.8]
 

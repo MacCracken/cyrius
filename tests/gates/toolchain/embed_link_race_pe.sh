@@ -43,7 +43,7 @@
 # MUTATION LEDGER — every mutant BUILT AND RUN 2026-10-15 (6.7.12 windows lane, W2; x86_64 Linux
 # + wine; CYCC=<mutant cycc> for the compiler rows, a scratch tree for the lib / cbt rows):
 #   mutant                                                       result
-#   the 0xF04E row removed from _PE_ROUTE_FILELOCK               axes 1, 3 and 6 FAIL (wine: 9 rows —
+#   the 0xF04E row removed from _pe_route_lit                    axes 1, 3 and 6 FAIL (wine: 9 rows —
 #                                                                the unrouted -38 makes every
 #                                                                containment answer -1, so even the
 #                                                                plain in-project path is refused)

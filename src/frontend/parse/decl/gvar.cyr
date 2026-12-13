@@ -910,8 +910,8 @@ fn _decl_ann_refd(S): i64 {
 # stepped the `;` after the refusal and read the NEXT statement as the initializer; the resync then dropped that
 # statement, so `var c; var d = 9; return d;` added "undefined variable 'd'" and `c = 4;` "undefined variable 'c'".
 # Now the `;` is left for the declaration's own end, the value is a 0 (`_var_value`: no struct-literal, inference or
-# expression read — each needs a token the `;` is not) and the name is registered. Out of PARSE_VAR (a cybs-ceiling
-# fn). Any other token is "expected '='" and stepped, as before. CHANGELOG [6.7.16]
+# expression read — each needs a token the `;` is not) and the name is registered. Out of PARSE_VAR.
+# Any other token is "expected '='" and stepped, as before. CHANGELOG [6.7.16]
 var _var_bare_at = 0 - 1;
 fn _var_eq_step(S): i64 {
     if (PEEKT(S) == 4) { STI(S, GTI(S) + 1); return 0; }

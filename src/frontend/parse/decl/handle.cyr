@@ -3227,6 +3227,12 @@ fn _hl_pchain(S, b, e): i64 {
         t = _hl_name_ty(S, TOKVAL(S, b));
         p = _hl_cp;
     }
+    return _hl_psteps(S, t, p, i, e);
+}
+# The chain's steps [i, e) — `.field` / `.method(..)` — after a head of struct `t` (`p` 1: a `*T`), read as
+# `_hl_pchain` reads them: the struct at the end, `_hl_cp` its `p`; 0 = no struct. Also `_pf_ty`'s, after a head in
+# parentheses (6.7.20). CHANGELOG [6.7.20]
+fn _hl_psteps(S, t, p, i, e): i64 {
     while (i < e) {
         if (t <= 0) { return 0; }
         if (t >= 2048) { return 0; }

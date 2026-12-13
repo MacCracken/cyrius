@@ -132,7 +132,7 @@ fn _cl_restore_names(S, buf, n): i64 {
 # and the #inline replay give their slots back, so GFLC alone left a slot taken in an inline call's
 # arguments (a value-form vector's copy) below rsp, where the next push overwrote it. `_fnst_save`
 # zeroed the high-water at the closure's entry and `_fnst_restore` brings back the enclosing fn's.
-# A helper because `_PARSE_FACTOR_IMPL` sits at cybs's per-fn reference ceiling. CHANGELOG [6.7.14]
+# CHANGELOG [6.7.14]
 fn _cl_frame_bytes(S): i64 {
     var n = GFLC(S);
     if (_flc_hwm > n) { n = _flc_hwm; }

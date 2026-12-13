@@ -79,7 +79,9 @@ fi
 
 # ── axis 2 — an UNHONOURABLE #inline must WARN, and an honourable one must NOT ──────────────
 # Anti-vacuous pair: warning on everything, or on nothing, both fail here.
-mkw() { printf '%s\n' "$2" > "$T/w.cyr"; "$CC" < "$T/w.cyr" > /dev/null 2>"$T/w.err"; grep -c "#inline ignored" "$T/w.err"; }
+# `|| true`: grep -c prints 0 AND exits 1 on no match, and under `bash -e` the honourable fixture's
+# `W_OK=$(mkw ..)` (0 warnings, the expected answer) ended the gate at rc 1 with no message.
+mkw() { printf '%s\n' "$2" > "$T/w.cyr"; "$CC" < "$T/w.cyr" > /dev/null 2>"$T/w.err"; grep -c "#inline ignored" "$T/w.err" || true; }
 W_ARITY=$(mkw arity 'include "lib/syscalls.cyr"
 #inline
 fn f3(a, b, c) { return a + b + c; }
@@ -98,6 +100,17 @@ var B[64];
 fn fp(p: *i32) { return p + 1; }
 fn main(): i64 { syscall(60, fp(&B) - &B, 0,0,0,0); return 0; }
 var e = main();')
+# 6.7.20: a `?` is control flow too — an early return, and a replay's return lands at the replay's end, where no
+# frame drops the operand the expression had pushed (`3 + bx(x)?` handed the caller's next pop the 3). Before
+# 6.7.20 the directive was honoured here, silently, and miscompiled (crossos/question_operand_precedence.tcyr I).
+W_Q=$(mkw q 'include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+enum Bv { BOk(v); BErr(e); }
+fn bx(x) { if (x == 0) { return BErr(7); } return BOk(x); }
+#inline
+fn fq(x) { return BOk(3 + bx(x)?); }
+fn main(): i64 { alloc_init(); syscall(60, load64(fq(0)), 0,0,0,0); return 0; }
+var e = main();')
 W_OK=$(mkw ok 'include "lib/syscalls.cyr"
 #inline
 fn f2(a, b) { return a + b; }
@@ -106,6 +119,7 @@ var e = main();')
 [ "$W_ARITY" -ge 1 ] || { echo "FAIL inline_directive axis2: a 3-param #inline was silently ignored (no warning)"; exit 1; }
 [ "$W_CTL" -ge 1 ]   || { echo "FAIL inline_directive axis2: a control-flow-bodied #inline was silently ignored (no warning)"; exit 1; }
 [ "$W_PTR" -ge 1 ]   || { echo "FAIL inline_directive axis2: a #inline with a *T parameter was silently ignored (no warning)"; exit 1; }
+[ "$W_Q" -ge 1 ]     || { echo "FAIL inline_directive axis2: a #inline whose body holds a ? was replayed (no warning) — its Err leaves the pushed operand"; exit 1; }
 [ "$W_OK" -eq 0 ]    || { echo "FAIL inline_directive axis2: an HONOURABLE #inline warned — the warning is firing indiscriminately"; exit 1; }
 
 # ── axis 3 — it must be worth something. Ratio, measured back-to-back. ──────────────────────
@@ -124,8 +138,8 @@ else
 fi
 
 # ── axis 4 — CONTROL: results must be identical with and without ────────────────────────────
-"$T/yes"; RY=$?
-"$T/no";  RN=$?
+RY=0; "$T/yes" || RY=$?
+RN=0; "$T/no"  || RN=$?
 [ "$RY" -eq "$RN" ] || { echo "FAIL inline_directive axis4: #inline CHANGED THE RESULT (with=${RY} without=${RN})"; exit 1; }
 
 echo "PASS inline_directive: calls ${CN}->${CY} · warns on unhonourable, silent on honourable · ${TY}ms vs ${TN}ms (${P}%) · results identical (${RY})"

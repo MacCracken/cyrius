@@ -42,8 +42,8 @@
 #         `readlink("/proc/self/exe")` — the exact line this filing is about — starts
 #         COMPILING for PE and silently degrading to argv(0), i.e. the half-fix axes 3-4
 #         exist to catch gets waved through at the build step instead.
-#   * make `_PE_ROUTE_MODULEPATH` (src/frontend/parse/expr/callee.cyr) return 0, so the reroute
-#     degrades to -38/-ENOSYS and `_self_path` falls back to argv0
+#   * drop `_pe_route_lit`'s 0xF03A row (src/frontend/parse/expr/callee.cyr; `_PE_ROUTE_MODULEPATH`
+#     until 6.7.20), so the reroute degrades to -38/-ENOSYS and `_self_path` falls back to argv0
 #       → axes 1, 2 and 5 all stay GREEN — it still compiles and still ships, which is
 #         precisely the shipped-but-useless outcome — and axes 3-4 go RED, 8 checks: the
 #         relative-path init exits 1 with no CLAUDE.md written, and the port exits 1.

@@ -16,7 +16,7 @@
 # by another has to be cleared correctly on every path; a peek at the cursor cannot go stale.
 # Same test at an ARBITRARY token index, for sites whose cursor has not reached the call yet
 # (e.g. `var x = f();` where the cursor is on `=`).
-# ⚠ NO propagation check here, deliberately. This variant feeds `_tpair` in `_PARSE_TERM_IMPL`,
+# ⚠ NO propagation check here, deliberately. This variant answers `_PARSE_TERM_IMPL`'s `?`,
 # which is exactly what tells `?` it is looking at a PAIR and must take the two-register path.
 # Suppressing it for a propagated call sends `?` down the BOXED lowering, which dereferences the
 # tag as a pointer — measured: an immediate SIGSEGV. The propagation check belongs only in the
@@ -58,8 +58,8 @@
 var _pair_prescan_done = 0;
 
 # Token-stream skip helpers shared by the two pair scans (`_pair_prescan`,
-# `_warn_mixed_pair_returns`). Separate small fns, not inline loops: cybs (the seed-built
-# bootstrap compiler) fails SILENTLY on too many references in one fn.
+# `_warn_mixed_pair_returns`). Separate small fns, not inline loops: the two
+# scans share them.
 #
 # Does the `{` at token k open a CLOSURE body? Call only when TOKTYP(S, k) == 13. Closure grammar
 # is `|` IDENT (`,` IDENT)* `|` or `||`, then the body — untyped params, no return annotation

@@ -79,9 +79,9 @@
 #   S  a struct name is looked up through FINDSTRUCT's name index (FNV-1a chains, parse/types/struct.cyr), not
 #      compared with every registered struct: N struct declarations and a fn of each (`p: *SK`, `p.a`) cost STREQ
 #      calls O(N^2) — the parent: 1,836,928 at 450 structs, 7,319,002 at 900 (3.98x). Bound: 900 structs under
-#      3x the STREQ calls of 450 (the tree: 17,753 -> 38,117, 2.14x); the 900-struct program exits 42. A count
-#      ratio, not a timing one: under the 1,024-struct cap the quadratic part hides under the linear work in wall
-#      time (44 -> 119 ms, 2.7x).
+#      3x the STREQ calls of 450 (the tree: 17,753 -> 38,117, 2.14x; 6.7.20, row K's interned test: 8,278 ->
+#      19,190, 2.31x); the 900-struct program exits 42. A count ratio, not a timing one: under the 1,024-struct
+#      cap the quadratic part hides under the linear work in wall time (44 -> 119 ms, 2.7x).
 #   L  FINDLOCAL's backward walk over a fn's local slots compares a masked first word, not a STREQ call per slot:
 #      a slot holding the offset asked for is the name (identifiers are interned), a differing masked word is not,
 #      and a matching one is the name when it is under 8 bytes (its NUL was compared). 2,000 locals in one fn
@@ -112,7 +112,8 @@
 #      of 200 (the tree: 2,000 -> 4,096, 2.05x); the 400-impl program exits 72.
 #   T2 the same programs: pass 1's re-read of a signature named a struct declared after it by scanning every struct
 #      slot from its own (`_psig_late_name`, parse/fn/def.cyr); FINDSTRUCT's index answers it. The parent: 87,211
-#      STREQ calls at 200 impls, 334,603 at 400 (3.84x; the gate reads 383%). Bound: under 3x (the tree: 8,208 -> 16,624, 2.03x).
+#      STREQ calls at 200 impls, 334,603 at 400 (3.84x; the gate reads 383%). Bound: under 3x (the tree: 8,208 ->
+#      16,624, 2.03x; 6.7.20, row K's interned test: 5,601 -> 11,393, 2.03x).
 #   F  a fn looked up by a C-string name (`_FINDFN_CSTR`: every slice index's `_slice_idx_get_N`, every `&x` first
 #      argument's `<name>_ptr` sibling, every `await`, every closure's `alloc`) goes through the fn name hash, not a
 #      walk of the whole fn table: 2,000 fns each called once as `fK(&p)` cost O(N^2) — the walk read each fn's name
@@ -170,6 +171,38 @@
 #      line that starts with `#`, not at every `#` byte. 4,000 lines, each with four `#` (half are comments): the
 #      parent 14,001 FM_ATBOL calls and no `_lex_eol`; the tree 2,001 and 8,003. Bound: FM_ATBOL under one per
 #      line, `_lex_eol` at least one per line.
+#   I  (6.7.20) PARSE_INTRIN (src/frontend/parse/expr/intrin.cyr), asked for every term and every factor, returns
+#      before `_PARSE_INTRIN_IMPL`'s ~50 token tests (and its `_bx_factor_tok` call) for a token below 62, the first
+#      token that chain dispatches: a self-compile made 411,476 `_PARSE_INTRIN_IMPL` calls and dispatched none; the
+#      tree 0. Row A's program (no intrinsic): bound 0 `_PARSE_INTRIN_IMPL` calls, at least 3,000 PARSE_INTRIN. And
+#      the floor holds by construction, read from the source: every `ptyp` comparison in `_PARSE_INTRIN_IMPL` and
+#      every `t` comparison in `_bx_factor_tok` names a token at or above PARSE_INTRIN's `if (ptyp < N)` floor — a
+#      new intrinsic below it would be skipped silently, so the row goes RED on it instead.
+#   Q  (6.7.20) a term asks whether its call returns a `: stack` pair (`_callee_returns_pair_at`: `_pair_unwrap`,
+#      `_pair_call_fn`, `_mcall_open`, `_mco_hgate`, ...) only when a postfix `?` follows the factor, the one arm that
+#      reads the answer (src/frontend/parse/expr/term.cyr): a self-compile made 247,925 calls, 42,811 after; fn
+#      entries 126,437,252 -> 121,353,726. Row A's program (6,006 terms, no `?`; each statement's assignment asks
+#      once, `_refuse_lossy_pair`): the parent 9,008 calls, the tree 3,002. Bound: under 0.75 per PARSE_TERM.
+#   K  (6.7.20) a hash probe whose slot holds the very name offset it asks for answers without STREQ (identifiers are
+#      interned): FINDFN, `_findfn_scoped`, FINDSTRUCT's chain, `_nm_probe` (src/frontend/parse/types/lookup.cyr above
+#      STREQ). A self-compile made 387,217 STREQ calls, 89,863 after. 3,000 statements `s = s + g(G) + sizeof(P);`
+#      (48,019 probes: FINDFN, `_nm_probe` for G, FINDSTRUCT for P): the parent 36,009 STREQ calls, the tree 3,003.
+#      Bound: under one per 10 probes; the program exits 96.
+#   PS (6.7.20) pass 1's signature prescan (`_prescan_fn_sig`, src/frontend/parse/fn/sig.cyr) finds each fn's body
+#      once and walks it once: `_prescan_ret_single` and `_prescan_ret_arity` each found the body (`_tok_body_open`,
+#      `_tok_skip_block`) and walked it, and `_prescan_skip_fn` then stepped the same tokens again with PEEKT / STI to
+#      put pass 1's cursor past the body. One walk answers both (`_prescan_ret_walk`), and the skip lands past the body
+#      found when its walk provably would (`_psk_lands`). A self-compile's fn entries 120,627,146 -> 117,559,989. 1,000
+#      fns of 13 statements: the parent 3,003 `_tok_body_open` + 2,002 `_tok_skip_block` calls for 1,001 prescans and
+#      305,097 STI calls for 99,028 tokens (3.08 per token); the tree 2,002 + 1,001 and 214,084 (2.16). Bound: the two
+#      under 4 per prescan, STI under 2.6 per token; the program exits 91.
+#   BT (6.7.20) a fn definition reads its body's `asm` and `defer` / `secret var` tokens in one walk (`_body_toks`,
+#      src/frontend/parse/fn/impl.cyr, from `_fn_has_inline_asm`; `_fn_body_defer` hands the defer bit to the body's
+#      `{`), not one walk each (`_body_has_tok`, twice per fn); and pass 1's `_dl_inner_fill` asks `_dl_kind` only for a
+#      token at or above 40 (every kind token is). A self-compile: 10,820 body walks -> 5,410, `_dl_kind` 553,708 ->
+#      94,246; fn entries 117,559,933 -> 116,412,645. Row PS's program: the parent 2,002 `_body_has_tok` calls for
+#      1,001 definitions and 94,019 `_dl_kind` calls for 99,028 tokens; the tree 1,001 `_body_toks` and 13,005. Bound:
+#      body walks under 1.5 per definition, `_dl_kind` under 0.3 per token.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -206,6 +239,15 @@
 # R (6.7.20): the parent of its fix -> RED (4,002 ISREF, 178,698 PP_LEXST_INSTR).
 # A2 (6.7.20): the parent of its fix -> RED (42,067 calls for 18,028 tokens; 24,002 LEXATTRWORD calls on row N's).
 # N (6.7.20): the parent of its fix -> RED (14,001 FM_ATBOL calls for 4,001 lines; no `_lex_eol`).
+# I (6.7.20): the parent of its fix -> RED (3,000+ `_PARSE_INTRIN_IMPL` calls on row A's program); an arm
+# `if (ptyp == 61)` added to `_PARSE_INTRIN_IMPL` -> RED (the source floor).
+# Q (6.7.20): the parent of its fix -> RED (9,008 `_callee_returns_pair_at` calls for 6,006 terms).
+# K (6.7.20): the parent of its fix -> RED (36,009 STREQ calls for 48,019 probes); each probe site's `a == b` test
+# removed alone -> RED (FINDFN, `_nm_probe`, FINDSTRUCT).
+# PS (6.7.20): the parent of its fix -> RED (5 per prescan; its 3.08 STI per token is over that bound too); `_psk_lands` 0
+# (the skip walks again, same cursor) -> RED on STI.
+# BT (6.7.20): the parent of its fix -> RED (2 body walks per definition; 0.95 `_dl_kind` per token); the defer site
+# scanning again (`_fn_body_defer` never taking the bit) -> RED; the `k >= 40` test removed -> RED.
 # R2 / M (6.7.20, the lane review): the parent of the fix -> RED on both (148,696 PP_LEXST_INSTR and 3 `_pp_copy`;
 # 148,692 PP_LEXST and -1 `_pp_run`); PP_REF_PASS's run copy removed (the guard kept) -> RED on R2 (`_pp_copy`);
 # `_pp_mod_scan`'s run step removed (the guard kept) -> RED on M (`_pp_run`).
@@ -254,7 +296,31 @@ if run "$D/a.cyr"; then
     K2=$(( $(count STLINE) + $(count STCNT) + $(count _cc_tab_init) ))
     if [ "$K2" -ge $((T / 100)) ]; then echo "FAIL: $G [A2]: $K2 STLINE + STCNT + _cc_tab_init calls for $T tokens (bound $((T / 100)))"; FAIL=1
     else echo "  ok [A2] $K2 STLINE + STCNT + _cc_tab_init calls for $T tokens (bound $((T / 100)))"; fi
+    PI=$(count PARSE_INTRIN); PII=$(count _PARSE_INTRIN_IMPL)   # I
+    if [ "$PI" -lt 3000 ]; then echo "FAIL: $G [I]: only $PI PARSE_INTRIN calls — the fixture no longer takes the path"; FAIL=1
+    elif [ "$PII" -ne 0 ]; then echo "FAIL: $G [I]: $PII _PARSE_INTRIN_IMPL calls for $PI PARSE_INTRIN calls on a program with no intrinsic (bound 0)"; FAIL=1
+    else echo "  ok [I] $PII _PARSE_INTRIN_IMPL calls for $PI PARSE_INTRIN calls (no intrinsic; bound 0)"; fi
+    QP=$(count _callee_returns_pair_at); QT=$(count PARSE_TERM)   # Q
+    if [ "$QT" -lt 6000 ]; then echo "FAIL: $G [Q]: only $QT PARSE_TERM calls — the fixture no longer takes the path"; FAIL=1
+    elif [ $((QP * 4)) -ge $((QT * 3)) ]; then echo "FAIL: $G [Q]: $QP _callee_returns_pair_at calls for $QT terms with no \`?\` (bound 0.75 per term)"; FAIL=1
+    else echo "  ok [Q] $QP _callee_returns_pair_at calls for $QT terms with no \`?\` (bound 0.75 per term)"; fi
 fi
+
+# ── I (source): every token the intrinsic chain dispatches is at or above PARSE_INTRIN's floor ───────────────
+IS="$ROOT/src/frontend/parse/expr/intrin.cyr"
+IFL=$(awk '/^fn PARSE_INTRIN\(/ { f = 1; next } /^fn / { f = 0 }
+           f && match($0, /if \(ptyp < [0-9]+\) \{ return 0; \}/) { s = substr($0, RSTART, RLENGTH); sub(/\).*/, "", s); gsub(/[^0-9]/, "", s); print s; exit }' "$IS")
+IMN=$(awk '/^fn _PARSE_INTRIN_IMPL\(/ { f = 1; v = "ptyp"; next } /^fn _bx_factor_tok\(/ { f = 1; v = "t"; next } /^fn / { f = 0 }
+           f { l = $0; sub(/#.*/, "", l)
+               while (match(l, "[^a-z_]" v " *(==|!=|>=|<=|<|>) *[0-9]+")) {
+                   s = substr(l, RSTART, RLENGTH); gsub(/[^0-9]/, "", s)
+                   n++; if (m == "" || s + 0 < m) m = s + 0; l = substr(l, RSTART + RLENGTH) } }
+           END { print n + 0, m }' "$IS")
+INN=${IMN%% *}; IMIN=${IMN#* }
+if [ -z "$IFL" ]; then echo "FAIL: $G [I]: PARSE_INTRIN has no \`if (ptyp < N) { return 0; }\` floor"; FAIL=1
+elif [ "$INN" -lt 40 ] || [ -z "$IMIN" ]; then echo "FAIL: $G [I]: read only $INN token tests from _PARSE_INTRIN_IMPL / _bx_factor_tok — the reader broke"; FAIL=1
+elif [ "$IMIN" -lt "$IFL" ]; then echo "FAIL: $G [I]: _PARSE_INTRIN_IMPL / _bx_factor_tok test token $IMIN, below PARSE_INTRIN's floor $IFL (that intrinsic is never dispatched)"; FAIL=1
+else echo "  ok [I] $INN token tests in _PARSE_INTRIN_IMPL / _bx_factor_tok, the lowest $IMIN, at or above the floor $IFL"; fi
 
 # ── N: comments and lines stepped over a word at a time ──────────────────────────────────────────────────────
 awk 'BEGIN { for (i = 0; i < 2000; i++) { printf "# note %d # with # four # hashes\n", i
@@ -647,6 +713,42 @@ if run "$D/f.cyr"; then
     elif [ "$FC" -lt 2000 ] || [ "$FT" -lt 1 ]; then echo "FAIL: $G [F]: $FC _FINDFN_CSTR calls — the fixture no longer takes the path"; FAIL=1
     elif [ "$FL" -ge $((FT * 40)) ]; then echo "FAIL: $G [F]: $FL L64 calls for $FT tokens ($((FL / FT)) per token, bound 40)"; FAIL=1
     else echo "  ok [F] $FL L64 calls for $FT tokens ($((FL / FT)) per token, bound 40; $FC _FINDFN_CSTR lookups)"; fi
+fi
+
+# ── K: a hash probe's interned hit skips STREQ ───────────────────────────────────────────────────────────────
+awk 'BEGIN { print "struct P { a: i64; b: i64; }"; print "var G = 3;"; print "fn g(k): i64 { return k + 1; }"
+             print "fn main(): i64 {"; print "    var s = 0;"
+             for (i = 0; i < 3000; i++) print "    s = s + g(G) + sizeof(P);"
+             print "    return s & 255;"; print "}"; print "syscall(60, main());" }' > "$D/k.cyr"
+if run "$D/k.cyr"; then
+    chmod +x "$D/prog"; krc=0; "$D/prog" || krc=$?
+    KQ=$(count STREQ); KP=$(( $(count FINDFN) + $(count _nm_probe) + $(count FINDSTRUCT) ))
+    if [ "$krc" -ne 96 ]; then echo "FAIL: $G [K]: the probe program exits $krc, not 96"; FAIL=1
+    elif [ "$KP" -lt 30000 ]; then echo "FAIL: $G [K]: only $KP FINDFN + _nm_probe + FINDSTRUCT calls — the fixture no longer takes the path"; FAIL=1
+    elif [ "$KQ" -ge $((KP / 10)) ]; then echo "FAIL: $G [K]: $KQ STREQ calls for $KP hash probes (bound $((KP / 10)); the parent read 36,009)"; FAIL=1
+    else echo "  ok [K] $KQ STREQ calls for $KP hash probes (bound $((KP / 10)))"; fi
+fi
+
+# ── PS: pass 1 finds and walks each fn body once ────────────────────────────────────────────────────────────
+awk 'BEGIN { for (k = 0; k < 1000; k++) { printf "fn f%d(a, b): i64 {\n    var s = a;\n", k
+                                           for (j = 0; j < 10; j++) printf "    s = s + b * %d;\n", j
+                                           print "    return s;"; print "}" }
+             print "fn main(): i64 { return f999(1, 2) & 255; }"; print "syscall(60, main());" }' > "$D/ps.cyr"
+if run "$D/ps.cyr"; then
+    chmod +x "$D/prog"; psrc=0; "$D/prog" || psrc=$?
+    PSN=$(count _prescan_fn_sig); PSB=$(( $(count _tok_body_open) + $(count _tok_skip_block) ))
+    PSS=$(count STI); PST=$(count ADDTOK)
+    if [ "$psrc" -ne 91 ]; then echo "FAIL: $G [PS]: the 1,000-fn program exits $psrc, not 91"; FAIL=1
+    elif [ "$PSN" -lt 1000 ] || [ "$PST" -lt 90000 ]; then echo "FAIL: $G [PS]: $PSN prescans, $PST tokens — the fixture no longer takes the path"; FAIL=1
+    elif [ "$PSB" -ge $((PSN * 4)) ]; then echo "FAIL: $G [PS]: $PSB _tok_body_open + _tok_skip_block calls for $PSN prescans (bound $((PSN * 4)); the parent read 5 per prescan)"; FAIL=1
+    elif [ $((PSS * 10)) -ge $((PST * 26)) ]; then echo "FAIL: $G [PS]: $PSS STI calls for $PST tokens (bound 2.6 per token; the parent read 3.08)"; FAIL=1
+    else echo "  ok [PS] $PSB _tok_body_open + _tok_skip_block calls for $PSN prescans (bound $((PSN * 4))), $PSS STI calls for $PST tokens (bound 2.6 per token)"; fi
+    # BT: the same compile. `_body_has_tok` is the parent's reader (one walk per question), counted so the parent reads RED.
+    BTW=$(( $(count _body_toks) + $(count _body_has_tok) )); BTF=$(count _PARSE_FN_DEF_IMPL); BTK=$(count _dl_kind)
+    if [ "$BTF" -lt 1000 ]; then echo "FAIL: $G [BT]: only $BTF definitions — the fixture no longer takes the path"; FAIL=1
+    elif [ $((BTW * 2)) -ge $((BTF * 3)) ]; then echo "FAIL: $G [BT]: $BTW body walks for $BTF fn definitions (bound 1.5 per definition; the parent read 2)"; FAIL=1
+    elif [ $((BTK * 10)) -ge $((PST * 3)) ]; then echo "FAIL: $G [BT]: $BTK _dl_kind calls for $PST tokens (bound 0.3 per token; the parent read 0.95)"; FAIL=1
+    else echo "  ok [BT] $BTW body walks for $BTF fn definitions (bound 1.5 per definition), $BTK _dl_kind calls for $PST tokens (bound 0.3 per token)"; fi
 fi
 
 # ── DG: a #deprecated global's once-per-site memory ────────────────────────────────────────────────────────────

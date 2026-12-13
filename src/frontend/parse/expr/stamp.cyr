@@ -201,7 +201,7 @@ fn _NEG_F32(S): i64 {
 }
 
 # Unary minus on an integer operand (the pushed 0 below it): `0 - x`. 6.7.6 (D2): on a u128 it is the
-# u128 `0 - x`, all 128 bits (_w128_ilhs). Out of _PARSE_FACTOR_IMPL (cybs's per-fn reference limit).
+# u128 `0 - x`, all 128 bits (_w128_ilhs).
 # ⛔ `_cfo = 0`: a constant operand (`K`, `E.K`, a `const`) armed the run-time fold, and the next
 # literal operator rewound the code to it, so `-K + 10` folded `5 + 10` (and left the pushed 0 on
 # the stack: `1 + -K * 2` was 10). A unary result is never a foldable constant. CHANGELOG [6.7.9]
@@ -348,7 +348,7 @@ fn _FBR_ST(S): i64 {
     return 0;
 }
 # The integer arms' right operand: parse it, then capture the flag BEFORE the op is emitted.
-fn _RHS_F(S): i64 { PARSE_FACTOR(S); _fbr_rhs = _FBR_KIND(S); _ifm_rhs = _ifm_at(S); return 0; }
+fn _RHS_F(S): i64 { _fac_q(S); _fbr_rhs = _FBR_KIND(S); _ifm_rhs = _ifm_at(S); return 0; }
 # The `+` / `-` arms' right operand: a term, the flag captured as `_RHS_F` does; `_rhs_b` its first
 # token, set after the parse (a nested `+` inside it has finished), for `_add_rb1` (6.7.11).
 var _rhs_b = 0 - 1;

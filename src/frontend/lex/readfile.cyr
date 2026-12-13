@@ -196,8 +196,7 @@ fn _init_cyrius_lib(): i64 {
 # shadow-lib note they emitted is superseded by the CLI wrapper's version-aware
 # `_check_lib_freshness` (cbt/, v6.4.63), which is stronger (names per-lib version
 # skew, works on all four hosts, no single-sentinel false negative). Removing them
-# also drops ~80 lines of global/call-heavy frontend from cycc (a cybs-ceiling
-# liability). `CYRIUS_NO_WARN_SHADOW_LIB` is still honored by the wrapper check.
+# also drops ~80 lines of frontend from cycc. `CYRIUS_NO_WARN_SHADOW_LIB` is still honored by the wrapper check.
 # See docs/development/issues/archived/2026-07-14-converge-cycc-shadow-lib-sentinel.md.
 
 # v5.11.57: the shared opt-out env probe — 1 when the FIRST entry named `name` has the value
