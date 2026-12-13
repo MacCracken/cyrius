@@ -195,6 +195,12 @@ fn _mret_elem(S, fi, quiet): i64 {
 fn _classify_return_type(S, rt_noff): i64 {
     var rt_sid = FINDSTRUCT(S, rt_noff);
     if (rt_sid > 0) { return rt_sid; }
+    return _crt_name(S, rt_noff);
+}
+# The return code of a return-type NAME by its bytes alone, no struct asked (`_classify_return_type` asks FINDSTRUCT
+# first): -1 / -2 / -4 / -8 i8 .. i64, -9 f64, -16 .. -19 Result / Option / Tagged / cstring, a vector's sentinel
+# (<= -2048), else 0. The rough return scan reads it by name (`_fn_ret_stash_scan`). CHANGELOG [6.7.20]
+fn _crt_name(S, rt_noff): i64 {
     var b0 = load8(S + 0xEC00000 + rt_noff);
     var b1 = load8(S + 0xEC00000 + rt_noff + 1);
     var b2 = load8(S + 0xEC00000 + rt_noff + 2);
