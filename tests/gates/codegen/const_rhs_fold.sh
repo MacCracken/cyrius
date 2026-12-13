@@ -8,21 +8,22 @@
 # commutative combine had made `push; mov eax, K; pop rcx`). EPOPR now takes the four back for `mov ecx, K` /
 # `xor ecx, ecx` when they are the last emit as EPUSHR / EMOVI / EMOVCA wrote them, with no landing since the
 # push (x86/emit.cyr `_kfold_pop`); rax, rcx, the stack and the flags are as they were. And when that `mov ecx,
-# K` is still the last emit, an add / sub / and / or / xor / cmp takes K as its immediate (`_kfold_op`): `OP rax,
-# imm8` (K < 128), `OP rax, imm32` (K < 2^31), `test rax, rax` for `cmp rax, 0` — 29,342 in cycc.
+# K` is still the last emit, the op takes K as its immediate (`_kfold_take`): `OP rax, imm8` (K < 128) / `imm32`
+# (K < 2^31) for add / sub / and / or / xor / cmp, `test rax, rax` for `cmp rax, 0`, `shl / shr / sar rax, imm8`,
+# `imul rax, rax, imm` — only a division keeps `mov ecx, K` (there is no divide-by-immediate).
 #
 # ROWS. All built by the compiler from src/ (GNU or LLVM objdump reads them: FAIL by name without one). The shapes
 # are counted on the instructions' bytes.
 #   (1) the crossos row (const_rhs_fold, every operator against 0 / 1 / 127 / 128 / 255 / 2^31 - 1 and the shapes
 #       round it) and the compiler's own build hold no `push; mov eax, K | xor eax, eax; mov rcx, rax; pop rax`
-#       and no `mov ecx, K | xor ecx, ecx` followed by `add / sub / and / or / xor / cmp rax, rcx`; the row holds
-#       at least 200 `OP rax, imm` / `test rax, rax` (the fold ran).
+#       and no `mov ecx, K | xor ecx, ecx` followed by `add / sub / and / or / xor / cmp rax, rcx`, `shl / shr /
+#       sar rax, cl` or `imul rcx`; the row holds at least 200 `OP rax, imm` / `test rax, rax` (the fold ran).
 #   (2) the crossos row, default, CYRIUS_DCE=1 and CYRIUS_IR=3: every assertion passes.
 #   (3) CYRIUS_IR=1 is analysis only: its build of src/ is the default build's bytes (the four IR nodes become one
 #       IR_LOAD_IMM_X1 with the bytes).
-#   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shapes: `70000 * 3` (`mov
-#       eax, a; mov ecx, b; imul`) and `70000 & 3` (`mov eax, a; and rax, b`), neither of them the parser's, fold
-#       and compute (`0 - 1`, `xor eax, eax; sub rax, 1`, is shorter than its movabs and stays; it computes).
+#   (4) CYRIUS_IR=3's constant fold still folds a constant left operand over the new shape (`mov eax, a; OP rax,
+#       b`): `70000 * 3` (`imul rax, rax, 3`) and `70000 & 3`, neither of them the parser's, fold and compute
+#       (`0 - 1`, `xor eax, eax; sub rax, 1`, is shorter than its movabs and stays; it computes).
 #   (5) a field or slot offset (EADDIMM_X1) is `add rcx, imm8` up to 127 and `imm32` from 128: the row holds no
 #       `48 81 c1` with an immediate under 128, some `48 83 c1`, and its field at byte 128 as `48 81 c1 80 00 00 00`
 #       (an imm8 0x80 would be -128).
@@ -30,9 +31,8 @@
 #       [rcx], rax`), not a `lea` and an offset per word: the row holds that chain.
 # Mutations (6.7.20), each in a scratch copy: `_kfold_pop` answering 0 -> (1) RED (the row and the compiler hold
 # their shuttles); `_kfold_op` answering 0 -> (1) RED (both hold `mov ecx, K; OP rax, rcx`); no fold under
-# CYRIUS_IR -> (3) RED; ir_const_fold without the IR_LOAD_IMM_X1 arm -> (4) RED (1 fold), without the immediate-
-# form arm -> (4) RED (1 fold); EADDIMM_X1 without its imm8 form -> (5) RED; `_sl_zero_slots` re-taking the base
-# per word -> (6) RED. The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
+# CYRIUS_IR -> (3) RED; ir_const_fold without the immediate-form arm -> (4) RED (0 folds); EADDIMM_X1 without its
+# imm8 form -> (5) RED; `_sl_zero_slots` re-taking the base per word -> (6) RED. The landing guards (EPATCH / `_cg_landing_reset` clearing the record, the jump-target count) have no
 # row: the record requires the push, the load and the `mov rcx, rax` to be adjacent, which no construct lands
 # between — they are there for the one that someday does. CHANGELOG [6.7.20]
 set -u
@@ -70,7 +70,8 @@ shapes() {
         sh = 0; mo = 0; oi = 0;
         for (i = 0; i < n; i++) {
             if (i + 3 < n && ins[i] == "50" && (ins[i+1] ~ /^b8 / || ins[i+1] == "31 c0") && ins[i+2] == "48 89 c1" && ins[i+3] == "58") sh++;
-            if (i + 1 < n && (ins[i] ~ /^b9 / || ins[i] == "31 c9") && ins[i+1] ~ /^48 (01|29|21|09|31|39) c8$/) mo++;
+            if (i + 1 < n && (ins[i] ~ /^b9 / || ins[i] == "31 c9") && (ins[i+1] ~ /^48 (01|29|21|09|31|39) c8$/ \
+                || ins[i+1] ~ /^48 d3 (e0|e8|f8)$/ || ins[i+1] == "48 f7 e9")) mo++;
             if (ins[i] ~ /^48 83 (c0|c8|e0|e8|f0|f8) / || ins[i] ~ /^48 (05|0d|25|2d|35|3d) / || ins[i] == "48 85 c0") oi++;
         }
         print sh, mo, oi

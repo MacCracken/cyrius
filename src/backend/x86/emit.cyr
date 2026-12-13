@@ -202,14 +202,15 @@ fn _TRY_COMBINE_SHUTTLE(S): i64 {
 # the stack, `_xdepth` and the flags (`xor ecx, ecx` sets what `xor eax, eax` did) as they were, so
 # whatever follows reads the same state. Under CYRIUS_IR the four nodes become one IR_LOAD_IMM_X1, so
 # CYRIUS_IR=1 still emits the default build's bytes. CHANGELOG [6.7.20]
-# ⛔ 6.7.20 — AND AN ADD / SUB / AND / OR / XOR / CMP TAKES K AS ITS OWN IMMEDIATE. `_kfold_op`, called first by
-# EADDR / ESUBR / EANDR / EORR / EXORR / ECMPR: when the folded `mov ecx, K` is still the last emit, it is taken
-# back for `OP rax, imm8` (K < 128) or `OP rax, imm32` (K < 2^31: both sign-extend to K) — `test rax, rax` for
-# `cmp rax, 0`, the same flags — so the op reads K where it read rcx, and leaves the flags it always did. rcx then
-# keeps its old value instead of K: every caller of those six reads only rax and the flags after the op (ESETCC's
-# own cmp was the one second reader, and 6.7.20 dropped the ECMPR emitted before it). Under CYRIUS_IR the
-# IR_LOAD_IMM_X1 node goes and the op's is recorded with flags 1 and a2 = K (ir_const_fold reads them).
-# CHANGELOG [6.7.20]
+# ⛔ 6.7.20 — AND THE OP TAKES K AS ITS OWN IMMEDIATE. `_kfold_take`, called first by EADDR / ESUBR / EANDR /
+# EORR / EXORR / ECMPR (`_kfold_op`), ESHLCL / ESHRCL / EASHRCL (`_kfold_sh`) and EIMUL (`_kfold_mul`): when the
+# folded `mov ecx, K` is still the last emit, it is taken back for `OP rax, imm8` (K < 128) or `OP rax, imm32`
+# (K < 2^31: both sign-extend to K) — `test rax, rax` for `cmp rax, 0`, `shl / shr / sar rax, imm8`, `imul rax,
+# rax, imm` — so the op reads K where it read rcx and leaves the flags it always did. rcx then keeps its old
+# value instead of K (and `imul` no longer writes rdx): every caller of those ten reads only rax and the flags
+# after the op (ESETCC's own cmp was the one second reader, and 6.7.20 dropped the ECMPR emitted before it).
+# Under CYRIUS_IR the IR_LOAD_IMM_X1 node goes and the op's is recorded with flags 1 and a2 = K (ir_const_fold
+# reads them). CHANGELOG [6.7.20]
 var _push_jtc = 0;
 fn _kfold_pop(S): i64 {
     var cp = GCP(S);
@@ -237,6 +238,35 @@ fn _kfold_pop(S): i64 {
 }
 # Tier 2: `op` the IR op, `d` its group-1 digit (add 0, or 1, and 4, sub 5, xor 6, cmp 7). 1 = emitted.
 fn _kfold_op(S, op, d): i64 {
+    if (_kfold_take(S, op) == 0) { return 0; }
+    var v = _kfold_v;
+    if (d == 7 && v == 0) { E3(S, 0xC08548); return 1; }   # test rax, rax
+    EB(S, 0x48);
+    if (v < 128) { EB(S, 0x83); EB(S, 0xC0 | (d << 3)); EB(S, v); return 1; }
+    EB(S, (d << 3) | 5);
+    _kimm32(S, v);
+    return 1;
+}
+# A shift by K: `shl / shr / sar rax, imm8` (48 C1 /r ib; `r` 4, 5, 7). The CPU masks either count to its
+# low 6 bits, and K & 0xFF & 63 is K & 63, so the imm8 shifts what `cl` did; the flags are the same.
+fn _kfold_sh(S, op, r): i64 {
+    if (_kfold_take(S, op) == 0) { return 0; }
+    EB(S, 0x48); EB(S, 0xC1); EB(S, 0xC0 | (r << 3)); EB(S, _kfold_v & 0xFF);
+    return 1;
+}
+# A multiply by K: `imul rax, rax, imm8 / imm32` (48 6B C0 ib / 48 69 C0 id), rax's low 64 bits as
+# `imul rcx` left them. The one-operand form also wrote rdx (the high half), which no caller reads.
+fn _kfold_mul(S): i64 {
+    if (_kfold_take(S, IR_MUL) == 0) { return 0; }
+    var v = _kfold_v;
+    if (v < 128) { EB(S, 0x48); EB(S, 0x6B); EB(S, 0xC0); EB(S, v); return 1; }
+    EB(S, 0x48); EB(S, 0x69); EB(S, 0xC0);
+    _kimm32(S, v);
+    return 1;
+}
+# When the folded `mov ecx, K` is still the last emit: take it back (and its IR node), record the op's
+# node with flags 1 and a2 = K (the immediate form; ir_const_fold reads it). 1 = taken; K is `_kfold_v`.
+fn _kfold_take(S, op): i64 {
     var st = _kfold_st;
     if (st < 0) { return 0; }
     var v = _kfold_v;
@@ -250,12 +280,7 @@ fn _kfold_op(S, op, d): i64 {
     }
     SCP(S, st);
     _kfold_st = 0 - 1;
-    _IR_REC(S, op, 1, 0, v);   # flags 1: the immediate form, a2 = v (ir_const_fold reads it)
-    if (d == 7 && v == 0) { E3(S, 0xC08548); return 1; }   # test rax, rax
-    EB(S, 0x48);
-    if (v < 128) { EB(S, 0x83); EB(S, 0xC0 | (d << 3)); EB(S, v); return 1; }
-    EB(S, (d << 3) | 5);
-    _kimm32(S, v);
+    _IR_REC(S, op, 1, 0, v);
     return 1;
 }
 # 1 when the fold's `mov ecx, v` / `xor ecx, ecx` is at `st`.
@@ -448,7 +473,7 @@ fn EALIGN_RSP_16(S): i64 {
     return 0;
 }
 fn ESUBR(S): i64 { if (_kfold_op(S, IR_SUB, 5) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_SUB) == 1) { return 0; } E3(S, 0xC82948); _flags_set(S); return 0; }
-fn EIMUL(S): i64 { if (_IR_REC0(S, IR_MUL) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xE9F748); _flags_reflect_rax = 0; return 0; }
+fn EIMUL(S): i64 { if (_kfold_mul(S) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_MUL) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xE9F748); _flags_reflect_rax = 0; return 0; }
 # EMULH: high 64 bits of unsigned rcx * rax. MUL rcx → rdx:rax; then rax = rdx.
 # Used by the mulh64(a, b) builtin.
 # v5.6.14: record IR_RAX_CLOBBER so LASE sees the rax overwrite.
@@ -678,10 +703,10 @@ fn EANDR(S): i64 { if (_kfold_op(S, IR_AND, 4) == 1) { _flags_set(S); return 0; 
 fn EORR(S): i64 { if (_kfold_op(S, IR_OR, 1) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_OR) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC80948); _flags_set(S); return 0; }
 fn EXORR(S): i64 { if (_kfold_op(S, IR_XOR, 6) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_XOR) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC83148); _flags_set(S); return 0; }
 fn ENOTR(S): i64 { if (_IR_REC0(S, IR_NOT) == 1) { return 0; } E3(S, 0xD0F748); return 0; }
-fn ESHLCL(S): i64 { if (_IR_REC0(S, IR_SHL) == 1) { return 0; } E3(S, 0xE0D348); _flags_reflect_rax = 0; return 0; }
-fn ESHRCL(S): i64 { if (_IR_REC0(S, IR_SHR) == 1) { return 0; } E3(S, 0xE8D348); _flags_reflect_rax = 0; return 0; }
+fn ESHLCL(S): i64 { if (_kfold_sh(S, IR_SHL, 4) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHL) == 1) { return 0; } E3(S, 0xE0D348); _flags_reflect_rax = 0; return 0; }
+fn ESHRCL(S): i64 { if (_kfold_sh(S, IR_SHR, 5) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHR) == 1) { return 0; } E3(S, 0xE8D348); _flags_reflect_rax = 0; return 0; }
 # `>>>` arithmetic shift: sar rax, cl (48 D3 F8). `>>` stays logical (shr). CHANGELOG [6.4.46].
-fn EASHRCL(S): i64 { if (_IR_REC0(S, IR_ASHR) == 1) { return 0; } E3(S, 0xF8D348); _flags_reflect_rax = 0; return 0; }
+fn EASHRCL(S): i64 { if (_kfold_sh(S, IR_ASHR, 7) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_ASHR) == 1) { return 0; } E3(S, 0xF8D348); _flags_reflect_rax = 0; return 0; }
 # v5.6.7 O2: shift rax by immediate (1..63). Encoding: 48 C1 E0 imm8
 # for shl; 48 C1 E8 imm8 for shr. Used by strength-reduction peephole
 # (x * 2^n → shl rax, n and x / 2^n → shr rax, n for unsigned).

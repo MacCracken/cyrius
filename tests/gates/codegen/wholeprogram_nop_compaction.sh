@@ -52,8 +52,8 @@ line=$(awk '/wp-compact:/ { print; exit }' "$T/e2" || true)
 BYTES=$(echo "$line" | sed 's/wp-compact: \([0-9]*\) bytes.*/\1/')
 # 6.7.20 — the harvest is EXACTLY what the IR passes NOP-filled: the "ir:" line's LASE applied bytes
 # plus its fold bytes. It was a floor (>= 5,000; 8,292 measured at v6.5.68), and the constant-operand
-# fold left the const-fold pass almost nothing to delete (cycc: 2,929 folds deleting 14,827 B -> 51
-# deleting 222 B), so the floor went RED with every run delivered (4,728 = 4,506 + 222). The equality also
+# fold left the const-fold pass almost nothing to delete (cycc: 2,929 folds deleting 14,827 B -> 13
+# deleting 92 B), so the floor went RED with every run delivered (4,598 = 4,506 + 92). The equality also
 # sees a run LOST on the way, which a floor misses. Mutation: `_wpnr_add` dropped from `_ir_write_emovi_at` -> RED.
 irl=$(awk '/^ir: / { print; exit }' "$T/e2" || true)
 LASEB=$(echo "$irl" | sed -n 's/.* LASE (\([0-9]*\)B applied).*/\1/p')

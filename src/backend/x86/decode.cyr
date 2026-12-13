@@ -200,6 +200,13 @@ fn DECODE_LEN(buf, off): i64 {
     }
     if (op == 0x84 || op == 0x85 || op == 0x86 || op == 0x87) { has_modrm = 1; }
     if (op == 0x63) { has_modrm = 1; }   # MOVSXD r64, r/m32 (v6.5.68 — the switch dispatch)
+    # 6B / 69 — IMUL r, r/m, imm8 / imm32 (6.7.20: a multiply by a constant, x86/emit.cyr `_kfold_mul`)
+    if (op == 0x6B) { has_modrm = 1; imm_after_modrm = 1; }
+    if (op == 0x69) {
+        has_modrm = 1;
+        if (op_prefix == 1) { imm_after_modrm = 2; }
+        else { imm_after_modrm = 4; }
+    }
     if (op >= 0x88 && op <= 0x8B) { has_modrm = 1; }
     if (op == 0x8D || op == 0x8F) { has_modrm = 1; }
     if (op == 0xD1 || op == 0xD3) { has_modrm = 1; }

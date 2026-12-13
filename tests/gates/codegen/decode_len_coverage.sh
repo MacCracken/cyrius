@@ -31,6 +31,8 @@
 #     CQO case removed        -> 1275 fns, 1247 clean, 28 undecodable
 #     imm8 class reverted     -> 1275 fns, 1266 clean,  9 undecodable
 #     correct                 -> 1275 fns, 1275 clean,  0 undecodable, 0 desynced
+# 6.7.20: `6B` / `69` (imul r, r/m, imm8 / imm32), which the constant-operand fold emits for `x * K`
+# (x86/emit.cyr `_kfold_mul`): without their cases axis 1 reads 166 of 5,486 fns undecodable.
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: decode_len_coverage: cannot cd to $R"; exit 1; }
