@@ -443,7 +443,9 @@ fn ADDTOK(S, typ, val): i64 {
     return 0;
 }
 
-# Classify character: 0=other, 1=ws, 2=digit, 3=lower, 4=upper, 5=underscore
+# Classify character: 0=other, 1=ws, 2=digit, 3=lower, 4=upper, 5=underscore. `CCLASS(c) >= 2` is an identifier
+# byte [A-Za-z0-9_] and `>= 3` one that can start a name [A-Za-z_] — the preprocessor asks it too (its PP_IDBYTE /
+# PP_IDC / PP_IDSTART were three hand copies of those tests until 6.7.20). CHANGELOG [6.7.20]
 fn CCLASS(c): i64 {
     if (c == 32) { return 1; }
     if (c == 9) { return 1; }

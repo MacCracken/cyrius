@@ -20,7 +20,7 @@
 #   that census.
 #
 # Fixed by `PP_MACRO_START` (src/frontend/lex/pp/macro.cyr): the byte must start an
-# identifier — `PP_IDBYTE` of the previous byte is 0, or it is byte 0 — and
+# identifier — the previous byte is not an identifier byte (`CCLASS` under 2), or it is byte 0 — and
 # `PP_LEXST_INSTR` of the shared PP_LEXST state must be 0.
 #
 # ⭐ EVERY EXPECTED VALUE COMES FROM A TWIN, NOT FROM A NUMBER IN THIS FILE. The
@@ -98,7 +98,7 @@
 # applied to a scratch tree (`git archive HEAD src lib bootstrap` + the edited
 # file), a compiler built from it with the good cycc, and the gate run against
 # that compiler (CYRIUS_CC); the scratch tree is deleted after:
-#   N1 the left-boundary arms deleted from PP_MACRO_START (`ip == 0` / PP_IDBYTE)
+#   N1 the left-boundary arms deleted from PP_MACRO_START (`ip == 0` / the `CCLASS` test)
 #      → 2 FAIL / 5 ok: axes 1 and 2. The string axes stay green, which is why
 #      the two halves are separate axes.
 #   N2 the `PP_LEXST_INSTR(lst) == 1` arm deleted

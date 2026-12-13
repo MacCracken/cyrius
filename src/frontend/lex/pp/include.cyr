@@ -382,7 +382,7 @@ fn _pp_err_name_at(S, base, pos, pre, npos, post): i64 {
 fn _pp_write_ident(p): i64 {
     var n = 0;
     while (n < 64) {
-        if (PP_IDBYTE(load8(p + n)) == 0) { break; }
+        if (CCLASS(load8(p + n)) < 2) { break; }
         n = n + 1;
     }
     _ew(p, n);

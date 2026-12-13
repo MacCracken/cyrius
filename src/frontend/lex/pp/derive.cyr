@@ -280,21 +280,6 @@ fn PP_DBLANK(c): i64 {
     return 0;
 }
 
-# 1 iff `c` can start an identifier: [A-Za-z_].
-fn PP_IDSTART(c): i64 {
-    if (c >= 97) { if (c <= 122) { return 1; } }
-    if (c >= 65) { if (c <= 90) { return 1; } }
-    if (c == 95) { return 1; }
-    return 0;
-}
-
-# 1 iff `c` can continue an identifier: [A-Za-z0-9_].
-fn PP_IDC(c): i64 {
-    if (c >= 48) { if (c <= 57) { return 1; } }
-    var r = PP_IDSTART(c);
-    return r;
-}
-
 # Skip trivia in [p, end): space, tab, CR, LF, and a `#` comment up to its newline.
 fn PP_DTRIV(base, p, end): i64 {
     while (p < end) {
@@ -338,7 +323,7 @@ fn PP_DDIRCHK(base, p, end): i64 {
     if (_pp_dS == 0) { return 0; }
     if (PP_DISDIR(base, p, end) == 0) { return 0; }
     var n = 1;
-    while (p + n < end) { if (PP_IDC(load8(base + p + n)) == 0) { break; } n = n + 1; }
+    while (p + n < end) { if (CCLASS(load8(base + p + n)) < 2) { break; } n = n + 1; }
     _ew("error: #derive: a preprocessor directive (", 42);
     _ew(base + p, n);
     _ew(") inside the declaration of ", 28);
@@ -386,7 +371,7 @@ fn PP_DERIVE_FLAG(S, base, q, bl): i64 {
 # CHANGELOG [6.6.8]
 fn PP_DERIVE_PREDIR(base, q, bl): i64 {
     var n = 1;
-    while (q + n < bl) { if (PP_IDC(load8(base + q + n)) == 0) { break; } n = n + 1; }
+    while (q + n < bl) { if (CCLASS(load8(base + q + n)) < 2) { break; } n = n + 1; }
     _ew("error: #derive: a preprocessor directive (", 42);
     _ew(base + q, n);
     var m = ") between #derive(...) and the declaration it applies to -- put the conditional around both\n";
@@ -437,7 +422,7 @@ fn PP_DERIVE_HEADER(S, base, p, bl, is_enum): i64 {
         if (p < bl) {
             if (load8(base + p) == 58) {
                 p = PP_DTRIV(base, p + 1, bl);
-                while (p < bl) { if (PP_IDC(load8(base + p)) == 0) { break; } p = p + 1; }
+                while (p < bl) { if (CCLASS(load8(base + p)) < 2) { break; } p = p + 1; }
                 p = PP_DTRIV(base, p, bl);
             }
         }
@@ -466,7 +451,7 @@ fn PP_DAPPEND_ID(base, p, end, dst, msg, mlen): i64 {
     store8(dst + _pp_dlen, 0);
     while (p < end) {
         var c = load8(base + p);
-        if (PP_IDC(c) == 0) { return p; }
+        if (CCLASS(c) < 2) { return p; }
         PP_DPUT(dst, c, msg, mlen);
         p = p + 1;
     }
@@ -483,7 +468,7 @@ fn PP_DTYPE(base, p, end, dst): i64 {
     store8(dst, 0);
     if (p >= end) { _pp_dstop = 1; return end; }
     if (load8(base + p) == 42) { return PP_DPTR(base, p, end); }   # 6.6.17: `*T`
-    if (PP_IDSTART(load8(base + p)) == 0) { _pp_dstop = 1; return end; }
+    if (CCLASS(load8(base + p)) < 3) { _pp_dstop = 1; return end; }
     p = PP_DAPPEND_ID(base, p, end, dst, "error: #derive field type name too long (max 31 bytes)\n", 55);
     var q = PP_DTRIV(base, p, end);
     if (q >= end) { return p; }
@@ -501,7 +486,7 @@ fn PP_DTARGS(base, p, end, dst): i64 {
     while (p < end) {
         p = PP_DTRIV(base, p, end);
         if (p >= end) { _pp_dstop = 1; return end; }
-        if (PP_IDSTART(load8(base + p)) == 0) { _pp_dstop = 1; return end; }
+        if (CCLASS(load8(base + p)) < 3) { _pp_dstop = 1; return end; }
         p = PP_DAPPEND_ID(base, p, end, dst, "error: #derive field type name too long (max 31 bytes)\n", 55);
         var q = PP_DTRIV(base, p, end);
         if (q >= end) { _pp_dstop = 1; return end; }
@@ -535,9 +520,9 @@ fn PP_DPTR(base, p, end): i64 {
         p = PP_DTRIV(base, p + 1, end);
     }
     if (p >= end) { _pp_dstop = 1; return end; }
-    if (PP_IDSTART(load8(base + p)) == 0) { _pp_dstop = 1; return end; }
+    if (CCLASS(load8(base + p)) < 3) { _pp_dstop = 1; return end; }
     while (p < end) {
-        if (PP_IDC(load8(base + p)) == 0) { break; }
+        if (CCLASS(load8(base + p)) < 2) { break; }
         p = p + 1;
     }
     var q = PP_DTRIV(base, p, end);
@@ -603,7 +588,7 @@ fn PP_DVOPND(base, p, end): i64 {
     var q = p;
     while (p < end) {
         var w = load8(base + p);
-        if (PP_IDC(w) == 0) { if (w != 46) { break; } }
+        if (CCLASS(w) < 2) { if (w != 46) { break; } }
         p = p + 1;
     }
     if (p == q) { _pp_dstop = 1; return end; }
@@ -644,7 +629,7 @@ fn PP_DVIF(base, p, end): i64 {
         var q = PP_DTRIV(base, p, end);
         if (q + 4 > end) { return p; }
         if (load8(base + q) != 101) { return p; }
-        if (PP_IDC(load8(base + q + 4)) == 1) { return p; }
+        if (CCLASS(load8(base + q + 4)) >= 2) { return p; }
         if (load8(base + q + 1) == 108 && load8(base + q + 2) == 105 && load8(base + q + 3) == 102) {
             p = PP_DVGRP(base, PP_DTRIV(base, q + 4, end), end);
             p = PP_DVGRP(base, PP_DTRIV(base, p, end), end);
@@ -687,7 +672,7 @@ fn PP_DFIELD_TAIL(S, base, p, end, fc): i64 {
     var c = load8(base + p);
     if (c == 59) { return p + 1; }
     if (c == 44) { return p + 1; }
-    if (PP_IDSTART(c) == 0) { _pp_dstop = 1; return end; }
+    if (CCLASS(c) < 3) { _pp_dstop = 1; return end; }
     return p;
 }
 
@@ -708,7 +693,7 @@ fn PP_DDYN(S, base, q, end, fc): i64 {
     if (load8(base + q) != 100) { return 0; }
     if (load8(base + q + 1) != 121) { return 0; }
     if (load8(base + q + 2) != 110) { return 0; }
-    if (PP_IDC(load8(base + q + 3)) == 1) { return 0; }
+    if (CCLASS(load8(base + q + 3)) >= 2) { return 0; }
     return PP_DREFUSE(S, fc, "' is a dyn (in the declaration of ", 34);
 }
 # "error: #derive reads named field types; '<field>'<what><struct>)" and exit 1.
@@ -742,7 +727,7 @@ fn PP_DERIVE_FIELDS(S, base, p, end): i64 {
     _pp_dstop = 0;
     p = PP_DTRIV(base, p, end);
     while (p < end) {
-        if (PP_IDSTART(load8(base + p)) == 0) { return fc; }
+        if (CCLASS(load8(base + p)) < 3) { return fc; }
         # v5.11.24: hard-cap diagnostic (was silent clobber pre-fix). agnos 1.28.3's
         # Process struct (22 fields with `#derive(accessors)`) overflowed field_types →
         # wrong accessor offsets → CR3=0x2 page-fault on first kernel context switch.
@@ -928,7 +913,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
     var sni = 0;
     while (ip < bl) {
         var c = load8(src_base + ip);
-        if (PP_IDC(c) == 0) { break; }
+        if (CCLASS(c) < 2) { break; }
         if (sni >= 31) {
             _ew("error: #derive struct name too long (max 31 bytes)\n", 51);
             _die(1);
