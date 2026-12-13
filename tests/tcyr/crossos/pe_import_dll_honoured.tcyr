@@ -15,8 +15,10 @@
 # syscall(0xF01C) — GetCurrentProcessId, which the reroute imports too, so the two share ONE entry
 # and the reroute's call goes through the slot this `#pe_import` queued first.
 #
-# Off a PE the directive is read and ignored, so the PE groups SKIP by name there. A slot that is 0
-# is never called (the assertion before it fails instead): measured at 6.7.20 under wine, the
+# Off a PE the directive is read and ignored, so each PE group prints a `SKIP:` line naming itself
+# there, and the one assertion off a PE is that the program built and runs with the lines in it
+# (no vacuous pass per group: "4 passed" read as coverage, the 6.7.20 review's find). A slot that
+# is 0 is never called (the assertion before it fails instead): measured at 6.7.20 under wine, the
 # 6.7.19 build loads (wine binds a missing import leniently) and fails 9 of 16; on real Windows
 # (cass) it does not load at all — exit 0xC0000139, STATUS_ENTRYPOINT_NOT_FOUND — and the 6.7.20
 # build passes 19 of 19, compiled by the Linux cross compiler and by the native cycc.exe alike.
@@ -132,7 +134,9 @@ fn _pdi_find(dll, name): i64 {
 
 test_group("pe: each DLL a #pe_import names has its own descriptor");
 if (_pdi_is_win() == 0) {
-    assert_eq(1, 1, "SKIPPED off Windows: #pe_import is read only for a PE");
+    println("SKIP: pe_import_dll_honoured - off Windows: #pe_import is read only for a PE (descriptors)");
+    assert_eq(_pdi_ndesc("user32.dll"), 0,
+      "off a PE the #pe_import lines are read and ignored: the program built and runs, no import directory");
 } else {
     assert_eq(_pdi_ndesc("user32.dll"), 1,
       "one user32.dll descriptor (user32.dll, USER32 and User32.DLL name one DLL)");
@@ -144,7 +148,7 @@ if (_pdi_is_win() == 0) {
 
 test_group("pe: user32 — CharUpperA and GetSystemMetrics through their IAT slots");
 if (_pdi_is_win() == 0) {
-    assert_eq(1, 1, "SKIPPED off Windows");
+    println("SKIP: pe_import_dll_honoured - off Windows: #pe_import is read only for a PE (user32 slots)");
 } else {
     assert_eq(_pdi_find("user32.dll", "CharUpperA"), 1, "CharUpperA: one entry, under user32.dll (imported twice)");
     var cu = _pdi_slot;
@@ -164,7 +168,7 @@ if (_pdi_is_win() == 0) {
 
 test_group("pe: kernel32 — GetCurrentProcessId, shared with the reroute");
 if (_pdi_is_win() == 0) {
-    assert_eq(1, 1, "SKIPPED off Windows");
+    println("SKIP: pe_import_dll_honoured - off Windows: #pe_import is read only for a PE (kernel32 slot)");
 } else {
     assert_eq(_pdi_find("kernel32.dll", "GetCurrentProcessId"), 1,
       "GetCurrentProcessId: one entry (the #pe_import and the reroute share it)");
@@ -179,7 +183,7 @@ if (_pdi_is_win() == 0) {
 
 test_group("pe: ws2_32 — htons through its IAT slot");
 if (_pdi_is_win() == 0) {
-    assert_eq(1, 1, "SKIPPED off Windows");
+    println("SKIP: pe_import_dll_honoured - off Windows: #pe_import is read only for a PE (ws2_32 slot)");
 } else {
     assert_eq(_pdi_find("ws2_32.dll", "htons"), 1, "htons: one entry, under ws2_32.dll");
     var hs = _pdi_slot;
