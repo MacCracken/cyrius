@@ -1605,7 +1605,7 @@ fn regression_ssh_remote_exec_capture(target, command, out_path, envp): i64 {
 # after `scp` since the kernel rejects unsigned new files on
 # Apple Silicon, and `scp -p` doesn't always preserve the +x
 # bit). Returns the chained exit code; the `2>/dev/null`
-# swallows codesign's "not yet signed" pre-warning.
+# swallows codesign's "not yet signed" pre-warning.  #skip-lint: codesign's own words, not a deferral
 fn regression_codesign_remote(target, remote_path, envp): i64 {
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "chmod +x ");

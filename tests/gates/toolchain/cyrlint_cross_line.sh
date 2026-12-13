@@ -650,6 +650,11 @@ check "lib/slice.cyr: no untracked deferral (its header describes the slice surf
 # follow-up ... item") — an untracked note for a shipped fix; it now keeps the why and the pointer.
 lint_run --strict-deferrals "$ROOT/lib/str.cyr" || :
 check "lib/str.cyr: no untracked deferral (str_builder_add_json_str's comment keeps the why, not the history)" "0 0 untracked deferrals" "$LRC $(grep 'untracked deferrals' "$T/lo" "$T/le" | sed 's/^[^:]*://')"
+# 6.7.20: regression_codesign_remote's comment quotes codesign's own "not yet signed" pre-warning —
+# no deferral, but an untracked 'not yet' note on every lint of lib/regression.cyr; it is marked
+# `#skip-lint` with the reason. Met beside issues/2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md.
+lint_run --strict-deferrals "$ROOT/lib/regression.cyr" || :
+check "lib/regression.cyr: no untracked deferral (a quoted codesign message is not one)" "0 0 untracked deferrals" "$LRC $(grep 'untracked deferrals' "$T/lo" "$T/le" | sed 's/^[^:]*://')"
 
 echo ""
 nhard=$(wc -l < "$T/hard" | tr -d ' ')
