@@ -1500,6 +1500,9 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_kernel_compaction_boots.sh"
 # SizeOfRawData, object; a NOBITS .bss cyrld links; the issue's zbuf is no larger than nobuf; the probes run,
 # the kernels boot (exit 77 without qemu-aarch64 / wine / qemu-system).
 _chk_gate "$ROOT/tests/gates/codegen/zero_globals_memory_only.sh"
+# 6.7.20 (met): cyrld starts each module's .data 16-aligned — after a 1-byte .data the next module's i64 sat at
+# an odd address.
+_chk_gate "$ROOT/tests/gates/codegen/cyrld_module_data_aligned.sh"
 
 # v6.6.3: a directive must reach EVERY per-target fork, and must not be INERT on any of them.
 # cyrius has seven forks of the entry point and each carries its OWN copy of the top-level

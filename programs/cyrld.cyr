@@ -269,14 +269,20 @@ fn assign_text_layout(): i64 {
 
 # Round `n` up to a multiple of 8 (ELF-friendly alignment for data).
 fn align8(n): i64 { return (n + 7) & (0 - 8); }
+# ... and of 16: where each module's .data starts (6.7.20).
+fn align16(n): i64 { return (n + 15) & (0 - 16); }
 
 # Assign merged bases for .data and .rodata, set their final VAs
 # relative to TEXT_VA + text_size.
 fn assign_data_layout(): i64 {
-    # Data laid out first after text; rodata after data.
+    # Data laid out first after text; rodata after data. ⚠ 6.7.20: each module's .data starts 16-aligned
+    # (cycc's sh_addralign is 8; 16 keeps an m128 operand's too). The bases were the running sum, so after a
+    # module whose .data was 1 byte (`var f: u8 = 1;`) the next module's i64 globals sat at an odd address,
+    # against "every global starts at its natural alignment" (6.6.13). CHANGELOG [6.7.20]
     var dbase = 0;
     var i = 0;
     while (i < MOD_COUNT) {
+        dbase = align16(dbase);
         store64(&MOD_DATA_BASE + i * 8, dbase);
         dbase = dbase + load64(&MOD_DATA_SIZE + i * 8);
         i = i + 1;
@@ -304,11 +310,11 @@ fn assign_data_layout(): i64 {
     return 0;
 }
 
-# The merged sections' VAs: data right after text (8-byte aligned), rodata after data, and the .bss
+# The merged sections' VAs: data right after text (16-byte aligned), rodata after data, and the .bss
 # past the file's end — the _start stub (5 B per module + 9) follows rodata in emit_executable —
 # 16-aligned (6.7.20: memory only, p_memsz > p_filesz). Set after the layout and again after compaction.
 fn set_data_vas(): i64 {
-    DATA_VA = align8(ENTRY_VA + MERGED_TEXT_SIZE);
+    DATA_VA = align16(ENTRY_VA + MERGED_TEXT_SIZE);
     RODATA_VA = align8(DATA_VA + MERGED_DATA_SIZE);
     BSS_VA = (align8(RODATA_VA + MERGED_RODATA_SIZE + 5 * MOD_COUNT + 9) + 15) & (0 - 16);
     return 0;
@@ -318,6 +324,7 @@ fn set_data_vas(): i64 {
 fn build_merged_data(): i64 {
     if (MERGED_DATA_SIZE > 0) {
         MERGED_DATA = alloc(MERGED_DATA_SIZE);
+        memset(MERGED_DATA, 0, MERGED_DATA_SIZE);   # the pads between 16-aligned modules (6.7.20)
         var mi = 0;
         while (mi < MOD_COUNT) {
             var buf = load64(&MOD_BUF + mi * 8);
@@ -1095,7 +1102,7 @@ fn emit_executable(out_path): i64 {
     var hdr_size = 120;
     var text_off = hdr_size;
     var data_off = text_off + MERGED_TEXT_SIZE;
-    data_off = align8(data_off);
+    data_off = align16(data_off);   # = DATA_VA - 0x400000 (set_data_vas)
     var rodata_off = data_off + MERGED_DATA_SIZE;
     rodata_off = align8(rodata_off);
     var stub_off = rodata_off + MERGED_RODATA_SIZE;
