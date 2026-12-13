@@ -743,8 +743,31 @@ done
 if [ "$crc" -eq 0 ] && [ "$qs12" -eq 0 ] && [ "$(grep -c '^warning' "$T/QS12.err" || true)" -eq 6 ] \
    && [ "$(grep -c '^error' "$T/QS12.err" || true)" -eq 0 ]; then ok "QS12 mk().chk(x); and its five spellings warn once each, the rest silent"
 else bad "QS12: rc $crc: $(grep -E '^(warning|error)' "$T/QS12.err" | head -3 | tr '\n' '|')"; fi
+# QS13 (the 6.7.20 pexpr review): QS3's twin with the method call INSIDE the wrap — `(s.me()).a?;`, `(s.me()).t.b?;`,
+# `(s.me().me()).a?;`, `(*s.me()).a?;` — a field read, refused once each at its `?`. The fe lane's `_stmt_paren_field`
+# took the tail on `_mcall_last >= 0`, which the wrapped call sets: each built and the value-form `?` read the field's
+# word as a Result pointer (x86_64 SIGSEGV, 139); a7af24528 judges the tail from the tokens (`_qs_tail_ok`). QS3's own
+# shapes are refused under either criterion. Measured 2026-12-13 (scratch trees, the gate run from each, every leg the
+# mutant's):
+#   the D12 commit 7f5459d2c's tree (its `_stmt_paren_field` still reads `_mcall_last`) -> RED: QS13 built (rc 0) on
+#                                                             every leg
+#   `_stmt_paren_field`'s tail back to `_mcall_last >= 0`  -> RED 17: QS13 built (rc 0) and none of its positions on
+#   (the one edit, on 7f5459d2c's successors)                 every leg; QS9 (lint) — before QS13 only QS9 caught it
+printf '%s\n' 'include "lib/result.cyr"' 'struct Tq { b; }' 'struct Sq { a; t: Tq; }' 'impl Sq {' \
+  '    fn me(self): *Sq { return self; }' '}' \
+  'fn r1(x): Result { var s: Sq; s.a = 1; (s.me()).a?; return Ok(4); }' \
+  'fn r2(x): Result { var s: Sq; s.t.b = 1; (s.me()).t.b?; return Ok(4); }' \
+  'fn r3(x): Result { var s: Sq; s.a = 1; (s.me().me()).a?; return Ok(4); }' \
+  'fn r4(x): Result { var s: Sq; s.a = 1; (*s.me()).a?; return Ok(4); }' \
+  'var t, v = r1(0);' 'syscall(60, v);' > "$T/QS13.cyr"
+refused QS13 "<source>:7:50: expected ';', got '?'" "(s.me()).a?; (s.me()).t.b?; (s.me().me()).a?; (*s.me()).a?; stay refused" 4
+for leg in $(legs); do
+    for at in 8:54 9:55 10:51; do
+        grep -qF "error:<source>:$at: expected ';', got '?'" "$T/QS13.$leg.err" || bad "QS13 ($leg): no refusal at $at"
+    done
+done
 
-FLOOR=89   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS12, A3
+FLOOR=90   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS13, A3
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a .field / .m() after parentheses around a struct value reads it as unwrapped (D24 (a)), a non-struct / a store / a top-level struct result refused once by name; a parenthesised assignment destination refused once by name (D19); a call-free field-read statement through parentheses refused once by name (D60); a known &f callee's *S read through the wrap; a subscript store through parentheses refused once in the read's words (D22); a postfix \`?\` on a parenthesised method-call statement propagates, on a field read stays refused, wrapped or not (D12) ($skips legs skipped)"
