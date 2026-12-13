@@ -1,0 +1,190 @@
+# pe_import_dll_honoured.tcyr — 6.7.20: `#pe_import("<dll>", "<name>")` imports `<name>` from
+# `<dll>` (the user's D13, 2026-12-13). Each DLL a program names gets its own import descriptor;
+# a name imported twice from one DLL is one entry. Through 6.7.19 the DLL argument was skipped and
+# every name went under kernel32.dll, so a program importing a user32 function did not LOAD on
+# Windows (the loader cannot find CharUpperA in kernel32.dll): this file's PE build exited with the
+# loader's status before running a line. See docs/development/issues/2026-12-12-pe-import-ignores-
+# its-dll-argument.md, CHANGELOG [6.7.20].
+#
+# ⭐ THE CALLS GO THROUGH THE IMPORTS THEMSELVES. A `#pe_import` gives the program no name to call,
+# so the IAT slot the loader bound is found by walking this image's own import directory
+# (GetModuleHandleA(NULL) is the image base) — by DLL name, then by import name — and called with
+# callptr. Each answer is checked against something that is not that slot: GetProcAddress on the
+# DLL for the same name (the loader bound the slot to that DLL's function), a value the function
+# must compute (CharUpperA('a') is 'A', htons(0x1234) is 0x3412), and for kernel32 the reroute
+# syscall(0xF01C) — GetCurrentProcessId, which the reroute imports too, so the two share ONE entry
+# and the reroute's call goes through the slot this `#pe_import` queued first.
+#
+# Off a PE the directive is read and ignored, so the PE groups SKIP by name there. A slot that is 0
+# is never called (the assertion before it fails instead): measured at 6.7.20 under wine, the
+# 6.7.19 build loads (wine binds a missing import leniently) and fails 9 of 16; on real Windows
+# (cass) it does not load at all — exit 0xC0000139, STATUS_ENTRYPOINT_NOT_FOUND — and the 6.7.20
+# build passes 19 of 19, compiled by the Linux cross compiler and by the native cycc.exe alike.
+include "lib/assert.cyr"
+
+#pe_import("user32.dll", "CharUpperA")
+#pe_import("USER32", "GetSystemMetrics")
+#pe_import("kernel32.dll", "GetCurrentProcessId")
+#pe_import("ws2_32.dll", "htons")
+#pe_import("User32.DLL", "CharUpperA")
+
+fn _pdi_is_win(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return 1;
+    #endif
+    return 0;
+}
+
+fn _pdi_lc(c): i64 {
+    if (c >= 65) { if (c <= 90) { return c + 32; } }
+    return c;
+}
+
+# 1 when C-strings `a` and `b` are equal; ASCII case ignored when `ic` is 1.
+fn _pdi_eq(a, b, ic): i64 {
+    var i = 0;
+    while (i < 4096) {
+        var ca = load8(a + i);
+        var cb = load8(b + i);
+        if (ic == 1) {
+            ca = _pdi_lc(ca);
+            cb = _pdi_lc(cb);
+        }
+        if (ca != cb) { return 0; }
+        if (ca == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# This image's base (GetModuleHandleA(NULL)), or 0 off Windows.
+fn _pdi_base(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return syscall(0xF013, 0);
+    #endif
+    return 0;
+}
+
+# GetProcAddress(GetModuleHandleA(dll), name), or 0.
+fn _pdi_proc(dll, name): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var h = syscall(0xF013, dll);
+    if (h == 0) { return 0; }
+    return syscall(0xF014, h, name);
+    #endif
+    return 0;
+}
+
+# GetCurrentProcessId through the reroute (0xF01C), or 0.
+fn _pdi_pid(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return syscall(0xF01C);
+    #endif
+    return 0;
+}
+
+# The import descriptors of this image whose DLL name is `dll` (case ignored).
+fn _pdi_ndesc(dll): i64 {
+    var base = _pdi_base();
+    if (base == 0) { return 0; }
+    var imp = load32(base + load32(base + 0x3C) + 24 + 120);   # optional header + data directory [1]
+    if (imp == 0) { return 0; }
+    var d = base + imp;
+    var n = 0;
+    while (load32(d + 12) != 0) {
+        if (_pdi_eq(base + load32(d + 12), dll, 1) == 1) { n = n + 1; }
+        d = d + 20;
+    }
+    return n;
+}
+
+# The entries named `name` in descriptor `dll`'s run (0 when `dll` has no descriptor); the first
+# one's bound IAT slot in `_pdi_slot`.
+var _pdi_slot = 0;
+fn _pdi_find(dll, name): i64 {
+    _pdi_slot = 0;
+    var base = _pdi_base();
+    if (base == 0) { return 0; }
+    var imp = load32(base + load32(base + 0x3C) + 24 + 120);
+    if (imp == 0) { return 0; }
+    var d = base + imp;
+    var n = 0;
+    while (load32(d + 12) != 0) {
+        if (_pdi_eq(base + load32(d + 12), dll, 1) == 1) {
+            var ilt = base + load32(d);
+            var iat = base + load32(d + 16);
+            var k = 0;
+            while (load64(ilt + k * 8) != 0) {
+                var th = load64(ilt + k * 8);
+                if ((th >> 63) == 0) {
+                    if (_pdi_eq(base + (th & 0x7FFFFFFF) + 2, name, 0) == 1) {
+                        if (n == 0) { _pdi_slot = load64(iat + k * 8); }
+                        n = n + 1;
+                    }
+                }
+                k = k + 1;
+            }
+        }
+        d = d + 20;
+    }
+    return n;
+}
+
+test_group("pe: each DLL a #pe_import names has its own descriptor");
+if (_pdi_is_win() == 0) {
+    assert_eq(1, 1, "SKIPPED off Windows: #pe_import is read only for a PE");
+} else {
+    assert_eq(_pdi_ndesc("user32.dll"), 1,
+      "one user32.dll descriptor (user32.dll, USER32 and User32.DLL name one DLL)");
+    assert_eq(_pdi_ndesc("ws2_32.dll"), 1, "one ws2_32.dll descriptor");
+    assert_eq(_pdi_ndesc("kernel32.dll"), 1, "one kernel32.dll descriptor");
+    var hu = syscall(0xF013, "user32.dll");
+    assert_eq(hu != 0, 1, "user32.dll is loaded: the loader read its descriptor");
+}
+
+test_group("pe: user32 — CharUpperA and GetSystemMetrics through their IAT slots");
+if (_pdi_is_win() == 0) {
+    assert_eq(1, 1, "SKIPPED off Windows");
+} else {
+    assert_eq(_pdi_find("user32.dll", "CharUpperA"), 1, "CharUpperA: one entry, under user32.dll (imported twice)");
+    var cu = _pdi_slot;
+    assert_eq(cu != 0, 1, "CharUpperA's slot is bound");
+    assert_eq(cu, _pdi_proc("user32.dll", "CharUpperA"), "CharUpperA's slot is user32's CharUpperA (GetProcAddress)");
+    if (cu != 0) { assert_eq(callptr(cu, 97) & 0xFFFF, 65, "CharUpperA('a') through the slot is 'A'"); }
+    assert_eq(_pdi_find("kernel32.dll", "CharUpperA"), 0, "CharUpperA is not under kernel32.dll");
+    assert_eq(_pdi_find("user32.dll", "GetSystemMetrics"), 1, "GetSystemMetrics: one entry, under user32.dll");
+    var gs = _pdi_slot;
+    assert_eq(gs, _pdi_proc("user32.dll", "GetSystemMetrics"), "GetSystemMetrics's slot is user32's (GetProcAddress)");
+    if (gs != 0) {
+        var gw = callptr(_pdi_proc("user32.dll", "GetSystemMetrics"), 0) & 0xFFFFFFFF;
+        assert_eq(callptr(gs, 0) & 0xFFFFFFFF, gw,
+          "GetSystemMetrics(SM_CXSCREEN) through the slot answers as user32's does");
+    }
+}
+
+test_group("pe: kernel32 — GetCurrentProcessId, shared with the reroute");
+if (_pdi_is_win() == 0) {
+    assert_eq(1, 1, "SKIPPED off Windows");
+} else {
+    assert_eq(_pdi_find("kernel32.dll", "GetCurrentProcessId"), 1,
+      "GetCurrentProcessId: one entry (the #pe_import and the reroute share it)");
+    var gp = _pdi_slot;
+    assert_eq(gp, _pdi_proc("kernel32.dll", "GetCurrentProcessId"),
+      "its slot is kernel32's GetCurrentProcessId (GetProcAddress)");
+    var pid = 0;
+    if (gp != 0) { pid = callptr(gp) & 0xFFFFFFFF; }
+    assert_eq(pid != 0, 1, "GetCurrentProcessId through the slot answers a pid");
+    assert_eq(_pdi_pid() & 0xFFFFFFFF, pid, "the reroute syscall(0xF01C) calls through the same slot: the same pid");
+}
+
+test_group("pe: ws2_32 — htons through its IAT slot");
+if (_pdi_is_win() == 0) {
+    assert_eq(1, 1, "SKIPPED off Windows");
+} else {
+    assert_eq(_pdi_find("ws2_32.dll", "htons"), 1, "htons: one entry, under ws2_32.dll");
+    var hs = _pdi_slot;
+    assert_eq(hs, _pdi_proc("ws2_32.dll", "htons"), "htons's slot is ws2_32's htons (GetProcAddress)");
+    if (hs != 0) { assert_eq(callptr(hs, 0x1234) & 0xFFFF, 0x3412, "htons(0x1234) through the slot is 0x3412"); }
+}
+
+var r = assert_summary();

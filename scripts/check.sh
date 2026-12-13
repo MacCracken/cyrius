@@ -3352,6 +3352,15 @@ _chk_gate "$ROOT/tests/gates/platform/pe_wsa_lasterr_masked.sh"
 # read + mkdir PE build imports the stdio / widen bundles by name, once each. Static, plus one build.
 _chk_gate "$ROOT/tests/gates/platform/pe_import_table_order.sh"
 
+# 6.7.20 (rpe, R1; the user's D13) — `#pe_import("<dll>", "<name>")` imports the name from that DLL:
+# each DLL a program names is its own import descriptor (through 6.7.19 every name went under
+# kernel32.dll and a user32 import kept the program from loading on Windows). One entry per name,
+# the DLL matched as Windows matches it (case, a missing `.dll`); a name from two DLLs, an empty or
+# NUL-holding name and any import under CYRIUS_TARGET_EFI=1 refused by name; 59 DLLs beside the five;
+# ignored off a PE. The import table is read from each PE by a reader the gate builds. On hardware:
+# tests/tcyr/crossos/pe_import_dll_honoured.tcyr.
+_chk_gate "$ROOT/tests/gates/platform/pe_import_dll_honoured.sh"
+
 # 6.6.20 (sec-pe SEC-08, the Windows bare-name process-start bug) — on Windows a System32 program is started by its absolute
 # GetSystemDirectoryW path, never by a bare name: CreateProcessW searches the PARENT'S CURRENT
 # DIRECTORY before System32, so a cmd.exe committed to a checkout ran on every `cyrius build` and a

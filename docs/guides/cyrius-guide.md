@@ -9923,8 +9923,8 @@ three. It is kept (6.7.13's D45). To read how much code an aarch64 build gained,
 Cyrius compiles to Windows PE32+ (x86_64, win_amd64) from x86_64 Linux via the `--win`
 cross-compilation flag (on Windows `--win` is the native target). `cyrius build --win` sets
 `CYRIUS_TARGET_WIN=1` in the compiler's environment, routing platform-specific code paths
-through Windows syscall reroutes (kernel32 and shell32 imports) instead of POSIX
-syscalls.
+through Windows syscall reroutes (kernel32, ws2_32, shell32, dxgi and bcryptprimitives imports)
+instead of POSIX syscalls; `#pe_import` adds an import from any DLL (below).
 
 ### Cross-Building for Windows
 
@@ -10427,6 +10427,47 @@ read argv through R15, not through RSP.
 ⚠ **Re-running a test under one name is not a verification on Darwin.** Any check of entry
 alignment there has to sweep argv0 length and environment size; the recipe is in the header
 of `tests/gates/codegen/call_site_stack_alignment.sh`.
+
+### Importing from a DLL: `#pe_import`
+
+`#pe_import("<dll>", "<name>")` puts `<name>` from `<dll>` in a PE image's import table: the
+Windows loader loads the DLL and binds the import before the program's first line runs.
+
+```cyrius
+#pe_import("user32.dll", "CharUpperA")
+#pe_import("ws2_32.dll", "htons")
+```
+
+- **Each DLL a program names gets its own import descriptor** (its own IAT / ILT run) — any DLL,
+  not only the five the syscall reroutes use. The DLL is matched as Windows matches one: ASCII
+  case is ignored, and a name with no `.` is that name + `.dll`. So `KERNEL32.DLL` and `kernel32`
+  are kernel32.dll's descriptor, `WS2_32` is the ws2_32.dll one a socket reroute uses, and
+  `USER32`, `user32.dll` and `User32.DLL` are one descriptor, named as first written.
+  `foo.bar` and `foo.bar.dll` are two DLLs.
+- **A name imported twice from one DLL is one entry** — two `#pe_import` lines, or a `#pe_import`
+  of a name a reroute imports too (`WriteFile`, `GetCurrentProcessId`, …), which then share one
+  slot, whichever comes first.
+- **Refused at compile time, by name (rc 1):** one name from two DLLs — two `#pe_import` lines,
+  or a `#pe_import` and a reroute's import (refused at the call); export names are
+  case-sensitive, so `writefile` is another name — an empty DLL or import name, a NUL byte in
+  either, a DLL past 59 beside the five (64 descriptors), and any `#pe_import` under
+  `CYRIUS_TARGET_EFI=1` (UEFI resolves no DLL imports):
+
+```text
+error:<source>:2:28: #pe_import("kernel32.dll", "WriteFile"): already imported from user32.dll; a name is imported from one DLL
+error:<source>:2:25: this call imports WriteFile from kernel32.dll, which #pe_import imports from user32.dll; a name is imported from one DLL
+error:<source>:1:12: #pe_import("user32.dll", "MessageBoxA"): UEFI resolves no DLL imports (CYRIUS_TARGET_EFI=1)
+```
+
+- **Off a PE** (Linux, macOS, aarch64, agnos, cx) the line is read and ignored.
+
+An import gives the program no name to call: reach the function through the slot the loader bound
+(walk this image's import directory from `GetModuleHandleA(NULL)`, `syscall(0xF013, 0)`) or through
+`GetProcAddress` (`syscall(0xF014, hmod, name)`), and call it with `callptr` —
+`tests/tcyr/crossos/pe_import_dll_honoured.tcyr` does both. ⚠ Through 6.7.19 the DLL argument was
+ignored: every name went under kernel32.dll at rc 0, so a user32 import kept the program from
+loading on Windows (exit 0xC0000139, STATUS_ENTRYPOINT_NOT_FOUND), and a name imported twice took
+two slots (the user's decision D13, 2026-12-13; CHANGELOG [6.7.20]).
 
 ### Limitations
 

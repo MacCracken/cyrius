@@ -162,8 +162,9 @@ var _pe_imp_buf_pos        = 0;
 # map a flat imp_idx → its physical IAT slot. kernel32 MUST be id 0:
 # ExitProcess is imp_idx 0 and EEXIT hardcodes IAT slot 0, so kernel32
 # (id 0) is laid out first → ExitProcess stays at physical slot 0.
-# DLL ids: 0=kernel32, 1=shell32, 2=dxgi, 3=bcryptprimitives, 4=ws2_32. With a single
-# DLL the grouped layout is byte-identical to the old hardcoded path.
+# DLL ids: 0=kernel32, 1=shell32, 2=dxgi, 3=bcryptprimitives, 4=ws2_32 (the reroutes' five), then
+# 5, 6, … for each other DLL a `#pe_import` names, in the order first named (`_pe_udll`). With a
+# single DLL the grouped layout is byte-identical to the old hardcoded path.
 var _pe_imp_dll[256];            # imp_idx → dll_id (u8 per slot)
 var _pe_pending_imp_dll[256];    # pending_idx → dll_id (u8 per slot)
 var _pe_iat_pos[256];            # imp_idx → physical IAT/ILT slot (u64 per slot)
@@ -172,9 +173,15 @@ var _pe_dll_first[64];           # descriptor_idx → first physical slot (u64 p
 var _pe_dll_id_used[64];         # descriptor_idx → dll_id of that descriptor
 var _pe_dll_name_off[64];        # descriptor_idx → name offset within dll-name region
 var _pe_dll_count          = 0;  # number of distinct DLLs actually imported from
+# The DLLs `#pe_import` names beyond the five: dll id 5 + k is `_pe_udll[k]`, its name as first
+# written (a pointer into the string pool). 59 of them, so with the five the 64 descriptor slots
+# above hold every DLL a program can name. CHANGELOG [6.7.20]
+var _pe_udll[59];
+var _pe_udll_count         = 0;
 
 # DLL id → name string. kernel32 is the default/fallback (id 0).
 fn _pe_dll_name(id): i64 {
+    if (id >= 5) { return L64(&_pe_udll + (id - 5) * 8); }
     if (id == 1) { return "shell32.dll"; }
     if (id == 2) { return "dxgi.dll"; }
     if (id == 3) { return "bcryptprimitives.dll"; }
@@ -267,9 +274,8 @@ fn _pe_imp_add(name): i64 {
 # what order `#pe_import` directives appeared in source.
 #
 # Layout mirrors the main imports registry (~700 B globals). A
-# `#pe_import` symbol resolves against kernel32.dll: the handler in
-# parse/stmt.cyr does not read the DLL argument, so its pending dll id
-# stays 0.
+# `#pe_import` symbol is queued with the dll id of the DLL it names
+# (`_pe_user_import`); a name is queued once, from one DLL.
 
 var _pe_pending_imp_buf[512];     # 4096 B (512 i64 slots) packed C-strings; bounded in _pe_pending_imp_add
 var _pe_pending_imp_offs[256];    # 256 entries (256 i64 slots); bounded in _pe_pending_imp_add
@@ -296,7 +302,9 @@ var _pe_pending_imp_pos   = 0;
 # writes its future imp_idx to `idx_addr`. The one point for the EFI-mode guard: UEFI firmware
 # has no kernel32, so a kernel32-rerouted syscall under `_TARGET_EFI_APPLICATION == 1` is a
 # compile-time error, not an unresolvable IAT reference. A non-kernel32 import in EFI mode is a
-# different error class, not raised here.
+# different error class, not raised here. A name a `#pe_import` line queued already is that
+# entry (its imp_idx), or — named from another DLL there — refused (`_pe_imp_clash`), the user's
+# D13: a name is imported from one DLL. CHANGELOG [6.7.20]
 fn _pe_register_import(S, idx_addr, name, dll_id): i64 {
     if (dll_id == 0) {
         if (_TARGET_EFI_APPLICATION == 1) {
@@ -307,6 +315,12 @@ fn _pe_register_import(S, idx_addr, name, dll_id): i64 {
             _ew("' not available in EFI mode (CYRIUS_TARGET_EFI=1)\n", 50);
             _die(1);
         }
+    }
+    var have = _pe_imp_dll_of(name);
+    if (have >= 0) {
+        if (have != dll_id) { _pe_imp_clash(S, name, dll_id, have); }
+        S64(idx_addr, 1 + _pe_qi);   # ExitProcess (`_pe_qi` -1) is imp_idx 0
+        return 0;
     }
     S64(idx_addr, 1 + _pe_pending_imp_count);
     store8(&_pe_pending_imp_dll + _pe_pending_imp_count, dll_id);
@@ -751,11 +765,10 @@ fn _pe_ens(S, id): i64 {
 # Import `id`'s imp_idx, for the IAT-reference fixup; 0 if no `_pe_ens` registered it.
 fn _pe_ix(id): i64 { return L64(&_pe_imp_ids + id * 8); }
 
-# Called from `parse/stmt.cyr`'s `#pe_import("dll", "symbol")` handler
-# with `name` pointing at the NUL-terminated symbol string inside
-# str_data. Appends the name to the pending buffer; `_pe_layout`
-# iterates the buffer and forwards each entry to `_pe_imp_add`
-# after placing `ExitProcess` at imp_idx=0.
+# Appends the NUL-terminated `name` to the pending buffer (its dll id is
+# stored by the caller: `_pe_user_import`, `_pe_register_import`);
+# `_pe_layout` iterates the buffer and forwards each entry to
+# `_pe_imp_add` after placing `ExitProcess` at imp_idx=0.
 fn _pe_pending_imp_add(S, name): i64 {
     # the PE import-registry bounds bug (v6.1.38): bounds-check (see _pe_imp_add). _pe_pending_imp_offs is 256
     # i64 slots and _pe_pending_imp_buf holds 4096 bytes; an unbounded run of
@@ -783,6 +796,180 @@ fn _pe_pending_imp_add(S, name): i64 {
     store8(&_pe_pending_imp_buf + _pe_pending_imp_pos + i, 0);
     _pe_pending_imp_pos = _pe_pending_imp_pos + i + 1;
     _pe_pending_imp_count = _pe_pending_imp_count + 1;
+    return 0;
+}
+
+# ================================================================
+# `#pe_import("<dll>", "<name>")` — the user's imports (the user's D13, 2026-12-13)
+# ================================================================
+# `<name>` is imported from `<dll>`: each DLL a program names gets its own import descriptor (and
+# its own IAT / ILT run). The DLL is matched as Windows matches one — ASCII case ignored, and a
+# name with no `.` is that name + `.dll` — against the reroutes' five first (`KERNEL32.DLL` and
+# `ws2_32` are those descriptors), then against the DLLs named so far; a new one takes the next
+# id. A name imported again from its DLL is the one entry it has; from another DLL it is refused
+# by name, as is any import under CYRIUS_TARGET_EFI=1 (UEFI resolves no DLL imports) and a name
+# that is empty or holds a NUL byte (the loader cannot resolve either). Read only when the output
+# is a PE. Through 6.7.19 the DLL was skipped and every name went under kernel32.dll, so a
+# user32 import kept the program from loading. CHANGELOG [6.7.20]
+var _pe_qi = 0;   # `_pe_imp_dll_of`'s find: its pending index, or -1 for ExitProcess (imp_idx 0)
+var _pe_ui_dp = 0;   # the `#pe_import` being read: its DLL name and length,
+var _pe_ui_dl = 0;
+var _pe_ui_np = 0;   # and its symbol name and length (string-pool bytes)
+var _pe_ui_nl = 0;
+
+fn _pe_user_import(S, dti, sti): i64 {
+    if (_TARGET_PE == 0) { return 0; }
+    var dv = TOKVAL(S, dti);
+    var nv = TOKVAL(S, sti);
+    _pe_ui_dp = _lit_ptr(S, dv);
+    _pe_ui_dl = dv & 0xFFFFFFFF;
+    _pe_ui_np = _lit_ptr(S, nv);
+    _pe_ui_nl = nv & 0xFFFFFFFF;
+    if (_TARGET_EFI_APPLICATION == 1) {
+        return _pe_imp_refuse(S, dti, "UEFI resolves no DLL imports (CYRIUS_TARGET_EFI=1)", 0, 0);
+    }
+    if (_pe_ui_dl == 0) { return _pe_imp_refuse(S, dti, "the DLL name is empty", 0, 0); }
+    if (_cstr_len(_pe_ui_dp) != _pe_ui_dl) { return _pe_imp_refuse(S, dti, "the DLL name holds a NUL byte", 0, 0); }
+    if (_pe_ui_nl == 0) { return _pe_imp_refuse(S, sti, "the import name is empty", 0, 0); }
+    if (_cstr_len(_pe_ui_np) != _pe_ui_nl) { return _pe_imp_refuse(S, sti, "the import name holds a NUL byte", 0, 0); }
+    var dll = _pe_dll_find(_pe_ui_dp);
+    var have = _pe_imp_dll_of(_pe_ui_np);
+    if (have >= 0) {
+        if (have == dll) { return 0; }
+        return _pe_imp_refuse(S, sti, "already imported from ", _pe_dll_name(have),
+          "; a name is imported from one DLL");
+    }
+    if (dll < 0) {
+        if (_pe_udll_count >= 59) {
+            return _pe_imp_refuse(S, dti,
+              "a PE imports from at most 64 DLLs (59 beside kernel32, shell32, dxgi, bcryptprimitives, ws2_32)", 0, 0);
+        }
+        S64(&_pe_udll + _pe_udll_count * 8, _pe_ui_dp);
+        dll = 5 + _pe_udll_count;
+        _pe_udll_count = _pe_udll_count + 1;
+    }
+    store8(&_pe_pending_imp_dll + _pe_pending_imp_count, dll);
+    _pe_pending_imp_add(S, _pe_ui_np);
+    return 0;
+}
+
+# The dll id of DLL name `p` (NUL-terminated) — one of the five, or one `#pe_import` named — or -1.
+fn _pe_dll_find(p): i64 {
+    var id = 0;
+    while (id < 5 + _pe_udll_count) {
+        if (_pe_dll_eq(p, _pe_dll_name(id)) == 1) { return id; }
+        id = id + 1;
+    }
+    return 0 - 1;
+}
+
+# 1 when DLL names `a` and `b` name one DLL: equal with ASCII case ignored, or equal up to where
+# one ends and the other goes on with exactly `.dll` (any case) — when the one that ends holds no
+# `.` (the loader then reads it as `<name>.dll`).
+fn _pe_dll_eq(a, b): i64 {
+    var i = 0;
+    while (_pe_lc(load8(a + i)) == _pe_lc(load8(b + i))) {
+        if (load8(a + i) == 0) { return 1; }
+        i = i + 1;
+    }
+    if (load8(a + i) == 0) { if (_pe_dll_noext(a) == 1) { return _pe_dll_ext_at(b + i); } }
+    if (load8(b + i) == 0) { if (_pe_dll_noext(b) == 1) { return _pe_dll_ext_at(a + i); } }
+    return 0;
+}
+fn _pe_lc(c): i64 {
+    if (c >= 65) { if (c <= 90) { return c + 32; } }
+    return c;
+}
+# 1 when DLL name `p` holds no `.`.
+fn _pe_dll_noext(p): i64 {
+    var i = 0;
+    while (load8(p + i) != 0) {
+        if (load8(p + i) == 46) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+# 1 when `p` is exactly `.dll` (any case) and its NUL.
+fn _pe_dll_ext_at(p): i64 {
+    if (load8(p) != 46) { return 0; }
+    if (_pe_lc(load8(p + 1)) != 100) { return 0; }
+    if (_pe_lc(load8(p + 2)) != 108) { return 0; }
+    if (_pe_lc(load8(p + 3)) != 108) { return 0; }
+    if (load8(p + 4) != 0) { return 0; }
+    return 1;
+}
+
+# The dll id import `name` (NUL-terminated; export names are case-sensitive) is queued with, or -1
+# when it is not imported; its pending index in `_pe_qi` (-1 for ExitProcess, imp_idx 0, which
+# `_pe_layout` places from kernel32 in every image but a UEFI one).
+fn _pe_imp_dll_of(name): i64 {
+    _pe_qi = 0 - 1;
+    if (_TARGET_EFI_APPLICATION == 0) { if (_pe_cstr_eq(name, "ExitProcess") == 1) { return 0; } }
+    var i = 0;
+    while (i < _pe_pending_imp_count) {
+        if (_pe_cstr_eq(name, &_pe_pending_imp_buf + L64(&_pe_pending_imp_offs + i * 8)) == 1) {
+            _pe_qi = i;
+            return load8(&_pe_pending_imp_dll + i);
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+fn _pe_cstr_eq(a, b): i64 {
+    var i = 0;
+    while (load8(a + i) == load8(b + i)) {
+        if (load8(a + i) == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# `#pe_import`'s refusal at token `ti` (its DLL or its name string), from `_pe_ui_*`:
+# `#pe_import("<dll>", "<name>"): <why><what><tail>` — `what` a DLL name (printed escaped, as the
+# two names are) and `tail` a C-string, each or 0. It records the error and parsing goes on: no
+# panic latch, as for a failed `#assert` (the line was read whole).
+fn _pe_imp_refuse(S, ti, why, what, tail): i64 {
+    _had_error = 1;
+    var pk = _panic;
+    var sv = GTI(S);
+    STI(S, ti);
+    if (_err_once(S, (why * 31 + 7) * 8 + 4) == 1) {
+        _ew("error:", 6);
+        _err_head(S);
+        PRSTR(": #pe_import(\"");
+        _ew_msg(_pe_ui_dp, _pe_ui_dl);
+        PRSTR("\", \"");
+        _ew_msg(_pe_ui_np, _pe_ui_nl);
+        PRSTR("\"): ");
+        PRSTR(why);
+        if (what != 0) { _ew_msg(what, _cstr_len(what)); }
+        if (tail != 0) { PRSTR(tail); }
+        _ew("\n", 1);
+        _err_excerpt(S);
+    }
+    _panic = pk;
+    STI(S, sv);
+    return 0;
+}
+
+# A reroute's import `name` from DLL `dll` that a `#pe_import` line imported from DLL `have`:
+# refused at the call, by name (a name is imported from one DLL). CHANGELOG [6.7.20]
+fn _pe_imp_clash(S, name, dll, have): i64 {
+    _had_error = 1;
+    var pk = _panic;
+    if (_err_once(S, (name * 31 + 9) * 8 + 4) == 1) {
+        _ew("error:", 6);
+        _err_head(S);
+        PRSTR(": this call imports ");
+        PRSTR(name);
+        PRSTR(" from ");
+        PRSTR(_pe_dll_name(dll));
+        PRSTR(", which #pe_import imports from ");
+        _ew_msg(_pe_dll_name(have), _cstr_len(_pe_dll_name(have)));
+        PRSTR("; a name is imported from one DLL\n");
+        _err_excerpt(S);
+    }
+    _panic = pk;
     return 0;
 }
 
@@ -878,7 +1065,7 @@ fn _pe_layout(S): i64 {
     var dn = 0;
     var dnl = 0;
     _pe_dll_count = 0;
-    while (dll < 5) {   # v6.4.43: 5th DLL (ws2_32 id 4 — WSAStartup + Winsock); v6.2.12: 4th (bcryptprimitives id 3)
+    while (dll < 5 + _pe_udll_count) {   # the five, then each DLL a #pe_import named (CHANGELOG [6.7.20])
         dll_has = 0;
         first_phys = phys;
         k = 0;
