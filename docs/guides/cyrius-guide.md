@@ -10478,7 +10478,7 @@ Windows loader loads the DLL and binds the import before the program's first lin
 
 ```text
 error:<source>:2:28: #pe_import("kernel32.dll", "WriteFile"): already imported from user32.dll; a name is imported from one DLL
-error:<source>:2:25: this call imports WriteFile from kernel32.dll, which #pe_import imports from user32.dll; a name is imported from one DLL
+error:<source>:2:1: this call imports WriteFile from kernel32.dll, which #pe_import imports from user32.dll; a name is imported from one DLL
 error:<source>:1:12: #pe_import("user32.dll", "MessageBoxA"): UEFI resolves no DLL imports (CYRIUS_TARGET_EFI=1)
 ```
 

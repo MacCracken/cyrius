@@ -978,13 +978,15 @@ fn _pe_efi_refuse(S, name, dll): i64 {
 }
 
 # A reroute's import `name` from DLL `dll` that a `#pe_import` line imported from DLL `have`:
-# refused at the call, by name (a name is imported from one DLL). CHANGELOG [6.7.20]
+# refused at the call, by name (a name is imported from one DLL), headed at its `syscall` token —
+# the reroute runs with the cursor past the call's `)`. CHANGELOG [6.7.20]
 fn _pe_imp_clash(S, name, dll, have): i64 {
     _had_error = 1;
     var pk = _panic;
     if (_err_once(S, (name * 31 + 9) * 8 + 4) == 1) {
+        var ti = _sc_site_ti(S);
         _ew("error:", 6);
-        _err_head(S);
+        _err_head_at(S, ti);
         PRSTR(": this call imports ");
         PRSTR(name);
         PRSTR(" from ");
@@ -992,7 +994,7 @@ fn _pe_imp_clash(S, name, dll, have): i64 {
         PRSTR(", which #pe_import imports from ");
         _ew_msg(_pe_dll_name(have), _cstr_len(_pe_dll_name(have)));
         PRSTR("; a name is imported from one DLL\n");
-        _err_excerpt(S);
+        _err_excerpt_at(S, ti);
     }
     _panic = pk;
     return 0;

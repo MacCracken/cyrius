@@ -24,9 +24,10 @@
 #      written; WS2_32 joins the ws2_32.dll descriptor a reroute (WSAStartup) opened; `foo.bar` and
 #      `foo.bar.dll` are two DLLs (a name with a `.` gets no `.dll`).
 #   E  refused by name, rc 1, the message naming the directive: a name from two DLLs (two
-#      #pe_import lines; #pe_import then the write reroute, refused at the call; the reroute then
-#      #pe_import; ExitProcess from user32.dll); an empty DLL name; an empty import name; a NUL in
-#      either; any #pe_import under CYRIUS_TARGET_EFI=1 (UEFI resolves no DLL imports, D14).
+#      #pe_import lines; #pe_import then the write reroute, refused at the call — headed at its
+#      `syscall` token, at a line's start and inside an expression; the reroute then #pe_import;
+#      ExitProcess from user32.dll); an empty DLL name; an empty import name; a NUL in either; any
+#      #pe_import under CYRIUS_TARGET_EFI=1 (UEFI resolves no DLL imports, D14).
 #   F  the descriptor cap: 59 DLLs beside the five build (60 descriptors with kernel32), d<k>.dll
 #      importing f<k>; a 60th is refused by name.
 #   G  off a PE the directive is read and ignored: the axis-E clash and an empty name build and
@@ -34,10 +35,11 @@
 #
 # MUTATION LEDGER — measured 2026-12-13 (6.7.20 lane rpe, unit R1); the rows each one turns RED,
 # every other row GREEN:
-#   the compiler at 22830e640 (the handler skipping the DLL)     A B C1-C3 D1-D3 E1-E9 F F60 (G green)
-#   `_pe_user_import` queues dll id 0 for every DLL              A B D1-D3 E1 E2 F
-#   `_pe_imp_dll_of` never finds a name (no dedupe, no clash)    C1-C3 D1 E1-E4
+#   the compiler at 22830e640 (the handler skipping the DLL)     A B C1-C3 D1-D3 E1-E9 (E2b too) F F60 (G green)
+#   `_pe_user_import` queues dll id 0 for every DLL              A B D1-D3 E1 E2 E2b F
+#   `_pe_imp_dll_of` never finds a name (no dedupe, no clash)    C1-C3 D1 E1-E4 (E2b too)
 #   `_pe_dll_eq` compares bytes (case kept, no `.dll` rule)      C1 D1 D2
+#   `_pe_imp_clash` heads at the cursor, past the call's `)` (R2)  E2 E2b
 #   `_pe_layout` walks the five built-in ids only                A B D1 D3 F
 # Exit 77 = could not run (the SKIP protocol).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: pe_import_dll_honoured: cannot resolve ROOT"; exit 1; }
@@ -174,7 +176,9 @@ want d3 "D3 (foo.bar is not foo.bar.dll)" '=kernel32.dll\nkernel32.dll!ExitProce
 pe e1 '#pe_import("user32.dll", "WriteFile")\n#pe_import("kernel32.dll", "WriteFile")\nsyscall(60, 0);\n'
 refused e1 "E1 (two #pe_import lines)" ':2:28: #pe_import("kernel32.dll", "WriteFile"): already imported from user32.dll; a name is imported from one DLL'
 pe e2 '#pe_import("user32.dll", "WriteFile")\nsyscall(1, 1, "hi\\n", 3);\nsyscall(60, 0);\n'
-refused e2 "E2 (#pe_import, then the reroute)" 'this call imports WriteFile from kernel32.dll, which #pe_import imports from user32.dll; a name is imported from one DLL'
+refused e2 "E2 (#pe_import, then the reroute)" ':2:1: this call imports WriteFile from kernel32.dll, which #pe_import imports from user32.dll; a name is imported from one DLL'
+pe e2b '#pe_import("user32.dll", "WriteFile")\nvar n = syscall(1, 1, "hi\\n", 3) + 1;\nsyscall(60, 0);\n'
+refused e2b "E2b (the reroute inside an expression)" ':2:9: this call imports WriteFile from kernel32.dll, which #pe_import imports from user32.dll'
 pe e3 'syscall(1, 1, "hi\\n", 3);\n#pe_import("user32.dll", "WriteFile")\nsyscall(60, 0);\n'
 refused e3 "E3 (the reroute, then #pe_import)" ':2:26: #pe_import("user32.dll", "WriteFile"): already imported from kernel32.dll'
 pe e4 '#pe_import("user32.dll", "ExitProcess")\nsyscall(60, 0);\n'
@@ -217,6 +221,6 @@ else
 fi
 
 echo "$pass passed, $fail failed"
-[ "$pass" -ge 20 ] || { echo "FAIL: pe_import_dll_honoured: only $pass rows passed (floor 20)"; exit 1; }
+[ "$pass" -ge 21 ] || { echo "FAIL: pe_import_dll_honoured: only $pass rows passed (floor 21)"; exit 1; }
 [ "$fail" = 0 ] || { echo "FAIL: pe_import_dll_honoured"; exit 1; }
 echo "PASS: pe_import_dll_honoured — each DLL #pe_import names is its own descriptor; one entry per name; clashes, empty / NUL names and EFI refused by name"
