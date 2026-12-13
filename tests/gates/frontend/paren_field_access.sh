@@ -566,8 +566,28 @@ crc=0; "$CC" < "$T/QS2.cyr" > "$T/QS2.bin" 2> "$T/QS2.err" || crc=$?
 if [ "$crc" -eq 0 ] && [ "$(grep -c '^warning' "$T/QS2.err" || true)" -eq 1 ] \
    && grep -qF "warning:<source>:7:48: #must_use result of 'St.chk' is discarded" "$T/QS2.err"; then ok "QS2 a discarded (s).chk(x); still warns"
 else bad "QS2 (s).chk(x);: rc $crc: $(grep -E '^(warning|error)' "$T/QS2.err" | head -3 | tr '\n' '|')"; fi
+# QS3 (the 6.7.20 fe review): the `?` tail is taken only by a chain ENDING at a method call. A call-free field read
+# through parentheses followed by `?` stays refused as in 6.7.19 (6.7.15's D60: a field read alone is not a statement):
+# `(s).a?;`, `(*p).a?;`, `(mkq()).a?;`, `(s).t.b?;`, and `(s).me().a?;` (a field read after the call) — each "expected
+# ';', got '?'" at its `?`. The first QS1 commit took the tail for any chain: all five built (rc 0) and the value-form
+# `?` read the field's word as a Result pointer (SIGSEGV). Measured: CYCC = the lane's cycc before the fix -> QS3 RED
+# (x86_64, pe).
+printf '%s\n' 'include "lib/result.cyr"' 'struct Tq { b; }' 'struct Sq { a; t: Tq; }' 'impl Sq {' \
+  '    fn me(self): *Sq { return self; }' '}' 'fn mkq(): Sq { var s: Sq; s.a = 1; return s; }' \
+  'fn q1(x): Result { var s: Sq; s.a = 1; (s).a?; return Ok(4); }' \
+  'fn q2(x): Result { var s: Sq; var p: *Sq = &s; (*p).a?; return Ok(4); }' \
+  'fn q3(x): Result { (mkq()).a?; return Ok(4); }' \
+  'fn q4(x): Result { var s: Sq; s.t.b = 1; (s).t.b?; return Ok(4); }' \
+  'fn q5(x): Result { var s: Sq; s.a = 1; (s).me().a?; return Ok(4); }' \
+  'var t, v = q1(0);' 'syscall(60, v);' > "$T/QS3.cyr"
+refused QS3 "<source>:8:45: expected ';', got '?'" "(s).a?; (*p).a?; (mkq()).a?; (s).t.b?; (s).me().a?; stay refused" 5
+for leg in $(legs); do
+    for at in 9:54 10:29 11:49 12:50; do
+        grep -qF "error:<source>:$at: expected ';', got '?'" "$T/QS3.$leg.err" || bad "QS3 ($leg): no refusal at $at"
+    done
+done
 
-FLOOR=78   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1 QS2
+FLOOR=79   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS3
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
-echo "PASS: $G — $rows rows: a .field / .m() after parentheses around a struct value reads it as unwrapped (D24 (a)), a non-struct / a store / a top-level struct result refused once by name; a parenthesised assignment destination refused once by name (D19); a call-free field-read statement through parentheses refused once by name (D60); a known &f callee's *S read through the wrap; a subscript store through parentheses refused once in the read's words (D22); a postfix \`?\` on a parenthesised method-call statement propagates ($skips legs skipped)"
+echo "PASS: $G — $rows rows: a .field / .m() after parentheses around a struct value reads it as unwrapped (D24 (a)), a non-struct / a store / a top-level struct result refused once by name; a parenthesised assignment destination refused once by name (D19); a call-free field-read statement through parentheses refused once by name (D60); a known &f callee's *S read through the wrap; a subscript store through parentheses refused once in the read's words (D22); a postfix \`?\` on a parenthesised method-call statement propagates, on a field read stays refused ($skips legs skipped)"
