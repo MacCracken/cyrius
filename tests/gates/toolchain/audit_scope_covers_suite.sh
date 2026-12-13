@@ -88,9 +88,10 @@ chmod +x "$WORK/cyrius"
 
 # ── axis 2: ⭐ NON-VACUOUS — adding one bad file TWO LEVELS DOWN must move the fmt count ──
 # ⚠ Three things this gate cannot do, each learned the hard way on its own earlier versions:
-#   1. It cannot assert "audit passes". `cyrius audit` already fails in this repo BY DESIGN —
-#      cycc's `main*.cyr` forks are deliberately not cyrfmt-clean (documented residual since
-#      v6.4.78) — and the OLD un-widened audit failed with the identical message.
+#   1. It cannot assert "audit passes" — the OLD un-widened audit passed too. Until 6.7.20 the
+#      tree itself failed the fmt stage (src/main.cyr's predefine ladder, a residual since
+#      v6.4.78), and BASE > 0 below leaned on that file; 6.7.20 formatted it, so the copy now
+#      carries its own mis-formatted SEED one level down (programs/) and BASE counts it.
 #   2. It cannot grep the whole transcript for the probe's name. The first version did, and the
 #      match came from `cyrius audit`'s own TEST stage failing an invalid `.tcyr` — so the gate
 #      passed with the recursive descent deliberately removed, measuring the test runner rather
@@ -111,6 +112,12 @@ fmt_total() {   # named-lines + the "… and N more" remainder, from an audit tr
 }
 
 # ⚠ 6.6.5 — no probe in BASE: the strip above has already removed any stale one from the COPY.
+# 6.7.20 — the SEED: BASE must be > 0 for a +1 to be told from a blind fmt section (no lines read
+# as 0 failing files), and the tree is cyrfmt-clean now, so the copy is given one mis-formatted
+# file of its own, in a directory the walker reads without descending. CHANGELOG [6.7.20]
+SEED="$T/programs/_audit_scope_seed.cyr"
+[ -d "$T/programs" ] || fail "programs/ is missing from the scratch tree — the seed has nowhere to go"
+printf 'fn _ass_seed(a): i64 {\n        return a;\n}\n' > "$SEED" || fail "could not write the seed into the scratch tree"
 set +e
 ( cd "$T" && "$WORK/cyrius" audit > "$WORK/base.out" 2>&1 )
 set -e
@@ -123,7 +130,7 @@ for d in tests benches fuzz; do
 done
 
 BASE=$(fmt_total "$WORK/base.out")
-[ "$BASE" -gt 0 ] || fail "axis 2 setup: the fmt stage reported 0 failing files, so a +1 delta cannot be measured — the section markers or the cap wording changed and this gate is blind"
+[ "$BASE" -gt 0 ] || fail "axis 2 setup: the fmt stage reported 0 failing files with the seed planted, so a +1 delta cannot be measured — the section markers or the cap wording changed and this gate is blind"
 
 cat > "$PROBE" <<'PROBE_EOF'
 # valid but deliberately mis-formatted probe for audit_scope_covers_suite.
