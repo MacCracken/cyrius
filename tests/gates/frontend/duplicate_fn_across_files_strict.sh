@@ -153,6 +153,11 @@ mkdir -p "$W/bin" "$W/home/bin" "$W/home/versions/$PIN" "$W/rt"
 cp "$W/cyrius.bin" "$W/bin/cyrius" && chmod +x "$W/bin/cyrius"
 ln -s "$CC" "$W/home/bin/cycc"
 cp -R "$ROOT/lib" "$W/home/versions/$PIN/lib"
+# ... and the slot the tree's cycc itself falls back to for a `lib/` include its project does not hold
+# (`_VERSION_TOOLCHAIN`, the tree's VERSION — M4's module includes lib/syscalls.cyr from a project with no
+# lib/). With only the pin's slot staged, M4 went red at every version bump that moved VERSION off PIN.
+TV=$(cat "$ROOT/VERSION")
+[ "$TV" = "$PIN" ] || { mkdir -p "$W/home/versions/$TV" && cp -R "$ROOT/lib" "$W/home/versions/$TV/lib"; }
 cy() { env PATH="$W/bin:$PATH" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 CYRIUS_NO_WARN_PIN_DRIFT=1 TMPDIR="$W/rt" "$@"; }
 x=$FAIL
 RC=0; cy bash "$REPRO" > "$W/repro.out" 2>&1 || RC=$?
