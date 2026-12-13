@@ -466,9 +466,6 @@ fn cmd_lib_sync(): i64 {
         if (missing > 0) {
             _ew("  snapshot: ");
             sys_write(STDERR_FD, src_dir, strlen(src_dir));
-            # 68, not 66: the em-dash is THREE UTF-8 bytes. A short count here
-            # silently truncates the tail of the message (this one lost ".\n" on
-            # first write) — the `ERR_MSG` hardcoded-length class.
             _ew("\n  nothing was dropped silently — fix the declaration or the pin.\n");
             return 1;
         }
