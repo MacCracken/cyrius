@@ -154,7 +154,16 @@ fn _blk_open(S, p0, he): i64 {
     }
     var pb = _panic;
     ERR_EXPECT(S, 13);
-    if (pb == 0) { _panic = 0; }   # reported where the body starts, nothing stepped: in sync
+    if (pb == 0) { _blk_said(S); }   # reported where the body starts, nothing stepped: in sync
+    return 0;
+}
+# The no-`{` refusal above, in sync: the latch cleared, and the body's "unexpected X" at the same token marked said
+# (`_err_dup_at`, ERR's identity 1). A token that begins no statement (`if (c) ) ..`, `else ,`, `while (c) #io ..`)
+# was reported twice — "expected '{', got ')'" and "unexpected ')'" — the second by the one-statement body.
+# CHANGELOG [6.7.20]
+fn _blk_said(S): i64 {
+    _panic = 0;
+    _err_dup_at(GTI(S), 1);
     return 0;
 }
 # 1 = the cursor is short of its header's end `he` — a `{`, or the token after its `)` — with only header tokens

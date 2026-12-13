@@ -701,6 +701,39 @@ ${TAIL}" "error:<source>:5:9: undefined variable 'qq' (missing include or enum?)
 error:<source>:5:21: expected '{', got identifier 'y'
 error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
 
+# R16-R20 — 6.7.20 (met in the dprop lane): A BODY WITH NO `{` WHOSE FIRST TOKEN BEGINS NO STATEMENT IS ONE ERROR.
+# "expected '{', got ')'" and then the one-statement body's own "unexpected ')'" at the same token: `if (c) ) ..`,
+# `else ,`, `while (c) #io ..`. The no-`{` refusal marks that report said (`_blk_said`, src/frontend/parse/ctrl.cyr),
+# so the body's repeat is swallowed, the statement resynced, and the next statement's error still reported.
+# MUTATION (6.7.20, the scratch-copy procedure above): `_blk_said` without its `_err_dup_at` -> RED R16-R20 on every
+# leg (25: the second "unexpected" line).
+row R16 "a no-{ body opening with )" "${PA}    if (y == 1) ) y = 1;
+    y = zz8;
+${TAIL}" "error:<source>:5:17: expected '{', got ')'
+error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
+
+row R17 "an else body opening with ," "${PA}    if (y == 1) { y = 1; } else , y = 2;
+    y = zz8;
+${TAIL}" "error:<source>:5:33: expected '{', got ','
+error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
+
+row R18 "a while body opening with an attribute" "${PA}    while (y == 1) #io y = 1;
+    y = zz8;
+${TAIL}" "error:<source>:5:20: expected '{', got #io
+error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
+
+row R19 "a classic for body opening with ]" "${PA}    for (var i = 0; i < 3; i = i + 1) ] y = i;
+    y = zz8;
+${TAIL}" "error:<source>:5:39: expected '{', got ']'
+error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
+
+row R20 "a top-level if body opening with ), after the first statement" 'var y = 0;
+y = 1;
+if (y == 1) ) y = 2;
+syscall(60, zz8);
+' "error:<source>:3:13: expected '{', got ')'
+error:<source>:4:13: undefined variable 'zz8' (missing include or enum?)"
+
 # U — 6.7.16 (issues/archived/2026-10-19-top-level-uninitialized-struct-refusal-leaves-name-unregistered.md): `var c: S;` AT
 # TOP LEVEL after the first statement (an uninitialized struct or vector, which only a fn's frame holds) IS REFUSED
 # IN SYNC AND DECLARES `c` AS REPORTED. PARSE_VAR's arm latched with no mark — the resync skipped the next statement
