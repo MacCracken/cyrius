@@ -6398,7 +6398,11 @@ not pin, and with only the pinned slot installed the self-check failed `cannot o
 lib/vec.cyr`. A consumer whose build fails on a leaf it
 never declared gets the remedy under the error — `hint: '<name>' is defined by stdlib leaf
 '<leaf>' — add it to [deps] stdlib in cyrius.cyml`; see
-[ecosystem-migration.md](../development/ecosystem-migration.md) § 6.6.18.
+[ecosystem-migration.md](../development/ecosystem-migration.md) § 6.6.18. The remedy follows where
+the failing compile's stdlib came from (6.7.20): a test / bench / fuzz unit's hint says `add it to
+[test] stdlib in cyrius.cyml (or to [deps] stdlib if the program calls it too)`, and a compile that
+prepends no stdlib (`[build] test_standalone`, `--no-deps`) says `include it in the file`; a leaf
+the compile already prepends (its `[test]` leaves included) gets no hint.
 
 ```toml
 # cyrius.cyml

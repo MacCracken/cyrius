@@ -18,6 +18,9 @@
 #   2  a peer's symbol is credited to its DISPATCHER: SYS_MMAP -> `syscalls`, never a per-arch peer
 #   3  no false advice: a name no stdlib leaf defines gets no hint
 #   4  anti-vacuous: with `chrono` declared the same build succeeds and prints no hint
+#   5  the source repo's own lib/ is the one it names (6.7.19)
+#   6-10 the remedy follows the compile's stdlib: [test] stdlib for a test / bench unit, an include
+#      under [build] test_standalone; a leaf the compile prepends gets none (6.7.20)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -91,5 +94,56 @@ echo "$OE" | grep -q "^hint: 'zz_tree_only_fn' is defined by stdlib leaf 'zz_tre
     || fail "axis 5: in the source repo the tree's own lib/ leaf was not named: $(echo "$OE" | grep -i 'hint\|undefined' | head -4)"
 echo "$OE" | grep -q "^hint: 'clock_now_ns'" && fail "axis 5: in the source repo a name only the pinned store defines got advice: $(echo "$OE" | grep '^hint:')"
 
-echo "PASS: build_undefined_leaf_hint (a failed build names the stdlib leaf for each undefined name, dispatcher not peer, no advice for unknown names, silent on success; the source repo's own lib/ is the one it names)"
+# axes 6-10 (6.7.20): the remedy follows where the failing compile's stdlib came from. A test /
+# bench / fuzz unit takes a test-only leaf from [test] stdlib, and a compile that prepends none
+# ([build] test_standalone) needs an include; 6.7.19 said "add it to [deps] stdlib" for both. Its
+# in-scope check read the [deps] list as what the compile saw: under test_standalone a leaf [deps]
+# declares got no hint at all, and in a test unit a leaf [test] stdlib already prepends got "add it".
+# Met on a fresh `cyrius port` (its .bcyr, with no bench in [test] stdlib). RED against the 6.7.19
+# CLI: axes 6, 7, 8, 9 and 10.
+tproj() {  # tproj <dir> <[build] extra line> <[deps] stdlib> <[test] stdlib, or -> <ext> <body>
+    d="$W/$1"; mkdir -p "$d/src" "$d/tests"
+    printf '[package]\nname = "tp"\nversion = "0.1.0"\ncyrius = "%s"\n\n[build]\nentry = "src/main.cyr"\n%s\n\n[deps]\nstdlib = [%s]\n' \
+        "$VER" "$2" "$3" > "$d/cyrius.cyml"
+    if [ "$4" != - ]; then printf '\n[test]\nstdlib = [%s]\n' "$4" >> "$d/cyrius.cyml"; fi
+    printf '%b\n' "$6" > "$d/tests/t.$5"
+    echo "$d"
+}
+verb() { ( cd "$1" && CYRIUS_HOME="$HOMEDIR" CYRIUS_RESOLVED=1 "$CLI" "$2" "tests/t.$3" 2>&1 ); }
+TREM="add it to \[test\] stdlib in cyrius.cyml (or to \[deps\] stdlib if the program calls it too)$"
+SREM="include it in the file (this compile prepends no stdlib: \[build\] test_standalone, --no-deps or a bare-metal target)$"
+
+T6=$(tproj t6 '' '"string"' - tcyr 'var t = clock_now_ns();\nsyscall(60, 0);')
+rc=0; O6=$(verb "$T6" test tcyr) || rc=$?
+[ "$rc" -ne 0 ] || fail "axis 6 premise: the test compiled without chrono"
+echo "$O6" | grep -q "^hint: 'clock_now_ns' is defined by stdlib leaf 'chrono' — $TREM" \
+    || fail "axis 6: a test unit's hint does not name [test] stdlib: $(echo "$O6" | grep '^hint:' | head -2)"
+
+T7=$(tproj t7 '' '"string"' '"assert"' bcyr 'var b = bench_new("n");\nbench_report(b);\nsyscall(60, 0);')
+rc=0; O7=$(verb "$T7" bench bcyr) || rc=$?
+[ "$rc" -ne 0 ] || fail "axis 7 premise: the bench compiled without the bench leaf"
+echo "$O7" | grep -q "^hint: 'bench_new' is defined by stdlib leaf 'bench' — $TREM" \
+    || fail "axis 7: a bench unit's hint does not name [test] stdlib: $(echo "$O7" | grep '^hint:' | head -2)"
+
+T8=$(tproj t8 'test_standalone = true' '"string"' - tcyr 'include "lib/syscalls.cyr"\nvar t = clock_now_ns();\nsyscall(60, 0);')
+rc=0; O8=$(verb "$T8" test tcyr) || rc=$?
+[ "$rc" -ne 0 ] || fail "axis 8 premise: the standalone test compiled without chrono"
+echo "$O8" | grep -q "^hint: 'clock_now_ns' is defined by stdlib leaf 'chrono' — $SREM" \
+    || fail "axis 8: a standalone test's hint does not say to include the leaf: $(echo "$O8" | grep '^hint:' | head -2)"
+
+T9=$(tproj t9 'test_standalone = true' '"string", "chrono"' - tcyr 'include "lib/syscalls.cyr"\nvar t = clock_now_ns();\nsyscall(60, 0);')
+rc=0; O9=$(verb "$T9" test tcyr) || rc=$?
+[ "$rc" -ne 0 ] || fail "axis 9 premise: the standalone test compiled (the [deps] leaf is not prepended there)"
+echo "$O9" | grep -q "^hint: 'clock_now_ns' is defined by stdlib leaf 'chrono' — $SREM" \
+    || fail "axis 9: a standalone test lost the hint for a leaf [deps] declares: $(echo "$O9" | grep -i 'hint\|undefined' | head -3)"
+
+# A name only another target's peer of the dispatcher defines: the leaf IS prepended ([test]
+# stdlib), so "add it" would be wrong advice — the in-scope rule axis 4's build relies on.
+T10=$(tproj t10 '' '"string"' '"syscalls"' tcyr 'var t = sys_self_exe_w(0, 0);\nsyscall(60, 0);')
+rc=0; O10=$(verb "$T10" test tcyr) || rc=$?
+[ "$rc" -ne 0 ] || fail "axis 10 premise: sys_self_exe_w resolved on this target"
+echo "$O10" | grep -q "undefined function 'sys_self_exe_w'" || fail "axis 10 premise: no undefined sys_self_exe_w: $(echo "$O10" | tail -3)"
+echo "$O10" | grep -q "^hint:" && fail "axis 10: a leaf [test] stdlib already prepends got advice: $(echo "$O10" | grep '^hint:')"
+
+echo "PASS: build_undefined_leaf_hint (a failed build names the stdlib leaf for each undefined name, dispatcher not peer, no advice for unknown names, silent on success; the source repo's own lib/ is the one it names; a test / bench unit names [test] stdlib, a standalone test an include)"
 exit 0

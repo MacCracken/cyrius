@@ -483,7 +483,9 @@ fn _cc_undef_hints(path): i64 {
         str_builder_add_cstr(sb, nm);
         str_builder_add_cstr(sb, "' is defined by stdlib leaf '");
         str_builder_add_cstr(sb, own);
-        str_builder_add_cstr(sb, "' — add it to [deps] stdlib in cyrius.cyml\n");
+        str_builder_add_cstr(sb, "' — ");
+        _cc_hint_add_remedy(sb);
+        str_builder_add_cstr(sb, "\n");
         var m = str_data(str_builder_build(sb));
         sys_write(STDERR_FD, m, strlen(m));
         shown = shown + 1;
@@ -491,13 +493,26 @@ fn _cc_undef_hints(path): i64 {
     return 0;
 }
 
-# 1 when `lib/<leaf>.cyr` (or a member of `lib/<leaf>/`) is already in the auto-prepend list.
+# 1 when `lib/<leaf>.cyr` (or a member of `lib/<leaf>/`) is already in what THIS compile prepends:
+# the [deps] list and, for a test / bench / fuzz unit, its [test] leaves — nothing at all when it
+# prepends no stdlib (`_skip_deps`: --no-deps, `[build] test_standalone`). Through 6.7.19 it read
+# the [deps] list alone, so a standalone test silenced the hint for a leaf [deps] declares but the
+# compile never saw. CHANGELOG [6.7.20]
 fn _cc_hint_in_scope(leaf): i64 {
-    if (_dep_includes == 0) { return 0; }
+    if (_skip_deps == 1) { return 0; }
+    if (_cc_hint_incs_have(_dep_includes, leaf) == 1) { return 1; }
+    if (_test_scope == 1) { return _cc_hint_incs_have(_tc_cur_incs, leaf); }
+    return 0;
+}
+
+# 1 when the include list `incs` (a vec of `lib/...` paths, or 0) holds `lib/<leaf>.cyr` or a
+# member of `lib/<leaf>/`.
+fn _cc_hint_incs_have(incs, leaf): i64 {
+    if (incs == 0) { return 0; }
     var ll = strlen(leaf);
     var i = 0;
-    while (i < vec_len(_dep_includes)) {
-        var inc = vec_get(_dep_includes, i);
+    while (i < vec_len(incs)) {
+        var inc = vec_get(incs, i);
         i = i + 1;
         var il = strlen(inc);
         if (il >= ll + 5 && memeq(inc, "lib/", 4) == 1 && memeq(inc + 4, leaf, ll) == 1) {
@@ -506,6 +521,25 @@ fn _cc_hint_in_scope(leaf): i64 {
             if (c == 46 && il == ll + 8) { return 1; }
         }
     }
+    return 0;
+}
+
+# Add to `sb` the remedy a hint names, by where this compile's stdlib comes from: one that prepends
+# none needs the leaf included in the file; a test / bench / fuzz unit takes a test-only leaf from
+# [test] stdlib; a build, from [deps] stdlib. Through 6.7.19 every hint said "[deps] stdlib" — under
+# `[build] test_standalone` advice that changes nothing. CHANGELOG [6.7.20]
+fn _cc_hint_add_remedy(sb): i64 {
+    if (_skip_deps == 1) {
+        str_builder_add_cstr(sb, "include it in the file (this compile prepends no stdlib: ");
+        str_builder_add_cstr(sb, "[build] test_standalone, --no-deps or a bare-metal target)");
+        return 0;
+    }
+    if (_test_scope == 1) {
+        str_builder_add_cstr(sb, "add it to [test] stdlib in cyrius.cyml ");
+        str_builder_add_cstr(sb, "(or to [deps] stdlib if the program calls it too)");
+        return 0;
+    }
+    str_builder_add_cstr(sb, "add it to [deps] stdlib in cyrius.cyml");
     return 0;
 }
 
