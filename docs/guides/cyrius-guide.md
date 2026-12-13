@@ -11176,6 +11176,10 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
   `sock_set_recv_timeout` / `sock_set_send_timeout`
 - `sys_ppoll`, `sys_ioctl` and `sys_fstatat` link but decline -38 (6.7.9 — no agnos number is
   minted for them), so portable source that names them compiles without an `#ifdef`
+- `fstat` by fd and `access(2)`: agnos has neither, so `sys_fstat` and `sys_access` link and
+  decline -38 for every fd, path and mode (they answered -1 — EPERM — through 6.7.19; 6.7.20's
+  a5). A caller testing `< 0` / `!= 0` reads "absent" either way; stat a PATH with `sys_stat` /
+  `sys_lstat` (`tests/tcyr/crossos/agnos_unrouted_stubs_answer_enosys.tcyr`)
 - The `cyrius` CLI: built for agnos (6.6.17) it answers `version` and `help` only — its verbs
   run cycc as a child process through fork / execve / waitpid. Compile with `cycc` directly
 

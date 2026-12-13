@@ -891,7 +891,9 @@ peer is standalone, so these exist on no other target:
 
 The reverse direction (6.7.9): the agnos peer declares `sys_ioctl(fd, request, argp)` and
 `sys_fstatat(dirfd, path, buf, flags)` so portable source naming them compiles for agnos without
-an `#ifdef`; agnos has neither call, so both return -38, as its `sys_ppoll` does.
+an `#ifdef`; agnos has neither call, so both return -38, as its `sys_ppoll` does — and its
+`sys_fstat` (no fstat by fd) and `sys_access` (no access(2)), which answered -1 through 6.7.19
+(6.7.20's a5).
 
 ### sys.cyr (v6.1.28)
 

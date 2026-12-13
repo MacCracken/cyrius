@@ -186,7 +186,7 @@ fn main(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     # 6.6.10: a named SKIP on agnos, whose peer keeps its own ABI — the corpus cross-compile
     # ratchet (tests/gates/toolchain/tcyr_corpus_cross_compiles.sh). CHANGELOG [6.6.10]
-    var _agnos_skip = "  SKIP (agnos): sys_access is a -1 stub; sys_open/sys_unlink are length-carrying\n";
+    var _agnos_skip = "  SKIP (agnos): sys_access declines -38; sys_open/sys_unlink are length-carrying\n";
     sys_write(1, _agnos_skip, strlen(_agnos_skip));
     #endif
     #ifndef CYRIUS_TARGET_AGNOS

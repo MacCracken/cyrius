@@ -1516,28 +1516,31 @@ fn statfs_frsize(buf): i64 { return statfs_bsize(buf); }
 # are none. A fork-per-connection loop wants that, not the single-pid poll.
 fn sys_fork(): i64 { return syscall(SYS_FORK); }
 
-# agnos has NO fstat-by-fd syscall — the kernel exposes only path-based
-# `sys_stat`#33 (there is no fstat number in the 0–63 table). fd→stat in
-# ring 3 cannot be synthesized portably, so this peer fails closed (-1),
-# mirroring `sys_access` below. A --agnos consumer linking `sys_fstat`
-# then gets a defined "unsupported" answer instead of a `ud2`/SIGILL.
-#   TOCTOU note: aegis's O_NOFOLLOW-then-fstat path returns -1 here; on
-#   --agnos it must gate that path (#ifndef CYRIUS_TARGET_AGNOS) or fall
-#   back to path-based `sys_stat` with the race documented.
-#   UPGRADE PATH: if agnos ever dispatches an fstat-by-fd syscall, replace
-#   the body with `syscall(SYS_FSTAT, fd, statbuf)` + a SYS_FSTAT const.
-# (issue 2026-06-30-agnos-sys-fstat-peer.md.)
-fn sys_fstat(fd, statbuf): i64 { return 0 - 1; }
+# agnos has NO fstat-by-fd syscall — the kernel exposes only the path-based
+# `sys_stat`#33 / `sys_lstat`#102 (no fstat number in its table), and fd→stat
+# cannot be synthesized in ring 3. So this wrapper has no route and declines
+# with -ENOSYS (-38), as every agnos wrapper with no route does (sys_fstatat,
+# sys_ioctl, sys_ppoll, the guide's rule; 6.7.20's a5): a --agnos consumer
+# linking `sys_fstat` gets a defined "no such call here" instead of a
+# `ud2`/SIGILL, and `statbuf` is left as it was.
+#   TOCTOU note: an O_NOFOLLOW-then-fstat path gets -38 here; on --agnos it
+#   gates that path (#ifndef CYRIUS_TARGET_AGNOS) or falls back to the
+#   path-based `sys_lstat` / `sys_stat` with the race documented.
+#   UPGRADE PATH: if agnos ever dispatches an fstat-by-fd syscall, the body
+#   becomes `syscall(SYS_FSTAT, fd, statbuf)` + a SYS_FSTAT const.
+# (issue 2026-06-30-agnos-sys-fstat-peer.md.) CHANGELOG [6.7.20]
+fn sys_fstat(fd, statbuf): i64 { return 0 - 38; }
 
-# agnos has no access(2). sigil's ~20 call sites all probe TPM / IMA /
-# secureboot / cert paths with mode=0 (F_OK), none of which exist on
-# agnos, and treat !=0 as absent — so report absent for every probe.
-# `mode` is ignored (agnos has no ring-3 permission model). Fail-closed:
-# a security probe that cannot confirm presence must report absent.
-# UPGRADE PATH (consumer needing existence-true on agnos): strlen(path),
-# then `syscall(SYS_STAT, path, len, scratch) == 0 ? 0 : -1` with a
-# ≥STAT_BUFSZ scratch buffer. (issue 2026-06-21 C2.)
-fn sys_access(path, mode): i64 { return 0 - 1; }
+# agnos has no access(2), so this wrapper has no route and declines with
+# -ENOSYS (-38) for every path and every `mode`, as every agnos wrapper with
+# no route does (6.7.20's a5). No probe answers "present": sigil's F_OK probes
+# (TPM / IMA / secureboot / cert paths) test the answer with `< 0` / `== 0` /
+# `!= 0`, so each reads absent — fail-closed, as a security probe that cannot
+# confirm presence must. agnos has no ring-3 permission model to ask `mode` of.
+# UPGRADE PATH (a caller needing existence on agnos): `sys_stat(path,
+# strlen(path), scratch)` with a ≥STAT_BUFSZ scratch buffer, 0 when it is 0.
+# (issue 2026-06-21 C2.) CHANGELOG [6.7.20]
+fn sys_access(path, mode): i64 { return 0 - 38; }
 
 # Rename `old`→`new` within one filesystem (4-arg: a4 rides r10 §1a).
 fn sys_rename(old, oldlen, new, newlen): i64 { return syscall(SYS_RENAME, old, oldlen, new, newlen); }

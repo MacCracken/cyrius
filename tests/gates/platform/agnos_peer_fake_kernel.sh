@@ -76,6 +76,8 @@
 # /proc/self/cmdline arm restored (main_cx.cyr's agnos `_cx_cmdline_flags()`, _cmdline_read with
 # no agnos return) -> its first syscall is `sc 7 -100 …` (Linux openat's shape sent to agnos
 # open), no version is written and stdin is compiled; `--syntax-only` is ignored (C3, C4 FAIL).
+# 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
+# run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_peer_fake_kernel: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -1011,6 +1013,73 @@ elif CYRIUS_TARGET_AGNOS=1 "$CC" < "$rsrc" > "$T/rsr" 2> "$T/rsr.err"; then
 else
     echo "  FAIL: $rsrc did not build for agnos"; grep -E '^error' "$T/rsr.err" | head -3; fails=$((fails + 1))
 fi
+
+# ── axis 16 — the agnos wrappers with no route decline with -38 (6.7.20's a5) ──────────────────
+# agnos has no fstat-by-fd number and no access(2). Through 6.7.19 `sys_fstat` and `sys_access`
+# answered -1 — EPERM, "not permitted" — while the same peer's other wrappers with no route
+# (sys_fstatat, sys_ioctl, sys_ppoll, the mount API, the xattr family …) answered -38 and the guide
+# said -38 on agnos. S1: the filed repro verbatim, and its sys_access shape, run under the fake
+# kernel to exit 38 with no kernel call before the exit. S2: the agnos build of
+# tests/tcyr/crossos/agnos_unrouted_stubs_answer_enosys.tcyr, run whole under the cli mode, passes
+# every row. S3: every peer fn whose whole body is one `return 0 - N;` answers N = 38 (a floor of
+# 40 such stubs keeps the census from reading an empty match as green), so a new stub cannot copy a
+# -1 neighbour. Mutants measured: the 6.7.19 peer (both stubs at -1) -> S1 both exit 1, S2 3 passed /
+# 6 failed (each "got -1, expected -38"), S3 names sys_fstat and sys_access (S1 S1b S2 S3 FAIL);
+# sys_chdir alone at -1 -> S3 names it.
+echo "axis 16 — the agnos wrappers with no route decline with -38 (6.7.20's a5):"
+printf 'include "lib/syscalls.cyr"\nvar st[256];\nvar r = sys_fstat(0, &st);\nsyscall(SYS_EXIT, 0 - r);\n' > "$T/s1.cyr"
+printf 'include "lib/syscalls.cyr"\nvar r = sys_access("/nonexistent", 0);\nsyscall(SYS_EXIT, 0 - r);\n' > "$T/s1b.cyr"
+for s in s1 s1b; do
+    sl=S1; sw=sys_fstat
+    [ "$s" = s1b ] && sl=S1b && sw=sys_access
+    if CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/$s.cyr" > "$T/$s.bin" 2> "$T/$s.err"; then
+        chmod +x "$T/$s.bin"
+        "$T/sct" "$T/$s.bin" plain > "$T/$s.log" 2>&1 || true
+        check "$sl the filed repro ($sw) exits 38, with no kernel call before its exit" \
+            "exit 38 / 0" \
+            "$(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/$s.log") / $(awk '$1 == "sc" && $2 != 0 { c++ } END { print c + 0 }' "$T/$s.log")"
+    else
+        echo "  FAIL: the $sl repro did not build for agnos"; grep -E '^error' "$T/$s.err" | head -3; fails=$((fails + 1))
+    fi
+done
+usrc=tests/tcyr/crossos/agnos_unrouted_stubs_answer_enosys.tcyr
+un=$(awk '/^#ifdef CYRIUS_TARGET_AGNOS/ { on = 1; next } on && /^#endif/ { exit } on && /^assert(_[a-z]+)?\(/ { c++ } END { print c + 0 }' "$usrc")
+if [ "$un" -lt 9 ]; then
+    echo "  FAIL: only $un agnos assertions in $usrc (floor 9)"; fails=$((fails + 1))
+elif CYRIUS_TARGET_AGNOS=1 "$CC" < "$usrc" > "$T/uns" 2> "$T/uns.err"; then
+    chmod +x "$T/uns"
+    env -i "$T/sct" "$T/uns" cli > "$T/uns.log" 3> "$T/uns.out" 2>&1
+    check "S2 agnos_unrouted_stubs_answer_enosys.tcyr on agnos: every row passes, exit 0" \
+        "$un passed, 0 failed ($un total) / exit 0" \
+        "$(tail -1 "$T/uns.out") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/uns.log")"
+else
+    echo "  FAIL: $usrc did not build for agnos"; grep -E '^error' "$T/uns.err" | head -3; fails=$((fails + 1))
+fi
+# "name N" for every peer fn whose whole body (comments and blank lines aside) is `return 0 - N;`.
+awk '
+function flush() {
+    if (name != "" && nstmt == 1 && stmt ~ /^return 0 *- *[0-9]+;$/) {
+        v = stmt; sub(/^return 0 *- */, "", v); sub(/;$/, "", v); print name, v
+    }
+    name = ""; nstmt = 0; stmt = ""; infn = 0
+}
+/^fn [A-Za-z_0-9]+\(/ {
+    flush(); name = $2; sub(/\(.*/, "", name)
+    line = $0; sub(/^[^{]*\{/, "", line); sub(/#.*/, "", line)
+    if (line ~ /\}[[:space:]]*$/) {
+        sub(/\}[[:space:]]*$/, "", line); gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+        if (line != "") { nstmt = 1; stmt = line }
+        flush(); next
+    }
+    infn = 1; next
+}
+infn && /^\}/ { flush(); next }
+infn { line = $0; sub(/#.*/, "", line); gsub(/^[[:space:]]+|[[:space:]]+$/, "", line); if (line != "") { nstmt++; stmt = line } }
+' lib/syscalls_x86_64_agnos.cyr > "$T/stubs.txt"
+s38=$(awk '$2 == 38 { c++ } END { print c + 0 }' "$T/stubs.txt")
+sbad=$(awk '$2 != 38 { printf "%s%s=-%s", s, $1, $2; s = " " }' "$T/stubs.txt")
+check "S3 every constant-negative agnos stub answers -38 (floor 40; $s38 found)" \
+    "ok" "$([ "$s38" -ge 40 ] && [ -z "$sbad" ] && echo ok || echo "${sbad:-only $s38 stubs at -38}")"
 
 echo ""
 if [ "$fails" = "0" ]; then
