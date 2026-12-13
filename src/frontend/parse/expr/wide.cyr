@@ -553,7 +553,7 @@ fn _w128_store(S, idx, g): i64 {
 # ⛔ 6.7.6 (Break 1, D3) — u128 COMPARISONS COMPARE ALL 128 BITS (the user's decision, 2026-10-08, third
 # round): `== != < <= > >=`, UNSIGNED, with a u128 on either side and a u128 or an integer — zero-
 # extended, the D2 operand rule — on the other, wherever a comparison is parsed (_PLOGIC_ATOM: every
-# condition, `&&` / `||` operand, value and if-expression condition; ECONDCMP's chained `a < b < c`).
+# condition, `&&` / `||` operand, value and if-expression condition; ECOND's chained `a < b < c`).
 # They compared the low words, signed: `b == c` was true for values 2^64 apart and `b < c` false for
 # `b` 1 and `c` 2^64. Both operands are compared in memory — the left one copied into a temporary
 # before the right is parsed, as `x + y` does, so the right side cannot change it; an integer gets a
@@ -579,7 +579,7 @@ fn _w128_cmp(S, op): i64 {
     return 1;
 }
 # An integer on the LEFT, pushed, and the right operand just parsed (_PLOGIC_ATOM's integer arm,
-# ECONDCMP's chain): when that is a u128, the integer is popped into a temporary, zero-extended (1).
+# ECOND's chain): when that is a u128, the integer is popped into a temporary, zero-extended (1).
 fn _w128_cmp_r(S, op): i64 {
     if (_W128_IS(S) == 0) { return 0; }
     var rk = _w128_k;
@@ -605,7 +605,7 @@ fn _w128_cmp_emit(S, op, h, rk, rv): i64 {
 
 # ⛔ 6.7.6 (Break 1, D4) — A u128 TRUTH TEST IS A COMPARISON WITH ZERO, so it reads all 128 bits too
 # (the user's decision, 2026-10-08, D3's rule carried there): a bare condition — `if (b)`, `elif`,
-# `while`, `do .. while`, a `for` condition, an if-expression condition (ECONDCMP) —, an `&&` / `||`
+# `while`, `do .. while`, a `for` condition, an if-expression condition (ECOND) —, an `&&` / `||`
 # operand (_PLOGIC_AND, PCMPE), `!b` (`b == 0`, _bx_factor_tok), and a `match b` / `switch (b)` subject:
 # each case value zero-extended and compared on all 128 bits (_w128_subj, _w128_case). Each read the
 # LOW word: b = 2^64 was false to `if (b)`, `!b` was 1, and match / switch took the 0 arm.

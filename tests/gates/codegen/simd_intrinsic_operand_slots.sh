@@ -255,7 +255,12 @@ CEN_FNS=0; CEN_REFS=0; CEN_N=0
 # read off the same objdump pass: regalloc frames are the OVERWHELMING majority of functions
 # (measured 9/9 in the stdlib-free rows, 188/201 in the axis-B probe — the rest are inline-asm
 # and #naked fns), and each one carries several local disp32 references (measured 4.8 and 6.3).
-_axis_f() {   # _axis_f BIN LABEL (ELF only)
+# ⚠ 6.7.20 — THE CENSUS READS A CYRIUS_FRAMETRIM=0 BUILD. Its regalloc-frame signature is the rbx save, and frame-trim
+# now deletes the save of every callee-saved register the picker left unused (issues/2026-12-07-frame-trim-keeps-dead-
+# callee-saved-saves.md), so on the default build the signature survives only in fns whose picker assigned rbx: 3 of 9
+# in A/f64v_add, RED. The trim deletes only the save / restore quads, never a local reference, so the FRAMETRIM=0
+# build's local references are the default build's. CHANGELOG [6.7.20]
+_axis_f() {   # _axis_f BIN LABEL (ELF only; BIN built with CYRIUS_FRAMETRIM=0)
     set -- $(objdump -d --insn-width=16 "$1" | awk -v lo=48 -f "$WORK/census.awk" | tee "$WORK/f.out" | tail -1) "$2"
     # $1 regalloc fns   $2 local disp32 refs   $3 violations   $4 functions in the binary   $5 label
     if [ "$3" -ne 0 ]; then
@@ -543,7 +548,8 @@ while IFS='|' read -r n cpu call fill kind exp shape; do
     fi
     _axis_c elf "$WORK/A_$n.on" "$WORK/A_$n.off" "A/$n"
     _axis_d elf "$WORK/A_$n.on" "$WORK/A_$n.off" "A/$n"
-    _axis_f "$WORK/A_$n.on" "A/$n"
+    _build on "$WORK/A_$n.cyr" "$WORK/A_$n.f0" CYRIUS_FRAMETRIM=0 || fail "axis F $n: probe did not compile (CYRIUS_FRAMETRIM=0)"
+    _axis_f "$WORK/A_$n.f0" "A/$n"
 done < "$WORK/rows.txt"
 # 22 kernel rows (all 19 batch emitters) + the nonsetter and different-object replay shapes.
 [ "$NROW" -eq 24 ] || fail "axis A: the row table has $NROW rows, expected 24 — a row was dropped"
@@ -564,7 +570,8 @@ for _m in on off; do
 done
 _axis_c elf "$WORK/B.on" "$WORK/B.off" "B"
 _axis_d elf "$WORK/B.on" "$WORK/B.off" "B"
-_axis_f "$WORK/B.on" "B"
+_build on "$WORK/B.cyr" "$WORK/B.f0" CYRIUS_FRAMETRIM=0 || fail "axis F B: the filed repro did not compile (CYRIUS_FRAMETRIM=0)"
+_axis_f "$WORK/B.f0" "B"
 
 # ── axis E: the same structural oracle on PE and x86 Mach-O ─────────────────────────────
 ESKIP=""

@@ -2,14 +2,14 @@
 # backends so shared parse/ctrl.cyr links cleanly. On aarch64 the
 # arith emits (EADDR/ESUBR/EANDR/etc.) use the non-S-variant opcodes
 # (`add`/`sub`/`and` — no flag side-effect), so this flag never goes
-# true and ECONDCMP's `if (_flags_reflect_rax == 0) { ETESTAZ(S); }`
+# true and `_cond_op`'s `if (_flags_reflect_rax == 0 ..) { ETESTAZ(S); }`
 # always emits the test — identical behavior to pre-v5.6.8. Future
 # aarch64 work that switches to `adds`/`subs` (e.g. checked overflow
 # from v5.6.2) can start setting this flag and the peephole fires.
 var _flags_reflect_rax = 0;
-# 6.7.6: the setter's CP, read by ECONDCMP (x86/emit.cyr). Here ESETCC sets it after its cset (the
-# `cmp x0, x1` flags outlive the cset) and only EJCC reads it — `_flags_reflect_rax` stays 0, so
-# ECONDCMP still emits its test. CHANGELOG [6.7.20]
+# 6.7.6: the setter's CP. Here ESETCC sets it after its cset (the `cmp x0, x1` flags outlive the cset) and
+# only EJCC reads it (`_a64_cset_branch`, jump.cyr); `_flags_reflect_rax` stays 0, so `_cond_op`
+# (parse/ctrl.cyr) still emits its test. CHANGELOG [6.7.20]
 var _flags_cp = 0 - 1;
 
 # v5.6.9 O2 category 3: redundant push/pop elimination. Tracks CP
@@ -4153,6 +4153,10 @@ fn ESETCC(S, op): i64 {
     if (op >= 17 && op <= 22) { _flags_cp = GCP(S); }   # EJCC's fused branch (jump.cyr)
     return 0;
 }
+# 6.7.20: x86 takes a comparison's setCC / movzx back for the branch that follows (x86/emit.cyr); the
+# aarch64 condition keeps its cset, and EJCC branches on the comparison's own flags (`_a64_cset_branch`,
+# jump.cyr). CHANGELOG [6.7.20]
+fn ESETCC_FUSE(S): i64 { return 0; }
 
 # ================================================================
 # F64 — scalar double emitters (real since v5.7.30)
@@ -4770,7 +4774,7 @@ fn _VKA_F64_AXPY_BODY(S, vbase, kind, opw): i64 {
 # before v6.5.35 here. (The x86 regalloc post-pass does not run on these targets anyway;
 # this exists so the shared frontend RESOLVES, the same reason the E*_PE reroutes carry
 # return-0 stubs in these two files.)
-fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap): i64 { return 0 - 1; }
+fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 { return 0 - 1; }
 
 # v6.5.64 — symbol-resolution stub. The direct 128-bit emitter is an x86 fast path; PARSE_SIMD_EXT
 # gates the whole detection on `_AARCH64_BACKEND == 0 && _TARGET_CX == 0` and never reaches this,

@@ -32,18 +32,25 @@ check() {
     else echo "  FAIL: $1 — expected $2, got $3"; fails=$((fails + 1)); fi
 }
 
-# ── AXIS 1: the minimal repro. `return 0 - 1;` guarded by an if, then `return 42;`.
-# Folding `0 - 1` must not delete the jmp that skips the `return 42`.
-# Mutation: move either ir_emit call in jump.cyr back below its EB() bytes → 142.
+# ── AXIS 1: the minimal repro. A folded constant `return` guarded by an if, then `return 42;`.
+# Folding it must not delete the jmp that skips the `return 42`.
+# ⚠ 6.7.20 — the filed `return 0 - 1;` no longer reaches the fold: `0 - 1` compiles to `xor eax, eax;
+# sub rax, 1` (the constant-operand fold), 6 bytes, and its value needs the 10-byte movabs, so the pass
+# leaves it — the axis read 99 with nothing folded. `70000 * 3` (`mov eax, 70000; mov ecx, 3; imul
+# rcx`, 13 bytes -> `mov eax, 210000`, the parser's own fold declining past 0xFFFF) is folded, and the
+# axis now also asks the "ir:" line for the fold.
+# Mutation: move either ir_emit call in jump.cyr back below its EB() bytes → RED (6.7.20: EJMP0's -> 139,
+# the span's NOP-fill taking the jmp's opcode; 61 when it takes the whole jmp).
 cat > "$D/fold.cyr" <<'EOF'
-fn f(n) { if (n > 0) { return 0 - 1; } return 42; }
+fn f(n) { if (n > 0) { return 70000 * 3; } return 42; }
 var x = f(1);
-syscall(60, x + 100);
+syscall(60, x - 209901);
 EOF
-run() { cat "$D/fold.cyr" | env $1 "$CC" > "$D/f.bin" 2>/dev/null; chmod +x "$D/f.bin" 2>/dev/null; "$D/f.bin" >/dev/null 2>&1; echo $?; }
-echo "axis 1 — fold must not erase the following jump (99 = correct, 142 = fell through):"
+run() { cat "$D/fold.cyr" | env $1 "$CC" > "$D/f.bin" 2>"$D/f.err"; chmod +x "$D/f.bin" 2>/dev/null; "$D/f.bin" >/dev/null 2>&1; echo $?; }
+echo "axis 1 — fold must not erase the following jump (99 = correct, 61 = fell through):"
 check "default mode"  99 "$(run CYRIUS_X=0)"
 check "CYRIUS_IR=3"   99 "$(run CYRIUS_IR=3)"
+check "CYRIUS_IR=3 folds the return's constant" yes "$(grep -q '^ir: .* [1-9][0-9]* folds' "$D/f.err" && echo yes || echo no)"
 
 # ── AXIS 2: the three programs the issue named. All exited 139/139/124 before the fix.
 echo "axis 2 — the filed repros under CYRIUS_IR=3 (want 0):"

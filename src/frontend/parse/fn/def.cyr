@@ -2968,8 +2968,8 @@ fn _fn_lase(S, fn_start, bp_x86): i64 {
     #
     # v6.5.53 — SWITCH-TABLE GUARD, for both LASE loops. Since v6.5.20 a fn's byte range can
     # contain inline switch jump-table DATA as well as instructions, and BOTH of these loops are
-    # UNALIGNED byte-pattern walks of that range — the same shape `_ra_frame_trim` already
-    # guards with `_sw_tbl_hits` for exactly this reason. A 4-byte displacement in a table is
+    # UNALIGNED byte-pattern walks of that range (frame-trim walked it too, guarded the same way, until 6.7.20 made
+    # it read recorded positions — `_ra_frame_trim`). A 4-byte displacement in a table is
     # arbitrary bytes, so in principle one can spell a store/load pattern and NOP-filling there
     # would corrupt the table.
     #
@@ -2979,8 +2979,7 @@ fn _fn_lase(S, fn_start, bp_x86): i64 {
     # -2.06 GB. The integer arm was unguarded too and has evidently never been bitten. This is
     # therefore DEFENSIVE — two comparisons that cost nothing and remove a whole class of
     # reasoning from every future edit to either loop — not a bug fix. It is added because both
-    # loops are unaligned byte walks over a range that has contained DATA since v6.5.20, which is
-    # exactly the condition `_ra_frame_trim` already guards against a few hundred lines up.
+    # loops are unaligned byte walks over a range that has contained DATA since v6.5.20.
     var lase_swtn = L64(S + 0x1AC800);
     if (lase_swtn > 256) { lase_swtn = 256; }
     var lase_cp = GCP(S);
@@ -3005,6 +3004,7 @@ fn _fn_lase(S, fn_start, bp_x86): i64 {
                                             store8(_codebuf_base + ln, 0x90);
                                             ln += 1;
                                         }
+                                        _nopf_note(lj, 7);   # 6.7.20: deleted by the compactor, not executed
                                         lase_count += 1;
                                     }
                                 }
@@ -3107,6 +3107,7 @@ fn _fn_lase(S, fn_start, bp_x86): i64 {
                                                     store8(_codebuf_base + sln, 0x90);
                                                     sln += 1;
                                                 }
+                                                _nopf_note(slj, 8);   # 6.7.20: as the integer arm
                                                 lase_count += 1;
                                             }
                                         }
@@ -3330,7 +3331,11 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
                 # interval falls back to `ra_end`, i.e. precisely the v5.6.22 behaviour.
                 var be_t[1024];   # 128 i64 slots
                 var be_s[1024];
-                var be_n = RA_SCAN_LOOPS(_codebuf_base, ra_start, ra_end, &be_t, &be_s, 128);
+                # 6.7.20: the scan steps over this fn's switch tables (its own registry; past its
+                # 256 records it is incomplete, and the scan answers -1). x86/decode.cyr `_dw_begin`
+                var be_tn = L64(S + 0x1AC800);
+                if (be_tn > 256) { be_tn = 0 - 1; }
+                var be_n = RA_SCAN_LOOPS(_codebuf_base, ra_start, ra_end, &be_t, &be_s, 128, S + 0x1AC808, be_tn);
 
                 # v6.5.35 — HOIST the per-candidate safety scan out of the picker loop.
                 #
@@ -3664,10 +3669,11 @@ fn _fn_ra_pick(S, fi, fn_start, pc, ra_pslots): i64 {
     return 0;
 }
 # 6.7.18 — the NOP compaction, out of _PARSE_FN_DEF_IMPL (see _fn_lase). CHANGELOG [6.7.18]
-fn _fn_nop_compact(S, fi, fn_start, bp_x86): i64 {
+fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
     # v5.6.27: codebuf compaction (NOP harvest with jump+fixup repair).
     # Per-fn pass after picker. Walks the per-fn nop_run_tbl (populated
-    # by picker patches above), updates every disp32 in the per-fn
+    # by the picker's patches, the frame-trim and, since 6.7.20, the noted
+    # NOP fills — `_nopf_flush`), updates every disp32 in the per-fn
     # jump_src_tbl (EJCC/EJMP/EJMP0/ECALLTO recorded their CPs at
     # emit time), shifts every fixup-table CP added during this fn,
     # shifts every jump-target table entry, then compacts bytes
@@ -3675,15 +3681,14 @@ fn _fn_nop_compact(S, fi, fn_start, bp_x86): i64 {
     #
     # Gates: x86 only (`bp_x86` — NOT `_AARCH64_BACKEND == 0`, which is true on cx too; see
     # the DSE/LASE gate above); non-shared/non-object kmode (rip-rel disp32
-    # untracked); no overflow on jump_src_tbl or nop_run_tbl;
-    # IR_ENABLED == 0 (DSE/LASE NOPs at IR=3 not tracked).
+    # untracked); no overflow on jump_src_tbl or nop_run_tbl.
     #
-    # `bp_x86` is also what keeps `_ra_frame_trim` off cx: it is the last x86 byte-pattern
-    # scanner in this function (an unaligned walk for `48/4C 89|8B <modrm> <disp8>` save/restore
-    # quads), its own `_ra_used_n >= _cur_fn_regalloc` guard does NOT fire there — the picker
-    # never ran, so `_ra_used_n` is 0 — and a chance match would record a NOP run the compactor
-    # below then deletes from the bytecode. Gating the call site is the whole fix; the trim
-    # keeps no `_TARGET_CX` test of its own. CHANGELOG [6.6.5]
+    # `bp_x86` is also what keeps `_ra_frame_trim` off cx: its own `_ra_used_n >= _cur_fn_regalloc`
+    # guard does NOT fire there — the picker never ran, so `_ra_used_n` is 0 — and through 6.7.19 it
+    # was an unaligned byte walk whose chance match would have recorded a NOP run the compactor
+    # below then deleted from the bytecode. It reads only the x86 emitters' recorded blocks since
+    # 6.7.20, so nothing is recorded on cx either way; the call-site gate stays the one guard.
+    # CHANGELOG [6.6.5] [6.7.20]
     if (bp_x86 == 1) {
         var _kmode = L64(S + 0x18FCA0);
         if (_kmode <= 1) {
@@ -3693,10 +3698,13 @@ fn _fn_nop_compact(S, fi, fn_start, bp_x86): i64 {
             # 670 -> 694 ms), and 10,748 of those were REGALLOC/frame-trim NOPs this very pass
             # would have collected. The blocker was stale IR node CPs, now repaired by stage 3c.
             if (1 == 1) {
-                # v6.3.29: append dead callee-saved save/restore nop_runs BEFORE reading
+                # v6.3.29: append the dead callee-saved save / restore nop_runs BEFORE reading
                 # _nrn, so the compactor below harvests them (same jump/fixup repair as
-                # the regalloc picker's runs). Off by default → byte-identical.
-                if (_FRAMETRIM_OK == 1) { _ra_frame_trim(S, fn_start, fi); }
+                # the regalloc picker's runs). Default on; CYRIUS_FRAMETRIM=0 opts out.
+                if (_FRAMETRIM_OK == 1) { _ra_frame_trim(S, save_cp, fn_start, fi); }
+                # 6.7.20: then the in-place NOP fills of DSE, LASE and the inline-param harvest, as far as
+                # the run table has room (`_nopf_flush`).
+                _nopf_flush(S, fn_start);
                 var _nrn = L64(S + 0x1A2008);
                 var _jsn = L64(S + 0x1A0000);
                 # v6.5.20: `_swn <= 256` is the switch-table overflow gate. PARSE_SWITCH
@@ -3855,11 +3863,13 @@ fn _fn_nop_compact(S, fi, fn_start, bp_x86): i64 {
                         S64(S + 0x1A2010 + (_sj + 1) * 16 + 8, _klen);
                         _si = _si + 1;
                     }
-                    # Now compact: walk fn_start..GCP, skip NOP-run bytes,
-                    # copy non-NOP bytes back to write-pointer.
+                    # Now compact: walk save_cp..GCP, skip NOP-run bytes,
+                    # copy non-NOP bytes back to write-pointer. From the save block, not fn_start:
+                    # the dead saves' run lies below fn_start, and a run the walk starts past is
+                    # never matched — every later run would be skipped with it. CHANGELOG [6.7.20]
                     var _end = GCP(S);
-                    var _wp = fn_start;
-                    var _rp = fn_start;
+                    var _wp = save_cp;
+                    var _rp = save_cp;
                     var _ri = 0;
                     while (_rp < _end) {
                         var _skip = 0;
@@ -3882,6 +3892,8 @@ fn _fn_nop_compact(S, fi, fn_start, bp_x86): i64 {
                     _last_push_cp = 0 - 1;
                     _last_emovca_cp = 0 - 1;
                     _last_movca_popr_cp = 0 - 1;
+                    _setcc_end = 0 - 1;   # 6.7.20 (ESETCC_FUSE)
+                    _kfold_reset();       # 6.7.20 (`_kfold_pop` / `_kfold_op`)
                 }
             }
         }
@@ -4907,6 +4919,8 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _jir_reset();          # 6.7.16: and this fn's instance ranges (`_jt_merge`)
     S64(S + 0x1A0000, 0);  # v5.6.27: jump_src_cnt = 0 (per-fn compaction)
     S64(S + 0x1A2008, 0);  # v5.6.27: nop_run_cnt = 0
+    if (_ra_rst_vec != 0) { vec_truncate(_ra_rst_vec, 0); }   # 6.7.20: this fn's restore blocks (`_ra_rst_note`)
+    if (_nopf_vec != 0) { vec_truncate(_nopf_vec, 0); }       # 6.7.20: and its NOP fills (`_nopf_note`)
     S64(S + 0x1AC800, 0);  # v6.5.20: sw_tbl_cnt = 0 (per-fn switch-table repair)
     S64(S + 0x1A6010, GFCNT(S));  # v5.6.27: fn_start_fcnt baseline
     _wp_fn_js0 = _wpjs_n;   # v6.5.68: whole-program registry watermarks for this fn
@@ -4940,6 +4954,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     # enable regalloc → `_cur_fn_regalloc >= 1` never fires) but
     # defensive against future scheduling changes.
     # v5.11.35 path-A: dispatch lives in <backend>/emit.cyr.
+    var save_cp = GCP(S);   # 6.7.20: the save block's first byte — frame-trim deletes the dead saves too
     if (_cur_fn_naked == 0) { EREGALLOC_SAVE(S, _cur_fn_regalloc); }   # v6.2.27: #naked has no frame to save rbx into
     # v5.5.36 Phase 2b — stash the hidden retptr into the reserved
     # slot immediately after regalloc saves. ABI register varies:
@@ -5411,10 +5426,10 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _fn_dup_strict(S, noff, _defstart_ti, _vis_fid);   # 6.7.19's D6: under --strict, not from two files
     # Parse body
     _fn_body_open(S);   # 6.7.16: its `{`, or a `;` refused as an empty body
-    # Emit jmp placeholder for defer flag init (backpatched after body)
-    var defer_init_jmp = EJMP0(S);
+    # The defer-flag init jmp (backpatched after the body), only for a body that can register a
+    # defer; 6.6.7: such a fn's `return f(..)` never tail-calls (`_cur_fn_has_defer`).
+    var defer_init_jmp = _defer_init_jmp(S, _body_has_defer(S), _pending_coro);
     var body_cp = GCP(S);
-    _cur_fn_has_defer = _body_has_defer(S);   # 6.6.7: its `return f(..)` never tail-calls
     # Record body start for inline replay (x86 only; v6.3.5 AR-01: also under the
     # opt-in CYRIUS_MONOMORPH gate so the replay substrate can be proven byte-correct
     # without re-enabling _INLINE_OK by default).
@@ -5538,7 +5553,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     if (bp_x86 == 1) { DSE_PASS(S, fn_start); }
     _fn_lase(S, fn_start, bp_x86);
     _fn_ra_pick(S, fi, fn_start, pc, ra_pslots);
-    _fn_nop_compact(S, fi, fn_start, bp_x86);
+    _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86);
     # Patch frame size
     var flc = GFLC(S);
     # v6.3.37 (A3) — cover the inline-replay path's transient param-slot peak so a

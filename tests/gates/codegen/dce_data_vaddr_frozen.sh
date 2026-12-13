@@ -31,10 +31,10 @@
 #     saturated registry declined the whole pass.
 # Rows 1-4 pin the mechanism structurally, which beats a behavioural-looking check that cannot
 # fail — the same call `deps_family_expansion_ordered.sh` documents for its own case.
-# 6.7.14 — ROW 10 IS THE BEHAVIOURAL ONE. The run registry grows (util.cyr _wpnr_grow), so 9,000
-# dead fns of ~244 B each (2.2 MB of code, data at 0x800000) compact to a few hundred bytes of
-# code whose re-derived data base would be 0x600000: the binary must keep its data at 0x800000
-# and run. issues/archived/2026-10-15-kybernet-dce-compaction-cap-agnos-init.md
+# 6.7.14 — ROW 10 IS THE BEHAVIOURAL ONE. The run registry grows (util.cyr _wpnr_grow), so 10,500
+# dead fns (9,000 until 6.7.20) of over 200 B each (over 2 MB of code, data at 0x800000) compact to a
+# few hundred bytes of code whose re-derived data base would be 0x600000: the binary must keep its
+# data at 0x800000 and run. issues/archived/2026-10-15-kybernet-dce-compaction-cap-agnos-init.md
 #
 # Mutation-proven: deleting either `_wx_dbase_frozen` guard reddens this gate, and restores
 # the sankhya segfault.
@@ -154,6 +154,13 @@ WOUT=$(tr -d '\000' < "$WORK/w0.out")
 sect() {  # sect <bin> <name> -> "addr off size" (hex, no 0x)
     readelf -SW "$1" 2>/dev/null | awk -v n="$2" '{ for (i = 1; i <= NF; i++) if ($i == n) { print $(i + 2), $(i + 3), $(i + 4); exit } }'
 }
+# code_end <bin> <text file offset> <text size>: the .text offset just past its LAST `mov eax, 60; syscall`
+# (`b8 3c 00 00 00 0f 05`, the top level's exit — the probes' code ends there), -1 when there is none
+code_end() {
+    od -An -tx1 -v -j "$2" -N "$3" "$1" | tr -s ' \n' '\n\n' | awk 'NF { b[n++] = $1 }
+        END { e = -1; for (i = 0; i + 6 < n; i++) if (b[i] == "b8" && b[i+1] == "3c" && b[i+2] == "00" && b[i+3] == "00" \
+            && b[i+4] == "00" && b[i+5] == "0f" && b[i+6] == "05") e = i + 7; print e }'
+}
 imm_in_text() {  # imm_in_text <bin> <hex vaddr> — the 8-byte little-endian imm64 occurs in .text
     set -- "$1" "$2" $(sect "$1" .text)
     [ -n "${5:-}" ] || return 1
@@ -186,31 +193,62 @@ done
 # 8. The filed k.cyr: `var A[32]` sits after G, padded to 16 against the OLD data base, and the
 #    plain move (cp - align8(cp - deleted)) is 8 mod 16 — so the new code end must carry 8 more
 #    bytes, zero, and A's address must still be 16-aligned and still be what the code uses.
-{ echo 'kernel;'
-  awk 'BEGIN { for (i = 0; i < 6; i++) printf "fn dead%d(x): i64 { var a = x * %d; var b = a + 7; var c = b * b; return c - a + %d; }\n", i, i + 3, i * 1000 + 7 }'
-  printf 'var G = 40;\nvar A[32];\nfn main(): i64 { var s = "kdata"; G = G + load8(s); store64(&A, G); return G; }\nmain();\n'
-} > "$WORK/ka.cyr"
-for KE in KERNEL32=1 CYRIUS_ELF64_KERNEL=1; do
+#    ⚠ 6.7.20 — WHICH PROBE MOVES 8 MOD 16 DEPENDS ON CODE SIZE. Frame-trim deleting the dead
+#    callee-saved saves (20 B per dead fn here) made the filed six-fn probe's move 672 B, 0 mod 16,
+#    and the row's anti-vacuous test went RED with nothing wrong. The row now walks 6..11 dead fns:
+#    every probe it builds is checked (the pad present exactly when the move is 8 mod 16), the
+#    filed six-fn shape always, and it stops once a probe exercised the pad on both kernels — none
+#    in the range doing so is the RED anti-vacuous verdict. Mutation (6.7.20): the +8 pad dropped
+#    from _wp_data_end -> RED "row 8 (KERNEL32=1, 7 fns): the compacted code ends at 160, want 168".
+#    ⚠ 6.7.20 — AND THE MOVE IS FROM THE CODE'S OWN END, NOT .text's. wp_compact rounds the code's pre-pad
+#    end moved down (`_wp_code_end`, 6.7.20's 6243de247), while .text's size is that end rounded up to 8
+#    by FIXUP. The row modelled the move from .text's size, which agrees only when the code ends on 8: the
+#    constant-operand fold left the 8-fn probe's code ending at 883 in an 888-byte .text, the compactor
+#    rightly ended the moved code at 152 and the row wanted 168. The end is now read off the plain image
+#    (the last `mov eax, 60; syscall`, where these probes end), and the pad past it must be zero in the
+#    plain image as in the moved one: FIXUP's pad held the bytes of code taken back past the end (the
+#    6-fn probe's `6d`, then 7 more), and the move carried them below the moved code. Mutations: the
+#    move taken from .text's size again -> RED on that probe ("ends at 152, want 168"); FIXUP's pad not
+#    written -> RED ("the plain image's 1-byte pad past its code is not zero"). CHANGELOG [6.7.20]
+R8_PAD=0
+NF=6
+while [ "$NF" -le 11 ] && [ "$R8_PAD" -lt 2 ]; do
+  R8_PAD=0
+  { echo 'kernel;'
+    awk -v nf="$NF" 'BEGIN { for (i = 0; i < nf; i++) printf "fn dead%d(x): i64 { var a = x * %d; var b = a + 7; var c = b * b; return c - a + %d; }\n", i, i + 3, i * 1000 + 7 }'
+    printf 'var G = 40;\nvar A[32];\nfn main(): i64 { var s = "kdata"; G = G + load8(s); store64(&A, G); return G; }\nmain();\n'
+  } > "$WORK/ka.cyr"
+  for KE in KERNEL32=1 CYRIUS_ELF64_KERNEL=1; do
     MB=0; [ "$KE" = KERNEL32=1 ] && MB=12   # the ELF32 .text section starts with the 12-byte multiboot1 header
-    env "$KE" CYRIUS_DCE=0 "$CC" < "$WORK/ka.cyr" > "$WORK/ka0.bin" 2> /dev/null || fail "row 8 ($KE): kernel build failed"
-    env "$KE" CYRIUS_DCE=1 "$CC" < "$WORK/ka.cyr" > "$WORK/ka1.bin" 2> "$WORK/ka1.err" || fail "row 8 ($KE): DCE kernel build failed"
-    N=$(grep 'bytes of dead code eliminated' "$WORK/ka1.err" | grep -o '[0-9][0-9]*' | head -1)
-    [ -n "$N" ] || fail "row 8 ($KE): no elimination: $(cat "$WORK/ka1.err")"
+    env "$KE" CYRIUS_DCE=0 "$CC" < "$WORK/ka.cyr" > "$WORK/ka0.bin" 2> /dev/null || fail "row 8 ($KE, $NF fns): kernel build failed"
+    env "$KE" CYRIUS_DCE=1 "$CC" < "$WORK/ka.cyr" > "$WORK/ka1.bin" 2> "$WORK/ka1.err" || fail "row 8 ($KE, $NF fns): DCE kernel build failed"
+    N=$(grep 'bytes of dead code eliminated' "$WORK/ka1.err" | grep -o '[0-9][0-9]*' | head -1 || true)
+    [ -n "$N" ] || fail "row 8 ($KE, $NF fns): no elimination: $(cat "$WORK/ka1.err")"
     set -- $(sect "$WORK/ka0.bin" .text); CP0=$((0x$3 - MB))
+    E0=$(code_end "$WORK/ka0.bin" $((0x$2)) $((0x$3)))
+    [ "$E0" -gt "$MB" ] || fail "row 8 ($KE, $NF fns): no \`mov eax, 60; syscall\` in the plain image's .text — its code end is unknown"
+    E0=$((E0 - MB))
+    [ "$E0" -le "$CP0" ] && [ "$E0" -gt $((CP0 - 8)) ] || fail "row 8 ($KE, $NF fns): the code ends at $E0, not in .text's last 8 bytes (size $CP0)"
+    PAD0=$(od -An -tx1 -v -j $((0x$2 + MB + E0)) -N $((CP0 - E0)) "$WORK/ka0.bin" | tr -d ' \n' | tr -d 0)
+    [ -z "$PAD0" ] || fail "row 8 ($KE, $NF fns): the plain image's $((CP0 - E0))-byte pad past its code is not zero ($PAD0)"
     set -- $(sect "$WORK/ka1.bin" .text); CP1=$((0x$3 - MB)); CODE1=$((0x$2 + MB))
-    WP=$((CP0 - N)); AL=$(( (WP + 7) / 8 * 8 ))
-    # anti-vacuous: the plain move must be 8 mod 16, or this row does not exercise the pad
-    [ $(( (CP0 - AL) % 16 )) = 8 ] || fail "row 8 ($KE): the plain move is $((CP0 - AL)) B, not 8 mod 16 — the probe no longer exercises the pad"
-    [ "$CP1" = $((AL + 8)) ] || fail "row 8 ($KE): the compacted code ends at $CP1, want $((AL + 8)) (align8($CP0 - $N) + the 8-byte pad)"
+    WP=$((E0 - N)); AL=$(( (WP + 7) / 8 * 8 ))
+    PADW=0
+    if [ $(( (CP0 - AL) % 16 )) = 8 ]; then PADW=8; R8_PAD=$((R8_PAD + 1)); fi
+    [ "$CP1" = $((AL + PADW)) ] || fail "row 8 ($KE, $NF fns): the compacted code ends at $CP1, want $((AL + PADW)) (align8($E0 - $N) + a $PADW-byte pad)"
     PAD=$(od -An -tx1 -v -j $((CODE1 + WP)) -N $((CP1 - WP)) "$WORK/ka1.bin" | tr -d ' \n' | tr -d 0)
-    [ -z "$PAD" ] || fail "row 8 ($KE): the $((CP1 - WP)) bytes between the moved code and its new end are not zero"
+    [ -z "$PAD" ] || fail "row 8 ($KE, $NF fns): the $((CP1 - WP)) bytes between the moved code and its new end are not zero"
     set -- $(sect "$WORK/ka0.bin" .bss); A0=$((0x$1 + 0x$3 - 256))   # A is the last 256 bytes of .bss
     set -- $(sect "$WORK/ka1.bin" .bss); A1=$((0x$1 + 0x$3 - 256))
-    [ $((A0 % 16)) = 0 ] || fail "row 8 ($KE): A is at $A0 without compaction, not 16-aligned — the probe is wrong"
-    [ $((A1 % 16)) = 0 ] || fail "row 8 ($KE): A moved to $(printf 0x%x $A1), 8 mod 16 — the data move is not a multiple of 16"
-    [ $((A0 - A1)) = $((CP0 - CP1)) ] || fail "row 8 ($KE): A moved $((A0 - A1)) B while the code end moved $((CP0 - CP1)) B"
-    imm_in_text "$WORK/ka1.bin" "$(printf %x $A1)" || fail "row 8 ($KE): A is at $(printf 0x%x $A1) but no code addresses it"
+    [ $((A0 % 16)) = 0 ] || fail "row 8 ($KE, $NF fns): A is at $A0 without compaction, not 16-aligned — the probe is wrong"
+    [ $((A1 % 16)) = 0 ] || fail "row 8 ($KE, $NF fns): A moved to $(printf 0x%x $A1), 8 mod 16 — the data move is not a multiple of 16"
+    [ $((A0 - A1)) = $((CP0 - CP1)) ] || fail "row 8 ($KE, $NF fns): A moved $((A0 - A1)) B while the code end moved $((CP0 - CP1)) B"
+    imm_in_text "$WORK/ka1.bin" "$(printf %x $A1)" || fail "row 8 ($KE, $NF fns): A is at $(printf 0x%x $A1) but no code addresses it"
+  done
+  NF=$((NF + 1))
 done
+# anti-vacuous: some probe's plain move must be 8 mod 16 on both kernels, or this row does not exercise the pad
+[ "$R8_PAD" = 2 ] || fail "row 8: no probe of 6..11 dead fns has a plain move of 8 mod 16 on both kernels — the row no longer exercises the pad"
 
 # 9. Load base 0x100000 vs 0x200000, compacted: .text moves its imm64s, and NO byte of .bss
 #    (static initializers) or .rodata may differ — a data word holding a data address would, and
@@ -233,18 +271,20 @@ for SN in .bss .rodata; do
     [ "$H1" = "$H2" ] || fail "row 9: $SN differs between load bases 0x100000 and 0x200000 — a data word holds an address, which the compaction does not move"
 done
 
-# 10. 6.7.14 — the bucket crossing itself, run. 9,000 dead fns put the code past 0x600000, so the
+# 10. 6.7.14 — the bucket crossing itself, run. 10,500 dead fns put the code past 0x600000, so the
 #     plain build's data lands at 0x800000; compacted, the code is a few hundred bytes and a
 #     re-derived data base would be 0x600000 while the code addresses 0x8000xx. The frozen base
-#     keeps the RW segment at 0x800000 and the program runs.
-awk 'BEGIN { for (i = 0; i < 9000; i++) printf "fn dead%d(x): i64 { var a = x * %d; var b = a + 7; var c = b * b; var d = c - a; var e = d * 3 + b; var f = e - c + a; var g = f * f - e; var h = g + d - c; return h - a + %d; }\n", i, i + 3, i * 1000 + 7;
+#     keeps the RW segment at 0x800000 and the program runs. (6.7.20: 9,000 until the constant-operand
+#     fold shrank each dead fn and left their plain code under 2 MB — the row's own anti-vacuous
+#     check named it.)
+awk 'BEGIN { for (i = 0; i < 10500; i++) printf "fn dead%d(x): i64 { var a = x * %d; var b = a + 7; var c = b * b; var d = c - a; var e = d * 3 + b; var f = e - c + a; var g = f * f - e; var h = g + d - c; return h - a + %d; }\n", i, i + 3, i * 1000 + 7;
              print "var G = 40;"; print "var H = 2;";
              print "fn main(): i64 { syscall(1, 1, \"data-ok\\n\", 8); G = G + H; return G; }";
              print "var rc = main();"; print "syscall(60, rc);" }' > "$WORK/x.cyr"
 "$CC" < "$WORK/x.cyr" > "$WORK/x0.bin" 2> /dev/null || fail "row 10: the plain build failed"
 CYRIUS_DCE=1 "$CC" < "$WORK/x.cyr" > "$WORK/x1.bin" 2> "$WORK/x1.err" || fail "row 10: the DCE build failed"
-if grep -q 'compaction declined' "$WORK/x1.err"; then fail "row 10: 9,000 dead fns decline compaction: $(cat "$WORK/x1.err")"; fi
-grep -q 'dead code eliminated' "$WORK/x1.err" || fail "row 10: 9,000 dead fns do not compact: $(cat "$WORK/x1.err")"
+if grep -q 'compaction declined' "$WORK/x1.err"; then fail "row 10: 10,500 dead fns decline compaction: $(cat "$WORK/x1.err")"; fi
+grep -q 'dead code eliminated' "$WORK/x1.err" || fail "row 10: 10,500 dead fns do not compact: $(cat "$WORK/x1.err")"
 X0=$(readelf -lW "$WORK/x0.bin" 2>/dev/null | awk '/LOAD/ && /RW/ {print $3}')
 X1=$(readelf -lW "$WORK/x1.bin" 2>/dev/null | awk '/LOAD/ && /RW/ {print $3}')
 XC=$(readelf -lW "$WORK/x1.bin" 2>/dev/null | awk '/LOAD/ && /R E/ {print $5}')
@@ -255,6 +295,6 @@ chmod +x "$WORK/x1.bin"
 XRC=0
 "$WORK/x1.bin" > "$WORK/x1.out" || XRC=$?
 [ "$XRC" = 42 ] && [ "$(cat "$WORK/x1.out")" = "data-ok" ] \
-    || fail "row 10: the compacted 9,000-dead-fn binary exits $XRC with output '$(cat "$WORK/x1.out")' (want 42, 'data-ok')"
+    || fail "row 10: the compacted 10,500-dead-fn binary exits $XRC with output '$(cat "$WORK/x1.out")' (want 42, 'data-ok')"
 
-echo "PASS: dce_data_vaddr_frozen (both backends record+consume in order; DCE build runs, RW vaddr $VD stable; CYRIUS_WX=0 and kernel; compact and move their data with the code: 16-aligned, padded, no data -> data address; 9,000 dead fns compact across a 2 MB bucket and run)"
+echo "PASS: dce_data_vaddr_frozen (both backends record+consume in order; DCE build runs, RW vaddr $VD stable; CYRIUS_WX=0 and kernel; compact and move their data with the code: 16-aligned, padded, no data -> data address; 10,500 dead fns compact across a 2 MB bucket and run)"

@@ -1064,6 +1064,19 @@ _chk_gate "$ROOT/tests/gates/platform/io_rdwr_agnos.sh"
 # `alloc_init: mmap failed` — mutation-proven, and that reproduction check, not the NOP
 # count, is what this gate is really asserting.
 _chk_gate "$ROOT/tests/gates/codegen/ir_nop_harvest.sh"
+# 6.7.20: the in-place NOP fills of DSE, both LASE arms and the inline-param harvest are deleted by the
+# per-fn compactor, not executed — none of them wrote its run table, so every fill stayed in the program.
+_chk_gate "$ROOT/tests/gates/codegen/nop_fills_compacted.sh"
+# 6.7.20: no `jmp` to the next byte at a fn's entry (the defer-init jmp, emitted only for a body that can
+# register a defer) or after its last `return` (taken back unless a branch already lands past it).
+_chk_gate "$ROOT/tests/gates/codegen/jmp_to_next.sh"
+# 6.7.20: a condition that ends in a comparison branches on the compare's flags (no setCC / movzx / test), `&&` /
+# `||` in a condition are jumps (no 0 / 1 built and tested), and an `&&` / `||` value link tests its left operand
+# once (not a push / xor / mov / pop / cmp shuttle) and compares its right one once (ESETCC compares itself).
+_chk_gate "$ROOT/tests/gates/codegen/cond_branch_shapes.sh"
+# 6.7.20: a constant right operand reaches rcx without a trip round the stack (`push; mov eax, K; mov rcx, rax;
+# pop rax` is `mov ecx, K`), CYRIUS_IR=1 still emits the default bytes, and CYRIUS_IR=3 still folds over it.
+_chk_gate "$ROOT/tests/gates/codegen/const_rhs_fold.sh"
 
 # v6.5.54: ir_build_edges must resolve jump targets within a function. Both BB finders
 # scanned the whole program per jump (one of them nesting a node scan inside that), which
@@ -1707,6 +1720,8 @@ _chk_gate "$ROOT/tests/gates/ir-opt/wp_compact_registry_caps.sh"
 # run under IR=1 / IR=3, the grown IR scales exactly with a never-grown build, cycc's own IR builds
 # are sound, and no retired band literal or heap-map row is left.
 _chk_gate "$ROOT/tests/gates/ir-opt/ir_arena_grows.sh"
+# 6.7.20: the CYRIUS_IR=2 dump names every IR op (eleven printed "???", six of them recorded on every x86 build).
+_chk_gate "$ROOT/tests/gates/ir-opt/ir_dump_names.sh"
 
 # ⛔ v6.6.1 — `f64_exp`/`f64_exp2` returned NaN for ±inf on BOTH the native x87 path and the
 # aarch64 polyfill: the range reduction subtracts a multiple of the argument from itself, so

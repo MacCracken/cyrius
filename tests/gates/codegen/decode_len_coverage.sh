@@ -31,6 +31,8 @@
 #     CQO case removed        -> 1275 fns, 1247 clean, 28 undecodable
 #     imm8 class reverted     -> 1275 fns, 1266 clean,  9 undecodable
 #     correct                 -> 1275 fns, 1275 clean,  0 undecodable, 0 desynced
+# 6.7.20: `6B` / `69` (imul r, r/m, imm8 / imm32), which the constant-operand fold emits for `x * K`
+# (x86/emit.cyr `_kfold_mul`): without their cases axis 1 reads 166 of 5,486 fns undecodable.
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: decode_len_coverage: cannot cd to $R"; exit 1; }
@@ -124,5 +126,69 @@ chmod +x "$T/probe"; got=0; "$T/probe" || got=$?
 chmod +x "$T/probe_ref"; want=0; "$T/probe_ref" || want=$?
 [ "$got" -eq "$want" ] || { echo "FAIL decode_len_coverage axis4: the source-built compiler gives $got where build/cycc gives $want."; echo "  Decoder coverage feeds RA_SCAN_LOOPS, so this is a register-allocation divergence."; exit 1; }
 
-echo "PASS decode_len_coverage: $SELF_FNS-fn self-compile walks 100% clean (0 undecodable, 0 desynced) · CQO/imm8/MOVSXD classes covered · probe agrees with build/cycc"
+# ── axis 5 — a switch jump table is DATA: every walk steps over it (6.7.20) ──────────────
+# A dense `switch` puts its table of 4-byte `case body - table` deltas right after its `jmp rax`,
+# inside the fn. The walks decoded the deltas as instructions, so whether a fn holding one walked at
+# all depended on its case bodies' sizes: a delta of 0x27 is no instruction (the walk stops — and
+# RA_SCAN_LOOPS answers -1, so the fn loses loop-aware time-sharing), 0x05 takes five bytes and carries
+# the walk out of step into the case bodies. 24 probes, case 0 grown a statement at a time so the
+# deltas sweep through those values; no include, so every fn is the probe's own. Each: the audit is
+# 100 % clean, the binary dispatches through a table (`jmp *%rax`) — and computes what an if-chain
+# does, default and CYRIUS_DCE=1 (the dead-code walks step over the tables too).
+# Mutation (6.7.20): the walks without the table step (`_dw_table_at` answering 0) -> RED ("the switch
+# probe k=0 has 1 undecodable and 0 desynced fn bodies"; which k first depends on the code's layout).
+OD=""
+for o in objdump llvm-objdump; do command -v "$o" > /dev/null 2>&1 && { OD=$o; break; }; done
+[ -n "$OD" ] || { echo "FAIL decode_len_coverage axis5: neither objdump nor llvm-objdump is installed"; exit 1; }
+k=0
+while [ "$k" -lt 24 ]; do
+  awk -v k="$k" 'BEGIN {
+    print "fn sw(n): i64 {"
+    print "    var acc = 0; var i = 0;"
+    print "    while (i < n) {"
+    print "        switch (i % 5) {"
+    printf "            case 0: acc = acc + 1;"; for (j = 0; j < k; j++) printf " acc = acc + %d;", j + 2; print ""
+    print "            case 1: acc = acc + 3;"
+    print "            case 2: acc = acc * 5;"
+    print "            case 3: acc = acc - 7;"
+    print "            default: acc = acc + 11;"
+    print "        }"
+    print "        i = i + 1;"
+    print "    }"
+    print "    return acc;"
+    print "}"
+    print "fn ref(n): i64 {"
+    print "    var acc = 0; var i = 0;"
+    print "    while (i < n) {"
+    print "        var r = i % 5;"
+    printf "        if (r == 0) { acc = acc + 1;"; for (j = 0; j < k; j++) printf " acc = acc + %d;", j + 2; print " }"
+    print "        elif (r == 1) { acc = acc + 3; }"
+    print "        elif (r == 2) { acc = acc * 5; }"
+    print "        elif (r == 3) { acc = acc - 7; }"
+    print "        else { acc = acc + 11; }"
+    print "        i = i + 1;"
+    print "    }"
+    print "    return acc;"
+    print "}"
+    print "var ok = 0;"
+    print "if (sw(23) == ref(23)) { ok = 1; }"
+    print "syscall(60, 1 - ok);"
+  }' > "$T/sw$k.cyr"
+  audit "$T/sw$k.cyr" "axis5 (k=$k)"
+  [ "$UNDEC" -eq 0 ] && [ "$DESYNC" -eq 0 ] || { echo "FAIL decode_len_coverage axis5: the switch probe k=$k has $UNDEC undecodable and $DESYNC desynced fn bodies — a walk decoded its jump table"; exit 1; }
+  for D in 0 1; do
+    CYRIUS_DCE=$D "$T/stage1" < "$T/sw$k.cyr" > "$T/sw$k.$D" 2> /dev/null && [ -s "$T/sw$k.$D" ] \
+      || { echo "FAIL decode_len_coverage axis5: the switch probe k=$k (CYRIUS_DCE=$D) did not compile"; exit 1; }
+    chmod +x "$T/sw$k.$D"; got=0; "$T/sw$k.$D" || got=$?
+    [ "$got" -eq 0 ] || { echo "FAIL decode_len_coverage axis5: the switch probe k=$k (CYRIUS_DCE=$D) exits $got: the switch and the if-chain disagree"; exit 1; }
+  done
+  # Read from a file, not `objdump | grep -q`: grep's early exit is objdump's SIGPIPE, a failed pipeline
+  # under `bash -eo pipefail` (gates_verdict_under_pipefail).
+  "$OD" -d "$T/sw$k.0" > "$T/sw$k.dis" 2> /dev/null || true
+  grep -q 'jmp *\*%rax\|jmp *rax' "$T/sw$k.dis" \
+    || { echo "FAIL decode_len_coverage axis5: the switch probe k=$k dispatches through no table — the axis tests nothing"; exit 1; }
+  k=$((k + 1))
+done
+
+echo "PASS decode_len_coverage: $SELF_FNS-fn self-compile walks 100% clean (0 undecodable, 0 desynced) · CQO/imm8/MOVSXD classes covered · probe agrees with build/cycc · 24 switch-table probes walk clean and compute right"
 exit 0

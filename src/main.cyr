@@ -77,8 +77,9 @@
 #   0x18E220  (FREED v6.0.88)             was ret_patch_cnt [8]
 #   0x18F838  loop_top      [8]
 #   0x18F840  break_patch   [8]
-#   0x18F848  extra_patches [64]          8 && condition patches
-#   0x18F888  extra_patch_cnt [8]
+#   0x18F848  (FREED 6.7.20)             was extra_patches [64] — the && condition patch list (ADDXP /
+#                                         PATCHXP), unreachable since v6.3.36: PCMPE consumes every && / ||
+#   0x18F888  (FREED 6.7.20)             was extra_patch_cnt [8]
 #   0x18F890  ptr_scale     [8]
 #   0x18F898  continue_mode [8]           0 = continue jumps to the loop top, 1 = to a for's step
 #   0x18F8A0  (FREED v6.6.20)             was continue_patches [64] → _cont_vec (parse/state.cyr)
@@ -1179,7 +1180,6 @@ S64(S + 0x18DA00, 0);       # fn_count
 S64(S + 0x18DA08, 0);       # in_fn
 S64(S + 0x18DA10, 0);       # local_cnt
 S64(S + 0x18F830, 0);       # struct_count
-S64(S + 0x18F888, 0);       # extra_patch_cnt
 S64(S + 0x18FCA0, 0);       # kernel_mode
 # v6.2.27: the `--target=<arch>-bare-metal-elf` triple forces kernel mode from
 # the CLI (CYRIUS_KERNEL=1) so a bare-metal build needs no source `kernel;`

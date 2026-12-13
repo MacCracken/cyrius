@@ -15,10 +15,10 @@ var _AARCH64_BACKEND = 0;
 # by ETESTAZ itself (it IS the test-from-rax). Cleared by any emit
 # that modifies rax without a matching ZF update (EPOPR, EMOVI
 # with nonzero immediate, load helpers, EIMUL whose ZF is
-# architecturally undefined per Intel SDM). Read by ECONDCMP in
+# architecturally undefined per Intel SDM). Read by `_cond_op` in
 # parse/ctrl.cyr to skip a redundant ETESTAZ when the bare-value-
 # in-rax flow already has correct ZF.
-# ⛔ 6.7.6 — and the setter's CP (`_flags_cp`, via _flags_set): ECONDCMP skips the test ONLY when
+# ⛔ 6.7.6 — and the setter's CP (`_flags_cp`, via _flags_set): the condition skips the test ONLY when
 # nothing was emitted since the setter. The "every rax writer clears it" contract above was kept by
 # hand and missed by a class of emitters — a narrow typed local load, mulh64, `~`, `&x` / `&g` /
 # `&f` / a string literal, f64_floor and every PE syscall reroute (raw `pop rax` + an IAT call) — so
@@ -104,12 +104,14 @@ fn EMOVI(S, v): i64 {
     if (_ire >= 1) { ir_emit(S, IR_LOAD_IMM, 0, 0, v); if (_ire == 2) { return 0; } }
     if (v == 0) {
         # xor eax, eax (2 bytes, clears rax — faster and smaller than movabs)
+        _kmv_st = GCP(S); _kmv_v = 0;   # 6.7.20: `_kfold_pop` may fold it with a push round it
         EB(S, 0x31); EB(S, 0xC0);
         _flags_set(S);   # xor rax, rax → ZF=1; flag good
         return 0;
     }
     if (v > 0) { if (v < 0x80000000) {
             # mov eax, imm32 (5 bytes — zero-extends to rax)
+            _kmv_st = GCP(S); _kmv_v = v;   # 6.7.20 (as above)
             EB(S, 0xB8);
             EB(S, v & 0xFF); EB(S, (v >> 8) & 0xFF);
             EB(S, (v >> 16) & 0xFF); EB(S, (v >> 24) & 0xFF);
@@ -138,10 +140,11 @@ fn E3(S, v): i64 {
 # so the model is the same whether or not IR recording is on, and before the v5.6.9
 # push+pop rewind, which removes BOTH halves and so is depth-neutral either way.
 # CHANGELOG [6.6.5]
-fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; if (_IR_REC0(S, IR_PUSH) == 1) { return 0; } EB(S, 0x50); _last_push_cp = GCP(S); return 0; }
+fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; if (_IR_REC0(S, IR_PUSH) == 1) { return 0; } EB(S, 0x50); _last_push_cp = GCP(S); _push_jtc = L64(S + 0x19E000); return 0; }
 fn EPOPC(S): i64 { _xdepth = _xdepth - 1; if (_IR_REC0(S, IR_POP_RCX) == 1) { return 0; } EB(S, 0x59); return 0; }
 fn EPOPR(S): i64 {
     _xdepth = _xdepth - 1;
+    if (_kfold_pop(S) == 1) { return 0; }   # 6.7.20: `push; mov eax, K; mov rcx, rax; pop rax` -> `mov ecx, K`
     if (_IR_REC0(S, IR_POP_RAX) == 1) { return 0; }
     if (GCP(S) == _last_push_cp) {
         # v5.6.9: adjacent push+pop = no-op. Rewind past the push.
@@ -174,6 +177,7 @@ fn EMOVCA(S): i64 { if (_IR_REC0(S, IR_MOV_CA) == 1) { return 0; } E3(S, 0xC1894
 # clean because imm32 handles all the small-immediate values
 # the call sites use (just 3 extra bytes per call). The collision
 # was surfaced by v5.7.9's duplicate-fn warning (parse/fn/def.cyr).
+# 6.7.20: the one EADDIMM_X1 takes the imm8 form itself (-128..127).
 # v5.6.10: commutative-combine peephole. If current CP matches the
 # GCP recorded when EPOPR/EUNSPILL finished *immediately after*
 # EMOVCA, rewind 4 bytes (past `48 89 C1 58`) and drop in `59`
@@ -187,7 +191,160 @@ fn _TRY_COMBINE_SHUTTLE(S): i64 {
     }
     return 0;
 }
-fn EADDR(S): i64 { if (_IR_REC0(S, IR_ADD) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC80148); _flags_set(S); return 0; }
+# ⛔ 6.7.20 — A CONSTANT RIGHT OPERAND GOES STRAIGHT TO rcx, NOT ROUND THE STACK. A binary operator
+# evaluates its left side, pushes it, evaluates the right into rax, then `mov rcx, rax; pop rax; OP rax,
+# rcx`; with a literal on the right that is `push rax; mov eax, K; mov rcx, rax; pop rax` (13 B, 10 with
+# `xor eax, eax`) to put K in rcx — 27,464 sites in cycc at 6.7.20's G3 (every `x == K`, `x - K`, `x >> K`,
+# `x / K` ...), and 12,077 more that the commutative combine had made `push; mov eax, K; pop rcx`.
+# `_kfold_pop` (called by EPOPR): when those four are the last emit, exactly as EPUSHR / EMOVI / EMOVCA
+# wrote them, with no landing since the push (EPATCH and `_cg_landing_reset` clear the record, and the
+# jump-target count is the push's), they are taken back for `mov ecx, K` / `xor ecx, ecx` — rax, rcx,
+# the stack, `_xdepth` and the flags (`xor ecx, ecx` sets what `xor eax, eax` did) as they were, so
+# whatever follows reads the same state. Under CYRIUS_IR the four nodes become one IR_LOAD_IMM_X1, so
+# CYRIUS_IR=1 still emits the default build's bytes. CHANGELOG [6.7.20]
+# ⛔ 6.7.20 — AND THE OP TAKES K AS ITS OWN IMMEDIATE. `_kfold_take`, called first by EADDR / ESUBR / EANDR /
+# EORR / EXORR / ECMPR (`_kfold_op`), ESHLCL / ESHRCL / EASHRCL (`_kfold_sh`) and EIMUL (`_kfold_mul`): when the
+# folded `mov ecx, K` is still the last emit, it is taken back for `OP rax, imm8` (K < 128) or `OP rax, imm32`
+# (K < 2^31: both sign-extend to K) — `test rax, rax` for `cmp rax, 0`, `shl / shr / sar rax, imm8`, `imul rax,
+# rax, imm` — so the op reads K where it read rcx and leaves the flags it always did. rcx then keeps its old
+# value instead of K (and `imul` no longer writes rdx): every caller of those ten reads only rax and the flags
+# after the op (ESETCC's own cmp was the one second reader, and 6.7.20 dropped the ECMPR emitted before it).
+# Under CYRIUS_IR the IR_LOAD_IMM_X1 node goes and the op's is recorded with flags 1 and a2 = K (ir_const_fold
+# reads them). CHANGELOG [6.7.20]
+var _push_jtc = 0;
+fn _kfold_pop(S): i64 {
+    var cp = GCP(S);
+    if (cp != _last_emovca_cp) { return 0; }
+    var st = _kmv_st;
+    if (st < 1 || st != _last_push_cp) { return 0; }
+    var v = _kmv_v;
+    if (st + _kimm_len(v) + 3 != cp) { return 0; }
+    if (L64(S + 0x19E000) != _push_jtc) { return 0; }
+    if (_kmv_shape(st, v) == 0) { return 0; }
+    if (IR_ENABLED(S) != 0) { if (_kfold_ir_take(S, st, v) == 0) { return 0; } }
+    SCP(S, st - 1);
+    if (IR_ENABLED(S) != 0) { ir_emit(S, IR_LOAD_IMM_X1, 0, 0, v); }
+    if (v == 0) { EB(S, 0x31); EB(S, 0xC9); }
+    else { EB(S, 0xB9); _kimm32(S, v); }
+    _kmv_st = 0 - 1;
+    _kfold_st = st - 1;
+    _kfold_v = v;
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
+    _flags_reflect_rax = 0;
+    _flags_cp = 0 - 1;
+    return 1;
+}
+# Tier 2: `op` the IR op, `d` its group-1 digit (add 0, or 1, and 4, sub 5, xor 6, cmp 7). 1 = emitted.
+fn _kfold_op(S, op, d): i64 {
+    if (_kfold_take(S, op) == 0) { return 0; }
+    var v = _kfold_v;
+    if (d == 7 && v == 0) { E3(S, 0xC08548); return 1; }   # test rax, rax
+    EB(S, 0x48);
+    if (v < 128) { EB(S, 0x83); EB(S, 0xC0 | (d << 3)); EB(S, v); return 1; }
+    EB(S, (d << 3) | 5);
+    _kimm32(S, v);
+    return 1;
+}
+# A shift by K: `shl / shr / sar rax, imm8` (48 C1 /r ib; `r` 4, 5, 7). The CPU masks either count to its
+# low 6 bits, and K & 0xFF & 63 is K & 63, so the imm8 shifts what `cl` did; the flags are the same.
+fn _kfold_sh(S, op, r): i64 {
+    if (_kfold_take(S, op) == 0) { return 0; }
+    EB(S, 0x48); EB(S, 0xC1); EB(S, 0xC0 | (r << 3)); EB(S, _kfold_v & 0xFF);
+    return 1;
+}
+# A multiply by K: `imul rax, rax, imm8 / imm32` (48 6B C0 ib / 48 69 C0 id), rax's low 64 bits as
+# `imul rcx` left them. The one-operand form also wrote rdx (the high half), which no caller reads.
+fn _kfold_mul(S): i64 {
+    if (_kfold_take(S, IR_MUL) == 0) { return 0; }
+    var v = _kfold_v;
+    if (v < 128) { EB(S, 0x48); EB(S, 0x6B); EB(S, 0xC0); EB(S, v); return 1; }
+    EB(S, 0x48); EB(S, 0x69); EB(S, 0xC0);
+    _kimm32(S, v);
+    return 1;
+}
+# When the folded `mov ecx, K` is still the last emit: take it back (and its IR node), record the op's
+# node with flags 1 and a2 = K (the immediate form; ir_const_fold reads it). 1 = taken; K is `_kfold_v`.
+fn _kfold_take(S, op): i64 {
+    var st = _kfold_st;
+    if (st < 0) { return 0; }
+    var v = _kfold_v;
+    if (GCP(S) != st + _kimm_len(v)) { return 0; }
+    if (_kfold_shape(st, v) == 0) { return 0; }
+    if (IR_ENABLED(S) != 0) {
+        var k = IR_NCNT(S) - 1;
+        if (k < 0) { return 0; }
+        if (IR_NODE_OP(S, k) != IR_LOAD_IMM_X1 || IR_NODE_CP(S, k) != st) { return 0; }
+        ir_drop(S, k);
+    }
+    SCP(S, st);
+    _kfold_st = 0 - 1;
+    _IR_REC(S, op, 1, 0, v);
+    return 1;
+}
+# 1 when the fold's `mov ecx, v` / `xor ecx, ecx` is at `st`.
+fn _kfold_shape(st, v): i64 {
+    var p = _codebuf_base + st;
+    if (v == 0) {
+        if (load8(p) != 0x31 || load8(p + 1) != 0xC9) { return 0; }
+        return 1;
+    }
+    if (load8(p) != 0xB9 || load32(p + 1) != v) { return 0; }
+    return 1;
+}
+# The length of EMOVI's (and the fold's) form for 0 <= v < 2^31: `xor` 2, `mov r32, imm32` 5.
+fn _kimm_len(v): i64 {
+    if (v == 0) { return 2; }
+    return 5;
+}
+fn _kimm32(S, v): i64 {
+    EB(S, v & 0xFF); EB(S, (v >> 8) & 0xFF);
+    EB(S, (v >> 16) & 0xFF); EB(S, (v >> 24) & 0xFF);
+    return 0;
+}
+# 1 when `push rax` ends at `st` and `mov eax, v` / `xor eax, eax`, then `mov rcx, rax`, follow it.
+fn _kmv_shape(st, v): i64 {
+    var p = _codebuf_base + st;
+    if (load8(p - 1) != 0x50) { return 0; }
+    if (v == 0) {
+        if (load8(p) != 0x31 || load8(p + 1) != 0xC0) { return 0; }
+        p = p + 2;
+    } else {
+        if (load8(p) != 0xB8 || load32(p + 1) != v) { return 0; }
+        p = p + 5;
+    }
+    if (load8(p) != 0x48 || load8(p + 1) != 0x89 || load8(p + 2) != 0xC1) { return 0; }
+    return 1;
+}
+# Under CYRIUS_IR: the push's node (at `st` - 1), then the load's (at `st`, value `v`) and the `mov rcx,
+# rax`'s (at its bytes) last. A constant folded by the parser leaves the rewound load's node behind at `st`
+# (a zero-length node: `4 * 1024` records LOAD_IMM 4, then LOAD_IMM 4096 at the same offset); those go
+# too, every node from the push on (the pop is not recorded yet). No landing pad among them. 0 = they
+# are not that (no fold).
+fn _kfold_ir_take(S, st, v): i64 {
+    var k = IR_NCNT(S) - 1;
+    if (k < 2) { return 0; }
+    if (IR_NODE_OP(S, k) != IR_MOV_CA || IR_NODE_CP(S, k) != st + _kimm_len(v)) { return 0; }
+    k = k - 1;
+    if (IR_NODE_OP(S, k) != IR_LOAD_IMM || IR_NODE_CP(S, k) != st || IR_NODE_A2(S, k) != v) { return 0; }
+    k = k - 1;
+    var go = 1;
+    while (go == 1) {
+        if (k < 0) { go = 0; }
+        elif (IR_NODE_CP(S, k) != st) { go = 0; }
+        else {
+            if (IR_NODE_OP(S, k) == IR_NOP) { return 0; }
+            k = k - 1;
+        }
+    }
+    if (k < 0) { return 0; }
+    if (IR_NODE_OP(S, k) != IR_PUSH || IR_NODE_CP(S, k) != st - 1) { return 0; }
+    var n = IR_NCNT(S) - 1;
+    while (n >= k) { ir_drop(S, n); n = n - 1; }
+    return 1;
+}
+fn EADDR(S): i64 { if (_kfold_op(S, IR_ADD, 0) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_ADD) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC80148); _flags_set(S); return 0; }
 # v5.11.51: rax += imm32 (sign-extended to 64). Used by the byte-array
 # literal `var foo[N] = { 0x.., ... };` parser path to compute &var + i
 # without going through a full expression evaluation. Encoding:
@@ -315,8 +472,8 @@ fn EALIGN_RSP_16(S): i64 {
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xE4); EB(S, 0xF0);
     return 0;
 }
-fn ESUBR(S): i64 { if (_IR_REC0(S, IR_SUB) == 1) { return 0; } E3(S, 0xC82948); _flags_set(S); return 0; }
-fn EIMUL(S): i64 { if (_IR_REC0(S, IR_MUL) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xE9F748); _flags_reflect_rax = 0; return 0; }
+fn ESUBR(S): i64 { if (_kfold_op(S, IR_SUB, 5) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_SUB) == 1) { return 0; } E3(S, 0xC82948); _flags_set(S); return 0; }
+fn EIMUL(S): i64 { if (_kfold_mul(S) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_MUL) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xE9F748); _flags_reflect_rax = 0; return 0; }
 # EMULH: high 64 bits of unsigned rcx * rax. MUL rcx → rdx:rax; then rax = rdx.
 # Used by the mulh64(a, b) builtin.
 # v5.6.14: record IR_RAX_CLOBBER so LASE sees the rax overwrite.
@@ -336,7 +493,7 @@ fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (IR_ENABLED(S) == 2) { return
 # stores. Its sibling ELODC (`mov rax, [rcx]`) already recorded IR_RAX_CLOBBER; this was the
 # store half of that pair, never brought along.
 fn ESTOC(S): i64 { if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
-fn ECMPR(S): i64 { if (_IR_REC0(S, IR_CMP) == 1) { return 0; } E3(S, 0xC83948); _flags_reflect_rax = 0; return 0; }
+fn ECMPR(S): i64 { if (_kfold_op(S, IR_CMP, 7) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_CMP) == 1) { return 0; } E3(S, 0xC83948); _flags_reflect_rax = 0; return 0; }
 fn ETESTAZ(S): i64 { if (_IR_REC0(S, IR_TEST_AZ) == 1) { return 0; } E3(S, 0xC08548); _flags_set(S); return 0; }
 fn EMOVRDXRAX(S): i64 { if (_IR_REC0(S, IR_MOV_RDX_RAX) == 1) { return 0; } E3(S, 0xC28948); return 0; }
 fn EMOVRA_RDX(S): i64 { if (_IR_REC0(S, IR_MOV_RAX_RDX) == 1) { return 0; } E3(S, 0xD08948); _flags_reflect_rax = 0; return 0; }
@@ -542,14 +699,14 @@ fn ESTORE32(S): i64 { if (_IR_REC0(S, IR_STORE32) == 1) { return 0; } E2(S, 0x01
 fn ESTORE64(S): i64 { if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
 fn EXORAA(S): i64 { if (_IR_REC0(S, IR_XOR_AA) == 1) { return 0; } E3(S, 0xC03148); _flags_set(S); return 0; }
 # Bitwise
-fn EANDR(S): i64 { if (_IR_REC0(S, IR_AND) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC82148); _flags_set(S); return 0; }
-fn EORR(S): i64 { if (_IR_REC0(S, IR_OR) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC80948); _flags_set(S); return 0; }
-fn EXORR(S): i64 { if (_IR_REC0(S, IR_XOR) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC83148); _flags_set(S); return 0; }
+fn EANDR(S): i64 { if (_kfold_op(S, IR_AND, 4) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_AND) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC82148); _flags_set(S); return 0; }
+fn EORR(S): i64 { if (_kfold_op(S, IR_OR, 1) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_OR) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC80948); _flags_set(S); return 0; }
+fn EXORR(S): i64 { if (_kfold_op(S, IR_XOR, 6) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_XOR) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC83148); _flags_set(S); return 0; }
 fn ENOTR(S): i64 { if (_IR_REC0(S, IR_NOT) == 1) { return 0; } E3(S, 0xD0F748); return 0; }
-fn ESHLCL(S): i64 { if (_IR_REC0(S, IR_SHL) == 1) { return 0; } E3(S, 0xE0D348); _flags_reflect_rax = 0; return 0; }
-fn ESHRCL(S): i64 { if (_IR_REC0(S, IR_SHR) == 1) { return 0; } E3(S, 0xE8D348); _flags_reflect_rax = 0; return 0; }
+fn ESHLCL(S): i64 { if (_kfold_sh(S, IR_SHL, 4) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHL) == 1) { return 0; } E3(S, 0xE0D348); _flags_reflect_rax = 0; return 0; }
+fn ESHRCL(S): i64 { if (_kfold_sh(S, IR_SHR, 5) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHR) == 1) { return 0; } E3(S, 0xE8D348); _flags_reflect_rax = 0; return 0; }
 # `>>>` arithmetic shift: sar rax, cl (48 D3 F8). `>>` stays logical (shr). CHANGELOG [6.4.46].
-fn EASHRCL(S): i64 { if (_IR_REC0(S, IR_ASHR) == 1) { return 0; } E3(S, 0xF8D348); _flags_reflect_rax = 0; return 0; }
+fn EASHRCL(S): i64 { if (_kfold_sh(S, IR_ASHR, 7) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_ASHR) == 1) { return 0; } E3(S, 0xF8D348); _flags_reflect_rax = 0; return 0; }
 # v5.6.7 O2: shift rax by immediate (1..63). Encoding: 48 C1 E0 imm8
 # for shl; 48 C1 E8 imm8 for shr. Used by strength-reduction peephole
 # (x * 2^n → shl rax, n and x / 2^n → shr rax, n for unsigned).
@@ -3743,6 +3900,7 @@ fn _pe_j(S, cc): i64 {
 # Point the raw jump ending at `after` HERE.
 fn _pe_j_land(S, after): i64 {
     store32(_codebuf_base + after - 4, GCP(S) - after);
+    _kfold_reset();   # 6.7.20: a landing — no fold rewinds across it (`_kfold_pop`)
     return 0;
 }
 
@@ -4433,7 +4591,53 @@ fn ESETCC(S, op): i64 {
     EB(S, 0xC0);
     # movzx rax, al (48 0F B6 C0)
     EB(S, 0x48); EB(S, 0x0F); EB(S, 0xB6); EB(S, 0xC0);
+    _setcc_end = GCP(S);   # 6.7.20: ESETCC_FUSE may take the 7 bytes back
+    _setcc_op = op;
     return 0;
+}
+# ⛔ 6.7.20 — A CONDITION THAT ENDS IN A COMPARISON BRANCHES ON THE COMPARE'S FLAGS. PCMPE parses every
+# comparison (_PLOGIC_ATOM) into a 0 / 1 in rax, so `if (a < b)`, `while (i < n)` and an `&&` / `||`
+# link's left operand emitted `cmp; setl al; movzx rax, al; test rax, rax; je` — 10 bytes and three
+# instructions more than `cmp; jge` (23,185 sites in 6.7.19's cycc). The branch op for that value is
+# asked here (`_cond_op`, parse/ctrl.cyr: each atom of a condition, a value link's left operand):
+# when ESETCC's `setCC al; movzx rax, al` is still the last emit — nothing after it, no landing since
+# (EPATCH and `_cg_landing_reset` clear the record), its bytes as ESETCC wrote them, and under
+# CYRIUS_IR its node the last one (dropped with it, so CYRIUS_IR=1 still emits the default build's
+# bytes) — the 7 bytes are taken back and the op is returned, so the caller's jcc reads the cmp's
+# flags. Every caller branches on the flags and never reads rax. A u128 compare (EW128_CMP /
+# EW128_TST: the same byte shape, unsigned cc) never sets the record; an f64 / f32 one does not go
+# through ESETCC. 0 = no fusion. CHANGELOG [6.7.20]
+fn ESETCC_FUSE(S): i64 {
+    var e = _setcc_end;
+    if (e < 7 || GCP(S) != e) { return 0; }
+    var op = _setcc_op;
+    if (_setcc_shape(e, op) == 0) { return 0; }
+    if (IR_ENABLED(S) != 0) {
+        var k = ir_node_back(S, IR_SETCC, e - 7);
+        if (k < 0) { return 0; }
+        ir_drop(S, k);
+    }
+    SCP(S, e - 7);
+    _setcc_end = 0 - 1;
+    return op;
+}
+# 1 when the 7 bytes before `e` are `setCC al; movzx rax, al` for comparison op `op` (17-22) — what
+# ESETCC emitted after its compare.
+fn _setcc_shape(e, op): i64 {
+    if (op < 17 || op > 22) { return 0; }
+    var p = _codebuf_base + e - 7;
+    if (load8(p) != 0x0F || load8(p + 1) != _setcc_cc(op) || load8(p + 2) != 0xC0) { return 0; }
+    if (load32(p + 3) != 0xC0B60F48) { return 0; }
+    return 1;
+}
+# The setCC opcode byte for comparison op 17-22 (sete setne setl setg setle setge).
+fn _setcc_cc(op): i64 {
+    if (op == 17) { return 0x94; }
+    if (op == 18) { return 0x95; }
+    if (op == 19) { return 0x9C; }
+    if (op == 20) { return 0x9F; }
+    if (op == 21) { return 0x9E; }
+    return 0x9D;
 }
 
 # ================================================================
@@ -4526,11 +4730,18 @@ fn EREGALLOC_SAVE(S, n): i64 {
     return 0;
 }
 
+# 6.7.20 — the restore block about to be emitted here is recorded for frame-trim (`_ra_frame_trim`), which deletes the
+# unused registers' quads of exactly the blocks recorded. CHANGELOG [6.7.20]
+fn _ra_rst_note(S): i64 {
+    if (_ra_rst_vec == 0) { _ra_rst_vec = vec_new(); }
+    vec_push(_ra_rst_vec, GCP(S));
+    return 0;
+}
 # EREGALLOC_RESTORE — mirror of EREGALLOC_SAVE for fn epilogue.
 # Restores in reverse order so `mov rbx, [rbp-8]` is the last
 # load before leave/ret.
 fn EREGALLOC_RESTORE(S, n): i64 {
-    if (n >= 1) { _IR_REC0(S, IR_RAW_EMIT); }
+    if (n >= 1) { _IR_REC0(S, IR_RAW_EMIT); _ra_rst_note(S); }
     if (n >= 5) { E3(S, 0x7D8B4C); EB(S, 0xD8); }  # mov r15, [rbp-40]
     if (n >= 4) { E3(S, 0x758B4C); EB(S, 0xE0); }  # mov r14, [rbp-32]
     if (n >= 3) { E3(S, 0x6D8B4C); EB(S, 0xE8); }  # mov r13, [rbp-24]
@@ -4867,29 +5078,18 @@ fn EF64_ATAN(S): i64 {
 
 # ESWITCH_DISPATCH_PRE — emit the rax-range-check prelude:
 #   sub rax, case_min ; cmp rax, range
-# Both use the EMOVI→EMOVCA shuttle via rcx (which is why the
-# named-op wraps EPUSHR/EPOPR pairs around each immediate setup).
 # Parser follows this with `EJCC(S, 0x87)` for `ja default`.
+# v6.5.5: the `sub` and `cmp` were raw bytes reading rcx, each behind an IR_RAW_EMIT marker so
+# CYRIUS_IR=3's DCE saw the read (without one it killed the `mov rcx, rax` before it — the
+# cyrius-doom `switch` miscompile). CHANGELOG [6.5.5] 6.7.20: they go through ESUBR / ECMPR, whose
+# nodes (IR_SUB / IR_CMP) read rcx themselves, so each constant is the op's immediate (x86
+# `_kfold_op`: `sub rax, case_min; cmp rax, range`); a table from case 0 subtracts nothing (`sub
+# rax, 0` was 4 bytes of no-op). CHANGELOG [6.7.20]
 fn ESWITCH_DISPATCH_PRE(S, case_min, range): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
-    EPUSHR(S); EMOVI(S, case_min); EMOVCA(S); EPOPR(S);
-    # v6.5.5: RE-ARM the raw marker before EACH raw emit. An IR_RAW_EMIT marker
-    # only shields raw bytes until the NEXT RECORDED node — and the EPUSHR/EMOVI/
-    # EMOVCA/EPOPR above record four (PUSH, LOAD_IMM, MOV_CA, POP_RAX). The `sub`
-    # and `cmp` below therefore sat past the top-of-fn marker with NO IR node of
-    # their own, so DCE could not see that they READ RCX. It then found the
-    # MOV_CA's rcx "dead" (overwritten by the second MOV_CA) and eliminated it,
-    # leaving `sub rax, rcx` reading a stale rcx — a switch dispatching on the
-    # wrong value. That is the CYRIUS_IR=3 miscompile filed against cyrius-doom
-    # (player_try_fire is a `switch`). Markers emit NO bytes, so output is
-    # byte-identical. Sibling ESWITCH_DISPATCH_TABLE is safe precisely because
-    # no recorded node intervenes between its marker and its raw emits.
-    # CHANGELOG [6.5.5]
-    _IR_REC0(S, IR_RAW_EMIT);
-    E3(S, 0xC82948);     # sub rax, rcx
+    if (case_min != 0) { EPUSHR(S); EMOVI(S, case_min); EMOVCA(S); EPOPR(S); ESUBR(S); }
     EPUSHR(S); EMOVI(S, range); EMOVCA(S); EPOPR(S);
-    _IR_REC0(S, IR_RAW_EMIT);
-    E3(S, 0xC83948);     # cmp rax, rcx
+    ECMPR(S);
     return 0;
 }
 
@@ -5564,6 +5764,7 @@ fn ETAILJMP(S, fnidx): i64 {
     var _ire = IR_ENABLED(S); if (_ire >= 1) { ir_emit1(S, IR_TAIL_JMP, fnidx); }
     # v4.9.1: restore callee-saved registers before tearing down frame.
     # Reverse order of save (parse.cyr prologue).
+    if (_cur_fn_regalloc >= 1) { _ra_rst_note(S); }
     if (_cur_fn_regalloc >= 5) { E3(S, 0x7D8B4C); EB(S, 0xD8); }  # mov r15, [rbp-40]
     if (_cur_fn_regalloc >= 4) { E3(S, 0x758B4C); EB(S, 0xE0); }  # mov r14, [rbp-32]
     if (_cur_fn_regalloc >= 3) { E3(S, 0x6D8B4C); EB(S, 0xE8); }  # mov r13, [rbp-24]
@@ -6087,7 +6288,7 @@ fn EFLLOAD(S, idx): i64 {
     # NOT set ZF from the value. Without this reset, a stale
     # `_flags_reflect_rax = 1` from a prior op (e.g., CMP/SETCC inside
     # a callee) survives across `var r = fn_call(); if (r)`, and
-    # ECONDCMP skips the `test rax, rax` → bare-truthy branches on
+    # the condition skips the `test rax, rax` → bare-truthy branches on
     # stale flags. Mirrors the existing reset in ELOAD8/16/32/64 and
     # the i32-path of EMOVI. Repro: /tmp/cyrius_5.6_codegen_bug.cyr.
     _flags_reflect_rax = 0;
@@ -6208,8 +6409,11 @@ fn EFLADDR(S, lli): i64 {
 }
 
 # Add immediate to rcx (x86: add rcx, imm32)
+# 6.7.20: an offset in -128..127 is `add rcx, imm8` (48 83 C1 ib, 4 B), not imm32 (7 B) — a field or a
+# slot a few words in. No caller patches the immediate afterwards. CHANGELOG [6.7.20]
 fn EADDIMM_X1(S, val): i64 {
     if (_IR_REC(S, IR_ADD_IMM_X1, 0, 0, val) == 1) { return 0; }
+    if (val >= 0 - 128 && val < 128) { E3(S, 0xC18348); EB(S, val & 0xFF); return 0; }
     E3(S, 0xC18148);
     EB(S, val & 0xFF); EB(S, val >> 8 & 0xFF);
     EB(S, val >> 16 & 0xFF); EB(S, val >> 24 & 0xFF);

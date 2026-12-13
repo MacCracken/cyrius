@@ -11,10 +11,15 @@
 #
 # Axes:
 #   1  the filed repro (400 fns x 500 statements, 3.0 MB, its generator verbatim): default,
-#      CYRIUS_IR=1 and CYRIUS_IR=3 compile it (rc 0) and the binaries exit 203; the IR builds
-#      record MORE than the old 1,048,576-node cap, so the node table grew past it. And the
-#      grown IR is the recorded IR: the IR=3 build's LASE / applied bytes / DSE are exactly 8x
-#      those of the same generator at 50 fns, which never grows.
+#      CYRIUS_IR=1 and CYRIUS_IR=3 compile it (rc 0) and the binaries exit 203; its IR builds grow
+#      the node table past the arena's first 262,144, and the same generator at 800 fns (6.0 MB)
+#      records MORE than the old 1,048,576-node cap under IR=1 and IR=3, so the table grew past it.
+#      And the grown IR is the recorded IR: the IR=3 build's LASE / applied bytes / DSE are exactly
+#      8x those of the same generator at 50 fns, which never grows.
+#      ⚠ 6.7.20: the filed repro itself recorded 1.2M nodes until the constant-operand fold made each
+#      `y = y + K` three nodes, not six (`push; mov eax, K; pop rcx; add rax, rcx` is `add rax, K`):
+#      604,021 now, under the old cap, so the past-the-cap rows moved to its 800-fn double (the
+#      anti-vacuous check named it). The filed repro still compiles and runs under every mode — it is the spec.
 #   2  a BB-heavy program (150 fns x 500 `if (y) { y = 0; }`): ~150,000 BBs, past the old
 #      131,072 cap, at ~450,000 nodes — under the old node cap, so the pre-fix compiler stopped
 #      on the BLOCK table. IR=1 and IR=3 compile it and the binaries exit 203; its IR=3 LASE is
@@ -75,8 +80,10 @@ HAVE_BIG=0
 if [ ! -f "$REPRO" ]; then bad "axis 1: the filed repro generator $REPRO is missing"
 else
     sh "$REPRO" > "$T/big.cyr"
-    # the same generator at 50 fns (an eighth): 175,728 nodes, inside the arena's first 262,144
+    # the same generator at 50 fns (an eighth): 75,521 nodes (6.7.20), inside the arena's first 262,144
     sed 's/f < 400/f < 50/' "$REPRO" | sh > "$T/big50.cyr"
+    # 6.7.20: the same generator at 800 fns, past the old 1,048,576-node cap (see axis 1)
+    sed 's/f < 400/f < 800/' "$REPRO" | sh > "$T/big800.cyr"
     sz=$(wc -c < "$T/big.cyr")
     sz50=$(wc -c < "$T/big50.cyr")
     if [ "$sz" -lt 3000000 ]; then bad "axis 1: the generator wrote $sz bytes, not the filed 3.0 MB"
@@ -103,6 +110,8 @@ if [ "$HAVE_BIG" = 1 ]; then
     build big_ir1 1 "$T/big.cyr" &
     build big_ir3 3 "$T/big.cyr" &
     build big50_ir3 3 "$T/big50.cyr" &
+    build big800_ir1 1 "$T/big800.cyr" &
+    build big800_ir3 3 "$T/big800.cyr" &
 fi
 build bbs_ir1 1 "$T/bbs.cyr" &
 build bbs_ir3 3 "$T/bbs.cyr" &
@@ -130,8 +139,10 @@ scale() {
 # ── axis 1: the filed repro ──────────────────────────────────────────────────────────────────
 if [ "$HAVE_BIG" = 1 ]; then
     check big_def 0 203 0 0
-    check big_ir1 1 203 1048576 0
-    check big_ir3 3 203 1048576 0
+    check big_ir1 1 203 262144 0
+    check big_ir3 3 203 262144 0
+    check big800_ir1 1 203 1048576 0
+    check big800_ir3 3 203 1048576 0
     check big50_ir3 3 203 0 0
     scale big_ir3 big50_ir3 8 "axis 1"
 fi

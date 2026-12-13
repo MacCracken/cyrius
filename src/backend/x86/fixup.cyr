@@ -214,7 +214,13 @@ fn _dce_span_walk(k): i64 {
     var hi = _dce_cm_n;
     if (k + 1 < _dce_sp_n) { hi = L64(_dce_sp + k * 16 + 16); }
     var st = 1;
+    if (_dw_begin(p, hi) < 0) { st = 2; p = hi; }
     while (p < hi) {
+        if (_dw_ti < _dw_n) {   # 6.7.20: a switch table is data (x86/decode.cyr `_dw_begin`)
+            var tl = _dw_table_at(p);
+            if (tl < 0) { st = 2; p = hi; continue; }
+            if (tl > 0) { p = p + tl; continue; }
+        }
         var n = DECODE_LEN(_codebuf_base, p);
         var b = load8(_codebuf_base + p);
         if ((b & 0xF0) == 0x40) { b = load8(_codebuf_base + p + 1); }   # past a REX
@@ -345,11 +351,18 @@ fn FIXUP(S): i64 {
     if (_mode_unsupported(S, 0) == 1) { syscall(SYS_EXIT, 1); }
     _msx_stubs_drained();   # 6.7.12: a `call .` placeholder left unpatched would recurse for ever
     _pew_stubs_drained();   # 6.7.14: the PE errno stub sites, the same `call .` placeholder
-    # Align code to 8 (don't write — leave as zeros, matching cybs)
+    # Align code to 8. ⚠ 6.7.20 — the pad is WRITTEN zero: an emitter that takes code back (a push /
+    # pop cancelled, a fused compare, a folded constant operand) leaves its old bytes past the new
+    # end, and a program whose last bytes were taken back carried them in its pad — and CYRIUS_DCE=1's
+    # move carried them on below the moved code. CHANGELOG [6.7.20]
     var cp = GCP(S);
     _dce_code_end = cp;   # 6.7.14: where the code ends before the pad (_dce_cand_build)
+    # 6.7.20: every length walk below steps over the program's switch tables (decode.cyr `_dw_begin`)
+    _dw_tbl = _wpsw_base;
+    _dw_tn = _wpsw_n;
+    if (_wpsw_ovf == 1) { _dw_tn = 0 - 1; }
     cp = (cp + 7) & (0 - 8);
-    SCP(S, cp);
+    _wp_pad_to(S, _dce_code_end, cp);
     # In object mode, skip fixup resolution — relocations go into .rela.text
     if (L64(S + 0x18FCA0) == 3) {
         # Still compute totvar for .data section size
@@ -880,17 +893,12 @@ fn FIXUP(S): i64 {
                         # understand in the body — refuse to NOP. Fail-safe
                         # against garbage, asm{} blocks, or future codegen
                         # changes that emit instructions outside our subset.
-                        var valid = 1;
-                        var vp = dfoff;
-                        while (vp < dfend) {
-                            var ilen = DECODE_LEN(_codebuf_base, vp);
-                            if (ilen == 0) { valid = 0; vp = dfend; }
-                            else { vp = vp + ilen; }
-                        }
                         # The walk should land EXACTLY at dfend. Overshoot
                         # means the decoder consumed bytes past fn_end —
-                        # the "fn" actually has spillover, refuse.
-                        if (vp != dfend) { valid = 0; }
+                        # the "fn" actually has spillover, refuse. 6.7.20: the
+                        # shared walk, which steps over the body's switch tables.
+                        var valid = 0;
+                        if (DECODE_WALK_OK(_codebuf_base, dfoff, dfend) == 1) { valid = 1; }
                         if (valid == 1) {
                             dce_bytes = dce_bytes + (dfend - dfoff);
                             if (dce_enabled == 1) {
@@ -1070,6 +1078,8 @@ fn FIXUP(S): i64 {
         # A kernel image and CYRIUS_WX=0 place the data right after the code, so it moves down
         # with the code: wp_compact re-points the data addresses patched above. CHANGELOG [6.7.11]
         if (kmode == 1 || _wx_active(S) == 0) { _wp_data_follows = 1; }
+        var _wpdf = _wp_data_follows;
+        _wp_code_end = _dce_code_end;
         var _wpd2 = wp_compact(S);
         _wp_post_patch = 0;
         _wp_data_follows = 0;
@@ -1077,7 +1087,11 @@ fn FIXUP(S): i64 {
         if (_wpd2 > 0) {
             # Zeroed, not just realigned: the move leaves the pre-compaction bytes in the 8-byte
             # pad past the moved code (`_wp_pad_to`, as the data-follows layouts do). CHANGELOG [6.7.14]
+            # 6.7.20: under W^X the new end is the CODE's end moved down, rounded up to 8 — not the
+            # padded end moved down: that kept up to 7 bytes of the old pad and, when the moved code
+            # ended on a multiple of 8, a whole extra 8-byte block of .text. CHANGELOG [6.7.20]
             var _cp2 = GCP(S);
+            if (_wpdf == 0) { _cp2 = _dce_code_end - _wpd2; }
             _wp_pad_to(S, _cp2, (_cp2 + 7) & (0 - 8));
             # ⭐ SELF-AUDIT. Compaction that repairs one table wrongly produces a binary that
             # looks fine and faults later, which is how three attempts at this were spent. The

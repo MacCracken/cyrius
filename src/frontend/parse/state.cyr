@@ -83,7 +83,8 @@ fn _prov_read(idx): i64 {
 # `_prov_kill` (so it is not harvested), and a slot that was READ is marked live here. Only a copy
 # that is provably neither survives to be deleted. Straight-line arg binding, so nothing jumps
 # into the range; NOP-filling is the same idiom DSE_PASS uses, and PARSE_FN_DEF's compactor
-# collects the runs afterwards with full jump/fixup repair.
+# deletes the fill afterwards with full jump/fixup repair — since 6.7.20, when it is noted
+# (`_nopf_note`); before that it stayed in the program and ran.
 # ⛔ THE EMITTER HOOKS ABOVE ARE NOT SUFFICIENT ON THEIR OWN, AND SHIPPING ONLY THEM MISCOMPILED.
 # Enumerating every emitter that READS a local is open-ended: the first cut hooked seven of them
 # and still missed `ELOAD_F64V2_TO_XMM` / `ELOAD_F64V4_TO_XMM` (a vector local passed to a REAL,
@@ -119,12 +120,14 @@ fn _prov_harvest(win_s, win_e): i64 {
             if (_prov_dead(win_s, win_e, _prov_p0, _prov_e0, _prov_d0, _prov_w0) == 1) {
                 var h0 = _prov_p0;
                 while (h0 < _prov_e0) { store8(_codebuf_base + h0, 0x90); h0 = h0 + 1; }
+                _nopf_note(_prov_p0, _prov_e0 - _prov_p0);   # 6.7.20: the compactor deletes it (`_nopf_flush`)
             }
         } }
     if (_prov_s1 >= 0) { if (_prov_l1 == 0) {
             if (_prov_dead(win_s, win_e, _prov_p1, _prov_e1, _prov_d1, _prov_w1) == 1) {
                 var h1 = _prov_p1;
                 while (h1 < _prov_e1) { store8(_codebuf_base + h1, 0x90); h1 = h1 + 1; }
+                _nopf_note(_prov_p1, _prov_e1 - _prov_p1);
             }
         } }
     return 0;
@@ -509,8 +512,8 @@ var _in_defer = 0;
 # (0 = `continue` jumps to the loop top, 1 = it is pushed here). CHANGELOG [6.6.20]
 var _cont_vec = 0;
 # 6.6.7 — 1 when the fn being emitted has a `defer` / `secret var` anywhere in its body
-# (`_body_has_defer`, set at the body's `{`): its `return f(..);` must reach the walker, so it
-# never tail-calls (`_tc_frame_divert`). Per-fn: in the snapshot below.
+# (`_body_has_defer`, set at the body's `{` by `_defer_init_jmp`): its `return f(..);` must
+# reach the walker, so it never tail-calls (`_tc_frame_divert`). Per-fn: in the snapshot below.
 var _cur_fn_has_defer = 0;
 # 6.6.7 — a coroutine suspend exit returns 0 to the runtime WITHOUT completing the body, so it
 # must skip the defer walker; its jmp is recorded here (per suspend index) instead of rp_vec.
@@ -567,26 +570,10 @@ fn _fnst_get_coro(b): i64 {
     _coro_entry_cp = load64(b + 224);
     return 0;
 }
-# The pending `&&` false-exit patches (count + 8 entries) belong to the enclosing statement's
-# condition; a nested body re-runs ECOND/PATCHXP, which zero the count. Carried across for
-# completeness — no miscompile through this path was measured (a closure literal in a
-# condition did not reach it in the probes that were tried).
-fn _fnst_put_xp(S, b): i64 {
-    store64(b + 232, GXPC(S));
-    var i = 0;
-    while (i < 8) { store64(b + 240 + i * 8, L64(S + 0x18F848 + i * 8)); i = i + 1; }
-    SXPC(S, 0);
-    return 0;
-}
-fn _fnst_get_xp(S, b): i64 {
-    SXPC(S, load64(b + 232));
-    var i = 0;
-    while (i < 8) { S64(S + 0x18F848 + i * 8, load64(b + 240 + i * 8)); i = i + 1; }
-    return 0;
-}
 # Save EVERY per-fn global into a snapshot and enter a fresh fn: in-fn, no locals, scope 0, no
 # loop, the return-patch and defer ranges starting where the enclosing fn's end. The caller then
 # sets what is specific to it (`_cur_fn_ix`, captures, locals snapshot). Returns the snapshot.
+# Words 232..303 are free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36).
 fn _fnst_save(S): i64 {
     var b = alloc(328);
     store64(b, GLVAR(S));
@@ -605,7 +592,6 @@ fn _fnst_save(S): i64 {
     store64(b + 320, _tcp_base);        # 6.7.3: the in-loop tail calls' range, as rp_vec's
     _fnst_put_cg(b);
     _fnst_put_coro(b);
-    _fnst_put_xp(S, b);
     SINFN(S, 1);
     SFLC(S, 0);
     SSDEP(S, 0);
@@ -645,7 +631,6 @@ fn _fnst_restore(S, b): i64 {
     _tcp_base = load64(b + 320);
     _fnst_get_cg(b);
     _fnst_get_coro(b);
-    _fnst_get_xp(S, b);
     return 0;
 }
 
@@ -662,6 +647,39 @@ fn _defer_zero_flags(S): i64 {
     }
     return 0;
 }
+# ⛔ 6.7.20 — THE FN-ENTRY `jmp` EXISTS ONLY WHERE A DEFER CAN BE REGISTERED. It was emitted before
+# every body and, with no defer (and in every coroutine, which zeroes its flags at the state-0
+# landing), resolved to `body_cp` — its own end: a `jmp +0` executed on every call, ~5,450 of them
+# in cycc. `hd` is the body's lexical scan for `defer` / `secret var` (`_body_has_defer`), the only
+# statements that register one, so it has no false negatives (`#inline` refuses both tokens, a
+# generic instance re-scans its own body); `coro` is the fn's coroutine mode, known before its body
+# (`_pending_coro`). Sets `_cur_fn_has_defer` and returns the jmp's patch offset, or -1 for none.
+# CHANGELOG [6.7.20]
+fn _defer_init_jmp(S, hd, coro): i64 {
+    _cur_fn_has_defer = hd;
+    if (hd == 0 || coro == 1) { return 0 - 1; }
+    return EJMP0(S);
+}
+# A closure's body scan: a block body holding `defer` / `secret var` (just past the cursor's `{`);
+# an expression body cannot register one (the parser refuses a defer there). CHANGELOG [6.7.20]
+fn _cl_body_has_defer(S): i64 {
+    if (PEEKT(S) != 13) { return 0; }
+    return _body_has_tok(S, GTI(S) + 1, 106, 108);
+}
+# No entry jmp to resolve. Its EPATCH used to be the fn end's reset of the trackers a landing
+# clears, so the reset is kept here (`_cg_landing_reset`). A plain body that registered a defer
+# anyway would never zero its flags: refused by name. CHANGELOG [6.7.20]
+fn _defer_init_none(S, dc): i64 {
+    _cg_landing_reset();
+    if (dc > _defer_base) {
+        if (_cur_fn_coro == 0) {
+            if (_had_error == 0) {
+                ERR_MSG(S, "internal: a defer was registered in a body its defer scan passed over", 69);
+            }
+        }
+    }
+    return 0;
+}
 # Resolve the fn-entry `jmp` (emitted just before the body) — to a flag-zeroing trampoline that
 # returns to `body_cp` when this fn registered defers, else to `body_cp` itself. The body's
 # FALL-THROUGH end is routed round the trampoline to the return landing: without that jmp a body
@@ -671,6 +689,7 @@ fn _defer_zero_flags(S): i64 {
 # not reachable yet at fn entry — and must not be re-zeroed on each resume.
 fn _defer_emit_init(S, init_jmp, body_cp): i64 {
     var dc = L64(S + 0x1AC020);
+    if (init_jmp < 0) { return _defer_init_none(S, dc); }
     if (dc > _defer_base) {
         # The body's fall-through jumps round the trampoline to the return landing. Only a
         # plain fn / closure needs it: a coroutine's body end is already routed there (PARSE_FN_DEF),
@@ -690,8 +709,81 @@ fn _defer_emit_init(S, init_jmp, body_cp): i64 {
     SCP(S, saved_cp);
     return 0;
 }
-# Land every return jmp this fn recorded ([_rp_base, len)) at the current position.
+# ⛔ 6.7.20 — A RETURN JMP THAT WOULD LAND ON THE NEXT BYTE IS TAKEN BACK (x86 family). A fn whose
+# last statement is a `return` ended in a `jmp` to the landing placed right after it: a `jmp +0` run
+# on every such call, ~4,600 in cycc. The last recorded return jmp that ends at the cursor is
+# retracted (the cursor moves back to its first byte), and then the one before it if that now ends
+# there too — but ONLY while nothing else lands where it ends. A forward branch already EPATCHed
+# there (the `if` round a final `return` in its body) holds a rel32 to that offset, and moving the
+# landing five bytes down would drop it inside the epilogue (SIGSEGV: the shape the slot-open
+# scout's design missed). So the offset must not be a recorded jump target, and no disp32 the fn
+# recorded may already aim at it. The jmp's per-fn jump-source entry and its whole-program registry
+# entry go with it: both compactors would otherwise repair bytes that are no longer a jmp — and
+# under CYRIUS_IR its node (`ir_node_back`: CYRIUS_IR=1 is analysis only and must emit what the
+# default build does). Not in a coroutine, or on aarch64 / cx (no jump-target table to vouch
+# for the offset). CHANGELOG [6.7.20]
+fn _rp_retract(S): i64 {
+    if (_AARCH64_BACKEND != 0 || _TARGET_CX != 0) { return 0; }
+    if (_cur_fn_coro == 1) { return 0; }
+    var n = vec_len(rp_vec);
+    while (n > _rp_base) {
+        var lj = vec_get(rp_vec, n - 1);
+        if (_rp_retract_ok(S, lj) == 0) { return 0; }
+        S64(S + 0x1A0000, L64(S + 0x1A0000) - 1);
+        if (_wp_recording(S) == 1) { _wpjs_n = _wpjs_n - 1; }
+        if (IR_ENABLED(S) != 0) { ir_drop(S, ir_node_back(S, IR_JMP, lj - 1)); }
+        SCP(S, lj - 1);
+        vec_truncate(rp_vec, n - 1);
+        _cg_landing_reset();
+        n = n - 1;
+    }
+    return 0;
+}
+# 1 when the return jmp whose rel32 is at `lj` can go: it is the last thing emitted, an `E9`, its
+# per-fn jump-source entry (and, when the registry records, its whole-program entry; under CYRIUS_IR
+# its node) is the last one, and nothing lands at its end. A source table at its 1,024 cap cannot
+# vouch for every rel32.
+fn _rp_retract_ok(S, lj): i64 {
+    if (lj + 4 != GCP(S)) { return 0; }
+    if (load8(_codebuf_base + lj - 1) != 0xE9) { return 0; }
+    if (IS_JUMP_TARGET(S, lj + 4) == 1) { return 0; }
+    if (IR_ENABLED(S) != 0) { if (ir_node_back(S, IR_JMP, lj - 1) < 0) { return 0; } }
+    var jsc = L64(S + 0x1A0000);
+    if (jsc <= 0 || jsc >= 1024) { return 0; }
+    if (L64(S + 0x1A0008 + (jsc - 1) * 8) != lj) { return 0; }
+    if (_wp_recording(S) == 1) {
+        if (_wpjs_n <= 0) { return 0; }
+        if (L64(_wpjs_base + (_wpjs_n - 1) * 8) != lj) { return 0; }
+    }
+    var i = 0;
+    while (i < jsc - 1) {
+        var p = L64(S + 0x1A0008 + i * 8);
+        if (p + 4 + _rel32_at(p) == lj + 4) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+# The sign-extended rel32 at code offset `p`.
+fn _rel32_at(p): i64 {
+    var d = load32(_codebuf_base + p);
+    if (d >= 0x80000000) { d = d - 0x100000000; }
+    return d;
+}
+# The code-emission trackers a jump landing clears (EPATCH), cleared where a fn's end no longer
+# has one: the entry jmp that is not emitted (`_defer_init_none`) and the return jmp taken back
+# (`_rp_retract`); and at every loop top (a back-edge target). The reload-elim tracker, the
+# compare-and-branch one (`_setcc_end`, ESETCC_FUSE) and the constant-operand ones (`_kfold_reset`).
+# CHANGELOG [6.7.20]
+fn _cg_landing_reset(): i64 {
+    _efl_store_cp = 0 - 1;
+    _setcc_end = 0 - 1;
+    _kfold_reset();
+    return 0;
+}
+# Land every return jmp this fn recorded ([_rp_base, len)) at the current position, once a last
+# one that would land on the next byte is taken back (`_rp_retract`).
 fn _rp_patch_here(S): i64 {
+    _rp_retract(S);
     var n = vec_len(rp_vec);
     var i = _rp_base;
     while (i < n) {
@@ -709,8 +801,16 @@ fn _rp_patch_here(S): i64 {
 # the fn jmps to the landing, so one box here covers every arm, present and future; a tail call
 # never reaches it and is diverted unless its callee boxes too (`_tc_f64_ret_divert`). The defer
 # walker runs after this and EDEFER_SAVE keeps xmm0. CHANGELOG [6.6.20]
+# 6.7.20: recorded for the IR as a raw emit (an opaque reader of rax), as intrinsics record their
+# `movq`. Unrecorded, the box was part of the byte span of whichever node came before it, so with
+# no jmp between the last `return` and the landing (`_rp_retract`) CYRIUS_IR=3's LASE, eliminating
+# that return's reload, NOP-filled the box too: a `: f64` fn returned the caller's xmm0.
+# CHANGELOG [6.7.20]
 fn _ret_box_f64(S, rs): i64 {
-    if (rs == 0 - 9) { EMOVQ_X0_A(S); }
+    if (rs == 0 - 9) {
+        _IR_REC0(S, IR_RAW_EMIT);
+        EMOVQ_X0_A(S);
+    }
     return 0;
 }
 # Run the reached defer blocks LIFO: save the return convention, check each flag, jmp to the

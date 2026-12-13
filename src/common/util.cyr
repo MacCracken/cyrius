@@ -466,6 +466,7 @@ fn _pp_inl_has(p): i64 {
 var _pending_coro = 0;      # this fn's body awaits: reserve slot 0 before params
 var _wp_post_patch = 0;     # v6.5.72: this compaction runs AFTER FIXUP resolved its sites
 var _wp_data_follows = 0;   # data right after the code (kernel; / CYRIUS_WX=0) moves with it. CHANGELOG [6.7.11]
+var _wp_code_end = 0;       # the post-patch pass's code end before FIXUP's pad (`_wp_data_end`). CHANGELOG [6.7.20]
 var _coro_was = 0;          # the body just emitted was a coroutine
 var _coro_flc = 0;          # that body's local-slot count (its frame size)
 var _async_gate_init = 0;
@@ -583,11 +584,18 @@ var _MONOMORPH_OK = 1;
 # even when the linear-scan picker used FEWER. Since the picker allocates lowest-first
 # and callee-saved regs are written ONLY by the picker, the regs it used are a prefix
 # {0.._ra_used_n-1}; the saves/restores for [_ra_used_n, _cur_fn_regalloc) are DEAD →
-# NOP them + let the existing compactor harvest them. ~2% cycc size + fewer mem-ops/call.
+# record them as NOP runs the compactor deletes (`_ra_frame_trim`; the saves too since 6.7.20).
 # v6.3.29: DEFAULT ON (CYRIUS_FRAMETRIM=0 opts out). Verified via self-host fixpoint +
 # full tcyr (exit-identical to default) + the two-step bootstrap.
 var _FRAMETRIM_OK = 1;
 var _ra_used_n = 0;      # max callee-saved reg index the picker assigned, +1 (per-fn)
+# 6.7.20 — the code positions of this fn's callee-saved restore blocks, one per EREGALLOC_RESTORE / ETAILJMP (x86),
+# emptied at each fn's start. Frame-trim deletes exactly these blocks, never a byte pattern it finds. CHANGELOG [6.7.20]
+var _ra_rst_vec = 0;
+# 6.7.20 — the NOP fills this fn's byte passes made in place (DSE_PASS, both LASE arms, the inline-param copy
+# harvest), as (cp, len) pairs, emptied at each fn's start; `_nopf_flush` hands them to the compactor.
+# CHANGELOG [6.7.20]
+var _nopf_vec = 0;
 # v6.3.30 — redundant-reload elimination. Naive codegen emits, at statement
 # boundaries, `mov [rbp-N],rax` (store a just-computed value) immediately
 # followed by `mov rax,[rbp-N]` (reload it for the next use). The reload is
@@ -606,6 +614,23 @@ var _RELOADELIM_OK = 1;
 # via CP-adjacency; loop-tops + EPATCH landings clear it for control-flow entries.
 var _efl_store_cp = 0 - 1;
 var _efl_store_idx = 0 - 1;
+# 6.7.20 compare-and-branch tracker (shared home for the same reason): the CP just past an integer
+# ESETCC's `setCC al; movzx rax, al` and its op. Only x86 ESETCC sets it; ESETCC_FUSE (x86/emit.cyr)
+# takes those 7 bytes back when they are still the last emit, so a condition branches on the cmp's
+# flags. Every landing clears it (EPATCH, `_cg_landing_reset`), the per-fn compactor too.
+var _setcc_end = 0 - 1;
+var _setcc_op = 0;
+# 6.7.20 constant-right-operand trackers (shared home for the same reason): `_kmv_st` / `_kmv_v`, the CP
+# and value of the last x86 EMOVI `mov eax, imm32` / `xor eax, eax`, which EPOPR may fold with the push
+# before it and the `mov rcx, rax` after it into `mov ecx, imm32` (x86/emit.cyr `_kfold_pop`); `_kfold_st`
+# / `_kfold_v`, the CP and value of that `mov ecx`, which the op after it may take as its immediate
+# (`_kfold_op`). Every landing clears both (`_kfold_reset`: EPATCH, `_cg_landing_reset`, an
+# if-expression's join, the per-fn compactor): the fold rewinds code. CHANGELOG [6.7.20]
+var _kmv_st = 0 - 1;
+var _kmv_v = 0;
+var _kfold_st = 0 - 1;
+var _kfold_v = 0;
+fn _kfold_reset(): i64 { _kmv_st = 0 - 1; _kfold_st = 0 - 1; return 0; }
 # Copy an 8 B/slot table's live oc entries into a fresh nc-slot buffer. The tail
 # (oc..nc) is zeroed by alloc's fresh mmap pages — new fn slots default 0, which is
 # exactly what REGFN's mask/overload/body tables expect (they're only written when
@@ -778,8 +803,10 @@ fn _wpsw_grow(S): i64 {
     _wpsw_cap = nc;
     return 1;
 }
+# 6.7.20: recorded on EVERY build, not only one that compacts — every x86 length walk steps over
+# these tables (decode.cyr `_dw_begin`; FIXUP's dead-code walks run on every build). A table costs
+# one record. CHANGELOG [6.7.20]
 fn _wpsw_add(S, table_cp, nent): i64 {
-    if (_wp_recording(S) == 0) { return 0; }
     if (_wpsw_n >= _wpsw_cap) {
         if (_wpsw_grow(S) == 0) { _wpsw_ovf = 1; return 0; }
     }
@@ -1903,20 +1930,6 @@ fn SIDEP(S, v): i64 { S64(S + 0x1903E8, v); return 0; }
 # (GLVR/SLVR for r12 loop-var cache removed — the feature was
 # reverted in v3.3.12 after a 2x perf regression; the 0x1903F8 slot is now
 # owned by init_offset / elf_out_len (see src/main.cyr heap map).)
-# Extra condition patches (for && chaining)
-fn GXPC(S): i64 { return L64(S + 0x18F888); }
-fn SXPC(S, v): i64 { S64(S + 0x18F888, v); return 0; }
-fn ADDXP(S, p): i64 {
-    var c = GXPC(S);
-    if (c >= 8) {
-        _ew("error: too many && conditions (max 8)\n", 38);
-        _die(1);
-    }
-    S64(S + 0x18F848 + c * 8, p);
-    SXPC(S, c + 1);
-    return 0;
-}
-
 # Line tracking
 fn GCLINE(S): i64 { return load64(S + 0x18FCB8); }
 fn SCLINE(S, v): i64 { store64(S + 0x18FCB8, v); return 0; }
@@ -4341,8 +4354,6 @@ fn _HEAP_INIT_SCRATCH(S): i64 {
     S64(S + 0x18DA10, 0);
     # Struct state
     S64(S + 0x18F830, 0);
-    # Condition patch state
-    S64(S + 0x18F888, 0);
     # continue mode (0 = to the loop top, 1 = to a for's step; jumps in _cont_vec)
     S64(S + 0x18F898, 0);
     # Global-var-init bookkeeping (gvar_cnt + scratch slots)

@@ -146,6 +146,12 @@
 #     pipefail made that the assignment's status, and the gate stopped at its first shape with no verdict (rc 1,
 #     the same at the lane base 5732d8515). The text in the tree is the bullet above's (the audit written to
 #     a file, awk reading it); this lane's `{ ( … audit ) || true; } | awk`, the same fix, gave way at the merge.
+#   * loop_do_checked.sh, ir3_switch_dce.sh (6.7.20, met in the x86cg lane gate) — a zero count that is
+#     the PASSING case once the codegen moved: A7's `tl=$(objdump … | grep -c 'test ')` (a `loop` holds no
+#     `test` since the compare-and-branch fusion) and axis 3's `raw=$(… | grep -cE 'E[0-9](S, 0x')`
+#     (ESWITCH_DISPATCH_PRE has no raw emit since its sub / cmp became ESUBR / ECMPR): grep -c prints 0
+#     and exits 1, so `-e` ended each gate with rc 1 and no verdict. Each count is `|| true` now, and
+#     ir3_switch_dce's probe run and corpus builds read their status (`rc=0; … || rc=$?`, `|| true`).
 # (issues/archived/2026-10-16-two-gates-stop-without-a-verdict-under-pipefail.md,
 #  issues/archived/2026-10-17-stdlib-modules-self-sufficient-gate-stops-under-pipefail.md,
 #  issues/archived/2026-10-18-redefinition-layout-gate-stops-under-pipefail.md,
@@ -234,6 +240,9 @@
 # verdict, stopped at axis 3: `leaked=$(grep -rli rust … | grep -v …)` finds nothing on the passing case
 # (grep exits 1, pipefail fails the assignment); behind it, axis 4's refusals (`( port … ); check … "$?"`)
 # exit 1 by design. Each is `|| true` / `rc=0; … || rc=$?` now.
+# 6.7.20 (x86cg lane gate): loop_do_checked.sh and ir3_switch_dce.sh at their pre-fix text on the lane's
+# codegen, run directly as `bash -eo pipefail <gate>` -> rc 1 with no verdict line (after A6 / at axis 3):
+# axis 2 reads each STOPPED.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -307,7 +316,9 @@ tests/gates/toolchain/build_log_informative.sh
 tests/gates/platform/process_errno_constants_every_target.sh
 tests/gates/frontend/struct_duplicate_field.sh
 tests/gates/toolchain/port_keeps_project_files.sh
-tests/gates/toolchain/port_language_arms.sh"
+tests/gates/toolchain/port_language_arms.sh
+tests/gates/frontend/loop_do_checked.sh
+tests/gates/ir-opt/ir3_switch_dce.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }

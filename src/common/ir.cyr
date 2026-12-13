@@ -157,6 +157,11 @@ enum IROp {
     # the name table, the defines-rax set and the reads-rax set.
     IR_MOV_R3_RAX  = 100;  # mov <ret3>, rax
     IR_MOV_RAX_R3  = 101;  # mov rax, <ret3>
+    # 6.7.20 — rcx = arg2: the `mov ecx, imm32` / `xor ecx, ecx` x86 EPOPR folds `push; mov eax, K;
+    # mov rcx, rax; pop rax` into (x86/emit.cyr `_kfold_pop`), which replaces those four nodes. It
+    # writes rcx only (rax and the stack as they were); never DCE'd (it may be `xor`, which writes
+    # flags). CHANGELOG [6.7.20]
+    IR_LOAD_IMM_X1 = 102;
 }
 
 # Helper: record IR node and return 1 if should skip x86 (mode 2), 0 if should emit
@@ -400,6 +405,42 @@ fn ir_emit0(S, op): i64 { return ir_emit(S, op, 0, 0, 0); }
 # Convenience: emit with opcode + arg1
 fn ir_emit1(S, op, arg1): i64 { return ir_emit(S, op, 0, arg1, 0); }
 
+# 6.7.20 — the node of an instruction its emitter is taking back (a return `jmp` to the next byte,
+# parse/state.cyr `_rp_retract`): `op` at code offset `cp`, the last node recorded or followed only
+# by zero-byte IR_NOP landing marks an SCP-patched jump left (the defer-init jmp resolved to the
+# body, an in-loop tail-call selector). Its index, or -1. `ir_drop` then removes it, keeping the
+# order of the rest. CHANGELOG [6.7.20]
+fn ir_node_back(S, op, cp): i64 {
+    var k = IR_NCNT(S) - 1;
+    while (k >= 0) {
+        var o = IR_NODE_OP(S, k);
+        if (o == op) {
+            if (IR_NODE_CP(S, k) == cp) { return k; }
+            return 0 - 1;
+        }
+        if (o != IR_NOP) { return 0 - 1; }
+        k = k - 1;
+    }
+    return 0 - 1;
+}
+fn ir_drop(S, k): i64 {
+    var n = IR_NCNT(S);
+    var i = k;
+    while (i < n - 1) {
+        var d = _ir_nodes_base + i * 16;
+        store64(d, load64(d + 16));
+        store64(d + 8, load64(d + 24));
+        store32(_ir_cp_base + i * 4, load32(_ir_cp_base + i * 4 + 4));
+        i = i + 1;
+    }
+    IR_SNCNT(S, n - 1);
+    var bi = IR_CURBB(S);
+    if (bi >= 0 && bi < _ir_bcap) {
+        var base = _ir_bb_base + bi * 32;
+        store64(base + 16, load64(base + 16) - 1);
+    }
+    return 0;
+}
 
 # Set BB successor (unconditional jump)
 fn ir_bb_set_succ(S, bi, target): i64 {
@@ -447,6 +488,7 @@ fn _ir_opname(op): i64 {
     if (op == IR_STORE_GLOBAL) { return "STORE_G"; }
     if (op == IR_LOAD_ADDR_G)  { return "ADDR_G"; }
     if (op == IR_LOAD_ADDR_G_X1) { return "ADDR_G_X1"; }
+    if (op == IR_LOAD_IMM_X1)  { return "IMM_X1"; }
     if (op == IR_LOAD_STR)     { return "LOAD_STR"; }
     if (op == IR_ADD)          { return "ADD"; }
     if (op == IR_SUB)          { return "SUB"; }
@@ -493,6 +535,19 @@ fn _ir_opname(op): i64 {
     if (op == IR_RAW_EMIT)     { return "RAW_EM"; }
     if (op == IR_RAX_CLOBBER)  { return "CLBRA"; }
     if (op == IR_ELIMINATED)   { return "ELIM"; }
+    # 6.7.20: the rest of IROp — eleven ops printed "???" in the CYRIUS_IR=2 dump (six of them recorded:
+    # ALLOC_FRAME, PATCH_FRAME, CALL_KNOWN, TAIL_JMP, STORE_PARM, ADD_IMM_X1). CHANGELOG [6.7.20]
+    if (op == IR_DIV)          { return "DIV"; }
+    if (op == IR_MOD)          { return "MOD"; }
+    if (op == IR_NEG)          { return "NEG"; }
+    if (op == IR_CALL_KNOWN)   { return "CALLK"; }
+    if (op == IR_TAIL_JMP)     { return "TAILJ"; }
+    if (op == IR_SWITCH)       { return "SWITCH"; }
+    if (op == IR_ALLOC_FRAME)  { return "ALLOCF"; }
+    if (op == IR_PATCH_FRAME)  { return "PATCHF"; }
+    if (op == IR_RAW_BYTE)     { return "RAWB"; }
+    if (op == IR_STORE_PARM)   { return "ST_PARM"; }
+    if (op == IR_ADD_IMM_X1)   { return "ADDI_X1"; }
     return "???";
 }
 
@@ -637,6 +692,8 @@ fn ir_apply_lase(S): i64 {
 # ================================================================
 # Forward state-machine sweep matching:
 #   LOAD_IMM(a), PUSH, LOAD_IMM(b), [POP_RCX | MOV_CA + POP_RAX], OP
+#   LOAD_IMM(a), OP with flags 1 and a2 = b   (6.7.20: x86's `OP rax, imm`; a foldable op after x86's
+#                                             folded `mov ecx, b` always takes b as its immediate)
 # When matched, computes fold_val = a OP b, rewrites codebuf with
 # EMOVI(fold_val) at the start of the LHS LOAD_IMM and NOP-fills the
 # rest of the span. Marks consumed IR nodes as IR_NOP.
@@ -734,6 +791,23 @@ fn _ir_fold_consume_span(S, lo, hi): i64 {
     return 0;
 }
 
+# 1 when the next live node after `k - 1` is a JCC — a branch on the flags the op at `k - 1` set. A
+# condition skips its `test rax, rax` when an add / sub / and / or / xor was the last emit (`_cond_op`,
+# parse/ctrl.cyr: `_flags_reflect_rax`), so the jcc reads that op's ZF; a fold's `mov eax, imm` writes no
+# flags and would leave the jcc reading whatever set them before. An IR_ELIMINATED node is NOP-filled
+# and writes no flags either: skip it. CHANGELOG [6.7.20]
+fn _ir_flags_read_next(S, k, ncnt): i64 {
+    while (k < ncnt) {
+        var o = IR_NODE_OP(S, k);
+        if (o != IR_ELIMINATED) {
+            if (o == IR_JCC) { return 1; }
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 # Constant-fold pass. Returns (folds_count << 32) | bytes_saved.
 fn ir_const_fold(S): i64 {
     var ncnt = IR_NCNT(S);
@@ -813,6 +887,11 @@ fn ir_const_fold(S): i64 {
             var ok = 0;
             if (st == 5) { ok = 1; }   # commutative shuttle elim path
             if (st == 6) { ok = 1; }   # non-commutative shuttle path
+            # 6.7.20: `mov eax, a; OP rax, b` — the op's own immediate (flags 1, a2 = b; x86 `_kfold_op`)
+            if (st == 1) { if (IR_NODE_FL(S, ni) == 1) { val_b = IR_NODE_A2(S, ni); ok = 1; } }
+            # 6.7.20: never when a jcc reads the op's flags — `if (70000 - 69992)` took the wrong branch
+            # under CYRIUS_IR=3 (every arm; `_ir_flags_read_next`). CHANGELOG [6.7.20]
+            if (ok == 1) { if (_ir_flags_read_next(S, ni + 1, ncnt) == 1) { ok = 0; } }
             if (ok == 1) {
                 var lhs = val_a;
                 var rhs = val_b;
@@ -832,12 +911,13 @@ fn ir_const_fold(S): i64 {
                     # Mark consumed IR nodes as IR_NOP. The bytes are
                     # already committed; this just keeps IR consistent.
                     _ir_set_node(S, ni_a, _ir_pack_op(IR_NOP, 0), 0, fv);
-                    _ir_set_node(S, ni_pu, _ir_pack_op(IR_NOP, 0), 0, 0);
-                    _ir_set_node(S, ni_b, _ir_pack_op(IR_NOP, 0), 0, 0);
+                    # 6.7.20: the immediate form has no push, b or pop
+                    if (ni_pu >= 0) { _ir_set_node(S, ni_pu, _ir_pack_op(IR_NOP, 0), 0, 0); }
+                    if (ni_b >= 0) { _ir_set_node(S, ni_b, _ir_pack_op(IR_NOP, 0), 0, 0); }
                     if (ni_mv >= 0) {
                         _ir_set_node(S, ni_mv, _ir_pack_op(IR_NOP, 0), 0, 0);
                     }
-                    _ir_set_node(S, ni_po, _ir_pack_op(IR_NOP, 0), 0, 0);
+                    if (ni_po >= 0) { _ir_set_node(S, ni_po, _ir_pack_op(IR_NOP, 0), 0, 0); }
                     _ir_set_node(S, ni, _ir_pack_op(IR_NOP, 0), 0, 0);
                     _ir_fold_consume_span(S, ni_a, ni);
                     folds = folds + 1;
@@ -974,6 +1054,7 @@ fn _ir_uses_rcx(op): i64 {
 fn _ir_def_rcx_any(op): i64 {
     if (op == IR_MOV_CA)       { return 1; }
     if (op == IR_LOAD_ADDR_G_X1) { return 1; }   # v6.3.28: EVADDR_X1 `movabs $imm,%rcx`
+    if (op == IR_LOAD_IMM_X1)  { return 1; }   # 6.7.20: the folded `mov ecx, K`
     if (op == IR_POP_RCX)      { return 1; }
     if (op == IR_CALL)         { return 1; }
     if (op == IR_CALL_KNOWN)   { return 1; }
@@ -1300,9 +1381,13 @@ fn ir_build_bbs(S): i64 {
 
     IR_SBCNT(S, 0);
 
-    # First BB starts at node 0
+    # First BB starts at node 0. ⚠ Set here: `ir_bb_new` stamps a BB's first node with the node
+    # COUNT and the loop below sets every later BB's own; BB 0's never was, so it began at node
+    # `ncnt` with a negative count and every per-BB pass (LASE, DSE, edges, liveness) skipped
+    # it — the program's first nodes up to its first jump went unoptimised. CHANGELOG [6.7.20]
     var cur_bb = ir_bb_new(S);
     ir_set_bb(S, cur_bb);
+    store64(_ir_bb_base + cur_bb * 32 + 8, 0);
 
     var i = 0;
     while (i < ncnt) {
@@ -1736,9 +1821,11 @@ fn _wp_dead_xfer(S, src, tgt): i64 {
 # and moved down by a multiple of 16 so every array FIXUP padded to 16 against the old data base
 # keeps its alignment (8 bytes of zero pad when the plain move would be 8 mod 16). GCP is still
 # FIXUP's aligned code end, which is the old data base's offset (these layouts have no W^X pad).
+# 6.7.20: rounded from the CODE's end moved down (`_wp_code_end`, FIXUP's pre-pad end), not from
+# the padded end, which carried up to 7 bytes of the old pad into the new one. CHANGELOG [6.7.20]
 fn _wp_data_end(S): i64 {
     var old = GCP(S);
-    var ncp = (old - _wp_deleted + 7) & (0 - 8);
+    var ncp = (_wp_code_end - _wp_deleted + 7) & (0 - 8);
     if (((old - ncp) & 15) != 0) { ncp = ncp + 8; }
     return ncp;
 }

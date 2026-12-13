@@ -11,7 +11,8 @@
 #      F2+ (6.7.6 follow-up, FE): the same skip after a narrow typed LOCAL (EFLLOAD_W's narrow arms),
 #      mulh64 (EMULH) and — found by the audit — `~`, `&x`, `&g`, `&f`, a string literal, f64_floor
 #      and every PE syscall reroute (tcyr F15-F21). EFLLOAD_W and EMULH clear the tracker, and
-#      ECONDCMP skips its `test` only when the setter was the LAST emit (`_flags_cp`)
+#      `_cond_op` (parse/ctrl.cyr; ECONDCMP through 6.7.19) skips its `test` only when the setter was
+#      the LAST emit (`_flags_cp`)
 #   I  a name intrinsic's result (`mulh64`, `fncallN`, `callptr`) kept its LAST argument's struct
 #      type, so `fncall1(&f, n) + 1` with `n: Num` dispatched `Num_add` (100 where 8 is right).
 #      I3 (FE): ... but an `&f` callee returning `: f64` with an f64 last argument keeps the f64 type
@@ -214,7 +215,7 @@
 #   M-N1a lib/fnptr.cyr's Linux x86 fncall8 arm back to the C order -> RED N1 (87); the same mutant
 #       turns cx_backend_parity.sh RED (M-N1b: T native 57 passed, 1 failed)
 #   (FE, 2026-10-08, the same procedure)
-#   M-F2 ECONDCMP without its `GCP(S) != _flags_cp` test         -> RED F5 F6, A1-A4 (tcyr F15-F20; F21
+#   M-F2 `_cond_op` without its `GCP(S) != _flags_cp` test       -> RED F5 F6, A1-A4 (tcyr F15-F20; F21
 #       on PE under wine: 12 red with the pre-fix compiler); A5 A6 green (the tracker is x86's only)
 #   M-F3 M-F2 + EFLLOAD_W without its clear                      -> RED F2 F3 F5 F6, A1-A4 (tcyr F9-F12)
 #   M-F4 M-F2 + EMULH without its clear                          -> RED F4 F5 F6, A1-A4 (tcyr F14)

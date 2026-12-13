@@ -41,7 +41,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: ir3_substrate_correctness: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT
 fails=0
@@ -138,37 +138,93 @@ for t in subword_signed_load types const_chained_multiply_fold field_name_shadow
     check "$t" 0 "$(run "$src" CYRIUS_IR=3)"
 done
 
+# ── AXIS 6 (6.7.20): the program's FIRST nodes get the passes too.
+# `ir_build_bbs` never set BB 0's first node (`ir_bb_new` stamps the node count), so BB 0 began
+# past the last node with a negative count and every per-BB pass skipped it: its edge was never
+# built, and its nodes were never LASE'd or DSE'd. While every fn opened with its defer-init `jmp`,
+# BB 0 held only the first fn's prologue and lost just that edge; once the `jmp` went (6.7.20,
+# emitted only for a body with a defer), BB 0 held the first fn's body, which lost all of them.
+# One fn and the same fn three times (identical, and the top level adds no node these passes
+# count), so each count is exactly 3x. Mutation: drop the BB-0 `store64` in ir_build_bbs ->
+# 6.7.19's tree RED on the edges (7 / 23), 6.7.20's on all three (edges 4 / 16, LASE 1 / 9,
+# DSE 0 / 4).
+first_gen() {
+    awk -v nf="$1" 'BEGIN {
+        for (f = 0; f < nf; f++) {
+            printf "fn f%d(a): i64 { var y = a;\n", f
+            print "    y = y + 1;"
+            print "    y = y + 2;"
+            print "    if (y > 100) { return 0; }"
+            print "    y = y + 3;"
+            print "    return y; }"
+        }
+        print "var r = f0(1) - 7;"
+        print "syscall(60, r);"
+    }'
+}
+# irnum <stderr file> <field>: the number before <field> on the `ir:` line, 0 if absent.
+irnum() {
+    v=$(grep '^ir: ' "$1" 2> /dev/null | head -1 | sed -n "s/.*[ (]\([0-9][0-9]*\) $2.*/\1/p")
+    echo "${v:-0}"
+}
+echo "axis 6 — the first fn's nodes get the per-BB passes (one fn x 3 = three fns):"
+first_gen 1 > "$D/first1.cyr"
+first_gen 3 > "$D/first3.cyr"
+check "first1 CYRIUS_IR=3" 0 "$(run "$D/first1.cyr" CYRIUS_IR=3)"
+CYRIUS_IR=3 "$CC" < "$D/first1.cyr" > /dev/null 2> "$D/first1.err" || true
+CYRIUS_IR=3 "$CC" < "$D/first3.cyr" > /dev/null 2> "$D/first3.err" || true
+for fld in edges LASE DSE; do
+    n1=$(irnum "$D/first1.err" "$fld")
+    n3=$(irnum "$D/first3.err" "$fld")
+    if [ "$n1" -gt 0 ]; then check "one fn's $fld is counted" yes yes
+    else check "one fn's $fld is counted" "> 0" "$n1"; fi
+    check "three fns' $fld = 3 x one fn's ($n1)" "$((n1 * 3))" "$n3"
+done
+
 # ── AXIS 5 (opt-in): the whole corpus, default vs IR=3, exit code AND stdout.
-# ~8 minutes for 282 files x 2 compiles, so it is NOT run by default — set
+# Minutes (two compiles and two runs per file), so it is NOT run by default — set
 # CYRIUS_IR3_FULL=1 to include it. This is stated rather than silently skipped: the bounded
 # axes above cover the three known defects, and this one is the ceiling assertion that no
 # FOURTH divergence has appeared. Run it at the release gate.
 # ⚠ tests/tcyr/stdlib/sakshi_full.tcyr prints nanosecond timestamps and so differs from
 # ITSELF between runs — it is excluded by name, not by tolerating stdout mismatches
-# generally, which would blind the axis to real output divergence.
+# generally, which would blind the axis to real output divergence; so is
+# tests/tcyr/crossos/bench_timer_floor.tcyr (it prints its timer measurements). 6.7.20: only a
+# printed 48-bit address (`0x` + 12 hex digits — the poison / redzone reports name the mmap'd
+# block, which ASLR moves on every run) is masked, nothing else; each file's binaries get their
+# own names (a test whose child outlives it kept `a` busy, and the next file's compile into it
+# failed and was SKIPPED — 49 files in one sweep); and an IR=3 build that fails where the
+# default compiles is a divergence, not a skip.
 if [ "${CYRIUS_IR3_FULL:-0}" = "1" ]; then
     echo "axis 5 — FULL corpus sweep, default vs CYRIUS_IR=3:"
-    total=0; div=0
+    total=0; div=0; nodef=0
     for f in $(find tests/tcyr -name '*.tcyr' | sort); do
-        case "$f" in *stdlib/sakshi_full.tcyr) continue ;; esac
+        case "$f" in *stdlib/sakshi_full.tcyr|*crossos/bench_timer_floor.tcyr) continue ;; esac
         total=$((total + 1))
-        "$CC" < "$f" > "$D/a" 2>/dev/null || continue
-        CYRIUS_IR=3 "$CC" < "$f" > "$D/b" 2>/dev/null || continue
-        chmod +x "$D/a" "$D/b"
-        timeout 60 "$D/a" > "$D/ao" 2>&1; ea=$?
-        timeout 60 "$D/b" > "$D/bo" 2>&1; eb=$?
-        if [ "$ea" != "$eb" ] || ! cmp -s "$D/ao" "$D/bo"; then
+        a="$D/a$total"; b="$D/b$total"
+        if ! "$CC" < "$f" > "$a" 2>/dev/null; then nodef=$((nodef + 1)); continue; fi
+        if ! CYRIUS_IR=3 "$CC" < "$f" > "$b" 2>/dev/null; then
+            div=$((div + 1)); echo "  DIVERGES: $f (the default build compiles, CYRIUS_IR=3 does not)"; continue
+        fi
+        chmod +x "$a" "$b"
+        timeout 60 "$a" > "$D/ao" 2>&1; ea=$?
+        timeout 60 "$b" > "$D/bo" 2>&1; eb=$?
+        sed -E 's/0x[0-9a-f]{12}/0xADDR/g' "$D/ao" > "$D/aom"
+        sed -E 's/0x[0-9a-f]{12}/0xADDR/g' "$D/bo" > "$D/bom"
+        if [ "$ea" != "$eb" ] || ! cmp -s "$D/aom" "$D/bom"; then
             div=$((div + 1)); echo "  DIVERGES: $f (exit $ea vs $eb)"
         fi
+        rm -f "$a" "$b" 2>/dev/null
     done
+    echo "  ($nodef of $total do not compile in the default mode either — not an IR=3 question)"
     check "full-corpus divergences (of $total)" 0 "$div"
 else
-    echo "axis 5 — full-corpus sweep is OPT-IN and was not requested (set CYRIUS_IR3_FULL=1; ~8 min, 281 files) — the default run does not claim it"
+    echo "axis 5 — full-corpus sweep is OPT-IN and was not requested (set CYRIUS_IR3_FULL=1) — the default run does not claim it"
 fi
 
 echo ""
 if [ "$fails" = "0" ]; then
-    echo "PASS: ir3-substrate-correctness — LASE widths, const-fold chains, field-store liveness"
+    echo "PASS: ir3-substrate-correctness — LASE widths, const-fold chains, field-store liveness, the first BB"
     exit 0
 fi
 echo "FAIL: ir3-substrate-correctness — $fails assertion(s) failed"
