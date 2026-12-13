@@ -5275,6 +5275,7 @@ syscalls_linux_common::fd_restore_flags/2
 syscalls_linux_common::fd_set_nonblocking/1
 syscalls_linux_common::fd_wait_ready/3
 syscalls_linux_common::statfs_bsize/1
+syscalls_linux_common::statfs_frsize/1
 syscalls_linux_common::sys_accept4/4
 syscalls_linux_common::sys_bind/3
 syscalls_linux_common::sys_capget/2
@@ -5283,12 +5284,14 @@ syscalls_linux_common::sys_chdir/1
 syscalls_linux_common::sys_chroot/1
 syscalls_linux_common::sys_close/1
 syscalls_linux_common::sys_connect/3
+syscalls_linux_common::sys_dup/1
 syscalls_linux_common::sys_epoll_create/0
 syscalls_linux_common::sys_epoll_ctl/4
 syscalls_linux_common::sys_execve/3
 syscalls_linux_common::sys_execveat/5
 syscalls_linux_common::sys_exit/1
 syscalls_linux_common::sys_exit_group/1
+syscalls_linux_common::sys_fchdir/1
 syscalls_linux_common::sys_fchmod/2
 syscalls_linux_common::sys_fchmodat/4
 syscalls_linux_common::sys_fchown/3
@@ -5296,7 +5299,10 @@ syscalls_linux_common::sys_fcntl/3
 syscalls_linux_common::sys_fgetxattr/4
 syscalls_linux_common::sys_flistxattr/3
 syscalls_linux_common::sys_fremovexattr/2
+syscalls_linux_common::sys_fsconfig/5
 syscalls_linux_common::sys_fsetxattr/5
+syscalls_linux_common::sys_fsmount/3
+syscalls_linux_common::sys_fsopen/2
 syscalls_linux_common::sys_fstat/2
 syscalls_linux_common::sys_fstatat/4
 syscalls_linux_common::sys_fstatfs/2
@@ -5330,7 +5336,9 @@ syscalls_linux_common::sys_memfd_create/2
 syscalls_linux_common::sys_mkdirat/3
 syscalls_linux_common::sys_mknodat/4
 syscalls_linux_common::sys_mount/5
+syscalls_linux_common::sys_move_mount/5
 syscalls_linux_common::sys_nanosleep/2
+syscalls_linux_common::sys_open_tree/3
 syscalls_linux_common::sys_openat/4
 syscalls_linux_common::sys_pidfd_open/2
 syscalls_linux_common::sys_pivot_root/2
@@ -5421,6 +5429,7 @@ syscalls_windows::fd_restore_flags/2
 syscalls_windows::fd_set_nonblocking/1
 syscalls_windows::fd_wait_ready/3
 syscalls_windows::statfs_bsize/1
+syscalls_windows::statfs_frsize/1
 syscalls_windows::sys_access/2
 syscalls_windows::sys_bind/3
 syscalls_windows::sys_brk/1
@@ -5431,10 +5440,12 @@ syscalls_windows::sys_chmod/2
 syscalls_windows::sys_chroot/1
 syscalls_windows::sys_close/1
 syscalls_windows::sys_connect/3
+syscalls_windows::sys_dup/1
 syscalls_windows::sys_dup2/2
 syscalls_windows::sys_execve/3
 syscalls_windows::sys_exit/1
 syscalls_windows::sys_exit_group/1
+syscalls_windows::sys_fchdir/1
 syscalls_windows::sys_fchown/3
 syscalls_windows::sys_fchownat/5
 syscalls_windows::sys_fcntl/3
@@ -5443,7 +5454,10 @@ syscalls_windows::sys_fgetxattr/4
 syscalls_windows::sys_flistxattr/3
 syscalls_windows::sys_fork/0
 syscalls_windows::sys_fremovexattr/2
+syscalls_windows::sys_fsconfig/5
 syscalls_windows::sys_fsetxattr/5
+syscalls_windows::sys_fsmount/3
+syscalls_windows::sys_fsopen/2
 syscalls_windows::sys_fstatat/4
 syscalls_windows::sys_fstatfs/2
 syscalls_windows::sys_fsync/1
@@ -5469,9 +5483,11 @@ syscalls_windows::sys_mkdir/2
 syscalls_windows::sys_mknodat/4
 syscalls_windows::sys_mmap/6
 syscalls_windows::sys_mount/5
+syscalls_windows::sys_move_mount/5
 syscalls_windows::sys_munmap/2
 syscalls_windows::sys_nanosleep/2
 syscalls_windows::sys_open/3
+syscalls_windows::sys_open_tree/3
 syscalls_windows::sys_pipe/1
 syscalls_windows::sys_pivot_root/2
 syscalls_windows::sys_ppoll/5
@@ -5516,6 +5532,7 @@ syscalls_x86_64_agnos::sigset_add/2
 syscalls_x86_64_agnos::sigset_has/2
 syscalls_x86_64_agnos::sigset_new/0
 syscalls_x86_64_agnos::statfs_bsize/1
+syscalls_x86_64_agnos::statfs_frsize/1
 syscalls_x86_64_agnos::sys_accept4/4
 syscalls_x86_64_agnos::sys_access/2
 syscalls_x86_64_agnos::sys_bind/3
@@ -5553,6 +5570,7 @@ syscalls_x86_64_agnos::sys_execwait/2
 syscalls_x86_64_agnos::sys_exit/1
 syscalls_x86_64_agnos::sys_exit_group/1
 syscalls_x86_64_agnos::sys_fbinfo/2
+syscalls_x86_64_agnos::sys_fchdir/1
 syscalls_x86_64_agnos::sys_fchmod/2
 syscalls_x86_64_agnos::sys_fchown/3
 syscalls_x86_64_agnos::sys_fchownat/5
@@ -5564,7 +5582,10 @@ syscalls_x86_64_agnos::sys_flistxattr/3
 syscalls_x86_64_agnos::sys_flock/2
 syscalls_x86_64_agnos::sys_fork/0
 syscalls_x86_64_agnos::sys_fremovexattr/2
+syscalls_x86_64_agnos::sys_fsconfig/5
 syscalls_x86_64_agnos::sys_fsetxattr/5
+syscalls_x86_64_agnos::sys_fsmount/3
+syscalls_x86_64_agnos::sys_fsopen/2
 syscalls_x86_64_agnos::sys_fstat/2
 syscalls_x86_64_agnos::sys_fstatat/4
 syscalls_x86_64_agnos::sys_fstatfs/2
@@ -5615,6 +5636,7 @@ syscalls_x86_64_agnos::sys_mknodat/4
 syscalls_x86_64_agnos::sys_mmap/1
 syscalls_x86_64_agnos::sys_mount/0
 syscalls_x86_64_agnos::sys_mountlist/2
+syscalls_x86_64_agnos::sys_move_mount/5
 syscalls_x86_64_agnos::sys_munmap/2
 syscalls_x86_64_agnos::sys_nanosleep/2
 syscalls_x86_64_agnos::sys_net_config/1
@@ -5631,6 +5653,7 @@ syscalls_x86_64_agnos::sys_net_rx_packets/0
 syscalls_x86_64_agnos::sys_net_tx_bytes/0
 syscalls_x86_64_agnos::sys_net_tx_packets/0
 syscalls_x86_64_agnos::sys_open/3
+syscalls_x86_64_agnos::sys_open_tree/3
 syscalls_x86_64_agnos::sys_pause/0
 syscalls_x86_64_agnos::sys_pipe/1
 syscalls_x86_64_agnos::sys_pivot_root/2

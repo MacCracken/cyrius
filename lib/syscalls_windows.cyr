@@ -523,6 +523,10 @@ fn sys_exit_group(code): i64 {
 # Wire the reroute when a consumer actually needs it. CHANGELOG [6.5.7]
 fn sys_chdir(path): i64 { return 0 - 1; }
 
+# fchdir — NOT WIRED on Windows, for sys_chdir's reason (no SetCurrentDirectoryW reroute).
+# Declines with -ENOSYS (-38). CHANGELOG [6.7.20]
+fn sys_fchdir(fd): i64 { return 0 - 38; }
+
 # fchownat — no Windows equivalent (no POSIX uid/gid model). Returns -1, the same
 # honest degrade xstat/xrmdir make on PE. CHANGELOG [6.5.7]
 fn sys_fchownat(dirfd, path, uid, gid, flags): i64 { return 0 - 1; }
@@ -619,6 +623,9 @@ fn sys_chmod(path, mode): i64 { return 0; }
 # answering `newfd` read as a redirect that never happened, and a portable
 # `if (sys_dup2(a, b) < 0)` never saw the failure. CHANGELOG [6.7.15]
 fn sys_dup2(oldfd, newfd): i64 { return 0 - 38; }
+# dup — no route either (no DuplicateHandle reroute), so it fails closed with -ENOSYS (-38) as
+# sys_dup2 does. CHANGELOG [6.7.20]
+fn sys_dup(fd): i64 { return 0 - 38; }
 # pipe — Windows has no anonymous-pipe syscall on the reroute table. Fail closed with -1 so a
 # caller's `< 0` path runs (lib/regression.cyr, lib/pam.cyr's Linux-only body); before this the
 # name was UNDEFINED on PE and every call site compiled to a ud2 trap. CHANGELOG [6.6.9] bite 7.
@@ -700,12 +707,16 @@ enum Stat {
 # `filesystem_usage` writes `var buf[STATFS_BUFSZ]` then `load64(&buf + STATFS_BLOCKS)`
 # unconditionally. Without these names a PE build of yukti fails to COMPILE. `sys_statfs`
 # below declines with -38, so no byte at these offsets is ever populated on Windows — the
-# values mirror the Linux peer only to keep the buffer-size contract identical.
+# values mirror the Linux peer only to keep the buffer-size contract identical — the three
+# inode / fragment names too (CHANGELOG [6.7.20]).
 enum Statfs {
     STATFS_BSIZE = 8;
     STATFS_BLOCKS = 16;
     STATFS_BFREE = 24;
     STATFS_BAVAIL = 32;
+    STATFS_FILES = 40;
+    STATFS_FFREE = 48;
+    STATFS_FRSIZE = 72;
     STATFS_BUFSZ = 2176;
 }
 
@@ -879,6 +890,8 @@ fn sys_fstatfs(fd, buf): i64 { return 0 - 38; }
 # f_bsize accessor — present so cross-platform source compiles for PE. Never reached with a
 # populated buffer, because sys_statfs above always declines.
 fn statfs_bsize(buf): i64 { return 0; }
+# f_frsize accessor — present so cross-platform source compiles for PE; 0, as statfs_bsize.
+fn statfs_frsize(buf): i64 { return 0; }
 # Create an anonymous in-memory file. Declines on Windows: the nearest object is a named
 # section (CreateFileMappingW), a different object model with no fd.
 fn sys_memfd_create(name, flags): i64 { return 0 - 38; }
@@ -1048,6 +1061,33 @@ fn sys_fstatat(dirfd, path, buf, flags): i64 { return 0 - 38; }
 fn sys_mount(source, target, fstype, flags, data): i64 { return 0 - 38; }
 # Unmount a filesystem. Declines, same reason as sys_mount.
 fn sys_umount2(target, flags): i64 { return 0 - 38; }
+# 6.7.20 — the fd-based mount API declines too (Windows has no mount fds), and the constants its
+# callers pass are named here, so portable source compiles for PE. CHANGELOG [6.7.20]
+# MountApi mirrors lib/syscalls_linux_common.cyr's (this peer is standalone).
+enum MountApi {
+    FSOPEN_CLOEXEC = 1;
+    FSMOUNT_CLOEXEC = 1;
+    FSCONFIG_SET_FLAG = 0;
+    FSCONFIG_SET_STRING = 1;
+    FSCONFIG_CMD_CREATE = 6;
+    MOUNT_ATTR_RDONLY = 1;
+    MOUNT_ATTR_NOSUID = 2;
+    MOUNT_ATTR_NODEV = 4;
+    MOUNT_ATTR_NOEXEC = 8;
+    MOVE_MOUNT_F_EMPTY_PATH = 4;
+    OPEN_TREE_CLONE = 1;
+    OPEN_TREE_CLOEXEC = 524288;
+}
+# Clone or open a mount as an fd. Declines, same reason as sys_mount.
+fn sys_open_tree(dfd, path, flags): i64 { return 0 - 38; }
+# Move or attach a mount. Declines, same reason as sys_mount.
+fn sys_move_mount(from_dfd, from_path, to_dfd, to_path, flags): i64 { return 0 - 38; }
+# Open a filesystem context. Declines, same reason as sys_mount.
+fn sys_fsopen(fsname, flags): i64 { return 0 - 38; }
+# Configure a filesystem context. Declines, same reason as sys_mount.
+fn sys_fsconfig(fd, cmd, key, value, aux): i64 { return 0 - 38; }
+# Make a detached mount of a filesystem context. Declines, same reason as sys_mount.
+fn sys_fsmount(fd, flags, attr_flags): i64 { return 0 - 38; }
 # Flush a file (data + metadata) to storage. NOT a decline like the block above: it issues
 # the LINUX number 74 — the sys_mkdir/sys_unlink 83/87 shape — so the PE backend owns the
 # meaning. With the 6.6.7 route, 74/75 at argc 2 go to kernel32!FlushFileBuffers (0, or the

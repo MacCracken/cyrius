@@ -1046,6 +1046,9 @@ fn ESYSXLAT(S): i64 {
         # the alias arrives here too; without this row x16 is stale.
         # cmp x8,#1049 = 0xF110651F; movz x16,#12 = 0xD2800190 (aarch64-linux-gnu-as verified).
         _esx_arm(S, 1049, 12);  # chdir 1049→12
+        # 6.7.20: fchdir alias → Darwin 13 (read off ecb's and ach's SDK sys/syscall.h).
+        # movz x16,#13 = 0xD28001B0 (aarch64-linux-gnu-as verified).
+        _esx_arm(S, 1050, 13);  # fchdir 1050→13
         # 6.6.12: fchown via its alias 1055 and getrlimit via the native 163 — the aarch64
         # peer's spellings, which macOS-arm64 resolves. Pure renumbers to Darwin fchown 123 /
         # getrlimit 194 (argument layouts match; struct rlimit is two u64 on both). The
@@ -1737,6 +1740,11 @@ fn ESYSXLAT(S): i64 {
     # x8=49 and the bind entry compares against 49, so it must stay below it.
     # cmp x8,#1049 = 0xF110651F; movz x8,#49 = 0xD2800628 (aarch64-linux-gnu-as verified).
     EW(S, 0xF110651F); EW(S, 0x54000041); EW(S, 0xD2800628);  # chdir 1049→49
+    # 6.7.20: fchdir via the private alias 1050 → native 50, chdir's twin: native 50 is the
+    # source of the x86-compat listen row (50→201) and the x86 number 81 is native sync (the
+    # product of sync 162→81). ⚠ It produces x8=50, so it stays BELOW listen 50→201.
+    # cmp x8,#1050 = 0xF110691F; movz x8,#50 = 0xD2800648 (aarch64-linux-gnu-as verified).
+    EW(S, 0xF110691F); EW(S, 0x54000041); EW(S, 0xD2800648);  # fchdir 1050→50
     # v6.5.36: ppoll + signalfd4 via the PRIVATE ALIASES 1073/1074 → native 73/74.
     # ⛔ THE BUG THESE FIX WAS A TWO-WAY COLLISION THE BAND EXISTS FOR. `lib/syscalls_aarch64_linux.cyr`
     # declared the NATIVE numbers (73 ppoll, 74 signalfd4) and expected them to pass through

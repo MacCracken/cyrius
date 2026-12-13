@@ -827,12 +827,13 @@ The single public include point for syscalls; it delegates to a per-target peer
 (`syscalls_x86_64_linux` / `syscalls_aarch64_linux` / `syscalls_macos` /
 `syscalls_windows` / `syscalls_x86_64_agnos`, the last two **standalone**) plus
 the shared `syscalls_linux_common` (which the macOS peer also includes). Never include a peer
-directly. On x86_64 Linux at 6.7.9 that resolves to **135 `SYS_*` number constants + 120 `sys_*`
-wrappers** (23 wrappers in the x86_64 peer, 97 in linux_common) — re-derive with
-`grep -cE '^fn sys_' lib/syscalls_x86_64_linux.cyr lib/syscalls_linux_common.cyr`. The peer files
+directly. On x86_64 Linux at 6.7.20 that resolves to **142 `SYS_*` number constants + 127 `sys_*`
+wrappers** (23 wrappers in the x86_64 peer, 104 in linux_common) — re-derive with
+`grep -cE '^fn sys_' lib/syscalls_x86_64_linux.cyr lib/syscalls_linux_common.cyr` and
+`grep -cE '^\s*SYS_[A-Z0-9_]+\s*=' lib/syscalls_x86_64_linux.cyr`. The peer files
 are the signature reference for the wrappers not listed here (`cyrdoc <peer>` renders them).
 
-Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sys_execve`, `sys_pipe`, `sys_waitpid`, `sys_kill`, `sys_mount`, `sys_mkdir`, `sys_rmdir`, `sys_chdir` (v6.5.7), `sys_sigprocmask`, `sys_signalfd`, `sys_epoll_create`, `sys_epoll_ctl`, `sys_epoll_wait`, `sys_timerfd_create`, `sys_fchownat`.
+Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sys_execve`, `sys_pipe`, `sys_waitpid`, `sys_kill`, `sys_mount`, `sys_mkdir`, `sys_rmdir`, `sys_chdir` (v6.5.7), `sys_fchdir` / `sys_dup` (6.7.20), `sys_sigprocmask`, `sys_signalfd`, `sys_epoll_create`, `sys_epoll_ctl`, `sys_epoll_wait`, `sys_timerfd_create`, `sys_fchownat`.
 
 Helper functions: `sigset_new`, `sigset_add`, `sigset_has`, `epoll_event_new`, `epoll_event_set` (6.7.14), `timerspec_new`, `WIFEXITED`, `WEXITSTATUS`, `WIFSIGNALED`, `WTERMSIG`, `is_err`, `err_code`.
 
@@ -854,6 +855,22 @@ Readiness wait (every peer, v6.6.13; `sys_ppoll` 6.7.9):
 |----------|-----------|-------------|
 | `sys_ppoll` | `sys_ppoll(fds, nfds, tsp, sigmask, sigsetsize) → n/0/-errno` | The kernel's ppoll over a caller-owned array of `nfds` 8-byte `struct pollfd` entries: the count with a nonzero `revents`, 0 when the `struct timespec *tsp` passes (0 = no timeout), or -errno; `sigmask` 0 leaves the mask alone, else `sigsetsize` must be 8. x86_64 and aarch64 Linux issue it; macOS declines with -78 and Windows, agnos and cx with -38 (6.7.9) |
 | `fd_wait_ready` | `fd_wait_ready(fd, want_write, timeout_ms) → 1/0/-errno` | Wait until `fd` is readable (`want_write` = 0) or writable (≠ 0) for at most `timeout_ms` (< 0 = indefinitely). 1 = ready, **including an error or hang-up** (the next read/write reports it); 0 = timed out; -errno (-4 EINTR — re-check your clock and wait again; -9 EBADF / Windows -10038 WSAENOTSOCK for an fd that is not open or is negative — never a silent timeout). poll(2) on Linux and macOS (any fd); WSAPoll on Windows (**sockets only**); agnos declines with -38 |
+
+The fd-based mount API (every peer, 6.7.20) — Linux 5.2's calls, which build a mount on file
+descriptors and attach it to a directory fd the caller opened and checked, where `sys_mount`
+resolves its target path again at call time. x86_64 and aarch64 Linux issue them (428-432, one
+number on every arch); macOS declines with -78, Windows and agnos with -38, cx with -38. The flag
+and command words are the `MountApi` enum on every peer: `FSOPEN_CLOEXEC`, `FSMOUNT_CLOEXEC`,
+`FSCONFIG_SET_FLAG` / `_SET_STRING` / `_CMD_CREATE`, `MOUNT_ATTR_RDONLY` / `_NOSUID` / `_NODEV` /
+`_NOEXEC`, `MOVE_MOUNT_F_EMPTY_PATH`, `OPEN_TREE_CLONE`, `OPEN_TREE_CLOEXEC`:
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `sys_open_tree` | `sys_open_tree(dfd, path, flags) → fd/-errno` | An fd for the mount at `dfd` / `path`; with `OPEN_TREE_CLONE` a detached copy to attach (needs CAP_SYS_ADMIN) |
+| `sys_move_mount` | `sys_move_mount(from_dfd, from_path, to_dfd, to_path, flags) → 0/-errno` | Move or attach a mount; `MOVE_MOUNT_F_EMPTY_PATH` takes `from_dfd` itself as the source |
+| `sys_fsopen` | `sys_fsopen(fsname, flags) → fd/-errno` | A filesystem context for `fsname` (e.g. `"tmpfs"`) |
+| `sys_fsconfig` | `sys_fsconfig(fd, cmd, key, value, aux) → 0/-errno` | Set a flag or string option on the context, or `FSCONFIG_CMD_CREATE` its superblock |
+| `sys_fsmount` | `sys_fsmount(fd, flags, attr_flags) → fd/-errno` | A detached mount of the created context, with `MOUNT_ATTR_*` |
 
 **agnos-only additions (`lib/syscalls_x86_64_agnos.cyr`, v6.5.9 / v6.6.7)** — the agnos
 peer is standalone, so these exist on no other target:

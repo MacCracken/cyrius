@@ -10657,6 +10657,13 @@ The rules, in order:
    `sys_getrlimit` are real (Darwin 123 / 194 — but `RLIMIT_NOFILE` is 8 there, not 7), and the
    xattr calls and `sys_statx` return -78: Darwin's xattr calls take two extra arguments and
    Darwin has no statx. PE and agnos decline all fifteen with -38.
+   ⭐ 6.7.20 added `sys_fchdir(fd)` — enter the directory an fd holds, never re-resolving a path
+   (`find -execdir`'s model) — through the same band: native fchdir 50 is the listen compat row's
+   source (raw 50 ran listen, -ENOTSOCK) and x86 81 is native sync, so the aarch64 peer spells
+   `SYS_FCHDIR` 1050 (row 1050 → 50, and → Darwin 13 on arm64-macOS); x86-Linux and x86-macOS
+   issue 81 (→ Darwin 13). A raw 50 in a native-aarch64 region is still listen, and its warning
+   now says `write 1050 for native fchdir`. `sys_dup(fd)` joined it in the shared Linux / macOS
+   peer (it was agnos-only). PE declines both with -38; agnos declines `sys_fchdir` with -38.
    ⭐ A stdlib wrapper with no route declines in the HOST's numbering: -78 on both Macs
    (Darwin's ENOSYS; Darwin's 38 is ENOTSOCK), -38 on Linux, Windows, agnos and cx. Until 6.7.16
    `sys_prctl`, `sys_gettid` and `sys_sched_kicks` answered -38 on macOS (6.7.16's D76);
@@ -10689,7 +10696,10 @@ The rules, in order:
    returns `f_bsize | (f_iosize << 32)`, i.e. 4503599627374592 for a 4096-byte block on a
    1 MiB-iosize volume, which then multiplies straight into a capacity figure. That is why
    `statfs_bsize(buf)` exists: an accessor, not a convenience. When a peer publishes one, use
-   it instead of a raw `load64`.
+   it instead of a raw `load64`. The same holds for `statfs_frsize(buf)`, the fragment size `df`
+   counts blocks in (6.7.20): Darwin has no `f_frsize`, so there it is the 32-bit `f_bsize`, and
+   on Linux a 0 `f_frsize` falls back to `f_bsize`. The inode pair `df -i` prints is
+   `STATFS_FILES` / `STATFS_FFREE` (u64 on every peer; 0 on agnos, whose record keeps none).
 6. **On macOS an unrouted number FAILS — it never runs something else.** Both Mach-O backends
    renumber Linux syscalls to Darwin's (`EMACHO_SYSXLAT` on x86_64, `ESYSXLAT`'s Mach-O arm on
    arm64), and since 6.6.8 a number no row handles kills the process with **SIGSYS** on both

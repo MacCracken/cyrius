@@ -111,6 +111,55 @@ ln_cd=$(grep -n '0xD2800628);  # chdir 1049→49' src/backend/aarch64/emit.cyr |
 if [ -n "$ln_bind" ] && [ -n "$ln_cd" ] && [ "$ln_cd" -gt "$ln_bind" ]; then ord2=after; else ord2=BEFORE; fi
 check "chdir arm sits after bind 49→200 (else re-caught)" after "$ord2"
 
+# ── AXIS 1b (6.7.20): sys_fchdir and sys_dup. Neither existed outside agnos, and on aarch64 no
+# number reached fchdir (issues/2026-11-03-stdlib-has-no-sys-fchdir.md): native 50 is the listen
+# compat row's source and x86 81 is native sync, so fchdir is the band's next occupant (1050), with
+# chdir's three lockstep sites plus EMACHO_SYSXLAT's 81 → 13. The host run enters a directory by
+# fd and reads the move back through getcwd; tests/tcyr/crossos/syscall_alias_band_and_ioctl.tcyr
+# runs the same on every host.
+echo "axis 1b — sys_fchdir enters a directory by fd, sys_dup duplicates, every lockstep site:"
+mkprobe 'fn main(): i64 {
+    alloc_init();
+    xmkdir_p("@D@/cyx_fchdir", 493);
+    var fd = sys_open("@D@/cyx_fchdir", O_RDONLY | O_DIRECTORY, 0);
+    if (fd < 0) { return 3; }
+    var want[1024];
+    var cwd[1024];
+    if (sys_chdir("@D@/cyx_fchdir") != 0) { return 9; }
+    if (syscall(SYS_GETCWD, &want, 1024) <= 0) { return 10; }   # canonical, whatever TMPDIR is
+    if (sys_chdir("/") != 0) { return 11; }
+    if (sys_fchdir(fd) != 0) { return 4; }
+    if (syscall(SYS_GETCWD, &cwd, 1024) <= 0) { return 5; }
+    if (streq(&cwd, &want) != 1) { return 6; }
+    if (sys_fchdir(1) != 0 - 20) { if (sys_fchdir(1) != 0 - 9) { return 7; } }
+    var d = sys_dup(fd);
+    if (d < 0 || d == fd) { return 8; }
+    sys_close(d);
+    sys_close(fd);
+    return 42;
+}
+var r = main();
+sys_exit_group(r);'
+check "sys_fchdir(dirfd) moves the cwd there, sys_dup gives a new fd" 42 "$(runhost)"
+n_fcd=$(grep -lE '^fn sys_fchdir' lib/syscalls_linux_common.cyr lib/syscalls_windows.cyr \
+    lib/syscalls_x86_64_agnos.cyr 2>/dev/null | wc -l | tr -d ' ')
+check "sys_fchdir defined on all 3 peer families" 3 "$n_fcd"
+n_dup=$(grep -lE '^fn sys_dup\(' lib/syscalls_linux_common.cyr lib/syscalls_windows.cyr \
+    lib/syscalls_x86_64_agnos.cyr 2>/dev/null | wc -l | tr -d ' ')
+check "sys_dup defined on all 3 peer families" 3 "$n_dup"
+check "aarch64 peer uses the fchdir alias" 1 \
+    "$(grep -c '^    SYS_FCHDIR = 1050;' lib/syscalls_aarch64_linux.cyr)"
+check "x86 Linux and macOS peers spell fchdir 81" 2 \
+    "$(cat lib/syscalls_x86_64_linux.cyr lib/syscalls_macos.cyr | grep -c '^    SYS_FCHDIR = 81;')"
+check "aarch64-Linux ESYSXLAT arm 1050→50" 1 \
+    "$(grep -c '0xF110691F); EW(S, 0x54000041); EW(S, 0xD2800648)' src/backend/aarch64/emit.cyr)"
+check "macho ESYSXLAT arm 1050→13" 1 "$(grep -c '_esx_arm(S, 1050, 13);' src/backend/aarch64/emit.cyr)"
+check "EMACHO_SYSXLAT maps fchdir 81→Darwin 13" 1 "$(grep -c '_msx(S, 81, 0x200000D);' src/backend/x86/emit.cyr)"
+ln_lis=$(grep -n '0xD2801928);  # listen      50→201' src/backend/aarch64/emit.cyr | cut -d: -f1)
+ln_fcd=$(grep -n '0xD2800648);  # fchdir 1050→50' src/backend/aarch64/emit.cyr | cut -d: -f1)
+if [ -n "$ln_lis" ] && [ -n "$ln_fcd" ] && [ "$ln_fcd" -gt "$ln_lis" ]; then ord3=after; else ord3=BEFORE; fi
+check "fchdir arm sits after listen 50→201 (else re-caught)" after "$ord3"
+
 # ── AXIS 2: signal_default — the counterpart signal_ignore never had. SIG_IGN is
 # INHERITED across execve (a handler is not), so without this a process that ignores a
 # signal hands the ignore to every child it execs, permanently.
@@ -405,6 +454,20 @@ check "sys_close clears the listen class and bind address of a recycled slot" 2 
     "$(aw sys_close | grep -cE 'store64\(&_agnos_listen_(cls|ip) \+ slot \* 8, 0\)' || true)"
 
 
+# ── AXIS 5b (6.7.20): the MountApi words are ONE table. lib/syscalls_linux_common.cyr owns it and
+# the two standalone peers (Windows, agnos) carry copies so portable source compiles there; a copy
+# that drifts compiles everywhere and passes a different flag word on one target only. The body of
+# each `enum MountApi`, comments stripped, must be byte-identical, with all twelve names present.
+echo "axis 5b — the MountApi enum is identical on the three peer families:"
+mapi() { awk '/^enum MountApi \{/{f=1; next} f&&/^\}/{exit} f' "$1" | sed 's/#.*//; s/[[:space:]]*$//' | grep -v '^$'; }
+mapi lib/syscalls_linux_common.cyr > "$D/mapi_lc"
+check "linux_common's MountApi names all twelve words" 12 "$(grep -cE '^    [A-Z_]+ = [0-9]+;$' "$D/mapi_lc" | tr -d ' ')"
+for pf in lib/syscalls_windows.cyr lib/syscalls_x86_64_agnos.cyr; do
+    mapi "$pf" > "$D/mapi_p"
+    if cmp -s "$D/mapi_lc" "$D/mapi_p"; then same=yes; else same=no; fi
+    check "$pf's MountApi equals linux_common's" yes "$same"
+done
+
 # ── AXIS 6: cross-target. This is the axis a host-only test cannot replace.
 echo "axis 6 — every wrapper compiles on every target the peers claim:"
 cat > "$D/x.cyr" <<'EOF'
@@ -436,6 +499,22 @@ fn main(): i64 {
     sys_truncate("/a", 0);
     sys_sendmsg(1, 0, 0);
     sys_sendto(1, 0, 0, 0, 0, 0);
+    # 6.7.20 — the statfs inode / fragment names and statfs_frsize: every peer names them
+    # (Windows and agnos are standalone), so `df -i`-shaped source compiles on every target.
+    var sfb[STATFS_BUFSZ];
+    statfs_frsize(&sfb);
+    store64(&sfb + STATFS_FILES, load64(&sfb + STATFS_FFREE));
+    # 6.7.20 — the fd-based mount API and its MountApi words: a decline on macOS, PE and agnos,
+    # so portable source names them on every target.
+    sys_open_tree(AT_FDCWD, "/", OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
+    sys_move_mount(0 - 1, "", AT_FDCWD, "/", MOVE_MOUNT_F_EMPTY_PATH);
+    sys_fsopen("tmpfs", FSOPEN_CLOEXEC);
+    sys_fsconfig(0 - 1, FSCONFIG_SET_STRING, "size", "1m", 0);
+    sys_fsconfig(0 - 1, FSCONFIG_CMD_CREATE, FSCONFIG_SET_FLAG, 0, 0);
+    sys_fsmount(0 - 1, FSMOUNT_CLOEXEC, MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC);
+    # 6.7.20 — fchdir and dup: shared on Linux / macOS, a -38 decline on PE (both) and agnos (fchdir).
+    sys_fchdir(3);
+    sys_dup(1);
     return 0;
 }
 var r = main();
@@ -456,7 +535,7 @@ tgt() {
 # runs under an explicit private wine (`_wine_down` above). Every row goes through `trow`, a
 # missing wine is a NAMED skip (exit 77), and the closing floor fails a row that did neither.
 # CHANGELOG [6.6.17]
-NTROW=6; TROWS=0; TSKIPS=0
+NTROW=7; TROWS=0; TSKIPS=0
 trow() { check "$1" yes "$2"; TROWS=$((TROWS + 1)); }
 tskip() { echo "  SKIP: $1 — $2"; TSKIPS=$((TSKIPS + 1)); }
 trow "x86-64 Linux" "$(tgt "$CC" CYRIUS_X=0)"
@@ -501,15 +580,25 @@ else
     timeout 300 wine "$D/cycc_win.exe" < "$D/xt.cyr" > "$D/w.bin" 2>/dev/null || wrc=$?
     trow "Windows PE (cycc.exe built from src/main_win.cyr, under wine)" "$( [ "$wrc" = 0 ] && [ -s "$D/w.bin" ] && echo yes || echo no)"
 fi
+# cx (6.7.20): src/main_cx.cyr predefines CYRIUS_TARGET_CX and lib/syscalls.cyr has resolved it to
+# the x86_64 peer since 6.6.6 (CHANGELOG [6.6.6], bite 7b), so the probe compiles there — a wrapper a
+# cx build cannot name is a hard compile error for every cx consumer. Until 6.7.20 this row was
+# absent, under a note that cx predefined no macro and lib/io.cyr had never compiled for it (both
+# stale since 6.6.6).
+# Mutation: lib/syscalls.cyr's CYRIUS_TARGET_CX arm deleted -> this row RED, every other row green.
+"$CC" < src/main_cx.cyr > "$D/cc_cx" 2>/dev/null || true
+chmod +x "$D/cc_cx" 2>/dev/null
+if [ -s "$D/cc_cx" ]; then
+    trow "cx (cycc_cx built from src/main_cx.cyr)" "$(tgt "$D/cc_cx" CYRIUS_X=0)"
+else
+    trow "cx (cycc_cx built from src/main_cx.cyr)" no
+fi
 check "every cross-compile row ran or is a NAMED skip (none dropped silently)" "$NTROW" "$((TROWS + TSKIPS))"
-# cx is EXCLUDED on purpose: src/main_cx.cyr predefines no target macro, so lib/syscalls.cyr
-# includes no peer at all and lib/io.cyr has never compiled there. Pre-existing, not this
-# pass's regression — verified against the committed io.cyr, which fails identically.
 
 echo ""
 if [ "$fails" = "0" ]; then
     if [ "$TSKIPS" -gt 0 ]; then echo "SKIP: syscall-wrapper-pass — $TSKIPS cross-compile row(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-    echo "PASS: syscall-wrapper-pass — chdir/signal_default/x*/fchownat behave and cross-compile"
+    echo "PASS: syscall-wrapper-pass — chdir/fchdir/dup/signal_default/x*/fchownat behave and cross-compile"
     exit 0
 fi
 echo "FAIL: syscall-wrapper-pass — $fails assertion(s) failed"

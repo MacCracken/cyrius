@@ -93,6 +93,8 @@ allow_reason() {
     SYS_UTIMENSAT)    echo "both|Darwin has no utimensat; the wrapper returns -ENOSYS on macOS (see the v6.1.20 at-family note)" ;;
     SYS_DUP3)         echo "both|Darwin has no dup3, and a renumber to dup2 would silently DROP the flags argument: arm64-macOS carried exactly that row (24 -> 90) until 6.6.12, so dup3(old, new, O_CLOEXEC) returned the fd with FD_CLOEXEC clear (measured on ecb). Both peers now implement sys_dup2 via x86 dup2 33 (routed -> 90 on both backends; the arm peer under #ifdef CYRIUS_TARGET_MACOS), so neither Mac emits a dup3 number and a raw one fails with SIGSYS / -ENOSYS on both" ;;
     SYS_EXECVEAT)     echo "both|Darwin has no execveat; execve(59) is routed and is what the macOS paths use" ;;
+    SYS_OPEN_TREE|SYS_MOVE_MOUNT|SYS_FSOPEN|SYS_FSCONFIG|SYS_FSMOUNT)
+                      echo "both|Linux 5.2's fd-based mount API has no Darwin peer (Darwin's mount(2) is path-based with an incompatible ABI, and it has no filesystem-context or mount fds). The five wrappers decline with -78 under #ifdef CYRIUS_TARGET_MACOS, so neither Mac emits 428-432; both peers declare the names for portable source (6.7.20)" ;;
     SYS_MOUNT|SYS_UMOUNT2|SYS_REBOOT)
                       echo "both|admin syscalls with incompatible Darwin ABIs, unreachable from the macOS builds. NOTE the arm peer's SYS_UMOUNT2=39 collides with the x86-getpid row 39->20, so it LOOKS routed" ;;
     SYS_PRCTL)        echo "both|prctl is Linux-only; Darwin has no equivalent syscall" ;;
