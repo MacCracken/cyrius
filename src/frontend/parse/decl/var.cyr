@@ -10,6 +10,59 @@ fn _var_stmt(S): i64 {
     return 0;
 }
 
+# ⛔ v5.5.36 Phase 2b / v5.10.45 — A STRUCT-VALUED CALL INTO A STRUCT LOCAL: `var got: Point = make(args);` (or the
+# inferred `var got = make(args);`) for a struct over 8 bytes that is no Str, PARSE_VAR's lookahead deciding (asv_try:
+# over 16 bytes; asv_pair: 9-16). Cursor on the `=`, `pscale` 0 - the struct's sid, `rfi` the callee the lookahead
+# resolved (6.6.10: a generic's instance; -1 none). The local takes ceil(sz/8) inline slots named last (`_sci_slots`),
+# then `= IDENT [<typeargs>] (args);` is `_struct_call_emit`'s call, which picks the ABI from the callee: the hidden
+# result pointer `&got` (> 16 bytes: int arg 0 on x86 / cx — SysV RDI, Win64 RCX, pushed before the user args so
+# ECALLPOPS reverse-pops it into the first arg register — and X8 on aarch64), or rax:rdx stored into the slots (9-16
+# bytes, the callee's pair-return branch). 6.7.20: one receive — the asv_try and asv_pair blocks were the same code but
+# for asv_try's 8-byte floor, which changes the slot count only of a 0-byte annotation, refused by the struct-id check
+# either way. CHANGELOG [6.7.20]
+fn _var_srcv(S, noff, pscale, rfi): i64 {
+    var sid = 0 - pscale;
+    var sz = STRUCTSZ(S, sid - 1);
+    if (sz < 8) { sz = 8; }
+    var named = _sci_slots(S, noff, pscale, ((sz + 7) & (0 - 8)) / 8);   # 6.6.5: the call writes THROUGH / INTO them
+    STI(S, GTI(S) + 1);                         # consume '='
+    if (PEEKT(S) != 2) {
+        ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
+    }
+    var fnoff = PEEKV(S);
+    STI(S, GTI(S) + 1);                         # consume fn-name IDENT
+    # v6.3.37 (B1 half-B): skip a monomorph `<typeargs>` list between the fn-name
+    # and `(` so `var p: Pair<i64> = mk<i64>(...)` reaches the receive.
+    if (_MONOMORPH_OK == 1) { if (PEEKT(S) == 19) {
+            STI(S, GTI(S) + 1);   # consume `<`
+            _ta_pending_gt = 0;
+            _parse_one_type_arg(S);
+            _ta_rest_n(S, fnoff);   # 6.7.16 (D5)
+            _consume_gt(S);
+        } }
+    if (PEEKT(S) != 10) {
+        ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
+    }
+    var fi = FINDFN(S, fnoff);
+    if (rfi >= 0) { fi = rfi; }   # 6.6.10: the instance the lookahead resolved
+    if (fi < 0) { fi = REGFN(S, fnoff); }
+    _gen_own_call_check(S, fi, fnoff);
+    _callee_site_checks_here(S, fi, fnoff, 0);   # v6.6.4: the receive emits its own call (the inferred `var q = f()` too)
+    var csid = GFRS(S, fi);
+    if (csid == 0) {
+        ERR_MSG(S, "fn does not declare a struct return type", 40);
+    }
+    if (csid != sid) {
+        ERR_MSG(S, "fn return struct-id differs from declared var type", 50);
+    }
+    STI(S, GTI(S) + 1);                         # consume '('
+    # 6.6.6: the whole call is `_struct_call_emit`, shared with every other call site that needs a destination for
+    # a struct result (PARSE_FNCALL's temp, struct-param args, assignment, `return f()`), which had none. CHANGELOG [6.6.6]
+    _struct_call_emit(S, fi, fnoff, named);
+    _expect_step(S, 5);                         # consume ';'
+    return 0;
+}
+
 fn PARSE_VAR(S): i64 {
     STI(S, GTI(S) + 1);  # consume VAR
     # expect IDENT
@@ -21,24 +74,10 @@ fn PARSE_VAR(S): i64 {
     _dt_ann1(S);   # 6.7.17: `var a: i64, b = f();` refused, its annotation stepped
     # Multi-var destructure: var x, y[, z] = fn()
     if (PEEKT(S) == 31) {
-        STI(S, GTI(S) + 1);  # consume ,
-        if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
-        var noff2 = PEEKV(S);
-        _RSV_INTRINSIC_DECL(S, noff2, GTI(S), 0);
-        STI(S, GTI(S) + 1);
-        _dt_annk(S);
-        # v6.5.21 — optional THIRD target: `var x, y, z = f();`
-        var noff3 = 0;
-        var _dt_n = 2;
-        if (PEEKT(S) == 31) {
-            STI(S, GTI(S) + 1);  # consume ,
-            if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
-            noff3 = PEEKV(S);
-            _RSV_INTRINSIC_DECL(S, noff3, GTI(S), 0);
-            STI(S, GTI(S) + 1);
-            _dt_annk(S);
-            _dt_n = 3;
-        }
+        # The later names (v6.5.21: an optional THIRD target, `var x, y, z = f();`). 6.7.20: `_dt_names`.
+        var _dt_n = _dt_names(S, 1);
+        var noff2 = _dtn2;
+        var noff3 = _dtn3;
         if (PEEKT(S) != 4) { ERR_EXPECT(S, 4); }
         STI(S, GTI(S) + 1);  # consume =
         # v6.5.21 — peek the callee's return annotation BEFORE PCMPE consumes the
@@ -87,7 +126,7 @@ fn PARSE_VAR(S): i64 {
             var li2 = li1 + 1;
             var li3 = li1 + 2;
             # First value: already in rax from the call.
-            S64(S + 0x5D9D000 + li1 * 8, noff);
+            SLNAME(S, li1, noff);
             SLDEP(S, li1, GSDEP(S));
             SLTYPE(S, li1, _dt_t1);
             EFLSTORE(S, li1);
@@ -96,14 +135,14 @@ fn PARSE_VAR(S): i64 {
             # ret3 read. EFLSTORE only touches rax, so ret3 is still live here.
             if (_dt_n == 3) {
                 EMOVRA_R3(S);
-                S64(S + 0x5D9D000 + li3 * 8, noff3);
+                SLNAME(S, li3, noff3);
                 SLDEP(S, li3, GSDEP(S));
                 SLTYPE(S, li3, _dt_t3);
                 EFLSTORE(S, li3);
             }
             # mov rax, rdx (get second return value)
             EMOVRA_RDX(S);
-            S64(S + 0x5D9D000 + li2 * 8, noff2);
+            SLNAME(S, li2, noff2);
             SLDEP(S, li2, GSDEP(S));
             SLTYPE(S, li2, _dt_t2);
             EFLSTORE(S, li2);
@@ -292,29 +331,9 @@ fn PARSE_VAR(S): i64 {
         else { sv_sz = STRUCTSZ(S, sv_sid - 1); }
         if (sv_sz < 8) { sv_sz = 8; }
         var sv_aligned = (sv_sz + 7) & (0 - 8);
-        var sv_nslots = sv_aligned / 8;
-        # Duplicate-name check
-        var sv_existing = FINDLOCAL(S, noff);
-        if (sv_existing >= 0) {
-            if (GLDEP(S, sv_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-        }
-        # Anonymous filler slots
-        var sv_j = 0;
-        while (sv_j < sv_nslots - 1) {
-            var sv_li = GFLC(S);
-            S64(S + 0x5D9D000 + sv_li * 8, 0 - 1);
-            SLDEP(S, sv_li, GSDEP(S));
-            SLTYPE(S, sv_li, 0);
-            SFLC(S, sv_li + 1);
-            sv_j = sv_j + 1;
-        }
-        # Named slot with struct-type marker (ltype = -sid)
-        var sv_named = GFLC(S);
-        S64(S + 0x5D9D000 + sv_named * 8, noff);
-        SLDEP(S, sv_named, GSDEP(S));
-        SLAGG(S, sv_named, sv_nslots);   # 6.6.5: `var p: T;` is inline, at EVERY width and on every target
-        SLTYPE(S, sv_named, 0 - sv_sid);
-        SFLC(S, sv_named + 1);
+        # The duplicate check, the fillers, the named slot typed `pscale` (a struct's -sid, a vector's descriptor);
+        # 6.6.5: `var p: T;` is inline, at EVERY width and on every target. 6.7.20: `_sci_slots`. CHANGELOG [6.7.20]
+        _sci_slots(S, noff, pscale, sv_aligned / 8);
         STI(S, GTI(S) + 1);   # consume ';'
         return 0;
     }
@@ -322,14 +341,15 @@ fn PARSE_VAR(S): i64 {
     # local struct variable (as opposed to a fn call, handled by the asv paths).
     if (ann_ti == 0) { if (pscale == 0) { pscale = _uci_ps(S); } }   # 6.7.12 (D29): untyped `var q = p;`
     if (_try_struct_copy_init(S, noff, pscale) == 1) { return 0; }
+    # A 16- / 32-byte vector receive — `var x: f64v2 = f();` (v5.10.28; f64v4 / f32v8 v5.10.37 / v6.4.8), on Win64
+    # through the hidden result pointer (v5.10.31) — is `_vrcv_decl`'s at every spelling of its source. 6.7.20: the
+    # plain by-name call too, which two inline copies of that receive took here. CHANGELOG [6.7.20]
+    if (_vrcv_decl(S, noff, pscale, ann_ti) == 1) { return 0; }
     # v5.5.36 Phase 2b — struct-valued assignment from a fn call:
     #   `var got: Point = make(args);`
-    # Allocates `got` as a stack-local struct (same slot-trick as the
-    # no-init case above), then calls `make` with &got prepended as
-    # the hidden first arg. The callee's `return p;` copies bytes
-    # straight into &got, so `got` is populated when we fall through.
-    # No post-call rax-to-local store is needed; rax = &got (return
-    # convention) is discarded.
+    # The receive (`_var_srcv`, above) allocates `got` as a stack-local struct (same slot-trick
+    # as the no-init case above), then calls `make` with &got prepended as the hidden first arg
+    # (or, 9-16 bytes, stores the rax:rdx pair into it); this lookahead decides it.
     # Scope the branch strictly: (a) inside a fn, (b) struct type
     # annotation present, (c) next-token `=`, (d) RHS is IDENT `(`,
     # (e) that IDENT resolves to a fn with a declared struct return.
@@ -337,151 +357,15 @@ fn PARSE_VAR(S): i64 {
     # `var a: Num = 20;` (where Num is a wrapper struct and the
     # init expression is a plain scalar) falls through to PCMPE-
     # as-usual instead of being rejected here.
-    # v5.10.28 — `var x: f64v2 = f();` caller-side path.
-    # f64v2 returns split rax+rdx (pair-register on SysV/aarch64/cx).
-    # Caller must:
-    #  (a) allocate 2-slot stack-local (16 bytes) for x
-    #  (b) compile RHS (the fn call) — result lands in rax (lo) + rdx (hi)
-    #  (c) store rax → x's named slot (lo, &x+0)
-    #      store rdx → x's filler slot (hi, &x+8)
-    # Detected via pscale == -20 (f64v2 sentinel from the type
-    # annotation parser) AND RHS is `IDENT(...)` whose target fn
-    # was annotated `: f64v2` (GFRS == -20).
-    #
-    # v5.10.31 — Win64 PE branch: ≤16B composite returns use
-    # retptr-style. Caller allocates the 16B local up front,
-    # pushes &local as hidden first arg (RCX on Win64), the
-    # callee writes through the retptr. No post-call store needed
-    # (the local is already populated). Mirror of the existing
-    # big-struct asv path at line ~1063.
-    if (_vrcv_decl(S, noff, pscale, ann_ti) == 1) { return 0; }   # 6.7.11: wrapped, or through fncallN / callptr (6.7.13: a method; untyped)
-    if ((_is_simd128(S, pscale) == 1) && (PEEKT(S) == 4) && (GINFN(S) == 1)) {  # any 16B/1-XMM vector receive
-        var _f2c_look_ti = GTI(S) + 1;
-        if (TOKTYP(S, _f2c_look_ti) == 2) {
-            if (_vrcv_wcall(S, _f2c_look_ti) == 1) {   # 6.7.16 (D24): the whole initialiser
-                var _f2c_look_noff = TOKVAL(S, _f2c_look_ti);
-                var _f2c_look_fi = FINDFN(S, _f2c_look_noff);
-                if (_f2c_look_fi >= 0) {
-                    if (GFRS(S, _f2c_look_fi) == pscale) {  # callee's ret sid matches the var's f64v2/f32v4 tag
-                        # Allocate 2-slot stack-local (filler + named, like
-                        # the v5.5.36 Phase 2 struct-local pattern).
-                        var _f2c_existing = FINDLOCAL(S, noff);
-                        if (_f2c_existing >= 0) {
-                            if (GLDEP(S, _f2c_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-                        }
-                        # Filler slot (hi half = &x+8)
-                        var _f2c_fill = GFLC(S);
-                        S64(S + 0x5D9D000 + _f2c_fill * 8, 0 - 1);
-                        SLDEP(S, _f2c_fill, GSDEP(S));
-                        SLTYPE(S, _f2c_fill, 0);
-                        SFLC(S, _f2c_fill + 1);
-                        # Named slot (lo half = &x+0)
-                        var _f2c_named = GFLC(S);
-                        S64(S + 0x5D9D000 + _f2c_named * 8, noff);
-                        SLDEP(S, _f2c_named, GSDEP(S));
-                        SLAGG(S, _f2c_named, 2);   # 6.6.5: inline 2-slot vector receive
-                        SLTYPE(S, _f2c_named, pscale);  # tag the received local f64v2(-20) or f32v4(-2121)
-                        SFLC(S, _f2c_named + 1);
-                        STI(S, GTI(S) + 1);  # consume '='
-                        if (_TARGET_PE == 1) {
-                            # Win64 retptr-style call. Mirror of asv
-                            # path at line ~1063: push &named first,
-                            # then user args, ECALLPOPS pops into RCX
-                            # (retptr) + RDX/R8/R9 (user args).
-                            _f2c_look_fi = _pe_venter(S, _f2c_look_fi);   # v6.6.4: own-call path (6.7.14: routed)
-                            EFLADDR(S, _f2c_named);
-                            EPUSHR(S);
-                            # The user args (retptr is int arg 0): a value-form vector arg is
-                            # address-passed on Win64 (struct_mask), so `_owncall_args`' int arm
-                            # covers it. 6.6.6: it also runs the arity check this loop never had
-                            # (`var v: f64v2 = f(1)` on a 2-param `f` built clean). CHANGELOG [6.6.6]
-                            var _f2w_argc = _owncall_args(S, _f2c_look_fi, _f2c_look_noff, 1);
-                            var _f2w_target = L64(_fnt_offsets + _f2c_look_fi * 8);
-                            if (_f2w_target >= 0) { ECALLTO(S, _f2w_target); }
-                            else { ECALLFIX(S, _f2c_look_fi); }
-                            ECALLCLEAN(S, _f2w_argc);
-                            # No post-call store — callee wrote
-                            # directly to &named via retptr.
-                        } else {
-                            # SysV/aarch64/cx pair-register path.
-                            PCMPE(S);
-                            EFLSTORE_F64V2_PAIR(S, _f2c_named);
-                        }
-                        _expect_step(S, 5);   # consume ';'
-                        return 0;
-                    }
-                }
-            }
-        }
-    }
-    # v5.10.37 — `var x: f64v4 = f();` caller-side path.
-    # Same shape as v5.10.28's f64v2 caller path above, but
-    # 4-slot stack-local (32 bytes) and the post-call store is
-    # an EFLSTORE_F64V4_PAIR (two MOVUPDs on x86 / two STR Q on
-    # aarch64). On Win64 PE, retptr-style with size 32.
-    # v6.4.8 (SIMD Phase 4) — generalized from exact -21 (f64v4) to _is_simd256 so
-    # f32v8 (-2153) shares the 32-byte / EFLSTORE_F64V4_PAIR receive. GFRS==pscale
-    # keeps it type-exact (var type == callee return); byte-identical for f64v4.
-    if ((_is_simd256(S, pscale) == 1) && (PEEKT(S) == 4) && (GINFN(S) == 1)) {
-        var _f4c_look_ti = GTI(S) + 1;
-        if (TOKTYP(S, _f4c_look_ti) == 2) {
-            if (_vrcv_wcall(S, _f4c_look_ti) == 1) {   # 6.7.16 (D24): the whole initialiser
-                var _f4c_look_noff = TOKVAL(S, _f4c_look_ti);
-                var _f4c_look_fi = FINDFN(S, _f4c_look_noff);
-                if (_f4c_look_fi >= 0) {
-                    if (GFRS(S, _f4c_look_fi) == pscale) {
-                        # Allocate 4-slot stack-local (3 filler + 1 named).
-                        var _f4c_existing = FINDLOCAL(S, noff);
-                        if (_f4c_existing >= 0) {
-                            if (GLDEP(S, _f4c_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-                        }
-                        # 3 filler slots (top of struct, &x+8..31)
-                        var _f4c_fj = 0;
-                        while (_f4c_fj < 3) {
-                            var _f4c_fi = GFLC(S);
-                            S64(S + 0x5D9D000 + _f4c_fi * 8, 0 - 1);
-                            SLDEP(S, _f4c_fi, GSDEP(S));
-                            SLTYPE(S, _f4c_fi, 0);
-                            SFLC(S, _f4c_fi + 1);
-                            _f4c_fj = _f4c_fj + 1;
-                        }
-                        # Named slot (lo = &x+0, deepest disp)
-                        var _f4c_named = GFLC(S);
-                        S64(S + 0x5D9D000 + _f4c_named * 8, noff);
-                        SLDEP(S, _f4c_named, GSDEP(S));
-                        SLAGG(S, _f4c_named, 4);   # 6.6.5: inline 4-slot vector receive
-                        SLTYPE(S, _f4c_named, pscale);   # -21 f64v4 / -2153 f32v8
-                        SFLC(S, _f4c_named + 1);
-                        STI(S, GTI(S) + 1);  # consume '='
-                        if (_TARGET_PE == 1) {
-                            # Win64 retptr-style call (mirror f64v2 Win64 branch).
-                            _f4c_look_fi = _pe_venter(S, _f4c_look_fi);   # v6.6.4: own-call path (6.7.14: routed)
-                            EFLADDR(S, _f4c_named);
-                            EPUSHR(S);
-                            # 6.6.6: `_owncall_args`, as in the f64v2 branch above. CHANGELOG [6.6.6]
-                            var _f4w_argc = _owncall_args(S, _f4c_look_fi, _f4c_look_noff, 1);
-                            var _f4w_target = L64(_fnt_offsets + _f4c_look_fi * 8);
-                            if (_f4w_target >= 0) { ECALLTO(S, _f4w_target); }
-                            else { ECALLFIX(S, _f4c_look_fi); }
-                            ECALLCLEAN(S, _f4w_argc);
-                            # No post-call store — callee wrote via retptr.
-                        } else {
-                            # SysV/aarch64/cx pair-register path.
-                            PCMPE(S);
-                            EFLSTORE_F64V4_PAIR(S, _f4c_named);
-                        }
-                        _expect_step(S, 5);   # consume ';'
-                        return 0;
-                    }
-                }
-            }
-        }
-    }
     var asv_try = 0;
     var asv_pair = 0;
     var _rcv_fi = 0 - 1;   # 6.6.10: the fn the receive's call actually reaches (_gen_resolve_call)
     _rcv_ptr_ann(S, pscale, ann_ti, noff);   # 6.7.13 (D14): `var x: *P2 = mkp();` refused by name
-    if ((pscale <= 0) && (PEEKT(S) == 4) && (GINFN(S) == 1)) {
+    # 6.7.20: no annotation, or a struct's (0 - sid) — never a vector's descriptor (<= -2048, `_vrcv_decl`'s above). A
+    # struct call into a vector local took the struct receive with the descriptor as its sid: the struct tables read
+    # at that index (out of range) and "fn return struct-id differs from declared var type", where the same call in
+    # parentheses, through callptr or of 8 B meets the value-form vector local's refusal naming it. CHANGELOG [6.7.20]
+    if ((pscale <= 0) && (pscale > 0 - 2048) && (PEEKT(S) == 4) && (GINFN(S) == 1)) {
         var _look_pk = _rcv_peel(S, GTI(S) + 1, pscale);   # 6.7.11: `var x = (mk());`
         var _look_ti = GTI(S) + 1 + _look_pk;
         if (TOKTYP(S, _look_ti) == 2) {
@@ -508,9 +392,9 @@ fn PARSE_VAR(S): i64 {
                     # generic call — `var m: M<i32> = mk<i32>(...)` — annotated pscale as the
                     # packed instance sid (M$i32), but the generic callee returns the BASE
                     # layout (proven: the inferred `var x = mk<i32>(...)` path re-derives from
-                    # the base at line ~1670 and reads the right values). The instance-sized
+                    # the base in the v6.3.16 block below and reads the right values). The instance-sized
                     # receive then mis-routed the ABI (base 16B → asv_pair) AND hard-errored at
-                    # the base≠instance sid check (:1760/:1860). Reset pscale to 0 so the
+                    # the base≠instance sid check (`_var_srcv`'s). Reset pscale to 0 so the
                     # inferred logic below re-derives the receive from the callee's BASE return,
                     # unifying explicit with the (correct) inferred path. Gated on a GENERIC
                     # callee (GFTP!=0) so non-generic struct-returning fns are untouched; the
@@ -534,8 +418,8 @@ fn PARSE_VAR(S): i64 {
                         if (_inf_sz > 16) { pscale = 0 - _look_sid; }
                         elif ((_inf_sz > 8) && (_look_sid != _STR_SID(S))) { pscale = 0 - _look_sid; }
                     }
-                    # v5.10.2 paired with parse/fn.cyr's
-                    # rough-scan: ≤16-byte struct returns (Str,
+                    # v5.10.2 paired with the fn definition's
+                    # rough-scan (`_fn_ret_stash_scan`, parse/fn/def.cyr): ≤16-byte struct returns (Str,
                     # any small struct) flow through scalar
                     # rax/rdx — NOT retptr. asv path uses
                     # retptr/multi-slot machinery; gate it on
@@ -571,146 +455,7 @@ fn PARSE_VAR(S): i64 {
         }
     }
     if (GINFN(S) == 0) { if (pscale < 0) { if (PEEKT(S) == 4) { _refuse_toplevel_pair_init(S, pscale, GTI(S) + 1); } } }   # 6.6.6
-    if (asv_try == 1) {
-        var asv_sid = 0 - pscale;
-        var asv_sz = STRUCTSZ(S, asv_sid - 1);
-        if (asv_sz < 8) { asv_sz = 8; }
-        var asv_aligned = (asv_sz + 7) & (0 - 8);
-        var asv_nslots = asv_aligned / 8;
-        # Duplicate-name check
-        var asv_existing = FINDLOCAL(S, noff);
-        if (asv_existing >= 0) {
-            if (GLDEP(S, asv_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-        }
-        # Reserve ceil(sz/8) fn-local slots; name the last (see Phase 2a for
-        # the anonymous-filler + named-last trick).
-        var asv_j = 0;
-        while (asv_j < asv_nslots - 1) {
-            var asv_li = GFLC(S);
-            S64(S + 0x5D9D000 + asv_li * 8, 0 - 1);
-            SLDEP(S, asv_li, GSDEP(S));
-            SLTYPE(S, asv_li, 0);
-            SFLC(S, asv_li + 1);
-            asv_j = asv_j + 1;
-        }
-        var asv_named = GFLC(S);
-        S64(S + 0x5D9D000 + asv_named * 8, noff);
-        SLDEP(S, asv_named, GSDEP(S));
-        SLAGG(S, asv_named, asv_nslots);   # 6.6.5: the retptr callee writes THROUGH these slots
-        SLTYPE(S, asv_named, 0 - asv_sid);
-        SFLC(S, asv_named + 1);
-        # Now `got` is allocated. Parse `= IDENT(args);`.
-        STI(S, GTI(S) + 1);                         # consume '='
-        if (PEEKT(S) != 2) {
-            ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
-        }
-        var asv_fnoff = PEEKV(S);
-        STI(S, GTI(S) + 1);                         # consume fn-name IDENT
-        # v6.3.37 (B1 half-B): skip a monomorph `<typeargs>` list between the fn-name
-        # and `(` so `var p: Pair<i64> = mk<i64>(...)` reaches the retptr-receive path.
-        if (_MONOMORPH_OK == 1) { if (PEEKT(S) == 19) {
-                STI(S, GTI(S) + 1);   # consume `<`
-                _ta_pending_gt = 0;
-                _parse_one_type_arg(S);
-                _ta_rest_n(S, asv_fnoff);   # 6.7.16 (D5)
-                _consume_gt(S);
-            } }
-        if (PEEKT(S) != 10) {
-            ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
-        }
-        var asv_fi = FINDFN(S, asv_fnoff);
-        if (_rcv_fi >= 0) { asv_fi = _rcv_fi; }   # 6.6.10: the instance the lookahead resolved
-        if (asv_fi < 0) { asv_fi = REGFN(S, asv_fnoff); }
-        _gen_own_call_check(S, asv_fi, asv_fnoff);
-        _callee_site_checks_here(S, asv_fi, asv_fnoff, 0);   # v6.6.4: retptr struct receive emits its own call
-        var asv_callee_sid = GFRS(S, asv_fi);
-        if (asv_callee_sid == 0) {
-            ERR_MSG(S, "fn does not declare a struct return type", 40);
-        }
-        if (asv_callee_sid != asv_sid) {
-            ERR_MSG(S, "fn return struct-id differs from declared var type", 50);
-        }
-        STI(S, GTI(S) + 1);                         # consume '('
-        # The hidden retptr is int arg 0 on x86/cx (SysV RDI, Win64 RCX — pushed before the user
-        # args so ECALLPOPS reverse-pops it into the first arg register) and X8 on aarch64 (the
-        # AAPCS64 indirect-result register, loaded after the user args are popped into X0..).
-        # 6.6.6: the whole call is `_struct_call_emit`, shared with every other call site that
-        # needs a destination for a struct result (PARSE_FNCALL's temp, struct-param args,
-        # assignment, `return f()`), which had none. CHANGELOG [6.6.6]
-        _struct_call_emit(S, asv_fi, asv_fnoff, asv_named);
-        _expect_step(S, 5);                         # consume ';'
-        return 0;
-    }
-    # v5.10.45 Phase 1 — asv_pair path for 9-16B int-class non-Str
-    # struct returns. Caller-side mirror of parse/fn.cyr's pair-
-    # return branch: allocate multi-slot for the receiver, call the
-    # fn normally (no retptr arg), receive rax+rdx into the slots
-    # via EFLSTORE_STRUCT_INT_PAIR. Same allocation shape as asv_try
-    # (multi-slot named-last + filler-above sentinel) so dot-syntax
-    # field access works.
-    if (asv_pair == 1) {
-        var asp_sid = 0 - pscale;
-        var asp_sz = STRUCTSZ(S, asp_sid - 1);
-        var asp_aligned = (asp_sz + 7) & (0 - 8);
-        var asp_nslots = asp_aligned / 8;
-        # Duplicate-name check
-        var asp_existing = FINDLOCAL(S, noff);
-        if (asp_existing >= 0) {
-            if (GLDEP(S, asp_existing) == GSDEP(S)) { ERRDUPVAR(S); }
-        }
-        # Reserve ceil(sz/8) fn-local slots; name the last (deepest).
-        var asp_j = 0;
-        while (asp_j < asp_nslots - 1) {
-            var asp_li = GFLC(S);
-            S64(S + 0x5D9D000 + asp_li * 8, 0 - 1);
-            SLDEP(S, asp_li, GSDEP(S));
-            SLTYPE(S, asp_li, 0);
-            SFLC(S, asp_li + 1);
-            asp_j = asp_j + 1;
-        }
-        var asp_named = GFLC(S);
-        S64(S + 0x5D9D000 + asp_named * 8, noff);
-        SLDEP(S, asp_named, GSDEP(S));
-        SLAGG(S, asp_named, asp_nslots);   # 6.6.5: rax/rdx land IN these slots
-        SLTYPE(S, asp_named, 0 - asp_sid);
-        SFLC(S, asp_named + 1);
-        # Parse `= IDENT(args);`
-        STI(S, GTI(S) + 1);                         # consume '='
-        if (PEEKT(S) != 2) {
-            ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
-        }
-        var asp_fnoff = PEEKV(S);
-        STI(S, GTI(S) + 1);                         # consume fn-name IDENT
-        # v6.3.37 (B1 half-B): skip a monomorph `<typeargs>` list (see asv_try above).
-        if (_MONOMORPH_OK == 1) { if (PEEKT(S) == 19) {
-                STI(S, GTI(S) + 1);   # consume `<`
-                _ta_pending_gt = 0;
-                _parse_one_type_arg(S);
-                _ta_rest_n(S, asp_fnoff);   # 6.7.16 (D5)
-                _consume_gt(S);
-            } }
-        if (PEEKT(S) != 10) {
-            ERR_MSG(S, "struct-valued assignment RHS must be a fn call", 46);
-        }
-        var asp_fi = FINDFN(S, asp_fnoff);
-        if (_rcv_fi >= 0) { asp_fi = _rcv_fi; }   # 6.6.10: see asv_try
-        if (asp_fi < 0) { asp_fi = REGFN(S, asp_fnoff); }
-        _gen_own_call_check(S, asp_fi, asp_fnoff);
-        _callee_site_checks_here(S, asp_fi, asp_fnoff, 0);   # v6.6.4: pair struct receive emits its own call (also the inferred `var q = f()` form)
-        var asp_callee_sid = GFRS(S, asp_fi);
-        if (asp_callee_sid == 0) {
-            ERR_MSG(S, "fn does not declare a struct return type", 40);
-        }
-        if (asp_callee_sid != asp_sid) {
-            ERR_MSG(S, "fn return struct-id differs from declared var type", 50);
-        }
-        STI(S, GTI(S) + 1);                         # consume '('
-        # NO hidden retptr — pair-return uses rax/rdx, received into the 2-slot local.
-        # 6.6.6: `_struct_call_emit`, as in asv_try above. CHANGELOG [6.6.6]
-        _struct_call_emit(S, asp_fi, asp_fnoff, asp_named);
-        _expect_step(S, 5);                         # consume ';'
-        return 0;
-    }
+    if (asv_try + asv_pair > 0) { return _var_srcv(S, noff, pscale, _rcv_fi); }   # 6.7.20: one receive, both ABIs
     # Check for array: var buf[N];  (v6.2.1: `var buf: T[N]` passes the
     # element width via scalar_type so i64[N] reserves N slots, etc.;
     # bare `var buf[N]` has scalar_type==0 → legacy byte sizing.)
@@ -862,14 +607,14 @@ fn PARSE_VAR(S): i64 {
             # 6.6.5: NAME -1, not 0. Name offset 0 is the FIRST LEXED WORD of the program,
             # and FINDLOCAL matches any slot with `sn >= 0` — so this unnamed high half
             # resolved for that identifier inside any fn that declared a slice or u128.
-            S64(S + 0x5D9D000 + li * 8, 0 - 1);
+            SLNAME(S, li, 0 - 1);
             SLDEP(S, li, 0);
             SLTYPE(S, li, 0);
             SSLICE_W(S, li, 0);
             # Canonical (lower-address) slot — this is what the
             # name resolves to; EFLADDR returns its address.
             var li_canon = li + 1;
-            S64(S + 0x5D9D000 + li_canon * 8, noff);
+            SLNAME(S, li_canon, noff);
             SLDEP(S, li_canon, GSDEP(S));
             SLAGG(S, li_canon, 2);   # 6.6.5: a slice / u128 is a 2-slot INLINE pair
             SLTYPE(S, li_canon, 0);
@@ -877,7 +622,7 @@ fn PARSE_VAR(S): i64 {
             _w16_local_init(S, li_canon, ann_ti);   # the initial value: a slice's, or (6.7.6) a u128's whole
             SFLC(S, li_canon + 1);
         } else {
-            S64(S + 0x5D9D000 + li * 8, noff);
+            SLNAME(S, li, noff);
             SLDEP(S, li, GSDEP(S));
             if (lfloat != 0) {
                 # f64/f32 local: tag the slot's type so access SESTYPEs it; store

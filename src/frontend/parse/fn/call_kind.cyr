@@ -868,8 +868,9 @@ fn _call_arg_one(S, fi, uarg, noff, tbl, st): i64 {
 # others had — the method form shipped with NONE of the four callee-mask gates and no arity check
 # (6.6.5: `h.slen("abcde")` read 0, `h.vmix(2, v, 3)` shifted `j` a register, `w.pr(42)` into a
 # `: cstring` SIGSEGV'd, `q.one(5, 99)` built), the receives had none (6.6.6), and the four
-# WIN64-ONLY vector-retptr calls (`_try_vector_call_assign`, the `_f2c`/`_f4c` receives, the PE
-# `return f(..)`) had no arity check, so `v = f(3)` on a 2-param `f` built clean on PE alone.
+# WIN64-ONLY vector-retptr calls (`_try_vector_call_assign`, PARSE_VAR's `_f2c` / `_f4c` — one
+# `_vrcv_pe_call` since 6.7.20 —, the PE `return f(..)`) had no arity check, so `v = f(3)` on a
+# 2-param `f` built clean on PE alone.
 # 6.7.7 folded PARSE_FNCALL's and the method form's loops onto this one, so a call-site obligation
 # is written once. CHANGELOG [6.6.5] [6.6.6] [6.7.7]
 fn _owncall_args_at(S, fi, noff, int0, p0, line): i64 {

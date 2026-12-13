@@ -189,61 +189,25 @@ fn _gv_ptr_type(S, vi, ps, ann): i64 {
 # last declaration's marks (`_gv_last_marks`) and NOT part of `_gv_same_shape`, so `var g: *u8`
 # redeclared `var g: *i8` folds as it always did (the later declaration's kind).
 var _gv_ped = 0;
-fn _gv_ped_set(vi, ed): i64 {
-    if (_gv_ped == 0) {
-        if (ed == 0) { return 0; }
-        _gv_ped = alloc(1048576);
-    }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    store8(_gv_ped + vi, ed);
-    return 0;
-}
-fn _gv_ped_get(vi): i64 {
-    if (_gv_ped == 0) { return 0; }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    return load8(_gv_ped + vi);
-}
+fn _gv_ped_set(vi, ed): i64 { _gv_ped = _gbt_put(_gv_ped, vi, ed); return 0; }   # 6.7.20: `_gbt_put` (util.cyr)
+fn _gv_ped_get(vi): i64 { return _gbt_at(_gv_ped, vi); }
 # 6.7.12: and a `*V` global's vector (`_ek_vd`, bits 48-55 of the step word), a byte per global the same way.
 var _gv_pvd = 0;
 fn _gv_pvd_set(vi, vd): i64 {
     if (vd != 0) { _vty_any = 1; }   # 6.7.17: a `*V` global (`_vval_at` reads `*GP`)
-    if (_gv_pvd == 0) {
-        if (vd == 0) { return 0; }
-        _gv_pvd = alloc(1048576);
-    }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    store8(_gv_pvd + vi, vd);
+    _gv_pvd = _gbt_put(_gv_pvd, vi, vd);
     return 0;
 }
-fn _gv_pvd_get(vi): i64 {
-    if (_gv_pvd == 0) { return 0; }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    return load8(_gv_pvd + vi);
-}
+fn _gv_pvd_get(vi): i64 { return _gbt_at(_gv_pvd, vi); }
 # 6.7.13: and a value-form vector global's own vector (`var G: f64v2 = 0;` — GVVEC records only its words), a byte per
 # global the same way (the descriptor less 2048), for `*&G` (`_name_vty`, parse/expr/deref.cyr).
 var _gv_vvd = 0;
 fn _gv_vvd_set(vi, vd): i64 {
     if (vd != 0) { _vty_any = 1; }   # 6.7.17: a vector global (`_vval_at` reads `*(&GW)`)
-    if (_gv_vvd == 0) {
-        if (vd == 0) { return 0; }
-        _gv_vvd = alloc(1048576);
-    }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    store8(_gv_vvd + vi, vd);
+    _gv_vvd = _gbt_put(_gv_vvd, vi, vd);
     return 0;
 }
-fn _gv_vvd_get(vi): i64 {
-    if (_gv_vvd == 0) { return 0; }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    return load8(_gv_vvd + vi);
-}
+fn _gv_vvd_get(vi): i64 { return _gbt_at(_gv_vvd, vi); }
 # 6.7.13: and a `**T` global's pin (`_ek_pin`), the same way — 16 bits per global, as a pin is 14 bits wide (`_ps_pw`).
 # CHANGELOG [6.7.14]
 var _gv_ppn = 0;
@@ -270,38 +234,13 @@ fn _gv_ppn_get(vi): i64 {
 # 2026-10-15). Set by PARSE_GVAR_REG beside the value; never cleared by a computed redeclaration, as the
 # value is not. Lazily allocated (no heap region), as `_gv_ped`. CHANGELOG [6.7.12]
 var _gv_lit = 0;
-fn _gv_lit_set(vi, b): i64 {
-    if (_gv_lit == 0) {
-        if (b == 0) { return 0; }
-        _gv_lit = alloc(1048576);
-    }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    store8(_gv_lit + vi, b);
-    return 0;
-}
-fn _gv_lit_get(vi): i64 {
-    if (_gv_lit == 0) { return 0; }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    return load8(_gv_lit + vi) & 1;
-}
+fn _gv_lit_set(vi, b): i64 { _gv_lit = _gbt_put(_gv_lit, vi, b); return 0; }
+fn _gv_lit_get(vi): i64 { return _gbt_at(_gv_lit, vi) & 1; }
 # 6.7.15 — bit 1 of the same byte: since global `vi`'s last constant, pass 1 registered an initializer it could not fold
 # (a computed one, or a const- / enum-named constant only the replay folds), so a later constant's compare waits for the
 # replay (_gv_dup_later, parse/decl/gvar.cyr). The next constant's `_gv_lit_set` clears it. CHANGELOG [6.7.15]
-fn _gv_pend_set(vi): i64 {
-    if (_gv_lit == 0) { _gv_lit = alloc(1048576); }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    store8(_gv_lit + vi, load8(_gv_lit + vi) | 2);
-    return 0;
-}
-fn _gv_pend_get(vi): i64 {
-    if (_gv_lit == 0) { return 0; }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    return (load8(_gv_lit + vi) >> 1) & 1;
-}
+fn _gv_pend_set(vi): i64 { _gv_lit = _gbt_put(_gv_lit, vi, _gbt_at(_gv_lit, vi) | 2); return 0; }
+fn _gv_pend_get(vi): i64 { return (_gbt_at(_gv_lit, vi) >> 1) & 1; }
 # 1 = prior global `pi` has a recorded constant (a non-zero value, or the byte above for a zero).
 fn _gv_has_lit(pi): i64 {
     if (L64(_vgsi_base + pi * 8) != 0) { return 1; }

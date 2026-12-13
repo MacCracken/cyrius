@@ -9,7 +9,10 @@
 #   - any other fn attribute there, and any attribute in a fn body, is reported at its own token and DROPPED (D9;
 #     tests/gates/diagnostics/attribute_lands_on_its_item.sh pins the warnings). The fn after it is an ordinary fn.
 #     Through 6.7.19 the attribute reached that fn: `#naked` failed the build there ("return is not allowed in a #naked
-#     fn"; on cx it was never armed), `#inline` / `#regalloc` changed its code.
+#     fn"; on cx it was never armed), `#inline` / `#regalloc` changed its code;
+#   - an attribute before an `impl` is dropped the same way (6.7.20's D11): the impl's first method is an ordinary
+#     method (through 6.7.19 it took the attribute: `#naked` / `impl P { fn m .. return .. }` failed the build), and a
+#     method's own attribute, written inside the body, is still that method's.
 #
 # Cross-OS: the parse is shared, but what a wrongly-taken `#naked` / `#inline` / `#regalloc` does is the backend's
 # (no frame; an inline replay; the register picker), so the fns below run on every host the release gate reaches.
@@ -43,6 +46,23 @@ fn aod_after_regalloc(a, b): i64 { var p = AodPt { a, b }; var t = p.x * 10 + p.
 #naked
 enum AodE { AOD_E0 = 4; }
 fn aod_after_enum(): i64 { return AOD_E0 + 1; }
+
+# D11: before an impl.
+#naked
+impl AodPt {
+    fn sum(self): i64 { var s = self.x + self.y; return s * 2; }
+    fn dif(self): i64 { return self.x - self.y; }
+}
+#regalloc
+impl AodPt {
+    fn mix(self, a, b): i64 { var t = a * b; var u = t + self.x; return u - self.y; }
+}
+#inline
+pub impl AodPt {
+    fn scale(self, k): i64 { return self.x * k + self.y; }
+    #must_use
+    fn own(self): i64 { return self.x + 100; }
+}
 
 fn aod_body(x): i64 {
     #naked
@@ -79,6 +99,12 @@ assert_eq(aod_after_naked(1), 12, "#naked before a var: the fn after it has its 
 assert_eq(aod_after_inline(2, 5, 1), 10, "#inline before a const: the three-parameter fn after it");
 assert_eq(aod_after_regalloc(3, 4), 34, "#regalloc before a struct");
 assert_eq(aod_after_enum(), 5, "#naked before an enum");
+var aod_pt = AodPt { 7, 3 };
+assert_eq(aod_pt.sum(), 20, "#naked before an impl: its first method has its frame");
+assert_eq(aod_pt.dif(), 4, "#naked before an impl: the second method");
+assert_eq(aod_pt.mix(4, 5), 24, "#regalloc before an impl");
+assert_eq(aod_pt.scale(6), 45, "#inline before a pub impl");
+assert_eq(aod_pt.own(), 107, "a method's own attribute inside the impl");
 assert_eq(aod_body(2), 9, "#naked / #inline in a fn body change nothing");
 #io
 var aod_tail = aod_must();

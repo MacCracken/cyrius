@@ -367,8 +367,10 @@ fn _arr_fn_tparam(S, ti, noff): i64 {
     return _fn_tp_has(S, k, noff);
 }
 # Token `i` rewritten in place from type `t` to `v` (`_opp_put`): the forward walk above ends when it read the token
-# and the token is one it reads (`*` `{` `}` `fn`). CHANGELOG [6.7.18]
+# and the token is one it reads (`*` `{` `}` `fn`). CHANGELOG [6.7.18] And `_tok_enclosing_fn`'s memo (`_tef_tok_set`,
+# parse/types/tuple.cyr). CHANGELOG [6.7.20]
 fn _aft_tok_set(i, t, v): i64 {
+    _tef_tok_set(i, t, v);
     if (i >= _aft_p) { return 0; }
     if (t == 8 || t == 13 || t == 14 || t == 32 || v == 8 || v == 13 || v == 14 || v == 32) { _aft_p = 0 - 1; }
     return 0;
@@ -489,7 +491,7 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
     if (eb > 0) { aligned = (asz * eb + 7) & (0 - 8); }
     # v6.4.10 (P1 fix, kernel blocker) — a BARE top-level `var X[N]` (ew==0, NOT a
     # function-local) must size N×8 to match PARSE_GVAR_ARR (the pass-1 declaration path,
-    # parse/decl.cyr ~700 `ar_ew` defaults to 8). Otherwise the IDENTICAL decl is N×8 when
+    # PARSE_GVAR_ARR's `ar_ew` defaults to 8). Otherwise the IDENTICAL decl is N×8 when
     # it precedes the first bare top-level statement (pass 1) but only N bytes when it
     # follows it (pass 2, this PARSE_ARRAY) — a silent 8× under-size → BSS overflow /
     # memory corruption (agnos fpctxsw_payload ring-3 #PF). True in-function locals (GINFN
@@ -528,15 +530,13 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
     if (sa_on == 1) {
         var sa_nslots = aligned / 8;
         if (sa_nslots < 1) { sa_nslots = 1; }
-        var sa_existing = FINDLOCAL(S, noff);
-        if (sa_existing >= 0) { if (GLDEP(S, sa_existing) == GSDEP(S)) { ERRDUPVAR(S); } }
         # v6.3.15: 16-align the array base for SSE m128 operands — `pxor`/`aesenc`
         # `xmm, [arr]` (AES-NI / sigil crypto / TLS) FAULT (#GP) on an 8-aligned address.
         # Global arrays got 16-alignment via the v5.5.21 totvar pad; stack slots are only
         # 8-aligned. rbp is 16-aligned by the frame ABI, so &arr = [rbp - disp] is
         # 16-aligned iff disp ≡ 0 mod 16. The named (deepest) slot lands at
         # disp = (named+1)*8 + regalloc*8 + retstash — mirroring the &arr / arr[i]
-        # FINDLOCAL disp math (parse_expr / parse_decl). Every term is a multiple of 8,
+        # frame-slot disp math (EFLADDR / EFLLOAD, backend/x86/emit.cyr). Every term is a multiple of 8,
         # so disp % 16 ∈ {0, 8}; if 8, one extra anonymous filler shifts the whole array
         # 8 B deeper → 16-aligned. Only for arrays ≥ 16 B (the m128-operand candidates).
         if (aligned >= 16) {
@@ -546,29 +546,17 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
             if (_cur_fn_ret_stash > 0) { sa_disp = sa_disp + _cur_fn_ret_stash; }
             if (sa_disp % 16 == 8) {
                 var sa_pad = GFLC(S);
-                S64(S + 0x5D9D000 + sa_pad * 8, 0 - 1);
+                SLNAME(S, sa_pad, 0 - 1);
                 SLDEP(S, sa_pad, GSDEP(S));
                 SLTYPE(S, sa_pad, 0);
                 SFLC(S, sa_pad + 1);
             }
         }
-        var sa_j = 0;
-        while (sa_j < sa_nslots - 1) {
-            var sa_li = GFLC(S);
-            S64(S + 0x5D9D000 + sa_li * 8, 0 - 1);
-            SLDEP(S, sa_li, GSDEP(S));
-            SLTYPE(S, sa_li, 0);
-            SFLC(S, sa_li + 1);
-            sa_j = sa_j + 1;
-        }
-        var sa_named = GFLC(S);
-        S64(S + 0x5D9D000 + sa_named * 8, noff);
-        SLDEP(S, sa_named, GSDEP(S));
-        SLAGG(S, sa_named, sa_nslots);   # 6.6.5: the slots ARE the array
+        # The duplicate check (FINDLOCAL skips the pad's -1 name), the fillers, the named slot (SLTYPE 0); 6.6.5: the
+        # slots ARE the array. 6.7.20: `_sci_slots`. CHANGELOG [6.7.20]
+        var sa_named = _sci_slots(S, noff, 0, sa_nslots);
         _arr_named_marks(S, sa_named, _arr_desc_k(S, ew, sgn, ann_ti, ann_ti), asz);   # 6.6.12: after SLAGG (see util.cyr SLAEW); 6.7.6: + the typed / bare marks; 6.7.8: + the kind, N
         _lav_set(S, sa_named, ann_ti);   # 6.7.17 (D103): an array of vectors
-        SLTYPE(S, sa_named, 0);
-        SFLC(S, sa_named + 1);
         return 0;
     }
     var vcnt = GVCNT(S);

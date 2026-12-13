@@ -6,7 +6,7 @@
 # v6.5.61 — `r = f(...);` where `r` is a VECTOR local and `f` returns that vector.
 #
 # The DECLARATION form `var r: f64v2 = f(...)` has had a 16/32-byte receive since v5.10.28
-# (the `_is_simd128` / `_is_simd256` paths in PARSE_VAR below). The ASSIGNMENT form never got
+# (PARSE_VAR's; `_vrcv_decl` below since 6.7.20). The ASSIGNMENT form never got
 # one: it fell through to the generic `EFLSTORE(S, idx)` in parse/assign.cyr, an 8-BYTE store, so a
 # correctly-declared `var r: f64v2;` followed by `r = f64v2_add(a, b);` kept at most the low
 # half and read back as zero — with only a misleading "assigning non-pointer to typed pointer"
@@ -18,9 +18,9 @@
 # still uncovered for structs' vector siblings. When a receive path is added to declarations,
 # the assignment path is not a separate feature — it is the other half of the same statement.
 #
-# Mirrors PARSE_VAR's receive exactly, including the Win64 retptr branch: on PE a 16/32-byte
-# return is written through a hidden pointer, so the destination address is pushed as arg 0
-# rather than a pair being stored after the call.
+# Mirrors the declaration's receive exactly, including the Win64 retptr branch (`_vrcv_pe_call`, shared since
+# 6.7.20): on PE a 16/32-byte return is written through a hidden pointer, so the destination address is pushed as
+# arg 0 rather than a pair being stored after the call.
 fn _try_vector_call_assign(S, noff, term): i64 {
     if (GINFN(S) != 1) { return _vasg_gtop(S, noff, term); }   # 6.7.16: a top-level assignment
     var vo = _vrcv_asg(S, noff, term);   # 6.7.11
@@ -42,19 +42,8 @@ fn _try_vector_call_assign(S, noff, term): i64 {
     if (_vec_desc(S, lt) != 1) { return 0; }
     var vns = GVEC_NSLOTS(S);
     if (vns <= 1) { return 0; }
-    if (_TARGET_PE == 1) {
-        var vnoff = PEEKV(S);
-        vfi = _pe_venter(S, vfi);   # v6.6.4: PE retptr receive emits its own call (6.7.13: past `<..>`; 6.7.14: routed)
-        EFLADDR(S, dst_li);
-        EPUSHR(S);
-        # 6.6.6: the arguments through `_owncall_args` — the gates AND the arity check, which
-        # this PE-only loop never had (`v = f(3)` on a 2-param `f` built clean). CHANGELOG [6.6.6]
-        var vargc = _owncall_args(S, vfi, vnoff, 1);
-        var vtarget = L64(_fnt_offsets + vfi * 8);
-        if (vtarget >= 0) { ECALLTO(S, vtarget); }
-        else { ECALLFIX(S, vfi); }
-        ECALLCLEAN(S, vargc);
-    } else {
+    if (_TARGET_PE == 1) { _vrcv_pe_call(S, dst_li); }   # the call `vfi` with dst's address its hidden result pointer
+    else {
         PCMPE(S);
         if (vns == 4) { EFLSTORE_F64V4_PAIR(S, dst_li); }
         else { EFLSTORE_F64V2_PAIR(S, dst_li); }
@@ -72,7 +61,6 @@ fn _try_vector_call_assign(S, noff, term): i64 {
 # argument: refused by name, in the declaration and the assignment (the user's decision, 2026-10-13),
 # as the same sources are as a vector RETURN (6.6.6). CHANGELOG [6.7.11]
 var _vrcv_k = 0;    # the parentheses `_vrcv_src` found around the source
-var _vrcv_g = 0;    # 1 = the by-name source `_vrcv_byname` took is an explicit instance (`g<T>(..)`)
 # ⛔ 6.7.13 — A CALL DECLARED TO RETURN A VECTOR, BY NAME: `f(..)`, or an explicit instance `g<T>(..)` (`_gcall_open`
 # steps over its `<..>`). Every vector receive tested `IDENT (`, so `v = mkg<i64>(41, 7);` was refused, `var v: f64v2 =
 # mkg<i64>(..)` dropped its annotation (a one-word local: `load64(&v + 8)` read garbage, silently), and `return
@@ -692,7 +680,7 @@ fn _vrcv_src(S, ti, ty, term): i64 {
     var o = c + 1;
     if (_icall_rs_at(S, c) == ty) { r = 2; }
     elif (_vrcv_byname(S, c, ty) == 1) {
-        r = 1;   # unwrapped: the receives below, as ever (`_vrcv_g`: an explicit instance) — 6.7.16 (D24), the whole source only
+        r = 1;   # a by-name call or an explicit instance — 6.7.16 (D24), the whole source only
         o = _vcall_o;   # 6.7.13: past `<..>`
     } elif (_vrcv_mty(S, c) == ty) {
         r = 3;
@@ -766,11 +754,9 @@ fn _vrcv_dbad(S, ti, ty, vd, noff, snoff): i64 {
     return 0;
 }
 fn _vrcv_byname(S, c, ty): i64 {
-    _vrcv_g = 0;
     var fi = _vcall_fi(S, c);   # 6.7.13: `g<T>(..)` too
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != ty) { return 0; }
-    if (_vcall_o != c + 1) { _vrcv_g = 1; }
     return 1;
 }
 # The vector a method call at token `ti` is declared to return (`_vmc_fi`), else 0.
@@ -954,14 +940,6 @@ fn _vrcv_vcall(S, ti, ty, term): i64 {
     if (fi < 0) { return 0; }
     if (GFRS(S, fi) != ty) { return 1; }
     if (_vcall_more(S, _call_close(S, _vcall_o) + 1, term) == 1) { return 0; }
-    return 1;
-}
-# 6.7.16 (D24): 1 = token `ti` starts `IDENT (` whose call is the whole initialiser (no operator after its `)`,
-# `_vcall_more`) — what PARSE_VAR's inline 16- / 32-byte receives take; they took any `IDENT (` and dropped what
-# followed the call.
-fn _vrcv_wcall(S, ti): i64 {
-    if (TOKTYP(S, ti + 1) != 10) { return 0; }
-    if (_vcall_more(S, _call_close(S, ti + 1) + 1, 5) == 1) { return 0; }
     return 1;
 }
 # ⛔ 6.7.16 — A WHOLE CALL FOLLOWED BY A STRAY TOKEN IS STILL THE WHOLE CALL. The receives and the vector return tell a
@@ -1320,26 +1298,34 @@ fn _vsl_lit(S, j, n): i64 {
     }
     return 0;
 }
-# The `;` at token `j` ends a `for (..;` header's first part: the factor after it is the loop's condition.
-fn _vsl_forc(S, j): i64 {
-    var i = j - 1;
+# ⛔ 6.7.20 — the backward walk `_vsl_forc`, `_vsl_sbeg`, `_vsl_open` and parse/fn/def.cyr's `_fnw_stmt_start` each
+# carried a copy of: from token `j` back (to token `lo`) over balanced `( )` / `[ ]` groups to the first unmatched
+# `(` or `[`, or a `;` `{` `}` at depth 0 — that token, -1 past `lo`. (`_vop_ctx` / `_vop_mret` step through a
+# grouping `(`, `_vsl_lit` counts braces, `_vop_eq` also stops at `var` / `const`, `_dyn_opener` stops at any depth
+# and counts `<..>`, undef.cyr's `_ugc_block` stops at `fn` / `for` within 512 tokens: walks of their own.)
+# CHANGELOG [6.7.20]
+fn _bk_open(S, j, lo): i64 {
     var d = 0;
-    while (i >= 0) {
-        var t = TOKTYP(S, i);
+    while (j >= lo) {
+        var t = TOKTYP(S, j);
         if (t == 11 || t == 29) { d = d + 1; }
         elif (t == 10 || t == 28) {
-            if (d == 0) {
-                if (t != 10) { return 0; }
-                if (i < 1) { return 0; }
-                if (TOKTYP(S, i - 1) == 55) { return 1; }
-                return 0;
-            }
+            if (d == 0) { return j; }
             d = d - 1;
-        } elif (d == 0) { if (t == 5 || t == 13 || t == 14) { return 0; } }
-        i = i - 1;
+        } elif (d == 0) { if (t == 5 || t == 13 || t == 14) { return j; } }
+        j = j - 1;
     }
+    return 0 - 1;
+}
+# 1 = the `(` at token `o` follows a `for`.
+fn _bk_for(S, o): i64 {
+    if (o < 1) { return 0; }
+    if (TOKTYP(S, o) != 10) { return 0; }
+    if (TOKTYP(S, o - 1) == 55) { return 1; }
     return 0;
 }
+# The `;` at token `j` ends a `for (..;` header's first part: the factor after it is the loop's condition.
+fn _vsl_forc(S, j): i64 { return _bk_for(S, _bk_open(S, j - 1, 0)); }
 # The store whose `=` is token `eq`: 1 = its destination is a field (`s.a`, `p.x.y`), an element (`a[i]`) or a
 # dereference of a pointer to no vector (`_vsl_dst`); 0 = a declaration, a name (the receives'), `a, b = ..`, or none of
 # these.
@@ -1377,23 +1363,12 @@ fn _vsl_cstore(S, s, eq): i64 {
 }
 # The first token of the statement whose `=` is token `eq` (after `;` `{` `}`, or a `for (`), else -1.
 fn _vsl_sbeg(S, eq): i64 {
-    var i = eq - 1;
-    var d = 0;
-    while (i >= 0) {
-        var t = TOKTYP(S, i);
-        if (t == 11 || t == 29) { d = d + 1; }
-        elif (t == 10 || t == 28) {
-            if (d == 0) {
-                if (t != 10) { return 0 - 1; }
-                if (i < 1) { return 0 - 1; }
-                if (TOKTYP(S, i - 1) == 55) { return i + 1; }
-                return 0 - 1;
-            }
-            d = d - 1;
-        } elif (d == 0) { if (t == 5 || t == 13 || t == 14) { return i + 1; } }
-        i = i - 1;
-    }
-    return 0;
+    var k = _bk_open(S, eq - 1, 0);
+    if (k < 0) { return 0; }
+    var t = TOKTYP(S, k);
+    if (t == 5 || t == 13 || t == 14) { return k + 1; }
+    if (_bk_for(S, k) == 1) { return k + 1; }
+    return 0 - 1;
 }
 # 1 = a `,` at the depth of [s, eq) (`a, b = f()`).
 fn _vsl_comma(S, s, eq): i64 {
@@ -1680,14 +1655,12 @@ fn _lav_set(S, li, ann): i64 {
 }
 fn _gav_set(S, vi, ann): i64 {
     var vt = _arr_ann_vt(S, ann);
-    if (_gav == 0) {
-        if (vt == 0) { return 0; }
-        _gav = alloc(1048576);
+    var d = 0;
+    if (vt != 0) {
+        if (vi >= 0 && vi < 1048576) { _vty_any = 1; }
+        d = 0 - vt - 2048;
     }
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    if (vt != 0) { _vty_any = 1; }
-    if (vt == 0) { store8(_gav + vi, 0); } else { store8(_gav + vi, 0 - vt - 2048); }
+    _gav = _gbt_put(_gav, vi, d);   # 6.7.20: `_gbt_put` (util.cyr)
     return 0;
 }
 # The vector element type of the array the declaration that the name `noff` at token `k` reaches declares (`var NAME:
@@ -1716,10 +1689,7 @@ fn _vnm_arr(S, noff, k): i64 {
         }
     }
     if (_gav == 0) { return 0; }
-    var vi = _findvar_core(S, noff);
-    if (vi < 0) { return 0; }
-    if (vi >= 1048576) { return 0; }
-    var d = load8(_gav + vi);
+    var d = _gbt_at(_gav, _findvar_core(S, noff));
     if (d == 0) { return 0; }
     return 0 - 2048 - d;
 }
@@ -1994,19 +1964,9 @@ fn _vsl_bopen(S, ti0, e): i64 {
 }
 # The `(` that opens the argument list token `j` (a `(` or a `,`) is in, at its depth; -1 = none in the statement.
 fn _vsl_open(S, j): i64 {
-    var d = 0;
-    while (j >= 0) {
-        var t = TOKTYP(S, j);
-        if (t == 11 || t == 29) { d = d + 1; }
-        elif (t == 10 || t == 28) {
-            if (d == 0) {
-                if (t == 10) { return j; }
-                return 0 - 1;
-            }
-            d = d - 1;
-        } elif (d == 0) { if (t == 5 || t == 13 || t == 14) { return 0 - 1; } }
-        j = j - 1;
-    }
+    var k = _bk_open(S, j, 0);
+    if (k < 0) { return k; }
+    if (TOKTYP(S, k) == 10) { return k; }
     return 0 - 1;
 }
 # The accepted source of kind `k` (`_vrcv_src`; cursor on it) into the vector at slot `dst` of type
@@ -2037,7 +1997,7 @@ fn _vrcv_emit(S, dst, ty, k): i64 {
     return 0;
 }
 # PE: the by-name call `f(..)` at the cursor with `dst`'s address its hidden result pointer (int arg
-# 0), as the receives' own Win64 arm emits it.
+# 0) — the declaration's receive (`_vrcv_emit`) and the assignment's (`_try_vector_call_assign`).
 fn _vrcv_pe_call(S, dst): i64 {
     var fnoff = PEEKV(S);
     var fi = _vcall_fi(S, GTI(S));   # 6.7.13: an explicit instance's, past its `<..>`
@@ -2051,9 +2011,10 @@ fn _vrcv_pe_call(S, dst): i64 {
     ECALLCLEAN(S, n);
     return 0;
 }
-# PARSE_VAR, cursor on `=`: `var v: <vector> = <src>;` in a fn for an accepted source the receives
-# there do not take — inside parentheses, through fncallN / callptr, or (6.7.13) an explicit instance
-# `g<T>(..)` or a method `x.m(..)`: the inline receives below test `IDENT (`. 1 = declared.
+# PARSE_VAR, cursor on `=`: `var v: <vector> = <src>;` in a fn for every accepted source (`_vrcv_src`) — a by-name
+# call, inside parentheses, through fncallN / callptr, (6.7.13) an explicit instance `g<T>(..)` or a method `x.m(..)`,
+# a whole `*p`. 1 = declared. 6.7.20: the plain `f(..)` too, which PARSE_VAR took in two inline copies of this
+# receive (`_f2c` / `_f4c`). CHANGELOG [6.7.20]
 # ⛔ 6.7.13 (D29 A, the user's decision, 2026-10-15) — AN UNANNOTATED `var v = callptr(&f, ..);` /
 # `fncallN(&f, ..)` WITH `f` DECLARED TO RETURN A VECTOR IS THAT VECTOR'S LOCAL, as `var v = f(..);` is (v6.5.61): it
 # bound one word — `lanes(v)` was refused "value-form SIMD arg must be a 16-byte vector" on x86_64 / aarch64 / cx, and on
@@ -2069,7 +2030,6 @@ fn _vrcv_decl(S, noff, pscale, ann): i64 {
         _vrcv_bad(S, GTI(S) + 1, pscale, 5, 0);   # a call of another vector, wrapped or not
         return 0;
     }
-    if (_vrcv_k == 0) { if (k == 1) { if (_vrcv_g == 0) { return 0; } } }   # 6.7.13: `g<T>(..)` is ours
     _vec_desc(S, pscale);
     var named = _sci_slots(S, noff, pscale, GVEC_NSLOTS(S));
     STI(S, GTI(S) + 1);   # `=`

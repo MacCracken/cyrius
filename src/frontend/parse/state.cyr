@@ -239,7 +239,7 @@ fn _fs_push(S, vi, noff): i64 {
     S64(&_fs_hidli + _fs_n * 8, _fh);
     if (_fh >= 0) {
         S64(&_fs_hidnm + _fs_n * 8, L64(S + 0x5D9D000 + _fh * 8));
-        S64(S + 0x5D9D000 + _fh * 8, 0 - 1);
+        SLNAME(S, _fh, 0 - 1);
     }
     _fs_n = _fs_n + 1;
     return 0;
@@ -247,7 +247,7 @@ fn _fs_push(S, vi, noff): i64 {
 fn _fs_kill(S, k): i64 {
     SVDEAD(S, L64(&_fs_vi + k * 8), 1);
     var _fh = L64(&_fs_hidli + k * 8);
-    if (_fh >= 0) { S64(S + 0x5D9D000 + _fh * 8, L64(&_fs_hidnm + k * 8)); }
+    if (_fh >= 0) { SLNAME(S, _fh, L64(&_fs_hidnm + k * 8)); }
     return 0;
 }
 # Close every fn-static whose block depth is >= `dep`, never crossing into the enclosing

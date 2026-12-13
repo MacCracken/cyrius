@@ -71,14 +71,14 @@ fn _agg_temp_t(S, n, ty): i64 {
     var j = 0;
     while (j < n - 1) {
         var f = GFLC(S);
-        S64(S + 0x5D9D000 + f * 8, 0 - 1);
+        SLNAME(S, f, 0 - 1);
         SLDEP(S, f, GSDEP(S));
         SLTYPE(S, f, 0);
         SFLC(S, f + 1);
         j = j + 1;
     }
     var t = GFLC(S);
-    S64(S + 0x5D9D000 + t * 8, 0 - 1);
+    SLNAME(S, t, 0 - 1);
     SLDEP(S, t, GSDEP(S));
     SLAGG(S, t, n);
     SLTYPE(S, t, ty);
@@ -143,7 +143,7 @@ fn _struct_call_into(S, handle): i64 {
 # An anonymous POINTER-mode struct slot (the slot holds the struct's address). CHANGELOG [6.6.12]
 fn _ptr_temp(S, sid): i64 {
     var t = GFLC(S);
-    S64(S + 0x5D9D000 + t * 8, 0 - 1);
+    SLNAME(S, t, 0 - 1);
     SLDEP(S, t, GSDEP(S));
     SLTYPE(S, t, 0 - sid);
     SFLC(S, t + 1);
@@ -581,7 +581,7 @@ fn _sc_var_receive(S, noff, pscale, ext, start): i64 {
     } elif (pscale != 0 - _sc_sid) {
         return 0;
     }
-    S64(S + 0x5D9D000 + t * 8, noff);
+    SLNAME(S, t, noff);
     SSLICE_W(S, t, 0);
     return 1;
 }

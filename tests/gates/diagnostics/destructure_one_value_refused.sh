@@ -67,6 +67,21 @@
 #           , b = ..`, `var a, b: = ..`) is still refused. MUTATION (2026-10-22): the compiler before the review fix
 #           (l6717-integ 45c7ff467) -> RED dn_comma, dn_empty, dn_num, dn_zone on the x86_64 and PE legs (two lines;
 #           the aarch64 / cx legs are built from the tree's src); da_empty1 / da_emptyk green (controls).
+#   axis 12 6.7.20 (met in pdecl's C6, folding the three name-list readers into `_dt_names`) — a FOURTH name: `var a,
+#           b, c, d = three(1);` was "expected '=', got ','" at the third name's comma + "undefined variable 'd'" (the
+#           rest read as the initialiser); now "a multi-value destructure binds 2 or 3 names - a call returns at most 3
+#           values", once, at the fourth name (`_dt_more`), the extra names stepped and the destructure read on — a
+#           fifth name, an annotated fourth, both top-level zones, a for-init; no `=` is what `var a, b;` says; the next
+#           statement's errors its own; --syntax-only says it. MUTATION (2026-12-13): the compiler before (6a58bd094) ->
+#           RED dm_local dm_five dm_ann dm_zone dm_top dm_for dm_noeq on every leg, dm_two, dm_so (dm_ctl green).
+#           6.7.20 pdecl review: and its USES stand down — the stepped names are entered as a refused declaration's
+#           (`_dt_more` -> `_dl_var_refd_add`, the registering parse only), so `return a + d;` is not "undefined
+#           variable 'd'" too: dm_use / dm_use5 (a fifth name) in a fn, dm_zuse (the zone: a later global's
+#           initialiser and a fn read the fourth name), dm_tuse (after the first statement), dm_foruse (the for-init's
+#           condition and body), dm_nuse (no `=`: `var a, b, c;` declares c, so d's use was the one cascade) — one line
+#           each on every leg; dm_scope: another fn's `d` is still undefined (the stand-down is the refusing fn's).
+#           MUTATION (2026-12-13): `_dt_more` without the `_dl_var_refd_add` call (the lane's 7755d59a3) -> RED dm_use
+#           dm_use5 dm_zuse dm_tuse dm_foruse dm_nuse on every leg (dm_scope green).
 #   axis 6  6.7.13 — `callptr(fp, ..)` is a call (issues/archived/2026-10-13-destructure-of-callptr-refused.md): `var c, d =
 #           callptr(fp, 5);` was refused "needs a call on the right-hand side" where `fncall1(fp, 5)` destructures.
 #           Accepted in a fn (the repro verbatim, 22), as an assignment and a for step, in both top-level zones;
@@ -561,7 +576,37 @@ refused7 dc_ctl_op "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.one().m2()
 refused7 dc_ctl_fld "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.k.m2(); return a + b; }\nsyscall(60, r());\n" "4:43: $DCN"
 runs7 dc_ctl_ok "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.me().m2(); return a + b; }\nsyscall(60, r());\n" 7
 
-if [ "$rows" -lt 195 ]; then echo "FAIL: destructure_one_value_refused: only $rows rows ran (floor 195)"; exit 1; fi
+echo "axis 12 - a fourth name is refused once, at it, as the multi-value assignment's is (6.7.20), on every target:"
+DM12="a multi-value destructure binds 2 or 3 names - a call returns at most 3 values"
+refused7 dm_local "${TH9}fn t(): i64 { var a, b, c, d = three(1); return a; }\nsyscall(60, t());\n" "2:28: $DM12"
+refused7 dm_five "${TH9}fn t(): i64 { var a, b, c, d, e = three(1); return a; }\nsyscall(60, t());\n" "2:28: $DM12"
+refused7 dm_ann "${TH9}fn t(): i64 { var a, b, c, d: i64 = three(1); return a; }\nsyscall(60, t());\n" "2:28: $DM12"
+refused7 dm_zone "${TH9}var a, b, c, d = three(1);\nsyscall(60, a);\n" "2:14: $DM12"
+refused7 dm_top "${TH9}syscall(1, 1, \"\", 0);\nvar a, b, c, d = three(1);\nsyscall(60, a);\n" "3:14: $DM12"
+refused7 dm_for "${TH9}fn t(): i64 { var s = 0; for (var a, b, c, d = three(1); a < 0; a = a + 1) { s = b; } return s; }\nsyscall(60, t());\n" "2:44: $DM12"
+refused7 dm_noeq "fn t(): i64 { var a, b, c, d; return 3; }\nsyscall(60, t());\n" "1:29: expected '=', got ';'"
+rows=$((rows + 1))
+printf "${TH9}fn t(): i64 { var a, b, c, d = three(1); var x, y, z, w = three(2); return a + zq; }\nsyscall(60, t());\n" > "$T/dm_two.cyr"
+"$CC" < "$T/dm_two.cyr" > "$T/dm_two.bin" 2> "$T/dm_two.err" || true   # refused (rc 1): bash -eo pipefail
+check "dm_two: two statements, one line each, then 'zq'" "2:28|2:55|2:80" \
+    "$(grep '^error' "$T/dm_two.err" | sed -n 's/^error:<source>:\([0-9]*:[0-9]*\): .*/\1/p' | tr '\n' '|' | sed 's/|$//')"
+rows=$((rows + 1))
+"$CC" --syntax-only < "$T/dm_local.cyr" > /dev/null 2> "$T/dm_local.so" || true
+check "dm_local: --syntax-only names it, once" 1 "$(grep -c "^error.*$DM12" "$T/dm_local.so")"
+runs7 dm_ctl "${TH9}${TWO8}fn t(): i64 { var a, b, c = three(4); var x, y = two(1); return a + b + c + x + y; }\nsyscall(60, t());\n" 15
+refused7 dm_use "${TH9}fn t(): i64 { var a, b, c, d = three(1); return a + d; }\nsyscall(60, t());\n" "2:28: $DM12"
+refused7 dm_use5 "${TH9}fn t(): i64 { var a, b, c, d, e = three(1); return d + e; }\nsyscall(60, t());\n" "2:28: $DM12"
+refused7 dm_zuse "${TH9}var a, b, c, d = three(1);\nvar h = d + 1;\nfn m(): i64 { return a + d + h; }\nsyscall(60, m());\n" "2:14: $DM12"
+refused7 dm_tuse "${TH9}syscall(1, 1, \"\", 0);\nvar a, b, c, d = three(1);\nsyscall(60, a + d);\n" "3:14: $DM12"
+refused7 dm_foruse "${TH9}fn t(): i64 { var s = 0; for (var a, b, c, d = three(1); a < d; a = a + 1) { s = s + d; } return s; }\nsyscall(60, t());\n" "2:44: $DM12"
+refused7 dm_nuse "fn t(): i64 { var a, b, c, d; return a + d; }\nsyscall(60, t());\n" "1:29: expected '=', got ';'"
+rows=$((rows + 1))
+printf "${TH9}fn t(): i64 { var a, b, c, d = three(1); return a; }\nfn u(): i64 { return d; }\nsyscall(60, t() + u());\n" > "$T/dm_scope.cyr"
+"$CC" < "$T/dm_scope.cyr" > "$T/dm_scope.bin" 2> "$T/dm_scope.err" || true   # refused (rc 1): bash -eo pipefail
+check "dm_scope: the refusal, then u's 'd' undefined (the stand-down is t's)" "2:28|3:22" \
+    "$(grep '^error' "$T/dm_scope.err" | sed -n 's/^error:<source>:\([0-9]*:[0-9]*\): .*/\1/p' | tr '\n' '|' | sed 's/|$//')"
+
+if [ "$rows" -lt 214 ]; then echo "FAIL: destructure_one_value_refused: only $rows rows ran (floor 214)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: destructure_one_value_refused: $fails check(s) failed"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: destructure_one_value_refused - $skips leg(s) of axis 7 could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: destructure_one_value_refused ($rows rows)"

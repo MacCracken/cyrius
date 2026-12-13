@@ -2458,7 +2458,9 @@ name (`a value-form vector local is initialised only
 from a local of its type, a call declared to return it (..) or a dereference of a pointer to its
 type (`*p`) - got `5``): a callee held in a variable (`callptr(fp, 41, 7)`, `fncall2(fp, 41, 7)`; an
 unannotated `var v = callptr(fp, ..)` is one word), a word (`5`, `load64(&w)`, `&w`, a scalar local
-or call), the dereference of an untyped word (`*x`). Through a fn pointer held in a variable — the
+or call), a call returning a struct (`var v: f64v2 = mq(41);` *… got `mq`* — 6.7.20: unwrapped and by name too,
+which through 6.7.19 a struct of 9 bytes or more turned into *fn return struct-id differs from declared var type*),
+the dereference of an untyped word (`*x`). Through a fn pointer held in a variable — the
 one source whose refusal adds `; through a fn pointer held in a variable, give the target an
 out-pointer` — give the target an out-pointer and have it store the lanes — `var v: f64v2 =
 mkv(0, 0); var ig = callptr(fp, &v, 41, 7);` — which carries every lane on every target. A call to a
@@ -4309,6 +4311,10 @@ var hi, lo, bexp = dd_pow10(k);
 #   var a: i64, b: i64 = f();         # a name takes no annotation — f's declared return types them: "a multi-value
 #                                     # destructure's names take no type annotation: 'a'", once (6.7.17; it was
 #                                     # "expected '=', got ','" + "undefined variable 'b'" at each use of b)
+#   var a, b, c, d = f();             # "a multi-value destructure binds 2 or 3 names - a call returns at most 3
+#                                     # values", once, at d — a use of d stands down (6.7.20; it was "expected '=',
+#                                     # got ','" + "undefined variable 'd'" at each use of d), as `a, b, c, d =
+#                                     # f();` is refused
 #   var q, r, z = dm(17, 5);          # `dm` is undeclared, but every `return` is `(a, b)` and its
 #                                     # body is left only through them: it returns 2 values, and
 #                                     # the count is checked as a declared one is (6.7.11)
@@ -5800,9 +5806,9 @@ later callee was silent) — and through a generic instance: `h<i32>(1)` on an `
 **An attribute no fn takes is reported at its own token and dropped** (6.7.20, the user's D9). A fn
 attribute — `#must_use`, `#pure`, `#io`, `#alloc`, `#naked`, `#inline`, `#regalloc`, and `#deprecated`
 everywhere but before a top-level `var` / `const` (above) — that meets a declaration of another kind
-first (a `var`, `const`, `struct`, `enum`, `union`, `trait` or `use`), or the end of its block, of
-an `impl` body or of the file, and ANY attribute written inside a fn body (a closure's, a generic's,
-an `#inline` fn's), is a warning, and no fn takes it:
+first (a `var`, `const`, `struct`, `enum`, `union`, `trait`, `impl` or `use`), or the end of its
+block, of an `impl` body or of the file, and ANY attribute written inside a fn body (a closure's, a
+generic's, an `#inline` fn's), is a warning, and no fn takes it:
 
 ```
 #must_use
@@ -5814,11 +5820,13 @@ Under `--strict` the same report is an error (`…, and --strict refuses an attr
 no binary is written. Statements still pass: `#must_use` / `x = 1;` / `fn f` marks `f`, and one
 before a top-level `if` / `while` passes over its block (a `var` inside it included) to the fn after
 it; one INSIDE a top-level block belongs to a fn that block defines, or is reported at the block's own
-`var`, `const` (or another declaration, refused there) or `}`. One written before an `impl` is still the impl's
-FIRST method's, as through 6.7.19.
-Through 6.7.19 the attribute marked the next fn defined anywhere below — an unrelated fn warned
-`#must_use result of 'f' is discarded` or `'f' is deprecated: <the var's message>`, took `#inline`
-silently, or failed the build as `#naked`.
+`var`, `const` (or another declaration, refused there) or `}`. One written before an `impl` marks no
+method (6.7.20, the user's D11): `#naked` / `impl P { .. }` is `#naked applies to a fn; it is followed by
+impl 'P' (line N), so it is dropped` (`impl 'Tr for P'` for a trait's impl) — write the attribute on the
+method, inside the body, where it is that method's. Through 6.7.19 the attribute marked the next fn
+defined anywhere below — an unrelated fn warned `#must_use result of 'f' is discarded` or `'f' is
+deprecated: <the var's message>`, took `#inline` silently, or failed the build as `#naked` — and one
+before an `impl` marked the impl's FIRST method alone.
 
 `#assert EXPR, "message";` checks a compile-time fact and stops the build
 with `#assert failed: message` when it does not hold. EXPR is any const expression

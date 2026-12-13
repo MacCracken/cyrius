@@ -215,7 +215,82 @@ fn _tup_fields(S, si, np, n): i64 {
 # ends at its `;`: the signature scan stops at a `;` or `}` (a signature holds neither). It ran on
 # to the next `{` — a struct's, or nothing — so a tuple-typed zone global or struct field right
 # after a trait whose last member is generic was "a tuple type in a generic fn" (6.7.7).
+# ⛔ 6.7.20 — it walked back to that `fn` and then over the fn's whole body (`_tok_body_spans`) per call, and every
+# tuple type, un-annotated tuple literal, tuple return and `dyn` in a fn asks it: N of them in one body read
+# O(N x body) tokens (4,000 tuple locals: 9.7 s). The answer for `ti` is fixed by k (the nearest fn token before
+# it), the first `{` `;` `}` after k (`_tef_s`) and, when that is a `{`, the `}` closing it (`_tef_c`, read once,
+# on the first question past the `{`) — so one region memo answers every token of k's region: `_tef_e` is the
+# last token known to hold no fn token in (k, e], and a question past it walks back only to it (the gap since the
+# last question); one at or before k walks as before and starts the memo over. Keyed by the token count (the
+# `dyn` fold moves tokens) and ended by `_tef_tok_set`, the in-place rewrite's hook. CHANGELOG [6.7.20]
+var _tef_ok = 0;   # 1 = the memo below holds for token count `_tef_tc`
+var _tef_tc = 0;
+var _tef_k = 0;    # the region's fn token; -1 = none in [0, e]
+var _tef_e = 0;    # tokens (k, e] hold no fn token
+var _tef_s = 0;    # the first `{` `;` `}` after k (the token count when none)
+var _tef_c = 0;    # when `_tef_s` is a `{`: its closing `}` (the token count when unclosed); -1 = not read yet
 fn _tok_enclosing_fn(S, ti): i64 {
+    var n = GTCNT(S);
+    if (ti >= n) { return _tef_walk(S, ti); }
+    var k = _tef_near(S, ti, n);
+    if (k < 0) { return k; }
+    if (_tef_s >= ti) { return k; }   # `ti` in the signature: no `{` `;` `}` between
+    if (TOKTYP(S, _tef_s) != 13) { return 0 - 1; }
+    if (_tef_c < 0) { _tef_c = _tef_close(S, _tef_s, n); }
+    if (_tef_c > ti) { return k; }
+    return 0 - 1;
+}
+# The nearest fn token before `ti` (-1 = none), from the memo when it holds and `ti` is past its fn token.
+fn _tef_near(S, ti, n): i64 {
+    var lo = 0 - 1;
+    if (_tef_ok == 1 && _tef_tc == n && ti > _tef_k) { lo = _tef_e; }
+    var j = ti - 1;
+    while (j > lo && _tok_fn_kw(S, j) == 0) { j = j - 1; }   # 6.7.17 (D8): not a local's `*fn( .. )`
+    if (j > lo) { return _tef_set(S, j, ti, n); }
+    if (lo < 0) { return _tef_set(S, 0 - 1, ti, n); }
+    if (ti - 1 > _tef_e) { _tef_e = ti - 1; }
+    return _tef_k;
+}
+fn _tef_set(S, k, ti, n): i64 {
+    _tef_ok = 1;
+    _tef_tc = n;
+    _tef_k = k;
+    _tef_e = ti - 1;
+    _tef_c = 0 - 1;
+    _tef_s = n;
+    var j = k + 1;
+    if (k < 0) { j = n; }
+    while (j < n) {
+        var t = TOKTYP(S, j);
+        if (t == 13 || t == 5 || t == 14) { _tef_s = j; return k; }
+        j = j + 1;
+    }
+    return k;
+}
+# The `}` closing the `{` at token `b`, else the token count `n`.
+fn _tef_close(S, b, n): i64 {
+    var d = 0;
+    var j = b;
+    while (j < n) {
+        var t = TOKTYP(S, j);
+        if (t == 13) { d = d + 1; }
+        if (t == 14) {
+            d = d - 1;
+            if (d == 0) { return j; }
+        }
+        j = j + 1;
+    }
+    return n;
+}
+# Token `i` rewritten in place from type `t` to `v` (`_opp_put`, through `_aft_tok_set`): the memo ends when the
+# rewrite can move what it holds — a fn token or the `*` before one, a `{` or `}`, or a `;` at or before `_tef_s`.
+fn _tef_tok_set(i, t, v): i64 {
+    if (t == 8 || t == 13 || t == 14 || t == 32 || v == 8 || v == 13 || v == 14 || v == 32) { _tef_ok = 0; }
+    if (t == 5 || v == 5) { if (i <= _tef_s) { _tef_ok = 0; } }
+    return 0;
+}
+# The walk the memo answers as, for a `ti` at or past the token count.
+fn _tef_walk(S, ti): i64 {
     var k = ti - 1;
     while (k >= 0) {
         if (_tok_fn_kw(S, k) == 1) { break; }   # 6.7.17 (D8): not a local's `*fn( .. )`

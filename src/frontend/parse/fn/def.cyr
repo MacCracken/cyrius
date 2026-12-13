@@ -185,10 +185,10 @@ fn _dep_decl_end(): i64 {
 # ⛔ 6.7.20 (D9, the user, 2026-12-12: "Warn + drop; --strict errors") — AN ATTRIBUTE NO FN TAKES IS REPORTED AT ITS
 # OWN TOKEN AND DROPPED. A fn attribute (#must_use #pure #io #alloc #naked #inline #regalloc, and `#deprecated` where
 # no top-level var / const takes it) belongs to the next fn with only statements between (6.6.17); a declaration of
-# another kind (var, const, struct, enum, union, trait, use; an impl only where it is refused — before the zone's
-# impl it is the first method's, as through 6.7.19), the end of its block, of an impl body or of the file coming
-# first is "#X applies to a fn; it is followed by var 'X' (line N), so it is dropped" — an error under
-# --strict (6.7.19's D6 flag). Through 6.7.19 the pending flag reached the next fn defined anywhere below: an
+# another kind (var, const, struct, enum, union, trait, impl, use — 6.7.20's D11: an impl's first method no longer
+# takes one), the end of its block, of an impl body or of the file coming first is "#X applies to a fn; it is
+# followed by var 'X' (line N), so it is dropped" — an error under --strict (6.7.19's D6 flag). Through 6.7.19
+# the pending flag reached the next fn defined anywhere below: an
 # unrelated fn warned "#must_use result of 'f' is discarded" or "'f' is deprecated: <the var's message>", took
 # #inline silently or failed as #naked (issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). A
 # slot is cleared when a fn takes it (`_attr_taken`), parked around a generic instance (`_attr_park`).
@@ -247,8 +247,7 @@ fn _attr_taken(): i64 {
     _attr_n = 0;
     return 0;
 }
-# A declaration that is not a fn: struct enum union trait impl use (var / const are the callers' own test). The zone
-# scan does not ask it at an impl: there the attribute is the first method's (`_tl_scan2_def`).
+# A declaration that is not a fn: struct enum union trait impl use (var / const are the callers' own test).
 fn _attr_decl_kind(t): i64 {
     if (t == 40 || t == 60 || t == 101 || t == 167) { return 1; }
     if (t == 77 || t == 74) { return 1; }
@@ -333,7 +332,7 @@ fn _attr_item(S, ati, fti, what): i64 {
     PRSTR(")");
     return 0;
 }
-# A declaration as written — its keyword and name (`use`'s `m.f`) — or "a statement".
+# A declaration as written — its keyword and name (`use`'s `m.f`, a trait impl's `Tr for P`) — or "a statement".
 fn _attr_item_kw(S, fti): i64 {
     var t = TOKTYP(S, fti);
     if (t != 3 && t != 168 && t != 32 && _attr_decl_kind(t) == 0) { PRSTR("a statement"); return 0; }
@@ -344,12 +343,17 @@ fn _attr_item_kw(S, fti): i64 {
     if (TOKTYP(S, fti + 1) != 2) { return 0; }
     PRSTR(" '");
     PRSTR(S + 0xEC00000 + TOKVAL(S, fti + 1));
-    if (t == 74) {
-        if (TOKTYP(S, fti + 2) == 41) {
-            if (TOKTYP(S, fti + 3) == 2) { PRSTR("."); PRSTR(S + 0xEC00000 + TOKVAL(S, fti + 3)); }
-        }
-    }
+    if (t == 74) { _attr_item_tail(S, fti, 41, "."); }
+    if (t == 77) { _attr_item_tail(S, fti, 55, " for "); }   # 6.7.20 (D11): `impl 'Tr for P'`, not the trait alone
     PRSTR("'");
+    return 0;
+}
+# `use m.f`'s `.f` / `impl Tr for P`'s ` for P`: the name after token `fti + 2` of type `sep`, written after `txt`.
+fn _attr_item_tail(S, fti, sep, txt): i64 {
+    if (TOKTYP(S, fti + 2) != sep) { return 0; }
+    if (TOKTYP(S, fti + 3) != 2) { return 0; }
+    PRSTR(txt);
+    PRSTR(S + 0xEC00000 + TOKVAL(S, fti + 3));
     return 0;
 }
 # Pass 2's declaration zone (`_tl_scan2`) and an impl body: the declaration at the cursor; `dep` as `_attr_drop`'s.
@@ -2084,7 +2088,7 @@ fn _tl_scan1_mode(S, t, objok): i64 {
     if (_TOK_IS_KERNEL(S) == 1) { _tl_kmode(S, 1); return 1; }
     if (t == 78) { _tl_kmode(S, 2); return 1; }
     if (t == 79) { if (objok == 1) { _tl_kmode(S, 3); return 1; } }
-    if (t == 77) { _prescan_impl(S); return 1; }   # its first method's (`_tl_scan2_def`'s note)
+    if (t == 77) { _pre_attr_drop(); _prescan_impl(S); return 1; }   # 6.7.20 (D11): not its first method's
     if (t == 167) { _pre_attr_drop(); _tl_trait1(S); return 1; }   # 6.7.0 (A1): recorded by `_tr_prepass`
     return 0;
 }
@@ -2259,9 +2263,9 @@ fn _tl_scan2_def(S, t, objok): i64 {
         _dep_decl_end();   # 6.7.20: its `#deprecated` was taken in pass 1
         return 1;
     }
-    # An attribute before an `impl` is its first method's, as through 6.7.19: D9's warn + drop is not decided for it
-    # (the 6.7.20 dprop review). CHANGELOG [6.7.20]
-    if (t == 77) { return _tl_impl2(S); }   # 6.7.16: its refusal ends at its `}`
+    # 6.7.20 (D11, the user, 2026-12-13): an attribute before an `impl` is reported and dropped, as before any other
+    # declaration that is not a fn — through 6.7.19 it marked the impl's FIRST method. CHANGELOG [6.7.20]
+    if (t == 77) { _attr_decl2(S, 1); return _tl_impl2(S); }   # 6.7.16: its refusal ends at its `}`
     if (t == 167) { _attr_decl2(S, 1); _tl_trait2(S); return 1; }   # 6.7.0 (A1)
     if (t == 78) { _tl_skip_mode(S); return 1; }
     if (t == 79) { if (objok == 1) { _tl_skip_mode(S); return 1; } }
@@ -2458,7 +2462,7 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
     # 6 on SysV); it only ever needed to be called and told the arity. CHANGELOG [6.5.70]
     var i = 0;
     while (i < pc) {
-        S64(S + 0x5D9D000 + i * 8, 0 - 1);
+        SLNAME(S, i, 0 - 1);
         SLDEP(S, i, 0);
         ESTOREPARM(S, i, i, pc);
         SFLC(S, i + 1);
@@ -2481,7 +2485,7 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
     ECALLFIX(S, alloc_fi);
     ECALLCLEAN(S, 1);   # 6.6.5: was missing (see ECALLCLEAN)
     var obj_slot = pc;
-    S64(S + 0x5D9D000 + obj_slot * 8, 0 - 1);
+    SLNAME(S, obj_slot, 0 - 1);
     SLDEP(S, obj_slot, 0);
     EFLSTORE(S, obj_slot);
     SFLC(S, obj_slot + 1);
@@ -5181,7 +5185,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 var simd_j = 0;
                 while (simd_j < simd_slots - 1) {
                     var simd_fi = GFLC(S);
-                    S64(S + 0x5D9D000 + simd_fi * 8, 0 - 1);  # anon
+                    SLNAME(S, simd_fi, 0 - 1);  # anon
                     SLDEP(S, simd_fi, 0);
                     SLTYPE(S, simd_fi, 0);
                     SFLC(S, simd_fi + 1);
@@ -5189,7 +5193,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 }
                 # Named slot (deepest disp; where &v resolves).
                 var simd_named = GFLC(S);
-                S64(S + 0x5D9D000 + simd_named * 8, pnoff);
+                SLNAME(S, simd_named, pnoff);
                 SLDEP(S, simd_named, 0);
                 SLAGG(S, simd_named, simd_slots);   # 6.6.5: a value-form vector param is inline on every ABI
                 SLTYPE(S, simd_named, 0 - simd_sid);
@@ -5243,7 +5247,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
             } else {
                 # Int-class param — legacy single-slot path.
                 var li = GFLC(S);
-                S64(S + 0x5D9D000 + li * 8, pnoff);
+                SLNAME(S, li, pnoff);
                 SLDEP(S, li, 0);
                 # v5.10.1: explicit SLTYPE clear for untyped params. The
                 # LTYPE table at S+0x192200 isn't cleared per-fn (only
@@ -7156,7 +7160,7 @@ fn _opp_off(S): i64 {
 fn _opp_put(S, i, t, v): i64 {
     if (t == 11 || t == 31 || t == 12) { return 0; }
     S64(S + 0x8C00000 + i * 8, v);
-    _aft_tok_set(i, t, v);   # 6.7.18: `_arr_fn_tparam`'s forward walk reads `*` `{` `}` `fn`
+    _aft_tok_set(i, t, v);   # 6.7.18: `_arr_fn_tparam`'s forward walk; 6.7.20: `_tok_enclosing_fn`'s memo
     return 0;
 }
 # The ends set (packed, 0 = none), put back to their own types and cleared; `_opp_unpark` sets them again.
@@ -7846,17 +7850,7 @@ fn _fnw_cmpd_tok(t): i64 {
 # The first token of the statement (or `for` / `while` head part) whose token `j` is in it, walking back to a `;`, `{`,
 # `}` or an unmatched `(` (no further than the body's `{` at `b`), or -1.
 fn _fnw_stmt_start(S, b, j): i64 {
-    var k = j;
-    var d = 0;
-    while (k > b) {
-        var t = TOKTYP(S, k - 1);
-        if (d == 0) { if (t == 5 || t == 13 || t == 14) { return k; } }
-        if (t == 11 || t == 29) { d = d + 1; }
-        if (t == 10 || t == 28) {
-            if (d == 0) { return k; }
-            d = d - 1;
-        }
-        k = k - 1;
-    }
-    return 0 - 1;
+    var k = _bk_open(S, j - 1, b);   # 6.7.20: the shared walk (parse/decl/vector.cyr)
+    if (k < 0) { return k; }
+    return k + 1;
 }

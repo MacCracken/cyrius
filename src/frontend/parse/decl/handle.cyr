@@ -1751,7 +1751,7 @@ fn _gzf_pass(S, m): i64 {
         if (f != vec_get(_gzf_v, i + 3)) {
             vec_set(_gzf_v, i + 3, f);
             if (f == 1) {
-                vec_set(_gzf_v, i + 4, _gzf_gfi(gvi));
+                vec_set(_gzf_v, i + 4, GGFI(S, gvi));
                 SVTYPE(S, gvi, F64_TYID);
                 SGFI(S, gvi, 0);
             } else {
@@ -1763,11 +1763,6 @@ fn _gzf_pass(S, m): i64 {
         i = i + 5;
     }
     return ch;
-}
-fn _gzf_gfi(vi): i64 {
-    if (_gfi_base == 0) { return 0; }
-    if (vi < 0) { return 0; }
-    return load8(_gfi_base + vi);
 }
 # 1 = the untyped zone initialiser [b, e) is an f64 by PARSE_VAR's rule: a leading free call (`_var_rhs_csid`), a call
 # through `fncallN(&f, ..)` / `callptr(&f, ..)` (`_var_rhs_if64`) or a whole call in parentheses (`_var_rhs_wsid`) that

@@ -42,6 +42,12 @@
 #     nothing enforcing cyrfmt over src/. A gate defeated by whitespace is not a gate.
 #   * write axis 2's name as `0 - 0` instead of `0`                      -> axis 2 names it.
 #     (Same round, same cause.)
+#   * 6.7.20: `SLNAME(S, t, 0);` for a callee temp (parse/expr/callee.cyr)  -> axis 2 names it.
+#   * 6.7.20: one raw `S64(S + 0x5D9D000 + t * 8, 0 - 1);` back in callee.cyr, and the closure restore's names as
+#     `_wcopy(S + 0x5D9D000, buf, n * 8);` again                           -> axis 2b names each with its fn.
+#   * 6.7.20 pdecl review: callee.cyr's `SLNAME(S, t, 0 - 1);` as `var nt = S + 0x5D9D000; store64(nt + t * 8,
+#     0 - 1);` (an alias), and as `S64(0x5D9D000 + S + t * 8, 0 - 1);` (operands reordered) -> axis 2b names each
+#     (the write-shape scan before it passed both).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -79,13 +85,16 @@ fi
 
 # ── axis 2 — no FRAME slot is registered under name 0 either ──────────────────────────────
 # FINDLOCAL matches any slot whose stored name is `>= 0`, so a frame slot named 0 aliases the
-# first lexed word through the LOCAL table. Anonymous frame slots carry -1.
-scanned2=$(grep -rn 'S64(S + 0x5D9D000' $SRC | wc -l)
+# first lexed word through the LOCAL table. Anonymous frame slots carry -1. Since 6.7.20 every write of a slot's name
+# is a SLNAME call (src/frontend/parse/fn/table.cyr), so the census reads those; axis 2b pins that nothing else writes
+# the table — FINDLOCAL's name index is kept by SLNAME, and a raw store past it would leave the index naming a slot
+# that no longer holds the name (the index answers a lookup without reading every slot). CHANGELOG [6.7.20]
+scanned2=$(grep -rEn 'SLNAME\(S,' $SRC | grep -v 'fn SLNAME' | wc -l)
 if [ "$scanned2" -lt 20 ]; then
-    echo "FAIL hidden_temp_census axis 2: only $scanned2 frame-slot registrations found — the scan is broken"
+    echo "FAIL hidden_temp_census axis 2: only $scanned2 frame-slot registrations (SLNAME) found — the scan is broken"
     exit 1
 fi
-bad2=$(grep -rEn 'S64\(S \+ 0x5D9D000 \+ [^,]*,[[:space:]]*0[[:space:]]*(-[[:space:]]*0[[:space:]]*)?\);' $SRC || true)
+bad2=$(grep -rEn 'SLNAME\(S,[^,]*,[[:space:]]*0[[:space:]]*(-[[:space:]]*0[[:space:]]*)?\);' $SRC || true)
 if [ -n "$bad2" ]; then
     echo "FAIL hidden_temp_census axis 2: a FRAME slot is registered under NAME 0 (FINDLOCAL matches sn >= 0):"
     echo "$bad2" | sed 's/^/    /'
@@ -93,6 +102,49 @@ if [ -n "$bad2" ]; then
     fail=$((fail+1))
 else
     echo "  ok: axis 2 — $scanned2 frame-slot registrations scanned, none named 0"
+fi
+# axis 2b — the name table (S + 0x5D9D000) is written only inside SLNAME. An ALLOWLIST, not a list of write shapes: a
+# scan for `S64( S + 0x5D9D000` / `store64(` / `_wcopy(` .. passed a write through an alias (`var nt = S + 0x5D9D000;
+# store64(nt + t * 8, ..)`) or with its operands in another order (the 6.7.20 pdecl review, measured GREEN). Outside
+# `fn SLNAME`, every non-comment line of src/ that names the table's address — 0x5D9D000 in either case, or its
+# decimal 98160640 — must use EACH occurrence as a read, `load64(S + 0x5D9D000` / `L64(S + 0x5D9D000`, or as the
+# closure snapshot's copy-out with the table the SOURCE, `_wcopy(<name>, S + 0x5D9D000,`. Any other occurrence — a
+# store, a copy into it, a byte write, an alias a later write goes through — is named with its fn. (An address
+# computed from ANOTHER table's base, `S + 0x5DBD000 - 0x20000`, names no constant a grep can see.) CHANGELOG [6.7.20]
+ax2b=$(for f in $(find src -name '*.cyr'); do
+    awk -v F="$f" '
+        FNR == 1 { fn = "top level" }
+        /^fn / { fn = $2; sub(/\(.*/, "", fn) }
+        /^}/ { fn = "top level" }
+        /^[[:space:]]*#/ { next }
+        !/0x5[Dd]9[Dd]000|98160640/ { next }
+        fn == "SLNAME" { next }
+        {
+            l = $0
+            nr = gsub(/(^|[^A-Za-z0-9_])(load64|L64)\([[:space:]]*S[[:space:]]*\+[[:space:]]*0x5[Dd]9[Dd]000/, " <read>", l)
+            nc = gsub(/(^|[^A-Za-z0-9_])_wcopy\([[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*,[[:space:]]*S[[:space:]]*\+[[:space:]]*0x5[Dd]9[Dd]000[[:space:]]*,/, " <copy-out>", l)
+            print "R " nr + nc
+            if (l ~ /0x5[Dd]9[Dd]000|98160640/) print "W " F ":" FNR " (" fn "): " $0
+        }' "$f"
+done)
+reads2=$(printf '%s\n' "$ax2b" | awk '$1 == "R" { n += $2 } END { print n + 0 }')
+raw2=$(printf '%s\n' "$ax2b" | sed -n 's/^W //p')
+writers2=$(for f in $(find src -name '*.cyr'); do
+    awk '/^fn SLNAME\(/{on=1} on && /store64\(S \+ 0x5D9D000/{n++} on && /^}/{on=0} END{print n+0}' "$f"
+done | awk '{s+=$1} END{print s+0}')
+if [ "$writers2" -ne 1 ]; then
+    echo "FAIL hidden_temp_census axis 2b: SLNAME's own store into the name table not found once ($writers2) — the scan is broken"
+    fail=$((fail+1))
+elif [ "$reads2" -lt 10 ]; then
+    echo "FAIL hidden_temp_census axis 2b: only $reads2 reads of the name table found — the scan is broken"
+    fail=$((fail+1))
+elif [ -n "$raw2" ]; then
+    echo "FAIL hidden_temp_census axis 2b: the local-name table's address is used outside SLNAME other than as a read (FINDLOCAL's index misses a write):"
+    echo "$raw2" | sed 's/^/    /'
+    echo "    Write a slot's name with SLNAME(S, li, noff); read it as load64(S + 0x5D9D000 + li * 8) / L64(..)."
+    fail=$((fail+1))
+else
+    echo "  ok: axis 2b — the local-name table is written only by SLNAME ($reads2 reads elsewhere, each an allowed spelling)"
 fi
 
 # ── axis 3 — the five constructs actually GO THROUGH the helper, each with its own count ──

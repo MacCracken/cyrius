@@ -86,9 +86,21 @@
 #      a slot holding the offset asked for is the name (identifiers are interned), a differing masked word is not,
 #      and a matching one is the name when it is under 8 bytes (its NUL was compared). 2,000 locals in one fn
 #      (each `var` asks whether its name is taken): the parent 1,999,011 STREQ calls, the tree 9. Bound: under 10
-#      STREQ calls per local. ⚠ The walk itself is still O(locals) per lookup — this row bounds its constant, not
-#      its order; an index needs every write of a slot's name (25 sites, two inside `_PARSE_FN_DEF_IMPL`) to go
-#      through one setter. src/frontend/parse/fn/table.cyr.
+#      STREQ calls per local. src/frontend/parse/fn/table.cyr. (6.7.20: the walk is `_fl_walk`, the fallback; row L2.)
+#   L2 (6.7.20) FINDLOCAL reads one chain of an index of the slots' names (FNV-1a, `_lnx_*`, kept by SLNAME — every
+#      write of a slot's name goes through it), not every slot below GFLC: the walk was O(locals) per lookup, so N
+#      locals in one fn cost O(N^2) — each `var`'s duplicate check walks them all, each read of an old name walks
+#      past the newer ones. N struct-literal locals `local_value_K` (names sharing their first 8 bytes, so the walk
+#      paid a STREQ at every live slot) and a read of each: the parent 506,510 STREQ calls at 1,000, 2,013,010 at
+#      2,000 (3.97x; 4,000 typed locals 692 ms, 4,000 struct literals 474 ms); the tree 7,018 -> 14,178 (2.02x; 57 and
+#      57 ms). Bound: 2,000 under 3x the STREQ calls of 1,000, at least 23 FINDLOCAL calls per local; the program
+#      exits 152.
+#   SP (6.7.20) SCOPE_POP (util.cyr) kills a scope's locals from a bitmap of the slots it can change (`_ldx_*`,
+#      parse/fn/table.cyr: a name other than -1 and a depth other than 0, kept by SLNAME and SLDEP), not a walk over
+#      every slot below GFLC per `}`: N blocks in a fn of N locals cost O(N^2) GLDEP calls. `var aK = K; { var bK =
+#      aK; s = s + bK; }` x N: the parent 1,002,000 GLDEP calls at 1,000, 4,004,000 at 2,000 (4.00x; 4,000 blocks
+#      350 ms over the name index, 177 ms after); the tree 1,000 -> 2,000 (one per pop). Bound: 2,000 under 3x the
+#      GLDEP calls of 1,000; the program exits 152.
 #   G  a closure or generic instance parsed inside a fn snapshots the fn's n local slots (four tables) and puts
 #      them back after (`_cl_save_locals` / `_cl_restore_locals`, parse/expr/closure.cyr) with word loops, not an
 #      L64 and an S64 call per word: 100 struct instances of `id<T>` in a fn of 1,000 locals made 1,918,276 L64 +
@@ -128,6 +140,14 @@
 #      5,000: 8 s); the tree 1,776,717 -> 2,354,317 (1.33x; 5,000: 1.3 s) — one forward walk whose cursor the next
 #      query advances. Bound: 1,600 under 2x the TOKTYP calls of 1,200; both refused with the cap's error and the
 #      same diagnostics as the walk gives (the corpus and the cap programs, byte-identical at the change).
+#   TE (6.7.20) `_tok_enclosing_fn` (parse/types/tuple.cyr) — the fn whose signature or body holds a tuple type, an
+#      un-annotated tuple literal, a tuple return or a `dyn` (refused in a generic fn, R4 / T11) — walked back to the
+#      nearest `fn` and over that fn's whole body per question: N of them in one body read O(N x body) tokens, and a
+#      tuple global after the fn walked back to it and over its body too. One fn of N `var tK: (i64, i64) = (K, 2);
+#      var wK = (K, 3); var oK: dyn Sh = &q;` with N tuple globals after it: the parent read 84,344,204 TOKTYP at
+#      500, 334,936,454 at 1,000 (3.97x; 4,000 tuple locals alone: 3.6 s); the tree 1,173,501 -> 2,345,001 (2.00x) —
+#      one region memo (the fn token, its signature's end, its body's `}`) that the next question extends. Bound:
+#      1,000 under 3x the TOKTYP calls of 500, at least 4 questions per K; the program exits 204.
 #   DG a `#deprecated` global warns once per site (`_dep_seen`, parse/fn/call.cyr), and every reference of it asks —
 #      re-resolutions included: the memory was a list scanned whole per question, so N reads cost O(N^2) — the
 #      parent: 499,511 vec_get calls at 1,000 reads, 1,999,011 at 2,000 (4.00x; a const read 20,000 times compiled in
@@ -159,6 +179,10 @@
 # S: the parent of its fix -> RED (398%); FINDSTRUCT scanning the table before its chain (same answer) -> RED (397%).
 # L: the parent of its fix -> RED (1,999,011 STREQ calls); FINDLOCAL's word test skipped (every non-identical slot
 # to STREQ, same answer) -> RED.
+# L2 (6.7.20): the parent of its fix -> RED (397%); FINDLOCAL taking the walk every time (`_fl_walk` first, the same
+# answers) -> RED (397%).
+# SP (6.7.20): the parent of its fix -> RED (399%); `_ldx_pop` asking every slot again (each word read as all ones,
+# the same kills) -> RED (399%).
 # G: the parent of its fix -> RED (1,918,276 calls); `_cl_save_locals` copying through L64 / S64 again -> RED.
 # T: the parent of its fix -> RED (399%); `_tix_cands` handing back every impl below `_ti_n` (the walk's list, the
 # same answers) -> RED.
@@ -170,6 +194,8 @@
 # answers) -> RED.
 # D: the parent of its fix -> RED (392%); `_tok_name_decl` never reusing its walk -> RED; `_gs_sval_big` without
 # the `_rbn_has` filter -> RED.
+# TE (6.7.20): the parent of its fix -> RED (397%); `_tef_near` walking from `ti` every time (the memo's extent
+# never used, the same answers) -> RED (397%).
 # DG (6.7.20): the parent of its fix -> RED (400%); `_dep_seen` straight to its list (the mark skipped, the same
 # answers) -> RED (400%).
 # E (6.7.20): the parent of its fix (READFILE reading both switches per include) -> RED (40 -> 118).
@@ -451,6 +477,46 @@ if run "$D/l.cyr"; then
     else echo "  ok [L] $Q STREQ calls for 2,000 locals ($F FINDLOCAL calls; bound 20,000)"; fi
 fi
 
+# ── L2: FINDLOCAL by its index ───────────────────────────────────────────────────────────────────────────────
+l2gen() {  # l2gen n > file: n struct-literal locals whose names share their first 8 bytes, each read once
+    awk -v n="$1" 'BEGIN { print "struct P { x: i64; y: i64; }"; print "fn main(): i64 {"; print "    var local_total = 0;"
+                           for (i = 0; i < n; i++) printf "    var local_value_%d = P { %d, 2 }; local_total = local_total + local_value_%d.x;\n", i, i, i
+                           print "    return local_total & 255;"; print "}"; print "syscall(60, main());" }'
+}
+l2gen 1000 > "$D/l21.cyr"; l2gen 2000 > "$D/l22.cyr"
+if run "$D/l21.cyr"; then
+    LQ1=$(count STREQ)
+    if run "$D/l22.cyr"; then
+        LQ2=$(count STREQ); LF=$(count FINDLOCAL)
+        chmod +x "$D/prog"; lrc=0; "$D/prog" || lrc=$?
+        if [ "$lrc" -ne 152 ]; then echo "FAIL: $G [L2]: the 2,000-local program exits $lrc, not 152"; FAIL=1
+        elif [ "$LF" -lt 46000 ]; then echo "FAIL: $G [L2]: only $LF FINDLOCAL calls at 2,000 locals — the fixture no longer takes the path"; FAIL=1
+        elif [ "$LQ1" -lt 1 ] || [ "$LQ2" -ge $((LQ1 * 3)) ]; then
+            echo "FAIL: $G [L2]: STREQ calls $LQ1 (1,000 locals) -> $LQ2 (2,000): $((LQ2 * 100 / (LQ1 + 1)))% (bound 300%)"; FAIL=1
+        else echo "  ok [L2] STREQ calls $LQ1 (1,000 locals) -> $LQ2 (2,000), $((LQ2 * 100 / LQ1))% (bound 300%; $LF FINDLOCAL calls)"; fi
+    fi
+fi
+
+# ── SP: SCOPE_POP's kills ────────────────────────────────────────────────────────────────────────────────────
+spgen() {  # spgen n > file: n locals, each followed by a block with a local of its own
+    awk -v n="$1" 'BEGIN { print "fn main(): i64 {"; print "    var s = 0;"
+                           for (i = 0; i < n; i++) printf "    var a%d = %d; { var b%d = a%d; s = s + b%d; }\n", i, i, i, i, i
+                           print "    return s & 255;"; print "}"; print "syscall(60, main());" }'
+}
+spgen 1000 > "$D/sp1.cyr"; spgen 2000 > "$D/sp2.cyr"
+if run "$D/sp1.cyr"; then
+    SG1=$(count GLDEP)
+    if run "$D/sp2.cyr"; then
+        SG2=$(count GLDEP); SPN=$(count SCOPE_POP)
+        chmod +x "$D/prog"; src=0; "$D/prog" || src=$?
+        if [ "$src" -ne 152 ]; then echo "FAIL: $G [SP]: the 2,000-block program exits $src, not 152"; FAIL=1
+        elif [ "$SPN" -lt 2000 ]; then echo "FAIL: $G [SP]: only $SPN SCOPE_POP calls at 2,000 blocks — the fixture no longer takes the path"; FAIL=1
+        elif [ "$SG1" -lt 1 ] || [ "$SG2" -ge $((SG1 * 3)) ]; then
+            echo "FAIL: $G [SP]: GLDEP calls $SG1 (1,000 blocks) -> $SG2 (2,000): $((SG2 * 100 / (SG1 + 1)))% (bound 300%)"; FAIL=1
+        else echo "  ok [SP] GLDEP calls $SG1 (1,000 blocks) -> $SG2 (2,000), $((SG2 * 100 / SG1))% (bound 300%; $SPN pops)"; fi
+    fi
+fi
+
 # ── G: the local-slot snapshot around an instance ────────────────────────────────────────────────────────────
 awk 'BEGIN { print "fn id<T>(x: T): T { return x; }"; for (k = 0; k < 100; k++) printf "struct T%d { a: i64; }\n", k
              print "fn main(): i64 {"; for (i = 0; i < 1000; i++) printf "    var v%d = %d;\n", i, i
@@ -522,6 +588,31 @@ if run_refused "$D/w1.cyr"; then
         elif [ "$W1" -lt 1 ] || [ "$W2" -ge $((W1 * 2)) ]; then
             echo "FAIL: $G [W]: TOKTYP calls $W1 (1,200 impls) -> $W2 (1,600): $((W2 * 100 / (W1 + 1)))% (bound 200%)"; FAIL=1
         else echo "  ok [W] TOKTYP calls $W1 (1,200 impls) -> $W2 (1,600), $((W2 * 100 / W1))% (bound 200%; $WA _arr_fn_tparam calls)"; fi
+    fi
+fi
+
+# ── TE: the fn enclosing a tuple or dyn type ─────────────────────────────────────────────────────────────────
+tegen() {  # tegen n > file: a fn of n tuple locals, tuple literals and dyn locals; n tuple globals after it
+    awk -v n="$1" 'BEGIN { print "trait Sh { fn area(self): i64; }"; print "struct Q { a: i64; }"
+                           print "impl Sh for Q { fn area(self): i64 { return self.a; } }"
+                           print "fn main(): i64 {"; print "    var q: Q; q.a = 1; var s = 0;"
+                           for (i = 0; i < n; i++) { printf "    var t%d: (i64, i64) = (%d, 2); var w%d = (%d, 3); var o%d: dyn Sh = &q;\n", i, i, i, i, i
+                                                     printf "    s = s + t%d.0 + w%d.1 + o%d.area();\n", i, i, i }
+                           print "    return s & 255;"; print "}"
+                           for (i = 0; i < n; i++) printf "var g%d: (i64, i64) = (%d, 1);\n", i, i
+                           print "syscall(60, main());" }'
+}
+tegen 500 > "$D/te1.cyr"; tegen 1000 > "$D/te2.cyr"
+if run "$D/te1.cyr"; then
+    E1=$(count TOKTYP)
+    if run "$D/te2.cyr"; then
+        E2=$(count TOKTYP); EF=$(count _tok_enclosing_fn)
+        chmod +x "$D/prog"; erc=0; "$D/prog" || erc=$?
+        if [ "$erc" -ne 204 ]; then echo "FAIL: $G [TE]: the 1,000-tuple program exits $erc, not 204"; FAIL=1
+        elif [ "$EF" -lt 4000 ]; then echo "FAIL: $G [TE]: only $EF _tok_enclosing_fn questions at 1,000 — the fixture no longer takes the path"; FAIL=1
+        elif [ "$E1" -lt 1 ] || [ "$E2" -ge $((E1 * 3)) ]; then
+            echo "FAIL: $G [TE]: TOKTYP calls $E1 (500 of each) -> $E2 (1,000): $((E2 * 100 / (E1 + 1)))% (bound 300%)"; FAIL=1
+        else echo "  ok [TE] TOKTYP calls $E1 (500 of each) -> $E2 (1,000), $((E2 * 100 / E1))% (bound 300%; $EF questions)"; fi
     fi
 fi
 

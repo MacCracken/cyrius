@@ -110,7 +110,7 @@ fn _w128_tmp(S): i64 {
     return h;
 }
 fn _w128_slot(S, li, span): i64 {
-    S64(S + 0x5D9D000 + li * 8, 0 - 1);
+    SLNAME(S, li, 0 - 1);
     SLDEP(S, li, 0);
     if (span > 0) { SLAGG(S, li, span); }
     SLTYPE(S, li, 0);

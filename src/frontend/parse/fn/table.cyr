@@ -97,12 +97,12 @@ fn _inl_store_arg(S, slot, w): i64 {
 fn _inl_bind_param(S, base, w, named, noff, t): i64 {
     var j = 0;
     while (j < w - 1) {
-        S64(S + 0x5D9D000 + (base + j) * 8, 0 - 1);   # anon filler
+        SLNAME(S, base + j, 0 - 1);   # anon filler
         SLDEP(S, base + j, 0);
         SLTYPE(S, base + j, 0);
         j = j + 1;
     }
-    S64(S + 0x5D9D000 + named * 8, noff);
+    SLNAME(S, named, noff);
     SLDEP(S, named, GSDEP(S));
     # 6.6.5: an inline-replay param wider than one slot IS the aggregate (the replay copies
     # the caller's words into it); a single-slot small struct is a value too.
@@ -558,17 +558,166 @@ fn FINDFN(S, noff): i64 {
 #   x86_64:  src/backend/x86/emit.cyr
 #   aarch64: src/backend/aarch64/emit.cyr
 
-# Find fn local variable by name
+# ⛔ 6.7.20 — every write of a local slot's name goes through here: a declaration's name, the -1 of a kill (SCOPE_POP,
+# an anonymous filler or hidden temp, a name hidden for a while) and a moved or restored one (the raw stores were 57
+# sites in 24 files), and it keeps FINDLOCAL's index. FINDLOCAL walked every slot below GFLC per lookup, so N locals
+# in one fn cost O(N^2) — every `var`'s duplicate check is a miss that walks them all, and every read of an old name
+# walks past the newer ones (2,000 struct literals and a read of each: 88 % of the compile in FINDLOCAL). FNV-1a of a
+# name picks one of 16,384 chains of slots (slot + 1, doubly linked, so a rewrite unfiles its slot at once); a lookup
+# reads only its chain. The index files the WHOLE table, not one fn's slots: a slot SFLC hands out keeps whatever
+# name an earlier fn or scope left in it until something writes it, and the walk read that name, so the index does.
+# Slots at or past `_lnx_hw` were never written and hold the 0 the heap started with — name offset 0 is the first
+# lexed word — so a lookup that reaches them is answered as the walk answered it, and a write past them files them as
+# that. A name at or past the name pool's top (an uncommitted one, or a NUMBER token's value where a declared name
+# belongs) is not hashed: while one is in the table FINDLOCAL walks (`_fl_walk`). The closure snapshot's restore
+# writes back only the slots it changed (`_cl_restore_names`, parse/expr/closure.cyr).
+# tests/gates/frontend/hot_path_call_counts.sh rows L and L2. CHANGELOG [6.7.20]
+var _lnx_hd = 0;    # 16,384 chain heads: slot + 1, 0 = empty (alloc'd at the first write)
+var _lnx_nx = 0;    # per slot: the next slot + 1 on its chain, 0 = the end
+var _lnx_pv = 0;    # per slot: the previous slot + 1, 0 = its chain's head
+var _lnx_bk = 0;    # per slot: its chain + 1; 0 = not filed (a dead name); 16385 = a name not hashed
+var _lnx_hw = 0;    # slots [0, hw) are filed by their names; every slot past it still holds 0
+var _lnx_odd = 0;   # slots filed as 16385
+fn SLNAME(S, li, noff): i64 {
+    if (_lnx_hd == 0) { _lnx_alloc(); }
+    if (li < _lnx_hw) { _lnx_out(li); } else { _lnx_reach(S, li); }
+    store64(S + 0x5D9D000 + li * 8, noff);
+    if (noff >= 0) { _lnx_in(S, li, noff); }
+    _ldx_upd(S, li);
+    return 0;
+}
+# ⛔ 6.7.20 — SCOPE_POP kills every slot below GFLC whose depth is at or past the scope's: it walked every slot per
+# `}`, so N blocks in a fn of N locals cost O(N^2) (`var aK = K; { var bK = aK; .. }` x 4,000: 16 M GLDEP calls, two
+# thirds of the compile). A slot it can change holds a name other than -1 and a depth other than 0 (a scope's depth
+# is 1 or more; a -1 rewritten -1 changes nothing); a bit per slot says so (`_ldx_bm`), kept by SLNAME and SLDEP and
+# recomputed after the closure snapshot's restore (`_ldx_fix`), so a pop reads a word per 64 slots and the slots of
+# the scopes still open. tests/gates/frontend/hot_path_call_counts.sh row SP. CHANGELOG [6.7.20]
+var _ldx_bm = 0;   # 16,384 bits (alloc'd at the first slot that sets one)
+fn _ldx_upd(S, li): i64 {
+    var on = 0;
+    if (load64(S + 0x5D9D000 + li * 8) != 0 - 1) { if ((load64(S + 0x5DBD000 + li * 8) & 0xFFFFFFFF) != 0) { on = 1; } }
+    if (_ldx_bm == 0) {
+        if (on == 0) { return 0; }
+        _ldx_bm = alloc(2048);
+    }
+    var p = _ldx_bm + (li >> 6) * 8;
+    var m = 1 << (li & 63);
+    if (on == 1) { store64(p, load64(p) | m); } elif ((load64(p) & m) != 0) { store64(p, load64(p) ^ m); }
+    return 0;
+}
+# Slots [0, n) after a snapshot's restore wrote their depths back.
+fn _ldx_fix(S, n): i64 {
+    var i = 0;
+    while (i < n) {
+        _ldx_upd(S, i);
+        i = i + 1;
+    }
+    return 0;
+}
+# SCOPE_POP at depth `dep` (> 0), GFLC `lc`: each slot below lc with its bit set and a depth at or past dep is killed.
+fn _ldx_pop(S, dep, lc): i64 {
+    if (_ldx_bm == 0) { return 0; }
+    var nw = (lc + 63) >> 6;
+    var w = 0;
+    while (w < nw) {
+        var x = load64(_ldx_bm + w * 8);
+        if (x != 0) { _ldx_popw(S, dep, lc, w, x); }
+        w = w + 1;
+    }
+    return 0;
+}
+fn _ldx_popw(S, dep, lc, w, x): i64 {
+    var b = 0;
+    while (b < 64) {
+        if (((x >> b) & 1) == 1) {
+            var si = w * 64 + b;
+            if (si < lc) { if (GLDEP(S, si) >= dep) { SLNAME(S, si, 0 - 1); } }
+        }
+        b = b + 1;
+    }
+    return 0;
+}
+fn _lnx_alloc(): i64 {
+    _lnx_hd = alloc(16384 * 8);
+    _lnx_nx = alloc(16384 * 8);
+    _lnx_pv = alloc(16384 * 8);
+    _lnx_bk = alloc(16384 * 8);
+    return 0;
+}
+# Slots [hw, li) file the 0 they hold, and hw moves past `li` (its writer files it).
+fn _lnx_reach(S, li): i64 {
+    while (_lnx_hw < li) {
+        _lnx_in(S, _lnx_hw, 0);
+        _lnx_hw = _lnx_hw + 1;
+    }
+    _lnx_hw = li + 1;
+    return 0;
+}
+# File slot `li` under its name `noff` (>= 0), at its chain's head.
+fn _lnx_in(S, li, noff): i64 {
+    if (noff >= GNPOS(S)) {
+        store64(_lnx_bk + li * 8, 16385);
+        _lnx_odd = _lnx_odd + 1;
+        return 0;
+    }
+    var b = FNV1A_NOFF(S, noff) & 16383;
+    var h = load64(_lnx_hd + b * 8);
+    store64(_lnx_nx + li * 8, h);
+    store64(_lnx_pv + li * 8, 0);
+    if (h != 0) { store64(_lnx_pv + (h - 1) * 8, li + 1); }
+    store64(_lnx_hd + b * 8, li + 1);
+    store64(_lnx_bk + li * 8, b + 1);
+    return 0;
+}
+# Unfile slot `li`.
+fn _lnx_out(li): i64 {
+    var b = load64(_lnx_bk + li * 8);
+    if (b == 0) { return 0; }
+    store64(_lnx_bk + li * 8, 0);
+    if (b == 16385) {
+        _lnx_odd = _lnx_odd - 1;
+        return 0;
+    }
+    var nx = load64(_lnx_nx + li * 8);
+    var pv = load64(_lnx_pv + li * 8);
+    if (pv == 0) { store64(_lnx_hd + (b - 1) * 8, nx); } else { store64(_lnx_nx + (pv - 1) * 8, nx); }
+    if (nx != 0) { store64(_lnx_pv + (nx - 1) * 8, pv); }
+    return 0;
+}
+# Find fn local variable by name: the highest slot below GFLC holding it (inner scopes shadow outer), else -1. Its
+# chain, or the walk (`_fl_walk`) for a value that is no name-pool offset or while a name not hashed is in the table.
+fn FINDLOCAL(S, noff): i64 {
+    if (_lnx_odd > 0 || _lnx_hd == 0) { return _fl_walk(S, noff); }
+    if (noff < 0 || noff >= GNPOS(S)) { return _fl_walk(S, noff); }
+    var g = load64(S + 0x18DA10);   # GFLC
+    if (g > _lnx_hw) {   # slots [hw, g) hold 0, the first lexed word
+        if (noff == 0) { return g - 1; }
+        if (STREQ(S, 0, noff) == 1) { return g - 1; }
+    }
+    var e = load64(_lnx_hd + (FNV1A_NOFF(S, noff) & 16383) * 8);
+    var r = 0 - 1;
+    while (e != 0) {
+        if (e <= g && e > r + 1) { r = _fl_cand(S, e - 1, noff, r); }   # slot e - 1: below GFLC, above the best
+        e = load64(_lnx_nx + (e - 1) * 8);
+    }
+    return r;
+}
+# Slot `i` when it holds the name `noff`, else `r`.
+fn _fl_cand(S, i, noff, r): i64 {
+    var sn = load64(S + 0x5D9D000 + i * 8);
+    if (sn == noff) { return i; }
+    if (STREQ(S, sn, noff) == 1) { return i; }
+    return r;
+}
+# The walk FINDLOCAL answers as, backward over every slot below GFLC.
 # 6.7.18: the same backward walk, cheaper per slot — it called STREQ on every live slot. The name's
 # first word is read once, masked to its first L + 1 bytes (its NUL included) when it is shorter than
 # 8: a slot holding the very offset asked for is the name (the lexer interns identifiers, so it
 # usually does); a slot whose masked first word differs is not; one that matches IS the name when
 # L < 8 (the NUL was compared), and pays STREQ only past that. Names are little-endian words in the
 # name pool, which runs on far past its last NUL. 2,000 locals in one fn: 1,999,011 STREQ calls -> 9
-# (tests/gates/frontend/hot_path_call_counts.sh row L). Still a walk per lookup: an index needs every
-# write of a slot's name (25 sites, two inside `_PARSE_FN_DEF_IMPL`) to go through one setter.
-# CHANGELOG [6.7.18]
-fn FINDLOCAL(S, noff): i64 {
+# (tests/gates/frontend/hot_path_call_counts.sh row L). CHANGELOG [6.7.18]
+fn _fl_walk(S, noff): i64 {
     var nb = S + 0xEC00000;
     var nl = 0 - 1;   # the name's length and first word, read only once a live slot is compared (below)
     var m = 0 - 1;

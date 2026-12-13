@@ -997,31 +997,14 @@ fn _PARSE_RETURN_ARMS(S): i64 {
                         var _rc_fi = _vcall_fi(S, GTI(S));
                         if (_rc_fi >= 0) {
                             if (GFRS(S, _rc_fi) == _cur_fn_ret_scalar) {
-                                # Allocate anon temp (filler(s) + named lo slot).
+                                # An anonymous temp: the fillers + the named lo slot (`_agg_temp_t`, 6.7.20 — this
+                                # was its open-coded copy). 6.6.5: the retptr callee writes THROUGH these slots, so
+                                # the span is recorded (SLAGG) like every other multi-slot receive's — without it the
+                                # picker's aggregate pass (keyed on GLAGG) spanned it as 1 slot and left the fillers
+                                # out of ra_unsafe. CHANGELOG [6.7.20]
                                 var _rc_slots = 2;
                                 if (_rc_is256 == 1) { _rc_slots = 4; }
-                                var _rc_j = 0;
-                                while (_rc_j < _rc_slots - 1) {
-                                    var _rc_fill = GFLC(S);
-                                    S64(S + 0x5D9D000 + _rc_fill * 8, 0 - 1);
-                                    SLDEP(S, _rc_fill, GSDEP(S));
-                                    SLTYPE(S, _rc_fill, 0);
-                                    SFLC(S, _rc_fill + 1);
-                                    _rc_j = _rc_j + 1;
-                                }
-                                var _rc_named = GFLC(S);
-                                S64(S + 0x5D9D000 + _rc_named * 8, 0 - 1);
-                                SLDEP(S, _rc_named, GSDEP(S));
-                                SLTYPE(S, _rc_named, _cur_fn_ret_scalar);
-                                # 6.6.5: the retptr callee writes THROUGH these slots, so the
-                                # span has to be recorded like every other multi-slot receive —
-                                # this was the ONE negative-SLTYPE registration in the tree
-                                # without a SLAGG mark, and the picker's aggregate pass (now
-                                # keyed on GLAGG rather than the vector descriptor) would have
-                                # spanned it as 1 slot and left the fillers out of ra_unsafe.
-                                SLAGG(S, _rc_named, _rc_slots);
-                                SFLC(S, _rc_named + 1);
-                                if (_rc_named + 1 > _flc_hwm) { _flc_hwm = _rc_named + 1; }
+                                var _rc_named = _agg_temp_t(S, _rc_slots, _cur_fn_ret_scalar);
                                 # Marshal the inner call: retptr = &temp, then args.
                                 _rc_fi = _pe_venter(S, _rc_fi);   # v6.6.4: PE SIMD-return call emits its own call (6.7.13: past `<..>`; 6.7.14: routed)
                                 EFLADDR(S, _rc_named);

@@ -550,8 +550,7 @@ fn _gv_ufv(S, sti, typed): i64 {
     var gt = GVTYPE(S, vi);
     if (gt == F64_TYID) { return 1; }
     if (gt == F32_TYID) { return 1; }
-    if (_gfi_base == 0) { return 0; }
-    return load8(_gfi_base + vi);
+    return GGFI(S, vi);
 }
 # ⛔ 6.6.11 — AN UNTYPED `var` COPIED FROM A DECLARED f64 / f32 VALUE STAYED i64. `var t = p.y;`
 # (p.y an f64 field), `var t = y;` (y an f64 local or param) and `var t = G;` (G an f64 global)
@@ -1201,23 +1200,9 @@ fn PARSE_GVAR_REG(S): i64 {
     # returned early so none of the annotation / struct / static-init logic below has to learn
     # about multi-name declarations. CHANGELOG [6.6.0].
     if (PEEKT(S) == 31) {
-        STI(S, GTI(S) + 1);   # consume ,
-        if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
-        var dg2 = PEEKV(S);
-        _RSV_INTRINSIC_DECL(S, dg2, GTI(S), 0);
-        STI(S, GTI(S) + 1);
-        _dt_annk(S);
-        var dg3 = 0;
-        var dgn = 2;
-        if (PEEKT(S) == 31) {
-            STI(S, GTI(S) + 1);
-            if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
-            dg3 = PEEKV(S);
-            _RSV_INTRINSIC_DECL(S, dg3, GTI(S), 0);
-            STI(S, GTI(S) + 1);
-            _dt_annk(S);
-            dgn = 3;
-        }
+        var dgn = _dt_names(S, 1);   # 6.7.20: the later names, as PARSE_VAR reads them
+        var dg2 = _dtn2;
+        var dg3 = _dtn3;
         # v6.6.4: ONE `public` covers EVERY name of the declaration. _GVAR_VIS clears the
         # marker after each stamp, so `public var A, B = f();` exposed A and stamped B
         # (and C) private. Restore it before each later name; the last stamp leaves it
@@ -1485,7 +1470,7 @@ fn PARSE_GVAR_REG(S): i64 {
     #
     # SLVAR(vcnt) keeps the "last var" pointer in sync with the runtime-
     # store path (which SLVAR's inside EMIT_GVAR_INITS's replay loop —
-    # see line ~900). Programs like `var x = 42;` with no main rely on
+    # `_gv_slvar` after each store). Programs like `var x = 42;` with no main rely on
     # the entry-trailing `EVLOAD(GLVAR())` → EEXIT to use the last var
     # as the exit code (aarch64 ci's literal-only test cases hit this
     # exact shape: `var x = 42;` expects exit 42). Without this call,

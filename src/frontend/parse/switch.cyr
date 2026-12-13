@@ -113,7 +113,7 @@ fn _sw_tbl_reg(S, table_cp, nent): i64 {
 fn _HTEMP(S): i64 {
     if (GINFN(S) == 1) {
         var _hli = GFLC(S);
-        S64(S + 0x5D9D000 + _hli * 8, 0 - 1);
+        SLNAME(S, _hli, 0 - 1);
         SLDEP(S, _hli, 0);
         SLTYPE(S, _hli, 0);
         SSLICE_W(S, _hli, 0);
@@ -137,7 +137,7 @@ fn _HTEMP(S): i64 {
 fn _HTNAMED(S, noff): i64 {
     if (GINFN(S) == 1) {
         var li = GFLC(S);
-        S64(S + 0x5D9D000 + li * 8, noff);
+        SLNAME(S, li, noff);
         SLDEP(S, li, GSDEP(S));
         SLTYPE(S, li, 0);
         SFLC(S, li + 1);

@@ -476,6 +476,59 @@ fn _dt_annk(S): i64 {
     if (t != 31 && t != 4 && t != 5) { return 0; }
     return _dt_ann_say(S, GTI(S) - 1, e);
 }
+# A destructure's LATER names, cursor on the `,` after its first: `, NAME [: T]` once or twice — each a name
+# (ERR_EXPECT), a reserved intrinsic refused when `rsv` is 1 (`_RSV_INTRINSIC_DECL`; the declaration zone's replay
+# passes 0: pass 1 checked them), its annotation refused and stepped (`_dt_annk`). The count of names, 2 or 3;
+# `_dtn2` / `_dtn3` their offsets (`_dtn3` 0 for two). PARSE_VAR, PARSE_GVAR_REG and EMIT_GVAR_INITS' replay read
+# them alike — three open-coded copies before 6.7.20. CHANGELOG [6.7.20]
+var _dtn2 = 0;
+var _dtn3 = 0;
+fn _dt_names(S, rsv): i64 {
+    _dtn3 = 0;
+    _dtn2 = _dt_name_at(S, rsv);
+    if (PEEKT(S) != 31) { return 2; }
+    _dtn3 = _dt_name_at(S, rsv);
+    _dt_more(S, rsv);
+    return 3;
+}
+# One of them: the `,` stepped, the name read (its offset), checked and stepped, its annotation stepped.
+fn _dt_name_at(S, rsv): i64 {
+    STI(S, GTI(S) + 1);   # consume ,
+    if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
+    var n = PEEKV(S);
+    if (rsv == 1) { _RSV_INTRINSIC_DECL(S, n, GTI(S), 0); }
+    STI(S, GTI(S) + 1);
+    _dt_annk(S);
+    return n;
+}
+# ⛔ 6.7.20 (met folding the name readers, C6) — A FOURTH NAME IS REFUSED BY NAME, as the multi-value assignment's is
+# ("re-assigns 2 or 3 variables"). A call returns at most 3 values, and `var a, b, c, d = three(1);` printed "expected
+# '=', got ','" at the third name's comma, then read `d = three(1)` as the initialiser: "undefined variable 'd'" too
+# (an undefined name takes no panic latch) — in a fn, both top-level zones, a for-init. Refused once, at the fourth
+# name: "a multi-value destructure binds 2 or 3 names - a call returns at most 3 values"; every further `, NAME [: T]`
+# is stepped and the destructure reads on (its three names declared, its call judged). A statement with no `=` (`var
+# a, b, c, d;`) is stepped silently: it reports what `var a, b;` reports. Each stepped name is entered as a refused
+# declaration's (`_dl_var_refd_add`, as `_usl_top` enters its name) so its uses stand down — `return a + d;` added
+# "undefined variable 'd'" — by the registering parse only (`rsv` 1; the zone's replay passes 0). Cursor past the
+# third name; 1 = stepped. CHANGELOG [6.7.20]
+fn _dt_more(S, rsv): i64 {
+    if (PEEKT(S) != 31) { return 0; }
+    var k = GTI(S) + 1;
+    if (TOKTYP(S, k) != 2) { return 0; }
+    if (_dt_ann_eq(S, k) == 1) {
+        if (_tpl_beg(S, k) == 1) {
+            PRSTR("a multi-value destructure binds 2 or 3 names - a call returns at most 3 values");
+            _tpl_fin(S);
+        }
+    }
+    while (PEEKT(S) == 31) {
+        if (TOKTYP(S, GTI(S) + 1) != 2) { return 1; }
+        if (rsv == 1) { _dl_var_refd_add(S, TOKVAL(S, GTI(S) + 1)); }
+        STI(S, GTI(S) + 2);
+        if (PEEKT(S) == 49) { STI(S, _dt_ann_end(S, GTI(S))); }
+    }
+    return 1;
+}
 
 # The right-hand side of a destructure (cursor on it) must be ONE whole call: `f(`, `g<..>(` or
 # `x.m(`, with `;` right after its `)`. `dm(17, 5) + (k / 9) - 11` opens with the same tokens and

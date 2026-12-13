@@ -544,7 +544,7 @@ fn _cl_param_tail(S): i64 {
 # that type: `|x| x.b` read through *Q, `|k| w.s.gs(k)` bound T = W. CHANGELOG [6.7.16]
 fn _cl_param_slot(S, noff): i64 {
     var li = GFLC(S);
-    S64(S + 0x5D9D000 + li * 8, noff);
+    SLNAME(S, li, noff);
     SLDEP(S, li, 0);
     SLTYPE(S, li, 0);
     SSLICE_W(S, li, 0);

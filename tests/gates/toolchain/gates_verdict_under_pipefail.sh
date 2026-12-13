@@ -243,6 +243,10 @@
 # 6.7.20 (x86cg lane gate): loop_do_checked.sh and ir3_switch_dce.sh at their pre-fix text on the lane's
 # codegen, run directly as `bash -eo pipefail <gate>` -> rc 1 with no verdict line (after A6 / at axis 3):
 # axis 2 reads each STOPPED.
+# 6.7.20 (pdecl lane gate, met): inline_replay_indirect_call_spill.sh and kmode_array_initializer_baked.sh at their
+# lane-base text (22830e640), run directly as `bash -eo pipefail <gate>` -> rc 43 / rc 1 and NO output: the first's
+# `"$D/$1.bin"; got=$?` on S1's passing run (exit 43), the second's `cmp -l` of the two images it compares (exit 1 on
+# the difference it lists). Each is `x=0; cmd || x=$?` / `|| true` now; axis 2 reads each pre-fix text STOPPED.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -318,7 +322,9 @@ tests/gates/frontend/struct_duplicate_field.sh
 tests/gates/toolchain/port_keeps_project_files.sh
 tests/gates/toolchain/port_language_arms.sh
 tests/gates/frontend/loop_do_checked.sh
-tests/gates/ir-opt/ir3_switch_dce.sh"
+tests/gates/ir-opt/ir3_switch_dce.sh
+tests/gates/codegen/inline_replay_indirect_call_spill.sh
+tests/gates/platform/kmode_array_initializer_baked.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }

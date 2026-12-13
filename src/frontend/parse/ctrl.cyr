@@ -1247,7 +1247,7 @@ fn PARSE_FOR(S): i64 {
                 var fiitem = 0;
                 if (GINFN(S) == 1) {
                     fili = GFLC(S);
-                    S64(S + 0x5D9D000 + fili * 8, 0 - 1);
+                    SLNAME(S, fili, 0 - 1);
                     SLDEP(S, fili, GSDEP(S));
                     SLTYPE(S, fili, 0);
                     EMOVI(S, 0);
