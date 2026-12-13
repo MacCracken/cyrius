@@ -180,7 +180,10 @@ while [ "$k" -lt 24 ]; do
     chmod +x "$T/sw$k.$D"; got=0; "$T/sw$k.$D" || got=$?
     [ "$got" -eq 0 ] || { echo "FAIL decode_len_coverage axis5: the switch probe k=$k (CYRIUS_DCE=$D) exits $got: the switch and the if-chain disagree"; exit 1; }
   done
-  "$OD" -d "$T/sw$k.0" 2> /dev/null | grep -q 'jmp *\*%rax\|jmp *rax' \
+  # Read from a file, not `objdump | grep -q`: grep's early exit is objdump's SIGPIPE, a failed pipeline
+  # under `bash -eo pipefail` (gates_verdict_under_pipefail).
+  "$OD" -d "$T/sw$k.0" > "$T/sw$k.dis" 2> /dev/null || true
+  grep -q 'jmp *\*%rax\|jmp *rax' "$T/sw$k.dis" \
     || { echo "FAIL decode_len_coverage axis5: the switch probe k=$k dispatches through no table — the axis tests nothing"; exit 1; }
   k=$((k + 1))
 done
