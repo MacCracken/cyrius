@@ -61,8 +61,9 @@ include "lib/process_agnos.cyr"
 # path, so a caller that runs a tool by name without a shell needs the lookup itself. The rules
 # (proposals/archived/2026-11-06-path-which.md; 6.7.20's D2 and a2):
 #   1. Only ABSOLUTE entries are searched. An empty entry, `.` and any relative one are skipped: what
-#      they name is chosen by the current directory, the PATH hijack (6.6.20 made a bare program name
-#      never resolve to the cwd on Windows for the same reason).
+#      they name is chosen by the current directory, the PATH hijack (6.6.20 started the stdlib's own
+#      system programs by absolute path for the same reason; a bare name handed to exec_vec on Windows
+#      is still searched for in the cwd by CreateProcessW, which is what path_which's answer avoids).
 #   2. A hit is a regular file with execute permission, following symlinks: stat, S_ISREG, access(X_OK).
 #   3. A name that is empty or holds a `/` (on Windows also `\` or `:`) is 0: the caller has a path.
 #   4. PATH unset is 0 — no built-in default list (a caller passes its own to path_which_in).
