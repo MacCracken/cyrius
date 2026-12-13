@@ -2317,7 +2317,11 @@ fn _tn_ca_load_client(): i64 {
 # connect would spin forever. The build lives in `_tn_ca_read` and `_tn_ca_parse_set`; the only
 # exits here are the two OOM rollbacks, each of which releases the claim itself.
 fn _tn_ca_load_into(st, pbuf, plen, pset, pskip, pref, ppol, purpose): i64 {
-    var s = atomic_load(st);
+    # Acquire half: every load of the state is an acquire, so once one sees 2 the loads of the
+    # bundle cells, the set and the bytes behind them that follow cannot be satisfied before it —
+    # aarch64 `ldar` (it was a plain load and a full `dmb ish` after the loop); x86 (TSO) never
+    # reorders loads, so there it is a plain load. CHANGELOG [6.7.20]
+    var s = atomic_load_acquire(st);
     while (s != 2) {
         if (s == 0) {
             if (atomic_cas(st, 0, 1) == 1) {
@@ -2344,22 +2348,14 @@ fn _tn_ca_load_into(st, pbuf, plen, pset, pskip, pref, ppol, purpose): i64 {
                 store64(pset, set);
                 store64(pskip, skipped + load64(pref));
                 store64(ppol, pol);
-                # Release half: the bytes, the set, the pointer and the length before the 2. aarch64 only
-                # — x86 (TSO) keeps store order, so a fence there is pure tax (lib/freelist.cyr).
-                #ifdef CYRIUS_ARCH_AARCH64
-                atomic_fence();
-                #endif
-                atomic_store(st, 2);
+                # Release half: the bytes, the set, the pointer and the length before the 2 — aarch64
+                # `stlr`, a plain store on x86 (TSO keeps store order). CHANGELOG [6.7.20]
+                atomic_store_release(st, 2);
                 return TLS_OK;
             }
         }
-        s = atomic_load(st);
+        s = atomic_load_acquire(st);
     }
-    # Acquire half: on aarch64 the loads of the bundle cells, the set and the bytes behind them must
-    # not be satisfied before the state load that saw 2. x86 (TSO) never reorders loads.
-    #ifdef CYRIUS_ARCH_AARCH64
-    atomic_fence();
-    #endif
     return TLS_OK;
 }
 

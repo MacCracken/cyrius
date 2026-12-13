@@ -1089,12 +1089,14 @@ Slots 0–15 are reserved for applications that pick a fixed slot; a library tak
 
 ### atomic.cyr
 
-Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-modify-write and memory-ordering operations. Uses `lock cmpxchg`/`lock xadd`/`mfence` on x86_64; LL-SC loops + `dmb ish` on aarch64; plain load/compare/store on cx, whose VM is single-threaded (v6.6.8 — before that `atomic_cas` / `atomic_fetch_add` had empty bodies on cx and every CAS reported failure).
+Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-modify-write and memory-ordering operations. Uses `lock cmpxchg`/`lock xadd`/`mfence` on x86_64; LL-SC loops, `ldar` / `stlr` and `dmb ish` on aarch64; plain load/compare/store on cx, whose VM is single-threaded (v6.6.8 — before that `atomic_cas` / `atomic_fetch_add` had empty bodies on cx and every CAS reported failure).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `atomic_load` | `atomic_load(ptr) → i64` | Atomic 8-byte load (aligned i64 loads are atomic on both arches) |
-| `atomic_store` | `atomic_store(ptr, val) → 0` | Atomic 8-byte store |
+| `atomic_load` | `atomic_load(ptr) → i64` | Atomic 8-byte load (aligned i64 loads are atomic on both arches); no ordering |
+| `atomic_store` | `atomic_store(ptr, val) → 0` | Atomic 8-byte store; no ordering |
+| `atomic_load_acquire` | `atomic_load_acquire(ptr) → i64` | Load-acquire: no later access of this thread is performed before it — the reader's half of a flag publish (6.7.20). aarch64 `ldar`; a plain load on x86_64 (TSO) and cx. `ptr` must be 8-aligned |
+| `atomic_store_release` | `atomic_store_release(ptr, val) → 0` | Store-release: every earlier access of this thread is performed before it — the writer's half (6.7.20). aarch64 `stlr`; a plain store on x86_64 and cx. `ptr` must be 8-aligned |
 | `atomic_cas` | `atomic_cas(ptr, expected, new) → 1/0` | Compare-and-swap; returns 1 if swapped, 0 if not (full memory barrier) |
 | `atomic_fetch_add` | `atomic_fetch_add(ptr, delta) → old` | Atomic increment; returns old value (pre-add; full memory barrier) |
 | `atomic_fence` | `atomic_fence() → 0` | Full memory barrier (`mfence` on x86; `dmb ish` on aarch64) |

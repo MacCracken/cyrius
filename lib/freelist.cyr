@@ -140,18 +140,14 @@ fn _fl_lock_acquire(): i64 {
 
 # Release the freelist spinlock.
 #
-# ⚠ The aarch64 fence is REQUIRED and the x86 one is not. `atomic_store` is a plain
-# store: on x86's TSO model a plain store cannot be reordered before earlier loads
-# or stores, so it is already a correct release (this is exactly what the Linux
-# kernel's x86 `spin_unlock` compiles to — a `mov`). aarch64's plain `str` carries
-# no ordering at all, so without this barrier the critical section's `_fl_heads` /
-# `_fl_arena_pos` writes can be observed AFTER the lock drops and the next acquirer
-# splices a stale head.
+# ⚠ The store must be a RELEASE: aarch64's plain `str` carries no ordering at all, so
+# the critical section's `_fl_heads` / `_fl_arena_pos` writes could be observed AFTER
+# the lock drops and the next acquirer would splice a stale head. atomic_store_release
+# is `stlr` there (it was a full `dmb ish` + `str`) and a plain store on x86, whose TSO
+# model already makes every store a release (the Linux kernel's x86 `spin_unlock` is a
+# `mov`). CHANGELOG [6.7.20]
 fn _fl_lock_release(): i64 {
-    #ifdef CYRIUS_ARCH_AARCH64
-    atomic_fence();
-    #endif
-    atomic_store(&_fl_lock, 0);
+    atomic_store_release(&_fl_lock, 0);
     return 0;
 }
 
