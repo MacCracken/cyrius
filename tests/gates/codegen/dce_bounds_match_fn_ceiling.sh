@@ -20,6 +20,8 @@
 # what makes the next raise sweep them.
 #
 # PROPERTY: both bounds, on both backends, are DERIVED from the enforced ceiling — never quoted.
+# 6.7.20: the root seeding is ONE fn both FIXUPs call (_dce_t3_roots, src/backend/common/runtime.cyr) —
+# it was two copies — so its bound is read there, and each FIXUP must call it with its own live[].
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 fail() { echo "FAIL dce_bounds_match_fn_ceiling: $1" >&2; exit 1; }
@@ -46,12 +48,18 @@ for f in src/backend/x86/fixup.cyr src/backend/aarch64/fixup.cyr; do
     [ "$CLR" -eq "$DECL" ] \
         || fail "$f: the clear loop zeroes $CLR of $DECL bytes — $((DECL - CLR)) bytes of the reachability bitmap start as stack garbage (this is the v6.4.75 defect, reintroduced by the v6.5.40 raise)"
 
-    # ⚠ Same anchoring discipline: the IDENTIFIER `t3idx` contains a 3, so taking every number
-    # out of the matched statement yields "3 131072". Extract the comparison only.
-    ROOTB=$(grep -oE 'if \(t3idx < [0-9]+\) \{' "$ROOT/$f" | grep -oE '< [0-9]+' | grep -oE '[0-9]+')
-    [ -n "$ROOTB" ] || fail "$f: could not find the address-taken root-seed bound"
-    [ "$ROOTB" -ge "$CEIL" ] \
-        || fail "$f: the address-taken root bound is $ROOTB but the ceiling is $CEIL — an address-taken fn above $ROOTB is never seeded as a DCE root, so it is NOP-filled and the program faults"
+    grep -qE '^    _dce_t3_roots\(&live, fcnt_pre\);' "$ROOT/$f" \
+        || fail "$f: the FIXUP does not seed the address-taken roots into its live[] (_dce_t3_roots)"
 done
+
+# ⚠ Same anchoring discipline: the IDENTIFIER `t3idx` contains a 3, so taking every number
+# out of the matched statement yields "3 131072". Extract the comparison only.
+RT=src/backend/common/runtime.cyr
+NB=$(grep -cE 'if \(t3idx < [0-9]+\) \{' "$ROOT/$RT" || true)
+[ "$NB" = 1 ] || fail "$RT: $NB address-taken root-seed bounds, want exactly the one in _dce_t3_roots"
+ROOTB=$(grep -oE 'if \(t3idx < [0-9]+\) \{' "$ROOT/$RT" | grep -oE '< [0-9]+' | grep -oE '[0-9]+')
+[ -n "$ROOTB" ] || fail "$RT: could not find the address-taken root-seed bound"
+[ "$ROOTB" -ge "$CEIL" ] \
+    || fail "$RT: the address-taken root bound is $ROOTB but the ceiling is $CEIL — an address-taken fn above $ROOTB is never seeded as a DCE root, so it is NOP-filled and the program faults"
 
 echo "PASS dce_bounds_match_fn_ceiling (ceiling $CEIL fns; live[] clear and address-taken root bound agree with it on both backends)"

@@ -5,7 +5,8 @@
 # ELF writer puts the data segment at a 64 KB-aligned FILE offset (p_align 0x10000) and a 2 MB-
 # aligned vaddr, and writes the bytes between the code's end and that offset as zeros outside
 # both LOADs' filesz. So every aarch64 W^X executable is at least ~64 KB (`syscall(60, 7);` is
-# 65,888 B; 520 B with CYRIUS_WX=0; 4,448 B on x86, whose p_align is 4 KB) and its size moves in
+# 65,960 B; 592 B with CYRIUS_WX=0; 4,520 B on x86, whose p_align is 4 KB — 72 B more than through
+# 6.7.19 for 6.7.20's .data section header) and its size moves in
 # 64 KB steps. That is the price of exact W^X on 4, 16 and 64 KB-page arm64 kernels: the loader
 # maps whole pages, and only a 64 KB-aligned data offset keeps the code's last page and the
 # data's first apart on all three. D45 (the user, 2026-10-15): keep it and document the cost.

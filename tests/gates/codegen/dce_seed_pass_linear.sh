@@ -20,10 +20,15 @@
 #
 # ⚠ THE ACCEPTANCE IS A RATIO, NOT A WALL-CLOCK BOUND (the lexid_buckets_by_content.sh rule): the
 # two sizes are compiled back to back, best of 5 each, so shared load cancels. 8x the fns must cost
-# under 10x in FIXUP — ~4-6x here, the quadratic ~50-90x. Timings are DATA: no `set -e`.
+# under 20x in FIXUP — the quadratic ~50-90x. Timings are DATA: no `set -e`.
+# 6.7.20: the limit was 10x (measured ~4-6x). The seed then read all of [0, acp) — under W^X a 2 MB
+# constant in every FIXUP — and since 6.7.20 it reads only the code outside every fn
+# (dce_seed_reads_top_level.sh): FIXUP at 2,000 fns went 6 -> 3 ms, at 16,000 32 -> 29 ms, so the
+# SAME linear pass reads 9.6x (the n log n sorts of the merged ranges and the call-site spans are
+# what is left, and 8x the fns is 10.2x of n log n). The quadratic stays above 50x.
 #
 # ROWS
-#   L1  x86: the filed generator at n = 2,000 and 16,000 — FIXUP (CYRIUS_PROF's fixup=) under 10x;
+#   L1  x86: the filed generator at n = 2,000 and 16,000 — FIXUP (CYRIUS_PROF's fixup=) under 20x;
 #       both compile, the 16,000 binary exits 16000 & 255 = 128 and the note counts 16000
 #       unreachable fns (every d<i>: main is a root, so every l<i> is live).
 #   L2  aarch64 (the cross compiler from src/main_aarch64.cyr): CYRIUS_PROF is wired in main.cyr
@@ -49,6 +54,8 @@
 #       callee is no root — `only_y` and the instance itself are listed dead — and the call from
 #       the top level keeps `main` live (exit 42). Merging ranges must keep the outer end.
 #
+# MUTATION PROOF (6.7.20, the 20x limit): `_dce_cover_build` leaving no index (`_dce_cv_base = 0`), so the seed
+# reads all of [0, cp) and asks `_dce_host_fn` at every call site -> L1 RED (FIXUP 43 -> 2,664 ms, x61.9).
 # MUTATION PROOF (6.7.15, each on a scratch copy of src/): the 6.7.14 runtime.cyr and both fixups
 # (the per-site `_dce_host_fn` scan) -> L1 RED (FIXUP 133 -> 7,829 ms, x58.8; L2 reads 0.9x then,
 # both backends equally slow — L1 is the x86 row); only the 6.7.14 aarch64 fixup -> L2 RED alone
@@ -161,10 +168,10 @@ if [ "$F1" -lt 0 ] || [ "$F2" -lt 0 ]; then
 else
   [ "$F1" -lt 1 ] && F1=1
   R10=$(( F2 * 10 / F1 ))
-  if [ "$R10" -ge 100 ]; then
-    fail "L1 x86: FIXUP ${F1}ms at 2,000 fns -> ${F2}ms at 16,000 — ${R10}/10x (limit 10x): the seed pass is scanning the fn table per call site again"
+  if [ "$R10" -ge 200 ]; then
+    fail "L1 x86: FIXUP ${F1}ms at 2,000 fns -> ${F2}ms at 16,000 — ${R10}/10x (limit 20x): the seed pass is scanning the fn table per call site again"
   else
-    echo "  ok: L1 x86 FIXUP ${F1}ms -> ${F2}ms for 2,000 -> 16,000 fns — ${R10}/10x (limit 10x)"
+    echo "  ok: L1 x86 FIXUP ${F1}ms -> ${F2}ms for 2,000 -> 16,000 fns — ${R10}/10x (limit 20x)"
   fi
   note_is "$D/q2.cyr.x86.err" 16000 || fail "L1 x86: the note does not count 16000 unreachable fns: $(grep '^note:' "$D/q2.cyr.x86.err")"
   chmod +x "$D/q2.cyr.x86"; got=0; "$D/q2.cyr.x86" || got=$?

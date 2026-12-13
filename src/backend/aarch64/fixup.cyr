@@ -144,30 +144,21 @@ fn FIXUP(S): i64 {
     if (_wx_active(S) == 1) { acp = _wx_data_vaddr(S, entry, cp) - entry; }
     var dbase = entry + preamble + acp;
     _wx_dbase_frozen = dbase;   # v6.6.3: EMITELF_USER must use THIS, not a post-DCE re-derive
-    var vcnt = GVCNT(S);
+    # The globals at natural alignment, their offsets in _vgoff_base (the var-address patch below
+    # reads them via GVOFF; runtime.cyr _gv_layout): the ones the image holds bytes of, then the strings
+    # on ELF (arm64 Mach-O keeps them in __TEXT), then the zero ones, past the file (6.7.20).
     var totvar = 0;
-    var vi = 0;
-    # v5.11.64: also populate the stable gvar_byte_off mirror so the
-    # EMIT_* paths can patch static-init literal values at the correct
-    # offset (see _EMIT_GVAR_STATIC_INITS in src/common/util.cyr).
-    # 6.6.13: each global starts at its natural alignment (_GV_ALIGN, util.cyr). Summed
-    # flat, a `u8[363]` left every later i64 misaligned and ldaxr/stlxr on it raised
-    # SIGBUS (Pi 4, Apple M5). The var-address patch below reads this offset via GVOFF.
-    while (vi < vcnt) {
-        totvar = _GV_ALIGN(totvar, L64(_vars_base + vi * 8));
-        S64(_vgoff_base + vi * 8, totvar);
-        totvar = totvar + L64(_vars_base + vi * 8);
-        vi = vi + 1;
-    }
-    # v5.11.59: undef-fn check relocated below the fixup patch loop
-    # so the new aarch64 DCE pass can populate live[] first and the
-    # check can suppress warnings for fixups whose host fn is
-    # unreachable from entry. Cross-arch parity with x86 (same slot,
-    # per feedback_cross_arch_propagation_mandatory). The aarch64
-    # DCE pass below is NEW infrastructure mirroring x86's seed +
-    # propagate passes with aarch64 BL/B (4-byte fixed-width)
+    if (_TARGET_MACHO == 2) { totvar = _gv_layout(S, 0, 0, 0); }
+    else { totvar = _gv_layout(S, GSPOS(S), _gv_str_gap(), 0); }
+    # 6.7.20: a zero global is memory only, so the output cap no longer bounds the data area (runtime.cyr
+    # _check_mem_cap); arm64 Mach-O's strings sit in __TEXT, between the code and __DATA.
+    var mext = preamble + acp + _gv_zend;
+    if (_TARGET_MACHO == 2) { mext = mext + GSPOS(S); }
+    _check_mem_cap(S, mext, 0);
+    # v5.11.59: the undefined-fn verdict runs after the DCE pass below, so a fixup whose host fn
+    # is unreachable is not reported (runtime.cyr _dce_undef_check, shared with x86). The aarch64
+    # DCE pass mirrors x86's seed + propagate passes with aarch64 BL/B (4-byte fixed-width)
     # opcodes. See CHANGELOG [5.11.59].
-    var undef_count = 0;
     var fcnt_pre = GFCNT(S);
     # v6.3.23 (DX-01): function-symbol dump for crash localization — parity with
     # x86 (was x86-ELF-only). Shared _emit_sym_dump in runtime.cyr; base VA is the
@@ -233,8 +224,9 @@ fn FIXUP(S): i64 {
                 else { FIXUP_MOV(S, coff, ftarget); }
             }
             else { if (ftype == 1) {
-                    # String address: Linux flat layout vs Mach-O ARM __cstring section.
-                    var saddr = dbase + totvar + idx;
+                    # String address: Linux flat layout (after the globals with a value, 6.7.20)
+                    # vs Mach-O ARM __cstring section.
+                    var saddr = dbase + _gv_isz + idx;
                     if (_TARGET_MACHO == 2) { saddr = entry + acp + idx; }
                     if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, saddr); }
                     else { FIXUP_MOV(S, coff, saddr); }
@@ -270,7 +262,7 @@ fn FIXUP(S): i64 {
     if (fx_dbg == 1) { syscall(SYS_WRITE, 2, "[phase] aarch64 reloc-loop done\n", 32); }
     # ================================================================
     # v5.11.59: DCE-aware reachability pass (cross-arch parity with
-    # x86 fixup.cyr line 325-681). Mirrors the x86 mark-and-sweep
+    # x86 fixup.cyr _fx_dce). Mirrors the x86 mark-and-sweep
     # algorithm: build live[] bitmap by byte-scanning BL/B control
     # transfers, BFS-propagate from entry roots, then optionally
     # NOP-fill dead bodies gated on CYRIUS_DCE=1.
@@ -310,63 +302,16 @@ fn FIXUP(S): i64 {
     var ci = 0;
     # ⛔ v6.5.46 — THIS LOOP CLEARED 4096 OF 16384 BYTES. v6.5.40 raised the fn-table ceiling
     # 32768 -> 131072 and widened `live[]` from 4096 to 16384 bytes to match, but neither this
-    # clear loop nor the address-taken root-seed bound below came along. Three quarters of the
+    # clear loop nor the address-taken root-seed bound (runtime.cyr _dce_t3_roots) came along. Three quarters of the
     # bitmap therefore started as whatever the frame held, so with CYRIUS_DCE=1 the reachability
     # answer for any fn above index 32768 was stack garbage — sometimes "live" (a missed
     # elimination, harmless), sometimes "dead" (the fn is NOP-filled and the program faults).
     # ⚠ This is the SECOND time: v6.4.75 fixed exactly this loop for the 4096 ceiling, and the
     # v6.5.40 raise reintroduced it. A cap raise has to sweep every consumer of the cap.
     while (ci < 16384) { store8(&live + ci, 0); ci = ci + 1; }
-    # Build fn_start → fi+1 hash table at 0x114000 (16 KB region
-    # shared with x86 path; verified unused on aarch64 by reading
-    # x86 fixup.cyr's v5.10.41 comment). Knuth golden-ratio
-    # multiplicative hash; load factor 0.5 at 4096 fns → avg <2
-    # probes. Region zero-init from prior heap state isn't
-    # guaranteed; explicit per-slot reset.
-    var sh_clr = 0;
-    # v6.5.51: bound by the HASH SIZE, not the array cap. They were equal until the
-    # hash went to 2 slots per entry; `< _fnt_cap` now clears only half the table and
-    # leaves stale start-hash entries behind, which is a wrong-fn lookup, not a slowdown.
-    while (sh_clr <= _fnt_hash_mask) {
-        store32(_fnt_starthash + sh_clr * 4, 0);
-        sh_clr = sh_clr + 1;
-    }
-    var sh_i = 0;
-    while (sh_i < fnc) {
-        var sh_start = L64(_fnt_offsets + sh_i * 8);
-        if (sh_start >= 0) {
-            var sh_h = (sh_start * 0x9E3779B97F4A7C15) >> 16;
-            var sh_slot = sh_h & _fnt_hash_mask;
-            while (load32(_fnt_starthash + sh_slot * 4) != 0) {
-                sh_slot = (sh_slot + 1) & _fnt_hash_mask;
-            }
-            store32(_fnt_starthash + sh_slot * 4, sh_i + 1);
-        }
-        sh_i = sh_i + 1;
-    }
-    # Type-3 address-of fixups are conservative roots: fn pointers
-    # can dispatch indirectly in ways the static call graph misses.
-    var t3i = 0;
-    while (t3i < fcnt_pre) {
-        var t3a = _fixup_base + t3i * 16;
-        var t3r = L64(t3a + 8);
-        if ((t3r >> 56) == 3) {
-            var t3idx = t3r & 0x00FFFFFFFFFFFFFF;
-            # v6.5.46: 131072, matching the fn-table ceiling v6.5.40 raised it to. At 32768 an
-            # ADDRESS-TAKEN fn above that index was never seeded as a DCE root, so DCE decided it
-            # was dead and NOP-filled it — and the only reference to it is a pointer, which no
-            # reachability walk can follow back. That is unsound, not merely conservative.
-            if (t3idx < 131072) {
-                store8(&live + (t3idx >> 3), load8(&live + (t3idx >> 3)) | (1 << (t3idx & 7)));
-            }
-        }
-        t3i = t3i + 1;
-    }
-    # Seed pass: scan emitted bytes for BL/B (4-byte stride).
-    # Classify by host fn; mark targets live when host is entry
-    # (outside all fn bodies). Like x86, this over-approximates
-    # (intra-fn B jumps that happen to target a fn_start are kept
-    # alive — safe for DCE).
+    _dce_hash_build(fnc);   # fn start -> fn, shared with the x86 FIXUP (runtime.cyr)
+    _dce_t3_roots(&live, fcnt_pre);   # address-taken fns are roots (runtime.cyr)
+    # Seed pass: scan the code outside every fn for BL/B (_a64_dce_seed).
     var b_base = _codebuf_base;
     _dce_cover_build(S, fnc);   # 6.7.15: "inside any fn" by binary search (runtime.cyr)
     if (dce_dbg == 1) {
@@ -376,37 +321,12 @@ fn FIXUP(S): i64 {
         PRNUM(acp);
         syscall(SYS_WRITE, 2, "\n", 1);
     }
-    var scn = 0;
-    while (scn + 4 <= acp) {
-        var insn = load32(b_base + scn);
-        var op_hi = (insn >> 24) & 0xFF;
-        var is_bl = 0;
-        var is_b = 0;
-        if ((op_hi & 0xFC) == 0x94) { is_bl = 1; }
-        if ((op_hi & 0xFC) == 0x14) { is_b = 1; }
-        if (is_bl == 1 || is_b == 1) {
-            var imm26 = insn & 0x3FFFFFF;
-            if (imm26 >= 0x2000000) { imm26 = imm26 - 0x4000000; }
-            var tgt = scn + imm26 * 4;
-            if (tgt >= 0 && tgt < acp) {
-                # v6.1.5: probe hoisted to common/runtime.cyr (_dce_hash_lookup), shared
-                # with the x86 backend (arch delta is only the BL/B scan above).
-                var fnhit = _dce_hash_lookup(S, tgt);
-                if (fnhit >= 0) {
-                    # Inside some fn: no root. Outside every fn → entry = ROOT — unless scn lies
-                    # in a redefined fn's losing body (6.7.14, runtime.cyr _dce_in_loser). Which
-                    # fn holds it does not matter: `_dce_in_any_fn` (6.7.15, runtime.cyr).
-                    var host = 0;
-                    if (_dce_in_any_fn(S, scn, fnc) == 0) { host = 0 - 1 - _dce_in_loser(scn); }
-                    if (host == 0 - 1) {
-                        store8(&live + (fnhit >> 3), load8(&live + (fnhit >> 3)) | (1 << (fnhit & 7)));
-                    }
-                }
-            }
-        }
-        scn = scn + 4;
+    _a64_dce_seed(S, &live, fnc, cp, acp);
+    if (dce_dbg == 1) {
+        syscall(SYS_WRITE, 2, "[dce] aarch64 seed done read=", 29);
+        PRNUM(_dce_seed_read);
+        syscall(SYS_WRITE, 2, "\n", 1);
     }
-    if (dce_dbg == 1) { syscall(SYS_WRITE, 2, "[dce] aarch64 seed done\n", 24); }
     # Propagate: each live fn's body is scanned for its calls once (`_dce_a64_prop`). CHANGELOG [6.7.18]
     var scanned = _dce_a64_prop(S, &live, b_base, fnc, acp);
     if (dce_dbg == 1) {
@@ -419,7 +339,6 @@ fn FIXUP(S): i64 {
     # (0xD65F03C0) AND the instruction preceding the fn body must
     # also be RET (so control can't fall through). aarch64's fixed
     # 4-byte width removes the x86 decoder-validation step.
-    var dead_count = 0;
     var dce_bytes = 0;
     _dce_live_starts(S, &live, fnc);   # 6.7.14: for `_dce_holds_live` below (runtime.cyr)
     var dwi = 0;
@@ -428,7 +347,6 @@ fn FIXUP(S): i64 {
         if (dfoff >= 0) {
             var is_live = load8(&live + (dwi >> 3)) & (1 << (dwi & 7));
             if (is_live == 0) {
-                dead_count = dead_count + 1;
                 var dfend = GFNE(S, dwi);
                 if (dfend > dfoff && dfoff >= 4) {
                     var safe = 0;
@@ -461,101 +379,70 @@ fn FIXUP(S): i64 {
         }
         dwi = dwi + 1;
     }
-    if (dead_count > 0) {
-        syscall(SYS_WRITE, 2, "note: ", 6);
-        PRNUM(dead_count);
-        syscall(SYS_WRITE, 2, " unreachable fns (", 18);
-        PRNUM(dce_bytes);
-        if (dce_enabled == 1) {
-            # 6.6.18: aarch64 NOP-fills only (no wp_compact repair model), and now says so —
-            # one call site for aarch64 ELF, native aarch64 and arm64 Mach-O (runtime.cyr).
-            _dce_nop_tail(S, 1, _dce_compact_why(S, 1), dce_bytes);
-        } else {
-            _dce_hint_tail(S, 1, _dce_compact_why(S, 1));
-        }
-        if (dce_verbose == 1) {
-            var dni = 0;
-            while (dni < fnc) {
-                var dnoff = L64(_fnt_offsets + dni * 8);
-                if (dnoff >= 0) {
-                    var dn_live = load8(&live + (dni >> 3)) & (1 << (dni & 7));
-                    if (dn_live == 0) {
-                        syscall(SYS_WRITE, 2, "  dead: ", 8);
-                        PRSTR(S + 0xEC00000 + L64(_fnt_names + dni * 8));
-                        syscall(SYS_WRITE, 2, "\n", 1);
-                    }
-                }
-                dni = dni + 1;
-            }
-        }
-    }
+    # The note — 6.6.18: aarch64 NOP-fills only (no wp_compact repair model), and says so; one call
+    # site for aarch64 ELF, native aarch64 and arm64 Mach-O (runtime.cyr, shared with the x86 FIXUP).
+    _dce_dead_note(S, 1, _dce_compact_why(S, 1), dce_bytes, dce_enabled, dce_verbose, &live, fnc);
     # 6.6.10: the dead-static attribution for the "large static data" hint — this FIXUP had
     # live[] all along and never computed it, so the hint was x86-only. runtime.cyr.
     _dead_static_stash(S, &live, fnc);
-    # v5.11.59: reachability-filtered undef-fn check (moved from
-    # before the patch loop). Same shape as x86 — locate host fn
-    # for each undef'd fixup's coff; skip the warning if host is
-    # dead. The refusal below mirrors x86/fixup.cyr's, so a reachable
-    # undef ref exits 1 on both backends (v6.3.2 default; `--allow-undef`
-    # downgrades it).
-    var u59_ufi = 0;
-    while (u59_ufi < fcnt_pre) {
-        var u59_ufaddr = _fixup_base + u59_ufi * 16;
-        var u59_ucoff = L64(u59_ufaddr);
-        var u59_uraw = L64(u59_ufaddr + 8);
-        var u59_uftype = u59_uraw >> 56;
-        var u59_uidx = u59_uraw & 0x00FFFFFFFFFFFFFF;
-        # 6.6.9: mirror of x86's v6.5.72 skip — a CP of -1 is a call site inside a body
-        # dead-code ELIMINATION removed. This backend's DCE only NOP-fills today, so no such
-        # entry exists yet; the guard keeps the two loops the same shape. CHANGELOG [6.6.9]
-        if (u59_ucoff < 0) { u59_ufi = u59_ufi + 1; continue; }
-        # 6.6.9: ftype 4 is the aarch64 TAIL call (`B rel26`, recorded by the tail-call
-        # emitter and patched to UDF #0 above when the target is undefined). It was missing
-        # here, so `return nosuchfn(x)` built with rc 0 and no diagnostic and died SIGILL at
-        # run time, while x86 — whose tail calls are ftype 2 — refused it. On x86, ftype 4 is
-        # the PE IAT; the numbers are per-backend. CHANGELOG [6.6.9]
-        if (u59_uftype == 2 || u59_uftype == 3 || u59_uftype == 4) {
-            var u59_utarget = L64(_fnt_offsets + u59_uidx * 8);
-            if (u59_utarget == 0 - 1) {
-                # v6.1.5: host-scan hoisted to common/runtime.cyr (_dce_host_fn).
-                var u59_host = _dce_host_fn(S, u59_ucoff, fnc);
-                var u59_skip = 0;
-                if (u59_host >= 0) {
-                    var u59_lb = load8(&live + (u59_host >> 3)) & (1 << (u59_host & 7));
-                    if (u59_lb == 0) { u59_skip = 1; }
-                }
-                if (u59_skip == 0) {
-                    var u59_ufnoff = _fn_src_name(S, u59_uidx, L64(_fnt_names + u59_uidx * 8));   # 6.7.14: `S.nope`
-                    syscall(SYS_WRITE, 2, "warning: undefined function '", 29);
-                    var u59_unptr = S + 0xEC00000 + u59_ufnoff;
-                    var u59_unlen = 0;
-                    while (load8(u59_unptr + u59_unlen) != 0) { u59_unlen = u59_unlen + 1; }
-                    syscall(SYS_WRITE, 2, u59_unptr, u59_unlen);
-                    # 6.6.10: this line prints ONLY for a site judged reachable (u59_skip == 0);
-                    # it read "(call site may be unreachable)", the v5.11.56 wording from before
-                    # the reachability filter existed. CHANGELOG [6.6.10]
-                    syscall(SYS_WRITE, 2, "' (reachable call site)\n", 24);
-                    undef_count = undef_count + 1;
-                    # 6.6.9: marked REPORTED only when it was — marking a dead-host reference
-                    # hid every later LIVE call of the same fn from the refusal. CHANGELOG [6.6.9]
-                    S64(_fnt_offsets + u59_uidx * 8, 0 - 2);
+    # v5.11.59: the reachability-filtered undefined-fn verdict (moved from before the patch loop),
+    # the same as x86's — with this backend's tail call `B rel26` (ftype 4) among the sites; a
+    # reachable undefined call exits 1 on both backends (runtime.cyr).
+    _dce_undef_check(S, &live, fcnt_pre, fnc, 1);
+    S64(S + 0x18FCD0, totvar);
+    return 0;
+}
+
+# The seed pass: every BL / B (4-byte stride) whose target is a fn start, from code outside every fn,
+# marks its target live. Like x86, this over-approximates (intra-fn B jumps that happen to target a
+# fn_start are kept alive — safe for DCE). 6.7.20 — only the gaps between the merged fn ranges are
+# read, up to the code's end `cp`, as on x86 (x86/fixup.cyr _fx_dce_seed): it read every word of
+# [0, acp), and under W^X acp is the 2 MB-aligned data base; without the merged ranges every word of
+# [0, cp) is read and asked. CHANGELOG [6.7.20]
+fn _a64_dce_seed(S, live, fnc, cp, acp): i64 {
+    _dce_seed_read = 0;
+    if (_dce_cv_base == 0) { return _a64_seed_scan(S, live, fnc, 0, cp, acp, 1); }
+    var lo = 0;
+    var k = 0;
+    while (k <= _dce_cv_n) {
+        var hi = _dce_gap_end(k, cp);
+        if (lo < hi) { _a64_seed_scan(S, live, fnc, lo, hi, acp, 0); }
+        lo = _dce_gap_next(k, lo);
+        k = k + 1;
+    }
+    return 0;
+}
+# The seed over the words that start in [lo, hi) on the 4-byte grid; `acp` bounds the read and the
+# target. `ask` = 1: whether a fn holds each site is asked (no merged ranges); 0: none does.
+fn _a64_seed_scan(S, live, fnc, lo, hi, acp, ask): i64 {
+    var scn = (lo + 3) & (0 - 4);
+    if (hi > scn) { _dce_seed_read = _dce_seed_read + (hi - scn); }
+    while (scn < hi && scn + 4 <= acp) {
+        var insn = load32(_codebuf_base + scn);
+        var op_hi = (insn >> 24) & 0xFF;
+        # BL (call): top 6 bits 100101; B (jump): 000101.
+        if ((op_hi & 0xFC) == 0x94 || (op_hi & 0xFC) == 0x14) {
+            var imm26 = insn & 0x3FFFFFF;
+            if (imm26 >= 0x2000000) { imm26 = imm26 - 0x4000000; }
+            var tgt = scn + imm26 * 4;
+            if (tgt >= 0 && tgt < acp) {
+                # v6.1.5: probe hoisted to common/runtime.cyr (_dce_hash_lookup), shared
+                # with the x86 backend (arch delta is only the BL/B scan above).
+                var fnhit = _dce_hash_lookup(S, tgt);
+                if (fnhit >= 0) {
+                    # Inside some fn: no root. Outside every fn → entry = ROOT — unless scn lies
+                    # in a redefined fn's losing body (6.7.14, runtime.cyr _dce_in_loser).
+                    var host = 0 - 1;
+                    if (ask == 1) { if (_dce_in_any_fn(S, scn, fnc) == 1) { host = 0; } }
+                    if (host == 0 - 1) { host = 0 - 1 - _dce_in_loser(scn); }
+                    if (host == 0 - 1) {
+                        store8(live + (fnhit >> 3), load8(live + (fnhit >> 3)) | (1 << (fnhit & 7)));
+                    }
                 }
             }
         }
-        u59_ufi = u59_ufi + 1;
+        scn = scn + 4;
     }
-    # Filtered-out (dead-host) refs above did NOT bump undef_count, so
-    # the refusal fires only on reachable undef refs, as on x86.
-    # v6.3.2: REACHABLE undefined-fn call → hard error by DEFAULT (was
-    # --strict-only). `--allow-undef` (`_allow_undef`) downgrades to a warning.
-    # Byte-identical wording with x86/fixup.cyr (cross-arch parity).
-    if (_allow_undef == 0 && undef_count > 0) {
-        syscall(SYS_WRITE, 2, "error: refusing to emit binary with ", 36);
-        PRNUM(undef_count);
-        syscall(SYS_WRITE, 2, " reachable undefined function(s) (pass --allow-undef to downgrade)\n", 67);
-        syscall(SYS_EXIT, 1);
-    }
-    S64(S + 0x18FCD0, totvar);
     return 0;
 }
 
@@ -658,8 +545,6 @@ fn EMITELF(S): i64 {
     if (_emit_fmt(S) == 2) { EMITMACHO_ARM64(S); return 0; }
     if (L64(S + 0x18FCA0) == 1) { EMITELF_KERNEL(S); return 0; }
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
-    var spos = GSPOS(S);
     # v6.3.12 (W^X): layout — mirror of x86 EMITELF_USER. aarch64 p_align is 64 KB
     # (0x10000), so the data file offset aligns to 64 KB; the 2 MB data vaddr is a
     # multiple of 64 KB, so p_vaddr ≡ p_offset (mod p_align). dbase MUST equal FIXUP's
@@ -685,35 +570,25 @@ fn EMITELF(S): i64 {
         dbase = _wx_data_vaddr(S, base + text_foff, cp);          # 2 MB-align vaddr
         if (_wx_dbase_frozen != 0) { dbase = _wx_dbase_frozen; }   # v6.6.3: match FIXUP's
     }
-    var filesz = data_foff + totvar + spos;
-    filesz = (filesz + 7) & (0 - 8);
-    var memsz = filesz + 4096;
+    # ⛔ 6.7.20: the file ends at the strings — the zero globals after them are memory only (p_memsz >
+    # p_filesz, zero-filled by the loader; runtime.cyr _gv_lay_part). CHANGELOG [6.7.20]
+    var filesz = (data_foff + _gv_fend + 7) & (0 - 8);
+    var memsz = ((data_foff + _gv_zend + 7) & (0 - 8)) + 4096;
 
     # Section header table — v5.11.34 mirror of v5.11.32 (x86 user) and
     # v5.11.30 (aarch64 kernel). Non-loaded metadata past PT_LOAD;
-    # 5-section ELF64 (NULL + .text + .rodata + .bss + .shstrtab).
+    # 6-section ELF64 (NULL + .text + .data + .rodata + .bss + .shstrtab, 6.7.20).
     # v6.1.8: PIE (--pie) → ET_DYN at base 0 (the loader/kernel ASLR-slides it);
     # the adrp/add codegen (via _pie_mode + FIXUP_ADRP_ADD) is PC-relative so it
     # runs at any base. Non-PIE keeps the fixed 0x400000 ET_EXEC layout, so it
     # stays byte-identical. Mirror of x86 EMITELF_USER. See CHANGELOG [6.1.8].
     # base / etype / text_foff / data_foff / dbase computed at the top (W^X-aware).
-    var text_addr = base + text_foff;
-    var text_size = cp;
-    var bss_foff = data_foff;
-    var bss_addr = dbase;
-    var bss_size = totvar;
-    var rod_foff = data_foff + totvar;
-    var rod_addr = dbase + totvar;
-    var rod_size = spos;
-    # .shstrtab: "\0.text\0.rodata\0.bss\0.shstrtab\0" = 30 bytes
-    var shstrtab_size = 30;
     var shstrtab_foff = filesz;
-    # ELF64 shdrs are 64 bytes each; align table to 8 bytes
-    var shdr_off = (shstrtab_foff + shstrtab_size + 7) & (0 - 8);
-    # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size — the 5×64
+    var shdr_off = shstrtab_foff + 40;   # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
+    # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size — the 6×64
     # section-header table sits past filesz, so a filesz-only check left a
     # ~370 B overrun window just under 16 MB. Mirror EMITELF_OBJ. See CHANGELOG.
-    _check_output_cap(S, shdr_off + 5 * 64);
+    _check_output_cap(S, shdr_off + 6 * 64, _gv_isz);
 
     var O = _output_base;
     var op = 0;
@@ -731,8 +606,8 @@ fn EMITELF(S): i64 {
     S64(O + op, shdr_off); op = op + 8;
     # e_flags=0, e_ehsize=64, e_phentsize=56, e_phnum
     S64(O + op, 0x0038004000000000); op = op + 8;
-    # e_phnum=nph, e_shentsize=64, e_shnum=5, e_shstrndx=4
-    S64(O + op, 0x0004000500400000 | nph); op = op + 8;
+    # e_phnum=nph, e_shentsize=64, e_shnum=6, e_shstrndx=5
+    S64(O + op, 0x0005000600400000 | nph); op = op + 8;
     if (wx == 1) {
         # v6.3.12 (W^X): two PT_LOADs — code R+X, data R+W+NX (p_align 64 KB).
         var tseg = text_foff + cp;
@@ -743,13 +618,12 @@ fn EMITELF(S): i64 {
         S64(O + op, tseg);       op = op + 8;            # p_filesz
         S64(O + op, tseg);       op = op + 8;            # p_memsz
         S64(O + op, 0x10000);    op = op + 8;            # p_align
-        var dseg = filesz - data_foff;
         S64(O + op, 0x0000000600000001); op = op + 8;   # PT_LOAD, p_flags=R|W
         S64(O + op, data_foff);  op = op + 8;            # p_offset
         S64(O + op, dbase);      op = op + 8;            # p_vaddr
         S64(O + op, dbase);      op = op + 8;            # p_paddr
-        S64(O + op, dseg);       op = op + 8;            # p_filesz
-        S64(O + op, dseg + 4096); op = op + 8;           # p_memsz
+        S64(O + op, filesz - data_foff); op = op + 8;    # p_filesz
+        S64(O + op, memsz - data_foff); op = op + 8;     # p_memsz (.bss + a 4 KB runtime tail)
         S64(O + op, 0x10000);    op = op + 8;            # p_align
     } else {
         # Single PT_LOAD RWX (7) — historical layout.
@@ -765,17 +639,10 @@ fn EMITELF(S): i64 {
     _wcopy(O + op, _codebuf_base, cp); op = op + cp;
     # v6.3.12 (W^X): pad to the 64 KB-aligned data file offset (inert when W^X off).
     op = _wzero_to(O, op, data_foff);
-    # Variable data
-    var bss_o = op;
-    _wzero(O + op, totvar); op = op + totvar;
-    # v5.11.64: overwrite static-init slots with their literal values
-    _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-    # String data
-    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
+    op = _data_file_part(S, O, op);   # .data + .rodata; .bss is past p_filesz (runtime.cyr)
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
-    op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
-      bss_addr, bss_foff, bss_size, shstrtab_foff);   # .shstrtab + 5 section headers (runtime.cyr)
+    op = _elf64_shdr_tail(O, op, base + text_foff, text_foff, cp, dbase, data_foff, shstrtab_foff);
     S64(S + 0x1903F8, op);
     return 0;
 }
@@ -790,37 +657,27 @@ fn EMITELF(S): i64 {
 # and .shstrtab sit after `filesz` as non-allocated metadata.
 fn EMITELF_KERNEL(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
-    var spos = GSPOS(S);
     var preamble_sz = 16;
-    var filesz = 120 + preamble_sz + cp + totvar + spos;
-    filesz = (filesz + 7) & (0 - 8);
-    var memsz = filesz + 65536;
+    # 6.7.20: the zero globals are past p_filesz (runtime.cyr _gv_lay_part); p_memsz — and the stack
+    # top the preamble sets from it — still ends 64 KB past the data area. CHANGELOG [6.7.20]
+    var dfoff = 120 + preamble_sz + cp;
+    var filesz = (dfoff + _gv_fend + 7) & (0 - 8);
+    var memsz = ((dfoff + _gv_zend + 7) & (0 - 8)) + 65536;
     var base = _kernel_load_base(S);   # v6.3.3 #5: settable load base (default 0x40000000)
     var entry = base + 120;
 
     # Section layout (loaded segment unchanged):
     #   .text     file 120                  addr base+120  size = preamble + cp
     #             (SP-setup MOVZ/MOVK chain is executable code so it lives in .text)
-    #   .bss      file 120+preamble+cp      addr base+...  size = totvar  (NOBITS)
-    #   .rodata   file 120+preamble+cp+totvar              size = spos
+    #   .data     file 120+preamble+cp      addr base+...  size = _gv_isz
+    #   .rodata   file 120+preamble+cp+_gv_isz             size = spos
+    #   .bss      past the file                            size = _gv_zend - _gv_zbss  (NOBITS)
     var text_foff = 120;
-    var text_addr = base + 120;
-    var text_size = preamble_sz + cp;
-    var bss_foff = 120 + preamble_sz + cp;
-    var bss_addr = base + bss_foff;
-    var bss_size = totvar;
-    var rod_foff = bss_foff + totvar;
-    var rod_addr = base + rod_foff;
-    var rod_size = spos;
-    # .shstrtab: "\0.text\0.rodata\0.bss\0.shstrtab\0" = 30 bytes
-    var shstrtab_size = 30;
     var shstrtab_foff = filesz;
-    # ELF64 shdrs are 64 bytes each; align table to 8 bytes
-    var shdr_off = (shstrtab_foff + shstrtab_size + 7) & (0 - 8);
+    var shdr_off = shstrtab_foff + 40;   # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
     # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size incl. the
-    # 5×64 section-header table past filesz. Mirror EMITELF_OBJ. See CHANGELOG.
-    _check_output_cap(S, shdr_off + 5 * 64);
+    # 6×64 section-header table past filesz. Mirror EMITELF_OBJ. See CHANGELOG.
+    _check_output_cap(S, shdr_off + 6 * 64, _gv_isz);
 
     var O = _output_base;
     var op = 0;
@@ -832,9 +689,9 @@ fn EMITELF_KERNEL(S): i64 {
     S64(O + op, 0x0000000000000040); op = op + 8;
     S64(O + op, shdr_off); op = op + 8;
     S64(O + op, 0x0038004000000000); op = op + 8;
-    # e_phnum=1, e_shentsize=64, e_shnum=5, e_shstrndx=4
-    # LE byte layout 56..63: 01 00 40 00 05 00 04 00
-    S64(O + op, 0x0004000500400001); op = op + 8;
+    # e_phnum=1, e_shentsize=64, e_shnum=6, e_shstrndx=5
+    # LE byte layout 56..63: 01 00 40 00 06 00 05 00
+    S64(O + op, 0x0005000600400001); op = op + 8;
     # Program header (56 bytes)
     S64(O + op, 0x0000000700000001); op = op + 8;
     S64(O + op, 0x0000000000000000); op = op + 8;
@@ -869,17 +726,10 @@ fn EMITELF_KERNEL(S): i64 {
     op = op + 4;
     # Code
     _wcopy(O + op, _codebuf_base, cp); op = op + cp;
-    # Variable data
-    var bss_o = op;
-    _wzero(O + op, totvar); op = op + totvar;
-    # v5.11.64: overwrite static-init slots with their literal values
-    _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-    # String data
-    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
+    op = _data_file_part(S, O, op);   # .data + .rodata; .bss is past p_filesz (runtime.cyr)
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
-    op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
-      bss_addr, bss_foff, bss_size, shstrtab_foff);   # .shstrtab + 5 section headers (runtime.cyr)
+    op = _elf64_shdr_tail(O, op, base + 120, text_foff, preamble_sz + cp, base + dfoff, dfoff, shstrtab_foff);
     S64(S + 0x1903F8, op);
     return 0;
 }

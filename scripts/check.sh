@@ -1495,6 +1495,16 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_data_vaddr_frozen.sh"
 # code becomes ud2, never a live address; the compacted kernel BOOTS under QEMU (exit 77 without it).
 _chk_gate "$ROOT/tests/gates/codegen/dce_kept_dead_calls.sh"
 _chk_gate "$ROOT/tests/gates/codegen/dce_kernel_compaction_boots.sh"
+# 6.7.20 (sakshi-filed): a zero-initialised global is memory only on every image writer — ELF p_memsz > p_filesz
+# (x86 / aarch64, W^X off, PIE, DCE, shared;, the three kernels), Mach-O vmsize > filesize, PE VirtualSize >
+# SizeOfRawData, object; a NOBITS .bss cyrld links; the issue's zbuf is no larger than nobuf; the probes run,
+# the kernels boot (exit 77 without qemu-aarch64 / wine / qemu-system).
+_chk_gate "$ROOT/tests/gates/codegen/zero_globals_memory_only.sh"
+# 6.7.20 (met): cyrld starts each module's .data 16-aligned — after a 1-byte .data the next module's i64 sat at
+# an odd address.
+_chk_gate "$ROOT/tests/gates/codegen/cyrld_module_data_aligned.sh"
+# 6.7.20 (met): an `object;` unit's >8-byte globals are 16-aligned in .data / .bss (the m128 pad an image has).
+_chk_gate "$ROOT/tests/gates/codegen/object_globals_m128_aligned.sh"
 
 # v6.6.3: a directive must reach EVERY per-target fork, and must not be INERT on any of them.
 # cyrius has seven forks of the entry point and each carries its OWN copy of the top-level
@@ -1621,6 +1631,10 @@ _chk_gate "$ROOT/tests/gates/codegen/dead_code_floor.sh"
 # binary search. Serial ratio rows (8x the fns under 10x) on x86 and aarch64, and an exactness row:
 # a call after a generic instance nested in a dead fn is still inside it.
 _chk_gate "$ROOT/tests/gates/codegen/dce_seed_pass_linear.sh"
+# 6.7.20 (refactor dce-seed-gaps) — the seed reads only the code outside every fn (the gaps between the merged
+# ranges, up to the code's end): it read all of [0, acp), the W^X data base — 2.1 MB for 20 KB of top-level code in
+# a self-compile. Counted (CYRIUS_DEBUG_PHASES=1's `read=`), x86 and aarch64, with a root in every gap.
+_chk_gate "$ROOT/tests/gates/codegen/dce_seed_reads_top_level.sh"
 # 6.7.18 (optimize) — the DCE propagation reaches every fn a live fn calls: it was a fixpoint capped at 512 rounds, and
 # a call chain defined callee-first needs a round per link, so a 700-deep chain's tail was noted unreachable and
 # CYRIUS_DCE=1 NOP-filled it (exit 132, not 188). A worklist now, each live body scanned once (x86 and aarch64).
@@ -3411,6 +3425,14 @@ _chk_gate "$ROOT/tests/gates/platform/tls13_key_share_scan_linear.sh"
 # programs/release), each byte-identical to the Python / shell script it replaced on a fixture input
 # (the goldens under tests/fixtures/helpers/golden were taken from the scripts before they went).
 _chk_gate "$ROOT/tests/gates/toolchain/dev_helpers_match_golden.sh"
+
+# 6.7.20 (refactor FIXUP-split) — every image writer refuses an image over the output cap through one check
+# (`_check_output_cap`, runtime.cyr) that names the code / data / strings split and the three largest vars:
+# x86 ELF, `shared;`, `object;`, `kernel;`, PE, x86 Mach-O, aarch64 ELF, aarch64 `kernel;`, arm64 Mach-O.
+_chk_gate "$ROOT/tests/gates/diagnostics/output_cap_names_the_split.sh"
+# 6.7.20 — a failed compile prints its errors, not FIXUP's dead-code notes (`N unreachable fns`, `N bytes of dead code
+# eliminated`): x86 ELF, PE, x86 Mach-O, aarch64 ELF, arm64 Mach-O, CYRIUS_DCE unset and 1.
+_chk_gate "$ROOT/tests/gates/diagnostics/dce_note_not_after_error.sh"
 
 # 6.7.0: a parallel run executes everything queued above, then reports (_chk_par_drain).
 _chk_par_drain

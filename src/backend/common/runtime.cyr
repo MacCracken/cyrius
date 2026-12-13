@@ -382,67 +382,108 @@ fn RECFIX(S, idx): i64 {
 # (the section-header table sits past the PT_LOAD filesz, so the arg is
 # shdr_off + shnum*shentsize, NOT filesz — a filesz-only check left a
 # ~370 B/ELF64 (~240 B/ELF32) window just under 16 MB; mirror EMITELF_OBJ)
-# BEFORE its first output_buf store. Mirrors EMITELF_USER's top-3-largest-vars
-# diagnostic (so the user learns which `var buf[N]` blew the budget). Exits 1
+# BEFORE its first output_buf store. Names the code / data / strings split and the three
+# largest vars (bote feedback item 4: so the user learns which `var buf[N]` blew the budget). Exits 1
 # on overflow; a no-op for in-cap output → byte-identical valid builds. Kernel
 # images (the AGNOS authorship goal + v6.2.x bare-metal) were exactly the
 # unguarded path. See CHANGELOG [6.1.35].
-fn _check_output_cap(S, filesz): i64 {
+# 6.7.20: every writer calls this — EMITELF_USER carried its own copy (the only one that named the
+# split), and EMITELF_SHARED / EMITELF_OBJ refused with one line that named nothing
+# ("error: .so output too large"). `data` is the bytes of globals the file holds (_gv_isz: a zero
+# global is memory only, _gv_lay_part), and the largest vars named are of those. CHANGELOG [6.7.20]
+fn _check_output_cap(S, filesz, data): i64 {
     if (filesz > _output_cap) {
         _ew("error: output too large (", 25);
         PRNUM(filesz);
         _ew("/", 1);
         PRNUM(_output_cap);
-        _ew(" bytes)", 7);
-        var vcount = GVCNT(S);
-        var top1_sz = 0; var top1_ix = 0 - 1;
-        var top2_sz = 0; var top2_ix = 0 - 1;
-        var top3_sz = 0; var top3_ix = 0 - 1;
-        var vi = 0;
-        while (vi < vcount) {
-            var vsz = L64(_vars_base + vi * 8);
-            if (vsz > top1_sz) {
-                top3_sz = top2_sz; top3_ix = top2_ix;
-                top2_sz = top1_sz; top2_ix = top1_ix;
-                top1_sz = vsz; top1_ix = vi;
-            } elif (vsz > top2_sz) {
-                top3_sz = top2_sz; top3_ix = top2_ix;
-                top2_sz = vsz; top2_ix = vi;
-            } elif (vsz > top3_sz) {
-                top3_sz = vsz; top3_ix = vi;
-            }
-            vi = vi + 1;
-        }
-        if (top1_ix >= 0) {
-            _ew("\n  largest vars:\n    ", 21);
-            PRNUM(top1_sz);
-            _ew(" bytes: ", 8);
-            var nptr = S + 0xEC00000 + L64(_varn_base + top1_ix * 8);
-            var nlen = 0;
-            while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
-            _ew(nptr, nlen);
-            if (top2_ix >= 0) {
-                _ew("\n    ", 5);
-                PRNUM(top2_sz);
-                _ew(" bytes: ", 8);
-                nptr = S + 0xEC00000 + L64(_varn_base + top2_ix * 8);
-                nlen = 0;
-                while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
-                _ew(nptr, nlen);
-            }
-            if (top3_ix >= 0) {
-                _ew("\n    ", 5);
-                PRNUM(top3_sz);
-                _ew(" bytes: ", 8);
-                nptr = S + 0xEC00000 + L64(_varn_base + top3_ix * 8);
-                nlen = 0;
-                while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
-                _ew(nptr, nlen);
-            }
-        }
+        _ew(" bytes)\n  code: ", 16);
+        PRNUM(GCP(S));
+        _ew(" data: ", 7);
+        PRNUM(data);
+        _ew(" strings: ", 10);
+        PRNUM(GSPOS(S));
+        _gv_largest_note(S, 1);
         _ew("\n  tip: heap-allocate large var buf[N] arrays (alloc(N) + pointer)\n", 67);
         _die(1);
     }
+    return 0;
+}
+
+# ⛔ 6.7.20 — THE MEMORY A GLOBAL TAKES IS BOUNDED, NOT ONLY ITS FILE BYTES. A zero global is memory only
+# (_gv_lay_part), so the output cap above no longer bounds the data area: with every global in the file, code and
+# globals over 2 GiB were a file over 1 GiB and refused there. `extent` is the bytes from the code's start to the
+# data area's memory end (the last zero global's end); with `pe` 1 it is the PE image's SizeOfImage. Refused over
+# 2 GiB - 1: x86 --pie and `shared;` code reaches its data through a rip-relative disp32 (+-2 GiB; _fx_rel32 keeps
+# the low 32 bits without a word), aarch64 --pie and arm64 Mach-O through ADRP (+-4 GiB), the multiboot1 kernel's
+# p_memsz is u32 — two 1.5 GB zero arrays built a --pie image that crashed. The same bound as one array's (`must
+# stay under 2 GiB`, _arr_size_ok). A PE image (and EFI, the same container) is refused over 0x77000000 bytes of
+# SizeOfImage: Windows 11 starts one of 0x77000000 and refuses one of 0x77001000 ("Access is denied"; measured on
+# real hardware — wine loads both), and VirtualSize / SizeOfImage are u32 (two 1.5 GB arrays wrapped .rdata's to
+# 205 MB). Nothing the file cap accepted is refused. Not after a failed compile (no image is written, and the
+# writers' cap is not reached either). CHANGELOG [6.7.20]
+fn _check_mem_cap(S, extent, pe): i64 {
+    if (_had_error == 1) { return 0; }
+    var lim = 0x7FFFFFFF;
+    if (pe == 1) { lim = 0x77000000; }
+    if (extent <= lim) { return 0; }
+    _ew("error: globals too large (", 26);
+    PRNUM(extent);
+    _ew("/", 1);
+    PRNUM(lim);
+    _ew(" bytes of memory)", 17);
+    if (pe == 1) {
+        _ew("\n  a PE image (SizeOfImage) must stay within 0x77000000 bytes, the largest Windows loads", 88);
+    } else {
+        _ew("\n  an image's code and globals must stay under 2 GiB", 52);
+    }
+    _gv_largest_note(S, 0);
+    _ew("\n  tip: heap-allocate large var buf[N] arrays (alloc(N) + pointer)\n", 67);
+    _die(1);
+    return 0;
+}
+
+# The `largest vars:` lines of a refused image: the three largest globals — with `file_only` 1 only the ones
+# the file holds bytes of (_check_output_cap: a zero global is not in the file), with 0 every global
+# (_check_mem_cap: every global takes memory). Prints nothing when no global has a size.
+fn _gv_largest_note(S, file_only): i64 {
+    var vcount = GVCNT(S);
+    var top1_sz = 0; var top1_ix = 0 - 1;
+    var top2_sz = 0; var top2_ix = 0 - 1;
+    var top3_sz = 0; var top3_ix = 0 - 1;
+    var vi = 0;
+    while (vi < vcount) {
+        var vsz = L64(_vars_base + vi * 8);
+        if (file_only == 1) { vsz = vsz * _gv_has_bytes(S, vi); }
+        if (vsz > top1_sz) {
+            top3_sz = top2_sz; top3_ix = top2_ix;
+            top2_sz = top1_sz; top2_ix = top1_ix;
+            top1_sz = vsz; top1_ix = vi;
+        } elif (vsz > top2_sz) {
+            top3_sz = top2_sz; top3_ix = top2_ix;
+            top2_sz = vsz; top2_ix = vi;
+        } elif (vsz > top3_sz) {
+            top3_sz = vsz; top3_ix = vi;
+        }
+        vi = vi + 1;
+    }
+    if (top1_ix < 0) { return 0; }
+    _ew("\n  largest vars:", 16);
+    _gv_size_line(S, top1_sz, top1_ix);
+    if (top2_ix >= 0) { _gv_size_line(S, top2_sz, top2_ix); }
+    if (top3_ix >= 0) { _gv_size_line(S, top3_sz, top3_ix); }
+    return 0;
+}
+
+# One `largest vars:` line: "\n    N bytes: name".
+fn _gv_size_line(S, sz, vi): i64 {
+    _ew("\n    ", 5);
+    PRNUM(sz);
+    _ew(" bytes: ", 8);
+    var nptr = S + 0xEC00000 + L64(_varn_base + vi * 8);
+    var nlen = 0;
+    while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
+    _ew(nptr, nlen);
     return 0;
 }
 
@@ -468,24 +509,40 @@ fn _elf64_shdr(O, op, nt, flags, addr, off, size, align): i64 {
     return op + 64;
 }
 
+# The data area's file part at O + op on a flat layout (_gv_lay_part): the globals the image holds bytes of
+# (zeroed, then their values: v5.11.64's static inits and 6.6.16's initializer lists), then the strings —
+# [0, _gv_fend). The gap and the zero globals after them are memory only. Returns op past the strings.
+# CHANGELOG [6.7.20]
+fn _data_file_part(S, O, op): i64 {
+    _wzero(O + op, _gv_isz);
+    _EMIT_GVAR_STATIC_INITS(S, O, op);
+    _wcopy(O + op + _gv_isz, S + 0x21A000, GSPOS(S));
+    return op + _gv_isz + GSPOS(S);
+}
+
 # The tail every ELF64 executable writer shares (x86 EMITELF_USER / EMITELF64_KERNEL, aarch64
-# EMITELF / EMITELF_KERNEL): the 30-byte .shstrtab "\0.text\0.rodata\0.bss\0.shstrtab\0" with its
-# 2-byte pad, then five section headers — NULL, .text, .rodata, .bss (NOBITS), .shstrtab — as
+# EMITELF / EMITELF_KERNEL): the 36-byte .shstrtab "\0.text\0.data\0.rodata\0.bss\0.shstrtab\0" with its
+# 4-byte pad, then six section headers — NULL, .text, .data, .rodata, .bss (NOBITS), .shstrtab — as
 # non-loaded metadata past the PT_LOAD filesz. `op` is the 8-aligned end of the loaded image, which
-# is `shstrtab_foff`; returns the offset past the table (the file size). The four writers carried
-# this as four identical copies. CHANGELOG [6.7.20]
-fn _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
-  bss_addr, bss_foff, bss_size, shstrtab_foff): i64 {
+# is `shstrtab_foff` (the table starts 40 bytes past it); returns the offset past the table (the file
+# size). The data area at `dbase` (file offset `dfoff`) is _gv_lay's: .data the globals the image holds
+# bytes of, .rodata the strings, .bss the zero globals past the file (6.7.20: .bss named every global,
+# and every global was in the file). The four writers carried this as four identical copies.
+# CHANGELOG [6.7.20]
+fn _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, dbase, dfoff, shstrtab_foff): i64 {
     S64(O + op, 0x2E00747865742E00);        # "\0.text\0."
-    S64(O + op + 8, 0x2E00617461646F72);    # "rodata\0."
-    S64(O + op + 16, 0x7368732E00737362);   # "bss\0.shs"
-    S64(O + op + 24, 0x0000006261747274);   # "trtab\0" + the pad to 8
-    op = op + 32;
+    S64(O + op + 8, 0x6F722E0061746164);    # "data\0.ro"
+    S64(O + op + 16, 0x73622E0061746164);   # "data\0.bs"
+    S64(O + op + 24, 0x72747368732E0073);   # "s\0.shstr"
+    S64(O + op + 32, 0x0000000000626174);   # "tab\0" + the pad to 8
+    op = op + 40;
     op = _elf64_shdr(O, op, 0, 0, 0, 0, 0, 0);
     op = _elf64_shdr(O, op, (1 << 32) | 1, 6, text_addr, text_foff, text_size, 4);    # PROGBITS, ALLOC|EXEC
-    op = _elf64_shdr(O, op, (1 << 32) | 7, 2, rod_addr, rod_foff, rod_size, 1);       # PROGBITS, ALLOC
-    op = _elf64_shdr(O, op, (8 << 32) | 15, 3, bss_addr, bss_foff, bss_size, 1);      # NOBITS, WRITE|ALLOC
-    op = _elf64_shdr(O, op, (3 << 32) | 20, 0, 0, shstrtab_foff, 30, 1);             # STRTAB
+    op = _elf64_shdr(O, op, (1 << 32) | 7, 3, dbase, dfoff, _gv_isz, 8);              # PROGBITS, WRITE|ALLOC
+    # .rodata: PROGBITS, ALLOC; .bss: NOBITS, WRITE|ALLOC
+    op = _elf64_shdr(O, op, (1 << 32) | 13, 2, dbase + _gv_isz, dfoff + _gv_isz, _gv_fend - _gv_isz, 1);
+    op = _elf64_shdr(O, op, (8 << 32) | 21, 3, dbase + _gv_zbss, dfoff + _gv_zbss, _gv_zend - _gv_zbss, 8);
+    op = _elf64_shdr(O, op, (3 << 32) | 26, 0, 0, shstrtab_foff, 36, 1);             # STRTAB
     return op;
 }
 
@@ -499,6 +556,261 @@ fn _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, 
 # (x86 E8/E9 + DECODE_LEN vs aarch64 BL/B fixed 4-byte), which stays inline
 # in each FIXUP. These two lookups read the same heap regions on both
 # arches, so they unify here. Logic-preserving — see CHANGELOG [6.1.5].
+
+# ⛔ 6.7.20 — A ZERO GLOBAL IS NOT IN THE FILE. The data area is laid out as
+#   [0, _gv_isz)          the globals the image holds bytes of (_gv_has_bytes), in declaration order
+#   [_gv_isz, _gv_fend)   the strings on a flat layout (+ a shared object's dynamic tables)
+#   [_gv_fend, _gv_zoff)  a zero gap (_gv_str_gap) after a flat layout's strings
+#   [_gv_zoff, _gv_zend)  the zero globals, in declaration order
+# and every writer ends the file at _gv_fend: the zero globals are memory only (ELF p_memsz > p_filesz,
+# Mach-O vmsize > filesize, PE VirtualSize > SizeOfRawData), which the loader zero-fills. The globals were
+# laid out in declaration order with the strings after them, and the writers put all of it in the file:
+# a `var buf: u8[65536];` added 65,536 zero bytes to the executable, and cycc's own 87,008-byte var
+# area held 1,866 non-zero bytes (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
+# The order of the globals in memory is not the language's (the guide promises the order they are
+# INITIALISED in, which is unchanged). Each global keeps its natural alignment (_GV_ALIGN) and, where
+# `m128` is 1 (x86), a >8-byte one its VA's 16-alignment from `va0` (FIXUP's m128 pad). CHANGELOG [6.7.20]
+var _gv_isz = 0;
+var _gv_fend = 0;
+var _gv_zoff = 0;
+var _gv_zbss = 0;   # where the first zero global starts (its alignment pad past _gv_zoff), or _gv_zend: .bss's start
+var _gv_zend = 0;
+var _gv_lead = 0;   # the offset of the first global the last _gv_lay_part placed (-1: none)
+
+# 1 when the image holds bytes of global vi: a static value (GVSI, written by _EMIT_GVAR_STATIC_INITS)
+# or an initializer blob (an array list, a constant struct literal: _gai_bake), even an all-zero one —
+# it keeps its place among the globals with a value, beside the ones declared around it. Every other
+# global is zero at program start, and the native layouts put it past the file
+# (_gv_lay_part). CHANGELOG [6.7.20]
+fn _gv_has_bytes(S, vi): i64 {
+    if (GVSI(S, vi) != 0) { return 1; }
+    if (GVGAI(S, vi) != 0) { return 1; }
+    return 0;
+}
+
+# The globals of one kind (`has` = _gv_has_bytes) from offset `off`, in declaration order: each one's
+# offset into _vgoff_base (the stable gvar_byte_off mirror the EMIT_* paths and GVOFF read) and, when
+# `pfx` != 0, into the x86 patch walk's scratch. Returns the end of the last one.
+fn _gv_lay_part(S, off, has, va0, m128, pfx): i64 {
+    var vcnt = GVCNT(S);
+    var vi = 0;
+    _gv_lead = 0 - 1;
+    while (vi < vcnt) {
+        if (_gv_has_bytes(S, vi) == has) {
+            var vsize = L64(_vars_base + vi * 8);
+            off = _GV_ALIGN(off, vsize);
+            if (m128 == 1) {
+                if (vsize > 8) { off = off + ((0 - (va0 + off)) & 15); }
+            }
+            if (_gv_lead < 0) { _gv_lead = off; }
+            if (pfx != 0) { S64(pfx + vi * 8, off); }
+            S64(_vgoff_base + vi * 8, off);
+            off = off + vsize;
+        }
+        vi = vi + 1;
+    }
+    return off;
+}
+
+# The globals the image holds bytes of, from offset 0; sets and returns _gv_isz.
+fn _gv_lay_init(S, va0, m128, pfx): i64 {
+    _gv_isz = _gv_lay_part(S, 0, 1, va0, m128, pfx);
+    return _gv_isz;
+}
+
+# The bytes of zero after a flat layout's strings, before the first zero global (memory only, like it): the
+# strings were the data area's end, followed by the file's pad and p_memsz's 4 KB tail, so a header read off
+# the end of the last literal read 0 — inline_str_value.sh D22a pins it (6.7.14's D22 (b): `var H = gt;`, an
+# inline Str global's first word, then `str_len(H)` is 0). 16 covers a 16-byte header laid over the last
+# literal. CHANGELOG [6.7.20]
+fn _gv_str_gap(): i64 { return 16; }
+
+# The zero globals, `gap` bytes past the file part's end `fend` (>= _gv_isz); sets _gv_fend / _gv_zoff /
+# _gv_zend and returns the globals' bytes (the data size FIXUP stores for the messages: _warn_large_static,
+# _check_output_cap's callers) — not the pad before the first zero one, which depends on where the strings
+# end, so every target reports the same figure.
+fn _gv_lay_zero(S, fend, gap, va0, m128, pfx): i64 {
+    _gv_fend = fend;
+    _gv_zoff = fend + gap;
+    _gv_zend = _gv_lay_part(S, _gv_zoff, 0, va0, m128, pfx);
+    if (_gv_lead < 0) { _gv_zbss = _gv_zend; return _gv_isz; }
+    _gv_zbss = _gv_lead;
+    return _gv_isz + _gv_zend - _gv_lead;
+}
+
+# The section-relative layout: the aarch64 FIXUP's on every target (`m128` 0) and the x86 FIXUP's for an
+# `object;` unit (`m128` 1: a >8-byte global is 16-aligned within .data / .bss, both sh_addralign 16 —
+# 6.7.20, it was 8 and an SSE m128 operand on an object's array could sit at 8 mod 16). The zero globals
+# start 16-aligned, `gap` bytes past the file part — the globals with a value and `sp` bytes of strings
+# (aarch64 ELF; 0 on arm64 Mach-O, whose strings are in __TEXT, and in an object, whose strings are
+# .rodata), so an object's .bss offsets keep each global's alignment against the section's start. Summed
+# flat (6.6.13), a `u8[363]` left every later i64 misaligned and ldaxr/stlxr on it raised SIGBUS (Pi 4,
+# Apple M5). CHANGELOG [6.7.20]
+fn _gv_layout(S, sp, gap, m128): i64 {
+    _gv_lay_init(S, 0, m128, 0);
+    var fend = _gv_isz + sp;
+    return _gv_lay_zero(S, fend, ((fend + 15) & (0 - 16)) - fend + gap, 0, m128, 0);
+}
+
+# The dead-code pass's fn_start → fi+1 table at _fnt_starthash, built once per FIXUP before either
+# scan (v5.10.41: it replaced two O(N²) linear scans, each of which walked every fn per E8/E9 match).
+# `_fnt_hash_mask + 1` slots × 4 B (fi+1, 0 = empty), two slots per fn since v6.5.51 so the load stays
+# <= 0.5 — both DYNAMIC: the fixed 16 KB at 0x114000 (4096 slots, ending at 0x118000, below var_noffs at
+# 0x11A000) holds the first 2048 fns, then _fnt_grow re-allocs it off-heap. Hash: golden-ratio multiply,
+# shift down, mask. Knuth multiplicative constant 0x9E3779B97F4A7C15 = floor(2^64 / phi); load <= 0.5
+# → avg <2 probes. The explicit per-slot reset is required: _HEAP_INIT_SCRATCH does not zero the table.
+# The x86 and aarch64 FIXUPs carried it as two copies. CHANGELOG [6.7.20]
+fn _dce_hash_build(fnc): i64 {
+    var i = 0;
+    # v6.5.51: bound by the HASH SIZE, not the array cap. They were equal until the
+    # hash went to 2 slots per entry; `< _fnt_cap` cleared only half the table and
+    # left stale start-hash entries behind, which is a wrong-fn lookup, not a slowdown.
+    while (i <= _fnt_hash_mask) {
+        store32(_fnt_starthash + i * 4, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < fnc) {
+        var s = L64(_fnt_offsets + i * 8);
+        if (s >= 0) {
+            var slot = ((s * 0x9E3779B97F4A7C15) >> 16) & _fnt_hash_mask;
+            while (load32(_fnt_starthash + slot * 4) != 0) {
+                slot = (slot + 1) & _fnt_hash_mask;
+            }
+            store32(_fnt_starthash + slot * 4, i + 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Type-3 address-of fixups are dead-code roots: fn pointers can dispatch indirectly in ways the
+# static call graph misses. `live` is the FIXUP's reachability bitmap; fcnt the table's entries.
+# Shared by the x86 and aarch64 FIXUPs (two copies until 6.7.20).
+fn _dce_t3_roots(live, fcnt): i64 {
+    var i = 0;
+    while (i < fcnt) {
+        var r = L64(_fixup_base + i * 16 + 8);
+        if ((r >> 56) == 3) {
+            var t3idx = r & 0x00FFFFFFFFFFFFFF;
+            # v6.5.46: 131072, matching the fn-table ceiling v6.5.40 raised it to. At 32768 an
+            # ADDRESS-TAKEN fn above that index was never seeded as a DCE root, so DCE decided it
+            # was dead and NOP-filled it — and the only reference to it is a pointer, which no
+            # reachability walk can follow back. That is unsound, not merely conservative.
+            if (t3idx < 131072) {
+                store8(live + (t3idx >> 3), load8(live + (t3idx >> 3)) | (1 << (t3idx & 7)));
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The fns with a body that `live` does not mark.
+fn _dce_dead_count(live, fnc): i64 {
+    var n = 0;
+    var fi = 0;
+    while (fi < fnc) {
+        if (L64(_fnt_offsets + fi * 8) >= 0) {
+            if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) { n = n + 1; }
+        }
+        fi = fi + 1;
+    }
+    return n;
+}
+# The `note: N unreachable fns (B bytes ...)` line both FIXUPs print after their sweep (`a64` = 1
+# from the aarch64 one): `why` is _dce_compact_why's answer, `nbytes` the bytes the sweep covers.
+# v5.11.45: the per-fn name list (`  dead: name`) only under CYRIUS_DCE_VERBOSE=1 — it is dominated
+# by mode-dispatched false positives (TS_*, _macho_*, ir_*, aarch64-only), not safe to remove.
+# Shared since 6.7.20 (two copies). ⚠ 6.7.20 — NOT AFTER A FAILED COMPILE: the build writes no image, so
+# "set CYRIUS_DCE=1 to eliminate" offered nothing, and the count was the error's: the body of a fn whose
+# header an error cut (`fn m( { return d(); }`) is never compiled, so `d` read "unreachable". Printed
+# under the error, it read as one more diagnostic of the failed build. CHANGELOG [6.7.20]
+fn _dce_dead_note(S, a64, why, nbytes, dce_enabled, dce_verbose, live, fnc): i64 {
+    if (_had_error == 1) { return 0; }
+    var dead = _dce_dead_count(live, fnc);
+    if (dead == 0) { return 0; }
+    _ew("note: ", 6);
+    PRNUM(dead);
+    _ew(" unreachable fns (", 18);
+    PRNUM(nbytes);
+    if (dce_enabled == 1) { _dce_nop_tail(S, a64, why, nbytes); }
+    else { _dce_hint_tail(S, a64, why); }
+    if (dce_verbose == 1) {
+        var fi = 0;
+        while (fi < fnc) {
+            if (L64(_fnt_offsets + fi * 8) >= 0) {
+                if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) {
+                    _ew("  dead: ", 8);
+                    PRSTR(S + 0xEC00000 + L64(_fnt_names + fi * 8));
+                    _ew("\n", 1);
+                }
+            }
+            fi = fi + 1;
+        }
+    }
+    return 0;
+}
+
+# v5.11.59 — THE REACHABLE-UNDEFINED VERDICT, after the dead-code pass: for each undefined fn's
+# fixup (a call, an address, and on aarch64 (`a64` = 1) its tail call `B rel26`, ftype 4 — on x86
+# ftype 4 is the PE IAT), the warning is skipped when the host fn whose [start, end) holds the site
+# is dead (the `vec_get`-from-dead-`vec_find` class from iron-boot papercut Item 3); top-level code
+# (no host) is always live. v6.3.2: a REACHABLE one is a hard error by DEFAULT (was --strict-only
+# since v5.4.19); `--allow-undef` (`_allow_undef`) downgrades it to a warning. Dead-host refs never
+# count. 6.6.9: aarch64's tail calls were missing, so `return nosuchfn(x)` built rc 0 and died
+# SIGILL at run time. The two FIXUPs carried it as two copies until 6.7.20. Returns the count.
+fn _dce_undef_check(S, live, fcnt, fnc, a64): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < fcnt) {
+        var coff = L64(_fixup_base + i * 16);
+        var raw = L64(_fixup_base + i * 16 + 8);
+        var ft = raw >> 56;
+        var idx = raw & 0x00FFFFFFFFFFFFFF;
+        # v6.5.72: a CP of -1 marks a call site inside a function body that dead-code
+        # ELIMINATION removed. It cannot be a reachable undefined call — the code containing it
+        # does not exist any more — and without this the host lookup below fails to place it,
+        # counts it as reachable, and turns a warning into a hard error. Measured: 186 of 301
+        # corpus programs stopped compiling under `CYRIUS_DCE=1` for exactly this reason.
+        if (coff >= 0) {
+            var kind = 0;
+            if (ft == 2 || ft == 3) { kind = 1; }
+            if (a64 == 1 && ft == 4) { kind = 1; }
+            if (kind == 1) {
+                if (L64(_fnt_offsets + idx * 8) == 0 - 1) { n = n + _dce_undef_site(S, live, coff, idx, fnc); }
+            }
+        }
+        i = i + 1;
+    }
+    if (_allow_undef == 0 && n > 0) {
+        _ew("error: refusing to emit binary with ", 36);
+        PRNUM(n);
+        _ew(" reachable undefined function(s) (pass --allow-undef to downgrade)\n", 67);
+        _die(1);
+    }
+    return n;
+}
+# One undefined fn idx's site at coff: 1 when it is reachable and so warned. Marked REPORTED (-2)
+# only when it was — 6.6.9: marking a dead-host reference too hid every later reachable call of the
+# same fn: `var x = nope(2)` in main built rc 0 whenever a dead fn above it also called nope().
+# 6.6.10: the line reads "(reachable call site)"; it said "(call site may be unreachable)", the
+# v5.11.56 wording from before the reachability filter existed.
+fn _dce_undef_site(S, live, coff, idx, fnc): i64 {
+    var host = _dce_host_fn(S, coff, fnc);   # v6.1.5: the shared host scan
+    if (host >= 0) {
+        if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }
+    }
+    var noff = _fn_src_name(S, idx, L64(_fnt_names + idx * 8));   # 6.7.14: `S.nope`
+    _ew("warning: undefined function '", 29);
+    var np = S + 0xEC00000 + noff;
+    var nl = 0;
+    while (load8(np + nl) != 0) { nl = nl + 1; }
+    _ew(np, nl);
+    _ew("' (reachable call site)\n", 24);
+    S64(_fnt_offsets + idx * 8, 0 - 2);
+    return 1;
+}
 
 # fn_start → fn-index lookup over the 8192-slot open-addressing hash at
 # S+0x114000 (built once per FIXUP before the DCE byte-scan). Knuth
@@ -691,6 +1003,23 @@ fn _dce_cover_build(S, fnc): i64 {
     _dce_ls_sort(_dce_cv_base, n);
     _dce_cv_n = _dce_cover_merge(_dce_cv_base, n);
     return 0;
+}
+# THE GAPS: the code outside every fn is [0, start of range 0), [end of range k - 1, start of range k),
+# ..., [end of the last range, end) — what the seed passes read (6.7.20). `_dce_gap_end(k, end)` is where
+# gap k ends (range k's start, or `end` past the last range; never past `end`); `_dce_gap_next(k, lo)`
+# where gap k + 1 starts (range k's end, never below lo). k runs 0 .. _dce_cv_n.
+var _dce_seed_read = 0;   # the bytes the last seed pass read (CYRIUS_DEBUG_PHASES=1's `[dce] .. seed done read=`)
+fn _dce_gap_end(k, end): i64 {
+    if (k >= _dce_cv_n) { return end; }
+    var s = L64(_dce_cv_base + k * 8) >> 32;
+    if (s > end) { return end; }
+    return s;
+}
+fn _dce_gap_next(k, lo): i64 {
+    if (k >= _dce_cv_n) { return lo; }
+    var e = L64(_dce_cv_base + k * 8) & 0xFFFFFFFF;
+    if (e > lo) { return e; }
+    return lo;
 }
 # Merges n sorted packed ranges at b in place into disjoint ones; returns their count.
 fn _dce_cover_merge(b, n): i64 {

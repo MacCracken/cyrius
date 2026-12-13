@@ -27,29 +27,37 @@ include "lib/fnptr.cyr"
 include "lib/assert.cyr"
 
 # ---- globals: one array per width, each followed by a canary ----
+# 6.7.20: the canaries are zero globals given their values at run time (globals_every_width): a global
+# with a value is laid out before the strings and a zero one after them, so a canary declared with a
+# value would not follow its array (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
 var G_U8: u8[5];
-var G_U8_CAN = 0x5A5A5A5A5A5A5A5A;
+var G_U8_CAN = 0;
 var G_I8: i8[5];
-var G_I8_CAN = 0x1111111111111111;
+var G_I8_CAN = 0;
 var G_U16: u16[3];
-var G_U16_CAN = 0x2222222222222222;
+var G_U16_CAN = 0;
 var G_I16: i16[3];
-var G_I16_CAN = 0x3333333333333333;
+var G_I16_CAN = 0;
 # A 12-byte array is followed by 4 bytes of padding before an i64 (6.6.13: globals start at
 # their natural alignment), so an i32 canary sits directly after it, at +12, where an 8-byte
 # store to element [2] still lands; the i64 canary stays after that.
 var G_U32: u32[3];
-var G_U32_CAN32: i32 = 0x44444444;
-var G_U32_CAN = 0x4444444444444444;
+var G_U32_CAN32: i32 = 0;
+var G_U32_CAN = 0;
 var G_I32: i32[3];
-var G_I32_CAN32: i32 = 0x55555555;
-var G_I32_CAN = 0x5555555555555555;
+var G_I32_CAN32: i32 = 0;
+var G_I32_CAN = 0;
 var G_I64: i64[4];
-var G_I64_CAN = 0x6666666666666666;
+var G_I64_CAN = 0;
 var G_U64: u64[2];
-var G_U64_CAN = 0x7777777777777777;
+var G_U64_CAN = 0;
 
 fn globals_every_width(): i64 {
+    G_U8_CAN = 0x5A5A5A5A5A5A5A5A; G_I8_CAN = 0x1111111111111111;
+    G_U16_CAN = 0x2222222222222222; G_I16_CAN = 0x3333333333333333;
+    G_U32_CAN32 = 0x44444444; G_U32_CAN = 0x4444444444444444;
+    G_I32_CAN32 = 0x55555555; G_I32_CAN = 0x5555555555555555;
+    G_I64_CAN = 0x6666666666666666; G_U64_CAN = 0x7777777777777777;
     var i = 0;
     while (i < 5) { G_U8[i] = 250 + i; G_I8[i] = 0 - 1 - i; i = i + 1; }
     assert_eq(G_U8[0], 250, "global u8: element 0");

@@ -1,0 +1,88 @@
+# globals_zero_memory_only.tcyr — 6.7.20: a zero-initialised global is memory only, on every target.
+#
+# The native writers laid the globals out in declaration order with the strings after them and put all
+# of it in the file, so every byte of a `var buf: u8[65536];` was a zero byte in the executable
+# (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). Now the globals with a value
+# (a static constant, a float, an initializer list, a constant struct literal) come first, then the
+# strings, then the zero globals, past the file's end: ELF p_memsz > p_filesz, Mach-O vmsize >
+# filesize, PE VirtualSize > SizeOfRawData; the loader zero-fills them. The order the globals are
+# INITIALISED in is unchanged. This row runs the shapes on each target: the zero globals read zero
+# (before and after a write), the globals with a value declared among and after them keep it, the
+# strings still read right, and every global keeps its alignment. The file sizes are gated by
+# tests/gates/codegen/zero_globals_memory_only.sh.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+struct ZgPt { a; b; }
+var zg_buf: u8[65536];
+var zg_s1: i64 = 0x1122334455667788;
+var zg_z2: i64 = 0;
+var zg_s2: i32 = 70000;
+var zg_z3: u8[3];
+var zg_s3: u8 = 200;
+var zg_s4: f64 = 2.5;
+var zg_z4 = 0;
+var zg_s5[24] = {1, 2, 3};
+var zg_z5[40] = {0, 0, 0};
+var zg_s6: u16 = 0xBEEF;
+var zg_z6: i64[4];
+var zg_s7 = ZgPt { 5, 6 };
+var zg_z7: u8 = 0;
+var zg_s8: u8 = 7;
+var zg_big: u8[1048576];
+var zg_tail: i64 = 77;
+var zg_run = 1;
+
+# The OR of p[0, n): 0 for a zero area. Whole words, then the bytes past the last one (a byte loop over
+# 1 MiB took minutes under cxvm).
+fn zg_sum(p, n): i64 {
+    var t = 0;
+    var i = 0;
+    while (i + 8 <= n) { t = t | load64(p + i); i = i + 8; }
+    while (i < n) { t = t | load8(p + i); i = i + 1; }
+    return t;
+}
+
+fn zg_rows(): i64 {
+    test_group("zero globals read zero");
+    assert_eq(zg_sum(&zg_buf, 65536), 0, "a 64 KiB zero buffer");
+    assert_eq(zg_z2, 0, "a zero i64");
+    assert_eq(zg_sum(&zg_z3, 3), 0, "a zero u8[3]");
+    assert_eq(zg_z4, 0, "`var x = 0;`");
+    assert_eq(zg_sum(&zg_z5, 40), 0, "an all-zero initializer list");
+    assert_eq(zg_sum(&zg_z6, 32), 0, "a zero i64[4]");
+    assert_eq(zg_z7, 0, "a zero u8");
+    assert_eq(zg_sum(&zg_big, 1048576), 0, "a 1 MiB zero buffer");
+
+    test_group("the globals with a value keep it");
+    assert_eq(zg_s1, 0x1122334455667788, "i64 after a zero buffer");
+    assert_eq(zg_s2, 70000, "i32");
+    assert_eq(zg_s3, 200, "u8 after a zero u8[3]");
+    assert_eq(f64_to(zg_s4 * 10.0), 25, "f64");
+    assert_eq(load8(&zg_s5), 1, "a list's first byte");
+    assert_eq(load8(&zg_s5 + 2), 3, "a list's third byte");
+    assert_eq(load8(&zg_s5 + 3), 0, "past the list");
+    assert_eq(zg_s6, 0xBEEF, "u16");
+    assert_eq(zg_s7.a * 10 + zg_s7.b, 56, "a constant struct literal");
+    assert_eq(zg_s8, 7, "u8 after a zero u8");
+    assert_eq(zg_tail, 77, "i64 after a 1 MiB zero buffer");
+    assert_eq(zg_run, 1, "the last global");
+
+    test_group("writes land, alignment holds");
+    store8(&zg_buf + 65535, 9);
+    store8(&zg_big + 1048575, 11);
+    zg_z2 = 5;
+    assert_eq(load8(&zg_buf + 65535) + load8(&zg_big + 1048575) + zg_z2, 25, "the last bytes and a scalar");
+    assert_eq(zg_s1, 0x1122334455667788, "the neighbour of a written zero global");
+    assert_eq(zg_tail, 77, "the global after a written 1 MiB buffer");
+    assert_eq((&zg_buf | &zg_z2 | &zg_z6 | &zg_big | &zg_s1 | &zg_tail) & 7, 0, "8-aligned");
+    assert_eq(&zg_s2 & 3, 0, "an i32 4-aligned");
+    assert_eq(&zg_s6 & 1, 0, "a u16 2-aligned");
+    var s = "a string after the globals with a value";
+    assert_eq(load8(s), 97, "a string's first byte");
+    assert_eq(load8(s + 38), 101, "a string's last byte");
+    return 0;
+}
+zg_rows();
+var r = assert_summary();

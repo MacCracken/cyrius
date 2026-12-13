@@ -24,6 +24,8 @@
 #     the first strings. The m128 pad before a >8-byte global re-synchronises the two sums, so
 #     the tail is an i64/u8/i64 run AFTER the last array, and the literal checked is the first
 #     one in the compile unit — it is declared above the includes for exactly that reason.
+#     (6.7.20: `_pe_layout` lays the globals out through FIXUP's own fns, runtime.cyr _gv_lay_*,
+#     and the strings follow the globals with a value — the zero ones come after the strings.)
 #
 # Every alignment row is asserted BEFORE any atomic runs: on a broken compiler the atomics
 # kill the process on aarch64, and the FAIL lines above the fault say which global it was.
@@ -41,15 +43,20 @@ struct GaI3 { a: i32; b: i32; c: i32; }
 # Each odd shape is followed by an i64 holding a distinct sentinel. Every narrow global is
 # initialised NON-zero (a zero-initialised narrow global is replayed through a different,
 # separately tracked store path).
+# 6.7.20: the four sentinels after the zero arrays are zero globals given their values at run time
+# (below): a global with a value is laid out before the strings and a zero one after them, so a
+# sentinel declared with a value would not follow its array (issues/2026-12-07-zero-initialised-
+# globals-are-written-into-the-file.md). The arrays and the sentinels are the zero run; the narrow
+# scalars and the rest, which have values, the other.
 var GA_HEAD = 0x0101010101010101;
 var GA_U8_3: u8[3];
-var GA_L1 = 0x1111111111111111;
+var GA_L1 = 0;
 var GA_U8_363: u8[363];
-var GA_L2 = 0x2222222222222222;
+var GA_L2 = 0;
 var GA_I16_3: i16[3];
-var GA_L3 = 0x3333333333333333;
+var GA_L3 = 0;
 var GA_I32_3: i32[3];
-var GA_L4 = 0x4444444444444444;
+var GA_L4 = 0;
 var GA_N8: u8 = 0x5A;
 var GA_L5 = 0x5555555555555555;
 var GA_N32: i32 = 0x1234567;
@@ -87,6 +94,7 @@ var GA_Z64A = 0x1A1A1A1A1A1A1A1A;
 var GA_Z8: u8 = 0x2B;
 var GA_Z64B = 0x3C3C3C3C3C3C3C3C;
 
+GA_L1 = 0x1111111111111111; GA_L2 = 0x2222222222222222; GA_L3 = 0x3333333333333333; GA_L4 = 0x4444444444444444;
 test_group("an i64 after every odd-sized global is 8-aligned");
 assert_eq(&GA_HEAD % 8, 0, "the first i64");
 assert_eq(&GA_L1 % 8, 0, "after u8[3]");

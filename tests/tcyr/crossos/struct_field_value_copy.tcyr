@@ -247,8 +247,12 @@ var GCT = HT12 { 1, 2, 3, 7, 8 };
 var GCT12: T12 = GCT.t;
 # 6.6.13: globals start at their natural alignment, so the i64 after a 12-byte global sits at
 # +16 and a 16-byte over-copy would land in padding. The i32 guard packs at +12, directly after.
-var GCT12_G: i32 = 0x5A5A5A5A;
-var GCT12_C = 0x5A5A5A5A5A5A5A5A;
+# 6.7.20: the guards are zero globals, as GCT12 is (a computed initializer): a global with a value
+# is laid out before the strings, a zero one after them, so a 0x5A guard would not sit after it
+# (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). An over-copy writes
+# the source's next field (7) into the guard.
+var GCT12_G: i32 = 0;
+var GCT12_C = 0;
 # 6.7.11 (issues/archived/2026-10-12-struct-global-init-from-field-through-pointer-faults.md): a copy-init from a
 # field reached through a POINTER — a `*T` global's field, wrapped, a `: *T` call's field, a field through a
 # `*T` field, 24 and 12 B. Each held the field's FIRST WORD in one pointer-mode slot and SIGSEGV'd at the
@@ -265,8 +269,8 @@ var GXC: Pt = gzb().v;
 var GXV: Pt = GZV.p.v;
 var GXQ: Q = GZR.q;
 var GXT: T12 = GZT.t;
-var GXT_G: i32 = 0x5A5A5A5A;
-var GXT_C = 0x5A5A5A5A5A5A5A5A;
+var GXT_G: i32 = 0;   # zero guards, as GCT12_G (6.7.20)
+var GXT_C = 0;
 
 test_group("a struct-typed field passed as a by-value struct argument (6.6.12)");
 assert_eq(fa_local(), 34, "from a local's field (was SIGSEGV)");
@@ -294,9 +298,9 @@ assert_eq(GCC.x * 10 + GCC.y, 34, "var GCC: Pt = GFO.b.v; a two-level chain");
 assert_eq(GCQ.a + GCQ.b * 10 + GCQ.c * 100, 321, "var GCQ: Q = GFQ.q; 24 B");
 assert_eq(GCT12.a + GCT12.b * 10 + GCT12.c * 100, 321, "a 12 B struct from a field");
 assert_eq(&GCT12_G - &GCT12, 12, "... the i32 guard sits directly after the 12-byte global");
-assert_eq(GCT12_G, 0x5A5A5A5A, "... copied byte-exact: the global after it is untouched");
-assert_eq(GCT12_C, 0x5A5A5A5A5A5A5A5A, "... and the i64 after that");
-assert_eq(&GCB - &GCA, 16, "GCB owns its 16 bytes");
+assert_eq(GCT12_G, 0, "... copied byte-exact: the global after it is untouched");
+assert_eq(GCT12_C, 0, "... and the i64 after that");
+assert_eq(&GCF - &GCB, 16, "GCB owns its 16 bytes");   # GCF: the next computed (zero) global (6.7.20)
 GCA.x = 9; GFA.v.y = 8;
 assert_eq(GCB.x * 10 + GCB.y + GCF.x * 1000 + GCF.y * 100, 3434, "independent: a later write to the source does not show");
 var GPA: Pt = GCA;
@@ -413,8 +417,8 @@ assert_eq(GXV.x * 10 + GXV.y, 34, "var G: Pt = VV.p.v; through a *Box field");
 assert_eq(GXQ.a + GXQ.b * 10 + GXQ.c * 100, 321, "var G: Q = R.q; 24 B through a *RQ global");
 assert_eq(GXT.a + GXT.b * 10 + GXT.c * 100, 321, "var G: T12 = T.t; 12 B through a *HT12 global");
 assert_eq(&GXT_G - &GXT, 12, "... the i32 guard sits directly after the 12-byte global");
-assert_eq(GXT_G, 0x5A5A5A5A, "... copied byte-exact: the global after it is untouched");
-assert_eq(GXT_C, 0x5A5A5A5A5A5A5A5A, "... and the i64 after that");
+assert_eq(GXT_G, 0, "... copied byte-exact: the global after it is untouched");
+assert_eq(GXT_C, 0, "... and the i64 after that");
 GXP.x = 0;
 assert_eq(GFA.v.x, 3, "GXP owns its bytes: a write to it does not reach the source");
 # after the first statement (PARSE_VAR's top-level arm)

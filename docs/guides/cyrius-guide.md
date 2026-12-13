@@ -1287,10 +1287,26 @@ So `var a: u8[363]; var lock = 0;` puts `lock` at `&a + 368`, not `&a + 363`, an
 size: the global after a `u8[363]`, a narrow scalar, an `i32[3]` or a 12-byte struct was
 misaligned, and the first atomic on it (`ldaxr`/`stlxr`) died with SIGBUS on a Raspberry Pi 4
 and on Apple Silicon (x86 tolerated it). Adjacent narrow globals stay **packed**
-(`var a: u8; var b: u8;` puts `b` at `&a + 1`), on purpose: an atomic needs only natural
+(`var a: u8 = 0; var b: u8 = 0;` puts `b` at `&a + 1`), on purpose: an atomic needs only natural
 alignment, and a store wider than its global still lands on the neighbour, where a test can
 see it, instead of vanishing into padding. Do not reach a global by adding an offset to the
 address of the one declared before it; the gap between them is the compiler's.
+
+**A zero global costs memory, not file bytes** (6.7.20). The globals are laid out in two runs, each
+in declaration order: first the ones the image holds a value for (`var n = 5;`, `var x: f64 = 2.5;`,
+`var t[4] = {1, 2};`, `var p = P { 1, 2 };`), then the strings, then every other global — `var
+buf: u8[65536];`, `var n = 0;`, `var g = f();` (zero until its initializer runs) — past the end of
+the file. The loader zero-fills them (ELF `p_memsz` > `p_filesz`, Mach-O `vmsize` > `filesize`, PE
+`VirtualSize` > `SizeOfRawData`; an `object;` unit's are a NOBITS `.bss`), so a 64 KiB zero buffer
+no longer adds 64 KiB to the executable, and a zero global larger than the 1 GiB output cap builds.
+The memory is bounded instead: an image whose code and globals reach 2 GiB is refused (`globals too
+large (N/2147483647 bytes of memory)`, naming the three largest globals) — x86 `--pie` and `shared;`
+code reaches its globals through a 32-bit displacement. A PE or EFI image is refused over a
+`SizeOfImage` of `0x77000000` bytes (1,996,488,704): Windows 11 will not start a larger one
+("Access is denied").
+Adjacency, packing and the gap above hold within each run: `var a: u8 = 0; var b: u8 = 0;` puts `b`
+at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (on cx it does: a `.cyx`
+still holds every global, in declaration order). The order globals are *initialised* in is unchanged.
 
 ## Pointers
 
@@ -7413,8 +7429,8 @@ kernel;                          # Emit bare-metal ELF (multiboot1)
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
 `CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
 NOP-filled them); a `--pie` kernel still declines (its data is reached through rip-relative
-displacements) and NOP-fills. The image's `.bss` and `.rodata` follow the code, so they move down
-with it, and every data address in the code moves with them; the move is a multiple of 16, so an
+displacements) and NOP-fills. The image's `.data`, `.rodata` and `.bss` follow the code, so they move
+down with it, and every data address in the code moves with them; the move is a multiple of 16, so an
 array keeps its 16-byte alignment. A dead fn the compiler keeps because it cannot size one of its
 instructions (an `out dx, al` in an `asm` block) keeps its body, and its calls into removed fns
 become `ud2`. So does a dead fn whose range holds a live one: a generic instance is emitted inline,
@@ -7431,6 +7447,9 @@ under `CYRIUS_DCE=1`, and adding an unrelated global could change which. Code th
 cannot walk exactly keeps the old byte scan, so nothing called is ever counted dead: a fn holding a
 raw `asm { 0x.. }` byte (and all top-level code once the top level has one), a fn holding a
 switch's jump table, and code holding an instruction the decoder does not know (VEX, `in` / `out`).
+The note and the elimination belong to a build that succeeds: a compile that reported an error writes
+no image and prints neither (6.7.20; until then the note followed the error, and counted the fns whose
+only caller the error had cut, as in `fn m( { return d(); }`).
 
 ## Enums
 
@@ -9956,13 +9975,18 @@ A Linux executable is W^X by default (v6.3.12): the code is one `R E` `PT_LOAD` 
 another, `RW `, at a fresh 2 MB-aligned address; `CYRIUS_WX=0` opts out (one `RWE` segment). The
 data segment's file offset is aligned to the target's `p_align`, and the bytes between the end of
 the code and it are zeros outside both segments' file sizes. On x86_64 (`p_align` 4 KB) that is
-under 4 KB: `syscall(60, 7);` builds to 4,448 B. On aarch64 `p_align` is 64 KB, so an aarch64 W^X
-executable is at least ~64 KB (`syscall(60, 7);`: 65,888 B; 520 B with `CYRIUS_WX=0`) and its size
+under 4 KB: `syscall(60, 7);` builds to 4,520 B. On aarch64 `p_align` is 64 KB, so an aarch64 W^X
+executable is at least ~64 KB (`syscall(60, 7);`: 65,960 B; 592 B with `CYRIUS_WX=0`) and its size
 moves in 64 KB steps — a small code change that crosses a 64 KB boundary adds 64 KB to the file.
 That is the price of exact W^X on 4, 16 and 64 KB-page arm64 kernels: the loader maps whole pages,
 and only a 64 KB-aligned data offset keeps the code's last page and the data's first apart on all
 three. It is kept (6.7.13's D45). To read how much code an aarch64 build gained, read the code
 `LOAD`'s `FileSiz` (`readelf -l -W <bin> | grep LOAD`), not the file size.
+
+The data segment's file part is the globals with a value and the strings; its `MemSiz` adds the
+zero globals and a 4 KB tail (6.7.20: through 6.7.19 every global was in the file, so a
+`var buf: u8[65536];` added 64 KiB to it — see *Where globals land* above). The section table names the three:
+`.data`, `.rodata`, and `.bss` (NOBITS, past the file).
 
 ## Targeting Windows (PE) (v6.1.16+)
 

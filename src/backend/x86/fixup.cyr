@@ -345,43 +345,26 @@ fn _dce_spans(e, n, cp): i64 {
     return 0;
 }
 
+# ⭐ FIXUP IS ITS STEPS (6.7.20). It was one 790-line fn — the code pad, the global layout, the patch walk,
+# the dead-code pass, the undefined-call verdict and the compaction, in that order. Each is a fn now and
+# FIXUP calls them in the same order with the same state, so every target it serves (x86 ELF, PE, x86
+# Mach-O) builds byte-identical. The aarch64 FIXUP (aarch64/fixup.cyr) and cx's (cx/emit.cyr) are their
+# own; the dead-code steps the two native FIXUPs carried as identical copies are shared (runtime.cyr).
+# CHANGELOG [6.7.20]
 fn FIXUP(S): i64 {
     # 6.6.10: `object;`/`shared;` on PE and all three modes on Mach-O have no emitter —
     # refused by name BEFORE the object early return below (runtime.cyr). CHANGELOG [6.6.10]
     if (_mode_unsupported(S, 0) == 1) { syscall(SYS_EXIT, 1); }
     _msx_stubs_drained();   # 6.7.12: a `call .` placeholder left unpatched would recurse for ever
     _pew_stubs_drained();   # 6.7.14: the PE errno stub sites, the same `call .` placeholder
-    # Align code to 8. ⚠ 6.7.20 — the pad is WRITTEN zero: an emitter that takes code back (a push /
-    # pop cancelled, a fused compare, a folded constant operand) leaves its old bytes past the new
-    # end, and a program whose last bytes were taken back carried them in its pad — and CYRIUS_DCE=1's
-    # move carried them on below the moved code. CHANGELOG [6.7.20]
-    var cp = GCP(S);
-    _dce_code_end = cp;   # 6.7.14: where the code ends before the pad (_dce_cand_build)
-    # 6.7.20: every length walk below steps over the program's switch tables (decode.cyr `_dw_begin`)
-    _dw_tbl = _wpsw_base;
-    _dw_tn = _wpsw_n;
-    if (_wpsw_ovf == 1) { _dw_tn = 0 - 1; }
-    cp = (cp + 7) & (0 - 8);
-    _wp_pad_to(S, _dce_code_end, cp);
-    # In object mode, skip fixup resolution — relocations go into .rela.text
+    var cp = _fx_code_pad(S);
+    # In object mode, skip fixup resolution — relocations go into .rela.text; only .data's size
+    # and offsets are computed (runtime.cyr _gv_layout).
     if (L64(S + 0x18FCA0) == 3) {
-        # Still compute totvar for .data section size
-        var vcnt = GVCNT(S);
-        var totvar = 0;
-        var vi = 0;
-        while (vi < vcnt) {
-            # v5.11.64: also populate gvar_byte_off so EMITELF_OBJ's
-            # .data write can drop in static-init literal values at the
-            # correct offsets. Object-mode totvar has no m128 padding, but
-            # each global still starts at its natural alignment (6.6.13,
-            # _GV_ALIGN — .data's sh_addralign is 8), and EMITELF_OBJ's var
-            # relocation reads the same offset back through GVOFF.
-            totvar = _GV_ALIGN(totvar, L64(_vars_base + vi * 8));
-            S64(_vgoff_base + vi * 8, totvar);
-            totvar = totvar + L64(_vars_base + vi * 8);
-            vi = vi + 1;
-        }
-        S64(S + 0x18FCD0, totvar);
+        # 6.7.20: the zero globals go to .bss (EMITELF_OBJ), from a 16-aligned offset, and a >8-byte global
+        # is 16-aligned in its section, as in an image (the m128 pad; runtime.cyr).
+        S64(S + 0x18FCD0, _gv_layout(S, 0, 0, 1));
+        _check_mem_cap(S, cp + GSPOS(S) + _gv_zend, 0);   # .text, .rodata, .data + .bss (runtime.cyr)
         return 0;
     }
     var acp = cp;
@@ -391,7 +374,7 @@ fn FIXUP(S): i64 {
     # / PE notes there). The entry-address feeds every absolute fixup
     # (dbase = entry + acp). PE keeps the default ELF entry but still runs
     # its layout pass here so ftype=4 IAT-reference fixups resolve against
-    # `_pe_*` RVAs in the patch loop below.
+    # `_pe_*` RVAs in the patch walk.
     var entry = _entry_base(S);
     if (_TARGET_PE == 1) { _pe_layout(S); }
     # v6.3.12 (W^X): pad the code area so the data base lands on a fresh 2 MB page.
@@ -402,65 +385,15 @@ fn FIXUP(S): i64 {
     if (_wx_active(S) == 1) { acp = _wx_data_vaddr(S, entry, cp) - entry; }
     var dbase = entry + acp;
     _wx_dbase_frozen = dbase;   # v6.6.3: EMITELF_USER must use THIS, not a post-DCE re-derive
-    # Precompute cumulative var offsets (prefix sum — O(n) instead of O(n²) per fixup)
-    var vcnt = GVCNT(S);
-    var totvar = 0;
-    var vi = 0;
-    # Store prefix sums in scratch area (output_buf tail, safe — ELF not written yet)
+    # The prefix sums live in a scratch area (output_buf tail, safe — the ELF is not written yet),
+    # the hot reader for the patch walk; _vgoff_base holds the same offsets for the EMIT_* paths.
     var pfx = _output_base + 131072;
-    # v5.11.64: mirror prefix sums into the stable gvar_byte_off region
-    # (S+0x1B0000) so EMIT_* paths can read them after output writing
-    # passes 128KB into output_buf (where pfx-in-scratch would be
-    # overwritten). The two writes are kept side-by-side; the scratch
-    # copy stays the hot reader for the fixup loop below.
-    while (vi < vcnt) {
-        var vsize = L64(_vars_base + vi * 8);
-        # 6.6.13: natural alignment first (_GV_ALIGN, util.cyr) — 8 for anything not
-        # 1/2/4 bytes, so no odd-sized global misaligns the ones after it. The m128 pad
-        # below then lifts a >8-byte global from 8- to 16-alignment. _pe_layout mirrors
-        # both steps in this order.
-        totvar = _GV_ALIGN(totvar, vsize);
-        # v5.5.21: arrays (size > 8) used as SSE m128 memory operands —
-        # PXOR xmm, m128 / MOVDQA / MOVAPS / AESENC m128 form / etc. —
-        # require 16-byte alignment of the memory operand. 8-byte-aligned
-        # addresses (cyrius default) crash the CPU with #GP (SIGSEGV) on
-        # misaligned m128 loads. Pad totvar so the array's VA
-        # (dbase + totvar) is 16-aligned. Scalars stay at 8-byte alignment
-        # (no observed consumer uses a scalar i64 global as an m128
-        # operand). Surfaced by sigil 2.9.0's aes256_encrypt_block_ni
-        # `pxor xmm0, [rdi]` over `var round_keys[240]` — narrowed in
-        # v5.5.19, fixed here.
-        if (vsize > 8) {
-            # v6.1.x: the m128-alignment padding must be computed against the
-            # ACTUAL gvar VA base of the active target, not the ELF `dbase`.
-            # On PE gvars live at 0x140000000 + _pe_rdata_rva (16-aligned),
-            # NOT at dbase (= ELF entry + acp). Using dbase on PE injected a
-            # phantom +8 into pfx[idx] that (a) mis-aligned the gvar on Win64
-            # and (b) diverged the padded type-0 prefix sum from the UNPADDED
-            # _pe_rdata_str_off / physical gvar zone (pe/emit.cyr _pe_layout +
-            # the .rdata byte writer), so the last array's struct write
-            # overran the unpadded zone into the .rdata string literals
-            # (the DXGI GetDesc1 → corrupt "true" bug). _pe_layout mirrors
-            # the same padding so all four consumers agree. See CHANGELOG.
-            var va = dbase + totvar;
-            if (_TARGET_PE == 1) { va = 0x140000000 + _pe_rdata_rva + totvar; }
-            totvar = totvar + ((0 - va) & 15);
-        }
-        S64(pfx + vi * 8, totvar);
-        S64(_vgoff_base + vi * 8, totvar);
-        totvar = totvar + vsize;
-        vi = vi + 1;
-    }
-    # v5.11.59: undef-fn check relocated below the DCE pass so the
-    # reachability bitmap (live[]) can suppress warnings for fixups
-    # whose host fn is unreachable from entry. The .56 wording-only
-    # downgrade dropped the `error:` + `OK` contradiction; .59 closes
-    # the false-positive surface entirely for dead-host refs. See
-    # the post-DCE block below + CHANGELOG [5.11.59].
-    #
-    # `undef_count` declared at fn scope here so the reachable-undef
-    # refusal after the patch loop (`_allow_undef`, v6.3.2) can read it.
-    var undef_count = 0;
+    var totvar = _fx_var_layout(S, dbase, pfx);
+    # 6.7.20: a zero global is memory only, so the output cap no longer bounds the data area (runtime.cyr).
+    # PE's _pe_layout checked its SizeOfImage against Windows' limit above.
+    _check_mem_cap(S, acp + _gv_zend, 0);
+    # The table's size before the dead-code pass: the address-taken roots and the
+    # reachable-undefined verdict read the entries the program recorded (runtime.cyr).
     var fcnt_pre = GFCNT(S);
     # Symbol dump — opt-in via CYRIUS_SYMS env var (value = output path). Used for
     # crash localization: map RIP from coredumpctl to function+offset. See
@@ -470,10 +403,59 @@ fn FIXUP(S): i64 {
     # ELF `entry` this block used to (wrongly) format for the PE crash reporter.
     var sym_base = entry;
     if (_TARGET_PE == 1) { sym_base = 0x140000000 + _pe_text_rva; }
-    # 6.7.14: CYRIUS_DCE=1 compaction moves the code after this, so it dumps again below.
+    # 6.7.14: CYRIUS_DCE=1 compaction moves the code after this, so _fx_dce dumps again.
     _emit_sym_dump(S, sym_base, 0);
+    _fx_patch(S, entry, dbase, _gv_isz, pfx, kmode);
+    _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base);
+    # Store data_size
+    S64(S + 0x18FCD0, totvar);
+    return 0;
+}
 
-    # Walk fixup table
+# Aligns the code to 8; returns the padded end. ⚠ 6.7.20 — the pad is WRITTEN zero: an emitter that
+# takes code back (a push / pop cancelled, a fused compare, a folded constant operand) leaves its old
+# bytes past the new end, and a program whose last bytes were taken back carried them in its pad — and
+# CYRIUS_DCE=1's move carried them on below the moved code. CHANGELOG [6.7.20]
+fn _fx_code_pad(S): i64 {
+    var cp = GCP(S);
+    _dce_code_end = cp;   # 6.7.14: where the code ends before the pad (_dce_cand_build)
+    # 6.7.20: every length walk below steps over the program's switch tables (decode.cyr `_dw_begin`)
+    _dw_tbl = _wpsw_base;
+    _dw_tn = _wpsw_n;
+    if (_wpsw_ovf == 1) { _dw_tn = 0 - 1; }
+    cp = (cp + 7) & (0 - 8);
+    _wp_pad_to(S, _dce_code_end, cp);
+    return cp;
+}
+
+# The executable layout of the globals (runtime.cyr _gv_lay_*: the ones the image holds bytes of, the
+# strings, then the zero ones past the file): each one's offset into pfx (the patch walk's reader) and
+# _vgoff_base (v5.11.64: the stable gvar_byte_off mirror the EMIT_* paths read after output writing
+# passes 128 KB into output_buf, where pfx is overwritten); returns the globals' bytes.
+# Natural alignment first (6.6.13, _GV_ALIGN), then the m128 pad: v5.5.21 — arrays (size > 8) are SSE
+# m128 memory operands (PXOR xmm, m128 / MOVDQA / MOVAPS / AESENC m128), which #GP on an address that is
+# not 16-aligned (sigil 2.9.0's aes256_encrypt_block_ni `pxor xmm0, [rdi]` over `var round_keys[240]`),
+# so a >8-byte global's VA is 16-aligned; scalars stay 8-aligned. v6.1.x: the pad is computed against the
+# target's real VA base — PE's globals live at 0x140000000 + _pe_rdata_rva, not at dbase; a pad from
+# dbase misaligned them on Win64 and let the last array overrun the strings (the DXGI GetDesc1 bug).
+# _pe_layout lays them out through the same fns. A shared object's zero globals follow its dynamic
+# tables, the end of its file (_so_file_end). CHANGELOG [6.7.20]
+fn _fx_var_layout(S, dbase, pfx): i64 {
+    var va0 = dbase;
+    if (_TARGET_PE == 1) { va0 = 0x140000000 + _pe_rdata_rva; }
+    var isz = _gv_lay_init(S, va0, 1, pfx);
+    if (L64(S + 0x18FCA0) == 2) {
+        var so_end = _so_file_end(S, dbase + isz + GSPOS(S)) - dbase;
+        return _gv_lay_zero(S, so_end, 0, va0, 1, pfx);
+    }
+    return _gv_lay_zero(S, isz + GSPOS(S), _gv_str_gap(), va0, 1, pfx);
+}
+
+# The patch walk: every fixup the codegen recorded gets its target. Types: 2 a call (rel32), 3 a
+# fn's address, 1 a string's, 4 a PE IAT slot, anything else a global's (an index past the globals
+# is skipped — a failed compile's entry).
+fn _fx_patch(S, entry, dbase, soff, pfx, kmode): i64 {
+    var vcnt = GVCNT(S);
     var fcnt = GFCNT(S);
     var fi = 0;
     while (fi < fcnt) {
@@ -483,131 +465,125 @@ fn FIXUP(S): i64 {
         var ftype = raw >> 56;
         var idx = raw & 0x00FFFFFFFFFFFFFF;
         if (ftype == 2) {
-            # Function call — patch rel32
-            var target = L64(_fnt_offsets + idx * 8);
-            # v5.6.29-1: undef-fn sentinel (-1 pre-warn, -2 post-warn). Default
-            # non-strict mode lets the binary emit anyway with a "will crash
-            # at runtime" message. But the placeholder disp32 resolves to an
-            # arbitrary low address, which in large binaries can land exactly
-            # on executable bytes that fall through into the entry trampoline
-            # and re-enter main (sandhi M2 2026-04-24: dynlib_open slot ended
-            # up at 0x400076, two bytes before entry at 0x400078 → clean
-            # infinite loop instead of a crash). Replace the 5-byte call
-            # `e8 XX XX XX XX` with `0F 0B 0F 0B 90` (ud2; ud2; nop) so the
-            # failure is a SIGILL at the call site, loud and localisable.
-            if (target < 0) {
-                var pu = _codebuf_base + coff - 1;
-                store8(pu + 0, 0x0F);
-                store8(pu + 1, 0x0B);
-                store8(pu + 2, 0x0F);
-                store8(pu + 3, 0x0B);
-                store8(pu + 4, 0x90);
-            } else {
-                var rel = target - coff - 4;
-                var pa = _codebuf_base + coff;
-                S64(pa, (L64(pa) >> 32 << 32) | (rel & 0xFFFFFFFF));
+            _fx_patch_call(coff, L64(_fnt_offsets + idx * 8));
+        } elif (ftype == 3) {
+            # Function address. Shared: LEA [rip+disp32]; else MOV imm64 (_fx_patch_addr).
+            # PE32+ (v5.5.5): function bodies live at ImageBase + _pe_text_rva + fn_offset
+            # instead of the ELF `entry + fn_offset`. Without this the address-of-fn operator
+            # (`&fn`) emits an ELF-style VA that Windows rejects with error 216 at load time.
+            var tgt3 = entry + L64(_fnt_offsets + idx * 8);
+            if (_TARGET_PE == 1) {
+                tgt3 = 0x140000000 + _pe_text_rva + L64(_fnt_offsets + idx * 8);
             }
+            _fx_patch_addr(coff, tgt3, entry, kmode);
+        } elif (ftype == 1) {
+            # String address: dbase + soff + string_offset (soff = _gv_isz: the strings follow the
+            # globals the image holds bytes of, 6.7.20).
+            # PE32+ (v5.4.8): strings live in .rdata at
+            # ImageBase + _pe_rdata_rva + _pe_rdata_str_off + idx
+            # instead of the ELF `dbase + soff + idx`.
+            var tgt1 = dbase + soff + idx;
+            if (_TARGET_PE == 1) {
+                tgt1 = 0x140000000 + _pe_rdata_rva + _pe_rdata_str_off + idx;
+            }
+            _fx_patch_addr(coff, tgt1, entry, kmode);
+        } elif (ftype == 4) {
+            # PE IAT reference — patch disp32 for `FF 15 <disp32>`
+            # (call [rip+disp32]) to reach the IAT slot for import
+            # `idx`. v6.0.69: imports are grouped by DLL, so the flat
+            # imp_idx maps to a physical IAT slot via _pe_iat_slot()
+            # (identity for a single DLL). IAT_RVA = _pe_idata_rva +
+            # _pe_iat_sub_off + slot*8. RIP at the disp32 read is
+            # text_rva + coff + 4 (coff points at the disp32; +4 skips it).
+            var iat_rva = _pe_idata_rva + _pe_iat_sub_off + _pe_iat_slot(idx) * 8;
+            _fx_rel32(coff, iat_rva - (_pe_text_rva + coff + 4));
+        } elif (idx < vcnt) {
+            # Variable address (type 0) — the prefix sum.
+            # PE32+ (v5.4.8): gvars live in .rdata at
+            # ImageBase + _pe_rdata_rva + prefix_sum[idx]
+            # (gvars sit at the start of .rdata).
+            var tgt0 = dbase + L64(pfx + idx * 8);
+            if (_TARGET_PE == 1) {
+                tgt0 = 0x140000000 + _pe_rdata_rva + L64(pfx + idx * 8);
+            }
+            _fx_patch_addr(coff, tgt0, entry, kmode);
         }
-        else { if (ftype == 3) {
-                # Function address. Shared: LEA [rip+disp32] — patch 4-byte
-                # PC-relative (next_instr = coff+4 since coff points at disp32).
-                # Else: MOV imm64 — patch 8-byte absolute.
-                # PE32+ (v5.5.5): function bodies live at
-                # ImageBase + _pe_text_rva + fn_offset instead of the ELF
-                # `entry + fn_offset`. Mirrors the ftype=1 string-address
-                # PE branch a dozen lines below. Without this the
-                # address-of-fn operator (`&fn`) emits an ELF-style VA
-                # that Windows rejects with error 216 at load time.
-                var tgt3 = entry + L64(_fnt_offsets + idx * 8);
-                if (_TARGET_PE == 1) {
-                    tgt3 = 0x140000000 + _pe_text_rva + L64(_fnt_offsets + idx * 8);
-                }
-                if (kmode == 2 || _pie_mode == 1) {
-                    var rel3 = tgt3 - (entry + coff + 4);
-                    var p3 = _codebuf_base + coff;
-                    S64(p3, (L64(p3) >> 32 << 32) | (rel3 & 0xFFFFFFFF));
-                } else {
-                    S64(_codebuf_base + coff, tgt3);
-                }
-            }
-            else { if (ftype == 1) {
-                    # String address: dbase + totvar + string_offset.
-                    # Shared: patch rel32 for LEA; else: patch imm64.
-                    # PE32+ (v5.4.8): strings live in .rdata at
-                    # ImageBase + _pe_rdata_rva + _pe_rdata_str_off + idx
-                    # instead of the ELF `dbase + totvar + idx`.
-                    var tgt1 = dbase + totvar + idx;
-                    if (_TARGET_PE == 1) {
-                        tgt1 = 0x140000000 + _pe_rdata_rva + _pe_rdata_str_off + idx;
-                    }
-                    if (kmode == 2 || _pie_mode == 1) {
-                        var rel1 = tgt1 - (entry + coff + 4);
-                        var p1 = _codebuf_base + coff;
-                        S64(p1, (L64(p1) >> 32 << 32) | (rel1 & 0xFFFFFFFF));
-                    } else {
-                        S64(_codebuf_base + coff, tgt1);
-                    }
-                }
-                else { if (ftype == 4) {
-                        # PE IAT reference — patch disp32 for `FF 15 <disp32>`
-                        # (call [rip+disp32]) to reach the IAT slot for import
-                        # `idx`. v6.0.69: imports are grouped by DLL, so the flat
-                        # imp_idx maps to a physical IAT slot via _pe_iat_slot()
-                        # (identity for a single DLL). IAT_RVA = _pe_idata_rva +
-                        # _pe_iat_sub_off + slot*8. RIP at the disp32 read is
-                        # text_rva + coff + 4 (coff points at the disp32; +4 skips it).
-                        var iat_rva = _pe_idata_rva + _pe_iat_sub_off + _pe_iat_slot(idx) * 8;
-                        var rel4 = iat_rva - (_pe_text_rva + coff + 4);
-                        var p4 = _codebuf_base + coff;
-                        S64(p4, (L64(p4) >> 32 << 32) | (rel4 & 0xFFFFFFFF));
-                    }
-                    else {
-                        # Variable address (type 0) — use prefix sum.
-                        # Shared: patch rel32 for LEA; else: patch imm64.
-                        # PE32+ (v5.4.8): gvars live in .rdata at
-                        # ImageBase + _pe_rdata_rva + prefix_sum[idx]
-                        # (gvars sit at the start of .rdata).
-                        if (idx < vcnt) {
-                            var tgt0 = dbase + L64(pfx + idx * 8);
-                            if (_TARGET_PE == 1) {
-                                tgt0 = 0x140000000 + _pe_rdata_rva + L64(pfx + idx * 8);
-                            }
-                            if (kmode == 2 || _pie_mode == 1) {
-                                var rel0 = tgt0 - (entry + coff + 4);
-                                var p0 = _codebuf_base + coff;
-                                S64(p0, (L64(p0) >> 32 << 32) | (rel0 & 0xFFFFFFFF));
-                            } else {
-                                S64(_codebuf_base + coff, tgt0);
-                            }
-                        }
-                    } } } }
         fi = fi + 1;
     }
-    # Dead-code elimination — mark-and-sweep reachability from entry.
-    #
-    # Building blocks already in place:
-    #   0x1C4000: fn_start   [fnc]  start offset of each defined fn
-    #   0x1E0000: fn_end     [fnc]  end offset (GFNE) — recorded by PARSE_FN_DEF
-    #   0x91A000: fixup_tbl [fcnt] (coff, type|idx) — all calls + addr-of refs
-    #
-    # Algorithm:
-    # 1. For each fixup (type 2 call, type 3 addr-of), classify the source:
-    #    - If coff lies inside some fn's [start, end) → edge: host_fn → target
-    #    - Else (entry / top-level code) → root: target is live
-    # 2. Every type-3 (address-taken) target is ALSO a conservative root,
-    #    regardless of host, because function pointers can dispatch indirectly
-    #    in ways the static fixup graph doesn't capture.
-    # 3. BFS from the root set along edges until fixpoint.
-    # 4. Any fn not marked live AND with a valid JMP-over preamble is dead;
-    #    NOP-fill [fn_start, fn_end).
-    #
-    # NOP-fill (not code shifting) is the intentional tradeoff:
-    #   - O(n) one pass, no fixup rework, deterministic (self-host stable)
-    #   - Binary size unchanged (compresses vastly better though)
-    #   - Code shifting would break cycc==cycc byte-identity; deferred.
-    #
-    # Opt-in via CYRIUS_DCE=1 until the pass is battle-tested across
-    # downstream ports. Default is report-only.
+    return 0;
+}
+# Function call — patch the rel32 at coff to reach target.
+# v5.6.29-1: undef-fn sentinel (-1 pre-warn, -2 post-warn). Default
+# non-strict mode lets the binary emit anyway with a "will crash
+# at runtime" message. But the placeholder disp32 resolves to an
+# arbitrary low address, which in large binaries can land exactly
+# on executable bytes that fall through into the entry trampoline
+# and re-enter main (sandhi M2 2026-04-24: dynlib_open slot ended
+# up at 0x400076, two bytes before entry at 0x400078 → clean
+# infinite loop instead of a crash). Replace the 5-byte call
+# `e8 XX XX XX XX` with `0F 0B 0F 0B 90` (ud2; ud2; nop) so the
+# failure is a SIGILL at the call site, loud and localisable.
+fn _fx_patch_call(coff, target): i64 {
+    if (target < 0) {
+        var pu = _codebuf_base + coff - 1;
+        store8(pu + 0, 0x0F);
+        store8(pu + 1, 0x0B);
+        store8(pu + 2, 0x0F);
+        store8(pu + 3, 0x0B);
+        store8(pu + 4, 0x90);
+        return 0;
+    }
+    return _fx_rel32(coff, target - coff - 4);
+}
+# The 4-byte field at coff becomes rel (the 4 bytes after it are kept).
+fn _fx_rel32(coff, rel): i64 {
+    var p = _codebuf_base + coff;
+    S64(p, (L64(p) >> 32 << 32) | (rel & 0xFFFFFFFF));
+    return 0;
+}
+# An address operand at coff gets tgt: `shared;` and --pie code reach it through a rip-relative
+# disp32 (next_instr = coff + 4, since coff points at the disp32), everything else through a MOV
+# imm64 (the 8-byte absolute). The fn, string and global arms shared this tail as three copies.
+fn _fx_patch_addr(coff, tgt, entry, kmode): i64 {
+    if (kmode == 2 || _pie_mode == 1) { return _fx_rel32(coff, tgt - (entry + coff + 4)); }
+    S64(_codebuf_base + coff, tgt);
+    return 0;
+}
+
+# Dead-code elimination — mark-and-sweep reachability from entry.
+#
+# Building blocks already in place:
+#   0x1C4000: fn_start   [fnc]  start offset of each defined fn
+#   0x1E0000: fn_end     [fnc]  end offset (GFNE) — recorded by PARSE_FN_DEF
+#   0x91A000: fixup_tbl [fcnt] (coff, type|idx) — all calls + addr-of refs
+#
+# Algorithm:
+# 1. For each fixup (type 2 call, type 3 addr-of), classify the source:
+#    - If coff lies inside some fn's [start, end) → edge: host_fn → target
+#    - Else (entry / top-level code) → root: target is live
+# 2. Every type-3 (address-taken) target is ALSO a conservative root,
+#    regardless of host, because function pointers can dispatch indirectly
+#    in ways the static fixup graph doesn't capture.
+# 3. BFS from the root set along edges until fixpoint.
+# 4. Any fn not marked live AND with a valid JMP-over preamble is dead;
+#    NOP-fill [fn_start, fn_end).
+#
+# CYRIUS_DCE=1 fills the dead bodies and then removes them (_fx_dce_compact, v6.5.72); unset, the
+# pass reports only.
+#
+# Call-graph construction is BYTE-SCAN-based, not fixup-based, because
+# Cyrius emits top-level/late calls via ECALLTO (direct rel32, no fixup)
+# once the target's offset is known. Only forward-reference calls go
+# through ECALLFIX into the fixup table. To get a complete call graph
+# we walk the whole code buffer looking for `E8 rel32` bytes and
+# decoding their targets. A call counts only from an instruction start
+# (6.7.14, _dce_mark above); a false positive only OVER-estimates
+# liveness, which is SAFE for DCE (never deletes a live fn).
+#
+# Pass A (_fx_dce_seed): seed the live set from calls outside every fn; the
+#   type-3 fixups add conservative roots for address-taken fns (_dce_t3_roots).
+# Pass B (_dce_x86_prop): each live fn's body is scanned for its calls once.
+fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     var fnc = GFNC(S);
     var dce_enabled = _env_var_is_1("CYRIUS_DCE");
     # v5.11.45: per-fn dead-name list is OFF by default. The list is
@@ -635,97 +611,16 @@ fn FIXUP(S): i64 {
     var ci = 0;
     # ⛔ v6.5.46 — THIS LOOP CLEARED 4096 OF 16384 BYTES. v6.5.40 raised the fn-table ceiling
     # 32768 -> 131072 and widened `live[]` from 4096 to 16384 bytes to match, but neither this
-    # clear loop nor the address-taken root-seed bound below came along. Three quarters of the
-    # bitmap therefore started as whatever the frame held, so with CYRIUS_DCE=1 the reachability
-    # answer for any fn above index 32768 was stack garbage — sometimes "live" (a missed
-    # elimination, harmless), sometimes "dead" (the fn is NOP-filled and the program faults).
+    # clear loop nor the address-taken root-seed bound (runtime.cyr _dce_t3_roots) came along.
+    # Three quarters of the bitmap therefore started as whatever the frame held, so with
+    # CYRIUS_DCE=1 the reachability answer for any fn above index 32768 was stack garbage —
+    # sometimes "live" (a missed elimination, harmless), sometimes "dead" (the fn is NOP-filled
+    # and the program faults).
     # ⚠ This is the SECOND time: v6.4.75 fixed exactly this loop for the 4096 ceiling, and the
     # v6.5.40 raise reintroduced it. A cap raise has to sweep every consumer of the cap.
     while (ci < 16384) { store8(&live + ci, 0); ci = ci + 1; }
-    # Call-graph construction is BYTE-SCAN-based, not fixup-based, because
-    # Cyrius emits top-level/late calls via ECALLTO (direct rel32, no fixup)
-    # once the target's offset is known. Only forward-reference calls go
-    # through ECALLFIX into the fixup table. To get a complete call graph
-    # we walk the whole code buffer looking for `E8 rel32` bytes and
-    # decoding their targets.
-    #
-    # The reverse map fn_start_offset → fn_idx is the hash below (v5.10.41).
-    #
-    # Source of call (host fn): identified by scanning the emitted bytes
-    # looking for E8 at known-instruction positions. We approximate
-    # "known-instruction position" conservatively: any byte that happens
-    # to be E8 and has rel32 bytes following that decode to a valid
-    # fn_start is assumed to be a real call. False positives (E8 appearing
-    # inside an imm32/disp32 whose rel32 coincidentally targets a fn_start)
-    # only OVER-estimate liveness, which is SAFE for DCE (never deletes a
-    # live fn).
-    #
-    # Pass A: seed the live set.
-    #   For each E8 candidate, ask whether any fn's [start, end) holds the
-    #   E8 offset (6.7.15: the merged ranges of _dce_cover_build, runtime.cyr).
-    #   If none does (the call sits in entry/top-level code), the target is a
-    #   ROOT. Also: type-3 fixups add conservative roots for address-taken fns.
-    # Pass B (propagate): worklist until fixpoint.
-    #   For each E8 call with a live host, mark the target live.
-    var b_base = _codebuf_base;
-    # v5.10.41: build fn_start → fi+1 hash table at 0x114000 ONCE before
-    # the DCE byte-scan passes. Replaces the two O(N²) linear scans in
-    # seed (Pass A, below) and propagate (`_dce_x86_prop`) — each previously walked
-    # fnc per E8/E9 match. Layout: `_fnt_hash_mask + 1` slots × 4 B (fi+1, 0 = empty),
-    # two slots per fn since v6.5.51 so the load stays <= 0.5 — both DYNAMIC: the fixed
-    # 16 KB at 0x114000 (4096 slots, ending at 0x118000, below var_noffs at 0x11A000) holds the first
-    # 2048 fns, then _fnt_grow re-allocs it off-heap. (This comment said 2 B slots and a
-    # "232 KB free gap" until 6.6.20.)
-    # Hash: golden-ratio multiply, shift down, mask. Knuth multiplicative
-    # constant 0x9E3779B97F4A7C15 = floor(2^64 / phi); load <= 0.5 → avg <2
-    # probes. The explicit per-slot reset is still required: _HEAP_INIT_SCRATCH
-    # does not zero this table, and it is rebuilt at every fixup() entry.
-    var sh_clr = 0;
-    # v6.5.51: bound by the HASH SIZE, not the array cap. They were equal until the
-    # hash went to 2 slots per entry; `< _fnt_cap` now clears only half the table and
-    # leaves stale start-hash entries behind, which is a wrong-fn lookup, not a slowdown.
-    while (sh_clr <= _fnt_hash_mask) {
-        store32(_fnt_starthash + sh_clr * 4, 0);
-        sh_clr = sh_clr + 1;
-    }
-    var sh_i = 0;
-    while (sh_i < fnc) {
-        var sh_start = L64(_fnt_offsets + sh_i * 8);
-        if (sh_start >= 0) {
-            var sh_h = (sh_start * 0x9E3779B97F4A7C15) >> 16;
-            var sh_slot = sh_h & _fnt_hash_mask;
-            while (load32(_fnt_starthash + sh_slot * 4) != 0) {
-                sh_slot = (sh_slot + 1) & _fnt_hash_mask;
-            }
-            store32(_fnt_starthash + sh_slot * 4, sh_i + 1);
-        }
-        sh_i = sh_i + 1;
-    }
-    # Type-3 address-of fixups are still roots.
-    var t3i = 0;
-    while (t3i < fcnt_pre) {
-        var t3a = _fixup_base + t3i * 16;
-        var t3r = L64(t3a + 8);
-        if ((t3r >> 56) == 3) {
-            var t3idx = t3r & 0x00FFFFFFFFFFFFFF;
-            # v6.5.46: 131072, matching the fn-table ceiling v6.5.40 raised it to. At 32768 an
-            # ADDRESS-TAKEN fn above that index was never seeded as a DCE root, so DCE decided it
-            # was dead and NOP-filled it — and the only reference to it is a pointer, which no
-            # reachability walk can follow back. That is unsound, not merely conservative.
-            if (t3idx < 131072) {
-                store8(&live + (t3idx >> 3), load8(&live + (t3idx >> 3)) | (1 << (t3idx & 7)));
-            }
-        }
-        t3i = t3i + 1;
-    }
-    # Seed pass: scan rel32 control transfers, classify by host fn, mark
-    # targets live when host is entry (outside all fn bodies).
-    # We treat BOTH E8 (CALL rel32) AND E9 (JMP rel32) as potential calls,
-    # because Cyrius uses E9 for tail calls (ETAILJMP) AND for plain
-    # intra-fn jumps. Over-approximation (treating an intra-fn JMP as a
-    # call) is SAFE for DCE — it only keeps extra things alive. The target
-    # must be a known fn_start for the edge to count; intra-fn jumps target
-    # arbitrary offsets and won't match.
+    _dce_hash_build(fnc);   # fn start -> fn, for both scans (runtime.cyr)
+    _dce_t3_roots(&live, fcnt_pre);   # address-taken fns are roots (runtime.cyr)
     # 6.7.14: a call marks a fn live only from an instruction start (_dce_cand_build, above FIXUP).
     _dce_cand_build(S, _dce_code_end, cp, fnc);
     _dce_cover_build(S, fnc);   # 6.7.15: "inside any fn" by binary search (runtime.cyr)
@@ -736,309 +631,44 @@ fn FIXUP(S): i64 {
         PRNUM(acp);
         syscall(SYS_WRITE, 2, "\n", 1);
     }
-    var scn = 0;
-    while (scn < acp) {
-        var op = load8(b_base + scn);
-        if (op == 0xE8 || op == 0xE9) {
-            if (scn + 5 <= acp) {
-                var rel = load32(b_base + scn + 1);
-                if (rel >= 0x80000000) { rel = rel - 0x100000000; }
-                var tgt = scn + 5 + rel;
-                if (tgt >= 0 && tgt < acp) {
-                    # v5.10.41: hash lookup fn_start → fi via 0x114000.
-                    # Replaces an O(fnc) linear scan that ran per E8/E9 match.
-                    # v6.1.5: probe hoisted to common/runtime.cyr (_dce_hash_lookup).
-                    var fnhit = _dce_hash_lookup(S, tgt);
-                    if (fnhit >= 0) {
-                        # Inside some fn: no root. Outside every fn, entry = ROOT — unless scn lies
-                        # in a redefined fn's losing body (6.7.14, runtime.cyr _dce_in_loser). Which
-                        # fn holds it does not matter: `_dce_in_any_fn` (6.7.15, runtime.cyr).
-                        var host = 0;
-                        if (_dce_in_any_fn(S, scn, fnc) == 0) { host = 0 - 1 - _dce_in_loser(scn); }
-                        # 6.7.14: only from an instruction start (_dce_mark, above FIXUP).
-                        if (host == 0 - 1) { _dce_mark(&live, fnhit, scn); }
-                    }
-                }
-            }
-        }
-        scn = scn + 1;
+    _fx_dce_seed(S, &live, fnc, cp, acp);
+    if (dce_dbg == 1) {
+        syscall(SYS_WRITE, 2, "[dce] x86 seed done read=", 25);
+        PRNUM(_dce_seed_read);
+        syscall(SYS_WRITE, 2, "\n", 1);
     }
-    if (dce_dbg == 1) { syscall(SYS_WRITE, 2, "[dce] x86 seed done\n", 20); }
     # Propagate: each live fn's body is scanned for its calls once (`_dce_x86_prop`). CHANGELOG [6.7.18]
-    var scanned = _dce_x86_prop(S, &live, b_base, fnc, acp);
+    var scanned = _dce_x86_prop(S, &live, _codebuf_base, fnc, acp);
     if (dce_dbg == 1) {
         syscall(SYS_WRITE, 2, "[dce] x86 prop done scanned=", 28);
         PRNUM(scanned);
         syscall(SYS_WRITE, 2, "\n", 1);
     }
-    # Sweep: count + (optionally) NOP-fill dead fns.
-    var dead_count = 0;
-    # v6.5.68 — CYRIUS_DECODE_AUDIT=1: walk EVERY function body with the length decoder and
-    # report how many are fully walkable. ⛔ THIS EXISTS BECAUSE NOTHING CHECKED. `DECODE_LEN`
-    # feeds `RA_SCAN_LOOPS`, which feeds the register allocator on the DEFAULT path, and two
-    # gaps had accumulated undetected — `0x99` (CQO, emitted before every integer division)
-    # had no case, and the whole `0F`+imm8-after-ModR/M class returned a length ONE BYTE
-    # SHORT. The second is the dangerous one: an incomplete decoder returns 0 and every caller
-    # falls back, but a WRONG length desynchronises the walk. The only way to tell them apart
-    # is to walk real emitted code, so the compiler now audits itself. Opt-in; costs nothing
-    # when unset. Gate: tests/gates/codegen/decode_len_coverage.sh
-    var _da_env = _read_env("CYRIUS_DECODE_AUDIT");
-    if (_da_env != 0) {
-        var _da_n = 0; var _da_clean = 0; var _da_undec = 0; var _da_over = 0;
-        var _dai = 0;
-        while (_dai < fnc) {
-            var _dao = L64(_fnt_offsets + _dai * 8);
-            if (_dao >= 0) {
-                var _dae = GFNE(S, _dai);
-                if (_dae > _dao) {
-                    _da_n = _da_n + 1;
-                    var _dar = DECODE_WALK_OK(_codebuf_base, _dao, _dae);
-                    if (_dar == 1) { _da_clean = _da_clean + 1; }
-                    elif (_dar == 0) { _da_undec = _da_undec + 1; }
-                    else { _da_over = _da_over + 1; }
-                }
-            }
-            _dai = _dai + 1;
-        }
-        syscall(SYS_WRITE, 2, "decode-audit: ", 14);
-        PRNUM(_da_n);
-        syscall(SYS_WRITE, 2, " fns, ", 6);
-        PRNUM(_da_clean);
-        syscall(SYS_WRITE, 2, " clean, ", 8);
-        PRNUM(_da_undec);
-        syscall(SYS_WRITE, 2, " undecodable, ", 14);
-        PRNUM(_da_over);
-        syscall(SYS_WRITE, 2, " desynced\n", 10);
-    }
-    # v6.5.72 — BASELINE for the post-elimination self-audit below. Record which function
-    # bodies walk cleanly BEFORE anything is filled or moved, so the audit can report a
-    # REGRESSION rather than an absolute verdict.
+    _fx_decode_audit(S, fnc);
+    # v6.5.72 — BASELINE for the post-elimination self-audit (_fx_dce_compact): which fn bodies
+    # walk cleanly BEFORE anything is filled or moved, so the audit reports a REGRESSION rather
+    # than an absolute verdict.
     # ⚠ THIS DISTINCTION IS NOT PEDANTRY. The first cut asserted absolutely and immediately
     # blocked 240 of 301 corpus programs — every one of them for a DECODER gap
     # (`fmt_float_buf` uses `0F 3A` roundsd, which `DECODE_LEN` bailed on), not for corruption.
     # An absolute audit turns any future decoder gap into "dead-code elimination is broken".
-    var _pre_ok = 0;
-    if (dce_enabled == 1) {
-        _pre_ok = alloc((fnc >> 3) + 8);
-        if (_pre_ok != 0) {
-            var _pi = 0;
-            while (_pi < fnc) {
-                var _po = L64(_fnt_offsets + _pi * 8);
-                if (_po >= 0) {
-                    var _pe2 = GFNE(S, _pi);
-                    if (_pe2 > _po) {
-                        if (DECODE_WALK_OK(_codebuf_base, _po, _pe2) == 1) {
-                            store8(_pre_ok + (_pi >> 3), load8(_pre_ok + (_pi >> 3)) | (1 << (_pi & 7)));
-                        }
-                    }
-                }
-                _pi = _pi + 1;
-            }
-        }
-    }
-    var dce_bytes = 0;
-    _dce_live_starts(S, &live, fnc);   # 6.7.14: for `_dce_holds_live` below (runtime.cyr)
+    var pre_ok = 0;
+    if (dce_enabled == 1) { pre_ok = _fx_walk_ok_map(S, fnc); }
+    _dce_live_starts(S, &live, fnc);   # 6.7.14: for `_dce_holds_live` (runtime.cyr)
     # 6.7.14: the fns whose bodies go to the compactor, so the symbol dump after it skips them.
-    var _rmb = 0;
-    if (dce_enabled == 1) { _rmb = _bm_new(fnc); }
-    var dwi = 0;
-    while (dwi < fnc) {
-        var dfoff = L64(_fnt_offsets + dwi * 8);
-        if (dfoff >= 0) {
-            var is_live = load8(&live + (dwi >> 3)) & (1 << (dwi & 7));
-            if (is_live == 0) {
-                dead_count = dead_count + 1;
-                var dfend = GFNE(S, dwi);
-                # Safety gate for NOP-fill: prove NO execution reaches any
-                # byte of the body. Three independent checks, ANY of which
-                # is sufficient (v4.4.4 — adds the third, epilogue-ends
-                # check, which is the strong-form signature for
-                # PARSE_FN_DEF-emitted bodies):
-                #
-                #   (a) fn_start - 1 is 0xC3 (previous fn's RET terminator):
-                #       no fallthrough into this fn.
-                #   (b) fn_start - 5 is E9 rel32 whose target >= fn_end:
-                #       an explicit JMP-over skips the body.
-                #   (c) fn_end - 2 is 0xC9 0xC3 (`leave; ret`):
-                #       the body terminates cleanly. Combined with the
-                #       byte-scan reachability already confirming nothing
-                #       CALLs this fn, no byte of the body can execute.
-                #       EFNEPI always emits C9 C3, so (c) catches every
-                #       normally-emitted fn even when (a) and (b) miss.
-                if (dfend > dfoff && dfoff >= 1) {
-                    var safe = 0;
-                    if (load8(_codebuf_base + dfoff - 1) == 0xC3) { safe = 1; }
-                    if (safe == 0 && dfoff >= 5) {
-                        if (load8(_codebuf_base + dfoff - 5) == 0xE9) {
-                            var rel32 = load32(_codebuf_base + dfoff - 4);
-                            if (rel32 >= 0x80000000) { rel32 = rel32 - 0x100000000; }
-                            if (dfoff + rel32 >= dfend) { safe = 1; }
-                        }
-                    }
-                    # (c) Epilogue C9 C3 at fn_end - 2
-                    if (safe == 0 && dfend >= 2) {
-                        if (load8(_codebuf_base + dfend - 2) == 0xC9) {
-                            if (load8(_codebuf_base + dfend - 1) == 0xC3) { safe = 1; }
-                        }
-                    }
-                    # 6.7.14: a live fn inside the range (an inline generic instance) keeps the
-                    # whole body, like one the decoder cannot size. runtime.cyr _dce_holds_live
-                    if (safe == 1) { safe = 1 - _dce_holds_live(dfoff, dfend); }
-                    if (safe == 1) {
-                        # Validation: walk the body with the length decoder
-                        # (v4.4.5 — src/backend/x86/decode.cyr). Every byte
-                        # position from dfoff up to dfend must decode to
-                        # a non-zero length. If we encounter an undecodable
-                        # byte, that means there's something we don't
-                        # understand in the body — refuse to NOP. Fail-safe
-                        # against garbage, asm{} blocks, or future codegen
-                        # changes that emit instructions outside our subset.
-                        # The walk should land EXACTLY at dfend. Overshoot
-                        # means the decoder consumed bytes past fn_end —
-                        # the "fn" actually has spillover, refuse. 6.7.20: the
-                        # shared walk, which steps over the body's switch tables.
-                        var valid = 0;
-                        if (DECODE_WALK_OK(_codebuf_base, dfoff, dfend) == 1) { valid = 1; }
-                        if (valid == 1) {
-                            dce_bytes = dce_bytes + (dfend - dfoff);
-                            if (dce_enabled == 1) {
-                                var nop_i = dfoff;
-                                while (nop_i < dfend) {
-                                    store8(_codebuf_base + nop_i, 0x90);
-                                    nop_i = nop_i + 1;
-                                }
-                            }
-                            # v6.5.72: hand the fill to the whole-program compactor so the
-                            # bytes are REMOVED rather than overwritten. The comment above
-                            # calls NOP-fill an "intentional tradeoff" because "code shifting
-                            # would break cycc==cycc byte-identity" — disproved at v6.5.68.
-                            # 6.6.18: the run is recorded whether or not the flag is set. Unset,
-                            # nothing consumes it (wp_compact runs only under CYRIUS_DCE=1), but a
-                            # registry that could not grow is then known, so the unset hint cannot
-                            # promise an elimination the flag would decline (runtime.cyr _dce_hint_tail).
-                            _wpnr_add(S, dfoff, dfend - dfoff);
-                            _bm_set(_rmb, dwi);
-                        }
-                    }
-                }
-            }
-        }
-        dwi = dwi + 1;
-    }
+    var rmb = 0;
+    if (dce_enabled == 1) { rmb = _bm_new(fnc); }
+    var dce_bytes = _fx_dce_sweep(S, &live, fnc, dce_enabled, rmb);
     # 6.6.18: computed ONCE, before the note — the note and the compaction gate below both read
     # it, so what the note says and what the pass does cannot differ (runtime.cyr).
-    var _wp_why = _dce_compact_why(S, 0);
-    if (dead_count > 0) {
-        syscall(SYS_WRITE, 2, "note: ", 6);
-        PRNUM(dead_count);
-        syscall(SYS_WRITE, 2, " unreachable fns (", 18);
-        PRNUM(dce_bytes);
-        if (dce_enabled == 1) {
-            _dce_nop_tail(S, 0, _wp_why, dce_bytes);
-        } else {
-            _dce_hint_tail(S, 0, _wp_why);
-        }
-        # v5.11.45: per-fn name list now gated behind CYRIUS_DCE_VERBOSE=1.
-        # Default-off because the list is dominated by mode-dispatched
-        # false positives (TS_*, _macho_*, ir_*, aarch64-only) per
-        # feedback_dead_code_audit_scope — not safe to remove.
-        if (dce_verbose == 1) {
-            var dni = 0;
-            while (dni < fnc) {
-                var dnoff = L64(_fnt_offsets + dni * 8);
-                if (dnoff >= 0) {
-                    var dn_live = load8(&live + (dni >> 3)) & (1 << (dni & 7));
-                    if (dn_live == 0) {
-                        syscall(SYS_WRITE, 2, "  dead: ", 8);
-                        PRSTR(S + 0xEC00000 + L64(_fnt_names + dni * 8));
-                        syscall(SYS_WRITE, 2, "\n", 1);
-                    }
-                }
-                dni = dni + 1;
-            }
-        }
-    }
-    # v5.11.62: tally dead-host array-byte attribution for the
-    # `large static data` warning that EMITELF emits later (every executable format).
-    # live[] is fully populated by the DCE pass above; fn_var_bytes
-    # (parser-built at 0x1C8000) holds the sum of each fn's array
-    # declarations. The two need to land in EMITELF_USER, which is a
-    # separate fn and can't see this local live[] — so stash
-    # (dead_var_bytes, dead_fn_count) into the post-data_size scratch
-    # slots at 0x18FCD8/E0 for the warning emitter to read.
-    # 6.6.10: the loop is shared with the aarch64 FIXUP (runtime.cyr), and counts only dead
-    # fns that HOLD statics — it counted every dead fn. CHANGELOG [6.6.10]
+    var wp_why = _dce_compact_why(S, 0);
+    _dce_dead_note(S, 0, wp_why, dce_bytes, dce_enabled, dce_verbose, &live, fnc);
+    # v5.11.62 / 6.6.10: the dead-static attribution for EMITELF's `large static data` hint, from
+    # live[] (runtime.cyr — shared with the aarch64 FIXUP). CHANGELOG [6.6.10]
     _dead_static_stash(S, &live, fnc);
-    # v5.11.59: undef-fn check moved here from before the fixup
-    # patch loop. The DCE pass above populated `live[]`; for each
-    # undef'd fixup (type 2 call, type 3 addr-of), locate the host
-    # fn whose [start, end) contains the patch's `coff`, and skip
-    # the warning when the host is unreachable (live[host] == 0).
-    # The `vec_get`-from-dead-`vec_find` class from iron-boot
-    # papercut Item 3 now stays silent; genuinely-reachable undef
-    # refs still surface the warning (and the default hard-fail
-    # below, v6.3.2, still fires on real bugs).
-    #
-    # Top-level / entry-block code (host < 0 — coff outside every
-    # fn body) is always live; the warning fires unconditionally
-    # for that case.
-    var u59_ufi = 0;
-    while (u59_ufi < fcnt_pre) {
-        var u59_ufaddr = _fixup_base + u59_ufi * 16;
-        var u59_ucoff = L64(u59_ufaddr);
-        var u59_uraw = L64(u59_ufaddr + 8);
-        var u59_uftype = u59_uraw >> 56;
-        var u59_uidx = u59_uraw & 0x00FFFFFFFFFFFFFF;
-        # v6.5.72: a CP of -1 marks a call site inside a function body that dead-code
-        # ELIMINATION removed. It cannot be a reachable undefined call — the code containing it
-        # does not exist any more — and without this the host lookup below fails to place it,
-        # counts it as reachable, and turns a warning into a hard error. Measured: 186 of 301
-        # corpus programs stopped compiling under `CYRIUS_DCE=1` for exactly this reason.
-        if (u59_ucoff < 0) { u59_ufi = u59_ufi + 1; continue; }
-        if (u59_uftype == 2 || u59_uftype == 3) {
-            var u59_utarget = L64(_fnt_offsets + u59_uidx * 8);
-            if (u59_utarget == 0 - 1) {
-                # Locate host fn — same shape as DCE seed loop.
-                # v6.1.5: host-scan hoisted to common/runtime.cyr (_dce_host_fn).
-                var u59_host = _dce_host_fn(S, u59_ucoff, fnc);
-                var u59_skip = 0;
-                if (u59_host >= 0) {
-                    var u59_lb = load8(&live + (u59_host >> 3)) & (1 << (u59_host & 7));
-                    if (u59_lb == 0) { u59_skip = 1; }
-                }
-                if (u59_skip == 0) {
-                    var u59_ufnoff = _fn_src_name(S, u59_uidx, L64(_fnt_names + u59_uidx * 8));   # 6.7.14: `S.nope`
-                    syscall(SYS_WRITE, 2, "warning: undefined function '", 29);
-                    var u59_unptr = S + 0xEC00000 + u59_ufnoff;
-                    var u59_unlen = 0;
-                    while (load8(u59_unptr + u59_unlen) != 0) { u59_unlen = u59_unlen + 1; }
-                    syscall(SYS_WRITE, 2, u59_unptr, u59_unlen);
-                    # 6.6.10: this line prints ONLY for a site judged reachable (u59_skip == 0);
-                    # it read "(call site may be unreachable)", the v5.11.56 wording from before
-                    # the reachability filter existed. CHANGELOG [6.6.10]
-                    syscall(SYS_WRITE, 2, "' (reachable call site)\n", 24);
-                    undef_count = undef_count + 1;
-                    # Mark as REPORTED so a second reachable call is not counted twice.
-                    # 6.6.9: only when it WAS reported. This used to be set on the skip path
-                    # too, so a reference from an unreachable fn that happened to come FIRST
-                    # hid every later reachable call of the same fn: `var x = nope(2)` in
-                    # main built rc 0 whenever a dead fn above it also called nope(). CHANGELOG [6.6.9]
-                    S64(_fnt_offsets + u59_uidx * 8, 0 - 2);
-                }
-            }
-        }
-        u59_ufi = u59_ufi + 1;
-    }
-    # v6.3.2: a REACHABLE undefined-fn call is a hard error by DEFAULT
-    # (was --strict-only since v5.4.19). Filtered-out (dead-host) refs do
-    # NOT count toward `undef_count`, so this fires only on real reachable
-    # refs. `--allow-undef` (sets `_allow_undef`) downgrades it to a warning.
-    if (_allow_undef == 0 && undef_count > 0) {
-        syscall(SYS_WRITE, 2, "error: refusing to emit binary with ", 36);
-        PRNUM(undef_count);
-        syscall(SYS_WRITE, 2, " reachable undefined function(s) (pass --allow-undef to downgrade)\n", 67);
-        syscall(SYS_EXIT, 1);
-    }
+    # v5.11.59 / v6.3.2: a REACHABLE undefined-fn call is refused (`--allow-undef` downgrades it);
+    # one whose host fn is dead is not (runtime.cyr).
+    _dce_undef_check(S, &live, fcnt_pre, fnc, 0);
     # ⚠ ELIMINATION RUNS AFTER THE UNDEFINED-CALL VERDICT, DELIBERATELY. "Is this undefined
     # call reachable?" is a property of the program the user WROTE, and answering it must not
     # depend on whether dead code was physically removed. Placed before the check, compaction
@@ -1046,7 +676,7 @@ fn FIXUP(S): i64 {
     # between them, so the site slides into a neighbouring LIVE function and a call that was
     # correctly ignored becomes a hard error — measured on tests/tcyr/memory/alloc_serdes.tcyr,
     # which compiles with warnings at HEAD and failed with "5 reachable undefined functions".
-
+    #
     # v6.5.72 — ELIMINATE the dead code the pass above only padded, then AUDIT THE RESULT.
     # PIE writes function/string addresses as rip-relative disp32 rather than absolute values —
     # a second repair shape this pass does not carry. Decline rather than half-repair.
@@ -1055,7 +685,7 @@ fn FIXUP(S): i64 {
     # FOURTEEN RELEASES BECAUSE THEY DIDN'T. Both reach a live import/stub table through a
     # rip-relative disp32 that this pass cannot repair, and both compute their file geometry
     # BEFORE it runs: `_pe_layout(S)` is called at the top of FIXUP off the
-    # pre-elimination `GCP(S)`, then `SCP` below shrinks the code out from under it. The
+    # pre-elimination `GCP(S)`, then `SCP` shrinks the code out from under it. The
     # measured PE result: the `.idata` payload is written at the post-compaction cursor
     # (`o = o + cp` in EMITPE_EXEC) while the section header still names the pre-compaction
     # offset, so the loader maps the Import Address Table from what is now zero padding, every
@@ -1073,120 +703,320 @@ fn FIXUP(S): i64 {
     # 6.6.18: the decline predicate is `_dce_compact_why` (runtime.cyr) — the same value the
     # unreachable-fns note above printed its reason from. _dce_drift_check names any refusal
     # inside wp_compact that the predicate does not know about.
-    if (dce_enabled == 1 && _wp_why == 0) {
-        _wp_post_patch = 1;
-        # A kernel image and CYRIUS_WX=0 place the data right after the code, so it moves down
-        # with the code: wp_compact re-points the data addresses patched above. CHANGELOG [6.7.11]
-        if (kmode == 1 || _wx_active(S) == 0) { _wp_data_follows = 1; }
-        var _wpdf = _wp_data_follows;
-        _wp_code_end = _dce_code_end;
-        var _wpd2 = wp_compact(S);
-        _wp_post_patch = 0;
-        _wp_data_follows = 0;
-        _dce_drift_check(S, _wpd2);
-        if (_wpd2 > 0) {
-            # Zeroed, not just realigned: the move leaves the pre-compaction bytes in the 8-byte
-            # pad past the moved code (`_wp_pad_to`, as the data-follows layouts do). CHANGELOG [6.7.14]
-            # 6.7.20: under W^X the new end is the CODE's end moved down, rounded up to 8 — not the
-            # padded end moved down: that kept up to 7 bytes of the old pad and, when the moved code
-            # ended on a multiple of 8, a whole extra 8-byte block of .text. CHANGELOG [6.7.20]
-            var _cp2 = GCP(S);
-            if (_wpdf == 0) { _cp2 = _dce_code_end - _wpd2; }
-            _wp_pad_to(S, _cp2, (_cp2 + 7) & (0 - 8));
-            # ⭐ SELF-AUDIT. Compaction that repairs one table wrongly produces a binary that
-            # looks fine and faults later, which is how three attempts at this were spent. The
-            # length decoder added at v6.5.68 can say whether every surviving function still
-            # walks cleanly from its start to its end — a corrupted range shows up HERE, naming
-            # the function, instead of as a SIGSEGV in the built compiler.
-            var _aud_bad = 0;
-            var _aui = 0;
-            while (_aui < fnc) {
-                var _auo = L64(_fnt_offsets + _aui * 8);
-                if (_auo >= 0) {
-                    var _aue = GFNE(S, _aui);
-                    var _aul = load8(&live + (_aui >> 3)) & (1 << (_aui & 7));
-                    if (_aul != 0) {
-                        if (_aue > _auo) {
-                            var _was = 0;
-                            if (_pre_ok != 0) { _was = load8(_pre_ok + (_aui >> 3)) & (1 << (_aui & 7)); }
-                            if (_was != 0) {
-                                if (DECODE_WALK_OK(_codebuf_base, _auo, _aue) != 1) { _aud_bad = _aud_bad + 1; }
-                            }
-                        }
+    # 6.7.20: not after a failed compile — it writes no image, and the elimination's own note
+    # ("N bytes of dead code eliminated") read as one more line of the failed build (_dce_dead_note).
+    if (dce_enabled == 1 && wp_why == 0 && _had_error == 0) { _fx_dce_compact(S, &live, fnc, kmode, pre_ok, rmb, sym_base); }
+    return 0;
+}
+
+# Pass A, the seed: every E8 (CALL rel32) / E9 (JMP rel32) whose target is a fn start, from code
+# outside every fn, marks its target live. E9 counts because Cyrius uses it for tail calls
+# (ETAILJMP) as well as plain intra-fn jumps; an intra-fn jump that happens to target a fn start
+# only keeps extra things alive (safe), and jumps to arbitrary offsets match no fn start.
+# 6.7.20 — ONLY THE CODE OUTSIDE EVERY FN IS READ: the gaps between the merged fn ranges
+# (`_dce_gap_end` / `_dce_gap_next`, runtime.cyr), up to the code's end `cp`. It read every byte of
+# [0, acp) and asked each E8 / E9 whether a fn held it; under W^X acp is the 2 MB-aligned data base,
+# so a self-compile read 2,096,976 bytes for 20,459 of top-level code. [cp, acp) is never in the
+# image (EMITELF_USER writes cp bytes of code, then pads to the data page): a call read there is the
+# stale tail of code the emitter took back, not a root. Without the merged ranges (an alloc failed,
+# or a range too wide to pack) every byte of [0, cp) is read and asked. CHANGELOG [6.7.20]
+fn _fx_dce_seed(S, live, fnc, cp, acp): i64 {
+    _dce_seed_read = 0;
+    if (_dce_cv_base == 0) { return _fx_seed_scan(S, live, fnc, 0, cp, acp, 1); }
+    var lo = 0;
+    var k = 0;
+    while (k <= _dce_cv_n) {
+        var hi = _dce_gap_end(k, cp);
+        if (lo < hi) { _fx_seed_scan(S, live, fnc, lo, hi, acp, 0); }
+        lo = _dce_gap_next(k, lo);
+        k = k + 1;
+    }
+    return 0;
+}
+# The seed over the code positions [lo, hi); `acp` bounds the rel32 read and its target. `ask` = 1:
+# whether a fn holds each site is asked (no merged ranges); 0: [lo, hi) lies outside every fn.
+fn _fx_seed_scan(S, live, fnc, lo, hi, acp, ask): i64 {
+    var b_base = _codebuf_base;
+    var scn = lo;
+    _dce_seed_read = _dce_seed_read + (hi - lo);
+    while (scn < hi) {
+        var op = load8(b_base + scn);
+        if (op == 0xE8 || op == 0xE9) {
+            if (scn + 5 <= acp) {
+                var rel = load32(b_base + scn + 1);
+                if (rel >= 0x80000000) { rel = rel - 0x100000000; }
+                var tgt = scn + 5 + rel;
+                if (tgt >= 0 && tgt < acp) {
+                    # v5.10.41: hash lookup fn_start → fi (v6.1.5: _dce_hash_lookup, runtime.cyr).
+                    var fnhit = _dce_hash_lookup(S, tgt);
+                    if (fnhit >= 0) {
+                        # Inside some fn: no root. Outside every fn, entry = ROOT — unless scn lies
+                        # in a redefined fn's losing body (6.7.14, runtime.cyr _dce_in_loser).
+                        var host = 0 - 1;
+                        if (ask == 1) { if (_dce_in_any_fn(S, scn, fnc) == 1) { host = 0; } }
+                        if (host == 0 - 1) { host = 0 - 1 - _dce_in_loser(scn); }
+                        # 6.7.14: only from an instruction start (_dce_mark, above FIXUP).
+                        if (host == 0 - 1) { _dce_mark(live, fnhit, scn); }
                     }
                 }
-                _aui = _aui + 1;
             }
-            if (_aud_bad > 0) {
-                syscall(SYS_WRITE, 2, "error: dead-code elimination corrupted ", 39);
-                PRNUM(_aud_bad);
-                syscall(SYS_WRITE, 2, " live function body/bodies; refusing to emit\n", 45);
-                _had_error = 1;
+        }
+        scn = scn + 1;
+    }
+    return 0;
+}
+
+# v6.5.68 — CYRIUS_DECODE_AUDIT=1: walk EVERY function body with the length decoder and
+# report how many are fully walkable. ⛔ THIS EXISTS BECAUSE NOTHING CHECKED. `DECODE_LEN`
+# feeds `RA_SCAN_LOOPS`, which feeds the register allocator on the DEFAULT path, and two
+# gaps had accumulated undetected — `0x99` (CQO, emitted before every integer division)
+# had no case, and the whole `0F`+imm8-after-ModR/M class returned a length ONE BYTE
+# SHORT. The second is the dangerous one: an incomplete decoder returns 0 and every caller
+# falls back, but a WRONG length desynchronises the walk. The only way to tell them apart
+# is to walk real emitted code, so the compiler now audits itself. Opt-in; costs nothing
+# when unset. Gate: tests/gates/codegen/decode_len_coverage.sh
+fn _fx_decode_audit(S, fnc): i64 {
+    if (_read_env("CYRIUS_DECODE_AUDIT") == 0) { return 0; }
+    var n = 0; var clean = 0; var undec = 0; var over = 0;
+    var fi = 0;
+    while (fi < fnc) {
+        var fo = L64(_fnt_offsets + fi * 8);
+        if (fo >= 0) {
+            var fe = GFNE(S, fi);
+            if (fe > fo) {
+                n = n + 1;
+                var r = DECODE_WALK_OK(_codebuf_base, fo, fe);
+                if (r == 1) { clean = clean + 1; }
+                elif (r == 0) { undec = undec + 1; }
+                else { over = over + 1; }
             }
-            syscall(SYS_WRITE, 2, "note: ", 6);
-            PRNUM(_wpd2);
-            syscall(SYS_WRITE, 2, " bytes of dead code eliminated\n", 31);
-            # 6.7.14: the dump above holds pre-compaction addresses — rewrite it from the moved
-            # offsets, without the removed fns (a kept dead body stays, where it now is).
-            _emit_sym_dump(S, sym_base, _rmb);
+        }
+        fi = fi + 1;
+    }
+    syscall(SYS_WRITE, 2, "decode-audit: ", 14);
+    PRNUM(n);
+    syscall(SYS_WRITE, 2, " fns, ", 6);
+    PRNUM(clean);
+    syscall(SYS_WRITE, 2, " clean, ", 8);
+    PRNUM(undec);
+    syscall(SYS_WRITE, 2, " undecodable, ", 14);
+    PRNUM(over);
+    syscall(SYS_WRITE, 2, " desynced\n", 10);
+    return 0;
+}
+
+# A bitmap of the fns whose bodies walk cleanly with the length decoder (0 when the alloc fails).
+fn _fx_walk_ok_map(S, fnc): i64 {
+    var m = alloc((fnc >> 3) + 8);
+    if (m == 0) { return 0; }
+    var fi = 0;
+    while (fi < fnc) {
+        var fo = L64(_fnt_offsets + fi * 8);
+        if (fo >= 0) {
+            var fe = GFNE(S, fi);
+            if (fe > fo) {
+                if (DECODE_WALK_OK(_codebuf_base, fo, fe) == 1) {
+                    store8(m + (fi >> 3), load8(m + (fi >> 3)) | (1 << (fi & 7)));
+                }
+            }
+        }
+        fi = fi + 1;
+    }
+    return m;
+}
+
+# The sweep: each dead fn whose body no execution can reach (_fx_dead_safe) and the length decoder
+# walks to EXACTLY its end is NOP-filled under CYRIUS_DCE=1 and recorded for the compactor; returns
+# the bytes it covers. The walk refuses anything it does not understand — garbage, asm{} blocks,
+# future codegen outside the decoder's subset — and an overshoot means the "fn" spills past its
+# end (v4.4.5, src/backend/x86/decode.cyr; 6.7.20: the shared walk, which steps over the body's
+# switch tables).
+fn _fx_dce_sweep(S, live, fnc, dce_enabled, rmb): i64 {
+    var nbytes = 0;
+    var fi = 0;
+    while (fi < fnc) {
+        var dfoff = L64(_fnt_offsets + fi * 8);
+        if (dfoff >= 0) {
+            if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) {
+                var dfend = GFNE(S, fi);
+                if (_fx_dead_safe(dfoff, dfend) == 1) {
+                    if (DECODE_WALK_OK(_codebuf_base, dfoff, dfend) == 1) {
+                        nbytes = nbytes + (dfend - dfoff);
+                        if (dce_enabled == 1) {
+                            var nop_i = dfoff;
+                            while (nop_i < dfend) {
+                                store8(_codebuf_base + nop_i, 0x90);
+                                nop_i = nop_i + 1;
+                            }
+                        }
+                        # v6.5.72: hand the fill to the whole-program compactor so the bytes are
+                        # REMOVED rather than overwritten (code shifting keeps cycc==cycc, measured
+                        # at v6.5.68). 6.6.18: the run is recorded whether or not the flag is set.
+                        # Unset, nothing consumes it (wp_compact runs only under CYRIUS_DCE=1), but a
+                        # registry that could not grow is then known, so the unset hint cannot
+                        # promise an elimination the flag would decline (runtime.cyr _dce_hint_tail).
+                        _wpnr_add(S, dfoff, dfend - dfoff);
+                        _bm_set(rmb, fi);
+                    }
+                }
+            }
+        }
+        fi = fi + 1;
+    }
+    return nbytes;
+}
+# 1 when no execution reaches any byte of the dead body [dfoff, dfend). Three independent checks,
+# ANY of which is sufficient (v4.4.4 — adds the third, epilogue-ends check, which is the
+# strong-form signature for PARSE_FN_DEF-emitted bodies):
+#   (a) fn_start - 1 is 0xC3 (previous fn's RET terminator): no fallthrough into this fn.
+#   (b) fn_start - 5 is E9 rel32 whose target >= fn_end: an explicit JMP-over skips the body.
+#   (c) fn_end - 2 is 0xC9 0xC3 (`leave; ret`): the body terminates cleanly. Combined with the
+#       byte-scan reachability already confirming nothing CALLs this fn, no byte of the body can
+#       execute. EFNEPI always emits C9 C3, so (c) catches every normally-emitted fn even when (a)
+#       and (b) miss.
+# 6.7.14: a live fn inside the range (an inline generic instance) keeps the whole body, like one the
+# decoder cannot size (runtime.cyr _dce_holds_live).
+fn _fx_dead_safe(dfoff, dfend): i64 {
+    if (dfend <= dfoff) { return 0; }
+    if (dfoff < 1) { return 0; }
+    var safe = 0;
+    if (load8(_codebuf_base + dfoff - 1) == 0xC3) { safe = 1; }
+    if (safe == 0 && dfoff >= 5) {
+        if (load8(_codebuf_base + dfoff - 5) == 0xE9) {
+            var rel32 = load32(_codebuf_base + dfoff - 4);
+            if (rel32 >= 0x80000000) { rel32 = rel32 - 0x100000000; }
+            if (dfoff + rel32 >= dfend) { safe = 1; }
         }
     }
+    if (safe == 0 && dfend >= 2) {
+        if (load8(_codebuf_base + dfend - 2) == 0xC9) {
+            if (load8(_codebuf_base + dfend - 1) == 0xC3) { safe = 1; }
+        }
+    }
+    if (safe == 1) { safe = 1 - _dce_holds_live(dfoff, dfend); }
+    return safe;
+}
 
-    # Store data_size
-    S64(S + 0x18FCD0, totvar);
+# CYRIUS_DCE=1's elimination (v6.5.72): the swept bodies are removed (wp_compact, ir.cyr), the
+# pad past the moved code is zeroed, and the surviving bodies are audited.
+fn _fx_dce_compact(S, live, fnc, kmode, pre_ok, rmb, sym_base): i64 {
+    _wp_post_patch = 1;
+    # A kernel image and CYRIUS_WX=0 place the data right after the code, so it moves down
+    # with the code: wp_compact re-points the data addresses patched above. CHANGELOG [6.7.11]
+    if (kmode == 1 || _wx_active(S) == 0) { _wp_data_follows = 1; }
+    var wpdf = _wp_data_follows;
+    _wp_code_end = _dce_code_end;
+    var moved = wp_compact(S);
+    _wp_post_patch = 0;
+    _wp_data_follows = 0;
+    _dce_drift_check(S, moved);
+    if (moved <= 0) { return 0; }
+    # Zeroed, not just realigned: the move leaves the pre-compaction bytes in the 8-byte
+    # pad past the moved code (`_wp_pad_to`, as the data-follows layouts do). CHANGELOG [6.7.14]
+    # 6.7.20: under W^X the new end is the CODE's end moved down, rounded up to 8 — not the
+    # padded end moved down: that kept up to 7 bytes of the old pad and, when the moved code
+    # ended on a multiple of 8, a whole extra 8-byte block of .text. CHANGELOG [6.7.20]
+    var cp2 = GCP(S);
+    if (wpdf == 0) { cp2 = _dce_code_end - moved; }
+    _wp_pad_to(S, cp2, (cp2 + 7) & (0 - 8));
+    # ⭐ SELF-AUDIT. Compaction that repairs one table wrongly produces a binary that
+    # looks fine and faults later, which is how three attempts at this were spent. The
+    # length decoder added at v6.5.68 can say whether every surviving function still
+    # walks cleanly from its start to its end — a corrupted range shows up HERE, naming
+    # the function, instead of as a SIGSEGV in the built compiler.
+    var bad = _fx_audit_live(S, live, fnc, pre_ok);
+    if (bad > 0) {
+        syscall(SYS_WRITE, 2, "error: dead-code elimination corrupted ", 39);
+        PRNUM(bad);
+        syscall(SYS_WRITE, 2, " live function body/bodies; refusing to emit\n", 45);
+        _had_error = 1;
+    }
+    syscall(SYS_WRITE, 2, "note: ", 6);
+    PRNUM(moved);
+    syscall(SYS_WRITE, 2, " bytes of dead code eliminated\n", 31);
+    # 6.7.14: the dump FIXUP wrote holds pre-compaction addresses — rewrite it from the moved
+    # offsets, without the removed fns (a kept dead body stays, where it now is).
+    _emit_sym_dump(S, sym_base, rmb);
     return 0;
+}
+# The live fns that walked cleanly before the elimination (pre_ok) and no longer do.
+fn _fx_audit_live(S, live, fnc, pre_ok): i64 {
+    if (pre_ok == 0) { return 0; }
+    var bad = 0;
+    var fi = 0;
+    while (fi < fnc) {
+        var fo = L64(_fnt_offsets + fi * 8);
+        if (fo >= 0) {
+            var fe = GFNE(S, fi);
+            if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) != 0) {
+                if (fe > fo) {
+                    if ((load8(pre_ok + (fi >> 3)) & (1 << (fi & 7))) != 0) {
+                        if (DECODE_WALK_OK(_codebuf_base, fo, fe) != 1) { bad = bad + 1; }
+                    }
+                }
+            }
+        }
+        fi = fi + 1;
+    }
+    return bad;
 }
 
 # ================================================================
 # ELF EMISSION
 # ================================================================
 
+# One ELF32 section header (40 bytes) at O + op; returns op + 40. sh_link / sh_info / sh_entsize are 0.
+fn _elf32_shdr(O, op, name, type, flags, addr, off, size, align): i64 {
+    store32(O + op, name);
+    store32(O + op + 4, type);
+    store32(O + op + 8, flags);
+    store32(O + op + 12, addr);
+    store32(O + op + 16, off);
+    store32(O + op + 20, size);
+    store32(O + op + 24, 0);
+    store32(O + op + 28, 0);
+    store32(O + op + 32, align);
+    store32(O + op + 36, 0);
+    return op + 40;
+}
+
 # Kernel ELF: 32-bit ELF for multiboot1 boot, base 0x100000
-# v5.11.29: emit minimal section header table (.text/.rodata/.bss/
+# v5.11.29: emit minimal section header table (.text/.data/.rodata/.bss/
 # .shstrtab) so GRUB's multiboot ELF loader accepts the binary.
 # Without this, grub_elf32_get_shnum rejects e_shoff=0 binaries with
 # "invalid section header table offset in e_shoff" and the kernel
 # never loads.
+# 6.7.20: the zero globals are past p_filesz (runtime.cyr _gv_lay_part); the multiboot loader zero-fills
+# [p_filesz, p_memsz), and p_memsz still ends 64 KB past the data area. CHANGELOG [6.7.20]
 fn EMITELF_KERNEL(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
-    var spos = GSPOS(S);
     var mb_sz = 12;
     # ELF32 header = 52, PH32 = 32, total = 84, + multiboot 12 = 96
     var hdrsz = 84;
-    var filesz = hdrsz + mb_sz + cp + totvar + spos;
-    filesz = (filesz + 3) & (0 - 4);
-    var memsz = filesz + 65536;
+    var dfoff = hdrsz + mb_sz + cp;
+    var filesz = (dfoff + _gv_fend + 3) & (0 - 4);
+    var memsz = ((dfoff + _gv_zend + 3) & (0 - 4)) + 65536;
     var kbase = _kernel_load_base(S);   # v6.3.3 #5: settable load base (default 0x100000)
     # Entry = base + headers + pad + multiboot header
     var entry = kbase + hdrsz + mb_sz;
 
     # Section header table layout (loaded segment is unchanged):
-    #   .text     file 84       addr 0x100054   size = 12 + cp (incl mb1)
-    #   .bss      file 96+cp    addr 0x100000+96+cp   size = totvar  (NOBITS)
-    #   .rodata   file 96+cp+totvar             size = spos
+    #   .text     file 84            addr 0x100054        size = 12 + cp (incl mb1)
+    #   .data     file 96+cp         addr 0x100000+96+cp  size = _gv_isz
+    #   .rodata   file 96+cp+_gv_isz                      size = spos
+    #   .bss      past the file      addr ... + _gv_zbss  size = _gv_zend - _gv_zbss  (NOBITS)
     #   .shstrtab follows PT_LOAD (non-allocated metadata)
-    var text_foff = hdrsz;
-    var text_addr = kbase + hdrsz;
-    var text_size = mb_sz + cp;
-    var bss_foff = hdrsz + mb_sz + cp;
-    var bss_addr = kbase + bss_foff;
-    var bss_size = totvar;
-    var rod_foff = bss_foff + totvar;
-    var rod_addr = kbase + rod_foff;
-    var rod_size = spos;
-    # .shstrtab contents: "\0.text\0.rodata\0.bss\0.shstrtab\0" = 30 bytes
-    #   names at offsets 1, 7, 15, 20 (must match sh_name fields below)
-    var shstrtab_size = 30;
+    # .shstrtab contents: "\0.text\0.data\0.rodata\0.bss\0.shstrtab\0" = 36 bytes
+    #   names at offsets 1, 7, 13, 21, 26 (must match sh_name fields below)
     var shstrtab_foff = filesz;
-    var shdr_off = (shstrtab_foff + shstrtab_size + 3) & (0 - 4);
-    var shnum = 5;
+    var shdr_off = shstrtab_foff + 36;
+    var shnum = 6;
     var shentsize = 40;
-    var shstrndx = 4;
+    var shstrndx = 5;
     # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size incl. the
-    # shnum×shentsize (5×40) ELF32 section-header table past filesz. Mirror
+    # shnum×shentsize (6×40) ELF32 section-header table past filesz. Mirror
     # EMITELF_OBJ — a filesz-only check left a ~240 B overrun window. See CHANGELOG.
-    _check_output_cap(S, shdr_off + shnum * shentsize);
+    _check_output_cap(S, shdr_off + shnum * shentsize, _gv_isz);
 
     var O = _output_base;
     var op = 0;
@@ -1231,84 +1061,26 @@ fn EMITELF_KERNEL(S): i64 {
     store32(O + op, 0xE4524FFB); op = op + 4;    # checksum = -(magic + flags)
 
     # ---- Code ----
-    var i = 0;
     _wcopy(O + op, _codebuf_base, cp); op = op + cp;
-    # ---- Variable (bss) zeros ----
-    var bss_o = op;
-    _wzero(O + op, totvar); op = op + totvar;
-    # v5.11.64: overwrite static-init slots with their literal values
-    _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-    # ---- String (rodata) data ----
-    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
+    op = _data_file_part(S, O, op);   # .data + .rodata (runtime.cyr)
     while ((op & 3) != 0) { store8(O + op, 0); op = op + 1; }
 
-    # ---- .shstrtab (30 bytes) — "\0.text\0.rodata\0.bss\0.shstrtab\0" ----
-    store8(O + op, 0); op = op + 1;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x74); store8(O + op + 2, 0x65);
-    store8(O + op + 3, 0x78); store8(O + op + 4, 0x74); store8(O + op + 5, 0);
-    op = op + 6;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x72); store8(O + op + 2, 0x6F);
-    store8(O + op + 3, 0x64); store8(O + op + 4, 0x61); store8(O + op + 5, 0x74);
-    store8(O + op + 6, 0x61); store8(O + op + 7, 0);
-    op = op + 8;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x62); store8(O + op + 2, 0x73);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0);
-    op = op + 5;
-    store8(O + op,     0x2E); store8(O + op + 1, 0x73); store8(O + op + 2, 0x68);
-    store8(O + op + 3, 0x73); store8(O + op + 4, 0x74); store8(O + op + 5, 0x72);
-    store8(O + op + 6, 0x74); store8(O + op + 7, 0x61); store8(O + op + 8, 0x62);
-    store8(O + op + 9, 0);
-    op = op + 10;
-    while ((op & 3) != 0) { store8(O + op, 0); op = op + 1; }
+    # ---- .shstrtab (36 bytes) — "\0.text\0.data\0.rodata\0.bss\0.shstrtab\0" ----
+    store32(O + op, 0x65742E00); store32(O + op + 4, 0x2E007478);    # "\0.te" "xt\0."
+    store32(O + op + 8, 0x61746164); store32(O + op + 12, 0x6F722E00);   # "data" "\0.ro"
+    store32(O + op + 16, 0x61746164); store32(O + op + 20, 0x73622E00);  # "data" "\0.bs"
+    store32(O + op + 24, 0x732E0073); store32(O + op + 28, 0x72747368);  # "s\0.s" "hstr"
+    store32(O + op + 32, 0x00626174);                                   # "tab\0"
+    op = op + 36;
 
-    # ---- Section headers (5 × 40 bytes) ----
-    # [0] SHT_NULL
-    i = 0;
-    while (i < 40) { store8(O + op, 0); op = op + 1; i = i + 1; }
-    # [1] .text — SHT_PROGBITS, ALLOC|EXECINSTR
-    store32(O + op, 1);          op = op + 4;   # sh_name
-    store32(O + op, 1);          op = op + 4;   # sh_type = SHT_PROGBITS
-    store32(O + op, 6);          op = op + 4;   # sh_flags = ALLOC|EXECINSTR
-    store32(O + op, text_addr);  op = op + 4;
-    store32(O + op, text_foff);  op = op + 4;
-    store32(O + op, text_size);  op = op + 4;
-    store32(O + op, 0);          op = op + 4;   # sh_link
-    store32(O + op, 0);          op = op + 4;   # sh_info
-    store32(O + op, 4);          op = op + 4;   # sh_addralign
-    store32(O + op, 0);          op = op + 4;   # sh_entsize
-    # [2] .rodata — SHT_PROGBITS, ALLOC
-    store32(O + op, 7);          op = op + 4;
-    store32(O + op, 1);          op = op + 4;
-    store32(O + op, 2);          op = op + 4;
-    store32(O + op, rod_addr);   op = op + 4;
-    store32(O + op, rod_foff);   op = op + 4;
-    store32(O + op, rod_size);   op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    store32(O + op, 1);          op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    # [3] .bss — SHT_NOBITS, ALLOC|WRITE
-    store32(O + op, 15);         op = op + 4;
-    store32(O + op, 8);          op = op + 4;   # sh_type = SHT_NOBITS
-    store32(O + op, 3);          op = op + 4;   # sh_flags = WRITE|ALLOC
-    store32(O + op, bss_addr);   op = op + 4;
-    store32(O + op, bss_foff);   op = op + 4;
-    store32(O + op, bss_size);   op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    store32(O + op, 1);          op = op + 4;
-    store32(O + op, 0);          op = op + 4;
-    # [4] .shstrtab — SHT_STRTAB
-    store32(O + op, 20);             op = op + 4;
-    store32(O + op, 3);              op = op + 4;   # sh_type = SHT_STRTAB
-    store32(O + op, 0);              op = op + 4;
-    store32(O + op, 0);              op = op + 4;
-    store32(O + op, shstrtab_foff);  op = op + 4;
-    store32(O + op, shstrtab_size);  op = op + 4;
-    store32(O + op, 0);              op = op + 4;
-    store32(O + op, 0);              op = op + 4;
-    store32(O + op, 1);              op = op + 4;
-    store32(O + op, 0);              op = op + 4;
+    # ---- Section headers (6 × 40 bytes) ----
+    var dbase = kbase + dfoff;
+    op = _elf32_shdr(O, op, 0, 0, 0, 0, 0, 0, 0);                                     # [0] SHT_NULL
+    op = _elf32_shdr(O, op, 1, 1, 6, kbase + hdrsz, hdrsz, mb_sz + cp, 4);            # [1] .text PROGBITS, ALLOC|EXEC
+    op = _elf32_shdr(O, op, 7, 1, 3, dbase, dfoff, _gv_isz, 8);                       # [2] .data PROGBITS, WRITE|ALLOC
+    op = _elf32_shdr(O, op, 13, 1, 2, dbase + _gv_isz, dfoff + _gv_isz, _gv_fend - _gv_isz, 1);   # [3] .rodata
+    op = _elf32_shdr(O, op, 21, 8, 3, dbase + _gv_zbss, dfoff + _gv_zbss, _gv_zend - _gv_zbss, 8);   # [4] .bss NOBITS
+    op = _elf32_shdr(O, op, 26, 3, 0, 0, shstrtab_foff, 36, 1);                        # [5] .shstrtab
 
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
     S64(S + 0x1903F8, op);
@@ -1333,11 +1105,11 @@ fn EMITELF_KERNEL(S): i64 {
 #   0x78   Multiboot2 hdr   (48 bytes; magic+arch+len+sum + EFI64 entry
 #                            tag + MODULE_ALIGN tag + END tag)
 #   0xA8   .text (entry)    (cp bytes)  ← kernel entry point
-#   ...    .bss zeros       (totvar bytes — included in p_filesz)
+#   ...    .data            (_gv_isz bytes — the globals with a value)
 #   ...    .rodata          (spos bytes)
-#   ...    .shstrtab        (30 bytes; non-allocated)
-#   ...    Section headers  (5 × 64 bytes — NULL, .text, .rodata, .bss,
-#                            .shstrtab — satisfies GRUB's
+#   ...    .shstrtab        (36 bytes; non-allocated)
+#   ...    Section headers  (6 × 64 bytes — NULL, .text, .data, .rodata,
+#                            .bss, .shstrtab — satisfies GRUB's
 #                            grub_elf64_get_shnum, the same gate that
 #                            cyrius 5.11.29 fixed for ELF32)
 #
@@ -1349,14 +1121,14 @@ fn EMITELF_KERNEL(S): i64 {
 #   verify:  (0xE85250D6 + 0 + 0x30 + 0x17ADAEFA) & 0xFFFFFFFF == 0
 fn EMITELF64_KERNEL(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
-    var spos = GSPOS(S);
     var mb_sz = 48;
     # ELF64 header = 64, PH64 = 56, total = 120, + multiboot2 = 168
     var hdrsz = 120;
-    var filesz = hdrsz + mb_sz + cp + totvar + spos;
-    filesz = (filesz + 7) & (0 - 8);
-    var memsz = filesz + 65536;
+    # 6.7.20: the zero globals are past p_filesz (runtime.cyr _gv_lay_part); p_memsz still ends 64 KB
+    # past the data area. CHANGELOG [6.7.20]
+    var dfoff = hdrsz + mb_sz + cp;
+    var filesz = (dfoff + _gv_fend + 7) & (0 - 8);
+    var memsz = ((dfoff + _gv_zend + 7) & (0 - 8)) + 65536;
     # v6.1.7: PIE kernel (--pie) is ET_DYN at base 0 so a KASLR boot shim
     # (AGNOS gnoboot) can slide it to a random base; non-PIE keeps the fixed
     # 0x100000 ET_EXEC layout. The .text is RIP-relative either way (via _IS_OBJ
@@ -1370,20 +1142,11 @@ fn EMITELF64_KERNEL(S): i64 {
     var entry = base + hdrsz + mb_sz;
 
     var text_foff = hdrsz + mb_sz;
-    var text_addr = base + text_foff;
-    var text_size = cp;
-    var bss_foff = hdrsz + mb_sz + cp;
-    var bss_addr = base + bss_foff;
-    var bss_size = totvar;
-    var rod_foff = bss_foff + totvar;
-    var rod_addr = base + rod_foff;
-    var rod_size = spos;
-    var shstrtab_size = 30;
     var shstrtab_foff = filesz;
-    var shdr_off = (shstrtab_foff + shstrtab_size + 7) & (0 - 8);
+    var shdr_off = shstrtab_foff + 40;   # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
     # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size incl. the
-    # 5×64 ELF64 section-header table past filesz. Mirror EMITELF_OBJ. See CHANGELOG.
-    _check_output_cap(S, shdr_off + 5 * 64);
+    # 6×64 ELF64 section-header table past filesz. Mirror EMITELF_OBJ. See CHANGELOG.
+    _check_output_cap(S, shdr_off + 6 * 64, _gv_isz);
 
     var O = _output_base;
     var op = 0;
@@ -1403,9 +1166,9 @@ fn EMITELF64_KERNEL(S): i64 {
     # e_flags(u32)=0, e_ehsize(u16)=64, e_phentsize(u16)=56
     # LE byte layout 48..55: 00 00 00 00 40 00 38 00
     S64(O + op, 0x0038004000000000); op = op + 8;
-    # e_phnum(u16)=1, e_shentsize(u16)=64, e_shnum(u16)=5, e_shstrndx(u16)=4
-    # LE byte layout 56..63: 01 00 40 00 05 00 04 00
-    S64(O + op, 0x0004000500400001); op = op + 8;
+    # e_phnum(u16)=1, e_shentsize(u16)=64, e_shnum(u16)=6, e_shstrndx(u16)=5
+    # LE byte layout 56..63: 01 00 40 00 06 00 05 00
+    S64(O + op, 0x0005000600400001); op = op + 8;
 
     # ---- Program header (56 bytes) ----
     # p_type=PT_LOAD(1), p_flags=RWX(7)
@@ -1439,17 +1202,10 @@ fn EMITELF64_KERNEL(S): i64 {
 
     # ---- Code ----
     _wcopy(O + op, _codebuf_base, cp); op = op + cp;
-    # ---- Variable (.bss) zeros — included in p_filesz, marked SHT_NOBITS ----
-    var bss_o = op;
-    _wzero(O + op, totvar); op = op + totvar;
-    # v5.11.64: overwrite static-init slots with their literal values
-    _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-    # ---- String (.rodata) data ----
-    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
+    op = _data_file_part(S, O, op);   # .data + .rodata; .bss is past p_filesz (runtime.cyr)
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
-    op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
-      bss_addr, bss_foff, bss_size, shstrtab_foff);   # .shstrtab + 5 section headers (runtime.cyr)
+    op = _elf64_shdr_tail(O, op, base + text_foff, text_foff, cp, base + dfoff, dfoff, shstrtab_foff);
     S64(S + 0x1903F8, op);
     return 0;
 }
@@ -1457,8 +1213,6 @@ fn EMITELF64_KERNEL(S): i64 {
 # Emit x86_64 ELF binary. etype: 2=ET_EXEC (default), 3=ET_DYN (shared)
 fn EMITELF_USER(S, etype): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
-    var spos = GSPOS(S);
     # v6.3.12 (W^X): layout. Non-W^X = the historical single-RWX layout (1 PH, .text at
     # file 120, data right after). W^X = 2 PHs (.text at 176), data page-aligned onto a
     # fresh 2 MB vaddr page with a ≤4 KB file gap. `dbase` MUST equal FIXUP's
@@ -1478,83 +1232,24 @@ fn EMITELF_USER(S, etype): i64 {
         dbase = _wx_data_vaddr(S, base + text_foff, cp);        # 2 MB-align data vaddr
         if (_wx_dbase_frozen != 0) { dbase = _wx_dbase_frozen; }
     }
-    var filesz = data_foff + totvar + spos;
-    filesz = (filesz + 7) & (0 - 8);
-    # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size — the 30-byte
-    # .shstrtab + 5×64 ELF64 section-header table sit past filesz (see shdr_off
+    # ⛔ 6.7.20: the file ends at the strings — the zero globals after them are memory only, p_memsz >
+    # p_filesz, zero-filled by the loader (runtime.cyr _gv_lay_part). The 4 KB runtime tail stays past
+    # the data area's end. CHANGELOG [6.7.20]
+    var filesz = (data_foff + _gv_fend + 7) & (0 - 8);
+    var memend = (data_foff + _gv_zend + 7) & (0 - 8);
+    # the output_buf cap bug (v6.1.35 follow-up): cap-check the TRUE on-disk size — the 36-byte
+    # .shstrtab + 6×64 ELF64 section-header table sit past filesz (see shdr_off
     # below), so a filesz-only check left a ~370 B overrun window just under
     # 16 MB on this (the most-exercised) user-binary path too. Mirror EMITELF_OBJ.
-    var final_sz = ((filesz + 30 + 7) & (0 - 8)) + 5 * 64;
-    if (final_sz > _output_cap) {
-        syscall(SYS_WRITE, 2, "error: output too large (", 25);
-        PRNUM(final_sz);
-        syscall(SYS_WRITE, 2, "/", 1);
-        PRNUM(_output_cap);
-        syscall(SYS_WRITE, 2, " bytes)\n  code: ", 16);
-        PRNUM(cp);
-        syscall(SYS_WRITE, 2, " data: ", 7);
-        PRNUM(totvar);
-        syscall(SYS_WRITE, 2, " strings: ", 10);
-        PRNUM(spos);
-        # Name the three largest vars (bote feedback item 4). Walk the
-        # var_sizes table, track top-3 by size, report them so the user
-        # knows which `var buf[N]` is blowing the budget.
-        var vcount = GVCNT(S);
-        var top1_sz = 0; var top1_ix = 0 - 1;
-        var top2_sz = 0; var top2_ix = 0 - 1;
-        var top3_sz = 0; var top3_ix = 0 - 1;
-        var vi = 0;
-        while (vi < vcount) {
-            var vsz = L64(_vars_base + vi * 8);
-            if (vsz > top1_sz) {
-                top3_sz = top2_sz; top3_ix = top2_ix;
-                top2_sz = top1_sz; top2_ix = top1_ix;
-                top1_sz = vsz; top1_ix = vi;
-            } elif (vsz > top2_sz) {
-                top3_sz = top2_sz; top3_ix = top2_ix;
-                top2_sz = vsz; top2_ix = vi;
-            } elif (vsz > top3_sz) {
-                top3_sz = vsz; top3_ix = vi;
-            }
-            vi = vi + 1;
-        }
-        if (top1_ix >= 0) {
-            syscall(SYS_WRITE, 2, "\n  largest vars:\n    ", 21);
-            PRNUM(top1_sz);
-            syscall(SYS_WRITE, 2, " bytes: ", 8);
-            var nptr = S + 0xEC00000 + L64(_varn_base + top1_ix * 8);
-            var nlen = 0;
-            while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
-            syscall(SYS_WRITE, 2, nptr, nlen);
-            if (top2_ix >= 0) {
-                syscall(SYS_WRITE, 2, "\n    ", 5);
-                PRNUM(top2_sz);
-                syscall(SYS_WRITE, 2, " bytes: ", 8);
-                nptr = S + 0xEC00000 + L64(_varn_base + top2_ix * 8);
-                nlen = 0;
-                while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
-                syscall(SYS_WRITE, 2, nptr, nlen);
-            }
-            if (top3_ix >= 0) {
-                syscall(SYS_WRITE, 2, "\n    ", 5);
-                PRNUM(top3_sz);
-                syscall(SYS_WRITE, 2, " bytes: ", 8);
-                nptr = S + 0xEC00000 + L64(_varn_base + top3_ix * 8);
-                nlen = 0;
-                while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
-                syscall(SYS_WRITE, 2, nptr, nlen);
-            }
-        }
-        syscall(SYS_WRITE, 2, "\n  tip: heap-allocate large var buf[N] arrays (alloc(N) + pointer)\n", 67);
-        syscall(SYS_EXIT, 1);
-    }
+    var final_sz = filesz + 40 + 6 * 64;
+    _check_output_cap(S, final_sz, _gv_isz);   # runtime.cyr — this writer carried its own copy until 6.7.20
     # 6.6.9: the advisory is shared with every other executable backend. CHANGELOG [6.6.9]
-    _warn_large_static(totvar, L64(S + 0x18FCD8), L64(S + 0x18FCE0));
-    var memsz = filesz + 4096;
+    _warn_large_static(L64(S + 0x18FCD0), L64(S + 0x18FCD8), L64(S + 0x18FCE0));
+    var memsz = memend + 4096;
 
-    # Section header table — non-loaded metadata past PT_LOAD. Same
-    # 5-section pattern as 5.11.29 (x86 kernel) / 5.11.30 (aarch64 kernel)
-    # / 5.11.31 (cyrld). PT_LOAD's p_filesz/p_memsz are unchanged.
+    # Section header table — non-loaded metadata past PT_LOAD. The section
+    # pattern of 5.11.29 (x86 kernel) / 5.11.30 (aarch64 kernel), six since
+    # 6.7.20 (.data for the globals with a value; .bss is past p_filesz).
     # v6.1.6: PIE executables (--pie) are ET_DYN loaded at a random base, so
     # p_vaddr / the section VAs / e_entry must be load-bias-relative (base 0).
     # Non-PIE keeps the fixed 0x400000 ET_EXEC layout. The .text RIP-relative
@@ -1562,19 +1257,8 @@ fn EMITELF_USER(S, etype): i64 {
     # so a --pie .text is byte-identical to the proven shared-mode codegen — the
     # ELF wrapper (e_type/p_vaddr/e_entry) is the only delta. See CHANGELOG [6.1.6].
     # base / text_foff / data_foff / dbase computed at the top (W^X-aware).
-    var text_addr = base + text_foff;
-    var text_size = cp;
-    var bss_foff = data_foff;
-    var bss_addr = dbase;
-    var bss_size = totvar;
-    var rod_foff = data_foff + totvar;
-    var rod_addr = dbase + totvar;
-    var rod_size = spos;
-    # .shstrtab: "\0.text\0.rodata\0.bss\0.shstrtab\0" = 30 bytes
-    var shstrtab_size = 30;
     var shstrtab_foff = filesz;
-    # ELF64 shdrs are 64 bytes each; align table to 8 bytes
-    var shdr_off = (shstrtab_foff + shstrtab_size + 7) & (0 - 8);
+    var shdr_off = shstrtab_foff + 40;   # the 36-byte .shstrtab, padded to 8 (_elf64_shdr_tail)
 
     var O = _output_base;
     var op = 0;
@@ -1587,9 +1271,9 @@ fn EMITELF_USER(S, etype): i64 {
     S64(O + op, 0x0000000000000040); op = op + 8;
     S64(O + op, shdr_off); op = op + 8;
     S64(O + op, 0x0038004000000000); op = op + 8;
-    # e_phnum=nph, e_shentsize=64, e_shnum=5, e_shstrndx=4
-    # LE byte layout 56..63: <nph> 00 40 00 05 00 04 00
-    S64(O + op, 0x0004000500400000 | nph); op = op + 8;
+    # e_phnum=nph, e_shentsize=64, e_shnum=6, e_shstrndx=5
+    # LE byte layout 56..63: <nph> 00 40 00 06 00 05 00
+    S64(O + op, 0x0005000600400000 | nph); op = op + 8;
     if (wx == 1) {
         # v6.3.12 (W^X): two PT_LOADs so the agnos loader maps code R+X and data R+W+NX.
         # PH 1 — text: R E (5), [0, text_foff+cp) = ELF hdr + PHs + .text (read-only code).
@@ -1601,14 +1285,14 @@ fn EMITELF_USER(S, etype): i64 {
         S64(O + op, tseg);              op = op + 8;     # p_filesz
         S64(O + op, tseg);              op = op + 8;     # p_memsz (no .bss in text)
         S64(O + op, 0x1000);            op = op + 8;     # p_align
-        # PH 2 — data: R W (6), [data_foff, filesz) = .data + .rodata, + a 4 KB runtime tail.
-        var dseg = filesz - data_foff;
+        # PH 2 — data: R W (6), [data_foff, filesz) = .data + .rodata; .bss + a 4 KB runtime tail
+        # are memory only.
         S64(O + op, 0x0000000600000001); op = op + 8;   # p_type=PT_LOAD, p_flags=R|W
         S64(O + op, data_foff);         op = op + 8;     # p_offset
         S64(O + op, dbase);             op = op + 8;     # p_vaddr
         S64(O + op, dbase);             op = op + 8;     # p_paddr
-        S64(O + op, dseg);              op = op + 8;     # p_filesz
-        S64(O + op, dseg + 4096);       op = op + 8;     # p_memsz
+        S64(O + op, filesz - data_foff); op = op + 8;    # p_filesz
+        S64(O + op, memsz - data_foff); op = op + 8;     # p_memsz
         S64(O + op, 0x1000);            op = op + 8;     # p_align
     } else {
         # Single PT_LOAD RWX (7) covering the whole file — historical layout.
@@ -1625,17 +1309,10 @@ fn EMITELF_USER(S, etype): i64 {
     # v6.3.12 (W^X): pad from end-of-code up to the 4 KB-aligned data file offset so the
     # data PT_LOAD's p_offset ≡ p_vaddr (mod page). Inert when W^X off (data_foff == op).
     op = _wzero_to(O, op, data_foff);
-    # Variable data (zeroed)
-    var bss_o = op;
-    _wzero(O + op, totvar); op = op + totvar;
-    # v5.11.64: overwrite static-init slots with their literal values
-    _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
-    # String data
-    _wcopy(O + op, S + 0x21A000, spos); op = op + spos;
+    op = _data_file_part(S, O, op);   # .data + .rodata; .bss is past p_filesz (runtime.cyr)
     while (op % 8 != 0) { store8(O + op, 0); op = op + 1; }
 
-    op = _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, rod_addr, rod_foff, rod_size,
-      bss_addr, bss_foff, bss_size, shstrtab_foff);   # .shstrtab + 5 section headers (runtime.cyr)
+    op = _elf64_shdr_tail(O, op, base + text_foff, text_foff, cp, dbase, data_foff, shstrtab_foff);
     S64(S + 0x1903F8, op);
     return 0;
 }
@@ -1768,9 +1445,43 @@ fn _fn_exported(S, fi): i64 {
     return 1;
 }
 
+var _so_nsyms = 0;
+var _so_dynstr_sz = 0;
+# The exported fns of a `shared;` unit (_fn_exported): how many (_so_nsyms) and .dynstr's size
+# (_so_dynstr_sz: a leading NUL, then each name and its NUL).
+fn _so_exports(S): i64 {
+    var fnc = GFNC(S);
+    _so_nsyms = 0;
+    _so_dynstr_sz = 1;
+    var fi = 0;
+    while (fi < fnc) {
+        if (_fn_exported(S, fi) == 1) {
+            var np = S + 0xEC00000 + L64(_fnt_names + fi * 8);
+            var nl = 0;
+            while (load8(np + nl) != 0) { nl = nl + 1; }
+            _so_dynstr_sz = _so_dynstr_sz + nl + 1;
+            _so_nsyms = _so_nsyms + 1;
+        }
+        fi = fi + 1;
+    }
+    return 0;
+}
+
+# The end of a shared object's file when its strings end at `str_end`: .dynsym, .dynstr, .gnu.hash and
+# .dynamic follow them, each 8-aligned (EMITELF_SHARED). 6.7.20: FIXUP lays the zero globals out from
+# here — past the file, in the PT_LOAD's p_memsz. The dead-code pass never compacts a shared object
+# (_dce_compact_why), so the exports FIXUP counts are the ones EMITELF_SHARED writes. CHANGELOG [6.7.20]
+fn _so_file_end(S, str_end): i64 {
+    _so_exports(S);
+    var dynsym_off = (str_end + 7) & (0 - 8);
+    var dynstr_off = dynsym_off + (_so_nsyms + 1) * 24;
+    var gnuhash_off = (dynstr_off + _so_dynstr_sz + 7) & (0 - 8);
+    var dynamic_off = (gnuhash_off + 16 + 8 + 4 + _so_nsyms * 4 + 7) & (0 - 8);
+    return (dynamic_off + 16 * 8 + 7) & (0 - 8);
+}
+
 fn EMITELF_SHARED(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
     var spos = GSPOS(S);
     var fnc = GFNC(S);
     # _cyrius_init's code offset (stored at init_offset slot pre-FIXUP).
@@ -1788,33 +1499,22 @@ fn EMITELF_SHARED(S): i64 {
     # to emit) — small N, no scratch needed.
 
     # First pass: compute .dynstr size + symbol count.
-    var dynstr_size = 1;   # null byte at offset 0
-    var nsyms = 0;
+    _so_exports(S);
+    var dynstr_size = _so_dynstr_sz;   # null byte at offset 0
+    var nsyms = _so_nsyms;
     var fi = 0;
-    while (fi < fnc) {
-        var fo = L64(_fnt_offsets + fi * 8);
-        var noff = L64(_fnt_names + fi * 8);
-        var np = S + 0xEC00000 + noff;
-        if (_fn_exported(S, fi) == 1) {
-            # Defined, not underscore-prefixed.
-            var nl = 0;
-            while (load8(np + nl) != 0) { nl = nl + 1; }
-            dynstr_size = dynstr_size + nl + 1;
-            nsyms = nsyms + 1;
-        }
-        fi = fi + 1;
-    }
 
     # ---- Size/offset math ----
     # File layout: ELF hdr + 3 PHs + code + vars + strings + dynsym +
-    # dynstr + hash + dynamic. All 8-byte aligned.
+    # dynstr + hash + dynamic. All 8-byte aligned. 6.7.20: `vars` are the globals the image holds
+    # bytes of; the zero ones follow .dynamic in memory only (FIXUP, _so_file_end).
     # 3 PHs: PT_LOAD (covers file), PT_DYNAMIC, PT_GNU_STACK (RW, opts
     # out of Linux's default "exec stack" assumption which otherwise
     # fails dlopen on modern kernels).
     var hdr_size = 64 + 56 * 3;    # 64-byte ELF + 3 × 56-byte PHs = 232
     var code_off = hdr_size;
     var var_off = code_off + cp;
-    var str_off = var_off + totvar;
+    var str_off = var_off + _gv_isz;
     # Align to 8 before dynamic metadata.
     var dynsym_off = (str_off + spos + 7) & (0 - 8);
     var dynsym_size = (nsyms + 1) * 24;    # +1 for the null sym
@@ -1827,10 +1527,13 @@ fn EMITELF_SHARED(S): i64 {
     var dynamic_size = 16 * 8;     # 7 DT entries + DT_NULL
     var filesz = dynamic_off + dynamic_size;
     filesz = (filesz + 7) & (0 - 8);
-    var memsz = filesz + 4096;
-    if (filesz > _output_cap) {
-        syscall(SYS_WRITE, 2, "error: .so output too large\n", 28);
-        syscall(SYS_EXIT, 1);
+    var memsz = ((var_off + _gv_zend + 7) & (0 - 8)) + 4096;
+    _check_output_cap(S, filesz, _gv_isz);   # runtime.cyr: the split and the largest vars, as every writer (6.7.20)
+    # The zero globals were laid out from the file's end FIXUP computed (_so_file_end); a different end here
+    # would put them over the dynamic tables.
+    if (filesz != var_off + _gv_fend) {
+        _ew("error: internal: the shared object's file end is not FIXUP's (zero globals would overlap .dynamic)\n", 99);
+        _die(1);
     }
 
     # ---- Zero the output buffer ----
@@ -2014,7 +1717,6 @@ fn EMITELF_SHARED(S): i64 {
 
 fn EMITELF_OBJ(S): i64 {
     var cp = GCP(S);
-    var totvar = L64(S + 0x18FCD0);
     var spos = GSPOS(S);
     var fcnt = GFCNT(S);
     var fnc = GFNC(S);
@@ -2058,7 +1760,7 @@ fn EMITELF_OBJ(S): i64 {
     #
     # strtab needs the exact sum of the fn names, so walk them once before allocating rather
     # than guessing a per-name maximum — identifiers here have no length cap.
-    var st_need = 128;                      # null byte + the six section names + `_cyrius_init`
+    var st_need = 128;                      # null byte + the seven section names + `_cyrius_init`
     var stf = 0;
     while (stf < fnc) {
         var st_noff = L64(_fnt_names + stf * 8);
@@ -2071,7 +1773,7 @@ fn EMITELF_OBJ(S): i64 {
     var off_strtab = 0;
     var off_fnoff  = (st_need + 15) / 16 * 16;
     var off_symtab = off_fnoff + fnc * 8 + 16;
-    var off_rela   = off_symtab + (4 + fnc + 1) * 24 + 16;
+    var off_rela   = off_symtab + (5 + fnc + 1) * 24 + 16;
     var scratch_need = off_rela + fcnt * 24 + 4096;
     var scratch = alloc(scratch_need);
     if (scratch == 0) {
@@ -2109,6 +1811,10 @@ fn EMITELF_OBJ(S): i64 {
     sn = ".rela.text"; si = 0; while (load8(sn + si) != 0) { store8(strtab + sp, load8(sn + si)); sp = sp + 1; si = si + 1; }
     store8(strtab + sp, 0); sp = sp + 1;
 
+    var st_bss = sp;
+    sn = ".bss"; si = 0; while (load8(sn + si) != 0) { store8(strtab + sp, load8(sn + si)); sp = sp + 1; si = si + 1; }
+    store8(strtab + sp, 0); sp = sp + 1;
+
     # Function name offsets into strtab
     var fn_strtab_off = scratch + off_fnoff;   # v6.5.50: sized from the actual strtab, not 0x40000
     var fi = 0;
@@ -2130,8 +1836,8 @@ fn EMITELF_OBJ(S): i64 {
 
     # --- Symbol table (.symtab) ---
     # Entry: 24 bytes each (Elf64_Sym)
-    # Layout: null + 3 sections + functions + _cyrius_init
-    var nsyms = 4 + fnc + 1;  # null + 3 sections + functions + _cyrius_init
+    # Layout: null + 4 sections + functions + _cyrius_init
+    var nsyms = 5 + fnc + 1;  # null + 4 sections + functions + _cyrius_init
     var symtab_size = nsyms * 24;
     var symtab = scratch + off_symtab;         # v6.5.50: sized from fnc, not 0x48000
     # Zero symtab
@@ -2149,10 +1855,13 @@ fn EMITELF_OBJ(S): i64 {
     # Symbol 3: .rodata section
     store8(symtab + 72 + 4, 3); store8(symtab + 72 + 6, 3); store8(symtab + 72 + 7, 0);
 
-    # Function symbols (index 4+)
+    # Symbol 4: .bss section (section header 7, after .rela.text — 6.7.20: the zero globals)
+    store8(symtab + 96 + 4, 3); store8(symtab + 96 + 6, 7); store8(symtab + 96 + 7, 0);
+
+    # Function symbols (index 5+)
     fi = 0;
     while (fi < fnc) {
-        var symp = symtab + (4 + fi) * 24;
+        var symp = symtab + (5 + fi) * 24;
         # st_name (4 bytes)
         var name_off = L64(fn_strtab_off + fi * 8);
         store8(symp, name_off & 0xFF);
@@ -2186,7 +1895,7 @@ fn EMITELF_OBJ(S): i64 {
     }
 
     # _cyrius_init symbol (last entry)
-    var init_symp = symtab + (4 + fnc) * 24;
+    var init_symp = symtab + (5 + fnc) * 24;
     store8(init_symp, init_strtab_off & 0xFF);
     store8(init_symp + 1, (init_strtab_off >> 8) & 0xFF);
     store8(init_symp + 2, (init_strtab_off >> 16) & 0xFF);
@@ -2217,12 +1926,12 @@ fn EMITELF_OBJ(S): i64 {
     # Bonus: GLOBAL also fixes the spec-non-conformance the old
     # comment flagged (locals must precede globals in .symtab) —
     # the symbol now sits in the global block alongside the user
-    # functions, so sh_info=4 (set below) is correct.
+    # functions, so sh_info=5 (set below, first_global) is correct.
     store8(init_symp + 4, 0x12);  # STT_FUNC | STB_GLOBAL
     store8(init_symp + 6, 1); store8(init_symp + 7, 0);  # st_shndx = .text
     S64(init_symp + 8, L64(S + 0x1903F8));  # st_value = init offset
 
-    var first_global = 4;  # first non-local symbol index
+    var first_global = 5;  # first non-local symbol index
 
     # --- Relocation table (.rela.text) ---
     # Only emit relocations for UNRESOLVED fixups (external symbols).
@@ -2243,7 +1952,7 @@ fn EMITELF_OBJ(S): i64 {
         if (ftype == 2) {
             # Function call → R_X86_64_PC32 (type 2)
             S64(rp, coff);                              # r_offset
-            var sym_idx = 4 + idx;                      # function symbol index
+            var sym_idx = 5 + idx;                      # function symbol index
             S64(rp + 8, (sym_idx << 32) | 2);           # r_info = (sym << 32) | R_X86_64_PC32
             S64(rp + 16, 0 - 4);                        # r_addend = -4 (PC-relative adjustment)
             rela_cnt = rela_cnt + 1;
@@ -2251,7 +1960,7 @@ fn EMITELF_OBJ(S): i64 {
         elif (ftype == 3) {
             # Function pointer → R_X86_64_PC32 (PIC-safe)
             S64(rp, coff);
-            var sym_idx = 4 + idx;
+            var sym_idx = 5 + idx;
             S64(rp + 8, (sym_idx << 32) | 2);           # R_X86_64_PC32
             S64(rp + 16, 0 - 4);                        # r_addend = -4
             rela_cnt = rela_cnt + 1;
@@ -2270,6 +1979,11 @@ fn EMITELF_OBJ(S): i64 {
             var cumul = GVOFF(S, idx);
             S64(rp, coff);
             S64(rp + 8, (2 << 32) | 2);                 # sym=.data(2), type=R_X86_64_PC32
+            # 6.7.20: a zero global is in .bss (sym 4), at its offset past the zero part's start.
+            if (_gv_has_bytes(S, idx) == 0) {
+                S64(rp + 8, (4 << 32) | 2);
+                cumul = cumul - _gv_zoff;
+            }
             S64(rp + 16, cumul - 4);                     # r_addend = var offset - 4 (PC-relative)
             rela_cnt = rela_cnt + 1;
         }
@@ -2278,13 +1992,14 @@ fn EMITELF_OBJ(S): i64 {
     var rela_size = rela_cnt * 24;
 
     # --- Layout: ELF header + sections + section headers ---
-    # Sections: .text, .data, .rodata, .symtab, .strtab, .rela.text
+    # Sections: .text, .data, .rodata, .symtab, .strtab, .rela.text, .bss
     # Order in file: header(64), .text, .data, .rodata, .symtab, .strtab, .rela.text, shdr table
+    # 6.7.20: .data holds the globals with a value; .bss (NOBITS, no file bytes) the zero ones.
     var hdr_size = 64;
     var text_off = hdr_size;
     var text_size = cp;
     var data_off = text_off + text_size;
-    var data_size = totvar;
+    var data_size = _gv_isz;
     var rodata_off = data_off + data_size;
     var rodata_size = spos;
     var symtab_off = rodata_off + rodata_size;
@@ -2297,13 +2012,10 @@ fn EMITELF_OBJ(S): i64 {
     var shdr_off = rela_off + rela_size;
     # Align shdr to 8
     shdr_off = (shdr_off + 7) & (0 - 8);
-    var num_shdrs = 7;  # null + .text + .data + .rodata + .symtab + .strtab + .rela.text
+    var num_shdrs = 8;  # null + .text + .data + .rodata + .symtab + .strtab + .rela.text + .bss
     var total_size = shdr_off + num_shdrs * 64;
 
-    if (total_size > _output_cap) {
-        syscall(SYS_WRITE, 2, "error: .o output too large\n", 27);
-        syscall(SYS_EXIT, 1);
-    }
+    _check_output_cap(S, total_size, _gv_isz);   # runtime.cyr: the split and the largest vars, as every writer (6.7.20)
 
     # --- Write ELF header (64 bytes) ---
     # e_ident (16 bytes)
@@ -2329,9 +2041,9 @@ fn EMITELF_OBJ(S): i64 {
     var i = 0;
     _wcopy(O + op, _codebuf_base, cp); op = op + cp;
 
-    # --- Write .data section (zeroed) ---
+    # --- Write .data section (the globals with a value) ---
     var bss_o = op;
-    _wzero(O + op, totvar); op = op + totvar;
+    _wzero(O + op, data_size); op = op + data_size;
     # v5.11.64: overwrite static-init slots with their literal values
     _EMIT_GVAR_STATIC_INITS(S, O, bss_o);
 
@@ -2384,7 +2096,8 @@ fn EMITELF_OBJ(S): i64 {
     # sh_entsize (8 bytes) = 0
     S64(O + op, 0); op = op + 8;
 
-    # Section 2: .data (SHT_PROGBITS=1, SHF_ALLOC|SHF_WRITE=3)
+    # Section 2: .data (SHT_PROGBITS=1, SHF_ALLOC|SHF_WRITE=3); align 16 — FIXUP pads a >8-byte global to 16
+    # within it (6.7.20; it was 8)
     store8(O + op, st_data & 0xFF); store8(O + op + 1, 0); store8(O + op + 2, 0); store8(O + op + 3, 0); op = op + 4;
     store8(O + op, 1); store8(O + op + 1, 0); store8(O + op + 2, 0); store8(O + op + 3, 0); op = op + 4;
     S64(O + op, 3); op = op + 8;
@@ -2392,7 +2105,7 @@ fn EMITELF_OBJ(S): i64 {
     S64(O + op, data_off); op = op + 8;
     S64(O + op, data_size); op = op + 8;
     S64(O + op, 0); op = op + 8;
-    S64(O + op, 8); op = op + 8;
+    S64(O + op, 16); op = op + 8;
     S64(O + op, 0); op = op + 8;
 
     # Section 3: .rodata (SHT_PROGBITS=1, SHF_ALLOC=2)
@@ -2442,6 +2155,10 @@ fn EMITELF_OBJ(S): i64 {
     store8(O + op, 1); store8(O + op + 1, 0); store8(O + op + 2, 0); store8(O + op + 3, 0); op = op + 4;
     S64(O + op, 8); op = op + 8;
     S64(O + op, 24); op = op + 8;
+
+    # Section 7: .bss (SHT_NOBITS=8, SHF_ALLOC|SHF_WRITE=3) — the zero globals, no file bytes (6.7.20).
+    # sh_offset is where it would start (past .data, as ld writes it); align 16, as FIXUP laid it out.
+    op = _elf64_shdr(O, op, (8 << 32) | st_bss, 3, 0, rodata_off, _gv_zend - _gv_zoff, 16);
 
     S64(S + 0x1903F8, op);
     return 0;
