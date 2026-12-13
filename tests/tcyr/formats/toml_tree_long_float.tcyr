@@ -1,0 +1,60 @@
+# toml_tree_long_float.tcyr — the folded bayan's TOML tree reads a float of any length exactly.
+# bayan 1.11.3 refused a float of more than 65,536 bytes whose exponent was past 999,999 ("float out
+# of range"), because the stdlib's f64_parse_n cut such an exponent short; 6.7.20's f64_parse_n reads
+# it (tests/tcyr/crossos/f64_parse_correctly_rounded.tcyr), and bayan 1.11.4, folded here, dropped
+# the refusal. Every expected value is Python tomllib's. CHANGELOG [6.7.20]
+
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# The longest document is 1,000,016 bytes. Each parse takes about as much again for the float's
+# text, from an arena reset before the next row, so the rows fit a cx guest's 8 MiB as well.
+var _tl_buf = alloc(1000100);
+var _tl_a = arena_allocator(1572864);
+assert_neq(_tl_a, 0, "the parses' arena (1.5 MiB)");
+
+# Write `x = <head><zeros times '0'><tail>` into _tl_buf; its length.
+fn _tl_doc(head, zeros, tail): i64 {
+    var hl = strlen(head);
+    var tl = strlen(tail);
+    memcpy(_tl_buf, "x = ", 4);
+    memcpy(_tl_buf + 4, head, hl);
+    memset(_tl_buf + 4 + hl, 48, zeros);
+    memcpy(_tl_buf + 4 + hl + zeros, tail, tl);
+    return 4 + hl + zeros + tl;
+}
+
+# The TOML tree's value of x, as f64 bits, or -1 when the document is refused.
+fn _tl_toml(head, zeros, tail): i64 {
+    var n = _tl_doc(head, zeros, tail);
+    reset_via(_tl_a);
+    var t = bayan_toml_v_parse_buf_a(_tl_a, _tl_buf, n);
+    if (t == 0) { return 0 - 1; }
+    return bayan_json_v_float(bayan_json_v_obj_get_by_cstr(t, "x"));
+}
+
+# The JSON tree's value of the same number text (no `x = `, no newline), or -1 when refused.
+fn _tl_json(head, zeros, tail): i64 {
+    var n = _tl_doc(head, zeros, tail);
+    reset_via(_tl_a);
+    var j = bayan_json_v_parse_buf_a(_tl_a, _tl_buf + 4, n - 5);
+    if (j == 0) { return 0 - 1; }
+    return bayan_json_v_float(j);
+}
+
+# The filed case: exactly 1e299, which 1.11.3 refused as "float out of range".
+assert_eq(_tl_toml("0.", 999700, "1e1000000\n"), 0x7E031CFD3999F7B0, "toml: 0.<999,700 zeros>1e1000000 = 1e299");
+assert_eq(_tl_json("0.", 999700, "1e1000000\n"), 0x7E031CFD3999F7B0, "json: the same number text, the same bits");
+assert_eq(_tl_toml("1", 999700, "e-1000000\n"), 0x01A56E1FC2F8F359, "toml: 1<999,700 zeros>e-1000000 = 1e-300");
+# 1.11.3's own example, which read as 0 before it refused it.
+assert_eq(_tl_toml("0.", 1000000, "1e1000001\n"), 0x3FF0000000000000, "toml: 0.<1,000,000 zeros>1e1000001 = 1.0");
+# The exponent's underscores, sign and leading zeros are TOML's to drop.
+assert_eq(_tl_toml("-0.", 999700, "1e1_000_000\n"), 0xFE031CFD3999F7B0, "toml: signed, an underscored exponent");
+assert_eq(_tl_toml("0.", 999700, "1e+0001000000\n"), 0x7E031CFD3999F7B0, "toml: an exponent's + and leading zeros");
+# Past what the digits can undo, the value is still infinity or zero, not an error.
+assert_eq(_tl_toml("0.", 999700, "1e10000000\n"), 0x7FF0000000000000, "toml: 0.<999,700 zeros>1e10000000 = +inf");
+assert_eq(_tl_toml("1", 999700, "e-10000000\n"), 0, "toml: 1<999,700 zeros>e-10000000 = 0");
+
+var r = assert_summary();
