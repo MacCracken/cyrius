@@ -98,6 +98,16 @@ fn _dce_a64_prop(S, lv, b_base, fnc, acp): i64 {
     return wk;
 }
 
+# The 16 KB pages an arm64 Mach-O __TEXT's content (code + __cstring) spans, at least 1. FIXUP's __got and
+# __DATA addresses (pages 1 + n and 2 + n past TEXT_BASE) and EMITMACHO_ARM64's segment layout must agree,
+# so both read this one formula — it was written three times, two of them per fixup entry. Here, not in
+# macho/emit_arm64.cyr, because the native fork's FIXUP keeps the Mach-O arms without that file. CHANGELOG [6.7.20]
+fn _macho_arm_text_pages(code, spos): i64 {
+    var n = code + spos;
+    if (n <= 0) { return 1; }
+    return (n + 16383) / 16384;
+}
+
 fn FIXUP(S): i64 {
     _esx_stubs_drained();   # 6.6.18: a `bl .` placeholder left unpatched would loop for ever
     # Check for Mach-O ARM64 output mode
@@ -172,6 +182,11 @@ fn FIXUP(S): i64 {
     # aarch64 `entry` (ELF entry, or the Mach-O TEXT base via _entry_base's fmt
     # branch). Behind the CYRIUS_SYMS env guard → byte-identical when unset.
     _emit_sym_dump(S, entry, 0);
+    # Mach-O arm64: __DATA_CONST (__got, one page) follows __TEXT's header page and content pages, and
+    # __DATA follows it — the same layout EMITMACHO_ARM64 writes. Only ftype 5 and, on Mach-O, the
+    # var-address arm read these. CHANGELOG [6.7.20]
+    var m_got = 0x100000000 + (1 + _macho_arm_text_pages(acp, GSPOS(S))) * 16384;
+    var m_data = m_got + 16384;
     # Warning only — don't abort (partial includes are common in test files)
     var fcnt = GFCNT(S);
     var fi = 0;
@@ -189,20 +204,22 @@ fn FIXUP(S): i64 {
         # the reachable-undefined refusal) must still run, so a failed aarch64 compile reports
         # every error x86 does (the v6.4.62 multi-error contract). CHANGELOG [6.6.9]
         if (ftype > 5 && _had_error == 1) { fi = fi + 1; continue; }
-        if (ftype == 2) {
-            # Function call: patch BL rel26
+        if (ftype == 2 || ftype == 4) {
+            # Function call (2): patch BL rel26. Tail call (4): B rel26 — no link register update.
             var target = L64(_fnt_offsets + idx * 8);
             # v5.6.29-1: undef-fn sentinel — see x86 fixup.cyr:217 for the
             # full rationale (sandhi M2 silent-loop incident). aarch64 form:
-            # replace the 4-byte BL with `UDF #0` (0x00000000), which is
+            # replace the 4-byte BL / B with `UDF #0` (0x00000000), which is
             # the architecture's permanently-undefined encoding → SIGILL.
             if (target < 0) {
                 var pu = _codebuf_base + coff;
                 S64(pu, (L64(pu) >> 32 << 32) | 0);
             } else {
+                var bop = 0x94000000;
+                if (ftype == 4) { bop = 0x14000000; }
                 var rel = (target - coff) / 4;
                 var pa = _codebuf_base + coff;
-                var insn = 0x94000000 | (rel & 0x3FFFFFF);
+                var insn = bop | (rel & 0x3FFFFFF);
                 S64(pa, (L64(pa) >> 32 << 32) | (insn & 0xFFFFFFFF));
             }
         }
@@ -223,74 +240,39 @@ fn FIXUP(S): i64 {
                 if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, ftarget); }
                 else { FIXUP_MOV(S, coff, ftarget); }
             }
-            else { if (ftype == 4) {
-                    # Tail call: patch B rel26 (not BL — no link register update)
-                    var target = L64(_fnt_offsets + idx * 8);
-                    # v5.6.29-1: undef sentinel → UDF #0 (see ftype==2 above).
-                    if (target < 0) {
-                        var pu4 = _codebuf_base + coff;
-                        S64(pu4, (L64(pu4) >> 32 << 32) | 0);
-                    } else {
-                        var rel = (target - coff) / 4;
-                        var pa = _codebuf_base + coff;
-                        var insn = 0x14000000 | (rel & 0x3FFFFFF);
-                        S64(pa, (L64(pa) >> 32 << 32) | (insn & 0xFFFFFFFF));
-                    }
+            else { if (ftype == 1) {
+                    # String address: Linux flat layout vs Mach-O ARM __cstring section.
+                    var saddr = dbase + totvar + idx;
+                    if (_TARGET_MACHO == 2) { saddr = entry + acp + idx; }
+                    if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, saddr); }
+                    else { FIXUP_MOV(S, coff, saddr); }
                 }
-                else { if (ftype == 1) {
-                        # String address: Linux flat layout vs Mach-O ARM __cstring section.
-                        var saddr = dbase + totvar + idx;
-                        if (_TARGET_MACHO == 2) { saddr = entry + acp + idx; }
-                        if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, saddr); }
-                        else { FIXUP_MOV(S, coff, saddr); }
+                else { if (ftype == 5) {
+                        # Mach-O arm64 __got reference. idx = slot number. __got sits at the start of
+                        # __DATA_CONST, which follows __TEXT in VM (m_got, above the loop).
+                        var got_addr = m_got + idx * 8;
+                        # Slot 0 is page-aligned — the ADD's imm12 ends up 0, which
+                        # coincides with the LDR's imm12 at rest. Non-zero slots need
+                        # FIXUP_ADRP_LDR because the LDR encodes imm12 scaled by 8
+                        # (offset = imm12 * 8 for the 64-bit LDR variant); feeding
+                        # an ADD-style low12 in would multiply the intended offset
+                        # by 8 at load time.
+                        if (idx == 0) { FIXUP_ADRP_ADD(S, coff, got_addr); }
+                        else { FIXUP_ADRP_LDR(S, coff, got_addr); }
                     }
-                    else { if (ftype == 5) {
-                            # Mach-O arm64 __got reference. idx = slot number.
-                            # __got sits at the start of __DATA_CONST, which follows __TEXT
-                            # in VM. Layout matches EMITMACHO_ARM64's computation in
-                            # ftype=0 variable-address path (must stay in lockstep).
-                            var gfspos = GSPOS(S);
-                            var gfts = acp + gfspos;
-                            var gfp = 1;
-                            if (gfts > 0) {
-                                gfp = (gfts + 16384 - 1) / 16384;
-                                if (gfp < 1) { gfp = 1; }
-                            }
-                            var got_addr = 0x100000000 + (1 + gfp) * 16384 + idx * 8;
-                            # Slot 0 is page-aligned — the ADD's imm12 ends up 0, which
-                            # coincides with the LDR's imm12 at rest. Non-zero slots need
-                            # FIXUP_ADRP_LDR because the LDR encodes imm12 scaled by 8
-                            # (offset = imm12 * 8 for the 64-bit LDR variant); feeding
-                            # an ADD-style low12 in would multiply the intended offset
-                            # by 8 at load time.
-                            if (idx == 0) { FIXUP_ADRP_ADD(S, coff, got_addr); }
-                            else { FIXUP_ADRP_LDR(S, coff, got_addr); }
-                        }
-                        else {
-                            var cumul = GVOFF(S, idx);   # 6.6.13: the aligned offset, never a re-sum
-                            # Variable address: Linux flat layout vs Mach-O ARM __DATA segment.
-                            # Mach-O arm64 layout (v5.5.12+):
-                            #   page 0              headers
-                            #   page 1..mfp         __TEXT content (code + __cstring)
-                            #   page 1+mfp          __DATA_CONST (__got, 1 page; added v5.5.12)
-                            #   page 2+mfp..        __DATA (globals)
-                            # Must stay in lockstep with EMITMACHO_ARM64. Pre-v5.5.12 the
-                            # formula was (1 + mfp) × PAGE; the +1 below is the __DATA_CONST
-                            # page inserted between __TEXT and __DATA.
-                            var vaddr = dbase + cumul;
-                            if (_TARGET_MACHO == 2) {
-                                var mfspos = GSPOS(S);
-                                var mfts = acp + mfspos;
-                                var mfp = 1;
-                                if (mfts > 0) {
-                                    mfp = (mfts + 16384 - 1) / 16384;
-                                    if (mfp < 1) { mfp = 1; }
-                                }
-                                vaddr = 0x100000000 + (2 + mfp) * 16384 + cumul;
-                            }
-                            if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, vaddr); }
-                            else { FIXUP_MOV(S, coff, vaddr); }
-                        } } } } }
+                    else {
+                        var cumul = GVOFF(S, idx);   # 6.6.13: the aligned offset, never a re-sum
+                        # Variable address: Linux flat layout vs Mach-O ARM __DATA segment.
+                        # Mach-O arm64 layout (v5.5.12+):
+                        #   page 0              headers
+                        #   page 1..n           __TEXT content (code + __cstring)
+                        #   page 1+n            __DATA_CONST (__got, 1 page; added v5.5.12)
+                        #   page 2+n..          __DATA (globals) — m_data, above the loop
+                        var vaddr = dbase + cumul;
+                        if (_TARGET_MACHO == 2) { vaddr = m_data + cumul; }
+                        if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, vaddr); }
+                        else { FIXUP_MOV(S, coff, vaddr); }
+                    } } } }
         fi = fi + 1;
     }
     if (fx_dbg == 1) { syscall(SYS_WRITE, 2, "[phase] aarch64 reloc-loop done\n", 32); }

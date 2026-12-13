@@ -100,12 +100,8 @@ fn EMITMACHO_ARM64(S): i64 {
     # __TEXT itself is 1 header page + content pages. Multi-page __TEXT
     # enables real toolchain binaries (cyrfmt, cyrlint, cyrdoc, cycc) — a
     # single page was the v5.3.1 bootstrap limit.
-    var text_content_sz = code_aligned + spos;
-    var text_content_pages = 1;
-    if (text_content_sz > 0) {
-        text_content_pages = (text_content_sz + PAGE - 1) / PAGE;
-        if (text_content_pages < 1) { text_content_pages = 1; }
-    }
+    # FIXUP places __got and __DATA by the same count (_macho_arm_text_pages, aarch64/fixup.cyr).
+    var text_content_pages = _macho_arm_text_pages(code_aligned, spos);
     var data_pages = 0;
     if (has_data == 1) {
         data_pages = (totvar + PAGE - 1) / PAGE;
