@@ -86,11 +86,11 @@
 #   0x50 = jmp    offset          PC += sign-extend(a:b:c as 24-bit)
 #   0x51 = jz     ra, offset16    if ra == 0: PC += sign-extend(b:c)
 #   0x52 = jnz    ra, offset16    if ra != 0: PC += sign-extend(b:c)
-#   0x60 = call   offset24        push PC, PC += offset
-#   0x61 = ret                    pop PC
+#   0x60 = call   offset24        push PC (and the data stack's depth), PC += offset
+#   0x61 = ret                    pop PC; the data stack back to its depth at the call (6.7.20)
 #   0x62 = pushc  ra              push ra to call stack (for fp save)
 #   0x63 = popc   ra              pop from call stack to ra
-#   0x69 = callind ra             push PC, PC = ra (absolute code offset; v6.5.13)
+#   0x69 = callind ra             push PC (and the data stack's depth), PC = ra (absolute code offset; v6.5.13)
 #   0x70 = syscall ra             syscall(r1, r2, r3, r4, r5, r6), result in r0. ra = arg count.
 #   0x80 = push   ra              push ra to stack
 #   0x81 = pop    ra              pop to ra
@@ -117,6 +117,7 @@ var _cx_dstack = 0;       # _CX_STACK_ENTRIES data stack entries (expression spi
 var _cx_dsp = 0;
 var _cx_cstack = 0;       # _CX_STACK_ENTRIES call stack entries (return addresses + saved fp)
 var _cx_csp = 0;
+var _cx_cdsp = 0;         # the data stack's depth at each call, by its return address's call-stack slot
 
 # Both VM stacks are host allocations with a hard bound: a push past the end or a pop below
 # the bottom traps (cx_push / cx_call_push). They held 1024 entries with NO check until
@@ -144,6 +145,7 @@ fn cx_init(): i64 {
     _cx_mem = alloc(_CX_MEM_SIZE);    # data segment (see _CX_MEM_SIZE note)
     _cx_dstack = alloc(_CX_STACK_ENTRIES * 8);
     _cx_cstack = alloc(_CX_STACK_ENTRIES * 8);
+    _cx_cdsp = alloc(_CX_STACK_ENTRIES * 8);
     memset(_cx_regs, 0, _CX_REGS_BYTES);
     memset(_cx_mem, 0, _CX_MEM_SIZE);   # 8 MiB, eight bytes a store. CHANGELOG [6.7.19]
     return 0;
@@ -909,6 +911,20 @@ fn cx_call_pop(): i64 {
     _cx_csp = _cx_csp - 1;
     return load64(_cx_cstack + _cx_csp * 8);
 }
+# `call` / `callind` keep the data stack's depth beside the return address and `ret` puts it back. The data stack
+# holds what a native frame keeps below its frame pointer (an operand pushed mid-expression), and a native epilogue
+# drops whatever the fn left pushed there: a `?` whose Err returns mid-expression (`3 + f(x)?`, `3 * f(x)?`,
+# `g(5, f(x)?)`) leaves its left operand pushed, and the caller's next pop read that operand. CHANGELOG [6.7.20]
+fn cx_call_enter(ret_pc): i64 {
+    cx_call_push(ret_pc);
+    store64(_cx_cdsp + (_cx_csp - 1) * 8, _cx_dsp);
+    return 0;
+}
+fn cx_call_return(): i64 {
+    _cx_pc = cx_call_pop();
+    _cx_dsp = load64(_cx_cdsp + _cx_csp * 8);
+    return 0;
+}
 
 fn cx_run(code, code_len): i64 {
     _cx_pc = 0;
@@ -1079,12 +1095,12 @@ fn cx_run(code, code_len): i64 {
 
         # call/ret
         elif (op == 96) {
-            cx_call_push(_cx_pc);
+            cx_call_enter(_cx_pc);
             off = ra | (rb << 8) | (rc << 16);
             if (off > 0x7FFFFF) { off = off - 0x1000000; }
             _cx_pc = _cx_pc - 4 + off * 4;
         }
-        elif (op == 97) { _cx_pc = cx_call_pop(); }
+        elif (op == 97) { cx_call_return(); }
         # pushc/popc: save/restore register to/from call stack
         elif (op == 0x62) { cx_call_push(cx_reg_get(ra)); }
         elif (op == 0x63) { cx_reg_set(ra, cx_call_pop()); }
@@ -1099,7 +1115,7 @@ fn cx_run(code, code_len): i64 {
                 syscall(1, 2, "cxvm: callind through a null/unresolved fn pointer\n", 51);
                 syscall(60, 1);
             }
-            cx_call_push(_cx_pc);
+            cx_call_enter(_cx_pc);
             _cx_pc = cx_reg_get(ra);
         }
 

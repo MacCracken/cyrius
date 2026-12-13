@@ -6,7 +6,10 @@
 # `!f()?` compiled as `(-f())?` — the `?` read the negated tag (or pointer) as a boxed Result pointer and the program
 # died of SIGSEGV. Each shape below now unwraps its own call: the Ok payload is the operand, and an Err returns from
 # the enclosing fn — both halves of a `: stack` pair (tag and payload), or the boxed Result's pointer.
-# CROSS-HOST: the Err path leaves mid-expression, with the left operand pushed — each backend's frame unwinds it.
+# CROSS-HOST: the Err path leaves mid-expression with the left operand pushed. A native epilogue drops it with the
+# frame; cxvm keeps pushed operands on its own data stack, and its `ret` puts that stack back to its depth at the
+# call (6.7.20 — through 6.7.19 the CALLER's next pop read the callee's operand: rows C, where the caller has a
+# value of its own pushed across the call).
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/overflow.cyr"
@@ -37,6 +40,17 @@ fn b_mul(x): i64 { var v = 3 * bx(x)?; return BOk(v); }
 fn b_shl(x): i64 { var v = 1 << bx(x)?; return BOk(v); }
 fn b_neg(x): i64 { var v = -bx(x)?; return BOk(v); }
 fn b_not(x): i64 { var v = !bx(x)?; return BOk(v); }
+
+# C: the Err returns with the callee's left operand pushed, while the CALLER holds `1000` pushed across the call
+fn add2(a, b): i64 { return a + b; }
+fn c_add(x): i64 { return BOk(3 + bx(x)?); }
+fn c_mul(x): i64 { return BOk(3 * bx(x)?); }
+fn c_neg(x): i64 { return BOk(-bx(x)?); }
+fn c_arg(x): i64 { return BOk(add2(5, bx(x)?)); }
+fn c_padd(x): i64 { return ROk(3 + sp(x)?); }
+fn tagof(r): i64 { return load64(r); }
+fn payof(r): i64 { return load64(r + 8); }
+fn cpr(x): i64 { var t = 0; var v = 0; t, v = c_padd(x); return t * 100 + v; }
 
 # tag * 100 + payload of a pair-returning call
 fn pr(k, x): i64 {
@@ -87,4 +101,14 @@ assert_eq(br(b_mul(0)), 107, "B: 3 * bx(0)? returns the Err, BErr(7)");
 assert_eq(br(b_shl(0)), 107, "B: 1 << bx(0)? returns the Err");
 assert_eq(br(b_neg(0)), 107, "B: -bx(0)? returns the Err");
 assert_eq(br(b_not(0)), 107, "B: !bx(0)? returns the Err");
+assert_eq(1000 + tagof(c_add(0)), 1001, "C: 1000 + tag(c_add(0)) — 3 + bx(0)? (cxvm through 6.7.19: the 3 was popped)");
+assert_eq(1000 + tagof(c_mul(0)), 1001, "C: 1000 + tag(c_mul(0)) — 3 * bx(0)?");
+assert_eq(1000 + tagof(c_neg(0)), 1001, "C: 1000 + tag(c_neg(0)) — -bx(0)?");
+assert_eq(1000 + tagof(c_arg(0)), 1001, "C: 1000 + tag(c_arg(0)) — add2(5, bx(0)?), the 5 pushed");
+assert_eq(1000 + cpr(0), 1109, "C: 1000 + cpr(0) — a pair's 3 + sp(0)? returned both halves");
+assert_eq(1000 + payof(c_add(4)), 1007, "C: the Ok half, 3 + bx(4)?");
+assert_eq(1000 + payof(c_mul(4)), 1012, "C: the Ok half, 3 * bx(4)?");
+assert_eq(1000 + payof(c_neg(4)), 996, "C: the Ok half, -bx(4)?");
+assert_eq(1000 + payof(c_arg(4)), 1009, "C: the Ok half, add2(5, bx(4)?)");
+assert_eq(1000 + cpr(4), 1007, "C: the Ok half, a pair's 3 + sp(4)?");
 var r = assert_summary();
