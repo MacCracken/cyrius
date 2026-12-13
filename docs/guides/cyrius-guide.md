@@ -1006,7 +1006,9 @@ own error (6.7.16; through 6.7.15 the block's SECOND statement was skipped with 
 y = zz8; }` reported `qq` alone). A body is always braced: `if (c) y = 1;`, `else y = 2;`, `for (..) y = i;` or
 `do y = 1; while (c);` is refused once, *expected '{', got identifier 'y'*, and the code after it is parsed as
 written (6.7.16; through 6.7.15 the parser took the `y` for the `{`, the enclosing body's `}` closed the block, and an
-invented *expected '}', got end of file* followed — as it did after a header left mid-way, `if (y b) { .. }`).
+invented *expected '}', got end of file* followed — as it did after a header left mid-way, `if (y b) { .. }`). A
+`defer`, `@unsafe` or `asm` with no `{` (`defer y = 4;`, `asm ) ..`) is refused once the same way and its one
+statement is skipped (6.7.20; through 6.7.19 the rest of the fn was read as its body).
 
 ### `loop` and `do … while` (6.7.5)
 

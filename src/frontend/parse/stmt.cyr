@@ -89,6 +89,7 @@ fn _ret_skip_stmt(S): i64 {
 # jumped back into the loop it was registered in; both are refused. A loop OPENED inside the
 # body is fine — `_loop_body` counts it. CHANGELOG [6.6.7]
 fn _PARSE_DEFER(S): i64 {
+    var p0 = _panic;
     if (GINFN(S) != 1) {
         ERR_MSG(S, "defer only allowed inside a function", 36);
     }
@@ -98,7 +99,7 @@ fn _PARSE_DEFER(S): i64 {
         ERR_MSG(S, "defer is not allowed in a #naked fn (it has no epilogue to run the block)", 73);
     }
     STI(S, GTI(S) + 1);
-    if (PEEKT(S) != 13) { ERR_EXPECT(S, 13); }
+    if (PEEKT(S) != 13) { _blk_nobrace(S, p0); return 0; }   # 6.7.20: no flag, no jmp for it
     # Allocate hidden local for defer flag (initialized to 0 in prologue)
     var dflag = GFLC(S);
     S64(S + 0x5D9D000 + dflag * 8, 0 - 1);   # 6.6.5: anonymous — name 0 is the first lexed word
@@ -796,7 +797,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
     # the warning flags.
     if (typ == 123) {
         STI(S, GTI(S) + 1);
-        if (PEEKT(S) != 13) { ERR_EXPECT(S, 13); }
+        if (PEEKT(S) != 13) { _blk_nobrace(S, _panic); return 0; }   # 6.7.20: nothing ran since the head
         STI(S, GTI(S) + 1);
         _unsafe_depth = _unsafe_depth + 1;
         if (_unsafe_depth > 1) { _unsafe_nest_warn(S); }
@@ -1067,7 +1068,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
     # asm { ... } — raw bytes or mnemonic instructions
     if (typ == 48) {
         STI(S, GTI(S) + 1);
-        if (PEEKT(S) != 13) { ERR_EXPECT(S, 13); }
+        if (PEEKT(S) != 13) { _blk_nobrace(S, _panic); return 0; }   # 6.7.20: nothing ran since the head
         STI(S, GTI(S) + 1);
         # v5.6.12: inline asm block is opaque to IR — each byte is
         # arbitrary user-provided machine code.

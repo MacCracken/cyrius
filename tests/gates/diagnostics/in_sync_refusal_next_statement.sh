@@ -734,6 +734,52 @@ syscall(60, zz8);
 ' "error:<source>:3:13: expected '{', got ')'
 error:<source>:4:13: undefined variable 'zz8' (missing include or enum?)"
 
+# R21-R27 — 6.7.20 (the dprop review): A `defer` / `@unsafe` / `asm` WITH NO `{` IS ONE ERROR, ITS STATEMENT SKIPPED.
+# These heads have no header, and their `{` check stepped one token whatever it was: the rest of the fn was parsed as
+# the body ("return inside a defer body", "fn 'g' is defined inside fn 'main'", "expected '}', got end of file") and
+# the next statement's own error was lost. Now `_blk_nobrace` (src/frontend/parse/ctrl.cyr): the one error, the
+# brace-less body skipped to its `;` as a `switch`'s is, the latch cleared when the head began clear (a refused
+# top-level `defer` included), and the next statement's error reported.
+# MUTATION (6.7.20, the scratch-copy procedure above): the three heads back to `ERR_EXPECT` + step -> RED R21-R27 on
+# every leg (35); `_blk_nobrace` without its latch clear -> RED R21-R27 on every leg (35: the next statement's error
+# swallowed).
+row R21 "a defer with no { opening with )" "${PA}    defer ) y = 4;
+    y = zz8;
+${TAIL}" "error:<source>:5:11: expected '{', got ')'
+error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
+
+row R22 "an @unsafe with no { opening with )" "${PA}    @unsafe ) y = 5;
+    y = zz8;
+${TAIL}" "error:<source>:5:13: expected '{', got ')'
+error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
+
+row R23 "an asm with no { opening with )" "${PA}    asm ) y = 5;
+    y = zz8;
+${TAIL}" "error:<source>:5:9: expected '{', got ')'
+error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
+
+row R24 "a defer whose body is a statement, no {" "${PA}    defer y = 4;
+    y = zz8;
+${TAIL}" "error:<source>:5:11: expected '{', got identifier 'y'
+error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
+
+row R25 "an @unsafe whose body is a statement, no {" "${PA}    @unsafe y = 5;
+    y = zz8;
+${TAIL}" "error:<source>:5:13: expected '{', got identifier 'y'
+error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
+
+row R26 "an asm whose body is a byte, no {" "${PA}    asm 0x90;
+    y = zz8;
+${TAIL}" "error:<source>:5:9: expected '{', got number 144
+error:<source>:6:9: undefined variable 'zz8' (missing include or enum?)"
+
+row R27 "a top-level defer with no {, after the first statement" 'var y = 0;
+y = 1;
+defer ) y = 4;
+syscall(60, zz8);
+' "error:<source>:3:1: defer only allowed inside a function
+error:<source>:4:13: undefined variable 'zz8' (missing include or enum?)"
+
 # U — 6.7.16 (issues/archived/2026-10-19-top-level-uninitialized-struct-refusal-leaves-name-unregistered.md): `var c: S;` AT
 # TOP LEVEL after the first statement (an uninitialized struct or vector, which only a fn's frame holds) IS REFUSED
 # IN SYNC AND DECLARES `c` AS REPORTED. PARSE_VAR's arm latched with no mark — the resync skipped the next statement
