@@ -836,7 +836,7 @@ fn _PARSE_STMT_IMPL(S): i64 {
                     var sv = PEEKV(S);
                     var slen = sv & 0xFFFFFFFF;
                     _ew(": ", 2);
-                    _ew(_lit_ptr(S, sv), slen);   # 6.6.17: a side-table message
+                    _ew_msg(_lit_ptr(S, sv), slen);   # 6.6.17: a side-table message; escaped (CHANGELOG [6.7.20])
                 }
                 _ew("\n", 1);
                 # 6.6.11: record, don't exit. A top-level #assert runs in the declaration phase,

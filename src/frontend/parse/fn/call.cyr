@@ -90,7 +90,7 @@ fn _DEPRECATED_WARN(S, fi, noff, ti): i64 {
     if (_dep_msg != 0) {
         var _dep_len = _dep_msg & 0xFFFFFFFF;
         _ew(": ", 2);
-        _ew(_lit_ptr(S, _dep_msg), _dep_len);   # 6.6.17: a side-table message
+        _ew_msg(_lit_ptr(S, _dep_msg), _dep_len);   # 6.6.17: a side-table message; escaped (CHANGELOG [6.7.20])
     }
     _ew("\n", 1);
     return 1;

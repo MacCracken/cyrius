@@ -5735,6 +5735,14 @@ end of file*); write `{ #assert 1 == 1, "m"; }`. A failing `#assert` no longer s
 compile on the spot: every failing assert and any other error in the file is
 reported, and no binary is written.
 
+A `#deprecated` or `#assert` message prints on its diagnostic's own line, whatever it
+holds: a byte below 0x20, 0x7F and `\` print escaped — `\n`, `\r`, `\t`, `\\`, `\xNN` —
+and every other byte as it is, so UTF-8 text is unchanged. `#assert 1 == 2, "a\nb";`
+prints `#assert failed: a\nb` on one line (6.7.20; through 6.7.19 the bytes were written
+raw, so a line break in a message — `\n`, `\x0a`, `\u000a` or a raw one — began a line of
+its own that read as a `warning:` or `error:` of the compiler, and a `\r` printed the
+message over the real warning).
+
 After the message the same rule holds as after the expression: only `;` or the end of
 the line (6.7.17, the user's D28, 2026-10-22). Anything else on the line is one error at
 its first token, and the rest of the line is skipped whole (a `{` through its `}`), so the

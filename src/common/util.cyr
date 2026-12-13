@@ -2253,6 +2253,44 @@ fn _ew(b, n): i64 {
     if (_eb_on == 1) { return _eb_put(b, n); }
     return syscall(SYS_WRITE, 2, b, n);
 }
+# ⛔ A MESSAGE THE SOURCE WROTE IS PRINTED ESCAPED: a `#deprecated("…")` / `#assert …, "…"` message (any text a program
+# puts in a diagnostic). The lexer has decoded its escapes, so a `\n`, `\r`, `\x1b` or a raw line break in it is the
+# byte itself. Written as it was, a newline began a line of the message's own that read as a `warning:` / `error:` of
+# the compiler (and opened a record of its own in `_eb_put`), and a CR printed the message over the real warning. A
+# byte below 0x20, 0x7F and `\` print as `\n` `\r` `\t` `\\` or `\xNN`; every other byte as it is, so UTF-8 is
+# unchanged. CHANGELOG [6.7.20]
+fn _ew_msg(p, n): i64 {
+    var e[8];
+    var s = 0;   # where the run of bytes printed as they are starts
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c < 32 || c == 127 || c == 92) {
+            if (i > s) { _ew(p + s, i - s); }
+            _ew(&e, _ew_esc(&e, c));
+            s = i + 1;
+        }
+        i = i + 1;
+    }
+    if (n > s) { _ew(p + s, n - s); }
+    return 0;
+}
+# The escape for byte `c` (a control byte, DEL or `\`) into `e`; its length.
+fn _ew_esc(e, c): i64 {
+    store8(e, 92);
+    if (c == 10) { store8(e + 1, 110); return 2; }
+    if (c == 13) { store8(e + 1, 114); return 2; }
+    if (c == 9) { store8(e + 1, 116); return 2; }
+    if (c == 92) { store8(e + 1, 92); return 2; }
+    store8(e + 1, 120);
+    store8(e + 2, _ew_hexd(c >> 4));
+    store8(e + 3, _ew_hexd(c & 15));
+    return 4;
+}
+fn _ew_hexd(d): i64 {
+    if (d < 10) { return d + 48; }
+    return d + 87;
+}
 # ⛔ 6.7.17 — EVERY EXIT THE PARSE CAN REACH GOES THROUGH `_die`: the files `_ew`'s census reads (an error's own exit, a
 # cap's refusal, an internal error). One exit is what lets the diagnostics the parse holds be written before the
 # process ends (zone-replay's source order, `_eb_end` below). diagnostic_writer_census.sh holds them to it.
