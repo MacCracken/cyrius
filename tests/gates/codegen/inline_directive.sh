@@ -79,7 +79,9 @@ fi
 
 # ── axis 2 — an UNHONOURABLE #inline must WARN, and an honourable one must NOT ──────────────
 # Anti-vacuous pair: warning on everything, or on nothing, both fail here.
-mkw() { printf '%s\n' "$2" > "$T/w.cyr"; "$CC" < "$T/w.cyr" > /dev/null 2>"$T/w.err"; grep -c "#inline ignored" "$T/w.err"; }
+# `|| true`: grep -c prints 0 AND exits 1 on no match, and under `bash -e` the honourable fixture's
+# `W_OK=$(mkw ..)` (0 warnings, the expected answer) ended the gate at rc 1 with no message.
+mkw() { printf '%s\n' "$2" > "$T/w.cyr"; "$CC" < "$T/w.cyr" > /dev/null 2>"$T/w.err"; grep -c "#inline ignored" "$T/w.err" || true; }
 W_ARITY=$(mkw arity 'include "lib/syscalls.cyr"
 #inline
 fn f3(a, b, c) { return a + b + c; }
@@ -136,8 +138,8 @@ else
 fi
 
 # ── axis 4 — CONTROL: results must be identical with and without ────────────────────────────
-"$T/yes"; RY=$?
-"$T/no";  RN=$?
+RY=0; "$T/yes" || RY=$?
+RN=0; "$T/no"  || RN=$?
 [ "$RY" -eq "$RN" ] || { echo "FAIL inline_directive axis4: #inline CHANGED THE RESULT (with=${RY} without=${RN})"; exit 1; }
 
 echo "PASS inline_directive: calls ${CN}->${CY} · warns on unhonourable, silent on honourable · ${TY}ms vs ${TN}ms (${P}%) · results identical (${RY})"
