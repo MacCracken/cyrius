@@ -88,11 +88,15 @@ EOF
 # v6.6.6: sample THIS distlib process only (`exec` makes $! its pid). The sum used to cover
 # every process named `cyrius` on the box, so a concurrent check.sh — or any other session's
 # CLI — was charged to this run's peak. CHANGELOG [6.6.6]
+# The run can end between `kill -0` and `ps`: ps then exits 1, and under bash -eo pipefail the
+# assignment ended the gate with rc 1 and no verdict line (6.7.20, met under load in
+# gates_verdict_under_pipefail's axis 2). `|| true` inside the pipe reads a gone pid as 0 KB.
+# CHANGELOG [6.7.20]
 ( cd "$P" && exec "$WORK/cyrius" distlib > "$WORK/dl.log" 2>&1 ) &
 DLPID=$!
 PEAK=0
 while kill -0 "$DLPID" 2>/dev/null; do
-    CUR=$(ps -o rss= -p "$DLPID" 2>/dev/null | awk '{s+=$1} END{print s+0}')
+    CUR=$({ ps -o rss= -p "$DLPID" 2>/dev/null || true; } | awk '{s+=$1} END{print s+0}')
     [ "${CUR:-0}" -gt "$PEAK" ] && PEAK=$CUR
     sleep 0.2
 done

@@ -173,6 +173,11 @@
 #           an unguarded grep after `|| true;` still fails); and pe_lockfileex_reroute.sh with _xflock_win's negative-fd check deleted and
 #           embed_link_race_pe.sh with _embed_open's Windows arm renamed, each run from a scratch
 #           root where every build fails, end with their own `FAIL: <gate>` line naming that row.
+#   axis 5  STATIC, over every shell gate under tests/gates and scripts/ (6.7.20): no assignment
+#           runs `ps … -p <pid>` unguarded. The pid is a process the gate watches, which can end
+#           between the gate's `kill -0` and the ps; ps then exits 1, and under pipefail the
+#           assignment ends the gate with no verdict. `|| true` / `|| :` (or `{ ps … || true; } |`)
+#           is safe. Fixtures: 2 failing, 3 safe (a whole-table `ps -eo` is not this shape).
 # Mutation (6.7.15): any gate's fix reverted (axis 2's `|| true` dropped, the census's
 # `for-each-ref` back to `git tag … | head -1`, axis 5's `prc=0; ( … ) || prc=$?` back to
 # `( … ); prc=$?`) -> RED here naming the gate, its rc and its last lines; 6.7.16: the
@@ -215,6 +220,12 @@
 # 6.7.19 (wsproc, met): process_errno_constants_every_target.sh at its pre-fix text (9955f8054), run
 # directly as `bash -eo pipefail <gate>` -> rc 120 and no verdict line (its passing probe exits 120):
 # axis 2 reads it STOPPED.
+# 6.7.20 (pathw lane gate, met): distlib_leaf_lookup_memory.sh STOPPED here once under load (rc 1, no
+# output at all) and passed on the next run: its RSS sampler's `CUR=$(ps -o rss= -p "$DLPID" | awk …)`
+# ran after distlib had ended (between `kill -0` and ps), ps exited 1 and pipefail ended the gate. Its
+# ps is guarded now; axis 5 holds the shape. Mutation: the sampler line at its pre-fix text -> axis 5
+# RED naming distlib_leaf_lookup_memory.sh:<line>; a `ps` shim that exits 1 first on PATH -> the
+# pre-fix gate under bash -eo pipefail exits 1 with no output, the fixed one reaches PASS.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -557,5 +568,50 @@ _mutant embed_link_race_pe tests/gates/toolchain/embed_link_race_pe.sh \
     "axis 4: _embed_open's CYRIUS_TARGET_WIN arm does not return _embed_open_win(path, fl)"
 [ "$FAILS" = "$f4" ] && echo "  ok: axis 4: no grep assignment can end a NOPIPE gate; two mutants reach their own FAIL verdict under bash -eo pipefail, naming the mutated row"
 
+# ── axis 5: no unguarded `ps -p <pid>` assignment in any shell gate (6.7.20) ───────────────
+# A gate that samples or inspects a process it started can run ps after that process ended; ps
+# then exits 1 and, under pipefail, the assignment ends the gate with no verdict — a flake that
+# load makes likelier (distlib_leaf_lookup_memory.sh, 6.7.20).
+_ps_assign() {  # $1 = a shell file -> "LINE: text" for each `ps … -p` assignment that can fail
+    awk '
+    !cont && /^[[:space:]]*#/ { next }
+    {
+        if (!cont) { start = FNR; buf = "" }
+        if ($0 ~ /\\$/) { buf = buf substr($0, 1, length($0) - 1) " "; cont = 1; next }
+        buf = buf $0; cont = 0
+        if (buf !~ /^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z_0-9]*=\$\(/) next
+        if (buf !~ /(^|[|({;&[:space:]])ps[[:space:]][^|]*-p[[:space:]]/) next
+        if (buf ~ /\|\|[[:space:]]*(true|:)([[:space:])]|;[[:space:]]*}|$)/) next
+        printf "%d: %s\n", start, buf
+    }' "$1"
+}
+cat > "$D/pfail.fx" <<'XEOF'
+c=$(ps -o rss= -p "$P" 2>/dev/null | awk '{s+=$1} END{print s+0}')
+g=$(ps -o pgid= -p "$C" | tr -d ' ')
+XEOF
+cat > "$D/psafe.fx" <<'XEOF'
+c=$({ ps -o rss= -p "$P" 2>/dev/null || true; } | awk '{s+=$1} END{print s+0}')
+g=$(ps -o pgid= -p "$C" 2>/dev/null | tr -d ' ' || true)
+a=$(ps -eo pid=,ppid= | awk '{print $1}')
+XEOF
+f5=$FAILS
+np=$(_ps_assign "$D/pfail.fx" | wc -l | tr -d ' ')
+[ "$np" = 2 ] || _fail "axis 5: the ps scanner reports $np of the fixture's 2 failing ps assignments"
+if [ -n "$(_ps_assign "$D/psafe.fx")" ]; then
+    _fail "axis 5: the ps scanner reports a safe spelling: $(_ps_assign "$D/psafe.fx" | tr '\n' ' ')"
+fi
+nps=0
+for g in $(find tests/gates scripts -name '*.sh' | sort); do
+    [ "$g" = "tests/gates/toolchain/$NAME.sh" ] && continue    # its failing fixtures are here-document data
+    nps=$((nps + 1))
+    _ps_assign "$g" > "$D/passign.out"
+    if [ -s "$D/passign.out" ]; then
+        _fail "axis 5: $g assigns \`ps -p\`'s output with no \`|| true\` (a pid gone by then ends the gate under -e):"
+        sed 's/^/        /' "$D/passign.out"
+    fi
+done
+[ "$nps" -ge 100 ] || _fail "axis 5: only $nps shell files scanned (floor 100) — the walk found too few"
+[ "$FAILS" = "$f5" ] && echo "  ok: axis 5: no shell gate assigns an unguarded \`ps -p\` ($nps files scanned)"
+
 if [ "$FAILS" != 0 ]; then echo "FAIL: $NAME ($FAILS)"; exit 1; fi
-echo "PASS: $NAME ($N gates reach their verdict under bash -eo pipefail; the checker tells a stop from a verdict; no early-exiting reader below a pipe in the $ng NOPIPE gates; a red one reaches its own FAIL verdict)"
+echo "PASS: $NAME ($N gates reach their verdict under bash -eo pipefail; the checker tells a stop from a verdict; no early-exiting reader below a pipe in the $ng NOPIPE gates; a red one reaches its own FAIL verdict; no unguarded ps -p assignment in $nps shell files)"
