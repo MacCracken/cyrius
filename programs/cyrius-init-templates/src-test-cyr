@@ -3,6 +3,7 @@
 
 include "lib/syscalls.cyr"
 
+# Test entry: returns 0 (add checks here, or cases to tests/{PROJ}.tcyr).
 fn main() {
     return 0;
 }

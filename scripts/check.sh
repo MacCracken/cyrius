@@ -2648,6 +2648,12 @@ _chk_gate "$ROOT/tests/gates/toolchain/install_signature_required.sh"
 # refresh-only and source-bootstrap paths and scripts/ci.sh run hermetically (stub curl / git,
 # throwaway homes); install.ps1 is static.
 _chk_gate "$ROOT/tests/gates/toolchain/install_paths_ship_init_templates.sh"
+# 6.7.20 — `cyrius port` keeps the project it ports: a file it has (CLAUDE.md, roadmap, state,
+# guides, VERSION) is kept, its ci.yml / release.yml move to <old>/.github/workflows/, the manifest
+# reads ${file:VERSION}, [test] stdlib carries bench, the stubs are documented (bench + audit rc 0,
+# init's scaffolds too), the dry run names every move / create / skip, and a moved lock file the
+# .gitignore ignores gets `!/<old>/<lock>` (git's matching, checked against git).
+_chk_gate "$ROOT/tests/gates/toolchain/port_keeps_project_files.sh"
 # 6.7.7 — scripts/ci.sh installs the x86_64-linux tarball release.yml actually packs (ONE top-level
 # cyrius-<v>-x86_64-linux/ directory): it untarred that into $CYRIUS_HOME and linked
 # versions/<v>/bin/*, a layout no release has had, so every real install failed "cycc not found"

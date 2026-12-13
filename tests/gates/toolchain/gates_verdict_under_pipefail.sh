@@ -215,6 +215,7 @@
 # 6.7.19 (wsproc, met): process_errno_constants_every_target.sh at its pre-fix text (9955f8054), run
 # directly as `bash -eo pipefail <gate>` -> rc 120 and no verdict line (its passing probe exits 120):
 # axis 2 reads it STOPPED.
+# 6.7.20: port_keeps_project_files.sh — new, written pipefail-safe, and listed so it stays so.
 # Add a gate to GATES when its pipefail stop or false verdict is fixed. CHANGELOG [6.7.18]
 set -u
 
@@ -285,7 +286,8 @@ tests/gates/diagnostics/dead_static_hint_every_backend.sh
 tests/gates/diagnostics/truncated_input_terminates.sh
 tests/gates/toolchain/fuzz_driver_record_without_shared_page.sh
 tests/gates/toolchain/build_log_informative.sh
-tests/gates/platform/process_errno_constants_every_target.sh"
+tests/gates/platform/process_errno_constants_every_target.sh
+tests/gates/toolchain/port_keeps_project_files.sh"
 
 FAILS=0
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }

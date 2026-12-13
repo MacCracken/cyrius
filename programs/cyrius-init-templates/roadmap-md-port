@@ -17,7 +17,7 @@ _Define before tagging v0.1.0:_
 
 ## Milestones
 
-### M0 — Port scaffold (v0.1.0) — ✅ shipped {DATE}
+### M0 — Port scaffold (v{VERSION}) — ✅ shipped {DATE}
 
 - `cyrius port` scaffold landed
 - {SRC_LANG} source moved to `{OLD_DIR}/`
