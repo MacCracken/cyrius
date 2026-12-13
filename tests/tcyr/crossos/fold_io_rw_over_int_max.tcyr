@@ -1,11 +1,13 @@
 # fold_io_rw_over_int_max.tcyr — 6.7.20
 #
 # Three folds handed a whole remaining length over INT_MAX to ONE read(2) / write(2) and looped
-# only on a short count: sigil's agnosys_write_all and agnosys_run_capture_timeout (and
-# agnosys_read_fd_to_str), sandhi's download fd sink _sandhi_dl_fd_sink, patra's jsonl_read. Darwin
-# refuses a count over INT_MAX outright (-EINVAL, nothing moved); Windows' ReadFile / WriteFile take
-# a DWORD count, so 2^32 wraps to 0 and a write of 0 bytes reads as no progress; Linux caps a
-# request at MAX_RW_COUNT and answers short, so it was always green. Fixed at each fold's source —
+# only on a short count: sigil's agnosys_write_all and agnosys_run_capture_timeout, sandhi's download
+# fd sink _sandhi_dl_fd_sink, patra's jsonl_read. (sigil's agnosys_read_fd_to_str is chunked too, but
+# its alloc(cap + 1) is refused above ALLOC_MAX = 2^31, so its request is at or below INT_MAX and no
+# row can drive it past INT_MAX.) Darwin refuses a count over INT_MAX outright (-EINVAL, nothing
+# moved); Windows' ReadFile / WriteFile take a DWORD count, so 2^32 wraps to 0 and a write of 0 bytes
+# reads as no progress; Linux caps a request at MAX_RW_COUNT and answers short, so it was always
+# green. Fixed at each fold's source —
 # sigil 3.14.6 (_ag_rw_chunk), sandhi 1.14.9 (_sandhi_dl_rw_chunk), patra 1.17.2 (_pt_rw_chunk):
 # each request asks for at most 1 GiB, the shape of cyrius's own _io_rw_chunk
 # (tests/tcyr/crossos/io_rw_over_int_max.tcyr) — and refolded byte-identical by 6.7.20.
