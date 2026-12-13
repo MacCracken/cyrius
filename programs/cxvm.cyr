@@ -434,6 +434,7 @@ fn _cx_host_call(sn, a, b, c): i64 {
     if (sn == 88) { return sys_symlink(a, b); }
     if (sn == 89) { return _cx_host_readlink(a, b, c); }
     if (sn == 4) { return _cx_host_stat(a, b); }
+    if (sn == 21) { return sys_access(a, b); }      # path_which's X_OK test (6.7.20)
     if (sn == 7) { return _cx_host_poll(a, b, c); }
     return _cx_host_posix(sn, a, b, c);
 }
@@ -1148,7 +1149,13 @@ fn cx_run(code, code_len): i64 {
             # file_write_atomic failed on cx. CHANGELOG [6.7.15]
             # truncate(76) = (path, length) → s2 too: ftruncate was served and truncate answered
             # -38, so a guest's sys_truncate failed on every host. CHANGELOG [6.7.16]
-            elif (sn == 83 || sn == 84 || sn == 87 || sn == 76) { sfault = _cx_syspath(s2, &sx); s2 = load64(&sx); }
+            # access(21) = (path, mode) → s2 (F_OK / X_OK / W_OK / R_OK are the same bits on every
+            # POSIX host): it answered -38, so lib/process.cyr's path_which found nothing on cx (a
+            # hit is stat + access X_OK). A Windows host serves no stat, so there it still finds
+            # nothing. CHANGELOG [6.7.20]
+            elif (sn == 83 || sn == 84 || sn == 87 || sn == 76 || sn == 21) {
+                sfault = _cx_syspath(s2, &sx); s2 = load64(&sx);
+            }
             elif (sn == 82 || sn == 88) {
                 sfault = _cx_syspath(s2, &sx); s2 = load64(&sx);
                 if (sfault == 0) { sfault = _cx_syspath(s3, &sx); s3 = load64(&sx); }
