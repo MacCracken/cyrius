@@ -4,12 +4,14 @@
 > languages and platforms. Referenced by external articles and the
 > agnosticos project. Updated as new compiler versions ship.
 >
-> **Last measured**: 2026-10-12, at Cyrius 6.7.9. **Every row was re-measured**, not
-> carried: the three Cyrius rows built with `build/cycc` (byte-identical to the tagged
-> 6.7.9 install slot's `cycc`) and RUN — both ELF variants exit 42 natively, the PE build
-> exits 42 under wine — and the C / Rust / Go / Zig rows built and run with the toolchains
-> named in each row (all on PATH on this box). The self-host figures are read from the
-> tagged 6.7.9 install slot (`~/.cyrius/versions/6.7.9/bin/`).
+> **Last measured**: the Cyrius exit42 rows on 2026-12-13, at Cyrius 6.7.20 (`build/cycc`
+> of the 6.7.20 tree), RUN — both ELF variants exit 42 natively, the PE build exits 42 under
+> wine, and `cycc_win.exe` under wine emits the cross-build's bytes; 6.7.20's `.data` section
+> header (a sixth section-table entry, 64 B, and its name, 8 B of `.shstrtab` with the pad)
+> added 72 B to both ELF rows. Every other row is the 2026-10-12 sweep at 6.7.9, when **every row was re-measured**:
+> the C / Rust / Go / Zig rows built and run with the toolchains named in each row (all on
+> PATH on this box); the × column is recomputed against 4,520 B. The self-host figures are
+> read from the tagged 6.7.9 install slot (`~/.cyrius/versions/6.7.9/bin/`).
 > **Methodology**: `int main() { return 42; }` (or language equivalent — all
 > sources are ≤ 5 lines, listed under *Methodology / reproduction*), no external
 > dependencies, default invocation unless a size-oriented flag is documented.
@@ -19,32 +21,33 @@
 
 | Language | Toolchain | Invocation | Bytes | × Cyrius |
 |----------|-----------|-----------|------:|---------:|
-| **Cyrius** (`CYRIUS_WX=0`) | cycc 6.7.9 | single `RWE` `PT_LOAD`, opt-out | 504 | 0.11× |
-| **Cyrius** (default, W^X) | cycc 6.7.9 | `echo 'syscall(60, 42);' \| cycc` | **4,448** | 1× |
+| **Cyrius** (`CYRIUS_WX=0`) | cycc 6.7.20 | single `RWE` `PT_LOAD`, opt-out | 576 | 0.13× |
+| **Cyrius** (default, W^X) | cycc 6.7.20 | `echo 'syscall(60, 42);' \| cycc` | **4,520** | 1× |
 | Zig | 0.16.0 `-OReleaseSmall` Windows PE | `zig build-exe -target x86_64-windows -OReleaseSmall` | 4,608 | 1.0× |
 | Zig | 0.16.0 `-OReleaseSmall` | `zig build-exe -OReleaseSmall` | 4,840 | 1.1× |
 | C (GCC) | gcc 16.2.1 `-O2 -s` | `gcc -O2 -s` | 14,320 | 3× |
 | C (clang) | clang 23.1.1 `-O2 -s` | `clang -O2 -s` | 14,344 | 3× |
-| C (GCC) | gcc 16.2.1 `-O2` | `gcc -O2` (w/ symbols) | 15,784 | 4× |
-| Rust | rustc 1.97.1 `-O` stripped | `rustc -O && strip` | 338,120 | **76×** |
-| C (GCC) | gcc 16.2.1 `-O2 -s -static` | full static w/ libc | 772,200 | 174× |
-| Go | go 1.27.1 `-s -w` | `go build -ldflags="-s -w"` | 1,298,592 | 292× |
-| Go | go 1.27.1 default | `go build` | 2,085,846 | 469× |
-| Rust | rustc 1.97.1 `-O` (w/ symbols) | `rustc -O` | 4,347,296 | 977× |
-| Rust | rustc 1.97.1 debug | `rustc` (default) | 4,348,088 | 978× |
-| Zig | 0.16.0 debug | `zig build-exe` (default) | 10,196,002 | 2,292× |
+| C (GCC) | gcc 16.2.1 `-O2` | `gcc -O2` (w/ symbols) | 15,784 | 3× |
+| Rust | rustc 1.97.1 `-O` stripped | `rustc -O && strip` | 338,120 | **75×** |
+| C (GCC) | gcc 16.2.1 `-O2 -s -static` | full static w/ libc | 772,200 | 171× |
+| Go | go 1.27.1 `-s -w` | `go build -ldflags="-s -w"` | 1,298,592 | 287× |
+| Go | go 1.27.1 default | `go build` | 2,085,846 | 461× |
+| Rust | rustc 1.97.1 `-O` (w/ symbols) | `rustc -O` | 4,347,296 | 962× |
+| Rust | rustc 1.97.1 debug | `rustc` (default) | 4,348,088 | 962× |
+| Zig | 0.16.0 debug | `zig build-exe` (default) | 10,196,002 | 2,256× |
 
-⚠ **The Cyrius baseline is 4,448 B, not 504 B, since v6.3.12**, when userland ELF went
+⚠ **The Cyrius baseline is 4,520 B, not 576 B, since v6.3.12**, when userland ELF went
 **W^X** by default: two permission-separated, page-aligned `PT_LOAD` segments
 (text `R E`, data `RW `) instead of the historical single `RWE`. The second segment's
 file offset must be page-aligned, and that alignment padding is essentially the whole
 delta — the *loadable* image is 208 B (`FileSiz 0xd0`). `CYRIUS_WX=0` still emits the
-504 B single-segment binary.
+576 B single-segment binary. (4,448 / 504 B from v6.3.12 through 6.7.19; 6.7.20's `.data`
+section header added 72 B to each.)
 
 On **aarch64** the same split aligns the data's file offset to 64 KB (`p_align` 0x10000), so the
-padding is up to 64 KB: `syscall(60, 7);` cross-built for aarch64 is 65,888 B (520 B with
-`CYRIUS_WX=0`; measured at 6.7.14), and an aarch64 binary's size moves in 64 KB steps. That is the
-price of exact W^X on 4, 16 and 64 KB-page arm64 kernels, kept by 6.7.13's D45; compare aarch64
+padding is up to 64 KB: `syscall(60, 7);` cross-built for aarch64 is 65,960 B (592 B with
+`CYRIUS_WX=0`; measured at 6.7.20, both run under qemu-aarch64), and an aarch64 binary's size
+moves in 64 KB steps. That is the price of exact W^X on 4, 16 and 64 KB-page arm64 kernels, kept by 6.7.13's D45; compare aarch64
 code size by the code `PT_LOAD`'s `FileSiz`, not the file size (the guide's *Executable size and
 W^X*).
 
@@ -57,8 +60,8 @@ same sizes as the previous sweep; every other toolchain had moved a version sinc
 
 | Language | Toolchain | Invocation | Bytes | × Cyrius |
 |----------|-----------|-----------|------:|---------:|
-| **Cyrius** | cycc 6.7.9 Linux cross-build | `CYRIUS_TARGET_WIN=1 cycc` | **1,536** | 1× |
-| **Cyrius** | cycc_win 6.7.9 (the PE32+ compiler) | `cycc_win.exe < exit42.cyr` | 1,536 | 1× (byte-identical to the cross-build) |
+| **Cyrius** | cycc 6.7.20 Linux cross-build | `CYRIUS_TARGET_WIN=1 cycc` | **1,536** | 1× |
+| **Cyrius** | cycc_win 6.7.20 (the PE32+ compiler) | `cycc_win.exe < exit42.cyr` | 1,536 | 1× (byte-identical to the cross-build) |
 | Zig | 0.16.0 `-OReleaseSmall` | `zig build-exe -target x86_64-windows -OReleaseSmall` | 4,608 | 3× |
 | Go | go 1.27.1 `-s -w` | `GOOS=windows GOARCH=amd64 go build -ldflags="-s -w"` | 1,482,240 | 965× |
 | Go | go 1.27.1 default | `GOOS=windows GOARCH=amd64 go build` | 2,308,608 | 1,503× |
@@ -68,18 +71,18 @@ verified on real Windows 11 (`cass`) by every release gate.
 
 ## Notes
 
-- **Cyrius Linux ELF is 4,448 B** — but the *loadable image* is 208 B (the 64 B
+- **Cyrius Linux ELF is 4,520 B** — but the *loadable image* is 208 B (the 64 B
   ELF header, **two** program headers (2 × 56 B), the `mov eax, 60; syscall`
   sequence, alignment bytes; text `PT_LOAD` `FileSiz 0xd0`). The rest is
   structure, not code: the W^X data segment's file offset is page-aligned
   (v6.3.12), so the file is padded out to 0x1000 before it, and cycc appends a
-  section-header table (5 entries: the null entry, `.text`, `.rodata`, `.bss`,
-  `.shstrtab`) for tooling compatibility (`readelf`/`objdump`/`gdb` read it; the
-  loader ignores it). Set `CYRIUS_WX=0` and the same source emits the 504 B
+  section-header table (6 entries since 6.7.20: the null entry, `.text`, `.data`,
+  `.rodata`, `.bss`, `.shstrtab`) for tooling compatibility (`readelf`/`objdump`/`gdb`
+  read it; the loader ignores it). Set `CYRIUS_WX=0` and the same source emits the 576 B
   single-`RWE`-segment binary. No interpreter, no dynamic linker, no runtime:
   the binary talks directly to the kernel via syscalls.
 - **Cyrius Windows PE is 1536 B** and runs end-to-end on Windows 11. Extra vs
-  the 504 B `CYRIUS_WX=0` ELF is the PE format tax (DOS stub + NT headers +
+  the 576 B `CYRIUS_WX=0` ELF is the PE format tax (DOS stub + NT headers +
   `.idata` import table for `kernel32!ExitProcess` + FileAlignment padding). PE
   is unaffected by the v6.3.12 W^X change (Mach-O / PE / kernel / shared-`.so`
   paths are guarded out). The PE32+ compiler `cycc_win` emits the same bytes as
@@ -92,7 +95,7 @@ verified on real Windows 11 (`cass`) by every release gate.
   effectively level with Cyrius on Linux ELF (~1.1×) — both are dominated by
   page-alignment padding at this size, not by code — while staying ~3× on
   Windows PE. Zig's `panic_handler` and `_start` are present but minimal.
-  Against the `CYRIUS_WX=0` single-segment build the ~10× gap holds.
+  Against the `CYRIUS_WX=0` single-segment build the gap is ~8× (4,840 / 576 B).
 - **Go** bundles a goroutine scheduler, garbage collector, and runtime
   reflection — the 1.3–2.3 MB is the Go runtime, not the user code.
 
@@ -168,8 +171,8 @@ the rot this file is most prone to.
 # Cyrius (Linux x86_64), from the repo root:
 echo 'syscall(60, 42);' > /tmp/exit42.cyr
 ./build/cycc < /tmp/exit42.cyr > /tmp/exit42_cyr && chmod +x /tmp/exit42_cyr
-/tmp/exit42_cyr; echo $?; wc -c < /tmp/exit42_cyr                         # 42, 4448
-CYRIUS_WX=0 ./build/cycc < /tmp/exit42.cyr > /tmp/exit42_rwe               # 504
+/tmp/exit42_cyr; echo $?; wc -c < /tmp/exit42_cyr                         # 42, 4520
+CYRIUS_WX=0 ./build/cycc < /tmp/exit42.cyr > /tmp/exit42_rwe               # 576
 CYRIUS_TARGET_WIN=1 ./build/cycc < /tmp/exit42.cyr > /tmp/exit42.exe       # 1536
 
 # The other rows' sources:
@@ -233,3 +236,9 @@ gcc -O2 -s /tmp/exit42.c -o /tmp/exit42_c && wc -c < /tmp/exit42_c        # 1432
   identical). Compiler 2,057,736 B, cross-compilers 1,619,400 (aarch64) /
   2,140,160 (win, PE32+) / 1,521,768 (cx) / 1,881,280 (native aarch64); core
   toolchain 11,534,408 B, installed `bin/` 15,371,434 B.
+- **6.7.20** (2026-12-13): the Cyrius exit42 rows re-measured and run — 4,520 B
+  default, 576 B `CYRIUS_WX=0` (both +72 B: the `.data` section header 6.7.20 added
+  when the zero globals moved past the file), PE 1,536 B unchanged (the PE32+
+  `cycc_win` under wine emits the same bytes); aarch64 65,960 / 592 B (+72 B). The
+  × column recomputed against 4,520 B; the other rows and the self-host figures are
+  6.7.9's, unchanged.
