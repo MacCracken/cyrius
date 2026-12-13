@@ -931,7 +931,16 @@ _HEAP_INIT_SCRATCH(S);
 # extension so its _heap_base sits past the fixed-heap region.
 # Keeping the explicit alloc_init over alloc.cyr's lazy-init for
 # narrower failure mode.
+# agnos: lib/alloc_agnos.cyr's alloc_init answers 0 when agnos refuses its first chunk (the Linux,
+# macOS and Windows peers exit by name there), and the vec_new below faulted on it. CHANGELOG [6.7.20]
+#ifdef CYRIUS_TARGET_AGNOS
+if (alloc_init() == 0) {
+    syscall(SYS_WRITE, 2, "error: cannot map the compiler's heap (agnos mmap refused it)\n", 62);
+    syscall(SYS_EXIT, 1);
+}
+#else
 alloc_init();
+#endif
 rp_vec = vec_new();
 # The region bases + caps, shared by six drivers. CHANGELOG [6.6.20]
 include "src/common/heap_regions.cyr"

@@ -62,10 +62,11 @@
 # its command line off the init stack, so each flag gives the Linux cycc's answer and bytes. Mutants
 # measured: main.cyr + util.cyr at 6.7.19 (the arena asked brk#12; _cmdline_read answered 0) ->
 # C7a-C7i FAIL (9); the arena asking 12 again -> C7b-C7g FAIL (6); _cmdline_read's agnos arm answering
-# 0 -> C7a (it compiled stdin and wrote an ELF), C7c-C7g, C7i (signal 11) FAIL (7); the copy's bound
+# 0 -> C7a (it compiled stdin and wrote an ELF), C7c-C7g, C7i, C7j FAIL (8); the copy's bound
 # removed, or at 2097152 -> C7g FAIL (a 2097152-byte line read). main.cyr's Linux enum alone (6.7.16)
 # -> 4 duplicate-symbol warnings (C7). C7j: driver_input.cyr's agnos arm removed (the openat shape
 # again) -> FAIL, each `<flag> <file>` exit 1 "cannot open"; stdin and the missing file still pass.
+# C7k / C10 (6.7.20): the agnos drivers' alloc_init check removed -> signal 11 (C7k, C10 FAIL).
 # C3 / C4: the agnos cycc_cx reads its flags off the init stack — `--version` prints the version
 # and exits 0 with no open#7; `--syntax-only` lets an unresolved name compile. Mutant measured: the
 # /proc/self/cmdline arm restored (main_cx.cyr's agnos `_cx_cmdline_flags()`, _cmdline_read with
@@ -773,6 +774,12 @@ if [ "$cxok" = 1 ]; then
     check "C2 a refused preprocessor buffer (mmap#27 of 24 MiB answers 0) is named: exit 1" \
         "txt 2 error: cannot map the preprocessor's 24 MiB source buffer| / exit 1" \
         "$(awk '$1 == "txt" && $2 == 2 { print; exit }' "$T/c2.log") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c2.log")"
+    # C10: the heap's first chunk refused (every 2 MiB mmap#27 answers 0; the 246 MiB arena is mapped
+    # first) is named: lib/alloc_agnos.cyr's alloc_init answers 0 there, and the first vec_new faulted.
+    env -i "$T/sct" "$T/cxag" clicl < "$T/c7.cyr" > "$T/c10.log" 2>&1 || true
+    check "C10 a refused first heap chunk (mmap#27 of 2 MiB answers 0) is named, not a fault: exit 1" \
+        "txt 2 error: cannot map the compiler's heap (agnos mmap refused it)| / exit 1" \
+        "$(awk '$1 == "txt" && $2 == 2 { print; exit }' "$T/c10.log") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c10.log")"
     # The flags come off the init stack (the tracer hands the child its arguments): agnos has no
     # /proc/self/cmdline. issues/archived/2026-10-19-cx-agnos-arm-reads-flags-from-proc-agnos-lacks.md
     env -i "$T/sct" "$T/cxag" cli --version < /dev/null > "$T/c3.log" 2>&1 || true
@@ -943,6 +950,12 @@ if CYRIUS_TARGET_AGNOS=1 "$CC" < src/main.cyr > "$T/mag" 2> "$T/mag.err"; then
     check "C7i a refused command-line copy (mmap#27 of 2 MiB answers 0) is named: exit 1" \
         "error: cannot map 2 MiB to copy the command line (agnos's argv is copied whole off its init stack; a cut copy is never scanned)| / exit 1" \
         "$(e7 "$T/c7i.log") / $(x7 "$T/c7i.log")"
+    # C7k: with no argument nothing is copied, so the first 2 MiB mmap#27 is the heap's first chunk
+    # (lib/alloc_agnos.cyr's alloc_init answers 0 for it; the driver refuses that by name).
+    ag7 c7k.log /dev/null clicl < "$T/m7/c7.cyr"
+    check "C7k a refused first heap chunk (mmap#27 of 2 MiB answers 0) is named, not a fault: exit 1" \
+        "error: cannot map the compiler's heap (agnos mmap refused it)| / exit 1" \
+        "$(e7 "$T/c7k.log") / $(x7 "$T/c7k.log")"
 else
     echo "  FAIL: src/main.cyr did not build for agnos"; grep -E '^error' "$T/mag.err" | head -3; fails=$((fails + 1))
 fi
