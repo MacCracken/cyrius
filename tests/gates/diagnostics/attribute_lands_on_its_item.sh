@@ -684,9 +684,13 @@ for c in $COMPILERS; do
     else echo "  FAIL: D9 filed repro [$c]: rc $crc:"; diff "$T/r.got" "$T/fx/repro.want" | head -4 | sed 's/^/      /'; fail=$((fail + 1))
     fi
 done
-"$T/x86" < "$T/fx/repro.cyr" > "$T/r.bin" 2> /dev/null; chmod +x "$T/r.bin"
-rrc=0; "$T/r.bin" > /dev/null 2>&1 || rrc=$?
-if [ "$rrc" -eq 0 ]; then pass=$((pass + 1)); else echo "  FAIL: D9 filed repro: the x86 program exits $rrc, want 0"; fail=$((fail + 1)); fi
+# The run: a failed compile leaves an empty file, which a shell runs as an empty script (exit 0) — never run it.
+crc=0; "$T/x86" < "$T/fx/repro.cyr" > "$T/r.bin" 2> /dev/null || crc=$?
+rrc=0
+if [ "$crc" -ne 0 ] || [ ! -s "$T/r.bin" ]; then rrc="no binary (compile rc $crc)"
+else chmod +x "$T/r.bin"; "$T/r.bin" > /dev/null 2>&1 || rrc=$?
+fi
+if [ "$rrc" = 0 ]; then pass=$((pass + 1)); else echo "  FAIL: D9 filed repro: the x86 program exits $rrc, want 0"; fail=$((fail + 1)); fi
 
 # D11's repro verbatim (the 6.7.20 dprop review's blocked item, `blocked_impl_attr_p26.cyr`; the user, 2026-12-13):
 # through 6.7.19 m was #naked and the build failed ("return is not allowed in a #naked fn");
