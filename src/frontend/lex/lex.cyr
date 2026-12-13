@@ -120,9 +120,6 @@ fn _LEX_EMIT_UTF8(S, spos, cp): i64 {
 # The `lib/` include fallback, the environment reads and the pin-drift warning, and READFILE.
 include "src/frontend/lex/readfile.cyr"
 
-# Check if buffer at pos starts with "include " (8 chars)
-# Check for "#ref " directive (5 bytes: # r e f space)
-
 # v5.5.38: preprocessor (PP_*) passes + predicates extracted.
 # 6.7.18: that file (lex/pp.cyr) is split along its seams into lex/pp/, each piece moved unchanged and included
 # HERE, one after another in its old order, so the token stream, and every compiler built from it, is the same.

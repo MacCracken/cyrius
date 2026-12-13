@@ -2606,8 +2606,8 @@ fn _write_out_failed(written, len, eno): i64 {
 # defer, secret, async, await, u128, bitget/bitset/bitclr, ret2/rethi).
 #
 # COUNT NOTE: 67, not the 51 a first pass finds. The lexer has TWO keyword paths —
-# `LEXKW_EXT` (lex.cyr:740, which `return`s a token) and the inline ADDTOK chain
-# (lex.cyr:900+) — and names longer than 8 chars are matched by a u64 compare PLUS
+# `LEXKW_EXT` (lex.cyr, which `return`s a token) and LEXID's inline ADDTOK chain
+# — and names longer than 8 chars are matched by a u64 compare PLUS
 # per-byte `load8` tails, so they never appear as a single decodable literal. Any
 # regex sweep over one path or over 8-byte literals alone silently under-counts by
 # 16 (f64_floor/f64_round/f64v_sqrt/f64v_fmadd/f64v_scale/f64v_axpy/f32v_fmadd/
@@ -2824,9 +2824,8 @@ fn TOKNAME(typ): i64 {
     # v6.4.77 — these two token numbers are DOUBLE-ASSIGNED by the lexer, so the
     # spelling cannot be recovered from the token type alone; name both. Verified
     # by decoding every keyword literal in lex.cyr (both the extended-keyword table
-    # that `return`s a token and the inline ADDTOK chain): 79 = `object`
-    # (lex.cyr:970) AND `f64_sqrt` (lex.cyr:1013); 111 = `stack` (lex.cyr:753) AND
-    # `callptr` (lex.cyr:990). They coexist because the grammar disambiguates by
+    # that `return`s a token, LEXKW_EXT, and LEXID's inline ADDTOK chain): 79 = `object`
+    # AND `f64_sqrt`; 111 = `stack` AND `callptr`. They coexist because the grammar disambiguates by
     # POSITION (`object;` is a top-level mode declaration, `f64_sqrt(x)` an
     # expression intrinsic; likewise `stack var b[N];` vs `callptr(...)`), and both
     # spellings still compile correctly — but the diagnostic previously picked one
