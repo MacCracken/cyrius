@@ -325,8 +325,11 @@ var sh = path_which("sh");
 # file no PATH. Rule 4 answers 0 then, which is this row's check; the rows below run the shell that
 # path_which_in finds on the caller's own list instead. One assert line either way: the cx gate counts
 # them from source (cx_crossos_rows_run.sh n_tgt). CHANGELOG [6.7.20]
+# Only a harness that says so takes that branch: every one of them sets CYRIUS_TEST_ENV=1. Taken on
+# PATH's absence alone, it read a guest that sees NO environment as "PATH unset" and passed — a Mac's
+# cxvm served none until 6.7.20 (6.7.20's D16), and this row was green there. CHANGELOG [6.7.20]
 var sh_ok = sh != 0;
-if (getenv("PATH") == 0) { sh_ok = sh == 0; sh = path_which_in("/usr/bin:/bin", "sh"); }
+if (getenv("PATH") == 0 && getenv("CYRIUS_TEST_ENV") != 0) { sh_ok = sh == 0; sh = path_which_in("/usr/bin:/bin", "sh"); }
 assert(sh_ok, "path_which(\"sh\") finds sh on this host's PATH (with PATH unset it answers 0, rule 4)");
 assert(sh != 0 && load8(sh) == 47, "its answer is absolute");
 #ifndef CYRIUS_TARGET_CX

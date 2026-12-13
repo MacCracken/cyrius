@@ -1810,6 +1810,55 @@ fn _env_unmap(p, n): i64 {
     return 0;
 }
 
+# A cx guest's environment is the one cxvm serves: cxvm's OWN process environment, on every host
+# (6.7.20's D16). Two cx host calls carry it, at cyrius-private numbers above x86_64 Linux's table and
+# the PE reroutes' 0xF0xx band; programs/cxvm.cyr serves them (it includes this file, so both sides
+# read one definition):
+#   _CX_SYS_ENVIRON (buf, cap)        -> the block's length in bytes, and when `buf` is not 0 its first
+#                                        min(length, cap) bytes copied there — NUL-terminated
+#                                        `NAME=value` entries, as /proc/self/environ holds them
+#   _CX_SYS_GETENV  (name, buf, cap)  -> the length of `name`'s value as the HOST looks it up (on
+#                                        Windows case-insensitively, as getenv is there natively), or
+#                                        -2 (-ENOENT) when it is not set; the same copy
+# Until 6.7.20 a guest opened /proc/self/environ through cxvm's host open: on a Linux host that read
+# cxvm's environment, but a Mac has no /proc and Windows none either, so there every variable read as
+# unset — and on Windows the open reached `\proc\self\environ` on the current drive, a path any local
+# user can create (measured on cass: a planted C:\proc\self\environ became the guest's environment).
+# A cxvm older than 6.7.20 answers both calls -38, so a guest sees no environment there. CHANGELOG [6.7.20]
+const _CX_SYS_ENVIRON = 0x10000;
+const _CX_SYS_GETENV = 0x10001;
+
+#ifdef CYRIUS_TARGET_CX
+# _env_load's cx arm: the block cxvm serves, asked for its length and then read whole into a block
+# from `_env_map`. Every failure — an older cxvm's -38, a refused block, a length that changed between
+# the two calls — leaves the cache unset, so a later call asks again (the 6.6.7 rule below); an empty
+# environment is cached, as macOS's is. No /proc path is opened. CHANGELOG [6.7.20]
+fn _env_load_cx(): i64 {
+    var need = syscall(_CX_SYS_ENVIRON, 0, 0);
+    if (need < 0) { _env_len = 0 - 1; return 0; }
+    if (need == 0) { return 0; }
+    var buf = _env_map(need);
+    if (buf == 0) { _env_len = 0 - 1; return 0; }
+    if (syscall(_CX_SYS_ENVIRON, buf, need) != need) { _env_len = 0 - 1; return 0; }
+    _env_blk = buf;
+    _env_len = need;
+    return 0;
+}
+
+# getenv's cx arm: `name`'s value as cxvm's host looks it up, in a heap buffer sized to it, or 0 when
+# it is not set (or the buffer could not be allocated, or an older cxvm answered -38). A set and empty
+# variable answers "". CHANGELOG [6.7.20]
+fn _getenv_cx(name): i64 {
+    var need = syscall(_CX_SYS_GETENV, name, 0, 0);
+    if (need < 0) { return 0; }
+    var buf = alloc(need + 1);
+    if (buf == 0) { return 0; }
+    if (syscall(_CX_SYS_GETENV, name, buf, need) != need) { return 0; }
+    store8(buf + need, 0);
+    return buf;
+}
+#endif
+
 fn _env_load(): i64 {
     #ifdef CYRIUS_TARGET_CX
     # A reset since the read zeroed the block and issues its memory again. CHANGELOG [6.7.19]
@@ -1818,6 +1867,12 @@ fn _env_load(): i64 {
     #endif
     if (_env_len >= 0) { return 0; }
     _env_len = 0;
+    # A cx guest was the fourth member of the class below: compiled for x86_64 Linux, it took the
+    # /proc path on every host, so on a Mac's and a Windows host's cxvm it saw no environment. It
+    # reads the block cxvm serves (_env_load_cx above). CHANGELOG [6.7.20]
+    #ifdef CYRIUS_TARGET_CX
+    return _env_load_cx();
+    #endif
     # ⛔ v6.5.45 — macOS HAS NO /proc, so the open below failed, `_env_len` stayed 0, and
     # `getenv` returned 0 for EVERY name on a process whose environment was fully populated.
     # A silent wrong answer, not a crash: every consumer reading the environment on macOS
@@ -1889,6 +1944,7 @@ fn _env_load(): i64 {
     # genuinely empty or unavailable environment (the macOS arm above) may cache 0. The two
     # allocations were also unchecked, so a refused alloc() put the read (or the growth
     # memcpy) through NULL — the same shape as file_read_whole's. CHANGELOG [6.6.7]
+    #ifndef CYRIUS_TARGET_CX
     var fd = file_open("/proc/self/environ", 0, 0);
     if (fd < 0) { _env_len = 0 - 1; return 0; }
     # Grow-and-read to EOF. /proc files are not stat-sizeable, so the only honest
@@ -1923,10 +1979,12 @@ fn _env_load(): i64 {
     _env_blk = buf;
     _env_len = n;
     return 0;
+    #endif
 }
 
 # The whole environment `getenv` reads, as one block of NUL-terminated `NAME=value` entries (read
-# once and cached: /proc/self/environ on Linux, the entry-stack envp on macOS). Answers the block's
+# once and cached: /proc/self/environ on Linux, the entry-stack envp on macOS, and on cx the block
+# cxvm serves — its own environment, on every host, 6.7.20's D16). Answers the block's
 # address and stores its length in bytes at `lenp` (when `lenp` is not 0); answers 0, storing 0,
 # when there is no block: an empty or unreadable environment, and on Windows and agnos, where
 # `getenv` asks the system one name at a time (on Windows a `/proc/self/environ` read would open
@@ -1992,7 +2050,9 @@ fn _getenv_win(name): i64 {
 # answers. alloc_reset() does not disturb it, so a call after a reset answers what a call before
 # it did (only the copies already handed out are the reset's). Windows has no such block: each call
 # asks the system for the one name (`_getenv_win`), so a variable this process set since is seen.
-# CHANGELOG [6.7.19]
+# A cx guest asks cxvm for the one name (`_getenv_cx`), which looks it up in its own environment as
+# its host does — on a Windows host case-insensitively, so `PATH` finds `Path` there as a native
+# getenv does (6.7.20's D16). CHANGELOG [6.7.19] [6.7.20]
 fn getenv(name): i64 {
     # agnos has no /proc/self/environ; the kernel stages envp on the exec init
     # stack (agnos 1.43.2). Delegate to args_agnos.cyr's _agnos_getenv, which
@@ -2012,6 +2072,9 @@ fn getenv(name): i64 {
     #ifdef CYRIUS_TARGET_WIN
     alloc_init();
     return _getenv_win(name);
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    return _getenv_cx(name);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     _env_load();

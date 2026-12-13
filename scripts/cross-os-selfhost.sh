@@ -281,8 +281,17 @@ CXS
 # files on a host's cxvm before (cx_crossos_rows_run.sh runs them on the x86_64 Linux one, and
 # wine's Z:\tmp hid the /tmp class): until 6.7.16 cass's cxvm read 9 / 10, 6 / 44 and 2 / 22
 # passed, and audit_walk_fifo read 2 / 8 on every POSIX host's. CHANGELOG [6.7.16]
-CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo"
-for _f in $CO_CXW; do cat tests/tcyr/crossos/$_f.tcyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_cxw_$_f.cyx; done
+# 6.7.20 (D16, issues/2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md): the two
+# environment files run on every host's cxvm too — a guest sees cxvm's own environment, so its getenv
+# and env_block answer there (until 6.7.20 ecb's, ach's and cass's cxvm served none: getenv_environment
+# read 1 / 3 and env_block_matches_getenv 0 / 3 there) — and path_which_rules (CO_CXP) on the POSIX
+# hosts' cxvm, its live path_which("sh") among them; cass's cxvm serves no stat, path_which's hit test,
+# and its PATH holds no absolute POSIX entry, so it is named there as not run. Every run sets
+# CYRIUS_TEST_ENV=1, as check.sh's suite runner does: a Windows host's variable is `Path`, which getenv
+# finds as Windows looks a name up but the block holds under that name. CHANGELOG [6.7.20]
+CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv"
+CO_CXP="path_which_rules"
+for _f in $CO_CXW $CO_CXP; do cat tests/tcyr/crossos/$_f.tcyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_cxw_$_f.cyx; done
 # _co_n_cx FILE — the assertion lines a cx build of FILE compiles (`#ifdef` / `#ifndef
 # CYRIUS_TARGET_<X>` nest, `#else` flips the innermost; cx_crossos_rows_run.sh's n_tgt).
 _co_n_cx() {
@@ -303,11 +312,11 @@ _co_cxw_notrun() {
     *) echo 0 ;;
   esac
 }
-# _co_cxw_judge HOST — each file's run (fetched to $CO_TMP/_cxw_HOST/) exited 0, named exactly the
+# _co_cxw_judge HOST FILES — each file's run (fetched to $CO_TMP/_cxw_HOST/) exited 0, named exactly the
 # not-run rows HOST expects, and printed `<N> passed, 0 failed (<N> total)`.
 _co_cxw_judge() {
   _cb=0
-  for _f in $CO_CXW; do
+  for _f in $2; do
     _o="$CO_TMP/_cxw_$1/_cxw_$_f.out"
     _rc=$(tr -d '\r ' < "$CO_TMP/_cxw_$1/_cxw_$_f.rc" 2>/dev/null || true)
     _all=$(_co_n_cx tests/tcyr/crossos/$_f.tcyr)
@@ -323,26 +332,29 @@ _co_cxw_judge() {
       _cb=1
     fi
   done
-  [ "$_cb" = 0 ] || { echo "SELFHOST_FAIL: $1 — the cx crossos leg FAILED (the four files on its cxvm). NOT SELFHOST_OK."; exit 1; }
+  [ "$_cb" = 0 ] || { echo "SELFHOST_FAIL: $1 — the cx crossos leg FAILED (the crossos files on its cxvm). NOT SELFHOST_OK."; exit 1; }
 }
 # _co_cxw_posix HOST — on ecb / ach / pi, with the cxvm the leg built in ~/$RD.
 _co_cxw_posix() {
-  for _f in $CO_CXW; do scp -q $SSHO "$CO_TMP"/_cxw_$_f.cyx "$1:~/$RD/"; done
-  ssh $SSHO "$1" "cd ~/$RD && for f in $CO_CXW; do rm -rf _cxw_\$f && mkdir _cxw_\$f && (cd _cxw_\$f && _r=0; ../cxvm < ../_cxw_\$f.cyx > ../_cxw_\$f.out 2>&1 || _r=\$?; echo \$_r > ../_cxw_\$f.rc); done" || true
+  for _f in $CO_CXW $CO_CXP; do scp -q $SSHO "$CO_TMP"/_cxw_$_f.cyx "$1:~/$RD/"; done
+  ssh $SSHO "$1" "cd ~/$RD && for f in $CO_CXW $CO_CXP; do rm -rf _cxw_\$f && mkdir _cxw_\$f && (cd _cxw_\$f && _r=0; CYRIUS_TEST_ENV=1 ../cxvm < ../_cxw_\$f.cyx > ../_cxw_\$f.out 2>&1 || _r=\$?; echo \$_r > ../_cxw_\$f.rc); done" || true
   mkdir -p "$CO_TMP/_cxw_$1"
-  for _f in $CO_CXW; do scp -q $SSHO "$1:~/$RD/_cxw_$_f.out" "$1:~/$RD/_cxw_$_f.rc" "$CO_TMP/_cxw_$1/" || true; done
-  _co_cxw_judge "$1"
+  for _f in $CO_CXW $CO_CXP; do scp -q $SSHO "$1:~/$RD/_cxw_$_f.out" "$1:~/$RD/_cxw_$_f.rc" "$CO_TMP/_cxw_$1/" || true; done
+  _co_cxw_judge "$1" "$CO_CXW $CO_CXP"
 }
 # _co_cxw_cass — on cass, with the cxvm.exe the leg built under C:\cyrius-tests\$RD (cmd /v reads the
 # exit code; `2> err &`, never `2>nul &`, which corrupts the redirect).
 _co_cxw_cass() {
   for _f in $CO_CXW; do scp -q $SSHO "$CO_TMP"/_cxw_$_f.cyx "cass:$WRDS"/_cxw_$_f.cyx; done
   for _f in $CO_CXW; do
-    ssh $SSHO cass 'cmd /v /c "cd /d C:\cyrius-tests\'"$RD"' && mkdir _cxw_'"$_f"' && cd _cxw_'"$_f"' && ..\cxvm.exe < ..\_cxw_'"$_f"'.cyx > ..\_cxw_'"$_f"'.out 2> ..\_cxw_'"$_f"'.err & (echo !errorlevel!)> ..\_cxw_'"$_f"'.rc"' || true
+    ssh $SSHO cass 'cmd /v /c "cd /d C:\cyrius-tests\'"$RD"' && mkdir _cxw_'"$_f"' && cd _cxw_'"$_f"' && set CYRIUS_TEST_ENV=1&& ..\cxvm.exe < ..\_cxw_'"$_f"'.cyx > ..\_cxw_'"$_f"'.out 2> ..\_cxw_'"$_f"'.err & (echo !errorlevel!)> ..\_cxw_'"$_f"'.rc"' || true
   done
   mkdir -p "$CO_TMP/_cxw_cass"
   for _f in $CO_CXW; do scp -q $SSHO "cass:$WRDS/_cxw_$_f.out" "cass:$WRDS/_cxw_$_f.rc" "$CO_TMP/_cxw_cass/" || true; done
-  _co_cxw_judge cass
+  _co_cxw_judge cass "$CO_CXW"
+  for _f in $CO_CXP; do
+    echo "  cx crossos: cass $_f — not run: cass's cxvm serves no stat (path_which's hit test) and a Windows PATH holds no absolute POSIX entry"
+  done
 }
 cat "$CO_TMP"/_co_cxs.cyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_co_cxs.cyx
 # tests/win: v6.0.71 callptr→real-Win64 regression (cass leg). tests/tcyr +

@@ -3050,6 +3050,12 @@ _chk_gate "$ROOT/tests/gates/codegen/cx_guest_syscall_refusal.sh"
 # PE cxvm under wine; cxvm builds for both Mach-O targets with no unrouted number. Mutation ledger in
 # the header.
 _chk_gate "$ROOT/tests/gates/codegen/cx_host_dispatch.sh"
+# 6.7.20 (D16, the user 2026-12-13: "a cx guest sees the host's environment on every host") — cxvm
+# serves its own environment through two cx host calls (a guest opened /proc/self/environ, so on a Mac's
+# and a Windows host's cxvm every variable read as unset, and on cass a planted C:\proc\self\environ was
+# read), and off Linux a guest path naming /proc never reaches the host: x86 / aarch64 (qemu) exact
+# against the native oracle, PE (wine) as Windows looks a name up. Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/codegen/cx_guest_environment.sh"
 # 6.7.14 — cx alloc() bumps over the guest break cxvm serves (brk in guest space, the stack trapping
 # at the break) instead of a 128 KB static buffer written into every allocating .cyx: 3 MiB round
 # trip, the named exhaustion, zeroed reuse of stack memory, audit_walk_fifo past alloc. Mutation
