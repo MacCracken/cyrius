@@ -657,6 +657,257 @@ s_rc=0
 ( cd "$T/w" && "$CYCC" --syntax-only < "so16_bad.cyr" > /dev/null 2> "$T/se" ) || s_rc=$?
 check "ANTI-VACUOUS: so16_bad keeps 'expected identifier' under --syntax-only" "yes 1" "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error:<source>:2:[0-9]*: expected identifier' "$T/se" || true)"
 
+# ── AXIS 17 (6.7.20, issues/2026-12-06-lint-refuses-impl-of-a-sibling-module-trait.md) — a TRAIT a sibling module
+# declares. yantra's layout: `trait Transport` in src/main.cyr, an `impl Transport for ..` in each protocol module,
+# the modules concatenated by `[lib] modules`, each linted alone. Lint refused the impl module — "impl of undeclared
+# trait 'Transport' for 'YantraCdp'" — and a bound naming the trait ("unknown trait 'Transport' in the bound on type
+# parameter 'T'": a fn's, a struct's, a trait member's); and the trait's own module when it calls a bounded generic
+# with a type whose impl a sibling holds ("generic 'tp_use': its type argument does not implement trait"). Each is
+# now in the context set (`_lint_msg_is_context`), as the sibling struct's are (axis 6). The bounded generic called
+# with a scalar (`b_sum(k, 1)`, `b_sum<i64>(4, 1)`) also needed the compiler's cascade fix (trait_bounds_checked.sh
+# BU: the stub's "has no i64 instance" after the unknown bound). Rows: the filed repro verbatim (both halves); the
+# premise (the two modules joined compile and run: 40; each alone is refused under lint's flags, by the messages
+# named and nothing else); both modules lint; ANTI-VACUOUS: either module with a real syntax error is still refused.
+# MUTANTS (2026-12-12, installed as build/cyrius / build/cycc): the CLI before the context entries (cbt/ at 94fc7becc)
+# -> RED 8: impl_only's two rows, both modules' three LINTED rows each; the compiler before 94fc7becc (the bound's
+# cascade) -> RED 4: b.cyr's premise (6 lines: the stub's) and its three LINTED rows.
+echo "axis 17 — an impl of, a bound naming, a trait a SIBLING module declares (and its type argument's sibling impl) lints:"
+mkdir -p "$T/trl/src"
+printf 'impl Tr for P {\n    fn v(self): i64 { return 1; }\n}\n' > "$T/trl/impl_only.cyr"
+printf 'trait Tr { fn v(self): i64; }\nimpl Tr for P {\n    fn v(self): i64 { return 1; }\n}\n' > "$T/trl/both.cyr"
+cat > "$T/trl/src/a.cyr" <<'EOF'
+# the trait's module (yantra's src/main.cyr shape): the trait, a struct, a bounded generic
+trait Transport {
+    fn send(self, n): i64;
+    fn twice(self, n): i64 { return self.send(n) * 2; }
+}
+struct Cdp { fd; }
+fn tp_use<T: Transport>(t: *T, n): i64 { return t.send(n); }
+fn a_use(c: *Cdp): i64 { return tp_use<Cdp>(c, 1) + tp_use(c, 2); }
+EOF
+cat > "$T/trl/src/b.cyr" <<'EOF'
+# an impl module (yantra's src/protocol/cdp.cyr shape): impls of the sibling's trait, and bounds naming it
+impl Transport for Cdp {
+    fn send(self, n): i64 { return self.fd + n; }
+}
+impl Transport for i64 {
+    fn send(self, n): i64 { return self + n; }
+}
+fn b_sum<T: Transport>(t: T, n): i64 { return t.send(n) + t.twice(n); }
+fn b_call(): i64 { var k: i64 = 3; return b_sum(k, 1) + b_sum<i64>(4, 1); }
+struct Held<T: Transport> { v: T; n; }
+trait Wire { fn w<V: Transport>(self, v: V): i64; }
+EOF
+printf '[package]\nname = "trl"\nversion = "0.1.0"\n\n[lib]\nmodules = ["src/a.cyr", "src/b.cyr"]\n' > "$T/trl/cyrius.cyml"
+trl_lint() {  # <file relative to $T/trl> -> $T/o, $T/e; echoes rc
+    rc=0
+    ( cd "$T/trl" && timeout 300 "$CYRIUS" lint "$1" > "$T/o" 2> "$T/e" ) || rc=$?
+    echo "$rc"
+}
+rc=$(trl_lint impl_only.cyr)
+check "the filed repro: impl_only.cyr is LINTED (exit 0)" 0 "$rc"
+check "the filed repro: impl_only.cyr no parse-failure claim" 0 "$(grep -c 'does not parse or compile' "$T/e" || true)"
+rc=$(trl_lint both.cyr)
+check "the filed repro: both.cyr still lints (exit 0, 0 warnings)" "0 1" "$rc $(grep -c '^0 warnings' "$T/o" || true)"
+{ cat "$T/trl/src/a.cyr" "$T/trl/src/b.cyr"; printf 'fn main(): i64 { var c = Cdp { 5 }; return a_use(&c) + b_call(); }\nsyscall(60, main());\n'; } > "$T/trl/joined.cyr"
+j_rc=0
+"$CYCC" < "$T/trl/joined.cyr" > "$T/trl/joined.bin" 2> "$T/trl/je" || j_rc=$?
+j_ex=x
+if [ "$j_rc" = 0 ]; then chmod +x "$T/trl/joined.bin"; j_ex=0; "$T/trl/joined.bin" || j_ex=$?; fi
+check "premise: the two modules joined compile and run (13 + 27)" "0 40" "$j_rc $j_ex"
+s_rc=0
+"$CYCC" --allow-undef --syntax-only < "$T/trl/src/a.cyr" > /dev/null 2> "$T/trl/se" || s_rc=$?
+check "premise: a.cyr alone is refused under lint's flags — its type argument's impl is b.cyr's, nothing else" "yes 1 1" \
+    "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error' "$T/trl/se") $(grep -c "^error:<source>:8:33: generic 'tp_use': its type argument does not implement trait 'Transport'" "$T/trl/se" || true)"
+s_rc=0
+"$CYCC" --allow-undef --syntax-only < "$T/trl/src/b.cyr" > /dev/null 2> "$T/trl/se" || s_rc=$?
+check "premise: b.cyr alone is refused under lint's flags — two impls, three bounds (a fn's, a struct's, a member's), nothing else" "yes 5 2 3" \
+    "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error' "$T/trl/se") $(grep -c "impl of undeclared trait 'Transport' for '" "$T/trl/se" || true) $(grep -c "unknown trait 'Transport' in the bound on type parameter '" "$T/trl/se" || true)"
+for f in a b; do
+    rc=$(trl_lint "src/$f.cyr")
+    check "src/$f.cyr is LINTED, not refused (exit 0)" 0 "$rc"
+    check "src/$f.cyr reports a warning count" 1 "$(grep -c 'warnings' "$T/o" || true)"
+    check "src/$f.cyr no parse-failure claim" 0 "$(grep -c 'does not parse or compile' "$T/e" || true)"
+    { cat "$T/trl/src/$f.cyr"; printf 'fn broken_%s(): i64 { var x = ; return 0; }\n' "$f"; } > "$T/trl/src/${f}_bad.cyr"
+    rc=$(trl_lint "src/${f}_bad.cyr")
+    check "ANTI-VACUOUS: src/$f.cyr with a real syntax error is still refused, naming it" "yes 1" \
+        "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "unexpected ';'" "$T/e" || true)"
+done
+# A refused bound's method call is a TRAIT use, not a stand-down of the generic's other refusals (the 6.7.20 review): a
+# `.field` of T beside the sibling trait's call, the generic called with a scalar, is the build's own stub refusal —
+# refused joined, so refused alone — and a grammar error in the scalar call's own statement is reported. MUTANT
+# (2026-12-12): the compiler at 94fc7becc..8ff6d8b11 (`_refuse_gen_stub` stood down, `_panic` set silently) -> RED both.
+printf 'fn c_get<T: Transport>(t: T, n): i64 { return t.fd + t.send(n); }\nfn c_call(): i64 { return c_get(5, 1); }\n' > "$T/trl/src/c_fld.cyr"
+j_rc=0
+cat "$T/trl/src/a.cyr" "$T/trl/src/b.cyr" "$T/trl/src/c_fld.cyr" | "$CYCC" > /dev/null 2> "$T/trl/je" || j_rc=$?
+check "premise: c_fld.cyr joined to a.cyr + b.cyr is refused, by the stub" "yes 1" \
+    "$([ "$j_rc" != 0 ] && echo yes || echo no) $(grep -c "generic 'c_get' has no i64 (or other scalar) instance" "$T/trl/je" || true)"
+rc=$(trl_lint src/c_fld.cyr)
+check "ANTI-VACUOUS: c_fld.cyr (a .field of T beside the sibling trait's call, called with a scalar) is refused" "yes 1" \
+    "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "generic 'c_get' has no i64 (or other scalar) instance" "$T/e" || true)"
+printf 'fn c_snd<T: Transport>(t: T, n): i64 { return t.send(n); }\nfn c_call(): i64 { var a = c_snd(5, 1) + 1 2; return a; }\n' > "$T/trl/src/c_gram.cyr"
+rc=$(trl_lint src/c_gram.cyr)
+check "ANTI-VACUOUS: c_gram.cyr (a grammar error in the scalar call's statement) is refused, naming it" "yes 1" \
+    "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "expected ';', got number 2" "$T/e" || true)"
+
+# ── AXIS 18 (6.7.20, issues/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.md) — the stdlib the MANIFEST
+# supplies. `cyrius build` prepends the manifest's stdlib; lint's lone compile does not (one file, `_skip_deps`), so a
+# missing stdlib fn is no refusal there — but a capturing closure's "a capturing closure needs include "lib/alloc.cyr"
+# for its heap env" was one, as were an async fn's (`lib/alloc.cyr`) and `await`'s (`lib/async.cyr`, two wordings):
+# a library module that builds clean had to include them itself to lint. The compiler's whole "needs include" class
+# is a context entry now, beside "requires include". Rows: the filed repro verbatim (premise: with lib/alloc.cyr in
+# front it compiles and runs 0; alone under lint's flags it is refused by exactly that message; lint lints it); an
+# async fn awaiting another, awaited in a plain fn, under CYRIUS_ASYNC=1 (premise: with its includes it runs 6; alone,
+# only "needs include" lines, all three wordings; lint lints it); ANTI-VACUOUS: the closure beside a real syntax error,
+# before it and after it, is still refused. MUTANT (2026-12-12, installed as build/cyrius): the CLI before the entry
+# (cbt/ at 26fff58ce) -> RED 6: both files' three LINTED rows.
+echo "axis 18 — a capturing closure / async fn / await whose stdlib include the manifest supplies lints:"
+mkdir -p "$T/w18"
+cp "$ROOT/docs/development/issues/repros/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.cyr" "$T/w18/n_cl.cyr"
+cat > "$T/w18/n_as.cyr" <<'EOF'
+async fn five(): i64 { return 5; }
+async fn six(): i64 {
+    var a = await five();
+    return a + 1;
+}
+fn main(): i64 {
+    var f = six();
+    var s = await f;                    # six runs to its own await (a coroutine answers 0 there)
+    return s + await f;                 # resumed: five() forced, 5 + 1
+}
+alloc_init();
+var r = main();
+sys_exit_group(r);
+EOF
+lint18() {  # <file relative to $T/w18> [env assignment] -> $T/o, $T/e; echoes rc
+    rc=0
+    ( cd "$T/w18" && env $2 timeout 300 "$CYRIUS" lint "$1" > "$T/o" 2> "$T/e" ) || rc=$?
+    echo "$rc"
+}
+pre18() {  # <name> <includes, one per line> <env> <want exit> <errors alone> <of them "needs include"> <what>
+    { printf '%b' "$2"; cat "$T/w18/$1.cyr"; } > "$T/w18/joined_$1.cyr"
+    j_rc=0
+    ( cd "$ROOT" && env $3 "$CYCC" < "$T/w18/joined_$1.cyr" > "$T/w18/$1.bin" 2> "$T/w18/je" ) || j_rc=$?
+    j_ex=x
+    if [ "$j_rc" = 0 ]; then chmod +x "$T/w18/$1.bin"; j_ex=0; "$T/w18/$1.bin" || j_ex=$?; fi
+    check "premise: $7 with its includes in front compiles and runs" "0 $4" "$j_rc $j_ex"
+    s_rc=0
+    ( cd "$T/w18" && env $3 "$CYCC" --allow-undef --syntax-only < "$1.cyr" > /dev/null 2> "$T/w18/se" ) || s_rc=$?
+    check "premise: $7 alone is refused under lint's flags, by 'needs include' lines alone" "yes $5 $6" \
+        "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error' "$T/w18/se") $(grep -c '^error:[^ ]*: [a-z ]* needs include "lib/[a-z]*\.cyr"' "$T/w18/se" || true)"
+}
+pre18 n_cl 'include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\n' "" 0 1 1 "the filed repro"
+check "premise: the filed repro's line is the closure's" 1 \
+    "$(grep -c '^error:<source>:20:34: a capturing closure needs include "lib/alloc.cyr" for its heap env' "$T/w18/se" || true)"
+pre18 n_as 'include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/async.cyr"\n' CYRIUS_ASYNC=1 6 5 5 "async fns and awaits"
+check "premise: …in all three wordings (two async fns', main's two awaits', six's await's)" "2 2 1" \
+    "$(grep -c 'an async fn needs include "lib/alloc.cyr"' "$T/w18/se" || true) $(grep -c 'await needs include "lib/async.cyr" for future_force$' "$T/w18/se" || true) $(grep -c 'await needs include "lib/async.cyr" for future_force and future_pending' "$T/w18/se" || true)"
+for x in n_cl: n_as:CYRIUS_ASYNC=1; do
+    f=${x%%:*}; ev=${x#*:}
+    rc=$(lint18 "$f.cyr" "$ev")
+    check "$f is LINTED, not refused (exit 0)" 0 "$rc"
+    check "$f reports a warning count" 1 "$(grep -c 'warnings' "$T/o" || true)"
+    check "$f no parse-failure claim" 0 "$(grep -c 'does not parse or compile' "$T/e" || true)"
+done
+printf 'fn apply(f, x) { return fncall1(f, x); }\nfn c1(): i64 {\n    var k = 3;\n    var g = |x| { return k * x; };\n    return apply(g, 5);\n}\nfn bad(): i64 { var a = ; return 0; }\nvar r = c1();\n' > "$T/w18/n_bad1.cyr"
+printf 'fn bad(): i64 { var a = ; return 0; }\nfn apply(f, x) { return fncall1(f, x); }\nfn c1(): i64 {\n    var k = 3;\n    var g = |x| { return k * x; };\n    return apply(g, 5);\n}\nvar r = c1();\n' > "$T/w18/n_bad2.cyr"
+for f in n_bad1 n_bad2; do
+    rc=$(lint18 "$f.cyr" "")
+    check "ANTI-VACUOUS: $f, the closure beside a real syntax error, is still refused, naming it" "yes 1" \
+        "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "unexpected ';'" "$T/e" || true)"
+done
+
+# ── AXIS 19 (6.7.20, met in the axis-17 fix) — a TYPE ARGUMENT naming a SIBLING module's struct. (a) A sibling module's
+# generic called with one — `f6<Sq>(p)`, `h2<Sq, Pt>(p, q)` with f6, h2, Sq and Pt all declared in another file —
+# was "expected ';', got '>'" (the list read as comparisons, its names nothing here: `_ugc_open`), a syntax error the
+# file does not have. Rows: premise (joined with the sibling it compiles), --syntax-only exits 0 with no diagnostic,
+# lint lints it; ANTI-VACUOUS: a grammar error inside such a call's arguments is reported at its token and refuses
+# lint (the call was stepped unparsed: `nofn<i64>(p 2)` linted clean). MUTANT (2026-12-12, installed as build/cycc):
+# the compiler before (35ad1a078) -> RED 5: tg1's and tg2's --syntax-only and LINTED rows, tg_bad's position row (the
+# `>` reported, not the argument's error).
+# tg4 (the 6.7.20 review) the same call in an else, loop, bare, match-arm, defer and closure block. MUTANT (2026-12-13,
+# installed as build/cycc): the compiler at 1a1290541 (`_ugc_block` heads `)` / a fn header only) -> RED 2: tg4's
+# --syntax-only and LINTED rows.
+echo "axis 19 — a type argument naming a SIBLING file's struct passes --syntax-only and lint:"
+printf 'struct Sq { s; }\nstruct Pt { x; y; }\nfn f6<T>(x: *T): i64 { return 1; }\nfn h2<T, U>(x: *T, y: *U): i64 { return 2; }\n' > "$T/w/tg_sib.cyr"
+printf 'fn a(p: *Sq, q: *Pt): i64 {\n    var v = f6<Sq>(p);\n    h2<Sq, Pt>(p, q);\n    return v + h2<Sq, Pt>(p, q);\n}\n' > "$T/w/tg1.cyr"
+printf 'fn a(p: *Sq): i64 {\n    if (p != 0) { return f6<Sq>(p); }\n    return f6<i64>(0);\n}\n' > "$T/w/tg2.cyr"
+# tg4 (the 6.7.20 review): `h2<Sq, Pt>(p, q);` in every other statement block — else, loop, bare, match arm, defer,
+# closure — was still "expected '=', got '<'" (`_ugc_block` knew a `)` and a fn header only)
+cat > "$T/w/tg4.cyr" <<'EOF'
+fn a4(p: *Sq, q: *Pt): i64 {
+    var n = 0;
+    if (p == 0) { n = 1; } else { h2<Sq, Pt>(p, q); }
+    loop { h2<Sq, Pt>(p, q); break; }
+    { h2<Sq, Pt>(p, q); }
+    match n { 1 => { h2<Sq, Pt>(p, q); } _ => { n = 2; } }
+    defer { h2<Sq, Pt>(p, q); }
+    var c = |x| { h2<Sq, Pt>(x, x); return 0; };
+    return n;
+}
+EOF
+for f in tg1 tg2 tg4; do
+    cat "$T/w/tg_sib.cyr" "$T/w/$f.cyr" > "$T/w/joined_$f.cyr"
+    j_rc=0
+    ( cd "$T/w" && "$CYCC" < "joined_$f.cyr" > /dev/null 2> "$T/sj" ) || j_rc=$?
+    check "premise: $f compiles once its sibling is in front" 0 "$j_rc"
+    s_rc=0
+    ( cd "$T/w" && "$CYCC" --allow-undef --syntax-only < "$f.cyr" > /dev/null 2> "$T/se" ) || s_rc=$?
+    check "$f passes --syntax-only (exit 0, no diagnostic)" "0 0" "$s_rc $(grep -cE '^(error|warning)' "$T/se" || true)"
+    rc=$(lint "$f.cyr")
+    check "$f is LINTED, not refused (exit 0)" 0 "$rc"
+done
+printf 'fn a(p: *Sq): i64 {\n    return f6<Sq>(p 2);\n}\n' > "$T/w/tg_bad.cyr"
+s_rc=0
+( cd "$T/w" && "$CYCC" --allow-undef --syntax-only < "tg_bad.cyr" > /dev/null 2> "$T/se" ) || s_rc=$?
+check "ANTI-VACUOUS: tg_bad, a grammar error in the call's arguments, is reported at it, alone" "yes 1 1" \
+    "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error' "$T/se") $(grep -c "^error:<source>:2:21: expected ')'" "$T/se" || true)"
+rc=$(lint tg_bad.cyr)
+check "ANTI-VACUOUS: tg_bad still refuses lint" "yes" "$([ "$rc" != 0 ] && echo yes || echo no)"
+# (b) The generic HERE, the struct a sibling's: `f6<Sq>(p)`, `var c: Bx<Sq>;`, a parameter's / a return's / a field's
+# `Bx<Sq>`, `Bx<Bx<Sq>>`, `Vec<Bx<Sq>>`, `sizeof(Bx<Sq>)`, `q.m<Sq>(p)`, a literal `Bx<Sq> { .. }` — each "unknown type
+# 'Sq' as a type argument (..)", not in the context set though its `for struct field` twin is (axis 6's class). Now
+# it is. Rows: premise (joined it compiles; alone, only that line, once per position), lint lints it; ANTI-VACUOUS:
+# an ENUM as a type argument (`f6<Color>(p)`, "'Color' is an enum, not a type argument") and the fixture with a real
+# syntax error are still refused. MUTANT (2026-12-12, installed as build/cyrius): the CLI before (cbt/ at b80a35d26) ->
+# RED 1: tg3's LINTED row.
+printf 'struct Sq { s; }\n' > "$T/w/tg3_sib.cyr"
+cat > "$T/w/tg3.cyr" <<'EOF'
+struct Bx<T> { v: T; n; }
+struct Pp { k; }
+impl Pp { fn m<V>(self, x: *V): i64 { return 2; } }
+struct W { b: Bx<Sq>; k; }
+fn f6<T>(x: *T): i64 { return 1; }
+fn a(p: *Sq, q: *Pp, b: *Bx<Sq>): *Bx<Sq> {
+    var c: Bx<Sq>;
+    var d: Bx<Bx<Sq>>;
+    var w: Vec<Bx<Sq>> = 0;
+    var e = f6<Sq>(p) + sizeof(Bx<Sq>) + q.m<Sq>(p) + c.n + d.n;
+    return b;
+}
+fn a2(b: Bx<Sq>): i64 { var l = Bx<Sq> { 0, 1 }; return b.n + l.n; }
+EOF
+cat "$T/w/tg3_sib.cyr" "$T/w/tg3.cyr" > "$T/w/joined_tg3.cyr"
+j_rc=0
+( cd "$T/w" && "$CYCC" < "joined_tg3.cyr" > /dev/null 2> "$T/sj" ) || j_rc=$?
+check "premise: tg3 compiles once Sq is in front" 0 "$j_rc"
+s_rc=0
+( cd "$T/w" && "$CYCC" --allow-undef --syntax-only < "tg3.cyr" > /dev/null 2> "$T/se" ) || s_rc=$?
+tg3_n=$(grep -c '^error' "$T/se" || true)
+tg3_m=$(grep -c "^error:<source>:[0-9]*:[0-9]*: unknown type 'Sq' as a type argument (" "$T/se" || true)
+check "premise: tg3 alone is refused under lint's flags, by \"unknown type 'Sq' as a type argument\" alone (8 lines: a statement's first)" "yes 8 8" \
+    "$([ "$s_rc" != 0 ] && echo yes || echo no) $tg3_n $tg3_m"
+rc=$(lint tg3.cyr)
+check "tg3 is LINTED, not refused (exit 0)" 0 "$rc"
+printf 'enum Color { R, G }\nfn f6<T>(x: *T): i64 { return 1; }\nfn a(p: *Sq): i64 { return f6<Color>(p); }\n' > "$T/w/tg3_enum.cyr"
+rc=$(lint tg3_enum.cyr)
+check "ANTI-VACUOUS: an enum as a type argument is still refused, by name" "yes 1" \
+    "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "'Color' is an enum, not a type argument" "$T/e" || true)"
+{ cat "$T/w/tg3.cyr"; printf 'fn broken(): i64 { var x = ; return 0; }\n'; } > "$T/w/tg3_bad.cyr"
+rc=$(lint tg3_bad.cyr)
+check "ANTI-VACUOUS: tg3 with a real syntax error is still refused, naming it" "yes 1" \
+    "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "unexpected ';'" "$T/e" || true)"
+
 echo ""
 if [ "$fails" = "0" ]; then
     echo "PASS: lint-reports-unparseable — lint tells the truth about parsing AND still lints"

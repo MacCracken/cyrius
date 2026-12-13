@@ -1,36 +1,36 @@
 # {PROJ} — Roadmap
 
-> Milestone plan through v1.0. State lives in [`state.md`](state.md);
+> Milestone plan through v{NEXT_MAJOR}. State lives in [`state.md`](state.md);
 > this file is the sequencing — what ships, in what order, against
 > what dependency gates.
 
-## v1.0 criteria
+## v{NEXT_MAJOR} criteria
 
-_Define before tagging v0.1.0:_
+_Define before tagging v{VERSION}:_
 
 - [ ] {SRC_LANG} → Cyrius surface parity verified (function-level diff against `{OLD_DIR}/`)
 - [ ] Test coverage adequate for the surface area
 - [ ] Benchmarks captured in `docs/benchmarks.md`
 - [ ] At least one downstream consumer green
-- [ ] CHANGELOG complete from v0.1.0 onward
+- [ ] CHANGELOG complete from v{VERSION} onward
 - [ ] Security audit pass (`docs/audit/YYYY-MM-DD-audit.md`)
 
 ## Milestones
 
-### M0 — Port scaffold (v0.1.0) — ✅ shipped {DATE}
+### M0 — Port scaffold (v{VERSION}) — ✅ shipped {DATE}
 
 - `cyrius port` scaffold landed
 - {SRC_LANG} source moved to `{OLD_DIR}/`
 - Doc-tree per [first-party-documentation.md](https://github.com/MacCracken/agnosticos/blob/main/docs/development/applications/first-party-documentation.md)
 
-### M1 — Surface parity (v0.2.0)
+### M1 — Surface parity (next release)
 
 _Pick a parseable {SRC_LANG} subset and verify the Cyrius port matches it function-for-function. Specify the dep gates and the acceptance criteria._
 
-### M2 — _Title_ (v0.3.0)
+### M2 — _Title_ (a later release)
 
 _…_
 
-## Out of scope (for v1.0)
+## Out of scope (for v{NEXT_MAJOR})
 
-_Capture what's deliberately NOT in scope for v1.0._
+_Capture what's deliberately NOT in scope for v{NEXT_MAJOR}._

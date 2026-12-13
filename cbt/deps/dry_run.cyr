@@ -238,6 +238,7 @@ fn _deps_locked_compare(scratch): i64 {
     var ln = _dep_lock_len;
     var d = 0;
     _dep_locked_crlf = 0;
+    _dep_locked_edit = 0;
     var sl = strlen(scratch);
     var made = vec_new();
     var files = _deps_lock_files(scratch);
@@ -285,7 +286,8 @@ fn _deps_locked_compare(scratch): i64 {
             d = d + 1;
         }
     }
-    # lib/ files the resolution does not produce: a default resolve keeps them and re-hashes them
+    # lib/ files the resolution does not produce: a default resolve keeps them AND their lock rows
+    # (6.7.20, `_dep_lock_scope`), so an edit to one is the user's to restore or `--relock`
     var kept = _deps_lock_files("lib");
     var k = 0;
     while (k < vec_len(kept)) {
@@ -305,6 +307,11 @@ fn _deps_locked_compare(scratch): i64 {
             if (kh != 0 && _sha_is_crlf_of(kf, klh) == 1) {
                 _ew(" — CRLF checkout: add `lib/** -text` to .gitattributes");   # 6.7.12 (D10)
                 _dep_locked_crlf = _dep_locked_crlf + 1;
+            } elif (kh != 0) {
+                # 6.7.20: `cyrius deps` keeps this row, so it is not the remedy
+                _ew(" — the tags do not produce it, so `cyrius deps` keeps its row:");
+                _ew(" restore it, or `cyrius deps --relock` locks the edit");
+                _dep_locked_edit = _dep_locked_edit + 1;
             }
             _ew("\n");
             d = d + 1;

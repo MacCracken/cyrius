@@ -2553,6 +2553,15 @@ _chk_gate "$ROOT/tests/gates/toolchain/cli_pe_file_size_and_sibling_tools.sh"
 # on macOS, left `_envp` EMPTY. Linux/aarch64 axis here; the macOS half is the ecb/ach row in
 # cross-os-selfhost.sh. Exit 77 with no /proc/self/environ or no compiler.
 _chk_gate "$ROOT/tests/gates/toolchain/cli_child_env_complete.sh"
+# 6.7.20 (refactor cbt-env-one-reader) — the CLI reads its environment ONCE, whole, and finds every
+# variable it honours wherever it sits: five readers with 32 / 64 KiB caps lost a
+# CYRIUS_TEST_TIMEOUT, TMPDIR or CYRIUS_NO_WARN_SHADOW_LIB behind a 40 KB variable; the first of
+# duplicate entries wins. Exit 77 with no /proc/self/environ or no compiler.
+_chk_gate "$ROOT/tests/gates/toolchain/cli_env_one_reader.sh"
+# 6.7.20 (refactor cbt-capacity-argv-spawn) — `cyrius capacity` execs the compiler by its path with
+# CYRIUS_STATS=1 injected first (`_cc_child_envp`); its `/bin/sh -c "CYRIUS_STATS=1 <cc>"` split a
+# home with a space in it ("compile failed — no capacity numbers"). Wine row W1 SKIPs without wine.
+_chk_gate "$ROOT/tests/gates/toolchain/capacity_spawn_argv.sh"
 # 6.6.12 (B10: S-B1) — cbt `_macho_fill_environ` returns <= cap - 1 and keeps only WHOLE entries.
 # Its per-entry NUL was stored unconditionally, so a macOS environment larger than the buffer
 # returned pos > cap and every caller's `store8(eb + en, 0)` landed past its allocation. The
@@ -2623,8 +2632,13 @@ _chk_gate "$ROOT/tests/gates/toolchain/api_surface_variadic_arity.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
 # 6.7.12 — `cyrius deps` names each lib/ file it did not vendor (a leaf dropped from [deps] stdlib, a
 # dropped dep's module): they stayed vendored and locked and nothing said so. Notice only — lib/ and
-# cyrius.lock unchanged; silent for a `lib sync --full` lib/ and under -q.
+# cyrius.lock unchanged; silent for a `lib sync --full` lib/ and under -q. 6.7.20: a lock written after a
+# resolve keeps such a file's row (an edit to it stays an edit for --verify / --locked; --relock accepts).
 _chk_gate "$ROOT/tests/gates/toolchain/deps_out_of_closure_named.sh"
+# 6.7.20 — a [features] entry listing its own name (`ranga = ["ranga", "mabda"]`) turns on the optional
+# dep of that name: the walk read the self-member as a cycle and dropped it, rc 0, no message. Other
+# cycles still end; [groups] keeps the cycle reading.
+_chk_gate "$ROOT/tests/gates/toolchain/deps_feature_names_own_dep.sh"
 # 6.7.12 — the 6.7.6 review's CLI leftovers: `_abs_path(".")` is the cwd (no `/./` in joined paths),
 # the deps summary counts every refused section (the exit status alone is clamped), and
 # `lib sync --dry-run` prints paths, not pointers.
@@ -2662,6 +2676,12 @@ _chk_gate "$ROOT/tests/gates/toolchain/install_signature_required.sh"
 # refresh-only and source-bootstrap paths and scripts/ci.sh run hermetically (stub curl / git,
 # throwaway homes); install.ps1 is static.
 _chk_gate "$ROOT/tests/gates/toolchain/install_paths_ship_init_templates.sh"
+# 6.7.20 — `cyrius port` keeps the project it ports: a file it has (CLAUDE.md, roadmap, state,
+# guides, VERSION) is kept, its ci.yml / release.yml move to <old>/.github/workflows/, the manifest
+# reads ${file:VERSION}, [test] stdlib carries bench, the stubs are documented (bench + audit rc 0,
+# init's scaffolds too), the dry run names every move / create / skip, and a moved lock file the
+# .gitignore ignores gets `!/<old>/<lock>` (git's matching, checked against git).
+_chk_gate "$ROOT/tests/gates/toolchain/port_keeps_project_files.sh"
 # 6.7.7 — scripts/ci.sh installs the x86_64-linux tarball release.yml actually packs (ONE top-level
 # cyrius-<v>-x86_64-linux/ directory): it untarred that into $CYRIUS_HOME and linked
 # versions/<v>/bin/*, a layout no release has had, so every real install failed "cycc not found"

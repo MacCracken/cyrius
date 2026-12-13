@@ -5,7 +5,7 @@
 
 ## Version
 
-**0.1.0** — ported from {SRC_LANG} ({DATE}) via `cyrius port`. {SRC_LOC} lines of {SRC_LANG} preserved at `{OLD_DIR}/` for parity reference.
+**{VERSION}** — ported from {SRC_LANG} ({DATE}) via `cyrius port`. {SRC_LOC} lines of {SRC_LANG} preserved at `{OLD_DIR}/` for parity reference.
 
 ## Toolchain
 
@@ -25,7 +25,7 @@ _Replace with parity test status once tests land._
 Direct (declared in `cyrius.cyml`):
 
 - stdlib — string, fmt, alloc, vec, str, syscalls, io, args
-- test stdlib (`[test] stdlib`, test / bench / fuzz builds only) — assert
+- test stdlib (`[test] stdlib`, test / bench / fuzz builds only) — assert, bench
 
 ## Consumers
 

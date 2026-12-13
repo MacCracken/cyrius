@@ -1,6 +1,7 @@
 # {PROJ} — main entry point
 # Stdlib auto-included via cyrius.cyml
 
+# Entry point: prints a greeting; its return value is the exit status.
 fn main() {
     alloc_init();
     println("hello from {PROJ}");

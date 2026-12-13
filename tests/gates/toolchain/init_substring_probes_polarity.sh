@@ -129,7 +129,10 @@ mkrs "$D/p1"
 printf '/target\n' > "$D/p1/.gitignore"
 run_init "$D" "$D/a/xdg" --__mode=port p1
 check "port exits 0" 0 "$?"
-check "the tool reports the append" 1 "$(grep -c 'Appended /rust-old/ and /build/ to existing .gitignore' "$D/out")"
+# The report names the lines it appended (6.7.20: it said "Appended /rust-old/ and /build/" while
+# appending /rust-old/target/, which keeps rust-old/ itself tracked — the opposite).
+check "the tool reports the append, naming the lines" 1 \
+    "$(grep -cF 'Appended /rust-old/target/, /rust-old/**/__pycache__/ and /build/ to the existing .gitignore' "$D/out")"
 check "the port ignore line is present" 1 "$(grep -c '^/rust-old/target/$' "$D/p1/.gitignore")"
 check "/build/ is present" 1 "$(grep -c '^/build/$' "$D/p1/.gitignore")"
 check "the user's own line survived" 1 "$(grep -c '^/target$' "$D/p1/.gitignore")"
@@ -141,7 +144,7 @@ printf '/target\n/rust-old/target/\n' > "$D/p2/.gitignore"
 BEFORE5=$(wc -c < "$D/p2/.gitignore")
 run_init "$D" "$D/a/xdg" --__mode=port p2
 check "port exits 0" 0 "$?"
-check "the tool reports no append" 0 "$(grep -c 'Appended /rust-old/' "$D/out")"
+check "the tool reports no append" 0 "$(grep -c 'Appended ' "$D/out")"
 check "the .gitignore is byte-identical" "$BEFORE5" "$(wc -c < "$D/p2/.gitignore")"
 check "still exactly one /rust-old/target/ line" 1 "$(grep -c '^/rust-old/target/$' "$D/p2/.gitignore")"
 

@@ -17,16 +17,18 @@
 #   --language=<lang> (rust, python; others decline), --dry-run, the language's
 #   marker file (Cargo.toml / pyproject.toml|setup.py|setup.cfg) + <lang>-old/
 #   preconditions, source LOC count, move-to-<lang>-old/, the full doc-tree + CI
-#   scaffold. v6.5.34 added the python arm and parameterised the language-specific
-#   surface — marker, preserved-tree name, source extension, display name — so the
-#   next language is a branch in _run_port plus nothing else.
+#   scaffold — a file the project has is kept, its ci.yml / release.yml move to
+#   <lang>-old/.github/workflows/ (6.7.20). v6.5.34 added the python arm and
+#   parameterised the language-specific surface — marker, preserved-tree name,
+#   source extension, display name — so the next language is a branch in
+#   _run_port plus nothing else.
 #
 # Template substitution: data files under
 # `programs/cyrius-init-templates/` carry `{KEY}` placeholders. The render
 # pass walks each byte and replaces `{KEY}` from the module-level _sv_*
 # context globals (set once per scaffold before any render). Known keys:
 #   {PROJ} {DESCRIPTION} {CYRIUS_VER} {DATE} {PROJ_TYPE} {BUILD_HINT}
-#   {RUST_LOC} {SRC_LOC} {SRC_LANG} {OLD_DIR} {CI_SRC} {CI_OUT}
+#   {RUST_LOC} {SRC_LOC} {SRC_LANG} {OLD_DIR} {CI_SRC} {CI_OUT} {VERSION} {NEXT_MAJOR}
 # {SRC_LOC} is the language-neutral name for {RUST_LOC}; both resolve to the same
 # value and {RUST_LOC} is kept only so an out-of-tree template does not break.
 # ci.yml / release.yml use {CI_SRC}/{CI_OUT} so --lib swaps the build
@@ -64,6 +66,13 @@ var _sv_ci_out  = 0;
 # entry rather than a template fork.
 var _sv_srclang = 0;
 var _sv_olddir  = 0;
+# {VERSION}: the project's VERSION, first line — what `version = "${file:VERSION}"` reads. A port
+# keeps an existing VERSION, so state.md must say that number, not the template's 0.1.0.
+# CHANGELOG [6.7.20]
+var _sv_version = 0;
+# {NEXT_MAJOR}: the major release after {VERSION} (`1.0` for a 0.x project, `2.0` for 1.3.0) — the roadmap's
+# stability target, so it stays true of a project that keeps a VERSION past 1.0. CHANGELOG [6.7.20]
+var _sv_next_major = 0;
 
 # ────────────────────────────────────────────────────────────
 # tiny IO helpers
@@ -262,6 +271,35 @@ fn _read_trimmed_line(path): i64 {
     return vbuf;
 }
 
+# {VERSION} and {NEXT_MAJOR} for the project at `root` (`_proj_version`, `_next_major`).
+fn _set_version(templates_dir, root): i64 {
+    _sv_version = _proj_version(templates_dir, root);
+    _sv_next_major = _next_major(_sv_version);
+    return 0;
+}
+# The major release after version `v` ("<major>.…"): "<major + 1>.0"; "1.0" when v starts with no digit (or with
+# more than nine).
+fn _next_major(v): i64 {
+    var n = 0;
+    var i = 0;
+    while (load8(v + i) >= 48 && load8(v + i) <= 57) {
+        if (i >= 9) { return "1.0"; }
+        n = n * 10 + load8(v + i) - 48;
+        i = i + 1;
+    }
+    if (i == 0) { return "1.0"; }
+    return _port_cat3(str_data(str_from_int(n + 1)), ".0", "");
+}
+# The project's version for {VERSION}: <root>/VERSION's first line when it has one (a port or an
+# in-place init keeps it), else the `version` template's (what a scaffold writes), else "?".
+fn _proj_version(templates_dir, root): i64 {
+    var v = _read_trimmed_line(_join(root, "VERSION"));
+    if (v != 0) { return v; }
+    v = _read_trimmed_line(_join(templates_dir, "version"));
+    if (v != 0) { return v; }
+    return "?";
+}
+
 # Current working directory: $PWD (portable) else getcwd(2) else ".".
 fn _cwd_path(): i64 {
     var p = getenv("PWD");
@@ -412,6 +450,7 @@ fn _subst_lookup(keyptr, keylen): i64 {
     if (keylen == 10) {
         if (memeq(keyptr, "CYRIUS_VER", 10) == 1) { return _sv_ver; }
         if (memeq(keyptr, "BUILD_HINT", 10) == 1) { return _sv_bhint; }
+        if (memeq(keyptr, "NEXT_MAJOR", 10) == 1) { return _sv_next_major; }
     }
     if (keylen == 9) {
         if (memeq(keyptr, "PROJ_TYPE", 9) == 1) { return _sv_ptype; }
@@ -423,6 +462,7 @@ fn _subst_lookup(keyptr, keylen): i64 {
     if (keylen == 7) {
         if (memeq(keyptr, "OLD_DIR", 7) == 1) { return _sv_olddir; }
         if (memeq(keyptr, "SRC_LOC", 7) == 1) { return _sv_rustloc; }
+        if (memeq(keyptr, "VERSION", 7) == 1) { return _sv_version; }
     }
     if (keylen == 6) {
         if (memeq(keyptr, "CI_SRC", 6) == 1) { return _sv_ci_src; }
@@ -776,7 +816,10 @@ fn _cmtools_starship(): i64 {
         _print("  starship: Cyrius segment already configured\n");
         return 0;
     }
-    var block = "\n[custom.cyrius]\ncommand = \"cyrius version 2>/dev/null | awk '{print $2}'\"\nwhen = \"test -f cyrius.cyml -o -f cyrius.toml\"\nsymbol = \"\xF0\x9D\x95\xAE\"\nstyle = \"bg:teal\"\nformat = '[[ $symbol( $output) ](fg:base bg:teal)]($style)'\ndetect_files = [\"cyrius.cyml\", \"cyrius.toml\"]\n";
+    var block = "\n[custom.cyrius]\ncommand = \"cyrius version 2>/dev/null | awk '{print $2}'\"\n"
+        + "when = \"test -f cyrius.cyml -o -f cyrius.toml\"\nsymbol = \"\xF0\x9D\x95\xAE\"\nstyle = \"bg:teal\"\n"
+        + "format = '[[ $symbol( $output) ](fg:base bg:teal)]($style)'\n"
+        + "detect_files = [\"cyrius.cyml\", \"cyrius.toml\"]\n";
     if (_append_whole(conf, block, strlen(block)) != 0) {
         _rw_fails = _rw_fails + 1;
         _eprint("error: cannot append the Cyrius segment to "); _eprint(conf); _eprint(" (left as it was)\n");
@@ -854,9 +897,11 @@ fn _init_dry_run(disp, proj, shape_lib, inplace, agent, agent_seen) {
     _print("Empty dirs created: src/ lib/ build/ tests/ docs/development/ .github/workflows/\n");
     _print("\n");
     if (shape_lib == 1) {
-        _print("After init, run: cd "); _print(disp); _print(" && cyrius deps && cyrius build programs/smoke.cyr build/"); _print(proj); _print("-smoke\n");
+        _print("After init, run: cd "); _print(disp);
+        _print(" && cyrius deps && cyrius build programs/smoke.cyr build/"); _print(proj); _print("-smoke\n");
     } else {
-        _print("After init, run: cd "); _print(disp); _print(" && cyrius deps && cyrius build src/main.cyr build/"); _print(proj); _print("\n");
+        _print("After init, run: cd "); _print(disp);
+        _print(" && cyrius deps && cyrius build src/main.cyr build/"); _print(proj); _print("\n");
     }
 }
 
@@ -968,7 +1013,7 @@ fn _run_init(start): i64 {
     if (desc == 0) {
         var db = str_builder_new();
         str_builder_add_cstr(db, proj);
-        str_builder_add_cstr(db, " \xE2\x80\x94 TODO");
+        str_builder_add_cstr(db, " \xE2\x80\x94 TODO");   # the placeholder description, for the user to replace  #skip-lint
         desc = str_data(str_builder_build(db));
     }
 
@@ -1015,6 +1060,7 @@ fn _run_init(start): i64 {
 
     # files (skip-if-exists in in-place mode)
     _rw_wia(templates_dir, "version", proj_root, "VERSION", inplace);
+    _set_version(templates_dir, proj_root);   # state.md's {VERSION}, roadmap.md's {VERSION} / {NEXT_MAJOR}
     _rw_wia(templates_dir, "gitignore", proj_root, ".gitignore", inplace);
     # `lib/** -text`: cyrius.lock holds lib/'s exact bytes, so an autocrlf checkout fails
     # `deps --verify` / `--locked` (6.7.12, D10). CHANGELOG [6.7.12]
@@ -1052,7 +1098,8 @@ fn _run_init(start): i64 {
     # CLAUDE.md (default since v5.7.16; --agent preset is deprecated/no-op)
     if (agent_seen == 1) {
         if (streq(agent, "generic") == 0 && streq(agent, "agnos") == 0 && streq(agent, "claude") == 0) {
-            _print("  note: --agent="); _print(agent); _print(" — preset is deprecated; the default CLAUDE.md template applies regardless\n");
+            _print("  note: --agent="); _print(agent);
+            _print(" — preset is deprecated; the default CLAUDE.md template applies regardless\n");
         }
     }
     _rw_wia(templates_dir, "claude-md", proj_root, "CLAUDE.md", inplace);
@@ -1190,26 +1237,11 @@ fn _port_append(target, fname, add): i64 {
     return 0;
 }
 
-fn _port_dry_run(name, loc) {
-    _print("Dry run: cyrius port "); _print(name); _print("\n");
-    _print("\n");
-    _print("Would move to "); _print(_sv_olddir); _print("/:\n");
-    _print("  src/, project manifests, tests/, benches/ etc.\n");
-    _print("  "); _print(_sv_srclang); _print(" source: "); _print(str_data(str_from_int(loc))); _print(" lines\n");
-    _print("\n");
-    _print("Would create:\n");
-    _print("  src/main.cyr              (entry point skeleton)\n");
-    _print("  cyrius.cyml               ([package] + [build] + [deps])\n");
-    _print("  cyrius.cyml [package].cyrius = \""); _print(_sv_ver); _print("\"  (pins toolchain version)\n");
-    _print("  .gitattributes            (lib/** -text, appended to an existing one)\n");
-    _print("  .github/workflows/ci.yml\n");
-    _print("  .github/workflows/release.yml\n");
-    _print("\n");
-    _print("After port: cyrius build src/main.cyr build/"); _print(name); _print("\n");
-}
-
-fn _port_move(target) {
-    var ro = _join(target, _sv_olddir);
+# The top-level names a port moves into <old>/. Both languages' items are listed: each moves only
+# when it exists, so a name that does not apply costs one probe and one list cannot drift from a
+# per-language one. The move and the dry run both read this list, so the dry run names exactly
+# what moves. CHANGELOG [6.7.20]
+fn _port_move_items(): i64 {
     var items = vec_new();
     vec_push(items, "src");
     vec_push(items, "benches");
@@ -1222,6 +1254,9 @@ fn _port_move(target) {
     vec_push(items, "Cargo.toml");
     vec_push(items, "Cargo.lock");
     vec_push(items, "rust-toolchain.toml");
+    vec_push(items, "rust-toolchain");
+    vec_push(items, "build.rs");
+    vec_push(items, ".cargo");
     vec_push(items, "deny.toml");
     vec_push(items, "codecov.yml");
     vec_push(items, "Makefile");
@@ -1229,9 +1264,6 @@ fn _port_move(target) {
     vec_push(items, "benchmarks.md");
     vec_push(items, "target");
     vec_push(items, "rust_out");
-    # v6.5.34 — Python's equivalents. Listing both languages' items unconditionally is
-    # deliberate: every move is guarded by `file_exists`, so a name that does not apply
-    # costs one stat, and a shared list cannot drift out of sync with a per-language one.
     vec_push(items, "pyproject.toml");
     vec_push(items, "setup.py");
     vec_push(items, "setup.cfg");
@@ -1240,21 +1272,447 @@ fn _port_move(target) {
     vec_push(items, "Pipfile");
     vec_push(items, "Pipfile.lock");
     vec_push(items, "poetry.lock");
+    vec_push(items, "uv.lock");
+    vec_push(items, "pdm.lock");
     vec_push(items, "tox.ini");
     vec_push(items, "pytest.ini");
     vec_push(items, "conftest.py");
     vec_push(items, "MANIFEST.in");
     vec_push(items, ".venv");
     vec_push(items, "venv");
+    return items;
+}
+
+# Move each existing `_port_move_items` name into <old>/ (`ro`). 0 when all moved. A move the OS
+# refuses (a file open elsewhere on Windows, a directory without write permission) is named; every
+# name already moved goes back, <old>/ is removed, and the port stops (1): the scaffold written over
+# a half-moved tree mixes the two (src/main.cyr in the old src/). Through 6.7.19 the refusal was
+# dropped and "Moved <lang> to <old>/" printed. CHANGELOG [6.7.20]
+fn _port_move(target): i64 {
+    var ro = _join(target, _sv_olddir);
+    var items = _port_move_items();
+    var done = vec_new();
     var i = 0;
     while (i < vec_len(items)) {
         var it = vec_get(items, i);
+        i = i + 1;
         var srcp = _join(target, it);
-        if (file_exists(srcp) == 1) {
-            sys_rename(srcp, _join(ro, it));
+        if (file_exists(srcp) == 0) { continue; }
+        var r = sys_rename(srcp, _join(ro, it));
+        if (r != 0) {
+            _eprint("error: cannot move "); _eprint(it); _eprint(" to "); _eprint(_sv_olddir); _eprint("/");
+            _eprint(it); _eprint(" (errno "); _eprint(str_data(str_from_int(0 - r))); _eprint(")\n");
+            _port_unmove(target, ro, done);
+            return 1;
         }
+        vec_push(done, it);
+    }
+    return 0;
+}
+
+# Undo `_port_move`: the names in `done` back out of `ro`, newest first, then `ro` itself removed.
+# A name that cannot go back is named where it is.
+fn _port_unmove(target, ro, done) {
+    var left = 0;
+    var k = vec_len(done) - 1;
+    while (k >= 0) {
+        var it = vec_get(done, k);
+        k = k - 1;
+        if (sys_rename(_join(ro, it), _join(target, it)) != 0) {
+            _eprint("  error: cannot move "); _eprint(_sv_olddir); _eprint("/"); _eprint(it);
+            _eprint(" back to "); _eprint(it); _eprint("\n");
+            left = left + 1;
+        }
+    }
+    if (left == 0) {
+        sys_rmdir(ro);
+        _eprint("  nothing was ported: every name moved so far is back where it was\n");
+        return 0;
+    }
+    _eprint("  the port stopped half-way: move the names above back by hand\n");
+    return 0;
+}
+
+# One row of `_port_files`.
+fn _port_row(t, tpl, rel, note) {
+    vec_push(t, tpl);
+    vec_push(t, rel);
+    vec_push(t, note);
+}
+
+# What a port writes from its templates, in write order, as [template, path, dry-run note] triples.
+# Each is written only when the path is absent: a port runs on a project that already exists, and
+# its CLAUDE.md, roadmap, state and guides are the porter's (issues/2026-11-08-cyrius-port-…;
+# through 6.7.19 they were overwritten). The workflows and .gitignore / .gitattributes have their
+# own steps (moved aside, appended to). CHANGELOG [6.7.20]
+fn _port_files(name): i64 {
+    var t = vec_new();
+    _port_row(t, "version", "VERSION", "");
+    _port_row(t, "main-cyr-port", "src/main.cyr", "(entry point skeleton)");
+    _port_row(t, "cyrius-cyml-port", "cyrius.cyml",
+        "([package] version = \"${file:VERSION}\", [build], [deps], [test])");
+    _port_row(t, "adr-readme", "docs/adr/README.md", "");
+    _port_row(t, "adr-template.md", "docs/adr/template.md", "");
+    _port_row(t, "architecture-readme.md", "docs/architecture/README.md", "");
+    _port_row(t, "getting-started-port", "docs/guides/getting-started.md", "");
+    _port_row(t, "examples-gitkeep", "docs/examples/.gitkeep", "");
+    _port_row(t, "state-md-port", "docs/development/state.md", "");
+    _port_row(t, "roadmap-md-port", "docs/development/roadmap.md", "");
+    _port_row(t, "claude-md-port", "CLAUDE.md", "");
+    _port_row(t, "proj-tcyr", _tests_rel(name, ".tcyr"), "(test suite)");
+    _port_row(t, "proj-bcyr", _tests_rel(name, ".bcyr"), "(benchmarks)");
+    _port_row(t, "proj-fcyr", _tests_rel(name, ".fcyr"), "(fuzz harness)");
+    return t;
+}
+
+# Write `rel` from `tpl` unless it exists. 1 written, 0 kept (a skip line says so), -1 failed (named
+# and counted by `_rw`).
+fn _port_rw(templates_dir, tpl, target, rel): i64 {
+    if (file_exists(_join(target, rel)) == 1) {
+        _print("  skip: "); _print(rel); _print(" (already exists, kept)\n");
+        return 0;
+    }
+    if (_rw(templates_dir, tpl, target, rel) != 0) { return 0 - 1; }
+    _print("  Created "); _print(rel); _print("\n");
+    return 1;
+}
+
+# The project's .github/workflows/<f> moves to <old>/.github/workflows/<f>, where GitHub never runs
+# it: kept, readable, and inert. Written over, the porter lost it; left in place, the old CI builds
+# with the old toolchain, and a crate's release.yml publishes on EVERY tag, the Cyrius ones too.
+# 1 moved, 0 none there, -1 the move failed (named, counted; the Cyrius one is then not written).
+fn _port_wf_aside(target, f): i64 {
+    var rel = _join(".github/workflows", f);
+    var src = _join(target, rel);
+    if (file_exists(src) == 0) { return 0; }
+    var od = _join(target, _sv_olddir);
+    sys_mkdir(_join(od, ".github"), 493);
+    sys_mkdir(_join(od, ".github/workflows"), 493);
+    if (sys_rename(src, _join(od, rel)) != 0) {
+        _rw_fails = _rw_fails + 1;
+        _eprint("error: cannot move "); _eprint(rel); _eprint(" to "); _eprint(_sv_olddir); _eprint("/");
+        _eprint(rel); _eprint(" (left as it was; the Cyrius "); _eprint(f); _eprint(" is not written)\n");
+        return 0 - 1;
+    }
+    _print("  Moved "); _print(rel); _print(" to "); _print(_sv_olddir); _print("/"); _print(rel);
+    _print(" (GitHub does not run it there)\n");
+    return 1;
+}
+
+# Move the project's workflow `f` aside, then write the Cyrius one.
+fn _port_workflow(templates_dir, target, f) {
+    if (_port_wf_aside(target, f) < 0) { return 0; }
+    var rel = _join(".github/workflows", f);
+    if (_rw(templates_dir, f, target, rel) == 0) { _print("  Created "); _print(rel); _print("\n"); }
+    return 0;
+}
+
+# The bracket class at `p` (its `[`) against byte `c`: the pointer past its `]` when `c` is in it,
+# 0 when not, -1 when the `[` opens no class (no closing `]`: a literal `[`). `!` or `^` first
+# negates; `a-z` is a range; a `]` first is a member; `\x` is a literal x.
+fn _gi_class(p, c): i64 {
+    var q = p + 1;
+    var negc = 0;
+    if (load8(q) == 33 || load8(q) == 94) { negc = 1; q = q + 1; }
+    var first = q;
+    var hit = 0;
+    while (load8(q) != 0) {
+        if (load8(q) == 93 && q > first) {
+            if (hit == negc) { return 0; }
+            return q + 1;
+        }
+        var lo = load8(q);
+        if (lo == 92 && load8(q + 1) != 0) { q = q + 1; lo = load8(q); }
+        var hi = lo;
+        if (load8(q + 1) == 45 && load8(q + 2) != 93 && load8(q + 2) != 0) {
+            hi = load8(q + 2);
+            q = q + 2;
+        }
+        if (c >= lo && c <= hi) { hit = 1; }
+        q = q + 1;
+    }
+    return 0 - 1;
+}
+
+# 1 when the glob `p` matches all of `s`, gitignore's way: `*` and `?` stay inside one path
+# segment, `**/` is zero or more whole segments, a trailing `**` is the rest, `[...]` is a class
+# (`_gi_class`), `\x` is a literal x.
+fn _gi_glob(p, s): i64 {
+    var pc = load8(p);
+    if (pc == 0) {
+        if (load8(s) == 0) { return 1; }
+        return 0;
+    }
+    if (pc == 42 && load8(p + 1) == 42) {
+        var nx = load8(p + 2);
+        if (nx == 0) { return 1; }
+        if (nx == 47) {
+            if (_gi_glob(p + 3, s) == 1) { return 1; }
+            var k = 0;
+            while (load8(s + k) != 0 && load8(s + k) != 47) { k = k + 1; }
+            if (load8(s + k) == 0) { return 0; }
+            return _gi_glob(p, s + k + 1);
+        }
+    }
+    var c = load8(s);
+    if (pc == 42) {
+        if (_gi_glob(p + 1, s) == 1) { return 1; }
+        if (c == 0 || c == 47) { return 0; }
+        return _gi_glob(p, s + 1);
+    }
+    if (c == 0) { return 0; }
+    if (pc == 63) {
+        if (c == 47) { return 0; }
+        return _gi_glob(p + 1, s + 1);
+    }
+    if (pc == 91) {
+        var bq = _gi_class(p, c);
+        if (bq > 0) {
+            if (c == 47) { return 0; }
+            return _gi_glob(bq, s + 1);
+        }
+        if (bq == 0) { return 0; }
+    }
+    if (pc == 92 && load8(p + 1) != 0) {
+        p = p + 1;
+        pc = load8(p);
+    }
+    if (pc != c) { return 0; }
+    return _gi_glob(p + 1, s + 1);
+}
+
+# 1 when the .gitignore text `buf` (`n` bytes) leaves the FILE `rel` (a path from the project root)
+# ignored: the last pattern that matches decides and `!` re-includes. A pattern with a leading or
+# middle `/` matches from the root, one without matches the name at any depth, and one ending in
+# `/` matches directories only.
+fn _gi_ignores(buf, n, rel): i64 {
+    var base = rel;
+    var k = 0;
+    while (load8(rel + k) != 0) {
+        if (load8(rel + k) == 47) { base = rel + k + 1; }
+        k = k + 1;
+    }
+    var line = alloc(n + 1);
+    var st = 0;
+    var i = 0;
+    while (i < n) {
+        var b = i;
+        var e = i;
+        while (e < n && load8(buf + e) != 10) { e = e + 1; }
+        i = e + 1;
+        while (e > b && (load8(buf + e - 1) == 13 || load8(buf + e - 1) == 32)) { e = e - 1; }
+        var neg = 0;
+        if (e > b && load8(buf + b) == 33) { neg = 1; b = b + 1; }
+        var live = 1;
+        if (e <= b) { live = 0; }
+        elif (neg == 0 && load8(buf + b) == 35) { live = 0; }
+        elif (load8(buf + e - 1) == 47) { live = 0; }
+        if (live == 1) {
+            memcpy(line, buf + b, e - b);
+            store8(line + e - b, 0);
+            var p = line;
+            var anch = 0;
+            if (load8(p) == 47) { anch = 1; p = p + 1; }
+            elif (strchr(p, 47) >= 0) { anch = 1; }
+            var hit = 0;
+            if (anch == 1) { hit = _gi_glob(p, rel); } else { hit = _gi_glob(p, base); }
+            if (hit == 1) { st = 1 - neg; }
+        }
+    }
+    return st;
+}
+
+# The lines a port appends to the project's .gitignore `gi`, pushed to `lines` (none when it needs
+# nothing): its own when the file does not mention <old>/ yet, and `!/<old>/<lock>` for each lock
+# file in `base` (the project before the move, <old>/ after it) the .gitignore would ignore under
+# <old>/ — a library crate ignores Cargo.lock, and the frozen tree is the parity oracle, built
+# against exactly the versions its lock names. CHANGELOG [6.7.20]
+fn _port_gi_lines(gi, base, lines) {
+    var cap = 131072;
+    var gbuf = alloc(cap);
+    var gn = file_read_all(gi, gbuf, cap - 1);
+    if (gn < 0) { gn = 0; }
+    store8(gbuf + gn, 0);
+    var od = _sv_olddir;
+    if (strstr(gbuf, _port_cat3(od, "/", "")) < 0) {
+        vec_push(lines, _port_cat3("/", od, "/target/"));
+        vec_push(lines, _port_cat3("/", od, "/**/__pycache__/"));
+        vec_push(lines, "/build/");
+    }
+    var locks = vec_new();
+    vec_push(locks, "Cargo.lock");
+    vec_push(locks, "Pipfile.lock");
+    vec_push(locks, "poetry.lock");
+    vec_push(locks, "uv.lock");
+    vec_push(locks, "pdm.lock");
+    var i = 0;
+    while (i < vec_len(locks)) {
+        var lk = vec_get(locks, i);
+        i = i + 1;
+        if (file_exists(_join(base, lk)) == 0) { continue; }
+        if (_gi_ignores(gbuf, gn, _join(od, lk)) == 0) { continue; }
+        vec_push(lines, _port_cat3("!/", od, _port_cat3("/", lk, "")));
+    }
+    return 0;
+}
+
+# a + b + c as a fresh C string.
+fn _port_cat3(a, b, c): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, a);
+    str_builder_add_cstr(sb, b);
+    str_builder_add_cstr(sb, c);
+    return str_data(str_builder_build(sb));
+}
+
+# Print the vec of C strings `lines` as "a, b and c".
+fn _port_say_list(lines) {
+    var i = 0;
+    var n = vec_len(lines);
+    while (i < n) {
+        if (i > 0) {
+            if (i == n - 1) { _print(" and "); } else { _print(", "); }
+        }
+        _print(vec_get(lines, i));
         i = i + 1;
     }
+    return 0;
+}
+
+# The .gitignore step: create it from the template when absent, else append `_port_gi_lines`.
+fn _port_gitignore(templates_dir, target) {
+    var gi = _join(target, ".gitignore");
+    if (file_exists(gi) == 0) {
+        if (_rw(templates_dir, "gitignore-port", target, ".gitignore") == 0) { _print("  Created .gitignore\n"); }
+        return 0;
+    }
+    var lines = vec_new();
+    _port_gi_lines(gi, _join(target, _sv_olddir), lines);
+    if (vec_len(lines) == 0) { return 0; }
+    var ab = str_builder_new();
+    str_builder_add_cstr(ab, "\n# Cyrius port\n");
+    var i = 0;
+    while (i < vec_len(lines)) {
+        var ln = vec_get(lines, i);
+        if (load8(ln) == 33) {
+            str_builder_add_cstr(ab, "# the frozen tree's lock file stays tracked: its build is the parity oracle\n");
+        }
+        str_builder_add_cstr(ab, ln);
+        str_builder_add_cstr(ab, "\n");
+        i = i + 1;
+    }
+    if (_port_append(target, ".gitignore", str_data(str_builder_build(ab))) == 0) {
+        _print("  Appended "); _port_say_list(lines); _print(" to the existing .gitignore\n");
+    }
+    return 0;
+}
+
+# Print `s` padded with spaces to `w` columns.
+fn _port_pad(s, w) {
+    _print(s);
+    var n = strlen(s);
+    while (n < w) { _print(" "); n = n + 1; }
+    return 0;
+}
+
+# One dry-run line: "  <what>  <path>  <note>".
+fn _port_say(what, rel, note) {
+    _print("  "); _port_pad(what, 8);
+    if (strlen(note) > 0) { _port_pad(rel, 32); _print(" "); _print(note); }
+    else { _print(rel); }
+    _print("\n");
+    return 0;
+}
+
+# `cyrius port --dry-run`: what the port would move, move aside, create, keep and append — read from
+# the same lists and probes the port runs. Through 6.7.19 it said "src/, project manifests, tests/,
+# benches/ etc." and listed four creates: no overwrite, no target/. CHANGELOG [6.7.20]
+fn _port_dry_run(templates_dir, target, name, loc) {
+    var od = _sv_olddir;
+    _print("Dry run: cyrius port "); _print(name); _print("\n\n");
+    _print("Would move to "); _print(od); _print("/ (the "); _print(_sv_srclang);
+    _print(" tree, kept as the parity reference):\n");
+    var items = _port_move_items();
+    var i = 0;
+    var nm = 0;
+    while (i < vec_len(items)) {
+        var it = vec_get(items, i);
+        i = i + 1;
+        var p = _join(target, it);
+        if (file_exists(p) == 0) { continue; }
+        nm = nm + 1;
+        _print("  "); _print(it);
+        if (is_dir(str_from(p)) == 1) { _print("/"); }
+        if (streq(it, "target") == 1) { _print("  (cargo's build output: `cargo clean` first avoids moving it)"); }
+        _print("\n");
+    }
+    if (nm == 0) { _print("  (none of the names it moves is here)\n"); }
+    _print("  "); _print(_sv_srclang); _print(" source: "); _print(str_data(str_from_int(loc))); _print(" lines\n\n");
+
+    var wf = vec_new();
+    vec_push(wf, "ci.yml");
+    vec_push(wf, "release.yml");
+    var na = 0;
+    i = 0;
+    while (i < vec_len(wf)) {
+        var rel = _join(".github/workflows", vec_get(wf, i));
+        i = i + 1;
+        if (file_exists(_join(target, rel)) == 0) { continue; }
+        if (na == 0) {
+            _print("Would move aside to "); _print(od);
+            _print("/.github/workflows/ (GitHub does not run them there):\n");
+        }
+        na = na + 1;
+        _print("  "); _print(rel); _print("\n");
+    }
+    if (na > 0) { _print("\n"); }
+
+    _print("Would write (create: new; skip: it exists and is kept as it is):\n");
+    var files = _port_files(name);
+    i = 0;
+    while (i < vec_len(files)) {
+        var rel = vec_get(files, i + 1);
+        var note = vec_get(files, i + 2);
+        i = i + 3;
+        var what = "create";
+        if (file_exists(_join(target, rel)) == 1) { what = "skip"; }
+        if (streq(rel, "VERSION") == 1) {
+            note = _port_cat3("(", _sv_version, " \xE2\x80\x94 the manifest reads it: version = \"${file:VERSION}\")");
+        }
+        _port_say(what, rel, note);
+    }
+    i = 0;
+    while (i < vec_len(wf)) {
+        var f = vec_get(wf, i);
+        var rel = _join(".github/workflows", f);
+        i = i + 1;
+        var note = "";
+        if (file_exists(_join(target, rel)) == 1) {
+            note = _port_cat3("(the existing one moved aside to ", od, _port_cat3("/", rel, ")"));
+        }
+        _port_say("create", rel, note);
+    }
+    var gi = _join(target, ".gitignore");
+    if (file_exists(gi) == 0) { _port_say("create", ".gitignore", ""); }
+    else {
+        var lines = vec_new();
+        _port_gi_lines(gi, target, lines);
+        if (vec_len(lines) == 0) { _port_say("skip", ".gitignore", "(it already has the port's lines)"); }
+        else {
+            _print("  "); _port_pad("append", 8); _port_pad(".gitignore", 32); _print(" (");
+            _port_say_list(lines); _print(")\n");
+        }
+    }
+    var ga = _join(target, ".gitattributes");
+    if (file_exists(ga) == 0) { _port_say("create", ".gitattributes", "(lib/** -text)"); }
+    elif (_port_file_has(ga, "lib/** -text") == 1) {
+        _port_say("skip", ".gitattributes", "(it already has lib/** -text)");
+    }
+    else { _port_say("append", ".gitattributes", "(lib/** -text)"); }
+    _print("\n");
+    _print("cyrius.cyml [package].cyrius = \""); _print(_sv_ver); _print("\"  (pins toolchain version)\n");
+    _print("After port: cyrius build src/main.cyr build/"); _print(name); _print("\n");
+    return 0;
 }
 
 # ────────────────────────────────────────────────────────────
@@ -1307,8 +1765,9 @@ fn _run_port(start): i64 {
         _print("error: --language=none has no source to port\n");
         _print("  hint: use 'cyrius init --language=none "); _print(target); _print("' for greenfield scaffold\n");
         return 1;
-    } elif (streq(language, "go") == 1 || streq(language, "c") == 1 || streq(language, "cpp") == 1 || streq(language, "zig") == 1 || streq(language, "ocaml") == 1 || streq(language, "haskell") == 1) {
-        _print("error: --language="); _print(language); _print(" not yet supported\n");
+    } elif (streq(language, "go") == 1 || streq(language, "c") == 1 || streq(language, "cpp") == 1
+        || streq(language, "zig") == 1 || streq(language, "ocaml") == 1 || streq(language, "haskell") == 1) {
+        _print("error: --language="); _print(language); _print(" is not supported by cyrius port\n");
         _print("  currently supported: rust, python\n");
         return 1;
     } else {
@@ -1325,7 +1784,8 @@ fn _run_port(start): i64 {
     # the ecosystem, which is the same shape of gap this release is closing.
     if (streq(language, "rust") == 1) {
         if (file_exists(_join(target, "Cargo.toml")) == 0) {
-            _print("error: no Cargo.toml found in "); _print(target); _print(" (--language=rust expects a Rust project)\n");
+            _print("error: no Cargo.toml found in "); _print(target);
+            _print(" (--language=rust expects a Rust project)\n");
             return 1;
         }
     } else {
@@ -1353,7 +1813,8 @@ fn _run_port(start): i64 {
     if (ver == 0) { _eprint("  error: no cyrius toolchain detected — install first or set CYRIUS_VER\n"); return 1; }
     _sv_ver = ver;
 
-    if (dry == 1) { _port_dry_run(name, loc); return 0; }
+    _set_version(templates_dir, target);   # state.md / roadmap.md {VERSION}, roadmap.md {NEXT_MAJOR}
+    if (dry == 1) { _port_dry_run(templates_dir, target, name, loc); return 0; }
     if (_require_templates(templates_dir) != 0) { return 1; }
 
     _print("=== Porting "); _print(name); _print(" to Cyrius ===\n");
@@ -1361,12 +1822,13 @@ fn _run_port(start): i64 {
 
     # move the original tree aside, under the language's preserved-source directory
     sys_mkdir(_join(target, _sv_olddir), 493);
-    _port_move(target);
+    if (_port_move(target) != 0) { return 1; }
     _print("  Moved "); _print(_sv_srclang); _print(" to "); _print(_sv_olddir); _print("/\n");
     var locbuf = str_builder_new();
     str_builder_add_cstr(locbuf, str_data(str_from_int(loc)));
     str_builder_add_cstr(locbuf, "\n");
-    if (_write_file(_join(_join(target, _sv_olddir), "LINES_OF_SOURCE.txt"), str_data(str_builder_build(locbuf))) != 0) {
+    var locpath = _join(_join(target, _sv_olddir), "LINES_OF_SOURCE.txt");
+    if (_write_file(locpath, str_data(str_builder_build(locbuf))) != 0) {
         _rw_fails = _rw_fails + 1;
         _eprint("error: cannot write LINES_OF_SOURCE.txt\n");
     }
@@ -1396,45 +1858,17 @@ fn _run_port(start): i64 {
     _sv_ci_src = "src/main.cyr";
     _sv_ci_out = "${{ github.event.repository.name }}";
 
-    # Each "Created" line follows a write that happened (`_rw` returns 0); a failed one is
-    # already named by `_rw` and counted for `_rw_report`. CHANGELOG [6.7.9]
-    if (_rw(templates_dir, "main-cyr-port", target, "src/main.cyr") == 0) { _print("  Created src/main.cyr\n"); }
-    if (_rw(templates_dir, "cyrius-cyml-port", target, "cyrius.cyml") == 0) { _print("  Created cyrius.cyml\n"); }
-
-    var docs_fails = _rw_fails;
-    _rw(templates_dir, "adr-readme", target, "docs/adr/README.md");
-    _rw(templates_dir, "adr-template.md", target, "docs/adr/template.md");
-    _rw(templates_dir, "architecture-readme.md", target, "docs/architecture/README.md");
-    _rw(templates_dir, "getting-started-port", target, "docs/guides/getting-started.md");
-    _rw(templates_dir, "examples-gitkeep", target, "docs/examples/.gitkeep");
-    _rw(templates_dir, "state-md-port", target, "docs/development/state.md");
-    _rw(templates_dir, "roadmap-md-port", target, "docs/development/roadmap.md");
-    _rw(templates_dir, "claude-md-port", target, "CLAUDE.md");
-    if (_rw_fails == docs_fails) {
-        _print("  Created docs/ tree (adr/architecture/guides/examples/development) + CLAUDE.md\n");
+    # Each "Created" line follows a write that happened; a failed one is named by `_rw` and counted
+    # for `_rw_report` (CHANGELOG [6.7.9]). A file the project already has is kept, never written
+    # over (`_port_files`, CHANGELOG [6.7.20]).
+    var files = _port_files(name);
+    var fi = 0;
+    while (fi < vec_len(files)) {
+        _port_rw(templates_dir, vec_get(files, fi), target, vec_get(files, fi + 1));
+        fi = fi + 3;
     }
 
-    # .gitignore: create if absent, else append the port-specific lines.
-    var gi = _join(target, ".gitignore");
-    if (file_exists(gi) == 0) {
-        if (_rw(templates_dir, "gitignore-port", target, ".gitignore") == 0) { _print("  Created .gitignore\n"); }
-    } else {
-        var marker = str_builder_new();
-        str_builder_add_cstr(marker, _sv_olddir);
-        str_builder_add_cstr(marker, "/");
-        var markerc = str_data(str_builder_build(marker));
-        if (_port_file_has(gi, markerc) == 0) {
-            var ab = str_builder_new();
-            str_builder_add_cstr(ab, "\n# Cyrius port\n/");
-            str_builder_add_cstr(ab, _sv_olddir);
-            str_builder_add_cstr(ab, "/target/\n/");
-            str_builder_add_cstr(ab, _sv_olddir);
-            str_builder_add_cstr(ab, "/**/__pycache__/\n/build/\n");
-            if (_port_append(target, ".gitignore", str_data(str_builder_build(ab))) == 0) {
-                _print("  Appended /"); _print(_sv_olddir); _print("/ and /build/ to existing .gitignore\n");
-            }
-        }
-    }
+    _port_gitignore(templates_dir, target);
     # .gitattributes: create if absent, else append `lib/** -text` — cyrius.lock holds lib/'s exact
     # bytes, so an autocrlf checkout fails `deps --verify` / `--locked` (6.7.12, D10).
     var ga = _join(target, ".gitattributes");
@@ -1449,27 +1883,14 @@ fn _run_port(start): i64 {
         }
     }
 
-    if (_rw(templates_dir, "ci.yml", target, ".github/workflows/ci.yml") == 0) {
-        _print("  Created .github/workflows/ci.yml\n");
-    }
-    if (_rw(templates_dir, "release.yml", target, ".github/workflows/release.yml") == 0) {
-        _print("  Created .github/workflows/release.yml\n");
-    }
-
-    if (_rw(templates_dir, "proj-tcyr", target, _tests_rel(name, ".tcyr")) == 0) {
-        _print("  Created tests/"); _print(name); _print(".tcyr\n");
-    }
-    if (_rw(templates_dir, "proj-bcyr", target, _tests_rel(name, ".bcyr")) == 0) {
-        _print("  Created tests/"); _print(name); _print(".bcyr\n");
-    }
-    if (_rw(templates_dir, "proj-fcyr", target, _tests_rel(name, ".fcyr")) == 0) {
-        _print("  Created tests/"); _print(name); _print(".fcyr\n");
-    }
+    _port_workflow(templates_dir, target, "ci.yml");
+    _port_workflow(templates_dir, target, "release.yml");
 
     if (_rw_fails != 0) { return _rw_report(); }
     _print("\n");
     _print("=== "); _print(name); _print(" ready for porting ===\n");
-    _print("  "); _print(_sv_srclang); _print(" ("); _print(_sv_olddir); _print("/): "); _print(str_data(str_from_int(loc))); _print(" lines\n");
+    _print("  "); _print(_sv_srclang); _print(" ("); _print(_sv_olddir); _print("/): ");
+    _print(str_data(str_from_int(loc))); _print(" lines\n");
     _print("  Cyrius (src/):    skeleton + test + bench + fuzz\n");
     _print("  Toolchain:        "); _print(ver); _print(" (cyrius.cyml)\n");
     _print("\n");

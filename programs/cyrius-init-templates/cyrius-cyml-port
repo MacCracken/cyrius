@@ -1,6 +1,6 @@
 [package]
 name = "{PROJ}"
-version = "0.1.0"
+version = "${file:VERSION}"
 description = "{PROJ} — Cyrius port (from {SRC_LOC} lines of {SRC_LANG})"
 license = "GPL-3.0-only"
 language = "cyrius"
@@ -14,4 +14,4 @@ output = "build/{PROJ}"
 stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args"]
 
 [test]
-stdlib = ["assert"]
+stdlib = ["assert", "bench"]

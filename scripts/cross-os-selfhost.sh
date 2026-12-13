@@ -757,6 +757,19 @@ case "$HOST" in
       && (cd _envp && _erc=0; env -i PATH=/usr/bin:/bin HOME="$HOME" CYRIUS_HOME="$D/_envh" CYRIUS_RESOLVED=1 CYRIUS_STRICT_PIN=1 "$D/_envb/cyrius" build m.cyr o > "$D/_env.log" 2>&1 || _erc=$?; [ $_erc -ne 0 ]) \
       && grep -q "toolchain drift (CYRIUS_STRICT_PIN)" _env.log && test ! -s _envp/o' \
       || { echo "ENV_FAIL: ecb — a CLI child did not inherit the environment (the cycc child never saw CYRIUS_STRICT_PIN=1; ~/$RD/_env.log)"; exit 1; }
+    # 6.7.20 — `cyrius capacity` here: every driver prints the CYRIUS_STATS=1 meter
+    # (`_capacity_stats`, src/common/util.cyr) — the Mach-O compilers printed none, so capacity said
+    # "no stats output from compiler" — and the CLI execs the compiler by its path, so a home with a
+    # space in it (`/Users/Jane Doe`) works (its `/bin/sh -c "CYRIUS_STATS=1 <cc>"` split it), and
+    # a CYRIUS_TEST_TIMEOUT behind a 40 KB variable is honoured (one environment reader).
+    # CHANGELOG [6.7.20]
+    ssh $SSHO ecb "cd ~/$RD && "'D=$PWD && mkdir -p "_cap h/bin" && cp _envb/cyrius _envb/cycc _envb/cycc_aarch64 "_cap h/bin/" \
+      && (cd _envp && HOME="$D/_envh" CYRIUS_HOME="$D/_cap h" CYRIUS_RESOLVED=1 "$D/_cap h/bin/cyrius" capacity m.cyr > "$D/_cap.log" 2>&1) \
+      && grep -q "^cyrius stats:" _cap.log && grep -q "^  code_size: .* / 67108864\$" _cap.log \
+      && printf "syscall(7, 0, 0, 3000);\nsyscall(60, 0);\n" > _envp/_slp.tcyr && P=$(head -c 40000 /dev/zero | tr "\\0" x) \
+      && (cd _envp && _trc=0; env -i PATH=/usr/bin:/bin HOME="$D/_envh" PADV="$P" CYRIUS_HOME="$D/_cap h" CYRIUS_RESOLVED=1 CYRIUS_TEST_TIMEOUT=1 "$D/_cap h/bin/cyrius" test _slp.tcyr > "$D/_tmo.log" 2>&1 || _trc=$?; [ $_trc -ne 0 ]) \
+      && grep -q "timed out after 1s" _tmo.log' \
+      || { echo "CAP_FAIL: ecb — cyrius capacity over a spaced home printed no meter (~/$RD/_cap.log), or a CYRIUS_TEST_TIMEOUT=1 behind 40 KB was ignored (~/$RD/_tmo.log)"; exit 1; }
     # 6.7.14 — `--win` from the macOS CLI is refused by name: neither Mach-O compiler reads
     # CYRIUS_TARGET_WIN, so it wrote a Mach-O named `.exe` at rc 0 (rc 1 now, the named error, no
     # output). win_cli_refuses_foreign_targets.sh S6 / S6m read the text from the binary; only this
@@ -856,6 +869,14 @@ case "$HOST" in
       && (cd _envp && _erc=0; env -i PATH=/usr/bin:/bin HOME="$HOME" CYRIUS_HOME="$D/_envh" CYRIUS_RESOLVED=1 CYRIUS_STRICT_PIN=1 "$D/_envb/cyrius" build m.cyr o > "$D/_env.log" 2>&1 || _erc=$?; [ $_erc -ne 0 ]) \
       && grep -q "toolchain drift (CYRIUS_STRICT_PIN)" _env.log && test ! -s _envp/o' \
       || { echo "ENV_FAIL: ach — a CLI child did not inherit the environment (the cycc child never saw CYRIUS_STRICT_PIN=1; ~/$RD/_env.log)"; exit 1; }
+    # 6.7.20 — `cyrius capacity` and the padded CYRIUS_TEST_TIMEOUT, as on ecb.
+    ssh $SSHO ach "cd ~/$RD && "'D=$PWD && mkdir -p "_cap h/bin" && cp _envb/cyrius _envb/cycc "_cap h/bin/" \
+      && (cd _envp && HOME="$D/_envh" CYRIUS_HOME="$D/_cap h" CYRIUS_RESOLVED=1 "$D/_cap h/bin/cyrius" capacity m.cyr > "$D/_cap.log" 2>&1) \
+      && grep -q "^cyrius stats:" _cap.log && grep -q "^  code_size: .* / 67108864\$" _cap.log \
+      && printf "syscall(7, 0, 0, 3000);\nsyscall(60, 0);\n" > _envp/_slp.tcyr && P=$(head -c 40000 /dev/zero | tr "\\0" x) \
+      && (cd _envp && _trc=0; env -i PATH=/usr/bin:/bin HOME="$D/_envh" PADV="$P" CYRIUS_HOME="$D/_cap h" CYRIUS_RESOLVED=1 CYRIUS_TEST_TIMEOUT=1 "$D/_cap h/bin/cyrius" test _slp.tcyr > "$D/_tmo.log" 2>&1 || _trc=$?; [ $_trc -ne 0 ]) \
+      && grep -q "timed out after 1s" _tmo.log' \
+      || { echo "CAP_FAIL: ach — cyrius capacity over a spaced home printed no meter (~/$RD/_cap.log), or a CYRIUS_TEST_TIMEOUT=1 behind 40 KB was ignored (~/$RD/_tmo.log)"; exit 1; }
     # 6.7.14 — `--win` from the macOS CLI is refused by name: neither Mach-O compiler reads
     # CYRIUS_TARGET_WIN, so it wrote a Mach-O named `.exe` at rc 0 (rc 1 now, the named error, no
     # output). win_cli_refuses_foreign_targets.sh S6 / S6m read the text from the binary; only this
@@ -939,6 +960,16 @@ case "$HOST" in
       && ! grep -q "raw syscall" _cli.err \
       && printf "fn main(): i64 { return 0; }\nvar r = main();\nsyscall(60, r);\n" > _hello.cyr \
       && mkdir -p build && cp n1 build/cycc && CYRIUS_HOME=$PWD/_home CYRIUS_RESOLVED=1 ./cyrius_native run _hello.cyr > _run.out 2>&1'
+    # 6.7.20 — `cyrius capacity` and the padded CYRIUS_TEST_TIMEOUT on the ARM hardware, as on ecb:
+    # the aarch64 compilers printed no CYRIUS_STATS=1 meter either.
+    ssh $SSHO pi "cd ~/$RD && "'D=$PWD && mkdir -p "_cap h/bin" _capp && cp n1 "_cap h/bin/cycc" && cp n1 "_cap h/bin/cycc_aarch64" \
+      && cp cyrius_native "_cap h/bin/cyrius" && printf "[package]\nname = \"capp\"\nversion = \"0.1.0\"\n" > _capp/cyrius.cyml \
+      && printf "var x = 42;\n" > _capp/m.cyr && printf "syscall(7, 0, 0, 3000);\nsyscall(60, 0);\n" > _capp/_slp.tcyr \
+      && (cd _capp && HOME="$D/_home" CYRIUS_HOME="$D/_cap h" CYRIUS_RESOLVED=1 "$D/_cap h/bin/cyrius" capacity m.cyr > "$D/_cap.log" 2>&1) \
+      && grep -q "^cyrius stats:" _cap.log && grep -q "^  code_size: .* / 67108864\$" _cap.log && P=$(head -c 40000 /dev/zero | tr "\\0" x) \
+      && (cd _capp && _trc=0; env -i PATH=/usr/bin:/bin HOME="$D/_home" PADV="$P" CYRIUS_HOME="$D/_cap h" CYRIUS_RESOLVED=1 CYRIUS_TEST_TIMEOUT=1 "$D/_cap h/bin/cyrius" test _slp.tcyr > "$D/_tmo.log" 2>&1 || _trc=$?; [ $_trc -ne 0 ]) \
+      && grep -q "timed out after 1s" _tmo.log' \
+      || { echo "CAP_FAIL: pi — cyrius capacity over a spaced home printed no meter (~/$RD/_cap.log), or a CYRIUS_TEST_TIMEOUT=1 behind 40 KB was ignored (~/$RD/_tmo.log)"; exit 1; }
     # 6.7.16 — the cx crossos leg on this host's cxvm (see CO_CXW above).
     _co_cxw_posix pi
     # v6.4.22 cx: native aarch64-Linux cycc_cx (brk arena — aarch64-Linux has brk)

@@ -99,7 +99,7 @@ if [ "$ca" -eq 3 ] && [ "$cb" -eq 3 ] && [ "$rc" -eq 1 ] && grep -q '^0 verified
    && grep -qF "  FAIL: lib/alpha.cyr (hash mismatch — $REASON)" "$W/c1b.out" \
    && grep -qF "  FAIL: lib/beta.cyr (hash mismatch — $REASON)" "$W/c1b.out" \
    && [ "$(grep -c "^note: 2 files in lib/ $NOTE" "$W/c1b.out")" -eq 1 ] \
-   && grep -qF 'Commit `lib/** -text` in .gitattributes and check lib/ out again' "$W/c1b.out"; then
+   && grep -qF 'Commit `lib/** -text` in .gitattributes and check lib/ out again (before any `cyrius deps --lock` or `--relock`, which would lock the converted bytes)' "$W/c1b.out"; then
     ok "C1b the autocrlf clone (3 + 3 CRLF lines): rc 1, both FAIL lines name the CRLF checkout, one note"
 else bad "C1b the autocrlf clone (rc $rc, CRLF lines $ca/$cb): $(tr '\n' ' ' < "$W/c1b.out")"; fi
 
@@ -222,7 +222,7 @@ if [ "$r1$r2$r3$r4" = "0000" ] && cmp -s "$W/pt/ra/.gitattributes" programs/cyri
    && [ "$(sed -n 1p "$W/pt/rb/.gitattributes")" = '* text=auto' ] && [ "$(sed -n 2p "$W/pt/rb/.gitattributes")" = '*.png binary' ] \
    && [ "$(grep -cx 'lib/\*\* -text' "$W/pt/rb/.gitattributes")" -eq 1 ] && grep -q '^  Appended lib/\*\* -text to existing .gitattributes' "$W/c7b.out" \
    && cmp -s "$W/pt/rc/.gitattributes" "$W/rc.ga" && ! grep -q 'gitattributes' "$W/c7c.out" \
-   && grep -q '^  \.gitattributes ' "$W/c7e.out" && [ ! -e "$W/pt/rd/.gitattributes" ]; then
+   && grep -q '^  create  \.gitattributes ' "$W/c7e.out" && [ ! -e "$W/pt/rd/.gitattributes" ]; then
     ok "C7b cyrius port creates .gitattributes, appends lib/** -text to one without it (its lines kept), leaves one with it; --dry-run lists it"
 else bad "C7b port (rc $r1$r2$r3$r4): $(grep -i 'gitattributes\|error' "$W/c7a.out" "$W/c7b.out" "$W/c7c.out" | tr '\n' ' ')"; fi
 

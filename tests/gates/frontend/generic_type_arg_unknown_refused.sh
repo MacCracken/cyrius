@@ -220,6 +220,19 @@
 #      lines), UCX x7; MUC1 `_ugc_open` taking any list (`_tok_targs_close`) -> RED 2: UC9 UC10 ("undefined function
 #      'zz'", UC10 an arity line too); MUC2 `_stmt_explicit_generic` without the statement arm -> RED 4: UC2 UC3, UCX uc2
 #      uc3 (CF1 / UG0 read the issue archive, which the scratch copies left out: not counted).
+#      6.7.20 (met in the lint sibling-trait fix): a list name that is NOTHING here (`_ugc_nothing`) is a type name too —
+#      comparisons do not chain, so `nofn < Nope > (1)` is no expression; it was three lines, and under --syntax-only a
+#      sibling's generic called with a sibling's struct (`f<Sq>(p)`) a false "expected ';', got '>'". A `,` at the
+#      list's top between such names reads as type arguments only at the statement's own level (`_ugc_bare`). And
+#      --syntax-only parses the call's arguments and chain (`_ugc_synonly`; they were stepped unread). UC11-UC15 one
+#      line each, UCX for them, UC16 / UC17 controls (inside a bracket: two comparisons; a value in the list), UCS1-UCS3
+#      an argument's grammar error reported, UCS4 named arguments and a chain clean. Mutants (2026-12-12, a scratch copy
+#      of src/ each, CYCC= its cycc): the compiler before (4bac72c96) -> RED 14 (every new row but UC16 / UC17);
+#      `_ugc_bare` answering 1 -> RED 1: UC16; answering 0 -> RED 5: UC14 UC15, UCX uc14 uc15, UCS ucs3.
+#      The 6.7.20 review: the statement level is every statement block (`_ugc_bhead`: else, loop, bare, match arm,
+#      closure, defer, do, @unsafe, case label, for-in) — UC18-UC29 and their UCX, UC30 / UC31 struct-literal controls.
+#      Mutant (2026-12-13, CYCC= the compiler before): `_ugc_block` with `)` and a fn header only -> RED 24: UC18-UC29
+#      ("expected '=', got '<'" in a build too) and their UCX; UC30 / UC31 green.
 #   M  CONTROLS that must still build and run: a 20,000,001-deep scalar generic TAIL recursion
 #      (exit 1; the prototype that diverted every generic off the tail path made it rc 139), a
 #      stub generic nobody calls with a scalar (exit 3), and the struct call of every H/I shape
@@ -1109,6 +1122,78 @@ for f in uc1 uc2 uc3 uc4 uc5 uc6 uc8; do
     if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/$f.sx"; then ok "UCX $f: --syntax-only (a sibling module's generic) says nothing"
     else bad "UCX $f: --syntax-only rc $rc: $(grep '^error' "$T/$f.sx" | head -1)"; fi
 done
+
+# UC (6.7.20, met in the lint sibling-trait fix) — a list name that is NOTHING here (`_ugc_nothing`) is a type name too:
+# cyrius comparisons do not chain, so `nofn < Nope > (1)` is no expression. A `,` at the list's top between such names
+# reads as type arguments only at the statement's own level (`_ugc_bare`); inside a bracket it stays two comparisons.
+uc uc11 'var x = nofn<Nope>(1);'
+errs uc11 1 "UC11: var x = nofn<Nope>(1); — once (was 'nofn' / 'Nope' undefined variables + \"expected ';', got '>'\")" "error:<source>:4:26: $UF"
+uc uc12 'nofn<Nope>(1);'
+errs uc12 1 "UC12: the statement nofn<Nope>(1); — once (was \"expected '=', got '<'\")" "error:<source>:4:18: $UF"
+uc uc13 'var x = nofn<Box<Nope>>(1).v;'
+errs uc13 1 "UC13: a nested Box<Nope> and a .field" "error:<source>:4:26: $UF"
+uc uc14 'return nofn<Nope, Pt>(1, 2);'
+errs uc14 1 "UC14: return nofn<Nope, Pt>(1, 2); — a comma at the statement's level" "error:<source>:4:25: $UF"
+printf '%sfn main(): i64 {\n    if (1 == 1) { var y = nofn<Nope, Zork>(1, 2) + 1; return y; }\n    return 0;\n}\nsyscall(60, main());\n' "$UCH" > "$T/uc15.cyr"
+errs uc15 1 "UC15: var y = nofn<Nope, Zork>(..) + 1 in an if's block" "error:<source>:5:27: $UF"
+uc uc16 'var x = take2(nofn < Nope, Zork > (3));'
+errs uc16 3 "UC16 control: inside a bracket, two comparisons of names that are nothing — the variables, as before" \
+    "error:<source>:4:32: undefined variable 'nofn'" "error:<source>:4:39: undefined variable 'Nope'" "error:<source>:4:45: undefined variable 'Zork'"
+uc uc17 'var n = 2; var x = zz < n > (3);'
+errs uc17 2 "UC17 control: zz < n > (3), n a local — the variable and the chained comparison, as before" \
+    "error:<source>:4:37: undefined variable 'zz'" "error:<source>:4:44: expected ';', got '>'"
+for f in uc11 uc12 uc13 uc14 uc15; do
+    rc=0; "$CC" --syntax-only < "$T/$f.cyr" > /dev/null 2> "$T/$f.sx" || rc=$?
+    if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/$f.sx"; then ok "UCX $f: --syntax-only (a sibling module's generic and struct) says nothing"
+    else bad "UCX $f: --syntax-only rc $rc: $(grep '^error' "$T/$f.sx" | head -1)"; fi
+done
+# UCS (6.7.20) — --syntax-only parses such a call (`_ugc_synonly`): its arguments and its `.m(..)` chain, where it stepped
+# them unread, so `nofn<i64>(1 2)` passed lint's pre-pass. Each grammar error is reported at its token, once.
+uc ucs1 'var x = nofn<i64>(1 2);'
+uc ucs2 'var x = nofn<Nope>(1).m(2 3);'
+uc ucs3 'nofn<Nope, Pt>(1, 2 3);'
+uc ucs4 'var x = nofn<Nope>(k: 1, j: 2).f + nofn<i64>(1).m(q: 3).g;'
+for x in ucs1:4:38 ucs2:4:44 ucs3:4:38; do
+    f=${x%%:*}; at=${x#*:}
+    rc=0; "$CC" --syntax-only < "$T/$f.cyr" > /dev/null 2> "$T/$f.sx" || rc=$?
+    if [ "$rc" -ne 0 ] && [ "$(grep -c '^error' "$T/$f.sx")" -eq 1 ] && grep -q "^error:<source>:$at: expected ')'" "$T/$f.sx"; then
+        ok "UCS $f: --syntax-only reports the argument's grammar error at $at, alone"
+    else bad "UCS $f: --syntax-only rc $rc: $(grep '^error' "$T/$f.sx" | head -2 | tr '\n' '|')"; fi
+done
+rc=0; "$CC" --syntax-only < "$T/ucs4.cyr" > /dev/null 2> "$T/ucs4.sx" || rc=$?
+if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/ucs4.sx"; then ok "UCS ucs4 control: named arguments and a chain parse clean under --syntax-only"
+else bad "UCS ucs4: --syntax-only rc $rc: $(grep '^error' "$T/ucs4.sx" | head -1)"; fi
+# UC18-UC29 (the 6.7.20 review) — the statement's own level is EVERY statement block (`_ugc_bhead`), not only one a
+# `)` or a fn header opens: `nofn<Nope, Zork>(p, 2);` in an else, loop, bare (after a statement or a block), match-arm,
+# closure (`|x|`, `||`), defer, do, @unsafe, case-label or for-in block was "expected '=', got '<'" in a build and under
+# --syntax-only (lint's false refusal of a sibling's generic). Now once, "undefined function 'nofn'", and silent under
+# --syntax-only. UC30 / UC31 controls: inside a struct literal's braces (`P2 {`, `B2<i64> {`) the `,` parts two fields
+# — two comparisons, the variables, as before.
+for x in "uc18|59|var p = 1; if (p == 2) { p = 3; } else { nofn<Nope, Zork>(p, 2); }" \
+         "uc19|36|var p = 1; loop { nofn<Nope, Zork>(p, 2); break; }" \
+         "uc20|31|var p = 1; { nofn<Nope, Zork>(p, 2); }" \
+         "uc21|46|var p = 1; match p { 1 => { nofn<Nope, Zork>(p, 2); } _ => { p = 0; } }" \
+         "uc22|32|var c = |x| { nofn<Nope, Zork>(x, 2); return 0; };" \
+         "uc23|31|var c = || { nofn<Nope, Zork>(1, 2); return 0; };" \
+         "uc24|37|var p = 1; defer { nofn<Nope, Zork>(p, 2); }" \
+         "uc25|34|var p = 1; do { nofn<Nope, Zork>(p, 2); p = p + 1; } while (p < 3);" \
+         "uc26|39|var p = 1; @unsafe { nofn<Nope, Zork>(p, 2); }" \
+         "uc27|52|var p = 1; switch (p) { case 1: { nofn<Nope, Zork>(p, 2); } default: { p = 0; } }" \
+         "uc28|34|for i in 0..3 { nofn<Nope, Zork>(i, 2); }" \
+         "uc29|54|var p = 1; if (p == 1) { p = 2; } { nofn<Nope, Zork>(p, 2); }"; do
+    f=${x%%|*}; r=${x#*|}; col=${r%%|*}; body=${r#*|}
+    uc "$f" "$body"
+    errs "$f" 1 "$(echo "$f" | tr a-z A-Z): $body — once" "error:<source>:4:$col: $UF"
+    rc=0; "$CC" --syntax-only < "$T/$f.cyr" > /dev/null 2> "$T/$f.sx" || rc=$?
+    if [ "$rc" -eq 0 ] && ! grep -q '^error' "$T/$f.sx"; then ok "UCX $f: --syntax-only (a sibling module's generic and structs) says nothing"
+    else bad "UCX $f: --syntax-only rc $rc: $(grep '^error' "$T/$f.sx" | head -1)"; fi
+done
+printf '%sstruct P2 { a; b; }\nstruct B2<T> { a: T; b; }\nfn main(): i64 { var q = P2 { zz < Nope, Zork > (3) }; return 0; }\nsyscall(60, main());\n' "$UCH" > "$T/uc30.cyr"
+errs uc30 3 "UC30 control: P2 { zz < Nope, Zork > (3) } — two fields, two comparisons: the variables, as before" \
+    "error:<source>:6:31: undefined variable 'zz'" "error:<source>:6:36: undefined variable 'Nope'" "error:<source>:6:42: undefined variable 'Zork'"
+printf '%sstruct P2 { a; b; }\nstruct B2<T> { a: T; b; }\nfn main(): i64 { var q = B2<i64> { zz < Nope, Zork > (3) }; return 0; }\nsyscall(60, main());\n' "$UCH" > "$T/uc31.cyr"
+errs uc31 3 "UC31 control: B2<i64> { zz < Nope, Zork > (3) } — a generic struct's literal (a \`>\` head), as before" \
+    "error:<source>:6:36: undefined variable 'zz'" "error:<source>:6:41: undefined variable 'Nope'" "error:<source>:6:47: undefined variable 'Zork'"
 
 # ── 6.7.17: under CYRIUS_MONOMORPH=0, as the default build (the user's D102, 2026-10-22) ──────────
 # `fn g(p: Pt<i64>)`, `i64<u8>` and every sibling position compiled under the flag: `_ngt_tail` answered 0 for every

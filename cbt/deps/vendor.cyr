@@ -60,6 +60,7 @@ var _dep_vis_by = 0;        # ... the dep whose manifest named it (0 = the root)
 var _dep_vis_desc = 0;      # ... where it came from, as `deps -v` prints it
 var _dep_locked_diff = 0;   # --locked: differences found during the resolve (named as found)
 var _dep_locked_crlf = 0;   # --locked: of _deps_locked_compare's, the CRLF checkouts (6.7.12, D10)
+var _dep_locked_edit = 0;   # ... and the edited files the tags do not produce (6.7.20: `deps` keeps their rows)
 var _dep_wt_why = 0;        # the first line of the last _dep_wt_run's stderr, or 0 (quoted by `cyrius update`)
 # A [deps.NAME] section's keys as `_dep_sec_read` returns them (byte offsets into the record).
 var _DS_PATH = 0;           # `path` joined onto the manifest's directory

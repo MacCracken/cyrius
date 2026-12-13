@@ -861,18 +861,49 @@ fn _codebuf_grow(S): i64 {
     return 0;
 }
 
+# The capacity meter (CYRIUS_STATS=1, what `cyrius capacity` reads): each table's use against
+# the cap that refuses it — every denominator is the ENFORCED cap
+# (tests/gates/memory/capacity_meter_denominators.sh), and code_size's is the caller's own
+# code-region ceiling. 6.7.20: one copy, printed for every driver from `_capacity_warnings`.
+# Through 6.7.19 it sat inline in the x86-Linux and Win64 drivers only, so on macOS, aarch64
+# Linux and cx CYRIUS_STATS=1 printed nothing at all (the warnings below stand down under it)
+# and `cyrius capacity` said "no stats output from compiler". CHANGELOG [6.7.20]
+fn _capacity_stats(S, codebuf_cap): i64 {
+    var e = _read_env("CYRIUS_STATS");
+    if (e == 0) { return 0; }
+    if (load8(e) != 49) { return 0; }
+    if (load8(e + 1) != 0) { return 0; }
+    _ew("cyrius stats:\n", 14);
+    _ew("  fn_table:    ", 15); PRNUM(GFNC(S));
+    _ew(" / 131072\n", 10);   # v6.4.75: the hard ceiling (_fnt_grow's max), was a stale 8192
+    _ew("  identifiers: ", 15); PRNUM(GNPOS(S));
+    _ew(" / 8388608\n", 11);   # v6.5.40: the 8 MB pool (was a stale 524288)
+    _ew("  var_table:   ", 15); PRNUM(GVCNT(S));
+    _ew(" / 1048576\n", 11);   # v6.5.40: `_var_grow`'s ceiling, not the initial 8192 _var_cap
+    _ew("  fixup_table: ", 15); PRNUM(GFCNT(S));
+    _ew(" / 1048576\n", 11);
+    _ew("  string_data: ", 15); PRNUM(GSPOS(S));
+    _ew(" / 2097152\n", 11);
+    _ew("  code_size:   ", 15); PRNUM(GCP(S));
+    _ew(" / ", 3); PRNUM(codebuf_cap);   # v6.4.73: the region's own cap (was a stale 1 MiB)
+    _ew("\n", 1);
+    _fnhash_health(S);
+    return 0;
+}
+
 # End-of-compile soft capacity warnings (85% on the fixed tables, 75% on the
 # code buffer). v4.8.3-alpha2 shipped these inline in the x86-Linux + Win64
 # drivers only; v6.4.50 extracts them here so ALL 7 drivers share one impl —
 # aarch64/macho/cx emitted ZERO capacity warnings before (why thoth's codebuf
-# warning surfaced only on x86). Suppressed under CYRIUS_STATS=1 (drivers that
-# print full stats already showed the numbers). `codebuf_cap` is this target's
+# warning surfaced only on x86). Under CYRIUS_STATS=1 the meter above prints instead (it
+# already shows the numbers). `codebuf_cap` is this target's
 # code-region ceiling and `codebuf_growable` its message form: the 6 native
 # forks pass (67108864, 1) — the 64 MiB growable off-heap buffer; cx passes
 # (_CX_CODE_CAP, 0) — its fixed 4 MiB off-heap code region (backend/cx/emit.cyr), which never grows.
 # Fork-agnostic by construction: every metric is read through its accessor
 # (GFNC/GNPOS/GVCNT/GFCNT/GSPOS/GCP), no hardcoded S+offset. CHANGELOG [6.4.50].
 fn _capacity_warnings(S, codebuf_cap, codebuf_growable): i64 {
+    _capacity_stats(S, codebuf_cap);
     if (_read_env("CYRIUS_STATS") == 0) {
         # v6.4.75 — warn against the true hard ceiling (32768 = _fnt_grow's max),
         # NOT the live _fnt_cap. Pre-.75 this divided by _fnt_cap, which DOUBLES as

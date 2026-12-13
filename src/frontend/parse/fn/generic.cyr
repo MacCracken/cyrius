@@ -192,9 +192,7 @@ fn _gs_bfield(S, i): i64 {
     if (_bs_opens(S, i + 5) == 0) { return 0; }   # 6.7.16 (D4): `b.v.m<..>(` too
     var b = _bs_find(S, i + 4);
     if (b < 0) { return 0; }
-    if (L64(_bs_tab + b * 32 + 8) < 0) { return 0; }
-    if (L64(_bs_tab + b * 32 + 24) != 0) { return 0; }
-    return 1;
+    return _bs_tuse(b);
 }
 # 1 = token k, past a method name, opens a call the site scan may have recorded there: `(`, or an explicit list's `<`
 # (recorded only when `_bnd_mopen` took it, so the site's lookup is the test). CHANGELOG [6.7.16]
@@ -736,7 +734,7 @@ fn _gs_use(S, fi, i, mode): i64 {
         # refused naming i64. CHANGELOG [6.7.11]
         if (_bs_n > 0) { if (_bs_opens(S, i + 3) == 1) {   # 6.7.16 (D4): `t.m<..>(` too
                 var bsi = _bs_find(S, i + 2);
-                if (bsi >= 0) { if (L64(_bs_tab + bsi * 32 + 8) >= 0) { if (L64(_bs_tab + bsi * 32 + 24) == 0) { return 0; } } }
+                if (bsi >= 0) { if (_bs_tuse(bsi) == 1) { return 0; } }
             } }
         if (_gsn_live(S, i) == 1) { return 1; }   # 6.7.17 (D1): not a name rebound where it sits
         if (_gs_bfield(S, i) == 1) { return 0; }   # 6.7.14: `b.v.show()`, a bounded site, is a trait use

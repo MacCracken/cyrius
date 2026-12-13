@@ -3,6 +3,7 @@
 
 # Stdlib auto-included via cyrius.cyml
 
+# Entry point: prints a ready line; its return value is the exit status.
 fn main() {
     alloc_init();
     println("{PROJ} ready");

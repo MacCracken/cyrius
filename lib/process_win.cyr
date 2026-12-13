@@ -404,12 +404,21 @@ fn proc_deadline_kills(): i64 { return _proc_deadline_kills; }
 var PROC_ETIMEDOUT = 110;
 var PROC_ECHILD = 10;
 
+# A deadline in ms as WaitForSingleObject's DWORD, at most 0xFFFFFFFE (~49.7 days): the call
+# passes only the low 32 bits, so a deadline of 2^32 + 500 ms waited 500 ms and
+# `cyrius.exe test --timeout 4294968` killed a 3 s test after 0.7 s. INFINITE (0xFFFFFFFF) stays
+# the callers' own spelling, never a wrapped value; 0 and below pass unchanged. CHANGELOG [6.7.20]
+fn _win_ms_dword(ms): i64 {
+    if (ms > 4294967294) { return 4294967294; }
+    return ms;
+}
+
 # Wait for process handle `h` (bounded by the deadline in force) and return its exit code;
 # -2 when the deadline ended it, -1 when the wait or GetExitCodeProcess failed (the code is
 # then UNKNOWN — never a guessed 0). Does not close `h`.
 fn _win_wait_handle(h): i64 {
     var ms = 4294967295;                          # INFINITE
-    if (_PROC_DEADLINE_MS > 0) { ms = _PROC_DEADLINE_MS; }
+    if (_PROC_DEADLINE_MS > 0) { ms = _win_ms_dword(_PROC_DEADLINE_MS); }
     var wr = syscall(61441, h, ms) & 4294967295;  # WaitForSingleObject
     var killed = 0;
     if (wr == 258) {                              # WAIT_TIMEOUT
@@ -531,7 +540,7 @@ fn _win_wait_timeout(pi, ms, killed_out): i64 {
     var hProcess = load64(pi + 0);
     var hThread = load64(pi + 8);
     store64(killed_out, 0);
-    var wr = syscall(61441, hProcess, ms) & 4294967295;   # WaitForSingleObject(hProcess, ms)
+    var wr = syscall(61441, hProcess, _win_ms_dword(ms)) & 4294967295;   # WaitForSingleObject(hProcess, ms)
     if (wr == 258) {                              # WAIT_TIMEOUT (0x102) → enforce deadline
         _win_end_tree(hProcess, 137);             # 6.6.10: its job (the tree), exit code 137
         wr = syscall(61441, hProcess, 4294967295) & 4294967295;   # INFINITE — reap
@@ -561,7 +570,7 @@ fn _win_wait_tree(pi, ms, killed_out): i64 {
     var hProcess = load64(pi + 0);
     store64(killed_out, 0);
     var tmo = 4294967295;                         # INFINITE
-    if (ms > 0) { tmo = ms; }
+    if (ms > 0) { tmo = _win_ms_dword(ms); }
     var wr = syscall(61441, hProcess, tmo) & 4294967295;
     if (wr == 258) {
         _win_end_tree(hProcess, 137);

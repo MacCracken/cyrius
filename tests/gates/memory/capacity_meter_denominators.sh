@@ -22,6 +22,17 @@
 # ⚠ A WRONG DENOMINATOR IS WORSE THAN A MISSING METER. It reads as authoritative, and both
 # directions cause harm: too small tells a healthy project it is at 269 % and provokes a
 # pointless refactor; too large hides a real approach to a hard limit until the build fails.
+#
+# 6.7.20 — ONE METER, EVERY DRIVER. The meter was an inline block in src/main.cyr and
+# src/main_win.cyr only, so the aarch64, Mach-O and cx compilers printed nothing under
+# CYRIUS_STATS=1 and `cyrius capacity` there said "no stats output from compiler". It is now
+# `_capacity_stats` (src/common/util.cyr), run from `_capacity_warnings`, which all seven drivers
+# call. Axis 1 reads it there; axis 3 refuses a driver with its own "cyrius stats:" block, a
+# driver that never calls `_capacity_warnings`, and a native driver passing another code cap.
+# Mutation (2026-12-12): the 6.7.19 sources -> axis 1 RED (no `_capacity_stats`); a copy of the
+# block planted in src/main_x86_macho.cyr -> axis 3 RED; the `_capacity_warnings` call dropped
+# from src/main_aarch64_macho.cyr -> axis 3 RED. The printed meter per driver is
+# capacity_spawn_argv.sh M1-M4 and the cross-OS legs' CAP rows (ecb, ach, pi).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -49,15 +60,24 @@ for pair in "fn:$CAP_FN" "id:$CAP_ID" "var:$CAP_VAR" "fix:$CAP_FIX" "str:$CAP_ST
 done
 
 # ── axis 1: the meter's printed denominators ───────────────────────────────────────
-# Extracted positionally from the CYRIUS_STATS block, in the order it prints them.
+# Extracted positionally from the meter, in the order it prints them. 6.7.20: the meter is ONE
+# fn, `_capacity_stats` (src/common/util.cyr), which every driver reaches through
+# `_capacity_warnings`; until then it was an inline block in src/main.cyr and src/main_win.cyr
+# only. Its five table denominators are literals; code_size prints the caller's own code-region
+# cap (`PRNUM(codebuf_cap)`), checked here as the shape and in axis 3 as every driver's value.
 # ⚠ Anchored on the emitted STRING LITERALS (`" / N\n"`), not on a sed line-range: a comment
-# in this very block mentions 67108864 while explaining the v6.4.73 fix, and a range ending at
-# /67108864/ stops on the COMMENT and silently drops the real code_size denominator. (It did
+# in this very block mentioned 67108864 while explaining the v6.4.73 fix, and a range ending at
+# /67108864/ stopped on the COMMENT and silently dropped the real code_size denominator. (It did
 # exactly that on this gate's first run — reporting 5 of 6.)
-STATS=$(awk '/cyrius stats:/{f=1} f' "$ROOT/src/main.cyr" | grep -oE '"[[:space:]]/[[:space:]][0-9]+' | grep -oE '[0-9]+' | head -6)
+MBODY=$(awk '/^fn _capacity_stats\(/{f=1} f{print} f && /^}/{exit}' "$ROOT/src/common/util.cyr")
+[ -n "$MBODY" ] || fail "axis 1: no fn _capacity_stats in src/common/util.cyr — the meter moved and this gate can no longer read it"
+STATS=$(printf '%s\n' "$MBODY" | grep -oE '"[[:space:]]/[[:space:]][0-9]+' | grep -oE '[0-9]+' | head -6)
 set -- $STATS
-[ "$#" -eq 6 ] || fail "axis 1: expected 6 denominators in the CYRIUS_STATS block, found $# — the block changed shape and this gate can no longer read it"
-M_FN=$1; M_ID=$2; M_VAR=$3; M_FIX=$4; M_STR=$5; M_CODE=$6
+[ "$#" -eq 5 ] || fail "axis 1: expected 5 literal denominators in _capacity_stats, found $# — the meter changed shape and this gate can no longer read it"
+M_FN=$1; M_ID=$2; M_VAR=$3; M_FIX=$4; M_STR=$5
+printf '%s\n' "$MBODY" | grep -A1 'code_size:' | grep -q 'PRNUM(codebuf_cap)' \
+    || fail "axis 1: _capacity_stats does not print code_size against its codebuf_cap argument"
+M_CODE=$CAP_CODE
 
 chk() {  # chk <label> <meter> <enforced>
     [ "$2" = "$3" ] || fail "axis 1: the meter prints $1 against $2 but the enforced cap is $3 — users are shown a percentage computed from the wrong denominator"
@@ -84,4 +104,20 @@ chkw var_table   "$3" "$M_VAR"
 chkw fixup_table "$4" "$M_FIX"
 chkw string_data "$5" "$M_STR"
 
-echo "PASS: capacity_meter_denominators (all 6 meter denominators equal the enforced caps: fn=$CAP_FN id=$CAP_ID var=$CAP_VAR fix=$CAP_FIX str=$CAP_STR code=$CAP_CODE)"
+# ── axis 3: ONE meter, reached by every driver ─────────────────────────────────────
+# No driver carries its own "cyrius stats:" block (a second copy is how the denominators drifted
+# and how five drivers had no meter at all), every driver calls `_capacity_warnings` (which runs
+# the meter), and every native driver passes the same 64 MiB code cap.
+for drv in "$ROOT"/src/main.cyr "$ROOT"/src/main_*.cyr; do
+    b=${drv#"$ROOT"/}
+    if grep -q '"cyrius stats:' "$drv"; then fail "axis 3: $b prints its own capacity meter — it must call _capacity_warnings"; fi
+    grep -qE '^[[:space:]]*_capacity_warnings\(S, ' "$drv" || fail "axis 3: $b never calls _capacity_warnings — CYRIUS_STATS=1 prints nothing there"
+    case "$b" in
+        src/main_cx.cyr) ;;
+        *) grep -qE "^[[:space:]]*_capacity_warnings\(S, $CAP_CODE, 1\)" "$drv" \
+               || fail "axis 3: $b passes a code cap other than $CAP_CODE" ;;
+    esac
+done
+[ "$(grep -c '"cyrius stats:' "$ROOT/src/common/util.cyr")" = 1 ] || fail "axis 3: src/common/util.cyr does not hold exactly one meter"
+
+echo "PASS: capacity_meter_denominators (all 6 meter denominators equal the enforced caps: fn=$CAP_FN id=$CAP_ID var=$CAP_VAR fix=$CAP_FIX str=$CAP_STR code=$CAP_CODE; one meter, every driver reaches it)"

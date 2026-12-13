@@ -6,8 +6,10 @@
 # (~240 ns per start/stop pair on x86_64 Linux). See lib/bench.cyr header for
 # the full overhead-vs-batching guidance.
 
+# The measured operation: a no-op baseline to replace with real work.
 fn bench_noop(): i64 { return 0; }
 
+# Times 1,000,000 calls of bench_noop in one batch and reports the per-call cost.
 fn main(): i64 {
     alloc_init();
     var b = bench_new("noop");

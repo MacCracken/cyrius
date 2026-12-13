@@ -1682,7 +1682,14 @@ return a struct*); the plain call keeps its own end-of-compile refusal. An expli
 nowhere — `nofn<i64>(1)`, with or without a `.f` / `.m(..)` / `[i]` after it, as a statement too — is *undefined
 function 'nofn'* the same way, once, at the name (6.7.16; its type arguments were read as comparisons: *undefined
 variable 'i64'*, *expected ';', got '>'* — as a statement *expected '=', got '<'* first), when every name between the
-`<` and `>` is a type here; under `--syntax-only` it is accepted. Under `cyrius lint`'s
+`<` and `>` is a type here — or is nothing here at all (`nofn<Nope>(1)`, 6.7.20: comparisons do not chain, so
+`nofn < Nope > (1)` is no expression; through 6.7.19 it was those three lines). A `,` between such names reads as type
+arguments only at the statement's own level (`return nofn<A, B>(1, 2);`) — in any statement block: an `if` / loop /
+`else` / `do` / `defer` / `@unsafe` / bare / match-arm / case-label / `for .. in` / closure body (6.7.20; outside an
+`if`'s, a loop's and a fn's own it was *expected '=', got '<'*); inside a bracket, `take2(a < B, C > (d))`, or a struct
+literal's braces, `P2 { a < B, C > (d) }`, it stays two comparisons. Under `--syntax-only` it is accepted, its arguments and its `.m(..)` chain parsed (6.7.20; a
+grammar error in them passed, and `f<Sq>(p)` with `f` and `Sq` both a sibling module's was *expected ';', got '>'*).
+Under `cyrius lint`'s
 `--syntax-only`, where that fn is a sibling module's, `gp().n = 5;` and the step `gp().n += 1` are accepted, their value
 still parsed (6.7.15; they were *the result is a temporary*, which only a callee this file defines as returning a
 struct by value earns) — and so are they when `gp` is defined here as `fn gp(): *Foo` with `Foo` a sibling module's
@@ -5957,6 +5964,13 @@ a `---` line is prose, never configuration. Keys compare whole — `dev-stdlib` 
 `test-only` is not `test` — and that holds in `[deps.NAME]` too, where `path` / `git` / `tag` /
 `target` must be TOML strings (`tag = 'v1'` reads `v1`; a bare `tag = v1` is refused by name).
 
+**The environment is read whole, once (6.7.20).** Every variable the CLI honours is found wherever
+it sits in the environment — through 6.7.19 a `CYRIUS_TEST_TIMEOUT`, `TMPDIR` or
+`CYRIUS_NO_WARN_SHADOW_LIB` behind 32–64 KiB of other variables was silently ignored. Of
+duplicate entries of a name the FIRST wins (as `cycc` and `getenv` read them), an empty value is
+unset, and the on/off switches `CYRIUS_RESOLVED`, `CYRIUS_NO_WARN_SHADOW_LIB` and
+`CYRIUS_REFRESH_RELEASED` are on only at exactly `1`.
+
 `[build]` carries what used to be retyped on every CI line (6.6.17):
 
 ```toml
@@ -6073,6 +6087,14 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[release]` | `cross_bins` | read | — | — | — | release.yml, install.sh, cyrius pulsar |
 | `[release]` | `scripts` | read | — | — | — | release.yml, install.sh, scripts/release-scripts.sh |
 | `[lsp]` | `skip` | read | — | — | — | cyrius-lsp: files it never compiles (paths from the project root) |
+
+A `[features]` entry's members are optional-dep names and other features, expanded to the end; a
+member that names its OWN feature is the dependency of that name, so `ranga = ["ranga", "mabda"]`
+beside an optional `[deps.ranga]` turns on ranga and mabda (6.7.20 — through 6.7.19 the
+self-member was read as a cycle and dropped, with no message). Any other cycle (`a = ["b"]`,
+`b = ["a"]`) ends without adding anything, and so does a `[groups]` entry's own name among its
+members (`std = ["std", "fmt"]` is fmt). `--features ranga` naming an optional dep that has no
+`[features]` entry turns it on (the implicit feature).
 
 `[lsp] skip` (6.7.16) lists files `cyrius-lsp` never compiles for diagnostics, as paths from the
 project root — a `.cyr` that is not cycc input, such as this repo's `bootstrap/cybs.cyr` (assembly
@@ -6330,6 +6352,13 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > `src/lib.cyr`, which is what a *non*-cyrius project — no per-target fork — has. Pinned by
 > `tests/gates/toolchain/capacity_meters_host_fork.sh`.
 >
+> ⚠ **`capacity` reports on every host** (6.7.20). The meter it reads (`CYRIUS_STATS=1`: each
+> table's use against the cap that refuses it, and code size against this target's code region)
+> was printed by the x86-64 Linux and Windows compilers only, so on macOS, aarch64 Linux and cx
+> `cyrius capacity` said `no stats output from compiler`; every compiler prints it now. And the
+> CLI runs the compiler by its path, so a toolchain home with a space in it
+> (`/Users/Jane Doe/.cyrius`) no longer fails with "compile failed — no capacity numbers".
+>
 > ⚠ **`pulsar` is an x86-64-Linux-HOST verb and now says so** (v6.6.6). It rebuilds the
 > *tracked* x86-64 Linux `build/cycc` from `src/main.cyr` and then the x86-hosted cross
 > compilers from it, so every stage execs an x86-64 Linux ELF. On ecb / ach / pi it used to
@@ -6492,7 +6521,11 @@ not pin, and with only the pinned slot installed the self-check failed `cannot o
 lib/vec.cyr`. A consumer whose build fails on a leaf it
 never declared gets the remedy under the error — `hint: '<name>' is defined by stdlib leaf
 '<leaf>' — add it to [deps] stdlib in cyrius.cyml`; see
-[ecosystem-migration.md](../development/ecosystem-migration.md) § 6.6.18.
+[ecosystem-migration.md](../development/ecosystem-migration.md) § 6.6.18. The remedy follows where
+the failing compile's stdlib came from (6.7.20): a test / bench / fuzz unit's hint says `add it to
+[test] stdlib in cyrius.cyml (or to [deps] stdlib if the program calls it too)`, and a compile that
+prepends no stdlib (`[build] test_standalone`, `--no-deps`) says `include it in the file`; a leaf
+the compile already prepends (its `[test]` leaves included) gets no hint.
 
 ```toml
 # cyrius.cyml
@@ -6700,6 +6733,19 @@ then `` `rm <file> && cyrius deps --lock` drops one from lib/ and cyrius.lock ``
 written or deleted for it; a `lib/` that holds the whole pinned snapshot (`cyrius lib sync
 --full`) is not told, and neither is `-q`.
 
+**A resolve keeps the lock row of every file outside its footprint (6.7.20).** When a resolve
+writes `cyrius.lock` — `cyrius deps`, `cyrius build`, any resolving verb — it re-hashes only the
+files it vendored; every other `lib/` file keeps the row the lock already had, as `cyrius lib sync`
+keeps the rows of the files it did not write (6.6.17). So a hand edit to such a file — the module
+of an optional dependency whose feature this build left off, a leaf dropped from `[deps] stdlib` —
+stays an edit: `deps --verify` fails naming it (`FAIL: lib/bb.cyr (hash mismatch)`) and `--locked`
+names it with its remedy, until you restore the file, accept it with `cyrius deps --relock`, or
+drop it (`rm <file> && cyrius deps --lock`). Through 6.7.19 a resolve that owed a lock write
+re-hashed all of `lib/`, so the edit became its row in the same run that printed "lib/ and
+cyrius.lock keep it", and both checks passed. A file outside the footprint that the lock has no
+row for is hashed, as before; `cyrius deps --relock` and the bare `cyrius deps --lock` re-hash
+every file.
+
 **`--locked`: the CI check (6.7.6).** `cyrius deps --locked` — and `cyrius build --locked`, every
 resolving verb, or `CYRIUS_LOCKED=1` — resolves the TAGS into a private scratch, verifies every
 commit pin against its clone, compares the would-be `lib/` and `cyrius.lock` with the committed
@@ -6713,7 +6759,12 @@ error: --locked: 2 difference(s) between what the tags resolve and the committed
 
 It also names a lock hash the tag disagrees with, a `lib/` file the lock does not cover, a lock
 line for a file that exists nowhere, a file the tags resolve that `lib/` lacks, and a lock that
-records another stdlib pin; with no `cyrius.lock` at all it refuses by name. A clean tree says
+records another stdlib pin; with no `cyrius.lock` at all it refuses by name. A `lib/` file the tags
+do not produce whose bytes differ from its row is an edit `cyrius deps` keeps (6.7.20), so its line
+says so — `` differs: lib/bb.cyr: its bytes do not match cyrius.lock — the tags do not produce it, so
+`cyrius deps` keeps its row: restore it, or `cyrius deps --relock` locks the edit `` — and when
+every difference is one, the remedy is that, not "run `cyrius deps`"; when the rest are CRLF
+checkouts (below), it is that once the checkout is fixed, the CRLF note following. A clean tree says
 `--locked: lib/ and cyrius.lock are exactly what the tags resolve`.
 
 **A CRLF checkout of `lib/` (6.7.12).** The lock records the exact bytes `cyrius deps` wrote (LF),
@@ -6725,12 +6776,13 @@ read with every CRLF as LF, hash to the locked value is named for what it is:
 ```
   FAIL: lib/alpha.cyr (hash mismatch — CRLF checkout: add `lib/** -text` to .gitattributes)
 0 verified, 2 failed
-note: 2 files in lib/ differ only by CRLF line endings: git converted lib/ on checkout (core.autocrlf), and cyrius.lock holds the exact bytes. Commit `lib/** -text` in .gitattributes and check lib/ out again (before any `cyrius deps`, which would lock the converted bytes)
+note: 2 files in lib/ differ only by CRLF line endings: git converted lib/ on checkout (core.autocrlf), and cyrius.lock holds the exact bytes. Commit `lib/** -text` in .gitattributes and check lib/ out again (before any `cyrius deps --lock` or `--relock`, which would lock the converted bytes)
 ```
 
 `--locked` names the same files (`… — CRLF checkout: add …`), and when every difference is one its
-remedy is the `.gitattributes` line, not "run `cyrius deps`" (which would re-lock the CRLF bytes and
-churn the lock between a Windows and a Linux checkout). `cyrius init` writes that `.gitattributes`
+remedy is the `.gitattributes` line, not "run `cyrius deps`" (through 6.7.19 that re-locked the
+CRLF bytes and churned the lock between a Windows and a Linux checkout; since 6.7.20 it re-vendors
+the files it resolves and keeps the other rows, so the converted files stay named). `cyrius init` writes that `.gitattributes`
 (`lib/** -text`), and `cyrius port` creates it or appends the line to an existing one. Through
 6.7.11 every such file was a bare `hash mismatch`.
 
@@ -6965,6 +7017,18 @@ may appear **in any position**, an undeclared `-`-prefixed token is an error tha
 every file you pass is linted (⚠ before v6.6.5 it linted the FIRST one and reported that verdict
 for the lot). See
 `docs/development/issues/archived/2026-09-16-mabda-lint-wrapper-drops-strict-deferrals.md`.
+
+**A file the compiler refuses is not linted (6.5.19).** Before its rules run, `cyrius lint` compiles the file alone —
+no manifest, no stdlib, `--allow-undef --syntax-only` — and when the compiler refuses it, lint says *does not parse or
+compile, so lint checks were NOT run*, forwards the compiler's errors and exits 1. A module of a project is linted
+alone, so an error that only says another file of the unit is missing is not a refusal: a struct a sibling module
+declares (*no struct type in scope for ..*, a field's *unknown type '..'*, and — 6.7.20 — a type argument's, `f<Sq>(p)`,
+`var b: Bx<Sq>;`), a const or enum constant in a const context,
+a stdlib include the manifest supplies (*.. requires include "lib/math.cyr"*; a capturing closure's, an async fn's
+and `await`'s *.. needs include "lib/alloc.cyr"* / *"lib/async.cyr"*, 6.7.20; it was refused), and a trait a sibling
+declares — an `impl` of it, a bound naming it, and a bounded generic's type argument whose `impl` a sibling holds
+(6.7.20; each was refused). A real error beside one of them still refuses the file. The cost is the same for each: such
+a name misspelled (or an include left out) in a one-file project lints clean, and `cyrius build` refuses it.
 
 Rules: trailing whitespace, tabs, line length >120 chars, camelCase
 fn names, unclosed braces, **global-init forward-ref** (v5.7.32 —
@@ -8832,7 +8896,10 @@ describe<i32>(7);   # needs impl Show for i32
   `var q: T`), `v.m()` must be a method of one of the bound's traits — a method no bound declares,
   or one two bounds both declare, is a compile error at the generic's **definition**, whether or not
   it is ever called — each one reported, every generic's and every call's of a body (6.7.16; through 6.7.15 the
-  first of a compile hid the rest). The call is that trait's method for `T`'s impl: when `T` has two traits giving it
+  first of a compile hid the rest) — and that is its one error: on a by-value receiver the refused call is no struct
+  use, so a scalar call (`g(5)`) adds no *generic 'g' has no i64 (or other scalar) instance* (6.7.20; through 6.7.19
+  it did, its note calling the method "a field"; a `*T` receiver's call is a struct use under any bound and keeps
+  it). The call is that trait's method for `T`'s impl: when `T` has two traits giving it
   an `m` (`Pt_Size_size`, `Pt_Other_size`), `<T: Size>` calls `Size`'s. The explicit spelling (6.7.14) is the same
   call: `v.other<i64>(1)` is refused as `v.other(1)` is, and a bound's own generic member called with its list —
   `v.show<i32>(1)` with `trait Show { fn show<V>(self, k: V): i64; }` — calls `T`'s impl's `show` at `V = i32`, a
@@ -8852,9 +8919,14 @@ describe<i32>(7);   # needs impl Show for i32
   called or not (6.7.15, the user's D5; through 6.7.14 it compiled and called the instance's own
   method). A `*T` field (`p: *T`), and a field whose type parameter has no bound, keep resolving per
   instance.
-- **`T: A + B`** requires every impl. A bound names a declared trait (an undeclared one is refused),
-  takes no type arguments, and goes on a generic's one or two type parameters (a third is refused
-  itself, 6.7.16); up to 8 per parameter.
+- **`T: A + B`** requires every impl. A bound names a declared trait (an undeclared one is refused,
+  *unknown trait 'Shw' in the bound on type parameter 'T'*, and that is its one error: a method call on that
+  parameter no resolved trait of its bound declares is read as the unknown trait's, so it is neither *method 'show'
+  is not in the bound* nor a struct use that makes the generic's scalar call, `&g` and `g<i64>(..)` *generic 'g' has
+  no i64 (or other scalar) instance* — 6.7.20; through 6.7.19 both were added. An error of its own still prints: a
+  `.field` of that parameter beside it is the stub's, a `*T` receiver's call is a struct use under any bound, and a
+  grammar error in the calling statement is reported), takes no type arguments, and goes on a generic's one or two
+  type parameters (a third is refused itself, 6.7.16); up to 8 per parameter.
 - **Every instantiation is checked**, and is refused when its type has no impl — naming the trait
   and the `impl` it needs: an inferred or explicit type argument, the **i64 base** an i64 call
   reaches (`describe(5)` needs `impl Show for i64`; without one, `describe`'s base is not emitted and

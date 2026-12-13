@@ -48,7 +48,11 @@
 #
 # ⚠ `no struct type in scope for` is in the context set on purpose: the 6.5.19 cross-file
 # struct shape (`e.size` with `Entry` declared in a SIBLING module — the ordinary layout of a
-# manifest that concatenates modules) must still lint. Gate axis 6 pins it.
+# manifest that concatenates modules) must still lint. Gate axis 6 pins it, axis 19 the same struct named as a
+# type argument (6.7.20). So are a trait's
+# three (6.7.20, axis 17): an `impl` of, or a bound naming, a trait a sibling module declares, and
+# a bounded generic's type argument whose `impl` a sibling module holds. The trade-off is the
+# struct entries' own: a name misspelled in a one-file project lints clean, and the build refuses it.
 #
 # COST: ~89 ms per lint against ~6 ms for cyrlint alone. It does NOT touch
 # `cyrius audit`: `audit_lint_walk` (lib/audit_walk.cyr) execs the cyrlint BINARY
@@ -74,8 +78,11 @@ fn _lint_has(p, n, s): i64 {
 # The CONTEXT set: messages that depend on what OTHER files of the unit supply, so a file
 # linted alone may legitimately produce them. Every other error is a refusal of the file itself.
 fn _lint_msg_is_context(p, n): i64 {
-    # f64_sin / f64_cos / … and the slice subscript: `<what> requires include "lib/<x>.cyr"`
+    # f64_sin / f64_cos / … and the slice subscript: `<what> requires include "lib/<x>.cyr"`; a capturing
+    # closure, an async fn and `await`: `<what> needs include "lib/<x>.cyr"` — the manifest's stdlib, which the
+    # build prepends and this lone compile does not (CHANGELOG [6.7.20], gate axis 18)
     if (_lint_has(p, n, " requires include \"") == 1) { return 1; }
+    if (_lint_has(p, n, " needs include \"") == 1) { return 1; }
     # an array sized by an enum constant (or a const) another file declares (lib/yukti.cyr) — since
     # 6.7.2 every const context names it `unknown name 'X' in a const context` (a const fn another
     # file declares: `unknown fn 'f' in a const context`)
@@ -86,6 +93,19 @@ fn _lint_msg_is_context(p, n): i64 {
     # …and the same struct named as a field's type (the 6.6.11 sweep:
     # 23 sibling-repo files, e.g. samay's `name: Str` with lib/str.cyr not in the file)
     if (_lint_pfx(p, n, "unknown type '") == 1 && _lint_has(p, n, "' for struct field '") == 1) { return 1; }
+    # …and as a type argument, in any position (`f<Sq>(p)`, `var b: Bx<Sq>;`, a parameter's, a return's, a field's,
+    # `sizeof(Bx<Sq>)`, `Vec<Bx<Sq>>`, `q.m<Sq>(p)`; CHANGELOG [6.7.20], gate axis 19)
+    if (_lint_pfx(p, n, "unknown type '") == 1 && _lint_has(p, n, "' as a type argument (") == 1) { return 1; }
+    # a trait a sibling module declares: its `impl` here, a bound naming it — and, the trait here, a bounded
+    # generic's type argument whose `impl` a sibling holds (a trait in one [lib] module, its impls in others;
+    # CHANGELOG [6.7.20], gate axis 17)
+    if (_lint_pfx(p, n, "impl of undeclared trait '") == 1) { return 1; }
+    if (_lint_pfx(p, n, "unknown trait '") == 1) {
+        if (_lint_has(p, n, "' in the bound on type parameter '") == 1) { return 1; }
+    }
+    if (_lint_pfx(p, n, "generic '") == 1) {
+        if (_lint_has(p, n, "': its type argument does not implement trait '") == 1) { return 1; }
+    }
     return 0;
 }
 
@@ -224,7 +244,8 @@ fn _lint_syntax_prepass(file): i64 {
         if (pe != 0) { return _lint_prepass_tmp_fail(file, pe); }
         _ew("warning: ");
         _ew(file);
-        _ew(": the syntax pre-pass could not tell whether it parses (the compiler failed with no diagnostic); linting anyway\n");
+        _ew(": the syntax pre-pass could not tell whether it parses ");
+        _ew("(the compiler failed with no diagnostic); linting anyway\n");
         return 0;
     }
     sys_unlink(outf);

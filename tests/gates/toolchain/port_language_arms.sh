@@ -49,8 +49,8 @@ mkrs() {
 # ── AXIS 1: the python arm exists and preserves the source under python-old/.
 echo "axis 1 — --language=python scaffolds a Python port:"
 mkpy "$D/py"
-( cd "$ROOT" && "$CYRIUS" port --language=python "$D/py" ) > "$D/py.log" 2>&1
-check "exits 0" 0 "$?"
+rc=0; ( cd "$ROOT" && "$CYRIUS" port --language=python "$D/py" ) > "$D/py.log" 2>&1 || rc=$?
+check "exits 0" 0 "$rc"
 if [ -d "$D/py/python-old" ]; then check "python-old/ exists" "yes" "yes"
 else check "python-old/ exists" "yes" "no"; fi
 if [ -f "$D/py/python-old/pyproject.toml" ]; then check "the marker moved with it" "yes" "yes"
@@ -64,8 +64,8 @@ check "counted Python lines (not 0)" "1" "$(grep -c 'Python source: 7 lines' "$D
 # ".py" and this axis goes red while axis 1 stays green.
 echo "axis 2 — --language=rust (the default) still behaves exactly as before:"
 mkrs "$D/rs"
-( cd "$ROOT" && "$CYRIUS" port "$D/rs" ) > "$D/rs.log" 2>&1
-check "exits 0" 0 "$?"
+rc=0; ( cd "$ROOT" && "$CYRIUS" port "$D/rs" ) > "$D/rs.log" 2>&1 || rc=$?
+check "exits 0" 0 "$rc"
 if [ -d "$D/rs/rust-old" ]; then check "rust-old/ exists" "yes" "yes"
 else check "rust-old/ exists" "yes" "no"; fi
 check "counted Rust lines" "1" "$(grep -c 'Rust source: 3 lines' "$D/rs.log" || true)"
@@ -75,32 +75,32 @@ check "counted Rust lines" "1" "$(grep -c 'Rust source: 3 lines' "$D/rs.log" || 
 # directory, right LOC — while every generated document still tells the reader to consult
 # rust-old/ as the parity oracle.
 echo "axis 3 — a Python scaffold contains no Rust vocabulary:"
-leaked=$(grep -rli 'rust' "$D/py" 2>/dev/null | grep -v '/python-old/' | wc -l | tr -d ' ')
+leaked=$( (grep -rli 'rust' "$D/py" 2>/dev/null || true) | (grep -v '/python-old/' || true) | wc -l | tr -d ' ')
 if [ "$leaked" != "0" ]; then
     echo "    leaked in: $(grep -rli 'rust' "$D/py" 2>/dev/null | grep -v '/python-old/' | sed "s|$D/py/||" | tr '\n' ' ')"
 fi
 check "generated files mentioning Rust" 0 "$leaked"
 # ANTI-VACUOUS: the same grep must FIND the word in a Rust scaffold, or axis 3 would pass
 # on a scaffold that generated no documents at all.
-found=$(grep -rli 'rust' "$D/rs" 2>/dev/null | grep -v '/rust-old/' | wc -l | tr -d ' ')
+found=$( (grep -rli 'rust' "$D/rs" 2>/dev/null || true) | (grep -v '/rust-old/' || true) | wc -l | tr -d ' ')
 if [ "$found" -gt 0 ]; then check "anti-vacuous: a Rust scaffold does mention Rust" "yes" "yes"
 else check "anti-vacuous: a Rust scaffold does mention Rust" "yes" "no"; fi
 
 # ── AXIS 4: preconditions and declines are honest.
 echo "axis 4 — preconditions and declines:"
 mkdir -p "$D/bare"
-( cd "$ROOT" && "$CYRIUS" port --language=python "$D/bare" ) > "$D/bare.log" 2>&1
-check "a directory with no Python marker is refused" 1 "$?"
+rc=0; ( cd "$ROOT" && "$CYRIUS" port --language=python "$D/bare" ) > "$D/bare.log" 2>&1 || rc=$?
+check "a directory with no Python marker is refused" 1 "$rc"
 check "and says which markers it looked for" "1" "$(grep -c 'pyproject.toml, setup.py or setup.cfg' "$D/bare.log" || true)"
-( cd "$ROOT" && "$CYRIUS" port --language=go "$D/rs" ) > "$D/go.log" 2>&1
-check "an unsupported language is still declined" 1 "$?"
+rc=0; ( cd "$ROOT" && "$CYRIUS" port --language=go "$D/rs" ) > "$D/go.log" 2>&1 || rc=$?
+check "an unsupported language is still declined" 1 "$rc"
 # The old decline cited "planned for future v5.6.x" while shipping 6.5.x. A message naming
 # a milestone already passed is worse than none: it reads as "coming soon" indefinitely.
 check "the decline does not cite a stale milestone" 0 "$(grep -c 'v5.6.x' "$D/go.log" || true)"
 check "and names what IS supported" "1" "$(grep -c 'rust, python' "$D/go.log" || true)"
 # Re-porting an already-ported tree must refuse rather than nest.
-( cd "$ROOT" && "$CYRIUS" port --language=python "$D/py" ) > "$D/re.log" 2>&1
-check "re-porting an already-ported tree is refused" 1 "$?"
+rc=0; ( cd "$ROOT" && "$CYRIUS" port --language=python "$D/py" ) > "$D/re.log" 2>&1 || rc=$?
+check "re-porting an already-ported tree is refused" 1 "$rc"
 
 # ── AXIS 5: setuptools-only projects count too. Requiring pyproject.toml alone would
 # decline the older half of the ecosystem — the same shape of gap as declining python.
@@ -108,8 +108,8 @@ echo "axis 5 — setup.py / setup.cfg projects are accepted, not just PEP 621:"
 mkdir -p "$D/legacy/src"
 printf 'from setuptools import setup\nsetup(name="demo")\n' > "$D/legacy/setup.py"
 printf 'def z():\n    return 3\n' > "$D/legacy/src/z.py"
-( cd "$ROOT" && "$CYRIUS" port --language=python "$D/legacy" ) > "$D/legacy.log" 2>&1
-check "setup.py alone is enough" 0 "$?"
+rc=0; ( cd "$ROOT" && "$CYRIUS" port --language=python "$D/legacy" ) > "$D/legacy.log" 2>&1 || rc=$?
+check "setup.py alone is enough" 0 "$rc"
 
 echo ""
 if [ "$fails" = "0" ]; then
