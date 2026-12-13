@@ -581,9 +581,10 @@ else
     trow "Windows PE (cycc.exe built from src/main_win.cyr, under wine)" "$( [ "$wrc" = 0 ] && [ -s "$D/w.bin" ] && echo yes || echo no)"
 fi
 # cx (6.7.20): src/main_cx.cyr predefines CYRIUS_TARGET_CX and lib/syscalls.cyr has resolved it to
-# the x86_64 peer since 6.7.12, so the probe compiles there — a wrapper a cx build cannot name is a
-# hard compile error for every cx consumer. Until 6.7.20 this row was absent, under a note that cx
-# predefined no macro and lib/io.cyr had never compiled for it (both stale since 6.7.12).
+# the x86_64 peer since 6.6.6 (CHANGELOG [6.6.6], bite 7b), so the probe compiles there — a wrapper a
+# cx build cannot name is a hard compile error for every cx consumer. Until 6.7.20 this row was
+# absent, under a note that cx predefined no macro and lib/io.cyr had never compiled for it (both
+# stale since 6.6.6).
 # Mutation: lib/syscalls.cyr's CYRIUS_TARGET_CX arm deleted -> this row RED, every other row green.
 "$CC" < src/main_cx.cyr > "$D/cc_cx" 2>/dev/null || true
 chmod +x "$D/cc_cx" 2>/dev/null
