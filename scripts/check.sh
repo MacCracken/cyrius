@@ -3264,6 +3264,14 @@ _chk_gate "$ROOT/tests/gates/toolchain/embed_link_race_pe.sh"
 # mutant self-test. The values are pinned on cass by tests/tcyr/crossos/fd_wait_ready.tcyr.
 _chk_gate "$ROOT/tests/gates/platform/pe_wsa_lasterr_masked.sh"
 
+# 6.7.20 (backref, K1; the refactor pass) — the PE auto-import registry is one table: the PeImp
+# enum and the `_pe_imp_tab` records (src/backend/pe/emit.cyr) agree member for record, with one
+# `_pe_imp_ids` slot per id and a last record that ends its bundle; a slip calls the wrong Win32
+# function with no error anywhere. Also: every enum member under src/ fits cybs's unchecked
+# 256-slot constant table, and a write + read + mkdir PE build imports the stdio / widen bundles by
+# name, once each. Static, plus one build.
+_chk_gate "$ROOT/tests/gates/platform/pe_import_table_order.sh"
+
 # 6.6.20 (sec-pe SEC-08, the Windows bare-name process-start bug) — on Windows a System32 program is started by its absolute
 # GetSystemDirectoryW path, never by a bare name: CreateProcessW searches the PARENT'S CURRENT
 # DIRECTORY before System32, so a cmd.exe committed to a checkout ran on every `cyrius build` and a

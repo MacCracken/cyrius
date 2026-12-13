@@ -1882,7 +1882,7 @@ var _pew_scap = 0;
 # entered with the fd in rax) and 3 (the seek check, entered with the HANDLE in rcx) at the same
 # aligned rsp, before their Win32 call.
 fn _pe_w32_errno_site(S, cls): i64 {
-    _pe_ensure_getlasterr(S);
+    _pe_ens(S, PEI_GETLASTERROR);
     if (_pew_ns >= _pew_scap) { _pew_grow(); }
     EB(S, 0xE8);                                        # call rel32
     var wi = _wpjs_n;
@@ -1993,7 +1993,7 @@ fn _pew_stub_close(S, t): i64 {
     EB(S, 0x48); EB(S, 0xF7); EB(S, 0xDB);              # neg rbx
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xEB); EB(S, 0x0A); # sub rbx, 10 (rbx = nStdHandle)
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xD9);              # mov rcx, rbx
-    _pew_iat_call(S, _pe_stdio_getstd_get());           # rax = the std HANDLE
+    _pew_iat_call(S, _pe_ix(PEI_GETSTDHANDLE));         # rax = the std HANDLE
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xC6);              # mov rsi, rax (h)
     EB(S, 0x48); EB(S, 0x8D); EB(S, 0x40); EB(S, 0x01); # lea rax, [rax+1]
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xF8); EB(S, 0x01); # cmp rax, 1
@@ -2009,18 +2009,18 @@ fn _pew_stub_close(S, t): i64 {
 fn _pew_stub_close_open(S, t, at, j_ret): i64 {
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xD9);              # mov rcx, rbx
     EB(S, 0x48); EB(S, 0xC7); EB(S, 0xC2); EDISP32(S, 0 - 1); # mov rdx, -1 (INVALID_HANDLE_VALUE)
-    _pew_iat_call(S, _pe_setstd_get());                 # SetStdHandle(n, INVALID_HANDLE_VALUE)
+    _pew_iat_call(S, _pe_ix(PEI_SETSTDHANDLE));         # SetStdHandle(n, INVALID_HANDLE_VALUE)
     EB(S, 0xBF); EDISP32(S, 0 - 10);                    # mov edi, -10 (STD_INPUT_HANDLE)
     var lp = GCP(S);                                    # .loop (this slot now answers -1, never h)
     EB(S, 0x89); EB(S, 0xF9);                           # mov ecx, edi
-    _pew_iat_call(S, _pe_stdio_getstd_get());
+    _pew_iat_call(S, _pe_ix(PEI_GETSTDHANDLE));
     EB(S, 0x48); EB(S, 0x39); EB(S, 0xF0);              # cmp rax, rsi
     var j_sh = _pew_j8(S, 0x74);                        # je .shared
     EB(S, 0xFF); EB(S, 0xCF);                           # dec edi
     EB(S, 0x83); EB(S, 0xFF); EB(S, 0xF3);              # cmp edi, -13
     EB(S, 0x75); EB(S, (lp - GCP(S) - 1) & 0xFF);       # jne .loop
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xF1);              # mov rcx, rsi
-    _pew_iat_call(S, _pe_closeh_get());                 # CloseHandle(h)
+    _pew_iat_call(S, _pe_ix(PEI_CLOSEHANDLE));          # CloseHandle(h)
     EB(S, 0x85); EB(S, 0xC0);                           # test eax, eax (the BOOL)
     EB(S, 0x74); EB(S, 0x04);                           # je +4 → .fail
     EB(S, 0x31); EB(S, 0xC0);                           # xor eax, eax (TRUE: 0)
@@ -2051,14 +2051,14 @@ fn _pew_stub_seek(S): i64 {
     EB(S, 0x53);                                        # push rbx (rsp 0 mod 16)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xEC); EB(S, 0x30); # sub rsp, 0x30 (shadow + the mode DWORD)
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xCB);              # mov rbx, rcx (the HANDLE)
-    _pew_iat_call(S, _pe_ftype_get());                  # GetFileType(h)
+    _pew_iat_call(S, _pe_ix(PEI_GETFILETYPE));          # GetFileType(h)
     EB(S, 0x83); EB(S, 0xF8); EB(S, 0x03);              # cmp eax, 3 (FILE_TYPE_PIPE)
     var j_p = _pew_j8(S, 0x74);                         # je .espipe
     EB(S, 0x83); EB(S, 0xF8); EB(S, 0x02);              # cmp eax, 2 (FILE_TYPE_CHAR)
     var j_ok = _pew_j8(S, 0x75);                        # jne .ok
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xD9);              # mov rcx, rbx
     EB(S, 0x48); EB(S, 0x8D); EB(S, 0x54); EB(S, 0x24); EB(S, 0x20); # lea rdx, [rsp+0x20]
-    _pew_iat_call(S, _pe_conmode_get());                # GetConsoleMode(h, &mode)
+    _pew_iat_call(S, _pe_ix(PEI_GETCONSOLEMODE));       # GetConsoleMode(h, &mode)
     EB(S, 0x85); EB(S, 0xC0);                           # test eax, eax
     var j_c = _pew_j8(S, 0x75);                         # jne .espipe (a console)
     _pew_land8(S, j_ok);
@@ -2081,7 +2081,7 @@ fn _pew_stub_table(S): i64 {
     var at = GCP(S);
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xEC); EB(S, 0x28); # sub rsp, 0x28
     EB(S, 0xFF); EB(S, 0x15);                           # call [rip+GetLastError]
-    _pe_iat_fixup_add(S, GCP(S), _pe_getlasterr_get());
+    _pe_iat_fixup_add(S, GCP(S), _pe_ix(PEI_GETLASTERROR));
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x28); # add rsp, 0x28
     EB(S, 0x89); EB(S, 0xC1);                           # mov ecx, eax (the Win32 code)
@@ -2198,9 +2198,9 @@ fn _pe_w32_errno_rows_b(S): i64 {
 }
 fn EWRITE_PE(S): i64 {
     var _xfr = _pe_fixed_frame(0x40, 4);   # 6.6.5: 0x40 + depth parity (see _pe_fixed_frame)
-    _pe_ensure_stdio(S);
-    var gsh_idx = _pe_stdio_getstd_get();
-    var wf_idx  = _pe_stdio_writef_get();
+    _pe_ens(S, PEI_GETSTDHANDLE);
+    var gsh_idx = _pe_ix(PEI_GETSTDHANDLE);
+    var wf_idx  = _pe_ix(PEI_WRITEFILE);
 
     # Pop args off the expr stack into Win64 ABI registers.
     EB(S, 0x58);                                   # pop rax (len)
@@ -2293,10 +2293,10 @@ fn EWRITE_PE(S): i64 {
 # unsigned `cmp rax, 2; ja` answers -9 for it before any Win32 call (`_pe_fd_to_handle_rcx`'s rule).
 # CHANGELOG [6.7.16]
 fn ECLOSE_PE(S): i64 {
-    _pe_ensure_closeh(S);
-    _pe_ensure_stdio(S);
-    _pe_ensure_setstd(S);
-    var ch_idx = _pe_closeh_get();
+    _pe_ens(S, PEI_CLOSEHANDLE);
+    _pe_ens(S, PEI_GETSTDHANDLE);
+    _pe_ens(S, PEI_SETSTDHANDLE);
+    var ch_idx = _pe_ix(PEI_CLOSEHANDLE);
     EB(S, 0x58);                                        # pop rax (fd)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
     _pe_align_frame(S, 0x20);                           # push rbx; mov rbx,rsp; and rsp,-16; sub rsp, 0x20 (shadow)
@@ -2341,16 +2341,16 @@ fn _pe_bool_errno(S): i64 {
 # DWORD wait result (0 = WAIT_OBJECT_0).
 # v6.4.44: routed through the rbx-anchored 2-arg aligned helper (was a fixed `sub rsp,0x28`).
 fn EWAIT_PE(S): i64 {
-    _pe_ensure_waitobj(S);
-    return _pe_call_2arg_aligned(S, _pe_waitobj_get());
+    _pe_ens(S, PEI_WAITFORSINGLEOBJECT);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_WAITFORSINGLEOBJECT));
 }
 
 # syscall(0xF002, handle, &exitcode) → GetExitCodeProcess(handle, &code).
 # Stack (top→bottom): [&exitcode] [handle] [sc_nr]. Ret rax = BOOL.
 # v6.4.44: routed through the rbx-anchored 2-arg aligned helper (was a fixed `sub rsp,0x28`).
 fn EGETEXIT_PE(S): i64 {
-    _pe_ensure_getexit(S);
-    return _pe_call_2arg_aligned(S, _pe_getexit_get());
+    _pe_ens(S, PEI_GETEXITCODEPROCESS);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_GETEXITCODEPROCESS));
 }
 
 # syscall(0xF003, handle, mask, flags) →
@@ -2359,8 +2359,8 @@ fn EGETEXIT_PE(S): i64 {
 # Stack (top→bottom): [flags] [mask] [handle] [sc_nr]. Ret rax = BOOL.
 # v6.4.44: routed through the rbx-anchored 3-arg aligned helper (was a fixed `sub rsp,0x28`).
 fn ESETHANDLE_PE(S): i64 {
-    _pe_ensure_sethandle(S);
-    return _pe_call_3arg_aligned(S, _pe_sethandle_get());
+    _pe_ens(S, PEI_SETHANDLEINFORMATION);
+    return _pe_call_3arg_aligned(S, _pe_ix(PEI_SETHANDLEINFORMATION));
 }
 
 # syscall(0xF004, &rd, &wr, &sa, size) →
@@ -2368,8 +2368,8 @@ fn ESETHANDLE_PE(S): i64 {
 # Stack (top→bottom): [size] [&sa] [&wr] [&rd] [sc_nr]. Ret rax = BOOL.
 # v6.4.44: routed through the rbx-anchored 4-arg aligned helper (was a fixed `sub rsp,0x28`).
 fn ECREATEPIPE_PE(S): i64 {
-    _pe_ensure_createpipe(S);
-    return _pe_call_4arg_aligned(S, _pe_createpipe_get());
+    _pe_ens(S, PEI_CREATEPIPE);
+    return _pe_call_4arg_aligned(S, _pe_ix(PEI_CREATEPIPE));
 }
 
 # syscall(0xF005, &args) → CreateProcessW(...10 args from *args...).
@@ -2384,8 +2384,8 @@ fn ECREATEPIPE_PE(S): i64 {
 # (the expr stack is 16-aligned at the syscall boundary; see EWRITE_PE).
 # Stack (top→bottom): [&args] [sc_nr]. Ret rax = BOOL.
 fn ECREATEPROC_PE(S): i64 {
-    _pe_ensure_createproc(S);
-    var idx = _pe_createproc_get();
+    _pe_ens(S, PEI_CREATEPROCESSW);
+    var idx = _pe_ix(PEI_CREATEPROCESSW);
     EB(S, 0x58);                                        # pop rax (&args base)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
     # Force 16-byte rsp alignment for the call: CreateProcessW's internal SSE
@@ -2428,9 +2428,10 @@ fn ECREATEPROC_PE(S): i64 {
 # rdx/r8/r9 so we stash `buf` and `len` in the frame first.
 fn EREAD_PE(S): i64 {
     var _xfr = _pe_fixed_frame(0x40, 4);   # 6.6.5: 0x40 + depth parity (see _pe_fixed_frame)
-    _pe_ensure_readf(S);
-    var gsh_idx = _pe_stdio_getstd_get();
-    var rf_idx  = _pe_readf_get();
+    _pe_ens(S, PEI_GETSTDHANDLE);
+    _pe_ens(S, PEI_READFILE);
+    var gsh_idx = _pe_ix(PEI_GETSTDHANDLE);
+    var rf_idx  = _pe_ix(PEI_READFILE);
 
     EB(S, 0x58);                                   # pop rax (len)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC0);         # mov r8, rax
@@ -2518,9 +2519,9 @@ fn _pe_w32_read_rows(S): i64 {
 # v6.4.44: drop the 2 dummy args, then the rbx-anchored 0-arg aligned helper drops the sc_nr
 # and dynamically 16-aligns the call (was a fixed `sub rsp,0x28`).
 fn EGETTICKS_PE(S): i64 {
-    _pe_ensure_gettick(S);
+    _pe_ens(S, PEI_GETTICKCOUNT64);
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x10); # add rsp, 0x10 (drop 2 dummy args)
-    return _pe_call_0arg_aligned(S, _pe_gettick_get()); # drops sc_nr, aligns, calls GetTickCount64
+    return _pe_call_0arg_aligned(S, _pe_ix(PEI_GETTICKCOUNT64)); # drops sc_nr, aligns, calls GetTickCount64
 }
 
 # v6.0.54: emit Win64 GetCommandLineW call. `syscall(0xF006)` on PE →
@@ -2535,8 +2536,8 @@ fn EGETTICKS_PE(S): i64 {
 # Verified on real Windows: cycc_win self-hosts + --version + argv all OK.
 # v6.4.44: routed through the rbx-anchored 0-arg aligned helper (was a fixed `sub rsp,0x28`).
 fn EGETCMDLINE_PE(S): i64 {
-    _pe_ensure_getcmdline(S);
-    return _pe_call_0arg_aligned(S, _pe_getcmdline_get());
+    _pe_ens(S, PEI_GETCOMMANDLINEW);
+    return _pe_call_0arg_aligned(S, _pe_ix(PEI_GETCOMMANDLINEW));
 }
 
 # v6.0.61: real Windows threading reroutes (lib/thread_win.cyr).
@@ -2549,8 +2550,8 @@ fn EGETCMDLINE_PE(S): i64 {
 # lpParameter), so no trampoline. Struct (i64 each): [0]attrs [8]stacksize
 # [16]startaddr [24]param [32]flags [40]threadid.
 fn ECREATETHREAD_PE(S): i64 {
-    _pe_ensure_createthread(S);
-    var idx = _pe_createthread_get();
+    _pe_ens(S, PEI_CREATETHREAD);
+    var idx = _pe_ix(PEI_CREATETHREAD);
     EB(S, 0x58);                                        # pop rax (&args base)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
     _pe_align_frame(S, 0x40);                           # push rbx; mov rbx,rsp; and rsp,-16; sub rsp, 0x40
@@ -2594,28 +2595,28 @@ fn _pe_srw_call_1arg(S, idx): i64 {
 # pointer (8 bytes), zero-initialized; InitializeSRWLock just sets it to the
 # SRWLOCK_INIT state. Ret void. Stack (top→bottom): [&lock] [sc_nr].
 fn EINITSRW_PE(S): i64 {
-    _pe_ensure_initsrw(S);
-    return _pe_srw_call_1arg(S, _pe_initsrw_get());
+    _pe_ens(S, PEI_INITIALIZESRWLOCK);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_INITIALIZESRWLOCK));
 }
 
 # syscall(0xF009, &lock) → AcquireSRWLockExclusive(&lock). 1 arg.
 fn EACQSRW_PE(S): i64 {
-    _pe_ensure_acqsrw(S);
-    return _pe_srw_call_1arg(S, _pe_acqsrw_get());
+    _pe_ens(S, PEI_ACQUIRESRWLOCKEXCLUSIVE);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_ACQUIRESRWLOCKEXCLUSIVE));
 }
 
 # syscall(0xF00A, &lock) → ReleaseSRWLockExclusive(&lock). 1 arg.
 fn ERELSRW_PE(S): i64 {
-    _pe_ensure_relsrw(S);
-    return _pe_srw_call_1arg(S, _pe_relsrw_get());
+    _pe_ens(S, PEI_RELEASESRWLOCKEXCLUSIVE);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_RELEASESRWLOCKEXCLUSIVE));
 }
 
 # syscall(0xF00F, ms) → Sleep(ms). 1 arg (dwMilliseconds in ecx). v6.0.65 —
 # portable lib/chrono.cyr sleep_ms on Windows. ms is a value (not a pointer),
 # but the aligned 1-arg caller passes it the same way (pop → rcx).
 fn ESLEEP_PE(S): i64 {
-    _pe_ensure_sleep(S);
-    return _pe_srw_call_1arg(S, _pe_sleep_get());
+    _pe_ens(S, PEI_SLEEP);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_SLEEP));
 }
 
 # syscall(35, &req, &rem) → Sleep(req-in-ms). v6.1.17 — completes the v6.1.16
@@ -2634,8 +2635,8 @@ fn ESLEEP_PE(S): i64 {
 # pre-syscall baseline), then the rbx-anchored and-rsp,-16 forces the Win64
 # 16-alignment at the CALL regardless of entry RSP.
 fn ENANOSLEEP_PE(S): i64 {
-    _pe_ensure_sleep(S);
-    var idx = _pe_sleep_get();
+    _pe_ens(S, PEI_SLEEP);
+    var idx = _pe_ix(PEI_SLEEP);
 
     EB(S, 0x58);                                        # pop rax (rem ptr, ignored)
     EB(S, 0x41); EB(S, 0x5B);                           # pop r11 (req timespec ptr)
@@ -2669,29 +2670,29 @@ fn ENANOSLEEP_PE(S): i64 {
 # in rax; *pNumArgs receives the count. v6.0.69 §3 — the first shell32
 # (non-kernel32) import, exercising the multi-DLL IAT foundation.
 fn ECMDTOARGV_PE(S): i64 {
-    _pe_ensure_cmdtoargv(S);
-    return _pe_call_2arg_aligned(S, _pe_cmdtoargv_get());
+    _pe_ens(S, PEI_COMMANDLINETOARGVW);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_COMMANDLINETOARGVW));
 }
 
 # syscall(0xF011, ptr) → kernel32!LocalFree(ptr). 1 arg. Frees the
 # LPWSTR* CommandLineToArgvW allocated.
 fn ELOCALFREE_PE(S): i64 {
-    _pe_ensure_localfree(S);
-    return _pe_srw_call_1arg(S, _pe_localfree_get());
+    _pe_ens(S, PEI_LOCALFREE);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_LOCALFREE));
 }
 
 # syscall(0xF013, name) → kernel32!GetModuleHandleA(name). 1 arg (LPCSTR→rcx).
 # Returns HMODULE in rax. v6.0.71 — runtime symbol resolution for callptr FFI.
 fn EGETMODH_PE(S): i64 {
-    _pe_ensure_getmodh(S);
-    return _pe_srw_call_1arg(S, _pe_getmodh_get());
+    _pe_ens(S, PEI_GETMODULEHANDLEA);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_GETMODULEHANDLEA));
 }
 
 # syscall(0xF014, hmod, name) → kernel32!GetProcAddress(hmod, name). 2 args
 # (HMODULE→rcx, LPCSTR→rdx). Returns FARPROC in rax. v6.0.71.
 fn EGETPROC_PE(S): i64 {
-    _pe_ensure_getproc(S);
-    return _pe_call_2arg_aligned(S, _pe_getproc_get());
+    _pe_ens(S, PEI_GETPROCADDRESS);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_GETPROCADDRESS));
 }
 
 # syscall(0xF015, name, buf, size) → kernel32!GetEnvironmentVariableA(name, buf,
@@ -2700,8 +2701,8 @@ fn EGETPROC_PE(S): i64 {
 # Kept routed for programs that call it; since 6.7.19 no first-party code does — getenv, _read_env
 # and the CLI read through 0xF050 GetEnvironmentVariableW (CHANGELOG [6.7.19]).
 fn EGETENV_PE(S): i64 {
-    _pe_ensure_getenv(S);
-    return _pe_call_3arg_aligned(S, _pe_getenv_get());
+    _pe_ens(S, PEI_GETENVIRONMENTVARIABLEA);
+    return _pe_call_3arg_aligned(S, _pe_ix(PEI_GETENVIRONMENTVARIABLEA));
 }
 
 # v6.1.18 — directory enumeration reroutes for lib/fs_win.cyr (the Windows
@@ -2717,28 +2718,28 @@ fn EGETENV_PE(S): i64 {
 # 6.6.11) worked on the same path. Wine does not enforce MAX_PATH, so only real Windows shows it.
 # One decoder and one long-path rule for every path reroute. CHANGELOG [6.6.12]
 fn EFINDFIRST_PE(S): i64 {
-    _pe_ensure_findfirst(S);
+    _pe_ens(S, PEI_FINDFIRSTFILEW);
     EB(S, 0x58);                                        # pop rax (&finddata)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC2);              # mov r10, rax
     EB(S, 0x58);                                        # pop rax (UTF-8 pattern)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC3);              # mov r11, rax
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
-    return _pe_path_call1(S, _pe_findfirst_get(), 1, 0);
+    return _pe_path_call1(S, _pe_ix(PEI_FINDFIRSTFILEW), 1, 0);
 }
 fn EFINDNEXT_PE(S): i64 {
-    _pe_ensure_findnext(S);
-    return _pe_call_2arg_aligned(S, _pe_findnext_get());
+    _pe_ens(S, PEI_FINDNEXTFILEW);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_FINDNEXTFILEW));
 }
 fn EFINDCLOSE_PE(S): i64 {
-    _pe_ensure_findclose(S);
-    return _pe_srw_call_1arg(S, _pe_findclose_get());
+    _pe_ens(S, PEI_FINDCLOSE);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_FINDCLOSE));
 }
 fn EGETFATTR_PE(S): i64 {
-    _pe_ensure_getfattr(S);
+    _pe_ens(S, PEI_GETFILEATTRIBUTESW);
     EB(S, 0x58);                                        # pop rax (UTF-8 path)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC3);              # mov r11, rax
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
-    return _pe_path_call1(S, _pe_getfattr_get(), 0, 1);
+    return _pe_path_call1(S, _pe_ix(PEI_GETFILEATTRIBUTESW), 0, 1);
 }
 
 # 6.6.12 — syscall(0xF04B) → kernel32!GetLastError() (0 args; the DWORD, zero-extended). The
@@ -2747,8 +2748,8 @@ fn EGETFATTR_PE(S): i64 {
 # lib/fs_win.cyr uses it after FindNextFileW returns 0 (ERROR_NO_MORE_FILES = 18 is the end;
 # anything else is a failed listing). CHANGELOG [6.6.12]
 fn EGETLASTERR_PE(S): i64 {
-    _pe_ensure_getlasterr(S);
-    _pe_call_0arg_aligned(S, _pe_getlasterr_get());
+    _pe_ens(S, PEI_GETLASTERROR);
+    _pe_call_0arg_aligned(S, _pe_ix(PEI_GETLASTERROR));
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (DWORD → zero-extended)
     return 0;
 }
@@ -2774,14 +2775,14 @@ fn ELASTERRNO_PE(S): i64 {
 # zero-extended. xflock's Windows arm (lib/io.cyr) — it answered -1 for every lock, so patra's
 # open-time WAL recovery never ran on Windows. CHANGELOG [6.7.12]
 fn ELOCKFILEEX_PE(S): i64 {
-    _pe_ensure_lockfileex(S);
-    _pe_call_6arg_aligned(S, _pe_lockfileex_get());
+    _pe_ens(S, PEI_LOCKFILEEX);
+    _pe_call_6arg_aligned(S, _pe_ix(PEI_LOCKFILEEX));
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (BOOL → zero-extended)
     return 0;
 }
 fn EUNLOCKFILEEX_PE(S): i64 {
-    _pe_ensure_unlockfileex(S);
-    _pe_call_5arg_aligned(S, _pe_unlockfileex_get());
+    _pe_ens(S, PEI_UNLOCKFILEEX);
+    _pe_call_5arg_aligned(S, _pe_ix(PEI_UNLOCKFILEEX));
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (BOOL → zero-extended)
     return 0;
 }
@@ -2791,8 +2792,8 @@ fn EUNLOCKFILEEX_PE(S): i64 {
 # zero-extended. lib/fs_win.cyr win_handle_under asks where an opened handle really is, so cbt's
 # [embed] / ${file:} open refuses one a junction led outside the project. CHANGELOG [6.7.12]
 fn EGETFINALPATH_PE(S): i64 {
-    _pe_ensure_getfinalpath(S);
-    _pe_call_4arg_aligned(S, _pe_getfinalpath_get());
+    _pe_ens(S, PEI_GETFINALPATHNAMEBYHANDLEW);
+    _pe_call_4arg_aligned(S, _pe_ix(PEI_GETFINALPATHNAMEBYHANDLEW));
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (DWORD → zero-extended)
     return 0;
 }
@@ -2803,8 +2804,8 @@ fn EGETFINALPATH_PE(S): i64 {
 # and the compiler's `_read_env` convert, so a value round-trips as UTF-8 (6.7.19's a13).
 # CHANGELOG [6.7.19]
 fn EGETENVW_PE(S): i64 {
-    _pe_ensure_getenvw(S);
-    _pe_call_3arg_aligned(S, _pe_getenvw_get());
+    _pe_ens(S, PEI_GETENVIRONMENTVARIABLEW);
+    _pe_call_3arg_aligned(S, _pe_ix(PEI_GETENVIRONMENTVARIABLEW));
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (DWORD → zero-extended)
     return 0;
 }
@@ -2946,97 +2947,97 @@ fn _pe_call_nargs_aligned(S, idx, n): i64 {
 # (9-arg). Used with SIO_GET_EXTENSION_FUNCTION_POINTER (0xC8000006) + WSAID_CONNECTEX
 # to fetch the ConnectEx function pointer into &out (then called via callptr).
 fn EWSAIOCTL_PE(S): i64 {
-    _pe_ensure_wsaioctl(S);
-    return _pe_call_nargs_aligned(S, _pe_wsaioctl_get(), 9);
+    _pe_ens(S, PEI_WSAIOCTL);
+    return _pe_call_nargs_aligned(S, _pe_ix(PEI_WSAIOCTL), 9);
 }
 # syscall(0xF028, s, &sockaddr, namelen) → ws2_32!connect (3-arg blocking connect; 0
 # on success).
 fn ECONNECT_PE(S): i64 {
-    _pe_ensure_connect(S);
-    return _pe_call_3arg_aligned(S, _pe_connect_get());
+    _pe_ens(S, PEI_CONNECT);
+    return _pe_call_3arg_aligned(S, _pe_ix(PEI_CONNECT));
 }
 # syscall(0xF029, s, &WSABUF, count, &recvd, &flags, &overlapped, 0) → ws2_32!WSARecv
 # (7-arg; blocking when &overlapped is 0, else IOCP-overlapped).
 fn EWSARECV_PE(S): i64 {
-    _pe_ensure_wsarecv(S);
-    return _pe_call_nargs_aligned(S, _pe_wsarecv_get(), 7);
+    _pe_ens(S, PEI_WSARECV);
+    return _pe_call_nargs_aligned(S, _pe_ix(PEI_WSARECV), 7);
 }
 # syscall(0xF02A, s, &WSABUF, count, &sent, flags, &overlapped, 0) → ws2_32!WSASend
 # (7-arg; blocking when &overlapped is 0, else IOCP-overlapped).
 fn EWSASEND_PE(S): i64 {
-    _pe_ensure_wsasend(S);
-    return _pe_call_nargs_aligned(S, _pe_wsasend_get(), 7);
+    _pe_ens(S, PEI_WSASEND);
+    return _pe_call_nargs_aligned(S, _pe_ix(PEI_WSASEND), 7);
 }
 # syscall(0xF02B, node, service, hints, &result) → ws2_32!getaddrinfo (4-arg; 0 on
 # success, &result → addrinfo list).
 fn EGETADDRINFO_PE(S): i64 {
-    _pe_ensure_getaddrinfo(S);
-    return _pe_call_4arg_aligned(S, _pe_getaddrinfo_get());
+    _pe_ens(S, PEI_GETADDRINFO);
+    return _pe_call_4arg_aligned(S, _pe_ix(PEI_GETADDRINFO));
 }
 # syscall(0xF02C, result) → ws2_32!freeaddrinfo (1-arg; frees the addrinfo list).
 fn EFREEADDRINFO_PE(S): i64 {
-    _pe_ensure_freeaddrinfo(S);
-    return _pe_srw_call_1arg(S, _pe_freeaddrinfo_get());
+    _pe_ens(S, PEI_FREEADDRINFO);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_FREEADDRINFO));
 }
 # v6.4.43 R2 — the non-IOCP-event → IOCP bridge (kernel32).
 # syscall(0xF02D, &phWait, hObject, callback, context, ms, flags) →
 # RegisterWaitForSingleObject (6-arg; callback = a cyrius fn that PostQueuedCompletionStatus).
 fn EREGWAIT_PE(S): i64 {
-    _pe_ensure_regwait(S);
-    return _pe_call_6arg_aligned(S, _pe_regwait_get());
+    _pe_ens(S, PEI_REGISTERWAITFORSINGLEOBJECT);
+    return _pe_call_6arg_aligned(S, _pe_ix(PEI_REGISTERWAITFORSINGLEOBJECT));
 }
 # syscall(0xF02E, attrs, manualReset, name) → CreateWaitableTimerW (3-arg; → timer HANDLE).
 fn ECREATETIMER_PE(S): i64 {
-    _pe_ensure_createtimer(S);
-    return _pe_call_3arg_aligned(S, _pe_createtimer_get());
+    _pe_ens(S, PEI_CREATEWAITABLETIMERW);
+    return _pe_call_3arg_aligned(S, _pe_ix(PEI_CREATEWAITABLETIMERW));
 }
 # syscall(0xF02F, hTimer, &dueTime, period, routine, arg, resume) → SetWaitableTimer (6-arg;
 # dueTime = negative LARGE_INTEGER = relative 100ns units).
 fn ESETTIMER_PE(S): i64 {
-    _pe_ensure_settimer(S);
-    return _pe_call_6arg_aligned(S, _pe_settimer_get());
+    _pe_ens(S, PEI_SETWAITABLETIMER);
+    return _pe_call_6arg_aligned(S, _pe_ix(PEI_SETWAITABLETIMER));
 }
 # syscall(0xF030, waitHandle, completionEvent) → UnregisterWaitEx (2-arg; drain the
 # RegisterWaitForSingleObject callback before closing the waited-on handle).
 fn EUNREGWAIT_PE(S): i64 {
-    _pe_ensure_unregwait(S);
-    return _pe_call_2arg_aligned(S, _pe_unregwait_get());
+    _pe_ens(S, PEI_UNREGISTERWAITEX);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_UNREGISTERWAITEX));
 }
 # syscall(0xF031, hFile, &overlapped) → CancelIoEx (2-arg; cancel one in-flight overlapped
 # op without closing the handle).
 fn ECANCELIO_PE(S): i64 {
-    _pe_ensure_cancelio(S);
-    return _pe_call_2arg_aligned(S, _pe_cancelio_get());
+    _pe_ens(S, PEI_CANCELIOEX);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_CANCELIOEX));
 }
 # syscall(0xF032, s, level, optname, optval, optlen) → ws2_32!setsockopt (5-arg;
 # SO_UPDATE_CONNECT_CONTEXT after ConnectEx).
 fn ESETSOCKOPT_PE(S): i64 {
-    _pe_ensure_setsockopt(S);
-    return _pe_call_5arg_aligned(S, _pe_setsockopt_get());
+    _pe_ens(S, PEI_SETSOCKOPT);
+    return _pe_call_5arg_aligned(S, _pe_ix(PEI_SETSOCKOPT));
 }
 
 # v6.4.43: ws2_32 socket foundation. syscall(0xF022, af,type,proto,info,g,flags) →
 # WSASocketW (6-arg; WSA_FLAG_OVERLAPPED=1 → an IOCP-associable socket; returns
 # SOCKET or INVALID_SOCKET=-1).
 fn EWSASOCKET_PE(S): i64 {
-    _pe_ensure_wsasocket(S);
-    return _pe_call_6arg_aligned(S, _pe_wsasocket_get());
+    _pe_ens(S, PEI_WSASOCKETW);
+    return _pe_call_6arg_aligned(S, _pe_ix(PEI_WSASOCKETW));
 }
 # syscall(0xF023, s) → closesocket (1-arg; 0 on success).
 fn ECLOSESOCKET_PE(S): i64 {
-    _pe_ensure_closesocket(S);
-    return _pe_srw_call_1arg(S, _pe_closesocket_get());
+    _pe_ens(S, PEI_CLOSESOCKET);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_CLOSESOCKET));
 }
 # syscall(0xF024) → WSAGetLastError (0-arg; last-error DWORD, e.g. WSA_IO_PENDING=997).
 fn EWSALASTERR_PE(S): i64 {
-    _pe_ensure_wsalasterr(S);
-    return _pe_call_0arg_aligned(S, _pe_wsalasterr_get());
+    _pe_ens(S, PEI_WSAGETLASTERROR);
+    return _pe_call_0arg_aligned(S, _pe_ix(PEI_WSAGETLASTERROR));
 }
 # syscall(0xF025, s, &sockaddr, namelen) → ws2_32!bind (3-arg; 0 on success — the
 # local bind ConnectEx requires).
 fn EBIND_PE(S): i64 {
-    _pe_ensure_bind(S);
-    return _pe_call_3arg_aligned(S, _pe_bind_get());
+    _pe_ens(S, PEI_BIND);
+    return _pe_call_3arg_aligned(S, _pe_ix(PEI_BIND));
 }
 
 # v6.4.66: syscall(0xF036, s, name, namelen) → ws2_32!getpeername (3-arg; 0 on
@@ -3044,25 +3045,25 @@ fn EBIND_PE(S): i64 {
 # unconnected socket). Same 3-arg shape as bind; the socket is passed as-is (it is
 # already a ws2_32 SOCKET from WSASocketW, like every other call in this band).
 fn EGETPEERNAME_PE(S): i64 {
-    _pe_ensure_getpeername(S);
-    return _pe_call_3arg_aligned(S, _pe_getpeername_get());
+    _pe_ens(S, PEI_GETPEERNAME);
+    return _pe_call_3arg_aligned(S, _pe_ix(PEI_GETPEERNAME));
 }
 # v6.4.66: syscall(0xF037, s, name, namelen) → ws2_32!getsockname (3-arg).
 fn EGETSOCKNAME_PE(S): i64 {
-    _pe_ensure_getsockname(S);
-    return _pe_call_3arg_aligned(S, _pe_getsockname_get());
+    _pe_ens(S, PEI_GETSOCKNAME);
+    return _pe_call_3arg_aligned(S, _pe_ix(PEI_GETSOCKNAME));
 }
 
 # v6.4.44 R3: syscall(0xF033, s, backlog) → ws2_32!listen(s, backlog). 2-arg.
 fn ELISTEN_PE(S): i64 {
-    _pe_ensure_listen(S);
-    return _pe_call_2arg_aligned(S, _pe_listen_get());
+    _pe_ens(S, PEI_LISTEN);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_LISTEN));
 }
 # syscall(0xF026, s, level, optname, &optval, &optlen) → ws2_32!getsockopt (5-arg;
 # SO_ERROR read after a connect completion). optval/optlen are OUT-pointers.
 fn EGETSOCKOPT_PE(S): i64 {
-    _pe_ensure_getsockopt(S);
-    return _pe_call_5arg_aligned(S, _pe_getsockopt_get());
+    _pe_ens(S, PEI_GETSOCKOPT);
+    return _pe_call_5arg_aligned(S, _pe_ix(PEI_GETSOCKOPT));
 }
 
 # 6.6.11 — the blocking ws2_32 verbs behind lib/net.cyr's PE arms (before them every socket
@@ -3082,32 +3083,32 @@ fn _pe_sx_eax(S): i64 {
     return 0;
 }
 fn EACCEPT_PE(S): i64 {
-    _pe_ensure_accept(S);
-    return _pe_call_3arg_aligned(S, _pe_accept_get());
+    _pe_ens(S, PEI_ACCEPT);
+    return _pe_call_3arg_aligned(S, _pe_ix(PEI_ACCEPT));
 }
 fn ESHUTDOWN_PE(S): i64 {
-    _pe_ensure_shutdown(S);
-    _pe_call_2arg_aligned(S, _pe_shutdown_get());
+    _pe_ens(S, PEI_SHUTDOWN);
+    _pe_call_2arg_aligned(S, _pe_ix(PEI_SHUTDOWN));
     return _pe_sx_eax(S);
 }
 fn ESEND_PE(S): i64 {
-    _pe_ensure_send(S);
-    _pe_call_4arg_aligned(S, _pe_send_get());
+    _pe_ens(S, PEI_SEND);
+    _pe_call_4arg_aligned(S, _pe_ix(PEI_SEND));
     return _pe_sx_eax(S);
 }
 fn ERECV_PE(S): i64 {
-    _pe_ensure_recv(S);
-    _pe_call_4arg_aligned(S, _pe_recv_get());
+    _pe_ens(S, PEI_RECV);
+    _pe_call_4arg_aligned(S, _pe_ix(PEI_RECV));
     return _pe_sx_eax(S);
 }
 fn EIOCTLSOCK_PE(S): i64 {
-    _pe_ensure_ioctlsock(S);
-    _pe_call_3arg_aligned(S, _pe_ioctlsock_get());
+    _pe_ens(S, PEI_IOCTLSOCKET);
+    _pe_call_3arg_aligned(S, _pe_ix(PEI_IOCTLSOCKET));
     return _pe_sx_eax(S);
 }
 fn EWSAPOLL_PE(S): i64 {
-    _pe_ensure_wsapoll(S);
-    _pe_call_3arg_aligned(S, _pe_wsapoll_get());
+    _pe_ens(S, PEI_WSAPOLL);
+    _pe_call_3arg_aligned(S, _pe_ix(PEI_WSAPOLL));
     return _pe_sx_eax(S);
 }
 
@@ -3117,8 +3118,8 @@ fn EWSAPOLL_PE(S): i64 {
 # the 3rd import DLL via the v6.0.69 multi-DLL foundation. The factory's
 # methods are then called through its vtable with callptr.
 fn ECREATEDXGI_PE(S): i64 {
-    _pe_ensure_createdxgi(S);
-    return _pe_call_2arg_aligned(S, _pe_createdxgi_get());
+    _pe_ens(S, PEI_CREATEDXGIFACTORY1);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_CREATEDXGIFACTORY1));
 }
 
 # syscall(0xF01A, pbData, cbData) → bcryptprimitives!ProcessPrng. 2 args
@@ -3126,8 +3127,8 @@ fn ECREATEDXGI_PE(S): i64 {
 # CSPRNG for lib/syscalls_windows.cyr's sys_getrandom (replacing the -1 stub).
 # v6.2.12 — see 2026-06-11-windows-entropy-primitive.md.
 fn EPROCPRNG_PE(S): i64 {
-    _pe_ensure_procprng(S);
-    return _pe_call_2arg_aligned(S, _pe_procprng_get());
+    _pe_ens(S, PEI_PROCESSPRNG);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_PROCESSPRNG));
 }
 
 # syscall(0xF01B, &ft) → kernel32!GetSystemTimeAsFileTime(LPFILETIME→rcx). 1 arg;
@@ -3135,8 +3136,8 @@ fn EPROCPRNG_PE(S): i64 {
 # Windows wall-clock source for chrono.clock_epoch_secs/ns. v6.2.13 — see the
 # 2026-06-16 clock issue.
 fn EGETSYSTIME_PE(S): i64 {
-    _pe_ensure_getsystime(S);
-    return _pe_srw_call_1arg(S, _pe_getsystime_get());
+    _pe_ens(S, PEI_GETSYSTEMTIMEASFILETIME);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_GETSYSTEMTIMEASFILETIME));
 }
 
 # syscall(0xF038, &count) → kernel32!QueryPerformanceCounter(LARGE_INTEGER*→rcx).
@@ -3146,15 +3147,15 @@ fn EGETSYSTIME_PE(S): i64 {
 # rbx-anchored 16-aligned form; QPC reads a shared page and the alignment costs nothing,
 # but the uniform caller is what keeps a contended path from faulting (see its header).
 fn EQPC_PE(S): i64 {
-    _pe_ensure_qpc(S);
-    return _pe_srw_call_1arg(S, _pe_qpc_get());
+    _pe_ens(S, PEI_QUERYPERFORMANCECOUNTER);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_QUERYPERFORMANCECOUNTER));
 }
 
 # syscall(0xF039, &hz) → kernel32!QueryPerformanceFrequency(LARGE_INTEGER*→rcx). 1 arg;
 # same shape as EQPC_PE. Fixed at boot, so the stdlib reads it once.
 fn EQPF_PE(S): i64 {
-    _pe_ensure_qpf(S);
-    return _pe_srw_call_1arg(S, _pe_qpf_get());
+    _pe_ens(S, PEI_QUERYPERFORMANCEFREQUENCY);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_QUERYPERFORMANCEFREQUENCY));
 }
 
 # v6.6.7: syscall(74, fd) / syscall(75, fd) — Linux fsync / fdatasync — →
@@ -3170,10 +3171,10 @@ fn EQPF_PE(S): i64 {
 # Linux fsyncs those). Until 6.7.16 every failure was -1 (`cmp eax,1; sbb rax,rax`).
 # CHANGELOG [6.6.7] [6.7.16]
 fn EFLUSHFB_PE(S): i64 {
-    _pe_ensure_stdio(S);
-    _pe_ensure_flushfb(S);
-    var gsh_idx = _pe_stdio_getstd_get();
-    var fb_idx = _pe_flushfb_get();
+    _pe_ens(S, PEI_GETSTDHANDLE);
+    _pe_ens(S, PEI_FLUSHFILEBUFFERS);
+    var gsh_idx = _pe_ix(PEI_GETSTDHANDLE);
+    var fb_idx = _pe_ix(PEI_FLUSHFILEBUFFERS);
     EB(S, 0x58);                                        # pop rax (fd)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
     _pe_align_frame(S, 0x20);                           # push rbx; mov rbx,rsp; and rsp,-16; sub rsp, 0x20 (shadow)
@@ -3200,8 +3201,8 @@ fn EFLUSHFB_PE(S): i64 {
 #                                          0 / -errno since 6.7.16, the BOOLEAN before)
 #   syscall(0xF03F, h) → SetEndOfFile (argc 2) — 0, or -errno (no longer the BOOL) since 6.7.16
 fn EGETFINFO_PE(S): i64 {
-    _pe_ensure_getfinfo(S);
-    _pe_call_4arg_aligned(S, _pe_getfinfo_get());
+    _pe_ens(S, PEI_GETFILEINFORMATIONBYHANDLEEX);
+    _pe_call_4arg_aligned(S, _pe_ix(PEI_GETFILEINFORMATIONBYHANDLEEX));
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (BOOL → zero-extended)
     return 0;
 }
@@ -3212,10 +3213,10 @@ fn EGETFINFO_PE(S): i64 {
 # the raw BOOL, which every caller (lib/syscalls_windows.cyr's sys_ftruncate and
 # `_win_truncate_verified`) folded into -1 (6.7.16's D79). CHANGELOG [6.7.16]
 fn ESETEOF_PE(S): i64 {
-    _pe_ensure_seteof(S);
-    _pe_ensure_stdio(S);
-    var gsh_idx = _pe_stdio_getstd_get();
-    var se_idx = _pe_seteof_get();
+    _pe_ens(S, PEI_SETENDOFFILE);
+    _pe_ens(S, PEI_GETSTDHANDLE);
+    var gsh_idx = _pe_ix(PEI_GETSTDHANDLE);
+    var se_idx = _pe_ix(PEI_SETENDOFFILE);
     EB(S, 0x58);                                        # pop rax (fd)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
     _pe_align_frame(S, 0x20);                           # push rbx; mov rbx,rsp; and rsp,-16; sub rsp, 0x20 (shadow)
@@ -3242,31 +3243,31 @@ fn ESETEOF_PE(S): i64 {
 # A BOOL / DWORD is zero-extended (`mov eax, eax`) so an undefined upper half cannot read as
 # TRUE; the HANDLE is returned whole.
 fn ECREATEJOB_PE(S): i64 {
-    _pe_ensure_createjob(S);
-    _pe_call_2arg_aligned(S, _pe_createjob_get());
+    _pe_ens(S, PEI_CREATEJOBOBJECTW);
+    _pe_call_2arg_aligned(S, _pe_ix(PEI_CREATEJOBOBJECTW));
     return 0;
 }
 fn EASSIGNJOB_PE(S): i64 {
-    _pe_ensure_assignjob(S);
-    _pe_call_2arg_aligned(S, _pe_assignjob_get());
+    _pe_ens(S, PEI_ASSIGNPROCESSTOJOBOBJECT);
+    _pe_call_2arg_aligned(S, _pe_ix(PEI_ASSIGNPROCESSTOJOBOBJECT));
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (BOOL → zero-extended)
     return 0;
 }
 fn ETERMJOB_PE(S): i64 {
-    _pe_ensure_termjob(S);
-    _pe_call_2arg_aligned(S, _pe_termjob_get());
+    _pe_ens(S, PEI_TERMINATEJOBOBJECT);
+    _pe_call_2arg_aligned(S, _pe_ix(PEI_TERMINATEJOBOBJECT));
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (BOOL → zero-extended)
     return 0;
 }
 fn ERESUMETHREAD_PE(S): i64 {
-    _pe_ensure_resumethread(S);
-    _pe_srw_call_1arg(S, _pe_resumethread_get());
+    _pe_ens(S, PEI_RESUMETHREAD);
+    _pe_srw_call_1arg(S, _pe_ix(PEI_RESUMETHREAD));
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (DWORD → zero-extended)
     return 0;
 }
 fn ESETJOBINFO_PE(S): i64 {
-    _pe_ensure_setjobinfo(S);
-    _pe_call_4arg_aligned(S, _pe_setjobinfo_get());
+    _pe_ens(S, PEI_SETINFORMATIONJOBOBJECT);
+    _pe_call_4arg_aligned(S, _pe_ix(PEI_SETINFORMATIONJOBOBJECT));
     EB(S, 0x89); EB(S, 0xC0);                           # mov eax, eax (BOOL → zero-extended)
     return 0;
 }
@@ -3286,8 +3287,8 @@ fn ESETJOBINFO_PE(S): i64 {
 # alignment-agnostic like every path-API reroute (see _pe_call_2arg_aligned).
 # CHANGELOG [6.6.6].
 fn EGETMODFILENAME_PE(S): i64 {
-    _pe_ensure_getmodfn(S);
-    var mf_idx = _pe_getmodfn_get();
+    _pe_ens(S, PEI_GETMODULEFILENAMEW);
+    var mf_idx = _pe_ix(PEI_GETMODULEFILENAMEW);
     EB(S, 0x58);                                        # pop rax (cch)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC0);              # mov r8, rax  (nSize, in WCHARs)
     EB(S, 0x58);                                        # pop rax (wbuf)
@@ -3348,15 +3349,15 @@ fn _pe_call_2arg_aligned(S, idx): i64 {
 # syscall(0xF00B) → GetCurrentThreadId(). 0 args. DWORD thread id in eax
 # (zero-extended to rax). Backs gettid() on Windows.
 fn EGETCURTID_PE(S): i64 {
-    _pe_ensure_getcurtid(S);
-    return _pe_call_0arg_aligned(S, _pe_getcurtid_get());
+    _pe_ens(S, PEI_GETCURRENTTHREADID);
+    return _pe_call_0arg_aligned(S, _pe_ix(PEI_GETCURRENTTHREADID));
 }
 
 # v6.3.44: syscall(0xF01C) → GetCurrentProcessId(). 0 args. DWORD pid in eax
 # (zero-extended to rax). Backs getpid() on Windows (was a 0-returning stub).
 fn EGETCURPID_PE(S): i64 {
-    _pe_ensure_getcurpid(S);
-    return _pe_call_0arg_aligned(S, _pe_getcurpid_get());
+    _pe_ens(S, PEI_GETCURRENTPROCESSID);
+    return _pe_call_0arg_aligned(S, _pe_ix(PEI_GETCURRENTPROCESSID));
 }
 
 # v6.4.26: syscall(0xF01D, hProcess, uExitCode) → kernel32!TerminateProcess. 2 args
@@ -3365,8 +3366,8 @@ fn EGETCURPID_PE(S): i64 {
 # deadline (thoth's exec_shell_capture timeout-kill). Uses the same 2-arg aligned
 # reroute as GetProcAddress/ProcessPrng. See 2026-07-08-windows-pe-surface-no-terminateprocess.md.
 fn ETERMINATE_PE(S): i64 {
-    _pe_ensure_terminateproc(S);
-    return _pe_call_2arg_aligned(S, _pe_terminateproc_get());
+    _pe_ens(S, PEI_TERMINATEPROCESS);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_TERMINATEPROCESS));
 }
 
 # v6.4.43: syscall(0xF01E, wVersionRequested, lpWSAData) → ws2_32!WSAStartup, the
@@ -3374,48 +3375,48 @@ fn ETERMINATE_PE(S): i64 {
 # rcx=version(0x0202), rdx=&WSADATA; 0 in eax on success). First ws2_32 (dll_id 4)
 # symbol — async arc 5b "W" step. Same 2-arg aligned reroute as ETERMINATE_PE.
 fn EWSASTARTUP_PE(S): i64 {
-    _pe_ensure_wsastartup(S);
-    return _pe_call_2arg_aligned(S, _pe_wsastartup_get());
+    _pe_ens(S, PEI_WSASTARTUP);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_WSASTARTUP));
 }
 
 # v6.4.43: the IOCP core (kernel32), the async reactor's completion engine.
 # syscall(0xF01F, FileHandle, ExistingPort, Key, NumThreads) → CreateIoCompletionPort
 # (4-arg; returns the IOCP HANDLE, or associates a socket with an existing port).
 fn ECREATEIOCP_PE(S): i64 {
-    _pe_ensure_createiocp(S);
-    return _pe_call_4arg_aligned(S, _pe_createiocp_get());
+    _pe_ens(S, PEI_CREATEIOCOMPLETIONPORT);
+    return _pe_call_4arg_aligned(S, _pe_ix(PEI_CREATEIOCOMPLETIONPORT));
 }
 # syscall(0xF020, port, &bytes, &key, &overlapped, ms) → GetQueuedCompletionStatus
 # (5-arg; a2/a3/a4 are OUT-pointers the kernel writes; returns BOOL, timeout → 0).
 fn EGETQCS_PE(S): i64 {
-    _pe_ensure_getqcs(S);
-    return _pe_call_5arg_aligned(S, _pe_getqcs_get());
+    _pe_ens(S, PEI_GETQUEUEDCOMPLETIONSTATUS);
+    return _pe_call_5arg_aligned(S, _pe_ix(PEI_GETQUEUEDCOMPLETIONSTATUS));
 }
 # syscall(0xF021, port, bytes, key, &overlapped) → PostQueuedCompletionStatus
 # (4-arg; posts a manual completion to wake the reactor for non-socket sources).
 fn EPOSTQCS_PE(S): i64 {
-    _pe_ensure_postqcs(S);
-    return _pe_call_4arg_aligned(S, _pe_postqcs_get());
+    _pe_ens(S, PEI_POSTQUEUEDCOMPLETIONSTATUS);
+    return _pe_call_4arg_aligned(S, _pe_ix(PEI_POSTQUEUEDCOMPLETIONSTATUS));
 }
 
 # syscall(0xF00C) → TlsAlloc(). 0 args. Returns a fresh TLS slot index (DWORD)
 # in eax, or TLS_OUT_OF_INDEXES (0xFFFFFFFF) on failure.
 fn ETLSALLOC_PE(S): i64 {
-    _pe_ensure_tlsalloc(S);
-    return _pe_call_0arg_aligned(S, _pe_tlsalloc_get());
+    _pe_ens(S, PEI_TLSALLOC);
+    return _pe_call_0arg_aligned(S, _pe_ix(PEI_TLSALLOC));
 }
 
 # syscall(0xF00D, idx) → TlsGetValue(idx). 1 arg. Returns this thread's LPVOID
 # at the slot (0 if never set) in rax.
 fn ETLSGET_PE(S): i64 {
-    _pe_ensure_tlsget(S);
-    return _pe_srw_call_1arg(S, _pe_tlsget_get());
+    _pe_ens(S, PEI_TLSGETVALUE);
+    return _pe_srw_call_1arg(S, _pe_ix(PEI_TLSGETVALUE));
 }
 
 # syscall(0xF00E, idx, val) → TlsSetValue(idx, val). 2 args. BOOL in eax.
 fn ETLSSET_PE(S): i64 {
-    _pe_ensure_tlsset(S);
-    return _pe_call_2arg_aligned(S, _pe_tlsset_get());
+    _pe_ens(S, PEI_TLSSETVALUE);
+    return _pe_call_2arg_aligned(S, _pe_ix(PEI_TLSSETVALUE));
 }
 
 # emit Win64 seek: `syscall(8, fd, offset, whence)` →
@@ -3435,11 +3436,11 @@ fn ETLSSET_PE(S): i64 {
 # which real Windows lets succeed on both without moving the stream. CHANGELOG [6.7.16]
 fn ELSEEK_PE(S): i64 {
     var _xfr = _pe_fixed_frame(0x40, 4);   # 6.6.5: 0x40 + depth parity (see _pe_fixed_frame)
-    _pe_ensure_seekfp(S);
-    _pe_ensure_stdio(S);
-    _pe_ensure_ftype(S);
-    var spe_idx = _pe_seekfp_get();
-    var gsh_idx = _pe_stdio_getstd_get();
+    _pe_ens(S, PEI_SETFILEPOINTEREX);
+    _pe_ens(S, PEI_GETSTDHANDLE);
+    _pe_ens(S, PEI_GETFILETYPE);
+    var spe_idx = _pe_ix(PEI_SETFILEPOINTEREX);
+    var gsh_idx = _pe_ix(PEI_GETSTDHANDLE);
 
     EB(S, 0x58);                                   # pop rax (whence)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC1);         # mov r9, rax (dwMoveMethod)
@@ -3484,8 +3485,8 @@ fn ELSEEK_PE(S): i64 {
 # dropped — v5.5.1 uses fixed RW protection and always reserves +
 # commits. Future patches can derive flProtect from prot if needed.
 fn EMMAP_PE(S): i64 {
-    _pe_ensure_vallo(S);
-    var va_idx = _pe_vallo_get();
+    _pe_ens(S, PEI_VIRTUALALLOC);
+    var va_idx = _pe_ix(PEI_VIRTUALALLOC);
 
     # Drop offset/fd/flags/prot (4 slots = 32 B).
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x20); # add rsp, 0x20
@@ -3530,8 +3531,8 @@ fn EMMAP_PE(S): i64 {
 # 0 on success, -22 (-EINVAL) on failure. Same rbx-anchored 16-byte align as EMMAP_PE.
 # CHANGELOG [6.6.20]
 fn EMUNMAP_PE(S): i64 {
-    _pe_ensure_vfree(S);
-    var vf_idx = _pe_vfree_get();
+    _pe_ens(S, PEI_VIRTUALFREE);
+    var vf_idx = _pe_ix(PEI_VIRTUALFREE);
     EB(S, 0x58);                                        # pop rax (length — dropped)
     EB(S, 0x59);                                        # pop rcx (lpAddress)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
@@ -3800,7 +3801,7 @@ fn _pe_wp_decode(S, woff): i64 {
     EB(S, 0x48); EB(S, 0x89); EB(S, 0x44); EB(S, 0x24); EB(S, 0x20); # mov [rsp+0x20], rax
     EB(S, 0x48); EB(S, 0xC7); EB(S, 0x44); EB(S, 0x24); EB(S, 0x28); EDISP32(S, 0x8000); # cchWideChar
     EB(S, 0xFF); EB(S, 0x15);                           # call [rip+MultiByteToWideChar]
-    _pe_iat_fixup_add(S, GCP(S), _pe_mbtowc_get());
+    _pe_iat_fixup_add(S, GCP(S), _pe_ix(PEI_MULTIBYTETOWIDECHAR));
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
     EB(S, 0x48); EB(S, 0x8D); EB(S, 0xBC); EB(S, 0x24); EDISP32(S, woff); # lea rdi, [rsp+W]
     EB(S, 0x85); EB(S, 0xC0);                           # test eax, eax
@@ -3815,7 +3816,7 @@ fn _pe_wp_full(S, foff, pr1, pr2): i64 {
     EB(S, 0x4C); EB(S, 0x8D); EB(S, 0x84); EB(S, 0x24); EDISP32(S, foff + 12); # lea r8, [rsp+F+12]
     EB(S, 0x45); EB(S, 0x31); EB(S, 0xC9);              # xor r9d, r9d
     EB(S, 0xFF); EB(S, 0x15);                           # call [rip+GetFullPathNameW]
-    _pe_iat_fixup_add(S, GCP(S), _pe_fullpath_get());
+    _pe_iat_fixup_add(S, GCP(S), _pe_ix(PEI_GETFULLPATHNAMEW));
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
     EB(S, 0x85); EB(S, 0xC0);                           # test eax, eax
     store64(pr1, _pe_j(S, 0x84));                       # jz refused
@@ -3850,7 +3851,7 @@ fn _pe_wp_prefix(S): i64 {
 # [rsp+woff] (0x10000 B), F at [rsp+foff] (0x10020 B). Clobbers rax, rcx, rdx, r8-r11 and
 # [rsp+0x20..0x2F]; rbx, rsi and every other slot survive.
 fn _pe_widen_path(S, woff, foff): i64 {
-    _pe_ensure_widen(S);
+    _pe_ens(S, PEI_MULTIBYTETOWIDECHAR);
     var va = 0;
     var vb = 0;
     var vc = 0;
@@ -3948,8 +3949,8 @@ fn _pe_path_call1(S, idx, two, dword): i64 {
 # bisect; wine tolerates it). Until 6.6.11 this was a FIXED frame whose +8 pad had to track the
 # expression depth (`_pe_fixed_frame`, 6.6.5). CHANGELOG [5.11.23], [6.6.5], [6.6.11]
 fn ECREATEDIR_PE(S): i64 {
-    _pe_ensure_createdir(S);
-    var cd_idx = _pe_createdir_get();
+    _pe_ens(S, PEI_CREATEDIRECTORYW);
+    var cd_idx = _pe_ix(PEI_CREATEDIRECTORYW);
     EB(S, 0x58);                                        # pop rax (mode, ignored)
     EB(S, 0x58);                                        # pop rax (path ptr)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC3);              # mov r11, rax (stash path)
@@ -3962,8 +3963,8 @@ fn ECREATEDIR_PE(S): i64 {
 # DeleteFileW(lpFileName). Stack on entry: [path] [sc_nr=87].
 # Same widening + frame as ECREATEDIR_PE (`_pe_path_bool1`, 6.6.11).
 fn EDELETEF_PE(S): i64 {
-    _pe_ensure_deletef(S);
-    var df_idx = _pe_deletef_get();
+    _pe_ens(S, PEI_DELETEFILEW);
+    var df_idx = _pe_ix(PEI_DELETEFILEW);
     EB(S, 0x58);                                        # pop rax (path ptr)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC3);              # mov r11, rax (stash path)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
@@ -3987,8 +3988,8 @@ fn EDELETEF_PE(S): i64 {
 # without the call, as `_pe_path_bool1`'s. Frame: `_PE_PATH_FRAME2`
 # (two W/F pairs, probed, rbx-anchored). CHANGELOG [6.6.7], [6.6.11], [6.7.16]
 fn EMOVEFILEEX_PE(S): i64 {
-    _pe_ensure_movefileex(S);
-    var mv_idx = _pe_movefileex_get();
+    _pe_ens(S, PEI_MOVEFILEEXW);
+    var mv_idx = _pe_ix(PEI_MOVEFILEEXW);
 
     EB(S, 0x58);                                        # pop rax (new ptr)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC3);              # mov r11, rax (stash new)
@@ -4087,7 +4088,7 @@ fn _pe_wp_isabs(S): i64 {
 # shorter one is passed as written. rsi = the UTF-8 target in, W at [rsp+woff], F at [rsp+foff];
 # rdi = the wide target out, or 0 when refused. Clobbers rax, rcx, rdx, r8-r11. CHANGELOG [6.7.12]
 fn _pe_wp_target(S, woff, foff): i64 {
-    _pe_ensure_widen(S);
+    _pe_ens(S, PEI_MULTIBYTETOWIDECHAR);
     var vc = 0;
     var vd = 0;
     var r1 = 0;
@@ -4126,8 +4127,8 @@ fn _pe_wp_target(S, woff, foff): i64 {
 # -1 for every failure. Frame: `_PE_PATH_FRAME2` (the link's W/F pair, then the target's), probed,
 # rbx-anchored. CHANGELOG [6.6.9], [6.7.12], [6.7.16]
 fn ESYMLINKW_PE(S): i64 {
-    _pe_ensure_symlinkw(S);
-    var sl_idx = _pe_symlinkw_get();
+    _pe_ens(S, PEI_CREATESYMBOLICLINKW);
+    var sl_idx = _pe_ix(PEI_CREATESYMBOLICLINKW);
     EB(S, 0x58);                                        # pop rax (flags)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC0);              # mov r8, rax (stash flags)
     EB(S, 0x58);                                        # pop rax (target ptr)
@@ -4183,8 +4184,8 @@ fn ESYMLINKW_PE(S): i64 {
 # v6.4.81) leaked one empty directory per invocation on PE after 6.6.6 fixed POSIX.
 # CHANGELOG [6.6.6].
 fn EREMOVEDIRW_PE(S): i64 {
-    _pe_ensure_removedir(S);
-    var rd_idx = _pe_removedir_get();
+    _pe_ens(S, PEI_REMOVEDIRECTORYW);
+    var rd_idx = _pe_ix(PEI_REMOVEDIRECTORYW);
     EB(S, 0x58);                                        # pop rax (path ptr)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC3);              # mov r11, rax (stash path)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
@@ -4353,8 +4354,8 @@ fn _pe_open_attr_flags(S): i64 {
 # misaligned CALL on real Windows and wine tolerates it. A refused path returns
 # INVALID_HANDLE_VALUE (-1) without calling CreateFileW. CHANGELOG [5.11.23], [6.6.5], [6.6.11]
 fn EOPEN_PE(S): i64 {
-    _pe_ensure_createf(S);
-    var cf_idx = _pe_createf_get();
+    _pe_ens(S, PEI_CREATEFILEW);
+    var cf_idx = _pe_ix(PEI_CREATEFILEW);
 
     _pe_open_attr_flags(S);                             # peeks flags; r8d=dwFlagsAndAttributes (6.6.9)
     _pe_open_flags(S);                                  # pops mode+flags; r9d=access, r10d=disposition
