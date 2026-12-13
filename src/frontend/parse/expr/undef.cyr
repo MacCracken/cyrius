@@ -364,6 +364,7 @@ fn _ugc_call(S, noff): i64 {
         _err_in_sync(S, "undefined function ", noff, 0);
         _tsc_n = _tsc_n + 1;
     }
+    if (_syntax_only == 1) { e = _ugc_synonly(S, o); }
     STI(S, e);
     _addr_field_val(S);
     SESTYPE(S, 0);
@@ -371,24 +372,94 @@ fn _ugc_call(S, noff): i64 {
     _cfo = 0;
     return 1;
 }
+# --syntax-only: the sibling's call is parsed, not stepped — its arguments (`_synonly_args`) and its `.f` / `.m(..)`
+# chain (`_synonly_chain_call`), so a grammar error in them is still lint's (`nofn<i64>(p 2)` linted clean); a `[..]`
+# left is stepped. `o` the call's `(`; the end of the chain. CHANGELOG [6.7.20]
+fn _ugc_synonly(S, o): i64 {
+    STI(S, o);
+    _synonly_args(S);
+    _synonly_chain_call(S);
+    return _pf_chain_end(S, GTI(S));
+}
 # The `(` of `<..>(` when the `<` at token `lt` opens a list of type names (`_ugc_tyname`, `,`, a nested `<..>`) that
 # closes exactly right before it, else -1. The name is nothing, so the tokens alone tell a call from comparisons:
 # `zz < 2 >> (3)` (a shift) and `f(zz < b, c > (d))` (two comparisons of values) are no list.
+# ⛔ A NAME IN THE LIST THAT IS NOTHING HERE (`_ugc_nothing`) — a sibling module's struct under --syntax-only, a
+# misspelling in a build — is a type name too: cyrius comparisons do not chain, so `f6 < Sq > (p)` is no expression,
+# and `f6<Sq>(p)` with f6 and Sq another module's was lint's false "expected ';', got '>'" (a build's three lines for
+# one undefined callee). A `,` between such names at the list's top is two comparisons inside a bracket
+# (`g(a < B, C > (d))`) — no list — and type arguments at the statement's own level (`_ugc_bare`). CHANGELOG [6.7.20]
 fn _ugc_open(S, lt): i64 {
     if (TOKTYP(S, lt) != 19) { return 0 - 1; }
     var d = 1;
     var i = lt + 1;
+    var unk = 0;
+    var c1 = 0;
     while (d > 0) {
         var t = TOKTYP(S, i);
-        if (t == 2) { if (_ugc_tyname(S, TOKVAL(S, i)) == 0) { return 0 - 1; } }
+        if (t == 2) { if (_ugc_tyname(S, TOKVAL(S, i)) == 0) {
+                if (_ugc_nothing(S, TOKVAL(S, i)) == 0) { return 0 - 1; }
+                unk = 1;
+            } }
         elif (t == 19) { d = d + 1; }
         elif (_targ_gt_n(t) > 0) { d = d - _targ_gt_n(t); }
-        elif (t != 31) { return 0 - 1; }
+        elif (t == 31) { if (d == 1) { c1 = 1; } }
+        else { return 0 - 1; }
         i = i + 1;
     }
     if (d != 0) { return 0 - 1; }
     if (TOKTYP(S, i) != 10) { return 0 - 1; }
+    if (unk == 1) { if (c1 == 1) { if (_ugc_bare(S, lt - 1) == 0) { return 0 - 1; } } }
     return i;
+}
+# 1 = the name `noff` is nothing here: no local, capture, global (an enum constant too) or fn.
+fn _ugc_nothing(S, noff): i64 {
+    if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }
+    if (_cl_capturing == 1) { if (_cl_snap_find(S, noff) >= 0) { return 0; } }
+    if (FINDVAR(S, noff) >= 0) { return 0; }
+    if (FINDFN(S, noff) >= 0) { return 0; }
+    return 1;
+}
+# 1 = the name at token `ti` sits at its statement's own level: walking back to the statement's start (a `;`, or a
+# block's `{`, `_ugc_block`) meets no unclosed `(`, `[` or `{` — no comma there parts two expressions.
+fn _ugc_bare(S, ti): i64 {
+    var d = 0;
+    var k = ti - 1;
+    while (k >= 0) {
+        var t = TOKTYP(S, k);
+        if (t == 11 || t == 29 || t == 14) { d = d + 1; }
+        elif (t == 10 || t == 28 || t == 13) {
+            if (d == 0) {
+                if (t != 13) { return 0; }
+                return _ugc_block(S, k);
+            }
+            d = d - 1;
+        }
+        elif (t == 5) { if (d == 0) { return 1; } }
+        if (ti - k > 4096) { return 0; }
+        k = k - 1;
+    }
+    return 1;
+}
+# 1 = the `{` at token k opens a block: a `)` heads it (`if (..) {`), or a fn's header does (`fn f(..): T {`, back to
+# its `fn` over balanced groups). Anything else — a struct literal's `P {` — is not known to be one: 0.
+fn _ugc_block(S, k): i64 {
+    if (TOKTYP(S, k - 1) == 11) { return 1; }
+    var d = 0;
+    var j = k - 1;
+    while (j >= 0) {
+        var t = TOKTYP(S, j);
+        if (t == 11 || t == 29) { d = d + 1; }
+        elif (t == 10 || t == 28) {
+            if (d == 0) { return 0; }
+            d = d - 1;
+        }
+        elif (t == 5 || t == 13 || t == 14) { if (d == 0) { return 0; } }
+        elif (t == 32) { if (d == 0) { return 1; } }
+        if (k - j > 512) { return 0; }
+        j = j - 1;
+    }
+    return 0;
 }
 # 1 = the name `noff` is a type here: one of the type-name vocabulary (`_tn_resolve`: a struct or union, a scalar, a
 # vector, Result / Option / .., an enum) or a type parameter in scope (`_targ_is_tp`).

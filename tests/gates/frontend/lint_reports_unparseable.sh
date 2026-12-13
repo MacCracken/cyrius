@@ -801,6 +801,37 @@ for f in n_bad1 n_bad2; do
         "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "unexpected ';'" "$T/e" || true)"
 done
 
+# ── AXIS 19 (6.7.20, met in the axis-17 fix) — a TYPE ARGUMENT naming a SIBLING module's struct. (a) A sibling module's
+# generic called with one — `f6<Sq>(p)`, `h2<Sq, Pt>(p, q)` with f6, h2, Sq and Pt all declared in another file —
+# was "expected ';', got '>'" (the list read as comparisons, its names nothing here: `_ugc_open`), a syntax error the
+# file does not have. Rows: premise (joined with the sibling it compiles), --syntax-only exits 0 with no diagnostic,
+# lint lints it; ANTI-VACUOUS: a grammar error inside such a call's arguments is reported at its token and refuses
+# lint (the call was stepped unparsed: `nofn<i64>(p 2)` linted clean). MUTANT (2026-12-12, installed as build/cycc):
+# the compiler before (35ad1a078) -> RED 5: tg1's and tg2's --syntax-only and LINTED rows, tg_bad's position row (the
+# `>` reported, not the argument's error).
+echo "axis 19 — a type argument naming a SIBLING file's struct passes --syntax-only and lint:"
+printf 'struct Sq { s; }\nstruct Pt { x; y; }\nfn f6<T>(x: *T): i64 { return 1; }\nfn h2<T, U>(x: *T, y: *U): i64 { return 2; }\n' > "$T/w/tg_sib.cyr"
+printf 'fn a(p: *Sq, q: *Pt): i64 {\n    var v = f6<Sq>(p);\n    h2<Sq, Pt>(p, q);\n    return v + h2<Sq, Pt>(p, q);\n}\n' > "$T/w/tg1.cyr"
+printf 'fn a(p: *Sq): i64 {\n    if (p != 0) { return f6<Sq>(p); }\n    return f6<i64>(0);\n}\n' > "$T/w/tg2.cyr"
+for f in tg1 tg2; do
+    cat "$T/w/tg_sib.cyr" "$T/w/$f.cyr" > "$T/w/joined_$f.cyr"
+    j_rc=0
+    ( cd "$T/w" && "$CYCC" < "joined_$f.cyr" > /dev/null 2> "$T/sj" ) || j_rc=$?
+    check "premise: $f compiles once its sibling is in front" 0 "$j_rc"
+    s_rc=0
+    ( cd "$T/w" && "$CYCC" --allow-undef --syntax-only < "$f.cyr" > /dev/null 2> "$T/se" ) || s_rc=$?
+    check "$f passes --syntax-only (exit 0, no diagnostic)" "0 0" "$s_rc $(grep -cE '^(error|warning)' "$T/se" || true)"
+    rc=$(lint "$f.cyr")
+    check "$f is LINTED, not refused (exit 0)" 0 "$rc"
+done
+printf 'fn a(p: *Sq): i64 {\n    return f6<Sq>(p 2);\n}\n' > "$T/w/tg_bad.cyr"
+s_rc=0
+( cd "$T/w" && "$CYCC" --allow-undef --syntax-only < "tg_bad.cyr" > /dev/null 2> "$T/se" ) || s_rc=$?
+check "ANTI-VACUOUS: tg_bad, a grammar error in the call's arguments, is reported at it, alone" "yes 1 1" \
+    "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error' "$T/se") $(grep -c "^error:<source>:2:21: expected ')'" "$T/se" || true)"
+rc=$(lint tg_bad.cyr)
+check "ANTI-VACUOUS: tg_bad still refuses lint" "yes" "$([ "$rc" != 0 ] && echo yes || echo no)"
+
 echo ""
 if [ "$fails" = "0" ]; then
     echo "PASS: lint-reports-unparseable — lint tells the truth about parsing AND still lints"

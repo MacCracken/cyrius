@@ -1642,7 +1642,12 @@ return a struct*); the plain call keeps its own end-of-compile refusal. An expli
 nowhere — `nofn<i64>(1)`, with or without a `.f` / `.m(..)` / `[i]` after it, as a statement too — is *undefined
 function 'nofn'* the same way, once, at the name (6.7.16; its type arguments were read as comparisons: *undefined
 variable 'i64'*, *expected ';', got '>'* — as a statement *expected '=', got '<'* first), when every name between the
-`<` and `>` is a type here; under `--syntax-only` it is accepted. Under `cyrius lint`'s
+`<` and `>` is a type here — or is nothing here at all (`nofn<Nope>(1)`, 6.7.20: comparisons do not chain, so
+`nofn < Nope > (1)` is no expression; through 6.7.19 it was those three lines). A `,` between such names reads as type
+arguments only at the statement's own level (`return nofn<A, B>(1, 2);`); inside a bracket, `take2(a < B, C > (d))`
+stays two comparisons. Under `--syntax-only` it is accepted, its arguments and its `.m(..)` chain parsed (6.7.20; a
+grammar error in them passed, and `f<Sq>(p)` with `f` and `Sq` both a sibling module's was *expected ';', got '>'*).
+Under `cyrius lint`'s
 `--syntax-only`, where that fn is a sibling module's, `gp().n = 5;` and the step `gp().n += 1` are accepted, their value
 still parsed (6.7.15; they were *the result is a temporary*, which only a callee this file defines as returning a
 struct by value earns) — and so are they when `gp` is defined here as `fn gp(): *Foo` with `Foo` a sibling module's
