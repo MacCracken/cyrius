@@ -405,6 +405,20 @@ check "sys_close clears the listen class and bind address of a recycled slot" 2 
     "$(aw sys_close | grep -cE 'store64\(&_agnos_listen_(cls|ip) \+ slot \* 8, 0\)' || true)"
 
 
+# ── AXIS 5b (6.7.20): the MountApi words are ONE table. lib/syscalls_linux_common.cyr owns it and
+# the two standalone peers (Windows, agnos) carry copies so portable source compiles there; a copy
+# that drifts compiles everywhere and passes a different flag word on one target only. The body of
+# each `enum MountApi`, comments stripped, must be byte-identical, with all twelve names present.
+echo "axis 5b — the MountApi enum is identical on the three peer families:"
+mapi() { awk '/^enum MountApi \{/{f=1; next} f&&/^\}/{exit} f' "$1" | sed 's/#.*//; s/[[:space:]]*$//' | grep -v '^$'; }
+mapi lib/syscalls_linux_common.cyr > "$D/mapi_lc"
+check "linux_common's MountApi names all twelve words" 12 "$(grep -cE '^    [A-Z_]+ = [0-9]+;$' "$D/mapi_lc" | tr -d ' ')"
+for pf in lib/syscalls_windows.cyr lib/syscalls_x86_64_agnos.cyr; do
+    mapi "$pf" > "$D/mapi_p"
+    if cmp -s "$D/mapi_lc" "$D/mapi_p"; then same=yes; else same=no; fi
+    check "$pf's MountApi equals linux_common's" yes "$same"
+done
+
 # ── AXIS 6: cross-target. This is the axis a host-only test cannot replace.
 echo "axis 6 — every wrapper compiles on every target the peers claim:"
 cat > "$D/x.cyr" <<'EOF'
@@ -441,6 +455,14 @@ fn main(): i64 {
     var sfb[STATFS_BUFSZ];
     statfs_frsize(&sfb);
     store64(&sfb + STATFS_FILES, load64(&sfb + STATFS_FFREE));
+    # 6.7.20 — the fd-based mount API and its MountApi words: a decline on macOS, PE and agnos,
+    # so portable source names them on every target.
+    sys_open_tree(AT_FDCWD, "/", OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
+    sys_move_mount(0 - 1, "", AT_FDCWD, "/", MOVE_MOUNT_F_EMPTY_PATH);
+    sys_fsopen("tmpfs", FSOPEN_CLOEXEC);
+    sys_fsconfig(0 - 1, FSCONFIG_SET_STRING, "size", "1m", 0);
+    sys_fsconfig(0 - 1, FSCONFIG_CMD_CREATE, FSCONFIG_SET_FLAG, 0, 0);
+    sys_fsmount(0 - 1, FSMOUNT_CLOEXEC, MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC);
     return 0;
 }
 var r = main();

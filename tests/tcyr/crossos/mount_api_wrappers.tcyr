@@ -1,0 +1,269 @@
+# mount_api_wrappers.tcyr — 6.7.20: sys_open_tree / sys_move_mount / sys_fsopen / sys_fsconfig /
+# sys_fsmount, Linux 5.2's fd-based mount API, reach THE CALL THEIR NAME CLAIMS on Linux and
+# decline honestly everywhere else: -78 (Darwin ENOSYS) on macOS, -38 on Windows and agnos.
+#
+# ⛔ WHY THESE EXIST. mount(2) resolves its target path again at call time, so a check-then-mount
+# has a window between the check and the mount, and follows a symlinked ancestor of the target
+# with no race at all (yukti's 2.4.1 audit, I024 / I163: the final-component swap won 265 of
+# 3,000 attempts). The fd-based calls build the mount on descriptors and attach it to a
+# directory fd the caller opened and checked — and the stdlib named none of them, so a consumer
+# held to the no-raw-syscall rule had no route. 428-432 are one number on every Linux arch (past
+# 424 the table is shared), so ESYSXLAT passes them through. CHANGELOG [6.7.20]
+#
+# ⚠ EVERY LINUX ROW PINS A VALUE ONLY THE RIGHT CALL PRODUCES, unprivileged, never a bare "it
+# failed" (the statfs_family.tcyr lesson):
+#   * open_tree(AT_FDCWD, "/", OPEN_TREE_CLOEXEC) needs no privilege: an fd that fstatfs reports
+#     as the root filesystem, with FD_CLOEXEC set exactly when OPEN_TREE_CLOEXEC is passed; with
+#     OPEN_TREE_CLONE it is -EPERM, since a detached copy needs CAP_SYS_ADMIN.
+#   * fsconfig(-1, …) is -EINVAL: fsconfig refuses a negative fd BEFORE looking it up, where
+#     every fd-taking neighbour answers -EBADF; a closed fd is -EBADF.
+#   * fsopen / fsmount / move_mount need CAP_SYS_ADMIN, so unprivileged they are -EPERM (an fd,
+#     or -EBADF / -ENOENT, as root) — and never -ENOSYS, which is what a number no call owns gets.
+# ⭐ AND THE WHOLE SEQUENCE RUNS, in a forked child that enters its own user + mount namespace
+# (where it holds CAP_SYS_ADMIN over a mount table no one else sees): fsopen("tmpfs") →
+# fsconfig(size=1m, nr_inodes=1000, CMD_CREATE) → fsmount(MOUNT_ATTR_RDONLY | …) → move_mount
+# onto /tmp. statfs then reads 1 MiB and 1000 inodes back — two values only those two fsconfig
+# strings produce — a create there fails -EROFS (MOUNT_ATTR_RDONLY's value reached the kernel),
+# and open_tree(OPEN_TREE_CLONE) clones that same mount, detached: move_mount attaches the clone
+# on top of /tmp, which an un-cloned open_tree fd (the attached mount itself) cannot do.
+# A host that gives an unprivileged user namespace no mount rights prints `not run` for that row
+# and keeps every unprivileged one: Ubuntu's AppArmor userns restriction (pi, measured), a
+# container's seccomp filter, and qemu-user, whose own threads make unshare(CLONE_NEWUSER)
+# -EINVAL (the aarch64 numbers were run through the whole sequence under `unshare -r -m
+# qemu-aarch64` instead, at 6.7.20).
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/syscalls.cyr"
+include "lib/assert.cyr"
+
+# The five wrappers on a target that has none of these calls: each returns `want`.
+fn _mnt_declines(want): i64 {
+    assert_eq(sys_open_tree(AT_FDCWD, "/", OPEN_TREE_CLOEXEC), want, "sys_open_tree declines");
+    assert_eq(sys_move_mount(0 - 1, "", AT_FDCWD, "/", MOVE_MOUNT_F_EMPTY_PATH), want,
+      "sys_move_mount declines");
+    assert_eq(sys_fsopen("tmpfs", FSOPEN_CLOEXEC), want, "sys_fsopen declines");
+    assert_eq(sys_fsconfig(0 - 1, FSCONFIG_SET_FLAG, "ro", 0, 0), want, "sys_fsconfig declines");
+    assert_eq(sys_fsmount(0 - 1, FSMOUNT_CLOEXEC, MOUNT_ATTR_RDONLY), want, "sys_fsmount declines");
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_MACOS
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+# 1 when a seccomp FILTER is active on this process (/proc/self/status "Seccomp:\t2"). A
+# container's default profile answers the mount calls -EPERM without CAP_SYS_ADMIN — open_tree
+# included — so there, and only there, -EPERM is accepted for the unprivileged rows
+# (ns_rootfs_syscalls.tcyr's shape).
+fn _seccomp_filtered(): i64 {
+    var fd = sys_open("/proc/self/status", 0, 0);
+    if (fd < 0) { return 0; }
+    var buf[4096];
+    var n = sys_read(fd, &buf, 4095);
+    sys_close(fd);
+    if (n <= 0) { return 0; }
+    store8(&buf + n, 0);
+    if (strstr(&buf, "Seccomp:\t2") >= 0) { return 1; }
+    return 0;
+}
+
+# Write the C string `s` to `path` (a /proc file). 0 on a full write, else -1.
+fn _put(path, s): i64 {
+    var fd = sys_open(path, O_WRONLY, 0);
+    if (fd < 0) { return 0 - 1; }
+    var n = strlen(s);
+    var w = sys_write(fd, s, n);
+    sys_close(fd);
+    if (w != n) { return 0 - 1; }
+    return 0;
+}
+
+# "0 <id> 1\n" into `buf` (32 bytes): map id 0 in the new namespace onto `id` outside it.
+fn _map_line(buf, id): i64 {
+    var d[24];
+    var i = 24;
+    var v = id;
+    if (v == 0) { i = i - 1; store8(&d + i, 48); }
+    while (v > 0) {
+        i = i - 1;
+        store8(&d + i, 48 + (v % 10));
+        v = v / 10;
+    }
+    store8(buf, 48);
+    store8(buf + 1, 32);
+    var o = 2;
+    while (i < 24) {
+        store8(buf + o, load8(&d + i));
+        o = o + 1;
+        i = i + 1;
+    }
+    store8(buf + o, 32);
+    store8(buf + o + 1, 49);
+    store8(buf + o + 2, 10);
+    store8(buf + o + 3, 0);
+    return buf;
+}
+
+# The whole sequence, in the forked child. Returns its exit code: 0 when every step held, 100
+# when this host gives an unprivileged user namespace no mount rights, else the failing step.
+fn _userns_mount_child(): i64 {
+    var uid = sys_getuid();
+    var gid = sys_getgid();
+    if (sys_unshare(0x10000000 | 0x20000) != 0) { return 100; }   # CLONE_NEWUSER | CLONE_NEWNS
+    var ml[32];
+    if (_put("/proc/self/setgroups", "deny") != 0) { return 100; }
+    if (_put("/proc/self/uid_map", _map_line(&ml, uid)) != 0) { return 100; }
+    if (_put("/proc/self/gid_map", _map_line(&ml, gid)) != 0) { return 100; }
+    var fs = sys_fsopen("tmpfs", FSOPEN_CLOEXEC);
+    if (fs == 0 - 1) { return 100; }                  # EPERM: the namespace holds no mount rights
+    if (fs < 0) { return 1; }
+    if (sys_fsconfig(fs, FSCONFIG_SET_STRING, "size", "1m", 0) != 0) { return 2; }
+    if (sys_fsconfig(fs, FSCONFIG_SET_STRING, "nr_inodes", "1000", 0) != 0) { return 3; }
+    if (sys_fsconfig(fs, FSCONFIG_CMD_CREATE, 0, 0, 0) != 0) { return 4; }
+    var attrs = MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC;
+    var mf = sys_fsmount(fs, FSMOUNT_CLOEXEC, attrs);
+    if (mf < 0) { return 5; }
+    if (sys_move_mount(mf, "", AT_FDCWD, "/tmp", MOVE_MOUNT_F_EMPTY_PATH) != 0) { return 6; }
+    var b[STATFS_BUFSZ];
+    if (sys_statfs("/tmp", &b) != 0) { return 7; }
+    if (load64(&b + STATFS_BLOCKS) * statfs_frsize(&b) != 1048576) { return 8; }   # size=1m
+    if (load64(&b + STATFS_FILES) != 1000) { return 9; }                            # nr_inodes
+    if (sys_open("/tmp/cyr_mount_api_ro", O_WRONLY | O_CREAT, 420) != 0 - 30) { return 10; }
+    var t = sys_open_tree(AT_FDCWD, "/tmp", OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
+    if (t < 0) { return 11; }
+    var tb[STATFS_BUFSZ];
+    if (sys_fstatfs(t, &tb) != 0) { return 12; }
+    if (load64(&tb + STATFS_FILES) != 1000) { return 13; }    # the clone is OUR tmpfs
+    # A clone is DETACHED, so it attaches like a fresh mount: stacked onto /tmp it is 0. (An
+    # open_tree fd without OPEN_TREE_CLONE names the attached mount, and moving that onto
+    # itself is refused.)
+    if (sys_move_mount(t, "", AT_FDCWD, "/tmp", MOVE_MOUNT_F_EMPTY_PATH) != 0) { return 14; }
+    return 0;
+}
+
+fn _check_linux(): i64 {
+    var filtered = _seccomp_filtered();
+    test_group("6.7.20 — open_tree / fsconfig answer as themselves, unprivileged");
+    var rb[STATFS_BUFSZ];
+    assert_eq(sys_statfs("/", &rb), 0, "statfs(\"/\") for the open_tree comparison");
+    var t1 = sys_open_tree(AT_FDCWD, "/", OPEN_TREE_CLOEXEC);
+    if (t1 == 0 - 1) {
+        assert_eq(filtered, 1, "open_tree(\"/\") is -EPERM only under a seccomp filter");
+    } else {
+        assert_gte(t1, 0, "open_tree(AT_FDCWD, \"/\", OPEN_TREE_CLOEXEC) gives an fd, unprivileged");
+        assert_eq(sys_fcntl(t1, F_GETFD, 0) & FD_CLOEXEC, FD_CLOEXEC,
+          "OPEN_TREE_CLOEXEC sets FD_CLOEXEC (its value is O_CLOEXEC)");
+        var tb1[STATFS_BUFSZ];
+        assert_eq(sys_fstatfs(t1, &tb1), 0, "fstatfs on the open_tree fd");
+        assert_eq(load64(&tb1 + STATFS_BLOCKS), load64(&rb + STATFS_BLOCKS),
+          "the open_tree fd is the root filesystem (fstatfs agrees with statfs(\"/\"))");
+        sys_close(t1);
+        var t0 = sys_open_tree(AT_FDCWD, "/", 0);
+        assert_gte(t0, 0, "open_tree(AT_FDCWD, \"/\", 0) gives an fd");
+        assert_eq(sys_fcntl(t0, F_GETFD, 0) & FD_CLOEXEC, 0, "without OPEN_TREE_CLOEXEC, FD_CLOEXEC is clear");
+        sys_close(t0);
+        assert_eq(sys_open_tree(AT_FDCWD, "/cyr_no_such_tree_6_7_20", OPEN_TREE_CLOEXEC), 0 - 2,
+          "open_tree reads its path: a missing one is -ENOENT");
+        # OPEN_TREE_CLONE makes a detached copy, which needs CAP_SYS_ADMIN: -EPERM unprivileged
+        # (the plain open above needed none, so the flag's value reached the kernel).
+        var tc = sys_open_tree(AT_FDCWD, "/", OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
+        if (sys_geteuid() != 0) {
+            assert_eq(tc, 0 - 1, "open_tree(OPEN_TREE_CLONE) is -EPERM unprivileged");
+        } else {
+            assert_gte(tc, 0, "open_tree(OPEN_TREE_CLONE) clones \"/\" as root");
+            sys_close(tc);
+        }
+    }
+    var cf = sys_fsconfig(0 - 1, FSCONFIG_SET_FLAG, "ro", 0, 0);
+    if (cf == 0 - 1) {
+        assert_eq(filtered, 1, "fsconfig is -EPERM only under a seccomp filter");
+    } else {
+        assert_eq(cf, 0 - 22, "fsconfig(-1, …) is -EINVAL: it refuses a negative fd before the lookup");
+        var dfd = sys_open("/", 0, 0);
+        sys_close(dfd);
+        assert_eq(sys_fsconfig(dfd, FSCONFIG_SET_FLAG, "ro", 0, 0), 0 - 9,
+          "fsconfig(a closed fd, …) is -EBADF");
+    }
+
+    test_group("6.7.20 — fsopen / fsmount / move_mount reach the kernel (never -ENOSYS)");
+    var fo = sys_fsopen("tmpfs", FSOPEN_CLOEXEC);
+    if (fo >= 0) {
+        assert_eq(sys_fcntl(fo, F_GETFD, 0) & FD_CLOEXEC, FD_CLOEXEC, "FSOPEN_CLOEXEC sets FD_CLOEXEC");
+        sys_close(fo);
+    } else {
+        assert_eq(fo, 0 - 1, "fsopen(\"tmpfs\") is an fd (root) or -EPERM, never -ENOSYS");
+    }
+    var fm = sys_fsmount(0 - 1, FSMOUNT_CLOEXEC, 0);
+    var fm_ok = 0;
+    if (fm == 0 - 1) { fm_ok = 1; }     # EPERM: no CAP_SYS_ADMIN (checked first)
+    if (fm == 0 - 9) { fm_ok = 1; }     # EBADF: privileged, and -1 is no fs context
+    assert_eq(fm_ok, 1, "fsmount(-1, …) is -EPERM or -EBADF, never -ENOSYS");
+    var mm = sys_move_mount(0 - 1, "", AT_FDCWD, "/cyr_no_such_target_6_7_20", MOVE_MOUNT_F_EMPTY_PATH);
+    var mm_ok = 0;
+    if (mm == 0 - 1) { mm_ok = 1; }     # EPERM: no CAP_SYS_ADMIN
+    if (mm == 0 - 2) { mm_ok = 1; }     # ENOENT: privileged, and the target does not exist
+    if (mm == 0 - 9) { mm_ok = 1; }     # EBADF: privileged, and -1 is no mount
+    assert_eq(mm_ok, 1, "move_mount(-1, …) is -EPERM, -ENOENT or -EBADF, never -ENOSYS");
+
+    test_group("6.7.20 — the whole sequence mounts a tmpfs in a private user + mount namespace");
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit(_userns_mount_child()); }
+    assert_gt(pid, 0, "fork for the namespace child");
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    var status = load32(&st);
+    assert_eq(WIFEXITED(status), 1, "the namespace child exited (it was not killed)");
+    var code = WEXITSTATUS(status);
+    if (code == 100) {
+        var nr = "  not run: this host gives an unprivileged user namespace no mount rights\n";
+        sys_write(1, nr, strlen(nr));
+    } else {
+        # The exit code is the step that failed: 1 fsopen, 2-4 fsconfig, 5 fsmount, 6 move_mount,
+        # 7-9 statfs (size / nr_inodes not applied), 10 not read-only, 11-14 the clone.
+        assert_eq(code, 0,
+          "fsopen, fsconfig (size, nr_inodes, CMD_CREATE), fsmount (RDONLY), move_mount, open_tree (CLONE)");
+    }
+    return 0;
+}
+#endif
+#endif
+#endif
+#endif
+
+alloc_init();
+
+#ifdef CYRIUS_TARGET_MACOS
+test_group("6.7.20 — Darwin declines all five with -78 (ENOSYS) and never emits 428-432");
+_mnt_declines(0 - 78);
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+test_group("6.7.20 — PE declines all five with -38 (ENOSYS)");
+_mnt_declines(0 - 38);
+#endif
+
+#ifdef CYRIUS_TARGET_AGNOS
+test_group("6.7.20 — agnos declines all five with -38 (ENOSYS)");
+_mnt_declines(0 - 38);
+#endif
+
+# cx: the guest is x86_64-Linux-numbered, and cxvm answers -38 for a number outside the set it
+# serves without letting it reach the host (6.7.14's D55); 428-432 are outside it.
+#ifdef CYRIUS_TARGET_CX
+test_group("6.7.20 — cxvm serves none of the five: each is -38 (ENOSYS)");
+_mnt_declines(0 - 38);
+#endif
+
+#ifndef CYRIUS_TARGET_MACOS
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+_check_linux();
+#endif
+#endif
+#endif
+#endif
+
+var r = assert_summary();

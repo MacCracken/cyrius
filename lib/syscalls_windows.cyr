@@ -1054,6 +1054,33 @@ fn sys_fstatat(dirfd, path, buf, flags): i64 { return 0 - 38; }
 fn sys_mount(source, target, fstype, flags, data): i64 { return 0 - 38; }
 # Unmount a filesystem. Declines, same reason as sys_mount.
 fn sys_umount2(target, flags): i64 { return 0 - 38; }
+# 6.7.20 — the fd-based mount API declines too (Windows has no mount fds), and the constants its
+# callers pass are named here, so portable source compiles for PE. CHANGELOG [6.7.20]
+# MountApi mirrors lib/syscalls_linux_common.cyr's (this peer is standalone).
+enum MountApi {
+    FSOPEN_CLOEXEC = 1;
+    FSMOUNT_CLOEXEC = 1;
+    FSCONFIG_SET_FLAG = 0;
+    FSCONFIG_SET_STRING = 1;
+    FSCONFIG_CMD_CREATE = 6;
+    MOUNT_ATTR_RDONLY = 1;
+    MOUNT_ATTR_NOSUID = 2;
+    MOUNT_ATTR_NODEV = 4;
+    MOUNT_ATTR_NOEXEC = 8;
+    MOVE_MOUNT_F_EMPTY_PATH = 4;
+    OPEN_TREE_CLONE = 1;
+    OPEN_TREE_CLOEXEC = 524288;
+}
+# Clone or open a mount as an fd. Declines, same reason as sys_mount.
+fn sys_open_tree(dfd, path, flags): i64 { return 0 - 38; }
+# Move or attach a mount. Declines, same reason as sys_mount.
+fn sys_move_mount(from_dfd, from_path, to_dfd, to_path, flags): i64 { return 0 - 38; }
+# Open a filesystem context. Declines, same reason as sys_mount.
+fn sys_fsopen(fsname, flags): i64 { return 0 - 38; }
+# Configure a filesystem context. Declines, same reason as sys_mount.
+fn sys_fsconfig(fd, cmd, key, value, aux): i64 { return 0 - 38; }
+# Make a detached mount of a filesystem context. Declines, same reason as sys_mount.
+fn sys_fsmount(fd, flags, attr_flags): i64 { return 0 - 38; }
 # Flush a file (data + metadata) to storage. NOT a decline like the block above: it issues
 # the LINUX number 74 — the sys_mkdir/sys_unlink 83/87 shape — so the PE backend owns the
 # meaning. With the 6.6.7 route, 74/75 at argc 2 go to kernel32!FlushFileBuffers (0, or the

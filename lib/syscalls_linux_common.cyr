@@ -487,6 +487,86 @@ fn sys_umount2(target, flags): i64 {
     #endif
 }
 
+# ── 6.7.20: the fd-based mount API (Linux 5.2+). mount(2) resolves its target path again at
+# call time, so a check-then-mount has a window between the check and the mount and follows a
+# symlinked ancestor of the target; these calls build the mount on file descriptors and attach
+# it to a directory fd the caller opened and checked (yukti's 2.4.1 audit, I024 / I163). Darwin
+# has none of it, so each declines with -78 there and 428-432 never reach the Mach-O emit; the
+# PE and agnos peers decline with -38. CHANGELOG [6.7.20]
+#
+# MountApi: the flag and command words these calls take, from <linux/mount.h>. Every peer names
+# them, so portable source compiles everywhere. OPEN_TREE_CLOEXEC is Linux's O_CLOEXEC on both
+# arches; the macOS arm declines, so it never reaches Darwin (whose O_CLOEXEC differs).
+enum MountApi {
+    FSOPEN_CLOEXEC = 1;
+    FSMOUNT_CLOEXEC = 1;
+    FSCONFIG_SET_FLAG = 0;
+    FSCONFIG_SET_STRING = 1;
+    FSCONFIG_CMD_CREATE = 6;
+    MOUNT_ATTR_RDONLY = 1;
+    MOUNT_ATTR_NOSUID = 2;
+    MOUNT_ATTR_NODEV = 4;
+    MOUNT_ATTR_NOEXEC = 8;
+    MOVE_MOUNT_F_EMPTY_PATH = 4;
+    OPEN_TREE_CLONE = 1;
+    OPEN_TREE_CLOEXEC = 524288;
+}
+
+# Clone or open the mount at `dfd` / `path` as an fd. `flags`: OPEN_TREE_CLONE (a detached copy
+# to attach with sys_move_mount; needs CAP_SYS_ADMIN), OPEN_TREE_CLOEXEC, AT_* lookup flags.
+fn sys_open_tree(dfd, path, flags): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 78;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_OPEN_TREE, dfd, path, flags);
+    #endif
+}
+
+# Move (or attach a detached) mount from `from_dfd` / `from_path` onto `to_dfd` / `to_path`.
+# MOVE_MOUNT_F_EMPTY_PATH takes the mount fd itself as the source (`from_path` = "").
+fn sys_move_mount(from_dfd, from_path, to_dfd, to_path, flags): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 78;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_MOVE_MOUNT, from_dfd, from_path, to_dfd, to_path, flags);
+    #endif
+}
+
+# Open a filesystem context for `fsname` (e.g. "tmpfs"). `flags`: FSOPEN_CLOEXEC. Returns the
+# context fd for sys_fsconfig / sys_fsmount, or -errno.
+fn sys_fsopen(fsname, flags): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 78;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_FSOPEN, fsname, flags);
+    #endif
+}
+
+# Configure the filesystem context `fd`: `cmd` FSCONFIG_SET_FLAG (`key`), FSCONFIG_SET_STRING
+# (`key` = `value`), FSCONFIG_CMD_CREATE (make the superblock). Returns 0 or -errno.
+fn sys_fsconfig(fd, cmd, key, value, aux): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 78;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_FSCONFIG, fd, cmd, key, value, aux);
+    #endif
+}
+
+# Make a detached mount of the created context `fd`. `flags`: FSMOUNT_CLOEXEC; `attr_flags`:
+# MOUNT_ATTR_*. Returns the mount fd to attach with sys_move_mount, or -errno.
+fn sys_fsmount(fd, flags, attr_flags): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 78;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_FSMOUNT, fd, flags, attr_flags);
+    #endif
+}
+
 # ================================================================
 # Namespaces, root, capabilities, cross-process memory (v6.6.8)
 # ================================================================

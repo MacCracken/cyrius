@@ -1321,6 +1321,36 @@ fn sys_mount(): i64 { return syscall(SYS_MOUNT); }
 # Unmount (stub today). Returns 0.
 fn sys_umount(): i64 { return syscall(SYS_UMOUNT); }
 
+# ── 6.7.20: agnos peers for Linux's fd-based mount API. agnos has no mount fds, so each is an
+# explicit -38/-ENOSYS stub, and — the v6.6.5 rule above — NO `SYS_*` Linux constant is minted:
+# 428-432 would issue whatever agnos call owns them. The constants a caller passes are named so
+# portable source compiles. CHANGELOG [6.7.20]
+# MountApi mirrors lib/syscalls_linux_common.cyr's (this peer is standalone).
+enum MountApi {
+    FSOPEN_CLOEXEC = 1;
+    FSMOUNT_CLOEXEC = 1;
+    FSCONFIG_SET_FLAG = 0;
+    FSCONFIG_SET_STRING = 1;
+    FSCONFIG_CMD_CREATE = 6;
+    MOUNT_ATTR_RDONLY = 1;
+    MOUNT_ATTR_NOSUID = 2;
+    MOUNT_ATTR_NODEV = 4;
+    MOUNT_ATTR_NOEXEC = 8;
+    MOVE_MOUNT_F_EMPTY_PATH = 4;
+    OPEN_TREE_CLONE = 1;
+    OPEN_TREE_CLOEXEC = 524288;
+}
+# Clone or open a mount as an fd. agnos has no mount fds.
+fn sys_open_tree(dfd, path, flags): i64 { return 0 - 38; }
+# Move or attach a mount. agnos has no mount fds.
+fn sys_move_mount(from_dfd, from_path, to_dfd, to_path, flags): i64 { return 0 - 38; }
+# Open a filesystem context. agnos has no filesystem contexts.
+fn sys_fsopen(fsname, flags): i64 { return 0 - 38; }
+# Configure a filesystem context. agnos has no filesystem contexts.
+fn sys_fsconfig(fd, cmd, key, value, aux): i64 { return 0 - 38; }
+# Make a detached mount of a filesystem context. agnos has no filesystem contexts.
+fn sys_fsmount(fd, flags, attr_flags): i64 { return 0 - 38; }
+
 # Read directory entries from `dir_fd` into `buf` (cap `bufsize`),
 # packed AgnosDirent records. Returns bytes written, 0 at end, or -1.
 fn sys_getdents(dir_fd, buf, bufsize): i64 { return syscall(SYS_GETDENTS, dir_fd, buf, bufsize); }
