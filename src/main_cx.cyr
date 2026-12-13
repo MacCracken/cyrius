@@ -254,14 +254,15 @@ _codebuf_cap = 3145728;
 # computed an address near NULL and SIGSEGV'd the compiler the moment cx tried to
 # record a fn-pointer fixup — which is why cx's ELOAD_FN_ADDR was a return-0 stub
 # and `&fn` silently produced 0. cx's own writers (RECFIX / ECALLFIX / the closure
-# fixup in backend/cx/emit.cyr) all hardcode `S + 0x150B000`, so point the shared
-# base at the SAME table; the two addressing schemes must not diverge.
+# fixup in backend/cx/emit.cyr) then hardcoded `S + 0x150B000`, so the shared base points at the
+# SAME table; since 6.7.20 they and the FIXUP walk below read _fixup_base, so the offset is
+# written once, here.
 # ⛔ 6.6.20 — and `_fixup_cap` stays 0, so they never do. v6.5.13 also set it to 1048576
 # ("matches ECALLFIX's guard"), which ARMED GFCNT's grow: at that count it moved the shared
 # _fixup_base to an alloc'd copy while every cx writer and the FIXUP walk below kept using
 # S + 0x150B000. Each writer refuses at fc >= 1048576 right after, so nothing reached the copy
 # — a latent split, not a live one. The table is fixed (cx_fixup_tbl in main.cyr's map) and
-# the writers' refusal is its cap. tests/gates/memory/heapmap.sh. CHANGELOG [6.6.20]
+# the writers' refusal is its cap. tests/gates/memory/heapmap.sh. CHANGELOG [6.6.20] [6.7.20]
 _fixup_base = S + 0x150B000;
 
 # Read input (256KB, v3.4.19 — see src/main.cyr for rationale)
@@ -445,7 +446,7 @@ if (_syntax_only == 1) {
 var cx_undef = 0;
 var ufi = 0;
 while (ufi < GFCNT(S)) {
-    var ufaddr = S + 0x150B000 + ufi * 16;
+    var ufaddr = _fixup_base + ufi * 16;
     var uraw = L64(ufaddr + 8);
     var uft = uraw >> 56;
     var uidx = uraw & 0x00FFFFFFFFFFFFFF;
@@ -496,7 +497,7 @@ if (_had_error == 1) {
 var fcnt = GFCNT(S);
 var fi = 0;
 while (fi < fcnt) {
-    var faddr = S + 0x150B000 + fi * 16;   # cx arc B: fixup table base — MUST match the writers (RECFIX / ECALLFIX / closure-fixup in backend/cx/emit.cyr all write 0x150B000). Was 0x1A0000 (a refactor miss) → var + forward-call fixups were written but never read, so every global var / forward call collided at the placeholder addr 0.
+    var faddr = _fixup_base + fi * 16;   # the table every writer records into (RECFIX / ECALLFIX / ESADDR / the closure fixup, backend/cx/emit.cyr). A literal here once drifted to 0x1A0000 (a refactor miss): var + forward-call fixups were written but never read, so every global var / forward call collided at the placeholder addr 0.
     var coff = L64(faddr);
     var raw = L64(faddr + 8);
     var ftype = raw >> 56;
