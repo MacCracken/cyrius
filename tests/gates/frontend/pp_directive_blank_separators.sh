@@ -78,6 +78,8 @@
 #   both compiled arms draw). 1553be2f's (the lane before the included-#ifplat arms) → f1, f2,
 #   f3, e9, e10 and g FAIL; f2 / f3 there are the false "#else without a matching #if"; 43445323's
 #   → s7 and e11.
+#   6.7.20: a2e6a3628's compiler (ISENDIF / ISENDPLAT still bounded with `>=`) → h1, h2 (the false "no
+#   matching #endif" at the block a last-line #endif / #endplat closes); h3 and the h4 control stay green.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -235,8 +237,33 @@ else
     fail=$((fail+1))
 fi
 
+# 6.7.20 — a block's `#endif` / `#endplat` may be the input's LAST bytes, with no newline after it. ISENDIF and
+# ISENDPLAT bounded the name with `>=`, so there it was not a directive, and the block it closed was refused as
+# unclosed. Rows h1 / h2 (the main source) must compile silently with the arm selected; h3 is an included file
+# ending the same way (the RESUME marker follows it there, so it always closed); h4 is the control — an `#else`
+# as the last bytes still leaves its block open.
+# h_row <name> <exit>: $D/<name>.cyr is written by the caller (printf, so no newline is added at the end).
+h_row() {
+    build_run "$1"
+    if [ "$rc" -eq 0 ] && [ "$got" = "$2" ] && [ ! -s "$D/$1.err" ]; then
+        printf '  ok: row %s — a last-line directive with no newline closes its block (exit %s)\n' "$1" "$got"
+        pass=$((pass+1))
+    else
+        printf '  FAIL: row %s — rc %s exit %s (want 0 / %s, silent), stderr: %s\n' "$1" "$rc" "$got" "$2" "$(head -1 "$D/$1.err" | cut -c1-90)"
+        fail=$((fail+1))
+    fi
+}
+printf 'var r = 3;\n#ifdef CYRIUS_ARCH_X86\nr = r + 4;\n#else\nr = 99;\n#endif\nsyscall(60, r);\n#ifdef NOPE\nr = 1;\n#endif' > "$D/h1.cyr"
+h_row h1 7
+printf 'var r = 3;\n#ifplat x86\nr = r + 5;\n#endplat\nsyscall(60, r);\n#ifplat aarch64\nr = 1;\n#endplat' > "$D/h2.cyr"
+h_row h2 8
+printf 'var q = 2;\n#ifdef NOPE\nq = 1;\n#endif' > "$D/h3inc.cyr"
+printf 'include "h3inc.cyr"\nsyscall(60, q + 7);\n' > "$D/h3.cyr"
+h_row h3 9
+err_row h4 'var r = 5;\n#ifdef NOPE\nr = 4;\n#else' 'error:<source>:2:1: this #if / #ifdef / #ifndef / #ifplat has no matching #endif'
+
 if [ "$fail" -gt 0 ]; then
     printf 'FAIL: pp-directive-blank-separators — %s of %s rows failed\n' "$fail" "$((pass+fail))"
     exit 1
 fi
-printf 'PASS: pp-directive-blank-separators — %s/%s rows green (17 separator shapes vs their single-space twins, 3 included #ifplat blocks vs their #ifdef twins, 11 stray/unclosed refusals, 1 balanced guard)\n' "$pass" "$pass"
+printf 'PASS: pp-directive-blank-separators — %s/%s rows green (17 separator shapes vs their single-space twins, 3 included #ifplat blocks vs their #ifdef twins, 12 stray/unclosed refusals, 1 balanced guard, 3 last-line #endif / #endplat with no newline)\n' "$pass" "$pass"
