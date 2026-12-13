@@ -215,6 +215,8 @@ fn _PEXPR_IMPL(S): i64 {
 # f64 / f32 slot (_IFS_CHECK). kind 5 (6.6.11) is kind 1 for the f32 arms: EMIT_F32_BINOP takes
 # the right operand's LOW 32 BITS, so an f64 literal (`x * 2.0` → 0) or an integer is silently
 # reinterpreted. Warn-only, the same ADR-002 posture as kind 1. CHANGELOG [6.6.11]
+# kind 6 (6.7.20) is a truth test of a float (wide.cyr `_flt_truth`, at every `_w128_truth` site: -0.0 is true).
+# Warn-only. CHANGELOG [6.7.20]
 fn _FLT_TYPE_WARN(S, kind): i64 {
     if (_TYPE_CHECK_ENABLED() != 1) { return 0; }
     if (_panic == 1) { return 0; }   # 6.7.16: the statement has its error; its operands' types are that error's cascade
