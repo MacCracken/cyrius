@@ -488,7 +488,7 @@ fn _dt_names(S, rsv): i64 {
     _dtn2 = _dt_name_at(S, rsv);
     if (PEEKT(S) != 31) { return 2; }
     _dtn3 = _dt_name_at(S, rsv);
-    _dt_more(S);
+    _dt_more(S, rsv);
     return 3;
 }
 # One of them: the `,` stepped, the name read (its offset), checked and stepped, its annotation stepped.
@@ -507,9 +507,11 @@ fn _dt_name_at(S, rsv): i64 {
 # (an undefined name takes no panic latch) — in a fn, both top-level zones, a for-init. Refused once, at the fourth
 # name: "a multi-value destructure binds 2 or 3 names - a call returns at most 3 values"; every further `, NAME [: T]`
 # is stepped and the destructure reads on (its three names declared, its call judged). A statement with no `=` (`var
-# a, b, c, d;`) is stepped silently: it reports what `var a, b;` reports. Cursor past the third name; 1 = stepped.
-# CHANGELOG [6.7.20]
-fn _dt_more(S): i64 {
+# a, b, c, d;`) is stepped silently: it reports what `var a, b;` reports. Each stepped name is entered as a refused
+# declaration's (`_dl_var_refd_add`, as `_usl_top` enters its name) so its uses stand down — `return a + d;` added
+# "undefined variable 'd'" — by the registering parse only (`rsv` 1; the zone's replay passes 0). Cursor past the
+# third name; 1 = stepped. CHANGELOG [6.7.20]
+fn _dt_more(S, rsv): i64 {
     if (PEEKT(S) != 31) { return 0; }
     var k = GTI(S) + 1;
     if (TOKTYP(S, k) != 2) { return 0; }
@@ -521,6 +523,7 @@ fn _dt_more(S): i64 {
     }
     while (PEEKT(S) == 31) {
         if (TOKTYP(S, GTI(S) + 1) != 2) { return 1; }
+        if (rsv == 1) { _dl_var_refd_add(S, TOKVAL(S, GTI(S) + 1)); }
         STI(S, GTI(S) + 2);
         if (PEEKT(S) == 49) { STI(S, _dt_ann_end(S, GTI(S))); }
     }

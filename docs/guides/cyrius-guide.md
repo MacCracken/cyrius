@@ -4312,8 +4312,9 @@ var hi, lo, bexp = dd_pow10(k);
 #                                     # destructure's names take no type annotation: 'a'", once (6.7.17; it was
 #                                     # "expected '=', got ','" + "undefined variable 'b'" at each use of b)
 #   var a, b, c, d = f();             # "a multi-value destructure binds 2 or 3 names - a call returns at most 3
-#                                     # values", once, at d (6.7.20; it was "expected '=', got ','" + "undefined
-#                                     # variable 'd'"), as `a, b, c, d = f();` is refused
+#                                     # values", once, at d — a use of d stands down (6.7.20; it was "expected '=',
+#                                     # got ','" + "undefined variable 'd'" at each use of d), as `a, b, c, d =
+#                                     # f();` is refused
 #   var q, r, z = dm(17, 5);          # `dm` is undeclared, but every `return` is `(a, b)` and its
 #                                     # body is left only through them: it returns 2 values, and
 #                                     # the count is checked as a declared one is (6.7.11)

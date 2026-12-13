@@ -74,6 +74,14 @@
 #           fifth name, an annotated fourth, both top-level zones, a for-init; no `=` is what `var a, b;` says; the next
 #           statement's errors its own; --syntax-only says it. MUTATION (2026-12-13): the compiler before (6a58bd094) ->
 #           RED dm_local dm_five dm_ann dm_zone dm_top dm_for dm_noeq on every leg, dm_two, dm_so (dm_ctl green).
+#           6.7.20 pdecl review: and its USES stand down — the stepped names are entered as a refused declaration's
+#           (`_dt_more` -> `_dl_var_refd_add`, the registering parse only), so `return a + d;` is not "undefined
+#           variable 'd'" too: dm_use / dm_use5 (a fifth name) in a fn, dm_zuse (the zone: a later global's
+#           initialiser and a fn read the fourth name), dm_tuse (after the first statement), dm_foruse (the for-init's
+#           condition and body), dm_nuse (no `=`: `var a, b, c;` declares c, so d's use was the one cascade) — one line
+#           each on every leg; dm_scope: another fn's `d` is still undefined (the stand-down is the refusing fn's).
+#           MUTATION (2026-12-13): `_dt_more` without the `_dl_var_refd_add` call (the lane's 7755d59a3) -> RED dm_use
+#           dm_use5 dm_zuse dm_tuse dm_foruse dm_nuse on every leg (dm_scope green).
 #   axis 6  6.7.13 — `callptr(fp, ..)` is a call (issues/archived/2026-10-13-destructure-of-callptr-refused.md): `var c, d =
 #           callptr(fp, 5);` was refused "needs a call on the right-hand side" where `fncall1(fp, 5)` destructures.
 #           Accepted in a fn (the repro verbatim, 22), as an assignment and a for step, in both top-level zones;
@@ -586,8 +594,19 @@ rows=$((rows + 1))
 "$CC" --syntax-only < "$T/dm_local.cyr" > /dev/null 2> "$T/dm_local.so" || true
 check "dm_local: --syntax-only names it, once" 1 "$(grep -c "^error.*$DM12" "$T/dm_local.so")"
 runs7 dm_ctl "${TH9}${TWO8}fn t(): i64 { var a, b, c = three(4); var x, y = two(1); return a + b + c + x + y; }\nsyscall(60, t());\n" 15
+refused7 dm_use "${TH9}fn t(): i64 { var a, b, c, d = three(1); return a + d; }\nsyscall(60, t());\n" "2:28: $DM12"
+refused7 dm_use5 "${TH9}fn t(): i64 { var a, b, c, d, e = three(1); return d + e; }\nsyscall(60, t());\n" "2:28: $DM12"
+refused7 dm_zuse "${TH9}var a, b, c, d = three(1);\nvar h = d + 1;\nfn m(): i64 { return a + d + h; }\nsyscall(60, m());\n" "2:14: $DM12"
+refused7 dm_tuse "${TH9}syscall(1, 1, \"\", 0);\nvar a, b, c, d = three(1);\nsyscall(60, a + d);\n" "3:14: $DM12"
+refused7 dm_foruse "${TH9}fn t(): i64 { var s = 0; for (var a, b, c, d = three(1); a < d; a = a + 1) { s = s + d; } return s; }\nsyscall(60, t());\n" "2:44: $DM12"
+refused7 dm_nuse "fn t(): i64 { var a, b, c, d; return a + d; }\nsyscall(60, t());\n" "1:29: expected '=', got ';'"
+rows=$((rows + 1))
+printf "${TH9}fn t(): i64 { var a, b, c, d = three(1); return a; }\nfn u(): i64 { return d; }\nsyscall(60, t() + u());\n" > "$T/dm_scope.cyr"
+"$CC" < "$T/dm_scope.cyr" > "$T/dm_scope.bin" 2> "$T/dm_scope.err" || true   # refused (rc 1): bash -eo pipefail
+check "dm_scope: the refusal, then u's 'd' undefined (the stand-down is t's)" "2:28|3:22" \
+    "$(grep '^error' "$T/dm_scope.err" | sed -n 's/^error:<source>:\([0-9]*:[0-9]*\): .*/\1/p' | tr '\n' '|' | sed 's/|$//')"
 
-if [ "$rows" -lt 207 ]; then echo "FAIL: destructure_one_value_refused: only $rows rows ran (floor 207)"; exit 1; fi
+if [ "$rows" -lt 214 ]; then echo "FAIL: destructure_one_value_refused: only $rows rows ran (floor 214)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: destructure_one_value_refused: $fails check(s) failed"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: destructure_one_value_refused - $skips leg(s) of axis 7 could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: destructure_one_value_refused ($rows rows)"
