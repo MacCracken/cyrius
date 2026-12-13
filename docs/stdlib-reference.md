@@ -801,9 +801,10 @@ The single public include point for syscalls; it delegates to a per-target peer
 (`syscalls_x86_64_linux` / `syscalls_aarch64_linux` / `syscalls_macos` /
 `syscalls_windows` / `syscalls_x86_64_agnos`, the last two **standalone**) plus
 the shared `syscalls_linux_common` (which the macOS peer also includes). Never include a peer
-directly. On x86_64 Linux at 6.7.9 that resolves to **135 `SYS_*` number constants + 120 `sys_*`
-wrappers** (23 wrappers in the x86_64 peer, 97 in linux_common) — re-derive with
-`grep -cE '^fn sys_' lib/syscalls_x86_64_linux.cyr lib/syscalls_linux_common.cyr`. The peer files
+directly. On x86_64 Linux at 6.7.20 that resolves to **142 `SYS_*` number constants + 127 `sys_*`
+wrappers** (23 wrappers in the x86_64 peer, 104 in linux_common) — re-derive with
+`grep -cE '^fn sys_' lib/syscalls_x86_64_linux.cyr lib/syscalls_linux_common.cyr` and
+`grep -cE '^\s*SYS_[A-Z0-9_]+\s*=' lib/syscalls_x86_64_linux.cyr`. The peer files
 are the signature reference for the wrappers not listed here (`cyrdoc <peer>` renders them).
 
 Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sys_execve`, `sys_pipe`, `sys_waitpid`, `sys_kill`, `sys_mount`, `sys_mkdir`, `sys_rmdir`, `sys_chdir` (v6.5.7), `sys_fchdir` / `sys_dup` (6.7.20), `sys_sigprocmask`, `sys_signalfd`, `sys_epoll_create`, `sys_epoll_ctl`, `sys_epoll_wait`, `sys_timerfd_create`, `sys_fchownat`.
