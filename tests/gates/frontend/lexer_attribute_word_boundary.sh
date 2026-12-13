@@ -841,6 +841,15 @@ if [ -x "$D/cyrius_api_surface" ] || build_tool cyrius_api_surface; then
         ( cd "$D" && env ${3:-X_=1} CYRIUS_DCE_VERBOSE=1 "$CC" < "$1.cyr" > /dev/null 2> "$1.dce" ) || true
         sed -n 's/^  dead: \([A-Za-z0-9_]*\)$/\1/p' "$D/$1.dce" | sort | paste -sd' ' -
     }
+    # fsyms <name> <printf-fmt>: every fn the compiler emitted (its CYRIUS_SYMS dump, written after an error
+    # too) — the oracle for a fixture that does not compile: 6.7.20 prints no dead-code note after an error
+    # (dce_note_not_after_error.sh), so femit reads [] there. `$` names are the compiler's own.
+    fsyms() {
+        printf "$2" > "$D/$1.cyr"
+        rm -f "$D/$1.syms"
+        ( cd "$D" && CYRIUS_SYMS="$D/$1.syms" "$CC" < "$1.cyr" > /dev/null 2> "$1.dce" ) || true
+        awk 'NF == 2 && index($2, "$") == 0 { print $2 }' "$D/$1.syms" 2>/dev/null | sort | paste -sd' ' -
+    }
     faxis() {   # faxis <id> <label> <want> <got>
         if [ "$3" = "$4" ]; then printf '  ok: axis %s — %s (%s)\n' "$1" "$2" "$4"; pass=$((pass+1))
         else printf '  FAIL: axis %s — %s: want [%s], got [%s]\n' "$1" "$2" "$3" "$4"; fail=$((fail+1)); fi
@@ -849,7 +858,9 @@ if [ -x "$D/cyrius_api_surface" ] || build_tool cyrius_api_surface; then
     faxis F1 'same-line attributed fns are public surface' "$(femit F1 "$F1")" "$(fsnap F1 "$F1")"
     F2='fn f_before() { return 0; }\n#inline fn f_mid() {\n    return 1;\n}\nfn f_after() { return 2; }\nfn f_later(a) { return a; }\n'
     faxis F2 'a MULTI-LINE #inline fn no longer drops every later fn' "$(femit F2 "$F2")" "$(fsnap F2 "$F2")"
-    F3='fn f_before() { return 0; }\n#naked fn f_nk() {\n    return 1;\n}\n#deprecated("x") fn f_dep(a) {\n    return a;\n}\nfn f_after() { return 2; }\n'
+    # 6.7.20: f_nk's body is an `asm` block (iretq). It was `return 1;`, refused in a #naked fn ("body must end
+    # in asm"), so F3 read the dead list a FAILED compile printed — none since 6.7.20.
+    F3='fn f_before() { return 0; }\n#naked fn f_nk() {\n    asm { 0x48; 0xCF; }\n}\n#deprecated("x") fn f_dep(a) {\n    return a;\n}\nfn f_after() { return 2; }\n'
     faxis F3 'multi-line #naked and #deprecated("x") fns, then a later fn' "$(femit F3 "$F3")" "$(fsnap F3 "$F3")"
     # 6.6.11: the compiler is the oracle here too. Until 6.6.11 the dead list never named the
     # fn AFTER an async fn: `_async_emit_constructor` emitted a skip-jmp outside every fn's
@@ -876,7 +887,7 @@ if [ -x "$D/cyrius_api_surface" ] || build_tool cyrius_api_surface; then
     # list names exactly which. No VALID program tells the two walks apart (an attribute in a
     # derive body never compiles), so this keeps the tool in step on the input it can meet.
     F8='#derive(accessors)\nstruct gh {\n    a;\n    #assert 1 == 1, "x\n}\nfn ghost(q) { return q; }\n"\n}\nfn after_two(x) { return x; }\n'
-    F8E=$(femit F8 "$F8")
+    F8E=$(fsyms F8 "$F8")
     faxis F8 'an attribute line in a #derive body is code: the body closes where the compiler closes it' "$F8E" "$(fsnap F8 "$F8")"
     faxis F8b 'ANTI-VACUOUS: the compiler emits the accessors and after_two, and no ghost' "after_two gh_a gh_set_a" "$F8E"
     # F9 (6.7.11) — every word DERIVED from LEXATTRWORD's rows, in the three probe forms of
