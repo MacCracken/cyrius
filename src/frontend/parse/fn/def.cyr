@@ -185,8 +185,9 @@ fn _dep_decl_end(): i64 {
 # ⛔ 6.7.20 (D9, the user, 2026-12-12: "Warn + drop; --strict errors") — AN ATTRIBUTE NO FN TAKES IS REPORTED AT ITS
 # OWN TOKEN AND DROPPED. A fn attribute (#must_use #pure #io #alloc #naked #inline #regalloc, and `#deprecated` where
 # no top-level var / const takes it) belongs to the next fn with only statements between (6.6.17); a declaration of
-# another kind (var, const, struct, enum, union, trait, impl, use), the end of its block, of an impl body or of the
-# file coming first is "#X applies to a fn; it is followed by var 'X' (line N), so it is dropped" — an error under
+# another kind (var, const, struct, enum, union, trait, use; an impl only where it is refused — before the zone's
+# impl it is the first method's, as through 6.7.19), the end of its block, of an impl body or of the file coming
+# first is "#X applies to a fn; it is followed by var 'X' (line N), so it is dropped" — an error under
 # --strict (6.7.19's D6 flag). Through 6.7.19 the pending flag reached the next fn defined anywhere below: an
 # unrelated fn warned "#must_use result of 'f' is discarded" or "'f' is deprecated: <the var's message>", took
 # #inline silently or failed as #naked (issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). A
@@ -246,7 +247,8 @@ fn _attr_taken(): i64 {
     _attr_n = 0;
     return 0;
 }
-# A declaration that is not a fn: struct enum union trait impl use (var / const are the callers' own test).
+# A declaration that is not a fn: struct enum union trait impl use (var / const are the callers' own test). The zone
+# scan does not ask it at an impl: there the attribute is the first method's (`_tl_scan2_def`).
 fn _attr_decl_kind(t): i64 {
     if (t == 40 || t == 60 || t == 101 || t == 167) { return 1; }
     if (t == 77 || t == 74) { return 1; }
@@ -2082,7 +2084,7 @@ fn _tl_scan1_mode(S, t, objok): i64 {
     if (_TOK_IS_KERNEL(S) == 1) { _tl_kmode(S, 1); return 1; }
     if (t == 78) { _tl_kmode(S, 2); return 1; }
     if (t == 79) { if (objok == 1) { _tl_kmode(S, 3); return 1; } }
-    if (t == 77) { _pre_attr_drop(); _prescan_impl(S); return 1; }   # 6.7.20 (D9): not its first method's
+    if (t == 77) { _prescan_impl(S); return 1; }   # its first method's (`_tl_scan2_def`'s note)
     if (t == 167) { _pre_attr_drop(); _tl_trait1(S); return 1; }   # 6.7.0 (A1): recorded by `_tr_prepass`
     return 0;
 }
@@ -2257,7 +2259,9 @@ fn _tl_scan2_def(S, t, objok): i64 {
         _dep_decl_end();   # 6.7.20: its `#deprecated` was taken in pass 1
         return 1;
     }
-    if (t == 77) { _attr_decl2(S, 1); return _tl_impl2(S); }   # 6.7.16: its refusal ends at its `}`
+    # An attribute before an `impl` is its first method's, as through 6.7.19: D9's warn + drop is not decided for it
+    # (the 6.7.20 dprop review). CHANGELOG [6.7.20]
+    if (t == 77) { return _tl_impl2(S); }   # 6.7.16: its refusal ends at its `}`
     if (t == 167) { _attr_decl2(S, 1); _tl_trait2(S); return 1; }   # 6.7.0 (A1)
     if (t == 78) { _tl_skip_mode(S); return 1; }
     if (t == 79) { if (objok == 1) { _tl_skip_mode(S); return 1; } }

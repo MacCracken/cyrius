@@ -113,8 +113,8 @@ syscall(60, m());
 
 
 # ══ D. 6.7.20's D9 (the user, 2026-12-12: "Warn + drop; --strict errors") ═══════════════════════════════════════════
-# An attribute other than `#deprecated` before a var / const / struct / enum / union (and trait / impl / use, the
-# same rule for every declaration that is not a fn), `#deprecated` before any of them but a top-level var / const
+# An attribute other than `#deprecated` before a var / const / struct / enum / union (and trait / use, the same rule
+# for every declaration that is not a fn or an impl), `#deprecated` before any of them but a top-level var / const
 # (6.7.20's D2 takes those), any attribute inside a fn body, and one left at the end of its block, of an impl body or
 # of the file: a WARNING at the attribute — "#X applies to a fn; it is followed by var 'V' (line N), so it is
 # dropped" — and no fn takes it; under --strict the same report is an ERROR (no binary).
@@ -126,7 +126,10 @@ syscall(60, m());
 # failed the build naming the next fn ("return is not allowed in a #naked fn"), `#pure` / `#io` / `#alloc` marked
 # it — before a var, a const, a struct, an enum and a union alike; in a fn body (a closure's too), at a top-level
 # block's end and an impl body's end (there: a trait default the impl inherits); and in pass 1's walk, so a
-# `#pure` caller ABOVE the next fn warned too. An attribute before an `impl` marked its FIRST method only.
+# `#pure` caller ABOVE the next fn warned too. An attribute before an `impl` marked its FIRST method only — and still
+# does: 6.7.20's first cut reported and dropped it, which changed what a compiling program does (a `#naked` /
+# `#inline` / `#regalloc` method's code, `#must_use` / `#deprecated` / `#pure` / `#io` / `#alloc` on it); whether it
+# should is the user's call (the dprop review), so the impl rows pin the 6.7.19 behaviour.
 #
 # ⭐ THE FIX (src/frontend/parse/fn/def.cyr): pass 2 records each armed attribute's token (`_attr_rec`, `_tl_arm2`,
 # `_tl_dep_arm`); the zone scan's declarations (`_attr_decl2`), PARSE_PROG's var / const / declaration at the
@@ -145,14 +148,15 @@ syscall(60, m());
 #      lines only (the positive rows: an attribute over a statement is still the next fn's);
 #   3. (zone) --strict: rc != 0, no binary, each D9 line an `error:` with "--strict refuses an attribute no fn takes"
 #      and its excerpt;
-# and on x86 the program runs (exit 0). Fixtures: zone (every attribute x every declaration kind, generated), late
+# and on x86 the program runs (exit 0). Fixtures: zone (every attribute x every declaration kind but impl), late
 # (after the first statement, through a generic instance's statement), body (fn, closure, generic and #inline bodies,
-# a block's end), blocks (top-level blocks, pass 1's forward calls), impl (before it, its body's end), eof, pass1 (each
+# a block's end), blocks (top-level blocks, pass 1's forward calls), impl (before it: the first method's, both passes;
+# its body's end), eof, pass1 (each
 # declaration kind, an impl body's end and a late var / const directly before a fn early() calls ahead of it); plus
 # the filed repro verbatim, and (x86) an impl member that is not a fn and a late struct, whose own refusals stand.
 #
 # MUTATION LEDGER (6.7.20, measured: a scratch copy of the tree with ONE edit, its compilers rebuilt by this gate):
-#   a. `_attr_decl2` returns at once (the zone's declarations, an impl member)  -> 31 red (zone, zone --strict, impl,
+#   a. `_attr_decl2` returns at once (the zone's declarations, an impl member)  -> 25 red (zone, zone --strict,
 #        pass1, the filed repro, refused)
 #   b. `_attr_stmt` returns at once (PARSE_PROG's var / const / declaration)      -> 19 red (late, blocks, pass1, refused)
 #   c. `_attr_end` returns at once (a block's and the file's end)                -> 12 red (blocks, eof)
@@ -166,7 +170,9 @@ syscall(60, m());
 #   j. `_pss_attr` without its var / const / `}` drop                            -> 6 red (blocks)
 #   k. the tail walk without its declaration arm; n. `_impl_member_bad` (pass 1) without its drop -> 1 red each
 #        (refused)
-#   l1 / l2 / l3. the zone's impl / trait / use without the drop                 -> 12 (zone) / 6 (pass1) / 18 red
+#   l1. the zone's impl DROPS its attribute (6.7.20's first cut; both passes)  -> 12 red (impl, pass1: the first
+#        method unmarked, the D9 line at the impl)
+#   l2 / l3. the zone's trait / use without the drop                              -> 6 (pass1) / 18 red
 #   m. `_prescan_impl_body` without its end drop                                 -> 12 red (impl, pass1)
 
 "$CC" < src/main.cyr > "$T/x86" 2> "$T/eb" || { echo "FAIL attribute_lands_on_its_item: could not build src/main.cyr"; sed -n 1,3p "$T/eb"; exit 1; }
@@ -199,7 +205,7 @@ gen_zone() {
     : > "$2"
     ln=8; i=0; ms=""
     for a in must_use pure io alloc naked inline regalloc deprecated; do
-        for d in var const struct enum union trait impl use; do
+        for d in var const struct enum union trait use; do
             i=$((i + 1))
             case $d in
                 var) dl="var V$i = $i;"; it="var 'V$i'" ;;
@@ -208,7 +214,6 @@ gen_zone() {
                 enum) dl="enum E$i { E${i}_A = 1; }"; it="enum 'E$i'" ;;
                 union) dl="union U$i { a; b; }"; it="union 'U$i'" ;;
                 trait) dl="trait T$i { fn t$i(self): i64; }"; it="trait 'T$i'" ;;
-                impl) dl="impl P { fn m$i(self): i64 { return $i; } }"; it="impl 'P'"; ms="$ms p.m$i();" ;;
                 use) dl="use mm.f$i;"; it="use 'mm.f$i'" ;;
             esac
             ap="applies to a fn"; al="#$a"
@@ -254,7 +259,7 @@ d9() {
 
 gen_zone "$T/fx/zone.cyr" "$T/fx/zone.want"
 nz=$(wc -l < "$T/fx/zone.want")
-if [ "$nz" -lt 62 ]; then echo "  FAIL: D9 zone: the generated want holds $nz lines, floor 62"; fail=$((fail + 1)); fi
+if [ "$nz" -lt 54 ]; then echo "  FAIL: D9 zone: the generated want holds $nz lines, floor 54"; fail=$((fail + 1)); fi
 d9 zone
 # 3. --strict: the zone's every report an error at its attribute (with its excerpt), and no binary.
 sed -e 's/^warning:/error:/' -e 's/, so it is dropped$/, and --strict refuses an attribute no fn takes/' "$T/fx/zone.want" > "$T/fx/zone.strict"
@@ -432,15 +437,28 @@ EOF
 d9 blocks
 
 cat > "$T/fx/impl.cyr" <<'EOF'
-# An `impl` is a declaration: an attribute before it is reported, as one before its body's `}` (which reached the next
-# fn, or a trait default the impl inherits) — never the impl's first method.
+# An attribute before an `impl` is its FIRST method's, as through 6.7.19 (6.7.20's D9 is not decided for it: the
+# dprop review), in pass 2 and in pass 1's walk (early() calls the methods ahead of their definitions); one before an
+# impl body's `}` is reported (it reached the next fn, or a trait default the impl inherits).
 include "lib/syscalls.cyr"
 struct P { x; }
 trait Tr { fn r(self): i64; fn d(self): i64 { return 7; } }
-#must_use   #W
+#pure
+fn early(p: *P): i64 { return p.a1() + p.a2() + p.k1() + p.k2() + nextfn(); }
+#must_use
 impl Tr for P {
     fn r(self): i64 { return 1; }
     #deprecated("end")   #W
+}
+#io
+impl P {
+    fn a1(self): i64 { return 2; }
+    fn a2(self): i64 { return 3; }
+}
+#deprecated("the first method's")
+impl P {
+    fn k1(self): i64 { return 4; }
+    fn k2(self): i64 { return 5; }
 }
 impl P {
     fn m(self): i64 { return 2; }
@@ -449,13 +467,16 @@ impl P {
 fn nextfn(): i64 { return 1; }
 #pure
 fn c(p: *P): i64 { return p.m() + p.r() + nextfn(); }
-fn main(): i64 { var p = P { 1 }; p.r(); p.d(); p.m(); nextfn(); return c(&p) + p.d() - 11; }
+fn main(): i64 { var p = P { 1 }; p.r(); p.d(); p.m(); nextfn(); return c(&p) + p.d() + early(&p) + p.k1() - 30; }
 syscall(60, main());
 EOF
 cat > "$T/fx/impl.want" <<'EOF'
-warning:<source>:6:1: #must_use applies to a fn; it is followed by impl 'Tr' (line 7), so it is dropped
-warning:<source>:9:5: #deprecated applies to a fn or a top-level var / const; it is followed by the end of the impl body (line 10), so it is dropped
-warning:<source>:13:5: #io applies to a fn; it is followed by the end of the impl body (line 14), so it is dropped
+warning:<source>:8:38: #pure fn calls #io fn 'P.a1'
+warning:<source>:8:51: 'P.k1' is deprecated: the first method's
+warning:<source>:12:5: #deprecated applies to a fn or a top-level var / const; it is followed by the end of the impl body (line 13), so it is dropped
+warning:<source>:26:5: #io applies to a fn; it is followed by the end of the impl body (line 27), so it is dropped
+warning:<source>:31:40: #must_use result of 'P.r' is discarded
+warning:<source>:31:103: 'P.k1' is deprecated: the first method's
 EOF
 d9 impl
 
@@ -478,7 +499,7 @@ d9 eof
 cat > "$T/fx/pass1.cyr" <<'EOF'
 # Pass 1 drops what pass 2 reports: each attribute below meets a declaration, a block's end or an impl body's end
 # before the fn after it, and early() calls each of those fns BEFORE its definition — a pass-1 leak is a `#pure` or a
-# deprecation report at early()'s line.
+# deprecation report at early()'s line. One before an `impl` is its first method's (m7, n7), not p7's / q7's.
 include "lib/syscalls.cyr"
 struct P { x; }
 #pure
@@ -507,10 +528,10 @@ fn p6(): i64 { return 6; }
 #deprecated("q6")   #W
 trait T7 { fn t7(self): i64; }
 fn q6(): i64 { return 6; }
-#alloc   #W
+#alloc
 impl P { fn m7(self): i64 { return 7; } }
 fn p7(): i64 { return 7; }
-#deprecated("q7")   #W
+#deprecated("q7")
 impl P { fn n7(self): i64 { return 7; } }
 fn q7(): i64 { return 7; }
 #io   #W
@@ -543,8 +564,6 @@ warning:<source>:20:1: #alloc applies to a fn; it is followed by union 'U4' (lin
 warning:<source>:23:1: #io applies to a fn; it is followed by enum 'E5' (line 24), so it is dropped
 warning:<source>:26:1: #io applies to a fn; it is followed by trait 'T6' (line 27), so it is dropped
 warning:<source>:29:1: #deprecated applies to a fn or a top-level var / const; it is followed by trait 'T7' (line 30), so it is dropped
-warning:<source>:32:1: #alloc applies to a fn; it is followed by impl 'P' (line 33), so it is dropped
-warning:<source>:35:1: #deprecated applies to a fn or a top-level var / const; it is followed by impl 'P' (line 36), so it is dropped
 warning:<source>:38:1: #io applies to a fn; it is followed by use 'mm.f8' (line 39), so it is dropped
 warning:<source>:41:1: #deprecated applies to a fn or a top-level var / const; it is followed by use 'mm.g8' (line 42), so it is dropped
 warning:<source>:46:5: #io applies to a fn; it is followed by the end of the impl body (line 47), so it is dropped
