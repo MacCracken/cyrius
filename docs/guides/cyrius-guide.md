@@ -11027,7 +11027,9 @@ import { setup } from "./util";
 ```
 
 `export type` declarations and `import type` statements are dropped entirely
-since they have no runtime meaning.
+since they have no runtime meaning. Every interface and type alias the module declares is
+pruned, however many there are — before 6.7.20 only the first 512 were recorded, so a 513th
+named in `export { … }` reached the JS and the module failed to load. See CHANGELOG [6.7.20].
 
 ### String / Template Literals
 

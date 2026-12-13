@@ -20,12 +20,18 @@
 #       stays 1 GiB). Output of exactly 4,194,304 bytes -> rc 0, whole (R2a); 4,194,305 -> rc 1,
 #       nothing on stdout, the message naming 4194304 — so the JS cap IS `_output_cap`, no literal
 #       of its own (R2b). One GiB of output is not a gate's to make (a 1 GiB RSS and ~10 s).
+#   R3  (met with it) the type-only names pruned from `export { }` lived in a fixed 512-slot table
+#       and the 513th was never recorded: 513 interfaces then `export { T512, x }` emitted
+#       `export { T512, x };` and node refused the module ("Export 'T512' is not defined"). The
+#       table is alloc()'d to the count; 600 declarations (interface / type alias / export
+#       interface) and two exports naming them -> exactly `const x = 1;` + `export { x };`.
 #
 # MUTATION LEDGER (6.7.20, each a scratch copy of src/ + this gate, build/cycc rebuilt from it):
 #   M1  `_ej` back to `if (_js_len >= 2097152) { return 0; }`            -> RED R1, R2a
 #   M2  TS_JS_EMIT's `if (_js_full == 1)` refusal deleted                -> RED R2b (rc 0, 4 MiB out)
 #   M3  `_ej`'s test `>` (one byte past the cap stored)                 -> RED R2b (rc 0, cap + 1)
 #   M4  `_js_cap = 1073741824;` (a literal, not `_output_cap`)           -> RED R2b
+#   M5  the type-name count clamped to 512 again                         -> RED R3
 #   Real tree -> GREEN.
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -119,6 +125,27 @@ else
         fi
         rm -f "$T"/r2?.ts "$T"/r2?.js
     fi
+fi
+
+# ── R3 — every type-only name is pruned from `export { }`, however many the module declares ─
+# 600 declarations (interface / type alias / export interface, in turn), then a named export
+# mixing them with a value and one naming only types: the JS is the value and its export.
+i=0
+while [ $i -lt 600 ]; do
+    case $((i % 3)) in
+        0) printf 'interface T%d { a: number; }\n' $i ;;
+        1) printf 'type T%d = number;\n' $i ;;
+        2) printf 'export interface T%d { b: string; }\n' $i ;;
+    esac
+    i=$((i + 1))
+done > "$T/r3.ts"
+printf 'const x = 1;\nexport { T0, T1, T2, T511, T512, T513, T599, x };\nexport { T598, T599 };\n' >> "$T/r3.ts"
+printf 'const x = 1;\nexport { x };\n' > "$T/r3.want"
+_emit "$CC" "$T/r3.ts" r3
+if [ "$_rc" = 0 ] && cmp -s "$T/r3.want" "$T/r3.js"; then
+    _ok "R3 — 600 type declarations: every type name pruned from both exports, 'export { x };' left"
+else
+    _bad "R3 — 600 type declarations: rc $_rc, JS '$(tr '\n' '|' < "$T/r3.js")' (want rc 0, 'const x = 1;|export { x };|')"
 fi
 
 if [ "$fail" = 0 ]; then echo "PASS $G"; exit 0; fi

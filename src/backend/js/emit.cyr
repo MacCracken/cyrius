@@ -42,8 +42,11 @@ var _js_omit_semi = 0;
 var _jsx_pragma[64];
 var _jsx_pragma_len = 0;
 var _jsx_prelude = 1;
-# Type-only names (interfaces + type aliases) to prune from `export {}`.
-var _type_spans[512];          # up to 512 packed name-spans
+# Type-only names (interfaces + type aliases) to prune from `export {}`: one packed name-span
+# per top-level declaration, in a table alloc()'d to the count. A fixed 512-slot table stood
+# here and the 513th name was never recorded, so `export { T512 }` reached the JS and the
+# module failed to load ("Export 'T512' is not defined"). CHANGELOG [6.7.20]
+var _type_spans = 0;
 var _type_count = 0;
 
 fn _ej(b): i64 {
@@ -168,7 +171,7 @@ fn _span_eq(src, a, b): i64 {
 fn _is_type_name(src, span): i64 {
     var i = 0;
     while (i < _type_count) {
-        if (_span_eq(src, span, load64(&_type_spans + i * 8)) == 1) { return 1; }
+        if (_span_eq(src, span, load64(_type_spans + i * 8)) == 1) { return 1; }
         i = i + 1;
     }
     return 0;
@@ -803,35 +806,55 @@ fn _ej_import_specs(ts_base, src, off): i64 {
 # Setup + entry
 # ================================================================
 
-# Collect interface + type-alias names (incl. exported ones) so named
-# exports can drop type-only specifiers.
-fn _collect_type_names(ts_base, src, root): i64 {
-    _type_count = 0;
-    var off = TS_AST_PAYLOAD(ts_base, root, 0);
-    if (off <= 0) { return 0; }
+# The name-span a top-level statement declares as a type (an interface or a type alias,
+# exported or not), or -1.
+fn _type_name_of(ts_base, c): i64 {
+    var k = TS_AST_KIND(ts_base, c);
+    if (k == TS_AST_DECL_INTERFACE || k == TS_AST_DECL_TYPE_ALIAS) {
+        return TS_AST_PAYLOAD(ts_base, c, 0);
+    }
+    if (k == TS_AST_EXPORT && TS_AST_PAYLOAD(ts_base, c, 3) == 0) {
+        var d = TS_AST_PAYLOAD(ts_base, c, 0);
+        var dk = TS_AST_KIND(ts_base, d);
+        if (dk == TS_AST_DECL_INTERFACE || dk == TS_AST_DECL_TYPE_ALIAS) {
+            return TS_AST_PAYLOAD(ts_base, d, 0);
+        }
+    }
+    return 0 - 1;
+}
+
+# Walk the top-level list from `off`: count the type names, and store each in `tab` when
+# it is not 0. Returns the count.
+fn _type_names_walk(ts_base, off, tab): i64 {
     var nc = TS_AST_NODE_COUNT(ts_base);
+    var n = 0;
     var at = off;
     var c = TS_AST_CHILDREN_GET(ts_base, at);
     while (c != 0 - 1) {
-        if (c < 0 || c >= nc) { return 0; }
-        var k = TS_AST_KIND(ts_base, c);
-        var named = 0 - 1;
-        if (k == TS_AST_DECL_INTERFACE || k == TS_AST_DECL_TYPE_ALIAS) {
-            named = TS_AST_PAYLOAD(ts_base, c, 0);
-        } elif (k == TS_AST_EXPORT && TS_AST_PAYLOAD(ts_base, c, 3) == 0) {
-            var d = TS_AST_PAYLOAD(ts_base, c, 0);
-            var dk = TS_AST_KIND(ts_base, d);
-            if (dk == TS_AST_DECL_INTERFACE || dk == TS_AST_DECL_TYPE_ALIAS) {
-                named = TS_AST_PAYLOAD(ts_base, d, 0);
-            }
-        }
-        if (named >= 0 && _type_count < 512) {
-            store64(&_type_spans + _type_count * 8, named);
-            _type_count = _type_count + 1;
+        if (c < 0 || c >= nc) { return n; }
+        var named = _type_name_of(ts_base, c);
+        if (named >= 0) {
+            if (tab != 0) { store64(tab + n * 8, named); }
+            n = n + 1;
         }
         at = at + 1;
         c = TS_AST_CHILDREN_GET(ts_base, at);
     }
+    return n;
+}
+
+# Collect interface + type-alias names (incl. exported ones) so named
+# exports can drop type-only specifiers — every one: a counting walk sizes
+# the table. Non-zero when the table cannot be allocated.
+fn _collect_type_names(ts_base, src, root): i64 {
+    _type_count = 0;
+    var off = TS_AST_PAYLOAD(ts_base, root, 0);
+    if (off <= 0) { return 0; }
+    var n = _type_names_walk(ts_base, off, 0);
+    if (n == 0) { return 0; }
+    _type_spans = alloc(n * 8);
+    if (_type_spans == 0) { return 1; }
+    _type_count = _type_names_walk(ts_base, off, _type_spans);
     return 0;
 }
 
@@ -933,7 +956,10 @@ fn TS_JS_EMIT(ts_base, src): i64 {
     var z = 0;
     while (z < zlim) { store64(cst + z * 8, 0); z = z + 1; }
 
-    _collect_type_names(ts_base, src, root);
+    if (_collect_type_names(ts_base, src, root) != 0) {
+        syscall(SYS_WRITE, 2, "error: cannot allocate the TS type-name table\n", 46);
+        return 1;
+    }
 
     if (_jsx_prelude == 1) {
         if (_has_jsx(ts_base) == 1) { _ej_prelude(); }
