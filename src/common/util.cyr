@@ -15,9 +15,9 @@ fn L64(a): i64 {
 # the whole code buffer, string pool and var area through these (their pad-to-offset is runtime.cyr's
 # _wzero_to), and the table grows their used slots.
 # `n` is a byte count (any value; <= 0 does nothing); the regions must not overlap, except with dst BELOW src:
-# the copy runs forward, each word loaded before its store, so no store reaches a byte not yet read — the NOP
-# compactor moves code down through it (`_nop_compact_bytes`). Unaligned words are fine — the compiler runs in
-# user space on x86_64 and aarch64. CHANGELOG [6.7.20]
+# the copy runs forward, each word loaded before its store, so no store reaches a byte the copy has still to read
+# — the NOP compactor moves code down through it (`_nop_compact_bytes`). Unaligned words are fine — the compiler
+# runs in user space on x86_64 and aarch64. CHANGELOG [6.7.20]
 fn _wcopy(dst, src, n): i64 {
     var i = 0;
     var nw = n & (0 - 8);
