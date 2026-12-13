@@ -53,10 +53,23 @@ fn _tl_directive(S, arm): i64 {
     if (t == 107) { _tl_assert(S, arm); return 1; }
     if (t == 174) { _tl_deprecated(S, arm); return 1; }
     if (_tl_flag_tok(t) == 0) { return 0; }
-    if (arm == 1) { _tl_arm(t); }
-    else { _tl_arm1(t); }   # 6.7.14: pass 1's own `#io` / `#alloc` pair
     STI(S, GTI(S) + 1);
+    if (arm == 1) { _tl_arm2(S, t, GTI(S) - 1); }
+    else { _tl_arm1(t); }   # 6.7.14: pass 1's own `#io` / `#alloc` pair
     return 1;
+}
+
+# ⛔ 6.7.20 (D9, the user, 2026-12-12) — A FN ATTRIBUTE IS THE NEXT FN'S OR NOBODY'S. Pass 2's arm (the one-token
+# attributes at `ti`; `#deprecated` is `_tl_dep_arm`): written in a fn body (a closure's included) it can mark nothing,
+# so it is reported here and never armed (`_attr_body`); anywhere else it is armed and its token recorded, so the
+# declaration or end that comes before any fn reports and drops it (`_attr_drop`). Through 6.7.19 it marked the next
+# fn defined anywhere below (issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). #naked's slot is
+# recorded on cx too, unarmed (`_tl_arm`): the misplacement reads the same on every target. CHANGELOG [6.7.20]
+fn _tl_arm2(S, t, ti): i64 {
+    if (GINFN(S) != 0) { _attr_body(S, _attr_slot(t), ti); return 0; }
+    _tl_arm(t);
+    _attr_rec(_attr_slot(t), ti);
+    return 0;
 }
 
 # The one-token fn attributes: #regalloc #must_use #pure #io #alloc #naked #inline.
@@ -87,8 +100,8 @@ fn _tl_arm(t): i64 {
 # Pass 1's arm: only `#io` / `#alloc`, into the pass-1 pair (`_prescan_eff_take`), never the
 # pass-2 flags above — a flag carried across the pass boundary is the `_pub_pending` defect.
 fn _tl_arm1(t): i64 {
-    if (t == 126) { _pre_io_pending = 1; }
-    if (t == 127) { _pre_alloc_pending = 1; }
+    if (t == 126) { _pre_io_pending = 1; _pre_io_dp = _pre_dp_now; }
+    if (t == 127) { _pre_alloc_pending = 1; _pre_alloc_dp = _pre_dp_now; }
     return 0;
 }
 
@@ -100,7 +113,8 @@ fn _tl_arm1(t): i64 {
 # — a call parsed before the definition never saw the bit, which only pass 2 set. A bare
 # or malformed one records nothing: pass 2 still refuses it. CHANGELOG [6.6.16]
 fn _tl_deprecated(S, arm): i64 {
-    STI(S, GTI(S) + 1);
+    var ti0 = GTI(S);
+    STI(S, ti0 + 1);
     if (arm == 0) {
         if (PEEKT(S) == 10) {
             STI(S, GTI(S) + 1);
@@ -112,7 +126,7 @@ fn _tl_deprecated(S, arm): i64 {
             }
             if (PEEKT(S) == 11) {
                 STI(S, GTI(S) + 1);
-                if (_pd_msg != 0 - 1) { _pre_dep_pending = 1; _pre_dep_msg = _pd_msg; }
+                if (_pd_msg != 0 - 1) { _pre_dep_pending = 1; _pre_dep_msg = _pd_msg; _pre_dep_dp = _pre_dp_now; }
             }
         }
         return 0;
@@ -133,14 +147,259 @@ fn _tl_deprecated(S, arm): i64 {
     }
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 30) { ERR_EXPECT(S, 30); return 0; }
-    _deprecated_msg_pending = PEEKV(S);
+    # 6.7.20: the message is held until the attribute arms: a refused or a fn-body one left it in the pending pair,
+    # where it replaced the message of a `#deprecated` still pending for the next fn. CHANGELOG [6.7.20]
+    var msg = PEEKV(S);
     STI(S, GTI(S) + 1);
     # 6.7.19: an unjoined `"a" + "b"` (an attribute line's end stops a join) is refused, its pieces and `)` stepped,
     # and no deprecation is recorded (its message would be the first piece alone), as on the other errors here.
     if (_strjoin_refuse(S) == 1) { if (PEEKT(S) == 11) { STI(S, GTI(S) + 1); } return 0; }
     if (PEEKT(S) != 11) { ERR_EXPECT(S, 11); return 0; }
     STI(S, GTI(S) + 1);
+    _tl_dep_arm(S, ti0, msg);
+    return 0;
+}
+# Pass 2's `#deprecated("…")` at `ti`, its message `msg`, read whole: armed and recorded as `_tl_arm2` does, or, in a
+# fn body, reported and dropped (6.7.20's D9). CHANGELOG [6.7.20]
+fn _tl_dep_arm(S, ti, msg): i64 {
+    if (GINFN(S) != 0) { _attr_body(S, 7, ti); return 0; }
+    _deprecated_msg_pending = msg;
     _deprecated_pending = 1;
+    _attr_rec(7, ti);
+    return 0;
+}
+
+# 6.7.20 — the end of a top-level `var` / `const` declaration: a `#deprecated` before it was its own (`_gdep_take`, the
+# const pre-scan's `_cst_pend`), so neither pass's pending pair may reach the next fn — the leak of
+# issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md, in the declaration zone, after the first
+# statement and in pass 1's tail walk. CHANGELOG [6.7.20]
+fn _dep_decl_end(): i64 {
+    _pre_attr_drop();   # D9: pass 1's `#io` / `#alloc` are no fn's either (pass 2 reports them, `_attr_drop`)
+    _pre_dep_msg = 0;
+    _attr_clear(7);
+    _deprecated_pending = 0;
+    _deprecated_msg_pending = 0;
+    return 0;
+}
+
+# ⛔ 6.7.20 (D9, the user, 2026-12-12: "Warn + drop; --strict errors") — AN ATTRIBUTE NO FN TAKES IS REPORTED AT ITS
+# OWN TOKEN AND DROPPED. A fn attribute (#must_use #pure #io #alloc #naked #inline #regalloc, and `#deprecated` where
+# no top-level var / const takes it) belongs to the next fn with only statements between (6.6.17); a declaration of
+# another kind (var, const, struct, enum, union, trait, use; an impl only where it is refused — before the zone's
+# impl it is the first method's, as through 6.7.19), the end of its block, of an impl body or of the file coming
+# first is "#X applies to a fn; it is followed by var 'X' (line N), so it is dropped" — an error under
+# --strict (6.7.19's D6 flag). Through 6.7.19 the pending flag reached the next fn defined anywhere below: an
+# unrelated fn warned "#must_use result of 'f' is discarded" or "'f' is deprecated: <the var's message>", took
+# #inline silently or failed as #naked (issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). A
+# slot is cleared when a fn takes it (`_attr_taken`), parked around a generic instance (`_attr_park`).
+# CHANGELOG [6.7.20]
+fn _attr_slot(t): i64 {
+    if (t == 109) { return 0; }
+    if (t == 122) { return 1; }
+    if (t == 125) { return 2; }
+    if (t == 126) { return 3; }
+    if (t == 127) { return 4; }
+    if (t == 133) { return 5; }
+    if (t == 163) { return 6; }
+    return 7;   # #deprecated (174)
+}
+fn _attr_name(s): i64 {
+    if (s == 0) { PRSTR("#regalloc"); }
+    if (s == 1) { PRSTR("#must_use"); }
+    if (s == 2) { PRSTR("#pure"); }
+    if (s == 3) { PRSTR("#io"); }
+    if (s == 4) { PRSTR("#alloc"); }
+    if (s == 5) { PRSTR("#naked"); }
+    if (s == 6) { PRSTR("#inline"); }
+    if (s == 7) { PRSTR("#deprecated"); }
+    return 0;
+}
+# The scope an attribute is armed in: `_pp_depth`, with the zone's 0 counted as module scope's 1.
+fn _attr_depth(): i64 {
+    if (_pp_depth > 1) { return _pp_depth; }
+    return 1;
+}
+fn _attr_rec(s, ti): i64 {
+    if (load64(&_attr_at + s * 8) == 0) { _attr_n = _attr_n + 1; }
+    store64(&_attr_at + s * 8, ti + 1);
+    store64(&_attr_dp + s * 8, _attr_depth());
+    return 0;
+}
+# Slot `s` emptied and its pending flag with it.
+fn _attr_clear(s): i64 {
+    if (load64(&_attr_at + s * 8) == 0) { return 0; }
+    store64(&_attr_at + s * 8, 0);
+    _attr_n = _attr_n - 1;
+    if (s == 0) { _regalloc_pending = 0; }
+    if (s == 1) { _must_use_pending = 0; }
+    if (s == 2) { _pure_pending = 0; }
+    if (s == 3) { _io_pending = 0; }
+    if (s == 4) { _alloc_pending = 0; }
+    if (s == 5) { _naked_pending = 0; }
+    if (s == 6) { _inline_pending = 0; }
+    if (s == 7) { _deprecated_pending = 0; _deprecated_msg_pending = 0; }
+    return 0;
+}
+# A fn took every pending attribute (`_fn_attrs` consumed the flags).
+fn _attr_taken(): i64 {
+    var s = 0;
+    while (s < 8) { store64(&_attr_at + s * 8, 0); s = s + 1; }
+    _attr_n = 0;
+    return 0;
+}
+# A declaration that is not a fn: struct enum union trait impl use (var / const are the callers' own test). The zone
+# scan does not ask it at an impl: there the attribute is the first method's (`_tl_scan2_def`).
+fn _attr_decl_kind(t): i64 {
+    if (t == 40 || t == 60 || t == 101 || t == 167) { return 1; }
+    if (t == 77 || t == 74) { return 1; }
+    return 0;
+}
+# Report and drop every attribute armed at scope depth `d` or deeper, met by the item at token `fti` (`what` 0), the
+# end of its block (1), of an impl body (2) or of the file (3). `dep` 0 keeps a `#deprecated`: the top-level var /
+# const at `fti` takes it (`_gdep_take`, the const pre-scan's `_cst_pend`), and its end clears it (`_dep_decl_end`).
+fn _attr_drop(S, fti, d, dep, what): i64 {
+    if (_attr_n == 0) { return 0; }
+    var s = 0;
+    while (s < 8) {
+        var a = load64(&_attr_at + s * 8);
+        if (a != 0) {
+            if (load64(&_attr_dp + s * 8) >= d) {
+                if (s != 7 || dep == 1) { _attr_say(S, s, a - 1, fti, what, 0); _attr_clear(s); }
+            }
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+# A fn body's attribute `s` at token `ati` (the cursor past it): reported now, naming what follows it, never armed.
+fn _attr_body(S, s, ati): i64 {
+    var fti = _attr_next(S, GTI(S));
+    var w = 0;
+    var t = TOKTYP(S, fti);
+    if (t == 14) { w = 1; }
+    if (t == 12) { w = 3; }
+    _attr_say(S, s, ati, fti, w, 1);
+    return 0;
+}
+# The first token at or after `i` that is not a fn attribute (`#deprecated` with its `( .. )`).
+fn _attr_next(S, i): i64 {
+    var go = 1;
+    while (go == 1) {
+        var t = TOKTYP(S, i);
+        if (_tl_flag_tok(t) == 1) { i = i + 1; }
+        elif (t == 174) {
+            i = i + 1;
+            if (TOKTYP(S, i) == 10) {
+                var c = _tok_close_paren(S, i);
+                if (c > 0) { i = c + 1; }
+            }
+        }
+        else { go = 0; }
+    }
+    return i;
+}
+# One report, once per attribute token (a fn body is parsed again for an `#inline` expansion and a generic instance;
+# `_dep_seen`'s list, under a key no fn or global uses). A warning, or under --strict an error that fails the build.
+fn _attr_say(S, s, ati, fti, what, body): i64 {
+    if (_dep_seen(S, ati, 0 - 2000000000) == 1) { return 0; }
+    if (_strict_mode == 1) { _ew("error:", 6); _had_error = 1; }
+    else { _ew("warning:", 8); }
+    _err_head_at(S, ati);
+    _ew(": ", 2);
+    _attr_name(s);
+    if (s == 7) { PRSTR(" applies to a fn or a top-level var / const; "); }
+    else { PRSTR(" applies to a fn; "); }
+    if (body == 1) { PRSTR("in a fn body "); }
+    PRSTR("it is followed by ");
+    _attr_item(S, ati, fti, what);
+    if (_strict_mode == 1) {
+        PRSTR(", and --strict refuses an attribute no fn takes\n");
+        _err_excerpt_at(S, ati);
+    }
+    else { PRSTR(", so it is dropped\n"); }
+    return 0;
+}
+# "var 'X_V' (line 5)", "the end of its block (line 9)", "the end of the file"; the line is the file's own, or
+# `file:N` when the item sits in another file than the attribute (`_dl_where`).
+fn _attr_item(S, ati, fti, what): i64 {
+    if (what == 3) { PRSTR("the end of the file"); return 0; }
+    if (what == 1) { PRSTR("the end of its block"); }
+    elif (what == 2) { PRSTR("the end of the impl body"); }
+    else { _attr_item_kw(S, fti); }
+    PRSTR(" (");
+    var f1 = FM_SITE(S, GTLINE(S, ati));
+    var f0 = FM_SITE(S, GTLINE(S, fti));
+    _dl_where(S, f1, f0, _fm_site_line);
+    PRSTR(")");
+    return 0;
+}
+# A declaration as written — its keyword and name (`use`'s `m.f`) — or "a statement".
+fn _attr_item_kw(S, fti): i64 {
+    var t = TOKTYP(S, fti);
+    if (t != 3 && t != 168 && t != 32 && _attr_decl_kind(t) == 0) { PRSTR("a statement"); return 0; }
+    var p = S + 0x459D000 + GTOFF(S, fti);
+    var n = 0;
+    while (ISALNUM(load8(p + n)) == 1) { n = n + 1; }
+    _ew(p, n);
+    if (TOKTYP(S, fti + 1) != 2) { return 0; }
+    PRSTR(" '");
+    PRSTR(S + 0xEC00000 + TOKVAL(S, fti + 1));
+    if (t == 74) {
+        if (TOKTYP(S, fti + 2) == 41) {
+            if (TOKTYP(S, fti + 3) == 2) { PRSTR("."); PRSTR(S + 0xEC00000 + TOKVAL(S, fti + 3)); }
+        }
+    }
+    PRSTR("'");
+    return 0;
+}
+# Pass 2's declaration zone (`_tl_scan2`) and an impl body: the declaration at the cursor; `dep` as `_attr_drop`'s.
+fn _attr_decl2(S, dep): i64 {
+    if (_attr_n == 0) { return 0; }
+    _attr_drop(S, GTI(S), 1, dep, 0);
+    return 0;
+}
+# PARSE_PROG's statement at the cursor (`_attr_n` > 0, GINFN 0): a var or const at this scope — at module scope a
+# top-level declaration, which keeps a `#deprecated` — or a declaration of another kind (refused here: `_decl_late`,
+# `_decl_inner`). A statement passes: the attribute belongs to the fn after it (6.6.17).
+fn _attr_stmt(S): i64 {
+    if (GINFN(S) != 0) { return 0; }
+    var t = PEEKT(S);
+    var d = _attr_depth();
+    if (t == 3 || t == 168) {
+        var dep = 1;
+        if (d == 1) { dep = 0; }
+        _attr_drop(S, GTI(S), d, dep, 0);
+        return 0;
+    }
+    if (_attr_decl_kind(t) == 1) { _attr_drop(S, GTI(S), d, 1, 0); }
+    return 0;
+}
+# PARSE_PROG's end (`_attr_n` > 0): a top-level block's `}`, or the end of the file. A fn body's ends are never here —
+# its attributes were reported where they stood.
+fn _attr_end(S): i64 {
+    if (GINFN(S) != 0) { return 0; }
+    var w = 1;
+    if (PEEKT(S) == 12) { w = 3; }
+    _attr_drop(S, GTI(S), _attr_depth(), 1, w);
+    return 0;
+}
+
+# Pass 1's pairs armed at brace depth `d` or deeper (`_pss_attr`): the block or declaration that ends them came first.
+fn _pre_drop_from(d): i64 {
+    if (_pre_io_dp >= d) { _pre_io_pending = 0; }
+    if (_pre_alloc_dp >= d) { _pre_alloc_pending = 0; }
+    if (_pre_dep_dp >= d) { _pre_dep_pending = 0; _pre_dep_msg = 0; }
+    return 0;
+}
+# One token of a top-level statement at brace depth `dep` >= 1 (`_prescan_skip_stmt`): an attribute is armed for the
+# fn the block defines (6.6.17; `#deprecated` is consumed — 1 — so its `( .. )` is not counted), at its depth; a
+# var, a const, another declaration or the block's `}` drops what was armed at its depth, as pass 2 does (6.7.20's
+# D9). The cursor is not moved otherwise.
+fn _pss_attr(S, t, dep): i64 {
+    if (t == 174) { _pre_dp_now = dep; _tl_deprecated(S, 0); _pre_dp_now = 0; return 1; }
+    if (t == 126 || t == 127) { _pre_dp_now = dep; _tl_arm1(t); _pre_dp_now = 0; return 0; }
+    if (t == 3 || t == 168 || t == 14) { _pre_drop_from(dep); return 0; }
+    if (_attr_decl_kind(t) == 1) { _pre_drop_from(dep); }
     return 0;
 }
 
@@ -419,6 +678,7 @@ fn _prescan_impl_body(S): i64 {
         elif (_impl_dir(S, 0) == 1) { }                # 6.6.17: directives on a method (_impl_attrs)
         else { go = _impl_member_bad(S, 0, 0, 0); }   # 6.7.16: a member that is not a fn, stepped (PARSE_IMPL reports it)
     }
+    _pre_attr_drop();   # 6.7.20 (D9): one before the body's `}` is no method's (nor a trait default's)
     return 0;
 }
 
@@ -448,9 +708,9 @@ fn _prescan_skip_stmt(S): i64 {
         }
         # An attribute group before such a fn: `#deprecated("…")` is RECORDED for it, as the
         # top-level loop does, so a call parsed before the definition still warns; so are `#io` /
-        # `#alloc` (6.7.14). The other one-token attributes need nothing in pass 1.
-        if (t == 174) { if (dep >= 1) { _tl_deprecated(S, 0); continue; } }
-        if (dep >= 1) { _tl_arm1(t); }
+        # `#alloc` (6.7.14). The other one-token attributes need nothing in pass 1. 6.7.20 (D9): one the
+        # block's own var, declaration or `}` meets first is dropped there (`_pss_attr`). CHANGELOG [6.7.20]
+        if (dep >= 1) { if (_pss_attr(S, t, dep) == 1) { continue; } }
         if (t == 10 || t == 13 || t == 28) { dep = dep + 1; }
         if (t == 14) { dep = dep - 1; }
         elif (t == 11 || t == 29) { if (dep > 0) { dep = dep - 1; } }
@@ -521,6 +781,10 @@ fn _prescan_tail_loop(S): i64 {
         elif (t == 153) { STI(S, GTI(S) + 1); }
         elif (t == 109 || t == 122 || t == 125 || t == 126 || t == 127 || t == 133 || t == 163) { _tl_arm1(t); STI(S, GTI(S) + 1); }
         elif (t == 174) { _tl_deprecated(S, 0); }       # the pass-1 arm itself, so it records too
+        # 6.7.20: a late `var` / `const` is a declaration (a3): its `#deprecated` is its own, never the next fn's; its
+        # `#io` / `#alloc` are no fn's (D9) — dropped before its initializer is walked, as any other declaration's
+        elif (t == 3 || t == 168) { _dep_decl_end(); if (_prescan_skip_stmt(S) == 1) { _pre_attr_drop(); } }
+        elif (_attr_decl_kind(t) == 1) { _pre_attr_drop(); if (_prescan_skip_stmt(S) == 1) { _pre_attr_drop(); } }
         # ⚠ 6.6.16 — a statement holding a `fn` (a definition inside a top-level block, which
         # PARSE_PROG accepts) is where pass 2 hands a pending `#deprecated`. Since 6.6.17 that fn
         # is prescanned (`_prescan_block_fn`), which takes the pending itself; whatever is left
@@ -1729,12 +1993,12 @@ fn _tl_scan1(S, objok): i64 {
     var t = PEEKT(S);
     if (t == 72) { _tl_mod(S); return 1; }
     if (_TL_VIS(S) == 1) { return 1; }
-    if (t == 74) { _tl_use(S); return 1; }
+    if (t == 74) { _pre_attr_drop(); _tl_use(S); return 1; }   # 6.7.20 (D9): an attribute before it is no fn's
     if (t == 40 || t == 101) { return _tl_decl1(S, t); }   # 6.7.16: a struct / union ends its refusal too
-    if (t == 3) { PARSE_GVAR_REG(S); return 1; }
+    if (t == 3) { PARSE_GVAR_REG(S); _dep_decl_end(); return 1; }   # 6.7.20: its `#deprecated` taken
     if (_tl_directive(S, 0) == 1) { return 1; }
     if (_IS_FN_KW(S) == 1) { _prescan_fn_sig(S); return 1; }   # v6.3.5 CO-01: register + ABI masks
-    if (t == 168) { _cst_skip_decl(S); return 1; }   # 6.7.2 (B1): recorded by `_cst_prepass`
+    if (t == 168) { _cst_skip_decl(S); _dep_decl_end(); return 1; }   # 6.7.2 (B1): recorded by `_cst_prepass`
     if (t == 60) { return _tl_decl1(S, t); }
     var r = _tl_scan1_mode(S, t, objok);
     return r;
@@ -1750,6 +2014,7 @@ fn _tl_scan1(S, objok): i64 {
 # `}`) keeps it.
 # CHANGELOG [6.7.16]
 fn _tl_decl1(S, t): i64 {
+    _pre_attr_drop();   # 6.7.20 (D9): an attribute before it is no fn's (pass 2 reports it, `_attr_decl2`)
     var p0 = _panic;
     var ti = GTI(S);
     if (t == 60) { PARSE_ENUM_DEF(S, 0); }
@@ -1819,8 +2084,8 @@ fn _tl_scan1_mode(S, t, objok): i64 {
     if (_TOK_IS_KERNEL(S) == 1) { _tl_kmode(S, 1); return 1; }
     if (t == 78) { _tl_kmode(S, 2); return 1; }
     if (t == 79) { if (objok == 1) { _tl_kmode(S, 3); return 1; } }
-    if (t == 77) { _prescan_impl(S); return 1; }
-    if (t == 167) { _tl_trait1(S); return 1; }   # 6.7.0 (A1): recorded by `_tr_prepass`
+    if (t == 77) { _prescan_impl(S); return 1; }   # its first method's (`_tl_scan2_def`'s note)
+    if (t == 167) { _pre_attr_drop(); _tl_trait1(S); return 1; }   # 6.7.0 (A1): recorded by `_tr_prepass`
     return 0;
 }
 
@@ -1956,8 +2221,12 @@ fn _tl_scan2(S, objok): i64 {
     var t = PEEKT(S);
     if (t == 72) { _tl_mod(S); return 1; }
     if (_TL_VIS(S) == 1) { return 1; }
-    if (t == 74) { _tl_skip_use(S); return 1; }
-    if (t == 40 || t == 101 || t == 60) { return _tl_decl2(S, t); }   # 6.7.16: each ends its refusal at its `}`
+    # 6.7.20 (D9): an attribute before a declaration that is not a fn is reported and dropped (`_attr_drop`)
+    if (t == 74) { _attr_decl2(S, 1); _tl_skip_use(S); return 1; }
+    if (t == 40 || t == 101 || t == 60) {   # 6.7.16: each ends its refusal at its `}`
+        _attr_decl2(S, 1);
+        return _tl_decl2(S, t);
+    }
     if (_TOK_IS_KERNEL(S) == 1) { _tl_skip_mode(S); return 1; }
     # 6.6.9: ONE dispatcher arms every fn attribute and evaluates #assert. See _tl_directive.
     if (_tl_directive(S, 1) == 1) { return 1; }
@@ -1978,13 +2247,22 @@ fn _tl_scan2_def(S, t, objok): i64 {
         return 1;
     }
     if (t == 168) {   # 6.7.2 (B1): a top-level const (no code); one the pre-scan did not take is malformed
-        if (_cst_is_top(S, GTI(S)) == 0) { _cst_stmt(S); return 1; }
+        _attr_decl2(S, 0);   # 6.7.20 (D9): its `#deprecated` is its own, any other attribute no fn's
+        if (_cst_is_top(S, GTI(S)) == 0) { _cst_stmt(S); _dep_decl_end(); return 1; }
         _cst_skip_decl(S);
+        _dep_decl_end();   # 6.7.20: its `#deprecated` is the const's (`_cst_pend`)
         return 1;
     }
-    if (t == 3) { _skip_gvar_decl(S, GTI(S)); return 1; }   # 6.6.6: a `;` inside a closure body is not the end
+    if (t == 3) {   # 6.6.6: a `;` inside a closure body is not the end
+        _attr_decl2(S, 0);   # 6.7.20 (D9), as a const's
+        _skip_gvar_decl(S, GTI(S));
+        _dep_decl_end();   # 6.7.20: its `#deprecated` was taken in pass 1
+        return 1;
+    }
+    # An attribute before an `impl` is its first method's, as through 6.7.19: D9's warn + drop is not decided for it
+    # (the 6.7.20 dprop review). CHANGELOG [6.7.20]
     if (t == 77) { return _tl_impl2(S); }   # 6.7.16: its refusal ends at its `}`
-    if (t == 167) { _tl_trait2(S); return 1; }   # 6.7.0 (A1)
+    if (t == 167) { _attr_decl2(S, 1); _tl_trait2(S); return 1; }   # 6.7.0 (A1)
     if (t == 78) { _tl_skip_mode(S); return 1; }
     if (t == 79) { if (objok == 1) { _tl_skip_mode(S); return 1; } }
     return 0;
@@ -3735,6 +4013,7 @@ fn _fn_attrs(S, fi, noff, _has_inline_asm): i64 {
     if (_fn_inline_req == 0) {
         if (_pp_inl_has(S + 0xEC00000 + noff) == 1) { _fn_inline_req = 1; }
     }
+    _attr_taken();   # 6.7.20 (D9): every pending attribute is this fn's
     return _fn_inline_req;
 }
 # The return-stash look-ahead (sets _cur_fn_ret_stash / _cur_fn_ret_pair; the cursor is left where it was). Out of
@@ -6448,6 +6727,8 @@ fn _impl_member_bad(S, trn, tn, rep): i64 {
     var t = PEEKT(S);
     if (t == 14 || t == 12) { return 0; }
     var ti = GTI(S);
+    if (rep == 1) { _attr_decl2(S, 1); }   # 6.7.20 (D9): an attribute before it is not the next method's
+    else { _pre_attr_drop(); }
     if (rep == 1) {
         var p0 = _panic;
         if (trn == 0) { ERR_IDENT(S, "an impl body holds only `fn` definitions - in impl ", tn, 0, 0 - 1); }

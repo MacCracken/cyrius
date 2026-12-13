@@ -184,6 +184,7 @@ fn _CF_ENUM(S): i64 {
         vi = _findvar_core(S, TOKVAL(S, ti));
     }
     if (GVECP(S, vi) != 1) { _cf_ok = 0; return 0; }
+    _GDEP_WARN(S, vi, TOKVAL(S, _cf_ti), _cf_ti);   # 6.7.20: a baked `#deprecated` const is still a use of it
     _cf_ti = ti + 1;
     return L64(_vecv_base + vi * 8);
 }

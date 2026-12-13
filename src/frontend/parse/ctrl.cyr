@@ -154,7 +154,28 @@ fn _blk_open(S, p0, he): i64 {
     }
     var pb = _panic;
     ERR_EXPECT(S, 13);
-    if (pb == 0) { _panic = 0; }   # reported where the body starts, nothing stepped: in sync
+    if (pb == 0) { _blk_said(S); }   # reported where the body starts, nothing stepped: in sync
+    return 0;
+}
+# The no-`{` refusal above, in sync: the latch cleared, and the body's "unexpected X" at the same token marked said
+# (`_err_dup_at`, ERR's identity 1). A token that begins no statement (`if (c) ) ..`, `else ,`, `while (c) #io ..`)
+# was reported twice — "expected '{', got ')'" and "unexpected ')'" — the second by the one-statement body.
+# CHANGELOG [6.7.20]
+fn _blk_said(S): i64 {
+    _panic = 0;
+    _err_dup_at(GTI(S), 1);
+    return 0;
+}
+# A head with no header and no `{` after it — `defer`, `@unsafe`, `asm` (the caller returns, nothing emitted): refused
+# once, and its brace-less one-statement body skipped as a `switch`'s (`_blk_skip_body`) — the statement's end is in
+# sync, so a latch clear when the head began (`p0`; a refused top-level `defer` set one) is cleared again. The `{`
+# check stepped one token whatever it was, so the rest of the fn was read as the body: false errors to the end of the
+# file ("fn 'g' is defined inside fn 'main'", "expected '}', got end of file") and the real ones after it lost.
+# CHANGELOG [6.7.20]
+fn _blk_nobrace(S, p0): i64 {
+    ERR_EXPECT(S, 13);
+    _blk_skip_body(S);
+    if (p0 == 0) { _panic = 0; }
     return 0;
 }
 # 1 = the cursor is short of its header's end `he` — a `{`, or the token after its `)` — with only header tokens
@@ -1034,7 +1055,7 @@ fn _for_step_assign(S, noff): i64 {
     # statement does (_asg_plain_chk, parse/assign.cyr).
     if (idx >= 0) { _for_step_tpw(S, idx, 0, step_ti, aps); _asg_plain_chk(S, idx, 0, step_ti); _asg_store_slot(S, idx, 0); _asg_rejudge(S, idx, GLTYPE(S, idx), 0); }
     else {
-        idx = FINDVAR(S, noff);
+        idx = FINDVAR_AT(S, noff, _asg_nti);   # 6.7.20: the target's token
         # 6.7.9: a name declared nowhere is the statement's "undefined variable" — this stored
         # nothing, silently, so `j = i + 1` / `yy += 1` as a step never moved the loop. Not under
         # --syntax-only (a sibling module's global; the statement skips it too). CHANGELOG [6.7.9]

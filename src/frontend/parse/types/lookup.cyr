@@ -248,6 +248,58 @@ fn FINDVAR(S, noff): i64 {
     if (vi >= 0) { _vis_check_var(S, vi, noff); }
     return vi;
 }
+# The same, naming token `ti` as the reference: a write, resolved after its right-hand side, whose cursor is past the
+# target (`X = X + 1;` — the read of the right-hand side is the name nearest the cursor). CHANGELOG [6.7.20]
+var _gdep_ti = 0 - 1;   # the name token `_gdep_check` reports, or -1: the name nearest the cursor (`_gdep_near`)
+fn FINDVAR_AT(S, noff, ti): i64 {
+    _gdep_ti = ti;
+    var vi = FINDVAR(S, noff);
+    _gdep_ti = 0 - 1;
+    return vi;
+}
+# 6.7.20 — a `#deprecated` global's warning (`_GDEP_WARN`) at each reference: beside the `private` check, which every
+# reference reaches (the one resolver, the const evaluator's name read). The reference is the name's token at or just
+# before the cursor (`_gdep_near`) — a resolution parses the name and asks, a lookahead asks on it — or the one a write
+# names (FINDVAR_AT). A resolution with the name nowhere near the cursor is a re-resolution of a reference already
+# named (an assignment's target judged again after its value): it is not a second site. CHANGELOG [6.7.20]
+fn _gdep_check(S, vi, noff): i64 {
+    if (GVDEP(S, vi) == 0) { return 0; }
+    var ti = _gdep_ti;
+    if (ti < 0) { ti = _gdep_near(S, noff); }
+    if (ti < 0) { return 0; }
+    _GDEP_WARN(S, vi, noff, ti);
+    return 0;
+}
+# The token of name `noff` nearest the cursor: the cursor, up to 6 tokens before it, then the token after it (a
+# whole-struct copy `var q = OLD;` asks at the `=`); -1 when none is.
+fn _gdep_near(S, noff): i64 {
+    var c = GTI(S);
+    var k = c;
+    var lo = c - 6;
+    if (lo < 0) { lo = 0; }
+    while (k >= lo) {
+        if (_gdep_name_at(S, k, noff) == 1) { return k; }
+        k = k - 1;
+    }
+    if (c + 1 >= GTCNT(S)) { return 0 - 1; }
+    if (_gdep_name_at(S, c + 1, noff) == 1) { return c + 1; }
+    return 0 - 1;
+}
+# 1 when token `k` is the global's name as a name: not a field or method (`q.OLD`, after one `.`; a range's `..OLD`
+# is a name) and not a struct literal's label (`{ OLD:` / `, OLD:`). A target re-resolved after its value found
+# `OLD = q.OLD;`'s field nearest and warned there too. CHANGELOG [6.7.20]
+fn _gdep_name_at(S, k, noff): i64 {
+    if (TOKTYP(S, k) != 2) { return 0; }
+    if (TOKVAL(S, k) != noff) { return 0; }
+    if (k < 2) { return 1; }
+    var p = TOKTYP(S, k - 1);
+    if (p == 41) { if (TOKTYP(S, k - 2) != 41) { return 0; } }
+    if (k + 1 >= GTCNT(S)) { return 1; }
+    if (TOKTYP(S, k + 1) != 49) { return 1; }
+    if (p == 13) { return 0; }
+    if (p == 31) { return 0; }
+    return 1;
+}
 
 # Cross-file access to a file-private global. Same hard-error contract as the fn side
 # (v6.5.0 Phase 3): reported via `_had_error` so every violation surfaces in one run
@@ -255,6 +307,7 @@ fn FINDVAR(S, noff): i64 {
 var _vcv_last_vi = 0 - 1;   # v6.6.4: dedup key — (var, source line) of the last report
 var _vcv_last_line = 0 - 1;
 fn _vis_check_var(S, vi, noff): i64 {
+    _gdep_check(S, vi, noff);   # 6.7.20: a `#deprecated` global, at every reference this check sees
     var owner = GVFI(S, vi);
     if (owner == 0) { return 0; }          # public, a local, or unrecorded
     var here = FM_FILEID(S, GTLINE(S, GTI(S))) + 1;

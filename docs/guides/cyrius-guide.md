@@ -1024,7 +1024,9 @@ own error (6.7.16; through 6.7.15 the block's SECOND statement was skipped with 
 y = zz8; }` reported `qq` alone). A body is always braced: `if (c) y = 1;`, `else y = 2;`, `for (..) y = i;` or
 `do y = 1; while (c);` is refused once, *expected '{', got identifier 'y'*, and the code after it is parsed as
 written (6.7.16; through 6.7.15 the parser took the `y` for the `{`, the enclosing body's `}` closed the block, and an
-invented *expected '}', got end of file* followed — as it did after a header left mid-way, `if (y b) { .. }`).
+invented *expected '}', got end of file* followed — as it did after a header left mid-way, `if (y b) { .. }`). A
+`defer`, `@unsafe` or `asm` with no `{` (`defer y = 4;`, `asm ) ..`) is refused once the same way and its one
+statement is skipped (6.7.20; through 6.7.19 the rest of the fn was read as its body).
 
 ### `loop` and `do … while` (6.7.5)
 
@@ -5734,6 +5736,28 @@ before 6.6.9 only x86_64 honoured them ahead of it. A top-level `#assert` is
 a declaration-phase directive, on one line or wrapped: structs, enums and
 fns may follow it.
 
+`#deprecated("…")` also marks a **top-level `var` or `const`** (6.7.20):
+
+```
+#deprecated("use TAAR_ERR_TIMEOUT; removed at taar 1.0.0")
+var _TAAR_ERR_TIMEOUT = 0 - 11;
+#deprecated("use NEW_LIMIT")
+pub const OLD_LIMIT = 64;
+```
+
+Every use of the name warns `'OLD_LIMIT' is deprecated: use NEW_LIMIT` once, at the name, on
+every target: a read, a write (`OLD = 3`, `OLD += 1`; `OLD = OLD + 1` warns twice, the target and
+the read), `&OLD`, and a const context (an array size, an enum value, another const, `#assert`, a
+parameter default), above the declaration as well as below it. The code is unchanged, and
+`--strict` does not make the warning an error: a deprecated var, const or fn stays usable under
+every flag. `pub` may stand before or after the attribute, one attribute before `var a, b = f();`
+covers both names, and a declaration after the first top-level statement takes it as one before
+it does. A statement, an `#assert`, a `mod` or a top-level block between the attribute and the
+declaration passes, for a `const` as for a `var` (`#deprecated("…")` / `#assert …;` / `const K`
+marks K). A parameter, local, field, method or struct literal label of the same name is not the
+global and does not warn. Through 6.7.19 the attribute skipped the declaration and marked the next fn: the global's
+readers heard nothing, and every call of that unrelated fn warned with the global's message.
+
 An attribute belongs to the **fn definition it precedes**, with any statements in between:
 `#must_use` / `y = g<i32>(1);` / `fn b()` marks `b`, not the `g$i32` instance the statement
 mints (before 6.6.17 the instance took it — `b();` was silent and every `g<i32>` call warned
@@ -5758,6 +5782,29 @@ caller — a plain call, `return wr();`, a method of an `impl` further down — 
 it does (6.7.14; through 6.7.13 only `#deprecated` was recorded ahead of its definition, so a
 later callee was silent) — and through a generic instance: `h<i32>(1)` on an `#io fn h<T>` warns
 `#pure fn calls #io fn 'h<i32>'`, as `h(1)` warns for `h` (6.7.15; the instance was silent).
+
+**An attribute no fn takes is reported at its own token and dropped** (6.7.20, the user's D9). A fn
+attribute — `#must_use`, `#pure`, `#io`, `#alloc`, `#naked`, `#inline`, `#regalloc`, and `#deprecated`
+everywhere but before a top-level `var` / `const` (above) — that meets a declaration of another kind
+first (a `var`, `const`, `struct`, `enum`, `union`, `trait` or `use`), or the end of its block, of
+an `impl` body or of the file, and ANY attribute written inside a fn body (a closure's, a generic's,
+an `#inline` fn's), is a warning, and no fn takes it:
+
+```
+#must_use
+var X = 1;      # warning:<file>:1:1: #must_use applies to a fn; it is followed by var 'X' (line 2), so it is dropped
+fn f(): i64 { return 1; }   # f is not #must_use
+```
+
+Under `--strict` the same report is an error (`…, and --strict refuses an attribute no fn takes`) and
+no binary is written. Statements still pass: `#must_use` / `x = 1;` / `fn f` marks `f`, and one
+before a top-level `if` / `while` passes over its block (a `var` inside it included) to the fn after
+it; one INSIDE a top-level block belongs to a fn that block defines, or is reported at the block's own
+`var`, `const` (or another declaration, refused there) or `}`. One written before an `impl` is still the impl's
+FIRST method's, as through 6.7.19.
+Through 6.7.19 the attribute marked the next fn defined anywhere below — an unrelated fn warned
+`#must_use result of 'f' is discarded` or `'f' is deprecated: <the var's message>`, took `#inline`
+silently, or failed the build as `#naked`.
 
 `#assert EXPR, "message";` checks a compile-time fact and stops the build
 with `#assert failed: message` when it does not hold. EXPR is any const expression
@@ -5786,6 +5833,14 @@ is refused once, *#assert: expected `;` or a line break before `}`* (through
 end of file*); write `{ #assert 1 == 1, "m"; }`. A failing `#assert` no longer stops the
 compile on the spot: every failing assert and any other error in the file is
 reported, and no binary is written.
+
+A `#deprecated` or `#assert` message prints on its diagnostic's own line, whatever it
+holds: a byte below 0x20, 0x7F and `\` print escaped — `\n`, `\r`, `\t`, `\\`, `\xNN` —
+and every other byte as it is, so UTF-8 text is unchanged. `#assert 1 == 2, "a\nb";`
+prints `#assert failed: a\nb` on one line (6.7.20; through 6.7.19 the bytes were written
+raw, so a line break in a message — `\n`, `\x0a`, `\u000a` or a raw one — began a line of
+its own that read as a `warning:` or `error:` of the compiler, and a `\r` printed the
+message over the real warning).
 
 After the message the same rule holds as after the expression: only `;` or the end of
 the line (6.7.17, the user's D28, 2026-10-22). Anything else on the line is one error at

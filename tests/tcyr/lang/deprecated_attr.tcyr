@@ -33,8 +33,41 @@ fn critical_legacy() {
     return 99;
 }
 
+# 6.7.20 (6.7.20's D2, a3): `#deprecated("…")` before a top-level `var` / `const` is the global's — every read and
+# write warns at compile time (tests/gates/diagnostics/deprecated_every_read_path.sh pins the lines); here the values
+# are what they would be without the attribute, and the fn after each declaration is not deprecated.
+#deprecated("use NEW_LIMIT")
+var OLD_COUNT = 40;
+#deprecated("use NEW_LIMIT")
+const OLD_LIMIT = 64;
+pub #deprecated("use NEW_FAIL")
+const OLD_FAIL = 0 - 1;
+#deprecated("use NEW_BASE")
+pub const OLD_BASE = 1000;
+fn after_decls() { return 7; }
+var dep_arr[OLD_LIMIT / 8];
+#deprecated("use dep_lo, dep_hi")
+var dep_a, dep_b = dep_pair();
+fn dep_pair(): (i64, i64) { return (11, 22); }
+
 fn main() {
     alloc_init();
+
+    test_group("#deprecated var / const: values unchanged");
+    assert_eq(OLD_COUNT, 40, "deprecated var reads its value");
+    assert_eq(OLD_LIMIT, 64, "deprecated const reads its value");
+    assert_eq(OLD_FAIL, 0 - 1, "pub-first deprecated const");
+    assert_eq(OLD_BASE + OLD_LIMIT, 1064, "pub-after deprecated const, folded with another");
+    OLD_COUNT = OLD_COUNT + 2;
+    assert_eq(OLD_COUNT, 42, "deprecated var written (X = X + 2)");
+    OLD_COUNT += OLD_LIMIT;
+    assert_eq(OLD_COUNT, 106, "deprecated var written (X += C)");
+    store64(&OLD_COUNT, 5);
+    assert_eq(OLD_COUNT, 5, "deprecated var through its address");
+    store64(&dep_arr + 8, OLD_LIMIT);
+    assert_eq(load64(&dep_arr + 8), 64, "an array sized by a deprecated const");
+    assert_eq(dep_a + dep_b, 33, "one attribute covers both names of a destructure");
+    assert_eq(after_decls(), 7, "the fn after the declarations runs (and is not deprecated)");
 
     test_group("#deprecated runtime behavior");
     # The body should execute normally; assertions validate that.

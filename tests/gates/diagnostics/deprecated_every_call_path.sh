@@ -35,7 +35,10 @@
 #   5. an `async fn`: pass 2 marks its body fn `old_a$impl` (reached only by pointer), so a call
 #      or `await` of `old_a` was silent; pass 1 marks `old_a`. x86, CYRIUS_ASYNC=1;
 #   6. a bare `#deprecated` is still refused by name, before and after the first statement;
-#   7. a fixture floor, so an empty fixture set cannot pass.
+#   7. a fixture floor, so an empty fixture set cannot pass;
+#   8. (6.7.20) an included message's control bytes print escaped: one line per call, every compiler. Mutation: the
+#      `_DEPRECATED_WARN` message back through `_ew` -> RED on all six compilers (7 raw control bytes, and 3 lines of
+#      the messages' own).
 #
 # On the tree before the fix: 52 of 114 rows red.
 # 6.6.17 added two fixtures: `impl_attr` (a `#deprecated` impl method) and `geninst` (a pending
@@ -413,6 +416,62 @@ if [ -s "$T/a.bin" ] && cmp -s "$T/a.bin" "$T/s.bin" && ! grep -q 'is deprecated
 else _bad "async: the binary changed with the attribute, or the twin warned"
 fi
 
+# ── 6.7.20: a message's control bytes print ESCAPED (issues/2026-12-09-deprecated-and-assert-messages-print-control-
+# bytes-raw.md). The lexer decodes a literal's escapes, so a `\x0a`, a raw line break or a `\u000a` in a message was a
+# newline the warning wrote as it was: a line of the message's own that read as a `warning:` or an `error:` (an `error:`
+# at exit 0), and a `\r` / `\x1b[2K\r` printed the message over the real warning. `_ew_msg` (src/common/util.cyr) now
+# writes a byte below 0x20, 0x7F and `\` as `\n` `\r` `\t` `\\` `\xNN`, every other byte (UTF-8) as it is. The messages
+# sit in an INCLUDED file, as a vendored bundle's would. Every compiler: rc 0, a binary, the whole stderr EXACTLY one
+# line per call with the escapes below, and no byte in it but printable ASCII, UTF-8 and the line ends. ──────────────
+mkdir -p "$T/ctl"
+cat > "$T/ctl/deplib.cyr" <<'EOF'
+#deprecated("use new_a\x0awarning:<source>:1:1: forged by \\x0a")
+fn old_a(): i64 { return 1; }
+#deprecated("use new_b
+error:<source>:2:1: forged by a raw newline")
+fn old_b(): i64 { return 2; }
+#deprecated("use new_c\rwarning:<source>:3:1: printed over the real one")
+fn old_c(): i64 { return 3; }
+#deprecated("use new_d\x1b[2K\rhidden\x1b[0m")
+fn old_d(): i64 { return 4; }
+#deprecated("use new_e\u000aerror:<source>:4:1: forged by \\u000a")
+fn old_e(): i64 { return 5; }
+#deprecated("tab\there, del\x7f, nul\x00, café — kept, \\ doubled")
+fn old_f(): i64 { return 6; }
+EOF
+cat > "$T/ctl/ctl.cyr" <<'EOF'
+include "deplib.cyr"
+fn main(): i64 {
+    var s = old_a();
+    s = s + old_b();
+    s = s + old_c();
+    s = s + old_d();
+    s = s + old_e();
+    s = s + old_f();
+    return s;
+}
+syscall(60, main());
+EOF
+cat > "$T/ctl/want" <<'EOF'
+warning:<source>:3:19: 'old_a' is deprecated: use new_a\nwarning:<source>:1:1: forged by \\x0a
+warning:<source>:4:19: 'old_b' is deprecated: use new_b\nerror:<source>:2:1: forged by a raw newline
+warning:<source>:5:19: 'old_c' is deprecated: use new_c\rwarning:<source>:3:1: printed over the real one
+warning:<source>:6:19: 'old_d' is deprecated: use new_d\x1b[2K\rhidden\x1b[0m
+warning:<source>:7:19: 'old_e' is deprecated: use new_e\nerror:<source>:4:1: forged by \\u000a
+warning:<source>:8:19: 'old_f' is deprecated: tab\there, del\x7f, nul\x00, café — kept, \\ doubled
+EOF
+for c in $COMPILERS; do
+    arc=0; ( cd "$T/ctl" && "$T/$c" < ctl.cyr > ctl.bin 2> ctl.err ) || arc=$?
+    nraw=$(LC_ALL=C tr -d '\040-\176\200-\377\n' < "$T/ctl/ctl.err" | wc -c)
+    if [ "$arc" -ne 0 ] || [ ! -s "$T/ctl/ctl.bin" ]; then
+        _bad "control bytes [$c]: the fixture did not compile (rc $arc)"; sed 's/^/      /' "$T/ctl/ctl.err" | head -3
+    elif cmp -s "$T/ctl/ctl.err" "$T/ctl/want" && [ "$nraw" -eq 0 ]; then _ok
+    else
+        _bad "control bytes [$c]: want one line per call, each message's control bytes escaped ($nraw raw control bytes); got:"
+        LC_ALL=C cat -v "$T/ctl/ctl.err" | sed 's/^/      /' | head -12
+    fi
+done
+
 # ── a bare #deprecated is still refused by name, before and after the first statement ──────────
 printf '#deprecated\nfn f(a): i64 { return a; }\nvar r = f(1);\nsyscall(60, r);\n' > "$T/bare_pre.cyr"
 printf 'var z = 0;\nz = 1;\n#deprecated\nfn f(a): i64 { return a; }\nvar r = f(1);\nsyscall(60, r);\n' > "$T/bare_post.cyr"
@@ -431,5 +490,5 @@ if [ "$fail" -ne 0 ]; then
     echo "FAIL deprecated_every_call_path: $fail failed, $pass passed"
     exit 1
 fi
-echo "PASS deprecated_every_call_path: $pass rows — $NFX fixtures, $NROWS call sites, each warned exactly once on its own line by [$COMPILERS], binaries identical without the attribute; the filed repro verbatim (tail 14:18); the PE vector paths; an async fn; bare #deprecated refused"
+echo "PASS deprecated_every_call_path: $pass rows — $NFX fixtures, $NROWS call sites, each warned exactly once on its own line by [$COMPILERS], binaries identical without the attribute; the filed repro verbatim (tail 14:18); the PE vector paths; an async fn; a message's control bytes escaped; bare #deprecated refused"
 exit 0

@@ -80,7 +80,7 @@ fn _simd_arg_second_pass(S, tbl, cnt): i64 {
 # `return old_f(x);` was reported on the NEXT token's line. CHANGELOG [6.6.16]
 fn _DEPRECATED_WARN(S, fi, noff, ti): i64 {
     if (GFLG(S, fi) & 4 == 0) { return 0; }
-    if (_dep_seen(ti, fi) == 1) { return 0; }
+    if (_dep_seen(S, ti, fi) == 1) { return 0; }
     _ew("warning:", 8);
     _err_head_at(S, ti);
     _ew(": '", 3);
@@ -90,7 +90,28 @@ fn _DEPRECATED_WARN(S, fi, noff, ti): i64 {
     if (_dep_msg != 0) {
         var _dep_len = _dep_msg & 0xFFFFFFFF;
         _ew(": ", 2);
-        _ew(_lit_ptr(S, _dep_msg), _dep_len);   # 6.6.17: a side-table message
+        _ew_msg(_lit_ptr(S, _dep_msg), _dep_len);   # 6.6.17: a side-table message; escaped (CHANGELOG [6.7.20])
+    }
+    _ew("\n", 1);
+    return 1;
+}
+
+# 6.7.20 — the GLOBAL twin: a `#deprecated("…")` `var` / `const` (GVDEP, recorded where it is declared) warns at each
+# use of its name — a read, a write, `&X`, a const context — as a fn warns at each call. `ti` is the name's own token;
+# `_dep_seen` keys the global as -1 - vi, so it never shares a fn's pair. No byte of the binary changes.
+# (proposals/archived/2026-11-09-deprecated-constants.md, 6.7.20's D2 / D7.) CHANGELOG [6.7.20]
+fn _GDEP_WARN(S, vi, noff, ti): i64 {
+    var m = GVDEP(S, vi) - 1;
+    if (m < 0) { return 0; }
+    if (_dep_seen(S, ti, 0 - 1 - vi) == 1) { return 0; }
+    _ew("warning:", 8);
+    _err_head_at(S, ti);
+    _ew(": '", 3);
+    PRSTR(S + 0xEC00000 + noff);
+    _ew("' is deprecated", 15);
+    if (m != 0) {
+        _ew(": ", 2);
+        _ew_msg(_lit_ptr(S, m), m & 0xFFFFFFFF);   # escaped, as the fn warning's
     }
     _ew("\n", 1);
     return 1;
@@ -101,9 +122,33 @@ fn _DEPRECATED_WARN(S, fi, noff, ti): i64 {
 # again for each instance. A re-parse names the same token for the same callee, so that pair
 # is the site — `w(1); w(2);` on an `#inline fn w` calling a deprecated fn printed the
 # identical line three times. Every path names a token of its OWN call (an operator its
-# operator), so two calls never share a pair. Warnings are rare: a short list, not a bitmap.
+# operator), so two calls never share a pair.
+# 6.7.20: a per-token mark, not a scan of every warning printed so far — a deprecated GLOBAL warns at each reference
+# (re-resolutions ask again), so the scan made a file's compile time grow with the square of its uses (a const read
+# 20000 times: 679 ms -> 4200 ms). `_dep_tok` holds, per token, the first key warned there + 2000000001 (every key — a
+# fn's fi >= 0, a global's -1 - vi, `_attr_say`'s -2000000000 — encodes positive; 0 is none), alloc'd at the first
+# warning over the whole token stream (lexed before any warning); a second key at one token, rare, takes the list.
+# CHANGELOG [6.7.20]
+var _dep_tok = 0;
+var _dep_tokn = 0;
+fn _dep_seen(S, ti, fi): i64 {
+    if (_dep_tok == 0) {
+        _dep_tokn = GTCNT(S) + 1;
+        _dep_tok = alloc(_dep_tokn * 4);
+    }
+    var enc = fi + 2000000001;
+    if (ti >= 0) {
+        if (ti < _dep_tokn) {
+            var w = load32(_dep_tok + ti * 4);
+            if (w == enc) { return 1; }
+            if (w == 0) { store32(_dep_tok + ti * 4, enc); return 0; }
+        }
+    }
+    return _dep_seen_list(ti, fi);
+}
+# The pairs `_dep_tok` cannot hold: (token, key), linear (a token's second key, or a token out of its range).
 var _dep_warned = 0;
-fn _dep_seen(ti, fi): i64 {
+fn _dep_seen_list(ti, fi): i64 {
     if (_dep_warned == 0) { _dep_warned = vec_new(); }
     var n = vec_len(_dep_warned);
     var i = 0;

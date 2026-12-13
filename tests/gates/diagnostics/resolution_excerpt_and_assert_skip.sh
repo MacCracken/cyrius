@@ -370,4 +370,40 @@ error:<source>:2:17: undefined variable 'qq' (missing include or enum?)"
 [ "$ATN" -ge 108 ] || abad "axis 8 floor: $ATN row-legs ran (floor 108) - rows or legs were lost"
 [ "$AFAIL" -eq 0 ] || fail "axis 8: $AFAIL check(s) failed (the #assert tail, D28)"
 
-echo "PASS: resolution_excerpt_and_assert_skip (resolution errors carry excerpt+caret, all are reported, and #assert no longer eats the following statement; only \`;\` or the line's end follows its message, $ATN row-legs on $AT_LEGS)"
+# ── axis 9: A FAILING #assert'S MESSAGE PRINTS ITS CONTROL BYTES ESCAPED (6.7.20) ────────────────────────────────────
+# issues/2026-12-09-deprecated-and-assert-messages-print-control-bytes-raw.md. The lexer decodes the literal's escapes,
+# so a `\n` (or a raw line break) in the message was a newline the failure wrote as it was: a line of the message's
+# own that read as a second `error:`, and a `\r` / `\x1b[2K` rewrote the terminal's line. `_ew_msg`
+# (src/common/util.cyr) writes a byte below 0x20, 0x7F and `\` as `\n` `\r` `\t` `\\` `\xNN`, UTF-8 as it is. A
+# top-level assert and one in a fn body (a raw line break in its literal), on every leg: refused, no binary, the whole
+# stderr EXACTLY one line per assert, no raw control byte in it. Mutation: the #assert arm's message back through
+# `_ew` (src/frontend/parse/stmt.cyr) -> RED on all four legs.
+cat > "$WORK/actl.cyr" <<'EOF'
+const X = 1;
+#assert X == 2, "x\nerror:<source>:9:9: forged by \\n";
+fn f(): i64 {
+    #assert 1 == 2, "raw
+error:<source>:8:8: forged by a raw newline, then \r\x1b[2K\t\x7f\x00 café \\ \u000a end";
+    return 1;
+}
+syscall(60, f());
+EOF
+cat > "$WORK/actl.want" <<'EOF'
+error:<source>:2:17: #assert failed: x\nerror:<source>:9:9: forged by \\n
+error:<source>:4:21: #assert failed: raw\nerror:<source>:8:8: forged by a raw newline, then \r\x1b[2K\t\x7f\x00 café \\ \n end
+EOF
+CBN=0
+for leg in $AT_LEGS; do
+    o="$WORK/actl_$leg"
+    at_comp "$leg" "$WORK/actl.cyr" "$o"
+    CBN=$((CBN + 1))
+    nraw=$(LC_ALL=C tr -d '\040-\176\200-\377\n' < "$o.err" | wc -c)
+    if [ "$PRC" -eq 0 ] || [ -s "$o" ]; then abad "axis 9 $leg: a failing #assert compiled (rc $PRC) or wrote a binary"
+    elif ! cmp -s "$o.err" "$WORK/actl.want" || [ "$nraw" -ne 0 ]; then
+        abad "axis 9 $leg: want one line per assert with the control bytes escaped ($nraw raw): $(LC_ALL=C cat -v "$o.err" | tr '\n' '|')"
+    else echo "  ok axis 9 $leg: the #assert messages' control bytes escaped"; fi
+done
+[ "$CBN" -ge 4 ] || abad "axis 9 floor: $CBN legs ran (floor 4)"
+[ "$AFAIL" -eq 0 ] || fail "axis 9: $AFAIL check(s) failed (an #assert message's control bytes)"
+
+echo "PASS: resolution_excerpt_and_assert_skip (resolution errors carry excerpt+caret, all are reported, and #assert no longer eats the following statement; only \`;\` or the line's end follows its message, $ATN row-legs on $AT_LEGS; a failing message's control bytes escaped on $CBN legs)"
