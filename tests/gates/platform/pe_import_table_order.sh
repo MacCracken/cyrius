@@ -8,9 +8,11 @@
 # Windows, and every reroute past the slip calls the WRONG Win32 function. No compile error and no
 # PE differential can see it (both sides of a differential read the same table). The per-import
 # ensure fns the table replaced (91, with 94 getters and 185 globals) carried each name in the fn
-# that registered it; the table carries it once, so this gate is that check.
+# that registered it; the table carries it once, so this gate is that check. The same holds for a
+# record's dll digit: the ensure fns spelled the DLL beside each name, and a digit that names the
+# wrong DLL imports the function from a DLL that does not export it — the program does not load.
 #
-# THE AXES (A-E static, no compiler; F three PE builds)
+# THE AXES (A-E and G static, no compiler; F three PE builds)
 #   A  the enum: `PEI_<X> = <k>;` members, k = 0, 1, 2, … in order, at least FLOOR of them.
 #   B  the table: one `<dll digit><+|-><Name>\0` record per line between `var _pe_imp_tab = "`
 #      and `";`, as many records as members, and record k's Name upper-cased == member k's X.
@@ -27,6 +29,10 @@
 #      stdio bundle (GetStdHandle, WriteFile); a read, the stdio bundle then ReadFile; a mkdir,
 #      CreateDirectoryW then the widen bundle (MultiByteToWideChar, GetFullPathNameW) — each name
 #      once, in that order after ExitProcess (the hint/name table is laid out in registration order).
+#   G  every record's dll digit, read through `_pe_dll_name`, names the DLL Win32 exports the
+#      record's name from: ws2_32.dll for the WSA* and all-lower-case socket names, shell32.dll for
+#      CommandLineToArgvW, dxgi.dll for CreateDXGIFactory1, bcryptprimitives.dll for ProcessPrng,
+#      kernel32.dll for every other name.
 #
 # MUTATION LEDGER — each run 2026-12-12 against a scratch copy of the tree (6.7.20 lane backref,
 # unit K1); every one RED, every other axis GREEN:
@@ -38,6 +44,11 @@
 #   a 90-member enum appended to src/common/ir.cyr                    E
 #   EWRITE_PE's `_pe_ens(S, PEI_GETSTDHANDLE)` dropped                F (the write probe: neither name)
 #   `_pe_widen_path` asks for PEI_FLUSHFILEBUFFERS (a wrong id)       F (the mkdir probe)
+#   `4-WSAPoll` -> `0-WSAPoll` (kernel32.dll)                         G
+#   `1-CommandLineToArgvW` -> `4-CommandLineToArgvW` (ws2_32.dll)     G
+#   `0-Sleep` -> `4-Sleep` (ws2_32.dll)                               G
+#   `_pe_dll_name`'s id 2 / id 3 arms swapped                         G
+#   `_pe_dll_name`'s last return `ws2_32.dll`                         G
 # Exit 77 = could not run (the SKIP protocol); axis F alone SKIPs without a compiler.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: pe_import_table_order: cannot resolve ROOT"; exit 1; }
 cd "$ROOT" || { echo "FAIL: pe_import_table_order: cannot cd to $ROOT"; exit 1; }
@@ -178,6 +189,40 @@ else
         bad "F: PE import names (want each once, in order):$fbad"
     else
         ok "F: a write, a read and a mkdir PE build each import their names once, in registration order"
+    fi
+fi
+
+# ── G: every record imports from the DLL that exports its name ────────────────────────────
+# The rule is Win32's, read from the records alone: ws2_32.dll exports the WSA* names and the
+# all-lower-case BSD socket names (closesocket, bind, getaddrinfo, …); shell32.dll
+# CommandLineToArgvW; dxgi.dll CreateDXGIFactory1; bcryptprimitives.dll ProcessPrng; kernel32.dll
+# everything else. A record's digit goes through `_pe_dll_name` (its `if (id == N)` arms, and its
+# last `return` for every other id), so a digit slip and a swapped `_pe_dll_name` arm are both
+# caught. An import from a DLL outside these five is a new `_pe_dll_name` arm AND a line here.
+awk '/^fn _pe_dll_name\(id\)/ { f = 1 }
+     f && /if \(id == [0-9]+\) \{ return "[A-Za-z0-9_.]+"; \}/ { s = $0; sub(/.*id == /, "", s); n = s; sub(/\).*/, "", n); sub(/[^"]*"/, "", s); sub(/".*/, "", s); print n, s }
+     f && /^    return "[A-Za-z0-9_.]+";/ { s = $0; sub(/[^"]*"/, "", s); sub(/".*/, "", s); print "default", s }
+     f && /^\}/ { exit }' "$PE" > "$D/dllmap"
+if ! grep -q '^default ' "$D/dllmap"; then
+    bad "G: cannot read _pe_dll_name's arms from $PE (no final \`return \"<name>.dll\";\`)"
+else
+    gbad=$(awk '
+        NR == FNR { m[$1] = $2; next }
+        $1 == "BAD" { next }
+        {
+            nme = $3
+            if (nme == "CommandLineToArgvW") want = "shell32.dll"
+            else if (nme == "CreateDXGIFactory1") want = "dxgi.dll"
+            else if (nme == "ProcessPrng") want = "bcryptprimitives.dll"
+            else if (nme ~ /^WSA/ || nme ~ /^[a-z0-9_]+$/) want = "ws2_32.dll"
+            else want = "kernel32.dll"
+            got = ($1 in m) ? m[$1] : m["default"]
+            if (tolower(got) != want) { print "record " FNR - 1 " (" nme "): dll id " $1 " is " got ", Win32 exports it from " want; exit }
+        }' "$D/dllmap" "$D/records")
+    if [ -n "$gbad" ]; then
+        bad "G: $gbad"
+    else
+        ok "G: every record's dll id names the DLL that exports it ($(grep -v '^default ' "$D/dllmap" | wc -l | tr -d ' ') _pe_dll_name arms + $(awk '$1 == "default" { print $2 }' "$D/dllmap"))"
     fi
 fi
 

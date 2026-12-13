@@ -288,8 +288,9 @@ var _pe_pending_imp_pos   = 0;
 # means registered: no separate flag.
 #
 # Adding an import is a PeImp member and its `_pe_imp_tab` record at the same position
-# (tests/gates/platform/pe_import_table_order.sh reads the two against each other), plus one
-# `_pe_imp_ids` slot. CHANGELOG [6.7.20]
+# (tests/gates/platform/pe_import_table_order.sh reads the two against each other, and each
+# record's dll digit against the DLL that exports the name), plus one `_pe_imp_ids` slot. An import
+# from a sixth DLL is a `_pe_dll_name` arm and a line in that gate's axis G. CHANGELOG [6.7.20]
 
 # Queues `name` (from `dll_id`: 0 kernel32, 1 shell32, 2 dxgi, 3 bcryptprimitives, 4 ws2_32) and
 # writes its future imp_idx to `idx_addr`. The one point for the EFI-mode guard: UEFI firmware
