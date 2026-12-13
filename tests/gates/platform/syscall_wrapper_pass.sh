@@ -535,7 +535,7 @@ tgt() {
 # runs under an explicit private wine (`_wine_down` above). Every row goes through `trow`, a
 # missing wine is a NAMED skip (exit 77), and the closing floor fails a row that did neither.
 # CHANGELOG [6.6.17]
-NTROW=6; TROWS=0; TSKIPS=0
+NTROW=7; TROWS=0; TSKIPS=0
 trow() { check "$1" yes "$2"; TROWS=$((TROWS + 1)); }
 tskip() { echo "  SKIP: $1 — $2"; TSKIPS=$((TSKIPS + 1)); }
 trow "x86-64 Linux" "$(tgt "$CC" CYRIUS_X=0)"
@@ -580,10 +580,19 @@ else
     timeout 300 wine "$D/cycc_win.exe" < "$D/xt.cyr" > "$D/w.bin" 2>/dev/null || wrc=$?
     trow "Windows PE (cycc.exe built from src/main_win.cyr, under wine)" "$( [ "$wrc" = 0 ] && [ -s "$D/w.bin" ] && echo yes || echo no)"
 fi
+# cx (6.7.20): src/main_cx.cyr predefines CYRIUS_TARGET_CX and lib/syscalls.cyr has resolved it to
+# the x86_64 peer since 6.7.12, so the probe compiles there — a wrapper a cx build cannot name is a
+# hard compile error for every cx consumer. Until 6.7.20 this row was absent, under a note that cx
+# predefined no macro and lib/io.cyr had never compiled for it (both stale since 6.7.12).
+# Mutation: lib/syscalls.cyr's CYRIUS_TARGET_CX arm deleted -> this row RED, every other row green.
+"$CC" < src/main_cx.cyr > "$D/cc_cx" 2>/dev/null || true
+chmod +x "$D/cc_cx" 2>/dev/null
+if [ -s "$D/cc_cx" ]; then
+    trow "cx (cycc_cx built from src/main_cx.cyr)" "$(tgt "$D/cc_cx" CYRIUS_X=0)"
+else
+    trow "cx (cycc_cx built from src/main_cx.cyr)" no
+fi
 check "every cross-compile row ran or is a NAMED skip (none dropped silently)" "$NTROW" "$((TROWS + TSKIPS))"
-# cx is EXCLUDED on purpose: src/main_cx.cyr predefines no target macro, so lib/syscalls.cyr
-# includes no peer at all and lib/io.cyr has never compiled there. Pre-existing, not this
-# pass's regression — verified against the committed io.cyr, which fails identically.
 
 echo ""
 if [ "$fails" = "0" ]; then
