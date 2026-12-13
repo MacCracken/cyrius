@@ -175,6 +175,13 @@
 #      fns of 13 statements: the parent 3,003 `_tok_body_open` + 2,002 `_tok_skip_block` calls for 1,001 prescans and
 #      305,097 STI calls for 99,028 tokens (3.08 per token); the tree 2,002 + 1,001 and 214,084 (2.16). Bound: the two
 #      under 4 per prescan, STI under 2.6 per token; the program exits 91.
+#   BT (6.7.20) a fn definition reads its body's `asm` and `defer` / `secret var` tokens in one walk (`_body_toks`,
+#      src/frontend/parse/fn/impl.cyr, from `_fn_has_inline_asm`; `_fn_body_defer` hands the defer bit to the body's
+#      `{`), not one walk each (`_body_has_tok`, twice per fn); and pass 1's `_dl_inner_fill` asks `_dl_kind` only for a
+#      token at or above 40 (every kind token is). A self-compile: 10,820 body walks -> 5,410, `_dl_kind` 553,708 ->
+#      94,246; fn entries 117,559,933 -> 116,412,645. Row PS's program: the parent 2,002 `_body_has_tok` calls for
+#      1,001 definitions and 94,019 `_dl_kind` calls for 99,028 tokens; the tree 1,001 `_body_toks` and 13,005. Bound:
+#      body walks under 1.5 per definition, `_dl_kind` under 0.3 per token.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -212,6 +219,8 @@
 # removed alone -> RED (FINDFN, `_nm_probe`, FINDSTRUCT).
 # PS (6.7.20): the parent of its fix -> RED (5 per prescan; its 3.08 STI per token is over that bound too); `_psk_lands` 0
 # (the skip walks again, same cursor) -> RED on STI.
+# BT (6.7.20): the parent of its fix -> RED (2 body walks per definition; 0.95 `_dl_kind` per token); the defer site
+# scanning again (`_fn_body_defer` never taking the bit) -> RED; the `k >= 40` test removed -> RED.
 # R2 / M (6.7.20, the lane review): the parent of the fix -> RED on both (148,696 PP_LEXST_INSTR and 3 `_pp_copy`;
 # 148,692 PP_LEXST and -1 `_pp_run`); PP_REF_PASS's run copy removed (the guard kept) -> RED on R2 (`_pp_copy`);
 # `_pp_mod_scan`'s run step removed (the guard kept) -> RED on M (`_pp_run`).
@@ -642,6 +651,12 @@ if run "$D/ps.cyr"; then
     elif [ "$PSB" -ge $((PSN * 4)) ]; then echo "FAIL: $G [PS]: $PSB _tok_body_open + _tok_skip_block calls for $PSN prescans (bound $((PSN * 4)); the parent read 5 per prescan)"; FAIL=1
     elif [ $((PSS * 10)) -ge $((PST * 26)) ]; then echo "FAIL: $G [PS]: $PSS STI calls for $PST tokens (bound 2.6 per token; the parent read 3.08)"; FAIL=1
     else echo "  ok [PS] $PSB _tok_body_open + _tok_skip_block calls for $PSN prescans (bound $((PSN * 4))), $PSS STI calls for $PST tokens (bound 2.6 per token)"; fi
+    # BT: the same compile. `_body_has_tok` is the parent's reader (one walk per question), counted so the parent reads RED.
+    BTW=$(( $(count _body_toks) + $(count _body_has_tok) )); BTF=$(count _PARSE_FN_DEF_IMPL); BTK=$(count _dl_kind)
+    if [ "$BTF" -lt 1000 ]; then echo "FAIL: $G [BT]: only $BTF definitions — the fixture no longer takes the path"; FAIL=1
+    elif [ $((BTW * 2)) -ge $((BTF * 3)) ]; then echo "FAIL: $G [BT]: $BTW body walks for $BTF fn definitions (bound 1.5 per definition; the parent read 2)"; FAIL=1
+    elif [ $((BTK * 10)) -ge $((PST * 3)) ]; then echo "FAIL: $G [BT]: $BTK _dl_kind calls for $PST tokens (bound 0.3 per token; the parent read 0.95)"; FAIL=1
+    else echo "  ok [BT] $BTW body walks for $BTF fn definitions (bound 1.5 per definition), $BTK _dl_kind calls for $PST tokens (bound 0.3 per token)"; fi
 fi
 
 # ── DG: a #deprecated global's once-per-site memory ────────────────────────────────────────────────────────────

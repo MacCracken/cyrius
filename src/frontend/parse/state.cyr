@@ -664,7 +664,7 @@ fn _defer_init_jmp(S, hd, coro): i64 {
 # an expression body cannot register one (the parser refuses a defer there). CHANGELOG [6.7.20]
 fn _cl_body_has_defer(S): i64 {
     if (PEEKT(S) != 13) { return 0; }
-    return _body_has_tok(S, GTI(S) + 1, 106, 108);
+    return (_body_toks(S, GTI(S) + 1, 2) >> 1) & 1;
 }
 # No entry jmp to resolve. Its EPATCH used to be the fn end's reset of the trackers a landing
 # clears, so the reset is kept here (`_cg_landing_reset`). A plain body that registered a defer

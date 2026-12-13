@@ -7,7 +7,7 @@
 # list and then a return type of ONE name (`: i64`) before it expected the body's `{`, so at `: *i64`, `: (i64, i64)`
 # or `: Box<i64>` it found no body, the fn got the save area on x86, and its asm read and wrote the save area instead
 # of its locals: each such fn returned 0, not its argument (the 6.7.17 cycc: 5 of the 6 checks below failed). The
-# body is found now as the definition's own readers find it (`_tok_close_paren`, `_tok_body_open`, `_body_has_tok`).
+# body is found now as the definition's own readers find it (`_tok_close_paren`, `_tok_body_open`, `_body_toks`).
 # x86 only: the picker and its save area are x86's, and the asm is x86 bytes; elsewhere the fns are not compiled.
 include "lib/assert.cyr"
 

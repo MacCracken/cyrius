@@ -983,7 +983,7 @@ fn _fn_body_has_await_ahead(S): i64 {
         _g = _g + 1;
     }
     STI(S, GTI(S) + 1);
-    var _r = _body_has_tok(S, GTI(S), 135, 135);   # an `await` in the body
+    var _r = (_body_toks(S, GTI(S), 4) >> 2) & 1;   # an `await` in the body
     STI(S, _sv);
     return _r;
 }
@@ -1003,25 +1003,31 @@ fn _coro_slot0_reserve(S): i64 {
     return 0;
 }
 
-# ⛔ 6.7.18 — 1 when token `a` or `b` occurs in the body whose inside starts at token `i` (just past its `{`), at any
-# depth, before the `}` that closes it (or EOF). The one reader of a body's tokens: the await look-ahead
-# (`_body_has_await`), `_body_has_defer` and the inline-asm look-ahead each walked the body themselves. CHANGELOG [6.7.18]
-fn _body_has_tok(S, i, a, b): i64 {
+# ⛔ 6.7.18 — which of `asm` (1), `defer` / `secret var` (2) and `await` (4) occur in the body whose inside starts at
+# token `i` (just past its `{`), at any depth, before the `}` that closes it (or EOF); the walk stops once it has
+# every bit of `want`. The one reader of a body's tokens: the await look-ahead (`_fn_body_has_await_ahead`),
+# `_body_has_defer` and the inline-asm look-ahead each walked the body themselves. 6.7.20: a fn definition asks for
+# asm and defer in one walk (`_fn_has_inline_asm`) — it walked each body twice. CHANGELOG [6.7.20]
+fn _body_toks(S, i, want): i64 {
     var n = GTCNT(S);
     var bd = 1;
+    var got = 0;
     while (i < n) {
         var t = TOKTYP(S, i);
-        if (t == 12) { return 0; }                   # EOF guard
+        if (t == 12) { return got; }                   # EOF guard
         if (t == 13) { bd = bd + 1; }
-        if (t == 14) { bd = bd - 1; if (bd == 0) { return 0; } }
-        if (t == a || t == b) { return 1; }
+        elif (t == 14) { bd = bd - 1; if (bd == 0) { return got; } }
+        elif (t == 48) { got = got | 1; }
+        elif (t == 106 || t == 108) { got = got | 2; }
+        elif (t == 135) { got = got | 4; }
+        if ((got & want) == want) { return got; }
         i = i + 1;
     }
-    return 0;
+    return got;
 }
 
 # 6.6.7 — does the fn body starting at the cursor (just past its `{`) contain a `defer` (106)
 # or a `secret var` (108) ANYWHERE? Decides that its `return f(..);` never tail-calls
 # (`_tc_frame_divert`). ⚠ Lexical over the whole brace range, so a defer inside a nested closure
 # literal counts too — that costs the enclosing fn its tail calls, never correctness.
-fn _body_has_defer(S): i64 { return _body_has_tok(S, GTI(S), 106, 108); }
+fn _body_has_defer(S): i64 { return (_body_toks(S, GTI(S), 2) >> 1) & 1; }

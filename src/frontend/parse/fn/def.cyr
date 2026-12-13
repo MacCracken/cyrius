@@ -1541,9 +1541,12 @@ fn _dl_inner_fill(S): i64 {
         elif (k == 14) { if (vec_len(stk) > 0) { vec_pop(stk); } }
         elif (k == 5) { if (pd == ppd) { pend = 0; } }
         elif (k == 32) { if (TOKTYP(S, i + 1) == 2) { pend = 1; ppd = pd; } }
-        elif (_dl_kind(k) == 1) {
-            if (vec_len(stk) > 0) { if (_dl_brace_in(stk) != 0) { _dl_inner_at(S, i, _dl_brace_in(stk)); } }   # in a body, not module scope
-            if (k != 72 && k != 73 && k != 74) { pend = 2; ppd = pd; }   # `pub` marks the next keyword; no `{` after a `mod` / `use`
+        elif (k >= 40) {
+            # every `_dl_kind` token is 40 or more: an identifier, a literal or an operator skips the call. CHANGELOG [6.7.20]
+            if (_dl_kind(k) == 1) {
+                if (vec_len(stk) > 0) { if (_dl_brace_in(stk) != 0) { _dl_inner_at(S, i, _dl_brace_in(stk)); } }   # in a body, not module scope
+                if (k != 72 && k != 73 && k != 74) { pend = 2; ppd = pd; }   # `pub` marks the next keyword; no `{` after a `mod` / `use`
+            }
         }
         i = i + 1;
     }
@@ -3902,12 +3905,19 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
 # place. CHANGELOG [6.7.18]
 # 1 when the fn's body (from the cursor at its parameter list) holds inline asm (token 48).
 # ⛔ 6.7.18 — the body is found as the definition's other readers find it: the parameter list to its `)`
-# (`_tok_close_paren`), then the body's `{` past any return type (`_tok_body_open`), then its tokens (`_body_has_tok`).
+# (`_tok_close_paren`), then the body's `{` past any return type (`_tok_body_open`), then its tokens (`_body_toks`).
 # This look-ahead stepped over a return type of ONE name (`: i64`) and expected the `{` there, so a fn returning
 # `: *T`, `: (T1, T2)` or `: Box<T>` read as having no body: its asm was missed, the register picker's save area was
 # reserved on x86, and the asm's hardcoded `[rbp - 8]` read a saved register, not the first local (each such fn
 # returned 0, not its argument). Row: tests/tcyr/codegen/inline_asm_frame_any_return_type.tcyr. CHANGELOG [6.7.18]
+# 6.7.20 — the same walk reads the body's `defer` / `secret var` (`_body_has_defer`, asked once the body's `{` is
+# consumed): `_fb_at` is the token it started at, `_fb_defer` its answer, which `_fn_body_defer` hands back when the
+# definition's cursor stands at `_fb_at` — the same start, so the same walk and the same answer (anything else, a
+# bodiless `fn h(): i64;` say, scans as before). The defer bit costs no walk of its own. CHANGELOG [6.7.20]
+var _fb_at = 0;
+var _fb_defer = 0;
 fn _fn_has_inline_asm(S): i64 {
+    _fb_at = 0;
     var i = GTI(S);
     if (TOKTYP(S, i) == 10) {
         var c = _tok_close_paren(S, i);
@@ -3916,7 +3926,15 @@ fn _fn_has_inline_asm(S): i64 {
     }
     var b = _tok_body_open(S, i);
     if (b < 0) { return 0; }
-    return _body_has_tok(S, b + 1, 48, 48);
+    var r = _body_toks(S, b + 1, 3);
+    _fb_at = b + 1;
+    _fb_defer = (r >> 1) & 1;
+    return r & 1;
+}
+# `_body_has_defer` at the cursor (just past the body's `{`), from `_fn_has_inline_asm`'s walk when it started there.
+fn _fn_body_defer(S): i64 {
+    if (_fb_at > 0) { if (GTI(S) == _fb_at) { return _fb_defer; } }
+    return _body_has_defer(S);
 }
 # The pending attributes (#regalloc and its auto-enable, #must_use .. #naked, #inline) applied to fn `fi`; returns
 # 1 when `fi` asked to be inlined. Out of _PARSE_FN_DEF_IMPL (see _fn_has_inline_asm). CHANGELOG [6.7.18]
@@ -5240,7 +5258,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _fn_body_open(S);   # 6.7.16: its `{`, or a `;` refused as an empty body
     # The defer-flag init jmp (backpatched after the body), only for a body that can register a
     # defer; 6.6.7: such a fn's `return f(..)` never tail-calls (`_cur_fn_has_defer`).
-    var defer_init_jmp = _defer_init_jmp(S, _body_has_defer(S), _pending_coro);
+    var defer_init_jmp = _defer_init_jmp(S, _fn_body_defer(S), _pending_coro);
     var body_cp = GCP(S);
     # Record body start for inline replay (x86 only; v6.3.5 AR-01: also under the
     # opt-in CYRIUS_MONOMORPH gate so the replay substrate can be proven byte-correct
