@@ -46,10 +46,13 @@
 #       hash), --verify green, --locked green
 #   R9  control (row B): a build that owes no lock write leaves the lock alone, --verify names the edit
 #   R10 a lib/ file outside the footprint with NO loaded row is hashed, as before (lib/mine.cyr)
+#   R11 (the 6.7.20 review) an edit outside the footprint BESIDE a CRLF checkout: `--locked` names both and its
+#       summary is the edit's remedy (once the CRLF checkout is fixed), the CRLF note after it — it said "run `cyrius
+#       deps` and commit the result", which keeps the row and changes nothing
 # Mutations (measured, each built from cbt/ and run as CYRIUS_BIN): the 6.7.19 CLI → R6 R7 R10 RED
 # (R10 through vec's re-stamped row);
 # the scope set under `--relock` too → R8 RED; a file with no loaded row skipped instead of
-# hashed → R10 RED.
+# hashed → R10 RED; the edit summary only when every difference is an edit (a9822e8e8) → R11 RED.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=deps_out_of_closure_named
@@ -172,6 +175,7 @@ row() { grep "  lib/$1\$" "$P/cyrius.lock" | cut -c1-64; }
 sha() { sha256sum "$P/lib/$1" | cut -c1-64; }
 EDIT_LOCKED='the tags do not produce it, so `cyrius deps` keeps its row: restore it, or `cyrius deps --relock` locks the edit'
 EDIT_REMEDY='the tags do not produce these files and `cyrius deps` keeps their rows: restore them, or run `cyrius deps --relock` and commit the result'
+EDIT_REMEDY_CRLF='the tags do not produce the edited files and `cyrius deps` keeps their rows: restore them, or run `cyrius deps --relock` and commit the result once the CRLF checkout is fixed (the note below)'
 
 # ── R6: the filed row A — a feature subset's build ──────────────────────────────────────────
 _mkp '"syscalls", "alloc"' "$OPT"
@@ -236,6 +240,18 @@ if [ "$rc" -eq 0 ] && [ "$(row vec.cyr)" = "$(sha vec.cyr)" ] && [ "$v" -eq 0 ] 
     ok "R8 deps --relock stamps the edit (vec's row = its bytes), --verify and --locked green"
 else bad "R8 (relock rc=$rc verify rc=$v locked rc=$l): $(tail -1 "$W/r8v.out") $(grep -m1 differs "$W/r8l.out")"; fi
 
+# ── R11: an edit beside a CRLF checkout — the summary is still the edit's remedy, the CRLF note after it ────
+printf '# edited again\n' >> "$P/lib/vec.cyr"
+sed -i 's/$/\r/' "$P/lib/alloc.cyr"
+l=0; _cy deps --locked > "$W/r11l.out" 2>&1 || l=$?
+if [ "$l" -eq 1 ] && grep -qxF "  differs: lib/vec.cyr: its bytes do not match cyrius.lock — $EDIT_LOCKED" "$W/r11l.out" \
+   && grep -qF '  differs: lib/alloc.cyr: lib/ holds other bytes than the tags resolve — CRLF checkout' "$W/r11l.out" \
+   && grep -qF "error: --locked: 2 difference(s) between what the tags resolve and the committed lib/ + cyrius.lock (named above); nothing was written — $EDIT_REMEDY_CRLF" "$W/r11l.out" \
+   && grep -q '^note: 1 file in lib/ differs only by CRLF line endings' "$W/r11l.out" \
+   && ! grep -qF 'run `cyrius deps` and commit' "$W/r11l.out"; then
+    ok "R11 lib/vec.cyr edited (outside the footprint) beside a CRLF lib/alloc.cyr: --locked names both, the edit's remedy after the CRLF fix, the CRLF note"
+else bad "R11 (locked rc=$l): $(grep 'differs\|error\|note' "$W/r11l.out" | tr '\n' '|')"; fi
+
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
-[ "$pass" -ge 12 ] || { echo "FAIL: $G: only $pass rows ran (floor 12)"; exit 1; }
+[ "$pass" -ge 13 ] || { echo "FAIL: $G: only $pass rows ran (floor 13)"; exit 1; }

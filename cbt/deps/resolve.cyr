@@ -378,11 +378,10 @@ fn _deps_finish(errors, copied, locked_root): i64 {
             } elif (pstale != 0) {
                 # 6.7.13: `cyrius deps` would refuse (D19), so it is not the remedy — D19's ways are
                 _deps_locked_pin_move_remedy(pstale);
-            } elif (_dep_locked_edit == ld) {
-                # 6.7.20: every difference is an edit `cyrius deps` keeps (`_dep_lock_scope`)
-                _ew(" difference(s) between what the tags resolve and the committed lib/ + cyrius.lock");
-                _ew(" (named above); nothing was written — the tags do not produce these files and `cyrius deps`");
-                _ew(" keeps their rows: restore them, or run `cyrius deps --relock` and commit the result\n");
+            } elif (_dep_locked_edit > 0 && _dep_locked_edit + _dep_locked_crlf == ld) {
+                # 6.7.20: every difference is an edit `cyrius deps` keeps (`_dep_lock_scope`) or a CRLF checkout (its
+                # note follows) — re-running `cyrius deps` changes neither
+                _deps_locked_edit_remedy(_dep_locked_crlf);
             } else {
                 _ew(" difference(s) between what the tags resolve and the committed lib/ + cyrius.lock (named above); nothing was written — run `cyrius deps` and commit the result\n");
             }
@@ -479,6 +478,20 @@ fn _deps_locked_pin_move_remedy(stale): i64 {
     _dep_pin_move_list(stale);
     _ew("  Either, then commit the result:\n");
     _dep_pin_move_ways(pin);
+    return 0;
+}
+
+# 6.7.20 — --locked's remedy when every difference is an edit to a file the tags do not produce (`cyrius deps` keeps
+# its row, `_dep_lock_scope`) or a CRLF checkout (`crlf` of them; `_deps_say_crlf`'s note follows the line): restore
+# the edits or `--relock` them — after the CRLF fix when there are both, since a relock would lock converted bytes.
+# Follows the count on the line.
+fn _deps_locked_edit_remedy(crlf): i64 {
+    _ew(" difference(s) between what the tags resolve and the committed lib/ + cyrius.lock");
+    _ew(" (named above); nothing was written — the tags do not produce ");
+    if (crlf > 0) { _ew("the edited files"); } else { _ew("these files"); }
+    _ew(" and `cyrius deps` keeps their rows: restore them, or run `cyrius deps --relock` and commit the result");
+    if (crlf > 0) { _ew(" once the CRLF checkout is fixed (the note below)"); }
+    _ew("\n");
     return 0;
 }
 

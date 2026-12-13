@@ -6654,7 +6654,8 @@ records another stdlib pin; with no `cyrius.lock` at all it refuses by name. A `
 do not produce whose bytes differ from its row is an edit `cyrius deps` keeps (6.7.20), so its line
 says so — `` differs: lib/bb.cyr: its bytes do not match cyrius.lock — the tags do not produce it, so
 `cyrius deps` keeps its row: restore it, or `cyrius deps --relock` locks the edit `` — and when
-every difference is one, the remedy is that, not "run `cyrius deps`". A clean tree says
+every difference is one, the remedy is that, not "run `cyrius deps`"; when the rest are CRLF
+checkouts (below), it is that once the checkout is fixed, the CRLF note following. A clean tree says
 `--locked: lib/ and cyrius.lock are exactly what the tags resolve`.
 
 **A CRLF checkout of `lib/` (6.7.12).** The lock records the exact bytes `cyrius deps` wrote (LF),
