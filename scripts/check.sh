@@ -1973,6 +1973,13 @@ _chk_gate "$ROOT/tests/gates/codegen/stack_param_homing_matrix.sh"
 # twin's cx rows). Hardware: tests/tcyr/crossos/wide_call_stack_unwind.tcyr.
 _chk_gate "$ROOT/tests/gates/codegen/wide_call_stack_unwind.sh"
 
+# 6.7.20 (D4, A64-PEEP): the aarch64 stack-machine shuttles fold — a one-word right operand goes
+# straight into x1 (push / mov / pop dropped), with every frontend result stamp inside the fold voided
+# (`x + ok` read as a bool otherwise). Words derived in the shell, a census, qemu runs (exit 77
+# without qemu), the bool refusals against x86, the stamp list against the frontend's `= GCP(S)`.
+# Hardware: tests/tcyr/crossos/binop_one_word_operand.tcyr.
+_chk_gate "$ROOT/tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh"
+
 # 6.6.6: the CHECK DRIVER's own children are bounded, and none outlives the runner. Every
 # fork site in programs/checks/ and lib/regression.cyr was fork + execve + BLOCKING waitpid
 # with no deadline and no death signal, so one spinning .tcyr hung check.sh itself (measured

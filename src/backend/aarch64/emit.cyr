@@ -333,6 +333,7 @@ fn EPOPR(S): i64 {
         _last_push_cp = 0 - 1;
         return 0;
     }
+    if (GCP(S) == _last_emovca_cp) { if (_a64_opnd_fold(S) == 1) { return 0; } }
     # v5.6.11: remember if the pop landed immediately after EMOVCA,
     # so a commutative op next can collapse the 12-byte shuttle.
     var after_movca = 0;
@@ -346,6 +347,63 @@ fn EPOPR(S): i64 {
 # mov x1, x0 (scratch = result)
 # v5.6.11: record CP post-emit for combine-shuttle peephole.
 fn EMOVCA(S): i64 { EW(S, 0xAA0003E1); _last_emovca_cp = GCP(S); return 0; }
+
+# ⛔ 6.7.20 — `push; X; mov x1, x0; pop` IS X INTO x1, when X is one word that writes x0 from
+# nothing else: `movz x0, #imm16` (a literal) or `ldur x0, [x29, #simm9]` (a local). x0 keeps the
+# left operand the pop would have restored and x1 gets X's value, so every operator after it —
+# commutative or not, a compare, a shift, a divide — reads the same registers. 16 B -> 4 B (30,217
+# literal and 2,397 local operands in the native compiler). EPATCH clears the trackers this reads,
+# so no label sits inside the four words; every word is checked, never assumed. CHANGELOG [6.7.20]
+fn _a64_opnd_fold(S): i64 {
+    var c = GCP(S);
+    if (_last_push_cp + 8 != c) { return 0; }
+    var a = _codebuf_base + c - 12;
+    if ((L64(a) & 0xFFFFFFFF) != 0xF81F0FE0) { return 0; }       # str x0, [sp, #-16]!
+    var w = L64(a + 4) & 0xFFFFFFFF;
+    if (_a64_opnd_word(w) == 0) { return 0; }
+    if ((L64(a + 8) & 0xFFFFFFFF) != 0xAA0003E1) { return 0; }   # mov x1, x0
+    SCP(S, c - 12);
+    EW(S, w | 1);                                                 # X with Rd / Rt = x1
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
+    _a64_stamps_void(c - 8, c);
+    return 1;
+}
+# 1 = `w` is `movz x0, #imm16` (no shift) or `ldur x0, [x29, #simm9]`.
+fn _a64_opnd_word(w): i64 {
+    if ((w & 0xFFE0001F) == 0xD2800000) { return 1; }
+    if ((w & 0xFFE00FFF) == 0xF84003A0) { return 1; }
+    return 0;
+}
+# ⛔ The frontend's result stamps (`_BX_MARK`, `_PK_MARK`, `_W128_MARK`, `_FBR_MARK`, the operand and
+# if-expression notes) say "the value in x0 is X's" while GCP still equals the CP recorded after X —
+# every operator emits after its right operand, so the result never ends there. The fold breaks that:
+# a one-word operator after it ends exactly where X did, and `x + ok` read as `ok`'s boolean
+# (`var b: bool = x + ok;` compiled). Every stamp inside the rewritten words [lo, hi] is dropped, and
+# so is a constant fold armed there (`_cfp`). tests/gates/codegen/aarch64_operand_fold.sh keeps this
+# list whole against the frontend's `= GCP(S)` stamps. CHANGELOG [6.7.20]
+fn _a64_stamps_void(lo, hi): i64 {
+    if (_a64_in(_bxr_cp, lo, hi) == 1) { _bxr_cp = 0 - 1; }
+    if (_a64_in(_pk_cp, lo, hi) == 1) { _pk_cp = 0 - 1; }
+    if (_a64_in(_w128_cp, lo, hi) == 1) { _w128_cp = 0 - 1; }
+    if (_a64_in(_fbr_cp, lo, hi) == 1) { _fbr_cp = 0 - 1; }
+    if (_a64_in(_ifm_cp, lo, hi) == 1) { _ifm_cp = 0 - 1; }
+    if (_a64_in(_iep_cp, lo, hi) == 1) { _iep_cp = 0 - 1; }
+    if (_a64_in(_lsc_cp, lo, hi) == 1) { _lsc_cp = 0 - 1; }
+    if (_a64_in(_flo_cp, lo, hi) == 1) { _flo_cp = 0 - 1; }
+    if (_a64_in(_dlo_cp, lo, hi) == 1) { _dlo_cp = 0 - 1; }
+    if (_a64_in(_dvd_cp, lo, hi) == 1) { _dvd_cp = 0 - 1; }
+    if (_a64_in(_ppd_cp, lo, hi) == 1) { _ppd_cp = 0 - 1; }
+    if (_a64_in(_fnc_lcp, lo, hi) == 1) { _fnc_lcp = 0 - 1; }
+    if (_a64_in(_cfp, lo, hi) == 1) { _cfo = 0; }
+    return 0;
+}
+fn _a64_in(v, lo, hi): i64 {
+    if (v < lo) { return 0; }
+    if (v > hi) { return 0; }
+    return 1;
+}
 
 # v5.6.11: commutative-combine peephole. If current CP matches the
 # GCP recorded when EPOPR/EUNSPILL finished *immediately after*

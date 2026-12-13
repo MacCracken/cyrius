@@ -41,7 +41,13 @@ fn EJMP0(S): i64 {
 }
 
 # Patch a previously emitted branch at codebuf offset
+# The current CP becomes a jump target: a peephole that rewinds must never reach back across it, so
+# every rewind tracker is cleared here — a tracker is usable only while GCP equals it, and one equal
+# to this CP is exactly the label case. CHANGELOG [6.7.20]
 fn EPATCH(S, off): i64 {
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
     var cp = GCP(S);
     var delta = (cp - off) / 4;  # offset in instructions
     var addr = _codebuf_base + off;
