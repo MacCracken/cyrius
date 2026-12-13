@@ -154,6 +154,13 @@ WOUT=$(tr -d '\000' < "$WORK/w0.out")
 sect() {  # sect <bin> <name> -> "addr off size" (hex, no 0x)
     readelf -SW "$1" 2>/dev/null | awk -v n="$2" '{ for (i = 1; i <= NF; i++) if ($i == n) { print $(i + 2), $(i + 3), $(i + 4); exit } }'
 }
+# code_end <bin> <text file offset> <text size>: the .text offset just past its LAST `mov eax, 60; syscall`
+# (`b8 3c 00 00 00 0f 05`, the top level's exit — the probes' code ends there), -1 when there is none
+code_end() {
+    od -An -tx1 -v -j "$2" -N "$3" "$1" | tr -s ' \n' '\n\n' | awk 'NF { b[n++] = $1 }
+        END { e = -1; for (i = 0; i + 6 < n; i++) if (b[i] == "b8" && b[i+1] == "3c" && b[i+2] == "00" && b[i+3] == "00" \
+            && b[i+4] == "00" && b[i+5] == "0f" && b[i+6] == "05") e = i + 7; print e }'
+}
 imm_in_text() {  # imm_in_text <bin> <hex vaddr> — the 8-byte little-endian imm64 occurs in .text
     set -- "$1" "$2" $(sect "$1" .text)
     [ -n "${5:-}" ] || return 1
@@ -193,7 +200,16 @@ done
 #    filed six-fn shape always, and it stops once a probe exercised the pad on both kernels — none
 #    in the range doing so is the RED anti-vacuous verdict. Mutation (6.7.20): the +8 pad dropped
 #    from _wp_data_end -> RED "row 8 (KERNEL32=1, 7 fns): the compacted code ends at 160, want 168".
-#    CHANGELOG [6.7.20]
+#    ⚠ 6.7.20 — AND THE MOVE IS FROM THE CODE'S OWN END, NOT .text's. wp_compact rounds the code's pre-pad
+#    end moved down (`_wp_code_end`, 6.7.20's 6243de247), while .text's size is that end rounded up to 8
+#    by FIXUP. The row modelled the move from .text's size, which agrees only when the code ends on 8: the
+#    constant-operand fold left the 8-fn probe's code ending at 883 in an 888-byte .text, the compactor
+#    rightly ended the moved code at 152 and the row wanted 168. The end is now read off the plain image
+#    (the last `mov eax, 60; syscall`, where these probes end), and the pad past it must be zero in the
+#    plain image as in the moved one: FIXUP's pad held the bytes of code taken back past the end (the
+#    6-fn probe's `6d`, then 7 more), and the move carried them below the moved code. Mutations: the
+#    move taken from .text's size again -> RED on that probe ("ends at 152, want 168"); FIXUP's pad not
+#    written -> RED ("the plain image's 1-byte pad past its code is not zero"). CHANGELOG [6.7.20]
 R8_PAD=0
 NF=6
 while [ "$NF" -le 11 ] && [ "$R8_PAD" -lt 2 ]; do
@@ -209,11 +225,17 @@ while [ "$NF" -le 11 ] && [ "$R8_PAD" -lt 2 ]; do
     N=$(grep 'bytes of dead code eliminated' "$WORK/ka1.err" | grep -o '[0-9][0-9]*' | head -1 || true)
     [ -n "$N" ] || fail "row 8 ($KE, $NF fns): no elimination: $(cat "$WORK/ka1.err")"
     set -- $(sect "$WORK/ka0.bin" .text); CP0=$((0x$3 - MB))
+    E0=$(code_end "$WORK/ka0.bin" $((0x$2)) $((0x$3)))
+    [ "$E0" -gt "$MB" ] || fail "row 8 ($KE, $NF fns): no \`mov eax, 60; syscall\` in the plain image's .text — its code end is unknown"
+    E0=$((E0 - MB))
+    [ "$E0" -le "$CP0" ] && [ "$E0" -gt $((CP0 - 8)) ] || fail "row 8 ($KE, $NF fns): the code ends at $E0, not in .text's last 8 bytes (size $CP0)"
+    PAD0=$(od -An -tx1 -v -j $((0x$2 + MB + E0)) -N $((CP0 - E0)) "$WORK/ka0.bin" | tr -d ' \n' | tr -d 0)
+    [ -z "$PAD0" ] || fail "row 8 ($KE, $NF fns): the plain image's $((CP0 - E0))-byte pad past its code is not zero ($PAD0)"
     set -- $(sect "$WORK/ka1.bin" .text); CP1=$((0x$3 - MB)); CODE1=$((0x$2 + MB))
-    WP=$((CP0 - N)); AL=$(( (WP + 7) / 8 * 8 ))
+    WP=$((E0 - N)); AL=$(( (WP + 7) / 8 * 8 ))
     PADW=0
     if [ $(( (CP0 - AL) % 16 )) = 8 ]; then PADW=8; R8_PAD=$((R8_PAD + 1)); fi
-    [ "$CP1" = $((AL + PADW)) ] || fail "row 8 ($KE, $NF fns): the compacted code ends at $CP1, want $((AL + PADW)) (align8($CP0 - $N) + a $PADW-byte pad)"
+    [ "$CP1" = $((AL + PADW)) ] || fail "row 8 ($KE, $NF fns): the compacted code ends at $CP1, want $((AL + PADW)) (align8($E0 - $N) + a $PADW-byte pad)"
     PAD=$(od -An -tx1 -v -j $((CODE1 + WP)) -N $((CP1 - WP)) "$WORK/ka1.bin" | tr -d ' \n' | tr -d 0)
     [ -z "$PAD" ] || fail "row 8 ($KE, $NF fns): the $((CP1 - WP)) bytes between the moved code and its new end are not zero"
     set -- $(sect "$WORK/ka0.bin" .bss); A0=$((0x$1 + 0x$3 - 256))   # A is the last 256 bytes of .bss
