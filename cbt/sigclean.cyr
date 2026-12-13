@@ -22,6 +22,9 @@
 #
 # Self-contained (lib/ only), so tests/tcyr/crossos/cli_kill_handler.tcyr runs this file on every
 # host the release gate reaches. CHANGELOG [6.7.12]
+#
+# `#ifndef CYRIUS_TARGET_WIN` here means Linux and macOS: the CLI is built for neither agnos nor
+# cx, so no other target reaches these arms. CHANGELOG [6.7.20]
 
 var _cbt_sig_names[32];      # in-flight scratch names (cstr pointers; 0 = a free slot)
 var _cbt_sig_pids[16];       # running children (0 = a free slot)
@@ -185,10 +188,7 @@ fn _cbt_sig_hold(old): i64 {
     var set[8];
     store64(&set, 0x4003);
     store64(old, 0);
-    #ifdef CYRIUS_TARGET_LINUX
-    return sys_sigprocmask(SIG_BLOCK, &set, old);
-    #endif
-    #ifdef CYRIUS_TARGET_MACOS
+    #ifndef CYRIUS_TARGET_WIN
     return sys_sigprocmask(SIG_BLOCK, &set, old);
     #endif
     return 0;
@@ -196,10 +196,7 @@ fn _cbt_sig_hold(old): i64 {
 
 # Put back the mask `_cbt_sig_hold` saved in `old`.
 fn _cbt_sig_release(old): i64 {
-    #ifdef CYRIUS_TARGET_LINUX
-    return sys_sigprocmask(SIG_SETMASK, old, 0);
-    #endif
-    #ifdef CYRIUS_TARGET_MACOS
+    #ifndef CYRIUS_TARGET_WIN
     return sys_sigprocmask(SIG_SETMASK, old, 0);
     #endif
     return 0;
@@ -297,12 +294,7 @@ fn _cbt_sig_exit(n, me): i64 {
 fn _cbt_sig_reraise(n): i64 {
     var set[8];
     store64(&set, 1 << (n - 1));
-    #ifdef CYRIUS_TARGET_LINUX
-    signal_default(n);
-    sys_kill(sys_getpid(), n);
-    sys_sigprocmask(SIG_UNBLOCK, &set, 0);
-    #endif
-    #ifdef CYRIUS_TARGET_MACOS
+    #ifndef CYRIUS_TARGET_WIN
     signal_default(n);
     sys_kill(sys_getpid(), n);
     sys_sigprocmask(SIG_UNBLOCK, &set, 0);
@@ -407,12 +399,7 @@ fn _cbt_sig_on(sig, fnp): i64 {
 # leaves its scratch in %TEMP% — named here, not handled. agnos and cx run no CLI.
 fn _cbt_sig_install(): i64 {
     var r = 0;
-    #ifdef CYRIUS_TARGET_LINUX
-    r = _cbt_sig_first(r, _cbt_sig_on(1, &_cbt_sig_hup));
-    r = _cbt_sig_first(r, _cbt_sig_on(2, &_cbt_sig_int));
-    r = _cbt_sig_first(r, _cbt_sig_on(15, &_cbt_sig_term));
-    #endif
-    #ifdef CYRIUS_TARGET_MACOS
+    #ifndef CYRIUS_TARGET_WIN
     r = _cbt_sig_first(r, _cbt_sig_on(1, &_cbt_sig_hup));
     r = _cbt_sig_first(r, _cbt_sig_on(2, &_cbt_sig_int));
     r = _cbt_sig_first(r, _cbt_sig_on(15, &_cbt_sig_term));

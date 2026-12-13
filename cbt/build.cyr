@@ -58,10 +58,7 @@ fn _cbt_wait_status(pid, what): i64 {
 # rather than the ignore; `_cbt_wait_status` stays as the backstop, refusing by name a status
 # it cannot read. No signals on Windows, so nothing to reset there. CHANGELOG [6.6.20]
 fn _cbt_children_waitable(): i64 {
-    #ifdef CYRIUS_TARGET_LINUX
-    signal_default(SIGCHLD);
-    #endif
-    #ifdef CYRIUS_TARGET_MACOS
+    #ifndef CYRIUS_TARGET_WIN
     signal_default(SIGCHLD);
     #endif
     return 0;
