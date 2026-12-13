@@ -10407,6 +10407,29 @@ see `programs/efi_probe.cyr`, whose deliberately asymmetric `sub rsp,0x20` / `ad
 is the worked example. **R13 is reserved from the register allocator in UEFI builds**
 (`#regalloc` caps at rbx + r12 there); inline asm that clobbers R13 breaks the exit path.
 
+**A UEFI image imports nothing, so no syscall reroute reaches it.** Firmware resolves no DLL —
+the image has no import directory — so under `CYRIUS_TARGET_EFI=1` every syscall the PE backend
+reroutes to a Win32 function is refused at the call, naming the function and its DLL (rc 1):
+kernel32's (stdio, files, clocks, threads, `syscall(<a var>, …)`'s runtime switch), shell32's
+`CommandLineToArgvW` (0xF010), dxgi's `CreateDXGIFactory1` (0xF012), bcryptprimitives'
+`ProcessPrng` (0xF01A) and ws2_32's socket calls (0xF01E, 0xF022, …). It is said once per
+compile — the first such call the compile meets, then a note that every one is refused (a program
+that includes the stdlib reroutes from dozens of sites, most in fns it never calls) — and the
+compile goes on, so the program's other errors are still reported:
+
+```text
+error:<source>:2:9: ProcessPrng (bcryptprimitives.dll): UEFI resolves no DLL imports; this call has no EFI route (CYRIUS_TARGET_EFI=1)
+    var r = syscall(0xF01A, &b, 16);
+            ^
+  note: every syscall the PE backend reroutes to a DLL is refused in a UEFI image; this is the first this compile met
+```
+
+`syscall(60, status)` is not a reroute there (it returns to firmware); firmware services are reached
+through the system table, as `programs/efi_probe.cyr` does. ⚠ Through 6.7.19 only a kernel32
+reroute was refused (the compile stopped at the first one, naming no position); a shell32, dxgi,
+bcryptprimitives or ws2_32 reroute built at rc 0 and called through an IAT slot the image does not
+have (the user's decision D14, 2026-12-13; CHANGELOG [6.7.20]).
+
 ### macOS x86_64 (Mach-O) entry alignment
 
 **Darwin does not hand a static Mach-O executable a 16-byte-aligned RSP, and the parity is

@@ -3361,6 +3361,13 @@ _chk_gate "$ROOT/tests/gates/platform/pe_import_table_order.sh"
 # tests/tcyr/crossos/pe_import_dll_honoured.tcyr.
 _chk_gate "$ROOT/tests/gates/platform/pe_import_dll_honoured.sh"
 
+# 6.7.20 (rpe, R2; the user's D14) — under CYRIUS_TARGET_EFI=1 every syscall the PE backend
+# reroutes to a DLL is refused at the call, naming the import and its DLL (UEFI resolves no DLL
+# imports). Through 6.7.19 only kernel32 was refused: a ProcessPrng / shell32 / dxgi / ws2_32
+# reroute built at rc 0, calling through an IAT slot the image does not have. One error per call;
+# the same programs build for Windows with the import under its DLL and run under wine.
+_chk_gate "$ROOT/tests/gates/platform/efi_reroutes_refused.sh"
+
 # 6.6.20 (sec-pe SEC-08, the Windows bare-name process-start bug) — on Windows a System32 program is started by its absolute
 # GetSystemDirectoryW path, never by a bare name: CreateProcessW searches the PARENT'S CURRENT
 # DIRECTORY before System32, so a cmd.exe committed to a checkout ran on every `cyrius build` and a

@@ -299,23 +299,15 @@ var _pe_pending_imp_pos   = 0;
 # from a sixth DLL is a `_pe_dll_name` arm and a line in that gate's axis G. CHANGELOG [6.7.20]
 
 # Queues `name` (from `dll_id`: 0 kernel32, 1 shell32, 2 dxgi, 3 bcryptprimitives, 4 ws2_32) and
-# writes its future imp_idx to `idx_addr`. The one point for the EFI-mode guard: UEFI firmware
-# has no kernel32, so a kernel32-rerouted syscall under `_TARGET_EFI_APPLICATION == 1` is a
-# compile-time error, not an unresolvable IAT reference. A non-kernel32 import in EFI mode is a
-# different error class, not raised here. A name a `#pe_import` line queued already is that
-# entry (its imp_idx), or — named from another DLL there — refused (`_pe_imp_clash`), the user's
-# D13: a name is imported from one DLL. CHANGELOG [6.7.20]
+# writes its future imp_idx to `idx_addr`. The one point for the EFI-mode guard: under
+# `_TARGET_EFI_APPLICATION == 1` every import is refused at the call (`_pe_efi_refuse`) and nothing
+# is queued — UEFI firmware resolves no DLL, so the image has no import directory, and the
+# `1 + ...` imp_idx below (ExitProcess at slot 0) is only ever computed for an image that has one.
+# A name a `#pe_import` line queued already is that entry (its imp_idx), or — named from another
+# DLL there — refused (`_pe_imp_clash`), the user's D13: a name is imported from one DLL.
+# CHANGELOG [6.7.20]
 fn _pe_register_import(S, idx_addr, name, dll_id): i64 {
-    if (dll_id == 0) {
-        if (_TARGET_EFI_APPLICATION == 1) {
-            _ew("error: kernel32 import '", 24);
-            var nlen = 0;
-            while (load8(name + nlen) != 0) { nlen = nlen + 1; }
-            _ew(name, nlen);
-            _ew("' not available in EFI mode (CYRIUS_TARGET_EFI=1)\n", 50);
-            _die(1);
-        }
-    }
+    if (_TARGET_EFI_APPLICATION == 1) { return _pe_efi_refuse(S, name, dll_id); }
     var have = _pe_imp_dll_of(name);
     if (have >= 0) {
         if (have != dll_id) { _pe_imp_clash(S, name, dll_id, have); }
@@ -901,10 +893,11 @@ fn _pe_dll_ext_at(p): i64 {
 
 # The dll id import `name` (NUL-terminated; export names are case-sensitive) is queued with, or -1
 # when it is not imported; its pending index in `_pe_qi` (-1 for ExitProcess, imp_idx 0, which
-# `_pe_layout` places from kernel32 in every image but a UEFI one).
+# `_pe_layout` places from kernel32 in every image but a UEFI one — and no UEFI build reaches
+# here: `_pe_user_import` and `_pe_register_import` refuse first).
 fn _pe_imp_dll_of(name): i64 {
     _pe_qi = 0 - 1;
-    if (_TARGET_EFI_APPLICATION == 0) { if (_pe_cstr_eq(name, "ExitProcess") == 1) { return 0; } }
+    if (_pe_cstr_eq(name, "ExitProcess") == 1) { return 0; }
     var i = 0;
     while (i < _pe_pending_imp_count) {
         if (_pe_cstr_eq(name, &_pe_pending_imp_buf + L64(&_pe_pending_imp_offs + i * 8)) == 1) {
@@ -949,6 +942,38 @@ fn _pe_imp_refuse(S, ti, why, what, tail): i64 {
     }
     _panic = pk;
     STI(S, sv);
+    return 0;
+}
+
+# A reroute's import `name` from DLL `dll` under CYRIUS_TARGET_EFI=1: refused at the call, by name
+# — `<name> (<dll>): UEFI resolves no DLL imports; this call has no EFI route` — whatever the DLL
+# (the user's D14): a UEFI image has no import directory, so the call would go through an IAT slot
+# that is not there. Said once per compile — the first such call met, then a note that every one is
+# refused (a stdlib-including program reroutes from dozens of sites, most in fns it never calls) —
+# and the parse goes on, so the program's other errors are still reported. CHANGELOG [6.7.20]
+var _pe_efi_said = 0;   # 1: `_pe_efi_refuse` has printed its one report
+fn _pe_efi_refuse(S, name, dll): i64 {
+    _had_error = 1;
+    var pk = _panic;
+    var why = "UEFI resolves no DLL imports; this call has no EFI route (CYRIUS_TARGET_EFI=1)\n";
+    if (_err_once(S, (why * 31 + 11) * 8 + 4) == 1) {
+        if (_pe_efi_said == 0) {
+            _pe_efi_said = 1;
+            var ti = _sc_site_ti(S);
+            _ew("error:", 6);
+            _err_head_at(S, ti);
+            PRSTR(": ");
+            PRSTR(name);
+            PRSTR(" (");
+            PRSTR(_pe_dll_name(dll));
+            PRSTR("): ");
+            PRSTR(why);
+            _err_excerpt_at(S, ti);
+            PRSTR("  note: every syscall the PE backend reroutes to a DLL is refused in a UEFI image; ");
+            PRSTR("this is the first this compile met\n");
+        }
+    }
+    _panic = pk;
     return 0;
 }
 
