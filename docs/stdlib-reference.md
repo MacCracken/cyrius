@@ -665,7 +665,8 @@ a tool by name without a shell asks `path_which` for its path first. Its rules, 
   read where it lies (`env_block`: on Linux `/proc/self/environ`, so without `/proc` PATH reads as unset, and on
   macOS the entry envp; agnos: the staged envp; Windows: `GetEnvironmentVariableW` into the frame). A refused
   allocation is 0. On cx the hit test needs cxvm's `access` route (6.7.20); a Windows host's cxvm serves no `stat`, so
-  there it finds nothing.
+  there it finds nothing, and on a macOS host's cxvm a guest has no environment (no `/proc`), so `path_which` answers 0
+  there, while `path_which_in` works.
 
 **Any capture length (6.7.19).** The capture reads ask for at most 1 GiB each, so `len` may be any size. Before,
 a `len` over INT_MAX captured nothing on macOS (Darwin refuses the one read, and the child then died of the SIGPIPE
