@@ -20,8 +20,12 @@
 #
 # ⚠ THE ACCEPTANCE IS A RATIO, NOT A WALL-CLOCK BOUND (the globals_scale_linear.sh rule): each bounded chain against
 # the SAME chain with the bound removed (no judgement runs at all), best of 3 each (T3 2); the bounded one must cost under
-# 2x it — memoised ~0.9x, a quadratic judgement 6-14x. A ratio against the unbounded chain measures the judgement
-# alone, whatever the rest of the compile costs. Timings are DATA: no `set -e`.
+# 2x it (3x since 6.7.20) — memoised ~0.9x, a quadratic judgement 6-14x. A ratio against the unbounded chain measures
+# the judgement against the rest of the compile.
+# 6.7.20: 2x -> 3x. The rest of the compile got 1.9x faster (wave 1: the lexer and x86 codegen), so T2's memoised
+# judgement — the SAME cost, 49 -> 33 ms — read 2.06x (64 / 31 ms; 6.7.19 read 1.8x). It grows ~2.5x per doubling of
+# the chain on both compilers (750 / 1500 / 3000: 14 / 33 / 83 ms here, 21 / 49 / 125 ms on 6.7.19), where a
+# quadratic walk grows 4x; the no-memo mutation below still reads 7x+. Timings are DATA: no `set -e`.
 #
 # ROWS: T1 a 1500-deep chain never called (each base is judged at its definition) in source order, T2 defined deepest
 # first (the first judgement walks the whole chain), T3 the filed 3000-deep chain called at f64, whose one error is
@@ -31,6 +35,7 @@
 # MUTATION PROOF (2026-10-18, a one-edit scratch copy of src/ each, CYCC= its cycc): `_bbm_get` answering -1 (no memo,
 # no cap) -> RED T1 T2 T3 (7.2x / 7.1x / 15.3x); the 6.7.14 compiler -> RED T1 T2 (refused at o65's definition) and T3
 # (two errors).
+# 6.7.20 (the 3x limit): `_bbm_get` answering -1 on the integration tree -> RED T1 T2 T3 (520x / 510x / 346x).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=bound_forward_chain_scale
@@ -86,11 +91,11 @@ row() {  # <id> <n> <order> <call> <what> <runs>
     fi
     [ "$TU" -lt 1 ] && TU=1
     R10=$(( TB * 10 / TU ))
-    if [ "$R10" -ge 20 ]; then
-        echo "  FAIL: [$1] $5: ${TB}ms against ${TU}ms with no bound — ${R10}/10x (limit 2.0x): the judgement is walking the chain again"
+    if [ "$R10" -ge 30 ]; then
+        echo "  FAIL: [$1] $5: ${TB}ms against ${TU}ms with no bound — ${R10}/10x (limit 3.0x): the judgement is walking the chain again"
         NFAIL=$((NFAIL + 1))
     else
-        echo "  ok: [$1] $5: ${TB}ms against ${TU}ms with no bound — ratio ${R10}/10 (limit 2.0)"
+        echo "  ok: [$1] $5: ${TB}ms against ${TU}ms with no bound — ratio ${R10}/10 (limit 3.0)"
     fi
 }
 row T1 1500 fwd 0 "1500 forwards, never called" 3
@@ -100,5 +105,5 @@ if [ "$NFAIL" -gt 0 ]; then
     echo "FAIL: $G: $NFAIL rows"
     exit 1
 fi
-echo "PASS $G (the bounded-forward judgement of a 1500- / 3000-deep chain costs under 2x the same chain with no bound, either definition order)"
+echo "PASS $G (the bounded-forward judgement of a 1500- / 3000-deep chain costs under 3x the same chain with no bound, either definition order)"
 exit 0
