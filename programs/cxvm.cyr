@@ -14,10 +14,10 @@
 #   mkdir / rmdir / unlink / rename / symlink / readlink / stat (their paths and buffers
 #   translated like open's) through the host's own stdlib wrappers (6.7.15; until then the scalar
 #   calls went to the host as the guest's raw number, which the aarch64 and Mach-O hosts renumbered
-#   into other calls, and the path calls answered -38), and getdents64 / mknodat / wait4 (their
-#   buffers and paths translated) and poll as poll(NULL, 0, ms), a sleep (6.7.16; each answered
-#   -38 until then — _cx_host_getdents, _cx_host_mknodat, _cx_host_wait4, _cx_host_poll), so
-#   running an untrusted .cyx == running a
+#   into other calls, and the path calls answered -38), and getdents64 / mknodat / wait4 / truncate
+#   (their buffers and paths translated) and poll as poll(NULL, 0, ms), a sleep (6.7.16; each
+#   answered -38 until then — _cx_host_getdents, _cx_host_mknodat, _cx_host_wait4, _cx_host_poll),
+#   and access (its path translated, 6.7.20; -38 until then), so running an untrusted .cyx == running a
 #   native binary with cxvm's privileges over those calls. A served call answers in the .cyx ABI's
 #   terms, x86_64 Linux's, on every host: a Darwin host's errno is mapped back (6.7.16; a guest on
 #   a Mac read Darwin's ELOOP -62 where Linux says -40 — _cx_errno_linux), and kill's signal goes to
