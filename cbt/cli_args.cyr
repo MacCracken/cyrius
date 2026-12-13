@@ -198,35 +198,6 @@ fn _cli_raw_tail(verb): i64 {
     return 0;
 }
 
-# Every verb main() dispatches. Checked BEFORE parsing so an unknown command still
-# reports "Unknown command" rather than "unknown option". Split in two so neither
-# function carries an unreasonable number of call references.
-# ⚠ A verb dispatched by main() and missing from here falls through to "Unknown
-# command" — tests/gates/toolchain/cli_args_never_dropped.sh axis 0 derives the verb
-# list from main()'s own `streq(cmd, "…")` sites and fails on any that is not here.
-fn _cli_known_verb_a(verb): i64 {
-    if (streq(verb, "build") == 1) { return 1; }
-    if (streq(verb, "run") == 1) { return 1; }
-    if (streq(verb, "test") == 1) { return 1; }
-    if (streq(verb, "bench") == 1) { return 1; }
-    if (streq(verb, "fuzz") == 1) { return 1; }
-    if (streq(verb, "check") == 1) { return 1; }
-    if (streq(verb, "capacity") == 1) { return 1; }
-    if (streq(verb, "soak") == 1) { return 1; }
-    if (streq(verb, "smoke") == 1) { return 1; }
-    if (streq(verb, "doctest") == 1) { return 1; }
-    if (streq(verb, "distlib") == 1) { return 1; }
-    if (streq(verb, "publish") == 1) { return 1; }
-    if (streq(verb, "package") == 1) { return 1; }
-    if (streq(verb, "audit") == 1) { return 1; }
-    if (streq(verb, "self") == 1) { return 1; }
-    if (streq(verb, "clean") == 1) { return 1; }
-    if (streq(verb, "lib") == 1) { return 1; }
-    if (streq(verb, "pulsar") == 1) { return 1; }
-    if (streq(verb, "lsp") == 1) { return 1; }
-    return 0;
-}
-
 # A verb the CLI no longer has, named with its replacement after main()'s "Unknown command" line.
 # `cyrius tests [dir]` was the deprecated alias of `cyrius test <dir>` from 6.7.6 and was removed at
 # 6.7.12 (the user's decision D21); a bare `cyrius tests` walked tests/ and never read [test]
@@ -238,8 +209,20 @@ fn _cli_removed_verb_hint(verb): i64 {
     return 0;
 }
 
+# Every verb main() dispatches. Checked BEFORE parsing so an unknown command still
+# reports "Unknown command" rather than "unknown option". Every compiling verb is one
+# (`_cli_verb_compiles`, read first, so the two lists cannot drift: 6.7.20 dropped the 14-line
+# copy of it that opened this list); the rest follow.
+# ⚠ A verb dispatched by main() and missing from here falls through to "Unknown
+# command" — tests/gates/toolchain/cli_args_never_dropped.sh axis 0 derives the verb
+# list from main()'s own `streq(cmd, "…")` sites and fails on any that is not here.
 fn _cli_known_verb(verb): i64 {
-    if (_cli_known_verb_a(verb) == 1) { return 1; }
+    if (_cli_verb_compiles(verb) == 1) { return 1; }
+    if (streq(verb, "self") == 1) { return 1; }
+    if (streq(verb, "clean") == 1) { return 1; }
+    if (streq(verb, "lib") == 1) { return 1; }
+    if (streq(verb, "pulsar") == 1) { return 1; }
+    if (streq(verb, "lsp") == 1) { return 1; }
     if (streq(verb, "deps") == 1) { return 1; }
     if (streq(verb, "update") == 1) { return 1; }
     if (streq(verb, "install") == 1) { return 1; }
