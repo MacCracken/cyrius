@@ -95,3 +95,11 @@ not on GitHub — read which job a `FAIL` line names before calling it a release
 UiAutomator2) and `e2e-ios` jobs are the standing case; its Chromium jobs run where Chromium and
 chromedriver are installed. The browser jobs leave their driver processes running after the step
 (the workflow backgrounds them): stop them by PID afterwards.
+
+A step that needs a tool the run's environment hides fails here too, though the dev box has it:
+`PATH` is the slot's `bin/`, the qemu shim and `/usr/local/bin:/usr/bin:/bin`, and `HOME` is a
+throwaway, so a rustup `cargo` under `~/.cargo/bin` is not found (and could not find its
+toolchain). bayan's `fmtf vectors regenerate identically` step is the standing case
+(`cargo: command not found`; measured at bayan 1.11.4): run that step's script by hand in
+`<workdir>/bayan/copy` with the local cargo and `RUNNER_TEMP=<workdir>/bayan/rt`
+(`CARGO_NET_OFFLINE=true` when its crates are already cached).
