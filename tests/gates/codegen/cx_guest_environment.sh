@@ -48,7 +48,7 @@
 #       with a `proc` component further down reach the host (the controls)
 #   E9  on that PE cxvm: every spelling Windows resolves to `<drive>:\proc` answers -2 too (Z: is the
 #       drive under wine, the Unix root, so each one that got through OPENED the Linux /proc) — /PROC,
-#       /Proc, /proc\self, \proc\self, /tmp/../proc, /zz_nonexist/../proc, /proc./self, Z:/proc,
+#       /Proc, /proc\self, \proc\self, /usr/../proc, /zz_nonexist/../proc, /proc./self, Z:/proc,
 #       Z:\proc, //?/Z:/proc, \\?\Z:\proc, \\.\Z:\proc, \??\Z:\proc (the NT namespace CreateFileW takes
 #       verbatim), //?/unix/proc (wine's Unix namespace), \\?\Z:\..\proc, access of `/proc. ` (the
 #       trailing dot and space go) and stat of /PROC/self — while a drive-relative `Z:proc/…`, a
@@ -265,7 +265,7 @@ if (syscall(2, "/PROC/self/environ", 0, 0) != 0 - 2) { bad = bad | 0x1; }
 if (syscall(2, "/Proc/self/environ", 0, 0) != 0 - 2) { bad = bad | 0x2; }
 if (syscall(2, "/proc\\self\\environ", 0, 0) != 0 - 2) { bad = bad | 0x4; }
 if (syscall(2, "\\proc\\self\\environ", 0, 0) != 0 - 2) { bad = bad | 0x8; }
-if (syscall(2, "/tmp/../proc/self/environ", 0, 0) != 0 - 2) { bad = bad | 0x10; }
+if (syscall(2, "/usr/../proc/self/environ", 0, 0) != 0 - 2) { bad = bad | 0x10; }
 if (syscall(2, "/zz_nonexist/../proc/self/environ", 0, 0) != 0 - 2) { bad = bad | 0x20; }
 if (syscall(2, "/proc./self/environ", 0, 0) != 0 - 2) { bad = bad | 0x40; }
 if (syscall(2, "Z:/proc/self/environ", 0, 0) != 0 - 2) { bad = bad | 0x80; }
