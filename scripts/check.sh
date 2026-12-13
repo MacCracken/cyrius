@@ -1277,6 +1277,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/check_driver_requires_summary.sh"
 # helper. With no HOME at all the libssl groups of tls_libssl_read_errors / _session_cache /
 # _worker_thread SKIPped on every check.sh run; the invoking HOME is still never reached.
 _chk_gate "$ROOT/tests/gates/toolchain/check_tcyr_home_has_helper.sh"
+# 6.7.20 — lib/fdlopen.cyr finds its helper wherever HOME sits in the environment: it read ONE 8 KiB
+# window of /proc/self/environ, so a HOME past it read as "no helper" (getenv's 6.5.36 window). It reads
+# lib/io.cyr's env_block now. Mutation in the header.
+_chk_gate "$ROOT/tests/gates/platform/fdlopen_helper_home_whole_environment.sh"
 # 6.6.17 (g4): the path-A drift row reads each src/frontend/parse/ file WHOLE, sized by fstat,
 # through its last fn. It read a fixed 256 KB, and parse_decl / parse_expr / parse_fn had
 # outgrown that, so a direct emit in their tails was never scanned.
