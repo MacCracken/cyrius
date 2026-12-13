@@ -2539,6 +2539,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/cli_child_env_complete.sh"
 # CYRIUS_TEST_TIMEOUT, TMPDIR or CYRIUS_NO_WARN_SHADOW_LIB behind a 40 KB variable; the first of
 # duplicate entries wins. Exit 77 with no /proc/self/environ or no compiler.
 _chk_gate "$ROOT/tests/gates/toolchain/cli_env_one_reader.sh"
+# 6.7.20 (refactor cbt-capacity-argv-spawn) — `cyrius capacity` execs the compiler by its path with
+# CYRIUS_STATS=1 injected first (`_cc_child_envp`); its `/bin/sh -c "CYRIUS_STATS=1 <cc>"` split a
+# home with a space in it ("compile failed — no capacity numbers"). Wine row W1 SKIPs without wine.
+_chk_gate "$ROOT/tests/gates/toolchain/capacity_spawn_argv.sh"
 # 6.6.12 (B10: S-B1) — cbt `_macho_fill_environ` returns <= cap - 1 and keeps only WHOLE entries.
 # Its per-entry NUL was stored unconditionally, so a macOS environment larger than the buffer
 # returned pos > cap and every caller's `store8(eb + en, 0)` landed past its allocation. The

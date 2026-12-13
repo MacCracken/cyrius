@@ -73,23 +73,17 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
         _cbt_redirect(ofd, 1);
         var efd = sys_open(tmperr, O_WRONLY | O_CREAT | O_TRUNC, 0x1A4);
         _cbt_redirect(efd, 2);
-        # Set CYRIUS_STATS=1 in environment — simpler: use env command
-        var argv[24];   # N BYTES per CLAUDE.md buffer contract: cmd + NUL = 16 B
-        store64(&argv, cc);
-        store64(&argv + 8, 0);
-        # Modify environ to add CYRIUS_STATS=1
-        # Simplest: exec via env
-        var sh_argv[40];   # N BYTES per CLAUDE.md buffer contract: 4 ptrs need 32 B
-        store64(&sh_argv, "/bin/sh");
-        store64(&sh_argv + 8, "-c");
-        # Build command string
-        var cmd_sb = str_builder_new();
-        str_builder_add_cstr(cmd_sb, "CYRIUS_STATS=1 ");
-        str_builder_add_cstr(cmd_sb, cc);
-        var cmd_str = str_data(str_builder_build(cmd_sb));
-        store64(&sh_argv + 16, cmd_str);
-        store64(&sh_argv + 24, 0);
-        sys_execve("/bin/sh", &sh_argv, _envp);
+        # The compiler by its path (argv), CYRIUS_STATS=1 put FIRST in its environment
+        # (`_cc_child_envp`, as compile() injects). Through 6.7.19 this ran
+        # `/bin/sh -c "CYRIUS_STATS=1 <cc>"` with the path unquoted, so a home with a space in it
+        # (`/Users/Jane Doe/.cyrius`) split the command and capacity reported "compile failed".
+        # CHANGELOG [6.7.20]
+        var inj = vec_new();
+        vec_push(inj, "CYRIUS_STATS=1");
+        var cc_argv[16];   # N BYTES per CLAUDE.md buffer contract: cmd + NULL = 16 B
+        store64(&cc_argv, cc);
+        store64(&cc_argv + 8, 0);
+        sys_execve(cc, &cc_argv, _cc_child_envp(inj, 0));
         sys_exit(127);
     }
     var cap_status = _cbt_wait_status(pid, "the compiler for capacity stats");   # 6.6.20
