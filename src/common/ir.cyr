@@ -541,6 +541,19 @@ fn _ir_opname(op): i64 {
     if (op == IR_RAW_EMIT)     { return "RAW_EM"; }
     if (op == IR_RAX_CLOBBER)  { return "CLBRA"; }
     if (op == IR_ELIMINATED)   { return "ELIM"; }
+    # 6.7.20: the rest of IROp — eleven ops printed "???" in the CYRIUS_IR=2 dump (six of them recorded:
+    # ALLOC_FRAME, PATCH_FRAME, CALL_KNOWN, TAIL_JMP, STORE_PARM, ADD_IMM_X1). CHANGELOG [6.7.20]
+    if (op == IR_DIV)          { return "DIV"; }
+    if (op == IR_MOD)          { return "MOD"; }
+    if (op == IR_NEG)          { return "NEG"; }
+    if (op == IR_CALL_KNOWN)   { return "CALLK"; }
+    if (op == IR_TAIL_JMP)     { return "TAILJ"; }
+    if (op == IR_SWITCH)       { return "SWITCH"; }
+    if (op == IR_ALLOC_FRAME)  { return "ALLOCF"; }
+    if (op == IR_PATCH_FRAME)  { return "PATCHF"; }
+    if (op == IR_RAW_BYTE)     { return "RAWB"; }
+    if (op == IR_STORE_PARM)   { return "ST_PARM"; }
+    if (op == IR_ADD_IMM_X1)   { return "ADDI_X1"; }
     return "???";
 }
 

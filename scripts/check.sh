@@ -1710,6 +1710,8 @@ _chk_gate "$ROOT/tests/gates/ir-opt/wp_compact_registry_caps.sh"
 # run under IR=1 / IR=3, the grown IR scales exactly with a never-grown build, cycc's own IR builds
 # are sound, and no retired band literal or heap-map row is left.
 _chk_gate "$ROOT/tests/gates/ir-opt/ir_arena_grows.sh"
+# 6.7.20: the CYRIUS_IR=2 dump names every IR op (eleven printed "???", six of them recorded on every x86 build).
+_chk_gate "$ROOT/tests/gates/ir-opt/ir_dump_names.sh"
 
 # ⛔ v6.6.1 — `f64_exp`/`f64_exp2` returned NaN for ±inf on BOTH the native x87 path and the
 # aarch64 polyfill: the range reduction subtracts a multiple of the argument from itself, so
