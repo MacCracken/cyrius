@@ -719,6 +719,17 @@ fn _env_var_is_1(name): i64 {
     return 0;
 }
 
+# Its twin for the default-ON knobs: 1 when `name` is exactly "0" (CYRIUS_WX, CYRIUS_MONOMORPH,
+# CYRIUS_FRAMETRIM, CYRIUS_RELOADELIM, cycc_win's CYRIUS_TARGET_WIN). The drivers spelled both tests
+# inline, five lines a knob, 39 times. CHANGELOG [6.7.20]
+fn _env_var_is_0(name): i64 {
+    var v = _read_env(name);
+    if (v != 0) {
+        if (load8(v) == 48) { if (load8(v + 1) == 0) { return 1; } }
+    }
+    return 0;
+}
+
 # v5.11.57: detect toolchain drift between cwd's
 # cyrius.cyml [package].cyrius = "X.Y.Z" pin and cycc's own
 # compile-time version. Iron-boot papercut filing Item 1: the

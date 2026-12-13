@@ -186,12 +186,7 @@ var jmp_patch = EJMP0(S);
 # v6.3.39 (x86-macho monomorph parity): read CYRIUS_MONOMORPH BEFORE pass-1 (pass-1
 # captures generic structs' GSTP type-param encoding only when _MONOMORPH_OK==1; the
 # v6.3.33 fix landed in main.cyr only). Default (env unset) → byte-identical.
-var _mono_env = _read_env("CYRIUS_MONOMORPH");
-if (_mono_env != 0) {
-    if (load8(_mono_env) == 48 && load8(_mono_env + 1) == 0) {
-        _MONOMORPH_OK = 0;
-    }
-}
+if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 
 # 6.6.17 — the TARGET flags are read BEFORE pass 1: `_prescan_params` records each fn's
 # parameter shapes by `_TARGET_PE` (a Win64 vector parameter is passed by address), so with the

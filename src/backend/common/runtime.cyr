@@ -203,10 +203,8 @@ include "src/backend/common/env.cyr"
 fn _wx_active(S): i64 {
     if (_emit_fmt(S) != 0) { return 0; }
     if (L64(S + 0x18FCA0) != 0) { return 0; }
-    var e = _read_env("CYRIUS_WX");
-    if (e == 0) { return 1; }                       # default ON — segment-level W^X for every userland ELF
-    if (load8(e) == 48) { if (load8(e + 1) == 0) { return 0; } }   # CYRIUS_WX=0 → opt out (explicit RWE)
-    return 1;
+    if (_env_var_is_0("CYRIUS_WX") == 1) { return 0; }   # CYRIUS_WX=0 → opt out (explicit RWE)
+    return 1;                                            # default ON — segment-level W^X for every userland ELF
 }
 
 # The data segment's vaddr for the W^X split: round the end of the code area up to a fresh 2 MB boundary,

@@ -978,23 +978,13 @@ PP_PREDEFINE(S, "CYRIUS_ARCH_X86");
 # produce PE output. Without this check the preprocessor saw
 # only CYRIUS_TARGET_LINUX and the Win64 blocks never fired,
 # silently falling back to SysV asm that crashed on Windows.
-var _pe_env_early = _read_env("CYRIUS_TARGET_WIN");
 var _is_pe_build = 0;
-if (_pe_env_early != 0) {
-    if (load8(_pe_env_early) == 49 && load8(_pe_env_early + 1) == 0) {
-        _is_pe_build = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_TARGET_WIN") == 1) { _is_pe_build = 1; }
 # v6.1.6: CYRIUS_PIE=1 env mirrors the --pie cmdline flag (parsed above from
 # /proc/self/cmdline). The cyrius-build wrapper + cross/test harnesses set the
 # env; either path sets _pie_mode: position-independent kernel codegen under
 # `kernel;`, and in a userland build an ET_DYN PIE executable (as --pie gives).
-var _pie_env_early = _read_env("CYRIUS_PIE");
-if (_pie_env_early != 0) {
-    if (load8(_pie_env_early) == 49 && load8(_pie_env_early + 1) == 0) {
-        _pie_mode = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
 # v5.11.52: CYRIUS_TARGET_EFI=1 implies the PE32+ container (Windows
 # and UEFI share MS x64 ABI, PE format, shadow space convention).
 # Setting _is_pe_build here makes downstream PP_PREDEFINE fire
@@ -1002,13 +992,10 @@ if (_pie_env_early != 0) {
 # PE-targeting stdlib paths then activate for EFI builds. The
 # CYRIUS_TARGET_EFI predefine itself is added below so consumers
 # can target-discriminate when needed.
-var _efi_env_early = _read_env("CYRIUS_TARGET_EFI");
 var _is_efi_build = 0;
-if (_efi_env_early != 0) {
-    if (load8(_efi_env_early) == 49 && load8(_efi_env_early + 1) == 0) {
-        _is_pe_build = 1;
-        _is_efi_build = 1;
-    }
+if (_env_var_is_1("CYRIUS_TARGET_EFI") == 1) {
+    _is_pe_build = 1;
+    _is_efi_build = 1;
 }
 # v5.5.16: check the Mach-O env vars at the same early point so
 # `#ifdef CYRIUS_TARGET_MACOS` branches in stdlib (e.g. lib/alloc.cyr
@@ -1030,13 +1017,8 @@ if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _is_macho_build = 1; }
 # AGNOS ring-3 userspace target (x86_64 ELF + agnos syscall ABI) via
 # CYRIUS_TARGET_AGNOS=1 — an emit target (cycc runs on the host, emits an
 # agnos binary). See agnos/docs/development/agnos-userland-abi.md.
-var _agnos_env_early = _read_env("CYRIUS_TARGET_AGNOS");
 var _is_agnos_build = 0;
-if (_agnos_env_early != 0) {
-    if (load8(_agnos_env_early) == 49 && load8(_agnos_env_early + 1) == 0) {
-        _is_agnos_build = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_TARGET_AGNOS") == 1) { _is_agnos_build = 1; }
 # v6.4.81: CYRIUS_HAS_VAL_SIMD_PARAMS is predefined on EVERY branch below.
 # It used to be missing from the PE and Mach-O CROSS arms while all six NATIVE
 # forks defined it (main_win.cyr:459 since v6.4.31, main_cx.cyr:129 since .54,
@@ -1180,12 +1162,7 @@ S64(S + 0x18FCA0, 0);       # kernel_mode
 # directive — the triple is the complete bare-metal declaration. Default unset →
 # kernel_mode stays 0 → cycc byte-identical. The `kernel;` dispatch (PARSE_PROG)
 # only ever SETS it to 1, so forcing it here composes (never reset to 0).
-var _kern_env = _read_env("CYRIUS_KERNEL");
-if (_kern_env != 0) {
-    if (load8(_kern_env) == 49 && load8(_kern_env + 1) == 0) {
-        S64(S + 0x18FCA0, 1);
-    }
-}
+if (_env_var_is_1("CYRIUS_KERNEL") == 1) { S64(S + 0x18FCA0, 1); }
 # v6.3.3 #5: CYRIUS_KERNEL_BASE=0x<hex> sets the kernel load/link base — the
 # `[sections] base` manifest key flows in through this env (cbt appends it). Default
 # unset -> cell 0x18FCE8 stays 0 -> _kernel_load_base() returns the built-in 0x100000
@@ -1233,68 +1210,33 @@ _wpjs_add_raw(S, jmp_patch);
 # left every generic struct with GSTP==0, so `var x: Box<Conc>` never met the
 # instantiation condition and silently fell back to the base (i64) struct. Default
 # (env unset) → _MONOMORPH_OK stays 0 → pass-1 SKIP_GENERICS unchanged → byte-identical.
-var _mono_env = _read_env("CYRIUS_MONOMORPH");
-if (_mono_env != 0) {
-    if (load8(_mono_env) == 48 && load8(_mono_env + 1) == 0) {
-        _MONOMORPH_OK = 0;
-    }
-}
+if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 
 # 6.6.17 — the TARGET flags are read BEFORE pass 1: `_prescan_params` records each fn's
 # parameter shapes by `_TARGET_PE` (a Win64 vector parameter is passed by address), so with the
 # flag set after pass 1 a forward call to a vector-param fn was marshalled SysV-style and the PE
 # callee faulted. tests/tcyr/crossos/vector_param_forward_call.tcyr. CHANGELOG [6.6.17]
 # Mach-O output via CYRIUS_MACHO=1 (x86_64) or CYRIUS_MACHO_ARM=1 (ARM64)
-var _macho_env = _read_env("CYRIUS_MACHO");
-if (_macho_env != 0) {
-    if (load8(_macho_env) == 49 && load8(_macho_env + 1) == 0) {
-        _TARGET_MACHO = 1;
-    }
-}
-var _macho_arm_env = _read_env("CYRIUS_MACHO_ARM");
-if (_macho_arm_env != 0) {
-    if (load8(_macho_arm_env) == 49 && load8(_macho_arm_env + 1) == 0) {
-        _TARGET_MACHO = 2;
-    }
-}
+if (_env_var_is_1("CYRIUS_MACHO") == 1) { _TARGET_MACHO = 1; }
+if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _TARGET_MACHO = 2; }
 
 # PE32+ output via CYRIUS_TARGET_WIN=1 (x86_64 Windows .exe).
 # Routes final emit through src/backend/pe/emit.cyr's EMITPE_EXEC.
-var _pe_env = _read_env("CYRIUS_TARGET_WIN");
-if (_pe_env != 0) {
-    if (load8(_pe_env) == 49 && load8(_pe_env + 1) == 0) {
-        _TARGET_PE = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_TARGET_WIN") == 1) { _TARGET_PE = 1; }
 
 # v6.3.5 AR-01 — CYRIUS_MONOMORPH is now read BEFORE pass-1 (v6.3.33: generic-struct
 # GSTP is captured in pass-1, so the flag must be live then). See the read above.
 
 # v6.3.29 — callee-saved frame-trim. DEFAULT ON; CYRIUS_FRAMETRIM=0 opts out.
-var _ftrim_env = _read_env("CYRIUS_FRAMETRIM");
-if (_ftrim_env != 0) {
-    if (load8(_ftrim_env) == 48 && load8(_ftrim_env + 1) == 0) {
-        _FRAMETRIM_OK = 0;
-    }
-}
+if (_env_var_is_0("CYRIUS_FRAMETRIM") == 1) { _FRAMETRIM_OK = 0; }
 
 # v6.3.30 — redundant-reload elimination. DEFAULT ON; CYRIUS_RELOADELIM=0 opts out.
-var _relim_env = _read_env("CYRIUS_RELOADELIM");
-if (_relim_env != 0) {
-    if (load8(_relim_env) == 48 && load8(_relim_env + 1) == 0) {
-        _RELOADELIM_OK = 0;
-    }
-}
+if (_env_var_is_0("CYRIUS_RELOADELIM") == 1) { _RELOADELIM_OK = 0; }
 
 # AGNOS ring-3 output via CYRIUS_TARGET_AGNOS=1 (x86_64 ELF, agnos syscall
 # numbers + agnos exit=0). Shares the default ELF emit path (_TARGET_PE==0,
 # _TARGET_MACHO==0); EEXIT branches on _TARGET_AGNOS for syscall(0) exit.
-var _agnos_env = _read_env("CYRIUS_TARGET_AGNOS");
-if (_agnos_env != 0) {
-    if (load8(_agnos_env) == 49 && load8(_agnos_env + 1) == 0) {
-        _TARGET_AGNOS = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_TARGET_AGNOS") == 1) { _TARGET_AGNOS = 1; }
 
 # ELF64 kernel output via CYRIUS_ELF64_KERNEL=1. Same `kernel;` source
 # directive — flag decides ELF class. Routes the kernel-mode (==1)
@@ -1303,12 +1245,7 @@ if (_agnos_env != 0) {
 # (multiboot2 + EFI64-entry tag; GRUB-EFI hands off in long mode
 # without long-mode-exit — see iron-boot-testing-log.md § Diagnosis
 # 2026-05-13).
-var _elf64k_env = _read_env("CYRIUS_ELF64_KERNEL");
-if (_elf64k_env != 0) {
-    if (load8(_elf64k_env) == 49 && load8(_elf64k_env + 1) == 0) {
-        _TARGET_ELF64_KERNEL = 1;
-    }
-}
+if (_env_var_is_1("CYRIUS_ELF64_KERNEL") == 1) { _TARGET_ELF64_KERNEL = 1; }
 
 # UEFI Application output via CYRIUS_TARGET_EFI=1. Sibling of
 # CYRIUS_TARGET_WIN — implies _TARGET_PE=1 (PE32+ container + MS x64
@@ -1319,12 +1256,9 @@ if (_elf64k_env != 0) {
 # kernel32-rerouted syscall (UEFI has no kernel32; silent miscompile
 # avoided). Unblocks the gnoboot sovereign UEFI bootloader (AGNOS MVP
 # boot path; see issue 2026-05-13-gnoboot-uefi-application-emit.md).
-var _efi_env = _read_env("CYRIUS_TARGET_EFI");
-if (_efi_env != 0) {
-    if (load8(_efi_env) == 49 && load8(_efi_env + 1) == 0) {
-        _TARGET_PE = 1;
-        _TARGET_EFI_APPLICATION = 1;
-    }
+if (_env_var_is_1("CYRIUS_TARGET_EFI") == 1) {
+    _TARGET_PE = 1;
+    _TARGET_EFI_APPLICATION = 1;
 }
 
 # cycc: opt-in IR recording via CYRIUS_IR=1|2
@@ -1858,35 +1792,32 @@ if (_prof_on == 1) { _prof_fixup_end = _prof_clock_ns(); }
 # Bote and other consumer projects hit silent capacity walls (fn
 # table, identifier buffer); this exposes utilization at compile
 # time so refactors can size themselves.
-var _stats_env = _read_env("CYRIUS_STATS");
-if (_stats_env != 0) {
-    if (load8(_stats_env) == 49 && load8(_stats_env + 1) == 0) {
-        syscall(SYS_WRITE, 2, "cyrius stats:\n", 14);
-        syscall(SYS_WRITE, 2, "  fn_table:    ", 15); PRNUM(GFNC(S));
-        syscall(SYS_WRITE, 2, " / 131072\n",      10);   # v6.4.75: hard ceiling (_fnt_grow max), was a stale 8192
-        syscall(SYS_WRITE, 2, "  identifiers: ", 15); PRNUM(GNPOS(S));
-        syscall(SYS_WRITE, 2, " / 8388608\n",    11);   # v6.5.40: pool 512 KB → 8 MB (was a STALE 524288 — CI caught it reporting 200751/524288 against a live 8 MB pool)
-        syscall(SYS_WRITE, 2, "  var_table:   ", 15); PRNUM(GVCNT(S));
-        # ⛔ v6.5.40: 8192 was the INITIAL _var_cap, not the ceiling. `_var_grow` doubles it and
-        # refuses only past 1048576 (util.cyr:109), so this meter over-reported utilization by
-        # up to 128x — a project with 20,000 globals read as 244 % while being perfectly fine.
-        # THIRD occurrence of a stale denominator in this one block: code_size showed 269 % for
-        # the same reason until v6.4.73, identifiers was stale until v6.5.40, this was latent.
-        # `tests/gates/memory/capacity_meter_denominators.sh` now derives all six from the caps.
-        syscall(SYS_WRITE, 2, " / 1048576\n",    11);
-        syscall(SYS_WRITE, 2, "  fixup_table: ", 15); PRNUM(GFCNT(S));
-        syscall(SYS_WRITE, 2, " / 1048576\n",      11);
-        syscall(SYS_WRITE, 2, "  string_data: ", 15); PRNUM(GSPOS(S));
-        syscall(SYS_WRITE, 2, " / 2097152\n",    11);
-        syscall(SYS_WRITE, 2, "  code_size:   ", 15); PRNUM(GCP(S));
-        # v6.4.73: 67108864, was a stale 1048576. The code buffer became the 64 MiB
-        # growable off-heap region at v6.4.49 and `_capacity_warnings` was updated to
-        # match, but this meter kept the old 1 MiB denominator — so a healthy stiva
-        # 3.0.6 build reported `code_size: 2822736 / 1048576`, i.e. 269 %, and
-        # `cyrius capacity --json` published that ratio to anything consuming it.
-        syscall(SYS_WRITE, 2, " / 67108864\n",   12);
-        _fnhash_health(S);
-    }
+if (_env_var_is_1("CYRIUS_STATS") == 1) {
+    syscall(SYS_WRITE, 2, "cyrius stats:\n", 14);
+    syscall(SYS_WRITE, 2, "  fn_table:    ", 15); PRNUM(GFNC(S));
+    syscall(SYS_WRITE, 2, " / 131072\n",      10);   # v6.4.75: hard ceiling (_fnt_grow max), was a stale 8192
+    syscall(SYS_WRITE, 2, "  identifiers: ", 15); PRNUM(GNPOS(S));
+    syscall(SYS_WRITE, 2, " / 8388608\n",    11);   # v6.5.40: pool 512 KB → 8 MB (was a STALE 524288 — CI caught it reporting 200751/524288 against a live 8 MB pool)
+    syscall(SYS_WRITE, 2, "  var_table:   ", 15); PRNUM(GVCNT(S));
+    # ⛔ v6.5.40: 8192 was the INITIAL _var_cap, not the ceiling. `_var_grow` doubles it and
+    # refuses only past 1048576 (util.cyr:109), so this meter over-reported utilization by
+    # up to 128x — a project with 20,000 globals read as 244 % while being perfectly fine.
+    # THIRD occurrence of a stale denominator in this one block: code_size showed 269 % for
+    # the same reason until v6.4.73, identifiers was stale until v6.5.40, this was latent.
+    # `tests/gates/memory/capacity_meter_denominators.sh` now derives all six from the caps.
+    syscall(SYS_WRITE, 2, " / 1048576\n",    11);
+    syscall(SYS_WRITE, 2, "  fixup_table: ", 15); PRNUM(GFCNT(S));
+    syscall(SYS_WRITE, 2, " / 1048576\n",      11);
+    syscall(SYS_WRITE, 2, "  string_data: ", 15); PRNUM(GSPOS(S));
+    syscall(SYS_WRITE, 2, " / 2097152\n",    11);
+    syscall(SYS_WRITE, 2, "  code_size:   ", 15); PRNUM(GCP(S));
+    # v6.4.73: 67108864, was a stale 1048576. The code buffer became the 64 MiB
+    # growable off-heap region at v6.4.49 and `_capacity_warnings` was updated to
+    # match, but this meter kept the old 1 MiB denominator — so a healthy stiva
+    # 3.0.6 build reported `code_size: 2822736 / 1048576`, i.e. 269 %, and
+    # `cyrius capacity --json` published that ratio to anything consuming it.
+    syscall(SYS_WRITE, 2, " / 67108864\n",   12);
+    _fnhash_health(S);
 }
 # v4.8.3-alpha2: soft capacity warnings. Shared across all 7 drivers via
 # _capacity_warnings (util.cyr) since v6.4.50; 64 MiB growable codebuf here.

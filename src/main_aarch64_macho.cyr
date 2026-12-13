@@ -217,12 +217,7 @@ _TARGET_MACHO = 2;
 # here it was read after, so pass 1 ran with the default flag under CYRIUS_MONOMORPH=0: generic structs' GSTP captured
 # and every pass-1 type-argument refusal made (`p: *Color<i64>` in a struct refused, where every other driver steps
 # it). CHANGELOG [6.7.16]
-var _mono_env = _read_env("CYRIUS_MONOMORPH");
-if (_mono_env != 0) {
-    if (load8(_mono_env) == 48 && load8(_mono_env + 1) == 0) {
-        _MONOMORPH_OK = 0;
-    }
-}
+if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 
 # Pass 1: Pre-scan to register all global vars and structs (no fn bodies)
 _tl_pass1(S, 0);   # 6.6.17: the ONE pass-1 scan, shared by every fork (src/frontend/parse/fn/def.cyr)
