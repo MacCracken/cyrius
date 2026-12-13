@@ -159,6 +159,7 @@ syscall(60, m());
 #   a. `_attr_decl2` returns at once (the zone's declarations, an impl member)  -> 25 red (zone, zone --strict,
 #        pass1, the filed repro, refused)
 #   b. `_attr_stmt` returns at once (PARSE_PROG's var / const / declaration)      -> 19 red (late, blocks, pass1, refused)
+#   b2. `_attr_stmt` without its `const` (a late one, a top-level block's)        -> 18 red (late, blocks: BK / BJ, pass1)
 #   c. `_attr_end` returns at once (a block's and the file's end)                -> 12 red (blocks, eof)
 #   d. `_tl_arm2` arms in a fn body; o. `_tl_dep_arm` the same for #deprecated  -> 6 red each (body)
 #   e. PARSE_IMPL without its `}` drop                                           -> 12 red (impl, pass1)
@@ -387,7 +388,7 @@ d9 body
 
 cat > "$T/fx/blocks.cyr" <<'EOF'
 # Top-level blocks (a block scopes its vars like a fn body, 6.6.6): an attribute in one belongs to a fn the block
-# defines, or is reported at its block's var or `}`; one before the whole statement passes over it to the next fn —
+# defines, or is reported at its block's var, const or `}`; one before the whole statement passes over it to the next fn —
 # in pass 1's walk (the `#pure` early() calls each fn before its definition) as in pass 2.
 include "lib/syscalls.cyr"
 #io
@@ -422,6 +423,13 @@ if (zz == 2) {
 #pure
 fn c4(): i64 { return n4(); }
 fn main(): i64 { n1(); bf(); return early() + c4() - 14 + zz - 2; }
+if (zz == 2) {
+    #deprecated("blk const")   #W
+    const BK = 1;
+    #io   #W
+    const BJ = 0;
+    zz = zz + BK - 1 + BJ;
+}
 syscall(60, main());
 EOF
 cat > "$T/fx/blocks.want" <<'EOF'
@@ -433,6 +441,8 @@ warning:<source>:32:5: #pure applies to a fn; it is followed by the end of its b
 warning:<source>:32:11: #inline applies to a fn; it is followed by the end of its block (line 33), so it is dropped
 warning:<source>:35:26: #pure fn calls #alloc fn 'n4'
 warning:<source>:36:26: #must_use result of 'bf' is discarded
+warning:<source>:38:5: #deprecated applies to a fn or a top-level var / const; it is followed by const 'BK' (line 39), so it is dropped
+warning:<source>:40:5: #io applies to a fn; it is followed by const 'BJ' (line 41), so it is dropped
 EOF
 d9 blocks
 
