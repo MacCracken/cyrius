@@ -74,7 +74,8 @@ fn run(): i64 {
     assert_eq(m_rest(a), 0, "M4: the scanner leaves every later field 0 (6.7.19: the Vec field an empty vec)");
     assert_eq(m_rest(b), 0, "M5: the pairs form leaves every later field 0 (6.7.19: the second y 2, the i32 x 5)");
     var aj = json_of_m(a);
-    assert_eq(json_is(aj, "{\"x\":5,\"y\":2.5,\"s\":\"hi\"}", 24), 1, "M6: the writer writes each name once, the first field's");
+    assert_eq(json_is(aj, "{\"x\":5,\"y\":2.5,\"s\":\"hi\"}", 24), 1,
+      "M6: the writer writes each name once, the first field's");
     var bj = json_of_m(b);
     assert_eq(json_is(bj, str_data(aj), 24), 1, "M7: ... for the pairs form's struct too");
 
