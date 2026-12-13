@@ -321,7 +321,13 @@ assert(g2 > 0 && g2 == g3, "a hit allocates exactly one copy of its answer");
 
 test_group("path_which reads PATH from the environment (rule 4)");
 var sh = path_which("sh");
-assert(sh != 0, "path_which(\"sh\") finds sh on this host's PATH");
+# A harness that runs the corpus under `env -i` (check.sh's driver, coverage_mode_corpus.sh) gives this
+# file no PATH. Rule 4 answers 0 then, which is this row's check; the rows below run the shell that
+# path_which_in finds on the caller's own list instead. One assert line either way: the cx gate counts
+# them from source (cx_crossos_rows_run.sh n_tgt). CHANGELOG [6.7.20]
+var sh_ok = sh != 0;
+if (getenv("PATH") == 0) { sh_ok = sh == 0; sh = path_which_in("/usr/bin:/bin", "sh"); }
+assert(sh_ok, "path_which(\"sh\") finds sh on this host's PATH (with PATH unset it answers 0, rule 4)");
 assert(sh != 0 && load8(sh) == 47, "its answer is absolute");
 #ifndef CYRIUS_TARGET_CX
 var xr = 0 - 99;
