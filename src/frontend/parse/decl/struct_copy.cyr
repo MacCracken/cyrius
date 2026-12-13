@@ -1487,14 +1487,14 @@ fn _sci_slots(S, noff, pscale, nslots): i64 {
     var k = 0;
     while (k < nslots - 1) {
         var fill = GFLC(S);
-        S64(S + 0x5D9D000 + fill * 8, 0 - 1);
+        SLNAME(S, fill, 0 - 1);
         SLDEP(S, fill, GSDEP(S));
         SLTYPE(S, fill, 0);
         SFLC(S, fill + 1);
         k = k + 1;
     }
     var named = GFLC(S);
-    S64(S + 0x5D9D000 + named * 8, noff);
+    SLNAME(S, named, noff);
     SLDEP(S, named, GSDEP(S));
     SLAGG(S, named, nslots);   # 6.6.5: copy-init allocates the destination INLINE
     # Keep the declared type verbatim: for a struct that is `0 - sid` (== pscale), for a vector

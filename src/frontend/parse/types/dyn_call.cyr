@@ -199,7 +199,7 @@ fn _dyn_call_top(S, pf, beg, idx, sid, j): i64 {
 # replay gives its slots back.
 fn _dyn_cslot(S): i64 {
     var cp = GFLC(S);
-    S64(S + 0x5D9D000 + cp * 8, 0 - 1);
+    SLNAME(S, cp, 0 - 1);
     SLDEP(S, cp, 0);
     SFLC(S, cp + 1);
     if (cp + 1 > _flc_hwm) { _flc_hwm = cp + 1; }

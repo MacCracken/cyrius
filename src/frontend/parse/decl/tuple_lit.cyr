@@ -189,7 +189,7 @@ fn _tup_lres(S, noff, nslots): i64 {
     var k = 0;
     while (k < nslots - 1) {
         var fl = GFLC(S);
-        S64(S + 0x5D9D000 + fl * 8, 0 - 1);
+        SLNAME(S, fl, 0 - 1);
         SLDEP(S, fl, GSDEP(S));
         SLTYPE(S, fl, 0);
         SSLICE_W(S, fl, 0);
@@ -197,7 +197,7 @@ fn _tup_lres(S, noff, nslots): i64 {
         k = k + 1;
     }
     var named = GFLC(S);
-    S64(S + 0x5D9D000 + named * 8, 0 - 1);   # anonymous until the initializer is parsed
+    SLNAME(S, named, 0 - 1);   # anonymous until the initializer is parsed
     SLDEP(S, named, GSDEP(S));
     SLTYPE(S, named, 0);
     SSLICE_W(S, named, 0);
@@ -207,7 +207,7 @@ fn _tup_lres(S, noff, nslots): i64 {
 }
 # ... and its name and type, once the block is filled.
 fn _tup_lname(S, named, noff, sid): i64 {
-    S64(S + 0x5D9D000 + named * 8, noff);
+    SLNAME(S, named, noff);
     SLDEP(S, named, GSDEP(S));
     SLAGG(S, named, GETFCOUNT(S, sid - 1));
     SLTYPE(S, named, 0 - sid);

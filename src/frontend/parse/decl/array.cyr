@@ -546,7 +546,7 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
             if (_cur_fn_ret_stash > 0) { sa_disp = sa_disp + _cur_fn_ret_stash; }
             if (sa_disp % 16 == 8) {
                 var sa_pad = GFLC(S);
-                S64(S + 0x5D9D000 + sa_pad * 8, 0 - 1);
+                SLNAME(S, sa_pad, 0 - 1);
                 SLDEP(S, sa_pad, GSDEP(S));
                 SLTYPE(S, sa_pad, 0);
                 SFLC(S, sa_pad + 1);

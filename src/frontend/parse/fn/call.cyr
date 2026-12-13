@@ -816,7 +816,7 @@ fn PARSE_FNCALL(S, noff): i64 {
                     var _prov_win = GCP(S);
                     var _pini = 0;
                     while (_pini < _ptot) {
-                        S64(S + 0x5D9D000 + (saved_flc + _pini) * 8, 0 - 1);
+                        SLNAME(S, saved_flc + _pini, 0 - 1);
                         SLDEP(S, saved_flc + _pini, 0);
                         SLTYPE(S, saved_flc + _pini, 0);
                         _pini = _pini + 1;
@@ -936,7 +936,7 @@ fn PARSE_FNCALL(S, noff): i64 {
                     if (_body_flc > _flc_hwm) { _flc_hwm = _body_flc; }
                     var _inv = saved_flc;
                     while (_inv < _body_flc) {
-                        S64(S + 0x5D9D000 + _inv * 8, 0 - 1);
+                        SLNAME(S, _inv, 0 - 1);
                         SLTYPE(S, _inv, 0);
                         _inv = _inv + 1;
                     }

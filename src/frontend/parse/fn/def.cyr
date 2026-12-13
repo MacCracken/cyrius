@@ -2462,7 +2462,7 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
     # 6 on SysV); it only ever needed to be called and told the arity. CHANGELOG [6.5.70]
     var i = 0;
     while (i < pc) {
-        S64(S + 0x5D9D000 + i * 8, 0 - 1);
+        SLNAME(S, i, 0 - 1);
         SLDEP(S, i, 0);
         ESTOREPARM(S, i, i, pc);
         SFLC(S, i + 1);
@@ -2485,7 +2485,7 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
     ECALLFIX(S, alloc_fi);
     ECALLCLEAN(S, 1);   # 6.6.5: was missing (see ECALLCLEAN)
     var obj_slot = pc;
-    S64(S + 0x5D9D000 + obj_slot * 8, 0 - 1);
+    SLNAME(S, obj_slot, 0 - 1);
     SLDEP(S, obj_slot, 0);
     EFLSTORE(S, obj_slot);
     SFLC(S, obj_slot + 1);
@@ -5185,7 +5185,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 var simd_j = 0;
                 while (simd_j < simd_slots - 1) {
                     var simd_fi = GFLC(S);
-                    S64(S + 0x5D9D000 + simd_fi * 8, 0 - 1);  # anon
+                    SLNAME(S, simd_fi, 0 - 1);  # anon
                     SLDEP(S, simd_fi, 0);
                     SLTYPE(S, simd_fi, 0);
                     SFLC(S, simd_fi + 1);
@@ -5193,7 +5193,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                 }
                 # Named slot (deepest disp; where &v resolves).
                 var simd_named = GFLC(S);
-                S64(S + 0x5D9D000 + simd_named * 8, pnoff);
+                SLNAME(S, simd_named, pnoff);
                 SLDEP(S, simd_named, 0);
                 SLAGG(S, simd_named, simd_slots);   # 6.6.5: a value-form vector param is inline on every ABI
                 SLTYPE(S, simd_named, 0 - simd_sid);
@@ -5247,7 +5247,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
             } else {
                 # Int-class param — legacy single-slot path.
                 var li = GFLC(S);
-                S64(S + 0x5D9D000 + li * 8, pnoff);
+                SLNAME(S, li, pnoff);
                 SLDEP(S, li, 0);
                 # v5.10.1: explicit SLTYPE clear for untyped params. The
                 # LTYPE table at S+0x192200 isn't cleared per-fn (only

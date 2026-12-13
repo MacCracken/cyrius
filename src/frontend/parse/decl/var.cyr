@@ -126,7 +126,7 @@ fn PARSE_VAR(S): i64 {
             var li2 = li1 + 1;
             var li3 = li1 + 2;
             # First value: already in rax from the call.
-            S64(S + 0x5D9D000 + li1 * 8, noff);
+            SLNAME(S, li1, noff);
             SLDEP(S, li1, GSDEP(S));
             SLTYPE(S, li1, _dt_t1);
             EFLSTORE(S, li1);
@@ -135,14 +135,14 @@ fn PARSE_VAR(S): i64 {
             # ret3 read. EFLSTORE only touches rax, so ret3 is still live here.
             if (_dt_n == 3) {
                 EMOVRA_R3(S);
-                S64(S + 0x5D9D000 + li3 * 8, noff3);
+                SLNAME(S, li3, noff3);
                 SLDEP(S, li3, GSDEP(S));
                 SLTYPE(S, li3, _dt_t3);
                 EFLSTORE(S, li3);
             }
             # mov rax, rdx (get second return value)
             EMOVRA_RDX(S);
-            S64(S + 0x5D9D000 + li2 * 8, noff2);
+            SLNAME(S, li2, noff2);
             SLDEP(S, li2, GSDEP(S));
             SLTYPE(S, li2, _dt_t2);
             EFLSTORE(S, li2);
@@ -607,14 +607,14 @@ fn PARSE_VAR(S): i64 {
             # 6.6.5: NAME -1, not 0. Name offset 0 is the FIRST LEXED WORD of the program,
             # and FINDLOCAL matches any slot with `sn >= 0` — so this unnamed high half
             # resolved for that identifier inside any fn that declared a slice or u128.
-            S64(S + 0x5D9D000 + li * 8, 0 - 1);
+            SLNAME(S, li, 0 - 1);
             SLDEP(S, li, 0);
             SLTYPE(S, li, 0);
             SSLICE_W(S, li, 0);
             # Canonical (lower-address) slot — this is what the
             # name resolves to; EFLADDR returns its address.
             var li_canon = li + 1;
-            S64(S + 0x5D9D000 + li_canon * 8, noff);
+            SLNAME(S, li_canon, noff);
             SLDEP(S, li_canon, GSDEP(S));
             SLAGG(S, li_canon, 2);   # 6.6.5: a slice / u128 is a 2-slot INLINE pair
             SLTYPE(S, li_canon, 0);
@@ -622,7 +622,7 @@ fn PARSE_VAR(S): i64 {
             _w16_local_init(S, li_canon, ann_ti);   # the initial value: a slice's, or (6.7.6) a u128's whole
             SFLC(S, li_canon + 1);
         } else {
-            S64(S + 0x5D9D000 + li * 8, noff);
+            SLNAME(S, li, noff);
             SLDEP(S, li, GSDEP(S));
             if (lfloat != 0) {
                 # f64/f32 local: tag the slot's type so access SESTYPEs it; store

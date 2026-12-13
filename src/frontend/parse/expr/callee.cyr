@@ -473,7 +473,7 @@ fn _icall_vret(S): i64 {
 # `lc(callptr(&mkv, 4, 2), 0)` faulted. CHANGELOG [6.7.13]
 fn _icall_slot(S): i64 {
     var t = GFLC(S);
-    S64(S + 0x5D9D000 + t * 8, 0 - 1);   # anonymous (stale-name guard)
+    SLNAME(S, t, 0 - 1);   # anonymous (stale-name guard)
     SLDEP(S, t, 0);
     SFLC(S, t + 1);
     if (t + 1 > _flc_hwm) { _flc_hwm = t + 1; }

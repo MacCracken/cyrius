@@ -876,7 +876,7 @@ fn _STRUCT_LIT_LOCAL(S, noff, sid): i64 {
     _sl_base_li = sv_base;
     _slit_rbrace(S);                             # consume '}' (6.7.17: elements past the last field, one error)
     _slit_unwrap(S);                             # 6.7.14: a wrap's `)`s
-    S64(S + 0x5D9D000 + named * 8, noff);
+    SLNAME(S, named, noff);
     SLDEP(S, named, GSDEP(S));
     SLAGG(S, named, nslots);
     SLTYPE(S, named, 0 - sid);

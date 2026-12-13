@@ -996,7 +996,7 @@ fn _fn_body_has_await_ahead(S): i64 {
 # width is trusted only behind the depth word's bit 62 and the float flag is cleared by SFLC.
 # Gate: tests/gates/frontend/coroutine_fnptr_and_completion.sh rows N. CHANGELOG [6.7.9]
 fn _coro_slot0_reserve(S): i64 {
-    S64(S + 0x5D9D000, 0 - 1);
+    SLNAME(S, 0, 0 - 1);
     SLDEP(S, 0, 0);
     SLTYPE(S, 0, 0);
     SFLC(S, 1);

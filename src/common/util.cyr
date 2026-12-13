@@ -2140,7 +2140,7 @@ fn SCOPE_POP(S): i64 {
     while (si >= 0) {
         if (GLDEP(S, si) >= dep) {
             # Mark as dead so FINDLOCAL won't match
-            S64(S + 0x5D9D000 + si * 8, 0 - 1);
+            SLNAME(S, si, 0 - 1);
         }
         si = si - 1;
     }

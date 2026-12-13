@@ -97,12 +97,12 @@ fn _inl_store_arg(S, slot, w): i64 {
 fn _inl_bind_param(S, base, w, named, noff, t): i64 {
     var j = 0;
     while (j < w - 1) {
-        S64(S + 0x5D9D000 + (base + j) * 8, 0 - 1);   # anon filler
+        SLNAME(S, base + j, 0 - 1);   # anon filler
         SLDEP(S, base + j, 0);
         SLTYPE(S, base + j, 0);
         j = j + 1;
     }
-    S64(S + 0x5D9D000 + named * 8, noff);
+    SLNAME(S, named, noff);
     SLDEP(S, named, GSDEP(S));
     # 6.6.5: an inline-replay param wider than one slot IS the aggregate (the replay copies
     # the caller's words into it); a single-slot small struct is a value too.
@@ -558,6 +558,13 @@ fn FINDFN(S, noff): i64 {
 #   x86_64:  src/backend/x86/emit.cyr
 #   aarch64: src/backend/aarch64/emit.cyr
 
+# ⛔ 6.7.20 — every write of a local slot's name goes through here: a declaration's name, the -1 of a kill (SCOPE_POP,
+# an anonymous filler or hidden temp, a name hidden for a while) and a moved or restored one. FINDLOCAL's index needs
+# one writer (hot_path_call_counts.sh row L's note); the raw stores were 57 sites in 24 files. CHANGELOG [6.7.20]
+fn SLNAME(S, li, noff): i64 {
+    store64(S + 0x5D9D000 + li * 8, noff);
+    return 0;
+}
 # Find fn local variable by name
 # 6.7.18: the same backward walk, cheaper per slot — it called STREQ on every live slot. The name's
 # first word is read once, masked to its first L + 1 bytes (its NUL included) when it is shorter than

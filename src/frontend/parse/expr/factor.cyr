@@ -1490,7 +1490,7 @@ fn _pf_closure(S, typ): i64 {
         # Anonymous scratch — the name table isn't cleared per-fn, so an unnamed
         # slot would keep a STALE name from a prior fn and a later `var` with that
         # name would falsely trip the duplicate-var check.
-        S64(S + 0x5D9D000 + cl_obj_slot * 8, 0 - 1);
+        SLNAME(S, cl_obj_slot, 0 - 1);
         SLDEP(S, cl_obj_slot, 0);
         EFLSTORE(S, cl_obj_slot);        # spill the object pointer
         SFLC(S, cl_obj_slot + 1);
