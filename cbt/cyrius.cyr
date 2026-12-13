@@ -831,7 +831,6 @@ fn main(): i64 {
     # `_win_redirect_to_pinned` shape). A missing helper is named on every target, and an
     # execve that fails on an installed one says why. CHANGELOG [6.7.16]
     if (streq(cmd, "sign-efi") == 1) {
-        find_tools();
         var _se_tool = _tool_path(_tools_dir, "cyrsign-efi");
         if (file_exists(_se_tool) == 0) { return _sign_efi_missing(_se_tool); }
         #ifdef CYRIUS_TARGET_WIN
