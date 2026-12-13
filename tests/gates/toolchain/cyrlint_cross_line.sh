@@ -655,6 +655,13 @@ check "lib/str.cyr: no untracked deferral (str_builder_add_json_str's comment ke
 # `#skip-lint` with the reason. Met beside issues/2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md.
 lint_run --strict-deferrals "$ROOT/lib/regression.cyr" || :
 check "lib/regression.cyr: no untracked deferral (a quoted codesign message is not one)" "0 0 untracked deferrals" "$LRC $(grep 'untracked deferrals' "$T/lo" "$T/le" | sed 's/^[^:]*://')"
+# 6.7.20: lib/dynlib.cyr's dynlib_bootstrap_locale and dynlib_init comments said NSS dispatch and the
+# TLS bootstrap were "Tracked for a follow-up patch" — two untracked notes for an arc closed at v5.5.28
+# (NSS went to lib/pwd.cyr / shadow.cyr / pam.cyr and lib/fdlopen.cyr; dynlib_bootstrap_tls exists),
+# and dynlib_init's usage example still called getgrouplist, an NSS entry. They point at the archived
+# issue now. Met beside issues/2026-11-11-fdlopen-dynlib-raw-syscalls-warn-on-every-pe-build.md.
+lint_run --strict-deferrals "$ROOT/lib/dynlib.cyr" || :
+check "lib/dynlib.cyr: no untracked deferral (the closed NSS / TLS-bootstrap arc is cross-referenced)" "0 0 untracked deferrals" "$LRC $(grep 'untracked deferrals' "$T/lo" "$T/le" | sed 's/^[^:]*://')"
 
 echo ""
 nhard=$(wc -l < "$T/hard" | tr -d ' ')

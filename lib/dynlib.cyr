@@ -1049,9 +1049,11 @@ fn dynlib_bootstrap_cpu_features(): i64 {
 #
 # What this does NOT fix: NSS dispatch (`getpwuid` / `getgrouplist`
 # / `pam_authenticate` / `getaddrinfo`). Those crash in a different
-# libc layer (NSS module-table walk). Tracked for a follow-up
-# patch — v5.5.23 is scoped to locale only after the v5.5.23
-# reproducer-staging session found:
+# libc layer (NSS module-table walk), and this loader does not take
+# them on: identity lookups are lib/pwd.cyr / grp.cyr / shadow.cyr /
+# pam.cyr (v5.5.26-27) and full-libc access is lib/fdlopen.cyr
+# (v5.5.28) — docs/development/issues/archived/dynlib-nss-bootstrap.md.
+# The v5.5.23 reproducer-staging session found:
 #   • setlocale(LC_ALL, "C")  SIGSEGV  (the modifying global path)
 #   • setlocale(LC_ALL, NULL) works    (query-only)
 #   • newlocale + uselocale  works     (per-thread path)
@@ -1193,9 +1195,9 @@ fn dynlib_auxv_get(auxv, auxv_bytes, tag): i64 {
 
 # Opt-in full initialisation: applies IRELATIVE relocations THEN runs
 # DT_INIT + DT_INIT_ARRAY. Use only when the loaded library's init
-# surface is compatible with a Cyrius static binary (libc.so.6 for
-# NSS/PAM after `dynlib_bootstrap_cpu_features` has run; skip for
-# libcrypto/libssl which expect the full glibc startup machinery).
+# surface is compatible with a Cyrius static binary (libc.so.6 after
+# `dynlib_bootstrap_cpu_features` has run; skip for libcrypto/libssl
+# which expect the full glibc startup machinery).
 #
 # Returns:
 #   0  — success
@@ -1208,17 +1210,18 @@ fn dynlib_auxv_get(auxv, auxv_bytes, tag): i64 {
 #        funcs). Indicates a corrupted handle or a misparsed dynamic
 #        section — refuse to iterate rather than run arbitrary fptrs
 #
-# Typical usage for NSS/PAM:
+# Typical usage (a libc fn that needs no NSS state):
 #   dynlib_bootstrap_cpu_features();
 #   var hc = dynlib_open("libc.so.6");
 #   dynlib_init(hc);
-#   var fp = dynlib_sym(hc, "getgrouplist");
-#   fncall4(fp, user, gid, buf, ngroups_ptr);
+#   var fp = dynlib_sym(hc, "getpid");
+#   var pid = fncall0(fp);
 #
-# Note: current status — IRELATIVE resolves, but libc entry points
-# still crash on uninitialised TLS / `__libc_stack_end`. Tracked for
-# a follow-up patch. Consumers should treat `dynlib_init` + libc as
-# experimental until TLS bootstrap lands.
+# Note: IRELATIVE resolves, but libc entry points that touch TLS /
+# `__libc_stack_end` need `dynlib_bootstrap_tls` and
+# `dynlib_bootstrap_stack_end` first, and NSS / PAM through this path
+# is not supported — lib/fdlopen.cyr is the full-libc route
+# (docs/development/issues/archived/dynlib-nss-bootstrap.md).
 fn dynlib_init(handle): i64 {
     if (handle == 0) { return 1; }
     if (_dynlib_ifunc_safe == 0) { return 2; }
