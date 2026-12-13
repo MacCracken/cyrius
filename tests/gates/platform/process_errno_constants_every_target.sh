@@ -28,7 +28,8 @@
 # probe calls both, compiled for the six targets above and cx: each build must succeed with no
 # `undefined` line. lib/io.cyr (getenv, env_block, xstat) moved out of the module's POSIX-only block
 # to reach the PE and agnos arms. MUTATION (6.7.20, run): the io.cyr include put back inside the
-# POSIX block -> the agnos row fails ("undefined function 'xstat'"), 13 green. CHANGELOG [6.7.20]
+# POSIX block -> the windows-pe row ("undefined function 'file_open'") and the agnos row ("undefined
+# function 'xstat'") fail, 12 green. CHANGELOG [6.7.20]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
