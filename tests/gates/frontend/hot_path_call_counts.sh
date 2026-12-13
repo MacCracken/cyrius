@@ -150,6 +150,12 @@
 #      line that starts with `#`, not at every `#` byte. 4,000 lines, each with four `#` (half are comments): the
 #      parent 14,001 FM_ATBOL calls and no `_lex_eol`; the tree 2,001 and 8,003. Bound: FM_ATBOL under one per
 #      line, `_lex_eol` at least one per line.
+#   DL (6.7.20) the x86 length decoder (src/backend/x86/decode.cyr) answers a one-byte opcode after at most one REX
+#      from its class table (`_dlt`, filled once) and sends the rest to `_DECODE_LEN_SLOW`; its class tells
+#      RA_SCAN_LOOPS whether `_cf_jump_target` need be asked. 200 fns with a loop over three locals (each fn's
+#      register picker scans its loops): the parent 12,614 DECODE_LEN calls, every one the ~80-compare chain,
+#      and 10,000 `_cf_jump_target` calls; the tree 602 `_DECODE_LEN_SLOW` and 800 `_cf_jump_target`. Bound:
+#      each under a quarter of DECODE_LEN, the table filled once; the program exits 184.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -186,6 +192,8 @@
 # B / X / H / V / Y / Z (6.7.20): the parent of the fix -> RED on all six (the counts in the rows above); each run
 # step removed with its guard kept -> RED on its row's `_pp_run` bound (B 6,005, Y 0, Z 4); PP_MACRO_START asked at
 # every byte again -> RED on X (148,717 calls).
+# DL (6.7.20): the parent of its fix -> RED (the table filled 0 times, 10,000 `_cf_jump_target` calls); DECODE_LEN
+# straight to `_DECODE_LEN_SLOW` (the table filled, never read) -> RED (12,614 slow calls).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=hot_path_call_counts
@@ -576,6 +584,20 @@ if run "$D/dg1.cyr"; then
             echo "FAIL: $G [DG]: vec_get calls $V1 (1,000 reads) -> $V2 (2,000): $((V2 * 100 / (V1 + 1)))% (bound 300%)"; FAIL=1
         else echo "  ok [DG] vec_get calls $V1 (1,000 reads) -> $V2 (2,000), $((V2 * 100 / V1))% (bound 300%)"; fi
     fi
+fi
+
+# ── DL: the length decoder answers a one-byte opcode from its class table ────────────────────────────────────
+awk 'BEGIN { for (k = 0; k < 200; k++) printf "fn f%d(n): i64 {\n    var a = %d; var b = 1; var i = 0;\n    while (i < n) { a = a + b * i; b = b + a %% 7; i = i + 1; }\n    return a + b;\n}\n", k, k
+             print "var t = 0;"; for (k = 0; k < 200; k++) printf "t = t + f%d(%d);\n", k, k % 9
+             print "syscall(60, t & 255);" }' > "$D/dl.cyr"
+if run "$D/dl.cyr"; then
+    chmod +x "$D/prog"; lrc=0; "$D/prog" || lrc=$?
+    LN=$(count DECODE_LEN); LS=$(count _DECODE_LEN_SLOW); LJ=$(count _cf_jump_target); LR=$(count RA_SCAN_LOOPS); LI=$(count _dlt_init)
+    if [ "$lrc" -ne 184 ]; then echo "FAIL: $G [DL]: the program exits $lrc, not 184"; FAIL=1
+    elif [ "$LR" -lt 200 ] || [ "$LN" -lt 2000 ]; then echo "FAIL: $G [DL]: $LR RA_SCAN_LOOPS / $LN DECODE_LEN calls for 200 looping fns — the fixture or the count broke"; FAIL=1
+    elif [ "$LI" -ne 1 ] || [ "$LS" -ge $((LN / 4)) ] || [ "$LJ" -ge $((LN / 4)) ]; then
+        echo "FAIL: $G [DL]: $LN DECODE_LEN calls: $LS reached _DECODE_LEN_SLOW and $LJ asked _cf_jump_target (bound $((LN / 4)) each), the table filled $LI times (bound 1)"; FAIL=1
+    else echo "  ok [DL] $LN DECODE_LEN calls: $LS to _DECODE_LEN_SLOW, $LJ to _cf_jump_target (bound $((LN / 4)) each)"; fi
 fi
 
 if [ "$FAIL" -ne 0 ]; then exit 1; fi

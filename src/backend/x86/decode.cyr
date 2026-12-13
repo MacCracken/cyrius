@@ -8,7 +8,8 @@
 # correctness validation, and future register allocation work.
 #
 # Public functions:
-#   DECODE_LEN(buf, off) -> N    instruction length at buf+off, 0 if undecodable
+#   DECODE_LEN(buf, off) -> N    instruction length at buf+off, 0 if undecodable (a class-table fast path
+#                                over `_DECODE_LEN_SLOW`, the full decoder)
 #   _cf_jump_target(buf, off)    target of the JMP rel / Jcc rel at buf+off, -1 for any other instruction
 #   RA_SCAN_LOOPS(...)           the backward edges of a range (the register picker's loop finder)
 #
@@ -51,8 +52,114 @@ fn _MODRM_FOLLOW(buf, q): i64 {
 # ----------------------------------------------------------------
 # Decode the length of the x86-64 instruction at buf+off.
 # Returns 0 when undecodable (caller treats as "stop walking").
+#
+# 6.7.20 — THE ONE-BYTE OPCODES ARE LOOKED UP, NOT COMPARED. The register picker's loop scan
+# (RA_SCAN_LOOPS) and the dead-code span walk decode code an instruction at a time, and the decoder
+# below reached a plain `48 8B 85 <disp32>` after ~80 sequential compares. `_dlt` is a 256-byte
+# class per opcode byte, filled once (`_dlt_init`, an alloc'd buffer): after at most one REX, a
+# classified opcode's length is its immediate count plus, for a ModR/M opcode, the ModR/M's
+# operand bytes. Everything unclassified — every legacy prefix, a second REX, the 0F maps, F6 / F7,
+# moffs, RET imm16, anything undecodable — goes to `_DECODE_LEN_SLOW` from the first byte.
+# tests/gates/codegen/decode_len_fast_path.sh checks the two answer alike at every byte offset of
+# cycc's own image and for every REX x opcode x ModR/M x SIB.
+# Bits of a class byte:
+#   0x0F  the immediate's bytes (0, 1 or 4)       0x10  a ModR/M follows the opcode
+#   0x20  B8-BF: 4 more immediate bytes under REX.W
+#   0x40  classified (the fast path answers)      0x80  `_cf_jump_target` must be asked: a rel
+#         jump (EB, E9, 70-7F) or an unclassified byte (a prefix, 0F, ..). Every call leaves the class
+#         in `_dl_c`, and RA_SCAN_LOOPS asks `_cf_jump_target` only when its 0x80 bit is set: a
+#         classified byte that is no rel jump is no prefix, so `_cf_jump_target` answers -1 for it.
+#         CHANGELOG [6.7.20]
 # ----------------------------------------------------------------
+var _dlt = 0;
+var _dl_c = 0x80;
+fn _dlt_rng(lo, hi, c): i64 {
+    var i = lo;
+    while (i <= hi) { store8(_dlt + i, c); i = i + 1; }
+    return 0;
+}
+fn _dlt_init(): i64 {
+    _dlt = alloc(256);
+    _dlt_rng(0, 255, 0x80);
+    var a = 0;
+    while (a < 0x40) {   # the ALU rows: op r/m,r / op r,r/m (ModR/M), op AL,imm8, op eAX,imm32
+        _dlt_rng(a, a + 3, 0x50);
+        store8(_dlt + a + 4, 0x41);
+        store8(_dlt + a + 5, 0x44);
+        a = a + 8;
+    }
+    _dlt_rng(0x50, 0x5F, 0x40);   # push / pop r64
+    store8(_dlt + 0x63, 0x50);    # movsxd
+    store8(_dlt + 0x68, 0x44);    # push imm32
+    store8(_dlt + 0x69, 0x54);    # imul r, r/m, imm32
+    store8(_dlt + 0x6A, 0x41);    # push imm8
+    store8(_dlt + 0x6B, 0x51);    # imul r, r/m, imm8
+    _dlt_rng(0x70, 0x7F, 0xC1);   # jcc rel8
+    store8(_dlt + 0x80, 0x51);    # group 1, imm8
+    store8(_dlt + 0x81, 0x54);    # group 1, imm32
+    store8(_dlt + 0x82, 0x51);
+    store8(_dlt + 0x83, 0x51);
+    _dlt_rng(0x84, 0x8B, 0x50);   # test / xchg / mov
+    store8(_dlt + 0x8D, 0x50);    # lea
+    store8(_dlt + 0x8F, 0x50);    # pop r/m
+    store8(_dlt + 0x90, 0x40);    # nop
+    _dlt_rng(0x98, 0x99, 0x40);   # cdqe / cqo
+    _dlt_rng(0xA4, 0xA7, 0x40);   # string ops
+    _dlt_rng(0xAA, 0xAF, 0x40);
+    _dlt_rng(0xB0, 0xB7, 0x41);   # mov r8, imm8
+    _dlt_rng(0xB8, 0xBF, 0x64);   # mov r, imm32 / imm64
+    _dlt_rng(0xC0, 0xC1, 0x51);   # shift r/m, imm8
+    store8(_dlt + 0xC3, 0x40);    # ret
+    store8(_dlt + 0xC6, 0x51);    # mov r/m8, imm8
+    store8(_dlt + 0xC7, 0x54);    # mov r/m, imm32
+    store8(_dlt + 0xC9, 0x40);    # leave
+    store8(_dlt + 0xCC, 0x40);    # int3
+    store8(_dlt + 0xCD, 0x41);    # int imm8
+    store8(_dlt + 0xD1, 0x50);    # shift r/m, 1
+    store8(_dlt + 0xD3, 0x50);    # shift r/m, cl
+    _dlt_rng(0xE0, 0xE3, 0x41);   # loop / jrcxz rel8 (their targets are not jumps to the loop scan)
+    store8(_dlt + 0xE8, 0x44);    # call rel32
+    store8(_dlt + 0xE9, 0xC4);    # jmp rel32
+    store8(_dlt + 0xEB, 0xC1);    # jmp rel8
+    _dlt_rng(0xFC, 0xFD, 0x40);   # cld / std
+    _dlt_rng(0xFE, 0xFF, 0x50);   # inc / dec / call / jmp r/m
+    return 0;
+}
 fn DECODE_LEN(buf, off): i64 {
+    if (_dlt == 0) { _dlt_init(); }
+    var p = off;
+    var b = load8(buf + p);
+    var w = 0;
+    if ((b & 0xF0) == 0x40) { w = b & 8; p = p + 1; b = load8(buf + p); }
+    var c = load8(_dlt + b);
+    _dl_c = c;
+    if ((c & 0x40) == 0) { return _DECODE_LEN_SLOW(buf, off); }
+    var n = p + 1 - off + (c & 15);
+    if ((c & 0x10) == 0) {
+        if ((c & 0x20) != 0) { if (w != 0) { n = n + 4; } }
+        return n;
+    }
+    var mr = load8(buf + p + 1);
+    var md = mr >> 6;
+    if (md == 3) { return n + 1; }
+    var rm = mr & 7;
+    if (md == 1) {
+        if (rm == 4) { return n + 3; }
+        return n + 2;
+    }
+    if (md == 2) {
+        if (rm == 4) { return n + 6; }
+        return n + 5;
+    }
+    if (rm == 5) { return n + 5; }
+    if (rm == 4) {
+        if ((load8(buf + p + 2) & 7) == 5) { return n + 6; }
+        return n + 2;
+    }
+    return n + 1;
+}
+# The decoder the table defers to: every prefix, both opcode maps.
+fn _DECODE_LEN_SLOW(buf, off): i64 {
     var p = off;
     var op_prefix = 0;       # 0x66 operand-size override
     var addr_prefix = 0;     # 0x67 address-size override
@@ -267,8 +374,8 @@ fn DECODE_LEN(buf, off): i64 {
 # ----------------------------------------------------------------
 # The target offset of the JMP rel / Jcc rel at buf+off — E9 rel32, EB rel8, 70-7F rel8, 0F 80-8F rel32, after up
 # to 14 legacy / REX prefix bytes — or -1 for any other instruction (a call, a ret, an indirect jump, anything that
-# falls through). RA_SCAN_LOOPS asks it once per instruction and keeps a target only when it is >= the walk's
-# start (never negative), so -1 can stand for "not a jump".
+# falls through). RA_SCAN_LOOPS asks it for an instruction DECODE_LEN's class (`_dl_c`) marks as a possible jump
+# and keeps a target only when it is >= the walk's start (never negative), so -1 can stand for "not a jump".
 #
 # 6.7.20: it replaces CLASSIFY_CF (a 0-5 control-flow class) + CF_TARGET, whose only caller was RA_SCAN_LOOPS and
 # which kept only classes 1 and 2: one prefix skip and one opcode test per instruction instead of a classification
@@ -354,7 +461,8 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
         }
         var ilen = DECODE_LEN(base, p);
         if (ilen <= 0) { return 0 - 1; }
-        var tg = _cf_jump_target(base, p);
+        var tg = 0 - 1;
+        if (_dl_c >= 0x80) { tg = _cf_jump_target(base, p); }   # 6.7.20: may be a jump (`_dlt`)
         if (tg >= lo) {
             if (tg < p) {
                 if (n >= cap) { return 0 - 1; }
