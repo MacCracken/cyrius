@@ -526,7 +526,8 @@ fn _cbt_out_tmp_refused(out, err): i64 {
         }
     }
     if (err == 0 - 17) {
-        _err_ctx("every temp name beside the output is taken (a file or link sits there), refusing to write via one", out);
+        _err_ctx(_cat2("every temp name beside the output is taken (a file or link sits there), ",
+            "refusing to write via one"), out);
         return 1;
     }
     _err_ctx("cannot write output", out);
@@ -1085,8 +1086,9 @@ fn _cbt_tmpbase(): i64 {
 # verify's cleanup had freed the very blocks/inodes git was short of, so a NEARLY full temp
 # dir (4-8 KB free, 5 inodes) passed the probe and the tamper verdict stood. 64 KB rather
 # than 4: git's own writes (index.lock is the size of the index) can need more than one
-# page (the dep verify asks `_cbt_tmp_probe_n` for its index's size), and the error in doubt goes the fail-closed way — "could not be verified, free the
-# temp dir" — never a false tamper accusation with `rm -rf` advice. CHANGELOG [6.6.9]
+# page (the dep verify asks `_cbt_tmp_probe_n` for its index's size), and the error in doubt goes
+# the fail-closed way — "could not be verified, free the temp dir" — never a false tamper
+# accusation with `rm -rf` advice. CHANGELOG [6.6.9]
 fn _cbt_tmp_probe(): i64 { return _cbt_tmp_probe_n(65536); }
 
 # As `_cbt_tmp_probe`, for a caller that knows git's write was bigger: at least `want` bytes
@@ -1665,7 +1667,9 @@ fn _w_cmd_operand_ok(s, role): i64 {
     var sb = str_builder_new();
     str_builder_add_cstr(sb, "refusing to hand ");
     str_builder_add_cstr(sb, role);
-    str_builder_add_cstr(sb, " to cmd.exe: it holds a '\"', a '%' or a control character, which cmd reads inside a quoted operand (a '\"' ends it and the rest of the line runs as a command; '%' expands a variable)");
+    str_builder_add_cstr(sb, " to cmd.exe: it holds a '\"', a '%' or a control character, ");
+    str_builder_add_cstr(sb, "which cmd reads inside a quoted operand (a '\"' ends it and the rest of the line ");
+    str_builder_add_cstr(sb, "runs as a command; '%' expands a variable)");
     _err_ctx(str_data(str_builder_build(sb)), _shown(s));
     return 0;
 }
@@ -1775,7 +1779,8 @@ fn _compile_fail_verdict(pre_err, fd, head): i64 {
 # The pointer that follows a compiler-rejection verdict on a verb a user runs by hand.
 fn _compile_fail_hint(): i64 {
     if (_verbose == 0) {
-        sys_write(STDERR_FD, "  the compiler's diagnostics are above; re-run with -v for the resolved compiler, source and include set\n", 105);
+        _ew("  the compiler's diagnostics are above; re-run with -v for the resolved compiler, ");
+        _ew("source and include set\n");
     }
     return 0;
 }
@@ -1791,7 +1796,8 @@ fn compile(source, output): i64 {
     if (_baremetal_aa == 1) {
         if (file_exists(_cc_arm) == 1) { cc = _cc_arm; }
         else {
-            _err_ctx("aarch64-bare-metal-elf requested but cycc_aarch64 not found; build it via `cyrius pulsar` (or CI/install)", _cc_arm);
+            _err_ctx(_cat2("aarch64-bare-metal-elf requested but cycc_aarch64 not found; ",
+                "build it via `cyrius pulsar` (or CI/install)"), _cc_arm);
             return 1;
         }
     }
