@@ -28,6 +28,8 @@
 #       trip answers 42.
 #   X1  x86_64 (native run): neither fn holds an `mfence` (0F AE F0) or a `call` to atomic_fence;
 #       calibrated the same way (atomic_fence's body: one mfence; _calib: one call). Round trip 42.
+#   D   the documented ordering: atomic_cas's comment and the stdlib reference's atomic_cas /
+#       atomic_fetch_add rows name aarch64's acquire-release, not a "full memory barrier".
 #   S   source: lib/freelist.cyr's _fl_lock_release is atomic_store_release(&_fl_lock, 0), and
 #       lib/tls_native_hs12.cyr's _tn_ca_load_into publishes with atomic_store_release and reads the
 #       state with atomic_load_acquire — with no atomic_fence() left in either fn (each paid a
@@ -37,7 +39,7 @@
 # (both fns plain load64 / store64 everywhere) -> A1, A2, A3; atomic_fence() added to the x86 arm of
 # either fn -> X1; `ldar` swapped into atomic_store_release's word -> A3; _fl_lock_release back to
 # `#ifdef CYRIUS_ARCH_AARCH64 atomic_fence(); #endif atomic_store(&_fl_lock, 0)` -> S; the tls
-# acquire fence restored after the loop -> S.
+# acquire fence restored after the loop -> S; either "full memory barrier" claim restored -> D.
 set -u
 NAME=atomic_acquire_release_lowered
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -242,5 +244,17 @@ nacq=$(grep -c 'atomic_load_acquire(st)' "$D/tn" || true)
 grep -q 'atomic_load(st)' "$D/tn" && bad "S: _tn_ca_load_into still reads the state with a plain atomic_load"
 grep -q 'atomic_fence()' "$D/tn" && bad "S: _tn_ca_load_into still calls atomic_fence()"
 
+# ── D: the documented ordering ─────────────────────────────────────────────────────────
+# 6.7.20 (met beside the issue): atomic_cas's comment said "Full memory barrier on both arches" and
+# docs/stdlib-reference.md said "full memory barrier" for atomic_cas and atomic_fetch_add, while the
+# header (and the bodies: ldaxr / stlxr) give ACQUIRE-RELEASE on aarch64 — a reader trusting the
+# row would skip the atomic_fence() a full barrier needs there.
+grep -B4 '^fn atomic_cas(' "$ROOT/lib/atomic.cyr" | grep -qi 'full memory' \
+    && bad "D: atomic_cas's comment claims a full memory barrier (aarch64 is acquire-release)"
+grep -E '^\| `atomic_(cas|fetch_add)`' "$ROOT/docs/stdlib-reference.md" > "$D/rows" || true
+[ "$(wc -l < "$D/rows" | tr -d ' ')" = 2 ] || bad "D: docs/stdlib-reference.md has no atomic_cas / atomic_fetch_add rows"
+grep -qi 'full memory barrier)' "$D/rows" && bad "D: docs/stdlib-reference.md calls atomic_cas / atomic_fetch_add a full memory barrier (aarch64 is acquire-release)"
+grep -c 'Acquire-release on aarch64' "$D/rows" | grep -qx 2 || bad "D: the atomic_cas / atomic_fetch_add rows do not name aarch64's acquire-release ordering"
+
 [ "$fail" = 0 ] || exit 1
-echo "PASS: $NAME — atomic_load_acquire / atomic_store_release are ldar / stlr on aarch64 (ELF + Mach-O), carry no fence on x86_64, and the freelist / tls fenced halves use them (6.7.20)"
+echo "PASS: $NAME — atomic_load_acquire / atomic_store_release are ldar / stlr on aarch64 (ELF + Mach-O), carry no fence on x86_64, the freelist / tls fenced halves use them, and atomic_cas / atomic_fetch_add are documented acquire-release on aarch64 (6.7.20)"

@@ -121,8 +121,10 @@ fn atomic_store_release(ptr, val): i64 {
 }
 
 # Compare-and-swap. If *ptr == expected, set *ptr = new and return
-# 1; otherwise leave *ptr unchanged and return 0. Full memory
-# barrier on both arches.
+# 1; otherwise leave *ptr unchanged and return 0. Ordering: a full
+# barrier on x86 (`lock cmpxchg`), ACQUIRE-RELEASE on aarch64
+# (`ldaxr` / `stlxr`) — not a full barrier there; bracket with
+# atomic_fence() for one (see the header). CHANGELOG [6.7.20]
 fn atomic_cas(ptr, expected, new): i64 {
     var ret = 0;
     #ifdef CYRIUS_ARCH_X86

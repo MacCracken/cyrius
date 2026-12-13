@@ -1097,8 +1097,8 @@ Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-mod
 | `atomic_store` | `atomic_store(ptr, val) → 0` | Atomic 8-byte store; no ordering |
 | `atomic_load_acquire` | `atomic_load_acquire(ptr) → i64` | Load-acquire: no later access of this thread is performed before it — the reader's half of a flag publish (6.7.20). aarch64 `ldar`; a plain load on x86_64 (TSO) and cx. `ptr` must be 8-aligned |
 | `atomic_store_release` | `atomic_store_release(ptr, val) → 0` | Store-release: every earlier access of this thread is performed before it — the writer's half (6.7.20). aarch64 `stlr`; a plain store on x86_64 and cx. `ptr` must be 8-aligned |
-| `atomic_cas` | `atomic_cas(ptr, expected, new) → 1/0` | Compare-and-swap; returns 1 if swapped, 0 if not (full memory barrier) |
-| `atomic_fetch_add` | `atomic_fetch_add(ptr, delta) → old` | Atomic increment; returns old value (pre-add; full memory barrier) |
+| `atomic_cas` | `atomic_cas(ptr, expected, new) → 1/0` | Compare-and-swap; returns 1 if swapped, 0 if not. Acquire-release on aarch64 (`ldaxr` / `stlxr`), a full barrier on x86 (`lock cmpxchg`); bracket with `atomic_fence()` for a full barrier everywhere |
+| `atomic_fetch_add` | `atomic_fetch_add(ptr, delta) → old` | Atomic increment; returns old value (pre-add). Acquire-release on aarch64, a full barrier on x86 (`lock xadd`) |
 | `atomic_fence` | `atomic_fence() → 0` | Full memory barrier (`mfence` on x86; `dmb ish` on aarch64) |
 
 ### sync.cyr (v6.1.16)
