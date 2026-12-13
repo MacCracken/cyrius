@@ -2957,11 +2957,14 @@ A `.field` or `.m(..)` written AFTER the parentheses sees through them too (6.7.
 `(s).a`, `((s)).a`, `(p).a` and `(*p).a` for a `*S`, `(s).m()`, `(mk1()).a`, `(mk3(5)).b`, `(b.mk()).b`,
 `(x + y).b` with a struct operator, `(h.q).b` for a struct-typed field and `(gp()).a` for a `: *S` call read
 the field or call the method exactly as without them, chains included, and `(s).m();` is a statement — each
-was *expected ';', got '.'* (a statement *unexpected '('*). A postfix `?` on that statement propagates as
-`s.m(x)?;` does: `(s).m(x)?;`, `(*p).m(x)?;` (6.7.20; it was *expected ';', got '?'*) — when the chain ENDS at
-the method call; a field read followed by `?` (`(s).a?;`, `(mk()).a?;`, `(s).me().a?;`) stays *expected ';',
-got '?'*, as the unwrapped `s.me().a?;` is (6.7.20, the user's D12; see *`?` Propagation Operator*). Parentheses
-around a value that is no struct
+was *expected ';', got '.'* (a statement *unexpected '('*). The inside may itself begin in parentheses:
+`((s).me()).a` is `(s.me()).a`, and so are `((p).me()).a`, `((*p).me()).a`, `((mk()).me()).a`, `((s).nx).a` for a
+`*S` field and `(((s).me()).me()).a` (6.7.20; through 6.7.19 a `*S` after a head in parentheses was refused *the
+value in these parentheses is not a struct*, while `((s).cp()).a`, a struct value, read). A postfix `?` on that
+statement propagates as `s.m(x)?;` does: `(s).m(x)?;`, `(*p).m(x)?;` (6.7.20; it was *expected ';', got '?'*)
+— when the chain ENDS at the method call; a field read followed by `?` (`(s).a?;`, `(mk()).a?;`, `(s).me().a?;`)
+stays *expected ';', got '?'*, as the unwrapped `s.me().a?;` is (6.7.20, the user's D12; see *`?` Propagation
+Operator*). Parentheses around a value that is no struct
 (`(x + 1).a`) are refused by name, a store through them (`(s).a = v;`, `(s).a += v;`) is refused by name
 (write `s.a = v`; by `cyrius lint`'s `--syntax-only` too since 6.7.16 — it passed them), and at top level a struct result is refused once (no frame), as without them.
 A field READ alone through parentheses is not a statement, as `s.a;` is not (6.7.15, the user's D60, 2026-10-18):

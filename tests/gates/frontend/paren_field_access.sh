@@ -222,6 +222,23 @@ src V12 'var S1 = P1 { 33 };
 var X = (S1).a;
 syscall(60, X);'
 runs V12 33 "top level: var X = (S1).a;"
+# V14 (the 6.7.20 pexpr review; D24 (a)): a `*S` after a head in PARENTHESES reads as its unwrapped spelling —
+# `((s).me()).a` as `(s.me()).a`. `_hl_psid` types a chain from its first name, so a head `(s)` / `(p)` / `(*p)` /
+# `(mk())` / `(gp())` gave the inside no `*S` and each was "a field is read only from a struct value - the value in
+# these parentheses is not a struct" (6.7.19 and the lane base alike); `((s).cp()).a` (a struct value, its stamp)
+# already read. `_pf_ty` types the head as its inside, then the steps (`_hl_psteps`). Measured 2026-12-13 (a scratch
+# tree, the gate run from it, every leg the mutant's): the tree before the fix -> RED 8: V14 and A1 (its 6.7.20 group,
+# tests/tcyr/crossos/struct_receive_paren_call.tcyr) refused on every leg.
+printf '%s\n' 'include "lib/syscalls.cyr"' 'struct T { b; }' 'struct S { a; t: T; nx: *S; }' 'impl S {' \
+  '    fn me(self): *S { return self; }' '    fn ga(self): i64 { return self.a; }' '}' \
+  'var GT = T { 0 };' 'var GS = S { 5, GT, 0 };' 'fn gp(): *S { return &GS; }' \
+  'fn mk(): S { var q: S; q.a = 6; return q; }' 'var X1 = ((GS).me()).a;' \
+  'fn main(): i64 {' '    var s: S; s.a = 1; s.t.b = 2; s.nx = &s; var p: *S = &s;' \
+  '    var v = ((s).me()).a + ((s).me().me()).a + (((s)).me()).a + ((p).me()).a + ((*p).me()).a;' \
+  '    var w = ((s).nx).a + ((s).nx.me()).a + ((s).me()).me().a + ((s).me()).ga() + ((s).me()).t.b;' \
+  '    var x = ((mk()).me()).a + ((gp()).me()).a;' '    ((s).me()).ga();' \
+  '    return v + w * 10 + x * 2 + X1;' '}' 'syscall(60, main());' > "$T/V14.cyr"
+runs V14 92 "((s).me()).a, ((p).me()).a, ((*p).me()).a, ((s).nx).a, ((mk()).me()).a, top level: a *S after a head in parentheses"
 cp tests/tcyr/crossos/struct_receive_paren_call.tcyr "$T/A1.cyr"
 runs A1 0 "tests/tcyr/crossos/struct_receive_paren_call.tcyr (the D24 group and every earlier one)"
 
@@ -767,7 +784,7 @@ for leg in $(legs); do
     done
 done
 
-FLOOR=90   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS13, A3
+FLOOR=91   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS13, A3, V14
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a .field / .m() after parentheses around a struct value reads it as unwrapped (D24 (a)), a non-struct / a store / a top-level struct result refused once by name; a parenthesised assignment destination refused once by name (D19); a call-free field-read statement through parentheses refused once by name (D60); a known &f callee's *S read through the wrap; a subscript store through parentheses refused once in the read's words (D22); a postfix \`?\` on a parenthesised method-call statement propagates, on a field read stays refused, wrapped or not (D12) ($skips legs skipped)"

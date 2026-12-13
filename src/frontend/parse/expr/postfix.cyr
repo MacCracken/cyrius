@@ -160,7 +160,37 @@ fn _paren_field(S): i64 {
     ps = _hl_psid(S, a, ie);
     if (ps > 0) { return _pf_ptr(S, st, a, k, ps); }
     if (_pf_iscall(S, a, ie) == 1) { return _pf_call(S, st, a, k); }
+    if (TOKTYP(S, a) == 10) {   # 6.7.20: a `*S` after a head in parentheses, `((s).me()).a` (`_pf_ty`)
+        ps = _pf_ty(S, a, ie);
+        if (ps > 0) { if (_hl_cp == 1) { return _pf_ptr(S, st, a, k, ps); } }
+    }
     return _pf_value(S, st, a, k);
+}
+# 6.7.20 — the struct of the inside [a, e) when it may begin with a head in PARENTHESES, `_hl_cp` 1 for a `*S`: a head
+# `( H )` is typed as H is (a name or call chain — `_hl_pchain`; `*E` of a `*S`, the struct value; a `*S` by
+# `_hl_psid`; another head in parentheses), then its `.field` / `.method(..)` steps (`_hl_psteps`). `_hl_psid` reads a
+# chain from its first NAME, so `((s).me()).a`, `((p).me()).a`, `((mk()).me()).a`, `((s).nx).a` (a `*S` field) were
+# refused "not a struct" while `(s.me()).a` and `((s).cp()).a` (a struct value: its stamp) read the field — the wrap
+# is transparent (the user's D24 (a)). 0 = no struct. CHANGELOG [6.7.20]
+fn _pf_ty(S, a, e): i64 {
+    a = _ie_unparen(S, a, e);
+    e = _ie_pe;
+    if (a >= e) { return 0; }
+    var t = _hl_psid(S, a, e);
+    if (t > 0) { _hl_cp = 1; return t; }
+    if (TOKTYP(S, a) == 8) {   # `*E`, E a `*S`: the struct value
+        t = _hl_psid(S, a + 1, e);
+        _hl_cp = 0;
+        return t;
+    }
+    if (TOKTYP(S, a) == 10) {
+        var c = _call_close(S, a);
+        if (c + 1 >= e) { return 0; }
+        t = _pf_ty(S, a, c + 1);
+        if (t <= 0) { return 0; }
+        return _hl_psteps(S, t, _hl_cp, c + 1, e);
+    }
+    return _hl_pchain(S, a, e);
 }
 # The wrap at `st` when `. name` follows it: its parentheses' count, `_pf_e` the `.`; 0 when not that shape (a tuple
 # literal is no wrap).

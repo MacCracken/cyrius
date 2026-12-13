@@ -263,6 +263,29 @@ var TQ2 = (GQB.qs());
 var TQ3 = GQW.b.qs();
 var TQ4 = GQB.qi();
 fn tq_read(): i64 { return who(TQ1) * 100 + who(TQ2) * 10 + who(TQ3); }
+# 6.7.20 (D24 (a)): a `*S` after a head in parentheses — the declarations of the group of that name below.
+struct WQ { b; }
+struct WH { a; t: WQ; nx: *WH; }
+impl WH {
+    fn me(self): *WH { return self; }
+    fn cp(self): WH { var q: WH; q.a = self.a + 1; return q; }
+    fn ga(self): i64 { return self.a; }
+}
+var GWQ = WQ { 0 };
+var GWH = WH { 5, GWQ, 0 };
+fn gpw(): *WH { return &GWH; }
+fn mkw(): WH { var q: WH; q.a = 6; return q; }
+fn wh_s(): i64 { var s: WH; s.a = 7; return ((s).me()).a; }
+fn wh_ss(): i64 { var s: WH; s.a = 7; return ((s).me().me()).a + (((s)).me()).a + (((s).me()).me()).a; }
+fn wh_p(): i64 { var s: WH; s.a = 7; var p: *WH = &s; return ((p).me()).a + ((*p).me()).a; }
+fn wh_fld(): i64 { var s: WH; s.a = 7; s.nx = &s; return ((s).nx).a + ((s).nx.me()).a + ((s).me()).nx.a; }
+fn wh_tail(): i64 { var s: WH; s.a = 7; s.t.b = 2; return ((s).me()).me().a + ((s).me()).ga() + ((s).me()).t.b; }
+fn wh_call(): i64 { return ((mkw()).me()).a * 10 + ((gpw()).me()).a; }
+fn wh_val(): i64 { var s: WH; s.a = 7; return ((s).cp()).a; }
+fn wh_stmt(): i64 { var s: WH; s.a = 7; ((s).me()).ga(); return ((s).me()).a; }
+fn wh_gen<U>(x: U): i64 { var s: WH; s.a = x; return ((s).me()).a; }
+fn wh_cl(): i64 { var s: WH; s.a = 7; var f = |k| { return ((s).me()).a + k; }; return fncall1(f, 1); }
+var WHX = ((GWH).me()).a;
 
 test_group("var x = (mk()); — 9-16 B, fn scope");
 assert_eq(p16(), 34, "(mk()) into a by-value parameter");
@@ -457,5 +480,22 @@ assert_eq(ka_decl(), 34, "var x = mk(); x = mk(); copies");
 assert_eq(ka_w1(), 33, "x = mk1() into var x = 0 keeps the 8 B struct's word");
 assert_eq(ka_wp(), 33, "p = mk1() into a *i64 keeps the 8 B struct's word");
 assert_eq(ka_str(), 5, "x = mks() into var x = 0 keeps the Str handle");
+
+test_group("6.7.20 (D24 (a)): a *S after a head in parentheses");
+# `((s).me()).a` reads as `(s.me()).a` does. The typed-pointer reader takes a chain from its first NAME, so a head in
+# parentheses — `(s)`, `(p)`, `(*p)`, `(mkw())`, `(gpw())` — gave the inside no `*S`, and every one was refused "a field
+# is read only from a struct value - the value in these parentheses is not a struct" through 6.7.19; a struct VALUE
+# there (`((s).cp()).a`) already read (its stamp). Each spelling, in a fn, a generic, a closure and at top level.
+assert_eq(wh_s(), 7, "((s).me()).a");
+assert_eq(wh_ss(), 21, "((s).me().me()).a + (((s)).me()).a + (((s).me()).me()).a, a head in a head");
+assert_eq(wh_p(), 14, "((p).me()).a + ((*p).me()).a");
+assert_eq(wh_fld(), 21, "((s).nx).a + ((s).nx.me()).a + ((s).me()).nx.a, a *WH field");
+assert_eq(wh_tail(), 16, "((s).me()).me().a + ((s).me()).ga() + ((s).me()).t.b, the chain after the wrap");
+assert_eq(wh_call(), 65, "((mkw()).me()).a, ((gpw()).me()).a");
+assert_eq(wh_val(), 8, "control: ((s).cp()).a, a struct value");
+assert_eq(wh_stmt(), 7, "((s).me()).ga(); as a statement");
+assert_eq(wh_gen<i64>(4), 4, "in a generic");
+assert_eq(wh_cl(), 8, "in a closure");
+assert_eq(WHX, 5, "top level: var X = ((G).me()).a;");
 
 var r = assert_summary();
