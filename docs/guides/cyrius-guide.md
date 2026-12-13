@@ -1300,8 +1300,10 @@ the file. The loader zero-fills them (ELF `p_memsz` > `p_filesz`, Mach-O `vmsize
 `VirtualSize` > `SizeOfRawData`; an `object;` unit's are a NOBITS `.bss`), so a 64 KiB zero buffer
 no longer adds 64 KiB to the executable, and a zero global larger than the 1 GiB output cap builds.
 The memory is bounded instead: an image whose code and globals reach 2 GiB is refused (`globals too
-large (N bytes of memory; ...)`, naming the three largest globals) — x86 `--pie` and `shared;` code
-reaches its globals through a 32-bit displacement, and PE's section and image sizes are 32-bit.
+large (N/2147483647 bytes of memory)`, naming the three largest globals) — x86 `--pie` and `shared;`
+code reaches its globals through a 32-bit displacement. A PE or EFI image is refused over a
+`SizeOfImage` of `0x77000000` bytes (1,996,488,704): Windows 11 will not start a larger one
+("Access is denied").
 Adjacency, packing and the gap above hold within each run: `var a: u8 = 0; var b: u8 = 0;` puts `b`
 at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (on cx it does: a `.cyx`
 still holds every global, in declaration order). The order globals are *initialised* in is unchanged.

@@ -413,19 +413,30 @@ fn _check_output_cap(S, filesz, data): i64 {
 # ⛔ 6.7.20 — THE MEMORY A GLOBAL TAKES IS BOUNDED, NOT ONLY ITS FILE BYTES. A zero global is memory only
 # (_gv_lay_part), so the output cap above no longer bounds the data area: with every global in the file, code and
 # globals over 2 GiB were a file over 1 GiB and refused there. `extent` is the bytes from the code's start to the
-# data area's memory end (the last zero global's end). At 2 GiB the image is refused: x86 --pie and `shared;`
-# code reaches its data through a rip-relative disp32 (+-2 GiB; _fx_rel32 keeps the low 32 bits without a word),
-# aarch64 --pie and arm64 Mach-O through ADRP (+-4 GiB), PE's VirtualSize and SizeOfImage are u32, as is the
-# multiboot1 kernel's p_memsz — and two 1.5 GB zero arrays built a --pie image that crashed and a PE whose .reloc
-# sat on its globals. One bound for every target, the same as one array's (`must stay under 2 GiB`,
-# _arr_size_ok); nothing the file cap accepted is refused. Not after a failed compile (no image is written, and
-# the writers' cap is not reached either). CHANGELOG [6.7.20]
-fn _check_mem_cap(S, extent): i64 {
+# data area's memory end (the last zero global's end); with `pe` 1 it is the PE image's SizeOfImage. Refused over
+# 2 GiB - 1: x86 --pie and `shared;` code reaches its data through a rip-relative disp32 (+-2 GiB; _fx_rel32 keeps
+# the low 32 bits without a word), aarch64 --pie and arm64 Mach-O through ADRP (+-4 GiB), the multiboot1 kernel's
+# p_memsz is u32 — two 1.5 GB zero arrays built a --pie image that crashed. The same bound as one array's (`must
+# stay under 2 GiB`, _arr_size_ok). A PE image (and EFI, the same container) is refused over 0x77000000 bytes of
+# SizeOfImage: Windows 11 starts one of 0x77000000 and refuses one of 0x77001000 ("Access is denied"; measured on
+# real hardware — wine loads both), and VirtualSize / SizeOfImage are u32 (two 1.5 GB arrays wrapped .rdata's to
+# 205 MB). Nothing the file cap accepted is refused. Not after a failed compile (no image is written, and the
+# writers' cap is not reached either). CHANGELOG [6.7.20]
+fn _check_mem_cap(S, extent, pe): i64 {
     if (_had_error == 1) { return 0; }
-    if (extent < 0x80000000) { return 0; }
+    var lim = 0x7FFFFFFF;
+    if (pe == 1) { lim = 0x77000000; }
+    if (extent <= lim) { return 0; }
     _ew("error: globals too large (", 26);
     PRNUM(extent);
-    _ew(" bytes of memory; an image's code and globals must stay under 2 GiB)", 68);
+    _ew("/", 1);
+    PRNUM(lim);
+    _ew(" bytes of memory)", 17);
+    if (pe == 1) {
+        _ew("\n  a PE image (SizeOfImage) must stay within 0x77000000 bytes, the largest Windows loads", 88);
+    } else {
+        _ew("\n  an image's code and globals must stay under 2 GiB", 52);
+    }
     _gv_largest_note(S, 0);
     _ew("\n  tip: heap-allocate large var buf[N] arrays (alloc(N) + pointer)\n", 67);
     _die(1);

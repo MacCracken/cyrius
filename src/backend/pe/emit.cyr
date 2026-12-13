@@ -952,9 +952,6 @@ fn _pe_layout(S): i64 {
     var va0 = 0x140000000 + _pe_rdata_rva;
     _pe_rdata_str_off = _gv_lay_init(S, va0, 1, 0);
     _gv_lay_zero(S, _pe_rdata_str_off + GSPOS(S), _gv_str_gap(), va0, 1, 0);
-    # 6.7.20: VirtualSize and SizeOfImage are u32 and .text reaches .rdata rip-relative: the image's extent
-    # from its base is bounded (runtime.cyr _check_mem_cap) — two 1.5 GB zero gvars wrapped VirtualSize.
-    _check_mem_cap(S, _pe_rdata_rva + _gv_zend);
 
     _pe_rdata_file_off = _pe_idata_file_off + _pe_idata_file_size;
     _pe_rdata_vsize = _gv_zend;
@@ -1105,6 +1102,9 @@ fn _pe_layout(S): i64 {
     # image size is known (covers both _pe_image_file_size computation paths) —
     # EMITPE_EXEC writes the whole image to _output_base with no internal guard.
     _check_output_cap(S, _pe_image_file_size, _gv_isz);
+    # 6.7.20: the zero gvars are memory only, so the file cap no longer bounds SizeOfImage: Windows refuses an
+    # image over 0x77000000 bytes, and VirtualSize / SizeOfImage are u32 (runtime.cyr _check_mem_cap).
+    _check_mem_cap(S, _pe_image_size, 1);
     return 0;
 }
 

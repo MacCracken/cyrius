@@ -36,15 +36,19 @@
 #      under 16 KiB that writes its last byte and exits 42 — through 6.7.19 it was refused over the 1 GiB cap.
 #   M  the memory bound (runtime.cyr _check_mem_cap): the file cap no longer bounds the zero globals, so an image
 #      whose code and globals reach 2 GiB of memory is refused — two 1.5 GB zero arrays and a zero scalar exit 1
-#      with no output, `error: globals too large (N bytes of memory; ... must stay under 2 GiB)` and both arrays
-#      named, on x86 ELF, CYRIUS_WX=0, CYRIUS_PIE=1, `shared;`, `object;`, PE, EFI, x86 Mach-O, both x86 kernels,
-#      aarch64 ELF / CYRIUS_WX=0 / --pie, arm64 Mach-O and the aarch64 kernel. Before the bound the --pie image
-#      built and crashed (rip-relative disp32 truncated), aarch64 --pie too, and the PE's .rdata VirtualSize
-#      wrapped (4.5 GB -> 205 MB, .reloc on the globals). The same program with a syntax error prints only its
-#      error (a failed compile writes no image).
+#      with no output, `error: globals too large (N/2147483647 bytes of memory)` (PE and EFI: `N/1996488704`, their
+#      SizeOfImage limit) and both arrays named, on x86 ELF, CYRIUS_WX=0, CYRIUS_PIE=1, `shared;`, `object;`, PE,
+#      EFI, x86 Mach-O, both x86 kernels, aarch64 ELF / CYRIUS_WX=0 / --pie, arm64 Mach-O and the aarch64 kernel.
+#      Before the bound the --pie image built and crashed (rip-relative disp32 truncated), aarch64 --pie too, and
+#      the PE's .rdata VirtualSize wrapped (4.5 GB -> 205 MB, .reloc on the globals). The same program with a
+#      syntax error prints only its error (a failed compile writes no image).
 #   N  under the bound: two 1.0 GB zero arrays (2,000,000,008 B of globals) build and run, writing both ends and
-#      the scalar (exit 42), where the reach is tightest: x86 ELF, x86 --pie, aarch64 --pie (qemu-aarch64), PE
-#      (wine).
+#      the scalar (exit 42), where the reach is tightest: x86 ELF, x86 --pie, aarch64 --pie (qemu-aarch64). Run on
+#      ecb (arm64 Mach-O), ach (x86 Mach-O) and pi (aarch64 ELF, --pie too) when this was written: 42 each.
+#   W  PE's bound is Windows': a zero global that makes SizeOfImage 0x77000000 builds and runs under wine (exit 42);
+#      one byte more (SizeOfImage 0x77001000) is refused on PE and EFI, naming the limit. Measured on cass (Windows
+#      11) when this was written: 0x77000000 exits 42, 0x77001000 does not start ("Access is denied", errorlevel
+#      5) — and two 1.0 GB arrays (the N program) did not start either, while wine ran it.
 #   G  the guide's examples (the zero-global paragraph), spelled as it spells them: `var a: u8 = 0; var b: u8 = 0;`
 #      puts b at &a + 1, `var c: u8 = 1; var d: u8 = 0;` does not put d next to c — x86 ELF, aarch64
 #      (qemu-aarch64), PE (wine). Its earlier spelling, `var a: u8; var b: u8;`, does not compile.
@@ -56,8 +60,10 @@
 # the multiboot2 .bss row and the object .bss row (R / K / D / the links stay green: it was correct, only large);
 # the aarch64 FIXUP's string address back to `dbase + totvar + idx` (the strings at the old offset) -> the three
 # aarch64 R rows (exit 1, the string) and the aarch64 boot (serial 'KZ123', no 'zg:') RED.
-# _check_mem_cap returning 0 (no bound) -> the 15 M refusal rows RED (each builds: rc 0); the bound at 1 GiB
-# instead of 2 -> the four N rows and L RED (refused). G spelled as the guide spelled it (`var a: u8; var b: u8;`)
+# _check_mem_cap returning 0 (no bound) -> the 15 M refusal rows and the two W refusals RED (each builds: rc
+# 0); the bound at 1 GiB instead of 2 (PE: 0x40000000 for 0x77000000) -> L, the three N rows and W's build RED
+# (refused), and every M / W refusal (the line names the wrong limit): 22 of 58; PE's limit at 2 GiB - 1 like the
+# rest -> the two W refusals and the PE / EFI M rows RED. G spelled as the guide spelled it (`var a: u8; var b: u8;`)
 # -> the three G rows RED (`uninitialized variable not allowed`).
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -489,15 +495,17 @@ fn run(): i64 {
 }
 syscall(60, run());
 EOF
-# mrow <label> <compiler> <prefix-file|-> [VAR=val ...] — huge.cyr is refused: rc 1, no output, the line, both named
+# mrow <label> <compiler> <prefix-file|-> [VAR=val ...] — huge.cyr is refused: rc 1, no output, the line with the
+# target's limit ($ML), both named
+ML=2147483647
 mrow() {
   lbl=$1; c=$2; pre=$3; shift 3
   if [ "$pre" = - ]; then cp "$T/huge.cyr" "$T/m.cyr"; else cat "$pre" "$T/huge.cyr" > "$T/m.cyr"; fi
   comp "$T/m.bin" "$c" "$T/m.cyr" "$@" || true
   if [ "$(cat "$T/rc")" != 1 ]; then _bad "M $lbl: rc $(cat "$T/rc"), want 1 (code and globals of 3 GB): $(head -c 200 "$T/e")"
   elif [ -s "$T/m.bin" ]; then _bad "M $lbl: refused, but wrote $(wc -c < "$T/m.bin") B of output"
-  elif ! grep -q "^error: globals too large ([0-9]* bytes of memory; an image's code and globals must stay under 2 GiB)" "$T/e"; then
-    _bad "M $lbl: the refusal line is missing: $(head -c 200 "$T/e")"
+  elif ! grep -q "^error: globals too large ([0-9]*/$ML bytes of memory)$" "$T/e"; then
+    _bad "M $lbl: the refusal line (limit $ML) is missing: $(head -c 200 "$T/e")"
   elif ! grep -q "^    1500000000 bytes: zh$" "$T/e" || ! grep -q "^    1500000000 bytes: zh2$" "$T/e"; then
     _bad "M $lbl: the two arrays are not named: $(head -c 300 "$T/e")"
   else _ok; fi
@@ -508,8 +516,10 @@ mrow x86-ELF-PIE "$CC" - CYRIUS_PIE=1
 mrow x86-shared "$CC" "$T/smode"
 echo 'object;' > "$T/omode"
 mrow x86-object "$CC" "$T/omode"
+ML=1996488704
 mrow PE "$CC" - CYRIUS_TARGET_WIN=1
 mrow EFI "$CC" - CYRIUS_TARGET_EFI=1
+ML=2147483647
 mrow x86-Mach-O "$CC" - CYRIUS_MACHO=1
 mrow x86-kernel-mb1 "$CC" "$T/kmode"
 mrow x86-kernel-mb2 "$CC" "$T/kmode" CYRIUS_ELF64_KERNEL=1
@@ -541,8 +551,36 @@ nrow x86-ELF "$CC" -
 nrow x86-ELF-PIE "$CC" - CYRIUS_PIE=1
 if command -v qemu-aarch64 > /dev/null 2>&1; then nrow aarch64-ELF-PIE "$T/a64" qemu CYRIUS_PIE=1
 else skip="$skip qemu-aarch64(1 N row)"; fi
-if command -v wine > /dev/null 2>&1; then mkdir -p "$WP" "$WHM"; nrow PE "$CC" wine CYRIUS_TARGET_WIN=1
-else skip="$skip wine(1 N row)"; fi
+
+# ---- W: PE's limit is the largest image Windows loads ------------------------------------------------------
+# wprog <N> — one N-byte zero array and a zero scalar, both ends written (exit 42). N = 1996472296 makes the PE's
+# SizeOfImage 0x77000000 exactly: .rdata from RVA 0x3000 holds N + the scalar + the 16-byte gap, .reloc's page
+# follows.
+wprog() {
+  printf 'var zh: u8[%d];\nvar zt = 0;\nfn run(): i64 {\n    zt = 40;\n    store8(&zh + %d, 2);\n    store8(&zh, 1);\n    if (load8(&zh + %d) != 2) { return 3; }\n    if (load8(&zh) != 1) { return 5; }\n    return zt + load8(&zh + %d);\n}\nsyscall(60, run());\n' \
+    "$1" $(($1 - 1)) $(($1 - 1)) $(($1 - 1)) > "$T/w.cyr"
+}
+wprog 1996472296
+if ! comp "$T/w.exe" "$CC" "$T/w.cyr" CYRIUS_TARGET_WIN=1; then
+  _bad "W PE: SizeOfImage 0x77000000 did not build (rc $(cat "$T/rc")): $(head -c 200 "$T/e")"
+else
+  soi=$(u32 "$T/w.exe" $(( $(u32 "$T/w.exe" 60) + 24 + 56 )))
+  if [ "$soi" != 1996488704 ]; then _bad "W PE: SizeOfImage is $soi, want 1996488704 (0x77000000) — the row's N no longer reaches the limit"
+  elif command -v wine > /dev/null 2>&1; then
+    mkdir -p "$WP" "$WHM"; x=0
+    (cd "$T" && env WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+      WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 180 wine ./w.exe > /dev/null 2>&1) || x=$?
+    if [ "$x" = 42 ]; then _ok; else _bad "W PE: SizeOfImage 0x77000000 exits $x under wine, want 42"; fi
+  else skip="$skip wine(1 W row)"; fi
+fi
+wprog 1996472297
+for wv in CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1; do
+  comp "$T/w2.exe" "$CC" "$T/w.cyr" "$wv" || true
+  if [ "$(cat "$T/rc")" != 1 ] || [ -s "$T/w2.exe" ]; then _bad "W $wv: SizeOfImage 0x77001000 not refused (rc $(cat "$T/rc"), $(wc -c < "$T/w2.exe") B)"
+  elif ! grep -q "^error: globals too large (1996492800/1996488704 bytes of memory)$" "$T/e" \
+    || ! grep -q "the largest Windows loads" "$T/e"; then _bad "W $wv: the refusal does not name the limit: $(head -c 300 "$T/e")"
+  else _ok; fi
+done
 
 # ---- G: the guide's adjacency examples --------------------------------------------------------------------
 printf 'var a: u8 = 0;\nvar b: u8 = 0;\nvar c: u8 = 1;\nvar d: u8 = 0;\nvar r = 0;\nif (&b - &a == 1) { r = r + 1; }\nif (&d - &c != 1) { r = r + 2; }\nsyscall(60, r + 40);\n' > "$T/gd.cyr"
@@ -567,6 +605,6 @@ else skip="$skip wine(1 G row)"; fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL zero_globals_memory_only: $fail of $((fail + pass)) rows"; exit 1; fi
 if [ -n "$skip" ]; then echo "SKIP zero_globals_memory_only: $pass rows green; not run (tool absent):$skip"; exit 77; fi
-[ "$pass" -eq 56 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 56"; exit 1; }
-echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the three kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link; code and globals of 2 GiB of memory are refused on every writer, 2.0 GB builds and runs; the guide's adjacency examples hold"
+[ "$pass" -eq 58 ] || { echo "FAIL zero_globals_memory_only: $pass rows ran, want 58"; exit 1; }
+echo "PASS zero_globals_memory_only: $pass rows — the zero globals are memory only on every writer (x86 / aarch64 ELF incl. W^X off, PIE, DCE; PE, EFI; both Mach-O; the three kernels; shared; object;): the issue's zbuf is no larger than nobuf, the probes read zeros and keep their values, the kernels boot, the .so loads, the objects link; code and globals of 2 GiB of memory are refused on every writer (PE / EFI: SizeOfImage over 0x77000000), 2.0 GB builds and runs; the guide's adjacency examples hold"
 exit 0

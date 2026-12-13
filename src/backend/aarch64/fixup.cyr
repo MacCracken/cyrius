@@ -154,7 +154,7 @@ fn FIXUP(S): i64 {
     # _check_mem_cap); arm64 Mach-O's strings sit in __TEXT, between the code and __DATA.
     var mext = preamble + acp + _gv_zend;
     if (_TARGET_MACHO == 2) { mext = mext + GSPOS(S); }
-    _check_mem_cap(S, mext);
+    _check_mem_cap(S, mext, 0);
     # v5.11.59: the undefined-fn verdict runs after the DCE pass below, so a fixup whose host fn
     # is unreachable is not reported (runtime.cyr _dce_undef_check, shared with x86). The aarch64
     # DCE pass mirrors x86's seed + propagate passes with aarch64 BL/B (4-byte fixed-width)
