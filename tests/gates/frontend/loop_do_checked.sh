@@ -209,6 +209,8 @@ if command -v wine > /dev/null 2>&1; then
 else echo "  SKIP A6: PE leg — wine not installed"; skips=$((skips + 1)); fi
 
 # ── A7: x86 disassembly — `loop` tests no condition at its top; `while (1)` does ───────────────
+# 6.7.20: the body's `if (i == n)` branches on its cmp (no `test` since the compare-and-branch fusion), so
+# `while (1)`'s one `test` is its top's: loop 0, while 1. CHANGELOG [6.7.20]
 if command -v objdump > /dev/null 2>&1; then
     printf 'fn wl(n): i64 { var i = 0; loop { i = i + 1; if (i == n) { break; } } return i; }\nfn ww(n): i64 { var i = 0; while (1) { i = i + 1; if (i == n) { break; } } return i; }\nfn wend(): i64 { return 0; }\nsyscall(60, wl(3) + ww(4) + wend());\n' > "$T/dis.cyr"
     rc=0; CYRIUS_SYMS="$T/dis.syms" "$CC" < "$T/dis.cyr" > "$T/dis.bin" 2>/dev/null || rc=$?
@@ -219,8 +221,8 @@ if command -v objdump > /dev/null 2>&1; then
     else
         tl=$(objdump -d --start-address=0x"$a" --stop-address=0x"$b" "$T/dis.bin" | grep -c 'test ')
         tw=$(objdump -d --start-address=0x"$b" --stop-address=0x"$c" "$T/dis.bin" | grep -c 'test ')
-        if [ "$tw" -ge 2 ] && [ "$tl" -eq $((tw - 1)) ]; then ok "A7: loop emits one test fewer than while (1) ($tl vs $tw: no condition at its top)"
-        else bad "A7: loop has $tl test(s), while (1) $tw — want exactly one fewer (and while >= 2)"; fi
+        if [ "$tw" -ge 1 ] && [ "$tl" -eq $((tw - 1)) ]; then ok "A7: loop emits one test fewer than while (1) ($tl vs $tw: no condition at its top)"
+        else bad "A7: loop has $tl test(s), while (1) $tw — want exactly one fewer (and while >= 1)"; fi
     fi
 else echo "  SKIP A7: no objdump"; skips=$((skips + 1)); fi
 
