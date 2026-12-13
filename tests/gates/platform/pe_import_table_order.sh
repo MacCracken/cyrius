@@ -198,7 +198,9 @@ fi
 # CommandLineToArgvW; dxgi.dll CreateDXGIFactory1; bcryptprimitives.dll ProcessPrng; kernel32.dll
 # everything else. A record's digit goes through `_pe_dll_name` (its `if (id == N)` arms, and its
 # last `return` for every other id), so a digit slip and a swapped `_pe_dll_name` arm are both
-# caught. An import from a DLL outside these five is a new `_pe_dll_name` arm AND a line here.
+# caught. A reroute importing from a DLL outside these five is a new `_pe_dll_name` arm AND a line
+# here AND the rest of the list over src/backend/pe/emit.cyr's auto-imports (PE_UDLL_BASE 5 -> 6:
+# the `#pe_import` DLLs start past the built-in ids; CHANGELOG [6.7.20]).
 awk '/^fn _pe_dll_name\(id\)/ { f = 1 }
      f && /if \(id == [0-9]+\) \{ return "[A-Za-z0-9_.]+"; \}/ { s = $0; sub(/.*id == /, "", s); n = s; sub(/\).*/, "", n); sub(/[^"]*"/, "", s); sub(/".*/, "", s); print n, s }
      f && /^    return "[A-Za-z0-9_.]+";/ { s = $0; sub(/[^"]*"/, "", s); sub(/".*/, "", s); print "default", s }

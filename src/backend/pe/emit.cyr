@@ -163,8 +163,8 @@ var _pe_imp_buf_pos        = 0;
 # ExitProcess is imp_idx 0 and EEXIT hardcodes IAT slot 0, so kernel32
 # (id 0) is laid out first → ExitProcess stays at physical slot 0.
 # DLL ids: 0=kernel32, 1=shell32, 2=dxgi, 3=bcryptprimitives, 4=ws2_32 (the reroutes' five), then
-# 5, 6, … for each other DLL a `#pe_import` names, in the order first named (`_pe_udll`). With a
-# single DLL the grouped layout is byte-identical to the old hardcoded path.
+# PE_UDLL_BASE (5), 6, … for each other DLL a `#pe_import` names, in the order first named
+# (`_pe_udll`). With a single DLL the grouped layout is byte-identical to the old hardcoded path.
 var _pe_imp_dll[256];            # imp_idx → dll_id (u8 per slot)
 var _pe_pending_imp_dll[256];    # pending_idx → dll_id (u8 per slot)
 var _pe_iat_pos[256];            # imp_idx → physical IAT/ILT slot (u64 per slot)
@@ -173,15 +173,19 @@ var _pe_dll_first[64];           # descriptor_idx → first physical slot (u64 p
 var _pe_dll_id_used[64];         # descriptor_idx → dll_id of that descriptor
 var _pe_dll_name_off[64];        # descriptor_idx → name offset within dll-name region
 var _pe_dll_count          = 0;  # number of distinct DLLs actually imported from
-# The DLLs `#pe_import` names beyond the five: dll id 5 + k is `_pe_udll[k]`, its name as first
-# written (a pointer into the string pool). 59 of them, so with the five the 64 descriptor slots
-# above hold every DLL a program can name. CHANGELOG [6.7.20]
+# The DLLs `#pe_import` names beyond the five: dll id PE_UDLL_BASE + k is `_pe_udll[k]`, its name
+# as first written (a pointer into the string pool). 59 of them (64 - PE_UDLL_BASE), so with the
+# five the 64 descriptor slots above hold every DLL a program can name. The one constant every
+# reader of a user dll id goes through (`_pe_dll_name`, `_pe_dll_find`, `_pe_user_import`,
+# `_pe_layout`); a sixth built-in DLL moves it (the list over the auto-imports below).
+# CHANGELOG [6.7.20]
+enum PeUdll { PE_UDLL_BASE = 5; }
 var _pe_udll[59];
 var _pe_udll_count         = 0;
 
 # DLL id → name string. kernel32 is the default/fallback (id 0).
 fn _pe_dll_name(id): i64 {
-    if (id >= 5) { return L64(&_pe_udll + (id - 5) * 8); }
+    if (id >= PE_UDLL_BASE) { return L64(&_pe_udll + (id - PE_UDLL_BASE) * 8); }
     if (id == 1) { return "shell32.dll"; }
     if (id == 2) { return "dxgi.dll"; }
     if (id == 3) { return "bcryptprimitives.dll"; }
@@ -295,8 +299,15 @@ var _pe_pending_imp_pos   = 0;
 #
 # Adding an import is a PeImp member and its `_pe_imp_tab` record at the same position
 # (tests/gates/platform/pe_import_table_order.sh reads the two against each other, and each
-# record's dll digit against the DLL that exports the name), plus one `_pe_imp_ids` slot. An import
-# from a sixth DLL is a `_pe_dll_name` arm and a line in that gate's axis G. CHANGELOG [6.7.20]
+# record's dll digit against the DLL that exports the name), plus one `_pe_imp_ids` slot.
+# An import from a sixth built-in DLL (id 5) moves the `#pe_import` DLLs up one id, so it is ALL
+# of: its `_pe_dll_name` arm `if (id == 5)`; PE_UDLL_BASE 5 -> 6 (without it id 5 is still
+# `_pe_udll[0]`, the first DLL a `#pe_import` names, and the arm is dead); `var _pe_udll[59]` and
+# `_pe_user_import`'s `>= 59` cap -> 58, with its refusal text (58 beside the six, named) — 64
+# descriptor slots in all; the DLL in `_pe_register_import`'s id list; a line in
+# pe_import_table_order.sh axis G (the DLL that exports the name; axis D's 0-4); and
+# pe_import_dll_honoured.sh axis F (59 DLLs build, the 60th refused -> 58 / 59).
+# CHANGELOG [6.7.20]
 
 # Queues `name` (from `dll_id`: 0 kernel32, 1 shell32, 2 dxgi, 3 bcryptprimitives, 4 ws2_32) and
 # writes its future imp_idx to `idx_addr`. The one point for the EFI-mode guard: under
@@ -837,7 +848,7 @@ fn _pe_user_import(S, dti, sti): i64 {
               "a PE imports from at most 64 DLLs (59 beside kernel32, shell32, dxgi, bcryptprimitives, ws2_32)", 0, 0);
         }
         S64(&_pe_udll + _pe_udll_count * 8, _pe_ui_dp);
-        dll = 5 + _pe_udll_count;
+        dll = PE_UDLL_BASE + _pe_udll_count;
         _pe_udll_count = _pe_udll_count + 1;
     }
     store8(&_pe_pending_imp_dll + _pe_pending_imp_count, dll);
@@ -848,7 +859,7 @@ fn _pe_user_import(S, dti, sti): i64 {
 # The dll id of DLL name `p` (NUL-terminated) — one of the five, or one `#pe_import` named — or -1.
 fn _pe_dll_find(p): i64 {
     var id = 0;
-    while (id < 5 + _pe_udll_count) {
+    while (id < PE_UDLL_BASE + _pe_udll_count) {
         if (_pe_dll_eq(p, _pe_dll_name(id)) == 1) { return id; }
         id = id + 1;
     }
@@ -1095,7 +1106,7 @@ fn _pe_layout(S): i64 {
     var dn = 0;
     var dnl = 0;
     _pe_dll_count = 0;
-    while (dll < 5 + _pe_udll_count) {   # the five, then each DLL a #pe_import named (CHANGELOG [6.7.20])
+    while (dll < PE_UDLL_BASE + _pe_udll_count) {   # the five, then each DLL a #pe_import named (CHANGELOG [6.7.20])
         dll_has = 0;
         first_phys = phys;
         k = 0;
