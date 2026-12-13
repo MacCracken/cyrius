@@ -6,6 +6,8 @@
 #   (a) a ONE-WORD right operand — `movz x0, #imm16`, `ldur x0, [x29, #simm9]` — is emitted with x1
 #       as its target and the push / mov / pop go (16 B -> 4 B): x0 never left a, x1 is b, so every
 #       operator after it, commutative or not, reads the same registers.
+#   (b) a comparison used as a condition — `cmp x0, x1; cset x0, c; cmp x0, #0; b.eq` — branches on the
+#       comparison's own flags: `cmp; cset; b.<!c>` (JE; JNE takes b.<c>). x0 still holds the boolean.
 #
 #   A1  static, derived here from the encodings: `a - K` for K in $KS is `movz x1, #K; sub x0, x0,
 #       x1`, `b - a` of two parameters is `ldur x1, [x29, #-8]; sub`, and a two-word operand (65536)
@@ -22,12 +24,23 @@
 #   A5  `_a64_stamps_void` (src/backend/aarch64/emit.cyr) names every frontend global that is
 #       assigned `= GCP(S)` — a stamp added later and missed there is the A4 bug again. Not a stamp:
 #       `_coro_entry_cp` (a jump target at a coroutine's entry, never compared to GCP).
+#   B1  static: `if (a OP b)` for each comparison operator is `cmp x0, x1; cset x0, c; b.<!c>`, the
+#       cset word and the branch's condition derived here from the encodings (cset x0, c is csinc
+#       x0, xzr, xzr, !c; JE branches on !c)
+#   B2  census over the probe: no `cmp x0, x1; cset; cmp x0, #0; b.eq / b.ne` is left — but exactly ONE
+#       kept test: the join of `if (if (c) { a < b } else { a > b })`, a label whose other path
+#       arrives with its own flags (EPATCH clears `_flags_cp`)
+#   B3  run, qemu-aarch64: the probe exits 42 (the join rows included) and tests/tcyr/crossos/
+#       branch_on_comparison.tcyr prints `N passed, 0 failed`
 #
 # MUTATIONS (6.7.20, each in a scratch copy of src/, cycc_aarch64 built from it by build/cycc):
 #   M1 EPOPR's `_a64_opnd_fold` call removed               -> A1 RED (no `movz x1`), A2 RED
 #   M2 the fold's `_a64_stamps_void(c - 8, c)` removed       -> A4 RED (all five shapes compile)
 #   M3 the `_bxr_cp` line of `_a64_stamps_void` removed      -> A5 RED, A4 RED
 #   M4 the fold emits the word unchanged (Rd x0, not x1)     -> A1 RED, A3 RED
+#   M5 EJCC's `_a64_cset_branch` call removed                -> B1 RED, B2 RED (6 tests left)
+#   M6 EPATCH no longer clears `_flags_cp`                   -> B2 RED (0 tests kept), B3 RED (the join)
+#   M7 JE branches on c, not !c (`nc ^ 1` for both)          -> B1 RED, B3 RED
 set -euf   # -f: the operator list holds `*`
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -148,6 +161,74 @@ if [ -n "$QBIN" ]; then
     fi
 fi
 
+# ---- B1 / B2 / B3: a comparison as a condition ----
+TB=tests/tcyr/crossos/branch_on_comparison.tcyr
+[ -f "$TB" ] || { echo "FAIL: $G: $TB missing"; exit 1; }
+# op token, cset word (csinc x0, xzr, xzr, !c), !c — ESETCC's table, derived from the condition codes
+CMPS='== 1 != 0 < 10 > 13 <= 12 >= 11'
+NCMP=6
+: > "$T/bf"; : > "$T/bm"
+NBR=0
+brow() { NBR=$((NBR + 1)); echo "    if ($1 != $2) { return $((100 + NBR)); }" >> "$T/bm"; }
+set -- $CMPS
+i=0
+while [ $# -ge 2 ]; do
+    i=$((i + 1))
+    echo "fn b$i(a, b): i64 { if (a $1 b) { return 1; } return 2; }" >> "$T/bf"
+    for pr in "0 - 5, 3" "3, 0 - 5" "3, 3"; do
+        a=$(echo "$pr" | sed 's/,.*//'); b=$(echo "$pr" | sed 's/.*, //')
+        if [ $(( $a $1 $b )) = 1 ]; then brow "b$i($pr)" 1; else brow "b$i($pr)" 2; fi
+    done
+    shift 2
+done
+[ "$i" = "$NCMP" ] || { echo "FAIL: $G: the comparison list lost rows"; exit 1; }
+echo 'fn bj(c, a, b): i64 { if (if (c == 1) { a < b } else { a > b }) { return 1; } return 2; }' >> "$T/bf"
+brow "bj(1, 1, 2)" 1; brow "bj(1, 2, 1)" 2; brow "bj(0, 2, 1)" 1; brow "bj(0, 1, 2)" 2
+{
+    cat "$T/bf"
+    echo 'fn main(): i64 {'
+    cat "$T/bm"
+    echo '    return 42;'
+    echo '}'
+    echo 'var r = main();'
+    echo 'syscall(60, r);'
+} > "$T/b.cyr"
+rc=0; "$T/cca" < "$T/b.cyr" > "$T/b" 2> "$T/b.err" || rc=$?
+NB1=0; NB2=-1
+if [ "$rc" = 0 ] && [ -s "$T/b" ]; then
+    chmod +x "$T/b"
+    _words "$T/b" > "$T/bw"
+    set -- $CMPS
+    while [ $# -ge 2 ]; do
+        cs=$(( 0x9A9F07E0 | ($2 << 12) ))
+        if awk -v cs="$cs" -v nc="$2" '{ w[NR] = strtonum("0x" $1) }
+            END { for (i = 1; i + 2 <= NR; i++) if (w[i] == 0xEB01001F && w[i + 1] == cs + 0 && and(w[i + 2], 0xFF00001F) == 0x54000000 + nc) exit 0; exit 1 }' "$T/bw"
+        then NB1=$((NB1 + 1)); else bad "B1: no \`cmp x0, x1; $(hx $cs); b.<cond $2>\` for \`if (a $1 b)\`"; fi
+        shift 2
+    done
+    NB2=$(awk '{ w[NR] = strtonum("0x" $1) }
+        END { n = 0; for (i = 1; i + 3 <= NR; i++) if (w[i] == 0xEB01001F && and(w[i + 1], 0xFFFF0FFF) == 0x9A9F07E0 && w[i + 2] == 0xF100001F && and(w[i + 3], 0xFF00001E) == 0x54000000) n++; print n }' "$T/bw")
+else
+    bad "B1: the comparison probe did not compile for aarch64 (rc $rc): $(grep -v '^note' "$T/b.err" | head -2)"
+fi
+[ "$NB1" = "$NCMP" ] || fail=1
+[ "$NB2" = 1 ] || bad "B2: $NB2 comparison tests left in the probe, want exactly 1 (the if-expression join)"
+NB3=0
+NTB=$(grep -c 'assert_eq(' "$TB")
+rc=0; "$T/cca" < "$TB" > "$T/tb" 2> "$T/tb.err" || rc=$?
+[ "$rc" = 0 ] && [ -s "$T/tb" ] || bad "B3: $TB did not compile for aarch64 (rc $rc): $(grep -v '^note' "$T/tb.err" | head -2)"
+if [ -n "$QBIN" ]; then
+    if [ -x "$T/b" ]; then
+        rc=0; timeout 60 "$QBIN" "$T/b" > /dev/null 2>&1 || rc=$?
+        if [ "$rc" = 42 ]; then NB3=$((NB3 + 1)); else bad "B3: the comparison probe exited $rc under $QBIN (want 42; 100 + N: row N branched wrong)"; fi
+    fi
+    if [ -s "$T/tb" ]; then
+        chmod +x "$T/tb"
+        rc=0; timeout 60 "$QBIN" "$T/tb" > "$T/tb.out" 2>&1 || rc=$?
+        if [ "$rc" = 0 ] && grep -qx "$NTB passed, 0 failed ($NTB total)" "$T/tb.out"; then NB3=$((NB3 + 1)); else bad "B3: $TB under $QBIN: exit $rc, want '$NTB passed, 0 failed': $(grep -m3 'FAIL' "$T/tb.out" | tr '\n' ' ')$(tail -1 "$T/tb.out")"; fi
+    fi
+fi
+
 # ---- A4: the stamps ----
 NA4=0
 for e in "x + ok" "x * true" "x - ok" "x ^ ok" "x | false"; do
@@ -183,10 +264,14 @@ else echo "  A3: NOT RUN (no qemu-aarch64 / qemu-aarch64-static) - pi and ecb ru
 echo "  A4: $NA4 of 5 bool shapes refused on aarch64 as on x86"
 echo "  A5: $NA5 of $NA5W frontend stamps voided by the fold"
 [ "$NA5" = "$NA5W" ] || fail=1
+echo "  B1: $NB1 of $NCMP comparisons branch on their own flags"
+echo "  B2: $NB2 comparison test kept (the if-expression join)"
+if [ -n "$QBIN" ]; then echo "  B3: $NB3 of 2 runs under $QBIN"; [ "$NB3" = 2 ] || fail=1
+else echo "  B3: NOT RUN (no qemu-aarch64) - pi and ecb run $TB"; fi
 if [ "$fail" != 0 ]; then echo "FAIL $G"; exit 1; fi
 if [ -z "$QBIN" ]; then
-    echo "SKIP: $G - qemu-aarch64 absent: the run axis (A3) did not run (exit 77: a SKIP, not a PASS)"
+    echo "SKIP: $G - qemu-aarch64 absent: the run axes (A3, B3) did not run (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS $G: one-word right operands fold into x1 with every frontend stamp inside the fold voided"
+echo "PASS $G: one-word right operands fold into x1 (every frontend stamp inside the fold voided); comparisons branch on their own flags"
 exit 0

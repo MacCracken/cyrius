@@ -7,7 +7,10 @@
 # aarch64 work that switches to `adds`/`subs` (e.g. checked overflow
 # from v5.6.2) can start setting this flag and the peephole fires.
 var _flags_reflect_rax = 0;
-var _flags_cp = 0 - 1;   # 6.7.6: the setter's CP, read by ECONDCMP (x86/emit.cyr); never set here
+# 6.7.6: the setter's CP, read by ECONDCMP (x86/emit.cyr). Here ESETCC sets it after its cset (the
+# `cmp x0, x1` flags outlive the cset) and only EJCC reads it — `_flags_reflect_rax` stays 0, so
+# ECONDCMP still emits its test. CHANGELOG [6.7.20]
+var _flags_cp = 0 - 1;
 
 # v5.6.9 O2 category 3: redundant push/pop elimination. Tracks CP
 # immediately after the last EPUSHR/ESPILL. If the very next emit is
@@ -367,6 +370,7 @@ fn _a64_opnd_fold(S): i64 {
     _last_push_cp = 0 - 1;
     _last_emovca_cp = 0 - 1;
     _last_movca_popr_cp = 0 - 1;
+    _flags_cp = 0 - 1;
     _a64_stamps_void(c - 8, c);
     return 1;
 }
@@ -4140,6 +4144,7 @@ fn ESETCC(S, op): i64 {
     if (op == 20) { EW(S, 0x9A9FD7E0); }   # gt → csinc x0, xzr, xzr, le  (cond=1101)
     if (op == 21) { EW(S, 0x9A9FC7E0); }   # le → csinc x0, xzr, xzr, gt  (cond=1100)
     if (op == 22) { EW(S, 0x9A9FB7E0); }   # ge → csinc x0, xzr, xzr, lt  (cond=1011)
+    if (op >= 17 && op <= 22) { _flags_cp = GCP(S); }   # EJCC's fused branch (jump.cyr)
     return 0;
 }
 

@@ -1,0 +1,98 @@
+# branch_on_comparison.tcyr — 6.7.20: a comparison used as a condition branches the right way on every
+# backend, signed, in every statement and expression that takes a condition.
+#
+# The aarch64 backend computes a comparison as `cmp x0, x1; cset x0, c`, and a condition tests that
+# value: `cmp x0, #0; b.eq <false>`. Since 6.7.20 the test goes and the branch reads the comparison's
+# own flags — `b.<!c>` (A64-PEEP (b)). A branch on the wrong condition, an unsigned one (`lo` for
+# `lt`) or the wrong polarity shows here: every operator taken and not taken, with negative operands,
+# in `if` / `elif` / `while` / `do .. while` / an if-expression / `&&` and `||`, each in a fn of its own
+# parameters. The join of an if-expression whose branches end in DIFFERENT comparisons is a label: the
+# path that jumps there brings its own flags, so the test must stay (row J1-J4 — fused there, `a < b`
+# would branch on `a > b`'s condition). The expected values are literals.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+fn c_eq(a, b): i64 { if (a == b) { return 1; } return 2; }
+fn c_ne(a, b): i64 { if (a != b) { return 1; } return 2; }
+fn c_lt(a, b): i64 { if (a < b) { return 1; } return 2; }
+fn c_gt(a, b): i64 { if (a > b) { return 1; } return 2; }
+fn c_le(a, b): i64 { if (a <= b) { return 1; } return 2; }
+fn c_ge(a, b): i64 { if (a >= b) { return 1; } return 2; }
+fn c_elif(a, b): i64 {
+    if (a > b) { return 1; } elif (a == b) { return 2; } else { return 3; }
+}
+fn c_while(n): i64 {
+    var i = 0;
+    var s = 0;
+    while (i < n) { s = s + i; i = i + 1; }
+    return s;
+}
+fn c_do(n): i64 {
+    var i = 0;
+    do { i = i + 3; } while (i <= n);
+    return i;
+}
+fn c_ifx(a, b): i64 { return if (a < b) { 10 } else { 20 }; }
+fn c_and(a, b, c): i64 { if (a < b && b < c) { return 1; } return 2; }
+fn c_or(a, b, c): i64 { if (a > b || b > c) { return 1; } return 2; }
+fn c_eqcmp(a, b, c, d): i64 { if ((a < b) == (c < d)) { return 1; } return 2; }
+fn c_not(a, b): i64 { if (!(a < b)) { return 1; } return 2; }
+fn c_join(c, a, b): i64 {
+    if (if (c == 1) { a < b } else { a > b }) { return 1; }
+    return 2;
+}
+
+fn op_rows(): i64 {
+    assert_eq(c_eq(4, 4), 1, "E1: 4 == 4");
+    assert_eq(c_eq(4, 5), 2, "E2: 4 == 5");
+    assert_eq(c_ne(4, 5), 1, "E3: 4 != 5");
+    assert_eq(c_ne(4, 4), 2, "E4: 4 != 4");
+    assert_eq(c_lt(0 - 5, 3), 1, "E5: -5 < 3 (signed)");
+    assert_eq(c_lt(3, 0 - 5), 2, "E6: 3 < -5");
+    assert_eq(c_lt(3, 3), 2, "E7: 3 < 3");
+    assert_eq(c_gt(3, 0 - 5), 1, "E8: 3 > -5 (signed)");
+    assert_eq(c_gt(0 - 5, 3), 2, "E9: -5 > 3");
+    assert_eq(c_gt(3, 3), 2, "E10: 3 > 3");
+    assert_eq(c_le(3, 3), 1, "E11: 3 <= 3");
+    assert_eq(c_le(0 - 5, 3), 1, "E12: -5 <= 3");
+    assert_eq(c_le(4, 3), 2, "E13: 4 <= 3");
+    assert_eq(c_ge(3, 3), 1, "E14: 3 >= 3");
+    assert_eq(c_ge(3, 0 - 5), 1, "E15: 3 >= -5");
+    assert_eq(c_ge(0 - 5, 3), 2, "E16: -5 >= 3");
+    return 0;
+}
+
+fn form_rows(): i64 {
+    assert_eq(c_elif(5, 3), 1, "F1: elif, first arm");
+    assert_eq(c_elif(3, 3), 2, "F2: elif, second arm");
+    assert_eq(c_elif(1, 3), 3, "F3: elif, else");
+    assert_eq(c_while(10), 45, "F4: while (i < n)");
+    assert_eq(c_while(0), 0, "F5: while (i < n), never entered");
+    assert_eq(c_do(10), 12, "F6: do .. while (i <= n)");
+    assert_eq(c_ifx(1, 2), 10, "F7: if-expression, a < b");
+    assert_eq(c_ifx(2, 1), 20, "F8: if-expression, a >= b");
+    assert_eq(c_and(1, 2, 3), 1, "F9: a < b && b < c");
+    assert_eq(c_and(1, 3, 2), 2, "F10: a < b && b < c, second false");
+    assert_eq(c_or(3, 2, 5), 1, "F11: a > b || b > c, first true");
+    assert_eq(c_or(1, 2, 1), 1, "F12: a > b || b > c, second true");
+    assert_eq(c_or(1, 2, 3), 2, "F13: a > b || b > c, both false");
+    assert_eq(c_eqcmp(1, 2, 3, 4), 1, "F14: (a < b) == (c < d), both true");
+    assert_eq(c_eqcmp(1, 2, 4, 3), 2, "F15: (a < b) == (c < d), differ");
+    assert_eq(c_not(3, 2), 1, "F16: !(a < b)");
+    assert_eq(c_not(2, 3), 2, "F17: !(a < b), false");
+    return 0;
+}
+
+fn join_rows(): i64 {
+    assert_eq(c_join(1, 1, 2), 1, "J1: the then-path's a < b, true");
+    assert_eq(c_join(1, 2, 1), 2, "J2: the then-path's a < b, false");
+    assert_eq(c_join(0, 2, 1), 1, "J3: the else-path's a > b, true");
+    assert_eq(c_join(0, 1, 2), 2, "J4: the else-path's a > b, false");
+    return 0;
+}
+
+op_rows();
+form_rows();
+join_rows();
+var r = assert_summary();
