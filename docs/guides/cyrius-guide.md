@@ -110,13 +110,21 @@ or after unary minus: `f64_sqrt(u) * 2.0`, `f64_sin(z) - f64_cos(z)`, `2.0 * f64
 builtin's arguments were typed. Until 6.6.10 they were INTEGER operations over the bit
 patterns — `f64_sqrt(u) * f64_sqrt(u)` was 0 and `f64_sin(0) - f64_cos(0)` -4.0 — and the
 answer depended on the ORDER of the arguments (`f64_add(p, u)` took the last argument's
-type). The result is still not a typed *value*: `==`, `!=`, `<` … on builtin results remain
-INTEGER compares of the bit patterns (so `f64_neg(z) == z` is 0 for z = 0.0, and
-`f64_neg(a) < f64_neg(b)` is wrong for negative values — compare with `f64_lt` /
-`f64_gt` / `f64_eq` / `f64_le` / `f64_ge`), and `var x = f64_sqrt(u);` declares an untyped
-`x` (declare it `: f64` to make later arithmetic on it float). Code that wants the integer
-ulp distance of two results goes through an untyped variable first:
-`var a = f64_atan(x); d = a - b;`.
+type). The result is still not a typed *value*: it keeps the type its LAST argument left only
+when that is the builtin's own float type. So, as a comparison's left operand (a comparison is
+typed by its left operand), a float builtin's result is an IEEE compare only when its last
+argument is a float of the builtin's result type — a typed one or a float literal:
+`f64_floor(w) < e` with `w: f64`, `f64_neg(a) < f64_neg(b)` with `a, b: f64`,
+`f64_neg(1.0) < f64_neg(2.0)` — and always for `f64_from` and `f32_to`. Otherwise it compares
+the bit patterns as integers: with untyped `z`, `a` and `b`, `f64_neg(z) == z` is 0 for z = 0.0
+and `f64_neg(a) < f64_neg(b)` is wrong for negative values, and `f32_from(c) < x` (`x: f32`) is
+always an integer compare (`f32_from(0.5) < x` is 1 for x = -1.0). Bind the result to a `: f64`
+or `: f32` local first (`var n: f64 = f64_neg(z);`), or compare with `f64_lt` / `f64_gt` /
+`f64_eq` / `f64_le` / `f64_ge`. (Through 6.7.19 this note said every such compare was an integer
+one, which a typed argument's is not; tests/tcyr/crossos/f64_builtin_result_typing.tcyr pins both
+halves.) Likewise `var x = f64_sqrt(u);` declares an untyped `x` (declare it `: f64` to make
+later arithmetic on it float). Code that wants the integer ulp distance of two results goes
+through an untyped variable first: `var a = f64_atan(x); d = a - b;`.
 
 An integer CONSTANT stored into an `f64` / `f32` slot keeps its integer bits — `var t: f64 =
 1;`, `t = 1;`, `p.x = 1;` (an `f64` field) and `P { 1, 2 }` store `0x1`, a subnormal — and

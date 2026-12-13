@@ -12,9 +12,13 @@
 # float literal on the right is exact. The `(f64_sqrt(v))` rows use sqrt(2): for sqrt(4) the
 # integer negation happens to produce the right bits, so that input discriminates nothing.
 #
-# ⚠ WHAT OPTION D DOES NOT CHANGE, pinned below: `==` / `<` on builtin results stay INTEGER
-# (bit-pattern) compares — 41 ecosystem sites compare those bits on purpose — and a builtin
-# result inside a comparison that is then multiplied is an integer.
+# ⚠ WHAT OPTION D DOES NOT CHANGE, pinned below: the result is marked, not typed — it keeps the type its LAST
+# ARGUMENT left only when that is the builtin's own float type (`_FBR_MARK`) — so as a comparison's LEFT operand it
+# is an IEEE compare when that argument is a typed float of the result type or a float literal (and always for
+# f64_from / f32_to), and an INTEGER (bit-pattern) compare otherwise: with untyped arguments (41 ecosystem sites
+# compare those bits on purpose), and `f32_from(c) < x` always. A builtin result inside a comparison that is then
+# multiplied is an integer. (6.7.20: both halves pinned, as the guide now states them — its 6.6.10 note said every
+# such compare was an integer one; issues/2026-11-16-guide-builtin-result-compare-note-is-stale.md.)
 #
 # The cx target has no transcendental ops and (until its stubs are real) an identity
 # f64_sqrt/f64_floor, so those rows are compiled off there; the f64_add/sub/mul/div/neg/abs
@@ -67,6 +71,39 @@ fn every_target(): i64 {
     assert_eq((z < f64_add(u, v)) * 3, 3, "a compare of a builtin result, then * 3, is an integer multiply");
     assert_eq(3 + f64_to(f64_add(v, v)), 7, "f64_to's result is an integer");
     assert_eq(f64_to(f64_add(v, v)) * 3, 12, "f64_to(builtin) * 3 is an integer multiply");
+
+    # 6.7.20 — a comparison whose LEFT operand is a builtin's result (the guide's rule, both halves).
+    test_group("compare: IEEE when the last argument is a typed / literal float of the result type");
+    var tz: f64 = 0.0;
+    var ta: f64 = 1.0;
+    var tb: f64 = 2.0;
+    assert_eq(f64_neg(tz) == tz, 1, "f64_neg(z) == z, z: f64 = +0.0 (-0 == +0)");
+    assert_eq(f64_neg(ta) < f64_neg(tb), 0, "f64_neg(a) < f64_neg(b), a, b: f64 = 1.0, 2.0 (-1 < -2 is false)");
+    assert_eq(f64_neg(1.0) < f64_neg(2.0), 0, "f64_neg(1.0) < f64_neg(2.0)");
+    assert_eq(f64_add(ta, tb) > f64_mul(tb, tb), 0, "f64_add(a, b) > f64_mul(b, b), typed (3 > 4 is false)");
+    test_group("compare: IEEE always for f64_from and f32_to");
+    var e15: f64 = 0.0 - 1.5;
+    var e05: f64 = 0.0 - 0.5;
+    var m2 = 0 - 2;
+    var wm: f32 = f32_from(0.0 - 1.0);
+    var wb = load64(&wm);
+    assert_eq(f64_from(m2) < e15, 1, "f64_from(u) < e, u = -2 untyped, e = -1.5");
+    assert_eq(f32_to(wb) < e05, 1, "f32_to(u) < e, u = -1.0's binary32 untyped, e = -0.5");
+    test_group("compare: the bit patterns as integers otherwise");
+    var ua = load64(&ta);
+    var ub = load64(&tb);
+    assert_eq(f64_neg(ua) < f64_neg(ub), 1, "f64_neg(a) < f64_neg(b), a, b untyped 1.0, 2.0 (wrong for negatives)");
+    assert_eq(f32_from(0.5) < wm, 1, "f32_from(0.5) < x, x: f32 = -1.0 (always an integer compare)");
+    var c05 = 0.5;
+    assert_eq(f32_from(c05) < wm, 1, "f32_from(c) < x, c untyped 0.5, x: f32 = -1.0");
+    var wq: f32 = f32_from(0.25);
+    assert_eq(f32_from(0.0 - 0.5) < wq, 0, "f32_from(-0.5) < x, x: f32 = 0.25");
+    test_group("compare: bound to a typed local first, IEEE again");
+    var bn: f64 = f64_neg(z);
+    var bz: f64 = z;
+    assert_eq(bn == bz, 1, "var n: f64 = f64_neg(z); n == z");
+    var bh: f32 = f32_from(0.5);
+    assert_eq(bh < wm, 0, "var h: f32 = f32_from(0.5); h < x, x = -1.0");
     return 0;
 }
 
@@ -97,6 +134,9 @@ fn native_only(): i64 {
     assert_eq(w, 4.0, "var w: f64 = f64_sqrt(u) * 2.0");
     assert_eq(f32_to(f32_from(u) * f32_from(v)), 8.0, "f32_from(u) * f32_from(v) is mulss");
     assert_eq((z < f64_sqrt(u)) * 3, 3, "a compare of f64_sqrt, then * 3, is an integer multiply");
+    var fw: f64 = 0.0 - 1.5;
+    var fe: f64 = 0.0 - 1.75;
+    assert_eq(f64_floor(fw) < fe, 1, "f64_floor(w) < e, w: f64 = -1.5 (IEEE: -2 < -1.75)");
     return 0;
 }
 #endif
