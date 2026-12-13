@@ -18,16 +18,22 @@
 #   P   agnosys_run_capture_timeout captures this test, spawned again with an argument, into a
 #       2 GiB alloc() with a bound of 2^32: Ok, the child's bytes (POSIX: sigil refuses the capture
 #       on Windows and agnos with ENOSYS — P1r pins that refusal there)
-#   J   jsonl_read on a sparse file of 2^31 + 16 bytes (`{"a":1}`, a run of 2^31 - 1 NUL bytes,
+#   J1  jsonl_read on a sparse file of 2^31 + 16 bytes (`{"a":1}`, a run of 2^31 - 1 NUL bytes,
 #       `{"b":2}`): three lines, their lengths and bytes. macOS only: the one target where a
 #       2^31 + 16-byte request failed (Linux answers short and Windows' DWORD holds it), and the
 #       row keeps 2 GiB resident, which pi (1.8 GB) cannot.
+#   J2  jsonl_read on a file of 2^32 + 16 bytes (`{"a":1}\n` grown by sys_ftruncate): two lines,
+#       line 0's bytes, line 1 the 2^32 + 8 zero bytes. Windows only: ReadFile's DWORD count wraps
+#       at 2^32. Built only with FOLD_IO_RUN_J2 defined (cass has no margin for it inside the 90 s
+#       per-test budget), so tests/gates/platform/pe_jsonl_read_over_4gib.sh runs it under wine.
 # Measured before the refold (sigil 3.14.5, sandhi 1.14.8, patra 1.17.1; the C rows removed, since
 # the helpers did not exist): ecb and ach W1 -22 (EINVAL), W2 -1, P1 Err (the 2^32 read refused, the
 # drain ended at once) and J1 0 (jsonl_read's one read refused); cass and wine W1 -5, W2 -1 (the DWORD
-# count wrapped to 0, a write of nothing read as no progress); pi P1 Err in 4 runs of 5 (the one 2^32
-# read reached past the address space's top when ASLR put the buffer within 4 GiB of it: EFAULT, as
-# io_rw_over_int_max.tcyr's F row did); x86_64 Linux green. After it every row is green on all five.
+# count wrapped to 0, a write of nothing read as no progress) and J2 line 1 8 bytes, not 2^32 + 8
+# (the one ReadFile asked for 16 bytes, the next for 0: read as the end of the file); pi P1 Err in 4
+# runs of 5 (the one 2^32 read reached past the address space's top when ASLR put the buffer within
+# 4 GiB of it: EFAULT, as io_rw_over_int_max.tcyr's F row did); x86_64 Linux green. After it every
+# row is green on all five (J2 under wine, and by hand on cass: 20 passed).
 # The child writes SAY and exits 0 before anything else runs, so it never takes a mapping. qemu-user
 # cannot exec the aarch64 copy (no binfmt: exit 127), as for every self-spawning crossos test; pi runs
 # it. W, P and J skip BY NAME when their mapping or alloc is refused — W on pi, whose 1.8 GB of RAM
@@ -119,9 +125,9 @@ if (p_posix == 1) {
     }
 }
 
-# ---- J: jsonl_read over INT_MAX ----
+# ---- J1: jsonl_read over INT_MAX (macOS) ----
 #ifndef CYRIUS_TARGET_MACOS
-println("  skip: J runs on macOS only (Linux answers a 2^31 + 16-byte request short, Windows' DWORD holds it)");
+println("  skip: J1 runs on macOS only (Linux answers a 2^31 + 16-byte read short, Windows' DWORD holds it)");
 #endif
 #ifdef CYRIUS_TARGET_MACOS
 fn j_sparse(path, size): i64 {
@@ -162,6 +168,66 @@ if (jmk == 0) {
     }
 }
 xunlink(jpath);
+#endif
+
+# ---- J2: jsonl_read over 2^32 (Windows: ReadFile's DWORD count) ----
+# A file of 2^32 + 16 bytes: the old single ReadFile asked for (2^32 + 16) mod 2^32 = 16 bytes, the
+# next for 0, read as the end of the file — 16 bytes split into 2 lines. The file is `{"a":1}\n`
+# grown by sys_ftruncate (SetEndOfFile), so NTFS writes none of its zeros (a write past the end
+# would zero-fill 4 GiB on disk). jsonl_read keeps 2^32 + 17 bytes resident and walks them twice
+# byte by byte. On cass (Celeron J4125, 8 GB) the build and the whole file took 71 s idle, and J2
+# alone 84 s beside another run — no margin inside cross-os-selfhost.sh's 90 s per-test budget. So
+# the corpus run skips it by name, and tests/gates/platform/pe_jsonl_read_over_4gib.sh builds this
+# file with FOLD_IO_RUN_J2 defined and runs it under wine (20-40 s).
+#ifndef CYRIUS_TARGET_WIN
+println("  skip: J2 runs on Windows only (ReadFile's DWORD count wraps at 2^32; macOS is J1, Linux answers short)");
+#endif
+#ifdef CYRIUS_TARGET_WIN
+#ifndef FOLD_IO_RUN_J2
+println("  skip: J2 not run (71-84 s on cass: no margin in its 90 s budget); pe_jsonl_read_over_4gib.sh runs it");
+#endif
+#ifdef FOLD_IO_RUN_J2
+fn j_grown(path, size): i64 {
+    var fd = sys_open(path, O_WRONLY | O_CREAT | O_TRUNC, 420);
+    if (fd < 0) { return fd; }
+    var w = sys_write(fd, "{\"a\":1}\n", 8);
+    var t = sys_ftruncate(fd, size);
+    sys_close(fd);
+    if (w != 8) { return 0 - 1; }
+    if (t != 0) { return 0 - 2; }
+    return 0;
+}
+var J2S = G4 + 16;          # 2^32 + 16: a DWORD count of 16
+var j2path = test_scratch("fold_io_rw_over_int_max_jsonl4g");
+var j2mk = 0 - 1;
+var j2buf = fl_alloc(J2S + 1);  # what jsonl_read asks for: refused here, the row cannot run
+if (j2buf == 0) {
+    println("  skip: fl_alloc(2^32 + 17) refused on this host — J2 not run");
+}
+if (j2buf != 0) {
+    fl_free(j2buf);
+    j2mk = j_grown(j2path, J2S);
+    if (j2mk != 0) {
+        println("  skip: the 2^32 + 16-byte file could not be made on this host — J2 not run");
+    }
+}
+if (j2mk == 0) {
+    test_group("J2: jsonl_read on a 2^32 + 16-byte file");
+    var j2fd = sys_open(j2path, O_RDONLY, 0);
+    assert(j2fd >= 0, "the grown file opens");
+    var l2 = jsonl_read(j2fd);
+    sys_close(j2fd);
+    assert(l2 != 0, "J2 jsonl_read answers a result (it read the whole file)");
+    if (l2 != 0) {
+        assert_eq(jsonl_lines_count(l2), 2, "J2 two lines");
+        assert_eq(jsonl_lines_len(l2, 0), 7, "J2 line 0 is 7 bytes");
+        assert_eq(memeq(jsonl_lines_get(l2, 0), "{\"a\":1}", 7), 1, "J2 line 0's bytes");
+        assert_eq(jsonl_lines_len(l2, 1), G4 + 8, "J2 line 1 is the file's 2^32 + 8 zero bytes (read past 2^32)");
+        jsonl_lines_free(l2);
+    }
+}
+xunlink(j2path);
+#endif
 #endif
 
 var r = assert_summary();
