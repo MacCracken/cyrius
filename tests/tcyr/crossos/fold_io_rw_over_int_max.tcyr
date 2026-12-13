@@ -1,0 +1,167 @@
+# fold_io_rw_over_int_max.tcyr — 6.7.20
+#
+# Three folds handed a whole remaining length over INT_MAX to ONE read(2) / write(2) and looped
+# only on a short count: sigil's agnosys_write_all and agnosys_run_capture_timeout (and
+# agnosys_read_fd_to_str), sandhi's download fd sink _sandhi_dl_fd_sink, patra's jsonl_read. Darwin
+# refuses a count over INT_MAX outright (-EINVAL, nothing moved); Windows' ReadFile / WriteFile take
+# a DWORD count, so 2^32 wraps to 0 and a write of 0 bytes reads as no progress; Linux caps a
+# request at MAX_RW_COUNT and answers short, so it was always green. Fixed at each fold's source —
+# sigil 3.14.6 (_ag_rw_chunk), sandhi 1.14.9 (_sandhi_dl_rw_chunk), patra 1.17.2 (_pt_rw_chunk):
+# each request asks for at most 1 GiB, the shape of cyrius's own _io_rw_chunk
+# (tests/tcyr/crossos/io_rw_over_int_max.tcyr) — and refolded byte-identical by 6.7.20.
+# issues/2026-12-11-fold-io-loops-pass-one-request-over-int-max.md.
+#
+# THE ROWS
+#   C   the three folds' chunk helpers: 1 GiB past it, the count itself up to it (every target)
+#   W   from a (2^32 + 4096)-byte private mapping, 2^32 bytes to the null device (/dev/null, NUL on
+#       Windows): W1 agnosys_write_all answers 4294967296, W2 _sandhi_dl_fd_sink answers 1
+#   P   agnosys_run_capture_timeout captures this test, spawned again with an argument, into a
+#       2 GiB alloc() with a bound of 2^32: Ok, the child's bytes (POSIX: sigil refuses the capture
+#       on Windows and agnos with ENOSYS — P1r pins that refusal there)
+#   J   jsonl_read on a sparse file of 2^31 + 16 bytes (`{"a":1}`, a run of 2^31 - 1 NUL bytes,
+#       `{"b":2}`): three lines, their lengths and bytes. macOS only: the one target where a
+#       2^31 + 16-byte request failed (Linux answers short and Windows' DWORD holds it), and the
+#       row keeps 2 GiB resident, which pi (1.8 GB) cannot.
+# Measured before the refold (sigil 3.14.5, sandhi 1.14.8, patra 1.17.1; the C rows removed, since
+# the helpers did not exist): ecb and ach W1 -22 (EINVAL), W2 -1, P1 Err (the 2^32 read refused, the
+# drain ended at once) and J1 0 (jsonl_read's one read refused); cass and wine W1 -5, W2 -1 (the DWORD
+# count wrapped to 0, a write of nothing read as no progress); pi P1 Err in 4 runs of 5 (the one 2^32
+# read reached past the address space's top when ASLR put the buffer within 4 GiB of it: EFAULT, as
+# io_rw_over_int_max.tcyr's F row did); x86_64 Linux green. After it every row is green on all five.
+# The child writes SAY and exits 0 before anything else runs, so it never takes a mapping. qemu-user
+# cannot exec the aarch64 copy (no binfmt: exit 127), as for every self-spawning crossos test; pi runs
+# it. W, P and J skip BY NAME when their mapping or alloc is refused — W on pi, whose 1.8 GB of RAM
+# and 1 GB of swap refuse a 4 GiB private mapping. cx refuses the sigil bundle by name, so this file
+# is never built for it. CHANGELOG [6.7.20]
+include "lib/sigil.cyr"
+include "lib/sandhi.cyr"
+include "lib/patra.cyr"
+include "lib/assert.cyr"
+include "lib/args.cyr"
+
+var SAY = "cyrius-fold-io-rw-over-int-max\n";
+args_init();
+if (argc() > 1) {
+    sys_write(1, SAY, strlen(SAY));
+    syscall(60, 0);
+}
+
+var GIB = 1073741824;
+var N = 0x80000000;         # INT_MAX + 1, and ALLOC_MAX: the largest single alloc()
+var G4 = 0x100000000;       # 2^32: a DWORD count of 0
+
+test_group("C: each fold asks for at most 1 GiB per request");
+assert_eq(_ag_rw_chunk(5), 5, "C1 sigil _ag_rw_chunk: a small count is passed as asked");
+assert_eq(_ag_rw_chunk(GIB), GIB, "C1 sigil _ag_rw_chunk: 1 GiB is passed as asked");
+assert_eq(_ag_rw_chunk(GIB + 1), GIB, "C1 sigil _ag_rw_chunk: 1 GiB + 1 is cut to 1 GiB");
+assert_eq(_ag_rw_chunk(G4), GIB, "C1 sigil _ag_rw_chunk: 2^32 is cut to 1 GiB");
+assert_eq(_sandhi_dl_rw_chunk(5), 5, "C2 sandhi _sandhi_dl_rw_chunk: a small count is passed as asked");
+assert_eq(_sandhi_dl_rw_chunk(GIB + 1), GIB, "C2 sandhi _sandhi_dl_rw_chunk: 1 GiB + 1 is cut to 1 GiB");
+assert_eq(_sandhi_dl_rw_chunk(G4), GIB, "C2 sandhi _sandhi_dl_rw_chunk: 2^32 is cut to 1 GiB");
+assert_eq(_pt_rw_chunk(5), 5, "C3 patra _pt_rw_chunk: a small count is passed as asked");
+assert_eq(_pt_rw_chunk(N), GIB, "C3 patra _pt_rw_chunk: INT_MAX + 1 is cut to 1 GiB");
+assert_eq(_pt_rw_chunk(G4), GIB, "C3 patra _pt_rw_chunk: 2^32 is cut to 1 GiB");
+
+var nul = "/dev/null";
+#ifdef CYRIUS_TARGET_WIN
+nul = "NUL";
+#endif
+
+# ---- W: the write sites, 2^32 bytes to the null device ----
+var wb = mmap_anon(G4 + 4096);
+if (wb == 0) {
+    println("  skip: mmap_anon(2^32 + 4096) refused on this host — W1, W2 not run");
+}
+if (wb != 0) {
+    test_group("W: 2^32 bytes to the null device");
+    var wfd = sys_open(nul, O_WRONLY, 0);
+    assert(wfd >= 0, "the null device opens for writing");
+    assert_eq(agnosys_write_all(wfd, wb, G4), G4, "W1 sigil agnosys_write_all answers 4294967296");
+    assert_eq(_sandhi_dl_fd_sink(wfd, wb, G4), 1, "W2 sandhi _sandhi_dl_fd_sink answers 1 (continue)");
+    sys_close(wfd);
+    cyr_munmap(wb, G4 + 4096);
+}
+
+# ---- P: a child's output captured with a bound of 2^32 ----
+var p_posix = 1;            # sigil's capture is pipe -> fork -> execve: POSIX only
+#ifdef CYRIUS_TARGET_WIN
+p_posix = 0;
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+p_posix = 0;
+#endif
+if (p_posix == 0) {
+    test_group("P: sigil refuses the capture by name on this target (no fork / execve)");
+    var avr = vec_new();
+    vec_push(avr, argv(0));
+    vec_push(avr, "say");
+    var rcb[2];
+    var rct, rcv = agnosys_run_capture_timeout(avr, &rcb, 8, 0, "capture");
+    assert_eq(rct, Err, "P1r agnosys_run_capture_timeout is Err (ENOSYS), never a capture of 0 bytes");
+    println("  skip: agnosys_run_capture_timeout is POSIX-only (Windows and agnos: ENOSYS) — P1 not run");
+}
+if (p_posix == 1) {
+    var pb = alloc(N);
+    if (pb == 0) {
+        println("  skip: alloc(0x80000000) refused on this host — P1 not run");
+    }
+    if (pb != 0) {
+        test_group("P: agnosys_run_capture_timeout with a bound of 2^32");
+        var sl = strlen(SAY);
+        var av = vec_new();
+        vec_push(av, argv(0));
+        vec_push(av, "say");
+        store64(pb, 0);
+        var ct, cv = agnosys_run_capture_timeout(av, pb, G4, 30000, "capture");
+        assert_eq(ct, Ok, "P1 the capture is Ok (the child exited 0)");
+        assert_eq(cv, sl, "P1 the child's byte count");
+        assert_eq(memeq(pb, SAY, sl), 1, "P1 the child's bytes");
+    }
+}
+
+# ---- J: jsonl_read over INT_MAX ----
+#ifndef CYRIUS_TARGET_MACOS
+println("  skip: J runs on macOS only (Linux answers a 2^31 + 16-byte request short, Windows' DWORD holds it)");
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+fn j_sparse(path, size): i64 {
+    var fd = sys_open(path, O_WRONLY | O_CREAT | O_TRUNC, 420);
+    if (fd < 0) { return fd; }
+    var a = "{\"a\":1}\n";
+    var b = "\n{\"b\":2}\n";
+    var w1 = sys_write(fd, a, 8);
+    var sk = xlseek(fd, size - 9, 0);
+    var w2 = sys_write(fd, b, 9);
+    sys_close(fd);
+    if (w1 != 8) { return 0 - 1; }
+    if (sk != size - 9) { return 0 - 2; }
+    if (w2 != 9) { return 0 - 3; }
+    return 0;
+}
+var JS = N + 16;            # 2^31 + 16: one request over INT_MAX
+var jpath = test_scratch("fold_io_rw_over_int_max_jsonl");
+var jmk = j_sparse(jpath, JS);
+if (jmk != 0) {
+    println("  skip: the 2^31 + 16-byte sparse file could not be made on this host — J1 not run");
+}
+if (jmk == 0) {
+    test_group("J: jsonl_read on a 2^31 + 16-byte file");
+    var jfd = sys_open(jpath, O_RDONLY, 0);
+    assert(jfd >= 0, "the sparse file opens");
+    var lr = jsonl_read(jfd);
+    sys_close(jfd);
+    assert(lr != 0, "J1 jsonl_read answers a result (it read the whole file)");
+    if (lr != 0) {
+        assert_eq(jsonl_lines_count(lr), 3, "J1 three lines");
+        assert_eq(jsonl_lines_len(lr, 0), 7, "J1 line 0 is 7 bytes");
+        assert_eq(memeq(jsonl_lines_get(lr, 0), "{\"a\":1}", 7), 1, "J1 line 0's bytes");
+        assert_eq(jsonl_lines_len(lr, 1), N - 1, "J1 line 1 is the 2^31 - 1 NUL run");
+        assert_eq(jsonl_lines_len(lr, 2), 7, "J1 line 2 is 7 bytes");
+        assert_eq(memeq(jsonl_lines_get(lr, 2), "{\"b\":2}", 7), 1, "J1 line 2's bytes (read past INT_MAX)");
+        jsonl_lines_free(lr);
+    }
+}
+xunlink(jpath);
+#endif
+
+var r = assert_summary();
