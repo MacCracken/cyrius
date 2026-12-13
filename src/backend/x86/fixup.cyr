@@ -60,33 +60,7 @@ fn _entry_base(S): i64 {
     return 0x400078;
 }
 
-# v6.3.12 (W^X): is segment-level W^X active for this output? Only the userland
-# ELF-executable path (EMITELF_USER) — ELF format (_emit_fmt==0, not Mach-O/PE) and
-# kmode 0 (not kernel / shared `.so` / object). Opt-out via CYRIUS_WX=0; default ON
-# (the agnos loader maps PF_X segments executable / non-PF_X NX, so separate
-# text/data PT_LOADs deliver full W^X with zero kernel work). The kernel / `.so` /
-# Mach-O / PE paths keep their own header logic. Read fresh each emit (cheap).
-fn _wx_active(S): i64 {
-    if (_emit_fmt(S) != 0) { return 0; }
-    if (L64(S + 0x18FCA0) != 0) { return 0; }
-    var e = _read_env("CYRIUS_WX");
-    if (e == 0) { return 1; }                       # default ON — segment-level W^X for every userland ELF
-    if (load8(e) == 48) { if (load8(e + 1) == 0) { return 0; } }   # CYRIUS_WX=0 → opt out (explicit RWE)
-    return 1;
-}
-
-# The data segment's vaddr for the W^X split: round the end of the code area up to a
-# fresh 2 MB boundary so .data lands on a different (huge) page than .text — the
-# agnos loader uses 2 MB pages, so 2 MB alignment guarantees the permission split
-# isn't lost to a shared page. The file offset only needs 4 KB alignment (p_align
-# 0x1000): p_vaddr ≡ p_offset (mod 0x1000) holds since both are ≥4 KB-aligned, so the
-# virtual gap (≤2 MB) costs at most 4 KB of zero file padding — on x86's 4 KB p_align
-# only: aarch64's 64 KB p_align costs up to 64 KB (its EMITELF_USER; CHANGELOG [6.7.14]).
-# entry = base + 120 (== _entry_base for userland), so FIXUP and EMITELF_USER compute the
-# SAME dbase.
-fn _wx_data_vaddr(S, entry, cp): i64 {
-    return (entry + cp + 0x1FFFFF) & (0 - 0x200000);
-}
+# _wx_active / _wx_data_vaddr: the shared W^X layout in src/backend/common/runtime.cyr (6.7.20).
 
 # v6.6.3 — THE DBASE THE FIXUPS WERE PATCHED AGAINST, frozen for EMITELF_USER.
 #

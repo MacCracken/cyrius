@@ -18,6 +18,10 @@
 # include "lib/syscalls_macos.cyr" in your source for macOS constants.
 # macOS has no brk — use lib/alloc_macos.cyr (mmap-based) instead.
 
+# The little-endian writers every Mach-O writer (x86 EMITMACHO_EXEC, arm64 EMITMACHO_ARM64) and the PE
+# writer (pe/emit.cyr) share — each fork that includes pe/emit.cyr or macho/emit_arm64.cyr includes this file
+# first. The PE copies (_pe_w32 / _pe_w64 / _pe_wstr) and the arm64 file's _macho_wcstr / _macho_wstr_pad
+# folded in here. CHANGELOG [6.7.20]
 fn _macho_w32(O, off, v): i64 {
     store8(O + off, v & 0xFF);
     store8(O + off + 1, (v >> 8) & 0xFF);
@@ -32,12 +36,25 @@ fn _macho_w64(O, off, v): i64 {
     return off;
 }
 
-fn _macho_wname(O, off, s): i64 {
+# A NUL-terminated C string, terminator included, at `off`; returns the offset past it (strtab names,
+# bind-opcode names, PE hint/name and DLL names).
+fn _macho_wcstr(O, off, s): i64 {
     var i = 0;
     while (load8(s + i) != 0) { store8(O + off + i, load8(s + i)); i = i + 1; }
-    while (i < 16) { store8(O + off + i, 0); i = i + 1; }
-    return off + 16;
+    store8(O + off + i, 0);
+    return off + i + 1;
 }
+
+# `s` NUL-padded to `width` bytes (load-command segment / section names, dylib paths).
+fn _macho_wstr_pad(O, off, s, width): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) { store8(O + off + i, load8(s + i)); i = i + 1; }
+    while (i < width) { store8(O + off + i, 0); i = i + 1; }
+    return off + width;
+}
+
+# A 16-byte segment / section name.
+fn _macho_wname(O, off, s): i64 { return _macho_wstr_pad(O, off, s, 16); }
 
 fn EMITMACHO_EXEC(S): i64 {
     var cp = GCP(S);

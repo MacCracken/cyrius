@@ -208,32 +208,8 @@ fn _pe_w16(O, off, v): i64 {
     return off + 2;
 }
 
-fn _pe_w32(O, off, v): i64 {
-    store8(O + off, v & 0xFF);
-    store8(O + off + 1, (v >> 8) & 0xFF);
-    store8(O + off + 2, (v >> 16) & 0xFF);
-    store8(O + off + 3, (v >> 24) & 0xFF);
-    return off + 4;
-}
-
-fn _pe_w64(O, off, v): i64 {
-    off = _pe_w32(O, off, v & 0xFFFFFFFF);
-    off = _pe_w32(O, off, (v >> 32) & 0xFFFFFFFF);
-    return off;
-}
-
-# Write a NUL-terminated C string including its terminator.
-fn _pe_wstr(O, off, s): i64 {
-    var i = 0;
-    var c = load8(s);
-    while (c != 0) {
-        store8(O + off + i, c);
-        i = i + 1;
-        c = load8(s + i);
-    }
-    store8(O + off + i, 0);
-    return off + i + 1;
-}
+# 32 / 64-bit and C-string writes: the shared _macho_w32 / _macho_w64 / _macho_wcstr (macho/emit.cyr, which
+# every PE-capable fork includes first). CHANGELOG [6.7.20]
 
 # Pad output with zeros up to the next multiple of `align`. Assumes
 # `align` is a power of two. Returns the new (aligned) offset.
@@ -1182,12 +1158,12 @@ fn EMITPE_EXEC(S): i64 {
     # ============================================================
     o = _pe_w16(O, o, 0x5A4D);          # "MZ"
     while (o < 60) { store8(O + o, 0); o = o + 1; }
-    o = _pe_w32(O, o, 64);              # e_lfanew
+    o = _macho_w32(O, o, 64);           # e_lfanew
 
     # ============================================================
     # PE signature (4 bytes)
     # ============================================================
-    o = _pe_w32(O, o, 0x00004550);      # "PE\0\0"
+    o = _macho_w32(O, o, 0x00004550);   # "PE\0\0"
 
     # ============================================================
     # COFF file header (20 bytes)
@@ -1206,9 +1182,9 @@ fn EMITPE_EXEC(S): i64 {
     if (_pe_rdata_vsize == 0) { _nsec = 2; }
     if (_pe_reloc_vsize != 0) { _nsec = _nsec + 1; }   # v5.5.35: .reloc
     o = _pe_w16(O, o, _nsec);
-    o = _pe_w32(O, o, 0);               # TimeDateStamp (0 = unbound)
-    o = _pe_w32(O, o, 0);               # PointerToSymbolTable
-    o = _pe_w32(O, o, 0);               # NumberOfSymbols
+    o = _macho_w32(O, o, 0);            # TimeDateStamp (0 = unbound)
+    o = _macho_w32(O, o, 0);            # PointerToSymbolTable
+    o = _macho_w32(O, o, 0);            # NumberOfSymbols
     o = _pe_w16(O, o, 240);             # SizeOfOptionalHeader
     # Characteristics: EXECUTABLE_IMAGE (0x0002) | LARGE_ADDRESS_AWARE
     # (0x0020) | RELOCS_STRIPPED (0x0001) by default. Clear
@@ -1237,27 +1213,27 @@ fn EMITPE_EXEC(S): i64 {
     o = _pe_w16(O, o, 0x020B);          # Magic = PE32+
     o = _pe_w8(O, o, 0);                # MajorLinkerVersion
     o = _pe_w8(O, o, 0);                # MinorLinkerVersion
-    o = _pe_w32(O, o, _pe_text_file_size);   # SizeOfCode
+    o = _macho_w32(O, o, _pe_text_file_size);   # SizeOfCode
     # SizeOfInitializedData covers .idata + .rdata (both CNT_INITIALIZED_DATA).
-    o = _pe_w32(O, o, _pe_idata_file_size + _pe_rdata_file_size);
-    o = _pe_w32(O, o, 0);                    # SizeOfUninitializedData
-    o = _pe_w32(O, o, _pe_text_rva);         # AddressOfEntryPoint
-    o = _pe_w32(O, o, _pe_text_rva);         # BaseOfCode
+    o = _macho_w32(O, o, _pe_idata_file_size + _pe_rdata_file_size);
+    o = _macho_w32(O, o, 0);                 # SizeOfUninitializedData
+    o = _macho_w32(O, o, _pe_text_rva);      # AddressOfEntryPoint
+    o = _macho_w32(O, o, _pe_text_rva);      # BaseOfCode
 
     # Windows-specific fields (88 bytes for PE32+)
-    o = _pe_w64(O, o, 0x140000000);     # ImageBase
-    o = _pe_w32(O, o, 0x1000);          # SectionAlignment
-    o = _pe_w32(O, o, 0x200);           # FileAlignment
+    o = _macho_w64(O, o, 0x140000000);  # ImageBase
+    o = _macho_w32(O, o, 0x1000);       # SectionAlignment
+    o = _macho_w32(O, o, 0x200);        # FileAlignment
     o = _pe_w16(O, o, 6);               # MajorOSVersion
     o = _pe_w16(O, o, 0);               # MinorOSVersion
     o = _pe_w16(O, o, 0);               # MajorImageVersion
     o = _pe_w16(O, o, 0);               # MinorImageVersion
     o = _pe_w16(O, o, 6);               # MajorSubsystemVersion
     o = _pe_w16(O, o, 0);               # MinorSubsystemVersion
-    o = _pe_w32(O, o, 0);               # Win32VersionValue (reserved)
-    o = _pe_w32(O, o, _pe_image_size);        # SizeOfImage (virtual)
-    o = _pe_w32(O, o, _pe_hdr_aligned_size);  # SizeOfHeaders
-    o = _pe_w32(O, o, 0);               # CheckSum (0 OK for user-mode)
+    o = _macho_w32(O, o, 0);            # Win32VersionValue (reserved)
+    o = _macho_w32(O, o, _pe_image_size);     # SizeOfImage (virtual)
+    o = _macho_w32(O, o, _pe_hdr_aligned_size);  # SizeOfHeaders
+    o = _macho_w32(O, o, 0);            # CheckSum (0 OK for user-mode)
     # Subsystem: 3 = WINDOWS_CUI (default); 10 = EFI_APPLICATION
     # (v5.11.47, CYRIUS_TARGET_EFI=1). Per MS PE/COFF spec § 5.2.
     var _subsys = 3;
@@ -1292,18 +1268,18 @@ fn EMITPE_EXEC(S): i64 {
     # ~4.2 MB, which fits the 8 MB default of Linux/macOS/aarch64 but NOT a 1 MB reserve.
     # Without this, a PE cycc would still SIGSEGV at ~60 levels, i.e. the bound would
     # have been a Linux-only fix — the half-fix shape CLAUDE.md forbids.
-    o = _pe_w64(O, o, 0x800000);        # SizeOfStackReserve (8 MB)
-    o = _pe_w64(O, o, 0x1000);          # SizeOfStackCommit  (4 KB)
-    o = _pe_w64(O, o, 0x100000);        # SizeOfHeapReserve  (1 MB)
-    o = _pe_w64(O, o, 0x1000);          # SizeOfHeapCommit   (4 KB)
-    o = _pe_w32(O, o, 0);               # LoaderFlags
-    o = _pe_w32(O, o, 16);              # NumberOfRvaAndSizes
+    o = _macho_w64(O, o, 0x800000);     # SizeOfStackReserve (8 MB)
+    o = _macho_w64(O, o, 0x1000);       # SizeOfStackCommit  (4 KB)
+    o = _macho_w64(O, o, 0x100000);     # SizeOfHeapReserve  (1 MB)
+    o = _macho_w64(O, o, 0x1000);       # SizeOfHeapCommit   (4 KB)
+    o = _macho_w32(O, o, 0);            # LoaderFlags
+    o = _macho_w32(O, o, 16);           # NumberOfRvaAndSizes
 
     # Data directories (16 × 8 bytes). Only [1] Import and [12] IAT
     # are populated; everything else is zero for v5.4.2.
     # [0] Export
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
     # [1] Import. v5.11.47: UEFI Application mode zeros this so the
     # UEFI PE loader skips import resolution entirely (UEFI has no
     # kernel32). The .idata section bytes still emit as a benign
@@ -1311,43 +1287,43 @@ fn EMITPE_EXEC(S): i64 {
     # == 0. A future slot could drop the section outright; for the
     # MVP, zeroed data-dirs are enough to make firmware happy.
     if (_TARGET_EFI_APPLICATION == 1) {
-        o = _pe_w32(O, o, 0);
-        o = _pe_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
     } else {
-        o = _pe_w32(O, o, _pe_idata_rva + _pe_imp_dir_sub_off);
-        o = _pe_w32(O, o, _pe_imp_dir_size);
+        o = _macho_w32(O, o, _pe_idata_rva + _pe_imp_dir_sub_off);
+        o = _macho_w32(O, o, _pe_imp_dir_size);
     }
     # [2..11] = zero, except [5] BaseRelocationTable when .reloc present (v5.5.35)
     dd_idx = 2;
     while (dd_idx < 12) {
         if (dd_idx == 5) {
             if (_pe_reloc_vsize != 0) {
-                o = _pe_w32(O, o, _pe_reloc_rva);
-                o = _pe_w32(O, o, _pe_reloc_vsize);
+                o = _macho_w32(O, o, _pe_reloc_rva);
+                o = _macho_w32(O, o, _pe_reloc_vsize);
             } else {
-                o = _pe_w32(O, o, 0);
-                o = _pe_w32(O, o, 0);
+                o = _macho_w32(O, o, 0);
+                o = _macho_w32(O, o, 0);
             }
         } else {
-            o = _pe_w32(O, o, 0);
-            o = _pe_w32(O, o, 0);
+            o = _macho_w32(O, o, 0);
+            o = _macho_w32(O, o, 0);
         }
         dd_idx = dd_idx + 1;
     }
     # [12] IAT. v5.11.47: zero in EFI mode (same rationale as [1]
     # Import above).
     if (_TARGET_EFI_APPLICATION == 1) {
-        o = _pe_w32(O, o, 0);
-        o = _pe_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
     } else {
-        o = _pe_w32(O, o, _pe_idata_rva + _pe_iat_sub_off);
-        o = _pe_w32(O, o, _pe_iat_size);
+        o = _macho_w32(O, o, _pe_idata_rva + _pe_iat_sub_off);
+        o = _macho_w32(O, o, _pe_iat_size);
     }
     # [13..15] = zero
     dd_idx = 13;
     while (dd_idx < 16) {
-        o = _pe_w32(O, o, 0);
-        o = _pe_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
         dd_idx = dd_idx + 1;
     }
 
@@ -1364,15 +1340,15 @@ fn EMITPE_EXEC(S): i64 {
     store8(O + o + 6, 0);
     store8(O + o + 7, 0);
     o = o + 8;
-    o = _pe_w32(O, o, _pe_text_vsize);       # VirtualSize
-    o = _pe_w32(O, o, _pe_text_rva);         # VirtualAddress
-    o = _pe_w32(O, o, _pe_text_file_size);   # SizeOfRawData
-    o = _pe_w32(O, o, _pe_text_file_off);    # PointerToRawData
-    o = _pe_w32(O, o, 0);                    # PointerToRelocations
-    o = _pe_w32(O, o, 0);                    # PointerToLinenumbers
+    o = _macho_w32(O, o, _pe_text_vsize);    # VirtualSize
+    o = _macho_w32(O, o, _pe_text_rva);      # VirtualAddress
+    o = _macho_w32(O, o, _pe_text_file_size);   # SizeOfRawData
+    o = _macho_w32(O, o, _pe_text_file_off); # PointerToRawData
+    o = _macho_w32(O, o, 0);                 # PointerToRelocations
+    o = _macho_w32(O, o, 0);                 # PointerToLinenumbers
     o = _pe_w16(O, o, 0);                    # NumberOfRelocations
     o = _pe_w16(O, o, 0);                    # NumberOfLinenumbers
-    o = _pe_w32(O, o, 0x60000020);           # CNT_CODE | MEM_EXECUTE | MEM_READ
+    o = _macho_w32(O, o, 0x60000020);        # CNT_CODE | MEM_EXECUTE | MEM_READ
 
     # .idata
     store8(O + o, 0x2E);        # '.'
@@ -1384,15 +1360,15 @@ fn EMITPE_EXEC(S): i64 {
     store8(O + o + 6, 0);
     store8(O + o + 7, 0);
     o = o + 8;
-    o = _pe_w32(O, o, _pe_idata_vsize);
-    o = _pe_w32(O, o, _pe_idata_rva);
-    o = _pe_w32(O, o, _pe_idata_file_size);
-    o = _pe_w32(O, o, _pe_idata_file_off);
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
+    o = _macho_w32(O, o, _pe_idata_vsize);
+    o = _macho_w32(O, o, _pe_idata_rva);
+    o = _macho_w32(O, o, _pe_idata_file_size);
+    o = _macho_w32(O, o, _pe_idata_file_off);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
     o = _pe_w16(O, o, 0);
     o = _pe_w16(O, o, 0);
-    o = _pe_w32(O, o, 0xC0000040);           # CNT_INIT_DATA | MEM_READ | MEM_WRITE
+    o = _macho_w32(O, o, 0xC0000040);        # CNT_INIT_DATA | MEM_READ | MEM_WRITE
 
     # .rdata — gvar storage + string literals (v5.4.8). Only emit the
     # section header when there's actually content: a 0-vsize/0-rsize
@@ -1411,12 +1387,12 @@ fn EMITPE_EXEC(S): i64 {
         store8(O + o + 6, 0);
         store8(O + o + 7, 0);
         o = o + 8;
-        o = _pe_w32(O, o, _pe_rdata_vsize);
-        o = _pe_w32(O, o, _pe_rdata_rva);
-        o = _pe_w32(O, o, _pe_rdata_file_size);
-        o = _pe_w32(O, o, _pe_rdata_file_off);
-        o = _pe_w32(O, o, 0);
-        o = _pe_w32(O, o, 0);
+        o = _macho_w32(O, o, _pe_rdata_vsize);
+        o = _macho_w32(O, o, _pe_rdata_rva);
+        o = _macho_w32(O, o, _pe_rdata_file_size);
+        o = _macho_w32(O, o, _pe_rdata_file_off);
+        o = _macho_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
         o = _pe_w16(O, o, 0);
         o = _pe_w16(O, o, 0);
         # CNT_INIT_DATA | MEM_READ | MEM_WRITE. For v5.4.8 gvar storage
@@ -1427,7 +1403,7 @@ fn EMITPE_EXEC(S): i64 {
         # (RO strings) + `.data` (RW gvars) is a follow-up cleanup —
         # harmless today because PE loaders honor section flags, not
         # section names.
-        o = _pe_w32(O, o, 0xC0000040);
+        o = _macho_w32(O, o, 0xC0000040);
     }
 
     # .reloc — base relocations (v5.5.35). 4th and last section when
@@ -1443,19 +1419,19 @@ fn EMITPE_EXEC(S): i64 {
         store8(O + o + 6, 0);
         store8(O + o + 7, 0);
         o = o + 8;
-        o = _pe_w32(O, o, _pe_reloc_vsize);
-        o = _pe_w32(O, o, _pe_reloc_rva);
-        o = _pe_w32(O, o, _pe_reloc_file_size);
-        o = _pe_w32(O, o, _pe_reloc_file_off);
-        o = _pe_w32(O, o, 0);
-        o = _pe_w32(O, o, 0);
+        o = _macho_w32(O, o, _pe_reloc_vsize);
+        o = _macho_w32(O, o, _pe_reloc_rva);
+        o = _macho_w32(O, o, _pe_reloc_file_size);
+        o = _macho_w32(O, o, _pe_reloc_file_off);
+        o = _macho_w32(O, o, 0);
+        o = _macho_w32(O, o, 0);
         o = _pe_w16(O, o, 0);
         o = _pe_w16(O, o, 0);
         # CNT_INITIALIZED_DATA (0x40) | MEM_DISCARDABLE (0x02000000)
         # | MEM_READ (0x40000000) = 0x42000040. DISCARDABLE lets the
         # loader drop .reloc from working set after relocations are
         # applied (it's never read at runtime).
-        o = _pe_w32(O, o, 0x42000040);
+        o = _macho_w32(O, o, 0x42000040);
     }
 
     # Pad headers to FileAlignment.
@@ -1484,11 +1460,11 @@ fn EMITPE_EXEC(S): i64 {
         ii = 0;
         while (ii < imp_count) {
             if (load8(&_pe_imp_dll + ii) == ddll) {
-                o = _pe_w64(O, o, _pe_idata_rva + _pe_hint_name_sub_off + L64(&_pe_imp_hn_off + ii * 8));
+                o = _macho_w64(O, o, _pe_idata_rva + _pe_hint_name_sub_off + L64(&_pe_imp_hn_off + ii * 8));
             }
             ii = ii + 1;
         }
-        o = _pe_w64(O, o, 0);   # per-DLL IAT null terminator
+        o = _macho_w64(O, o, 0);   # per-DLL IAT null terminator
         dd = dd + 1;
     }
 
@@ -1496,19 +1472,19 @@ fn EMITPE_EXEC(S): i64 {
     # descriptor's ILT/IAT thunks point at this DLL's run start.
     dd = 0;
     while (dd < _pe_dll_count) {
-        o = _pe_w32(O, o, _pe_idata_rva + _pe_ilt_sub_off + L64(&_pe_dll_first + dd * 8) * 8);    # OriginalFirstThunk
-        o = _pe_w32(O, o, 0);                                                                       # TimeDateStamp
-        o = _pe_w32(O, o, 0);                                                                       # ForwarderChain
-        o = _pe_w32(O, o, _pe_idata_rva + _pe_dll_name_sub_off + L64(&_pe_dll_name_off + dd * 8));  # Name (DLL name RVA)
-        o = _pe_w32(O, o, _pe_idata_rva + _pe_iat_sub_off + L64(&_pe_dll_first + dd * 8) * 8);       # FirstThunk
+        o = _macho_w32(O, o, _pe_idata_rva + _pe_ilt_sub_off + L64(&_pe_dll_first + dd * 8) * 8); # OriginalFirstThunk
+        o = _macho_w32(O, o, 0);                                                                    # TimeDateStamp
+        o = _macho_w32(O, o, 0);                                                                    # ForwarderChain
+        o = _macho_w32(O, o, _pe_idata_rva + _pe_dll_name_sub_off + L64(&_pe_dll_name_off + dd * 8));  # Name (DLL name RVA)
+        o = _macho_w32(O, o, _pe_idata_rva + _pe_iat_sub_off + L64(&_pe_dll_first + dd * 8) * 8);    # FirstThunk
         dd = dd + 1;
     }
     # 20 bytes of zero — terminator descriptor
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
-    o = _pe_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
+    o = _macho_w32(O, o, 0);
 
     # ILT — mirrors the IAT exactly (same grouped thunk RVAs + per-DLL
     # nulls). The loader strictly needs only the IAT, but emitting the
@@ -1519,11 +1495,11 @@ fn EMITPE_EXEC(S): i64 {
         ii = 0;
         while (ii < imp_count) {
             if (load8(&_pe_imp_dll + ii) == ddll) {
-                o = _pe_w64(O, o, _pe_idata_rva + _pe_hint_name_sub_off + L64(&_pe_imp_hn_off + ii * 8));
+                o = _macho_w64(O, o, _pe_idata_rva + _pe_hint_name_sub_off + L64(&_pe_imp_hn_off + ii * 8));
             }
             ii = ii + 1;
         }
-        o = _pe_w64(O, o, 0);   # per-DLL ILT null terminator
+        o = _macho_w64(O, o, 0);   # per-DLL ILT null terminator
         dd = dd + 1;
     }
 
@@ -1534,7 +1510,7 @@ fn EMITPE_EXEC(S): i64 {
         o = _pe_w16(O, o, 0);   # Hint (0 is fine — loader falls back to name)
         name_off = L64(&_pe_imp_name_offs + ii * 8);
         np = &_pe_imp_name_buf + name_off;
-        o = _pe_wstr(O, o, np);
+        o = _macho_wcstr(O, o, np);
         o = _pe_wpad(O, o, 2);
         ii = ii + 1;
     }
@@ -1543,7 +1519,7 @@ fn EMITPE_EXEC(S): i64 {
     # in the same layout order as _pe_dll_name_off recorded.
     dd = 0;
     while (dd < _pe_dll_count) {
-        o = _pe_wstr(O, o, _pe_dll_name(L64(&_pe_dll_id_used + dd * 8)));
+        o = _macho_wcstr(O, o, _pe_dll_name(L64(&_pe_dll_id_used + dd * 8)));
         o = _pe_wpad(O, o, 2);
         dd = dd + 1;
     }
@@ -1618,8 +1594,8 @@ fn EMITPE_EXEC(S): i64 {
             rl_blk_bytes = 8 + rl_ec * 2;
             rl_blk_size = (rl_blk_bytes + 3) & (0 - 4);
             # Block header
-            o = _pe_w32(O, o, rl_page << 12);   # PageRVA (4KB-aligned)
-            o = _pe_w32(O, o, rl_blk_size);
+            o = _macho_w32(O, o, rl_page << 12);   # PageRVA (4KB-aligned)
+            o = _macho_w32(O, o, rl_blk_size);
             # Entries
             rl_k2 = rl_ei;
             while (rl_k2 < rl_rj) {

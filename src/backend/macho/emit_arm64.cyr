@@ -6,21 +6,11 @@
 # backend/aarch64/fixup.cyr. Every x86-family fork (main.cyr, main_win.cyr,
 # main_x86_macho.cyr) includes macho/emit.cyr for the x86 writer and used to
 # carry this one as ~15.8 KB of unreachable code; main_aarch64_native.cyr keeps
-# its own EMITMACHO_ARM64 stub. Shared primitives (_macho_w32, _macho_w64,
-# _macho_wname) stay in macho/emit.cyr, which must be included first.
+# its own EMITMACHO_ARM64 stub. Shared primitives (_macho_w32, _macho_w64, _macho_wcstr,
+# _macho_wstr_pad, _macho_wname) stay in macho/emit.cyr, which must be included first.
 # No #ifdef can select this file instead: CYRIUS_ARCH_AARCH64 names the TARGET
 # of the compiling compiler, and cycc_aarch64 is built by x86 cycc.
 # CHANGELOG [6.6.20]
-
-# v5.5.14 helper: write a NUL-terminated C string (no padding) at offset
-# and return the new offset. Used for strtab names and bind-opcode names
-# where symbol lengths are variable.
-fn _macho_wcstr(O, off, s): i64 {
-    var i = 0;
-    while (load8(s + i) != 0) { store8(O + off + i, load8(s + i)); i = i + 1; }
-    store8(O + off + i, 0);
-    return off + i + 1;
-}
 
 # v5.5.14 helper: write one undef nlist_64 symtab entry (libSystem import).
 # All undefs share n_type = 0x01 (N_EXT|N_UNDF), n_sect = 0, desc = 0x0100
@@ -87,13 +77,6 @@ fn _macho_wbindsym(O, off, s): i64 {
 #   = 816 bytes (was 648 pre-v5.5.12; +152 __DATA_CONST + +16 DYLD_INFO).
 #
 # MH_NOUNDEFS is dropped: _exit is a real undef resolved by dyld.
-
-fn _macho_wstr_pad(O, off, s, width): i64 {
-    var i = 0;
-    while (load8(s + i) != 0) { store8(O + off + i, load8(s + i)); i = i + 1; }
-    while (i < width) { store8(O + off + i, 0); i = i + 1; }
-    return off + width;
-}
 
 fn EMITMACHO_ARM64(S): i64 {
     var cp = GCP(S);

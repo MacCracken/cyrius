@@ -194,6 +194,31 @@ fn _dce_drift_check(S, removed): i64 {
 # _env_scratch + _read_env live in env.cyr (6.6.10), shared with the cx driver.
 include "src/backend/common/env.cyr"
 
+# v6.3.12 (W^X): is segment-level W^X active for this output? Only the userland ELF-executable path
+# (x86 EMITELF_USER, aarch64 EMITELF): ELF format (_emit_fmt == 0, not Mach-O / PE) and kmode 0 (not
+# kernel / shared `.so` / object). Default ON — code R+X and data R+W+NX in two PT_LOADs (the agnos loader
+# maps PF_X segments executable and the rest NX, so the split needs no kernel work); CYRIUS_WX=0 opts out
+# (one RWX PT_LOAD). This applies to the AGNOS userspace target too (ELF, kmode 0 — the v6.3.23
+# SEC-AGNOS-01 assessment). Read fresh each emit. Both backends' identical copies moved here. CHANGELOG [6.7.20]
+fn _wx_active(S): i64 {
+    if (_emit_fmt(S) != 0) { return 0; }
+    if (L64(S + 0x18FCA0) != 0) { return 0; }
+    var e = _read_env("CYRIUS_WX");
+    if (e == 0) { return 1; }                       # default ON — segment-level W^X for every userland ELF
+    if (load8(e) == 48) { if (load8(e + 1) == 0) { return 0; } }   # CYRIUS_WX=0 → opt out (explicit RWE)
+    return 1;
+}
+
+# The data segment's vaddr for the W^X split: round the end of the code area up to a fresh 2 MB boundary,
+# so .data lands on a different (huge) page than .text — the agnos loader uses 2 MB pages, so 2 MB alignment
+# keeps the permission split from being lost to a shared page. The file offset only needs the ELF p_align:
+# x86's 4 KB (the virtual gap costs at most 4 KB of zero padding) and aarch64's 64 KB (up to 64 KB,
+# CHANGELOG [6.7.14]); 2 MB is a multiple of both, so p_vaddr ≡ p_offset (mod p_align). entry = base +
+# text_foff (== _entry_base for userland), so FIXUP and the ELF writer compute the SAME dbase.
+fn _wx_data_vaddr(S, entry, cp): i64 {
+    return (entry + cp + 0x1FFFFF) & (0 - 0x200000);
+}
+
 # v6.3.23 (DX-01): shared function-symbol dump — opt-in via the CYRIUS_SYMS env
 # var (value = output path). Writes "<16-hex VA> <name>\n" per emitted function so
 # a RIP captured by coredumpctl (or the AGNOS/Windows/macOS crash reporter) maps
