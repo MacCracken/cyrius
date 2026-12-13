@@ -5,11 +5,11 @@
 fn cmd_self(): i64 {
     _status("=== Self-Hosting Check ===");
     # v6.6.6 — PE arm. The fork that the POSIX arm used to run a /bin/sh script through is
-    # a -1 stub on Windows (lib/syscalls_windows.cyr) whose wait decoded an uninitialised
-    # status slot — so on Windows `cyrius self` reported a verdict about a self-host that
-    # never happened. `_win_cmd_self` reproduces the SAME contract natively (two
-    # CreateProcessW redirects + a byte compare) rather than refusing, because cycc
-    # genuinely does self-host on cass and this verb is how a user checks it.
+    # a -38 stub on Windows (-1 through 6.7.19; lib/syscalls_windows.cyr) whose wait
+    # decoded an uninitialised status slot — so on Windows `cyrius self` reported a verdict
+    # about a self-host that never happened. `_win_cmd_self` reproduces the SAME contract
+    # natively (two CreateProcessW redirects + a byte compare) rather than refusing, because
+    # cycc genuinely does self-host on cass and this verb is how a user checks it.
     # CHANGELOG [6.6.6].
     #ifdef CYRIUS_TARGET_WIN
     return _win_cmd_self();

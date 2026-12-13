@@ -55,9 +55,10 @@
 # be written that way either.
 #
 # ⭐ AXIS 7 — EVERY EXEC-IN-PLACE `sys_execve` HAS ONE TOO (6.7.16). An execve with no fork before
-# it replaces the CLI, and on PE it is the same -1 stub: `cyrius sign-efi` fell through to "helper
-# not found (Linux-only …)" on Windows with cyrsign-efi.exe beside it. The arm must DOMINATE the
-# site (closed earlier in a block still enclosing it), not merely sit earlier in the same fn.
+# it replaces the CLI, and on PE it is the same -38 stub (-1 through 6.7.19): `cyrius sign-efi`
+# fell through to "helper not found (Linux-only …)" on Windows with cyrsign-efi.exe beside it.
+# The arm must DOMINATE the site (closed earlier in a block still enclosing it), not merely sit
+# earlier in the same fn.
 #
 # ⭐ AXIS 5 AND AXIS 4'S SOAK ROWS — AN ARM MUST NOT LIE ABOUT THE RESULT (6.6.6 review).
 # A fix that arms a fork and then reports a verdict it did not earn is the defect wearing
