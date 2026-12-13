@@ -45,6 +45,9 @@
 #   sibci              an isolated run of a stand-in fold against a stand-in store slot (the summary,
 #                      the step log, the path-commented manifest, the throwaway home's links) and the
 #                      refusals (a path, no pin, a pin not in the store, a missing argument)
+#   sibci Rust         (6.7.20, no golden: sibci.sh hid them) the caller's cargo / rustc / rustup
+#                      reach a step from its PATH, else $HOME/.cargo/bin, with RUSTUP_HOME and
+#                      CARGO_HOME the caller's, else $HOME/.rustup and $HOME/.cargo
 #   cymlcheck          116 TOML cases in [[entries]] blocks (every tomllib error class, mutated
 #                      documents, nesting either side of Python's recursion limit), CR LF, the
 #                      `---` terminator, and the git-tracked content/**.cyml walk
@@ -80,6 +83,7 @@
 #   ab's "same input (<new> src)" row given the wrong pair                         -> RED ab
 #   fixpoint's c2 == c3 compare made a byte count compare                          -> RED fixpoint
 #   run_ci's step tail cut at 100 code points, not 110                             -> RED run_ci, sibci
+#   sibci without _rust_shim (as through 6.7.19)                                   -> RED sibci Rust
 #   run_ci's `- run: |-` header kept as the script's first line (run-ci.py's bug) -> RED run_ci (YAML)
 #   run_ci's step env: not applied                                                 -> RED run_ci (YAML)
 #   place's Decision lines put before the placement's continuation lines           -> RED place
@@ -561,6 +565,65 @@ done
 (cd "$T" && "$BIN/sibci" onlyone > "$T/o" 2> /dev/null) && rc=0 || rc=$?
 [ "$rc" = 1 ] || _fail "sibci with a missing argument exited $rc (the script: 1)"
 _axis_end "sibci: an isolated run (summary, step log, manifest, the throwaway home) and the refusals match sibci.sh"
+
+# ── sibci's Rust tools (6.7.20; no golden — sibci.sh hid them, the repair is checked directly) ──
+# The caller's cargo / rustc / rustup reach a step under their own names (from the caller's PATH,
+# else $HOME/.cargo/bin), with RUSTUP_HOME / CARGO_HOME the caller's (else $HOME/.rustup, .cargo).
+# Stand-in tools print where they were found, a step compares each home with the value the caller
+# expects (CY_WANT_*; the caller's other variables reach a step), and RUSTUP_HOME / CARGO_HOME are
+# unset first, so a runner that exports them (GitHub's does) reads the same.
+_axis_begin
+RH="$T/rusthome"
+mkdir -p "$RH/.rustup" "$RH/.cargo/bin" "$T/rbin" "$T/rh_caller" "$T/rustfold_src/dot-github/workflows"
+for t in cargo rustc rustup; do
+    printf '#!/bin/sh\necho "path-%s"\n' "$t" > "$T/rbin/$t"
+    printf '#!/bin/sh\necho "home-%s"\n' "$t" > "$RH/.cargo/bin/$t"
+    chmod +x "$T/rbin/$t" "$RH/.cargo/bin/$t"
+done
+printf '[package]\nname = "rustfold"\ncyrius = "9.9.9"\n' > "$T/rustfold_src/cyrius.cyml"
+cat > "$T/rustfold_src/dot-github/workflows/ci.yml" <<'EOF'
+name: CI
+on: [push]
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - name: cargo from the shim
+        run: case "$(command -v cargo)" in */shim.*/cargo) cargo ;; *) echo "cargo at $(command -v cargo)"; exit 1 ;; esac
+      - name: rustc from the shim
+        run: case "$(command -v rustc)" in */shim.*/rustc) rustc ;; *) echo "rustc at $(command -v rustc)"; exit 1 ;; esac
+      - name: rustup from the shim
+        run: case "$(command -v rustup)" in */shim.*/rustup) rustup ;; *) echo "rustup at $(command -v rustup)"; exit 1 ;; esac
+      - name: RUSTUP_HOME
+        run: if [ "$RUSTUP_HOME" = "$CY_WANT_RH" ]; then echo "rustup-home-ok"; else echo "RUSTUP_HOME=$RUSTUP_HOME"; exit 1; fi
+      - name: CARGO_HOME
+        run: if [ "$CARGO_HOME" = "$CY_WANT_CH" ]; then echo "cargo-home-ok"; else echo "CARGO_HOME=$CARGO_HOME"; exit 1; fi
+EOF
+_mkfold rustfold "$T/rustfold_src"
+# _rustrun <tag> <expected tool prefix> <expected RUSTUP_HOME> <expected CARGO_HOME> <env…>
+_rustrun() {
+    _tag=$1; _want=$2; _wrh=$3; _wch=$4; shift 4
+    (cd "$T" && env -u RUSTUP_HOME -u CARGO_HOME "$@" CY_WANT_RH="$_wrh" CY_WANT_CH="$_wch" \
+        CYRIUS_FOLDS_ROOT="$FOLDS" CYRIUS_STORE="$STORE" CI_TIMEOUT=10 \
+        "$BIN/sibci" rustfold v1 "$T/sibr_$_tag" > "$T/o" 2> "$T/e") && rc=0 || rc=$?
+    _sum=$(cat "$T/o")
+    case "$_sum" in *"rc=0 ok=5 fail=0 skip=0"*) ;; *) _fail "sibci Rust ($_tag): '$_sum' (rc $rc), want rc=0 ok=5 fail=0 skip=0"; grep '^FAIL' "$T/sibr_$_tag/rustfold/ci.log" | head -3 | sed 's/^/      /' || true; return 0 ;; esac
+    for t in cargo rustc rustup; do
+        grep -q "| $_want-$t\$" "$T/sibr_$_tag/rustfold/ci.log" || _fail "sibci Rust ($_tag): the step's $t is not the caller's $_want-$t"
+    done
+    grep -q '| rustup-home-ok$' "$T/sibr_$_tag/rustfold/ci.log" || _fail "sibci Rust ($_tag): the step's RUSTUP_HOME is not $_wrh"
+    grep -q '| cargo-home-ok$' "$T/sibr_$_tag/rustfold/ci.log" || _fail "sibci Rust ($_tag): the step's CARGO_HOME is not $_wch"
+    return 0
+}
+# A: the tools on the caller's PATH; RUSTUP_HOME the caller's own, CARGO_HOME defaulted from HOME.
+_rustrun path path "$T/rh_caller" "$RH/.cargo" PATH="$T/rbin:$FB:/usr/local/bin:/usr/bin:/bin" HOME="$RH" RUSTUP_HOME="$T/rh_caller"
+# B: none on the caller's PATH — $HOME/.cargo/bin's, both homes defaulted (rustup's own install shape).
+if PATH=/usr/local/bin:/usr/bin:/bin command -v cargo > /dev/null 2>&1; then
+    echo "  SKIP (case B of the sibci Rust axis): a cargo under /usr/local/bin:/usr/bin:/bin would be found before \$HOME/.cargo/bin"
+else
+    _rustrun home home "$RH/.rustup" "$RH/.cargo" PATH="$FB:/usr/local/bin:/usr/bin:/bin" HOME="$RH"
+fi
+_axis_end "sibci Rust: the caller's cargo / rustc / rustup reach a step (its PATH, else \$HOME/.cargo/bin), with its RUSTUP_HOME and CARGO_HOME"
 
 # ── run_ci's YAML (6.7.17's repair of what run-ci.py misread) ─────────────────────────────
 # Block scalar headers (`|-` / `|+` / `>` / `>-` / an indentation digit / a header comment) and

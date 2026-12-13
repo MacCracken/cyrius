@@ -61,9 +61,12 @@ status is 0 and the summary line is the verdict.
 - **`CYRIUS_HOME`** is a throwaway holding a COPY of the store's slot for the fold's pin and an
   EMPTY `deps/`, so every dep tag is fetched from GitHub; **`HOME`** is a throwaway too, so a CI
   "Install Cyrius toolchain" step can never reach the live `~/.cyrius`.
-- **`PATH`** is reset to the slot's `bin/`, a per-run qemu shim and `/usr/local/bin:/usr/bin:/bin`.
-  The shim links `qemu-aarch64-static` (the name CI images use) to the caller's `qemu-aarch64`,
-  made at run time in a `mktemp -d` under the workdir; with no `qemu-aarch64` it is empty.
+- **`PATH`** is reset to the slot's `bin/`, a per-run shim and `/usr/local/bin:/usr/bin:/bin`.
+  The shim, made at run time in a `mktemp -d` under the workdir, links `qemu-aarch64-static` (the
+  name CI images use) to the caller's `qemu-aarch64`, and `cargo`, `rustc` and `rustup` each to the
+  caller's — the first on its `PATH`, else in `$HOME/.cargo/bin` — under their own names (a rustup
+  proxy reads which tool it is from its name); a tool the caller has none of is left out (6.7.20).
+  GitHub's runner has Rust installed by rustup, its `RUSTUP_HOME` and `CARGO_HOME` set.
 - **The steps** run under the step runner (`ci_steps.cyr`): a step's own `shell:`, else the job's, else the
   workflow's; `bash` is `bash --noprofile --norc -eo pipefail`, unspecified is `bash -e` (no
   pipefail), `sh` is `sh -e`. `uses:` steps, and the steps whose NAME starts with the
@@ -80,7 +83,11 @@ status is 0 and the summary line is the verdict.
   key, so a block step on a real fold reads one lower than it did.
 - **Not isolated:** `/tmp`, network ports, background processes and the caller's other
   environment variables (an exported `CYRIUS_BOUNDS` / `CYRIUS_POISON` / `CYRIUS_COVERAGE`
-  reaches every step's compile, which GitHub never sees). yantra's browser jobs write fixed
+  reaches every step's compile, which GitHub never sees). The caller's Rust homes are passed on
+  by name: `RUSTUP_HOME` and `CARGO_HOME` — the caller's own, else `$HOME/.rustup` and
+  `$HOME/.cargo`, each when it is a directory — so the shim's proxy finds its toolchain under the
+  throwaway `HOME`, and a cargo step reads and writes the caller's toolchains and crate cache (a
+  step's `cargo install` lands in the caller's `CARGO_HOME/bin`). yantra's browser jobs write fixed
   `/tmp` names (`/tmp/yc-ci`, `/tmp/chromium.log`, `/tmp/chromedriver.log`,
   `/tmp/geckodriver.log`, `/tmp/wkd.log`) and bind ports 9222 / 9515 / 4444; its Android / iOS
   jobs, where Appium installs, write `/tmp/appium.log` and `/tmp/ios-ci.tcyr` and bind 4723.
@@ -96,10 +103,10 @@ UiAutomator2) and `e2e-ios` jobs are the standing case; its Chromium jobs run wh
 chromedriver are installed. The browser jobs leave their driver processes running after the step
 (the workflow backgrounds them): stop them by PID afterwards.
 
-A step that needs a tool the run's environment hides fails here too, though the dev box has it:
-`PATH` is the slot's `bin/`, the qemu shim and `/usr/local/bin:/usr/bin:/bin`, and `HOME` is a
-throwaway, so a rustup `cargo` under `~/.cargo/bin` is not found (and could not find its
-toolchain). bayan's `fmtf vectors regenerate identically` step is the standing case
-(`cargo: command not found`; measured at bayan 1.11.4): run that step's script by hand in
-`<workdir>/bayan/copy` with the local cargo and `RUNNER_TEMP=<workdir>/bayan/rt`
-(`CARGO_NET_OFFLINE=true` when its crates are already cached).
+A step that needs a tool outside `/usr/local/bin:/usr/bin:/bin` and the shim fails here though
+the dev box has it: the reset `PATH` does not reach it. For Rust the shim carries the caller's
+`cargo`, `rustc` and `rustup` (6.7.20 — until then a rustup `cargo` under `~/.cargo/bin` was not
+found, and with the throwaway `HOME` could not have found its toolchain: bayan 1.11.4's `fmtf
+vectors regenerate identically` step read `cargo: command not found`); a box with no Rust at all
+still fails that step, by name. Never run such a step by hand to call the run green — the run
+is the verdict; teach the shim the tool.
