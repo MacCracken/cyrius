@@ -142,7 +142,7 @@ fn _deps_resolve(buf, n, cdir): i64 {
             # v5.10.19: per-cmd_deps invocation visited-set
             # for the include-chain follower below.
             _dep_stdlib_seen_init();
-            mods = _dep_expand_groups(mods);   # v6.2.49 Phase B: expand [groups] refs → leaves
+            mods = _dep_expand_groups(mods, stdlib_dir);   # v6.2.49 Phase B: expand [groups] refs → leaves
             var mi = 0;
             while (mi < vec_len(mods)) {
                 var mod_name = vec_get(mods, mi);

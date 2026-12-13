@@ -6099,9 +6099,16 @@ A `[features]` entry's members are optional-dep names and other features, expand
 member that names its OWN feature is the dependency of that name, so `ranga = ["ranga", "mabda"]`
 beside an optional `[deps.ranga]` turns on ranga and mabda (6.7.20 — through 6.7.19 the
 self-member was read as a cycle and dropped, with no message). Any other cycle (`a = ["b"]`,
-`b = ["a"]`) ends without adding anything, and so does a `[groups]` entry's own name among its
-members (`std = ["std", "fmt"]` is fmt). `--features ranga` naming an optional dep that has no
+`b = ["a"]`) ends without adding anything. `--features ranga` naming an optional dep that has no
 `[features]` entry turns it on (the implicit feature).
+
+A `[groups]` entry's members are stdlib leaves and other groups, expanded to the end wherever a
+group is named (`[deps] stdlib`, a `[deps.NAME] requires`). A member that names its OWN group is
+the stdlib leaf of that name when the stdlib holds one — a `<name>.cyr`, or a directory family
+such as `unicode` — so `fmt = ["fmt", "string"]` with `stdlib = ["fmt"]` vendors fmt and string
+(6.7.20 — through 6.7.19 the self-member was skipped as a cycle and fmt was never vendored). With
+no leaf of that name (`std = ["std", "fmt"]`) it is a cycle and adds nothing (that group is fmt),
+as does any other group cycle (`g1 = ["g2"]`, `g2 = ["g1"]`).
 
 `[lsp] skip` (6.7.16) lists files `cyrius-lsp` never compiles for diagnostics, as paths from the
 project root — a `.cyr` that is not cycc input, such as this repo's `bootstrap/cybs.cyr` (assembly

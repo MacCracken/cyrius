@@ -74,9 +74,10 @@ fn _dep_sec_read(buf, n, si, manifest_dir, rec): i64 {
             } elif (_dep_key_is(buf, ks, kl, "modules") == 1) {
                 store64(rec + _DS_MODULES, _parse_toml_str_array(buf, n, ks + kl));
             } elif (_dep_key_is(buf, ks, kl, "requires") == 1) {
-                # v6.2.46 (lever 1 / Phase A): the stdlib leaves a fold needs in scope; v6.2.49
-                # Phase B expands [groups] references
-                store64(rec + _DS_REQUIRES, _dep_expand_groups(_parse_toml_str_array(buf, n, ks + kl)));
+                # v6.2.46 (lever 1 / Phase A): the stdlib leaves a fold needs in scope; [groups]
+                # references expand where they are pulled (named.cyr), against the stdlib dir found
+                # there — a group's own name is a leaf only when that dir holds one. CHANGELOG [6.7.20]
+                store64(rec + _DS_REQUIRES, _parse_toml_str_array(buf, n, ks + kl));
             } elif (_dep_key_is(buf, ks, kl, "modular") == 1) {
                 # v6.2.50 Phase C: individual sub-modules from the dep's `dist/<name>/`
                 store64(rec + _DS_MODULAR, _parse_toml_str_array(buf, n, ks + kl));

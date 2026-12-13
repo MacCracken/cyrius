@@ -227,15 +227,34 @@ fn _dep_group_lookup(name): i64 {
     return _dep_table_lookup(_dep_group_names, _dep_group_members, name);
 }
 
+# 1 when `stdlib_dir` holds a stdlib leaf named `name` — what `_dep_copy_stdlib_recursive` would
+# vendor: `<name>.cyr`, or the directory family `<name>/` (`unicode`). A name that is no leaf name
+# (`_dep_leaf_ok`) is never probed as a path.
+fn _dep_stdlib_has_leaf(stdlib_dir, name): i64 {
+    if (stdlib_dir == 0) { return 0; }
+    if (_dep_leaf_ok(name) == 0) { return 0; }
+    var base = _cat2(_cat2(stdlib_dir, "/"), name);
+    if (file_exists(_cat2(base, ".cyr")) == 1) { return 1; }
+    return is_dir(str_from(base));
+}
+
+# 1 when member `m` of the table entry `name` is that entry's OWN name read as the leaf / dep of
+# that name, not as a cycle: always for [features] (`own` 1: `ranga = ["ranga", "mabda"]` turns on
+# the optional dep ranga); for [groups] (`own` 0) when `leafdir`, the stdlib dir, holds a leaf of
+# that name (`fmt = ["fmt", "string"]` vendors fmt — 6.7.20's D15). With no such leaf
+# (`std = ["std", "fmt"]`) it stays a skipped cycle, as through 6.7.19. CHANGELOG [6.7.20]
+fn _dep_self_member(m, name, own, leafdir): i64 {
+    if (streq(m, name) == 0) { return 0; }
+    if (own == 1) { return 1; }
+    return _dep_stdlib_has_leaf(leafdir, name);
+}
+
 # Expand `name` through a name table (`[groups]`, or `[features]`) into `out`: an entry recurses
 # over its members (an entry may name another entry); any other name is a leaf / dep name,
-# appended once. A self / mutual cycle is skipped through `seen` — except, when `own` is 1
-# ([features]), a member equal to its entry's OWN name, which is the dep of that name
-# (`ranga = ["ranga", "mabda"]` turns on the optional dep ranga): that cycle cannot be meant, and
-# reading it as one dropped the dep with no message. CHANGELOG [6.7.20]
-# [groups] passes 0: a group listing its own name is still a cycle there (`std = ["std", "fmt"]`
-# resolves fmt), since reading it as a leaf would refuse a name no leaf has.
-fn _dep_table_expand(names, lists, out, name, seen, own): i64 {
+# appended once. A self / mutual cycle is skipped through `seen` — except a member that is its
+# entry's own name and `_dep_self_member` reads as the leaf / dep of that name: that cycle cannot
+# be meant, and reading it as one dropped the dep or leaf with no message. CHANGELOG [6.7.20]
+fn _dep_table_expand(names, lists, out, name, seen, own, leafdir): i64 {
     var members = _dep_table_lookup(names, lists, name);
     if (members == 0) {
         if (_dep_list_has(out, name) == 0) { vec_push(out, name); }
@@ -243,14 +262,13 @@ fn _dep_table_expand(names, lists, out, name, seen, own): i64 {
     }
     if (_dep_list_has(seen, name) == 1) { return 0; }   # cycle — skip
     vec_push(seen, name);
-    var nl = strlen(name);
     var j = 0;
     while (j < vec_len(members)) {
         var m = vec_get(members, j);
-        if (own == 1 && strlen(m) == nl && memeq(m, name, nl) == 1) {
+        if (_dep_self_member(m, name, own, leafdir) == 1) {
             if (_dep_list_has(out, name) == 0) { vec_push(out, name); }
         } else {
-            _dep_table_expand(names, lists, out, m, seen, own);
+            _dep_table_expand(names, lists, out, m, seen, own, leafdir);
         }
         j = j + 1;
     }
@@ -259,16 +277,18 @@ fn _dep_table_expand(names, lists, out, name, seen, own): i64 {
 
 # v6.2.49 Phase B: expand any `[groups]` references in a name list (`[deps].stdlib`
 # or a `[deps.NAME] requires`) into a flat, deduped list of leaf/dep names.
+# `stdlib_dir` is where the leaves come from: a group that lists its own name means the leaf of
+# that name when this dir holds one (`_dep_self_member`).
 # Passthrough (returns the SAME vec) when no groups are defined, so non-`[groups]`
 # manifests resolve byte-identical to before.
-fn _dep_expand_groups(names): i64 {
+fn _dep_expand_groups(names, stdlib_dir): i64 {
     if (_dep_group_names == 0) { return names; }
     if (vec_len(_dep_group_names) == 0) { return names; }
     var out = vec_new();
     var seen = vec_new();
     var i = 0;
     while (i < vec_len(names)) {
-        _dep_table_expand(_dep_group_names, _dep_group_members, out, vec_get(names, i), seen, 0);
+        _dep_table_expand(_dep_group_names, _dep_group_members, out, vec_get(names, i), seen, 0, stdlib_dir);
         i = i + 1;
     }
     return out;
@@ -341,7 +361,7 @@ fn _dep_feature_lookup(name): i64 {
 # name other features, and a feature listing its own name turns on the dep of that name —
 # 6.7.20); otherwise it's a dep name → append (deduped).
 fn _dep_feature_expand(out, name, seen): i64 {
-    return _dep_table_expand(_dep_feature_names, _dep_feature_deps, out, name, seen, 1);
+    return _dep_table_expand(_dep_feature_names, _dep_feature_deps, out, name, seen, 1, 0);
 }
 
 # v6.3.1 lever 2: is the optional dep `dep_name` activated by the current feature

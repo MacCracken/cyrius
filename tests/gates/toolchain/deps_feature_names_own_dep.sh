@@ -1,6 +1,7 @@
 #!/bin/sh
 # deps_feature_names_own_dep.sh — a `[features]` entry that lists its OWN name turns on the
-# optional dependency of that name.
+# optional dependency of that name; a `[groups]` entry that lists its own name vendors the stdlib
+# leaf of that name when one exists.
 #
 # 6.7.20 (issues/2026-12-03-feature-naming-its-own-optional-dep-never-activates-it.md, filed from a
 # port's manifest). `ranga = ["ranga", "mabda"]` beside an optional [deps.ranga] is the natural way
@@ -10,14 +11,16 @@
 # marked the feature seen and then met its own name as a member, still a feature name, and skipped
 # it as a cycle, so the dep name never reached the active set. One walk (`_dep_table_expand`,
 # cbt/deps/leaves.cyr) serves [features] and [groups]; for [features] a member equal to its
-# entry's own name is the dep of that name; every other cycle is still skipped. [groups] keeps
-# the cycle reading (G1): a group listing its own name that no leaf has (`std = ["std", "fmt"]`)
-# resolves today, and reading the self-member as a leaf would refuse it — the user's call.
+# entry's own name is the dep of that name; every other cycle is still skipped.
+# [groups] (6.7.20's D15, the user 2026-12-13): a group's own name among its members is the stdlib
+# leaf of that name WHEN ONE EXISTS (`fmt = ["fmt", "string"]` vendors fmt: G3-G5 — on 6.7.19 fmt
+# was skipped as a cycle and never vendored); with no such leaf (`std = ["std", "fmt"]`) it stays a
+# skipped cycle, the resolve byte-identical to 6.7.19's (G1) — nothing that resolves is refused.
 #
 # Anti-vacuous rows: a feature that does NOT list ranga leaves it off (F2); the implicit feature
 # (an optional dep named by --features with no [features] entry) still turns it on (F3); a
 # two-feature cycle and a group cycle terminate (F4, G2); `default` and --no-default-features
-# (F5); the dry run reads the same set (F6); [groups] unchanged (G1).
+# (F5); the dry run reads the same set (F6); a self-member no leaf has changes nothing (G1).
 #
 # Hermetic: a mktemp CYRIUS_HOME with the CLI built FROM SOURCE as the pin's own wrapper, local
 # file:// origins, no system / global gitconfig. Expected bytes come from the origins
@@ -25,9 +28,12 @@
 # CYRIUS_GATE_CLI=<built cyrius> runs it where build/cycc is foreign; else a non-Linux host SKIPs.
 #
 # Mutation ledger (MEASURED, each mutant built from cbt/ and run via CYRIUS_GATE_CLI):
-#   the 6.7.19 CLI (cbt/ before the fix)                         -> F1 F4 F5 F6 red
-#   the self-name rule applied to [groups] too                   -> G1 red (rc 1: lib/std.cyr)
-#   the walk without its `seen` guard                            -> F4 G2 red (rc 139: it never ends)
+#   the 6.7.19 CLI (cbt/ before the [features] fix)              -> F1 F4 F5 F6 red
+#   the 6.7.20 wave-1 CLI (groups: every self-member a cycle)    -> G3 G3b G4 G5 red
+#   the [features] rule applied to [groups] (no leaf probe)      -> G1 G4 red (rc 1: lib/std.cyr)
+#   `requires` expanded with no stdlib dir (named.cyr)           -> G4 red (fmt_int undefined)
+#   the leaf probe without the directory family                  -> G5 red (lib/unicode/ empty)
+#   the walk without its `seen` guard                            -> F4 G1 G2 G4 red (rc 139: it never ends)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -59,6 +65,12 @@ chmod +x "$W/cyrius"
 H="$W/home"; mkdir -p "$H/versions/$V/bin" "$H/versions/$V/lib" "$H/deps"
 cp -r "$ROOT/lib/." "$H/versions/$V/lib/"
 cp "$W/cyrius" "$H/versions/$V/bin/cyrius"; chmod +x "$H/versions/$V/bin/cyrius"
+# G3b builds with the tree's compiler when it executes here; where it does not, G3b is named as
+# not run (and the floor drops by one), never passed silently.
+CCRUN=""
+if [ -x "$CC" ] && "$CC" --version >/dev/null 2>&1; then
+    cp "$CC" "$H/versions/$V/bin/cycc"; chmod +x "$H/versions/$V/bin/cycc"; CCRUN=1
+else echo "  note: G3b not run — $CC does not execute here"; fi
 printf '%s\n' "$V" > "$H/current"; ln -s "$H/versions/$V/bin" "$H/bin"; ln -s "$H/versions/$V/lib" "$H/lib"
 CY="$H/versions/$V/bin/cyrius"
 export CYRIUS_HOME="$H"
@@ -176,8 +188,10 @@ if [ "$rc" -eq 0 ] && grep -q '^  ranga  tag 1\.0\.0 from file://' "$P.out" && g
     ok "F6 deps --dry-run --features ranga lists ranga and mabda, neither skipped"
 else bad "F6 (rc=$rc): $(tr '\n' '|' < "$P.out")"; fi
 
-# ── G1 / G2: [groups] runs the same walk with the cycle reading kept ────────────────────────
-# (no leaf is named std: reading the self-member as a leaf would refuse this manifest, rc 1)
+# ── G1 / G2: [groups] runs the same walk; a self-member no leaf has is still a cycle ──────────
+# G1: no leaf is named std, so `std` among std's members is a skipped cycle and the resolve is
+# 6.7.19's, byte for byte: lib/, cyrius.lock and the -v report equal those of the control manifest
+# that never lists std (G1c, `std = ["fmt"]`) — the self-member contributes nothing.
 P="$W/g1"; mkp "$P" <<'EOF'
 [groups]
 std = ["std", "fmt"]
@@ -185,10 +199,20 @@ std = ["std", "fmt"]
 [deps]
 stdlib = ["std"]
 EOF
-run "$P" deps
-if [ "$rc" -eq 0 ] && cmp -s "$P/lib/fmt.cyr" "$ROOT/lib/fmt.cyr" && lacks "$P" std; then
-    ok "G1 [groups] std = [\"std\", \"fmt\"], stdlib = [\"std\"]: resolves as through 6.7.19 (fmt vendored, rc 0)"
-else bad "G1 (rc=$rc lib=[$(libls "$P")]): $(head -2 "$P.err")"; fi
+run "$P" -v deps; rc1=$rc
+P="$W/g1c"; mkp "$P" <<'EOF'
+[groups]
+std = ["fmt"]
+
+[deps]
+stdlib = ["std"]
+EOF
+run "$P" -v deps; rcc=$rc
+if [ "$rc1" -eq 0 ] && [ "$rcc" -eq 0 ] && cmp -s "$W/g1/lib/fmt.cyr" "$ROOT/lib/fmt.cyr" && lacks "$W/g1" std \
+   && diff -r "$W/g1/lib" "$W/g1c/lib" >/dev/null && cmp -s "$W/g1/cyrius.lock" "$W/g1c/cyrius.lock" \
+   && cmp -s "$W/g1.err" "$W/g1c.err"; then
+    ok "G1 [groups] std = [\"std\", \"fmt\"], stdlib = [\"std\"]: no leaf named std, so a cycle — lib/, cyrius.lock and -v equal std = [\"fmt\"]'s (6.7.19's result)"
+else bad "G1 (rc=$rc1 rcc=$rcc lib=[$(libls "$W/g1")]): $(head -2 "$W/g1.err")"; fi
 P="$W/g2"; mkp "$P" <<'EOF'
 [groups]
 g1 = ["g2", "string"]
@@ -202,7 +226,64 @@ if [ "$rc" -eq 0 ] && [ -f "$P/lib/string.cyr" ] && [ -f "$P/lib/fmt.cyr" ] && l
     ok "G2 g1 = [\"g2\", \"string\"], g2 = [\"g1\", \"fmt\"]: terminates, vendors string and fmt, no leaf named g1 / g2"
 else bad "G2 (rc=$rc lib=[$(libls "$P")]): $(head -2 "$P.err")"; fi
 
+# ── G3-G5: a [groups] entry naming itself is the stdlib leaf of that name when one exists ─────
+# (6.7.20's D15, the user 2026-12-13.) MEASURED on 6.7.19 (G3): `fmt = ["fmt", "string"]`,
+# `stdlib = ["fmt"]` vendored string only and printed `stdlib: string`, rc 0 — fmt was skipped as
+# a cycle, so a build calling fmt_int found it undefined.
+leafgot() { cmp -s "$1/lib/$2.cyr" "$ROOT/lib/$2.cyr" && grep -qxF "  stdlib: $2" "$1.err"; }   # vendored + its include pushed
+P="$W/g3"; mkp "$P" <<'EOF'
+[groups]
+fmt = ["fmt", "string"]
+
+[deps]
+stdlib = ["fmt"]
+EOF
+run "$P" -v deps
+if [ "$rc" -eq 0 ] && leafgot "$P" fmt && leafgot "$P" string; then
+    ok "G3 [groups] fmt = [\"fmt\", \"string\"], stdlib = [\"fmt\"]: lib/fmt.cyr and lib/string.cyr vendored, both pushed (-v lists both)"
+else bad "G3 (rc=$rc lib=[$(libls "$P")]): $(tr '\n' '|' < "$P.err" | cut -c1-300)"; fi
+# G3b: the build that the vendored fmt serves — fmt_int resolves (it was undefined on 6.7.19)
+if [ -n "$CCRUN" ]; then
+    printf 'fn main(): i64 { fmt_int(42); return 0; }\nvar r = main();\nsyscall(60, r);\n' > "$P/src/main.cyr"
+    rc=0; if ( cd "$P" && "$CY" build src/main.cyr ./out > "$P.bout" 2>&1 ); then rc=0; else rc=$?; fi
+    o=""; [ "$rc" -eq 0 ] && [ -x "$P/out" ] && o=$("$P/out" 2>/dev/null || true)
+    if [ "$rc" -eq 0 ] && [ "$o" = 42 ]; then
+        ok "G3b cyrius build of a main calling fmt_int under that manifest: rc 0, prints 42"
+    else bad "G3b (rc=$rc out='$o'): $(head -3 "$P.bout")"; fi
+fi
+# G4: the same rule where a [deps.NAME] requires names the group; the no-leaf shape unchanged
+P="$W/g4"; mkdir -p "$P/src"; printf 'fn main(): i64 { return 0; }\nvar r = main();\nsyscall(60, r);\n' > "$P/src/main.cyr"
+printf '[package]\nname = "p"\nversion = "0.0.1"\nlanguage = "cyrius"\ncyrius = "%s"\n\n[groups]\nfmt = ["fmt", "string"]\nstd = ["std", "vec"]\n\n[deps.ranga]\ngit = "file://%s"\ntag = "1.0.0"\nmodules = ["dist/ranga.cyr"]\nrequires = ["fmt", "std"]\n' "$V" "$W/o/ranga" > "$P/cyrius.cyml"
+run "$P" -v deps; rc4=$rc
+lg() { cmp -s "$P/lib/$1.cyr" "$ROOT/lib/$1.cyr"; }
+bok=1; bnote="build not run"   # where the compiler runs, a main calling fmt_int builds against that resolve
+if [ -n "$CCRUN" ] && [ "$rc4" -eq 0 ]; then
+    printf 'fn main(): i64 { fmt_int(42); return 0; }\nvar r = main();\nsyscall(60, r);\n' > "$P/src/main.cyr"
+    o=""; if ( cd "$P" && "$CY" build src/main.cyr ./out > "$P.bout" 2>&1 ); then rcb=0; else rcb=$?; fi
+    [ "$rcb" -eq 0 ] && [ -x "$P/out" ] && o=$("$P/out" 2>/dev/null || true)
+    bok=0; [ "$rcb" -eq 0 ] && [ "$o" = 42 ] && bok=1
+    bnote="build rc=$rcb out='$o' $(grep -m1 undefined "$P.bout" 2>/dev/null || true)"
+fi
+if [ "$rc4" -eq 0 ] && has "$P" ranga && lg fmt && lg string && lg vec && lacks "$P" std && [ "$bok" -eq 1 ]; then
+    ok "G4 requires = [\"fmt\", \"std\"] with fmt = [\"fmt\", \"string\"], std = [\"std\", \"vec\"]: fmt, string and vec pulled, no lib/std.cyr, rc 0${CCRUN:+; a build calling fmt_int prints 42}"
+else bad "G4 (rc=$rc4, $bnote, lib=[$(libls "$P")]): $(tr '\n' '|' < "$P.err" | cut -c1-200)"; fi
+# G5: a directory-family leaf counts — `unicode` is lib/unicode/*.cyr, no lib/unicode.cyr
+P="$W/g5"; mkp "$P" <<'EOF'
+[groups]
+unicode = ["unicode", "string"]
+
+[deps]
+stdlib = ["unicode"]
+EOF
+run "$P" -v deps
+nu=$(ls "$ROOT/lib/unicode" 2>/dev/null | grep -c '\.cyr$' || true); gu=$(ls "$P/lib/unicode" 2>/dev/null | grep -c '\.cyr$' || true)
+if [ "$rc" -eq 0 ] && [ "$nu" -gt 0 ] && [ "$gu" -eq "$nu" ] && diff -r "$P/lib/unicode" "$ROOT/lib/unicode" >/dev/null \
+   && leafgot "$P" string; then
+    ok "G5 unicode = [\"unicode\", \"string\"]: the lib/unicode/ family ($nu files) and string vendored"
+else bad "G5 (rc=$rc unicode files=$gu/$nu lib=[$(libls "$P")]): $(head -2 "$P.err")"; fi
+
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
-[ "$pass" -ge 8 ] || { echo "FAIL: $G: only $pass axes ran (floor 8)"; exit 1; }
-echo "PASS: $G — a [features] entry listing its own name turns on the optional dep of that name; other cycles still end"
+FLOOR=11; [ -n "$CCRUN" ] && FLOOR=12
+[ "$pass" -ge "$FLOOR" ] || { echo "FAIL: $G: only $pass axes ran (floor $FLOOR)"; exit 1; }
+echo "PASS: $G — an entry listing its own name: [features] turns on that dep, [groups] vendors that leaf when one exists; other cycles still end"

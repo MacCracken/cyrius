@@ -179,7 +179,8 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                     sys_write(STDERR_FD, " declares requires but the cyrius stdlib was not found\n", 55);
                     errors += 1;
                 } else {
-                    errors = errors + _dep_pull_leaves(rq_dir, dep_name, dep_requires);
+                    # v6.2.49 Phase B: [groups] references expand here, against rq_dir (6.7.20's D15)
+                    errors = errors + _dep_pull_leaves(rq_dir, dep_name, _dep_expand_groups(dep_requires, rq_dir));
                 }
             }
             # 6.6.13 (I10a): a block with NO `modules` and NO `modular` key means
