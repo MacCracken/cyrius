@@ -71,36 +71,41 @@ var _last_movca_popr_cp = 0 - 1;
 # (dead at runtime; the x86 caller path uses EFLADDR + EPUSHR + ECALLPOPS).
 fn EFLADDR_X8(S, lli): i64 { return 0; }
 
+# 6.7.20 — THE BYTE EMITTERS MAKE NO CALLS. EB is called ~2.5 M times in a self-compile and each
+# call made two more (GCP, SCP), and E2 / E3 / E8 made one EB call per byte. They read and write
+# the code cursor's cell (S + 0x18C108, GCP's) and the buffer directly, with ONE grow check per
+# call: `_codebuf_grow` keeps a 64-byte guard band, so a cursor below `cap - 64` has room for the
+# eight bytes E8 writes. E8 is one store64 (the compiler runs little-endian: x86_64, aarch64).
+# CHANGELOG [6.7.20]
 fn EB(S, b): i64 {
-    var cp = GCP(S);
+    var cp = load64(S + 0x18C108);
     if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
     store8(_codebuf_base + cp, b & 0xFF);
-    SCP(S, cp + 1);
+    store64(S + 0x18C108, cp + 1);
     return 0;
 }
 
 fn E2(S, v): i64 {
-    EB(S, v & 0xFF);
-    EB(S, v >> 8 & 0xFF);
+    var cp = load64(S + 0x18C108);
+    if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
+    store8(_codebuf_base + cp, v & 0xFF);
+    store8(_codebuf_base + cp + 1, (v >> 8) & 0xFF);
+    store64(S + 0x18C108, cp + 2);
     return 0;
 }
 
 fn E8(S, v): i64 {
-    EB(S, v & 0xFF);
-    EB(S, v >> 8 & 0xFF);
-    EB(S, v >> 16 & 0xFF);
-    EB(S, v >> 24 & 0xFF);
-    EB(S, v >> 32 & 0xFF);
-    EB(S, v >> 40 & 0xFF);
-    EB(S, v >> 48 & 0xFF);
-    EB(S, v >> 56 & 0xFF);
+    var cp = load64(S + 0x18C108);
+    if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
+    store64(_codebuf_base + cp, v);
+    store64(S + 0x18C108, cp + 8);
     return 0;
 }
 
 # emit "mov rax, imm64" — 48 B8 <imm64>
 # cycc: records IR_LOAD_IMM when IR is enabled
 fn EMOVI(S, v): i64 {
-    var _ire = IR_ENABLED(S);
+    var _ire = _ir_enabled;
     if (_ire >= 1) { ir_emit(S, IR_LOAD_IMM, 0, 0, v); if (_ire == 2) { return 0; } }
     if (v == 0) {
         # xor eax, eax (2 bytes, clears rax — faster and smaller than movabs)
@@ -125,10 +130,13 @@ fn EMOVI(S, v): i64 {
 }
 
 # emit 3-byte instruction from packed value
-fn E3(S, v): i64 {
-    EB(S, v & 0xFF);
-    EB(S, v >> 8 & 0xFF);
-    EB(S, v >> 16 & 0xFF);
+fn E3(S, v): i64 {   # 6.7.20: as E2 (above)
+    var cp = load64(S + 0x18C108);
+    if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
+    store8(_codebuf_base + cp, v & 0xFF);
+    store8(_codebuf_base + cp + 1, (v >> 8) & 0xFF);
+    store8(_codebuf_base + cp + 2, (v >> 16) & 0xFF);
+    store64(S + 0x18C108, cp + 3);
     return 0;
 }
 
@@ -221,9 +229,9 @@ fn _kfold_pop(S): i64 {
     if (st + _kimm_len(v) + 3 != cp) { return 0; }
     if (L64(S + 0x19E000) != _push_jtc) { return 0; }
     if (_kmv_shape(st, v) == 0) { return 0; }
-    if (IR_ENABLED(S) != 0) { if (_kfold_ir_take(S, st, v) == 0) { return 0; } }
+    if (_ir_enabled != 0) { if (_kfold_ir_take(S, st, v) == 0) { return 0; } }
     SCP(S, st - 1);
-    if (IR_ENABLED(S) != 0) { ir_emit(S, IR_LOAD_IMM_X1, 0, 0, v); }
+    if (_ir_enabled != 0) { ir_emit(S, IR_LOAD_IMM_X1, 0, 0, v); }
     if (v == 0) { EB(S, 0x31); EB(S, 0xC9); }
     else { EB(S, 0xB9); _kimm32(S, v); }
     _kmv_st = 0 - 1;
@@ -272,7 +280,7 @@ fn _kfold_take(S, op): i64 {
     var v = _kfold_v;
     if (GCP(S) != st + _kimm_len(v)) { return 0; }
     if (_kfold_shape(st, v) == 0) { return 0; }
-    if (IR_ENABLED(S) != 0) {
+    if (_ir_enabled != 0) {
         var k = IR_NCNT(S) - 1;
         if (k < 0) { return 0; }
         if (IR_NODE_OP(S, k) != IR_LOAD_IMM_X1 || IR_NODE_CP(S, k) != st) { return 0; }
@@ -478,13 +486,13 @@ fn EIMUL(S): i64 { if (_kfold_mul(S) == 1) { _flags_reflect_rax = 0; return 0; }
 # Used by the mulh64(a, b) builtin.
 # v5.6.14: record IR_RAX_CLOBBER so LASE sees the rax overwrite.
 # 6.7.6: `mul` leaves ZF undefined and `mov rax, rdx` writes none — clears the flags tracker.
-fn EMULH(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (IR_ENABLED(S) == 2) { return 0; } E3(S, 0xE1F748); E3(S, 0xD08948); _flags_reflect_rax = 0; return 0; }
-fn ECQO(S): i64 { if (IR_ENABLED(S) == 2) { return 0; } E2(S, 0x9948); return 0; }
+fn EMULH(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0; } E3(S, 0xE1F748); E3(S, 0xD08948); _flags_reflect_rax = 0; return 0; }
+fn ECQO(S): i64 { if (_ir_enabled == 2) { return 0; } E2(S, 0x9948); return 0; }
 # v5.6.14: EIDIV writes quotient to rax → record IR_RAX_CLOBBER.
-fn EIDIV(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (IR_ENABLED(S) == 2) { return 0; } E3(S, 0xF9F748); return 0; }
+fn EIDIV(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0; } E3(S, 0xF9F748); return 0; }
 fn EMOVDR(S): i64 { if (_IR_REC0(S, IR_MOV_RAX_RDX) == 1) { return 0; } E3(S, 0xD08948); _flags_reflect_rax = 0; return 0; }
 # v5.6.14: ELODC emits `mov rax, [rcx]` → record IR_RAX_CLOBBER.
-fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (IR_ENABLED(S) == 2) { return 0; } E3(S, 0x018B48); _flags_reflect_rax = 0; return 0; }
+fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0; } E3(S, 0x018B48); _flags_reflect_rax = 0; return 0; }
 # v6.5.34 — `mov [rcx], rax` reads BOTH rax and rcx, and must say so. This recorded NO IR
 # node while emitting bytes byte-identical to ESTORE64 (which records IR_STORE64), so under
 # CYRIUS_IR=3 every struct field store was invisible to liveness: DCE saw the `mov rcx, rax`
@@ -583,7 +591,7 @@ fn EW128_TST(S, op): i64 {
 # is `mov [rbp-disp], rax` and the epilogue only moves rsp/rbp.
 fn EMOVR3RAX(S): i64 { if (_IR_REC0(S, IR_MOV_R3_RAX) == 1) { return 0; } E3(S, 0xC08949); return 0; }                              # mov r8, rax
 fn EMOVRA_R3(S): i64 { if (_IR_REC0(S, IR_MOV_RAX_R3) == 1) { return 0; } E3(S, 0xC0894C); _flags_reflect_rax = 0; return 0; }      # mov rax, r8
-fn EMOVRDI(S): i64 { if (IR_ENABLED(S) == 2) { return 0; } E3(S, 0xC78948); return 0; }
+fn EMOVRDI(S): i64 { if (_ir_enabled == 2) { return 0; } E3(S, 0xC78948); return 0; }
 # 6.7.12 — the syscall number this site holds at compile time, or -1 when it is a run-time value.
 # ESCPOPS sets it from the parser's literal (`lit`) around the one ESYSCALL it emits; EEXIT sets
 # its pre-classed 0x2000001. Read only by the x86 Mach-O arm (_msx_syscall). CHANGELOG [6.7.12]
@@ -1030,7 +1038,7 @@ var _msx_argc = 7;
 # emit syscall pops for N args then syscall
 fn ESCPOPS(S, n, lit): i64 {   # lit: the syscall number when it is a compile-time literal, else -1
     if (_sc_argc_refuse(S, n) == 1) { return 0; }   # > 6 arguments: no backend can pass them
-    var _ire = IR_ENABLED(S); if (_ire >= 1) { ir_emit1(S, IR_CALL_POPS, n); }
+    var _ire = _ir_enabled; if (_ire >= 1) { ir_emit1(S, IR_CALL_POPS, n); }
     if (n >= 7) { EPOPR9(S); }
     if (n >= 6) { EPOPR8(S); }
     if (n >= 5) { EPOPR10(S); }
@@ -4612,7 +4620,7 @@ fn ESETCC_FUSE(S): i64 {
     if (e < 7 || GCP(S) != e) { return 0; }
     var op = _setcc_op;
     if (_setcc_shape(e, op) == 0) { return 0; }
-    if (IR_ENABLED(S) != 0) {
+    if (_ir_enabled != 0) {
         var k = ir_node_back(S, IR_SETCC, e - 7);
         if (k < 0) { return 0; }
         ir_drop(S, k);
@@ -4680,7 +4688,7 @@ fn EFNPRO(S): i64 {
 #   [27] EB EE                jmp .probe       (rel8 = -18)
 #   [29] 4C 89 DC             mov rsp, r11     (.done — exact adjust)
 fn ESUBRSP(S): i64 {
-    var _ire = IR_ENABLED(S); if (_ire >= 1) { ir_emit0(S, IR_ALLOC_FRAME); }
+    var _ire = _ir_enabled; if (_ire >= 1) { ir_emit0(S, IR_ALLOC_FRAME); }
     if (_TARGET_PE == 1) {
         EB(S, 0xB8);                                   # mov eax, imm32
         var patch = GCP(S);
@@ -5217,7 +5225,7 @@ fn EF32_CMP(S, tok): i64 {
 
 # Emit call rel32 to known target
 fn ECALLTO(S, target): i64 {
-    var _ire = IR_ENABLED(S); if (_ire >= 1) { ir_emit(S, IR_CALL_KNOWN, 0, 0, target); }
+    var _ire = _ir_enabled; if (_ire >= 1) { ir_emit(S, IR_CALL_KNOWN, 0, 0, target); }
     EB(S, 0xE8);
     var cp = GCP(S);
     var rel = target - cp - 4;
@@ -5761,7 +5769,7 @@ fn ECALLCLEAN(S, n): i64 {
 fn ETAILJMP(S, fnidx): i64 {
     if (_TARGET_PE == 1) { _xdepth = _xdepth - 4 - _xcall_pad; } else { _xdepth = _xdepth - _xcall_pad; }
     _xcall_pad = 0;
-    var _ire = IR_ENABLED(S); if (_ire >= 1) { ir_emit1(S, IR_TAIL_JMP, fnidx); }
+    var _ire = _ir_enabled; if (_ire >= 1) { ir_emit1(S, IR_TAIL_JMP, fnidx); }
     # v4.9.1: restore callee-saved registers before tearing down frame.
     # Reverse order of save (parse.cyr prologue).
     if (_cur_fn_regalloc >= 1) { _ra_rst_note(S); }
@@ -6297,7 +6305,7 @@ fn EFLLOAD(S, idx): i64 {
 
 # Load variable address into rcx (x86: mov rcx, <addr>)
 fn EVADDR_X1(S, idx): i64 {
-    var _ire = IR_ENABLED(S); if (_ire >= 1) { ir_emit1(S, IR_LOAD_ADDR_G_X1, idx); }
+    var _ire = _ir_enabled; if (_ire >= 1) { ir_emit1(S, IR_LOAD_ADDR_G_X1, idx); }
     # v6.1.6: PIC-gate the byte-array-literal address load. This was the one
     # &global address-emit site _IS_OBJ did NOT gate — an unconditional
     # absolute `mov rcx, imm64` that broke shared/object/PIE builds using a
@@ -6422,7 +6430,7 @@ fn EADDIMM_X1(S, val): i64 {
 
 # Patch frame size: write imm32 at the sub rsp placeholder
 fn EPATCHFRAME(S, patch, size): i64 {
-    var _ire = IR_ENABLED(S); if (_ire >= 1) { ir_emit(S, IR_PATCH_FRAME, 0, patch, size); }
+    var _ire = _ir_enabled; if (_ire >= 1) { ir_emit(S, IR_PATCH_FRAME, 0, patch, size); }
     var pa = _codebuf_base + patch;
     S64(pa, (L64(pa) >> 32 << 32) | (size & 0xFFFFFFFF));
     return 0;

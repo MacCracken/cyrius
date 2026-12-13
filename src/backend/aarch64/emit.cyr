@@ -242,11 +242,13 @@ var _AARCH64_BACKEND = 1;
 # Phylax-surfaced when a downstream cross-build with phylax-
 # shape program tripped `error: codebuf overflow (.../524288)`
 # on aarch64 while the same source built fine on x86.
+# 6.7.20: EB and EW read and write the code cursor's cell directly, one grow check each (the 64-byte
+# guard band covers EW's four bytes), as x86/emit.cyr's byte emitters do. CHANGELOG [6.7.20]
 fn EB(S, b): i64 {
-    var cp = GCP(S);
+    var cp = load64(S + 0x18C108);
     if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
     store8(_codebuf_base + cp, b & 0xFF);
-    SCP(S, cp + 1);
+    store64(S + 0x18C108, cp + 1);
     return 0;
 }
 
@@ -259,17 +261,16 @@ fn EB(S, b): i64 {
 # rather than debugging a SIGILL in the emitted binary. Adds ~7
 # LOC per EW call — negligible against the 4 EB calls that follow.
 fn EW(S, w): i64 {
-    var cp = GCP(S);
+    var cp = load64(S + 0x18C108);
     if ((cp & 3) != 0) {
         _ew("error: EW misaligned at cp=", 27);
         PRNUM(cp);
         _ew(" (not 4-byte boundary; shared parse.cyr leaked x86 bytes to aarch64 stream?)\n", 77);
         _die(1);
     }
-    EB(S, w & 0xFF);
-    EB(S, (w >> 8) & 0xFF);
-    EB(S, (w >> 16) & 0xFF);
-    EB(S, (w >> 24) & 0xFF);
+    if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
+    store32(_codebuf_base + cp, w);
+    store64(S + 0x18C108, cp + 4);
     return 0;
 }
 

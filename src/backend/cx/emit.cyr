@@ -82,19 +82,31 @@ fn _cx_code_overflow(S, cp): i64 {
 }
 
 # Emit byte to codebuf (same as x86/emit.cyr but for bytecode)
+# 6.7.20: EB and CX_EMIT read and write the code cursor's cell directly, as x86/emit.cyr's byte
+# emitters do; CX_EMIT goes byte by byte only where its four bytes would cross the cap, so the
+# refusal still names the byte that crossed it. CHANGELOG [6.7.20]
 fn EB(S, b): i64 {
-    var cp = GCP(S);
+    var cp = load64(S + 0x18C108);
     if (cp >= _CX_CODE_CAP) { _cx_code_overflow(S, cp); }
     store8(_cx_code_base + cp, b & 0xFF);
-    SCP(S, cp + 1);
+    store64(S + 0x18C108, cp + 1);
     return 0;
 }
 
 fn CX_EMIT(S, op, ra, rb, rc): i64 {
-    EB(S, op & 0xFF);
-    EB(S, ra & 0xFF);
-    EB(S, rb & 0xFF);
-    EB(S, rc & 0xFF);
+    var cp = load64(S + 0x18C108);
+    if (cp + 4 > _CX_CODE_CAP) {
+        EB(S, op & 0xFF);
+        EB(S, ra & 0xFF);
+        EB(S, rb & 0xFF);
+        EB(S, rc & 0xFF);
+        return 0;
+    }
+    store8(_cx_code_base + cp, op & 0xFF);
+    store8(_cx_code_base + cp + 1, ra & 0xFF);
+    store8(_cx_code_base + cp + 2, rb & 0xFF);
+    store8(_cx_code_base + cp + 3, rc & 0xFF);
+    store64(S + 0x18C108, cp + 4);
     return 0;
 }
 

@@ -20,6 +20,14 @@
 #      tree 0 + 1 + 1. Bound: the three under one per 100 tokens. And LEX / PP_LEXST_AT ask LEXATTRWORD only for a
 #      `#` followed by a-z (its own first test, inline): row N's 4,001 lines of `# ...` comments — the parent 24,002
 #      calls, the tree 0. Bound: under one per 10 lines. src/frontend/lex/lex.cyr, pp/directive.cyr.
+#   EM (6.7.20) the emit hot path makes no accessor calls: EB / E2 / E3 / E8 (src/backend/x86/emit.cyr; aarch64's EB /
+#      EW, cx's EB / CX_EMIT) read and write the code cursor's cell with one grow check, not a GCP + SCP pair per
+#      byte; `_IR_REC0` / `_IR_REC1` / `_IR_REC` and the emitters that ask the IR mode read `_ir_enabled`
+#      (src/common/ir.cyr), not an IR_ENABLED call each; and every fn in src/common/util.cyr reads and writes its
+#      cells with load64 / store64, not L64 / S64. Row A's program: the parent 77,858 SCP calls for 74,869
+#      byte-emitter calls, 27,041 IR_ENABLED for 15,018 IR records, 156,526 L64 + S64 for 18,028 tokens; the tree
+#      9,007 for 56,818, 3, and 36,383. Bound: SCP under a quarter of the byte-emitter calls, IR_ENABLED under a
+#      tenth of the IR records, L64 + S64 under 4 per token.
 #   R  (6.7.20) an entry with no `#ref "` skips PP_REF_PASS's walk (`_pp_ref_any`, src/frontend/lex/pp/pass.cyr):
 #      the pass stepped the whole entry — PP_LEXST and PP_LEXST_INSTR per byte, ISREF per line — into a copy it then
 #      discarded. Row N's entry (148,696 bytes, 4,001 lines): the parent 4,002 ISREF and 178,698 PP_LEXST_INSTR
@@ -192,6 +200,9 @@
 # B / X / H / V / Y / Z (6.7.20): the parent of the fix -> RED on all six (the counts in the rows above); each run
 # step removed with its guard kept -> RED on its row's `_pp_run` bound (B 6,005, Y 0, Z 4); PP_MACRO_START asked at
 # every byte again -> RED on X (148,717 calls).
+# EM (6.7.20): the parent of its fix -> RED (77,858 SCP / 74,869; 27,041 IR_ENABLED / 15,018; 156,526 L64 + S64);
+# EB through GCP / SCP again -> RED; `_IR_REC*` through IR_ENABLED again -> RED; util.cyr through L64 / S64 again ->
+# RED.
 # DL (6.7.20): the parent of its fix -> RED (the table filled 0 times, 10,000 `_cf_jump_target` calls); DECODE_LEN
 # straight to `_DECODE_LEN_SLOW` (the table filled, never read) -> RED (12,614 slow calls).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -236,6 +247,13 @@ if run "$D/a.cyr"; then
     K2=$(( $(count STLINE) + $(count STCNT) + $(count _cc_tab_init) ))
     if [ "$K2" -ge $((T / 100)) ]; then echo "FAIL: $G [A2]: $K2 STLINE + STCNT + _cc_tab_init calls for $T tokens (bound $((T / 100)))"; FAIL=1
     else echo "  ok [A2] $K2 STLINE + STCNT + _cc_tab_init calls for $T tokens (bound $((T / 100)))"; fi
+    EE=$(( $(count EB) + $(count E2) + $(count E3) + $(count E8) )); ES=$(count SCP)   # EM
+    ER=$(( $(count _IR_REC0) + $(count _IR_REC1) + $(count _IR_REC) )); EI=$(count IR_ENABLED)
+    EL=$(( L + $(count S64) ))
+    if [ "$EE" -lt 10000 ] || [ "$ER" -lt 1000 ]; then echo "FAIL: $G [EM]: $EE byte-emitter / $ER IR-record calls — the fixture or the count broke"; FAIL=1
+    elif [ "$ES" -ge $((EE / 4)) ] || [ "$EI" -ge $((ER / 10)) ] || [ "$EL" -ge $((T * 4)) ]; then
+        echo "FAIL: $G [EM]: $ES SCP calls for $EE EB / E2 / E3 / E8 calls (bound $((EE / 4))), $EI IR_ENABLED calls for $ER _IR_REC* calls (bound $((ER / 10))), $EL L64 + S64 calls for $T tokens (bound $((T * 4)))"; FAIL=1
+    else echo "  ok [EM] $ES SCP calls for $EE byte-emitter calls, $EI IR_ENABLED for $ER IR records, $EL L64 + S64 for $T tokens"; fi
 fi
 
 # ── N: comments and lines stepped over a word at a time ──────────────────────────────────────────────────────
