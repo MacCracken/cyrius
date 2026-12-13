@@ -23,10 +23,10 @@
 #      0 with a name offset, silently. PeImp put 94 members there (165 in all at 6.7.20). The count
 #      is every enum member under src/ but the main_*.cyr forks, plus the lib/ files main.cyr
 #      includes — a superset of what cybs reads (both arms of main.cyr's Sys #ifdef count: 171).
-#   F  three PE builds (build/cycc, CYRIUS_TARGET_WIN=1): a write imports the stdio bundle
-#      (GetStdHandle, WriteFile); a read, the stdio bundle then ReadFile; a mkdir, CreateDirectoryW
-#      then the widen bundle (MultiByteToWideChar, GetFullPathNameW) — each name once, in that
-#      order after ExitProcess (the hint/name table is laid out in registration order).
+#   F  three PE builds ($CYCC, default build/cycc; CYRIUS_TARGET_WIN=1): a write imports the
+#      stdio bundle (GetStdHandle, WriteFile); a read, the stdio bundle then ReadFile; a mkdir,
+#      CreateDirectoryW then the widen bundle (MultiByteToWideChar, GetFullPathNameW) — each name
+#      once, in that order after ExitProcess (the hint/name table is laid out in registration order).
 #
 # MUTATION LEDGER — each run 2026-12-12 against a scratch copy of the tree (6.7.20 lane backref,
 # unit K1); every one RED, every other axis GREEN:
@@ -38,7 +38,7 @@
 #   a 90-member enum appended to src/common/ir.cyr                    E
 #   EWRITE_PE's `_pe_ens(S, PEI_GETSTDHANDLE)` dropped                F (the write probe: neither name)
 #   `_pe_widen_path` asks for PEI_FLUSHFILEBUFFERS (a wrong id)       F (the mkdir probe)
-# Exit 77 = could not run (the SKIP protocol); axis F alone SKIPs without build/cycc.
+# Exit 77 = could not run (the SKIP protocol); axis F alone SKIPs without a compiler.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: pe_import_table_order: cannot resolve ROOT"; exit 1; }
 cd "$ROOT" || { echo "FAIL: pe_import_table_order: cannot cd to $ROOT"; exit 1; }
 command -v awk > /dev/null 2>&1 || { echo "SKIP: pe_import_table_order: no awk"; exit 77; }
@@ -46,6 +46,7 @@ PE=src/backend/pe/emit.cyr
 CYBS=bootstrap/cybs.cyr
 [ -f "$PE" ] || { echo "FAIL: pe_import_table_order: $PE is missing"; exit 1; }
 [ -f "$CYBS" ] || { echo "FAIL: pe_import_table_order: $CYBS is missing"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
 FLOOR=90
 CYBS_CONSTS=256
 
@@ -150,8 +151,8 @@ fi
 # `<probe source>|<the import names, in hint/name-table order after ExitProcess>` per row; each
 # name must be there exactly once, at a rising offset. A reroute that stopped asking for its import
 # (or asked for the wrong id) drops a name or moves one.
-if [ ! -x build/cycc ]; then
-    echo "  SKIP: F: no build/cycc"
+if [ ! -x "$CC" ]; then
+    echo "  SKIP: F: no compiler at $CC"
 else
     fbad=""
     for row in 'syscall(1, 1, "hi\n", 3);|ExitProcess GetStdHandle WriteFile' \
@@ -159,7 +160,7 @@ else
                'var r = syscall(83, "pe_import_table_order.d", 493);|ExitProcess CreateDirectoryW MultiByteToWideChar GetFullPathNameW'; do
         src=${row%%|*}; want=${row#*|}
         printf '%s\nsyscall(60, 0);\n' "$src" > "$D/p.cyr"
-        if ! CYRIUS_TARGET_WIN=1 build/cycc < "$D/p.cyr" > "$D/p.exe" 2> "$D/p.err" || [ ! -s "$D/p.exe" ]; then
+        if ! CYRIUS_TARGET_WIN=1 "$CC" < "$D/p.cyr" > "$D/p.exe" 2> "$D/p.err" || [ ! -s "$D/p.exe" ]; then
             fbad="$fbad [\`$src\` did not build: $(head -c 200 "$D/p.err")]"
             continue
         fi
