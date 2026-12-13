@@ -167,6 +167,14 @@
 #      STREQ). A self-compile made 387,217 STREQ calls, 89,863 after. 3,000 statements `s = s + g(G) + sizeof(P);`
 #      (48,019 probes: FINDFN, `_nm_probe` for G, FINDSTRUCT for P): the parent 36,009 STREQ calls, the tree 3,003.
 #      Bound: under one per 10 probes; the program exits 96.
+#   PS (6.7.20) pass 1's signature prescan (`_prescan_fn_sig`, src/frontend/parse/fn/sig.cyr) finds each fn's body
+#      once and walks it once: `_prescan_ret_single` and `_prescan_ret_arity` each found the body (`_tok_body_open`,
+#      `_tok_skip_block`) and walked it, and `_prescan_skip_fn` then stepped the same tokens again with PEEKT / STI to
+#      put pass 1's cursor past the body. One walk answers both (`_prescan_ret_walk`), and the skip lands past the body
+#      found when its walk provably would (`_psk_lands`). A self-compile's fn entries 120,627,146 -> 117,559,989. 1,000
+#      fns of 13 statements: the parent 3,003 `_tok_body_open` + 2,002 `_tok_skip_block` calls for 1,001 prescans and
+#      305,097 STI calls for 99,028 tokens (3.08 per token); the tree 2,002 + 1,001 and 214,084 (2.16). Bound: the two
+#      under 4 per prescan, STI under 2.6 per token; the program exits 91.
 #
 # MUTATION PROOF (6.7.18, on a scratch copy of src/ with CYCC= its cycc): TOKTYP and PEEKT through L64 / GTI again
 # -> RED on A (64 per token); the compiler before the fix (6.7.17's accessors) -> RED on A (141 per token).
@@ -202,6 +210,8 @@
 # Q (6.7.20): the parent of its fix -> RED (9,008 `_callee_returns_pair_at` calls for 6,006 terms).
 # K (6.7.20): the parent of its fix -> RED (36,009 STREQ calls for 48,019 probes); each probe site's `a == b` test
 # removed alone -> RED (FINDFN, `_nm_probe`, FINDSTRUCT).
+# PS (6.7.20): the parent of its fix -> RED (5 per prescan; its 3.08 STI per token is over that bound too); `_psk_lands` 0
+# (the skip walks again, same cursor) -> RED on STI.
 # R2 / M (6.7.20, the lane review): the parent of the fix -> RED on both (148,696 PP_LEXST_INSTR and 3 `_pp_copy`;
 # 148,692 PP_LEXST and -1 `_pp_run`); PP_REF_PASS's run copy removed (the guard kept) -> RED on R2 (`_pp_copy`);
 # `_pp_mod_scan`'s run step removed (the guard kept) -> RED on M (`_pp_run`).
@@ -616,6 +626,22 @@ if run "$D/k.cyr"; then
     elif [ "$KP" -lt 30000 ]; then echo "FAIL: $G [K]: only $KP FINDFN + _nm_probe + FINDSTRUCT calls — the fixture no longer takes the path"; FAIL=1
     elif [ "$KQ" -ge $((KP / 10)) ]; then echo "FAIL: $G [K]: $KQ STREQ calls for $KP hash probes (bound $((KP / 10)); the parent read 36,009)"; FAIL=1
     else echo "  ok [K] $KQ STREQ calls for $KP hash probes (bound $((KP / 10)))"; fi
+fi
+
+# ── PS: pass 1 finds and walks each fn body once ────────────────────────────────────────────────────────────
+awk 'BEGIN { for (k = 0; k < 1000; k++) { printf "fn f%d(a, b): i64 {\n    var s = a;\n", k
+                                           for (j = 0; j < 10; j++) printf "    s = s + b * %d;\n", j
+                                           print "    return s;"; print "}" }
+             print "fn main(): i64 { return f999(1, 2) & 255; }"; print "syscall(60, main());" }' > "$D/ps.cyr"
+if run "$D/ps.cyr"; then
+    chmod +x "$D/prog"; psrc=0; "$D/prog" || psrc=$?
+    PSN=$(count _prescan_fn_sig); PSB=$(( $(count _tok_body_open) + $(count _tok_skip_block) ))
+    PSS=$(count STI); PST=$(count ADDTOK)
+    if [ "$psrc" -ne 91 ]; then echo "FAIL: $G [PS]: the 1,000-fn program exits $psrc, not 91"; FAIL=1
+    elif [ "$PSN" -lt 1000 ] || [ "$PST" -lt 90000 ]; then echo "FAIL: $G [PS]: $PSN prescans, $PST tokens — the fixture no longer takes the path"; FAIL=1
+    elif [ "$PSB" -ge $((PSN * 4)) ]; then echo "FAIL: $G [PS]: $PSB _tok_body_open + _tok_skip_block calls for $PSN prescans (bound $((PSN * 4)); the parent read 5 per prescan)"; FAIL=1
+    elif [ $((PSS * 10)) -ge $((PST * 26)) ]; then echo "FAIL: $G [PS]: $PSS STI calls for $PST tokens (bound 2.6 per token; the parent read 3.08)"; FAIL=1
+    else echo "  ok [PS] $PSB _tok_body_open + _tok_skip_block calls for $PSN prescans (bound $((PSN * 4))), $PSS STI calls for $PST tokens (bound 2.6 per token)"; fi
 fi
 
 # ── DG: a #deprecated global's once-per-site memory ────────────────────────────────────────────────────────────

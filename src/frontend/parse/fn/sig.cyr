@@ -255,10 +255,11 @@ fn _crt_name(S, rt_noff): i64 {
 #
 # _prescan_skip_fn is the pre-CO-01 body-skip (6.7.7: with the parameter list skipped
 # whole first, which moves no cursor a brace-free list ends at), so pass-1's TOKEN CURSOR
-# advances exactly as it did before. _prescan_fn_sig extracts metadata on a
+# advances exactly as it did before (6.7.20: past the body the prescans found, without the
+# walk, where the walk provably lands there — `_psk_lands`). _prescan_fn_sig extracts metadata on a
 # throwaway cursor then RESETS and replays this — registration/mask writes are
 # the only new effect, never a change in where pass-1 leaves the cursor.
-fn _prescan_skip_fn(S): i64 {
+fn _prescan_skip_fn(S, bi, be): i64 {
     STI(S, GTI(S) + 1);  # consume FN
     STI(S, GTI(S) + 1);  # consume name
     # 6.7.17: the `<..>` NESTED (`_skip_targ_list`), as `_capture_tparams` reads it: to the first `>`, a bound's
@@ -270,6 +271,7 @@ fn _prescan_skip_fn(S): i64 {
         var cp = _tok_close_paren(S, GTI(S));
         if (cp > 0) { STI(S, cp + 1); }
     }
+    if (_psk_lands(S, bi, be) == 1) { STI(S, be + 1); return 0; }
     var dep = 0;
     var fsk = 1;
     while (fsk == 1) {
@@ -281,6 +283,25 @@ fn _prescan_skip_fn(S): i64 {
         STI(S, GTI(S) + 1);
     }
     return 0;
+}
+
+# 1 = the walk of `_prescan_skip_fn` from the cursor lands just past `be`, the `}` the prescans found for the body `{`
+# at `bi`: no `{` `}` `;` or EOF lies between the cursor and `bi`, so the walk's depth is 0 until `bi`, and from `bi` it
+# counts the braces `_tok_skip_block` counted. `be` is a real `}` (not the token count an unclosed body gives), so no
+# EOF lies before it either: the lexer's one EOF is the last token. 0 = walk (a bodiless `fn h(): i64;`, a brace in
+# the signature, an unclosed body). CHANGELOG [6.7.20]
+fn _psk_lands(S, bi, be): i64 {
+    if (bi < 0) { return 0; }
+    if (be >= GTCNT(S)) { return 0; }
+    if (TOKTYP(S, be) != 14) { return 0; }
+    var k = GTI(S);
+    if (k > bi) { return 0; }
+    while (k < bi) {
+        var t = TOKTYP(S, k);
+        if (t == 13 || t == 14 || t == 5 || t == 12) { return 0; }
+        k = k + 1;
+    }
+    return 1;
 }
 
 # v6.3.36 (issue [5]) — does param type `tnoff` want a struct POINTER? True for a
@@ -983,6 +1004,8 @@ fn _prescan_params_scan(S, fi): i64 {
 fn _prescan_fn_sig(S): i64 {
     var _pasync = 0;
     var _pcfn = 0;
+    var bi = 0 - 1;   # the body's `{` and its `}` (`_tok_skip_block`), found once for the walk and the skip
+    var be = 0;
     if (PEEKT(S) == 168) { STI(S, GTI(S) + 1); _pcfn = 1; }    # 6.7.2 (C1): `const fn`
     if (PEEKT(S) == 134) { STI(S, GTI(S) + 1); _pasync = 1; }   # v6.3.11: consume optional `async` prefix
     var start_ti = GTI(S);
@@ -1048,11 +1071,12 @@ fn _prescan_fn_sig(S): i64 {
         else { SFLG(S, fi, GFLG(S, fi) & (0 - 65)); }   # never leave a stale private bit
         _psig_note(S, fi, start_ti, _pasync);   # 6.7.15: for the re-read (`_psig_reread`)
         _prescan_sig_facts(S, fi, start_ti, _pasync);
-        _prescan_ret_single(S, fi);   # 6.6.17 (a5)
-        _prescan_ret_arity(S, fi);    # 6.7.11
+        bi = _tok_body_open(S, GTI(S));   # the body's `{` past the signature, or -1. CHANGELOG [6.7.18]
+        if (bi >= 0) { be = _tok_skip_block(S, bi, GTCNT(S)); }
+        _prescan_ret_walk(S, fi, bi, be);   # 6.6.17 (a5) and 6.7.11, one walk. CHANGELOG [6.7.20]
     } else { _pre_attr_drop(); }        # an unnamed `fn`: pass 2 refuses it; never carry past it
     STI(S, start_ti);
-    _prescan_skip_fn(S);
+    _prescan_skip_fn(S, bi, be);
     return 0;
 }
 # Pass 1, the cursor on the `(` of fn `fi`'s parameter list (`start_ti` its `fn` token, `pasync` 1 for an `async
@@ -1095,30 +1119,8 @@ fn _prescan_ret_type(S, fi): i64 {
 # `_dt_arity_check` (parse/decl/receive.cyr) reads to refuse `var a, b = f();` — b took a stale rdx,
 # silently, at fn scope and at top level. Recorded HERE so a forward call knows it. Conservative:
 # a `ret2`, an `asm` block, a `?` or any `return` that is not provably one value (`_ret_stmt_single`)
-# leaves the bit clear. Closure and nested-fn bodies are their own units. Cursor: past the
-# signature; not moved.
-fn _prescan_ret_single(S, fi): i64 {
-    SFLG(S, fi, GFLG(S, fi) & (0 - 1025));
-    var n = GTCNT(S);
-    var i = _tok_body_open(S, GTI(S));   # the body's `{` past the signature, or -1. CHANGELOG [6.7.18]
-    if (i < 0) { return 0; }
-    var e = _tok_skip_block(S, i, n);
-    var j = i + 1;
-    while (j < e) {
-        var u = TOKTYP(S, j);
-        if (u == 13 || u == 32) {
-            var sk = _skip_nested_body(S, j);
-            if (sk >= 0) { j = sk; }
-        }
-        elif (u == 97 || u == 48 || u == 124) { return 0; }   # ret2, asm, `?`
-        elif (u == 33) { if (_ret_stmt_single(S, j) == 0) { return 0; } }
-        j = j + 1;
-    }
-    if (_body_ends_in_return(S, i, e) == 0) { return 0; }
-    SFLG(S, fi, GFLG(S, fi) | 1024);
-    return 0;
-}
-# ⛔ 6.7.11 — PASS 1: how many values an UNDECLARED fn returns, when it is provable: every `return`
+# leaves the bit clear. Closure and nested-fn bodies are their own units.
+# ⛔ 6.7.11 — and how many values an UNDECLARED fn returns, when it is provable: every `return`
 # is `return (..);` of one arity (2 or 3), there is no `ret2` / `asm` / `?`, and the body is left
 # only through its returns (`_body_ends_in_return`). GFLG bit 65536 = 2 values, 131072 = 3
 # (`_fn_ret_arity`), so a forward call knows it. A declared `: (T1, T2[, T3])` is GFRN's (GFRS
@@ -1126,45 +1128,63 @@ fn _prescan_ret_single(S, fi): i64 {
 # `var q, r, z = dm(17, 5);` with `dm` returning `(a / b, a % b)` bound z to whatever r8 held, and
 # the tuple capture likewise — the destructure (`_dt_arity_check`) and the capture
 # (`_tup_cap_class`) refuse a different count by name. Conservative: any other return leaves it
-# unrecorded. Cursor: not moved. CHANGELOG [6.7.11]
+# unrecorded. CHANGELOG [6.7.11]
 # ⛔ 6.7.14 — `ret2(a, b)` IS TWO VALUES TOO (D42, the user's decision of 2026-10-16): a `ret2(..);`
 # statement and `return ret2(..);` are two-value exits, and a body may also end in `ret2(..);` or in
 # an if / elif / else whose every arm ends in an exit (`_ar_exits`). `var a, b, c = g2();` on such a
 # fn bound c to a stale register. A `ret2` inside an expression still leaves it unrecorded.
-fn _prescan_ret_arity(S, fi): i64 {
+# The body is the `{` at `bi` .. `}` at `be` (`_prescan_fn_sig` finds it; `bi` -1: none). ONE walk answers both, each
+# question live until its own disproof (`sg`, `ag`): they were two walks of the same tokens (each finding the body
+# again), and they skip the same nested units. A `return ret2(..)` ends `sg` — the single walk read the `ret2` next —
+# and steps over that `ret2` for `ag`, its own exit. CHANGELOG [6.7.20]
+fn _prescan_ret_walk(S, fi, bi, be): i64 {
+    SFLG(S, fi, GFLG(S, fi) & (0 - 1025));
     SFLG(S, fi, GFLG(S, fi) & (0 - 196609));
-    if (GFRS(S, fi) == MULTIRET_SID) { return 0; }
-    var i = _tok_body_open(S, GTI(S));   # the body's `{` past the signature, or -1. CHANGELOG [6.7.18]
-    if (i < 0) { return 0; }
-    var e = _tok_skip_block(S, i, GTCNT(S));
+    if (bi < 0) { return 0; }
+    var sg = 1;
+    var ag = 1;
+    if (GFRS(S, fi) == MULTIRET_SID) { ag = 0; }
     var ar = 0;
-    var j = i + 1;
-    while (j < e) {
+    var j = bi + 1;
+    while (j < be && sg + ag > 0) {
         var u = TOKTYP(S, j);
         if (u == 13 || u == 32) {
             var sk = _skip_nested_body(S, j);
             if (sk >= 0) { j = sk; }
         }
-        elif (u == 97) {                  # 6.7.14: a `ret2(..);` statement — two values
-            if (_ret2_stmt(S, j) == 0) { return 0; }
-            if (ar == 3) { return 0; }
-            ar = 2;
+        elif (u == 97) {                  # ret2: never one value; 6.7.14: a `ret2(..);` statement is two
+            sg = 0;
+            if (ag == 1) { ag = _pra_ret2(S, j, ar); }
+            if (ag == 1) { ar = 2; }
         }
-        elif (u == 48 || u == 124) { return 0; }   # asm, `?`
+        elif (u == 48 || u == 124) { sg = 0; ag = 0; }   # asm, `?`
         elif (u == 33) {
-            var a = _ret_stmt_arity(S, j);
-            if (a == 0) { return 0; }
-            if (ar != 0 && a != ar) { return 0; }
-            ar = a;
-            if (TOKTYP(S, j + 1) == 97) { j = j + 1; }   # `return ret2(..);`: its ret2 is this exit
+            if (sg == 1) { if (_ret_stmt_single(S, j) == 0) { sg = 0; } }
+            if (ag == 1) { ar = _pra_ret(S, j, ar); }
+            if (ar < 0) { ag = 0; }
+            if (TOKTYP(S, j + 1) == 97) { sg = 0; j = j + 1; }   # `return ret2(..);`: its ret2 is this exit
         }
         j = j + 1;
     }
-    if (ar == 0) { return 0; }
-    if (_ar_exits(S, i, e) == 0) { return 0; }
+    if (sg == 1) { if (_body_ends_in_return(S, bi, be) == 1) { SFLG(S, fi, GFLG(S, fi) | 1024); } }
+    if (ag == 0 || ar <= 0) { return 0; }
+    if (_ar_exits(S, bi, be) == 0) { return 0; }
     if (ar == 2) { SFLG(S, fi, GFLG(S, fi) | 65536); }
     else { SFLG(S, fi, GFLG(S, fi) | 131072); }
     return 0;
+}
+# The arity walk at a `ret2` statement (token j), `ar` the arity so far: 1 = still provable.
+fn _pra_ret2(S, j, ar): i64 {
+    if (_ret2_stmt(S, j) == 0) { return 0; }
+    if (ar == 3) { return 0; }
+    return 1;
+}
+# The arity walk at a `return` (token j), `ar` the arity so far: the arity after it, or -1 = not provable.
+fn _pra_ret(S, j, ar): i64 {
+    var a = _ret_stmt_arity(S, j);
+    if (a == 0) { return 0 - 1; }
+    if (ar != 0 && a != ar) { return 0 - 1; }
+    return a;
 }
 # The values `return (a, b[, c]);` at token k returns, 2 or 3; else 0. Its commas are counted as
 # PARSE_RETURN's multi-value arm counts them, read by shape (`_tup_p1`: pass 1 has not declared a
