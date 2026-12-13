@@ -385,8 +385,9 @@ fn _a64_opnd_word(w): i64 {
 # every operator emits after its right operand, so the result never ends there. The fold breaks that:
 # a one-word operator after it ends exactly where X did, and `x + ok` read as `ok`'s boolean
 # (`var b: bool = x + ok;` compiled). Every stamp inside the rewritten words [lo, hi] is dropped, and
-# so is a constant fold armed there (`_cfp`). tests/gates/codegen/aarch64_operand_fold.sh keeps this
-# list whole against the frontend's `= GCP(S)` stamps. CHANGELOG [6.7.20]
+# so is a constant fold armed there (`_cfp`). Row A5 of
+# tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh keeps this list whole against the
+# frontend's `= GCP(S)` stamps. CHANGELOG [6.7.20]
 fn _a64_stamps_void(lo, hi): i64 {
     if (_a64_in(_bxr_cp, lo, hi) == 1) { _bxr_cp = 0 - 1; }
     if (_a64_in(_pk_cp, lo, hi) == 1) { _pk_cp = 0 - 1; }
