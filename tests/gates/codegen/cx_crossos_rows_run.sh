@@ -175,7 +175,7 @@
 #   R35 (6.7.20; proposals/archived/2026-11-06-path-which.md, its B3) tests/tcyr/crossos/path_which_rules.tcyr —
 #       lib/process.cyr's path_which / path_which_in, whose hit is stat + access(X_OK): cxvm serves
 #       access (21) now (it answered -38, so every hit missed on cx). native and cxvm each print `<N>
-#       passed, 0 failed`, N derived per target (n_tgt; floors 43 native, 39 cx — the self-copy and
+#       passed, 0 failed`, N derived per target (n_tgt; floors 45 native, 41 cx — the self-copy and
 #       exec_vec rows need argv(0) and execve, which cx has not).
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
 #   everywhere is impossible), each .tcyr must match a count derived from its source, and each
@@ -263,8 +263,8 @@
 #      green; its argv(n) answering n + 1 -> R32 cxvm (5 passed, 3 failed) and R33 cxvm (0 passed, 1
 #      failed) RED, 84 green.
 #   u. (6.7.20, R35; the real tree 93/93) the cxvm before it (programs/cxvm.cyr at 4bac72c96: access
-#      answered -38) as CXVM -> R35 cxvm RED (27 passed, 12 failed: every hit, the X_OK premise, the
-#      live path_which("sh")), native green, 92 green.
+#      answered -38) as CXVM -> R35 cxvm RED (27 passed, 14 failed: every hit, the X_OK premise, the
+#      long-entry rows whose next entry answers, the live path_which("sh")), native green, 92 green.
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -901,7 +901,7 @@ tgt_pair R34 tests/tcyr/crossos/lazy_state_outlives_alloc_scope.tcyr 15 15
 
 # ── R35 — path_which_rules (6.7.20): path_which's stat + access(X_OK) hit test runs on cx ──
 echo "R35 — path_which_rules.tcyr (path_which / path_which_in; cxvm serves access (21); 6.7.20):"
-tgt_pair R35 tests/tcyr/crossos/path_which_rules.tcyr 43 39
+tgt_pair R35 tests/tcyr/crossos/path_which_rules.tcyr 45 41
 
 WANT=93
 if [ "$fail" -ne 0 ]; then echo "FAIL: cx_crossos_rows_run — $fail row(s) red, $pass green"; exit 1; fi

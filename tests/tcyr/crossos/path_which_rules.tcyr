@@ -4,7 +4,8 @@
 # a runnable file of that name planted where they point); a hit is a regular file with execute
 # permission, symlinks followed (a directory, a 0644 file, a 0755 FIFO and a dangling symlink passed
 # over for a later hit); first hit wins; a trailing separator not doubled; an empty name or one holding
-# a `/` is 0; a 0 list is 0; PATH unset is 0; one allocation per hit and none per miss. The rows build
+# a `/` is 0; a 0 list is 0; PATH unset is 0; one allocation per hit and none per miss; an entry past,
+# filling, or a byte short of the candidate buffer is skipped (each target's own size). The rows build
 # their own fixtures under the system temp directory (absolute, as the rule needs), named by pid.
 #
 # path_which itself reads the environment, which a test cannot set, so this program runs ITSELF again
@@ -45,6 +46,22 @@ fn _cat(a, b): i64 {
     return r;
 }
 fn _cat3(a, b, c): i64 { return _cat(_cat(a, b), c); }
+
+# `pre` followed by `x` bytes up to `n` bytes in all, NUL-terminated, on the heap: an absolute entry
+# of exactly `n` bytes, for the rows at and past the candidate buffer (_PWH_CAP).
+fn _xs(pre, n): i64 {
+    var lp = strlen(pre);
+    var r = alloc(n + 1);
+    if (r == 0) { panic("path_which_rules: alloc refused a long entry"); }
+    memcpy(r, pre, lp);
+    var i = lp;
+    while (i < n) {
+        store8(r + i, 120);
+        i = i + 1;
+    }
+    store8(r + n, 0);
+    return r;
+}
 
 # 1 when the C strings `a` and `b` are equal (0 never equals anything).
 fn _same(a, b): i64 {
@@ -260,6 +277,12 @@ while (bi < 5000) {
 store8(big + 5000, 0);
 assert(_same(path_which_in(_cat3(big, ":", De), "tool"), Ee) == 1,
   "a 5,000-byte entry (past PATH_MAX) is skipped, the next one answers");
+# At the candidate buffer's edge (_PWH_CAP, 4,096): an entry that fills it has no room for the
+# separator, and one a byte shorter has room for the separator but not the name.
+assert(_same(path_which_in(_cat3(_xs("/", 4096), ":", De), "tool"), Ee) == 1,
+  "a 4,096-byte entry (fills the candidate buffer) is skipped, the next one answers");
+assert(_same(path_which_in(_cat3(_xs("/", 4095), ":", De), "tool"), Ee) == 1,
+  "a 4,095-byte entry (room for the separator, not the name) is skipped, the next one answers");
 
 test_group("one allocation per hit, none per miss (rule 8)");
 # 1,000 misses natively; 100 on cx, where every stat goes through cxvm (1,000 take ~10 s there). One
@@ -415,6 +438,16 @@ assert(_same(path_which_in(_cat(wDe, "/"), "tool"), _cat(wDe, "/tool.exe")) == 1
 assert(_same(path_which_in(_cat3(";;", wDe, ";"), "tool"), wEe) == 1, "empty entries are skipped");
 assert(_same(path_which_in(_cat("\\\\?\\", wDe), "tool"), _cat3("\\\\?\\", wDe, "\\tool.exe")) == 1,
   "a \\\\?\\ entry is absolute");
+
+test_group("an entry longer than the candidate buffer is skipped");
+# The Windows buffer (_PWH_CAP, 102,400 bytes) is its own constant: past it, filling it (no room for
+# the separator), and a byte shorter (room for the separator, not the name).
+assert(_same(path_which_in(_cat3(_xs("C:\\", 102503), ";", wDe), "tool"), wEe) == 1,
+  "an entry longer than the 102,400-byte frame buffer is skipped, the next one answers");
+assert(_same(path_which_in(_cat3(_xs("C:\\", 102400), ";", wDe), "tool"), wEe) == 1,
+  "a 102,400-byte entry (fills the candidate buffer) is skipped, the next one answers");
+assert(_same(path_which_in(_cat3(_xs("C:\\", 102399), ";", wDe), "tool"), wEe) == 1,
+  "a 102,399-byte entry (room for the separator, not the name) is skipped, the next one answers");
 
 test_group("only absolute entries are searched (rule 1)");
 assert_eq(_mkfile(TX, "MZ", 493), 0, "premise: <name>.exe is planted in the cwd");
