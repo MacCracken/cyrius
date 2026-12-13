@@ -25,7 +25,7 @@
 #   3. the attribute-free twin (`#assert 1, "msg";` in its place, so the string pool is the same) compiles to a
 #      BYTE-IDENTICAL binary and warns nothing;
 #   4. the filed repro verbatim: one deprecation warning, `34:12: 'OLD_V' is deprecated: use NEW_V`, none naming
-#      `helper` (its `#must_use` half is 6.7.20's D9, the paired refusal: not pinned here);
+#      `helper` (its `#must_use` half is 6.7.20's D9, warned at the attribute and dropped: attribute_lands_on_its_item.sh);
 #   5. the proposal's taar block as an INCLUDED library: each renamed constant warns at the consumer's line;
 #   6. a message's control bytes print escaped (D1's `_ew_msg`): one line per use;
 #   7. (D7) `--strict` builds the same binary with the same warnings — a deprecated var, const and fn stay usable;
@@ -418,7 +418,7 @@ done
 
 # ── the filed repro verbatim (issues/repros/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.cyr): one
 # deprecation warning, at OLD_V's read, and none naming `helper`; the program still exits 0. Its `#must_use var X`
-# half is 6.7.20's D9 (the paired refusal), not pinned here. ────────────────────────────────────────────────────────────
+# half is 6.7.20's D9 (warned at the attribute, dropped), pinned in attribute_lands_on_its_item.sh. ────────────────────────────────────────────────────────────
 cat > "$T/repro.cyr" <<'EOF'
 # Repro: 2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md
 #

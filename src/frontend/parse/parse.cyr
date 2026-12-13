@@ -42,6 +42,20 @@ var _pre_dep_msg = 0;
 # CHANGELOG [6.7.14]
 var _pre_io_pending = 0;
 var _pre_alloc_pending = 0;
+# 6.7.20 (D9) — the brace depth each pass-1 pair was armed at inside a top-level statement (`_pss_attr`; 0 at module
+# scope), so the block or declaration that ends it drops it as pass 2 does (`_pre_drop_from`). CHANGELOG [6.7.20]
+var _pre_dp_now = 0;
+var _pre_io_dp = 0;
+var _pre_alloc_dp = 0;
+var _pre_dep_dp = 0;
+# 6.7.20 (D9) — where each pass-2 pending attribute was written, by slot (`_attr_slot`): 1 + its token, 0 for none,
+# and the `_pp_depth` it was armed at (0 counted as 1: the declaration zone and module scope are one). The
+# declaration, block end or file end that no fn follows names it (`_attr_drop`). 64: a bare top-level array is N * 8
+# bytes under cycc and N under cybs — eight words fit both. `_attr_n` counts the held slots: the hot paths' one test.
+# CHANGELOG [6.7.20]
+var _attr_at[64];
+var _attr_dp[64];
+var _attr_n = 0;
 
 # v5.8.20: pending fn-attribute flags for the next `fn` definition.
 # Lexer tokens 125 / 126 / 127 (#pure / #io / #alloc) set the

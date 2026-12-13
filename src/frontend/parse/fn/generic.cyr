@@ -2138,7 +2138,8 @@ fn _instantiate_generic_fn(S, base_fi, conc0, conc1): i64 {
 # `fn` it preceded (`#must_use` silent there). Parked around the instance and put back. The
 # instance still inherits the BASE's own `#deprecated` (`_gen_inherit_dep`).
 fn _attr_park(): i64 {
-    var b = alloc(80);
+    var b = alloc(216);
+    _attr_slots_park(b + 80);   # 6.7.20 (D9): where each was written, so the instance cannot take them
     store64(b, _regalloc_pending);       _regalloc_pending = 0;
     store64(b + 8, _must_use_pending);   _must_use_pending = 0;
     store64(b + 16, _deprecated_pending); _deprecated_pending = 0;
@@ -2162,6 +2163,29 @@ fn _attr_unpark(b): i64 {
     _naked_pending = load64(b + 56);
     _inline_pending = load64(b + 64);
     _pub_pending = load64(b + 72);
+    _attr_slots_unpark(b + 80);
+    return 0;
+}
+# The 6.7.20 (D9) slots (`_attr_at` / `_attr_dp` / `_attr_n`, 136 bytes at `b`), parked empty and put back.
+fn _attr_slots_park(b): i64 {
+    var i = 0;
+    while (i < 8) {
+        store64(b + i * 8, load64(&_attr_at + i * 8));
+        store64(b + 64 + i * 8, load64(&_attr_dp + i * 8));
+        i = i + 1;
+    }
+    store64(b + 128, _attr_n);
+    _attr_taken();
+    return 0;
+}
+fn _attr_slots_unpark(b): i64 {
+    var i = 0;
+    while (i < 8) {
+        store64(&_attr_at + i * 8, load64(b + i * 8));
+        store64(&_attr_dp + i * 8, load64(b + 64 + i * 8));
+        i = i + 1;
+    }
+    _attr_n = load64(b + 128);
     return 0;
 }
 

@@ -42,8 +42,12 @@ fn PARSE_PROG(S): i64 {
                             EPATCH(S, fn_skip);
                         }
                     }
-                    else { PARSE_STMT(S); } } } }
+                    else {
+                        # 6.7.20 (D9): a var / const / declaration an attribute meets before any fn (`_attr_stmt`)
+                        if (_attr_n != 0) { _attr_stmt(S); }
+                        PARSE_STMT(S); } } } }
     }
+    if (_attr_n != 0) { _attr_end(S); }   # 6.7.20 (D9): ... or the end of its block or of the file
     # v6.5.24 — bare-metal forbidden-module check (bare-metal deliverable #4), reported
     # HERE rather than at the include site. The preprocessor records which host-only
     # module was pulled (PP_IS_HOST_ONLY / PP_NOTE_HOST_ONLY in lex/pp/include.cyr) but CANNOT

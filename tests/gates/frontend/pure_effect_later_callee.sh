@@ -14,14 +14,17 @@
 #   P4  a callee defined inside a top-level block (`if (..) { #io fn wr() .. }`, the block-fn scan)
 #   P5  a trait-impl method defined later
 #   P6  an `#io` that lands on no fn of its own is not handed to the wrong one: `#io var x = 1;` then `fn pl` is
-#       what pass 2 makes of it (pl is `#io` both orders), and a `#pure` fn calling a later plain fn stays quiet
+#       reported at the attribute and dropped (6.7.20's D9: "#io applies to a fn; it is followed by var 'x'"), so pl
+#       is not `#io` in either order — pass 1 drops its pair at the var as pass 2 does (6.7.14 pinned pl `#io` both
+#       orders, the pass-2 leak) — and a `#pure` fn calling a later plain fn stays quiet
 #   P7  (6.7.15) a call through a generic instance: the filed repro verbatim, `h<i32>(1)` twice ('h<i32>', #io) and
 #       the all-i64 `a(2)` (the base, 'a', #alloc); P8 `a<i32>(2)` names 'a<i32>'; P9 an instance in a tail call and
 #       an impl method's `p.m<i32>(1)` ('P.m<i32>'); P10 a caller that is not `#pure` stays quiet
 #
 # MUTATION (measured, 6.7.14): `_prescan_eff_take` not called from `_prescan_fn_sig` -> P1, P3, P4, P5 and P6's
 # later order RED (no warning); `_tl_arm1` not called from `_prescan_tail_loop` -> P3 and P6's later order RED;
-# not from `_prescan_skip_stmt` -> P4 RED.
+# not from `_prescan_skip_stmt` -> P4 RED. (P6 pinned the leak then; 6.7.20's D9 re-pinned it — its mutations are
+# attribute_lands_on_its_item.sh's ledger.)
 # MUTATION (measured, 6.7.15, a scratch copy of the tree): `_gen_inst_record` without its bits-16 / 32 copy -> P7, P8,
 # P9 RED (only the base's `a(2)` warns).
 set -u
@@ -125,7 +128,7 @@ impl Tr for A {
 fn main(): i64 { var a: A; a.v = 0; return h(&a); }
 syscall(60, main());
 EOF
-row P6a 1 "6:25: #pure fn calls #io fn 'pl'|" <<'EOF'
+row P6a 1 "2:1: #io applies to a fn; it is followed by var 'x' (line 3), so it is dropped|" <<'EOF'
 syscall(1, 1, 0, 0);
 #io
 var x = 1;
@@ -134,7 +137,7 @@ fn pl(): i64 { return 1; }
 fn f(): i64 { return pl(); }
 syscall(60, f());
 EOF
-row P6b 1 "3:25: #pure fn calls #io fn 'pl'|" <<'EOF'
+row P6b 1 "4:1: #io applies to a fn; it is followed by var 'x' (line 5), so it is dropped|" <<'EOF'
 syscall(1, 1, 0, 0);
 #pure
 fn f(): i64 { return pl(); }

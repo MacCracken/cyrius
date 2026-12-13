@@ -5727,6 +5727,28 @@ it does (6.7.14; through 6.7.13 only `#deprecated` was recorded ahead of its def
 later callee was silent) — and through a generic instance: `h<i32>(1)` on an `#io fn h<T>` warns
 `#pure fn calls #io fn 'h<i32>'`, as `h(1)` warns for `h` (6.7.15; the instance was silent).
 
+**An attribute no fn takes is reported at its own token and dropped** (6.7.20, the user's D9). A fn
+attribute — `#must_use`, `#pure`, `#io`, `#alloc`, `#naked`, `#inline`, `#regalloc`, and `#deprecated`
+everywhere but before a top-level `var` / `const` (above) — that meets a declaration of another kind
+first (a `var`, `const`, `struct`, `enum`, `union`, `trait`, `impl` or `use`), or the end of its
+block, of an `impl` body or of the file, and ANY attribute written inside a fn body (a closure's, a
+generic's, an `#inline` fn's), is a warning, and no fn takes it:
+
+```
+#must_use
+var X = 1;      # warning:<file>:1:1: #must_use applies to a fn; it is followed by var 'X' (line 2), so it is dropped
+fn f(): i64 { return 1; }   # f is not #must_use
+```
+
+Under `--strict` the same report is an error (`…, and --strict refuses an attribute no fn takes`) and
+no binary is written. Statements still pass: `#must_use` / `x = 1;` / `fn f` marks `f`, and one
+before a top-level `if` / `while` passes over its block (a `var` inside it included) to the fn after
+it; one INSIDE a top-level block belongs to a fn that block defines, or is reported at the block's own
+`var` or `}`. Through 6.7.19 the attribute marked the next fn defined anywhere below — an unrelated fn
+warned `#must_use result of 'f' is discarded` or `'f' is deprecated: <the var's message>`, took
+`#inline` silently, or failed the build as `#naked` — and before an `impl` it marked the impl's
+first method alone.
+
 `#assert EXPR, "message";` checks a compile-time fact and stops the build
 with `#assert failed: message` when it does not hold. EXPR is any const expression
 (6.7.2 — [Constants and `const fn`](#constants-and-const-fn-672)): literals, consts, enum

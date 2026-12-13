@@ -75,6 +75,8 @@ fn PARSE_IMPL(S): i64 {
             else { igo = _impl_member_bad(S, trait_noff, type_noff, 1); }   # 6.7.16
         }
     }
+    # 6.7.20 (D9): an attribute before the body's `}` is no method's, nor a trait default's below. CHANGELOG [6.7.20]
+    if (_attr_n != 0) { _attr_drop(S, GTI(S), 1, 1, 2); }
     _tr_defaults(S, _cur_ii, 1);       # 6.7.0 (A1): the trait's defaults this impl does not define
     _cur_ii = _sii;
     if (PEEKT(S) != 14) { ERR_EXPECT(S, 14); }
