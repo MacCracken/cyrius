@@ -1108,6 +1108,8 @@ fn FIXUP(S): i64 {
         # A kernel image and CYRIUS_WX=0 place the data right after the code, so it moves down
         # with the code: wp_compact re-points the data addresses patched above. CHANGELOG [6.7.11]
         if (kmode == 1 || _wx_active(S) == 0) { _wp_data_follows = 1; }
+        var _wpdf = _wp_data_follows;
+        _wp_code_end = _dce_code_end;
         var _wpd2 = wp_compact(S);
         _wp_post_patch = 0;
         _wp_data_follows = 0;
@@ -1115,7 +1117,11 @@ fn FIXUP(S): i64 {
         if (_wpd2 > 0) {
             # Zeroed, not just realigned: the move leaves the pre-compaction bytes in the 8-byte
             # pad past the moved code (`_wp_pad_to`, as the data-follows layouts do). CHANGELOG [6.7.14]
+            # 6.7.20: under W^X the new end is the CODE's end moved down, rounded up to 8 — not the
+            # padded end moved down: that kept up to 7 bytes of the old pad and, when the moved code
+            # ended on a multiple of 8, a whole extra 8-byte block of .text. CHANGELOG [6.7.20]
             var _cp2 = GCP(S);
+            if (_wpdf == 0) { _cp2 = _dce_code_end - _wpd2; }
             _wp_pad_to(S, _cp2, (_cp2 + 7) & (0 - 8));
             # ⭐ SELF-AUDIT. Compaction that repairs one table wrongly produces a binary that
             # looks fine and faults later, which is how three attempts at this were spent. The

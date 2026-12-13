@@ -129,30 +129,58 @@ _text_ends() {   # $1 = ELF -> "<offset past the last nonzero .text byte> <.text
   od -An -tx1 -v -j $((0x$2)) -N $((0x$3)) "$1" | tr -s ' ' '\n' | grep -v '^$' \
     | awk '{ n++; if ($1 != "00") l = n } END { print l + 0, n + 0 }'
 }
-cat > "$T/sy.cyr" <<'EOF'
-fn dead_a(x): i64 { var q = x * 3; return q + 1; }
-fn live_fn(x): i64 { return x + 100; }
-fn main(): i64 { return live_fn(1) - 101; }
-var rc = main();
-syscall(60, rc);
-EOF
-"$T/stage1" < "$T/sy.cyr" > "$T/sy0" 2>/dev/null || { echo "FAIL dce_eliminates axis5: sy.cyr did not compile"; exit 1; }
-set -- $(_text_ends "$T/sy0"); L0=${1:-}
-[ -n "$L0" ] || { echo "FAIL dce_eliminates axis5: no .text section in the plain sy.cyr build"; exit 1; }
-for WX in 1 0; do
-  CYRIUS_DCE=1 CYRIUS_WX=$WX "$T/stage1" < "$T/sy.cyr" > "$T/sy$WX" 2>"$T/sy$WX.err" || { echo "FAIL dce_eliminates axis5: sy.cyr did not compile under CYRIUS_DCE=1 CYRIUS_WX=$WX"; exit 1; }
-  E5=$(grep -a 'bytes of dead code eliminated' "$T/sy$WX.err" | grep -o '[0-9][0-9]*' | head -1)
-  [ "${E5:-0}" -gt 0 ] || { echo "FAIL dce_eliminates axis5 (WX=$WX): sy.cyr no longer compacts: $(cat "$T/sy$WX.err")"; exit 1; }
-  set -- $(_text_ends "$T/sy$WX"); L1=${1:-0}; N1=${2:-0}
-  [ "$L1" = $((L0 - E5)) ] || {
-    echo "FAIL dce_eliminates axis5 (WX=$WX): sy.cyr's compacted code ends at .text+$L1, want $((L0 - E5)) (the plain $L0 - $E5 eliminated):"
-    echo "  the bytes after the last instruction are stale pre-compaction code, not zero"; exit 1; }
-  if [ "$WX" = 1 ]; then
-    [ "$N1" = $(( (L1 + 7) / 8 * 8 )) ] || { echo "FAIL dce_eliminates axis5: .text is $N1 B, want $L1 rounded up to 8"; exit 1; }
-  fi
+# 6.7.20: the new end is the CODE's end moved down, rounded up to 8. It was the padded end moved
+# down, which kept up to 7 bytes of the old pad and, whenever the deleted bytes were not a multiple
+# of 8 and the moved code ended on one, a whole extra 8-byte block (.text 168 B for 160 B of code).
+# Whether a probe has that shape depends on every byte the compiler emits, so the filed sy.cyr is
+# swept: j calls of a live fn (5 bytes each) in the dead fn walk the deleted length's residue, k at
+# the top level walk the moved code end through all 8 — and the sweep fails if no variant has the
+# shape. Mutation: FIXUP's `_cp2 = _dce_code_end - _wpd2` dropped -> RED at that variant.
+# With CYRIUS_WX=0 the data follows the code and moves down with it by a multiple of 16, so .text
+# may end one 8-byte block past that boundary, never more; the same rounding from the padded end
+# cost a further 16 bytes (`_wp_data_end`; mutation: its `_wp_code_end` back to GCP -> RED).
+sy_gen() {   # $1 = j calls of `nop0()` in the dead fn, $2 = k at the top level
+  printf 'fn dead_a(x): i64 { var q = x * 3;'
+  _i=0; while [ "$_i" -lt "$1" ]; do printf ' nop0();'; _i=$((_i + 1)); done
+  echo ' return q + 1; }'
+  echo 'fn live_fn(x): i64 { return x + 100; }'
+  echo 'fn nop0(): i64 { return 0; }'
+  echo 'fn main(): i64 { return live_fn(1) - 101; }'
+  _i=0; while [ "$_i" -lt "$2" ]; do echo 'nop0();'; _i=$((_i + 1)); done
+  echo 'var rc = main();'
+  echo 'syscall(60, rc);'
+}
+shaped=0
+for j in 0 1; do
+  k=0
+  while [ "$k" -lt 8 ]; do
+    sy_gen "$j" "$k" > "$T/sy.cyr"
+    v="j=$j k=$k"
+    "$T/stage1" < "$T/sy.cyr" > "$T/sy0" 2>/dev/null || { echo "FAIL dce_eliminates axis5: sy.cyr ($v) did not compile"; exit 1; }
+    set -- $(_text_ends "$T/sy0"); L0=${1:-}; N0=${2:-0}
+    [ -n "$L0" ] || { echo "FAIL dce_eliminates axis5: no .text section in the plain sy.cyr ($v) build"; exit 1; }
+    for WX in 1 0; do
+      CYRIUS_DCE=1 CYRIUS_WX=$WX "$T/stage1" < "$T/sy.cyr" > "$T/sy$WX" 2>"$T/sy$WX.err" || { echo "FAIL dce_eliminates axis5: sy.cyr ($v) did not compile under CYRIUS_DCE=1 CYRIUS_WX=$WX"; exit 1; }
+      E5=$(grep -a 'bytes of dead code eliminated' "$T/sy$WX.err" | grep -o '[0-9][0-9]*' | head -1)
+      [ "${E5:-0}" -gt 0 ] || { echo "FAIL dce_eliminates axis5 ($v WX=$WX): sy.cyr no longer compacts: $(cat "$T/sy$WX.err")"; exit 1; }
+      set -- $(_text_ends "$T/sy$WX"); L1=${1:-0}; N1=${2:-0}
+      [ "$L1" = $((L0 - E5)) ] || {
+        echo "FAIL dce_eliminates axis5 ($v WX=$WX): sy.cyr's compacted code ends at .text+$L1, want $((L0 - E5)) (the plain $L0 - $E5 eliminated):"
+        echo "  the bytes after the last instruction are stale pre-compaction code, not zero"; exit 1; }
+      if [ "$WX" = 1 ]; then
+        [ "$N1" = $(( (L1 + 7) / 8 * 8 )) ] || { echo "FAIL dce_eliminates axis5 ($v): .text is $N1 B, want $L1 rounded up to 8 ($E5 B eliminated)"; exit 1; }
+        if [ $((L1 % 8)) = 0 ] && [ $((E5 % 8)) != 0 ]; then shaped=$((shaped + 1)); fi
+      else
+        [ $((N1 - (L1 + 7) / 8 * 8)) -le 8 ] || { echo "FAIL dce_eliminates axis5 ($v WX=0): .text is $N1 B, more than one 8-byte block past $L1 rounded up to 8 ($E5 B eliminated)"; exit 1; }
+        [ $(((N0 - N1) % 16)) = 0 ] || { echo "FAIL dce_eliminates axis5 ($v WX=0): the data moved $((N0 - N1)) B (.text $N0 -> $N1), not a multiple of 16"; exit 1; }
+      fi
+    done
+    chmod +x "$T/sy1"; got=0; "$T/sy1" || got=$?
+    [ "$got" = 0 ] || { echo "FAIL dce_eliminates axis5: the compacted sy.cyr ($v) exits $got, want 0"; exit 1; }
+    k=$((k + 1))
+  done
 done
-chmod +x "$T/sy1"; got=0; "$T/sy1" || got=$?
-[ "$got" = 0 ] || { echo "FAIL dce_eliminates axis5: the compacted sy.cyr exits $got, want 0"; exit 1; }
+[ "$shaped" -gt 0 ] || { echo "FAIL dce_eliminates axis5: no variant's moved code ends on a multiple of 8 after a deletion that is not one — the sweep no longer tests that end"; exit 1; }
 
 # ── axis 6 — 6.7.14: compaction is not capped at 4,096 dead-code runs ─────────────────────
 # The run registry was a fixed 4,096 records, and one run past it declined the WHOLE pass: 4,096

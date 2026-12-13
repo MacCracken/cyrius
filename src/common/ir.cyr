@@ -1746,9 +1746,11 @@ fn _wp_dead_xfer(S, src, tgt): i64 {
 # and moved down by a multiple of 16 so every array FIXUP padded to 16 against the old data base
 # keeps its alignment (8 bytes of zero pad when the plain move would be 8 mod 16). GCP is still
 # FIXUP's aligned code end, which is the old data base's offset (these layouts have no W^X pad).
+# 6.7.20: rounded from the CODE's end moved down (`_wp_code_end`, FIXUP's pre-pad end), not from
+# the padded end, which carried up to 7 bytes of the old pad into the new one. CHANGELOG [6.7.20]
 fn _wp_data_end(S): i64 {
     var old = GCP(S);
-    var ncp = (old - _wp_deleted + 7) & (0 - 8);
+    var ncp = (_wp_code_end - _wp_deleted + 7) & (0 - 8);
     if (((old - ncp) & 15) != 0) { ncp = ncp + 8; }
     return ncp;
 }
