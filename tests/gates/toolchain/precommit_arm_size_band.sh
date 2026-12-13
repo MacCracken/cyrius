@@ -17,10 +17,12 @@
 # size under test) and, where a row names one, a fabricated x86_64 build/cycc, both staged in that
 # repo. Nothing in the tree or its .git is touched — the installed .git/hooks/pre-commit is a shared
 # copy that only install.sh / check.sh reinstall.
-#   row 1   ARM 2,042,184 B vs x86 1,582,088 B (6.6.17, un-folded, 1.29x) — REFUSED, names 1.10x
+#   row 1   ARM 2,042,184 B vs x86 1,582,088 B (6.6.17, un-folded, 1.29x) — REFUSED, names 1.25x (1.10x until 6.7.20)
 #   row 2   ARM 1,323,072 B vs x86 1,582,088 B (6.6.18, folded)          — accepted (anti-vacuous)
 #   row 2b  ARM 2,016,960 B vs x86 2,168,800 B (6.7.11, folded)          — accepted (the fixed 2M refused it)
-#   row 2c  ARM 2,500,000 B vs x86 2,168,800 B (1.15x)                   — REFUSED
+#   row 2c  ARM 2,820,000 B vs x86 2,168,800 B (1.30x)                   — REFUSED (1.15x until 6.7.20)
+#   row 2g  ARM 2,509,504 B vs x86 2,227,808 B (6.7.20 wave 1, 1.126x)   — accepted (the 1.10x ceiling refused it:
+#           x86-only codegen work shrank x86 cycc 24.8 %, the ARM build 22 %; the ceiling is 1.25x since)
 #   row 2d  ARM 4,100,000 B vs x86 3,900,000 B (1.05x, over 4M)          — REFUSED (the absolute ceiling)
 #   row 2f  ARM 3,084,584 B vs x86 2,822,280 B (6.7.16 wave 4, 1.093x)   — accepted (the 3M ceiling refused it)
 #   row 2e  ARM 2,042,184 B, no build/cycc in the index                  — REFUSED (the fixed-2M fallback)
@@ -74,8 +76,9 @@ _row() {
 [ "$(_row 1323072 '\267' 1582088)" = 0 ] || fail "row 2: a folded 1,323,072 B aarch64 build beside a 1,582,088 B x86 cycc is refused — the hook (or this harness) is broken: $(cat "$T/out")"
 [ "$(_row 2016960 '\267' 2168800)" = 0 ] || fail "row 2b: the 6.7.11 folded 2,016,960 B aarch64 build beside a 2,168,800 B x86 cycc is refused — a fixed ceiling is back: $(cat "$T/out")"
 [ "$(_row 2042184 '\267' 1582088)" != 0 ] || fail "row 1: the 6.6.17 UN-folded 2,042,184 B aarch64 build (1.29x x86) is accepted — the relative ceiling is gone"
-grep -q 'over 1.10x build/cycc' "$T/out" || fail "row 1: the refusal does not name the 1.10x ceiling: $(cat "$T/out")"
-[ "$(_row 2500000 '\267' 2168800)" != 0 ] || fail "row 2c: a 2,500,000 B aarch64 build (1.15x x86) is accepted — the relative ceiling is gone"
+grep -q 'over 1.25x build/cycc' "$T/out" || fail "row 1: the refusal does not name the 1.25x ceiling: $(cat "$T/out")"
+[ "$(_row 2820000 '\267' 2168800)" != 0 ] || fail "row 2c: a 2,820,000 B aarch64 build (1.30x x86) is accepted — the relative ceiling is gone"
+[ "$(_row 2509504 '\267' 2227808)" = 0 ] || fail "row 2g: the 6.7.20 wave-1 2,509,504 B aarch64 build beside a 2,227,808 B x86 cycc (1.126x) is refused — the ceiling is back under a folded build: $(cat "$T/out")"
 [ "$(_row 4100000 '\267' 3900000)" != 0 ] || fail "row 2d: a 4,100,000 B aarch64 build is accepted — the absolute 4M ceiling is gone"
 [ "$(_row 3084584 '\267' 2822280)" = 0 ] || fail "row 2f: the 6.7.16 wave-4 3,084,584 B aarch64 build beside a 2,822,280 B x86 cycc is refused — the ceiling is back under the compiler: $(cat "$T/out")"
 [ "$(_row 2042184 '\267' 0)" != 0 ] || fail "row 2e: a 2,042,184 B aarch64 build with no build/cycc in the index is accepted — the fixed-2M fallback is gone"
@@ -109,4 +112,4 @@ grep -q 'build/cycc is not an ELF' "$T/out" || fail "row 5: the refusal does not
 r=$(_index_row good bad); [ "$r" = 0 ] || fail "row 6: a GOOD staged build/cycc is refused because the working copy is bad — the hook judges the working tree: $(cat "$T/out")"
 r=$(_index_row bad gone); _refused "$r" || fail "row 7: a staged MZ blob commits when the working-tree build/cycc is deleted — a staged artifact is skipped unjudged"
 
-echo "PASS precommit_arm_size_band (build/cycc-native-aarch64: folded 1,323,072 B / 1,582,088 and 2,016,960 B / 2,168,800 and 3,084,584 B / 2,822,280 accepted; the un-folded 1.29x, 1.15x, over 4M, 2.04M with no build/cycc, 600,000 B and an x86_64 e_machine refused — at most 1.10x build/cycc under 700K–4M; build/cycc judged from the INDEX: staged-bad refused with the working copy good or deleted, staged-good accepted with it bad)"
+echo "PASS precommit_arm_size_band (build/cycc-native-aarch64: folded 1,323,072 B / 1,582,088 and 2,016,960 B / 2,168,800, 3,084,584 B / 2,822,280 and 2,509,504 B / 2,227,808 accepted; the un-folded 1.29x, 1.30x, over 4M, 2.04M with no build/cycc, 600,000 B and an x86_64 e_machine refused — at most 1.25x build/cycc under 700K–4M; build/cycc judged from the INDEX: staged-bad refused with the working copy good or deleted, staged-good accepted with it bad)"
