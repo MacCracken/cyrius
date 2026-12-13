@@ -13,7 +13,9 @@
 # process, a wait on a pid that is not a child (-ECHILD), chdir("."), a chown and an exec of a
 # path that does not exist (-ENOENT), a working pipe and socketpair. sys_fork is pinned off
 # Windows by the fork_* rows. agnos is outside this file (its sys_waitpid takes one argument).
-# CHANGELOG [6.7.20]
+# On cx the guest contract serves getppid / kill / wait4 from the host and declines chdir,
+# fchownat, execve, pipe and socketpair with -38 (cxvm has no route for them); that group pins
+# the premise. CHANGELOG [6.7.20]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
@@ -48,6 +50,18 @@ test_group("off Windows the same wrappers are the real calls");
 assert_gt(sys_getppid(), 0, "sys_getppid is the parent's pid");
 assert_eq(sys_kill(sys_getpid(), 0), 0, "sys_kill(self, 0) finds this process");
 assert_eq(sys_waitpid(sys_getpid(), &st, WNOHANG), 0 - 10, "sys_waitpid on a pid that is not a child is -ECHILD");
+#ifdef CYRIUS_TARGET_CX
+test_group("cx: chdir, fchownat, execve, pipe and socketpair are not served (-38)");
+println("SKIP: cx - the five decline with -ENOSYS in the guest contract; their real-call rows are native");
+assert_eq(sys_chdir("."), 0 - 38, "cx: sys_chdir declines");
+assert_eq(sys_fchownat(AT_FDCWD, "/cyrius_no_such_path_6720_d17", 0 - 1, 0 - 1, 0), 0 - 38,
+  "cx: sys_fchownat declines");
+assert_eq(sys_execve("/cyrius_no_such_path_6720_d17", 0, 0), 0 - 38, "cx: sys_execve declines");
+assert_eq(sys_pipe(&fds), 0 - 38, "cx: sys_pipe declines");
+assert_eq(sys_socketpair(1, 1, 0, &fds), 0 - 38, "cx: sys_socketpair declines");
+assert_eq(load64(&fds), 0 - 1, "cx: the fd pair is left as it was");
+#endif
+#ifndef CYRIUS_TARGET_CX
 assert_eq(sys_chdir("."), 0, "sys_chdir(\".\") succeeds");
 assert_eq(sys_fchownat(AT_FDCWD, "/cyrius_no_such_path_6720_d17", 0 - 1, 0 - 1, 0), 0 - 2,
   "sys_fchownat of an absent path is -ENOENT");
@@ -66,6 +80,7 @@ store64(&fds + 8, 0 - 1);
 assert_eq(sys_socketpair(1, 1, 0, &fds), 0, "sys_socketpair(AF_UNIX, SOCK_STREAM) makes a pair");
 assert_eq(sys_close(load32(&fds)), 0, "its first socket closes");
 assert_eq(sys_close(load32(&fds + 4)), 0, "its second socket closes");
+#endif
 #endif
 #endif
 
