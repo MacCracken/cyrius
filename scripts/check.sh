@@ -2868,6 +2868,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/coverage_exec_cli.sh"
 # all nine executables it runs come from its private run dir, planted build/ stubs and a
 # ~/.cyrius/bin copy are ignored, and a tool that does not compile is a FAIL naming it.
 _chk_gate "$ROOT/tests/gates/toolchain/check_driver_builds_its_tools.sh"
+# 6.7.20 (cbt-ship-cli-dce) — the x86_64 Linux CLI ships DCE-compacted from every builder (install.sh
+# `_tool_cc`, release.yml, both cyriusly setups, the check driver; pulsar is cbt_self_builds_scrub_env
+# P3), and every verb runs in the compacted bytes as in the plain ones.
+_chk_gate "$ROOT/tests/gates/toolchain/cli_ships_dce.sh"
 
 # 6.6.16 (G1) — every gate runs from `/`: the --run-gate supervisor chdirs there before it
 # starts a gate and refuses a relative script path, so a gate that does not cd to the root it

@@ -295,9 +295,14 @@ fn cmd_pulsar(): i64 {
         }
         ti = ti + 1;
     }
-    # Build cyrius tool from cbt/
+    # Build cyrius tool from cbt/ — DCE-compacted, as install.sh's `_tool_cc` builds the x86_64
+    # Linux CLI (pulsar runs on no other host): `_cfg_dce_inject` hands this one compile
+    # CYRIUS_DCE=1 (the self-build environment above drops an inherited one). CHANGELOG [6.7.20]
     if (file_exists("cbt/cyrius.cyr") == 1) {
+        var dce_was = _cfg_dce_inject;
+        _cfg_dce_inject = 1;
         compile("cbt/cyrius.cyr", "build/cyrius");
+        _cfg_dce_inject = dce_was;
     }
 
     # Step 4: install — v6.6.4: through `scripts/install.sh --refresh-only`, ONE writer.

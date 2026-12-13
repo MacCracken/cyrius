@@ -449,6 +449,21 @@ case "$OS" in
     *) err "unsupported OS: $OS (Cyrius targets Linux, macOS, and Windows)" ;;
 esac
 
+# 6.7.20 — `_tool_cc <bin>`: ./build/cycc, stdin to stdout, as <bin> ships. The x86_64 Linux CLI is
+# built with CYRIUS_DCE=1: compaction drops the ~320 stdlib fns it never reaches (544,616 B against
+# 597,864 B at 6.7.20). Only there — every other target's compiler declines compaction (it would
+# NOP-fill them, the same size), so those CLIs and every other bin build as before. Both builders
+# below (`_rebuild_stale` for --refresh-only, `_build_tool` for a source install) go through it;
+# release.yml, `cyrius pulsar`, cyriusly's setup and the check driver build the CLI the same way.
+# Gate: tests/gates/toolchain/cli_ships_dce.sh. CHANGELOG [6.7.20]
+_tool_cc() {
+    if [ "$1" = cyrius ] && [ "$ARCH" = x86_64 ] && [ "$OS_SUFFIX" = linux ]; then
+        CYRIUS_DCE=1 ./build/cycc
+    else
+        ./build/cycc
+    fi
+}
+
 # ── --refresh-only fast path (v5.4.18) ──
 # Skips the Installer banner, version resolve, tarball fetch, and source
 # bootstrap. Just re-copies the current repo's build/ + lib/ + scripts
@@ -540,7 +555,7 @@ if [ "$REFRESH_ONLY" -eq 1 ]; then
         [ -x "build/cycc" ] || err "build/cycc missing — cannot rebuild $target from $source; refusing to install a stale build/$target"
         local err_log
         err_log=$(mktemp) && [ -f "$err_log" ] || { echo "error: mktemp failed (TMPDIR=${TMPDIR:-/tmp})" >&2; exit 1; }
-        if cat "$source" | ./build/cycc > "build/$target" 2>"$err_log"; then
+        if cat "$source" | _tool_cc "$target" > "build/$target" 2>"$err_log"; then
             chmod +x "build/$target"
             info "rebuilt $target from $source"
             if [ -s "$err_log" ]; then
@@ -1113,7 +1128,7 @@ if [ "$installed" -eq 0 ]; then
         local source="$2"
         local err_log
         err_log=$(mktemp) && [ -f "$err_log" ] || { echo "error: mktemp failed (TMPDIR=${TMPDIR:-/tmp})" >&2; exit 1; }
-        if cat "$source" | ./build/cycc > "./build/$target" 2>"$err_log"; then
+        if cat "$source" | _tool_cc "$target" > "./build/$target" 2>"$err_log"; then
             chmod +x "./build/$target"
             if [ -s "$err_log" ]; then sed 's/^/    /' "$err_log" >&2; fi
             rm -f "$err_log"

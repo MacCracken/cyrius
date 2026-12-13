@@ -65,6 +65,7 @@
 #   M11 `_env_mode_switch` without CYRIUS_DCE / CYRIUS_PIE                     RED 14: P1-P4 (x6),
 #                                                                             C1, C3, S1, S3, W1, W3,
 #                                                                             W5, W7
+#   M12 pulsar's CLI compile without `_cfg_dce_inject = 1` (cbt-ship-cli-dce) RED 1: P3 (the CLI)
 set -u
 G=cbt_self_builds_scrub_env
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -137,7 +138,10 @@ check "P1 the src/main.cyr stages read every switch unset" "$UNSET" "$(logged "$
 check "P2 the aarch64 cross build" "$UNSET" "$(logged "$T/p.log" aarch64)"
 check "P2 the native-aarch64 build (run by the cross it just built)" "$UNSET" "$(logged "$T/p.log" native)"
 check "P3 a tool through compile() (programs/cyrfmt.cyr)" "$UNSET" "$(logged "$T/p.log" cyrfmt)"
-check "P3 the CLI through compile() (cbt/cyrius.cyr)" "$UNSET" "$(logged "$T/p.log" cli)"
+# 6.7.20: the CLI is the one compile pulsar hands CYRIUS_DCE=1 — it ships DCE-compacted (install.sh's
+# `_tool_cc`) — and only that one; the inherited =1 is dropped from every other build above.
+check "P3 the CLI through compile() (cbt/cyrius.cyr): CYRIUS_DCE=1, every other switch unset" \
+    "POISON=unset BOUNDS=unset COVERAGE=unset COVFILE=unset DCE=1 PIE=unset" "$(logged "$T/p.log" cli)"
 check "P4 the install step" "$UNSET" "$(logged "$T/p.log" install)"
 ino1=$(ls -i "$P/build/cycc" | awk '{print $1}')
 [ "$ino1" != "$ino0" ] && ino1=replaced

@@ -352,7 +352,15 @@ fn _tool_build(name): i64 {
     }
     var out = _cat2(_cat2(_tool_bin_dir(), "/"), name);
     var rc = 0 - 1;
-    if (file_exists(CC_PATH) == 1) { rc = _self_host_pipe(_root_path(src), CC_PATH, out); }
+    # 6.7.20: the CLI is built as it ships on this (x86_64 Linux) host, DCE-compacted
+    # (scripts/install.sh `_tool_cc`), so the rows that run it run the shipped bytes. CHANGELOG [6.7.20]
+    var envp = 0;
+    if (streq(name, "cyrius") == 1) {
+        envp = alloc(16);
+        store64(envp, "CYRIUS_DCE=1");
+        store64(envp + 8, 0);
+    }
+    if (file_exists(CC_PATH) == 1) { rc = _self_host_pipe_envp(_root_path(src), CC_PATH, out, envp); }
     if (rc != 0) {
         _check(_cat2(_cat2(_cat2("the check driver builds ", name), " from "), src), 1);
         return 0;

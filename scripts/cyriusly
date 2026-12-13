@@ -207,7 +207,11 @@ case "${1:-help}" in
             [ "$tool" = "cycc" ] && continue
             [ -x "build/$tool" ] && continue
             if [ "$tool" = "cyrius" ] && [ -f "cbt/cyrius.cyr" ]; then
-                cat "cbt/cyrius.cyr" | ./build/cycc > "build/$tool" && \
+                # 6.7.20: the x86_64 Linux CLI ships DCE-compacted, as install.sh's `_tool_cc`
+                # builds it (empty CYRIUS_DCE is off: every other host's CLI builds as before).
+                _dce=""
+                if [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ]; then _dce=1; fi
+                cat "cbt/cyrius.cyr" | CYRIUS_DCE="$_dce" ./build/cycc > "build/$tool" && \
                     chmod +x "build/$tool" && _built=$((_built + 1))
             elif [ -f "programs/${tool}.cyr" ]; then
                 cat "programs/${tool}.cyr" | ./build/cycc > "build/$tool" && \
