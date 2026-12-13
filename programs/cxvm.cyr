@@ -25,11 +25,15 @@
 #   Windows also as Windows resolves it (`C:/PROC`, `\proc`, `/x/../proc`, `\\?\C:\proc` …) — answers
 #   -ENOENT without reaching the host (6.7.20's D16; until then a guest opened /proc/self/environ, so a
 #   Mac's and a Windows host's guest saw no environment, and cass's read a planted
-#   C:\proc\self\environ — _cx_hostpath, _cx_win_names_proc). A served call answers in the .cyx
-#   ABI's terms, x86_64 Linux's, on every host: a Darwin host's errno is mapped back (6.7.16; a guest on
-#   a Mac read Darwin's ELOOP -62 where Linux says -40 — _cx_errno_linux), and kill's signal goes to
-#   the host as the host's number (6.7.16; a guest's SIGUSR1 10 delivered Darwin's SIGBUS —
-#   _cx_sig_host), and F_GETFL's word is x86_64 Linux's, O_LARGEFILE included (6.7.16's D29 —
+#   C:\proc\self\environ — _cx_hostpath, _cx_win_names_root). On a Windows host every other Linux
+#   system root a guest's stdlib opens is refused the same way, read both ways — /bin /dev /etc /lib
+#   /lib64 /run /sbin /sys /tmp /usr (6.7.20's a11, CYRIUS-2026-0055: each is `<drive>:\<root>`
+#   there, which any local user can create; cass's guest read a planted C:\etc\passwd as its passwd
+#   and a planted C:\dev\urandom, and made its capture file in a planted C:\tmp). A served call
+#   answers in the .cyx ABI's terms, x86_64 Linux's, on every host: a Darwin host's errno is mapped
+#   back (6.7.16; a guest on a Mac read Darwin's ELOOP -62 where Linux says -40 — _cx_errno_linux), and
+#   kill's signal goes to the host as the host's number (6.7.16; a guest's SIGUSR1 10 delivered
+#   Darwin's SIGBUS — _cx_sig_host), and F_GETFL's word is x86_64 Linux's, O_LARGEFILE included (6.7.16's D29 —
 #   _cx_largefile). Every other number answers -ENOSYS
 #   (-38) without reaching the host (6.7.14, D55): a guest address never goes to the host.
 #   What cxvm DOES guarantee since 6.6.12 (the cxvm host-memory bug): a guest cannot reach the HOST's memory
@@ -377,45 +381,97 @@ fn _cx_u8_into(w, n, dst, cap): i64 {
 # never opens a /proc path off Linux. A Mac has no /proc, and a Windows host resolves `/proc/...` to
 # `\proc\...` on the current drive, a directory any local user can create: until 6.7.20 a guest's
 # open of /proc/self/environ there read whatever was planted (an older .cyx still opens it). A Linux
-# host's /proc is its kernel's, so there the path goes to the host as before. symlink's target is
-# text the call stores, not a path it resolves, so it takes `_cx_syspath` alone. CHANGELOG [6.7.20]
+# host's /proc is its kernel's, so there the path goes to the host as before. A Windows host refuses
+# every Linux system root the same way (`_cx_names_root`, `_cx_win_names_root` — 6.7.20's a11).
+# symlink's target is text the call stores, not a path it resolves, so it takes `_cx_syspath` alone.
+# CHANGELOG [6.7.20]
 fn _cx_hostpath(a, out): i64 {
     var r = _cx_syspath(a, out);
     if (r != 0) { return r; }
     #ifndef CYRIUS_TARGET_LINUX
+    #ifndef CYRIUS_TARGET_WIN
     if (_cx_names_proc(load64(out)) == 1) { return 0 - 2; }
     #endif
+    #endif
     #ifdef CYRIUS_TARGET_WIN
-    if (_cx_win_names_proc(load64(out)) == 1) { return 0 - 2; }
+    if (_cx_names_root(load64(out)) == 1) { return 0 - 2; }
+    if (_cx_win_names_root(load64(out)) == 1) { return 0 - 2; }
     #endif
     return 0;
 }
 
 #ifdef CYRIUS_TARGET_WIN
-# ── /proc as a Windows host resolves it (6.7.20's D16) ──────────────────────────────────────────
+# ── The Linux system roots on a Windows host (6.7.20's D16 for /proc, a11 for the rest) ─────────
+# A guest is x86_64-Linux code, so its stdlib opens Linux's system paths: /etc/passwd, /etc/group and
+# /etc/shadow (lib/pwd.cyr, grp.cyr, shadow.cyr), /etc/hosts, /etc/resolv.conf and /dev/urandom
+# (lib/net.cyr), /dev/null and /tmp (lib/process.cyr, lib/regression.cyr's capture file), /proc and
+# /usr/lib, /lib, /lib64 (lib/dynlib.cyr, lib/fdlopen.cyr), /bin/sh (lib/process.cyr's exec_cmd),
+# /sbin, /sys and /run (the folds). A Windows host roots each on the current drive, where any local
+# user can create the directory (cass: BUILTIN\Users holds AD on C:\) and fill it — a planted
+# C:\etc\passwd became a guest's passwd, a planted C:\dev\urandom its random bytes. So each root is
+# refused there (-ENOENT, as for /proc), never mapped: 6.7.20's a11, CYRIUS-2026-0055.
 # Windows does not read a guest path as Linux does: `\` separates too, names match in any case, `..`
 # collapses lexically through any component (one that does not exist included), a component's
-# trailing `.` goes, and `C:/`, `\\?\`, `\\.\` and `\??\` prefixes are taken. So `/PROC/self/environ`,
-# `/proc\self\environ`, `\proc\…`, `/x/../proc/…`, `/proc./…`, `C:/proc/…` and `//?/C:/proc/…` each
-# reach `<drive>:\proc\…`, which any local user can create (cass: BUILTIN\Users holds AD on C:\),
-# and the Linux reading (`_cx_names_proc`) passes every one. On a Windows host a path is refused
-# when EITHER reading names /proc — Linux's, the guest's own meaning (`//proc/…` is a UNC server
+# trailing `.` goes, and `C:/`, `\\?\`, `\\.\` and `\??\` prefixes are taken. So `/ETC/passwd`,
+# `/etc\passwd`, `\etc\…`, `/x/../etc/…`, `/etc./…`, `C:/etc/…` and `//?/C:/etc/…` each reach
+# `<drive>:\etc\…`, and the Linux reading (`_cx_names_root`) passes every one. A path is refused
+# when EITHER reading names a root — Linux's, the guest's own meaning (`//etc/…` is a UNC server
 # there), and this one, the host's. CHANGELOG [6.7.20]
 var _cx_wpa = 0;        # 32,768 UTF-16 units each: a guest path, and GetFullPathNameW's form of it
 var _cx_wpb = 0;
 var _cx_wgfpn = 0;      # GetFullPathNameW, resolved once
 
-# 1 when the guest path `p` names /proc as Windows resolves it: GetFullPathNameW's form (it maps `/`
+# The roots, lower case, space-separated: each first component of a system path the stdlib a guest
+# compiles opens, stats or runs (the list above).
+var _cx_sysroots = "bin dev etc lib lib64 proc run sbin sys tmp usr";
+
+# 1 when the NUL-terminated path `p` names a root or a path under one, read as Linux reads it:
+# absolute, its first component one of `_cx_sysroots` exactly, past any run of `/` and any `.` or
+# `..` component at the root (which stay at the root) — `_cx_names_proc`'s walk, for every root.
+fn _cx_names_root(p): i64 {
+    if (p == 0) { return 0; }
+    if (load8(p) != 47) { return 0; }
+    var i = 1;
+    var more = 1;
+    while (more == 1) {
+        while (load8(p + i) == 47) { i = i + 1; }
+        more = 0;
+        if (load8(p + i) == 46) {
+            var j = i + 1;
+            if (load8(p + j) == 46) { j = j + 1; }
+            var c = load8(p + j);
+            if (c == 47 || c == 0) { i = j; more = 1; }
+        }
+    }
+    return _cx_lroot_at(p, i);
+}
+
+# 1 when the bytes of `p` at `i` are one of `_cx_sysroots`, case and all, then `/` or the end.
+fn _cx_lroot_at(p, i): i64 {
+    var t = _cx_sysroots;
+    while (load8(t) != 0) {
+        var k = 0;
+        while (load8(t + k) > 32 && load8(p + i + k) == load8(t + k)) { k = k + 1; }
+        var c = load8(p + i + k);
+        if (load8(t + k) <= 32 && (c == 47 || c == 0)) { return 1; }
+        while (load8(t) > 32) { t = t + 1; }
+        while (load8(t) == 32) { t = t + 1; }
+    }
+    return 0;
+}
+
+# 1 when the guest path `p` names a root as Windows resolves it: GetFullPathNameW's form (it maps `/`
 # to `\`, collapses `.` and `..`, drops a component's trailing dot and the path's trailing dots and
-# spaces, and resolves `C:proc` and a relative path against the working directories), less a `\\?\`
-# or `\\.\` prefix (a verbatim path is collapsed again as the drive or share path it names), has
-# `proc`, in any case, as the first component under its root — a drive's `X:\` or a share's
+# spaces, and resolves `C:etc` and a relative path against the working directories), less a `\\?\`
+# or `\\.\` prefix (a verbatim path is collapsed again as the drive or share path it names), has a
+# root, in any case, as the first component under its root — a drive's `X:\` or a share's
 # `\\server\share\` (`\\localhost\C$\` is C:\). A path in another device namespace
 # (`\\?\Volume{…}\`, `\\?\GLOBALROOT\…`, or what `..` leaves of one) can name a drive's root at a
-# depth this does not resolve, so there any `proc` component counts. `\??\` is the NT namespace
-# CreateFileW takes verbatim, read as `\\?\`. A path that cannot be resolved (empty, longer than
-# Windows takes) answers 1: no host call could take it either. Not for null: `_cx_hostpath` keeps it.
-fn _cx_win_names_proc(p): i64 {
+# depth this does not resolve, so there any component that is a root counts. `\??\` is the NT
+# namespace CreateFileW takes verbatim, read as `\\?\`. A path that cannot be resolved (empty, longer
+# than Windows takes) answers 1: no host call could take it either. Not for null: `_cx_hostpath`
+# keeps it.
+fn _cx_win_names_root(p): i64 {
     if (p == 0) { return 0; }
     if (_cx_wpa == 0) { _cx_wpa = alloc(65536); }
     if (_cx_wpb == 0) { _cx_wpb = alloc(65536); }
@@ -443,19 +499,19 @@ fn _cx_win_names_proc(p): i64 {
             _win_wput(w, 12, 92);                    # `\\?\UNC\srv\…` -> `\\srv\…`
             if (_cx_wfull(w + 12, _cx_wpa) == 0) { return 1; }
             w = _cx_wpa;
-        } else { return _cx_wany_proc(w + 8); }
+        } else { return _cx_wany_root(w + 8); }
     }
     if (_cx_wdrive(w) == 1) {
         if (_win_wget(w, 2) != 92) { return 0; }
-        return _cx_wproc_at(w, 3);
+        return _cx_wroot_at(w, 3);
     }
-    if (_cx_wdevice(w) == 1) { return _cx_wany_proc(w + 8); }
+    if (_cx_wdevice(w) == 1) { return _cx_wany_root(w + 8); }
     if (_win_wget(w, 0) == 92 && _win_wget(w, 1) == 92) {
         var r = _cx_wshare_rest(w);
         if (r < 0) { return 0; }
-        return _cx_wproc_at(w, r);
+        return _cx_wroot_at(w, r);
     }
-    return _cx_wany_proc(w);
+    return _cx_wany_root(w);
 }
 
 # GetFullPathNameW(`src`, 32768, `dst`, NULL): its length in units, or 0 when it failed or did not fit.
@@ -507,22 +563,35 @@ fn _cx_wshare_rest(w): i64 {
     return i;
 }
 
-# 1 when the component at unit `i` of `w` is `proc` in any case: its four units, then `\`, the end
-# or `:` (a stream of the directory — `proc::$INDEX_ALLOCATION` is the directory itself).
-fn _cx_wproc_at(w, i): i64 {
-    if ((_win_wget(w, i) | 32) != 112 || (_win_wget(w, i + 1) | 32) != 114) { return 0; }
-    if ((_win_wget(w, i + 2) | 32) != 111 || (_win_wget(w, i + 3) | 32) != 99) { return 0; }
-    var t = _win_wget(w, i + 4);
-    if (t == 92 || t == 0 || t == 58) { return 1; }
+# 1 when the component at unit `i` of `w` is one of `_cx_sysroots`, its letters in any case — ASCII
+# only, as NTFS folds them (on cass `ſys`, U+017F, and `bın`, U+0131, name no `sys` / `bin`) — then
+# `\`, the end or `:` (a stream of the directory: `etc::$INDEX_ALLOCATION` is the directory itself).
+fn _cx_wroot_at(w, i): i64 {
+    var t = _cx_sysroots;
+    while (load8(t) != 0) {
+        var k = 0;
+        var m = 1;
+        while (m == 1 && load8(t + k) > 32) {
+            var u = _win_wget(w, i + k);
+            if (load8(t + k) >= 97) { u = u | 32; }       # a letter: either case; a digit: exact
+            if (u == load8(t + k)) { k = k + 1; } else { m = 0; }
+        }
+        if (m == 1) {
+            var c = _win_wget(w, i + k);
+            if (c == 92 || c == 0 || c == 58) { return 1; }
+        }
+        while (load8(t) > 32) { t = t + 1; }
+        while (load8(t) == 32) { t = t + 1; }
+    }
     return 0;
 }
 
-# 1 when any `\`-separated component of `w` is `proc` (`_cx_wproc_at`).
-fn _cx_wany_proc(w): i64 {
+# 1 when any `\`-separated component of `w` is a root (`_cx_wroot_at`).
+fn _cx_wany_root(w): i64 {
     var i = 0;
     var at = 1;
     while (_win_wget(w, i) != 0) {
-        if (at == 1 && _cx_wproc_at(w, i) == 1) { return 1; }
+        if (at == 1 && _cx_wroot_at(w, i) == 1) { return 1; }
         at = 0;
         if (_win_wget(w, i) == 92) { at = 1; }
         i = i + 1;
@@ -537,8 +606,8 @@ fn _cx_wany_proc(w): i64 {
 # here. A Mac's own reading differs (names match in any case on its default volume, `..` follows the
 # directory it names), but a spelling this passes there (`/PROC`, `/Users/../proc`) finds no /proc:
 # the root is the read-only system volume (ecb: `mkdir /x` answers EROFS), where a name is added
-# only through an administrator's synthetic.conf. A Windows host is also read as it resolves a path
-# (`_cx_win_names_proc`).
+# only through an administrator's synthetic.conf. A Mac host is the one that calls this: a Windows
+# host reads every system root both ways (`_cx_names_root`, `_cx_win_names_root`).
 fn _cx_names_proc(p): i64 {
     if (p == 0) { return 0; }
     if (load8(p) != 47) { return 0; }
@@ -1548,8 +1617,9 @@ fn cx_run(code, code_len): i64 {
             # hit is stat + access X_OK). A Windows host serves no stat, so there it still finds
             # nothing. CHANGELOG [6.7.20]
             # Each path a call resolves goes through _cx_hostpath, which off Linux answers a path
-            # naming /proc -ENOENT without reaching the host (6.7.20's D16); symlink's target (s2) is
-            # text it stores, so it takes _cx_syspath alone. CHANGELOG [6.7.20]
+            # naming /proc -ENOENT without reaching the host (6.7.20's D16), and on a Windows host a
+            # path naming any Linux system root (6.7.20's a11); symlink's target (s2) is text it
+            # stores, so it takes _cx_syspath alone. CHANGELOG [6.7.20]
             elif (sn == 83 || sn == 84 || sn == 87 || sn == 76 || sn == 21) {
                 sfault = _cx_hostpath(s2, &sx); s2 = load64(&sx);
             }

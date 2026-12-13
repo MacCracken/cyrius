@@ -21,7 +21,8 @@
 # also as Windows resolves it (`_cx_win_names_proc`: GetFullPathNameW's form, a `\\?\` / `\\.\` / `\??\`
 # prefix taken off, `proc` in any case first under a drive's or a share's root). A Windows host's
 # block is GetEnvironmentStringsW's less the entries with an empty name (`=C:=C:\dir`, each drive's
-# working directory).
+# working directory). 6.7.20's a11 widened the Windows rule to every Linux system root, /proc among
+# them (`_cx_names_root`, `_cx_win_names_root` — its rows are cx_guest_system_roots.sh's).
 #
 # ROWS
 #   E1  the filed repro, verbatim, on the x86_64 cxvm: exit 0
@@ -75,8 +76,8 @@
 #       6.7.19) -> RED 3: E6 (the repro exits 5: env_block 0 — the PE cxvm refuses the /proc path —
 #       while getenv still answers; `block none`) and E7 (`block none`); the Linux legs stay green,
 #       because a Linux host's /proc is its kernel's
-#   MU6 `_cx_hostpath` without `_cx_win_names_proc` (the Linux reading alone, as first committed —
-#       the 6.7.20 review's find) -> RED 2: E9 (mask 0x01bfff: every open but \\?\Z:\..\proc, which
+#   MU6 `_cx_hostpath` without `_cx_win_names_proc` (now `_cx_win_names_root`; the Linux reading alone,
+#       as first committed — the 6.7.20 review's find) -> RED 2: E9 (mask 0x01bfff: every open but \\?\Z:\..\proc, which
 #       wine answers -2 itself, OPENED the Linux /proc/self/environ through Z:, access of `/proc. `
 #       reached /proc, and stat of /PROC/self answered -38, the PE cxvm's missing stat, not the
 #       refusal) and E10 (mask 0x1f: all five spellings read the planted C:\proc\self\environ, the

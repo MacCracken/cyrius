@@ -29,6 +29,8 @@
 # (issues/2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md). Mutation ledger
 # (measured): getenv_environment dropped from CO_CXW → axis 3 red; CO_CXP dropped from _co_cxw_posix's
 # run → axis 3 red; the cass run without `set CYRIUS_TEST_ENV=1&&` → axis 3 red.
+# 6.7.20 (a11, CYRIUS-2026-0055) — cx_guest_system_roots in CO_CXW: a Windows host's cxvm refuses the Linux
+# system roots, a POSIX host's reaches its own. Mutation (measured): dropped from CO_CXW → axis 3 red.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -74,7 +76,7 @@ grep -q '^_co_cxw_posix() {$' "$CO" || fail "axis 3: $CO defines no _co_cxw_posi
 grep -q '^_co_cxw_cass() {$' "$CO" || fail "axis 3: $CO defines no _co_cxw_cass"
 _cxw=$(sed -n 's/^CO_CXW="\(.*\)"$/\1/p' "$CO" | head -1)
 for f in pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo \
-    getenv_environment env_block_matches_getenv; do
+    getenv_environment env_block_matches_getenv cx_guest_system_roots; do
     case " $_cxw " in *" $f "*) ;; *) fail "axis 3: CO_CXW ($_cxw) does not name $f" ;; esac
     [ -f "tests/tcyr/crossos/$f.tcyr" ] || fail "axis 3: CO_CXW names $f, which tests/tcyr/crossos/ lacks"
 done

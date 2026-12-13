@@ -291,7 +291,10 @@ CXS
 # and its PATH holds no absolute POSIX entry, so it is named there as not run. Every run sets
 # CYRIUS_TEST_ENV=1, as check.sh's suite runner does: a Windows host's variable is `Path`, which getenv
 # finds as Windows looks a name up but the block holds under that name. CHANGELOG [6.7.20]
-CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv"
+# 6.7.20 (a11, CYRIUS-2026-0055): cx_guest_system_roots runs on every host's cxvm — a Windows host's
+# refuses each Linux system root a guest's stdlib opens (cass's base cxvm read a planted C:\etc\passwd
+# as the guest's passwd), a POSIX host's reaches its own, and getrandom answers on all four.
+CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots"
 CO_CXP="path_which_rules"
 for _f in $CO_CXW $CO_CXP; do cat tests/tcyr/crossos/$_f.tcyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_cxw_$_f.cyx; done
 # _co_n_cx FILE — the assertion lines a cx build of FILE compiles (`#ifdef` / `#ifndef

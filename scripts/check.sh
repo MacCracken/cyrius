@@ -3091,6 +3091,12 @@ _chk_gate "$ROOT/tests/gates/codegen/cx_host_dispatch.sh"
 # read), and off Linux a guest path naming /proc never reaches the host: x86 / aarch64 (qemu) exact
 # against the native oracle, PE (wine) as Windows looks a name up. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/cx_guest_environment.sh"
+# 6.7.20 (a11, CYRIUS-2026-0055) — a Windows host's cxvm refuses every Linux system root a guest's stdlib
+# opens (bin dev etc lib lib64 proc run sbin sys tmp usr), read as Linux reads the path and as Windows
+# resolves it: on cass a planted C:\etc\passwd was the guest's passwd and a planted C:\dev\urandom its
+# random bytes. The x86 cxvm (the rule off) and a PE cxvm under wine, a C: plant among the rows.
+# Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/codegen/cx_guest_system_roots.sh"
 # 6.7.14 — cx alloc() bumps over the guest break cxvm serves (brk in guest space, the stack trapping
 # at the break) instead of a 128 KB static buffer written into every allocating .cyx: 3 MiB round
 # trip, the named exhaustion, zeroed reuse of stack memory, audit_walk_fifo past alloc. Mutation

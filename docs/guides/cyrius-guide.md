@@ -10408,6 +10408,18 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   (`docs/platform-status.md` has the rule). A `.cyx` built by the 6.7.20 `cycc_cx` needs a 6.7.20
   cxvm to see its environment: an older one has no such call, and `env_block` and `getenv` answer 0
   there.
+- A **cx** guest on a **Windows host** reaches no Linux system root (6.7.20's a11): cxvm answers a
+  path under `/bin`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/run`, `/sbin`, `/sys`, `/tmp` or
+  `/usr` -2 (`ENOENT`) there, read as Linux reads it and as Windows resolves it (`/ETC/…`, `\etc\…`,
+  `/x/../etc/…`, `C:/etc/…`, `\\?\C:\etc\…` alike). Windows roots a `/` path on the current drive,
+  where any local user can create `C:\etc` — until 6.7.20 a planted `C:\etc\passwd` was a guest's
+  passwd on cass. So on a Windows host a guest's `pwd_getpwnam` / `grp_getgrnam` find no database; its
+  `/dev/urandom` open is refused — its entropy is `getrandom`, which cxvm serves through ProcessPrng,
+  and lib/net.cyr's DNS id, which opens `/dev/urandom` only when `getrandom` fails, then fails the
+  lookup closed; and a file it would make under `/tmp` (lib/regression.cyr's capture file, with no
+  absolute `TMPDIR`) fails closed: the verb names the file and runs nothing. A relative path from a
+  working directory below the drive's root, and a root's name deeper in a path, reach the host as
+  before. A Linux or macOS host's guest reaches the host's own roots.
 
 Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value
