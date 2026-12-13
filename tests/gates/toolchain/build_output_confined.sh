@@ -21,8 +21,14 @@ W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $NAME: mktemp -d failed"; exit 1;
 trap 'rm -rf "$W"' EXIT
 FAIL=0
 fail() { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
-if [ -n "${CYRIUS_GATE_CLI:-}" ]; then cp "$CYRIUS_GATE_CLI" "$W/cyrius"; else
+if [ -n "${CYRIUS_GATE_CLI:-}" ]; then
+    [ -x "$CYRIUS_GATE_CLI" ] || { echo "FAIL: $NAME: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is not executable"; exit 1; }
+    # an EMPTY file "executes" (as an empty shell script, exit 0): named, not read as a CLI doing nothing
+    [ -s "$CYRIUS_GATE_CLI" ] || { echo "FAIL: $NAME: CYRIUS_GATE_CLI=$CYRIUS_GATE_CLI is EMPTY"; exit 1; }
+    cp "$CYRIUS_GATE_CLI" "$W/cyrius"
+else
     "$CC" < cbt/cyrius.cyr > "$W/cyrius" 2> "$W/build.err" || { echo "FAIL: $NAME: cbt/cyrius.cyr does not build"; exit 1; }
+    [ -s "$W/cyrius" ] || { echo "FAIL: $NAME: cbt/cyrius.cyr built an EMPTY binary"; exit 1; }
 fi
 chmod +x "$W/cyrius"
 mkdir -p "$W/home/bin"; cp "$CC" "$W/home/bin/cycc"
