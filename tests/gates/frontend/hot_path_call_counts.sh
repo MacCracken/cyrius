@@ -86,9 +86,15 @@
 #      a slot holding the offset asked for is the name (identifiers are interned), a differing masked word is not,
 #      and a matching one is the name when it is under 8 bytes (its NUL was compared). 2,000 locals in one fn
 #      (each `var` asks whether its name is taken): the parent 1,999,011 STREQ calls, the tree 9. Bound: under 10
-#      STREQ calls per local. ⚠ The walk itself is still O(locals) per lookup — this row bounds its constant, not
-#      its order; an index needs every write of a slot's name (25 sites, two inside `_PARSE_FN_DEF_IMPL`) to go
-#      through one setter. src/frontend/parse/fn/table.cyr.
+#      STREQ calls per local. src/frontend/parse/fn/table.cyr. (6.7.20: the walk is `_fl_walk`, the fallback; row L2.)
+#   L2 (6.7.20) FINDLOCAL reads one chain of an index of the slots' names (FNV-1a, `_lnx_*`, kept by SLNAME — every
+#      write of a slot's name goes through it), not every slot below GFLC: the walk was O(locals) per lookup, so N
+#      locals in one fn cost O(N^2) — each `var`'s duplicate check walks them all, each read of an old name walks
+#      past the newer ones. N struct-literal locals `local_value_K` (names sharing their first 8 bytes, so the walk
+#      paid a STREQ at every live slot) and a read of each: the parent 506,510 STREQ calls at 1,000, 2,013,010 at
+#      2,000 (3.97x; 4,000 typed locals 692 ms, 4,000 struct literals 474 ms); the tree 7,018 -> 14,178 (2.02x; 57 and
+#      57 ms). Bound: 2,000 under 3x the STREQ calls of 1,000, at least 23 FINDLOCAL calls per local; the program
+#      exits 152.
 #   G  a closure or generic instance parsed inside a fn snapshots the fn's n local slots (four tables) and puts
 #      them back after (`_cl_save_locals` / `_cl_restore_locals`, parse/expr/closure.cyr) with word loops, not an
 #      L64 and an S64 call per word: 100 struct instances of `id<T>` in a fn of 1,000 locals made 1,918,276 L64 +
@@ -167,6 +173,8 @@
 # S: the parent of its fix -> RED (398%); FINDSTRUCT scanning the table before its chain (same answer) -> RED (397%).
 # L: the parent of its fix -> RED (1,999,011 STREQ calls); FINDLOCAL's word test skipped (every non-identical slot
 # to STREQ, same answer) -> RED.
+# L2 (6.7.20): the parent of its fix -> RED (397%); FINDLOCAL taking the walk every time (`_fl_walk` first, the same
+# answers) -> RED (397%).
 # G: the parent of its fix -> RED (1,918,276 calls); `_cl_save_locals` copying through L64 / S64 again -> RED.
 # T: the parent of its fix -> RED (399%); `_tix_cands` handing back every impl below `_ti_n` (the walk's list, the
 # same answers) -> RED.
@@ -459,6 +467,26 @@ if run "$D/l.cyr"; then
     elif [ "$F" -lt 2000 ]; then echo "FAIL: $G [L]: only $F FINDLOCAL calls — the fixture no longer exercises the walk"; FAIL=1
     elif [ "$Q" -ge 20000 ]; then echo "FAIL: $G [L]: $Q STREQ calls for 2,000 locals (bound 20,000; 6.7.17 read 1,999,011)"; FAIL=1
     else echo "  ok [L] $Q STREQ calls for 2,000 locals ($F FINDLOCAL calls; bound 20,000)"; fi
+fi
+
+# ── L2: FINDLOCAL by its index ───────────────────────────────────────────────────────────────────────────────
+l2gen() {  # l2gen n > file: n struct-literal locals whose names share their first 8 bytes, each read once
+    awk -v n="$1" 'BEGIN { print "struct P { x: i64; y: i64; }"; print "fn main(): i64 {"; print "    var local_total = 0;"
+                           for (i = 0; i < n; i++) printf "    var local_value_%d = P { %d, 2 }; local_total = local_total + local_value_%d.x;\n", i, i, i
+                           print "    return local_total & 255;"; print "}"; print "syscall(60, main());" }'
+}
+l2gen 1000 > "$D/l21.cyr"; l2gen 2000 > "$D/l22.cyr"
+if run "$D/l21.cyr"; then
+    LQ1=$(count STREQ)
+    if run "$D/l22.cyr"; then
+        LQ2=$(count STREQ); LF=$(count FINDLOCAL)
+        chmod +x "$D/prog"; lrc=0; "$D/prog" || lrc=$?
+        if [ "$lrc" -ne 152 ]; then echo "FAIL: $G [L2]: the 2,000-local program exits $lrc, not 152"; FAIL=1
+        elif [ "$LF" -lt 46000 ]; then echo "FAIL: $G [L2]: only $LF FINDLOCAL calls at 2,000 locals — the fixture no longer takes the path"; FAIL=1
+        elif [ "$LQ1" -lt 1 ] || [ "$LQ2" -ge $((LQ1 * 3)) ]; then
+            echo "FAIL: $G [L2]: STREQ calls $LQ1 (1,000 locals) -> $LQ2 (2,000): $((LQ2 * 100 / (LQ1 + 1)))% (bound 300%)"; FAIL=1
+        else echo "  ok [L2] STREQ calls $LQ1 (1,000 locals) -> $LQ2 (2,000), $((LQ2 * 100 / LQ1))% (bound 300%; $LF FINDLOCAL calls)"; fi
+    fi
 fi
 
 # ── G: the local-slot snapshot around an instance ────────────────────────────────────────────────────────────
