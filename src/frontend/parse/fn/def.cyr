@@ -170,7 +170,7 @@ fn _tl_dep_arm(S, ti, msg): i64 {
 }
 
 # 6.7.20 — the end of a top-level `var` / `const` declaration: a `#deprecated` before it was its own (`_gdep_take`, the
-# const pre-scan's `_cst_lead`), so neither pass's pending pair may reach the next fn — the leak of
+# const pre-scan's `_cst_pend`), so neither pass's pending pair may reach the next fn — the leak of
 # issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md, in the declaration zone, after the first
 # statement and in pass 1's tail walk. CHANGELOG [6.7.20]
 fn _dep_decl_end(): i64 {
@@ -254,7 +254,7 @@ fn _attr_decl_kind(t): i64 {
 }
 # Report and drop every attribute armed at scope depth `d` or deeper, met by the item at token `fti` (`what` 0), the
 # end of its block (1), of an impl body (2) or of the file (3). `dep` 0 keeps a `#deprecated`: the top-level var /
-# const at `fti` takes it (`_gdep_take`, the const pre-scan's `_cst_lead`), and its end clears it (`_dep_decl_end`).
+# const at `fti` takes it (`_gdep_take`, the const pre-scan's `_cst_pend`), and its end clears it (`_dep_decl_end`).
 fn _attr_drop(S, fti, d, dep, what): i64 {
     if (_attr_n == 0) { return 0; }
     var s = 0;
@@ -2248,7 +2248,7 @@ fn _tl_scan2_def(S, t, objok): i64 {
         _attr_decl2(S, 0);   # 6.7.20 (D9): its `#deprecated` is its own, any other attribute no fn's
         if (_cst_is_top(S, GTI(S)) == 0) { _cst_stmt(S); _dep_decl_end(); return 1; }
         _cst_skip_decl(S);
-        _dep_decl_end();   # 6.7.20: its `#deprecated` is the const's (`_cst_lead`)
+        _dep_decl_end();   # 6.7.20: its `#deprecated` is the const's (`_cst_pend`)
         return 1;
     }
     if (t == 3) {   # 6.6.6: a `;` inside a closure body is not the end

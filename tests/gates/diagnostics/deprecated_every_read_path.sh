@@ -11,8 +11,9 @@
 # above a late declaration's next fn). A `const` the same.
 #
 # ⭐ THE FIX: a per-global message table (GVDEP / SVDEP, src/common/util.cyr); `_GVAR_VIS` (every global registration)
-# takes the pending pair at module scope (`_gdep_take`), the const pre-scan reads the attribute run before `const`
-# (`_cst_lead`, `pub` in either order); each declaration's end drops the pair (`_dep_decl_end`); the warning
+# takes the pending pair at module scope (`_gdep_take`), the const pre-scan carries the last `#deprecated ( STR )`
+# forward to the const as the passes carry it to a var (`_cst_pend`: over a statement, `#assert`, `mod`, a top-level
+# block; `pub` in either order, `_cst_lead_pub`); each declaration's end drops the pair (`_dep_decl_end`); the warning
 # (`_GDEP_WARN`, parse/fn/call.cyr) rides the `private` check (`_vis_check_var`) at the name nearest the cursor, a
 # write names its target (FINDVAR_AT), and the two constant folds that read a name without resolving it
 # (`_cf_gconst`, `_CF_ENUM`) warn as they fold.
@@ -44,7 +45,12 @@
 #   c. `_cf_gconst` without its warning                                 -> 6 red (`C * 2 + V + Q`: Q silent)
 #   d. `_CF_ENUM` without its warning                                   -> 6 red (`var b1: i64 = OLD_C;` silent)
 #   e. `_GVAR_VIS` without `_gdep_take`                                 -> 54 red (every var row, the filed repro)
-#   f. `_cst_record` records no `_cst_lead` message                      -> 54 red (every const row)
+#   f. `_cst_record` records no `_cst_pend` message                      -> 61 red (every const row)
+#   p. the const takes it only right after its `( STR )` (the 6.7.20     -> 19 red (transparent: over `#assert`, a
+#        backward read, before the review)                                  statement, `mod`, a block; `pub` first)
+#   q. `_cst_pend` inside a top-level `for ( .. )`'s parens               -> 6 red (the loop's `var` ended it)
+#   r. a `*fn( .. )` type taken for a fn definition                       -> 6 red (a block's `*fn` var ended it)
+#   s. a top-level block's fn does not end it                             -> 6 red (the const after it warned too)
 #   i / j. pass 1's / pass 2's zone `var` keeps its pending pair        -> 60 red each (the fn after it marked)
 #   g. the tail walk's `var` / `const` arm without `_dep_decl_end`      -> 12 red (early()'s forward calls warn)
 #   h / k. a late `var` / `const` statement keeps the pass-2 pair       -> 12 red each (the fn after it warns)
@@ -415,6 +421,44 @@ var tq = Q { b: 1, OLD_V: 4 };
 OLD_V = tq.OLD_V;   #W
 OLD_V = 2 + tq.OLD_V;   #W
 syscall(60, main() & 0);
+EOF
+
+cat > "$T/fx/transparent.cyr" <<'EOF'
+# The attribute over a transparent item before a CONST — `#assert`, `mod`, a statement, a loop's own `var`, a top-level
+# block with a var (a `*fn( .. )` one: a type, no fn), a `*fn` type in a statement — is the const's, as it is a var's (a3);
+# a top-level block's fn takes it first.
+var za: i64[ZC];   #W
+#deprecated("zone const over assert")
+#assert 1 == 1;
+const ZC = 2;
+#deprecated("zone var over assert")
+#assert 1 == 1;
+var ZV = 1;
+#deprecated("over mod")
+mod mm;
+const MC = 3;
+var s = 0;
+#deprecated("late const over a statement")
+s = s + 1;
+const LC = 4;
+#deprecated("late var over a statement")
+s = s + 1;
+var LV = 3;
+#deprecated("over a loop's var")
+for (var i = 0; i < 2; i = i + 1) { s = s + i; }
+const FC = 5;
+#deprecated("over a block's var")
+if (s > 0) { var bv: *fn(i64): i64 = 0; s = s + 1 + bv; }
+const BC = 6;
+#deprecated("over a fn pointer type")
+s = s + sizeof(*fn(i64): i64);
+const PC = 7;
+#deprecated("the block's fn")
+if (s > 0) { fn bf(): i64 { return 1; } }
+const NC = 8;
+fn main(): i64 { return ZC + ZV + MC + LC + LV + FC + BC + PC + NC + za[0]; }   #W8
+s = s + main();
+syscall(60, s & 0);
 EOF
 
 NFX=0

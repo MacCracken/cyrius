@@ -5698,8 +5698,10 @@ parameter default), above the declaration as well as below it. The code is uncha
 `--strict` does not make the warning an error: a deprecated var, const or fn stays usable under
 every flag. `pub` may stand before or after the attribute, one attribute before `var a, b = f();`
 covers both names, and a declaration after the first top-level statement takes it as one before
-it does. A parameter, local, field or method of the same name is not the global and does not
-warn. Through 6.7.19 the attribute skipped the declaration and marked the next fn: the global's
+it does. A statement, an `#assert`, a `mod` or a top-level block between the attribute and the
+declaration passes, for a `const` as for a `var` (`#deprecated("…")` / `#assert …;` / `const K`
+marks K). A parameter, local, field, method or struct literal label of the same name is not the
+global and does not warn. Through 6.7.19 the attribute skipped the declaration and marked the next fn: the global's
 readers heard nothing, and every call of that unrelated fn warned with the global's message.
 
 An attribute belongs to the **fn definition it precedes**, with any statements in between:

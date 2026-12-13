@@ -194,7 +194,7 @@ fn _GVAR_VIS(S, vi, decl_ti): i64 {
 # fn.md). Every global registration stamps here, so each name of the declaration takes it — pass 1's pair in the
 # declaration zone, pass 2's after the first statement (PARSE_PROG) — and the declaration's end drops it
 # (`_dep_decl_end`). Module scope only: a block's or a fn body's `var` is not a top-level declaration. A `const`'s is
-# read by the const pre-scan (`_cst_lead`). CHANGELOG [6.7.20]
+# read by the const pre-scan (`_cst_pend`). CHANGELOG [6.7.20]
 fn _gdep_take(S, vi): i64 {
     if (GINFN(S) != 0) { return 0; }
     if (_pp_depth > 1) { return 0; }
