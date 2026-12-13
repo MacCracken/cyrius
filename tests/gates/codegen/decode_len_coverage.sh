@@ -136,7 +136,7 @@ chmod +x "$T/probe_ref"; want=0; "$T/probe_ref" || want=$?
 # 100 % clean, the binary dispatches through a table (`jmp *%rax`) — and computes what an if-chain
 # does, default and CYRIUS_DCE=1 (the dead-code walks step over the tables too).
 # Mutation (6.7.20): the walks without the table step (`_dw_table_at` answering 0) -> RED ("the switch
-# probe k=1 has 1 undecodable and 0 desynced fn bodies").
+# probe k=0 has 1 undecodable and 0 desynced fn bodies"; which k first depends on the code's layout).
 OD=""
 for o in objdump llvm-objdump; do command -v "$o" > /dev/null 2>&1 && { OD=$o; break; }; done
 [ -n "$OD" ] || { echo "FAIL decode_len_coverage axis5: neither objdump nor llvm-objdump is installed"; exit 1; }

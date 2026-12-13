@@ -408,9 +408,11 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
     var n = 0;
     var p = lo;
     while (p < hi) {
-        var tl = _dw_table_at(p);   # 6.7.20: a switch table is data — stepped over, never decoded
-        if (tl < 0) { return 0 - 1; }
-        if (tl > 0) { p = p + tl; continue; }
+        if (_dw_ti < _dw_n) {   # 6.7.20: a switch table is data — stepped over, never decoded
+            var tl = _dw_table_at(p);
+            if (tl < 0) { return 0 - 1; }
+            if (tl > 0) { p = p + tl; continue; }
+        }
         var ilen = DECODE_LEN(base, p);
         if (ilen <= 0) { return 0 - 1; }
         var k = CLASSIFY_CF(base, p);
@@ -459,9 +461,11 @@ fn DECODE_WALK_OK(base, lo, hi): i64 {
     if (_dw_begin(lo, hi) < 0) { return 0; }
     var p = lo;
     while (p < hi) {
-        var tl = _dw_table_at(p);   # 6.7.20 (as RA_SCAN_LOOPS)
-        if (tl < 0) { return 0; }
-        if (tl > 0) { p = p + tl; continue; }
+        if (_dw_ti < _dw_n) {   # 6.7.20 (as RA_SCAN_LOOPS)
+            var tl = _dw_table_at(p);
+            if (tl < 0) { return 0; }
+            if (tl > 0) { p = p + tl; continue; }
+        }
         var ilen = DECODE_LEN(base, p);
         if (ilen <= 0) { return 0; }
         p = p + ilen;

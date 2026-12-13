@@ -242,9 +242,11 @@ fn _dce_span_walk(k): i64 {
     var st = 1;
     if (_dw_begin(p, hi) < 0) { st = 2; p = hi; }
     while (p < hi) {
-        var tl = _dw_table_at(p);   # 6.7.20: a switch table is data (x86/decode.cyr `_dw_begin`)
-        if (tl < 0) { st = 2; p = hi; continue; }
-        if (tl > 0) { p = p + tl; continue; }
+        if (_dw_ti < _dw_n) {   # 6.7.20: a switch table is data (x86/decode.cyr `_dw_begin`)
+            var tl = _dw_table_at(p);
+            if (tl < 0) { st = 2; p = hi; continue; }
+            if (tl > 0) { p = p + tl; continue; }
+        }
         var n = DECODE_LEN(_codebuf_base, p);
         var b = load8(_codebuf_base + p);
         if ((b & 0xF0) == 0x40) { b = load8(_codebuf_base + p + 1); }   # past a REX
