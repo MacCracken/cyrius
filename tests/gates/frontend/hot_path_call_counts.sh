@@ -79,9 +79,9 @@
 #   S  a struct name is looked up through FINDSTRUCT's name index (FNV-1a chains, parse/types/struct.cyr), not
 #      compared with every registered struct: N struct declarations and a fn of each (`p: *SK`, `p.a`) cost STREQ
 #      calls O(N^2) — the parent: 1,836,928 at 450 structs, 7,319,002 at 900 (3.98x). Bound: 900 structs under
-#      3x the STREQ calls of 450 (the tree: 17,753 -> 38,117, 2.14x); the 900-struct program exits 42. A count
-#      ratio, not a timing one: under the 1,024-struct cap the quadratic part hides under the linear work in wall
-#      time (44 -> 119 ms, 2.7x).
+#      3x the STREQ calls of 450 (the tree: 17,753 -> 38,117, 2.14x; 6.7.20, row K's interned test: 8,278 ->
+#      19,190, 2.31x); the 900-struct program exits 42. A count ratio, not a timing one: under the 1,024-struct
+#      cap the quadratic part hides under the linear work in wall time (44 -> 119 ms, 2.7x).
 #   L  FINDLOCAL's backward walk over a fn's local slots compares a masked first word, not a STREQ call per slot:
 #      a slot holding the offset asked for is the name (identifiers are interned), a differing masked word is not,
 #      and a matching one is the name when it is under 8 bytes (its NUL was compared). 2,000 locals in one fn
@@ -100,7 +100,8 @@
 #      of 200 (the tree: 2,000 -> 4,096, 2.05x); the 400-impl program exits 72.
 #   T2 the same programs: pass 1's re-read of a signature named a struct declared after it by scanning every struct
 #      slot from its own (`_psig_late_name`, parse/fn/def.cyr); FINDSTRUCT's index answers it. The parent: 87,211
-#      STREQ calls at 200 impls, 334,603 at 400 (3.84x; the gate reads 383%). Bound: under 3x (the tree: 8,208 -> 16,624, 2.03x).
+#      STREQ calls at 200 impls, 334,603 at 400 (3.84x; the gate reads 383%). Bound: under 3x (the tree: 8,208 ->
+#      16,624, 2.03x; 6.7.20, row K's interned test: 5,601 -> 11,393, 2.03x).
 #   F  a fn looked up by a C-string name (`_FINDFN_CSTR`: every slice index's `_slice_idx_get_N`, every `&x` first
 #      argument's `<name>_ptr` sibling, every `await`, every closure's `alloc`) goes through the fn name hash, not a
 #      walk of the whole fn table: 2,000 fns each called once as `fK(&p)` cost O(N^2) — the walk read each fn's name
