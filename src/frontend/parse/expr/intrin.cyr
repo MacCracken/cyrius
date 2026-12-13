@@ -714,7 +714,7 @@ fn _bx_factor_tok(S, t): i64 {
     if (t == 169) { EMOVI(S, 1); }
     if (t == 170) { EMOVI(S, 0); }
     if (t == 171) {
-        PARSE_FACTOR(S);
+        _fac_q(S);   # 6.7.20: `!f()?` is `!(f()?)` (`_term_q`)
         if (_w128_truth(S, 17) == 0) {   # 6.7.6 (D4): `!b` on a u128 is `b == 0` on all 128 bits
             EPUSHR(S);
             EMOVI(S, 0);

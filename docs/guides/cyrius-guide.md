@@ -7701,8 +7701,12 @@ Postfix `?` on a `Result`-shaped expression desugars at the call
 site to: check the tag → if `Err`, return that same Result from the
 enclosing fn → if `Ok`, yield the payload in rax. Highest precedence
 (binds tighter than `*` / `/`), so `foo()? * bar` parses as
-`(foo()?) * bar`. It works in expression position (`var v = f()?;`)
-and as a bare statement (`f()?;`).
+`(foo()?) * bar`, `3 * foo()?` as `3 * (foo()?)` (the right operand
+of `* / % << >> >>> *| *?` too) and `-foo()?` as `-(foo()?)` (`~`
+and `!` alike). Through 6.7.19 only a term's first factor took it:
+`3 * foo()?` was *expected ';', got '?'* and `-foo()?` compiled as
+`(-foo())?`, which crashed (6.7.20). It works in expression position
+(`var v = f()?;`) and as a bare statement (`f()?;`).
 
 ⭐ **On the value form (v6.6.0) the Err path re-emits BOTH halves.**
 Propagating a Result *out of* the enclosing function means returning

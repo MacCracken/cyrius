@@ -17,6 +17,112 @@ fn PARSE_TERM(S): i64 {
     return _rt;
 }
 
+# v5.8.29 — postfix `?` propagation operator. After the primary
+# factor evaluates (rax = Result heap pointer), `?` desugars to:
+#   tag = load64(rax)
+#   if (tag != Ok) { return rax; }   # Err path: short-circuit
+#   rax = load64(rax + 8)            # Ok path: unwrap payload
+# Highest precedence — binds tighter than `*`/`/` (handled below)
+# so `foo()? * bar` is `(foo()?) * bar`. Outside a fn body is a
+# parse-time error (the early-return jump would have nowhere to
+# land). The acceptance gate "outside Result-returning fn is type
+# error" is enforced in this slot at the coarser "outside any fn
+# body" granularity — strict ret-type tracking is a future slot.
+# The operand's first token is `tb` (a `: stack` pair's test reads its call there). 6.7.20: every factor that can
+# be an operand takes it — a term's first, the right operand of `* / % << >> >>> *| *?` (`_fac_q`) and the operand of
+# unary `-` / `~` / `!` — as the guide's "highest precedence" says: `3 * f()?` was "expected ';', got '?'", and
+# `-f()?` / `!f()?` / `~f()?` took the `?` after the operator (the boxed `?` on `-tag`: SIGSEGV). CHANGELOG [6.7.20]
+fn _term_q(S, tb): i64 {
+    if (PEEKT(S) != 124) { return 0; }
+    var _qpair_done = 0;
+    STI(S, GTI(S) + 1);
+    if (GINFN(S) == 0) {
+        ERR_MSG(S, "?: '?' propagation operator only valid inside a fn body", 55);
+    }
+    # v6.6.0 — `?` ON A VALUE-FORM (`: stack`) ENUM. The pair is (rax = tag, rdx = payload).
+    # ⛔ v6.5.67 made this a hard error because `?` dereferenced its operand and so read the
+    # TAG as a pointer — compiling clean and then SIGSEGV'ing. Refusing was the right stopgap;
+    # the fix is to lower it properly, because `Result` is the value form now.
+    #
+    # ⭐ THE ERR PATH MUST RE-EMIT **BOTH** HALVES. The one-line framing this arc carried for
+    # a year — "teach `?` to accept a pair" — omitted that, and it is the whole difficulty:
+    # propagating a Result out of the enclosing fn means returning a PAIR, so rdx has to be
+    # reloaded on the way out. Restoring only rax hands the caller a correct tag with a stale
+    # payload, which is the v6.5.67 silent-payload-loss class one level up.
+    # v6.5.67 / v6.6.0 — does the operand's call (at `tb`, its first token) return a `: stack` pair? Asked
+    # here, where a `?` follows, not before every factor: the lookahead chain ran for every term and only
+    # this arm read it. The question is the one asked before the factor, with the same answer: a generic
+    # instance it asks for is the one the factor's call just made (FINDFN's dedup), flagged by its own
+    # body. A method's instance first made here now follows its receiver's code. CHANGELOG [6.7.20]
+    if (_callee_returns_pair_at(S, tb) == 1) {
+        var qtag = _HTEMP(S);
+        var qval = _HTEMP(S);
+        _HTSTORE(S, qtag);                # tag  (rax as returned)
+        EMOVRA_RDX(S);                    # rax = rdx = payload
+        _HTSTORE(S, qval);
+        # if (tag != Ok) -> return (tag, payload)
+        _HTLOAD(S, qtag);
+        EPUSHR(S);
+        EMOVI(S, 0);
+        EMOVCA(S);                        # rcx = 0 (Ok)
+        EPOPR(S);                         # rax = tag
+        ECMPR(S);
+        var qjok = EJCC(S, 0x84);         # JE -> Ok, skip the propagate
+        _HTLOAD(S, qval);
+        EMOVRDXRAX(S);                    # rdx = payload
+        _HTLOAD(S, qtag);                 # rax = tag
+        var qrp2 = EJMP0(S);
+        vec_push(rp_vec, qrp2);
+        EPATCH(S, qjok);
+        _HTLOAD(S, qval);                 # Ok path: rax = payload
+        _cfo = 0;
+        # The enclosing fn now returns a pair on its Err path, so mark it pair-returning —
+        # exactly as an explicit `return SomeCtor(x)` does (parse/fn.cyr's PARSE_RETURN). Not inside
+        # an inline replay: there the Err jump lands at the replay's end (the call's value) and
+        # `_cur_fn_ix` is the caller. CHANGELOG [6.7.13]
+        if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); } }
+        _qpair_done = 1;
+    }
+    if (_qpair_done == 0) {
+        # Hidden temp slot to hold the Result ptr across the
+        # tag-check / unwrap branches (same idiom as PARSE_MATCH).
+        var qidx = _HTEMP(S);
+        _HTSTORE(S, qidx);                # save result_ptr
+        # Load tag and compare to 0 (Ok = 0, Err = 1)
+        _HTLOAD(S, qidx);                  # rax = result_ptr
+        ELOAD64(S);                       # rax = [rax] = tag
+        EPUSHR(S);
+        EMOVI(S, 0);
+        EMOVCA(S);                        # rcx = 0 (Ok)
+        EPOPR(S);                         # rax = tag
+        ECMPR(S);                         # cmp rax, rcx
+        var qjcc_ok = EJCC(S, 0x84);      # JE → skip Err branch if Ok
+        # Err path: rax = result_ptr, jmp to fn epilogue (RPC table)
+        _HTLOAD(S, qidx);
+        var qrp = EJMP0(S);
+        vec_push(rp_vec, qrp);
+        # Ok path landing: rax = [result_ptr + 8] (payload)
+        EPATCH(S, qjcc_ok);
+        _HTLOAD(S, qidx);                  # rax = result_ptr
+        EPUSHR(S);
+        EMOVI(S, 8);
+        EMOVCA(S);                        # rcx = 8
+        EPOPR(S);                         # rax = result_ptr
+        EADDR(S);                         # rax = result_ptr + 8
+        ELOAD64(S);                       # rax = [result_ptr + 8] = payload
+        _cfo = 0;                         # invalidate const-fold tracking
+    }
+    SPSC(S, 0);   # 6.7.9: the payload is a plain value — `(p?) + 1` kept p's step (_pexpr_bit_ps)
+    return 0;
+}
+# A factor and a postfix `?` on it (`_term_q`): an operator's operand. CHANGELOG [6.7.20]
+fn _fac_q(S): i64 {
+    var tb = GTI(S);
+    PARSE_FACTOR(S);
+    _term_q(S, tb);
+    return 0;
+}
+
 fn _PARSE_TERM_IMPL(S): i64 {
     var _tbeg = GTI(S);   # the term's first token: a `*` / `/` dispatch's lhs starts here (6.6.6)
     _cfo = 0;
@@ -24,98 +130,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
     var ptyp = PEEKT(S);
     if (PARSE_INTRIN(S, ptyp) == 1) { _cfo = 0; }
     else { PARSE_FACTOR(S); }
-    # v5.8.29 — postfix `?` propagation operator. After the primary
-    # factor evaluates (rax = Result heap pointer), `?` desugars to:
-    #   tag = load64(rax)
-    #   if (tag != Ok) { return rax; }   # Err path: short-circuit
-    #   rax = load64(rax + 8)            # Ok path: unwrap payload
-    # Highest precedence — binds tighter than `*`/`/` (handled below)
-    # so `foo()? * bar` is `(foo()?) * bar`. Outside a fn body is a
-    # parse-time error (the early-return jump would have nowhere to
-    # land). The acceptance gate "outside Result-returning fn is type
-    # error" is enforced in this slot at the coarser "outside any fn
-    # body" granularity — strict ret-type tracking is a future slot.
-    if (PEEKT(S) == 124) {
-        var _qpair_done = 0;
-        STI(S, GTI(S) + 1);
-        if (GINFN(S) == 0) {
-            ERR_MSG(S, "?: '?' propagation operator only valid inside a fn body", 55);
-        }
-        # v6.6.0 — `?` ON A VALUE-FORM (`: stack`) ENUM. The pair is (rax = tag, rdx = payload).
-        # ⛔ v6.5.67 made this a hard error because `?` dereferenced its operand and so read the
-        # TAG as a pointer — compiling clean and then SIGSEGV'ing. Refusing was the right stopgap;
-        # the fix is to lower it properly, because `Result` is the value form now.
-        #
-        # ⭐ THE ERR PATH MUST RE-EMIT **BOTH** HALVES. The one-line framing this arc carried for
-        # a year — "teach `?` to accept a pair" — omitted that, and it is the whole difficulty:
-        # propagating a Result out of the enclosing fn means returning a PAIR, so rdx has to be
-        # reloaded on the way out. Restoring only rax hands the caller a correct tag with a stale
-        # payload, which is the v6.5.67 silent-payload-loss class one level up.
-        # v6.5.67 / v6.6.0 — does the term's call (at `_tbeg`, its first token) return a `: stack` pair? Asked
-        # here, where a `?` follows, not before every factor: the lookahead chain ran for every term and only
-        # this arm read it. The question is the one asked before the factor, with the same answer: a generic
-        # instance it asks for is the one the factor's call just made (FINDFN's dedup), flagged by its own
-        # body. A method's instance first made here now follows its receiver's code. CHANGELOG [6.7.20]
-        if (_callee_returns_pair_at(S, _tbeg) == 1) {
-            var qtag = _HTEMP(S);
-            var qval = _HTEMP(S);
-            _HTSTORE(S, qtag);                # tag  (rax as returned)
-            EMOVRA_RDX(S);                    # rax = rdx = payload
-            _HTSTORE(S, qval);
-            # if (tag != Ok) -> return (tag, payload)
-            _HTLOAD(S, qtag);
-            EPUSHR(S);
-            EMOVI(S, 0);
-            EMOVCA(S);                        # rcx = 0 (Ok)
-            EPOPR(S);                         # rax = tag
-            ECMPR(S);
-            var qjok = EJCC(S, 0x84);         # JE -> Ok, skip the propagate
-            _HTLOAD(S, qval);
-            EMOVRDXRAX(S);                    # rdx = payload
-            _HTLOAD(S, qtag);                 # rax = tag
-            var qrp2 = EJMP0(S);
-            vec_push(rp_vec, qrp2);
-            EPATCH(S, qjok);
-            _HTLOAD(S, qval);                 # Ok path: rax = payload
-            _cfo = 0;
-            # The enclosing fn now returns a pair on its Err path, so mark it pair-returning —
-            # exactly as an explicit `return SomeCtor(x)` does (parse/fn.cyr's PARSE_RETURN). Not inside
-            # an inline replay: there the Err jump lands at the replay's end (the call's value) and
-            # `_cur_fn_ix` is the caller. CHANGELOG [6.7.13]
-            if (_cur_fn_ix >= 0) { if (GIDEP(S) == 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 256); } }
-            _qpair_done = 1;
-        }
-        if (_qpair_done == 0) {
-            # Hidden temp slot to hold the Result ptr across the
-            # tag-check / unwrap branches (same idiom as PARSE_MATCH).
-            var qidx = _HTEMP(S);
-            _HTSTORE(S, qidx);                # save result_ptr
-            # Load tag and compare to 0 (Ok = 0, Err = 1)
-            _HTLOAD(S, qidx);                  # rax = result_ptr
-            ELOAD64(S);                       # rax = [rax] = tag
-            EPUSHR(S);
-            EMOVI(S, 0);
-            EMOVCA(S);                        # rcx = 0 (Ok)
-            EPOPR(S);                         # rax = tag
-            ECMPR(S);                         # cmp rax, rcx
-            var qjcc_ok = EJCC(S, 0x84);      # JE → skip Err branch if Ok
-            # Err path: rax = result_ptr, jmp to fn epilogue (RPC table)
-            _HTLOAD(S, qidx);
-            var qrp = EJMP0(S);
-            vec_push(rp_vec, qrp);
-            # Ok path landing: rax = [result_ptr + 8] (payload)
-            EPATCH(S, qjcc_ok);
-            _HTLOAD(S, qidx);                  # rax = result_ptr
-            EPUSHR(S);
-            EMOVI(S, 8);
-            EMOVCA(S);                        # rcx = 8
-            EPOPR(S);                         # rax = result_ptr
-            EADDR(S);                         # rax = result_ptr + 8
-            ELOAD64(S);                       # rax = [result_ptr + 8] = payload
-            _cfo = 0;                         # invalidate const-fold tracking
-        }
-        SPSC(S, 0);   # 6.7.9: the payload is a plain value — `(p?) + 1` kept p's step (_pexpr_bit_ps)
-    }
+    _term_q(S, _tbeg);   # the postfix `?` (v5.8.29)
     var go = 1;
     while (go == 1) {
         var typ = PEEKT(S);
@@ -126,8 +141,8 @@ fn _PARSE_TERM_IMPL(S): i64 {
         if (typ == 8) {
             var mulst = _op_lst(S, _tbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
             STI(S, GTI(S) + 1);
-            if (mulst == F64_TYID) { ESPILL(S); PARSE_FACTOR(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 2); SESTYPE(S, F64_TYID); _cfo = 0; }
-            elif (mulst == F32_TYID) { ESPILL(S); PARSE_FACTOR(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 2); SESTYPE(S, F32_TYID); _cfo = 0; }
+            if (mulst == F64_TYID) { ESPILL(S); _fac_q(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 2); SESTYPE(S, F64_TYID); _cfo = 0; }
+            elif (mulst == F32_TYID) { ESPILL(S); _fac_q(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 2); SESTYPE(S, F32_TYID); _cfo = 0; }
             elif (mulst > 0) { EMIT_OP_DISPATCH(S, mulst, "mul", 3, _tbeg); _cfo = 0; continue; }   # 6.7.9
             else {
                 # Constant fold: NUM * NUM where both and result are small positive
@@ -187,8 +202,8 @@ fn _PARSE_TERM_IMPL(S): i64 {
         else { if (typ == 9) {
                 var divst = _op_lst(S, _tbeg);   # 6.6.10 a float builtin's result; 6.7.6 a struct call's
                 STI(S, GTI(S) + 1);
-                if (divst == F64_TYID) { ESPILL(S); PARSE_FACTOR(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 3); SESTYPE(S, F64_TYID); _cfo = 0; }
-                elif (divst == F32_TYID) { ESPILL(S); PARSE_FACTOR(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 3); SESTYPE(S, F32_TYID); _cfo = 0; }
+                if (divst == F64_TYID) { ESPILL(S); _fac_q(S); if (_FBR_ST(S) != F64_TYID) { _FLT_TYPE_WARN(S, 1); } EMIT_F64_BINOP(S, 3); SESTYPE(S, F64_TYID); _cfo = 0; }
+                elif (divst == F32_TYID) { ESPILL(S); _fac_q(S); if (_FBR_ST(S) != F32_TYID) { _FLT_TYPE_WARN(S, 5); } EMIT_F32_BINOP(S, 3); SESTYPE(S, F32_TYID); _cfo = 0; }
                 elif (divst > 0) { EMIT_OP_DISPATCH(S, divst, "div", 3, _tbeg); _cfo = 0; continue; }   # 6.7.9
                 else {
                     if (_cfo == 1) { if (_cf_fac(S) == 1) {   # 6.7.14: a literal or a constant name
@@ -207,7 +222,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
                 if (divst <= 0) { _INT_F64_MIX(S); }
             }
             else { if (typ == 34) {
-                    STI(S, GTI(S) + 1); ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; EMOVDR(S); _cfo = 0;
+                    STI(S, GTI(S) + 1); ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; EMOVDR(S); _cfo = 0;
                 }
                 else { if (typ == 38) {
                         STI(S, GTI(S) + 1);
@@ -217,12 +232,12 @@ fn _PARSE_TERM_IMPL(S): i64 {
                                         var cfr = _cfv << crv;
                                         if (cfr > 0) { if (cfr < 0x10000) {
                                                 STI(S, _cf_e); SCP(S, _cfp); EMOVI(S, cfr); _cfv = cfr;
-                                            } else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; } }
-                                        else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; }
-                                    } else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; } }
-                                else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; }
-                            } else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; } }
-                        else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; }
+                                            } else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; } }
+                                        else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; }
+                                    } else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; } }
+                                else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; }
+                            } else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; } }
+                        else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHLCL(S); _cfo = 0; }
                     }
                     else { if (typ == 39) {
                             STI(S, GTI(S) + 1);
@@ -232,12 +247,12 @@ fn _PARSE_TERM_IMPL(S): i64 {
                                             var cfr = _cfv >> crv;
                                             if (cfr > 0) { if (cfr < 0x10000) {
                                                     STI(S, _cf_e); SCP(S, _cfp); EMOVI(S, cfr); _cfv = cfr;
-                                                } else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; } }
-                                            else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; }
-                                        } else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; } }
-                                    else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; }
-                                } else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; } }
-                            else { ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; }
+                                                } else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; } }
+                                            else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; }
+                                        } else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; } }
+                                    else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; }
+                                } else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; } }
+                            else { ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); ESHRCL(S); _cfo = 0; }
                         }
                         else { if (typ == 152) {
                                 # `>>>` arithmetic (sign-preserving) right shift. Always runtime:
@@ -246,7 +261,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
                                 #
                                 # v6.4.74 — `_cfo = 0` MOVED TO AFTER the emit (17 sites across
                                 # `/ % << >> >>>`). Clearing the const-fold flag BEFORE
-                                # `PARSE_FACTOR(S)` does not work: PARSE_FACTOR *re-arms* it for a
+                                # `_fac_q(S)` does not work: PARSE_FACTOR *re-arms* it for a
                                 # bare NUM (parse/expr/factor.cyr sets `_cfp = GCP(S)` then
                                 # `_cfv = val; _cfo = 1`). PEXPR then saw a live fold, folded the
                                 # RHS literal with the next operator, and `SCP(S, _cfp)` REWOUND
@@ -263,14 +278,14 @@ fn _PARSE_TERM_IMPL(S): i64 {
                                 # exactly — encoding the defect into the folder instead would be
                                 # the "codegen bug written down as a language rule" antipattern.
                                 STI(S, GTI(S) + 1);
-                                ESPILL(S); PARSE_FACTOR(S); EMOVCA(S); EUNSPILL(S); EASHRCL(S); _cfo = 0;
+                                ESPILL(S); _fac_q(S); EMOVCA(S); EUNSPILL(S); EASHRCL(S); _cfo = 0;
                             }
                             # v5.6.2: *| / *? — saturating / checked mul. Calls into
                             # lib/overflow.cyr. Matches the +|/+? pattern at PEXPR.
                             else { if (typ == 120) {
                                     STI(S, GTI(S) + 1);
                                     EPUSHR(S);
-                                    PARSE_FACTOR(S);
+                                    _fac_q(S);
                                     EPUSHR(S);
                                     EMIT_OVF_CALL(S, "_sat_mul_i64");
                                     _cfo = 0;
@@ -278,7 +293,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
                                 else { if (typ == 121) {
                                         STI(S, GTI(S) + 1);
                                         EPUSHR(S);
-                                        PARSE_FACTOR(S);
+                                        _fac_q(S);
                                         EPUSHR(S);
                                         EMIT_OVF_CALL(S, "_chk_mul_i64");
                                         _cfo = 0;

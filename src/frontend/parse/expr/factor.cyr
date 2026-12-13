@@ -874,7 +874,7 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
         # variable that holds a float (kind 3) is negated as an integer and WARNS. CHANGELOG [6.6.10]
         EMOVI(S, 0);
         EPUSHR(S);
-        PARSE_FACTOR(S);
+        _fac_q(S);   # 6.7.20: `-f()?` is `-(f()?)` (`_term_q`)
         var _ngt = _FBR_ST(S);
         if (_ngt == F64_TYID) { EPOPC(S); EF64_NEG(S); _FBR_MARK(S, 1); _cfo = 0; return 0; }
         if (_ngt == F32_TYID) { _NEG_F32(S); _FBR_MARK(S, 2); _cfo = 0; return 0; }
@@ -883,7 +883,7 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
     # Unary bitwise NOT: ~expr
     if (typ == 37) {
         STI(S, GTI(S) + 1);
-        PARSE_FACTOR(S);
+        _fac_q(S);   # 6.7.20: `~f()?` is `~(f()?)` (`_term_q`)
         return _bnot_int(S);
     }
     if (typ == 61) { var fval = PEEKV(S); STI(S, GTI(S) + 1); EMIT_FLOAT_LIT(S, fval); SESTYPE(S, F64_TYID); return 0; }

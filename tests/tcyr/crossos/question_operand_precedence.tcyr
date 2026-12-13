@@ -1,0 +1,90 @@
+# question_operand_precedence.tcyr — 6.7.20 — a postfix `?` binds to the factor it follows, wherever that factor is an
+# operand: the right operand of `* / % << >> >>> *| *?`, and the operand of unary `-` / `~` / `!`.
+#
+# The guide gives `?` the highest precedence ("binds tighter than `*` / `/`"). Through 6.7.19 only a TERM's first
+# factor took it: `3 * f()?` was "expected ';', got '?'" (the right operand of `*` is a factor), and `-f()?`, `~f()?`,
+# `!f()?` compiled as `(-f())?` — the `?` read the negated tag (or pointer) as a boxed Result pointer and the program
+# died of SIGSEGV. Each shape below now unwraps its own call: the Ok payload is the operand, and an Err returns from
+# the enclosing fn — both halves of a `: stack` pair (tag and payload), or the boxed Result's pointer.
+# CROSS-HOST: the Err path leaves mid-expression, with the left operand pushed — each backend's frame unwinds it.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/overflow.cyr"
+include "lib/assert.cyr"
+
+enum Rv: stack { ROk(v); RErr(e); }
+enum Bv { BOk(v); BErr(e); }
+fn sp(x): i64 { if (x == 0) { return RErr(9); } return ROk(x); }
+fn bx(x): i64 { if (x == 0) { return BErr(7); } return BOk(x); }
+
+# P: a `: stack` pair's `?` as an operand
+fn p_mul(x): i64 { var v = 3 * sp(x)?; return ROk(v); }
+fn p_div(x): i64 { var v = 12 / sp(x)?; return ROk(v); }
+fn p_mod(x): i64 { var v = 7 % sp(x)?; return ROk(v); }
+fn p_shl(x): i64 { var v = 1 << sp(x)?; return ROk(v); }
+fn p_shr(x): i64 { var v = 64 >> sp(x)?; return ROk(v); }
+fn p_sar(x): i64 { var v = (0 - 64) >>> sp(x)?; return ROk(v); }
+fn p_satmul(x): i64 { var v = 3 *| sp(x)?; return ROk(v); }
+fn p_chkmul(x): i64 { var v = 3 *? sp(x)?; return ROk(v); }
+fn p_neg(x): i64 { var v = -sp(x)?; return ROk(v); }
+fn p_bnot(x): i64 { var v = ~sp(x)?; return ROk(v); }
+fn p_not(x): i64 { var v = !sp(x)?; return ROk(v); }
+fn p_chain(x): i64 { var v = 2 * sp(x)? * sp(x)? + 1; return ROk(v); }
+fn p_paren(x): i64 { var v = (5 * sp(x)?) - 1; return ROk(v); }
+
+# B: a boxed enum's `?` as an operand (its Err returns the Result pointer)
+fn b_mul(x): i64 { var v = 3 * bx(x)?; return BOk(v); }
+fn b_shl(x): i64 { var v = 1 << bx(x)?; return BOk(v); }
+fn b_neg(x): i64 { var v = -bx(x)?; return BOk(v); }
+fn b_not(x): i64 { var v = !bx(x)?; return BOk(v); }
+
+# tag * 100 + payload of a pair-returning call
+fn pr(k, x): i64 {
+    var t = 0;
+    var v = 0;
+    if (k == 0) { t, v = p_mul(x); }
+    if (k == 1) { t, v = p_div(x); }
+    if (k == 2) { t, v = p_mod(x); }
+    if (k == 3) { t, v = p_shl(x); }
+    if (k == 4) { t, v = p_shr(x); }
+    if (k == 5) { t, v = p_sar(x); }
+    if (k == 6) { t, v = p_satmul(x); }
+    if (k == 7) { t, v = p_chkmul(x); }
+    if (k == 8) { t, v = p_neg(x); }
+    if (k == 9) { t, v = p_bnot(x); }
+    if (k == 10) { t, v = p_not(x); }
+    if (k == 11) { t, v = p_chain(x); }
+    if (k == 12) { t, v = p_paren(x); }
+    return t * 100 + v;
+}
+# tag * 100 + payload of a boxed result
+fn br(r): i64 { return load64(r) * 100 + load64(r + 8); }
+
+alloc_init();
+assert_eq(pr(0, 2), 6, "P: 3 * sp(2)?");
+assert_eq(pr(1, 3), 4, "P: 12 / sp(3)?");
+assert_eq(pr(2, 4), 3, "P: 7 % sp(4)?");
+assert_eq(pr(3, 5), 32, "P: 1 << sp(5)?");
+assert_eq(pr(4, 3), 8, "P: 64 >> sp(3)?");
+assert_eq(pr(5, 2), 0 - 16, "P: -64 >>> sp(2)?");
+assert_eq(pr(6, 4), 12, "P: 3 *| sp(4)?");
+assert_eq(pr(7, 5), 15, "P: 3 *? sp(5)?");
+assert_eq(pr(8, 6), 0 - 6, "P: -sp(6)? is -(sp(6)?) (SIGSEGV through 6.7.19)");
+assert_eq(pr(9, 6), 0 - 7, "P: ~sp(6)?");
+assert_eq(pr(10, 6), 0, "P: !sp(6)?");
+assert_eq(pr(11, 3), 19, "P: 2 * sp(3)? * sp(3)? + 1");
+assert_eq(pr(12, 2), 9, "P: (5 * sp(2)?) - 1");
+var k = 0;
+while (k < 13) {
+    assert_eq(pr(k, 0), 109, "P: each shape's Err returns both halves, Err(9)");
+    k = k + 1;
+}
+assert_eq(br(b_mul(4)), 12, "B: 3 * bx(4)?");
+assert_eq(br(b_shl(3)), 8, "B: 1 << bx(3)?");
+assert_eq(br(b_neg(5)), 0 - 5, "B: -bx(5)? is -(bx(5)?) (SIGSEGV through 6.7.19)");
+assert_eq(br(b_not(5)), 0, "B: !bx(5)?");
+assert_eq(br(b_mul(0)), 107, "B: 3 * bx(0)? returns the Err, BErr(7)");
+assert_eq(br(b_shl(0)), 107, "B: 1 << bx(0)? returns the Err");
+assert_eq(br(b_neg(0)), 107, "B: -bx(0)? returns the Err");
+assert_eq(br(b_not(0)), 107, "B: !bx(0)? returns the Err");
+var r = assert_summary();
