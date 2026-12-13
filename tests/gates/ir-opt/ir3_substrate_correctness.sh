@@ -182,31 +182,44 @@ for fld in edges LASE DSE; do
 done
 
 # ── AXIS 5 (opt-in): the whole corpus, default vs IR=3, exit code AND stdout.
-# ~8 minutes for 282 files x 2 compiles, so it is NOT run by default — set
+# Minutes (two compiles and two runs per file), so it is NOT run by default — set
 # CYRIUS_IR3_FULL=1 to include it. This is stated rather than silently skipped: the bounded
 # axes above cover the three known defects, and this one is the ceiling assertion that no
 # FOURTH divergence has appeared. Run it at the release gate.
 # ⚠ tests/tcyr/stdlib/sakshi_full.tcyr prints nanosecond timestamps and so differs from
 # ITSELF between runs — it is excluded by name, not by tolerating stdout mismatches
-# generally, which would blind the axis to real output divergence.
+# generally, which would blind the axis to real output divergence; so is
+# tests/tcyr/crossos/bench_timer_floor.tcyr (it prints its timer measurements). 6.7.20: only a
+# printed 48-bit address (`0x` + 12 hex digits — the poison / redzone reports name the mmap'd
+# block, which ASLR moves on every run) is masked, nothing else; each file's binaries get their
+# own names (a test whose child outlives it kept `a` busy, and the next file's compile into it
+# failed and was SKIPPED — 49 files in one sweep); and an IR=3 build that fails where the
+# default compiles is a divergence, not a skip.
 if [ "${CYRIUS_IR3_FULL:-0}" = "1" ]; then
     echo "axis 5 — FULL corpus sweep, default vs CYRIUS_IR=3:"
-    total=0; div=0
+    total=0; div=0; nodef=0
     for f in $(find tests/tcyr -name '*.tcyr' | sort); do
-        case "$f" in *stdlib/sakshi_full.tcyr) continue ;; esac
+        case "$f" in *stdlib/sakshi_full.tcyr|*crossos/bench_timer_floor.tcyr) continue ;; esac
         total=$((total + 1))
-        "$CC" < "$f" > "$D/a" 2>/dev/null || continue
-        CYRIUS_IR=3 "$CC" < "$f" > "$D/b" 2>/dev/null || continue
-        chmod +x "$D/a" "$D/b"
-        timeout 60 "$D/a" > "$D/ao" 2>&1; ea=$?
-        timeout 60 "$D/b" > "$D/bo" 2>&1; eb=$?
-        if [ "$ea" != "$eb" ] || ! cmp -s "$D/ao" "$D/bo"; then
+        a="$D/a$total"; b="$D/b$total"
+        if ! "$CC" < "$f" > "$a" 2>/dev/null; then nodef=$((nodef + 1)); continue; fi
+        if ! CYRIUS_IR=3 "$CC" < "$f" > "$b" 2>/dev/null; then
+            div=$((div + 1)); echo "  DIVERGES: $f (the default build compiles, CYRIUS_IR=3 does not)"; continue
+        fi
+        chmod +x "$a" "$b"
+        timeout 60 "$a" > "$D/ao" 2>&1; ea=$?
+        timeout 60 "$b" > "$D/bo" 2>&1; eb=$?
+        sed -E 's/0x[0-9a-f]{12}/0xADDR/g' "$D/ao" > "$D/aom"
+        sed -E 's/0x[0-9a-f]{12}/0xADDR/g' "$D/bo" > "$D/bom"
+        if [ "$ea" != "$eb" ] || ! cmp -s "$D/aom" "$D/bom"; then
             div=$((div + 1)); echo "  DIVERGES: $f (exit $ea vs $eb)"
         fi
+        rm -f "$a" "$b" 2>/dev/null
     done
+    echo "  ($nodef of $total do not compile in the default mode either — not an IR=3 question)"
     check "full-corpus divergences (of $total)" 0 "$div"
 else
-    echo "axis 5 — full-corpus sweep is OPT-IN and was not requested (set CYRIUS_IR3_FULL=1; ~8 min, 281 files) — the default run does not claim it"
+    echo "axis 5 — full-corpus sweep is OPT-IN and was not requested (set CYRIUS_IR3_FULL=1) — the default run does not claim it"
 fi
 
 echo ""
