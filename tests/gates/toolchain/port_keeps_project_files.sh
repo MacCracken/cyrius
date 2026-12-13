@@ -41,6 +41,7 @@
 #   cyrius-cyml-port back to `stdlib = ["assert"]`                       -> P12 B1 B2 RED
 #   `_port_move` dropping a refused rename (59994ee0a, rc 0)             -> M1-M5 RED
 #   programs/cyrius-init.cyr before its lint cleanup (8 warnings, 2 deferrals) -> Z1 Z2 RED
+#   the move list without build.rs, .cargo/, uv.lock (85eed5c5e)        -> K12 K13 P19 Y6 Y7 Y8 RED
 # Written pipefail-safe (no `cmd; x=$?` after a failing command), and listed in
 # gates_verdict_under_pipefail.sh so it stays so.
 set -u
@@ -93,6 +94,7 @@ mkfull() {
     printf '/target\nCargo.lock\n' > "$1/.gitignore"
     printf 'pub fn a() -> i32 { 1 }\n' > "$1/src/lib.rs"
     printf 'build output\n' > "$1/target/debug/blob"
+    printf 'fn main() {}\n' > "$1/build.rs"; mkdir -p "$1/.cargo"; printf '[build]\n' > "$1/.cargo/config.toml"
 }
 commit() { ( cd "$1" && git init -q . && git add -A && git commit -qm base ); }
 snap() { ( cd "$1" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | xargs cksum ); }
@@ -117,6 +119,8 @@ has "K8 the workflows' move aside is announced" 'Would move aside to rust-old/.g
 grep -qx '  .github/workflows/release.yml' "$W/k.out" && ok "K9 release.yml listed for the move aside" || bad "K9 release.yml listed for the move aside"
 has "K10 the .gitignore append names the lock negation" '!/rust-old/Cargo.lock)' "$W/k.out"
 grep -q '^  create  src/main.cyr ' "$W/k.out" && ok "K11 src/main.cyr marked create" || bad "K11 src/main.cyr marked create"
+grep -qx "  build.rs" "$W/k.out" && ok "K12 build.rs is listed as moving" || bad "K12 build.rs is listed as moving"
+grep -qx "  .cargo/" "$W/k.out" && ok "K13 .cargo/ is listed as moving" || bad "K13 .cargo/ is listed as moving"
 
 # ── P: the port keeps the porter's files and moves the old workflows aside ─────────────────────
 echo "P — cyrius port on the same project:"
@@ -146,6 +150,8 @@ rc=0; ( cd "$P" && git check-ignore -q rust-old/Cargo.lock ) || rc=$?; is "P15 r
 rc=0; ( cd "$P" && git check-ignore -q rust-old/target/debug/blob ) || rc=$?; is "P16 rust-old/target/ is still ignored (git: 0)" 0 "$rc"
 is "P17 the porter's own Cargo.lock line is kept" 1 "$(grep -cx 'Cargo.lock' "$P/.gitignore")"
 [ -f "$P/rust-old/target/debug/blob" ] && ok "P18 target/ moved with the tree" || bad "P18 target/ moved with the tree"
+if [ -f "$P/rust-old/build.rs" ] && [ -f "$P/rust-old/.cargo/config.toml" ] && [ ! -e "$P/build.rs" ]; then ok "P19 build.rs and .cargo/ moved with the crate"
+else bad "P19 build.rs and .cargo/ moved with the crate"; fi
 
 # ── B: what the port scaffolded benches and audits clean ───────────────────────────────────────
 echo "B — cyrius bench / cyrius audit on the fresh port:"
@@ -207,13 +213,16 @@ lrow L15 0 'Cargo.lock[\n'
 echo "Y — a Python project:"
 Y="$W/y/pp"; mkdir -p "$Y/src/pkg" "$Y/.github/workflows"
 printf '[project]\nname = "pp"\nversion = "0.4.0"\n' > "$Y/pyproject.toml"; printf 'def a():\n    return 1\n' > "$Y/src/pkg/a.py"
-printf 'lock\n' > "$Y/poetry.lock"; printf 'poetry.lock\n__pycache__/\n' > "$Y/.gitignore"
+printf 'lock\n' > "$Y/poetry.lock"; printf 'uv\n' > "$Y/uv.lock"; printf 'poetry.lock\n*.lock\n__pycache__/\n' > "$Y/.gitignore"
 printf 'name: py-ci\n' > "$Y/.github/workflows/ci.yml"
 rc=0; ( cd "$Y" && git init -q . && "$CY" port --language=python . ) > "$W/y.out" 2>&1 || rc=$?; is "Y1 the port exits 0" 0 "$rc"
 is "Y2 the poetry.lock negation" 1 "$(grep -cx '!/python-old/poetry.lock' "$Y/.gitignore")"
 rc=0; ( cd "$Y" && git check-ignore -q python-old/poetry.lock ) || rc=$?; is "Y3 git: python-old/poetry.lock not ignored" 1 "$rc"
 is "Y4 the old ci.yml under python-old/.github/workflows/" "name: py-ci" "$(cat "$Y/python-old/.github/workflows/ci.yml" 2>/dev/null)"
 is "Y5 no Rust vocabulary in the appended .gitignore" 0 "$(grep -ci rust "$Y/.gitignore")"
+is "Y6 the uv.lock negation (uv.lock moves with the project)" 1 "$(grep -cx '!/python-old/uv.lock' "$Y/.gitignore")"
+rc=0; ( cd "$Y" && git check-ignore -q python-old/uv.lock ) || rc=$?; is "Y7 git: python-old/uv.lock not ignored" 1 "$rc"
+if [ -f "$Y/python-old/uv.lock" ] && [ ! -e "$Y/uv.lock" ]; then ok "Y8 uv.lock moved into python-old/"; else bad "Y8 uv.lock moved into python-old/"; fi
 
 # ── M: a name the OS will not move stops the port with the project as it was ──────────────────
 # benches/ without write permission cannot be renamed (its `..` entry must change); 6.7.19 dropped

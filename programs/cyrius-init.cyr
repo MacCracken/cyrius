@@ -1231,6 +1231,9 @@ fn _port_move_items(): i64 {
     vec_push(items, "Cargo.toml");
     vec_push(items, "Cargo.lock");
     vec_push(items, "rust-toolchain.toml");
+    vec_push(items, "rust-toolchain");
+    vec_push(items, "build.rs");
+    vec_push(items, ".cargo");
     vec_push(items, "deny.toml");
     vec_push(items, "codecov.yml");
     vec_push(items, "Makefile");
@@ -1246,6 +1249,8 @@ fn _port_move_items(): i64 {
     vec_push(items, "Pipfile");
     vec_push(items, "Pipfile.lock");
     vec_push(items, "poetry.lock");
+    vec_push(items, "uv.lock");
+    vec_push(items, "pdm.lock");
     vec_push(items, "tox.ini");
     vec_push(items, "pytest.ini");
     vec_push(items, "conftest.py");
@@ -1515,6 +1520,8 @@ fn _port_gi_lines(gi, base, lines) {
     vec_push(locks, "Cargo.lock");
     vec_push(locks, "Pipfile.lock");
     vec_push(locks, "poetry.lock");
+    vec_push(locks, "uv.lock");
+    vec_push(locks, "pdm.lock");
     var i = 0;
     while (i < vec_len(locks)) {
         var lk = vec_get(locks, i);
