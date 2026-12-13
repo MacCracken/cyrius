@@ -1071,6 +1071,9 @@ _chk_gate "$ROOT/tests/gates/codegen/jmp_to_next.sh"
 # `||` in a condition are jumps (no 0 / 1 built and tested), and an `&&` / `||` value link tests its left operand
 # once (not a push / xor / mov / pop / cmp shuttle) and compares its right one once (ESETCC compares itself).
 _chk_gate "$ROOT/tests/gates/codegen/cond_branch_shapes.sh"
+# 6.7.20: a constant right operand reaches rcx without a trip round the stack (`push; mov eax, K; mov rcx, rax;
+# pop rax` is `mov ecx, K`), CYRIUS_IR=1 still emits the default bytes, and CYRIUS_IR=3 still folds over it.
+_chk_gate "$ROOT/tests/gates/codegen/const_rhs_fold.sh"
 
 # v6.5.54: ir_build_edges must resolve jump targets within a function. Both BB finders
 # scanned the whole program per jump (one of them nesting a node scan inside that), which

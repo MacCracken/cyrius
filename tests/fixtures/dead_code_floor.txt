@@ -22,7 +22,7 @@ IR_BB_SUCC1 a64 a64m a64n cx win x86m
 IR_LIVEIN a64 a64m a64n cx win x86m
 IR_LIVEOUT a64 a64m a64n cx win x86m
 IR_NODE_A1 a64 a64m a64n cx x86m
-IR_NODE_A2 a64 a64m a64n cx x86m
+IR_NODE_A2 a64 a64m a64n cx
 IR_NODE_FL a64 a64m a64n cx x86m
 IR_SBCNT a64 a64m a64n cx x86m
 IR_SCURBB a64 a64m a64n cx x86m

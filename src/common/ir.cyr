@@ -157,6 +157,11 @@ enum IROp {
     # the name table, the defines-rax set and the reads-rax set.
     IR_MOV_R3_RAX  = 100;  # mov <ret3>, rax
     IR_MOV_RAX_R3  = 101;  # mov rax, <ret3>
+    # 6.7.20 — rcx = arg2: the `mov ecx, imm32` / `xor ecx, ecx` x86 EPOPR folds `push; mov eax, K;
+    # mov rcx, rax; pop rax` into (x86/emit.cyr `_kfold_pop`), which replaces those four nodes. It
+    # writes rcx only (rax and the stack as they were); never DCE'd (it may be `xor`, which writes
+    # flags). CHANGELOG [6.7.20]
+    IR_LOAD_IMM_X1 = 102;
 }
 
 # Helper: record IR node and return 1 if should skip x86 (mode 2), 0 if should emit
@@ -489,6 +494,7 @@ fn _ir_opname(op): i64 {
     if (op == IR_STORE_GLOBAL) { return "STORE_G"; }
     if (op == IR_LOAD_ADDR_G)  { return "ADDR_G"; }
     if (op == IR_LOAD_ADDR_G_X1) { return "ADDR_G_X1"; }
+    if (op == IR_LOAD_IMM_X1)  { return "IMM_X1"; }
     if (op == IR_LOAD_STR)     { return "LOAD_STR"; }
     if (op == IR_ADD)          { return "ADD"; }
     if (op == IR_SUB)          { return "SUB"; }
@@ -679,6 +685,7 @@ fn ir_apply_lase(S): i64 {
 # ================================================================
 # Forward state-machine sweep matching:
 #   LOAD_IMM(a), PUSH, LOAD_IMM(b), [POP_RCX | MOV_CA + POP_RAX], OP
+#   LOAD_IMM(a), LOAD_IMM_X1(b), OP          (6.7.20: x86's folded shuttle)
 # When matched, computes fold_val = a OP b, rewrites codebuf with
 # EMOVI(fold_val) at the start of the LHS LOAD_IMM and NOP-fills the
 # rest of the span. Marks consumed IR nodes as IR_NOP.
@@ -784,7 +791,7 @@ fn ir_const_fold(S): i64 {
     var bytes = 0;
 
     # State machine markers (-1 = empty)
-    var st = 0;             # 0=INIT 1=SAW_A 2=SAW_PUSH 3=SAW_B 4=SAW_MOVCA 5=POP_RCX 6=POP_RAX
+    var st = 0;             # 0=INIT 1=SAW_A 2=SAW_PUSH 3=SAW_B 4=SAW_MOVCA 5=POP_RCX 6=POP_RAX 7=SAW_B_X1
     var ni_a   = 0 - 1;
     var val_a  = 0;
     var ni_pu  = 0 - 1;
@@ -851,10 +858,15 @@ fn ir_const_fold(S): i64 {
         } elif (op == IR_POP_RAX) {
             if (st == 4) { ni_po = ni; st = 6; }
             else { st = 0; }
+        } elif (op == IR_LOAD_IMM_X1) {
+            # 6.7.20: x86 folds a constant right operand's shuttle into `mov ecx, b` (rax = a still)
+            if (st == 1) { ni_b = ni; val_b = IR_NODE_A2(S, ni); st = 7; }
+            else { st = 0; }
         } elif (_ir_is_foldable_binop(op) == 1) {
             var ok = 0;
             if (st == 5) { ok = 1; }   # commutative shuttle elim path
             if (st == 6) { ok = 1; }   # non-commutative shuttle path
+            if (st == 7) { ok = 1; }   # 6.7.20: `mov eax, a; mov ecx, b; OP rax, rcx`
             if (ok == 1) {
                 var lhs = val_a;
                 var rhs = val_b;
@@ -874,12 +886,13 @@ fn ir_const_fold(S): i64 {
                     # Mark consumed IR nodes as IR_NOP. The bytes are
                     # already committed; this just keeps IR consistent.
                     _ir_set_node(S, ni_a, _ir_pack_op(IR_NOP, 0), 0, fv);
-                    _ir_set_node(S, ni_pu, _ir_pack_op(IR_NOP, 0), 0, 0);
-                    _ir_set_node(S, ni_b, _ir_pack_op(IR_NOP, 0), 0, 0);
+                    # 6.7.20: the folded shape has no push / pop
+                    if (ni_pu >= 0) { _ir_set_node(S, ni_pu, _ir_pack_op(IR_NOP, 0), 0, 0); }
+                    if (ni_b >= 0) { _ir_set_node(S, ni_b, _ir_pack_op(IR_NOP, 0), 0, 0); }
                     if (ni_mv >= 0) {
                         _ir_set_node(S, ni_mv, _ir_pack_op(IR_NOP, 0), 0, 0);
                     }
-                    _ir_set_node(S, ni_po, _ir_pack_op(IR_NOP, 0), 0, 0);
+                    if (ni_po >= 0) { _ir_set_node(S, ni_po, _ir_pack_op(IR_NOP, 0), 0, 0); }
                     _ir_set_node(S, ni, _ir_pack_op(IR_NOP, 0), 0, 0);
                     _ir_fold_consume_span(S, ni_a, ni);
                     folds = folds + 1;
@@ -1016,6 +1029,7 @@ fn _ir_uses_rcx(op): i64 {
 fn _ir_def_rcx_any(op): i64 {
     if (op == IR_MOV_CA)       { return 1; }
     if (op == IR_LOAD_ADDR_G_X1) { return 1; }   # v6.3.28: EVADDR_X1 `movabs $imm,%rcx`
+    if (op == IR_LOAD_IMM_X1)  { return 1; }   # 6.7.20: the folded `mov ecx, K`
     if (op == IR_POP_RCX)      { return 1; }
     if (op == IR_CALL)         { return 1; }
     if (op == IR_CALL_KNOWN)   { return 1; }

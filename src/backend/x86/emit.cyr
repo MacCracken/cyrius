@@ -104,12 +104,14 @@ fn EMOVI(S, v): i64 {
     if (_ire >= 1) { ir_emit(S, IR_LOAD_IMM, 0, 0, v); if (_ire == 2) { return 0; } }
     if (v == 0) {
         # xor eax, eax (2 bytes, clears rax — faster and smaller than movabs)
+        _kmv_st = GCP(S); _kmv_v = 0;   # 6.7.20: `_kfold_pop` may fold it with a push round it
         EB(S, 0x31); EB(S, 0xC0);
         _flags_set(S);   # xor rax, rax → ZF=1; flag good
         return 0;
     }
     if (v > 0) { if (v < 0x80000000) {
             # mov eax, imm32 (5 bytes — zero-extends to rax)
+            _kmv_st = GCP(S); _kmv_v = v;   # 6.7.20 (as above)
             EB(S, 0xB8);
             EB(S, v & 0xFF); EB(S, (v >> 8) & 0xFF);
             EB(S, (v >> 16) & 0xFF); EB(S, (v >> 24) & 0xFF);
@@ -138,10 +140,11 @@ fn E3(S, v): i64 {
 # so the model is the same whether or not IR recording is on, and before the v5.6.9
 # push+pop rewind, which removes BOTH halves and so is depth-neutral either way.
 # CHANGELOG [6.6.5]
-fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; if (_IR_REC0(S, IR_PUSH) == 1) { return 0; } EB(S, 0x50); _last_push_cp = GCP(S); return 0; }
+fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; if (_IR_REC0(S, IR_PUSH) == 1) { return 0; } EB(S, 0x50); _last_push_cp = GCP(S); _push_jtc = L64(S + 0x19E000); return 0; }
 fn EPOPC(S): i64 { _xdepth = _xdepth - 1; if (_IR_REC0(S, IR_POP_RCX) == 1) { return 0; } EB(S, 0x59); return 0; }
 fn EPOPR(S): i64 {
     _xdepth = _xdepth - 1;
+    if (_kfold_pop(S) == 1) { return 0; }   # 6.7.20: `push; mov eax, K; mov rcx, rax; pop rax` -> `mov ecx, K`
     if (_IR_REC0(S, IR_POP_RAX) == 1) { return 0; }
     if (GCP(S) == _last_push_cp) {
         # v5.6.9: adjacent push+pop = no-op. Rewind past the push.
@@ -186,6 +189,91 @@ fn _TRY_COMBINE_SHUTTLE(S): i64 {
         _last_movca_popr_cp = 0 - 1;
     }
     return 0;
+}
+# ⛔ 6.7.20 — A CONSTANT RIGHT OPERAND GOES STRAIGHT TO rcx, NOT ROUND THE STACK. A binary operator
+# evaluates its left side, pushes it, evaluates the right into rax, then `mov rcx, rax; pop rax; OP rax,
+# rcx`; with a literal on the right that is `push rax; mov eax, K; mov rcx, rax; pop rax` (13 B, 10 with
+# `xor eax, eax`) to put K in rcx — 27,464 sites in cycc at 6.7.20's G3 (every `x == K`, `x - K`, `x >> K`,
+# `x / K` ...), and 12,077 more that the commutative combine had made `push; mov eax, K; pop rcx`.
+# `_kfold_pop` (called by EPOPR): when those four are the last emit, exactly as EPUSHR / EMOVI / EMOVCA
+# wrote them, with no landing since the push (EPATCH and `_cg_landing_reset` clear the record, and the
+# jump-target count is the push's), they are taken back for `mov ecx, K` / `xor ecx, ecx` — rax, rcx,
+# the stack, `_xdepth` and the flags (`xor ecx, ecx` sets what `xor eax, eax` did) as they were, so
+# whatever follows reads the same state. Under CYRIUS_IR the four nodes become one IR_LOAD_IMM_X1, so
+# CYRIUS_IR=1 still emits the default build's bytes. CHANGELOG [6.7.20]
+var _push_jtc = 0;
+fn _kfold_pop(S): i64 {
+    var cp = GCP(S);
+    if (cp != _last_emovca_cp) { return 0; }
+    var st = _kmv_st;
+    if (st < 1 || st != _last_push_cp) { return 0; }
+    var v = _kmv_v;
+    if (st + _kimm_len(v) + 3 != cp) { return 0; }
+    if (L64(S + 0x19E000) != _push_jtc) { return 0; }
+    if (_kmv_shape(st, v) == 0) { return 0; }
+    if (IR_ENABLED(S) != 0) { if (_kfold_ir_take(S, st, v) == 0) { return 0; } }
+    SCP(S, st - 1);
+    if (IR_ENABLED(S) != 0) { ir_emit(S, IR_LOAD_IMM_X1, 0, 0, v); }
+    if (v == 0) { EB(S, 0x31); EB(S, 0xC9); }
+    else { EB(S, 0xB9); _kimm32(S, v); }
+    _kmv_st = 0 - 1;
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
+    _flags_reflect_rax = 0;
+    _flags_cp = 0 - 1;
+    return 1;
+}
+# The length of EMOVI's (and the fold's) form for 0 <= v < 2^31: `xor` 2, `mov r32, imm32` 5.
+fn _kimm_len(v): i64 {
+    if (v == 0) { return 2; }
+    return 5;
+}
+fn _kimm32(S, v): i64 {
+    EB(S, v & 0xFF); EB(S, (v >> 8) & 0xFF);
+    EB(S, (v >> 16) & 0xFF); EB(S, (v >> 24) & 0xFF);
+    return 0;
+}
+# 1 when `push rax` ends at `st` and `mov eax, v` / `xor eax, eax`, then `mov rcx, rax`, follow it.
+fn _kmv_shape(st, v): i64 {
+    var p = _codebuf_base + st;
+    if (load8(p - 1) != 0x50) { return 0; }
+    if (v == 0) {
+        if (load8(p) != 0x31 || load8(p + 1) != 0xC0) { return 0; }
+        p = p + 2;
+    } else {
+        if (load8(p) != 0xB8 || load32(p + 1) != v) { return 0; }
+        p = p + 5;
+    }
+    if (load8(p) != 0x48 || load8(p + 1) != 0x89 || load8(p + 2) != 0xC1) { return 0; }
+    return 1;
+}
+# Under CYRIUS_IR: the push's node (at `st` - 1), then the load's (at `st`, value `v`) and the `mov rcx,
+# rax`'s (at its bytes) last. A constant folded by the parser leaves the rewound load's node behind at `st`
+# (a zero-length node: `4 * 1024` records LOAD_IMM 4, then LOAD_IMM 4096 at the same offset); those go
+# too, every node from the push on (the pop is not recorded yet). No landing pad among them. 0 = they
+# are not that (no fold).
+fn _kfold_ir_take(S, st, v): i64 {
+    var k = IR_NCNT(S) - 1;
+    if (k < 2) { return 0; }
+    if (IR_NODE_OP(S, k) != IR_MOV_CA || IR_NODE_CP(S, k) != st + _kimm_len(v)) { return 0; }
+    k = k - 1;
+    if (IR_NODE_OP(S, k) != IR_LOAD_IMM || IR_NODE_CP(S, k) != st || IR_NODE_A2(S, k) != v) { return 0; }
+    k = k - 1;
+    var go = 1;
+    while (go == 1) {
+        if (k < 0) { go = 0; }
+        elif (IR_NODE_CP(S, k) != st) { go = 0; }
+        else {
+            if (IR_NODE_OP(S, k) == IR_NOP) { return 0; }
+            k = k - 1;
+        }
+    }
+    if (k < 0) { return 0; }
+    if (IR_NODE_OP(S, k) != IR_PUSH || IR_NODE_CP(S, k) != st - 1) { return 0; }
+    var n = IR_NCNT(S) - 1;
+    while (n >= k) { ir_drop(S, n); n = n - 1; }
+    return 1;
 }
 fn EADDR(S): i64 { if (_IR_REC0(S, IR_ADD) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC80148); _flags_set(S); return 0; }
 # v5.11.51: rax += imm32 (sign-extended to 64). Used by the byte-array
@@ -3740,6 +3828,7 @@ fn _pe_j(S, cc): i64 {
 # Point the raw jump ending at `after` HERE.
 fn _pe_j_land(S, after): i64 {
     store32(_codebuf_base + after - 4, GCP(S) - after);
+    _kfold_reset();   # 6.7.20: a landing — no fold rewinds across it (`_kfold_pop`)
     return 0;
 }
 

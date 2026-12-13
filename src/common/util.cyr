@@ -604,6 +604,14 @@ var _efl_store_idx = 0 - 1;
 # flags. Every landing clears it (EPATCH, `_cg_landing_reset`), the per-fn compactor too.
 var _setcc_end = 0 - 1;
 var _setcc_op = 0;
+# 6.7.20 constant-right-operand tracker (shared home for the same reason): `_kmv_st` / `_kmv_v`, the CP
+# and value of the last x86 EMOVI `mov eax, imm32` / `xor eax, eax`, which EPOPR may fold with the push
+# before it and the `mov rcx, rax` after it into `mov ecx, imm32` (x86/emit.cyr `_kfold_pop`). Every
+# landing clears it (`_kfold_reset`: EPATCH, `_cg_landing_reset`, an if-expression's join, the per-fn
+# compactor): the fold rewinds code. CHANGELOG [6.7.20]
+var _kmv_st = 0 - 1;
+var _kmv_v = 0;
+fn _kfold_reset(): i64 { _kmv_st = 0 - 1; return 0; }
 # Copy an 8 B/slot table's live oc entries into a fresh nc-slot buffer. The tail
 # (oc..nc) is zeroed by alloc's fresh mmap pages — new fn slots default 0, which is
 # exactly what REGFN's mask/overload/body tables expect (they're only written when

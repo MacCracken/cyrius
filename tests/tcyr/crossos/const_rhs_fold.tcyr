@@ -1,0 +1,483 @@
+# const_rhs_fold.tcyr — 6.7.20: an operator whose right operand is a constant reaches it without a trip round the
+# stack (x86 ELF, PE, Mach-O x86; aarch64 and cx keep their emission, every row runs there).
+#
+# A binary operator evaluates its left side, pushes it, evaluates the right into rax, then `mov rcx, rax; pop rax;
+# OP rax, rcx`: with a literal on the right, `push rax; mov eax, K; mov rcx, rax; pop rax` only puts K in rcx. It is
+# `mov ecx, K` / `xor ecx, ecx` now (rax, rcx, the stack and the flags as they were), and an add / sub / and / or /
+# xor / cmp takes K into its own immediate (`OP rax, imm8` for K < 128, `imm32` below 2^31, `test rax, rax` for
+# `cmp rax, 0`). The rows run every operator against 0, 1, 127, 128 (the first constant past imm8: `and rax, 0x80`
+# as an imm8 would sign-extend to ...FF80), 255 and 2^31 - 1 (the last imm32 that sign-extends to itself), each
+# against the same constant held in a run-time value (no fold), over left operands at the i64 extremes; and the
+# shapes round it: a constant the parser folded first (`x + 4 * 1024`), an if-expression on the right (a landing
+# between the push and the pop: no fold), compound assignments, stores of constants, pointer steps, `?`, `switch`
+# and `match` tests, `!`, `&&` / `||` links, unary minus, calls with constant arguments, an #inline fn, a closure, a
+# generic instance, a global left operand, the flags an add / sub / and leaves for the next `if`, and top level.
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+include "lib/result.cyr"
+
+var MAXI = 0x7FFFFFFFFFFFFFFF;
+var MINI = 0x8000000000000000;
+fn id(v): i64 { return v; }
+# ── generated: every operator against each constant (0, 1, 127, 128, 255, 2^31 - 1), and its reference
+# with the same constant as a run-time value (`v_<op>(x, id(K))`: no constant on the right, no fold) ──
+fn v_add(x, k): i64 { return x + k; }
+fn k_add_0(x): i64 { return x + 0; }
+fn k_add_1(x): i64 { return x + 1; }
+fn k_add_127(x): i64 { return x + 127; }
+fn k_add_128(x): i64 { return x + 128; }
+fn k_add_255(x): i64 { return x + 255; }
+fn k_add_max31(x): i64 { return x + 0x7FFFFFFF; }
+fn v_sub(x, k): i64 { return x - k; }
+fn k_sub_0(x): i64 { return x - 0; }
+fn k_sub_1(x): i64 { return x - 1; }
+fn k_sub_127(x): i64 { return x - 127; }
+fn k_sub_128(x): i64 { return x - 128; }
+fn k_sub_255(x): i64 { return x - 255; }
+fn k_sub_max31(x): i64 { return x - 0x7FFFFFFF; }
+fn v_and(x, k): i64 { return x & k; }
+fn k_and_0(x): i64 { return x & 0; }
+fn k_and_1(x): i64 { return x & 1; }
+fn k_and_127(x): i64 { return x & 127; }
+fn k_and_128(x): i64 { return x & 128; }
+fn k_and_255(x): i64 { return x & 255; }
+fn k_and_max31(x): i64 { return x & 0x7FFFFFFF; }
+fn v_or(x, k): i64 { return x | k; }
+fn k_or_0(x): i64 { return x | 0; }
+fn k_or_1(x): i64 { return x | 1; }
+fn k_or_127(x): i64 { return x | 127; }
+fn k_or_128(x): i64 { return x | 128; }
+fn k_or_255(x): i64 { return x | 255; }
+fn k_or_max31(x): i64 { return x | 0x7FFFFFFF; }
+fn v_xor(x, k): i64 { return x ^ k; }
+fn k_xor_0(x): i64 { return x ^ 0; }
+fn k_xor_1(x): i64 { return x ^ 1; }
+fn k_xor_127(x): i64 { return x ^ 127; }
+fn k_xor_128(x): i64 { return x ^ 128; }
+fn k_xor_255(x): i64 { return x ^ 255; }
+fn k_xor_max31(x): i64 { return x ^ 0x7FFFFFFF; }
+fn v_mul(x, k): i64 { return x * k; }
+fn k_mul_0(x): i64 { return x * 0; }
+fn k_mul_1(x): i64 { return x * 1; }
+fn k_mul_127(x): i64 { return x * 127; }
+fn k_mul_128(x): i64 { return x * 128; }
+fn k_mul_255(x): i64 { return x * 255; }
+fn k_mul_max31(x): i64 { return x * 0x7FFFFFFF; }
+fn v_div(x, k): i64 { return x / k; }
+fn k_div_1(x): i64 { return x / 1; }
+fn k_div_127(x): i64 { return x / 127; }
+fn k_div_128(x): i64 { return x / 128; }
+fn k_div_255(x): i64 { return x / 255; }
+fn k_div_max31(x): i64 { return x / 0x7FFFFFFF; }
+fn v_mod(x, k): i64 { return x % k; }
+fn k_mod_1(x): i64 { return x % 1; }
+fn k_mod_127(x): i64 { return x % 127; }
+fn k_mod_128(x): i64 { return x % 128; }
+fn k_mod_255(x): i64 { return x % 255; }
+fn k_mod_max31(x): i64 { return x % 0x7FFFFFFF; }
+fn v_shl(x, k): i64 { return x << k; }
+fn k_shl_0(x): i64 { return x << 0; }
+fn k_shl_1(x): i64 { return x << 1; }
+fn k_shl_127(x): i64 { return x << 127; }
+fn k_shl_128(x): i64 { return x << 128; }
+fn k_shl_255(x): i64 { return x << 255; }
+fn k_shl_max31(x): i64 { return x << 0x7FFFFFFF; }
+fn v_shr(x, k): i64 { return x >> k; }
+fn k_shr_0(x): i64 { return x >> 0; }
+fn k_shr_1(x): i64 { return x >> 1; }
+fn k_shr_127(x): i64 { return x >> 127; }
+fn k_shr_128(x): i64 { return x >> 128; }
+fn k_shr_255(x): i64 { return x >> 255; }
+fn k_shr_max31(x): i64 { return x >> 0x7FFFFFFF; }
+fn v_sar(x, k): i64 { return x >>> k; }
+fn k_sar_0(x): i64 { return x >>> 0; }
+fn k_sar_1(x): i64 { return x >>> 1; }
+fn k_sar_127(x): i64 { return x >>> 127; }
+fn k_sar_128(x): i64 { return x >>> 128; }
+fn k_sar_255(x): i64 { return x >>> 255; }
+fn k_sar_max31(x): i64 { return x >>> 0x7FFFFFFF; }
+fn v_eq(x, k): i64 { if (x == k) { return 1; } return 0; }
+fn w_eq(x, k): i64 { var b = x == k; return b; }
+fn k_eq_0(x): i64 { if (x == 0) { return 1; } return 0; }
+fn b_eq_0(x): i64 { var b = x == 0; return b; }
+fn k_eq_1(x): i64 { if (x == 1) { return 1; } return 0; }
+fn b_eq_1(x): i64 { var b = x == 1; return b; }
+fn k_eq_127(x): i64 { if (x == 127) { return 1; } return 0; }
+fn b_eq_127(x): i64 { var b = x == 127; return b; }
+fn k_eq_128(x): i64 { if (x == 128) { return 1; } return 0; }
+fn b_eq_128(x): i64 { var b = x == 128; return b; }
+fn k_eq_255(x): i64 { if (x == 255) { return 1; } return 0; }
+fn b_eq_255(x): i64 { var b = x == 255; return b; }
+fn k_eq_max31(x): i64 { if (x == 0x7FFFFFFF) { return 1; } return 0; }
+fn b_eq_max31(x): i64 { var b = x == 0x7FFFFFFF; return b; }
+fn v_ne(x, k): i64 { if (x != k) { return 1; } return 0; }
+fn w_ne(x, k): i64 { var b = x != k; return b; }
+fn k_ne_0(x): i64 { if (x != 0) { return 1; } return 0; }
+fn b_ne_0(x): i64 { var b = x != 0; return b; }
+fn k_ne_1(x): i64 { if (x != 1) { return 1; } return 0; }
+fn b_ne_1(x): i64 { var b = x != 1; return b; }
+fn k_ne_127(x): i64 { if (x != 127) { return 1; } return 0; }
+fn b_ne_127(x): i64 { var b = x != 127; return b; }
+fn k_ne_128(x): i64 { if (x != 128) { return 1; } return 0; }
+fn b_ne_128(x): i64 { var b = x != 128; return b; }
+fn k_ne_255(x): i64 { if (x != 255) { return 1; } return 0; }
+fn b_ne_255(x): i64 { var b = x != 255; return b; }
+fn k_ne_max31(x): i64 { if (x != 0x7FFFFFFF) { return 1; } return 0; }
+fn b_ne_max31(x): i64 { var b = x != 0x7FFFFFFF; return b; }
+fn v_lt(x, k): i64 { if (x < k) { return 1; } return 0; }
+fn w_lt(x, k): i64 { var b = x < k; return b; }
+fn k_lt_0(x): i64 { if (x < 0) { return 1; } return 0; }
+fn b_lt_0(x): i64 { var b = x < 0; return b; }
+fn k_lt_1(x): i64 { if (x < 1) { return 1; } return 0; }
+fn b_lt_1(x): i64 { var b = x < 1; return b; }
+fn k_lt_127(x): i64 { if (x < 127) { return 1; } return 0; }
+fn b_lt_127(x): i64 { var b = x < 127; return b; }
+fn k_lt_128(x): i64 { if (x < 128) { return 1; } return 0; }
+fn b_lt_128(x): i64 { var b = x < 128; return b; }
+fn k_lt_255(x): i64 { if (x < 255) { return 1; } return 0; }
+fn b_lt_255(x): i64 { var b = x < 255; return b; }
+fn k_lt_max31(x): i64 { if (x < 0x7FFFFFFF) { return 1; } return 0; }
+fn b_lt_max31(x): i64 { var b = x < 0x7FFFFFFF; return b; }
+fn v_gt(x, k): i64 { if (x > k) { return 1; } return 0; }
+fn w_gt(x, k): i64 { var b = x > k; return b; }
+fn k_gt_0(x): i64 { if (x > 0) { return 1; } return 0; }
+fn b_gt_0(x): i64 { var b = x > 0; return b; }
+fn k_gt_1(x): i64 { if (x > 1) { return 1; } return 0; }
+fn b_gt_1(x): i64 { var b = x > 1; return b; }
+fn k_gt_127(x): i64 { if (x > 127) { return 1; } return 0; }
+fn b_gt_127(x): i64 { var b = x > 127; return b; }
+fn k_gt_128(x): i64 { if (x > 128) { return 1; } return 0; }
+fn b_gt_128(x): i64 { var b = x > 128; return b; }
+fn k_gt_255(x): i64 { if (x > 255) { return 1; } return 0; }
+fn b_gt_255(x): i64 { var b = x > 255; return b; }
+fn k_gt_max31(x): i64 { if (x > 0x7FFFFFFF) { return 1; } return 0; }
+fn b_gt_max31(x): i64 { var b = x > 0x7FFFFFFF; return b; }
+fn v_le(x, k): i64 { if (x <= k) { return 1; } return 0; }
+fn w_le(x, k): i64 { var b = x <= k; return b; }
+fn k_le_0(x): i64 { if (x <= 0) { return 1; } return 0; }
+fn b_le_0(x): i64 { var b = x <= 0; return b; }
+fn k_le_1(x): i64 { if (x <= 1) { return 1; } return 0; }
+fn b_le_1(x): i64 { var b = x <= 1; return b; }
+fn k_le_127(x): i64 { if (x <= 127) { return 1; } return 0; }
+fn b_le_127(x): i64 { var b = x <= 127; return b; }
+fn k_le_128(x): i64 { if (x <= 128) { return 1; } return 0; }
+fn b_le_128(x): i64 { var b = x <= 128; return b; }
+fn k_le_255(x): i64 { if (x <= 255) { return 1; } return 0; }
+fn b_le_255(x): i64 { var b = x <= 255; return b; }
+fn k_le_max31(x): i64 { if (x <= 0x7FFFFFFF) { return 1; } return 0; }
+fn b_le_max31(x): i64 { var b = x <= 0x7FFFFFFF; return b; }
+fn v_ge(x, k): i64 { if (x >= k) { return 1; } return 0; }
+fn w_ge(x, k): i64 { var b = x >= k; return b; }
+fn k_ge_0(x): i64 { if (x >= 0) { return 1; } return 0; }
+fn b_ge_0(x): i64 { var b = x >= 0; return b; }
+fn k_ge_1(x): i64 { if (x >= 1) { return 1; } return 0; }
+fn b_ge_1(x): i64 { var b = x >= 1; return b; }
+fn k_ge_127(x): i64 { if (x >= 127) { return 1; } return 0; }
+fn b_ge_127(x): i64 { var b = x >= 127; return b; }
+fn k_ge_128(x): i64 { if (x >= 128) { return 1; } return 0; }
+fn b_ge_128(x): i64 { var b = x >= 128; return b; }
+fn k_ge_255(x): i64 { if (x >= 255) { return 1; } return 0; }
+fn b_ge_255(x): i64 { var b = x >= 255; return b; }
+fn k_ge_max31(x): i64 { if (x >= 0x7FFFFFFF) { return 1; } return 0; }
+fn b_ge_max31(x): i64 { var b = x >= 0x7FFFFFFF; return b; }
+fn check_x(x): i64 {
+    assert_eq(k_add_0(x), v_add(x, id(0)), "x + 0");
+    assert_eq(k_add_1(x), v_add(x, id(1)), "x + 1");
+    assert_eq(k_add_127(x), v_add(x, id(127)), "x + 127");
+    assert_eq(k_add_128(x), v_add(x, id(128)), "x + 128");
+    assert_eq(k_add_255(x), v_add(x, id(255)), "x + 255");
+    assert_eq(k_add_max31(x), v_add(x, id(0x7FFFFFFF)), "x + 0x7FFFFFFF");
+    assert_eq(k_sub_0(x), v_sub(x, id(0)), "x - 0");
+    assert_eq(k_sub_1(x), v_sub(x, id(1)), "x - 1");
+    assert_eq(k_sub_127(x), v_sub(x, id(127)), "x - 127");
+    assert_eq(k_sub_128(x), v_sub(x, id(128)), "x - 128");
+    assert_eq(k_sub_255(x), v_sub(x, id(255)), "x - 255");
+    assert_eq(k_sub_max31(x), v_sub(x, id(0x7FFFFFFF)), "x - 0x7FFFFFFF");
+    assert_eq(k_and_0(x), v_and(x, id(0)), "x & 0");
+    assert_eq(k_and_1(x), v_and(x, id(1)), "x & 1");
+    assert_eq(k_and_127(x), v_and(x, id(127)), "x & 127");
+    assert_eq(k_and_128(x), v_and(x, id(128)), "x & 128");
+    assert_eq(k_and_255(x), v_and(x, id(255)), "x & 255");
+    assert_eq(k_and_max31(x), v_and(x, id(0x7FFFFFFF)), "x & 0x7FFFFFFF");
+    assert_eq(k_or_0(x), v_or(x, id(0)), "x | 0");
+    assert_eq(k_or_1(x), v_or(x, id(1)), "x | 1");
+    assert_eq(k_or_127(x), v_or(x, id(127)), "x | 127");
+    assert_eq(k_or_128(x), v_or(x, id(128)), "x | 128");
+    assert_eq(k_or_255(x), v_or(x, id(255)), "x | 255");
+    assert_eq(k_or_max31(x), v_or(x, id(0x7FFFFFFF)), "x | 0x7FFFFFFF");
+    assert_eq(k_xor_0(x), v_xor(x, id(0)), "x ^ 0");
+    assert_eq(k_xor_1(x), v_xor(x, id(1)), "x ^ 1");
+    assert_eq(k_xor_127(x), v_xor(x, id(127)), "x ^ 127");
+    assert_eq(k_xor_128(x), v_xor(x, id(128)), "x ^ 128");
+    assert_eq(k_xor_255(x), v_xor(x, id(255)), "x ^ 255");
+    assert_eq(k_xor_max31(x), v_xor(x, id(0x7FFFFFFF)), "x ^ 0x7FFFFFFF");
+    assert_eq(k_mul_0(x), v_mul(x, id(0)), "x * 0");
+    assert_eq(k_mul_1(x), v_mul(x, id(1)), "x * 1");
+    assert_eq(k_mul_127(x), v_mul(x, id(127)), "x * 127");
+    assert_eq(k_mul_128(x), v_mul(x, id(128)), "x * 128");
+    assert_eq(k_mul_255(x), v_mul(x, id(255)), "x * 255");
+    assert_eq(k_mul_max31(x), v_mul(x, id(0x7FFFFFFF)), "x * 0x7FFFFFFF");
+    assert_eq(k_div_1(x), v_div(x, id(1)), "x / 1");
+    assert_eq(k_div_127(x), v_div(x, id(127)), "x / 127");
+    assert_eq(k_div_128(x), v_div(x, id(128)), "x / 128");
+    assert_eq(k_div_255(x), v_div(x, id(255)), "x / 255");
+    assert_eq(k_div_max31(x), v_div(x, id(0x7FFFFFFF)), "x / 0x7FFFFFFF");
+    assert_eq(k_mod_1(x), v_mod(x, id(1)), "x % 1");
+    assert_eq(k_mod_127(x), v_mod(x, id(127)), "x % 127");
+    assert_eq(k_mod_128(x), v_mod(x, id(128)), "x % 128");
+    assert_eq(k_mod_255(x), v_mod(x, id(255)), "x % 255");
+    assert_eq(k_mod_max31(x), v_mod(x, id(0x7FFFFFFF)), "x % 0x7FFFFFFF");
+    assert_eq(k_shl_0(x), v_shl(x, id(0)), "x << 0");
+    assert_eq(k_shl_1(x), v_shl(x, id(1)), "x << 1");
+    assert_eq(k_shl_127(x), v_shl(x, id(127)), "x << 127");
+    assert_eq(k_shl_128(x), v_shl(x, id(128)), "x << 128");
+    assert_eq(k_shl_255(x), v_shl(x, id(255)), "x << 255");
+    assert_eq(k_shl_max31(x), v_shl(x, id(0x7FFFFFFF)), "x << 0x7FFFFFFF");
+    assert_eq(k_shr_0(x), v_shr(x, id(0)), "x >> 0");
+    assert_eq(k_shr_1(x), v_shr(x, id(1)), "x >> 1");
+    assert_eq(k_shr_127(x), v_shr(x, id(127)), "x >> 127");
+    assert_eq(k_shr_128(x), v_shr(x, id(128)), "x >> 128");
+    assert_eq(k_shr_255(x), v_shr(x, id(255)), "x >> 255");
+    assert_eq(k_shr_max31(x), v_shr(x, id(0x7FFFFFFF)), "x >> 0x7FFFFFFF");
+    assert_eq(k_sar_0(x), v_sar(x, id(0)), "x >>> 0");
+    assert_eq(k_sar_1(x), v_sar(x, id(1)), "x >>> 1");
+    assert_eq(k_sar_127(x), v_sar(x, id(127)), "x >>> 127");
+    assert_eq(k_sar_128(x), v_sar(x, id(128)), "x >>> 128");
+    assert_eq(k_sar_255(x), v_sar(x, id(255)), "x >>> 255");
+    assert_eq(k_sar_max31(x), v_sar(x, id(0x7FFFFFFF)), "x >>> 0x7FFFFFFF");
+    assert_eq(k_eq_0(x), v_eq(x, id(0)), "x == 0");
+    assert_eq(b_eq_0(x), w_eq(x, id(0)), "var b = x == 0");
+    assert_eq(k_eq_1(x), v_eq(x, id(1)), "x == 1");
+    assert_eq(b_eq_1(x), w_eq(x, id(1)), "var b = x == 1");
+    assert_eq(k_eq_127(x), v_eq(x, id(127)), "x == 127");
+    assert_eq(b_eq_127(x), w_eq(x, id(127)), "var b = x == 127");
+    assert_eq(k_eq_128(x), v_eq(x, id(128)), "x == 128");
+    assert_eq(b_eq_128(x), w_eq(x, id(128)), "var b = x == 128");
+    assert_eq(k_eq_255(x), v_eq(x, id(255)), "x == 255");
+    assert_eq(b_eq_255(x), w_eq(x, id(255)), "var b = x == 255");
+    assert_eq(k_eq_max31(x), v_eq(x, id(0x7FFFFFFF)), "x == 0x7FFFFFFF");
+    assert_eq(b_eq_max31(x), w_eq(x, id(0x7FFFFFFF)), "var b = x == 0x7FFFFFFF");
+    assert_eq(k_ne_0(x), v_ne(x, id(0)), "x != 0");
+    assert_eq(b_ne_0(x), w_ne(x, id(0)), "var b = x != 0");
+    assert_eq(k_ne_1(x), v_ne(x, id(1)), "x != 1");
+    assert_eq(b_ne_1(x), w_ne(x, id(1)), "var b = x != 1");
+    assert_eq(k_ne_127(x), v_ne(x, id(127)), "x != 127");
+    assert_eq(b_ne_127(x), w_ne(x, id(127)), "var b = x != 127");
+    assert_eq(k_ne_128(x), v_ne(x, id(128)), "x != 128");
+    assert_eq(b_ne_128(x), w_ne(x, id(128)), "var b = x != 128");
+    assert_eq(k_ne_255(x), v_ne(x, id(255)), "x != 255");
+    assert_eq(b_ne_255(x), w_ne(x, id(255)), "var b = x != 255");
+    assert_eq(k_ne_max31(x), v_ne(x, id(0x7FFFFFFF)), "x != 0x7FFFFFFF");
+    assert_eq(b_ne_max31(x), w_ne(x, id(0x7FFFFFFF)), "var b = x != 0x7FFFFFFF");
+    assert_eq(k_lt_0(x), v_lt(x, id(0)), "x < 0");
+    assert_eq(b_lt_0(x), w_lt(x, id(0)), "var b = x < 0");
+    assert_eq(k_lt_1(x), v_lt(x, id(1)), "x < 1");
+    assert_eq(b_lt_1(x), w_lt(x, id(1)), "var b = x < 1");
+    assert_eq(k_lt_127(x), v_lt(x, id(127)), "x < 127");
+    assert_eq(b_lt_127(x), w_lt(x, id(127)), "var b = x < 127");
+    assert_eq(k_lt_128(x), v_lt(x, id(128)), "x < 128");
+    assert_eq(b_lt_128(x), w_lt(x, id(128)), "var b = x < 128");
+    assert_eq(k_lt_255(x), v_lt(x, id(255)), "x < 255");
+    assert_eq(b_lt_255(x), w_lt(x, id(255)), "var b = x < 255");
+    assert_eq(k_lt_max31(x), v_lt(x, id(0x7FFFFFFF)), "x < 0x7FFFFFFF");
+    assert_eq(b_lt_max31(x), w_lt(x, id(0x7FFFFFFF)), "var b = x < 0x7FFFFFFF");
+    assert_eq(k_gt_0(x), v_gt(x, id(0)), "x > 0");
+    assert_eq(b_gt_0(x), w_gt(x, id(0)), "var b = x > 0");
+    assert_eq(k_gt_1(x), v_gt(x, id(1)), "x > 1");
+    assert_eq(b_gt_1(x), w_gt(x, id(1)), "var b = x > 1");
+    assert_eq(k_gt_127(x), v_gt(x, id(127)), "x > 127");
+    assert_eq(b_gt_127(x), w_gt(x, id(127)), "var b = x > 127");
+    assert_eq(k_gt_128(x), v_gt(x, id(128)), "x > 128");
+    assert_eq(b_gt_128(x), w_gt(x, id(128)), "var b = x > 128");
+    assert_eq(k_gt_255(x), v_gt(x, id(255)), "x > 255");
+    assert_eq(b_gt_255(x), w_gt(x, id(255)), "var b = x > 255");
+    assert_eq(k_gt_max31(x), v_gt(x, id(0x7FFFFFFF)), "x > 0x7FFFFFFF");
+    assert_eq(b_gt_max31(x), w_gt(x, id(0x7FFFFFFF)), "var b = x > 0x7FFFFFFF");
+    assert_eq(k_le_0(x), v_le(x, id(0)), "x <= 0");
+    assert_eq(b_le_0(x), w_le(x, id(0)), "var b = x <= 0");
+    assert_eq(k_le_1(x), v_le(x, id(1)), "x <= 1");
+    assert_eq(b_le_1(x), w_le(x, id(1)), "var b = x <= 1");
+    assert_eq(k_le_127(x), v_le(x, id(127)), "x <= 127");
+    assert_eq(b_le_127(x), w_le(x, id(127)), "var b = x <= 127");
+    assert_eq(k_le_128(x), v_le(x, id(128)), "x <= 128");
+    assert_eq(b_le_128(x), w_le(x, id(128)), "var b = x <= 128");
+    assert_eq(k_le_255(x), v_le(x, id(255)), "x <= 255");
+    assert_eq(b_le_255(x), w_le(x, id(255)), "var b = x <= 255");
+    assert_eq(k_le_max31(x), v_le(x, id(0x7FFFFFFF)), "x <= 0x7FFFFFFF");
+    assert_eq(b_le_max31(x), w_le(x, id(0x7FFFFFFF)), "var b = x <= 0x7FFFFFFF");
+    assert_eq(k_ge_0(x), v_ge(x, id(0)), "x >= 0");
+    assert_eq(b_ge_0(x), w_ge(x, id(0)), "var b = x >= 0");
+    assert_eq(k_ge_1(x), v_ge(x, id(1)), "x >= 1");
+    assert_eq(b_ge_1(x), w_ge(x, id(1)), "var b = x >= 1");
+    assert_eq(k_ge_127(x), v_ge(x, id(127)), "x >= 127");
+    assert_eq(b_ge_127(x), w_ge(x, id(127)), "var b = x >= 127");
+    assert_eq(k_ge_128(x), v_ge(x, id(128)), "x >= 128");
+    assert_eq(b_ge_128(x), w_ge(x, id(128)), "var b = x >= 128");
+    assert_eq(k_ge_255(x), v_ge(x, id(255)), "x >= 255");
+    assert_eq(b_ge_255(x), w_ge(x, id(255)), "var b = x >= 255");
+    assert_eq(k_ge_max31(x), v_ge(x, id(0x7FFFFFFF)), "x >= 0x7FFFFFFF");
+    assert_eq(b_ge_max31(x), w_ge(x, id(0x7FFFFFFF)), "var b = x >= 0x7FFFFFFF");
+    return 0;
+}
+
+# ── the shapes round it ──────────────────────────────────────────────────────────────────────
+# A right operand the parser folded to one constant first (its first literal's code taken back).
+fn pf_add(x): i64 { return x + 4 * 1024; }
+fn pf_eq(x): i64 { if (x == 3 + 4) { return 1; } return 0; }
+fn pf_sub(x): i64 { return x - (2 << 3); }
+fn pf_and(x): i64 { return x & (0xFF >> 4); }
+# An if-expression on the right: its arms land at the shuttle's `mov rcx, rax`, so nothing is taken back.
+fn ie_add(x, c): i64 { return x + (if (c) { 1 } else { 2 }); }
+fn ie_eq(x, c): i64 { if (x == (if (c) { 3 } else { 4 })) { return 1; } return 0; }
+# Compound assignments.
+fn compound(x): i64 {
+    var a = x; a += 1; a -= 128; a &= 0x7FFFFFFF; a |= 256; a ^= 1;
+    var b = x; b <<= 2; b >>= 1; b *= 5; b /= 3; b %= 1000;
+    return a * 1000 + b;
+}
+# Stores of constants: through a pointer, an element, a field.
+struct Pt { x; y; }
+fn stores(): i64 {
+    var buf: i64[4];
+    var p = &buf;
+    store64(p, 7);
+    store64(p + 8, 0);
+    store64(p + 16, 128);
+    store64(p + 24, 0x7FFFFFFF);
+    var q = Pt { 0, 0 };
+    q.x = 5;
+    q.y = 127;
+    return load64(p) + load64(p + 8) * 10 + load64(p + 16) + load64(p + 24) + q.x * 100 + q.y;
+}
+# A pointer stepped by a constant (`p + 1` steps 8 on an `*i64`).
+fn steps(): i64 {
+    var buf: i64[4];
+    store64(&buf, 11); store64(&buf + 8, 22); store64(&buf + 16, 33);
+    var p: *i64 = &buf;
+    var q: *i64 = p + 2;
+    var r: *i64 = q - 1;
+    return *q * 100 + *r;
+}
+# `?` compares the tag with 0 (Ok), and steps 8 to the payload.
+fn okv(v) { return Ok(v); }
+fn errv(v) { return Err(v); }
+fn q_ok(v): i64 { var r = okv(v)?; return Ok(r + 1); }
+fn q_err(v): i64 { var r = errv(v)?; return Ok(r + 1); }
+# A sparse `switch` (a compare per case) and a dense one (a table), and `match`.
+fn sw_sparse(x): i64 {
+    var r = 0;
+    switch (x) { case 0: r = 10; case 127: r = 20; case 128: r = 30; case 100000: r = 40; default: r = 50; }
+    return r;
+}
+fn sw_dense(x): i64 {
+    var r = 0;
+    switch (x) { case 0: r = 1; case 1: r = 2; case 2: r = 3; case 3: r = 4; case 4: r = 5; default: r = 6; }
+    return r;
+}
+fn mt(x): i64 {
+    match x { 0 => { return 1; } 128 => { return 2; } _ => { return 3; } }
+    return 0;
+}
+# `!`, and the `&&` / `||` links (a value link's right operand is compared with 0).
+fn nots(x): i64 { var a = !x; var b = !(x - 5); return a * 10 + b; }
+fn links(a, b): i64 {
+    var t1 = a == 1 && b == 2;
+    var t2 = a == 0 || b == 128;
+    var t3 = (a - 1) || (b - 2);
+    var t4 = (a + 0) && (b & 2);
+    return t1 * 1000 + t2 * 100 + t3 * 10 + t4;
+}
+# Unary minus (`0 - K`), on a constant and on a value.
+fn negs(x): i64 { var a = -5; var b = 0 - 1; var c = -x; return a * 100 + b * 10 + c; }
+# Constants in a call's arguments: the pushes of the arguments interleave with the operators' own.
+fn s8(a, b, c, d, e, f, g, h): i64 { return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + g * 1000000 + h * 10000000; }
+fn args(x): i64 { return s8(x + 1, x - 2, x & 3, x | 4, x ^ 5, x == 6, x < 7, x >> 1); }
+#inline
+fn inl_add(a): i64 { return a + 100; }
+fn via_inline(x): i64 { return inl_add(x) - 3; }
+fn via_closure(x): i64 {
+    var f = |v| { return v * 3 + 7; };
+    return fncall1(f, x) - 1;
+}
+fn gadd<T>(a: T): T { return a + 128; }
+var G = 5;
+fn glob(): i64 { if (G == 5) { return G + 1; } return 0; }
+# The flags an add / sub / and with an immediate leave decide the next `if` (it skips its own `test`).
+fn fl_and(x): i64 { if (x & 4) { return 1; } return 0; }
+fn fl_sub(x): i64 { var y = x - 3; if (y) { return 1; } return 0; }
+fn fl_add(x): i64 { var y = x + 1; if (y) { return 1; } return 0; }
+fn fl_or(x): i64 { var y = x | 0; if (y) { return 1; } return 0; }
+fn loop10(): i64 { var i = 0; var s = 0; while (i < 10) { s = s + i; i = i + 1; } return s; }
+fn loop_for(): i64 { var s = 0; for (var i = 0; i < 128; i = i + 1) { s = s + 2; } return s; }
+
+fn tmain(): i64 {
+    var xs: i64[10];
+    store64(&xs, 0); store64(&xs + 8, 5); store64(&xs + 16, 0 - 1); store64(&xs + 24, MINI);
+    store64(&xs + 32, MAXI); store64(&xs + 40, 0x123456789ABCDEF0); store64(&xs + 48, 127);
+    store64(&xs + 56, 128); store64(&xs + 64, 0x7FFFFFFF); store64(&xs + 72, 0x80000000);
+    var i = 0;
+    while (i < 10) { check_x(load64(&xs + i * 8)); i = i + 1; }
+    # The boundaries, as literals (a fold and its reference could share a defect).
+    assert_eq(k_and_128(0 - 1), 128, "-1 & 128 (an imm8 0x80 would sign-extend)");
+    assert_eq(k_and_max31(0 - 1), 0x7FFFFFFF, "-1 & 0x7FFFFFFF");
+    assert_eq(k_add_128(0 - 1), 127, "-1 + 128");
+    assert_eq(k_sub_128(0), 0 - 128, "0 - 128");
+    assert_eq(k_xor_255(0 - 1), 0 - 256, "-1 ^ 255");
+    assert_eq(k_or_127(MINI), MINI + 127, "MINI | 127");
+    assert_eq(k_lt_0(MINI), 1, "MINI < 0 (test rax, rax: SF)");
+    assert_eq(k_ge_0(MAXI), 1, "MAXI >= 0");
+    assert_eq(k_gt_max31(0x80000000), 1, "2^31 > 2^31 - 1");
+    assert_eq(k_le_max31(0x80000000), 0, "2^31 <= 2^31 - 1");
+    assert_eq(k_eq_0(0), 1, "0 == 0");
+    assert_eq(k_ne_0(MINI), 1, "MINI != 0");
+    assert_eq(k_sar_1(0 - 8), 0 - 4, "-8 >>> 1");
+    assert_eq(k_shr_1(0 - 8), 0x7FFFFFFFFFFFFFFC, "-8 >> 1");
+    assert_eq(k_div_127(0 - 254), 0 - 2, "-254 / 127");
+    assert_eq(k_mod_128(0 - 129), 0 - 1, "-129 % 128");
+    assert_eq(k_mul_255(0 - 2), 0 - 510, "-2 * 255");
+    # The shapes round it.
+    assert_eq(pf_add(1), 4097, "x + 4 * 1024");
+    assert_eq(pf_eq(7) * 10 + pf_eq(8), 10, "x == 3 + 4");
+    assert_eq(pf_sub(20), 4, "x - (2 << 3)");
+    assert_eq(pf_and(0xFF), 15, "x & (0xFF >> 4)");
+    assert_eq(ie_add(10, 1) * 100 + ie_add(10, 0), 1112, "x + an if-expression");
+    assert_eq(ie_eq(3, 1) * 1000 + ie_eq(4, 1) * 100 + ie_eq(4, 0) * 10 + ie_eq(3, 0), 1010, "x == an if-expression");
+    assert_eq(compound(1000), 872 * 1000 + 333, "compound assignments");
+    assert_eq(stores(), 7 + 128 + 0x7FFFFFFF + 500 + 127, "stores of constants");
+    assert_eq(steps(), 3322, "p + 2, q - 1 on an *i64");
+    var qt1, qv1 = q_ok(41);
+    assert_eq(qt1 * 1000 + qv1, 42, "? on Ok: Ok(41 + 1)");
+    var qt2, qv2 = q_err(9);
+    assert_eq(qt2 * 1000 + qv2, 1009, "? on Err returns the Err");
+    assert_eq(sw_sparse(0) + sw_sparse(127) + sw_sparse(128) + sw_sparse(100000) + sw_sparse(7), 150, "a sparse switch");
+    assert_eq(sw_dense(0) + sw_dense(3) * 10 + sw_dense(9) * 100, 641, "a dense switch");
+    assert_eq(mt(0) * 100 + mt(128) * 10 + mt(5), 123, "match on constants");
+    assert_eq(nots(0) * 100 + nots(5), 1001, "! on values");
+    assert_eq(links(1, 2), 1001, "&& / || values (1, 2)");
+    assert_eq(links(0, 128), 110, "&& / || values (0, 128)");
+    assert_eq(links(1, 0), 10, "&& / || values (1, 0)");
+    assert_eq(negs(7), 0 - 500 - 10 - 7, "unary minus");
+    assert_eq(args(10), 11 + 8 * 10 + 2 * 100 + 14 * 1000 + 15 * 10000 + 0 * 100000 + 0 * 1000000 + 5 * 10000000, "constants in a call's arguments");
+    assert_eq(via_inline(5), 102, "an #inline fn");
+    assert_eq(via_closure(5), 21, "a closure");
+    assert_eq(gadd(0 - 1), 127, "a generic instance");
+    assert_eq(glob(), 6, "a global left operand");
+    assert_eq(fl_and(4) * 10 + fl_and(3), 10, "if (x & 4)");
+    assert_eq(fl_sub(3) * 10 + fl_sub(4), 1, "y = x - 3; if (y)");
+    assert_eq(fl_add(0 - 1) * 10 + fl_add(0), 1, "y = x + 1; if (y)");
+    assert_eq(fl_or(0) * 10 + fl_or(8), 1, "y = x | 0; if (y)");
+    assert_eq(loop10(), 45, "while (i < 10)");
+    assert_eq(loop_for(), 256, "for (..; i < 128; ..)");
+    return 0;
+}
+
+# The same at top level (no fn frame).
+var t = 0;
+var tx = 200;
+if (tx == 200) { t = t + 1; }
+if (tx > 127) { t = t + 10; }
+if ((tx & 128) == 128) { t = t + 100; }
+t = t + (tx - 199) * 1000;
+assert_eq(t, 1111, "top-level operators with constants");
+tmain();
+var r = assert_summary();

@@ -50,9 +50,19 @@ chmod +x "$T/ir3"
 line=$(awk '/wp-compact:/ { print; exit }' "$T/e2" || true)
 [ -n "$line" ] || { echo "FAIL wholeprogram_nop_compaction axis1: no wp-compact line — the pass did not run."; exit 1; }
 BYTES=$(echo "$line" | sed 's/wp-compact: \([0-9]*\) bytes.*/\1/')
-[ "$BYTES" -ge 5000 ] || {
-  echo "FAIL wholeprogram_nop_compaction axis1: only $BYTES bytes reclaimed (expected >=5000;"
-  echo "  measured 8,292 at v6.5.68). The IR passes' NOP runs are not reaching the registry."
+# 6.7.20 — the harvest is EXACTLY what the IR passes NOP-filled: the "ir:" line's LASE applied bytes
+# plus its fold bytes. It was a floor (>= 5,000; 8,292 measured at v6.5.68), and the constant-operand
+# fold left the const-fold pass almost nothing to delete (cycc: the same 2,929 folds, 14,827 B -> 230 B),
+# so the floor went RED with every run delivered (4,601 = 4,371 + 230). The equality also sees a run LOST
+# on the way, which a floor misses. Mutation: `_wpnr_add` dropped from `_ir_write_emovi_at` -> RED.
+irl=$(awk '/^ir: / { print; exit }' "$T/e2" || true)
+LASEB=$(echo "$irl" | sed -n 's/.* LASE (\([0-9]*\)B applied).*/\1/p')
+FOLDB=$(echo "$irl" | sed -n 's/.* folds (\([0-9]*\)B).*/\1/p')
+[ -n "$LASEB" ] && [ "$LASEB" -gt 0 ] || {
+  echo "FAIL wholeprogram_nop_compaction axis1: the IR=3 build reports no LASE bytes applied ('$irl') — nothing to harvest"; exit 1; }
+[ "$BYTES" -eq $((LASEB + ${FOLDB:-0})) ] || {
+  echo "FAIL wholeprogram_nop_compaction axis1: $BYTES bytes reclaimed, but the IR passes NOP-filled $LASEB (LASE)"
+  echo "  + ${FOLDB:-0} (folds). The IR passes' NOP runs are not all reaching the registry."
   exit 1; }
 
 # ── axis 2 — THE REAL ASSERTION: the compacted compiler WORKS and is byte-exact ──────────

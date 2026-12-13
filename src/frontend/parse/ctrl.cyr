@@ -744,6 +744,7 @@ fn _ie_finish(S, st): i64 {
     _last_push_cp = 0 - 1;
     _last_emovca_cp = 0 - 1;
     _last_movca_popr_cp = 0 - 1;
+    _kfold_reset();   # 6.7.20: the constant-operand fold's trackers rewind too (x86 `_kfold_pop`)
     _cfo = 0;
     SESVAR(S, 0 - 1);
     _esv_name = 0 - 1;

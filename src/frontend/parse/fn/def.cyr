@@ -3615,6 +3615,7 @@ fn _fn_nop_compact(S, fi, fn_start, save_cp, bp_x86): i64 {
                     _last_emovca_cp = 0 - 1;
                     _last_movca_popr_cp = 0 - 1;
                     _setcc_end = 0 - 1;   # 6.7.20 (ESETCC_FUSE)
+                    _kfold_reset();       # 6.7.20 (`_kfold_pop`)
                 }
             }
         }
