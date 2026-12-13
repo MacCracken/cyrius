@@ -1,0 +1,47 @@
+# frame_trim_constant_bytes.tcyr — 6.7.20: a constant whose bytes spell a callee-saved save or restore is kept whole.
+#
+# Frame-trim deletes the restore (and, from 6.7.20, the save) of each callee-saved register (rbx, r12-r15) the register
+# picker left unused. Through 6.7.19 it found them by walking the fn's bytes one at a time for the 4-byte shapes
+# `48/4C 89|8B <modrm> <disp8>`, so the same four bytes inside an instruction's immediate were taken for one: the
+# compactor deleted them from the middle of the `movabs` / `mov` and the fn ran the rest of its code shifted by four
+# bytes. The 6.7.19 cycc, one row per binary: five rows SIGSEGV, three read a wrong value, and only `k_cmp(5)` and the
+# 7x control pass. The trim now deletes only the blocks the emitters recorded, each checked byte for byte. x86 family
+# (ELF, PE, Mach-O x86): the trim is x86's; elsewhere the rows run and pass. No probe fn holds a hot local, so every
+# callee-saved register is unused in each.
+include "lib/assert.cyr"
+
+# 48 89 5D F8 = `mov [rbp-8], rbx` (the rbx save); a movabs immediate.
+fn k_save_rbx(): i64 { return 0xF85D8948; }
+# 48 8B 5D F8 = `mov rbx, [rbp-8]` (the rbx restore).
+fn k_restore_rbx(): i64 { return 0xF85D8B48; }
+# 4C 8B 7D D8 = `mov r15, [rbp-40]` (the r15 restore).
+fn k_restore_r15(): i64 { return 0xD87D8B4C; }
+# 4C 89 65 F0 = `mov [rbp-16], r12` (the r12 save), in the high half of the immediate.
+fn k_save_r12_high(): i64 { return 0xF065894C00001234; }
+# The same bytes reached through an operand, not a return: an add of a 64-bit constant.
+fn k_add(x): i64 { var a = x + 0xF85D8B48; return a; }
+# A negative literal, -0x07A274B8 = 0xFFFFFFFFF85D8B48: its low four bytes spell the rbx restore.
+fn k_neg(): i64 { return -128087224; }
+# A constant stored through a pointer.
+fn k_store(p): i64 { store64(p, 0xF85D8948); return 0; }
+# A compare against the bytes.
+fn k_cmp(x): i64 { if (x == 0xF85D8948) { return 1; } return 2; }
+# Control: the 7x high byte does not spell a disp8 the trim reads, so it passed through 6.7.19 too.
+fn k_imm32_7x(): i64 { return 0x785D8948; }
+
+var lo = 0x8948;
+var hi = 0xF85D;
+var nb = 128087224;
+assert_eq(k_save_rbx(), (hi << 16) | lo, "movabs spelling the rbx save");
+assert_eq(k_restore_rbx(), (hi << 16) | 0x8B48, "movabs spelling the rbx restore");
+assert_eq(k_restore_r15(), (0xD87D << 16) | 0x8B4C, "movabs spelling the r15 restore");
+assert_eq(k_save_r12_high(), (0xF065894C << 32) | 0x1234, "movabs spelling the r12 save in its high half");
+assert_eq(k_add(1), (hi << 16) + 0x8B49, "an added constant spelling the rbx restore");
+assert_eq(k_neg(), 0 - nb, "a negative literal spelling the rbx restore");
+var cell = 0;
+k_store(&cell);
+assert_eq(cell, (hi << 16) | lo, "a stored constant spelling the rbx save");
+assert_eq(k_cmp((hi << 16) | lo), 1, "a compared constant spelling the rbx save (equal)");
+assert_eq(k_cmp(5), 2, "a compared constant spelling the rbx save (not equal)");
+assert_eq(k_imm32_7x(), (0x785D << 16) | lo, "imm32_save_rbx_high_byte_7x");
+var r = assert_summary();

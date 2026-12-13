@@ -97,7 +97,7 @@ fn _nop_shift_at(S, nrn, p): i64 {
 # v6.5.20 — does the 4-byte window at code position `p` touch any switch jump TABLE?
 # The tables live in the code stream as DATA (`nent` × 4-byte displacements, jumped over
 # by the dispatch), so any byte-pattern scan over a fn's range walks them as if they were
-# instructions. Used by _ra_frame_trim to refuse a match that overlaps table bytes.
+# instructions. Used by the LASE walks (`_fn_lase`) to refuse a match that overlaps table bytes.
 fn _sw_tbl_hits(S, swn, p): i64 {
     var si = 0;
     while (si < swn) {
@@ -134,16 +134,6 @@ fn _sw_tbl_repair(S, nrn, swn): i64 {
     return 0;
 }
 
-# v6.3.29 callee-saved frame-trim (CYRIUS_FRAMETRIM). A #regalloc fn's prologue/epilogue
-# save+restore ALL _cur_fn_regalloc callee-saved regs (rbx,r12-r15), but the linear-scan
-# picker used only _ra_used_n of them (it allocates lowest-first → the used set is the
-# prefix {0.._ra_used_n-1}). Callee-saved regs are written ONLY by the picker, so the
-# saves/restores for the unused [_ra_used_n, _cur_fn_regalloc) regs are DEAD. Record them
-# as nop_runs → PARSE_FN_DEF's existing compactor (below) deletes them with full jump/
-# fixup/target repair. Saves are 4 B each at _ra_save_cp+k*4 (order rbx=0..r15=4); the
-# restore sequence emits REVERSE (r15 first), so reg k sits at
-# _ra_restore_cp+(_cur_fn_regalloc-1-k)*4. Frame size is unchanged (the reserved slot
-# stays, just unused; disps don't shift) → reloc-safe. x86-only; gated CYRIUS_FRAMETRIM.
 # v6.5.35 — loop-aware live-interval extension.
 #
 # A value live anywhere inside a loop body must stay live for the WHOLE body, or the
@@ -210,6 +200,25 @@ fn _ra_plain_slot_mov(p): i64 {
     return 0;
 }
 
+# v6.3.29 callee-saved frame-trim (CYRIUS_FRAMETRIM=0 opts out; default on). A regalloc fn's prologue saves and its
+# epilogue (and each tail call, ETAILJMP) restores all `_cur_fn_regalloc` callee-saved registers (rbx, r12-r15), but
+# the register picker assigned only the prefix [0, _ra_used_n) — `_ra_used_n` is its highest register + 1 — and only
+# the picker writes a callee-saved register. So the restores of [_ra_used_n, _cur_fn_regalloc) are dead: this records
+# them as NOP runs, and the compactor below deletes them with its jump / fixup / target / table / IR-CP repair. The
+# frame keeps every slot, so no local's displacement moves.
+#
+# ⛔ 6.7.20 — EXACTLY THE BLOCKS THE EMITTERS RECORDED, NEVER A BYTE PATTERN. Through 6.7.19 the trim walked the
+# fn's bytes one at a time for the 4-byte shapes `48/4C 89|8B <modrm> <disp8>`, and the same four bytes inside an
+# instruction's immediate (`movabs rax, 0xF85D8B48`) matched: the compactor deleted them from the middle of the
+# instruction and the fn ran on misaligned (SIGSEGV, or a wrong value). EREGALLOC_RESTORE and ETAILJMP now record
+# where each restore block starts (`_ra_rst_note`, in `_ra_rst_vec`, emptied at each fn's start); every block is
+# checked byte for byte before any run is recorded, and one that is not there (a rewound emission) means the trim
+# leaves the whole fn alone. No walk, so no switch-table data can be mistaken for a block either.
+#
+# ALL OR NOTHING: the runs are counted before any is recorded, and the trim records none unless all of them fit
+# under the compactor's 1024-run gate (`_nrn < 1024`, `_fn_nop_compact`). A restore is therefore never deleted for one
+# block and kept for another. One run per block: the unused registers' quads are its first (n - _ra_used_n) — the
+# block restores r15 first. CHANGELOG [6.7.20]
 fn _ra_frame_trim(S, fn_start, fi): i64 {
     # v6.3.29: the trim's invariant is that the regalloc PICKER ran and its
     # lowest-first assignment is faithfully tracked in `_ra_used_n`. Two paths break
@@ -228,80 +237,66 @@ fn _ra_frame_trim(S, fn_start, fi): i64 {
     # disabled the trim for EVERY fn under the flag (+16 KB the moment it flips default-on).
     # cycc has zero generic fns → every fn trims → byte-identical under the flag.
     if (_MONOMORPH_OK == 1 && GFTP(S, fi) != 0) { return 0; }
-    if (_cur_fn_regalloc <= 0) { return 0; }
-    if (_ra_used_n >= _cur_fn_regalloc) { return 0; }
-    var cb = _codebuf_base;
-    var lim = GCP(S) - 4;
-    # v6.5.20 — switch jump tables emitted by THIS fn (see _sw_tbl_hits). The scan below
-    # is an UNALIGNED byte-pattern walk of the whole fn range, and since v6.5.20 that
-    # range can contain table DATA as well as instructions; a 4-byte window landing on
-    # table bytes must not be recorded as a NOP run. Clamped to the 256-record cap for
-    # the same reason the compaction gate tests it — past that the tail is unrecorded.
-    var _swtn = L64(S + 0x1AC800);
-    if (_swtn > 256) { _swtn = 256; }
-    var k = _ra_used_n;
-    while (k < _cur_fn_regalloc) {
-        # Per-reg save/restore bytes: [rex, 89(save)/8B(restore), modrm, disp8].
-        # k: 0=rbx 1=r12 2=r13 3=r14 4=r15. An UNUSED reg (k>=_ra_used_n) is never
-        # touched by the body (only the picker writes callee-saved regs, and it didn't
-        # assign this one), so among the EMITTED INSTRUCTIONS these 4-byte patterns
-        # appear ONLY as its real prologue save + epilogue restore(s) — pattern-scanning
-        # finds ALL of them (handles multiple epilogues) with no body false-match.
-        #
-        # ⚠ v6.5.20 — that argument is about EMITTED INSTRUCTIONS and says nothing about
-        # anything else in the range, and since v6.5.20 the range is no longer all
-        # instructions: a table-regime `switch` embeds its jump table INLINE as `nent`
-        # 4-byte displacements. This walk is UNALIGNED, so it reads those displacement
-        # bytes as opcodes, and the four-byte window can straddle an entry pair or the
-        # code/table boundary. Nothing about the picker constrains data. The near miss is
-        # concrete: `4C 89 | 6D E8` is an exact `mov [rbp-8],r13` window whose second half
-        # is the low 16 bits of displacement −6035, an entirely ordinary backward offset
-        # from a table to a case body. A match would record a phantom 4-byte NOP run and
-        # the compactor would DELETE FOUR BYTES OF THE TABLE — the same silent-miscompile
-        # class stage 3b (_sw_tbl_repair) exists to close.
-        #
-        # An impossibility proof is available in principle — it turns on displacement
-        # magnitudes keeping bytes 2-3 at 0x00/0xFF and on which bytes precede each table
-        # — but it would have to be re-derived every time either emitter's layout moves,
-        # which is precisely the kind of standing obligation that rots. Excluding the
-        # range costs one comparison per window and retires the question:
-        # `_sw_tbl_hits` refuses any window touching a table. Refusing is safe in the
-        # other direction too — a genuine save/restore cannot overlap a table (the
-        # dispatch jumps over it), so no real save is ever skipped.
-        var rex = 0x4C;   if (k == 0) { rex = 0x48; }
-        var modrm = 0x5D; if (k == 1) { modrm = 0x65; }
-        if (k == 2) { modrm = 0x6D; }
-        if (k == 3) { modrm = 0x75; }
-        if (k == 4) { modrm = 0x7D; }
-        var disp = 0xF8;  if (k == 1) { disp = 0xF0; }
-        if (k == 2) { disp = 0xE8; }
-        if (k == 3) { disp = 0xE0; }
-        if (k == 4) { disp = 0xD8; }
-        var p = fn_start;
-        while (p <= lim) {
-            var hit = 0;
-            if (_swtn == 0 || _sw_tbl_hits(S, _swtn, p) == 0) {
-                if (load8(cb + p) == rex) {
-                    if (load8(cb + p + 2) == modrm) {
-                        if (load8(cb + p + 3) == disp) {
-                            var op = load8(cb + p + 1);
-                            if (op == 0x89) { hit = 1; }
-                            if (op == 0x8B) { hit = 1; }
-                            if (hit == 1) {
-                                var nc = L64(S + 0x1A2008);
-                                if (nc < 1024) {
-                                    S64(S + 0x1A2010 + nc * 16, p);
-                                    S64(S + 0x1A2010 + nc * 16 + 8, 4);
-                                    S64(S + 0x1A2008, nc + 1);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (hit == 1) { p = p + 4; } else { p = p + 1; }
+    var n = _cur_fn_regalloc;
+    if (n <= 0) { return 0; }
+    if (_ra_used_n >= n) { return 0; }
+    if (_ra_rst_vec == 0) { return 0; }
+    var nb = vec_len(_ra_rst_vec);
+    var lim = GCP(S);
+    var nu = 0;
+    var i = 0;
+    while (i < nb) {
+        var r = vec_get(_ra_rst_vec, i);
+        if (r < fn_start) { return 0; }
+        if (r + n * 4 > lim) { return 0; }
+        if (_ra_rst_blk_ok(r, n) == 0) { return 0; }
+        if (_ra_rst_seen(i, r) == 0) { nu = nu + 1; }
+        i = i + 1;
+    }
+    var nc = L64(S + 0x1A2008);
+    if (nc + nu > 1023) { return 0; }
+    i = 0;
+    while (i < nb) {
+        var r2 = vec_get(_ra_rst_vec, i);
+        if (_ra_rst_seen(i, r2) == 0) {
+            S64(S + 0x1A2010 + nc * 16, r2);
+            S64(S + 0x1A2010 + nc * 16 + 8, (n - _ra_used_n) * 4);
+            nc = nc + 1;
         }
-        k = k + 1;
+        i = i + 1;
+    }
+    S64(S + 0x1A2008, nc);
+    return 0;
+}
+# 1 when the four bytes at code position `p` are callee-saved register `k`'s save (`op` 0x89, `mov [rbp-8(k+1)], reg`)
+# or restore (`op` 0x8B, `mov reg, [rbp-8(k+1)]`) as EREGALLOC_SAVE / EREGALLOC_RESTORE / ETAILJMP emit it: REX 48
+# (rbx) or 4C (r12-r15), ModRM 5D 65 6D 75 7D, disp8 F8 F0 E8 E0 D8 for k = 0 (rbx), 1-4 (r12-r15). CHANGELOG [6.7.20]
+fn _ra_quad_is(p, k, op): i64 {
+    var b = _codebuf_base + p;
+    var rex = 0x4C;
+    if (k == 0) { rex = 0x48; }
+    if (load8(b) != rex) { return 0; }
+    if (load8(b + 1) != op) { return 0; }
+    if (load8(b + 2) != 0x5D + k * 8) { return 0; }
+    if (load8(b + 3) != 0xF8 - k * 8) { return 0; }
+    return 1;
+}
+# 1 when the 4 * n bytes at `cp` are a whole restore block for `n` registers (r15 first, rbx last). CHANGELOG [6.7.20]
+fn _ra_rst_blk_ok(cp, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (_ra_quad_is(cp + i * 4, n - 1 - i, 0x8B) == 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+# 1 when an entry of `_ra_rst_vec` before index `i` holds the same position `r` (a block re-emitted where a rewound
+# one stood is recorded twice, and must be deleted once). CHANGELOG [6.7.20]
+fn _ra_rst_seen(i, r): i64 {
+    var j = 0;
+    while (j < i) {
+        if (vec_get(_ra_rst_vec, j) == r) { return 1; }
+        j = j + 1;
     }
     return 0;
 }

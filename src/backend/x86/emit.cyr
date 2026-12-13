@@ -4523,11 +4523,18 @@ fn EREGALLOC_SAVE(S, n): i64 {
     return 0;
 }
 
+# 6.7.20 — the restore block about to be emitted here is recorded for frame-trim (`_ra_frame_trim`), which deletes the
+# unused registers' quads of exactly the blocks recorded. CHANGELOG [6.7.20]
+fn _ra_rst_note(S): i64 {
+    if (_ra_rst_vec == 0) { _ra_rst_vec = vec_new(); }
+    vec_push(_ra_rst_vec, GCP(S));
+    return 0;
+}
 # EREGALLOC_RESTORE — mirror of EREGALLOC_SAVE for fn epilogue.
 # Restores in reverse order so `mov rbx, [rbp-8]` is the last
 # load before leave/ret.
 fn EREGALLOC_RESTORE(S, n): i64 {
-    if (n >= 1) { _IR_REC0(S, IR_RAW_EMIT); }
+    if (n >= 1) { _IR_REC0(S, IR_RAW_EMIT); _ra_rst_note(S); }
     if (n >= 5) { E3(S, 0x7D8B4C); EB(S, 0xD8); }  # mov r15, [rbp-40]
     if (n >= 4) { E3(S, 0x758B4C); EB(S, 0xE0); }  # mov r14, [rbp-32]
     if (n >= 3) { E3(S, 0x6D8B4C); EB(S, 0xE8); }  # mov r13, [rbp-24]
@@ -5561,6 +5568,7 @@ fn ETAILJMP(S, fnidx): i64 {
     var _ire = IR_ENABLED(S); if (_ire >= 1) { ir_emit1(S, IR_TAIL_JMP, fnidx); }
     # v4.9.1: restore callee-saved registers before tearing down frame.
     # Reverse order of save (parse.cyr prologue).
+    if (_cur_fn_regalloc >= 1) { _ra_rst_note(S); }
     if (_cur_fn_regalloc >= 5) { E3(S, 0x7D8B4C); EB(S, 0xD8); }  # mov r15, [rbp-40]
     if (_cur_fn_regalloc >= 4) { E3(S, 0x758B4C); EB(S, 0xE0); }  # mov r14, [rbp-32]
     if (_cur_fn_regalloc >= 3) { E3(S, 0x6D8B4C); EB(S, 0xE8); }  # mov r13, [rbp-24]

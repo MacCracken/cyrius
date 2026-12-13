@@ -2690,8 +2690,8 @@ fn _fn_lase(S, fn_start, bp_x86): i64 {
     #
     # v6.5.53 — SWITCH-TABLE GUARD, for both LASE loops. Since v6.5.20 a fn's byte range can
     # contain inline switch jump-table DATA as well as instructions, and BOTH of these loops are
-    # UNALIGNED byte-pattern walks of that range — the same shape `_ra_frame_trim` already
-    # guards with `_sw_tbl_hits` for exactly this reason. A 4-byte displacement in a table is
+    # UNALIGNED byte-pattern walks of that range (frame-trim walked it too, guarded the same way, until 6.7.20 made
+    # it read recorded positions — `_ra_frame_trim`). A 4-byte displacement in a table is
     # arbitrary bytes, so in principle one can spell a store/load pattern and NOP-filling there
     # would corrupt the table.
     #
@@ -2701,8 +2701,7 @@ fn _fn_lase(S, fn_start, bp_x86): i64 {
     # -2.06 GB. The integer arm was unguarded too and has evidently never been bitten. This is
     # therefore DEFENSIVE — two comparisons that cost nothing and remove a whole class of
     # reasoning from every future edit to either loop — not a bug fix. It is added because both
-    # loops are unaligned byte walks over a range that has contained DATA since v6.5.20, which is
-    # exactly the condition `_ra_frame_trim` already guards against a few hundred lines up.
+    # loops are unaligned byte walks over a range that has contained DATA since v6.5.20.
     var lase_swtn = L64(S + 0x1AC800);
     if (lase_swtn > 256) { lase_swtn = 256; }
     var lase_cp = GCP(S);
@@ -3397,15 +3396,14 @@ fn _fn_nop_compact(S, fi, fn_start, bp_x86): i64 {
     #
     # Gates: x86 only (`bp_x86` — NOT `_AARCH64_BACKEND == 0`, which is true on cx too; see
     # the DSE/LASE gate above); non-shared/non-object kmode (rip-rel disp32
-    # untracked); no overflow on jump_src_tbl or nop_run_tbl;
-    # IR_ENABLED == 0 (DSE/LASE NOPs at IR=3 not tracked).
+    # untracked); no overflow on jump_src_tbl or nop_run_tbl.
     #
-    # `bp_x86` is also what keeps `_ra_frame_trim` off cx: it is the last x86 byte-pattern
-    # scanner in this function (an unaligned walk for `48/4C 89|8B <modrm> <disp8>` save/restore
-    # quads), its own `_ra_used_n >= _cur_fn_regalloc` guard does NOT fire there — the picker
-    # never ran, so `_ra_used_n` is 0 — and a chance match would record a NOP run the compactor
-    # below then deletes from the bytecode. Gating the call site is the whole fix; the trim
-    # keeps no `_TARGET_CX` test of its own. CHANGELOG [6.6.5]
+    # `bp_x86` is also what keeps `_ra_frame_trim` off cx: its own `_ra_used_n >= _cur_fn_regalloc`
+    # guard does NOT fire there — the picker never ran, so `_ra_used_n` is 0 — and through 6.7.19 it
+    # was an unaligned byte walk whose chance match would have recorded a NOP run the compactor
+    # below then deleted from the bytecode. It reads only the x86 emitters' recorded blocks since
+    # 6.7.20, so nothing is recorded on cx either way; the call-site gate stays the one guard.
+    # CHANGELOG [6.6.5] [6.7.20]
     if (bp_x86 == 1) {
         var _kmode = L64(S + 0x18FCA0);
         if (_kmode <= 1) {
@@ -3415,9 +3413,9 @@ fn _fn_nop_compact(S, fi, fn_start, bp_x86): i64 {
             # 670 -> 694 ms), and 10,748 of those were REGALLOC/frame-trim NOPs this very pass
             # would have collected. The blocker was stale IR node CPs, now repaired by stage 3c.
             if (1 == 1) {
-                # v6.3.29: append dead callee-saved save/restore nop_runs BEFORE reading
+                # v6.3.29: append the dead callee-saved restore nop_runs BEFORE reading
                 # _nrn, so the compactor below harvests them (same jump/fixup repair as
-                # the regalloc picker's runs). Off by default → byte-identical.
+                # the regalloc picker's runs). Default on; CYRIUS_FRAMETRIM=0 opts out.
                 if (_FRAMETRIM_OK == 1) { _ra_frame_trim(S, fn_start, fi); }
                 var _nrn = L64(S + 0x1A2008);
                 var _jsn = L64(S + 0x1A0000);
@@ -4628,6 +4626,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _jir_reset();          # 6.7.16: and this fn's instance ranges (`_jt_merge`)
     S64(S + 0x1A0000, 0);  # v5.6.27: jump_src_cnt = 0 (per-fn compaction)
     S64(S + 0x1A2008, 0);  # v5.6.27: nop_run_cnt = 0
+    if (_ra_rst_vec != 0) { vec_truncate(_ra_rst_vec, 0); }   # 6.7.20: this fn's restore blocks (`_ra_rst_note`)
     S64(S + 0x1AC800, 0);  # v6.5.20: sw_tbl_cnt = 0 (per-fn switch-table repair)
     S64(S + 0x1A6010, GFCNT(S));  # v5.6.27: fn_start_fcnt baseline
     _wp_fn_js0 = _wpjs_n;   # v6.5.68: whole-program registry watermarks for this fn
