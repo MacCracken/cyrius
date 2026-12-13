@@ -598,7 +598,7 @@ check "every cross-compile row ran or is a NAMED skip (none dropped silently)" "
 echo ""
 if [ "$fails" = "0" ]; then
     if [ "$TSKIPS" -gt 0 ]; then echo "SKIP: syscall-wrapper-pass — $TSKIPS cross-compile row(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-    echo "PASS: syscall-wrapper-pass — chdir/signal_default/x*/fchownat behave and cross-compile"
+    echo "PASS: syscall-wrapper-pass — chdir/fchdir/dup/signal_default/x*/fchownat behave and cross-compile"
     exit 0
 fi
 echo "FAIL: syscall-wrapper-pass — $fails assertion(s) failed"
