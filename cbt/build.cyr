@@ -2172,12 +2172,16 @@ var _run_last_signal = 0;
 # deadline". CHANGELOG [6.6.10]
 # 6.7.6 (part T): in the test scope (test / bench / fuzz) the precedence is every key's —
 # `--timeout N` > CYRIUS_TEST_TIMEOUT > `[test] timeout` > 300 s.
+# 6.7.20: seconds past 999,999,999 (the bound `--timeout` and `[test] timeout` refuse past) mean
+# that bound — CYRIUS_TEST_TIMEOUT has no refusal, and its `* 1000` wrapped: 18446744073709552 s
+# was a 384 ms deadline. CHANGELOG [6.7.20]
 fn _run_timeout_ms(): i64 {
     var v = 0 - 1;
     if (_test_scope == 1) { v = _tc_arg_timeout; }
     if (v < 0) { v = _cbt_env_int("CYRIUS_TEST_TIMEOUT", 0 - 1); }
     if (v < 0 && _test_scope == 1) { v = _tc_cur_timeout; }
     if (v == 0) { return 0 - 1; }
+    if (v > 999999999) { v = 999999999; }
     if (v > 0) { return v * 1000; }
     return 300000;
 }

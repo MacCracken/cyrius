@@ -20,6 +20,10 @@
 #   P   premise: the launcher hands the environment over exactly (duplicates and order kept).
 #   T1  CYRIUS_TEST_TIMEOUT=1 behind 40 KB: a 3 s test is killed "timed out after 1s" (the
 #       scout's repro: `_cbt_env_int`). T1c: the same with no padding (the premise of T1).
+#   O1  CYRIUS_TEST_TIMEOUT=18446744073709552: its `* 1000` wrapped to a 384 ms deadline that
+#       killed a 3 s test; the seconds are capped at 999,999,999 (the bound --timeout and
+#       [test] timeout refuse past), so the test finishes. O2: 18446744073709551617 (2^64 + 1)
+#       wrapped to 1 s in the digit loop; a run of digits past the i64 range saturates.
 #   D1  TMPDIR=<absolute, missing> behind 80 KB: refused by name (`_cbt_env_str`). D1c: an
 #       existing TMPDIR behind the same 80 KB: the test passes.
 #   S1  CYRIUS_NO_WARN_SHADOW_LIB=1 behind 40 KB silences the ./lib/ shadow warning
@@ -39,6 +43,9 @@
 #   the block read into a fixed 32 KiB (no growth)            -> T1, D1, S1c, R1 RED (CYRIUS_HOME and
 #                                                                CYRIUS_RESOLVED sit past the cut)
 #   `_cbt_env_get` answering the LAST entry of a name         -> S2, R3 RED
+#   the CLI built from b9661b8b8's cbt/ (no saturation, no cap) -> O1, O2 RED; the cap alone
+#                                                                removed -> O1 RED; the saturation
+#                                                                alone removed -> O2 RED
 #   ENV_CLI_EXE=<a cyrius.exe whose getenv arm drops CYRIUS_TEST_TIMEOUT> -> W1 RED (the base
 #                                                                cyrius.exe passes W1: no regression row)
 #
@@ -166,6 +173,23 @@ if [ "$rc" != 0 ] && grep -q 'timed out after 1s' "$T/t1.out"; then
     ok "T1  CYRIUS_TEST_TIMEOUT=1 behind 40 KB kills the 3 s test at 1 s (rc $rc)"
 else
     bad "T1  CYRIUS_TEST_TIMEOUT=1 behind 40 KB was not honoured: rc $rc: $(tail -2 "$T/t1.out" | tr '\n' ' ')"
+fi
+
+# ── O1 / O2: a CYRIUS_TEST_TIMEOUT too large to multiply or to hold never becomes a short
+# deadline (`_cbt_env_int` saturates; `_run_timeout_ms` caps the seconds at 999,999,999) ───────
+envf "$T/o1.env" "CYRIUS_HOME=$H" "CYRIUS_RESOLVED=1" "CYRIUS_TEST_TIMEOUT=18446744073709552"
+rc=$(run "$P" "$T/o1.env" "$T/o1.out" test slp.tcyr)
+if [ "$rc" = 0 ]; then
+    ok "O1  CYRIUS_TEST_TIMEOUT=18446744073709552 (x 1000 wraps to 384 ms) lets the 3 s test finish"
+else
+    bad "O1  CYRIUS_TEST_TIMEOUT=18446744073709552 killed the 3 s test (rc $rc): $(grep -o 'timed out after [0-9]*s' "$T/o1.out")"
+fi
+envf "$T/o2.env" "CYRIUS_HOME=$H" "CYRIUS_RESOLVED=1" "CYRIUS_TEST_TIMEOUT=18446744073709551617"
+rc=$(run "$P" "$T/o2.env" "$T/o2.out" test slp.tcyr)
+if [ "$rc" = 0 ]; then
+    ok "O2  CYRIUS_TEST_TIMEOUT=18446744073709551617 (2^64 + 1 wraps to 1) lets the 3 s test finish"
+else
+    bad "O2  CYRIUS_TEST_TIMEOUT=18446744073709551617 killed the 3 s test (rc $rc): $(grep -o 'timed out after [0-9]*s' "$T/o2.out")"
 fi
 
 # ── D1: TMPDIR behind 80 KB (`_cbt_env_str`) ─────────────────────────────────────────────────

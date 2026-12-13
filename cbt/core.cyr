@@ -944,6 +944,8 @@ fn _cbt_env_is_1(name): i64 {
 # variable is unset, empty, or not a run of ASCII digits — a malformed value must
 # not silently become 0 (which would mean "no deadline", i.e. the very bug this
 # was added to fix). Digits only: no sign, no whitespace, no units. CHANGELOG [6.5.19]
+# 6.7.20: a run of digits past the i64 range SATURATES at its maximum — it wrapped, so
+# CYRIUS_TEST_TIMEOUT=18446744073709551617 read as 1 (a 1 s deadline). CHANGELOG [6.7.20]
 fn _cbt_env_int(name, dflt): i64 {
     var v = _cbt_env_get(name);
     if (v == 0) { return dflt; }
@@ -953,7 +955,11 @@ fn _cbt_env_int(name, dflt): i64 {
         var c = load8(v + di);
         if (c < 48) { return dflt; }
         if (c > 57) { return dflt; }
-        acc = acc * 10 + (c - 48);
+        if (acc > (0x7FFFFFFFFFFFFFFF - (c - 48)) / 10) {
+            acc = 0x7FFFFFFFFFFFFFFF;
+        } else {
+            acc = acc * 10 + (c - 48);
+        }
         di = di + 1;
     }
     return acc;
