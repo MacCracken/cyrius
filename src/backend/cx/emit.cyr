@@ -40,7 +40,7 @@ var _TARGET_CX = 1;
 # here so parse/ctrl.cyr / parse/expr/ resolve the symbol on cx
 # builds. Always 0 on cx — bytecode has no flag-reuse semantic.
 var _flags_reflect_rax = 0;
-var _flags_cp = 0 - 1;   # 6.7.6: the setter's CP, read by ECONDCMP (x86/emit.cyr); never set here
+var _flags_cp = 0 - 1;   # 6.7.6: the setter's CP, read by `_cond_op` (parse/ctrl.cyr); never set here
 # v5.6.9 push/pop-cancel + v5.6.10 combine-shuttle peephole trackers.
 # x86 + aarch64 emit use these for peephole rewinds; cx emits 4-byte
 # bytecode instructions, has no equivalent peephole, so trackers are
@@ -338,13 +338,13 @@ fn EW128_TST(S, op): i64 {
 # Comparison: setCC pattern → compare and set r0 to 0/1
 fn ECMPR(S): i64 { return 0; }  # no-op, comparison done inline
 # cx arc B follow-up: cx has no flags, and EJCC re-synthesizes a TWO-operand
-# `eq r0,r0,r1` on the bare-boolean truthiness path (ECONDCMP's no-cmp branch)
+# `eq r0,r0,r1` on the bare-boolean truthiness path (a condition atom with no cmp)
 # where only r0 holds the boolean and r1 is STALE garbage — so
 # `if (f64_lt(...))` / `if (bool)` mis-branched ("always true"). x86's ETESTAZ
 # emits `test rax,rax` (flag from the single value); cx has no flags, so instead we
 # set r1 = 0, turning EJCC's `eq r0,r0,r1` into `eq r0,r0,0` = a genuine `r0 == 0`
 # truthiness test. Every caller is a truthiness test of r0 followed by EJCC, with
-# r1 scratch: ECONDCMP's bare value and its u128 chain arm (parse/ctrl.cyr),
+# r1 scratch: a condition's atom (`_cond_op`) and its u128 chain arm (parse/ctrl.cyr),
 # `_w128_case` (parse/expr/wide.cyr: a u128 match / switch arm), `_match_arm_test`'s
 # u128 arm on an integer subject and `_defer_emit_walk`'s flag test (parse/state.cyr).
 # Find them by name (`grep -n 'ETESTAZ(S)' src/frontend`), not by line.
@@ -767,7 +767,7 @@ fn ECALLCLEAN(S, n): i64 {
 # Jump helpers
 fn EJCC(S, cc): i64 {
     # cx has no flags — emit comparison + conditional jump.
-    # ECMPR was a no-op; r0=LHS, r1=RHS are still in registers from ECONDCMP.
+    # ECMPR was a no-op; r0=LHS, r1=RHS are still in registers from the condition's compare.
     # x86 cc codes map to inverted comparisons (jump on FALSE):
     #   0x84 = JE  (jump if equal)      → eq r0,r0,r1; jnz r0 (jump if equal)
     #   0x85 = JNE (jump if not equal)  → eq r0,r0,r1; jz r0 (jump if not equal → skip)

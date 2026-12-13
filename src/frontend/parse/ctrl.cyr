@@ -1,4 +1,4 @@
-# PARSER — control flow: ECONDOP / ECONDOPT / ECONDCMP / ECOND / PARSE_ELIF /
+# PARSER — control flow: ECONDOP / ECONDOPT / ECOND / ECOND_LAND / PARSE_ELIF /
 # PARSE_IF / PARSE_WHILE / PARSE_FOR.
 # ================================================================
 # Split out of src/frontend/parse/parse.cyr in v5.5.38 to keep single-file
@@ -31,12 +31,12 @@ fn ECONDOPT(S, op): i64 {
     return 0;
 }
 
-# The branch op for the value in rax (ECONDCMP's bare value, an `&&` / `||` link's left operand): a
+# The branch op for the value in rax (a condition's atom, an `&&` / `||` value link's left operand): a
 # comparison that is still the last emit gives its own op, its setCC / movzx taken back so the jcc
 # reads the cmp's flags (ESETCC_FUSE: x86; 0 on aarch64 and cx); anything else 18 (`!= 0`) after ZF
 # is set from rax — `test rax, rax`, skipped when the last emit already set ZF from rax (6.7.6: the
 # setter must be the LAST emit, `_flags_cp`, x86/emit.cyr). The links tested with `push; xor; mov
-# rcx, rax; pop; cmp` (10 B) where ECONDCMP had used the test since v5.6.8. CHANGELOG [6.7.20]
+# rcx, rax; pop; cmp` (10 B) where a condition had used the test since v5.6.8. CHANGELOG [6.7.20]
 fn _cond_op(S): i64 {
     var op = ESETCC_FUSE(S);
     if (op != 0) { return op; }
@@ -44,26 +44,99 @@ fn _cond_op(S): i64 {
     return 18;
 }
 
-# Parse one comparison: expr OP expr — emit cmp, return op token
-fn ECONDCMP(S): i64 {
-    PCMPE(S);
-    var op = PEEKT(S);
-    # If no comparison operator follows, treat value as boolean.
-    # v5.6.8 O2 category 2: flag-result reuse. Pre-v5.6.8 this path
-    # emitted push/xor/movca/pop/cmp (5 insns, ~10 bytes) to land a
-    # `cmp rax, 0`. Strictly equivalent to `test rax, rax` (3 bytes),
-    # which ETESTAZ already emits. ALSO: if the last emit-helper set
-    # ZF based on rax (arith that updates rax in place — add/sub/
-    # and/or/xor/not/shl/shr/xor-rax-rax/movi-zero), ZF is already
-    # valid and the test itself is redundant — skip emit entirely.
-    # Tracked in `_flags_reflect_rax` (see x86/emit.cyr). aarch64
-    # currently emits non-S-variant add/sub so the flag never goes
-    # true there; the skip becomes a no-op and ETESTAZ fires as
-    # before.
-    if (op < 17 || op > 22) {
-        _w128_truth(S, 18);   # 6.7.6 (D4): a bare u128 condition tests all 128 bits
-        return _cond_op(S);
+# Parse a condition and branch past its body when it is false; returns the last false exit's patch
+# offset, which the caller lands with ECOND_LAND (never a bare EPATCH).
+# ⛔ 6.7.20 — `&&` / `||` IN A CONDITION ARE JUMPS. PCMPE lowers them as values (each link a 0 / 1: the
+# right operand normalized with `setne`, a `jmp` round the short-circuit constant, the result tested
+# again), so `if (a < b && c < d)` built a boolean to branch on it. Here each atom branches where it
+# decides: an `&&` group's atom jumps to the condition's false exit when it fails, an `||`
+# alternative jumps into the body when its last atom holds, and only the last atom's branch is
+# returned. The grammar is PCMPE's (v6.3.36: `&&` binds tighter than `||`), the atoms are
+# _PLOGIC_ATOM's, and each atom's truth test is `_w128_truth` + `_cond_op`, as the value path's links
+# test theirs. A chained comparison after a link (`a && b < c < d` is `(a && b < c) < d`) builds the
+# value PCMPE would have (`_cond_value`) and compares it, as the value path did. The pending false exits of the
+# last `&&` group stay on `_cond_fv` with their count above them until ECOND_LAND patches them (ECOND /
+# ECOND_LAND pairs nest: a body's conditions are landed before its own). CHANGELOG [6.7.20]
+var _cond_fv = 0;   # the pending false exits of the open `&&` groups (and, per ECOND, their count)
+var _cond_tv = 0;   # the open `||` alternatives' jumps into the body
+fn ECOND(S): i64 {
+    if (_cond_fv == 0) { _cond_fv = vec_new(); _cond_tv = vec_new(); }
+    var fb = vec_len(_cond_fv);
+    var tb = vec_len(_cond_tv);
+    var op = _cond_or(S, fb);
+    if (op == 0) { op = _cond_chain(S, fb, tb); }
+    var p = ECONDOP(S, op);
+    _cond_land_to(S, _cond_tv, tb);   # every `||` alternative that held: the body starts here
+    vec_push(_cond_fv, vec_len(_cond_fv) - fb);
+    return p;
+}
+# Land a condition's false exits here: the last one (ECOND's result) and the count it left on `_cond_fv`.
+fn ECOND_LAND(S, p): i64 {
+    EPATCH(S, p);
+    var n = vec_pop(_cond_fv);
+    _cond_land_to(S, _cond_fv, vec_len(_cond_fv) - n);
+    return 0;
+}
+# EPATCH every jump on `v` above index `b` to here, dropping them.
+fn _cond_land_to(S, v, b): i64 {
+    while (vec_len(v) > b) { EPATCH(S, vec_pop(v)); }
+    return 0;
+}
+# `||` level: `&&` groups; a group that holds jumps into the body, one that fails falls to the next.
+# Returns the last group's last atom's op (unbranched), or 0 when a chained comparison follows.
+fn _cond_or(S, fb): i64 {
+    var op = _cond_and(S);
+    while (op != 0 && PEEKT(S) == 54) {
+        vec_push(_cond_tv, ECONDOPT(S, op));
+        _cond_land_to(S, _cond_fv, fb);
+        STI(S, GTI(S) + 1);
+        op = _cond_and(S);
     }
+    return op;
+}
+# `&&` level: atoms; each but the last jumps to the group's false exit when it fails.
+fn _cond_and(S): i64 {
+    var op = _cond_atom(S);
+    while (op != 0 && PEEKT(S) == 53) {
+        vec_push(_cond_fv, ECONDOP(S, op));
+        STI(S, GTI(S) + 1);
+        op = _cond_atom(S);
+    }
+    return op;
+}
+# One atom and its truth test: the branch op, or 0 when a comparison follows (a chained `a < b < c`:
+# the atom's 0 / 1 stays in rax).
+fn _cond_atom(S): i64 {
+    _PLOGIC_ATOM(S);
+    var t = PEEKT(S);
+    if (t >= 17 && t <= 22) { return 0; }
+    _w128_truth(S, 18);   # 6.7.6 (D4): a u128 operand tests all 128 bits
+    return _cond_op(S);
+}
+# A chained comparison after the condition so far (rax = its last atom's 0 / 1): with links pending,
+# their value first (`_cond_value`), then the chain: `(so far) OP (PCMPE)`.
+fn _cond_chain(S, fb, tb): i64 {
+    if (vec_len(_cond_fv) > fb || vec_len(_cond_tv) > tb) { _cond_value(S, fb, tb); }
+    return _cond_cmp_chain(S, PEEKT(S));
+}
+# rax = 1 when the condition so far holds, else 0 — what PCMPE's links leave: the last atom tested,
+# the open `||` alternatives that held and the fall-through are 1, the last group's false exits 0.
+fn _cond_value(S, fb, tb): i64 {
+    vec_push(_cond_fv, ECONDOP(S, _cond_op(S)));
+    _cond_land_to(S, _cond_tv, tb);
+    EMOVI(S, 1);
+    var pe = EJMP0(S);
+    _cond_land_to(S, _cond_fv, fb);
+    EMOVI(S, 0);
+    EPATCH(S, pe);
+    _flags_reflect_rax = 0;
+    _int_resb(S);
+    _BX_MARK(S);
+    return 0;
+}
+# A chained comparison (`a < b < c` is `(a < b) < c`): rax = the left value; the right is a PCMPE;
+# returns the op its cmp left in the flags.
+fn _cond_cmp_chain(S, op): i64 {
     EPUSHR(S);
     STI(S, GTI(S) + 1);
     PCMPE(S);
@@ -73,16 +146,6 @@ fn ECONDCMP(S): i64 {
     EPOPR(S);
     ECMPR(S);
     return op;
-}
-
-# Parse a condition (`&&` / `||` included: PCMPE consumes them) and branch past its body when it is
-# false. Returns the jcc's patch offset.
-# ⛔ 6.7.20 — ONE false exit. ECOND_AND / ECOND_OR (their extra patches in an 8-entry list, ADDXP /
-# PATCHXP) were reached only when ECONDCMP returned with the cursor on `&&` / `||`, which it never has
-# since v6.3.36 (_PLOGIC_AND and PCMPE loop until neither follows): the chain, the list, its snapshot
-# in `_fnst_save` and the "too many && conditions (max 8)" refusal are gone. CHANGELOG [6.7.20]
-fn ECOND(S): i64 {
-    return ECONDOP(S, ECONDCMP(S));
 }
 
 # ⛔ 6.7.16 — A REFUSAL LATCHED IN A BLOCK HEAD'S HEADER IS THE HEADER'S, CLEARED AT ITS `{`
@@ -205,7 +268,7 @@ fn PARSE_ELIF(S, cond_patch): i64 {
     # Emit jmp-to-end for previous branch
     var skip = EJMP0(S);
     # Patch previous condition-false to land here
-    EPATCH(S, cond_patch);
+    ECOND_LAND(S, cond_patch);
     # Parse new condition
     var he = _hdr_end(S, GTI(S));
     if (PEEKT(S) != 10) { ERR_EXPECT(S, 10); }
@@ -224,7 +287,7 @@ fn PARSE_ELIF(S, cond_patch): i64 {
     } else { if (PEEKT(S) == 23) {
             STI(S, GTI(S) + 1);
             var skip2 = EJMP0(S);
-            EPATCH(S, patch);
+            ECOND_LAND(S, patch);
             var bb2 = _blk_open(S, 1, 0 - 1);
             SCOPE_PUSH(S);
             _blk_body(S, bb2);
@@ -232,7 +295,7 @@ fn PARSE_ELIF(S, cond_patch): i64 {
             _blk_close(S, bb2);
             EPATCH(S, skip2);
         } else {
-            EPATCH(S, patch);
+            ECOND_LAND(S, patch);
         } }
     # Patch our skip-to-end
     EPATCH(S, skip);
@@ -261,7 +324,7 @@ fn PARSE_IF(S): i64 {
             # else
             STI(S, GTI(S) + 1);
             var skip = EJMP0(S);
-            EPATCH(S, patch);
+            ECOND_LAND(S, patch);
             var bb2 = _blk_open(S, 1, 0 - 1);
             SCOPE_PUSH(S);
             _blk_body(S, bb2);
@@ -269,7 +332,7 @@ fn PARSE_IF(S): i64 {
             _blk_close(S, bb2);
             EPATCH(S, skip);
         } else {
-            EPATCH(S, patch);
+            ECOND_LAND(S, patch);
         } }
     SLVAR(S, saved_lv);
     return 0;
@@ -318,7 +381,7 @@ fn _ie_arm(S, st): i64 {
     _hdr_rparen(S);
     _ie_branch(S, st);
     var skip = EJMP0(S);
-    EPATCH(S, patch);
+    ECOND_LAND(S, patch);
     if (PEEKT(S) == 50) { _ie_arm(S, st); }
     elif (PEEKT(S) == 23) { STI(S, GTI(S) + 1); _ie_branch(S, st); }
     else { _ie_no_else(S); EMOVI(S, 0); }
@@ -759,7 +822,7 @@ fn PARSE_WHILE(S): i64 {
     _loop_body_b(S, 1, bb);   # 6.6.7: counts the loop for break/continue
     _blk_close(S, bb);
     EJMP(S, loop_top);
-    EPATCH(S, patch);
+    ECOND_LAND(S, patch);
     # Patch all break jumps (linked list through codebuf rel32 fields)
     var brk_patch = L64(S + 0x18F840);
     while (brk_patch > 0) {
@@ -866,7 +929,7 @@ fn PARSE_DO(S): i64 {
         _expect_step(S, 5);
     } else { ERR_EXPECT(S, 16); }
     EJMP(S, top);
-    if (patch >= 0) { EPATCH(S, patch); }
+    if (patch >= 0) { ECOND_LAND(S, patch); }
     _loop_close(S, ltop, brk, cfw, lv);
     return 0;
 }
@@ -1341,7 +1404,7 @@ fn PARSE_FOR(S): i64 {
     # Emit step: replay as assignment or compound assignment
     _for_step_at(S, sst, fsm);
     EJMP(S, ltop);
-    EPATCH(S, cpat);
+    ECOND_LAND(S, cpat);
     var bpat = L64(S + 0x18F840);
     while (bpat > 0) { var _bpa = _codebuf_base + bpat; var _bnb = L64(_bpa) & 0xFFFFFFFF; EPATCH(S, bpat); bpat = _bnb; }
     SCOPE_POP(S);

@@ -15,10 +15,10 @@ var _AARCH64_BACKEND = 0;
 # by ETESTAZ itself (it IS the test-from-rax). Cleared by any emit
 # that modifies rax without a matching ZF update (EPOPR, EMOVI
 # with nonzero immediate, load helpers, EIMUL whose ZF is
-# architecturally undefined per Intel SDM). Read by ECONDCMP in
+# architecturally undefined per Intel SDM). Read by `_cond_op` in
 # parse/ctrl.cyr to skip a redundant ETESTAZ when the bare-value-
 # in-rax flow already has correct ZF.
-# ⛔ 6.7.6 — and the setter's CP (`_flags_cp`, via _flags_set): ECONDCMP skips the test ONLY when
+# ⛔ 6.7.6 — and the setter's CP (`_flags_cp`, via _flags_set): the condition skips the test ONLY when
 # nothing was emitted since the setter. The "every rax writer clears it" contract above was kept by
 # hand and missed by a class of emitters — a narrow typed local load, mulh64, `~`, `&x` / `&g` /
 # `&f` / a string literal, f64_floor and every PE syscall reroute (raw `pop rax` + an IAT call) — so
@@ -4438,13 +4438,14 @@ fn ESETCC(S, op): i64 {
 # comparison (_PLOGIC_ATOM) into a 0 / 1 in rax, so `if (a < b)`, `while (i < n)` and an `&&` / `||`
 # link's left operand emitted `cmp; setl al; movzx rax, al; test rax, rax; je` — 10 bytes and three
 # instructions more than `cmp; jge` (23,185 sites in 6.7.19's cycc). The branch op for that value is
-# asked here (`_cond_op`, parse/ctrl.cyr): when ESETCC's `setCC al; movzx rax, al` is still the last
-# emit — nothing after it, no landing since (EPATCH and `_cg_landing_reset` clear the record), its
-# bytes as ESETCC wrote them, and under CYRIUS_IR its node the last one (dropped with it, so
-# CYRIUS_IR=1 still emits the default build's bytes) — the 7 bytes are taken back and the op is
-# returned, so the caller's jcc reads the cmp's flags. Every caller branches on the flags and never
-# reads rax. A u128 compare (EW128_CMP / EW128_TST: the same byte shape, unsigned cc) never sets the
-# record; an f64 / f32 one does not go through ESETCC. 0 = no fusion. CHANGELOG [6.7.20]
+# asked here (`_cond_op`, parse/ctrl.cyr: each atom of a condition, a value link's left operand):
+# when ESETCC's `setCC al; movzx rax, al` is still the last emit — nothing after it, no landing since
+# (EPATCH and `_cg_landing_reset` clear the record), its bytes as ESETCC wrote them, and under
+# CYRIUS_IR its node the last one (dropped with it, so CYRIUS_IR=1 still emits the default build's
+# bytes) — the 7 bytes are taken back and the op is returned, so the caller's jcc reads the cmp's
+# flags. Every caller branches on the flags and never reads rax. A u128 compare (EW128_CMP /
+# EW128_TST: the same byte shape, unsigned cc) never sets the record; an f64 / f32 one does not go
+# through ESETCC. 0 = no fusion. CHANGELOG [6.7.20]
 fn ESETCC_FUSE(S): i64 {
     var e = _setcc_end;
     if (e < 7 || GCP(S) != e) { return 0; }
@@ -6137,7 +6138,7 @@ fn EFLLOAD(S, idx): i64 {
     # NOT set ZF from the value. Without this reset, a stale
     # `_flags_reflect_rax = 1` from a prior op (e.g., CMP/SETCC inside
     # a callee) survives across `var r = fn_call(); if (r)`, and
-    # ECONDCMP skips the `test rax, rax` → bare-truthy branches on
+    # the condition skips the `test rax, rax` → bare-truthy branches on
     # stale flags. Mirrors the existing reset in ELOAD8/16/32/64 and
     # the i32-path of EMOVI. Repro: /tmp/cyrius_5.6_codegen_bug.cyr.
     _flags_reflect_rax = 0;
