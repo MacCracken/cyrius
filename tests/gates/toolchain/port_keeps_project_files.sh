@@ -27,8 +27,8 @@
 # Hermetic: a mktemp CYRIUS_HOME holding the CLI, cyrius-init, cyrfmt, cyrlint and cyrdoc built
 # FROM SOURCE, the tree's compiler ($CYCC, else build/cycc), lib/ and the init templates; HOME and
 # git config are throwaway. Rows: K (dry run), P (port), B (bench / audit), V (VERSION), L (lock
-# negation vs git check-ignore), Y (python arm), M (a refused move undone), I (init scaffolds
-# audit clean).
+# negation vs git check-ignore), Y (python arm), M (a refused move undone), Z (the scaffolder lints
+# clean), I (init scaffolds audit clean).
 #
 # Mutation ledger (MEASURED: the gate copied into a scratch tree holding the mutant source, CYCC the
 # tree's compiler):
@@ -40,6 +40,7 @@
 #   the templates' fn doc comments removed                               -> B3 B4 I1 I2 RED
 #   cyrius-cyml-port back to `stdlib = ["assert"]`                       -> P12 B1 B2 RED
 #   `_port_move` dropping a refused rename (59994ee0a, rc 0)             -> M1-M5 RED
+#   programs/cyrius-init.cyr before its lint cleanup (8 warnings, 2 deferrals) -> Z1 Z2 RED
 # Written pipefail-safe (no `cmd; x=$?` after a failing command), and listed in
 # gates_verdict_under_pipefail.sh so it stays so.
 set -u
@@ -240,6 +241,12 @@ mkdir -p "$W/i"
 rc=0; ( cd "$W/i" && "$CY" init ib >/dev/null 2>&1 && cd ib && "$CY" audit ) > "$W/i1.out" 2>&1 || rc=$?; is "I1 init --bin: cyrius audit exits 0" 0 "$rc"
 rc=0; ( cd "$W/i" && "$CY" init --lib il >/dev/null 2>&1 && cd il && "$CY" audit ) > "$W/i2.out" 2>&1 || rc=$?; is "I2 init --lib: cyrius audit exits 0" 0 "$rc"
 is "I3 init's state.md says VERSION's number" 1 "$(grep -c '^\*\*0\.1\.0\*\* — scaffolded' "$W/i/ib/docs/development/state.md")"
+
+# ── Z: the scaffolder's own source lints clean (no gate lints programs/; 6.7.20 left it at 0) ──
+echo "Z — programs/cyrius-init.cyr lints clean:"
+"$B/cyrlint" "$ROOT/programs/cyrius-init.cyr" > "$W/z.out" 2>&1 || true
+is "Z1 0 warnings" 1 "$(grep -cx '0 warnings' "$W/z.out")"
+is "Z2 0 untracked deferrals" 1 "$(grep -cx '0 untracked deferrals' "$W/z.out")"
 
 total=$((pass+fail))
 [ "$total" -ge 90 ] || { echo "FAIL: $G: only $total checks ran (floor 90)"; exit 1; }

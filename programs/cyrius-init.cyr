@@ -793,7 +793,10 @@ fn _cmtools_starship(): i64 {
         _print("  starship: Cyrius segment already configured\n");
         return 0;
     }
-    var block = "\n[custom.cyrius]\ncommand = \"cyrius version 2>/dev/null | awk '{print $2}'\"\nwhen = \"test -f cyrius.cyml -o -f cyrius.toml\"\nsymbol = \"\xF0\x9D\x95\xAE\"\nstyle = \"bg:teal\"\nformat = '[[ $symbol( $output) ](fg:base bg:teal)]($style)'\ndetect_files = [\"cyrius.cyml\", \"cyrius.toml\"]\n";
+    var block = "\n[custom.cyrius]\ncommand = \"cyrius version 2>/dev/null | awk '{print $2}'\"\n"
+        + "when = \"test -f cyrius.cyml -o -f cyrius.toml\"\nsymbol = \"\xF0\x9D\x95\xAE\"\nstyle = \"bg:teal\"\n"
+        + "format = '[[ $symbol( $output) ](fg:base bg:teal)]($style)'\n"
+        + "detect_files = [\"cyrius.cyml\", \"cyrius.toml\"]\n";
     if (_append_whole(conf, block, strlen(block)) != 0) {
         _rw_fails = _rw_fails + 1;
         _eprint("error: cannot append the Cyrius segment to "); _eprint(conf); _eprint(" (left as it was)\n");
@@ -871,9 +874,11 @@ fn _init_dry_run(disp, proj, shape_lib, inplace, agent, agent_seen) {
     _print("Empty dirs created: src/ lib/ build/ tests/ docs/development/ .github/workflows/\n");
     _print("\n");
     if (shape_lib == 1) {
-        _print("After init, run: cd "); _print(disp); _print(" && cyrius deps && cyrius build programs/smoke.cyr build/"); _print(proj); _print("-smoke\n");
+        _print("After init, run: cd "); _print(disp);
+        _print(" && cyrius deps && cyrius build programs/smoke.cyr build/"); _print(proj); _print("-smoke\n");
     } else {
-        _print("After init, run: cd "); _print(disp); _print(" && cyrius deps && cyrius build src/main.cyr build/"); _print(proj); _print("\n");
+        _print("After init, run: cd "); _print(disp);
+        _print(" && cyrius deps && cyrius build src/main.cyr build/"); _print(proj); _print("\n");
     }
 }
 
@@ -985,7 +990,7 @@ fn _run_init(start): i64 {
     if (desc == 0) {
         var db = str_builder_new();
         str_builder_add_cstr(db, proj);
-        str_builder_add_cstr(db, " \xE2\x80\x94 TODO");
+        str_builder_add_cstr(db, " \xE2\x80\x94 TODO");   # the placeholder description, for the user to replace  #skip-lint
         desc = str_data(str_builder_build(db));
     }
 
@@ -1070,7 +1075,8 @@ fn _run_init(start): i64 {
     # CLAUDE.md (default since v5.7.16; --agent preset is deprecated/no-op)
     if (agent_seen == 1) {
         if (streq(agent, "generic") == 0 && streq(agent, "agnos") == 0 && streq(agent, "claude") == 0) {
-            _print("  note: --agent="); _print(agent); _print(" — preset is deprecated; the default CLAUDE.md template applies regardless\n");
+            _print("  note: --agent="); _print(agent);
+            _print(" — preset is deprecated; the default CLAUDE.md template applies regardless\n");
         }
     }
     _rw_wia(templates_dir, "claude-md", proj_root, "CLAUDE.md", inplace);
@@ -1729,8 +1735,9 @@ fn _run_port(start): i64 {
         _print("error: --language=none has no source to port\n");
         _print("  hint: use 'cyrius init --language=none "); _print(target); _print("' for greenfield scaffold\n");
         return 1;
-    } elif (streq(language, "go") == 1 || streq(language, "c") == 1 || streq(language, "cpp") == 1 || streq(language, "zig") == 1 || streq(language, "ocaml") == 1 || streq(language, "haskell") == 1) {
-        _print("error: --language="); _print(language); _print(" not yet supported\n");
+    } elif (streq(language, "go") == 1 || streq(language, "c") == 1 || streq(language, "cpp") == 1
+        || streq(language, "zig") == 1 || streq(language, "ocaml") == 1 || streq(language, "haskell") == 1) {
+        _print("error: --language="); _print(language); _print(" is not supported by cyrius port\n");
         _print("  currently supported: rust, python\n");
         return 1;
     } else {
@@ -1747,7 +1754,8 @@ fn _run_port(start): i64 {
     # the ecosystem, which is the same shape of gap this release is closing.
     if (streq(language, "rust") == 1) {
         if (file_exists(_join(target, "Cargo.toml")) == 0) {
-            _print("error: no Cargo.toml found in "); _print(target); _print(" (--language=rust expects a Rust project)\n");
+            _print("error: no Cargo.toml found in "); _print(target);
+            _print(" (--language=rust expects a Rust project)\n");
             return 1;
         }
     } else {
@@ -1789,7 +1797,8 @@ fn _run_port(start): i64 {
     var locbuf = str_builder_new();
     str_builder_add_cstr(locbuf, str_data(str_from_int(loc)));
     str_builder_add_cstr(locbuf, "\n");
-    if (_write_file(_join(_join(target, _sv_olddir), "LINES_OF_SOURCE.txt"), str_data(str_builder_build(locbuf))) != 0) {
+    var locpath = _join(_join(target, _sv_olddir), "LINES_OF_SOURCE.txt");
+    if (_write_file(locpath, str_data(str_builder_build(locbuf))) != 0) {
         _rw_fails = _rw_fails + 1;
         _eprint("error: cannot write LINES_OF_SOURCE.txt\n");
     }
@@ -1850,7 +1859,8 @@ fn _run_port(start): i64 {
     if (_rw_fails != 0) { return _rw_report(); }
     _print("\n");
     _print("=== "); _print(name); _print(" ready for porting ===\n");
-    _print("  "); _print(_sv_srclang); _print(" ("); _print(_sv_olddir); _print("/): "); _print(str_data(str_from_int(loc))); _print(" lines\n");
+    _print("  "); _print(_sv_srclang); _print(" ("); _print(_sv_olddir); _print("/): ");
+    _print(str_data(str_from_int(loc))); _print(" lines\n");
     _print("  Cyrius (src/):    skeleton + test + bench + fuzz\n");
     _print("  Toolchain:        "); _print(ver); _print(" (cyrius.cyml)\n");
     _print("\n");
