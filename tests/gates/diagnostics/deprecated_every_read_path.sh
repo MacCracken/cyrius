@@ -48,6 +48,10 @@
 #   i / j. pass 1's / pass 2's zone `var` keeps its pending pair        -> 60 red each (the fn after it marked)
 #   g. the tail walk's `var` / `const` arm without `_dep_decl_end`      -> 12 red (early()'s forward calls warn)
 #   h / k. a late `var` / `const` statement keeps the pass-2 pair       -> 12 red each (the fn after it warns)
+#   o. `_gdep_name_at` takes a field / method / struct literal label     -> 12 red (fieldnear: `OLD = q.OLD;` warned
+#        named like the global (no skip)                                     at the field too; the label row)
+#   o2. the struct literal label's skip alone dropped                    -> 6 red (the label row)
+#   o3. a range's `..OLD_N` skipped as a field                            -> 6 red (aggr's `for j in 0..OLD_N` silent)
 # The compound load's target (`_asg_compound_load`) needs no named token: it is resolved with its name just behind
 # the cursor, and the store names the target.
 set -u
@@ -384,6 +388,35 @@ var s = mt(5) + pv() + nested() + wh() + ret();
 syscall(60, s & 0);
 EOF
 
+cat > "$T/fx/fieldnear.cyr" <<'EOF'
+# A field, a method and a struct literal's label named like the global, near a write of it: the write warns once, at
+# its target. The target is resolved again after its value, and the field was the name nearest the cursor.
+#deprecated("use NEW_V")
+var OLD_V = 7;
+struct Q { OLD_V; b; }
+struct R { a; }
+impl R {
+    fn OLD_V(self): i64 { return 3; }
+}
+fn f1(q: *Q): i64 { OLD_V = q.OLD_V; return 0; }   #W
+fn f2(q: *Q): i64 { OLD_V = 1 + q.OLD_V; return 0; }   #W
+fn f3(q: *Q): i64 { OLD_V = q.OLD_V * 2; return 0; }   #W
+fn f4(): i64 { var t = Q { OLD_V: 4, b: 1 }; OLD_V = t.OLD_V; return 0; }   #W
+fn f5(r: *R): i64 { OLD_V = r.OLD_V(); return 0; }   #W
+fn f6(r: *R): i64 { OLD_V = r.OLD_V() + 1; return 0; }   #W
+fn f7(q: *Q): i64 { OLD_V -= q.OLD_V; return 0; }   #W
+fn f8(q: *Q): i64 { OLD_V = q.OLD_V + OLD_V; return 0; }   #W2
+fn main(): i64 {
+    var q = Q { OLD_V: 1, b: 2 };
+    var r = R { a: 1 };
+    return f1(&q) + f2(&q) + f3(&q) + f4() + f5(&r) + f6(&r) + f7(&q) + f8(&q);
+}
+var tq = Q { b: 1, OLD_V: 4 };
+OLD_V = tq.OLD_V;   #W
+OLD_V = 2 + tq.OLD_V;   #W
+syscall(60, main() & 0);
+EOF
+
 NFX=0
 NROWS=0
 for fx in "$T"/fx/*.cyr; do
@@ -527,6 +560,17 @@ for c in $COMPILERS; do
     fi
 done
 
+# ── a struct literal's label named like the global inside a write's value (a refused program: a struct literal there
+# is an initializer, not a value): the write warns at its target only, never at the label `OLD_V:`. ────────────────
+printf '#deprecated("use NEW_V")\nvar OLD_V = 7;\nstruct Q { OLD_V; b; }\nfn sz(q: Q): i64 { return q.b; }\nfn g(): i64 { OLD_V = sz(Q { b: 1, OLD_V: 4 }); return 0; }\nsyscall(60, g() & 0);\n' > "$T/label.cyr"
+for c in $COMPILERS; do
+    lrc=0; "$T/$c" < "$T/label.cyr" > "$T/l.bin" 2> "$T/l.err" || lrc=$?
+    dep=$({ grep 'is deprecated' "$T/l.err" || true; })
+    if [ "$lrc" -ne 0 ] && [ "$dep" = "warning:<source>:5:15: 'OLD_V' is deprecated: use NEW_V" ]; then _ok
+    else _bad "struct literal label [$c]: want the refusal and the one warning 5:15 (none at the label 5:36), got rc $lrc:"; sed 's/^/      /' "$T/l.err" | head -4
+    fi
+done
+
 # ── `pub` before the attribute in a `private` file: `pub #deprecated("…") const P` is public, as `#deprecated("…") pub
 # const Q` is (only the token right before `const` was asked: P was "private to its file" at every read from another
 # file) — and a const with no `pub` stays private. x86. ─────────────────────────────────────────────────────────────
@@ -566,7 +610,7 @@ for c in $COMPILERS; do
 done
 
 # ── floor ──────────────────────────────────────────────────────────────────────────────────────
-[ "$NFX" -ge 9 ] || _bad "only $NFX fixtures ran (floor 9) — an empty fixture set must not read green"
+[ "$NFX" -ge 10 ] || _bad "only $NFX fixtures ran (floor 10) — an empty fixture set must not read green"
 [ "$NROWS" -ge 100 ] || _bad "only $NROWS marked uses (floor 100)"
 
 if [ "$fail" -ne 0 ]; then

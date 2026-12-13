@@ -278,12 +278,27 @@ fn _gdep_near(S, noff): i64 {
     var lo = c - 6;
     if (lo < 0) { lo = 0; }
     while (k >= lo) {
-        if (TOKTYP(S, k) == 2) { if (TOKVAL(S, k) == noff) { return k; } }
+        if (_gdep_name_at(S, k, noff) == 1) { return k; }
         k = k - 1;
     }
     if (c + 1 >= GTCNT(S)) { return 0 - 1; }
-    if (TOKTYP(S, c + 1) == 2) { if (TOKVAL(S, c + 1) == noff) { return c + 1; } }
+    if (_gdep_name_at(S, c + 1, noff) == 1) { return c + 1; }
     return 0 - 1;
+}
+# 1 when token `k` is the global's name as a name: not a field or method (`q.OLD`, after one `.`; a range's `..OLD`
+# is a name) and not a struct literal's label (`{ OLD:` / `, OLD:`). A target re-resolved after its value found
+# `OLD = q.OLD;`'s field nearest and warned there too. CHANGELOG [6.7.20]
+fn _gdep_name_at(S, k, noff): i64 {
+    if (TOKTYP(S, k) != 2) { return 0; }
+    if (TOKVAL(S, k) != noff) { return 0; }
+    if (k < 2) { return 1; }
+    var p = TOKTYP(S, k - 1);
+    if (p == 41) { if (TOKTYP(S, k - 2) != 41) { return 0; } }
+    if (k + 1 >= GTCNT(S)) { return 1; }
+    if (TOKTYP(S, k + 1) != 49) { return 1; }
+    if (p == 13) { return 0; }
+    if (p == 31) { return 0; }
+    return 1;
 }
 
 # Cross-file access to a file-private global. Same hard-error contract as the fn side
