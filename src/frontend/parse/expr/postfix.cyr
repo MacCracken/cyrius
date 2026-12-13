@@ -724,6 +724,7 @@ fn _stmt_call_field(S): i64 {
     _cpf_done = 0 - 1;
     var tn = _tsc_n;
     var qp = _scf_qpair(S, st);   # 6.7.20: `mk().chk(x)?;`, read before the call is parsed
+    _mcall_last = 0 - 1;
     var r = _call_field(S);
     _cpf_st = sv;
     if (r == 0) { return 0; }
@@ -731,6 +732,9 @@ fn _stmt_call_field(S): i64 {
     # 6.7.14: at top level the by-value call refused itself (`_tsc_n` moved): that is the one error, whatever
     # follows (`= v`, `OP= v`, `.p[i] = v`). CHANGELOG [6.7.14]
     if (_tsc_n != tn) { _cst_skip_decl(S); return 1; }
+    # 6.7.20: the method the chain ENDED with is discarded (6.6.17's #must_use rule, `_stmt_method_call`'s):
+    # `mk().chk(x);` was silent while `(mk()).chk(x);` and `s.me().chk(x);` warn. CHANGELOG [6.7.20]
+    if (_mcall_last >= 0) { if (PEEKT(S) == 5) { _must_use_warn(S, L64(_fnt_names + _mcall_last * 8)); } }
     if (PEEKT(S) == 28) { _stmt_call_sub(S); }   # 6.7.8 (C2-4b): `mk(4).p[i] = v;`
     elif (_asg_pair_at(S) == 1) {
         if (_cf_unres == st) { _synonly_fld_tail(S, 5); return 1; }   # 6.7.15: a sibling's call, not known

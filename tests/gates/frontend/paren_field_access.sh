@@ -717,8 +717,30 @@ for leg in $(legs); do
         grep -qF "error:<source>:$at: expected ';', got '?'" "$T/QS11.$leg.err" || bad "QS11 ($leg): no refusal at $at"
     done
 done
+# QS12 (6.7.20, met landing D12): a discarded #must_use method ending a free call's result chain warns, as QS2's
+# `(s).chk(x);` and `s.me().chk(x);` do (6.6.17: the method the statement ENDED with is the one discarded):
+# `mk().chk(x);`, `mk().me().chk(x);`, `gp().chk(x);`, `gg<i64>(1).chk(x);`, `callptr(&gp).chk(x);`,
+# `fncall0(&gp).chk(x);` — each was silent through 6.7.19 (`_stmt_call_field` never asked). `mk().chk(x)?;` (the
+# operand of `?`), `mk().n();` (no #must_use), `mk().me();`, `mk().a;` stay silent; the binary is unchanged.
+# Measured: the QS10 commit's cycc -> QS12 RED (no warning).
+printf '%s\n' 'include "lib/result.cyr"' 'include "lib/fnptr.cyr"' 'struct St { a; }' 'impl St {' '    #must_use' \
+  '    fn chk(self, x): Result { if (x < 0) { return Err(9); } return Ok(x * 2); }' '    fn me(self): *St { return self; }' \
+  '    fn n(self): i64 { return 1; }' '}' 'fn mk(): St { var t: St = St { 3 }; return t; }' 'var GS = St { 5 };' \
+  'fn gp(): *St { return &GS; }' 'fn gg<U>(x: U): St { var t: St = St { 3 }; return t; }' \
+  'fn o1(x): Result { mk().chk(x); mk().me().chk(x); gp().chk(x); gg<i64>(1).chk(x); callptr(&gp).chk(x); fncall0(&gp).chk(x); return Ok(x + 1); }' \
+  'fn o2(x): Result { mk().chk(x)?; mk().n(); mk().me(); mk().a; return Ok(x + 1); }' \
+  'var t, v = o1(3);' 'var t2, v2 = o2(3);' 'syscall(60, v + v2);' > "$T/QS12.cyr"
+rows=$((rows + 1))
+crc=0; "$CC" < "$T/QS12.cyr" > "$T/QS12.bin" 2> "$T/QS12.err" || crc=$?
+qs12=0
+for at in 14:31 14:49 14:62 14:81 14:102 14:123; do
+    grep -qF "warning:<source>:$at: #must_use result of 'St.chk' is discarded" "$T/QS12.err" || qs12=1
+done
+if [ "$crc" -eq 0 ] && [ "$qs12" -eq 0 ] && [ "$(grep -c '^warning' "$T/QS12.err" || true)" -eq 6 ] \
+   && [ "$(grep -c '^error' "$T/QS12.err" || true)" -eq 0 ]; then ok "QS12 mk().chk(x); and its five spellings warn once each, the rest silent"
+else bad "QS12: rc $crc: $(grep -E '^(warning|error)' "$T/QS12.err" | head -3 | tr '\n' '|')"; fi
 
-FLOOR=87   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS11
+FLOOR=88   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS12
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 echo "PASS: $G — $rows rows: a .field / .m() after parentheses around a struct value reads it as unwrapped (D24 (a)), a non-struct / a store / a top-level struct result refused once by name; a parenthesised assignment destination refused once by name (D19); a call-free field-read statement through parentheses refused once by name (D60); a known &f callee's *S read through the wrap; a subscript store through parentheses refused once in the read's words (D22); a postfix \`?\` on a parenthesised method-call statement propagates, on a field read stays refused, wrapped or not (D12) ($skips legs skipped)"

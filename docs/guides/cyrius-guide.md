@@ -5782,7 +5782,8 @@ mints (before 6.6.17 the instance took it — `b();` was silent and every `g<i32
 `#deprecated`). Every directive also works **inside an `impl` body**, on the method it precedes
 (6.6.17; it was `expected '}', got unknown`), and the dot call `p.m(..)` gets the checks a
 plain call gets — `#deprecated` at every call (a call parsed before the `impl` included),
-`#must_use` when `p.m(..);` discards the result (the last method of a chain, `p.bump().m();`),
+`#must_use` when `p.m(..);` discards the result (the last method of a chain, `p.bump().m();`;
+on a call's result too, `mk().m();`, `gp().me().m();` — silent through 6.7.19, 6.7.20),
 `#pure`'s `#io` / `#alloc` check:
 
 ```
