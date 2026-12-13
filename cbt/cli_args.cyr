@@ -53,7 +53,6 @@ var _cli_names = 0;      # vec of cstr — canonical flag name as declared ("--s
 var _cli_vals = 0;       # vec, parallel to _cli_names — value cstr or 0
 var _cli_pos = 0;        # vec of cstr — operands, in argv order
 var _cli_tail = 0;       # vec of cstr — verbatim tokens after operand 0 (run only)
-var _cli_verb = 0;       # the verb this state belongs to
 var _pie_target = 0;     # --pie → CYRIUS_PIE=1 in the compiler's environment
 
 fn _cli_global_spec(): i64 {
@@ -495,7 +494,6 @@ fn _cli_record(name, nlen, val): i64 {
 # ── the parser ─────────────────────────────────
 # Reads argv[start..]. Returns 0 on success, 1 after printing a named error.
 fn _cli_parse(verb, start): i64 {
-    _cli_verb = verb;
     _cli_names = vec_new();
     _cli_vals = vec_new();
     _cli_pos = vec_new();
@@ -574,16 +572,6 @@ fn _cli_val(name): i64 {
     return v;
 }
 
-fn _cli_count(name): i64 {
-    var n = 0;
-    var i = 0;
-    while (i < vec_len(_cli_names)) {
-        if (streq(vec_get(_cli_names, i), name) == 1) { n = n + 1; }
-        i = i + 1;
-    }
-    return n;
-}
-
 # Every value given for `name`, in argv order, as a fresh vec.
 fn _cli_values(name): i64 {
     var out = vec_new();
@@ -603,8 +591,6 @@ fn _cli_pos_at(i): i64 {
     if (i >= vec_len(_cli_pos)) { return 0; }
     return vec_get(_cli_pos, i);
 }
-fn _cli_ntail(): i64 { return vec_len(_cli_tail); }
-fn _cli_tail_at(i): i64 { return vec_get(_cli_tail, i); }
 fn _cli_tail_vec(): i64 { return _cli_tail; }
 fn _cli_pos_vec(): i64 { return _cli_pos; }
 

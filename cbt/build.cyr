@@ -411,7 +411,7 @@ fn _run_argv(path, args, qemu): i64 {
 
 # cx arc: run a .cyx bytecode file via cxvm. cxvm reads the .cyx from STDIN and
 # exits with the guest program's exit code — so the child dup2's the .cyx onto
-# fd 0, then execs cxvm. Mirrors run_binary's fork/waitpid/exit-status shape.
+# fd 0, then execs cxvm. Mirrors run_binary_timed's fork/waitpid/exit-status shape.
 fn run_cx(cyx_path): i64 {
     if (_ensure_cxvm() != 0) { return 1; }
     var vm = _cxvm;
@@ -2527,10 +2527,6 @@ fn _run_wait_timed(pid, timeout_ms): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return 1;
     #endif
-}
-
-fn run_binary(path): i64 {
-    return run_binary_timed(path, 0, 0);
 }
 
 # v6.6.5 — run a just-built program with its OWN arguments forwarded (go-run style).
