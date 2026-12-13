@@ -251,6 +251,11 @@
 #      error in the scalar call's statement reported, BU10 / BU11 the `var` and carrier-field receivers, BU12 a `*T`
 #      receiver (a struct use). Mutants (2026-12-12): the stand-down compiler (8ff6d8b11) -> RED BU7 BU8 BU9 BU12;
 #      `_bnd_slot_on` reading resolved traits alone -> RED BU1-BU4 BU8 BU10 BU11.
+#   BR (6.7.20, met in the review fix) A CALL THE CONTRACT REFUSED IS NO STRUCT USE (`_bs_tuse`): `v.nope()` under
+#      `T: Show` (or an ambiguous `v.size()`, or a carrier field's `b.v.nope()`) and a scalar call were two errors — the
+#      contract's, and the stub's "has no i64 instance" with a note calling the method a field. BR1-BR3 one line; BR4
+#      (a `*T` receiver) and BR5 (a `.field` beside it) keep the stub. Mutant (2026-12-13): the compiler at 185ce434b
+#      (a refused site read as a struct use) -> RED BR1 BR2 BR3.
 #
 # Mutations (scratch trees, each RED here — run 2026-10-07): `_capture_tparams` not reading a bound
 #   (every identifier a type parameter again) -> D1 builds, D2-D4 refused only by the cascade;
@@ -1126,6 +1131,30 @@ errs bu11 1 "BU11: a carrier field's b.v.show() under T: Shw alone" "error:<sour
 mk bu12 'fn g<T: Shw>(q: *T): i64 { return q.show(); }' 'var x = 5; return g(&x);'
 errs bu12 2 "BU12: a *T receiver's call is a struct use, as under a resolved bound" "error:<source>:10:9: $UTS 'T'" \
     "generic 'g' has no i64 (or other scalar) instance"
+# BR (6.7.20, met in the review fix) — a call the CONTRACT refused (`_bnd_site_refuse`: no trait of the bound declares
+# it, or two do) is no struct use either: its line is the one error. The stub scan read it as one, so a scalar call
+# added "generic 'g' has no i64 (or other scalar) instance" with a note calling the method "a field of a value typed by
+# its type parameter". BR4 / BR5 controls: a `*T` receiver's call and a `.field` beside it are struct uses still.
+IS='impl Show for i64 { fn show(self): i64 { return self; } }'
+mk br1 "$IS
+fn g<T: Show>(v: T): i64 { return v.nope(); }" 'return g(5);'
+errs br1 1 "BR1: v.nope() under T: Show, g(5) — the contract's line alone" "error:<source>:11:37: method 'nope' is not in the bound"
+mk br2 'impl Size for i64 { fn size(self): i64 { return 1; } }
+impl Other for i64 { fn size(self): i64 { return 2; } }
+fn g<T: Size + Other>(v: T): i64 { return v.size(); }' 'return g(5);'
+errs br2 1 "BR2: an ambiguous v.size(), g(5) — the ambiguity's line alone" "error:<source>:12:45: ambiguous method 'size'"
+mk br3 "$IS
+struct Box<T> { v: T; n; }
+fn g<T: Show>(b: Box<T>): i64 { return b.v.nope(); }" 'var b: Box<i64>; b.v = 1; return g(b);'
+errs br3 1 "BR3: a carrier field's b.v.nope(), g(b) with Box<i64> — the contract's line alone" "error:<source>:12:44: method 'nope' is not in the bound"
+mk br4 "$IS
+fn g<T: Show>(q: *T): i64 { return q.nope(); }" 'var x = 5; return g(&x);'
+errs br4 2 "BR4 control: a *T receiver's refused call, g(&x) — the stub still prints" "method 'nope' is not in the bound" \
+    "generic 'g' has no i64 (or other scalar) instance"
+mk br5 "$IS
+fn g<T: Show>(v: T): i64 { return v.x + v.nope(); }" 'return g(5);'
+errs br5 2 "BR5 control: v.x beside the refused v.nope(), g(5) — the stub still prints" "method 'nope' is not in the bound" \
+    "generic 'g' has no i64 (or other scalar) instance"
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: trait_bounds_checked — $fails row(s) red"; exit 1; fi
-echo "PASS: trait_bounds_checked — bounds checked at the definition (D1-D7), at every instantiation incl. the i64 base, &g, a tail call and an inner generic call (I1-I8), and on generic structs incl. their i64 base (S1-S5); past 64 bounded receivers (B, 6.7.14); a generic forwarding T to a bounded one is bad at i64 alone, named by its forward (F, 6.7.14), at any depth (F13-F15e, 6.7.15); a bounded call on a carrier's T field is a trait use, a scalar T's taking the field's value (BC, 6.7.14), and held to the bound's contract (BD, 6.7.15); a refusal the panic latch swallows prints no orphan note (N, 6.7.14; the contract's too, N2, 6.7.15), and no contract refusal is swallowed (NS, 6.7.16); the explicit spelling v.m<..>(..) is held to the contract and a bound's generic member called so is the bound's call, at a scalar T too, and --syntax-only parses it (BX, BXS, 6.7.16); a Vec element's generic struct held to its bounds (VB, 6.7.15), an argument that is itself an instance judged as by value (VN, 6.7.16); a trait member's bounds looked up with a fn's words (TM, 6.7.17's D4), an enum's (EB, 6.7.17's D101); a bound's refused trait is its one error (BU, 6.7.20); well-formed bounded code runs (C)"
+echo "PASS: trait_bounds_checked — bounds checked at the definition (D1-D7), at every instantiation incl. the i64 base, &g, a tail call and an inner generic call (I1-I8), and on generic structs incl. their i64 base (S1-S5); past 64 bounded receivers (B, 6.7.14); a generic forwarding T to a bounded one is bad at i64 alone, named by its forward (F, 6.7.14), at any depth (F13-F15e, 6.7.15); a bounded call on a carrier's T field is a trait use, a scalar T's taking the field's value (BC, 6.7.14), and held to the bound's contract (BD, 6.7.15); a refusal the panic latch swallows prints no orphan note (N, 6.7.14; the contract's too, N2, 6.7.15), and no contract refusal is swallowed (NS, 6.7.16); the explicit spelling v.m<..>(..) is held to the contract and a bound's generic member called so is the bound's call, at a scalar T too, and --syntax-only parses it (BX, BXS, 6.7.16); a Vec element's generic struct held to its bounds (VB, 6.7.15), an argument that is itself an instance judged as by value (VN, 6.7.16); a trait member's bounds looked up with a fn's words (TM, 6.7.17's D4), an enum's (EB, 6.7.17's D101); a bound's refused trait is its one error (BU, 6.7.20), and a contract refusal its own (BR, 6.7.20); well-formed bounded code runs (C)"

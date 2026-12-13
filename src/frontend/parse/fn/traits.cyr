@@ -1349,7 +1349,7 @@ fn _bnd_slot_on(blk, slot): i64 {
 # declares: refused by name — or, when the slot named a trait it refused, recorded as a quiet site (tx -2).
 fn _bnd_site_miss(S, blk, slot, ri, mti, tpn, isptr): i64 {
     if (_bnd_slot_refd(blk, slot) == 1) { return _bs_add(S, mti, 0 - 2, 0, isptr); }
-    return _bnd_site_refuse(S, ri, mti, 0 - 1, tpn);
+    return _bnd_site_refuse(S, ri, mti, 0 - 1, tpn, isptr);
 }
 
 # Scalar `conc` (-8 / -4 / -2 / -1, f64 -9) or struct sid: 1 iff `tn` names that type.
@@ -1559,14 +1559,16 @@ fn _bs_add(S, ti, tx, tpn, isptr): i64 {
     _bs_n = _bs_n + 1;
     return 0;
 }
-# 1 = bounded site bsi is a trait use to the stub scan (`_gs_use`, `_gs_bfield`): a by-value receiver's call whose
-# trait resolved, or a quiet one (tx -2, `_bnd_site_miss`). A refused site (-1) and a `*T` receiver's are not.
+# 1 = bounded site bsi is a trait use to the stub scan (`_gs_use`, `_gs_bfield`): every by-value receiver's call —
+# its trait resolved, quiet (tx -2, `_bnd_site_miss`) or refused by the contract (-1, `_bnd_site_refuse`). A `*T`
+# receiver's is a struct use under any bound.
+# ⛔ A REFUSED SITE IS NO STRUCT USE: the contract's line is its error. Read as one, `u.nope()` under `U: Show` made
+# the generic the stub, so a scalar call added "generic 'g' has no i64 (or other scalar) instance" with a note
+# naming the method call as "a field of a value typed by its type parameter" — two errors for one name, the
+# ambiguous method and a carrier field's `b.v.nope()` alike. CHANGELOG [6.7.20]
 fn _bs_tuse(bsi): i64 {
     if (L64(_bs_tab + bsi * 32 + 24) != 0) { return 0; }
-    var tx = L64(_bs_tab + bsi * 32 + 8);
-    if (tx >= 0) { return 1; }
-    if (tx == 0 - 2) { return 1; }
-    return 0;
+    return 1;
 }
 # The bounded site whose method-name token is `ti`, -1 when none.
 fn _bs_find(S, ti): i64 {
@@ -1589,7 +1591,7 @@ fn _bnd_site(S, tp, blk, i, r): i64 {
     while (k < n) {
         var tx = L64(blk + (slot * 9 + 1 + k) * 8);
         if (_trm_of(S, tx, m) >= 0) {
-            if (hits == 1) { return _bnd_site_refuse(S, i, i + 2, tx, 0); }
+            if (hits == 1) { return _bnd_site_refuse(S, i, i + 2, tx, 0, L64(_bnr_tab + r * 24 + 16)); }
             hit = tx;
             hits = 1;
         }
@@ -1607,7 +1609,7 @@ fn _bnd_site(S, tp, blk, i, r): i64 {
 # Reported without the panic latch (saved, cleared, put back): the site scan is a pre-scan nothing resyncs, so the
 # first refusal's latch swallowed every later one of the compile — another definition's, or a second in one body —
 # and they were fixed one compile at a time. A repeat at one token still prints once (`_err_once`). CHANGELOG [6.7.16]
-fn _bnd_site_refuse(S, ri, mti, tx, tpn): i64 {
+fn _bnd_site_refuse(S, ri, mti, tx, tpn, isptr): i64 {
     var m = TOKVAL(S, mti);
     var p0 = _panic;
     _panic = 0;
@@ -1623,7 +1625,7 @@ fn _bnd_site_refuse(S, ri, mti, tx, tpn): i64 {
         }
     }
     _panic = p0;
-    _bs_add(S, mti, 0 - 1, 0, 0);   # refused: its call is consumed quietly
+    _bs_add(S, mti, 0 - 1, 0, isptr);   # refused: its call is consumed quietly (`isptr` the receiver's `*T`)
     return 0;
 }
 # Generic fi's parameter list (its `(` at `open`) and body: every bounded receiver, and every call of
@@ -1746,7 +1748,7 @@ fn _bnd_fsite(S, fi, blk, open, i): i64 {
     while (k < n) {
         var tx = L64(blk + (slot * 9 + 1 + k) * 8);
         if (_trm_of(S, tx, m) >= 0) {
-            if (hit >= 0) { return _bnd_site_refuse(S, i, i + 4, tx, tpn); }
+            if (hit >= 0) { return _bnd_site_refuse(S, i, i + 4, tx, tpn, 0); }
             hit = tx;
         }
         k = k + 1;

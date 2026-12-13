@@ -8789,7 +8789,10 @@ describe<i32>(7);   # needs impl Show for i32
   `var q: T`), `v.m()` must be a method of one of the bound's traits — a method no bound declares,
   or one two bounds both declare, is a compile error at the generic's **definition**, whether or not
   it is ever called — each one reported, every generic's and every call's of a body (6.7.16; through 6.7.15 the
-  first of a compile hid the rest). The call is that trait's method for `T`'s impl: when `T` has two traits giving it
+  first of a compile hid the rest) — and that is its one error: on a by-value receiver the refused call is no struct
+  use, so a scalar call (`g(5)`) adds no *generic 'g' has no i64 (or other scalar) instance* (6.7.20; through 6.7.19
+  it did, its note calling the method "a field"; a `*T` receiver's call is a struct use under any bound and keeps
+  it). The call is that trait's method for `T`'s impl: when `T` has two traits giving it
   an `m` (`Pt_Size_size`, `Pt_Other_size`), `<T: Size>` calls `Size`'s. The explicit spelling (6.7.14) is the same
   call: `v.other<i64>(1)` is refused as `v.other(1)` is, and a bound's own generic member called with its list —
   `v.show<i32>(1)` with `trait Show { fn show<V>(self, k: V): i64; }` — calls `T`'s impl's `show` at `V = i32`, a
