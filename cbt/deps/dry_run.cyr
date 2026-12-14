@@ -116,6 +116,7 @@ fn _deps_dry_list(manifest, buf, n): i64 {
     var lp = 0;
     if (_dep_locked == 0 && _dep_local_on == 1) { lp = _dep_local_prescan(buf, n, _abs_path("."), 0, 0, vec_new()); }
     if (lp < 0) { return 1; }
+    if (_dep_declared_stdlib(buf, n) < 0) { return 1; }   # 6.7.20: a mistyped [deps] stdlib, as the real run
     _ow("dry-run: would resolve deps from ");
     sys_write(STDOUT_FD, manifest, strlen(manifest));
     if (_dep_locked == 1) {

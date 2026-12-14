@@ -20,6 +20,9 @@
 #   R11 `optional = tru` read as true (first byte only)
 #   R14 (review) a manifest whose only dep table was `[deps.]`: `cyrius build` skipped the auto
 #       resolve and built, rc 0, while `cyrius deps` refused it — a fourth header rule
+#   R15 (6.7.20, w3lib) a mistyped `[deps] stdlib` (`5`, `[5]`, `true`, `["string", 5]`, an inline
+#       table) was read leniently: deps rc 0 resolving nothing (or "string" out of the table), lib
+#       sync the whole snapshot (114 files) — now refused by name, rc 1, nothing written
 # R1 (the control shape), R12 ([groups] / [features] through the new reader) and R13 (distlib's
 # named-dep exclude set) are the anti-over-reach axes.
 #
@@ -35,6 +38,7 @@
 #   optional back to its first byte                         -> R11 red
 #   dry run lists every header, refused or not              -> R8 red
 #   the auto resolve back on its own header test (`hl > 5`) -> R14 red (build skipped the resolve, rc 0)
+#   (6.7.20) the 6768e044e CLI ([deps] stdlib read leniently)  -> R15 red (all five values)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -311,7 +315,24 @@ if [ "$rcd" -eq 1 ] && [ "$rc" -eq 1 ] && grep -qF 'error: [deps.] is not a usab
 else bad "R14 (deps rc=$rcd build rc=$rc): $(head -2 "$P.err") build=[$(ls "$P/build" 2>/dev/null | tr '\n' ' ')]"; fi
 rm -f "$H/versions/$V/bin/cycc"
 
+# R15 (6.7.20, met in lane w3lib): `[deps] stdlib` is a leaf name or an array of leaf names; any
+# other value is refused by name by deps, its dry run and lib sync (rc 1, nothing written). The
+# lenient read took `5`, `[5]`, `true` for no declaration (deps rc 0 resolving nothing, lib sync the
+# WHOLE snapshot) and `{ a = "string" }` for `["string"]`.
+R15BAD="error: cyrius.cyml [deps] stdlib must be a leaf name or an array of leaf names"
+r15=0
+for val in '5' '[5]' 'true' '["string", 5]' '{ a = "string" }'; do
+    P="$W/r15"; rm -rf "$P" "$P.out" "$P.err"
+    printf '\n[deps]\nstdlib = %s\n' "$val" | mkp "$P"
+    run "$P" deps; rd=$rc; ed=$(grep -cxF "$R15BAD" "$P.err" || true)
+    run "$P" deps --dry-run; rr=$rc; er=$(grep -cxF "$R15BAD" "$P.err" || true)
+    run "$P" lib sync; rl=$rc; el=$(grep -cxF "$R15BAD" "$P.err" || true)
+    if [ "$rd$rr$rl" = 111 ] && [ "$ed$er$el" = 111 ] && [ ! -e "$P/lib" ] && [ ! -e "$P/cyrius.lock" ]; then :
+    else bad "R15 stdlib = $val (deps rc=$rd, dry rc=$rr, lib sync rc=$rl; named $ed/$er/$el; lib=$([ -e "$P/lib" ] && echo written || echo none))"; r15=1; fi
+done
+[ "$r15" = 0 ] && ok "R15 [deps] stdlib = 5 / [5] / true / [\"string\", 5] / an inline table: refused by name by deps, --dry-run and lib sync, nothing written"
+
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
-[ "$pass" -ge 11 ] || { echo "FAIL: $G: only $pass axes ran (floor 11)"; exit 1; }
+[ "$pass" -ge 12 ] || { echo "FAIL: $G: only $pass axes ran (floor 12)"; exit 1; }
 echo "PASS: $G — [deps.NAME] tables, their keys, [deps] stdlib, [groups] and [features] are read as TOML, through one header rule"

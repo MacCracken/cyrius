@@ -9,7 +9,8 @@
 # name against the snapshot `src_dir`): they were taken for leaf stems, so `stdlib = ["std"]`,
 # which deps resolves, made `lib sync` and `cyrius update` refuse "std" as not in the snapshot.
 # CHANGELOG [6.7.20]
-# -1 after a refusal is NAMED — a manifest value that never closes, a refused `[test] stdlib` leaf:
+# -1 after a refusal is NAMED — a manifest value that never closes, a mistyped `[deps] stdlib`, a
+# refused `[test] stdlib` leaf:
 # through 6.7.19 each printed its error and `lib sync` (and `cyrius update`) then synced as if
 # nothing were declared — the WHOLE snapshot for an unclosed manifest — and exited 0. CHANGELOG [6.7.20]
 fn _libsync_declared_mods(src_dir): i64 {
@@ -18,6 +19,7 @@ fn _libsync_declared_mods(src_dir): i64 {
     if (ml < 0) { return 0 - 1; }
     if (ml == 0) { return 0; }
     var mods = _dep_declared_stdlib(_mf_buf, _mf_len);
+    if (mods < 0) { return 0 - 1; }
     if (mods != 0) {
         _dep_parse_groups(_mf_buf, _mf_len);
         _dep_register_default_std_group();

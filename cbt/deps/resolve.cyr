@@ -132,6 +132,10 @@ fn _deps_resolve(buf, n, cdir): i64 {
     # decoys it kept finding (a comment, a quoted value, a `dev-stdlib` key) and still taking a
     # `"""` description holding `stdlib = ["math"]` for the key. CHANGELOG [6.6.20].
     var mods = _dep_declared_stdlib(buf, n);
+    if (mods < 0) {                  # 6.7.20: a mistyped value, named
+        errors = errors + 1;
+        mods = 0;
+    }
     if (mods != 0) {
         var stdlib_dir = _dep_find_stdlib_dir();
         if (stdlib_dir == 0) {
