@@ -676,15 +676,18 @@ fn _net_agnos_get_tmo(tbl, fd): i64 {
 
 # agnos: record a `secs`.`usecs` deadline for tagged socket `fd` in the syscall peer's table `tbl`
 # (0 / 0: back to the peer's 30 s default): 0, _net_agnos_sock_err's refusal for an fd that is no
-# socket, or -EINVAL (22) for a negative timeout, as the Windows arm.
+# socket, or -EINVAL (22) when `secs` or `usecs` is negative — either one, as the Windows arm
+# (_net_set_timeo) refuses: a mixed-sign pair (1, -1) must not net to a positive timeout — or
+# when secs.usecs is more microseconds than an i64 holds (~292,000 years; the product is never
+# formed, so it cannot wrap to a negative the peer refuses -1, or to a positive it would keep).
 # ⛔ 6.7.21 — WHY. Both failures were the peer's -1 (EPERM), where every other agnos net arm and
 # Linux answer -EBADF / -ENOTSOCK for the fd. CHANGELOG [6.7.21]
 fn _net_agnos_set_tmo(tbl, fd, secs, usecs): i64 {
     var e = _net_agnos_sock_err(fd);
     if (e < 0) { return e; }
-    var us = secs * 1000000 + usecs;
-    if (us < 0) { return 0 - 22; }
-    return _agnos_sock_set_tmo(tbl, fd, us);
+    if (secs < 0 || usecs < 0) { return 0 - 22; }
+    if (secs > (0x7FFFFFFFFFFFFFFF - usecs) / 1000000) { return 0 - 22; }
+    return _agnos_sock_set_tmo(tbl, fd, secs * 1000000 + usecs);
 }
 #endif
 
