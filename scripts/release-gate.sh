@@ -299,17 +299,19 @@ _rg_check_verdict "$T/check.out" "$rc" || fail "$_RG_WHY"
 # compiler that emits NOTHING (the empty output runs as an empty shell script); 6.7.20's inventory
 # found 10. scripts/stub-sweep.sh runs every registered gate in a scratch copy with every compiler
 # replaced by a logging stub — A accepts all and emits nothing, B refuses all — and is RED on a gate
-# that stays green AND called the stub (VACUOUS), naming it. It names every gate it did not measure
-# (EXCLUDED by reason, SKIPPED, TIMED OUT, NOT REACHED) and reports the compiler-free ones. It
-# never touches this tree or the install store. Started here in the BACKGROUND, so its minutes hide
-# behind step 4's remote legs; judged after them. CYRIUS_GATE_SERIAL=1 runs it here in the
-# foreground. Not under --quick, and never inside check.sh (it sweeps check.sh's own gates); its
-# self-proof is tests/gates/toolchain/stub_sweep_self_proof.sh. CHANGELOG [6.7.21]
+# that stays green AND called the stub (VACUOUS), or exits 77 after calling it (SKIPPED AFTER A
+# COMPILER CALL: a compiler that fails is a FAIL, never a SKIP), naming it. It names every gate it
+# did not measure (EXCLUDED by reason, SKIPPED, TIMED OUT, NOT REACHED) and reports the
+# compiler-free ones. It never touches this tree or the install store. Started here in the
+# BACKGROUND, so its minutes hide behind step 4's remote legs; judged after them.
+# CYRIUS_GATE_SERIAL=1 runs it here in the foreground. Not under --quick, and never inside check.sh
+# (it sweeps check.sh's own gates); its self-proof is tests/gates/toolchain/stub_sweep_self_proof.sh.
+# CHANGELOG [6.7.21]
 _RG_SWEEP_PID=""
 _rg_sweep_verdict() {  # $1 = the sweep's exit status
     sed 's/^/  /' "$T/sweep.out"
     if [ "$1" != 0 ]; then
-        fail "the stub sweep exited $1 — a gate passes on a compiler that does nothing (VACUOUS above), or the sweep could not measure (its RED / error lines above)"
+        fail "the stub sweep exited $1 — a gate passes on a compiler that does nothing (VACUOUS above), skips once it has called one (SKIPPED AFTER A COMPILER CALL above), or the sweep could not measure (its RED / error lines above)"
     fi
     echo "  OK: no gate passes on a do-nothing compiler"
 }

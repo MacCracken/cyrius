@@ -8,7 +8,7 @@
 # and fails on a gate that stays green AND called the stub. Its verdict is only as good as its
 # classification: a stub that stopped logging its calls would read every vacuous gate as
 # "compiler-free" and the step would go green over all of them. So the sweep is run here over a
-# fixture tree with one gate of every class and over a git tree with staged changes, and three
+# fixture tree with one gate of every class and over a git tree with staged changes, and four
 # mutants of the sweep must be caught.
 #
 # The fixture gates (tests/gates/fx/ of a scratch tree):
@@ -19,6 +19,9 @@
 #   good       a non-empty ELF that exits 42                                  -> caught under both (red),
 #              and GREEN on the real compiler (its premise, row P)
 #   skip       exit 77                                                        -> SKIPPED, by name
+#   skipcc     compiles, exits 77 when the output is not an ELF                -> SKIPPED AFTER A COMPILER
+#              ("the compiler under test did not build what I stage" read as      CALL under A and B (RED)
+#              a SKIP: the class 6.7.21 turned to FAIL in 27 gates)
 #   slow       sleeps past the 3 s deadline                                   -> TIMED OUT, by name; its
 #              sleep is gone afterwards
 #   store      runs scripts/install.sh                                        -> EXCLUDED with its reason,
@@ -37,6 +40,7 @@
 #   M1  the stub's call log removed from the sweep -> R1's judge FAILS (vac_rc read as compiler-free)
 #   M2  the stub's /proc ancestor walk removed      -> R1's judge FAILS (vac_envi unattributed)
 #   M3  the overlay read from `git ls-files -m`     -> R4's judge FAILS (the staged rewrite missed)
+#   M4  the skip-after-a-compiler-call arm removed  -> R1's judge FAILS (skipcc read as a plain SKIP)
 # CHANGELOG [6.7.21]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -94,6 +98,13 @@ echo "FAIL good: exit $rc, want 42"; exit 1
 EOF
 } > "$FX/tests/gates/fx/good.sh"
 printf '#!/bin/sh\necho "SKIP: skip — the fixture cannot run"\nexit 77\n' > "$FX/tests/gates/fx/skip.sh"
+{ echo "$HEAD"; cat <<'EOF'
+printf 'syscall(60, 42);\n' > "$T/p.cyr"
+"$CC" < "$T/p.cyr" > "$T/p" 2>/dev/null
+[ "$(head -c 4 "$T/p" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || { echo "SKIP: skipcc — the probe is not an ELF"; exit 77; }
+echo "PASS skipcc"; exit 0
+EOF
+} > "$FX/tests/gates/fx/skipcc.sh"
 printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 60\n' "$D/slow.pid" > "$FX/tests/gates/fx/slow.sh"
 printf '#!/bin/sh\necho ran > "%s"\nROOT=$(cd "$(dirname "$0")/../../.." && pwd)\nsh "$ROOT/scripts/install.sh"\nexit 0\n' \
     "$D/store.ran" > "$FX/tests/gates/fx/store.sh"
@@ -101,7 +112,7 @@ printf '#!/bin/sh\necho "FAIL unreached: a fixture the copy stops before any com
 printf '#!/bin/sh\nout=$(ssh -o BatchMode=yes -o ConnectTimeout=2 cass true 2>&1); rc=$?\n[ "$rc" = 0 ] && { echo "PASS remote"; exit 0; }\necho "FAIL remote: ssh exit $rc: $out"\nexit 1\n' \
     > "$FX/tests/gates/fx/remote.sh"
 chmod +x "$FX"/tests/gates/fx/*.sh
-ALL="vac_rc vac_envi scan good skip slow store unreached remote"
+ALL="vac_rc vac_envi scan good skip skipcc slow store unreached remote"
 
 # sweep <script> <out> [args...]: runs a sweep over the fixture tree; its exit status is the result.
 sweep() {
@@ -116,16 +127,19 @@ judge() {
     _w() { echo "      judge: $1"; _n=$((_n + 1)); }
     [ "$_rc" = 1 ] || _w "the sweep exited $_rc, want 1 (RED)"
     for _s in A B; do
-        grep -qx "  stub $_s: 1 caught, 2 VACUOUS, 1 compiler-free, 1 skipped, 1 timed out, 2 not reached, 0 unattributed call(s)" "$_o" \
-            || _w "stub $_s's tally is not 1 caught / 2 VACUOUS / 1 compiler-free / 1 skipped / 1 timed out / 2 not reached / 0 unattributed"
+        grep -qx "  stub $_s: 1 caught, 2 VACUOUS, 1 SKIPPED after a compiler call, 1 compiler-free, 1 skipped, 1 timed out, 2 not reached, 0 unattributed call(s)" "$_o" \
+            || _w "stub $_s's tally is not 1 caught / 2 VACUOUS / 1 SKIPPED after a compiler call / 1 compiler-free / 1 skipped / 1 timed out / 2 not reached / 0 unattributed"
         for _v in vac_rc vac_envi; do
             sed -n '/^  VACUOUS/,/^  [A-Z]/p' "$_o" | grep -q "^    $_s tests/gates/fx/$_v.sh — " || _w "$_v is not listed VACUOUS under stub $_s"
         done
+        sed -n '/^  SKIPPED AFTER A COMPILER CALL/,/^  [A-Z]/p' "$_o" | grep -q "^    $_s tests/gates/fx/skipcc.sh — [1-9][0-9]* stub call" \
+            || _w "skipcc is not listed SKIPPED AFTER A COMPILER CALL under stub $_s"
     done
+    sed -n '/^  SKIPPED —/,/^  [A-Z]/p' "$_o" | grep -q 'skipcc' && _w "skipcc (it called the stub) is listed as a plain SKIPPED"
     sed -n '/^  COMPILER-FREE/,/^  [A-Z]/p' "$_o" | grep -qx '    tests/gates/fx/scan.sh' || _w "scan is not listed COMPILER-FREE"
     sed -n '/^  COMPILER-FREE/,/^  [A-Z]/p' "$_o" | grep -q 'vac_\|good' && _w "a gate that called the stub is listed COMPILER-FREE"
     sed -n '/^  EXCLUDED/,/^  [A-Z]/p' "$_o" | grep -q '^    tests/gates/fx/store.sh — runs an install-store writer' || _w "store is not EXCLUDED with its reason"
-    sed -n '/^  SKIPPED/,/^  [A-Z]/p' "$_o" | grep -q '^    A tests/gates/fx/skip.sh — ' || _w "skip is not listed SKIPPED"
+    sed -n '/^  SKIPPED —/,/^  [A-Z]/p' "$_o" | grep -q '^    A tests/gates/fx/skip.sh — ' || _w "skip is not listed SKIPPED"
     sed -n '/^  TIMED OUT/,/^  [A-Z]/p' "$_o" | grep -q '^    A tests/gates/fx/slow.sh — killed at ' || _w "slow is not listed TIMED OUT"
     sed -n '/^  NOT REACHED/,/^  [A-Z]/p' "$_o" | grep -q '^    A tests/gates/fx/unreached.sh — exit 1' || _w "unreached is not listed NOT REACHED"
     sed -n '/^  NOT REACHED/,/^  [A-Z]/p' "$_o" | grep -q '^    B tests/gates/fx/remote.sh — exit 1; its last line: FAIL remote: ssh exit 255: stub-sweep: ssh is refused' \
@@ -139,10 +153,10 @@ rc=0; CYCC="$CC" sh "$FX/tests/gates/fx/good.sh" > "$D/p.out" 2>&1 || rc=$?
 if [ "$rc" = 0 ] && grep -qx 'PASS good' "$D/p.out"; then ok "P good.sh on $CC: PASS"
 else bad "P good.sh on $CC exited $rc: $(tail -1 "$D/p.out") — a 'caught' row would mean nothing"; fi
 
-echo "R1: the fixture sweep classifies every gate and goes RED on the two vacuous ones"
+echo "R1: the fixture sweep classifies every gate and goes RED on the two vacuous ones and the skip after a compiler call"
 rc=0; sweep "$SWEEP" "$D/r1.out" $(fxg $ALL) || rc=$?
 jn=0; judge "$D/r1.out" "$rc" > "$D/r1.judge" || jn=$?
-if [ "$jn" = 0 ]; then ok "R1 exit 1; vac_rc / vac_envi VACUOUS under A and B; scan compiler-free; good caught; skip, slow, store, unreached, remote each named"
+if [ "$jn" = 0 ]; then ok "R1 exit 1; vac_rc / vac_envi VACUOUS and skipcc SKIPPED AFTER A COMPILER CALL under A and B; scan compiler-free; good caught; skip, slow, store, unreached, remote each named"
 else bad "R1 the report is wrong in $jn way(s):"; cat "$D/r1.judge"; sed 's/^/        | /' "$D/r1.out"; fi
 if [ -f "$D/store.ran" ]; then bad "R1 the excluded store fixture RAN"; else ok "R1 the excluded store fixture never ran"; fi
 if [ -s "$D/slow.pid" ]; then
@@ -223,7 +237,7 @@ mutant() {  # $1 = tag, $2 = sed expression, $3 = what it must cost
     if [ "$_jn" -gt 0 ]; then ok "$1 caught: $(head -1 "$D/$1.judge" | sed 's/^ *judge: //') ($_jn way(s); sweep exit $_rc)"
     else bad "$1 the judge passed a sweep that $3"; fi
 }
-echo "M: three mutants of the sweep"
+echo "M: four mutants of the sweep"
 mutant M1 '/^printf .%s %s \[cwd %s\]\\n. "\${0##\*\/}"/d' "never logs a stub call (every vacuous gate reads compiler-free)"
 mutant M2 's/^    _sw_p=\$PPID$/    _sw_p=1/' "cannot attribute a call made under env -i"
 # M3: the overlay read from `git ls-files -m` (the INDEX) again — R4's report must be wrong.
@@ -237,7 +251,8 @@ if [ -s "$GT/.git/HEAD" ]; then
         else bad "M3 R4's judge passed a sweep whose copy misses a staged change"; fi
     fi
 else bad "M3 not run: R4's git fixture was not staged (R4's FAIL is above)"; fi
+mutant M4 's/^        elif \[ "\$rc" = 77 \] && \[ "\$calls" -gt 0 \]; then$/        elif false; then/' "reads a skip after a compiler call as a plain SKIP"
 
 if [ "$FAILS" -ne 0 ]; then echo "FAIL: $G: $FAILS row(s)"; exit 1; fi
-echo "PASS $G (the sweep names vacuous, compiler-free, skipped, timed-out, excluded and unreached gates; GREEN only without a vacuous one; a git tree's staged, new and deleted files reach its copy; its floor and three mutants caught)"
+echo "PASS $G (the sweep names vacuous, compiler-free, skipped, timed-out, excluded and unreached gates; GREEN only without a vacuous one; a skip after a compiler call is RED; a git tree's staged, new and deleted files reach its copy; its floor and four mutants caught)"
 exit 0

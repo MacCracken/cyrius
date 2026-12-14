@@ -16,7 +16,11 @@
 #   COMPILER-FREE  exit 0 and the stub never called  -> reported, not red (a source scanner, a
 #                  cybs-only gate): derived from the run, so no hand-kept allowlist
 #   CAUGHT         red, and the stub was called      -> the gate saw the compiler do nothing
-#   SKIPPED        exit 77 in the copy               -> named, NOT measured
+#   SKIPPED AFTER A COMPILER CALL
+#                  exit 77 and the stub was called   -> RED, by name: "the compiler under test failed
+#                  to build what I stage" is a FAIL, never a SKIP (a gate with that shape is green on
+#                  a working compiler and can never go red on a broken one)
+#   SKIPPED        exit 77, the stub never called    -> named, NOT measured (the copy's environment)
 #   TIMED OUT      killed at the deadline            -> named, not green, NOT measured
 #   NOT REACHED    red without calling the stub      -> named: the copy's environment stopped it
 #                  before any compile, so its vacuity is NOT measured
@@ -27,8 +31,9 @@
 # A stub call that cannot be attributed to a gate is RED too: a vacuous gate could then read as
 # compiler-free. Attribution is STUB_SWEEP_LOG in the stub's environment, else the first ancestor
 # process's (/proc), so a gate that runs the compiler under `env -i` is still attributed.
-# A full-registry run also has a FLOOR on the gates each stub measured (CAUGHT + VACUOUS): a copy
-# broken so that no gate reaches a compiler would otherwise read green over nothing.
+# A full-registry run also has a FLOOR on the gates each stub measured (every gate that called it:
+# CAUGHT + VACUOUS + SKIPPED AFTER A COMPILER CALL): a copy broken so that no gate reaches a
+# compiler would otherwise read green over nothing.
 #
 # SAFETY. It never runs in, and never writes, the live tree or an install store: the copy is a
 # `git clone --shared` of the tree (its `origin` removed) with the working tree's changes against
@@ -52,10 +57,12 @@
 #     --stubs LIST  which stubs run (default "A B")
 #     --jobs N      gates run at once (default: half the online CPUs, at most 8; STUB_SWEEP_JOBS)
 #     --timeout S   per-gate deadline (default 300; STUB_SWEEP_TIMEOUT)
-#     --floor N     the measured floor per stub: CAUGHT + VACUOUS (default 500 on a full-registry run,
-#                   0 when gates are named; STUB_SWEEP_FLOOR). 6.7.21's first run measured 575 / 562.
+#     --floor N     the measured floor per stub: the gates that called it (default 500 on a
+#                   full-registry run, 0 when gates are named; STUB_SWEEP_FLOOR). 6.7.21's first
+#                   run measured 575 / 562.
 #     --keep        keep the scratch dir (its path is printed)
-#   Exit: 0 green · 1 red (a vacuous gate, an unattributed call, the floor) · 2 usage / setup.
+#   Exit: 0 green · 1 red (a vacuous gate, a skip after a compiler call, an unattributed call, the
+#         floor) · 2 usage / setup.
 # CHANGELOG [6.7.21]
 set -u
 
@@ -316,9 +323,9 @@ WALL=$(( $(date +%s) - _T0 ))
 
 # ── the verdict ──────────────────────────────────────────────────────────────────────────────────
 RED=0
-: > "$W/vacuous"; : > "$W/free"; : > "$W/skipped"; : > "$W/timeout"; : > "$W/unreached"
+: > "$W/vacuous"; : > "$W/skipcc"; : > "$W/free"; : > "$W/skipped"; : > "$W/timeout"; : > "$W/unreached"
 for S in $STUBS; do
-    nC=0; nV=0; nF=0; nK=0; nT=0; nU=0
+    nC=0; nV=0; nKC=0; nF=0; nK=0; nT=0; nU=0
     while read -r s i g; do
         [ "$s" = "$S" ] || continue
         set -- $(cat "$W/$S/rc/$i" 2>/dev/null || echo "255 0")
@@ -329,6 +336,10 @@ for S in $STUBS; do
             nV=$((nV + 1)); printf '%s %s — %s stub call(s); its last line: %s\n' "$S" "$g" "$calls" "$last" >> "$W/vacuous"
         elif [ "$rc" = 0 ]; then
             nF=$((nF + 1)); printf '%s %s\n' "$S" "$g" >> "$W/free"
+        elif [ "$rc" = 77 ] && [ "$calls" -gt 0 ]; then
+            # The compiler under test was reached and the gate then said "could not run": the class
+            # 6.7.21 turned to FAIL in 27 gates. CHANGELOG [6.7.21]
+            nKC=$((nKC + 1)); printf '%s %s — %s stub call(s); its last line: %s\n' "$S" "$g" "$calls" "$last" >> "$W/skipcc"
         elif [ "$rc" = 77 ]; then
             nK=$((nK + 1)); printf '%s %s — %s\n' "$S" "$g" "$last" >> "$W/skipped"
         elif [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
@@ -340,15 +351,15 @@ for S in $STUBS; do
         fi
     done < "$W/run.lst"
     nUA=$(grep -vc '^  parent: ' "$W/$S/unattributed" || true)
-    echo "  stub $S: $nC caught, $nV VACUOUS, $nF compiler-free, $nK skipped, $nT timed out, $nU not reached, $nUA unattributed call(s)"
+    echo "  stub $S: $nC caught, $nV VACUOUS, $nKC SKIPPED after a compiler call, $nF compiler-free, $nK skipped, $nT timed out, $nU not reached, $nUA unattributed call(s)"
     if [ "$nUA" -gt 0 ]; then
         RED=1
         echo "  RED: stub $S received $nUA call(s) no gate could be named for — a vacuous gate could read as compiler-free:"
         sed 's/^/      /' "$W/$S/unattributed" | head -20
     fi
-    if [ $((nC + nV)) -lt "$FLOOR" ]; then
+    if [ $((nC + nV + nKC)) -lt "$FLOOR" ]; then
         RED=1
-        echo "  RED: stub $S measured $((nC + nV)) gate(s), under the floor of $FLOOR — the copy stopped gates before any compile"
+        echo "  RED: stub $S measured $((nC + nV + nKC)) gate(s), under the floor of $FLOOR — the copy stopped gates before any compile"
     fi
 done
 _sw_list() {  # $1 = file, $2 = heading
@@ -357,6 +368,7 @@ _sw_list() {  # $1 = file, $2 = heading
     sed 's/^/    /' "$1"
 }
 _sw_list "$W/vacuous" "  VACUOUS — green with a compiler that does nothing (RED):"
+_sw_list "$W/skipcc" "  SKIPPED AFTER A COMPILER CALL — exit 77 once the compiler under test was called; its failing is a FAIL, never a SKIP (RED):"
 # A gate is compiler-free when no stub that ran it was ever called.
 if [ -s "$W/free" ]; then
     _ns=$(echo $STUBS | wc -w)
@@ -367,13 +379,14 @@ if [ -s "$W/free" ]; then
     _sw_list "$W/free.some" "  PARTLY COMPILER-FREE — green without a compiler call under one stub only (its other stub's row above says what it did):"
 fi
 _sw_list "$W/excluded" "  EXCLUDED — cannot run in a scratch copy (NOT measured):"
-_sw_list "$W/skipped" "  SKIPPED — exit 77 in the copy (NOT measured):"
+_sw_list "$W/skipped" "  SKIPPED — exit 77 in the copy, no compiler called (NOT measured):"
 _sw_list "$W/timeout" "  TIMED OUT — not green (NOT measured):"
 _sw_list "$W/unreached" "  NOT REACHED — red before any compile in the copy (NOT measured):"
 [ -s "$W/vacuous" ] && RED=1
+[ -s "$W/skipcc" ] && RED=1
 echo "stub-sweep: ${WALL}s wall"
 if [ "$RED" = 1 ]; then
-    echo "stub-sweep: RED — fix each VACUOUS gate with a premise row (a non-empty output that runs to a sentinel exit or a compared marker)"
+    echo "stub-sweep: RED — fix each VACUOUS gate with a premise row (a non-empty output that runs to a sentinel exit or a compared marker); a gate SKIPPED AFTER A COMPILER CALL fails instead (exit 1 naming what did not build)"
     exit 1
 fi
 echo "stub-sweep: GREEN — no gate passes on a do-nothing compiler (stubs $STUBS)"
