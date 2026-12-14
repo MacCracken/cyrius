@@ -310,30 +310,42 @@ fn _gdep_name_at(S, k, noff): i64 {
 # and no binary is emitted.
 var _vcv_last_vi = 0 - 1;   # v6.6.4: dedup key — (var, source line) of the last report
 var _vcv_last_line = 0 - 1;
+# ⛔ 6.7.21 — the refusal names the global's own token (`_gref_ti`), as the `#deprecated` warning beside it does: it
+# read the cursor, which a resolution has moved past the name — `return pg + 1;` was reported at the `+`, `var q: P =
+# G;` at the `=`, `G.o` at the `.`. CHANGELOG [6.7.21]
 fn _vis_check_var(S, vi, noff): i64 {
     _gdep_check(S, vi, noff);   # 6.7.20: a `#deprecated` global, at every reference this check sees
     var owner = GVFI(S, vi);
     if (owner == 0) { return 0; }          # public, a local, or unrecorded
-    var here = FM_FILEID(S, GTLINE(S, GTI(S))) + 1;
+    var ti = _gref_ti(S, noff);
+    var here = FM_FILEID(S, GTLINE(S, ti)) + 1;
     if (here == 0) { return 0; }
     if (here == owner) { return 0; }       # same file — allowed
     # v6.6.4: a struct-field access (`_gs.a`) resolves its base TWICE — once on the
     # lookahead, once on the resolve — and reported the same violation at two columns.
     # One report per (var, line): the gate's "exactly once" contract, and a reader
     # gets one line per offending line of code.
-    var _vcv_line = GTLINE(S, GTI(S));
+    var _vcv_line = GTLINE(S, ti);
     if (vi == _vcv_last_vi) { if (_vcv_line == _vcv_last_line) { return 1; } }
     _vcv_last_vi = vi;
     _vcv_last_line = _vcv_line;
-    if (_derr_seen(GTI(S), "_vis_check_var", vi, 0) == 1) { return 1; }   # 6.7.15: once per site (an instance)
+    if (_derr_seen(ti, "_vis_check_var", vi, 0) == 1) { return 1; }   # 6.7.15: once per site (an instance)
     _ew("error:", 6);
-    _err_head(S);
+    _err_head_at(S, ti);
     _ew(": '", 3);
     PRSTR(S + 0xEC00000 + noff);
     _ew("' is private to its file\n", 25);
-    _err_excerpt(S);   # 6.7.21: the source line and caret, as every error has
+    _err_excerpt_at(S, ti);   # 6.7.21: the source line and caret, as every error has
     _had_error = 1;
     return 1;
+}
+# The token a global's reference names: the one a write names (FINDVAR_AT), else the name nearest the cursor
+# (`_gdep_near`), else the cursor. CHANGELOG [6.7.21]
+fn _gref_ti(S, noff): i64 {
+    if (_gdep_ti >= 0) { return _gdep_ti; }
+    var ti = _gdep_near(S, noff);
+    if (ti < 0) { return GTI(S); }
+    return ti;
 }
 
 # v6.2.11: constant-collision guardrail (issue 2026-06-14). cyrius has a FLAT
