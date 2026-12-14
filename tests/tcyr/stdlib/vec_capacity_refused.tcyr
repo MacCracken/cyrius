@@ -1,0 +1,110 @@
+# vec_capacity_refused.tcyr — 6.7.21 (a6): a vec or map one element past its size cap is refused.
+#
+# WHY. vec_push_a returned -1 when its Allocator refused the growth but ENDED THE PROCESS one
+# element past VEC_CAP_MAX ("vec: capacity overflow"), and bayan's JSON parser pushes every array
+# element through vec_push_a — so a peer's document with an array of 2^28 + 1 elements ended the
+# reader (pramana, bodh). The map's identical cap (MAP_CAP_MAX) ended the process the same way from
+# map_set_a / map_u64_set_a. 6.7.21's agent default a6: the allocator-taking forms return -1 there
+# with the container unchanged; the plain vec_push / map_set / map_u64_set keep their exit (pinned
+# by tests/gates/memory/capacity_cap_exits.sh). A vec grows to exactly VEC_CAP_MAX from any
+# capacity (the doubling is held at the cap). (issues/2026-11-11-vec-keeps-outgrown-buffer-and-
+# aborts.md, pramana's and bodh's sections; CHANGELOG [6.7.21])
+#
+# Rows: VEC_CAP_MAX = 64 — 64 pushes served, the 65th vec_push_a -1 with len / cap / buffer /
+# values unchanged and no allocation asked; vec_reserve_a and vec_with_capacity refuse past it;
+# VEC_CAP_MAX = 100 — 16, 32, 64, then 100 (held at the cap), the 101st refused; MAP_CAP_MAX = 16
+# — 12 keys fit, the 13th map_set_a / map_u64_set_a / map_set_a on a Str map is -1 with the map
+# unchanged, an overwrite still succeeds.
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/hashmap.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+var cap0 = VEC_CAP_MAX;
+
+test_group("VEC_CAP_MAX = 64: the 65th vec_push_a is -1, the vec unchanged");
+VEC_CAP_MAX = 64;
+var t = test_allocator();
+var v = vec_new_a(t);
+var i = 0;
+var rcs = 0;
+while (i < 64) { rcs = rcs + vec_push_a(t, v, i * 5); i = i + 1; }
+assert_eq(rcs, 0, "64 pushes served");
+assert_eq(vec_cap(v), 64, "cap 64");
+var d0 = load64(v);
+var asked = test_allocator_alloc_count(t);
+assert_eq(vec_push_a(t, v, 999), 0 - 1, "the 65th -> -1 (it ended the process)");
+assert_eq(test_allocator_alloc_count(t), asked, "no allocation was asked for");
+assert_eq(vec_len(v), 64, "len 64");
+assert_eq(vec_cap(v), 64, "cap 64");
+assert_eq(load64(v), d0, "the buffer unchanged");
+assert_eq(vec_get(v, 0) + vec_get(v, 63), 315, "the values unchanged");
+assert_eq(vec_push_a(default_alloc(), v, 999), 0 - 1, "through default_alloc() too");
+assert_eq(vec_reserve_a(t, v, 1), 0 - 1, "vec_reserve_a(v, 1) at the cap -> -1");
+var w = vec_with_capacity(64);
+assert_neq(w, 0, "vec_with_capacity(64) at the cap is made");
+i = 0;
+while (i < 64) { vec_push(w, i); i = i + 1; }
+assert_eq(vec_push_a(default_alloc(), w, 64), 0 - 1, "its 65th -> -1");
+assert_eq(vec_with_capacity(65), 0, "vec_with_capacity(65) -> 0");
+
+test_group("VEC_CAP_MAX = 100: the doubling is held at the cap");
+VEC_CAP_MAX = 100;
+var x = vec_new();
+i = 0;
+while (i < 100) { vec_push(x, i); i = i + 1; }
+assert_eq(vec_cap(x), 100, "16, 32, 64, then 100 (64 doubled is held at the cap)");
+assert_eq(vec_len(x), 100, "100 elements, the cap");
+assert_eq(vec_push_a(default_alloc(), x, 100), 0 - 1, "the 101st -> -1");
+assert_eq(vec_len(x), 100, "len 100");
+VEC_CAP_MAX = cap0;
+assert_eq(vec_push_a(default_alloc(), x, 100), 0, "the cap restored: the 101st grows");
+assert_eq(vec_cap(x), 200, "to 200");
+
+test_group("MAP_CAP_MAX = 16: the insert that needs a 32-slot table is -1");
+var mcap0 = MAP_CAP_MAX;
+MAP_CAP_MAX = 16;
+var m = map_new_a(default_alloc());
+var keys: i64[13];
+i = 0;
+while (i < 13) { store64(&keys + i * 8, str_cstr(str_from_int(1000 + i))); i = i + 1; }
+rcs = 0;
+i = 0;
+while (i < 12) { rcs = rcs + map_set_a(default_alloc(), m, load64(&keys + i * 8), i); i = i + 1; }
+assert_eq(rcs, 0, "12 keys fit a 16-slot table");
+var e0 = map_entries(m);
+assert_eq(map_set_a(default_alloc(), m, load64(&keys + 96), 12), 0 - 1, "the 13th -> -1 (it ended the process)");
+assert_eq(map_count(m), 12, "count 12");
+assert_eq(map_cap(m), 16, "cap 16");
+assert_eq(map_entries(m), e0, "the table unchanged");
+assert_eq(map_has(m, load64(&keys + 96)), 0, "the 13th key is absent");
+assert_eq(map_get(m, load64(&keys + 88)), 11, "the 12th key still answers");
+assert_eq(map_set_a(default_alloc(), m, load64(&keys), 77), 0, "an overwrite still succeeds");
+assert_eq(map_get(m, load64(&keys)), 77, "with its value");
+
+test_group("MAP_CAP_MAX = 16: a u64 map and a Str map the same");
+var mu = map_u64_new_a(default_alloc());
+rcs = 0;
+i = 1;
+while (i <= 12) { rcs = rcs + map_u64_set_a(default_alloc(), mu, i * 1000, i); i = i + 1; }
+assert_eq(rcs, 0, "u64: 12 keys fit");
+assert_eq(map_u64_set_a(default_alloc(), mu, 13000, 13), 0 - 1, "u64: the 13th -> -1");
+assert_eq(map_u64_size(mu), 12, "u64: size 12");
+assert_eq(map_u64_get(mu, 12000), 12, "u64: the 12th still answers");
+assert_eq(map_u64_has(mu, 13000), 0, "u64: the 13th is absent");
+var ms = map_new_str_a(default_alloc());
+rcs = 0;
+i = 0;
+while (i < 12) { rcs = rcs + map_set_a(default_alloc(), ms, str_from_int(i), i); i = i + 1; }
+assert_eq(rcs, 0, "Str: 12 keys fit");
+assert_eq(map_set_a(default_alloc(), ms, str_from_int(12), 12), 0 - 1, "Str: the 13th -> -1");
+assert_eq(map_count(ms), 12, "Str: count 12");
+MAP_CAP_MAX = mcap0;
+assert_eq(map_set_a(default_alloc(), ms, str_from_int(12), 12), 0, "the cap restored: the 13th doubles the table");
+assert_eq(map_cap(ms), 32, "to 32");
+
+var r = assert_summary();
