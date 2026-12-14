@@ -411,7 +411,8 @@ _g8() {
     cat "$T/src8.bin" > "$d/_src8.fifo" 2>/dev/null &
     wp=$!
     ( cd "$d" && { timeout 60 "$@" 2> err; echo $? > rc; } | { sleep 1; cat > got.bin; } )
-    kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+    kill "$wp" 2>/dev/null || true                   # the writer may have finished already
+    wait "$wp" 2>/dev/null || true
     l=$(tr -d '\r' < "$d/err" 2>/dev/null | grep -m1 '^fill' || true)
     fv=$(printf '%s\n' "$l" | sed -n 's/^fill \([0-9][0-9]*\) relayed \(-*[0-9][0-9]*\)$/\1/p')
     nv=$(printf '%s\n' "$l" | sed -n 's/^fill \([0-9][0-9]*\) relayed \(-*[0-9][0-9]*\)$/\2/p')
