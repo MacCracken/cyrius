@@ -139,6 +139,12 @@ into `fn P_add(a: P, b: f64)`) warn the same way, and still pass `0x3` (through 
 Write `1.0`, or `f64_from(n)` for a runtime integer. `0` is exempt (its bits are 0.0), and
 so is a hex bit pattern at or above 2^52 (`0x3FF0000000000000` is 1.0 on purpose); a runtime
 untyped value (`var x: f64 = load64(p);`) is the legal boxed-float idiom and is not judged.
+An `f32` slot reads only the low 32 bits, so it judges binary32's own patterns (6.7.21): an
+infinity or NaN pattern (`0x7F800000`, `0x7FC00000`, `0xFF800000` — no float literal spells
+one; `lib/math.cyr`'s `F32_NAN` is written so) is exempt, and every other nonzero integer
+constant warns, one at or above 2^52 included — `var x: f32 = 0x3FF0000000000000;` stores bits
+that read 0.0, and through 6.7.20 it was silent there, in every slot above and in an `f32[N]`
+list element. A finite f32 pattern in hex (`0x3F800000`) still warns: write `1.0`.
 
 **An f64 value initializing an `f32` rounds to f32 (6.7.6).** `var x: f32 = 1.5;` — a local, a
 global (before or after the first top-level statement) or a `for` init — stores 1.5 rounded to the

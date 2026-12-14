@@ -587,7 +587,7 @@ fn _gai_val(S, ti, k, eb): i64 {
     if (kk == 2) { _gai_ok = 0; return 0; }
     if (_gai_isbool == 1) { if (kk != 3) { _gai_ok = 3; return 0; } }
     if (k >= 4) {
-        if (kk != 1) { _gai_ifs(S, ti, e); }
+        if (kk != 1) { _gai_ifs(S, ti, e, k - 3); }
         if (k == 5) { if (kk == 1) { return _gai_f32(v); } return v & 0xFFFFFFFF; }
         return v;
     }
@@ -624,9 +624,10 @@ fn _gai_flit(S, ti): i64 {
     if (neg == 1) { bits = bits ^ (1 << 63); }
     return bits;
 }
-# An integer in an f64 / f32 element: the warning `var G: f64 = 2;` gives (_IFS_SPAN's shapes).
-fn _gai_ifs(S, ti, e): i64 {
-    if (_IFS_SPAN(S, ti, e) == 0) { return 0; }
+# An integer in an f64 / f32 element: the warning `var G: f64 = 2;` gives (_IFS_SPAN's shapes);
+# `fk` the element's float kind (1 f64, 2 f32: _gai_val's k 4 / 5).
+fn _gai_ifs(S, ti, e, fk): i64 {
+    if (_IFS_SPAN(S, ti, e, fk) == 0) { return 0; }
     var sv = GTI(S);
     STI(S, ti);
     _FLT_TYPE_WARN(S, 4);

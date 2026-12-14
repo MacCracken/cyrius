@@ -73,16 +73,31 @@ fn _ic_val_ok(v): i64 {
     if (v >= 0x10000000000000) { return 0; }
     return 1;
 }
-fn _IFS_SPAN(S, ti, end): i64 {
+# 6.7.21 — the judgement for an f32 slot (k = 2), which reads only the LOW 32 bits: a binary32
+# infinity or NaN pattern (exponent all ones, below 2^32: 0x7FC00000, 0xFF800000) is exempt, as no
+# float literal spells one (lib/math.cyr's F32_NAN); every other nonzero constant warns, one at or
+# above 2^52 included — the f64 exemption took 0x3FF0000000000000 for a pattern, and an f32 slot
+# holding it reads 0.0, silently. CHANGELOG [6.7.21]
+fn _ic_val_k(v, k): i64 {
+    if (k != 2) { return _ic_val_ok(v); }
+    if (v == 0) { return 0; }
+    if (v > 0) {
+        if (v <= 0xFFFFFFFF) {
+            if ((v & 0x7F800000) == 0x7F800000) { return 0; }
+        }
+    }
+    return 1;
+}
+fn _IFS_SPAN(S, ti, end, k): i64 {
     var n = end - ti;
     if (n == 2) {
         if (TOKTYP(S, ti) != 7) { return 0; }
         if (TOKTYP(S, ti + 1) != 1) { return 0; }
-        return _ic_val_ok(TOKVAL(S, ti + 1));
+        return _ic_val_k(0 - TOKVAL(S, ti + 1), k);
     }
     if (n != 1) { return 0; }
     var t = TOKTYP(S, ti);
-    if (t == 1) { return _ic_val_ok(TOKVAL(S, ti)); }
+    if (t == 1) { return _ic_val_k(TOKVAL(S, ti), k); }
     if (t != 2) { return 0; }
     if (GINFN(S) == 1) { if (FINDLOCAL(S, TOKVAL(S, ti)) >= 0) { return 0; } }
     # _findvar_core, not FINDVAR: a warning heuristic must not raise FINDVAR's `private`
@@ -90,12 +105,12 @@ fn _IFS_SPAN(S, ti, end): i64 {
     var vi = _findvar_core(S, TOKVAL(S, ti));
     if (vi < 0) { return 0; }
     if (GVECP(S, vi) != 1) { return 0; }
-    return _ic_val_ok(L64(_vecv_base + vi * 8));
+    return _ic_val_k(L64(_vecv_base + vi * 8), k);
 }
 fn _IFS_CHECK(S, k, ti): i64 {
     if (k == 0) { return 0; }
     if (ti < 0) { return 0; }
-    if (_IFS_SPAN(S, ti, GTI(S)) == 1) { _FLT_TYPE_WARN(S, 4); }
+    if (_IFS_SPAN(S, ti, GTI(S), k) == 1) { _FLT_TYPE_WARN(S, 4); }
     return 0;
 }
 # A slot type (F64_TYID / F32_TYID / anything) as a float kind for _IFS_CHECK.
