@@ -4247,7 +4247,7 @@ fn EMOVEFILEEX_PE(S): i64 {
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
 
     _pe_path_frame(S, _PE_PATH_FRAME2);
-    EB(S, 0x4C); EB(S, 0x89); EB(S, 0x5C); EB(S, 0x24); EB(S, 0x48); # mov [rsp+0x48], r11 (new; the API calls clobber r11)
+    EB(S, 0x4C); EB(S, 0x89); EB(S, 0x5C); EB(S, 0x24); EB(S, 0x48); # mov [rsp+0x48], r11 (new; calls clobber r11)
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0xD6);              # mov rsi, r10 (old)
     _pe_widen_path(S, 0x80, 0x10080, 0x58);
     EB(S, 0x48); EB(S, 0x89); EB(S, 0x7C); EB(S, 0x24); EB(S, 0x40); # mov [rsp+0x40], rdi (old wide, or 0)
@@ -4313,7 +4313,7 @@ fn ERENAMEH_PE(S): i64 {
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
 
     _pe_path_frame(S, _PE_PATH_FRAME2);
-    EB(S, 0x4C); EB(S, 0x89); EB(S, 0x5C); EB(S, 0x24); EB(S, 0x48); # mov [rsp+0x48], r11 (new; the API calls clobber r11)
+    EB(S, 0x4C); EB(S, 0x89); EB(S, 0x5C); EB(S, 0x24); EB(S, 0x48); # mov [rsp+0x48], r11 (new; calls clobber r11)
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0xD6);              # mov rsi, r10 (old)
     _pe_widen_path(S, 0x80, 0x10080, 0x58);
     EB(S, 0x48); EB(S, 0x89); EB(S, 0x7C); EB(S, 0x24); EB(S, 0x40); # mov [rsp+0x40], rdi (old wide, or 0)
@@ -4773,7 +4773,7 @@ fn EOPEN_PE(S): i64 {
     EB(S, 0x44); EB(S, 0x89); EB(S, 0xCA);                           # mov edx, r9d (dwDesiredAccess — 6.6.6, was a hardcoded 0xC0000000)
     EB(S, 0x4C); EB(S, 0x8B); EB(S, 0x44); EB(S, 0x24); EB(S, 0x38); # mov r8, [rsp+0x38]
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0x44); EB(S, 0x24); EB(S, 0x28); # mov [rsp+0x28], r8 (dwFlagsAndAttributes — 6.6.9, was a fixed 0x80)
-    EB(S, 0x41); EB(S, 0xB8); EB(S, 0x07); EB(S, 0x00); EB(S, 0x00); EB(S, 0x00); # mov r8d, 7 (FILE_SHARE_READ|WRITE|DELETE: 6.7.21's a12)
+    EB(S, 0x41); EB(S, 0xB8); EB(S, 0x07); EB(S, 0x00); EB(S, 0x00); EB(S, 0x00); # mov r8d, 7 (share R | W | DELETE)
     EB(S, 0x4D); EB(S, 0x31); EB(S, 0xC9);                           # xor r9, r9
     EB(S, 0x4C); EB(S, 0x8B); EB(S, 0x54); EB(S, 0x24); EB(S, 0x48); # mov r10, [rsp+0x48]
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0x54); EB(S, 0x24); EB(S, 0x20); # mov [rsp+0x20], r10 (dwCreationDisposition)
