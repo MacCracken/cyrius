@@ -6133,6 +6133,9 @@ vani::vani_xrun_count/1
 vani::vani_xrun_inc/1
 vec::vec_cap/1
 vec::vec_find/2
+vec::vec_free_a/2
+vec::vec_from_buf/3
+vec::vec_from_buf_a/4
 vec::vec_get/2
 vec::vec_len/1
 vec::vec_new/0
@@ -6141,10 +6144,16 @@ vec::vec_pop/1
 vec::vec_push/2
 vec::vec_push_a/3
 vec::vec_remove/2
+vec::vec_reserve_a/3
 vec::vec_select_nth/3
 vec::vec_set/3
 vec::vec_sort_by/2
 vec::vec_truncate/2
+vec::vec_try_get/3
+vec::vec_try_select_nth/4
+vec::vec_try_set/3
+vec::vec_with_capacity/1
+vec::vec_with_capacity_a/2
 ws::ws_close/1
 ws::ws_connect/3
 ws::ws_fd/1

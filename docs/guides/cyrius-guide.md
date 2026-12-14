@@ -9647,6 +9647,8 @@ include "lib/alloc.cyr"   # alloc_init, alloc, alloc_reset, alloc_used (bump all
                           # + allocation scopes (alloc_push / alloc_pop: route alloc() to an Allocator, 6.7.19)
 include "lib/str.cyr"     # Str type: str_from, str_len, str_eq, str_cat, str_sub, str_print
 include "lib/vec.cyr"     # Dynamic array: vec_new, vec_push, vec_pop, vec_get, vec_set, vec_len
+                          # + presizing: vec_with_capacity(_a), vec_reserve_a, vec_from_buf(_a) (6.7.21)
+                          # + checked access: vec_try_get / vec_try_set / vec_try_select_nth; vec_free_a (6.7.21)
 include "lib/io.cyr"      # File I/O: file_open, file_read, file_write, file_close, file_read_all
                           # + the portable x* wrapper set (see below)
 include "lib/fmt.cyr"     # Formatting: fmt_int, fmt_hex, fmt_hex0x, fmt_bool, fmt_byte
@@ -9848,6 +9850,13 @@ so a write through the old pointer is not a poison report. `fl_allocator()` (`li
 6.7.21) is the freeing one: its `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block,
 so — as over any freeing Allocator of your own — never use the old pointer after a moving
 realloc.
+
+A `Vec` grows by the same rule (6.7.21): on the bump heap through `realloc_via` (a vec pushed
+with nothing allocated in between keeps its final buffer only — it kept twice that), through any
+other Allocator by `alloc_via` + copy + `free_via` of the outgrown buffer (skipped when
+`alloc_via` hands back the buffer the vec already holds). So every buffer of a vec grown through a
+freeing Allocator (`fl_allocator()`, `poison_allocator()`, your own) must come from that
+Allocator, and a pointer to its old data (`vec_as_slice`'s snapshot included) dies at the growth.
 
 ### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
 

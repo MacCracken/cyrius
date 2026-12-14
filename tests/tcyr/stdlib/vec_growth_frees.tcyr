@@ -1,0 +1,180 @@
+# vec_growth_frees.tcyr — 6.7.21: a growing vec gives back the buffer it outgrows.
+#
+# WHY. vec_push_a doubled into a fresh alloc_via block, copied, and never called free_via: through
+# an Allocator that frees (pravash's freelist column, fl_allocator()) every outgrown buffer stayed
+# allocated, about 2n slots of dead buffers for n elements, and on the default bump allocator a
+# vec pushed to n words kept twice its final capacity. The growth rule now: the bump allocator
+# (default_alloc(), bump_allocator()) grows through realloc_via, which extends the heap's top block
+# where it stands; any other Allocator gets alloc_via + copy + free_via of the outgrown buffer,
+# both skipped when alloc_via hands back the buffer the vec holds (svara's adopting Allocator).
+# (issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md; CHANGELOG [6.7.21])
+#
+# Rows: the filed repro's counting Allocator over the freelist sees 10 allocs and 8 frees (0 frees
+# before); fl_allocator() puts the outgrown 128-byte buffer back on its class list and hands it
+# out next; an Allocator returning the same pointer gets no free and no copy; test_allocator()
+# sees exactly one request per growth (its counts are unchanged); 100k vec_push on the default
+# allocator keeps <= 1.1x its final buffer (2.0x before) and the buffer never moved; a vec that is
+# not the heap's top block moves with its values; an arena-backed vec grows with its values.
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/vec.cyr"
+include "lib/freelist.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# ---- the filed repro's Allocator: fl_alloc / fl_free, counting ----
+# cx: fl_alloc answers 0 by design (cxvm maps no guest memory for it; lib/freelist.cyr _fl_mmap),
+# so there the same counting Allocator draws from alloc() and frees nothing: the counts are the
+# vec's own calls either way.
+var g_allocs = 0;
+var g_frees = 0;
+var g_last_free = 0;
+
+fn raw_alloc(size): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return alloc(size);
+    #endif
+    return fl_alloc(size);
+}
+
+fn raw_free(ptr): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    return fl_free(ptr);
+}
+
+fn fl_va_alloc(state, size): i64 {
+    g_allocs = g_allocs + 1;
+    return raw_alloc(size);
+}
+
+fn fl_va_realloc(state, old_ptr, old_size, new_size): i64 {
+    var p = raw_alloc(new_size);
+    if (p != 0 && old_ptr != 0) { memcpy(p, old_ptr, old_size); raw_free(old_ptr); }
+    return p;
+}
+
+fn fl_va_free(state, ptr): i64 {
+    g_frees = g_frees + 1;
+    g_last_free = ptr;
+    return raw_free(ptr);
+}
+
+fn fl_va_reset(state): i64 { return 0; }
+
+test_group("the filed repro: 4,096 pushes through a counting freelist Allocator");
+var ca = allocator_new(&fl_va_alloc, &fl_va_realloc, &fl_va_free, &fl_va_reset, 0);
+var v = vec_new_a(ca);
+var i = 0;
+var rcs = 0;
+while (i < 4096) { rcs = rcs + vec_push_a(ca, v, i * 3); i = i + 1; }
+assert_eq(rcs, 0, "every push returned 0");
+assert_eq(g_allocs, 10, "allocs: header, first buffer, then one per growth step (8)");
+assert_eq(g_frees, 8, "frees: every outgrown buffer (0 before 6.7.21)");
+assert_eq(vec_len(v), 4096, "len 4096");
+assert_eq(vec_cap(v), 4096, "cap 4096");
+var bad = 0;
+i = 0;
+while (i < 4096) { if (vec_get(v, i) != i * 3) { bad = bad + 1; } i = i + 1; }
+assert_eq(bad, 0, "the 4,096 values survived 8 moves");
+
+#ifdef CYRIUS_TARGET_CX
+assert_eq(fl_alloc(64), 0, "premise (cx): fl_alloc answers 0, so the fl_allocator() rows do not apply");
+#endif
+#ifndef CYRIUS_TARGET_CX
+test_group("fl_allocator(): the outgrown buffer goes back on its class list");
+var fa = fl_allocator();
+var w = vec_new_a(fa);
+i = 0;
+while (i < 16) { vec_push_a(fa, w, i); i = i + 1; }
+var old16 = load64(w);
+var listed = fl_class_free_count(128);
+assert_eq(vec_push_a(fa, w, 16), 0, "push 17 grows (16 -> 32 slots)");
+assert_neq(load64(w), old16, "the vec moved to a 256-byte block");
+assert_eq(fl_class_free_count(128), listed + 1, "the 128-byte buffer it left is on its class list");
+assert_eq(fl_alloc(128), old16, "and fl_alloc(128) hands that block out next");
+assert_eq(vec_get(w, 0) + vec_get(w, 15) + vec_get(w, 16), 31, "the values moved with it");
+#endif
+
+# ---- svara's adopting Allocator: answers every data-sized request with the caller's buffer ----
+var g_buf = 0;
+var g_bytes = 0;
+var g_room_frees = 0;
+
+fn room_alloc(state, size): i64 {
+    if (size >= 64 && size <= g_bytes) { return g_buf; }
+    return alloc(size);
+}
+
+fn room_realloc(state, old_ptr, old_size, new_size): i64 {
+    if (old_ptr == g_buf && new_size <= g_bytes) { return old_ptr; }
+    var p = alloc(new_size);
+    if (p != 0) { memcpy(p, old_ptr, old_size); }
+    return p;
+}
+
+fn room_free(state, ptr): i64 {
+    g_room_frees = g_room_frees + 1;
+    return 0;
+}
+
+fn room_reset(state): i64 { return 0; }
+
+test_group("an Allocator handing back the same buffer: no free, no copy");
+g_bytes = 512 * 8;
+g_buf = alloc(g_bytes);
+i = 0;
+while (i < 300) { store64(g_buf + i * 8, 1000 + i); i = i + 1; }
+var ra = allocator_new(&room_alloc, &room_realloc, &room_free, &room_reset, 0);
+var x = vec_new_a(ra);
+assert_eq(load64(x), g_buf, "the first buffer is the caller's");
+i = 0;
+while (i < 300) { vec_push_a(ra, x, load64(g_buf + i * 8)); i = i + 1; }
+assert_eq(load64(x), g_buf, "after 5 growths the data is still the caller's buffer");
+assert_eq(vec_cap(x), 512, "cap 512");
+assert_eq(g_room_frees, 0, "the live buffer was never freed");
+assert_eq(vec_get(x, 0) + vec_get(x, 299), 1000 + 1299, "the values are the buffer's own");
+
+test_group("test_allocator(): one request per growth, as before");
+var t = test_allocator();
+var y = vec_new_a(t);
+assert_eq(test_allocator_alloc_count(t), 2, "vec_new_a: header + buffer");
+i = 0;
+while (i < 33) { vec_push_a(t, y, i); i = i + 1; }
+assert_eq(test_allocator_alloc_count(t), 4, "33 pushes: two growths, one request each");
+assert_eq(vec_get(y, 32), 32, "the 33rd value");
+
+test_group("the default allocator: 100k pushes keep their final buffer only");
+var u0 = alloc_used();
+var z = vec_new();
+var z0 = load64(z);
+i = 0;
+while (i < 100000) { vec_push(z, i); i = i + 1; }
+var kept = alloc_used() - u0;
+assert_eq(vec_cap(z), 131072, "cap 131,072");
+assert_eq(load64(z), z0, "the buffer grew where it stood (the heap's top block)");
+assert(kept <= vec_cap(z) * 8 * 11 / 10 + 24, "kept <= 1.1x the final buffer + header (2.0x before)");
+assert_eq(kept, vec_cap(z) * 8 + 24, "kept is exactly the final buffer + the 24-byte header");
+assert_eq(vec_get(z, 99999), 99999, "the last value");
+
+test_group("a vec that is not the top block moves, values and all");
+var m = vec_new();
+i = 0;
+while (i < 16) { vec_push(m, i + 7); i = i + 1; }
+var m0 = load64(m);
+var blocker = alloc(64);
+vec_push(m, 23);
+assert_neq(load64(m), m0, "an allocation above it: the growth copies");
+assert_eq(vec_get(m, 0) + vec_get(m, 15) + vec_get(m, 16), 7 + 22 + 23, "the values moved");
+
+test_group("an arena-backed vec grows with its values");
+var ar = arena_allocator(65536);
+var q = vec_new_a(ar);
+i = 0;
+while (i < 1000) { vec_push_a(ar, q, i * i); i = i + 1; }
+assert_eq(vec_len(q), 1000, "len 1000");
+assert_eq(vec_get(q, 999), 999 * 999, "the last value");
+
+var r = assert_summary();
