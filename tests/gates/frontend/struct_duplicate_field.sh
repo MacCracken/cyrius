@@ -9,7 +9,7 @@
 # printed 5 then 0, its pairs form 5 then 5). The layout is unchanged and a name reaches the FIRST field (a1) — the
 # derive half (both decoders, the writer, the accessors) is tests/tcyr/derive/derive_duplicate_field.tcyr, the API
 # surface's mirror tests/gates/toolchain/api_surface_derive_matches_emitter.sh axis 8.
-# (issues/2026-12-11-struct-duplicate-field-name-compiles.md)
+# (issues/archived/2026-12-11-struct-duplicate-field-name-compiles.md)
 #
 # Axis 1 (the compiler forks, built from THIS tree's src/: x86_64, the aarch64 cross, the Windows PE cross, cx — the
 #   messages, rc and exit codes): S1/S2 struct default / --strict (the exact line, both positions; `d.x` at offset 0,

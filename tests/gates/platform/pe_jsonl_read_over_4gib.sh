@@ -5,7 +5,7 @@
 # 32-bit (DWORD) count, so a file of 2^32 + 16 bytes asked for (2^32 + 16) mod 2^32 = 16 bytes, then
 # for 0 — read as the end of the file — and answered 16 bytes split into 2 lines. Measured before the
 # refold (patra 1.17.1), on cass and under wine alike: line 1 8 bytes, not 2^32 + 8.
-# issues/2026-12-11-fold-io-loops-pass-one-request-over-int-max.md.
+# issues/archived/2026-12-11-fold-io-loops-pass-one-request-over-int-max.md.
 #
 # THE FIX. patra 1.17.2's _pt_rw_chunk: each read asks for at most 1 GiB (the shape of cyrius's own
 # _io_rw_chunk), refolded byte-identical by 6.7.20.

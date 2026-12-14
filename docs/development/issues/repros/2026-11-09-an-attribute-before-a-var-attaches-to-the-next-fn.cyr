@@ -13,7 +13,7 @@
 # each attribute (or, under proposals/2026-11-09-deprecated-constants.md, warns at the read of
 # OLD_V and nowhere else).
 #
-# Filed with docs/development/issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md.
+# Filed with docs/development/issues/archived/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md.
 # Found by taar 0.9.1, deprecating its renamed constants (taar ADR 0002).
 
 #deprecated("use NEW_V")

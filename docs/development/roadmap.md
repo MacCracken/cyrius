@@ -14,7 +14,7 @@ unpinned watching list is [roadmap-future.md](roadmap-future.md), volatile state
 
 ## Where we are
 
-**Current head: v6.7.20** (2026-12-13) — repair release 1 after the 6.7.18 audit: the two proposals (string literals joined by `+`, `memmove`), the 25 High / top-Medium issues, the refold of all twelve folds (sandhi 1.14.8 released mid-release), four integration waves for what the lanes and the docs passes met; CYRIUS-2026-0051 – 0054 (four filed issues judged vulnerabilities) · cycc **2,963,840 B** · `cycc-native-aarch64` **3,230,264 B** · **745** `.tcyr`, **426** in `crossos/` · **107** `lib/*.cyr` · **607** shell gates under `tests/gates/<bucket>/` · api-surface **6,582** · **111** open issues (7 placed at 6.7.20, 97 unplaced) · **7** open proposals · next ledger id **CYRIUS-2026-0055**
+**Current head: v6.7.20** (2026-12-13) — repair release 2: the two proposals (`#deprecated` on a `var` / `const`, `path_which`), 36 issues, the refactor and speed pass over `src/` and `cbt/` (cycc −27.7 %, self_compile 2.35x faster on the same box), the refold (sakshi 2.7.1, sigil 3.14.6, patra 1.17.2, sandhi 1.14.9, niyama 1.2.2, yantra 1.3.1, and bayan 1.11.4 — tagged after this release); 21 lanes over four waves; CYRIUS-2026-0055 – 0056 · cycc **2,141,968 B** · `cycc-native-aarch64` **2,452,672 B** · **780** `.tcyr`, **459** in `crossos/` · **107** `lib/*.cyr` · **649** shell gates under `tests/gates/<bucket>/` · api-surface **6,609** · **80** open issues (none placed at 6.7.20, 58 unplaced) · **5** open proposals · next ledger id **CYRIUS-2026-0057**
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp
@@ -96,9 +96,9 @@ The user, 2026-12-11: ".20-.22 will do the same thing, pickup two proposed items
 its lanes meet and filing at most five finds for a later one (the user, 2026-12-12: "gain ground on the open issues do
 no more than 5 new issues if needed, repair encountered issues as additional waves").
 
-**6.7.20** (opened 2026-12-12; decisions D1 – D10): the proposals
-[`#deprecated` on a `var` / `const`](proposals/2026-11-09-deprecated-constants.md) and
-[`path_which`](proposals/2026-11-06-path-which.md); 30 issues — the 7 6.7.19 placed plus 23 picked at the open
+**6.7.20** ✅ shipped 2026-12-13 ([CHANGELOG [6.7.20]](../../CHANGELOG.md); decisions D1 – D18, agent defaults a1 – a17): the proposals
+[`#deprecated` on a `var` / `const`](proposals/archived/2026-11-09-deprecated-constants.md) and
+[`path_which`](proposals/archived/2026-11-06-path-which.md); 36 issues resolved (the 30 placed at the open, the zero-initialised-globals issue with the full wave 2, the five filed at the wave-1 integration) — of the open plan below, 30 issues — the 7 6.7.19 placed plus 23 picked at the open
 ([issues/README.md](issues/README.md) § 6.7.20); the refold of sakshi 2.7.1, sigil 3.14.6, patra 1.17.2, sandhi 1.14.9,
 niyama 1.2.2 and yantra 1.3.1; and the refactor / optimization pass over `src/` and `cbt/` the user asked for, built from
 the slot-open scouts' verified candidates (x86 compare-and-branch fusion, constant operands, the callee-saved saves,

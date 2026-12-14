@@ -9,7 +9,7 @@
 # reset freed. Fixed at the folds' sources and refolded byte-identical by 6.7.20: niyama 1.2.2
 # (`_ny_keep`: a private mapping natively, the global heap on cx and agnos, set up again when the
 # allocator's reset count moves) and yantra 1.3.1 (an alloc_reset() empties the registry — the
-# user's decision, 2026-12-12). issues/2026-12-11-niyama-matcher-memos-do-not-survive-alloc-reset.md.
+# user's decision, 2026-12-12). issues/archived/2026-12-11-niyama-matcher-memos-do-not-survive-alloc-reset.md.
 #
 # THE ROWS — each engine on a fresh heap (alloc_reset() first, so its memos are taken at the
 # heap's start, where the plant lands): compile, search, alloc_reset(), plant 4 MiB of 0x55,

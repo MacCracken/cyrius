@@ -2,7 +2,7 @@
 #
 # The native writers laid the globals out in declaration order with the strings after them and put all
 # of it in the file, so every byte of a `var buf: u8[65536];` was a zero byte in the executable
-# (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). Now the globals with a value
+# (issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). Now the globals with a value
 # (a static constant, a float, an initializer list, a constant struct literal) come first, then the
 # strings, then the zero globals, past the file's end: ELF p_memsz > p_filesz, Mach-O vmsize >
 # filesize, PE VirtualSize > SizeOfRawData; the loader zero-fills them. The order the globals are

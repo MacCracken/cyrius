@@ -5,7 +5,7 @@
 **Placement:** Unplaced — filed by sakshi for triage.
 **Discovered:** 2026-12-07, sakshi 2.6.1's P(-1) audit (size and performance lens).
 **Severity:** Low — no wrong value; a size cost. Every byte of every global ships, used or not. A zero buffer also costs
-file bytes today (see [the zero-initialised globals issue](2026-12-07-zero-initialised-globals-are-written-into-the-file.md)).
+file bytes today (see [the zero-initialised globals issue](archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md)).
 **Affects:** cyrius 6.7.18 (the repro), x86_64. Earlier releases not checked.
 
 ## Summary

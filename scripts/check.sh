@@ -3113,7 +3113,7 @@ _chk_gate "$ROOT/tests/gates/codegen/cx_guest_system_roots.sh"
 # trip, the named exhaustion, zeroed reuse of stack memory, audit_walk_fifo past alloc. Mutation
 # ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/cx_heap_guest_brk.sh"
-# 6.7.20 (a7, the cx writer of issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md) — a .cyx
+# 6.7.20 (a7, the cx writer of issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md) — a .cyx
 # carries its zero-initialised globals' size, not their bytes: format version 2's header holds the zero tail, which
 # cxvm reserves under the heap and zero-fills; cxvm still runs a version-1 .cyx and names any other version; an
 # image past cxvm's 8 MiB guest memory is refused at compile time and at load. Mutation ledger in the header.

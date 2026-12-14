@@ -157,7 +157,7 @@ fn l_vec(): i64 { var s = SENT; var a: Vec[3]; return row(&s, &a, 3 * sizeof(Vec
 # ... and in the leading declaration block (each sentinel directly after its array).
 # 6.7.20: each sentinel is declared `= 0` and given SENT by row(): a global with a value is laid out
 # before the strings and a zero one after them, so a SENT literal would not follow its zero array
-# (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
+# (issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
 var d_f64: f64[3];
 var d_f64_s = 0;
 var d_f32: f32[3];

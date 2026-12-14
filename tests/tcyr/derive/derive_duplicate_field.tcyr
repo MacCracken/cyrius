@@ -4,7 +4,7 @@
 # accessors alike. Through 6.7.19 the scanner filled the first field and the pairs form both (the filed repro printed
 # 5 then 0, its pairs form 5 then 5), the writer wrote the key once per field, and `#derive(accessors)` defined the
 # getter and setter once per field, the last definition — the second field — winning.
-# (issues/2026-12-11-struct-duplicate-field-name-compiles.md)
+# (issues/archived/2026-12-11-struct-duplicate-field-name-compiles.md)
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"

@@ -1,6 +1,6 @@
 #!/bin/sh
 # cx_zero_globals_memory_only.sh — 6.7.20 (6.7.20's a7, agent default 2026-12-13; the cx writer of
-# issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). A .cyx does not carry its zero-initialised
+# issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). A .cyx does not carry its zero-initialised
 # globals: its header carries the zero tail's size, and cxvm reserves and zero-fills the tail past the file part.
 #
 # THE DEFECT. main_cx.cyr laid a .cyx out as [code][every global, in declaration order][strings] and wrote all of it:

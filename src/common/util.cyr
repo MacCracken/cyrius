@@ -1934,7 +1934,7 @@ fn _gai_bake(S, O, bss_o): i64 {
 # with the same fns (m128 0): a .cyx held every global, zero or not, in declaration order. The globals were
 # laid out in declaration order with the strings after them, and the writers put all of it in the file:
 # a `var buf: u8[65536];` added 65,536 zero bytes to the executable, and cycc's own 87,008-byte var
-# area held 1,866 non-zero bytes (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
+# area held 1,866 non-zero bytes (issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
 # The order of the globals in memory is not the language's (the guide promises the order they are
 # INITIALISED in, which is unchanged). Each global keeps its natural alignment (_GV_ALIGN) and, where
 # `m128` is 1 (x86), a >8-byte one its VA's 16-alignment from `va0` (FIXUP's m128 pad). CHANGELOG [6.7.20]

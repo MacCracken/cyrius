@@ -29,7 +29,7 @@ include "lib/assert.cyr"
 # ---- globals: one array per width, each followed by a canary ----
 # 6.7.20: the canaries are zero globals given their values at run time (globals_every_width): a global
 # with a value is laid out before the strings and a zero one after them, so a canary declared with a
-# value would not follow its array (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
+# value would not follow its array (issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
 var G_U8: u8[5];
 var G_U8_CAN = 0;
 var G_I8: i8[5];

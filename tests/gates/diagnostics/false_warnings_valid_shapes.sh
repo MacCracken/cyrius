@@ -314,7 +314,7 @@ syscall(SYS_EXIT, r);
 EOF
 chk "SP1 (methods, a nested receiver, the zone, after the first statement)" sp1.cyr "assigning non-pointer to typed pointer" 0 112
 
-# MU (6.7.20; issues/2026-11-16-must-use-warns-on-question-mark-propagation.md): a call that is the operand of a postfix
+# MU (6.7.20; issues/archived/2026-11-16-must-use-warns-on-question-mark-propagation.md): a call that is the operand of a postfix
 # `?` is not a discarded result — `?` reads the tag and propagates the Err — so `f(x)?;`, `g<i64>(x)?;` and an inferred
 # `g(x)?;` on a #must_use fn are silent, as `s.m(x)?;` already was. MU0 the filed program verbatim (after the line
 # standing in for the manifest's syscalls prelude: `sys_exit_group`); MU1 every `?` statement form beside the bare

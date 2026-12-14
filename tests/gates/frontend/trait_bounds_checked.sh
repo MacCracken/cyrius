@@ -237,7 +237,7 @@
 #      control: declared bounds (one declared below), three parameters, a `: stack` enum (exit 5). The cross legs are
 #      generic_tparam_count_refused.sh A [a64] / [cx] / [pe] / [macho] EB1. Mutant (2026-10-22): the compiler before
 #      (l6717-integ 6de749e04) -> RED EB1 (both rows: built) EB2 (the field's and the fn's lines alone).
-#   BU (6.7.20, met in the lint sibling-trait fix, issues/2026-12-06-lint-refuses-impl-of-a-sibling-module-trait.md) A
+#   BU (6.7.20, met in the lint sibling-trait fix, issues/archived/2026-12-06-lint-refuses-impl-of-a-sibling-module-trait.md) A
 #      BOUND THAT NAMED A TRAIT IT REFUSED STANDS ITS CHECKS DOWN (`_bnd_slot_refd`): `fn g<T: Shw>(v: T)` calling
 #      `v.show()` added "generic 'g' has no i64 (or other scalar) instance" at a scalar call (`v.show()` read as a struct
 #      use, the bound's trait unresolved), and `T: Show + Shw` added "method 'nope' is not in the bound" — a misspelled

@@ -1,6 +1,6 @@
 #!/bin/sh
 # deprecated_every_read_path.sh — 6.7.20 (6.7.20's D2 / D7, a3; proposals/archived/2026-11-09-deprecated-constants.md,
-# issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). `#deprecated("msg")` before a top-level
+# issues/archived/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). `#deprecated("msg")` before a top-level
 # `var` or `const` is that global's: every use of its name — a read, a write, `&X`, a const context — warns
 # `'NAME' is deprecated: msg` EXACTLY ONCE, at the name's own line and column, on every compiler; no byte of any binary
 # changes; `--strict` does not escalate it; and the attribute never reaches the next fn.
@@ -512,7 +512,7 @@ cat > "$T/repro.cyr" <<'EOF'
 # each attribute (or, under proposals/2026-11-09-deprecated-constants.md, warns at the read of
 # OLD_V and nowhere else).
 #
-# Filed with docs/development/issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md.
+# Filed with docs/development/issues/archived/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md.
 # Found by taar 0.9.1, deprecating its renamed constants (taar ADR 0002).
 
 #deprecated("use NEW_V")

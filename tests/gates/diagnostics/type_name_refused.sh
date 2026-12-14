@@ -388,7 +388,7 @@ check "vg_noinit_next: the declaration's own refusal" yes "$(grep -qF -- "2:13: 
 check "vg_noinit_next: nothing about an initializer" 0 "$(grep -c 'takes no initializer' "$T/vg_noinit_next.err")"
 # ANTI-VACUOUS: the address, a folded 0 and the routed pointer form all compile and run. 6.7.20: n is a zero
 # global given 5 at run time — a global with a value is laid out before the strings and a zero one (g) after
-# them, so `= 5` would not follow g (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
+# them, so `= 5` would not follow g (issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
 runs vg_addr_ok 'include "lib/alloc.cyr"\ninclude "lib/simd.cyr"\nvar g: f64v2 = 0 + 0;\nvar n: i64 = 0;\nfn f(): i64 {\n    n = 5;\n    store64(&g + 8, 9);\n    var s: f64v2 = f64v2_add(&g, &g);\n    return n + (&n - &g);\n}\nsyscall(60, f());\n' 21
 
 echo "axis 6 - (6.7.14) a u128 parameter, return or field type is refused by name, once:"

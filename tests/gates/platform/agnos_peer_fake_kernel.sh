@@ -58,7 +58,7 @@
 # C9: _read_env's envp walk stops after 256 entries on agnos (lib/args_agnos.cyr's bound). Mutant
 # measured: the bound removed -> the knob after 300 entries is read (11; C9 FAIL). 6.7.16 review.
 # C7 (6.7.20): src/main.cyr built for agnos IS the native agnos cycc
-# (issues/2026-12-10-agnos-native-cycc-asks-brk-for-its-arena.md): its arena is mmap#27 and it reads
+# (issues/archived/2026-12-10-agnos-native-cycc-asks-brk-for-its-arena.md): its arena is mmap#27 and it reads
 # its command line off the init stack, so each flag gives the Linux cycc's answer and bytes. Mutants
 # measured: main.cyr + util.cyr at 6.7.19 (the arena asked brk#12; _cmdline_read answered 0) ->
 # C7a-C7i FAIL (9); the arena asking 12 again -> C7b-C7g FAIL (6); _cmdline_read's agnos arm answering
@@ -848,7 +848,7 @@ if [ "$cxok" = 1 ]; then
         "$(awk '$1 == "txt" && $2 == 2 { sub(/^txt 2 /, ""); printf "%s", $0 }' "$T/c8.log" | grep -o "^warning: cyrius.cyml pins 0.0.1 but cycc is [^ ]*") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c8.log") | $(awk '$1 == "txt" && $2 == 2 { sub(/^txt 2 /, ""); printf "%s", $0 }' "$T/c8s.log" | grep -o "^error: cyrius.cyml pins 0.0.1 but cycc is [^ ]*") / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c8s.log") | $(grep -c 'pins 0.0.1' "$T/c8n.log" || true) / $(awk '$1 == "exit" { print "exit", $2 } $1 == "signal" { print "signal", $2 }' "$T/c8n.log")"
 fi
 # ── axis 14, C7 — src/main.cyr built for agnos: the native agnos cycc (6.7.20) ──────────────────
-# issues/2026-12-10-agnos-native-cycc-asks-brk-for-its-arena.md. Its arena was brk — agnos's 12 is
+# issues/archived/2026-12-10-agnos-native-cycc-asks-brk-for-its-arena.md. Its arena was brk — agnos's 12 is
 # sync(), which answers 0 — so every run stopped at "cannot map the 246 MiB compiler arena (brk
 # refused it…)", exit 1; it is mmap#27 now, as main_cx.cyr's. And _cmdline_read answered 0 on agnos
 # (no /proc), so every flag was ignored; it copies argv off the init stack now, and each flag gives

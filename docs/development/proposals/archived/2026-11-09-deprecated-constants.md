@@ -11,7 +11,7 @@ refusal half is NOT this file's always-refuse: every other attribute before a va
 attribute and are dropped, an error under `--strict` (D9). CHANGELOG [6.7.20]; `docs/guides/cyrius-guide.md`
 "Attributes"; gates `tests/gates/diagnostics/deprecated_every_read_path.sh` and `attribute_lands_on_its_item.sh`.
 Original status: 🟡 **PROPOSED** — an extension of an existing attribute, with a defect it would also close
-(`issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md`).
+(`issues/archived/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md`).
 **Placement:** the 6.x-line backlog, after that issue's refusal lands. The refusal is the safe interim; this
 proposal turns the refused case into a supported one.
 **Severity:** Quality-of-life. Nobody is blocked. Renames simply break readers with no warning, at the release

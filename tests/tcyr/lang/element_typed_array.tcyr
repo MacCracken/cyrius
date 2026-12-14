@@ -119,7 +119,7 @@ fn byte_buffer() {
 # --- top-level element-typed arrays (still .bss-sequential; gap probe valid) ---
 # 6.7.20: the neighbours are zero globals, as the arrays are: a global with a value is laid out
 # before the strings and a zero one after them, so `= 55` would not follow its array
-# (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
+# (issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
 var g_i64: i64[4];
 var g_i64_after = 0;
 var g_u8: u8[16];

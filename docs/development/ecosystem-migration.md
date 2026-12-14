@@ -755,6 +755,366 @@ is still not safe — sandhi's roadmap); the client and server transports dispat
 defers to WAL recovery instead of judging the header unlocked. With this release's LIB-1 (a re-taken lock stays held),
 a second handle's writes inside a transaction are no longer lost on Windows. Nothing to change in a caller.
 
+### 6.7.20
+
+Repair release 2. Most of it changes no program; what follows is what can. The user's decisions are D1 – D18; the
+agent defaults are a1 – a17 (CHANGELOG [6.7.20]'s head).
+
+These need care at the pin bump:
+- **Windows (native PE and a cx guest on a Windows host):** nothing opens a drive-rooted Linux system path any more —
+  a12, a11, CYRIUS-2026-0055 / 0056.
+- **`.cyx` files:** a 6.7.20 file is format version 2, and a 6.7.19 cxvm refuses it by name (a7).
+- **bayan 1.11.4:** it needs this pin.
+
+
+#### x86 codegen — frame trim, no `jmp +0`, compare-and-branch fusion, immediate operands (lane x86cg, wave 1)
+
+- No program changes what it computes or whether it compiles. Registers no cyrius value names are different after an
+  operator with a constant: rcx no longer holds K, and `x * K` no longer writes rdx — so `rethi()` read after a
+  multiplication by a constant (not after a call, where the guide defines it) now sees rdx as the call left it instead
+  of the product's high half (`x * 4` was already a shift that left rdx alone). A tool that recognised cyrius code by
+  its `push; mov eax, K; mov rcx, rax; pop rax` bytes sees `cmp / add / ... rax, K`.
+
+#### `#deprecated` on a var / const, stray attributes, escaped messages (lane dprop, wave 1)
+
+- Nothing stops compiling and no program behaves differently. One visible difference: a
+  `#deprecated` / `#assert` message holding a `\` now prints it doubled (`\\`), and a control byte as its escape — a
+  tool that greps a message's exact text with a backslash or a tab in it sees the escaped form (the filer found no such
+  message in the ecosystem's checkouts).
+- Nothing stops compiling and no program computes anything different. A library that wrote
+  `#deprecated("…")` before a `var` / `const` (taar 0.9.1 did not — it documented the rename instead) now warns at its
+  consumers' uses of that global, and no longer at calls of the fn after it. A build that counted or grepped the old
+  fn warning sees the global's instead. The paired refusal of every OTHER attribute before a var / const / struct / enum
+  / union (6.7.20's D9) is unit D3's note.
+- No program computes anything different, except one that relied on a misplaced
+  `#naked` / `#inline` / `#regalloc` reaching the fn after a declaration (that fn is now an ordinary framed / not
+  inlined / auto-regalloc fn — a misplaced `#naked` before a var used to FAIL the build, so a compiling program cannot
+  have depended on it; `#inline` / `#regalloc` only changed code). What a consumer meets at its pin bump: a new warning
+  at each attribute written before a var / const / struct / enum / union / trait / impl / use, inside a fn body, or at
+  the end of a block / impl body / file — and the warnings that attribute used to cause on the fn after it disappear
+  (a build that counted or grepped "#must_use result of 'f'" / "'f' is deprecated" sees the attribute's line instead).
+  Under `--strict` each is an error: a `--strict` build that carried such an attribute stops compiling (move the
+  attribute onto its fn, or delete it). bhava pins seven of these shapes as warn facts (P0-06: P0_ATTR_MUST_USE_VAR /
+  _CONST / _STRUCT / _ENUM, P0_ATTR_INLINE_VAR / _CONST, P0_ATTR_DEPRECATED_CONST — the last is now D2's supported
+  shape, warning at the const's uses); its warning-free test rule meets the new attribute warning instead of the old
+  one on the next fn. An attribute before an `impl` no longer marks the impl's first method: write it before the
+  method inside the impl body.
+- **CHANGELOG bullet:** in "before a `trait`, an `impl` (its first method only) or a `use`", delete "an `impl` (its
+  first method only)". Add: "An attribute before an `impl` is still the impl's first method's, as through 6.7.19."
+- **Ecosystem-migration note:**
+  - Drop `impl` from "a new warning at each attribute written before a var / const / struct / enum / union / trait
+    / impl / use".
+  - Replace the last sentence ("An attribute before an `impl` no longer marks the impl's first method: write it
+    before the method inside the impl body.") with "An attribute before an `impl` still marks the impl's first
+    method, unchanged."
+  - "a compiling program cannot have depended on it" now holds as written, because it only ever applied to the
+    var / const / struct / enum / union shapes.
+- D3's "Decision applied" paragraph read D9 as covering impl. That reading is withdrawn. The impl shape is blocked
+  for the user (below).
+
+#### Lexer and preprocessor — diagnostics, `#else` / `#elif`, includes, speed, and the lex.cyr split (lane lex, wave 1)
+
+- Nothing that compiled changes: every exponent form was already a compile error. A consumer
+  check that requires the OLD text for an exponent literal (`expected ';', got identifier 'e'`, or the integer-into-f64
+  warning) now sees the new one-line error (the issue names rasayan's probe 12 under `-D P12_EXPONENT`: it still gets
+  an error, with the new message).
+- No source change and nothing stops compiling. A unit whose ONLY mention of
+  `CYRIUS_PKG_VERSION` is in a comment or a string (typically through a vendored bundle) no longer carries the global
+  and its literal: the binary is smaller by them and every later `.rodata` literal sits earlier by the declaration's
+  length. A program that names the constant in code is unchanged.
+- Stops compiling: a conditional with a second `#else`, or an `#elif` after its `#else` —
+  previously the arm after it was silently dropped. Fix: delete the stray `#else`, or move the `#elif` above the
+  `#else`. The issue's scan of 64,466 ecosystem files found neither form outside bhava's probes of this defect.
+- Nothing stops compiling, and no binary changes. A project whose build compiles a stdlib
+  module it does not list now prints one `hint:` line per such module on stderr from `cyrius build` / `run` / `test` /
+  `check` / `bench` / `fuzz`. A CI step that requires an empty stderr from those verbs sees it. The remedy is the hint
+  itself: add the leaf to `[deps] stdlib` (or `[test] stdlib`), run `cyrius deps`, and commit lib/ + cyrius.lock. A
+  project whose build relied on that silent fallback on Linux already failed on macOS and Windows
+  (`cannot open include file`); the hint names the cause.
+
+#### Backends — one PE import table, .reloc, writer consolidation, aarch64 peepholes, `--emit-js` (lane backref, wave 1)
+
+- a build that sets CYRIUS_MACHO=1 with CYRIUS_MACHO_ARM present in its environment
+  now gets the macOS stdlib arms (it silently got the Linux ones); nothing that worked changes.
+- `cycc --emit-js` (and `cyrius build --target=js`) now exits 1, writing
+  nothing, for a TypeScript source over 16,777,215 bytes — through 6.7.19 such a file "built" at exit 0
+  into wrong JavaScript (text from the wrong offset, functions marked async). A module whose JS passed
+  2 MiB now comes out whole (it came out cut). Output over 1 GiB is refused by name. A pragma over 63
+  bytes is now called whole (it was cut). A module with more than 512 interfaces / type aliases no
+  longer leaves type names in its `export { }`.
+
+#### The cyrius CLI — lint, deps, features, port, the environment reader (lane cbt, wave 1)
+
+- "Starts working: `cyrius lint <module>` on a module that implements, or bounds by, a trait
+  another module of the [lib] declares (it exited 1, *does not parse or compile*)."
+- "Starts working: `cyrius lint` on a library file with a capturing closure, an `async fn` or an
+  `await` and no include of lib/alloc.cyr / lib/async.cyr (the manifest supplies them). A file that included them only
+  for lint may drop the include."
+- "Starts working: `cyrius lint` on a module calling another module's generic with another
+  module's struct as its type argument (`f<Sq>(p)`). Stops passing lint: a grammar error inside the arguments of such a
+  call (`nofn<i64>(p 2)`), which the pre-pass stepped over unread."
+- "Starts working: `cyrius lint` on such a module (it exited 1)."
+- "Starts working: a `[features]` entry that lists its own name (`ranga = ["ranga", "mabda"]`)
+  turns on the optional dependency of that name. A build with that feature now vendors and prepends its module (through
+  6.7.19 it was silently left off); a manifest that relied on the implicit feature instead resolves the same."
+- "Stops passing: `cyrius deps --verify` / `cyrius deps --locked` after a build when a `lib/` file
+  outside that build's footprint — an optional dependency's module with its feature off, a leaf dropped from `[deps]
+  stdlib` — was edited by hand (or rewritten by `lib sync --no-lock`): the resolve no longer re-stamps its row. Restore
+  the file, or accept the edit with `cyrius deps --relock` and commit cyrius.lock."
+- "`cyrius port` (6.7.20) no longer replaces an existing CLAUDE.md, roadmap, state.md, guide,
+  VERSION or cyrius.cyml, and moves an existing ci.yml / release.yml to `<lang>-old/.github/workflows/` instead of
+  overwriting them; a port made with 6.7.18-6.7.19 can take the scaffold's fixes by hand: `version =
+  "${file:VERSION}"`, `bench` in `[test] stdlib`, a `#` doc comment on each stub fn, and `!/rust-old/Cargo.lock` in
+  .gitignore when it ignores Cargo.lock."
+- a script exporting CYRIUS_RESOLVED with a value other than `1` (e.g. `10`, `1x`) no longer
+  skips the pin re-exec on Linux / macOS; an environment carrying a switch twice (`X=0` then `X=1`) now reads off.
+
+#### Front end — duplicate fields, struct redefinition, f64 truth tests, `#must_use` with `?` (lane fe, wave 1)
+
+- a build that redefines a struct with another 8-byte field type (vendored copies of one
+  struct at two versions) now prints the redefinition warning; nothing stops compiling, nothing computes differently.
+- a struct that declares a field name twice now warns (fails under `--strict`); with
+  `#derive(accessors)` its `T_x` / `T_set_x` now read and write the FIRST field (they reached the last one), and
+  `#derive(Serialize)`'s `T_from_json` leaves the later field 0 and `T_to_json` writes the key once. Rename the field.
+- a build that tests a typed float for truth (`if (x)`, `!x`, `x && ..`, `while (a - b)`)
+  now prints the warning; nothing stops compiling and nothing computes differently. Write `x != 0.0` (or `x == 0.0`
+  for `!x`) — which also changes -0.0's answer to the IEEE one — or keep the bit test and live with the warning.
+
+#### `path_which` / `path_which_in` — the proposal (lane pathw, wave 1)
+
+- `lib/process.cyr` now includes `lib/io.cyr` on every target. On PE and agnos it did not before.
+  - A PE or agnos program that includes process.cyr and defines a top-level name that io.cyr also defines now collides,
+    as such a program already does on Linux and macOS.
+  - Two new public names exist: `path_which` and `path_which_in`. A program's own fn of either name collides.
+
+#### Runtime — regression pipes on Windows, the agnos arena, fdlopen warnings, acquire loads, f64_parse exponents (lane rt, wave 1)
+
+- Windows only. A caller of `regression_pipe_write_all(fd, buf, n, timeout_ms > 0)` still gets
+  0 bytes written, but now with one stderr line naming the refusal — pass `timeout_ms = 0` (a blocking write) on
+  Windows. `regression_pipe_read_all(..., timeout_ms > 0)` now returns the bytes it used to drop, and
+  `regression_network_probe` now answers 1 for a reachable port (it answered 0 always).
+- a timeout_ms above INT_MAX now waits (up to ~24.8 days) where it used to wait only its low
+  32 bits (or for ever) — no in-tree caller passes one.
+- Windows only, no value changes — a consumer's PE build of sandhi / fdlopen / dynlib loses six
+  warnings; a `^warning:lib/` filter (ushma's gates.sh) can go.
+- additive — two new public fns (api-surface +2). A consumer with its own `#ifdef
+  CYRIUS_ARCH_AARCH64 atomic_fence()` beside an atomic_load / atomic_store (the filing's workaround; sakshi's clock
+  publish) can switch to the pair; a consumer defining fns of these names now collides (none in tree or the folds:
+  fold_namespace_collisions green).
+- a number token long enough (≥ ~100 KB) to move the decimal point by 100,000+ places, with an
+  exponent of 7+ significant digits, now reads its exact value where it read 0 / ±inf; bayan's JSON reader accepts such a
+  token it used to refuse. A consumer pre-pass that rewrites such tokens to a small exponent is no longer needed (it gives
+  the same answer). Every other token reads as before.
+
+#### System wrappers — statfs fields, sys_fchdir, the fd-based mount API (lane sys, wave 1)
+
+- (1) agnos: `sys_statfs(path, pathlen, buf)` now WRITES bytes 40..56 of
+  `buf` (the zeroed inode fields), so a caller that sized `buf` to agnos's 32-byte record instead of
+  `STATFS_BUFSZ` (the contract every peer states; yukti's `_yk_statfs` already uses it) must grow it.
+  (2) Three new global names (STATFS_FILES / STATFS_FFREE / STATFS_FRSIZE) and `statfs_frsize`: a consumer
+  that defined any of them itself (kriya names its own as DfStatfs members) gets a duplicate; drop the
+  local copy and read through the stdlib's.
+- New global names: the five wrappers, five SYS_* constants and the twelve
+  MountApi words (FSOPEN_CLOEXEC … OPEN_TREE_CLOEXEC). lib/ (folds included) uses none of them; a
+  consumer that defines any of them itself now has a duplicate definition — drop it and use the stdlib's.
+- New global names: `sys_fchdir`, `sys_dup` (Linux / macOS / PE peers; agnos
+  already had `sys_dup`) and `SYS_FCHDIR` (x86 81, aarch64 1050, macOS 81). A consumer that defines any of
+  them itself now has a duplicate definition — drop it and use the stdlib's. kriya's `_k_fchdir` (raw 81 on
+  x86_64, `/proc/self/fd/N` on aarch64) can become `sys_fchdir(fd)`. A raw `syscall(50, …)` in a
+  native-aarch64 region still runs listen; its warning now says to write 1050. No program changes value.
+
+#### The folded stdlibs refolded (lane refold, wave 1)
+
+- after alloc_reset() (or reset_via of the
+  default allocator) yantra's session registry is empty — yantra_open_session_count() is 0 and
+  yantra_teardown_all() / yantra_exit() no longer close sessions registered before the reset (their
+  memory was freed by the reset). A program that resets the heap with sessions open closes them
+  first. niyama 1.2.2's bundle includes lib/mmap.cyr (its Requires block); a build that lists
+  niyama's includes by hand adds it.
+
+#### Declaration parser — D11 (an attribute before `impl`), consolidations, speed (lane pdecl, wave 2)
+
+- (re-corrects the dprop D3 note: `impl` back in "a new warning at each attribute written
+  before a var / const / struct / enum / union / trait / impl / use", and its last sentence becomes the one below):
+
+#### Expression parser — D12 (`s.me().a?;`), postfix `?` on operands, speed and consolidations (lane pexpr, wave 2)
+
+- `obj.method().field?;` as a STATEMENT stops compiling (*expected ';', got '?'*). It never
+  worked (it read the field's word as a Result pointer and crashed, or propagated garbage). If the field holds a
+  Result pointer and propagation is meant, write the expression `var r = obj.method().field?;`; if the field read was
+  never meant to propagate, drop the `?`.
+- a new warning where a #must_use method's result on a call's result is dropped — handle it, or
+  bind it (`var _r = mk().chk(x);`).
+- a new warning on an explicit `#inline` fn whose body holds a `?` (drop the marker); a small
+  generic fn with a `?` is a call now — a value that was wrong on its `Err` path becomes right.
+
+#### Backend speed — NOP compaction, register picker, DECODE_LEN table, x86 emit hot path (lane bfast, wave 2)
+
+(none)
+
+#### Zero-initialised globals out of the file; FIXUP split into its steps (lane zbss, wave 2)
+
+- a script that read the `unreachable fns` note from a FAILED compile sees none now.
+- (1) code that reaches a global from its neighbour's address (`&b - &a`, an overrun into the
+  next global) sees a different neighbour when one has a value and the other is zero — the guide always said the
+  gap is the compiler's; pair same-kind globals or give the neighbour its value at run time. (2) A custom ELF
+  loader (a boot shim, gnoboot-style) must zero [p_filesz, p_memsz) of each PT_LOAD: a kernel's zero globals are
+  no longer in the file (GRUB, QEMU and the Linux / macOS / Windows loaders do). (3) `object;` output: zero globals
+  in `.bss` (section 7), symbol 4 is the .bss section, fn symbols start at index 5; link with the same release's
+  cyrld (an older one cannot resolve .bss). (4) Every ELF executable has a 6-entry section table (`.data` added,
+  e_shstrndx 5) and is 56-72 B larger when it has no zero globals; tools reading `.bss` for the var area read
+  `.data` + `.bss`. (5) The `output too large` refusal names only globals with a value.
+
+#### The CLI — D15 ([groups] self-names), consolidations, in-process SHA-256, a DCE-built CLI (lane cbtref, wave 2)
+
+- "Starts working: a `[groups]` entry that lists its own name and that name is a
+  stdlib leaf (`fmt = ["fmt", "string"]`) now vendors that leaf and prepends its include, in
+  `[deps] stdlib` and in a `[deps.NAME] requires`. Through 6.7.19 the member was skipped as a cycle:
+  the leaf was missing from lib/ (or, when another leaf's include chain copied it, on disk but never
+  included). A self-member that no leaf has (`std = ["std", "fmt"]`) resolves exactly as before."
+- "Starts working: `cyrius lib sync` / `cyrius update` on a manifest whose
+  `[deps] stdlib` names a group (`["std", …]` or a `[groups]` entry) vendors the group's leaves
+  instead of refusing; a project that worked around it by listing the leaves by name is unaffected."
+- "Behaves differently (toolchain builders only): an exported CYRIUS_DCE /
+  CYRIUS_PIE no longer reaches install.sh, `cyrius pulsar`, `cyriusly setup` or the other self-build
+  scripts — they build the default tools (the x86_64 Linux CLI is compacted by its own recipe, see
+  the next entry). Your own `cyrius build` / `run` / `test` still honour both."
+
+#### PE — `#pe_import` honours its DLL (D13), EFI refuses non-kernel32 reroutes (D14), the stubs answer -38 (D17) (lane rpe, wave 2)
+
+- `#pe_import("<dll>", …)` now means that DLL. A Windows program that wrote a DLL other than kernel32 and
+  happened to import a KERNEL32 name (e.g. `#pe_import("user32.dll", "WriteFile")`) loaded through
+  6.7.19 because the DLL was ignored; it now imports from the DLL written — fix the DLL name. A name that
+  the program both `#pe_import`s from one DLL and imports from another (or that a syscall reroute imports
+  from kernel32 / ws2_32 / …) is a compile error naming both DLLs. An empty or NUL-holding DLL / import
+  name, and any `#pe_import` in a CYRIUS_TARGET_EFI=1 build, are compile errors (rc 1). Builds for every
+  target but PE are unchanged.
+- A `CYRIUS_TARGET_EFI=1` build that reaches a ProcessPrng (e.g. a getrandom through the stdlib), shell32,
+  dxgi or ws2_32 syscall reroute compiled at rc 0 through 6.7.19 into an image that could not make the
+  call; it is now a compile error naming the call (rc 1). Guard the call out of the UEFI build or reach
+  the firmware service through the system table. The kernel32 refusal's text changed (from `kernel32
+  import '<name>' not available in EFI mode (CYRIUS_TARGET_EFI=1)` to the line above) and now carries
+  `<file>:<line>:<col>`; a script matching the old text must match `UEFI resolves no DLL imports`. Builds
+  for every other target are unchanged.
+- On Windows (PE), `sys_chdir`, `sys_fchownat`, `sys_fork`, `sys_execve`, `sys_waitpid`, `sys_kill`,
+  `sys_pipe`, `sys_getppid` and `sys_socketpair` — and `fork_safe()` — return -38 (-ENOSYS) where they
+  returned -1. A caller testing `< 0` / `!= 0` behaves the same; a caller testing `== -1` (or
+  `== 0 - 1`) for these on Windows no longer matches — test `< 0`, or `== 0 - 38` for "no such call
+  here". Every other target is unchanged.
+
+#### Platforms — a cx guest's environment on every host (D16), bayan 1.11.4 refolded (a4) (lane rplat, wave 2)
+
+- A cx guest on a macOS or Windows host now sees an environment (it saw none): code that read getenv() == 0 there
+  as "unset" now gets values. On a Windows host getenv matches names case-insensitively (as native Windows
+  getenv does) while env_block holds Windows's own spellings (`Path=`), without the `=C:` records.
+- A `.cyx` built by the 6.7.20 cycc_cx needs a 6.7.20 cxvm to see its environment: an older cxvm answers the new
+  calls -38 and env_block / getenv answer 0 there (ship cxvm and cycc_cx together, as 6.7.14's brk already
+  requires). An older `.cyx` on a 6.7.20 cxvm reads its environment as before on Linux and none off Linux.
+- Off Linux, a guest's open / stat / access / readlink / mkdir / rmdir / unlink / rename / truncate / mknodat /
+  symlink-link of a path whose first component is `proc` answers -2 without reaching the host (on Windows it
+  used to reach `<current drive>:\proc\…`).
+- lib/fdlopen.cyr includes lib/io.cyr now (a consumer including fdlopen also gets io's names).
+- `bayan_toml_v_parse*` now parses a document holding a float of more than 65,536 bytes with an exponent past
+  999,999 that 1.11.3 refused ("float out of range"); the value is the correctly rounded one.
+- bayan 1.11.4's bundles still compile on cyrius >= 6.7.9, but such a float reads right only on >= 6.7.20 (an
+  older `f64_parse_n` cuts the exponent short and the value is wrong, not refused) — vendor 1.11.4 only with 6.7.20.
+- Off Linux, a guest's open / stat / access / readlink / mkdir / rmdir / unlink / rename / truncate / mknodat /
+  symlink-link of a path naming /proc answers -2 without reaching the host: as Linux reads the path, and on a
+  Windows host also as Windows resolves it (any case, `\`, `..` through any component, a trailing `.`, a drive
+  letter, `\\?\` / `\\.\` / `\??\`; in another device namespace any `proc` component). On Windows such a path used
+  to reach `<current drive>:\proc\…`. A drive-relative `C:proc\…` or a relative `proc\…` from a working
+  directory below the root still reaches the host.
+
+#### cxvm on a Windows host — the Linux system roots refused (a11, CYRIUS-2026-0055), .cyx v2 without its zero tail (a7), path_which documented (a6) (lane w3cx, wave 3)
+
+- a `.cyx` run on a Windows host's 6.7.20 cxvm can no longer reach `<drive>:\bin`, `\dev`,
+  `\etc`, `\lib`, `\lib64`, `\proc`, `\run`, `\sbin`, `\sys`, `\tmp`, `\usr` (or anything under them) by an absolute
+  path in any spelling — `/tmp/x`, `C:/tmp/x`, `C:\dev\proj\data.txt` answer -2 (ENOENT). On Windows `pwd_getpwnam` /
+  `grp_getgrnam` / shadow lookups in a guest find no database, a guest's DNS id fails closed if getrandom fails, and
+  lib/regression.cyr's capture verbs refuse their `/tmp` file. Use a relative path (it resolves against the working
+  directory, `C:\dev\proj` included) for a guest's own files. Linux and macOS hosts: no change.
+- (1) a .cyx built by the 6.7.20 cycc_cx needs a 6.7.20 cxvm — an older cxvm refuses it
+  (`error: unsupported .cyx format version`); the 6.7.20 cxvm runs older .cyx files. Ship cycc_cx and cxvm together.
+  (2) A tool that reads a .cyx by offsets: the header is 16 bytes when byte 3 is 2 (the code starts at 16, not 8), and
+  the file ends at the strings — the zero globals are the header's u64 at offset 8, not file bytes. (3) cx global
+  layout follows the native targets: a global's neighbour can be a different global than in declaration order when one
+  has a value and the other is zero (pair same-kind globals; the guide never promised the gap). (4) cycc_cx refuses a
+  program whose code and globals pass 8 MiB at compile time (`globals too large`); it used to write the .cyx and cxvm
+  refused it at load.
+- no behaviour changes. For a consumer: on a Windows host a cx guest's `path_which` answers 0
+  by design (a6), and cxvm runs no program on any host (`execve` / `execveat` -38) — a guest that needs a host
+  program's path takes it from its own configuration.
+
+#### Stdlib and CLI — agnos stubs -38 (a5), the Windows send chunk (a10), an unreadable manifest refused (a8) (lane w3lib, wave 3)
+
+- On agnos (`--agnos` / CYRIUS_TARGET_AGNOS=1), `sys_fstat` and `sys_access` return -38 (-ENOSYS) where they
+  returned -1. A caller testing `< 0` / `!= 0` / `== 0` behaves the same (`sys_access` still never answers 0 on
+  agnos); a caller testing `== -1` (or `== 0 - 1`) for these on agnos no longer matches — test `< 0`, or
+  `== 0 - 38` for "no such call here". To stat or probe a PATH on agnos use `sys_stat` / `sys_lstat` (path +
+  length). Every other target is unchanged.
+- Windows (PE): `sock_send`, `sock_send_a`, `async_send` and `async_relay_once` return at most 16 MiB per call
+  (through 6.7.19 up to 1 GiB, taken whole, or Err / -10055 WSAENOBUFS on a busy box) — `async_relay_once` also
+  READS at most 16 MiB a call (was 1 GiB), so a relay of a large source takes more calls and drops nothing it read
+  [corrected by the review fix 0cff520e8] —, and a non-blocking
+  `sock_send_all` to a peer that is not reading ends in -EAGAIN (-11) where it could end in -10055. A caller that loops
+  on the count (sock_send_all, any write loop) is unchanged; one that assumed a single Windows send took a large
+  buffer whole must loop on the count — POSIX already required it. Every other target is unchanged (byte-identical).
+- a project whose `cyrius.cyml` / `cyrius.toml` exists but cannot be
+  read (permissions, a directory or a broken symlink by that name, a symlink loop) used to build as if
+  it had no manifest; every `cyrius` verb now stops with `error: cannot read cyrius.cyml: <why>`.
+  Fix the file (or remove the stray name). A dependency checkout with an unreadable manifest, and an
+  unreadable `test.cyml`, are named the same way. A `cyrius.cyml` symlink to a file that does not
+  exist YET, beside a `cyrius.toml`, is refused too: `cyrius update` used to migrate the toml
+  through an in-tree such link (6.6.20) — create the target, or remove the link and let `update`
+  write a plain `cyrius.cyml` [added by the review-fix step, a1631ade1].
+- a manifest whose `[deps] stdlib` is not a string or an array of
+  strings now stops `cyrius deps` / `build` / `lib sync` by name — write it as `stdlib = ["a", "b"]`.
+
+#### cxvm on a Windows host — symlink targets (a13), Linux errno from access() (a14), NULL and empty paths (lane w4cx, wave 4)
+
+- on a Windows host's 6.7.20 cxvm a guest's `symlink(target, link)` whose target is a
+  rooted path under `/bin /dev /etc /lib /lib64 /proc /run /sbin /sys /tmp /usr` (any spelling Windows resolves
+  there) answers -2 and makes no link; it made one through 6.7.19. Use a relative target. Linux and macOS hosts:
+  unchanged.
+- a native PE program passing NULL as a path to sys_open / sys_truncate / sys_mkdir /
+  sys_unlink / sys_rmdir / sys_rename / xsymlink now reads -14 where it read -1 (xsymlink: a crash). `< 0` tests are
+  unchanged.
+- a native PE program's `xsymlink("", l)` reads -2 where it read -1 (wine: 0, a link
+  made); a cx guest's reads -2 on every host (a Mac's cxvm made the link). `< 0` tests unchanged except on a Mac's
+  cxvm, where the call now fails.
+- a cx guest on a Windows host's 6.7.20 cxvm reads `access()`'s real errno: -2 for a
+  missing name (it read -1), -13 for a refusal; a guest testing `== -1` / `== EPERM` there stops matching (`< 0` is
+  unchanged — path_which). On every host a guest's access with a mode bit past 7 answers -22 (a Mac's cxvm answered
+  0 or -2, a Windows host's 0 or -1). Native programs: unchanged (the PE `sys_access` still answers -1, and reads no
+  mode).
+- a native PE program's xunlink(NULL) / xrmdir(NULL) reads -14 where it read -1.
+- a native PE program passing `""` as a path reads -2 where it read -1 (`< 0` tests
+  unchanged); a cx guest on a Windows host likewise, and its stat / readlink / mknodat of `""` -2 where -38.
+
+#### Stdlib — no planted C:\etc on native Windows (a12, CYRIUS-2026-0056), async_relay_once delivers what it read (a16), ELOOP on Windows (a15) (lane w4lib, wave 4)
+
+- a program built for Windows (PE) by 6.7.20 gets -1 from every `pwd_*`, `grp_*` and
+  `shadow_getspnam` lookup (`*LoadFailed` from the `_r` forms) whatever the drive holds — a Windows program that looked
+  users up in a `\etc\passwd` it shipped on its own drive no longer finds them (accounts on Windows are SIDs; nothing
+  replaces the lookup). `dynlib_read_auxv` answers -1 on Windows. On Windows `cyrius audit --internal` and `cyrius repl`
+  answer `tool not found: /bin/sh` even where a `C:\bin\sh` exists. Linux, macOS, aarch64 and cx: no change.
+- `async_relay_once`'s count changes meaning on every target: it was the bytes written
+  (possibly fewer than read, the rest gone), it is now the bytes read — all of them written — or a negative errno. A
+  caller that compared the count with what it expected to have read and "re-drove" the remainder must stop: there is
+  no remainder. The relay now BLOCKS while the write side is full (it used to answer a short count or -EAGAIN at once):
+  a relay into a non-blocking socket or pipe whose peer is slow waits for it, and one whose peer never reads never
+  returns — under a reactor that stalls the runtime; bound it with a BLOCKING socket and a send timeout, whose expiry
+  ends the relay with its errno on every target (-EAGAIN on Linux / macOS, -WSAETIMEDOUT on Windows). After a write
+  error the caller gets the errno only, with the read consumed. Read-side behaviour (one read, -EAGAIN at once with
+  nothing waiting, 0 at EOF) is unchanged. No in-tree caller.
+- on Windows an open, create, mkdir, unlink, rmdir or rename through a symlink loop (or a
+  chain past 63 links) answers -40 where it answered -1. A caller that tested `== -1` (or `== 0 - 1`) for it now sees
+  -40; `< 0` tests are unchanged. `file_open_r` still says `IoOther`.
+- on real Windows `xsymlink(t, dir)` / `sys_symlink` over an existing directory answers
+  -17 where it answered -13 (6.7.16-6.7.19).
+- on Windows `cyriusly` with no `CYRIUS_HOME`, `USERPROFILE` or `HOME` exits 1
+  by name (it read `C:\root\.cyrius`). (The relay's send-timeout line is in M2's note above.)
+
 ### 6.7.19
 
 The two proposals (string literals joined by `+`, `memmove`), 25 issues and the twelve folds. Each block names its
@@ -1144,7 +1504,7 @@ costs), and both now take 0. A slot keeps its value across `alloc_reset()`; on L
 still installs a fresh zeroed block, as before. sigil's comments that warn against a slot across a reset
 (src/crypto_scratch.cyr's, poly1305_init's header) and that ask for an atomic `thread_local_alloc` (L-4) are stale at
 sigil's source. They ride in sigil's next patch, filed as
-`docs/development/issues/2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md` (placed at 6.7.20): fixed there, never
+`docs/development/issues/archived/2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md` (placed at 6.7.20): fixed there, never
 in the fold.
 
 **L-6 — Linux `thread_join` unmaps the handle; a thread start takes no heap (with L-6r2)**

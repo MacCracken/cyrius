@@ -11,7 +11,7 @@
 # sigil 3.14.6 (_ag_rw_chunk), sandhi 1.14.9 (_sandhi_dl_rw_chunk), patra 1.17.2 (_pt_rw_chunk):
 # each request asks for at most 1 GiB, the shape of cyrius's own _io_rw_chunk
 # (tests/tcyr/crossos/io_rw_over_int_max.tcyr) — and refolded byte-identical by 6.7.20.
-# issues/2026-12-11-fold-io-loops-pass-one-request-over-int-max.md.
+# issues/archived/2026-12-11-fold-io-loops-pass-one-request-over-int-max.md.
 #
 # THE ROWS
 #   C   the three folds' chunk helpers: 1 GiB past it, the count itself up to it (every target)

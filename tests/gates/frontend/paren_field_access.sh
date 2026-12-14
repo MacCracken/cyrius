@@ -554,7 +554,7 @@ crc=0; "$CC" --syntax-only < "$T/FS11.cyr" > /dev/null 2> "$T/FS11.err" || crc=$
 if [ "$crc" -ne 0 ] && [ "$(grep -c '^error' "$T/FS11.err" || true)" -eq 1 ] && grep -qF "<source>:2:69: $FA" "$T/FS11.err"; then ok "FS11 --syntax-only refuses the step (s).a = 3"
 else bad "FS11 --syntax-only: rc $crc: $(grep '^error' "$T/FS11.err" | head -2 | tr '\n' '|')"; fi
 
-# 6.7.20 (met by the fe lane landing issues/2026-11-16-must-use-warns-on-question-mark-propagation.md): a postfix `?` on a
+# 6.7.20 (met by the fe lane landing issues/archived/2026-11-16-must-use-warns-on-question-mark-propagation.md): a postfix `?` on a
 # parenthesised method call STATEMENT propagates as the unwrapped `s.m(x)?;` does — `(s).chk(x)?;`, `(*p).chk(x)?;`,
 # `(mk()).chk(x)?;` (a #must_use method: silent, as `s.m(x)?;`), and a method with no `: Result` on its return. It was
 # "expected ';', got '?'" (`_stmt_paren_field` stepped `;` after the factor, without the statement's `?` tail). QS2: a

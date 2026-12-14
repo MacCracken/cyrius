@@ -1,7 +1,7 @@
 #!/bin/sh
 # float_truth_test_warn.sh — 6.7.20: a TRUTH TEST of a float warns (kind 6 of _FLT_TYPE_WARN, src/frontend/parse/expr/
 # pexpr.cyr; the hook is wide.cyr `_flt_truth`, the first line of `_w128_truth`, which every truth site calls).
-# issues/2026-11-16-f64-truth-test-is-not-diagnosed.md (rasayan; bhava's table of f32 and expression forms).
+# issues/archived/2026-11-16-f64-truth-test-is-not-diagnosed.md (rasayan; bhava's table of f32 and expression forms).
 #
 # THE DEFECT. A bare condition (`if (x)`, `elif`, `while`, `do .. while`, a `for` condition, an if-expression), an
 # `&&` / `||` operand and `!x` test the value's 64-bit WORD for zero (ECONDCMP's ETESTAZ, the logic operators' `cmp 0`,

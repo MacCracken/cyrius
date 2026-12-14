@@ -1,5 +1,5 @@
 #!/bin/sh
-# cx_guest_environment.sh — 6.7.20 (issues/2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md;
+# cx_guest_environment.sh — 6.7.20 (issues/archived/2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md;
 # the user's D16, 2026-12-13: "a cx guest sees the host's environment on every host: cxvm serves its own
 # environment and never opens a /proc path off Linux"), and 6.7.20's a6 (2026-12-13: a guest's path_which keeps
 # Linux's PATH rules on every host, so on a Windows host, whose PATH holds no `/`-absolute entry, it answers 0 — E11).

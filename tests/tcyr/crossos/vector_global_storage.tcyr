@@ -18,7 +18,7 @@ include "lib/assert.cyr"
 
 # 6.7.20: the sentinels are zero globals, given their values at run time (below): a global with a
 # value is laid out before the strings and a zero one after them, so a sentinel declared with a value
-# would not follow its vector (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
+# would not follow its vector (issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
 var g2: f64v2 = 0;
 var after2: i64 = 0;
 var g4: f64v4 = 0;

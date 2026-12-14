@@ -63,7 +63,7 @@ fn _tl_directive(S, arm): i64 {
 # attributes at `ti`; `#deprecated` is `_tl_dep_arm`): written in a fn body (a closure's included) it can mark nothing,
 # so it is reported here and never armed (`_attr_body`); anywhere else it is armed and its token recorded, so the
 # declaration or end that comes before any fn reports and drops it (`_attr_drop`). Through 6.7.19 it marked the next
-# fn defined anywhere below (issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). #naked's slot is
+# fn defined anywhere below (issues/archived/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). #naked's slot is
 # recorded on cx too, unarmed (`_tl_arm`): the misplacement reads the same on every target. CHANGELOG [6.7.20]
 fn _tl_arm2(S, t, ti): i64 {
     if (GINFN(S) != 0) { _attr_body(S, _attr_slot(t), ti); return 0; }
@@ -171,7 +171,7 @@ fn _tl_dep_arm(S, ti, msg): i64 {
 
 # 6.7.20 — the end of a top-level `var` / `const` declaration: a `#deprecated` before it was its own (`_gdep_take`, the
 # const pre-scan's `_cst_pend`), so neither pass's pending pair may reach the next fn — the leak of
-# issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md, in the declaration zone, after the first
+# issues/archived/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md, in the declaration zone, after the first
 # statement and in pass 1's tail walk. CHANGELOG [6.7.20]
 fn _dep_decl_end(): i64 {
     _pre_attr_drop();   # D9: pass 1's `#io` / `#alloc` are no fn's either (pass 2 reports them, `_attr_drop`)
@@ -190,7 +190,7 @@ fn _dep_decl_end(): i64 {
 # followed by var 'X' (line N), so it is dropped" — an error under --strict (6.7.19's D6 flag). Through 6.7.19
 # the pending flag reached the next fn defined anywhere below: an
 # unrelated fn warned "#must_use result of 'f' is discarded" or "'f' is deprecated: <the var's message>", took
-# #inline silently or failed as #naked (issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). A
+# #inline silently or failed as #naked (issues/archived/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md). A
 # slot is cleared when a fn takes it (`_attr_taken`), parked around a generic instance (`_attr_park`).
 # CHANGELOG [6.7.20]
 fn _attr_slot(t): i64 {

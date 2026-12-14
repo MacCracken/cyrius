@@ -26,7 +26,7 @@
 # 6.7.20 (D16) — the environment files run on every host's cxvm too (getenv_environment and
 # env_block_matches_getenv in CO_CXW) and path_which_rules on the POSIX hosts' (CO_CXP, which
 # _co_cxw_posix runs and judges), every run with CYRIUS_TEST_ENV=1 as check.sh's suite runner sets it
-# (issues/2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md). Mutation ledger
+# (issues/archived/2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md). Mutation ledger
 # (measured): getenv_environment dropped from CO_CXW → axis 3 red; CO_CXP dropped from _co_cxw_posix's
 # run → axis 3 red; the cass run without `set CYRIUS_TEST_ENV=1&&` → axis 3 red.
 # 6.7.20 (a11, CYRIUS-2026-0055) — cx_guest_system_roots in CO_CXW: a Windows host's cxvm refuses the Linux

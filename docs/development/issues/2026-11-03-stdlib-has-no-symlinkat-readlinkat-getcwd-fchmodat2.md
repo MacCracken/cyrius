@@ -5,7 +5,7 @@
 **Discovered:** 2026-11-03 by kriya (coreutils-equivalent), converting its last raw syscalls to stdlib
 wrappers for 1.8.4. kriya's sweep took its numeric `syscall(N, …)` literals from 44 to four. These are
 the calls left; the fourth is `fchdir`, filed separately
-(`2026-11-03-stdlib-has-no-sys-fchdir.md`).
+(`archived/2026-11-03-stdlib-has-no-sys-fchdir.md`).
 **Severity:** Low. Every one works today through a raw number or a table name, and none misroutes. The
 cost is that each consumer has to work out, per arch, which spelling reaches the call, and that is the
 class of mistake `kriya-syscalls.tcyr` exists to catch.

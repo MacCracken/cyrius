@@ -283,7 +283,7 @@ CXS
 # files on a host's cxvm before (cx_crossos_rows_run.sh runs them on the x86_64 Linux one, and
 # wine's Z:\tmp hid the /tmp class): until 6.7.16 cass's cxvm read 9 / 10, 6 / 44 and 2 / 22
 # passed, and audit_walk_fifo read 2 / 8 on every POSIX host's. CHANGELOG [6.7.16]
-# 6.7.20 (D16, issues/2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md): the two
+# 6.7.20 (D16, issues/archived/2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md): the two
 # environment files run on every host's cxvm too — a guest sees cxvm's own environment, so its getenv
 # and env_block answer there (until 6.7.20 ecb's, ach's and cass's cxvm served none: getenv_environment
 # read 1 / 3 and env_block_matches_getenv 0 / 3 there) — and path_which_rules (CO_CXP) on the POSIX
@@ -297,7 +297,7 @@ CXS
 # 6.7.20 (a11, CYRIUS-2026-0055): cx_guest_system_roots runs on every host's cxvm — a Windows host's
 # refuses each Linux system root a guest's stdlib opens (cass's base cxvm read a planted C:\etc\passwd
 # as the guest's passwd), a POSIX host's reaches its own, and getrandom answers on all four.
-# 6.7.20 (a7, issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md): globals_zero_memory_only
+# 6.7.20 (a7, issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md): globals_zero_memory_only
 # runs on every host's cxvm — a .cyx (format version 2) carries its zero globals' size, not their bytes, and each
 # host's cxvm reserves that tail and reads it zero (the file was 1,242,644 B, 125,820 B now).
 CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only"

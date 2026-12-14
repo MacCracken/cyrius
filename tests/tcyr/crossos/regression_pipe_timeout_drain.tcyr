@@ -4,7 +4,7 @@
 # gate's cross-OS leg, and under wine. agnos has its own regression peer (no pipes here): the body
 # is compiled out there.
 #
-# ⛔ WHY (6.7.20, issues/2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md). The pumps
+# ⛔ WHY (6.7.20, issues/archived/2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md). The pumps
 # waited through poll(2) (syscall 7), which no PE route takes: on Windows it answered -38 and both
 # pumps read that as "no progress" — `regression_pipe_read_all(rd, buf, 5, 1000)` returned 0 with
 # 5 bytes in the pipe, and `regression_pipe_write_all(wr, "WORLD", 5, 1000)` returned 0 without

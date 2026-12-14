@@ -371,7 +371,7 @@ error:<source>:2:17: undefined variable 'qq' (missing include or enum?)"
 [ "$AFAIL" -eq 0 ] || fail "axis 8: $AFAIL check(s) failed (the #assert tail, D28)"
 
 # ── axis 9: A FAILING #assert'S MESSAGE PRINTS ITS CONTROL BYTES ESCAPED (6.7.20) ────────────────────────────────────
-# issues/2026-12-09-deprecated-and-assert-messages-print-control-bytes-raw.md. The lexer decodes the literal's escapes,
+# issues/archived/2026-12-09-deprecated-and-assert-messages-print-control-bytes-raw.md. The lexer decodes the literal's escapes,
 # so a `\n` (or a raw line break) in the message was a newline the failure wrote as it was: a line of the message's
 # own that read as a second `error:`, and a `\r` / `\x1b[2K` rewrote the terminal's line. `_ew_msg`
 # (src/common/util.cyr) writes a byte below 0x20, 0x7F and `\` as `\n` `\r` `\t` `\\` `\xNN`, UTF-8 as it is. A

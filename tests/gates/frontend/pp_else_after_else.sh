@@ -1,5 +1,5 @@
 #!/bin/sh
-# pp_else_after_else.sh — 6.7.20 (issues/2026-12-09-a-second-else-or-an-elif-after-else-is-accepted-silently.md; the
+# pp_else_after_else.sh — 6.7.20 (issues/archived/2026-12-09-a-second-else-or-an-elif-after-else-is-accepted-silently.md; the
 # user's D10, 2026-12-12: an ERROR at the directive).
 #
 # A CONDITIONAL TAKES ONE `#else`, AND IT IS ITS LAST ARM. A second `#else`, or an `#elif` below the `#else`, is an

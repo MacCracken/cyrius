@@ -2,7 +2,7 @@
 # port_keeps_project_files.sh — `cyrius port` keeps the project it ports, and what it scaffolds
 # builds, benches and audits clean.
 #
-# 6.7.20 (issues/2026-11-08-cyrius-port-clobbers-project-docs-and-omits-bench.md, filed from the
+# 6.7.20 (issues/archived/2026-11-08-cyrius-port-clobbers-project-docs-and-omits-bench.md, filed from the
 # tanmatra port, met again by pravash, ushma and soorat). MEASURED on 6.7.19 with this gate's
 # fixture (a Rust crate with VERSION 1.3.0, CLAUDE.md, roadmap, state, both workflows, a .gitignore
 # ignoring Cargo.lock, and a target/):

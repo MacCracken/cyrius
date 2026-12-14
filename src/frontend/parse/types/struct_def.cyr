@@ -72,7 +72,7 @@ fn _fld_ann_end(t): i64 {
 }
 # 1 when field i of structs a and b points at the same thing, or neither is a pointer field. ⛔ 6.7.20 — A `*T`
 # FIELD'S TYPE IS COMPARED: a redefinition that changed it was silent
-# (issues/2026-12-09-struct-redefinition-ignores-an-8-byte-fields-type.md). Spelled alike is alike; spelled otherwise,
+# (issues/archived/2026-12-09-struct-redefinition-ignores-an-8-byte-fields-type.md). Spelled alike is alike; spelled otherwise,
 # two plain step words (a scalar's or a vector's: step, kind and vector) still answer for themselves — `*u64` and
 # `*i64` step and load alike — while a struct pointee (a token, sized at its use) or a `**T` (its pin numbered per
 # field) can only be told by its spelling. The step-word reader `_fld_ps_get` is not called here: a struct pointee
@@ -882,7 +882,7 @@ fn _sfield_bound(S, si, fnoff, ftc): i64 {
 # (FINDFIELD's first match), while `#derive(Serialize)`'s two decoders disagreed on the second. The layout is unchanged
 # and a name reaches the FIRST field (6.7.20's a1), as every derive does (PP_DFIELD_SHADOW). A minted generic instance
 # (`Box$i32`) is its definition's tokens again: reported once, at the definition. Field `fnoff` at token `ti`, before it
-# is added. (issues/2026-12-11-struct-duplicate-field-name-compiles.md) CHANGELOG [6.7.20]
+# is added. (issues/archived/2026-12-11-struct-duplicate-field-name-compiles.md) CHANGELOG [6.7.20]
 fn _sfield_dup(S, si, fnoff, ti, uni): i64 {
     if (_panic == 1) { return 0; }   # a run-on body after an error: the latch keeps its follow-ons quiet
     if (TOKTYP(S, ti) != 2) { return 0; }   # not a name: "expected identifier" is its one error

@@ -172,7 +172,7 @@
 #       on cx (`_alloc_unscoped`), so the scope's reset_via() and a plant over the arena leave both
 #       intact: native and cxvm each print `<N> passed, 0 failed` (floors 15, 15). Before the fix cxvm
 #       gave 11 passed, 2 failed (getenv answered 0; the search changed 92 planted words).
-#   R35 (6.7.20; issues/2026-12-11-niyama-matcher-memos-do-not-survive-alloc-reset.md, the niyama 1.2.2
+#   R35 (6.7.20; issues/archived/2026-12-11-niyama-matcher-memos-do-not-survive-alloc-reset.md, the niyama 1.2.2
 #       refold) tests/tcyr/crossos/niyama_survives_alloc_reset.tcyr — each niyama engine (BRE, re2, pcre,
 #       fuzzy, vim) on a fresh heap, a search after alloc_reset() and a 4 MiB plant where the heap restarts
 #       gives its answer and changes no planted byte: native and cxvm each print `<N> passed, 0 failed`, N

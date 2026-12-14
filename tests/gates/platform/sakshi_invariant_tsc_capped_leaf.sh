@@ -9,7 +9,7 @@
 # sakshi's clock init trusted a TSC that may not be invariant (or panicked "invariant TSC absent" on
 # a part that has one). Fixed at sakshi 2.7.1 (`_sk_cpuid_max_ext`, `_sk_invariant_tsc_rule`) and
 # refolded byte-identical by 6.7.20 (lib/sakshi.cyr).
-# Filed: docs/development/issues/2026-12-11-sakshi-invariant-tsc-no-max-extended-leaf-check.md
+# Filed: docs/development/issues/archived/2026-12-11-sakshi-invariant-tsc-no-max-extended-leaf-check.md
 #
 # x86_64 Linux only (qemu-x86_64 user mode stands in for each CPU; anything else is a named SKIP,
 # exit 77, as is a missing qemu-x86_64). TCG has no invariant TSC and drops `+invtsc`, so every

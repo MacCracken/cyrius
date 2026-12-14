@@ -8,7 +8,7 @@
 # 3.14.6 (`_sha_ni_cpuid_says_sha(maxleaf, ebx)` answers 0 below leaf 7; `_sha_ni_cpuid_max_basic`
 # reads CPUID.0:EAX) and refolded byte-identical by 6.7.20 — the max-leaf half of 6.7.19's
 # `_simd_avx2_rule` (tests/tcyr/crossos/simd_has_avx2_consistent.tcyr).
-# issues/2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md.
+# issues/archived/2026-12-11-sigil-sha-ni-leaf7-no-max-leaf-check.md.
 #
 # THE ROWS
 #   R   the rule over raw words (no qemu model sets a foreign bit 29 below leaf 7, so the bits are

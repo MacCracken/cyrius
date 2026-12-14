@@ -5,7 +5,7 @@
 # often uses fewer; the trim deletes the dead saves and restores (recorded as NOP runs, harvested by the compactor).
 # DEFAULT ON; CYRIUS_FRAMETRIM=0 opts out. Through 6.7.19 it deleted the restores only: the save block lies before the
 # range it searched, so every fn stored all five registers on each call
-# (issues/2026-12-07-frame-trim-keeps-dead-callee-saved-saves.md). CHANGELOG [6.7.20]
+# (issues/archived/2026-12-07-frame-trim-keeps-dead-callee-saved-saves.md). CHANGELOG [6.7.20]
 #
 # Asserts: (1) the default (trimmed) cycc self-hosts a fixpoint byte-identically;
 # (2) the trimmed cycc is STRICTLY SMALLER than the CYRIUS_FRAMETRIM=0 build AND holds fewer callee-saved SAVES (the

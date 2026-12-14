@@ -179,7 +179,7 @@ exp_refused() {
     refused "$1" "$2" "error:<source>:$3: $EXPM"
     check "$1: the one diagnostic, no warning" 1 "$(grep -c -E '^(error|warning|note)' "$T/$1.err")"
 }
-# the reporter's case (issues/2026-11-16-exponent-literal-diagnostic-never-says-exponent.md), an f64 slot
+# the reporter's case (issues/archived/2026-11-16-exponent-literal-diagnostic-never-says-exponent.md), an f64 slot
 exp_refused exp_reporter 'fn main(): i64 {\n    var tol: f64 = 1e-14;\n    var big: f64 = 1.5e3;\n    return 0;\n}\n\nvar r = main();\n' 2:20
 exp_refused exp_frac   "${L}var x: f64 = 1.5e3;\n"    2:14
 exp_refused exp_upper  "${L}var x: f64 = 2E+3;\n"     2:14

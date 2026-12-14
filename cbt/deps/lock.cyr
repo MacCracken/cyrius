@@ -317,7 +317,7 @@ fn _dep_path_in(v, path): i64 {
 # feature off, a leaf dropped from [deps] stdlib — became its row, and `deps --verify` and
 # `--locked` passed on it while the run's note said "lib/ and cyrius.lock keep it". A file with
 # no loaded row is hashed, as before; `--relock` and the bare `--lock` accept edits.
-# CHANGELOG [6.7.20] (issues/2026-12-09-deps-relocks-an-edited-lib-file-outside-the-footprint.md)
+# CHANGELOG [6.7.20] (issues/archived/2026-12-09-deps-relocks-an-edited-lib-file-outside-the-footprint.md)
 var _dep_lock_scope = 0;
 
 # One `<sha256hex>  <path>` row of cyrius.lock (`hash`: 64 hex bytes, not NUL-terminated).

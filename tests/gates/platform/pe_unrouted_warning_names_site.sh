@@ -135,7 +135,7 @@ _rf5=$(grep '^warning' "$D/rf5.err" | sed 's/: syscall(<non-literal number>, ...
 # and regression_network_probe opened its socket with a raw socket() (syscall 41, unrouted too),
 # so every PE build that included the module warned four times, and on Windows each call answered
 # -38: a timed pipe read returned 0 with bytes waiting, the probe 0 for every port
-# (issues/2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md). The build is the
+# (issues/archived/2026-12-11-regression-pipe-timeouts-return-at-once-on-windows.md). The build is the
 # file the issue names, tests/tcyr/crossos/regression_capture_exclusive.tcyr; the sub.cyr rows
 # above are its anti-vacuous half. tests/tcyr/crossos/regression_pipe_timeout_drain.tcyr runs the
 # Windows behaviour (wine, cass).
@@ -155,7 +155,7 @@ fi
 # (5) and mprotect (10), _fdlopen_verify_trusted's lstat (6), dynlib_open's fstat (5),
 # dynlib_bootstrap_tls's arch_prctl (158) — so every PE build that linked them (sandhi's TLS path
 # does) warned six times, called or not. Each fn now declines on PE with its body compiled out, at
-# the value the -38 produced (issues/2026-11-11-fdlopen-dynlib-raw-syscalls-warn-on-every-pe-build.md).
+# the value the -38 produced (issues/archived/2026-11-11-fdlopen-dynlib-raw-syscalls-warn-on-every-pe-build.md).
 # The program is the filing's (its stdlib list prepended as `cyrius build` does) plus a call to each
 # of the other four fns; the sub.cyr rows above are its anti-vacuous half.
 # tests/tcyr/crossos/fdlopen_dynlib_decline.tcyr runs the PE values (wine, cass).

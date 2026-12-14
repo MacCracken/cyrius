@@ -249,7 +249,7 @@ var GCT12: T12 = GCT.t;
 # +16 and a 16-byte over-copy would land in padding. The i32 guard packs at +12, directly after.
 # 6.7.20: the guards are zero globals, as GCT12 is (a computed initializer): a global with a value
 # is laid out before the strings, a zero one after them, so a 0x5A guard would not sit after it
-# (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). An over-copy writes
+# (issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). An over-copy writes
 # the source's next field (7) into the guard.
 var GCT12_G: i32 = 0;
 var GCT12_C = 0;

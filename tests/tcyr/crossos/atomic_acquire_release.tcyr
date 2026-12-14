@@ -1,5 +1,5 @@
 # atomic_acquire_release.tcyr — 6.7.20: lib/atomic.cyr's load-acquire and store-release
-# (issues/2026-12-07-atomic-has-no-acquire-load.md).
+# (issues/archived/2026-12-07-atomic-has-no-acquire-load.md).
 #
 # atomic_load / atomic_store are atomicity-only — on aarch64 a plain `ldr` / `str` — so a reader
 # that checked a published flag and then read the data behind it had nothing ordering the second

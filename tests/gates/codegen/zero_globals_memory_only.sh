@@ -2,7 +2,7 @@
 # zero_globals_memory_only.sh — 6.7.20. A zero-initialised global is memory only: no image writer puts its
 # bytes in the file.
 #
-# THE DEFECT (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md, filed by sakshi). The
+# THE DEFECT (issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md, filed by sakshi). The
 # writers laid the globals out in declaration order with the strings after them and put all of it in the file:
 # `p_filesz` covered every global, so a live `var zbuf: u8[65536];` added 65,544 B to an x86_64 executable and
 # 65,536 B to an aarch64 one, every byte zero (the issue's repro: nobuf 4,464 B / zbuf 70,008 B on x86_64). The

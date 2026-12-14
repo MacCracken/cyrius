@@ -112,7 +112,7 @@ if [ -n "$ln_bind" ] && [ -n "$ln_cd" ] && [ "$ln_cd" -gt "$ln_bind" ]; then ord
 check "chdir arm sits after bind 49→200 (else re-caught)" after "$ord2"
 
 # ── AXIS 1b (6.7.20): sys_fchdir and sys_dup. Neither existed outside agnos, and on aarch64 no
-# number reached fchdir (issues/2026-11-03-stdlib-has-no-sys-fchdir.md): native 50 is the listen
+# number reached fchdir (issues/archived/2026-11-03-stdlib-has-no-sys-fchdir.md): native 50 is the listen
 # compat row's source and x86 81 is native sync, so fchdir is the band's next occupant (1050), with
 # chdir's three lockstep sites plus EMACHO_SYSXLAT's 81 → 13. The host run enters a directory by
 # fd and reads the move back through getcwd; tests/tcyr/crossos/syscall_alias_band_and_ioctl.tcyr

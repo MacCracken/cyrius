@@ -1,7 +1,7 @@
 #!/bin/sh
 # Gate: lib/atomic.cyr's atomic_load_acquire / atomic_store_release are `ldar` / `stlr` on aarch64 and
 # fence-free plain accesses on x86_64 — and the two in-tree fenced halves use them (6.7.20,
-# issues/2026-12-07-atomic-has-no-acquire-load.md).
+# issues/archived/2026-12-07-atomic-has-no-acquire-load.md).
 #
 # THE DEFECT. lib/atomic.cyr had no acquire load or release store: atomic_load / atomic_store are
 # atomicity-only (a plain `ldr` / `str` on aarch64), so a reader that checked a published flag and

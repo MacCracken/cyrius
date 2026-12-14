@@ -401,7 +401,7 @@ EEXIT(S);
 # cxvm reserves past the file part and zero-fills. Every global was in the file, in declaration order: a
 # `var zb: u8[65536];` was 65,536 zero bytes of a 65,680 B .cyx (96 B without it), and
 # tests/tcyr/crossos/globals_zero_memory_only.tcyr's .cyx was 1,242,644 B
-# (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). Each global keeps its natural
+# (issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). Each global keeps its natural
 # alignment (6.6.13, _GV_ALIGN) and its offset in the gvar_byte_off mirror the var-address patch reads
 # (GVOFF). `totvar` is the globals' bytes, the figure the native writers report. CHANGELOG [6.7.20]
 var cp = GCP(S);

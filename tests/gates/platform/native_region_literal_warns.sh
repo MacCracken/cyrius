@@ -201,7 +201,7 @@ grep -q 'raw syscall 39 inside a native-aarch64 region is renumbered → 172 (ge
 echo "  axis 3: syscall(39) in a region names 172 (getpid) and 1039 for native umount2"
 
 # ── axis 3b: 50 names 1050 (6.7.20) — the fchdir filing's repro, verbatim ───────────
-# issues/2026-11-03-stdlib-has-no-sys-fchdir.md: raw 50 (native fchdir) in a region is renumbered
+# issues/archived/2026-11-03-stdlib-has-no-sys-fchdir.md: raw 50 (native fchdir) in a region is renumbered
 # to listen 201, and until 6.7.20 the warning said no alias existed ("the chain has no 1050 row"):
 # no number reached fchdir at all. The band's 1050 → 50 row now exists, so the warning names it;
 # the literal is still translated (6.7.12's D1), and the 1050 spelling runs fchdir. Compiled from

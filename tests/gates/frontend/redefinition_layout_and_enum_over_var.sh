@@ -16,7 +16,7 @@
 #     identically spelled pointer field stay silent (sp_u64, sp_pself,
 #     sp_pbelow, sp_ppbelow, sp_ppself, sp_fsame, sp_semi): the 6.6.11 note that "f64 / i64 / untyped
 #     do not differ to the parser" was stale from 6.6.10 (GFFK) on
-#     (issues/2026-12-09-struct-redefinition-ignores-an-8-byte-fields-type.md).
+#     (issues/archived/2026-12-09-struct-redefinition-ignores-an-8-byte-fields-type.md).
 # (2) An ENUM constant declared after a global of the same name whose value is ZERO or COMPUTED
 #     (`var A = 0;`, `var A = f();`, `var A = "s";`). CHK_ENUM_SHADOW refuses the opposite
 #     order and CHKDUPVAL compares two literals, but this pairing was silent. Every later use

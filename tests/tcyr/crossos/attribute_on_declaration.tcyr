@@ -1,5 +1,5 @@
 # attribute_on_declaration.tcyr — 6.7.20 (proposals/archived/2026-11-09-deprecated-constants.md B4; 6.7.20's D2
-# and D9, issues/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md).
+# and D9, issues/archived/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn.md).
 #
 # An attribute written before a top-level declaration that is not a fn:
 #   - `#deprecated("…")` before a `var` / `const` (a3: before or after the first statement, `pub` either order, every

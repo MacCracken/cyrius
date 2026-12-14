@@ -657,7 +657,7 @@ s_rc=0
 ( cd "$T/w" && "$CYCC" --syntax-only < "so16_bad.cyr" > /dev/null 2> "$T/se" ) || s_rc=$?
 check "ANTI-VACUOUS: so16_bad keeps 'expected identifier' under --syntax-only" "yes 1" "$([ "$s_rc" != 0 ] && echo yes || echo no) $(grep -c '^error:<source>:2:[0-9]*: expected identifier' "$T/se" || true)"
 
-# ── AXIS 17 (6.7.20, issues/2026-12-06-lint-refuses-impl-of-a-sibling-module-trait.md) — a TRAIT a sibling module
+# ── AXIS 17 (6.7.20, issues/archived/2026-12-06-lint-refuses-impl-of-a-sibling-module-trait.md) — a TRAIT a sibling module
 # declares. yantra's layout: `trait Transport` in src/main.cyr, an `impl Transport for ..` in each protocol module,
 # the modules concatenated by `[lib] modules`, each linted alone. Lint refused the impl module — "impl of undeclared
 # trait 'Transport' for 'YantraCdp'" — and a bound naming the trait ("unknown trait 'Transport' in the bound on type
@@ -750,7 +750,7 @@ rc=$(trl_lint src/c_gram.cyr)
 check "ANTI-VACUOUS: c_gram.cyr (a grammar error in the scalar call's statement) is refused, naming it" "yes 1" \
     "$([ "$rc" != 0 ] && echo yes || echo no) $(grep -c "expected ';', got number 2" "$T/e" || true)"
 
-# ── AXIS 18 (6.7.20, issues/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.md) — the stdlib the MANIFEST
+# ── AXIS 18 (6.7.20, issues/archived/2026-11-15-lint-refuses-a-capturing-closure-the-build-accepts.md) — the stdlib the MANIFEST
 # supplies. `cyrius build` prepends the manifest's stdlib; lint's lone compile does not (one file, `_skip_deps`), so a
 # missing stdlib fn is no refusal there — but a capturing closure's "a capturing closure needs include "lib/alloc.cyr"
 # for its heap env" was one, as were an async fn's (`lib/alloc.cyr`) and `await`'s (`lib/async.cyr`, two wordings):

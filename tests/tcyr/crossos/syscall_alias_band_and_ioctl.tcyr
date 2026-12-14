@@ -144,7 +144,7 @@ assert_eq(umount_native(), 0 - 2, "the 1039 alias in a native region runs umount
 #endif
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 6.7.20 — sys_fchdir and sys_dup (issues/2026-11-03-stdlib-has-no-sys-fchdir.md). Neither
+# 6.7.20 — sys_fchdir and sys_dup (issues/archived/2026-11-03-stdlib-has-no-sys-fchdir.md). Neither
 # existed outside agnos, and on aarch64 no number reached fchdir: native 50 is the x86-compat
 # listen row's source (raw 50 ran listen: -ENOTSOCK), x86 81 is native sync (it ran sync: 0) and
 # 1050 had no row (-ENOSYS). The aarch64 peer now spells SYS_FCHDIR as the private alias 1050

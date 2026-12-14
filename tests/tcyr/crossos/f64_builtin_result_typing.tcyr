@@ -18,7 +18,7 @@
 # f64_from / f32_to), and an INTEGER (bit-pattern) compare otherwise: with untyped arguments (41 ecosystem sites
 # compare those bits on purpose), and `f32_from(c) < x` always. A builtin result inside a comparison that is then
 # multiplied is an integer. (6.7.20: both halves pinned, as the guide now states them — its 6.6.10 note said every
-# such compare was an integer one; issues/2026-11-16-guide-builtin-result-compare-note-is-stale.md.)
+# such compare was an integer one; issues/archived/2026-11-16-guide-builtin-result-compare-note-is-stale.md.)
 #
 # The cx target has no transcendental ops and (until its stubs are real) an identity
 # f64_sqrt/f64_floor, so those rows are compiled off there; the f64_add/sub/mul/div/neg/abs

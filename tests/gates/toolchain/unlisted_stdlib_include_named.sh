@@ -2,7 +2,7 @@
 # unlisted_stdlib_include_named.sh — 6.7.20. A project's `include "lib/X.cyr"` of a stdlib module its
 # `[deps] stdlib` does not list is NAMED: `cyrius build` says the build compiled the toolchain's copy,
 # which neither lib/ nor cyrius.lock covers, and which leaf to list.
-# (issues/2026-11-16-unlisted-stdlib-include-resolves-from-the-toolchain.md)
+# (issues/archived/2026-11-16-unlisted-stdlib-include-resolves-from-the-toolchain.md)
 #
 # WHY. cycc retries a `lib/` include its CWD cannot open against the toolchain's store slot
 # (src/frontend/lex/readfile.cyr, READFILE). For a project that is a module the manifest does not list:

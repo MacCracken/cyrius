@@ -146,7 +146,7 @@ else check "the nested no-marker build is non-trivial" "yes" "no"; fi
 if cmp -s "$D/neu/p.bin" "$D/neu/m.bin"; then check "nested: marked == unmarked" "yes" "yes"
 else check "nested: marked == unmarked" "yes" "no"; fi
 
-# ── AXIS 7 (6.7.20): A MENTION IS NOT A REFERENCE (issues/2026-11-04-pkgver-declared-by-a-comment-mention.md).
+# ── AXIS 7 (6.7.20): A MENTION IS NOT A REFERENCE (issues/archived/2026-11-04-pkgver-declared-by-a-comment-mention.md).
 # The scan matched `CYRIUS_PKG_` anywhere in the unit, so a bundle whose COMMENT named the constant
 # declared it in every unit that included the bundle, and the literal, first in .rodata, shifted every
 # later literal by the version's length. A comment, a string body and a longer name are not references

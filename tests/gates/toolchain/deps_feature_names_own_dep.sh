@@ -3,7 +3,7 @@
 # optional dependency of that name; a `[groups]` entry that lists its own name vendors the stdlib
 # leaf of that name when one exists.
 #
-# 6.7.20 (issues/2026-12-03-feature-naming-its-own-optional-dep-never-activates-it.md, filed from a
+# 6.7.20 (issues/archived/2026-12-03-feature-naming-its-own-optional-dep-never-activates-it.md, filed from a
 # port's manifest). `ranga = ["ranga", "mabda"]` beside an optional [deps.ranga] is the natural way
 # to write "this feature turns on the dependency of the same name, plus these others". MEASURED on
 # 6.7.19 (row F1): `cyrius -v deps --features ranga` vendored mabda, printed
