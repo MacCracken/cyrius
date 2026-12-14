@@ -29,6 +29,12 @@
 #      AT_SYSINFO_EHDR pointers out of a file another user may plant.
 #   R6 (wine) dynlib_read_auxv answers -1 in a PE build (the open-failed answer; wine's own auxv, 368 B,
 #      before), and -3 for a NULL buffer still.
+#   R7 (wine, its file trace) the RUNTIME row: a PE probe calling every swept fn — the account lookups,
+#      dynlib_read_auxv, and lib/regression.cyr's regression_pipe_to_bin_capture / regression_exec_in_dir3
+#      with no capture file (which opened /dev/null, C:\dev\null on Windows, for writing before their
+#      fork answered -38) — makes no CreateFileW of a `/`-rooted path under WINEDEBUG=trace+file. The
+#      control: the probe's own relative file is in the trace (a wine built without traces is a named
+#      SKIP, never a pass); the answers are `4 -1 -1 -1 -1 -1 -1 -1`.
 #
 # MUTATION LEDGER (2026-12-13, wine 11.23; each measured, the tree restored after):
 #   MU1 the base lib (79fa71edc's lib/pwd.cyr, grp.cyr, shadow.cyr) -> RED R1 (all three strings in the
@@ -39,6 +45,8 @@
 #       root-only, -1 either way), which is why R1 is emit-level.
 #   MU5 lib/dynlib.cyr's base (no Windows arm in dynlib_read_auxv) -> RED R5 (/proc/self/auxv in the PE
 #       build), R6 (`368 -3`).
+#   MU6 lib/regression.cyr's base (the two parent-side /dev/null opens) -> RED R7 (2 x CreateFileW
+#       L"/dev/null"); MU1 and MU5 are RED in R7 too (L"/etc/passwd" … L"/proc/self/auxv").
 #
 # CC = ${CYCC:-build/cycc}; CYRIUS_TARGET_WIN=1 makes it emit PE. Exit 77 = could not run.
 set -u
@@ -132,6 +140,38 @@ syscall(SYS_WRITE, 1, "\n", 1);
 syscall(SYS_EXIT, 0);
 EOF
 
+# Every swept fn once (R7): a control read of its own relative file first.
+cat > "$D/sweep.cyr" << 'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/fmt.cyr"
+include "lib/pwd.cyr"
+include "lib/grp.cyr"
+include "lib/shadow.cyr"
+include "lib/dynlib.cyr"
+include "lib/regression.cyr"
+alloc_init();
+var rec[64];
+var sb[4096];
+var gids: i64[16];
+var ab[4096];
+var envp[8];
+store64(&envp, 0);
+fn _put(v): i64 { fmt_int(v); syscall(SYS_WRITE, 1, " ", 1); return 0; }
+_put(file_read_all("sweep_ctl.txt", &ab, 64));
+_put(pwd_getpwnam("root", &rec, &sb, 4096));
+_put(grp_getgrgid(0, &rec, &sb, 4096));
+_put(grp_getgrouplist("root", 0, &gids, 16));
+_put(shadow_getspnam("root", &rec, &sb, 4096));
+_put(dynlib_read_auxv(&ab, 4096));
+_put(regression_pipe_to_bin_capture("sweep_bin.exe", "sweep_ctl.txt", 0, &envp));
+_put(regression_exec_in_dir3(".", "sweep_bin.exe", 0, 0, 0, 0, &envp));
+syscall(SYS_WRITE, 1, "\n", 1);
+syscall(SYS_EXIT, 0);
+EOF
+
 # _build OUT SRC [ENV=VAL] — compile SRC with $CC into OUT; 0 when OUT is non-empty.
 _build() {
     _o=$1; _s=$2; shift 2
@@ -183,8 +223,8 @@ else ok "R5: the PE build of dynlib_read_auxv carries no /proc/self/auxv (the x8
 
 # R2, R3, R6 — wine.
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: R2-R3, R6 — wine not installed (cass runs pwd_grp_shadow_windows_no_database.tcyr and fdlopen_dynlib_decline.tcyr for real)"
-    skip=$((skip + 3))
+    echo "  SKIP: R2-R3, R6-R7 — wine not installed (cass runs pwd_grp_shadow_windows_no_database.tcyr and fdlopen_dynlib_decline.tcyr for real)"
+    skip=$((skip + 4))
 else
     mkdir -p "$WHM" "$D/w"
     if ! _build "$D/w/pwroot.exe" "$D/pwroot.cyr" CYRIUS_TARGET_WIN=1; then
@@ -211,6 +251,26 @@ else
             ok "R6: under wine dynlib_read_auxv answers -1 in a PE build (and -3 for a NULL buffer)"
         else bad "R6: under wine dynlib_read_auxv answers '$got' (exit $rc; want '-1 -3' — a count is a file read)"; fi
     else bad "R6: no PE auxv probe (R5 did not build it)"; fi
+    # R7 — the runtime row: wine's file trace sees every CreateFileW the probe makes.
+    if ! _build "$D/w/sweep.exe" "$D/sweep.cyr" CYRIUS_TARGET_WIN=1; then
+        bad "R7: the sweep probe does not build for PE: $(grep -m1 '^error' "$D/w/sweep.exe.err")"
+    else
+        printf 'ctl\n' > "$D/w/sweep_ctl.txt"
+        rc=0
+        ( cd "$D/w" && LANG=C.UTF-8 WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=trace+file \
+            WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine sweep.exe ) \
+            > "$D/r7.out" 2> "$D/r7.trace" || rc=$?
+        got=$(tr -d '\r' < "$D/r7.out")
+        rooted=$(grep -o 'CreateFileW L"/[^"]*"' "$D/r7.trace" | sort -u | tr '\n' ' ' || true)
+        if ! grep -q 'CreateFileW L"sweep_ctl.txt"' "$D/r7.trace"; then
+            echo "  SKIP: R7 — wine's file trace shows no CreateFileW of the probe's own file (a wine built without traces?)"
+            skip=$((skip + 1))
+        elif [ -n "$rooted" ]; then
+            bad "R7: under wine's file trace the PE probe opened $rooted— a Linux system path, C:\\… on Windows"
+        elif [ "$rc" != 0 ] || [ "$got" != '4 -1 -1 -1 -1 -1 -1 -1 ' ]; then
+            bad "R7: the sweep probe exits $rc answering '$got' (want '4 -1 -1 -1 -1 -1 -1 -1 ')"
+        else ok "R7: under wine's file trace a PE probe calling every swept fn opens no /-rooted path (its own file: seen)"; fi
+    fi
 fi
 
 echo "$G: $pass passed, $fail failed, $skip skipped"

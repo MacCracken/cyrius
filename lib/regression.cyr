@@ -1009,7 +1009,15 @@ fn regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp): i64 {
 
     var out_fd = 0 - 1;
     if (out_path == 0) {
+        # ⛔ CYRIUS-2026-0056: no /dev/null on Windows, where it is the DRIVE-RELATIVE C:\dev\null any
+        # local user may create — this opened another user's file for writing, and only then did the
+        # fork answer -38. -2 there, what that open answers with no C:\dev\null, so the verb answers
+        # -1 as it always did (PE has no fork). regression_exec_in_dir3 the same. CHANGELOG [6.7.20]
+        #ifdef CYRIUS_TARGET_WIN
+        out_fd = 0 - 2;
+        #else
         out_fd = sys_open("/dev/null", 1, 0);
+        #endif
     } else {
         # The per-target bits: Linux's 577 is O_WRONLY|O_ASYNC|O_CREAT on Darwin. CHANGELOG [6.7.16]
         out_fd = sys_open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 420);
@@ -1634,7 +1642,12 @@ fn regression_codesign_remote(target, remote_path, envp): i64 {
 fn regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp): i64 {
     var out_fd = 0 - 1;
     if (out_path == 0) {
+        # Never C:\dev\null on Windows: regression_pipe_to_bin_capture's note. CHANGELOG [6.7.20]
+        #ifdef CYRIUS_TARGET_WIN
+        out_fd = 0 - 2;
+        #else
         out_fd = sys_open("/dev/null", 1, 0);
+        #endif
     } else {
         # The per-target bits: Linux's 577 is O_WRONLY|O_ASYNC|O_CREAT on Darwin. CHANGELOG [6.7.16]
         out_fd = sys_open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 420);

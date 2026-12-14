@@ -3449,7 +3449,8 @@ _chk_gate "$ROOT/tests/gates/platform/pe_system_programs_absolute.sh"
 # planted one made pwd_getpwnam("root") answer `/planted`). lib/pwd.cyr, grp.cyr and shadow.cyr answer
 # "no database" there (-1, a missing file's answer on Linux). R1 (emit-level): the PE build carries none
 # of the paths; R2 / R3 (wine) the filed repro prints `no root entry` and every lookup is -1; R4 x86
-# Linux unchanged. The sweep's rows: R5 / R6 dynlib_read_auxv (no /proc/self/auxv on PE: -1).
+# Linux unchanged. The sweep's rows: R5 / R6 dynlib_read_auxv (no /proc/self/auxv on PE: -1); R7 wine's
+# file trace: a PE probe calling every swept fn (regression's no-capture verbs too) opens no /-rooted path.
 # Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/pe_no_drive_root_system_files.sh"
 
