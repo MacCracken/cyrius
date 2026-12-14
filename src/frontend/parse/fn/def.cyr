@@ -6525,24 +6525,27 @@ fn _gso_frame(S, x, par): i64 {
 # The type at token x read in frame f (-1: fi's body): a frame for a generic struct instance, -2 for fi's type
 # parameter (its token in `_gso_ti`), -1 for anything else — a concrete struct (no T past it), a scalar, a pointer.
 # A name that is the frame's struct's own type parameter is its argument there, read in the frame below.
+# (The frame is made past the loop: a `return f(..)` inside a loop keeps a tail call's `jmp +0`, jmp_to_next.sh.)
 fn _gso_res(S, fi, x, f): i64 {
     var hops = 0;
     while (hops < 16) {
         if (TOKTYP(S, x) != 2) { return 0 - 1; }
-        if (TOKTYP(S, x + 1) == 19) { return _gso_frame(S, x, f); }
-        if (f < 0) {
+        if (TOKTYP(S, x + 1) == 19) { hops = 99; }   # a generic struct instance: its frame, below
+        elif (f < 0) {
             if (_is_tparam_of(S, fi, TOKVAL(S, x)) == 0) { return 0 - 1; }
             _gso_ti = x;
             return 0 - 2;
+        } else {
+            var s = _gso_slot(S, load64(_gso_fr + f * 24), TOKVAL(S, x));
+            if (s < 0) { return 0 - 1; }
+            x = _gso_arg(S, load64(_gso_fr + f * 24 + 8), s);
+            if (x < 0) { return 0 - 1; }
+            f = load64(_gso_fr + f * 24 + 16);
+            hops = hops + 1;
         }
-        var s = _gso_slot(S, load64(_gso_fr + f * 24), TOKVAL(S, x));
-        if (s < 0) { return 0 - 1; }
-        x = _gso_arg(S, load64(_gso_fr + f * 24 + 8), s);
-        if (x < 0) { return 0 - 1; }
-        f = load64(_gso_fr + f * 24 + 16);
-        hops = hops + 1;
     }
-    return 0 - 1;
+    if (hops != 99) { return 0 - 1; }
+    return _gso_frame(S, x, f);
 }
 # The slot of the type parameter named `noff` in the generic definition whose `<` is token glt, or -1.
 fn _gso_slot(S, glt, noff): i64 {
