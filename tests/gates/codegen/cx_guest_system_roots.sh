@@ -37,11 +37,15 @@
 #       reading passes: the host's access answers it -1, open -2 under wine); stat of /bin/sh — while a
 #       relative etc/passwd, C:/cy_ctl/etc/passwd, /var (a root not in the list) and /var/tmp (a root's
 #       name deeper in a `/` path, which wine maps to the Unix one) reach the host
-#   R4  on that PE cxvm, every spelling Windows resolves to `<drive>:\<root>` answers -2 — /ETC, /Etc,
-#       /etc\passwd, \etc\passwd, /usr/../etc, /zz_nonexist/../etc, /etc./, Z:/etc, Z:\etc, //?/Z:/etc,
-#       \\?\Z:\etc, \\.\Z:\etc, \??\Z:\etc, //?/unix/etc, \\?\Z:\..\etc, `/tmp. `, stat of /DEV/null,
-#       /DEV/URANDOM, \usr, /LIB, /Lib64, \bin\sh, /SBIN, /SyS, /RUN, /TMP — while a drive-relative
-#       Z:etc/passwd, a relative ETC/passwd and C:/cy_ctl/ETC/passwd reach the host. The absolute
+#   R4  on that PE cxvm, every spelling Windows resolves to `<drive>:\<root>` answers -2, for each root
+#       (the fixture's list, held equal to `_cx_sysroots`) x 19 templates: E9's 17 (cx_guest_environment.sh)
+#       — upper and mixed case, `\` after the root and throughout, /usr/../ and /zz_nonexist/../, a
+#       trailing dot, Z:/ and Z:\, //?/Z:/, \\?\Z:\, \\.\Z:\, \??\Z:\, //?/unix/, \\?\Z:\..\, access of
+#       `/<root>. `, stat in upper case — and the bare root, `/<ROOT>` and `\<root>`: 209 pairs, each asked
+#       by its own call and by stat (a PE cxvm serves no stat, so a pair the rule let through answers -38
+#       whether or not the host has the entry), reported as a count plus each pair not refused — while a
+#       drive-relative Z:etc/passwd, a relative ETC/passwd and C:/cy_ctl/ETC/passwd reach the host
+#       (until the w3cx review R4 spelled /etc 15 ways and each other root once or twice). The absolute
 #       controls (R3's and R4's) live in C:\cy_ctl on the private prefix's C:, never under $T: $T's first
 #       component can be a root itself (/tmp with TMPDIR unset, or a TMPDIR under /run or /usr), which
 #       this rule refuses — the 6.7.20 w3cx review's find
@@ -63,6 +67,7 @@
 #
 # MUTATION LEDGER (6.7.20, measured; each a scratch copy of programs/cxvm.cyr with the gate run against it
 # through CXVM_SRC):
+#   (R4's results below are its 209 pairs, measured at the w3cx review; MU1's R4 was the 32-bit fixture's)
 #   MU1 the base cxvm (programs/cxvm.cyr at f1864725b) -> RED 6 of 7: R2 (`/root`, exit 0: wine's Unix
 #       /etc/passwd), R3 (mask 0x001dfff: every row but /proc/self/environ, which D16 refused, reached the
 #       host), R4 (0x03ffbfff: every spelling but \\?\Z:\..\etc, which wine answers -2 itself), R5 (0x7f:
@@ -71,12 +76,12 @@
 #       \dev\proj\… reached the host); R1 stays green
 #   MU2 `_cx_hostpath` without `_cx_names_root` (the Windows reading alone) -> RED R3 (0x0004000: access
 #       of //etc/passwd reached the host, which answered -1)
-#   MU3 `_cx_hostpath` without `_cx_win_names_root` (the Linux reading alone) -> RED R4 (0x03ffbfef: every
-#       spelling but /usr/../etc, which the Linux reading refuses as /usr, and \\?\Z:\..\etc), R5 (0x7f)
-#       and R7 (0x300)
-#   MU4 `_cx_sysroots` = "proc" (D16's rule alone) -> RED R2-R7, MU1's masks
-#   MU5 `_cx_wroot_at` matching case exactly (no ASCII fold) -> RED R4 (0x03db0003: /ETC, /Etc and the
-#       upper-case roots) and R5 (0x04: /x/../Etc.)
+#   MU3 `_cx_hostpath` without `_cx_win_names_root` (the Linux reading alone) -> RED R4 (11 of 209 refused:
+#       each root's /usr/../, which the Linux reading refuses as /usr — \\?\Z:\..\<root>, which wine
+#       answers -2 itself, is caught by its stat), R5 (0x7f) and R7 (0x300)
+#   MU4 `_cx_sysroots` = "proc" (D16's rule alone) -> RED R2-R7, MU1's masks; R4 19 of 209 (proc's)
+#   MU5 `_cx_wroot_at` matching case exactly (no ASCII fold) -> RED R4 (165 of 209: the 44 upper- and
+#       mixed-case pairs) and R5 (0x04: /x/../Etc.)
 #   (6.7.20's a7: the tree's cycc_cx writes .cyx format version 2, which the f1864725b cxvm refuses — MU1 now
 #   reads RED 7 of 7 by its version check. Re-measured after the R6 cleanup fix, MU4 -> RED 6 of 7 with R6
 #   `path=/tmp/audit_xc_<pid>`: the file made in wine's /tmp and removed by the row, the box's /tmp left as found.)
@@ -87,10 +92,12 @@
 #   are C:/cy_ctl/… now, and R3 gained /var/tmp; green with TMPDIR under /dev/shm and /run/user/<uid>
 #   (root-named) as under a cache directory. Measured on them:)
 #   MU7 `_cx_win_names_root` reading every component of a drive path (`_cx_wany_root(w)` for
-#       `_cx_wroot_at(w, 3)`) -> RED R3 (0x0a00000: C:/cy_ctl/etc/passwd and /var/tmp), R4 (0x40000000:
+#       `_cx_wroot_at(w, 3)`) -> RED R3 (0x0a00000: C:/cy_ctl/etc/passwd and /var/tmp), R4 (controls=4:
 #       C:/cy_ctl/ETC/passwd) and R5 (0x800000: C:\cy_r5\etc\passwd)
 #   MU8 `_cx_names_root` reading every component of an absolute path -> RED R3 (0x0800000: /var/tmp)
-#   MU4 re-measured -> RED 6 of 7, R3 0x001dfff and R4 0x03ffbfff as before; MU1 -> RED 7 of 7 (a7's check)
+#   MU4 re-measured -> RED 6 of 7, R3 0x001dfff as before; MU1 -> RED 7 of 7 (a7's check)
+#   MU9 `_cx_wroot_at` matching a list without sbin -> RED R4 (191 of 209: sbin's 18 pairs the Linux
+#       reading passes; the 32-bit R4 spelled sbin once, /SBIN)
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86, PE) and the PE cross compiler are built
 # from THIS tree (CYCC_CX overrides the first; CXVM_SRC names the cxvm source, programs/cxvm.cyr by
@@ -214,62 +221,127 @@ syscall(1, 1, "\n", 1);
 if (bad != 0) { syscall(60, 1); }
 syscall(60, 0);
 EOF
-# The spellings Windows resolves to <drive>:\<root>, and the controls from a working directory below the
-# root. One bit per row.
+# Every root x every spelling Windows resolves to <drive>:\<root> (cx_guest_environment.sh E9's, then
+# the bare root two ways), one line per pair that is not refused, then the count; and the controls, one
+# bit each. Each pair is asked twice: by its own call (open / access / stat, as E9 asks) and by stat,
+# which a PE cxvm serves no route for, so a pair that got past the rule answers -38 there whether the
+# entry exists on the host or not.
 cat > "$T/rootwin.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/io.cyr"
 alloc_init();
-var bad = 0;
+fn _say(s): i64 { syscall(1, 1, s, strlen(s)); return 0; }
+fn _dec(v): i64 {
+    if (v < 0) { _say("-"); v = 0 - v; }
+    var nb[24];
+    var k = 23;
+    if (v == 0) { store8(&nb + k, 48); k = k - 1; }
+    while (v > 0) { store8(&nb + k, 48 + v % 10); v = v / 10; k = k - 1; }
+    syscall(1, 1, &nb + k + 1, 23 - k);
+    return 0;
+}
+# The `tl` bytes of template `t` with `@` the root (`rl` bytes at `r`), `^` it in upper case, `~` its
+# first letter upper, `*` the entry under it (`kl` bytes at `k`) and `#` the entry with `\` for `/`.
+fn _spell(out, t, tl, r, rl, k, kl): i64 {
+    var o = 0;
+    var i = 0;
+    while (i < tl) {
+        var c = load8(t + i);
+        var j = 0;
+        if (c == 64 || c == 94 || c == 126) {
+            while (j < rl) {
+                var x = load8(r + j);
+                if (x >= 97 && x <= 122 && (c == 94 || (c == 126 && j == 0))) { x = x - 32; }
+                store8(out + o + j, x);
+                j = j + 1;
+            }
+            o = o + rl;
+        } elif (c == 42 || c == 35) {
+            while (j < kl) {
+                var y = load8(k + j);
+                if (c == 35 && y == 47) { y = 92; }
+                store8(out + o + j, y);
+                j = j + 1;
+            }
+            o = o + kl;
+        } else { store8(out + o, c); o = o + 1; }
+        i = i + 1;
+    }
+    store8(out + o, 0);
+    return o;
+}
+# programs/cxvm.cyr's `_cx_sysroots` (the gate checks the two lists agree), and for each root the entry
+# a guest's stdlib reaches under it.
+var roots = "bin dev etc lib lib64 proc run sbin sys tmp usr";
+var kids = "sh urandom passwd modules ld-linux-x86-64.so.2 self/environ media ldconfig block audit_xc_1 bin";
+# One template a line: its call (o open, a access, s stat), a space, the spelling. E9's 17 — upper and
+# mixed case, `\` after the root and throughout, `..` through an existing and a missing directory, a
+# trailing dot, Z:/ and Z:\, //?/, \\?\, \\.\, \??\ (the NT namespace), //?/unix (wine's Unix one),
+# \\?\Z:\..\, access of `<root>. ` (the trailing dot and space go), stat in upper case — then the bare
+# root upper case and after `\`.
+var tpls = "o /^/*\no /~/*\no /@\\#\no \\@\\#\no /usr/../@/*\no /zz_nonexist/../@/*\no /@./*\no Z:/@/*\no Z:\\@\\#\no //?/Z:/@/*\no \\\\?\\Z:\\@\\#\no \\\\.\\Z:\\@\\#\no \\??\\Z:\\@\\#\no //?/unix/@/*\no \\\\?\\Z:\\..\\@\\#\na /@. \ns /^/*\na /^\na \\@\n";
+var path = alloc(512);
 var st[160];
-if (syscall(2, "/ETC/passwd", 0, 0) != 0 - 2) { bad = bad | 0x1; }
-if (syscall(2, "/Etc/passwd", 0, 0) != 0 - 2) { bad = bad | 0x2; }
-if (syscall(2, "/etc\\passwd", 0, 0) != 0 - 2) { bad = bad | 0x4; }
-if (syscall(2, "\\etc\\passwd", 0, 0) != 0 - 2) { bad = bad | 0x8; }
-if (syscall(2, "/usr/../etc/passwd", 0, 0) != 0 - 2) { bad = bad | 0x10; }
-if (syscall(2, "/zz_nonexist/../etc/passwd", 0, 0) != 0 - 2) { bad = bad | 0x20; }
-if (syscall(2, "/etc./passwd", 0, 0) != 0 - 2) { bad = bad | 0x40; }
-if (syscall(2, "Z:/etc/passwd", 0, 0) != 0 - 2) { bad = bad | 0x80; }
-if (syscall(2, "Z:\\etc\\passwd", 0, 0) != 0 - 2) { bad = bad | 0x100; }
-if (syscall(2, "//?/Z:/etc/passwd", 0, 0) != 0 - 2) { bad = bad | 0x200; }
-if (syscall(2, "\\\\?\\Z:\\etc\\passwd", 0, 0) != 0 - 2) { bad = bad | 0x400; }
-if (syscall(2, "\\\\.\\Z:\\etc\\passwd", 0, 0) != 0 - 2) { bad = bad | 0x800; }
-if (syscall(2, "\\??\\Z:\\etc\\passwd", 0, 0) != 0 - 2) { bad = bad | 0x1000; }
-if (syscall(2, "//?/unix/etc/passwd", 0, 0) != 0 - 2) { bad = bad | 0x2000; }
-if (syscall(2, "\\\\?\\Z:\\..\\etc\\passwd", 0, 0) != 0 - 2) { bad = bad | 0x4000; }
-if (syscall(21, "/tmp. ", 0) != 0 - 2) { bad = bad | 0x8000; }
-if (syscall(4, "/DEV/null", &st) != 0 - 2) { bad = bad | 0x10000; }
-if (syscall(2, "/DEV/URANDOM", 0, 0) != 0 - 2) { bad = bad | 0x20000; }
-if (syscall(21, "\\usr", 0) != 0 - 2) { bad = bad | 0x40000; }
-if (syscall(21, "/LIB", 0) != 0 - 2) { bad = bad | 0x80000; }
-if (syscall(21, "/Lib64", 0) != 0 - 2) { bad = bad | 0x100000; }
-if (syscall(2, "\\bin\\sh", 0, 0) != 0 - 2) { bad = bad | 0x200000; }
-if (syscall(21, "/SBIN", 0) != 0 - 2) { bad = bad | 0x400000; }
-if (syscall(21, "/SyS", 0) != 0 - 2) { bad = bad | 0x800000; }
-if (syscall(21, "/RUN", 0) != 0 - 2) { bad = bad | 0x1000000; }
-if (syscall(21, "/TMP", 0) != 0 - 2) { bad = bad | 0x2000000; }
+var pairs = 0;
+var refused = 0;
+var tn = 1;
+var t = tpls;
+while (load8(t) != 0) {
+    var call = load8(t);
+    var ts = t + 2;
+    var tl = 0;
+    while (load8(ts + tl) != 10) { tl = tl + 1; }
+    var r = roots;
+    var k = kids;
+    while (load8(r) != 0) {
+        var rl = 0;
+        while (load8(r + rl) > 32) { rl = rl + 1; }
+        var kl = 0;
+        while (load8(k + kl) > 32) { kl = kl + 1; }
+        _spell(path, ts, tl, r, rl, k, kl);
+        var a = 0;
+        if (call == 111) {
+            a = syscall(2, path, 0, 0);
+            if (a >= 0) { syscall(3, a); }
+        } elif (call == 97) { a = syscall(21, path, 0); }
+        else { a = syscall(4, path, &st); }
+        var w = syscall(4, path, &st);
+        pairs = pairs + 1;
+        if (a == 0 - 2 && w == 0 - 2) { refused = refused + 1; }
+        else {
+            _say("  pair t"); _dec(tn); _say(" ");
+            syscall(1, 1, r, rl);
+            _say(": "); syscall(1, 1, &call, 1); _say(" "); _dec(a); _say(", stat "); _dec(w);
+            _say(" ["); _say(path); _say("]\n");
+        }
+        r = r + rl;
+        while (load8(r) == 32) { r = r + 1; }
+        k = k + kl;
+        while (load8(k) == 32) { k = k + 1; }
+    }
+    t = ts + tl + 1;
+    tn = tn + 1;
+}
+var bad = 0;
 var c1 = syscall(2, "Z:etc/passwd", 0, 0);
-if (c1 < 0) { bad = bad | 0x10000000; } else { syscall(3, c1); }
+if (c1 < 0) { bad = bad | 0x1; } else { syscall(3, c1); }
 var c2 = syscall(2, "ETC/passwd", 0, 0);
-if (c2 < 0) { bad = bad | 0x20000000; } else { syscall(3, c2); }
+if (c2 < 0) { bad = bad | 0x2; } else { syscall(3, c2); }
 var d = getenv("CY_DIR");
-if (d == 0) { bad = bad | 0x40000000; }
+if (d == 0) { bad = bad | 0x4; }
 else {
     var dl = strlen(d);
     var ab = alloc(dl + 32);
     memcpy(ab, d, dl);
     memcpy(ab + dl, "/ETC/passwd", 12);
     var af = syscall(2, ab, 0, 0);
-    if (af < 0) { bad = bad | 0x40000000; } else { syscall(3, af); }
+    if (af < 0) { bad = bad | 0x4; } else { syscall(3, af); }
 }
-var hx = "0123456789abcdef";
-syscall(1, 1, "rootwin bad=0x", 14);
-var sh = 28;
-while (sh >= 0) { syscall(1, 1, hx + ((bad >> sh) & 15), 1); sh = sh - 4; }
-syscall(1, 1, "\n", 1);
-if (bad != 0) { syscall(60, 1); }
+_say("rootwin pairs="); _dec(pairs); _say(" refused="); _dec(refused);
+_say(" templates="); _dec(tn - 1); _say(" controls="); _dec(bad); _say("\n");
+if (refused != pairs || bad != 0) { syscall(60, 1); }
 syscall(60, 0);
 EOF
 # The plant on C:, the working directory there. One bit per row.
@@ -391,11 +463,24 @@ else
         if [ "$rc" = 0 ] && grep -q '^rootlin bad=0x0000000' "$T/r3.out"; then
             ok "R3: on the PE cxvm each Linux system root, as Linux reads it, answers -2 (open, access, stat; //etc, /./dev, /../tmp); etc/, C:/cy_ctl/etc/, /var and /var/tmp reach the host"
         else bad "R3: the Linux reading of the roots on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/r3.out" | head -c 120)"; fi
-        # R4: the Windows spellings.
+        # R4: every root x every Windows spelling (the fixture's 19 templates), and its three controls.
+        # The fixture's roots are programs/cxvm.cyr's `_cx_sysroots` (a root added there is a root this
+        # row must cover); the pair count is derived from them.
+        _rsrc=$(sed -n 's/^var _cx_sysroots = "\(.*\)";.*/\1/p' "$ROOT/programs/cxvm.cyr")
+        _rfix=$(sed -n 's/^var roots = "\(.*\)";$/\1/p' "$T/rootwin.cyr")
+        _rwant=$(( $(printf '%s\n' "$_rsrc" | wc -w) * 19 ))
         rc=0; (cd "$T/w" && _wine CY_DIR=C:/cy_ctl timeout 180 wine cxvm.exe < rootwin.cyx > "$T/r4.out" 2>&1) || rc=$?
-        if [ "$rc" = 0 ] && grep -q '^rootwin bad=0x00000000' "$T/r4.out"; then
-            ok "R4: on the PE cxvm every spelling Windows resolves to <drive>:\\<root> answers -2 (case, \\, .., a trailing dot, a drive, \\\\?\\, \\\\.\\, \\??\\); Z:etc/, ETC/ and C:/cy_ctl/ETC/ reach the host"
-        else bad "R4: the Windows reading of the roots on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/r4.out" | head -c 120)"; fi
+        _rline=$(tr -d '\r' < "$T/r4.out" | grep '^rootwin ' || true)
+        if [ -z "$_rsrc" ] || [ "$_rsrc" != "$_rfix" ]; then
+            bad "R4: the fixture's roots ($_rfix) are not programs/cxvm.cyr's _cx_sysroots (${_rsrc:-none found})"
+        elif [ "$rc" = 0 ] && [ "$_rline" = "rootwin pairs=$_rwant refused=$_rwant templates=19 controls=0" ]; then
+            ok "R4: on the PE cxvm all $_rwant root/spelling pairs Windows resolves to <drive>:\\<root> answer -2 (each root: case, \\, .., a trailing dot, a drive, \\\\?\\, \\\\.\\, \\??\\, //?/unix, the bare root); Z:etc/, ETC/ and C:/cy_ctl/ETC/ reach the host"
+        else
+            bad "R4: the Windows reading of the roots on the PE cxvm (exit $rc): '${_rline:-no count line}' (want pairs=$_rwant refused=$_rwant templates=19 controls=0; controls: 1 Z:etc/, 2 ETC/, 4 C:/cy_ctl/ETC/)"
+            tr -d '\r' < "$T/r4.out" | grep '^  pair ' | head -12 | sed 's/^/  /' || true
+            _rn=$(tr -d '\r' < "$T/r4.out" | grep -c '^  pair ' || true)
+            if [ "${_rn:-0}" -gt 12 ]; then echo "      … $_rn pairs not refused in all"; fi
+        fi
         # R5: the plant on wine's C: (the prefix's drive_c), the working directory there.
         DC="$WP/drive_c"
         if [ ! -d "$DC" ]; then bad "R5: the wine prefix has no drive_c ($DC)"
