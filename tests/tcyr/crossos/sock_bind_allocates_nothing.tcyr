@@ -1,5 +1,6 @@
-# sock_bind_allocates_nothing.tcyr — 6.7.21: a bind fills its sockaddr_in on the stack, so it
-# allocates nothing, failed or not, on every target that has BSD sockets. CHANGELOG [6.7.21]
+# sock_bind_allocates_nothing.tcyr — 6.7.21: a bind (and a connect) fills its sockaddr_in on the
+# stack, so it allocates nothing, failed or not, on every target that has BSD sockets.
+# CHANGELOG [6.7.21]
 #
 # THE GAP THIS GUARDS (issues/2026-12-08-sock-bind-allocates-its-sockaddr.md, sandhi 1.14.1's
 # review): sock_bind built its address with sockaddr_in(), an alloc(16) the no-free heap never got
@@ -14,11 +15,17 @@
 #   - the stack-built address still binds what it names: getsockname answers AF_INET, a port the
 #     kernel picked (> 0) and 127.0.0.1 — so the layout (Darwin's sin_len byte included) is right;
 #   - 100 refused binds (a socket that is already bound; fd -1) are Err and allocate nothing.
+# sock_connect had the same sockaddr_in() (met beside it, 6.7.21) and fills the stack too:
+#   - 100 TCP connects to a loopback listener (each accepted) allocate nothing, and every one
+#     reaches the listener's port — the stack-built address names it, port bytes in network order;
+#   - 100 UDP connects to a bound UDP socket, the same;
+#   - 100 refused connects (fd -1) are Err and allocate nothing.
 # Every bind names port 0 (gates_never_write_tree axis 6: a test binds no fixed port).
-# A warm-up socket + bind runs before the first count (a target's socket layer may set itself up
-# once, on its first call).
-# MUTATION (6.7.21): sock_bind back on `sockaddr_in(addr, port)` -> the three counting rows read
-# 1600, 1600 and 3200 (16 bytes a bind) and fail.
+# A warm-up socket + bind (+ connect + accept) runs before each first count (a target's socket
+# layer may set itself up once, on its first call).
+# MUTATION (6.7.21): sock_bind back on `sockaddr_in(addr, port)` -> the three bind counting rows
+# read 1600, 1600 and 3200 (16 bytes a bind) and fail; sock_connect back on it -> the three
+# connect counting rows read 1600 each.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -131,10 +138,95 @@ fn _sbn_bind_group(): i64 {
     sock_close(a);
     return 0;
 }
+
+# A socket of `type` bound to 127.0.0.1:0; its port is written at `port_out`. -1 on a failure.
+fn _sbn_bound(type, port_out): i64 {
+    var sa[16];
+    var fd = 0 - 1;
+    if (type == SOCK_STREAM) {
+        var tt, tv = tcp_socket();
+        if (is_err_result(tt) == 1) { return 0 - 1; }
+        fd = tv;
+    } else {
+        fd = _sbn_udp();
+        if (fd < 0) { return 0 - 1; }
+    }
+    var bt, bv = sock_bind(fd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { sock_close(fd); return 0 - 1; }
+    if (_sbn_name(fd, &sa) != 0) { sock_close(fd); return 0 - 1; }
+    store64(port_out, _sbn_port(&sa));
+    return fd;
+}
+
+# One TCP connect to the listener `l` on `port`, accepted and both ends closed. 1 when the
+# connect answered Ok and the listener accepted it, else 0.
+fn _sbn_tcp_once(l, port): i64 {
+    var tt, c = tcp_socket();
+    if (is_err_result(tt) == 1) { return 0; }
+    var ct, cv = sock_connect(c, INADDR_LOOPBACK(), port);
+    if (is_err_result(ct) == 1) { sock_close(c); return 0; }
+    var at, a = sock_accept(l);
+    sock_close(c);
+    if (is_err_result(at) == 1) { return 0; }
+    sock_close(a);
+    return 1;
+}
+
+fn _sbn_connect_group(): i64 {
+    var port[8];
+    var l = _sbn_bound(SOCK_STREAM, &port);
+    assert(l >= 0, "a TCP listener binds 127.0.0.1:0");
+    var lt, lv = sock_listen(l, 128);
+    assert_eq(is_ok(lt), 1, "the listener listens");
+    assert_eq(_sbn_tcp_once(l, load64(&port)), 1, "warm-up: a connect is accepted");
+
+    var g0 = alloc_used();
+    var ok = 0;
+    var i = 0;
+    while (i < 100) {
+        ok = ok + _sbn_tcp_once(l, load64(&port));
+        i = i + 1;
+    }
+    assert_eq(alloc_used() - g0, 0, "100 TCP connects (each accepted) allocate nothing (was 1600)");
+    assert_eq(ok, 100, "every TCP connect reaches the listener's port and is accepted");
+    sock_close(l);
+
+    var uport[8];
+    var u = _sbn_bound(SOCK_DGRAM, &uport);
+    assert(u >= 0, "a UDP socket binds 127.0.0.1:0");
+    g0 = alloc_used();
+    ok = 0;
+    i = 0;
+    while (i < 100) {
+        var c = _sbn_udp();
+        if (c >= 0) {
+            var ct, cv = sock_connect(c, INADDR_LOOPBACK(), load64(&uport));
+            if (is_ok(ct) == 1) { ok = ok + 1; }
+            sock_close(c);
+        }
+        i = i + 1;
+    }
+    assert_eq(alloc_used() - g0, 0, "100 UDP connects allocate nothing (was 1600)");
+    assert_eq(ok, 100, "every UDP connect answers Ok");
+    sock_close(u);
+
+    var bad = 0;
+    g0 = alloc_used();
+    i = 0;
+    while (i < 100) {
+        var bt, bv = sock_connect(0 - 1, INADDR_LOOPBACK(), load64(&uport));
+        if (is_err_result(bt) == 1) { bad = bad + 1; }
+        i = i + 1;
+    }
+    assert_eq(alloc_used() - g0, 0, "100 refused connects (fd -1) allocate nothing (was 1600)");
+    assert_eq(bad, 100, "a connect of fd -1 answers Err");
+    return 0;
+}
 #endif
 
 alloc_init();
 #ifndef CYRIUS_TARGET_AGNOS
 _sbn_bind_group();
+_sbn_connect_group();
 #endif
 var r = assert_summary();

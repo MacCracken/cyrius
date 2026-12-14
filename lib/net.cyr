@@ -144,7 +144,7 @@ const _NET_SO_REUSE = 2;             # sock_reuse's option: SO_REUSEADDR
 # sockaddr_in: { family(2), port(2), addr(4), zero(8) } = 16 bytes
 # Write the sockaddr_in for `addr` (packed, network byte order) and host-order `port` into the
 # 16 bytes at `sa`; returns `sa`. The one copy of the layout: sockaddr_in (allocated) and
-# sock_bind / net_connect_nb (on the stack, allocator-free) all fill through it —
+# sock_bind / sock_connect / net_connect_nb (on the stack, allocator-free) all fill through it —
 # net_connect_nb used to inline its own copy. CHANGELOG [6.7.18]
 fn _net_sa4_fill(sa, addr, port): i64 {
     memset(sa, 0, 16);
@@ -792,9 +792,10 @@ fn sock_connect(fd, addr, port) : Result {
     return Ok(0);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
-    var sa = sockaddr_in(addr, port);
-    if (sa == 0) { return Err(12); }             # ENOMEM: the address was never built
-    var r = _net_os_connect(fd, sa, 16);
+    # The sockaddr_in is on the stack, as sock_bind's: a connect allocates nothing (it kept a
+    # 16-byte sockaddr_in() of the no-free heap per call). CHANGELOG [6.7.21]
+    var sa[16];
+    var r = _net_os_connect(fd, _net_sa4_fill(&sa, addr, port), 16);
     if (r < 0) { return Err(0 - r); }
     return Ok(0);
     #endif
