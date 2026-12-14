@@ -12,8 +12,15 @@
 # starting `_` are private and not compared. proc_set_timeout_ms / proc_timeout_ms are POSIX-only
 # ON PURPOSE (lib/process.cyr says so: a call on agnos must fail to compile rather than silently
 # bound nothing), so they are the one named exclusion. CHANGELOG [6.6.8]
+#
+# PREMISE (6.7.21, test-suite pass B): the agnos build's verdict was "rc 0 and no 'undefined
+# function' line", which a compiler that accepted everything and emitted NOTHING satisfied. It
+# must now also be a non-empty ELF. The compiler is $CYCC (the tree's build/cycc by default).
+# MUTATION (measured): scripts/stub-sweep.sh's stub A (accepts all, emits nothing) and stub B
+# (refuses all) -> RED on the agnos row; build/cycc -> green. CHANGELOG [6.7.21]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
+CC=${CYCC:-"$R/build/cycc"}
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_process_peer_parity: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 cd "$R" || exit 2
@@ -71,9 +78,11 @@ var r = regression_exec_with_arg_capture_both_status("/bin/x", "a", &b, 64, 0, &
 r = r + regression_pipe_write_all(1, "x", 1, 0) + regression_pipe_read_all(0, &b, 64, 10);
 sys_exit(r);
 EOF
-if CYRIUS_TARGET_AGNOS=1 "$R/build/cycc" < "$T/p.cyr" > "$T/p.bin" 2> "$T/p.err"; then
+if CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/p.cyr" > "$T/p.bin" 2> "$T/p.err"; then
     check "no 'undefined function' in the agnos build" "" \
         "$(grep -E "undefined function '(regression_|sys_)" "$T/p.err" | tr '\n' ' ')"
+    check "the agnos build is a non-empty ELF (premise: the compiler emitted a program)" "7f454c46" \
+        "$(head -c 4 "$T/p.bin" | od -An -tx1 | tr -d ' \n')"
 else
     echo "  FAIL: the agnos probe did not compile"; grep -E '^error' "$T/p.err" | head -3; fails=$((fails + 1))
 fi

@@ -32,6 +32,12 @@
 # NUL-room check removed (`pos >= cap - 1` dropped from the keep test) FAILS axis 4 (the
 # 63-byte entry returns 64, one past the last byte a caller may terminate at).
 #
+# PREMISE (6.7.21, test-suite pass B): the probe exits 42 + its failure count and must be a
+# non-empty ELF. It exited 0 on success, so a compiler that accepted everything and emitted NOTHING
+# passed (the empty output ran as an empty shell script and exited 0). MUTATION (measured):
+# scripts/stub-sweep.sh's stub A (accepts all, emits nothing) and stub B (refuses all) -> RED;
+# build/cycc -> green. CHANGELOG [6.7.21]
+#
 # Exit 77 = could not run (the compiler is missing).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -166,19 +172,27 @@ fn main(): i64 {
     return _fails;
 }
 var r = main();
-syscall(60, r);
+syscall(60, 42 + r);
 EOF
 } > "$T/probe.cyr"
 
 if ! ( cd "$ROOT" && "$CC" < "$T/probe.cyr" > "$T/probe" 2> "$T/cc.err" ); then
     echo "FAIL: $NAME — the extracted probe did not compile"; sed -n '1,5p' "$T/cc.err"; exit 1
 fi
+if [ ! -s "$T/probe" ] || [ "$(head -c 4 "$T/probe" | od -An -tx1 | tr -d ' \n')" != 7f454c46 ]; then
+    echo "FAIL: $NAME — premise: the probe compiled (rc 0) to $(wc -c < "$T/probe") bytes that are not an ELF"; exit 1
+fi
 chmod +x "$T/probe"
-( ulimit -c 0; "$T/probe" ) > "$T/out" 2>&1
-rc=$?
-if [ "$rc" -ne 0 ]; then
+rc=0
+( ulimit -c 0; "$T/probe" ) > "$T/out" 2>&1 || rc=$?
+if [ "$rc" -ne 42 ]; then
     cat "$T/out"
-    echo "FAIL: $NAME — _macho_fill_environ is not bounded (probe exit $rc)"; exit 1
+    if [ "$rc" -gt 42 ] && [ "$rc" -lt 128 ]; then
+        echo "FAIL: $NAME — _macho_fill_environ is not bounded ($((rc - 42)) check(s) failed)"
+    else
+        echo "FAIL: $NAME — the probe did not reach its exit (42 + failed checks): exit $rc"
+    fi
+    exit 1
 fi
 echo "PASS: $NAME (returns <= cap - 1, whole entries only, oversized entries dropped, canary intact)"
 exit 0

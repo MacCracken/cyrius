@@ -25,14 +25,20 @@
 #
 # ⚠ Axis 6 is the CONTROL: a scalar assignment must still work, so the fix cannot pass by turning
 # every assignment into a multi-word copy.
+#
+# PREMISE (6.7.21, test-suite pass B): the probe exits 42 + the failed-axis count, and the gate
+# first requires a non-empty ELF. It exited 0 on success, so a compiler that accepted everything
+# and emitted NOTHING passed: the empty output ran as an empty shell script and exited 0. It
+# compiles with $CYCC (the tree's build/cycc by default) — its stage-1 rebuild of src/main.cyr
+# could not be pointed at a candidate compiler. MUTATION (measured): scripts/stub-sweep.sh's
+# stub A (accepts all, emits nothing) and stub B (refuses all) -> RED; build/cycc -> green.
+# CHANGELOG [6.7.21]
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: aggregate_copy_all_words: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: aggregate_copy_all_words: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$T"' EXIT
-CC="$R/build/cycc"
-[ -x "$CC" ] || { echo "FAIL aggregate_copy_all_words: no build/cycc"; exit 1; }
-"$CC" < "$R/src/main.cyr" > "$T/cc" 2>/dev/null || { echo "FAIL aggregate_copy_all_words: stage1 build failed"; exit 1; }
-chmod +x "$T/cc"
+CC=${CYCC:-"$R/build/cycc"}
+[ -x "$CC" ] || { echo "FAIL aggregate_copy_all_words: no compiler at $CC"; exit 1; }
 
 cat > "$T/p.cyr" <<'EOF'
 include "lib/simd.cyr"
@@ -78,19 +84,28 @@ fn main(): i64 {
     # axis 6 — CONTROL: scalars still assign
     var x = 5; var y = 0; y = x;
     if (y == 5) { bad = bad + 0; } else { bad = bad + 1; }
-    syscall(60, bad, 0, 0, 0, 0);
+    syscall(60, 42 + bad, 0, 0, 0, 0);
     return 0;
 }
 EOF
-"$T/cc" < "$T/p.cyr" > "$T/p" 2>"$T/e" || { echo "FAIL aggregate_copy_all_words: probe did not compile"; sed -n 1,3p "$T/e"; exit 1; }
-# ⚠ The probe exits with a FAILURE COUNT, not a bitmask. An exit code is 8 bits: the first cut of
+"$CC" < "$T/p.cyr" > "$T/p" 2>"$T/e" || { echo "FAIL aggregate_copy_all_words: probe did not compile"; sed -n 1,3p "$T/e"; exit 1; }
+if [ ! -s "$T/p" ] || [ "$(head -c 4 "$T/p" | od -An -tx1 | tr -d ' \n')" != 7f454c46 ]; then
+  echo "FAIL aggregate_copy_all_words: premise — the compiler exited 0 but its output is not an ELF ($(wc -c < "$T/p") bytes)"
+  exit 1
+fi
+# ⚠ The probe exits 42 + a FAILURE COUNT, not a bitmask. An exit code is 8 bits: the first cut of
 # this gate summed nine axes to 511, which the shell reported as 255 — the same truncation that
-# once scored 256 real failures as a PASS in proj-tcyr. A count cannot overflow into a pass.
-chmod +x "$T/p"; "$T/p"; G=$?
-if [ "$G" -ne 0 ]; then
-  echo "FAIL aggregate_copy_all_words: $G of 9 axes failed."
-  echo "  axes: struct-assign, P4-assign, P4-decl, f32v4-assign, f32v4-decl, f64v2-assign,"
-  echo "        THREE-live-aggregates (the regalloc axis), self-assign, scalar-control"
+# once scored 256 real failures as a PASS in proj-tcyr. A count cannot overflow into a pass, and
+# the 42 floor means an exit of 0 (an empty or truncated binary) is never one.
+chmod +x "$T/p"; G=0; "$T/p" || G=$?
+if [ "$G" -ne 42 ]; then
+  if [ "$G" -gt 42 ] && [ "$G" -le 51 ]; then
+    echo "FAIL aggregate_copy_all_words: $((G - 42)) of 9 axes failed."
+    echo "  axes: struct-assign, P4-assign, P4-decl, f32v4-assign, f32v4-decl, f64v2-assign,"
+    echo "        THREE-live-aggregates (the regalloc axis), self-assign, scalar-control"
+  else
+    echo "FAIL aggregate_copy_all_words: the probe did not reach its exit (42 + failed axes): exit $G"
+  fi
   exit 1
 fi
 echo "PASS aggregate_copy_all_words: struct+vector, assign+decl, 2/4-slot, 3-live-aggregates, self-assign, scalar control"

@@ -27,6 +27,16 @@
 # LESSON WORTH KEEPING, because it is the third of its kind this release: a gate that
 # can only ever report success is indistinguishable from a gate that works. Assume
 # every gate is vacuous until a SEMANTIC mutation makes it go RED.
+#
+# PREMISE PAIR (6.7.21, test-suite pass B). "No crash" is the whole verdict, and a compiler that
+# never crashes because it never parses anything earns it: a stub that accepted every input and
+# emitted nothing PASSED, and so did a stub that refused every input. So, before the fuzz, the
+# binary under test must (P1) compile one unmutated corpus seed to a non-empty ELF that runs to
+# its assert summary ("N passed, 0 failed", exit 0), and (P2) refuse a known-bad input with exit
+# 1 and an `error:` line. It honours $CYCC (CYCC_FUZZ_CC still wins). The fuzz runs even when a
+# premise fails, so the crash predicate keeps its own mutation proof. MUTATION (measured):
+# scripts/stub-sweep.sh's stub A (accepts all, emits nothing) -> RED on P1 and P2; stub B
+# (refuses all) -> RED on P1; build/cycc -> green. CHANGELOG [6.7.21]
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -37,15 +47,44 @@ cd "$ROOT"
 # survived from v6.3.22 to v6.5.18. Verified: a null-store stub gives Python
 # returncode -11 (the shell would say 139), `>= 128` alone reports 0 crashes and the
 # fixed predicate reports it.
-CC="${CYCC_FUZZ_CC:-$ROOT/build/cycc}"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC="${CYCC_FUZZ_CC:-${CYCC:-$ROOT/build/cycc}}"
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 unavailable"; exit 77; }
+
+PT=$(mktemp -d) && [ -d "$PT" ] || { echo "FAIL: cycc_parser_fuzz: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$PT"' EXIT
+PFAIL=0
+# P1: an unmutated seed (the first of the corpus below) compiles to a program that runs to its summary.
+PSEED=tests/tcyr/lang/closures.tcyr
+prc=0; "$CC" < "$PSEED" > "$PT/seed" 2> "$PT/seed.err" || prc=$?
+if [ "$prc" != 0 ] || [ ! -s "$PT/seed" ] || [ "$(head -c 4 "$PT/seed" | od -An -tx1 | tr -d ' \n')" != 7f454c46 ]; then
+    echo "  FAIL: P1 premise: the unmutated seed $PSEED did not compile to an ELF (rc $prc, $(wc -c < "$PT/seed") bytes)"
+    PFAIL=1
+else
+    chmod +x "$PT/seed"
+    src=0; "$PT/seed" > "$PT/seed.out" 2>&1 || src=$?
+    if [ "$src" = 0 ] && grep -qE '^[1-9][0-9]* passed, 0 failed' "$PT/seed.out"; then
+        echo "  ok: P1 the unmutated seed compiles and runs to its summary: $(grep -m1 -E ' passed, ' "$PT/seed.out")"
+    else
+        echo "  FAIL: P1 premise: the unmutated seed's binary exited $src without its 'N passed, 0 failed' summary"
+        PFAIL=1
+    fi
+fi
+# P2: a known-bad input is refused, by name.
+brc=0; printf 'fn main(): i64 {\n    return (;\n}\n' | "$CC" > "$PT/bad" 2> "$PT/bad.err" || brc=$?
+if [ "$brc" = 1 ] && grep -q '^error' "$PT/bad.err"; then
+    echo "  ok: P2 a known-bad input is refused: $(grep -m1 '^error' "$PT/bad.err")"
+else
+    echo "  FAIL: P2 premise: a known-bad input (\`return (;\`) gave exit $brc and $(grep -c '^error' "$PT/bad.err") error line(s), want exit 1 and an error line"
+    PFAIL=1
+fi
 
 # Iterations per corpus file. The check.sh gate runs a cheap smoke (default 15);
 # a real fuzz run is CYCC_FUZZ_ITERS=300 sh tests/gates/diagnostics/cycc_parser_fuzz.sh.
 ITERS="${CYCC_FUZZ_ITERS:-15}"
 
-python3 - "$CC" "$ITERS" <<'PY'
+FZ=0
+python3 - "$CC" "$ITERS" <<'PY' || FZ=$?
 import sys, subprocess, os
 cc = sys.argv[1]
 iters = int(sys.argv[2])
@@ -95,3 +134,7 @@ if crashes:
         print("  CRASH", c)
     sys.exit(1)
 PY
+[ "$PFAIL" = 0 ] || echo "FAIL: cycc_parser_fuzz: a premise failed (P1 / P2 above) — the binary under test does not compile and refuse source, so 'no crash' says nothing"
+[ "$FZ" = 0 ] || echo "FAIL: cycc_parser_fuzz: the fuzz found crashes (exit $FZ)"
+if [ "$PFAIL" != 0 ] || [ "$FZ" != 0 ]; then exit 1; fi
+echo "PASS: cycc_parser_fuzz (the binary under test compiles a seed and refuses bad source; no mutated input crashes or hangs it)"

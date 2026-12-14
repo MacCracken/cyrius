@@ -42,14 +42,24 @@
 # displacement, no fixup CP, no inline switch-table entry. That is deliberate: the v6.5.20
 # miscompile was caused by a pass relocating code without knowing about an inline data table.
 #
+# PREMISE (6.7.21, test-suite pass B): every fixture must compile to a non-empty ELF, axis 1's
+# binary must carry the 128-bit store and load forms it counts pairs of, and axes 2-3 exit 42 on
+# success. A compiler that accepted everything and emitted NOTHING passed all three: axis 1
+# counted 0 pairs in an empty file, and axes 2-3 ran the empty output as an empty shell script
+# (exit 0). MUTATION (measured): scripts/stub-sweep.sh's stub A (accepts all, emits nothing) and
+# stub B (refuses all) -> RED; build/cycc -> green. CHANGELOG [6.7.21]
+#
 # ⚠ NO `set -e`: exit codes are DATA.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: lase_simd_pairs: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -rf "$D"' EXIT
-CC="$ROOT/build/cycc"
+CC=${CYCC:-"$ROOT/build/cycc"}
 FAIL=0
 
-scan() {   # $1 = binary, prints the count of surviving adjacent store->load same-slot xmm0 pairs
+# `elf <file>`: 0 when the file is a non-empty ELF (the compiler emitted a program).
+elf() { [ -s "$1" ] && [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; }
+
+scan() {   # $1 = binary; prints "<surviving adjacent same-slot xmm0 store->load pairs> <stores> <loads>"
     python3 - "$1" <<'PY'
 import sys
 d = open(sys.argv[1], 'rb').read()
@@ -58,7 +68,7 @@ n = 0
 for i in range(len(d) - 16):
     if d[i:i+4] == ST and d[i+8:i+12] == LD and d[i+4:i+8] == d[i+12:i+16]:
         n += 1
-print(n)
+print(n, d.count(ST), d.count(LD))
 PY
 }
 
@@ -74,13 +84,23 @@ fn chain(a: f32v4, b: f32v4): i64 {
 fn main(): i64 { return 0; }
 var r = main();
 EOF
-"$CC" < "$D/chain.cyr" > "$D/chain.bin" 2>/dev/null
-LEFT=$(scan "$D/chain.bin")
-if [ "$LEFT" != 0 ]; then
-    echo "FAIL: axis 1: $LEFT redundant 128-bit SIMD store->load pairs survive — LASE is not"
-    echo "        seeing the 66 0F 11 85 / 66 0F 10 85 forms"
+crc=0; "$CC" < "$D/chain.cyr" > "$D/chain.bin" 2> "$D/chain.err" || crc=$?
+if [ "$crc" != 0 ] || ! elf "$D/chain.bin"; then
+    echo "FAIL: axis 1 PREMISE: the chain fixture did not compile to an ELF (rc $crc, $(wc -c < "$D/chain.bin") bytes)"
+    grep -m1 "^error" "$D/chain.err" | sed 's/^/        /'
     FAIL=1
-else echo "  ok: no adjacent 128-bit SIMD store->load pair survives"; fi
+else
+    set -- $(scan "$D/chain.bin")
+    if [ "$2" -lt 1 ] || [ "$3" -lt 1 ]; then
+        echo "FAIL: axis 1 PREMISE: the binary carries $2 66 0F 11 85 store(s) and $3 66 0F 10 85 load(s) —"
+        echo "        with none of the forms this axis counts pairs of, '0 pairs survive' says nothing"
+        FAIL=1
+    elif [ "$1" != 0 ]; then
+        echo "FAIL: axis 1: $1 redundant 128-bit SIMD store->load pairs survive — LASE is not"
+        echo "        seeing the 66 0F 11 85 / 66 0F 10 85 forms"
+        FAIL=1
+    else echo "  ok: no adjacent 128-bit SIMD store->load pair survives ($2 stores, $3 loads scanned)"; fi
+fi
 
 # ── axis 2: the chain still computes the RIGHT answer ─────────────────────────────
 cat > "$D/val.cyr" <<'EOF'
@@ -95,17 +115,28 @@ fn main(): i64 {
     if (f32v4_lane0(t1) != 0x40400000) { return 1; }
     if (f32v4_lane0(t2) != 0x40400000) { return 2; }
     if (f32v4_lane0(t3) != 0x3F800000) { return 3; }
-    return 0;
+    return 42;
 }
 var r = main();
 syscall(60, r);
 EOF
-"$CC" < "$D/val.cyr" > "$D/val.bin" 2>/dev/null; chmod +x "$D/val.bin" 2>/dev/null
-"$D/val.bin"; rc=$?
-if [ "$rc" != 0 ]; then
-    echo "FAIL: axis 2: eliminating the reload changed the RESULT (link $rc of the chain is wrong)"
+vcrc=0; "$CC" < "$D/val.cyr" > "$D/val.bin" 2> "$D/val.err" || vcrc=$?
+if [ "$vcrc" != 0 ] || ! elf "$D/val.bin"; then
+    echo "FAIL: axis 2 PREMISE: the value fixture did not compile to an ELF (rc $vcrc, $(wc -c < "$D/val.bin") bytes)"
+    grep -m1 "^error" "$D/val.err" | sed 's/^/        /'
     FAIL=1
-else echo "  ok: the chain still computes the correct values"; fi
+else
+    chmod +x "$D/val.bin"
+    rc=0; "$D/val.bin" || rc=$?
+    if [ "$rc" = 42 ]; then echo "  ok: the chain still computes the correct values"
+    elif [ "$rc" -ge 1 ] && [ "$rc" -le 3 ]; then
+        echo "FAIL: axis 2: eliminating the reload changed the RESULT (link $rc of the chain is wrong)"
+        FAIL=1
+    else
+        echo "FAIL: axis 2: the value fixture did not reach its exit (42, or 1-3 for a wrong link): exit $rc"
+        FAIL=1
+    fi
+fi
 
 # ── axis 3: ⛔ the 32-byte (f64v4) PAIR path is left alone ─────────────────────────
 # Its store is followed by another STORE (modrm 0x8D), so nothing may be eliminated. If a
@@ -122,25 +153,29 @@ fn main(): i64 {
     var p = &e;
     if (f64v4_lane0_ptr(p) != 0x401C000000000000) { return 1; }
     if (f64v4_lane3_ptr(p) != 0x401C000000000000) { return 2; }
-    return 0;
+    return 42;
 }
 var r = main();
 syscall(60, r);
 EOF
-"$CC" < "$D/wide.cyr" > "$D/wide.bin" 2>"$D/wide.err"; wrc=$?
-if [ "$wrc" != 0 ]; then
-    echo "FAIL: axis 3 PREMISE: the 256-bit fixture does not compile, so the pair path is NOT"
+wrc=0; "$CC" < "$D/wide.cyr" > "$D/wide.bin" 2>"$D/wide.err" || wrc=$?
+if [ "$wrc" != 0 ] || ! elf "$D/wide.bin"; then
+    echo "FAIL: axis 3 PREMISE: the 256-bit fixture does not compile to an ELF (rc $wrc), so the pair path is NOT"
     echo "        covered. Fix the fixture — do not weaken this axis; it is the one that catches"
     echo "        a relaxed modrm pin turning a high-half store into a low-half load."
     grep -m1 "^error" "$D/wide.err" | sed 's/^/        /'
     FAIL=1
 else
-    chmod +x "$D/wide.bin"; "$D/wide.bin"; vrc=$?
-    if [ "$vrc" != 0 ]; then
-        echo "FAIL: axis 3: a 256-bit f64v4 chain produced a WRONG value (lane $vrc) — the modrm"
+    chmod +x "$D/wide.bin"; vrc=0; "$D/wide.bin" || vrc=$?
+    if [ "$vrc" = 42 ]; then echo "  ok: 256-bit f64v4 arithmetic still correct (the pair path is untouched)"
+    elif [ "$vrc" = 1 ] || [ "$vrc" = 2 ]; then
+        echo "FAIL: axis 3: a 256-bit f64v4 chain produced a WRONG value (check $vrc: 1 = lane 0, 2 = lane 3) — the modrm"
         echo "        pin has been relaxed and a high-half store paired with a low-half load"
         FAIL=1
-    else echo "  ok: 256-bit f64v4 arithmetic still correct (the pair path is untouched)"; fi
+    else
+        echo "FAIL: axis 3: the 256-bit fixture did not reach its exit (42, or 1-2 for a wrong lane): exit $vrc"
+        FAIL=1
+    fi
 fi
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: lase_simd_pairs"; exit 1; fi
