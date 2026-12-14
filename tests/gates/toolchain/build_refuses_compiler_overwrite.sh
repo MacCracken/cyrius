@@ -16,6 +16,12 @@
 # ⛔ THIS GATE MUST NEVER POINT AT THE REAL `build/cycc`, or the gate IS the destructive act.
 # The roadmap entry for this slot says so explicitly. Everything below happens in a temp tree with
 # a FAKE compiler binary, and the axis that proves the guard fires checks that the fake survives.
+#
+# PREMISE (6.7.21, test-suite pass B): axes 1 and 2 read "builds" as rc 0 and the output file
+# existing, which a compiler that accepted everything and emitted NOTHING satisfied (the CLI wrote
+# its empty output). Each output must now be a non-empty ELF that runs to its main's exit (7 and
+# 9). MUTATION (measured): scripts/stub-sweep.sh's stub A (accepts all, emits nothing) and stub B
+# (refuses all) -> RED; the real compiler -> green. CHANGELOG [6.7.21]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -24,21 +30,31 @@ D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: build_refuses_compiler_overwrite:
 trap 'rm -rf "$D"' EXIT
 fails=0
 [ -x "$CY" ] || { echo "  FAIL: build/cyrius missing"; exit 1; }
+# runs_to <binary> <exit>: a non-empty ELF that runs to that exit (the compiler emitted the program).
+runs_to() {
+    [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || return 1
+    chmod +x "$1"
+    _rt=0; "$1" || _rt=$?
+    [ "$_rt" = "$2" ]
+}
 
 # A scratch project whose [build] output is a binary we will pretend is the compiler.
 mkdir -p "$D/p/src" "$D/p/build"
 cd "$D/p"
 printf '[package]\nname = "ovw"\nversion = "0.1.0"\n\n[build]\nentry = "src/main.cyr"\noutput = "build/ovw"\n' > cyrius.cyml
 printf 'fn main(): i64 { return 7; }\nvar r = main();\n' > src/main.cyr
-printf 'fn other(): i64 { return 9; }\nvar r2 = other();\n' > src/other.cyr
+printf 'fn main(): i64 { return 9; }\nvar r2 = main();\n' > src/other.cyr
 
 # ── axis 1: the DECLARED ENTRY still builds to the manifest output ──────────────────────
 # The guard must not break the legitimate one-argument form, which is what the key is for.
 set +e
 OUT1=$( "$CY" build 2>&1 ); RC1=$?
 set -e
-if [ "$RC1" -eq 0 ] && [ -f build/ovw ]; then
+if [ "$RC1" -eq 0 ] && [ -f build/ovw ] && runs_to build/ovw 7; then
     echo "  ok: the declared entry still builds to the manifest output (1)"
+elif [ "$RC1" -eq 0 ] && [ -f build/ovw ]; then
+    echo "  FAIL: premise: the declared entry's build/ovw ($(wc -c < build/ovw) bytes) is not a program that exits 7"
+    fails=$((fails + 1))
 else
     echo "  FAIL: a plain \`cyrius build\` of the declared entry was refused (rc $RC1): $OUT1"
     fails=$((fails + 1))
@@ -48,8 +64,11 @@ fi
 set +e
 OUT2=$( "$CY" build src/other.cyr build/explicit 2>&1 ); RC2=$?
 set -e
-if [ "$RC2" -eq 0 ] && [ -f build/explicit ]; then
+if [ "$RC2" -eq 0 ] && [ -f build/explicit ] && runs_to build/explicit 9; then
     echo "  ok: a foreign source with an EXPLICIT output is allowed (1)"
+elif [ "$RC2" -eq 0 ] && [ -f build/explicit ]; then
+    echo "  FAIL: premise: build/explicit ($(wc -c < build/explicit) bytes) is not a program that exits 9"
+    fails=$((fails + 1))
 else
     echo "  FAIL: an explicit-output build was refused (rc $RC2): $OUT2"
     fails=$((fails + 1))

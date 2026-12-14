@@ -25,6 +25,11 @@
 #   3. a stale lib/sigil-mldsa.cyr from an earlier resolution is removed, not locked.
 #   4. ANTI-VACUOUS: with `sigil` NOT declared as a stdlib leaf, the thin profile IS vendored.
 # Exit 77 when it could not run (no compiler, no CLI, no stdlib to stage).
+# PREMISE (6.7.21, test-suite pass B): axis 2's program exits 42 on the fold's sha256_bsig0 (it
+# exited 0) and must be a non-empty ELF: a compiler that accepted everything and emitted NOTHING
+# passed (the CLI wrote an empty app, which ran as an empty shell script and exited 0). MUTATION
+# (measured): scripts/stub-sweep.sh's stub A (accepts all, emits nothing) and stub B (refuses all)
+# -> RED; build/cycc -> green. CHANGELOG [6.7.21]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -78,7 +83,7 @@ path = "../librox"
 modules = ["dist/librox.cyr"]
 EOF
 }
-printf 'fn main(): i64 {\n    var r = librox_do();\n    if (r == 0) { return 1; }\n    return 0;\n}\nsyscall(60, main());\n' > "$W/consumer/src/main.cyr"
+printf 'fn main(): i64 {\n    var r = librox_do();\n    if (r == 0) { return 1; }\n    return 42;\n}\nsyscall(60, main());\n' > "$W/consumer/src/main.cyr"
 run() { ( cd "$W/consumer" && CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 300 "$CLI" "$@" 2>&1 ); }
 
 # ── axis 1: the resolve keeps the fold and vendors no profile file ─────────────────────
@@ -98,8 +103,12 @@ O2=$(run build src/main.cyr "$W/consumer/app"); R2=$?
 echo "$O2" | grep -q 'duplicate fn' && bad "the build still carries duplicate fns: $(echo "$O2" | grep 'duplicate fn' | head -2)" || ok "no duplicate fn"
 echo "$O2" | grep -qiE 'not found|cannot open|missing include' && bad "a missing include: $(echo "$O2" | grep -iE 'not found|cannot open|missing include' | head -2)" || ok "no missing include"
 if [ "$R2" = 0 ]; then
-    "$W/consumer/app"; RA=$?
-    [ "$RA" = 0 ] && ok "the program runs on the fold's sha256_bsig0 (rc 0)" || bad "the program exited $RA (1 = it ran the thin profile's sha256_bsig0)"
+    if [ "$(head -c 4 "$W/consumer/app" 2>/dev/null | od -An -tx1 | tr -d ' \n')" != 7f454c46 ]; then
+        bad "premise: the build exited 0 but app is not an ELF ($(wc -c < "$W/consumer/app" 2>/dev/null || echo 0) bytes)"
+    else
+        RA=0; "$W/consumer/app" || RA=$?
+        [ "$RA" = 42 ] && ok "the program runs on the fold's sha256_bsig0 (exit 42)" || bad "the program exited $RA, want 42 (1 = it ran the thin profile's sha256_bsig0)"
+    fi
 fi
 
 # ── axis 3: a stale profile copy from an earlier resolution is removed ─────────────────
