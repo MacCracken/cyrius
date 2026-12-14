@@ -800,7 +800,7 @@ Includes: alloc, string, str, vec, and mmap (6.7.19).
 | `str_glob` | `str_glob(s, pattern) → 0/1` | Same, taking a `Str` |
 | `find_all` | `find_all(haystack, needle) → vec` | All occurrences, overlapping (`"aa"` in `"aaa"`: 0 and 1; an empty needle: every index 0..len) |
 | `str_replace` | `str_replace(s, old, new) → Str` | Replace first (an empty `old`: `new` inserted at 0; none: `s` itself) |
-| `str_replace_all` | `str_replace_all(s, old, new) → Str` | Replace all |
+| `str_replace_all` | `str_replace_all(s, old, new) → Str/0` | Replace all, in ONE pass, left to right: the matches never overlap and replaced text is never searched again (`("aab", "ab", "b")` → `"ab"`); the result is allocated once, NUL-terminated (0 when it cannot be). An empty `old`, no match, or `old` equal to `new`: `s` itself. Through 6.7.20 it re-scanned until nothing changed (`"b"` there), and a `new` containing `old` or an empty `old` never ended |
 
 **Regex engine:**
 

@@ -8,9 +8,10 @@
 # covers the input; every row checks its answer and the bench exits 1 when one is wrong. The str/*
 # series steps at 6.7.21 for that reason, not for a code change. CHANGELOG [6.7.21]
 #
-# ⚠ str/replace_all_8k is CAPPED (3 calls, ~200 ms each today) and replaces "a" with "b" only:
-# the shapes that do not terminate today (a replacement containing the pattern, an empty pattern)
-# cannot run here.
+# str/replace_all_8k replaces "a" with "b" over 8 KB of "a"; str/replace_all_grow_8k replaces "a"
+# with "ab", a replacement containing the pattern — a shape that never ended through 6.7.20, when
+# str_replace_all repeated replace-first until nothing changed (the a -> b row was capped at 3 calls,
+# ~200 ms each). One pass since 6.7.21. CHANGELOG [6.7.21]
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/alloc.cyr"
@@ -42,6 +43,7 @@ var _wxyz_c = 0;    # "WXYZ" as a C string
 var _a8k = 0;       # Str: 8,192 x 'a'
 var _s_a = 0;       # Str "a"
 var _s_b = 0;       # Str "b"
+var _s_ab = 0;      # Str "ab"
 var _parts = 0;     # vec of 10,000 Str views of 8 bytes
 var _comma = 0;     # Str ","
 var _bad = 0;
@@ -136,6 +138,14 @@ fn work_replace_all_8k() {
     return 0;
 }
 
+fn work_replace_all_grow_8k() {
+    var r = str_replace_all(_a8k, _s_a, _s_ab);
+    if (str_len(r) != 16384) { _bad = 1; }
+    if (load8(str_data(r)) != 97) { _bad = 1; }
+    if (load8(str_data(r) + 16383) != 98) { _bad = 1; }
+    return 0;
+}
+
 fn work_join_10k() {
     if (str_len(str_join(_parts, _comma)) != 10000 * 8 + 9999) { _bad = 1; }
     return 0;
@@ -212,6 +222,7 @@ fn main() {
     _a8k = str_new(a8, 8192);
     _s_a = _hstr("a");
     _s_b = _hstr("b");
+    _s_ab = _hstr("ab");
     var pb = _hcycle(80000);
     _parts = vec_new();
     i = 0;
@@ -232,7 +243,8 @@ fn main() {
     if (_row(all, "str/eq_4k", &work_eq_4k, 2000) != 0) { return 1; }
     if (_row(all, "str/join_10k", &work_join_10k, 20) != 0) { return 1; }
     if (_row(all, "str/builder_putc_1m", &work_builder_putc_1m, 3) != 0) { return 1; }
-    if (_row(all, "str/replace_all_8k", &work_replace_all_8k, 3) != 0) { return 1; }
+    if (_row(all, "str/replace_all_8k", &work_replace_all_8k, 200) != 0) { return 1; }
+    if (_row(all, "str/replace_all_grow_8k", &work_replace_all_grow_8k, 200) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

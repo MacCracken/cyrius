@@ -135,16 +135,55 @@ public fn str_replace(s, old, new_str): i64 {
     return str_new(buf, newlen);
 }
 
-# Replace all occurrences
+# Replace every occurrence of old in s with new_str, in ONE pass over s, left to right: the matches
+# are find_all's without overlap, and replaced text is never searched again (("aab", "ab", "b") gives
+# "ab"). The result is one buffer of exactly its length plus a NUL; one that cannot be allocated
+# gives 0, as str_replace. No match, an old equal to new_str, or an empty old (str_split's
+# empty-separator rule): s itself. Through 6.7.20 it repeated str_replace until nothing changed, so a
+# new_str containing old, an empty old or a chain such as ("aab", "ab", "bbaa") never ended (a copy
+# of the whole string per round, until memory ran out) and 8 KB of a -> b took 67 MB of heap.
+# 6.7.21's a4 / a5. CHANGELOG [6.7.21]
 public fn str_replace_all(s, old, new_str): i64 {
-    var result = s;
-    var changed = 1;
-    while (changed == 1) {
-        var next = str_replace(result, old, new_str);
-        if (str_eq(next, result) == 1) { changed = 0; }
-        else { result = next; }
+    var sdata = str_data(s);
+    var slen = str_len(s);
+    var odata = str_data(old);
+    var olen = str_len(old);
+    var ndata = str_data(new_str);
+    var nlen = str_len(new_str);
+    if (olen <= 0) { return s; }
+    if (olen == nlen) {
+        if (memeq(odata, ndata, olen) == 1) { return s; }
     }
-    return result;
+    # Count the matches, so the result is allocated once at its size.
+    var count = 0;
+    var i = 0;
+    var r = _mem_find(sdata, slen, odata, olen);
+    while (r >= 0) {
+        count = count + 1;
+        i = i + r + olen;
+        r = _mem_find(sdata + i, slen - i, odata, olen);
+    }
+    if (count == 0) { return s; }
+    # A result past ALLOC_MAX is refused here, before count * growth could wrap.
+    if (nlen > olen) {
+        if (count > (ALLOC_MAX - slen) / (nlen - olen)) { return 0; }
+    }
+    var newlen = slen + count * (nlen - olen);
+    var buf = alloc(newlen + 1);
+    if (buf == 0) { return 0; }
+    var d = 0;
+    i = 0;
+    r = _mem_find(sdata, slen, odata, olen);
+    while (r >= 0) {
+        memcpy(buf + d, sdata + i, r);
+        memcpy(buf + d + r, ndata, nlen);
+        d = d + r + nlen;
+        i = i + r + olen;
+        r = _mem_find(sdata + i, slen - i, odata, olen);
+    }
+    memcpy(buf + d, sdata + i, slen - i);
+    store8(buf + newlen, 0);
+    return str_new(buf, newlen);
 }
 
 # ======================================================================
