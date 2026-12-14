@@ -363,6 +363,11 @@ EOF
 for p in srv cli; do
     "$CC" < "$T/$p.cyr" > "$T/$p" 2>"$T/$p.err" && chmod +x "$T/$p" || {
         echo "FAIL: $G: the $p probe did not compile"; tail -3 "$T/$p.err"; exit 1; }
+    # 6.7.21 (test-suite pass B): the probe must be a program. An empty one (a compiler that emitted
+    # nothing) ran as an empty shell script, every server row waited 5 s for a port, and the gate
+    # took minutes to fail (killed at the stub sweep's 120 s deadline). CHANGELOG [6.7.21]
+    [ "$(head -c 4 "$T/$p" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || {
+        echo "FAIL: $G: the $p probe compiled (rc 0) to $(wc -c < "$T/$p") bytes that are not an ELF"; exit 1; }
 done
 
 _fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
