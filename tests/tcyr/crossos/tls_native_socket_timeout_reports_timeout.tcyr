@@ -32,7 +32,8 @@
 #       timeout and a DROPPED connection: on a socket with no timeout armed it is no timeout (the
 #       dead connection, TLS_ERR_IO) in either direction; with SO_RCVTIMEO armed the read's is and
 #       the write's is not until SO_SNDTIMEO is armed too; SO_RCVTIMEO back to 0 makes the read's
-#       no timeout again; WSAEWOULDBLOCK never is; a closed socket's never is
+#       no timeout again; WSAEWOULDBLOCK never is; a closed socket's never is; an fd that only
+#       aliases the armed socket (fd + 1, _win_fd_aliases) never is — its timeout is never read
 #   N   agnos (no host here): T1 – T8 skipped by name; they are pinned against the fake kernel
 #       instead — tests/gates/platform/agnos_tls_deadline.sh axes 1 and 5 (a read under the
 #       socket's 30 s default and a write under its send timeout: TLS_ERR_TIMEOUT; a dead or closed
@@ -48,8 +49,9 @@
 # MUTATION (RED): _tn_sock_timed_out without its O_NONBLOCK test — T5 reads TLS_ERR_TIMEOUT (x86_64).
 # T8 (the 6.7.21 netsync review): the Windows arm answered 1 for every WSAETIMEDOUT, so a dropped
 # connection on a socket with no timeout armed read TLS_ERR_TIMEOUT there while Linux's ETIMEDOUT
-# stayed TLS_ERR_IO. Windows runs 47 rows with T8's 12: 47 of 47 under wine and on cass.
-# MUTATION (RED): the arm without _tn_win_timeo_armed — 5 T8 rows fail (wine).
+# stayed TLS_ERR_IO. Windows runs 48 rows with T8's 13: 48 of 48 under wine and on cass.
+# MUTATION (RED): the arm without _tn_win_timeo_armed — 5 T8 rows fail (wine); _tn_win_timeo_armed
+# without its _win_fd_aliases guard — the fd + 1 row fails on cass (wine refuses the alias itself).
 # ⚠ T4 writes 64 KiB, not a handshake: a ClientHello (~300 bytes) slipped into room the macOS
 # peer's window opened after the fill, and the handshake then waited on its read.
 # CHANGELOG [6.7.21]
@@ -312,6 +314,8 @@ fn _to_win_classifier_row(): i64 {
       "T8 no SO_SNDTIMEO armed: a write's WSAETIMEDOUT is a dropped connection, no timeout");
     assert_eq(sock_set_recv_timeout(fd, 0, 200000), 0, "T8 SO_RCVTIMEO 200 ms");
     assert_eq(_tn_sock_timed_out(fd, 0 - 10060, 0), 1, "T8 SO_RCVTIMEO armed: a read's WSAETIMEDOUT is the timeout");
+    assert_eq(_tn_sock_timed_out(fd + 1, 0 - 10060, 0), 0,
+      "T8 …but not on fd + 1, which only aliases the socket (_win_fd_aliases), so its timeout is never read");
     assert_eq(_tn_sock_timed_out(fd, 0 - 10060, 1), 0, "T8 …and a write's still is not (SO_SNDTIMEO unarmed)");
     assert_eq(_tn_sock_timed_out(fd, 0 - 10035, 0), 0, "T8 WSAEWOULDBLOCK is never the timeout");
     assert_eq(sock_set_send_timeout(fd, 0, 200000), 0, "T8 SO_SNDTIMEO 200 ms");
