@@ -202,5 +202,13 @@ xunlink(okc);
 xrmdir(_mu_dir);
 #endif
 #endif
+# The CLI is built for neither target, so neither runs a row — said by name, not a bare `0 passed`
+# that read as a green run. CHANGELOG [6.7.20]
+#ifdef CYRIUS_TARGET_CX
+println("  skip: cx — the CLI is not built for cx; no row run");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+println("  skip: agnos — the CLI is not built for agnos; no row run");
+#endif
 var r = assert_summary();
 syscall(SYS_EXIT, r);
