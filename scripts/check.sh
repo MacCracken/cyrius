@@ -3526,9 +3526,9 @@ _chk_gate "$ROOT/tests/gates/diagnostics/dce_note_not_after_error.sh"
 # 6.7.21 (test-suite pass B) — scripts/stub-sweep.sh (release-gate.sh step 3b, never run here: it sweeps
 # every gate) tells a vacuous gate from a working one: over a fixture tree it names VACUOUS, SKIPPED AFTER A
 # COMPILER CALL (both RED), COMPILER-FREE, SKIPPED, TIMED OUT, EXCLUDED and NOT REACHED gates, is GREEN only
-# without a red one, trips its floor, copies a git tree's staged changes, and four mutants of it (no call log;
-# no /proc attribution; the overlay read from the index; no skip-after-a-call arm) are caught.
-# `# check: serial`.
+# without a red one, trips its floor, copies a git tree's staged changes, ends only the running gates when
+# interrupted, and five mutants of it (no call log; no /proc attribution; the overlay read from the index; no
+# skip-after-a-call arm; a finished gate's pid kept) are caught. `# check: serial`.
 _chk_gate "$ROOT/tests/gates/toolchain/stub_sweep_self_proof.sh"
 
 # 6.7.0: a parallel run executes everything queued above, then reports (_chk_par_drain).

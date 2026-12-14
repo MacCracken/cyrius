@@ -117,8 +117,18 @@ _SW_POOL=""
 _sw_cleanup() {
     if [ -n "$_SW_POOL" ]; then
         kill -TERM "$_SW_POOL" 2>/dev/null || true
-        # Each running gate's `timeout` (the subshell exec'd into it) ends its own process group.
-        [ -f "$W/pids" ] && kill -TERM $(cat "$W/pids") 2>/dev/null || true
+        # Each RUNNING gate's `timeout` (the subshell exec'd into it) ends its own process group.
+        # Only the pid files still present: one.sh removes its own once it has reaped the gate, so a
+        # pid long gone — perhaps reused by another process — is never signalled (a list of every
+        # pid the run used was, ~1300 of them). CHANGELOG [6.7.21]
+        _n=0
+        for _pf in "$W"/run/*.pid; do
+            [ -f "$_pf" ] || continue
+            _pid=$(cat "$_pf" 2>/dev/null)
+            case "$_pid" in ''|*[!0-9]*) continue ;; esac
+            _n=$((_n + 1)); kill -TERM "$_pid" 2>/dev/null || true
+        done
+        echo "stub-sweep: interrupted — ended $_n running gate(s)" >&2
         wait "$_SW_POOL" 2>/dev/null || true
     fi
     # A gate that ran wine leaves a wineserver behind for its private prefix.
@@ -290,7 +300,7 @@ NRUN=$((NALL - NEXCL))
 
 # A gate's PATH (one.sh): first an ssh and an scp that refuse, then the throwaway home's bin/, then
 # the caller's PATH without any entry under a `.cyrius` directory (an install store's bin/).
-mkdir -p "$W/shim"
+mkdir -p "$W/shim" "$W/run"
 for _c in ssh scp; do
     printf '#!/bin/sh\necho "stub-sweep: %s is refused in the sweep — no gate reaches a host" >&2\nexit 255\n' "$_c" > "$W/shim/$_c"
     chmod +x "$W/shim/$_c"
@@ -307,8 +317,9 @@ rc=0
     STUB_SWEEP_LOG="$SW_W/$S/inv/$i" USER="${USER:-sweep}" LOGNAME="${LOGNAME:-sweep}" LANG="${LANG:-C.UTF-8}" \
     timeout -k 10 "$SW_TO" sh "$g" ) < /dev/null > "$SW_W/$S/out/$i" 2>&1 &
 _p=$!
-echo "$_p" >> "$SW_W/pids"
+echo "$_p" > "$SW_W/run/$S.$i.pid"
 wait "$_p" || rc=$?
+rm -f "$SW_W/run/$S.$i.pid"
 echo "$rc $(( $(date +%s) - _t0 ))" > "$SW_W/$S/rc/$i"
 rm -rf "$T/tmp" "$T/home"
 ONE

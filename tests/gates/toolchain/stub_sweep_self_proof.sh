@@ -8,8 +8,8 @@
 # and fails on a gate that stays green AND called the stub. Its verdict is only as good as its
 # classification: a stub that stopped logging its calls would read every vacuous gate as
 # "compiler-free" and the step would go green over all of them. So the sweep is run here over a
-# fixture tree with one gate of every class and over a git tree with staged changes, and four
-# mutants of the sweep must be caught.
+# fixture tree with one gate of every class and over a git tree with staged changes, interrupted
+# mid-run, and five mutants of the sweep must be caught.
 #
 # The fixture gates (tests/gates/fx/ of a scratch tree):
 #   vac_rc     compiles, runs the output, checks rc == 0 — the bare shape  -> VACUOUS under A and B
@@ -39,8 +39,12 @@
 #       working tree against HEAD, not against the index)
 #   M1  the stub's call log removed from the sweep -> R1's judge FAILS (vac_rc read as compiler-free)
 #   M2  the stub's /proc ancestor walk removed      -> R1's judge FAILS (vac_envi unattributed)
+#   R5  a sweep interrupted (TERM) while one gate runs and after another finished ends exactly the
+#       running one ("ended 1 running gate(s)", its sleep gone) and exits 143: a finished gate's
+#       pid, which the system may have handed to another process, is never signalled
 #   M3  the overlay read from `git ls-files -m`     -> R4's judge FAILS (the staged rewrite missed)
 #   M4  the skip-after-a-compiler-call arm removed  -> R1's judge FAILS (skipcc read as a plain SKIP)
+#   M5  a finished gate's pid file kept             -> R5's judge FAILS (2 gates "ended", 1 running)
 # CHANGELOG [6.7.21]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -111,6 +115,9 @@ printf '#!/bin/sh\necho ran > "%s"\nROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 printf '#!/bin/sh\necho "FAIL unreached: a fixture the copy stops before any compile"\nexit 1\n' > "$FX/tests/gates/fx/unreached.sh"
 printf '#!/bin/sh\nout=$(ssh -o BatchMode=yes -o ConnectTimeout=2 cass true 2>&1); rc=$?\n[ "$rc" = 0 ] && { echo "PASS remote"; exit 0; }\necho "FAIL remote: ssh exit $rc: $out"\nexit 1\n' \
     > "$FX/tests/gates/fx/remote.sh"
+# R5's two (not in ALL): one that finishes at once, one that holds until it is signalled.
+printf '#!/bin/sh\necho "PASS quick"\nexit 0\n' > "$FX/tests/gates/fx/quick.sh"
+printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 60\n' "$D/hold.pid" > "$FX/tests/gates/fx/hold.sh"
 chmod +x "$FX"/tests/gates/fx/*.sh
 ALL="vac_rc vac_envi scan good skip skipcc slow store unreached remote"
 
@@ -226,6 +233,41 @@ else
     else bad "R4 the report is wrong in $jn way(s):"; cat "$D/r4.judge"; sed 's/^/        | /' "$D/r4.out"; fi
 fi
 
+# r5 <sweep script> <out>: interrupt a sweep of {quick, hold} once quick is reaped and hold runs;
+# the number of ways the interrupted run is wrong (0 = all correct).
+r5() {
+    _o=$2; _n=0
+    _w() { echo "      r5: $1"; _n=$((_n + 1)); }
+    rm -f "$D/hold.pid"
+    TMPDIR="$D/tmp" sh "$1" --tree "$FX" --stubs A --timeout 60 --jobs 2 \
+        tests/gates/fx/quick.sh tests/gates/fx/hold.sh > "$_o" 2>&1 &
+    _sp=$!
+    _wd=""; _t=0
+    while [ "$_t" -lt 300 ]; do
+        [ -n "$_wd" ] || _wd=$(sed -n 's/^stub-sweep: .*(scratch: \(.*\))$/\1/p' "$_o" | head -n 1)
+        [ -n "$_wd" ] && [ -f "$_wd/A/rc/1" ] && [ -s "$D/hold.pid" ] && break
+        sleep 0.1; _t=$((_t + 1))
+    done
+    if [ "$_t" -ge 300 ]; then
+        _w "quick never finished or hold never started within 30 s"; kill -TERM "$_sp" 2>/dev/null
+    else
+        kill -TERM "$_sp" 2>/dev/null
+    fi
+    _rc=0; wait "$_sp" || _rc=$?
+    [ "$_rc" = 143 ] || _w "the interrupted sweep exited $_rc, want 143"
+    grep -qx 'stub-sweep: interrupted — ended 1 running gate(s)' "$_o" \
+        || _w "not 'ended 1 running gate(s)': $(grep -m1 'interrupted' "$_o" || echo 'no interrupted line')"
+    _hp=$(cat "$D/hold.pid" 2>/dev/null)
+    _t=0
+    while [ -n "$_hp" ] && kill -0 "$_hp" 2>/dev/null && [ "$_t" -lt 100 ]; do sleep 0.1; _t=$((_t + 1)); done
+    if [ -n "$_hp" ] && kill -0 "$_hp" 2>/dev/null; then _w "the running gate's sleep (pid $_hp) outlived the interrupt"; kill "$_hp" 2>/dev/null; fi
+    return "$_n"
+}
+echo "R5: an interrupted sweep ends the gates still running, and only those"
+jn=0; r5 "$SWEEP" "$D/r5.out" > "$D/r5.judge" || jn=$?
+if [ "$jn" = 0 ]; then ok "R5 exit 143; 'ended 1 running gate(s)' — the finished one untouched; the running one's sleep gone"
+else bad "R5 the interrupted run is wrong in $jn way(s):"; cat "$D/r5.judge"; sed 's/^/        | /' "$D/r5.out"; fi
+
 # The mutants: the sweep with one piece of its classification removed must fail R1's judge.
 mutant() {  # $1 = tag, $2 = sed expression, $3 = what it must cost
     mkdir -p "$D/$1/scripts"
@@ -237,7 +279,7 @@ mutant() {  # $1 = tag, $2 = sed expression, $3 = what it must cost
     if [ "$_jn" -gt 0 ]; then ok "$1 caught: $(head -1 "$D/$1.judge" | sed 's/^ *judge: //') ($_jn way(s); sweep exit $_rc)"
     else bad "$1 the judge passed a sweep that $3"; fi
 }
-echo "M: four mutants of the sweep"
+echo "M: five mutants of the sweep"
 mutant M1 '/^printf .%s %s \[cwd %s\]\\n. "\${0##\*\/}"/d' "never logs a stub call (every vacuous gate reads compiler-free)"
 mutant M2 's/^    _sw_p=\$PPID$/    _sw_p=1/' "cannot attribute a call made under env -i"
 # M3: the overlay read from `git ls-files -m` (the INDEX) again — R4's report must be wrong.
@@ -252,7 +294,16 @@ if [ -s "$GT/.git/HEAD" ]; then
     fi
 else bad "M3 not run: R4's git fixture was not staged (R4's FAIL is above)"; fi
 mutant M4 's/^        elif \[ "\$rc" = 77 \] && \[ "\$calls" -gt 0 \]; then$/        elif false; then/' "reads a skip after a compiler call as a plain SKIP"
+# M5: one.sh keeps a finished gate's pid file — the interrupt would signal a pid long gone.
+mkdir -p "$D/M5/scripts"
+sed '/^[r]m -f "\$SW_W\/run\/\$S\.\$i\.pid"$/d' "$SWEEP" > "$D/M5/scripts/stub-sweep.sh"
+if cmp -s "$SWEEP" "$D/M5/scripts/stub-sweep.sh"; then bad "M5 the mutation did not apply (the sweep's text moved)"
+else
+    jn=0; r5 "$D/M5/scripts/stub-sweep.sh" "$D/M5.out" > "$D/M5.judge" || jn=$?
+    if [ "$jn" -gt 0 ]; then ok "M5 caught: $(head -1 "$D/M5.judge" | sed 's/^ *r5: //') ($jn way(s))"
+    else bad "M5 R5's judge passed a sweep that signals a finished gate's pid"; fi
+fi
 
 if [ "$FAILS" -ne 0 ]; then echo "FAIL: $G: $FAILS row(s)"; exit 1; fi
-echo "PASS $G (the sweep names vacuous, compiler-free, skipped, timed-out, excluded and unreached gates; GREEN only without a vacuous one; a skip after a compiler call is RED; a git tree's staged, new and deleted files reach its copy; its floor and four mutants caught)"
+echo "PASS $G (the sweep names vacuous, compiler-free, skipped, timed-out, excluded and unreached gates; GREEN only without a vacuous one; a skip after a compiler call is RED; a git tree's staged, new and deleted files reach its copy; an interrupt ends only the running gates; its floor and five mutants caught)"
 exit 0
