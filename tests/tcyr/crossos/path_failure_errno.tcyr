@@ -369,6 +369,18 @@ assert_eq(sys_truncate("", 0 - 1), 0 - 22, "truncate(\"\", -1) is -22: the lengt
 assert_eq(file_rename("", f), 0 - 2, "rename(\"\", file) is -2 (Windows answered -1)");
 assert_eq(file_rename(f, ""), 0 - 2, "rename(file, \"\") is -2 (Windows answered -1)");
 assert_eq(xsymlink("f", ""), 0 - 2, "a link named \"\" is -2 (Windows answered -1)");
+# The names are read one at a time, in Linux's order: an empty first name answers its -2 before a null
+# second one's -14 (6.7.20). Darwin makes a link with an empty target, so natively a Mac reaches the
+# null link name: -14 (measured on ecb); a cx guest reads -2 on every host's cxvm. ⚠ NOT under
+# qemu-aarch64: qemu-user reads every string argument before the call and answers its own -14 for the
+# null name (both rows RED there, natively and on the aarch64 cxvm); pi's kernel answers -2, and the
+# cross-OS leg runs them there — reproduce aarch64 failures of these rows on pi, not qemu.
+assert_eq(sys_rename("", 0), 0 - 2, "rename(\"\", NULL) is -2: the old name first (Windows answered -1)");
+var en_want = 0 - 2;
+#ifdef CYRIUS_TARGET_MACOS
+en_want = 0 - 14;
+#endif
+assert_eq(xsymlink("", 0), en_want, "symlink(\"\", NULL) is -2: the target first (Windows faulted)");
 
 test_group("cleanup succeeds");
 assert_eq(sys_unlink(f), 0, "unlink of the file is 0");

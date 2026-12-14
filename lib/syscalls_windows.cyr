@@ -886,11 +886,14 @@ fn sys_truncate(path, length): i64 {
 # path over MAX_PATH (260 units) failed -1 on a Windows without process-wide long paths while
 # open() of the same path worked. CHANGELOG [6.6.9], [6.7.12]
 fn sys_symlink(target, linkpath): i64 {
-    if (target == 0 || linkpath == 0) { return 0 - 14; }   # -EFAULT, as sys_open (6.7.20)
+    # One name at a time, in Linux's order: do_symlinkat answers the target's getname error before
+    # the link name's, so symlink("", NULL) is -2, not -14. CHANGELOG [6.7.20]
+    if (target == 0) { return 0 - 14; }             # -EFAULT, as sys_open (6.7.20)
     # An empty target is -2 (-ENOENT), as Linux answers it: CreateSymbolicLinkW refused it with a
     # code the Win32 table leaves -1 (cass), which reads as the link policy, and wine made the link.
     # CHANGELOG [6.7.20]
     if (load8(target) == 0) { return 0 - 2; }
+    if (linkpath == 0) { return 0 - 14; }
     if (load8(linkpath) == 0) { return 0 - 2; }     # an empty link name: -ENOENT, as sys_open (6.7.20)
     # The resolved target, NARROW, for the kind probe (the GetFileAttributesW reroute takes UTF-8
     # and widens it into 32768 units, so 98304 bytes hold anything it can accept: a longer join is
@@ -1296,8 +1299,12 @@ fn sys_qpc_ns(): i64 {
 # a cross-volume rename fails ERROR_NOT_SAME_DEVICE, which the Win32 table maps to -18 (EXDEV), as
 # rename(2) answers (6.7.17's D96; it was -1). CHANGELOG [6.7.17]
 fn sys_rename(oldpath, newpath): i64 {
-    if (oldpath == 0 || newpath == 0) { return 0 - 14; }   # -EFAULT, as sys_open (6.7.20)
-    if (load8(oldpath) == 0 || load8(newpath) == 0) { return 0 - 2; }   # -ENOENT (6.7.20)
+    # One name at a time, in Linux's order: do_renameat2 answers the old name's getname error before
+    # the new name's, so rename("", NULL) is -2, not -14. CHANGELOG [6.7.20]
+    if (oldpath == 0) { return 0 - 14; }            # -EFAULT, as sys_open (6.7.20)
+    if (load8(oldpath) == 0) { return 0 - 2; }      # -ENOENT (6.7.20)
+    if (newpath == 0) { return 0 - 14; }
+    if (load8(newpath) == 0) { return 0 - 2; }
     return _win_rename(oldpath, newpath);
 }
 
