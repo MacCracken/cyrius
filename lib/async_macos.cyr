@@ -745,46 +745,56 @@ fn async_wait_rw(rt, fd): i64 {
 }
 
 # v6.5.26 — one direction of a byte relay. The same contract as every backend (lib/async.cyr
-# states it and why no park): read once, then write EVERY byte read before returning — a short
-# write resumes at the remainder, a would-block write (-EAGAIN, Darwin's 35, on a NON-BLOCKING
-# `wfd`) waits until `wfd` is writable (fd_wait_ready: BSD poll, the wait async_await_readable_ms
-# is built on) and resumes, -EINTR resumes, a write answering 0 is -EIO (-5). On a BLOCKING `wfd`
-# -EAGAIN is SO_SNDTIMEO's expiry and the answer: a send timeout ends the relay with its errno.
-# Returns the count relayed (= read), 0 at a clean EOF, or the read's or the write side's negative
-# errno (after a partial write the errno only). 6.7.20's a16; it returned the bytes WRITTEN and
-# lost the rest. CHANGELOG [6.7.20]
+# states it and why no park): read once, then write what was read — a short write resumes at the
+# remainder, -EINTR resumes, a write answering 0 is -EIO (-5). A would-block write (-EAGAIN,
+# Darwin's 35, on a NON-BLOCKING `wfd`) stops as sendfile does when the source can be moved back (a
+# regular file or a block device, put back by what was read and not written): the bytes `wfd`
+# took, or -EAGAIN (-35) when none. Any other source waits until `wfd` is writable (fd_wait_ready:
+# BSD poll, the wait async_await_readable_ms is built on) and writes everything it read. On a
+# BLOCKING `wfd` -EAGAIN is SO_SNDTIMEO's expiry and the answer: a send timeout ends the relay with
+# its errno. Returns the count relayed (the source's advance), 0 at a clean EOF, or the read's or
+# the write side's negative errno (after a partial write the errno only). 6.7.21's D3: 6.7.20's a16
+# waited at every would-block, so a file relayed into a socket whose peer never reads never
+# returned. CHANGELOG [6.7.21]
 # The read asks for at most 1 GiB (_asm_rw_chunk): one over INT_MAX is -EINVAL on Darwin.
 # CHANGELOG [6.7.19]
 fn async_relay_once(rt, rfd, wfd, buf, len): i64 {
     var n = sys_read(rfd, buf, _asm_rw_chunk(len));
     if (n <= 0) { return n; }
-    return _asm_relay_write_all(wfd, buf, n);
+    return _asm_relay_write_all(rfd, wfd, buf, n);
 }
 
-# Write all `n` bytes of `buf` to `wfd` for async_relay_once: `n`, or the write side's negative
-# errno. The write takes the SO_NOSIGPIPE leaf (a reset socket answers -EPIPE; a pipe keeps
-# write(2)). CHANGELOG [6.6.16]
-fn _asm_relay_write_all(wfd, buf, n): i64 {
+# Write the `n` bytes of `buf` read from `rfd` to `wfd` for async_relay_once: `n`; or, stopped at
+# a would-block with `rfd` moved back (6.7.21's D3), the bytes written, -EAGAIN for none; or the
+# write side's negative errno. The write takes the SO_NOSIGPIPE leaf (a reset socket answers
+# -EPIPE; a pipe keeps write(2)). CHANGELOG [6.6.16]
+fn _asm_relay_write_all(rfd, wfd, buf, n): i64 {
     var off = 0;
     while (off < n) {
         var w = _fd_write_nosigpipe(wfd, buf + off, n - off);
         if (w > 0) {
             off = off + w;                               # short: resume at the remainder
         } else {
-            var e = _asm_relay_stall(wfd, w);
+            var e = _asm_relay_stall(rfd, wfd, w, n - off);
+            if (e == 1) {                                # stopped: rfd gave back n - off
+                if (off > 0) { return off; }
+                return w;                                # -EAGAIN: nothing taken
+            }
             if (e < 0) { return e; }
         }
     }
     return n;
 }
 
-# After a write to `wfd` that moved nothing (`w` <= 0): 0 to write again, or the negative errno
-# the relay answers. -EINTR writes again; -EAGAIN (35) on a non-blocking `wfd` waits until it is
-# writable, without a timeout; 0 for a non-empty write is -EIO, as sock_send_all.
+# After a write to `wfd` that moved nothing (`w` <= 0), `k` bytes of the read unwritten: 0 to
+# write again, 1 when the relay stops (a would-block, `rfd` moved back by `k`), or the negative
+# errno the relay answers. -EINTR writes again; -EAGAIN (35) on a non-blocking `wfd` stops when
+# _asm_relay_unread moves `rfd` back, else waits until `wfd` is writable, without a timeout; 0 for
+# a non-empty write is -EIO, as sock_send_all.
 # ⛔ -EAGAIN on a BLOCKING `wfd` is SO_SNDTIMEO's expiry, never a would-block, so it is the
 # answer: waiting it out hung a relay a program had bounded with sock_set_send_timeout.
 # CHANGELOG [6.7.20]
-fn _asm_relay_stall(wfd, w): i64 {
+fn _asm_relay_stall(rfd, wfd, w, k): i64 {
     if (w == 0) { return 0 - 5; }                       # EIO
     if (w == 0 - 4) { return 0; }                       # EINTR: nothing written, write again
     if (w != 0 - 35) { return w; }                      # anything but EAGAIN is the answer
@@ -792,10 +802,30 @@ fn _asm_relay_stall(wfd, w): i64 {
     if (fl >= 0) {
         if ((fl & _fd_o_nonblock()) == 0) { return w; } # blocking: the send timeout expired
     }
+    if (_asm_relay_unread(rfd, k) == 1) { return 1; }   # D3: stop, as sendfile does
     var r = fd_wait_ready(wfd, 1, 0 - 1);
     if (r == 0 - 4) { return 0; }                       # EINTR: write (or wait) again
     if (r < 0) { return r; }
     return 0;                                           # writable, or an error the write reports
+}
+
+# 1 when the relay's source `rfd` was moved back by `k` bytes — the unwritten tail of its read —
+# else 0, the position untouched. Only a regular file or a block device: Darwin seeks a character
+# device without moving its stream (measured on ecb and ach: /dev/urandom read 5 bytes, lseek
+# answered 5 and the seek back to 0 answered 0), so fstat's type decides first; a pipe, a socket
+# or a terminal answers lseek -ESPIPE. The seek back must land at `cur - k`. 6.7.21's D3.
+# CHANGELOG [6.7.21]
+fn _asm_relay_unread(rfd, k): i64 {
+    var st[256];
+    if (sys_fstat(rfd, &st) < 0) { return 0; }
+    var fmt = load32(&st + STAT_MODE) & 0xF000;
+    if (fmt != 0x8000 && fmt != 0x6000) { return 0; }   # neither S_IFREG nor S_IFBLK
+    var cur = sys_lseek(rfd, 0, 1);                     # SEEK_CUR
+    if (cur < k) { return 0; }
+    var to = sys_lseek(rfd, cur - k, 0);                # SEEK_SET
+    if (to == cur - k) { return 1; }
+    if (to >= 0) { sys_lseek(rfd, cur, 0); }            # landed elsewhere: put it back
+    return 0;
 }
 
 # Run `fp(arg)` in a forked child and wait at most `ms` milliseconds for its 8-byte result

@@ -436,63 +436,74 @@ fn async_wait_rw(rt, fd): i64 {
 # machine every consumer re-writes: a caller spawns TWO of these with the directions reversed
 # and both live in ONE runtime (the `docker exec -it`-style TTY relay), on different fds or on
 # the same duplex one.
-# Reads ONCE from `rfd` into `buf` (at most `len`, and at most 1 GiB a request), then writes
-# EVERY byte it read to `wfd` before it returns. Returns the count relayed — the count read —
-# 0 at a clean EOF, or a negative errno: the read's (a non-blocking `rfd` with nothing waiting
-# answers -EAGAIN at once, nothing consumed) or the write side's. On the write side a short
-# write resumes at the remainder; a would-block write (-EAGAIN on a NON-BLOCKING `wfd`) waits
-# until `wfd` is writable (fd_wait_ready: poll(2), the wait async_await_readable_ms is built on;
-# a cx guest, whose cxvm has no poll on an fd, sleeps 1 ms between tries) and resumes; -EINTR
-# resumes; a write that answers 0 for a non-empty request is -EIO (-5), as sock_send_all.
+# Reads ONCE from `rfd` into `buf` (at most `len`, and at most 1 GiB a request), then writes what
+# it read to `wfd`. Returns the count relayed, 0 at a clean EOF, or a negative errno: the read's (a
+# non-blocking `rfd` with nothing waiting answers -EAGAIN at once, nothing consumed) or the write
+# side's. Whatever count it answers, the source gave up exactly that many bytes: nothing read is
+# dropped. On the write side a short write resumes at the remainder; -EINTR resumes; a write that
+# answers 0 for a non-empty request is -EIO (-5), as sock_send_all.
+# A would-block write (-EAGAIN on a NON-BLOCKING `wfd`) stops the relay as sendfile(2) does when
+# the source can be moved back — a regular file or a block device whose position lseek(2) puts
+# back by what was read and not written: the answer is the bytes `wfd` took, or -EAGAIN when it
+# took none (the source then where it was). The caller waits for `wfd` (fd_wait_ready(wfd, 1, ..),
+# POLLOUT) and relays again. A source that cannot be moved back — a pipe, a socket, a terminal, a
+# character device — waits instead until `wfd` is writable (fd_wait_ready; a cx guest, whose cxvm
+# has no poll on an fd, sleeps 1 ms between tries) and writes everything it read.
 # A send timeout ends the relay with its errno on every target: on a BLOCKING `wfd` -EAGAIN is
 # SO_SNDTIMEO's expiry (a blocking fd never would-block), so it is the answer, as Windows'
 # WSAETIMEDOUT is.
 # ⚠ On a write error after a partial write the caller learns the errno ONLY: all the bytes read
 # were consumed from `rfd` and an unknown prefix of them reached `wfd` — the stream is unusable
 # for framed data (sock_send_all's contract).
-# ⚠ It is not cooperative: while a non-blocking `wfd` is full it blocks the calling thread (and
-# the runtime with it) — a relay into a non-blocking socket whose peer never reads never
-# returns; bound it with a blocking `wfd` and a send timeout. Yielding to other tasks needs
-# mid-body suspend, which does not exist yet.
-# ⛔ WHY: it read once, wrote once and returned the bytes WRITTEN, so a short or would-block
-# write lost the rest of what it had read: a 32 MiB file relayed into a non-blocking loopback
-# socket answered 2,633,835 with the file's position at 33,554,432. 6.7.20's a16 (the agent
-# default of 2026-12-13). CHANGELOG [6.7.20]
+# ⚠ It is not cooperative: a source that cannot be moved back, into a full non-blocking `wfd`,
+# blocks the calling thread (and the runtime with it) until the peer reads — bound it with a
+# blocking `wfd` and a send timeout. Yielding to other tasks needs mid-body suspend, which does not
+# exist yet.
+# ⛔ WHY the stop: 6.7.20's a16 waited at every would-block, so a file relayed into a non-blocking
+# socket whose peer never reads never returned (6.7.21's D3, the user's). Before a16 it answered the
+# bytes WRITTEN and lost the rest of its read. CHANGELOG [6.7.21]
 # ⛔ It never parks: `_async_wait_events` only marks the task waiting and returns (no mid-body
 # suspend), so the park before a blocking read it once opened with deadlocked. CHANGELOG [6.5.37]
 fn async_relay_once(rt, rfd, wfd, buf, len): i64 {
     var n = sys_read(rfd, buf, _io_rw_chunk(len));     # at most 1 GiB per request (6.7.19)
     if (n <= 0) { return n; }
-    return _async_relay_write_all(wfd, buf, n);
+    return _async_relay_write_all(rfd, wfd, buf, n);
 }
 
-# Write all `n` bytes of `buf` to `wfd` for async_relay_once: `n`, or the write side's negative
-# errno. wfd may be a socket or a pipe: the leaf answers -EPIPE for a reset socket instead of a
-# SIGPIPE kill, and keeps write(2) for a pipe. CHANGELOG [6.6.16]
-fn _async_relay_write_all(wfd, buf, n): i64 {
+# Write the `n` bytes of `buf` read from `rfd` to `wfd` for async_relay_once: `n`; or, stopped at
+# a would-block with `rfd` moved back (6.7.21's D3), the bytes written, -EAGAIN for none; or the
+# write side's negative errno. wfd may be a socket or a pipe: the leaf answers -EPIPE for a reset
+# socket instead of a SIGPIPE kill, and keeps write(2) for a pipe. CHANGELOG [6.6.16]
+fn _async_relay_write_all(rfd, wfd, buf, n): i64 {
     var off = 0;
     while (off < n) {
         var w = _fd_write_nosigpipe(wfd, buf + off, n - off);
         if (w > 0) {
             off = off + w;                               # short: resume at the remainder
         } else {
-            var e = _async_relay_stall(wfd, w);
+            var e = _async_relay_stall(rfd, wfd, w, n - off);
+            if (e == 1) {                                # stopped: rfd gave back n - off
+                if (off > 0) { return off; }
+                return w;                                # -EAGAIN: nothing taken
+            }
             if (e < 0) { return e; }
         }
     }
     return n;
 }
 
-# After a write to `wfd` that moved nothing (`w` <= 0): 0 to write again, or the negative errno
-# the relay answers. -EINTR writes again; -EAGAIN on a non-blocking `wfd` waits until it is
-# writable, without a timeout. cx has no such wait — cxvm serves poll only as a sleep, so
-# fd_wait_ready answers -ENOSYS there — and sleeps 1 ms instead (poll(NULL, 0, 1), which cxvm
-# serves). 0 for a non-empty write is -EIO, as sock_send_all.
+# After a write to `wfd` that moved nothing (`w` <= 0), `k` bytes of the read unwritten: 0 to
+# write again, 1 when the relay stops (a would-block, `rfd` moved back by `k`), or the negative
+# errno the relay answers. -EINTR writes again; -EAGAIN on a non-blocking `wfd` stops when
+# _async_relay_unread moves `rfd` back, else waits until `wfd` is writable, without a timeout. cx
+# has no such wait — cxvm serves poll only as a sleep, so fd_wait_ready answers -ENOSYS there —
+# and sleeps 1 ms instead (poll(NULL, 0, 1), which cxvm serves). 0 for a non-empty write is -EIO,
+# as sock_send_all.
 # ⛔ -EAGAIN on a BLOCKING `wfd` is SO_SNDTIMEO's expiry, never a would-block, so it is the
 # answer: waiting it out hung a relay a program had bounded with sock_set_send_timeout (Windows
-# answers WSAETIMEDOUT there). A failed F_GETFL (a cx guest on a Windows host) waits as before.
-# CHANGELOG [6.7.20]
-fn _async_relay_stall(wfd, w): i64 {
+# answers WSAETIMEDOUT there). A failed F_GETFL (a cx guest on a Windows host) is taken for a
+# would-block. CHANGELOG [6.7.20]
+fn _async_relay_stall(rfd, wfd, w, k): i64 {
     if (w == 0) { return 0 - 5; }                       # EIO
     if (w == 0 - 4) { return 0; }                       # EINTR: nothing written, write again
     if (w != 0 - 11) { return w; }                      # anything but EAGAIN is the answer
@@ -500,11 +511,33 @@ fn _async_relay_stall(wfd, w): i64 {
     if (fl >= 0) {
         if ((fl & _fd_o_nonblock()) == 0) { return w; } # blocking: the send timeout expired
     }
+    if (_async_relay_unread(rfd, k) == 1) { return 1; } # D3: stop, as sendfile does
     var r = fd_wait_ready(wfd, 1, 0 - 1);
     if (r == 0 - 38) { syscall(SYS_POLL, 0, 0, 1); return 0; }
     if (r == 0 - 4) { return 0; }                       # EINTR: write (or wait) again
     if (r < 0) { return r; }
     return 0;                                           # writable, or an error the write reports
+}
+
+# 1 when the relay's source `rfd` was moved back by `k` bytes — the unwritten tail of its read, so
+# the next read returns them — else 0, the position untouched. Only a regular file or a block
+# device is moved: fstat(2) says so, then the seek back must land at `cur - k`. A pipe, a socket
+# or a terminal answers lseek -ESPIPE; a character device is refused by its type, since Darwin
+# seeks one without moving its stream (measured on ecb and ach: /dev/urandom read 5 bytes, lseek
+# answered 5 and the seek back to 0 answered 0) and Linux's /dev/zero answers 0. Where fstat is
+# not served (a cx guest: -ENOSYS) the seek decides alone. 6.7.21's D3. CHANGELOG [6.7.21]
+fn _async_relay_unread(rfd, k): i64 {
+    var st[256];
+    if (sys_fstat(rfd, &st) >= 0) {
+        var fmt = load32(&st + STAT_MODE) & 0xF000;
+        if (fmt != 0x8000 && fmt != 0x6000) { return 0; }   # neither S_IFREG nor S_IFBLK
+    }
+    var cur = sys_lseek(rfd, 0, 1);                     # SEEK_CUR
+    if (cur < k) { return 0; }                          # -ESPIPE, or not `k` bytes in
+    var to = sys_lseek(rfd, cur - k, 0);                # SEEK_SET
+    if (to == cur - k) { return 1; }
+    if (to >= 0) { sys_lseek(rfd, cur, 0); }            # landed elsewhere: put it back
+    return 0;
 }
 
 # Record `fd` as owned by the CURRENT task, so _async_retire closes it if the task is

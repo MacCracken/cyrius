@@ -1,52 +1,77 @@
 #!/bin/sh
-# async_relay_once_writes_all.sh — 6.7.20 (agent default a16): async_relay_once writes EVERY byte it
-# read before it returns — a short write resumes at the remainder, a would-block write waits until
-# the write side is writable and resumes — and answers the count relayed (= the count read).
+# async_relay_once_writes_all.sh — async_relay_once loses no byte it read: every count it answers is
+# exactly the source's advance. A would-block write side stops it when the source can be moved back
+# — a regular file, put back by what was read and not written, the answer the bytes the write side
+# took or -EAGAIN for none (6.7.21's D3, the user's, as sendfile does); a source that cannot be moved
+# back (a pipe, a socket) waits until the write side is writable and writes all it read (6.7.20's
+# agent default a16). A short write resumes at the remainder.
 #
-# ⛔ WHY. Every arm (lib/async.cyr — x86_64 / aarch64 Linux and cx — async_macos.cyr, async_agnos.cyr,
-# async_win.cyr) read once, wrote once and returned the bytes WRITTEN: what a short or would-block
-# write left was consumed from the source and lost. A 32 MiB file relayed into a non-blocking
-# loopback socket answered 2,633,835 with the file read to its end (x86_64 Linux). The wait is
-# fd_wait_ready (poll / BSD poll / WSAPoll); cx has none — cxvm serves poll only as a sleep, so
-# fd_wait_ready answers -ENOSYS there — and sleeps 1 ms between tries instead.
+# ⛔ WHY. Through 6.7.19 every arm (lib/async.cyr — x86_64 / aarch64 Linux and cx — async_macos.cyr,
+# async_agnos.cyr, async_win.cyr) read once, wrote once and returned the bytes WRITTEN: what a short
+# or would-block write left was consumed from the source and lost — a 32 MiB file relayed into a
+# non-blocking loopback socket answered 2,633,835 with the file read to its end (x86_64 Linux).
+# 6.7.20's a16 waited at every would-block, so the same relay into a socket whose peer never reads
+# never returned (the filed repro: 124 under timeout 20). The wait is fd_wait_ready (poll / BSD poll /
+# WSAPoll); cx has none — cxvm serves poll only as a sleep, so fd_wait_ready answers -ENOSYS there —
+# and sleeps 1 ms between tries instead.
 #
-# ROWS (a 1 MiB file relayed, len 2 MiB, into the probe's own stdout: a pipe made NON-BLOCKING, whose
-# reader waits 1 s before draining — 64 KiB of room, so the first write is short, the next would
-# block; the probe prints `relayed <count> pos <file position>`)
-#   G1  x86_64 Linux: `relayed 1048576 pos 1048576`, exit 0, and the reader received the file
-#       byte-identical (before: `relayed 65536`, exit 1, 64 KiB received)
-#   G2  cx (cxvm on this host): the same — the -ENOSYS wait sleeps and resumes (before: 65536; with
-#       the cx sleep removed the relay answers -38 after the wait fails)
+# ROWS (G1 - G3: a 1 MiB file relayed, len 2 MiB a call, into the probe's own stdout — a pipe made
+# NON-BLOCKING, whose reader waits 1 s before draining, so 64 KiB of room. The probe prints its first
+# call as `relayed <count> pos <file position>`, then relays until EOF, waiting for stdout at each
+# -EAGAIN (fd_wait_ready; on cx a 1 ms sleep when it answers -ENOSYS), and exits 0 only when every
+# count was the file's advance, every -EAGAIN left the file where it was, and the counts total 1 MiB)
+#   G1  x86_64 Linux: `relayed 65536 pos 65536` (the pipe's room; the file moved back past it), exit
+#       0, and the reader received the file byte-identical (6.7.19: `relayed 65536 pos 1048576`;
+#       6.7.20: `relayed 1048576 pos 1048576` after waiting for the reader)
+#   G2  cx (cxvm on this host): the same — the move-back rides cxvm's host lseek
 #   G3  aarch64 Linux under qemu-aarch64 (a named SKIP without it): the same
 #   G4  Windows under wine (a named SKIP without it): tests/tcyr/crossos/async_relay_once_writes_
-#       every_byte.tcyr built for PE, `<N> passed, 0 failed` with N at its floor (41; R2 skips by
-#       name — no sys_pipe on Windows) — WSAEWOULDBLOCK waits on WSAPoll and resumes, and R6's
-#       expired send timeout is -WSAETIMEDOUT
+#       every_byte.tcyr built for PE, `<N> passed, 0 failed` with N at its floor (65; R2 skips by
+#       name — no sys_pipe on Windows) — WSAEWOULDBLOCK stops a file source with its pointer moved
+#       back (R7: -10035 relayed again, the position unchanged), R8's socket source waits on WSAPoll,
+#       and R6's expired send timeout is -WSAETIMEDOUT
 #   G5  agnos, against the scripted fake kernel (tests/fixtures/agnos_sctrace.cyr): a probe relays
 #       fd 20 into itself, len 1000. Under `rgwshort` (read#5 on a file answers min(len, 700),
 #       write#1 on fd 20 accepts min(count, 2)) the relay answers 700 (`sc 999 1 700`) and its
 #       writes ask for 700, 698, ..., 2 — 350 writes, each at the remainder (its buffer address
 #       advanced by what the writes before it took); under `rgwfail` (write#1 on fd 20 answers -1)
 #       it answers -1 after that one write. agnos has no non-blocking fd: its blocking write is the
-#       wait, and a short one resumes (before: `sc 999 1 2`, one write — the 698 bytes lost)
+#       wait, no write would-block, and a short one resumes (6.7.19: `sc 999 1 2`, one write — the
+#       698 bytes lost)
 #   G6  x86_64 Linux: the same .tcyr natively under timeout(1), `<N> passed, 0 failed` with N at its
-#       floor (50) — R6: a BLOCKING socket's -EAGAIN is SO_SNDTIMEO's expiry and the answer, never
-#       a wait (the review fix of a16: Linux and macOS waited it out in poll for ever, so a relay a
-#       program had bounded with sock_set_send_timeout hung)
+#       floor (80) — R6: a BLOCKING socket's -EAGAIN is SO_SNDTIMEO's expiry and the answer, never a
+#       wait; R7: the filed repro returns and relays on to EOF; R8: a socket source waits (a16)
+#   G7  the filed repro (issues/2026-12-13-async-relay-once-filed-repro-waits-for-ever-under-a16.md),
+#       verbatim — a 32 MiB file into a non-blocking loopback socket whose peer never reads, len
+#       64 MiB — natively and under qemu-aarch64 (a named SKIP without it), timeout 20: `written N
+#       file pos N` with N > 0, `1 passed, 0 failed`, exit 0 (6.7.20: 124 — it waited in poll)
+#   G8  a source that cannot be moved back keeps a16: the probe fills its own stdout (a non-blocking
+#       pipe whose reader waits 1 s) until it would block, then relays a FIFO the gate feeds (not
+#       stdin: cxvm reads its program there) into it, len 64 KiB; it prints `fill <F> relayed <N>`.
+#       On x86_64, cx and qemu-aarch64 (a named SKIP without it): N > 0, exit 0, and the reader
+#       received F + N bytes ending with the first N of the FIFO's source (with the wait gone the
+#       relay answers -11 and the N bytes it read are lost)
 # Every other host target runs the same .tcyr on its hardware (the cross-OS legs).
 #
-# MUTANTS (measured 2026-12-13, 6.7.20 w4lib lane, M2; wine 11.23; each in a scratch copy of the tree):
-#   the four async arms from 79fa71edc        RED G1 G2 G3 (`relayed 65536`), G4 (25 / 9: R1 and R3
-#                                             end -10035 on a full socket)
-#   lib/async.cyr's -ENOSYS sleep removed      RED G2 only (`relayed -38`)
-#   lib/async.cyr's EAGAIN wait removed (the   RED G1 G2 G3 (`relayed -11`)
-#   EAGAIN returned)
-#   lib/async_win.cyr's WSAEWOULDBLOCK wait    RED G4 (R1 / R3 end -10035)
-#   removed (the error returned)
-#   lib/async.cyr's blocking-fd F_GETFL check   RED G6 (R6 waits in poll: timeout(1) ends it, 124)
-#   removed (the review fix, 2026-12-13)
-#   lib/async_agnos.cyr from 79fa71edc (one     RED G5 (`sc 999 1 2`, one write of 700) — the review
-#   write, the bytes written returned)         fix, 2026-12-13: no row ran the agnos arm before G5
+# MUTANTS (6.7.21 async Y1, 2026-12-14, wine 11.23; each in a scratch copy of the tree):
+#   the three async arms from 6.7.20 (a16: no stop)  RED G1 G2 G3 (`relayed 1048576 pos 1048576`), G4
+#                                                     (wine 124: R7 relayed again waits), G6 (R7 waits:
+#                                                     timeout(1) ends it, 124), G7 x86_64 + aarch64 (124)
+#   lib/async.cyr's move-back dropped (a16 kept)      RED G1 G2 G3, G6 (124), G7 x86_64 + aarch64 (124)
+#   lib/async.cyr's wait dropped: every would-block   RED G6 (R8 answers -11), G8 x86_64, cx, aarch64
+#   stops, the source moved back or not               (`fill 65536 relayed -11`, exit 1)
+#   lib/async.cyr's -EAGAIN for a stop that took      RED G1 G2 G3 (the loop reads a false EOF: total
+#   nothing answered as 0                             65536, exit 1), G6 (13 failed: R7 0 where -EAGAIN)
+#   lib/async.cyr's -ENOSYS sleep removed             RED G8 cx only (`relayed -38`): a cx file source
+#                                                     now stops before any wait
+#   lib/async.cyr's blocking-fd F_GETFL check removed RED G6 (R6: the timed-out read is moved back, so
+#   (6.7.20's review fix)                             the file does not pass the counts; 79 / 1)
+#   lib/async_win.cyr's move-back dropped             RED G4 (R3 meets no stop; R7 relayed again waits
+#                                                     — wine 124)
+#   lib/async_win.cyr's / async_macos.cyr's wait      R8 RED under wine, on cass and on ecb (`R8 relayed
+#   dropped (the .tcyr run by hand there)             -10035` / `-35`): R8 reaches the a16 wait there
+#   lib/async_agnos.cyr from 79fa71edc (one write,    RED G5 (`sc 999 1 2`, one write of 700) —
+#   the bytes written returned)                       measured 2026-12-13 (6.7.20); the arm is unchanged
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -93,16 +118,42 @@ if (sfd < 0) { rc = 3; }
 if (fd_set_nonblocking(1) < 0) { rc = 4; }
 var w = 0;
 var pos = 0;
+var total = 0;
+var calls = 0;
+var stops = 0;
 if (rc == 0) {
-    w = async_relay_once(0, sfd, 1, buf, M1 * 2);
-    pos = sys_lseek(sfd, 0, 1);
+    var go = 1;
+    while (go == 1) {
+        var b = sys_lseek(sfd, 0, 1);
+        var x = async_relay_once(0, sfd, 1, buf, M1 * 2);
+        var a = sys_lseek(sfd, 0, 1);
+        if (calls == 0) { w = x; pos = a; }
+        calls = calls + 1;
+        if (x == 0 - 11) {
+            stops = stops + 1;
+            if (a != b) { rc = 5; go = 0; }              # a stop left the file moved
+            var r = fd_wait_ready(1, 1, 0 - 1);
+            if (r == 0 - 38) { syscall(SYS_POLL, 0, 0, 1); }   # cx: no fd wait, a 1 ms sleep
+            if (r < 0) {
+                if (r != 0 - 38 && r != 0 - 4) { rc = 8; go = 0; }
+            }
+        } else {
+            if (x <= 0) { go = 0; }
+            if (x > 0) {
+                if (x != a - b) { rc = 6; go = 0; }      # a count that was not the file's advance
+                total = total + x;
+            }
+            if (x < 0) { rc = 7; }
+        }
+    }
     file_close(sfd);
 }
 sys_write(2, "relayed ", 8); fmt_int_fd(2, w); sys_write(2, " pos ", 5); fmt_int_fd(2, pos);
 sys_write(2, "\n", 1);
+sys_write(2, "total ", 6); fmt_int_fd(2, total); sys_write(2, " calls ", 7); fmt_int_fd(2, calls);
+sys_write(2, " stops ", 7); fmt_int_fd(2, stops); sys_write(2, "\n", 1);
 if (rc == 0) {
-    if (w != M1) { rc = 1; }
-    if (pos != M1) { rc = 1; }
+    if (total != M1) { rc = 1; }
 }
 syscall(60, rc);
 EOF
@@ -114,13 +165,14 @@ _run() {
     ( cd "$d" && { timeout 60 "$@" 2> err; echo $? > rc; } | { sleep 1; cat > got.bin; } )
 }
 
-# A row: the answer line, the exit and the bytes the reader received.
+# A row: the first call's line, the exit and the bytes the reader received.
 _row() {
     name=$1; d=$2
     line=$(cat "$d/err" 2>/dev/null | tr -d '\r' | grep -m1 '^relayed' || true)
+    tl=$(cat "$d/err" 2>/dev/null | tr -d '\r' | grep -m1 '^total' || true)
     rc=$(cat "$d/rc" 2>/dev/null || echo none)
-    if [ "$line" = "relayed 1048576 pos 1048576" ] && [ "$rc" = 0 ] && cmp -s "$d/got.bin" "$d/_relay_src.bin"; then ok
-    else bad "$name: '$line', exit $rc, received $(wc -c < "$d/got.bin" 2>/dev/null | tr -d ' ') B (want 'relayed 1048576 pos 1048576', exit 0, the file byte-identical)"; fi
+    if [ "$line" = "relayed 65536 pos 65536" ] && [ "$rc" = 0 ] && cmp -s "$d/got.bin" "$d/_relay_src.bin"; then ok
+    else bad "$name: '$line' ($tl), exit $rc, received $(wc -c < "$d/got.bin" 2>/dev/null | tr -d ' ') B (want 'relayed 65536 pos 65536', exit 0, the file byte-identical)"; fi
 }
 
 # G1 — x86_64 Linux.
@@ -171,8 +223,8 @@ else
         sl=$(tr -d '\r' < "$T/g4/out" | grep -E '^[0-9]+ passed, [0-9]+ failed' | tail -1) || sl=""
         np=$(printf '%s\n' "$sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
         nf=$(printf '%s\n' "$sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
-        if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 41 ]; then ok
-        else bad "G4 wine: exit $rc, '$sl' (want 41+ passed, 0 failed): $(tr -d '\r' < "$T/g4/out" | grep -m4 FAIL | tr '\n' ' ')"; fi
+        if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 65 ]; then ok
+        else bad "G4 wine: exit $rc, '$sl' (want 65+ passed, 0 failed): $(tr -d '\r' < "$T/g4/out" | grep -m4 FAIL | tr '\n' ' ')"; fi
     fi
 fi
 
@@ -220,8 +272,168 @@ else
     sl=$(grep -E '^[0-9]+ passed, [0-9]+ failed' "$T/g6/out" | tail -1) || sl=""
     np=$(printf '%s\n' "$sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
     nf=$(printf '%s\n' "$sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
-    if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 50 ]; then ok
-    else bad "G6 x86_64 Linux: exit $rc (124: timeout(1) ended a relay that waited), '$sl' (want 50+ passed, 0 failed), last group: $(grep '^===' "$T/g6/out" | tail -1) $(grep -m4 FAIL "$T/g6/out" | tr '\n' ' ')"; fi
+    if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 80 ]; then ok
+    else bad "G6 x86_64 Linux: exit $rc (124: timeout(1) ended a relay that waited), '$sl' (want 80+ passed, 0 failed), last group: $(grep '^===' "$T/g6/out" | tail -1) $(grep -m4 FAIL "$T/g6/out" | tr '\n' ' ')"; fi
+fi
+
+# G7 — the filed repro, verbatim, natively and under qemu-aarch64: it returns, written == file pos.
+cat > "$T/repro.cyr" <<'EOF'
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/async.cyr"
+include "lib/chrono.cyr"
+
+var M32 = 33554432;
+var M64 = 67108864;
+
+fn _port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+alloc_init();
+var buf = alloc(M64);
+var src = "_relay_probe.bin";
+file_write_all(src, buf, M32);
+var sfd = file_open(src, 0, 0);
+var lt, lfd = tcp_socket();
+sock_bind(lfd, INADDR_LOOPBACK(), 0);
+sock_listen(lfd, 4);
+var ct, cfd = tcp_socket();
+sock_connect(cfd, INADDR_LOOPBACK(), _port(lfd));
+var at, afd = sock_accept(lfd);
+sock_set_nonblocking(cfd);
+var rt = async_new();
+var w = async_relay_once(rt, sfd, cfd, buf, M64);
+var pos = sys_lseek(sfd, 0, 1);
+sys_write(1, "written ", 8); fmt_int_fd(1, w); sys_write(1, " file pos ", 10); fmt_int_fd(1, pos);
+sys_write(1, "\n", 1);
+assert_eq(w, pos, "relay writes every byte it read from the source (none dropped)");
+file_close(sfd);
+xunlink(src);
+var r = assert_summary();
+EOF
+# A G7 row: `$1` the name, `$2` the scratch dir holding `out` and `rc`.
+_g7() {
+    wl=$(grep -m1 '^written' "$2/out" 2>/dev/null || true)
+    wn=$(printf '%s\n' "$wl" | sed -n 's/^written \([0-9][0-9]*\) file pos \([0-9][0-9]*\)$/\1 \2/p')
+    rc=$(cat "$2/rc" 2>/dev/null || echo none)
+    set -- "$1" $wn
+    if [ "$rc" = 0 ] && [ $# = 3 ] && [ "$2" = "$3" ] && [ "$2" -gt 0 ] && grep -q '^1 passed, 0 failed' "$G7D/out"; then ok
+    else bad "$1: exit $rc (124: it waited in poll), '$wl' (want 'written N file pos N', N > 0, exit 0)"; fi
+}
+mkdir -p "$T/g7"
+"$CC" < "$T/repro.cyr" > "$T/g7/p" 2> "$T/g7/build"; chmod +x "$T/g7/p"
+if [ ! -s "$T/g7/p" ]; then bad "G7: the filed repro does not build: $(grep -m2 error "$T/g7/build" | tr '\n' ' ')"
+else
+    ( cd "$T/g7" && { timeout 20 ./p > out 2>&1; echo $? > rc; } )
+    G7D="$T/g7"; _g7 "G7 x86_64 Linux" "$T/g7"
+fi
+if ! command -v qemu-aarch64 >/dev/null 2>&1; then
+    echo "  SKIP: G7 aarch64 (no qemu-aarch64 on PATH) — pi runs tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr's R7"
+elif [ ! -s "$T/cycc_a64" ]; then bad "G7 aarch64: no aarch64 compiler from this tree"
+else
+    mkdir -p "$T/g7a"
+    "$T/cycc_a64" < "$T/repro.cyr" > "$T/g7a/p" 2> "$T/g7a/build"; chmod +x "$T/g7a/p"
+    if [ ! -s "$T/g7a/p" ]; then bad "G7 aarch64: the filed repro does not build: $(grep -m2 error "$T/g7a/build" | tr '\n' ' ')"
+    else
+        ( cd "$T/g7a" && { timeout 20 qemu-aarch64 ./p > out 2>&1; echo $? > rc; } )
+        G7D="$T/g7a"; _g7 "G7 aarch64 (qemu-aarch64)" "$T/g7a"
+    fi
+fi
+
+# G8 — a FIFO source into a full non-blocking pipe (stdout) keeps a16: it waits, then writes all
+# it read. (A FIFO, not stdin: cxvm reads its program from stdin.)
+cat > "$T/probe8.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/async.cyr"
+
+alloc_init();
+var K64 = 65536;
+var buf = alloc(K64 * 2);
+memset(buf, 0x5A, K64);
+var rc = 0;
+var src = file_open("_src8.fifo", 0, 0);
+if (src < 0) { rc = 3; }
+if (fd_set_nonblocking(1) < 0) { rc = 4; }
+var fill = 0;
+var w = 0;
+if (rc == 0) {
+    var go = 1;
+    while (go == 1) {
+        var x = sys_write(1, buf, K64);
+        if (x > 0) { fill = fill + x; } else { go = 0; }
+    }
+    w = async_relay_once(0, src, 1, buf + K64, K64);
+}
+sys_write(2, "fill ", 5); fmt_int_fd(2, fill); sys_write(2, " relayed ", 9); fmt_int_fd(2, w);
+sys_write(2, "\n", 1);
+if (rc == 0) {
+    if (fill <= 0) { rc = 2; }
+    if (w <= 0) { rc = 1; }
+}
+syscall(60, rc);
+EOF
+# Run `$2..` in the scratch dir `$1`, a writer feeding src8.bin into its FIFO `_src8.fifo`, its
+# stdout a pipe whose reader waits 1 s; then the row `$name`.
+_g8() {
+    d=$1; shift
+    rm -f "$d/_src8.fifo"
+    if ! mkfifo "$d/_src8.fifo" 2>/dev/null; then bad "$name: mkfifo failed"; return 0; fi
+    cat "$T/src8.bin" > "$d/_src8.fifo" 2>/dev/null &
+    wp=$!
+    ( cd "$d" && { timeout 60 "$@" 2> err; echo $? > rc; } | { sleep 1; cat > got.bin; } )
+    kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+    l=$(tr -d '\r' < "$d/err" 2>/dev/null | grep -m1 '^fill' || true)
+    fv=$(printf '%s\n' "$l" | sed -n 's/^fill \([0-9][0-9]*\) relayed \(-*[0-9][0-9]*\)$/\1/p')
+    nv=$(printf '%s\n' "$l" | sed -n 's/^fill \([0-9][0-9]*\) relayed \(-*[0-9][0-9]*\)$/\2/p')
+    rc=$(cat "$d/rc" 2>/dev/null || echo none)
+    gs=$(wc -c < "$d/got.bin" 2>/dev/null | tr -d ' ')
+    same=no
+    if [ -n "$nv" ] && [ "$nv" -gt 0 ] 2>/dev/null; then
+        tail -c "$nv" "$d/got.bin" > "$d/t.bin"; head -c "$nv" "$T/src8.bin" > "$d/h.bin"
+        cmp -s "$d/t.bin" "$d/h.bin" && same=yes
+    fi
+    if [ "$rc" = 0 ] && [ -n "$fv" ] && [ "$same" = yes ] && [ "$gs" = $((fv + nv)) ]; then ok
+    else bad "$name: exit $rc, '$l', received ${gs:-0} B, the relayed tail in order: $same (want exit 0, N > 0, F + N bytes ending with the source's first N)"; fi
+}
+head -c 1048576 "$T/g1/_relay_src.bin" > "$T/src8.bin" 2>/dev/null || true
+if [ ! -s "$T/src8.bin" ]; then bad "G8: no source file (G1's probe did not write one)"
+else
+    mkdir -p "$T/g8"
+    "$CC" < "$T/probe8.cyr" > "$T/g8/p" 2> "$T/g8/build"; chmod +x "$T/g8/p"
+    name="G8 x86_64 Linux"
+    if [ -s "$T/g8/p" ]; then _g8 "$T/g8" ./p
+    else bad "G8: the probe does not build: $(grep -m2 error "$T/g8/build" | tr '\n' ' ')"; fi
+    if [ -s "$T/cycc_cx" ] && [ -s "$T/cxvm" ]; then
+        mkdir -p "$T/g8c"
+        "$T/cycc_cx" < "$T/probe8.cyr" > "$T/g8c/p.cyx" 2> "$T/g8c/build"
+        name="G8 cx (cxvm)"
+        if [ -s "$T/g8c/p.cyx" ]; then _g8 "$T/g8c" sh -c '"$1" < p.cyx' sh "$T/cxvm"
+        else bad "G8: the probe does not build for cx: $(grep -m2 error "$T/g8c/build" | tr '\n' ' ')"; fi
+    else bad "G8 cx: no cx compiler or cxvm from this tree"; fi
+    if ! command -v qemu-aarch64 >/dev/null 2>&1; then
+        echo "  SKIP: G8 aarch64 (no qemu-aarch64 on PATH) — pi runs tests/tcyr/crossos/async_relay_once_writes_every_byte.tcyr's R8"
+    elif [ ! -s "$T/cycc_a64" ]; then bad "G8 aarch64: no aarch64 compiler from this tree"
+    else
+        mkdir -p "$T/g8a"
+        "$T/cycc_a64" < "$T/probe8.cyr" > "$T/g8a/p" 2> "$T/g8a/build"; chmod +x "$T/g8a/p"
+        name="G8 aarch64 (qemu-aarch64)"
+        if [ -s "$T/g8a/p" ]; then _g8 "$T/g8a" qemu-aarch64 ./p
+        else bad "G8: the probe does not build for aarch64: $(grep -m2 error "$T/g8a/build" | tr '\n' ' ')"; fi
+    fi
 fi
 
 [ $((pass + fail)) -ge 2 ] || bad "only $((pass + fail)) row(s) ran — the gate checked nothing"

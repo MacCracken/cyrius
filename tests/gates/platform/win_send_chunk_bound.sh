@@ -25,8 +25,9 @@
 #   axis 2  BEHAVIOUR under wine (a private WINEPREFIX; SKIPPED BY NAME without wine — NOT hardware;
 #           the cass cross-OS leg runs the same .tcyr): net_send_chunk_bound.tcyr and
 #           net_rw_over_int_max.tcyr built CYRIUS_TARGET_WIN=1, each `<N> passed, 0 failed` with
-#           N at its floor (38 and 27: under wine W5 / A1 skip by name, its overlapped WSASend
-#           completing only once the peer drains it) and exit 0.
+#           N at its floor (42 and 27: under wine W5 / A1 skip by name, its overlapped WSASend
+#           completing only once the peer drains it; 42 since 6.7.21's D3 made W6 a loop to EOF)
+#           and exit 0.
 #
 # MUTANTS (measured 2026-12-13, 6.7.20 w3lib lane, K2; wine 11.20; each in a scratch copy):
 #   the 6.7.19 lib (the fix's four files     axis 1 FAIL (4: net.cyr:_net_os_send, async_win.cyr:
@@ -45,9 +46,10 @@
 #   async_relay_once's read back to `len`    axis 1 FAIL (async_win.cyr:async_relay_once); axis 2
 #   (the 6.7.20 review's find)               FAIL (net_send_chunk_bound 36 / 2: W6's file position
 #                                            16 MiB + 4 KiB, W7 "written 16 MiB, file position
-#                                            32 MiB"); cass the same. Re-measured after a16 (the
-#                                            relay writes all it read; wine 11.23): 36 / 2 — W6
-#                                            relays 16 MiB + 4 KiB, W7 32 MiB, in one call each
+#                                            32 MiB"); cass the same. Re-measured under 6.7.21's
+#                                            D3 (wine 11.23): 41 / 1 — W7 relays 32 MiB in one
+#                                            call; W6's first relay sends 16 MiB and its 4 KiB
+#                                            would-block stops it, the file moved back
 # Whole-gate SKIP is exit 77 (no build/cycc).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -102,7 +104,7 @@ if ! command -v wine >/dev/null 2>&1; then
     echo "  SKIP: axis 2 (no wine on PATH) — the census above still holds; cass runs the .tcyr"
 else
     mkdir -p "$WP" "$WHM" "$D/run"
-    for row in "net_send_chunk_bound 38" "net_rw_over_int_max 27"; do
+    for row in "net_send_chunk_bound 42" "net_rw_over_int_max 27"; do
         t=${row% *}; floor=${row#* }
         ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < "tests/tcyr/crossos/$t.tcyr" > "$D/run/$t.exe" 2> "$D/run/$t.err" ) || true
         if [ ! -s "$D/run/$t.exe" ]; then

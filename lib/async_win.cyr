@@ -288,15 +288,17 @@ fn async_wait_rw(rt, fd): i64 {
 }
 
 # v6.5.26 — one direction of a byte relay. The same contract as every backend (lib/async.cyr
-# states it and why no park): read once, then write EVERY byte read before returning — a short
-# send resumes at the remainder, a would-block send (WSAEWOULDBLOCK, 10035) waits until `wfd` is
-# writable (fd_wait_ready: WSAPoll, the wait async_await_readable_ms is built on) and resumes, a
-# write answering 0 is -EIO (-5). Returns the count relayed (= read), 0 at a clean EOF, or a
-# negative error (-WSAGetLastError for a socket, the HANDLE error otherwise; after a partial write
-# the error only). A send timeout ends the relay with its error on every target — here
-# WSAETIMEDOUT (-10060, an expired SO_SNDTIMEO; Windows leaves such a socket's state
-# indeterminate), on Linux / macOS the -EAGAIN of a blocking socket. 6.7.20's a16; it returned the
-# bytes WRITTEN and lost the rest. CHANGELOG [6.7.20]
+# states it and why no park): read once, then write what was read — a short send resumes at the
+# remainder, a write answering 0 is -EIO (-5). A would-block send (WSAEWOULDBLOCK, 10035) stops as
+# sendfile does when the source can be moved back (a file HANDLE, its pointer put back by what was
+# read and not sent): the bytes `wfd` took, or -10035 when none. Any other source — a socket, a
+# pipe, a console, whose seek answers -29 (ESPIPE) — waits until `wfd` is writable (fd_wait_ready:
+# WSAPoll, the wait async_await_readable_ms is built on) and sends everything it read. Returns the
+# count relayed (the source's advance), 0 at a clean EOF, or a negative error (-WSAGetLastError
+# for a socket, the HANDLE error otherwise; after a partial write the error only). A send timeout
+# ends the relay with its error on every target — here WSAETIMEDOUT (-10060, an expired
+# SO_SNDTIMEO; Windows leaves such a socket's state indeterminate), on Linux / macOS the -EAGAIN
+# of a blocking socket. 6.7.21's D3: 6.7.20's a16 waited at every would-block. CHANGELOG [6.7.21]
 # ⛔ 6.6.17 — WHY recv / send. This read with sys_read and wrote with sys_write — ReadFile /
 # WriteFile — and on a Winsock SOCKET those do not work: measured on cass over two loopback pairs
 # with five bytes waiting, the read returned 0 (a false EOF) and nothing was relayed, either way
@@ -310,13 +312,14 @@ fn async_wait_rw(rt, fd): i64 {
 fn async_relay_once(rt, rfd, wfd, buf, len): i64 {
     var n = _asw_relay_read(rfd, buf, _win_send_chunk(len));
     if (n <= 0) { return n; }
-    return _asw_relay_write_all(wfd, buf, n);
+    return _asw_relay_write_all(rfd, wfd, buf, n);
 }
 
-# Write all `n` bytes of `buf` to `wfd` for async_relay_once: `n`, or the write side's negative
-# error. Only a send answers WSAEWOULDBLOCK, so the wait is always on a socket (WSAPoll knows no
-# other HANDLE).
-fn _asw_relay_write_all(wfd, buf, n): i64 {
+# Write the `n` bytes of `buf` read from `rfd` to `wfd` for async_relay_once: `n`; or, stopped at
+# a would-block with `rfd` moved back (6.7.21's D3), the bytes sent, -10035 for none; or the
+# write side's negative error. Only a send answers WSAEWOULDBLOCK, so the wait is always on a
+# socket (WSAPoll knows no other HANDLE).
+fn _asw_relay_write_all(rfd, wfd, buf, n): i64 {
     var off = 0;
     while (off < n) {
         var w = _asw_relay_write(wfd, buf + off, n - off);
@@ -325,11 +328,28 @@ fn _asw_relay_write_all(wfd, buf, n): i64 {
         } else {
             if (w == 0) { return 0 - 5; }               # EIO, as sock_send_all
             if (w != 0 - 10035) { return w; }           # anything but WSAEWOULDBLOCK is the answer
+            if (_asw_relay_unread(rfd, n - off) == 1) { # D3: stop, as sendfile does
+                if (off > 0) { return off; }
+                return w;                                # -WSAEWOULDBLOCK: nothing taken
+            }
             var r = fd_wait_ready(wfd, 1, 0 - 1);       # WSAPoll, POLLWRNORM, no timeout
             if (r < 0) { return r; }
         }
     }
     return n;
+}
+
+# 1 when the relay's source `rfd` was moved back by `k` bytes — the unwritten tail of its read —
+# else 0, the pointer untouched. sys_lseek (SetFilePointerEx) answers -29 for a socket, a pipe and
+# a console (6.7.16's D31), so only a HANDLE that seeks is moved; the seek back must land at
+# `cur - k` (NUL seeks but stays at 0). 6.7.21's D3. CHANGELOG [6.7.21]
+fn _asw_relay_unread(rfd, k): i64 {
+    var cur = sys_lseek(rfd, 0, 1);                     # SEEK_CUR
+    if (cur < k) { return 0; }
+    var to = sys_lseek(rfd, cur - k, 0);                # SEEK_SET
+    if (to == cur - k) { return 1; }
+    if (to >= 0) { sys_lseek(rfd, cur, 0); }            # landed elsewhere: put it back
+    return 0;
 }
 
 # 1 when Winsock's negated error `e` says the handle is not a socket at all: WSAENOTSOCK, or

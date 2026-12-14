@@ -9218,25 +9218,32 @@ returned, and this guide told you to force it yourself with `future_force`.)
 
 **Relaying bytes: `async_relay_once(rt, rfd, wfd, buf, len)`.** One direction of a
 relay: it reads ONCE from `rfd` (at most `len`; at most 1 GiB a request, and on
-Windows at most 16 MiB — one send) and writes EVERY byte it read to `wfd` before it
-returns. A short write resumes at the remainder; a would-block write (`-EAGAIN` on a
-non-blocking `wfd`, Windows' `WSAEWOULDBLOCK`) waits until `wfd` is writable
-(`fd_wait_ready`: poll, or WSAPoll; a cx guest, whose cxvm has no poll on an fd,
-sleeps 1 ms between tries) and resumes; on agnos the blocking write is the wait. It
-answers the count relayed — the count read — 0 at a clean EOF, or a negative
-errno: the read's (a non-blocking `rfd` with nothing waiting answers `-EAGAIN` at
-once, nothing consumed) or the write side's. After a partial write an error is the
+Windows at most 16 MiB — one send) and writes what it read to `wfd`. Every count it
+answers is exactly what the source gave up — nothing read is dropped. A short write
+resumes at the remainder. A would-block write (`-EAGAIN` on a non-blocking `wfd`,
+Windows' `WSAEWOULDBLOCK`) stops the relay as `sendfile(2)` does when the source can be
+moved back — a regular file (or a block device), whose position is put back by what was
+read and not written: the answer is the bytes `wfd` took, or `-EAGAIN` (Windows
+`-WSAEWOULDBLOCK`, -10035) when it took none, the file then where it was. Wait for `wfd`
+(`fd_wait_ready(wfd, 1, ms)`, POLLOUT) and relay again. A source that cannot be moved back
+— a pipe, a socket, a terminal, a character device — waits instead until `wfd` is
+writable (`fd_wait_ready`: poll, or WSAPoll; a cx guest, whose cxvm has no poll on an fd,
+sleeps 1 ms between tries) and writes everything it read; on agnos no write would-block —
+the blocking write is the wait. It answers the count relayed, 0 at a clean EOF, or a
+negative errno: the read's (a non-blocking `rfd` with nothing waiting answers `-EAGAIN`
+at once, nothing consumed) or the write side's. After a partial write an error is the
 errno ONLY: the bytes read were consumed and an unknown prefix of them reached `wfd`
 (`sock_send_all`'s contract). A send timeout ends the relay with its errno on every
 target: on a blocking `wfd` the expiry of `SO_SNDTIMEO` (`sock_set_send_timeout`) is
 the answer — `-EAGAIN` on Linux and macOS (a blocking fd never would-block, so its
 `-EAGAIN` is the timeout's), `-WSAETIMEDOUT` (-10060) on Windows, -1 on agnos. It is
-not cooperative: while a non-blocking `wfd` is full it blocks the thread and the
-runtime with it, so a relay into a non-blocking socket whose peer never reads never
-returns — bound it with a blocking socket and a send timeout. (6.7.20's a16 —
+not cooperative: a source that cannot be moved back, into a full non-blocking `wfd`,
+blocks the thread and the runtime with it until the peer reads — bound it with a
+blocking socket and a send timeout. (6.7.21's D3 — 6.7.20 waited at every would-block,
+so a file relayed into a non-blocking socket whose peer never reads never returned;
 through 6.7.19 it wrote once and answered the bytes WRITTEN, so whatever a short or
-would-block write left was lost: a 32 MiB file relayed into a full non-blocking
-socket answered 2,633,835 with the file read to its end.)
+would-block write left was lost: a 32 MiB file relayed into a full non-blocking socket
+answered 2,633,835 with the file read to its end.)
 
 **Narrow locals and parameters.** A coroutine's `i8` .. `i32` / `u8` .. `u32` local or parameter lives
 in its heap frame at its width, as it does on the stack (6.7.17, D27): `var y: i16 = 5;` before an `await`
