@@ -484,23 +484,28 @@ fn str_split_a(a, s: Str, sep): i64 {
     var start = 0;
     var si = 0;
     if (sep < 256) {
-        # BYTE path — pre-v5.10.43 behavior preserved. 6.7.21: a field's first 8 bytes are scanned in
-        # line (short fields are the common case), memchr's words past them.
-        while (start < slen) {
-            si = start;
-            var lim = slen;
-            if (lim - start > 8) { lim = start + 8; }
-            while (si < lim && load8(sd + si) != sep) { si = si + 1; }
-            if (si == lim) {
-                if (si == slen) { break; }
-                var far = memchr(sd + si, sep, slen - si);
+        # BYTE path — pre-v5.10.43 behavior preserved. One running byte loop with no per-field setup
+        # (short fields are the common case); a field that has gone `thr` bytes (8 at first) without
+        # the separator hands the rest of its scan to memchr's words. memchr's fixed cost (a call, its
+        # masks) is about what this loop spends on ~10 bytes, so a hand-off whose hit lands within 16
+        # bytes was a loss: `thr` then doubles (7, 15, 31, ...), and fields just past it go back to
+        # this loop. `lim` (start + thr) keeps the loop's test to one compare. CHANGELOG [6.7.21]
+        var thr = 7;
+        var lim = 7;
+        while (si < slen) {
+            if (load8(sd + si) == sep) {
+                var part = str_new_a(a, sd + start, si - start);
+                if (part == 0) { return 0; }
+                if (vec_push_a(a, parts, part) != 0) { return 0; }
+                start = si + 1;
+                lim = start + thr;
+            } elif (si >= lim) {
+                var far = memchr(sd + si + 1, sep, slen - si - 1);
                 if (far < 0) { break; }
+                if (far < 16) { thr = thr + thr + 1; }
                 si = si + far;
             }
-            var part = str_new_a(a, sd + start, si - start);
-            if (part == 0) { return 0; }
-            if (vec_push_a(a, parts, part) != 0) { return 0; }
-            start = si + 1;
+            si = si + 1;
         }
         if (start <= slen) {
             var tail = str_new_a(a, sd + start, slen - start);

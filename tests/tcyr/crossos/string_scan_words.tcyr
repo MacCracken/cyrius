@@ -80,23 +80,24 @@
 # flag taken (wrong, then SIGSEGV).
 #
 # The substring searchers (stdlib pass P1). Through 6.7.20 strstr, str_contains / str_contains_cstr /
-# str_index_of_cstr, str_split's Str separator, find_all and str_replace each ran memeq (or a byte loop) at
-# every position; now one private _mem_find tests a position whose byte is the needle's first and lets memchr
-# find the next one past a position that is not; str_index_of is _mem_chr8 (8 bytes, then memchr), str_split's
-# byte separator scans a field's first 8 bytes in line and memchr's words past them, str_last_index_of tests the
-# first byte before memeq. The rows: random haystacks 0-72 and needles 0-11 over a, b, c, 0x01, 0x80 (partial
-# matches everywhere), planted at random and at the end, at offsets that vary with the lengths, every searcher
-# against a byte-loop reference (find_all overlapping, str_split never overlapping and tiling the input, an
-# empty needle found at 0 / at the length for str_last_index_of / inserted at 0 by str_replace); the shapes the
-# contracts name; a Str view whose needle lies just past its length; a Str ending at a guard page with no NUL.
-# Mutations (2026-12-14; the 6.7.20 searchers pass every row, given a byte-loop _mem_find): _mem_find — the
-# next candidate one byte early (8,329 wrong) or the last one missed (7,081), the candidate test dropped (9,518),
-# memeq dropped (19,014) or a byte short (4,802), an empty needle -1 (10,150); find_all not overlapping (a vec
-# overflow); str_split's Str path resuming one byte past the hit (3,828), its byte path's field one byte long
-# (22,613), its tail dropped after a final separator (1,370), its far hit one byte late (7,432), its in-line scan
-# one byte short (16,498); str_last_index_of comparing the rest one byte early (1,404) or an empty needle -1
-# (219); str_index_of one byte short (26); str_replace's tail one byte short (1,210); str_contains_cstr reading
-# one byte past the Str (SIGSEGV at the guard); _mem_chr8's far hit one byte late (116,928).
+# str_index_of_cstr, str_split's Str separator, find_all and str_replace each ran memeq (or a byte loop) at every
+# position; now one private _mem_find tests a position whose byte is the needle's first and lets memchr find the next
+# one past a position that is not; str_index_of is _mem_chr8 (8 bytes, then memchr), str_split's byte separator is
+# one byte loop that hands a field to memchr's words once it has gone 8 bytes (the threshold doubling when memchr's
+# hit was near), str_last_index_of tests the first byte before memeq. The rows: random haystacks 0-72 and needles
+# 0-11 over a, b, c, 0x01, 0x80 (partial matches everywhere), planted at random and at the end, at offsets that vary
+# with the lengths, every searcher against a byte-loop reference (find_all overlapping, str_split never overlapping
+# and tiling the input, an empty needle found at 0 / at the length for str_last_index_of / inserted at 0 by
+# str_replace); the shapes the contracts name; a Str view whose needle lies just past its length; a Str ending at a
+# guard page with no NUL. Mutations (2026-12-14; the 6.7.20 searchers pass every row, given a byte-loop _mem_find):
+# _mem_find — the next candidate one byte early (8,329 wrong) or the last one missed (7,081), the candidate test
+# dropped (9,518), memeq dropped (19,014) or a byte short (4,802), an empty needle -1 (10,150); find_all not
+# overlapping (a vec overflow); str_split's Str path resuming one byte past the hit (3,828), its byte path's field
+# one byte long (22,613), its tail dropped after a final separator (1,370), its far hit one byte late (9,695),
+# memchr's range one byte short (87) or started a byte late (3,717); str_last_index_of comparing the rest one byte
+# early (1,404) or an empty needle -1 (219); str_index_of one byte short (26); str_replace's tail one byte short
+# (1,210); str_contains_cstr reading one byte past the Str (SIGSEGV at the guard); _mem_chr8's far hit one byte late
+# (116,928).
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
@@ -745,7 +746,7 @@ fn _sw_memchr_sweep(s, c) {
 var _sw_tg = alloc(8);
 store64(_sw_tg, 0x7A41FF807F010000);
 
-# _mem_chr8 (memchr after an 8-byte byte loop: the substring searchers' and str_split's) answers every case too.
+# _mem_chr8 (memchr after an 8-byte byte loop: str_index_of's) answers every case too.
 test_group("memchr: every offset 0-7, every n 0-300, c below s and just past n, c at each position");
 var _sw_cb = alloc(512);
 var _sw_cbad = 0;
@@ -981,7 +982,8 @@ assert_eq(_sw_zg, 0, "strchr at the guards: every length 0-64, every offset mod 
 # ================================================================
 # The substring searchers — one private _mem_find (memchr on the needle's first byte, memeq on the rest) under
 # strstr, str_contains / str_contains_cstr / str_index_of_cstr, str_split's Str separator, find_all and
-# str_replace; str_index_of and str_split's byte separator are memchr; str_last_index_of tests the first byte.
+# str_replace; str_index_of and str_split's byte separator hand long scans to memchr; str_last_index_of tests
+# the first byte.
 # ================================================================
 
 fn _sw_ref_find(h, hn, nd, nn) {
@@ -1219,5 +1221,128 @@ while (_sw_ik <= 40) {
     _sw_ik = _sw_ik + 1;
 }
 assert_eq(_sw_ig, 0, "every searcher on a Str ending at a guard: every length 0-40, every offset mod 8");
+
+# ================================================================
+# str_split's byte path: one byte loop; a field that has gone `thr` bytes (8 at first) hands its scan to
+# memchr, and `thr` doubles (7, 15, 31, ...) when memchr's hit was within 16 bytes. The field lengths sit at
+# and beside 8 / 16 / 32 / 64 / 128 — uniform, rising, falling and mixed, so the hand-off and every doubling
+# land on, just before and just after a separator — over random filler bytes, every start offset mod 8, the
+# separators 0x00, '\n', ',', 0x80 and 0xFF, with and without a final separator; then a Str ending at a guard.
+# The answers do not depend on the threshold; these rows put long fields under the hand-off, which the random
+# searcher cases above (dense a / b haystacks) rarely do. Mutations (2026-12-14, one change to str_split_a's
+# byte path): memchr's hit taken one byte late (3,671 wrong here, 5,711 at the guard), memchr's range one byte
+# short (963 / 1,011; the searcher rows above: 87), memchr started a byte late (2,754 / 5,396), a part one byte
+# long (7,275 / 10,311), the tail dropped after a final separator (1,224 / 1,312).
+# ================================================================
+
+var _sw_blens = alloc(30 * 8);
+var _sw_bli = 0;
+# 0 1 6 7 8 9 14 15 | 16 17 22 23 24 25 30 31 | 32 33 46 47 48 49 62 63 | 64 65 126 127 128 129
+var _sw_blsrc = alloc(32);
+store64(_sw_blsrc, 0x0F0E090807060100);
+store64(_sw_blsrc + 8, 0x1F1E191817161110);
+store64(_sw_blsrc + 16, 0x3F3E31302F2E2120);
+store64(_sw_blsrc + 24, 0x000081807F7E4140);
+while (_sw_bli < 30) {
+    store64(_sw_blens + _sw_bli * 8, load8(_sw_blsrc + _sw_bli));
+    _sw_bli = _sw_bli + 1;
+}
+var _sw_bseps = alloc(8);
+store64(_sw_bseps, 0x000000FF802C0A00);    # 0x00 '\n' ',' 0x80 0xFF
+
+var _sw_bcases = 0;
+var _sw_bbad = 0;
+
+# str_split(the hn bytes at h, sep) against a byte-loop tiling: part k starts after the k-th sep, runs to the
+# next (or the end), and the parts are views into h.
+fn _sw_bsplit_case(h, hn, sep) {
+    _sw_bcases = _sw_bcases + 1;
+    var parts = str_split(str_new(h, hn), sep);
+    var at = 0;
+    var pi = 0;
+    var go = 1;
+    while (go == 1) {
+        var nx = _sw_ref_memchr(h + at, sep, hn - at);
+        var plen = hn - at;
+        if (nx >= 0) { plen = nx; }
+        if (pi >= vec_len(parts)) {
+            _sw_bbad = _sw_bbad + 1;
+            go = 0;
+        } else {
+            var part = vec_get(parts, pi);
+            if (str_data(part) != h + at) { _sw_bbad = _sw_bbad + 1; }
+            if (str_len(part) != plen) { _sw_bbad = _sw_bbad + 1; }
+        }
+        pi = pi + 1;
+        if (nx < 0) { go = 0; } else { at = at + nx + 1; }
+    }
+    if (vec_len(parts) != pi) { _sw_bbad = _sw_bbad + 1; }
+    return 0;
+}
+
+test_group("str_split's byte path: fields around the memchr hand-off and its doubling, against a reference");
+var _sw_bbuf = alloc(2048);
+var _sw_bk = 0;
+while (_sw_bk < 1200) {
+    var _sw_bsep = load8(_sw_bseps + _sw_bk % 5);
+    var _sw_bh = _sw_bbuf + 8 + (_sw_bk & 7);
+    var _sw_bnf = 1 + _sw_rand(12);
+    var _sw_bshape = (_sw_bk >> 3) & 3;
+    var _sw_bn = 0;
+    var _sw_bf = 0;
+    while (_sw_bf < _sw_bnf) {
+        # 0: every field one length; 1: rising; 2: falling; 3: each field drawn at random
+        var _sw_bix = _sw_rand(30);
+        if (_sw_bshape == 0) { _sw_bix = (_sw_bk >> 5) % 30; }
+        if (_sw_bshape == 1) { _sw_bix = (_sw_bf * 3 + (_sw_bk >> 5)) % 30; }
+        if (_sw_bshape == 2) { _sw_bix = 29 - (_sw_bf * 3 + (_sw_bk >> 5)) % 30; }
+        var _sw_bfl = load64(_sw_blens + _sw_bix * 8);
+        var _sw_bj = 0;
+        while (_sw_bj < _sw_bfl) {
+            var _sw_bc = _sw_rand(255);
+            if (_sw_bc >= _sw_bsep) { _sw_bc = _sw_bc + 1; }
+            store8(_sw_bh + _sw_bn, _sw_bc);
+            _sw_bn = _sw_bn + 1;
+            _sw_bj = _sw_bj + 1;
+        }
+        _sw_bf = _sw_bf + 1;
+        if (_sw_bf < _sw_bnf) {
+            store8(_sw_bh + _sw_bn, _sw_bsep);
+            _sw_bn = _sw_bn + 1;
+        }
+    }
+    if (_sw_rand(2) == 1) {
+        store8(_sw_bh + _sw_bn, _sw_bsep);
+        _sw_bn = _sw_bn + 1;
+    }
+    store8(_sw_bh + _sw_bn, 0);
+    _sw_bsplit_case(_sw_bh, _sw_bn, _sw_bsep);
+    _sw_bk = _sw_bk + 1;
+}
+assert_eq(_sw_bbad, 0, "str_split(s, byte) tiles s as the byte loop does, in every case");
+assert_eq(_sw_bcases, 1200, "every case ran (1,200: uniform / rising / falling / random lengths, 5 seps, 8 offsets)");
+
+test_group("str_split's byte path at a guard page: the last field ends on the byte before one (no NUL)");
+var _sw_bgc = 0;
+var _sw_bsp = 9;
+while (_sw_bsp <= 41) {
+    var _sw_bgk = 0;
+    while (_sw_bgk <= 160) {
+        var _sw_bgs = _sw_hi - _sw_bgk;
+        var _sw_bgj = 0;
+        while (_sw_bgj < _sw_bgk) {
+            var _sw_bgv = 120;
+            if ((_sw_bgj + 1) % _sw_bsp == 0) { _sw_bgv = 44; }
+            store8(_sw_bgs + _sw_bgj, _sw_bgv);
+            _sw_bgj = _sw_bgj + 1;
+        }
+        _sw_bsplit_case(_sw_bgs, _sw_bgk, 44);
+        _sw_bgc = _sw_bgc + 1;
+        _sw_bgk = _sw_bgk + 1;
+    }
+    _sw_bsp = _sw_bsp + 8;
+}
+assert_eq(_sw_bbad, 0, "str_split(s, ',') at a guard: lengths 0-160, fields of 8 / 16 / 24 / 32 / 40 bytes");
+assert_eq(_sw_bgc, 5 * 161, "every guard case ran (5 field lengths x 161 input lengths)");
 
 var r = assert_summary();
