@@ -751,7 +751,7 @@ the sandhi fold) depend on that.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `tcp_socket` / `udp_socket` | `→ Result<fd, errno>` | Create socket |
-| `sock_bind` | `sock_bind(fd, addr, port) → Result<0, errno>` | Bind |
+| `sock_bind` | `sock_bind(fd, addr, port) → Result<0, errno>` | Bind. The address is built on the stack, so a bind allocates nothing, failed or not (6.7.21: it kept a 16-byte `sockaddr_in()` of the no-free heap per call) |
 | `sock_listen` | `sock_listen(fd, backlog) → Result<0, errno>` | Listen |
 | `sock_accept` | `sock_accept(fd) → Result<client_fd, errno>` | Accept. The accepted socket is BLOCKING on every target, whatever the listener's mode (6.6.16: Windows and macOS used to inherit a non-blocking listener's mode; Linux never did) — call `sock_set_nonblocking` on it if you want it non-blocking |
 | `sock_connect` | `sock_connect(fd, addr, port) → Result<0, errno>` | Connect |
