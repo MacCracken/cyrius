@@ -3386,7 +3386,8 @@ _chk_gate "$ROOT/tests/gates/platform/win_send_chunk_bound.sh"
 # socket's -EAGAIN is SO_SNDTIMEO's expiry and the answer. Rows: a 1 MiB file into a non-blocking
 # stdout pipe drained after 1 s, relayed to EOF, natively, on cx and under qemu-aarch64; agnos's
 # resume loop under the scripted fake kernel (G5); the crossos .tcyr under wine and natively; the
-# filed repro verbatim (G7); a FIFO source keeps a16 (G8); the move-back decision on cx (G9: a guest
+# filed repro verbatim (G7); a FIFO source keeps a16 (G8), and /dev/zero (the .tcyr's R9: on the Macs
+# fstat's type is what refuses a character device); the move-back decision on cx (G9: a guest
 # has no fstat, so a source whose SEEK_END lies before its position is refused — Darwin's character
 # devices answer 0). Hardware: the same .tcyr on every cross-OS host, async_relay_moves_back_only_
 # files on the POSIX hosts' cxvm too. Whole-gate SKIP is exit 77.

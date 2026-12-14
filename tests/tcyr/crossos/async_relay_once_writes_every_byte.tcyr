@@ -53,6 +53,12 @@
 #       non-blocking socket filled until it would block, whose peer a thread drains after 300 ms.
 #       The relay waits and answers the whole read; the peer receives the fill and then the
 #       relayed bytes, in order, and the source socket holds the rest of the 32 KiB.
+#   R9  a character device keeps a16 too: /dev/zero relayed (len 32 KiB) into R8's full non-blocking
+#       socket, its peer drained after 300 ms. The relay waits and answers its whole 32 KiB read,
+#       never -EAGAIN; the peer receives the fill and then 32 KiB of zeros. Darwin seeks a character
+#       device without moving its stream (lseek answers 5 after a 5-byte read, the seek back to 0
+#       answers 0), so on ecb and ach only fstat's type keeps it from being "moved back" and its
+#       read's tail lost. POSIX only — a named SKIP on Windows (no /dev).
 # Every row skips BY NAME when its allocation is refused; the file skips on cx and agnos (no host
 # sockets there). CHANGELOG [6.7.21]
 include "lib/assert.cyr"
@@ -351,6 +357,14 @@ fn _rw_rows(pat, rcv, buf): i64 {
 
     test_group("R8: a socket source into a full non-blocking socket waits and writes all it read");
     _rw_socket_source_row(rt, pat, rcv, buf);
+
+    test_group("R9: a character device (/dev/zero) into a full non-blocking socket waits and writes all it read");
+    #ifdef CYRIUS_TARGET_WIN
+    println("  skip: R9 — Windows has no /dev character devices");
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    _rw_chardev_row(rt, pat, rcv, buf);
+    #endif
     return 0;
 }
 
@@ -493,6 +507,54 @@ fn _rw_socket_source_row(rt, pat, rcv, buf): i64 {
     return 0;
 }
 
+#ifndef CYRIUS_TARGET_WIN
+# 1 when the `n` bytes at `a` are all zero (`n` a multiple of 8).
+fn _rw_zero(a, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load64(a + i) != 0) { return 0; }
+        i = i + 8;
+    }
+    return 1;
+}
+
+# R9's body: /dev/zero relayed into a non-blocking socket filled until it would block, its peer
+# drained after 300 ms. A character device cannot be moved back, so the relay waits for room and
+# answers its whole 32 KiB read (6.7.20's a16, kept by 6.7.21's D3). Without fstat's type check
+# ecb and ach answered -35: Darwin's seek back "succeeded" and the read's 32 KiB was lost.
+fn _rw_chardev_row(rt, pat, rcv, buf): i64 {
+    var K32 = 32768;
+    var zfd = file_open("/dev/zero", 0, 0);
+    assert(zfd >= 0, "R9: /dev/zero opens");
+    if (zfd < 0) { return 0; }
+    var fd = _rw_pair();
+    assert(fd >= 0, "R9: a pair, its sending end non-blocking");
+    if (fd < 0) { file_close(zfd); return 0; }
+    # Filled twice, as R8: acknowledgements after the first would-block free room.
+    var fill = _rw_fill(fd, pat, 0);
+    sleep_ms(50);
+    fill = _rw_fill(fd, pat, fill);
+    assert(fill > 0, "R9: the destination filled");
+    assert(fill + K32 <= M32, "R9: the fill fits the receive buffer");
+    if (fill + K32 > M32) { file_close(zfd); _rw_close(fd); return 0; }
+    memset(rcv + fill, 0x5A, K32);                  # the relay's zeros must replace these
+    var th = _rw_start(_rw_peer, 1, 300, rcv, fill + K32, 0);
+    assert(th != 0, "R9: a drain thread");
+    if (th != 0) {
+        var r9 = async_relay_once(rt, zfd, fd, buf, K32);
+        sock_shutdown(fd, 1);                        # the drainer's EOF
+        thread_join(th);
+        if (r9 != K32) { sys_write(2, "  R9 relayed ", 13); fmt_int_fd(2, r9); sys_write(2, "\n", 1); }
+        assert_eq(r9, K32, "R9 the relay waits for room and answers its whole read (never -EAGAIN: not moved back)");
+        assert_eq(_rw_got, fill + K32, "R9 the peer received the fill and the 32 KiB relayed");
+        assert_eq(_rw_zero(rcv + fill, K32), 1, "R9 ... the 32 KiB all zeros");
+    }
+    file_close(zfd);
+    _rw_close(fd);
+    return 0;
+}
+#endif
+
 # R6's body: a 64 MiB file into a BLOCKING socket with a 200 ms send timeout whose peer never
 # reads, relayed until a call answers <= 0. The review fix of 6.7.20's a16: Linux and macOS took
 # the expiry's -EAGAIN for a would-block and waited in poll for ever.
@@ -584,7 +646,7 @@ var pat = alloc(M32);
 var rcv = alloc(M32);
 var buf = alloc(M64);
 if (pat == 0 || rcv == 0 || buf == 0) {
-    println("  skip: alloc(32 + 32 + 64 MiB) refused on this host — R1-R8 not run");
+    println("  skip: alloc(32 + 32 + 64 MiB) refused on this host — R1-R9 not run");
 } else {
     var k = 0;
     while (k < M32) {
@@ -596,10 +658,10 @@ if (pat == 0 || rcv == 0 || buf == 0) {
 #endif
 #endif
 #ifdef CYRIUS_TARGET_CX
-println("  skip: cx has no host sockets — R1-R8 not run");
+println("  skip: cx has no host sockets — R1-R9 not run");
 #endif
 #ifdef CYRIUS_TARGET_AGNOS
-println("  skip: agnos sockets need its kernel — R1-R8 not run");
+println("  skip: agnos sockets need its kernel — R1-R9 not run");
 #endif
 
 var r = assert_summary();

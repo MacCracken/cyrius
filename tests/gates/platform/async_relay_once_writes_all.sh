@@ -26,10 +26,10 @@
 #   G2  cx (cxvm on this host): the same — the move-back rides cxvm's host lseek
 #   G3  aarch64 Linux under qemu-aarch64 (a named SKIP without it): the same
 #   G4  Windows under wine (a named SKIP without it): tests/tcyr/crossos/async_relay_once_writes_
-#       every_byte.tcyr built for PE, `<N> passed, 0 failed` with N at its floor (65; R2 skips by
-#       name — no sys_pipe on Windows) — WSAEWOULDBLOCK stops a file source with its pointer moved
-#       back (R7: -10035 relayed again, the position unchanged), R8's socket source waits on WSAPoll,
-#       and R6's expired send timeout is -WSAETIMEDOUT
+#       every_byte.tcyr built for PE, `<N> passed, 0 failed` with N at its floor (65; R2 and R9 skip
+#       by name — no sys_pipe, no /dev on Windows) — WSAEWOULDBLOCK stops a file source with its
+#       pointer moved back (R7: -10035 relayed again, the position unchanged), R8's socket source
+#       waits on WSAPoll, and R6's expired send timeout is -WSAETIMEDOUT
 #   G5  agnos, against the scripted fake kernel (tests/fixtures/agnos_sctrace.cyr): a probe relays
 #       fd 20 into itself, len 1000. Under `rgwshort` (read#5 on a file answers min(len, 700),
 #       write#1 on fd 20 accepts min(count, 2)) the relay answers 700 (`sc 999 1 700`) and its
@@ -39,8 +39,9 @@
 #       wait, no write would-block, and a short one resumes (6.7.19: `sc 999 1 2`, one write — the
 #       698 bytes lost)
 #   G6  x86_64 Linux: the same .tcyr natively under timeout(1), `<N> passed, 0 failed` with N at its
-#       floor (80) — R6: a BLOCKING socket's -EAGAIN is SO_SNDTIMEO's expiry and the answer, never a
-#       wait; R7: the filed repro returns and relays on to EOF; R8: a socket source waits (a16)
+#       floor (88) — R6: a BLOCKING socket's -EAGAIN is SO_SNDTIMEO's expiry and the answer, never a
+#       wait; R7: the filed repro returns and relays on to EOF; R8: a socket source waits (a16); R9:
+#       a character device (/dev/zero) waits too — on ecb and ach fstat's type is what refuses it
 #   G7  the filed repro (issues/2026-12-13-async-relay-once-filed-repro-waits-for-ever-under-a16.md),
 #       verbatim — a 32 MiB file into a non-blocking loopback socket whose peer never reads, len
 #       64 MiB — natively and under qemu-aarch64 (a named SKIP without it), timeout 20: `written N
@@ -78,6 +79,12 @@
 #   dropped (the .tcyr run by hand there)             -10035` / `-35`): R8 reaches the a16 wait there
 #   lib/async_agnos.cyr from 79fa71edc (one write,    RED G5 (`sc 999 1 2`, one write of 700) —
 #   the bytes written returned)                       measured 2026-12-13 (6.7.20); the arm is unchanged
+#   lib/async_macos.cyr's fstat type check removed    R9 RED on ecb and ach (the .tcyr by hand there:
+#   (6.7.21 review: the seek decides alone)           `R9 relayed -35`, 85 / 3 — Darwin's seek back on
+#                                                     /dev/zero "succeeded", the read's 32 KiB lost), and
+#                                                     async_relay_moves_back_only_files M2 / M3 (13 / 4);
+#                                                     lib/async.cyr's: green — Linux answers /dev/zero's
+#                                                     lseek 0, so the seek refuses it there too
 #   lib/async.cyr's end test removed (6.7.21 review:  RED G9 — M4 (21 / 2: the truncated file moved
 #   a guest's seek decides alone)                     back to 0); on ecb's and ach's cxvm M2 / M3 RED
 #                                                     too (`/dev/zero ... unread 1`, the tail lost)
@@ -281,8 +288,8 @@ else
     sl=$(grep -E '^[0-9]+ passed, [0-9]+ failed' "$T/g6/out" | tail -1) || sl=""
     np=$(printf '%s\n' "$sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
     nf=$(printf '%s\n' "$sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
-    if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 80 ]; then ok
-    else bad "G6 x86_64 Linux: exit $rc (124: timeout(1) ended a relay that waited), '$sl' (want 80+ passed, 0 failed), last group: $(grep '^===' "$T/g6/out" | tail -1) $(grep -m4 FAIL "$T/g6/out" | tr '\n' ' ')"; fi
+    if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 88 ]; then ok
+    else bad "G6 x86_64 Linux: exit $rc (124: timeout(1) ended a relay that waited), '$sl' (want 88+ passed, 0 failed), last group: $(grep '^===' "$T/g6/out" | tail -1) $(grep -m4 FAIL "$T/g6/out" | tr '\n' ' ')"; fi
 fi
 
 # G7 — the filed repro, verbatim, natively and under qemu-aarch64: it returns, written == file pos.
