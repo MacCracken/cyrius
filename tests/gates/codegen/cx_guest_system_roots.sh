@@ -73,6 +73,9 @@
 #   MU4 `_cx_sysroots` = "proc" (D16's rule alone) -> RED R2-R7, MU1's masks
 #   MU5 `_cx_wroot_at` matching case exactly (no ASCII fold) -> RED R4 (0x03db0003: /ETC, /Etc and the
 #       upper-case roots) and R5 (0x04: /x/../Etc.)
+#   (6.7.20's a7: the tree's cycc_cx writes .cyx format version 2, which the f1864725b cxvm refuses — MU1 now
+#   reads RED 7 of 7 by its version check. Re-measured after the R6 cleanup fix, MU4 -> RED 6 of 7 with R6
+#   `path=/tmp/audit_xc_<pid>`: the file made in wine's /tmp and removed by the row, the box's /tmp left as found.)
 #   MU6 `_cx_win_names_root` without its `_cx_wrooted` test (a relative path resolved against the
 #       working directory, as first committed) -> RED R7 (0x01f)
 #
@@ -315,17 +318,17 @@ syscall(1, 1, "\n", 1);
 if (bad != 0) { syscall(60, 1); }
 syscall(60, 0);
 EOF
-# lib/regression.cyr's capture verb, whose file is /tmp/audit_xc_<pid> with TMPDIR unset; then the pid, so a
-# file a cxvm without the rule leaves in wine's /tmp (the Unix one) can be removed.
+# lib/regression.cyr's capture verb, whose file is /tmp/audit_xc_<pid> with TMPDIR unset; then that name, as
+# the guest builds it (`path=`), so a file a cxvm without the rule leaves in wine's /tmp (the Unix one) can be
+# removed by the name the guest reports.
 cat > "$T/tmpcap.cyr" <<'EOF'
 include "lib/regression.cyr"
 alloc_init();
 var buf[256];
 regression_exec_capture("/bin/true", &buf, 256, 0);
-var nb[24];
-var e = _regression_put_dec(&nb, sys_getpid());
-syscall(1, 1, "pid=", 4);
-syscall(1, 1, &nb, e - &nb);
+var cn = _regression_capture_name(_regression_tmp_base(), "audit_xc_", 0);
+syscall(1, 1, "path=", 5);
+syscall(1, 1, cn, strlen(cn));
 syscall(1, 1, "\n", 1);
 syscall(60, 0);
 EOF
@@ -387,17 +390,20 @@ else
                 ok "R5: with C:\\etc\\passwd, C:\\dev\\urandom and C:\\tmp planted on wine's C: (the working directory there) no spelling reaches them and getrandom answers; C:\\etcx, \\lib640, C:/usrlocal and C:\\cy_r5\\etc reach the host"
             else bad "R5: the C: plant on the PE cxvm (exit $rc, $left file(s) left in C:\\tmp): $(tr -d '\r' < "$T/r5.out" | head -c 120)"; fi
         fi
-        # R6: /tmp fails closed. A cxvm without the rule makes the file in wine's /tmp (the Unix one) and
-        # cannot unlink it there while it is open: removed below when it is newer than the stamp.
+        # R6: /tmp fails closed. A cxvm without the rule makes the file in wine's /tmp (wine reads a rooted
+        # path that names an existing Unix directory as that directory, from any drive) and cannot unlink it
+        # there while it is open: removed below when it is newer than the stamp — by the name the guest
+        # reports (`path=`), never a /tmp name spelled here (gates_never_write_tree.sh axis 5: the first cut
+        # spelled it; 6.7.20's met fix). The refusal is matched as text, in two parts. CHANGELOG [6.7.20]
         : > "$T/r6.stamp"
         rc=0; (cd "$T/w" && _wine env -u TMPDIR timeout 180 wine cxvm.exe < tmpcap.cyx > "$T/r6.out" 2>&1) || rc=$?
-        if tr -d '\r' < "$T/r6.out" | grep -q '^regression: cannot create the capture file /tmp/audit_xc_[0-9]* (errno 2); nothing was run$'; then
+        if tr -d '\r' < "$T/r6.out" | awk 'index($0, "regression: cannot create the capture file /tmp/") == 1 && /audit_xc_[0-9]+ \(errno 2\); nothing was run$/ { f = 1 } END { exit !f }'; then
             ok "R6: with TMPDIR unset the PE cxvm's guest capture verb refuses its /tmp file (errno 2) and runs nothing"
         else bad "R6: the capture verb on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/r6.out" | head -c 160)"; fi
-        gp=$(tr -d '\r' < "$T/r6.out" | sed -n 's/^pid=\([0-9][0-9]*\)$/\1/p' | head -1)
-        if [ -n "$gp" ] && [ -f "/tmp/audit_xc_$gp" ] && [ "/tmp/audit_xc_$gp" -nt "$T/r6.stamp" ]; then
-            rm -f "/tmp/audit_xc_$gp"
-            echo "  (R6: removed /tmp/audit_xc_$gp, the file the guest made in wine's /tmp)"
+        gpath=$(tr -d '\r' < "$T/r6.out" | sed -n 's/^path=\(.*audit_xc_[0-9][0-9]*\)$/\1/p' | head -1)
+        if [ -n "$gpath" ] && [ -f "$gpath" ] && [ "$gpath" -nt "$T/r6.stamp" ]; then
+            rm -f "$gpath"
+            echo "  (R6: removed $gpath, the file the guest made in wine's /tmp)"
         fi
         # R7: relative paths from a working directory inside C:\dev (wine's drive_c/dev/proj).
         if [ ! -d "$DC" ]; then bad "R7: the wine prefix has no drive_c ($DC)"
