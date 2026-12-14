@@ -206,9 +206,24 @@ run_bench() {
     local src="$1"
     local name=$(basename "$src" .bcyr)
 
-    # Compile
-    if ! cat "$src" | "$CC" > "$TMPDIR/$name" 2>/dev/null; then
-        echo "  SKIP: $name (compile failed)"
+    # Compile. 6.7.21 — a bench that is missing or does not compile is a named FAIL and the run ends 1,
+    # as one that exits non-zero or prints no row (below): "SKIP: (compile failed)" recorded nothing
+    # and ended 0, so CI's `--tier2` job stayed green when a tier bench stopped compiling standalone.
+    # `< "$src"`, not `cat "$src" |`: a missing file fails the redirect, where cycc would compile the
+    # empty stdin into a runnable binary. CHANGELOG [6.7.21]
+    local cc_rc first
+    if [ ! -f "$src" ]; then
+        echo "  FAIL: $name is missing ($src) — no rows recorded"
+        BENCH_FAILED=$((BENCH_FAILED + 1))
+        return
+    fi
+    cc_rc=0
+    "$CC" < "$src" > "$TMPDIR/$name" 2> "$TMPDIR/$name.cerr" || cc_rc=$?
+    if [ "$cc_rc" -ne 0 ]; then
+        echo "  FAIL: $name does not compile standalone (cycc exit $cc_rc) — no rows recorded"
+        first=$(grep -v '^note:' "$TMPDIR/$name.cerr" | sed -n '1p') || true
+        echo "      ${first:-(nothing on stderr)}"
+        BENCH_FAILED=$((BENCH_FAILED + 1))
         return
     fi
     chmod +x "$TMPDIR/$name"
@@ -228,6 +243,16 @@ run_bench() {
         return
     fi
     output=$(tr '\0' '\n' < "$TMPDIR/$name.out")
+    # A bench that exits 0 having printed no row (it returned before its rows, or the compile gave an
+    # empty program) recorded nothing and said nothing: a FAIL too. CHANGELOG [6.7.21]
+    case "$output" in
+        *": "*" avg"*) ;;
+        *)
+            echo "  FAIL: $name exited 0 but printed no row — nothing recorded"
+            BENCH_FAILED=$((BENCH_FAILED + 1))
+            return
+            ;;
+    esac
 
     # Parse bench output lines:
     #   bench_name: 123ns avg (min=100ns max=200ns) [10000 iters]
