@@ -413,6 +413,30 @@ var en_want = 0 - 2;
 en_want = 0 - 14;
 #endif
 assert_eq(xsymlink("", 0), en_want, "symlink(\"\", NULL) is -2: the target first (Windows faulted)");
+# The PE routes answer "" themselves (6.7.21's D4): the widen refuses it, as GetFullPathNameW does, and
+# records ENOENT, so a raw route answers -2 without a Win32 call (-1 until 6.7.21) — the wrappers above
+# answer "" before the route, so only a raw syscall reaches it. GetFileAttributesW and FindFirstFileW
+# keep their sentinel and set the code 0xF04F reads. CHANGELOG [6.7.21]
+#ifdef CYRIUS_TARGET_WIN
+assert_eq(syscall(SYS_OPEN, "", 0, 0), 0 - 2, "the raw open of \"\" is -2 (a lookup)");
+assert_eq(syscall(SYS_OPEN, "", 513, 0), 0 - 2, "the raw O_WRONLY | O_TRUNC open of \"\" is -2 (a lookup)");
+assert_eq(syscall(SYS_OPEN, "", 577, 420), 0 - 2, "the raw O_CREAT open of \"\" is -2 (a create)");
+assert_eq(syscall(83, "", 448), 0 - 2, "the raw mkdir of \"\" is -2");
+assert_eq(syscall(87, ""), 0 - 2, "the raw unlink of \"\" is -2");
+assert_eq(syscall(0xF035, ""), 0 - 2, "DeleteFileW's route on \"\" is -2");
+assert_eq(syscall(0xF03B, ""), 0 - 2, "RemoveDirectoryW's route on \"\" is -2");
+assert_eq(syscall(0xF034, "", f), 0 - 2, "MoveFileExW's route from \"\" is -2");
+assert_eq(syscall(0xF034, f, ""), 0 - 2, "MoveFileExW's route onto \"\" is -2");
+assert_eq(syscall(0xF051, "", f), 0 - 2, "the rename by handle from \"\" is -2");
+assert_eq(syscall(0xF051, f, ""), 0 - 2, "the rename by handle onto \"\" is -2");
+assert_eq(syscall(0xF03E, "", "f", 0), 0 - 2, "CreateSymbolicLinkW's route for a link named \"\" is -2");
+assert_eq(syscall(0xF019, ""), 4294967295, "GetFileAttributesW's route on \"\" is INVALID_FILE_ATTRIBUTES");
+assert_eq(syscall(0xF04F), 0 - 2, "...and the code it set reads -2");
+var ffd = alloc(600);                        # WIN32_FIND_DATAW, 592 bytes
+assert_eq(syscall(0xF016, "", ffd), 0 - 1, "FindFirstFileW's route on \"\" is INVALID_HANDLE_VALUE");
+assert_eq(syscall(0xF04F), 0 - 2, "...and the code it set reads -2");
+assert_eq(sys_access(f, 0), 0, "the file the refused renames named is still there");
+#endif
 
 # A name Windows cannot store (issues/2026-12-13-pe-unwidenable-path-answers-eperm.md; 6.7.21's D4, the
 # user, 2026-12-14: "Darwin's answers"). The PE routes refuse a path that is not valid UTF-8, or whose
@@ -525,6 +549,21 @@ assert_eq(_pfe_create(xsymlink("f", inv), inv, 0), ilseq,
   "a link named it is -EILSEQ, Linux makes it (Windows answered -1)");
 _pfe_long_rows(_pfe_long(32766), "a 32,766-byte relative path");
 _pfe_long_rows(_pfe_long(40000), "a 40,000-byte relative path");
+# When BOTH names of a two-path route are refused, the route answers for one (6.7.21's D4): a rename
+# (MoveFileExW's route, the rename by handle) for its old name, as a lookup; a link for its target, as
+# a create, as Linux reads a link's target first. Only a raw route reaches the pair. The long name is
+# the 40,000-byte one, which no route decodes (a relative TARGET of 32,766 bytes is stored as written).
+#ifdef CYRIUS_TARGET_WIN
+var lp4 = _pfe_long(40000);
+assert_eq(syscall(0xF034, inv, lp4), 0 - 2, "MoveFileExW's route (invalid, too long) is -2: the old name, a lookup");
+assert_eq(syscall(0xF034, lp4, inv), 0 - 36, "MoveFileExW's route (too long, invalid) is -36: the old name");
+assert_eq(syscall(0xF051, inv, lp4), 0 - 2, "the rename by handle (invalid, too long) is -2: the old name");
+assert_eq(syscall(0xF051, lp4, inv), 0 - 36, "the rename by handle (too long, invalid) is -36: the old name");
+assert_eq(syscall(0xF03E, inv, lp4, 0), 0 - 36,
+  "CreateSymbolicLinkW's route (link invalid, target too long) is -36: the target");
+assert_eq(syscall(0xF03E, lp4, inv, 0), 0 - 84,
+  "CreateSymbolicLinkW's route (link too long, target invalid) is -84: the target, a create");
+#endif
 
 test_group("cleanup succeeds");
 assert_eq(sys_unlink(f), 0, "unlink of the file is 0");

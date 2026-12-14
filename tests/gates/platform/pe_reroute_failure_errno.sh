@@ -313,6 +313,17 @@
 #                                                           pe_open_failure_errno 14 / 2: sys_access
 #                                                           of a missing name -1, 6.7.21's a11); on
 #                                                           cass the fix 137 / 0 and 16 / 0
+# The review of D4 (2026-12-14) added native-Windows rows only a raw route reaches (the wrappers
+# answer first): every widened route on "" -2 — open (a lookup and a create), mkdir, unlink (87,
+# 0xF035), RemoveDirectoryW, MoveFileExW and the rename by handle on either name, a link named "" —
+# and the code GetFileAttributesW / FindFirstFileW set for it (0xF04F -2); and which name answers when
+# both are refused: a rename its old name (a lookup), a link its target.
+#   mutant (2026-12-14, the review; wine 11.23)             result
+#   `_pe_wp_refused`'s empty-path branch dropped (its       axis 4 FAIL (path_failure_errno 151 / 14
+#   `jne store` a `jmp`: "" records 36)                     under wine: every raw route on "" -36);
+#                                                           the stdlib rows stay green
+#   EMOVEFILEEX_PE testing the new name before the old      axis 4 FAIL (163 / 2: the two pair rows)
+#   ESYMLINKW_PE testing the link before the target         axis 4 FAIL (163 / 2: the two pair rows)
 # 6.7.21 — a native sys_access follows a symlink (6.7.21's D5, the user, 2026-12-14: "Follow the link"):
 # GetFileAttributesW reads a final reparse point itself, so a dangling link answered 0 on Windows (Linux
 # and macOS -2); `_win_access_link` opens a name surrogate following it and answers that open (a
