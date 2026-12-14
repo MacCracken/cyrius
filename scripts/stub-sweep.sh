@@ -37,12 +37,13 @@
 #
 # SAFETY. It never runs in, and never writes, the live tree or an install store: the copy is a
 # `git clone --shared` of the tree (its `origin` removed) with the working tree's changes against
-# HEAD (staged or not), its deletions and its untracked files laid over it; every gate gets its own HOME, TMPDIR and WINEPREFIX, all under one
-# mktemp dir; CYRIUS_HOME is a throwaway home laid out by hand (no install.sh); PATH loses every
-# entry under a `.cyrius` directory, and its first entry holds an `ssh` and an `scp` that refuse
-# (exit 255), so no gate reaches a host. The tools in build/ that are NOT compilers (cyrius, cyrlint,
-# cxvm, cybs, ...) are copied in from --tools, so a gate that drives the CLI still reaches the stub
-# through it. Each gate runs under `timeout` (its whole process group), stdin /dev/null.
+# HEAD (staged or not), its deletions and its untracked files laid over it; every gate gets its
+# own HOME, TMPDIR and WINEPREFIX, all under one mktemp dir; CYRIUS_HOME is a throwaway home laid
+# out by hand (no install.sh); PATH loses every entry under a `.cyrius` directory, and its first
+# entry holds an `ssh` and an `scp` that refuse (exit 255), so no gate reaches a host. The tools
+# in build/ that are NOT compilers (cyrius, cyrlint, cxvm, cybs, ...) are copied in from --tools,
+# so a gate that drives the CLI still reaches the stub through it. Each gate runs under `timeout`
+# (its whole process group), stdin /dev/null.
 #
 # WHERE IT RUNS. release-gate.sh step 3b, in the background beside step 4's remote legs (not under
 # --quick, never inside check.sh). The self-proof is tests/gates/toolchain/stub_sweep_self_proof.sh
