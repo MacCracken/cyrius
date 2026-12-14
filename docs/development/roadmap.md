@@ -98,9 +98,10 @@ no more than 5 new issues if needed, repair encountered issues as additional wav
 
 **6.7.20** ✅ shipped 2026-12-13 ([CHANGELOG [6.7.20]](../../CHANGELOG.md); decisions D1 – D18, agent defaults a1 – a17): the proposals
 [`#deprecated` on a `var` / `const`](proposals/archived/2026-11-09-deprecated-constants.md) and
-[`path_which`](proposals/archived/2026-11-06-path-which.md); 36 issues resolved (the 30 placed at the open, the zero-initialised-globals issue with the full wave 2, the five filed at the wave-1 integration) — of the open plan below, 30 issues — the 7 6.7.19 placed plus 23 picked at the open
-([issues/README.md](issues/README.md) § 6.7.20); the refold of sakshi 2.7.1, sigil 3.14.6, patra 1.17.2, sandhi 1.14.9,
-niyama 1.2.2 and yantra 1.3.1; and the refactor / optimization pass over `src/` and `cbt/` the user asked for, built from
+[`path_which`](proposals/archived/2026-11-06-path-which.md); 36 issues resolved: the 30 placed at the open (the 7 6.7.19 placed plus 23 picked), the zero-initialised-globals
+issue (the full wave 2, D18) and the five filed at the wave-1 integration, all archived in [issues/archived/](issues/archived/);
+the refold of sakshi 2.7.1, sigil 3.14.6, patra 1.17.2, sandhi 1.14.9, niyama 1.2.2, yantra 1.3.1 and bayan 1.11.4; and
+the refactor / optimization pass over `src/` and `cbt/` the user asked for, built from
 the slot-open scouts' verified candidates (x86 compare-and-branch fusion, constant operands, the callee-saved saves,
 the `jmp +0` placeholders; lexer / preprocessor speed; the PE, Mach-O and cx consolidations; the CLI's consolidations).
 
