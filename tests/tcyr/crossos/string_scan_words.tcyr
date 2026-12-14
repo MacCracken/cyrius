@@ -24,11 +24,12 @@
 # -> SIGSEGV at the lower guard (exit 139); an extra read of the word after the loop's (`load64(a + 8)`) ->
 # SIGSEGV at the upper guard.
 #
-# memeq (stdlib pass P1). Through 6.7.20 a byte loop. x86 / cx / PE now compare unaligned words while both
-# operands are 8+ bytes from the end of their 4 KiB pages (bytes across a page end) and ONE word overlapping the
-# last (two overlapping 4- or 2-byte loads under 8 bytes, when both ranges lie in one page); aarch64 compares
-# aligned words only (the MMU-off rule): the word holding a with its bytes below a shifted out and the last word
-# masked when a and b are equal mod 8, b merged from two aligned words when they are not. The byte loop STOPPED
+# memeq (stdlib pass P1). Through 6.7.20 a byte loop. Now the first bytes are compared alone (a mismatch there
+# costs what it did), then x86 / cx / PE compare unaligned words while both operands are 8+ bytes from the end
+# of their 4 KiB pages (bytes across a page end) and ONE word overlapping the last (n 4..7: two overlapping
+# 4-byte loads when both ranges lie in one page; else bytes); aarch64 compares aligned words only (the MMU-off
+# rule): the word holding a with its bytes below a shifted out and the last word masked when a and b are equal
+# mod 8, b merged from two aligned words when they are not (from 16 bytes; bytes below). The byte loop STOPPED
 # AT THE FIRST DIFFERENCE, and callers rely on it: the derive reader's `memeq(json + p, "true", 4)` runs n past
 # a NUL that is a page's last byte (derive_from_json_str_unterminated.tcyr faulted under a first cut that read
 # whole words regardless). So no load may reach a page the byte loop would not. The rows: every offset pair 0-7
@@ -37,13 +38,15 @@
 # (n <= 64) or at the head / middle / tail positions; ranges ending at a guard page and starting after one; and
 # n running past a range that ends at a guard, its bytes differing before the guard (both orders).
 # Mutations (2026-12-14, a scratch copy of lib/; the 6.7.20 byte loop passes every row): x86 — the overlapping
-# last word dropped (37,120 wrong), read one byte further (16,384 wrong, then SIGSEGV), the second 4-byte or
-# 2-byte load dropped (384 / 64 wrong), the loop's word compare dropped (wrong, then SIGSEGV), the page-end byte
-# step's compare dropped, the small-n, word-loop or last-word page test dropped, or the word loop's page end
-# one byte late (each SIGSEGV past the guard); aarch64 (qemu-aarch64) — the head shift dropped (2,100), the head
-# mask dropped (21), the tail mask a byte long (2,663), the merge shifting v by sh instead of 64 - sh (13,896),
-# the byte tail dropped after the merge (33,236), one more aligned word read in the merge, or its upper word read
-# before the lower word's bytes compared at a page start (each SIGSEGV).
+# last word dropped (37,120 wrong), read one byte further (16,384 wrong, then SIGSEGV), the second 4-byte load
+# dropped (384), the word loop's compare dropped (183,680 wrong, then SIGSEGV), the bytes after the first
+# started at 2 (128 wrong, then SIGSEGV), the first-byte test inverted (19,392), the page-end byte step's compare
+# dropped, the small-n, word-loop or last-word page test dropped, the word loop's page end one byte late, or a
+# read of the byte below a (each SIGSEGV at a guard); aarch64 (qemu-aarch64) — the head shift dropped (2,100),
+# the head mask dropped (21), the tail mask a byte long (2,662), the merge shifting v by sh instead of 64 - sh
+# (13,680), the byte tail dropped after the merge (31,080), the short misaligned bytes started at 2 (784 wrong,
+# then SIGSEGV), one more aligned word read in the merge, or its upper word read before the lower word's bytes
+# compared at a page start (each SIGSEGV).
 #
 # streq (stdlib pass P1). Through 6.7.20 strlen twice, then memeq: three passes. Now one: x86 / cx / PE compare
 # unaligned words while both strings are 8+ bytes from a 4 KiB page end (else a byte step), a word holding a's
