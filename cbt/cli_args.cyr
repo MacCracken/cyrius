@@ -335,6 +335,11 @@ fn _cli_help_extra(verb): i64 {
         println("  (no [deps] stdlib prepend).");
         println("  [test] stdlib / modules / defines / timeout / [test.embed] (and a test.cyml per");
         println("  directory) configure test, bench and fuzz compiles only; `cyrius help manifest`.");
+        println("  A test passes when it exits 0 and, if its source calls assert_summary(, the last");
+        println("  `N passed, M failed` line it prints has N >= 1 and M == 0. A test that does not call");
+        println("  assert_summary( is graded on its exit code alone: the runner cannot see a program's");
+        println("  own summary line. Its stdout is captured and echoed; a run whose output could not");
+        println("  be captured or echoed whole fails, by name.");
         println("  Exit status: non-zero on any failing test, any compile failure, or no tests found.");
         println("  --bounds    compile each test in the bounds-checked mode (CYRIUS_BOUNDS=1; [build] bounds).");
     }

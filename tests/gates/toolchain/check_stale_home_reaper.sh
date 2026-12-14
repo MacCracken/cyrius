@@ -44,9 +44,12 @@
 #      subdirectory, a symlink, the no-home `deps/` cache and seven look-alike names each keep
 #      their dir (13); the age gate (14) and a LIVE pid (15) still protect scratch; and the
 #      vocabulary is DERIVED from cbt/ — every `_cbt_tmpfile("…")` literal and the computed names
-#      (`_fuzz_leg`'s captures, the numbered str_builder names), the six computed call sites pinned
-#      — and equals check.sh's two lists but the four named exclusions (16). Mutations (measured,
-#      in a scratch copy of check.sh): reap anything -> 10 RED (axis 8's test_bin, axis 12's
+#      (the numbered str_builder names), the five computed call sites pinned — and equals
+#      check.sh's two lists but the named exclusions, plus the retired names an older CLI left (16).
+#      6.7.21: `_fuzz_leg`'s capture files (fuzz_outa / fuzz_outb) and coverage --exec's covx_out
+#      are gone — a captured run reads a pipe on a POSIX host, and the Windows CLI's one capture
+#      file is run_out — so those three are RETIRED (still reaped). CHANGELOG [6.7.21]
+#      Mutations (measured, in a scratch copy of check.sh): reap anything -> 10 RED (axis 8's test_bin, axis 12's
 #      count, every axis-13 row); rmdir-only again -> 7 RED (axis 12 six times, 15b); the
 #      regular-file test dropped -> 3 RED (axis 12's count, the subdirectory and symlink rows);
 #      the number check loosened to a prefix -> 4 RED (axis 12's count, look-alikes cpp_12x,
@@ -339,21 +342,22 @@ _run 0 alpha
 [ -d "$S_YOUNG" ] && _fail "axis 15 (anti-vacuous): with the age gate off the young dead-pid scratch dir survived — nothing was eligible"
 # axis 16: the vocabulary is the CLI's, derived from cbt/ — never a hand list that drifts
 #   literal  `_cbt_tmpfile("X")`: X scratch, X ending in `_` a numbered prefix, unless excluded;
-#   computed (pinned site count): `_fuzz_leg(…, "X")` captures; a `str_builder_add_cstr(…, "X")`
-#   followed by `str_builder_add_int(` in a fn that passes a built name to `_cbt_tmpfile` (numbered).
-#   EXCLUDED, by name and why: test_out (beside test_bin, the post-mortem), lsp (the build `cyrius
-#   lsp` tells the user to copy), deps / locked-deps / pin-move-deps (directories: a no-home dep
-#   cache, a vendored tree, the pin-move dry pass's tree — 6.7.13, D41).
+#   computed (pinned site count): a `str_builder_add_cstr(…, "X")` followed by
+#   `str_builder_add_int(` in a fn that passes a built name to `_cbt_tmpfile` (numbered).
+#   EXCLUDED, by name and why: test_out (beside test_bin, the post-mortem an older CLI left; a
+#   test's output is a pipe since 6.7.21), lsp (the build `cyrius lsp` tells the user to copy),
+#   deps / locked-deps / pin-move-deps (directories: a no-home dep cache, a vendored tree, the
+#   pin-move dry pass's tree — 6.7.13, D41).
 EXCL="test_out lsp deps locked-deps pin-move-deps"
 # RETIRED: names cbt/ no longer writes that check.sh still reaps, because a dir an OLDER CLI left
-# can hold them — sha_out (the lock hasher's capture; in process since 6.7.12, CHANGELOG [6.7.12]).
-RETIRED="sha_out"
+# can hold them — sha_out (the lock hasher's capture; in process since 6.7.12, CHANGELOG [6.7.12]);
+# covx_out, fuzz_outa, fuzz_outb (captured runs read a pipe since 6.7.21, CHANGELOG [6.7.21]).
+RETIRED="sha_out covx_out fuzz_outa fuzz_outb"
 grep -ho '_cbt_tmpfile("[^"]*")' $(find "$ROOT/cbt" -name '*.cyr' | LC_ALL=C sort) | sed 's/^_cbt_tmpfile("//; s/")$//' | sort -u > "$D/lit"
 NLIT=$(wc -l < "$D/lit" | tr -d ' ')
 [ "$NLIT" -ge 25 ] || _fail "axis 16: only $NLIT _cbt_tmpfile(\"…\") literals found in cbt/ — the reader is not reading (floor 25)"
 NCOMP=$(grep -h '_cbt_tmpfile(' $(find "$ROOT/cbt" -name '*.cyr' | LC_ALL=C sort) | grep -v '_cbt_tmpfile("' | grep -vc '^fn _cbt_tmpfile' || true)
-[ "$NCOMP" = 6 ] || _fail "axis 16: cbt/ has $NCOMP computed _cbt_tmpfile( names (6 classified: _cbt_tmpexe's two, _fuzz_cap_new, _covx_dump_path, dlverifyerr/out) — classify the new one here and in check.sh"
-grep -ho '_fuzz_leg([^,]*, "[^"]*")' $(find "$ROOT/cbt" -name '*.cyr' | LC_ALL=C sort) | sed 's/.*"\([^"]*\)")$/\1/' | sort -u > "$D/comp"
+[ "$NCOMP" = 5 ] || _fail "axis 16: cbt/ has $NCOMP computed _cbt_tmpfile( names (5 classified: _cbt_tmpexe's two, _covx_dump_path, dlverifyerr/out) — classify the new one here and in check.sh"
 for f in $(find "$ROOT/cbt" -name '*.cyr' | LC_ALL=C sort); do
     awk '/^fn / { if (inb) for (k in c) print k; inb = 0; split("", c); prev = "" }
          /_cbt_tmpfile\(str_data\(str_builder_build/ { inb = 1 }
@@ -361,9 +365,8 @@ for f in $(find "$ROOT/cbt" -name '*.cyr' | LC_ALL=C sort); do
          match($0, /str_builder_add_cstr\([a-z_]+, "[^"]*"\);/) { t = substr($0, RSTART, RLENGTH); sub(/^[^"]*"/, "", t); sub(/".*/, "", t); prev = t }
          END { if (inb) for (k in c) print k }' "$f"
 done | sort -u > "$D/compn"
-for w in fuzz_outa fuzz_outb; do grep -qx "$w" "$D/comp" || _fail "axis 16: the derivation lost computed name $w"; done
 for w in cov_ dlverifyerr dlverifyout; do grep -qx "$w" "$D/compn" || _fail "axis 16: the derivation lost computed numbered name $w"; done
-{ grep -v '_$' "$D/lit"; cat "$D/comp"; printf '%s\n' $RETIRED; } | sort -u > "$D/want_plain"
+{ grep -v '_$' "$D/lit"; printf '%s\n' $RETIRED; } | sort -u > "$D/want_plain"
 { grep '_$' "$D/lit"; cat "$D/compn"; } | sort -u > "$D/want_n"
 for x in $EXCL; do grep -vx "$x" "$D/want_plain" > "$D/w2" || true; mv "$D/w2" "$D/want_plain"; done
 VOC=$(sed -n 's/^_CHK_CLI_SCRATCH="\(.*\)"$/\1/p' "$ROOT/scripts/check.sh")

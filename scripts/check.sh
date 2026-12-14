@@ -493,11 +493,12 @@ _chk_reap_stale_homes
 # SIGKILLed test's post-mortem) and `test_out` with it, the `cyrius lsp` build it tells the user
 # to copy out, a directory, a link, a name not listed — keeps the dir and all of it.
 # The vocabulary is every `_cbt_tmpfile` name in cbt/ but those post-mortems and the three
-# directories (`deps`, `locked-deps`, `pin-move-deps`) — tests/gates/toolchain/check_stale_home_reaper.sh derives
+# directories (`deps`, `locked-deps`, `pin-move-deps`), plus the names an older CLI wrote (`sha_out`;
+# `covx_out` / `fuzz_outa` / `fuzz_outb`, a captured run reads a pipe since 6.7.21) — tests/gates/toolchain/check_stale_home_reaper.sh derives
 # it from cbt/ and fails when this list and the source part. `_N` names take a number
 # (`cpp_<pid>`, `dlverifyerr<t>`); any listed name may carry compile()'s `.tmp.<digits>` (its output
 # before the rename; the digits a random draw since 6.7.18, CYRIUS-2026-0046).
-_CHK_CLI_SCRATCH="cap_err cap_out cc_err covx_out dep_verify_conv dep_verify_index dep_verify_out dep_verify_paths distlib_err dt_src fuzz_err fuzz_errb fuzz_outa fuzz_outb git_err git_rev_out lint_err lint_out ls_remote pulsar_a pulsar_b pulsar_c self_b sha_out soak_b wprobe wt_err wt_out"
+_CHK_CLI_SCRATCH="cap_err cap_out cc_err covx_out dep_verify_conv dep_verify_index dep_verify_out dep_verify_paths distlib_err dt_src fuzz_err fuzz_errb fuzz_outa fuzz_outb git_err git_rev_out lint_err lint_out ls_remote pulsar_a pulsar_b pulsar_c run_out self_b sha_out soak_b wprobe wt_err wt_out"
 _CHK_CLI_SCRATCH_N="check_ cov_ cpp_ distchk_ dlverifyerr dlverifyout"
 _chk_cli_scratch() {  # $1 = an entry's name: 0 when it is the CLI's compile scratch
     _cs=${1%.tmp.*}
@@ -3297,6 +3298,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/test_section.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/deps_test_scope.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/test_cyml_per_directory.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/test_exit_code_contract.sh"
+# 6.7.21 (a14) — `cyrius test` captures a test's stdout through a pipe: under a size limit that cut
+# the old capture file every line arrives (ELF, --aarch64, --win under wine), and a run whose
+# output could not be echoed whole is a named FAIL.
+_chk_gate "$ROOT/tests/gates/toolchain/test_capture_tail.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/cybs_call_arity_named.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/cybs_undefined_fn_named.sh"   # 6.7.11 (infra)
 _chk_gate "$ROOT/tests/gates/toolchain/cybs_diagnostics_named.sh"   # 6.7.11 (infra)

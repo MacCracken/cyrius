@@ -149,6 +149,31 @@ fn _test_fail_exit(source, exit_code): i64 {
     return 0;
 }
 
+# Echo a captured output to our stdout whole: 1, or 0 when a write failed (a full disk, a closed
+# or full pipe, a size limit) — the caller fails the run: a log that lost a test's lines is not
+# a pass. CHANGELOG [6.7.21]
+fn _test_echo(buf, n): i64 {
+    var off = 0;
+    while (off < n) {
+        var w = sys_write(STDOUT_FD, buf + off, n - off);
+        if (w > 0) { off = off + w; }
+        elif (w != 0 - 4) { return 0; }              # EINTR writes again; 0 is no progress
+    }
+    return 1;
+}
+
+# The FAIL row for a run whose output could not be captured, held or echoed whole (`why`, from
+# `_run_cap_err` or the echo) — the run's own verdict is unknown, so it never passes, and the
+# row names that rather than an exit status. The caller counts the failure. CHANGELOG [6.7.21]
+fn _test_fail_capture(source, why): i64 {
+    _ew("  FAIL: ");
+    sys_write(STDERR_FD, source, strlen(source));
+    _ew(" (");
+    sys_write(STDERR_FD, why, strlen(why));
+    _ew(")\n");
+    return 0;
+}
+
 fn cmd_test(source): i64 {
     # v6.6.5 — `cyrius test --dry-run f.tcyr` consumed the flag and RAN the test
     # anyway (measured: "T1 RAN", exit 3). A dry run compiles nothing and runs
@@ -210,35 +235,34 @@ fn cmd_test(source): i64 {
     # fix. Report the timeout BY NAME: a bare nonzero code here would read as an
     # ordinary assertion failure and send the reader into the test's logic.
     # 6.6.11 (O3): the test's STDOUT is captured, echoed back, and its assert summary GRADED —
-    # see `_test_grade`. The capture file is created here so a temp that cannot hold it is named
-    # (and the test counted failed) rather than the verdict falling back to the exit code.
-    var cap = _cbt_tmpfile("test_out");
-    sys_unlink(cap);
-    var cfd0 = sys_open(cap, O_WRONLY | O_CREAT | O_EXCL, 0x180);   # fresh and empty: the child only opens it
-    if (cfd0 < 0) {
-        _err_ctx("cyrius test cannot capture the test's output (its assert summary is the verdict)", cap);
-        _ew("  FAIL: ");
-        sys_write(STDERR_FD, source, strlen(source));
-        _ew(" (not run)\n");
-        _fail = _fail + 1;
-        sys_unlink(tmpbin);
-        return 1;
-    }
-    sys_close(cfd0);
-    _run_stdout_to = cap;
+    # see `_test_grade`. 6.7.21 (a14): captured through a pipe (`_run_capture`, cbt/build.cyr) — a
+    # capture FILE in a full temp cut the output at a line and the test passed on what was left —
+    # and a run whose output could not be held or echoed whole FAILS by name, whatever it exited.
+    _run_capture = 1;
     var exit_code = run_binary_timed(tmpbin, _run_timeout_ms(), 0);
-    _run_stdout_to = 0;
+    _run_capture = 0;
     sys_unlink(tmpbin);
-    var clen = 0;
-    var cbuf = file_read_whole(cap, &clen);
-    sys_unlink(cap);
-    if (cbuf == 0) { clen = 0; }
+    var cbuf = _run_cap_buf;
+    var clen = _run_cap_len;
+    var cerr = _run_cap_err;
     var gv = 0;
     if (exit_code == 0) { gv = _test_grade(source, cbuf, clen); }
     # 6.7.10 (P5-B): under `cyrius coverage --exec` (`_covx_dump`) only a FAILING test's output is
     # echoed — the run is the coverage report's, not a test log. CHANGELOG [6.7.10]
+    # 6.7.21: an echo that fails is the verdict of a run that would otherwise pass (a failing run
+    # keeps its own FAIL row); a capture that could not be held is the verdict whatever it exited.
     if (clen > 0) {
-        if (_covx_dump == 0 || exit_code != 0 || gv != 0) { sys_write(STDOUT_FD, cbuf, clen); }
+        if (_covx_dump == 0 || exit_code != 0 || gv != 0 || cerr != 0) {
+            if (_test_echo(cbuf, clen) == 0 && cerr == 0 && exit_code == 0 && gv == 0) {
+                cerr = "its output could not be echoed whole: a write to stdout failed";
+            }
+        }
+    }
+    if (cerr != 0) {
+        _test_fail_capture(source, cerr);
+        _fail = _fail + 1;
+        if (exit_code != 0) { return exit_code; }
+        return 1;
     }
     if (exit_code == 0) {
         if (gv == 0) {

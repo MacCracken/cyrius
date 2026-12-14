@@ -6368,7 +6368,7 @@ beside itself whatever the cwd. Compile-time fixtures are `[test] modules` and `
 
 **The exit code is the contract.** `cyrius test` — a file, a directory, several operands, or bare
 — exits non-zero on any failing test (an assertion, a signal, a timeout, an assert summary that
-reports a failure), any compile failure (of a test, of a refused `[test]` value, of the dependency
+reports a failure, an output that could not be captured or echoed whole), any compile failure (of a test, of a refused `[test]` value, of the dependency
 resolve), and when it finds no tests at all; 0 exactly when every test it found passed. A CI step
 is one line, `cyrius test` or `cyrius test tests/net`, under `set -e`: no loop over files, no grep
 of the summary. An operand that does not exist — any of them, `cyrius test a.tcyr missing.tcyr`
@@ -6537,7 +6537,15 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > A test that dies before its summary with exit 0, runs its body twice (a defined `main` plus a
 > top-level `main();` — the epilogue calls it again) or asserts nothing now FAILS, by name. The
 > test's stdout is captured and echoed back. A test with a `main` returns `assert_summary()`
-> from it and ends `syscall(60, main());`; one without ends `var r = assert_summary();`.
+> from it and ends `syscall(60, main());`; one without ends `var r = assert_summary();`. A test
+> whose source does not call `assert_summary(` is graded on its exit code alone — the runner
+> cannot see a program's own summary line.
+> Since 6.7.21 the capture is a pipe on Linux and macOS (`--aarch64` under qemu and `--win` under
+> wine included; the Windows CLI keeps cmd.exe's file redirect): it was a file in the temp
+> directory, and a test writing into a full temp (a quota, a size limit) lost the rest of its
+> output — `print` / `println` ignore a failed write — exited 0 and was graded on what was left.
+> A run whose output could not be captured, held or echoed whole (a write to the runner's stdout
+> that fails, say) FAILS, by name: `FAIL: t.tcyr (its output could not be echoed whole: …)`.
 
 **The argument rule (v6.6.5), for every verb.** Flags may appear in any position
 (`cyrius lint f.cyr --strict` == `cyrius lint --strict f.cyr`); a `-`-prefixed token the verb

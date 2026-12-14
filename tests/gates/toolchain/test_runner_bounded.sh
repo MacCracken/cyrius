@@ -640,6 +640,28 @@ done
 check "cyrius test <dir>: fine.tcyr RAN and passed" "yes" \
     "$(cat "$T/sum_dir.out" "$T/sum_dir.err" | grep -q '^1 passed, 0 failed' && echo yes || echo no)"
 
+# ── AXIS 10 — ⭐ a test that PRINTS without pause is still ended AT its deadline (6.7.21).
+# Its stdout is a pipe the runner reads every slice (cbt/build.cyr `_run_capture`), and while
+# output flows the slice is 1 ms. A loop pass that reads the pipe costs more than its 1 ms sleep,
+# so counting only the sleeps let the deadline run late — by how much depends on the box: a 5 s
+# deadline measured 6.0 s, 11.3 s and 15.0 s, a 2 s one 2.4 s to 6.8 s. The time waited is the
+# monotonic clock's now (5.02 s measured, under a load average of 25). FLOOR and CEILING in ms;
+# the runner's stdout (the echoed output, ~100 MB held) goes to /dev/null. MUTATION: `_run_now_ms`
+# answering 0 (count the sleeps only) -> the ceiling row RED alone (15.0 s). CHANGELOG [6.7.21]
+echo "axis 10 — ⭐ a test printing without pause is ended at its deadline, not later:"
+printf 'while (1 == 1) { syscall(1, 1, "spin-line-0123456789\\n", 21); }\n' > "$T/chatty.tcyr"
+t0=$(date +%s%N)
+rc=0
+( cd "$T" && CYRIUS_TEST_TIMEOUT=5 timeout 120 "$CY" test "$T/chatty.tcyr" > /dev/null 2> "$T/c.err" ) || rc=$?
+t1=$(date +%s%N)
+elms=$(( (t1 - t0) / 1000000 ))
+check "a printing spinner is a FAILURE named as the timeout" "yes" \
+    "$([ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q 'timed out after 5s' "$T/c.err" && echo yes || echo no)"
+check "elapsed >= 5000 ms (the deadline was honoured, not short-circuited)" "yes" \
+    "$([ "$elms" -ge 5000 ] && echo yes || echo no)"
+check "elapsed < 5600 ms (ended at the deadline, not late; measured ${elms} ms)" "yes" \
+    "$([ "$elms" -lt 5600 ] && echo yes || echo no)"
+
 echo ""
 if [ "$fails" = "0" ]; then
     echo "PASS: test-runner-bounded — hanging tests are killed, and no child outlives the runner"
