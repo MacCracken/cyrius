@@ -1228,7 +1228,8 @@ every target**, where the exp/ln family and `f64_atan` builtins are only promise
 to be within 1 ulp (x86 and Windows run x87, aarch64 the polyfill). Call them
 directly when output must match across targets (a golden file, a seeded
 simulation) — the same bits on every target, not across cyrius versions (6.7.21
-moved `exp` / `exp2` toward the correctly rounded bits). **Neither path is
+changed the last bit of about 10 % of normal and 0.9 % of subnormal `exp` / `exp2`
+results, all but ~0.15 % of those to the correctly rounded value). **Neither path is
 correctly rounded**: against MPFR, x87 misrounds about 5 % of normal `exp` results
 (0.03 % of `exp2`'s) and the exp / exp2 polyfills about 0.1 % of normal results
 and 0.002 % of subnormal ones; for the correctly rounded value call

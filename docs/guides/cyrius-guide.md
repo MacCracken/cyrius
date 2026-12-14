@@ -5018,8 +5018,9 @@ rounding boundary. When a program needs identical output everywhere (a golden fi
 simulation), call `_f64_exp_polyfill` / `_f64_ln_polyfill` / `_f64_log2_polyfill` /
 `_f64_exp2_polyfill` directly: they use only f64 add/sub/mul/div and integer bit operations,
 so they give the same bits on every target, and `tests/tcyr/crossos/f64_log_exp_polyfill.tcyr`
-pins them — the same bits on every target, not across cyrius versions (6.7.21 moved `exp` /
-`exp2` toward the correctly rounded bits). Despite the `_` prefix these four are supported
+pins them — the same bits on every target, not across cyrius versions (6.7.21 changed the last
+bit of about 10 % of normal and 0.9 % of subnormal `exp` / `exp2` results, all but ~0.15 % of
+those to the correctly rounded value). Despite the `_` prefix these four are supported
 entry points (listed in `docs/stdlib-reference.md`, *math.cyr*), as are the sin / cos / atan
 ones since 6.6.9.
 (Before 6.6.8 the aarch64 polyfills returned finite values for ln of 0, of +inf and of most

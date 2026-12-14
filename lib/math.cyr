@@ -99,7 +99,9 @@ var F32_NAN: f32          = 0x7FC0_0000;   # Rust's f32::NAN
 #     needs identical bits on every target calls the `_f64_*_polyfill` fns
 #     directly — they are pure f64 add/sub/mul/div and integer bit operations,
 #     so they give the same bits everywhere (on every target, not across cyrius
-#     versions: 6.7.21's exp / exp2 moved toward the correctly rounded bits).
+#     versions: 6.7.21 changed the last bit of about 10 % of normal and 0.9 % of
+#     subnormal exp / exp2 results, all but ~0.15 % of those to the correctly
+#     rounded value).
 #
 # ln and log2 are ports of fdlibm 5.3 (e_log.c) and FreeBSD msun (e_log2.c +
 # k_log.h), which carry a < 1 ulp bound; exp and exp2 are Arm's table-driven design
