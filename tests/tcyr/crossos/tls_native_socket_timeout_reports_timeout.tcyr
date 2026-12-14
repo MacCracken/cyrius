@@ -36,8 +36,11 @@
 #   N   agnos (no host here): T1 – T8 skipped by name; they are pinned against the fake kernel
 #       instead — tests/gates/platform/agnos_tls_deadline.sh axes 1 and 5 (a read under the
 #       socket's 30 s default and a write under its send timeout: TLS_ERR_TIMEOUT; a dead or closed
-#       conn: TLS_ERR_IO) and agnos_sock_send_deadline.sh axis 9. cx refuses lib/tls_native.cyr by
-#       name, so the file is not built there.
+#       conn: TLS_ERR_IO) and agnos_sock_send_deadline.sh axis 9. The classifier's agnos arm needs
+#       no kernel, so the agnos build runs its five rows: -11 on a tagged socket fd is the peer's
+#       deadline expiring, -11 on an fd that is no tagged socket is not, and a dead conn's -1 is
+#       not (measured on the Linux host with a host exit appended: 5 of 5; that arm answering 0
+#       fails 2). cx refuses lib/tls_native.cyr by name, so the file is not built there.
 #
 # MEASURED BEFORE (the 6.7.20 lib): T1 – T4 answer TLS_ERR_IO (-12) on x86_64 Linux, qemu-aarch64,
 # pi, ecb, ach, wine and cass (4 of 35 rows RED); T5 – T7 already answer TLS_ERR_IO.
@@ -338,8 +341,15 @@ _to_win_classifier_row();
 #endif
 
 #ifdef CYRIUS_TARGET_AGNOS
-test_group("6.7.21 (a10) — agnos: needs its kernel");
-assert(1 == 1, "N agnos: named SKIP");
+test_group("6.7.21 (a10) — agnos: the classifier's arm (pure); the socket rows need its kernel");
+assert_eq(_tn_sock_timed_out(AGNOS_SOCK_TAG, 0 - 11, 0), 1,
+  "N agnos: -11 on a tagged socket fd is the peer's deadline expiring");
+assert_eq(_tn_sock_timed_out(AGNOS_SOCK_TAG + 7, 0 - 11, 1), 1,
+  "N agnos: …in the write direction too (the last tagged slot)");
+assert_eq(_tn_sock_timed_out(0 - 1, 0 - 11, 0), 0, "N agnos: -11 on an fd that is no tagged socket is no timeout");
+assert_eq(_tn_sock_timed_out(AGNOS_SOCK_TAG + 8, 0 - 11, 0), 0,
+  "N agnos: -11 on the fd past the last tagged slot is no timeout");
+assert_eq(_tn_sock_timed_out(AGNOS_SOCK_TAG, 0 - 1, 1), 0, "N agnos: a dead conn's -1 is no timeout");
 println("  skip: agnos sockets need its kernel — T1 – T8 not run");
 #endif
 
