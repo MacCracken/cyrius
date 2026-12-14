@@ -184,7 +184,8 @@ assert_eq(file_rename(m, _pfe_join(d, "/x")), 0 - 2, "rename of a missing path i
 assert_eq(file_rename(f, _pfe_join(m, "/x")), 0 - 2, "rename into a missing directory is -2 (Windows answered -1)");
 # A path error is answered before Windows' link policy, so these two run elevated or not (a
 # non-elevated process read -1 for both until the 6.7.16 pw review: sys_symlink's flagless retry).
-assert_eq(xsymlink("f", _pfe_join(m, "/l")), 0 - 2, "a link under a missing directory is -2, elevated or not (Windows answered -1)");
+assert_eq(xsymlink("f", _pfe_join(m, "/l")), 0 - 2,
+  "a link under a missing directory is -2, elevated or not (Windows answered -1)");
 assert_eq(xsymlink("x", f), 0 - 17, "a link over an existing file is -17, elevated or not (Windows answered -1)");
 var lnk = _pfe_join(d, "/l");
 var lk = xsymlink("f", lnk);
@@ -227,7 +228,8 @@ assert_eq(file_open(d, O_WRONLY, 0), 0 - 21, "open of a directory for writing is
 assert_eq(file_open(d, O_RDWR, 0), 0 - 21, "open of a directory read-write is -21 (Windows answered -13)");
 assert_eq(file_open(d, O_WRONLY | O_CREAT, 420), 0 - 21, "O_CREAT over a directory is -21 (Windows answered -13)");
 assert_eq(file_open(d, O_RDONLY | O_TRUNC, 0), 0 - 21, "O_TRUNC of a directory is -21 (Windows answered -13)");
-assert_eq(file_open(d, O_WRONLY | O_CREAT | O_EXCL, 420), 0 - 17, "an exclusive create over a directory is -17 (EEXIST; real Windows answered -13)");
+assert_eq(file_open(d, O_WRONLY | O_CREAT | O_EXCL, 420), 0 - 17,
+  "an exclusive create over a directory is -17 (EEXIST; real Windows answered -13)");
 assert_eq(file_create_exclusive(d, 420), 0 - 17, "file_create_exclusive of a directory is -17");
 var rdd = file_open(d, O_RDONLY, 0);
 #ifdef CYRIUS_TARGET_WIN
@@ -248,7 +250,8 @@ var hf = file_open(held, O_WRONLY | O_CREAT | O_TRUNC, 420);
 assert_eq(hf >= 0, 1, "a file to hold open is made");
 var hu = sys_unlink(held);
 #ifdef CYRIUS_TARGET_WIN
-assert_eq(hu, 0 - 13, "unlink of a file another handle holds open stays -13 on Windows (a sharing refusal, no directory)");
+assert_eq(hu, 0 - 13,
+  "unlink of a file another handle holds open stays -13 on Windows (a sharing refusal, no directory)");
 #endif
 #ifndef CYRIUS_TARGET_WIN
 var hu_want = 0;
