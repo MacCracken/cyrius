@@ -155,13 +155,32 @@ guarantee:
   translates its path the same way; its mode (`F_OK` / `X_OK` / `W_OK` / `R_OK`, the same bits on
   every POSIX host) is a scalar, and it is served through the host's `sys_access` (6.7.20). Until
   6.7.20 it answered -38, so `lib/process.cyr`'s `path_which` (a hit is `stat` + `access(X_OK)`)
-  missed every file on cx. A guest's `path_which` keeps Linux's `PATH` rules on every host — the
-  entry named `PATH` exactly, split on `:`, only `/`-absolute entries — and on a Windows host it
+  missed every file on cx. It answers x86_64 Linux's errno on every host (6.7.20's a14): a mode
+  past `R_OK | W_OK | X_OK` (Linux's `int`, its low 32 bits) is -22 before the path is read,
+  whatever the path, as Linux checks it — Darwin ignores such a bit and Windows reads no mode, so a
+  Mac's cxvm answered 0 / -2 and a Windows host's 0 / -1, and a null path or a refused root answered
+  its own -14 / -2 first; and on a Windows host a failure answers `GetFileAttributesW`'s
+  `GetLastError` through the PE errno table every PE open answers through (0xF04F) — a missing file
+  or directory -2, a refusal -13 (a sharing violation too: `C:\pagefile.sys` reads -13 on cass, as
+  its open does), a code with no row -1 (a missing UNC server, `ERROR_BAD_NETPATH`). A path the PE
+  routes cannot widen makes no `GetFileAttributesW` call, and answers the code the widen reported:
+  invalid UTF-8 -1 (`ERROR_NO_UNICODE_TRANSLATION`, no row), as its open; a full form past 32,767
+  units -2 on real Windows (`GetFullPathNameW` says `ERROR_INVALID_NAME`; its open answers -1, the
+  PE routes' answer for a path they cannot widen) and -1 under wine, which reports no code — cxvm
+  primes the code first, and wine's access read the guest's previous failure until it did. The PE peer's `sys_access` answers -1 for
+  every failure, its native contract, and cxvm passed that on: a guest read `EPERM` where the file
+  did not exist (the staged repro printed `access -1` on cass and under wine). The mode is existence
+  there, as the native `sys_access` decides: `W_OK` of a read-only file and `X_OK` of any file answer
+  0 (a DOS read-only bit is not write permission, and Windows has no execute bit), where a POSIX host
+  answers -13 for a file without the permission. As its open does, a name under a regular file
+  (`f/x`) answers -2 there (Linux -20; `f/` is -20 on cass, -2 under wine) and a component past 255
+  bytes, or a path past 4095, -2 (Linux -36). A guest's `path_which` keeps Linux's `PATH` rules on
+  every host — the entry named `PATH` exactly, split on `:`, only `/`-absolute entries — and on a Windows host it
   answers 0 (6.7.20's a6): the guest is Linux-ABI code, the host's `Path` holds `;`-separated drive
   paths with no `/`-absolute entry (the `/`-rooted fragment `:` cuts from a `C:/bin` entry is stat'd
-  and answered -38), and cxvm there serves the environment and `access` (as existence, its
-  `sys_access`) but no `stat` and no exec — `fork`, `execve` and `execveat` answer -38, and the exec
-  calls have no route on any host, so a program a guest finds is never run by cxvm.
+  and answered -38), and cxvm there serves the environment and `access` (as existence, as the PE
+  `sys_access` reads it) but no `stat` and no exec — `fork`, `execve` and `execveat` answer -38, and
+  the exec calls have no route on any host, so a program a guest finds is never run by cxvm.
   `tests/gates/codegen/cx_guest_environment.sh` E11 holds it under wine: three Windows-shaped `PATH`s
   (`C:\a;C:\b`, `C:/a;C:/b`, and as `Path=`) answer 0 with a runnable `sh` planted wherever an entry
   or a fragment of one lands, and no host file call reaches a plant.

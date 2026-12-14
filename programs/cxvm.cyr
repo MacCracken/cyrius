@@ -25,15 +25,16 @@
 #   into other calls, and the path calls answered -38), and getdents64 / mknodat / wait4 / truncate
 #   (their buffers and paths translated) and poll as poll(NULL, 0, ms), a sleep (6.7.16; each
 #   answered -38 until then — _cx_host_getdents, _cx_host_mknodat, _cx_host_wait4, _cx_host_poll),
-#   and access (its path translated, 6.7.20; -38 until then), so running an untrusted .cyx == running a
-#   native binary with cxvm's privileges over those calls. cxvm serves a guest ITS OWN environment on
-#   every host, through two cx host calls at cyrius-private numbers (lib/io.cyr's _CX_SYS_ENVIRON
-#   0x10000, the block, and _CX_SYS_GETENV 0x10001, one name as the host looks it up — on Windows
-#   case-insensitively), and off Linux a guest path naming /proc — read as Linux reads it, and on
-#   Windows also as Windows resolves it (`C:/PROC`, `\proc`, `/x/../proc`, `\\?\C:\proc` …) — answers
-#   -ENOENT without reaching the host (6.7.20's D16; until then a guest opened /proc/self/environ, so a
-#   Mac's and a Windows host's guest saw no environment, and cass's read a planted
-#   C:\proc\self\environ — _cx_hostpath, _cx_win_names_root). On a Windows host every other Linux
+#   and access (its path translated, 6.7.20; -38 until then — a Windows host answers its failure through
+#   the PE errno table and every host a bad mode -EINVAL, 6.7.20's a14: _cx_host_access), so running an
+#   untrusted .cyx == running a native binary with cxvm's privileges over those calls. cxvm serves a
+#   guest ITS OWN environment on every host, through two cx host calls at cyrius-private numbers
+#   (lib/io.cyr's _CX_SYS_ENVIRON 0x10000, the block, and _CX_SYS_GETENV 0x10001, one name as the
+#   host looks it up — on Windows case-insensitively), and off Linux a guest path naming /proc — read
+#   as Linux reads it, and on Windows also as Windows resolves it (`C:/PROC`, `\proc`, `/x/../proc`,
+#   `\\?\C:\proc` …) — answers -ENOENT without reaching the host (6.7.20's D16; until then a guest
+#   opened /proc/self/environ, so a Mac's and a Windows host's guest saw no environment, and cass's read
+#   a planted C:\proc\self\environ — _cx_hostpath, _cx_win_names_root). On a Windows host every other Linux
 #   system root a guest's stdlib opens is refused the same way, read both ways — /bin /dev /etc /lib
 #   /lib64 /run /sbin /sys /tmp /usr (6.7.20's a11, CYRIUS-2026-0055: each is `<drive>:\<root>`
 #   there, which any local user can create; cass's guest read a planted C:\etc\passwd as its passwd
@@ -932,9 +933,33 @@ fn _cx_host_call(sn, a, b, c): i64 {
     if (sn == 88) { return sys_symlink(a, b); }
     if (sn == 89) { return _cx_host_readlink(a, b, c); }
     if (sn == 4) { return _cx_host_stat(a, b); }
-    if (sn == 21) { return sys_access(a, b); }      # path_which's X_OK test (6.7.20)
+    if (sn == 21) { return _cx_host_access(a, b); }   # path_which's X_OK test (6.7.20)
     if (sn == 7) { return _cx_host_poll(a, b, c); }
     return _cx_host_posix(sn, a, b, c);
+}
+
+# access(path, mode); op 0x70 has refused a mode past R_OK | W_OK | X_OK. A POSIX host's sys_access is
+# its kernel's. A Windows host's sys_access answers -1 for every failure, its documented native
+# contract (lib/syscalls_windows.cyr), so a guest read EPERM where Linux says ENOENT: the
+# GetFileAttributesW failure is answered through the PE errno table (0xF04F), the one every PE open
+# answers through — a missing file or directory -2, a refusal -13, a code with no row -1 (6.7.20's a14).
+# A path the PE routes cannot widen skips the call and answers the code the widen reported: invalid
+# UTF-8 ERROR_NO_UNICODE_TRANSLATION (no row: -1, as its open), a full form past 32,767 units real
+# Windows' ERROR_INVALID_NAME (-2). Wine's widen reports none for that form, so the guest's previous
+# failure was the answer (-17 after a mkdir of an existing name): the code is primed first with a widen
+# that fails (an invalid byte, 1113), and a path no call reported on answers -1. The mode is existence
+# there, as the native arm decides: W_OK of a read-only file and X_OK of any file answer 0 — a DOS
+# read-only bit is not write permission (an ACL, a directory and a locked file differ from it), and
+# Windows has no execute bit. CHANGELOG [6.7.20]
+fn _cx_host_access(path, mode): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    syscall(61465, "\xff");                                  # primes GetLastError (1113)
+    if (syscall(61465, path) != 4294967295) { return 0; }   # GetFileAttributesW: INVALID_FILE_ATTRIBUTES
+    return syscall(0xF04F);                                  # its GetLastError, as -errno
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return sys_access(path, mode);
+    #endif
 }
 
 # The guest's fourth syscall argument (r5), set by op 0x70 for the calls that take one: mknodat's
@@ -1671,6 +1696,11 @@ fn cx_run(code, code_len): i64 {
             # stores, so it takes _cx_syspath alone — and on a Windows host, which resolves that
             # text when the link is followed, a target naming a root answers -ENOENT before the
             # call, nothing made (6.7.20's a13, `_cx_win_refused`). CHANGELOG [6.7.20]
+            # access's mode is Linux's int, and a bit past R_OK | W_OK | X_OK is -EINVAL before the
+            # path is read (do_faccessat), whatever the path: Darwin ignores such a bit and Windows
+            # reads no mode, so a Mac's and a Windows host's guest read 0 or -2, and a null or
+            # refused path answered its own -14 / -2 first (6.7.20's a14). CHANGELOG [6.7.20]
+            elif (sn == 21 && (s3 & 0xFFFFFFF8) != 0) { sfault = 0 - 22; }
             elif (sn == 83 || sn == 84 || sn == 87 || sn == 76 || sn == 21) {
                 sfault = _cx_hostpath(s2, &sx); s2 = load64(&sx);
             }

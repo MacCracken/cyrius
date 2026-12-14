@@ -16,7 +16,7 @@
 # Windows' (the PE routes; -ENOSYS, -38, where the PE peer has only a stub). One line
 # `cxh lin=<mask> pe=<mask>` goes to stdout, then the run exits 77 when every row has the Linux
 # answer, 78 when every row has the Windows one, and otherwise the lowest failing Linux row's number
-# (1..19: row 1 is bit 1, row 19 bit 262144). The exit itself is the exit_group row: a 77 / 78 can
+# (1..20: row 1 is bit 1, row 20 bit 524288). The exit itself is the exit_group row: a 77 / 78 can
 # only come from exit_group(77 / 78), and exit(3) follows it in case it returns.
 #
 # The whole program sits under `#ifndef CYRIUS_ARCH_AARCH64`: its raw numbers are x86-Linux's, which
@@ -502,6 +502,47 @@ fn _cxh_empty_target(): i64 {
     return 1;
 }
 
+# access answers x86_64 Linux's errno on every host (6.7.20's a14): a missing name -2, as the staged repro
+# asks (a Windows host's cxvm answered -1, its PE peer's sys_access answer for every failure), and a
+# mode past R_OK | W_OK | X_OK -22 before the path is read, whatever the path — null, outside the
+# guest's memory, a refused root (a Mac's cxvm answered 0 / -2, Darwin ignoring the bit, and a Windows
+# host's 0 / -1 / -14 / -2, its access reading no mode). The mode is Linux's int: a bit past 32 is not
+# read. X_OK of a 0644 file goes to `xo`: -13 on every POSIX host, 0 on Windows, where access is
+# existence. A relative path of 32,766 bytes goes to `xo + 8` (access) and `xo + 16` (open): -36 on every
+# POSIX host (past PATH_MAX). On Windows its full form is past what the PE routes take: the open answers
+# -1 without a call, and the access the code Windows reported, or -1 when it reported none — real
+# Windows' GetFullPathNameW says ERROR_INVALID_NAME (-2, cass), wine's says nothing (-1). Until cxvm
+# primed the code, wine's access answered the code of the failure before it (here mkdir's -17). 0 the
+# answer.
+var cxh_lp[4096];                             # 32,768 bytes: the over-long path
+fn _cxh_access(xo): i64 {
+    var bad = 0;
+    var af = syscall(2, "cxh_af", 577, 420);   # O_WRONLY | O_CREAT | O_TRUNC, 0644
+    if (af >= 0) { syscall(3, af); }
+    if (syscall(21, "cxh_nx_acc", 0) != 0 - 2) { bad = bad | 1; }
+    if (syscall(21, "cxh_nxd/x", 0) != 0 - 2) { bad = bad | 2; }
+    if (syscall(21, "cxh_af", 0) != 0) { bad = bad | 4; }
+    if (syscall(21, "cxh_af", 8) != 0 - 22) { bad = bad | 8; }
+    if (syscall(21, "cxh_nx_acc", 8) != 0 - 22) { bad = bad | 16; }
+    if (syscall(21, 0, 8) != 0 - 22) { bad = bad | 32; }
+    if (syscall(21, 5, 8) != 0 - 22) { bad = bad | 64; }
+    if (syscall(21, "/etc/passwd", 0x40) != 0 - 22) { bad = bad | 128; }
+    if (syscall(21, "cxh_af", 0x100000004) != 0) { bad = bad | 256; }
+    store64(xo, syscall(21, "cxh_af", 1));
+    var i = 0;
+    while (i < 32764) { store8(&cxh_lp + i, 97); store8(&cxh_lp + i + 1, 47); i = i + 2; }
+    store8(&cxh_lp + 32764, 98);
+    store8(&cxh_lp + 32765, 99);
+    store8(&cxh_lp + 32766, 0);
+    syscall(83, "cxh_af", 448);               # a failure first (-17): its code must not be the answer
+    store64(xo + 8, syscall(21, &cxh_lp, 0));
+    var lo = syscall(2, &cxh_lp, 0, 0);
+    if (lo >= 0) { syscall(3, lo); }
+    store64(xo + 16, lo);
+    syscall(87, "cxh_af");
+    return bad;
+}
+
 var me = syscall(39);
 _cxh_row(1, me > 0, me > 0);
 var pp = syscall(110);
@@ -554,6 +595,11 @@ var nu = _cxh_null();
 _cxh_row(131072, nu == 0, nu == 0);
 var et = _cxh_empty_target();
 _cxh_row(262144, et == 0, et == 0);
+var axo[3];
+var ac = _cxh_access(&axo);
+var axl = load64(&axo + 8) == 0 - 36 && load64(&axo + 16) == 0 - 36;
+var axw = (load64(&axo + 8) == 0 - 1 || load64(&axo + 8) == 0 - 2) && load64(&axo + 16) == 0 - 1;
+_cxh_row(524288, ac == 0 && load64(&axo) == 0 - 13 && axl, ac == 0 && load64(&axo) == 0 && axw);
 
 var line[64];
 store64(&line, 0x3D6E696C20687863);           # "cxh lin="

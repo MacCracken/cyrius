@@ -10465,6 +10465,13 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   `C:\etc\passwd` — a link cannot reach what an open cannot. A relative target, or a rooted one
   outside the roots (`C:\work\x`, `/`), is stored as before. A Linux or macOS host's guest reaches
   the host's own roots, and its links to them are made.
+- A **cx** guest's `access` answers x86_64 Linux's errno on every host (6.7.20's a14): a mode past
+  `R_OK | W_OK | X_OK` is -22 before the path is read (a Mac's cxvm answered Darwin's 0 / -2, which
+  ignores such a bit), and on a **Windows host** a missing file or directory is -2 and a refusal -13,
+  through the PE errno table its `open` answers through — the PE `sys_access` answers -1 for every
+  failure (its native contract, unchanged), so a guest read `EPERM` there until 6.7.20. The mode is
+  existence on Windows, as natively: `W_OK` of a read-only file and `X_OK` of any file are 0 there
+  (a POSIX host answers -13 for a file without the permission).
 
 Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value
