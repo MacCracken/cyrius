@@ -7508,7 +7508,9 @@ code) is a root. The fn is the innermost one: a generic instance emitted inside 
 live. So a closure formed only in a dead fn is counted unreachable too (its `__clNNNNN` name in the
 `CYRIUS_DCE_VERBOSE=1` list). This holds on x86 and aarch64, ELF, PE and Mach-O (6.7.21; until then
 every `&f` was a root wherever it sat, so an `&f` in a fn nothing calls kept `f` and everything `f`
-calls).
+calls). A call to a fn nothing defines is judged by the same innermost fn: one in a live instance
+nested in a dead fn is refused as reachable (6.7.21; the dead outer fn judged it, and the build
+succeeded with the call left as a `ud2`).
 
 A `shared;` object's exports — every fn with a body whose name does not start with `_` and that is
 not private, the fns its `.dynsym` lists — are roots: a host reaches them by name, not through the

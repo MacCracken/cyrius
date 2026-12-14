@@ -26,6 +26,10 @@
 #       Future, CYRIUS_ASYNC=1 (42; dead_add$impl listed dead, add$impl not).
 #   R4  x86 ELF, 33,001 fns: tgt (index > 32,768) reached only through `&tgt` in a live fn exits 42 under
 #       CYRIUS_DCE=1, and `&f32999` in a dead fn leaves f32999 dead.
+#   R5  the reachable-undefined verdict (runtime.cyr _dce_undef_site) judges a call by its innermost host too: an
+#       undefined `nope(s)` in a generic instance emitted inside a dead fn and called from a live one is refused
+#       (rc 1, "(reachable call site)") on x86 ELF, PE, x86 Mach-O, aarch64 ELF and arm64 Mach-O — it built rc 0
+#       when the dead outer fn judged it, the call left as the ud2 sentinel; the twin defining nope builds.
 #
 # MUTATION PROOF (6.7.21, each built from a scratch copy of src/ and run through this gate with CYCC= and
 # CYCC_AARCH64= its x86 and aarch64 compilers):
@@ -34,6 +38,7 @@
 #   M2 `_dce_t3_host` asking `_dce_host_fn` (the first fn in index order holding the site) for the innermost
 #      `_dce_inner_host` -> RED on S5 on all four targets: dead_outer holds the instance, so tgt is noted dead and
 #      NOP-filled (the x86 CYRIUS_DCE=1 binary exits 139).
+#   M3 `_dce_undef_site` asking `_dce_host_fn` again -> RED on R5 on all five targets (rc 0).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 G=dce_address_taken_host
@@ -233,6 +238,37 @@ else
     elif ! has "$D/big.err" f32999; then bad "R4: f32999 (its &f only in a dead fn) is not listed dead"
     else ok "R4 x86 ELF: 33,001 fns, tgt past index 32,768 reached through &tgt: exits 42; f32999 dead"; fi
 fi
+
+# ── R5: the reachable-undefined verdict asks the innermost host too ─────────────────────────────────────────
+# g$i8 is emitted inside dead_outer (its first use) and called from live_user: its `nope(s)` is reachable, so the
+# build is refused. The twin defines nope and builds (anti-vacuous).
+cat > "$D/u.cyr" <<'EOF'
+fn g<T>(x: T): i64 {
+    var s = 0;
+    var i = 0;
+    while (i < 3) { s = s + x; i = i + 1; }
+    if (s > 100) { return nope(s); }
+    return s;
+}
+fn dead_outer(): i64 { return g<i8>(1); }
+fn live_user(): i64 { return g<i8>(2); }
+syscall(60, live_user());
+EOF
+{ echo 'fn nope(x): i64 { return x; }'; cat "$D/u.cyr"; } > "$D/ut.cyr"
+r5() {  # r5 <label> <compiler> <env assignment>
+    rc=0; env "$3" "$2" < "$D/u.cyr" > "$D/u.out" 2> "$D/u.err" || rc=$?
+    trc=0; env "$3" "$2" < "$D/ut.cyr" > "$D/ut.out" 2> "$D/ut.err" || trc=$?
+    if [ "$rc" -ne 1 ] || ! grep -q "undefined function 'nope' (reachable call site)" "$D/u.err" \
+        || ! grep -q '^error: refusing to emit binary with 1 reachable undefined' "$D/u.err"; then
+        bad "R5 $1: the call in the live instance is not refused (rc $rc): $(tail -1 "$D/u.err")"
+    elif [ "$trc" -ne 0 ] || [ ! -s "$D/ut.out" ]; then bad "R5 $1: the twin defining nope does not build (rc $trc)"
+    else ok "R5 $1: nope() in g\$i8 (inside dead_outer, called by live_user) is refused as reachable; the twin builds"; fi
+}
+r5 "x86 ELF" "$CC" CYRIUS_X=0
+r5 "PE" "$CC" CYRIUS_TARGET_WIN=1
+r5 "x86 Mach-O" "$CC" CYRIUS_MACHO=1
+[ -n "$A64" ] && r5 "aarch64 ELF" "$A64" CYRIUS_X=0
+[ -n "$A64" ] && r5 "arm64 Mach-O" "$A64" CYRIUS_MACHO_ARM=1
 
 [ -n "$SKIP" ] && echo "  SKIP:$SKIP"
 if [ "$FAIL" -ne 0 ]; then exit 1; fi

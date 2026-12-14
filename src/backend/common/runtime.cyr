@@ -632,12 +632,12 @@ fn _dce_t3_push(lv, fi, wl, wn, fnc): i64 {
     return wn;
 }
 
-# 6.7.21 — THE INNERMOST HOST of a code offset, for the address-of edges (`_dce_t3_roots`): the fn with the greatest
-# start whose [start, end) holds it. Ranges nest (a generic instance inside the fn that first needed it), so
-# `_dce_host_build` sorts the ranges by start once per FIXUP and gives each its parent, the nearest range holding its
-# start; a lookup takes the last range starting at or before the offset and climbs to the first that holds it. Two
-# ranges that overlap without nesting, or share a start, or a range too wide to pack leave no index:
-# `_dce_inner_scan` tests every range then. CHANGELOG [6.7.21]
+# 6.7.21 — THE INNERMOST HOST of a code offset, for the address-of edges (`_dce_t3_roots`) and the reachable-
+# undefined verdict (`_dce_undef_site`): the fn with the greatest start whose [start, end) holds it. Ranges nest (a
+# generic instance inside the fn that first needed it), so `_dce_host_build` sorts the ranges by start once per FIXUP
+# and gives each its parent, the nearest range holding its start; a lookup takes the last range starting at or before
+# the offset and climbs to the first that holds it. Two ranges that overlap without nesting, or share a start, or a
+# range too wide to pack leave no index: `_dce_inner_scan` tests every range then. CHANGELOG [6.7.21]
 var _dce_ih_base = 0;   # n keys start << 32 | fi by start, then their n parents (-1 none); 0 = no index
 var _dce_ih_n = 0;
 var _dce_ih_fnc = 0;
@@ -819,8 +819,12 @@ fn _dce_undef_check(S, live, fcnt, fnc, a64): i64 {
 # same fn: `var x = nope(2)` in main built rc 0 whenever a dead fn above it also called nope().
 # 6.6.10: the line reads "(reachable call site)"; it said "(call site may be unreachable)", the
 # v5.11.56 wording from before the reachability filter existed.
+# ⛔ 6.7.21 — THE HOST IS THE INNERMOST FN (`_dce_inner_host`). It was the first fn in index order whose range holds
+# the site: a generic instance emitted inside a dead fn and called from a live one is live, but its undefined call
+# was judged by the dead outer fn, so `return nope(s)` there built rc 0, the call left as the ud2 sentinel.
+# CHANGELOG [6.7.21]
 fn _dce_undef_site(S, live, coff, idx, fnc): i64 {
-    var host = _dce_host_fn(S, coff, fnc);   # v6.1.5: the shared host scan
+    var host = _dce_inner_host(coff);
     if (host >= 0) {
         if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }
     }
@@ -886,12 +890,13 @@ fn _dead_static_stash(S, live, fnc): i64 {
 
 # Host fn for a code offset: the fn whose [start, end) range contains
 # `coff`, or -1 when `coff` lies outside every fn body (entry / top-level
-# code → conservative ROOT in the seed pass; always-live in the undef-fn
-# check). Linear scan over the fn_start table at S+0x9CA000 (ends via
-# GFNE); returns the FIRST match in index order. Byte-identical to the
+# code). Linear scan over the fn_start table at S+0x9CA000 (ends via
+# GFNE); returns the FIRST match in index order — so only "inside some fn" and the raw-asm taint
+# (x86/fixup.cyr _dce_ev_raw) ask it. Byte-identical to the
 # four inline host-scan loops it replaces — the old `host = fj; fj = fnc`
 # early-exit (guarded so it didn't re-increment) becomes a direct return. The seed passes ask
-# `_dce_in_any_fn` instead, which falls back to this when it has no index (6.7.15, below).
+# `_dce_in_any_fn` instead, which falls back to this when it has no index (6.7.15, below); the
+# address-of edges and the reachable-undefined verdict ask the innermost host (`_dce_inner_host`, 6.7.21).
 fn _dce_host_fn(S, coff, fnc): i64 {
     var fj = 0;
     while (fj < fnc) {
@@ -908,8 +913,9 @@ fn _dce_host_fn(S, coff, fnc): i64 {
 # 6.7.14 — 1 when code offset coff lies in a redefined fn's LOSING body, past its entry jump
 # (`_fnr_add`, util.cyr). The seed passes take a call there as no root: nothing reaches the body
 # but that jump, which stays a root (coff == old) and keeps the last definition live. The
-# reachable-undefined-call check keeps using `_dce_host_fn` alone, so a losing body that calls an
-# undefined fn is still refused. issues/archived/2026-10-12-dce-keeps-the-callees-of-a-redefined-fns-losing-body.md
+# reachable-undefined-call check asks only the host (`_dce_inner_host` since 6.7.21), which places a losing
+# body outside every fn — always live — so a losing body that calls an undefined fn is still refused.
+# issues/archived/2026-10-12-dce-keeps-the-callees-of-a-redefined-fns-losing-body.md
 fn _dce_in_loser(coff): i64 {
     var i = 0;
     while (i < _fnr_n) {
