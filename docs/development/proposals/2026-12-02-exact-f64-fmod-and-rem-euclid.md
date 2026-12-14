@@ -3,9 +3,9 @@
 **Filed:** 2026-12-02 from mastishk (Rust 1.3.0 → Cyrius 2.0.0 port), cyrius 6.7.18. mastishk's circadian `wrap_24`
 falls back to `x.rem_euclid(24.0)` (`mastishk/src/chronobiology.rs:144`); its port carries an `_msk_fmod` stand-in
 (port plan §8.1, ledger L1) until this ships.
-**Status:** 🟡 **PROPOSED** — a missing stdlib primitive with measured consumer workarounds, not a capability gap. It is
+**Status:** 🟡 **PROPOSED** (picked for 6.7.21, the user's D2, 2026-12-14) — a missing stdlib primitive with measured consumer workarounds, not a capability gap. It is
 the concrete design for ganita's open `ganita/docs/development/issues/2026-11-11-no-fmod.md`, placed in the stdlib.
-**Placement:** not set; the maintainer's call. It is the same kind of bite as the Rust f64 surface asked in
+**Placement:** 6.7.21 — picked by the user at the 6.7.21 open (D2, 2026-12-14; was: the maintainer's call). It is the same kind of bite as the Rust f64 surface asked in
 [`issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md`](../issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md),
 in the same file, and could ship with it. That issue does not list `%` or `rem_euclid`.
 **Severity:** Low–medium. This is correctness for anyone who writes the remainder inline, plus duplication. Nobody is

@@ -1,8 +1,8 @@
 # A binary heap / priority queue in the stdlib: `lib/heap.cyr`, with Rust's `BinaryHeap` algorithm as the contract
 
 **Filed:** 2026-12-02 from mastishk (Rust 1.3.0 → Cyrius 2.0.0 port), cyrius 6.7.18.
-**Status:** 🟡 **PROPOSED**. A missing stdlib container with hand-rolled consumer copies, not a capability gap.
-**Placement:** the maintainer's call. It is a new leaf file with no compiler, IR or backend change, so it could sit
+**Status:** 🟡 **PROPOSED** — picked for 6.7.21 (the user's D2, 2026-12-14). A missing stdlib container with hand-rolled consumer copies, not a capability gap.
+**Placement:** 6.7.21 — picked by the user at the 6.7.21 open (D2, 2026-12-14; was: the maintainer's call). It is a new leaf file with no compiler, IR or backend change, so it could sit
 with the 6.7.x proposals (`roadmap.md:106`, "later in the 6.7.x line"). Its allocation rules are the open `vec` asks
 (`issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md`), so landing the two together would keep both containers
 on one contract.

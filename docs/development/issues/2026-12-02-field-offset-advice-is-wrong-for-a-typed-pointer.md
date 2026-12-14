@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64 Linux ELF, and under `--bounds`), 2026-12-02: the
 repro below overwrites the wrong record with no diagnostic.
-**Placement:** unpinned — 6.x-line backlog (a diagnostics and frontend change; never 7.x).
+**Placement:** 6.7.21 — the frontend repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unpinned — 6.x-line backlog a diagnostics and frontend change) — never 7.x.
 **Discovered:** 2026-12-02, by sharira's Rust → Cyrius port (M0 part 3c; probe P0, `sharira/scripts/probes/p0_lang.cyr`;
 `sharira/docs/development/sharira-port-plan.md` §10, ledger L7).
 **Severity:** **Medium: silent wrong code.** The refusal's advice is right for a struct value and wrong for a pointer,

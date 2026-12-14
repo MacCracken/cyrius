@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-09 (x86_64 Linux; PE under wine 11.23; aarch64 under
 qemu-user). Real Windows (cass) was not run.
-**Placement:** Unplaced — filed by bhava for triage.
+**Placement:** 6.7.21 — the Windows repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: Unplaced — filed by bhava for triage) — never 7.x.
 **Discovered:** 2026-12-08, by bhava's Rust → Cyrius port, probe P8 (bhava `scripts/probes/p8_targets.cyr`, rows
 P8-06.09–.12, P8-08.04–.06 and P8-09.01–.02, pinned on wine 11.23 in `scripts/probes/p8_targets.expected-win`;
 `docs/development/port-parity.md` §14.3).

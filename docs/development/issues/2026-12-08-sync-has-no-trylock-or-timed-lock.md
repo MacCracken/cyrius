@@ -1,7 +1,7 @@
 # `lib/sync.cyr` has no trylock or timed lock, so a waiter with a deadline has to poll — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): lib/sync.cyr, sync_macos.cyr and sync_windows.cyr define only `mutex_new`, `mutex_lock` and `mutex_unlock`.
-**Placement:** unpinned — 6.x-line backlog (never 7.x).
+**Placement:** 6.7.21 — the net, async and sync repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unpinned — 6.x-line backlog) — never 7.x.
 **Discovered:** 2026-12-07, by the review of sandhi 1.14.1's repairs.
 **Severity:** Low. No longer a correctness problem in sandhi; the cost is polling.
 **Affects:** cyrius ≤ 6.7.18 (`lib/sync*.cyr`).

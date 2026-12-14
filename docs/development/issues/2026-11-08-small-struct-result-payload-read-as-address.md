@@ -1,7 +1,7 @@
 # A ≤ 8-byte struct goes into a value-form `Result` as its bytes, but binding the payload back to a struct reads it as an address — silent, then SIGSEGV — open
 
 **Status:** 🟡 **OPEN** — verified on 6.7.18 (x86_64), 2026-11-08.
-**Placement:** unpinned — 6.x-line backlog.
+**Placement:** 6.7.21 — the frontend repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unpinned — 6.x-line backlog) — never 7.x.
 **Discovered:** 2026-11-08, by tanmatra's Rust → Cyrius port (M1), probing `Nucleus { z: u32; a: u32 }` as a `Result` payload for M2
 **Reporter:** tanmatra 2.0.0 port
 **Cyrius version at time of report:** 6.7.18

@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on cyrius 6.7.18, 2026-12-07, with
 [`repros/2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.sh`](repros/2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.sh).
-**Placement:** Unplaced — filed by sakshi for triage.
+**Placement:** 6.7.21 — the DCE and runtime repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: Unplaced — filed by sakshi for triage) — never 7.x.
 **Discovered:** 2026-12-07, sakshi 2.6.1's P(-1) audit (size and performance lens).
 **Severity:** Low — no wrong code; a size cost. In the repro, about 9.6 KB of code that no live path can reach stays
 in the binary, which is 12,664 B instead of 4,472 B.

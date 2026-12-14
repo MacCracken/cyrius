@@ -1,7 +1,7 @@
 # lib/hashmap has no lookup that returns the stored key, and its entry layout is not part of the contract — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): the public lookups are `map_get` (lib/hashmap.cyr:446) and `map_has` (:463); the key comes only from the private `_map_lookup` (:327); `map_iter` (:515) takes no context.
-**Placement:** unpinned — 6.x-line backlog (never 7.x).
+**Placement:** 6.7.21 — the stdlib pass, phase P2a: growth paths (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unpinned — 6.x-line backlog) — never 7.x.
 **Discovered:** 2026-12-07, by the review of sandhi 1.14.1's repairs (finding R7-H2-1).
 **Severity:** Low. A consumer depends on a private name and on the entry layout.
 **Affects:** cyrius ≤ 6.7.18 (`lib/hashmap.cyr`).

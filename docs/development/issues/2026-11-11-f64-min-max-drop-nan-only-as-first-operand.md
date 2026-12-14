@@ -1,6 +1,7 @@
 # `f64_min` / `f64_max` ignore a NaN only as the first operand, and the stdlib lacks the rest of the Rust f64 surface — open
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64), 2026-11-11.
+**Placement:** 6.7.21 — with the f64 fmod proposal (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: no placement line) — never 7.x.
 **Discovered:** 2026-11-11, by pravash's Rust → Cyrius port (M0 step 4, `pravash/docs/development/port-parity.md` §1).
 impetus found the same at its M0 (its port plan §8, "Stdlib math", not filed).
 **Reporter:** pravash 2.0.0 port (conversion ledger L2; `pravash/docs/development/pravash-port-plan.md` §8).

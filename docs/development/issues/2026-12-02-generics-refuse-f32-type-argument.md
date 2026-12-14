@@ -1,7 +1,7 @@
 # Generics refuse `f32` as a type argument, so one source cannot serve both float precisions — open
 
 **Status:** 🟡 **OPEN** — feature request, verified on cyrius 6.7.18 (x86_64), 2026-12-02.
-**Placement:** unpinned — 6.x-line backlog (a generics extension; never 7.x).
+**Placement:** 6.7.21 — the frontend repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unpinned — 6.x-line backlog a generics extension) — never 7.x.
 **Discovered:** 2026-12-02, by jantu's Rust → Cyrius port (probe P0, `jantu/scripts/probes/p0_f32.cyr -D P0_F32_GENERIC`;
 port plan §0.3, ledger L5).
 **Severity:** Low–medium. Nothing is wrong; a library that serves both precisions must generate one tier from the

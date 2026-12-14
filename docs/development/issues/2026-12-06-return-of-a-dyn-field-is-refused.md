@@ -1,6 +1,7 @@
 # `return p.o;` of a `dyn` field in a fn declared `: dyn Tr` is refused, though the guide lists a field as a source — open
 
 **Status:** 🟡 **OPEN** — measured on cyrius 6.7.18 (x86_64 Linux), 2026-12-06.
+**Placement:** 6.7.21 — the frontend repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: no placement line) — never 7.x.
 **Discovered:** 2026-12-06, by yantra 1.2.0's Transport trait (its session struct holds a `t: dyn Transport` field and a
 helper returns it).
 **Severity:** Low (diagnostics / guide). A one-line local copy compiles and behaves correctly, so no program is

@@ -1,7 +1,7 @@
 # lib/async has no park with a deadline: a task parked on a quiet socket is never woken — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): `async_wait_fd` / `async_wait_writable` take no time; with no ready task the epoll reactor polls with -1 (lib/async.cyr:217, `_async_poll(rt, 0 - 1)`); on Windows `async_wait_fd` (lib/async_win.cyr:274) does not park.
-**Placement:** unpinned — 6.x-line backlog (never 7.x).
+**Placement:** 6.7.21 — the net, async and sync repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unpinned — 6.x-line backlog) — never 7.x.
 **Discovered:** 2026-12-08, by sandhi 1.14.6's work on its audit finding S2-06 (`run_async` cooperative I/O).
 **Severity:** Medium. A cooperative server cannot give each connection its own idle and request timers, so one slow client holds the loop.
 **Affects:** cyrius ≤ 6.7.18 (`lib/async*.cyr`).

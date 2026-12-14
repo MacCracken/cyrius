@@ -1,6 +1,7 @@
 # No stable sort: `vec_sort_by` (introsort) reorders equal keys, and ports must carry their own merge sort — open
 
 **Status:** 🟡 **OPEN** (feature request) — verified on cyrius 6.7.18 (x86_64), 2026-11-11.
+**Placement:** 6.7.21 — with the binary-heap proposal (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: no placement line) — never 7.x.
 **Discovered:** 2026-11-11, by pravash's Rust → Cyrius port (M0 step 9, probe 5). impetus asked for the same at its M0
 (its port plan §8, "Collections", not filed; its solvers sort on a total key instead).
 **Reporter:** pravash 2.0.0 port (conversion ledger L9; `pravash/docs/development/pravash-port-plan.md` §8).
