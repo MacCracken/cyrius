@@ -9,9 +9,17 @@
 #           f64_fract, f64_fmod, f64_rem_euclid, f32_fmod, f32_rem_euclid
 #           (exact; CHANGELOG [6.7.21]), gcd, lcm, f64_parse, f64_parse_n, f64_parse_ok
 #           (correctly rounded — a port of bayan 1.5.10's parser, CHANGELOG [6.6.13];
-#           f64_parse_n, the length-bounded form, CHANGELOG [6.7.9]).
+#           f64_parse_n, the length-bounded form, CHANGELOG [6.7.9]);
+#           Rust's f64 / f32 surface (CHANGELOG [6.7.21]): the typed F64_MAX ..
+#           F64_NAN / F32_MAX .. F32_NAN constants, f64_is_nan / _is_finite /
+#           _is_infinite / _is_normal, f64_copysign, f64_sin_cos, f64_total_cmp,
+#           f64_fract_trunc, f64_round_ties_away, f64_from_u64, u64_add_sat, the
+#           saturating f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat, and the f32 forms
+#           (f32_min, f32_max, f32_clamp, f32_is_*, f32_copysign, f32_total_cmp,
+#           f32_fract_trunc, f32_round_ties_away, f32_to_*_sat).
 #           (sinh, cosh, tanh, pow and hypot live in lib/ganita.cyr.)
-# All f64 functions operate on f64 bit patterns.
+# All f64 functions operate on f64 bit patterns; an f32 one takes binary32 bits in the
+# low 32 (what f32_from gives).
 
 # Constants (f64 bit patterns)
 #
@@ -50,6 +58,25 @@ var F64_2PI_SL        = 0xBE31_B1BB_E800_0000;   # split-lo of 2/π hi word
 var F64_PI2_LO        = 0x3C91_A626_3314_5C07;   # π/2 low word (dd tail)
 var F64_PI2_SH        = 0x3FF9_21FB_5800_0000;   # split-hi of π/2 hi word
 var F64_PI2_SL        = 0xBE4D_DE97_4000_0000;   # split-lo of π/2 hi word
+
+# Rust's f64:: / f32:: constants, TYPED, so `F64_EPSILON * x` is float arithmetic — the untyped
+# F64_* words above are integers to the compiler (`F64_PI * x` multiplies bit patterns) and stay
+# as they are. The f64 ones are bit patterns; the finite f32 ones are float literals, each a
+# binary32 value the compiler stores exactly; the f32 infinities and NaN are binary32 patterns
+# (no float literal spells them). F64_MIN is not here: Rust's MIN is -MAX, C's DBL_MIN is
+# MIN_POSITIVE. CHANGELOG [6.7.21]
+var F64_MAX: f64          = 0x7FEF_FFFF_FFFF_FFFF;   # 1.7976931348623157e308, the largest finite
+var F64_MIN_POSITIVE: f64 = 0x0010_0000_0000_0000;   # 2^-1022, the least normal
+var F64_EPSILON: f64      = 0x3CB0_0000_0000_0000;   # 2^-52, the gap above 1.0
+var F64_INFINITY: f64     = 0x7FF0_0000_0000_0000;
+var F64_NEG_INFINITY: f64 = 0xFFF0_0000_0000_0000;
+var F64_NAN: f64          = 0x7FF8_0000_0000_0000;   # a quiet NaN, positive (Rust's f64::NAN)
+var F32_MAX: f32          = 340282346638528859811704183484516925440.0;   # (2 - 2^-23)·2^127, 0x7F7FFFFF
+var F32_MIN_POSITIVE: f32 = 0.000000000000000000000000000000000000011754943508222875;  # 2^-126, 0x00800000
+var F32_EPSILON: f32      = 0.00000011920928955078125;   # 2^-23, 0x34000000
+var F32_INFINITY: f32     = 0x7F80_0000;
+var F32_NEG_INFINITY: f32 = 0xFF80_0000;
+var F32_NAN: f32          = 0x7FC0_0000;   # Rust's f32::NAN
 
 # ============================================================
 # The exp / ln family: f64_exp, f64_ln, f64_log2, f64_exp2.
@@ -794,7 +821,8 @@ fn f64_sign(x): i64 {
     return zero;
 }
 
-# Fractional part: fract(3.7) = 0.7
+# Fractional part, FLOOR-based: x - floor(x), in [0, 1) — fract(3.7) = 0.7, fract(-2.75) = 0.25.
+# Rust's fract / C's modf are trunc-based (-0.75 there): f64_fract_trunc. CHANGELOG [6.7.21]
 fn f64_fract(x): i64 {
     return f64_sub(x, f64_floor(x));
 }
@@ -894,6 +922,217 @@ fn f32_rem_euclid(x, y): i64 {
     if (f64_lt(w, 0) == 1) { return f32_from(f64_add(w, f32_to(y) & _F64M_ABS)); }
     return r;
 }
+
+# ================================================================
+# RUST'S f64 / f32 SURFACE (CHANGELOG [6.7.21])
+# ================================================================
+# The f64 / f32 methods a Rust port needs, each a private copy in every port until now
+# (issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md): the class tests, copysign,
+# sin_cos, total_cmp, the trunc-based fract, round half away from zero, `u64 as f64`, an unsigned
+# saturating add and Rust's saturating `as` from a float to each integer type. Where Rust's
+# answer is defined on the bits they are bit tests and integer operations, so every target gives
+# the same bits. An f32 argument is a binary32 pattern in the low 32 bits (what f32_from gives);
+# the high half is ignored, as f32_to ignores it, and an f32 result comes back in the low 32.
+# A NaN a fn computes (not one it returns as given) is quieted, as f64_fmod quiets one.
+const _F32M_ABS  = 0x7FFF_FFFF;
+const _F32M_SIGN = 0x8000_0000;
+const _F32M_INF  = 0x7F80_0000;
+const _F32M_QBIT = 0x0040_0000;
+const _F64M_TWO52 = 0x4330_0000_0000_0000;   # 2^52: every f64 at or above it is an integer
+const _F64M_TWO63 = 0x43E0_0000_0000_0000;   # 2^63
+const _F64M_TWO64 = 0x43F0_0000_0000_0000;   # 2^64
+
+# 1 when x is a NaN (quiet or signalling, either sign), else 0 — Rust's is_nan
+fn f64_is_nan(x): i64 { return (x & _F64M_ABS) > _F64M_INF; }
+# 1 when x is neither infinite nor a NaN — Rust's is_finite
+fn f64_is_finite(x): i64 { return (x & _F64M_ABS) < _F64M_INF; }
+# 1 when x is +inf or -inf — Rust's is_infinite
+fn f64_is_infinite(x): i64 { return (x & _F64M_ABS) == _F64M_INF; }
+# 1 when x is normal: not ±0, a subnormal, ±inf or a NaN — Rust's is_normal
+fn f64_is_normal(x): i64 {
+    var e = (x >> 52) & 0x7FF;
+    if (e == 0 || e == 0x7FF) { return 0; }
+    return 1;
+}
+# |x| with y's sign bit (a NaN's sign too) — Rust's copysign
+fn f64_copysign(x, y): i64 { return (x & _F64M_ABS) | (y & _F64M_SIGN); }
+
+# (sin x, cos x) — Rust's sin_cos: the two polyfills the f64_sin / f64_cos builtins call on every
+# target, so each value has the builtin's bits
+fn f64_sin_cos(x): (f64, f64) {
+    return (_f64_sin_polyfill(x), _f64_cos_polyfill(x));
+}
+
+# Rust's total_cmp: -1, 0 or 1 in the IEEE 754 totalOrder of the bits —
+# -NaN < -inf < .. < -0 < +0 < .. < +inf < +NaN — a deterministic sort key with NaN and signed
+# zeros among the keys. A negative value's magnitude bits are flipped, then compared as an i64.
+fn f64_total_cmp(a, b): i64 {
+    var ka = a ^ ((a >>> 63) >> 1);
+    var kb = b ^ ((b >>> 63) >> 1);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+
+# Rust's fract / C's modf: x - trunc(x), with x's sign — f64_fract_trunc(-2.75) = -0.75 (f64_fract
+# is floor-based: 0.25). Exact. An integer (±0 too) gives +0, as Rust's x - x does; ±inf gives the
+# NaN 0xFFF8000000000000 (x86's inf - inf), a NaN comes back quieted.
+fn f64_fract_trunc(x): i64 {
+    var ax = x & _F64M_ABS;
+    if (ax >= _F64M_TWO52) {
+        if (ax > _F64M_INF) { return x | _F64M_QBIT; }
+        if (ax == _F64M_INF) { return _F64M_DNAN; }
+        return 0;
+    }
+    return f64_sub(x, f64_trunc(x));
+}
+
+# Rust's round: the nearest integer, a half rounded AWAY from zero — 0.5 → 1, -0.5 → -1, 2.5 → 3
+# (f64_round rounds a half to EVEN: 0.5 → 0, 2.5 → 2). x - trunc(x) is exact, so one compare with
+# 0.5 decides: 0.49999999999999994 → 0, 2^52 + 1 stays. -0.4 → -0; ±inf kept, a NaN quieted.
+fn f64_round_ties_away(x): i64 {
+    var ax = x & _F64M_ABS;
+    if (ax >= _F64M_TWO52) {
+        if (ax > _F64M_INF) { return x | _F64M_QBIT; }
+        return x;
+    }
+    var t = f64_trunc(x);
+    if (f64_ge(f64_sub(x, t) & _F64M_ABS, F64_HALF) == 1) {
+        return f64_add(t, (x & _F64M_SIGN) | F64_ONE);
+    }
+    return t;
+}
+
+# Rust's `u as f64` for a u64: the nearest double, ties to even (f64_from reads the word as a
+# SIGNED i64, so 2^63 became -2^63). At or above 2^63 the word is halved with its low bit kept as
+# a sticky bit, converted (the one rounding) and doubled exactly: 2^63 + 2^11 + 1 → 2^63 + 2^12,
+# u64::MAX → 2^64.
+fn f64_from_u64(u): i64 {
+    if (u >= 0) { return f64_from(u); }
+    var h = (u >> 1) | (u & 1);
+    var f = f64_from(h);
+    return f64_add(f, f);
+}
+
+# a + b as u64s, u64::MAX on a carry out of bit 63 — Rust's u64 / usize saturating_add (the `+|`
+# operator saturates SIGNED i64)
+fn u64_add_sat(a, b): i64 {
+    var s = a + b;
+    if ((s ^ _F64M_SIGN) < (a ^ _F64M_SIGN)) { return 0xFFFF_FFFF_FFFF_FFFF; }
+    return s;
+}
+
+# Rust's `as` from a float to an integer type of at most 32 bits: a NaN → 0, otherwise truncated
+# toward zero and clamped to [lo, hi] (both exact in f64), ±inf included
+fn _f64_to_sat(x, lo, hi): i64 {
+    if ((x & _F64M_ABS) > _F64M_INF) { return 0; }
+    if (f64_le(x, f64_from(lo)) == 1) { return lo; }
+    if (f64_ge(x, f64_from(hi)) == 1) { return hi; }
+    return f64_to(x);
+}
+# Rust's `x as i8`: NaN → 0, truncated, clamped to [-128, 127]
+fn f64_to_i8_sat(x): i64 { return _f64_to_sat(x, 0 - 128, 127); }
+# Rust's `x as i16`: NaN → 0, truncated, clamped to [-32768, 32767]
+fn f64_to_i16_sat(x): i64 { return _f64_to_sat(x, 0 - 32768, 32767); }
+# Rust's `x as i32`: NaN → 0, truncated, clamped to [-2^31, 2^31 - 1] — f64_to(1e10) is 1e10
+fn f64_to_i32_sat(x): i64 { return _f64_to_sat(x, 0 - 2147483648, 2147483647); }
+# Rust's `x as i64`: exactly f64_to (NaN → 0, saturating at both ends on every target since 6.6.8)
+fn f64_to_i64_sat(x): i64 { return f64_to(x); }
+# Rust's `x as u8`: NaN and every negative → 0, truncated, clamped to 255
+fn f64_to_u8_sat(x): i64 { return _f64_to_sat(x, 0, 255); }
+# Rust's `x as u16`: NaN and every negative → 0, truncated, clamped to 65535 (70000.0 → 65535)
+fn f64_to_u16_sat(x): i64 { return _f64_to_sat(x, 0, 65535); }
+# Rust's `x as u32`: NaN and every negative → 0, truncated, clamped to 2^32 - 1
+fn f64_to_u32_sat(x): i64 { return _f64_to_sat(x, 0, 4294967295); }
+# Rust's `x as u64` / `as usize`: NaN and every negative → 0, truncated, u64::MAX from 2^64 up.
+# The word is a u64's bits: at or above 2^63 it reads as a negative i64.
+fn f64_to_u64_sat(x): i64 {
+    if ((x & _F64M_ABS) > _F64M_INF) { return 0; }
+    if (f64_le(x, 0) == 1) { return 0; }
+    if (f64_ge(x, _F64M_TWO64) == 1) { return 0xFFFF_FFFF_FFFF_FFFF; }
+    if (f64_ge(x, _F64M_TWO63) == 1) { return f64_to(f64_sub(x, _F64M_TWO63)) | _F64M_SIGN; }   # exact
+    return f64_to(x);
+}
+
+# ---- binary32: the same rules on f32 bits; a compare runs on the exact widening f32_to ----
+
+# The smaller of two f32 values, a NaN operand on either side ignored (f64_min's rule; Rust's
+# f32::min): both NaN → b; equal operands (+0 / -0 too) → b
+fn f32_min(a, b): i64 {
+    if ((b & _F32M_ABS) > _F32M_INF) {
+        if ((a & _F32M_ABS) <= _F32M_INF) { return a & 0xFFFF_FFFF; }
+    }
+    if (f64_lt(f32_to(a), f32_to(b)) == 1) { return a & 0xFFFF_FFFF; }
+    return b & 0xFFFF_FFFF;
+}
+# The larger of two f32 values, a NaN operand ignored as in f32_min (Rust's f32::max)
+fn f32_max(a, b): i64 {
+    if ((b & _F32M_ABS) > _F32M_INF) {
+        if ((a & _F32M_ABS) <= _F32M_INF) { return a & 0xFFFF_FFFF; }
+    }
+    if (f64_gt(f32_to(a), f32_to(b)) == 1) { return a & 0xFFFF_FFFF; }
+    return b & 0xFFFF_FFFF;
+}
+# x clamped to [lo, hi]; a NaN x passes through (f64_clamp's rule, Rust's f32::clamp)
+fn f32_clamp(x, lo, hi): i64 {
+    if (f64_lt(f32_to(x), f32_to(lo)) == 1) { return lo & 0xFFFF_FFFF; }
+    if (f64_gt(f32_to(x), f32_to(hi)) == 1) { return hi & 0xFFFF_FFFF; }
+    return x & 0xFFFF_FFFF;
+}
+# 1 when the f32 x is a NaN (quiet or signalling, either sign), else 0
+fn f32_is_nan(x): i64 { return (x & _F32M_ABS) > _F32M_INF; }
+# 1 when the f32 x is neither infinite nor a NaN
+fn f32_is_finite(x): i64 { return (x & _F32M_ABS) < _F32M_INF; }
+# 1 when the f32 x is +inf or -inf
+fn f32_is_infinite(x): i64 { return (x & _F32M_ABS) == _F32M_INF; }
+# 1 when the f32 x is normal: not ±0, a subnormal, ±inf or a NaN
+fn f32_is_normal(x): i64 {
+    var e = (x >> 23) & 0xFF;
+    if (e == 0 || e == 0xFF) { return 0; }
+    return 1;
+}
+# The f32 |x| with y's sign bit
+fn f32_copysign(x, y): i64 { return (x & _F32M_ABS) | (y & _F32M_SIGN); }
+# Rust's f32::total_cmp: -1, 0 or 1 in totalOrder (f64_total_cmp's order) of the binary32 bits
+fn f32_total_cmp(a, b): i64 {
+    var sa = (a << 32) >>> 32;   # the pattern sign-extended to an i64
+    var sb = (b << 32) >>> 32;
+    var ka = sa ^ ((sa >>> 63) >> 33);
+    var kb = sb ^ ((sb >>> 63) >> 33);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+# Rust's f32::fract: x - trunc(x), with x's sign (f64_fract_trunc's rules; ±inf → 0xFFC00000).
+# Exact: the f64 result is a binary32 value.
+fn f32_fract_trunc(x): i64 {
+    var ax = x & _F32M_ABS;
+    if (ax > _F32M_INF) { return (x & 0xFFFF_FFFF) | _F32M_QBIT; }
+    if (ax == _F32M_INF) { return 0xFFC0_0000; }
+    return f32_from(f64_fract_trunc(f32_to(x)));
+}
+# Rust's f32::round: a half away from zero (2.5 → 3.0, 0x40400000), through the exact widening
+# (the result is an integer below 2^24, or x itself)
+fn f32_round_ties_away(x): i64 {
+    if ((x & _F32M_ABS) > _F32M_INF) { return (x & 0xFFFF_FFFF) | _F32M_QBIT; }
+    return f32_from(f64_round_ties_away(f32_to(x)));
+}
+# Rust's `x as i8` from an f32 (bhava's f32::round(..) as i8)
+fn f32_to_i8_sat(x): i64 { return f64_to_i8_sat(f32_to(x)); }
+# Rust's `x as i16` from an f32
+fn f32_to_i16_sat(x): i64 { return f64_to_i16_sat(f32_to(x)); }
+# Rust's `x as i32` from an f32
+fn f32_to_i32_sat(x): i64 { return f64_to_i32_sat(f32_to(x)); }
+# Rust's `x as i64` from an f32
+fn f32_to_i64_sat(x): i64 { return f64_to(f32_to(x)); }
+# Rust's `x as u8` from an f32
+fn f32_to_u8_sat(x): i64 { return f64_to_u8_sat(f32_to(x)); }
+# Rust's `x as u16` from an f32 (sharira's (n as f32 * 0.4).max(1.0) as u16)
+fn f32_to_u16_sat(x): i64 { return f64_to_u16_sat(f32_to(x)); }
+# Rust's `x as u32` from an f32
+fn f32_to_u32_sat(x): i64 { return f64_to_u32_sat(f32_to(x)); }
+# Rust's `x as u64` from an f32
+fn f32_to_u64_sat(x): i64 { return f64_to_u64_sat(f32_to(x)); }
 
 # ================================================================
 # INTEGER UTILITIES

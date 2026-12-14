@@ -7,6 +7,10 @@
 # The rule now: one NaN operand → the other operand, signalling NaNs and either sign included;
 # both NaN → b, bit for bit; equal operands (+0 / -0) → b, as before; ±inf is a number.
 #
+# The binary32 forms f32_min / f32_max / f32_clamp (6.7.21, the f32 half of the same issue) follow the same rule
+# on binary32 bits; their rows are below. Both NaN → b is cyrius's rule: Rust documents only "a NaN" there
+# (rustc 1.100 x86_64 returns a), so these rows pin cyrius's, not rustc's.
+#
 # ⚠ CROSS-HOST: every row compares bits, and a target whose integer mask or compare of a 64-bit
 # constant differed would read a NaN as a number (or ±inf as a NaN).
 include "lib/assert.cyr"
@@ -123,6 +127,48 @@ fn rows_clamp(): i64 {
     return 0;
 }
 
+# binary32 (the low 32 bits; the result comes back in 32)
+var F1 = 0x3F800000;
+var F2 = 0x40000000;
+var FN1 = 0xBF800000;
+var FQNAN = 0x7FC00000;
+var FNQNAN = 0xFFC00000;
+var FSNAN = 0x7F800001;
+var FNAN_A = 0x7FC00001;
+var FNAN_B = 0xFFC00002;
+var FINF = 0x7F800000;
+var FNINF = 0xFF800000;
+var FNZERO = 0x80000000;
+
+fn rows_f32(): i64 {
+    test_group("f32_min / f32_max: the same NaN rule on binary32");
+    assert_eq(f32_min(F1, FQNAN), F1, "f32_min(1, NaN) = 1");
+    assert_eq(f32_min(FQNAN, F1), F1, "f32_min(NaN, 1) = 1");
+    assert_eq(f32_max(F1, FQNAN), F1, "f32_max(1, NaN) = 1");
+    assert_eq(f32_max(FQNAN, F1), F1, "f32_max(NaN, 1) = 1");
+    assert_eq(f32_min(F2, FSNAN), F2, "f32_min(2, sNaN) = 2");
+    assert_eq(f32_max(FSNAN, F2), F2, "f32_max(sNaN, 2) = 2");
+    assert_eq(f32_min(FN1, FNQNAN), FN1, "f32_min(-1, -NaN) = -1");
+    assert_eq(f32_max(FNQNAN, FN1), FN1, "f32_max(-NaN, -1) = -1");
+    assert_eq(f32_min(FNAN_A, FNAN_B), FNAN_B, "f32_min(NaN_a, NaN_b) = NaN_b");
+    assert_eq(f32_max(FNAN_B, FNAN_A), FNAN_A, "f32_max(NaN_b, NaN_a) = NaN_a");
+    assert_eq(f32_min(0, FNZERO), FNZERO, "f32_min(+0, -0) = -0 (b)");
+    assert_eq(f32_min(FNZERO, 0), 0, "f32_min(-0, +0) = +0 (b)");
+    assert_eq(f32_max(0, FNZERO), FNZERO, "f32_max(+0, -0) = -0 (b)");
+    assert_eq(f32_max(F1, FINF), FINF, "f32_max(1, +inf) = +inf");
+    assert_eq(f32_min(F1, FNINF), FNINF, "f32_min(1, -inf) = -inf");
+    assert_eq(f32_min(FINF, FQNAN), FINF, "f32_min(+inf, NaN) = +inf");
+    assert_eq(f32_min(F2, F1), F1, "f32_min(2, 1) = 1");
+    assert_eq(f32_max(F2, F1), F2, "f32_max(2, 1) = 2");
+    assert_eq(f32_min(FN1, F1), FN1, "f32_min(-1, 1) = -1: a compare of the values, not the bits");
+    assert_eq(f32_max(FN1, F1), F1, "f32_max(-1, 1) = 1");
+    assert_eq(f32_min(0xFFFFFFFF3F800000, FQNAN), F1, "f32_min: a dirty high half ignored, 32 bits back");
+    assert_eq(f32_clamp(FQNAN, 0, F1), FQNAN, "f32_clamp(NaN, 0, 1) = NaN (passes through)");
+    assert_eq(f32_clamp(F2, 0, F1), F1, "f32_clamp(2, 0, 1) = 1");
+    assert_eq(f32_clamp(FN1, 0, F1), 0, "f32_clamp(-1, 0, 1) = 0");
+    return 0;
+}
+
 rows_repro();
 rows_every_nan();
 rows_both_nan();
@@ -131,4 +177,5 @@ rows_infinity();
 rows_ordinary();
 rows_typed_wrapper();
 rows_clamp();
+rows_f32();
 var r = assert_summary();

@@ -5045,6 +5045,29 @@ strict [0, |y|). `f32_fmod` / `f32_rem_euclid` are the binary32 forms (the inval
 remainder of their bit patterns** (6.7.13's D12): with `a`, `b` f64 7.5 and 2.0, `a % b` is
 `0x001E000000000000`, not 1.5.
 
+**`f64_round` rounds a half to EVEN** — the IEEE default, what x86's `roundsd` (immediate 0) and
+aarch64's `frintn` do, on every target (cx runs the host's): `f64_round(0.5)` is +0, `f64_round(2.5)` is
+2.0, `f64_round(-2.5)` is -2.0. Rust's `round` and C's `round` round a half AWAY from zero: that is
+`lib/math.cyr`'s `f64_round_ties_away` (0.5 → 1, -0.5 → -1, 2.5 → 3; 0.49999999999999994 → 0, where
+`f64_floor(x + 0.5)` gives 1), and `f32_round_ties_away` at binary32 (6.7.21).
+
+**Rust's f64 / f32 surface (6.7.21).** `lib/math.cyr` carries what a Rust port needs, so a port no longer
+keeps a private copy: `f64_is_nan` / `f64_is_finite` / `f64_is_infinite` / `f64_is_normal`, `f64_copysign`,
+`f64_sin_cos` (`var s, c = f64_sin_cos(x);` binds two `f64`s), `f64_total_cmp` (IEEE totalOrder, -1 / 0 / 1:
+-NaN < -inf < -0 < +0 < +inf < +NaN — a deterministic sort key), `f64_fract_trunc` (Rust's `fract`, x −
+trunc(x): `f64_fract_trunc(-2.75)` is -0.75, where `f64_fract` stays floor-based, 0.25), `f64_round_ties_away`,
+`f64_from_u64` (`u as f64` — `f64_from` reads its word as a SIGNED i64, so `f64_from(2^63)` is -2^63),
+`u64_add_sat` (the `+|` operator saturates SIGNED i64), and Rust's saturating `as` from a float,
+`f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat`: a NaN → 0, truncated, clamped to the type's range (`f64_to` is
+the i64 one; `f64_to_i32_sat(1e10)` is 2147483647, `f64_to_u16_sat(-3.5)` is 0). Each has an `f32_` form on
+binary32 bits (`f32_min`, `f32_max` and `f32_clamp` too), and Rust's constants are typed globals, so they are
+float operands: `F64_MAX`, `F64_MIN_POSITIVE`, `F64_EPSILON`, `F64_INFINITY`, `F64_NEG_INFINITY`, `F64_NAN`
+and the `F32_*` twins (`F64_EPSILON * 4.0` is 2^-50; the older `F64_PI`, `F64_E`, … are untyped bit words, as
+before). Every one answers what rustc answers, bit for bit, on every target —
+`tests/gates/stdlib/f64_rust_surface_oracle.sh` re-derives the crossos row's table from rustc and checks 10^6
+random rows against it. The one place Rust leaves the bits open, `min` / `max` of two NaNs, returns the
+second operand.
+
 ## SIMD Vectors
 
 Cyrius exposes fixed-width SIMD vectors as first-class types for math /

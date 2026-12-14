@@ -1,0 +1,493 @@
+# f64_rust_surface.tcyr — Rust's f64 / f32 surface in lib/math.cyr gives Rust's answers, BIT FOR BIT, on every
+# target (CHANGELOG [6.7.21]; issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md, item 2 and the
+# pramana / sharira / bodh / bhava asks).
+#
+# Every port carried a private copy of this surface (impetus, kimiya, pravash, ushma, pramana, rasayan, sharira,
+# jantu, bodh, bhava): the class tests, copysign, sin_cos, total_cmp, the trunc-based fract, round half away from
+# zero, `u64 as f64`, an unsigned saturating add, Rust's saturating `as` casts, typed constants — at f64 and f32.
+#
+# ⭐ EVERY EXPECTED VALUE COMES FROM OUTSIDE THE CODE UNDER TEST:
+#   * the named rows carry the values the filed asks measured against rustc (pramana's fract / u64 rows, bhava's
+#     round rows, sharira's u16 casts, the saturating table) and IEEE 754's own definitions (the class grid,
+#     totalOrder's chain);
+#   * the oracle rows are tests/data/f64_rust_surface_oracle.txt — 1,379 rows rustc's own f64 / f32 methods and `as`
+#     casts computed at run time, which tests/gates/stdlib/f64_rust_surface_oracle.sh re-derives with rustc on every
+#     check run (and checks 10^5-row random streams against). Exact row counts guard the read: an unreadable or
+#     truncated file fails here, it does not pass green with nothing checked.
+# min / max of two NaNs: Rust documents only "a NaN" (rustc 1.100 x86_64 returns the first operand; cyrius returns
+# the second, 6.7.21's rule, pinned in f64_min_max_nan.tcyr) — the table's `n` field takes any NaN.
+#
+# ⚠ CROSS-HOST: integer bit tests, f64_trunc / f64_to / f64_from / f32_to / f32_from and one compare each; a target
+# whose conversions, shifts or compares differed would show here. CWD = repo root (the cross-OS leg ships
+# tests/data); the table is opened at a relative path.
+include "lib/assert.cyr"
+include "lib/io.cyr"
+include "lib/math.cyr"
+
+alloc_init();
+
+var QNAN = 0x7FF8000000000000;
+var NQNAN = 0xFFF8000000000000;
+var SNAN = 0x7FF0000000000001;
+var NSNAN = 0xFFF0000000000001;
+var INF = 0x7FF0000000000000;
+var NINF = 0xFFF0000000000000;
+var NZERO = 0x8000000000000000;
+var DMAX = 0x7FEFFFFFFFFFFFFF;
+var DMINN = 0x0010000000000000;
+var I64MIN = 0x8000000000000000;
+var I64MAX = 0x7FFFFFFFFFFFFFFF;
+var U64MAX = 0xFFFFFFFFFFFFFFFF;
+
+fn _out(s): i64 { syscall(SYS_WRITE, 1, s, strlen(s)); return 0; }
+
+# nan·8 + finite·4 + infinite·2 + normal
+fn cls64(x): i64 { return f64_is_nan(x) * 8 + f64_is_finite(x) * 4 + f64_is_infinite(x) * 2 + f64_is_normal(x); }
+fn cls32(x): i64 { return f32_is_nan(x) * 8 + f32_is_finite(x) * 4 + f32_is_infinite(x) * 2 + f32_is_normal(x); }
+
+fn rows_class(): i64 {
+    test_group("is_nan / is_finite / is_infinite / is_normal: the IEEE class grid");
+    assert_eq(cls64(0), 4, "+0: finite");
+    assert_eq(cls64(NZERO), 4, "-0: finite");
+    assert_eq(cls64(1), 4, "least subnormal: finite, not normal");
+    assert_eq(cls64(0x800FFFFFFFFFFFFF), 4, "-largest subnormal: finite, not normal");
+    assert_eq(cls64(DMINN), 5, "2^-1022: normal");
+    assert_eq(cls64(1.0), 5, "1.0: normal");
+    assert_eq(cls64(-1.0), 5, "-1.0: normal");
+    assert_eq(cls64(DMAX), 5, "DBL_MAX: normal");
+    assert_eq(cls64(INF), 2, "+inf: infinite");
+    assert_eq(cls64(NINF), 2, "-inf: infinite");
+    assert_eq(cls64(QNAN), 8, "qNaN");
+    assert_eq(cls64(NQNAN), 8, "-qNaN");
+    assert_eq(cls64(SNAN), 8, "sNaN (mantissa 1)");
+    assert_eq(cls64(NSNAN), 8, "-sNaN");
+    assert_eq(cls32(0), 4, "f32 +0");
+    assert_eq(cls32(0x80000000), 4, "f32 -0");
+    assert_eq(cls32(1), 4, "f32 least subnormal");
+    assert_eq(cls32(0x007FFFFF), 4, "f32 largest subnormal");
+    assert_eq(cls32(0x00800000), 5, "f32 2^-126: normal");
+    assert_eq(cls32(0xBF800000), 5, "f32 -1.0");
+    assert_eq(cls32(0x7F7FFFFF), 5, "f32 FLT_MAX");
+    assert_eq(cls32(0x7F800000), 2, "f32 +inf");
+    assert_eq(cls32(0xFF800000), 2, "f32 -inf");
+    assert_eq(cls32(0x7FC00000), 8, "f32 qNaN");
+    assert_eq(cls32(0x7F800001), 8, "f32 sNaN");
+    assert_eq(cls32(0xFFC00000), 8, "f32 -qNaN");
+    assert_eq(cls32(0xFFFFFFFF00000000), 4, "f32: the high half is ignored (+0)");
+    assert_eq(cls32(0x123456787FC00000), 8, "f32: the high half is ignored (NaN)");
+    return 0;
+}
+
+fn rows_copysign(): i64 {
+    test_group("copysign: |x| with y's sign bit");
+    assert_eq(f64_copysign(1.5, NZERO), -1.5, "copysign(1.5, -0) = -1.5");
+    assert_eq(f64_copysign(-2.0, 0), 2.0, "copysign(-2, +0) = 2");
+    assert_eq(f64_copysign(QNAN, -1.0), NQNAN, "copysign(NaN, -1) = -NaN");
+    assert_eq(f64_copysign(INF, NQNAN), NINF, "copysign(inf, -NaN) = -inf (a NaN's sign bit)");
+    assert_eq(f64_copysign(NZERO, 1.0), 0, "copysign(-0, 1) = +0");
+    assert_eq(f32_copysign(0x3FC00000, 0x80000000), 0xBFC00000, "f32 copysign(1.5, -0) = -1.5");
+    assert_eq(f32_copysign(0xFFC00000, 0x3F800000), 0x7FC00000, "f32 copysign(-NaN, 1) = NaN");
+    assert_eq(f32_copysign(0xFFFFFFFF3FC00000, 0xBF800000), 0xBFC00000, "f32 copysign: 32 bits back");
+    return 0;
+}
+
+# The totalOrder chain, strictly increasing: -qNaN < -sNaN < -inf < -DBL_MAX < -1 < -2^-1022 < -2^-1074 < -0
+# < +0 < 2^-1074 < 2^-1022 < 1 < DBL_MAX < +inf < sNaN < qNaN. Every ordered pair, both ways, and each with itself.
+var _CH64: i64[16] = { 0xFFF8000000000000, 0xFFF0000000000001, 0xFFF0000000000000, 0xFFEFFFFFFFFFFFFF,
+    0xBFF0000000000000, 0x8010000000000000, 0x8000000000000001, 0x8000000000000000, 0, 1,
+    0x0010000000000000, 0x3FF0000000000000, 0x7FEFFFFFFFFFFFFF, 0x7FF0000000000000, 0x7FF0000000000001,
+    0x7FF8000000000000 };
+var _CH32: i64[16] = { 0xFFC00000, 0xFF800001, 0xFF800000, 0xFF7FFFFF, 0xBF800000, 0x80800000, 0x80000001,
+    0x80000000, 0, 1, 0x00800000, 0x3F800000, 0x7F7FFFFF, 0x7F800000, 0x7F800001, 0x7FC00000 };
+
+fn _want_cmp(i, j): i64 {
+    if (i < j) { return 0 - 1; }
+    if (i > j) { return 1; }
+    return 0;
+}
+
+fn rows_total_cmp(): i64 {
+    test_group("total_cmp: -NaN < -inf < -1 < -0 < +0 < 1 < +inf < +NaN, all 256 pairs at each precision");
+    var bad64 = 0;
+    var bad32 = 0;
+    var i = 0;
+    while (i < 16) {
+        var j = 0;
+        while (j < 16) {
+            if (f64_total_cmp(_CH64[i], _CH64[j]) != _want_cmp(i, j)) { bad64 = bad64 + 1; }
+            if (f32_total_cmp(_CH32[i], _CH32[j]) != _want_cmp(i, j)) { bad32 = bad32 + 1; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    assert_eq(bad64, 0, "f64 total_cmp pairs out of order");
+    assert_eq(bad32, 0, "f32 total_cmp pairs out of order");
+    assert_eq(f64_total_cmp(NZERO, 0), 0 - 1, "-0 < +0");
+    assert_eq(f64_total_cmp(QNAN, INF), 1, "+NaN > +inf");
+    assert_eq(f64_total_cmp(NQNAN, NINF), 0 - 1, "-NaN < -inf");
+    assert_eq(f64_total_cmp(QNAN, QNAN), 0, "a NaN equals itself");
+    assert_eq(f32_total_cmp(0xFFFFFFFF80000000, 0x0000000000000000), 0 - 1, "f32: high half ignored (-0 < +0)");
+    return 0;
+}
+
+fn rows_saturating(): i64 {
+    test_group("Rust's saturating `as`: NaN → 0, truncated, clamped at each type's bounds");
+    assert_eq(f64_to_i32_sat(QNAN), 0, "NaN as i32 = 0");
+    assert_eq(f64_to_u64_sat(NQNAN), 0, "-NaN as u64 = 0");
+    assert_eq(f64_to_i8_sat(SNAN), 0, "sNaN as i8 = 0");
+    assert_eq(f64_to_i64_sat(QNAN), 0, "NaN as i64 = 0");
+    assert_eq(f64_to_i8_sat(INF), 127, "+inf as i8 = 127");
+    assert_eq(f64_to_i8_sat(NINF), 0 - 128, "-inf as i8 = -128");
+    assert_eq(f64_to_u8_sat(NINF), 0, "-inf as u8 = 0");
+    assert_eq(f64_to_u32_sat(INF), 4294967295, "+inf as u32");
+    assert_eq(f64_to_u64_sat(INF), U64MAX, "+inf as u64 = u64::MAX");
+    assert_eq(f64_to_i64_sat(NINF), I64MIN, "-inf as i64 = i64::MIN");
+    assert_eq(f64_to_i32_sat(-3.7), 0 - 3, "-3.7 as i32 = -3");
+    assert_eq(f64_to_u32_sat(-3.7), 0, "-3.7 as u32 = 0 (f64_to gives -3)");
+    assert_eq(f64_to_u64_sat(-3.7), 0, "-3.7 as usize = 0");
+    assert_eq(f64_to_i8_sat(-3.7), 0 - 3, "-3.7 as i8 = -3");
+    assert_eq(f64_to_i32_sat(0x4202A05F20000000), 2147483647, "1e10 as i32 = i32::MAX (f64_to gives 1e10)");
+    assert_eq(f64_to_u32_sat(0x4202A05F20000000), 4294967295, "1e10 as u32 = u32::MAX");
+    assert_eq(f64_to_i64_sat(0x4202A05F20000000), 10000000000, "1e10 as i64");
+    assert_eq(f64_to_u16_sat(70000.0), 65535, "70000 as u16 = 65535 (sharira)");
+    assert_eq(f64_to_u16_sat(-3.5), 0, "-3.5 as u16 = 0 (sharira)");
+    assert_eq(f64_to_i8_sat(0x405FFFFFFFFFFFFF), 127, "128 - 1 ulp as i8 = 127");
+    assert_eq(f64_to_i8_sat(128.0), 127, "128 as i8 = 127");
+    assert_eq(f64_to_i8_sat(0xC060000000000001), 0 - 128, "-128 - 1 ulp as i8 = -128");
+    assert_eq(f64_to_i8_sat(-129.0), 0 - 128, "-129 as i8 = -128");
+    assert_eq(f64_to_i8_sat(0xC0601FFFFFFFFFFF), 0 - 128, "-129 + 1 ulp as i8 = -128 (truncated)");
+    assert_eq(f64_to_i16_sat(32767.9), 32767, "32767.9 as i16");
+    assert_eq(f64_to_i16_sat(-32768.5), 0 - 32768, "-32768.5 as i16");
+    assert_eq(f64_to_i32_sat(0x41DFFFFFFFC00001), 2147483647, "2^31 - 1 + 1 ulp as i32");
+    assert_eq(f64_to_i32_sat(2147483648.0), 2147483647, "2^31 as i32");
+    assert_eq(f64_to_i32_sat(0xC1E0000000000001), 0 - 2147483648, "-2^31 - 1 ulp as i32");
+    assert_eq(f64_to_u32_sat(0x41EFFFFFFFFFFFFF), 4294967295, "2^32 - 1 ulp as u32");
+    assert_eq(f64_to_u32_sat(4294967296.0), 4294967295, "2^32 as u32");
+    assert_eq(f64_to_u8_sat(255.5), 255, "255.5 as u8");
+    assert_eq(f64_to_u8_sat(256.0), 255, "256 as u8");
+    assert_eq(f64_to_u8_sat(-0.5), 0, "-0.5 as u8");
+    assert_eq(f64_to_u8_sat(NZERO), 0, "-0 as u8");
+    assert_eq(f64_to_u64_sat(0x43E0000000000000), I64MIN, "2^63 as u64 = 0x8000000000000000");
+    assert_eq(f64_to_u64_sat(0x43EFFFFFFFFFFFFF), 0xFFFFFFFFFFFFF800, "2^64 - 1 ulp as u64");
+    assert_eq(f64_to_u64_sat(0x43F0000000000000), U64MAX, "2^64 as u64 = u64::MAX");
+    assert_eq(f64_to_u64_sat(0x43DFFFFFFFFFFFFF), 0x7FFFFFFFFFFFFC00, "2^63 - 1 ulp as u64");
+    assert_eq(f64_to_i64_sat(0x43E0000000000000), I64MAX, "2^63 as i64 = i64::MAX");
+    assert_eq(f64_to_i64_sat(0xC3E0000000000001), I64MIN, "-2^63 - 1 ulp as i64 = i64::MIN");
+    assert_eq(f32_to_i8_sat(0x40400000), 3, "f32 3.0 as i8 (bhava: round(2.5f) as i8)");
+    assert_eq(f32_to_u16_sat(0x4788B800), 65535, "f32 70000 as u16 = 65535 (sharira)");
+    assert_eq(f32_to_u16_sat(0xC0600000), 0, "f32 -3.5 as u16 = 0 (sharira)");
+    assert_eq(f32_to_i32_sat(0x7FC00000), 0, "f32 NaN as i32 = 0");
+    assert_eq(f32_to_i32_sat(0x4F000000), 2147483647, "f32 2^31 as i32");
+    assert_eq(f32_to_u64_sat(0x5F000000), I64MIN, "f32 2^63 as u64");
+    assert_eq(f32_to_u64_sat(0x5F800000), U64MAX, "f32 2^64 as u64");
+    assert_eq(f32_to_i64_sat(0xDF000000), I64MIN, "f32 -2^63 as i64");
+    assert_eq(f32_to_u8_sat(0xFF800000), 0, "f32 -inf as u8");
+    assert_eq(f32_to_i16_sat(0x7F800000), 32767, "f32 +inf as i16");
+    assert_eq(f32_to_u32_sat(0xFFFFFFFF4F800000), 4294967295, "f32 2^32 as u32 (high half ignored)");
+    return 0;
+}
+
+fn rows_round(): i64 {
+    test_group("round half away from zero (bhava's rows); f64_round still ties to even");
+    assert_eq(f64_round_ties_away(0.5), 1.0, "round(0.5) = 1 (f64_round gives 0)");
+    assert_eq(f64_round_ties_away(-0.5), -1.0, "round(-0.5) = -1");
+    assert_eq(f64_round_ties_away(2.5), 3.0, "round(2.5) = 3");
+    assert_eq(f64_round_ties_away(-2.5), -3.0, "round(-2.5) = -3");
+    assert_eq(f64_round_ties_away(0x3FDFFFFFFFFFFFFF), 0, "round(0.49999999999999994) = 0 (floor(x + 0.5) gives 1)");
+    assert_eq(f64_round_ties_away(0x4330000000000001), 0x4330000000000001, "round(2^52 + 1) = 2^52 + 1");
+    assert_eq(f64_round_ties_away(-0.4), NZERO, "round(-0.4) = -0");
+    assert_eq(f64_round_ties_away(1.5), 2.0, "round(1.5) = 2");
+    assert_eq(f64_round_ties_away(0x3FE0000000000001), 1.0, "round(0.5 + 1 ulp) = 1");
+    assert_eq(f64_round_ties_away(NINF), NINF, "round(-inf) = -inf");
+    assert_eq(f64_round_ties_away(SNAN), 0x7FF8000000000001, "round(sNaN) = the NaN quieted");
+    assert_eq(f32_round_ties_away(0x40200000), 0x40400000, "f32 round(2.5) = 3 (0x40400000; ganita_f32_round gives 2)");
+    assert_eq(f32_round_ties_away(0xBF000000), 0xBF800000, "f32 round(-0.5) = -1");
+    assert_eq(f32_round_ties_away(0x3EFFFFFF), 0, "f32 round(0.49999997) = 0");
+    assert_eq(f32_round_ties_away(0x4B000001), 0x4B000001, "f32 round(2^23 + 1) kept");
+    assert_eq(f32_round_ties_away(0x7F800001), 0x7FC00001, "f32 round(sNaN) quieted");
+    assert_eq(f64_round(2.5), 2.0, "f64_round(2.5) = 2: ties to EVEN, unchanged");
+    assert_eq(f64_round(0.5), 0, "f64_round(0.5) = +0, unchanged");
+    return 0;
+}
+
+fn rows_pramana(): i64 {
+    test_group("pramana's repro (2026-11-15) through the new forms; the trunc fract");
+    assert_eq(f64_fract_trunc(-2.75), 0xBFE8000000000000, "f64_fract_trunc(-2.75) = -0.75 (Rust's fract)");
+    assert_eq(f64_from_u64(0x8000000000000000), 0x43E0000000000000, "f64_from_u64(2^63) = 9223372036854775808.0");
+    assert_eq(f64_from_u64(0xFFFFFFFFFFFFFFFF), 0x43F0000000000000, "f64_from_u64(u64::MAX) = 18446744073709551616.0");
+    assert_eq(f64_from_u64(0x8000000000000801), 0x43E0000000000001, "f64_from_u64(2^63 + 2^11 + 1) = 2^63 + 2^11");
+    assert_eq(f64_from_u64(0x8000000000000400), 0x43E0000000000000, "f64_from_u64(2^63 + 2^10): a tie, to even");
+    assert_eq(f64_from_u64(0x8000000000000C00), 0x43E0000000000002, "f64_from_u64(2^63 + 3·2^10): a tie, to even (up)");
+    assert_eq(f64_from_u64(12345), 12345.0, "f64_from_u64(12345)");
+    assert_eq(f64_fract(-2.75), 0x3FD0000000000000, "f64_fract(-2.75) = 0.25: floor-based, unchanged");
+    assert_eq(f64_fract_trunc(3.75), 0.75, "fract(3.75) = 0.75");
+    assert_eq(f64_fract_trunc(NZERO), 0, "fract(-0) = +0");
+    assert_eq(f64_fract_trunc(-3.0), 0, "fract(-3) = +0");
+    assert_eq(f64_fract_trunc(0x4330000000000001), 0, "fract(2^52 + 1) = +0");
+    assert_eq(f64_fract_trunc(INF), 0xFFF8000000000000, "fract(inf) = NaN 0xFFF8...");
+    assert_eq(f64_fract_trunc(NSNAN), 0xFFF8000000000001, "fract(-sNaN) = it quieted");
+    assert_eq(f64_fract_trunc(0x81A56E1FC2F8F359), 0x81A56E1FC2F8F359, "fract(-1e-300) = -1e-300");
+    assert_eq(f32_fract_trunc(0xC0300000), 0xBF400000, "f32 fract(-2.75) = -0.75");
+    assert_eq(f32_fract_trunc(0x7F800000), 0xFFC00000, "f32 fract(inf) = NaN 0xFFC00000");
+    assert_eq(f32_fract_trunc(0xCB000001), 0, "f32 fract(-(2^23 + 1)) = +0");
+    return 0;
+}
+
+fn rows_u64_add_sat(): i64 {
+    test_group("u64_add_sat: u64::MAX on a carry out of bit 63 (usize::saturating_add)");
+    assert_eq(u64_add_sat(5, 7), 12, "5 + 7");
+    assert_eq(u64_add_sat(U64MAX, 1), U64MAX, "MAX + 1 = MAX");
+    assert_eq(u64_add_sat(U64MAX, 0), U64MAX, "MAX + 0");
+    assert_eq(u64_add_sat(0x8000000000000000, 0x8000000000000000), U64MAX, "2^63 + 2^63 = MAX");
+    assert_eq(u64_add_sat(0x7FFFFFFFFFFFFFFF, 0x8000000000000000), U64MAX, "2^63 - 1 + 2^63 = MAX exactly");
+    assert_eq(u64_add_sat(0x8000000000000001, 0x7FFFFFFFFFFFFFFF), U64MAX, "2^63 + 1 + 2^63 - 1: a carry");
+    assert_eq(u64_add_sat(0x7FFFFFFFFFFFFFFF, 1), 0x8000000000000000, "i64::MAX + 1 = 2^63 (+| saturates there)");
+    assert_eq(u64_add_sat(0, 0), 0, "0 + 0");
+    return 0;
+}
+
+# (x, sin x, cos x): rustc 1.100's f64::sin_cos (glibc) on x86_64, which the fdlibm polyfills match bit for bit here
+var _SC: i64[24] = {
+    0, 0, 0x3FF0000000000000,
+    0x8000000000000000, 0x8000000000000000, 0x3FF0000000000000,
+    0x3FE0000000000000, 0x3FDEAEE8744B05F0, 0x3FEC1528065B7D50,
+    0x400921FB54442D18, 0x3CA1A62633145C07, 0xBFF0000000000000,
+    0x43E158E460913D00, 0xBFEDAA805F702A5C, 0xBFD7FE7240949636,
+    0xC008000000000000, 0xBFC210386DB6D55B, 0xBFEFAE04BE85E5D2,
+    0x01A56E1FC2F8F359, 0x01A56E1FC2F8F359, 0x3FF0000000000000,
+    0x7FEFFFFFFFFFFFFF, 0x3F7452FC98B34E97, 0xBFEFFFE62ECFAB75 };
+
+fn rows_sin_cos(): i64 {
+    test_group("f64_sin_cos = rustc's sin_cos and the f64_sin / f64_cos polyfills, bit for bit; the bindings are f64");
+    var bad = 0;
+    var same = 0;
+    var k = 0;
+    while (k < 8) {
+        var x = _SC[k * 3];
+        var s, c = f64_sin_cos(x);
+        if (load64(&s) != _SC[k * 3 + 1]) { bad = bad + 1; }
+        if (load64(&c) != _SC[k * 3 + 2]) { bad = bad + 1; }
+        if (load64(&s) != _f64_sin_polyfill(x)) { same = same + 1; }
+        if (load64(&c) != _f64_cos_polyfill(x)) { same = same + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "f64_sin_cos values differing from rustc's (8 x 2)");
+    assert_eq(same, 0, "f64_sin_cos values differing from the builtins' polyfills");
+    var sp, cp = f64_sin_cos(0.5);
+    var one: f64 = sp * sp + cp * cp;
+    var err: f64 = one - 1.0;
+    assert_eq(f64_lt(f64_abs(err), 0x3CC0000000000000), 1, "sin² + cos² = 1 within 2^-51: the bindings are f64");
+    var si, ci = f64_sin_cos(INF);
+    assert_eq(f64_is_nan(si) + f64_is_nan(ci), 2, "sin_cos(inf) = (NaN, NaN)");
+    return 0;
+}
+
+fn rows_constants(): i64 {
+    test_group("the typed constants: their bits, and float arithmetic on them");
+    assert_eq(load64(&F64_MAX), 0x7FEFFFFFFFFFFFFF, "F64_MAX");
+    assert_eq(load64(&F64_MIN_POSITIVE), 0x0010000000000000, "F64_MIN_POSITIVE");
+    assert_eq(load64(&F64_EPSILON), 0x3CB0000000000000, "F64_EPSILON");
+    assert_eq(load64(&F64_INFINITY), INF, "F64_INFINITY");
+    assert_eq(load64(&F64_NEG_INFINITY), NINF, "F64_NEG_INFINITY");
+    assert_eq(load64(&F64_NAN), QNAN, "F64_NAN");
+    assert_eq(load64(&F32_MAX), 0x7F7FFFFF, "F32_MAX");
+    assert_eq(load64(&F32_MIN_POSITIVE), 0x00800000, "F32_MIN_POSITIVE");
+    assert_eq(load64(&F32_EPSILON), 0x34000000, "F32_EPSILON");
+    assert_eq(load64(&F32_INFINITY), 0x7F800000, "F32_INFINITY");
+    assert_eq(load64(&F32_NEG_INFINITY), 0xFF800000, "F32_NEG_INFINITY");
+    assert_eq(load64(&F32_NAN), 0x7FC00000, "F32_NAN");
+    var e4: f64 = F64_EPSILON * 4.0;
+    assert_eq(load64(&e4), 0x3CD0000000000000, "F64_EPSILON * 4.0 = 2^-50 (float arithmetic)");
+    var up: f64 = 1.0 + F64_EPSILON;
+    assert_eq(load64(&up), 0x3FF0000000000001, "1.0 + F64_EPSILON = 1 + 1 ulp");
+    var ov: f64 = F64_MAX * 2.0;
+    assert_eq(load64(&ov), INF, "F64_MAX * 2.0 = +inf");
+    var hm: f64 = F64_MIN_POSITIVE / 2.0;
+    assert_eq(load64(&hm), 0x0008000000000000, "F64_MIN_POSITIVE / 2 = a subnormal");
+    var ng: f64 = -F64_MAX;
+    assert_eq(load64(&ng), 0xFFEFFFFFFFFFFFFF, "-F64_MAX");
+    assert_eq(F64_NAN == F64_NAN, 0, "F64_NAN == F64_NAN is false (an IEEE compare)");
+    assert_eq(F64_NEG_INFINITY < 0.0, 1, "F64_NEG_INFINITY < 0.0");
+    var nn: f64 = F64_INFINITY - F64_INFINITY;
+    assert_eq(f64_is_nan(nn), 1, "F64_INFINITY - F64_INFINITY is a NaN");
+    var o32: f32 = 1.0;
+    var s32: f32 = o32 + F32_EPSILON;
+    assert_eq(load64(&s32), 0x3F800001, "f32 1.0 + F32_EPSILON = 1 + 1 ulp");
+    var big: f32 = F32_MAX * f32_from(2.0);
+    assert_eq(load64(&big), 0x7F800000, "F32_MAX * 2 = +inf (f32)");
+    var sub: f32 = F32_MIN_POSITIVE * f32_from(0.5);
+    assert_eq(load64(&sub), 0x00400000, "F32_MIN_POSITIVE / 2 = an f32 subnormal");
+    assert_eq(F32_NAN == F32_NAN, 0, "F32_NAN == F32_NAN is false");
+    assert_eq(F32_INFINITY > F32_MAX, 1, "F32_INFINITY > F32_MAX");
+    return 0;
+}
+
+# ---- the oracle table ----
+
+var _tv: i64[16];
+var _tg: i64[16];
+var _tn = 0;           # a bit per field: the field was `n` (any NaN)
+var _tpos = 0;
+var _ttag = 0;
+
+# One row's fields after its tag into _tv (an `n` field sets its bit in _tn); returns their count.
+fn _row_fields(buf, len): i64 {
+    var n = 0;
+    _tn = 0;
+    var pos = _tpos;
+    while (pos < len && load8(buf + pos) != 10) {
+        var c = load8(buf + pos);
+        if (c == 32) { pos = pos + 1; continue; }
+        if (n >= 16) { pos = pos + 1; continue; }
+        if (c == 110) {
+            _tn = _tn | (1 << n);
+            _tv[n] = 0;
+            n = n + 1;
+            pos = pos + 1;
+            continue;
+        }
+        var v = 0;
+        while (pos < len) {
+            c = load8(buf + pos);
+            var d = 0 - 1;
+            if (c >= 48 && c <= 57) { d = c - 48; }
+            if (c >= 97 && c <= 102) { d = c - 87; }
+            if (d < 0) { break; }
+            v = (v << 4) | d;
+            pos = pos + 1;
+        }
+        _tv[n] = v;
+        n = n + 1;
+    }
+    _tpos = pos;
+    return n;
+}
+
+# Our answers for the row's inputs into _tg; returns the field count the row must have.
+fn _row_ours(tag): i64 {
+    var x = _tv[0];
+    if (tag == 68 || tag == 70) {
+        _tg[0] = x;
+        if (tag == 68) {
+            _tg[1] = f64_is_nan(x); _tg[2] = f64_is_finite(x);
+            _tg[3] = f64_is_infinite(x); _tg[4] = f64_is_normal(x);
+            _tg[5] = f64_fract_trunc(x); _tg[6] = f64_round_ties_away(x);
+            _tg[7] = f64_to_i8_sat(x); _tg[8] = f64_to_i16_sat(x);
+            _tg[9] = f64_to_i32_sat(x); _tg[10] = f64_to_i64_sat(x);
+            _tg[11] = f64_to_u8_sat(x); _tg[12] = f64_to_u16_sat(x);
+            _tg[13] = f64_to_u32_sat(x); _tg[14] = f64_to_u64_sat(x);
+        } else {
+            _tg[1] = f32_is_nan(x); _tg[2] = f32_is_finite(x);
+            _tg[3] = f32_is_infinite(x); _tg[4] = f32_is_normal(x);
+            _tg[5] = f32_fract_trunc(x); _tg[6] = f32_round_ties_away(x);
+            _tg[7] = f32_to_i8_sat(x); _tg[8] = f32_to_i16_sat(x);
+            _tg[9] = f32_to_i32_sat(x); _tg[10] = f32_to_i64_sat(x);
+            _tg[11] = f32_to_u8_sat(x); _tg[12] = f32_to_u16_sat(x);
+            _tg[13] = f32_to_u32_sat(x); _tg[14] = f32_to_u64_sat(x);
+        }
+        return 15;
+    }
+    var y = _tv[1];
+    _tg[0] = x;
+    _tg[1] = y;
+    if (tag == 69) {
+        _tg[2] = f64_min(x, y); _tg[3] = f64_max(x, y); _tg[4] = f64_copysign(x, y); _tg[5] = f64_total_cmp(x, y);
+        return 6;
+    }
+    if (tag == 72) {
+        _tg[2] = f32_min(x, y); _tg[3] = f32_max(x, y); _tg[4] = f32_copysign(x, y); _tg[5] = f32_total_cmp(x, y);
+        return 6;
+    }
+    if (tag == 71) { _tg[2] = _tv[2]; _tg[3] = f64_clamp(x, y, _tv[2]); return 4; }
+    if (tag == 75) { _tg[2] = _tv[2]; _tg[3] = f32_clamp(x, y, _tv[2]); return 4; }
+    if (tag == 85) { _tg[1] = f64_from_u64(x); return 2; }
+    if (tag == 83) { _tg[2] = u64_add_sat(x, y); return 3; }
+    return 0 - 1;
+}
+
+# Field k matches: equal, or the table's `n` and ours a NaN of the row's precision.
+fn _field_ok(tag, k): i64 {
+    if (((_tn >> k) & 1) == 0) { return _tg[k] == _tv[k]; }
+    var v = _tg[k];
+    if (tag == 72) { if (v < 0 || v > 0xFFFFFFFF) { return 0; } return f32_is_nan(v); }
+    return f64_is_nan(v);
+}
+
+fn rows_oracle(): i64 {
+    test_group("tests/data/f64_rust_surface_oracle.txt: rustc's answers, every row");
+    var cap = 1 << 18;
+    var buf = alloc(cap);
+    var len = file_read_all("tests/data/f64_rust_surface_oracle.txt", buf, cap);
+    assert_gt(len, 0, "the oracle table reads");
+    if (len <= 0) { return 0; }
+    assert_lt(len, cap, "the table fits the read buffer");
+    var counts: i64[8];
+    var k = 0;
+    while (k < 8) { counts[k] = 0; k = k + 1; }
+    var bad = 0;
+    _tpos = 0;
+    while (_tpos < len) {
+        var tag = load8(buf + _tpos);
+        var slot = 0 - 1;
+        if (tag == 68) { slot = 0; }
+        if (tag == 69) { slot = 1; }
+        if (tag == 71) { slot = 2; }
+        if (tag == 70) { slot = 3; }
+        if (tag == 72) { slot = 4; }
+        if (tag == 75) { slot = 5; }
+        if (tag == 85) { slot = 6; }
+        if (tag == 83) { slot = 7; }
+        if (slot >= 0) {
+            _tpos = _tpos + 2;
+            var n = _row_fields(buf, len);
+            var want = _row_ours(tag);
+            var ok = 1;
+            if (n != want) { ok = 0; }
+            var f = 0;
+            while (ok == 1 && f < want) {
+                if (_field_ok(tag, f) == 0) { ok = 0; }
+                f = f + 1;
+            }
+            if (ok == 0) {
+                if (bad < 6) {
+                    _out("  WRONG row ");
+                    store64(&_ttag, tag);
+                    syscall(SYS_WRITE, 1, &_ttag, 1);
+                    var q = 0;
+                    while (q < n) {
+                        _out(" "); fmt_hex0x(_tv[q]);
+                        if (q < want) { if (_field_ok(tag, q) == 0) { _out("<ours "); fmt_hex0x(_tg[q]); _out(">"); } }
+                        q = q + 1;
+                    }
+                    _out("\n");
+                }
+                bad = bad + 1;
+            }
+            counts[slot] = counts[slot] + 1;
+        }
+        while (_tpos < len && load8(buf + _tpos) != 10) { _tpos = _tpos + 1; }
+        _tpos = _tpos + 1;
+    }
+    assert_eq(bad, 0, "oracle rows wrong");
+    assert_eq(counts[0], 170, "D rows (f64 unary) read");
+    assert_eq(counts[1], 400, "E rows (f64 min / max / copysign / total_cmp, 20 x 20) read");
+    assert_eq(counts[2], 100, "G rows (f64 clamp) read");
+    assert_eq(counts[3], 120, "F rows (f32 unary) read");
+    assert_eq(counts[4], 400, "H rows (f32 binary, 20 x 20) read");
+    assert_eq(counts[5], 100, "K rows (f32 clamp) read");
+    assert_eq(counts[6], 25, "U rows (u64 as f64) read");
+    assert_eq(counts[7], 64, "S rows (u64 saturating_add, 8 x 8) read");
+    return 0;
+}
+
+rows_class();
+rows_copysign();
+rows_total_cmp();
+rows_saturating();
+rows_round();
+rows_pramana();
+rows_u64_add_sat();
+rows_sin_cos();
+rows_constants();
+rows_oracle();
+var r = assert_summary();

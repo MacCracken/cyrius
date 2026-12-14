@@ -1760,6 +1760,10 @@ _chk_gate "$ROOT/tests/gates/codegen/f64_exp_infinite_argument.sh"
 # glibc's fmod / fmodf and Rust's rem_euclid bit for bit: 10^6 + 250,000 pairs through a C oracle, the
 # checked-in special grid and the crossos row's pinned hashes re-derived from glibc (SKIP without cc).
 _chk_gate "$ROOT/tests/gates/stdlib/f64_fmod_glibc_oracle.sh"
+# 6.7.21 — lib/math.cyr's Rust f64 / f32 surface (the class tests, fract / round, the saturating `as` casts,
+# min / max / copysign / total_cmp / clamp, u64 as f64, u64 saturating add) is rustc's bit for bit: the crossos
+# row's 1,379-row table re-derived from rustc, 10^6 random rows recomputed by it (SKIP without rustc).
+_chk_gate "$ROOT/tests/gates/stdlib/f64_rust_surface_oracle.sh"
 
 # ⛔ v6.6.1 — `clock_now_ns()` on AGNOS read #40 (timer_ticks), which is FROZEN in a foreground
 # `run` program (IF cleared, so the 100 Hz ISR never fires). Anything timing itself measured
