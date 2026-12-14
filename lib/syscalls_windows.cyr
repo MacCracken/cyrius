@@ -482,8 +482,8 @@ fn _win_fd_aliases(fd): i64 {
 # The most ONE Winsock send asks for: 16 MiB (`n`, or 16 MiB when `n` is larger). Every socket
 # send here takes it (lib/net.cyr's _net_os_send, lib/async_win.cyr's relay and WSASend,
 # lib/tls_native_conn.cyr's _tn_os_write); a short count is legal and the looping callers
-# (sock_send_all, the TLS writer) send the rest. async_relay_once bounds its READ by it too: it
-# returns only the bytes written, so a byte read and not sent would be lost.
+# (sock_send_all, the TLS writer, async_relay_once) send the rest. async_relay_once bounds its READ
+# by it too, so one relay is one send on a socket with room.
 # ⛔ WHY. Windows takes a non-blocking or an overlapped send WHOLE: it copies the request into
 # nonpaged pool, charged to the system commit, and answers its full length — or, when the commit
 # cannot cover it, refuses it with WSAENOBUFS (10055), which a caller reads as a hard error, not

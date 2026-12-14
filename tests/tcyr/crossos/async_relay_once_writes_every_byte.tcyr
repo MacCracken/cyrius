@@ -1,0 +1,360 @@
+# async_relay_once_writes_every_byte.tcyr — 6.7.20: async_relay_once writes every byte it read
+# before it returns, and answers the count it relayed (= the count it read).
+#
+# ⛔ THE DEFECT. Every arm (lib/async.cyr, async_macos.cyr, async_agnos.cyr, async_win.cyr) read
+# once, wrote once and returned the bytes WRITTEN: what a short or would-block write left behind
+# was consumed from the source and gone. A 32 MiB file relayed into a NON-BLOCKING loopback socket
+# (len 64 MiB) answered 2,633,835 on x86_64 Linux with the file's position at 33,554,432. On
+# Windows the read is bounded by one send (16 MiB, which Windows takes whole), so the first calls
+# lost nothing and the third, on a full socket, read 1 MiB more and answered WSAEWOULDBLOCK.
+# 6.7.20's a16: a short write resumes at the remainder, a would-block write waits until the write
+# side is writable (fd_wait_ready) and resumes, and an error after a partial write is the error.
+#
+# THE ROWS (a loopback TCP pair, its sending end non-blocking; each peer is drained by a THREAD
+# that first sleeps, so the write side is full before anything is read — under a16 a relay into
+# a peer that never reads waits for ever, which is the decided contract)
+#   R1  the filed repro's shape: a 32 MiB file into the socket, len 64 MiB, the peer drained
+#       after 300 ms. Every call's count is the file's advance; the first is the whole read (32
+#       MiB; Windows 16 MiB, its one-send bound); then 0 (EOF); the peer received every byte, in
+#       order. (x86_64 Linux before: 2,633,835 written, 33,554,432 read)
+#   R2  a short write: a 1 MiB file into a non-blocking PIPE (64 KiB of room), len 64 MiB, the
+#       read end drained after 200 ms: one call, 1 MiB, every byte through. POSIX only — a named
+#       SKIP on Windows, which has no sys_pipe. (before: 65,536)
+#   R3  would-block on every target: an 8 MiB file, len 1 MiB a call, the peer drained after
+#       300 ms — Windows takes two whole sends and the third would block (before: -10035 on the
+#       third call, its 1 MiB lost); elsewhere the third call's write is short, then would-block
+#   R4  an error after a partial write: a 64 MiB file, the peer reads 64 KiB after 200 ms and
+#       closes with the rest unread (a reset). The relay answers a negative errno — the caller
+#       learns the errno only — and the file advanced past the counts it was told about (the
+#       failing call consumed its read). (before: a count, then 0 — no error ever reported)
+#   R5  the read side does not wait: a non-blocking socket with nothing waiting answers -EAGAIN
+#       at once (Windows -WSAEWOULDBLOCK)
+# Every row skips BY NAME when its allocation is refused; the file skips on cx and agnos (no host
+# sockets there). CHANGELOG [6.7.20]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/async.cyr"
+include "lib/chrono.cyr"
+include "lib/thread.cyr"
+
+var K64 = 65536;
+var M1 = 1048576;
+var M8 = 8388608;
+var M16 = 16777216;
+var M32 = 33554432;
+var M64 = 67108864;
+
+var EAG = 11;               # what a read with nothing waiting answers: -EAGAIN
+#ifdef CYRIUS_TARGET_MACOS
+EAG = 35;
+#endif
+#ifdef CYRIUS_TARGET_WIN
+EAG = 10035;                # WSAEWOULDBLOCK, as the relay's recv reports it
+#endif
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _rw_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+var _rw_peer = 0 - 1;       # the accepted end of the last pair
+
+# A connected loopback TCP pair, its connecting end non-blocking: that end (the accepted end in
+# _rw_peer), or -1.
+fn _rw_pair(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { sock_close(lfd); return 0 - 1; }
+    var st, sv = sock_listen(lfd, 4);
+    if (is_err_result(st) == 1) { sock_close(lfd); return 0 - 1; }
+    var port = _rw_port(lfd);
+    if (port <= 0) { sock_close(lfd); return 0 - 1; }
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { sock_close(lfd); return 0 - 1; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), port);
+    if (is_err_result(kt) == 1) { sock_close(cfd); sock_close(lfd); return 0 - 1; }
+    var at, afd = sock_accept(lfd);
+    sock_close(lfd);
+    if (is_err_result(at) == 1) { sock_close(cfd); return 0 - 1; }
+    if (sock_set_nonblocking(cfd) < 0) { sock_close(cfd); sock_close(afd); return 0 - 1; }
+    _rw_peer = afd;
+    return cfd;
+}
+
+# ── the drain thread ──
+var _rw_fd = 0 - 1;         # what it reads
+var _rw_sock = 1;           # 1: a socket (recv), 0: a pipe (read)
+var _rw_delay = 0;          # ms it sleeps before the first read
+var _rw_rcv = 0;            # where it stores what it reads, up to _rw_cap bytes
+var _rw_cap = 0;
+var _rw_sink = 0;           # 1 MiB for whatever arrives past _rw_cap
+var _rw_got = 0;            # the bytes it received
+var _rw_quit = 0;           # > 0: close _rw_fd once this many bytes arrived (a reset peer)
+
+fn _rw_drain(arg): i64 {
+    sleep_ms(_rw_delay);
+    while (1 == 1) {
+        var dst = _rw_sink;
+        var want = M1;
+        if (_rw_got < _rw_cap) {
+            dst = _rw_rcv + _rw_got;
+            if (_rw_cap - _rw_got < want) { want = _rw_cap - _rw_got; }
+        }
+        if (_rw_quit > 0) {
+            if (_rw_quit - _rw_got < want) { want = _rw_quit - _rw_got; }
+        }
+        var n = 0 - 1;
+        if (_rw_sock == 1) {
+            var t, v = sock_recv(_rw_fd, dst, want);
+            if (is_err_result(t) == 0) { n = v; }
+        } else {
+            n = sys_read(_rw_fd, dst, want);
+        }
+        if (n <= 0) { return 0; }
+        _rw_got = _rw_got + n;
+        if (_rw_quit > 0) {
+            if (_rw_got >= _rw_quit) { sock_close(_rw_fd); return 0; }
+        }
+    }
+    return 0;
+}
+
+# Start the drain thread on `fd`: the thread, or 0.
+fn _rw_start(fd, sock, delay, rcv, cap, quit): i64 {
+    _rw_fd = fd;
+    _rw_sock = sock;
+    _rw_delay = delay;
+    _rw_rcv = rcv;
+    _rw_cap = cap;
+    _rw_got = 0;
+    _rw_quit = quit;
+    return thread_create(&_rw_drain, 0);
+}
+
+# 1 when the first `n` bytes at `a` and `b` are the same (`n` a multiple of 8).
+fn _rw_same(a, b, n): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load64(a + i) != load64(b + i)) { return 0; }
+        i = i + 8;
+    }
+    return 1;
+}
+
+# ── the relay loop ──
+var _rw_calls = 0;          # the relays made
+var _rw_first = 0;          # the first call's answer
+var _rw_last = 0;           # the answer that ended the loop (0 = EOF, < 0 = an error)
+var _rw_bad = 0;            # calls whose count was not the file's advance
+var _rw_pos = 0;            # the file's position when the loop ended
+
+# Relay `sfd` into `wfd`, `len` a call, until a call answers <= 0: the total of the counts.
+fn _rw_relay_all(rt, sfd, wfd, buf, len): i64 {
+    var total = 0;
+    _rw_calls = 0;
+    _rw_bad = 0;
+    var go = 1;
+    while (go == 1) {
+        var before = sys_lseek(sfd, 0, 1);
+        var w = async_relay_once(rt, sfd, wfd, buf, len);
+        var after = sys_lseek(sfd, 0, 1);
+        if (_rw_calls == 0) { _rw_first = w; }
+        _rw_calls = _rw_calls + 1;
+        if (w <= 0) {
+            _rw_last = w;
+            go = 0;
+        } else {
+            if (w != after - before) {
+                _rw_bad = _rw_bad + 1;
+                sys_write(2, "  relayed ", 10); fmt_int_fd(2, w);
+                sys_write(2, ", the file advanced ", 20); fmt_int_fd(2, after - before);
+                sys_write(2, "\n", 1);
+            }
+            total = total + w;
+        }
+    }
+    _rw_pos = sys_lseek(sfd, 0, 1);
+    return total;
+}
+
+# Relay the file `path` (`flen` bytes, the first `flen` of `pat`) into a fresh pair's sending
+# end, `len` a call, its peer drained after `delay` ms into `rcv`; check every count and the
+# bytes the peer received. `tag` names the setup rows. Returns the first call's answer.
+fn _rw_socket_rows(rt, path, flen, len, delay, pat, rcv, buf, tag): i64 {
+    var sfd = file_open(path, 0, 0);
+    assert(sfd >= 0, tag);
+    if (sfd < 0) { return 0; }
+    var fd = _rw_pair();
+    assert(fd >= 0, tag);
+    if (fd < 0) { file_close(sfd); return 0; }
+    var th = _rw_start(_rw_peer, 1, delay, rcv, flen, 0);
+    assert(th != 0, tag);
+    if (th == 0) { _rw_close(fd); file_close(sfd); return 0; }
+    var total = _rw_relay_all(rt, sfd, fd, buf, len);
+    sock_shutdown(fd, 1);                            # the drainer's EOF
+    thread_join(th);
+    file_close(sfd);
+    _rw_close(fd);
+    assert_eq(_rw_bad, 0, "  every count is the file's advance: nothing read is dropped");
+    assert_eq(_rw_last, 0, "  the loop ends at EOF (0), no error");
+    assert_eq(total, flen, "  the counts total the file");
+    assert_eq(_rw_pos, flen, "  the file was read to its end");
+    assert_eq(_rw_got, flen, "  the peer received the whole file");
+    assert_eq(_rw_same(rcv, pat, flen), 1, "  ... in order");
+    return _rw_first;
+}
+
+fn _rw_close(fd): i64 {
+    sock_close(fd);
+    sock_close(_rw_peer);
+    return 0;
+}
+
+fn _rw_rows(pat, rcv, buf): i64 {
+    _rw_sink = alloc(M1);
+    assert(_rw_sink != 0, "a 1 MiB sink");
+    if (_rw_sink == 0) { return 0; }
+    var rt = async_new();
+    assert(rt != 0, "a runtime");
+    if (rt == 0) { return 0; }
+
+    test_group("R1: the filed repro's shape — a 32 MiB file into a full non-blocking socket");
+    var p1 = test_scratch("_rw_r1");
+    assert_eq(file_write_all(p1, pat, M32), M32, "R1: a 32 MiB file");
+    var f1 = _rw_socket_rows(rt, p1, M32, M64, 300, pat, rcv, buf, "R1: the file, a pair, a drain thread");
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(f1, M16, "R1 Windows: the first relay reads and writes one send, 16 MiB");
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    assert_eq(f1, M32, "R1 the first relay answers the whole read, 32 MiB (was 2,633,835 on x86_64 Linux)");
+    #endif
+    xunlink(p1);
+
+    test_group("R2: a short write — a 1 MiB file into a non-blocking pipe");
+    #ifdef CYRIUS_TARGET_WIN
+    println("  skip: R2 — Windows has no sys_pipe (-38)");
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    _rw_pipe_row(rt, pat, rcv, buf);
+    #endif
+
+    test_group("R3: would-block on every target — an 8 MiB file, 1 MiB a call");
+    var p3 = test_scratch("_rw_r3");
+    assert_eq(file_write_all(p3, pat, M8), M8, "R3: an 8 MiB file");
+    var f3 = _rw_socket_rows(rt, p3, M8, M1, 300, pat, rcv, buf, "R3: the file, a pair, a drain thread");
+    assert_eq(f3, M1, "R3 the first relay answers 1 MiB");
+    assert_eq(_rw_calls, 9, "R3 eight relays and the EOF");
+    xunlink(p3);
+
+    test_group("R4: an error after a partial write is the error");
+    var p4 = test_scratch("_rw_r4");
+    assert_eq(file_write_all(p4, buf, M64), M64, "R4: a 64 MiB file");
+    _rw_reset_row(rt, p4, buf);
+    xunlink(p4);
+
+    test_group("R5: the read side does not wait");
+    var fd5 = _rw_pair();
+    assert(fd5 >= 0, "R5: a loopback pair");
+    if (fd5 >= 0) {
+        var r5 = async_relay_once(rt, fd5, _rw_peer, buf, 64);
+        assert_eq(r5, 0 - EAG, "R5 nothing waiting on a non-blocking source: -EAGAIN at once");
+        _rw_close(fd5);
+    }
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_WIN
+# R2's body: a 1 MiB file into a non-blocking pipe whose read end a thread drains after 200 ms.
+fn _rw_pipe_row(rt, pat, rcv, buf): i64 {
+    var path = test_scratch("_rw_r2");
+    assert_eq(file_write_all(path, pat, M1), M1, "R2: a 1 MiB file");
+    var sfd = file_open(path, 0, 0);
+    assert(sfd >= 0, "R2: the file opens");
+    var fds[16];
+    store64(&fds, 0);
+    store64(&fds + 8, 0);
+    var pr = sys_pipe(&fds);
+    assert_eq(pr, 0, "R2: a pipe");
+    if (sfd < 0 || pr != 0) { xunlink(path); return 0; }
+    var prd = load32(&fds);
+    var pwr = load32(&fds + 4);
+    assert(fd_set_nonblocking(pwr) >= 0, "R2: its write end non-blocking");
+    var th = _rw_start(prd, 0, 200, rcv, M1, 0);
+    assert(th != 0, "R2: a drain thread");
+    if (th != 0) {
+        var w = async_relay_once(rt, sfd, pwr, buf, M64);
+        var pos = sys_lseek(sfd, 0, 1);
+        sys_close(pwr);                              # the drainer's EOF
+        thread_join(th);
+        if (w != M1) { sys_write(2, "  R2 relayed ", 13); fmt_int_fd(2, w); sys_write(2, "\n", 1); }
+        assert_eq(w, M1, "R2 one relay answers the whole read, 1 MiB, through a 64 KiB pipe (was 65,536)");
+        assert_eq(pos, M1, "R2 the file advanced 1 MiB");
+        assert_eq(_rw_got, M1, "R2 the reader received 1 MiB");
+        assert_eq(_rw_same(rcv, pat, M1), 1, "R2 ... in order");
+    } else {
+        sys_close(pwr);
+    }
+    sys_close(prd);
+    file_close(sfd);
+    xunlink(path);
+    return 0;
+}
+#endif
+
+# R4's body: a 64 MiB file into a socket whose peer reads 64 KiB after 200 ms and closes.
+fn _rw_reset_row(rt, path, buf): i64 {
+    var sfd = file_open(path, 0, 0);
+    assert(sfd >= 0, "R4: the file opens");
+    if (sfd < 0) { return 0; }
+    var fd = _rw_pair();
+    assert(fd >= 0, "R4: a loopback pair");
+    if (fd < 0) { file_close(sfd); return 0; }
+    var th = _rw_start(_rw_peer, 1, 200, _rw_sink, M1, K64);
+    assert(th != 0, "R4: a reading-then-closing peer thread");
+    if (th == 0) { _rw_close(fd); file_close(sfd); return 0; }
+    var total = _rw_relay_all(rt, sfd, fd, buf, M64);
+    thread_join(th);                                 # the thread closed the peer
+    sock_close(fd);
+    file_close(sfd);
+    if (_rw_last >= 0) { sys_write(2, "  R4 ended with ", 16); fmt_int_fd(2, _rw_last); sys_write(2, "\n", 1); }
+    assert(_rw_last < 0, "R4 the relay answers the write side's negative errno (was a count, then EOF)");
+    assert_eq(_rw_bad, 0, "R4 every count before it was the file's advance");
+    assert(_rw_pos > total, "R4 the failing call consumed its read: the caller learns the errno only");
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+var pat = alloc(M32);
+var rcv = alloc(M32);
+var buf = alloc(M64);
+if (pat == 0 || rcv == 0 || buf == 0) {
+    println("  skip: alloc(32 + 32 + 64 MiB) refused on this host — R1-R5 not run");
+} else {
+    var k = 0;
+    while (k < M32) {
+        store64(pat + k, (k >> 3) * 0x9E3779B97F4A7C15 + 0x1234567);
+        k = k + 8;
+    }
+    _rw_rows(pat, rcv, buf);
+}
+#endif
+#endif
+#ifdef CYRIUS_TARGET_CX
+println("  skip: cx has no host sockets — R1-R5 not run");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+println("  skip: agnos sockets need its kernel — R1-R5 not run");
+#endif
+
+var r = assert_summary();

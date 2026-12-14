@@ -16,9 +16,10 @@
 #           `_win_send_chunk(..)` as its length on the same line, and each fn that calls WSASend
 #           (0xF02A / 61482) stores `_win_send_chunk(..)` (the WSABUF length) before it, and each
 #           call of the relay's reader `_asw_relay_read(..)` passes `_win_send_chunk(..)` as its
-#           length on the same line: async_relay_once returns only the bytes written, so a read
-#           past one send's bound loses its tail (the 6.7.20 review measured 32 MiB read, 16 MiB
-#           sent). Floors: 3 send sites, 1 WSASend fn, 1 relay read (today's: lib/net.cyr's
+#           length on the same line, so one relay is one send on a socket with room (before 6.7.20's
+#           a16 the relay returned only the bytes written, and a read past one send's bound lost its
+#           tail: the 6.7.20 review measured 32 MiB read, 16 MiB sent; since a16 it writes all it
+#           read). Floors: 3 send sites, 1 WSASend fn, 1 relay read (today's: lib/net.cyr's
 #           _net_os_send, lib/async_win.cyr's relay writer, _async_send_task and async_relay_once,
 #           lib/tls_native_conn.cyr's _tn_os_write).
 #   axis 2  BEHAVIOUR under wine (a private WINEPREFIX; SKIPPED BY NAME without wine — NOT hardware;
@@ -44,7 +45,9 @@
 #   async_relay_once's read back to `len`    axis 1 FAIL (async_win.cyr:async_relay_once); axis 2
 #   (the 6.7.20 review's find)               FAIL (net_send_chunk_bound 36 / 2: W6's file position
 #                                            16 MiB + 4 KiB, W7 "written 16 MiB, file position
-#                                            32 MiB"); cass the same
+#                                            32 MiB"); cass the same. Re-measured after a16 (the
+#                                            relay writes all it read; wine 11.23): 36 / 2 — W6
+#                                            relays 16 MiB + 4 KiB, W7 32 MiB, in one call each
 # Whole-gate SKIP is exit 77 (no build/cycc).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
