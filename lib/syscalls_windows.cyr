@@ -232,7 +232,9 @@ fn sys_read(fd, buf, count): i64 {
 # by the reroute since 6.7.14 (-2 not found, -13 access denied — a plain
 # read-only open of a directory too; -21 for one under write access,
 # O_CREAT or O_TRUNC, as Linux, since 6.7.16's D95 —, -17 exists for
-# O_CREAT|O_EXCL (a directory too), -22, -36 ...;
+# O_CREAT|O_EXCL (a directory too), -22, -36 ..., -40 (-ELOOP) for a
+# symlink loop on the path or a chain past 63 links
+# (ERROR_CANT_RESOLVE_FILENAME; -1 until 6.7.20's a15);
 # -1 for a Win32 code with no POSIX peer and for a path that cannot be
 # widened; until 6.7.14 every failure was -1),
 # -40 (-ELOOP) for O_NOFOLLOW on a symlink or junction (to a file or a

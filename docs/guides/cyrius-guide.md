@@ -6022,8 +6022,8 @@ through 6.7.19 it read as no declaration — `lib sync` then synced the whole sn
 (6.7.20).** `cyrius.cyml` — or, when nothing stands at that name, the legacy `cyrius.toml` — that
 the CLI cannot open or read stops every verb that reads a manifest with `error: cannot read
 cyrius.cyml: <why>` and exit 1: permission denied (on the file, or on the project directory), a
-directory by that name, a symlink to nothing or a symlink loop (on Windows, which has no ELOOP,
-`the read failed (errno 1)`), or a file past 16 MiB. The pin
+directory by that name, a symlink to nothing or a symlink loop (`a symlink loop (errno 40)`, on
+Windows too — Darwin's errno is 62), or a file past 16 MiB. The pin
 redirect reads the manifest before any verb (it is how `[package] cyrius` picks the toolchain), so
 in such a project every verb refuses — `--version` and `help` too — rather than run this CLI's own
 toolchain. Only a name that does not exist at all (ENOENT, no symlink there) is "no manifest". A
@@ -10210,7 +10210,9 @@ A failure answers a **negative errno**, as on Linux (6.7.14): when `CreateFileW`
 table — `ERROR_FILE_NOT_FOUND` / `ERROR_PATH_NOT_FOUND` -2 (so `file_open_r` says `IoNotFound`),
 `ERROR_ACCESS_DENIED` / sharing and lock violations -13, `ERROR_INVALID_HANDLE` -9,
 `ERROR_FILE_EXISTS` -17, `ERROR_INVALID_PARAMETER` / `ERROR_NEGATIVE_SEEK` -22, a closed pipe -32,
-a full disk -28, a name too long -36, a move to another volume -18 (`ERROR_NOT_SAME_DEVICE`, 6.7.17);
+a full disk -28, a name too long -36, a move to another volume -18 (`ERROR_NOT_SAME_DEVICE`, 6.7.17),
+a symlink loop on the path or a chain past 63 links -40 (`ERROR_CANT_RESOLVE_FILENAME`, 6.7.20: an
+open, mkdir, unlink, rmdir or rename through one answered -1; Linux answers -40 past 40 links);
 a code with no POSIX peer is -1. A read that reaches the
 end is 0, and so is a read from a pipe whose writer closed (`ERROR_BROKEN_PIPE`), which is how a
 piped stdin ends. Before 6.7.14 a failed read answered 0 — end of file — a failed write 0 bytes
@@ -10245,6 +10247,7 @@ never fired and `file_close_r` was never `Err`.
 | `file_rename` / `sys_rename` of a directory onto an existing file | -20 (the file kept) | 0, and the file is gone | 0, and the file is gone; -20 since 6.7.17 (the file kept) |
 | `file_rename` / `sys_rename` of a file onto a directory | -21 | -1 | -1; -13 since 6.7.16; -21 since 6.7.17 |
 | `file_rename` / `sys_rename` to another volume (the source kept) | -18 | -1 | -1; -18 since 6.7.17 |
+| `file_open` / `xmkdir` / `xunlink` / `xrmdir` / `file_rename` through a symlink loop (`s -> s`, `s/x`) | -40 (-62 macOS) | -1 | -1; -40 since 6.7.20 |
 | `xflock(fd, LOCK_EX)` of a closed fd, `xflock(-4, LOCK_EX)` | -9 | -1 | -1; -9 since 6.7.17 |
 | `xflock(h + 1, 3)` (a bad op on an fd never opened, beside the open `h`) | -22 (macOS: -9; -22 since 6.7.17) | -1; -22 since 6.7.12 | -22; -9 since 6.7.16; -22 since 6.7.17 |
 | `xflock(fd, 32)`, `xflock(-1, 32)` (`LOCK_MAND`); `xflock(fd, 0x100000002)` | -22 (0 before 6.7.17: ignored, or the low 32 bits locked) | -1; -22 since 6.7.12 | -22 |

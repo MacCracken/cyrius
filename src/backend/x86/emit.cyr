@@ -2360,6 +2360,11 @@ fn _pe_w32_errno_rows_b(S): i64 {
     # (6.7.17's D96; it answered -1). CHANGELOG [6.7.17]
     _pe_w32_e(S, 18);                                   # EXDEV
     _pe_w32_c(S, 17);                                   #   ERROR_NOT_SAME_DEVICE
+    # A symlink loop on the path, or a chain past Windows' 63 reparse points: every path call that
+    # walks it fails ERROR_CANT_RESOLVE_FILENAME, as open(2) fails ELOOP (6.7.20's a15; it answered
+    # -1, measured on cass and wine). CHANGELOG [6.7.20]
+    _pe_w32_e(S, 40);                                   # ELOOP
+    _pe_w32_c(S, 1921);                                 #   ERROR_CANT_RESOLVE_FILENAME
     return 0;
 }
 fn EWRITE_PE(S): i64 {

@@ -303,9 +303,9 @@ fn _cy_mf_unreadable(e): i64 {
     return 1;
 }
 
-# ELOOP: 62 on Darwin, 40 on Linux — cbt/manifest.cyr `_mf_eloop`. Windows has none: CreateFileW
-# refuses a symlink loop ERROR_CANT_RESOLVE_FILENAME (1921), which the PE open answers -1 (no row in
-# its table), so there both name it "the read failed (errno 1)" (measured on cass).
+# ELOOP: 62 on Darwin, 40 on Linux and Windows — cbt/manifest.cyr `_mf_eloop`. CreateFileW refuses a
+# symlink loop ERROR_CANT_RESOLVE_FILENAME (1921), which the PE open maps to -40 since 6.7.20's a15
+# (it was -1, so both named it "the read failed (errno 1)", measured on cass).
 fn _cy_eloop(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     return 62;
