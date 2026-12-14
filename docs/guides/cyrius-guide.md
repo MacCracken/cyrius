@@ -10496,6 +10496,10 @@ reads its home and `TEMP`, and sets the variables it hands the compiler and a te
   `AT_RANDOM` / `AT_SYSINFO_EHDR` pointers included, out of whatever another user put there), and
   `regression_pipe_to_bin_capture` / `regression_exec_in_dir3` with no capture file no longer open
   `/dev/null` for writing before their fork answers -38 (they answer -1, as before).
+- The CLI's POSIX-shell verbs, `cyrius audit --internal` and `cyrius repl`, answer `error: tool not
+  found: /bin/sh`, exit 1, on Windows without looking: they checked for `/bin/sh` — `C:\bin\sh` —
+  and started whatever stood there, so a program another local user put at `C:\bin\sh` ran as you
+  (measured on cass, 6.7.20).
 
 ### Syscall Routing Model
 

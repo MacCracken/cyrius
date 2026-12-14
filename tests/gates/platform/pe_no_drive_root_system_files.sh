@@ -35,6 +35,13 @@
 #      fork answered -38) — makes no CreateFileW of a `/`-rooted path under WINEDEBUG=trace+file. The
 #      control: the probe's own relative file is in the trace (a wine built without traces is a named
 #      SKIP, never a pass); the answers are `4 -1 -1 -1 -1 -1 -1 -1`.
+#   R8 (wine) the CLI's sweep: cbt/build.cyr `run_script` ran `run_tool("/bin/sh", …)` — file_exists +
+#      CreateProcessW of the drive-relative C:\bin\sh — for `cyrius audit --internal` and `cyrius repl`.
+#      Measured on cass: a planted C:\bin\sh (a PE with no extension) RAN as the victim (exit 7, its
+#      output). The PE CLI, from a directory holding scripts/cyrius, scripts/check.sh and
+#      scripts/cyrius-repl.sh, answers both verbs exactly `error: tool not found: /bin/sh`, exit 1 — a
+#      clean Windows host's answer — and starts nothing (under wine the base printed `failed to spawn
+#      tool: /bin/sh` after wine had started the Linux /bin/sh, which ran the script).
 #
 # MUTATION LEDGER (2026-12-13, wine 11.23; each measured, the tree restored after):
 #   MU1 the base lib (79fa71edc's lib/pwd.cyr, grp.cyr, shadow.cyr) -> RED R1 (all three strings in the
@@ -47,6 +54,8 @@
 #       build), R6 (`368 -3`).
 #   MU6 lib/regression.cyr's base (the two parent-side /dev/null opens) -> RED R7 (2 x CreateFileW
 #       L"/dev/null"); MU1 and MU5 are RED in R7 too (L"/etc/passwd" … L"/proc/self/auxv").
+#   MU7 cbt/build.cyr's base run_script -> RED R8 (both verbs: `error: failed to spawn tool: /bin/sh`,
+#       the script run by wine's Linux /bin/sh).
 #
 # CC = ${CYCC:-build/cycc}; CYRIUS_TARGET_WIN=1 makes it emit PE. Exit 77 = could not run.
 set -u
@@ -223,8 +232,8 @@ else ok "R5: the PE build of dynlib_read_auxv carries no /proc/self/auxv (the x8
 
 # R2, R3, R6 — wine.
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: R2-R3, R6-R7 — wine not installed (cass runs pwd_grp_shadow_windows_no_database.tcyr and fdlopen_dynlib_decline.tcyr for real)"
-    skip=$((skip + 4))
+    echo "  SKIP: R2-R3, R6-R8 — wine not installed (cass runs pwd_grp_shadow_windows_no_database.tcyr and fdlopen_dynlib_decline.tcyr for real)"
+    skip=$((skip + 5))
 else
     mkdir -p "$WHM" "$D/w"
     if ! _build "$D/w/pwroot.exe" "$D/pwroot.cyr" CYRIUS_TARGET_WIN=1; then
@@ -270,6 +279,30 @@ else
         elif [ "$rc" != 0 ] || [ "$got" != '4 -1 -1 -1 -1 -1 -1 -1 ' ]; then
             bad "R7: the sweep probe exits $rc answering '$got' (want '4 -1 -1 -1 -1 -1 -1 -1 ')"
         else ok "R7: under wine's file trace a PE probe calling every swept fn opens no /-rooted path (its own file: seen)"; fi
+    fi
+    # R8 — the CLI's run_script: `audit --internal` and `repl` start no /bin/sh.
+    mkdir -p "$D/cli/scripts"
+    if ! _build "$D/cli/cyrius.exe" "$ROOT/cbt/cyrius.cyr" CYRIUS_TARGET_WIN=1; then
+        bad "R8: cbt/cyrius.cyr does not build for PE: $(grep -m1 '^error' "$D/cli/cyrius.exe.err")"
+    else
+        : > "$D/cli/scripts/cyrius"
+        for sc in check.sh cyrius-repl.sh; do printf ': > sh_ran\necho SH-RAN\nexit 5\n' > "$D/cli/scripts/$sc"; done
+        r8=""
+        for verb in audit repl; do
+            if [ "$verb" = audit ]; then set -- audit --internal; else set -- repl; fi
+            rc=0
+            ( cd "$D/cli" && LANG=C.UTF-8 WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+                WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine cyrius.exe "$@" ) \
+                > "$D/r8.$verb.out" 2>&1 || rc=$?
+            got=$(tr -d '\r' < "$D/r8.$verb.out")
+            if [ "$rc" != 1 ] || [ "$got" != 'error: tool not found: /bin/sh' ]; then
+                r8="$r8 [$*: exit $rc, '$(printf '%s' "$got" | tr '\n' '|' | head -c 100)']"
+            fi
+        done
+        if [ -e "$D/cli/sh_ran" ]; then r8="$r8 [a script ran: sh_ran exists]"; fi
+        if [ -z "$r8" ]; then
+            ok "R8: the PE CLI's audit --internal and repl answer 'error: tool not found: /bin/sh', exit 1, and start nothing"
+        else bad "R8: the PE CLI's run_script (want 'error: tool not found: /bin/sh', exit 1):$r8"; fi
     fi
 fi
 

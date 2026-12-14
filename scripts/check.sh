@@ -3450,7 +3450,8 @@ _chk_gate "$ROOT/tests/gates/platform/pe_system_programs_absolute.sh"
 # "no database" there (-1, a missing file's answer on Linux). R1 (emit-level): the PE build carries none
 # of the paths; R2 / R3 (wine) the filed repro prints `no root entry` and every lookup is -1; R4 x86
 # Linux unchanged. The sweep's rows: R5 / R6 dynlib_read_auxv (no /proc/self/auxv on PE: -1); R7 wine's
-# file trace: a PE probe calling every swept fn (regression's no-capture verbs too) opens no /-rooted path.
+# file trace: a PE probe calling every swept fn (regression's no-capture verbs too) opens no /-rooted path;
+# R8 the PE CLI's `audit --internal` / `repl` start no drive-relative /bin/sh (a planted C:\bin\sh RAN on cass).
 # Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/pe_no_drive_root_system_files.sh"
 
