@@ -3934,7 +3934,11 @@ Parentheses around the whole source change nothing. At a `return` the copy is th
 `self.o` — and `return G;` of a dyn global return its two words (6.7.21; through 6.7.20 both were refused, *dyn Tr 'o'
 (a field) used as a value*, and the local copy `var t: dyn Tr = p.o; return t;` was the way). A dyn of ANOTHER trait
 is refused by name — *cannot return dyn Tr2 'o2' (a field) from a fn returning dyn Tr - a dyn is copied only into a
-dyn of its own trait* (a name: through 6.7.20, *used as a value*). A call through a fn pointer whose callee is
+dyn of its own trait* (a name: through 6.7.20, *used as a value*). A field is read through any head, as through a
+name (6.7.21): `mk().o` (a call's struct result), `gp().o` (a `: *H` call), `w.m().o`, `fncall1(&mk, q).o`, `(*pw).o`,
+`(mk()).o` copy a dyn field and form from a `*T` field, at every destination — through 6.7.20 each was *cannot form
+dyn Tr from this expression*. At top level a head whose struct result needs a frame (`mk().o`) is that call's one
+refusal. A call through a fn pointer whose callee is
 written `&f` — `fncall1(&mkd, &q)`, `callptr((&mkd), &q)` — is the call `mkd(&q)`: a dyn result is a
 copy, a `*T` result forms (6.7.13; the user's decision D15, 2026-10-15 — through 6.7.12 it was refused
 as *any other expression*); a callee held in a variable is unknown and stays refused. `T` must

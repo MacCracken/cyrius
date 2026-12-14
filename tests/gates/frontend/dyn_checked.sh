@@ -405,7 +405,16 @@
 #       struct's `return w.q;` keeps its documented two-register refusal; RF7 a plain struct field returned from a
 #       dyn fn keeps F5; RF8 a dyn global private to another file is refused as every read of it is, and a
 #       `#deprecated` one warns at the return; RF9 tests/tcyr/crossos/dyn_field_return.tcyr (the count derived)
-#       under CYRIUS_IR=1 / 3 and CYRIUS_DCE=1, on qemu-aarch64, cxvm and wine.
+#       under CYRIUS_IR=1 / 3 and CYRIUS_DCE=1, on qemu-aarch64, cxvm and wine. (Met with it) a dyn field read
+#       through any HEAD — a struct call, a `: *H` call, a method, `fncallN(&f, ..)`, `(*P)`, a wrap — is a source at
+#       every destination (`_dyn_xchain`; the file's §heads / §toplevel): through 6.7.20 "cannot form dyn Tr from this
+#       expression". RF10a-c at top level a head whose struct result needs a frame is the call's ONE refusal (a
+#       declaration, an assignment, a field store); RF11a / RF11b another trait through a head at a return, by name;
+#       RF12 at a declaration, as a name head's is; RF13 a plain struct leaf through a head keeps F5. Mutants
+#       (2026-12-14, CYCC= its compiler; the RF9 aarch64 / cx legs build from the tree): MX1 the lane's 371467269 (no
+#       `_dyn_xchain`) -> RED 10: RF10a-c, RF11a, RF11b, RF12 ("cannot form .."), RF9 x86 IR=1 / 3 / DCE and PE; MX2 `_dyn_xchain` without its `*T`
+#       FORM arm -> RED 4: RF9 x86 IR=1 / 3 / DCE and PE (§heads' FORM rows refused); MX3 `_dyn_xchain` taking any
+#       struct leaf as a copy -> RED 1: RF13 (another struct's copy refusal)
 #       Filed: docs/development/issues/2026-12-06-return-of-a-dyn-field-is-refused.md
 #       Mutants (2026-12-14, a scratch copy of src/ with the one change, CYCC= its compiler; the aarch64 / cx legs'
 #       compilers are built from the tree's src, so they stay green): the lane's base dfa5614ea -> RED 12: RF1 x86 /
@@ -1499,9 +1508,17 @@ if [ "$rc" -eq 0 ] && grep -qF "<source>:7:25: 'GD' is deprecated: use NEWD" "$T
     chmod +x "$T/rf/m8b.bin"; got=0; timeout 10 "$T/rf/m8b.bin" || got=$?
     [ "$got" -eq 3 ] && ok "RF8b: \`return GD;\` of a \`#deprecated\` dyn global warns at the name and returns it (exit 3)" || bad "RF8b: exit $got, want 3"
 else bad "RF8b: rc $rc: $(grep '^error\|warning' "$T/rf/m8b.err" | head -2 | tr '\n' '|')"; fi
+RFC='struct HP { a; o: dyn Tr; o2: dyn Tr2; }\nfn gph(q: *Q): *HP { var h: HP = alloc(sizeof(HP)); h.o = q; h.o2 = q; return h; }\nfn mkh(q: *Q): HP { var d: dyn Tr = q; var d2: dyn Tr2 = q; var h = HP { 1, d, d2 }; return h; }\n'
+refused rf10a "'mkh' returns a struct by value, and a struct result needs storage in a fn's frame" "RF10a: \`var G: dyn Tr = mkh(&GQ).o;\` at top level: the call's one refusal" "${RFH}${RFC}syscall(1, 1, \"\", 0);\nvar G: dyn Tr = mkh(&GQ).o;\nsyscall(60, 0);\n"
+refused rf10b "'mkh' returns a struct by value, and a struct result needs storage in a fn's frame" "RF10b: \`G = mkh(&GQ).o;\` at top level: one refusal (the assignment's \"not a dyn\" no longer beside it)" "${RFH}${RFC}var G: dyn Tr = &GQ;\nsyscall(1, 1, \"\", 0);\nG = mkh(&GQ).o;\nsyscall(60, 0);\n"
+refused rf10c "'mkh' returns a struct by value, and a struct result needs storage in a fn's frame" "RF10c: \`GP.o = mkh(&GQ).o;\` at top level: one refusal (the field store's \"not a dyn\" no longer beside it)" "${RFH}${RFC}var GP: *HP = 0;\nsyscall(1, 1, \"\", 0);\nGP.o = mkh(&GQ).o;\nsyscall(60, 0);\n"
+refused rf11a "cannot return dyn Tr2 'o2' (a field) ${RFX}" "RF11a: \`return gph(q).o2;\`, another trait through a call head" "${RFH}${RFC}fn f(q: *Q): dyn Tr { return gph(q).o2; }\nsyscall(60, 0);\n"
+refused rf11b "cannot return dyn Tr2 'o2' (a field) ${RFX}" "RF11b: \`return (mkh(q)).o2;\`, through a wrapped struct call" "${RFH}${RFC}fn f(q: *Q): dyn Tr { return (mkh(q)).o2; }\nsyscall(60, 0);\n"
+refused rf12 "cannot copy 'o2' into a variable of a different struct/vector type: 't'" "RF12: \`var t: dyn Tr = gph(q).o2;\`, as a name head's \`h.o2\` is" "${RFH}${RFC}fn f(q: *Q): i64 { var t: dyn Tr = gph(q).o2; return 0; }\nsyscall(60, 0);\n"
+refused rf13 "cannot form dyn Tr from this expression" "RF13: \`var t: dyn Tr = gpt(q).pt;\`, a plain struct leaf through a head keeps F5" "${RFH}struct Pt { x; y; }\nstruct HQ { a; pt: Pt; }\nfn gpt(q: *Q): *HQ { var h: HQ = alloc(sizeof(HQ)); return h; }\nfn f(q: *Q): i64 { var t: dyn Tr = gpt(q).pt; return 0; }\nsyscall(60, 0);\n"
 RD=tests/tcyr/crossos/dyn_field_return.tcyr
 RDN=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$RD")
-[ "$RDN" -ge 31 ] || bad "RF9: dyn_field_return.tcyr holds $RDN assertions (floor 31) — the count or the file moved"
+[ "$RDN" -ge 40 ] || bad "RF9: dyn_field_return.tcyr holds $RDN assertions (floor 40) — the count or the file moved"
 for mode in IR1 IR3 DCE; do
     if [ "$mode" = IR3 ]; then ev=CYRIUS_IR=3; elif [ "$mode" = IR1 ]; then ev=CYRIUS_IR=1; else ev=CYRIUS_DCE=1; fi
     rc=0; env $ev "$CC" < "$RD" > "$T/rf/rd_$mode.bin" 2> "$T/rf/rd_$mode.err" || rc=$?

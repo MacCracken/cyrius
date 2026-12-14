@@ -531,6 +531,8 @@ fn _dyn_src_in(S, a, b): i64 {
         c = _dyn_schain(S, a, b);
         if (c >= 0) { return c; }
     }
+    var xc = _dyn_xchain(S, a, b);   # 6.7.21: `mk().o`, `gp().o`, `w.m().o`, `(*pw).o`
+    if (xc >= 0) { return xc; }
     var dn = _dyn_amp_name(S, a, b);   # 6.7.16 (D70): `*(&b)` is b
     if (dn >= 0) { return _dyn_src_name(S, dn); }
     return _dyn_f5(S, a);
@@ -816,6 +818,32 @@ fn _dyn_schain(S, a, b): i64 {
         elif (ft > 0) { sid = ft; }
         else { return _dyn_f5(S, a); }
         i = i + 2;
+    }
+    return _dyn_f5(S, a);
+}
+# ⛔ 6.7.21 — A FIELD READ THROUGH ANY HEAD IS A SOURCE, as through a name (met with issues/2026-12-06-return-of-a-dyn-
+# field-is-refused.md): `mk().o` (a call's struct result), `gp().o` (a `: *W` call), `w.m().o`, `fncall1(&mk, q).o`,
+# `(*pw).o`, `(mk()).o` were refused at every destination, "cannot form dyn Tr from this expression", where `_dyn_schain`
+# takes a chain from a NAME and the guide's table lists a field without one; a plain struct's `var p: P = mk().q;`
+# copies. [a, b) ending in `. name` whose head [a, b - 2) the parser's chain typing types (`_pf_ty`: a name or call,
+# fields and methods, parentheses, `*E`): its leaf as `_dyn_schain`'s — a dyn a copy, a `*T` (T a struct) or a `Str`
+# FORMS, any other F5. -1: not this shape, or a head no typing reads (left as it was). CHANGELOG [6.7.21]
+fn _dyn_xchain(S, a, b): i64 {
+    if (b - a < 3) { return 0 - 1; }
+    if (TOKTYP(S, b - 1) != 2) { return 0 - 1; }
+    if (TOKTYP(S, b - 2) != 41) { return 0 - 1; }
+    if (TOKTYP(S, b - 3) == 41) { return 0 - 1; }
+    var t = _pf_ty(S, a, b - 2);
+    if (t <= 0) { return 0 - 1; }
+    if (t >= 2048) { return 0 - 1; }
+    var fi = FINDFIELD(S, t - 1, TOKVAL(S, b - 1));
+    if (fi < 0) { return 0 - 1; }
+    var ps = _fld_ptr_sid(S, t - 1, fi);
+    if (ps > 0) { return _dyn_sform(S, ps); }
+    var ft = GETFTYPE(S, t - 1, fi);
+    if (ft > 0) {
+        if (_dyn_is(S, ft) == 1) { return _dyn_cp(3, ft); }
+        if (IS_STR_FIELD(S, ft) == 1) { return _dyn_sform(S, ft); }
     }
     return _dyn_f5(S, a);
 }
