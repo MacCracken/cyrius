@@ -246,9 +246,12 @@ TI=tests/tcyr/crossos/if_expr_struct_deref.tcyr
 NI=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$TI")
 if [ "$NI" -lt 17 ]; then bad "D10: only $NI rows in $TI (floor 17) — rows were lost"; fi
 legs="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1"
-if command -v qemu-aarch64 > /dev/null 2>&1 && "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> /dev/null && [ -s "$T/cc_a64" ]; then
+# A missing qemu-aarch64 is a named SKIP of the leg; the compiler under test failing to build the
+# aarch64 compiler is a FAIL (6.7.21, test-suite pass B: it was the same SKIP line). CHANGELOG [6.7.21]
+if ! command -v qemu-aarch64 > /dev/null 2>&1; then echo "  SKIP D10 aarch64: qemu-aarch64 not installed"
+elif "$CC" < src/main_aarch64.cyr > "$T/cc_a64" 2> /dev/null && [ -s "$T/cc_a64" ]; then
     chmod +x "$T/cc_a64"; legs="$legs a64"
-else echo "  SKIP D10 aarch64: qemu-aarch64 or src/main_aarch64.cyr unavailable"; fi
+else rm -f "$T/cc_a64"; bad "D10 aarch64: src/main_aarch64.cyr did not build with the compiler under test"; fi
 if "$CC" < src/main_cx.cyr > "$T/cc_cx" 2> /dev/null && "$CC" < programs/cxvm.cyr > "$T/cxvm" 2> /dev/null && [ -s "$T/cxvm" ]; then
     chmod +x "$T/cc_cx" "$T/cxvm"; legs="$legs cx"
 else bad "D10 cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
@@ -258,7 +261,7 @@ printf '%b' "$D9SRC" > "$T/d9x.cyr"
 for xl in a64 cx pe; do
     rc=0
     case "$xl" in
-        a64) [ -x "$T/cc_a64" ] || { echo "  SKIP D9 aarch64: no aarch64 compiler"; continue; }
+        a64) [ -x "$T/cc_a64" ] || { echo "  not run: D9 aarch64 — no aarch64 compiler (D10 above says why)"; continue; }
              "$T/cc_a64" < "$T/d9x.cyr" > "$T/d9x.$xl" 2> "$T/d9x.$xl.err" || rc=$? ;;
         cx)  [ -x "$T/cc_cx" ] || { bad "D9 cx: no cx compiler"; continue; }
              "$T/cc_cx" < "$T/d9x.cyr" > "$T/d9x.$xl" 2> "$T/d9x.$xl.err" || rc=$? ;;

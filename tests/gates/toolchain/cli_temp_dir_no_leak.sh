@@ -512,8 +512,9 @@ K7_SKIPS=0
 # A POSIX sh cannot reset an ignore it inherited at entry, so the HUP rows then run the CLI through
 # k7hup, a launcher compiled here with the tree's cycc: it puts SIGHUP back to SIG_DFL and execs its
 # arguments (same pid, the environment kept). The disposition is SigIgn bit 0 of /proc/self/status
-# (an unreadable one takes the launcher, a no-op at SIG_DFL); a launcher that does not build SKIPs
-# the HUP rows by name. Its own rows below run on every invocation, nohup or not.
+# (an unreadable one takes the launcher, a no-op at SIG_DFL); a launcher that does not build is a
+# FAIL (6.7.21), and the HUP rows that needed it are named as not run. Its own rows below run on
+# every invocation, nohup or not.
 # (issues/archived/2026-10-15-cli-temp-dir-gate-sighup-rows-red-under-nohup.md)
 K7_HUPIGN=$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/self/status 2>/dev/null || true)
 case "$K7_HUPIGN" in
@@ -640,8 +641,10 @@ for k7v in check build; do
             K7_SKIPS=$((K7_SKIPS + 1)); continue
         fi
         if [ "$k7s" = HUP ] && [ "$K7_HUP" != default ] && [ -z "$K7_HUPL" ]; then
-            echo "  SKIP (named): axis 7 $k7v SIGHUP row — SIGHUP is ignored in this shell (nohup?) or unreadable ($K7_HUP), and the k7hup launcher did not build"
-            K7_SKIPS=$((K7_SKIPS + 1)); continue
+            # Reached only when k7hup did not build: that is the HUP launcher's FAIL above, so this
+            # row is not run, and never a SKIP (6.7.21, test-suite pass B). CHANGELOG [6.7.21]
+            echo "  not run: axis 7 $k7v SIGHUP row — SIGHUP is ignored in this shell (nohup?) or unreadable ($K7_HUP), and k7hup did not build (its FAIL is above)"
+            continue
         fi
         k7t="$k7v$k7s"
         if [ "$k7v" = check ]; then kill_run "$k7t" "$k7s" check src/ok.cyr
@@ -1201,8 +1204,11 @@ if [ -d "$D7/home/versions/$V7/lib" ]; then
     check "  …every target's compiler is stopped" 0 "$nrun"
     for d in "$TB"/cyrius-*; do [ -d "$d" ] && rm -rf "$d"; done
 else
-    echo "  SKIP (named): axis 7 distlib kill row — the distlib row above did not stage its snapshot (cycc_aarch64 did not build)"
-    K7_SKIPS=$((K7_SKIPS + 1))
+    # The snapshot is staged by axis 7's distlib row above, which FAILs when the tree's cycc does not
+    # build cycc_aarch64: this row is not run for that cause, and never a SKIP (6.7.21, test-suite
+    # pass B). With no FAIL above, the missing snapshot is one. CHANGELOG [6.7.21]
+    echo "  not run: axis 7 distlib kill row — the distlib row above did not stage its snapshot (its FAIL is above)"
+    [ "$fails" -gt 0 ] || { echo "  FAIL: axis 7 distlib kill row — no snapshot at $D7/home/versions/$V7/lib, and no row above failed"; fails=$((fails + 1)); }
 fi
 
 echo ""
