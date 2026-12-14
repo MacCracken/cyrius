@@ -9221,8 +9221,9 @@ relay: it reads ONCE from `rfd` (at most `len`; at most 1 GiB a request, and on
 Windows at most 16 MiB — one send) and writes EVERY byte it read to `wfd` before it
 returns. A short write resumes at the remainder; a would-block write (`-EAGAIN` on a
 non-blocking `wfd`, Windows' `WSAEWOULDBLOCK`) waits until `wfd` is writable
-(`fd_wait_ready`: poll, or WSAPoll) and resumes; on agnos the blocking write is the
-wait. It answers the count relayed — the count read — 0 at a clean EOF, or a negative
+(`fd_wait_ready`: poll, or WSAPoll; a cx guest, whose cxvm has no poll on an fd,
+sleeps 1 ms between tries) and resumes; on agnos the blocking write is the wait. It
+answers the count relayed — the count read — 0 at a clean EOF, or a negative
 errno: the read's (a non-blocking `rfd` with nothing waiting answers `-EAGAIN` at
 once, nothing consumed) or the write side's. After a partial write an error is the
 errno ONLY: the bytes read were consumed and an unknown prefix of them reached `wfd`
