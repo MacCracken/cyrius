@@ -35,12 +35,16 @@
 #       /etc/hosts, /dev/urandom, /dev/null, /proc/self/environ, /./dev/null; access of /tmp, /usr, /lib,
 #       /lib64, /sbin, /sys, /run, /../tmp and //etc/passwd (a UNC name to Windows, which the Windows
 #       reading passes: the host's access answers it -1, open -2 under wine); stat of /bin/sh — while a
-#       relative etc/passwd, <dir>/etc/passwd and /var (a root not in the list) reach the host
+#       relative etc/passwd, C:/cy_ctl/etc/passwd, /var (a root not in the list) and /var/tmp (a root's
+#       name deeper in a `/` path, which wine maps to the Unix one) reach the host
 #   R4  on that PE cxvm, every spelling Windows resolves to `<drive>:\<root>` answers -2 — /ETC, /Etc,
 #       /etc\passwd, \etc\passwd, /usr/../etc, /zz_nonexist/../etc, /etc./, Z:/etc, Z:\etc, //?/Z:/etc,
 #       \\?\Z:\etc, \\.\Z:\etc, \??\Z:\etc, //?/unix/etc, \\?\Z:\..\etc, `/tmp. `, stat of /DEV/null,
 #       /DEV/URANDOM, \usr, /LIB, /Lib64, \bin\sh, /SBIN, /SyS, /RUN, /TMP — while a drive-relative
-#       Z:etc/passwd, a relative ETC/passwd and <dir>/ETC/passwd reach the host
+#       Z:etc/passwd, a relative ETC/passwd and C:/cy_ctl/ETC/passwd reach the host. The absolute
+#       controls (R3's and R4's) live in C:\cy_ctl on the private prefix's C:, never under $T: $T's first
+#       component can be a root itself (/tmp with TMPDIR unset, or a TMPDIR under /run or /usr), which
+#       this rule refuses — the 6.7.20 w3cx review's find
 #   R5  the plant itself, under wine with the working directory on its C: (the prefix's drive_c) and
 #       C:\etc\passwd, C:\dev\urandom (16 x 'A') and an empty C:\tmp planted: \etc\passwd, C:/etc/passwd,
 #       /x/../Etc./passwd, \\?\C:\etc\passwd, \dev\urandom, C:/dev/urandom and a create under \tmp answer
@@ -78,6 +82,15 @@
 #   `path=/tmp/audit_xc_<pid>`: the file made in wine's /tmp and removed by the row, the box's /tmp left as found.)
 #   MU6 `_cx_win_names_root` without its `_cx_wrooted` test (a relative path resolved against the
 #       working directory, as first committed) -> RED R7 (0x01f)
+#   (the 6.7.20 w3cx review: R3's and R4's absolute controls were `$T/w/…`, so with TMPDIR unset — $T under
+#   /tmp, a root this rule refuses — they read RED, `rootlin bad=0x0200000` / `rootwin bad=0x40000000`; they
+#   are C:/cy_ctl/… now, and R3 gained /var/tmp; green with TMPDIR under /dev/shm and /run/user/<uid>
+#   (root-named) as under a cache directory. Measured on them:)
+#   MU7 `_cx_win_names_root` reading every component of a drive path (`_cx_wany_root(w)` for
+#       `_cx_wroot_at(w, 3)`) -> RED R3 (0x0a00000: C:/cy_ctl/etc/passwd and /var/tmp), R4 (0x40000000:
+#       C:/cy_ctl/ETC/passwd) and R5 (0x800000: C:\cy_r5\etc\passwd)
+#   MU8 `_cx_names_root` reading every component of an absolute path -> RED R3 (0x0800000: /var/tmp)
+#   MU4 re-measured -> RED 6 of 7, R3 0x001dfff and R4 0x03ffbfff as before; MU1 -> RED 7 of 7 (a7's check)
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86, PE) and the PE cross compiler are built
 # from THIS tree (CYCC_CX overrides the first; CXVM_SRC names the cxvm source, programs/cxvm.cyr by
@@ -192,6 +205,7 @@ else {
     if (af < 0) { bad = bad | 0x200000; } else { syscall(3, af); }
 }
 if (syscall(21, "/var", 0) != 0) { bad = bad | 0x400000; }
+if (syscall(21, "/var/tmp", 0) != 0) { bad = bad | 0x800000; }
 var hx = "0123456789abcdef";
 syscall(1, 1, "rootlin bad=0x", 14);
 var sh = 24;
@@ -365,15 +379,22 @@ else
         if [ "$rc" = 1 ] && [ "$(tr -d '\r' < "$T/r2.out")" = 'no root entry' ]; then
             ok "R2: the filed repro on the PE cxvm prints 'no root entry' and exits 1 (/etc/passwd is refused, never the drive's)"
         else bad "R2: the filed repro on the PE cxvm exits $rc printing '$(tr -d '\r' < "$T/r2.out" | head -c 80)' (want 'no root entry', 1)"; fi
+        # The absolute controls' directory, C:\cy_ctl on the private prefix's C: (its drive_c, made by the
+        # first wine call, R2). Never a $T path: with TMPDIR unset $T is under /tmp, which this rule refuses
+        # — R3 / R4 read RED there (the w3cx review). CHANGELOG [6.7.20]
+        if [ -d "$WP/drive_c" ]; then
+            mkdir -p "$WP/drive_c/cy_ctl/etc"
+            printf 'root:x:0:0:ctl:/ctl:/bin/sh\n' > "$WP/drive_c/cy_ctl/etc/passwd"
+        fi
         # R3: each root as Linux reads it.
-        rc=0; (cd "$T/w" && _wine CY_DIR="$T/w" timeout 180 wine cxvm.exe < rootlin.cyx > "$T/r3.out" 2>&1) || rc=$?
+        rc=0; (cd "$T/w" && _wine CY_DIR=C:/cy_ctl timeout 180 wine cxvm.exe < rootlin.cyx > "$T/r3.out" 2>&1) || rc=$?
         if [ "$rc" = 0 ] && grep -q '^rootlin bad=0x0000000' "$T/r3.out"; then
-            ok "R3: on the PE cxvm each Linux system root, as Linux reads it, answers -2 (open, access, stat; //etc, /./dev, /../tmp); etc/, <dir>/etc/ and /var reach the host"
+            ok "R3: on the PE cxvm each Linux system root, as Linux reads it, answers -2 (open, access, stat; //etc, /./dev, /../tmp); etc/, C:/cy_ctl/etc/, /var and /var/tmp reach the host"
         else bad "R3: the Linux reading of the roots on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/r3.out" | head -c 120)"; fi
         # R4: the Windows spellings.
-        rc=0; (cd "$T/w" && _wine CY_DIR="$T/w" timeout 180 wine cxvm.exe < rootwin.cyx > "$T/r4.out" 2>&1) || rc=$?
+        rc=0; (cd "$T/w" && _wine CY_DIR=C:/cy_ctl timeout 180 wine cxvm.exe < rootwin.cyx > "$T/r4.out" 2>&1) || rc=$?
         if [ "$rc" = 0 ] && grep -q '^rootwin bad=0x00000000' "$T/r4.out"; then
-            ok "R4: on the PE cxvm every spelling Windows resolves to <drive>:\\<root> answers -2 (case, \\, .., a trailing dot, a drive, \\\\?\\, \\\\.\\, \\??\\); Z:etc/, ETC/ and <dir>/ETC/ reach the host"
+            ok "R4: on the PE cxvm every spelling Windows resolves to <drive>:\\<root> answers -2 (case, \\, .., a trailing dot, a drive, \\\\?\\, \\\\.\\, \\??\\); Z:etc/, ETC/ and C:/cy_ctl/ETC/ reach the host"
         else bad "R4: the Windows reading of the roots on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/r4.out" | head -c 120)"; fi
         # R5: the plant on wine's C: (the prefix's drive_c), the working directory there.
         DC="$WP/drive_c"

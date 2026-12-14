@@ -46,15 +46,18 @@
 #       name is empty
 #   E8  on that PE cxvm: every guest path naming /proc as Linux reads it answers -2 without reaching the
 #       host — open of /proc/self/environ, //proc/…, /./proc/…, /../proc/…, /proc itself, and access /
-#       stat / readlink / mkdir / unlink under /proc — while a relative `proc/…` and an absolute path
-#       with a `proc` component further down reach the host (the controls)
+#       stat / readlink / mkdir / unlink under /proc — while a relative `proc/…` and `C:/cy_ctl/proc/…`
+#       (absolute, with a `proc` component further down) reach the host (the controls)
 #   E9  on that PE cxvm: every spelling Windows resolves to `<drive>:\proc` answers -2 too (Z: is the
 #       drive under wine, the Unix root, so each one that got through OPENED the Linux /proc) — /PROC,
 #       /Proc, /proc\self, \proc\self, /usr/../proc, /zz_nonexist/../proc, /proc./self, Z:/proc,
 #       Z:\proc, //?/Z:/proc, \\?\Z:\proc, \\.\Z:\proc, \??\Z:\proc (the NT namespace CreateFileW takes
 #       verbatim), //?/unix/proc (wine's Unix namespace), \\?\Z:\..\proc, access of `/proc. ` (the
 #       trailing dot and space go) and stat of /PROC/self — while a drive-relative `Z:proc/…`, a
-#       relative `PROC/…` and `<dir>/PROC/…` from a working directory below the root reach the host
+#       relative `PROC/…` and `C:/cy_ctl/PROC/…` reach the host. The absolute controls (E8's and E9's)
+#       live in C:\cy_ctl on the private prefix's C:, never under $T: $T's first component can be a
+#       system root itself (/tmp with TMPDIR unset, or a TMPDIR under /run or /usr), which a Windows
+#       host's cxvm refuses by 6.7.20's a11 — the 6.7.20 w3cx review's find
 #   E10 the plant itself, under wine with the working directory on its C: (the prefix's drive_c) and
 #       C:\proc\self\environ planted as `PATH=C:\planted` (wine roots a `/` path on the current drive
 #       when the Unix side lacks it): /PROC/…, \proc\…, C:/proc/…, /x/../Proc./… and \\?\C:\proc\…
@@ -108,6 +111,13 @@
 #   MU9 MU7 and `_pwh_is_path_var` matching `PATH` in any case -> RED 2: E11 (a), and E11 (b) shapes 2
 #       and 3 (`Path=`) answer `/cy_pwa;C/sh`; the case fold alone (no stat route) stays green
 #   MU10 E11 (a)'s run untraced (WINEDEBUG=-all) -> RED 1: E11 (a) (`the trace names 0 of the 3 plants`)
+#   (the 6.7.20 w3cx review: E8's and E9's absolute controls were `$T/w/…`, so with TMPDIR unset — $T
+#   under /tmp, a root a11 refuses — they read RED, `procpath bad=0x0800` / `procwin bad=0x400000`; they
+#   are C:/cy_ctl/… now, green with TMPDIR under /dev/shm and /run/user/<uid> (root-named) as under a
+#   cache directory. Measured on them:)
+#   MU11 `_cx_win_names_root` reading every component of a drive path (`_cx_wany_root(w)` for
+#       `_cx_wroot_at(w, 3)`) -> RED 2: E8 (0x0800) and E9 (0x400000) — the controls see a rule too wide
+#   MU1 re-measured -> RED 15 of 15: the base cxvm refuses the tree's .cyx format version 2 (6.7.20's a7)
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86, aarch64, PE) and the aarch64 / PE cross
 # compilers are built from THIS tree (CYCC_CX / CXVM override the first two). Exit 77 = could not run.
@@ -531,15 +541,22 @@ EOF
         elif [ "$rc" = 0 ] && grep -q '^block every entry named' "$T/e7.out"; then
             ok "E7: under cmd.exe (its child's block holds $weq '=X:' entries) the guest's block holds no entry with an empty name"
         else bad "E7: the guest's block under cmd.exe (exit $rc): $(tr -d '\r' < "$T/e7.out" | grep '^block' || echo 'no block line')"; fi
-        # E8: the /proc rule, with a relative proc/ and an absolute <dir>/proc/ as the controls.
-        rc=0; (cd "$T/w" && _wine CY_DIR="$T/w" timeout 180 wine cxvm.exe < procpath.cyx > "$T/e8.out" 2>&1) || rc=$?
+        # The absolute controls' directory, C:\cy_ctl on the private prefix's C: (its drive_c, made by the
+        # first wine call, E6). Never a $T path: with TMPDIR unset $T is under /tmp, and a Windows host's
+        # cxvm refuses /tmp (6.7.20's a11) — E8 / E9 read RED there (the w3cx review). CHANGELOG [6.7.20]
+        if [ -d "$WP/drive_c" ]; then
+            mkdir -p "$WP/drive_c/cy_ctl/proc/self"
+            printf 'CY_CTL=1\000' > "$WP/drive_c/cy_ctl/proc/self/environ"
+        fi
+        # E8: the /proc rule, with a relative proc/ and an absolute C:/cy_ctl/proc/ as the controls.
+        rc=0; (cd "$T/w" && _wine CY_DIR=C:/cy_ctl timeout 180 wine cxvm.exe < procpath.cyx > "$T/e8.out" 2>&1) || rc=$?
         if [ "$rc" = 0 ] && grep -q '^procpath bad=0x0000' "$T/e8.out"; then
-            ok "E8: on the PE cxvm every resolved path naming /proc answers -2 without reaching the host; relative proc/ and <dir>/proc/ do reach it"
+            ok "E8: on the PE cxvm every resolved path naming /proc answers -2 without reaching the host; relative proc/ and C:/cy_ctl/proc/ do reach it"
         else bad "E8: the /proc rule on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/e8.out" | head -c 120)"; fi
-        # E9: the spellings Windows resolves to <drive>:\proc, with Z:proc/, PROC/ and <dir>/PROC/ as the controls.
-        rc=0; (cd "$T/w" && _wine CY_DIR="$T/w" timeout 180 wine cxvm.exe < procwin.cyx > "$T/e9.out" 2>&1) || rc=$?
+        # E9: the spellings Windows resolves to <drive>:\proc, with Z:proc/, PROC/ and C:/cy_ctl/PROC/ as the controls.
+        rc=0; (cd "$T/w" && _wine CY_DIR=C:/cy_ctl timeout 180 wine cxvm.exe < procwin.cyx > "$T/e9.out" 2>&1) || rc=$?
         if [ "$rc" = 0 ] && grep -q '^procwin bad=0x000000' "$T/e9.out"; then
-            ok "E9: on the PE cxvm every spelling Windows resolves to <drive>:\\proc answers -2 (case, \\, .., a trailing dot, a drive, \\\\?\\, \\\\.\\, \\??\\); Z:proc/, PROC/ and <dir>/PROC/ reach the host"
+            ok "E9: on the PE cxvm every spelling Windows resolves to <drive>:\\proc answers -2 (case, \\, .., a trailing dot, a drive, \\\\?\\, \\\\.\\, \\??\\); Z:proc/, PROC/ and C:/cy_ctl/PROC/ reach the host"
         else bad "E9: the Windows reading of /proc on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/e9.out" | head -c 120)"; fi
         # E10: the plant on wine's C: (the prefix's drive_c), the working directory there.
         DC="$WP/drive_c"
