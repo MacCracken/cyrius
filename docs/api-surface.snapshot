@@ -5123,6 +5123,11 @@ slice::slice_unchecked_get_8/2
 slice::slice_zero/1
 slice::sys_read_slice/2
 slice::vec_as_slice/2
+sort::f64_sort_stable/3
+sort::sort_stable_sized/6
+sort::sort_stable_words/5
+sort::vec_sort_stable_by/2
+sort::vec_sort_stable_by_a/3
 str::Str_cat/2
 str::Str_clone/1
 str::Str_contains/2
