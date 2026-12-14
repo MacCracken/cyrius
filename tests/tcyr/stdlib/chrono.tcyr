@@ -99,11 +99,13 @@ test_group("iso8601_parse: any 4-digit year, nothing else");
 assert_eq(iso8601_parse("0001-01-01T00:00:00Z"), 0 - 62135596800, "0001-01-01");
 assert_eq(iso8601_parse("0000-01-01T00:00:00Z"), 0 - 62167219200, "0000-01-01");
 assert_eq(iso8601_parse("9999-12-31T23:59:59Z"), 253402300799, "9999-12-31T23:59:59Z");
-# The expanded form is not this parser's grammar: refused, never read as a wrong year. The
-# third read as the year -4900 when a non-digit counted as a digit (byte - 48).
+# The expanded form is not this parser's grammar: refused, never read as a wrong year. With
+# a non-digit counted as a digit (byte - 48) the proleptic parser would read the third as the
+# year -4900 (6.7.20's 1970-forward loop gave 3600).
 assert_eq(iso8601_parse("+10000-01-01T00:00:00Z"), 0 - 1, "+10000-01-01 refused");
 assert_eq(iso8601_parse("-0001-12-31T23:59:59Z"), 0 - 1, "-0001-12-31 refused");
-assert_eq(iso8601_parse("+100001-01-01T00:00:00Z"), 0 - 1, "+100001-01-01 refused (read as -4900-01-01T01:00:00)");
+assert_eq(iso8601_parse("+100001-01-01T00:00:00Z"), 0 - 1,
+  "+100001-01-01 refused (6.7.20: 3600; unchecked, the proleptic parser reads -4900-01-01T01:00:00)");
 assert_eq(iso8601_parse("19:0-01-01T00:00:00Z"), 0 - 1, "a ':' in the year refused (read as 2000)");
 assert_eq(iso8601_parse("1970-01-01T00:00:0/Z"), 0 - 1, "a '/' in the second refused (read as -1)");
 var pe = 5;

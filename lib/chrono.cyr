@@ -561,8 +561,8 @@ fn iso8601_now(): i64 {
 # 1969-12-31T23:59:59Z, and also iso8601_parse's error. CHANGELOG [6.7.21]
 # Every digit field must hold digits (_chrono_rd answers -1 for any other byte): until 6.7.21
 # each byte was read as `byte - 48`, so a non-digit counted as a digit. That matters now that
-# iso8601 writes a year outside 0000-9999 with a sign: "+100001-01-01T00:00:00Z" read as the
-# year -4900 at 01:00 instead of being refused. The separators are not checked, as before.
+# iso8601 writes a year outside 0000-9999 with a sign: "+100001-01-01T00:00:00Z" would read as
+# the year -4900 at 01:00 instead of being refused. The separators are not checked, as before.
 fn iso8601_parse_ok(s, out): i64 {
     var len = strlen(s);
     if (len < 19) { return 0; }
