@@ -31,8 +31,8 @@
 # broken so that no gate reaches a compiler would otherwise read green over nothing.
 #
 # SAFETY. It never runs in, and never writes, the live tree or an install store: the copy is a
-# `git clone --shared` of the tree (its `origin` removed) with the working tree's changes and
-# untracked files laid over it; every gate gets its own HOME, TMPDIR and WINEPREFIX, all under one
+# `git clone --shared` of the tree (its `origin` removed) with the working tree's changes against
+# HEAD (staged or not), its deletions and its untracked files laid over it; every gate gets its own HOME, TMPDIR and WINEPREFIX, all under one
 # mktemp dir; CYRIUS_HOME is a throwaway home laid out by hand (no install.sh); PATH loses every
 # entry under a `.cyrius` directory, and its first entry holds an `ssh` and an `scp` that refuse
 # (exit 255), so no gate reaches a host. The tools in build/ that are NOT compilers (cyrius, cyrlint,
@@ -166,16 +166,20 @@ STUB
 # plain copy when $SRC is not the top of a git checkout (a fixture tree).
 _sw_copy() {
     _top=$(git -C "$SRC" rev-parse --show-toplevel 2>/dev/null || true)
-    if [ -n "$_top" ] && [ "$(cd "$_top" && pwd)" = "$SRC" ]; then
+    if [ -n "$_top" ] && [ "$(cd "$_top" && pwd -P)" = "$(cd "$SRC" && pwd -P)" ]; then
         git clone -q --shared "$SRC" "$1" 2> "$W/clone.err" || { cat "$W/clone.err" >&2; return 1; }
         git -C "$1" remote remove origin 2>/dev/null || true
-        # The working tree's modified and untracked (not ignored) files, then its deletions.
-        git -C "$SRC" ls-files -z -m -o --exclude-standard > "$W/overlay.lst"
+        # Every path whose working-tree file differs from HEAD — staged or not, a new file in the
+        # index included — and the untracked (not ignored) files; then every path deleted against
+        # HEAD (`git rm` or a plain rm). `ls-files -m` compares with the INDEX, so a staged change
+        # never reached the copy and a staged vacuous gate read GREEN. CHANGELOG [6.7.21]
+        { git -C "$SRC" diff -z --name-only --no-renames --diff-filter=d HEAD --
+          git -C "$SRC" ls-files -z -o --exclude-standard; } > "$W/overlay.lst" || return 1
         if [ -s "$W/overlay.lst" ]; then
             ( cd "$SRC" && tar --null --ignore-failed-read -T "$W/overlay.lst" -cf - 2>/dev/null ) | ( cd "$1" && tar -xf - ) \
                 || return 1
         fi
-        git -C "$SRC" ls-files -z -d | ( cd "$1" && xargs -0 rm -f -- ) || true
+        git -C "$SRC" diff -z --name-only --no-renames --diff-filter=D HEAD -- | ( cd "$1" && xargs -0 rm -f -- ) || true
     else
         mkdir -p "$1" && cp -R "$SRC/." "$1/" || return 1
     fi

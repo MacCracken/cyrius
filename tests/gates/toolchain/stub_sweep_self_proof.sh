@@ -8,7 +8,8 @@
 # and fails on a gate that stays green AND called the stub. Its verdict is only as good as its
 # classification: a stub that stopped logging its calls would read every vacuous gate as
 # "compiler-free" and the step would go green over all of them. So the sweep is run here over a
-# fixture tree with one gate of every class, and two mutants of the sweep must be caught.
+# fixture tree with one gate of every class and over a git tree with staged changes, and three
+# mutants of the sweep must be caught.
 #
 # The fixture gates (tests/gates/fx/ of a scratch tree):
 #   vac_rc     compiles, runs the output, checks rc == 0 — the bare shape  -> VACUOUS under A and B
@@ -30,8 +31,12 @@
 #   R1  the whole fixture sweep exits 1 and every class is where it belongs (the judge below)
 #   R2  a sweep of {scan, good} alone exits 0, GREEN
 #   R3  {good} with --floor 2 exits 1, naming the floor (a copy that stops gates before a compile)
+#   R4  a git tree: a vacuous rewrite STAGED, a vacuous gate new in the index and one not staged are
+#       VACUOUS, a `git rm`'d file and a hand-removed one are gone from the copy (the overlay is the
+#       working tree against HEAD, not against the index)
 #   M1  the stub's call log removed from the sweep -> R1's judge FAILS (vac_rc read as compiler-free)
 #   M2  the stub's /proc ancestor walk removed      -> R1's judge FAILS (vac_envi unattributed)
+#   M3  the overlay read from `git ls-files -m`     -> R4's judge FAILS (the staged rewrite missed)
 # CHANGELOG [6.7.21]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -157,6 +162,56 @@ rc=0; sweep "$SWEEP" "$D/r3.out" --floor 2 $(fxg good) || rc=$?
 if [ "$rc" = 1 ] && grep -q 'measured 1 gate(s), under the floor of 2' "$D/r3.out"; then ok "R3 exit 1, the floor named"
 else bad "R3 exit $rc, want 1 naming the floor: $(grep -m1 'floor\|stub-sweep:' "$D/r3.out")"; fi
 
+# R4: a git tree — the sweep's copy is a clone of HEAD with the changes laid over it, so every
+# kind of change must reach it. A good gate committed, then rewritten vacuous and STAGED (6.7.21's
+# first sweep compared with the index, so this read GREEN); a vacuous gate new in the index; a good
+# gate rewritten vacuous and not staged; a file `git rm`'d and one removed by hand (a scanner gate
+# fails while either is in the copy).
+GT="$D/gt"
+gx() { git -C "$GT" -c user.name=stub-sweep -c user.email=stub-sweep@invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null "$@"; }
+r4_stage() {
+    mkdir -p "$GT/tests/gates/fx" || return 1
+    cp "$FX/tests/gates/fx/good.sh" "$GT/tests/gates/fx/staged.sh"
+    cp "$FX/tests/gates/fx/good.sh" "$GT/tests/gates/fx/unstaged.sh"
+    echo gone > "$GT/tests/gates/fx/del_staged.txt"; echo gone > "$GT/tests/gates/fx/del_plain.txt"
+    printf '#!/bin/sh\nROOT=$(cd "$(dirname "$0")/../../.." && pwd)\nfor f in del_staged del_plain; do\n    [ -e "$ROOT/tests/gates/fx/$f.txt" ] && { echo "FAIL nodel: $f.txt is in the copy"; exit 1; }\ndone\necho "PASS nodel"; exit 0\n' \
+        > "$GT/tests/gates/fx/nodel.sh"
+    gx init -q && gx add tests && gx commit -q --no-verify -m fixture || return 1
+    cp "$FX/tests/gates/fx/vac_rc.sh" "$GT/tests/gates/fx/staged.sh"
+    cp "$FX/tests/gates/fx/vac_rc.sh" "$GT/tests/gates/fx/added.sh"
+    gx add tests/gates/fx/staged.sh tests/gates/fx/added.sh && gx rm -q tests/gates/fx/del_staged.txt || return 1
+    cp "$FX/tests/gates/fx/vac_rc.sh" "$GT/tests/gates/fx/unstaged.sh"
+    rm -f "$GT/tests/gates/fx/del_plain.txt"
+}
+# r4 <sweep script> <out>: the number of ways its report over the git tree is wrong (0 = all correct).
+r4() {
+    _o=$2; _n=0
+    _w() { echo "      r4: $1"; _n=$((_n + 1)); }
+    _rc=0
+    TMPDIR="$D/tmp" sh "$1" --tree "$GT" --stubs A --timeout 30 --jobs 4 --keep \
+        tests/gates/fx/staged.sh tests/gates/fx/added.sh tests/gates/fx/unstaged.sh tests/gates/fx/nodel.sh > "$_o" 2>&1 || _rc=$?
+    _k=$(sed -n 's/^stub-sweep: scratch kept at //p' "$_o" | head -n 1)
+    [ -n "$_k" ] && [ -d "$_k/A/tree/.git" ] || _w "the copy was not a git clone (no $_k/A/tree/.git) — the overlay was not tested"
+    [ "$_rc" = 1 ] || _w "the sweep exited $_rc, want 1 (RED)"
+    for _v in staged added unstaged; do
+        sed -n '/^  VACUOUS/,/^  [A-Z]/p' "$_o" | grep -q "^    A tests/gates/fx/$_v.sh — " || _w "$_v is not listed VACUOUS"
+    done
+    sed -n '/^  COMPILER-FREE/,/^  [A-Z]/p' "$_o" | grep -qx '    tests/gates/fx/nodel.sh' \
+        || _w "nodel is not COMPILER-FREE (a deleted file is still in the copy)"
+    grep -q '^stub-sweep: RED' "$_o" || _w "no RED verdict line"
+    case "$_k" in "$D/tmp"/stub-sweep.*) rm -rf "$_k" ;; esac
+    return "$_n"
+}
+echo "R4: every change to a git tree reaches the copy — staged, new in the index, unstaged, deleted"
+if ! command -v git > /dev/null 2>&1; then bad "R4 git not found — the sweep's copy of a checkout is a git clone"
+elif ! r4_stage > "$D/r4.stage" 2>&1; then bad "R4 could not stage the git fixture: $(tail -1 "$D/r4.stage")"
+else
+    jn=0; r4 "$SWEEP" "$D/r4.out" > "$D/r4.judge" || jn=$?
+    if [ "$jn" = 0 ]; then ok "R4 exit 1; staged, added and unstaged VACUOUS; both deletions gone from the copy"
+    else bad "R4 the report is wrong in $jn way(s):"; cat "$D/r4.judge"; sed 's/^/        | /' "$D/r4.out"; fi
+fi
+
 # The mutants: the sweep with one piece of its classification removed must fail R1's judge.
 mutant() {  # $1 = tag, $2 = sed expression, $3 = what it must cost
     mkdir -p "$D/$1/scripts"
@@ -168,10 +223,21 @@ mutant() {  # $1 = tag, $2 = sed expression, $3 = what it must cost
     if [ "$_jn" -gt 0 ]; then ok "$1 caught: $(head -1 "$D/$1.judge" | sed 's/^ *judge: //') ($_jn way(s); sweep exit $_rc)"
     else bad "$1 the judge passed a sweep that $3"; fi
 }
-echo "M: two mutants of the sweep"
+echo "M: three mutants of the sweep"
 mutant M1 '/^printf .%s %s \[cwd %s\]\\n. "\${0##\*\/}"/d' "never logs a stub call (every vacuous gate reads compiler-free)"
 mutant M2 's/^    _sw_p=\$PPID$/    _sw_p=1/' "cannot attribute a call made under env -i"
+# M3: the overlay read from `git ls-files -m` (the INDEX) again — R4's report must be wrong.
+if [ -s "$GT/.git/HEAD" ]; then
+    mkdir -p "$D/M3/scripts"
+    sed 's/diff -z --name-only --no-renames --diff-filter=d HEAD --$/ls-files -z -m/' "$SWEEP" > "$D/M3/scripts/stub-sweep.sh"
+    if cmp -s "$SWEEP" "$D/M3/scripts/stub-sweep.sh"; then bad "M3 the mutation did not apply (the sweep's text moved)"
+    else
+        jn=0; r4 "$D/M3/scripts/stub-sweep.sh" "$D/M3.out" > "$D/M3.judge" || jn=$?
+        if [ "$jn" -gt 0 ]; then ok "M3 caught: $(head -1 "$D/M3.judge" | sed 's/^ *r4: //') ($jn way(s))"
+        else bad "M3 R4's judge passed a sweep whose copy misses a staged change"; fi
+    fi
+else bad "M3 not run: R4's git fixture was not staged (R4's FAIL is above)"; fi
 
 if [ "$FAILS" -ne 0 ]; then echo "FAIL: $G: $FAILS row(s)"; exit 1; fi
-echo "PASS $G (the sweep names vacuous, compiler-free, skipped, timed-out, excluded and unreached gates; GREEN only without a vacuous one; its floor and two mutants caught)"
+echo "PASS $G (the sweep names vacuous, compiler-free, skipped, timed-out, excluded and unreached gates; GREEN only without a vacuous one; a git tree's staged, new and deleted files reach its copy; its floor and three mutants caught)"
 exit 0
