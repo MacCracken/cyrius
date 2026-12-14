@@ -8,30 +8,31 @@
 # so a caller that already pulled alloc in pays nothing. CHANGELOG [6.6.6]
 include "lib/alloc.cyr"
 
-# Length of null-terminated string (word-at-a-time, portable)
+# Length of a NUL-terminated string, a word at a time from its first byte. It reads the 8-aligned
+# word holding s and forces that word's (s & 7) bytes BEFORE s to 0xFF, so the zero-byte test
+# ((v - 0x0101..01) & ~v & 0x8080..80) sees only the string's bytes. There is no byte prologue to
+# the next 8-byte boundary, so a string's cost no longer depends on its offset mod 8 (cycc packs
+# literals unaligned: 1.7x at offset 1 against offset 0). The NUL's index in the hit word comes from
+# the test's LOWEST flag — always a true zero byte, as a borrow only runs upward from one — by a
+# multiply, not a byte loop. Every load is an aligned word holding a byte of the string, so it never
+# crosses a page and is legal with the MMU off (aarch64 bare metal), on cx and on every target: one
+# path, little-endian like every cyrius target. The constants live in locals and the loop tests v
+# without storing the flags: aarch64 then reads each constant with one load instead of building it
+# and spilling around it (pi: 49 - 60 ns for 13 bytes at any offset, against 70 - 87 with literal
+# constants and 67 - 102 for 6.7.20's strlen). CHANGELOG [6.7.21]
 fn strlen(s: cstring): i64 {
-    # Byte-at-a-time until 8-byte aligned
-    var n: i64 = 0;
-    while ((s + n) & 7 != 0) {
-        if (load8(s + n) == 0) { return n; }
-        n = n + 1;
-    }
-    # Word-at-a-time: read 8 bytes, detect any zero byte via
-    # (v - 0x0101..01) & ~v & 0x8080..80
     var lo = 0x0101010101010101;
     var hi = 0x8080808080808080;
-    var done = 0;
-    while (done == 0) {
-        var v = load64(s + n);
-        if ((v - lo) & (v ^ 0xFFFFFFFFFFFFFFFF) & hi != 0) {
-            # Zero byte found in this word — find which one
-            for (var i = 0; i < 8; i = i + 1) {
-                if (load8(s + n + i) == 0) { return n + i; }
-            }
-        }
-        n = n + 8;
+    var a = s & (0 - 8);
+    var v = load64(a) | ((1 << ((s & 7) << 3)) - 1);
+    while (((v - lo) & ~v & hi) == 0) {
+        a = a + 8;
+        v = load64(a);
     }
-    return n;
+    # z & (0 - z) = the lowest flag, bit 8i + 7; >> 7 = 1 << 8i; the multiply puts i in the top byte.
+    var z = (v - lo) & ~v & hi;
+    var m = 0x0001020304050607;
+    return a - s + ((((z & (0 - z)) >> 7) * m) >> 56);
 }
 
 # Compare two null-terminated strings. Returns 1 if equal, 0 if not.

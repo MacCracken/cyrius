@@ -16,7 +16,7 @@ Memory and string operations on null-terminated C strings.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `strlen` | `strlen(s) → len` | Length of null-terminated string |
+| `strlen` | `strlen(s) → len` | Length of null-terminated string. Reads whole 8-aligned words, the one holding `s` first (its bytes before `s` masked), so the cost does not depend on `s`'s offset mod 8; every word read holds a byte of the string, so it never crosses a page (6.7.21) |
 | `streq` | `streq(a, b) → 0/1` | Compare two strings for equality |
 | `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes |
 | `memcpy` | `memcpy(dst, src, n) → dst` | Copy n bytes; the ranges must not overlap |

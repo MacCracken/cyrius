@@ -1,0 +1,181 @@
+# string_scan_words.tcyr — 6.7.21: lib/string.cyr's word-at-a-time scanners against byte-loop references, at
+# every start offset mod 8, and at guard pages (stdlib pass P1, roadmap § 6.7.21).
+#
+# strlen (issues/2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md). Through 6.7.20 strlen
+# walked BYTES to the next 8-byte boundary before reading words, so the same 13-byte string cost 1.7x more at
+# offset 1 than at offset 0 (cycc packs literals unaligned). It now reads the 8-aligned word holding s, forces
+# the word's bytes BEFORE s to 0xFF, and finds the NUL's index in the hit word by a multiply. What can go wrong
+# is exactly what these rows pin:
+#   - the bytes before s in its word are not masked: a NUL there ends the string before it starts;
+#   - the mask is a byte short or long (s & 7 bytes, no more): a NUL at s, or a 0x01 next to it, is misread;
+#   - the index of the NUL is wrong for some byte of the word, or a borrow from a lower zero flags a 0x01 above
+#     it (the LOWEST flag must win);
+#   - a read leaves the words the string occupies: the guard rows put the NUL as the LAST byte before a
+#     PROT_NONE page, and s on the FIRST bytes after one (the masked word read must stay on s's page).
+# Why in crossos/: the guard is 64 KiB (a whole page at 4 / 16 / 64 KiB: ecb's pages are 16K), as
+# derive_from_json_str_unterminated.tcyr places it, so its meaning is the host's. On Windows cyr_mprotect
+# declines (-38) and on cx / agnos cyr_mmap refuses (-1): there the guard rows check values only (SKIP by name).
+#
+# Mutations (2026-12-14, a scratch copy of lib/ with one change to strlen, this file rebuilt; the 6.7.20
+# strlen passes every row): the mask dropped, or one byte short (`>> 8`) -> the sweep RED (2,107 cases: a NUL
+# just below s) and the literal rows; one byte long (`* 256`) -> the sweep RED (32 cases), "" -> 8, then
+# SIGSEGV at the upper guard; the lowest flag not isolated (`z & (0 - z)` dropped), or the HIGHEST flag kept
+# -> the sweep RED (8,428 cases) and the lower-guard row; an extra read of the word below a (`load64(a - 8)`)
+# -> SIGSEGV at the lower guard (exit 139); an extra read of the word after the loop's (`load64(a + 8)`) ->
+# SIGSEGV at the upper guard.
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/mmap.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# The reference: a plain byte loop.
+fn _sw_ref_len(s) {
+    var n = 0;
+    while (load8(s + n) != 0) { n = n + 1; }
+    return n;
+}
+
+# The string's bytes: a cycle that holds the SWAR test's awkward values (0x01 and 0x80 / 0x81 / 0xFF: no
+# zero, but each sets one of the test's two terms) between ASCII ones.
+var _sw_fill = alloc(16);
+store64(_sw_fill, 0x7F81FF8001614101);
+store64(_sw_fill + 8, 0x0201807A20FE0130);
+
+# Lays out at s: `pre` in each of the 8 bytes below s, then 320 bytes of _sw_fill from phase f (no NUL).
+fn _sw_lay(s, f, pre) {
+    var j = 1;
+    while (j <= 8) { store8(s - j, pre); j = j + 1; }
+    j = 0;
+    while (j < 320) { store8(s + j, load8(_sw_fill + ((f + j) & 15))); j = j + 1; }
+    return s;
+}
+
+# Ends the string at s + n: a NUL, then `post` in the 9 bytes after it.
+fn _sw_end(s, n, post) {
+    store8(s + n, 0);
+    var j = 1;
+    while (j <= 9) { store8(s + n + j, post); j = j + 1; }
+    return s;
+}
+
+# Puts _sw_lay's bytes (phase f) back over s[n, n + 10).
+fn _sw_unend(s, n, f) {
+    var j = n;
+    while (j <= n + 9) { store8(s + j, load8(_sw_fill + ((f + j) & 15))); j = j + 1; }
+    return s;
+}
+
+test_group("strlen: every start offset 0-7, every length 0-300, the bytes around the string varied");
+var _sw_buf = alloc(512);
+var _sw_cases = 0;
+var _sw_bad = 0;
+var _sw_badref = 0;
+var _sw_off = 0;
+while (_sw_off < 8) {
+    var _sw_v = 0;
+    while (_sw_v < 4) {
+        # v 0: NULs below s and after the NUL (the mask's case); 1: 0x01 below and after (a borrow source
+        # next to the string); 2: 0x80 below, 0x01 after; 3: 0xFF below, NULs after. The byte before the NUL
+        # takes each of _sw_fill's 16 values as n moves.
+        var _sw_pre = 0;
+        var _sw_post = 0;
+        if (_sw_v == 1) { _sw_pre = 1; _sw_post = 1; }
+        if (_sw_v == 2) { _sw_pre = 128; _sw_post = 1; }
+        if (_sw_v == 3) { _sw_pre = 255; }
+        var _sw_s = _sw_lay(_sw_buf + 16 + _sw_off, _sw_v, _sw_pre);
+        var _sw_n = 0;
+        while (_sw_n <= 300) {
+            _sw_end(_sw_s, _sw_n, _sw_post);
+            var _sw_got = strlen(_sw_s);
+            if (_sw_got != _sw_n) { _sw_bad = _sw_bad + 1; }
+            if (_sw_got != _sw_ref_len(_sw_s)) { _sw_badref = _sw_badref + 1; }
+            _sw_unend(_sw_s, _sw_n, _sw_v);
+            _sw_cases = _sw_cases + 1;
+            _sw_n = _sw_n + 1;
+        }
+        _sw_v = _sw_v + 1;
+    }
+    _sw_off = _sw_off + 1;
+}
+assert_eq(_sw_bad, 0, "strlen == the length placed, in every case");
+assert_eq(_sw_badref, 0, "strlen == the byte-loop reference, in every case");
+assert_eq(_sw_cases, 8 * 301 * 4, "the sweep ran every case (8 offsets x 301 lengths x 4 surroundings)");
+
+test_group("strlen: literals, wherever cycc packed them");
+assert_eq(strlen(""), 0, "\"\" -> 0");
+assert_eq(strlen("x"), 1, "\"x\" -> 1");
+assert_eq(strlen("ab"), 2, "\"ab\" -> 2");
+assert_eq(strlen("prompt-hash-1"), 13, "\"prompt-hash-1\" -> 13 (the filed bench's key)");
+assert_eq(strlen("http://localhost:11434"), 22, "\"http://localhost:11434\" -> 22");
+assert_eq(strlen("\x01\x80\xff\x7f"), 4, "\"\\x01\\x80\\xff\\x7f\" -> 4");
+
+# The guard: 64 KiB PROT_NONE, 64 KiB readable, 64 KiB PROT_NONE. cx and agnos have no mmap (cyr_mmap refuses,
+# -1, by design: lib/mmap.cyr), Windows has no mprotect (-38): there the same rows run unguarded, values only.
+test_group("strlen at guard pages: the NUL as the last byte before one, s on the first bytes after one");
+var _sw_nomap = 0;
+#ifdef CYRIUS_TARGET_CX
+_sw_nomap = 1;
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+_sw_nomap = 1;
+#endif
+var _sw_g = 0;
+if (_sw_nomap == 1) {
+    var _sw_m = cyr_mmap(0, 196608, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+    assert_eq(_sw_m, 0 - 1, "cyr_mmap refuses on cx / agnos (-1): why there is no guard page");
+    _sw_g = alloc(196608);
+    assert_gt(_sw_g, 0, "the rows' memory (alloc)");
+    var _sw_skip1 = "  SKIP (cx / agnos): no mmap, so no PROT_NONE guard page: the rows check values only\n";
+    sys_write(1, _sw_skip1, strlen(_sw_skip1));
+} else {
+    _sw_g = cyr_mmap(0, 196608, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+    assert_gt(_sw_g, 0, "guard mapping");
+    #ifndef CYRIUS_TARGET_WIN
+    assert_eq(cyr_mprotect(_sw_g, 65536, 0), 0, "the lower guard PROT_NONE");
+    assert_eq(cyr_mprotect(_sw_g + 131072, 65536, 0), 0, "the upper guard PROT_NONE");
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    var _sw_skip2 = "  SKIP (windows): no PROT_NONE guard page (cyr_mprotect declines): the rows check values only\n";
+    sys_write(1, _sw_skip2, strlen(_sw_skip2));
+    var _sw_mp = cyr_mprotect(_sw_g, 65536, 0);
+    assert_eq(_sw_mp, 0 - 38, "cyr_mprotect declines on Windows (-38): why there is no guard page");
+    #endif
+}
+var _sw_lo = _sw_g + 65536;     # the first readable byte (page-aligned)
+var _sw_hi = _sw_g + 131072;    # the first byte of the upper guard
+
+# The NUL is the last readable byte: n = 0..64 puts s at every offset mod 8 and the NUL at every byte of its word.
+var _sw_gbad = 0;
+var _sw_k = 0;
+while (_sw_k <= 64) {
+    var _sw_t = _sw_hi - _sw_k - 1;
+    var _sw_j = 0;
+    while (_sw_j < _sw_k) { store8(_sw_t + _sw_j, 97 + (_sw_j % 26)); _sw_j = _sw_j + 1; }
+    store8(_sw_t + _sw_k, 0);
+    if (strlen(_sw_t) != _sw_k) { _sw_gbad = _sw_gbad + 1; }
+    _sw_k = _sw_k + 1;
+}
+assert_eq(_sw_gbad, 0, "the NUL as the last byte before the upper guard: every length 0-64 (every offset mod 8)");
+
+# s on the first 8 bytes after the lower guard, lengths 0-24: the masked first read is the page's first word.
+_sw_gbad = 0;
+var _sw_st = 0;
+while (_sw_st < 8) {
+    _sw_k = 0;
+    while (_sw_k <= 24) {
+        var _sw_j2 = 0;
+        while (_sw_j2 < 40) { store8(_sw_lo + _sw_j2, 0); _sw_j2 = _sw_j2 + 1; }
+        _sw_j2 = 0;
+        while (_sw_j2 < _sw_k) { store8(_sw_lo + _sw_st + _sw_j2, 65 + _sw_j2); _sw_j2 = _sw_j2 + 1; }
+        if (strlen(_sw_lo + _sw_st) != _sw_k) { _sw_gbad = _sw_gbad + 1; }
+        _sw_k = _sw_k + 1;
+    }
+    _sw_st = _sw_st + 1;
+}
+assert_eq(_sw_gbad, 0, "s on each of the first 8 bytes after the lower guard (NULs below s): every length 0-24");
+
+var r = assert_summary();
