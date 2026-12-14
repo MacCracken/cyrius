@@ -14,13 +14,17 @@
 #   axis 1  STATIC: in every lib/*.cyr that is not a fold (docs/ecosystem.md's lib/ rows) and every
 #           .cyr under cbt/ (recursively), each `syscall(0xF047, ..)` (ws2_32 send; 61511 spelled in decimal) passes
 #           `_win_send_chunk(..)` as its length on the same line, and each fn that calls WSASend
-#           (0xF02A / 61482) stores `_win_send_chunk(..)` (the WSABUF length) before it. Floors:
-#           3 send sites, 1 WSASend fn (today's: lib/net.cyr's _net_os_send, lib/async_win.cyr's
-#           relay writer and _async_send_task, lib/tls_native_conn.cyr's _tn_os_write).
+#           (0xF02A / 61482) stores `_win_send_chunk(..)` (the WSABUF length) before it, and each
+#           call of the relay's reader `_asw_relay_read(..)` passes `_win_send_chunk(..)` as its
+#           length on the same line: async_relay_once returns only the bytes written, so a read
+#           past one send's bound loses its tail (the 6.7.20 review measured 32 MiB read, 16 MiB
+#           sent). Floors: 3 send sites, 1 WSASend fn, 1 relay read (today's: lib/net.cyr's
+#           _net_os_send, lib/async_win.cyr's relay writer, _async_send_task and async_relay_once,
+#           lib/tls_native_conn.cyr's _tn_os_write).
 #   axis 2  BEHAVIOUR under wine (a private WINEPREFIX; SKIPPED BY NAME without wine — NOT hardware;
 #           the cass cross-OS leg runs the same .tcyr): net_send_chunk_bound.tcyr and
 #           net_rw_over_int_max.tcyr built CYRIUS_TARGET_WIN=1, each `<N> passed, 0 failed` with
-#           N at its floor (28 and 27: under wine W5 / A1 skip by name, its overlapped WSASend
+#           N at its floor (38 and 27: under wine W5 / A1 skip by name, its overlapped WSASend
 #           completing only once the peer drains it) and exit 0.
 #
 # MUTANTS (measured 2026-12-13, 6.7.20 w3lib lane, K2; wine 11.20; each in a scratch copy):
@@ -37,6 +41,10 @@
 #   _async_send_task's WSABUF.len back to    axis 1 FAIL (async_win.cyr:_async_send_task); axis 2
 #   _asw_buf_len (1 GiB)                     passes — W5 / A1 skip under wine; on cass W5 is RED
 #                                            (the 6.7.19 lib: 32 MiB taken whole)
+#   async_relay_once's read back to `len`    axis 1 FAIL (async_win.cyr:async_relay_once); axis 2
+#   (the 6.7.20 review's find)               FAIL (net_send_chunk_bound 36 / 2: W6's file position
+#                                            16 MiB + 4 KiB, W7 "written 16 MiB, file position
+#                                            32 MiB"); cass the same
 # Whole-gate SKIP is exit 77 (no build/cycc).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -75,13 +83,15 @@ for f in "$ROOT"/lib/*.cyr $(find "$ROOT/cbt" -name '*.cyr' | LC_ALL=C sort); do
         c ~ /_win_send_chunk\(/ { bw = 1 }
         c ~ /syscall\((0xF047|61511),/ { print (c ~ /_win_send_chunk\(/ ? "S ok " : "S BAD ") F ":" fn ":" NR }
         c ~ /syscall\((0xF02A|61482),/ { print (bw ? "W ok " : "W BAD ") F ":" fn ":" NR }
+        c ~ /_asw_relay_read\(/ && c !~ /^fn / { print (c ~ /_win_send_chunk\(/ ? "R ok " : "R BAD ") F ":" fn ":" NR }
     ' "$f"
 done > "$D/census"
 s1=$(awk '$1 == "S" && $2 == "ok"' "$D/census" | wc -l | tr -d ' ')
 w1=$(awk '$1 == "W" && $2 == "ok"' "$D/census" | wc -l | tr -d ' ')
+r1=$(awk '$1 == "R" && $2 == "ok"' "$D/census" | wc -l | tr -d ' ')
 b1=$(awk '$2 == "BAD" {print $3}' "$D/census" | tr '\n' ' ')
-if [ -n "$b1" ]; then bad "axis 1: a Winsock send asks for more than _win_send_chunk allows: $b1"
-elif [ "$s1" -lt 3 ] || [ "$w1" -lt 1 ]; then bad "axis 1: $s1 bounded send site(s) (floor 3), $w1 bounded WSASend fn(s) (floor 1) — the census reads nothing"
+if [ -n "$b1" ]; then bad "axis 1: a Winsock send (or a relay read feeding one) asks for more than _win_send_chunk allows: $b1"
+elif [ "$s1" -lt 3 ] || [ "$w1" -lt 1 ] || [ "$r1" -lt 1 ]; then bad "axis 1: $s1 bounded send site(s) (floor 3), $w1 bounded WSASend fn(s) (floor 1), $r1 bounded relay read(s) (floor 1) — the census reads nothing"
 else ok; fi
 
 # axis 2 — behaviour under wine.
@@ -89,7 +99,7 @@ if ! command -v wine >/dev/null 2>&1; then
     echo "  SKIP: axis 2 (no wine on PATH) — the census above still holds; cass runs the .tcyr"
 else
     mkdir -p "$WP" "$WHM" "$D/run"
-    for row in "net_send_chunk_bound 28" "net_rw_over_int_max 27"; do
+    for row in "net_send_chunk_bound 38" "net_rw_over_int_max 27"; do
         t=${row% *}; floor=${row#* }
         ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < "tests/tcyr/crossos/$t.tcyr" > "$D/run/$t.exe" 2> "$D/run/$t.err" ) || true
         if [ ! -s "$D/run/$t.exe" ]; then

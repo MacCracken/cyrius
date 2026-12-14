@@ -297,8 +297,12 @@ fn async_wait_rw(rt, fd): i64 {
 # round. A socket now goes through recv / send (0xF048 / 0xF047, sign-extended by their emitters);
 # Winsock's WSAENOTSOCK sends a file or pipe HANDLE back to ReadFile / WriteFile (the native TLS
 # transport's _tn_os_read / _tn_os_write rule). CHANGELOG [6.6.17]
+# ⛔ The read asks for no more than one send will (_win_send_chunk, 16 MiB): the relay returns only
+# the bytes written, so a byte read and not sent is lost to the caller — with the read at 1 GiB, a
+# 32 MiB file relayed into a blocking socket was read whole and 16 MiB sent (measured on cass and
+# under wine). CHANGELOG [6.7.20]
 fn async_relay_once(rt, rfd, wfd, buf, len): i64 {
-    var n = _asw_relay_read(rfd, buf, len);
+    var n = _asw_relay_read(rfd, buf, _win_send_chunk(len));
     if (n <= 0) { return n; }
     return _asw_relay_write(wfd, buf, n);
 }
@@ -330,9 +334,10 @@ fn _asw_relay_read(fd, buf, len): i64 {
     return e;
 }
 
-# Write `len` bytes to `fd`: send on a socket (a short send is legal), WriteFile on any other HANDLE.
-# The send asks for at most 16 MiB (_win_send_chunk: Windows copies a send whole into kernel memory
-# and refuses a large one WSAENOBUFS, CHANGELOG [6.7.20]); WriteFile at most 1 GiB (its DWORD, 6.7.19).
+# Write `len` bytes to `fd`: send on a socket, WriteFile on any other HANDLE. The send asks for at
+# most 16 MiB (_win_send_chunk: Windows copies a send whole into kernel memory and refuses a large
+# one WSAENOBUFS, CHANGELOG [6.7.20]) — async_relay_once reads no more than that, so a blocking
+# send takes all it read; WriteFile at most 1 GiB (its DWORD, 6.7.19).
 fn _asw_relay_write(fd, buf, len): i64 {
     if (_win_fd_aliases(fd) == 1) { return 0 - 9; }   # never a descriptor (6.7.16)
     var w = syscall(0xF047, fd, buf, _win_send_chunk(len), 0);    # send
