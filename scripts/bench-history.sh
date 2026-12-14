@@ -182,6 +182,7 @@ COMMIT=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo "unknown
 BRANCH=$(git -C "$REPO_ROOT" branch --show-current 2>/dev/null || echo "unknown")
 
 TIER="${1:-all}"
+BENCH_FAILED=0
 
 mkdir -p "$TMPDIR"
 
@@ -212,9 +213,21 @@ run_bench() {
     fi
     chmod +x "$TMPDIR/$name"
 
-    # Run and capture output (tr converts null bytes to newlines)
-    local output
-    output=$("$TMPDIR/$name" 2>/dev/null | tr '\0' '\n') || true
+    # Run and capture output (tr converts null bytes to newlines).
+    # 6.7.21 — a bench that EXITS NON-ZERO is named and its rows are not recorded. This was
+    # `output=$("$bin" 2>/dev/null | tr ...) || true`: the pipeline's status is tr's, so a bench that
+    # crashed, or (since 6.7.21) found a row's answer wrong and exited 1, recorded whatever it had
+    # printed and said nothing. The run still ends 1 (BENCH_FAILED below). CHANGELOG [6.7.21]
+    local output rc
+    rc=0
+    "$TMPDIR/$name" > "$TMPDIR/$name.out" 2> "$TMPDIR/$name.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "  FAIL: $name exited $rc — its rows are NOT recorded"
+        sed -n '1,2p' "$TMPDIR/$name.err" | sed 's/^/      /'
+        BENCH_FAILED=$((BENCH_FAILED + 1))
+        return
+    fi
+    output=$(tr '\0' '\n' < "$TMPDIR/$name.out")
 
     # Parse bench output lines:
     #   bench_name: 123ns avg (min=100ns max=200ns) [10000 iters]
@@ -262,6 +275,7 @@ if [ "$TIER" = "--tier1" ]; then
     echo ""
     echo "Tier 1 complete."
     rm -rf "$TMPDIR"
+    [ "$BENCH_FAILED" -eq 0 ] || { echo "error: $BENCH_FAILED benchmark(s) failed (named above)" >&2; exit 1; }
     exit 0
 fi
 
@@ -279,6 +293,7 @@ if [ "$TIER" = "--tier2" ]; then
     echo ""
     echo "Tier 2 complete."
     rm -rf "$TMPDIR"
+    [ "$BENCH_FAILED" -eq 0 ] || { echo "error: $BENCH_FAILED benchmark(s) failed (named above)" >&2; exit 1; }
     exit 0
 fi
 
@@ -411,3 +426,4 @@ render_md
 echo "Updated BENCHMARKS.md"
 
 rm -rf "$TMPDIR"
+[ "$BENCH_FAILED" -eq 0 ] || { echo "error: $BENCH_FAILED benchmark(s) failed (named above)" >&2; exit 1; }
