@@ -431,14 +431,19 @@ fn PP_DVGET(out, op, fi): i64 {
     return op;
 }
 # The pairs form's key lookup and field `fi` (a field whose name an earlier field has is never read: PP_DFIELD_SHADOW).
+# 6.7.17: bayan 1.11.0 deprecates the bare name (the same answer). CHANGELOG [6.7.17]
+# 6.7.21: the name is looked up as the C string it is (`bayan_json_get_by_cstr`, the same compare: length, then bytes),
+# so a decode allocates no key: a refused `str_from("<field>")` passed 0, which bayan answers "absent", and the decoder
+# returned its struct with that field 0 where the document said 2 (item 2 of
+# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md); every decode also leaked a Str header per
+# field. CHANGELOG [6.7.21]
 fn PP_DPAIRS_KEY(S, out, op, fi): i64 {
-    # 6.7.17: bayan 1.11.0 deprecates the bare name (the same answer). CHANGELOG [6.7.17]
-    op = op + PP_EMIT_STR(out, op, "v = bayan_json_get_by_str(pairs, str_from(\"");
+    op = op + PP_EMIT_STR(out, op, "v = bayan_json_get_by_cstr(pairs, \"");
     op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + fi * 32);
-    op = op + PP_EMIT_STR(out, op, "\"));\n");
+    op = op + PP_EMIT_STR(out, op, "\");\n");
     return PP_DPAIRS_FIELD(S, out, op, fi);
 }
-# The pairs form's field `fi`, `v` holding bayan_json_get_by_str's Str for its key (0 for a missing key):
+# The pairs form's field `fi`, `v` holding bayan_json_get_by_cstr's Str for its key (0 for a missing key):
 #   untyped / a builtin integer — PP_DPAIRS_INT, the scanner's reading (v5.9.35: a typed integer was taken for a nested
 #     struct, `i64_from_json` undefined; 6.7.19: it was str_to_int(v)); f64 / f32 PP_DFLT_PAIRS (v6.3.40); bool
 #     PP_DBOOL_PAIRS (6.7.3);
@@ -457,7 +462,7 @@ fn PP_DPAIRS_FIELD(S, out, op, fi): i64 {
         return PP_DVEC_DEC(out, op, off, vk, "_cy_json_arr(v)");
     }
     if (k == 3) { return PP_DFLT_PAIRS(out, op, PP_DFIELD_FLT(S, fi), off); }
-    if (k == 4) { return PP_DPAIRS_CALL(out, op, "_cy_pdec_str", off); }
+    if (k == 4) { return PP_DTEXT_ARM(out, op, "_cy_pdec_str", off, 1); }
     if (k == 5) { return PP_DPAIRS_INT(out, op, PP_DFIELD_INT(S, fi), off); }
     if (k == 6) { return PP_DBOOL_PAIRS(out, op, off); }
     if (k == 7) { return PP_DCSTR_PAIRS(out, op, off); }
@@ -468,13 +473,18 @@ fn PP_DPAIRS_FIELD(S, out, op, fi): i64 {
 # (6.7.19's a6). `_cy_pdec_isobj(v)` is that test — `v`'s first byte as the scanner sees it (the opening `"` of a
 # quoted value) is a `{` — and `_cy_nestcp` copies the inner decode in, or answers 0 when the inner decoder's
 # allocation was refused, which the decoder returns (the memcpy read the 0 and faulted). CHANGELOG [6.7.19]
+# 6.7.21: an object bayan_json_parse refuses (its 0: a refused allocation, or a duplicate key since bayan 1.11.1)
+# clears `_vok` too, by a compare (no jump: PP_DFKIND's note). The inner decoder is still called on the 0, as it was:
+# a derived one answers a zeroed struct for no pairs, which `_cy_nestcp` copied in, so the field read as an object of
+# absent keys (item 2 of issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). CHANGELOG [6.7.21]
 fn PP_DNEST_PAIRS(S, out, op, fi): i64 {
     var tn = S + 0x1FE000 + fi * 32;
-    op = op + PP_EMIT_STR(out, op, "if (_cy_pdec_isobj(v) == 1) { _vok = _vok & _cy_nestcp(ptr + ");
+    op = op + PP_EMIT_STR(out, op, "if (_cy_pdec_isobj(v) == 1) { _q = bayan_json_parse(v); ");
+    op = op + PP_EMIT_STR(out, op, "_vok = _vok & (_q != 0) & _cy_nestcp(ptr + ");
     op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
     op = op + PP_EMIT_STR(out, op, ", ");
     op = op + PP_EMIT_STR(out, op, tn);
-    op = op + PP_EMIT_STR(out, op, "_from_json(bayan_json_parse(v)), ");
+    op = op + PP_EMIT_STR(out, op, "_from_json(_q), ");
     op = op + PP_EMIT_INT(out, op, PP_DERIVE_TSZ(tn));
     op = op + PP_EMIT_STR(out, op, "); }\n");
     return op;
@@ -536,7 +546,7 @@ fn PP_DSCAN_FIELD(S, out, op, fi): i64 {
         return PP_DVEC_DEC(out, op, off, vk, "json + _p");
     }
     if (k == 3) { return PP_DFLT_SCAN(out, op, PP_DFIELD_FLT(S, fi), off); }
-    if (k == 4) { return PP_DSCAN_CALL(out, op, "_cy_jdec_str", off, 0); }
+    if (k == 4) { return PP_DTEXT_ARM(out, op, "_cy_jdec_str", off, 0); }
     if (k == 5) { return PP_DSCAN_CALL(out, op, "_cy_jdec_int", off, PP_DFIELD_INT(S, fi)); }
     if (k == 6) { return PP_DBOOL_SCAN(out, op, off); }
     if (k == 7) { return PP_DCSTR_SCAN(out, op, off); }
@@ -637,12 +647,15 @@ fn PP_DHAS_KIND(S, field_count, k): i64 {
 fn PP_DHAS_VEC(S, field_count): i64 {
     return PP_DHAS_KIND(S, field_count, 2);
 }
-# 1 when a decoder of the struct keeps `_vok`: it has a `Vec` field or a nested one (PP_DNEST_PAIRS, PP_DNEST_SCAN).
+# 1 when a decoder of the struct keeps `_vok`: it has a `Vec` field, a nested one (PP_DNEST_PAIRS, PP_DNEST_SCAN) or
+# (6.7.21) a `Str` / `cstring` one (PP_DTEXT_ARM: a refused copy). CHANGELOG [6.7.21]
 fn PP_DNEED_VOK(S, field_count): i64 {
     if (PP_DHAS_VEC(S, field_count) == 1) { return 1; }
+    if (PP_DHAS_KIND(S, field_count, 4) == 1) { return 1; }
+    if (PP_DHAS_KIND(S, field_count, 7) == 1) { return 1; }
     return PP_DHAS_KIND(S, field_count, 8);
 }
-# A decoder's `_vok` (PP_DVEC_DEC, PP_DVECS_SCAN, the nested arms), declared when PP_DNEED_VOK.
+# A decoder's `_vok` (PP_DVEC_DEC, PP_DVECS_SCAN, the nested and text arms), declared when PP_DNEED_VOK.
 fn PP_DVOK_DECL(S, out, op, field_count): i64 {
     if (PP_DNEED_VOK(S, field_count) == 1) { op = op + PP_EMIT_STR(out, op, "var _vok = 1;\n"); }
     return op;
@@ -758,7 +771,8 @@ fn PP_DKIND_ONE(out, op, k): i64 {
     return op;
 }
 # The pairs form's scratch, each declared only when a field needs it: `json` / `_p` for PP_DVECS_PAIRS (a
-# `Vec<#derive struct>` field), `_q` for PP_DPAIRS_Q (a field PP_DPAIRS_NEEDQ names), `_vok` (PP_DVOK_DECL).
+# `Vec<#derive struct>` field), `_q` for PP_DPAIRS_Q and PP_DNEST_PAIRS (a field PP_DPAIRS_NEEDQ names), `_vok`
+# (PP_DVOK_DECL).
 fn PP_DPAIRS_VARS(S, out, op, field_count): i64 {
     var vs = 0;
     var q = 0;
@@ -774,13 +788,15 @@ fn PP_DPAIRS_VARS(S, out, op, field_count): i64 {
     if (q == 1) { op = op + PP_EMIT_STR(out, op, "var _q = 0;\n"); }
     return PP_DVOK_DECL(S, out, op, field_count);
 }
-# 1 when field `fi`'s pairs arm reads through `_q` (PP_DPAIRS_Q): an untyped, builtin integer, f64 / f32 or bool field.
+# 1 when field `fi`'s pairs arm reads through `_q` (PP_DPAIRS_Q): an untyped, builtin integer, f64 / f32 or bool field;
+# or holds its object's pairs there (PP_DNEST_PAIRS, 6.7.21): a nested one. CHANGELOG [6.7.21]
 fn PP_DPAIRS_NEEDQ(S, fi): i64 {
     var k = PP_DFKIND(S, fi);
     if (k == 1) { return 1; }
     if (k == 3) { return 1; }
     if (k == 5) { return 1; }
     if (k == 6) { return 1; }
+    if (k == 8) { return 1; }
     return 0;
 }
 # The LAST `#derive` registration of the name at `tn` (NUL-terminated) this run, 1-based; 0 = none.

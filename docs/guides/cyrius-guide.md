@@ -4754,9 +4754,16 @@ and the pairs form left a missing key's field as allocated (6.7.19's `alloc_push
 visible: a reset arena hands its old bytes back, and a missing `Str` came back a wild pointer). Both
 return 0 when the struct's own allocation, a nested struct field's, or a `Vec` field's vec or its
 growth is refused (6.7.19; each wrote through the 0 and faulted, stored it, or exited the process on
-the growth). It needs `lib/bayan.cyr` in scope. A field name declared twice (a warning; an error under
-`--strict`, see [Structs](#structs)) has one key, the first field's: the writer writes it once and both
-decoders fill only the first field, the later one left 0 (6.7.20; the pairs form filled both).
+the growth), and (6.7.21) when a `Str` or `cstring` field's copy is refused, or, in the pairs form, a
+nested object's `bayan_json_parse`: a refused allocation is the decoder's failure, never a field read
+as absent. Through 6.7.20 those came back as a struct with that field 0 (a nested struct's every
+field), as if the document lacked the key, and the pairs form allocated a `Str` key per field
+(`str_from("<field>")`), a refused one reading its field absent too; it now looks each key up as
+the C string it is (`bayan_json_get_by_cstr`), allocating none. A `null` or missing `Str` /
+`cstring` allocates nothing and is no failure. It needs `lib/bayan.cyr` in scope. A field name
+declared twice (a warning; an error under `--strict`, see [Structs](#structs)) has one key, the first
+field's: the writer writes it once and both decoders fill only the first field, the later one left 0
+(6.7.20; the pairs form filled both).
 
 ```cyrius
 include "lib/bayan.cyr"

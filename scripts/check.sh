@@ -3289,6 +3289,10 @@ _chk_gate "$ROOT/tests/gates/frontend/narrow_fields_checked.sh"
 # copy on decode): the issue's repro verbatim and 167 codec checks; (B7-4b) a `Str` field unescapes in
 # both decoders — x86 / IR / DCE / aarch64 / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/derive_cstring_field.sh"
+# 6.7.21 — a refused allocation inside a #derive(Serialize) reader (the pairs form's key, a Str / cstring copy, a
+# nested object's parse) is the decoder's 0, never a struct with that field absent: the filed repro verbatim and
+# derive_decoders_agree.tcyr, x86 / IR / DCE / aarch64 / PE (and cx). Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/frontend/derive_reader_refused_alloc.sh"
 _chk_gate "$ROOT/tests/gates/codegen/by_value_arg_copy.sh"   # 6.7.7 (call arguments)
 # 6.7.6 (Break 1, lane C) — cyrius.cyml git first, local development by an explicit switch
 _chk_gate "$ROOT/tests/gates/toolchain/lib_overlay_include.sh"

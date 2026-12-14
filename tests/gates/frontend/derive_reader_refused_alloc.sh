@@ -1,0 +1,203 @@
+#!/bin/sh
+# tests/gates/frontend/derive_reader_refused_alloc.sh — 6.7.21 (item 2 of
+# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md)
+#
+# A REFUSED ALLOCATION INSIDE A `#derive(Serialize)` READER IS ITS FAILURE, 0 — NEVER A STRUCT WITH THAT FIELD ABSENT.
+# The two decoders (`T_from_json_str` the scanner, `T_from_json(pairs)` the pairs form) return 0 when an allocation
+# a field's read needs is refused: the pairs form's key (it was `str_from("<field>")`, and a refused one passed 0,
+# which bayan answers "absent"), a `Str` / `cstring` field's copy (its 0 was stored as the field) and a nested
+# object's bayan_json_parse (the inner decoder made a zeroed struct of the 0 and it was copied in). Each decode
+# returned its struct, non-zero, holding a value the document did not say. The pairs form now looks the key up as
+# the C string it is (`bayan_json_get_by_cstr`: no allocation), and a refused copy or parse clears the decoder's
+# `_vok`, so it returns 0 at its end (src/frontend/lex/pp/accessor.cyr PP_DTEXT_HELPERS / PP_DTEXT_ARM,
+# serialize.cyr PP_DPAIRS_KEY / PP_DNEST_PAIRS). Item 1 (a refused struct allocation, 6.7.19) is R2's.
+#
+#   R1  the filed repro VERBATIM (its manifest's stdlib list prepended in order: syscalls string alloc str fmt vec io
+#       args math bayan; it replaces `alloc` with one refusing the N-th request after fi_arm(N)), cases 1 (the
+#       scanner) and 5 (the pairs form) at N = 0 .. 6. A decode of `{"rate":1.5,"kind":2,"label":"x"}` makes three
+#       allocations in each decoder (the struct, the label's decoded bytes, its Str header), so N = 1 .. 3 print
+#       `0 returned` and N = 0, 4 .. 6 (nothing refused) the whole struct, `kind = 2, label = x`. Through 6.7.20:
+#       case 1 N = 2 / 3 and case 5 N = 4 .. 6 gave `label = (null)`, case 5 N = 3 `kind = 0`, and case 5 N = 2
+#       (a refused "rate" key) the struct with rate 0 — each a non-zero struct, exit 0.
+#   R2  the filed real-heap repro VERBATIM under `ulimit -v 1048576` (x86_64 legs): the heap exhausted, the
+#       scanner prints `0 returned`, exit 0 (6.7.18: exit 139 in the memset; fixed in 6.7.19, kept as a row).
+#   T   tests/tcyr/crossos/derive_decoders_agree.tcyr on every leg, cx included: its "refused read" rows hold every
+#       other shape — a bare value's text copy, a cstring, a nested object's parse (the pairs form), a null / missing
+#       key (no failure, no allocation), the pairs form allocating no key, and every allocation of an every-kind
+#       struct's decode refused alone, through both decoders — and every leg's total is the x86 run's (floor 764).
+# Legs: x86_64 ELF (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), PE (wine, a private prefix),
+# and for T cx (cxvm). R1 / R2 do not run on cx: the repro's own allocator maps its arena with a raw mmap and reads
+# argv, and a cx guest has neither (cxvm answers mmap -38 and passes no arguments: docs/stdlib-reference.md § args).
+#
+# MUTATION LEDGER (2026-12-14; a scratch copy of src/ with the one change, its compiler built by the tree's cycc, this
+# gate run with CYCC=<that compiler>; the aarch64 and cx legs' compilers are built from the TREE's src by CYCC, so they
+# stay green under every mutant):
+#   CYCC= the tree before (6180a0987)                   -> RED 40: R1 case 1 N 2 / 3 and case 5 N 2 .. 6 (7 a leg) and
+#                                                          T (25 of its rows) on x86 / IR=1 / IR=3 / DCE=1 / PE
+#   the text helpers' refused copy not reported (no     -> RED 25: R1 case 1 N 2 / 3 and case 5 N 2 / 3 and T (10 rows)
+#   `ok` store, `_cy_pdec_*` answering 1)                  on the same five legs (`label = (null)`)
+#   the pairs key back to `str_from("<field>")`         -> RED 30: R1 case 5 N 2 .. 6 (the keys' allocations shift the
+#                                                          count) and T (20 rows) on the same five legs
+#   the nested parse's `(_q != 0)` dropped               -> RED 5: T (2 rows) on the same five legs (the repro has no
+#                                                          nested field)
+#   a missing key's `_cy_pdec_*` answering 0             -> RED 5: T on the same five legs (exit 139 after its first
+#                                                          failing row reads the 0)
+#   real tree                                            -> GREEN 95
+set -u
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$ROOT" || exit 2
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
+G=derive_reader_refused_alloc
+[ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
+D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+# A PRIVATE wine prefix under $D (never ~/.wine), torn down with its server dir on exit — the
+# derive_cstring_field.sh helper.
+WP="$D/wine"
+WHM="$D/whome"
+_wine_down() {
+    [ -d "$WP" ] || return 0
+    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
+    WINEPREFIX="$WP" wineserver -k >/dev/null 2>&1 || true
+    WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
+    rm -rf "$_ws" || true
+}
+trap '_wine_down; rm -rf "$D"' EXIT
+ulimit -c 0 2>/dev/null
+
+fails=0
+skips=0
+oks=0
+ok()  { oks=$((oks + 1)); }
+bad() { echo "  FAIL $1"; fails=$((fails + 1)); }
+
+# The filed repros, read where the issue keeps them (issues/repros/, or issues/archived/repros/ once it is archived).
+RD="$ROOT/docs/development/issues/repros"
+[ -f "$RD/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.cyr" ] \
+    || RD="$ROOT/docs/development/issues/archived/repros"
+R1F="$RD/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.cyr"
+R2F="$RD/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation-real-heap.cyr"
+[ -f "$R1F" ] && [ -f "$R2F" ] \
+    || { echo "FAIL: $G: the filed repros are missing (issues/repros/ and archived/repros/)"; exit 1; }
+# The manifest's `[deps] stdlib` list, in its order, then the file (a raw cycc build, as `cyrius build` prepends them).
+for r in R1 R2; do
+    eval "f=\$${r}F"
+    for m in syscalls string alloc str fmt vec io args math bayan; do
+        printf 'include "lib/%s.cyr"\n' "$m"
+    done > "$D/$r.cyr"
+    cat "$f" >> "$D/$r.cyr"
+done
+
+# The legs this box can run: aarch64 under qemu, PE under wine.
+A64=""; WINE=0
+if command -v qemu-aarch64 > /dev/null 2>&1; then
+    if "$CC" < src/main_aarch64.cyr > "$D/cc_a64" 2> /dev/null && [ -s "$D/cc_a64" ]; then
+        chmod +x "$D/cc_a64"; A64="$D/cc_a64"
+    else bad "aarch64: src/main_aarch64.cyr did not build"; fi
+else echo "  SKIP: aarch64 leg (qemu-aarch64 not installed)"; skips=$((skips + 1)); fi
+if command -v wine > /dev/null 2>&1; then WINE=1
+else echo "  SKIP: PE leg (wine not installed)"; skips=$((skips + 1)); fi
+# cx: the cx compiler and its VM, built from this tree.
+CXC=""; CXVM=""
+if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
+    && "$CC" < programs/cxvm.cyr > "$D/cxvm" 2> /dev/null && [ -s "$D/cxvm" ]; then
+    chmod +x "$D/cc_cx" "$D/cxvm"; CXC="$D/cc_cx"; CXVM="$D/cxvm"
+else bad "cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
+TC=tests/tcyr/crossos/derive_decoders_agree.tcyr
+[ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
+TFLOOR=764
+
+# build <leg> <src> <out>: 0 when it built (an `error` line or an empty output is no build).
+build() {
+    case "$1" in
+        x86)   "$CC" < "$2" > "$3" 2> "$3.err" || return 1 ;;
+        x86:*) env "${1#x86:}" "$CC" < "$2" > "$3" 2> "$3.err" || return 1 ;;
+        a64)   "$A64" < "$2" > "$3" 2> "$3.err" || return 1 ;;
+        pe)    CYRIUS_TARGET_WIN=1 "$CC" < "$2" > "$3" 2> "$3.err" || return 1 ;;
+        cx)    "$CXC" < "$2" > "$3" 2> "$3.err" || return 1 ;;
+    esac
+    [ -s "$3" ] || return 1
+    grep -q '^error' "$3.err" && return 1
+    chmod +x "$3"
+    return 0
+}
+# run <leg> <binary> <args>: OUT (CR stripped) and RC.
+run() {
+    l=$1; b=$2; shift 2
+    RC=0
+    case "$l" in
+        x86|x86:*) OUT=$(timeout 60 "$b" "$@" 2>&1) || RC=$? ;;
+        a64)       OUT=$(timeout 120 qemu-aarch64 "$b" "$@" 2>&1) || RC=$? ;;
+        pe)        cp "$b" "$b.exe"
+                   OUT=$(cd "$D" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+                       WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine "$b.exe" "$@" \
+                       2> /dev/null) || RC=$? ;;
+        cx)        OUT=$(timeout 600 "$CXVM" < "$b" 2>&1) || RC=$? ;;
+    esac
+    OUT=$(printf '%s' "$OUT" | tr -d '\r')
+}
+
+LEGS="x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1"
+[ -n "$A64" ] && LEGS="$LEGS a64"
+[ "$WINE" = 1 ] && LEGS="$LEGS pe"
+
+# T: the tcyr's total on a leg ("N passed, 0 failed (N total)"), every leg's equal to the first (x86) run's.
+TWANT=""
+t_leg() {
+    tb="$D/t.$(echo "$1" | tr ':=' '__')"
+    if ! build "$1" "$TC" "$tb"; then bad "T $1: $TC did not build: $(grep '^error' "$tb.err" | head -1)"; return 0; fi
+    run "$1" "$tb"
+    last=$(printf '%s\n' "$OUT" | tail -1)
+    tot=$(printf '%s\n' "$last" | sed -n 's/^\([0-9][0-9]*\) passed, 0 failed ([0-9]* total)$/\1/p')
+    if [ "$RC" != 0 ] || [ -z "$tot" ]; then
+        bad "T $1: exit $RC, '$last'"; printf '%s\n' "$OUT" | grep FAIL | head -5; return 0
+    fi
+    [ -n "$TWANT" ] || TWANT=$tot
+    if [ "$tot" -lt "$TFLOOR" ]; then bad "T $1: $tot rows, the floor is $TFLOOR"
+    elif [ "$tot" != "$TWANT" ]; then bad "T $1: $tot rows, the x86 run's $TWANT"
+    else ok; fi
+}
+
+for leg in $LEGS; do
+    t_leg "$leg"
+    b="$D/r1.$(echo "$leg" | tr ':=' '__')"
+    if ! build "$leg" "$D/R1.cyr" "$b"; then
+        bad "R1 $leg: the filed repro did not build: $(grep '^error' "$b.err" | head -1)"; continue
+    fi
+    for c in 1 5; do
+        for n in 0 1 2 3 4 5 6; do
+            run "$leg" "$b" "$c" "$n"
+            case $n in 1|2|3) want='0 returned' ;; *) want='returned, kind = 2, label = x' ;; esac
+            got=$(printf '%s\n' "$OUT" | tail -1)
+            if [ "$RC" != 0 ]; then bad "R1 $leg case $c N=$n: exit $RC (want 0): $got"
+            elif [ "$n" -ge 1 ] && [ "$n" -le 3 ]; then
+                if [ "$got" = "$want" ]; then ok; else bad "R1 $leg case $c N=$n: '$got' (want '$want')"; fi
+            else
+                case $got in 0\ *) bad "R1 $leg case $c N=$n: '$got' (want a struct, '$want')" ;;
+                    *"$want") ok ;;
+                    *) bad "R1 $leg case $c N=$n: '$got' (want '... $want')" ;;
+                esac
+            fi
+        done
+    done
+    case $leg in
+        x86|x86:*)
+            b2="$D/r2.$(echo "$leg" | tr ':=' '__')"
+            if ! build "$leg" "$D/R2.cyr" "$b2"; then
+                bad "R2 $leg: the real-heap repro did not build: $(grep '^error' "$b2.err" | head -1)"; continue
+            fi
+            RC=0; OUT=$( (ulimit -v 1048576; timeout 120 "$b2") 2>&1) || RC=$?
+            if [ "$RC" = 0 ] && [ "$(printf '%s\n' "$OUT" | tail -1)" = '0 returned' ]; then ok
+            else bad "R2 $leg: exit $RC, '$(printf '%s\n' "$OUT" | tail -1)' (want exit 0, '0 returned')"; fi ;;
+    esac
+done
+
+[ -n "$CXC" ] && t_leg cx
+
+echo "$G: $oks passed, $fails failed, $skips skipped"
+[ "$fails" = 0 ] || exit 1
+if [ "$oks" -lt 64 ]; then echo "FAIL: $G: $oks rows ran, the floor is 64 (4 x86 legs x 16)"; exit 1; fi
+echo "PASS: $G — a refused key, Str / cstring copy, nested parse or struct allocation in a #derive reader" \
+    "returns 0: the filed repro (R1) and the tcyr (T) on x86 / IR / DCE / aarch64 / PE (T on cx too)," \
+    "the real heap (R2)"
+exit 0
