@@ -914,9 +914,10 @@ fn dt_strptime(s, fmt): i64 {
     if (second > 59) { return 0 - 1; }
     var secs = _chrono_ymd_to_epoch_secs(year, month, day, hour, minute, second);
     # A DateTime is i64 nanoseconds: whole seconds from 1677-09-21T00:12:44Z to
-    # 2262-04-11T23:47:16Z. Outside them -1, never a wrapped product: a %Y from 2263 on wrapped
-    # until 6.7.21, and one before 1677 would now that the years before 1970 count back. -1 is
-    # never a whole second's ns, so it cannot be mistaken for a date. CHANGELOG [6.7.21]
+    # 2262-04-11T23:47:16Z. Outside them -1, never a wrapped product: a date after
+    # 2262-04-11T23:47:16Z wrapped until 6.7.21, and one before 1677-09-21T00:12:44Z would now
+    # that the years before 1970 count back. -1 is never a whole second's ns, so it cannot be
+    # mistaken for a date. CHANGELOG [6.7.21]
     if (secs < 0 - 9223372036) { return 0 - 1; }
     if (secs > 9223372036) { return 0 - 1; }
     return secs * 1000000000;
