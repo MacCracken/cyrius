@@ -2561,8 +2561,10 @@ refused by name, at the call, in every spelling the receives read (by name, an e
 vector*, *a vector value cannot be passed to an integer parameter - 'mkv' returns a vector, passed to parameter 'n' of
 'takei'* (*an f64 parameter* for an `f64` one), *… passed to 'syscall'*. A vector fn's own `return`, a value-form or
 `*V` parameter and a parameter its callee ignores that is declared the vector (`fn takev(x: f64v2)`) are unchanged;
-a bool parameter or return and a struct or pointer parameter keep their own refusals. ⚠ Through 6.7.15 each handed
-over one word — x86_64 / aarch64 rax's leftover (0), cx / Windows lane 0 (41), `return mkv(41, 7) + 1;` 1 / 42 —
+a bool parameter or return and a struct or pointer parameter keep their own refusals. An enum variant's constructor is
+such an untyped parameter, `: stack` or boxed (6.7.21): `Ok(w)`, `Some(mkv())`, `Bv(w)` are refused *… passed to
+'Ok'* — through 6.7.20 they passed one word, the check standing down for a callee with no source definition. ⚠ Through
+6.7.15 each handed over one word — x86_64 / aarch64 rax's leftover (0), cx / Windows lane 0 (41), `return mkv(41, 7) + 1;` 1 / 42 —
 and `return mkv(41, 7);` faulted on Windows (exit 5: the tail call passed `mkv` no hidden result pointer); 6.7.12
 listed the untyped argument among the discarded results.
 

@@ -28,8 +28,13 @@
 #           `Ok(load64(&n))`, `Ok(&G)`, a `*T` field, a `: *T` call, a call's field, a generic at i64 / `*T`, a nullary
 #           variant, and an ORDINARY untyped fn (`ok_via(0, n)`: D5 (a) stays whole for every other fn, D6).
 #           tests/tcyr/crossos/stack_payload_struct_carried.tcyr runs the values on every host.
+#   axis 5  (met beside D6) A VECTOR VALUE INTO ANY VARIANT CONSTRUCTOR — `: stack` or boxed — is refused as into any
+#           untyped parameter (6.7.16's D101, 6.7.17's D24): `_vsc_arg` stood down for a callee with no source
+#           definition, which every constructor is, so `Ok(w)`, `Some(mkv())`, `Bv(w)` passed one word in silence. A
+#           constructor carries fn flag 4194304 now. `Ok(&w)` and a lane (`Ok(load64(&w))`) compile.
 #
-# MUTATION LEDGER (2026-12-14; the tree with the one change, its 2-stage cycc, this gate run with CYCC=):
+# MUTATION LEDGER (2026-12-14; the tree with the one change, its 2-stage cycc, this gate run with CYCC=; M1-M4 measured
+# before S19 and axis 5 were rows — they are M5's and M6 / M7's):
 #   M1 CYCC= the tree before D6 (600351593)                -> RED 45: R1 R2, every axis-2 row (L/P/F/C/D x 4 sizes),
 #                                                            S1-S17, X R1 / R2 / L4 on the macho_x86 and pe legs (the
 #                                                            aarch64 / cx compilers are built from the tree); K green
@@ -39,7 +44,9 @@
 #   M4 the constructor mark not set (enum.cyr)             -> RED 54: as M2
 #   M5 `_bx_pcmpe_arg` asking `_ssc_arg` after the         -> RED 1: S19 (two error lines; S19 is green on M1-M4)
 #      argument's own refusal (ec63c2194)
-#   real tree                                              -> GREEN 71
+#   M6 CYCC= the tree before axis 5 (2304a8249)            -> RED 10: V1-V8, X V1 on the macho_x86 and pe legs
+#   M7 the constructor's fn flag 4194304 not set           -> RED 13: V1-V8, X V1 on every leg
+#   real tree                                              -> GREEN 85
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
@@ -259,6 +266,27 @@ fn m(): i64 { var t, v = f(); return v >> 32; }
 sys_exit_group(m());
 ' 56
 
+# ── axis 5: a vector value into any variant constructor (D101 / D24's untyped parameter) ──
+echo "=== axis 5: a vector value into a : stack or boxed constructor ==="
+VMSG="a vector value cannot be passed to an integer parameter"
+VB='enum Bx { Bv(x); B2(x, y); }
+'
+refuse "V1 Ok(w), a vector local" "$VMSG - 'w' is a vector, passed to 'Ok'" "$H"'fn f(): Result { var w: f64v2; return Ok(w); }'
+refuse "V2 Some(mkv()), a vector call" "$VMSG - 'mkv' returns a vector, passed to 'Some'" "$H"'fn mkv(): f64v2 { var w: f64v2; return w; }
+fn f(): Option { return Some(mkv()); }'
+refuse "V3 Err(*p), p a *f64v2" "$VMSG - '*p' is a vector, passed to 'Err'" "$H"'fn f(p: *f64v2): Result { return Err(*p); }'
+refuse "V4 Vv(w), an i32v4 parameter" "$VMSG - 'w' is a vector, passed to 'Vv'" "$H"'fn f(w: i32v4) { return Vv(w); }'
+refuse "V5 Bv(w), a boxed constructor" "$VMSG - 'w' is a vector, passed to 'Bv'" "$H$VB"'fn f(): i64 { var w: f64v2; return Bv(w); }'
+refuse "V6 B2(1, w), a boxed two-field one" "$VMSG - 'w' is a vector, passed to 'B2'" "$H$VB"'fn f(): i64 { var w: f64v2; return B2(1, w); }'
+refuse "V7 Ok(wa), an array of vectors" "$VMSG - 'wa' is an array of vectors, passed to 'Ok'" "$H"'fn f(): Result { var wa: f64v2[2]; return Ok(wa); }'
+refuse "V8 top level: Ok(mkv())" "$VMSG - 'mkv' returns a vector, passed to 'Ok'" "$H"'fn mkv(): f64v2 { var w: f64v2; return w; }
+var t, v = Ok(mkv());
+'
+accept "VK1 Ok(&w) and a lane carry" "$H$VB"'fn f(k): Result { var w: f64v2; store64(&w, 56); if (k == 0) { return Ok(load64(&w)); } return Ok(&w); }
+fn m(): i64 { var t, v = f(0); var t2, v2 = f(1); var b = Bv(v); if (v2 != 0) { return load64(b + 8); } return 0; }
+sys_exit_group(m());
+' 56
+
 # ── the cross legs: the frontend refusal is every backend's (each compiler built from this tree; Mach-O x86_64 is
 #    CYRIUS_MACHO=1 on this compiler, Mach-O arm64 CYRIUS_MACHO_ARM=1 on the aarch64 one, PE CYRIUS_TARGET_WIN=1) ──
 CC0=$CC
@@ -266,6 +294,7 @@ leg() {  # $1 leg — the rows on the compiler $CC and the environment the calle
     refuse "X [$1] R1" "$R1W" "$R1"
     refuse "X [$1] R2" "$R2W" "$R2"
     refuse "X [$1] L4" "$MSG - 'n' is the struct 'S4', passed to 'Ok'" "$H"'fn f(): Result { var n: S4; return Ok(n); }'
+    refuse "X [$1] V1" "$VMSG - 'w' is a vector, passed to 'Ok'" "$H"'fn f(): Result { var w: f64v2; return Ok(w); }'
     accept "X [$1] K5" "$H"'fn f(): Result { var n: S8; n.z = 26; n.a = 56; return Ok(load64(&n)); }
 fn m(): i64 { var t, v = f(); return v >> 32; }
 sys_exit_group(m());
@@ -291,10 +320,10 @@ if build cx main_cx; then CC="$D/cc_cx"; leg cx; CC=$CC0; fi
 CYRIUS_TARGET_WIN=1; export CYRIUS_TARGET_WIN; leg pe; unset CYRIUS_TARGET_WIN
 
 echo "stack_payload_struct_refused: $pass passed, $fail failed ($nrows rows)"
-# FLOOR (6.7.21): 2 + 20 + 19 + 10 + 5 legs x 4 = 71. A lost block (a loop dropped, a leg skipped) is RED, not a
+# FLOOR (6.7.21): 2 + 20 + 19 + 10 + 9 + 5 legs x 5 = 85. A lost block (a loop dropped, a leg skipped) is RED, not a
 # shorter green.
-if [ "$nrows" -lt 71 ]; then
-    echo "FAIL: stack_payload_struct_refused ran $nrows rows, under its floor of 71"; exit 1
+if [ "$nrows" -lt 85 ]; then
+    echo "FAIL: stack_payload_struct_refused ran $nrows rows, under its floor of 85"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
