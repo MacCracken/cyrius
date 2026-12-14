@@ -676,7 +676,9 @@ else
             rc=0; (cd "$DC/cy_r8" && _wine timeout 180 wine cxvm.exe < symroot.cyx > "$T/r8a.out" 2>&1) || rc=$?
             src=0; (cd "$DC/cy_r8" && _wine timeout 180 wine cxvm.exe < symtgt.cyx > "$T/r8b.out" 2>&1) || src=$?
             _sline=$(tr -d '\r' < "$T/r8b.out" | grep '^symtgt ' || true)
-            _left=$(cd "$DC/cy_r8" && ls -A | grep -v -e '^cxvm\.exe$' -e '^symroot\.cyx$' -e '^symtgt\.cyx$' -e '^hello\.txt$' | tr '\n' ' ')
+            # `|| true`: grep -v answers 1 when nothing is left — the green case — and under bash -eo
+            # pipefail that assignment ended the gate after R7 with no R8 line (6.7.20's lane gate).
+            _left=$(cd "$DC/cy_r8" && ls -A | grep -v -e '^cxvm\.exe$' -e '^symroot\.cyx$' -e '^symtgt\.cyx$' -e '^hello\.txt$' | tr '\n' ' ' || true)
             if [ "$rc" = 2 ] && [ "$(tr -d '\r' < "$T/r8a.out")" = 'symlink failed' ] && [ "$src" = 0 ] \
                 && [ "$_sline" = "symtgt asked=39 refused=39 controls=0" ] && [ -z "$_left" ]; then
                 ok "R8: a symlink whose target names a root answers -2 and makes nothing (the staged repro: 'symlink failed', exit 2, C:\\etc\\passwd never read; 39 targets, both readings); relative, drive-relative and rooted targets outside the roots are made"
