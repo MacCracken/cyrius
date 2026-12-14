@@ -1144,6 +1144,10 @@ fn async_interval(rt, fp, arg, ms, tok): i64 {
     store64(ctx + 40, tok);
     var h = async_spawn(rt, &_async_interval_task, ctx);
     if (h == 0) { syscall(SYS_CLOSE, tfd); }         # no task owns the timer: do not leak it
+    # The task owns its timer, so a retire (an async_with_timeout / async_select loser) closes it.
+    # ⛔ It did not: a retired interval's timerfd stayed open, one fd leaked per retire (6.7.21; the
+    # macOS arm already deleted its timer). CHANGELOG [6.7.21]
+    else { store64(h + 48, tfd); }
     return h;
 }
 

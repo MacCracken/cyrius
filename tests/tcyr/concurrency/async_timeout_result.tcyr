@@ -37,6 +37,8 @@
 #   loser     (6.6.11) async_with_timeout on an async_spawn_process handle: the child is ended,
 #             reaped and its pidfd closed before the call returns. It was left running (it
 #             outlived the parent), unreaped, and the pidfd leaked.
+#   ivloser   (6.7.21) async_with_timeout on an async_interval handle: the interval is retired and
+#             its timerfd closed before the call returns. It stayed open — one fd leaked per retire.
 #   zero      (6.6.11) async_with_timeout / async_interval / async_sleep_ms with ms 0 and -5
 #             return at once. An all-zero itimerspec DISARMS a timerfd and a negative one is
 #             EINVAL, so all six waited for ever. Each runs inside async_timeout's own bound, so
@@ -178,6 +180,18 @@ fn _at_kill_rows(): i64 {
       "loser: the child was reaped before the call returned (was: still running)");
     assert_eq(sys_kill(pid, 0) != 0, 1, "loser: ...and it is gone");
     assert_eq(sys_fcntl(pfd, 1, 0) < 0, 1, "loser: its pidfd was closed (was: leaked)");
+
+    test_group("async_with_timeout on an interval handle closes its timer (6.7.21)");
+    var rt3 = async_new();
+    _at_ticks = 0;
+    var ih = async_interval(rt3, &_at_tick, 0, 10, cancel_token_new());
+    assert_eq(ih != 0, 1, "ivloser: premise — a 10 ms interval");
+    assert_eq(async_with_timeout(rt3, ih, 100), 0, "ivloser: the deadline won (0): the interval was retired");
+    var itfd = load64(load64(ih + 8) + 24);
+    assert_eq(itfd >= 0, 1, "ivloser: premise — it had a timerfd");
+    assert_eq(_at_ticks > 0, 1, "ivloser: premise — it ticked before the deadline");
+    assert_eq(sys_fcntl(itfd, 1, 0) < 0, 1, "ivloser: its timerfd was closed (was: leaked, F_GETFD 1)");
+    async_run(rt3);
     assert_eq(el < 3000, 1, "loser: sleep honoured the TERM; no grace was waited out");
     if (pid > 0) { if (sys_kill(pid, 0) == 0) { sys_kill(pid, 9); sys_waitpid(pid, &st, 0); } }
     async_run(rt2);
