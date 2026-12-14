@@ -151,7 +151,10 @@ guarantee:
   stdlib's `xreadlink` / `xstat` answer -1 natively). Until 6.7.15 each answered -38, so `xmkdir`,
   `xsymlink`, `is_symlink` and `file_write_atomic` (its `rename`, and the `unlink` that cleans up its
   temp) failed on cx. `truncate` (76) translates its path the same way and is served through the
-  host's `sys_truncate` (6.7.16; -38 until then, while `ftruncate` was served). `access` (21)
+  host's `sys_truncate` (6.7.16; -38 until then, while `ftruncate` was served); a negative length is
+  -22 before the path is read, whatever the path, as Linux checks it (6.7.20: every host's cxvm
+  answered -14 for a path outside the guest's memory first, a Windows host's -14 for a null path and
+  -2 for a refused root). `access` (21)
   translates its path the same way; its mode (`F_OK` / `X_OK` / `W_OK` / `R_OK`, the same bits on
   every POSIX host) is a scalar, and it is served through the host's `sys_access` (6.7.20). Until
   6.7.20 it answered -38, so `lib/process.cyr`'s `path_which` (a hit is `stat` + `access(X_OK)`)

@@ -16,7 +16,7 @@
 # Windows' (the PE routes; -ENOSYS, -38, where the PE peer has only a stub). One line
 # `cxh lin=<mask> pe=<mask>` goes to stdout, then the run exits 77 when every row has the Linux
 # answer, 78 when every row has the Windows one, and otherwise the lowest failing Linux row's number
-# (1..20: row 1 is bit 1, row 20 bit 524288). The exit itself is the exit_group row: a 77 / 78 can
+# (1..21: row 1 is bit 1, row 21 bit 1048576). The exit itself is the exit_group row: a 77 / 78 can
 # only come from exit_group(77 / 78), and exit(3) follows it in case it returns.
 #
 # The whole program sits under `#ifndef CYRIUS_ARCH_AARCH64`: its raw numbers are x86-Linux's, which
@@ -543,6 +543,18 @@ fn _cxh_access(xo): i64 {
     return bad;
 }
 
+# truncate's negative length is -22 (-EINVAL) on every host before the path is read, whatever the path
+# (6.7.20): every host's cxvm answered -14 for a path outside the guest's memory first, and a Windows
+# host's -14 for a null path and -2 for a refused root. 0 the answer.
+fn _cxh_trunc_len(): i64 {
+    var bad = 0;
+    if (syscall(76, 0, 0 - 1) != 0 - 22) { bad = bad | 1; }
+    if (syscall(76, 5, 0 - 1) != 0 - 22) { bad = bad | 2; }
+    if (syscall(76, "cxh_nx_tr", 0 - 1) != 0 - 22) { bad = bad | 4; }
+    if (syscall(76, "/etc/passwd", 0 - 1) != 0 - 22) { bad = bad | 8; }
+    return bad;
+}
+
 var me = syscall(39);
 _cxh_row(1, me > 0, me > 0);
 var pp = syscall(110);
@@ -600,6 +612,8 @@ var ac = _cxh_access(&axo);
 var axl = load64(&axo + 8) == 0 - 36 && load64(&axo + 16) == 0 - 36;
 var axw = (load64(&axo + 8) == 0 - 1 || load64(&axo + 8) == 0 - 2) && load64(&axo + 16) == 0 - 1;
 _cxh_row(524288, ac == 0 && load64(&axo) == 0 - 13 && axl, ac == 0 && load64(&axo) == 0 && axw);
+var tl = _cxh_trunc_len();
+_cxh_row(1048576, tl == 0, tl == 0);
 
 var line[64];
 store64(&line, 0x3D6E696C20687863);           # "cxh lin="

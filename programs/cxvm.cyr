@@ -1701,6 +1701,10 @@ fn cx_run(code, code_len): i64 {
             # reads no mode, so a Mac's and a Windows host's guest read 0 or -2, and a null or
             # refused path answered its own -14 / -2 first (6.7.20's a14). CHANGELOG [6.7.20]
             elif (sn == 21 && (s3 & 0xFFFFFFF8) != 0) { sfault = 0 - 22; }
+            # truncate's negative length is -EINVAL before the path is read too (do_sys_truncate):
+            # every host's guest read cxvm's -14 for a path outside its memory first, and a Windows
+            # host's its -14 for a null path and -2 for a refused root. CHANGELOG [6.7.20]
+            elif (sn == 76 && s3 < 0) { sfault = 0 - 22; }
             elif (sn == 83 || sn == 84 || sn == 87 || sn == 76 || sn == 21) {
                 sfault = _cx_hostpath(s2, &sx); s2 = load64(&sx);
             }
