@@ -1680,6 +1680,57 @@ forms take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` 
 
 ## Collections (additional)
 
+### heap.cyr (6.7.21)
+
+Binary heap / priority queue. Includes: alloc, fnptr. Opt-in (`include "lib/heap.cyr"`; not in
+the `[deps].stdlib` auto-prepend). Two element kinds share one header: a **word heap** holds
+8-byte elements and `cmp(ctx, x, y)` gets the words; a **sized heap** holds `esize`-byte elements
+(any `esize >= 1`, structs), copied in and out, and `cmp(ctx, pa, pb)` gets pointers to them.
+`cmp` is `vec_sort_by`'s contract with a context first: negative when `a` orders first, 0 on a
+tie, positive after; only the sign is read, and it must be a total preorder. **Min-first**: the
+element that orders first is at the root and pops first, so a drain is ascending. A word heap
+made with `cmp == 0` orders its words as signed i64 with the compare inline (no call; the same
+layout as a comparator answering that order).
+
+**The algorithm is the contract: Rust std's `BinaryHeap`.** After the same calls the backing
+array (`heap_data`) is Rust's, element for element — a port passes `cmp(ctx, a, b) =
+Ord::cmp(b, a)` (Rust's heap is a max-heap). push is `sift_up`; pop is `sift_down_to_bottom` then
+`sift_up`; `replace_top` is `*heap.peek_mut().unwrap() = x` (`sift_down(0)`); `from_array` is
+`From<Vec<T>>` (`rebuild`). Every comparison asks whether one element orders strictly before
+another (`cmp(p, q) < 0`): a pushed element stays below an equal parent, the right child wins a
+tie between children, and a sinking element stays above an equal child. Pushing a heap's array
+in index order into an empty heap rebuilds that array (serde's `BinaryHeap` reader does that).
+Pinned against Rust 1.100.1's `BinaryHeap` by `tests/tcyr/stdlib/heap.tcyr` (38 traces).
+
+**Allocation.** The Allocator given at creation serves every block. A refusal is a return value,
+never an abort: constructors return 0, `heap_push` / `heap_push_at` / `heap_reserve` return -1
+with the heap unchanged, and a size past `HEAP_BYTES_MAX` (a `var`, 1 TiB) is refused the same
+way. pop, peek, `replace_top` and clear never allocate (a sized heap's moving element sits in a
+hole allocated with the header). Growth is `max(2·cap, len + extra, 8)` and gives the outgrown
+buffer back — on the bump allocator (`default_alloc()`, `bump_allocator()`) through
+`realloc_via`, which extends the top block in place; through any other Allocator a new block, the
+copy, and `free_via` of the old one unless it returned the same pointer. **The backing array is a
+view**: element `i` at `heap_data(h) + i·heap_esize(h)` for `i < heap_len(h)`, read-only, valid
+until the next push or reserve; the header's first 16 bytes are `(data, len)`, the slice / vec
+prefix. Not thread-safe. The word ops take a word heap and the pointer ops a sized one; a
+mismatch is not checked.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `heap_new_a` / `heap_new` | `heap_new_a(a, cmp, ctx) → h/0` / `heap_new(cmp, ctx)` | A word heap through Allocator `a` / `default_alloc()`; no buffer until the first push. 0 when refused (or `a` is 0) |
+| `heap_new_sized_a` / `heap_new_sized` | `heap_new_sized_a(a, esize, cmp, ctx) → h/0` / `heap_new_sized(esize, cmp, ctx)` | A sized heap; 0 when refused, `esize` is not positive or past `HEAP_BYTES_MAX`, or `cmp` is 0 |
+| `heap_from_array_a` | `heap_from_array_a(a, src, n, cmp, ctx) → h/0` | A word heap of a copy of `src[0..n)`, heapified as `From<Vec<T>>`; 0 (nothing kept) when refused or `n < 0` |
+| `heap_from_array_sized_a` | `heap_from_array_sized_a(a, src, n, esize, cmp, ctx) → h/0` | The same for `n` elements of `esize` bytes |
+| `heap_push` / `heap_push_at` | `heap_push(h, x) → 0/-1` / `heap_push_at(h, src) → 0/-1` | Push a word / the `esize` bytes at `src` (copied before any growth, so `src` may point into the heap); -1 with the heap unchanged when growth is refused |
+| `heap_pop` / `heap_pop_into` | `heap_pop(h) → x/0` / `heap_pop_into(h, dst) → 1/0` | The first element / 1 with it copied to `dst` (skipped when `dst` is 0; not into the heap's buffer); 0 when empty (a word heap that stores 0 checks `heap_len` first) |
+| `heap_peek` / `heap_peek_at` | `heap_peek(h) → x/0` / `heap_peek_at(h) → ptr/0` | The first element / a pointer to it; 0 when empty |
+| `heap_replace_top` / `heap_replace_top_at` | `heap_replace_top(h, x) → old/0` / `heap_replace_top_at(h, src, dst) → 1/0` | Replace the first element and sift it down; answers the old one / copies it to `dst` first (`dst` may be `src`). Empty: nothing changes, 0 |
+| `heap_len` / `heap_cap` / `heap_esize` | `(h) → i64` | Elements held / held before the next growth / element bytes (8 for a word heap) |
+| `heap_data` | `heap_data(h) → ptr` | The backing array (0 before the first buffer) |
+| `heap_reserve` | `heap_reserve(h, extra) → 0/-1` | Room for `extra` more; -1 with the heap unchanged when refused or past `HEAP_BYTES_MAX` (`heap_reserve(h, i64 max)` is -1) |
+| `heap_clear` | `heap_clear(h) → 0` | Empty it, keeping the buffer |
+| `heap_free` | `heap_free(h) → 0` | The buffer and the header back to the Allocator (`h == 0` is a no-op) |
+
 ### hashmap_fast.cyr
 
 SIMD-accelerated hash table with Swiss-table-inspired design (metadata + separate key/value arrays). Includes: alloc, string, vec, fnptr, hashseed. **Status: experimental, no production consumers — not in the `[deps].stdlib` auto-prepend list, and no program calls it (kavach, agnosai and agnostic list it in their stdlib but call no `fhm_*` fn; surveyed at 6.7.3). Its in-repo callers are the tests `tests/tcyr/stdlib/hashmap_fast_*.tcyr` and `hashmap_ext.tcyr`. Use hashmap.cyr for production.**

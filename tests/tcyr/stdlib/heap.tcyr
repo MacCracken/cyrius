@@ -1,0 +1,650 @@
+# heap.tcyr — lib/heap.cyr, the binary heap / priority queue (6.7.21's D2;
+# proposals/archived/2026-12-02-stdlib-binary-heap.md; CHANGELOG [6.7.21]).
+#
+# ⛔ THE ALGORITHM IS THE CONTRACT: after the same calls the backing array is Rust std's
+# BinaryHeap's, element for element. Row D replays 38 traces and compares each one's hash with
+# one generated ONCE from Rust 1.100.1's BinaryHeap, outside the tree (rustc is never needed
+# here). The generator, not committed: a splitmix64 stream (state += 0x9E3779B97F4A7C15, then the
+# two xor-shift-multiply rounds; rnd(n) = (next >> 1) % n), seeded (kind + 1) * 0x1000 +
+# range_index * 0x100 + seed. A trace builds rnd(50) elements into BinaryHeap::from(vec), then
+# runs 3,000 ops: rnd(10) < 6 pushes a new element, < 9 pops, else replaces the top through
+# peek_mut (on an empty heap: nothing). Every popped / replaced element's bytes, 0xEE for an empty
+# pop, and (every 1,000 ops and at the end) the length as 8 bytes plus the whole array's bytes go
+# into an FNV-1a 64 hash over little-endian u32 words. A min-first cmp(ctx, a, b) here is Rust's
+# Ord::cmp(b, a). The kinds:
+#   0  a word (key << 32 | id), key rnd(range), cmp on the key — ties everywhere at range 2 / 16
+#   1  a word rnd(range) - range / 2, cmp 0 (signed, inline) AND a comparator answering the same
+#      order (the layout is the same; Rust: Reverse<i64>)
+#   2-5  esize 8 / 12 / 16 / 24: key u32 at +0, id u32 at +4, (id + j) & 255 at +j (j >= 8),
+#      cmp on the key
+#   6  mastishk's SpikeEvent (arrival f64 bits, synapse u64) with its Ord verbatim
+#      (other.arrival_ms.total_cmp(&self.arrival_ms).then_with(|| other.synapse.cmp(&self.synapse))),
+#      arrivals from ±0.0, ±1.5, 2.0, -3.25, ±inf, NaN, -NaN, a NaN with payload 1, ±1e-309
+# over key ranges 2, 16 and 2^20, two seeds each. The hashes were checked against a second model
+# (Rust's sift functions transcribed into Python, the same driver): all 38 agree, and at 20,000
+# ops too. Seed 0 grows through default_alloc() (the bump: realloc in place), seed 1 through a
+# freeing Allocator over fl_alloc / fl_free (alloc + copy + free, the freed buffer scribbled).
+#
+# THE OTHER ROWS
+#   S  the SpikeEvent order: every arrival above at synapses 1 and 0, pushed shuffled, drains in
+#      total_cmp order (-NaN, -inf, ..., -0.0, +0.0, ..., inf, NaN payload 1, NaN), synapse 0 first
+#   A  a counting Allocator over fl_alloc / fl_free: 4,096 pushes make 11 allocations (the header
+#      and 10 buffers) and 9 frees; 4,096 pops make none and drain in order; heap_free gives both
+#      blocks back; the default allocator's growth stays within 1.1x of the final buffer
+#   F  refusals: a push past capacity with test_allocator refusing answers -1 with len, cap, the
+#      buffer and the top unchanged (word and sized), and goes through once it serves again;
+#      heap_reserve(h, i64 max) -1; HEAP_BYTES_MAX lowered to 64: the 9th word is refused; a
+#      constructor whose header is refused, esize 0 / -1, a sized heap without cmp, allocator 0
+#      answer 0; from_array whose buffer is refused answers 0 and frees the header
+#   E  edges: empty pop / peek / replace_top (both kinds) change nothing and answer 0; one element;
+#      heap_clear keeps cap; from_array of n = 0 / 1 / 2, n < 0; heap_free(0); the ctx reaches cmp
+#   R  pushing heap_data in index order into a new heap rebuilds the array (a tie-heavy sized heap)
+#   P  heap_push_at from the heap's own root while it grows (the copy happens before the old buffer
+#      is freed), and heap_replace_top_at with dst == src (a swap)
+include "lib/heap.cyr"
+include "lib/freelist.cyr"
+include "lib/assert.cyr"
+
+var OPS = 3000;
+
+# ---- the trace driver (mirrors the generator above) ----
+
+var _rs = 0;
+fn _rng(): i64 {
+    _rs = _rs + 0x9E3779B97F4A7C15;
+    var z = _rs;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    return z ^ (z >> 31);
+}
+fn _rnd(n): i64 { return (_rng() >> 1) % n; }
+
+# FNV-1a 64 over little-endian u32 words: every element size here is a multiple of 4.
+var FNV_P = 0x100000001b3;
+fn _mix(h, p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        h = (h ^ load32(p + i)) * FNV_P;
+        i = i + 4;
+    }
+    return h;
+}
+fn _mixw(h, w): i64 {
+    h = (h ^ (w & 0xFFFFFFFF)) * FNV_P;
+    return (h ^ (w >> 32)) * FNV_P;
+}
+fn _ckpt(h, hp): i64 {
+    h = _mixw(h, heap_len(hp));
+    return _mix(h, heap_data(hp), heap_len(hp) * heap_esize(hp));
+}
+
+var _PAL: i64[13];
+store64(&_PAL + 0 * 8, 0x0000000000000000);
+store64(&_PAL + 1 * 8, 0x8000000000000000);
+store64(&_PAL + 2 * 8, 0x3FF8000000000000);
+store64(&_PAL + 3 * 8, 0xBFF8000000000000);
+store64(&_PAL + 4 * 8, 0x4000000000000000);
+store64(&_PAL + 5 * 8, 0xC00A000000000000);
+store64(&_PAL + 6 * 8, 0x7FF0000000000000);
+store64(&_PAL + 7 * 8, 0xFFF0000000000000);
+store64(&_PAL + 8 * 8, 0x7FF8000000000000);
+store64(&_PAL + 9 * 8, 0xFFF8000000000000);
+store64(&_PAL + 10 * 8, 0x7FF0000000000001);
+store64(&_PAL + 11 * 8, 0x0000B8157268FDAF);
+store64(&_PAL + 12 * 8, 0x8000B8157268FDAF);
+
+fn _esize(kind): i64 {
+    if (kind < 2) { return 8; }
+    if (kind == 2) { return 8; }
+    if (kind == 3) { return 12; }
+    if (kind == 4) { return 16; }
+    if (kind == 5) { return 24; }
+    return 16;
+}
+
+# Element `id` of `kind` into buf, drawing from the stream in the generator's order.
+fn _gen(kind, range, id, buf): i64 {
+    if (kind == 0) {
+        store64(buf, (_rnd(range) << 32) | id);
+        return 0;
+    }
+    if (kind == 1) {
+        store64(buf, _rnd(range) - range / 2);
+        return 0;
+    }
+    if (kind == 6) {
+        store64(buf, load64(&_PAL + _rnd(13) * 8));
+        store64(buf + 8, _rnd(4));
+        return 0;
+    }
+    var es = _esize(kind);
+    store32(buf, _rnd(range));
+    store32(buf + 4, id & 0xFFFFFFFF);
+    var j = 8;
+    while (j < es) {
+        store8(buf + j, (id + j) & 255);
+        j = j + 1;
+    }
+    return 0;
+}
+
+# The comparators. _cmp_hi counts its calls through ctx when ctx is not 0 (row E).
+fn _cmp_hi(ctx, a, b): i64 {
+    if (ctx != 0) { store64(ctx, load64(ctx) + 1); }
+    var ka = a >> 32;
+    var kb = b >> 32;
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+fn _cmp_signed(ctx, a, b): i64 {
+    if (a < b) { return 0 - 1; }
+    if (a > b) { return 1; }
+    return 0;
+}
+fn _cmp_k32(ctx, pa, pb): i64 {
+    var ka = load32(pa);
+    var kb = load32(pb);
+    if (ka < kb) { return 0 - 1; }
+    if (ka > kb) { return 1; }
+    return 0;
+}
+# f64::total_cmp's key: flip every bit but the sign of a negative.
+fn _total(bits): i64 { return bits ^ ((0 - (bits >> 63)) >> 1); }
+fn _cmp_spike(ctx, pa, pb): i64 {
+    var a = _total(load64(pa));
+    var b = _total(load64(pb));
+    if (a != b) {
+        if (a < b) { return 0 - 1; }
+        return 1;
+    }
+    var sa = load64(pa + 8);
+    var sb = load64(pb + 8);
+    if (sa < sb) { return 0 - 1; }
+    if (sa > sb) { return 1; }
+    return 0;
+}
+
+fn _kcmp(kind): i64 {
+    if (kind == 0) { return &_cmp_hi; }
+    if (kind == 6) { return &_cmp_spike; }
+    return &_cmp_k32;
+}
+
+# ---- a counting Allocator over fl_alloc / fl_free ----
+# Each block carries its size in a 16-byte prefix, and a freed block is scribbled with 0xDD
+# before fl_free, so a read of a freed buffer reads 0xDD (row P). Where the freelist maps nothing
+# (cx: fl_alloc answers 0 by design, CHANGELOG [6.7.14]) it draws from alloc() and its free only
+# counts and scribbles: the rows read the counts and the bytes, which are the same.
+
+var _ca_allocs = 0;
+var _ca_frees = 0;
+var _ca_fail_after = 0 - 1;
+var _ca_fl = 1;
+fn _ca_alloc(state, size): i64 {
+    if (_ca_fail_after >= 0) {
+        if (_ca_allocs >= _ca_fail_after) { return 0; }
+    }
+    _ca_allocs = _ca_allocs + 1;
+    var b = 0;
+    if (_ca_fl == 0) { b = alloc(size + 16); }
+    else { b = fl_alloc(size + 16); }
+    if (b == 0) { return 0; }
+    store64(b, size);
+    return b + 16;
+}
+fn _ca_realloc(state, p, os, ns): i64 {
+    var n = _ca_alloc(state, ns);
+    if (n == 0) { return 0; }
+    var m = os;
+    if (ns < m) { m = ns; }
+    var i = 0;
+    while (i < m) {
+        store8(n + i, load8(p + i));
+        i = i + 1;
+    }
+    if (p != 0) { _ca_free(state, p); }
+    return n;
+}
+fn _ca_free(state, p): i64 {
+    _ca_frees = _ca_frees + 1;
+    var n = load64(p - 16);
+    var i = 0;
+    while (i < n) {
+        store8(p + i, 0xDD);
+        i = i + 1;
+    }
+    if (_ca_fl == 1) { fl_free(p - 16); }
+    return 0;
+}
+fn _ca_reset(state): i64 { return 0; }
+fn _ca_zero(): i64 {
+    _ca_allocs = 0;
+    _ca_frees = 0;
+    _ca_fail_after = 0 - 1;
+    return 0;
+}
+
+alloc_init();
+fl_init();
+var _probe = fl_alloc(16);
+if (_probe == 0) { _ca_fl = 0; } else { fl_free(_probe); }
+var CA = allocator_new(&_ca_alloc, &_ca_realloc, &_ca_free, &_ca_reset, 0);
+var DA = default_alloc();
+
+# ---- A (first: the bump chunk is fresh) — the default allocator's growth stays in place ----
+test_group("A  growth through the allocator it was made with");
+var used0 = alloc_used();
+var hb = heap_new(0, 0);
+var i = 0;
+while (i < 4096) {
+    heap_push(hb, 4095 - i);
+    i = i + 1;
+}
+var grown = alloc_used() - used0;
+assert_eq(heap_cap(hb), 4096, "A: the default heap's cap after 4,096 pushes");
+assert(grown <= 72 + 32768 * 11 / 10, "A: default_alloc growth within 1.1x of the final buffer (realloc in place)");
+assert_eq(heap_peek(hb), 0, "A: the default heap's top");
+
+_ca_zero();
+var hc = heap_new_a(CA, &_cmp_signed, 0);
+i = 0;
+while (i < 4096) {
+    heap_push(hc, (i * 2654435761) & 0xFFFFF);
+    i = i + 1;
+}
+assert_eq(_ca_allocs, 11, "A: 4,096 pushes: 11 allocations (the header and 10 buffers)");
+assert_eq(_ca_frees, 9, "A: 4,096 pushes: 9 frees (every outgrown buffer)");
+var a0 = _ca_allocs;
+var f0 = _ca_frees;
+var prev = 0 - 1;
+var inorder = 1;
+i = 0;
+while (i < 4096) {
+    var x = heap_pop(hc);
+    if (x < prev) { inorder = 0; }
+    prev = x;
+    i = i + 1;
+}
+assert_eq(_ca_allocs - a0, 0, "A: 4,096 pops: no allocation");
+assert_eq(_ca_frees - f0, 0, "A: 4,096 pops: no free");
+assert_eq(inorder, 1, "A: 4,096 pops drain in ascending order");
+assert_eq(heap_len(hc), 0, "A: drained");
+heap_free(hc);
+assert_eq(_ca_frees - f0, 2, "A: heap_free gives the buffer and the header back");
+
+# ---- D — the differential traces ----
+test_group("D  Rust BinaryHeap's array after the same calls (38 traces)");
+var _EXP: i64[38];
+store64(&_EXP + 0 * 8, 0xf7cfc9435f3f6cb9);   # word, cmp on the high half, range 2, seed 0
+store64(&_EXP + 1 * 8, 0x9e4c62c278802dc4);   # word, cmp on the high half, range 2, seed 1
+store64(&_EXP + 2 * 8, 0x08fd5ffccad13fe8);   # word, cmp on the high half, range 16, seed 0
+store64(&_EXP + 3 * 8, 0x5e667a8f433b06be);   # word, cmp on the high half, range 16, seed 1
+store64(&_EXP + 4 * 8, 0xd34227e7481e9616);   # word, cmp on the high half, range 1048576, seed 0
+store64(&_EXP + 5 * 8, 0xd9671379f724e764);   # word, cmp on the high half, range 1048576, seed 1
+store64(&_EXP + 6 * 8, 0xbb3c8b2e8a247fdb);   # word, cmp 0 (signed), range 2, seed 0
+store64(&_EXP + 7 * 8, 0xb7a9b7f1c3ade4bb);   # word, cmp 0 (signed), range 2, seed 1
+store64(&_EXP + 8 * 8, 0xbd328f2dbfc9a377);   # word, cmp 0 (signed), range 16, seed 0
+store64(&_EXP + 9 * 8, 0xbd9b753b8ce8190e);   # word, cmp 0 (signed), range 16, seed 1
+store64(&_EXP + 10 * 8, 0xe22b34c4f3fa3855);   # word, cmp 0 (signed), range 1048576, seed 0
+store64(&_EXP + 11 * 8, 0x6d2c0e6809158628);   # word, cmp 0 (signed), range 1048576, seed 1
+store64(&_EXP + 12 * 8, 0xd6ccf43a0c51c7df);   # esize 8, range 2, seed 0
+store64(&_EXP + 13 * 8, 0x0af2596c94ecef47);   # esize 8, range 2, seed 1
+store64(&_EXP + 14 * 8, 0x9cf7346895a44024);   # esize 8, range 16, seed 0
+store64(&_EXP + 15 * 8, 0xb8a5525591aeb676);   # esize 8, range 16, seed 1
+store64(&_EXP + 16 * 8, 0xa16187cfba58965a);   # esize 8, range 1048576, seed 0
+store64(&_EXP + 17 * 8, 0xbafe1838a0ba2dab);   # esize 8, range 1048576, seed 1
+store64(&_EXP + 18 * 8, 0xa1232aa88856b80f);   # esize 12, range 2, seed 0
+store64(&_EXP + 19 * 8, 0x1f58bfd08278b0d5);   # esize 12, range 2, seed 1
+store64(&_EXP + 20 * 8, 0x7f90775fbe6fe793);   # esize 12, range 16, seed 0
+store64(&_EXP + 21 * 8, 0x784c5cc71f470d65);   # esize 12, range 16, seed 1
+store64(&_EXP + 22 * 8, 0xa4465f389fa07801);   # esize 12, range 1048576, seed 0
+store64(&_EXP + 23 * 8, 0x319123ccc8b24fc6);   # esize 12, range 1048576, seed 1
+store64(&_EXP + 24 * 8, 0x2e6b40fa127ca62e);   # esize 16, range 2, seed 0
+store64(&_EXP + 25 * 8, 0x037a82f4a5dd723f);   # esize 16, range 2, seed 1
+store64(&_EXP + 26 * 8, 0x059f6f0b22af2074);   # esize 16, range 16, seed 0
+store64(&_EXP + 27 * 8, 0x28c1a24ca31d8fed);   # esize 16, range 16, seed 1
+store64(&_EXP + 28 * 8, 0x40665d5297e69a2a);   # esize 16, range 1048576, seed 0
+store64(&_EXP + 29 * 8, 0x70f0143434f738d5);   # esize 16, range 1048576, seed 1
+store64(&_EXP + 30 * 8, 0x9e2c6f2da0657694);   # esize 24, range 2, seed 0
+store64(&_EXP + 31 * 8, 0x54698b0c7a372604);   # esize 24, range 2, seed 1
+store64(&_EXP + 32 * 8, 0x8d29adbf5aa81ce6);   # esize 24, range 16, seed 0
+store64(&_EXP + 33 * 8, 0xe93d5e7a69173f97);   # esize 24, range 16, seed 1
+store64(&_EXP + 34 * 8, 0xfa792d8ed7eea76d);   # esize 24, range 1048576, seed 0
+store64(&_EXP + 35 * 8, 0x96d58076310b7746);   # esize 24, range 1048576, seed 1
+store64(&_EXP + 36 * 8, 0x56deb797656243cf);   # SpikeEvent, range 2, seed 0
+store64(&_EXP + 37 * 8, 0x1b27e2b50bfd7a79);   # SpikeEvent, range 2, seed 1
+
+var _el = alloc(32);
+var _eo = alloc(32);
+var _src = alloc(50 * 24);
+
+# Replay one trace through heap `kind` (word kinds with comparator cmpw) grown through `al`;
+# answers its hash.
+fn _trace(kind, cmpw, seed, range, al): i64 {
+    _rs = seed;
+    var es = _esize(kind);
+    var id = 0;
+    var n0 = _rnd(50);
+    var i = 0;
+    while (i < n0) {
+        _gen(kind, range, id, _src + i * es);
+        id = id + 1;
+        i = i + 1;
+    }
+    var hp = 0;
+    if (kind < 2) { hp = heap_from_array_a(al, _src, n0, cmpw, 0); }
+    else { hp = heap_from_array_sized_a(al, _src, n0, es, _kcmp(kind), 0); }
+    if (hp == 0) { return 0; }
+    var h = _ckpt(0xcbf29ce484222325, hp);
+    i = 0;
+    while (i < OPS) {
+        var op = _rnd(10);
+        if (op < 6) {
+            _gen(kind, range, id, _el);
+            id = id + 1;
+            if (kind < 2) { heap_push(hp, load64(_el)); }
+            else { heap_push_at(hp, _el); }
+        } else {
+            if (op < 9) {
+                if (heap_len(hp) == 0) { h = (h ^ 0xEE) * FNV_P; }
+                else {
+                    if (kind < 2) { h = _mixw(h, heap_pop(hp)); }
+                    else {
+                        heap_pop_into(hp, _eo);
+                        h = _mix(h, _eo, es);
+                    }
+                }
+            } else {
+                _gen(kind, range, id, _el);
+                id = id + 1;
+                if (heap_len(hp) != 0) {
+                    if (kind < 2) { h = _mixw(h, heap_replace_top(hp, load64(_el))); }
+                    else {
+                        heap_replace_top_at(hp, _el, _eo);
+                        h = _mix(h, _eo, es);
+                    }
+                }
+            }
+        }
+        if (i % 1000 == 999) { h = _ckpt(h, hp); }
+        i = i + 1;
+    }
+    h = _ckpt(h, hp);
+    heap_free(hp);
+    return h;
+}
+
+var _names: i64[7];
+store64(&_names + 0 * 8, "D: word heap, cmp on the high half");
+store64(&_names + 1 * 8, "D: word heap, cmp 0 (signed, inline)");
+store64(&_names + 2 * 8, "D: sized heap, esize 8");
+store64(&_names + 3 * 8, "D: sized heap, esize 12");
+store64(&_names + 4 * 8, "D: sized heap, esize 16");
+store64(&_names + 5 * 8, "D: sized heap, esize 24");
+store64(&_names + 6 * 8, "D: SpikeEvent heap (mastishk's Ord)");
+var _ranges: i64[3];
+store64(&_ranges, 2);
+store64(&_ranges + 8, 16);
+store64(&_ranges + 16, 0x100000);
+
+var ti = 0;
+var kind = 0;
+while (kind < 7) {
+    var ri = 0;
+    while (ri < 3) {
+        if (kind == 6) {
+            if (ri > 0) { break; }
+        }
+        var s = 0;
+        while (s < 2) {
+            var seed = (kind + 1) * 0x1000 + ri * 0x100 + s;
+            var al = DA;
+            if (s == 1) { al = CA; }
+            var want = load64(&_EXP + ti * 8);
+            if (kind == 1) {
+                assert_eq(_trace(kind, 0, seed, load64(&_ranges + ri * 8), al), want, load64(&_names + kind * 8));
+                assert_eq(_trace(kind, &_cmp_signed, seed, load64(&_ranges + ri * 8), al), want,
+                  "D: word heap, a comparator answering the signed order (the inline path's layout)");
+            } else {
+                var got = _trace(kind, _kcmp(kind), seed, load64(&_ranges + ri * 8), al);
+                assert_eq(got, want, load64(&_names + kind * 8));
+            }
+            ti = ti + 1;
+            s = s + 1;
+        }
+        ri = ri + 1;
+    }
+    kind = kind + 1;
+}
+assert_eq(ti, 38, "D: every trace ran");
+
+# ---- S — the SpikeEvent order ----
+test_group("S  SpikeEvent: total_cmp on the arrival, then the synapse");
+var _ORD: i64[13];
+store64(&_ORD + 0 * 8, 0xFFF8000000000000);
+store64(&_ORD + 1 * 8, 0xFFF0000000000000);
+store64(&_ORD + 2 * 8, 0xC00A000000000000);
+store64(&_ORD + 3 * 8, 0xBFF8000000000000);
+store64(&_ORD + 4 * 8, 0x8000B8157268FDAF);
+store64(&_ORD + 5 * 8, 0x8000000000000000);
+store64(&_ORD + 6 * 8, 0x0000000000000000);
+store64(&_ORD + 7 * 8, 0x0000B8157268FDAF);
+store64(&_ORD + 8 * 8, 0x3FF8000000000000);
+store64(&_ORD + 9 * 8, 0x4000000000000000);
+store64(&_ORD + 10 * 8, 0x7FF0000000000000);
+store64(&_ORD + 11 * 8, 0x7FF0000000000001);
+store64(&_ORD + 12 * 8, 0x7FF8000000000000);
+var hs = heap_new_sized(16, &_cmp_spike, 0);
+var k = 0;
+while (k < 26) {
+    # a shuffled walk over the 26 (arrival, synapse) pairs: 7 is coprime to 26
+    var j = (k * 7 + 3) % 26;
+    store64(_el, load64(&_PAL + (j / 2) * 8));
+    store64(_el + 8, 1 - (j % 2));
+    heap_push_at(hs, _el);
+    k = k + 1;
+}
+assert_eq(heap_len(hs), 26, "S: 26 events queued");
+var sbad = 0;
+k = 0;
+while (k < 26) {
+    heap_pop_into(hs, _eo);
+    if (load64(_eo) != load64(&_ORD + (k / 2) * 8)) { sbad = sbad + 1; }
+    if (load64(_eo + 8) != (k % 2)) { sbad = sbad + 1; }
+    k = k + 1;
+}
+assert_eq(sbad, 0,
+  "S: drained -NaN, -inf, -3.25, -1.5, -1e-309, -0.0, +0.0, 1e-309, 1.5, 2, inf, NaN(1), NaN; synapse 0 first");
+
+# ---- F — refusals ----
+test_group("F  a refusal is a return value, the heap unchanged");
+var ta = test_allocator();
+var hw = heap_new_a(ta, &_cmp_signed, 0);
+i = 0;
+while (i < 8) {
+    heap_push(hw, 100 - i);
+    i = i + 1;
+}
+var wd = heap_data(hw);
+test_allocator_fail_after(ta, test_allocator_alloc_count(ta));
+assert_eq(heap_push(hw, 1), 0 - 1, "F: word push past cap, the allocator refusing: -1");
+assert_eq(heap_len(hw), 8, "F: len unchanged");
+assert_eq(heap_cap(hw), 8, "F: cap unchanged");
+assert_eq(heap_data(hw), wd, "F: buffer unchanged");
+assert_eq(heap_peek(hw), 93, "F: top unchanged");
+test_allocator_fail_after(ta, 0 - 1);
+assert_eq(heap_reserve(hw, 0x7FFFFFFFFFFFFFFF), 0 - 1, "F: heap_reserve(h, i64 max), the allocator serving: -1");
+assert_eq(heap_cap(hw), 8, "F: heap_reserve(h, i64 max) changes nothing");
+assert_eq(heap_data(hw), wd, "F: heap_reserve(h, i64 max) keeps the buffer");
+assert_eq(heap_push(hw, 1), 0, "F: the same push once the allocator serves");
+assert_eq(heap_peek(hw), 1, "F: it is the new top");
+assert_eq(heap_len(hw), 9, "F: len 9");
+
+var hz = heap_new_sized_a(ta, 12, &_cmp_k32, 0);
+i = 0;
+while (i < 8) {
+    store32(_el, 50 + i);
+    store32(_el + 4, i);
+    store32(_el + 8, 0xABCD);
+    heap_push_at(hz, _el);
+    i = i + 1;
+}
+var zd = heap_data(hz);
+test_allocator_fail_after(ta, test_allocator_alloc_count(ta));
+store32(_el, 1);
+assert_eq(heap_push_at(hz, _el), 0 - 1, "F: sized push past cap, the allocator refusing: -1");
+assert_eq(heap_len(hz), 8, "F: sized len unchanged");
+assert_eq(heap_data(hz), zd, "F: sized buffer unchanged");
+assert_eq(load32(heap_peek_at(hz)), 50, "F: sized top unchanged");
+test_allocator_fail_after(ta, 0 - 1);
+
+var save_max = HEAP_BYTES_MAX;
+HEAP_BYTES_MAX = 64;
+var hm = heap_new(&_cmp_signed, 0);
+i = 0;
+var mok = 0;
+while (i < 8) {
+    if (heap_push(hm, i) == 0) { mok = mok + 1; }
+    i = i + 1;
+}
+assert_eq(mok, 8, "F: HEAP_BYTES_MAX 64: 8 words fit");
+assert_eq(heap_push(hm, 8), 0 - 1, "F: HEAP_BYTES_MAX 64: the 9th is refused");
+assert_eq(heap_len(hm), 8, "F: HEAP_BYTES_MAX 64: len unchanged");
+assert_eq(heap_new_sized(65, &_cmp_k32, 0), 0, "F: an element past HEAP_BYTES_MAX: 0");
+HEAP_BYTES_MAX = save_max;
+
+test_allocator_fail_after(ta, test_allocator_alloc_count(ta));
+assert_eq(heap_new_a(ta, 0, 0), 0, "F: the header refused: heap_new_a 0");
+assert_eq(heap_new_sized_a(ta, 16, &_cmp_k32, 0), 0, "F: the header refused: heap_new_sized_a 0");
+test_allocator_fail_after(ta, 0 - 1);
+assert_eq(heap_new_sized(0, &_cmp_k32, 0), 0, "F: esize 0: 0");
+assert_eq(heap_new_sized(0 - 1, &_cmp_k32, 0), 0, "F: esize -1: 0");
+assert_eq(heap_new_sized(16, 0, 0), 0, "F: a sized heap without cmp: 0");
+assert_eq(heap_new_a(0, 0, 0), 0, "F: allocator 0: 0");
+
+_ca_zero();
+_ca_fail_after = 1;
+store64(_src, 5);
+store64(_src + 8, 3);
+assert_eq(heap_from_array_a(CA, _src, 2, 0, 0), 0, "F: from_array, the buffer refused: 0");
+assert_eq(_ca_frees, 1, "F: from_array, the buffer refused: the header is freed");
+_ca_zero();
+assert_eq(heap_from_array_a(CA, _src, 0 - 1, 0, 0), 0, "F: from_array of n < 0: 0");
+assert_eq(_ca_allocs - _ca_frees, 0, "F: from_array of n < 0 keeps nothing");
+
+# ---- E — edges ----
+test_group("E  edges");
+var he = heap_new(&_cmp_signed, 0);
+assert_eq(heap_pop(he), 0, "E: empty pop: 0");
+assert_eq(heap_peek(he), 0, "E: empty peek: 0");
+assert_eq(heap_replace_top(he, 5), 0, "E: empty replace_top: 0");
+assert_eq(heap_len(he), 0, "E: empty replace_top pushes nothing");
+assert_eq(heap_data(he), 0, "E: no buffer before the first push");
+assert_eq(heap_cap(he), 0, "E: cap 0 before the first push");
+assert_eq(heap_esize(he), 8, "E: a word heap's esize is 8");
+heap_push(he, 42);
+assert_eq(heap_cap(he), 8, "E: the first buffer holds 8");
+assert_eq(heap_peek(he), 42, "E: one element: peek");
+assert_eq(heap_replace_top(he, 7), 42, "E: one element: replace_top answers the old");
+assert_eq(heap_pop(he), 7, "E: one element: pop");
+assert_eq(heap_len(he), 0, "E: one element: then empty");
+i = 0;
+while (i < 20) {
+    heap_push(he, i);
+    i = i + 1;
+}
+var ecap = heap_cap(he);
+heap_clear(he);
+assert_eq(heap_len(he), 0, "E: heap_clear empties");
+assert_eq(heap_cap(he), ecap, "E: heap_clear keeps cap");
+assert_eq(heap_reserve(he, 0 - 5), 0, "E: heap_reserve of a negative count: 0, nothing to do");
+assert_eq(heap_reserve(he, 100), 0, "E: heap_reserve(h, 100): 0");
+assert(heap_cap(he) >= 100, "E: heap_reserve(h, 100) makes room for 100");
+
+var hq = heap_new_sized(24, &_cmp_k32, 0);
+assert_eq(heap_pop_into(hq, _eo), 0, "E: sized empty pop_into: 0");
+assert_eq(heap_peek_at(hq), 0, "E: sized empty peek_at: 0");
+store64(_eo, 0x1111);
+assert_eq(heap_replace_top_at(hq, _el, _eo), 0, "E: sized empty replace_top_at: 0");
+assert_eq(load64(_eo), 0x1111, "E: sized empty replace_top_at leaves dst");
+assert_eq(heap_len(hq), 0, "E: sized empty replace_top_at pushes nothing");
+assert_eq(heap_esize(hq), 24, "E: esize 24");
+store32(_el, 9);
+heap_push_at(hq, _el);
+assert_eq(heap_pop_into(hq, 0), 1, "E: pop_into with dst 0 pops");
+assert_eq(heap_len(hq), 0, "E: and the heap is empty");
+
+var h0 = heap_from_array_a(DA, _src, 0, 0, 0);
+assert(h0 != 0, "E: from_array of n = 0 makes a heap");
+assert_eq(heap_len(h0), 0, "E: from_array of n = 0: empty");
+assert_eq(heap_cap(h0), 0, "E: from_array of n = 0: no buffer");
+store64(_src, 0 - 4);
+var h1 = heap_from_array_a(DA, _src, 1, 0, 0);
+assert_eq(heap_len(h1), 1, "E: from_array of n = 1: len 1");
+assert_eq(heap_pop(h1), 0 - 4, "E: from_array of n = 1: the element");
+store64(_src, 5);
+store64(_src + 8, 3);
+var h2 = heap_from_array_a(DA, _src, 2, 0, 0);
+assert_eq(load64(heap_data(h2)), 3, "E: from_array of n = 2: [5, 3] heapifies to [3, 5]");
+assert_eq(load64(heap_data(h2) + 8), 5, "E: from_array of n = 2: the 5 below");
+assert_eq(load64(_src), 5, "E: from_array copies (the source is untouched)");
+assert_eq(heap_free(0), 0, "E: heap_free(0) is a no-op");
+
+var calls = 0;
+var hx = heap_new(&_cmp_hi, &calls);
+heap_push(hx, 3 << 32);
+heap_push(hx, 1 << 32);
+heap_pop(hx);
+assert(calls > 0, "E: cmp receives the heap's ctx");
+
+# ---- R — the round trip ----
+test_group("R  pushing heap_data in index order rebuilds the array");
+_rs = 4242;
+var hr = heap_new_sized_a(CA, 12, &_cmp_k32, 0);
+i = 0;
+while (i < 600) {
+    _gen(3, 4, i, _el);
+    heap_push_at(hr, _el);
+    if (_rnd(3) == 0) { heap_pop_into(hr, 0); }
+    i = i + 1;
+}
+var hr2 = heap_new_sized_a(CA, 12, &_cmp_k32, 0);
+i = 0;
+while (i < heap_len(hr)) {
+    heap_push_at(hr2, heap_data(hr) + i * 12);
+    i = i + 1;
+}
+assert_eq(heap_len(hr2), heap_len(hr), "R: the same length");
+var rh1 = _mix(0, heap_data(hr), heap_len(hr) * 12);
+assert_eq(_mix(0, heap_data(hr2), heap_len(hr2) * 12), rh1, "R: the same array, byte for byte");
+
+# ---- P — sources that point into the heap ----
+test_group("P  a source inside the heap");
+_ca_zero();
+var hp = heap_new_sized_a(CA, 16, &_cmp_k32, 0);
+i = 0;
+while (i < 8) {
+    store32(_el, 10 + i);
+    store32(_el + 4, 0x7700 + i);
+    store64(_el + 8, 0x5A5A5A5A5A5A5A5A);
+    heap_push_at(hp, _el);
+    i = i + 1;
+}
+assert_eq(heap_len(hp), heap_cap(hp), "P: full, so the next push grows");
+assert_eq(heap_push_at(hp, heap_peek_at(hp)), 0, "P: push the root itself");
+assert_eq(_ca_frees, 1, "P: the outgrown buffer was freed");
+heap_pop_into(hp, _eo);
+heap_pop_into(hp, _el);
+assert_eq(load32(_el), 10, "P: the copy carries the root's key");
+assert_eq(load32(_el + 4), 0x7700, "P: and its id");
+assert_eq(load64(_el + 8), 0x5A5A5A5A5A5A5A5A, "P: and its tail (read before the free)");
+store32(_el, 99);
+store32(_el + 4, 0x99);
+assert_eq(heap_replace_top_at(hp, _el, _el), 1, "P: replace_top_at with dst == src");
+assert_eq(load32(_el), 11, "P: the old top comes back in place of the new");
+assert_eq(load32(heap_peek_at(hp)), 12, "P: the new element sank");
+heap_free(hp);
+assert_eq(_ca_allocs - _ca_frees, 0, "P: every block given back");
+
+var r = assert_summary();
