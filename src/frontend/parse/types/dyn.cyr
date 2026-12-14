@@ -480,6 +480,8 @@ var _dsc_tn = 0;    # per frame slot (16384 words): a declared scalar's annotati
 var _gv_tn = 0;     # per global: its annotation's name + 1 when a declared scalar, else 0 — written by every declaration
 var _gv_tnc = 0;    # its capacity
 var _dsc_pend = 0;  # a parameter's annotation (name + 1), from its type token until `_param_record` stamps the slot
+var _dsr_ck = 0;    # 6.7.21: a COPY's source (`_dyn_cp`): 1 a dyn local, 2 a dyn global, 3 a dyn field chain; 0 other
+var _dsr_cs = 0;    # ... and that dyn (its sid), for `return`'s copy (`_dyn_ret_cp`)
 
 # The source spanning tokens [st, en) (`en` its terminator) of a dyn `dsid`: 0 COPY, 1 FORM (the
 # pair checked, `_dsr_ii` its impl), 2 REFUSED (reported). Parentheses wrapping the whole source
@@ -487,6 +489,7 @@ var _dsc_pend = 0;  # a parameter's annotation (name + 1), from its type token u
 # argument) refuses a FORM (F11). Emits nothing; the cursor is left alone.
 fn _dyn_src(S, st, en, dsid, top): i64 {
     _dsr_ds = dsid;
+    _dsr_ck = 0;
     var a = st;
     var b = en;
     var k = _pwrap_k(S, st);
@@ -584,7 +587,7 @@ fn _dyn_src_local(S, li, a): i64 {
         return _dyn_f8p(S, a);
     }
     if (s > 0) {
-        if (_dyn_is(S, s) == 1) { return 0; }
+        if (_dyn_is(S, s) == 1) { return _dyn_cp(1, s); }
         if (GLAGG(S, li) == 0) { return _dyn_sform(S, s); }   # a handle: the slot holds the address
         return _dyn_frf(S, a, "no implicit `&`: write `&", "` (the dyn holds its address)");
     }
@@ -676,7 +679,7 @@ fn _dyn_src_global(S, vi, a): i64 {
     var pm = GVPM(S, vi);
     var gt = GVTYPE(S, vi);
     if (pm == 2) { if (gt > 0) {
-            if (_dyn_is(S, gt) == 1) { return 0; }
+            if (_dyn_is(S, gt) == 1) { return _dyn_cp(2, gt); }
             return _dyn_frf(S, a, "no implicit `&`: write `&", "` (the dyn holds its address)");
         } }
     if (pm == 1) { if (gt > 0) { return _dyn_sform(S, gt); } }
@@ -804,7 +807,7 @@ fn _dyn_schain(S, a, b): i64 {
         if (i + 1 == b) {
             if (ps > 0) { return _dyn_sform(S, ps); }
             if (ft > 0) {
-                if (_dyn_is(S, ft) == 1) { return 0; }
+                if (_dyn_is(S, ft) == 1) { return _dyn_cp(3, ft); }
                 if (IS_STR_FIELD(S, ft) == 1) { return _dyn_sform(S, ft); }
             }
             return _dyn_f5(S, a);
@@ -815,6 +818,13 @@ fn _dyn_schain(S, a, b): i64 {
         i = i + 2;
     }
     return _dyn_f5(S, a);
+}
+# A COPY whose source is a dyn name or a dyn field chain (`k`, `_dsr_ck`) of dyn `sid`: recorded for `return`
+# (`_dyn_ret_cp`), which copies it itself; every other destination's struct path takes the copy. 0. CHANGELOG [6.7.21]
+fn _dyn_cp(k, sid): i64 {
+    _dsr_ck = k;
+    _dsr_cs = sid;
+    return 0;
 }
 # The struct a chain's base name reads fields of (a pointer's pointee), 0 = none.
 fn _dyn_base_sid(S, nm): i64 {
@@ -1616,7 +1626,7 @@ fn _dyn_ret(S): i64 {
     var st = GTI(S);
     var en = _dyn_ext(S, st, _ret_term);
     var c = _dyn_src(S, st, en, rs, 0);
-    if (c == 0) { return 0; }
+    if (c == 0) { return _dyn_ret_cp(S, rs, st, en); }
     var t = 0;
     if (c == 1) {
         t = _agg_temp(S, rs);
@@ -1629,5 +1639,73 @@ fn _dyn_ret(S): i64 {
         var rp = EJMP0(S);
         vec_push(rp_vec, rp);
     }
+    return 1;
+}
+# ⛔ 6.7.21 — `return p.o;` AND `return G;` COPY THE DYN, as the guide's source table says (another dyn of the same
+# trait — a name, a field, a call returning one — is a copy at every destination; issues/2026-12-06-return-of-a-dyn-
+# field-is-refused.md). The pair arms took only a bare local or a call, so a dyn field (`p.o` through a handle, a `*H`,
+# a by-value parameter, an inline local or global, a chain `w.h.o`, `self.o`) and a dyn global fell to the scalar path:
+# "dyn Tr 'o' (a field) used as a value", where `var t: dyn Tr = p.o; return t;` compiled. The source `_dyn_src`
+# answered a copy for ([st, en), `_dsr_ck`): a field chain is parsed with the whole-field record armed (`_fla_take`, as
+# `var t: dyn Tr = p.o;` is) and its 16 bytes copied into a frame temp; a global's are copied from its slot; the temp
+# is loaded as the pair. A dyn of another trait — a name or a field — is refused by name (it was "used as a value").
+# A dyn local of the trait stays the bare-local arm's, a call the pair arms'. 1 = done; 0 = the pair arms'.
+# CHANGELOG [6.7.21]
+fn _dyn_ret_cp(S, rs, st, en): i64 {
+    var k = _dsr_ck;
+    if (k == 0) { return 0; }
+    if (k < 3) { if (en != st + 1) { return 0; } }
+    if (_dsr_cs != rs) { return _dyn_ret_xt(S, st, en, k); }
+    if (k == 1) { return 0; }
+    var t = 0;
+    if (k == 2) { t = _dyn_ret_gv(S, rs, st); }
+    else { t = _dyn_ret_fld(S, rs, st); }
+    STI(S, en);
+    _ret_end(S);
+    if (t < 0) { return 1; }   # the parse reported the field
+    EFLLOAD_STRUCT_INT_PAIR(S, t);
+    var rp = EJMP0(S);
+    vec_push(rp_vec, rp);
+    return 1;
+}
+# A dyn global's 16 bytes, read at its name `st` (the `private` check, a #deprecated warning), into a frame temp.
+fn _dyn_ret_gv(S, rs, st): i64 {
+    var gv = FINDVAR_AT(S, TOKVAL(S, st), st);
+    var t = _agg_temp(S, rs);
+    _agc_copy_bytes(S, t, 0 - 1, 0 - 1, gv, STRUCTSZ(S, rs - 1));
+    return t;
+}
+# A dyn field chain at `st` parsed with the whole-field record armed and its 16 bytes copied into a frame temp: the
+# temp, -1 when the field was not taken (the parse reported it).
+fn _dyn_ret_fld(S, rs, st): i64 {
+    var sv = _fla_want;
+    _fla_want = st;
+    _fla_hit = 0;
+    PCMPE(S);
+    _fla_want = sv;
+    if (_fla_hit == 0) { return 0 - 1; }
+    _fla_hit = 0;
+    var t = _agg_temp(S, rs);
+    _agc_copy_bytes(S, t, 0 - 1, 0 - 2, 0 - 1, STRUCTSZ(S, rs - 1));
+    return t;
+}
+# A dyn of another trait returned (`k` as `_dsr_ck`; [st, en) the name or the chain): refused by name, at the name or
+# the chain's leaf, the value consumed. 1.
+fn _dyn_ret_xt(S, st, en, k): i64 {
+    var ti = st;
+    if (k == 3) { ti = en - 1; }
+    if (_dyn_ebeg(S, ti) == 1) {
+        PRSTR("cannot return ");
+        _dyn_ps(S, _dsr_cs);
+        _ew(" ", 1);
+        _dyn_pq(S, TOKVAL(S, ti));
+        if (k == 3) { PRSTR(" (a field)"); }
+        PRSTR(" from a fn returning ");
+        _dyn_ps(S, _cur_fn_ret_sid);
+        PRSTR(" - a dyn is copied only into a dyn of its own trait");
+        _dyn_eend(S);
+    }
+    STI(S, en);
+    _ret_end(S);
     return 1;
 }

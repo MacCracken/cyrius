@@ -2249,6 +2249,9 @@ was never written. Since 6.7.11 that includes a call that only STARTS the value:
 p;` (any operator that does not dispatch — a comparison, `& | ^ % << >>`, `&& ||`) is refused *… got
 `mk2`*, where it returned the comparison in the first register and mk2's stale second word;
 `return mk2(1);`, `return (mk2(1));` and a dispatching `return mk2(1) + p;` are unchanged. (The >16-byte form has error'd on an uncarryable shape since v5.5.36.)
+A fn declared `: dyn Tr` (a 16-byte struct) also returns a dyn FIELD or a dyn GLOBAL of its trait — `return p.o;`,
+`return G;` — as a copy, as its forming table lists them (6.7.21; see [Trait objects](#trait-objects-dyn-678)); a plain
+9-16 byte struct's field stays refused.
 The method may end a chain on any receiver, in both classes (6.7.16): `return w.p.q16();`, `return (*pw).p.q16();`,
 `return mk().p.q16();`, `return callptr(&gw, pw).p.q16();` return the struct as `return p.q16();` does — through 6.7.15
 they were refused (*… two registers … got `w`*, *return must be a bare local identifier ...*).
@@ -3920,7 +3923,12 @@ a `return` in a fn declared `: dyn Tr` — the compiler forms a dyn from a sourc
 | a literal: `5`, `-5`, `'A'` (`i64`), `2.5` (`f64`), `true` / `false` (`bool`) | as listed | the value |
 | another dyn of the same trait (a name, a field, a call returning one) | — | a copy |
 
-Parentheses around the whole source change nothing. A call through a fn pointer whose callee is
+Parentheses around the whole source change nothing. At a `return` the copy is the same: `return p.o;` of a dyn field
+— through a pointer-mode handle, a `*H`, a by-value parameter, an inline local or global, a chain `w.h.o` or `w.hp.o`,
+`self.o` — and `return G;` of a dyn global return its two words (6.7.21; through 6.7.20 both were refused, *dyn Tr 'o'
+(a field) used as a value*, and the local copy `var t: dyn Tr = p.o; return t;` was the way). A dyn of ANOTHER trait
+is refused by name — *cannot return dyn Tr2 'o2' (a field) from a fn returning dyn Tr - a dyn is copied only into a
+dyn of its own trait* (a name: through 6.7.20, *used as a value*). A call through a fn pointer whose callee is
 written `&f` — `fncall1(&mkd, &q)`, `callptr((&mkd), &q)` — is the call `mkd(&q)`: a dyn result is a
 copy, a `*T` result forms (6.7.13; the user's decision D15, 2026-10-15 — through 6.7.12 it was refused
 as *any other expression*); a callee held in a variable is unknown and stays refused. `T` must

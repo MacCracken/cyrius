@@ -396,6 +396,23 @@
 #       Mutants (2026-10-21, a scratch copy of src/ with the one change, its cycc): the lane before it (6ee893493) -> RED
 #       4: F8bf1-F8bf4 ("expected '(', got ')'"); the parameter side counting a `*fn` as reader-refused (`_dsq_rf_one`
 #       asking `_trs_ret_fnp`, the widening on the wrong side) -> RED 2: F8bf3 F8bf4 (no line: the mismatch silenced)
+#   RF  (6.7.21) `return p.o;` of a dyn field and `return G;` of a dyn global in a fn declared `: dyn Tr` COPY the dyn,
+#       as the guide's source table says (a name, a field, a call returning one): both were refused "dyn Tr 'o' (a
+#       field) used as a value" / "dyn Tr 'G' used as a value" — the pair arms took only a bare local or a call.
+#       RF1 the filed repro verbatim (exit 14 = 7 + 7) on x86, and on aarch64 (qemu), cx (cxvm) and PE (wine) with
+#       the compilers the A legs built; RF2-RF5 a dyn of ANOTHER trait returned is refused by name, once — a field
+#       (bare, wrapped), a local, a global (the local's and the global's were "used as a value"); RF6 a plain 16 B
+#       struct's `return w.q;` keeps its documented two-register refusal; RF7 a plain struct field returned from a
+#       dyn fn keeps F5; RF8 a dyn global private to another file is refused as every read of it is, and a
+#       `#deprecated` one warns at the return; RF9 tests/tcyr/crossos/dyn_field_return.tcyr (the count derived)
+#       under CYRIUS_IR=1 / 3 and CYRIUS_DCE=1, on qemu-aarch64, cxvm and wine.
+#       Filed: docs/development/issues/2026-12-06-return-of-a-dyn-field-is-refused.md
+#       Mutants (2026-12-14, a scratch copy of src/ with the one change, CYCC= its compiler; the aarch64 / cx legs'
+#       compilers are built from the tree's src, so they stay green): the lane's base dfa5614ea -> RED 12: RF1 x86 /
+#       PE, RF2-RF5 ("used as a value"), RF8a (and that line too), RF8b, RF9 x86 IR=1 / IR=3 / DCE and PE; `_dyn_ret_cp`
+#       without the trait check (`_dsr_cs != rs`) -> RED 4: RF2, RF3, RF5 BUILT (a Tr2 vtable returned as a Tr), RF4
+#       "used as a value" (the bare-local arm's miss); `_dyn_ret_gv` through `_findvar_core` (no FINDVAR_AT) -> RED 2:
+#       RF8a BUILT, RF8b no warning
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -1414,6 +1431,105 @@ for f in "$DO" "$DS"; do
     else ok "IX3 $b mode off: no checker byte, unset == CYRIUS_BOUNDS=0"; fi
 done
 
+# ── RF (6.7.21): `return p.o;` / `return G;` copy the dyn; another trait's is refused by name ───────────────
+mkdir -p "$T/rf"
+cat > "$T/rf/rf1.cyr" <<'RFEOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+trait Tr { fn v(self): i64; }
+struct Q { n; }
+impl Tr for Q { fn v(self): i64 { return self.n; } }
+struct H { a; o: dyn Tr; }
+
+fn get_field(x): dyn Tr { var p: H = x; return p.o; }                        # refused
+fn get_local(x): dyn Tr { var p: H = x; var t: dyn Tr = p.o; return t; }     # compiles
+
+fn main(): i64 {
+    alloc_init();
+    var q: Q = alloc(8);
+    q.n = 7;
+    var h: H = alloc(24);
+    h.o = q;
+    var a = get_field(h);
+    var b = get_local(h);
+    return a.v() + b.v();
+}
+syscall(60, main());
+RFEOF
+rc=0; timeout 60 "$CC" < "$T/rf/rf1.cyr" > "$T/rf/rf1.bin" 2> "$T/rf/rf1.err" || rc=$?
+if [ "$rc" -ne 0 ]; then bad "RF1 x86: the filed repro verbatim: rc $rc: $(grep '^error' "$T/rf/rf1.err" | head -1)"
+else chmod +x "$T/rf/rf1.bin"; got=0; timeout 10 "$T/rf/rf1.bin" || got=$?
+    [ "$got" -eq 14 ] && ok "RF1 x86: the filed repro verbatim exits 14 (7 + 7)" || bad "RF1 x86: the filed repro exits $got, want 14"; fi
+if [ -x "$T/cc_a64" ] && command -v qemu-aarch64 > /dev/null 2>&1; then
+    if "$T/cc_a64" < "$T/rf/rf1.cyr" > "$T/rf/rf1.a" 2> "$T/rf/rf1.aerr"; then
+        chmod +x "$T/rf/rf1.a"; got=0; (cd "$T/rf" && timeout 60 qemu-aarch64 ./rf1.a > /dev/null 2>&1) || got=$?
+        [ "$got" -eq 14 ] && ok "RF1 aarch64 (qemu): exit 14" || bad "RF1 aarch64 (qemu): exit $got, want 14"
+    else bad "RF1 aarch64: did not compile: $(grep '^error' "$T/rf/rf1.aerr" | head -1)"; fi
+else echo "  SKIP RF1 aarch64 — qemu-aarch64 or the aarch64 compiler missing"; skips=$((skips + 1)); fi
+if [ -x "$T/cc_cx" ] && [ -x "$T/cxvm" ]; then
+    if "$T/cc_cx" < "$T/rf/rf1.cyr" > "$T/rf/rf1.cyx" 2> "$T/rf/rf1.cxerr" && [ -s "$T/rf/rf1.cyx" ]; then
+        got=0; timeout 60 "$T/cxvm" < "$T/rf/rf1.cyx" > /dev/null 2>&1 || got=$?
+        [ "$got" -eq 14 ] && ok "RF1 cx (cxvm): exit 14" || bad "RF1 cx (cxvm): exit $got, want 14"
+    else bad "RF1 cx: did not compile: $(grep '^error' "$T/rf/rf1.cxerr" | head -1)"; fi
+else bad "RF1 cx: no cx compiler / cxvm (the A legs build them)"; fi
+if command -v wine > /dev/null 2>&1; then
+    if CYRIUS_TARGET_WIN=1 "$CC" < "$T/rf/rf1.cyr" > "$T/rf/rf1.exe" 2> "$T/rf/rf1.werr" && [ -s "$T/rf/rf1.exe" ]; then
+        got=0
+        (cd "$T/rf" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+            WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 180 wine ./rf1.exe > /dev/null 2>&1) || got=$?
+        [ "$got" -eq 14 ] && ok "RF1 PE (wine): exit 14" || bad "RF1 PE (wine): exit $got, want 14"
+    else bad "RF1 PE: did not compile: $(grep '^error' "$T/rf/rf1.werr" | head -1)"; fi
+else echo "  SKIP RF1 PE — wine not installed"; skips=$((skips + 1)); fi
+RFH='include "lib/alloc.cyr"\ntrait Tr { fn v(self): i64; }\ntrait Tr2 { fn w(self): i64; }\nstruct Q { n; }\nimpl Tr for Q { fn v(self): i64 { return self.n; } }\nimpl Tr2 for Q { fn w(self): i64 { return self.n; } }\nstruct H { a; o: dyn Tr; o2: dyn Tr2; }\nvar GQ = Q { 3 };\nvar G2: dyn Tr2 = &GQ;\n'
+RFX="from a fn returning dyn Tr - a dyn is copied only into a dyn of its own trait"
+refused rf2 "cannot return dyn Tr2 'o2' (a field) ${RFX}" "RF2: \`return p.o2;\`, a dyn field of another trait" "${RFH}fn f(p: *H): dyn Tr { return p.o2; }\nsyscall(60, 0);\n"
+refused rf3 "cannot return dyn Tr2 'o2' (a field) ${RFX}" "RF3: \`return (p.o2);\` wrapped, through a handle" "${RFH}fn f(x): dyn Tr { var p: H = x; return (p.o2); }\nsyscall(60, 0);\n"
+refused rf4 "cannot return dyn Tr2 'd2' ${RFX}" "RF4: \`return d2;\`, a dyn local of another trait (was \"used as a value\")" "${RFH}fn f(q: *Q): dyn Tr { var d2: dyn Tr2 = q; return d2; }\nsyscall(60, 0);\n"
+refused rf5 "cannot return dyn Tr2 'G2' ${RFX}" "RF5: \`return G2;\`, a dyn global of another trait (was \"used as a value\")" "${RFH}fn f(): dyn Tr { return G2; }\nsyscall(60, 0);\n"
+refused rf6 "a fn returning the 9-16 byte struct \`P2\` is returned in two registers, so \`return\` takes a local of that struct or a call returning it — got \`w\`" "RF6: \`return w.q;\` of a plain 16 B struct field keeps its documented refusal" "${RFH}struct P2 { x; y; }\nstruct WQ { a; q: P2; }\nfn f(w: *WQ): P2 { return w.q; }\nsyscall(60, 0);\n"
+refused rf7 "cannot form dyn Tr from this expression" "RF7: a plain struct field returned from a dyn fn keeps F5" "${RFH}struct P2 { x; y; }\nstruct WQ { a; q: P2; }\nfn f(w: *WQ): dyn Tr { return w.q; }\nsyscall(60, 0);\n"
+printf 'private\npublic trait Tr { fn v(self): i64; }\npublic struct Q { n; }\nimpl Tr for Q { fn v(self): i64 { return self.n; } }\nvar GQ = Q { 3 };\nvar GD: dyn Tr = &GQ;\n' > "$T/rf/a.cyr"
+printf 'include "a.cyr"\nfn f(): dyn Tr { return GD; }\nsyscall(60, 0);\n' > "$T/rf/m8.cyr"
+rc=0; (cd "$T/rf" && timeout 60 "$CC" < m8.cyr > m8.bin 2> m8.err) || rc=$?
+if [ "$rc" -ne 0 ] && [ "$(grep -c '^error' "$T/rf/m8.err")" -eq 1 ] && grep -qF "'GD' is private to its file" "$T/rf/m8.err"; then ok "RF8a: \`return GD;\` of a dyn global private to another file is refused as every read of it is"
+else bad "RF8a: rc $rc: $(grep '^error' "$T/rf/m8.err" | head -2 | tr '\n' '|')"; fi
+printf 'trait Tr { fn v(self): i64; }\nstruct Q { n; }\nimpl Tr for Q { fn v(self): i64 { return self.n; } }\nvar GQ = Q { 3 };\n#deprecated("use NEWD")\nvar GD: dyn Tr = &GQ;\nfn f(): dyn Tr { return GD; }\nfn main(): i64 { var a = f(); return a.v(); }\nsyscall(60, main());\n' > "$T/rf/m8b.cyr"
+rc=0; timeout 60 "$CC" < "$T/rf/m8b.cyr" > "$T/rf/m8b.bin" 2> "$T/rf/m8b.err" || rc=$?
+if [ "$rc" -eq 0 ] && grep -qF "<source>:7:25: 'GD' is deprecated: use NEWD" "$T/rf/m8b.err"; then
+    chmod +x "$T/rf/m8b.bin"; got=0; timeout 10 "$T/rf/m8b.bin" || got=$?
+    [ "$got" -eq 3 ] && ok "RF8b: \`return GD;\` of a \`#deprecated\` dyn global warns at the name and returns it (exit 3)" || bad "RF8b: exit $got, want 3"
+else bad "RF8b: rc $rc: $(grep '^error\|warning' "$T/rf/m8b.err" | head -2 | tr '\n' '|')"; fi
+RD=tests/tcyr/crossos/dyn_field_return.tcyr
+RDN=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$RD")
+[ "$RDN" -ge 31 ] || bad "RF9: dyn_field_return.tcyr holds $RDN assertions (floor 31) — the count or the file moved"
+for mode in IR1 IR3 DCE; do
+    if [ "$mode" = IR3 ]; then ev=CYRIUS_IR=3; elif [ "$mode" = IR1 ]; then ev=CYRIUS_IR=1; else ev=CYRIUS_DCE=1; fi
+    rc=0; env $ev "$CC" < "$RD" > "$T/rf/rd_$mode.bin" 2> "$T/rf/rd_$mode.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then bad "RF9 dyn_field_return x86 $ev: rc $rc: $(grep '^error' "$T/rf/rd_$mode.err" | head -1)"
+    else chmod +x "$T/rf/rd_$mode.bin"; got=0; (cd "$T/rf" && timeout 60 "./rd_$mode.bin" > "rd_$mode.out" 2>&1) || got=$?
+        ixsum "RF9 dyn_field_return x86 $ev" "$got" "$T/rf/rd_$mode.out" "$RDN"; fi
+done
+if [ -x "$T/cc_a64" ] && command -v qemu-aarch64 > /dev/null 2>&1; then
+    if "$T/cc_a64" < "$RD" > "$T/rf/rd.a" 2> "$T/rf/rd.aerr"; then
+        chmod +x "$T/rf/rd.a"; got=0; (cd "$T/rf" && timeout 120 qemu-aarch64 ./rd.a > rd.aout 2>&1) || got=$?
+        ixsum "RF9 dyn_field_return aarch64 (qemu)" "$got" "$T/rf/rd.aout" "$RDN"
+    else bad "RF9 dyn_field_return aarch64: did not compile: $(grep '^error' "$T/rf/rd.aerr" | head -1)"; fi
+else echo "  SKIP RF9 dyn_field_return aarch64 — qemu-aarch64 or the aarch64 compiler missing"; skips=$((skips + 1)); fi
+if [ -x "$T/cc_cx" ] && [ -x "$T/cxvm" ]; then
+    if "$T/cc_cx" < "$RD" > "$T/rf/rd.cyx" 2> "$T/rf/rd.cxerr" && [ -s "$T/rf/rd.cyx" ]; then
+        got=0; timeout 120 "$T/cxvm" < "$T/rf/rd.cyx" > "$T/rf/rd.cxout" 2>&1 || got=$?
+        ixsum "RF9 dyn_field_return cx (cxvm)" "$got" "$T/rf/rd.cxout" "$RDN"
+    else bad "RF9 dyn_field_return cx: did not compile: $(grep '^error' "$T/rf/rd.cxerr" | head -1)"; fi
+else bad "RF9 dyn_field_return cx: no cx compiler / cxvm (the A legs build them)"; fi
+if command -v wine > /dev/null 2>&1; then
+    if CYRIUS_TARGET_WIN=1 "$CC" < "$RD" > "$T/rf/rd.exe" 2> "$T/rf/rd.werr" && [ -s "$T/rf/rd.exe" ]; then
+        got=0
+        (cd "$T/rf" && WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+            WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 180 wine ./rd.exe > rd.wout 2>&1) || got=$?
+        ixsum "RF9 dyn_field_return PE (wine)" "$got" "$T/rf/rd.wout" "$RDN"
+    else bad "RF9 dyn_field_return PE: did not compile: $(grep '^error' "$T/rf/rd.werr" | head -1)"; fi
+else echo "  SKIP RF9 dyn_field_return PE — wine not installed"; skips=$((skips + 1)); fi
+
 if [ "$fails" -ne 0 ]; then echo "FAIL: dyn_checked — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: dyn_checked — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: dyn_checked — \`dyn\`: the reserved word (K); the type in a local, a global, a parameter, a return, a field and a trait signature (TY, S); every open type position refused by name (T1-T13); uninitialised dyn locals (U); opacity — no value, no address, no words (V1-V9); every forming refusal once, at its source (F1-F11), one type however it is spelled (F8n), the slice and declared-scalar stamps apart and the closure / instance snapshot's names put back, every target (AL, AX), the zone dyn of a kernel build (K), wrapped sources (PF); every destination of a dyn result takes it whole (P); the fold across lines (H28); --syntax-only (X); the tools — embed, LSP, grammar, header, fmt, lint, doc, api-surface, type-audit — and the guide's dyn examples (TT); the P program and dyn_objects.tcyr on x86 / IR=3 / DCE / aarch64 / cx / PE (A); where dyn meets C2's subscripts, \`*p\` width, slices and the bounds-checked mode, every target (IX)"
+echo "PASS: dyn_checked — \`dyn\`: the reserved word (K); the type in a local, a global, a parameter, a return, a field and a trait signature (TY, S); every open type position refused by name (T1-T13); uninitialised dyn locals (U); opacity — no value, no address, no words (V1-V9); every forming refusal once, at its source (F1-F11), one type however it is spelled (F8n), the slice and declared-scalar stamps apart and the closure / instance snapshot's names put back, every target (AL, AX), the zone dyn of a kernel build (K), wrapped sources (PF); every destination of a dyn result takes it whole (P); the fold across lines (H28); --syntax-only (X); the tools — embed, LSP, grammar, header, fmt, lint, doc, api-surface, type-audit — and the guide's dyn examples (TT); the P program and dyn_objects.tcyr on x86 / IR=3 / DCE / aarch64 / cx / PE (A); where dyn meets C2's subscripts, \`*p\` width, slices and the bounds-checked mode, every target (IX); \`return p.o;\` / \`return G;\` copy the dyn and another trait's is refused by name, every target (RF)"
