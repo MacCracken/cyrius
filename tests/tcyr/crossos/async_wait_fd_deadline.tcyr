@@ -38,6 +38,11 @@
 #   D11 outside a running task — before any run, and after task_join drove one — async_timed_out
 #       answers 0 and a park answers -1, the finished task left DONE (the current-task slot kept the
 #       last task run: async_timed_out answered that task's 1, and async_wait_fd re-parked it)
+#   D12 the other parks a9 names, on a non-blocking socket filled until it would block (nothing to
+#       read either): (a) the plain async_wait_writable and (b) the plain async_wait_rw park — still
+#       parked after 200 ms, having run once (6.7.20 on Windows: both answered 0, the task DONE at
+#       once); (c) async_wait_rw_ms(100) is woken at its deadline, timed_out 1, after [100 ms, 2 s);
+#       (d) async_wait_rw_ms(2000) is woken by a byte the peer sends at 50 ms, timed_out 0
 # agnos (no reactor: its reads block) and cx (cxvm serves no epoll wait) skip by name.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -530,6 +535,71 @@ fn test_d11(): i64 {
     _dl_close(c, s);
     return 0;
 }
+
+# D12's task: park on ctx's fd for writing (kind 4) or for either direction (kind 5) — the plain park
+# when ms < 0, else the deadline form — then on the wake record the time and async_timed_out.
+fn _dl_dir_task(ctx): i64 {
+    var rt = load64(ctx);
+    if (load64(ctx + 24) == 0) {
+        store64(ctx + 24, 1);
+        store64(ctx + 32, clock_now_ns());
+        var fd = load64(ctx + 8);
+        var ms = load64(ctx + 16);
+        var r = 0;
+        if (load64(ctx + 56) == 4) {
+            if (ms < 0) { r = async_wait_writable(rt, fd); } else { r = async_wait_writable_ms(rt, fd, ms); }
+        } else {
+            if (ms < 0) { r = async_wait_rw(rt, fd); } else { r = async_wait_rw_ms(rt, fd, ms); }
+        }
+        if (r < 0) { store64(ctx + 48, 0 - 2); return 0 - 1; }
+        return 0;
+    }
+    store64(ctx + 40, clock_now_ns());
+    store64(ctx + 48, async_timed_out(rt));
+    return 1;
+}
+
+fn test_d12(): i64 {
+    test_group("D12 async_wait_writable and async_wait_rw park; async_wait_rw_ms keeps its deadline");
+    var c = _dl_pair_fixed();
+    var s = _dl_peer;
+    var qc = _dl_pair();
+    var qs = _dl_peer;
+    assert(c >= 0 && qc >= 0, "D12 two loopback pairs");
+    if (c < 0 || qc < 0) { return 0; }
+    assert(sock_set_nonblocking(c) >= 0, "D12 the sending end non-blocking");
+    assert_eq(_dl_fill(c), 1, "D12 filled until it would block: neither writable nor readable");
+    var rt = async_new();
+    var wa = _dl_ctx(rt, c, 0 - 1, 4, 0 - 1, 1);
+    var ha = async_spawn(rt, &_dl_dir_task, wa);
+    assert_eq(async_with_timeout(rt, ha, 200), 0, "D12 (a) async_wait_writable parks: still parked after 200 ms");
+    assert_eq(load64(wa + 24), 1, "D12 (a) ... having run once");
+    async_run(rt);
+    rt = async_new();
+    var wb = _dl_ctx(rt, c, 0 - 1, 5, 0 - 1, 2);
+    var hb = async_spawn(rt, &_dl_dir_task, wb);
+    assert_eq(async_with_timeout(rt, hb, 200), 0, "D12 (b) async_wait_rw parks: still parked after 200 ms");
+    assert_eq(load64(wb + 24), 1, "D12 (b) ... having run once");
+    async_run(rt);
+    rt = async_new();
+    var wc = _dl_ctx(rt, c, 100, 5, 0 - 1, 3);
+    var hc = async_spawn(rt, &_dl_dir_task, wc);
+    assert_eq(_dl_run(rt, hc, 0), 1, "D12 (c) async_wait_rw_ms(100): the task finished");
+    assert_eq(load64(wc + 48), 1, "D12 (c) ... async_timed_out answers 1");
+    var el = _dl_ms(wc);
+    assert(el >= 100 && el < 2000, "D12 (c) ... woken in [100 ms, 2 s)");
+    rt = async_new();
+    var wd = _dl_ctx(rt, c, 2000, 5, 0 - 1, 4);
+    var wr = _dl_ctx(rt, qs, 50, 1, s, 5);         # times out at 50 ms, then sends a byte to c
+    var hd = async_spawn(rt, &_dl_dir_task, wd);
+    var hw = _dl_spawn(rt, wr);
+    assert_eq(_dl_run(rt, hd, hw), 1, "D12 (d) both tasks finished");
+    assert_eq(load64(wd + 48), 0, "D12 (d) async_wait_rw_ms(2000) woken by the peer's byte: async_timed_out 0");
+    assert(load64(wd + 40) >= load64(wr + 40), "D12 (d) ... after the 50 ms write");
+    _dl_close(c, s);
+    _dl_close(qc, qs);
+    return 0;
+}
 #endif
 #endif
 
@@ -555,6 +625,7 @@ test_d8();
 test_d9();
 test_d10();
 test_d11();
+test_d12();
 #endif
 #endif
 var r = assert_summary();

@@ -3394,11 +3394,12 @@ _chk_gate "$ROOT/tests/gates/platform/async_relay_once_writes_all.sh"
 # until the fd is ready or `ms` pass, and async_timed_out says which. The reactor waited with no
 # limit (a task parked on a quiet socket was never woken), and on Windows async_wait_fd did not park
 # at all (6.7.21's a9: AFD poll, one poll per socket). Rows: the crossos .tcyr natively, under
-# qemu-aarch64 and under wine (D1 - D11: the deadline, data first, deadline order, a full socket, no
+# qemu-aarch64 and under wine (D1 - D12: the deadline, data first, deadline order, a full socket, no
 # stale registration, ms < 0, no sentinel task, the Windows park, a second waiter survives the
 # first's expiry, a retired waiter leaves the fd to the other, outside a task a park answers -1 and
-# async_timed_out 0); its cx build runs its named SKIP; the agnos surface links. Hardware: the same
-# .tcyr on every cross-OS host. Whole-gate SKIP is exit 77.
+# async_timed_out 0, the plain writable / rw parks and async_wait_rw_ms on a full socket); its cx
+# build runs its named SKIP; the agnos surface links. Hardware: the same .tcyr on every cross-OS
+# host. Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/async_wait_fd_deadline.sh"
 
 # 6.7.15 (platform lane, P2) — a seek on fd 0 / 1 / 2 reaches the std stream on PE: ELSEEK_PE maps
