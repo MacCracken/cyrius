@@ -270,7 +270,7 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 **6.7.20 — repair release 2: two proposals, 36 issues (30 at the open, 6 at the wave-1 integration), the refold, the src/ + cbt/ refactor pass (opened 2026-12-12)** (0)
 
 
-**6.7.21 — repair release 3; the stdlib pass P0 – P2a and the test-suite pass A – C (roadmap.md, D5 of 6.7.20)** (6)
+**6.7.21 — repair release 3; the stdlib pass P0 – P2a and the test-suite pass A – C (roadmap.md, D5 of 6.7.20)** (10)
 
 - [String literals are packed unaligned and `strlen` walks bytes to the next 8-byte boundary, so a literal's cost depends on unrelated data before it](2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md)
 - [`vec_push_a` keeps every outgrown buffer even through a freeing Allocator, and `vec_get` / `vec_set` abort on a bad index — open](2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md)
@@ -278,6 +278,10 @@ release plan is roadmap.md § *Release sequence* (placed 2026-10-09).
 - [`fl_alloc` and default-allocator `vec` growth cannot be made to fail in a test — open](2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md)
 - [`sock_bind` allocates its 16-byte sockaddr from the global heap on every call — open](2026-12-08-sock-bind-allocates-its-sockaddr.md)
 - [Constructors that take two blocks keep the first when the second is refused (`vec_new_a`, `map_new_a`, `str_clone_a` and others) — open](2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.md)
+- [`async_relay_once`: the filed repro cannot pass under a16 — a relay into a non-blocking socket whose peer never reads now waits for ever](2026-12-13-async-relay-once-filed-repro-waits-for-ever-under-a16.md)
+- [A native PE `sys_access` answers 0 (exists) for a dangling symlink, where Linux and macOS answer -2](2026-12-13-pe-sys-access-answers-0-for-a-dangling-symlink.md)
+- [A path the PE routes cannot widen answers -1 (EPERM) on Windows for every path call, natively and on a Windows host's cxvm](2026-12-13-pe-unwidenable-path-answers-eperm.md)
+- [`cyrius --version` (the pin redirect) on a manifest holding a never-closed value prints the error and runs with no pin, exit 0](2026-12-13-pin-redirect-runs-on-a-manifest-with-an-unclosed-value.md)
 
 **6.7.22 — repair release 4; the stdlib pass P2b – P5 and the test-suite pass C – F (roadmap.md, D5 of 6.7.20)** (9)
 

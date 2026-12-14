@@ -65,9 +65,10 @@ is `CYRIUS-2026-0057`.
   passwd / shadow became the identity and password-hash database. Affected 6.6.6 – 6.7.19. Fixed: a12 (w4lib). The yukti and
   mabda folds' rooted paths are NOT covered (see Not done).
 
-**Not done (met by wave 4, the last wave; not filed — the five new filings were spent; each is the user's to place):**
+**Not done (met by wave 4, the last wave; filed at the close, the user, 2026-12-13: "file the issues" — the four cyrius ones placed at 6.7.21, the yukti and mabda ones in those repos' own `docs/development/issues/`):**
 - **The yukti fold:** a PE build reads `C:\proc\self\mountinfo` / `C:\sys\…`. Measured on cass: a planted pair answered
-  `find_mount_point`. It is the CYRIUS-2026-0056 class, in a fold: a yukti patch upstream, then a re-vendor.
+  `find_mount_point`. Filed in yukti (`2026-12-13-yukti-pe-build-reads-drive-relative-proc-and-sys.md`): a yukti patch
+  upstream, then a refold.
 - **The mabda fold:** a PE build opens a planted `C:\dev\dri\renderD128` read-write and reads nothing from it.
 - **`async_relay_once`:** a16 makes it deliver everything it read. Its own staged repro, a non-blocking socket whose peer
   never reads, now waits for ever; passing it needs a different contract.
@@ -1572,8 +1573,8 @@ _14 commits, `79fa71edc..l6720-w4lib`; each bullet below is the lane's own, as i
   `tests/tcyr/crossos/pwd_grp_shadow_windows_no_database.tcyr` (cass: base 0/15 with the plant, fixed 15/15).
 - **The same rule for the rest of the stdlib and the CLI — except the yukti and mabda folds** (a12's sweep,
   CYRIUS-2026-0056; yukti's mount / block-device queries — `/proc/self/mountinfo`, `/proc/mounts`, `/sys/…` — and
-  mabda's `/dev/dri` render node still open their rooted paths in a PE build: fold defects for an upstream patch, not
-  filed (the five filings were spent; the head's Not done lists them)): `dynlib_read_auxv`
+  mabda's `/dev/dri` render node still open their rooted paths in a PE build: fold defects, filed in
+  yukti's and mabda's own repos at the close): `dynlib_read_auxv`
   answers -1 on Windows (it read `C:\proc\self\auxv` — cass: 64 planted bytes as the auxv; wine: its own 368 B);
   `regression_pipe_to_bin_capture` / `regression_exec_in_dir3` with no capture file no longer open `C:\dev\null`
   for writing before their fork answers -38 (still -1); and **`cyrius audit --internal` and `cyrius repl` no longer
@@ -1678,7 +1679,9 @@ The five new filings the user allowed, all at the wave-1 integration, all resolv
 - the cx guest's environment (D16)
 - bayan's stale TOML refusal (a4)
 
-Later finds were repaired in waves 3 and 4. The six left over are listed in the head's **Not done**; none is filed.
+Later finds were repaired in waves 3 and 4. The six left over (the head's **Not done**) were filed at the close: four in
+`docs/development/issues/` at 6.7.21 (the relay contract, the PE path errno, PE `sys_access` on a dangling link, the
+pin redirect on an unclosed manifest value), and the yukti and mabda defects in those repos.
 
 ## [6.7.19] — 2026-12-11
 
