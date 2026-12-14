@@ -25,7 +25,12 @@
 #   C4  bench_alloc exits 0 with no row -> exit 1, `FAIL: bench_alloc exited 0 but printed no row`
 #   C5  bench_freelist prints its row and exits 3 -> exit 1, `FAIL: bench_freelist exited 3`, its row
 #       NOT recorded
-# C0 - C5 (but the whole-script run) under sh, and again under `bash -eo pipefail` when bash is
+#   C6  the copy run from ANOTHER directory -> every bench compiled from the copy's root (the stub
+#       marks a compile whose cwd holds no lib/.stub_root `_elsewhere`): cycc resolves `include
+#       "lib/…"` from its cwd and falls back to the toolchain store, so a run started elsewhere benched
+#       the installed stdlib (bench_str against the 6.7.20 slot died of SIGKILL) and timed tier 3's
+#       failing self-compiles
+# C0 - C6 (but the whole-script run) under sh, and again under `bash -eo pipefail` when bash is
 # installed: the script runs under sh, but a `var=$(failing_cmd)` that trips set -e must not hide here.
 #
 # MUTATION PROOF (2026-12-14, each a scratch root holding this gate and a mutated script; GREEN on the
@@ -34,6 +39,7 @@
 #   m2  the no-row FAIL dropped                                                           4 (C4)
 #   m3  6.7.20's script (dfa5614ea: no bench's status read at all)                       29 (C1-C5)
 #   m4  the missing-file test dropped (the redirect fails: "does not compile", not named) 2 (C3)
+#   m5  the script's `cd "$REPO_ROOT"` dropped                                            4 (C6)
 set -u
 G=bench_history_fails_named
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -95,10 +101,11 @@ STUB
 }
 
 # run TAG ROOT SHELL [ARGS] — the copy run from its own root; TAG.out / TAG.err / rc in $rc.
+# (CWD=<dir> runs it from there instead.)
 run() {
     tag=$1; r=$2; shl=$3; shift 3
     rc=0
-    (cd "$r" && GIT_DIR="$T/no-git" timeout 120 $shl "$r/scripts/bench-history.sh" "$@") \
+    (cd "${CWD:-$r}" && GIT_DIR="$T/no-git" timeout 120 $shl "$r/scripts/bench-history.sh" "$@") \
         > "$T/$tag.out" 2> "$T/$tag.err" || rc=$?
 }
 # rows ROOT [NAME] — stub rows the run recorded (all, or NAME's)
@@ -159,6 +166,15 @@ for s in $SHELLS; do
     check "C5 $s: a bench exiting 3 ends the run 1" 1 "$rc"
     check "C5 $s: it is named" 1 "$(fl "$s-c5" '^  FAIL: bench_freelist exited 3')"
     check "C5 $s: its row NOT recorded" 0 "$(rows "$R" bench_freelist)"
+
+    R="$T/$s-c6"; mkroot "$R" || { echo "FAIL: $G — could not stage $R"; exit 1; }
+    mkdir -p "$T/elsewhere"
+    CWD="$T/elsewhere" run "$s-c6" "$R" "$shl" --tier1
+    check "C6 $s: a run started in another directory exits 0" 0 "$rc"
+    check "C6 $s: every tier-1 bench compiled from the copy's root" "$n1" \
+        "$(awk -F, 'NR > 1 && $4 ~ /^stub\// && $4 !~ /_elsewhere$/' "$R/bench-history.csv" | wc -l | tr -d ' ')"
+    check "C6 $s: none compiled from the caller's directory" 0 \
+        "$(awk -F, 'NR > 1 && $4 ~ /_elsewhere$/' "$R/bench-history.csv" | wc -l | tr -d ' ')"
 done
 case "$SHELLS" in *bash*) ;; *) echo "  NOTE: bash not installed: the bash -eo pipefail pass did not run" ;; esac
 

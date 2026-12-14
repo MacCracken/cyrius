@@ -17,6 +17,12 @@ set -e
 #   3 — Compiler/toolchain (self-compile, tools)   ~30s
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# 6.7.21 — every compile below runs FROM the root: cycc resolves `include "lib/…"` / `"src/…"` from
+# its cwd and falls back to the toolchain store (~/.cyrius/versions/<VERSION>/lib), so a run started
+# elsewhere benched the installed stdlib instead of the tree's (bench_str, built against the 6.7.20
+# slot's quadratic str_replace_all, died of SIGKILL) and timed tier 3's failing self-compiles.
+# CHANGELOG [6.7.21]
+cd "$REPO_ROOT" || { echo "error: cannot cd to $REPO_ROOT" >&2; exit 1; }
 # 6.7.9 — it measures the DEFAULT build (the self-compile row, every bench program): an inherited
 # CYRIUS_BOUNDS / CYRIUS_POISON would bench a bounds-checked / poison-mode one
 # (gate row E4, tests/gates/frontend/bounds_mode_checked.sh). CHANGELOG [6.7.9]
