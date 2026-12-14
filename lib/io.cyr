@@ -1882,12 +1882,13 @@ fn _getenv_cx(name): i64 {
 }
 #endif
 
-#ifdef CYRIUS_TARGET_LINUX
-# _env_load's Linux arm: the environment the kernel placed on the initial stack — `envp`, a
-# NULL-terminated array of `NAME=value` strings — flattened into one mapped block of NUL-terminated
+# _env_load's Linux and macOS arms: the environment the kernel placed on the initial stack — `envp`,
+# a NULL-terminated array of `NAME=value` strings — flattened into one mapped block of NUL-terminated
 # entries, the bytes /proc/self/environ holds, so `getenv`'s scan is the same for both. Every entry,
-# however many (the stack holds what exec was given). A refused block leaves the cache unset, so a
-# later call retries (6.6.7); an empty environment is cached. No open, no fd. CHANGELOG [6.7.21]
+# however many (the stack holds what exec was given): the macOS arm stopped after 4,097 and every
+# later variable read as unset (measured on ecb and ach with 5,000). A refused block leaves the
+# cache unset, so a later call retries (6.6.7); an empty environment is cached. No open, no fd.
+# CHANGELOG [6.7.21]
 fn _env_load_vec(envp): i64 {
     var tot = 0;
     var i = 0;
@@ -1915,7 +1916,6 @@ fn _env_load_vec(envp): i64 {
     _env_len = o;
     return 0;
 }
-#endif
 
 fn _env_load(): i64 {
     #ifdef CYRIUS_TARGET_CX
@@ -1965,35 +1965,10 @@ fn _env_load(): i64 {
     var menvp = mb + 8 + (margc + 1) * 8;
     #endif
     # Flatten the NULL-terminated char** into the same NUL-separated blob the /proc path
-    # produces, so the matching loop in `getenv` is untouched and both targets share it.
-    var mtot = 0;
-    var mi = 0;
-    var me = load64(menvp);
-    while (me != 0) {
-        mtot += strlen(me) + 1;
-        mi += 1;
-        if (mi > 4096) { break; }        # a runaway array means the anchor is wrong; stop.
-        me = load64(menvp + mi * 8);
-    }
-    if (mtot == 0) { return 0; }
-    var mbuf = _env_map(mtot);
-    if (mbuf == 0) { _env_len = 0 - 1; return 0; }   # unset, so a later call retries (6.6.7)
-    var mo = 0;
-    mi = 0;
-    me = load64(menvp);
-    while (me != 0) {
-        var ml = strlen(me);
-        memcpy(mbuf + mo, me, ml);
-        mo += ml;
-        store8(mbuf + mo, 0);
-        mo += 1;
-        mi += 1;
-        if (mi > 4096) { break; }
-        me = load64(menvp + mi * 8);
-    }
-    _env_blk = mbuf;
-    _env_len = mo;
-    return 0;
+    # produces, so the matching loop in `getenv` is untouched and both targets share it — every
+    # entry: it stopped after 4,097 ("a runaway array means the anchor is wrong"), so a larger
+    # environment lost every later variable. CHANGELOG [6.7.21]
+    return _env_load_vec(menvp);
     #endif
     # 6.7.21: a Linux executable reads the entry stack's envp — past argv and its NULL — through the
     # anchor its landing stored (lib/syscalls_linux_common.cyr's `_args_sp0`), as macOS does above:

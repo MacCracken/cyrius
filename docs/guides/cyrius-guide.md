@@ -10451,8 +10451,10 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   Linux and macOS the environment is the `envp` the kernel placed on the process's initial stack
   (Linux since 6.7.21, through the anchor described under *Example: Cross-Platform Argument
   Parsing*: no `/proc`, no descriptor, so a chroot without `/proc` and a process with no free fd see
-  their environment — before, every name read as unset there). Where no landing ran (a `shared;` /
-  `object;` image in a foreign host, a `kernel;` image) Linux reads `/proc/self/environ`. The
+  their environment — before, every name read as unset there), every entry of it: macOS's reader
+  stopped after 4,097 entries before 6.7.21, so in a larger environment every later variable read as
+  unset. Where no landing ran (a `shared;` / `object;` image in a foreign host, a `kernel;` image)
+  Linux reads `/proc/self/environ`. The
   environment is read once and kept for the life of the process, off the heap: `alloc_reset()`
   does not disturb it (6.7.19; cx, which has no mapping, keeps `env_block`'s block on its heap and
   reads it again after a reset, and its `getenv` asks cxvm for each name, 6.7.20). Windows keeps no
