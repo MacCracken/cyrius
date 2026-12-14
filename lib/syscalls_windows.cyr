@@ -232,7 +232,9 @@ fn sys_read(fd, buf, count): i64 {
 # by the reroute since 6.7.14 (-2 not found, -13 access denied — a plain
 # read-only open of a directory too; -21 for one under write access,
 # O_CREAT or O_TRUNC, as Linux, since 6.7.16's D95 —, -17 exists for
-# O_CREAT|O_EXCL (a directory too), -22, -36 ...;
+# O_CREAT|O_EXCL (a directory too), -22, -36 ..., -40 (-ELOOP) for a
+# symlink loop on the path or a chain past 63 links
+# (ERROR_CANT_RESOLVE_FILENAME; -1 until 6.7.20's a15);
 # -1 for a Win32 code with no POSIX peer and for a path that cannot be
 # widened; until 6.7.14 every failure was -1),
 # -40 (-ELOOP) for O_NOFOLLOW on a symlink or junction (to a file or a
@@ -492,8 +494,8 @@ fn _win_fd_aliases(fd): i64 {
 # The most ONE Winsock send asks for: 16 MiB (`n`, or 16 MiB when `n` is larger). Every socket
 # send here takes it (lib/net.cyr's _net_os_send, lib/async_win.cyr's relay and WSASend,
 # lib/tls_native_conn.cyr's _tn_os_write); a short count is legal and the looping callers
-# (sock_send_all, the TLS writer) send the rest. async_relay_once bounds its READ by it too: it
-# returns only the bytes written, so a byte read and not sent would be lost.
+# (sock_send_all, the TLS writer, async_relay_once) send the rest. async_relay_once bounds its READ
+# by it too, so one relay is one send on a socket with room.
 # ⛔ WHY. Windows takes a non-blocking or an overlapped send WHOLE: it copies the request into
 # nonpaged pool, charged to the system commit, and answers its full length — or, when the commit
 # cannot cover it, refuses it with WSAENOBUFS (10055), which a caller reads as a hard error, not
@@ -877,7 +879,9 @@ fn sys_truncate(path, length): i64 {
 # that check. 0 on success, or the flagged call's negative errno, as Linux answers: a link under
 # a missing directory -2, an existing link path -17, elevated or not (6.7.16's D94; every failure
 # was -1 before). A resolved target too long to probe is still -1, as a path the widen refuses
-# is.
+# is. An existing DIRECTORY at the link path is -17 too: real Windows refuses the link there
+# ERROR_ACCESS_DENIED (-13 through the table; wine says ERROR_ALREADY_EXISTS), so a -13 asks the
+# name, D95's shape (6.7.20; measured on cass elevated and not). CHANGELOG [6.7.20]
 # ⛔ 6.7.12 — both paths go to the reroute NARROW (UTF-8), and the emitter widens them: the link
 # path is made absolute and `\\?\`-prefixed at 248+ units, as open() / mkdir() / rename() do;
 # the target is stored verbatim, so a relative one is decoded only ('/' → '\'), never made
@@ -940,8 +944,11 @@ fn sys_symlink(target, linkpath): i64 {
     # 0 / -errno since 6.7.16 (the BOOLEAN before); the flagless retry only on -22 (see above).
     # CHANGELOG [6.7.16]
     var r = syscall(61502, linkpath, target, kind | 2);   # narrow (6.7.12)
-    if (r != 0 - 22) { return r; }
-    return syscall(61502, linkpath, target, kind);
+    if (r == 0 - 22) { r = syscall(61502, linkpath, target, kind); }
+    if (r == 0 - 13) {
+        if (_win_is_dir(linkpath) == 1) { return 0 - 17; }   # the name exists: Linux's EEXIST
+    }
+    return r;
 }
 # Filesystem statistics by path. Declines on Windows: the nearest peer is GetDiskFreeSpaceExW,
 # a kernel32 import with three out-params and a wide path — a different contract, not a

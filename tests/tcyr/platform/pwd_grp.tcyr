@@ -15,18 +15,15 @@ alloc_init();
 #ifdef CYRIUS_TARGET_WIN
 # 6.7.12: a named SKIP on Windows: it has no /etc/passwd or /etc/group (accounts are SIDs), so both
 # readers answer -1, "not readable" — and the rows below then read a record nothing filled (the
-# PE run died with 0xC0000005). The rows pin that answer where the file is absent (real Windows);
-# under wine the host's /etc is visible through Z:, and there the reader finds root. CHANGELOG [6.7.12]
+# PE run died with 0xC0000005). The rows pin that answer. CHANGELOG [6.7.12]
+# 6.7.20 (CYRIUS-2026-0056): on every Windows, wine included (whose Z: shows the host's /etc, where
+# this read root until 6.7.20): a PE build never opens the drive-relative \etc\passwd. CHANGELOG [6.7.20]
 var _win_skip = "  SKIP (windows): no /etc/passwd or /etc/group (accounts are SIDs)\n";
 sys_write(1, _win_skip, strlen(_win_skip));
 var _wrec[56];
 var _wbuf[1024];
-var _wpw = 1;
-if (sys_access("/etc/passwd", 0) != 0) { _wpw = 0 - 1; }
-var _wgr = 1;
-if (sys_access("/etc/group", 0) != 0) { _wgr = 0 - 1; }
-assert_eq(pwd_getpwuid(0, &_wrec, &_wbuf, 1024), _wpw, "pwd_getpwuid on Windows: -1 when there is no /etc/passwd");
-assert_eq(grp_getgrgid(0, &_wrec, &_wbuf, 1024), _wgr, "grp_getgrgid on Windows: -1 when there is no /etc/group");
+assert_eq(pwd_getpwuid(0, &_wrec, &_wbuf, 1024), 0 - 1, "pwd_getpwuid on Windows: -1, no passwd database");
+assert_eq(grp_getgrgid(0, &_wrec, &_wbuf, 1024), 0 - 1, "grp_getgrgid on Windows: -1, no group database");
 #endif
 #ifndef CYRIUS_TARGET_WIN
 test_group("lib/pwd.cyr");

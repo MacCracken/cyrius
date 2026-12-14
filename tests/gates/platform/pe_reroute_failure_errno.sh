@@ -13,9 +13,10 @@
 # and ERROR_MORE_DATA (234) as the count.
 #
 # THE AXES
-#   axis 1  POSIX ORACLE (always): the four crossos .tcyr — pe_read_write_failure_errno,
-#           pe_open_failure_errno, lseek_failed_seek, close_answer (6.7.15) — run natively at 0
-#           failed over their floors.
+#   axis 1  POSIX ORACLE (always): the crossos .tcyr T1-T8 below — pe_read_write_failure_errno,
+#           pe_open_failure_errno, lseek_failed_seek, close_answer (6.7.15), path_failure_errno,
+#           unopened_fd_ebadf (6.7.16), rename_cross_volume_exdev (6.7.17),
+#           symlink_loop_answers_eloop (6.7.20) — run natively at 0 failed over their floors.
 #           Their expected values are Linux's, not a table this gate and the emitter made up.
 #   axis 2  EMITTER SHAPE (objdump): a probe with a literal read / write / open / seek / close
 #           and a var-held syscall number (EPE_SYSCALL_DYNAMIC's argc-4 switch, which emits all four
@@ -33,7 +34,7 @@
 #   axis 4  BEHAVIOUR under wine (skipped without wine — NOT hardware; the cass cross-OS leg runs
 #           the same .tcyr): the four filed repros, verbatim (exit 91; exit 2; `-22 4 -22 4`; the
 #           close's exit 91, 6.7.15), and
-#           the four .tcyr's PE builds at 0 failed over their floors.
+#           T1-T8's PE builds at 0 failed over their floors.
 #   axis 5  STATIC, lib/io.cyr: Windows' CREATE_NEW over an existing DIRECTORY answers
 #           ERROR_ACCESS_DENIED (-13) on real Windows — wine says ERROR_FILE_EXISTS, so no wine run
 #           can see it — and file_create_exclusive's and _io_tmp_taken's CYRIUS_TARGET_WIN arms must
@@ -239,8 +240,9 @@
 # token; Developer Mode off) rsfail printed `-2 -1 -9`. The retry is reached only on -22 now
 # (ERROR_INVALID_PARAMETER, a Windows older than 10 1703, which does not know the flag). Wine ignores
 # the privilege and the cass leg runs elevated, so axis 5 reads sys_symlink statically (two 61502
-# calls, the second behind `if (r != 0 - 22) { return r; }`); path_failure_errno.tcyr's
-# missing-directory and existing-name link rows run elevated or not (only the made-link rows skip).
+# calls, the second behind `if (r == 0 - 22)`; until 6.7.20 `if (r != 0 - 22) { return r; }`);
+# path_failure_errno.tcyr's missing-directory and existing-name link rows run elevated or not (only
+# the made-link rows skip).
 #   mutant (2026-10-20, 6.7.16 pw review fix; wine 11.20, cass) result
 #   the retry on any failure (`if (r == 0) { return 0; }`,  axis 5 FAIL (67 / 1); axis 4 PASSES (wine).
 #   as b67ed7b83)                                           On cass, Basic User token: rsfail `-2 -1 -9`,
@@ -275,7 +277,31 @@
 #   the pre-fix compiler (the table without the 17 row)     axis 3 FAIL (the table maps the old 21 rows);
 #                                                           axis 4 FAIL (rename_cross_volume_exdev 3 / 1:
 #                                                           last error 17 reads -1)
-# Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.14] [6.7.15] [6.7.16] [6.7.17]
+# 6.7.20 — a link over an existing DIRECTORY is -17, as Linux (met beside a15; 6.7.16's D94: "an
+# existing link path -17"). Real Windows refuses CreateSymbolicLinkW there ERROR_ACCESS_DENIED, -13
+# through the table, elevated or not (cass, and under `runas /trustlevel:0x20000`); wine says
+# ERROR_ALREADY_EXISTS (-17), so no wine run sees it. sys_symlink asks the name on a -13
+# (`_win_is_dir`, D95's shape): a directory is -17. Rows: axis 5 reads the arm statically;
+# path_failure_errno.tcyr's existing-directory link row (axes 1 / 4, and the cass leg).
+#   mutant (2026-12-13, 6.7.20 wave 4; wine 11.23, cass)    result
+#   the -13 arm dropped (6.7.19's sys_symlink)              axis 5 FAIL; axis 4 PASSES (wine: 183).
+#                                                           On cass path_failure_errno 64 / 1, and
+#                                                           62 / 1 non-elevated (the directory link
+#                                                           -13); the fix 65 / 0, 63 / 0
+# 6.7.20 — a symlink loop answers -40 (6.7.20's a15, agent default 2026-12-13). Every path call that
+# walks a loop (CreateFileW, CreateDirectoryW, DeleteFileW, RemoveDirectoryW, MoveFileExW) — or a
+# chain past 63 links — fails ERROR_CANT_RESOLVE_FILENAME (1921), which had no row: -1 where Linux
+# answers -40 (the CLI read a looping cyrius.cyml as "the read failed (errno 1)"; measured on cass
+# and wine). The table maps 1921 to -40. Rows: axis 3's TABLE gains `1921:40`; axis 1 and axis 4 run
+# tests/tcyr/crossos/symlink_loop_answers_eloop.tcyr (floor 16 natively, 18 under wine: on Windows
+# its first group sets the thread's last error to 2 / 1921 and reads it back through 0xF04F; then a
+# self-link and a pair opened and read, the loop as a directory under open / creat / mkdir / unlink
+# / rmdir / rename, and a 70-link chain).
+#   mutant (2026-12-13, 6.7.20 wave 4; wine 11.23)          result
+#   the pre-fix compiler (the table without the 1921 row)   axis 3 FAIL (the table maps the old 22 rows);
+#                                                           axis 4 FAIL (symlink_loop_answers_eloop 6 /
+#                                                           12: every loop row and last error 1921 -1)
+# Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.14] [6.7.15] [6.7.16] [6.7.17] [6.7.20]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: pe_reroute_failure_errno: build/cycc missing"; exit 77; }
@@ -287,15 +313,16 @@ T4="$ROOT/tests/tcyr/crossos/close_answer.tcyr"
 T5="$ROOT/tests/tcyr/crossos/path_failure_errno.tcyr"
 T6="$ROOT/tests/tcyr/crossos/unopened_fd_ebadf.tcyr"
 T7="$ROOT/tests/tcyr/crossos/rename_cross_volume_exdev.tcyr"
-for f in "$IO" "$T1" "$T2" "$T3" "$T4" "$T5" "$T6" "$T7"; do
+T8="$ROOT/tests/tcyr/crossos/symlink_loop_answers_eloop.tcyr"
+for f in "$IO" "$T1" "$T2" "$T3" "$T4" "$T5" "$T6" "$T7" "$T8"; do
     [ -f "$f" ] || { echo "FAIL: pe_reroute_failure_errno: $f is missing"; exit 1; }
 done
 # Row floors, as measured at 6.7.14 (each .tcyr runs every row on every target it counts); T5's and
 # T6's at 6.7.16; T7's at 6.7.17 (natively its two setup rows always run; under wine its two table
-# rows too).
-F1=10; F2=10; F3=13; F4=13; F5=50; F6=53; F7=2; F7W=4
+# rows too); T8's at 6.7.20 (under wine its two table rows too).
+F1=10; F2=10; F3=13; F4=13; F5=50; F6=53; F7=2; F7W=4; F8=16; F8W=18
 # Win32 code:errno, sorted by code — the table src/backend/x86/emit.cyr's _pe_w32_errno_rows_a/_b emit.
-TABLE="2:2 3:2 5:13 6:9 8:12 14:12 15:2 17:18 32:13 33:13 80:17 87:22 109:32 112:28 123:2 131:22 145:39 161:2 183:17 206:36 232:32 267:20"
+TABLE="2:2 3:2 5:13 6:9 8:12 14:12 15:2 17:18 32:13 33:13 80:17 87:22 109:32 112:28 123:2 131:22 145:39 161:2 183:17 206:36 232:32 267:20 1921:40"
 
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: pe_reroute_failure_errno: mktemp -d failed"; exit 1; }
 # A PRIVATE wine prefix, and wine's own HOME / XDG_CACHE_HOME, under $D — never the user's
@@ -320,7 +347,7 @@ summary() { tr -d '\r' < "$1" | sed -n 's/^\([0-9][0-9]*\) passed, \([0-9][0-9]*
 
 # axis 1: the POSIX oracle.
 mkdir -p "$D/n"
-for pair in "$T1:$F1" "$T2:$F2" "$T3:$F3" "$T4:$F4" "$T5:$F5" "$T6:$F6" "$T7:$F7"; do
+for pair in "$T1:$F1" "$T2:$F2" "$T3:$F3" "$T4:$F4" "$T5:$F5" "$T6:$F6" "$T7:$F7" "$T8:$F8"; do
     t=${pair%:*}; fl=${pair##*:}; b=$(basename "$t" .tcyr)
     ( cd "$ROOT" && "$CC" < "$t" > "$D/n/$b" 2> "$D/n/$b.err" ) || true
     if [ ! -s "$D/n/$b" ]; then
@@ -933,10 +960,15 @@ esac
 ssym=$(swfn sys_symlink)
 nsym=$(printf '%s\n' "$ssym" | grep -c 'syscall(61502,' || true)
 case "$ssym" in
-    *'var r = syscall(61502, linkpath, target, kind | 2);'*'if (r != 0 - 22) { return r; }'*'return syscall(61502, linkpath, target, kind);'*)
+    *'var r = syscall(61502, linkpath, target, kind | 2);'*'if (r == 0 - 22) { r = syscall(61502, linkpath, target, kind); }'*)
         if [ "$nsym" = 2 ]; then ok
-        else bad "axis 5: sys_symlink makes $nsym CreateSymbolicLinkW calls (want 2: the flagged one, then the flagless retry behind \`r != 0 - 22\`)"; fi ;;
-    *) bad "axis 5: sys_symlink's flagless CreateSymbolicLinkW retry is not reachable only behind \`if (r != 0 - 22) { return r; }\`: $(printf '%s' "$ssym" | tail -5 | tr -s ' \n' '  ')" ;;
+        else bad "axis 5: sys_symlink makes $nsym CreateSymbolicLinkW calls (want 2: the flagged one, then the flagless retry behind \`r == 0 - 22\`)"; fi ;;
+    *) bad "axis 5: sys_symlink's flagless CreateSymbolicLinkW retry is not reachable only behind \`if (r == 0 - 22)\`: $(printf '%s' "$ssym" | tail -6 | tr -s ' \n' '  ')" ;;
+esac
+# 6.7.20: a -13 over an existing directory is -17 (real Windows refuses the link ERROR_ACCESS_DENIED).
+case "$ssym" in
+    *'if (r == 0 - 22) {'*'if (r == 0 - 13) {'*'if (_win_is_dir(linkpath) == 1) { return 0 - 17; }'*'return r;'*) ok ;;
+    *) bad "axis 5: sys_symlink does not answer a -13 over an existing directory -17 (after the retry, by asking the name): $(printf '%s' "$ssym" | tail -6 | tr -s ' \n' '  ')" ;;
 esac
 
 # axis 6, 6.7.16: static — the stdlib wrappers that hand an fd to a raw handle reroute ask
@@ -1171,7 +1203,7 @@ EOF
         got=$(line "$D/w/wa/wa.out")
         if [ "$got" = "-9 -9 -9 -9 1 -1 -1" ]; then ok; else bad "axis 4: the stdlib wrappers of an fd never opened, under wine: '$got' (want '-9 -9 -9 -9 1 -1 -1'; '-10057 -10054 0 -10057 1 1 1' is the socket s / the file h acted on)"; fi
     fi
-    for pair in "$T1:$F1" "$T2:$F2" "$T3:$F3" "$T4:$F4" "$T5:$F5" "$T6:$F6" "$T7:$F7W"; do
+    for pair in "$T1:$F1" "$T2:$F2" "$T3:$F3" "$T4:$F4" "$T5:$F5" "$T6:$F6" "$T7:$F7W" "$T8:$F8W"; do
         t=${pair%:*}; fl=${pair##*:}; b=$(basename "$t" .tcyr)
         ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < "$t" > "$D/w/$b.exe" 2> "$D/$b.werr" ) || true
         if [ ! -s "$D/w/$b.exe" ]; then
@@ -1191,4 +1223,4 @@ fi
 echo "$pass passed, $fail failed"
 [ "$pass" -ge 10 ] || { echo "FAIL: pe_reroute_failure_errno: only $pass rows ran (floor 10: axes 1 and 5 always run)"; exit 1; }
 if [ "$fail" -ne 0 ]; then echo "FAIL: pe_reroute_failure_errno"; exit 1; fi
-echo "PASS: pe_reroute_failure_errno — a failed ReadFile / WriteFile / SetFilePointerEx / CreateFileW / CloseHandle / CreateDirectoryW / DeleteFileW / RemoveDirectoryW / SetEndOfFile / MoveFileExW / CreateSymbolicLinkW / FlushFileBuffers answers -errno through one GetLastError table (a good close 0); a drained pipe still reads 0; a close / truncate of fd 0 / 1 / 2 reaches the std handle; a negative fd's close is -9; an fd with a low bit set (no descriptor: it would alias the handle below it) is -9 in every fd reroute; ftruncate of a pipe, the null device or a read-only descriptor -22; a rename to another volume -18"
+echo "PASS: pe_reroute_failure_errno — a failed ReadFile / WriteFile / SetFilePointerEx / CreateFileW / CloseHandle / CreateDirectoryW / DeleteFileW / RemoveDirectoryW / SetEndOfFile / MoveFileExW / CreateSymbolicLinkW / FlushFileBuffers answers -errno through one GetLastError table (a good close 0); a drained pipe still reads 0; a close / truncate of fd 0 / 1 / 2 reaches the std handle; a negative fd's close is -9; an fd with a low bit set (no descriptor: it would alias the handle below it) is -9 in every fd reroute; ftruncate of a pipe, the null device or a read-only descriptor -22; a rename to another volume -18; a symlink loop -40"

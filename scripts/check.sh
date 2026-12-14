@@ -3373,6 +3373,17 @@ _chk_gate "$ROOT/tests/gates/platform/pe_reroute_failure_errno.sh"
 # .tcyr on cass. Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/win_send_chunk_bound.sh"
 
+# 6.7.20 (w4lib lane, M2; agent default a16) — async_relay_once writes every byte it read before it
+# returns: a short write resumes, a would-block write waits for the write side (fd_wait_ready; cx,
+# which has no such wait, sleeps 1 ms) and resumes. It wrote once and answered the bytes WRITTEN, so a
+# 32 MiB file relayed into a full non-blocking socket lost 30.9 MB. A blocking socket's -EAGAIN is
+# SO_SNDTIMEO's expiry and the answer (the review fix: it was waited out for ever on Linux / macOS).
+# Rows: a 1 MiB file into a non-blocking stdout pipe drained after 1 s, natively, on cx and under
+# qemu-aarch64; agnos's resume loop under the scripted fake kernel (G5: a short write resumes at the
+# remainder, a failed one is the answer); the crossos .tcyr under wine and natively (R6, the send
+# timeout). Hardware: the same .tcyr on every cross-OS host. Whole-gate SKIP is exit 77.
+_chk_gate "$ROOT/tests/gates/platform/async_relay_once_writes_all.sh"
+
 # 6.7.15 (platform lane, P2) — a seek on fd 0 / 1 / 2 reaches the std stream on PE: ELSEEK_PE maps
 # them through GetStdHandle (`_pe_fd_to_handle_rcx`), as the read / write / flush reroutes do; they
 # reached SetFilePointerEx as the handle values 0 / 1 / 2 and failed -9. Axes: the filed repro
@@ -3443,6 +3454,17 @@ _chk_gate "$ROOT/tests/gates/platform/efi_reroutes_refused.sh"
 # stdlib's exec_cmd / _win_compile_spawn never run the plant. The cwd vector itself is graded on
 # real Windows by tests/tcyr/crossos/system_programs_not_from_cwd.tcyr. Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/pe_system_programs_absolute.sh"
+
+# 6.7.20 (a12, CYRIUS-2026-0056) — a NATIVE PE build never opens a Linux system file: on Windows
+# "/etc/passwd" is the drive-relative C:\etc\passwd any local user may create (measured on cass: a
+# planted one made pwd_getpwnam("root") answer `/planted`). lib/pwd.cyr, grp.cyr and shadow.cyr answer
+# "no database" there (-1, a missing file's answer on Linux). R1 (emit-level): the PE build carries none
+# of the paths; R2 / R3 (wine) the filed repro prints `no root entry` and every lookup is -1; R4 x86
+# Linux unchanged. The sweep's rows: R5 / R6 dynlib_read_auxv (no /proc/self/auxv on PE: -1); R7 wine's
+# file trace: a PE probe calling every swept fn (regression's no-capture verbs too) opens no /-rooted path;
+# R8 the PE CLI's `audit --internal` / `repl` start no drive-relative /bin/sh (a planted C:\bin\sh RAN on cass).
+# Whole-gate SKIP is exit 77.
+_chk_gate "$ROOT/tests/gates/platform/pe_no_drive_root_system_files.sh"
 
 _chk_gate "$ROOT/tests/gates/platform/process_errno_constants_every_target.sh"
 

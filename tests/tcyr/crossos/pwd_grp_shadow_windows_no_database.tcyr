@@ -1,0 +1,69 @@
+# pwd_grp_shadow_windows_no_database.tcyr — 6.7.20 (a12, CYRIUS-2026-0056)
+#
+# On Windows a `/`-rooted path is rooted on the CURRENT drive: "/etc/passwd" is C:\etc\passwd, and any
+# local user may create C:\etc (BUILTIN\Users holds AD / WD on C:\). Until 6.7.20 a native PE build of
+# lib/pwd.cyr, lib/grp.cyr and lib/shadow.cyr read it — measured on cass, a planted C:\etc\passwd made
+# pwd_getpwnam("root") answer the plant's home. A PE build now has no account database: every lookup
+# answers -1, what a missing file answers on Linux, on real Windows and under wine alike (wine's Z:
+# shows the host's /etc, which the base read). Linux and macOS read the host's own files, as before.
+#
+# Cross-host because the plant is a real-Windows fact: the release gate's cass leg runs this file
+# (no plant needed for the answer; the planted run is in the 6.7.20 CHANGELOG), and
+# tests/gates/platform/pe_no_drive_root_system_files.sh holds wine's rows and the emit-level ones.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/fnptr.cyr"
+include "lib/pwd.cyr"
+include "lib/grp.cyr"
+include "lib/shadow.cyr"
+
+alloc_init();
+
+var rec[64];
+var sb[4096];
+var gids: i64[16];
+
+#ifdef CYRIUS_TARGET_WIN
+test_group("Windows: no account database, whatever \\etc the drive holds");
+assert_eq(pwd_getpwnam("root", &rec, &sb, 4096), 0 - 1, "pwd_getpwnam(root) is -1 (the filed repro: no root entry)");
+assert_eq(pwd_getpwuid(0, &rec, &sb, 4096), 0 - 1, "pwd_getpwuid(0) is -1");
+assert_eq(grp_getgrnam("root", &rec, &sb, 4096), 0 - 1, "grp_getgrnam(root) is -1");
+assert_eq(grp_getgrgid(0, &rec, &sb, 4096), 0 - 1, "grp_getgrgid(0) is -1");
+assert_eq(grp_getgrouplist("root", 0, &gids, 16), 0 - 1, "grp_getgrouplist is -1");
+assert_eq(shadow_getspnam("root", &rec, &sb, 4096), 0 - 1, "shadow_getspnam(root) is -1");
+var pt, pv = pwd_getpwnam_r("root", &rec, &sb, 4096);
+assert_eq(is_err_result(pt), 1, "pwd_getpwnam_r is Err");
+assert_eq(pv, PwdLoadFailed, "… PwdLoadFailed, as for a missing /etc/passwd");
+var gt, gv = grp_getgrgid_r(0, &rec, &sb, 4096);
+assert_eq(is_err_result(gt), 1, "grp_getgrgid_r is Err");
+assert_eq(gv, GrpLoadFailed, "… GrpLoadFailed");
+var st, sv = shadow_getspnam_r("root", &rec, &sb, 4096);
+assert_eq(is_err_result(st), 1, "shadow_getspnam_r is Err");
+assert_eq(sv, ShadowLoadFailed, "… ShadowLoadFailed");
+# The answer holds after a cache invalidation, which asks the loader again.
+pwd_invalidate_cache();
+grp_invalidate_cache();
+shadow_invalidate_cache();
+assert_eq(pwd_getpwuid(0, &rec, &sb, 4096), 0 - 1, "pwd_getpwuid(0) is -1 after pwd_invalidate_cache");
+assert_eq(grp_getgrgid(0, &rec, &sb, 4096), 0 - 1, "grp_getgrgid(0) is -1 after grp_invalidate_cache");
+assert_eq(shadow_getspnam("root", &rec, &sb, 4096), 0 - 1, "shadow_getspnam is -1 after shadow_invalidate_cache");
+#endif
+
+#ifndef CYRIUS_TARGET_WIN
+test_group("Linux and macOS: the host's own files");
+assert_eq(pwd_getpwnam("root", &rec, &sb, 4096), 1, "pwd_getpwnam(root) finds root");
+assert_eq(pwd_uid(&rec), 0, "root's uid is 0");
+assert_eq(pwd_getpwuid(0, &rec, &sb, 4096), 1, "pwd_getpwuid(0) finds a record");
+assert_eq(grp_getgrgid(0, &rec, &sb, 4096), 1, "grp_getgrgid(0) finds a group");
+assert(grp_getgrouplist("root", 0, &gids, 16) >= 1, "grp_getgrouplist lists the primary group at least");
+# /etc/shadow is root-only (Linux) or absent (macOS): found as root, -1 otherwise — never 0 for root.
+var sr = shadow_getspnam("root", &rec, &sb, 4096);
+var sok = 0;
+if (sr == 1 || sr == 0 - 1) { sok = 1; }
+assert_eq(sok, 1, "shadow_getspnam(root) is 1 (readable) or -1 (not)");
+#endif
+
+var r = assert_summary();

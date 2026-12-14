@@ -3185,12 +3185,22 @@ fn run_tool_argvtail(tool, from_idx, sentinel): i64 {
 # etc.). The full design call (clean error vs polymorphic
 # project-level audit) stays held until user picks semantics; the
 # defensive guard ships now.
+# ⛔ CYRIUS-2026-0056: never on Windows. There "/bin/sh" is the DRIVE-RELATIVE C:\bin\sh any local user
+# may create, and run_tool's file_exists + CreateProcessW ran whatever stood there: measured on cass, a
+# planted C:\bin\sh (a PE without an extension) ran as the victim on `cyrius audit --internal` (and
+# `cyrius repl`). Windows has no /bin/sh: the answer a host without the plant gave — `tool not found:
+# /bin/sh`, 1 — and nothing is probed or started. CHANGELOG [6.7.20]
 fn run_script(script, arg1, arg2): i64 {
     if (file_exists(script) == 0) {
         _err_ctx("script not found", script);
         return 127;
     }
+    #ifdef CYRIUS_TARGET_WIN
+    _err_ctx("tool not found", "/bin/sh");
+    return 1;
+    #else
     return run_tool("/bin/sh", script, arg1, arg2);
+    #endif
 }
 
 # ── Cross-OS self-host gate support (v6.0.33) ──

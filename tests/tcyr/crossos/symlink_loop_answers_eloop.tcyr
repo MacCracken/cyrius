@@ -1,0 +1,153 @@
+# symlink_loop_answers_eloop.tcyr — 6.7.20: a symlink loop on a path, or a chain of links too
+# long to follow, answers -ELOOP on every target, Windows included (Linux and Windows -40, Darwin
+# -62).
+#
+# ⛔ THE DEFECT. On Windows every path call that walks a loop — CreateFileW (open, create),
+# CreateDirectoryW, DeleteFileW, RemoveDirectoryW, MoveFileExW — fails ERROR_CANT_RESOLVE_FILENAME
+# (1921), and so does a chain of more than 63 links. The failing reroutes map the code through the
+# one Win32 table (src/backend/x86/emit.cyr `_pe_w32_errno_rows_b`), which had no row for 1921:
+# each answered -1 where Linux answers -40, so the CLI read a looping cyrius.cyml as "the read
+# failed (errno 1)" (measured on cass and wine).
+#
+# THE FIX (6.7.20's a15, agent default 2026-12-13): the table maps 1921 to -40 (ELOOP). It is a
+# table row, so every failing reroute that meets the code answers -40. CHANGELOG [6.7.20]
+#
+# Groups:
+#   1. Windows only — the table row itself: the thread's last error is set (the TEB's
+#      LastErrorValue at gs:[0x68], what GetLastError reads) and read back through
+#      `syscall(0xF04F)`, the stub every failing reroute calls: 2 -> -2 (the probe reaches the
+#      table), 1921 -> -40.
+#   2. A self-link `s -> s` and a pair `a -> b -> a`: an open for reading, an open that creates and
+#      truncates, and file_read_whole_max's errno.
+#   3. The loop as a DIRECTORY on the path (`s/x`): open, create, mkdir, unlink, rmdir and a rename
+#      onto it, the source kept.
+#   4. A chain of 70 links (past Linux's 40, Darwin's 32 and Windows' 63) is -ELOOP; one of 20 opens.
+# Groups 2-4 need a symlink: where this user cannot make one (a non-elevated Windows without
+# Developer Mode) they say SKIP by name. Fixtures live under a cwd-relative scratch directory.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/io.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# The target's ELOOP: Darwin numbers it 62; Linux, aarch64 and Windows (the table) 40.
+fn _el(): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 62;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return 0 - 40;
+    #endif
+}
+
+#ifdef CYRIUS_TARGET_WIN
+# The thread's last error set to 2 / 1921 (mov dword gs:[0x68], imm32), then read back through the
+# table. Nothing between the store and the 0xF04F call makes a Win32 call.
+fn _el_table2(): i64 {
+    asm {
+        0x65; 0xC7; 0x04; 0x25; 0x68; 0x00; 0x00; 0x00; 0x02; 0x00; 0x00; 0x00;
+    }
+    return syscall(0xF04F);
+}
+fn _el_table1921(): i64 {
+    asm {
+        0x65; 0xC7; 0x04; 0x25; 0x68; 0x00; 0x00; 0x00; 0x81; 0x07; 0x00; 0x00;
+    }
+    return syscall(0xF04F);
+}
+
+test_group("the Win32 table maps ERROR_CANT_RESOLVE_FILENAME (1921) to -ELOOP (6.7.20's a15)");
+assert_eq(_el_table2(), 0 - 2, "last error 2 (ERROR_FILE_NOT_FOUND) reads -2 through the table");
+assert_eq(_el_table1921(), 0 - 40, "last error 1921 (ERROR_CANT_RESOLVE_FILENAME) reads -40 (it read -1: no row)");
+#endif
+
+var _el_dir = test_scratch("cyr_eloop");
+
+# `<scratch>/<name>`
+fn _el_p(name): i64 {
+    var dl = strlen(_el_dir);
+    var nl = strlen(name);
+    var b = alloc(dl + nl + 2);
+    memcpy(b, _el_dir, dl);
+    store8(b + dl, 47);
+    memcpy(b + dl + 1, name, nl);
+    store8(b + dl + 1 + nl, 0);
+    return b;
+}
+
+# The chain's i-th name, "c00".."c69".
+fn _el_cn(i): i64 {
+    var b = alloc(4);
+    store8(b, 99);
+    store8(b + 1, 48 + i / 10);
+    store8(b + 2, 48 + i % 10);
+    store8(b + 3, 0);
+    return b;
+}
+
+fn _el_exists(path): i64 {
+    var fd = file_open(path, O_RDONLY, 0);
+    if (fd < 0) { return 0; }
+    file_close(fd);
+    return 1;
+}
+
+xmkdir(_el_dir, 0x1ED);
+var fp = _el_p("f");
+var fd = file_open(fp, O_WRONLY | O_CREAT | O_TRUNC, 420);
+assert_eq(fd >= 0, 1, "the plain file is made");
+file_close(fd);
+var sp = _el_p("s");
+var mk = xsymlink("s", sp);
+if (mk < 0) {
+    println("    SKIP: the loop rows — this user cannot make a symlink here");
+} else {
+    test_group("a self-link and a pair of links that name each other are -ELOOP");
+    xsymlink("b", _el_p("a"));
+    xsymlink("a", _el_p("b"));
+    assert_eq(file_open(sp, O_RDONLY, 0), _el(), "open(s -> s) for reading is -ELOOP (Windows answered -1)");
+    assert_eq(file_open(sp, O_WRONLY | O_CREAT | O_TRUNC, 420), _el(),
+      "open(s -> s, O_WRONLY|O_CREAT|O_TRUNC) is -ELOOP (Windows answered -1)");
+    assert_eq(file_open(_el_p("a"), O_RDONLY, 0), _el(), "open(a -> b -> a) is -ELOOP (Windows answered -1)");
+    var n = 0;
+    assert_eq(file_read_whole_max(sp, 100, &n), 0, "file_read_whole_max(s -> s) reads nothing");
+    assert_eq(n, _el(), "... and its errno is -ELOOP (Windows answered -1)");
+
+    test_group("the loop as a directory on the path (s/x) is -ELOOP");
+    var sx = _el_p("s/x");
+    assert_eq(file_open(sx, O_RDONLY, 0), _el(), "open(s/x) is -ELOOP (Windows answered -1)");
+    assert_eq(file_open(sx, O_WRONLY | O_CREAT | O_TRUNC, 420), _el(), "creat(s/x) is -ELOOP (Windows answered -1)");
+    assert_eq(xmkdir(sx, 0x1ED), _el(), "mkdir(s/x) is -ELOOP (Windows answered -1)");
+    assert_eq(xunlink(sx), _el(), "unlink(s/x) is -ELOOP (Windows answered -1)");
+    assert_eq(xrmdir(sx), _el(), "rmdir(s/x) is -ELOOP (Windows answered -1)");
+    assert_eq(file_rename(fp, sx), _el(), "rename(f, s/x) is -ELOOP (Windows answered -1)");
+    assert_eq(_el_exists(fp), 1, "... and f is still there");
+
+    test_group("a chain of links too long to follow is -ELOOP; a short one opens");
+    var i = 0;
+    while (i < 70) {
+        var tgt = "f";
+        if (i < 69) { tgt = _el_cn(i + 1); }
+        xsymlink(tgt, _el_p(_el_cn(i)));
+        i = i + 1;
+    }
+    assert_eq(file_open(_el_p(_el_cn(0)), O_RDONLY, 0), _el(),
+      "open of a 70-link chain is -ELOOP (Windows answered -1)");
+    var cf = file_open(_el_p(_el_cn(50)), O_RDONLY, 0);
+    assert_eq(cf >= 0, 1, "open of a 20-link chain reaches the file");
+    if (cf >= 0) { file_close(cf); }
+    i = 0;
+    while (i < 70) {
+        xunlink(_el_p(_el_cn(i)));
+        i = i + 1;
+    }
+    xunlink(_el_p("a"));
+    xunlink(_el_p("b"));
+    xunlink(sp);
+}
+xunlink(fp);
+assert_eq(xrmdir(_el_dir), 0, "the scratch directory is empty and removed");
+
+var r = assert_summary();

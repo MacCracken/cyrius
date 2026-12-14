@@ -118,6 +118,12 @@ fn main(): i64 {
     var so2 = _write_tiny_so();
     assert_eq(dynlib_open(so2), 0, "dynlib_open(<aarch64 ET_DYN>) == 0 on x86 — e_machine belt (was: a handle)");
     xunlink(so2);
+    # 6.7.20: the auxv reader's Windows arm (CYRIUS-2026-0056) left Linux's read as it was.
+    var auxl = alloc(4096);
+    var auxn = dynlib_read_auxv(auxl, 4096);
+    assert(auxn > 0, "dynlib_read_auxv() reads /proc/self/auxv on x86-Linux");
+    assert_eq(auxn % 16, 0, "… whole (type, value) pairs");
+    assert(dynlib_auxv_get(auxl, auxn, 6) > 0, "… AT_PAGESZ is there");
     #endif
     #ifndef CYRIUS_TARGET_LINUX
     # v6.6.8: this arm used to read "nothing to assert (fdlopen/dynlib decline on macOS/PE
@@ -149,6 +155,16 @@ fn main(): i64 {
     var a1 = alloc(8);
     assert_eq(tlsr, 0, "dynlib_bootstrap_tls() == 0");
     assert_lt(a1 - a0, 4096, "dynlib_bootstrap_tls() allocates nothing (it leaked a 4 KiB block)");
+    # 6.7.20 (CYRIUS-2026-0056): Windows has no auxv, and "/proc/self/auxv" there is the
+    # drive-relative C:\proc\self\auxv any local user may plant — under wine it read wine's own.
+    var auxw = alloc(4096);
+    assert_eq(dynlib_read_auxv(auxw, 4096), 0 - 1, "dynlib_read_auxv() == -1 (no \\proc\\self\\auxv is opened)");
+    assert_eq(dynlib_read_auxv(0, 4096), 0 - 3, "dynlib_read_auxv(NULL) is still -3");
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    # Every group above is an x86 / aarch64 / PE arm, so a cx build ran nothing and printed only
+    # `0 passed` — a silent skip that read as a green cx run. It names itself. CHANGELOG [6.7.20]
+    println("  skip: cx — fdlopen / dynlib are native loaders (x86_64-Linux, declining on aarch64 and PE); no cx row");
     #endif
     return assert_summary();
 }

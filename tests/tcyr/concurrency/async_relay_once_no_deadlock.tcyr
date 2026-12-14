@@ -26,11 +26,12 @@
 # rather than given a fourth semantics. Mutation-proven: restoring the `async_wait_fd` line
 # makes this file hang, and the runner's deadline reports it by name.
 #
-# ⚠ WHAT IS AND IS NOT PROMISED. This is a straight relay of one chunk: on a non-blocking fd
-# an unready read yields -EAGAIN promptly, on a blocking fd it waits for data like any other
-# read. It is NOT cooperative — it does not yield to other tasks while waiting. A genuinely
-# cooperative relay needs mid-body suspend, which does not exist yet; the honest interim
-# behaviour is the one the other three platforms already had, not a deadlock.
+# ⚠ WHAT IS AND IS NOT PROMISED. This is a straight relay of one chunk — one read, all of it
+# written before it returns (6.7.20's a16): on a non-blocking fd an unready read yields -EAGAIN
+# promptly, on a blocking fd it waits for data like any other read. It is NOT cooperative — it
+# does not yield to other tasks while waiting. A genuinely cooperative relay needs mid-body
+# suspend, which does not exist yet; the honest interim behaviour is the one the other three
+# platforms already had, not a deadlock.
 
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"

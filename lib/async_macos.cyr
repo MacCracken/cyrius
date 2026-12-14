@@ -744,16 +744,58 @@ fn async_wait_rw(rt, fd): i64 {
     return _async_kev_register(rt, fd, 5);
 }
 
-# v6.5.26 — one direction of a byte relay. The same body as every backend (lib/async.cyr
-# explains why no park): read once, write what was read. Returns bytes WRITTEN, 0 on clean EOF.
-# The write takes the SO_NOSIGPIPE leaf (a reset socket answers -EPIPE; a pipe keeps write(2)).
-# CHANGELOG [6.6.16]
+# v6.5.26 — one direction of a byte relay. The same contract as every backend (lib/async.cyr
+# states it and why no park): read once, then write EVERY byte read before returning — a short
+# write resumes at the remainder, a would-block write (-EAGAIN, Darwin's 35, on a NON-BLOCKING
+# `wfd`) waits until `wfd` is writable (fd_wait_ready: BSD poll, the wait async_await_readable_ms
+# is built on) and resumes, -EINTR resumes, a write answering 0 is -EIO (-5). On a BLOCKING `wfd`
+# -EAGAIN is SO_SNDTIMEO's expiry and the answer: a send timeout ends the relay with its errno.
+# Returns the count relayed (= read), 0 at a clean EOF, or the read's or the write side's negative
+# errno (after a partial write the errno only). 6.7.20's a16; it returned the bytes WRITTEN and
+# lost the rest. CHANGELOG [6.7.20]
 # The read asks for at most 1 GiB (_asm_rw_chunk): one over INT_MAX is -EINVAL on Darwin.
 # CHANGELOG [6.7.19]
 fn async_relay_once(rt, rfd, wfd, buf, len): i64 {
     var n = sys_read(rfd, buf, _asm_rw_chunk(len));
     if (n <= 0) { return n; }
-    return _fd_write_nosigpipe(wfd, buf, n);
+    return _asm_relay_write_all(wfd, buf, n);
+}
+
+# Write all `n` bytes of `buf` to `wfd` for async_relay_once: `n`, or the write side's negative
+# errno. The write takes the SO_NOSIGPIPE leaf (a reset socket answers -EPIPE; a pipe keeps
+# write(2)). CHANGELOG [6.6.16]
+fn _asm_relay_write_all(wfd, buf, n): i64 {
+    var off = 0;
+    while (off < n) {
+        var w = _fd_write_nosigpipe(wfd, buf + off, n - off);
+        if (w > 0) {
+            off = off + w;                               # short: resume at the remainder
+        } else {
+            var e = _asm_relay_stall(wfd, w);
+            if (e < 0) { return e; }
+        }
+    }
+    return n;
+}
+
+# After a write to `wfd` that moved nothing (`w` <= 0): 0 to write again, or the negative errno
+# the relay answers. -EINTR writes again; -EAGAIN (35) on a non-blocking `wfd` waits until it is
+# writable, without a timeout; 0 for a non-empty write is -EIO, as sock_send_all.
+# ⛔ -EAGAIN on a BLOCKING `wfd` is SO_SNDTIMEO's expiry, never a would-block, so it is the
+# answer: waiting it out hung a relay a program had bounded with sock_set_send_timeout.
+# CHANGELOG [6.7.20]
+fn _asm_relay_stall(wfd, w): i64 {
+    if (w == 0) { return 0 - 5; }                       # EIO
+    if (w == 0 - 4) { return 0; }                       # EINTR: nothing written, write again
+    if (w != 0 - 35) { return w; }                      # anything but EAGAIN is the answer
+    var fl = sys_fcntl(wfd, 3, 0);                      # F_GETFL
+    if (fl >= 0) {
+        if ((fl & _fd_o_nonblock()) == 0) { return w; } # blocking: the send timeout expired
+    }
+    var r = fd_wait_ready(wfd, 1, 0 - 1);
+    if (r == 0 - 4) { return 0; }                       # EINTR: write (or wait) again
+    if (r < 0) { return r; }
+    return 0;                                           # writable, or an error the write reports
 }
 
 # Run `fp(arg)` in a forked child and wait at most `ms` milliseconds for its 8-byte result

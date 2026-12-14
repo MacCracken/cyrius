@@ -30,16 +30,29 @@ include "lib/process.cyr"
 # It read HOME, which Windows sets only under a POSIX shell or an ssh session, so on a plain
 # console every verb looked in /root/.cyrius: `list` said nothing was installed, `version`
 # "cyriusly none" (6.7.16, found with D84's rows). CHANGELOG [6.7.16]
+# ⛔ CYRIUS-2026-0048's class on Windows: the POSIX default "/root/.cyrius" — and an empty HOME's
+# "/.cyrius" — is DRIVE-RELATIVE there (<current drive>:\root\.cyrius, which any local user can
+# create), so with no CYRIUS_HOME, USERPROFILE or HOME `version`, `list`, `which` and `use <v>`
+# answered from another user's directory. It refuses by name, as the CLI does (cbt/core.cyr).
+# CHANGELOG [6.7.20]
 fn _cyrius_home(): i64 {
     var h = getenv("CYRIUS_HOME");
     if (h != 0 && load8(h) != 0) { return h; }
     #ifdef CYRIUS_TARGET_WIN
     var up = getenv("USERPROFILE");
     if (up != 0 && load8(up) != 0) { return _cy_dot_cyrius(up, 92); }
+    var uw = getenv("HOME");
+    if (uw != 0 && load8(uw) != 0) { return _cy_dot_cyrius(uw, 47); }
+    _cy_err_s("cyriusly: none of CYRIUS_HOME, USERPROFILE or HOME is set, so there is no toolchain ");
+    _cy_err_s("home (the POSIX default /root is drive-relative here) — set CYRIUS_HOME\n");
+    sys_exit(1);
+    return 0;
     #endif
+    #ifndef CYRIUS_TARGET_WIN
     var u = getenv("HOME");
     if (u == 0) { return "/root/.cyrius"; }
     return _cy_dot_cyrius(u, 47);
+    #endif
 }
 
 # "<base><sep>.cyrius" + NUL, freshly allocated.
@@ -303,9 +316,9 @@ fn _cy_mf_unreadable(e): i64 {
     return 1;
 }
 
-# ELOOP: 62 on Darwin, 40 on Linux — cbt/manifest.cyr `_mf_eloop`. Windows has none: CreateFileW
-# refuses a symlink loop ERROR_CANT_RESOLVE_FILENAME (1921), which the PE open answers -1 (no row in
-# its table), so there both name it "the read failed (errno 1)" (measured on cass).
+# ELOOP: 62 on Darwin, 40 on Linux and Windows — cbt/manifest.cyr `_mf_eloop`. CreateFileW refuses a
+# symlink loop ERROR_CANT_RESOLVE_FILENAME (1921), which the PE open maps to -40 since 6.7.20's a15
+# (it was -1, so both named it "the read failed (errno 1)", measured on cass).
 fn _cy_eloop(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     return 62;
