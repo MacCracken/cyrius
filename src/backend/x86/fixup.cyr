@@ -89,22 +89,6 @@ fn _entry_base(S): i64 {
 # of 16 so the m128 padding computed against `dbase` still holds. CHANGELOG [6.7.11]
 var _wx_dbase_frozen = 0;
 
-# A zeroed bitmap of n bits (0 when the alloc fails), and setting bit i of one (a no-op on 0) —
-# FIXUP's record of the dead fns it hands the compactor, for the symbol dump after it. 6.7.14
-fn _bm_new(n): i64 {
-    var nb = (n >> 3) + 8;
-    var b = alloc(nb);
-    if (b == 0) { return 0; }
-    var i = 0;
-    while (i < nb) { store8(b + i, 0); i = i + 1; }
-    return b;
-}
-fn _bm_set(b, i): i64 {
-    if (b == 0) { return 0; }
-    store8(b + (i >> 3), load8(b + (i >> 3)) | (1 << (i & 7)));
-    return 0;
-}
-
 # 6.7.14 — THE DEAD-CODE CALL GRAPH COUNTS AN E8 / E9 ONLY WHERE AN INSTRUCTION STARTS. FIXUP's
 # seed and propagate passes took every E8 / E9 BYTE whose rel32 decodes to a fn start as a call,
 # including one inside an imm32 / disp32 / imm64. A false call only keeps a fn live, never drops
@@ -378,7 +362,12 @@ fn FIXUP(S): i64 {
     # its layout pass here so ftype=4 IAT-reference fixups resolve against
     # `_pe_*` RVAs in the patch walk.
     var entry = _entry_base(S);
-    if (_TARGET_PE == 1) { _pe_layout(S); }
+    # 6.7.21: with CYRIUS_DCE=1 the layout's caps wait for the dead globals to drop (_fx_data).
+    var dce = _env_var_is_1("CYRIUS_DCE");
+    if (_TARGET_PE == 1) {
+        _pe_layout(S);
+        if (dce == 0) { _pe_layout_caps(S); }
+    }
     # v6.3.12 (W^X): pad the code area so the data base lands on a fresh 2 MB page.
     # dbase = entry + acp feeds every absolute/PC-relative var+string fixup below, and
     # EMITELF_USER derives the SAME dbase from _wx_data_vaddr — so the 2nd PT_LOAD's
@@ -392,8 +381,8 @@ fn FIXUP(S): i64 {
     var pfx = _output_base + 131072;
     var totvar = _fx_var_layout(S, dbase, pfx);
     # 6.7.20: a zero global is memory only, so the output cap no longer bounds the data area (runtime.cyr).
-    # PE's _pe_layout checked its SizeOfImage against Windows' limit above.
-    _check_mem_cap(S, acp + _gv_zend, 0);
+    # PE's _pe_layout_caps checked its SizeOfImage against Windows' limit above.
+    if (dce == 0) { _check_mem_cap(S, acp + _gv_zend, 0); }
     # The table's size before the dead-code pass: the address-taken roots and the
     # reachable-undefined verdict read the entries the program recorded (runtime.cyr).
     var fcnt_pre = GFCNT(S);
@@ -408,9 +397,9 @@ fn FIXUP(S): i64 {
     # 6.7.14: CYRIUS_DCE=1 compaction moves the code after this, so _fx_dce dumps again.
     _emit_sym_dump(S, sym_base, 0);
     _fx_patch(S, entry, dbase, _gv_isz, pfx, kmode);
-    _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base);
-    # Store data_size
+    # Store data_size (6.7.21: before the dead-code pass, whose CYRIUS_DCE=1 relayout rewrites it — _fx_data)
     S64(S + 0x18FCD0, totvar);
+    _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base);
     return 0;
 }
 
@@ -479,16 +468,7 @@ fn _fx_patch(S, entry, dbase, soff, pfx, kmode): i64 {
             }
             _fx_patch_addr(coff, tgt3, entry, kmode);
         } elif (ftype == 1) {
-            # String address: dbase + soff + string_offset (soff = _gv_isz: the strings follow the
-            # globals the image holds bytes of, 6.7.20).
-            # PE32+ (v5.4.8): strings live in .rdata at
-            # ImageBase + _pe_rdata_rva + _pe_rdata_str_off + idx
-            # instead of the ELF `dbase + soff + idx`.
-            var tgt1 = dbase + soff + idx;
-            if (_TARGET_PE == 1) {
-                tgt1 = 0x140000000 + _pe_rdata_rva + _pe_rdata_str_off + idx;
-            }
-            _fx_patch_addr(coff, tgt1, entry, kmode);
+            _fx_patch_addr(coff, _fx_str_va(dbase, soff, idx), entry, kmode);
         } elif (ftype == 4) {
             # PE IAT reference — patch disp32 for `FF 15 <disp32>`
             # (call [rip+disp32]) to reach the IAT slot for import
@@ -500,15 +480,71 @@ fn _fx_patch(S, entry, dbase, soff, pfx, kmode): i64 {
             var iat_rva = _pe_idata_rva + _pe_iat_sub_off + _pe_iat_slot(idx) * 8;
             _fx_rel32(coff, iat_rva - (_pe_text_rva + coff + 4));
         } elif (idx < vcnt) {
-            # Variable address (type 0) — the prefix sum.
-            # PE32+ (v5.4.8): gvars live in .rdata at
-            # ImageBase + _pe_rdata_rva + prefix_sum[idx]
-            # (gvars sit at the start of .rdata).
-            var tgt0 = dbase + L64(pfx + idx * 8);
-            if (_TARGET_PE == 1) {
-                tgt0 = 0x140000000 + _pe_rdata_rva + L64(pfx + idx * 8);
+            _fx_patch_addr(coff, _fx_var_va(dbase, pfx, idx), entry, kmode);
+        }
+        fi = fi + 1;
+    }
+    return 0;
+}
+# String idx's address: dbase + soff + string_offset (soff = _gv_isz: the strings follow the globals the image holds
+# bytes of, 6.7.20). PE32+ (v5.4.8): strings live in .rdata at ImageBase + _pe_rdata_rva + _pe_rdata_str_off + idx
+# instead of the ELF `dbase + soff + idx`.
+fn _fx_str_va(dbase, soff, idx): i64 {
+    if (_TARGET_PE == 1) { return 0x140000000 + _pe_rdata_rva + _pe_rdata_str_off + idx; }
+    return dbase + soff + idx;
+}
+# Global idx's address (a type-0 fixup) — the prefix sum. PE32+ (v5.4.8): gvars live in .rdata at ImageBase +
+# _pe_rdata_rva + prefix_sum[idx] (gvars sit at the start of .rdata).
+fn _fx_var_va(dbase, pfx, idx): i64 {
+    if (_TARGET_PE == 1) { return 0x140000000 + _pe_rdata_rva + L64(pfx + idx * 8); }
+    return dbase + L64(pfx + idx * 8);
+}
+
+# ⛔ 6.7.21 — CYRIUS_DCE=1 DROPS THE GLOBALS NO SURVIVING CODE NAMES (runtime.cyr _dce_data_drops; `sw` is the sweep's
+# bitmap of the bodies it fills). The layout and the patch walk ran before the dead-code pass, as they always have:
+# the call graph is read from the patched code, and a data address's bytes can read as a call in a span the byte scan
+# keeps (6.7.14), so laying the data out first keeps the live set the flag's and the unset build's alike. Then the
+# globals are laid out again without the dropped ones — PE's .rdata with them (_pe_layout: .text and .idata, and so
+# every call, `&f` and IAT patch, do not move) — and every string and global address outside the filled bodies is
+# patched again: the data follows its code, the code does not follow the data (dbase and the W^X freeze stand). The
+# caps run here with the flag (FIXUP deferred them): a dropped global cannot refuse the image. Unset, the drop table
+# only feeds the advisory's hint. Before the note: a refused image prints none. CHANGELOG [6.7.21]
+fn _fx_data(S, sw, fnc, dce_enabled, acp, kmode): i64 {
+    var t = 0;
+    if (_had_error == 0) { t = _dce_data_drops(S, sw, fnc, 0); }
+    _dce_data_stash(S, t, dce_enabled);
+    if (dce_enabled == 0) { return 0; }
+    _gv_drop = t;
+    var entry = _entry_base(S);
+    var dbase = entry + acp;
+    var pfx = _output_base + 131072;
+    if (_TARGET_PE == 1) {
+        if (t != 0) { _pe_layout(S); }
+        _pe_layout_caps(S);
+    }
+    if (t != 0) { S64(S + 0x18FCD0, _fx_var_layout(S, dbase, pfx)); }
+    _check_mem_cap(S, acp + _gv_zend, 0);
+    if (t != 0) { _fx_patch_data(S, entry, dbase, pfx, kmode); }
+    return 0;
+}
+# The string and global arms of _fx_patch again, over the sites outside the bodies the sweep fills (_dce_in_swept)
+# and with an offset (a voided site has none).
+fn _fx_patch_data(S, entry, dbase, pfx, kmode): i64 {
+    var vcnt = GVCNT(S);
+    var fcnt = GFCNT(S);
+    var fi = 0;
+    while (fi < fcnt) {
+        var coff = L64(_fixup_base + fi * 16);
+        var raw = L64(_fixup_base + fi * 16 + 8);
+        var ftype = raw >> 56;
+        var idx = raw & 0x00FFFFFFFFFFFFFF;
+        if (coff >= 0) {
+            if (_dce_in_swept(coff) == 0) {
+                if (ftype == 1) { _fx_patch_addr(coff, _fx_str_va(dbase, _gv_isz, idx), entry, kmode); }
+                elif (ftype > 4 || ftype == 0) {
+                    if (idx < vcnt) { _fx_patch_addr(coff, _fx_var_va(dbase, pfx, idx), entry, kmode); }
+                }
             }
-            _fx_patch_addr(coff, tgt0, entry, kmode);
         }
         fi = fi + 1;
     }
@@ -663,22 +699,22 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     var pre_ok = 0;
     if (dce_enabled == 1) { pre_ok = _fx_walk_ok_map(S, fnc); }
     _dce_live_starts(S, &live, fnc);   # 6.7.14: for `_dce_holds_live` (runtime.cyr)
-    # 6.7.14: the fns whose bodies go to the compactor, so the symbol dump after it skips them.
-    var rmb = 0;
-    if (dce_enabled == 1) { rmb = _bm_new(fnc); }
+    # 6.7.14: the fns whose bodies go to the compactor, so the symbol dump after it skips them. 6.7.21: recorded with
+    # the flag unset too — the data the sweep would leave is the advisory's hint (_fx_data).
+    var rmb = _bm_new(fnc);
     # v5.11.59 / v6.3.2: a REACHABLE undefined-fn call is refused (`--allow-undef` downgrades it);
     # one whose host fn is dead is not (runtime.cyr). ⚠ 6.7.21: BEFORE the sweep and its note. A
     # refused build writes no image, and the note printed above the refusal ("set CYRIUS_DCE=1 to
     # eliminate") was advice for it — the case 6.7.20 ruled out for every other error. CHANGELOG [6.7.21]
     _dce_undef_check(S, &live, fcnt_pre, fnc, 0);
     var dce_bytes = _fx_dce_sweep(S, &live, fnc, dce_enabled, rmb);
+    # 6.7.21: the globals only the filled bodies name — dropped with CYRIUS_DCE=1, the advisory's hint without it
+    # (runtime.cyr _dce_data_drops / _dce_data_stash, shared with the aarch64 FIXUP). CHANGELOG [6.7.21]
+    _fx_data(S, rmb, fnc, dce_enabled, acp, kmode);
     # 6.6.18: computed ONCE, before the note — the note and the compaction gate below both read
     # it, so what the note says and what the pass does cannot differ (runtime.cyr).
     var wp_why = _dce_compact_why(S, 0);
     _dce_dead_note(S, 0, wp_why, dce_bytes, dce_enabled, dce_verbose, &live, fnc);
-    # v5.11.62 / 6.6.10: the dead-static attribution for EMITELF's `large static data` hint, from
-    # live[] (runtime.cyr — shared with the aarch64 FIXUP). CHANGELOG [6.6.10]
-    _dead_static_stash(S, &live, fnc);
     # ⚠ ELIMINATION RUNS AFTER THE UNDEFINED-CALL VERDICT, DELIBERATELY. "Is this undefined
     # call reachable?" is a property of the program the user WROTE, and answering it must not
     # depend on whether dead code was physically removed. Placed before the check, compaction

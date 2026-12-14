@@ -1312,7 +1312,9 @@ the 6.7.20 cxvm still runs an older `.cyx`.
 Adjacency, packing and the gap above hold within each run, on every target: `var a: u8 = 0; var b: u8
 = 0;` puts `b` at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (until
 6.7.20 it did on cx, whose `.cyx` held every global in declaration order). The order globals are
-*initialised* in is unchanged.
+*initialised* in is unchanged. Under `CYRIUS_DCE=1` a global no surviving code names takes no place at
+all (6.7.21; *Kernel Mode*'s dead-code paragraphs), so the globals around it close up: `b`, read only
+as `load8(&a + 1)`, is gone, and that load reads whatever comes next.
 
 ## Pointers
 
@@ -7517,6 +7519,20 @@ A `shared;` object's exports — every fn with a body whose name does not start 
 not private, the fns its `.dynsym` lists — are roots: a host reaches them by name, not through the
 object's calls (6.7.21; until then the note counted every export unreachable, and `CYRIUS_DCE=1`
 NOP-filled them: a host's call into one returned garbage).
+
+**A global goes with the last code that names it** (6.7.21). Under `CYRIUS_DCE=1` a global no
+surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
+takes no place in the image: no memory, and no file bytes for one with a value (`var t: i64[512] =
+{..}`), so `var ring: u8[4096];` written only by a dead fn costs nothing. A dead fn the pass keeps (one
+it cannot size, or one holding a live generic instance) keeps the globals it names; top-level code is
+always live, and the last global declared is named by the exit-value load every program ends with. The
+code does not move for it: the other globals and the strings move down, and every address of them is
+patched again. With the flag unset nothing is dropped, and the `large static data` advisory names what
+the flag would drop (`hint: N bytes in M global(s) no reachable code uses — CYRIUS_DCE=1 drops them`);
+with it set the advisory counts only the globals the image keeps, and the image's caps (2 GiB of memory,
+a PE's `SizeOfImage`) only those. This holds on x86 and aarch64, ELF (`--pie`, `kernel;`, `shared;`,
+`CYRIUS_WX=0` too), PE and Mach-O; `object;` and cx have no dead-code pass. Until 6.7.21 every global
+was laid out and written whatever used it, and the hint said "DCE NOPs code but keeps .bss".
 
 ## Enums
 

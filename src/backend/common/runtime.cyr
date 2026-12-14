@@ -862,29 +862,129 @@ fn _dce_hash_lookup(S, tgt): i64 {
     return 0 - 1;
 }
 
-# 6.6.10 — the dead-static attribution behind the "large static data" hint
-# (_warn_large_static, parse/fn/def.cyr): bytes of array statics declared inside UNREACHABLE fns,
-# and how many such fns hold them, stashed in the DCE-warning cells 0x18FCD8 / 0x18FCE0 for
-# the emitters. `live` is the caller's reachability bitmap. Shared by the x86 and aarch64
-# FIXUPs. Two defects it replaces: the x86 loop (inline in FIXUP) counted EVERY dead fn, so
-# one static holder plus two empty dead fns printed "inside 3 unreachable fn(s)"; and the
-# aarch64 FIXUP had live[] but never computed either number, so the hint never fired there
-# (EMITELF passed 0, 0). Only fns with GFVB > 0 count now. CHANGELOG [6.6.10]
-fn _dead_static_stash(S, live, fnc): i64 {
-    var dvb = 0;
-    var dcn = 0;
+# A zeroed bitmap of n bits (0 when the alloc fails), and setting bit i of one (a no-op on 0) — a FIXUP's record of
+# the dead fns its sweep fills: the x86 compactor's symbol dump skips them (6.7.14), and both FIXUPs read the data
+# they leave (_dce_data_drops; here, shared, since 6.7.21).
+fn _bm_new(n): i64 {
+    var nb = (n >> 3) + 8;
+    var b = alloc(nb);
+    if (b == 0) { return 0; }
+    var i = 0;
+    while (i < nb) { store8(b + i, 0); i = i + 1; }
+    return b;
+}
+fn _bm_set(b, i): i64 {
+    if (b == 0) { return 0; }
+    store8(b + (i >> 3), load8(b + (i >> 3)) | (1 << (i & 7)));
+    return 0;
+}
+
+# ⛔ 6.7.21 — THE DATA THE SWEEP LEAVES. A global's every use is a var-address fixup (type 0; on aarch64 the arm after
+# types 1 - 5, on x86 after 1 - 4: the patch walks' own test), so the globals some surviving code names are the ones a
+# fixup names OUTSIDE the bodies the sweep removes — the dead fns it fills (`sw`, its bitmap). A dead fn the sweep keeps
+# (the decoder cannot size it, or it holds a live generic instance) keeps its data, in step with its kept code. No host
+# is asked: a site in top-level code, in a live fn or in a kept body counts alike, and so does a site with no offset
+# (-1). `_dce_data_drops` returns the drop table (util.cyr _gv_drop's shape: a byte per global, 1 = dropped) — every
+# global no counted fixup names, a never-named one included — or 0 when none drops or it cannot be built (an alloc
+# failed, a body past 2 GiB): then every global stays. Both FIXUPs ask it after their sweep, with CYRIUS_DCE=1 to lay
+# out only the rest, unset for the advisory's hint (_dce_data_stash). Until 6.7.21 every global was laid out and
+# written, so a buffer only dead fns touched shipped whole. issues/2026-12-07-dce-keeps-globals-only-dead-fns-use.md
+# — CHANGELOG [6.7.21]
+var _dce_sw_base = 0;   # the removed bodies, start << 32 | end, merged, by start
+var _dce_sw_n = 0;
+fn _dce_data_drops(S, sw, fnc, a64): i64 {
+    if (_dce_swept_build(S, sw, fnc) == 0) { return 0; }
+    var vcnt = GVCNT(S);
+    var t = alloc(vcnt + 8);
+    if (t == 0) { return 0; }
+    var vi = 0;
+    while (vi < vcnt) { store8(t + vi, 1); vi = vi + 1; }
+    var fcnt = GFCNT(S);
+    var i = 0;
+    while (i < fcnt) {
+        var raw = L64(_fixup_base + i * 16 + 8);
+        var idx = raw & 0x00FFFFFFFFFFFFFF;
+        if (idx < vcnt) {
+            if (_dce_var_fixup(raw >> 56, a64) == 1) {
+                if (_dce_in_swept(L64(_fixup_base + i * 16)) == 0) { store8(t + idx, 0); }
+            }
+        }
+        i = i + 1;
+    }
+    var n = 0;
+    vi = 0;
+    while (vi < vcnt) { n = n + load8(t + vi); vi = vi + 1; }
+    if (n == 0) { return 0; }
+    return t;
+}
+# 1 when a fixup of type ft names a global, as the patch walks read it (`a64` 1: the aarch64 FIXUP's): neither a
+# string (1), a call (2), a fn's address (3), x86's PE IAT slot / aarch64's tail call (4) nor aarch64's __got slot (5).
+fn _dce_var_fixup(ft, a64): i64 {
+    if (ft >= 1 && ft <= 4) { return 0; }
+    if (a64 == 1 && ft == 5) { return 0; }
+    return 1;
+}
+# The removed bodies' index from the bitmap `sw`: packed, sorted and merged (`_dce_cover_merge`); 0 when it cannot be
+# built (no bitmap, an alloc failed, a body past 2 GiB), else 1.
+fn _dce_swept_build(S, sw, fnc): i64 {
+    _dce_sw_base = 0;
+    _dce_sw_n = 0;
+    if (sw == 0) { return 0; }
+    var b = alloc(fnc * 16 + 16);
+    if (b == 0) { return 0; }
+    var n = 0;
     var fi = 0;
     while (fi < fnc) {
-        if (L64(_fnt_offsets + fi * 8) >= 0) {
-            if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) {
-                var vb = GFVB(S, fi);
-                if (vb > 0) { dvb = dvb + vb; dcn = dcn + 1; }
-            }
+        if ((load8(sw + (fi >> 3)) & (1 << (fi & 7))) != 0) {
+            var fe = GFNE(S, fi);
+            if (fe >= 0x80000000) { return 0; }
+            S64(b + n * 8, (L64(_fnt_offsets + fi * 8) << 32) | fe);
+            n = n + 1;
         }
         fi = fi + 1;
     }
-    S64(S + 0x18FCD8, dvb);
-    S64(S + 0x18FCE0, dcn);
+    _dce_ls_sort(b, n);
+    _dce_sw_n = _dce_cover_merge(b, n);
+    _dce_sw_base = b;
+    return 1;
+}
+# 1 when code offset coff lies in a removed body (`_dce_swept_build` must have succeeded); a negative one never does.
+fn _dce_in_swept(coff): i64 {
+    if (coff < 0) { return 0; }
+    var lo = 0;
+    var hi = _dce_sw_n;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if ((L64(_dce_sw_base + mid * 8) >> 32) <= coff) { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    if (lo == 0) { return 0; }
+    if (coff < (L64(_dce_sw_base + (lo - 1) * 8) & 0xFFFFFFFF)) { return 1; }
+    return 0;
+}
+
+# The "large static data" advisory's hint (_warn_large_static, parse/fn/def.cyr), stashed in the DCE cells 0x18FCD8 /
+# 0x18FCE0 for the emitters: the bytes and the number of the globals the drop table `t` marks — with CYRIUS_DCE unset,
+# what the flag would drop; with it set they are dropped, out of the advisory's figure, and the hint is 0, 0. Shared by
+# the x86 and aarch64 FIXUPs; cx has no liveness pass and no hint. 6.6.10 counted the fn-local statics of the dead fns
+# ("DCE NOPs code but keeps .bss", true until 6.7.21), and only those: a top-level buffer only a dead fn used was not
+# named. CHANGELOG [6.6.10] [6.7.21]
+fn _dce_data_stash(S, t, dce_enabled): i64 {
+    var nb = 0;
+    var nc = 0;
+    if (t != 0 && dce_enabled == 0) {
+        var vcnt = GVCNT(S);
+        var vi = 0;
+        while (vi < vcnt) {
+            if (load8(t + vi) == 1) {
+                nb = nb + L64(_vars_base + vi * 8);
+                nc = nc + 1;
+            }
+            vi = vi + 1;
+        }
+    }
+    S64(S + 0x18FCD8, nb);
+    S64(S + 0x18FCE0, nc);
     return 0;
 }
 
