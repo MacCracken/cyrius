@@ -33,8 +33,11 @@
 #   N  strlen at s offset 0..7 (one digit each), every n 0..64: NULs below s in its word, 0x01 after
 #      the NUL (6.7.21: strlen reads the 8-aligned word holding s and masks the bytes before s, with
 #      no byte prologue — issues/2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md)
+#   E  memeq, a2 - a = d mod 8 (one digit per d, 0..7), a at offset 0..7, every n 0..40: 1 when equal
+#      (the bytes around both ranges differ), 0 for a byte flipped at every position (6.7.21, stdlib pass
+#      P1: aligned words when a and a2 are equal mod 8, a2 merged from aligned words otherwise)
 # A wrong byte writes 'x'; a fault stops the stream (QEMU then runs to the timeout). Expected
-# serial: "S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567", compared whole, so
+# serial: "S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567E01234567", compared whole, so
 # an image that prints nothing (or stops early) cannot pass. Exit 77 (a SKIP, never a pass)
 # without qemu-system-aarch64; a FAIL instead under CYRIUS_REQUIRE_BOOT=1, as
 # scripts/qemu-boot-gate.sh does.
@@ -53,7 +56,9 @@
 # width, so the s row is green on 5732d8515 too (it pins that, at dst offsets 0-7, every n 0-64).
 # 6.7.21 (Q = the serial through "R1234567"): strlen reading words from s itself (load64(s + n),
 # unaligned, the masked aligned word dropped) -> Q"N0" (the offset-1 word faults); its mask dropped
-# -> Q"N0xxxxxxx"; 6.7.20's strlen (a byte prologue, then aligned words) is green.
+# -> Q"N0xxxxxxx"; 6.7.20's strlen (a byte prologue, then aligned words) is green. memeq (Q2 = Q"N01234567"):
+# aarch64 taking the x86 / cx / PE arm (unaligned words) -> Q2"E" (d 0, offset 1 faults); the
+# equal-mod-8 arm taken for every pair (a2 loaded unaligned) -> Q2"E0"; 6.7.20's byte loop is green.
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: mem_chunks_bare_metal_aarch64: cannot cd to $R"; exit 1; }
@@ -184,6 +189,37 @@ fn len_all(b, off): i64 {
     }
     return ok;
 }
+# memeq at a = b + 8 + off and a2 = b + 136 + ((off + d) & 7) (a2 - a = d mod 8), every n 0..40: equal
+# (the bytes around the two ranges differ: 0x00 / 0xFF, and a2's byte just past n flipped) -> 1, and a2's
+# byte flipped at every position below n -> 0.
+fn eq_all(b, d): i64 {
+    var ok = 1;
+    var off = 0;
+    while (off <= 7) {
+        var x = b + 8 + off;
+        var y = b + 136 + ((off + d) & 7);
+        var k = 0;
+        while (k < 128) { store8(b + k, 0); store8(b + 128 + k, 255); k = k + 1; }
+        k = 0;
+        while (k < 48) { store8(x + k, 1 + k * 5); store8(y + k, 1 + k * 5); k = k + 1; }
+        var n = 0;
+        while (n <= 40) {
+            store8(y + n, load8(y + n) ^ 128);
+            if (memeq(x, y, n) != 1) { ok = 0; }
+            var p = 0;
+            while (p < n) {
+                store8(y + p, load8(y + p) ^ 1);
+                if (memeq(x, y, n) != 0) { ok = 0; }
+                store8(y + p, load8(y + p) ^ 1);
+                p = p + 1;
+            }
+            store8(y + n, load8(y + n) ^ 128);
+            n = n + 1;
+        }
+        off = off + 1;
+    }
+    return ok;
+}
 fn mark(ok, off): i64 {
     if (ok == 1) { uart(48 + off); } else { uart(120); }
     return 0;
@@ -252,6 +288,12 @@ fn kmain(): i64 {
         mark(len_all(b, off), off);
         off = off + 1;
     }
+    uart(69);
+    d = 0;
+    while (d <= 7) {
+        mark(eq_all(b, d), d);
+        d = d + 1;
+    }
     uart(10);
     power_off();
     while (1 == 1) { }
@@ -279,10 +321,10 @@ QR=0
 timeout 60 "$QEMU" -M virt -cpu cortex-a72 -m 128M -display none -monitor none -no-reboot \
     -serial "file:$T/serial" -kernel "$T/k.elf" > "$T/qemu.out" 2>&1 || QR=$?
 OUT=$(tr -d '\r\n' < "$T/serial" 2>/dev/null || true)
-WANT=S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567
+WANT=S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567E01234567
 if [ "$OUT" != "$WANT" ]; then
     echo "FAIL: mem_chunks_bare_metal_aarch64: the image wrote '$OUT' (QEMU exit $QR), want '$WANT' — the stream stops where a case faulted (an unaligned access on MMU-off Device memory); 'x' is a wrong byte"
     exit 1
 fi
-echo "PASS: mem_chunks_bare_metal_aarch64 (an aarch64 kernel image with the MMU off runs memset at every dst offset and n 0-64, memcpy and forward / backward memmove co-aligned and at every dst - src mod 8, n 8-64, and strlen at every s offset, n 0-64: every access is aligned)"
+echo "PASS: mem_chunks_bare_metal_aarch64 (an aarch64 kernel image with the MMU off runs memset at every dst offset and n 0-64, memcpy and forward / backward memmove co-aligned and at every dst - src mod 8, n 8-64, strlen at every s offset, n 0-64, and memeq at every offset and a2 - a mod 8, n 0-40: every access is aligned)"
 exit 0

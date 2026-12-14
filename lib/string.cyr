@@ -43,12 +43,132 @@ fn streq(a: cstring, b: cstring): i64 {
     return memeq(a, b, la);
 }
 
-# Compare first n bytes. Returns 1 if equal, 0 if not.
+# Compare first n bytes. Returns 1 if equal, 0 if not; n <= 0 compares nothing (1).
+#
+# Eight bytes a compare, and NO LOAD REACHES A PAGE THE BYTE LOOP WOULD NOT: a byte loop stops at the
+# first differing byte, so callers pass an n that runs past a NUL-terminated buffer whose bytes differ
+# before its end — the derive reader's own `memeq(json + p, "true", 4)` with the NUL as the last byte
+# of a page (tests/tcyr/crossos/derive_from_json_str_unterminated.tcyr). Every word read lies inside
+# the page of a byte the byte loop reads (one at or below the first difference), so such a call reads
+# what it read through 6.7.20 and no fault is new. x86, cx and PE load unaligned words while both
+# a + i and b + i are 8 or more bytes from the end of their 4 KiB pages (page sizes are multiples of
+# 4 KiB), a byte at a time across a page end, then ONE word at n - 8 overlapping the last; under 8
+# bytes, two overlapping 4- or 2-byte loads when both ranges lie inside one page, else bytes. aarch64
+# loads only aligned words, so it runs with the MMU off (memcpy's rule, CHANGELOG [6.7.19]): when a
+# and b are equal mod 8, the aligned word holding a (its bytes before a shifted out), aligned words,
+# and the last aligned word masked to the bytes below n; otherwise bytes to an 8-aligned a, then each
+# 8 bytes of b merged by shifts from the two aligned words they straddle (_mem_fwd_mis's shape) — the
+# upper word read only after the chunk's bytes in the lower one compared equal when it starts a 4 KiB
+# page — then bytes. CHANGELOG [6.7.21]
 fn memeq(a, b, n): i64 {
-    for (var i = 0; i < n; i = i + 1) {
+    #ifdef CYRIUS_ARCH_AARCH64
+    if (n <= 0) { return 1; }
+    var i = 0;
+    if (((a ^ b) & 7) == 0) {
+        var k = a & 7;
+        if (k != 0) {
+            # The bytes of a's first word from a on, in the low 8 - k bytes (>> is logical).
+            var x = (load64(a - k) ^ load64(b - k)) >> (k << 3);
+            if (n < 8 - k) { x = x & ((1 << (n << 3)) - 1); }
+            if (x != 0) { return 0; }
+            i = 8 - k;
+        }
+        var last = n - 8;
+        while (i <= last) {
+            if (load64(a + i) != load64(b + i)) { return 0; }
+            i = i + 8;
+        }
+        if (i < n) {
+            if (((load64(a + i) ^ load64(b + i)) & ((1 << ((n - i) << 3)) - 1)) != 0) { return 0; }
+        }
+        return 1;
+    }
+    while (i < n && ((a + i) & 7) != 0) {
         if (load8(a + i) != load8(b + i)) { return 0; }
+        i = i + 1;
+    }
+    var mlast = n - 8;
+    if (i <= mlast) {
+        # b + i is not 8-aligned here: k2 of its bytes lie in the word below.
+        var k2 = (b + i) & 7;
+        var sh = k2 << 3;
+        var rs = 64 - sh;
+        var lowm = (1 << rs) - 1;
+        var p = b + i - k2;
+        var w = load64(p);
+        while (i <= mlast) {
+            p = p + 8;
+            if ((p & 4095) == 0) {
+                # The upper word starts a page: the chunk's 8 - k2 bytes in w must match first.
+                if ((((w >> sh) ^ load64(a + i)) & lowm) != 0) { return 0; }
+            }
+            var v = load64(p);
+            if (load64(a + i) != ((w >> sh) | (v << rs))) { return 0; }
+            w = v;
+            i = i + 8;
+        }
+    }
+    while (i < n) {
+        if (load8(a + i) != load8(b + i)) { return 0; }
+        i = i + 1;
     }
     return 1;
+    #else
+    if (n < 8) {
+        if (n <= 0) { return 1; }
+        if (((a & 4095) + n) <= 4096 && ((b & 4095) + n) <= 4096) {
+            if (n >= 4) {
+                if (load32(a) != load32(b)) { return 0; }
+                if (load32(a + n - 4) != load32(b + n - 4)) { return 0; }
+                return 1;
+            }
+            if (n >= 2) {
+                if (load16(a) != load16(b)) { return 0; }
+                if (load16(a + n - 2) != load16(b + n - 2)) { return 0; }
+                return 1;
+            }
+            if (load8(a) != load8(b)) { return 0; }
+            return 1;
+        }
+        var t = 0;
+        while (t < n) {
+            if (load8(a + t) != load8(b + t)) { return 0; }
+            t = t + 1;
+        }
+        return 1;
+    }
+    var j = 0;
+    var last = n - 8;
+    while (j <= last) {
+        # Bytes before the nearer of the two page ends; the words wholly below it, else one byte.
+        var r = 4096 - ((a + j) & 4095);
+        var rb = 4096 - ((b + j) & 4095);
+        if (rb < r) { r = rb; }
+        var e = j + r - 8;
+        if (e > last) { e = last; }
+        if (e < j) {
+            if (load8(a + j) != load8(b + j)) { return 0; }
+            j = j + 1;
+        } else {
+            while (j <= e) {
+                if (load64(a + j) != load64(b + j)) { return 0; }
+                j = j + 8;
+            }
+        }
+    }
+    if (j < n) {
+        # The word at n - 8 overlaps the last bytes; its bytes below j compared equal already.
+        if (((a + last) & 4095) <= 4088 && ((b + last) & 4095) <= 4088) {
+            if (load64(a + last) != load64(b + last)) { return 0; }
+            return 1;
+        }
+        while (j < n) {
+            if (load8(a + j) != load8(b + j)) { return 0; }
+            j = j + 1;
+        }
+    }
+    return 1;
+    #endif
 }
 
 # The forward copy memcpy and memmove take on aarch64 when src and dst differ mod 8 (it is right

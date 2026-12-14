@@ -23,6 +23,27 @@
 # -> the sweep RED (8,428 cases) and the lower-guard row; an extra read of the word below a (`load64(a - 8)`)
 # -> SIGSEGV at the lower guard (exit 139); an extra read of the word after the loop's (`load64(a + 8)`) ->
 # SIGSEGV at the upper guard.
+#
+# memeq (stdlib pass P1). Through 6.7.20 a byte loop. x86 / cx / PE now compare unaligned words while both
+# operands are 8+ bytes from the end of their 4 KiB pages (bytes across a page end) and ONE word overlapping the
+# last (two overlapping 4- or 2-byte loads under 8 bytes, when both ranges lie in one page); aarch64 compares
+# aligned words only (the MMU-off rule): the word holding a with its bytes below a shifted out and the last word
+# masked when a and b are equal mod 8, b merged from two aligned words when they are not. The byte loop STOPPED
+# AT THE FIRST DIFFERENCE, and callers rely on it: the derive reader's `memeq(json + p, "true", 4)` runs n past
+# a NUL that is a page's last byte (derive_from_json_str_unterminated.tcyr faulted under a first cut that read
+# whole words regardless). So no load may reach a page the byte loop would not. The rows: every offset pair 0-7
+# x 0-7, every length 0-300, the bytes just outside both ranges DIFFERENT (a's below are 0x00, b's 0xFF, b's
+# byte at n flipped), the data full of NULs (memeq must not stop at one), one byte flipped at every position
+# (n <= 64) or at the head / middle / tail positions; ranges ending at a guard page and starting after one; and
+# n running past a range that ends at a guard, its bytes differing before the guard (both orders).
+# Mutations (2026-12-14, a scratch copy of lib/; the 6.7.20 byte loop passes every row): x86 — the overlapping
+# last word dropped (37,120 wrong), read one byte further (16,384 wrong, then SIGSEGV), the second 4-byte or
+# 2-byte load dropped (384 / 64 wrong), the loop's word compare dropped (wrong, then SIGSEGV), the page-end byte
+# step's compare dropped, the small-n, word-loop or last-word page test dropped, or the word loop's page end
+# one byte late (each SIGSEGV past the guard); aarch64 (qemu-aarch64) — the head shift dropped (2,100), the head
+# mask dropped (21), the tail mask a byte long (2,663), the merge shifting v by sh instead of 64 - sh (13,896),
+# the byte tail dropped after the merge (33,236), one more aligned word read in the merge, or its upper word read
+# before the lower word's bytes compared at a page start (each SIGSEGV).
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
@@ -177,5 +198,212 @@ while (_sw_st < 8) {
     _sw_st = _sw_st + 1;
 }
 assert_eq(_sw_gbad, 0, "s on each of the first 8 bytes after the lower guard (NULs below s): every length 0-24");
+
+# A second guarded mapping for the rows that need two strings or ranges each ending at a guard: the same
+# layout as _sw_g (64 KiB PROT_NONE, 64 KiB readable, 64 KiB PROT_NONE), unguarded where _sw_g is.
+fn _sw_mkguard() {
+    if (_sw_nomap == 1) { return alloc(196608); }
+    var g = cyr_mmap(0, 196608, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+    if (g <= 0) { return 0; }
+    #ifndef CYRIUS_TARGET_WIN
+    if (cyr_mprotect(g, 65536, 0) != 0) { return 0; }
+    if (cyr_mprotect(g + 131072, 65536, 0) != 0) { return 0; }
+    #endif
+    return g;
+}
+var _sw_g2 = _sw_mkguard();
+assert_gt(_sw_g2, 0, "the second guard mapping");
+var _sw_lo2 = _sw_g2 + 65536;
+var _sw_hi2 = _sw_g2 + 131072;
+
+# ================================================================
+# memeq — word compares (x86 / cx / PE: unaligned words and one overlapping last word; aarch64: aligned
+# words, b merged from two aligned words when a and b differ mod 8).
+# ================================================================
+
+# memeq's bytes: NULs (memeq must not stop at one) and the SWAR-awkward values among ASCII.
+var _sw_mfill = alloc(16);
+store64(_sw_mfill, 0x7F00FF8001614100);
+store64(_sw_mfill + 8, 0x0280007A20FE0130);
+
+fn _sw_ref_memeq(a, b, n) {
+    var i = 0;
+    while (i < n) {
+        if (load8(a + i) != load8(b + i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+var _sw_mcases = 0;
+var _sw_mbadref = 0;
+
+# 1 when memeq(a, b, n) answers `want` (and counts the case).
+fn _sw_meq_is(a, b, n, want) {
+    _sw_mcases = _sw_mcases + 1;
+    if (memeq(a, b, n) == want) { return 1; }
+    return 0;
+}
+
+# b's byte p flipped (0x01 at an even p, 0x80 at an odd one): 1 when memeq(a, b, n) misses it.
+fn _sw_memeq_flip(a, b, n, p) {
+    var f = 1;
+    if ((p & 1) == 1) { f = 128; }
+    store8(b + p, load8(b + p) ^ f);
+    var bad = 1 - _sw_meq_is(a, b, n, 0);
+    store8(b + p, load8(b + p) ^ f);
+    return bad;
+}
+
+# memeq over a and b (the same 320 bytes; a's 8 bytes below hold 0x00, b's 0xFF) at every n 0..300:
+# equal, with b's byte just past the range flipped; then one byte of b flipped (0x01 or 0x80) at every
+# position for n <= 64, and at 0, 1, 7, 8, n / 2, n - 9, n - 8, n - 2, n - 1 above. The wrong answers;
+# `ref` 1 also checks the byte-loop reference on the equal cases (the inputs are equal by construction).
+fn _sw_memeq_pair(a, b, ref) {
+    var j = 1;
+    while (j <= 8) {
+        store8(a - j, 0);
+        store8(b - j, 255);
+        j = j + 1;
+    }
+    j = 0;
+    while (j < 328) {
+        var c = load8(_sw_mfill + (j & 15));
+        store8(a + j, c);
+        store8(b + j, c);
+        j = j + 1;
+    }
+    var bad = 0;
+    var n = 0;
+    while (n <= 300) {
+        store8(b + n, load8(b + n) ^ 90);
+        if (_sw_meq_is(a, b, n, 1) == 0) { bad = bad + 1; }
+        if (ref == 1) {
+            if (_sw_ref_memeq(a, b, n) != 1) { _sw_mbadref = _sw_mbadref + 1; }
+        }
+        if (n <= 64) {
+            var p = 0;
+            while (p < n) {
+                bad = bad + _sw_memeq_flip(a, b, n, p);
+                p = p + 1;
+            }
+        } else {
+            bad = bad + _sw_memeq_flip(a, b, n, 0) + _sw_memeq_flip(a, b, n, 1);
+            bad = bad + _sw_memeq_flip(a, b, n, 7) + _sw_memeq_flip(a, b, n, 8);
+            bad = bad + _sw_memeq_flip(a, b, n, n / 2) + _sw_memeq_flip(a, b, n, n - 9);
+            bad = bad + _sw_memeq_flip(a, b, n, n - 8) + _sw_memeq_flip(a, b, n, n - 2);
+            bad = bad + _sw_memeq_flip(a, b, n, n - 1);
+        }
+        store8(b + n, load8(b + n) ^ 90);
+        n = n + 1;
+    }
+    return bad;
+}
+
+test_group("memeq: every offset pair 0-7 x 0-7, every length 0-300, a byte differing at each edge and inside");
+var _sw_ma = alloc(512);
+var _sw_mb = alloc(512);
+var _sw_mbad = 0;
+var _sw_oa = 0;
+while (_sw_oa < 8) {
+    var _sw_ob = 0;
+    while (_sw_ob < 8) {
+        var _sw_ref = 0;
+        if (_sw_oa == _sw_ob) { _sw_ref = 1; }
+        _sw_mbad = _sw_mbad + _sw_memeq_pair(_sw_ma + 16 + _sw_oa, _sw_mb + 16 + _sw_ob, _sw_ref);
+        _sw_ob = _sw_ob + 1;
+    }
+    _sw_oa = _sw_oa + 1;
+}
+assert_eq(_sw_mbad, 0, "memeq answers 1 for equal ranges and 0 for one differing byte, in every case");
+assert_eq(_sw_mbadref, 0, "the byte-loop reference agrees on the equal cases (the 8 pairs with a and b equal mod 8)");
+# per pair: 301 equal + 2,080 (every position, n 1..64) + 236 x 9 (n 65..300) = 4,505
+assert_eq(_sw_mcases, 64 * 4505, "the sweep ran every case (64 offset pairs x 4,505)");
+assert_eq(memeq(_sw_ma, _sw_mb, 0 - 1), 1, "memeq(a, b, -1) -> 1 (n <= 0 compares nothing)");
+assert_eq(memeq(0, 0, 0), 1, "memeq(0, 0, 0) -> 1 and reads nothing");
+assert_eq(memeq(0, 8, 0 - 100), 1, "memeq(0, 8, -100) -> 1 and reads nothing");
+assert_eq(memeq("abc", "abd", 2), 1, "memeq(\"abc\", \"abd\", 2) -> 1");
+assert_eq(memeq("abc", "abd", 3), 0, "memeq(\"abc\", \"abd\", 3) -> 0");
+
+test_group("memeq at guard pages: ranges ending on the last byte before one, starting on the first after one");
+var _sw_mg = 0;
+var _sw_mn = 0;
+while (_sw_mn <= 64) {
+    var _sw_x = _sw_hi - _sw_mn;
+    var _sw_y = _sw_hi2 - _sw_mn;
+    var _sw_q = 0;
+    while (_sw_q < _sw_mn) {
+        store8(_sw_x + _sw_q, 65 + _sw_q);
+        store8(_sw_y + _sw_q, 65 + _sw_q);
+        _sw_q = _sw_q + 1;
+    }
+    # both ends at a guard (equal mod 8), then b at each offset of a buffer against a at its guard
+    if (memeq(_sw_x, _sw_y, _sw_mn) != 1) { _sw_mg = _sw_mg + 1; }
+    if (_sw_mn > 0) {
+        store8(_sw_y + _sw_mn - 1, 0);
+        if (memeq(_sw_x, _sw_y, _sw_mn) != 0) { _sw_mg = _sw_mg + 1; }
+        store8(_sw_y + _sw_mn - 1, 64 + _sw_mn);
+    }
+    var _sw_bo = 0;
+    while (_sw_bo < 8) {
+        var _sw_z = _sw_ma + 16 + _sw_bo;
+        memcpy(_sw_z, _sw_x, _sw_mn);
+        if (memeq(_sw_x, _sw_z, _sw_mn) != 1) { _sw_mg = _sw_mg + 1; }
+        if (memeq(_sw_z, _sw_x, _sw_mn) != 1) { _sw_mg = _sw_mg + 1; }
+        _sw_bo = _sw_bo + 1;
+    }
+    # starting on the first bytes after the lower guards
+    var _sw_st2 = 0;
+    while (_sw_st2 < 8) {
+        memcpy(_sw_lo + _sw_st2, _sw_x, _sw_mn);
+        memcpy(_sw_lo2 + 7 - _sw_st2, _sw_x, _sw_mn);
+        if (memeq(_sw_lo + _sw_st2, _sw_lo2 + 7 - _sw_st2, _sw_mn) != 1) { _sw_mg = _sw_mg + 1; }
+        if (memeq(_sw_lo + _sw_st2, _sw_x, _sw_mn) != 1) { _sw_mg = _sw_mg + 1; }
+        _sw_st2 = _sw_st2 + 1;
+    }
+    _sw_mn = _sw_mn + 1;
+}
+assert_eq(_sw_mg, 0, "memeq at the guards: every length 0-64, every offset mod 8, both ends");
+
+# memeq stops at the first difference, as the byte loop did, and so does what it READS: a caller passes an n
+# that runs past a buffer whose bytes differ before its end (the derive reader's `memeq(json + p, "true", 4)`
+# with the NUL as a page's last byte). The guarded side holds k readable bytes (1..24) ending at the guard, n is
+# k + 1 .. k + 24, the difference at 0 or at k - 1 (the last readable byte); the other side a full buffer at
+# offset 0..7; both orders (aarch64 merges the SECOND argument's words). Each answers 0 and faults nowhere.
+test_group("memeq reads no page the byte loop would not: n past a range ending at a guard, a byte differing before");
+var _sw_eg = 0;
+var _sw_egn = 0;
+var _sw_ek = 1;
+while (_sw_ek <= 24) {
+    var _sw_ea = _sw_hi - _sw_ek;
+    var _sw_ed = 0;
+    while (_sw_ed < 2) {
+        var _sw_dp = 0;
+        if (_sw_ed == 1) { _sw_dp = _sw_ek - 1; }
+        var _sw_eb = 0;
+        while (_sw_eb < 8) {
+            var _sw_ef = _sw_ma + 16 + _sw_eb;
+            var _sw_q2 = 0;
+            while (_sw_q2 < 56) {
+                store8(_sw_ef + _sw_q2, 97 + _sw_q2);
+                _sw_q2 = _sw_q2 + 1;
+            }
+            memcpy(_sw_ea, _sw_ef, _sw_ek);
+            store8(_sw_ea + _sw_dp, 0);
+            var _sw_en = _sw_ek + 1;
+            while (_sw_en <= _sw_ek + 24) {
+                if (memeq(_sw_ea, _sw_ef, _sw_en) != 0) { _sw_eg = _sw_eg + 1; }
+                if (memeq(_sw_ef, _sw_ea, _sw_en) != 0) { _sw_eg = _sw_eg + 1; }
+                _sw_egn = _sw_egn + 2;
+                _sw_en = _sw_en + 1;
+            }
+            _sw_eb = _sw_eb + 1;
+        }
+        _sw_ed = _sw_ed + 1;
+    }
+    _sw_ek = _sw_ek + 1;
+}
+assert_eq(_sw_eg, 0, "memeq answers 0, reading nothing past the guard, in every case");
+assert_eq(_sw_egn, 24 * 2 * 8 * 24 * 2, "every case ran (k 1-24 x 2 differences x 8 offsets x 24 n x 2 orders)");
 
 var r = assert_summary();
