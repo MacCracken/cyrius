@@ -549,10 +549,11 @@ fn memchr(s: cstring, c, n): i64 {
 }
 
 # memchr for a hit that may well be near (str_index_of's): the first 8 bytes one at a time, then memchr
-# from there; the same answers. memchr's
-# word scan costs about twice a byte loop for a hit in its first bytes (x86, load 17: 18 against 9 ns)
-# and far less for a far one, so a near hit pays the byte loop's cost and a far one memchr's. Reads
-# stay inside [s, s + n). CHANGELOG [6.7.21]
+# from there; the same answers. memchr's word scan costs about twice a byte loop for a hit in its first
+# bytes (x86, load 17: 18 against 9 ns) and far less for a far one, so a near hit pays the byte loop's
+# cost and a far one memchr's. Past the first 8 bytes every read is memchr's: an aligned word holding a
+# byte of [s, s + n), so no page beyond the range is touched, but the last such word can hold up to 7
+# bytes past its end, and those are read. CHANGELOG [6.7.21]
 fn _mem_chr8(s, c, n): i64 {
     var lim = n;
     if (lim > 8) { lim = 8; }
@@ -660,7 +661,9 @@ fn atoi(s: cstring): i64 {
 # h; -1 when there are none or nn > hn; 0 for nn <= 0 (an empty needle is found at once). A position
 # whose byte is the needle's first is a candidate and memeq tests the rest; past a position that is
 # not, memchr finds the next candidate a word at a time. Through 6.7.20 memeq ran at every position.
-# Reads stay inside [h, h + hn) and [nd, nd + nn). CHANGELOG [6.7.21]
+# Every word read (memchr's, memeq's) is an aligned word (or, on x86 / cx / PE, an in-page word) holding
+# a byte of [h, h + hn) or [nd, nd + nn), so no page beyond the ranges is touched; bytes beside the
+# ranges in those words are read. CHANGELOG [6.7.21]
 fn _mem_find(h, hn, nd, nn): i64 {
     if (nn > hn) { return 0 - 1; }
     if (nn <= 0) { return 0; }
