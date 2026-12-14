@@ -49,6 +49,18 @@
 # the explicit `assert_summary(); syscall(60, 0);` shape platform/pwd_grp.tcyr shipped in.
 # MUTATION (6.6.11, run on every invocation as row N): a copy of the runner with the M==0
 # branch deleted reports "1 0" for row E -> the ledger is a measurement, not a claim.
+#
+# 6.7.21 — A SKIP IS A SKIP. lib/assert.cyr's assert_skip tallies a row that cannot run on this
+# host apart (`N passed, M failed, K skipped (T total)`, N real passes only). The runner grades a
+# clean exit whose last summary reads `0 passed, 0 failed, K skipped` (K >= 1) SKIP: the summary's
+# THIRD field (`__LIBTEST_SUMMARY__ <pass> <fail> <skip>`), named in `__LIBTEST_SKIPPED__`, and
+# every file's real-assertion count goes back as `TCYR_REAL <host> <relpath> <N>` ($5 names the
+# host) for the release gate's union. Rows G (skip only -> 0 0 1), H (a real row and a skip ->
+# 1 0 0), I (skip only, exit 3 -> 0 1 0); the TCYR_REAL lines of rows A, G and H. MUTANT READERS
+# (each run on every invocation as rows P and Q, each must misgrade the skip-only file): a skip
+# counted as a pass -> "1 0 0"; the K field ignored (the `_nk=` read deleted) -> "0 1 0". THE CASS
+# LEG: scripts/cross-os-selfhost.sh's own copy of the rule (`_co_tcyr_grade`, extracted) over the
+# same shapes, CRLF output included, and its two mutant readers.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -82,9 +94,15 @@ OPTOUT='var q = 0;\nsyscall(60, q);\n'
 TWICE='include "lib/assert.cyr"\nfn main() {\n    assert_eq(2 + 2, 4, "right");\n    assert_eq(2 + 2, 5, "deliberately wrong");\n    return 0;\n}\nmain();\nvar rc = assert_summary();\n'
 # 6.6.11: prints its failing summary, then exits with a literal 0.
 EXIT0='include "lib/assert.cyr"\nvar r1 = assert_eq(2 + 2, 4, "right");\nvar r2 = assert_eq(2 + 2, 5, "deliberately wrong");\nvar rc = assert_summary();\nsyscall(60, 0);\n'
+# 6.7.21: every row an assert_skip; a real row beside a skip; every row a skip, then exit 3.
+SKIPONLY='include "lib/assert.cyr"\nvar s1 = assert_skip("this host has no frob route: the frob row");\nvar rc = assert_summary();\nsyscall(60, rc);\n'
+SKIPMIX='include "lib/assert.cyr"\nvar r1 = assert_eq(2 + 2, 4, "arithmetic");\nvar s1 = assert_skip("this host has no frob route: the frob row");\nvar rc = assert_summary();\nsyscall(60, rc);\n'
+SKIPEXIT3='include "lib/assert.cyr"\nvar s1 = assert_skip("this host has no frob route: the frob row");\nvar rc = assert_summary();\nsyscall(60, 3);\n'
 
 # _row <id> <dir> <want-pass> <want-fail> <runner> <file-spec>...
-# Each file-spec is "name:BODYVAR".
+# Each file-spec is "name:BODYVAR". The summary's third field (6.7.21's skip count) must equal
+# $_WS (0 unless a row sets it).
+_WS=0
 _row() {
     NROWS=$((NROWS + 1))
     _id=$1; _dir=$2; _wp=$3; _wf=$4; _rn=$5
@@ -97,19 +115,27 @@ _row() {
         printf '%b' "$_body" > "$D/_cyaud/tests/tcyr/$_dir/$_nm.tcyr"
     done
     set +e
-    _out=$(cd "$D/_cyaud" && HOME="$D" sh "$_rn" './cc' 0 "$_dir" 2>&1)
+    _out=$(cd "$D/_cyaud" && HOME="$D" sh "$_rn" './cc' 0 "$_dir" . fixturehost 2>&1)
     set -e
     _sum=$(printf '%s\n' "$_out" | grep '__LIBTEST_SUMMARY__' | tail -1)
     [ -n "$_sum" ] || { bad "row $_id: the runner produced no summary at all"; return 0; }
     _gp=$(printf '%s\n' "$_sum" | awk '{print $2}')
     _gf=$(printf '%s\n' "$_sum" | awk '{print $3}')
+    _gs=$(printf '%s\n' "$_sum" | awk '{print $4}')
     [ "$_gp" = "$_wp" ] || bad "row $_id: $_gp passed, want $_wp"
     [ "$_gf" = "$_wf" ] || bad "row $_id: $_gf failed, want $_wf"
+    [ "${_gs:-none}" = "$_WS" ] || bad "row $_id: skipped field '${_gs:-none}', want $_WS"
     _ROW_OUT=$_out
+}
+# _real <id> <relpath> <want-N> — the TCYR_REAL line the last row printed for <relpath>.
+_real() {
+    _rl=$(printf '%s\n' "$_ROW_OUT" | grep -E "^TCYR_REAL fixturehost $2 [0-9]+$" || true)
+    [ "$_rl" = "TCYR_REAL fixturehost $2 $3" ] || bad "row $1: want 'TCYR_REAL fixturehost $2 $3', got '$_rl'"
 }
 
 # A — a genuine test passes, so the check is not a blanket refusal.
 _row A ga 1 0 "$RUNNER" "good:REAL"
+_real A ga/good.tcyr 1
 # B — THE ROW THIS GATE EXISTS FOR: exit 0, no output, and the source says it asserts.
 _row B gb 0 1 "$RUNNER" "silent:SILENT"
 printf '%s\n' "$_ROW_OUT" | grep -q 'printed NO assert summary' \
@@ -124,6 +150,18 @@ printf '%s\n' "$_ROW_OUT" | grep -q 'assert summary reports 1 failed' \
     || bad "row E: the failure does not name the summary's failed count"
 # F — 6.6.11: `1 failed` in the summary, exit 0 via a literal `syscall(60, 0)`.
 _row F gf 0 1 "$RUNNER" "exit0:EXIT0"
+# G — 6.7.21: every row an assert_skip -> a SKIP: neither passed nor failed, named, N = 0.
+_WS=1
+_row G gg 0 0 "$RUNNER" "skiponly:SKIPONLY"
+_WS=0
+printf '%s\n' "$_ROW_OUT" | grep -qx '__LIBTEST_SKIPPED__ gg/skiponly.tcyr' \
+    || bad "row G: the skip is not named in __LIBTEST_SKIPPED__"
+_real G gg/skiponly.tcyr 0
+# H — 6.7.21: one real row beside a skip passes, N = 1.
+_row H gh 1 0 "$RUNNER" "skipmix:SKIPMIX"
+_real H gh/skipmix.tcyr 1
+# I — 6.7.21: every row a skip, but the process exits 3 -> a failure, never a SKIP.
+_row I gi 0 1 "$RUNNER" "skipexit3:SKIPEXIT3"
 
 # ── mutant: the runner with the summary check deleted. Row B must then read "1 0".
 MUT="$D/runner_mut.sh"
@@ -154,13 +192,77 @@ else
     _row N gn 1 0 "$MUT2" "twice:TWICE"
 fi
 
+# ── mutant readers (6.7.21): a skip counted as a pass, and the K field ignored. Each must
+# misgrade the skip-only file, or row G proves nothing.
+MUT3="$D/runner_mut3.sh"
+sed 's/then sk=\$((sk + 1)); skipped="\$skipped \$rel"$/then p=$((p + 1))/' "$RUNNER" > "$MUT3"
+if cmp -s "$MUT3" "$RUNNER"; then
+    bad "mutant 3: the skip branch was not edited — the skip-as-pass reader is not proven"
+else
+    _row P gp 1 0 "$MUT3" "skiponly:SKIPONLY"
+fi
+MUT4="$D/runner_mut4.sh"
+grep -v '^ *_nk=\$(' "$RUNNER" > "$MUT4" || true
+if cmp -s "$MUT4" "$RUNNER"; then
+    bad "mutant 4: the K read was not removed — the K-ignored reader is not proven"
+else
+    _row Q gq 0 1 "$MUT4" "skiponly:SKIPONLY"
+fi
+
+# ── the cass leg (6.7.21): scripts/cross-os-selfhost.sh grades each Windows run in-line with its
+# own copy of the rule, `_co_tcyr_grade SRC RC OUT` (cass's shell is cmd.exe, so the runner above
+# cannot run there). The function is extracted from the script and run over (source, exit,
+# output) triples, CRLF output included, plus its two mutant readers.
+CSH="$ROOT/scripts/cross-os-selfhost.sh"
+awk '/^ *_co_tcyr_grade\(\) \{/ { on = 1 } on { print } on && /^ *}$/ { exit }' "$CSH" > "$D/cass_grade.sh"
+if ! grep -q '_co_tcyr_grade "\$t" "\$rc" "\$cass_out"' "$CSH"; then
+    bad "cass: the cass loop does not grade with _co_tcyr_grade"
+fi
+printf 'include "lib/assert.cyr"\nvar rc = assert_summary();\n' > "$D/c_summ.tcyr"
+printf 'var q = 0;\nsyscall(60, q);\n' > "$D/c_plain.tcyr"
+CR=$(printf '\r')
+_cass() {   # $1 = id, $2 = grader, $3 = source, $4 = rc, $5 = output, $6 = want "<skip>|<why substring>|<np>"
+    NROWS=$((NROWS + 1))
+    _cg=$(sh -c '. "$1"; _co_tcyr_grade "$2" "$3" "$4"; printf "%s|%s|%s" "$_g_skip" "$_g_why" "$_g_np"' _ "$2" "$3" "$4" "$5" 2>&1) || _cg="GRADER-ERROR: $_cg"
+    _ws=${6%%|*}; _wr=${6#*|}; _ww=${_wr%%|*}; _wn=${_wr#*|}
+    _gs=${_cg%%|*}; _gr=${_cg#*|}; _gw=${_gr%%|*}; _gn=${_gr#*|}
+    if [ "$_gs" != "$_ws" ] || [ "$_gn" != "$_wn" ]; then bad "cass $1: got '$_cg', want '$6'"; return 0; fi
+    if [ -z "$_ww" ]; then [ -z "$_gw" ] || bad "cass $1: want no failure, got '$_gw'"
+    else case "$_gw" in *"$_ww"*) ;; *) bad "cass $1: want a failure naming '$_ww', got '$_gw'" ;; esac; fi
+}
+if [ -s "$D/cass_grade.sh" ]; then
+    _cass good       "$D/cass_grade.sh" "$D/c_summ.tcyr"  0 "x
+3 passed, 0 failed (3 total)" "0||3"
+    _cass crlf       "$D/cass_grade.sh" "$D/c_summ.tcyr"  0 "1 passed, 0 failed (1 total)$CR" "0||1"
+    _cass die_early  "$D/cass_grade.sh" "$D/c_summ.tcyr"  0 "  FAIL: dies early" "0|NO assert summary|"
+    _cass zero       "$D/cass_grade.sh" "$D/c_summ.tcyr"  0 "0 passed, 0 failed (0 total)" "0|reports 0 assertions|0"
+    _cass failed     "$D/cass_grade.sh" "$D/c_summ.tcyr"  0 "1 passed, 1 failed (2 total)" "0|reports 1 failed|1"
+    _cass skip_only  "$D/cass_grade.sh" "$D/c_summ.tcyr"  0 "  not run: no frob route$CR
+0 passed, 0 failed, 2 skipped (2 total)$CR" "1||0"
+    _cass skip_mixed "$D/cass_grade.sh" "$D/c_summ.tcyr"  0 "1 passed, 0 failed, 1 skipped (2 total)" "0||1"
+    _cass skip_fail  "$D/cass_grade.sh" "$D/c_summ.tcyr"  0 "0 passed, 1 failed, 1 skipped (2 total)" "0|reports 0 assertions|0"
+    _cass skip_rc1   "$D/cass_grade.sh" "$D/c_summ.tcyr"  1 "0 passed, 0 failed, 1 skipped (1 total)" "0||"
+    _cass optout     "$D/cass_grade.sh" "$D/c_plain.tcyr" 0 "" "0||"
+    # The mutant readers: a skip counted as a pass, and the K field ignored.
+    sed 's/then _g_skip=1; return 0; fi/then return 0; fi/' "$D/cass_grade.sh" > "$D/cass_mut_sp.sh"
+    grep -v '^ *_g_nk=\$(' "$D/cass_grade.sh" > "$D/cass_mut_ki.sh"
+    if cmp -s "$D/cass_mut_sp.sh" "$D/cass_grade.sh" || cmp -s "$D/cass_mut_ki.sh" "$D/cass_grade.sh"; then
+        bad "cass: a mutant reader edited nothing — the skip rows are not proven"
+    else
+        _cass mut_skip_as_pass "$D/cass_mut_sp.sh" "$D/c_summ.tcyr" 0 "0 passed, 0 failed, 2 skipped (2 total)" "0||0"
+        _cass mut_k_ignored    "$D/cass_mut_ki.sh" "$D/c_summ.tcyr" 0 "0 passed, 0 failed, 2 skipped (2 total)" "0|reports 0 assertions|0"
+    fi
+else
+    bad "cass: could not extract _co_tcyr_grade from scripts/cross-os-selfhost.sh"
+fi
+
 # Anti-vacuity: the floor is DERIVED from this file's own row calls.
-WANT=$(grep -cE '^_row [A-F] ' "$0")
+WANT=$(grep -cE '^_row [A-I] ' "$0")
 [ "$NROWS" -ge "$WANT" ] || bad "only $NROWS rows ran; this file spells $WANT"
 
 if [ "$NFAIL" -gt 0 ]; then
     echo "FAIL: crossos_runner_rejects_a_silent_binary: $NFAIL problem(s) over $NROWS rows"
     exit 1
 fi
-echo "PASS: the cross-OS runner fails a binary that exits 0 without running its assertions or with a failing summary ($NROWS rows)"
+echo "PASS: the cross-OS runner fails a binary that exits 0 without running its assertions or with a failing summary, and grades a skip-only one SKIP ($NROWS rows)"
 exit 0

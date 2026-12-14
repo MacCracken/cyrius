@@ -27,6 +27,24 @@
 # summary requirement deleted (the no-summary and 0-assertion returns) must score `die_early`
 # PASS — otherwise the row proves nothing.
 #
+# 6.7.21 — A SKIP IS A SKIP (lib/assert.cyr's assert_skip; the summary reads `N passed, M failed,
+# K skipped (T total)` when K > 0, N real passes only). The driver grades a clean exit whose last
+# summary reads `0 passed, 0 failed, K skipped` (K >= 1) SKIP by name: not a pass, not a failure,
+# and NOT a driver SKIP row (release-gate step 3 allows none) — a `host-skipped:` count. Every
+# file's real-assertion count goes out as `TCYR_REAL linux <relpath> <N>` for the release gate's
+# union (scripts/release-gate.sh --union-verdict). Rows:
+#   skip_only    every row an assert_skip, exit on the summary           -> SKIP (… 1 skipped)
+#   skip_mixed   one real row and one skip                               -> PASS
+#   skip_failed  a failing row and a skip                                -> FAIL (1 failed)
+#   skip_exit3   every row a skip, then exit 3                           -> FAIL (… exit 3)
+#   TCYR_REAL    one line per staged file, N = the real passes (skip_only 0, skip_mixed 1)
+#   green suite  good + skip_only + skip_mixed alone: `PASS: test suite (3 files)`, the
+#                driver's own tally `0 skipped`, and `host-skipped: 1`
+# MUTANT READERS (each run on every invocation, each must misgrade skip_only):
+#   skip-as-pass  the SKIP return made a pass (`return 0 - 6;` -> `return 0;`)  -> skip_only PASS
+#   K ignored     the `, K skipped` tail never read                            -> skip_only FAIL
+#                 (0 assertions) — the 6.7.20 reader's answer
+#
 # Exit 77 when it could not run (no compiler). CHANGELOG [6.6.11]
 set -u
 
@@ -74,6 +92,10 @@ printf 'include "lib/assert.cyr"\nvar r = assert_summary();\nsyscall(60, r);\n' 
 printf 'include "lib/assert.cyr"\nassert_eq(1, 1, "ok");\nvar r = assert_summary();\nsyscall(60, 3);\n' > "$Z/exit3.tcyr"
 printf 'var q = 0;\nsyscall(60, q);\n' > "$Z/optout.tcyr"
 printf 'include "lib/assert.cyr"\nassert_eq(1, 1, "ok");\nvar r1 = assert_summary();\nassert_eq(1, 2, "after the first summary");\nvar r2 = assert_summary();\nsyscall(60, 0);\n' > "$Z/late.tcyr"
+printf 'include "lib/assert.cyr"\nassert_skip("this host has no frob route: the frob row");\nvar r = assert_summary();\nsyscall(60, r);\n' > "$Z/skip_only.tcyr"
+printf 'include "lib/assert.cyr"\nassert_eq(2 + 2, 4, "real");\nassert_skip("this host has no frob route: the frob row");\nvar r = assert_summary();\nsyscall(60, r);\n' > "$Z/skip_mixed.tcyr"
+printf 'include "lib/assert.cyr"\nassert_eq(2 + 2, 5, "wrong");\nassert_skip("this host has no frob route: the frob row");\nvar r = assert_summary();\nsyscall(60, 0);\n' > "$Z/skip_failed.tcyr"
+printf 'include "lib/assert.cyr"\nassert_skip("this host has no frob route: the frob row");\nvar r = assert_summary();\nsyscall(60, 3);\n' > "$Z/skip_exit3.tcyr"
 NROWS=$(ls "$Z" | grep -c '\.tcyr$' || true)
 # The floor is 1 so the suite's own floor check is not what this gate reads.
 echo 1 > "$R/tests/tcyr/CORPUS_FLOOR"
@@ -92,8 +114,29 @@ check "zero        fails on 0 assertions"        "yes"  "$(row zero | grep -q '^
 check "exit3       fails on the exit code"       "yes"  "$(row exit3 | grep -q '^FAIL (the summary is clean but the process exited nonzero.*exit 3)$' && echo yes || echo no)"
 check "optout      passes on exit 0 alone"       "PASS" "$(row optout)"
 check "late        the LAST summary decides"     "FAIL (1 failed)" "$(row late)"
+check "skip_only   is a SKIP, by name"           "SKIP (no real assertion on this host: every row is an assert_skip; 1 skipped)" "$(row skip_only)"
+check "skip_mixed  one real row passes"          "PASS" "$(row skip_mixed)"
+check "skip_failed fails on its failed count"    "FAIL (1 failed)" "$(row skip_failed)"
+check "skip_exit3  fails on the exit code"       "yes"  "$(row skip_exit3 | grep -q '^FAIL (the summary is clean but the process exited nonzero.*exit 3)$' && echo yes || echo no)"
 check "every staged row was read"                "$NROWS" "$(grep -cE '^  zz/' "$T/out.txt")"
 check "the suite row is RED"                     "yes"  "$(grep -q "^  FAIL: test suite ($NROWS files)$" "$T/out.txt" && echo yes || echo no)"
+check "one TCYR_REAL line per staged file"       "$NROWS" "$(grep -cE '^TCYR_REAL linux zz/[a-z_0-9]+\.tcyr [0-9]+$' "$T/out.txt")"
+check "TCYR_REAL: good 1, skip_only 0, skip_mixed 1, die_early 0" "1 0 1 0" \
+    "$(for f in good skip_only skip_mixed die_early; do grep -E "^TCYR_REAL linux zz/$f\.tcyr " "$T/out.txt" | awk '{printf "%s ", $4}'; done | sed 's/ $//')"
+
+# A suite whose only non-pass is a SKIP is GREEN, and the skip is not a driver SKIP row.
+R2="$T/root2"
+mkdir -p "$R2/build" "$R2/tests/tcyr/zz"
+ln -s "$CC" "$R2/build/cycc"
+ln -s "$ROOT/lib" "$R2/lib"
+cp "$Z/good.tcyr" "$Z/skip_only.tcyr" "$Z/skip_mixed.tcyr" "$R2/tests/tcyr/zz/"
+echo 1 > "$R2/tests/tcyr/CORPUS_FLOOR"
+( cd "$R2" && CYRIUS_CHECK_TIMEOUT=60 timeout 300 "$T/drv" tcyr ) > "$T/g.raw" 2>&1 || true
+strip_ansi < "$T/g.raw" > "$T/g.txt"
+check "green suite: PASS: test suite (3 files)"  "yes" "$(grep -q '^  PASS: test suite (3 files)$' "$T/g.txt" && echo yes || echo no)"
+check "green suite: the driver tally reads 0 skipped (a host skip is not a check SKIP)" "yes" \
+    "$(grep -qE '^1 passed, 0 failed, 0 skipped \(1 total\)$' "$T/g.txt" && echo yes || echo no)"
+check "green suite: host-skipped: 1, named"      "yes" "$(grep -q '^  host-skipped: 1 \.tcyr with no real assertion on this host' "$T/g.txt" && echo yes || echo no)"
 
 echo "mutation: the summary requirement deleted"
 if [ "$MUT_OK" = yes ]; then
@@ -105,9 +148,33 @@ else
     check "the mutant could be built (the deleted line is still in selfhost.cyr)" "yes" "no"
 fi
 
+# The two mutant readers (6.7.21): each built from a copy of selfhost.cyr, each must misgrade
+# skip_only — so the skip_only row above is what tells a SKIP-aware reader from either.
+_mut_reader() {   # $1 = id, $2 = the awk program that edits selfhost.cyr
+    mkdir -p "$T/m$1"
+    cp -R "$ROOT/programs" "$T/m$1/programs"
+    ln -s "$ROOT/lib" "$T/m$1/lib"
+    awk "$2" "$ROOT/programs/checks/selfhost.cyr" > "$T/m$1/programs/checks/selfhost.cyr"
+    if cmp -s "$T/m$1/programs/checks/selfhost.cyr" "$ROOT/programs/checks/selfhost.cyr"; then
+        echo "no-edit"; return 0
+    fi
+    _build_drv "$T/m$1" "$T/drv_m$1" || { echo "no-build"; return 0; }
+    # Captured to a file with its status dropped: the staged suite is RED by design, and under
+    # `bash -eo pipefail` the driver's exit 1 would fail a pipeline (the 6.7.18 note above).
+    ( cd "$R" && CYRIUS_CHECK_TIMEOUT=60 timeout 300 "$T/drv_m$1" tcyr ) > "$T/m$1.raw" 2>&1 || true
+    strip_ansi < "$T/m$1.raw" > "$T/m$1.txt"
+    grep -E '^  zz/skip_only ' "$T/m$1.txt" | sed -E 's/^  zz\/[a-z_0-9]+ +//' || true
+}
+echo "mutant readers: a skip counted as a pass, the K tail ignored"
+check "skip-as-pass: the mutant scores skip_only PASS" "PASS" \
+    "$(_mut_reader sp '/return 0 - 6;/ { sub(/return 0 - 6;/, "return 0;") } { print }')"
+_KI=$(_mut_reader ki '/store64\(out \+ 16, _tcyr_skip_tail/ { next } { print }')
+check "K ignored: the mutant scores skip_only FAIL (0 assertions)" "yes" \
+    "$(case "$_KI" in 'FAIL (the assert summary reports 0 assertions'*) echo yes ;; *) echo "no: $_KI" ;; esac)"
+
 if [ "$fails" -gt 0 ]; then
     echo "FAIL: $NAME: $fails problem(s)"
     exit 1
 fi
-echo "PASS: $NAME ($NROWS rows; a missing, empty or failing summary, or a nonzero exit, is a failure; mutant proven)"
+echo "PASS: $NAME ($NROWS rows; a missing, empty or failing summary, or a nonzero exit, is a failure; a skip-only summary is a SKIP; three mutants proven)"
 exit 0

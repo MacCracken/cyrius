@@ -1872,6 +1872,13 @@ _chk_gate "$ROOT/tests/gates/toolchain/funcgate_refuses_live_home.sh"
 # empty since 6.7.16, so the release gate passes no SKIP at all.
 _chk_gate "$ROOT/tests/gates/toolchain/release_gate_check_verdict.sh"
 
+# 6.7.21 — release-gate.sh step 4's UNION, driven with fixtures through `release-gate.sh
+# --union-verdict` (and one row through the real check driver and cross-OS runner): every .tcyr
+# that calls assert_summary( needs a real assertion (N >= 1 in its legs' `TCYR_REAL <leg> <file>
+# <N>` lines) on at least one of linux, ecb, ach, cass and pi — a file whose every row is an
+# assert_skip on every leg asserted nothing anywhere, and each leg alone grades it SKIP.
+_chk_gate "$ROOT/tests/gates/toolchain/release_gate_union_verdict.sh"
+
 # 6.6.20 — every cross-OS leg (release-gate step 4: ecb, ach, cass, pi) runs the same three cx
 # checks: the guest-I/O fixture (42), the thread fixture (255) and the native cycc_cx round
 # trip. The ach leg ran the thread fixture only. Static: it reads cross-os-selfhost.sh.

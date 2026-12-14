@@ -11,6 +11,11 @@
 # (`1 passed, 1 failed`, exit 0) and a test that asserted nothing (`0 passed, 0 failed`) all
 # scored PASS on `cyrius test`, `cyrius tests` and bare `cyrius test`. The requirement comes from
 # the source text, so a .tcyr without assert_summary( is graded on its exit code.
+# 6.7.21: a last summary reading `0 passed, 0 failed, K skipped` (every row an assert_skip, K >= 1)
+# is a SKIP — named, counted apart, never a PASS and never a failure; N counts real passes only.
+
+# 6.7.21: the files graded SKIP (no real assertion on this host) — never in _pass, never in _fail.
+var _test_skip = 0;
 
 # Parse decimal digits at buf[p..n) into *valp; returns the first non-digit offset.
 fn _test_num_at(buf, n, p, valp): i64 {
@@ -25,8 +30,21 @@ fn _test_num_at(buf, n, p, valp): i64 {
     return p;
 }
 
-# The LAST line of buf[0, n) that starts with `N passed, M failed`: N at out+0, M at out+8,
-# answers 1; 0 when there is none.
+# K of a `, K skipped` tail at buf[q, n) — what follows a summary's `M failed` (6.7.21's
+# assert_skip); 0 when the line has none.
+fn _test_skip_tail(buf, n, q): i64 {
+    var nk[8];
+    store64(&nk, 0);
+    if (q + 2 <= n && memeq(buf + q, ", ", 2) == 1) {
+        var r = _test_num_at(buf, n, q + 2, &nk);
+        if (r > q + 2 && r + 8 <= n && memeq(buf + r, " skipped", 8) == 1) { return load64(&nk); }
+    }
+    return 0;
+}
+
+# The LAST line of buf[0, n) that starts with `N passed, M failed`: N at out+0, M at out+8, K of
+# its `, K skipped` tail at out+16 (0 without one; CHANGELOG [6.7.21]); answers 1, or 0 when there
+# is none.
 fn _test_last_summary(buf, n, out): i64 {
     var found = 0;
     var np[8];
@@ -39,6 +57,7 @@ fn _test_last_summary(buf, n, out): i64 {
             if (q > p + 9 && q + 7 <= n && memeq(buf + q, " failed", 7) == 1) {
                 store64(out, load64(&np));
                 store64(out + 8, load64(&nf));
+                store64(out + 16, _test_skip_tail(buf, n, q + 7));
                 found = 1;
             }
         }
@@ -64,14 +83,19 @@ fn _test_src_has(path, needle): i64 {
 
 # The verdict of a test that EXITED 0, from its captured stdout: 0 = pass, M > 0 = the summary
 # reports failures, -3 = no summary although the source calls assert_summary(, -4 = a summary
-# of 0 assertions.
+# of 0 assertions, -6 = SKIP: the summary reads `0 passed, 0 failed, K skipped` — no real
+# assertion ran on this host, every row was an assert_skip. A SKIP is neither a pass nor a
+# failure: it is named, counted apart, and the release gate's union requires a real assertion
+# on some host (6.7.21; scripts/release-gate.sh --union-verdict).
 fn _test_grade(source, buf, n): i64 {
-    var sm[16];
+    var sm[24];
     store64(&sm, 0);
     store64(&sm + 8, 0);
+    store64(&sm + 16, 0);
     var have = 0;
     if (buf != 0) { have = _test_last_summary(buf, n, &sm); }
     if (have == 1 && load64(&sm + 8) > 0) { return load64(&sm + 8); }
+    if (have == 1 && load64(&sm) == 0 && load64(&sm + 16) > 0) { return 0 - 6; }
     if (_test_src_has(source, "assert_summary(") == 1) {
         if (have == 0) { return 0 - 3; }
         if (load64(&sm) < 1) { return 0 - 4; }
@@ -82,6 +106,7 @@ fn _test_grade(source, buf, n): i64 {
 fn _test_grade_why(gv): i64 {
     if (gv == 0 - 3) { return "no assert summary on stdout: the test stopped before assert_summary() or ran nothing"; }
     if (gv == 0 - 4) { return "the assert summary reports 0 assertions"; }
+    if (gv == 0 - 6) { return "no real assertion on this host"; }
     return "the assert summary reports failures";
 }
 
@@ -267,6 +292,17 @@ fn cmd_test(source): i64 {
     if (exit_code == 0) {
         if (gv == 0) {
             _pass = _pass + 1;
+            return 0;
+        }
+        # 6.7.21: every row an assert_skip — SKIP by name, never a pass; counted apart (not a
+        # failure: the file has no row this host can run). CHANGELOG [6.7.21]
+        if (gv == 0 - 6) {
+            _ew("  SKIP: ");
+            sys_write(STDERR_FD, source, strlen(source));
+            _ew(" (");
+            _ew(_test_grade_why(gv));
+            _ew(")\n");
+            _test_skip = _test_skip + 1;
             return 0;
         }
         _ew("  FAIL: ");
@@ -482,7 +518,7 @@ fn _test_path(p): i64 {
 
 # A directory's suite: `cyrius test <dir>` and `cyrius audit`'s sweep.
 fn cmd_tests(dir): i64 {
-    _pass = 0; _fail = 0; _tests_found = 0;
+    _pass = 0; _fail = 0; _test_skip = 0; _tests_found = 0;
     if (is_dir(str_from(dir)) == 0) {
         _ew("cyrius test: not a directory: ");
         sys_write(STDERR_FD, dir, strlen(dir));
@@ -506,7 +542,9 @@ fn cmd_tests(dir): i64 {
 # test failed. v6.6.5 — a dry run has no verdict to report; printing "0 passed, 0 failed" would be
 # a result for work that was never done. (6.6.10: an unlistable directory is still a failure —
 # the dry run could not say what it would have run.) Bare `cyrius test`, `cyrius test a b` and
-# `cyrius test <dir>` all end with it (6.7.20: they carried three copies).
+# `cyrius test <dir>` all end with it (6.7.20: they carried three copies). 6.7.21: the files graded
+# SKIP are a line of their own after it, only when there are any — the `P passed, F failed` line
+# stays byte-identical for its `$`-anchored readers (ci.yml's floor reader). CHANGELOG [6.7.21]
 fn _tests_verdict(): i64 {
     if (_dry_run == 0) {
         _ow("\n");
@@ -514,6 +552,10 @@ fn _tests_verdict(): i64 {
         _ow(" passed, ");
         fmt_int(_fail);
         println(" failed");
+        if (_test_skip > 0) {
+            fmt_int(_test_skip);
+            println(" skipped: no real assertion on this host (each is named above as SKIP)");
+        }
     }
     if (_fail > 0) { return 1; }
     return 0;

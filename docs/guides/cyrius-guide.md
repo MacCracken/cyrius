@@ -6546,6 +6546,19 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > output — `print` / `println` ignore a failed write — exited 0 and was graded on what was left.
 > A run whose output could not be captured, held or echoed whole (a write to the runner's stdout
 > that fails, say) FAILS, by name: `FAIL: t.tcyr (its output could not be echoed whole: …)`.
+>
+> ⭐ **A row that cannot run on this host is `assert_skip("why")`, and a skip is a SKIP** (6.7.21).
+> It prints `  not run: why` (6.7.16's "not run" rows, now counted) and is tallied apart: the summary
+> reads `N passed, M failed, K skipped (T total)` when K > 0 — N counts REAL passes only — and is
+> byte-for-byte the old `N passed, M failed (T total)` when K = 0. A test whose summary reads
+> `0 passed, 0 failed, K skipped` (every row a skip) and exits 0 is graded **SKIP** by every `.tcyr`
+> reader — `cyrius test` prints `  SKIP: t.tcyr (no real assertion on this host)`, exits 0 for it and
+> counts it apart (a suite ends `P passed, F failed` and then `K skipped: …`), never as a pass and
+> never as a failure; one real row beside the skips is a pass. A file that skips on EVERY host
+> asserted nothing anywhere: the release gate's union (`scripts/release-gate.sh --union-verdict`)
+> needs a real assertion for each `.tcyr` on at least one of x86_64 Linux, both Macs, Windows and
+> aarch64 Linux. Never write `assert_eq(1, 1, "not on this platform")` — that reads as one real
+> pass on a host that ran nothing; write `assert_skip("not on this platform: …")`.
 
 **The argument rule (v6.6.5), for every verb.** Flags may appear in any position
 (`cyrius lint f.cyr --strict` == `cyrius lint --strict f.cyr`); a `-`-prefixed token the verb

@@ -431,7 +431,8 @@ Test assertions. Includes: alloc, string, fmt, vec, syscalls.
 | `assert_eq` | `assert_eq(a, b, name)` | Pass if a == b (shows got/expected) |
 | `assert_neq` | `assert_neq(a, b, name)` | Pass if a != b |
 | `assert_gt` | `assert_gt(a, b, name)` | Pass if a > b |
-| `assert_summary` | `assert_summary() → fails` | Print results, return fail count |
+| `assert_skip` | `assert_skip(why)` | A row that cannot run on this host: prints `  not run: why`, tallied as skipped, never passed (6.7.21) |
+| `assert_summary` | `assert_summary() → fails` | Print `N passed, M failed (T total)` — `N passed, M failed, K skipped (T total)` when K > 0, N real passes only — and return the fail count. A file whose every row is a skip is graded SKIP by every `.tcyr` reader, never PASS |
 
 ### callback.cyr
 

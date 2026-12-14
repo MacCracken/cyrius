@@ -340,6 +340,8 @@ fn _cli_help_extra(verb): i64 {
         println("  assert_summary( is graded on its exit code alone: the runner cannot see a program's");
         println("  own summary line. Its stdout is captured and echoed; a run whose output could not");
         println("  be captured or echoed whole fails, by name.");
+        println("  A summary reading `0 passed, 0 failed, K skipped` (every row an assert_skip: no");
+        println("  real assertion on this host) is a SKIP, named and counted apart: not a pass, not a failure.");
         println("  Exit status: non-zero on any failing test, any compile failure, or no tests found.");
         println("  --bounds    compile each test in the bounds-checked mode (CYRIUS_BOUNDS=1; [build] bounds).");
     }
