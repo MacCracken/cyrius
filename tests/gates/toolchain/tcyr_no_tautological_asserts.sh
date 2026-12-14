@@ -18,18 +18,33 @@
 # the code under test does:
 #   assert(C, ..)    C is the literal 1 (`1`, `true`, `0x1`, ...; assert passes only on C == 1) or `!`
 #                    of a zero literal; or a literal compared with the SAME literal by ==, <= or >=
-#                    (`1 == 1`, `0x10 == 0x10`, `'a' >= 'a'`); or an || with such an arm, or an &&
-#                    whose every arm is such. Outer parentheses do not hide it.
+#                    (`1 == 1`, `0x10 == 0x10`, `'a' >= 'a'`); or two literals of ONE spelling class
+#                    by !=, <, >, <= or >= where the relation holds (`0 < 1`, `1 != 0`, `2 > 1`,
+#                    `'b' > 'a'`, `-1 < 0`, `true != false`, `2.5 > 2.25`; 6.7.21's review); or an
+#                    || with such an arm, or an && whose every arm is such. Outer parentheses do
+#                    not hide it.
 #   assert_eq / assert_gte / assert_lte / assert_streq (A, B, ..)  A and B are the same call-free
 #                    operand (`1, 1`, `0, 0`, `v, v`, `v + 1, v + 1`; assert_streq's `"a", "a"` too).
+#   assert_neq / assert_gt / assert_lt / assert_gte / assert_lte (A, B, ..)  A and B are literals of
+#                    one spelling class and the fn's relation holds (`assert_neq(0, 1, ..)`,
+#                    `assert_gt(2, 1, ..)`, `assert_lt(0, 1, ..)`).
 #   assert_nonnull(P, ..)  P is a non-zero literal or a string literal.
-# NOT refused, each for its reason: a comparison of two DIFFERENT spellings (`assert_eq(0x10, 16,
-# ..)`, `assert_eq(1 + 1, 2, ..)` test the lexer and the folder); a self-comparison in assert()
+# The spelling classes are dec, hex (0x), oct (0o), float, char ('a' and the lexer's seven escapes)
+# and bool, a unary minus allowed on the numeric ones. Their values are taken exactly (digit strings,
+# not awk numbers), and as cycc takes them: an inline relation compares two floats as f64 (-0.0 ==
+# 0.0), assert_gt and the other fns as the i64 bit pattern (-0.0 the least, `assert_gt(-2.0, -1.0,
+# ..)` holds). Not valued, so never refused: an integer at or past 2^63 (its sign is the 64-bit wrap
+# — a bit-pattern test) and a float past 15 significant digits (two such can round to one value).
+# NOT refused, each for its reason: a comparison of two spelling classes (`assert_eq(0x10, 16, ..)`,
+# `assert(0x20 > 15, ..)`, `assert('a' > 96, ..)`), an equality of two spellings of one class
+# (`assert(1_000 == 1000, ..)`, `assert_eq(0xff, 0xFF, ..)`) and a folded expression
+# (`assert_eq(1 + 1, 2, ..)`) test the lexer and the folder; a self-comparison in assert()
 # of a non-literal (`assert(f == f, ..)` is the f64 NaN check); two separate string literals by
 # pointer (`assert("a" == "a", ..)`, `assert_eq("a", "a", ..)` test interning); two calls
 # (`assert_eq(f(), f(), ..)` may differ); a verdict fixed at FAIL (`assert(0, "unreachable")`,
-# `assert(2, ..)`, `assert_neq(1, 1, ..)`) — it fails closed; `#assert 1 == 1, ..` (a compile-time
-# directive); `if (1 == 1)` / `while (1 == 1)` (code under test); comments and string contents.
+# `assert(2, ..)`, `assert_neq(1, 1, ..)`, `assert(1 < 0, ..)`) — it fails closed; `#assert 1 == 1,
+# ..` (a compile-time directive); `if (1 == 1)` / `while (1 == 1)` (code under test); comments and
+# string contents.
 # Every `#ifdef` arm is read: a placeholder in another platform's arm is still one.
 # The scan covers tests/tcyr/**/*.tcyr (at least CORPUS_FLOOR files) and every other cyrius source
 # under tests/ (outside tests/gates/), fuzz/, benches/ and programs/ that calls an assertion — the
@@ -57,6 +72,9 @@
 # crossos/process_smoke.tcyr:41); the tree before test-suite pass A2 (2812c2dc8) -> RED on axis 1
 # alone, 75 sites: the triage's 72 in 49 .tcyr exactly (`assert_eq(1, 1,` 57, `assert(1,` 8,
 # `assert(1 == 1,` 7), the two self-comparisons, and the init template's `assert(1, "true is true")`.
+# The 6.7.21 review met the class's literal-relation half accepted (`assert(0 < 1, ..)`,
+# `assert_neq(0, 1, ..)`, `assert_gt(2, 1, ..)`, ...: PASS at ceiling 0); the relation rules
+# (TAUT-REL, ORD-PAIR, the LIT-* valuing) refuse it — the live corpus held none, so the ceiling holds.
 #
 # Exit 77 when it could not run (no compiler, for axis 5). CHANGELOG [6.7.21]
 set -u
@@ -90,6 +108,12 @@ BEGIN {
     na = split("assert regalloc deprecated must_use pure io alloc naked inline pe_import define", al, " ")
     for (k = 1; k <= na; k++) ATTR[al[k]] = 1
     SEP = "\034"
+    # the relation each ordered fn asserts (lib/assert.cyr: assert_gt(a, b) is assert(a > b, ..))
+    ORDOP["assert_neq"] = "!="; ORDOP["assert_gt"] = ">"; ORDOP["assert_lt"] = "<"
+    ORDOP["assert_gte"] = ">="; ORDOP["assert_lte"] = "<="
+    # a char literal's value: the byte (printable ASCII) or src/frontend/lex/lex.cyr's seven escapes
+    for (k = 32; k < 127; k++) ORD[sprintf("%c", k)] = k ""
+    ESC["n"] = "10"; ESC["r"] = "13"; ESC["t"] = "9"; ESC["0"] = "0"; ESC["\\"] = "92"; ESC["'"] = "39"; ESC["\""] = "34"
 }
 FNR == 1 { if (NR > 1) flush(); f = FILENAME; nt = 0; instr = 0; nopen = 0 }
 $0 ~ OPENRE { nopen++ }
@@ -161,6 +185,83 @@ function callfree(a,   n, p, k) {
     for (k = 1; k <= n; k++) if (p[k] == "(") return 0   # SELF-CALLFREE
     return 1
 }
+# Digits without separators or leading zeros, lower case: two magnitudes of one radix compare as
+# strings (cmpmag). A float's is INT "." FRAC, FRAC without trailing zeros; FSIG its significant digits.
+function mag(t) { gsub(/_/, "", t); t = tolower(t); sub(/^0+/, "", t); return (t == "" ? "0" : t) }
+function fmag(a,   ip, fp, s) {
+    ip = mag(substr(a, 1, index(a, ".") - 1)); fp = substr(a, index(a, ".") + 1)
+    gsub(/_/, "", fp); sub(/0+$/, "", fp)
+    s = fp; sub(/^0+/, "", s)
+    FSIG = (ip == "0" ? length(s) : length(ip) + length(fp))
+    return ip "." fp
+}
+function cmpmag(x, y) {
+    if (length(x) != length(y)) return (length(x) < length(y) ? -1 : 1)
+    if (("x" x) == ("x" y)) return 0
+    return (("x" x) < ("x" y) ? -1 : 1)
+}
+function cmpfloat(x, y,   c, fx, fy) {
+    c = cmpmag(substr(x, 1, index(x, ".") - 1), substr(y, 1, index(y, ".") - 1))
+    if (c != 0) return c
+    fx = "x" substr(x, index(x, ".") + 1); fy = "x" substr(y, index(y, ".") + 1)
+    if (fx == fy) return 0
+    return (fx < fy ? -1 : 1)
+}
+# 1 when operand a is a literal the relation rules value exactly, leaving LV_CLS (its spelling class:
+# dec, hex, oct, float, char, bool), LV_NEG (a unary minus) and LV_MAG. Not valued (0): anything but
+# one literal; an integer at or past 2^63 (its sign comes from the 64-bit wrap: a bit-pattern test);
+# a float past 15 significant digits (two such can round to one binary64 value); a minus on a char
+# or bool. Each class line is tagged for its mutant.
+function litval(a) {
+    LV_NEG = 0; LV_CLS = ""; LV_TOP = ""; FSIG = 0
+    if (substr(a, 1, 2) == "-" SEP) { LV_NEG = 1; a = substr(a, 3) }   # LIT-NEG
+    if (index(a, SEP)) return 0
+    if (a == "true" || a == "false") { LV_CLS = "bool"; LV_MAG = (a == "true" ? "1" : "0") }   # LIT-BOOL
+    if (a ~ /^'.'$/ && (substr(a, 2, 1) in ORD)) { LV_CLS = "char"; LV_MAG = ORD[substr(a, 2, 1)] }   # LIT-CHAR
+    if (a ~ /^'\\.'$/ && (substr(a, 3, 1) in ESC)) { LV_CLS = "char"; LV_MAG = ESC[substr(a, 3, 1)] }   # LIT-ESC
+    if (a ~ /^0x[0-9a-fA-F_]+$/) { LV_CLS = "hex"; LV_MAG = mag(substr(a, 3)); LV_TOP = "8000000000000000" }   # LIT-HEX
+    if (a ~ /^0o[0-7_]+$/) { LV_CLS = "oct"; LV_MAG = mag(substr(a, 3)); LV_TOP = "1000000000000000000000" }   # LIT-OCT
+    if (a ~ /^[0-9][0-9_]*$/) { LV_CLS = "dec"; LV_MAG = mag(a); LV_TOP = "9223372036854775808" }   # LIT-DEC
+    if (a ~ /^[0-9][0-9_]*\.[0-9][0-9_]*$/) { LV_CLS = "float"; LV_MAG = fmag(a) }   # LIT-FLOAT
+    if (LV_CLS == "") return 0
+    if (LV_NEG && (LV_CLS == "bool" || LV_CLS == "char")) return 0
+    if (LV_TOP != "" && cmpmag(LV_MAG, LV_TOP) >= 0) return 0   # LIT-WRAP
+    if (LV_CLS == "float" && FSIG > 15) return 0   # LIT-DIGITS
+    return 1
+}
+# -1, 0 or 1: the order of two valued literals of class cls. bits = 1 orders a float by its IEEE bit
+# pattern as an i64 — what assert_gt and the other fns compare (i64 parameters): the sign bit first,
+# -0.0 the least, then the magnitude, also below zero; bits = 0 by value — an inline `<`, which cycc
+# compiles as an f64 compare (-0.0 == 0.0). Integers, chars and bools are values either way.
+function litcmp(cls, na, ma, nb, mb, bits,   c) {
+    c = (cls == "float" ? cmpfloat(ma, mb) : cmpmag(ma, mb))
+    if (bits && cls == "float") return (na != nb ? (na ? -1 : 1) : c)   # LIT-BITS
+    if ((ma == "0" || ma == "0.") && (mb == "0" || mb == "0.")) return 0   # LIT-ZERO
+    if (na != nb) return (na ? -1 : 1)
+    return (na ? -c : c)
+}
+function holds(op, k) {
+    if (op == "==") return (k == 0)
+    if (op == "!=") return (k != 0)
+    if (op == "<") return (k < 0)
+    if (op == ">") return (k > 0)
+    if (op == "<=") return (k <= 0)
+    return (k >= 0)
+}
+# Why `a op b` passes whatever the code does ("" when it does not): two valued literals of ONE
+# spelling class whose relation holds. Two classes (`0x20 > 15`) and an equality of two spellings
+# (`1_000 == 1000`: TAUT-SELF and SELF-PAIR refuse the same spelling) test the lexer.
+function litrel(op, a, b, bits,   ca, na, ma, cb, nb, mb) {
+    if (!litval(a)) return ""
+    ca = LV_CLS; na = LV_NEG; ma = LV_MAG
+    if (!litval(b)) return ""
+    cb = LV_CLS; nb = LV_NEG; mb = LV_MAG
+    if (ca != cb) return ""   # REL-SAME-CLASS
+    if (op == "==") return ""   # REL-EQ-SPELLING
+    if (!holds(op, litcmp(ca, na, ma, nb, mb, bits))) return ""
+    return "two " ca " literals, " show(a) " " op " " show(b) " always holds"
+}
+
 # The parts of a between its depth-0 `op`s, into parts[]; returns how many.
 function splitop(a, op, parts,   n, p, k, d, m) {
     n = split(a, p, SEP); d = 0; m = 1; parts[1] = ""
@@ -197,9 +298,15 @@ function taut(c,   parts, m, k, ops, o, lr, w) {
             return "compares the literal " show(lr[1]) " with itself"   # TAUT-SELF
         }
     }
+    split("== != < > <= >=", ops, " ")
+    for (o = 1; o <= 6; o++) {
+        if (splitop(c, ops[o], lr) != 2) continue
+        w = litrel(ops[o], strip(lr[1]), strip(lr[2]), 0)
+        if (w != "") return w   # TAUT-REL
+    }
     return ""
 }
-function judge(name, na, arg,   a, b) {
+function judge(name, na, arg,   a, b, w) {
     if (na < 2) return ""
     if (name == "assert") return taut(arg[1])
     if (name == "assert_nonnull") {
@@ -208,6 +315,10 @@ function judge(name, na, arg,   a, b) {
         return ""
     }
     if (na < 3) return ""
+    if (name in ORDOP) {
+        w = litrel(ORDOP[name], strip(arg[1]), strip(arg[2]), 1)
+        if (w != "") return w   # ORD-PAIR
+    }
     if (name == "assert_eq" || name == "assert_gte" || name == "assert_lte" || name == "assert_streq") {
         a = strip(arg[1]); b = strip(arg[2])
         if (a != b || !callfree(a)) return ""
@@ -352,6 +463,28 @@ ok_row();'
 fx b_platform_arm 3 '#ifndef CYRIUS_TARGET_NONE
 assert_eq(1, 1, "not on this platform");
 #endif'
+# two literals of one spelling class by a relation that holds (the 6.7.21 review's six spellings
+# first), and each class, sign and float order the values are taken in
+fx b_rel_lt 2 'assert(0 < 1, "x");'
+fx b_rel_ne 2 'assert(1 != 0, "x");'
+fx b_rel_gt 2 'assert(2 > 1, "x");'
+fx b_neq_lit 2 'assert_neq(0, 1, "x");'
+fx b_gt_lit 2 'assert_gt(2, 1, "x");'
+fx b_lt_lit 2 'assert_lt(0, 1, "x");'
+fx b_gte_lit 2 'assert_gte(3, 2, "x");'
+fx b_rel_paren 2 'assert((0) < (1), "x");'
+fx b_rel_in_or 3 'var v = 2;
+assert(v == 3 || 0 < 1, "x");'
+fx b_rel_hex 2 'assert(0x20 >= 0x1F, "x");'
+fx b_lte_oct 2 'assert_lte(0o7, 0o10, "x");'
+fx b_rel_char 2 "assert('b' > 'a', \"x\");"
+fx b_rel_char_esc 2 "assert('\\n' < 'a', \"x\");"
+fx b_rel_bool 2 'assert(true != false, "x");'
+fx b_rel_neg 2 'assert(-1 < 0, "x");'
+fx b_lt_neg 2 'assert_lt(-2, -1, "x");'
+fx b_rel_float 2 'assert(2.5 > 2.25, "x");'
+fx b_gt_float_bits 2 'assert_gt(-2.0, -1.0, "x");'
+fx b_neq_negzero_float 2 'assert_neq(-0.0, 0.0, "x");'
 # Accepted, fixed at FAIL (axis 5 compiles each: `0 passed, 1 failed`).
 fx g_zero 0 'assert(0, "unreachable");'
 fx g_two 0 'assert(2, "x");'
@@ -361,6 +494,12 @@ assert_gt(v, v, "x");'
 fx g_ne_self 0 'assert(1 != 1, "x");'
 fx g_eq_01 0 'assert_eq(0, 1, "x");'
 fx g_nonnull_zero 0 'assert_nonnull(0, "x");'
+fx g_rel_fail 0 'assert(1 < 0, "x");'
+fx g_float_value_fail 0 'assert(-1.0 < -2.0, "x");'
+fx g_float_bits_fail 0 'assert_gt(-1.0, -2.0, "x");'
+fx g_negzero_fail 0 'assert(-0 != 0, "x");'
+fx g_big_fail 0 'assert(0xFFFFFFFFFFFFFFFF > 0x1, "x");'
+fx g_float_round_fail 0 'assert(0.1000000000000000001 > 0.1, "x");'
 # Accepted, real checks (scanned only).
 fx g_directive 0 '#assert 1 == 1, "x";
 assert_eq(sizeof(i64), 8, "x");'
@@ -379,8 +518,12 @@ fx g_multiline_string 0 'var s = "x
 assert_eq(load8(s), 120, "x");'
 fx g_lexer 0 'assert_eq(0x10, 16, "x");
 assert_eq(0o17, 15, "x");
-assert_eq(1 + 1, 2, "x");
-assert(2 > 1, "x");'
+assert_eq(1 + 1, 2, "x");'
+fx g_cross_class 0 "assert(0x20 > 15, \"x\");
+assert_gt(0x20, 15, \"x\");
+assert('a' > 96, \"x\");"
+fx g_spelling 0 'assert(1_000 == 1000, "x");
+assert_eq(0xff, 0xFF, "x");'
 fx g_interning 0 'assert("a" == "a", "x");
 assert_eq("a", "a", "x");'
 fx g_nan 0 'var f: f64 = 1.0;
@@ -438,7 +581,7 @@ fi
 echo "axis 5: the live compiler — refused shapes pass, accepted fixed shapes fail"
 N5=0
 while read -r _n _l; do
-    case "$_n" in b_*) _want="1 passed, 0 failed (1 total)" ;; g_zero|g_two|g_*_self|g_eq_01|g_nonnull_zero) _want="0 passed, 1 failed (1 total)" ;; *) continue ;; esac
+    case "$_n" in b_*) _want="1 passed, 0 failed (1 total)" ;; g_zero|g_two|g_*_self|g_eq_01|g_nonnull_zero|g_*_fail) _want="0 passed, 1 failed (1 total)" ;; *) continue ;; esac
     _rc=0
     ( cd "$ROOT" && "$CC" < "$F/$_n.tcyr" > "$D/$_n.bin" 2> "$D/$_n.cerr" ) || _rc=$?
     if [ "$_rc" != 0 ] || [ ! -s "$D/$_n.bin" ]; then
@@ -479,6 +622,22 @@ mut 'LEX-STRING|LEX-STRING-OPEN' g_string refused
 mut LEX-CHAR b_after_char accepted
 mut LEX-ATTR b_define accepted
 mut LEX-MULTILINE g_multiline_string refused
+mut TAUT-REL b_rel_lt accepted
+mut ORD-PAIR b_gt_lit accepted
+mut REL-SAME-CLASS g_cross_class refused
+mut REL-EQ-SPELLING g_spelling refused
+mut LIT-NEG b_rel_neg accepted
+mut LIT-BOOL b_rel_bool accepted
+mut LIT-CHAR b_rel_char accepted
+mut LIT-ESC b_rel_char_esc accepted
+mut LIT-HEX b_rel_hex accepted
+mut LIT-OCT b_lte_oct accepted
+mut LIT-DEC b_rel_lt accepted
+mut LIT-FLOAT b_rel_float accepted
+mut LIT-WRAP g_big_fail refused
+mut LIT-DIGITS g_float_round_fail refused
+mut LIT-BITS g_float_bits_fail refused
+mut LIT-ZERO g_negzero_fail refused
 # The blindness check: a scanner that cannot close a string on its line (LEX-STRING gone) swallows
 # code; here it swallows line 3's assertion and is back in step by the end of the file, so no string
 # is left open — the check is what says so, and with it gone too: silence. The full scanner is silent.

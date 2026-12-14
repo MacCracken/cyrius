@@ -6568,12 +6568,15 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > `tests/gates/toolchain/tcyr_no_tautological_asserts.sh` keeps it at none: in every `.tcyr` (and
 > the soak, smoke and fuzz harnesses and the test `cyrius init` writes) it refuses, by file and line,
 > a counted assertion that passes whatever the code does — the literal 1 or `true` as assert's
-> condition, a literal compared with the same literal (`1 == 1`, `assert_eq(0, 0, ..)`), any value
-> compared with itself (`assert_eq(v, v, ..)`, `assert_streq(s, s, ..)`), a literal to
-> `assert_nonnull` — in any `#ifdef` arm. Two spellings of one value (`assert_eq(0x10, 16, ..)`, a
-> lexer test), `assert(f == f, ..)` (the f64 NaN check), two string literals by pointer
-> (`"a" == "a"`, an interning test) and a verdict fixed at FAIL (`assert(0, "unreachable")`) stay
-> legal.
+> condition, a literal compared with the same literal (`1 == 1`, `assert_eq(0, 0, ..)`), two
+> literals of one spelling class by a relation that holds (`assert(0 < 1, ..)`, `assert(1 != 0,
+> ..)`, `assert('b' > 'a', ..)`, `assert(-1 < 0, ..)`, `assert_neq(0, 1, ..)`, `assert_gt(2, 1,
+> ..)`), any value compared with itself (`assert_eq(v, v, ..)`, `assert_streq(s, s, ..)`), a
+> literal to `assert_nonnull` — in any `#ifdef` arm. Two spelling classes or two spellings of one
+> value (`assert_eq(0x10, 16, ..)`, `assert(0x20 > 15, ..)`, `assert(1_000 == 1000, ..)`: lexer
+> tests), `assert(f == f, ..)` (the f64 NaN check), two string literals by pointer (`"a" == "a"`,
+> an interning test) and a verdict fixed at FAIL (`assert(0, "unreachable")`, `assert(1 < 0, ..)`)
+> stay legal.
 
 **The argument rule (v6.6.5), for every verb.** Flags may appear in any position
 (`cyrius lint f.cyr --strict` == `cyrius lint --strict f.cyr`); a `-`-prefixed token the verb
