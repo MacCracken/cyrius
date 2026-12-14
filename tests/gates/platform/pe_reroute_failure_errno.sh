@@ -301,7 +301,20 @@
 #   the pre-fix compiler (the table without the 1921 row)   axis 3 FAIL (the table maps the old 22 rows);
 #                                                           axis 4 FAIL (symlink_loop_answers_eloop 6 /
 #                                                           12: every loop row and last error 1921 -1)
+# 6.7.21 — a path Windows cannot store answers Darwin's errno (6.7.21's D4, the user, 2026-12-14). The
+# routes refused a name that is not valid UTF-8, or whose full form passes 32,767 units, with a bare
+# -1 for every call; a lookup now answers -2, a create -84, either length -36 (the widen records WHY,
+# `_pe_wp_refused`). Rows: path_failure_errno.tcyr's D4 group (axes 1 / 4: 46 rows — every path call
+# on the invalid name and on a 32,766- and a 40,000-byte relative path), so T5's floor is its 6.7.21
+# count (139 natively, 137 under wine).
+#   mutant (2026-12-14, 6.7.21 pe W1; wine 11.23, cass)     result
+#   the pre-fix tree (dfa5614ea: compiler + lib)            axis 4 FAIL (path_failure_errno 91 / 46
+#                                                           under wine: every D4 row -1;
+#                                                           pe_open_failure_errno 14 / 2: sys_access
+#                                                           of a missing name -1, 6.7.21's a11); on
+#                                                           cass the fix 137 / 0 and 16 / 0
 # Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.14] [6.7.15] [6.7.16] [6.7.17] [6.7.20]
+# [6.7.21]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: pe_reroute_failure_errno: build/cycc missing"; exit 77; }
@@ -317,10 +330,10 @@ T8="$ROOT/tests/tcyr/crossos/symlink_loop_answers_eloop.tcyr"
 for f in "$IO" "$T1" "$T2" "$T3" "$T4" "$T5" "$T6" "$T7" "$T8"; do
     [ -f "$f" ] || { echo "FAIL: pe_reroute_failure_errno: $f is missing"; exit 1; }
 done
-# Row floors, as measured at 6.7.14 (each .tcyr runs every row on every target it counts); T5's and
-# T6's at 6.7.16; T7's at 6.7.17 (natively its two setup rows always run; under wine its two table
-# rows too); T8's at 6.7.20 (under wine its two table rows too).
-F1=10; F2=10; F3=13; F4=13; F5=50; F6=53; F7=2; F7W=4; F8=16; F8W=18
+# Row floors, as measured at 6.7.14 (each .tcyr runs every row on every target it counts); T6's at
+# 6.7.16; T7's at 6.7.17 (natively its two setup rows always run; under wine its two table rows too);
+# T8's at 6.7.20 (under wine its two table rows too); T5's at 6.7.21 (D4's group: 137 under wine).
+F1=10; F2=10; F3=13; F4=13; F5=137; F6=53; F7=2; F7W=4; F8=16; F8W=18
 # Win32 code:errno, sorted by code — the table src/backend/x86/emit.cyr's _pe_w32_errno_rows_a/_b emit.
 TABLE="2:2 3:2 5:13 6:9 8:12 14:12 15:2 17:18 32:13 33:13 80:17 87:22 109:32 112:28 123:2 131:22 145:39 161:2 183:17 206:36 232:32 267:20 1921:40"
 
