@@ -180,6 +180,9 @@ fn _at_kill_rows(): i64 {
       "loser: the child was reaped before the call returned (was: still running)");
     assert_eq(sys_kill(pid, 0) != 0, 1, "loser: ...and it is gone");
     assert_eq(sys_fcntl(pfd, 1, 0) < 0, 1, "loser: its pidfd was closed (was: leaked)");
+    assert_eq(el < 3000, 1, "loser: sleep honoured the TERM; no grace was waited out");
+    if (pid > 0) { if (sys_kill(pid, 0) == 0) { sys_kill(pid, 9); sys_waitpid(pid, &st, 0); } }
+    async_run(rt2);
 
     test_group("async_with_timeout on an interval handle closes its timer (6.7.21)");
     var rt3 = async_new();
@@ -192,9 +195,6 @@ fn _at_kill_rows(): i64 {
     assert_eq(_at_ticks > 0, 1, "ivloser: premise — it ticked before the deadline");
     assert_eq(sys_fcntl(itfd, 1, 0) < 0, 1, "ivloser: its timerfd was closed (was: leaked, F_GETFD 1)");
     async_run(rt3);
-    assert_eq(el < 3000, 1, "loser: sleep honoured the TERM; no grace was waited out");
-    if (pid > 0) { if (sys_kill(pid, 0) == 0) { sys_kill(pid, 9); sys_waitpid(pid, &st, 0); } }
-    async_run(rt2);
     return 0;
 }
 
