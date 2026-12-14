@@ -1,0 +1,177 @@
+# checked_overflow_exit.tcyr — 6.7.21 (test-suite pass C): a checked operator (`+?` `-?` `*?`) that
+# overflows ENDS THE PROGRAM with exit 57 (lib/overflow.cyr's `_CYR_OVERFLOW_EXIT`) and writes nothing,
+# on every host; one on its edge returns the exact value. lang/overflow_ops.tcyr runs only the edges
+# (an overflow kills the process that commits it), so a mutant that dropped `_chk_mul_i64`'s
+# `_overflow_die()` returned the wrapped product and ran the whole corpus green (the 6.7.20 inventory's
+# survivor M1). Every die site is a row here: `+?` past MAX and past MIN, `-?` both ways, `*?` by the
+# divide-back check (both signs) and by the INT64_MIN * -1 guard (in both operand orders). The declared
+# list, and the row that kills each mutant, is tests/data/mutants/lib_sample.txt. CHANGELOG [6.7.21]
+#
+# THE MECHANISM (exec_capture_status.tcyr's): the test spawns ITSELF. With no argument it is the
+# PARENT; with one it is a CHILD that computes the one operation its mode names. The parent checks the
+# child's exit (57) and that it wrote nothing. The in-range child (`ok`, every edge) must exit 65, and
+# a child whose overflow did not end it exits 11. Not under cx (no process spawn) nor qemu-user (it
+# cannot exec a foreign binary: a runner passes `nospawn`): there each death row prints `not run:` with
+# its name (6.7.16's D28) and the edge rows run.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+include "lib/overflow.cyr"
+#ifndef CYRIUS_TARGET_CX
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/tagged.cyr"
+include "lib/fs.cyr"
+include "lib/chrono.cyr"
+include "lib/process.cyr"
+#endif
+
+var MAX = 0x7FFFFFFFFFFFFFFF;
+var MIN = 0 - 0x7FFFFFFFFFFFFFFF - 1;
+
+# Run-time operands: a constant operation is not what a program commits.
+fn add_ck(a, b): i64 { return a +? b; }
+fn sub_ck(a, b): i64 { return a -? b; }
+fn mul_ck(a, b): i64 { return a *? b; }
+
+# The edges: each result is exact, nothing dies. 1 when every one holds (the `ok` child's verdict),
+# else the number of the first that does not.
+fn edges(): i64 {
+    if (add_ck(MAX - 1, 1) != MAX) { return 2; }
+    if (add_ck(MIN + 1, 0 - 1) != MIN) { return 3; }
+    if (sub_ck(MIN + 1, 1) != MIN) { return 4; }
+    if (sub_ck(MAX - 1, 0 - 1) != MAX) { return 5; }
+    if (sub_ck(0 - 1, MAX) != MIN) { return 6; }
+    if (mul_ck(0x100000000, 0x7FFFFFFF) != 0x7FFFFFFF00000000) { return 7; }
+    if (mul_ck(0x80000000, 0 - 0x100000000) != MIN) { return 8; }
+    if (mul_ck(MIN, 1) != MIN) { return 9; }
+    if (mul_ck(0 - 1, MAX) != 0 - MAX) { return 10; }
+    if (mul_ck(MIN, 0) != 0) { return 11; }
+    if (mul_ck(0, MIN) != 0) { return 12; }
+    return 1;
+}
+
+fn inrange(): i64 {
+    test_group("on the edge: a checked operation returns the exact value");
+    assert_eq(add_ck(MAX - 1, 1), MAX, "(MAX - 1) +? 1 == MAX");
+    assert_eq(add_ck(MIN + 1, 0 - 1), MIN, "(MIN + 1) +? -1 == MIN");
+    assert_eq(sub_ck(MIN + 1, 1), MIN, "(MIN + 1) -? 1 == MIN");
+    assert_eq(sub_ck(MAX - 1, 0 - 1), MAX, "(MAX - 1) -? -1 == MAX");
+    assert_eq(sub_ck(0 - 1, MAX), MIN, "-1 -? MAX == MIN");
+    assert_eq(mul_ck(0x100000000, 0x7FFFFFFF), 0x7FFFFFFF00000000, "2^32 *? (2^31 - 1) == 2^63 - 2^32");
+    assert_eq(mul_ck(0x80000000, 0 - 0x100000000), MIN, "2^31 *? -2^32 == MIN (the product is MIN exactly)");
+    assert_eq(mul_ck(MIN, 1), MIN, "MIN *? 1 == MIN");
+    assert_eq(mul_ck(0 - 1, MAX), 0 - MAX, "-1 *? MAX == -MAX");
+    assert_eq(mul_ck(MIN, 0), 0, "MIN *? 0 == 0");
+    assert_eq(edges(), 1, "the ok child's verdict, in process");
+    return 0;
+}
+
+# The death rows. MIN *? -1 needs its guard: the divide-back check cannot see it (MIN / -1 faults on
+# x86, and is MIN on aarch64, which reads as no overflow). -1 *? MIN is caught by the divide-back too,
+# so its own guard is redundant and its row pins the exit whichever check fires.
+var NDEATH = 8;
+fn death_mode(k): i64 {
+    if (k == 0) { return "add_hi"; }
+    if (k == 1) { return "add_lo"; }
+    if (k == 2) { return "sub_lo"; }
+    if (k == 3) { return "sub_hi"; }
+    if (k == 4) { return "mul_pos"; }
+    if (k == 5) { return "mul_neg"; }
+    if (k == 6) { return "mul_min_neg1"; }
+    return "mul_neg1_min";
+}
+fn death_what(k): i64 {
+    if (k == 0) { return "MAX +? 1 exits 57 (_chk_add_i64)"; }
+    if (k == 1) { return "MIN +? -1 exits 57 (_chk_add_i64)"; }
+    if (k == 2) { return "MIN -? 1 exits 57 (_chk_sub_i64)"; }
+    if (k == 3) { return "MAX -? -1 exits 57 (_chk_sub_i64)"; }
+    if (k == 4) { return "2^32 *? 2^31 exits 57 (_chk_mul_i64: the divide-back check)"; }
+    if (k == 5) { return "2^32 *? -(2^31 + 1) exits 57 (_chk_mul_i64: the divide-back check)"; }
+    if (k == 6) { return "MIN *? -1 exits 57 (_chk_mul_i64: the INT64_MIN * -1 guard)"; }
+    return "-1 *? MIN exits 57 (_chk_mul_i64: the -1 * INT64_MIN order)";
+}
+
+# Not under cx / qemu-user: each death row is named, not run (6.7.16's D28).
+fn not_run(why): i64 {
+    var k = 0;
+    while (k < NDEATH) {
+        var a = "  not run: ";
+        var c = ": ";
+        var w = death_what(k);
+        sys_write(1, a, strlen(a));
+        sys_write(1, why, strlen(why));
+        sys_write(1, c, strlen(c));
+        sys_write(1, w, strlen(w));
+        sys_write(1, "\n", 1);
+        k = k + 1;
+    }
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_CX
+# The child: the one operation its mode names. An overflow ends it with 57 inside the helper.
+fn child(mode): i64 {
+    var neg1 = 0 - 1;
+    var p32 = 0x100000000;
+    var p31 = 0x80000000;
+    if (streq(mode, "ok") == 1) { return edges() + 64; }
+    if (streq(mode, "add_hi") == 1) { add_ck(MAX, 1); }
+    if (streq(mode, "add_lo") == 1) { add_ck(MIN, neg1); }
+    if (streq(mode, "sub_lo") == 1) { sub_ck(MIN, 1); }
+    if (streq(mode, "sub_hi") == 1) { sub_ck(MAX, neg1); }
+    if (streq(mode, "mul_pos") == 1) { mul_ck(p32, p31); }
+    if (streq(mode, "mul_neg") == 1) { mul_ck(p32, 0 - p31 - 1); }
+    if (streq(mode, "mul_min_neg1") == 1) { mul_ck(MIN, neg1); }
+    if (streq(mode, "mul_neg1_min") == 1) { mul_ck(neg1, MIN); }
+    return 11;   # the overflow did not end the program
+}
+fn spawn_run(mode, buf, st): i64 {
+    var av = vec_new();
+    vec_push(av, argv(0));
+    vec_push(av, mode);
+    return exec_capture_status(av, buf, 4096, st);
+}
+fn spawned(): i64 {
+    test_group("past the edge: a checked overflow ends the program with exit 57");
+    var buf = alloc(4096);
+    var st = alloc(16);
+    var n = spawn_run("ok", buf, st);
+    assert_eq(load64(st), 65, "the in-range child (every edge) runs on: exit 65");
+    assert_eq(n, 0, "... and writes nothing");
+    var k = 0;
+    while (k < NDEATH) {
+        n = spawn_run(death_mode(k), buf, st);
+        assert_eq(load64(st), 57, death_what(k));
+        assert_eq(n, 0, "... and wrote nothing");
+        k = k + 1;
+    }
+    return 0;
+}
+#endif
+
+fn overflow_exit_main(): i64 {
+    alloc_init();
+    var sp = 1;
+    #ifndef CYRIUS_TARGET_CX
+    args_init();
+    if (argc() > 1) {
+        if (streq(argv(1), "nospawn") == 0) { return child(argv(1)); }
+        sp = 0;
+    }
+    #endif
+    inrange();
+    #ifdef CYRIUS_TARGET_CX
+    sp = 0;
+    not_run("cx has no process spawn");
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    if (sp == 1) { spawned(); }
+    if (sp == 0) { not_run("nospawn (qemu-user cannot exec a foreign binary)"); }
+    #endif
+    return assert_summary();
+}
+var r = overflow_exit_main();
+syscall(60, r);
