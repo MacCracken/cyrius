@@ -76,7 +76,6 @@ include "cbt/deps/git_cache.cyr"
 include "cbt/deps/lock.cyr"
 include "cbt/pulsar.cyr"
 
-
 alloc_init();
 
 var _mu_dir = test_scratch("cyr_mfu");
@@ -154,7 +153,8 @@ var lk = xsymlink("nowhere.cyml", lc);
 if (lk < 0) {
     println("    SKIP: a dangling-symlink manifest and a symlink loop — this user cannot make a symlink here");
 } else {
-    _mu_refused(lc, "it is a symlink whose target does not exist (errno 2)", "a DANGLING symlink is refused, not absent");
+    _mu_refused(lc, "it is a symlink whose target does not exist (errno 2)",
+      "a DANGLING symlink is refused, not absent");
     xunlink(lc);
     var cc = _mu_p("loop.cyml");
     xsymlink("loop.cyml", cc);
@@ -182,7 +182,8 @@ xmkdir(d2, 0x1ED);
 xmkdir(_cat2(d2, "/cyrius.cyml"), 0x1ED);
 file_write_all(_cat2(d2, "/cyrius.toml"), "[package]\nname = \"t\"\n", 21);
 println("    (the error line below is the refusal under test)");
-assert_eq(_mf_read_in(d2, &n2), 0 - 1, "a cyrius.cyml that cannot be read is refused — the toml beside it is NOT read instead");
+assert_eq(_mf_read_in(d2, &n2), 0 - 1,
+  "a cyrius.cyml that cannot be read is refused — the toml beside it is NOT read instead");
 assert(_mu_ends(_mf_rd_path, "/cyrius.cyml") == 1, "... the refusal names cyrius.cyml");
 var d3 = _mu_p("t3");
 xmkdir(d3, 0x1ED);
