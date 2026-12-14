@@ -667,11 +667,13 @@ fn _net_agnos_sock_err(fd): i64 {
 # agnos: the deadline in force for tagged socket `fd` from the syscall peer's table `tbl`
 # (_agnos_sock_rcvto_us / _agnos_sock_sndto_us), in milliseconds rounded up — the peer's 30 s
 # default when none was set, never 0 — or _net_agnos_sock_err's refusal. No kernel call.
-# CHANGELOG [6.7.21]
+# The peer's value is always >= 1 us, so `(t - 1) / 1000 + 1` rounds up with no sum past
+# INT64_MAX: `(t + 999) / 1000` wrapped to a negative "errno" for a timeout set within 999 us of
+# INT64_MAX (the 6.7.21 netsync review). CHANGELOG [6.7.21]
 fn _net_agnos_get_tmo(tbl, fd): i64 {
     var e = _net_agnos_sock_err(fd);
     if (e < 0) { return e; }
-    return (_agnos_sock_tmo(tbl, fd) + 999) / 1000;
+    return (_agnos_sock_tmo(tbl, fd) - 1) / 1000 + 1;
 }
 
 # agnos: record a `secs`.`usecs` deadline for tagged socket `fd` in the syscall peer's table `tbl`

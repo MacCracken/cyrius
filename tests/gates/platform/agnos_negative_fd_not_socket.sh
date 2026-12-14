@@ -64,6 +64,10 @@
 #   M13  the negative-part refusal removed: (-1, 0) is the peer's -1, (-1, 2000000) sets 1 s — RED.
 #   M14  the overflow refusal removed: 9223372036855 s wraps negative (the peer's -1) and 2^50 s
 #        wraps to a positive 648518346341352 ms that is kept — RED.
+#   A4's last pair: exactly INT64_MAX us (9223372036854 s + 775807 us) is taken, and the getter
+#   reads it 9223372036854776 ms. The getter rounded up with `(t + 999) / 1000`, which wrapped to
+#   -9223372036854774 there (met by the 6.7.21 netsync review).
+#   M15  the getter back on `(t + 999) / 1000` — RED.
 # The register-level rows (sys_write(-1) is write#1 with a1 = -1 and no #48, sys_read(-1) is
 # read#5, sys_close(-1) issues no #50 and no #6, AGNOS_SOCK_TAG + 8 is not a socket, slot 7
 # stays live) are axis 9 of agnos_peer_fake_kernel.sh; the 6.7.12 arms' traces are its axis 13.
@@ -261,6 +265,8 @@ fn main() {
     show(sock_set_send_timeout(fd, 9223372036855, 0));
     show(sock_set_send_timeout(fd, 1125899906842624, 0));
     show(sock_get_send_timeout(fd));
+    show(sock_set_send_timeout(fd, 9223372036854, 775807));
+    show(sock_get_send_timeout(fd));
     sock_close(fd);
     return 0;
 }
@@ -278,7 +284,7 @@ echo "A2 + A3 — the 6.7.12 filed repro, and every agnos net arm's answer for a
 check "A2 sock_bind(-1) Err, slot 7 port 0, _agnos_fd_listen(-1) -1, slot 7 keeps conn #4 | A3 Err(9) / Err(88) from every arm, no stash" \
     "1 0 -1 4 | $A3OK" "$(run_612 "$R")"
 run_tmo() { run_repro "$1" "$T/tmo.cyr"; }
-A4OK="30000 30000 0 1500 30000 0 1 0 30000 -9 -88 -88 -9 -88 -88 -22 1 -22 -22 1 30000 -22 -22 1"
+A4OK="30000 30000 0 1500 30000 0 1 0 30000 -9 -88 -88 -9 -88 -88 -22 1 -22 -22 1 30000 -22 -22 1 0 9223372036854776"
 echo "A4 — the timeout getters read the peer's deadline table; the setters refuse a non-socket fd by its errno (6.7.21):"
 check "A4 30000 / 30000 fresh, 1500 after 1.5 s, 1 after 500 us, 30000 after 0; -9 / -88 / -88 for no socket, from the getters and the setters; a negative secs, a negative usecs (either sign mixed) and an i64 overflow -22, the 1 ms left set" \
     "$A4OK" "$(run_tmo "$R")"
@@ -330,17 +336,21 @@ check "M10 net.cyr sock_connect without its guard: #47 is issued (the host's rec
 echo "M11 — the getters' guard, removed alone, makes A4 RED (6.7.21):"
 m11=$(mutant "getter guard" "$N" '/^fn _net_agnos_sock_err(fd): i64 {$/{n;s/^    if (_agnos_is_sock_fd(fd) == 1) { return 0; }$/    return 0;/;}' run_tmo)
 check "M11 _net_agnos_sock_err without its guard: -1, fd 1 and AGNOS_SOCK_TAG + 9 read a slot's 30000 (the setters fall to the peer's -1)" \
-    "30000 30000 0 1500 30000 0 1 0 30000 30000 30000 30000 -1 -1 -1 -22 1 -22 -22 1 30000 -22 -22 1" "$m11"
+    "30000 30000 0 1500 30000 0 1 0 30000 30000 30000 30000 -1 -1 -1 -22 1 -22 -22 1 30000 -22 -22 1 0 9223372036854776" "$m11"
 echo "M12-M14 — the setters' refusals, removed alone, make A4 RED (6.7.21):"
 m12=$(mutant "setter guard" "$N" '/^fn _net_agnos_set_tmo(tbl, fd, secs, usecs): i64 {$/,/^}$/s/^    if (e < 0) { return e; }$/    # (guard removed)/' run_tmo)
 check "M12 _net_agnos_set_tmo without its guard: the setters answer the peer's -1 for every non-socket fd" \
-    "30000 30000 0 1500 30000 0 1 0 30000 -9 -88 -88 -1 -1 -1 -22 1 -22 -22 1 30000 -22 -22 1" "$m12"
+    "30000 30000 0 1500 30000 0 1 0 30000 -9 -88 -88 -1 -1 -1 -22 1 -22 -22 1 30000 -22 -22 1 0 9223372036854776" "$m12"
 m13=$(mutant "setter negative" "$N" '/^fn _net_agnos_set_tmo(tbl, fd, secs, usecs): i64 {$/,/^}$/s/^    if (secs < 0 || usecs < 0) { return 0 - 22; }$/    # (refusal removed)/' run_tmo)
 check "M13 _net_agnos_set_tmo without its negative-part answer: (-1, 0) the peer's -1, (-1, 2000000) sets 1 s" \
-    "30000 30000 0 1500 30000 0 1 0 30000 -9 -88 -88 -9 -88 -88 -1 1 -22 0 1 1000 -22 -22 1" "$m13"
+    "30000 30000 0 1500 30000 0 1 0 30000 -9 -88 -88 -9 -88 -88 -1 1 -22 0 1 1000 -22 -22 1 0 9223372036854776" "$m13"
 m14=$(mutant "setter overflow" "$N" '/^fn _net_agnos_set_tmo(tbl, fd, secs, usecs): i64 {$/,/^}$/s/^    if (secs > (0x7FFFFFFFFFFFFFFF - usecs) \/ 1000000) { return 0 - 22; }$/    # (refusal removed)/' run_tmo)
 check "M14 _net_agnos_set_tmo without its overflow answer: 9223372036855 s the peer's -1, 2^50 s kept wrapped" \
-    "30000 30000 0 1500 30000 0 1 0 30000 -9 -88 -88 -9 -88 -88 -22 1 -22 -22 1 30000 -1 0 648518346341352" "$m14"
+    "30000 30000 0 1500 30000 0 1 0 30000 -9 -88 -88 -9 -88 -88 -22 1 -22 -22 1 30000 -1 0 648518346341352 0 9223372036854776" "$m14"
+echo "M15 — the getter's overflow-free round-up, put back alone, makes A4 RED (6.7.21):"
+m15=$(mutant "getter round-up" "$N" '/^fn _net_agnos_get_tmo(tbl, fd): i64 {$/,/^}$/s/^    return (_agnos_sock_tmo(tbl, fd) - 1) \/ 1000 + 1;$/    return (_agnos_sock_tmo(tbl, fd) + 999) \/ 1000;/' run_tmo)
+check "M15 _net_agnos_get_tmo rounding up with (t + 999) / 1000: INT64_MAX us reads a negative" \
+    "30000 30000 0 1500 30000 0 1 0 30000 -9 -88 -88 -9 -88 -88 -22 1 -22 -22 1 30000 -22 -22 1 0 -9223372036854774" "$m15"
 
 echo ""
 if [ "$fails" = "0" ]; then
