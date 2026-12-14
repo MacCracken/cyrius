@@ -9863,6 +9863,17 @@ entries through a freeing Allocator kept its 9 outgrown tables). So a map grown 
 Allocator takes every table from it — build it with `map_new_a(a)` and grow it with the same `a` —
 and a pointer into `map_entries` dies at a new-key insert.
 
+A `str_builder` grows by the same rule, and records the Allocator it was made with (6.7.21): the
+builder is one 96-byte block (the `{ buf, len, cap }` header, the 64-byte inline buffer at
+`sb + 24`, the owner at `sb + 88`), and every grow — the plain appenders' included, which grew
+through `default_alloc()` whatever made the builder — draws from the recorded Allocator, or from
+the `a` an `_a` appender passes, which then becomes the owner. The buffer it outgrows goes back to
+its owner (the inline buffer never), so 1 MB of `str_builder_putc` + build keeps about 2x its
+result on the bump heap (it kept 3.1x). A builder made in a full fixed arena now ends with
+`str_builder: alloc failed` at the grow its plain appender cannot get, where it spilled to the
+global heap. Never free a builder's old buffer yourself after a grow (a double free through a
+freeing Allocator), and never keep a pointer into it across one.
+
 A constructor that takes two or more blocks through its Allocator — `vec_new_a`, `map_new_a` and
 its Str / u64 forms, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`,
 `str_split_a`, `tls_native_transcript_init_in`, `tls_native_keysched_new_in` — answers 0 when any

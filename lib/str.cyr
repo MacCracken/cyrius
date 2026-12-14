@@ -585,51 +585,106 @@ fn str_split(s: Str, sep): i64 {
     return str_split_a(default_alloc(), s, sep);
 }
 
-# String builder — direct buffer approach (no per-segment heap allocation)
-# Layout: { buf: ptr, len: i64, cap: i64 } = 24 bytes
-# Starts with 64-byte inline buffer, grows via alloc if needed.
+# String builder — direct buffer approach (no per-segment heap allocation).
+# Layout, one 96-byte block: { buf@0, len@8, cap@16, inline[64]@24, owner@88 }. `buf` starts as
+# the 64-byte inline buffer at sb + 24 and moves to a block of its own at the first grow; `owner`
+# is the Allocator that buffer came from (the builder's own at first). buf / len / cap / inline
+# keep the offsets bayan and pramana read.
+#
+# GROWTH (6.7.21's a3): a builder grows through the Allocator it was made with — the `_a`
+# appenders through the `a` they pass (which then becomes the owner), the plain ones through the
+# recorded owner — and gives back the buffer it outgrows: on the bump heap through realloc_via
+# (the heap's top block grows where it stands), through any other Allocator alloc_via + copy +
+# free_via(owner, old). The inline buffer is never freed. It used to drop every outgrown buffer
+# (1 MB of putc + build took 3.10x its result; a freeing Allocator never got one back), and the
+# plain appenders grew through default_alloc() whatever made the builder. So never free a
+# builder's old buffer yourself after a grow, and never keep a pointer into it across one.
+# CHANGELOG [6.7.21]
 
-# v5.8.43 — Allocator-as-first-arg variant of str_builder_new.
-# Allocates the 24-byte header + 64-byte inline buffer (88 bytes
-# total) via `a`. Returns 0 on OOM. Subsequent grows must use the
-# `_a` add variants to keep the same allocator threaded through.
+# v5.8.43 — Allocator-as-first-arg variant of str_builder_new. One 96-byte block through `a`: the
+# header, the 64-byte inline buffer and `a` recorded as the owner (88 bytes and no owner until
+# 6.7.21). Returns 0 on OOM. Every later grow draws from `a`, whichever appender makes it, unless
+# an `_a` appender passes another Allocator.
 fn str_builder_new_a(a): i64 {
-    var sb = alloc_via(a, 24 + 64);
+    var sb = alloc_via(a, 96);
     if (sb == 0) { return 0; }
     store64(sb, sb + 24);
     store64(sb + 8, 0);
     store64(sb + 16, 64);
+    store64(sb + 88, a);
     return sb;
 }
 
-# Construct a new string builder (24-byte header + 64-byte inline
-# buffer = 88 bytes total). v5.8.43 wrapper — delegates to
-# str_builder_new_a with default_alloc().
+# Construct a new string builder (the 96-byte block: header, 64-byte inline buffer, owner) on the
+# default allocator. v5.8.43 wrapper — delegates to str_builder_new_a with default_alloc().
 fn str_builder_new(): i64 {
     return str_builder_new_a(default_alloc());
 }
 
-# v5.8.43 — Allocator-as-first-arg internal grow. Returns 0 on
-# success, -1 on grow OOM.
+# v5.8.43 — Allocator-as-first-arg internal grow: room for n more bytes, through `a`. Returns 0, or
+# -1 with the builder unchanged when `a` refuses the buffer. The outgrown buffer goes back to its
+# owner and `a` becomes the owner (GROWTH above); a caller never frees the old buffer itself (bayan
+# 1.11.4 did, which is a double free once the grow frees it). CHANGELOG [6.7.21]
 fn _sb_grow_a(a, sb, n): i64 {
     var len = load64(sb + 8);
     var cap = load64(sb + 16);
     if (len + n <= cap) { return 0; }
     var new_cap = cap * 2;
     if (new_cap < len + n) { new_cap = len + n + 64; }
-    var new_buf = alloc_via(a, new_cap);
-    if (new_buf == 0) { return 0 - 1; }
-    memcpy(new_buf, load64(sb), len);
-    store64(sb, new_buf);
+    var old = load64(sb);
+    var nb = 0;
+    if (_sb_grows_in_place(a, sb, old) == 1) {
+        nb = realloc_via(a, old, cap, new_cap);
+        if (nb == 0) { return 0 - 1; }
+    } else {
+        nb = alloc_via(a, new_cap);
+        if (nb == 0) { return 0 - 1; }
+        if (nb != old) { _sb_move_out(sb, old, nb, len); }
+    }
+    store64(sb, nb);
     store64(sb + 16, new_cap);
+    store64(sb + 88, a);
     return 0;
 }
 
-# Ensure builder has room for n more bytes. Returns 0 on success or -1 on grow
-# OOM. CYRIUS-2026-0004 (v6.1.38): previously dropped `_sb_grow_a`'s rc and returned 0, so
-# the back-compat builders below wrote past the un-grown buffer on OOM.
+# 1 when the builder's buffer `old` grows through realloc_via: a buffer of its own on the bump heap
+# (its owner's realloc is _bump_realloc) grown through the bump heap again — the heap's top block
+# grows where it stands, any other block is copied and left to the heap as every bump block is.
+# The inline buffer, and every other pair of Allocators, take alloc + copy + free (_sb_move_out):
+# a realloc may be a stub that refuses, and poison_allocator()'s never quarantines the old block.
+fn _sb_grows_in_place(a, sb, old): i64 {
+    if (old == sb + 24) { return 0; }
+    if (load64(a + 8) != &_bump_realloc) { return 0; }
+    var owner = load64(sb + 88);
+    if (owner == 0) { return 0; }
+    if (load64(owner + 8) != &_bump_realloc) { return 0; }
+    return 1;
+}
+
+# Copy the builder's `len` bytes from `old` to `nb` and give `old` back to its owner: never the
+# inline buffer (part of the builder's own block), and nothing when no owner is recorded.
+fn _sb_move_out(sb, old, nb, len): i64 {
+    memcpy(nb, old, len);
+    if (old == sb + 24) { return 0; }
+    var owner = load64(sb + 88);
+    if (owner != 0) { free_via(owner, old); }
+    return 0;
+}
+
+# The Allocator a plain appender grows the builder through: the recorded owner, or default_alloc()
+# for a builder that records none (a zeroed block laid out by hand). CHANGELOG [6.7.21]
+fn _sb_owner(sb): i64 {
+    var a = load64(sb + 88);
+    if (a == 0) { return default_alloc(); }
+    return a;
+}
+
+# Ensure builder has room for n more bytes, through its recorded Allocator (6.7.21's a3; it grew
+# through default_alloc() whatever made the builder). Returns 0 on success or -1 on grow OOM.
+# CYRIUS-2026-0004 (v6.1.38): previously dropped `_sb_grow_a`'s rc and returned 0, so the
+# back-compat builders below wrote past the un-grown buffer on OOM.
 fn _sb_grow(sb, n): i64 {
-    return _sb_grow_a(default_alloc(), sb, n);
+    return _sb_grow_a(_sb_owner(sb), sb, n);
 }
 
 # CYRIUS-2026-0004 (v6.1.38): abort on a string-builder grow OOM, mirroring _vec_die — the

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Gate: the plain vec / map setters keep their capacity-cap exit, by name (6.7.21's a6).
+# Gate: the plain vec / map setters keep their capacity-cap exit, by name (6.7.21's a6), and a builder's
+# plain append ends where its recorded Allocator refuses the grow (6.7.21's a3).
 #
 # WHY. One element past VEC_CAP_MAX, vec_push_a ended the process ("vec: capacity overflow")
 # although it returned -1 when its Allocator refused the growth, and bayan's JSON parser pushes
@@ -23,13 +24,17 @@
 #   5. map_u64_set past MAP_CAP_MAX: exit 1, "map_u64: capacity overflow".
 #   6. map_u64_set whose doubling the scope refuses RETURNS -1 (exit 0, "rc=-1") — the plain u64
 #      setter never ended the process on a refused allocation, and still does not.
+#   7. str_builder_add_cstr on a builder made in a full fixed arena: exit 1, "str_builder: alloc
+#      failed" — the plain appenders grow through the builder's recorded Allocator (6.7.21's a3);
+#      they grew through default_alloc() and the builder spilled to the global heap.
 #
 # MUTATION LEDGER (6.7.21, scratch lib/ copies)
 #   * vec_push's VEC_CAP_MAX branch removed          -> row 1 FAIL ("vec: alloc failed")
 #   * map_set's _map_cap_refused branch removed      -> row 3 FAIL ("map: alloc failed")
 #   * map_u64_set's capacity exit removed            -> row 5 FAIL (exit 0, "rc=-1")
 #   * _map_cap_refused answering 1 always            -> rows 4 and 6 FAIL
-#   The 6.7.20 lib/ passes every row: the plain forms' exits are unchanged by design.
+#   The 6.7.20 lib/ passes rows 1 - 6: the plain forms' exits are unchanged by design.
+#   * _sb_grow back on default_alloc() (6.7.20's)    -> row 7 FAIL (exit 0, " returned": it spilled)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -160,6 +165,20 @@ syscall(60, 0);
 CYR
 row 6 0 "rc=-1" ""
 
+cat > "$W/p7.cyr" <<'CYR'
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+alloc_init();
+var ar = arena_allocator(128);
+var sb = str_builder_new_a(ar);
+str_builder_add_cstr(sb, "0123456789012345678901234567890123456789012345678901234567890123");
+syscall(1, 1, "inline", 6);
+str_builder_add_cstr(sb, "!");
+syscall(1, 1, " returned", 9);
+syscall(60, 0);
+CYR
+row 7 1 "inline" "str_builder: alloc failed"
+
 [ "$FAIL" -eq 0 ] || exit 1
-echo "PASS: capacity_cap_exits (6 rows: vec_push, map_set and map_u64_set name the cap past VEC_CAP_MAX / MAP_CAP_MAX and the refused allocation otherwise; map_u64_set still returns -1 on a refused allocation)"
+echo "PASS: capacity_cap_exits (7 rows: vec_push, map_set and map_u64_set name the cap past VEC_CAP_MAX / MAP_CAP_MAX and the refused allocation otherwise; map_u64_set still returns -1 on a refused allocation; a full fixed-arena builder's plain append ends with 'str_builder: alloc failed')"
 exit 0
