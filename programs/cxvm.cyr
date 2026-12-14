@@ -496,9 +496,10 @@ fn _cx_lroot_at(p, i): i64 {
 # `\\server\share\` (`\\localhost\C$\` is C:\). A path in another device namespace
 # (`\\?\Volume{…}\`, `\\?\GLOBALROOT\…`, or what `..` leaves of one) can name a drive's root at a
 # depth this does not resolve, so there any component that is a root counts. `\??\` is the NT
-# namespace CreateFileW takes verbatim, read as `\\?\`. A path that cannot be resolved (empty, longer
-# than Windows takes) answers 1: no host call could take it either. A relative path answers 0. Not for
-# null: `_cx_hostpath` keeps it.
+# namespace CreateFileW takes verbatim, read as `\\?\`. A path that cannot be resolved (longer than
+# Windows takes) answers 1: no host call could take it either. A relative path answers 0. An empty path
+# never gets here: `_cx_hostpath` and the symlink arm answer it -2 first (6.7.20). Not for null:
+# `_cx_syspath` answers it -14 on a Windows host.
 fn _cx_win_names_root(p): i64 {
     if (p == 0) { return 0; }
     if (_cx_wrooted(p) == 0) { return 0; }

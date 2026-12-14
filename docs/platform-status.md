@@ -96,15 +96,14 @@ guarantee:
   for every path call (6.7.20: a Windows host's PE routes cannot widen `""`, so `open`, `mkdir`,
   `rmdir`, `unlink`, `truncate`, `access`, `rename` and `symlink`'s link name answered -1 there and
   `stat` / `readlink` / `mknodat` -38; the native PE path wrappers answer -2 too); an empty `symlink`
-  target answers `-ENOENT` (-2) on every host, as Linux answers it
-  before the link name is read (6.7.20: a Darwin host made the link and a Windows one answered -1 —
-  natively a Mac still makes it, and the native PE `sys_symlink` answers -2 too); `getrandom` (318) /
-  `clock_gettime` (228) are
-  host-served with the same check. **`brk` (12) is served in guest space (6.7.14):** the break
-  starts at the image end rounded up to 16 — past the zero tail since 6.7.20's a7 — and moves while it stays 1 MiB below both the live guest
-  sp and the segment's top — sp is a register the guest can raise past the segment, and the break
-  is bounded by the segment whatever sp says (otherwise brk answers the old break, as Linux does);
-  memory a move grants reads zero.
+  target answers `-ENOENT` (-2) on every host, as Linux answers it before the link name is read
+  (6.7.20: a Darwin host made the link and a Windows one answered -1 — natively a Mac still makes it,
+  and the native PE `sys_symlink` answers -2 too); `getrandom` (318) / `clock_gettime` (228) are
+  host-served with the same check. **`brk` (12) is served in guest space (6.7.14):** the break starts
+  at the image end rounded up to 16 — past the zero tail since 6.7.20's a7 — and moves while it stays
+  1 MiB below both the live guest sp and the segment's top — sp is a register the guest can raise
+  past the segment, and the break is bounded by the segment whatever sp says (otherwise brk answers
+  the old break, as Linux does); memory a move grants reads zero.
   `lib/alloc_cx.cyr`'s heap bumps over it — up to ~7 MiB less the image — where it was a static
   128 KB buffer written into every allocating `.cyx`; a `.cyx` built by the 6.7.14 `cycc_cx` that
   allocates needs a 6.7.14 cxvm (an older one answers brk -38 or with a host address, and
@@ -174,29 +173,29 @@ guarantee:
   invalid UTF-8 -1 (`ERROR_NO_UNICODE_TRANSLATION`, no row), as its open; a full form past 32,767
   units -2 on real Windows (`GetFullPathNameW` says `ERROR_INVALID_NAME`; its open answers -1, the
   PE routes' answer for a path they cannot widen) and -1 under wine, which reports no code — cxvm
-  primes the code first, and wine's access read the guest's previous failure until it did. The PE peer's `sys_access` answers -1 for
-  every failure, its native contract, and cxvm passed that on: a guest read `EPERM` where the file
-  did not exist (the staged repro printed `access -1` on cass and under wine). The mode is existence
-  there, as the native `sys_access` decides: `W_OK` of a read-only file and `X_OK` of any file answer
-  0 (a DOS read-only bit is not write permission, and Windows has no execute bit), where a POSIX host
-  answers -13 for a file without the permission. A symlink is followed there, as Linux follows it:
-  `GetFileAttributesW` reads a final reparse point itself (a dangling link would read 0), so a name
-  surrogate (a symlink or a junction) is opened following it, a file or a directory alike, and that
-  open's errno answers — a dangling link -2, a link to a file or a directory 0, a FILE link whose
-  target became a directory -13 (real Windows does not follow one; the guest's open of it answers -13
-  too; wine follows it, 0); any other reparse point (a cloud placeholder, a dedup file) is a file,
-  and exists. As its open does, a name under a regular file (`f/x`) answers -2 there (Linux -20; `f/`
-  is -20 on cass, -2 under wine) and a component past 255 bytes, or a path past 4095, -2 (Linux -36).
-  A guest's `path_which` keeps Linux's `PATH` rules on every host — the entry named `PATH` exactly,
-  split on `:`, only `/`-absolute entries — and on a Windows host it answers 0 (6.7.20's a6): the
-  guest is Linux-ABI code, the host's `Path` holds `;`-separated drive paths with no `/`-absolute
-  entry (the `/`-rooted fragment `:` cuts from a `C:/bin` entry is stat'd and answered -38), and cxvm
-  there serves the environment and `access` (as existence, as the PE `sys_access` reads it) but no
-  `stat` and no exec — `fork`, `execve` and `execveat` answer -38, and the exec calls have no route
-  on any host, so a program a guest finds is never run by cxvm.
-  `tests/gates/codegen/cx_guest_environment.sh` E11 holds it under wine: three Windows-shaped `PATH`s
-  (`C:\a;C:\b`, `C:/a;C:/b`, and as `Path=`) answer 0 with a runnable `sh` planted wherever an entry
-  or a fragment of one lands, and no host file call reaches a plant.
+  primes the code first, and wine's access read the guest's previous failure until it did. The PE
+  peer's `sys_access` answers -1 for every failure, its native contract, and cxvm passed that on: a
+  guest read `EPERM` where the file did not exist (the staged repro printed `access -1` on cass and
+  under wine). The mode is existence there, as the native `sys_access` decides: `W_OK` of a read-only
+  file and `X_OK` of any file answer 0 (a DOS read-only bit is not write permission, and Windows has
+  no execute bit), where a POSIX host answers -13 for a file without the permission. A symlink is
+  followed there, as Linux follows it: `GetFileAttributesW` reads a final reparse point itself (a
+  dangling link would read 0), so a name surrogate (a symlink or a junction) is opened following it,
+  a file or a directory alike, and that open's errno answers — a dangling link -2, a link to a file
+  or a directory 0, a FILE link whose target became a directory -13 (real Windows does not follow
+  one; the guest's open of it answers -13 too; wine follows it, 0); any other reparse point (a cloud
+  placeholder, a dedup file) is a file, and exists. As its open does, a name under a regular file
+  (`f/x`) answers -2 there (Linux -20; `f/` is -20 on cass, -2 under wine) and a component past 255
+  bytes, or a path past 4095, -2 (Linux -36). A guest's `path_which` keeps Linux's `PATH` rules on
+  every host — the entry named `PATH` exactly, split on `:`, only `/`-absolute entries — and on a
+  Windows host it answers 0 (6.7.20's a6): the guest is Linux-ABI code, the host's `Path` holds
+  `;`-separated drive paths with no `/`-absolute entry (the `/`-rooted fragment `:` cuts from a
+  `C:/bin` entry is stat'd and answered -38), and cxvm there serves the environment and `access` (as
+  existence, as the PE `sys_access` reads it) but no `stat` and no exec — `fork`, `execve` and
+  `execveat` answer -38, and the exec calls have no route on any host, so a program a guest finds is
+  never run by cxvm. `tests/gates/codegen/cx_guest_environment.sh` E11 holds it under wine: three
+  Windows-shaped `PATH`s (`C:\a;C:\b`, `C:/a;C:/b`, and as `Path=`) answer 0 with a runnable `sh`
+  planted wherever an entry or a fragment of one lands, and no host file call reaches a plant.
   **The environment (6.7.20, the user's D16: "a cx guest sees the host's environment on every
   host").** cxvm serves a guest ITS OWN process environment, on every host, through two cx host calls
   at cyrius-private numbers above x86_64 Linux's table and the PE reroutes' 0xF0xx band, defined in
@@ -266,10 +265,10 @@ guarantee:
   through a relative path under it, a relative open reaches unrefused already. The other calls that
   store or follow a path have no Windows route in cxvm (`link`, `linkat`, `symlinkat`, `renameat`,
   `renameat2`, `openat`, `chdir` and `fchdir` answer -38 on every host; `readlink`, `stat` and
-  `mknodat` -38 on a Windows host), and `rename` reads both its paths by the open rule. A Linux or macOS host's cxvm
-  is byte-identical (its guest reaches the host's own roots). `tests/gates/codegen/cx_guest_system_roots.sh`
-  holds the rows (wine, a `C:` plant among them) and the cx crossos leg runs
-  `cx_guest_system_roots.tcyr` on every host's cxvm.
+  `mknodat` -38 on a Windows host), and `rename` reads both its paths by the open rule. A Linux or
+  macOS host's cxvm is byte-identical (its guest reaches the host's own roots).
+  `tests/gates/codegen/cx_guest_system_roots.sh` holds the rows (wine, a `C:` plant among them) and
+  the cx crossos leg runs `cx_guest_system_roots.tcyr` on every host's cxvm.
   **The directory, FIFO and child calls (6.7.16):** `getdents64` (217) translates its `n`-byte
   buffer, `mknodat` (259) its path (the guest's `AT_FDCWD`, -100, given as the host's; `dev` from the
   fifth register), `wait4` (61) its 4-byte status and its 144-byte `struct rusage` (either may be
