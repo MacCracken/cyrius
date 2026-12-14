@@ -1206,8 +1206,9 @@ fn test_allocator_fail_after(a, n): i64 {
     return 0;
 }
 
-# Read the running alloc count (number of successful alloc_via
-# calls, including ones that returned 0 because of fail_after).
+# Read the running request count: every alloc_via and realloc_via made
+# through this allocator since it was built or last reset_via'd, the ones
+# fail_after refused included. CHANGELOG [6.7.21]
 fn test_allocator_alloc_count(a): i64 {
     return load64(allocator_state(a));
 }
