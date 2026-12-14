@@ -28,6 +28,8 @@
 # ⚠ The bundle is built from THREE modules, not one: there is a separate, correct, 1024 KB
 # per-MODULE read cap that fails loudly ("module exceeds 1024KB read cap"), so a single large
 # module cannot produce a large bundle. That cap is not the defect under test.
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -44,7 +46,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 mkdir -p "$WORK/tools" && cp "$CYRIUS" "$WORK/tools/cyrius" && cp "$CC" "$WORK/tools/cycc" \
     && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/tools/cycc_aarch64" 2>/dev/null ) \
     && chmod +x "$WORK/tools/cyrius" "$WORK/tools/cycc" "$WORK/tools/cycc_aarch64" \
-    || { echo "SKIP: distlib_check_full_compare: could not stage cycc + cycc_aarch64 beside the CLI"; exit 77; }
+    || { echo "FAIL: distlib_check_full_compare: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
 CYRIUS="$WORK/tools/cyrius"
 
 mkdir -p "$WORK/p/src"

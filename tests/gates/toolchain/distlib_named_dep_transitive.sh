@@ -39,6 +39,8 @@
 # 6.7.13: no `_dep_note_nd_leaf` in the module loop's kept-fold branch → K1 K3 K4 RED (ct / boxed
 # recorded; K4's ct recorded for nd's ct_eq_bytes_lens, not the bundle's ct_eq_bytes); none in
 # `_dep_pull_submodule`'s → K2 RED; the CLI before the fix → K1-K4 RED.
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=distlib_named_dep_transitive
@@ -60,7 +62,7 @@ else "$CC" < cbt/cyrius.cyr > "$W/bin/cyrius" 2> "$W/cli.err" && [ -s "$W/bin/cy
 fi
 cp "$CC" "$W/bin/cycc" && "$CC" < src/main_aarch64.cyr > "$W/bin/cycc_aarch64" 2> /dev/null \
   && chmod +x "$W/bin/cyrius" "$W/bin/cycc" "$W/bin/cycc_aarch64" \
-  || { echo "SKIP: $G: could not stage cycc + cycc_aarch64 beside the CLI"; exit 77; }
+  || { echo "FAIL: $G: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
 V=$(tr -d '[:space:]' < VERSION)
 H="$W/home"
 mkdir -p "$H/versions/$V" && cp -r lib "$H/versions/$V/lib" && printf '%s\n' "$V" > "$H/current" \

@@ -474,7 +474,10 @@ if ( cd "$ROOT" && "$ROOT/build/cycc" < src/main_aarch64.cyr > "$D7/bin/cycc_aar
     check "  …and no dist/.dlverify-<pid> mirror" 0 "$(ls -d "$D7/p/dist"/.dlverify-* 2>/dev/null | wc -l | tr -d ' ')"
     sweep_for "$T/p7e"
 else
-    echo "  SKIP (named): axis 7 distlib row — cycc_aarch64 did not build from src/main_aarch64.cyr"
+    # 6.7.21 (test-suite pass B): the tree's compiler failing to build cycc_aarch64 is a FAIL; it was a
+    # named SKIP that did not even count. CHANGELOG [6.7.21]
+    echo "  FAIL: axis 7 distlib row — the tree's cycc did not build cycc_aarch64 from src/main_aarch64.cyr"
+    fails=$((fails + 1))
 fi
 # Stand-in compilers beside a private copy of the CLI (the CLI runs the cycc beside it).
 mkdir -p "$T/k1" "$T/k2"
@@ -586,9 +589,10 @@ if ( cd "$ROOT" && "$ROOT/build/cycc" < "$T/k7hup.cyr" > "$T/k7hup" 2> "$T/k7hup
     check "  …and under the HUP launcher the same shell dies of the signal (rc 129: SIGHUP back at SIG_DFL)" 129 "$k7r"
     [ "$K7_HUP" = default ] || K7_HUPL="$T/k7hup"
 else
-    echo "  SKIP (named): axis 7 HUP launcher rows — k7hup did not build with the tree's cycc:"
+    # 6.7.21 (test-suite pass B): the tree's compiler failing to build the launcher is a FAIL, not a SKIP.
+    echo "  FAIL: axis 7 HUP launcher rows — k7hup did not build with the tree's cycc:"
     sed 's/^/    /' "$T/k7hup.err" | head -5
-    K7_SKIPS=$((K7_SKIPS + 1))
+    fails=$((fails + 1))
 fi
 echo "  (SIGHUP in this shell: $K7_HUP${K7_HUPL:+ — the HUP rows run the CLI through k7hup})"
 # kill_run <tag> <SIG> <verb> [args...] — run the k2 CLI in the background, wait for its compiler,

@@ -21,6 +21,8 @@
 #   5  the source repo's own lib/ is the one it names (6.7.19)
 #   6-10 the remedy follows the compile's stdlib: [test] stdlib for a test / bench unit, an include
 #      under [build] test_standalone; a leaf the compile prepends gets none (6.7.20)
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -34,7 +36,7 @@ fail() { echo "FAIL: build_undefined_leaf_hint: $1"; exit 1; }
 CLI=${CYRIUS_BIN:-}
 mkdir -p "$W/tools"
 if [ -z "$CLI" ]; then
-    ( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$W/tools/cyrius" 2>/dev/null ) || { echo "SKIP: build_undefined_leaf_hint: cbt/cyrius.cyr did not build"; exit 77; }
+    ( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$W/tools/cyrius" 2>/dev/null ) || { echo "FAIL: build_undefined_leaf_hint: cbt/cyrius.cyr did not build — the compiler under test did not build it"; exit 1; }
 else
     cp "$CLI" "$W/tools/cyrius"
 fi

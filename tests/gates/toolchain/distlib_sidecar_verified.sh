@@ -30,6 +30,8 @@
 #      re-added `syscalls_windows` and `syscalls_macos` — putting Windows syscalls in a Linux
 #      build — and still not `syscalls`. Axis 3 pins this.
 #   3. `pub fn` is invisible to a bare `fn `/`var ` scan, and the snapshot has 322 of them.
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -49,7 +51,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 mkdir -p "$WORK/tools" && cp "$CYRIUS" "$WORK/tools/cyrius" && cp "$CC" "$WORK/tools/cycc" \
     && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/tools/cycc_aarch64" 2>/dev/null ) \
     && chmod +x "$WORK/tools/cyrius" "$WORK/tools/cycc" "$WORK/tools/cycc_aarch64" \
-    || { echo "SKIP: distlib_sidecar_verified: could not stage cycc + cycc_aarch64 beside the CLI"; exit 77; }
+    || { echo "FAIL: distlib_sidecar_verified: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
 CYRIUS="$WORK/tools/cyrius"
 [ -d "$SNAP" ] || { echo "SKIP: distlib_sidecar_verified: no stdlib snapshot at $SNAP"; exit 77; }
 

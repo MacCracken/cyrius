@@ -23,6 +23,8 @@
 # ⚠ UNDEFINED FNS ARE THE ONE EXPECTED FAILURE and are downgraded with --allow-undef (a
 # bundle deliberately ships no stdlib). EVERYTHING else must stay fatal — otherwise this
 # is a green placebo again, just a slower one.
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CY="$ROOT/build/cyrius"
@@ -43,7 +45,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 mkdir -p "$D/tools" && cp "$CY" "$D/tools/cyrius" && cp "$CC" "$D/tools/cycc" \
     && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$D/tools/cycc_aarch64" 2>/dev/null ) \
     && chmod +x "$D/tools/cyrius" "$D/tools/cycc" "$D/tools/cycc_aarch64" \
-    || { echo "SKIP: distlib_bundle_selfcheck: could not stage cycc + cycc_aarch64 beside the CLI"; exit 77; }
+    || { echo "FAIL: distlib_bundle_selfcheck: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
 CY="$D/tools/cyrius"
 
 mkdir -p "$D/p/src" "$D/p/dist"

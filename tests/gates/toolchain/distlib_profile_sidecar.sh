@@ -41,6 +41,8 @@
 # are dropped — each leaf must simply be present, which is what a consumer needs. The
 # `[deps] stdlib` line below is no longer an input to any sidecar (it still drives this
 # package's own auto-prepend).
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 # 6.6.11 (K8): a candidate CLI / compiler can be tested — CYRIUS_BIN / CYCC, as every gate takes.
@@ -61,7 +63,7 @@ mkdir -p "$W/pkg/src" "$W/pkg/lib" "$W/pkg/dist" "$W/home/bin"
 cp "$CC" "$W/home/bin/cycc" && cp "$CLI" "$W/home/bin/cyrius" \
     && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$W/home/bin/cycc_aarch64" 2>/dev/null ) \
     && chmod +x "$W/home/bin/cycc" "$W/home/bin/cyrius" "$W/home/bin/cycc_aarch64" \
-    || { echo "SKIP: distlib_profile_sidecar: could not stage cycc + cycc_aarch64 into the fake home"; exit 77; }
+    || { echo "FAIL: distlib_profile_sidecar: could not stage cycc + cycc_aarch64 into the fake home — the compiler under test did not build it"; exit 1; }
 CLI="$W/home/bin/cyrius"
 cp -R "$ROOT/lib" "$W/home/lib"
 CYRIUS_HOME="$W/home"; export CYRIUS_HOME
