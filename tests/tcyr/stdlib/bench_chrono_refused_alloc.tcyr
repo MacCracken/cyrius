@@ -33,6 +33,11 @@ fn main(): i64 {
     assert_eq(dt_year(dt), 0 - 1, "no month table: dt_year is -1 (it was SIGSEGV)");
     assert_eq(dt_second(dt), 0 - 1, "no month table: dt_second is -1");
     assert_eq(epoch_to_date(0), 0, "no month table: epoch_to_date still reports 0");
+    # The parsers never read the table (6.7.21, days_from_civil): until then a month past
+    # January loaded through the table's 0 pointer, a SIGSEGV.
+    assert_eq(iso8601_parse("1972-03-01T00:00:00Z"), 68256000, "no month table: iso8601_parse (it was SIGSEGV)");
+    var mar1 = dt_strptime("1972-03-01", "%Y-%m-%d");
+    assert_eq(mar1, 68256000 * 1000000000, "no month table: dt_strptime (it was SIGSEGV)");
     ALLOC_MAX = saved;
 
     # ---- chrono, table present, every later alloc refused: the accessors still answer ----

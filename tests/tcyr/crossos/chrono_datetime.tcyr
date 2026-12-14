@@ -64,6 +64,67 @@ fn test_strptime() {
     assert_eq(dt_strptime("2026-13-01T00:00:00Z", "%Y-%m-%dT%H:%M:%SZ"), 0 - 1, "out-of-range month -> -1");
 }
 
+# 6.7.21 (issues/2026-11-09-chrono-dates-before-1970-silently-wrong.md): the calendar is
+# proleptic Gregorian for any year. The filed repro's six lines, verbatim in value: each was
+# WRONG but the 1972 control (1958 parsed to 0, 1969-12-31T23:59:59 to 31535999, epoch -1
+# decoded to 1970-01-01 hour 0).
+fn test_before_1970() {
+    test_group("dates before 1970 (the filed repro)");
+    assert_eq(iso8601_parse("1958-01-01T00:00:00Z"), 0 - 378691200, "iso8601_parse(1958-01-01T00:00:00Z)");
+    assert_eq(iso8601_parse("1969-12-31T23:59:59Z"), 0 - 1, "iso8601_parse(1969-12-31T23:59:59Z)");
+    var d = dt_from_epoch_secs(0 - 1);
+    assert_eq(dt_year(d), 1969, "dt_year(epoch -1)");
+    assert_eq(dt_day(d), 31, "dt_day(epoch -1)");
+    assert_eq(dt_hour(d), 23, "dt_hour(epoch -1)");
+    assert_eq(iso8601_parse("1972-01-01T00:00:00Z"), 63072000, "iso8601_parse(1972-01-01T00:00:00Z), the control");
+    # -1 is both 1969-12-31T23:59:59Z and iso8601_parse's error: iso8601_parse_ok tells them apart.
+    var out = 7;
+    assert_eq(iso8601_parse_ok("1969-12-31T23:59:59Z", &out), 1, "parse_ok: 1969-12-31T23:59:59Z parses");
+    assert_eq(out, 0 - 1, "parse_ok: ... to -1");
+    out = 7;
+    assert_eq(iso8601_parse_ok("1969-13-31T23:59:59Z", &out), 0, "parse_ok: month 13 does not");
+    assert_eq(out, 7, "parse_ok: out untouched on a refusal");
+    assert_eq(iso8601_parse("1969-13-31T23:59:59Z"), 0 - 1, "iso8601_parse: month 13 -> -1");
+    assert_eq(dt_month(d), 12, "dt_month(epoch -1)");
+    assert_eq(dt_minute(d), 59, "dt_minute(epoch -1)");
+    assert_eq(dt_second(d), 59, "dt_second(epoch -1)");
+    assert_eq(iso8601_parse("1900-03-01T00:00:00Z"), 0 - 2203891200, "1900-03-01 (1900 is not a leap year)");
+    assert_eq(iso8601_parse("1600-02-29T12:00:00Z"), 0 - 11670955200, "1600-02-29 (1600 is)");
+    var e = dt_from_epoch_secs(0 - 41558400);
+    assert_eq(dt_year(e), 1968, "1968-09-07: year");
+    assert_eq(dt_month(e), 9, "1968-09-07: month");
+    assert_eq(dt_day(e), 7, "1968-09-07: day");
+}
+
+fn test_dt_before_1970() {
+    test_group("dt_format / a DateTime before 1970");
+    # The writers printed the decoder's negative fields as non-digits: "1970-01-01 00:00:0/",
+    # and for -41558400 a NUL ended the text at "1970-01-".
+    var m1 = dt_from_epoch_secs(0 - 1);
+    assert_streq(dt_format(m1, "%Y-%m-%d %H:%M:%S"), "1969-12-31 23:59:59", "dt_format at epoch -1");
+    var m2 = dt_from_epoch_secs(0 - 41558400);
+    assert_streq(dt_format(m2, "%Y-%m-%d|%e"), "1968-09-07| 7", "dt_format at -41558400 (the NUL case)");
+    # A DateTime of -1 ns is in second -1 (floor), 1969-12-31T23:59:59, not 1970-01-01T00:00:00.
+    assert_eq(dt_year(0 - 1), 1969, "dt of -1 ns: year");
+    assert_eq(dt_second(0 - 1), 59, "dt of -1 ns: second");
+    assert_streq(dt_format(0 - 1, "%Y-%m-%dT%H:%M:%S"), "1969-12-31T23:59:59", "dt_format of -1 ns");
+    assert_eq(dt_second(0 - 1000000000), 59, "dt of -1 s: second");
+    assert_eq(dt_second(0 - 1000000001), 58, "dt of -1 s - 1 ns: second 58");
+    assert_eq(dt_epoch_secs(0 - 1), 0, "dt_epoch_secs keeps its truncation (-1 ns -> 0)");
+    assert_eq(dt_strptime("1958-01-01", "%Y-%m-%d"), (0 - 378691200) * 1000000000, "dt_strptime: 1958-01-01");
+    var iso = "%Y-%m-%dT%H:%M:%SZ";
+    assert_eq(dt_strptime("1969-12-31T23:59:59Z", iso), 0 - 1000000000, "dt_strptime: 1969-12-31T23:59:59");
+    # A DateTime holds 1677-09-21T00:12:44Z .. 2262-04-11T23:47:16Z: outside, -1, never a wrapped i64.
+    var f = "%Y-%m-%d %H:%M:%S";
+    var first = (0 - 9223372036) * 1000000000;
+    assert_eq(dt_strptime("1677-09-21 00:12:44", f), first, "dt_strptime: the first whole second");
+    assert_eq(dt_strptime("1677-09-21 00:12:43", f), 0 - 1, "dt_strptime: the second before it -> -1");
+    assert_eq(dt_strptime("2262-04-11 23:47:16", f), 9223372036 * 1000000000, "dt_strptime: the last whole second");
+    assert_eq(dt_strptime("2262-04-11 23:47:17", f), 0 - 1, "dt_strptime: the second after it -> -1 (it wrapped)");
+    assert_eq(dt_strptime("9999-12-31", "%Y-%m-%d"), 0 - 1, "dt_strptime: 9999-12-31 -> -1 (it wrapped)");
+    assert_eq(dt_strptime("0000-01-01", "%Y-%m-%d"), 0 - 1, "dt_strptime: 0000-01-01 -> -1");
+}
+
 fn main() {
     alloc_init();
     test_accessors();
@@ -71,6 +132,8 @@ fn main() {
     test_arithmetic();
     test_format();
     test_strptime();
+    test_before_1970();
+    test_dt_before_1970();
     return assert_summary();
 }
 

@@ -964,6 +964,7 @@ chrono::is_leap_year/1
 chrono::iso8601/1
 chrono::iso8601_now/0
 chrono::iso8601_parse/1
+chrono::iso8601_parse_ok/2
 chrono::sleep_ms/1
 ct::ct_eq_bytes/3
 ct::ct_eq_bytes_lens/4
