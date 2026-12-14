@@ -39,6 +39,9 @@
 #     payload is gone too: restoring it fails its allocates-nothing row.) (lib/ws.cyr's sender had a fourth,
 #     its masked copy; 6.6.20 removed that allocation, and its two rows now pin that the sender
 #     allocates nothing — restoring an alloc there fails them "allocated MORE".)
+#   * 6.7.21: str_builder_putc_a / add_byte_a / add_json_str_a / add_json_cstr_a ignoring their grow's
+#     -1 (writing into the full builder anyway) -> rc 1, "did not return its sentinel" at k=1 (and the
+#     6.7.20 lib/, which has none of the four, does not compile: four reachable undefined fns)
 #   * every lib/ file at its pre-6.6.10 state   -> rc 139 at the first row
 #   * 6.7.19: lib/thread.cyr's thread_create back to an alloc()'d handle -> "allocated MORE" (its
 #     row pins that it allocates nothing; the handle and slot block live in the stack mapping)
@@ -145,6 +148,20 @@ var _fi_big[200];
 # A thread body that does nothing (the thread_create row).
 fn _fi_thr_body(a): i64 { return 0; }
 
+# A builder whose 64-byte inline buffer is full, made before arming: its next grow is the next
+# alloc (6.7.21's four non-aborting builder verbs).
+fn _fi_full_sb(): i64 {
+    var b = str_builder_new();
+    str_builder_add_cstr(b, "0123456789012345678901234567890123456789012345678901234567890123");
+    return b;
+}
+
+# 1 when the builder holds `n` bytes.
+fn _fi_sb_len(b, n): i64 {
+    if (load64(b + 8) == n) { return 1; }
+    return 0;
+}
+
 # str_len, or -1 for a refused (0) result — a served row must not dereference a refusal.
 fn _norm_len(s): i64 {
     if (s == 0) { return 0 - 1; }
@@ -193,6 +210,21 @@ fn main(): i64 {
     var wo = str_from("world");
     var th = str_from("there");
     _fi_arm(1); _refused("str_replace", 1, str_replace(s, wo, th), 0);
+    # The four non-aborting builder verbs (6.7.21's a3): a full builder's grow refused returns -1
+    # with the builder unchanged; served, the grow takes exactly one block.
+    var da = default_alloc();
+    var fb1 = _fi_full_sb();
+    _fi_arm(1); _refused("str_builder_putc_a", 1, str_builder_putc_a(da, fb1, 120), 0 - 1);
+    _fi_arm(2); _served("str_builder_putc_a", 2, _fi_sb_len(fb1, 64) + str_builder_putc_a(da, fb1, 120) == 1);
+    var fb2 = _fi_full_sb();
+    _fi_arm(1); _refused("str_builder_add_byte_a", 1, str_builder_add_byte_a(da, fb2, 120), 0 - 1);
+    _fi_arm(2); _served("str_builder_add_byte_a", 2, _fi_sb_len(fb2, 64) + str_builder_add_byte_a(da, fb2, 120) == 1);
+    var fb3 = _fi_full_sb();
+    _fi_arm(1); _refused("str_builder_add_json_str_a", 1, str_builder_add_json_str_a(da, fb3, wo), 0 - 1);
+    _fi_arm(2); _served("str_builder_add_json_str_a", 2, _fi_sb_len(fb3, 64) + str_builder_add_json_str_a(da, fb3, wo) == 1);
+    var fb4 = _fi_full_sb();
+    _fi_arm(1); _refused("str_builder_add_json_cstr_a", 1, str_builder_add_json_cstr_a(da, fb4, "x"), 0 - 1);
+    _fi_arm(2); _served("str_builder_add_json_cstr_a", 2, _fi_sb_len(fb4, 64) + str_builder_add_json_cstr_a(da, fb4, "x") == 1);
 
     _fi_arm(1); _refused("regex_compile", 1, regex_compile("a+b"), 0);
     var re = regex_compile("a+b");
@@ -588,7 +620,7 @@ _run_probe() {
     [ -n "$_n" ] || fail "$_p printed no row count — it did not run to the end"
 }
 _run_probe probe; n=$_n
-[ "$n" -ge 67 ] || fail "only $n rows ran in probe (floor 67; 65 until 6.7.21 gave the two case maps an allocates-no-code-point-slot row each; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap, 63 until 6.7.19's str_cstr_from_buf added two) — the probe is not exercising the sites it names"
+[ "$n" -ge 75 ] || fail "only $n rows ran in probe (floor 75; 67 until 6.7.21 gave the four non-aborting builder verbs a refused and a served row each; 65 until 6.7.21 gave the two case maps an allocates-no-code-point-slot row each; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap, 63 until 6.7.19's str_cstr_from_buf added two) — the probe is not exercising the sites it names"
 _run_probe ws_probe; nw=$_n
 [ "$nw" -ge 15 ] || fail "only $nw rows ran in ws_probe (floor 15; 12 until 6.7.18 added the three pending-bytes rows)"
 _run_probe wss_probe; ns=$_n

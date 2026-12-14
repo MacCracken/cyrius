@@ -121,52 +121,90 @@ fn println_str(s: Str): i64 {
 # str_data(0) (SIGSEGV). issues/2026-11-11-derive-writer-faults-on-a-zero-str-
 # field.md, CHANGELOG [6.7.19]
 fn str_builder_add_json_str(sb, s: Str): i64 {
-    if (s == 0) { return str_builder_add_cstr(sb, "null"); }
-    str_builder_putc(sb, 34);                # opening "
+    if (str_builder_add_json_str_a(_sb_owner(sb), sb, s) != 0) { _sb_alloc_failed(); }
+    return 0;
+}
+
+# 6.7.21 — str_builder_add_json_str through `a`: 0, or -1 with the builder unchanged when the grow
+# is refused (the plain form ends the process there; pramana and bodh reserved the room by hand,
+# and the derive writer had no way to report it). The escaped length is counted first and the room
+# taken in one grow, so a refusal leaves no half-written string. The bytes are the plain form's.
+fn str_builder_add_json_str_a(a, sb, s: Str): i64 {
+    if (s == 0) { return str_builder_add_cstr_a(a, sb, "null"); }
     var data = str_data(s);
     var slen = str_len(s);
+    var need = 2;
     var ji = 0;
     while (ji < slen) {
-        var bc = load8(data + ji);
-        if (bc == 34) {                      # "  → \"
-            str_builder_putc(sb, 92);
-            str_builder_putc(sb, 34);
-        } else { if (bc == 92) {              # \  → \\
-                str_builder_putc(sb, 92);
-                str_builder_putc(sb, 92);
-            } else { if (bc == 8) {               # \b → \b
-                    str_builder_putc(sb, 92);
-                    str_builder_putc(sb, 98);
-                } else { if (bc == 9) {               # \t → \t
-                        str_builder_putc(sb, 92);
-                        str_builder_putc(sb, 116);
-                    } else { if (bc == 10) {              # \n → \n
-                            str_builder_putc(sb, 92);
-                            str_builder_putc(sb, 110);
-                        } else { if (bc == 12) {              # \f → \f
-                                str_builder_putc(sb, 92);
-                                str_builder_putc(sb, 102);
-                            } else { if (bc == 13) {              # \r → \r
-                                    str_builder_putc(sb, 92);
-                                    str_builder_putc(sb, 114);
-                                } else { if (bc < 32) {               # other ctl → \u00XX
-                                        str_builder_putc(sb, 92);
-                                        str_builder_putc(sb, 117);
-                                        str_builder_putc(sb, 48);
-                                        str_builder_putc(sb, 48);
-                                        var hi = (bc >> 4) & 0xF;
-                                        var lo = bc & 0xF;
-                                        if (hi < 10) { str_builder_putc(sb, 48 + hi); }
-                                        else { str_builder_putc(sb, 87 + hi); }
-                                        if (lo < 10) { str_builder_putc(sb, 48 + lo); }
-                                        else { str_builder_putc(sb, 87 + lo); }
-                                    } else {                              # 0x20..0xFF → verbatim
-                                        str_builder_putc(sb, bc);
-                                    } } } } } } } }
+        need = need + _sb_json_width(load8(data + ji));
         ji = ji + 1;
     }
-    str_builder_putc(sb, 34);                # closing "
+    if (_sb_grow_a(a, sb, need) != 0) { return 0 - 1; }
+    var d = load64(sb) + load64(sb + 8);
+    store8(d, 34);                           # opening "
+    var o = 1;
+    ji = 0;
+    while (ji < slen) {
+        var bc = load8(data + ji);
+        if (_sb_json_width(bc) == 1) {
+            store8(d + o, bc);               # 0x20..0xFF but " and \ : verbatim
+            o = o + 1;
+        } else {
+            o = o + _sb_json_esc(d + o, bc);
+        }
+        ji = ji + 1;
+    }
+    store8(d + o, 34);                       # closing "
+    store64(sb + 8, load64(sb + 8) + o + 1);
     return 0;
+}
+
+# The bytes `bc` takes inside a JSON string (RFC 8259 §7): 1 verbatim (0x20..0xFF but `"` and
+# `\`), 2 for `"`, `\` and the five named controls (\b \t \n \f \r), 6 for any other control
+# (\u00XX). CHANGELOG [6.7.21]
+fn _sb_json_width(bc): i64 {
+    if (bc >= 32) {
+        if (bc == 34) { return 2; }
+        if (bc == 92) { return 2; }
+        return 1;
+    }
+    if (bc == 8) { return 2; }
+    if (bc == 9) { return 2; }
+    if (bc == 10) { return 2; }
+    if (bc == 12) { return 2; }
+    if (bc == 13) { return 2; }
+    return 6;
+}
+
+# Write the escape of `bc` (a byte _sb_json_width does not pass verbatim) at `d`: `\"` `\\` `\b`
+# `\t` `\n` `\f` `\r`, else `\u00XX` in lowercase hex. Returns the bytes written (2 or 6).
+# CHANGELOG [6.7.21]
+fn _sb_json_esc(d, bc): i64 {
+    store8(d, 92);
+    var e = 0;
+    if (bc == 34) { e = 34; }
+    if (bc == 92) { e = 92; }
+    if (bc == 8) { e = 98; }
+    if (bc == 9) { e = 116; }
+    if (bc == 10) { e = 110; }
+    if (bc == 12) { e = 102; }
+    if (bc == 13) { e = 114; }
+    if (e != 0) {
+        store8(d + 1, e);
+        return 2;
+    }
+    store8(d + 1, 117);
+    store8(d + 2, 48);
+    store8(d + 3, 48);
+    store8(d + 4, _sb_hex_digit((bc >> 4) & 0xF));
+    store8(d + 5, _sb_hex_digit(bc & 0xF));
+    return 6;
+}
+
+# The lowercase hex digit of `v` (0..15). CHANGELOG [6.7.21]
+fn _sb_hex_digit(v): i64 {
+    if (v < 10) { return 48 + v; }
+    return 87 + v;
 }
 
 # 6.7.10 — a C string (NUL-terminated) as a JSON value: `null` for a NULL pointer, else its bytes
@@ -176,11 +214,18 @@ fn str_builder_add_json_str(sb, s: Str): i64 {
 # passed by ADDRESS (`&t`): a `Str` local passed by name reaches an `s: Str` parameter as its
 # data word (issues/archived/2026-10-12-inline-str-local-passed-to-str-param-wrong-value.md). CHANGELOG [6.7.10]
 fn str_builder_add_json_cstr(sb, p): i64 {
-    if (p == 0) { return str_builder_add_cstr(sb, "null"); }
+    if (str_builder_add_json_cstr_a(_sb_owner(sb), sb, p) != 0) { _sb_alloc_failed(); }
+    return 0;
+}
+
+# 6.7.21 — str_builder_add_json_cstr through `a`: 0, or -1 with the builder unchanged when the grow
+# is refused (the plain form ends the process there). The bytes are the plain form's.
+fn str_builder_add_json_cstr_a(a, sb, p): i64 {
+    if (p == 0) { return str_builder_add_cstr_a(a, sb, "null"); }
     var t[16];
     store64(&t, p);
     store64(&t + 8, strlen(p));
-    return str_builder_add_json_str(sb, &t);
+    return str_builder_add_json_str_a(a, sb, &t);
 }
 
 # The value of the four hex digits at `p` (0-9 a-f A-F), or -1 when one is not a hex digit.
@@ -687,6 +732,13 @@ fn _sb_grow(sb, n): i64 {
     return _sb_grow_a(_sb_owner(sb), sb, n);
 }
 
+# The end of a plain appender whose grow was refused (it has no error return; CYRIUS-2026-0004): the
+# message, then exit 1. CHANGELOG [6.7.21]
+fn _sb_alloc_failed(): i64 {
+    syscall(1, 2, "str_builder: alloc failed\n", 26);
+    return _sb_die();
+}
+
 # CYRIUS-2026-0004 (v6.1.38): abort on a string-builder grow OOM, mirroring _vec_die — the
 # back-compat builders have no error return, so (like vec_push) they write the
 # diagnostic + exit(1) rather than corrupt the heap past the old allocation.
@@ -751,10 +803,19 @@ fn str_builder_add_cstr(sb, cstr): i64 {
 # stash a one-byte cstring. Required by agnosys 1.1.12 verbatim
 # repro (the original filing's spec uses this shape).
 fn str_builder_putc(sb, ch): i64 {
-    if (_sb_grow(sb, 1) != 0) { syscall(1, 2, "str_builder: alloc failed\n", 26); _sb_die(); }
-    var buf = load64(sb);
+    if (str_builder_putc_a(_sb_owner(sb), sb, ch) != 0) { _sb_alloc_failed(); }
+    return 0;
+}
+
+# 6.7.21 — str_builder_putc through `a`: the byte `ch & 0xFF` appended, 0; or -1 with the builder
+# unchanged when the grow is refused (the plain form ends the process there; a printer written on
+# putc had no way to report it).
+fn str_builder_putc_a(a, sb, ch): i64 {
     var len = load64(sb + 8);
-    store8(buf + len, ch & 0xFF);
+    if (len >= load64(sb + 16)) {
+        if (_sb_grow_a(a, sb, 1) != 0) { return 0 - 1; }
+    }
+    store8(load64(sb) + len, ch & 0xFF);
     store64(sb + 8, len + 1);
     return 0;
 }
@@ -898,12 +959,14 @@ fn str_builder_add_str(sb, s): i64 {
 
 # str_builder_add_byte — append a single byte
 fn str_builder_add_byte(sb, byte): i64 {
-    if (_sb_grow(sb, 1) != 0) { syscall(1, 2, "str_builder: alloc failed\n", 26); _sb_die(); }
-    var buf = load64(sb);
-    var len = load64(sb + 8);
-    store8(buf + len, byte);
-    store64(sb + 8, len + 1);
+    if (str_builder_add_byte_a(_sb_owner(sb), sb, byte) != 0) { _sb_alloc_failed(); }
     return 0;
+}
+
+# 6.7.21 — str_builder_add_byte through `a`: the low byte of `byte` appended, 0; or -1 with the
+# builder unchanged when the grow is refused (the plain form ends the process there).
+fn str_builder_add_byte_a(a, sb, byte): i64 {
+    return str_builder_putc_a(a, sb, byte);
 }
 
 # str_contains_cstr — check if Str contains a C string needle

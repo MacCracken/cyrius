@@ -9872,7 +9872,11 @@ its owner (the inline buffer never), so 1 MB of `str_builder_putc` + build keeps
 result on the bump heap (it kept 3.1x). A builder made in a full fixed arena now ends with
 `str_builder: alloc failed` at the grow its plain appender cannot get, where it spilled to the
 global heap. Never free a builder's old buffer yourself after a grow (a double free through a
-freeing Allocator), and never keep a pointer into it across one.
+freeing Allocator), and never keep a pointer into it across one. Every appender has a form that
+returns -1 with the builder unchanged where the plain one ends the process with that message:
+`str_builder_add_a`, `_add_cstr_a`, `_add_int_a`, and since 6.7.21 `str_builder_putc_a`,
+`_add_byte_a`, `_add_json_str_a` and `_add_json_cstr_a` (a JSON string's escaped length is counted
+first and taken in one grow, so a refusal leaves no half-written string).
 
 A constructor that takes two or more blocks through its Allocator — `vec_new_a`, `map_new_a` and
 its Str / u64 forms, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`,

@@ -27,6 +27,9 @@
 #   7. str_builder_add_cstr on a builder made in a full fixed arena: exit 1, "str_builder: alloc
 #      failed" — the plain appenders grow through the builder's recorded Allocator (6.7.21's a3);
 #      they grew through default_alloc() and the builder spilled to the global heap.
+#   8 - 11. str_builder_putc / _add_byte / _add_json_str / _add_json_cstr, the same builder: exit 1,
+#      "str_builder: alloc failed" — since 6.7.21 each is a wrapper over its `_a` form (-1 on a
+#      refused grow) and must still end the process there, never append past the buffer.
 #
 # MUTATION LEDGER (6.7.21, scratch lib/ copies)
 #   * vec_push's VEC_CAP_MAX branch removed          -> row 1 FAIL ("vec: alloc failed")
@@ -34,7 +37,8 @@
 #   * map_u64_set's capacity exit removed            -> row 5 FAIL (exit 0, "rc=-1")
 #   * _map_cap_refused answering 1 always            -> rows 4 and 6 FAIL
 #   The 6.7.20 lib/ passes rows 1 - 6: the plain forms' exits are unchanged by design.
-#   * _sb_grow back on default_alloc() (6.7.20's)    -> row 7 FAIL (exit 0, " returned": it spilled)
+#   * the 6.7.20 lib/str.cyr (every grow on default_alloc()) -> rows 7 - 11 FAIL (exit 0, " returned": it spilled)
+#   * str_builder_putc's wrapper ignoring putc_a's -1 -> row 8 FAIL (exit 0, " returned")
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -179,6 +183,16 @@ syscall(60, 0);
 CYR
 row 7 1 "inline" "str_builder: alloc failed"
 
+# rows 8 - 11: the four plain appenders that became wrappers over their `_a` forms in 6.7.21.
+n=8
+for call in 'str_builder_putc(sb, 33)' 'str_builder_add_byte(sb, 33)' \
+  'str_builder_add_json_str(sb, str_from("!"))' 'str_builder_add_json_cstr(sb, "!")'; do
+    sed "s/str_builder_add_cstr(sb, \"!\");/$call;/" "$W/p7.cyr" > "$W/p$n.cyr"
+    grep -q "$call" "$W/p$n.cyr" || fail "row $n: the probe does not call $call"
+    row $n 1 "inline" "str_builder: alloc failed"
+    n=$((n + 1))
+done
+
 [ "$FAIL" -eq 0 ] || exit 1
-echo "PASS: capacity_cap_exits (7 rows: vec_push, map_set and map_u64_set name the cap past VEC_CAP_MAX / MAP_CAP_MAX and the refused allocation otherwise; map_u64_set still returns -1 on a refused allocation; a full fixed-arena builder's plain append ends with 'str_builder: alloc failed')"
+echo "PASS: capacity_cap_exits (11 rows: vec_push, map_set and map_u64_set name the cap past VEC_CAP_MAX / MAP_CAP_MAX and the refused allocation otherwise; map_u64_set still returns -1 on a refused allocation; a full fixed-arena builder's plain appenders (add_cstr, putc, add_byte, add_json_str, add_json_cstr) end with 'str_builder: alloc failed')"
 exit 0

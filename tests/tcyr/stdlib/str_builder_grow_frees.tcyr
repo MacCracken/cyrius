@@ -18,7 +18,9 @@
 # through another Allocator frees through the owner and records the new one; the plain appenders
 # grow through the recorded Allocator (an arena builder no longer spills to the global heap);
 # test_allocator() sees one request per grow; poison_allocator() quarantines what a builder
-# outgrew and the sweep finds nothing; 1 MB of putc + build keeps <= 2.1x its result (3.10x).
+# outgrew and the sweep finds nothing; 1 MB of putc + build keeps <= 2.1x its result (3.10x);
+# str_builder_putc_a / add_byte_a / add_json_str_a / add_json_cstr_a return -1 on a refused grow
+# with the builder unchanged (no half-written string), and every form writes the 6.7.20 bytes.
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/str.cyr"
@@ -252,5 +254,111 @@ str_builder_add_cstr(s8, chunk);
 assert_neq(load64(s8), old8, "an allocation above it: the grow copies");
 assert_eq(load8(load64(s8) + 64), 33, "the text moved with it");
 assert_eq(load64(s8 + 8), 64 + 1 + 128, "len 193");
+
+# ---- the four non-aborting verbs (6.7.21's a3; the issue's pramana / bodh ask and
+# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md item 3) ----
+
+# The 6.7.20 escaper, putc by putc: the bytes str_builder_add_json_str wrote before it counted
+# the escaped length first. The new forms must write exactly these.
+fn ref_json(sb, data, slen): i64 {
+    str_builder_putc(sb, 34);
+    var ji = 0;
+    while (ji < slen) {
+        ref_byte(sb, load8(data + ji));
+        ji = ji + 1;
+    }
+    str_builder_putc(sb, 34);
+    return 0;
+}
+
+# One byte of the 6.7.20 escaper.
+fn ref_byte(sb, bc): i64 {
+    if (bc == 34) { str_builder_putc(sb, 92); return str_builder_putc(sb, 34); }
+    if (bc == 92) { str_builder_putc(sb, 92); return str_builder_putc(sb, 92); }
+    if (bc == 8) { str_builder_putc(sb, 92); return str_builder_putc(sb, 98); }
+    if (bc == 9) { str_builder_putc(sb, 92); return str_builder_putc(sb, 116); }
+    if (bc == 10) { str_builder_putc(sb, 92); return str_builder_putc(sb, 110); }
+    if (bc == 12) { str_builder_putc(sb, 92); return str_builder_putc(sb, 102); }
+    if (bc == 13) { str_builder_putc(sb, 92); return str_builder_putc(sb, 114); }
+    if (bc < 32) {
+        str_builder_putc(sb, 92);
+        str_builder_putc(sb, 117);
+        str_builder_putc(sb, 48);
+        str_builder_putc(sb, 48);
+        var hi = (bc >> 4) & 0xF;
+        var lo = bc & 0xF;
+        if (hi < 10) { str_builder_putc(sb, 48 + hi); } else { str_builder_putc(sb, 87 + hi); }
+        if (lo < 10) { str_builder_putc(sb, 48 + lo); } else { str_builder_putc(sb, 87 + lo); }
+        return 0;
+    }
+    return str_builder_putc(sb, bc);
+}
+
+# 1 when builders x and y hold the same bytes.
+fn same_text(x, y): i64 {
+    if (load64(x + 8) != load64(y + 8)) { return 0; }
+    return memeq(load64(x), load64(y), load64(x + 8));
+}
+
+test_group("str_builder_add_json_str(_a) write the 6.7.20 bytes: all 256 byte values, null");
+var all = alloc(256);
+i = 0;
+while (i < 256) { store8(all + i, i); i = i + 1; }
+var sall = str_new(all, 256);
+var want = str_builder_new();
+ref_json(want, all, 256);
+var got = str_builder_new();
+assert_eq(str_builder_add_json_str(got, sall), 0, "plain: 0");
+assert_eq(same_text(got, want), 1, "plain: every byte value escaped as before");
+var got_a = str_builder_new_a(ca);
+assert_eq(str_builder_add_json_str_a(ca, got_a, sall), 0, "_a: 0");
+assert_eq(same_text(got_a, want), 1, "_a: the same bytes");
+var elen = 2 + 222 + 7 * 2 + 27 * 6;
+assert_eq(load64(got + 8), elen, "the escaped length: 2 quotes, 222 verbatim, 7 named, 27 \\u00XX");
+var gn = str_builder_new();
+str_builder_add_json_str(gn, 0);
+str_builder_add_json_cstr(gn, 0);
+assert_eq(str_builder_add_json_str_a(ca, gn, 0), 0, "_a of a 0 Str: 0");
+assert_eq(str_builder_add_json_cstr_a(ca, gn, 0), 0, "_a of a NULL cstr: 0");
+assert_eq(str_eq_cstr(str_builder_build(gn), "nullnullnullnull"), 1, "0 / NULL are null, plain and _a");
+var gc = str_builder_new();
+assert_eq(str_builder_add_json_cstr_a(ca, gc, "a\"b\\c\nd\x01"), 0, "add_json_cstr_a: 0");
+str_builder_add_json_cstr(gc, "a\"b\\c\nd\x01");
+var gcw = "\"a\\\"b\\\\c\\nd\\u0001\"";
+var gcs = str_builder_build(gc);
+assert_eq(str_len(gcs), 2 * strlen(gcw), "a C string, _a and plain: twice the escaped text");
+assert_eq(memeq(str_data(gcs), gcw, strlen(gcw)) + memeq(str_data(gcs) + strlen(gcw), gcw, strlen(gcw)), 2,
+  "a C string, _a and plain alike");
+var gp = str_builder_new();
+assert_eq(str_builder_putc_a(ca, gp, 0x141), 0, "putc_a: 0");
+assert_eq(str_builder_add_byte_a(ca, gp, 0x2242), 0, "add_byte_a: 0");
+str_builder_putc(gp, 0x143);
+str_builder_add_byte(gp, 0x2244);
+assert_eq(str_eq_cstr(str_builder_build(gp), "ABCD"), 1, "putc / add_byte (and _a) append the low byte");
+
+test_group("the four _a verbs return -1 on a refused grow, the builder unchanged");
+var ft = test_allocator();
+var fs = str_builder_new_a(ft);
+str_builder_add_cstr_a(ft, fs, "0123456789012345678901234567890123456789012345678901234567890");
+var fs_buf = load64(fs);
+test_allocator_fail_after(ft, 0);
+var q = str_from("0123456789");
+assert_eq(str_builder_putc_a(ft, fs, 120), 0, "putc_a with room: 0, no request");
+assert_eq(str_builder_add_byte_a(ft, fs, 121), 0, "add_byte_a with room: 0, no request");
+assert_eq(str_builder_add_json_str_a(ft, fs, q), 0 - 1, "add_json_str_a needing a grow: -1 (12 bytes, 1 free)");
+assert_eq(load64(fs + 8), 63, "len unchanged: no half-written string");
+assert_eq(str_builder_add_json_cstr_a(ft, fs, "z"), 0 - 1, "add_json_cstr_a needing a grow: -1 (3 bytes)");
+assert_eq(str_builder_add_json_cstr_a(ft, fs, 0), 0 - 1, "add_json_cstr_a of NULL needing a grow: -1 (4 bytes)");
+assert_eq(str_builder_putc_a(ft, fs, 122), 0, "putc_a fills the last inline byte: 0");
+assert_eq(str_builder_putc_a(ft, fs, 33), 0 - 1, "putc_a past it: -1");
+assert_eq(str_builder_add_byte_a(ft, fs, 33), 0 - 1, "add_byte_a past it: -1");
+assert_eq(load64(fs + 8), 64, "len 64");
+assert_eq(load64(fs + 16), 64, "cap unchanged");
+assert_eq(load64(fs), fs_buf, "buffer unchanged (the inline one)");
+assert_eq(load64(fs + 88), ft, "owner unchanged");
+assert_eq(load8(load64(fs) + 63), 122, "the last byte is the one that fitted");
+test_allocator_fail_after(ft, 0 - 1);
+assert_eq(str_builder_add_json_str_a(ft, fs, q), 0, "served: 0");
+assert_eq(load64(fs + 8), 64 + 12, "len 76");
 
 var r = assert_summary();

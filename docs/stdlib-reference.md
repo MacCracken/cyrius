@@ -155,6 +155,10 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec.
 | `str_builder_add_int` | `str_builder_add_int(sb, n)` | Append integer |
 | `str_builder_add_json_str` | `str_builder_add_json_str(sb, s: Str)` | Append a Str as a quoted JSON string (`"`, `\` and U+0000..U+001F escaped; other bytes verbatim); `null` for 0 (6.7.19) |
 | `str_builder_add_json_cstr` | `str_builder_add_json_cstr(sb, cstr)` | Append a C string as a JSON value: `null` for 0, else the same escaped string (6.7.10) |
+| `str_builder_putc_a` | `str_builder_putc_a(a, sb, ch) → 0/-1` | Append the byte `ch & 0xFF` growing through `a`; -1 with the builder unchanged when the grow is refused (`str_builder_putc` exits there) (6.7.21) |
+| `str_builder_add_byte_a` | `str_builder_add_byte_a(a, sb, byte) → 0/-1` | `str_builder_add_byte` through `a`: -1 with the builder unchanged on a refused grow (6.7.21) |
+| `str_builder_add_json_str_a` | `str_builder_add_json_str_a(a, sb, s) → 0/-1` | `str_builder_add_json_str` through `a`, the same bytes; the room is taken in one grow, so -1 leaves the builder unchanged (no half-written string) (6.7.21) |
+| `str_builder_add_json_cstr_a` | `str_builder_add_json_cstr_a(a, sb, cstr) → 0/-1` | `str_builder_add_json_cstr` through `a`: -1 with the builder unchanged on a refused grow (6.7.21) |
 | `str_json_unescape` | `str_json_unescape(p, n) → Str` | Decode the `n` bytes between a JSON string's quotes (RFC 8259: `\uHHHH` as UTF-8, a surrogate pair joined, a lone surrogate U+FFFD) into a fresh Str; 0 if alloc fails (6.7.10) |
 | `str_json_unescape_cstr` | `str_json_unescape_cstr(p, n) → cstr` | The same decode into a fresh NUL-terminated C string (a decoded U+0000 ends it); 0 if alloc fails (6.7.10) |
 | `str_builder_build` | `str_builder_build(sb) → Str` | Finalize to Str |
