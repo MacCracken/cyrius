@@ -1046,11 +1046,16 @@ fnptr::fncall6/7
 fnptr::fncall7/8
 fnptr::fncall8/9
 freelist::fl_alloc/1
+freelist::fl_allocator/0
 freelist::fl_calloc/1
+freelist::fl_capacity/1
+freelist::fl_class_free_count/1
+freelist::fl_fail_after/1
 freelist::fl_fork_prepare/0
 freelist::fl_fork_release/0
 freelist::fl_free/1
 freelist::fl_init/0
+freelist::fl_live_count/0
 freelist::fl_poison_active/0
 freelist::fl_poison_byte/0
 freelist::fl_poison_disable/0

@@ -1,0 +1,114 @@
+# fl_allocator.tcyr — 6.7.21: fl_allocator(), an Allocator that frees.
+#
+# WHY. Every `_a` API and every alloc_push scope takes an Allocator, and none of the built-in ones
+# (the bump heap, arenas, test_allocator) could free: a container could not hand back what it
+# outgrew, and a test could not tell a buffer that was released from one that leaked.
+# fl_allocator() puts lib/freelist.cyr behind lib/alloc.cyr's vtable: alloc_via is fl_alloc,
+# free_via is fl_free, realloc_via is fl_alloc + copy + fl_free of the old block, reset_via is a
+# no-op. (issues/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md, the heap
+# proposal's open question 3; CHANGELOG [6.7.21])
+#
+# Rows: one static Allocator for every call; alloc_via / free_via really free (the block goes back
+# on its class list and is the next one handed out); realloc_via grows and shrinks with the bytes
+# kept and the old block freed, from 0 behaves as an allocation, and when the new block is refused
+# (fl_fail_after) returns 0 with the old block untouched and still owned; reset_via frees nothing;
+# the Allocator survives alloc_reset() (it is not on the bump heap); a Vec over it; and an
+# alloc_push scope over it routes alloc() to the freelist.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/vec.cyr"
+include "lib/freelist.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+test_group("one static Allocator");
+var fa = fl_allocator();
+assert_nonnull(fa, "fl_allocator() is never 0");
+assert_eq(fl_allocator(), fa, "every call returns the same Allocator");
+assert_eq(allocator_state(fa), 0, "it has no state");
+
+test_group("alloc_via / free_via free for real");
+var p = alloc_via(fa, 64);
+assert_nonnull(p, "alloc_via(fa, 64)");
+assert_eq(fl_capacity(p), 64, "it is an fl block (fl_capacity reads its header)");
+var n0 = fl_class_free_count(64);
+assert_eq(free_via(fa, p), 0, "free_via returns fl_free's 0");
+assert_eq(fl_class_free_count(64), n0 + 1, "the block is back on its class list");
+var p2 = alloc_via(fa, 64);
+assert_eq(p2, p, "and it is the next block handed out");
+
+test_group("realloc_via moves the bytes and frees the old block");
+var i = 0;
+while (i < 64) { store8(p2 + i, i + 1); i = i + 1; }
+var n1 = fl_class_free_count(64);
+var g = realloc_via(fa, p2, 64, 300);
+assert_nonnull(g, "a growth 64 -> 300");
+assert_neq(g, p2, "it moved (another class)");
+var ok = 1;
+i = 0;
+while (i < 64) { if (load8(g + i) != i + 1) { ok = 0; } i = i + 1; }
+assert_eq(ok, 1, "the 64 bytes were copied");
+assert_eq(fl_class_free_count(64), n1 + 1, "the old block was freed");
+var s = realloc_via(fa, g, 300, 20);
+assert_nonnull(s, "a shrink 300 -> 20");
+ok = 1;
+i = 0;
+while (i < 20) { if (load8(s + i) != i + 1) { ok = 0; } i = i + 1; }
+assert_eq(ok, 1, "the first 20 bytes were kept");
+var z = realloc_via(fa, 0, 0, 40);
+assert_nonnull(z, "realloc_via from 0 allocates");
+free_via(fa, z);
+
+test_group("a refused realloc_via keeps the old block");
+var n2 = fl_class_free_count(20);
+fl_fail_after(0);
+assert_eq(realloc_via(fa, s, 20, 500), 0, "the new block refused: realloc_via -> 0");
+fl_fail_after(0 - 1);
+assert_eq(fl_class_free_count(20), n2, "the old block was not freed");
+ok = 1;
+i = 0;
+while (i < 20) { if (load8(s + i) != i + 1) { ok = 0; } i = i + 1; }
+assert_eq(ok, 1, "and its bytes are untouched");
+assert_eq(alloc_via(fa, 0), 0, "alloc_via(fa, 0) -> 0, as fl_alloc refuses a size <= 0");
+fl_fail_after(0);
+assert_eq(alloc_via(fa, 16), 0, "fl_fail_after refuses through the vtable too");
+fl_fail_after(0 - 1);
+
+test_group("reset_via frees nothing");
+var n3 = fl_class_free_count(20);
+assert_eq(reset_via(fa), 0, "reset_via returns 0");
+assert_eq(fl_class_free_count(20), n3, "no block went back to a list");
+assert_eq(load8(s + 19), 20, "the live block is untouched");
+free_via(fa, s);
+
+test_group("the Allocator survives alloc_reset()");
+alloc_reset();
+var fb = fl_allocator();
+assert_eq(fb, fa, "the same Allocator after the reset");
+var pr = alloc_via(fa, 64);
+assert_nonnull(pr, "the vtable fa points at still dispatches");
+assert_eq(free_via(fa, pr), 0, "and frees");
+
+test_group("a Vec over fl_allocator");
+var v = vec_new_a(fa);
+assert_nonnull(v, "vec_new_a(fl_allocator())");
+var vk = 0;
+var vrc = 0;
+while (vk < 100) { vrc = vrc + vec_push_a(fa, v, vk * 3); vk = vk + 1; }
+assert_eq(vrc, 0, "100 pushes through two growths");
+assert_eq(vec_len(v), 100, "len 100");
+assert_eq(vec_get(v, 0) + vec_get(v, 50) + vec_get(v, 99), 0 + 150 + 297, "the values kept");
+
+test_group("an alloc_push scope over fl_allocator routes alloc() to the freelist");
+assert_eq(alloc_push(fa), 0, "alloc_push(fl_allocator())");
+var sp = alloc(48);
+assert_eq(alloc_scope_used(), 48, "the scope served it");
+alloc_pop();
+assert_nonnull(sp, "alloc(48) inside the scope");
+assert_eq(fl_capacity(sp) >= 48, 1, "it is an fl block");
+var n4 = fl_class_free_count(48);
+fl_free(sp);
+assert_eq(fl_class_free_count(48), n4 + 1, "fl_free gives it back to the freelist");
+
+var r = assert_summary();

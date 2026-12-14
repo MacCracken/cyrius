@@ -1,0 +1,162 @@
+# fl_accounting.tcyr — 6.7.21: the freelist's public accounting.
+#
+# WHY. A soak that refuses one fl_alloc per cycle (fl_fail_after) checks that the refusal left
+# every owner as it was; to count blocks it read the private _fl_heads, _fl_capacity and
+# _poison_fl_n, so a rename in a release failed its build (bhava, 2026-12-09). fl_capacity(ptr),
+# fl_class_free_count(size) and fl_live_count() are the public spellings.
+# (issues/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md; CHANGELOG [6.7.21])
+#
+# Rows: fl_capacity at every class edge (the documented classes 16 ... 4096), on the large path
+# (the request) and for 0; fl_class_free_count follows allocations and frees of its class only,
+# answers -1 for a size with no class list, and -2 for a list a plain double free made loop (the
+# walk ends; the list is then drained so the rest of the program runs); fl_live_count follows
+# poisoned blocks only; and in poison mode fl_capacity is the request — writing exactly that many
+# bytes is clean, one more is a redzone violation — and fl_class_free_count reads the class a
+# poisoned request lands in.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+# Plain mode first: under CYRIUS_POISON the mode is on from startup.
+poison_trap_set(0);
+fl_poison_disable();
+fl_poison_reset();
+
+# The documented size classes: a request answers the smallest class that holds it.
+var _req: i64[16];
+var _cap: i64[16];
+fn _row(i, req, cap): i64 {
+    store64(&_req + i * 8, req);
+    store64(&_cap + i * 8, cap);
+    return 0;
+}
+_row(0, 1, 16);
+_row(1, 16, 16);
+_row(2, 17, 32);
+_row(3, 32, 32);
+_row(4, 33, 64);
+_row(5, 64, 64);
+_row(6, 65, 128);
+_row(7, 129, 256);
+_row(8, 257, 512);
+_row(9, 513, 1024);
+_row(10, 1025, 2048);
+_row(11, 2049, 4096);
+_row(12, 4096, 4096);
+_row(13, 4097, 4097);
+_row(14, 100000, 100000);
+
+test_group("fl_capacity: the class a request lands in, or the request on the large path");
+var i = 0;
+var bad = 0;
+while (i < 15) {
+    var p = fl_alloc(load64(&_req + i * 8));
+    if (fl_capacity(p) != load64(&_cap + i * 8)) {
+        bad = bad + 1;
+        assert_eq(fl_capacity(p), load64(&_cap + i * 8), "fl_capacity of one request");
+    }
+    fl_free(p);
+    i = i + 1;
+}
+assert_eq(bad, 0, "15 requests from 1 to 100000: every capacity is its documented class");
+assert_eq(fl_capacity(0), 0, "fl_capacity(0) -> 0");
+# Two blocks of one class, each written to its whole capacity: the neighbour's bytes and both
+# headers survive (a capacity one byte too large reaches the next block's header).
+var full = fl_alloc(100);
+var nb = fl_alloc(100);
+var j = 0;
+while (j < fl_capacity(nb)) { store8(nb + j, 0x33); j = j + 1; }
+j = 0;
+while (j < fl_capacity(full)) { store8(full + j, 0x5A); j = j + 1; }
+assert_eq(load8(full + 127), 0x5A, "the whole capacity (128) holds what was written");
+assert_eq(load8(nb) + load8(nb + 127), 0x66, "the neighbour's first and last bytes survive");
+var nf = fl_class_free_count(100);
+fl_free(nb);
+fl_free(full);
+assert_eq(fl_class_free_count(100), nf + 2, "both headers intact: both frees reach the list");
+
+test_group("fl_class_free_count follows its class's frees");
+var n0 = fl_class_free_count(64);
+assert_gte(n0, 0, "a class list answers a count");
+var a = fl_alloc(64);
+var b = fl_alloc(64);
+var c = fl_alloc(64);
+var n1 = fl_class_free_count(64);
+fl_free(a);
+assert_eq(fl_class_free_count(64), n1 + 1, "one free: +1");
+fl_free(b);
+fl_free(c);
+assert_eq(fl_class_free_count(64), n1 + 3, "three frees: +3");
+assert_eq(fl_class_free_count(33), n1 + 3, "any request in the class reads the same list");
+var d = fl_alloc(50);
+assert_eq(fl_class_free_count(64), n1 + 2, "an allocation in the class pops one");
+var big = fl_alloc(10000);
+fl_free(big);
+assert_eq(fl_class_free_count(64), n1 + 2, "a large block never touches the class list");
+var e = fl_alloc(16);
+fl_free(e);
+assert_eq(fl_class_free_count(64), n1 + 2, "another class's free does not count here");
+fl_free(d);
+assert_eq(fl_class_free_count(0), 0 - 1, "size 0: no class list -> -1");
+assert_eq(fl_class_free_count(0 - 4), 0 - 1, "a negative size -> -1");
+assert_eq(fl_class_free_count(4097), 0 - 1, "a large size: no class list -> -1");
+assert_gte(fl_class_free_count(4096), 0, "the largest class answers a count");
+
+test_group("fl_live_count follows poisoned blocks only");
+var l0 = fl_live_count();
+var pl = fl_alloc(40);
+assert_eq(fl_live_count(), l0, "a plain block is not tracked");
+fl_free(pl);
+fl_poison_enable();
+var q1 = fl_alloc(40);
+var q2 = fl_alloc(10000);
+var q3 = fl_alloc(200);
+assert_eq(fl_live_count(), l0 + 3, "three poisoned blocks (class and large paths): +3");
+fl_free(q2);
+assert_eq(fl_live_count(), l0 + 2, "one freed: -1");
+
+test_group("poison mode: fl_capacity is the request");
+assert_eq(fl_capacity(q1), 40, "a poisoned class block answers its request (40)");
+assert_eq(fl_capacity(q3), 200, "a poisoned class block answers its request (200)");
+var q4 = fl_alloc(10000);
+assert_eq(fl_capacity(q4), 10000, "a poisoned large block answers its request");
+fl_free(q4);
+var k = 0;
+while (k < fl_capacity(q1)) { store8(q1 + k, 7); k = k + 1; }
+fl_poison_reset();
+fl_free(q1);
+assert_eq(fl_poison_violations(), 0, "writing exactly fl_capacity bytes is clean");
+store8(q3 + fl_capacity(q3), 7);
+fl_free(q3);
+assert_eq(fl_poison_violations(), 1, "one byte past fl_capacity is a redzone violation");
+assert_eq(fl_live_count(), l0, "every poisoned block freed: back to the start");
+fl_poison_reset();
+
+test_group("poison mode: fl_class_free_count reads the class a poisoned request lands in");
+# 40 + 88 = 128: class 3, the list a plain fl_alloc(128) pops.
+# q1 (40 bytes, poisoned) and q3 (200 + 88: class 4) were freed above, so the list holds q1.
+var m0 = fl_class_free_count(40);
+assert_gte(m0, 1, "the list q1 was freed onto is not empty");
+var pm = fl_alloc(40);
+assert_eq(fl_class_free_count(40), m0 - 1, "a poisoned fl_alloc(40) pops the 40 + 88 class");
+fl_free(pm);
+assert_eq(fl_class_free_count(40), m0, "and its free pushes it back there");
+fl_poison_disable();
+assert_eq(fl_class_free_count(128), m0, "the same list, read as a plain request of 128");
+assert_eq(fl_class_free_count(40), fl_class_free_count(64), "mode off: 40 reads class 2 again");
+
+test_group("a list a plain double free made loop answers -2");
+var x = fl_alloc(2048);
+fl_free(x);
+fl_free(x);
+assert_eq(fl_class_free_count(2048), 0 - 2, "the walk ends and says so");
+# Drain it: the first pop leaves x listed (its link was itself), the second takes it off.
+var y1 = fl_alloc(2048);
+var y2 = fl_alloc(2048);
+assert_eq(y1, x, "the looped block comes back");
+assert_eq(y2, x, "and comes back again (the double free's harm)");
+assert_gte(fl_class_free_count(2048), 0, "drained: the list ends again");
+
+var r = assert_summary();

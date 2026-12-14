@@ -9656,6 +9656,8 @@ include "lib/thread.cyr"  # Threads (clone+mmap) incl. thread_create_detached / 
                           # mutex (three-state futex), MPMC channels (chan_send/recv + try_ variants; blocking where `CHAN_BLOCKING == 1`)
 include "lib/async.cyr"   # Async primitives
 include "lib/freelist.cyr"# Freelist allocator (free + reuse, O(1) alloc/free)
+                          # + fl_allocator(): the freeing Allocator for any `_a` API (6.7.21)
+                          # + fl_fail_after(n): refuse fl_alloc after n calls, for tests (6.7.21)
                           # + fork_safe(): sys_fork with every allocator lock held across it, so the
                           #   child of a threaded program can allocate (6.7.19; a bare sys_fork can
                           #   hand it a lock another thread held, and its first alloc spins for ever)
@@ -9839,11 +9841,13 @@ nothing allocated in between costs its final size, not every size it passed thro
 a stub realloc is never called and a poison allocator quarantines what it outgrew). `alloc_used()`
 counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone moves to its new
 end; a block whose redzone was already written is copied instead, so the report keeps its
-evidence. No built-in `realloc_via` releases the block it moved away from — the bump heap's stays
-until `alloc_reset()`, an arena's until its reset, a test allocator's until its own — and
-`poison_allocator()` follows the same contract: the outgrown block stays listed live, so a write
-through the old pointer is not a poison report. Code that runs over a freeing Allocator of its own
-must not use the old pointer after a moving realloc.
+evidence. No built-in `realloc_via` but `fl_allocator()`'s releases the block it moved away from —
+the bump heap's stays until `alloc_reset()`, an arena's until its reset, a test allocator's until
+its own — and `poison_allocator()` follows the same contract: the outgrown block stays listed live,
+so a write through the old pointer is not a poison report. `fl_allocator()` (`lib/freelist.cyr`,
+6.7.21) is the freeing one: its `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block,
+so — as over any freeing Allocator of your own — never use the old pointer after a moving
+realloc.
 
 ### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
 
@@ -9872,6 +9876,11 @@ while (running) {
 - The scope's own allocator reaches the global heap: an arena's next chunk, `bump_allocator()`,
   `test_allocator()` never recurse into the scope. A request the scope's allocator refuses is
   `alloc()`'s 0. `alloc_reset()` still means the global heap.
+- A scope is also the failure injection for code that allocates through `alloc()` or grows a
+  container on the default allocator (6.7.21): push a `test_allocator()` set with
+  `test_allocator_fail_after(t, n)` and every request after the n-th is refused — a full `Vec`'s
+  `vec_push_a(default_alloc(), v, x)` then returns -1 with the `Vec` unchanged. `fl_alloc` has its
+  own hook, `fl_fail_after(n)`.
 
 ⚠ **Everything `alloc()` returns inside the scope belongs to the scope's allocator** and dies at
 its reset:

@@ -1,0 +1,58 @@
+# vec_growth_refused_in_scope.tcyr — 6.7.21: default-allocator Vec growth can be made to fail.
+#
+# WHY. A container growing on the default allocator draws from alloc(), and a consumer that
+# handled the refused growth (sandhi's HPACK dynamic-table insert, 2026-12-07) had no way to make
+# it fail in a test, so the fix shipped without a row. The recipe needs no new hook: since 6.7.19
+# an alloc_push scope routes every alloc() — default_alloc()'s growth included — to an Allocator,
+# and test_allocator() refuses on demand. Push a test_allocator set to fail after n allocations,
+# run the code, pop. (issues/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md;
+# docs/stdlib-reference.md § vec.cyr; CHANGELOG [6.7.21])
+#
+# Rows: a full default-allocator Vec's growth refused inside the scope -> vec_push_a returns -1
+# with the Vec unchanged (len, cap, buffer and values) and the scope's allocator saw exactly the
+# one request; a push that needs no growth still succeeds inside the scope; vec_new() inside a
+# scope that refuses its header or its buffer returns 0; after alloc_pop() the same push grows
+# the Vec on the global heap.
+include "lib/alloc.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+var v = vec_new();
+var i = 0;
+while (i < 15) { vec_push(v, i * 7); i = i + 1; }
+var data0 = load64(v);
+
+test_group("a push that needs no growth is served inside a refusing scope");
+var t = test_allocator();
+test_allocator_fail_after(t, 0);
+assert_eq(alloc_push(t), 0, "alloc_push(test_allocator()) set to fail at once");
+assert_eq(vec_push_a(default_alloc(), v, 105), 0, "push 16 fills the last slot: no allocation");
+assert_eq(test_allocator_alloc_count(t), 0, "the scope's allocator was not asked");
+
+test_group("the growth is refused: -1, the Vec unchanged");
+assert_eq(vec_push_a(default_alloc(), v, 99), 0 - 1, "push 17 needs growth: refused -> -1");
+assert_eq(test_allocator_alloc_count(t), 1, "the scope's allocator saw the one growth request");
+assert_eq(vec_len(v), 16, "len unchanged (16)");
+assert_eq(vec_cap(v), 16, "cap unchanged (16)");
+assert_eq(load64(v), data0, "the buffer unchanged");
+var sum = 0;
+i = 0;
+while (i < 16) { sum = sum + vec_get(v, i); i = i + 1; }
+assert_eq(sum, 7 * 105 + 105, "the 16 values unchanged");
+
+test_group("vec_new() inside a refusing scope returns 0");
+assert_eq(vec_new(), 0, "the header refused -> 0");
+test_allocator_fail_after(t, test_allocator_alloc_count(t) + 1);
+assert_eq(vec_new(), 0, "the header served, the buffer refused -> 0");
+
+test_group("after alloc_pop() the same push grows on the global heap");
+assert_eq(alloc_pop(), 0, "alloc_pop()");
+assert_eq(vec_push_a(default_alloc(), v, 99), 0, "push 17 -> 0");
+assert_eq(vec_len(v), 17, "len 17");
+assert_eq(vec_cap(v), 32, "cap 32");
+assert_eq(vec_get(v, 16), 99, "the pushed value");
+assert_eq(vec_get(v, 15), 105, "the old values moved with the buffer");
+
+var r = assert_summary();

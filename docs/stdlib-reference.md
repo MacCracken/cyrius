@@ -43,6 +43,12 @@ Bump allocator over anonymous-mmap chunks (v6.1.19; was `brk`-backed — switche
 | `alloc_pop` | `alloc_pop() → 0/-1` | 6.7.19 — close the innermost scope (back to the one it covered; the global heap at the bottom). -1 when none is open |
 | `alloc_scope_used` | `alloc_scope_used() → bytes` | 6.7.19 — bytes the innermost open scope served through `alloc()` since its push, each rounded up to 8 (0 with none open) |
 
+> **Failure injection through a scope** (6.7.21): push a `test_allocator()` set with
+> `test_allocator_fail_after(t, n)` and every `alloc()` — library code and every container
+> growing on the default allocator — is refused after `n` served requests, until the
+> `alloc_pop()`. The recipe and its row are under *vec.cyr*; `fl_alloc` has its own hook,
+> `fl_fail_after` (*freelist.cyr*).
+
 > ⚠ **A scope owns everything `alloc()` returns inside it**, and that memory
 > dies with the scope allocator's reset: a `Vec` / `HashMap` / `str_builder` on
 > the default allocator, made *before* the push and grown inside it, moves its
@@ -103,7 +109,7 @@ free_fn, reset_fn, state}` threaded as a parameter (the `_a` convention).
 | `arena_allocator` | `arena_allocator(capacity) → Allocator` | Wraps a fresh fixed arena |
 | `arena_allocator_growable` | `arena_allocator_growable(initial) → Allocator` | v6.5.9 — wraps a fresh growable arena |
 | `arena_allocator_set_on_full` | `arena_allocator_set_on_full(al, policy) → 0/-1` | v6.5.9 — set the policy through the allocator handle |
-| `test_allocator` | `test_allocator() → Allocator` | Counting allocator for failing-allocator tests |
+| `test_allocator` | `test_allocator() → Allocator` | Counting allocator for failing-allocator tests (pushed as an `alloc_push` scope, it refuses default-allocator growth too — the recipe under *vec.cyr*, 6.7.21) |
 | `test_allocator_fail_after` | `test_allocator_fail_after(a, n) → 0` | Fail every alloc after the nth (-1 disables) |
 | `test_allocator_alloc_count` / `test_allocator_bytes_total` | `(a) → n` | Read the counters |
 
@@ -203,6 +209,23 @@ Dynamic array. Elements are i64. Includes: alloc, fnptr.
 | `vec_sort_by` | `vec_sort_by(v, cmp) → 0` | In-place sort by comparator. **Not** named `vec_sort` — that name is occupied in cyrius's flat namespace and last-definition-wins would displace it. O(n) pre-scan returns immediately on already-ordered input |
 | `vec_select_nth` | `vec_select_nth(v, k, cmp) → val` | Element that would sit at index `k` if sorted, partitioning in place (Hoare quickselect, median-of-3; O(n) expected). Aborts on out-of-range `k` |
 | `vec_new_a` / `vec_push_a` | `vec_new_a(a)` / `vec_push_a(a, v, val)` | Allocator-threaded variants (v5.8.35). `vec_push_a` returns -1 on grow OOM where `vec_push` aborts the process |
+
+**Testing a refused growth** (6.7.21). Growth on the default allocator (`vec_push`, `vec_push_a(default_alloc(), ..)`)
+draws from `alloc()`, so an allocation scope makes it fail on demand — no hook needed:
+
+```
+var t = test_allocator();
+test_allocator_fail_after(t, 0);            # n served, then every request refused
+alloc_push(t);
+var rc = vec_push_a(default_alloc(), v, x); # a push that must grow: -1, the vec unchanged
+alloc_pop();                                 # the same push now grows on the global heap
+```
+
+A push that needs no growth still succeeds inside the scope, and `vec_new()` there returns 0.
+`vec_push` (no `_a`) aborts the process on the refusal (`vec: alloc failed`), so test the `_a`
+form. The same scope refuses every container growing through `default_alloc()` (`HashMap`,
+`str_builder`, …); for `fl_alloc` use `fl_fail_after` (`freelist.cyr`).
+(Row: `tests/tcyr/memory/vec_growth_refused_in_scope.tcyr`.)
 
 ### io.cyr
 
@@ -1199,6 +1222,11 @@ Segregated free-list allocator with individual free (v6.0.52: explicit mmap.cyr 
 | `fl_poison_byte` / `fl_poison_violations` / `fl_poison_reset` | `() → byte` · `() → n` · `() → 0` | The current fill byte, the redzone violations seen, and the counter reset |
 | `fork_safe` | `fork_safe() → pid/0/-errno` | 6.7.19 — `sys_fork()` with every allocator lock held across it (freelist's, the poison core's, `alloc()`'s), released on both sides. fork copies only the calling thread, so a lock another thread held at that moment stayed held in the child for good and the child's first `alloc` / `fl_alloc` spun for ever. The child of a threaded program may allocate at once. Returns what `sys_fork` returns (-38 on Windows since 6.7.20, -1 before; the locks released). Without threads it is a plain `sys_fork` |
 | `fl_fork_prepare` / `fl_fork_release` | `() → 0` | 6.7.19 — the same locks around a fork made by hand: `fl_fork_prepare()` before, `fl_fork_release()` after it in the parent AND in the child. A superset of `alloc_fork_prepare` / `alloc_fork_release`: call one pair, never both (the spinlocks are not recursive) |
+| `fl_fail_after` | `fl_fail_after(n) → 0` | 6.7.21 — failure injection for tests, with `test_allocator_fail_after`'s semantics: the next `n` `fl_alloc` calls are served, every call after them returns 0 (the class path, the large path and `fl_calloc` alike, a free block waiting on its list included) until `fl_fail_after(-1)`. Each call restarts the count; a size <= 0 is refused before it and is not counted. ⚠ A plain global counter: single-threaded tests only. Off, it costs `fl_alloc` one load and a branch |
+| `fl_allocator` | `fl_allocator() → Allocator` | 6.7.21 — this allocator behind the `Allocator` vtable (`alloc.cyr`), for any `_a` API or `alloc_push` scope: `alloc_via` is `fl_alloc`, `free_via` is `fl_free`, `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block (0, with the old block kept and untouched, when the new one is refused), `reset_via` is a no-op. The one built-in Allocator that frees. Static storage (every call returns the same one; `alloc_reset()` cannot scrub it); never 0 |
+| `fl_capacity` | `fl_capacity(ptr) → bytes` | 6.7.21 — the bytes usable at `ptr` (a live `fl_alloc` block): its class's capacity (16 … 4096, at least the request), the request on the large path, and the request for a block allocated in poison mode (the rest is redzone). 0 for `ptr` 0 |
+| `fl_class_free_count` | `fl_class_free_count(size) → n/-1/-2` | 6.7.21 — the free blocks waiting on the class list `fl_alloc(size)` would pop from now (in poison mode, the class of `size` plus its overhead). -1 for a size with no list (<= 0, or > 4096: a large block is unmapped, never listed); -2 for a list that loops (a plain block freed twice). Walks under the freelist lock |
+| `fl_live_count` | `fl_live_count() → n` | 6.7.21 — the blocks allocated in poison mode and not yet freed (the live list `poison_sweep()` walks). A plain block is never tracked: 0 without poison mode |
 
 
 ## Math & SIMD
