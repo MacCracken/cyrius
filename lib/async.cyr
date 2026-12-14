@@ -1010,8 +1010,8 @@ fn _async_timerfd(value_ms, interval_ms): i64 {
     return tfd;
 }
 
-# Retire a task that may still be parked (the loser of a timeout race): DEL its
-# wait_fd from the epfd and mark it DONE so the reactor never re-runs it. A process task's
+# Retire a task that may still be parked (the loser of a timeout race): take it off its
+# wait_fd and mark it DONE so the reactor never re-runs it. A process task's
 # child is ended too — its tree TERMed now, the rest of the kill left to a task on `rt`
 # (`_async_process_end`). Returns that kill task's handle, which the caller must pump to DONE
 # (async_with_timeout does), or 0 when there is none. No-op (0) if the task is already done.
@@ -1020,8 +1020,14 @@ fn _async_retire(rt, t): i64 {
     if (load64(t + 16) == TASK_DONE) { return 0; }
     var wfd = load64(t + 32);
     if (wfd >= 0) {
-        syscall(SYS_EPOLL_CTL, load64(rt), 2, wfd, 0);   # EPOLL_CTL_DEL
+        # Re-arm the fd for the waiters still parked on it, DEL only when none is. ⛔ It was an
+        # unconditional EPOLL_CTL_DEL, so another task parked on the same fd was never woken once
+        # the loser of an async_with_timeout race was retired (the macOS arm already kept it).
+        # CHANGELOG [6.7.21]
         store64(t + 32, 0 - 1);
+        store64(t + 56, 0);
+        store64(t + 64, 0 - 1);
+        _async_fd_rearm(rt, wfd);
     }
     # Close any fd the task itself opened (connect socket / resolve UDP fd). Its resume
     # body — the only other close site — never runs once the task is retired, so without

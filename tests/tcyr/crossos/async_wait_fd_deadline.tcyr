@@ -28,6 +28,9 @@
 #   D9  two parks on ONE socket, one with a 100 ms deadline and one without: the first times out,
 #       and the second is still woken by data at 300 ms (its registration — Windows: its poll —
 #       survives the other's expiry)
+#   D10 two plain parks on ONE socket, the first retired by async_with_timeout: the second is still
+#       woken by data (6.7.20 on Linux: the retire DELeted the fd from the epoll set, so the second
+#       was never woken — async_with_timeout answered 0 after 3 s)
 # agnos (no reactor: its reads block) and cx (cxvm serves no epoll wait) skip by name.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -437,6 +440,26 @@ fn test_d9(): i64 {
     _dl_close(qc, qs);
     return 0;
 }
+
+fn test_d10(): i64 {
+    test_group("D10 a waiter retired while parked leaves the fd to the other waiter (6.7.20 Linux: DELeted)");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    assert(c >= 0, "D10 a loopback pair");
+    if (c < 0) { return 0; }
+    var rt = async_new();
+    var wa = _dl_ctx(rt, s, 0 - 1, 1, 0 - 1, 1);   # two plain parks on the same s
+    var wb = _dl_ctx(rt, s, 0 - 1, 1, 0 - 1, 2);
+    var ha = _dl_spawn(rt, wa);
+    var hb = _dl_spawn(rt, wb);
+    assert_eq(async_with_timeout(rt, ha, 100), 0, "D10 the first waiter is retired at 100 ms");
+    sock_send(c, "x", 1);
+    assert_eq(async_with_timeout(rt, hb, 3000), 1, "D10 the second waiter is woken by the data");
+    assert_eq(load64(wb + 48), 0, "D10 ... async_timed_out answers 0");
+    async_run(rt);
+    _dl_close(c, s);
+    return 0;
+}
 #endif
 #endif
 
@@ -460,6 +483,7 @@ test_d6();
 test_d7();
 test_d8();
 test_d9();
+test_d10();
 #endif
 #endif
 var r = assert_summary();
