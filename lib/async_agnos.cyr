@@ -379,6 +379,26 @@ fn async_wait_rw(rt, fd): i64 {
     return 0;
 }
 
+# The deadline parks (6.7.21): the same no-op park as async_wait_fd above — agnos has no reactor
+# and its reads block, so the task's next blocking read is the wait, with no deadline (the
+# epoll / kqueue / IOCP backends wake the task at `ms`). Present so a consumer written against
+# them links and runs here.
+fn async_wait_fd_ms(rt, fd, ms): i64 {
+    return 0;
+}
+# The no-op writable park with a deadline (see async_wait_fd_ms). 6.7.21.
+fn async_wait_writable_ms(rt, fd, ms): i64 {
+    return 0;
+}
+# The no-op read-or-write park with a deadline (see async_wait_fd_ms). 6.7.21.
+fn async_wait_rw_ms(rt, fd, ms): i64 {
+    return 0;
+}
+# 0: no park here ends at a deadline. 6.7.21.
+fn async_timed_out(rt): i64 {
+    return 0;
+}
+
 # v6.5.26 — one direction of a byte relay (agnos). The same contract as every backend
 # (lib/async.cyr states it): read once, then write what was read. The blocking read IS the wait on
 # this target, and so is the blocking write: agnos has no non-blocking fd (fd_set_nonblocking is

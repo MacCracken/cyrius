@@ -42,7 +42,8 @@
 #   * pi (aarch64 LINUX) runs it — epoll exists there. **23/23 on real hardware.** It was
 #     never run only because nobody built it for aarch64 and pushed it. Pure omission.
 #   * cass (Windows/PE) cannot COMPILE it: the Windows peer has no `sys_pipe` (Windows makes
-#     pipes via CreatePipe/0xF004), and async_win.cyr is IOCP with no readiness registry.
+#     pipes via CreatePipe/0xF004), and async_win.cyr's readiness parks (AFD poll, 6.7.21) take
+#     SOCKETS only — two waiters on one socket there are async_wait_fd_deadline.tcyr's D9.
 #   * ecb / ach (macOS) RUN it as of v6.5.27, on a real kqueue reactor
 #     (`lib/async_macos.cyr` + `sys_kqueue`/`sys_kevent`, private-alias band 1362/1363 →
 #     BSD 362/363). Before that macOS had NO reactor: it fell into the epoll body on a
@@ -69,9 +70,9 @@ include "lib/assert.cyr"
 include "lib/async.cyr"
 
 var _fds_a[2];          # pipe A. ⚠ pipe(2) writes two i32 fds (8 B total), so the
-                        # ends are load32(@0) and load32(@4) — a load64 here packs BOTH
-                        # fds into one garbage value, which parks the reactor on an fd that
-                        # does not exist and hangs async_run. Cost a debug cycle.
+# ends are load32(@0) and load32(@4) — a load64 here packs BOTH
+# fds into one garbage value, which parks the reactor on an fd that
+# does not exist and hangs async_run. Cost a debug cycle.
 var _fds_b[2];          # pipe B
 var _hits = 0;          # how many waiter tasks observed their fd ready
 var _order = 0;         # packed wake order, to prove BOTH ran (not just one twice)
@@ -163,7 +164,7 @@ fn _waiter_sp_write(arg): i64 {
 fn main(): i64 {
     test_group("async reactor: multiple waiters, including two on one fd (v6.5.26)");
     #ifdef CYRIUS_TARGET_WIN
-    println("    SKIP: Windows has no sys_pipe and async_win.cyr is IOCP (completion, not readiness) - no waiter registry to exercise");
+    println("    SKIP: Windows has no sys_pipe, and its readiness parks take sockets only (AFD poll; two waiters on one socket: async_wait_fd_deadline.tcyr D9)");
     # 6.6.11: the skip ASSERTS its premise. Every .tcyr reader requires N >= 1 in the summary
     # when the source calls assert_summary (a summary with no assertions cannot be told from a
     # body that was compiled away), and this row goes red the day PE grows an anonymous pipe —

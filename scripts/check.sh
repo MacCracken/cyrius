@@ -3390,6 +3390,16 @@ _chk_gate "$ROOT/tests/gates/platform/win_send_chunk_bound.sh"
 # cross-OS host. Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/async_relay_once_writes_all.sh"
 
+# 6.7.21 — a park with a deadline: async_wait_fd_ms / async_wait_writable_ms / async_wait_rw_ms park
+# until the fd is ready or `ms` pass, and async_timed_out says which. The reactor waited with no
+# limit (a task parked on a quiet socket was never woken), and on Windows async_wait_fd did not park
+# at all (6.7.21's a9: AFD poll, one poll per socket). Rows: the crossos .tcyr natively, under
+# qemu-aarch64 and under wine (D1 - D9: the deadline, data first, deadline order, a full socket, no
+# stale registration, ms < 0, no sentinel task, the Windows park, a second waiter survives the
+# first's expiry); its cx build runs its named SKIP; the agnos surface links. Hardware: the same
+# .tcyr on every cross-OS host. Whole-gate SKIP is exit 77.
+_chk_gate "$ROOT/tests/gates/platform/async_wait_fd_deadline.sh"
+
 # 6.7.15 (platform lane, P2) — a seek on fd 0 / 1 / 2 reaches the std stream on PE: ELSEEK_PE maps
 # them through GetStdHandle (`_pe_fd_to_handle_rcx`), as the read / write / flush reroutes do; they
 # reached SetFilePointerEx as the handle values 0 / 1 / 2 and failed -9. Axes: the filed repro

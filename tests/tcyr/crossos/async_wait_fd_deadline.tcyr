@@ -1,0 +1,465 @@
+# async_wait_fd_deadline.tcyr — 6.7.21: a park with a deadline. async_wait_fd_ms /
+# async_wait_writable_ms (and async_wait_rw_ms) park the running task until its fd is ready or `ms`
+# milliseconds pass; async_timed_out(rt) tells the woken task which. The reactor waits no longer
+# than the soonest parked deadline, wakes that task at it and takes its fd out of the set unless
+# another task still waits on it — no sentinel task, no allocation per park.
+#
+# ⛔ WHY. Through 6.7.20 async_wait_fd / async_wait_writable took no time: with no task ready the
+# epoll reactor waited with no limit (`_async_poll(rt, 0 - 1)`), the kqueue one with a null
+# timeout, so a task parked on a quiet socket was never woken (a probe under timeout 3 exited
+# 124). On Windows async_wait_fd did not park at all: it answered 0 and the poll-structured task
+# finished at its first return (6.7.21's a9: every socket wait parks there too — AFD poll, the
+# wepoll / mio / libuv design).
+#
+# ROWS (each runtime is bounded by async_with_timeout, so a park that is never woken FAILS its row
+# instead of hanging the file):
+#   D1  a quiet socket parked with a 100 ms deadline is woken with timed_out 1, after [100 ms, 2 s)
+#   D2  a socket parked with a 2 s deadline whose peer writes at 50 ms is woken by the data:
+#       timed_out 0, before 2 s
+#   D3  two parks with deadlines of 300 and 100 ms wake in deadline order, each at its own
+#   D4  a writable park on a non-blocking socket filled until it would block times out
+#   D5  after a timeout (a) the fd is out of the reactor's set (Linux: EPOLL_CTL_DEL answers
+#       -ENOENT; macOS: EV_DELETE answers -ENOENT; a named skip on Windows, whose cancelled poll
+#       drains through the port) and (b) a plain async_wait_fd on the same fd still wakes on data
+#   D6  ms < 0 is no deadline: woken by data at 150 ms with timed_out 0, never before it
+#   D7  async_run returns, and the deadlines cost no task: task_count is what was spawned
+#   D8  async_wait_fd parks: a task that called it is not finished at its first return
+#       (6.7.20 on Windows: async_with_timeout answered 1, the task DONE at once)
+#   D9  two parks on ONE socket, one with a 100 ms deadline and one without: the first times out,
+#       and the second is still woken by data at 300 ms (its registration — Windows: its poll —
+#       survives the other's expiry)
+# agnos (no reactor: its reads block) and cx (cxvm serves no epoll wait) skip by name.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/fnptr.cyr"
+include "lib/atomic.cyr"
+include "lib/async.cyr"
+
+var MS = 1000000;           # ns in a millisecond
+
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+# The port (host order) socket `fd` is bound to, or -1.
+fn _dl_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+var _dl_peer = 0 - 1;       # the accepted end of the last pair
+
+# A connected loopback TCP pair: the connecting end (the accepted end in _dl_peer), or -1.
+fn _dl_pair(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { sock_close(lfd); return 0 - 1; }
+    var st, sv = sock_listen(lfd, 4);
+    if (is_err_result(st) == 1) { sock_close(lfd); return 0 - 1; }
+    var port = _dl_port(lfd);
+    if (port <= 0) { sock_close(lfd); return 0 - 1; }
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { sock_close(lfd); return 0 - 1; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), port);
+    if (is_err_result(kt) == 1) { sock_close(cfd); sock_close(lfd); return 0 - 1; }
+    var at, afd = sock_accept(lfd);
+    sock_close(lfd);
+    if (is_err_result(at) == 1) { sock_close(cfd); return 0 - 1; }
+    _dl_peer = afd;
+    return cfd;
+}
+
+# A waiter's ctx: { rt @0, fd @8, ms @16, step @24, t0 @32, t1 @40, timed_out @48 (-2: the park
+# was refused), kind @56 (1 read, 4 write), wfd @64 (a byte is sent on it when woken; -1 none),
+# id @72 (appended to _dl_seq when woken) }.
+var _dl_seq = 0;            # the ids of the woken waiters, in wake order
+
+fn _dl_ctx(rt, fd, ms, kind, wfd, id): i64 {
+    var c = alloc(80);
+    store64(c, rt);
+    store64(c + 8, fd);
+    store64(c + 16, ms);
+    store64(c + 24, 0);
+    store64(c + 32, 0);
+    store64(c + 40, 0);
+    store64(c + 48, 0 - 1);
+    store64(c + 56, kind);
+    store64(c + 64, wfd);
+    store64(c + 72, id);
+    return c;
+}
+
+# Park once (a deadline park when ms >= 0, else the plain one), then on the wake record the time,
+# async_timed_out and the wake order, and send a byte on wfd.
+fn _dl_waiter(ctx): i64 {
+    var rt = load64(ctx);
+    if (load64(ctx + 24) == 0) {
+        store64(ctx + 24, 1);
+        store64(ctx + 32, clock_now_ns());
+        var fd = load64(ctx + 8);
+        var ms = load64(ctx + 16);
+        var r = 0;
+        if (load64(ctx + 56) == 4) { r = async_wait_writable_ms(rt, fd, ms); }
+        elif (ms < 0) { r = async_wait_fd(rt, fd); }
+        else { r = async_wait_fd_ms(rt, fd, ms); }
+        if (r < 0) { store64(ctx + 48, 0 - 2); return 0 - 1; }
+        return 0;
+    }
+    store64(ctx + 40, clock_now_ns());
+    store64(ctx + 48, async_timed_out(rt));
+    _dl_seq = _dl_seq * 10 + load64(ctx + 72);
+    var w = load64(ctx + 64);
+    if (w >= 0) { sock_send(w, "x", 1); }
+    return 1;
+}
+
+fn _dl_spawn(rt, ctx): i64 {
+    return async_spawn(rt, &_dl_waiter, ctx);
+}
+
+# The ms a woken waiter was parked.
+fn _dl_ms(ctx): i64 {
+    return (load64(ctx + 40) - load64(ctx + 32)) / MS;
+}
+
+# Drive `h` (and `h2` when not 0) for at most 5 s each, then end the runtime: 1 when both finished.
+fn _dl_run(rt, h, h2): i64 {
+    var ok = async_with_timeout(rt, h, 5000);
+    if (h2 != 0) {
+        if (async_with_timeout(rt, h2, 5000) != 1) { ok = 0; }
+    }
+    async_run(rt);
+    return ok;
+}
+
+fn _dl_close(a, b): i64 {
+    if (a >= 0) { sock_close(a); }
+    if (b >= 0) { sock_close(b); }
+    return 0;
+}
+
+fn test_d1(): i64 {
+    test_group("D1 a quiet socket with a 100 ms deadline is woken at it (6.7.20: never woken)");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    assert(c >= 0, "D1 a loopback pair");
+    if (c < 0) { return 0; }
+    var rt = async_new();
+    var w = _dl_ctx(rt, s, 100, 1, 0 - 1, 1);
+    var h = _dl_spawn(rt, w);
+    assert_eq(_dl_run(rt, h, 0), 1, "D1 the parked task finished");
+    assert_eq(load64(w + 48), 1, "D1 async_timed_out answers 1");
+    var el = _dl_ms(w);
+    assert(el >= 100, "D1 woken no sooner than 100 ms");
+    assert(el < 2000, "D1 woken before 2 s");
+    _dl_close(c, s);
+    return 0;
+}
+
+fn test_d2(): i64 {
+    test_group("D2 data at 50 ms under a 2 s deadline wakes the task by the data");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    var qc = _dl_pair();
+    var qs = _dl_peer;
+    assert(c >= 0 && qc >= 0, "D2 two loopback pairs");
+    if (c < 0 || qc < 0) { return 0; }
+    var rt = async_new();
+    var w = _dl_ctx(rt, s, 2000, 1, 0 - 1, 1);
+    var wr = _dl_ctx(rt, qs, 50, 1, c, 2);         # times out at 50 ms, then writes to the peer
+    var h = _dl_spawn(rt, w);
+    var hw = _dl_spawn(rt, wr);
+    assert_eq(_dl_run(rt, h, hw), 1, "D2 both tasks finished");
+    assert_eq(load64(wr + 48), 1, "D2 the writer's 50 ms park timed out");
+    assert_eq(load64(w + 48), 0, "D2 the reader was woken by the data: async_timed_out answers 0");
+    var el = _dl_ms(w);
+    assert(el >= 50, "D2 ... after the 50 ms write");
+    assert(el < 2000, "D2 ... before its 2 s deadline");
+    _dl_close(c, s);
+    _dl_close(qc, qs);
+    return 0;
+}
+
+fn test_d3(): i64 {
+    test_group("D3 deadlines of 300 and 100 ms wake in deadline order");
+    var a = _dl_pair();
+    var ap = _dl_peer;
+    var b = _dl_pair();
+    var bp = _dl_peer;
+    assert(a >= 0 && b >= 0, "D3 two loopback pairs");
+    if (a < 0 || b < 0) { return 0; }
+    var rt = async_new();
+    _dl_seq = 0;
+    var wa = _dl_ctx(rt, ap, 300, 1, 0 - 1, 3);
+    var wb = _dl_ctx(rt, bp, 100, 1, 0 - 1, 1);
+    var ha = _dl_spawn(rt, wa);
+    var hb = _dl_spawn(rt, wb);
+    assert_eq(_dl_run(rt, ha, hb), 1, "D3 both tasks finished");
+    assert_eq(_dl_seq, 13, "D3 the 100 ms park woke first, the 300 ms one second");
+    assert_eq(load64(wa + 48) + load64(wb + 48), 2, "D3 both timed out");
+    assert(_dl_ms(wb) >= 100, "D3 the 100 ms park lasted 100 ms");
+    assert(_dl_ms(wa) >= 300, "D3 the 300 ms park lasted 300 ms");
+    _dl_close(a, ap);
+    _dl_close(b, bp);
+    return 0;
+}
+
+# Send into the non-blocking socket `fd` (1 MiB, then 4 KiB a call) until it would block, then again
+# after 50 ms until a 4 KiB send would block at once: the peer's receive buffer grows as it fills
+# (measured on ach: a socket filled once was writable again by the park), so one would-block is not
+# a full socket. 1 when it stayed full, 0 when 64 MiB went in without that.
+fn _dl_fill(fd): i64 {
+    var pat = alloc(1048576);
+    memset(pat, 120, 1048576);
+    var total = 0;
+    while (total < 67108864) {
+        var chunk = 1048576;
+        var sent = 0;
+        while (chunk > 0) {
+            var t, v = sock_send(fd, pat, chunk);
+            if (is_err_result(t) == 1) {
+                if (chunk == 4096) { chunk = 0; } else { chunk = 4096; }
+            } else {
+                total = total + v;
+                sent = sent + v;
+                if (total >= 67108864) { return 0; }
+            }
+        }
+        if (sent == 0) { return 1; }                # nothing went in after the pause: full
+        sleep_ms(50);
+    }
+    return 0;
+}
+
+fn test_d4(): i64 {
+    test_group("D4 a writable park on a full non-blocking socket times out");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    assert(c >= 0, "D4 a loopback pair");
+    if (c < 0) { return 0; }
+    assert(sock_set_nonblocking(c) >= 0, "D4 the sending end non-blocking");
+    assert_eq(_dl_fill(c), 1, "D4 filled until it would block");
+    var rt = async_new();
+    var w = _dl_ctx(rt, c, 100, 4, 0 - 1, 1);
+    var h = _dl_spawn(rt, w);
+    assert_eq(_dl_run(rt, h, 0), 1, "D4 the parked task finished");
+    assert_eq(load64(w + 48), 1, "D4 async_timed_out answers 1");
+    var el = _dl_ms(w);
+    assert(el >= 100 && el < 2000, "D4 woken in [100 ms, 2 s)");
+    _dl_close(c, s);
+    return 0;
+}
+
+# D5's task: a 100 ms park on a quiet fd, then (a) the fd's registration checked, then a plain park
+# on the same fd. ctx = a waiter ctx; @48 the first wake's async_timed_out, @40 the second's, @64
+# the registration probe's answer.
+fn _dl_rearm_task(ctx): i64 {
+    var rt = load64(ctx);
+    var fd = load64(ctx + 8);
+    var step = load64(ctx + 24);
+    if (step == 0) {
+        store64(ctx + 24, 1);
+        if (async_wait_fd_ms(rt, fd, 100) < 0) { return 0 - 1; }
+        return 0;
+    }
+    if (step == 1) {
+        store64(ctx + 24, 2);
+        store64(ctx + 48, async_timed_out(rt));
+        store64(ctx + 64, _dl_registered(rt, fd));
+        if (async_wait_fd(rt, fd) < 0) { return 0 - 1; }
+        return 0;
+    }
+    store64(ctx + 40, async_timed_out(rt));
+    return 1;
+}
+
+# What deleting `fd`'s read registration from the runtime's reactor answers: -2 (ENOENT) when it is
+# not in the set; 1 where it cannot be asked (Windows: a poll is cancelled through the port).
+fn _dl_registered(rt, fd): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return 1;
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    return _async_kev_change(load64(rt), fd, _KEVF_READ, _EV_DELETE, 0, 0);
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_EPOLL_CTL, load64(rt), 2, fd, 0);
+    #endif
+    #endif
+}
+
+fn test_d5(): i64 {
+    test_group("D5 after a timeout the fd is out of the set, and a plain park on it still wakes");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    var qc = _dl_pair();
+    var qs = _dl_peer;
+    assert(c >= 0 && qc >= 0, "D5 two loopback pairs");
+    if (c < 0 || qc < 0) { return 0; }
+    var rt = async_new();
+    var t = _dl_ctx(rt, s, 0, 1, 0 - 1, 1);
+    store64(t + 40, 0 - 1);
+    var wr = _dl_ctx(rt, qs, 400, 1, c, 2);        # writes to the peer at 400 ms
+    var h = async_spawn(rt, &_dl_rearm_task, t);
+    var hw = _dl_spawn(rt, wr);
+    assert_eq(_dl_run(rt, h, hw), 1, "D5 both tasks finished");
+    assert_eq(load64(t + 48), 1, "D5 the 100 ms park timed out");
+    #ifdef CYRIUS_TARGET_WIN
+    test_group("D5 (a) Windows: SKIP — a cancelled AFD poll drains through the completion port");
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    assert_eq(load64(t + 64), 0 - 2, "D5 (a) the fd is no longer in the reactor's set (-ENOENT)");
+    #endif
+    assert_eq(load64(t + 40), 0, "D5 (b) the plain park on the same fd was woken by the data");
+    _dl_close(c, s);
+    _dl_close(qc, qs);
+    return 0;
+}
+
+fn test_d6(): i64 {
+    test_group("D6 ms < 0 is no deadline: woken by the data only");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    var qc = _dl_pair();
+    var qs = _dl_peer;
+    assert(c >= 0 && qc >= 0, "D6 two loopback pairs");
+    if (c < 0 || qc < 0) { return 0; }
+    var rt = async_new();
+    var w = _dl_ctx(rt, s, 0 - 1, 1, 0 - 1, 1);
+    var wr = _dl_ctx(rt, qs, 150, 1, c, 2);        # writes to the peer at 150 ms
+    # The deadline form with ms < 0 (not the plain async_wait_fd _dl_waiter uses for ms < 0).
+    var h = async_spawn(rt, &_dl_neg_task, w);
+    var hw = _dl_spawn(rt, wr);
+    assert_eq(_dl_run(rt, h, hw), 1, "D6 both tasks finished");
+    assert_eq(load64(w + 48), 0, "D6 async_timed_out answers 0");
+    assert(_dl_ms(w) >= 150, "D6 woken no sooner than the 150 ms write");
+    _dl_close(c, s);
+    _dl_close(qc, qs);
+    return 0;
+}
+
+# D6's task: async_wait_fd_ms with ms = -1, then the waiter's wake record.
+fn _dl_neg_task(ctx): i64 {
+    var rt = load64(ctx);
+    if (load64(ctx + 24) == 0) {
+        store64(ctx + 24, 1);
+        store64(ctx + 32, clock_now_ns());
+        if (async_wait_fd_ms(rt, load64(ctx + 8), 0 - 1) < 0) { store64(ctx + 48, 0 - 2); return 0 - 1; }
+        return 0;
+    }
+    store64(ctx + 40, clock_now_ns());
+    store64(ctx + 48, async_timed_out(rt));
+    return 1;
+}
+
+fn test_d7(): i64 {
+    test_group("D7 async_run returns, and a deadline costs no task");
+    var a = _dl_pair();
+    var ap = _dl_peer;
+    var b = _dl_pair();
+    var bp = _dl_peer;
+    assert(a >= 0 && b >= 0, "D7 two loopback pairs");
+    if (a < 0 || b < 0) { return 0; }
+    var rt = async_new();
+    var wa = _dl_ctx(rt, ap, 50, 1, 0 - 1, 1);
+    var wb = _dl_ctx(rt, bp, 80, 1, 0 - 1, 2);
+    _dl_spawn(rt, wa);
+    _dl_spawn(rt, wb);
+    assert_eq(async_run(rt), 0, "D7 async_run returned");
+    assert_eq(load64(wa + 48) + load64(wb + 48), 2, "D7 both parks timed out");
+    assert_eq(load64(rt + 16), 2, "D7 task_count is the 2 spawned: no sentinel task");
+    _dl_close(a, ap);
+    _dl_close(b, bp);
+    return 0;
+}
+
+# D8's task: the plain park, then a return; finished only when woken.
+fn _dl_plain_task(ctx): i64 {
+    if (load64(ctx + 24) == 0) {
+        store64(ctx + 24, 1);
+        if (async_wait_fd(load64(ctx), load64(ctx + 8)) < 0) { return 0 - 1; }
+        return 0;
+    }
+    return 1;
+}
+
+fn test_d8(): i64 {
+    test_group("D8 async_wait_fd parks: the task is not finished at its first return (6.7.20 Windows: it was)");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    assert(c >= 0, "D8 a loopback pair");
+    if (c < 0) { return 0; }
+    var rt = async_new();
+    var t = _dl_ctx(rt, s, 0, 1, 0 - 1, 1);
+    var h = async_spawn(rt, &_dl_plain_task, t);
+    assert_eq(async_with_timeout(rt, h, 200), 0, "D8 still parked after 200 ms on a quiet socket");
+    assert_eq(load64(t + 24), 1, "D8 ... having run once");
+    async_run(rt);
+    _dl_close(c, s);
+    return 0;
+}
+
+fn test_d9(): i64 {
+    test_group("D9 two parks on one socket: one times out, the other still wakes on data");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    var qc = _dl_pair();
+    var qs = _dl_peer;
+    assert(c >= 0 && qc >= 0, "D9 two loopback pairs");
+    if (c < 0 || qc < 0) { return 0; }
+    var rt = async_new();
+    _dl_seq = 0;
+    var wd = _dl_ctx(rt, s, 100, 1, 0 - 1, 1);     # a deadline park on s
+    var wp = _dl_ctx(rt, s, 0 - 1, 1, 0 - 1, 2);   # a plain park on the same s
+    var wr = _dl_ctx(rt, qs, 300, 1, c, 3);        # writes to s's peer at 300 ms
+    var hd = _dl_spawn(rt, wd);
+    var hp = _dl_spawn(rt, wp);
+    var hw = _dl_spawn(rt, wr);
+    assert_eq(async_with_timeout(rt, hd, 5000), 1, "D9 the deadline park finished");
+    assert_eq(_dl_run(rt, hp, hw), 1, "D9 the plain park and the writer finished");
+    assert_eq(load64(wd + 48), 1, "D9 the deadline park timed out");
+    assert_eq(load64(wp + 48), 0, "D9 the plain park was woken by the data");
+    assert(_dl_ms(wp) >= 300, "D9 ... at the 300 ms write");
+    assert_eq(_dl_seq, 132, "D9 woken in order: the deadline, the writer, the plain park");
+    _dl_close(c, s);
+    _dl_close(qc, qs);
+    return 0;
+}
+#endif
+#endif
+
+alloc_init();
+#ifdef CYRIUS_TARGET_AGNOS
+test_group("agnos: SKIP — no reactor (reads block); the _ms parks are the no-op park");
+assert(1 == 1, "agnos: named SKIP");
+#endif
+#ifdef CYRIUS_TARGET_CX
+test_group("cx: SKIP — cxvm serves no epoll wait");
+assert(1 == 1, "cx: named SKIP");
+#endif
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+test_d1();
+test_d2();
+test_d3();
+test_d4();
+test_d5();
+test_d6();
+test_d7();
+test_d8();
+test_d9();
+#endif
+#endif
+var r = assert_summary();

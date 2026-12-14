@@ -52,6 +52,8 @@ include "lib/slice.cyr"
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_MACOS
 include "lib/process.cyr"
+# A park's deadline (async_wait_fd_ms) is read on chrono's monotonic clock. CHANGELOG [6.7.21]
+include "lib/chrono.cyr"
 #endif
 #endif
 #endif
@@ -117,7 +119,14 @@ var TASK_DONE = 2;
 # and select!-style waiting over N streams were filed as needing stackless coroutines /
 # a CPS transform (2026-07-25). They did not: they needed a waiter REGISTRY that can hold
 # more than one entry per fd. The park/resume runtime already worked.
-var TASK_SIZE = 64;
+#
+# deadline (@64) = the monotonic ns (clock_now_ns) at which a park made with a deadline
+# (async_wait_fd_ms and its siblings) ends, -1 when the park has none. timed_out (@72) = 1 when
+# the task's last park ended at its deadline, else 0 (async_timed_out). The reactor waits no
+# longer than the soonest deadline and wakes that task at it, its fd re-armed for the waiters
+# left (`_async_expire`): a per-connection idle timer that costs no task and no allocation.
+# 6.7.21 (64 -> 80 bytes). CHANGELOG [6.7.21]
+var TASK_SIZE = 80;
 
 # Runtime struct: { epfd, tasks, task_count, active, allocator, current } = 48 bytes.
 # v6.1.22 — +allocator slot @32: async_new_in threads a caller-owned Allocator
@@ -173,6 +182,8 @@ fn async_spawn(rt, fp, arg): i64 {
     store64(t + 40, 0);              # result: task fn's return, captured on done (F2)
     store64(t + 48, 0 - 1);          # owned_fd: no task-owned fd to reclaim on retire (v6.4.42)
     store64(t + 56, 0);              # wait_ev: not parked on any event mask (v6.5.26)
+    store64(t + 64, 0 - 1);          # deadline: none (6.7.21)
+    store64(t + 72, 0);              # timed_out: no park has ended at a deadline (6.7.21)
     store64(rt + 8, t);
     store64(rt + 16, load64(rt + 16) + 1);
     store64(rt + 24, load64(rt + 24) + 1);
@@ -187,8 +198,10 @@ fn async_spawn(rt, fp, arg): i64 {
 # epfd once and wake the task whose fd fired. If a coroutine was kept READY, poll the epfd
 # WITHOUT blocking instead: a coroutine that keeps awaiting non-parking work runs every step,
 # and with only the blocking wait the fd-parked tasks — and async_with_timeout's deadline
-# sentinel — would never be woken until it finished (6.6.11). Returns the count of tasks not
-# yet DONE (0 = the runtime is idle). Does NOT close the epfd.
+# sentinel — would never be woken until it finished (6.6.11). The blocking wait is bounded by
+# the soonest parked deadline, and a park whose deadline has passed is ended (`_async_expire`,
+# 6.7.21). Returns the count of tasks still live, not DONE (0 = the runtime is idle). Does NOT close the
+# epfd.
 fn _async_step(rt): i64 {
     var active = 0;
     var ran = 0;
@@ -214,10 +227,86 @@ fn _async_step(rt): i64 {
         t = load64(t + 24);
     }
     if (active > 0) {
-        if (ran == 0) { _async_poll(rt, 0 - 1); }
-        elif (kept == 1) { _async_poll(rt, 0); }
+        if (ran == 0) { _async_poll(rt, _async_poll_ms(rt)); _async_expire(rt); }
+        elif (kept == 1) { _async_poll(rt, 0); _async_expire(rt); }
     }
     return active;
+}
+
+# The monotonic deadline, in ns, of a park that lasts `ms` milliseconds; -1 (none) when `ms` < 0,
+# or when the deadline would pass 2^62 ns (146 years) — the product would overflow. 6.7.21.
+fn _async_deadline_ns(ms): i64 {
+    if (ms < 0) { return 0 - 1; }
+    if (ms >= 4611686018427) { return 0 - 1; }
+    return clock_now_ns() + ms * 1000000;
+}
+
+# How long the reactor may block, in ms, for the soonest deadline of a parked task: -1 when no
+# parked task has one (wait until an fd fires), 0 when one has passed, else the time left rounded
+# UP — a wait that ends early would only loop — and capped at epoll_wait's int. 6.7.21.
+fn _async_poll_ms(rt): i64 {
+    var soon = 0 - 1;
+    var t = load64(rt + 8);
+    while (t != 0) {
+        if (load64(t + 16) == TASK_WAITING) {
+            var d = load64(t + 64);
+            if (d >= 0) {
+                if (soon < 0 || d < soon) { soon = d; }
+            }
+        }
+        t = load64(t + 24);
+    }
+    if (soon < 0) { return 0 - 1; }
+    var left = soon - clock_now_ns();
+    if (left <= 0) { return 0; }
+    var ms = (left + 999999) / 1000000;
+    if (ms > 2147483647) { ms = 2147483647; }
+    return ms;
+}
+
+# End every park whose deadline has passed: the task is READY with timed_out (@72) = 1, its wait
+# cleared, and its fd re-armed for the waiters left on it — DELeted when none is (no stale
+# registration). The clock is read only when some parked task has a deadline. Returns how many it
+# ended. 6.7.21. CHANGELOG [6.7.21]
+fn _async_expire(rt): i64 {
+    var now = 0 - 1;
+    var n = 0;
+    var t = load64(rt + 8);
+    while (t != 0) {
+        if (load64(t + 16) == TASK_WAITING) {
+            var d = load64(t + 64);
+            if (d >= 0) {
+                if (now < 0) { now = clock_now_ns(); }
+                if (now >= d) {
+                    var fd = load64(t + 32);
+                    store64(t + 32, 0 - 1);
+                    store64(t + 56, 0);
+                    store64(t + 64, 0 - 1);
+                    store64(t + 72, 1);
+                    store64(t + 16, TASK_READY);
+                    if (fd >= 0) { _async_fd_rearm(rt, fd); }
+                    n += 1;
+                }
+            }
+        }
+        t = load64(t + 24);
+    }
+    return n;
+}
+
+# Register `fd` on the runtime's epfd for what its parked waiters still want: EPOLL_CTL_MOD to
+# their union, or EPOLL_CTL_DEL when no waiter is left. Unconditionally DELeting it would drop the
+# registration of a waiter still parked on the other direction (v6.5.26). The block the wake path
+# ran inline, shared with `_async_expire` (6.7.21).
+fn _async_fd_rearm(rt, fd): i64 {
+    var epfd = load64(rt);
+    var rem = _async_fd_mask(rt, fd);
+    if (rem == 0) {
+        return syscall(SYS_EPOLL_CTL, epfd, 2, fd, 0);     # EPOLL_CTL_DEL
+    }
+    var rev[16];
+    epoll_event_set(&rev, rem, fd);
+    return syscall(SYS_EPOLL_CTL, epfd, 3, fd, &rev);      # EPOLL_CTL_MOD
 }
 
 # Wait on the runtime's epfd for at most `timeout` ms (-1 = until something fires, 0 = do not
@@ -254,23 +343,15 @@ fn _async_poll(rt, timeout): i64 {
                     if (wake_all == 1 || (load64(t2 + 56) & fired) != 0) {
                         store64(t2 + 32, 0 - 1);
                         store64(t2 + 56, 0);
+                        store64(t2 + 64, 0 - 1);     # woken by its fd: the deadline is off (6.7.21)
                         store64(t2 + 16, TASK_READY);
                     }
                 }
             }
             t2 = load64(t2 + 24);
         }
-        # Re-register the REMAINDER. Unconditionally DELeting the fd (what the old
-        # single-waiter path did) would drop the registration for waiters still
-        # parked on the other direction. DEL only when nobody is left.
-        var rem = _async_fd_mask(rt, wfd);
-        if (rem == 0) {
-            syscall(SYS_EPOLL_CTL, epfd, 2, wfd, 0);   # EPOLL_CTL_DEL
-        } else {
-            var rev[16];
-            epoll_event_set(&rev, rem, wfd);
-            syscall(SYS_EPOLL_CTL, epfd, 3, wfd, &rev);   # EPOLL_CTL_MOD
-        }
+        # Re-register the REMAINDER: DEL only when nobody is left.
+        _async_fd_rearm(rt, wfd);
         ei += 1;
     }
     return nr;
@@ -348,14 +429,6 @@ fn async_select(rt, handles, n): i64 {
     }
 }
 
-# Cooperatively wait for `fd` to become readable from inside a running task.
-# Registers `fd` on the runtime's shared epfd keyed to the current task, parks
-# the task (TASK_WAITING), and returns; async_run blocks on the epfd and re-runs
-# the task once the fd is ready. The task must be poll-structured (re-entrant):
-# it advances its own progress and returns after calling this, resuming from the
-# top when woken. Returns -1 if called outside async_run (no current task).
-# v6.4.33 (F1) — the rt-integrated reactor path; async_await_readable stays the
-# standalone one-shot blocking helper (used by sandhi on the idle listen fd).
 # Union of the event masks every PARKED task is waiting on for `fd`. The registry IS the
 # task list — no separate waiter table, no allocation — which is why an fd can now hold
 # any number of waiters. Used to compute the mask to register with epoll, and again after
@@ -372,7 +445,14 @@ fn _async_fd_mask(rt, fd): i64 {
     return m;
 }
 
-fn _async_wait_events(rt, fd, events): i64 {
+# Park the current task until `fd` is ready for `events` (EPOLLIN 1 / EPOLLOUT 4 / both), or
+# until `ms` milliseconds pass (`ms` < 0: no deadline). Registers `fd` on the runtime's shared epfd,
+# parks the task (TASK_WAITING) and returns; the reactor re-runs the task once the fd is ready or
+# the deadline passes (then async_timed_out answers 1). The task must be poll-structured
+# (re-entrant): it advances its own progress and returns after calling this, resuming from the
+# top when woken. 0 when parked; -1 outside async_run (no current task), or when epoll refuses
+# the fd (nothing parked: fall back to blocking I/O). v6.4.33 (F1); the deadline 6.7.21.
+fn _async_wait_events(rt, fd, events, ms): i64 {
     var cur = load64(rt + 40);
     if (cur == 0) { return 0 - 1; }
     var epfd = load64(rt);
@@ -380,6 +460,8 @@ fn _async_wait_events(rt, fd, events): i64 {
     # must include the waiter we are adding, not just the ones already there.
     store64(cur + 32, fd);           # remember fd (wake match + EPOLL_CTL_DEL)
     store64(cur + 56, events);       # remember the mask this task waits on (v6.5.26)
+    store64(cur + 64, _async_deadline_ns(ms));   # the park's deadline, -1 for none (6.7.21)
+    store64(cur + 72, 0);            # this park has not timed out (6.7.21)
     store64(cur + 16, TASK_WAITING); # park
     var mask = _async_fd_mask(rt, fd);
     var ev[16];
@@ -404,6 +486,7 @@ fn _async_wait_events(rt, fd, events): i64 {
             store64(cur + 16, TASK_READY);
             store64(cur + 32, 0 - 1);
             store64(cur + 56, 0);
+            store64(cur + 64, 0 - 1);
             return 0 - 1;
         }
     }
@@ -411,15 +494,47 @@ fn _async_wait_events(rt, fd, events): i64 {
 }
 # Cooperatively wait for `fd` to become READABLE (EPOLLIN) from inside a running task —
 # parks the current task on the reactor until fd is ready; a poll-structured task resumes
-# from the top when woken. Returns -1 if called outside async_run. v6.4.33 (F1).
+# from the top when woken. Returns -1 if called outside async_run. v6.4.33 (F1) —
+# async_await_readable stays the standalone one-shot blocking helper.
 fn async_wait_fd(rt, fd): i64 {
-    return _async_wait_events(rt, fd, 1);       # EPOLLIN — wait for readable
+    return _async_wait_events(rt, fd, 1, 0 - 1);    # EPOLLIN — wait for readable
 }
 # Cooperatively wait for `fd` to become WRITABLE (EPOLLOUT) — the write-readiness
 # complement of async_wait_fd. A non-blocking connect signals completion as
 # writable, and a socket send that hit EAGAIN resumes here. v6.4.38.
 fn async_wait_writable(rt, fd): i64 {
-    return _async_wait_events(rt, fd, 4);       # EPOLLOUT — wait for writable
+    return _async_wait_events(rt, fd, 4, 0 - 1);    # EPOLLOUT — wait for writable
+}
+
+# async_wait_fd with a deadline: park the current task until `fd` is readable or `ms` milliseconds
+# pass, whichever is first (`ms` < 0: no deadline, async_wait_fd itself; 0: the next reactor step).
+# The deadline is relative, on the monotonic clock (clock_now_ns). When it passes the task is woken
+# with async_timed_out(rt) = 1 and `fd` is taken out of the reactor's set unless another task still
+# waits on it. Nothing is allocated and no task is spawned per park, so a connection's idle timer is
+# this park made again with the time left. 0 when parked, -1 as async_wait_fd. 6.7.21.
+# CHANGELOG [6.7.21]
+fn async_wait_fd_ms(rt, fd, ms): i64 {
+    return _async_wait_events(rt, fd, 1, ms);
+}
+# async_wait_writable with a deadline: park until `fd` is writable or `ms` milliseconds pass (`ms`
+# < 0: no deadline). async_timed_out tells which ended it. 0 when parked, -1 as async_wait_fd.
+# 6.7.21. CHANGELOG [6.7.21]
+fn async_wait_writable_ms(rt, fd, ms): i64 {
+    return _async_wait_events(rt, fd, 4, ms);
+}
+# async_wait_rw with a deadline: park until `fd` is readable or writable, or `ms` milliseconds pass
+# (`ms` < 0: no deadline). 0 when parked, -1 as async_wait_fd. 6.7.21. CHANGELOG [6.7.21]
+fn async_wait_rw_ms(rt, fd, ms): i64 {
+    return _async_wait_events(rt, fd, 5, ms);
+}
+# 1 when the current task's last park ended at its deadline (an async_wait_*_ms whose time passed
+# before its fd was ready), 0 when it was woken by its fd, has not parked, or parked with no
+# deadline; 0 outside a running task. A woken poll-structured task asks this first. 6.7.21.
+# CHANGELOG [6.7.21]
+fn async_timed_out(rt): i64 {
+    var cur = load64(rt + 40);
+    if (cur == 0) { return 0; }
+    return load64(cur + 72);
 }
 
 # v6.5.26 — park until `fd` is readable OR writable, whichever comes first (EPOLLIN|EPOLLOUT).
@@ -429,7 +544,7 @@ fn async_wait_writable(rt, fd): i64 {
 # write, handling EAGAIN) — epoll is level-triggered here, so a spurious attempt is cheap and
 # a missed one re-arms on the next park.
 fn async_wait_rw(rt, fd): i64 {
-    return _async_wait_events(rt, fd, 5);       # EPOLLIN | EPOLLOUT
+    return _async_wait_events(rt, fd, 5, 0 - 1);    # EPOLLIN | EPOLLOUT
 }
 
 # v6.5.26 — one direction of a byte relay, as a reusable primitive rather than a state

@@ -9209,7 +9209,13 @@ suspend (6.6.10; it used to be lost, so `b + await five()` gave 5 and the
 `task_join(rt, h)`) drives a coroutine to its value. A coroutine that PARKS
 before it suspends (`await async_wait_fd(rt, fd)` / `async_wait_writable`)
 sleeps until its fd is ready and resumes where it stopped, interleaved with the
-others. A coroutine whose `await` did not park — an `await` of a Future, or of a
+others. `async_wait_fd_ms(rt, fd, ms)` / `async_wait_writable_ms` /
+`async_wait_rw_ms` park with a deadline: the task is woken when the fd is ready
+or `ms` milliseconds pass, and `async_timed_out(rt)` (1 at the deadline, else 0)
+tells it which (6.7.21). The deadline costs no task and no allocation, so an idle
+timer is the same park made again with the time left. Every socket park parks on
+Windows too (6.7.21; until then the Windows `async_wait_*` returned 0 without
+parking). A coroutine whose `await` did not park — an `await` of a Future, or of a
 call that does not park — stays runnable and is resumed on the reactor's next
 step; while one does, the reactor still polls (without blocking) for the fds,
 timers and deadline sentinels other tasks are parked on, so neither side starves.
