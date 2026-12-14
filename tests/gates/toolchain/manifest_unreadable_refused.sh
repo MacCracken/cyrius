@@ -39,7 +39,11 @@
 #   Y   cyriusly (programs/cyriusly.cyr) reads the same file: `use` (Y1 mode 000, Y3 a directory)
 #       and `use <v>` (Y2 mode 000, Y4 a dangling symlink) refuse it in the CLI's words, rc 1 — it
 #       reported the global default, rc 0, and "no cyrius.cyml in this directory"; Y0 / Y5 / Y6 the
-#       readable pin, the absent manifest's global default and its `use <v>` refusal, unchanged
+#       readable pin, the absent manifest's global default and its `use <v>` refusal, unchanged;
+#       Y7 a symlink loop ("a symlink loop (errno 40)", the CLI's B3 words — it said "the read
+#       failed"); Y8 / Y8b a manifest past 16 MiB, the CLI's cap: `use` and `use <v>` refuse it in
+#       the CLI's words, nothing written (`use` read it whole and reported its pin, rc 0), and Y8c
+#       the CLI's own refusal of that file is the same sentence
 # As root, chmod 000 does not deny: the A, R, B4-B6, C, D, Y1 and Y2 rows SKIP by name and the gate
 # exits 77.
 #
@@ -48,14 +52,16 @@
 # SKIPs by name.
 #
 # Mutation ledger (MEASURED via CYRIUS_GATE_CLI, each mutant built from cbt/ in a scratch copy; the
-# unmutated copy PASSES, 69/69):
+# unmutated copy PASSES, 73/73):
 #   the f1864725b CLI                                  -> 53 red: all A (21) and R (16), B1-B7, C1-C3, D1, D2
 #   _mf_absent answers 1 for every failed read         -> the same 53
 #   _mf_absent takes a dangling symlink for absent     -> B2 B7 (4 rows)
 #   _mf_load returns -1 instead of exiting             -> 11 A, all 16 R, B6, B7 (`update` / `lib sync` sync
 #                                                         the whole snapshot after naming it; --version / help exit 0)
 #   the local prescan skips an unreadable manifest     -> C3 (lib/ and cyrius.lock written, named twice)
-#   the 6768e044e cyriusly (CYRIUS_GATE_CYRIUSLY)      -> Y1 Y2 Y3 Y4 (global default rc 0 / "no cyrius.cyml")
+#   the 6768e044e cyriusly (CYRIUS_GATE_CYRIUSLY)      -> Y1 Y2 Y3 Y4 Y7 Y8 Y8b (global default rc 0 / "no cyrius.cyml")
+#   the 451a0a91c cyriusly (CYRIUS_GATE_CYRIUSLY; the  -> Y7 ("the read failed (errno 40)"), Y8 (its pin, rc 0),
+#   6.7.20 w3lib review)                                  Y8b ("Pinned cyrius.cyml to 1.2.3", rc 0)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -307,9 +313,21 @@ else bad "Y5 control (rc=$rc): $(head -1 "$W/e") $(head -1 "$W/o")"; fi
 yrun "$P" use 1.2.3
 if [ "$rc" -eq 1 ] && grep -qxF "error: no cyrius.cyml in this directory." "$W/e"; then ok "Y6 control: no cyrius.cyml — cyriusly use 1.2.3 says so, rc 1"
 else bad "Y6 control (rc=$rc): $(head -1 "$W/e")"; fi
+# Y7 / Y8: the two shapes cyriusly named in other words than the CLI's (the 6.7.20 w3lib review).
+ln -s cyrius.cyml "$P/cyrius.cyml"
+yrun "$P" use; yrefused "Y7 a symlink loop: cyriusly use names it as the CLI does (B3)" "a symlink loop (errno 40)"
+rm -f "$P/cyrius.cyml"
+{ printf '[package]\nname = "y"\ncyrius = "1.2.3"\n'; head -c 17000000 /dev/zero | tr '\0' '#'; printf '\n'; } > "$P/cyrius.cyml"
+CAP="it is larger than 16 MiB, the manifest cap"
+ysum=$(cksum < "$P/cyrius.cyml")
+yrun "$P" use; yrefused "Y8 a 17,000,039-byte cyrius.cyml (past the 16 MiB cap): cyriusly use refuses it (not its pin, rc 0)" "$CAP"
+yrun "$P" use 1.2.3; yrefused "Y8b ... cyriusly use 1.2.3 refuses it" "$CAP"
+[ "$(cksum < "$P/cyrius.cyml")" = "$ysum" ] || bad "Y8b ... cyriusly use 1.2.3 rewrote the manifest"
+run "$P" --version; refused "Y8c ... and the CLI refuses that file in the same words" "$P" "error: cannot read cyrius.cyml: $CAP"
+rm -f "$P/cyrius.cyml"
 
-floor=20
-if [ "$ROOTUSER" = 0 ]; then floor=69; fi
+floor=24
+if [ "$ROOTUSER" = 0 ]; then floor=73; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 [ "$pass" -ge "$floor" ] || { echo "FAIL: $G: only $pass rows ran (floor $floor)"; exit 1; }

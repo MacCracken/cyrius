@@ -283,13 +283,19 @@ fn _cy_mf_absent(e): i64 {
     return 1;
 }
 
-# Name the refused read (`e`, its negative errno) in the CLI's words; answers 1 (the exit code).
+# Name the refused read (`e`, its negative errno) in the CLI's words (cbt/manifest.cyr `_mf_why`,
+# arm for arm: the cap with no errno, a symlink loop by its target's ELOOP); answers 1 (the exit
+# code).
 fn _cy_mf_unreadable(e): i64 {
     _cy_err_s("cyriusly: cannot read cyrius.cyml: ");
-    if (e == 0 - 27) { _cy_err_s("it is larger than the reader's cap"); }
-    elif (is_dir(str_from("cyrius.cyml")) == 1) { _cy_err_s("it is a directory"); }
+    if (e == 0 - 27) {
+        _cy_err_s("it is larger than 16 MiB, the manifest cap — `cyrius` refuses this manifest too\n");
+        return 1;
+    }
+    if (is_dir(str_from("cyrius.cyml")) == 1) { _cy_err_s("it is a directory"); }
     elif (e == 0 - 2) { _cy_err_s("it is a symlink whose target does not exist"); }
     elif (e == 0 - 13) { _cy_err_s("permission denied"); }
+    elif (e == 0 - _cy_eloop()) { _cy_err_s("a symlink loop"); }
     else { _cy_err_s("the read failed"); }
     _cy_err_s(" (errno ");
     fmt_int_fd(2, 0 - e);
@@ -297,11 +303,34 @@ fn _cy_mf_unreadable(e): i64 {
     return 1;
 }
 
+# ELOOP: 62 on Darwin, 40 on Linux — cbt/manifest.cyr `_mf_eloop`. Windows has none: CreateFileW
+# refuses a symlink loop ERROR_CANT_RESOLVE_FILENAME (1921), which the PE open answers -1 (no row in
+# its table), so there both name it "the read failed (errno 1)" (measured on cass).
+fn _cy_eloop(): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 62;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return 40;
+    #endif
+}
+
+# The most of ./cyrius.cyml read: 16 MiB, the CLI's manifest cap (cbt/manifest.cyr `_MF_MAX`). A
+# larger one is refused by name, as `cyrius` refuses it — read whole (file_read_whole's ALLOC_MAX),
+# `use` reported its pin, rc 0, for a manifest every `cyrius` verb refuses. CHANGELOG [6.7.20]
+var _CY_MF_MAX = 16777216;
+
+# Read ./cyrius.cyml under the CLI's cap: the buffer (its length at *np), or 0 with *np the negative
+# errno (-27 past the cap).
+fn _cy_mf_read(np): i64 {
+    return file_read_whole_max("cyrius.cyml", _CY_MF_MAX, np);
+}
+
 # ./cyrius.cyml: 1 when it opens and reads, 0 when nothing stands at the name, or -1 after naming
 # one that exists and cannot be read (`_cy_mf_unreadable`).
 fn _cy_mf_here(): i64 {
     var n = 0;
-    var b = file_read_whole("cyrius.cyml", &n);
+    var b = _cy_mf_read(&n);
     if (b != 0) { return 1; }
     if (_cy_mf_absent(n) == 1) { return 0; }
     _cy_mf_unreadable(n);
@@ -314,12 +343,13 @@ fn _cy_mf_here(): i64 {
 # error. Format-preserving: only touches the field's value line.
 fn _write_cyml_cyrius_pin(ver_cstr): i64 {
     var vlen = strlen(ver_cstr);
-    # v6.6.6: the WHOLE manifest, however large. This was `alloc(65536)` + a 65535-byte
-    # file_read_all, and the edited buffer is written BACK — so a bigger cyrius.cyml came out
-    # truncated at 65,535 bytes, cut mid-line, while `use` printed "Pinned" and exited 0.
-    # Measured: a 144,090-byte manifest lost 78,555 bytes. CHANGELOG [6.6.6]
+    # v6.6.6: the WHOLE manifest (up to the CLI's 16 MiB cap, 6.7.20: a larger one is refused,
+    # never cut). This was `alloc(65536)` + a 65535-byte file_read_all, and the edited buffer is
+    # written BACK — so a bigger cyrius.cyml came out truncated at 65,535 bytes, cut mid-line,
+    # while `use` printed "Pinned" and exited 0. Measured: a 144,090-byte manifest lost 78,555
+    # bytes. CHANGELOG [6.6.6]
     var n = 0;
-    var buf = file_read_whole("cyrius.cyml", &n);
+    var buf = _cy_mf_read(&n);                   # `use` named any refusal first (_cy_mf_here)
     if (buf == 0 || n <= 0) {
         syscall(1, 2, "error: failed to read cyrius.cyml\n", 34);
         return 1;
@@ -436,9 +466,10 @@ fn _print_resolved_version(): i64 {
     # Reuse _dep_read_cyml_cyrius_field's logic inline — small.
     # v6.6.6: the WHOLE manifest (was a 65535-byte cap): a `[package]` section past the cap
     # was invisible, so `cyriusly use` with no argument reported the GLOBAL default for a
-    # repo that is in fact pinned. CHANGELOG [6.6.6]
+    # repo that is in fact pinned. CHANGELOG [6.6.6] Up to the CLI's 16 MiB cap: a larger one is
+    # refused by name, as every `cyrius` verb refuses it. CHANGELOG [6.7.20]
     var n = 0;
-    var buf = file_read_whole("cyrius.cyml", &n);
+    var buf = _cy_mf_read(&n);
     if (buf == 0 && _cy_mf_absent(n) == 0) { return _cy_mf_unreadable(n); }   # 6.7.20 (a8)
     if (buf != 0) {
         if (n > 0) {
