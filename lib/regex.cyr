@@ -197,8 +197,10 @@ public fn str_replace_all(s, old, new_str): i64 {
 # lazy via trailing ?), alternation |, grouping (...) capturing and
 # (?:...) non-capturing, word boundaries \b \B.
 #
-# Out of scope: backreferences (non-regular), lookaround, Unicode
-# property classes (\p{L}), multiline flag.
+# Not supported (a regular-language matcher): backreferences, lookaround,
+# Unicode property classes (\p{L}), the multiline flag. The folded regex
+# library lib/niyama.cyr (docs/ecosystem.md) has five engines; its bre
+# engine runs \1-\9 backreferences.
 #
 # Compiled NFA layout (one alloc):
 #   +0    instr_count    u64
