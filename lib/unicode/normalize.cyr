@@ -464,6 +464,9 @@ fn _uc_compose_pass(buf, n) {
 
 # ────────
 
+# A new Str holding `s` in normal form `form` (NFC, NFD, NFKC or NFKD — UAX #15): decompose
+# (canonical, or compatibility for a K-form), reorder canonically, compose for NFC / NFKC,
+# re-encode as UTF-8. 0 when one of its three allocations is refused.
 fn str_normalize(s, form) {
     var src = str_data(s);
     var src_len = str_len(s);
@@ -517,6 +520,8 @@ fn str_normalize(s, form) {
     return str_new(out_buf, oi);
 }
 
+# 1 when `a` and `b` are byte-for-byte equal in normal form `form`, else 0 (macOS filenames: NFD on
+# disk, NFC in source).
 fn str_eq_normalized(a, b, form) {
     var na = str_normalize(a, form);
     var nb = str_normalize(b, form);
