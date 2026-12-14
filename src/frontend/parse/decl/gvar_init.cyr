@@ -1183,10 +1183,19 @@ fn _tps_warn(S, st, e, usid, ustep): i64 {
         if (ustep <= 0) { return 0; }
         if (ustep == STRUCTSZ(S, tsid - 1)) { return 0; }
     }
-    var nm = 0 - 1;
-    if (k == a + 1) { if (TOKTYP(S, a) == 2) { nm = TOKVAL(S, a); } }
-    if (pe == k + 2) { if (TOKTYP(S, k + 1) == 2) { if (TOKTYP(S, k) == 6) { nm = TOKVAL(S, k + 1); } } }
-    return _tps_say(S, k, tsid, usid, ustep, nm);
+    return _tps_say(S, k, tsid, usid, ustep, _tps_nm(S, a, k, pe));
+}
+# The name the advice copies: the operand of the `+` / `-` at k in [a, pe) that `_hl_psid` types (the left one when it
+# does, else the right: `i + p`, `i +% p`), when it is one name under any parentheses; -1 otherwise (`p`). The advice
+# named the right operand of any `+` whose right side was one name, so `p + i` said `var a = i;`. CHANGELOG [6.7.21]
+fn _tps_nm(S, a, k, pe): i64 {
+    var b = a;
+    var e = k;
+    if (_hl_psid(S, a, k) <= 0) { b = k + 1; e = pe; }
+    b = _ie_unparen(S, b, e);
+    if (_ie_pe != b + 1) { return 0 - 1; }
+    if (TOKTYP(S, b) != 2) { return 0 - 1; }
+    return TOKVAL(S, b);
 }
 # The warning at the operator token k: T `tsid` stepped, stored into U (`usid`, else a pointer of step `ustep`); `nm`
 # the `*T` operand's name when it is one (-1: `p`).

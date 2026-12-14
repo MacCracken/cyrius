@@ -29,7 +29,8 @@
 #   A  the refusal's advice per base kind, exactly, once, no binary: a `*T` parameter, local, global, `self`; a handle
 #      local and global; a nested field; `return &p.rot;` (the return path); a value local, parameter and global; the
 #      fallback (an untyped base, a pointer hop, a method)
-#   W  warning (i) at its L:C with its words at each site and spelling; NOT on an untyped copy (D18's warning alone),
+#   W  warning (i) at its L:C with its words at each site and spelling, the advice naming the `*T` operand (`p + i`,
+#      `i +% bs`, `(bs) + i`); NOT on an untyped copy (D18's warning alone),
 #      a `: *Q4` return of an untyped parameter, `&o + 40`, a same-struct step, `p - q`, an unstepped `p`, a same-size
 #      scalar `*U`
 #   M  warning (ii) at its L:C with its words for a `*T` parameter / local / global, a handle, `n + &p`, `(&p) - 8`, a
@@ -45,6 +46,8 @@
 #   `_tps_warn` answering 0                               -> RED W1-W10 (10 of 62)
 #   `_asw_post` answering 0                               -> RED M1-M7 (7 of 62)
 #   `_ofs_at` answering 0 (offsetof unrecognised)         -> RED O1-O19 (19 of 62: undefined function 'offsetof')
+# The review's fixes (each measured RED against the compiler before it):
+#   the advice's name read back as c36e6b584 read it        -> RED W13-W16 (4 of 66: `var a = i;` for `p + i`)
 # CHANGELOG [6.7.21]
 set -u
 NAME=field_offset_advice
@@ -189,6 +192,13 @@ warns w08 "4:39: $WI" 1 "W8: 36 + p" "${H}fn f(p: *Bone): i64 { var q: *Q4 = 36 
 warns w09 "4:38: '*Bone' - n steps n whole records (52 bytes each), stored into a '*Q4' - for a field's address add \`offsetof(Bone, f)\` to an untyped copy (\`var a = p; a + offsetof(Bone, f)\`)" 1 "W9: p - 1" "${H}fn f(p: *Bone): i64 { var q: *Q4 = p - 1; return q; }\n${T}"
 warns w10 "4:38: '*Bone' + n steps n whole records (52 bytes each), stored into a pointer to 1-byte elements - for a field's address add \`offsetof(Bone, f)\` to an untyped copy (\`var a = p; a + offsetof(Bone, f)\`)" 1 "W10: into a *u8" "${H}fn f(p: *Bone): i64 { var q: *u8 = p + 1; return q; }\n${T}"
 warns w11 "4:53: assigning non-pointer to typed pointer" 1 "W11: an untyped copy, var u = p; u + 36: D18's warning alone, as designed" "${H}fn f(p: *Bone): i64 { var u = p; var q: *Q4 = u + 36; return q; }\n${T}"
+# The advice copies the operand `_hl_psid` types, not whichever side is one name (the review's find: `p + i` said
+# `var a = i;`, and `i +% bs` too, `+%` never checked).
+WIN="'*Bone' + n steps n whole records (52 bytes each), stored into a '*Q4' - for a field's address add \`offsetof(Bone, f)\` to an untyped copy"
+warns w13 "4:41: $WIN (\`var a = p; a + offsetof(Bone, f)\`)" 1 "W13: p + i, an untyped integer name on the right, names p" "${H}fn f(p: *Bone, i): i64 { var q: *Q4 = p + i; return q; }\n${T}"
+warns w14 "4:42: $WIN (\`var a = bs; a + offsetof(Bone, f)\`)" 1 "W14: i +% bs names bs" "${H}fn f(bs: *Bone, i): i64 { var q: *Q4 = i +% bs; return q; }\n${T}"
+warns w15 "4:48: $WIN (\`var a = p; a + offsetof(Bone, f)\`)" 1 "W15: q = p + n; (an assignment) names p" "${H}fn f(p: *Bone, n): i64 { var q: *Q4 = 0; q = p + n; return q; }\n${T}"
+warns w16 "4:45: $WIN (\`var a = bs; a + offsetof(Bone, f)\`)" 1 "W16: (bs) + i names bs" "${H}fn f(bs: *Bone, i): i64 { var q: *Q4 = (bs) + i; return q; }\n${T}"
 warns w12 "" 0 "W12: none on a : *Q4 return of an untyped u + 36, &o + 40, a same-struct p + 1 / p - 1, p - q, an unstepped p, a same-size *i64" "${H}struct S8 { a; }\nfn rot_at(u): *Q4 { return u + 36; }\nfn g(): i64 { var o: Bone; var a = &o + 40; return a; }\nfn h(p: *Bone, r: *Bone): i64 { var q: *Bone = p + 1; q = p - 1; var d = p - r; var z: *Q4 = p; return d; }\nfn k(s: *S8): i64 { var w: *i64 = s + 1; return w; }\n${T}"
 
 echo "M. warning (ii): &p + n of a pointer's or a handle's own slot"
@@ -238,6 +248,6 @@ warns k05 "6:6: index 8 is out of range [0, 8) for 'a' (an error under the bound
 warns k06 "" 0 "O19: #assert offsetof(Bone, rot.y) == 40 with a message" "${H}#assert offsetof(Bone, rot.y) == 40, \"MSG_OFS_FIELD_PROBE\"\n${T}"
 if grep -qF MSG_OFS_FIELD_PROBE "$D/k06.x86_64"; then bad "O19: the #assert's message was emitted into the binary"; else ok; fi
 
-if [ "$rows" -lt 62 ]; then bad "the gate ran $rows rows (floor 62): a row set went missing"; fi
+if [ "$rows" -lt 66 ]; then bad "the gate ran $rows rows (floor 66): a row set went missing"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $NAME — $fails of $rows row(s) red"; exit 1; fi
 echo "PASS: $NAME — $rows rows: the filed repro verbatim (one warning, the same output, on $LEGS); the refusal's advice per base (a *T parameter / local / global / self, a handle local / global, a nested field, both return paths, a value local / parameter / global, the fallback); warning (i) at every D18 site and spelling, none on the nine correct forms; warning (ii) on a *T, a handle, n + &p, a *i64, none on a value / a distance / an array; offsetof's refusals by name in each context, in sync, a stub at i64, the program's own offsetof kept"
