@@ -58,7 +58,8 @@ fn _ho_is_wine(): i64 {
 }
 var wine = _ho_is_wine();
 if (wine == 1) {
-    var skw = "  note: under wine a rename onto a held file stays -13, an unlinked held name lingers until the close and `dir/` does not open (its divergences; real Windows answers as Linux)\n";
+    var skw = "  note: under wine a rename onto a held file stays -13, an unlinked held name lingers until " +
+        "the close and `dir/` does not open (its divergences; real Windows answers as Linux)\n";
     sys_write(1, skw, strlen(skw));
 }
 
@@ -113,7 +114,8 @@ fn _ho_rows(dir, tag): i64 {
     file_write_all(c, "cccccccc", 8);
     var fd = file_open(b, O_RDONLY, 0);
     assert_eq(fd >= 0, 1, _ho_join(tag, ": 1 b is held open"));
-    assert_eq(file_rename(c, b), onto_held, _ho_join(tag, ": 1 file_rename(c, b), b held open, is 0 (Windows answered -13)"));
+    assert_eq(file_rename(c, b), onto_held,
+      _ho_join(tag, ": 1 file_rename(c, b), b held open, is 0 (Windows answered -13)"));
     assert_eq(_ho_read_fd(fd), 4, _ho_join(tag, ": 1 the held descriptor still reads its 4 bytes"));
     assert_eq(_ho_first, 98, _ho_join(tag, ": 1 ...the old 'b's"));
     file_close(fd);
@@ -143,7 +145,8 @@ fn _ho_rows(dir, tag): i64 {
     file_write_all(b, "bbbb", 4);
     file_write_all(c, "cccccccc", 8);
     fd = file_open(b, O_WRONLY, 0);
-    assert_eq(sys_rename(c, b), onto_held, _ho_join(tag, ": 2b sys_rename(c, b), b held for writing, is 0 (Windows answered -13)"));
+    assert_eq(sys_rename(c, b), onto_held,
+      _ho_join(tag, ": 2b sys_rename(c, b), b held for writing, is 0 (Windows answered -13)"));
     file_close(fd);
     var want2b = 8;
     if (wine == 1) { want2b = 4; }
@@ -199,7 +202,8 @@ _ho_rows(_ho_join(top, "/"), "short");
 # A long directory (past MAX_PATH: the PE routes give `\\?\` full paths there, the rename-by-handle's
 # FILE_RENAME_INFO carries one) and a non-ASCII one (the UTF-8 -> UTF-16 widen).
 test_group("the same rows under a 300+ byte directory and a non-ASCII one");
-var seg = "ho_long_segment_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0120123456789";
+var seg = "ho_long_segment_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_" +
+    "0123456789_0123456789_0123456789_0123456789_0123456789_0120123456789";
 var l1 = _ho_join(_ho_join(top, "/"), seg);
 var l2 = _ho_join(_ho_join(l1, "/"), seg);
 assert_eq(xmkdir(l1, 493), 0, "the long directory's first level is made");
@@ -221,7 +225,8 @@ assert_eq(file_exists(top), 1, "file_exists of a directory is 1 (Windows answere
 # so under wine the trailing-slash spelling reads as absent: its divergence, named.
 var slash_want = 1;
 if (wine == 1) { slash_want = 0; }
-assert_eq(file_exists(_ho_join(top, "/")), slash_want, "...spelled with a trailing slash too (wine: 0, its open is -2)");
+assert_eq(file_exists(_ho_join(top, "/")), slash_want,
+  "...spelled with a trailing slash too (wine: 0, its open is -2)");
 assert_eq(file_exists(l2), 1, "...a 300+ byte directory too");
 assert_eq(file_exists(u), 1, "...a non-ASCII directory too");
 assert_eq(file_exists(_ho_join(top, "/ho_missing")), 0, "a missing name is 0");

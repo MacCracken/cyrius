@@ -341,7 +341,8 @@ if (hsf >= 0) { file_close(hsf); }
 var htf = file_open(rt, O_RDONLY, 0);
 assert_eq(htf >= 0, 1, "the 4-byte file is held open");
 var hr = file_rename(hs, rt);
-assert_eq(hr, hs_want, "a file onto a file held open replaces it (Windows answered -13 until 6.7.21; wine -13, never -21)");
+assert_eq(hr, hs_want,
+  "a file onto a file held open replaces it (Windows answered -13 until 6.7.21; wine -13, never -21)");
 if (htf >= 0) { file_close(htf); }
 #ifdef CYRIUS_TARGET_WIN
 var hs2 = file_open(hs, O_WRONLY | O_CREAT | O_TRUNC, 420);
