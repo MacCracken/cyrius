@@ -5074,10 +5074,11 @@ the i64 one; `f64_to_i32_sat(1e10)` is 2147483647, `f64_to_u16_sat(-3.5)` is 0).
 binary32 bits (`f32_min`, `f32_max` and `f32_clamp` too), and Rust's constants are typed globals, so they are
 float operands: `F64_MAX`, `F64_MIN_POSITIVE`, `F64_EPSILON`, `F64_INFINITY`, `F64_NEG_INFINITY`, `F64_NAN`
 and the `F32_*` twins (`F64_EPSILON * 4.0` is 2^-50; the older `F64_PI`, `F64_E`, … are untyped bit words, as
-before). Every one answers what rustc answers, bit for bit, on every target —
+before). Every one except `f64_sin_cos` answers what x86_64 rustc answers, bit for bit, on every target —
 `tests/gates/stdlib/f64_rust_surface_oracle.sh` re-derives the crossos row's table from rustc and checks 10^6
-random rows against it. The one place Rust leaves the bits open, `min` / `max` of two NaNs, returns the
-second operand.
+random rows against it. `f64_sin_cos` gives `f64_sin` / `f64_cos`'s polyfill bits, within 1 ulp of a libm's
+sin / cos (rustc's `sin_cos` calls the platform libm). The one place Rust leaves the bits open, `min` / `max`
+of two NaNs, returns the second operand.
 
 ## SIMD Vectors
 
