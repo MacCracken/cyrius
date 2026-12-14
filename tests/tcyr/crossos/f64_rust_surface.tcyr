@@ -220,6 +220,7 @@ fn rows_pramana(): i64 {
     assert_eq(f64_from_u64(0x8000000000000C00), 0x43E0000000000002, "f64_from_u64(2^63 + 3·2^10): a tie, to even (up)");
     assert_eq(f64_from_u64(12345), 12345.0, "f64_from_u64(12345)");
     assert_eq(f64_fract(-2.75), 0x3FD0000000000000, "f64_fract(-2.75) = 0.25: floor-based, unchanged");
+    assert_eq(f64_fract(0xBBC79CA10C924223), 0x3FF0000000000000, "f64_fract(-1e-20) = 1.0: the subtraction rounds");
     assert_eq(f64_fract_trunc(3.75), 0.75, "fract(3.75) = 0.75");
     assert_eq(f64_fract_trunc(NZERO), 0, "fract(-0) = +0");
     assert_eq(f64_fract_trunc(-3.0), 0, "fract(-3) = +0");

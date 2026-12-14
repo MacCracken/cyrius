@@ -920,7 +920,8 @@ fn f64_sign(x): i64 {
     return zero;
 }
 
-# Fractional part, FLOOR-based: x - floor(x), in [0, 1) — fract(3.7) = 0.7, fract(-2.75) = 0.25.
+# Fractional part, FLOOR-based: x - floor(x), in [0, 1] — fract(3.7) = 0.7, fract(-2.75) = 0.25.
+# The subtraction rounds, so a tiny negative x gives 1.0 (f64_fract(-1e-20) = 1.0).
 # Rust's fract / C's modf are trunc-based (-0.75 there): f64_fract_trunc. CHANGELOG [6.7.21]
 fn f64_fract(x): i64 {
     return f64_sub(x, f64_floor(x));
