@@ -30,11 +30,12 @@
 #      local and global; a nested field; `return &p.rot;` (the return path); a value local, parameter and global; the
 #      fallback (an untyped base, a pointer hop, a method)
 #   W  warning (i) at its L:C with its words at each site and spelling, the advice naming the `*T` operand (`p + i`,
-#      `i +% bs`, `(bs) + i`); NOT on an untyped copy (D18's warning alone),
+#      `i +% bs`, `(bs) + i`); NOT on an untyped copy (D18's warning alone), a literal 0 step (`p + 0`, `0 + p`),
 #      a `: *Q4` return of an untyped parameter, `&o + 40`, a same-struct step, `p - q`, an unstepped `p`, a same-size
 #      scalar `*U`
-#   M  warning (ii) at its L:C with its words for a `*T` parameter / local / global, a handle, `n + &p`, `(&p) - 8`, a
-#      scalar `*i64`; NOT on `&o + 40`, `&p - &q`, `load64(&p)`, an array's `&a + 52`
+#   M  warning (ii) at its L:C with its words for a `*T` parameter / local / global, a handle, `n + &p`, `(&p) - 8`,
+#      `&p + 0 + 40`, a scalar `*i64`; NOT on `&o + 40`, `&p - &q`, `load64(&p)`, an array's `&a + 52`, a literal 0
+#      step (`&p + 0`, `0 + &p`)
 #   O  offsetof's refusals by name, once, no binary, in sync (a later error is still reported); a statement of one is
 #      D11's "value discarded"; a generic using offsetof(T, ..) is a stub at i64 (the note names the line), fine at a
 #      struct; the program's own `fn offsetof` and `var offsetof` keep compiling; the array size is exact (`[0, 8)`);
@@ -48,6 +49,7 @@
 #   `_ofs_at` answering 0 (offsetof unrecognised)         -> RED O1-O19 (19 of 62: undefined function 'offsetof')
 # The review's fixes (each measured RED against the compiler before it):
 #   the advice's name read back as c36e6b584 read it        -> RED W13-W16 (4 of 66: `var a = i;` for `p + i`)
+#   no literal-0 exemption (`_ie_zero` answering 0)         -> RED W17, M9 (2 of 70)
 # CHANGELOG [6.7.21]
 set -u
 NAME=field_offset_advice
@@ -199,6 +201,10 @@ warns w13 "4:41: $WIN (\`var a = p; a + offsetof(Bone, f)\`)" 1 "W13: p + i, an 
 warns w14 "4:42: $WIN (\`var a = bs; a + offsetof(Bone, f)\`)" 1 "W14: i +% bs names bs" "${H}fn f(bs: *Bone, i): i64 { var q: *Q4 = i +% bs; return q; }\n${T}"
 warns w15 "4:48: $WIN (\`var a = p; a + offsetof(Bone, f)\`)" 1 "W15: q = p + n; (an assignment) names p" "${H}fn f(p: *Bone, n): i64 { var q: *Q4 = 0; q = p + n; return q; }\n${T}"
 warns w16 "4:45: $WIN (\`var a = bs; a + offsetof(Bone, f)\`)" 1 "W16: (bs) + i names bs" "${H}fn f(bs: *Bone, i): i64 { var q: *Q4 = (bs) + i; return q; }\n${T}"
+# A literal 0 step adds nothing: `p + 0` is `p` (W12's unstepped form), as D18 (a) exempts a literal 0 (the review's
+# find: both warnings fired on `p + 0`, and warning (ii) on two crossos tests' deliberate `&pb + 0`).
+warns w17 "" 0 "W17: none on a literal 0 step: p + 0, 0 + p, p - (0), (p) + (0)" "${H}fn f(p: *Bone): i64 { var q: *Q4 = p + 0; q = 0 + p; q = p - (0); q = (p) + (0); return q; }\n${T}"
+warns w18 "4:38: $WI" 1 "W18: p + 0 + 1 still steps one record" "${H}fn f(p: *Bone): i64 { var q: *Q4 = p + 0 + 1; return q; }\n${T}"
 warns w12 "" 0 "W12: none on a : *Q4 return of an untyped u + 36, &o + 40, a same-struct p + 1 / p - 1, p - q, an unstepped p, a same-size *i64" "${H}struct S8 { a; }\nfn rot_at(u): *Q4 { return u + 36; }\nfn g(): i64 { var o: Bone; var a = &o + 40; return a; }\nfn h(p: *Bone, r: *Bone): i64 { var q: *Bone = p + 1; q = p - 1; var d = p - r; var z: *Q4 = p; return d; }\nfn k(s: *S8): i64 { var w: *i64 = s + 1; return w; }\n${T}"
 
 echo "M. warning (ii): &p + n of a pointer's or a handle's own slot"
@@ -210,6 +216,8 @@ warns m04 "4:47: '&h' is the address of the handle 'h' itself, not of the 'Bone'
 warns m05 "4:42: $WP2" 1 "M5: 40 + &p" "${H}fn n(p: *Bone): i64 { return load32(40 + &p); }\n${T}"
 warns m06 "4:38: '&p' is the address of the pointer 'p' itself, not of the 'Bone' it points at - \`&p - n\` is n bytes before p's own slot; for a field add \`offsetof(Bone, f)\` to an untyped copy (\`var a = p; a + offsetof(Bone, f)\`)" 1 "M6: (&p) - 8" "${H}fn n(p: *Bone): i64 { return load32((&p) - 8); }\n${T}"
 warns m07 "4:36: '&p' is the address of the pointer 'p' itself, not of what it points at - \`&p + n\` is n bytes past p's own slot; \`p + n\` steps n elements" 1 "M7: load64(&p + 8), a *i64 parameter" "${H}fn n(p: *i64): i64 { return load64(&p + 8); }\n${T}"
+warns m09 "" 0 "M9: none on a literal 0 step: &p + 0, 0 + &p, (&p) - 0, &p + (0)" "${H}fn f(p: *Bone): i64 { return load64(&p + 0) + load64(0 + &p) + load64((&p) - 0) + load64(&p + (0)); }\n${T}"
+warns m10 "4:37: $WP2" 1 "M10: &p + 0 + 40 is still 40 bytes past the slot" "${H}fn f(p: *Bone): i64 { return load32(&p + 0 + 40); }\n${T}"
 warns m08 "" 0 "M8: none on &o + 40 (a value local), &GO + 8 (a value global), &p - &q, load64(&p), an array's &a + 52" "${H}struct I { x; y; }\nvar GO = I { 1, 2 };\nfn m(): i64 { var o: Bone; return load32(&o + 40); }\nfn mg(): i64 { return load64(&GO + 8); }\nfn d(p: *Bone, q: *Bone): i64 { return &p - &q; }\nfn s(p: *Bone): i64 { return load64(&p); }\nfn ar(): i64 { var a: Bone[4]; return &a + 52; }\n${T}"
 
 echo "O. offsetof: refusals by name, the shapes kept"
@@ -248,6 +256,6 @@ warns k05 "6:6: index 8 is out of range [0, 8) for 'a' (an error under the bound
 warns k06 "" 0 "O19: #assert offsetof(Bone, rot.y) == 40 with a message" "${H}#assert offsetof(Bone, rot.y) == 40, \"MSG_OFS_FIELD_PROBE\"\n${T}"
 if grep -qF MSG_OFS_FIELD_PROBE "$D/k06.x86_64"; then bad "O19: the #assert's message was emitted into the binary"; else ok; fi
 
-if [ "$rows" -lt 66 ]; then bad "the gate ran $rows rows (floor 66): a row set went missing"; fi
+if [ "$rows" -lt 70 ]; then bad "the gate ran $rows rows (floor 70): a row set went missing"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $NAME — $fails of $rows row(s) red"; exit 1; fi
 echo "PASS: $NAME — $rows rows: the filed repro verbatim (one warning, the same output, on $LEGS); the refusal's advice per base (a *T parameter / local / global / self, a handle local / global, a nested field, both return paths, a value local / parameter / global, the fallback); warning (i) at every D18 site and spelling, none on the nine correct forms; warning (ii) on a *T, a handle, n + &p, a *i64, none on a value / a distance / an array; offsetof's refusals by name in each context, in sync, a stub at i64, the program's own offsetof kept"
