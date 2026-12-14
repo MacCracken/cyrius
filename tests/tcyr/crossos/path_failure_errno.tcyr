@@ -332,6 +332,8 @@ assert_eq(sys_open(0, O_RDONLY, 0), 0 - 14, "open(NULL) is -14 (Windows answered
 assert_eq(sys_mkdir(0, 493), 0 - 14, "mkdir(NULL) is -14 (Windows answered -1)");
 assert_eq(sys_rmdir(0), 0 - 14, "rmdir(NULL) is -14 (Windows answered -1)");
 assert_eq(sys_unlink(0), 0 - 14, "unlink(NULL) is -14 (Windows answered -1)");
+assert_eq(xunlink(0), 0 - 14, "xunlink(NULL) is -14 (Windows answered -1 until 6.7.20)");
+assert_eq(xrmdir(0), 0 - 14, "xrmdir(NULL) is -14 (Windows answered -1 until 6.7.20)");
 assert_eq(sys_truncate(0, 0), 0 - 14, "truncate(NULL) is -14 (Windows answered -1)");
 assert_eq(sys_rename(0, f), 0 - 14, "rename(NULL, file) is -14 (Windows answered -1)");
 assert_eq(sys_rename(f, 0), 0 - 14, "rename(file, NULL) is -14 (Windows answered -1)");
