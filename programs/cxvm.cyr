@@ -150,12 +150,13 @@ var _cx_cdsp = 0;         # the data stack's depth at each call, by its return a
 var _CX_STACK_ENTRIES = 524288;
 var _cx_pc = 0;
 
-# Data segment = code + var-data + strings + downward stack, one flat region. NB: code, data AND
-# the stack (grows down from _CX_MEM_SIZE) share it — the guest stack traps before it reaches the
-# image. 64 KB -> 1 MB at v6.4.20; 1 MB -> 8 MiB at 6.7.12, sized for the cx compiler's 4 MiB code
-# region (backend/cx/emit.cyr _CX_CODE_CAP) plus its data and a stack: a ~1 MB .cyx (yukti +
-# patra + sakshi) loaded and then ran out of guest memory. The .cyx read cap below is this size
-# plus the header, so an image cxvm accepts always fits. CHANGELOG [6.7.12]
+# Data segment = the image (the code, the globals with a value, the strings, then version 2's zero
+# tail — the zero globals: 6.7.20's a7), the heap above it and the downward stack, one flat region.
+# NB: code, data AND the stack (grows down from _CX_MEM_SIZE) share it — the guest stack traps before
+# it reaches the image. 64 KB -> 1 MB at v6.4.20; 1 MB -> 8 MiB at 6.7.12, sized for the cx
+# compiler's 4 MiB code region (backend/cx/emit.cyr _CX_CODE_CAP) plus its data and a stack: a ~1 MB
+# .cyx (yukti + patra + sakshi) loaded and then ran out of guest memory. The .cyx read cap below is
+# this size plus the header, so an image cxvm accepts always fits. CHANGELOG [6.7.12]
 var _CX_MEM_SIZE = 8388608;
 var _cx_code = 0;       # set after loading .cyx file
 
@@ -662,11 +663,13 @@ fn cx_reg_set(r, v): i64 { store64(_cx_regs + r * 8, v); return 0; }
 
 # ── VM traps (6.6.12, the cxvm host-memory bug) ────────────────────────────────────────────────────────────
 # A guest fault is reported, never performed: `cxvm: <what> <value> at pc <N>` on stderr, exit
-# 1. `pc` is the byte offset of the faulting instruction in the bytecode (after the 8-byte
-# header), i.e. the same numbering `_cx_pc` and the backend's code offsets use.
+# 1. `pc` is the byte offset of the faulting instruction in the bytecode (after the header: 8 bytes
+# in format version 1, 16 in version 2), i.e. the same numbering `_cx_pc` and the backend's code
+# offsets use.
 var _cx_fault_pc = 0;   # pc of the instruction being executed (set by cx_run's decode)
-# End of the loaded image (code + var data + strings, copied to guest [0, _cx_image_len)). Set
-# before cx_run.
+# End of the loaded image, guest [0, _cx_image_len): the code, the globals with a value and the
+# strings (copied from the file), then format version 2's zero tail (not copied: zero since cx_init).
+# Set before cx_run.
 var _cx_image_len = 0;
 
 # The guest's program break (6.7.14): brk (12) is served HERE, in guest space, never forwarded.
