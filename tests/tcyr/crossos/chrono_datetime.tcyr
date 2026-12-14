@@ -59,7 +59,8 @@ fn test_strptime() {
     test_group("dt_strptime round-trip + mismatch");
     var dt = dt_from_epoch_secs(iso8601_parse("2026-04-09T15:30:00Z"));
     assert_eq(dt_strptime("2026-04-09T15:30:00Z", "%Y-%m-%dT%H:%M:%SZ"), dt, "strptime round-trips to the same ns");
-    assert_eq(dt_strptime("2026-099", "%Y-%j"), dt_from_epoch_secs(iso8601_parse("2026-04-09T00:00:00Z")), "%j parse -> Apr 9");
+    var apr9 = dt_from_epoch_secs(iso8601_parse("2026-04-09T00:00:00Z"));
+    assert_eq(dt_strptime("2026-099", "%Y-%j"), apr9, "%j parse -> Apr 9");
     assert_eq(dt_strptime("nope", "%Y"), 0 - 1, "literal mismatch -> -1");
     assert_eq(dt_strptime("2026-13-01T00:00:00Z", "%Y-%m-%dT%H:%M:%SZ"), 0 - 1, "out-of-range month -> -1");
 }
