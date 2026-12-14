@@ -92,6 +92,10 @@ fn cmd_deps(): i64 {
         }
     } elif (_dep_local_on == 1) {
         _dep_local_active = _dep_local_prescan(buf, n, _consumer_dir, 0, 0, vec_new());
+        if (_dep_local_active < 0) {             # 6.7.20 (a8): a checkout's manifest, named
+            _dep_local_active = 0;
+            return 1;
+        }
         if (_dep_local_active == 1) {
             if (_dep_local_begin() != 0) { return 1; }
         }
@@ -278,31 +282,18 @@ fn _deps_drain(): i64 {
         var _trans_dir = vec_get(_dep_queue, _qi);
         _qi = _qi + 1;
         _dep_qi = _qi;
-        var _tm_sb = str_builder_new();
-        str_builder_add_cstr(_tm_sb, _trans_dir);
-        str_builder_add_cstr(_tm_sb, "/cyrius.cyml");
-        var _tm = str_data(str_builder_build(_tm_sb));
-        if (file_exists(_tm) == 0) {
-            var _tm_sb2 = str_builder_new();
-            str_builder_add_cstr(_tm_sb2, _trans_dir);
-            str_builder_add_cstr(_tm_sb2, "/cyrius.toml");
-            _tm = str_data(str_builder_build(_tm_sb2));
-        }
-        if (file_exists(_tm) == 0) { continue; }
         # 6.6.17: read WHOLE (this was a 32,767-byte read — a transitive `[deps.X]` past the cut
-        # was invisible) and an unreadable manifest is named, not skipped.
+        # was invisible). 6.7.20 (a8): through the one manifest reader (cbt/manifest.cyr), so one
+        # that exists and cannot be read is NAMED and fails the resolve — a `file_exists` probe
+        # took a chmod-000 manifest for none, and the dep's own [deps.X] went unresolved in silence.
+        # (The reader also steps over a leading BOM, 6.6.20, and cuts the CYML body.)
         var _tn = 0;
-        var _tbuf = file_read_whole_max(_tm, _MF_MAX, &_tn);
-        if (_tbuf == 0) {
-            _err_ctx("cannot read a dependency's manifest (or it is past 16 MiB)", _tm);
+        var _tbuf = _mf_read_in(_trans_dir, &_tn);
+        if (_tbuf == 0) { continue; }
+        if (_tbuf < 0) {
             errors = errors + 1;
             continue;
         }
-        var _tbom = _mf_bom_len(_tbuf, _tn);   # 6.6.20: a leading BOM hid a first-line [deps.X]
-        _tbuf = _tbuf + _tbom;
-        _tn = _tn - _tbom;
-        _tn = _mf_header_len(_tbuf, _tn);   # only the header is TOML
-        store8(_tbuf + _tn, 0);
         # 6.7.6: the walked manifest's kind — a clone's own overrides are never followed
         _dep_ctx_kind = vec_get(_dep_queue_kind, _qi - 1);
         _dep_ctx_owner = vec_get(_dep_queue_owner, _qi - 1);

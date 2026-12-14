@@ -1,0 +1,198 @@
+# cli_manifest_unreadable.tcyr — CROSS-HOST: the CLI's manifest reader (cbt/manifest.cyr) tells a
+# manifest that is NOT THERE from one that exists and cannot be read, on each host's own filesystem
+# (6.7.20's a8). `_mf_read_file` answers 0 only when nothing stands at the name — the open says
+# ENOENT (or ENOTDIR: a file where a directory was) and no symlink is there; a directory named
+# cyrius.cyml (EISDIR on Linux and macOS, EACCES from CreateFileW on Windows), a mode-000 file, a
+# symlink to nothing and a symlink loop each answer -1 with the reason the refusal prints
+# ("cannot read <path>: <why>"), the same words on every host. `_mf_read_in` takes the legacy
+# cyrius.toml only when NOTHING stands at cyrius.cyml's name. Through 6.7.19 every probe was
+# `file_exists`, whose 0 was every failure. The mode-000 row needs a host that honours it (not
+# Windows, not uid 0) and the symlink rows one that lets this user make a link: each says SKIP by
+# name where it cannot run. Fixtures live under a cwd-relative scratch directory (test_scratch).
+# Compiled as the CLI compiles it: cbt/cyrius.cyr's whole cbt/ include list, in its order
+# (cbt_readers_recursive.sh axis 2). The CLI is built for neither AGNOS nor cx, so neither runs a
+# row, as in the other CLI mirrors. CHANGELOG [6.7.20]
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/fs.cyr"
+include "lib/process.cyr"
+include "lib/audit_walk.cyr"
+include "src/version_str.cyr"
+include "cbt/core.cyr"
+include "cbt/cli_args.cyr"
+include "cbt/manifest.cyr"
+include "cbt/sigclean.cyr"
+include "cbt/build.cyr"
+include "cbt/commands/build_run.cyr"
+include "cbt/commands/tests.cyr"
+include "cbt/commands/fuzz.cyr"
+include "cbt/commands/benches.cyr"
+include "cbt/commands/check.cyr"
+include "cbt/commands/self.cyr"
+include "cbt/commands/lib_sync.cyr"
+include "cbt/commands/clean.cyr"
+include "cbt/commands/fmt_hooks.cyr"
+include "cbt/commands/lint.cyr"
+include "cbt/commands/api_doc_vet.cyr"
+include "cbt/commands/audit.cyr"
+include "cbt/commands/capacity.cyr"
+include "cbt/commands/soak_smoke.cyr"
+include "cbt/commands/distlib/profile.cyr"
+include "cbt/commands/distlib/unit.cyr"
+include "cbt/commands/distlib/targets.cyr"
+include "cbt/commands/distlib/verify.cyr"
+include "cbt/commands/distlib/snapshot.cyr"
+include "cbt/commands/distlib/embed.cyr"
+include "cbt/commands/distlib/all.cyr"
+include "cbt/commands/distlib/modular.cyr"
+include "cbt/commands/distlib/distlib.cyr"
+include "cbt/commands/publish.cyr"
+include "cbt/project.cyr"
+include "cbt/quality.cyr"
+include "cbt/deps/vendor.cyr"
+include "cbt/deps/pin.cyr"
+include "cbt/deps/stdlib.cyr"
+include "cbt/deps/leaves.cyr"
+include "cbt/deps/names.cyr"
+include "cbt/deps/submodule.cyr"
+include "cbt/deps/keys.cyr"
+include "cbt/deps/local.cyr"
+include "cbt/deps/named.cyr"
+include "cbt/deps/dry_run.cyr"
+include "cbt/deps/resolve.cyr"
+include "cbt/deps/package.cyr"
+include "cbt/deps/update.cyr"
+include "cbt/deps/sha256.cyr"
+include "cbt/deps/git_cache.cyr"
+include "cbt/deps/lock.cyr"
+include "cbt/pulsar.cyr"
+
+
+alloc_init();
+
+var _mu_dir = test_scratch("cyr_mfu");
+
+# `<scratch>/<name>`
+fn _mu_p(name): i64 { return _cat2(_cat2(_mu_dir, "/"), name); }
+
+# 1 when `s` starts with the cstr `pre`.
+fn _mu_starts(s, pre): i64 {
+    var n = strlen(pre);
+    if (strlen(s) < n) { return 0; }
+    return memeq(s, pre, n);
+}
+
+# 1 when `s` ends with the cstr `suf`.
+fn _mu_ends(s, suf): i64 {
+    var n = strlen(suf);
+    var sl = strlen(s);
+    if (sl < n) { return 0; }
+    return memeq(s + sl - n, suf, n);
+}
+
+# The read of `path` is refused (-1) with a reason starting `why`, and `_mf_present` sees the name.
+fn _mu_refused(path, why, what): i64 {
+    var n = 0;
+    var b = _mf_read_file(path, &n);
+    assert_eq(b, 0 - 1, what);
+    var msg = _mf_unreadable(path);
+    assert(_mu_starts(msg, _cat2(_cat2(_cat2("cannot read ", path), ": "), why)) == 1, _cat2(what, " — the reason"));
+    if (_mu_starts(msg, _cat2(_cat2(_cat2("cannot read ", path), ": "), why)) == 0) { println(msg); }
+    assert_eq(_mf_present(path), 1, _cat2(what, " — present"));
+    return 0;
+}
+
+xmkdir(_mu_dir, 0x1ED);
+var okc = _mu_p("ok.cyml");
+file_write_all(okc, "[package]\nname = \"m\"\n---\nprose\n", 31);
+
+test_group("absent: nothing stands at the name");
+var n0 = 0;
+assert_eq(_mf_read_file(_mu_p("none.cyml"), &n0), 0, "a missing name answers 0 (no manifest)");
+assert_eq(_mf_present(_mu_p("none.cyml")), 0, "... and _mf_present 0");
+assert_eq(_mf_read_file(_cat2(okc, "/x.cyml"), &n0), 0, "a name under a FILE (ENOTDIR) answers 0");
+
+test_group("readable: the header, the CYML body cut");
+var n1 = 0;
+var b1 = _mf_read_file(okc, &n1);
+assert(b1 > 0, "a readable manifest answers its buffer");
+assert_eq(n1, 20, "... the TOML header only (the body after --- cut)");
+assert_eq(_mf_present(okc), 1, "... and _mf_present 1");
+
+test_group("exists and cannot be read");
+var dc = _mu_p("dir.cyml");
+xmkdir(dc, 0x1ED);
+_mu_refused(dc, "it is a directory (errno ", "a DIRECTORY named like a manifest is refused, not absent");
+#ifndef CYRIUS_TARGET_WIN
+var pc = _mu_p("perm.cyml");
+file_write_all(pc, "[package]\n", 10);
+sys_chmod(pc, 0);
+var pfd = file_open(pc, 0, 0);
+if (pfd >= 0) {
+    file_close(pfd);
+    println("    SKIP: a mode-000 manifest — this user reads it anyway (uid 0)");
+} else {
+    _mu_refused(pc, "permission denied (errno 13)", "a mode-000 manifest is refused, not absent");
+}
+sys_chmod(pc, 0x1A4);
+xunlink(pc);
+#endif
+#ifdef CYRIUS_TARGET_WIN
+println("    SKIP: a mode-000 manifest — Windows has no mode bits (sys_chmod is a no-op there)");
+#endif
+var lc = _mu_p("dangling.cyml");
+var lk = xsymlink("nowhere.cyml", lc);
+if (lk < 0) {
+    println("    SKIP: a dangling-symlink manifest and a symlink loop — this user cannot make a symlink here");
+} else {
+    _mu_refused(lc, "it is a symlink whose target does not exist (errno 2)", "a DANGLING symlink is refused, not absent");
+    xunlink(lc);
+    #ifndef CYRIUS_TARGET_WIN
+    var cc = _mu_p("loop.cyml");
+    xsymlink("loop.cyml", cc);
+    _mu_refused(cc, "a symlink loop (errno ", "a symlink LOOP is refused, not absent");
+    xunlink(cc);
+    #endif
+}
+
+test_group("cyrius.cyml, else the legacy cyrius.toml");
+var d1 = _mu_p("t1");
+xmkdir(d1, 0x1ED);
+file_write_all(_cat2(d1, "/cyrius.toml"), "[package]\nname = \"t\"\n", 21);
+var n2 = 0;
+var b2 = _mf_read_in(d1, &n2);
+assert(b2 > 0, "no cyrius.cyml: the cyrius.toml is read");
+assert(_mu_ends(_mf_rd_path, "/cyrius.toml") == 1, "... and named");
+var d2 = _mu_p("t2");
+xmkdir(d2, 0x1ED);
+xmkdir(_cat2(d2, "/cyrius.cyml"), 0x1ED);
+file_write_all(_cat2(d2, "/cyrius.toml"), "[package]\nname = \"t\"\n", 21);
+println("    (the error line below is the refusal under test)");
+assert_eq(_mf_read_in(d2, &n2), 0 - 1, "a cyrius.cyml that cannot be read is refused — the toml beside it is NOT read instead");
+assert(_mu_ends(_mf_rd_path, "/cyrius.cyml") == 1, "... the refusal names cyrius.cyml");
+var d3 = _mu_p("t3");
+xmkdir(d3, 0x1ED);
+assert_eq(_mf_read_in(d3, &n2), 0, "neither name: 0 (no manifest)");
+
+xrmdir(d3);
+xunlink(_cat2(d2, "/cyrius.toml"));
+xrmdir(_cat2(d2, "/cyrius.cyml"));
+xrmdir(d2);
+xunlink(_cat2(d1, "/cyrius.toml"));
+xrmdir(d1);
+xrmdir(dc);
+xunlink(okc);
+xrmdir(_mu_dir);
+#endif
+#endif
+var r = assert_summary();
+syscall(SYS_EXIT, r);

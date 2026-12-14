@@ -6008,6 +6008,21 @@ a `---` line is prose, never configuration. Keys compare whole — `dev-stdlib` 
 `test-only` is not `test` — and that holds in `[deps.NAME]` too, where `path` / `git` / `tag` /
 `target` must be TOML strings (`tag = 'v1'` reads `v1`; a bare `tag = v1` is refused by name).
 
+**A manifest that exists and cannot be read is refused by name, never read as "no manifest"
+(6.7.20).** `cyrius.cyml` — or, when nothing stands at that name, the legacy `cyrius.toml` — that
+the CLI cannot open or read stops every verb that reads a manifest with `error: cannot read
+cyrius.cyml: <why>` and exit 1: permission denied (on the file, or on the project directory), a
+directory by that name, a symlink to nothing or a symlink loop, or a file past 16 MiB. The pin
+redirect reads the manifest before any verb (it is how `[package] cyrius` picks the toolchain), so
+in such a project every verb refuses — `--version` and `help` too — rather than run this CLI's own
+toolchain. Only a name that does not exist at all (ENOENT, no symlink there) is "no manifest". A
+dependency's manifest follows the same rule (named, and the resolve fails with no `cyrius.lock`
+written; `deps --dry-run` and local mode too), and so does a `test.cyml` (below). Through 6.7.19
+`chmod 000 cyrius.cyml` read as no manifest: `cyrius deps` said "no cyrius.cyml or cyrius.toml
+found", `cyrius build` printed its usage, `cyrius test` compiled without the `[deps]` prepend,
+`cyrius update` synced the whole snapshot (and, beside a `cyrius.toml`, replaced the unreadable
+`cyrius.cyml` with it), and a dependency's own `[deps.X]` went unresolved in silence.
+
 **The environment is read whole, once (6.7.20).** Every variable the CLI honours is found wherever
 it sits in the environment — through 6.7.19 a `CYRIUS_TEST_TIMEOUT`, `TMPDIR` or
 `CYRIUS_NO_WARN_SHADOW_LIB` behind 32–64 KiB of other variables was silently ignored. Of
@@ -6322,7 +6337,9 @@ CAPTURE = "capture.bin"        # tests/net/capture.bin — paths are relative to
 - `cyrius deps` (every resolve) vendors the `stdlib` leaves of the `test.cyml` beside
   `cyrius.cyml`, of every one under `tests/`, `benches/` and `fuzz/`, and of those on the way to
   `[test] files`. A `test.cyml` elsewhere still applies when its unit runs; a leaf it names that
-  the resolve did not vendor is named. A directory the resolve cannot list is warned by name.
+  the resolve did not vendor is named. A directory the resolve cannot list is warned by name, and so
+  is a `test.cyml` it cannot read (6.7.20); a unit under an unreadable `test.cyml` fails by name
+  (`error: cannot read tests/net/test.cyml: <why>`) instead of running without its `[test]`.
 - However the unit is spelt, it is one directory and one chain: `tests/net/x.tcyr`,
   `./tests/./net/x.tcyr`, the absolute `<project>/tests/net/x.tcyr` and, on Windows,
   `tests\net\x.tcyr` all read `tests/net/test.cyml` and the levels above it, each once. An absolute

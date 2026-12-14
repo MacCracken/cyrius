@@ -2833,6 +2833,12 @@ _chk_gate "$ROOT/tests/gates/toolchain/manifest_key_inventory.sh"
 # key after a multi-line array, literal / escaped strings, the CYML body, `cyrius package`.
 _chk_gate "$ROOT/tests/gates/toolchain/manifest_one_reader.sh"
 
+# 6.7.20 (a8) — a manifest that EXISTS and cannot be read (permission, a directory, a dangling
+# symlink, a loop, EACCES on the project directory) is refused by name by every verb, under the pin
+# redirect and CYRIUS_RESOLVED=1 alike; a dependency's manifest and a test.cyml too. Only ENOENT is
+# "no manifest" (the absent controls are unchanged).
+_chk_gate "$ROOT/tests/gates/toolchain/manifest_unreadable_refused.sh"
+
 # 6.6.17 (P1) — `cyrius build --print-config` prints every value with its origin (argument >
 # environment > manifest > default) and builds / resolves nothing; checked against verbatim
 # consumer manifests, with the expected values parsed from the fixtures by awk.

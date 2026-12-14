@@ -34,8 +34,10 @@ fn cmd_update(): i64 {
         println(cur);
     }
 
-    # Migrate cyrius.toml → cyrius.cyml if toml exists and cyml doesn't
-    if (file_exists("cyrius.toml") == 1 && file_exists("cyrius.cyml") == 0) {
+    # Migrate cyrius.toml → cyrius.cyml if toml exists and cyml doesn't: the one reader loaded the
+    # toml, which it does only when NOTHING stands at cyrius.cyml's name — an unreadable cyml is
+    # refused there by name (6.7.20's a8), where `file_exists` read it as absent and this replaced it.
+    if (_mf_load() != 0 && streq(_mf_path, "cyrius.toml") == 1) {
         # v6.6.6: the WHOLE toml (was `alloc(32768)` + a 32767-byte read). The migration WRITES
         # THE BUFFER BACK as cyrius.cyml and then DELETES cyrius.toml, so a manifest past the cap
         # was silently truncated and the only untruncated copy removed. CHANGELOG [6.6.6]

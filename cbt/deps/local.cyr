@@ -755,7 +755,9 @@ fn _dep_gated(name, rec): i64 {
 # Is an override actually IN USE? Walks the root manifest and, below it, only manifests of local
 # checkouts (a clone's own overrides are never followed), with the resolve's own decision
 # (`_dep_pick`, silent). 1 when some entry with a git resolves from its path. `seen` holds the
-# directories already walked (cycles, and a depth bound for a pathological tree).
+# directories already walked (cycles, and a depth bound for a pathological tree). -1 after naming
+# a checkout's manifest that exists and cannot be read: whether an override is in use below it
+# cannot be known, and a wrong 0 would vendor into the tracked lib/ (6.7.20's a8). CHANGELOG [6.7.20]
 fn _dep_local_prescan(buf, n, dir, kind, owner, seen): i64 {
     if (vec_len(seen) > 64) { return 0; }
     vec_push(seen, dir);
@@ -778,19 +780,14 @@ fn _dep_local_prescan(buf, n, dir, kind, owner, seen): i64 {
         # a local-only dep: its own manifest may select an override further down
         var sub = _abs_path(load64(rec + _DS_PATH));
         if (_dep_list_has(seen, sub) == 1) { continue; }
-        var tm = _cat2(sub, "/cyrius.cyml");
-        if (file_exists(tm) == 0) { tm = _cat2(sub, "/cyrius.toml"); }
-        if (file_exists(tm) == 0) { continue; }
         var tn = 0;
-        var tb = file_read_whole_max(tm, _MF_MAX, &tn);
+        var tb = _mf_read_in(sub, &tn);     # 6.7.20 (a8): one that cannot be read is named: -1
         if (tb == 0) { continue; }
-        var bom = _mf_bom_len(tb, tn);
-        tb = tb + bom;
-        tn = _mf_header_len(tb, tn - bom);
-        store8(tb + tn, 0);
+        if (tb < 0) { return 0 - 1; }
         var ck = 3;
         if (load64(rec + _DS_GIT) != 0) { ck = 2; }
-        if (_dep_local_prescan(tb, tn, sub, ck, nm, seen) == 1) { return 1; }
+        var pr = _dep_local_prescan(tb, tn, sub, ck, nm, seen);
+        if (pr != 0) { return pr; }
     }
     return 0;
 }
