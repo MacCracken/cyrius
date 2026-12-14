@@ -17,6 +17,10 @@
 #   X6  ZERO tests: bare with no tests/ and no [test] files; an empty directory; two empty
 #       directories as operands; `[test] files = []` with no tests/ — each non-zero, named
 #   X7  a test that exits 0 but whose assert summary reports a failure: non-zero
+#   X7b (6.7.21) a source that never names assert_summary( is graded on the summary line it prints
+#       too, as `cyrius test --help` and the guide say: `3 passed, 1 failed` fails it, by name;
+#       `0 passed, 0 failed, 2 skipped` is a SKIP (rc 0, named); a line of another shape
+#       (`parity: 3 passed, 1 failed`) is not read (rc 0)
 #   X8  a refused [test] value: non-zero, nothing run
 #   X9  a dependency resolve that fails (an unknown stdlib leaf): non-zero, nothing run
 #   X10 a missing operand file: non-zero
@@ -35,6 +39,8 @@
 #   M6  commands.cyr: an empty <dir> exits 0                                 X6b
 #   M7  commands.cyr: cmd_test reads a signal off exit_code > 128 (pre-FXCL-8a)  X12
 #   M8  build.cyr: the wait never records the signal (_run_last_signal stays 0)  X12
+#   M9  (6.7.21) tests.cyr: `_test_grade` reads the summary only when the source names
+#       assert_summary( (what the help text claimed before the review fix)       X7b
 # The contract held at this gate's first run (6.7.6): the rows pin it.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -100,6 +106,31 @@ EOF
     case $kind in assert) r=X2;; compile) r=X3;; signal) r=X4;; timeout) r=X5;; graded) r=X7;; esac
     [ "$FAIL" = "$x" ] && echo "  ok $r: a failing test ($kind) among passes — file, dir, operands, bare: non-zero, the step stops" || show
 done
+
+# ── X7b: a source that never names assert_summary( — graded on the summary line it prints ──
+proj g <<'EOF'
+EOF
+mkdir -p "$W/g/tests"
+printf 'syscall(1, 1, "3 passed, 1 failed\n", 19);
+syscall(60, 0);
+' > "$W/g/tests/nosum.tcyr"
+printf 'syscall(1, 1, "0 passed, 0 failed, 2 skipped (2 total)\n", 40);
+syscall(60, 0);
+' > "$W/g/tests/nosumskip.tcyr"
+printf 'syscall(1, 1, "parity: 3 passed, 1 failed\n", 27);
+syscall(60, 0);
+' > "$W/g/tests/ownshape.tcyr"
+x=$FAIL
+step g test tests/nosum.tcyr
+[ "$RC" != 0 ] && [ "$(cont)" = 0 ] && grep -qxF '  FAIL: tests/nosum.tcyr (exit 0, but the assert summary reports failures)' "$W/err" \
+    || { fail "X7b: \`3 passed, 1 failed\` from a source without assert_summary( — rc $RC"; show; }
+step g test tests/nosumskip.tcyr
+[ "$RC" = 0 ] && [ "$(cont)" = 1 ] && grep -qxF '  SKIP: tests/nosumskip.tcyr (no real assertion on this host)' "$W/err" \
+    || { fail "X7b: \`0 passed, 0 failed, 2 skipped\` from a source without assert_summary( — rc $RC"; show; }
+step g test tests/ownshape.tcyr
+[ "$RC" = 0 ] && [ "$(cont)" = 1 ] && ! grep -q 'FAIL\|SKIP' "$W/err" \
+    || { fail "X7b: a summary line of another shape was read — rc $RC"; show; }
+[ "$FAIL" = "$x" ] && echo "  ok X7b: no assert_summary( in the source — its printed summary still grades it (a failure fails, a skip-only one is a SKIP, another shape is not read)"
 
 # ── X6: zero tests ──
 proj z <<'EOF'

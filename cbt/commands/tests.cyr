@@ -10,7 +10,8 @@
 # FAIL row went to stderr), a body run twice by the epilogue's auto-call of a defined `main`
 # (`1 passed, 1 failed`, exit 0) and a test that asserted nothing (`0 passed, 0 failed`) all
 # scored PASS on `cyrius test`, `cyrius tests` and bare `cyrius test`. The requirement comes from
-# the source text, so a .tcyr without assert_summary( is graded on its exit code.
+# the source text, so a .tcyr without assert_summary( needs no summary: it is graded on its exit
+# code and on any `N passed, M failed` line it prints (M > 0 fails it, a skip-only one is a SKIP).
 # 6.7.21: a last summary reading `0 passed, 0 failed, K skipped` (every row an assert_skip, K >= 1)
 # is a SKIP — named, counted apart, never a PASS and never a failure; N counts real passes only.
 

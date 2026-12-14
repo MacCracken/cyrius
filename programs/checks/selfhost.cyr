@@ -172,7 +172,8 @@ fn _tcyr_last_summary(buf, n, out): i64 {
 # `cyrius test` all apply it: when the SOURCE calls assert_summary(, the LAST
 # `N passed, M failed` line must exist with N >= 1 and M == 0, AND the exit code must be 0.
 # The requirement is derived from the source text, so tests/tcyr/frontend/
-# struct_sid_20_21_field.tcyr (no assert_summary) is graded on its exit code alone.
+# struct_sid_20_21_field.tcyr (no assert_summary) needs no summary: it is graded on its exit
+# code and on any `N passed, M failed` line it prints (M > 0 fails it, a skip-only one is a SKIP).
 # Before it, this driver passed `failed == 0 && ec == 0` on the FIRST " failed" substring: a
 # binary that died before its summary (its FAIL row goes to stderr, which is not captured,
 # then exit 0) or ran nothing at all read PASS.
