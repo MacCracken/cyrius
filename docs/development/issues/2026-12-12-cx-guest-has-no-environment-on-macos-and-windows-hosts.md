@@ -1,4 +1,4 @@
-# A cx guest has no environment on a macOS or Windows host: `env_block` / `getenv` / `path_which` answer 0 — OPEN
+# A cx guest has no environment on a macOS or Windows host: `env_block` / `getenv` / `path_which` answer 0 — RESOLVED
 
 **Status:** ✅ **FIXED in 6.7.20** (D16; 6.7.20's a6, agent default 2026-12-13, decides the `path_which` bit on a
 Windows host) — measured 2026-12-13 on the 6.7.20 w3cx lane's tree, each host's cxvm built from it, the repro below
