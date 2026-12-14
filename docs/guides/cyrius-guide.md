@@ -2230,7 +2230,11 @@ range bound or a `match` subject (*a struct value cannot be used as an integer -
 first word. Unchanged by their own rules: an UNTYPED parameter and an indirect call's argument take the word
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =
 f();`), and an operand after an integer one or under a unary `-` / `~` / `!` is word arithmetic (§ *An integer
-operator's result is an integer*).
+operator's result is an integer*). A generic's instance is judged the same (6.7.21): a name typed by a type parameter
+the instance binds to a struct over 8 bytes (`x: T`, `var y: T = x;` at T = Q) is that struct in every slot above
+(D106's and D111's alike), and a generic declared to return anything but one of its type parameters (`fn gr<T>(x: T):
+i64`) refuses `return x;` and `return mkp();` as any fn does; through 6.7.20 each used the first word. At T = i64 or
+a struct of 8 bytes or less, a field of x, a `*T` and a `: T` return keep their meaning.
 A global declaration is judged the same (6.7.14; the user's decision D28,
 2026-10-16): `var X: *P2 = mkp();` at top level — in the declaration zone or after the first statement,
 every path above — is refused with the same words, once and with no warning. Through 6.7.13 it compiled

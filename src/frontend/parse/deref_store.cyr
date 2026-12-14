@@ -574,9 +574,14 @@ fn _ssv_at(S, a0, e): i64 {
 # 1 = the name at token `a` is declared with a scalar or `bool` annotation (`var b: bool = P { 7, true };`, refused
 # at its own line, leaves b a P): it is no struct value here, so its uses add no refusal of their own.
 # CHANGELOG [6.7.17]
+# 6.7.21: a type parameter the instance being parsed binds (`x: T`, `var y: T = x;` in `g<S16>`) is the struct it
+# binds, not a scalar: `_tn_resolve_at` answers its "bound" code (class 4), which `_asa_scalar` reads as a scalar, so
+# `take(x)`, `z = x`, `if (x)`, `return x` passed x's first word in silence where the non-generic fn refuses each.
+# CHANGELOG [6.7.21]
 fn _ssv_scal(S, a): i64 {
     var an = _asa_ann(S, TOKVAL(S, a), a);
     if (an <= 0) { return 0; }
+    if (TOKTYP(S, an) == 2) { if (_tp_resolve(S, TOKVAL(S, an)) != 0) { return 0; } }
     if (_asa_scalar(S, an) == 1) { return 1; }
     if (TOKTYP(S, an) != 2) { return 0; }
     return _tn_bool(_tn_resolve_at(S, an));
@@ -744,8 +749,8 @@ fn _ssc_arg(S, fi, ord, t): i64 {
     return _ssc_err(S, 1, fi, ord);
 }
 # PARSE_RETURN (`st` the value's first token, nothing parsed yet): the whole value a struct value or call over 8 B in
-# a fn DECLARED to return a scalar (no struct, `Str`, pointer, vector, bool, multi-value or generic return; a fn with
-# no declared return, a closure, forwards what it returns). 0 / 1.
+# a fn DECLARED to return a scalar (no struct, `Str`, pointer, vector, bool, multi-value or `: T` return, `_ssc_rtp`; a
+# fn with no declared return, a closure, forwards what it returns). 0 / 1.
 fn _ssc_ret(S, st): i64 {
     if (_panic == 1) { return 0; }
     if (_syntax_only == 1) { return 0; }
@@ -753,15 +758,25 @@ fn _ssc_ret(S, st): i64 {
     if (_vsc_rskip(S) == 1) { return 0; }
     if (_bx_cur_is_bool(S) == 1) { return 0; }
     if (_cur_fn_ret_sid != 0) { return 0; }
-    if (_cur_fn_ix >= 0) { if (GFTP(S, _cur_fn_ix) != 0) { return 0; } }
     var c = _vsc_rt_at(S);
     if (c < 0) { return 0; }
     if (TOKTYP(S, c + 1) == 8) { return 0; }
+    if (_ssc_rtp(S, c) == 1) { return 0; }
     if (_tup_lit_at(S, st) >= 0) { return 0; }
     var e = _hl_dx_end(S, st, 5);
     if (e < 0) { return 0; }
     if (_ssc_tok(S, st, e) == 0) { return 0; }
     return _ssc_err(S, 0, 0, 0);
+}
+# 1 = the fn being parsed is a generic whose return type (after the `:` at token `c`) is one of its type parameters
+# (`: T`), or no plain name: a struct `T` returns the struct. 6.7.21: only that — a generic declared `: i64` returning
+# `x: T` bound to a struct in the instance is judged as any fn is (it handed back x's first word). CHANGELOG [6.7.21]
+fn _ssc_rtp(S, c): i64 {
+    if (_cur_fn_ix < 0) { return 0; }
+    if (GFTP(S, _cur_fn_ix) == 0) { return 0; }
+    if (TOKTYP(S, c + 1) != 2) { return 1; }
+    if (_tn_resolve_at(S, c + 1) == _tn_code(4, 7)) { return 1; }
+    return 0;
 }
 # ... [a0, e) by its tokens: a struct value (`_ssv_at`), or a whole call or method chain ending in a by-value struct
 # result (`_hl_pchain`): 1 with `_dsr_*` set as `_dsr_rec` sets them; else 0.
