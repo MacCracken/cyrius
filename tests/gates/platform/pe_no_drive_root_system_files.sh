@@ -24,6 +24,11 @@
 #   R3 (wine) every lookup in a PE build answers -1 (pwd_getpwnam / pwd_getpwuid / grp_getgrnam /
 #      grp_getgrgid / grp_getgrouplist / shadow_getspnam).
 #   R4 (always) x86 Linux is unchanged: the repro prints root's home from the host's /etc/passwd, 0.
+#   R5 (always) emit-level, the sweep: lib/dynlib.cyr `dynlib_read_auxv` — a PE build carries no
+#      /proc/self/auxv (the x86 Linux build does). It read C:\proc\self\auxv: page size, AT_RANDOM /
+#      AT_SYSINFO_EHDR pointers out of a file another user may plant.
+#   R6 (wine) dynlib_read_auxv answers -1 in a PE build (the open-failed answer; wine's own auxv, 368 B,
+#      before), and -3 for a NULL buffer still.
 #
 # MUTATION LEDGER (2026-12-13, wine 11.23; each measured, the tree restored after):
 #   MU1 the base lib (79fa71edc's lib/pwd.cyr, grp.cyr, shadow.cyr) -> RED R1 (all three strings in the
@@ -32,6 +37,8 @@
 #   MU3 lib/grp.cyr's base alone -> RED R1 (/etc/group), R3 (`-1 -1 1 1 1 -1`).
 #   MU4 lib/shadow.cyr's base alone -> RED R1 (/etc/shadow); R3 cannot see it (wine's /etc/shadow is
 #       root-only, -1 either way), which is why R1 is emit-level.
+#   MU5 lib/dynlib.cyr's base (no Windows arm in dynlib_read_auxv) -> RED R5 (/proc/self/auxv in the PE
+#       build), R6 (`368 -3`).
 #
 # CC = ${CYCC:-build/cycc}; CYRIUS_TARGET_WIN=1 makes it emit PE. Exit 77 = could not run.
 set -u
@@ -108,6 +115,23 @@ syscall(SYS_WRITE, 1, "\n", 1);
 syscall(SYS_EXIT, 0);
 EOF
 
+# dynlib_read_auxv's answer into a 4 KiB buffer, then for a NULL buffer.
+cat > "$D/auxv.cyr" << 'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/fmt.cyr"
+include "lib/dynlib.cyr"
+alloc_init();
+var ab[4096];
+fmt_int(dynlib_read_auxv(&ab, 4096));
+syscall(SYS_WRITE, 1, " ", 1);
+fmt_int(dynlib_read_auxv(0, 4096));
+syscall(SYS_WRITE, 1, "\n", 1);
+syscall(SYS_EXIT, 0);
+EOF
+
 # _build OUT SRC [ENV=VAL] — compile SRC with $CC into OUT; 0 when OUT is non-empty.
 _build() {
     _o=$1; _s=$2; shift 2
@@ -146,10 +170,21 @@ else
     else bad "R4: on x86 Linux the repro exits $rc printing '$got' (want '$want', 0)"; fi
 fi
 
-# R2, R3 — wine.
+# R5 — emit-level, dynlib_read_auxv.
+if ! _build "$D/auxv.exe" "$D/auxv.cyr" CYRIUS_TARGET_WIN=1; then
+    bad "R5: the auxv probe does not build for PE: $(grep -m1 '^error' "$D/auxv.exe.err")"
+elif ! _build "$D/auxv" "$D/auxv.cyr"; then
+    bad "R5: the auxv probe does not build for x86 Linux: $(grep -m1 '^error' "$D/auxv.err")"
+elif ! LC_ALL=C grep -a -q -F /proc/self/auxv "$D/auxv"; then
+    bad "R5 (control): the x86 Linux build carries no /proc/self/auxv — the search cannot be trusted"
+elif LC_ALL=C grep -a -q -F /proc/self/auxv "$D/auxv.exe"; then
+    bad "R5: the PE build still carries /proc/self/auxv — dynlib_read_auxv opens the drive-relative \\proc\\self\\auxv there"
+else ok "R5: the PE build of dynlib_read_auxv carries no /proc/self/auxv (the x86 Linux build does)"; fi
+
+# R2, R3, R6 — wine.
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: R2-R3 — wine not installed (cass runs pwd_grp_shadow_windows_no_database.tcyr for real)"
-    skip=$((skip + 2))
+    echo "  SKIP: R2-R3, R6 — wine not installed (cass runs pwd_grp_shadow_windows_no_database.tcyr and fdlopen_dynlib_decline.tcyr for real)"
+    skip=$((skip + 3))
 else
     mkdir -p "$WHM" "$D/w"
     if ! _build "$D/w/pwroot.exe" "$D/pwroot.cyr" CYRIUS_TARGET_WIN=1; then
@@ -168,6 +203,14 @@ else
             ok "R3: under wine every pwd / grp / shadow lookup in a PE build answers -1"
         else bad "R3: under wine the PE lookups answer '$got' (exit $rc; want six -1s: pwnam pwuid grnam grgid grouplist spnam)"; fi
     else bad "R3: no PE account probe (R1 did not build it)"; fi
+    if [ -s "$D/auxv.exe" ]; then
+        cp "$D/auxv.exe" "$D/w/auxv.exe"
+        rc=0; wrun "$D/w" auxv.exe > "$D/r6.out" 2> "$D/r6.err" || rc=$?
+        got=$(tr -d '\r' < "$D/r6.out")
+        if [ "$rc" = 0 ] && [ "$got" = '-1 -3' ]; then
+            ok "R6: under wine dynlib_read_auxv answers -1 in a PE build (and -3 for a NULL buffer)"
+        else bad "R6: under wine dynlib_read_auxv answers '$got' (exit $rc; want '-1 -3' — a count is a file read)"; fi
+    else bad "R6: no PE auxv probe (R5 did not build it)"; fi
 fi
 
 echo "$G: $pass passed, $fail failed, $skip skipped"

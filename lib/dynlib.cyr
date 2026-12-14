@@ -1131,7 +1131,7 @@ fn dynlib_bootstrap_environ(hc): i64 {
 #
 # Copies the raw pairs into buf, up to maxbytes. Returns bytes read
 # on success (always a multiple of 16), or a negative error code:
-#   -1 — open failed (no /proc mounted, or sandboxed)
+#   -1 — open failed (no /proc mounted, or sandboxed; always on Windows)
 #   -2 — read failed
 #   -3 — buf is null or maxbytes < 16
 #
@@ -1154,6 +1154,14 @@ fn dynlib_read_auxv(buf, maxbytes): i64 {
     #endif
     if (buf == 0) { return 0 - 3; }
     if (maxbytes < 16) { return 0 - 3; }
+    # ⛔ CYRIUS-2026-0056: never on Windows. It has no auxv, and there "/proc/self/auxv" is the
+    # DRIVE-RELATIVE C:\proc\self\auxv any local user may create, so a PE build read another user's
+    # plant as this process's auxv — page size, AT_RANDOM / AT_SYSINFO_EHDR pointers and all (wine
+    # showed the read: 368 B of its own). -1, the open-failed answer, as with no /proc on Linux.
+    # CHANGELOG [6.7.20]
+    #ifdef CYRIUS_TARGET_WIN
+    return 0 - 1;
+    #else
     var path = "/proc/self/auxv";
     var fd = syscall(2, path, 0, 0);  # open(O_RDONLY)
     if (fd < 0) { return 0 - 1; }
@@ -1167,6 +1175,7 @@ fn dynlib_read_auxv(buf, maxbytes): i64 {
     }
     syscall(3, fd);
     return total;
+    #endif
 }
 
 # Scan auxv pairs for a specific tag. Returns the value associated

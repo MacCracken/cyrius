@@ -10491,7 +10491,9 @@ reads its home and `TEMP`, and sets the variables it hands the compiler and a te
   never reads `/etc/hosts` or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to
   `/dev/urandom` (6.6.11), the trust store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv`
   never reads `/proc/self/environ` (6.5.45), and neither does the CLI, whose home is never the POSIX
-  default `/root` (CYRIUS-2026-0048).
+  default `/root` (CYRIUS-2026-0048). Since 6.7.20 `dynlib_read_auxv` answers -1 there, the
+  open-failed answer (Windows has no auxv; it read `C:\proc\self\auxv`, page size and the
+  `AT_RANDOM` / `AT_SYSINFO_EHDR` pointers included, out of whatever another user put there).
 
 ### Syscall Routing Model
 
