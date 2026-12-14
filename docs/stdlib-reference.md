@@ -1251,8 +1251,8 @@ the `_f64_trig_*` fns — remain private.)
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `f64_clamp` | `f64_clamp(x, lo, hi) → i64` | Clamp x to [lo, hi]; a NaN x passes through (Rust's `clamp`) |
-| `f64_min` | `f64_min(a, b) → i64` | Minimum of two f64 values — IEEE minNum (C's `fmin`, Rust's `f64::min`): a NaN operand on either side is ignored, so `f64_min(1.0, NaN)` is 1.0 (6.7.21; it was NaN); both NaN → b; equal operands (+0 / -0 too) → b |
-| `f64_max` | `f64_max(a, b) → i64` | Maximum of two f64 values — IEEE maxNum, the same NaN rule as `f64_min` (6.7.21) |
+| `f64_min` | `f64_min(a, b) → i64` | Minimum of two f64 values — Rust's `f64::min`: a NaN operand on either side is ignored, so `f64_min(1.0, NaN)` is 1.0 (6.7.21; it was NaN). For a quiet NaN that is IEEE 754-2008 minNum (C's `fmin`); a signalling NaN is ignored the same way, where minNum / glibc's `fmin` return a quiet NaN. Both NaN → b (Rust documents only "a NaN"; rustc returns a); equal operands (+0 / -0 too) → b |
+| `f64_max` | `f64_max(a, b) → i64` | Maximum of two f64 values — Rust's `f64::max`, the same NaN rule as `f64_min` (maxNum / C's `fmax` for a quiet NaN; a signalling NaN ignored too) (6.7.21) |
 | `f64_lerp` | `f64_lerp(a, b, t) → i64` | Linear interpolation |
 | `f64_sign` | `f64_sign(x) → i64` | Sign: -1.0, 0.0, or 1.0 |
 | `f64_fract` | `f64_fract(x) → i64` | Fractional part, FLOOR-based: x − floor(x), in [0, 1]. The subtraction rounds, so a tiny negative x gives 1.0 (`f64_fract(-1e-20)` is 1.0) — `f64_fract(-2.75)` is 0.25. Rust's `fract` / C's `modf` are trunc-based: `f64_fract_trunc` |

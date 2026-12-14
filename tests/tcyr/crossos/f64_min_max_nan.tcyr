@@ -2,10 +2,12 @@
 #
 # THE BUG (fixed 6.7.21). f64_min / f64_max were one compare each, so a NaN dropped out only as
 # the FIRST operand: f64_min(NaN, 1.0) was 1.0 but f64_min(1.0, NaN) was NaN (f64_max the same).
-# IEEE 754-2008 minNum / maxNum, C's fmin / fmax and Rust's f64::min / max return the number
-# whichever side the NaN is on (issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md).
-# The rule now: one NaN operand → the other operand, signalling NaNs and either sign included;
-# both NaN → b, bit for bit; equal operands (+0 / -0) → b, as before; ±inf is a number.
+# Rust's f64::min / max return the number whichever side the NaN is on
+# (issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md). For a quiet NaN that is IEEE
+# 754-2008 minNum / maxNum (C's fmin / fmax); a signalling NaN is ignored the same way, where minNum /
+# glibc's fmin return a quiet NaN. The rule now, Rust's: one NaN operand → the other operand,
+# signalling NaNs and either sign included; both NaN → b, bit for bit; equal operands (+0 / -0) → b,
+# as before; ±inf is a number.
 #
 # The binary32 forms f32_min / f32_max / f32_clamp (6.7.21, the f32 half of the same issue) follow the same rule
 # on binary32 bits; their rows are below. Both NaN → b is cyrius's rule: Rust documents only "a NaN" there
