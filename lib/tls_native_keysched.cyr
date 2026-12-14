@@ -196,7 +196,8 @@ fn _tn_ks_alloc(ks, n): i64 {
 # Initialize a key-schedule state. hash_algo is TLS_HASH_SHA256 or
 # TLS_HASH_SHA384. Computes the Early Secret with PSK = 0^HashLen (no
 # PSK case — call tls_native_keysched_set_psk first to override).
-# Returns the state handle (>0) or 0 on OOM / invalid algo.
+# Returns the state handle (>0) or 0 on OOM / invalid algo (a refused
+# block gives the ones granted before it back to `a`; CHANGELOG [6.7.21]).
 # v6.2.25: arena-parameterized. `a` (Allocator handle, 0=global bump) backs the
 # state struct + every secret derived from it (stashed at TLS_KS_OFF_ALLOC so the
 # derive fns route through _tn_ks_alloc). a==0 is byte-identical to the old ctor.
@@ -218,15 +219,25 @@ fn tls_native_keysched_new_in(a, hash_algo): i64 {
     # Compute Early Secret = HKDF-Extract(0, PSK).
     # No-PSK case: PSK = HashLen zero bytes. Salt is also 0 (length 0).
     var zero_psk = _tn_ks_alloc(st, hash_len);
-    if (zero_psk == 0) { return 0; }
+    if (zero_psk == 0) { return _tn_ks_new_refused(a, st, 0); }
     var i = 0;
     while (i < hash_len) { store8(zero_psk + i, 0); i = i + 1; }
     var early = _tn_ks_alloc(st, hash_len);
-    if (early == 0) { return 0; }
+    if (early == 0) { return _tn_ks_new_refused(a, st, zero_psk); }
     _tn_hkdf_extract(0, 0, zero_psk, hash_len, hash_algo, early);
     store64(st + 24, early);
     store64(st + 16, TLS_KSP_EARLY);
     return st;
+}
+
+# A key schedule whose second or third block was refused gives back the blocks it was granted (the
+# PSK scratch when there is one, then the state) before answering 0: the caller, holding 0, has no
+# pointer to free them by. a == 0, the global bump, frees nothing. CHANGELOG [6.7.21]
+fn _tn_ks_new_refused(a, st, zp): i64 {
+    if (a == 0) { return 0; }
+    if (zp != 0) { free_via(a, zp); }
+    free_via(a, st);
+    return 0;
 }
 
 # Global-bump key-schedule ctor (the a==0 case of tls_native_keysched_new_in).

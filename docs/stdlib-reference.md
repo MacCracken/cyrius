@@ -98,9 +98,9 @@ pre-existing arena behaves exactly as before:
 free_fn, reset_fn, state}` threaded as a parameter (the `_a` convention).
 A constructor that takes more than one block through `a` (`vec_new_a`, `map_new_a` / `map_new_str_a` /
 `map_u64_new_a`, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`, `str_split_a`,
-`tls_native_transcript_init_in`) answers 0 when any of its requests is refused and first gives back,
-through `free_via`, every block it was granted — the caller, holding 0, has no pointer to free them
-by (6.7.21; it kept them).
+`tls_native_transcript_init_in`, `tls_native_keysched_new_in`) answers 0 when any of its requests is
+refused and first gives back, through `free_via`, every block it was granted — the caller, holding
+0, has no pointer to free them by (6.7.21; it kept them).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

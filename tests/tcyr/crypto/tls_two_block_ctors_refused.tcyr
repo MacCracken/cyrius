@@ -1,16 +1,19 @@
-# tls_two_block_ctors_refused.tcyr — 6.7.21: the native TLS transcript constructor gives its
-# state block back when its hash context is refused.
+# tls_two_block_ctors_refused.tcyr — 6.7.21: the native TLS transcript and key-schedule
+# constructors give back the blocks they were granted when a later request is refused.
 #
 # WHY. tls_native_transcript_init_in(a, algo) takes two blocks through `a` — the 16-byte state,
 # then the SHA-256 / SHA-384 context — and answered 0 when the second was refused with the state
 # block kept: the caller, holding 0, had no pointer to free it by, so an Allocator that frees lost
 # it. Now the refused constructor frees the state first (the global bump, a == 0, frees nothing).
 # (issues/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.md;
-# CHANGELOG [6.7.21])
+# CHANGELOG [6.7.21]) tls_native_keysched_new_in(a, algo), met beside it, has the same shape with
+# three blocks — the state, the zero-PSK scratch, the Early Secret — and kept one or two of them.
 #
 # Rows: for SHA-256 and SHA-384, nothing refused keeps exactly the two blocks and the transcript
 # hashes ("abc"'s digest); refusing each request in turn answers 0 with nothing kept and no free
 # of a block never granted; an unknown algorithm asks for nothing; the a == 0 constructor works.
+# The key schedule, SHA-256 and SHA-384: three requests, the Early Secret what RFC 8446's no-PSK
+# derivation gives; refusing each in turn answers 0 with nothing kept.
 include "lib/str.cyr"
 include "lib/chrono.cyr"
 include "lib/random.cyr"
@@ -107,5 +110,36 @@ assert_neq(tb, 0, "a == 0 (the global bump): a transcript");
 tls_native_transcript_update(tb, "abc", 3);
 tls_native_transcript_digest(tb, &dg);
 assert_eq(load8(&dg) * 256 + load8(&dg + 1), 0xBA78, "that hashes");
+
+fn ks_sweep(algo, first2): i64 {
+    arm(0);
+    var ks = tls_native_keysched_new_in(A, algo);
+    assert_neq(ks, 0, "nothing refused: a key schedule");
+    assert_eq(g_req, 3, "three requests: the state, the zero PSK, the Early Secret");
+    assert_eq(g_n, 3, "all three kept");
+    var es = load64(ks + 24);
+    assert_eq(load8(es) * 256 + load8(es + 1), first2, "the Early Secret (RFC 8446, no PSK) begins as it should");
+    var i = 1;
+    while (i <= 3) {
+        arm(i);
+        assert_eq(tls_native_keysched_new_in(A, algo), 0, "a request refused: 0");
+        assert_eq(g_n, 0, "nothing kept (the state and the zero PSK were)");
+        assert_eq(g_bad, 0, "and only a block it granted was freed");
+        i = i + 1;
+    }
+    return 0;
+}
+
+test_group("tls_native_keysched_new_in, SHA-256 (met beside the transcript)");
+ks_sweep(TLS_HASH_SHA256, 0x33AD);
+
+test_group("tls_native_keysched_new_in, SHA-384");
+ks_sweep(TLS_HASH_SHA384, 0x7EE8);
+
+test_group("tls_native_keysched_new, the global bump");
+var kb = tls_native_keysched_new(TLS_HASH_SHA256);
+assert_neq(kb, 0, "a == 0: a key schedule");
+var eb = load64(kb + 24);
+assert_eq(load8(eb) * 256 + load8(eb + 1), 0x33AD, "with the same Early Secret");
 
 var r = assert_summary();
