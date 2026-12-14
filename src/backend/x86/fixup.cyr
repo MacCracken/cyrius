@@ -666,6 +666,11 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     # 6.7.14: the fns whose bodies go to the compactor, so the symbol dump after it skips them.
     var rmb = 0;
     if (dce_enabled == 1) { rmb = _bm_new(fnc); }
+    # v5.11.59 / v6.3.2: a REACHABLE undefined-fn call is refused (`--allow-undef` downgrades it);
+    # one whose host fn is dead is not (runtime.cyr). ⚠ 6.7.21: BEFORE the sweep and its note. A
+    # refused build writes no image, and the note printed above the refusal ("set CYRIUS_DCE=1 to
+    # eliminate") was advice for it — the case 6.7.20 ruled out for every other error. CHANGELOG [6.7.21]
+    _dce_undef_check(S, &live, fcnt_pre, fnc, 0);
     var dce_bytes = _fx_dce_sweep(S, &live, fnc, dce_enabled, rmb);
     # 6.6.18: computed ONCE, before the note — the note and the compaction gate below both read
     # it, so what the note says and what the pass does cannot differ (runtime.cyr).
@@ -674,9 +679,6 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     # v5.11.62 / 6.6.10: the dead-static attribution for EMITELF's `large static data` hint, from
     # live[] (runtime.cyr — shared with the aarch64 FIXUP). CHANGELOG [6.6.10]
     _dead_static_stash(S, &live, fnc);
-    # v5.11.59 / v6.3.2: a REACHABLE undefined-fn call is refused (`--allow-undef` downgrades it);
-    # one whose host fn is dead is not (runtime.cyr).
-    _dce_undef_check(S, &live, fcnt_pre, fnc, 0);
     # ⚠ ELIMINATION RUNS AFTER THE UNDEFINED-CALL VERDICT, DELIBERATELY. "Is this undefined
     # call reachable?" is a property of the program the user WROTE, and answering it must not
     # depend on whether dead code was physically removed. Placed before the check, compaction

@@ -337,6 +337,11 @@ fn FIXUP(S): i64 {
         PRNUM(scanned);
         syscall(SYS_WRITE, 2, "\n", 1);
     }
+    # v5.11.59: the reachability-filtered undefined-fn verdict (moved from before the patch loop),
+    # the same as x86's — with this backend's tail call `B rel26` (ftype 4) among the sites; a
+    # reachable undefined call exits 1 on both backends (runtime.cyr). 6.7.21: before the sweep and
+    # its note, as on x86 — a refused build prints no dead-code note. CHANGELOG [6.7.21]
+    _dce_undef_check(S, &live, fcnt_pre, fnc, 1);
     # Sweep: count dead fns + optionally NOP-fill bodies.
     # Safety check for NOP-fill: the dead-fn body must end with RET
     # (0xD65F03C0) AND the instruction preceding the fn body must
@@ -388,10 +393,6 @@ fn FIXUP(S): i64 {
     # 6.6.10: the dead-static attribution for the "large static data" hint — this FIXUP had
     # live[] all along and never computed it, so the hint was x86-only. runtime.cyr.
     _dead_static_stash(S, &live, fnc);
-    # v5.11.59: the reachability-filtered undefined-fn verdict (moved from before the patch loop),
-    # the same as x86's — with this backend's tail call `B rel26` (ftype 4) among the sites; a
-    # reachable undefined call exits 1 on both backends (runtime.cyr).
-    _dce_undef_check(S, &live, fcnt_pre, fnc, 1);
     S64(S + 0x18FCD0, totvar);
     return 0;
 }

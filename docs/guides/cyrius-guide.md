@@ -7500,7 +7500,8 @@ raw `asm { 0x.. }` byte (and all top-level code once the top level has one), a f
 switch's jump table, and code holding an instruction the decoder does not know (VEX, `in` / `out`).
 The note and the elimination belong to a build that succeeds: a compile that reported an error writes
 no image and prints neither (6.7.20; until then the note followed the error, and counted the fns whose
-only caller the error had cut, as in `fn m( { return d(); }`).
+only caller the error had cut, as in `fn m( { return d(); }`). The refusal of a reachable call to an
+undefined fn is such an error (6.7.21; the note printed above it).
 
 An `&f` reaches `f` from the fn whose body holds it, as a call does — a closure literal, a dyn's
 vtable fill and an `async fn`'s Future (its `f$impl`) the same — and one outside every fn (top-level
