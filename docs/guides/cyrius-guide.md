@@ -10313,7 +10313,15 @@ answers -22 for a descriptor it cannot truncate, as Linux does: a pipe or a cons
 `/dev/null` as a no-op and answers 0), and one without write access — a read-only descriptor and,
 on Windows only, an `O_APPEND` one (its handle has `FILE_APPEND_DATA` without `FILE_WRITE_DATA`;
 Linux truncates it). `sys_truncate("NUL", n)` is -22 too, as `truncate` of `/dev/null` is on Linux
-and macOS. A path that is not valid UTF-8 still answers -1: no Win32 call is made for it.
+and macOS. A path Windows cannot store answers Darwin's errno, with no Win32 call made for it
+(6.7.21's D4, the user, 2026-12-14; it answered -1, `EPERM`, until then): a name that is not valid
+UTF-8 is -2 (`ENOENT`) to a lookup — `sys_open` without `O_CREAT`, `sys_access`, `sys_unlink` /
+`xunlink`, `sys_rmdir` / `xrmdir`, `sys_truncate`, a rename's source — and -84 (`EILSEQ`) to a
+create — `sys_mkdir`, an `O_CREAT` open, a rename's target, `xsymlink`'s link name and its target
+(Linux makes such a name; Darwin refuses the creates with its own 92 and makes a link whose target
+is invalid); a path whose full form passes 32,767 UTF-16 units is -36 (`ENAMETOOLONG`) to every
+call — for a relative link target, its full form against the link's directory. A Windows host's
+cxvm answers a cx guest the same values.
 
 A close of fd 0 / 1 / 2 closes the std stream, as on Linux (6.7.16): `sys_close(2)` answers 0, the
 std handle is closed and its slot cleared (`SetStdHandle(.., INVALID_HANDLE_VALUE)`), so a later
@@ -10498,8 +10506,10 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
 - A **cx** guest's `access` answers x86_64 Linux's errno on every host (6.7.20's a14): a mode past
   `R_OK | W_OK | X_OK` is -22 before the path is read (a Mac's cxvm answered Darwin's 0 / -2, which
   ignores such a bit), and on a **Windows host** a missing file or directory is -2 and a refusal -13,
-  through the PE errno table its `open` answers through — the PE `sys_access` answers -1 for every
-  failure (its native contract, unchanged), so a guest read `EPERM` there until 6.7.20. The mode is
+  through the PE errno table its `open` answers through (a guest read `EPERM` there until 6.7.20); a
+  name that is not valid UTF-8 is -2 and one whose full form passes 32,767 units -36, as natively
+  (6.7.21's D4). The native `sys_access` answers through the same table since 6.7.21 (6.7.21's a11;
+  -1 for every failure before). The mode is
   existence on Windows, as natively: `W_OK` of a read-only file and `X_OK` of any file are 0 there
   (a POSIX host answers -13 for a file without the permission). A symlink is followed there, as Linux
   follows it: a dangling link is -2, and a link to a file or a directory 0 (`GetFileAttributesW`
@@ -10728,7 +10738,8 @@ two slots (the user's decision D13, 2026-12-13; CHANGELOG [6.7.20]).
 
 A path is UTF-8 in the cyrius API and is widened to UTF-16LE where it meets kernel32 —
 `MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS)`, surrogate pairs included. Invalid UTF-8,
-or a path with no room, is REFUSED (the call returns -1) — never guessed or cut — and a path
+or a path with no room, is REFUSED — never guessed or cut: the call answers -2 for a lookup and -84
+for a create of an invalid name, -36 past 32,767 units (6.7.21's D4; -1 until then) — and a path
 whose full form is 248 units or more is passed as `\\?\<full>` (`\\?\UNC\…` for a share). That
 holds for open / create / mkdir / unlink / rename / rmdir since 6.6.11, for the directory
 calls (`is_dir`, `dir_list`, `is_symlink`, `sys_access`, `xmkdir_p`) since 6.6.12, and for

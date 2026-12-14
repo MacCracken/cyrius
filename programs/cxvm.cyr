@@ -945,22 +945,18 @@ fn _cx_host_call(sn, a, b, c): i64 {
 }
 
 # access(path, mode); op 0x70 has refused a mode past R_OK | W_OK | X_OK. A POSIX host's sys_access is
-# its kernel's. A Windows host's sys_access answers -1 for every failure, its documented native
-# contract (lib/syscalls_windows.cyr), so a guest read EPERM where Linux says ENOENT: the
-# GetFileAttributesW failure is answered through the PE errno table (0xF04F), the one every PE open
-# answers through — a missing file or directory -2, a refusal -13, a code with no row -1 (6.7.20's a14).
-# A path the PE routes cannot widen skips the call and answers the code the widen reported: invalid
-# UTF-8 ERROR_NO_UNICODE_TRANSLATION (no row: -1, as its open), a full form past 32,767 units real
-# Windows' ERROR_INVALID_NAME (-2). Wine's widen reports none for that form, so the guest's previous
-# failure was the answer (-17 after a mkdir of an existing name): the code is primed first with a widen
-# that fails (an invalid byte, 1113), and a path no call reported on answers -1. The mode is existence
-# there, as the native arm decides: W_OK of a read-only file and X_OK of any file answer 0 — a DOS
-# read-only bit is not write permission (an ACL, a directory and a locked file differ from it), and
-# Windows has no execute bit. A symlink is followed, as Linux's access follows it
-# (`_cx_win_access_link`). CHANGELOG [6.7.20]
+# its kernel's. On a Windows host the GetFileAttributesW failure is answered through the PE errno
+# table (0xF04F), the one every PE open answers through — a missing file or directory -2, a refusal
+# -13, a code with no row -1 (6.7.20's a14; the PE sys_access answered -1 for every failure until
+# 6.7.21, so a guest read EPERM). A path the PE routes cannot widen skips the call and sets the code
+# (6.7.21's D4): a name that is not valid UTF-8 -2, a full form past 32,767 units -36, as its open
+# answers (6.7.20 primed the code with a widen that failed: wine's refusal reported none, and the
+# guest read its previous failure). The mode is existence there, as the native arm decides: W_OK of a
+# read-only file and X_OK of any file answer 0 — a DOS read-only bit is not write permission (an ACL,
+# a directory and a locked file differ from it), and Windows has no execute bit. A symlink is
+# followed, as Linux's access follows it (`_cx_win_access_link`). CHANGELOG [6.7.20] [6.7.21]
 fn _cx_host_access(path, mode): i64 {
     #ifdef CYRIUS_TARGET_WIN
-    syscall(61465, "\xff");                                  # primes GetLastError (1113)
     var at = syscall(61465, path);                           # GetFileAttributesW
     if (at == 4294967295) { return syscall(0xF04F); }        # INVALID_FILE_ATTRIBUTES: GetLastError, -errno
     if ((at & 1024) == 0) { return 0; }                      # FILE_ATTRIBUTE_REPARSE_POINT clear: it exists

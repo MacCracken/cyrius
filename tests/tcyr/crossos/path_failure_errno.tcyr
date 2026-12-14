@@ -386,6 +386,118 @@ en_want = 0 - 14;
 #endif
 assert_eq(xsymlink("", 0), en_want, "symlink(\"\", NULL) is -2: the target first (Windows faulted)");
 
+# A name Windows cannot store (issues/2026-12-13-pe-unwidenable-path-answers-eperm.md; 6.7.21's D4, the
+# user, 2026-12-14: "Darwin's answers"). The PE routes refuse a path that is not valid UTF-8, or whose
+# full form passes 32,767 UTF-16 units, before any Win32 call, and every call answered -1 (EPERM) for
+# it, natively and on a Windows host's cxvm (the filed cx repro: 15 on wine and cass, 16 on Linux).
+# Windows now answers Darwin's errnos: a lookup of an invalid name -2 (ENOENT), a create -84
+# (EILSEQ), anything past the limit -36 (ENAMETOOLONG). Linux makes an invalid name (each made one is
+# removed again) and answers -36 past PATH_MAX; Darwin refuses the creates with its own EILSEQ (92),
+# answers ENAMETOOLONG with its own 63, and makes a link whose TARGET is invalid — a link's text is
+# no name there, where Windows stores it as UTF-16 (measured on ecb and ach). A cx guest reads its
+# host's answers (a Darwin host's mapped to Linux's numbers, so its creates read -84). The long names
+# are relative: 32,766 bytes (Windows decodes them and the full form passes the limit: real Windows'
+# GetFullPathNameW fails, wine's returns the size it needs) and 40,000 (past what Windows decodes).
+# CHANGELOG [6.7.21]
+var ilseq = 0 - 84;
+var toolong = 0 - 36;
+#ifdef CYRIUS_TARGET_MACOS
+ilseq = 0 - 92;
+toolong = 0 - 63;
+#endif
+# 1 when a create of an invalid name makes it (Linux); 0 when it answers `ilseq`.
+var inv_made = 1;
+# What a link whose target is invalid answers: made (0) everywhere but Windows.
+var inv_target = 0;
+#ifdef CYRIUS_TARGET_WIN
+inv_made = 0;
+inv_target = 0 - 84;
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+inv_made = 0;
+#endif
+if (cx_win == 1) {
+    inv_made = 0;
+    inv_target = 0 - 84;
+}
+
+# A relative "a/a/…/bc" of `n` bytes (`n` even).
+fn _pfe_long(n): i64 {
+    var p = alloc(n + 1);
+    var i = 0;
+    while (i < n - 2) { store8(p + i, 97); store8(p + i + 1, 47); i = i + 2; }
+    store8(p + n - 2, 98);
+    store8(p + n - 1, 99);
+    store8(p + n, 0);
+    return p;
+}
+
+# A create's answer `r` on the invalid name `p`, as the row compares it with `ilseq`: where the
+# create makes the name (Linux), a made one is removed again (`dir` 1 a directory, 0 a file or a
+# link, 2 nothing: the caller undid it) and reads as the row's pass. A cx guest on a Darwin host
+# answers EILSEQ itself (-84, mapped). A made name anywhere else stays its own value: the row fails.
+fn _pfe_create(r, p, dir): i64 {
+    if (r >= 0) {
+        if (dir == 1) { sys_rmdir(p); }
+        if (dir == 0) { sys_unlink(p); }
+        if (inv_made == 1) { return ilseq; }
+    }
+    return r;
+}
+
+# Every path call on the over-long `lp` answers `toolong`; `tag` names the length in each row.
+fn _pfe_long_rows(lp, tag): i64 {
+    assert_eq(sys_open(lp, O_RDONLY, 0), toolong, _pfe_join(tag, ": open is -ENAMETOOLONG (Windows answered -1)"));
+    assert_eq(file_open(lp, O_WRONLY | O_TRUNC, 0), toolong, _pfe_join(tag, ": an O_TRUNC open is -ENAMETOOLONG"));
+    assert_eq(file_open(lp, O_WRONLY | O_CREAT, 420), toolong, _pfe_join(tag, ": an O_CREAT open is -ENAMETOOLONG"));
+    assert_eq(file_open(lp, O_WRONLY | O_CREAT | O_EXCL, 420), toolong,
+      _pfe_join(tag, ": an O_CREAT | O_EXCL open is -ENAMETOOLONG"));
+    assert_eq(sys_mkdir(lp, 448), toolong, _pfe_join(tag, ": mkdir is -ENAMETOOLONG (Windows answered -1)"));
+    assert_eq(sys_access(lp, 0), toolong, _pfe_join(tag, ": access is -ENAMETOOLONG (Windows answered -1)"));
+    assert_eq(sys_unlink(lp), toolong, _pfe_join(tag, ": unlink is -ENAMETOOLONG (Windows answered -1)"));
+    assert_eq(xunlink(lp), toolong, _pfe_join(tag, ": xunlink is -ENAMETOOLONG"));
+    assert_eq(sys_rmdir(lp), toolong, _pfe_join(tag, ": rmdir is -ENAMETOOLONG (Windows answered -1)"));
+    assert_eq(xrmdir(lp), toolong, _pfe_join(tag, ": xrmdir is -ENAMETOOLONG"));
+    assert_eq(sys_truncate(lp, 0), toolong, _pfe_join(tag, ": truncate is -ENAMETOOLONG (Windows answered -1)"));
+    assert_eq(file_rename(lp, f), toolong, _pfe_join(tag, ": rename from it is -ENAMETOOLONG (Windows answered -1)"));
+    assert_eq(file_rename(f, lp), toolong, _pfe_join(tag, ": rename onto it is -ENAMETOOLONG (Windows answered -1)"));
+    assert_eq(xsymlink(lp, lnk), toolong, _pfe_join(tag, ": a link to it is -ENAMETOOLONG (Windows answered -1)"));
+    assert_eq(xsymlink("f", lp), toolong, _pfe_join(tag, ": a link named it is -ENAMETOOLONG (Windows answered -1)"));
+    return 0;
+}
+
+test_group("a name Windows cannot store: -2 / -84 / -36, Darwin's answers (6.7.21's D4)");
+var inv = _pfe_join(d, "/\xff\xfe");
+assert_eq(sys_open(inv, O_RDONLY, 0), 0 - 2, "open of an invalid UTF-8 name is -2 (Windows answered -1)");
+assert_eq(file_open(inv, O_WRONLY | O_TRUNC, 0), 0 - 2, "an O_TRUNC open of it is -2 (a lookup)");
+var ivc = file_open(inv, O_WRONLY | O_CREAT, 420);
+if (ivc >= 0) { sys_close(ivc); }
+assert_eq(_pfe_create(ivc, inv, 0), ilseq,
+  "an O_CREAT open of it is -EILSEQ, Linux makes it (Windows answered -1)");
+var ive = file_open(inv, O_WRONLY | O_CREAT | O_EXCL, 420);
+if (ive >= 0) { sys_close(ive); }
+assert_eq(_pfe_create(ive, inv, 0), ilseq, "an O_CREAT | O_EXCL open of it is -EILSEQ, Linux makes it");
+assert_eq(_pfe_create(sys_mkdir(inv, 448), inv, 1), ilseq,
+  "mkdir of it is -EILSEQ, Linux makes it (Windows answered -1)");
+assert_eq(sys_access(inv, 0), 0 - 2, "access of it is -2 (Windows answered -1)");
+assert_eq(sys_unlink(inv), 0 - 2, "unlink of it is -2 (Windows answered -1)");
+assert_eq(xunlink(inv), 0 - 2, "xunlink of it is -2 (Windows answered -1)");
+assert_eq(sys_rmdir(inv), 0 - 2, "rmdir of it is -2 (Windows answered -1)");
+assert_eq(xrmdir(inv), 0 - 2, "xrmdir of it is -2 (Windows answered -1)");
+assert_eq(sys_truncate(inv, 0), 0 - 2, "truncate of it is -2 (Windows answered -1)");
+assert_eq(file_rename(inv, _pfe_join(d, "/x")), 0 - 2, "rename from it is -2, a lookup (Windows answered -1)");
+var ivr = file_rename(f, inv);
+if (ivr == 0) { file_rename(inv, f); }
+assert_eq(_pfe_create(ivr, f, 2), ilseq,
+  "rename onto it is -EILSEQ, a create; Linux moves the file (Windows answered -1)");
+var ivt = xsymlink(inv, lnk);
+if (ivt == 0) { xunlink(lnk); }
+assert_eq(ivt, inv_target, "a link to it is made, and -84 on Windows (it answered -1)");
+assert_eq(_pfe_create(xsymlink("f", inv), inv, 0), ilseq,
+  "a link named it is -EILSEQ, Linux makes it (Windows answered -1)");
+_pfe_long_rows(_pfe_long(32766), "a 32,766-byte relative path");
+_pfe_long_rows(_pfe_long(40000), "a 40,000-byte relative path");
+
 test_group("cleanup succeeds");
 assert_eq(sys_unlink(f), 0, "unlink of the file is 0");
 assert_eq(sys_rmdir(d), 0, "rmdir of the now-empty directory is 0");

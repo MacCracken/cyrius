@@ -198,8 +198,8 @@ fn main(): i64 {
     #ifndef CYRIUS_TARGET_AGNOS
     var m_a1 = "access() of the long file is 0";
     if (_u8l_runs(r_acc, "access", m_a1) == 1) { assert_eq(sys_access(lf, 0), 0, m_a1); }
-    var m_a2 = "access() of a missing long path is -1";
-    if (_u8l_runs(r_acc, "access", m_a2) == 1) { assert_lt(sys_access(_cat(d3, "/missing.txt"), 0), 0, m_a2); }
+    var m_a2 = "access() of a missing long path is -2 (Windows answered -1 until 6.7.21's a11)";
+    if (_u8l_runs(r_acc, "access", m_a2) == 1) { assert_eq(sys_access(_cat(d3, "/missing.txt"), 0), 0 - 2, m_a2); }
     #endif
     # A link CREATED at the long path — on Windows too since 6.7.12, when CreateSymbolicLinkW's link
     # path got the `\\?\` rule (it failed -1 there: symlink_long_path.tcyr has the full set).

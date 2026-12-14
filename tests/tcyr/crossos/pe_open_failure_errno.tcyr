@@ -58,19 +58,19 @@ if (raw >= 0) { file_close(raw); }
 # access answers as the open does on every host's cxvm (6.7.20's a14): a missing name -2, where a Windows
 # host's cxvm answered -1 (its PE peer's sys_access answer for every failure), and a mode past R_OK |
 # W_OK | X_OK -22 (Linux checks it first), where a Mac's and a Windows host's cxvm answered 0. Natively the
-# PE sys_access keeps its documented -1 and reads no mode, and Darwin's access ignores such a bit.
-test_group("access answers the errno on every host's cxvm (6.7.20's a14)");
-var acc_missing = 0 - 2;
+# PE sys_access answers through the same Win32 table since 6.7.21 — a missing name -2 (6.7.21's a11; -1
+# for every failure until then) — and reads no mode, and Darwin's access ignores such a bit.
+test_group("access answers the errno on every host's cxvm and natively (6.7.20's a14, 6.7.21's a11)");
 var acc_mode = 0 - 22;
 #ifdef CYRIUS_TARGET_WIN
-acc_missing = 0 - 1;
 acc_mode = 0;
 #endif
 #ifdef CYRIUS_TARGET_MACOS
 acc_mode = 0;
 #endif
-assert_eq(sys_access("no_such_file_w1.txt", 0), acc_missing, "access(missing) is -2 (a Windows host's cxvm: -1)");
-assert_eq(sys_access("no_such_dir_w1/x.txt", 0), acc_missing, "access under a missing directory is -2 (the same)");
+assert_eq(sys_access("no_such_file_w1.txt", 0), 0 - 2,
+  "access(missing) is -2 (Windows answered -1, natively and on its cxvm)");
+assert_eq(sys_access("no_such_dir_w1/x.txt", 0), 0 - 2, "access under a missing directory is -2 (the same)");
 assert_eq(sys_access(f, 0), 0, "access(file) is 0");
 assert_eq(sys_access(f, 8), acc_mode, "a mode past R_OK | W_OK | X_OK is -22 (a Mac's and a Windows host's cxvm: 0)");
 # access follows a symlink, as Linux's does (6.7.20): a dangling link is -2 on every host's cxvm — a

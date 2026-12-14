@@ -70,7 +70,13 @@
 # a file and a link to a directory 0 (a Windows host's cxvm asked GetFileAttributesW, which reads a
 # final reparse point itself: the dangling link answered 0 under wine and on cass), and a file link
 # whose target became a directory after it was made 0 (real Windows cannot follow a file link to a
-# directory: -13 on cass, as the guest's open of it; wine follows it, 0).
+# directory: -13 on cass, as the guest's open of it; wine follows it, 0). Row 24 (6.7.21's D4, the
+# user, 2026-12-14: "Darwin's answers"): a name that is not valid UTF-8 — access, open, unlink, rmdir,
+# truncate and rename's source -2 on every host; mkdir, an O_CREAT open, rename's target and a link
+# named it make the name on Linux (removed again) and answer -84 (EILSEQ) on a Darwin host (its 92,
+# mapped) and on Windows; a link TO it is made on Linux and Darwin and refused -84 on Windows (a Windows
+# host's PE routes refused the name before any Win32 call and answered -1 for every call: the filed
+# repro's 15 on wine and cass).
 #
 # AXES
 #   1  the fixture built NATIVELY (x86_64 Linux, the oracle): exit 77, `cxh lin=0`
@@ -94,10 +100,10 @@
 #      host: a mode past R_OK | W_OK | X_OK is -22 before the path is read (a Mac's cxvm answered 0 /
 #      -2 and a Windows host's 0 / -1 / -14 / -2, and every host's -14 for a path outside the guest's
 #      memory), X_OK of a 0644 file -13 on a POSIX host and 0 on Windows (access is existence there, as
-#      the native arm decides), and a relative path of 32,766 bytes -36 on a POSIX host, and on Windows
-#      an open -1 (the PE routes make no call for a path whose full form they cannot hold) and an access
-#      -2 or -1 (the code Windows reported for it — real Windows' ERROR_INVALID_NAME, none under wine —
-#      never the code of the failure before it, which wine's access answered: mkdir's -17)
+#      the native arm decides), and a relative path of 32,766 bytes -36 on every host: past PATH_MAX on
+#      a POSIX one, and on Windows past what the PE routes take, which answer -36 for its open and its
+#      access without a call (6.7.21's D4; the open answered -1 and the access the code Windows reported
+#      — real Windows' ERROR_INVALID_NAME, none under wine — until then)
 #
 # MUTATION LEDGER (6.7.15, measured):
 #   MU1 the 6.7.14 cxvm (git show 2eeb53c46:programs/cxvm.cyr) -> RED 4: axis 3 (exit 3,
@@ -177,6 +183,11 @@
 #       (exit 2, `pe=4194304`: the dangling link's access 0), measured, and on cass the same; the
 #       follow-open as a plain O_RDONLY open (no O_DIRECTORY, so no BACKUP_SEMANTICS) -> RED 1: axis 5
 #       (exit 2, `pe=4194304`: the directory link -13), measured, and on cass the same
+# MU22 (6.7.21's D4, rows 20 and 24) src/, lib/ and programs/cxvm.cyr at dfa5614ea (the widen's refusal
+#       answering -1) with this fixture -> RED 1: axis 5 (exit 2, `pe=8912896`: row 20's 32,766-byte
+#       open -1 and access -1 under wine, row 24's every call -1), measured; cass's cxvm.exe from this
+#       tree exits 78, `pe=0`, measured. (6.7.20's priming widen in `_cx_host_access`, MU18's last
+#       mutation, is gone: the refusal sets its own code.)
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86 and aarch64), the aarch64 cross
 # compiler and the PE cross compiler are built from THIS tree (CYCC_CX / CXVM override the first two).

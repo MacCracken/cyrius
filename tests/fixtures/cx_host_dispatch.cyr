@@ -16,7 +16,7 @@
 # Windows' (the PE routes; -ENOSYS, -38, where the PE peer has only a stub). One line
 # `cxh lin=<mask> pe=<mask>` goes to stdout, then the run exits 77 when every row has the Linux
 # answer, 78 when every row has the Windows one, and otherwise the lowest failing Linux row's number
-# (1..23: row 1 is bit 1, row 23 bit 4194304). The exit itself is the exit_group row: a 77 / 78 can
+# (1..24: row 1 is bit 1, row 24 bit 8388608). The exit itself is the exit_group row: a 77 / 78 can
 # only come from exit_group(77 / 78), and exit(3) follows it in case it returns.
 #
 # The whole program sits under `#ifndef CYRIUS_ARCH_AARCH64`: its raw numbers are x86-Linux's, which
@@ -509,11 +509,10 @@ fn _cxh_empty_target(): i64 {
 # host's 0 / -1 / -14 / -2, its access reading no mode). The mode is Linux's int: a bit past 32 is not
 # read. X_OK of a 0644 file goes to `xo`: -13 on every POSIX host, 0 on Windows, where access is
 # existence. A relative path of 32,766 bytes goes to `xo + 8` (access) and `xo + 16` (open): -36 on every
-# POSIX host (past PATH_MAX). On Windows its full form is past what the PE routes take: the open answers
-# -1 without a call, and the access the code Windows reported, or -1 when it reported none — real
-# Windows' GetFullPathNameW says ERROR_INVALID_NAME (-2, cass), wine's says nothing (-1). Until cxvm
-# primed the code, wine's access answered the code of the failure before it (here mkdir's -17). 0 the
-# answer.
+# host — past PATH_MAX on a POSIX host; on Windows its full form is past what the PE routes take, and
+# they answer -36 without a call (6.7.21's D4: the open answered -1, and the access the code Windows
+# reported — real Windows' ERROR_INVALID_NAME, -2 on cass, none under wine, where 6.7.20's cxvm primed
+# the code to keep the failure before it, mkdir's -17 here, from being the answer). 0 the answer.
 var cxh_lp[4096];                             # 32,768 bytes: the over-long path
 fn _cxh_access(xo): i64 {
     var bad = 0;
@@ -637,6 +636,61 @@ var sy = syscall(24);
 _cxh_row(64, sy == 0, sy == 0 - 38);
 var fk = _cxh_fork();
 _cxh_row(128, fk == 0, fk == 1);
+# A name that is not valid UTF-8 (6.7.21's D4, the user, 2026-12-14: "Darwin's answers"): every host's
+# lookups — access, open, unlink, rmdir, truncate, rename's source — answer -2; a Windows host's PE
+# routes refused the name before any Win32 call and answered -1 for every call on it (the filed repro:
+# 15 on wine and cass, 16 on Linux). A create — mkdir, an O_CREAT open, rename's target, a link named it
+# — makes the name on Linux (removed again: bit 64) and answers EILSEQ on a Darwin host (its 92, mapped:
+# -84) and on Windows (-84, Darwin's answer). A link whose TARGET is the name is made on Linux and
+# Darwin (bit 256: a link's text is no name there) and refused -84 on Windows, which stores it as
+# UTF-16. Bit 128 a create that answered neither. 0 the Windows answer; no bit but 64 / 256 the Linux.
+fn _cxh_invalid_name(): i64 {
+    var bad = 0;
+    var b[8];
+    store8(&b, 255);
+    store8(&b + 1, 254);
+    store8(&b + 2, 0);
+    var nf = syscall(2, "cxh_in", 577, 420);   # O_WRONLY | O_CREAT | O_TRUNC
+    if (nf >= 0) { syscall(3, nf); }
+    if (syscall(21, &b, 0) != 0 - 2) { bad = bad | 1; }
+    if (syscall(2, &b, 0, 0) != 0 - 2) { bad = bad | 2; }
+    if (syscall(87, &b) != 0 - 2) { bad = bad | 4; }
+    if (syscall(84, &b) != 0 - 2) { bad = bad | 8; }
+    if (syscall(76, &b, 0) != 0 - 2) { bad = bad | 16; }
+    if (syscall(82, &b, "cxh_in2") != 0 - 2) { bad = bad | 32; }
+    var m = syscall(83, &b, 448);              # mkdir
+    if (m == 0) { syscall(84, &b); }
+    bad = bad | _cxh_inv_create(m);
+    var o = syscall(2, &b, 577, 420);          # O_WRONLY | O_CREAT | O_TRUNC
+    if (o >= 0) {
+        syscall(3, o);
+        syscall(87, &b);
+        o = 0;
+    }
+    bad = bad | _cxh_inv_create(o);
+    var rn = syscall(82, "cxh_in", &b);        # rename onto it
+    if (rn == 0) { syscall(82, &b, "cxh_in"); }
+    bad = bad | _cxh_inv_create(rn);
+    var sl = syscall(88, "cxh_in", &b);        # a link named it
+    if (sl == 0) { syscall(87, &b); }
+    bad = bad | _cxh_inv_create(sl);
+    var st = syscall(88, &b, "cxh_in3");       # a link to it
+    if (st == 0) {
+        syscall(87, "cxh_in3");
+        bad = bad | 256;
+    } elif (st != 0 - 84) {
+        bad = bad | 128;
+    }
+    syscall(87, "cxh_in");
+    return bad;
+}
+# 64 when a create of the invalid name made it (0, Linux), 128 when it answered neither 0 nor -84.
+fn _cxh_inv_create(r): i64 {
+    if (r == 0) { return 64; }
+    if (r != 0 - 84) { return 128; }
+    return 0;
+}
+
 var op = _cxh_open();
 _cxh_row(256, op == 0, op == 0);
 var fc = _cxh_fcntl();
@@ -674,14 +728,15 @@ _cxh_row(262144, et == 0, et == 0);
 var axo[3];
 var ac = _cxh_access(&axo);
 var axl = load64(&axo + 8) == 0 - 36 && load64(&axo + 16) == 0 - 36;
-var axw = (load64(&axo + 8) == 0 - 1 || load64(&axo + 8) == 0 - 2) && load64(&axo + 16) == 0 - 1;
-_cxh_row(524288, ac == 0 && load64(&axo) == 0 - 13 && axl, ac == 0 && load64(&axo) == 0 && axw);
+_cxh_row(524288, ac == 0 && load64(&axo) == 0 - 13 && axl, ac == 0 && load64(&axo) == 0 && axl);
 var tl = _cxh_trunc_len();
 _cxh_row(1048576, tl == 0, tl == 0);
 var ep = _cxh_empty_path();
 _cxh_row(2097152, ep == 0, ep == 0);
 var al = _cxh_access_link();
 _cxh_row(4194304, al == 0, (al & 383) == 0);
+var iv = _cxh_invalid_name();
+_cxh_row(8388608, (iv & 191) == 0, iv == 0);
 
 var line[64];
 store64(&line, 0x3D6E696C20687863);           # "cxh lin="

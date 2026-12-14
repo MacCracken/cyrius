@@ -4018,10 +4018,67 @@ fn _pe_wp_prefix(S): i64 {
     return (d1 << 32) | d2;
 }
 
-# The whole sequence. rsi = UTF-8 path in; rdi = wide path out, or 0 when refused. W at
-# [rsp+woff] (0x10000 B), F at [rsp+foff] (0x10020 B). Clobbers rax, rcx, rdx, r8-r11 and
-# [rsp+0x20..0x2F]; rbx, rsi and every other slot survive.
-fn _pe_widen_path(S, woff, foff): i64 {
+# ⛔ 6.7.21 — A PATH WINDOWS CANNOT STORE ANSWERS DARWIN'S ERRNO (6.7.21's D4, the user, 2026-12-14:
+# "Darwin's answers"). The widen refuses a path that is not valid UTF-8 or whose full form passes
+# 32,767 UTF-16 units, and every route answered a bare -1 (EPERM) for it without a Win32 call. The
+# refusal now records WHY in a frame qword the route names (`slot`, under W at 0x80: 0x58 for the
+# first path, 0x60 for a second), as the errno a CREATE answers: 84 (EILSEQ) for invalid UTF-8, 36
+# (ENAMETOOLONG) past the limit, 2 (ENOENT) for an empty path; `_pe_wp_answer` turns it into the
+# route's -errno, a LOOKUP answering -2 for invalid UTF-8. r0 (MultiByteToWideChar 0): GetLastError
+# ERROR_INSUFFICIENT_BUFFER (122) is a path past 32,767 units, any other code
+# (ERROR_NO_UNICODE_TRANSLATION, 1113) invalid UTF-8 — 122 wins for a path that is both, as Linux's
+# ENAMETOOLONG does. r1 (GetFullPathNameW 0: real Windows' answer for a full form past the limit,
+# ERROR_INVALID_NAME) and r2 (a full form of 32,768+ units: wine's, the size it needs) are too long,
+# but for an EMPTY W, which GetFullPathNameW refuses too. The answer is made here, so a native PE
+# program and a Windows host's cxvm read the same value. Leaves rdi = 0. CHANGELOG [6.7.21]
+fn _pe_wp_refused(S, r0, r1, r2, slot): i64 {
+    _pe_ens(S, PEI_GETLASTERROR);
+    _pe_j_land(S, r0);
+    EB(S, 0xFF); EB(S, 0x15);                           # call [rip+GetLastError] (rsp as for the decode)
+    _pe_iat_fixup_add(S, GCP(S), _pe_ix(PEI_GETLASTERROR));
+    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    EB(S, 0xB9); EDISP32(S, 36);                        # mov ecx, ENAMETOOLONG
+    EB(S, 0x83); EB(S, 0xF8); EB(S, 122);               # cmp eax, ERROR_INSUFFICIENT_BUFFER
+    var s1 = _pe_j(S, 0x84);                            # je store
+    EB(S, 0xB9); EDISP32(S, 84);                        # mov ecx, EILSEQ (invalid UTF-8)
+    var s2 = _pe_j(S, 0);                               # jmp store
+    _pe_j_land(S, r1);
+    _pe_j_land(S, r2);
+    EB(S, 0xB9); EDISP32(S, 36);                        # mov ecx, ENAMETOOLONG
+    EB(S, 0x66); EB(S, 0x83); EB(S, 0x3F); EB(S, 0x00); # cmp word [rdi], 0 (rdi = W: an empty path?)
+    var s3 = _pe_j(S, 0x85);                            # jne store
+    EB(S, 0xB9); EDISP32(S, 2);                         # mov ecx, ENOENT
+    _pe_j_land(S, s1);
+    _pe_j_land(S, s2);
+    _pe_j_land(S, s3);
+    EB(S, 0x48); EB(S, 0x89); EB(S, 0x4C); EB(S, 0x24); EB(S, slot); # store: mov [rsp+slot], rcx
+    EB(S, 0x31); EB(S, 0xFF);                           # xor edi, edi
+    return 0;
+}
+
+# A refused path's answer: rax = -errno from the widen's [rsp+slot]. A create (`create` 1: mkdir, an
+# open that creates, symlink, rename's target) answers it as recorded — -84 invalid UTF-8, -36 too
+# long; a lookup (open without O_CREAT, access, unlink, rmdir, truncate, rename's source) -2 for
+# invalid UTF-8 (6.7.21's D4). CHANGELOG [6.7.21]
+fn _pe_wp_answer(S, slot, create): i64 {
+    EB(S, 0x48); EB(S, 0x8B); EB(S, 0x44); EB(S, 0x24); EB(S, slot); # mov rax, [rsp+slot]
+    if (create == 0) { _pe_wp_lookup(S); }
+    EB(S, 0x48); EB(S, 0xF7); EB(S, 0xD8);              # neg rax
+    return 0;
+}
+
+# A lookup of a name that is not valid UTF-8 is ENOENT: eax 84 -> 2 (10 bytes, as EOPEN_PE counts).
+fn _pe_wp_lookup(S): i64 {
+    EB(S, 0x83); EB(S, 0xF8); EB(S, 84);                # cmp eax, EILSEQ
+    EB(S, 0x75); EB(S, 0x05);                           # jne +5
+    EB(S, 0xB8); EDISP32(S, 2);                         # mov eax, ENOENT
+    return 0;
+}
+
+# The whole sequence. rsi = UTF-8 path in; rdi = wide path out, or 0 when refused, WHY at
+# [rsp+slot] (`_pe_wp_refused`). W at [rsp+woff] (0x10000 B), F at [rsp+foff] (0x10020 B).
+# Clobbers rax, rcx, rdx, r8-r11 and [rsp+0x20..0x2F]; rbx, rsi and every other slot survive.
+fn _pe_widen_path(S, woff, foff, slot): i64 {
     _pe_ens(S, PEI_MULTIBYTETOWIDECHAR);
     var va = 0;
     var vb = 0;
@@ -4034,10 +4091,7 @@ fn _pe_widen_path(S, woff, foff): i64 {
     var sj = _pe_wp_full(S, foff, &r1, &r2);
     _pe_wp_verbatim(S, &vc, &vd);                       # a full path that came back verbatim
     var ds = _pe_wp_prefix(S);
-    _pe_j_land(S, r0);
-    _pe_j_land(S, r1);
-    _pe_j_land(S, r2);
-    EB(S, 0x31); EB(S, 0xFF);                           # refused: xor edi, edi
+    _pe_wp_refused(S, r0, r1, r2, slot);                # refused: rdi = 0, WHY at [rsp+slot]
     _pe_j_land(S, va);
     _pe_j_land(S, vb);
     _pe_j_land(S, vc);
@@ -4054,20 +4108,23 @@ fn _pe_widen_path(S, woff, foff): i64 {
 # stub (`_pe_bool_errno`), so mkdir of an existing directory is -17, rmdir of a non-empty one -39
 # and unlink / rmdir of a missing path -2, as on Linux (6.7.16's D79). Until 6.7.16 every failure
 # was -1 (`dec rax; sar rax, 63`). A refused path (invalid UTF-8, too long) skips the call and
-# stays -1, as EOPEN_PE's does: no Win32 call failed, so no GetLastError is read. CHANGELOG [6.7.16]
-fn _pe_path_bool1(S, idx, zrdx): i64 {
+# answers the widen's errno (`_pe_wp_answer`): mkdir (`create` 1) -84 / -36, unlink and rmdir -2 /
+# -36 (6.7.21's D4; -1 until then). CHANGELOG [6.7.16] [6.7.21]
+fn _pe_path_bool1(S, idx, zrdx, create): i64 {
     _pe_path_frame(S, _PE_PATH_FRAME1);
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0xDE);              # mov rsi, r11
-    _pe_widen_path(S, 0x80, 0x10080);
-    EB(S, 0x48); EB(S, 0xC7); EB(S, 0xC0); EDISP32(S, 0 - 1); # mov rax, -1 (refused)
+    _pe_widen_path(S, 0x80, 0x10080, 0x58);
     EB(S, 0x48); EB(S, 0x85); EB(S, 0xFF);              # test rdi, rdi
-    var out = _pe_j(S, 0x84);                           # jz out
+    var rf = _pe_j(S, 0x84);                            # jz refused
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xF9);              # mov rcx, rdi
     if (zrdx == 1) { EB(S, 0x31); EB(S, 0xD2); }        # xor edx, edx
     EB(S, 0xFF); EB(S, 0x15);                           # call [rip+api]
     _pe_iat_fixup_add(S, GCP(S), idx);
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
     _pe_bool_errno(S);                                  # BOOL → 0 / -errno (rsp as for the call)
+    var out = _pe_j(S, 0);                              # jmp out
+    _pe_j_land(S, rf);
+    _pe_wp_answer(S, 0x58, create);                     # refused: rax = -errno (6.7.21's D4)
     _pe_j_land(S, out);
     _pe_path_unframe(S);
     return 0;
@@ -4076,23 +4133,21 @@ fn _pe_path_bool1(S, idx, zrdx): i64 {
 # One narrow path → one kernel32 call that returns a VALUE (not a BOOL): FindFirstFileW (a
 # HANDLE; `two` = 1, r10 = &finddata → rdx) and GetFileAttributesW (a DWORD; `dword` = 1).
 # r11 = the UTF-8 path. A refused path skips the call and answers what the API answers for a
-# path it cannot find: INVALID_HANDLE_VALUE (-1) / INVALID_FILE_ATTRIBUTES (0xFFFFFFFF).
-# Same probed rbx-anchored frame as `_pe_path_bool1`; r10 is parked at [rsp+0x40] because the
-# widen clobbers r8-r11. CHANGELOG [6.6.12]
+# path it cannot find: INVALID_HANDLE_VALUE (-1) / INVALID_FILE_ATTRIBUTES (0xFFFFFFFF) — and sets
+# the code its caller reads next (0xF04F; GetLastError held the previous failure's until 6.7.21):
+# ERROR_FILENAME_EXCED_RANGE (-36) for a full form past 32,767 units, else ERROR_FILE_NOT_FOUND
+# (-2), a lookup's answers (6.7.21's D4). Same probed rbx-anchored frame as `_pe_path_bool1`; r10 is
+# parked at [rsp+0x40] because the widen clobbers r8-r11. CHANGELOG [6.6.12] [6.7.21]
 fn _pe_path_call1(S, idx, two, dword): i64 {
+    _pe_ens(S, PEI_SETLASTERROR);
     _pe_path_frame(S, _PE_PATH_FRAME1);
     if (two == 1) {
         EB(S, 0x4C); EB(S, 0x89); EB(S, 0x54); EB(S, 0x24); EB(S, 0x40); # mov [rsp+0x40], r10
     }
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0xDE);              # mov rsi, r11
-    _pe_widen_path(S, 0x80, 0x10080);
-    if (dword == 1) {
-        EB(S, 0xB8); EDISP32(S, 0 - 1);                 # mov eax, 0xFFFFFFFF (refused)
-    } else {
-        EB(S, 0x48); EB(S, 0xC7); EB(S, 0xC0); EDISP32(S, 0 - 1); # mov rax, -1 (refused)
-    }
+    _pe_widen_path(S, 0x80, 0x10080, 0x58);
     EB(S, 0x48); EB(S, 0x85); EB(S, 0xFF);              # test rdi, rdi
-    var out = _pe_j(S, 0x84);                           # jz out
+    var rf = _pe_j(S, 0x84);                            # jz refused
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xF9);              # mov rcx, rdi (wide path)
     if (two == 1) {
         EB(S, 0x48); EB(S, 0x8B); EB(S, 0x54); EB(S, 0x24); EB(S, 0x40); # mov rdx, [rsp+0x40]
@@ -4101,8 +4156,29 @@ fn _pe_path_call1(S, idx, two, dword): i64 {
     _pe_iat_fixup_add(S, GCP(S), idx);
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
     if (dword == 1) { EB(S, 0x89); EB(S, 0xC0); }       # mov eax, eax (DWORD → zero-extended)
+    var out = _pe_j(S, 0);                              # jmp out
+    _pe_j_land(S, rf);
+    _pe_path_call1_refused(S, dword);                   # refused: SetLastError, the sentinel
     _pe_j_land(S, out);
     _pe_path_unframe(S);
+    return 0;
+}
+
+# `_pe_path_call1`'s refusal (rsp as for the API call): SetLastError(206 when the widen recorded 36,
+# else 2), then the API's sentinel in rax. CHANGELOG [6.7.21]
+fn _pe_path_call1_refused(S, dword): i64 {
+    EB(S, 0xB9); EDISP32(S, 2);                         # mov ecx, ERROR_FILE_NOT_FOUND
+    EB(S, 0x83); EB(S, 0x7C); EB(S, 0x24); EB(S, 0x58); EB(S, 36); # cmp dword [rsp+0x58], ENAMETOOLONG
+    EB(S, 0x75); EB(S, 0x05);                           # jne +5
+    EB(S, 0xB9); EDISP32(S, 206);                       # mov ecx, ERROR_FILENAME_EXCED_RANGE
+    EB(S, 0xFF); EB(S, 0x15);                           # call [rip+SetLastError]
+    _pe_iat_fixup_add(S, GCP(S), _pe_ix(PEI_SETLASTERROR));
+    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    if (dword == 1) {
+        EB(S, 0xB8); EDISP32(S, 0 - 1);                 # mov eax, 0xFFFFFFFF (INVALID_FILE_ATTRIBUTES)
+    } else {
+        EB(S, 0x48); EB(S, 0xC7); EB(S, 0xC0); EDISP32(S, 0 - 1); # mov rax, -1 (INVALID_HANDLE_VALUE)
+    }
     return 0;
 }
 
@@ -4126,7 +4202,7 @@ fn ECREATEDIR_PE(S): i64 {
     EB(S, 0x58);                                        # pop rax (path ptr)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC3);              # mov r11, rax (stash path)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
-    _pe_path_bool1(S, cd_idx, 1);                       # CreateDirectoryW(wide, NULL) (6.6.11)
+    _pe_path_bool1(S, cd_idx, 1, 1);                    # CreateDirectoryW(wide, NULL) (6.6.11): a create
     return 0;
 }
 
@@ -4139,7 +4215,7 @@ fn EDELETEF_PE(S): i64 {
     EB(S, 0x58);                                        # pop rax (path ptr)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC3);              # mov r11, rax (stash path)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
-    _pe_path_bool1(S, df_idx, 0);                       # DeleteFileW(wide) (6.6.11)
+    _pe_path_bool1(S, df_idx, 0, 0);                    # DeleteFileW(wide) (6.6.11): a lookup
     return 0;
 }
 
@@ -4155,9 +4231,11 @@ fn EDELETEF_PE(S): i64 {
 # atomic but not durable on Windows (a crash could lose the rename). The BOOL answers 0, or
 # -errno through the shared GetLastError stub (`_pe_bool_errno`, inside the frame, rsp as for
 # the call): a missing source or target directory -2, as Linux (6.7.16's D94; every failure was
-# -1 — `dec rax; sar rax, 63` — until then). Either path refused (invalid UTF-8, too long) is -1
-# without the call, as `_pe_path_bool1`'s. Frame: `_PE_PATH_FRAME2`
-# (two W/F pairs, probed, rbx-anchored). CHANGELOG [6.6.7], [6.6.11], [6.7.16]
+# -1 — `dec rax; sar rax, 63` — until then). A refused path (invalid UTF-8, too long) answers
+# without the call (6.7.21's D4; -1 until then): the old name first, as a lookup (-2 / -36), else
+# the new, as a create (-84 / -36). Frame: `_PE_PATH_FRAME2` (two W/F pairs, probed,
+# rbx-anchored; the widen's WHY at [rsp+0x58] old, [rsp+0x60] new).
+# CHANGELOG [6.6.7], [6.6.11], [6.7.16], [6.7.21]
 fn EMOVEFILEEX_PE(S): i64 {
     _pe_ens(S, PEI_MOVEFILEEXW);
     var mv_idx = _pe_ix(PEI_MOVEFILEEXW);
@@ -4171,27 +4249,32 @@ fn EMOVEFILEEX_PE(S): i64 {
     _pe_path_frame(S, _PE_PATH_FRAME2);
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0x5C); EB(S, 0x24); EB(S, 0x48); # mov [rsp+0x48], r11 (new; the API calls clobber r11)
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0xD6);              # mov rsi, r10 (old)
-    _pe_widen_path(S, 0x80, 0x10080);
+    _pe_widen_path(S, 0x80, 0x10080, 0x58);
     EB(S, 0x48); EB(S, 0x89); EB(S, 0x7C); EB(S, 0x24); EB(S, 0x40); # mov [rsp+0x40], rdi (old wide, or 0)
     EB(S, 0x48); EB(S, 0x8B); EB(S, 0x74); EB(S, 0x24); EB(S, 0x48); # mov rsi, [rsp+0x48] (new)
-    _pe_widen_path(S, _PE_PATH_FRAME1, _PE_PATH_FRAME1 + 0x10000);
+    _pe_widen_path(S, _PE_PATH_FRAME1, _PE_PATH_FRAME1 + 0x10000, 0x60);
 
-    # args: rcx = old_wide, rdx = new_wide, r8d = REPLACE_EXISTING | WRITE_THROUGH. Either path
-    # refused -> -1 without the call.
-    EB(S, 0x48); EB(S, 0xC7); EB(S, 0xC0); EDISP32(S, 0 - 1); # mov rax, -1 (refused)
+    # args: rcx = old_wide, rdx = new_wide, r8d = REPLACE_EXISTING | WRITE_THROUGH. A refused path
+    # answers its errno without the call (6.7.21's D4).
     EB(S, 0x48); EB(S, 0x8B); EB(S, 0x4C); EB(S, 0x24); EB(S, 0x40); # mov rcx, [rsp+0x40]
     EB(S, 0x48); EB(S, 0x85); EB(S, 0xC9);              # test rcx, rcx
-    var o1 = _pe_j(S, 0x84);                            # jz out
+    var o1 = _pe_j(S, 0x84);                            # jz old refused
     EB(S, 0x48); EB(S, 0x85); EB(S, 0xFF);              # test rdi, rdi
-    var o2 = _pe_j(S, 0x84);                            # jz out
+    var o2 = _pe_j(S, 0x84);                            # jz new refused
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xFA);              # mov rdx, rdi
     EB(S, 0x41); EB(S, 0xB8); EB(S, 0x09); EB(S, 0x00); EB(S, 0x00); EB(S, 0x00); # mov r8d, 9
     EB(S, 0xFF); EB(S, 0x15);                           # call [rip+MoveFileExW]
     _pe_iat_fixup_add(S, GCP(S), mv_idx);
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
     _pe_bool_errno(S);                                  # BOOL → 0 / -errno (6.7.16's D94)
+    var d1 = _pe_j(S, 0);                               # jmp out
     _pe_j_land(S, o1);
+    _pe_wp_answer(S, 0x58, 0);                          # the old name: a lookup
+    var d2 = _pe_j(S, 0);                               # jmp out
     _pe_j_land(S, o2);
+    _pe_wp_answer(S, 0x60, 1);                          # the new name: a create
+    _pe_j_land(S, d1);
+    _pe_j_land(S, d2);
 
     _pe_path_unframe(S);
     return 0;
@@ -4257,8 +4340,9 @@ fn _pe_wp_isabs(S): i64 {
 # paths (cass: -1 for a short link and a long one alike). GetFullPathNameW on an absolute path only
 # normalizes (`.`, `..`, trailing dots), which is what the prefix turns off, so the meaning holds; a
 # shorter one is passed as written. rsi = the UTF-8 target in, W at [rsp+woff], F at [rsp+foff];
-# rdi = the wide target out, or 0 when refused. Clobbers rax, rcx, rdx, r8-r11. CHANGELOG [6.7.12]
-fn _pe_wp_target(S, woff, foff): i64 {
+# rdi = the wide target out, or 0 when refused, WHY at [rsp+slot] (`_pe_wp_refused`). Clobbers rax,
+# rcx, rdx, r8-r11. CHANGELOG [6.7.12] [6.7.21]
+fn _pe_wp_target(S, woff, foff, slot): i64 {
     _pe_ens(S, PEI_MULTIBYTETOWIDECHAR);
     var vc = 0;
     var vd = 0;
@@ -4270,10 +4354,7 @@ fn _pe_wp_target(S, woff, foff): i64 {
     var sj = _pe_wp_full(S, foff, &r1, &r2);            # absolute: under 248 units -> as written
     _pe_wp_verbatim(S, &vc, &vd);                       # a full path that came back verbatim
     var ds = _pe_wp_prefix(S);
-    _pe_j_land(S, r0);
-    _pe_j_land(S, r1);
-    _pe_j_land(S, r2);
-    EB(S, 0x31); EB(S, 0xFF);                           # refused: xor edi, edi
+    _pe_wp_refused(S, r0, r1, r2, slot);                # refused: rdi = 0, WHY at [rsp+slot]
     _pe_j_land(S, nj);
     _pe_j_land(S, sj);
     _pe_j_land(S, vc);
@@ -4291,12 +4372,15 @@ fn _pe_wp_target(S, woff, foff): i64 {
 # link, and refused the link) while open() of the same path worked. It now takes NARROW UTF-8
 # paths, as every other path reroute does: the LINK goes through `_pe_widen_path` (absolute and
 # `\\?\` at 248+ units), the TARGET through `_pe_wp_target` (stored verbatim, so decoded only —
-# except an ABSOLUTE target, which takes the same `\\?\` at 248+ units). Either refused → -1
-# without the call. The BOOLEAN (one byte: movzx) answers 0, or -errno through the shared
-# GetLastError stub (`_pe_bool_errno`, inside the frame): a link under a missing directory -2, an
-# existing link path -17, as Linux (6.7.16's D94); it was the BOOLEAN, which sys_symlink folded to
-# -1 for every failure. Frame: `_PE_PATH_FRAME2` (the link's W/F pair, then the target's), probed,
-# rbx-anchored. CHANGELOG [6.6.9], [6.7.12], [6.7.16]
+# except an ABSOLUTE target, which takes the same `\\?\` at 248+ units). A refused path answers
+# without the call, both as a create, the target first as Linux reads it first: -84 for invalid
+# UTF-8, -36 past 32,767 units (6.7.21's D4; -1 until then). The BOOLEAN (one byte: movzx)
+# answers 0, or -errno through the shared GetLastError stub (`_pe_bool_errno`, inside the frame): a
+# link under a missing directory -2, an existing link path -17, as Linux (6.7.16's D94); it was the
+# BOOLEAN, which sys_symlink folded to -1 for every failure. Frame: `_PE_PATH_FRAME2` (the link's
+# W/F pair, then the target's), probed, rbx-anchored; the widen's WHY at [rsp+0x58] link,
+# [rsp+0x60] target.
+# CHANGELOG [6.6.9], [6.7.12], [6.7.16], [6.7.21]
 fn ESYMLINKW_PE(S): i64 {
     _pe_ens(S, PEI_CREATESYMBOLICLINKW);
     var sl_idx = _pe_ix(PEI_CREATESYMBOLICLINKW);
@@ -4312,18 +4396,18 @@ fn ESYMLINKW_PE(S): i64 {
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0x44); EB(S, 0x24); EB(S, 0x50); # mov [rsp+0x50], r8 (flags)
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0x5C); EB(S, 0x24); EB(S, 0x48); # mov [rsp+0x48], r11 (target; the API calls clobber r8-r11)
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0xD6);              # mov rsi, r10 (link)
-    _pe_widen_path(S, 0x80, 0x10080);
+    _pe_widen_path(S, 0x80, 0x10080, 0x58);
     EB(S, 0x48); EB(S, 0x89); EB(S, 0x7C); EB(S, 0x24); EB(S, 0x40); # mov [rsp+0x40], rdi (link wide, or 0)
     EB(S, 0x48); EB(S, 0x8B); EB(S, 0x74); EB(S, 0x24); EB(S, 0x48); # mov rsi, [rsp+0x48] (target)
-    _pe_wp_target(S, _PE_PATH_FRAME1, _PE_PATH_FRAME1 + 0x10000);
+    _pe_wp_target(S, _PE_PATH_FRAME1, _PE_PATH_FRAME1 + 0x10000, 0x60);
 
-    # args: rcx = link_wide, rdx = target_wide, r8d = flags. Either refused -> -1 without the call.
-    EB(S, 0x48); EB(S, 0xC7); EB(S, 0xC0); EDISP32(S, 0 - 1); # mov rax, -1 (refused)
+    # args: rcx = link_wide, rdx = target_wide, r8d = flags. A refused path answers its errno
+    # without the call, the target's first (6.7.21's D4).
+    EB(S, 0x48); EB(S, 0x85); EB(S, 0xFF);              # test rdi, rdi
+    var o2 = _pe_j(S, 0x84);                            # jz target refused
     EB(S, 0x48); EB(S, 0x8B); EB(S, 0x4C); EB(S, 0x24); EB(S, 0x40); # mov rcx, [rsp+0x40]
     EB(S, 0x48); EB(S, 0x85); EB(S, 0xC9);              # test rcx, rcx
-    var o1 = _pe_j(S, 0x84);                            # jz out
-    EB(S, 0x48); EB(S, 0x85); EB(S, 0xFF);              # test rdi, rdi
-    var o2 = _pe_j(S, 0x84);                            # jz out
+    var o1 = _pe_j(S, 0x84);                            # jz link refused
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xFA);              # mov rdx, rdi
     EB(S, 0x4C); EB(S, 0x8B); EB(S, 0x44); EB(S, 0x24); EB(S, 0x50); # mov r8, [rsp+0x50] (flags)
     EB(S, 0xFF); EB(S, 0x15);                           # call [rip+CreateSymbolicLinkW]
@@ -4331,8 +4415,14 @@ fn ESYMLINKW_PE(S): i64 {
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
     EB(S, 0x0F); EB(S, 0xB6); EB(S, 0xC0);              # movzx eax, al (BOOLEAN is one byte)
     _pe_bool_errno(S);                                  # BOOLEAN → 0 / -errno (6.7.16's D94)
-    _pe_j_land(S, o1);
+    var d1 = _pe_j(S, 0);                               # jmp out
     _pe_j_land(S, o2);
+    _pe_wp_answer(S, 0x60, 1);                          # the target: a create
+    var d2 = _pe_j(S, 0);                               # jmp out
+    _pe_j_land(S, o1);
+    _pe_wp_answer(S, 0x58, 1);                          # the link: a create
+    _pe_j_land(S, d1);
+    _pe_j_land(S, d2);
 
     _pe_path_unframe(S);
     return 0;
@@ -4360,7 +4450,7 @@ fn EREMOVEDIRW_PE(S): i64 {
     EB(S, 0x58);                                        # pop rax (path ptr)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xC3);              # mov r11, rax (stash path)
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
-    _pe_path_bool1(S, rd_idx, 0);                       # RemoveDirectoryW(wide) (6.6.11)
+    _pe_path_bool1(S, rd_idx, 0, 0);                    # RemoveDirectoryW(wide) (6.6.11): a lookup
     return 0;
 }
 
@@ -4516,12 +4606,14 @@ fn _pe_open_attr_flags(S): i64 {
 #   [rsp+0x028]         dwFlagsAndAttributes stack arg (8 B; from `_pe_open_attr_flags`, 6.6.9)
 #   [rsp+0x030]         hTemplateFile stack arg (8 B, = 0)
 #   [rsp+0x038..0x04F]  the three decoded flag words, parked across the widen
+#   [rsp+0x058]         the widen's WHY when it refuses the path (6.7.21)
 #   [rsp+0x080]         W: the widened path (32768 WCHARs)
 #   [rsp+0x10080]       F: GetFullPathNameW's output, with room for the `\\?\UNC\` prefix
 # Until 6.6.11 this was a FIXED 0x250 frame (0x258 from v5.11.23, whose +8 6.6.5 turned into
 # the expression's depth parity, `_pe_fixed_frame`): kernel32 path APIs access-violate on a
-# misaligned CALL on real Windows and wine tolerates it. A refused path returns
-# INVALID_HANDLE_VALUE (-1) without calling CreateFileW. CHANGELOG [5.11.23], [6.6.5], [6.6.11]
+# misaligned CALL on real Windows and wine tolerates it. A refused path answers without calling
+# CreateFileW (`_pe_wp_open_answer`; INVALID_HANDLE_VALUE, -1, until 6.7.21).
+# CHANGELOG [5.11.23], [6.6.5], [6.6.11], [6.7.21]
 fn EOPEN_PE(S): i64 {
     _pe_ens(S, PEI_CREATEFILEW);
     var cf_idx = _pe_ix(PEI_CREATEFILEW);
@@ -4539,10 +4631,9 @@ fn EOPEN_PE(S): i64 {
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0x4C); EB(S, 0x24); EB(S, 0x40); # mov [rsp+0x40], r9 (access)
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0x54); EB(S, 0x24); EB(S, 0x48); # mov [rsp+0x48], r10 (disposition)
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0xDE);              # mov rsi, r11
-    _pe_widen_path(S, 0x80, 0x10080);
-    EB(S, 0x48); EB(S, 0xC7); EB(S, 0xC0); EDISP32(S, 0 - 1); # mov rax, -1 (INVALID_HANDLE_VALUE if refused)
+    _pe_widen_path(S, 0x80, 0x10080, 0x58);
     EB(S, 0x48); EB(S, 0x85); EB(S, 0xFF);              # test rdi, rdi
-    var out = _pe_j(S, 0x84);                           # jz out
+    var rf = _pe_j(S, 0x84);                            # jz refused
 
     # CreateFileW args.
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xF9);              # mov rcx, rdi (wide path)
@@ -4561,14 +4652,32 @@ fn EOPEN_PE(S): i64 {
     _pe_iat_fixup_add(S, GCP(S), cf_idx);
     EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
     # 6.7.14: INVALID_HANDLE_VALUE answers -errno through GetLastError (ERROR_FILE_NOT_FOUND is
-    # -2, ERROR_FILE_EXISTS -17, ...); it was -1 for every failure. The refused-widen jump lands
-    # AFTER this, so a path that was never passed to CreateFileW keeps its -1 and no stale
-    # GetLastError is read. CHANGELOG [6.7.14]
+    # -2, ERROR_FILE_EXISTS -17, ...); it was -1 for every failure. A path that was never passed to
+    # CreateFileW answers the widen's errno instead, so no stale GetLastError is read.
+    # CHANGELOG [6.7.14] [6.7.21]
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xF8); EB(S, 0xFF); # cmp rax, -1
     EB(S, 0x75); EB(S, 0x05);                           # jne +5 (a handle)
     _pe_w32_errno_site(S, 0);                           # call <stub>: rax = -errno
+    var out = _pe_j(S, 0);                              # jmp out
+    _pe_j_land(S, rf);
+    _pe_wp_open_answer(S);                              # refused: rax = -errno (6.7.21's D4)
     _pe_j_land(S, out);
     _pe_path_unframe(S);
+    return 0;
+}
+
+# EOPEN_PE's refused path (6.7.21's D4): an open without O_CREAT — the disposition parked at
+# [rsp+0x48] is OPEN_EXISTING (3) or TRUNCATE_EXISTING (5) — is a lookup (-2 for invalid UTF-8),
+# every other disposition a create (-84); -36 past 32,767 units either way. CHANGELOG [6.7.21]
+fn _pe_wp_open_answer(S): i64 {
+    EB(S, 0x48); EB(S, 0x8B); EB(S, 0x44); EB(S, 0x24); EB(S, 0x58); # mov rax, [rsp+0x58] (the widen's WHY)
+    EB(S, 0x8B); EB(S, 0x4C); EB(S, 0x24); EB(S, 0x48); # mov ecx, [rsp+0x48] (dwCreationDisposition)
+    EB(S, 0x83); EB(S, 0xF9); EB(S, 0x03);              # cmp ecx, OPEN_EXISTING
+    EB(S, 0x74); EB(S, 0x05);                           # je +5 → lookup
+    EB(S, 0x83); EB(S, 0xF9); EB(S, 0x05);              # cmp ecx, TRUNCATE_EXISTING
+    EB(S, 0x75); EB(S, 0x0A);                           # jne +10 → create (past the lookup's 10 bytes)
+    _pe_wp_lookup(S);                                   # lookup: 84 -> 2
+    EB(S, 0x48); EB(S, 0xF7); EB(S, 0xD8);              # create: neg rax
     return 0;
 }
 

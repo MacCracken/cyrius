@@ -673,8 +673,10 @@ fn sys_pipe(fds): i64 { return 0 - 38; }
 # mkdir / unlink / rmdir answer 0 on success, or a negative errno as Linux does: the Win32
 # failure is mapped through the PE backend's GetLastError table, so an existing name is -17,
 # a missing path -2, a non-empty directory -39 (macOS answers its own -66 there) and a refused
-# one -13. Until 6.7.16 every failure was -1. A path the emitter cannot widen (invalid UTF-8)
-# is still -1: no Win32 call was made. CHANGELOG [6.7.16]
+# one -13. Until 6.7.16 every failure was -1. A path the emitter cannot widen answers Darwin's
+# errno without a Win32 call (6.7.21's D4; -1 until then): mkdir of a name that is not valid UTF-8
+# -84 (EILSEQ), unlink / rmdir of one -2, and any of them -36 when the full form passes 32,767
+# units. CHANGELOG [6.7.16] [6.7.21]
 # mkdir — routed to kernel32!CreateDirectoryW by the PE backend's syscall(83)
 # reroute (src/backend/pe/emit.cyr _pe_ensure_createdir, v5.11.22). (Was a no-op
 # `return 0` stub through v6.3.42 — VR-01 surfaced that it never actually created
@@ -778,15 +780,17 @@ enum Statfs {
 # refused, and a path of 248+ units is made absolute and `\\?\`-prefixed. ⛔ 6.6.12: it took a
 # path widened HERE with no prefix and a 260-unit cap, so access() of an existing long path was
 # -1 on real Windows while open() of the same path worked.
-# INVALID_FILE_ATTRIBUTES is 0xFFFFFFFF → the path does not exist (or is unreachable).
-# Returns 0 on success and -1 otherwise, the POSIX contract callers expect.
+# INVALID_FILE_ATTRIBUTES is 0xFFFFFFFF: the failure answers its -errno through the PE errno table
+# (0xF04F), as open() answers — a missing name -2 and a refusal -13 (6.7.21's a11), a name the
+# emitter cannot widen -2 (invalid UTF-8) or -36 (a full form past 32,767 units; 6.7.21's D4: the
+# refused reroute sets the code). Every failure answered -1 until 6.7.21. 0 when the name exists.
 # NOTE: existence only. W_OK is deliberately NOT modelled from FILE_ATTRIBUTE_READONLY —
 # a read-only ACL, a directory and a locked file all differ from the DOS attribute bit, and
 # a wrong "writable" answer is worse than an unmodelled one. Callers needing write
 # permission should attempt the open and handle the failure. CHANGELOG [6.6.12]
 fn sys_access(path, mode): i64 {
     var attrs = syscall(61465, path);
-    if (attrs == 4294967295) { return 0 - 1; }
+    if (attrs == 4294967295) { return syscall(0xF04F); }   # GetLastError as -errno (6.7.21)
     return 0;
 }
 
@@ -878,10 +882,14 @@ fn sys_truncate(path, length): i64 {
 # (ERROR_PRIVILEGE_NOT_HELD, a code the Win32 table leaves -1); a path error is answered before
 # that check. 0 on success, or the flagged call's negative errno, as Linux answers: a link under
 # a missing directory -2, an existing link path -17, elevated or not (6.7.16's D94; every failure
-# was -1 before). A resolved target too long to probe is still -1, as a path the widen refuses
-# is. An existing DIRECTORY at the link path is -17 too: real Windows refuses the link there
-# ERROR_ACCESS_DENIED (-13 through the table; wine says ERROR_ALREADY_EXISTS), so a -13 asks the
-# name, D95's shape (6.7.20; measured on cass elevated and not). CHANGELOG [6.7.20]
+# was -1 before). A name Windows cannot store answers Darwin's errno (6.7.21's D4; -1 until then):
+# a target or link name that is not valid UTF-8 -84 (EILSEQ), one past 32,767 units -36
+# (ENAMETOOLONG), the target's first. A relative target's full form is taken against the link's
+# directory, as the kind probe resolves it, and answered -36 there without the call (the route
+# decodes a relative target only: wine made a 0-byte file at the link path for one). An existing
+# DIRECTORY at the link path is -17 too: real Windows refuses the link there ERROR_ACCESS_DENIED
+# (-13 through the table; wine says ERROR_ALREADY_EXISTS), so a -13 asks the name, D95's shape
+# (6.7.20; measured on cass elevated and not). CHANGELOG [6.7.20] [6.7.21]
 # ⛔ 6.7.12 — both paths go to the reroute NARROW (UTF-8), and the emitter widens them: the link
 # path is made absolute and `\\?\`-prefixed at 248+ units, as open() / mkdir() / rename() do;
 # the target is stored verbatim, so a relative one is decoded only ('/' → '\'), never made
@@ -924,7 +932,7 @@ fn sys_symlink(target, linkpath): i64 {
             li = li + 1;
         }
     }
-    if (ls + 1 + tn + 1 > 98304) { return 0 - 1; }   # refused, never cut
+    if (ls + 1 + tn + 1 > 98304) { return 0 - 36; }  # refused, never cut: -ENAMETOOLONG (6.7.21)
     var ri = 0;
     while (ri <= ls) {
         store8(&rr + ri, load8(linkpath + ri));
@@ -940,6 +948,8 @@ fn sys_symlink(target, linkpath): i64 {
     var at = syscall(61465, &rr);                 # GetFileAttributesW (narrow; 6.6.12)
     if (at != 4294967295) {
         if ((at & 16) != 0) { kind = 1; }         # SYMBOLIC_LINK_FLAG_DIRECTORY
+    } elif (syscall(0xF04F) == 0 - 36) {
+        return 0 - 36;                            # the resolved target is past 32,767 units (6.7.21's D4)
     }
     # 0 / -errno since 6.7.16 (the BOOLEAN before); the flagless retry only on -22 (see above).
     # CHANGELOG [6.7.16]

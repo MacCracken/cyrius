@@ -632,6 +632,13 @@ enum PeImp {
     PEI_TLSALLOC = 91;
     PEI_TLSGETVALUE = 92;
     PEI_TLSSETVALUE = 93;
+
+    # 6.7.21 — SetLastError(DWORD), for the value-returning path reroutes (`_pe_path_call1`:
+    # GetFileAttributesW, FindFirstFileW): a path the widen refuses skips the call and answers the
+    # API's own sentinel, so the refusal sets the code the caller reads next (0xF04F) —
+    # ERROR_FILE_NOT_FOUND, or ERROR_FILENAME_EXCED_RANGE for a full form past 32,767 units
+    # (6.7.21's D4). CHANGELOG [6.7.21]
+    PEI_SETLASTERROR = 94;
 }
 
 # One record per PeImp member, in member order: `<dll id digit><+|-><name>\0`, then the newline
@@ -732,8 +739,9 @@ var _pe_imp_tab = "
 0-TlsAlloc\0
 0-TlsGetValue\0
 0-TlsSetValue\0
+0-SetLastError\0
 ";
-var _pe_imp_ids[94];   # PEI_X → its imp_idx; 0 until registered. One slot per PeImp member.
+var _pe_imp_ids[95];   # PEI_X → its imp_idx; 0 until registered. One slot per PeImp member.
 
 # Registers import `id` once — with its whole bundle, from the bundle's head — on the pending
 # queue. A later call is a no-op.
