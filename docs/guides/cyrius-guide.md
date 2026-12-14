@@ -5001,7 +5001,16 @@ target: a finite result within **1 ulp** of the correctly rounded value, and the
 C special values — `ln`/`log2` of ±0 is -inf, of **any** negative number is NaN, of +inf is
 +inf; `exp`/`exp2` overflow to +inf and underflow through the subnormals to +0; NaN in gives
 NaN out (its sign and payload are not promised). `log2(2^k)` is exactly `k`. On aarch64 they
-call `lib/math.cyr`'s `_f64_*_polyfill` fns (fdlibm ports), so include `lib/math.cyr` there.
+call `lib/math.cyr`'s `_f64_*_polyfill` fns (ln / log2 fdlibm and msun ports; exp / exp2 Arm's
+table-driven design, glibc's since 2.28 — 6.7.21), so include `lib/math.cyr` there.
+
+Neither path is **correctly rounded**. Measured against MPFR, x87 misrounds about 5 % of normal
+`exp` results (0.03 % of `exp2`'s), and the exp / exp2 polyfills about 0.1 % of normal results
+and 0.002 % of subnormal ones. A program that needs the correctly rounded value calls
+`lib/ganita.cyr`'s `_cr` tier (`ganita_f64_exp_cr`, `ganita_f64_ln_cr`, `ganita_f64_log2_cr`, …;
+there is no `exp2` one). (Before 6.7.21 the exp / exp2 polyfills were fdlibm's `e_exp.c`, which
+rounded a subnormal result twice — `exp(-708.625718966676)` one subnormal ulp low — and
+misrounded about 10 % of normal results, `exp(1.0)` included.)
 
 What is NOT promised is the same **bits** on every target. x86 runs x87 instructions and
 aarch64 runs the polyfill; both are within 1 ulp, but they can land on different sides of a
@@ -5009,8 +5018,10 @@ rounding boundary. When a program needs identical output everywhere (a golden fi
 simulation), call `_f64_exp_polyfill` / `_f64_ln_polyfill` / `_f64_log2_polyfill` /
 `_f64_exp2_polyfill` directly: they use only f64 add/sub/mul/div and integer bit operations,
 so they give the same bits on every target, and `tests/tcyr/crossos/f64_log_exp_polyfill.tcyr`
-pins them. Despite the `_` prefix these four are supported entry points (listed in
-`docs/stdlib-reference.md`, *math.cyr*), as are the sin / cos / atan ones since 6.6.9.
+pins them — the same bits on every target, not across cyrius versions (6.7.21 moved `exp` /
+`exp2` toward the correctly rounded bits). Despite the `_` prefix these four are supported
+entry points (listed in `docs/stdlib-reference.md`, *math.cyr*), as are the sin / cos / atan
+ones since 6.6.9.
 (Before 6.6.8 the aarch64 polyfills returned finite values for ln of 0, of +inf and of most
 negatives — `ln(-1.5)` was +4.27e9 — wrapped `exp(1000)` to a negative number,
 and were up to 2,300 ulp off; and on Windows the x87 `f64_exp` ran at 53-bit precision and

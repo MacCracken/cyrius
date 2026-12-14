@@ -1219,13 +1219,21 @@ patterns** carried in i64 (an `f32_*` fn's: binary32 bits in the low 32).
 The polyfills are what the `f64_exp` / `f64_ln` / `f64_log2` / `f64_exp2` /
 `f64_atan` builtins call on aarch64, and what `f64_sin` / `f64_cos` call on
 **every** target (6.6.9 — x86 no longer emits x87 `fsin`/`fcos`, so those two
-builtins need `include "lib/math.cyr"` everywhere). All seven are fdlibm ports
-with a ≤1-ulp bound and IEEE special values, and are **supported public entry
-points** for one purpose: they use only f64 add/sub/mul/div and integer bit
-operations, so they return the **same bits on every target**, where the exp/ln
-family and `f64_atan` builtins are only promised to be within 1 ulp (x86 and
-Windows run x87, aarch64 the polyfill). Call them directly when output must
-match across targets (a golden file, a seeded simulation). The `_` prefix is
+builtins need `include "lib/math.cyr"` everywhere). Five are fdlibm / msun ports
+and `exp` / `exp2` are Arm's table-driven design (optimized-routines, glibc's since
+2.28; 6.7.21), all with a ≤1-ulp bound and IEEE special values, and they are
+**supported public entry points** for one purpose: they use only f64
+add/sub/mul/div and integer bit operations, so they return the **same bits on
+every target**, where the exp/ln family and `f64_atan` builtins are only promised
+to be within 1 ulp (x86 and Windows run x87, aarch64 the polyfill). Call them
+directly when output must match across targets (a golden file, a seeded
+simulation) — the same bits on every target, not across cyrius versions (6.7.21
+moved `exp` / `exp2` toward the correctly rounded bits). **Neither path is
+correctly rounded**: against MPFR, x87 misrounds about 5 % of normal `exp` results
+(0.03 % of `exp2`'s) and the exp / exp2 polyfills about 0.1 % of normal results
+and 0.002 % of subnormal ones; for the correctly rounded value call
+`lib/ganita.cyr`'s `_cr` tier (`ganita_f64_exp_cr`, `ganita_f64_ln_cr`,
+`ganita_f64_log2_cr`, …; it has no `exp2`). The `_` prefix is
 historical; the names are pinned by `tests/tcyr/crossos/f64_log_exp_polyfill.tcyr`,
 `trig_polyfill.tcyr` and `exp2_atan_bigtrig.tcyr`, which call them and check their
 bits. (Their internal helpers — `_f64_rem_pio2`, `_f64_k_sin`, `_f64_k_cos` and
@@ -1270,8 +1278,8 @@ the `_f64_trig_*` fns — remain private.)
 | `f64_parse` | `f64_parse(s) → i64` | Parse null-terminated string to f64 — correctly rounded (the nearest double, ties to even, subnormals and both range ends included; 6.6.13). An exponent of any length is read exactly when the value is finite and nonzero — a long mantissa can bring a 7-digit exponent into range: `"0." + 999,700 zeros + "1e1000000"` is 1e299 (6.7.20; it read 0) — and in O(n). Strict `nan` / `inf` front matter; no digits → 0 |
 | `f64_parse_n` | `f64_parse_n(s, n) → i64` | The span `s[0..n)` (no NUL needed; the bytes after it are never read) — `f64_parse`'s grammar and correct rounding, its strict `nan` / `inf` whole inside the span; `n <= 0` → 0. `f64_parse_n("2.57,", 3)` is 2.5 (6.7.9) |
 | `f64_parse_ok` | `f64_parse_ok(s, out) → i64` | Parse with success flag; on success `*out` is exactly `f64_parse(s)` |
-| `_f64_exp_polyfill` | `_f64_exp_polyfill(x) → i64` | e^x — ≤1 ulp, IEEE specials (+inf→+inf, -inf→+0, overflow→+inf, gradual underflow), **same bits on every target** (6.6.8) |
-| `_f64_exp2_polyfill` | `_f64_exp2_polyfill(x) → i64` | 2^x — ≤1 ulp, `exp2(k) == 2^k` exactly for integral k, IEEE specials, **same bits on every target** (6.6.8) |
+| `_f64_exp_polyfill` | `_f64_exp_polyfill(x) → i64` | e^x — ≤1 ulp, IEEE specials (+inf→+inf, -inf→+0, overflow→+inf, gradual underflow, a subnormal result rounded once), **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.002 % of subnormal results (fdlibm's kernel: ~10 % and ~0.9 %) |
+| `_f64_exp2_polyfill` | `_f64_exp2_polyfill(x) → i64` | 2^x — ≤1 ulp, `exp2(k) == 2^k` exactly for integral k and `exp2(j/128)` correctly rounded, IEEE specials, a subnormal result rounded once, **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.001 % of subnormal results |
 | `_f64_ln_polyfill` | `_f64_ln_polyfill(x) → i64` | ln x — ≤1 ulp; ±0→-inf, any negative→NaN, +inf→+inf; **same bits on every target** (6.6.8) |
 | `_f64_log2_polyfill` | `_f64_log2_polyfill(x) → i64` | log2 x — ≤1 ulp, `log2(2^k) == k` exactly; specials as ln; **same bits on every target** (6.6.8) |
 | `_f64_sin_polyfill` | `_f64_sin_polyfill(x) → i64` | sin x — ≤1 ulp for every finite x (Payne-Hanek reduction up to DBL_MAX); ±0 kept, ±inf/NaN→NaN; the `f64_sin` builtin on every target; **same bits on every target** (a NaN's sign aside) (6.6.9) |

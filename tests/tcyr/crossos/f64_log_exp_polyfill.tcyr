@@ -22,6 +22,15 @@
 # References: Python decimal at 70 digits, rounded to double (correctly rounded).
 # ⚠ In crossos/ so it runs on the real hosts: aarch64 is where the polyfill IS the builtin, and
 # Windows is where x87 precision control differs.
+#
+# ⛔ 6.7.21 (issues/2026-11-09-exp-polyfill-double-rounds-subnormal-results.md, kimiya): exp / exp2 are
+# Arm's table-driven design, no longer fdlibm's e_exp.c kernel, which rounded a subnormal result TWICE
+# (y to 53 bits, then the 2^-1000 multiply onto the subnormal grid) and misrounded about 10 % of normal
+# results. Five pins below moved, each TO the correctly rounded value (the old bits marked "fdlibm").
+# The last groups: the filed repro's six rows; exp2(j/128) against 2^(j/128) correctly rounded for
+# every j (the table's own proof); four hashes of 10^5 seeded arguments a class, the same bits on
+# every host. tests/gates/stdlib/exp_polyfill_mpfr_oracle.sh re-derives the 128 values from MPFR and
+# the hashes from a C port of the design.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -121,6 +130,115 @@ fn special(op, x, c, bits, name): i64 {
     return 0;
 }
 
+# The filed repro's rows (issues/2026-11-09-exp-polyfill-double-rounds-subnormal-results.md): x and
+# exp(x) / exp2(x) correctly rounded (MPFR; glibc 2.44 agrees). The polyfill must give exactly that;
+# on aarch64 the polyfill IS the builtin, so the builtin must too.
+fn repro_row(op, x, want, name): i64 {
+    assert_eq(poly(op, x), want, name);
+    assert(ok1(builtin(op, x), want) == 1, name);
+    #ifdef CYRIUS_ARCH_AARCH64
+    assert_eq(builtin(op, x), want, name);
+    #endif
+    return 0;
+}
+
+# 2^(j/128) correctly rounded, j = 0 … 127 (MPFR; the gate re-derives every word).
+var _CR2: i64[128] = {
+    0x3FF0000000000000, 0x3FF0163DA9FB3335, 0x3FF02C9A3E778061, 0x3FF04315E86E7F85,
+    0x3FF059B0D3158574, 0x3FF0706B29DDF6DE, 0x3FF0874518759BC8, 0x3FF09E3ECAC6F383,
+    0x3FF0B5586CF9890F, 0x3FF0CC922B7247F7, 0x3FF0E3EC32D3D1A2, 0x3FF0FB66AFFED31B,
+    0x3FF11301D0125B51, 0x3FF12ABDC06C31CC, 0x3FF1429AAEA92DE0, 0x3FF15A98C8A58E51,
+    0x3FF172B83C7D517B, 0x3FF18AF9388C8DEA, 0x3FF1A35BEB6FCB75, 0x3FF1BBE084045CD4,
+    0x3FF1D4873168B9AA, 0x3FF1ED5022FCD91D, 0x3FF2063B88628CD6, 0x3FF21F49917DDC96,
+    0x3FF2387A6E756238, 0x3FF251CE4FB2A63F, 0x3FF26B4565E27CDD, 0x3FF284DFE1F56381,
+    0x3FF29E9DF51FDEE1, 0x3FF2B87FD0DAD990, 0x3FF2D285A6E4030B, 0x3FF2ECAFA93E2F56,
+    0x3FF306FE0A31B715, 0x3FF32170FC4CD831, 0x3FF33C08B26416FF, 0x3FF356C55F929FF1,
+    0x3FF371A7373AA9CB, 0x3FF38CAE6D05D866, 0x3FF3A7DB34E59FF7, 0x3FF3C32DC313A8E5,
+    0x3FF3DEA64C123422, 0x3FF3FA4504AC801C, 0x3FF4160A21F72E2A, 0x3FF431F5D950A897,
+    0x3FF44E086061892D, 0x3FF46A41ED1D0057, 0x3FF486A2B5C13CD0, 0x3FF4A32AF0D7D3DE,
+    0x3FF4BFDAD5362A27, 0x3FF4DCB299FDDD0D, 0x3FF4F9B2769D2CA7, 0x3FF516DAA2CF6642,
+    0x3FF5342B569D4F82, 0x3FF551A4CA5D920F, 0x3FF56F4736B527DA, 0x3FF58D12D497C7FD,
+    0x3FF5AB07DD485429, 0x3FF5C9268A5946B7, 0x3FF5E76F15AD2148, 0x3FF605E1B976DC09,
+    0x3FF6247EB03A5585, 0x3FF6434634CCC320, 0x3FF6623882552225, 0x3FF68155D44CA973,
+    0x3FF6A09E667F3BCD, 0x3FF6C012750BDABF, 0x3FF6DFB23C651A2F, 0x3FF6FF7DF9519484,
+    0x3FF71F75E8EC5F74, 0x3FF73F9A48A58174, 0x3FF75FEB564267C9, 0x3FF780694FDE5D3F,
+    0x3FF7A11473EB0187, 0x3FF7C1ED0130C132, 0x3FF7E2F336CF4E62, 0x3FF80427543E1A12,
+    0x3FF82589994CCE13, 0x3FF8471A4623C7AD, 0x3FF868D99B4492ED, 0x3FF88AC7D98A6699,
+    0x3FF8ACE5422AA0DB, 0x3FF8CF3216B5448C, 0x3FF8F1AE99157736, 0x3FF9145B0B91FFC6,
+    0x3FF93737B0CDC5E5, 0x3FF95A44CBC8520F, 0x3FF97D829FDE4E50, 0x3FF9A0F170CA07BA,
+    0x3FF9C49182A3F090, 0x3FF9E86319E32323, 0x3FFA0C667B5DE565, 0x3FFA309BEC4A2D33,
+    0x3FFA5503B23E255D, 0x3FFA799E1330B358, 0x3FFA9E6B5579FDBF, 0x3FFAC36BBFD3F37A,
+    0x3FFAE89F995AD3AD, 0x3FFB0E07298DB666, 0x3FFB33A2B84F15FB, 0x3FFB59728DE5593A,
+    0x3FFB7F76F2FB5E47, 0x3FFBA5B030A1064A, 0x3FFBCC1E904BC1D2, 0x3FFBF2C25BD71E09,
+    0x3FFC199BDD85529C, 0x3FFC40AB5FFFD07A, 0x3FFC67F12E57D14B, 0x3FFC8F6D9406E7B5,
+    0x3FFCB720DCEF9069, 0x3FFCDF0B555DC3FA, 0x3FFD072D4A07897C, 0x3FFD2F87080D89F2,
+    0x3FFD5818DCFBA487, 0x3FFD80E316C98398, 0x3FFDA9E603DB3285, 0x3FFDD321F301B460,
+    0x3FFDFC97337B9B5F, 0x3FFE264614F5A129, 0x3FFE502EE78B3FF6, 0x3FFE7A51FBC74C83,
+    0x3FFEA4AFA2A490DA, 0x3FFECF482D8E67F1, 0x3FFEFA1BEE615A27, 0x3FFF252B376BBA97,
+    0x3FFF50765B6E4540, 0x3FFF7BFDAD9CBE14, 0x3FFFA7C1819E90D8, 0x3FFFD3C22B8F71F1
+};
+
+# The determinism rows' generator (tests/gates/stdlib/exp_polyfill_mpfr_oracle.sh's driver and C
+# checker share it): xorshift64, one stream a class, x = lo + span·(u·2^-52) for a 52-bit u. Classes:
+# 0 exp with a normal result, x in [-708.25, 709.75); 1 exp, subnormal, [-745.125, -708.5);
+# 2 exp2, normal, [-1022, 1024); 3 exp2, subnormal, [-1075, -1022).
+var _xs = 0;
+var _XS_SEED: i64[4] = { 0x2545F4914F6CDD1D, 0x9E3779B97F4A7C15, 0xD1B54A32D192ED03, 0x8CB92BA72F3D8DD7 };
+var _XS_LO: i64[4] = { 0xC086220000000000, 0xC087490000000000, 0xC08FF00000000000, 0xC090CC0000000000 };
+var _XS_SPAN: i64[4] = { 0x4096280000000000, 0x4042500000000000, 0x409FF80000000000, 0x404A800000000000 };
+fn _xs_arg(lo, span): i64 {
+    var s = _xs;
+    s = s ^ (s << 13);
+    s = s ^ (s >> 7);
+    s = s ^ (s << 17);
+    _xs = s;
+    return f64_add(lo, f64_mul(span, f64_mul(f64_from(s >> 12), 0x3CB0000000000000)));
+}
+# The first 10^5 results of class c, folded FNV-style.
+fn _exp_hash(c): i64 {
+    _xs = _XS_SEED[c];
+    var h = 0xCBF29CE484222325;
+    var i = 0;
+    while (i < 100000) {
+        var x = _xs_arg(_XS_LO[c], _XS_SPAN[c]);
+        var y = 0;
+        if (c < 2) { y = _f64_exp_polyfill(x); } else { y = _f64_exp2_polyfill(x); }
+        h = (h ^ y) * 0x100000001B3;
+        i = i + 1;
+    }
+    return h;
+}
+
+fn exp_design_rows(): i64 {
+    test_group("the filed repro: subnormal results rounded once, the kernel's normal misrounds gone");
+    repro_row(1, 0xC086250178F212E2, 0x000CB8AFE6233A75, "exp(-708.625718966676), was rounded twice");
+    repro_row(1, 0xC0865722B2145683, 0x0000062F8B5F8669, "exp(-714.8919412220861), was rounded twice");
+    repro_row(4, 0xC08FFE171E8D6DC8, 0x0004B841B5DCC4EB, "exp2(-1023.7612887429359), was rounded twice");
+    repro_row(1, 0xC086363BEE5EAF13, 0x00017A02A330FA89, "exp(-710.7792632481745), subnormal, kernel");
+    repro_row(1, 0xC074FD4727585083, 0x21A6A041AF09F58F, "exp(-335.8298715066705), normal, kernel");
+    repro_row(4, 0x405DA3B3E0744FD0, 0x47578DA1546EC2BD, "exp2(118.55785380705424), normal, kernel");
+
+    test_group("exp2(j/128) is 2^(j/128) correctly rounded, j = 0 … 127 (the table's own proof)");
+    var bad_p = 0;
+    var bad_b = 0;
+    var j = 0;
+    while (j < 128) {
+        var xj = f64_div(f64_from(j), 0x4060000000000000);       # j/128, exact
+        if (_f64_exp2_polyfill(xj) != _CR2[j]) { bad_p = bad_p + 1; }
+        if (ok1(f64_exp2(xj), _CR2[j]) == 0) { bad_b = bad_b + 1; }
+        j = j + 1;
+    }
+    assert_eq(bad_p, 0, "_f64_exp2_polyfill(j/128) == 2^(j/128) correctly rounded, every j");
+    assert_eq(bad_b, 0, "f64_exp2(j/128) within 1 ulp of 2^(j/128), every j");
+
+    test_group("10^5 seeded arguments a class: the same bits on every target");
+    assert_eq(_exp_hash(0), 0xF5C175791F22E864, "exp, normal results");
+    assert_eq(_exp_hash(1), 0xFA7CA8309A3FC870, "exp, subnormal results");
+    assert_eq(_exp_hash(2), 0x31D58319BAE35537, "exp2, normal results");
+    assert_eq(_exp_hash(3), 0xE5106C6F1EC4FCEA, "exp2, subnormal results");
+    return 0;
+}
+
 fn main(): i64 {
     alloc_init();
 
@@ -194,12 +312,12 @@ fn main(): i64 {
     special(4, 0xC090D00000000000, C_FIN, 0, "exp2(-1076) = +0");
 
     test_group("finite rows: <= 1 ulp from correctly rounded, polyfill bits pinned");
-    finite(1, 0x3FF0000000000000, 0x4005BF0A8B145769, 0x4005BF0A8B14576A, "exp(1.0)");
+    finite(1, 0x3FF0000000000000, 0x4005BF0A8B145769, 0x4005BF0A8B145769, "exp(1.0)");   # fdlibm: ...576A
     finite(1, 0xBFF0000000000000, 0x3FD78B56362CEF38, 0x3FD78B56362CEF38, "exp(-1.0)");
     finite(1, 0x3FE113404EA4A8C1, 0x3FFB47EC74F67462, 0x3FFB47EC74F67462, "exp(0.5336)");
     finite(1, 0x407AA4588AE533D4, 0x665F8EECE25A00EA, 0x665F8EECE25A00EA, "exp(426.27161683590134)");
     finite(1, 0x40862E31D797043A, 0x7FEFBBABCF002754, 0x7FEFBBABCF002754, "exp(709.7743369863667)");
-    finite(1, 0x4080FE327CF14777, 0x70F6A49CCEACE863, 0x70F6A49CCEACE862, "exp(543.7746523714003)");
+    finite(1, 0x4080FE327CF14777, 0x70F6A49CCEACE863, 0x70F6A49CCEACE863, "exp(543.7746523714003)");   # fdlibm: ...862
     finite(1, 0x3FD62ED3AE4309F0, 0x3FF6A0D18E166449, 0x3FF6A0D18E166449, "exp(0.3466080858017042)");
     finite(1, 0xC087200000000000, 0x0000000000000055, 0x0000000000000055, "exp(-740.0)");
     finite(1, 0xC087480000000000, 0x0000000000000001, 0x0000000000000001, "exp(-745.0)");
@@ -229,9 +347,9 @@ fn main(): i64 {
     finite(3, 0x7FEFFFFFFFFFFFFF, 0x4090000000000000, 0x4090000000000000, "log2(1.7976931348623157e+308)");
     finite(3, 0x3FF000001AD7F29B, 0x3E835D0FEA5FCCB7, 0x3E835D0FEA5FCCB7, "log2(1.0000001)");
     finite(3, 0x3FE6A09E667F3BCD, 0xBFDFFFFFFFFFFFFE, 0xBFDFFFFFFFFFFFFE, "log2(0.7071067811865476)");
-    finite(4, 0x3FE0000000000000, 0x3FF6A09E667F3BCD, 0x3FF6A09E667F3BCC, "exp2(0.5)");
-    finite(4, 0xBFE0000000000000, 0x3FE6A09E667F3BCD, 0x3FE6A09E667F3BCC, "exp2(-0.5)");
-    finite(4, 0x408FFC0000000000, 0x7FE6A09E667F3BCD, 0x7FE6A09E667F3BCC, "exp2(1023.5)");
+    finite(4, 0x3FE0000000000000, 0x3FF6A09E667F3BCD, 0x3FF6A09E667F3BCD, "exp2(0.5)");   # fdlibm: ...BCC
+    finite(4, 0xBFE0000000000000, 0x3FE6A09E667F3BCD, 0x3FE6A09E667F3BCD, "exp2(-0.5)");   # fdlibm: ...BCC
+    finite(4, 0x408FFC0000000000, 0x7FE6A09E667F3BCD, 0x7FE6A09E667F3BCD, "exp2(1023.5)");   # fdlibm: ...BCC
     finite(4, 0x408FFFEB851EB852, 0x7FEFC769E9B9C396, 0x7FEFC769E9B9C396, "exp2(1023.99)");
     finite(4, 0xC08FF40000000000, 0x000B504F333F9DE6, 0x000B504F333F9DE6, "exp2(-1022.5)");
     finite(4, 0xC090B90000000000, 0x000000000000000D, 0x000000000000000D, "exp2(-1070.25)");
@@ -256,6 +374,8 @@ fn main(): i64 {
     }
     assert_eq(bad_l2, 0, "log2(2^k) == k for every k in [-1074, 1023] (was 620 inexact)");
     assert_eq(bad_e2, 0, "exp2(k) == 2^k for every k in [-1074, 1023]");
+
+    exp_design_rows();
 
     var r = assert_summary();
     return r;
