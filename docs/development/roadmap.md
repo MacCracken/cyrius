@@ -14,7 +14,7 @@ unpinned watching list is [roadmap-future.md](roadmap-future.md), volatile state
 
 ## Where we are
 
-**Current head: v6.7.19** (2026-12-11) — repair release 1 after the 6.7.18 audit: the two proposals (string literals joined by `+`, `memmove`), the 25 High / top-Medium issues, the refold of all twelve folds (sandhi 1.14.8 released mid-release), four integration waves for what the lanes and the docs passes met; CYRIUS-2026-0051 – 0054 (four filed issues judged vulnerabilities) · cycc **2,963,840 B** · `cycc-native-aarch64` **3,230,264 B** · **745** `.tcyr`, **426** in `crossos/` · **107** `lib/*.cyr` · **607** shell gates under `tests/gates/<bucket>/` · api-surface **6,582** · **111** open issues (7 placed at 6.7.20, 97 unplaced) · **7** open proposals · next ledger id **CYRIUS-2026-0055**
+**Current head: v6.7.20** (2026-12-13) — repair release 1 after the 6.7.18 audit: the two proposals (string literals joined by `+`, `memmove`), the 25 High / top-Medium issues, the refold of all twelve folds (sandhi 1.14.8 released mid-release), four integration waves for what the lanes and the docs passes met; CYRIUS-2026-0051 – 0054 (four filed issues judged vulnerabilities) · cycc **2,963,840 B** · `cycc-native-aarch64` **3,230,264 B** · **745** `.tcyr`, **426** in `crossos/` · **107** `lib/*.cyr` · **607** shell gates under `tests/gates/<bucket>/` · api-surface **6,582** · **111** open issues (7 placed at 6.7.20, 97 unplaced) · **7** open proposals · next ledger id **CYRIUS-2026-0055**
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp

@@ -4,6 +4,8 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [6.7.20] — 2026-12-13
+
 ## [6.7.19] — 2026-12-11
 
 **The two proposals, 25 issues and the twelve folds (the user, 2026-12-11, opening the release: "lets update to
