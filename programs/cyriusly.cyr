@@ -270,6 +270,44 @@ fn _cmd_help(): i64 {
     return 0;
 }
 
+# ⛔ 6.7.20 (a8) — A cyrius.cyml THAT EXISTS AND CANNOT BE READ IS NOT "NO MANIFEST". `file_exists`
+# answers 0 for every open failure, so `cyriusly use` reported "(~/.cyrius/current — global
+# default)", rc 0, in a project whose mode-000 cyrius.cyml `cyrius` itself refuses, and `use <v>` /
+# `setup` said there was no cyrius.cyml. The CLI's rule (cbt/manifest.cyr `_mf_absent`): absent only
+# when the read says ENOENT (or ENOTDIR) and no symlink stands at the name. CHANGELOG [6.7.20]
+#
+# 1 when the read of ./cyrius.cyml that failed with the negative errno `e` means nothing is there.
+fn _cy_mf_absent(e): i64 {
+    if (e != 0 - 2 && e != 0 - 20) { return 0; }
+    if (is_symlink(str_from("cyrius.cyml")) == 1) { return 0; }
+    return 1;
+}
+
+# Name the refused read (`e`, its negative errno) in the CLI's words; answers 1 (the exit code).
+fn _cy_mf_unreadable(e): i64 {
+    _cy_err_s("cyriusly: cannot read cyrius.cyml: ");
+    if (e == 0 - 27) { _cy_err_s("it is larger than the reader's cap"); }
+    elif (is_dir(str_from("cyrius.cyml")) == 1) { _cy_err_s("it is a directory"); }
+    elif (e == 0 - 2) { _cy_err_s("it is a symlink whose target does not exist"); }
+    elif (e == 0 - 13) { _cy_err_s("permission denied"); }
+    else { _cy_err_s("the read failed"); }
+    _cy_err_s(" (errno ");
+    fmt_int_fd(2, 0 - e);
+    _cy_err_s(") — `cyrius` refuses this manifest too\n");
+    return 1;
+}
+
+# ./cyrius.cyml: 1 when it opens and reads, 0 when nothing stands at the name, or -1 after naming
+# one that exists and cannot be read (`_cy_mf_unreadable`).
+fn _cy_mf_here(): i64 {
+    var n = 0;
+    var b = file_read_whole("cyrius.cyml", &n);
+    if (b != 0) { return 1; }
+    if (_cy_mf_absent(n) == 1) { return 0; }
+    _cy_mf_unreadable(n);
+    return 0 - 1;
+}
+
 # v5.11.26: rewrite cyrius.cyml's `[package].cyrius = "..."` field.
 # Reads file, locates [package] section, replaces existing `cyrius`
 # field value OR appends one if absent. Returns 0 on success, 1 on
@@ -395,14 +433,15 @@ fn _write_cyml_cyrius_pin(ver_cstr): i64 {
 # `cyrius` accepts), a refusal shows it with non-printing bytes as \xNN, and a present pin that is
 # not a single-line quoted string is refused rather than read as "no pin". CHANGELOG [6.6.20]
 fn _print_resolved_version(): i64 {
-    if (file_exists("cyrius.cyml") == 1) {
-        # Reuse _dep_read_cyml_cyrius_field's logic inline — small.
-        # v6.6.6: the WHOLE manifest (was a 65535-byte cap): a `[package]` section past the cap
-        # was invisible, so `cyriusly use` with no argument reported the GLOBAL default for a
-        # repo that is in fact pinned. CHANGELOG [6.6.6]
-        var n = 0;
-        var buf = file_read_whole("cyrius.cyml", &n);
-        if (buf != 0 && n > 0) {
+    # Reuse _dep_read_cyml_cyrius_field's logic inline — small.
+    # v6.6.6: the WHOLE manifest (was a 65535-byte cap): a `[package]` section past the cap
+    # was invisible, so `cyriusly use` with no argument reported the GLOBAL default for a
+    # repo that is in fact pinned. CHANGELOG [6.6.6]
+    var n = 0;
+    var buf = file_read_whole("cyrius.cyml", &n);
+    if (buf == 0 && _cy_mf_absent(n) == 0) { return _cy_mf_unreadable(n); }   # 6.7.20 (a8)
+    if (buf != 0) {
+        if (n > 0) {
             var p = 0;
             while (p < n) {
                 if (memeq(buf + p, "[package]", 9) == 1) { break; }
@@ -623,7 +662,9 @@ fn _cmd_use_v2(ver_cstr, is_global): i64 {
 
     if (is_global == 0) {
         # Per-repo default — write cyrius.cyml's [package].cyrius field.
-        if (file_exists("cyrius.cyml") == 0) {
+        var mh = _cy_mf_here();                  # 6.7.20 (a8): an unreadable one is named
+        if (mh < 0) { return 1; }
+        if (mh == 0) {
             syscall(1, 2, "error: no cyrius.cyml in this directory.\n", 41);
             #ifdef CYRIUS_TARGET_WIN
             # not `--global`, which Windows refuses (6.7.16's D84); install.ps1 switches it there
@@ -983,7 +1024,9 @@ fn _cmd_setup(): i64 {
         syscall(1, 2, "error: cyriusly setup must run from a Cyrius repo checkout\n", 59);
         return 1;
     }
-    if (file_exists("cyrius.cyml") == 0) {
+    var smh = _cy_mf_here();                     # 6.7.20 (a8): an unreadable one is named
+    if (smh < 0) { return 1; }
+    if (smh == 0) {
         syscall(1, 2, "error: cyrius.cyml not found in cwd\n", 36);
         return 1;
     }

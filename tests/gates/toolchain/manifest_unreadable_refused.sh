@@ -36,7 +36,12 @@
 #   E   controls (unchanged): no manifest — deps "no cyrius.cyml or cyrius.toml found" rc 1, build
 #       prints its usage rc 1, --version rc 0, test runs rc 0; a readable manifest builds and
 #       resolves; a legacy cyrius.toml builds; a dependency with no manifest resolves
-# As root, chmod 000 does not deny: the A, R, B4-B6, C and D rows SKIP by name and the gate exits 77.
+#   Y   cyriusly (programs/cyriusly.cyr) reads the same file: `use` (Y1 mode 000, Y3 a directory)
+#       and `use <v>` (Y2 mode 000, Y4 a dangling symlink) refuse it in the CLI's words, rc 1 — it
+#       reported the global default, rc 0, and "no cyrius.cyml in this directory"; Y0 / Y5 / Y6 the
+#       readable pin, the absent manifest's global default and its `use <v>` refusal, unchanged
+# As root, chmod 000 does not deny: the A, R, B4-B6, C, D, Y1 and Y2 rows SKIP by name and the gate
+# exits 77.
 #
 # Hermetic: a mktemp CYRIUS_HOME with the CLI built FROM SOURCE as the pin's own wrapper; path
 # deps only. CYRIUS_GATE_CLI=<built cyrius> runs it against another CLI; else a non-Linux host
@@ -50,6 +55,7 @@
 #   _mf_load returns -1 instead of exiting             -> 11 A, all 16 R, B6, B7 (`update` / `lib sync` sync
 #                                                         the whole snapshot after naming it; --version / help exit 0)
 #   the local prescan skips an unreadable manifest     -> C3 (lib/ and cyrius.lock written, named twice)
+#   the 6768e044e cyriusly (CYRIUS_GATE_CYRIUSLY)      -> Y1 Y2 Y3 Y4 (global default rc 0 / "no cyrius.cyml")
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -254,11 +260,59 @@ run "$P" deps
 if [ "$rc" -eq 0 ] && [ -f "$P/lib/pd.cyr" ] && [ -f "$P/cyrius.lock" ]; then ok "E7 a dependency with no manifest resolves, rc 0"
 else bad "E7 (rc=$rc): $(head -2 "$W/e" | tr '\n' '|')"; fi
 
-floor=15
-if [ "$ROOTUSER" = 0 ]; then floor=62; fi
+# ── Y: cyriusly reads the same cyrius.cyml (programs/cyriusly.cyr) ──────────────────────────
+# `cyriusly use` reported "(~/.cyrius/current — global default)", rc 0, for a manifest `cyrius`
+# refuses; `use <v>` said "no cyrius.cyml in this directory". CYRIUS_GATE_CYRIUSLY=<built
+# cyriusly> runs these rows against another binary.
+if [ -n "${CYRIUS_GATE_CYRIUSLY:-}" ]; then
+    [ -x "$CYRIUS_GATE_CYRIUSLY" ] && [ -s "$CYRIUS_GATE_CYRIUSLY" ] || { echo "FAIL: $G: CYRIUS_GATE_CYRIUSLY=$CYRIUS_GATE_CYRIUSLY is not an executable binary"; exit 1; }
+    cp "$CYRIUS_GATE_CYRIUSLY" "$W/cyriusly"
+else
+    ( cd "$ROOT" && "$CC" < programs/cyriusly.cyr > "$W/cyriusly" 2>/dev/null ) || nohost "could not build programs/cyriusly.cyr"
+    [ -s "$W/cyriusly" ] || nohost "programs/cyriusly.cyr built an EMPTY binary"
+fi
+chmod +x "$W/cyriusly"
+YH="$W/yhome"; mkdir -p "$YH/versions/$V/bin" "$YH/versions/1.2.3/bin"; printf '%s\n' "$V" > "$YH/current"
+yrun() {  # $1 = dir, $2.. = cyriusly argv; sets rc, writes $W/o and $W/e
+    d=$1; shift
+    rc=0; if ( cd "$d" && CYRIUS_HOME="$YH" "$W/cyriusly" "$@" > "$W/o" 2> "$W/e" ); then rc=0; else rc=$?; fi
+}
+yrefused() {  # <label> <why>
+    if [ "$rc" -eq 1 ] && grep -qxF "cyriusly: cannot read cyrius.cyml: $2 — \`cyrius\` refuses this manifest too" "$W/e" \
+       && ! grep -q "global default" "$W/o" && ! grep -q "no cyrius.cyml" "$W/e"; then ok "$1"
+    else bad "$1 (rc=$rc): $(head -1 "$W/e") $(head -1 "$W/o")"; fi
+}
+P="$W/y"; rm -rf "$P"; mkdir -p "$P"
+printf '[package]\nname = "y"\ncyrius = "1.2.3"\n' > "$P/cyrius.cyml"
+yrun "$P" use
+if [ "$rc" -eq 0 ] && grep -qxF "cyrius 1.2.3 (pinned in cyrius.cyml)" "$W/o"; then ok "Y0 control: cyriusly use reports the readable pin"
+else bad "Y0 control (rc=$rc): $(head -1 "$W/e") $(head -1 "$W/o")"; fi
+if [ "$ROOTUSER" = 1 ]; then
+    echo "  SKIP: Y1, Y2 — running as root (uid 0 reads a mode-000 file)"; GATE_SKIPS=$((GATE_SKIPS + 1))
+else
+    chmod 000 "$P/cyrius.cyml"
+    yrun "$P" use; yrefused "Y1 a mode-000 cyrius.cyml: cyriusly use refuses it by name (not the global default)" "permission denied (errno 13)"
+    yrun "$P" use 1.2.3; yrefused "Y2 ... cyriusly use 1.2.3 refuses it by name (not \"no cyrius.cyml\")" "permission denied (errno 13)"
+    chmod 644 "$P/cyrius.cyml"
+fi
+rm "$P/cyrius.cyml"; mkdir "$P/cyrius.cyml"
+yrun "$P" use; yrefused "Y3 a directory named cyrius.cyml: cyriusly use" "it is a directory (errno 21)"
+rmdir "$P/cyrius.cyml"; ln -s gone.cyml "$P/cyrius.cyml"
+yrun "$P" use 1.2.3; yrefused "Y4 a dangling cyrius.cyml symlink: cyriusly use 1.2.3 (nothing written through it)" "it is a symlink whose target does not exist (errno 2)"
+[ -e "$P/gone.cyml" ] && bad "Y4 ... wrote gone.cyml through the link"
+rm -f "$P/cyrius.cyml"
+yrun "$P" use
+if [ "$rc" -eq 0 ] && grep -qF "(~/.cyrius/current — global default)" "$W/o"; then ok "Y5 control: no cyrius.cyml — cyriusly use reports the global default, rc 0"
+else bad "Y5 control (rc=$rc): $(head -1 "$W/e") $(head -1 "$W/o")"; fi
+yrun "$P" use 1.2.3
+if [ "$rc" -eq 1 ] && grep -qxF "error: no cyrius.cyml in this directory." "$W/e"; then ok "Y6 control: no cyrius.cyml — cyriusly use 1.2.3 says so, rc 1"
+else bad "Y6 control (rc=$rc): $(head -1 "$W/e")"; fi
+
+floor=20
+if [ "$ROOTUSER" = 0 ]; then floor=69; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 [ "$pass" -ge "$floor" ] || { echo "FAIL: $G: only $pass rows ran (floor $floor)"; exit 1; }
 # 6.6.11 (K1): a row that could not run makes the gate a SKIP (77), never a PASS.
 if [ "$GATE_SKIPS" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS row group(s) above could not run (root); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a manifest that exists and cannot be read is refused by name by every verb, a dependency's and a test.cyml too; absent stays absent"
+echo "PASS: $G — a manifest that exists and cannot be read is refused by name by every verb, a dependency's and a test.cyml too, and by cyriusly use; absent stays absent"

@@ -6020,7 +6020,8 @@ redirect reads the manifest before any verb (it is how `[package] cyrius` picks 
 in such a project every verb refuses — `--version` and `help` too — rather than run this CLI's own
 toolchain. Only a name that does not exist at all (ENOENT, no symlink there) is "no manifest". A
 dependency's manifest follows the same rule (named, and the resolve fails with no `cyrius.lock`
-written; `deps --dry-run` and local mode too), and so does a `test.cyml` (below). Through 6.7.19
+written; `deps --dry-run` and local mode too), and so does a `test.cyml` (below); `cyriusly use`
+names it in the same words. Through 6.7.19
 `chmod 000 cyrius.cyml` read as no manifest: `cyrius deps` said "no cyrius.cyml or cyrius.toml
 found", `cyrius build` printed its usage, `cyrius test` compiled without the `[deps]` prepend,
 `cyrius update` synced the whole snapshot (and, beside a `cyrius.toml`, replaced the unreadable
