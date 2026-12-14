@@ -26,6 +26,12 @@
 # ⚠ Axis 6 is the CONTROL: a scalar assignment must still work, so the fix cannot pass by turning
 # every assignment into a multi-word copy.
 #
+# ⚠ A NESTED CHECK COUNTS ITS OUTER ARM TOO. Six checks read `if (first) { if (second) {ok} else
+# {bad} }` with no outer else, so a wrong FIRST word (c.x, f2.a, lane 0, lo, h.y, m.x) counted
+# nothing and the gate passed; measured: each of the six outer expectations changed to a wrong
+# value -> PASS. Each outer arm now has its own `else { bad = bad + 1; }` (the same six mutants ->
+# RED, "1 of 9 axes failed"). CHANGELOG [6.7.21]
+#
 # PREMISE (6.7.21, test-suite pass B): the probe exits 42 + the failed-axis count, and the gate
 # first requires a non-empty ELF. It exited 0 on success, so a compiler that accepted everything
 # and emitted NOTHING passed: the empty output ran as an empty shell script and exited 0. It
@@ -51,36 +57,36 @@ fn main(): i64 {
     var a: P2; a.x = 11; a.y = 22;
     var c: P2; c.x = 0; c.y = 0;
     c = a;
-    if (c.x == 11) { if (c.y == 22) { bad = bad + 0; } else { bad = bad + 1; } }
+    if (c.x == 11) { if (c.y == 22) { bad = bad + 0; } else { bad = bad + 1; } } else { bad = bad + 1; }
     # axis 2 — 4-slot struct, assignment and declaration
     var f1: P4; f1.a = 7; f1.b = 8; f1.c = 9; f1.d = 10;
     var f2: P4; f2.a = 0; f2.b = 0; f2.c = 0; f2.d = 0;
     f2 = f1;
-    if (f2.a == 7) { if (f2.d == 10) { bad = bad + 0; } else { bad = bad + 1; } }
+    if (f2.a == 7) { if (f2.d == 10) { bad = bad + 0; } else { bad = bad + 1; } } else { bad = bad + 1; }
     var f3: P4 = f1;
     if (f3.d == 10) { bad = bad + 0; } else { bad = bad + 1; }
     # axis 3 — vectors, both forms
     var v1: f32v4 = f32v4_make(0x3F800000, 0x40000000, 0x40400000, 0x40800000);
     var v2: f32v4 = f32v4_splat(0);
     v2 = v1;
-    if (f32v4_lane0(v2) == 0x3F800000) { if (f32v4_lane3(v2) == 0x40800000) { bad = bad + 0; } else { bad = bad + 1; } }
+    if (f32v4_lane0(v2) == 0x3F800000) { if (f32v4_lane3(v2) == 0x40800000) { bad = bad + 0; } else { bad = bad + 1; } } else { bad = bad + 1; }
     var v3: f32v4 = v1;
     if (f32v4_lane3(v3) == 0x40800000) { bad = bad + 0; } else { bad = bad + 1; }
     var d1: f64v2 = f64v2_make(0x3FF0000000000000, 0x4000000000000000);
     var d2: f64v2 = f64v2_splat(0);
     d2 = d1;
-    if (f64v2_lo(d2) == 0x3FF0000000000000) { if (f64v2_hi(d2) == 0x4000000000000000) { bad = bad + 0; } else { bad = bad + 1; } }
+    if (f64v2_lo(d2) == 0x3FF0000000000000) { if (f64v2_hi(d2) == 0x4000000000000000) { bad = bad + 0; } else { bad = bad + 1; } } else { bad = bad + 1; }
     # axis 4 — THREE live aggregates: a declaration copy, then an assignment copy. This is the
     # shape that exposed the register-allocator bug; the earlier local must survive.
     var g: P2; g.x = 41; g.y = 42;
     var h: P2 = g;
     var k: P2; k.x = 0; k.y = 0;
     k = g;
-    if (h.y == 42) { if (k.y == 42) { bad = bad + 0; } else { bad = bad + 1; } }
+    if (h.y == 42) { if (k.y == 42) { bad = bad + 0; } else { bad = bad + 1; } } else { bad = bad + 1; }
     # axis 5 — self-assignment must not corrupt
     var m: P2; m.x = 5; m.y = 6;
     m = m;
-    if (m.x == 5) { if (m.y == 6) { bad = bad + 0; } else { bad = bad + 1; } }
+    if (m.x == 5) { if (m.y == 6) { bad = bad + 0; } else { bad = bad + 1; } } else { bad = bad + 1; }
     # axis 6 — CONTROL: scalars still assign
     var x = 5; var y = 0; y = x;
     if (y == 5) { bad = bad + 0; } else { bad = bad + 1; }
