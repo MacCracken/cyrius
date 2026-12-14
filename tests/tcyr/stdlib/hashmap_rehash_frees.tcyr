@@ -1,0 +1,392 @@
+# hashmap_rehash_frees.tcyr — 6.7.21: a map's rehash gives back the table it outgrows.
+#
+# WHY. _map_rehash_a / _map_u64_rehash_a moved every live entry into a fresh alloc_via table and
+# never called free_via on the old one, so through an Allocator that frees (fl_allocator(),
+# poison_allocator(), a library's own) every outgrown table stayed allocated: a cstr, Str or u64
+# map grown to 5,000 entries asked 11 blocks and freed none — 9 dead tables, about the final
+# table's size again. Each rehash now frees the old table through the same Allocator once the
+# entries are moved (a no-op on the bump heap and arenas). The stdlib pass, phase P2a
+# (docs/development/roadmap.md); CHANGELOG [6.7.21].
+#
+# Rows, for each key type (cstr, Str, u64):
+#   - a counting Allocator over the freelist (over alloc() on cx, where fl_alloc answers 0 by
+#     design): 5,000 inserts ask 11 blocks (header + 10 tables) and free 9 — every outgrown table,
+#     each once, never the live one (0 before) — and every value answers;
+#   - fl_allocator(): the 16-slot table the 13th insert outgrows is back on its class list and
+#     handed out next;
+#   - poison_allocator(): 5,000 inserts, every value answers and the poison sweep finds no write
+#     to a freed table (the free comes after the moves);
+#   - a table with no EMPTY slot (tombstones written by hand) rebuilds at the same capacity into a
+#     fresh table, and the old one is freed;
+#   - failure injection: fl_fail_after(0) refuses the doubling -> the _a setter returns -1 with the
+#     map unchanged and nothing freed; fl_fail_after(-1) -> the insert doubles and frees; and a
+#     default-allocator map's doubling refused inside an alloc_push(test_allocator()) scope -> -1,
+#     unchanged, an overwrite still served, after alloc_pop() it doubles.
+# MUTATION (6.7.21): _map_rehash_free_old's free_via removed -> the counting rows read 0 frees and
+# the fl_allocator / injection / no-EMPTY rows miss their free (RED); the free moved before the
+# move loop -> the poison rows read the fill where the values were.
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/fmt.cyr"
+include "lib/hashmap.cyr"
+include "lib/freelist.cyr"
+include "lib/poison.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# ---- keys: made up front from alloc(), so only the map's own requests reach an Allocator ----
+fn _rk_cstr(i): i64 {
+    var k = alloc(24);
+    store8(k, 107);
+    var tmp[24];
+    var n = i;
+    var d = 0;
+    if (n == 0) { store8(&tmp, 48); d = 1; }
+    while (n > 0) { store8(&tmp + d, 48 + (n % 10)); n = n / 10; d = d + 1; }
+    var j = 0;
+    while (j < d) { store8(k + 1 + j, load8(&tmp + d - 1 - j)); j = j + 1; }
+    store8(k + 1 + d, 0);
+    return k;
+}
+
+fn _rk_make(kind, i): i64 {
+    if (kind == 2) { return i * 7919 + 1; }
+    var c = _rk_cstr(i);
+    if (kind == 1) { return str_from(c); }
+    return c;
+}
+
+# `n` keys of `kind`, as an array of words.
+fn _rk_pool(kind, n): i64 {
+    var pool = alloc(n * 8);
+    var i = 0;
+    while (i < n) { store64(pool + i * 8, _rk_make(kind, i)); i = i + 1; }
+    return pool;
+}
+
+fn _rk_new_a(kind, a): i64 {
+    if (kind == 0) { return map_new_a(a); }
+    if (kind == 1) { return map_new_str_a(a); }
+    return map_u64_new_a(a);
+}
+
+fn _rk_set_a(kind, a, m, k, v): i64 {
+    if (kind == 2) { return map_u64_set_a(a, m, k, v); }
+    return map_set_a(a, m, k, v);
+}
+
+fn _rk_get_or(kind, m, k, d): i64 {
+    if (kind == 2) { return map_u64_get_or(m, k, d); }
+    return map_get_or(m, k, d);
+}
+
+fn _rk_del(kind, m, k): i64 {
+    if (kind == 2) { return map_u64_delete(m, k); }
+    return map_delete(m, k);
+}
+
+# The bytes of a `cap`-slot table of `kind` (slots + the tombstone count word).
+fn _rk_table_bytes(kind, cap): i64 {
+    if (kind == 2) { return cap * 16 + 8; }
+    return cap * 24 + 8;
+}
+
+# How many of the first `n` keys answer their index (inserted as value i).
+fn _rk_held(kind, m, keys, from, n): i64 {
+    var held = 0;
+    var i = from;
+    while (i < n) {
+        if (_rk_get_or(kind, m, load64(keys + i * 8), 0 - 7) == i) { held = held + 1; }
+        i = i + 1;
+    }
+    return held;
+}
+
+# Insert keys [from, to) with value = index through `a`; returns the sum of the setters' answers.
+fn _rk_fill_a(kind, a, m, keys, from, to): i64 {
+    var rcs = 0;
+    var i = from;
+    while (i < to) { rcs = rcs + _rk_set_a(kind, a, m, load64(keys + i * 8), i); i = i + 1; }
+    return rcs;
+}
+
+var g_names: i64[3];
+store64(&g_names, "cstr");
+store64(&g_names + 8, "Str");
+store64(&g_names + 16, "u64");
+
+# test_group's line, with the key type: "=== <title> (<kind> keys) ===".
+fn _rk_group(title, kind): i64 {
+    var name = load64(&g_names + kind * 8);
+    syscall(1, 1, "=== ", 4);
+    syscall(1, 1, title, strlen(title));
+    syscall(1, 1, " (", 2);
+    syscall(1, 1, name, strlen(name));
+    syscall(1, 1, " keys) ===\n", 11);
+    return 0;
+}
+
+# ---- a counting Allocator that remembers every block it granted ----
+# cx: fl_alloc answers 0 by design (lib/freelist.cyr), so there it draws from alloc() and frees
+# nothing: the counts are the map's own calls either way.
+var g_allocs = 0;
+var g_frees = 0;
+var g_bad_frees = 0;
+var g_blocks: i64[64];
+var g_live: i64[64];
+var g_nblocks = 0;
+
+fn _rk_raw_alloc(size): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return alloc(size);
+    #endif
+    return fl_alloc(size);
+}
+
+fn _rk_raw_free(ptr): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    return fl_free(ptr);
+}
+
+fn _rk_va_alloc(state, size): i64 {
+    g_allocs = g_allocs + 1;
+    var p = _rk_raw_alloc(size);
+    if (p != 0 && g_nblocks < 64) {
+        store64(&g_blocks + g_nblocks * 8, p);
+        store64(&g_live + g_nblocks * 8, 1);
+        g_nblocks = g_nblocks + 1;
+    }
+    return p;
+}
+
+fn _rk_va_realloc(state, old_ptr, old_size, new_size): i64 {
+    var p = _rk_va_alloc(state, new_size);
+    if (p != 0 && old_ptr != 0) { memcpy(p, old_ptr, old_size); }
+    return p;
+}
+
+# A free of a block this Allocator never granted, or of one already freed, counts as bad (and is
+# not passed on).
+fn _rk_va_free(state, ptr): i64 {
+    g_frees = g_frees + 1;
+    var i = 0;
+    while (i < g_nblocks) {
+        if (load64(&g_blocks + i * 8) == ptr) {
+            if (load64(&g_live + i * 8) == 1) {
+                store64(&g_live + i * 8, 0);
+                return _rk_raw_free(ptr);
+            }
+        }
+        i = i + 1;
+    }
+    g_bad_frees = g_bad_frees + 1;
+    return 0;
+}
+
+fn _rk_va_reset(state): i64 { return 0; }
+
+fn _rk_count_reset(): i64 {
+    g_allocs = 0;
+    g_frees = 0;
+    g_bad_frees = 0;
+    g_nblocks = 0;
+    return 0;
+}
+
+# 1 when `ptr` is a block this Allocator granted and has not had freed. An address can be granted
+# again after its free (a large block's mapping is unmapped, and the next one may land where it
+# was — macOS does), so any live grant of it counts, not the first.
+fn _rk_is_live(ptr): i64 {
+    var i = 0;
+    while (i < g_nblocks) {
+        if (load64(&g_blocks + i * 8) == ptr && load64(&g_live + i * 8) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _rk_live_blocks(): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < g_nblocks) { n = n + load64(&g_live + i * 8); i = i + 1; }
+    return n;
+}
+
+var ca = allocator_new(&_rk_va_alloc, &_rk_va_realloc, &_rk_va_free, &_rk_va_reset, 0);
+
+fn _rk_counting_rows(kind): i64 {
+    _rk_group("5,000 inserts through a counting Allocator", kind);
+    var keys = _rk_pool(kind, 5000);
+    _rk_count_reset();
+    var m = _rk_new_a(kind, ca);
+    assert_eq(_rk_fill_a(kind, ca, m, keys, 0, 5000), 0, "every insert returned 0");
+    assert_eq(map_count(m), 5000, "count 5000");
+    assert_eq(map_cap(m), 8192, "cap 8192 (16 doubled 9 times)");
+    assert_eq(g_allocs, 11, "allocs: the header and 10 tables");
+    assert_eq(g_frees, 9, "frees: every outgrown table (0 before 6.7.21)");
+    assert_eq(g_bad_frees, 0, "no table freed twice, nothing freed that was not granted");
+    assert_eq(_rk_live_blocks(), 2, "what stays allocated: the header and the live table");
+    assert_eq(_rk_is_live(map_entries(m)), 1, "the live table was never freed");
+    assert_eq(_rk_held(kind, m, keys, 0, 5000), 5000, "all 5,000 values answer after 9 moves");
+    return 0;
+}
+
+_rk_counting_rows(0);
+_rk_counting_rows(1);
+_rk_counting_rows(2);
+
+# ---- a table with no EMPTY slot rebuilds at the same capacity into a fresh table ----
+# 12 live in 16, 8 deleted (counted), the other 4 slots tombstoned by hand (as majra relay.cyr
+# does): the in-place rebuild has no EMPTY slot to anchor its walk, so the insert at the trigger
+# rehashes into a fresh 16-slot table — and the old one goes back.
+fn _rk_plug_empties(kind, m): i64 {
+    var entries = map_entries(m);
+    var cap = map_cap(m);
+    var i = 0;
+    while (i < cap) {
+        if (kind == 2) {
+            if (load64(entries + i * 16) == 0) { store64(entries + i * 16, 0 - 1); }
+        } else {
+            if (load64(entries + i * 24 + 16) == 0) { store64(entries + i * 24 + 16, 2); }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _rk_no_empty_rows(kind): i64 {
+    _rk_group("a same-capacity rehash (no EMPTY slot) frees the table it leaves", kind);
+    var keys = _rk_pool(kind, 13);
+    _rk_count_reset();
+    var m = _rk_new_a(kind, ca);
+    assert_eq(_rk_fill_a(kind, ca, m, keys, 0, 12), 0, "12 inserts");
+    var i = 0;
+    while (i < 8) { _rk_del(kind, m, load64(keys + i * 8)); i = i + 1; }
+    _rk_plug_empties(kind, m);
+    var e0 = map_entries(m);
+    var f0 = g_frees;
+    assert_eq(_rk_set_a(kind, ca, m, load64(keys + 12 * 8), 12), 0, "the insert at the trigger");
+    assert(map_entries(m) != e0, "it rebuilt into a fresh table (anti-vacuous)");
+    assert_eq(map_cap(m), 16, "at the same capacity");
+    assert_eq(g_frees - f0, 1, "the table it left was freed (0 before 6.7.21)");
+    assert_eq(_rk_is_live(e0), 0, "the freed block is the old table");
+    assert_eq(g_bad_frees, 0, "no bad free");
+    assert_eq(_rk_held(kind, m, keys, 8, 13), 5, "the 5 live keys answer");
+    return 0;
+}
+
+_rk_no_empty_rows(0);
+_rk_no_empty_rows(1);
+_rk_no_empty_rows(2);
+
+#ifdef CYRIUS_TARGET_CX
+assert_eq(fl_alloc(64), 0, "premise (cx): fl_alloc answers 0, so the fl_allocator() rows do not apply");
+#endif
+#ifndef CYRIUS_TARGET_CX
+# ---- fl_allocator(): the outgrown table is back on its class list ----
+fn _rk_fl_rows(kind): i64 {
+    _rk_group("fl_allocator(): the outgrown 16-slot table goes back on its class list", kind);
+    var fa = fl_allocator();
+    var keys = _rk_pool(kind, 13);
+    var m = _rk_new_a(kind, fa);
+    assert_eq(_rk_fill_a(kind, fa, m, keys, 0, 12), 0, "12 inserts fit 16 slots");
+    var old = map_entries(m);
+    var sz = _rk_table_bytes(kind, 16);
+    var listed = fl_class_free_count(sz);
+    assert_eq(_rk_set_a(kind, fa, m, load64(keys + 12 * 8), 12), 0, "the 13th insert doubles");
+    assert_eq(map_cap(m), 32, "cap 32");
+    assert(map_entries(m) != old, "the map moved to a fresh table");
+    assert_eq(fl_class_free_count(sz), listed + 1, "the 16-slot table it left is on its class list");
+    assert_eq(fl_alloc(sz), old, "and fl_alloc hands that block out next");
+    assert_eq(_rk_held(kind, m, keys, 0, 13), 13, "the 13 values moved with the map");
+    return 0;
+}
+
+_rk_fl_rows(0);
+_rk_fl_rows(1);
+_rk_fl_rows(2);
+
+# ---- failure injection: the doubling refused, then served ----
+fn _rk_refused_rows(kind): i64 {
+    _rk_group("fl_fail_after: a refused doubling leaves the map unchanged and frees nothing", kind);
+    var fa = fl_allocator();
+    var keys = _rk_pool(kind, 13);
+    var m = _rk_new_a(kind, fa);
+    assert_eq(_rk_fill_a(kind, fa, m, keys, 0, 12), 0, "12 inserts fit 16 slots");
+    var old = map_entries(m);
+    var sz = _rk_table_bytes(kind, 16);
+    var listed = fl_class_free_count(sz);
+    fl_fail_after(0);
+    assert_eq(_rk_set_a(kind, fa, m, load64(keys + 12 * 8), 12), 0 - 1, "the 13th insert is refused: -1");
+    assert_eq(map_count(m), 12, "count unchanged (12)");
+    assert_eq(map_cap(m), 16, "cap unchanged (16)");
+    assert_eq(map_entries(m), old, "the table unchanged");
+    assert_eq(fl_class_free_count(sz), listed, "nothing was freed");
+    assert_eq(_rk_get_or(kind, m, load64(keys + 12 * 8), 0 - 7), 0 - 7, "the refused key is absent");
+    assert_eq(_rk_held(kind, m, keys, 0, 12), 12, "the 12 earlier values answer");
+    assert_eq(_rk_set_a(kind, fa, m, load64(keys + 3 * 8), 3), 0, "an overwrite needs no table: served");
+    fl_fail_after(0 - 1);
+    assert_eq(_rk_set_a(kind, fa, m, load64(keys + 12 * 8), 12), 0, "served again: the insert doubles");
+    assert_eq(map_cap(m), 32, "cap 32");
+    assert_eq(fl_class_free_count(sz), listed + 1, "and the outgrown table goes back");
+    assert_eq(_rk_held(kind, m, keys, 0, 13), 13, "all 13 values answer");
+    return 0;
+}
+
+_rk_refused_rows(0);
+_rk_refused_rows(1);
+_rk_refused_rows(2);
+
+# ---- poison_allocator(): the free comes after the moves ----
+fn _rk_poison_rows(kind): i64 {
+    _rk_group("poison_allocator(): 5,000 inserts, no use of a freed table", kind);
+    var pa = poison_allocator();
+    var keys = _rk_pool(kind, 5000);
+    var v0 = poison_violations();
+    var m = _rk_new_a(kind, pa);
+    assert_eq(_rk_fill_a(kind, pa, m, keys, 0, 5000), 0, "every insert returned 0");
+    assert_eq(_rk_held(kind, m, keys, 0, 5000), 5000, "all 5,000 values answer");
+    poison_sweep();
+    assert_eq(poison_violations() - v0, 0, "the sweep finds no write to a freed table");
+    return 0;
+}
+
+_rk_poison_rows(0);
+_rk_poison_rows(1);
+_rk_poison_rows(2);
+#endif
+
+# ---- a default-allocator map's doubling refused inside an alloc_push(test_allocator()) scope ----
+fn _rk_scope_rows(kind): i64 {
+    _rk_group("alloc_push(test_allocator()): a default-allocator doubling refused, then served", kind);
+    var da = default_alloc();
+    var keys = _rk_pool(kind, 13);
+    var m = _rk_new_a(kind, da);
+    assert_eq(_rk_fill_a(kind, da, m, keys, 0, 12), 0, "12 inserts fit 16 slots");
+    var old = map_entries(m);
+    var t = test_allocator();
+    test_allocator_fail_after(t, 0);
+    assert_eq(alloc_push(t), 0, "alloc_push(test_allocator()) set to fail at once");
+    assert_eq(_rk_set_a(kind, da, m, load64(keys + 3 * 8), 3), 0, "an overwrite needs no table: served");
+    assert_eq(_rk_set_a(kind, da, m, load64(keys + 12 * 8), 12), 0 - 1, "the doubling is refused: -1");
+    assert_eq(test_allocator_alloc_count(t), 1, "the scope's allocator saw the one table request");
+    assert_eq(map_count(m), 12, "count unchanged (12)");
+    assert_eq(map_cap(m), 16, "cap unchanged (16)");
+    assert_eq(map_entries(m), old, "the table unchanged");
+    assert_eq(alloc_pop(), 0, "alloc_pop()");
+    assert_eq(_rk_set_a(kind, da, m, load64(keys + 12 * 8), 12), 0, "after the pop the insert doubles");
+    assert_eq(map_cap(m), 32, "cap 32");
+    assert_eq(_rk_held(kind, m, keys, 0, 13), 13, "all 13 values answer");
+    return 0;
+}
+
+_rk_scope_rows(0);
+_rk_scope_rows(1);
+_rk_scope_rows(2);
+
+var r = assert_summary();

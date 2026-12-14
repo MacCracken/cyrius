@@ -9857,6 +9857,11 @@ other Allocator by `alloc_via` + copy + `free_via` of the outgrown buffer (skipp
 `alloc_via` hands back the buffer the vec already holds). So every buffer of a vec grown through a
 freeing Allocator (`fl_allocator()`, `poison_allocator()`, your own) must come from that
 Allocator, and a pointer to its old data (`vec_as_slice`'s snapshot included) dies at the growth.
+A map's rehash does the same with the table it outgrows (6.7.21): once every live entry is in the
+new table, `map_set_a` / `map_u64_set_a` hand the old one to `free_via` (a map grown to 5,000
+entries through a freeing Allocator kept its 9 outgrown tables). So a map grown through a freeing
+Allocator takes every table from it — build it with `map_new_a(a)` and grow it with the same `a` —
+and a pointer into `map_entries` dies at a new-key insert.
 
 A constructor that takes two or more blocks through its Allocator — `vec_new_a`, `map_new_a` and
 its Str / u64 forms, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`,
