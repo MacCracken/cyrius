@@ -10514,11 +10514,13 @@ reads its home and `TEMP`, and sets the variables it hands the compiler and a te
   user's plant was the program's user database (measured on cass: the filed repro's
   `pwd_getpwnam("root")` printed the plant's home, `/planted`). A PE build opens nothing now, under
   wine too (whose `Z:` shows the Linux host's own `/etc`, which the readers used to read).
-- The stdlib holds that rule for every Linux system path a Windows program could reach: the resolver
-  never reads `/etc/hosts` or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to
-  `/dev/urandom` (6.6.11), the trust store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv`
-  never reads `/proc/self/environ` (6.5.45), and neither does the CLI, whose home is never the POSIX
-  default `/root` (CYRIUS-2026-0048). Since 6.7.20 `dynlib_read_auxv` answers -1 there, the
+- The stdlib holds that rule for every Linux system path a Windows program could reach — except the
+  yukti fold (mount / block-device queries: `/proc/self/mountinfo`, `/proc/mounts`, `/sys/…`) and the
+  mabda fold (`/dev/dri`), filed for their upstream releases: the resolver never reads `/etc/hosts`
+  or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to `/dev/urandom` (6.6.11), the trust
+  store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv` never reads `/proc/self/environ`
+  (6.5.45), and neither does the CLI, whose home is never the POSIX default `/root`
+  (CYRIUS-2026-0048). Since 6.7.20 `dynlib_read_auxv` answers -1 there, the
   open-failed answer (Windows has no auxv; it read `C:\proc\self\auxv`, page size and the
   `AT_RANDOM` / `AT_SYSINFO_EHDR` pointers included, out of whatever another user put there), and
   `regression_pipe_to_bin_capture` / `regression_exec_in_dir3` with no capture file no longer open
