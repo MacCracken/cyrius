@@ -119,6 +119,11 @@
 #       RED axis 5 (exit 2, `pe=131072`: access -1, readlink / stat -38); the lib's alone -> green
 #       here (cxvm answers it), RED in pe_reroute_failure_errno.sh axis 4 (path_failure_errno's
 #       null rows, -1 and the fault), measured
+# MU17 (6.7.20, the empty-target row 262144) programs/cxvm.cyr and lib/syscalls_windows.cyr at ef05c8b5a
+#       -> RED axis 5 (exit 2, `pe=262144`: wine made the link; cass's answered -1); on ecb and ach the
+#       fixture exits 19, `lin=262144` (Darwin made the link), measured; the lib's check alone reverted
+#       -> green here (cxvm answers it off Linux), RED in pe_reroute_failure_errno.sh axis 4
+#       (path_failure_errno's empty-target row: wine 0)
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86 and aarch64), the aarch64 cross
 # compiler and the PE cross compiler are built from THIS tree (CYCC_CX / CXVM override the first two).

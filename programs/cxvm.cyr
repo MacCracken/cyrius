@@ -1680,6 +1680,12 @@ fn cx_run(code, code_len): i64 {
             }
             elif (sn == 88) {
                 sfault = _cx_syspath(s2, &sx); s2 = load64(&sx);
+                # An empty target is -ENOENT on Linux, before the link name is read; a Darwin host
+                # made the link (0) and a Windows one answered -1, so off Linux cxvm answers it.
+                # CHANGELOG [6.7.20]
+                #ifndef CYRIUS_TARGET_LINUX
+                if (sfault == 0 && s2 != 0 && load8(s2) == 0) { sfault = 0 - 2; }
+                #endif
                 if (sfault == 0) { sfault = _cx_hostpath(s3, &sx); s3 = load64(&sx); }
                 #ifdef CYRIUS_TARGET_WIN
                 if (sfault == 0 && _cx_win_refused(s2) == 1) { sfault = 0 - 2; }

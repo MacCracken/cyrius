@@ -880,6 +880,10 @@ fn sys_truncate(path, length): i64 {
 # open() of the same path worked. CHANGELOG [6.6.9], [6.7.12]
 fn sys_symlink(target, linkpath): i64 {
     if (target == 0 || linkpath == 0) { return 0 - 14; }   # -EFAULT, as sys_open (6.7.20)
+    # An empty target is -2 (-ENOENT), as Linux answers it: CreateSymbolicLinkW refused it with a
+    # code the Win32 table leaves -1 (cass), which reads as the link policy, and wine made the link.
+    # CHANGELOG [6.7.20]
+    if (load8(target) == 0) { return 0 - 2; }
     # The resolved target, NARROW, for the kind probe (the GetFileAttributesW reroute takes UTF-8
     # and widens it into 32768 units, so 98304 bytes hold anything it can accept: a longer join is
     # past what Windows can resolve through the link at all, and is refused).

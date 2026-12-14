@@ -16,7 +16,7 @@
 # Windows' (the PE routes; -ENOSYS, -38, where the PE peer has only a stub). One line
 # `cxh lin=<mask> pe=<mask>` goes to stdout, then the run exits 77 when every row has the Linux
 # answer, 78 when every row has the Windows one, and otherwise the lowest failing Linux row's number
-# (1..18: row 1 is bit 1, row 18 bit 131072). The exit itself is the exit_group row: a 77 / 78 can
+# (1..19: row 1 is bit 1, row 19 bit 262144). The exit itself is the exit_group row: a 77 / 78 can
 # only come from exit_group(77 / 78), and exit(3) follows it in case it returns.
 #
 # The whole program sits under `#ifndef CYRIUS_ARCH_AARCH64`: its raw numbers are x86-Linux's, which
@@ -492,6 +492,16 @@ fn _cxh_null(): i64 {
     return bad;
 }
 
+# An empty symlink target is -2 (-ENOENT) on every host, as Linux answers it before the link name is
+# read (6.7.20): a Darwin host made the link (0) and a Windows one answered -1 (cass; wine made it).
+# 0 the answer: -2 and no link.
+fn _cxh_empty_target(): i64 {
+    var a = syscall(88, "", "cxh_el2");
+    var u = syscall(87, "cxh_el2");
+    if (a == 0 - 2 && u == 0 - 2) { return 0; }
+    return 1;
+}
+
 var me = syscall(39);
 _cxh_row(1, me > 0, me > 0);
 var pp = syscall(110);
@@ -542,6 +552,8 @@ var dv = _cxh_devlist();
 _cxh_row(65536, dv == 0, dv == 1);
 var nu = _cxh_null();
 _cxh_row(131072, nu == 0, nu == 0);
+var et = _cxh_empty_target();
+_cxh_row(262144, et == 0, et == 0);
 
 var line[64];
 store64(&line, 0x3D6E696C20687863);           # "cxh lin="

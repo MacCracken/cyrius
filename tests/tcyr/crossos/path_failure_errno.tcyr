@@ -337,6 +337,15 @@ assert_eq(sys_rename(0, f), 0 - 14, "rename(NULL, file) is -14 (Windows answered
 assert_eq(sys_rename(f, 0), 0 - 14, "rename(file, NULL) is -14 (Windows answered -1)");
 assert_eq(xsymlink(0, lnk), 0 - 14, "symlink(NULL, link) is -14 (Windows faulted)");
 assert_eq(xsymlink("f", 0), 0 - 14, "symlink(target, NULL) is -14 (Windows faulted)");
+# An empty symlink target is -2 (-ENOENT), as Linux answers it (6.7.20): Windows answered -1 (cass,
+# read as its link policy) and wine made the link. Darwin makes it natively (0, measured on ecb and
+# ach); a cx guest reads -2 on every host's cxvm.
+var et_want = 0 - 2;
+#ifdef CYRIUS_TARGET_MACOS
+et_want = 0;
+#endif
+assert_eq(xsymlink("", lnk), et_want, "a link with an empty target is -2 (Windows answered -1; Darwin makes it)");
+xunlink(lnk);
 
 test_group("cleanup succeeds");
 assert_eq(sys_unlink(f), 0, "unlink of the file is 0");
