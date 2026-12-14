@@ -1,0 +1,204 @@
+# net_socket_timeout_getters.tcyr — 6.7.21: lib/net.cyr's sock_get_recv_timeout /
+# sock_get_send_timeout read a socket's SO_RCVTIMEO / SO_SNDTIMEO back, in milliseconds (0 = none),
+# on every host target (issues/2026-12-08-net-has-no-socket-timeout-getters.md).
+#
+# ⛔ WHY. lib/net.cyr could set a socket's timeouts (sock_set_recv_timeout / _send_timeout) and not
+# read them: a wrapper (sandhi's sandhi_conn_send_all / _recv_all) that retries an interrupted call
+# could not re-arm only what is left of a timeout it did not arm, and retried with the whole
+# timeout again. Both getters go through one per-OS read, _net_get_timeo: getsockopt(2) and a
+# timeval on Linux and macOS (Darwin's tv_usec is an i32), ws2_32 getsockopt and a DWORD of
+# milliseconds on Windows; agnos reads the syscall peer's own per-socket deadline table.
+#
+# THE ROWS (a fresh TCP socket, then a fresh UDP socket — G6 is G1 – G5 again on UDP)
+#   G1  a fresh socket reads 0 / 0 (no receive, no send timeout)
+#   G2  the receive timeout set to 1.5 s reads 1500
+#   G3  the send timeout set to 0.2 s reads 200, and the receive timeout still reads 1500
+#   G4  500 us reads 1 <= v <= 10 on both sides, never 0 ("none"): the microseconds round UP to a
+#       whole millisecond, and Linux keeps the timeout in jiffies (1 ms at HZ 1000, 10 ms at 100)
+#   G5  both set back to 0 read 0
+#   G7  an fd that is no socket answers a negative errno: a file -ENOTSOCK (Linux 88, Darwin 38,
+#       Windows 10038), a closed socket and -1 -EBADF on POSIX (Windows: 10038 for both)
+#   E   THE EMULATOR WITNESS (POSIX): a raw getsockopt(SO_RCVTIMEO) of a set 1.5 s timeout. On
+#       hardware it stores a whole timeval (16 bytes). qemu-user (11.1) answers success with a
+#       stored length of 0 and writes nothing — there the getters answer -EINVAL (22), never a
+#       false 0, and G1 – G6 are skipped by name; the same aarch64 binary passes them on pi.
+#   N   cx: cxvm serves no getsockopt (a pointer argument), so both answer -ENOSYS (38). agnos is
+#       pinned by tests/gates/platform/agnos_negative_fd_not_socket.sh's A4 (run on the host).
+#
+# MEASURED BEFORE (the 6.7.20 lib): the file does not compile on any target — neither getter
+# exists.
+# MEASURED AFTER: 41 of 41 on x86_64 Linux, pi, ecb, ach, wine and cass; 17 of 17 (E + G7) under
+# qemu-aarch64; the N rows under cxvm.
+# MUTATIONS (6.7.21): the usec round-up made a truncation — G4 reads 0 on ecb and ach (4 rows RED;
+# Linux stores the tick, 1000 us, and Windows whole milliseconds, so those stay green); the
+# short-store check dropped — the 6 E rows read 0 under qemu-aarch64 (RED). Darwin's tv_usec read
+# as an i64 stays green: xnu zeroes the 4 padding bytes after it.
+# CHANGELOG [6.7.21]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+# E: 1 when this host's getsockopt stores no timeval for SO_RCVTIMEO (an emulator), else 0.
+fn _gt_emulated(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return 0;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var t, fd = tcp_socket();
+    if (is_err_result(t) == 1) { return 0; }
+    sock_set_recv_timeout(fd, 1, 500000);
+    var v[16];
+    var vl[8];
+    memset(&v, 0, 16);
+    store64(&vl, 16);
+    var r = syscall(55, fd, SOL_SOCKET, SO_RCVTIMEO, &v, &vl);    # getsockopt, raw
+    sock_close(fd);
+    if (r == 0 && (load64(&vl) & 0xFFFFFFFF) == 0) { return 1; }
+    return 0;
+    #endif
+}
+
+# "<a><b>" in a fresh arena string.
+fn _gt_cat(a, b): i64 {
+    var la = strlen(a);
+    var lb = strlen(b);
+    var p = alloc(la + lb + 1);
+    memcpy(p, a, la);
+    memcpy(p + la, b, lb);
+    store8(p + la + lb, 0);
+    return p;
+}
+
+# G1 – G5 on socket `fd` (`tcp` 1), or G6 — the same rows — on a UDP socket (`tcp` 0).
+fn _gt_value_rows(fd, kind, tcp): i64 {
+    var u = "";
+    if (tcp == 0) { u = "G6 (UDP) "; }
+    test_group(kind);
+    assert_eq(sock_get_recv_timeout(fd), 0, _gt_cat(u, "G1 a fresh socket's receive timeout reads 0 (none)"));
+    assert_eq(sock_get_send_timeout(fd), 0, _gt_cat(u, "G1 …and its send timeout 0"));
+    assert_eq(sock_set_recv_timeout(fd, 1, 500000), 0, _gt_cat(u, "G2 set the receive timeout to 1.5 s"));
+    assert_eq(sock_get_recv_timeout(fd), 1500, _gt_cat(u, "G2 …it reads 1500"));
+    assert_eq(sock_get_send_timeout(fd), 0, _gt_cat(u, "G2 …the send timeout still reads 0"));
+    assert_eq(sock_set_send_timeout(fd, 0, 200000), 0, _gt_cat(u, "G3 set the send timeout to 0.2 s"));
+    assert_eq(sock_get_send_timeout(fd), 200, _gt_cat(u, "G3 …it reads 200"));
+    assert_eq(sock_get_recv_timeout(fd), 1500, _gt_cat(u, "G3 …the receive timeout still reads 1500"));
+    assert_eq(sock_set_recv_timeout(fd, 0, 500), 0, _gt_cat(u, "G4 set the receive timeout to 500 us"));
+    assert_eq(sock_set_send_timeout(fd, 0, 500), 0, _gt_cat(u, "G4 set the send timeout to 500 us"));
+    var rv = sock_get_recv_timeout(fd);
+    var sv = sock_get_send_timeout(fd);
+    assert(rv >= 1 && rv <= 10, _gt_cat(u, "G4 …the receive timeout reads 1 <= v <= 10, never 0 (none)"));
+    assert(sv >= 1 && sv <= 10, _gt_cat(u, "G4 …the send timeout reads 1 <= v <= 10, never 0 (none)"));
+    assert_eq(sock_set_recv_timeout(fd, 0, 0), 0, _gt_cat(u, "G5 set the receive timeout back to 0"));
+    assert_eq(sock_set_send_timeout(fd, 0, 0), 0, _gt_cat(u, "G5 set the send timeout back to 0"));
+    assert_eq(sock_get_recv_timeout(fd), 0, _gt_cat(u, "G5 …the receive timeout reads 0"));
+    assert_eq(sock_get_send_timeout(fd), 0, _gt_cat(u, "G5 …the send timeout reads 0"));
+    return 0;
+}
+
+# The E rows: on an emulator that stores nothing, every read is -EINVAL, never 0.
+fn _gt_emulated_rows(fd, kind): i64 {
+    test_group(kind);
+    assert_eq(sock_get_recv_timeout(fd), 0 - 22, "E a fresh socket's receive timeout: -EINVAL, never a false 0");
+    assert_eq(sock_set_recv_timeout(fd, 1, 500000), 0, "E the receive timeout is still set (1.5 s)");
+    assert_eq(sock_get_recv_timeout(fd), 0 - 22, "E …and reads -EINVAL, not 0 (none)");
+    assert_eq(sock_get_send_timeout(fd), 0 - 22, "E the send timeout: -EINVAL");
+    return 0;
+}
+
+fn _gt_rows(emu): i64 {
+    var tt, tfd = tcp_socket();
+    assert_eq(is_err_result(tt), 0, "a TCP socket");
+    var ut, ufd = udp_socket();
+    assert_eq(is_err_result(ut), 0, "a UDP socket");
+    if (is_err_result(tt) == 1 || is_err_result(ut) == 1) { return 0; }
+    if (emu == 1) {
+        _gt_emulated_rows(tfd, "6.7.21 — E: this host's getsockopt stores no timeval (qemu-user): TCP");
+        _gt_emulated_rows(ufd, "6.7.21 — E: …and UDP");
+        println("  skip: G1 – G6 — this host's getsockopt(SO_RCVTIMEO) stores nothing (qemu-user)");
+    } else {
+        _gt_value_rows(tfd, "6.7.21 — G1 – G5: a TCP socket's timeouts read back in milliseconds", 1);
+        _gt_value_rows(ufd, "6.7.21 — G6: a UDP socket's the same", 0);
+    }
+    sock_close(tfd);
+    sock_close(ufd);
+    return 0;
+}
+
+# The value a file fd's getsockopt answers on this target: -ENOTSOCK.
+fn _gt_enotsock(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return 0 - 10038;
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 38;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_MACOS
+    return 0 - 88;
+    #endif
+    #endif
+}
+
+# The value a closed socket's and -1's getsockopt answers: -EBADF on POSIX, -WSAENOTSOCK on Windows.
+fn _gt_ebadf(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return 0 - 10038;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return 0 - 9;
+    #endif
+}
+
+fn _gt_error_rows(): i64 {
+    test_group("6.7.21 — G7: an fd that is no socket answers a negative errno, never a timeout");
+    var ct, cfd = tcp_socket();
+    assert_eq(is_err_result(ct), 0, "G7 a TCP socket to close");
+    if (is_err_result(ct) == 0) {
+        sock_close(cfd);
+        assert_eq(sock_get_recv_timeout(cfd), _gt_ebadf(),
+          "G7 a closed socket's receive timeout: -EBADF (Windows -WSAENOTSOCK)");
+        assert_eq(sock_get_send_timeout(cfd), _gt_ebadf(), "G7 a closed socket's send timeout: the same");
+    }
+    assert_eq(sock_get_recv_timeout(0 - 1), _gt_ebadf(), "G7 fd -1: -EBADF (Windows -WSAENOTSOCK)");
+    var path = "_net_timeout_getters_probe.bin";
+    xunlink(path);
+    var ffd = file_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0x1A4);
+    assert(ffd >= 0, "G7 a scratch file");
+    if (ffd < 0) { return 0; }
+    assert_eq(sock_get_recv_timeout(ffd), _gt_enotsock(),
+      "G7 a file's receive timeout: -ENOTSOCK (Linux 88, Darwin 38, Windows 10038)");
+    assert_eq(sock_get_send_timeout(ffd), _gt_enotsock(), "G7 a file's send timeout: the same");
+    file_close(ffd);
+    xunlink(path);
+    return 0;
+}
+
+_gt_rows(_gt_emulated());
+_gt_error_rows();
+#endif
+#endif
+
+#ifdef CYRIUS_TARGET_CX
+test_group("6.7.21 — N cx: cxvm serves no getsockopt");
+assert_eq(sock_get_recv_timeout(3), 0 - 38, "N cx: sock_get_recv_timeout answers -ENOSYS");
+assert_eq(sock_get_send_timeout(3), 0 - 38, "N cx: sock_get_send_timeout answers -ENOSYS");
+println("  skip: cx has no getsockopt — G1 – G7 not run");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+test_group("6.7.21 — agnos: the syscall peer's deadline table");
+var at, afd = tcp_socket();
+assert_eq(sock_get_recv_timeout(afd), 30000, "N agnos: a fresh socket reads the peer's 30 s default, never 0");
+assert_eq(sock_get_send_timeout(afd), 30000, "N agnos: …on the send side too");
+assert_eq(sock_set_recv_timeout(afd, 1, 500000), 0, "N agnos: set 1.5 s");
+assert_eq(sock_get_recv_timeout(afd), 1500, "N agnos: …reads 1500");
+assert_eq(sock_get_recv_timeout(0 - 1), 0 - 9, "N agnos: fd -1 is -EBADF");
+assert_eq(sock_get_recv_timeout(1), 0 - 88, "N agnos: fd 1 is -ENOTSOCK");
+sock_close(afd);
+#endif
+
+var r = assert_summary();

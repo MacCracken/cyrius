@@ -2707,6 +2707,8 @@ net::sock_bind/3
 net::sock_clear_nonblocking/2
 net::sock_close/1
 net::sock_connect/3
+net::sock_get_recv_timeout/1
+net::sock_get_send_timeout/1
 net::sock_listen/2
 net::sock_recv/3
 net::sock_recv_a/4

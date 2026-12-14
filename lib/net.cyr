@@ -543,6 +543,21 @@ fn _net_os_setopt(fd, level, name, val, vallen): i64 {
     #endif
 }
 
+# getsockopt(fd, level, name, val, lenp): 0 or -errno. `lenp` points to the value's byte length
+# (an int: the low 4 bytes of an 8-byte word), which the OS rewrites with the length it stored.
+# Windows: ws2_32 getsockopt (the 0xF026 reroute, as _net_win_connect_nb's SO_ERROR read). POSIX:
+# getsockopt(2), syscall 55 — renumbered on Mach-O and aarch64 Linux by ESYSXLAT, as
+# net_connect_sa_nb's. CHANGELOG [6.7.21]
+fn _net_os_getopt(fd, level, name, val, lenp): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    if (_win_fd_aliases(fd) == 1) { return 0 - 9; }    # never a descriptor (6.7.16)
+    return _net_wsa_rc(syscall(0xF026, fd, level, name, val, lenp));
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return syscall(55, fd, level, name, val, lenp);
+    #endif
+}
+
 # setsockopt with a 4-byte int value `v`, held on the stack (setsockopt copies it in): 0 or
 # -errno. The one body for the int options sock_reuse, sock_reuseport, sock_set_nodelay and the
 # multicast TTL / loop / interface setters each open-coded. CHANGELOG [6.7.18]
@@ -604,6 +619,59 @@ fn _net_set_timeo(fd, opt, secs, usecs): i64 {
     #endif
     return _net_os_setopt(fd, SOL_SOCKET, opt, tv, 16);
     #endif
+}
+
+# Read SO_RCVTIMEO / SO_SNDTIMEO (`opt`) back: the timeout in milliseconds, 0 for none, or -errno.
+# Windows stores a DWORD of milliseconds; POSIX a timeval, whose microseconds round UP to a whole
+# millisecond so a set sub-millisecond timeout never reads as 0 ("none"). Linux keeps the timeout
+# in jiffies, so a value reads back rounded up to the tick (500 us is {0, 1000} at HZ 1000).
+# A success that stored fewer bytes than the value's size is no reading: -EINVAL, never 0 ("none").
+# qemu-user (11.1) answers SO_RCVTIMEO / SO_SNDTIMEO so — 0 with a stored length of 0 and nothing
+# written — while the same aarch64 binary reads the timeout on hardware. CHANGELOG [6.7.21]
+fn _net_get_timeo(fd, opt): i64 {
+    var v[16];
+    var vlen[8];
+    memset(&v, 0, 16);
+    #ifdef CYRIUS_TARGET_WIN
+    store64(&vlen, 4);
+    var rw = _net_os_getopt(fd, SOL_SOCKET, opt, &v, &vlen);
+    if (rw < 0) { return rw; }
+    if ((load64(&vlen) & 0xFFFFFFFF) < 4) { return 0 - 10022; }   # WSAEINVAL: nothing stored
+    return load32(&v) & 0xFFFFFFFF;                            # a DWORD of milliseconds
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    store64(&vlen, 16);
+    var r = _net_os_getopt(fd, SOL_SOCKET, opt, &v, &vlen);
+    if (r < 0) { return r; }
+    if ((load64(&vlen) & 0xFFFFFFFF) < 16) { return 0 - 22; }     # EINVAL: no timeval stored
+    var secs = load64(&v);
+    #ifdef CYRIUS_TARGET_MACOS
+    var usecs = load32(&v + 8) & 0xFFFFFFFF;                   # Darwin's tv_usec is an i32
+    #else
+    var usecs = load64(&v + 8);
+    #endif
+    return secs * 1000 + (usecs + 999) / 1000;
+    #endif
+}
+#endif
+
+#ifdef CYRIUS_TARGET_AGNOS
+# agnos: 0 when `fd` is a tagged socket fd, else Linux's answer for it — -EBADF (9) for a negative
+# fd, -ENOTSOCK (88) for any other (sock_bind's refusal). CHANGELOG [6.7.21]
+fn _net_agnos_sock_err(fd): i64 {
+    if (_agnos_is_sock_fd(fd) == 1) { return 0; }
+    if (fd < 0) { return 0 - 9; }
+    return 0 - 88;
+}
+
+# agnos: the deadline in force for tagged socket `fd` from the syscall peer's table `tbl`
+# (_agnos_sock_rcvto_us / _agnos_sock_sndto_us), in milliseconds rounded up — the peer's 30 s
+# default when none was set, never 0 — or _net_agnos_sock_err's refusal. No kernel call.
+# CHANGELOG [6.7.21]
+fn _net_agnos_get_tmo(tbl, fd): i64 {
+    var e = _net_agnos_sock_err(fd);
+    if (e < 0) { return e; }
+    return (_agnos_sock_tmo(tbl, fd) + 999) / 1000;
 }
 #endif
 
@@ -698,6 +766,33 @@ fn sock_set_send_timeout(fd, secs, usecs): i64 {
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     return _net_set_timeo(fd, SO_SNDTIMEO, secs, usecs);
+    #endif
+}
+
+# The receive timeout (SO_RCVTIMEO) socket `fd` has, in milliseconds: 0 when none is set (a
+# blocking read waits for ever), or a negative errno (an fd that is not a socket: -ENOTSOCK). A
+# timeout set with sock_set_recv_timeout reads back rounded UP to a whole millisecond — never 0 for
+# a set sub-millisecond one — and on Linux up to the kernel's tick (1 ms at HZ 1000, 4 ms at 250).
+# agnos: the deadline the syscall peer enforces, so 30,000 (its default) when none was set, never 0
+# — an agnos socket read is always bounded. CHANGELOG [6.7.21]
+fn sock_get_recv_timeout(fd): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return _net_agnos_get_tmo(&_agnos_sock_rcvto_us, fd);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return _net_get_timeo(fd, SO_RCVTIMEO);
+    #endif
+}
+
+# The send timeout (SO_SNDTIMEO) socket `fd` has, in milliseconds: 0 when none is set, or a
+# negative errno — sock_get_recv_timeout's contract, for the send side (agnos: 30,000 when none
+# was set). CHANGELOG [6.7.21]
+fn sock_get_send_timeout(fd): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return _net_agnos_get_tmo(&_agnos_sock_sndto_us, fd);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return _net_get_timeo(fd, SO_SNDTIMEO);
     #endif
 }
 

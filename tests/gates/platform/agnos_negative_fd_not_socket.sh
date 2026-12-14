@@ -44,6 +44,14 @@
 #       sock_connect guards (lib/net.cyr). _agnos_listen_start's and net_connect_nb's guards have
 #       no host-observable answer (the arm's guard answers first; net_connect_nb's error is -1
 #       either way): axis 13 of agnos_peer_fake_kernel.sh pins them by trace (no #56 / #47).
+#
+# 6.7.21 — A4: the socket timeout getters (issues/2026-12-08-net-has-no-socket-timeout-getters.md).
+# On agnos sock_get_recv_timeout / sock_get_send_timeout read the syscall peer's per-socket
+# deadline table, in ms: 30000 (the peer's default) on a fresh socket, never 0; 1500 after 1.5 s;
+# 1 after 500 us; 30000 again after 0. A non-socket fd is refused first, as the other arms: -9 for
+# a negative fd, -88 for any other. No kernel call, so it runs on the host.
+#   M11  ANTI-VACUOUS: _net_agnos_sock_err's guard removed — the getter reads slot `fd & 7`'s
+#        deadline for -1, fd 1 and AGNOS_SOCK_TAG + 9 (30000 each), so A4 goes RED.
 # The register-level rows (sys_write(-1) is write#1 with a1 = -1 and no #48, sys_read(-1) is
 # read#5, sys_close(-1) issues no #50 and no #6, AGNOS_SOCK_TAG + 8 is not a socket, slot 7
 # stays live) are axis 9 of agnos_peer_fake_kernel.sh; the 6.7.12 arms' traces are its axis 13.
@@ -204,12 +212,52 @@ var HOST_SYS_EXIT = 60;
 syscall(HOST_SYS_EXIT, 0);
 EOF
 
+# A4 (6.7.21): the timeout getters on a fresh tagged socket, then on three fds that are no socket.
+cat > "$T/tmo.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
+fn show(v) { fmt_int(v); sys_write(1, "\n", 1); return 0; }
+fn main() {
+    _agnos_conn_init();
+    var t, fd = tcp_socket();
+    show(sock_get_recv_timeout(fd));
+    show(sock_get_send_timeout(fd));
+    show(sock_set_recv_timeout(fd, 1, 500000));
+    show(sock_get_recv_timeout(fd));
+    show(sock_get_send_timeout(fd));
+    show(sock_set_send_timeout(fd, 0, 500));
+    show(sock_get_send_timeout(fd));
+    show(sock_set_recv_timeout(fd, 0, 0));
+    show(sock_get_recv_timeout(fd));
+    show(sock_get_recv_timeout(0 - 1));
+    show(sock_get_send_timeout(1));
+    show(sock_get_recv_timeout(AGNOS_SOCK_TAG + 9));
+    sock_close(fd);
+    return 0;
+}
+main();
+#ifdef CYRIUS_TARGET_AGNOS
+var HOST_SYS_EXIT = 60;
+#endif
+syscall(HOST_SYS_EXIT, 0);
+EOF
+
 # $1 = lib/ dir → A2's four answers, then A3's twelve, on one line
 run_612() { echo "$(run_repro "$1" "$T/repro2.cyr") | $(run_repro "$1" "$T/arms.cyr")"; }
 A3OK="9 88 88 -1 0 9 88 9 88 9 88 -1"
 echo "A2 + A3 — the 6.7.12 filed repro, and every agnos net arm's answer for a non-socket fd:"
 check "A2 sock_bind(-1) Err, slot 7 port 0, _agnos_fd_listen(-1) -1, slot 7 keeps conn #4 | A3 Err(9) / Err(88) from every arm, no stash" \
     "1 0 -1 4 | $A3OK" "$(run_612 "$R")"
+run_tmo() { run_repro "$1" "$T/tmo.cyr"; }
+A4OK="30000 30000 0 1500 30000 0 1 0 30000 -9 -88 -88"
+echo "A4 — the timeout getters read the peer's deadline table (6.7.21):"
+check "A4 30000 / 30000 fresh, 1500 after 1.5 s, 1 after 500 us, 30000 after 0; -9 / -88 / -88 for no socket" \
+    "$A4OK" "$(run_tmo "$R")"
 
 # ── M1-M10: one fix line put back per mutant ────────────────────────────────────────────────
 P=lib/syscalls_x86_64_agnos.cyr
@@ -255,6 +303,10 @@ check "M9 net.cyr sock_accept without its guard: Err(1), not EBADF / ENOTSOCK" \
 m10=$(mutant "net sock_connect guard" "$N" "$(ng 'fn sock_connect(fd, addr, port) : Result {')" run_612)
 check "M10 net.cyr sock_connect without its guard: #47 is issued (the host's recvmsg -> Err(1))" \
     "1 0 -1 4 | 9 88 88 -1 0 9 88 9 88 1 1 -1" "$m10"
+echo "M11 — the getters' guard, removed alone, makes A4 RED (6.7.21):"
+m11=$(mutant "getter guard" "$N" '/^fn _net_agnos_sock_err(fd): i64 {$/{n;s/^    if (_agnos_is_sock_fd(fd) == 1) { return 0; }$/    return 0;/;}' run_tmo)
+check "M11 _net_agnos_sock_err without its guard: -1, fd 1 and AGNOS_SOCK_TAG + 9 read a slot's 30000" \
+    "30000 30000 0 1500 30000 0 1 0 30000 30000 30000 30000" "$m11"
 
 echo ""
 if [ "$fails" = "0" ]; then
