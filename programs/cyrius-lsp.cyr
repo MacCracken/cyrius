@@ -809,8 +809,8 @@ fn find_project_root(filepath): i64 {
             str_builder_add_cstr(sb, "/cyrius.cyml");
             var candidate = str_data(str_builder_build(sb));
             var ckfd = syscall(2, candidate, 0, 0);
-            if (ckfd >= 0) {
-                syscall(3, ckfd);
+            if (ckfd >= 0) { syscall(3, ckfd); }
+            if (_lsp_mf_stands(candidate, ckfd) == 1) {
                 var rlen = pos;
                 var result = alloc(rlen + 1);
                 memcpy(result, pbuf, rlen);
@@ -820,6 +820,19 @@ fn find_project_root(filepath): i64 {
             store8(pbuf + pos, 47);
         }
     }
+    return 0;
+}
+
+# 1 when a cyrius.cyml stands at `candidate` — its open (`fd`) succeeded, or failed with anything
+# but ENOENT / ENOTDIR, or a symlink is there. A manifest that cannot be read still marks its
+# project (the CLI then refuses it by name); it never hands the file to a project further up, as an
+# open's bare `>= 0` did (6.7.20's a8, the CLI's rule in cbt/manifest.cyr `_mf_absent`).
+# CHANGELOG [6.7.20]
+fn _lsp_mf_stands(candidate, fd): i64 {
+    if (fd >= 0) { return 1; }
+    if (fd != 0 - 2 && fd != 0 - 20) { return 1; }
+    var lb[16];
+    if (sys_readlink(candidate, &lb, 8) >= 0) { return 1; }
     return 0;
 }
 
@@ -1527,7 +1540,10 @@ fn _cu_walk(g): i64 {
                 if (atroot == 1 && (streq(name, "build") == 1 || streq(name, "dist") == 1)) { continue; }
                 var lb[16];
                 if (sys_readlink(full, &lb, 8) >= 0) { continue; }
-                if (file_exists(_lsp_join(full, "cyrius.cyml", 0, 11)) == 1) { continue; }
+                var subm = _lsp_join(full, "cyrius.cyml", 0, 11);   # a nested project (6.7.20: readable or not)
+                var subfd = file_open(subm, 0, 0);
+                if (subfd >= 0) { file_close(subfd); }
+                if (_lsp_mf_stands(subm, subfd) == 1) { continue; }
                 vec_push(dirs, full);
             } elif ((mode & 61440) == 32768 && _lsp_ends(name, ".cyr") == 1) {
                 vec_push(files, _cu_record(g, oldfiles, full, mt, mn, sz));

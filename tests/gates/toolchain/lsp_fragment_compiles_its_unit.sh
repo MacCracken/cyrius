@@ -64,6 +64,8 @@
 #       no other file) keeps the first's own error
 #   F27 the entry src/main.cyr opened after b.cyr (a SELF publish of the unit): b.cyr keeps the note
 #   F28 b opened while the unit is clean, then d.cyr broken on disk and saved: b.cyr gets the note
+#   F30 (6.7.20, a8) a nested project whose cyrius.cyml cannot be read (mode 000; a dangling link) is
+#       still ITS project's root: its file is checked from there, never from the project above
 #   F29 b.cyr leaves the unit (src/main.cyr's include of it removed) and is saved, its own unit now:
 #       d.cyr's save does not clear b.cyr's own errors; F29b b.cyr named by `[lsp] skip` mid-session:
 #       d.cyr's save sends it no note
@@ -368,6 +370,31 @@ P7=$(pub "$W/r7" srv/loose/col.cyr)
 if printf '%s' "$P7" | grep -qF '"start":{"line":1,"character":8}' && grep -q '^run: check loose/col.cyr | cwd='"$W"'/srv |$' "$W/r7.shim"; then
     ok "F7 a loose file: \`check loose/col.cyr\` from the server's directory, its own error"
 else fail "F7 loose/col.cyr: ${P7:-none} / runs: $(tr '\n' ';' < "$W/r7.shim")"; fi
+
+# ── F30: a nested project whose cyrius.cyml cannot be read (6.7.20's a8, met in lane w3lib) ──
+# The root probe was an open's `>= 0`: a mode-000 (or dangling) pn/sub/cyrius.cyml handed sub/x.cyr
+# to the project ABOVE it — checked from pn/ as one of pn's files. Now the nested manifest marks
+# sub/ as the root whatever it holds (the CLI then names it); the absent case is F7's.
+if [ "$(id -u)" = 0 ]; then
+    echo "  SKIP: F30 — running as root (uid 0 reads a mode-000 file); the dangling half still runs"
+fi
+mkdir -p "$W/pn/src" "$W/pn/sub" "$W/pn/dsub"
+printf '[package]\nname = "pn"\nversion = "0.1.0"\n\n[build]\nentry = "src/main.cyr"\n' > "$W/pn/cyrius.cyml"
+printf 'syscall(60, 0);\n' > "$W/pn/src/main.cyr"
+printf '[package]\nname = "sub"\n' > "$W/pn/sub/cyrius.cyml"
+printf 'var y = 1;\n' > "$W/pn/sub/x.cyr"
+ln -s gone.cyml "$W/pn/dsub/cyrius.cyml"
+printf 'var y = 1;\n' > "$W/pn/dsub/x.cyr"
+chmod 000 "$W/pn/sub/cyrius.cyml"
+{ trap '' PIPE; start; open_msg Open "$W/pn/sub/x.cyr"; open_msg Open "$W/pn/dsub/x.cyr"; stop; true; } 2> /dev/null | serve "$W/r30"
+chmod 644 "$W/pn/sub/cyrius.cyml"
+f30=0
+[ "$(id -u)" = 0 ] || grep -q " | cwd=$W/pn/sub |" "$W/r30.shim" || f30=1
+grep -q " | cwd=$W/pn/dsub |" "$W/r30.shim" || f30=1
+grep -q " | cwd=$W/pn |" "$W/r30.shim" && f30=1
+if [ "$f30" = 0 ]; then
+    ok "F30 a nested project's mode-000 / dangling cyrius.cyml marks ITS root (checked from pn/sub, pn/dsub — never from the project above)"
+else fail "F30 runs: $(tr '\n' ';' < "$W/r30.shim" | cut -c1-600)"; fi
 
 # ── p3: discovered entries (no [build] entry) ───────────────────────────────────────────────
 P=$W/p3
