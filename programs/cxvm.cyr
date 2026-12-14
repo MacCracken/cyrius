@@ -525,10 +525,12 @@ fn _cx_win_names_root(p): i64 {
 
 # 1 when the guest path `p` carries its own root as Windows reads it: `/` or `\` first (the current
 # drive's root, a share's `//server`, a device's `\\?\`, `\\.\` or `\??\`), or a drive and then `/` or
-# `\`. A relative path — `etc\…`, `..\etc`, a drive-relative `C:etc` — names a file below a working
-# directory the user chose, not a root the guest names: resolved against the working directory, every
-# path a guest opened from one inside `C:\dev` or `C:\tmp` was refused (the a11 review).
-# CHANGELOG [6.7.20]
+# `\`. A path without its own root — relative (`etc\…`, `..\etc`) or drive-relative (`C:etc`, `D:etc`)
+# — is the guest's own spelling: Windows resolves it against the working directory, or that drive's (its
+# root unless one was set), `..` included, so it can name a root (`..\etc\passwd` from C:\cyrius-tests
+# is C:\etc\passwd), and it reaches the host unrefused. The rule covers the paths that carry their own
+# root, which is every path a guest's stdlib opens; read against the working directory, every path a
+# guest opened from inside `C:\dev` or `C:\tmp` was refused (the a11 review). CHANGELOG [6.7.20]
 fn _cx_wrooted(p): i64 {
     var c = load8(p);
     if (c == 47 || c == 92) { return 1; }

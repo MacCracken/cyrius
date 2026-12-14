@@ -20,11 +20,14 @@
 # proc run sbin sys tmp usr) — Linux's (`_cx_names_root`: absolute, past any run of `/` and any `.` / `..`
 # at the root, the name exact) or Windows's (`_cx_win_names_root`: for a path carrying its own root — `/` or
 # `\` first, or a drive and a separator — GetFullPathNameW's form less a `\\?\` / `\\.\` / `\??\` prefix,
-# the name in any ASCII case first under a drive's or a share's root; a relative path names a file below
-# the working directory the user chose, and reaches the host). A Linux or macOS host's cxvm is
-# byte-identical (the rule is compiled for the PE cxvm only). A guest's entropy is getrandom, which cxvm
-# serves through the host's ProcessPrng; lib/net.cyr's /dev/urandom fallback (only after getrandom fails)
-# is refused there now, so a failed draw fails the lookup closed.
+# the name in any ASCII case first under a drive's or a share's root — every path a guest's stdlib opens
+# carries its own root). A path without one, relative or drive-relative, is the guest's own spelling:
+# Windows resolves it against the working directory, or that drive's (its root unless one was set), `..`
+# included, so `..\etc\passwd` from C:\cyrius-tests is C:\etc\passwd — and it reaches the host
+# unrefused (R7). A Linux or macOS host's cxvm is byte-identical (the rule is compiled for the PE cxvm
+# only). A guest's entropy is getrandom, which cxvm serves through the host's ProcessPrng; lib/net.cyr's
+# /dev/urandom fallback (only after getrandom fails) is refused there now, so a failed draw fails the
+# lookup closed.
 #
 # ROWS
 #   R1  the x86_64 cxvm (Linux): the filed repro prints /root and exits 0, and a guest's /dev/urandom opens

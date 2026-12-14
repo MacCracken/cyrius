@@ -184,11 +184,14 @@ guarantee:
   `\\?\Volume{…}\` or `\\?\GLOBALROOT\…`, any `proc` component). So `/PROC/…`, `/proc\self`,
   `\proc\…`, `/x/../proc/…`, `/proc./…`, `C:/proc/…`, `//?/C:/proc/…` and `\??\C:\proc\…` answer -2
   there, while a drive-relative `C:proc\…` or a relative `proc\…` reach the host: the Windows reading
-  is applied to a path that carries its own root (`/` or `\` first, or a drive and a separator), and a
-  relative one names a file below the working directory the user chose (6.7.20's a11 review — read
-  against the working directory, every relative path a guest opened from inside `C:\dev` or `C:\tmp`
-  was refused). On a Mac the Linux reading is the only one: its root is the read-only system
-  volume, which holds no `/proc` and takes no new name. A Linux host's `/proc` is its kernel's, so
+  is applied to a path that carries its own root (`/` or `\` first, or a drive and a separator), which
+  is every path a guest's stdlib opens. A path without its own root, relative or drive-relative, is the
+  guest's own spelling: Windows resolves it against the working directory, or that drive's (its root
+  unless one was set), `..` included — `..\etc\passwd` from `C:\cyrius-tests` is `C:\etc\passwd`, and
+  `D:etc` can be `D:\etc` — and it reaches the host unrefused (6.7.20's a11 review — read against the
+  working directory, every relative path a guest opened from inside `C:\dev` or `C:\tmp` was refused).
+  On a Mac the Linux reading is the only one: its root is the read-only system volume, which holds no
+  `/proc` and takes no new name. A Linux host's `/proc` is its kernel's, so
   there the path reaches the host as before. Until 6.7.20 a guest's `lib/io.cyr` opened
   `/proc/self/environ` through the host `open`: a Mac has no `/proc` and Windows none either, so on ecb's, ach's and cass's cxvm
   `env_block` answered 0 and `getenv` 0 for every name, and cass's open reached `\proc\self\environ` on
