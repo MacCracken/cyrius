@@ -6907,7 +6907,10 @@ and without it a raw `cycc` prints nothing new. The PE and Mach-O compilers have
 the snapshot of the manifest's `[package].cyrius` pin (the CLI's own version when the manifest pins
 none) — `cyrius update --full` takes the whole snapshot — with lib sync's lock guard and re-lock,
 and it writes that version into an existing `.cyrius-toolchain`. (Until 6.7.12 it copied every
-file of `$CYRIUS_HOME/current`'s snapshot, whatever the manifest declared or pinned.) Then `update`
+file of `$CYRIUS_HOME/current`'s snapshot, whatever the manifest declared or pinned.) A manifest
+the read refuses by name — a value that never closes, a `[test] stdlib` leaf that is not a leaf
+name — stops `lib sync` and `update` there, rc 1, nothing copied (6.7.20; through 6.7.19 each
+printed its error, synced as if nothing were declared — the whole snapshot — and exited 0). Then `update`
 re-fetches each UNTAGGED dependency — it floats by design, and the cache froze it at its first
 fetch — re-resolves the manifest (`lib/` + `cyrius.lock`), and lists each root dependency's newer
 version tags, newest first: `sigil: 3.9.9 pinned; newer tags: 3.10.0, 3.9.10 (cyrius.cyml is not
