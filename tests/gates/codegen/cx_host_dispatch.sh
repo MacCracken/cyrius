@@ -79,6 +79,7 @@
 # repro's 15 on wine and cass).
 #
 # AXES
+#   (axes 1, 2, 3 and 5 also leave their run directory empty — 6.7.21, MU23)
 #   1  the fixture built NATIVELY (x86_64 Linux, the oracle): exit 77, `cxh lin=0`
 #   2  the fixture on the x86_64 cxvm built from this tree: exit 77, `cxh lin=0`
 #   3  the fixture on an aarch64 cxvm built from this tree, under qemu-aarch64: exit 77 (named SKIP
@@ -188,6 +189,8 @@
 #       open -1 and access -1 under wine, row 24's every call -1), measured; cass's cxvm.exe from this
 #       tree exits 78, `pe=0`, measured. (6.7.20's priming widen in `_cx_host_access`, MU18's last
 #       mutation, is gone: the refusal sets its own code.)
+# MU23 (6.7.21, the run-directory check) the fixture without its two removals -> RED 4: axes 1 / 2 / 3
+#       (`left cxh_child cxh_f`), axis 5 (`left cxh_f`: no fork on Windows), measured
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86 and aarch64), the aarch64 cross
 # compiler and the PE cross compiler are built from THIS tree (CYCC_CX / CXVM override the first two).
@@ -244,12 +247,16 @@ fi
 "$CX" < "$FX" > "$T/cxh.cyx" 2> "$T/cxh.err" || true
 [ -s "$T/cxh.cyx" ] || { echo "FAIL: $G — the fixture does not build for cx: $(grep -m1 '^error' "$T/cxh.err")"; exit 1; }
 
-# _runrow AXIS WANT OUTFILE RC WHAT — the run exited WANT and printed `cxh lin=0` (77) / `pe=0` (78).
+# _runrow AXIS WANT OUTFILE RC WHAT DIR — the run exited WANT and printed `cxh lin=0` (77) / `pe=0` (78),
+# and left its run directory DIR empty (6.7.21: the open row's cxh_f and the fork row's cxh_child were
+# left behind on every host).
 _runrow() {
     _line=$(grep -m1 '^cxh ' "$3" | tr -d '\r' || true)
     _mark="lin=0 "
     [ "$2" = 78 ] && _mark="pe=0"
+    _left=$(ls -A "$6" 2>/dev/null | paste -sd' ' -)
     if [ "$4" != "$2" ]; then bad "axis $1: $5 exited $4, want $2 ('$_line'; $(grep -m1 '^cxvm:' "$3" || true))"; return; fi
+    if [ -n "$_left" ]; then bad "axis $1: $5 left $_left in its run directory"; return; fi
     case "$_line " in *"$_mark"*) ok "axis $1: $5 exits $2 ('$_line')" ;; *) bad "axis $1: $5 exited $2 but printed '$_line'" ;; esac
 }
 
@@ -257,13 +264,13 @@ _runrow() {
 mkdir -p "$T/a1"
 if _build "$T/nat" "$FX"; then
     rc=0; (cd "$T/a1" && timeout 60 "$T/nat" > "$T/a1.out" 2>&1) || rc=$?
-    _runrow 1 77 "$T/a1.out" "$rc" "the fixture built natively (x86_64 Linux, the oracle)"
+    _runrow 1 77 "$T/a1.out" "$rc" "the fixture built natively (x86_64 Linux, the oracle)" "$T/a1"
 else bad "axis 1: the fixture does not build natively: $(grep -m1 '^error' "$T/nat.err")"; fi
 
 # axis 2 — the x86_64 cxvm.
 mkdir -p "$T/a2"
 rc=0; (cd "$T/a2" && timeout 60 "$VM" < "$T/cxh.cyx" > "$T/a2.out" 2>&1) || rc=$?
-_runrow 2 77 "$T/a2.out" "$rc" "the fixture on the x86_64 cxvm"
+_runrow 2 77 "$T/a2.out" "$rc" "the fixture on the x86_64 cxvm" "$T/a2"
 
 # axes 3 / 4 — an aarch64 cxvm under qemu (the aarch64 cross compiler also serves axis 6).
 A64=0
@@ -280,7 +287,7 @@ elif [ ! -s "$T/cxvm_a64" ]; then bad "axes 3 / 4: the aarch64 cross compiler do
 else
     mkdir -p "$T/a3"
     rc=0; (cd "$T/a3" && timeout 120 qemu-aarch64 "$T/cxvm_a64" < "$T/cxh.cyx" > "$T/a3.out" 2>&1) || rc=$?
-    _runrow 3 77 "$T/a3.out" "$rc" "the fixture on the aarch64 cxvm (qemu)"
+    _runrow 3 77 "$T/a3.out" "$rc" "the fixture on the aarch64 cxvm (qemu)" "$T/a3"
     "$CX" < tests/tcyr/crossos/audit_walk_fifo.tcyr > "$T/aw.cyx" 2> "$T/aw.err" || true
     if [ -s "$T/aw.cyx" ]; then
         mkdir -p "$T/a4"
@@ -311,7 +318,7 @@ if _build "$T/cycc_win" src/main_win.cyr; then
         WINE=1
         mkdir -p "$T/a5" "$WHM"
         rc=0; _wine "$T/a5" "$T/cxh.cyx" "$T/a5.out" || rc=$?
-        _runrow 5 78 "$T/a5.out" "$rc" "the fixture on the PE cxvm (wine)"
+        _runrow 5 78 "$T/a5.out" "$rc" "the fixture on the PE cxvm (wine)" "$T/a5"
     else
         echo "  SKIP: axis 5 — wine not installed (cass runs the fixture in scripts/cross-os-selfhost.sh)"
         skip=$((skip + 1))
