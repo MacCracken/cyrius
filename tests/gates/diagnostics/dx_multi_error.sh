@@ -438,10 +438,10 @@ grep -q "is not a struct: it has no field" "$E" && { echo "FAIL: F14: --syntax-o
 #     marking nothing -> RED RI4 RI5 RI9; `_ini_refd` and `_gu_presolve` both off -> RI5's two held reports are lost
 #     (one error printed, none for `y.a` / `y.b`): the net is what keeps a twin the replay disagrees with from hiding one.
 RIW='struct P { a; b; }\nstruct W { p: P; n; }\nfn mkw(): W { var w: W; w.p.a = 1; return w; }\n'
-cascade_legs RI1 1 "$RIW"'var y = mkw().p;\nsyscall(60, y.a);\n' "4:12: 'mkw' returns a struct by value"
+cascade_legs RI1 1 "$RIW"'var y = mkw().p;\nsyscall(60, y.a);\n' "4:9: 'mkw' returns a struct by value"
 cascade_legs RI2 1 'struct Q { a; b; }\nfn f(): i64 { var y = QQ; return y.a; }\nsyscall(60, f());\n' "2:23: undefined variable 'QQ'"
 cascade_legs RI3 1 'struct Q { a; b; }\nvar z = 0;\nz = 1;\nvar y = QQ;\nfn f(): i64 { return y.a; }\nsyscall(60, f() + y.b);\n' "4:9: undefined variable 'QQ'"
-cascade_legs RI4 1 "$RIW"'var y = mkw().p;\nfn g(): i64 { return y.a; }\nsyscall(60, g() + y.b);\n' "4:12: 'mkw' returns a struct by value"
+cascade_legs RI4 1 "$RIW"'var y = mkw().p;\nfn g(): i64 { return y.a; }\nsyscall(60, g() + y.b);\n' "4:9: 'mkw' returns a struct by value"
 cascade_legs RI5 1 'struct Q { a; b; }\nvar y = (QQ);\nfn g(): i64 { y.a = 3; return y.b; }\nsyscall(60, g());\n' "2:10: undefined variable 'QQ'"
 cascade_legs RI6 1 'struct Q { a; b; }\nfn f(): i64 { var y = QQ.b; y.a = 1; y.m(); return y.b; }\nsyscall(60, f());\n' "2:23: undefined variable 'QQ'"
 cascade_legs RI7 1 'struct Q { a; b; }\nfn f(): i64 { var y = QQ; var z = (y); return z.a; }\nsyscall(60, f());\n' "2:23: undefined variable 'QQ'"

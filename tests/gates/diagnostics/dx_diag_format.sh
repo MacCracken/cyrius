@@ -175,6 +175,16 @@ xm EX2 'error:<source>:4:35: a fn returning the struct `B<i32>` takes a value of
 xm EX3 'error:<source>:2:20: a fn returning the struct `Q` returns that struct — `(a, b)` is a tuple, another type' 'fn f(): Q { return (1, 2); }' 20 'struct Q { a; b; c; }\nfn f(): Q { return (1, 2); }\nsyscall(60, 0);\n'
 xm EX4 'error:<source>:4:52: a fn returning the struct `S8` takes a value of that struct, or a pointer to one — `&q` is the address of q'"'"'s slot, not a struct — return q' 'fn h(): S8 { var q: S8 = alloc(8); q.v = 3; return &q; }' 52 'include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\nstruct S8 { v; }\nfn h(): S8 { var q: S8 = alloc(8); q.v = 3; return &q; }\nfn main(): i64 { alloc_init(); var c: S8 = h(); return c.v == 3; }\nsyscall(60, main());\n'
 
+# ── 6.7.21 (met in the fe lane's F1): the top-level struct-call refusal printed its head alone, at the cursor (inside
+# the arguments, or past the `(`), where its vector twin shows the line with the caret under the callee: EX5 a free
+# call's argument position, EX6 a method in a field chain, EX7 a free call in a field chain. RED on the lane's
+# f5a2b39de: EX5 (no excerpt; the head at 7:9).
+SB='include "lib/syscalls.cyr"\nstruct Pt { x; y; }\nstruct Box { v: Pt; n; }\nfn mkb(k): Box { var b: Box; b.v.x = k; b.n = k; return b; }\nimpl Box { fn me(self): Box { var b: Box; b.n = 1; return b; } }\nvar G: Box = Box { 1, 2, 3 };\n'
+SR="returns a struct by value, and a struct result needs storage in a fn's frame — call it inside a fn"
+xm EX5 "error:<source>:7:5: 'mkb' $SR" 'G = mkb(3);' 5 "$SB"'G = mkb(3);\nsyscall(60, 0);\n'
+xm EX6 "error:<source>:7:15: 'Box.me' $SR" 'var Q: Pt = G.me().v;' 15 "$SB"'var Q: Pt = G.me().v;\nsyscall(60, 0);\n'
+xm EX7 "error:<source>:7:13: 'mkb' $SR" 'G.v.x = 1 + mkb(4).n;' 13 "$SB"'G.v.x = 1 + mkb(4).n;\nsyscall(60, 0);\n'
+
 # ── 6.7.17 (FD1): a diagnostic past an in-line expansion reports the SOURCE column, and its excerpt is the source line
 # — not the expanded one (a `#derive`'s generated fns flattened onto the struct's `}` line; a macro call's body). Each
 # row: the head line exactly, the excerpt line exactly, the caret under the column.
@@ -201,5 +211,5 @@ printf '#define ADD(a, b) ((a) + (b) + (a) + (b))\nvar x = ADD(1, 2) + 1; var y 
 if "$CC" < "$T" > /dev/null 2>"$E"; then echo "FAIL: XM11 compiled clean"; exit 1; fi
 grep -q '^error:<source>:2:34: ' "$E" || { echo "FAIL: XM11: the lexer's column is not the source's (want 2:34):"; cat "$E"; exit 1; }
 
-echo "PASS: dx diagnostics — column (:L:C:) + source excerpt + caret; no at-fail noise; a struct named as written (MN1-MN20); an undefined name at the name (CR1-CR13); every struct-return refusal with its excerpt (EX1-EX4); past an in-line expansion the source column and line (XM1-XM11)"
+echo "PASS: dx diagnostics — column (:L:C:) + source excerpt + caret; no at-fail noise; a struct named as written (MN1-MN20); an undefined name at the name (CR1-CR13); every struct-return refusal with its excerpt (EX1-EX4), the top-level struct-call refusal at its callee with its excerpt (EX5-EX7); past an in-line expansion the source column and line (XM1-XM11)"
 exit 0
