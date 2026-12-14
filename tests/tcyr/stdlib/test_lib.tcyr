@@ -20,6 +20,7 @@ alloc_init();
 var _calls   = 0;
 var _trace_buf = 0;
 var _trace_len = 0;
+var _case_label = 0;   # the label every case of the running group was stored with
 
 fn _trace(c) {
     if (_trace_buf == 0) { return 0; }
@@ -34,7 +35,10 @@ fn _check_case(c) {
     var want  = load64(c);
     var label = load64(c + 8);
     _trace(48 + want);   # ASCII '0' + want for trace
-    assert_eq(want, want, label);   # always passes; counts toward total
+    # One counted assertion per case, of a value read through the pointer test_each handed over:
+    # the label stored beside `want`. It was `assert_eq(want, want, ..)`, which read nothing and
+    # always passed. CHANGELOG [6.7.21]
+    assert_streq(label, _case_label, "the case carries the label it was stored with");
     return 0;
 }
 
@@ -53,7 +57,10 @@ while (i < 5) {
 }
 _calls = 0;
 _trace_len = 0;
+_case_label = "case label";
+var p0 = _assert_pass;
 test_each(cases, &_check_case);
+assert_eq(_assert_pass - p0, 5, "each of the 5 cases fired one counted pass");
 assert_eq(_calls, 5, "fn called 5 times");
 store8(_trace_buf + _trace_len, 0);
 assert(streq(_trace_buf, "01234") == 1, "trace = '01234' (in vec order)");
@@ -62,7 +69,9 @@ assert(streq(_trace_buf, "01234") == 1, "trace = '01234' (in vec order)");
 test_group("empty cases vec");
 var empty = vec_new();
 _calls = 0;
+p0 = _assert_pass;
 test_each(empty, &_check_case);
+assert_eq(_assert_pass - p0, 0, "an empty vec fires no assertion");
 assert_eq(_calls, 0, "fn not called on empty vec");
 
 # ── Null cases_vec is safe ───────────────────────────────────────────
@@ -82,16 +91,17 @@ store64(s0 + 8, "single");
 vec_push(single, s0);
 _calls = 0;
 _trace_len = 0;
+_case_label = "single";
+p0 = _assert_pass;
 test_each(single, &_check_case);
+assert_eq(_assert_pass - p0, 1, "the one case fired one counted pass");
 assert_eq(_calls, 1, "single-element vec → 1 call");
 store8(_trace_buf + _trace_len, 0);
 assert(streq(_trace_buf, "7") == 1, "trace = '7'");
 
 # ── assert.cyr accounting integrates correctly ───────────────────────
-# The 5+1 = 6 _check_case calls each fired exactly 1 assert_eq, so
-# the assert_total accounting (visible via assert_summary) should
-# include all of them plus the meta-assertions in this file.
-# We don't assert the exact number here (would couple to test order)
-# — assert_summary at end of file dumps the total.
+# Each _check_case call fires exactly one counted assertion: every group
+# above asserts its own delta of `_assert_pass` across test_each (5, 0, 1),
+# so the accounting is checked without coupling to the file's order.
 
 var r = assert_summary();

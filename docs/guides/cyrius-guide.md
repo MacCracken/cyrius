@@ -6562,7 +6562,16 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > "reached here" / "probe completed" marker (`assert(1, ..)`, `assert(1 == 1, ..)`): reaching a
 > line is not a result — assert the value the line was guarding (a call's return, a flag the branch
 > set), or drop the marker where real rows already cover the path; a crash before the summary is
-> already a failure to every reader. The corpus holds none of these shapes (6.7.21).
+> already a failure to every reader. The corpus holds none of these shapes (6.7.21), and
+> `tests/gates/toolchain/tcyr_no_tautological_asserts.sh` keeps it at none: in every `.tcyr` (and
+> the soak, smoke and fuzz harnesses and the test `cyrius init` writes) it refuses, by file and line,
+> a counted assertion that passes whatever the code does — the literal 1 or `true` as assert's
+> condition, a literal compared with the same literal (`1 == 1`, `assert_eq(0, 0, ..)`), any value
+> compared with itself (`assert_eq(v, v, ..)`, `assert_streq(s, s, ..)`), a literal to
+> `assert_nonnull` — in any `#ifdef` arm. Two spellings of one value (`assert_eq(0x10, 16, ..)`, a
+> lexer test), `assert(f == f, ..)` (the f64 NaN check), two string literals by pointer
+> (`"a" == "a"`, an interning test) and a verdict fixed at FAIL (`assert(0, "unreachable")`) stay
+> legal.
 
 **The argument rule (v6.6.5), for every verb.** Flags may appear in any position
 (`cyrius lint f.cyr --strict` == `cyrius lint --strict f.cyr`); a `-`-prefixed token the verb

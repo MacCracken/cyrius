@@ -1879,6 +1879,12 @@ _chk_gate "$ROOT/tests/gates/toolchain/release_gate_check_verdict.sh"
 # assert_skip on every leg asserted nothing anywhere, and each leg alone grades it SKIP.
 _chk_gate "$ROOT/tests/gates/toolchain/release_gate_union_verdict.sh"
 
+# 6.7.21 — a ratchet at 0 tautological assertion sites: a counted assertion that passes whatever the code
+# does (`assert(1, ..)`, `assert(1 == 1, ..)`, `assert_eq(1, 1, ..)`, any value compared with itself, a
+# literal to assert_nonnull) read as a real pass on a host that ran nothing — 72 in 49 .tcyr, five of
+# them nothing else off their own platform. Each is refused by file and line; mutation in the header.
+_chk_gate "$ROOT/tests/gates/toolchain/tcyr_no_tautological_asserts.sh"
+
 # 6.6.20 — every cross-OS leg (release-gate step 4: ecb, ach, cass, pi) runs the same three cx
 # checks: the guest-I/O fixture (42), the thread fixture (255) and the native cycc_cx round
 # trip. The ach leg ran the thread fixture only. Static: it reads cross-os-selfhost.sh.
