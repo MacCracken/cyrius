@@ -31,6 +31,9 @@
 #   D10 two plain parks on ONE socket, the first retired by async_with_timeout: the second is still
 #       woken by data (6.7.20 on Linux: the retire DELeted the fd from the epoll set, so the second
 #       was never woken — async_with_timeout answered 0 after 3 s)
+#   D11 outside a running task — before any run, and after task_join drove one — async_timed_out
+#       answers 0 and a park answers -1, the finished task left DONE (the current-task slot kept the
+#       last task run: async_timed_out answered that task's 1, and async_wait_fd re-parked it)
 # agnos (no reactor: its reads block) and cx (cxvm serves no epoll wait) skip by name.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -460,6 +463,28 @@ fn test_d10(): i64 {
     _dl_close(c, s);
     return 0;
 }
+
+fn test_d11(): i64 {
+    test_group("D11 outside a running task: async_timed_out 0 and a park -1, after a run too");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    assert(c >= 0, "D11 a loopback pair");
+    if (c < 0) { return 0; }
+    var rt = async_new();
+    assert_eq(async_timed_out(rt), 0, "D11 before any run: async_timed_out answers 0");
+    assert_eq(async_wait_fd(rt, s), 0 - 1, "D11 before any run: async_wait_fd answers -1");
+    var w = _dl_ctx(rt, s, 50, 1, 0 - 1, 1);
+    var h = _dl_spawn(rt, w);
+    assert_eq(task_join(rt, h), 1, "D11 a task joined: it timed out at 50 ms and finished");
+    assert_eq(load64(w + 48), 1, "D11 ... async_timed_out answered 1 inside it");
+    assert_eq(async_timed_out(rt), 0, "D11 after the run, outside a task: async_timed_out answers 0");
+    assert_eq(async_wait_fd_ms(rt, s, 10), 0 - 1, "D11 after the run, outside a task: a park answers -1");
+    assert_eq(load64(h + 16), 2, "D11 ... and the finished task is still DONE (not re-parked)");
+    store64(h + 16, 2);                            # a re-parked task would hold async_run for ever
+    async_run(rt);
+    _dl_close(c, s);
+    return 0;
+}
 #endif
 #endif
 
@@ -484,6 +509,7 @@ test_d7();
 test_d8();
 test_d9();
 test_d10();
+test_d11();
 #endif
 #endif
 var r = assert_summary();

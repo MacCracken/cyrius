@@ -206,12 +206,17 @@ fn _async_step(rt): i64 {
     var active = 0;
     var ran = 0;
     var kept = 0;
+    var prev = load64(rt + 40);
     var t = load64(rt + 8);
     while (t != 0) {
         var state = load64(t + 16);
         if (state == TASK_READY) {
             store64(rt + 40, t);            # current task, for async_wait_fd
             var r = fncall1(load64(t), load64(t + 8));
+            # ⛔ Put the slot back: it kept the last task run, so after a run a park made outside
+            # any task (-1 by contract) re-parked that finished task, and async_timed_out answered
+            # its flag. CHANGELOG [6.7.21]
+            store64(rt + 40, prev);
             ran = 1;
             if (load64(t + 16) == TASK_READY) {
                 if (_async_coro_pending(t) == 1) { kept = 1; }

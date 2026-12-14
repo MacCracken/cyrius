@@ -16,9 +16,9 @@
 #
 # ROWS
 #   G1  x86_64 Linux: tests/tcyr/crossos/async_wait_fd_deadline.tcyr under timeout(1), `<N> passed,
-#       0 failed` with N at its floor (50) — D1 - D10 (the file's header names them)
-#   G2  aarch64 Linux under qemu-aarch64 (a named SKIP without it): the same, floor 50
-#   G3  Windows under wine (a named SKIP without it): the same built for PE, floor 49 (D5 (a) skips
+#       0 failed` with N at its floor (58) — D1 - D11 (the file's header names them)
+#   G2  aarch64 Linux under qemu-aarch64 (a named SKIP without it): the same, floor 58
+#   G3  Windows under wine (a named SKIP without it): the same built for PE, floor 57 (D5 (a) skips
 #       by name there: a cancelled AFD poll drains through the port)
 #   G4  cx (cycc_cx + cxvm from this tree): the file builds and runs its named SKIP (cxvm serves no
 #       epoll wait), exit 0
@@ -42,6 +42,9 @@
 #   lib/async_agnos.cyr without async_timed_out       RED G5 (a reachable undefined function)
 #   lib/async.cyr's _async_retire back to an          RED G1 G2 — D10: the second waiter on the socket
 #   unconditional EPOLL_CTL_DEL (6.7.20)              is never woken (async_with_timeout 0 after 3 s)
+#   the three arms' _async_step without the current-  RED G1 G2 G3 — D11: outside a task after a run
+#   task slot put back (6.7.20)                       async_timed_out answers 1, a park 0 (the DONE
+#                                                     task re-parked)
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -83,7 +86,7 @@ mkdir -p "$T/g1"
 "$CC" < "$TC" > "$T/g1/t" 2> "$T/g1/build"; chmod +x "$T/g1/t"
 if [ -s "$T/g1/t" ]; then
     rc=0; ( cd "$T/g1" && timeout 120 ./t > out 2>&1 ) || rc=$?
-    _grade "G1 x86_64 Linux" "$T/g1" "$rc" 50
+    _grade "G1 x86_64 Linux" "$T/g1" "$rc" 58
 else bad "G1: $TC does not build: $(grep -m2 error "$T/g1/build" | tr '\n' ' ')"; fi
 
 # G2 — aarch64 Linux under qemu-aarch64.
@@ -97,7 +100,7 @@ else
         "$T/cycc_a64" < "$TC" > "$T/g2/t" 2> "$T/g2/build"; chmod +x "$T/g2/t"
         if [ -s "$T/g2/t" ]; then
             rc=0; ( cd "$T/g2" && timeout 120 qemu-aarch64 ./t > out 2>&1 ) || rc=$?
-            _grade "G2 aarch64 (qemu-aarch64)" "$T/g2" "$rc" 50
+            _grade "G2 aarch64 (qemu-aarch64)" "$T/g2" "$rc" 58
         else bad "G2: $TC does not build for aarch64: $(grep -m2 error "$T/g2/build" | tr '\n' ' ')"; fi
     fi
 fi
@@ -113,7 +116,7 @@ else
         rc=0
         ( cd "$T/g3" && WINEPREFIX="$WP" HOME="$T/whome" XDG_CACHE_HOME="$T/whome/.cache" WINEDEBUG=-all \
             timeout 240 wine ./t.exe > out 2>&1 ) || rc=$?
-        _grade "G3 Windows (wine)" "$T/g3" "$rc" 49
+        _grade "G3 Windows (wine)" "$T/g3" "$rc" 57
     fi
 fi
 
