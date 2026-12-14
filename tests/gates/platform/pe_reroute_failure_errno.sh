@@ -313,6 +313,18 @@
 #                                                           pe_open_failure_errno 14 / 2: sys_access
 #                                                           of a missing name -1, 6.7.21's a11); on
 #                                                           cass the fix 137 / 0 and 16 / 0
+# 6.7.21 — a native sys_access follows a symlink (6.7.21's D5, the user, 2026-12-14: "Follow the link"):
+# GetFileAttributesW reads a final reparse point itself, so a dangling link answered 0 on Windows (Linux
+# and macOS -2); `_win_access_link` opens a name surrogate following it and answers that open (a
+# target it reached but was refused -13 exists: 0). Rows: pe_open_failure_errno.tcyr's last group,
+# so T2's floor is its 6.7.21 count (35 natively, 37 under wine).
+#   mutant (2026-12-14, 6.7.21 pe W3; wine 11.23, cass)     result
+#   sys_access without the reparse-point branch (lib)       axis 4 FAIL (pe_open_failure_errno 32 / 5
+#                                                           under wine and on cass: dangling, two
+#                                                           hops, a missing directory, the loop 0)
+#   `_win_access_link` without its -13 -> 0 (lib)            axis 4 FAIL (36 / 1 under wine: the link to
+#                                                           a file held with share 0 -13); on cass
+#                                                           36 / 1 (the file link to a directory -13)
 # Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.14] [6.7.15] [6.7.16] [6.7.17] [6.7.20]
 # [6.7.21]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -332,8 +344,9 @@ for f in "$IO" "$T1" "$T2" "$T3" "$T4" "$T5" "$T6" "$T7" "$T8"; do
 done
 # Row floors, as measured at 6.7.14 (each .tcyr runs every row on every target it counts); T6's at
 # 6.7.16; T7's at 6.7.17 (natively its two setup rows always run; under wine its two table rows too);
-# T8's at 6.7.20 (under wine its two table rows too); T5's at 6.7.21 (D4's group: 137 under wine).
-F1=10; F2=10; F3=13; F4=13; F5=137; F6=53; F7=2; F7W=4; F8=16; F8W=18
+# T8's at 6.7.20 (under wine its two table rows too); T5's at 6.7.21 (D4's group: 137 under wine);
+# T2's at 6.7.21 (D5's group: 35 natively, 37 under wine).
+F1=10; F2=35; F3=13; F4=13; F5=137; F6=53; F7=2; F7W=4; F8=16; F8W=18
 # Win32 code:errno, sorted by code — the table src/backend/x86/emit.cyr's _pe_w32_errno_rows_a/_b emit.
 TABLE="2:2 3:2 5:13 6:9 8:12 14:12 15:2 17:18 32:13 33:13 80:17 87:22 109:32 112:28 123:2 131:22 145:39 161:2 183:17 206:36 232:32 267:20 1921:40"
 

@@ -593,11 +593,13 @@ fn _cxh_empty_path(): i64 {
 # access follows a symlink on every host, as Linux's does (6.7.20, the w4cx review): a Windows host's
 # cxvm asked GetFileAttributesW, which reads a final reparse point itself, so a DANGLING link answered 0
 # there (wine and cass) where Linux answers -2. A link to a file and a link to a directory answer 0
-# (a plain read-only open on Windows refuses a directory -13: cxvm follows with BACKUP_SEMANTICS). A
-# FILE link whose target became a directory after the link was made answers 0 on Linux; real Windows
-# cannot follow a file link to a directory (cass: -13, as the guest's open of it answers), wine
-# follows it (0) — bit 128 is that row, and bit 256 an answer that is neither. Each link is made (0)
-# on every host, as the path-calls row makes its own. 0 the Linux answer; no bit but 128 the Windows.
+# (a plain read-only open on Windows refuses a directory -13: the follow opens with BACKUP_SEMANTICS).
+# A FILE link whose target became a directory after the link was made answers 0 on every host since
+# 6.7.21 (D5: the Windows peer's sys_access follows the link and serves this call): real Windows does
+# not follow a file link to a directory — its open is -13 (cass), and a target the follow reached is
+# one that exists — where 6.7.20's cxvm answered -13 on cass (wine follows it, 0) — bit 128 is that
+# row, and bit 256 an answer that is neither. Each link is made (0) on every host, as the path-calls
+# row makes its own. 0 the answer on every host.
 fn _cxh_access_link(): i64 {
     var bad = 0;
     var af = syscall(2, "cxh_alf", 577, 420);   # O_WRONLY | O_CREAT | O_TRUNC
@@ -742,7 +744,7 @@ _cxh_row(1048576, tl == 0, tl == 0);
 var ep = _cxh_empty_path();
 _cxh_row(2097152, ep == 0, ep == 0);
 var al = _cxh_access_link();
-_cxh_row(4194304, al == 0, (al & 383) == 0);
+_cxh_row(4194304, al == 0, al == 0);
 var iv = _cxh_invalid_name();
 _cxh_row(8388608, (iv & 191) == 0, iv == 0);
 

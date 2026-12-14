@@ -13,7 +13,9 @@
 # (5) -EACCES. ⚠ One Windows answer differs from Linux and is classified in lib/io.cyr instead:
 # CREATE_NEW over an existing DIRECTORY fails with ERROR_ACCESS_DENIED on Windows 11 (wine says
 # ERROR_FILE_EXISTS), so file_create_exclusive asks the name and answers -17 as every other target
-# does — the last group pins that. CHANGELOG [6.7.14]
+# does — the third group pins that. CHANGELOG [6.7.14]
+# The last group (issues/2026-12-13-pe-sys-access-answers-0-for-a-dangling-symlink.md, 6.7.21's D5):
+# access follows a symlink on Windows too, natively — a dangling link answered 0 there. CHANGELOG [6.7.21]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/str.cyr"
@@ -73,18 +75,101 @@ assert_eq(sys_access("no_such_file_w1.txt", 0), 0 - 2,
 assert_eq(sys_access("no_such_dir_w1/x.txt", 0), 0 - 2, "access under a missing directory is -2 (the same)");
 assert_eq(sys_access(f, 0), 0, "access(file) is 0");
 assert_eq(sys_access(f, 8), acc_mode, "a mode past R_OK | W_OK | X_OK is -22 (a Mac's and a Windows host's cxvm: 0)");
-# access follows a symlink, as Linux's does (6.7.20): a dangling link is -2 on every host's cxvm — a
-# Windows host's GetFileAttributesW reads the link itself, which would answer 0. The native PE
-# sys_access keeps its existence contract (6.7.20's a14), which reads the link itself: 0.
+
+# access follows a symlink on every target, as Linux's and macOS's do (6.7.21's D5, the user,
+# 2026-12-14: "Follow the link"). The native PE sys_access asked GetFileAttributesW, which reads a
+# final reparse point itself, so a DANGLING link answered 0 on Windows (wine and cass: the filed repro
+# exited 0, Linux 2); every host's cxvm has followed it since 6.7.20. Now a symlink or junction is
+# opened following it and that open answers: dangling -2, a loop -40 (native macOS its own ELOOP,
+# -62), a link to a file or a directory 0 — and a target the open REACHED but was refused (a file
+# another handle holds with no sharing, under wine — cass's administrator opens it; on real Windows a
+# directory behind a FILE link, which Windows does not follow) 0 too: access asks existence. `_io_name_exists` (the create-exclusive guard) still
+# reads the link itself on Windows: a dangling link exists there, and file_create_exclusive over it
+# is -17 on every target, its target never made.
+test_group("access follows a symlink on every target, natively on Windows too (6.7.21's D5)");
 var dl = test_scratch("pe_open_errno_dl");
+var dlnone = test_scratch("pe_open_errno_none");
 xunlink(dl);
-var dl_want = 0 - 2;
-#ifdef CYRIUS_TARGET_WIN
-dl_want = 0;
+assert_eq(xsymlink(dlnone, dl), 0, "the dangling link is made");
+assert_eq(sys_access(dl, 0), 0 - 2, "access of a dangling link is -2, the link followed (native Windows answered 0)");
+var lf = test_scratch("pe_open_errno_lf");
+xunlink(lf);
+assert_eq(xsymlink(f, lf), 0, "a link to the file is made");
+assert_eq(sys_access(lf, 0), 0, "access of a link to a file is 0");
+var ld = test_scratch("pe_open_errno_ld");
+xunlink(ld);
+assert_eq(xsymlink(d, ld), 0, "a link to the directory is made");
+assert_eq(sys_access(ld, 0), 0, "access of a link to a directory is 0");
+var ll = test_scratch("pe_open_errno_ll");
+var later = test_scratch("pe_open_errno_later");
+xunlink(ll);
+xrmdir(later);
+assert_eq(xsymlink(later, ll), 0, "a link to a name not made yet (a FILE link on Windows)");
+assert_eq(xmkdir(later, 493), 0, "...whose target is then made a directory");
+assert_eq(sys_access(ll, 0), 0,
+  "access of a file link whose target became a directory is 0 (real Windows does not follow it: its open is -13)");
+var h2 = test_scratch("pe_open_errno_h2");
+xunlink(h2);
+assert_eq(xsymlink(dl, h2), 0, "a link to the dangling link is made");
+assert_eq(sys_access(h2, 0), 0 - 2, "access through two links to nothing is -2");
+var md = test_scratch("pe_open_errno_md");
+xunlink(md);
+assert_eq(xsymlink("pe_open_errno_nodir/x", md), 0, "a link into a missing directory is made");
+assert_eq(sys_access(md, 0), 0 - 2, "access of a link into a missing directory is -2");
+var lp = test_scratch("pe_open_errno_lp");
+xunlink(lp);
+var loop_want = 0 - 40;
+#ifdef CYRIUS_TARGET_MACOS
+loop_want = 0 - 62;
 #endif
-assert_eq(xsymlink("pe_open_errno_none", dl), 0, "the dangling link is made");
-assert_eq(sys_access(dl, 0), dl_want, "access of a dangling link is -2, the link followed (native PE: 0)");
+assert_eq(xsymlink(lp, lp), 0, "a link to itself is made");
+assert_eq(sys_access(lp, 0), loop_want, "access of a link to itself is -40, ELOOP (native macOS: its 62)");
+# A target the follow REACHES but may not open still exists: on native Windows a file another handle
+# holds with dwShareMode 0 (a raw CreateFileW; the open through the link is -13), elsewhere a mode-0
+# file (F_OK is existence on every POSIX host, as root too).
+var hf = test_scratch("pe_open_errno_hf");
+var lh = test_scratch("pe_open_errno_lh");
+xunlink(lh);
+xunlink(hf);
+var hc = file_open(hf, O_WRONLY | O_CREAT | O_TRUNC, 0);
+assert_eq(hc >= 0, 1, "the held file is made");
+if (hc >= 0) { file_close(hc); }
+assert_eq(xsymlink(hf, lh), 0, "a link to it is made");
+#ifdef CYRIUS_TARGET_WIN
+var k32 = syscall(0xF013, "kernel32.dll");
+var hx = callptr(syscall(0xF014, k32, "CreateFileW"), _win_wide(hf), 0x80000000, 0, 0, 3, 0x80, 0);
+assert_eq(hx >= 0, 1, "a raw CreateFileW holds the file, dwShareMode 0");
+var ho = file_open(lh, O_RDONLY, 0);
+assert_eq(ho, 0 - 13, "an open through the link is refused while it is held (-13)");
+if (ho >= 0) { file_close(ho); }
+#endif
+assert_eq(sys_access(lh, 0), 0, "access of a link to a file it may not open is 0: the target exists");
+#ifdef CYRIUS_TARGET_WIN
+if (hx >= 0) { sys_close(hx); }
+#endif
+var ne_want = 0;
+#ifdef CYRIUS_TARGET_WIN
+ne_want = 1;
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+ne_want = 1;
+#endif
+assert_eq(_io_name_exists(dl), ne_want,
+  "_io_name_exists of the dangling link is 1 on Windows (the name itself; elsewhere it is never asked: 0)");
+assert_eq(file_create_exclusive(dl, 420), 0 - 17, "file_create_exclusive over the dangling link is -17");
+assert_eq(sys_access(dl, 0), 0 - 2, "...and its target was not made");
 xunlink(dl);
+xunlink(lf);
+xunlink(ld);
+xrmdir(ld);                                 # a Windows directory link is removed as a directory
+xunlink(ll);
+xunlink(h2);
+xunlink(md);
+xunlink(lp);
+xunlink(lh);
+xunlink(hf);
+xunlink(dlnone);
+xrmdir(later);
 xrmdir(d);
 xunlink(f);
 

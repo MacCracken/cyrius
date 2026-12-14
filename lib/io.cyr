@@ -1559,14 +1559,16 @@ fn file_create_exclusive(path, mode): i64 {
 
 # Does `path` name anything — a file, a directory or a symlink (dangling or not)? Not
 # following a final link, which is what O_EXCL's EEXIST means. Only the exclusive-create error
-# classification uses it (file_create_exclusive, _io_tmp_taken), and only on the two targets
-# whose refusal may not say EEXIST (agnos's bare -1; Windows' -EACCES — since 6.7.16 sys_open
-# answers -17 for a directory itself, so on Windows it is a backstop for a refusal of an existing
-# name that is no directory); elsewhere it answers 0 and is never called. CHANGELOG [6.7.16]
+# classification uses it (file_create_exclusive, _io_tmp_taken, and a Windows host's cxvm for a
+# guest's O_CREAT | O_EXCL open), and only on the two targets whose refusal may not say EEXIST
+# (agnos's bare -1; Windows' -EACCES — since 6.7.16 sys_open answers -17 for a directory itself,
+# so on Windows it is a backstop for a refusal of an existing name that is no directory);
+# elsewhere it answers 0 and is never called. CHANGELOG [6.7.16]
 fn _io_name_exists(path): i64 {
     #ifdef CYRIUS_TARGET_WIN
-    # GetFileAttributesW does not follow a final reparse point: a dangling link answers.
-    if (sys_access(path, 0) == 0) { return 1; }
+    # GetFileAttributesW (0xF019) asked itself: it does not follow a final reparse point, so a
+    # dangling link answers. sys_access follows the link since 6.7.21 (D5). CHANGELOG [6.7.21]
+    if (syscall(61465, path) != 4294967295) { return 1; }   # INVALID_FILE_ATTRIBUTES: absent
     return 0;
     #endif
     #ifdef CYRIUS_TARGET_AGNOS

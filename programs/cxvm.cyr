@@ -944,55 +944,19 @@ fn _cx_host_call(sn, a, b, c): i64 {
     return _cx_host_posix(sn, a, b, c);
 }
 
-# access(path, mode); op 0x70 has refused a mode past R_OK | W_OK | X_OK. A POSIX host's sys_access is
-# its kernel's. On a Windows host the GetFileAttributesW failure is answered through the PE errno
-# table (0xF04F), the one every PE open answers through — a missing file or directory -2, a refusal
-# -13, a code with no row -1 (6.7.20's a14; the PE sys_access answered -1 for every failure until
-# 6.7.21, so a guest read EPERM). A path the PE routes cannot widen skips the call and sets the code
-# (6.7.21's D4): a name that is not valid UTF-8 -2, a full form past 32,767 units -36, as its open
-# answers (6.7.20 primed the code with a widen that failed: wine's refusal reported none, and the
-# guest read its previous failure). The mode is existence there, as the native arm decides: W_OK of a
-# read-only file and X_OK of any file answer 0 — a DOS read-only bit is not write permission (an ACL,
-# a directory and a locked file differ from it), and Windows has no execute bit. A symlink is
-# followed, as Linux's access follows it (`_cx_win_access_link`). CHANGELOG [6.7.20] [6.7.21]
+# access(path, mode); op 0x70 has refused a mode past R_OK | W_OK | X_OK. Every host's sys_access
+# answers it. A POSIX host's is its kernel's. A Windows host's PE peer answers a GetFileAttributesW
+# failure through the PE errno table (0xF04F), the one every PE open answers through — a missing file
+# or directory -2, a refusal -13, a code with no row -1 (6.7.20's a14 served that here; the native
+# sys_access answers it since 6.7.21's a11) — a name the PE routes cannot widen -2 (not valid UTF-8)
+# or -36 (a full form past 32,767 units; 6.7.21's D4), and follows a symlink, as Linux's access
+# follows it (6.7.21's D5; cxvm followed it here from 6.7.20, as `_cx_win_access_link`, now the
+# peer's `_win_access_link`). The mode is existence there: W_OK of a read-only file and X_OK of any
+# file answer 0 — a DOS read-only bit is not write permission (an ACL, a directory and a locked file
+# differ from it), and Windows has no execute bit. CHANGELOG [6.7.20] [6.7.21]
 fn _cx_host_access(path, mode): i64 {
-    #ifdef CYRIUS_TARGET_WIN
-    var at = syscall(61465, path);                           # GetFileAttributesW
-    if (at == 4294967295) { return syscall(0xF04F); }        # INVALID_FILE_ATTRIBUTES: GetLastError, -errno
-    if ((at & 1024) == 0) { return 0; }                      # FILE_ATTRIBUTE_REPARSE_POINT clear: it exists
-    return _cx_win_access_link(path);
-    #endif
-    #ifndef CYRIUS_TARGET_WIN
     return sys_access(path, mode);
-    #endif
 }
-
-#ifdef CYRIUS_TARGET_WIN
-# access() of a reparse point on a Windows host. GetFileAttributesW does not follow a final reparse
-# point, so alone it answers 0 for a DANGLING symlink, where Linux's access follows the link and
-# answers -2. A name surrogate — a symlink or a junction, asked through a handle on the link itself
-# (O_DIRECTORY | O_NOFOLLOW: BACKUP_SEMANTICS + OPEN_REPARSE_POINT, never followed) — is opened
-# following it with O_DIRECTORY alone, the raw open's BACKUP_SEMANTICS, which opens a file or a
-# directory alike (a plain O_RDONLY open refuses a directory -13), and that open's errno is the
-# answer: a dangling link -2, a link to a file or a directory 0. A FILE link whose target is a
-# directory is not followed by real Windows at all (cass: -13, as the guest's open of it answers;
-# wine follows it). Any other reparse point (a cloud placeholder, a dedup file) is a file, not a
-# redirection — lib/syscalls_windows.cyr's O_NOFOLLOW rule — and is not opened: it exists. The raw
-# opens hand back nothing: each handle is closed here.
-# CHANGELOG [6.7.20]
-fn _cx_win_access_link(path): i64 {
-    var q = syscall(SYS_OPEN, path, 196608, 0);              # O_DIRECTORY | O_NOFOLLOW: the link itself
-    if (q >= 0) {
-        var at = _win_handle_tag(q);
-        syscall(SYS_CLOSE, q);
-        if (at != 0 - 1 && _win_is_surrogate(at) == 0) { return 0; }
-    }
-    var h = syscall(SYS_OPEN, path, 65536, 0);               # O_DIRECTORY: followed, a file or a directory
-    if (h < 0) { return h; }
-    syscall(SYS_CLOSE, h);
-    return 0;
-}
-#endif
 
 # The guest's fourth syscall argument (r5), set by op 0x70 for the calls that take one: mknodat's
 # dev and wait4's translated rusage. CHANGELOG [6.7.16]
@@ -1020,11 +984,13 @@ fn _cx_host_poll(fds, nfds, ms): i64 {
 # that exists answers -17 — the rule lib/io.cyr's file_create_exclusive and _io_tmp_taken apply
 # natively on Windows, which a cx guest (compiled for x86_64 Linux) never reaches: its
 # file_create_exclusive over a directory read -13 on cass. CHANGELOG [6.7.16]
+# The name is asked without following a final link (lib/io.cyr's `_io_name_exists`): EEXIST is about
+# the name, and sys_access follows a link since 6.7.21 (D5). CHANGELOG [6.7.21]
 fn _cx_host_open(path, flags, mode): i64 {
     var r = sys_open(path, _cx_open_flags(flags), mode);
     #ifdef CYRIUS_TARGET_WIN
     if (r == 0 - 13 && (flags & 0xC0) == 0xC0) {        # O_CREAT | O_EXCL, the guest's bits
-        if (sys_access(path, 0) == 0) { return 0 - 17; }
+        if (_io_name_exists(path) == 1) { return 0 - 17; }
     }
     #endif
     return r;

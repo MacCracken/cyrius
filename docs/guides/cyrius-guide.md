@@ -10525,9 +10525,14 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   -1 for every failure before). The mode is
   existence on Windows, as natively: `W_OK` of a read-only file and `X_OK` of any file are 0 there
   (a POSIX host answers -13 for a file without the permission). A symlink is followed there, as Linux
-  follows it: a dangling link is -2, and a link to a file or a directory 0 (`GetFileAttributesW`
-  reads the link itself, so cxvm opens a symlink or junction following it and answers that open — a
-  FILE link whose target became a directory is -13 on real Windows, which does not follow one).
+  follows it — natively too since 6.7.21 (6.7.21's D5, the user, 2026-12-14: "Follow the link"; the
+  native `sys_access` answered 0 for a dangling link, and cxvm, which serves a guest through it, has
+  followed one since 6.7.20): a dangling link is -2, a loop -40, and a link to a file or a directory
+  0. `GetFileAttributesW` reads the link itself, so a symlink or junction is opened following it and
+  that open answers; a target it reached but was refused -13 — a file another program holds without
+  sharing (under wine), and on real Windows a directory behind a FILE link, which Windows does not
+  follow — exists, and is 0 (6.7.20's cxvm answered -13 for the second). `file_create_exclusive` still reads a dangling
+  link as a name that exists (-17): it asks the link itself.
 
 Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value
