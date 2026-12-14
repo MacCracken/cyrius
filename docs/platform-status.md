@@ -88,7 +88,11 @@ guarantee:
 - **The syscall opcode (0x70) translates, serves, passes scalars, and refuses the rest (6.7.14,
   D55).** The translated calls (`read` 0, `write` 1, `open` 2) check their buffer — the whole
   `[buf, buf + count)`, or a path up to its NUL — and answer `-EFAULT` without reaching the host
-  when it leaves the data segment (6.6.12); `getrandom` (318) / `clock_gettime` (228) are
+  when it leaves the data segment (6.6.12); a NULL path answers `-EFAULT` on every host — a POSIX
+  host's kernel answers it, and a Windows host's cxvm answers it itself (6.7.20: its wrappers read
+  the path, so `open` / `mkdir` / `rename` … answered -1, `readlink` / `stat` -38, and
+  `symlink(NULL, …)` killed cxvm with a page fault; the native PE path wrappers answer -14 for a
+  NULL path too); `getrandom` (318) / `clock_gettime` (228) are
   host-served with the same check. **`brk` (12) is served in guest space (6.7.14):** the break
   starts at the image end rounded up to 16 — past the zero tail since 6.7.20's a7 — and moves while it stays 1 MiB below both the live guest
   sp and the segment's top — sp is a register the guest can raise past the segment, and the break

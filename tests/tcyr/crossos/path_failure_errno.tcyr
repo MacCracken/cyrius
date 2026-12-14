@@ -323,6 +323,21 @@ xunlink(rk);
 assert_eq(sys_rmdir(rd2), 0, "the second directory is still where it was");
 assert_eq(sys_rmdir(rd), 0, "the renamed-onto directory is still a directory");
 
+# A NULL path answers -14 (-EFAULT) on every target, as the Linux kernel answers it (6.7.20): the PE
+# routes read the path, so a null one answered -1 there ("cannot be widened"), and sys_symlink, which
+# reads its target before the route, faulted on it. A cx guest reads -14 on every host's cxvm (a
+# Windows host's answers it itself: its wrappers are not a kernel).
+test_group("a null path is -14 on every target (6.7.20)");
+assert_eq(sys_open(0, O_RDONLY, 0), 0 - 14, "open(NULL) is -14 (Windows answered -1)");
+assert_eq(sys_mkdir(0, 493), 0 - 14, "mkdir(NULL) is -14 (Windows answered -1)");
+assert_eq(sys_rmdir(0), 0 - 14, "rmdir(NULL) is -14 (Windows answered -1)");
+assert_eq(sys_unlink(0), 0 - 14, "unlink(NULL) is -14 (Windows answered -1)");
+assert_eq(sys_truncate(0, 0), 0 - 14, "truncate(NULL) is -14 (Windows answered -1)");
+assert_eq(sys_rename(0, f), 0 - 14, "rename(NULL, file) is -14 (Windows answered -1)");
+assert_eq(sys_rename(f, 0), 0 - 14, "rename(file, NULL) is -14 (Windows answered -1)");
+assert_eq(xsymlink(0, lnk), 0 - 14, "symlink(NULL, link) is -14 (Windows faulted)");
+assert_eq(xsymlink("f", 0), 0 - 14, "symlink(target, NULL) is -14 (Windows faulted)");
+
 test_group("cleanup succeeds");
 assert_eq(sys_unlink(f), 0, "unlink of the file is 0");
 assert_eq(sys_rmdir(d), 0, "rmdir of the now-empty directory is 0");

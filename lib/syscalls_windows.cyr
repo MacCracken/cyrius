@@ -240,7 +240,13 @@ fn sys_read(fd, buf, count): i64 {
 # O_NOFOLLOW with write access / O_CREAT / O_TRUNC on a real directory
 # (O_DIRECTORY|O_NOFOLLOW on a link is -ENOTDIR, as on Linux and Darwin).
 # See the OFlags note. CHANGELOG [6.6.9]
+# A NULL path answers -14 (-EFAULT), as the Linux kernel answers it, here and in sys_mkdir,
+# sys_unlink, sys_rmdir, sys_rename and sys_symlink (sys_truncate opens through this): the routes
+# read the path, so a null one answered -1 ("cannot be widened") and sys_symlink, which reads its
+# target before the route, faulted on it — a cx guest's symlink(NULL, …) brought down a Windows
+# host's cxvm. CHANGELOG [6.7.20]
 fn sys_open(path, flags, mode): i64 {
+    if (path == 0) { return 0 - 14; }
     # Neither O_NOFOLLOW nor O_DIRECTORY; or O_CREAT|O_EXCL, whose CREATE_NEW never follows.
     if ((flags & 196608) == 0) { return _win_open_eacces(path, flags, syscall(SYS_OPEN, path, flags, mode)); }
     if ((flags & 192) == 192) { return _win_open_eacces(path, flags, syscall(SYS_OPEN, path, flags, mode)); }
@@ -667,17 +673,26 @@ fn sys_pipe(fds): i64 { return 0 - 38; }
 # reroute (src/backend/pe/emit.cyr _pe_ensure_createdir, v5.11.22). (Was a no-op
 # `return 0` stub through v6.3.42 — VR-01 surfaced that it never actually created
 # the directory on Windows.)
-fn sys_mkdir(path, mode): i64 { return syscall(83, path, mode); }
+fn sys_mkdir(path, mode): i64 {
+    if (path == 0) { return 0 - 14; }               # -EFAULT, as sys_open (6.7.20)
+    return syscall(83, path, mode);
+}
 # unlink — routed to kernel32!DeleteFileW by the PE backend's syscall(87) reroute
 # (_pe_ensure_deletef, v5.11.22). (Was a no-op `return 0` stub through v6.3.42 —
 # VR-01 surfaced the file was never deleted.)
 # A directory answers -21, as Linux, where DeleteFileW's refusal read -13 (6.7.16's D95).
-fn sys_unlink(path): i64 { return _win_unlink_eacces(path, syscall(87, path)); }
+fn sys_unlink(path): i64 {
+    if (path == 0) { return 0 - 14; }               # -EFAULT, as sys_open (6.7.20)
+    return _win_unlink_eacces(path, syscall(87, path));
+}
 # Remove an empty directory — kernel32!RemoveDirectoryW through the 0xF03B reroute (the one
 # lib/io.cyr's xrmdir already uses). 6.6.10: the reroute existed since 6.6.6 but no
 # `sys_rmdir` did, so a portable caller of the POSIX name failed to COMPILE for PE
 # (tests/tcyr/platform/fs.tcyr). CHANGELOG [6.6.10]
-fn sys_rmdir(path): i64 { return syscall(0xF03B, path); }
+fn sys_rmdir(path): i64 {
+    if (path == 0) { return 0 - 14; }               # -EFAULT, as sys_open (6.7.20)
+    return syscall(0xF03B, path);
+}
 
 # --- v6.5.25: raw floor wrappers this STANDALONE peer never defined ---
 # This file includes nothing, so it inherits nothing: a name missing here is missing for
@@ -864,6 +879,7 @@ fn sys_truncate(path, length): i64 {
 # path over MAX_PATH (260 units) failed -1 on a Windows without process-wide long paths while
 # open() of the same path worked. CHANGELOG [6.6.9], [6.7.12]
 fn sys_symlink(target, linkpath): i64 {
+    if (target == 0 || linkpath == 0) { return 0 - 14; }   # -EFAULT, as sys_open (6.7.20)
     # The resolved target, NARROW, for the kind probe (the GetFileAttributesW reroute takes UTF-8
     # and widens it into 32768 units, so 98304 bytes hold anything it can accept: a longer join is
     # past what Windows can resolve through the link at all, and is refused).
@@ -1267,7 +1283,10 @@ fn sys_qpc_ns(): i64 {
 # ⚠ MoveFileExW moves a file across volumes only with MOVEFILE_COPY_ALLOWED, which is not set, so
 # a cross-volume rename fails ERROR_NOT_SAME_DEVICE, which the Win32 table maps to -18 (EXDEV), as
 # rename(2) answers (6.7.17's D96; it was -1). CHANGELOG [6.7.17]
-fn sys_rename(oldpath, newpath): i64 { return _win_rename(oldpath, newpath); }
+fn sys_rename(oldpath, newpath): i64 {
+    if (oldpath == 0 || newpath == 0) { return 0 - 14; }   # -EFAULT, as sys_open (6.7.20)
+    return _win_rename(oldpath, newpath);
+}
 
 # GetModuleFileNameW(NULL, wbuf, cch) — 0xF03A (61498), the Windows source for the full
 # path of THIS executable. `cch` is the buffer capacity in WCHARs (wbuf must hold

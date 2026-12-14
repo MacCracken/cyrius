@@ -113,6 +113,12 @@
 #       whatever the re-read returned (26e8eeaff's programs/cxvm.cyr) -> no local axis sees it (the
 #       converter is Darwin's): on ecb the fixture exits 17, `lin=65536` (/dev with 200 bytes read 953
 #       names, 318 of them repeats, for 635), measured
+# MU16 (6.7.20, the null-path row 131072) programs/cxvm.cyr and lib/syscalls_windows.cyr at 9b270d30a
+#       -> RED axis 5 (exit 5, no `cxh` line: symlink(NULL, …) killed the PE cxvm with a page fault
+#       in sys_symlink; cass's exited 0xC0000005); cxvm's `_cx_syspath` null check alone reverted ->
+#       RED axis 5 (exit 2, `pe=131072`: access -1, readlink / stat -38); the lib's alone -> green
+#       here (cxvm answers it), RED in pe_reroute_failure_errno.sh axis 4 (path_failure_errno's
+#       null rows, -1 and the fault), measured
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86 and aarch64), the aarch64 cross
 # compiler and the PE cross compiler are built from THIS tree (CYCC_CX / CXVM override the first two).

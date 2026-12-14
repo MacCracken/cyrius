@@ -762,8 +762,14 @@ fn _cx_sysbuf(a, n, out): i64 {
     store64(out, _cx_mem + a);
     return 0;
 }
-# A NUL-terminated guest path: in range up to and including its NUL.
+# A NUL-terminated guest path: in range up to and including its NUL. A null one stays null where the
+# host is a kernel, which answers it -EFAULT; a Windows host's wrappers are not — its access answered
+# -1, readlink and stat -38, and until 6.7.20 its symlink read the null target and cxvm died of the
+# page fault — so there a null path answers -14 itself, as Linux does. CHANGELOG [6.7.20]
 fn _cx_syspath(a, out): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    if (a == 0) { return 0 - 14; }
+    #endif
     if (a == 0) { store64(out, 0); return 0; }
     if (a < 8) { return 0 - 14; }
     if (a >= _CX_MEM_SIZE) { return 0 - 14; }

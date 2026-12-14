@@ -16,7 +16,7 @@
 # Windows' (the PE routes; -ENOSYS, -38, where the PE peer has only a stub). One line
 # `cxh lin=<mask> pe=<mask>` goes to stdout, then the run exits 77 when every row has the Linux
 # answer, 78 when every row has the Windows one, and otherwise the lowest failing Linux row's number
-# (1..17: row 1 is bit 1, row 17 bit 65536). The exit itself is the exit_group row: a 77 / 78 can
+# (1..18: row 1 is bit 1, row 18 bit 131072). The exit itself is the exit_group row: a 77 / 78 can
 # only come from exit_group(77 / 78), and exit(3) follows it in case it returns.
 #
 # The whole program sits under `#ifndef CYRIUS_ARCH_AARCH64`: its raw numbers are x86-Linux's, which
@@ -464,6 +464,34 @@ fn _cxh_devlist(): i64 {
     return 0;
 }
 
+# A NULL path answers -14 (-EFAULT) on every host, as Linux's kernel answers it (6.7.20): a Windows
+# host's wrappers read the path, so open / mkdir / rmdir / unlink / truncate / access / rename
+# answered -1 there, readlink and stat -38, and symlink(NULL, …) / symlink(…, NULL) brought cxvm
+# down with an unhandled page fault — the run printed no `cxh` line. The rename source exists, so a
+# Darwin host (which looks the source up first) reaches the null target too. 0 the answer.
+fn _cxh_null(): i64 {
+    var bad = 0;
+    var st[160];
+    var rb[16];
+    var nf = syscall(2, "cxh_nr", 577, 420);   # O_WRONLY | O_CREAT | O_TRUNC
+    if (nf >= 0) { syscall(3, nf); }
+    if (syscall(2, 0, 0, 0) != 0 - 14) { bad = bad | 1; }
+    if (syscall(83, 0, 448) != 0 - 14) { bad = bad | 2; }
+    if (syscall(84, 0) != 0 - 14) { bad = bad | 4; }
+    if (syscall(87, 0) != 0 - 14) { bad = bad | 8; }
+    if (syscall(76, 0, 0) != 0 - 14) { bad = bad | 16; }
+    if (syscall(21, 0, 0) != 0 - 14) { bad = bad | 32; }
+    if (syscall(82, 0, "cxh_nr") != 0 - 14) { bad = bad | 64; }
+    if (syscall(82, "cxh_nr", 0) != 0 - 14) { bad = bad | 128; }
+    if (syscall(89, 0, &rb, 16) != 0 - 14) { bad = bad | 256; }
+    if (syscall(4, 0, &st) != 0 - 14) { bad = bad | 512; }
+    if (syscall(88, 0, "cxh_nl") != 0 - 14) { bad = bad | 1024; }
+    if (syscall(88, "cxh_nr", 0) != 0 - 14) { bad = bad | 2048; }
+    syscall(87, "cxh_nr");
+    syscall(87, "cxh_nl");
+    return bad;
+}
+
 var me = syscall(39);
 _cxh_row(1, me > 0, me > 0);
 var pp = syscall(110);
@@ -512,6 +540,8 @@ syscall(84, "cxh_xd");
 _cxh_row(32768, xd == 0 - 17, xd == 0 - 17);
 var dv = _cxh_devlist();
 _cxh_row(65536, dv == 0, dv == 1);
+var nu = _cxh_null();
+_cxh_row(131072, nu == 0, nu == 0);
 
 var line[64];
 store64(&line, 0x3D6E696C20687863);           # "cxh lin="
