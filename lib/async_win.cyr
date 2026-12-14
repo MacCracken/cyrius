@@ -295,7 +295,7 @@ fn _asw_afd_open(iocp): i64 {
     if (_asw_nt_resolve() < 0) { return 0 - 1; }
     var name = "\\Device\\Afd\\Cyrius";
     var n = strlen(name);
-    var wn[64];                                      # the name as UTF-16 (19 units + NUL)
+    var wn[64];                                      # the name as UTF-16 (18 units + NUL)
     for (var i = 0; i < n; i = i + 1) { store16(&wn + i * 2, load8(name + i)); }
     store16(&wn + n * 2, 0);
     var us[16];                                      # UNICODE_STRING { Length, MaximumLength, Buffer }
