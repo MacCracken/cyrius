@@ -40,6 +40,10 @@ fn main(): i64 {
     assert_eq(mar1, 68256000 * 1000000000, "no month table: dt_strptime (it was SIGSEGV)");
     # %j resolved through the table until 6.7.21: a SIGSEGV with no table.
     assert_eq(dt_strptime("1972-061", "%Y-%j"), mar1, "no month table: dt_strptime %j (it was SIGSEGV)");
+    # dt_format's %j day-of-year read the table the same way, unchecked (6.7.21): latent behind
+    # dt_format's own refusal, so the helper is called directly. A leap year past February.
+    assert_eq(_chrono_day_of_year(2024, 12, 31), 366, "no month table: %j's day-of-year (it was SIGSEGV)");
+    assert_eq(_chrono_day_of_year(1900, 3, 1), 60, "no month table: %j's day-of-year, 1900 not leap");
     ALLOC_MAX = saved;
 
     # ---- chrono, table present, every later alloc refused: the accessors still answer ----

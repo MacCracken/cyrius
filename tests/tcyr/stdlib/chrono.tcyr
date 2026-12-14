@@ -121,6 +121,12 @@ assert_eq(dt_strptime("2024-366", "%Y-%j"), iso8601_parse("2024-12-31T00:00:00Z"
 assert_eq(dt_strptime("2023-365", "%Y-%j"), iso8601_parse("2023-12-31T00:00:00Z") * 1000000000, "2023-365");
 assert_eq(dt_strptime("2023-366", "%Y-%j"), 0 - 1, "2023-366 -> -1");
 assert_eq(dt_strptime("1900-060", "%Y-%j"), iso8601_parse("1900-03-01T00:00:00Z") * 1000000000, "1900-060");
+# ... and dt_format's %j counts through the same month lengths (6.7.21: it read the table).
+test_group("dt_format %j");
+assert_streq(dt_format(dt_from_epoch_secs(iso8601_parse("2024-12-31T00:00:00Z")), "%j"), "366", "2024-12-31 %j");
+assert_streq(dt_format(dt_from_epoch_secs(iso8601_parse("2023-12-31T00:00:00Z")), "%j"), "365", "2023-12-31 %j");
+assert_streq(dt_format(dt_from_epoch_secs(iso8601_parse("1900-03-01T00:00:00Z")), "%j"), "060", "1900-03-01 %j");
+assert_streq(dt_format(dt_from_epoch_secs(0 - 41558400), "%j"), "251", "1968-09-07 %j");
 
 # Every midnight 0001-01-01 .. 9999-12-31 (3,652,059 days), decoded and written on the stack:
 # each date is the calendar successor of the one before it (month lengths from this file, not

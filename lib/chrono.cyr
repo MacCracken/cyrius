@@ -697,14 +697,14 @@ fn dt_diff(a, b): i64   { return dur_nanos(a - b); }
 
 # --- strftime-style format() ---
 
-# Day-of-year (1-366) for a civil date.
+# Day-of-year (1-366) for a civil date. Month lengths come from _chrono_mlen, never the lazily
+# allocated table (an unchecked load through its 0 pointer when that allocation was refused,
+# dt_strptime's %j shape). CHANGELOG [6.7.21]
 fn _chrono_day_of_year(year, month, day): i64 {
-    _chrono_init_mdays();
     var doy = day;
     var m = 1;
     while (m < month) {
-        doy = doy + load64(_chrono_mdays + (m - 1) * 8);
-        if (m == 2) { if (is_leap_year(year) == 1) { doy = doy + 1; } }
+        doy = doy + _chrono_mlen(year, m);
         m = m + 1;
     }
     return doy;
