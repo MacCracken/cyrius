@@ -471,7 +471,8 @@ assert_eq(GYS.x * 10 + GYS.y, 34, "var G: Pt = (*gp()).v;");
 assert_eq(GYQ.a + GYQ.b * 10 + GYQ.c * 100, 321, "var G: Q = (*R).q; 24 B");
 # after the first statement (GFA.v (5, 6), GFQ.q (4, 5, 6) when they ran; x / a reset to 1 since)
 assert_eq(GLD.x * 10 + GLD.y + GLM.x * 1000 + GLM.y * 100, 5656, "after the first statement: (*P).v, P.mp().v");
-assert_eq(GLK.x * 10 + GLK.y + GLS.x * 1000 + GLS.y * 100, 5656, "after the first statement: fncall0(&gp).v, (*gp()).v");
+assert_eq(GLK.x * 10 + GLK.y + GLS.x * 1000 + GLS.y * 100, 5656,
+  "after the first statement: fncall0(&gp).v, (*gp()).v");
 assert_eq(GLY.a + GLY.b * 10 + GLY.c * 100, 654, "after the first statement: (*R).q, 24 B");
 GLD.y = 0;
 assert_eq(GFA.v.y, 6, "GLD owns its bytes: a write to it does not reach the source");
@@ -481,6 +482,6 @@ test_group("a top-level by-value argument that is a field of a call's result pas
 # the field. GFA.v is (1, 6) here; the callee writes its own copy (`p.x = 99`).
 assert_eq(fa_take(gzb().v), 16, "fa_take(gp().v), a : *Box call's field (was SIGSEGV)");
 assert_eq(GFA.v.x, 1, "... the callee's write does not reach the field");
-assert_eq(fa_mid(2, gzo().b.v, 3), 2334, "fa_mid(k, gp().b.v, j), a chain after the call, between scalars (was SIGSEGV)");
+assert_eq(fa_mid(2, gzo().b.v, 3), 2334, "fa_mid(k, gp().b.v, j), a chain after the call, between scalars");
 assert_eq(fa_q(gzr().q), 651, "fa_q(gp().q), 24 B through a : *RQ call (was SIGSEGV)");
 var r = assert_summary();
