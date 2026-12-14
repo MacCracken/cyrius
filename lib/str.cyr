@@ -304,8 +304,9 @@ fn str_eq(a: Str, b: Str): i64 {
 
 # v5.8.35 — Allocator-as-first-arg variant of str_cat. Allocates
 # both the concatenated data buffer AND the Str header via `alloc`.
-# Returns 0 on OOM (either allocation). The header points into the
-# fresh buffer — caller owns both.
+# Returns 0 on OOM (either allocation; a refused header gives the
+# buffer back). The header points into the fresh buffer — caller
+# owns both.
 fn str_cat_a(alloc, x: Str, y: Str): Str {
     var la = load64(x + 8);
     var lb = load64(y + 8);
@@ -314,7 +315,7 @@ fn str_cat_a(alloc, x: Str, y: Str): Str {
     if (buf == 0) { return 0; }
     memcpy(buf, load64(x), la);
     memcpy(buf + la, load64(y), lb);
-    return str_new_a(alloc, buf, newlen);
+    return _str_own_a(alloc, buf, newlen);
 }
 
 # Concatenate two Strs (allocates new). v5.8.35 wrapper —
@@ -339,14 +340,15 @@ fn str_sub(s: Str, start, len): Str {
 
 # v5.8.35 — Allocator-as-first-arg variant of str_clone. Allocates
 # a fresh `slen + 1` byte buffer (null-terminated) AND the 16-byte
-# Str header via `a`. Returns 0 on OOM.
+# Str header via `a`. Returns 0 on OOM (a refused header gives the
+# buffer back).
 fn str_clone_a(a, s: Str): Str {
     var slen = str_len(s);
     var buf = alloc_via(a, slen + 1);
     if (buf == 0) { return 0; }
     memcpy(buf, str_data(s), slen);
     store8(buf + slen, 0);
-    return str_new_a(a, buf, slen);
+    return _str_own_a(a, buf, slen);
 }
 
 # Clone a Str (deep copy — new buffer). v5.8.35 wrapper.
@@ -398,12 +400,12 @@ fn str_index_of(s: Str, ch): i64 {
 
 # v5.8.35 — Allocator-as-first-arg variant of str_from_int. Allocates
 # a 24-byte format buffer + the 16-byte Str header via `a`. Returns 0
-# on OOM.
+# on OOM (a refused header gives the buffer back).
 fn str_from_int_a(a, n): Str {
     var buf = alloc_via(a, 24);
     if (buf == 0) { return 0; }
     var blen = fmt_int_buf(n, buf);
-    return str_new_a(a, buf, blen);
+    return _str_own_a(a, buf, blen);
 }
 
 # Convert integer to Str. v5.8.35 wrapper.
@@ -462,7 +464,8 @@ fn str_trim(s: Str): Str {
 
 # v5.8.43 — Allocator-as-first-arg variant of str_split. Routes
 # the result vec, every per-part Str header, AND any vec grow
-# allocations through `a`. Returns 0 on OOM at any step.
+# allocations through `a`. Returns 0 on OOM at any step, every part
+# made so far and the vec given back to `a` first (CHANGELOG [6.7.21]).
 #
 # Runtime separator dispatch (v5.10.43 — fixes the long-standing
 # str_split sep-treated-as-pointer bug filed at
@@ -502,17 +505,17 @@ fn str_split_a(a, s: Str, sep): i64 {
         # BYTE path — pre-v5.10.43 behavior preserved.
         while (si < slen) {
             if (load8(sd + si) == sep) {
-                var part = str_new_a(a, sd + start, si - start);
-                if (part == 0) { return 0; }
-                if (vec_push_a(a, parts, part) != 0) { return 0; }
+                if (_str_split_push_a(a, parts, sd + start, si - start) != 0) {
+                    return _str_split_drop_a(a, parts);
+                }
                 start = si + 1;
             }
             si = si + 1;
         }
         if (start <= slen) {
-            var tail = str_new_a(a, sd + start, slen - start);
-            if (tail == 0) { return 0; }
-            if (vec_push_a(a, parts, tail) != 0) { return 0; }
+            if (_str_split_push_a(a, parts, sd + start, slen - start) != 0) {
+                return _str_split_drop_a(a, parts);
+            }
         }
         return parts;
     }
@@ -521,9 +524,9 @@ fn str_split_a(a, s: Str, sep): i64 {
     var sepd = str_data(sep);
     # Empty-sep no-op: return the whole input as one part.
     if (seplen == 0) {
-        var only = str_new_a(a, sd, slen);
-        if (only == 0) { return 0; }
-        if (vec_push_a(a, parts, only) != 0) { return 0; }
+        if (_str_split_push_a(a, parts, sd, slen) != 0) {
+            return _str_split_drop_a(a, parts);
+        }
         return parts;
     }
     while (si + seplen <= slen) {
@@ -534,9 +537,9 @@ fn str_split_a(a, s: Str, sep): i64 {
             else { ki = ki + 1; }
         }
         if (hit == 1) {
-            var part = str_new_a(a, sd + start, si - start);
-            if (part == 0) { return 0; }
-            if (vec_push_a(a, parts, part) != 0) { return 0; }
+            if (_str_split_push_a(a, parts, sd + start, si - start) != 0) {
+                return _str_split_drop_a(a, parts);
+            }
             start = si + seplen;
             si = start;
         } else {
@@ -544,10 +547,33 @@ fn str_split_a(a, s: Str, sep): i64 {
         }
     }
     # Tail from `start` to end of input.
-    var tail = str_new_a(a, sd + start, slen - start);
-    if (tail == 0) { return 0; }
-    if (vec_push_a(a, parts, tail) != 0) { return 0; }
+    if (_str_split_push_a(a, parts, sd + start, slen - start) != 0) {
+        return _str_split_drop_a(a, parts);
+    }
     return parts;
+}
+
+# Push the part {data, len}, its header through `a`, onto `parts`: 0, or -1 with nothing kept when
+# the header or the push is refused. CHANGELOG [6.7.21]
+fn _str_split_push_a(a, parts, data, len): i64 {
+    var part = str_new_a(a, data, len);
+    if (part == 0) { return 0 - 1; }
+    if (vec_push_a(a, parts, part) != 0) { free_via(a, part); return 0 - 1; }
+    return 0;
+}
+
+# A split refused midway gives every part it made and then its vec back to `a`: 0, str_split_a's
+# answer. The parts' text is the input's, so only their headers are freed. CHANGELOG [6.7.21]
+fn _str_split_drop_a(a, parts): i64 {
+    var n = vec_len(parts);
+    var data = load64(parts);
+    var i = 0;
+    while (i < n) {
+        free_via(a, load64(data + i * 8));
+        i = i + 1;
+    }
+    vec_free_a(a, parts);
+    return 0;
 }
 
 # Split Str by byte OR Str separator (runtime dispatch via
@@ -702,10 +728,19 @@ fn str_builder_add_int(sb, n): i64 {
     return 0;
 }
 
+# The Str header over `buf`, a block `a` has just given a two-block constructor: the Str, or 0 with
+# `buf` given back to `a` when the header is refused — the caller gets no pointer to free it by.
+# CHANGELOG [6.7.21]
+fn _str_own_a(a, buf, len): Str {
+    var s = str_new_a(a, buf, len);
+    if (s == 0) { free_via(a, buf); }
+    return s;
+}
+
 # v5.8.43 — Allocator-as-first-arg variant of str_builder_build.
 # Allocates the permanent output buffer (`total + 1` bytes,
 # null-terminated) AND the 16-byte Str header via `a`. Returns
-# 0 on OOM.
+# 0 on OOM (a refused header gives the output buffer back).
 fn str_builder_build_a(a, sb): Str {
     var buf = load64(sb);
     var total = load64(sb + 8);
@@ -714,7 +749,7 @@ fn str_builder_build_a(a, sb): Str {
     if (out == 0) { return 0; }
     memcpy(out, buf, total);
     store8(out + total, 0);
-    return str_new_a(a, out, total);
+    return _str_own_a(a, out, total);
 }
 
 # Build final Str from the builder's buffer. v5.8.43 wrapper.

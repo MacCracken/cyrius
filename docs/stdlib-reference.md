@@ -96,6 +96,11 @@ pre-existing arena behaves exactly as before:
 
 **Allocator interface** (v5.8.33) — a 40-byte vtable `{alloc_fn, realloc_fn,
 free_fn, reset_fn, state}` threaded as a parameter (the `_a` convention).
+A constructor that takes more than one block through `a` (`vec_new_a`, `map_new_a` / `map_new_str_a` /
+`map_u64_new_a`, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`, `str_split_a`,
+`tls_native_transcript_init_in`) answers 0 when any of its requests is refused and first gives back,
+through `free_via`, every block it was granted — the caller, holding 0, has no pointer to free them
+by (6.7.21; it kept them).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -208,7 +213,7 @@ Dynamic array. Elements are i64. Includes: alloc, fnptr.
 | `vec_truncate` | `vec_truncate(v, new_len) → 0` | Shrink to `new_len` (no-op if already shorter); keeps capacity + buffer, so it's the bounded-memory save/restore primitive under a bump allocator |
 | `vec_sort_by` | `vec_sort_by(v, cmp) → 0` | In-place sort by comparator. **Not** named `vec_sort` — that name is occupied in cyrius's flat namespace and last-definition-wins would displace it. O(n) pre-scan returns immediately on already-ordered input |
 | `vec_select_nth` | `vec_select_nth(v, k, cmp) → val` | Element that would sit at index `k` if sorted, partitioning in place (Hoare quickselect, median-of-3; O(n) expected). Aborts on out-of-range `k` |
-| `vec_new_a` / `vec_push_a` | `vec_new_a(a)` / `vec_push_a(a, v, val)` | Allocator-threaded variants (v5.8.35). `vec_push_a` returns -1, the vec unchanged, on grow OOM and one element past `VEC_CAP_MAX` (6.7.21's a6; it ended the process there), where `vec_push` aborts the process (`vec: alloc failed` / `vec: capacity overflow`). A full vec doubles (16 from no buffer, held at `VEC_CAP_MAX`); 6.7.21: through the bump allocator by `realloc_via` (the heap's top block grows where it stands), through any other Allocator by `alloc_via` + copy + `free_via` of the outgrown buffer (none when `alloc_via` returns the buffer the vec holds) — so a vec grown through a freeing Allocator takes all its buffers from it |
+| `vec_new_a` / `vec_push_a` | `vec_new_a(a)` / `vec_push_a(a, v, val)` | Allocator-threaded variants (v5.8.35). `vec_new_a` returns 0 when either block is refused, a refused buffer giving the header back to `a` (6.7.21). `vec_push_a` returns -1, the vec unchanged, on grow OOM and one element past `VEC_CAP_MAX` (6.7.21's a6; it ended the process there), where `vec_push` aborts the process (`vec: alloc failed` / `vec: capacity overflow`). A full vec doubles (16 from no buffer, held at `VEC_CAP_MAX`); 6.7.21: through the bump allocator by `realloc_via` (the heap's top block grows where it stands), through any other Allocator by `alloc_via` + copy + `free_via` of the outgrown buffer (none when `alloc_via` returns the buffer the vec holds) — so a vec grown through a freeing Allocator takes all its buffers from it |
 | `vec_try_get` / `vec_try_set` | `vec_try_get(v, i, &out) → 1/0` / `vec_try_set(v, i, val) → 1/0` | Checked access for library code (6.7.21): 1, or 0 with `out` / the vec untouched when `i` is outside `[0, len)`. `vec_get` / `vec_set` keep their abort |
 | `vec_try_select_nth` | `vec_try_select_nth(v, k, cmp, &out) → 1/0` | `vec_select_nth`'s checked form (6.7.21): 0, the vec untouched, for `k` outside `[0, len)` |
 | `vec_with_capacity` / `_a` | `vec_with_capacity(n)` / `vec_with_capacity_a(a, n) → vec/0` | A vec whose first buffer holds `n` elements, any `n` (0: no buffer; the first push makes 16); 0 for `n < 0`, `n > VEC_CAP_MAX` or a refused block (a refused buffer frees the header) (6.7.21) |

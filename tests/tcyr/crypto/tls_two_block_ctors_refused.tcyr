@@ -1,0 +1,111 @@
+# tls_two_block_ctors_refused.tcyr — 6.7.21: the native TLS transcript constructor gives its
+# state block back when its hash context is refused.
+#
+# WHY. tls_native_transcript_init_in(a, algo) takes two blocks through `a` — the 16-byte state,
+# then the SHA-256 / SHA-384 context — and answered 0 when the second was refused with the state
+# block kept: the caller, holding 0, had no pointer to free it by, so an Allocator that frees lost
+# it. Now the refused constructor frees the state first (the global bump, a == 0, frees nothing).
+# (issues/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.md;
+# CHANGELOG [6.7.21])
+#
+# Rows: for SHA-256 and SHA-384, nothing refused keeps exactly the two blocks and the transcript
+# hashes ("abc"'s digest); refusing each request in turn answers 0 with nothing kept and no free
+# of a block never granted; an unknown algorithm asks for nothing; the a == 0 constructor works.
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/random.cyr"
+include "lib/tls_native.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# ---- the counting Allocator ----
+# Grants come from alloc(). The g_fail-th request since the last arming is refused. Each granted
+# block is remembered until it is freed, so g_n is the blocks still held, and a free of a block
+# it never granted, or a second free, counts as bad.
+var G_MAX = 64;
+var g_tab = alloc(G_MAX * 8);
+var g_n = 0;
+var g_req = 0;
+var g_fail = 0;
+var g_bad = 0;
+
+fn c_alloc(state, size): i64 {
+    g_req = g_req + 1;
+    if (g_req == g_fail) { return 0; }
+    var p = alloc(size);
+    if (g_n < G_MAX) { store64(g_tab + g_n * 8, p); g_n = g_n + 1; }
+    return p;
+}
+fn c_realloc(state, old, os, ns): i64 { return 0; }
+fn c_free(state, p): i64 {
+    var i = 0;
+    while (i < g_n) {
+        if (load64(g_tab + i * 8) == p) {
+            g_n = g_n - 1;
+            store64(g_tab + i * 8, load64(g_tab + g_n * 8));
+            return 0;
+        }
+        i = i + 1;
+    }
+    g_bad = g_bad + 1;
+    return 0;
+}
+fn c_reset(state): i64 { return 0; }
+var A = allocator_new(&c_alloc, &c_realloc, &c_free, &c_reset, 0);
+
+fn arm(i): i64 {
+    g_req = 0;
+    g_fail = i;
+    g_n = 0;
+    g_bad = 0;
+    return 0;
+}
+
+var dg[48];
+
+test_group("tls_native_transcript_init_in, SHA-256");
+arm(0);
+var t = tls_native_transcript_init_in(A, TLS_HASH_SHA256);
+assert_neq(t, 0, "nothing refused: a transcript");
+assert_eq(g_req, 2, "two requests: the state, then the hash context");
+assert_eq(g_n, 2, "both kept");
+tls_native_transcript_update(t, "abc", 3);
+assert_eq(tls_native_transcript_digest(t, &dg), 32, "a 32-byte digest");
+assert_eq(load8(&dg) * 256 + load8(&dg + 1), 0xBA78, "SHA-256(\"abc\") begins ba 78");
+arm(1);
+assert_eq(tls_native_transcript_init_in(A, TLS_HASH_SHA256), 0, "the state refused: 0");
+assert_eq(g_n, 0, "nothing kept");
+arm(2);
+assert_eq(tls_native_transcript_init_in(A, TLS_HASH_SHA256), 0, "the hash context refused: 0");
+assert_eq(g_n, 0, "the state block given back (it was kept)");
+assert_eq(g_bad, 0, "and only a block it granted was freed");
+
+test_group("tls_native_transcript_init_in, SHA-384");
+arm(0);
+var t3 = tls_native_transcript_init_in(A, TLS_HASH_SHA384);
+assert_neq(t3, 0, "nothing refused: a transcript");
+assert_eq(g_req, 2, "two requests");
+assert_eq(g_n, 2, "both kept");
+tls_native_transcript_update(t3, "abc", 3);
+assert_eq(tls_native_transcript_digest(t3, &dg), 48, "a 48-byte digest");
+assert_eq(load8(&dg) * 256 + load8(&dg + 1), 0xCB00, "SHA-384(\"abc\") begins cb 00");
+arm(1);
+assert_eq(tls_native_transcript_init_in(A, TLS_HASH_SHA384), 0, "the state refused: 0");
+assert_eq(g_n, 0, "nothing kept");
+arm(2);
+assert_eq(tls_native_transcript_init_in(A, TLS_HASH_SHA384), 0, "the hash context refused: 0");
+assert_eq(g_n, 0, "the state block given back (it was kept)");
+assert_eq(g_bad, 0, "and only a block it granted was freed");
+
+test_group("an unknown algorithm, and the global bump");
+arm(0);
+assert_eq(tls_native_transcript_init_in(A, 7), 0, "an unknown algorithm: 0");
+assert_eq(g_req, 0, "asking for nothing");
+var tb = tls_native_transcript_init(TLS_HASH_SHA256);
+assert_neq(tb, 0, "a == 0 (the global bump): a transcript");
+tls_native_transcript_update(tb, "abc", 3);
+tls_native_transcript_digest(tb, &dg);
+assert_eq(load8(&dg) * 256 + load8(&dg + 1), 0xBA78, "that hashes");
+
+var r = assert_summary();

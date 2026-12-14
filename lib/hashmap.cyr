@@ -122,14 +122,16 @@ fn _map_key_eq(m, a, b): i64 {
 
 # v5.8.35 — Allocator-as-first-arg variant of map_new. Allocates
 # the 32-byte map header + initial 16-slot entries array via `a`.
-# Returns 0 on OOM. Pair with map_set_a / _map_grow_a (called
-# transitively) to keep the same allocator threaded through grows.
+# Returns 0 on OOM; a refused entries array gives the header back to
+# `a` (the caller gets no pointer to free it by; CHANGELOG [6.7.21]).
+# Pair with map_set_a / _map_grow_a (called transitively) to keep the
+# same allocator threaded through grows.
 fn map_new_a(a): i64 {
     var m = alloc_via(a, 32);
     if (m == 0) { return 0; }
     var cap = 16;
     var entries = alloc_via(a, cap * 24 + 8);   # + the tombstone-count word
-    if (entries == 0) { return 0; }
+    if (entries == 0) { free_via(a, m); return 0; }
     memset(entries, 0, cap * 24 + 8);
     store64(m, entries);
     store64(m + 8, cap);
@@ -154,13 +156,14 @@ fn map_new(): i64 {
 # Str-typed keys silently loses ~3% of entries due to the hash_str
 # byte-walk mishandling struct layouts.
 # v5.8.35 — Allocator-as-first-arg variant of map_new_str.
-# Same shape as map_new_a but with KeyTypeStr discriminant.
+# Same shape as map_new_a but with KeyTypeStr discriminant: 0 on OOM,
+# a refused entries array giving the header back to `a`.
 fn map_new_str_a(a): i64 {
     var m = alloc_via(a, 32);
     if (m == 0) { return 0; }
     var cap = 16;
     var entries = alloc_via(a, cap * 24 + 8);   # + the tombstone-count word
-    if (entries == 0) { return 0; }
+    if (entries == 0) { free_via(a, m); return 0; }
     memset(entries, 0, cap * 24 + 8);
     store64(m, entries);
     store64(m + 8, cap);
@@ -613,13 +616,14 @@ fn _map_u64_key_reserved(key): i64 {
 
 # v5.8.43 — Allocator-as-first-arg variant of map_u64_new.
 # Allocates the 32-byte map header + initial 16-slot entries
-# array (16 bytes per slot) via `a`. Returns 0 on OOM.
+# array (16 bytes per slot) via `a`. Returns 0 on OOM; a refused
+# entries array gives the header back to `a` (CHANGELOG [6.7.21]).
 fn map_u64_new_a(a): i64 {
     var m = alloc_via(a, 32);
     if (m == 0) { return 0; }
     var cap = 16;
     var entries = alloc_via(a, cap * 16 + 8);   # + the tombstone-count word
-    if (entries == 0) { return 0; }
+    if (entries == 0) { free_via(a, m); return 0; }
     memset(entries, 0, cap * 16 + 8);
     store64(m, entries);
     store64(m + 8, cap);

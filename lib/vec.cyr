@@ -46,14 +46,16 @@ include "lib/alloc.cyr"
 # v5.8.35 — Allocator-as-first-arg variant of vec_new.
 # Allocates the 24-byte vec header + 16-slot data buffer through
 # the supplied Allocator. Returns 0 if either allocation fails
-# (caller must check). Pair with `vec_push_a(a, v, val)` to keep
-# the same allocator threaded through grows.
+# (caller must check); a refused buffer gives the header back to
+# `a` — the caller gets no pointer to free it by (CHANGELOG
+# [6.7.21]). Pair with `vec_push_a(a, v, val)` to keep the same
+# allocator threaded through grows.
 fn vec_new_a(a): i64 {
     var v = alloc_via(a, 24);
     if (v == 0) { return 0; }
     var cap = 16;
     var data = alloc_via(a, cap * 8);
-    if (data == 0) { return 0; }
+    if (data == 0) { free_via(a, v); return 0; }
     store64(v, data);
     store64(v + 8, 0);
     store64(v + 16, cap);

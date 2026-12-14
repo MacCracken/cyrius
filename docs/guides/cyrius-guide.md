@@ -9858,6 +9858,12 @@ other Allocator by `alloc_via` + copy + `free_via` of the outgrown buffer (skipp
 freeing Allocator (`fl_allocator()`, `poison_allocator()`, your own) must come from that
 Allocator, and a pointer to its old data (`vec_as_slice`'s snapshot included) dies at the growth.
 
+A constructor that takes two or more blocks through its Allocator — `vec_new_a`, `map_new_a` and
+its Str / u64 forms, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`,
+`str_split_a`, `tls_native_transcript_init_in` — answers 0 when any request is refused, and first
+gives back through `free_via` every block it was granted (6.7.21: it kept them, and the caller,
+holding 0, had no pointer to free them by). On the bump heap and an arena that free is a no-op.
+
 ### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
 
 A library that returns a fresh block per call allocates with `alloc()`, not `alloc_via`. A scope

@@ -1,0 +1,227 @@
+# two_block_constructors_refused.tcyr — 6.7.21: a constructor that takes two blocks through its
+# Allocator gives the first back when the second is refused.
+#
+# WHY. vec_new_a, map_new_a / map_new_str_a / map_u64_new_a, str_cat_a, str_clone_a,
+# str_from_int_a, str_builder_build_a and str_split_a each returned 0 when a later request was
+# refused and kept what the earlier ones had granted: the caller, holding 0, had no pointer to free
+# it by, so an Allocator that frees lost 3 to 32 bytes a call (str_split_a everything it had split
+# so far). Now the refused constructor frees what it took before answering 0.
+# (issues/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.md, bayan
+# 1.11.3's audit; CHANGELOG [6.7.21])
+#
+# Rows: the filed repro's sweep, verbatim in what it asks — refuse each request of each
+# constructor in turn and count what stays live: 0 every time (it was 1 on the second request of
+# each); the same sweep for str_builder_build_a and for str_split_a (the k-th of n requests, on
+# the byte, Str-separator and empty-separator paths, across a growth of the parts vec); a free of
+# a block the Allocator never granted, or a second free, is counted as bad (0); with no refusal
+# each constructor keeps exactly the blocks it made; and through fl_allocator(), the freeing
+# Allocator, the header a refused vec_new_a / map_new_a took is back on its class list.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/io.cyr"
+include "lib/hashseed.cyr"
+include "lib/fnptr.cyr"
+include "lib/hashmap.cyr"
+include "lib/freelist.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# ---- the counting Allocator (the repro's, made exact) ----
+# Grants come from alloc(). The g_fail-th request since the last arming is refused. Each granted
+# block is remembered until it is freed, so `live` is the blocks still held, and a free of a
+# block it never granted, or a second free, counts as bad.
+var G_MAX = 256;
+var g_tab = alloc(G_MAX * 8);
+var g_n = 0;
+var g_req = 0;
+var g_fail = 0;
+var g_bad = 0;
+
+fn c_alloc(state, size): i64 {
+    g_req = g_req + 1;
+    if (g_req == g_fail) { return 0; }
+    var p = alloc(size);
+    if (g_n < G_MAX) { store64(g_tab + g_n * 8, p); g_n = g_n + 1; }
+    return p;
+}
+fn c_realloc(state, old, os, ns): i64 { return 0; }
+fn c_free(state, p): i64 {
+    var i = 0;
+    while (i < g_n) {
+        if (load64(g_tab + i * 8) == p) {
+            g_n = g_n - 1;
+            store64(g_tab + i * 8, load64(g_tab + g_n * 8));
+            return 0;
+        }
+        i = i + 1;
+    }
+    g_bad = g_bad + 1;
+    return 0;
+}
+fn c_reset(state): i64 { return 0; }
+var A = allocator_new(&c_alloc, &c_realloc, &c_free, &c_reset, 0);
+
+fn arm(i): i64 {
+    g_req = 0;
+    g_fail = i;
+    g_n = 0;
+    g_bad = 0;
+    return 0;
+}
+
+# ---- what is made, by number ----
+var SB = 0;        # a builder (default allocator) holding "hello, world"
+var SB0 = 0;       # an empty one
+var DIGITS = 0;    # "0,1,2,...,19": 20 parts, past the parts vec's first 16 slots
+
+fn make(k): i64 {
+    if (k == 0) { return vec_new_a(A); }
+    if (k == 1) { return map_new_a(A); }
+    if (k == 2) { return map_new_str_a(A); }
+    if (k == 3) { return map_u64_new_a(A); }
+    if (k == 4) { return str_cat_a(A, str_from("ab"), str_from("cd")); }
+    if (k == 5) { return str_clone_a(A, str_from("ab")); }
+    if (k == 6) { return str_from_int_a(A, 42); }
+    if (k == 7) { return str_builder_build_a(A, SB); }
+    if (k == 8) { return str_builder_build_a(A, SB0); }
+    if (k == 9) { return str_split_a(A, str_from("a,b,c"), 44); }
+    if (k == 10) { return str_split_a(A, DIGITS, 44); }
+    if (k == 11) { return str_split_a(A, str_from("a::b::c"), str_from("::")); }
+    if (k == 12) { return str_split_a(A, str_from("x::y"), str_from("")); }
+    return str_split_a(A, str_from(""), 44);
+}
+fn name(k): i64 {
+    if (k == 0) { return "vec_new_a"; }
+    if (k == 1) { return "map_new_a"; }
+    if (k == 2) { return "map_new_str_a"; }
+    if (k == 3) { return "map_u64_new_a"; }
+    if (k == 4) { return "str_cat_a"; }
+    if (k == 5) { return "str_clone_a"; }
+    if (k == 6) { return "str_from_int_a"; }
+    if (k == 7) { return "str_builder_build_a"; }
+    if (k == 8) { return "str_builder_build_a (empty)"; }
+    if (k == 9) { return "str_split_a (byte, 3 parts)"; }
+    if (k == 10) { return "str_split_a (byte, 20 parts: the vec grows)"; }
+    if (k == 11) { return "str_split_a (Str separator)"; }
+    if (k == 12) { return "str_split_a (empty separator)"; }
+    return "str_split_a (empty input)";
+}
+# The blocks each keeps when nothing is refused (= its requests: none is given back on success,
+# except the parts vec's outgrown buffer in k == 10).
+fn kept(k): i64 {
+    if (k <= 7) { return 2; }
+    if (k == 8) { return 1; }
+    if (k == 9) { return 5; }
+    if (k == 10) { return 22; }
+    if (k == 11) { return 5; }
+    return 3;
+}
+fn requests(k): i64 {
+    if (k == 10) { return 23; }
+    return kept(k);
+}
+
+SB = str_builder_new();
+str_builder_add_cstr(SB, "hello, world");
+SB0 = str_builder_new();
+var dsb = str_builder_new();
+var di = 0;
+while (di < 20) {
+    if (di > 0) { str_builder_add_cstr(dsb, ","); }
+    str_builder_add_int(dsb, di);
+    di = di + 1;
+}
+DIGITS = str_builder_build(dsb);
+
+test_group("with nothing refused, each keeps exactly the blocks it made");
+var k = 0;
+while (k < 14) {
+    arm(0);
+    var r = make(k);
+    assert_neq(r, 0, name(k));
+    assert_eq(g_req, requests(k), name(k));
+    assert_eq(g_n, kept(k), name(k));
+    assert_eq(g_bad, 0, name(k));
+    k = k + 1;
+}
+arm(0);
+var parts = make(10);
+assert_eq(vec_len(parts), 20, "the 20-part split has its 20 parts");
+assert_eq(str_eq(vec_get(parts, 19), str_from("19")), 1, "the last is \"19\"");
+assert_eq(g_n, 22, "and keeps header + the grown buffer + 20 part headers (the 16-slot buffer freed)");
+
+test_group("refusing each request in turn: answers 0, nothing kept (the repro's sweep)");
+var fails = 0;
+k = 0;
+while (k < 14) {
+    var total = requests(k);
+    var i = 1;
+    while (i <= total) {
+        arm(i);
+        var r2 = make(k);
+        if (r2 != 0 || g_n != 0 || g_bad != 0) {
+            fails = fails + 1;
+            print(name(k), strlen(name(k)));
+            print(": request ", 10);
+            fmt_int(i);
+            print(" of ", 4);
+            fmt_int(total);
+            print(" refused: kept ", 15);
+            fmt_int(g_n);
+            print(", bad frees ", 12);
+            fmt_int(g_bad);
+            print("\n", 1);
+        }
+        i = i + 1;
+    }
+    k = k + 1;
+}
+assert_eq(fails, 0, "every refusal of every constructor: answers 0, blocks kept 0, no bad free");
+
+test_group("the second request refused: the first is given back (the filed lines)");
+arm(2);
+assert_eq(vec_new_a(A), 0, "vec_new_a: 0");
+assert_eq(g_n, 0, "vec_new_a: the 24-byte header given back (was kept)");
+arm(2);
+assert_eq(map_new_a(A), 0, "map_new_a: 0");
+assert_eq(g_n, 0, "map_new_a: the 32-byte header given back (was kept)");
+arm(2);
+assert_eq(map_u64_new_a(A), 0, "map_u64_new_a: 0");
+assert_eq(g_n, 0, "map_u64_new_a: the 32-byte header given back (was kept)");
+arm(2);
+assert_eq(str_cat_a(A, str_from("ab"), str_from("cd")), 0, "str_cat_a: 0");
+assert_eq(g_n, 0, "str_cat_a: the 4-byte buffer given back (was kept)");
+arm(5);
+assert_eq(str_split_a(A, str_from("a,b,c"), 44), 0, "str_split_a, its 5th request (the last part) refused: 0");
+assert_eq(g_n, 0, "every part made, then the parts vec, given back (4 blocks were kept)");
+
+#ifdef CYRIUS_TARGET_CX
+assert_eq(fl_alloc(64), 0, "premise (cx): fl_alloc answers 0, so the fl_allocator() rows do not apply");
+#endif
+#ifndef CYRIUS_TARGET_CX
+test_group("fl_allocator(): the refused constructor's first block is back on its class list");
+var fa = fl_allocator();
+var l24 = fl_class_free_count(24);
+fl_fail_after(1);
+var vr = vec_new_a(fa);
+fl_fail_after(0 - 1);
+assert_eq(vr, 0, "vec_new_a through fl_allocator(), its buffer refused: 0");
+assert_eq(fl_class_free_count(24), l24 + 1, "the header is on its class list");
+var l32 = fl_class_free_count(32);
+assert_gt(l32, 0, "premise: a free block waits on the 32-byte class list, so map_new_a's header comes off it");
+fl_fail_after(1);
+var mr = map_new_a(fa);
+fl_fail_after(0 - 1);
+assert_eq(mr, 0, "map_new_a through fl_allocator(), its entries refused: 0");
+assert_eq(fl_class_free_count(32), l32, "the header it popped is back on the list (one short before)");
+var hdr = fl_alloc(32);
+assert_nonnull(hdr, "and the class serves again");
+fl_free(hdr);
+#endif
+
+var r = assert_summary();
