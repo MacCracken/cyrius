@@ -581,7 +581,8 @@ fn _fx_patch_addr(coff, tgt, entry, kmode): i64 {
 # liveness, which is SAFE for DCE (never deletes a live fn).
 #
 # Pass A (_fx_dce_seed): seed the live set from calls outside every fn; the
-#   type-3 fixups add conservative roots for address-taken fns (_dce_t3_roots).
+#   type-3 fixups add conservative roots for address-taken fns (_dce_t3_roots), and a
+#   `shared;` object's exports are roots (_dce_so_roots, 6.7.21).
 # Pass B (_dce_x86_prop): each live fn's body is scanned for its calls once.
 fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     var fnc = GFNC(S);
@@ -621,6 +622,7 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     while (ci < 16384) { store8(&live + ci, 0); ci = ci + 1; }
     _dce_hash_build(fnc);   # fn start -> fn, for both scans (runtime.cyr)
     _dce_t3_roots(&live, fcnt_pre);   # address-taken fns are roots (runtime.cyr)
+    if (kmode == 2) { _dce_so_roots(S, &live, fnc); }   # 6.7.21: a `shared;` object's exports
     # 6.7.14: a call marks a fn live only from an instruction start (_dce_cand_build, above FIXUP).
     _dce_cand_build(S, _dce_code_end, cp, fnc);
     _dce_cover_build(S, fnc);   # 6.7.15: "inside any fn" by binary search (runtime.cyr)
@@ -1443,6 +1445,18 @@ fn _fn_exported(S, fi): i64 {
     if (load8(np) == 95) { return 0; }
     if ((GFLG(S, fi) & 64) != 0) { return 0; }
     return 1;
+}
+# ⛔ 6.7.21 — A `shared;` OBJECT'S EXPORTS ARE DEAD-CODE ROOTS. A host reaches an export through .dynsym
+# (dlsym), never through this unit's call graph, so the dead-code pass saw every export unreachable: the note
+# listed them, and CYRIUS_DCE=1 NOP-filled them (a host's exported_one(5) returned garbage, 12 without the flag).
+# The roots are exactly what EMITELF_SHARED exports (_fn_exported); `live` is _fx_dce's bitmap. CHANGELOG [6.7.21]
+fn _dce_so_roots(S, live, fnc): i64 {
+    var fi = 0;
+    while (fi < fnc) {
+        if (_fn_exported(S, fi) == 1) { _bm_set(live, fi); }
+        fi = fi + 1;
+    }
+    return 0;
 }
 
 var _so_nsyms = 0;

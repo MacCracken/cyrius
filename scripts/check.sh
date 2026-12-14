@@ -1645,6 +1645,9 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_seed_reads_top_level.sh"
 # a call chain defined callee-first needs a round per link, so a 700-deep chain's tail was noted unreachable and
 # CYRIUS_DCE=1 NOP-filled it (exit 132, not 188). A worklist now, each live body scanned once (x86 and aarch64).
 _chk_gate "$ROOT/tests/gates/codegen/dce_propagation_closure.sh"
+# 6.7.21 — a `shared;` object's exports are dead-code roots: a host reaches them through .dynsym, so the pass read every
+# export unreachable and CYRIUS_DCE=1 NOP-filled them (a dlopen host's exported_one(5) returned garbage, 12 without it).
+_chk_gate "$ROOT/tests/gates/codegen/dce_shared_exports_rooted.sh"
 
 
 # v6.5.2: every folded stdlib that builds for Linux must also build for agnos.

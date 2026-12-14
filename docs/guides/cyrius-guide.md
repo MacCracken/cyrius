@@ -7501,6 +7501,11 @@ The note and the elimination belong to a build that succeeds: a compile that rep
 no image and prints neither (6.7.20; until then the note followed the error, and counted the fns whose
 only caller the error had cut, as in `fn m( { return d(); }`).
 
+A `shared;` object's exports — every fn with a body whose name does not start with `_` and that is
+not private, the fns its `.dynsym` lists — are roots: a host reaches them by name, not through the
+object's calls (6.7.21; until then the note counted every export unreachable, and `CYRIUS_DCE=1`
+NOP-filled them: a host's call into one returned garbage).
+
 ## Enums
 
 ```

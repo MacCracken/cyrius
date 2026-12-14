@@ -148,7 +148,8 @@ if [ "$EB" -ge "$EA" ]; then
 fi
 
 # ---- axes 4-7: a decline is REPORTED, inside the unreachable-fns note, with its reason -------
-# A small probe with exactly three dead fns; `shared;` needs its own copy (the directive is first).
+# A small probe with exactly three dead fns; `shared;` needs its own copy (the directive is first), whose dead
+# fns are internal (`_`): an export is a root (6.7.21, dce_shared_exports_rooted.sh), so `dead_a` there is live.
 cat > "$WORK/p3.cyr" <<'EOF'
 fn dead_a(x): i64 { return x + 1; }
 fn dead_b(x): i64 { return x * 2; }
@@ -156,7 +157,7 @@ fn dead_c(x): i64 { return x - 3; }
 fn main(): i64 { return 7; }
 var e = main();
 EOF
-{ echo 'shared;'; cat "$WORK/p3.cyr"; } > "$WORK/p3s.cyr"
+{ echo 'shared;'; sed 's/fn dead_/fn _dead_/' "$WORK/p3.cyr"; } > "$WORK/p3s.cyr"
 # A dead fn the length decoder refuses (0x06 is invalid in 64-bit mode), so nothing is NOP-safe:
 # dead code present, zero bytes padded.
 printf 'fn dead_x(): i64 {\n    asm { 0x06; }\n    return 0;\n}\nfn main(): i64 { return 7; }\nvar e = main();\n' > "$WORK/p0.cyr"
