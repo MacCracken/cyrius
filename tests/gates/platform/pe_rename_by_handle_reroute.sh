@@ -30,7 +30,8 @@
 #           directory 0 (the `\\?\` full form), a missing source -2, a source that is not valid UTF-8
 #           -2 and such a target -84 (6.7.21's D4), into a missing directory -2.
 #   axis 7  BEHAVIOUR under wine: held_open_rename_unlink.tcyr's PE build reports 0 failed, at least
-#           60 rows (wine's two divergences are rows of their own there).
+#           78 rows, its 6.7.21 count there (wine's divergences are rows of their own; natively 83, on
+#           cass 84).
 # Any axis that could not run makes the gate a SKIP (77), never a PASS.
 #
 # MUTATION LEDGER — every mutant BUILT AND RUN 2026-12-14 (x86_64 Linux + wine 11.23, each in a copy
@@ -219,7 +220,7 @@ EOF
         if [ -z "$line" ]; then bad "axis 7: held_open_rename_unlink.tcyr printed no summary under wine (rc $rc): $(tail -3 "$D/t.out" | tr '\n' ' ')"
         elif [ "$nf" != "0" ] || [ "$rc" -ne 0 ]; then
             bad "axis 7: held_open_rename_unlink.tcyr under wine: $line (rc $rc): $( { grep 'FAIL' "$D/t.out" || true; } | head -3 | tr '\n' ' ')"
-        elif [ "$np" -lt 60 ]; then bad "axis 7 (anti-vacuous): held_open_rename_unlink.tcyr ran $np rows under wine (floor 60)"
+        elif [ "$np" -lt 78 ]; then bad "axis 7 (anti-vacuous): held_open_rename_unlink.tcyr ran $np rows under wine (floor 78)"
         else ok; fi
     else
         bad "axis 7: held_open_rename_unlink.tcyr did not build for PE: $( { grep -m2 '^error' "$D/t.err" || true; } | tr '\n' ' ')"

@@ -304,9 +304,10 @@
 # 6.7.21 — a path Windows cannot store answers Darwin's errno (6.7.21's D4, the user, 2026-12-14). The
 # routes refused a name that is not valid UTF-8, or whose full form passes 32,767 units, with a bare
 # -1 for every call; a lookup now answers -2, a create -84, either length -36 (the widen records WHY,
-# `_pe_wp_refused`). Rows: path_failure_errno.tcyr's D4 group (axes 1 / 4: 46 rows — every path call
-# on the invalid name and on a 32,766- and a 40,000-byte relative path), so T5's floor is its 6.7.21
-# count (139 natively, 137 under wine).
+# `_pe_wp_refused`). Rows: path_failure_errno.tcyr's D4 group (axes 1 / 4: 45 rows — every path call
+# on the invalid name and on a 32,766- and a 40,000-byte relative path), so T5's floors are its 6.7.21
+# counts (139 natively; under wine 165: W2's five held-file rows and the review's 23 raw-route rows
+# below are native-Windows only, F5W).
 #   mutant (2026-12-14, 6.7.21 pe W1; wine 11.23, cass)     result
 #   the pre-fix tree (dfa5614ea: compiler + lib)            axis 4 FAIL (path_failure_errno 91 / 46
 #                                                           under wine: every D4 row -1;
@@ -328,7 +329,8 @@
 # GetFileAttributesW reads a final reparse point itself, so a dangling link answered 0 on Windows (Linux
 # and macOS -2); `_win_access_link` opens a name surrogate following it and answers that open (a
 # target it reached but was refused -13 exists: 0). Rows: pe_open_failure_errno.tcyr's last group,
-# so T2's floor is its 6.7.21 count (35 natively, 37 under wine).
+# so T2's floors are its 6.7.21 counts (40 natively, 42 under wine, F2W — the review's directory link
+# whose target became a file included).
 #   mutant (2026-12-14, 6.7.21 pe W3; wine 11.23, cass)     result
 #   sys_access without the reparse-point branch (lib)       axis 4 FAIL (pe_open_failure_errno 32 / 5
 #                                                           under wine and on cass: dangling, two
@@ -360,9 +362,12 @@ for f in "$IO" "$T1" "$T2" "$T3" "$T4" "$T5" "$T6" "$T7" "$T8"; do
 done
 # Row floors, as measured at 6.7.14 (each .tcyr runs every row on every target it counts); T6's at
 # 6.7.16; T7's at 6.7.17 (natively its two setup rows always run; under wine its two table rows too);
-# T8's at 6.7.20 (under wine its two table rows too); T5's at 6.7.21 (D4's group: 137 under wine);
-# T2's at 6.7.21 (D5's group: 35 natively, 37 under wine).
-F1=10; F2=35; F3=13; F4=13; F5=137; F6=53; F7=2; F7W=4; F8=16; F8W=18
+# T8's at 6.7.20 (under wine its two table rows too); T5's at 6.7.21 (D4's group: 139 natively, 165
+# under wine, whose native-Windows rows the native run never sees); T2's at 6.7.21 (D5's group: 40
+# natively, 42 under wine). A *W floor is the wine run's, where its count differs.
+F1=10; F2=40; F2W=42; F3=13; F4=13; F5=139; F5W=165; F6=53; F7=2; F7W=4; F8=16; F8W=18
+# path_failure_errno's read-only-open row does not run as root (root opens anything): one row fewer.
+if [ "$(id -u)" = 0 ]; then F5=138; fi
 # Win32 code:errno, sorted by code — the table src/backend/x86/emit.cyr's _pe_w32_errno_rows_a/_b emit.
 TABLE="2:2 3:2 5:13 6:9 8:12 14:12 15:2 17:18 32:13 33:13 80:17 87:22 109:32 112:28 123:2 131:22 145:39 161:2 183:17 206:36 232:32 267:20 1921:40"
 
@@ -1245,7 +1250,7 @@ EOF
         got=$(line "$D/w/wa/wa.out")
         if [ "$got" = "-9 -9 -9 -9 1 -1 -1" ]; then ok; else bad "axis 4: the stdlib wrappers of an fd never opened, under wine: '$got' (want '-9 -9 -9 -9 1 -1 -1'; '-10057 -10054 0 -10057 1 1 1' is the socket s / the file h acted on)"; fi
     fi
-    for pair in "$T1:$F1" "$T2:$F2" "$T3:$F3" "$T4:$F4" "$T5:$F5" "$T6:$F6" "$T7:$F7W" "$T8:$F8W"; do
+    for pair in "$T1:$F1" "$T2:$F2W" "$T3:$F3" "$T4:$F4" "$T5:$F5W" "$T6:$F6" "$T7:$F7W" "$T8:$F8W"; do
         t=${pair%:*}; fl=${pair##*:}; b=$(basename "$t" .tcyr)
         ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < "$t" > "$D/w/$b.exe" 2> "$D/$b.werr" ) || true
         if [ ! -s "$D/w/$b.exe" ]; then
