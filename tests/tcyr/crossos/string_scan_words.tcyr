@@ -78,11 +78,33 @@
 # (22,106: c 0xFF matched before s), the NUL test dropped (wrong, then SIGSEGV), the c test dropped (112,536),
 # the byte check at the hit dropped (14,448), c == 0 let through (strchr(s, 0) -> the NUL's index), the highest
 # flag taken (wrong, then SIGSEGV).
+#
+# The substring searchers (stdlib pass P1). Through 6.7.20 strstr, str_contains / str_contains_cstr /
+# str_index_of_cstr, str_split's Str separator, find_all and str_replace each ran memeq (or a byte loop) at
+# every position; now one private _mem_find tests a position whose byte is the needle's first and lets memchr
+# find the next one past a position that is not; str_index_of is _mem_chr8 (8 bytes, then memchr), str_split's
+# byte separator scans a field's first 8 bytes in line and memchr's words past them, str_last_index_of tests the
+# first byte before memeq. The rows: random haystacks 0-72 and needles 0-11 over a, b, c, 0x01, 0x80 (partial
+# matches everywhere), planted at random and at the end, at offsets that vary with the lengths, every searcher
+# against a byte-loop reference (find_all overlapping, str_split never overlapping and tiling the input, an
+# empty needle found at 0 / at the length for str_last_index_of / inserted at 0 by str_replace); the shapes the
+# contracts name; a Str view whose needle lies just past its length; a Str ending at a guard page with no NUL.
+# Mutations (2026-12-14; the 6.7.20 searchers pass every row, given a byte-loop _mem_find): _mem_find — the
+# next candidate one byte early (8,329 wrong) or the last one missed (7,081), the candidate test dropped (9,518),
+# memeq dropped (19,014) or a byte short (4,802), an empty needle -1 (10,150); find_all not overlapping (a vec
+# overflow); str_split's Str path resuming one byte past the hit (3,828), its byte path's field one byte long
+# (22,613), its tail dropped after a final separator (1,370), its far hit one byte late (7,432), its in-line scan
+# one byte short (16,498); str_last_index_of comparing the rest one byte early (1,404) or an empty needle -1
+# (219); str_index_of one byte short (26); str_replace's tail one byte short (1,210); str_contains_cstr reading
+# one byte past the Str (SIGSEGV at the guard); _mem_chr8's far hit one byte late (116,928).
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
 include "lib/mmap.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/regex.cyr"
 include "lib/assert.cyr"
 
 alloc_init();
@@ -683,6 +705,7 @@ fn _sw_mchr_at(s, c, n, p) {
     var bad = 0;
     _sw_ccases = _sw_ccases + 1;
     if (memchr(s, c, n) != p) { bad = 1; }
+    if (_mem_chr8(s, c, n) != p) { bad = 1; }
     store8(s + p, old);
     return bad;
 }
@@ -699,6 +722,7 @@ fn _sw_memchr_sweep(s, c) {
         store8(s + n, c);
         _sw_ccases = _sw_ccases + 1;
         if (memchr(s, c, n) != 0 - 1) { bad = bad + 1; }
+        if (_mem_chr8(s, c, n) != 0 - 1) { bad = bad + 1; }
         store8(s + n, old);
         if (n <= 40) {
             var p = 0;
@@ -721,6 +745,7 @@ fn _sw_memchr_sweep(s, c) {
 var _sw_tg = alloc(8);
 store64(_sw_tg, 0x7A41FF807F010000);
 
+# _mem_chr8 (memchr after an 8-byte byte loop: the substring searchers' and str_split's) answers every case too.
 test_group("memchr: every offset 0-7, every n 0-300, c below s and just past n, c at each position");
 var _sw_cb = alloc(512);
 var _sw_cbad = 0;
@@ -733,7 +758,7 @@ while (_sw_ti < 8) {
     }
     _sw_ti = _sw_ti + 1;
 }
-assert_eq(_sw_cbad, 0, "memchr finds the planted byte, and nothing outside [s, s + n), in every case");
+assert_eq(_sw_cbad, 0, "memchr and _mem_chr8 find the planted byte, nothing outside [s, s + n), in every case");
 # per offset and target: 301 past-n + 820 (every position, n 1..40) + 260 x 8 (n 41..300) = 3,201
 assert_eq(_sw_ccases, 7 * 8 * 3201, "the sweep ran every case (7 targets x 8 offsets x 3,201)");
 
@@ -755,19 +780,24 @@ while (_sw_po < 8) {
         if (_sw_pr < 0) { _sw_pbad = _sw_pbad + 1; }
         if (memchr(_sw_ps, _sw_pc, _sw_pr) != 0 - 1) { _sw_pbad = _sw_pbad + 1; }
         if (memchr(_sw_ps, _sw_pc, _sw_pr + 1) != _sw_pr) { _sw_pbad = _sw_pbad + 1; }
+        if (_mem_chr8(_sw_ps, _sw_pc, 256) != _sw_pr) { _sw_pbad = _sw_pbad + 1; }
+        if (_mem_chr8(_sw_ps, _sw_pc, _sw_pr) != 0 - 1) { _sw_pbad = _sw_pbad + 1; }
+        if (_mem_chr8(_sw_ps, _sw_pc + 256, 256) != 0 - 1) { _sw_pbad = _sw_pbad + 1; }
         if (memchr(_sw_ps, _sw_pc + 256, 256) != 0 - 1) { _sw_pbad = _sw_pbad + 1; }
         if (memchr(_sw_ps, _sw_pc - 256, 256) != 0 - 1) { _sw_pbad = _sw_pbad + 1; }
         _sw_pc = _sw_pc + 1;
     }
     _sw_po = _sw_po + 1;
 }
-assert_eq(_sw_pbad, 0, "memchr of every c 0-255 == the reference; n short of the hit -> -1; c +- 256 -> -1");
+assert_eq(_sw_pbad, 0, "memchr / _mem_chr8 of every c 0-255 == the reference; n short of the hit, c +- 256 -> -1");
 assert_eq(memchr(_sw_cb, 0 - 1, 100), 0 - 1, "memchr(s, -1, n) -> -1");
 assert_eq(memchr(_sw_cb, 256, 100), 0 - 1, "memchr(s, 256, n) -> -1");
 assert_eq(memchr(_sw_cb + 16, load8(_sw_cb + 16), 0), 0 - 1, "memchr(s, c, 0) -> -1 (c at s)");
 assert_eq(memchr(_sw_cb + 16, load8(_sw_cb + 16), 0 - 5), 0 - 1, "memchr(s, c, -5) -> -1");
 assert_eq(memchr(0, 65, 0), 0 - 1, "memchr(0, c, 0) -> -1 and reads nothing");
 assert_eq(memchr(0, 300, 100), 0 - 1, "memchr(0, 300, 100) -> -1 and reads nothing (c outside 0-255)");
+assert_eq(_mem_chr8(0, 65, 0), 0 - 1, "_mem_chr8(0, c, 0) -> -1 and reads nothing");
+assert_eq(_mem_chr8(_sw_cb, 65, 0 - 3), 0 - 1, "_mem_chr8(s, c, -3) -> -1");
 assert_eq(memchr("hello world", 119, 11), 6, "memchr(\"hello world\", 'w', 11) -> 6");
 
 test_group("memchr at guard pages: ranges ending on the last byte before one, n past one with a hit before it");
@@ -788,6 +818,11 @@ while (_sw_hk <= 64) {
         if (memchr(_sw_hs, 35, _sw_hk + 24) != _sw_hk - 1) { _sw_hg = _sw_hg + 1; }
         store8(_sw_hs, 36);
         if (memchr(_sw_hs, 36, _sw_hk + 24) != 0) { _sw_hg = _sw_hg + 1; }
+        if (_mem_chr8(_sw_hs, 36, _sw_hk + 24) != 0) { _sw_hg = _sw_hg + 1; }
+        if (_sw_hk >= 2) {
+            store8(_sw_hs, 97);
+            if (_mem_chr8(_sw_hs, 35, _sw_hk + 24) != _sw_hk - 1) { _sw_hg = _sw_hg + 1; }
+        }
     }
     if (_sw_hk <= 24) {
         var _sw_hst = 0;
@@ -796,6 +831,7 @@ while (_sw_hk <= 64) {
             memset(_sw_lo + _sw_hst, 97, _sw_hk);
             if (memchr(_sw_lo + _sw_hst, 35, _sw_hk) != 0 - 1) { _sw_hg = _sw_hg + 1; }
             if (memchr(_sw_lo + _sw_hst, 35, _sw_hk + 1) != _sw_hk) { _sw_hg = _sw_hg + 1; }
+            if (_mem_chr8(_sw_lo + _sw_hst, 35, _sw_hk) != 0 - 1) { _sw_hg = _sw_hg + 1; }
             _sw_hst = _sw_hst + 1;
         }
     }
@@ -941,5 +977,247 @@ while (_sw_zk <= 64) {
     _sw_zk = _sw_zk + 1;
 }
 assert_eq(_sw_zg, 0, "strchr at the guards: every length 0-64, every offset mod 8");
+
+# ================================================================
+# The substring searchers — one private _mem_find (memchr on the needle's first byte, memeq on the rest) under
+# strstr, str_contains / str_contains_cstr / str_index_of_cstr, str_split's Str separator, find_all and
+# str_replace; str_index_of and str_split's byte separator are memchr; str_last_index_of tests the first byte.
+# ================================================================
+
+fn _sw_ref_find(h, hn, nd, nn) {
+    if (nn > hn) { return 0 - 1; }
+    var i = 0;
+    while (i <= hn - nn) {
+        if (_sw_ref_memeq(h + i, nd, nn) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn _sw_ref_last(h, hn, nd, nn) {
+    if (nn > hn) { return 0 - 1; }
+    var i = hn - nn;
+    while (i >= 0) {
+        if (_sw_ref_memeq(h + i, nd, nn) == 1) { return i; }
+        i = i - 1;
+    }
+    return 0 - 1;
+}
+
+var _sw_seed = 0x2545F4914F6CDD1D;
+fn _sw_rand(m) {
+    _sw_seed = _sw_seed * 6364136223846793005 + 1442695040888963407;
+    return ((_sw_seed >> 33) & 0x7FFFFFFF) % m;
+}
+
+# The bytes the random cases draw from: mostly 'a' and 'b' (partial matches everywhere), some 'c', 0x01, 0x80.
+var _sw_abc = alloc(8);
+store64(_sw_abc, 0x8001636261626161);
+
+var _sw_fcases = 0;
+var _sw_fbad = 0;
+
+fn _sw_fail_if(cond) {
+    if (cond) { _sw_fbad = _sw_fbad + 1; }
+    return 0;
+}
+
+# Every searcher against its reference for the hn bytes at h and the nn bytes at nd (both NUL-terminated
+# where they end, nd holding no NUL).
+fn _sw_find_case(h, hn, nd, nn) {
+    _sw_fcases = _sw_fcases + 1;
+    var want = _sw_ref_find(h, hn, nd, nn);
+    var hs = str_new(h, hn);
+    var ns = str_new(nd, nn);
+    _sw_fail_if(_mem_find(h, hn, nd, nn) != want);
+    _sw_fail_if(strstr(h, nd) != want);
+    _sw_fail_if(str_index_of_cstr(hs, nd) != want);
+    var has = 0;
+    if (want >= 0) { has = 1; }
+    _sw_fail_if(str_contains(hs, ns) != has);
+    _sw_fail_if(str_contains_cstr(hs, nd) != has);
+    var lastw = _sw_ref_last(h, hn, nd, nn);
+    if (nn == 0) { lastw = hn; }
+    _sw_fail_if(str_last_index_of(hs, nd) != lastw);
+    if (nn > 0) {
+        _sw_fail_if(str_index_of(hs, load8(nd)) != _sw_ref_memchr(h, load8(nd), hn));
+    }
+    # find_all: every (overlapping) position, in order
+    var fa = find_all(h, nd);
+    var k = 0;
+    var i = 0;
+    if (nn <= hn) {
+        while (i <= hn - nn) {
+            if (_sw_ref_memeq(h + i, nd, nn) == 1) {
+                if (k >= vec_len(fa)) { _sw_fbad = _sw_fbad + 1; } else { _sw_fail_if(vec_get(fa, k) != i); }
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+    }
+    _sw_fail_if(vec_len(fa) != k);
+    # str_split by the Str needle: left to right, never overlapping; the parts tile h with the separators
+    if (nn > 0) {
+        var parts = str_split(hs, ns);
+        var at = 0;
+        var pi = 0;
+        var go = 1;
+        while (go == 1) {
+            var nx = _sw_ref_find(h + at, hn - at, nd, nn);
+            var plen = hn - at;
+            if (nx >= 0) { plen = nx; }
+            if (pi >= vec_len(parts)) {
+                _sw_fbad = _sw_fbad + 1;
+                go = 0;
+            } else {
+                var part = vec_get(parts, pi);
+                _sw_fail_if(str_data(part) != h + at);
+                _sw_fail_if(str_len(part) != plen);
+            }
+            pi = pi + 1;
+            if (nx < 0) { go = 0; } else { at = at + nx + nn; }
+        }
+        _sw_fail_if(vec_len(parts) != pi);
+    }
+    # str_split by the needle's first byte (the byte path): the same tiling with a 1-byte separator
+    if (nn > 0) {
+        var bparts = str_split(hs, load8(nd));
+        var bat = 0;
+        var bpi = 0;
+        var bgo = 1;
+        while (bgo == 1) {
+            var bnx = _sw_ref_memchr(h + bat, load8(nd), hn - bat);
+            var blen = hn - bat;
+            if (bnx >= 0) { blen = bnx; }
+            if (bpi >= vec_len(bparts)) {
+                _sw_fbad = _sw_fbad + 1;
+                bgo = 0;
+            } else {
+                var bpart = vec_get(bparts, bpi);
+                _sw_fail_if(str_data(bpart) != h + bat);
+                _sw_fail_if(str_len(bpart) != blen);
+            }
+            bpi = bpi + 1;
+            if (bnx < 0) { bgo = 0; } else { bat = bat + bnx + 1; }
+        }
+        _sw_fail_if(vec_len(bparts) != bpi);
+    }
+    # str_replace: the first occurrence (an empty needle: at 0) replaced by "<>"
+    var rp = str_replace(hs, ns, str_new("<>", 2));
+    if (want < 0) {
+        _sw_fail_if(rp != hs);
+    } else {
+        _sw_fail_if(str_len(rp) != hn - nn + 2);
+        _sw_fail_if(_sw_ref_memeq(str_data(rp), h, want) != 1);
+        _sw_fail_if(_sw_ref_memeq(str_data(rp) + want, "<>", 2) != 1);
+        _sw_fail_if(_sw_ref_memeq(str_data(rp) + want + 2, h + want + nn, hn - want - nn) != 1);
+        _sw_fail_if(load8(str_data(rp) + hn - nn + 2) != 0);
+    }
+    return 0;
+}
+
+test_group("the substring searchers: random haystacks 0-72 and needles 0-11 at every offset, against references");
+var _sw_fh = alloc(160);
+var _sw_fn = alloc(48);
+var _sw_fhn = 0;
+while (_sw_fhn <= 72) {
+    var _sw_fnn = 0;
+    while (_sw_fnn <= 11) {
+        var _sw_round = 0;
+        while (_sw_round < 3) {
+            var _sw_hoff = (_sw_fhn + _sw_fnn + _sw_round) & 7;
+            var _sw_noff = (_sw_fhn * 3 + _sw_fnn + _sw_round * 5) & 7;
+            var _sw_h = _sw_fh + 8 + _sw_hoff;
+            var _sw_nd = _sw_fn + 8 + _sw_noff;
+            var _sw_j = 0;
+            while (_sw_j < _sw_fhn) {
+                store8(_sw_h + _sw_j, load8(_sw_abc + _sw_rand(8)));
+                _sw_j = _sw_j + 1;
+            }
+            store8(_sw_h + _sw_fhn, 0);
+            _sw_j = 0;
+            while (_sw_j < _sw_fnn) {
+                store8(_sw_nd + _sw_j, load8(_sw_abc + _sw_rand(8)));
+                _sw_j = _sw_j + 1;
+            }
+            store8(_sw_nd + _sw_fnn, 0);
+            # round 1 plants the needle at a random place; round 2 plants it ending at the haystack's end
+            if (_sw_fnn <= _sw_fhn) {
+                if (_sw_round == 1) { memcpy(_sw_h + _sw_rand(_sw_fhn - _sw_fnn + 1), _sw_nd, _sw_fnn); }
+                if (_sw_round == 2) { memcpy(_sw_h + _sw_fhn - _sw_fnn, _sw_nd, _sw_fnn); }
+            }
+            _sw_find_case(_sw_h, _sw_fhn, _sw_nd, _sw_fnn);
+            _sw_round = _sw_round + 1;
+        }
+        _sw_fnn = _sw_fnn + 1;
+    }
+    _sw_fhn = _sw_fhn + 1;
+}
+assert_eq(_sw_fbad, 0, "every searcher == its reference, in every case");
+assert_eq(_sw_fcases, 73 * 12 * 3, "every case ran (73 haystack lengths x 12 needle lengths x 3 rounds)");
+
+test_group("the substring searchers: the shapes their contracts name");
+assert_eq(strstr("hello world", "wor"), 6, "strstr(\"hello world\", \"wor\") -> 6");
+assert_eq(strstr("hello", ""), 0, "strstr(s, \"\") -> 0");
+assert_eq(strstr("", ""), 0, "strstr(\"\", \"\") -> 0");
+assert_eq(strstr("ab", "abc"), 0 - 1, "a needle longer than the haystack -> -1");
+assert_eq(strstr("aaab", "aab"), 1, "strstr(\"aaab\", \"aab\") -> 1 (a partial match first)");
+var _sw_fa = find_all("aaaa", "aa");
+assert_eq(vec_len(_sw_fa), 3, "find_all(\"aaaa\", \"aa\") overlaps: 3 hits");
+assert_eq(vec_get(_sw_fa, 2), 2, "... the last at 2");
+var _sw_fe = find_all("abc", "");
+assert_eq(vec_len(_sw_fe), 4, "find_all(s, \"\") -> every index 0..len (4 for \"abc\")");
+var _sw_sp = str_split(str_from("aaaa"), str_from("aa"));
+assert_eq(vec_len(_sw_sp), 3, "str_split(\"aaaa\", \"aa\") never overlaps: \"\", \"\", \"\"");
+var _sw_sp1 = str_split(str_from("a,b,,c,"), 44);
+assert_eq(vec_len(_sw_sp1), 5, "str_split(\"a,b,,c,\", ',') -> 5 parts (empty ones kept)");
+assert_eq(str_len(vec_get(_sw_sp1, 3)), 1, "... the fourth is \"c\"");
+var _sw_sp2 = str_split(str_from("abc"), 0 - 1);
+assert_eq(vec_len(_sw_sp2), 1, "str_split(s, -1) -> s whole (no byte equals -1)");
+var _sw_sp3 = str_split(str_from("abc"), str_from(""));
+assert_eq(vec_len(_sw_sp3), 1, "str_split(s, Str \"\") -> s whole");
+var _sw_rp1 = str_replace(str_from("abc"), str_from(""), str_from("-"));
+assert_eq(str_eq_cstr(_sw_rp1, "-abc"), 1, "str_replace(\"abc\", \"\", \"-\") -> \"-abc\" (an empty old: at 0)");
+var _sw_rp2 = str_replace(str_from("aaa"), str_from("aa"), str_from("b"));
+assert_eq(str_eq_cstr(_sw_rp2, "ba"), 1, "str_replace(\"aaa\", \"aa\", \"b\") -> \"ba\" (the first only)");
+assert_eq(str_last_index_of(str_from("abc"), ""), 3, "str_last_index_of(s, \"\") -> its length");
+assert_eq(str_index_of(str_from("abc"), 99 + 256), 0 - 1, "str_index_of(s, c + 256) -> -1");
+assert_eq(str_contains(str_from("abc"), str_from("")), 1, "str_contains(s, \"\") -> 1");
+# A Str is its bytes, not its NUL: a needle just past its length is not in it.
+var _sw_view = str_new("abcXYZ", 3);
+assert_eq(str_contains_cstr(_sw_view, "XYZ"), 0, "a 3-byte view of \"abcXYZ\" does not contain \"XYZ\"");
+assert_eq(str_index_of_cstr(_sw_view, "cX"), 0 - 1, "... nor \"cX\" (it straddles the view's end)");
+assert_eq(str_last_index_of(_sw_view, "cX"), 0 - 1, "... str_last_index_of agrees");
+assert_eq(str_index_of(_sw_view, 88), 0 - 1, "... str_index_of(view, 'X') -> -1");
+
+test_group("the substring searchers at guard pages: a Str ending on the last byte before one (no NUL)");
+var _sw_ig = 0;
+var _sw_ik = 0;
+while (_sw_ik <= 40) {
+    var _sw_is = _sw_hi - _sw_ik;
+    var _sw_ij = 0;
+    while (_sw_ij < _sw_ik) {
+        store8(_sw_is + _sw_ij, 97 + (_sw_ij & 1));
+        _sw_ij = _sw_ij + 1;
+    }
+    var _sw_iv = str_new(_sw_is, _sw_ik);
+    if (str_contains_cstr(_sw_iv, "abc") != 0) { _sw_ig = _sw_ig + 1; }
+    if (str_index_of(_sw_iv, 99) != 0 - 1) { _sw_ig = _sw_ig + 1; }
+    if (str_last_index_of(_sw_iv, "bb") != 0 - 1) { _sw_ig = _sw_ig + 1; }
+    if (str_contains(_sw_iv, str_from("aa")) != 0) { _sw_ig = _sw_ig + 1; }
+    var _sw_ip = str_split(_sw_iv, str_from("ba"));
+    var _sw_iw = 1;
+    if (_sw_ik >= 3) { _sw_iw = (_sw_ik - 1) / 2 + 1; }
+    if (vec_len(_sw_ip) != _sw_iw) { _sw_ig = _sw_ig + 1; }
+    if (_sw_ik >= 2) {
+        if (str_index_of_cstr(_sw_iv, "ab") != 0) { _sw_ig = _sw_ig + 1; }
+        var _sw_tl = "ab";
+        if ((_sw_ik & 1) == 1) { _sw_tl = "ba"; }
+        if (str_last_index_of(_sw_iv, _sw_tl) != _sw_ik - 2) { _sw_ig = _sw_ig + 1; }
+        if (str_replace(_sw_iv, str_from("zz"), str_from("y")) != _sw_iv) { _sw_ig = _sw_ig + 1; }
+    }
+    _sw_ik = _sw_ik + 1;
+}
+assert_eq(_sw_ig, 0, "every searcher on a Str ending at a guard: every length 0-40, every offset mod 8");
 
 var r = assert_summary();

@@ -548,6 +548,25 @@ fn memchr(s: cstring, c, n): i64 {
     return r;
 }
 
+# memchr for a hit that may well be near (str_index_of's): the first 8 bytes one at a time, then memchr
+# from there; the same answers. memchr's
+# word scan costs about twice a byte loop for a hit in its first bytes (x86, load 17: 18 against 9 ns)
+# and far less for a far one, so a near hit pays the byte loop's cost and a far one memchr's. Reads
+# stay inside [s, s + n). CHANGELOG [6.7.21]
+fn _mem_chr8(s, c, n): i64 {
+    var lim = n;
+    if (lim > 8) { lim = 8; }
+    var i = 0;
+    while (i < lim) {
+        if (load8(s + i) == c) { return i; }
+        i = i + 1;
+    }
+    if (i >= n) { return 0 - 1; }
+    var r = memchr(s + i, c, n - i);
+    if (r < 0) { return 0 - 1; }
+    return i + r;
+}
+
 # Find first occurrence of byte c in null-terminated string. Returns offset or -1; c == 0 is -1 (the
 # NUL is never a match), as is c outside 0..255.
 #
@@ -636,19 +655,35 @@ fn atoi(s: cstring): i64 {
     return result;
 }
 
-# Find substring in string. Returns index or -1.
-# Both args are null-terminated C strings.
-fn strstr(haystack: cstring, needle: cstring): i64 {
-    var hlen = strlen(haystack);
-    var nlen = strlen(needle);
-    if (nlen > hlen) { return 0 - 1; }
-    if (nlen == 0) { return 0; }
+# The one substring searcher (private; strstr, lib/str.cyr's searchers, find_all and str_replace
+# call it): the index of the first nn bytes at h that equal the nn bytes at nd, within the hn bytes at
+# h; -1 when there are none or nn > hn; 0 for nn <= 0 (an empty needle is found at once). A position
+# whose byte is the needle's first is a candidate and memeq tests the rest; past a position that is
+# not, memchr finds the next candidate a word at a time. Through 6.7.20 memeq ran at every position.
+# Reads stay inside [h, h + hn) and [nd, nd + nn). CHANGELOG [6.7.21]
+fn _mem_find(h, hn, nd, nn): i64 {
+    if (nn > hn) { return 0 - 1; }
+    if (nn <= 0) { return 0; }
+    var c = load8(nd);
+    var last = hn - nn;
     var i = 0;
-    while (i <= hlen - nlen) {
-        if (memeq(haystack + i, needle, nlen) == 1) { return i; }
+    while (i <= last) {
+        if (load8(h + i) != c) {
+            # Not a candidate: the next one by memchr (a dense first byte never calls it).
+            var r = memchr(h + i + 1, c, last - i);
+            if (r < 0) { return 0 - 1; }
+            i = i + 1 + r;
+        }
+        if (memeq(h + i + 1, nd + 1, nn - 1) == 1) { return i; }
         i = i + 1;
     }
     return 0 - 1;
+}
+
+# Find substring in string. Returns index or -1 (an empty needle: 0).
+# Both args are null-terminated C strings. Through _mem_find. CHANGELOG [6.7.21]
+fn strstr(haystack: cstring, needle: cstring): i64 {
+    return _mem_find(haystack, strlen(haystack), needle, strlen(needle));
 }
 
 # ================================================================

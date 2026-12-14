@@ -129,7 +129,7 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec.
 | `str_clone` | `str_clone(s) → Str` | Deep copy |
 | `str_from_buf` | `str_from_buf(ptr, len) → Str` | A fresh Str holding a copy of the `len` bytes at `ptr` (NUL-terminated); 0 if alloc fails |
 | `str_cstr_from_buf` | `str_cstr_from_buf(ptr, len) → cstr` | A fresh NUL-terminated C string holding a copy of the `len` bytes at `ptr`; 0 if alloc fails (6.7.19) |
-| `str_contains` | `str_contains(s, needle) → 0/1` | Substring search |
+| `str_contains` | `str_contains(s, needle) → 0/1` | Substring search (an empty needle: 1). memchr finds the candidates for the needle's first byte, memeq tests the rest (6.7.21) |
 | `str_starts_with` | `str_starts_with(s, prefix) → 0/1` | Prefix check |
 | `str_ends_with` | `str_ends_with(s, suffix) → 0/1` | Suffix check |
 | `str_index_of` | `str_index_of(s, byte) → idx/-1` | Find byte |
@@ -798,8 +798,8 @@ Includes: alloc, string, str, vec, and mmap (6.7.19).
 |----------|-----------|-------------|
 | `glob_match` | `glob_match(pattern, text) → 0/1` | Glob (`*` and `?`) against a C string |
 | `str_glob` | `str_glob(s, pattern) → 0/1` | Same, taking a `Str` |
-| `find_all` | `find_all(haystack, needle) → vec` | All occurrences |
-| `str_replace` | `str_replace(s, old, new) → Str` | Replace first |
+| `find_all` | `find_all(haystack, needle) → vec` | All occurrences, overlapping (`"aa"` in `"aaa"`: 0 and 1; an empty needle: every index 0..len) |
+| `str_replace` | `str_replace(s, old, new) → Str` | Replace first (an empty `old`: `new` inserted at 0; none: `s` itself) |
 | `str_replace_all` | `str_replace_all(s, old, new) → Str` | Replace all |
 
 **Regex engine:**
