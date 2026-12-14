@@ -34,6 +34,10 @@ fn cmd_deps(): i64 {
     # plain `cyrius deps` exited 1 (round-3 review). Now it fails exactly where the real
     # run fails, and reports what it read instead of a canned line. (6.7.6: after the
     # [groups] / [features] parse, so it reports the gates the real run applies.)
+    # A mistyped `[deps] stdlib` is refused HERE, before either run writes anything: the resolve
+    # only counted it, after vendoring every named dep into lib/ (no lock, rc 1). The auto resolve
+    # and `update` come through here too. CHANGELOG [6.7.20]
+    if (_dep_declared_stdlib(buf, n) < 0) { return 1; }
     if (_dry_run == 1) { return _deps_dry_list(_manifest, buf, n); }
     var copied = 0;
     var errors = 0;
@@ -132,7 +136,7 @@ fn _deps_resolve(buf, n, cdir): i64 {
     # decoys it kept finding (a comment, a quoted value, a `dev-stdlib` key) and still taking a
     # `"""` description holding `stdlib = ["math"]` for the key. CHANGELOG [6.6.20].
     var mods = _dep_declared_stdlib(buf, n);
-    if (mods < 0) {                  # 6.7.20: a mistyped value, named
+    if (mods < 0) {                  # 6.7.20: a mistyped value, named (cmd_deps refused it first)
         errors = errors + 1;
         mods = 0;
     }

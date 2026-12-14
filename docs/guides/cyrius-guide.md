@@ -6008,7 +6008,8 @@ a `---` line is prose, never configuration. Keys compare whole — `dev-stdlib` 
 `test-only` is not `test` — and that holds in `[deps.NAME]` too, where `path` / `git` / `tag` /
 `target` must be TOML strings (`tag = 'v1'` reads `v1`; a bare `tag = v1` is refused by name).
 `[deps] stdlib` is a leaf name or an array of leaf names; any other value (`5`, `[5]`, `true`, an
-inline table) is refused by name by `cyrius deps`, its dry run and `cyrius lib sync` (6.7.20;
+inline table) is refused by name by `cyrius deps`, its dry run, the auto resolve of `build` / `test`
+and `cyrius lib sync`, before anything is written — no named dependency is vendored (6.7.20;
 through 6.7.19 it read as no declaration — `lib sync` then synced the whole snapshot).
 
 **A manifest that exists and cannot be read is refused by name, never read as "no manifest"
