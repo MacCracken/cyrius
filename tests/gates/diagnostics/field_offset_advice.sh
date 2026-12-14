@@ -12,7 +12,8 @@
 #     an enum value, an array size, a case label, `#assert`), through inline struct fields only; a `*T` / Str hop, a
 #     scalar hop, an unknown field, a T that is no struct are refused by name. Contextual, not reserved: the builtin only
 #     as `offsetof ( NAME ,` / `offsetof ( NAME <` with NAME no value in scope (src/frontend/parse/types/slice_type.cyr
-#     `_ofs_*`). In a generic, offsetof(T, ..) makes the body a stub (its scalar calls refused, the note naming the line).
+#     `_ofs_*`). In a generic, offsetof(T, ..) makes the body a stub (its scalar calls refused, the note naming the line),
+#     and so does offsetof(G<.., T, ..>, f.g) whose path steps through a field typed by T (`_gso_gen`, fn/def.cyr).
 #   * the refusal's advice names its base (`_aff_say`, src/frontend/parse/expr/subscript.cyr): a `*T` "'p' is a '*Bone':
 #     `p + n` steps n records and `&p` is the pointer's own address; add `offsetof(Bone, rot)` to an untyped copy", a
 #     handle "write `h + offsetof(..)`", a value "write `&o + offsetof(..)`", anything else both readings;
@@ -286,4 +287,4 @@ _kept k08 96 "O25: offsetof(Box<T>, n) and offsetof(Pair<T, Q4>, b.z) keep their
 
 if [ "$rows" -lt 80 ]; then bad "the gate ran $rows rows (floor 80): a row set went missing"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $NAME — $fails of $rows row(s) red"; exit 1; fi
-echo "PASS: $NAME — $rows rows: the filed repro verbatim (one warning, the same output, on $LEGS); the refusal's advice per base (a *T parameter / local / global / self, a handle local / global, a nested field, both return paths, a value local / parameter / global, the fallback); warning (i) at every D18 site and spelling, none on the nine correct forms; warning (ii) on a *T, a handle, n + &p, a *i64, none on a value / a distance / an array; offsetof's refusals by name in each context, in sync, a stub at i64, the program's own offsetof kept"
+echo "PASS: $NAME — $rows rows: the filed repro verbatim (one warning, the same output, on $LEGS); the refusal's advice per base (a *T parameter / local / global / self, a handle local / global, a nested field, both return paths, a value local / parameter / global, the fallback); warning (i) at every D18 site and spelling, the advice naming the *T operand, none on the correct forms (a literal 0 step, a scalar pointer's step); warning (ii) on a *T, a handle, n + &p, a *i64, none on a value / a distance / an array / a literal 0 step; offsetof's refusals by name in each context, in sync, a stub at i64 (offsetof(T, ..) and a path through G<T>'s T-typed field), the program's own offsetof kept"
