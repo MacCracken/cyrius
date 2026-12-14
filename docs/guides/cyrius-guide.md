@@ -10124,8 +10124,8 @@ The build tool auto-resolves Windows-specific variants from `lib/`:
 - `lib/fs_win.cyr` — directory enumeration (replaces getdents64)
 - `lib/args_win.cyr` — command-line parsing (GetCommandLineW + CommandLineToArgvW)
 - `lib/process_win.cyr` — process creation (CreateProcessW)
-- `lib/thread_win.cyr` — preemptive threading (CreateThread + SRWLOCK)
-- `lib/sync_windows.cyr` — mutex primitives
+- `lib/thread_win.cyr` — preemptive threading (CreateThread; the channel's lock is an SRWLOCK)
+- `lib/sync_windows.cyr` — the mutex: the 3-state cell parked on kernelbase's WaitOnAddress (6.7.21)
 - `lib/syscalls_windows.cyr` — kernel32 syscall numbers (0xF0xx reroutes)
 
 Consumer code includes `lib/io.cyr`, `lib/args.cyr`, `lib/process.cyr`, and
@@ -10181,7 +10181,12 @@ its words as elements none of which holds a `"`.
 - `thread_is_done(handle)` → 1 once the worker has exited. ⚠ Valid only **before**
   `thread_join` — join consumes the handle, and on Windows `CloseHandle()`s it
 - `gettid()` → current thread id (GetCurrentThreadId)
-- `mutex_new()`, `mutex_lock(m)`, `mutex_unlock(m)` — SRWLOCK (8-byte exclusive lock)
+- `mutex_new()`, `mutex_lock(m)`, `mutex_trylock(m)`, `mutex_timedlock(m, deadline_ns)`,
+  `mutex_unlock(m)` — the 8-byte 3-state cell of lib/sync.cyr, parked on kernelbase's
+  WaitOnAddress (6.7.21; an SRWLOCK through 6.7.20, which could not wait with a deadline).
+  `mutex_trylock` answers 1 when it took the lock and 0 when it is held; `mutex_timedlock`
+  answers 1 when taken and 0 when `deadline_ns` (absolute, on `clock_now_ns`) passed first — the
+  same contract on every target
 - `chan_new(cap)`, `chan_send(ch, val)`, `chan_recv(ch)`, `chan_try_recv(ch)`,
   `chan_try_send(ch, val)`, `chan_close(ch)` — thread-safe FIFO ring
 

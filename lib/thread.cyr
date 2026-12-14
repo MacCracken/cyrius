@@ -37,8 +37,9 @@
 # sync (sync arrives transitively via alloc/atomic/patra) got 3 `duplicate fn`
 # warnings — and if the two impls ever drifted, link order silently picked the
 # winner. Delegating here makes sync the single owner: sync's own #ifdef routing
-# selects the backend (Linux futex / Windows SRWLOCK / macOS __ulock lock / agnos
-# no-op) and include-once dedup collapses the both-included case to one definition.
+# selects the backend (Linux futex / Windows WaitOnAddress (6.7.21; an SRWLOCK before) /
+# macOS __ulock lock / agnos and cx one-thread cell) and include-once dedup collapses the
+# both-included case to one definition.
 # The channel code below (and in thread_win/thread_agnos) uses these symbols;
 # sync.cyr includes its own definers (6.6.9); so does this file — the syscall peer, alloc and
 # mmap.cyr were a Requires line for the caller, and a bare include was a hard error.

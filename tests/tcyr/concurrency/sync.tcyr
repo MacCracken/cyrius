@@ -2,7 +2,8 @@
 # (issue 2026-06-09-no-portable-mutex-stdlib.md, from patra).
 #
 # The decisive property this guards is PORTABILITY: lib/sync.cyr must compile
-# and run on Linux (futex), Windows (SRWLOCK) and macOS (spinlock) WITHOUT
+# and run on Linux (futex), Windows (WaitOnAddress; an SRWLOCK through 6.7.20) and macOS
+# (__ulock; a spinlock before v6.5.44) WITHOUT
 # pulling in lib/thread.cyr's clone/trampoline machinery (which can't parse
 # under Win32). It deliberately does NOT include thread.cyr — that file also
 # defines mutex_* and would collide; the whole point is the lock standalone.

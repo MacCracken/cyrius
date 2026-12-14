@@ -1076,8 +1076,10 @@ OS thread creation and synchronization: clone + futex on Linux, where each threa
 | `gettid` | `gettid() → i64` | Get current thread ID |
 | `mmap_stack` | `mmap_stack(size) → ptr` | Allocate thread stack via mmap (returns base or MAP_FAILED) |
 | `munmap_stack` | `munmap_stack(addr, size) → 0/-errno` | Free thread stack via munmap |
-| `mutex_new` | `mutex_new() → ptr` | Create a futex-based mutex (0=unlocked) |
-| `mutex_lock` | `mutex_lock(m) → 0` | Acquire mutex; blocks via futex when contended (acquire barrier) |
+| `mutex_new` | `mutex_new() → ptr` | Create a mutex (lib/sync.cyr's 8-byte cell, 0 = unlocked) |
+| `mutex_lock` | `mutex_lock(m) → 0` | Acquire mutex; parks when contended (futex / `__ulock` / WaitOnAddress; acquire barrier) |
+| `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 taken, 0 held (see sync.cyr below) |
+| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by an absolute `clock_now_ns` deadline: 1 taken, 0 the deadline passed first (see sync.cyr below) |
 | `mutex_unlock` | `mutex_unlock(m) → 0` | Release mutex; wakes one waiter (release barrier) |
 | `chan_new` | `chan_new(cap) → ptr` | Create a bounded MPMC channel with capacity cap |
 | `chan_send` | `chan_send(ch, val) → 0/-1` | Send value to channel (blocks if full where `CHAN_BLOCKING == 1`; on a serial peer it answers at once; returns -1 if closed) |
@@ -1154,14 +1156,17 @@ Portable process-internal mutex with acquire/release memory ordering. Linux
 x86_64/aarch64 use a **three-state** futex lock (v6.5.9 — Drepper "Futexes Are
 Tricky", Mutex Take 3: `0` free / `1` held-no-waiters / `2` held-waiters-may-be-parked);
 macOS runs the same three-state lock parked on Darwin's `__ulock` (`lib/sync_macos.cyr`, v6.5.44 —
-a busy-wait spinlock before that); Windows uses SRWLOCK; agnos and cx, single-threaded, make the
-lock a no-op. Includes: atomic, alloc, syscalls (and its per-OS `sync_*` peer). No `trylock`:
-SRWLOCK has no routed TryAcquire, so the surface stays to what every backend supports.
+a busy-wait spinlock before that); Windows runs it parked on kernelbase's `WaitOnAddress`
+(`lib/sync_windows.cyr`, 6.7.21 — an SRWLOCK before, which could not wait with a deadline); agnos
+and cx, single-threaded, never wait: the cell records the hold. Includes: atomic, alloc, syscalls,
+chrono (`mutex_timedlock`'s clock) and the per-OS `sync_*` peer.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `mutex_new` | `mutex_new() → ptr` | Create mutex (8-byte cell = `MUTEX_SIZE`, 0=unlocked) |
 | `mutex_lock` | `mutex_lock(m) → 0` | Acquire (blocking; acquire barrier). Uncontended = one CAS, no syscall |
+| `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held. One CAS, never a syscall. agnos / cx: 0 for a cell the caller holds |
+| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by `deadline_ns`, an ABSOLUTE time on `clock_now_ns` (`clock_now_ns() + 50000000` = 50 ms): 1 when taken, 0 when the deadline passed first. A deadline already past is a trylock (INT64_MIN included); a free lock is taken whatever the deadline. A waiter that gives up may leave the cell at 2, costing the next unlock one spurious wake. agnos / cx: trylock's answer at once (only the caller can hold the cell) |
 | `mutex_unlock` | `mutex_unlock(m) → 0` | Release (release barrier). Syscalls **only** when the cell says a waiter may be parked |
 
 The third state is what removes the syscall from the uncontended release path:
