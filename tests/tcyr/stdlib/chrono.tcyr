@@ -43,6 +43,18 @@ assert_eq(load8(ts3 + 4), 45, "dash at 4");
 assert_eq(load8(ts3 + 10), 84, "T at 10");
 assert_eq(load8(ts3 + 19), 90, "Z at 19");
 
+# 6.7.21: the date decodes on the stack; through 6.7.20 each call also leaked epoch_to_date's
+# alloc(48). The result is the only allocation.
+test_group("iso8601 / dt_format allocate only their result");
+var u0 = alloc_used();
+var tsa = iso8601(86400);
+assert_eq(alloc_used() - u0, 24, "iso8601: its 24-byte result, nothing else");
+assert_eq(streq(tsa, "1970-01-02T00:00:00Z"), 1, "iso8601: the text");
+u0 = alloc_used();
+var tsb = dt_format(86400000000000, "%Y");
+assert_eq(alloc_used() - u0, 24, "dt_format(%Y): its 2 * 4 + 16-byte result, nothing else");
+assert_eq(streq(tsb, "1970"), 1, "dt_format: the text");
+
 test_group("ISO-8601 parse");
 var e1 = iso8601_parse("1970-01-01T00:00:00Z");
 assert_eq(e1, 0, "parse epoch 0");

@@ -35,6 +35,8 @@
 #     its masked copy; 6.6.20 removed that allocation, and its two rows now pin that the sender
 #     allocates nothing — restoring an alloc there fails them "allocated MORE".)
 #   * every lib/ file at its pre-6.6.10 state   -> rc 139 at the first row
+#   * 6.7.21: lib/chrono.cyr's iso8601 back to decoding through epoch_to_date (6.7.20's chrono.cyr)
+#     -> rc 1, "iso8601 k=2: allocated MORE than its stated count" (the leaked alloc(48) is back)
 #   * 6.7.19: lib/thread.cyr's thread_create back to an alloc()'d handle -> "allocated MORE" (its
 #     row pins that it allocates nothing; the handle and slot block live in the stack mapping)
 #   * 6.7.19: lib/regex.cyr's lazy-init memo back to three alloc()s (9bbe2b32f's regex.cyr) -> rc 1,
@@ -161,12 +163,15 @@ fn main(): i64 {
     _fi_arm(1); _refused("epoch_to_date/_chrono_init_mdays", 1, epoch_to_date(86400), 0);
     _fi_arm(2); _refused("epoch_to_date", 2, epoch_to_date(86400), 0);
     _fi_arm(3); _served("epoch_to_date", 3, epoch_to_date(86400) != 0);
+    # iso8601 / dt_format: the result is their one allocation (the date decodes on the stack;
+    # through 6.7.20 an epoch_to_date alloc(48) came first and leaked). CHANGELOG [6.7.21]
     _fi_arm(1); _refused("iso8601", 1, iso8601(86400), 0);
-    _fi_arm(2); _refused("iso8601", 2, iso8601(86400), 0);
-    _fi_arm(3); _served("iso8601", 3, iso8601(86400) != 0);
+    _fi_arm(2); _served("iso8601", 2, iso8601(86400) != 0);
     _fi_arm(1); _refused("dt_format", 1, dt_format(86400000000000, "%Y"), 0);
-    _fi_arm(2); _refused("dt_format", 2, dt_format(86400000000000, "%Y"), 0);
-    _fi_arm(3); _served("dt_format", 3, dt_format(86400000000000, "%Y") != 0);
+    _fi_arm(2); _served("dt_format", 2, dt_format(86400000000000, "%Y") != 0);
+    # The two parsers allocate nothing at all (an arm(1) they never reach).
+    _fi_arm(1); _served("iso8601_parse", 1, iso8601_parse("1970-01-02T00:00:00Z") == 86400);
+    _fi_arm(1); _served("dt_strptime", 1, dt_strptime("1970-01-02", "%Y-%m-%d") == 86400000000000);
 
     _fi_arm(1); _refused("trait_obj_new", 1, trait_obj_new(1, 2), 0);
     _fi_arm(2); _served("trait_obj_new", 2, trait_obj_new(1, 2) != 0);

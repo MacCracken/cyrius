@@ -438,23 +438,26 @@ fn _chrono_w4(buf, pos, val): i64 {
 }
 
 # Format epoch seconds as ISO-8601: "2026-04-09T15:30:00Z"
-# Returns null-terminated string (alloc'd)
+# Returns null-terminated string (alloc'd), or 0 when an allocation is refused.
+# The date decodes into a stack buffer, so the one allocation is the result: through 6.7.20 it
+# went through epoch_to_date, whose alloc(48) was never freed (48 B leaked per call, as the
+# dt_* accessors leaked until 6.6.12). CHANGELOG [6.7.21]
 fn iso8601(epoch): i64 {
-    var d = epoch_to_date(epoch);
-    if (d == 0) { return 0; }
+    var d[48];
+    if (_epoch_to_date_into(epoch, &d) == 0) { return 0; }
     var buf = alloc(24);
     if (buf == 0) { return 0; }
-    _chrono_w4(buf, 0, load64(d));       # year
+    _chrono_w4(buf, 0, load64(&d));       # year
     store8(buf + 4, 45);                  # -
-    _chrono_w2(buf, 5, load64(d + 8));   # month
+    _chrono_w2(buf, 5, load64(&d + 8));   # month
     store8(buf + 7, 45);                  # -
-    _chrono_w2(buf, 8, load64(d + 16));  # day
+    _chrono_w2(buf, 8, load64(&d + 16));  # day
     store8(buf + 10, 84);                 # T
-    _chrono_w2(buf, 11, load64(d + 24)); # hour
+    _chrono_w2(buf, 11, load64(&d + 24)); # hour
     store8(buf + 13, 58);                 # :
-    _chrono_w2(buf, 14, load64(d + 32)); # min
+    _chrono_w2(buf, 14, load64(&d + 32)); # min
     store8(buf + 16, 58);                 # :
-    _chrono_w2(buf, 17, load64(d + 40)); # sec
+    _chrono_w2(buf, 17, load64(&d + 40)); # sec
     store8(buf + 19, 90);                 # Z
     store8(buf + 20, 0);
     return buf;
@@ -636,17 +639,18 @@ fn _chrono_emit_spec(out, op, s, year, month, day, hour, minute, second): i64 {
     return 2;
 }
 
-# Format a DateTime with a strftime string -> alloc'd null-terminated Str.
-# Generalizes iso8601(); iso8601() is kept as the fast fixed-form path.
+# Format a DateTime with a strftime string -> alloc'd null-terminated Str, or 0 when an
+# allocation is refused. Generalizes iso8601(); iso8601() is kept as the fast fixed-form path.
+# Decodes into a stack buffer, as iso8601 does: the one allocation is the result. CHANGELOG [6.7.21]
 fn dt_format(dt, fmt): i64 {
-    var d = epoch_to_date(dt / 1000000000);
-    if (d == 0) { return 0; }
-    var year = load64(d);
-    var month = load64(d + 8);
-    var day = load64(d + 16);
-    var hour = load64(d + 24);
-    var minute = load64(d + 32);
-    var second = load64(d + 40);
+    var d[48];
+    if (_epoch_to_date_into(dt / 1000000000, &d) == 0) { return 0; }
+    var year = load64(&d);
+    var month = load64(&d + 8);
+    var day = load64(&d + 16);
+    var hour = load64(&d + 24);
+    var minute = load64(&d + 32);
+    var second = load64(&d + 40);
     var flen = strlen(fmt);
     var out = alloc(flen * 4 + 16);              # each spec expands to <= 4 chars
     if (out == 0) { return 0; }
