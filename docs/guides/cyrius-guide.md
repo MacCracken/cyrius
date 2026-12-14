@@ -6042,9 +6042,11 @@ closes (...)`) and every verb exits 1 before it runs, `--version`, `help` and a 
 included: the pin cannot be read, so no toolchain is chosen for it. The one exception is the text
 coverage run, `cyrius coverage --programs <glob>` (or `--programs=<glob>`) with no `--exec`, which
 still runs on such a manifest (6.7.10's decision: `[coverage] programs` keeps meaning text
-coverage) and prints the line once beside its report. Through 6.7.20 the redirect named the line
-and then ran the verb with no pin at all — this CLI's own toolchain, exit 0 (`--version` printed
-its own version).
+coverage) and prints the line once beside its report. Through 6.7.20 `--version` / `version`,
+`help` / `--help`, `which`, `repl` and a bare `cyrius` printed the error and then ran with this
+CLI's own toolchain, exit 0 — the pin silently dropped (`--version` printed its own version); every
+other verb already exited 1 at its own manifest read, and now stops one step earlier, with the
+same line once.
 
 **The environment is read whole, once (6.7.20).** Every variable the CLI honours is found wherever
 it sits in the environment — through 6.7.19 a `CYRIUS_TEST_TIMEOUT`, `TMPDIR` or
