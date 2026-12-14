@@ -1297,16 +1297,22 @@ in declaration order: first the ones the image holds a value for (`var n = 5;`, 
 `var t[4] = {1, 2};`, `var p = P { 1, 2 };`), then the strings, then every other global — `var
 buf: u8[65536];`, `var n = 0;`, `var g = f();` (zero until its initializer runs) — past the end of
 the file. The loader zero-fills them (ELF `p_memsz` > `p_filesz`, Mach-O `vmsize` > `filesize`, PE
-`VirtualSize` > `SizeOfRawData`; an `object;` unit's are a NOBITS `.bss`), so a 64 KiB zero buffer
-no longer adds 64 KiB to the executable, and a zero global larger than the 1 GiB output cap builds.
-The memory is bounded instead: an image whose code and globals reach 2 GiB is refused (`globals too
-large (N/2147483647 bytes of memory)`, naming the three largest globals) — x86 `--pie` and `shared;`
-code reaches its globals through a 32-bit displacement. A PE or EFI image is refused over a
-`SizeOfImage` of `0x77000000` bytes (1,996,488,704): Windows 11 will not start a larger one
-("Access is denied").
-Adjacency, packing and the gap above hold within each run: `var a: u8 = 0; var b: u8 = 0;` puts `b`
-at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (on cx it does: a `.cyx`
-still holds every global, in declaration order). The order globals are *initialised* in is unchanged.
+`VirtualSize` > `SizeOfRawData`; an `object;` unit's are a NOBITS `.bss`; a `.cyx`'s header carries
+their size and cxvm reserves them past the file — format version 2, 6.7.20's a7), so a 64 KiB zero
+buffer no longer adds 64 KiB to the executable, and a zero global larger than the 1 GiB output cap
+builds. The memory is bounded instead: an image whose code and globals reach 2 GiB is refused
+(`globals too large (N/2147483647 bytes of memory)`, naming the three largest globals) — x86 `--pie`
+and `shared;` code reaches its globals through a 32-bit displacement. A PE or EFI image is refused
+over a `SizeOfImage` of `0x77000000` bytes (1,996,488,704): Windows 11 will not start a larger one
+("Access is denied"). A `.cyx` is refused when its code and globals pass cxvm's 8 MiB guest memory
+(`globals too large (N/8388608 bytes of memory)`), which cxvm refuses at load too; until 6.7.20 such a
+`.cyx` was written — every global in it — and refused only by cxvm. A `.cyx` built by the 6.7.20
+`cycc_cx` needs a 6.7.20 cxvm (an older one refuses it: `error: unsupported .cyx format version`);
+the 6.7.20 cxvm still runs an older `.cyx`.
+Adjacency, packing and the gap above hold within each run, on every target: `var a: u8 = 0; var b: u8
+= 0;` puts `b` at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (until
+6.7.20 it did on cx, whose `.cyx` held every global in declaration order). The order globals are
+*initialised* in is unchanged.
 
 ## Pointers
 

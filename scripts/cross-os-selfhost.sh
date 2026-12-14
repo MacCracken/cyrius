@@ -294,7 +294,10 @@ CXS
 # 6.7.20 (a11, CYRIUS-2026-0055): cx_guest_system_roots runs on every host's cxvm — a Windows host's
 # refuses each Linux system root a guest's stdlib opens (cass's base cxvm read a planted C:\etc\passwd
 # as the guest's passwd), a POSIX host's reaches its own, and getrandom answers on all four.
-CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots"
+# 6.7.20 (a7, issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md): globals_zero_memory_only
+# runs on every host's cxvm — a .cyx (format version 2) carries its zero globals' size, not their bytes, and each
+# host's cxvm reserves that tail and reads it zero (the file was 1,242,644 B, 125,820 B now).
+CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only"
 CO_CXP="path_which_rules"
 for _f in $CO_CXW $CO_CXP; do cat tests/tcyr/crossos/$_f.tcyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_cxw_$_f.cyx; done
 # _co_n_cx FILE — the assertion lines a cx build of FILE compiles (`#ifdef` / `#ifndef

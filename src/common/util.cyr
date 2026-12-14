@@ -1923,6 +1923,184 @@ fn _gai_bake(S, O, bss_o): i64 {
     return 0;
 }
 
+# ⛔ 6.7.20 — A ZERO GLOBAL IS NOT IN THE FILE. The data area is laid out as
+#   [0, _gv_isz)          the globals the image holds bytes of (_gv_has_bytes), in declaration order
+#   [_gv_isz, _gv_fend)   the strings on a flat layout (+ a shared object's dynamic tables)
+#   [_gv_fend, _gv_zoff)  a zero gap (_gv_str_gap) after a flat layout's strings
+#   [_gv_zoff, _gv_zend)  the zero globals, in declaration order
+# and every writer ends the file at _gv_fend: the zero globals are memory only (ELF p_memsz > p_filesz,
+# Mach-O vmsize > filesize, PE VirtualSize > SizeOfRawData, a .cyx's zero tail — main_cx.cyr, 6.7.20's a7),
+# which the loader zero-fills. Here in util.cyr, not runtime.cyr, because the cx driver lays its .cyx out
+# with the same fns (m128 0): a .cyx held every global, zero or not, in declaration order. The globals were
+# laid out in declaration order with the strings after them, and the writers put all of it in the file:
+# a `var buf: u8[65536];` added 65,536 zero bytes to the executable, and cycc's own 87,008-byte var
+# area held 1,866 non-zero bytes (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
+# The order of the globals in memory is not the language's (the guide promises the order they are
+# INITIALISED in, which is unchanged). Each global keeps its natural alignment (_GV_ALIGN) and, where
+# `m128` is 1 (x86), a >8-byte one its VA's 16-alignment from `va0` (FIXUP's m128 pad). CHANGELOG [6.7.20]
+var _gv_isz = 0;
+var _gv_fend = 0;
+var _gv_zoff = 0;
+var _gv_zbss = 0;   # where the first zero global starts (its alignment pad past _gv_zoff), or _gv_zend: .bss's start
+var _gv_zend = 0;
+var _gv_lead = 0;   # the offset of the first global the last _gv_lay_part placed (-1: none)
+
+# 1 when the image holds bytes of global vi: a static value (GVSI, written by _EMIT_GVAR_STATIC_INITS)
+# or an initializer blob (an array list, a constant struct literal: _gai_bake), even an all-zero one —
+# it keeps its place among the globals with a value, beside the ones declared around it. Every other
+# global is zero at program start, and the native layouts put it past the file
+# (_gv_lay_part). CHANGELOG [6.7.20]
+fn _gv_has_bytes(S, vi): i64 {
+    if (GVSI(S, vi) != 0) { return 1; }
+    if (GVGAI(S, vi) != 0) { return 1; }
+    return 0;
+}
+
+# The globals of one kind (`has` = _gv_has_bytes) from offset `off`, in declaration order: each one's
+# offset into _vgoff_base (the stable gvar_byte_off mirror the EMIT_* paths and GVOFF read) and, when
+# `pfx` != 0, into the x86 patch walk's scratch. Returns the end of the last one.
+fn _gv_lay_part(S, off, has, va0, m128, pfx): i64 {
+    var vcnt = GVCNT(S);
+    var vi = 0;
+    _gv_lead = 0 - 1;
+    while (vi < vcnt) {
+        if (_gv_has_bytes(S, vi) == has) {
+            var vsize = L64(_vars_base + vi * 8);
+            off = _GV_ALIGN(off, vsize);
+            if (m128 == 1) {
+                if (vsize > 8) { off = off + ((0 - (va0 + off)) & 15); }
+            }
+            if (_gv_lead < 0) { _gv_lead = off; }
+            if (pfx != 0) { S64(pfx + vi * 8, off); }
+            S64(_vgoff_base + vi * 8, off);
+            off = off + vsize;
+        }
+        vi = vi + 1;
+    }
+    return off;
+}
+
+# The globals the image holds bytes of, from offset 0; sets and returns _gv_isz.
+fn _gv_lay_init(S, va0, m128, pfx): i64 {
+    _gv_isz = _gv_lay_part(S, 0, 1, va0, m128, pfx);
+    return _gv_isz;
+}
+
+# The bytes of zero after a flat layout's strings, before the first zero global (memory only, like it): the
+# strings were the data area's end, followed by the file's pad and p_memsz's 4 KB tail, so a header read off
+# the end of the last literal read 0 — inline_str_value.sh D22a pins it (6.7.14's D22 (b): `var H = gt;`, an
+# inline Str global's first word, then `str_len(H)` is 0). 16 covers a 16-byte header laid over the last
+# literal. CHANGELOG [6.7.20]
+fn _gv_str_gap(): i64 { return 16; }
+
+# The zero globals, `gap` bytes past the file part's end `fend` (>= _gv_isz); sets _gv_fend / _gv_zoff /
+# _gv_zend and returns the globals' bytes (the data size FIXUP stores for the messages: _warn_large_static,
+# _check_output_cap's callers) — not the pad before the first zero one, which depends on where the strings
+# end, so every target reports the same figure.
+fn _gv_lay_zero(S, fend, gap, va0, m128, pfx): i64 {
+    _gv_fend = fend;
+    _gv_zoff = fend + gap;
+    _gv_zend = _gv_lay_part(S, _gv_zoff, 0, va0, m128, pfx);
+    if (_gv_lead < 0) { _gv_zbss = _gv_zend; return _gv_isz; }
+    _gv_zbss = _gv_lead;
+    return _gv_isz + _gv_zend - _gv_lead;
+}
+
+# ⛔ 6.7.20 — THE MEMORY A GLOBAL TAKES IS BOUNDED, NOT ONLY ITS FILE BYTES. A zero global is memory only
+# (_gv_lay_part), so the output cap (runtime.cyr _check_output_cap) no longer bounds the data area: with every
+# global in the file, code and globals over 2 GiB were a file over 1 GiB and refused there. `extent` is the bytes
+# from the code's start to the data area's memory end (the last zero global's end); with `kind` 1 it is the PE
+# image's SizeOfImage. Refused over
+# 2 GiB - 1: x86 --pie and `shared;` code reaches its data through a rip-relative disp32 (+-2 GiB; _fx_rel32 keeps
+# the low 32 bits without a word), aarch64 --pie and arm64 Mach-O through ADRP (+-4 GiB), the multiboot1 kernel's
+# p_memsz is u32 — two 1.5 GB zero arrays built a --pie image that crashed. The same bound as one array's (`must
+# stay under 2 GiB`, _arr_size_ok). A PE image (and EFI, the same container) is refused over 0x77000000 bytes of
+# SizeOfImage: Windows 11 starts one of 0x77000000 and refuses one of 0x77001000 ("Access is denied"; measured on
+# real hardware — wine loads both), and VirtualSize / SizeOfImage are u32 (two 1.5 GB arrays wrapped .rdata's to
+# 205 MB). With `kind` 2 it is a .cyx's image — its code, globals and strings, the zero tail included — which
+# cxvm reserves in its 8 MiB guest memory (programs/cxvm.cyr _CX_MEM_SIZE; the heap and the stack share it):
+# refused over 8,388,608 B, which cxvm refuses at load too (6.7.20's a7 — the zero globals left the .cyx, so
+# the file's length no longer told cxvm's read cap the image's size). Nothing the file cap accepted is refused.
+# Not after a failed compile (no image is written, and the writers' cap is not reached either). CHANGELOG [6.7.20]
+fn _check_mem_cap(S, extent, kind): i64 {
+    if (_had_error == 1) { return 0; }
+    var lim = _mem_cap_limit(kind);
+    if (extent <= lim) { return 0; }
+    _ew("error: globals too large (", 26);
+    PRNUM(extent);
+    _ew("/", 1);
+    PRNUM(lim);
+    _ew(" bytes of memory)", 17);
+    if (kind == 1) {
+        _ew("\n  a PE image (SizeOfImage) must stay within 0x77000000 bytes, the largest Windows loads", 88);
+    } elif (kind == 2) {
+        _ew("\n  a .cyx's code and globals must stay within cxvm's guest memory", 65);
+    } else {
+        _ew("\n  an image's code and globals must stay under 2 GiB", 52);
+    }
+    _gv_largest_note(S, 0);
+    if (kind == 2) {
+        _ew("\n  tip: build this program for a native target (cx's heap and stack share the guest memory)\n", 92);
+    } else {
+        _ew("\n  tip: heap-allocate large var buf[N] arrays (alloc(N) + pointer)\n", 67);
+    }
+    _die(1);
+    return 0;
+}
+
+# The bound _check_mem_cap applies: 0 a native image (2 GiB - 1), 1 a PE / EFI image's SizeOfImage
+# (0x77000000), 2 a .cyx (cxvm's guest memory, programs/cxvm.cyr _CX_MEM_SIZE — the gate
+# codegen/cx_zero_globals_memory_only.sh reads both and holds them equal).
+fn _mem_cap_limit(kind): i64 {
+    if (kind == 1) { return 0x77000000; }
+    if (kind == 2) { return 8388608; }
+    return 0x7FFFFFFF;
+}
+
+# The `largest vars:` lines of a refused image: the three largest globals — with `file_only` 1 only the ones
+# the file holds bytes of (_check_output_cap: a zero global is not in the file), with 0 every global
+# (_check_mem_cap: every global takes memory). Prints nothing when no global has a size.
+fn _gv_largest_note(S, file_only): i64 {
+    var vcount = GVCNT(S);
+    var top1_sz = 0; var top1_ix = 0 - 1;
+    var top2_sz = 0; var top2_ix = 0 - 1;
+    var top3_sz = 0; var top3_ix = 0 - 1;
+    var vi = 0;
+    while (vi < vcount) {
+        var vsz = L64(_vars_base + vi * 8);
+        if (file_only == 1) { vsz = vsz * _gv_has_bytes(S, vi); }
+        if (vsz > top1_sz) {
+            top3_sz = top2_sz; top3_ix = top2_ix;
+            top2_sz = top1_sz; top2_ix = top1_ix;
+            top1_sz = vsz; top1_ix = vi;
+        } elif (vsz > top2_sz) {
+            top3_sz = top2_sz; top3_ix = top2_ix;
+            top2_sz = vsz; top2_ix = vi;
+        } elif (vsz > top3_sz) {
+            top3_sz = vsz; top3_ix = vi;
+        }
+        vi = vi + 1;
+    }
+    if (top1_ix < 0) { return 0; }
+    _ew("\n  largest vars:", 16);
+    _gv_size_line(S, top1_sz, top1_ix);
+    if (top2_ix >= 0) { _gv_size_line(S, top2_sz, top2_ix); }
+    if (top3_ix >= 0) { _gv_size_line(S, top3_sz, top3_ix); }
+    return 0;
+}
+
+# One `largest vars:` line: "\n    N bytes: name".
+fn _gv_size_line(S, sz, vi): i64 {
+    _ew("\n    ", 5);
+    PRNUM(sz);
+    _ew(" bytes: ", 8);
+    var nptr = S + 0xEC00000 + L64(_varn_base + vi * 8);
+    var nlen = 0;
+    while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
+    _ew(nptr, nlen);
+    return 0;
+}
+
 fn GIDEP(S): i64 { return load64(S + 0x1903E8); }
 fn SIDEP(S, v): i64 { store64(S + 0x1903E8, v); return 0; }
 # (GLVR/SLVR for r12 loop-var cache removed — the feature was

@@ -1170,7 +1170,7 @@ fn _pe_layout(S): i64 {
     _pe_idata_file_size = (_pe_idata_vsize + 0x1FF) & (0 - 0x200);
 
     # .rdata — the gvars with a value, the string literals, then the zero gvars (VirtualSize only).
-    # Laid out by the fns FIXUP's _fx_var_layout calls (runtime.cyr _gv_lay_init / _gv_lay_zero), from
+    # Laid out by the fns FIXUP's _fx_var_layout calls (util.cyr _gv_lay_init / _gv_lay_zero), from
     # the same VA base, so this string offset and FIXUP's `&gvar` agree by construction (6.7.20: this
     # was a hand-kept mirror of FIXUP's prefix-sum loop, and the two had to apply the same m128 pad or
     # the last array's write overran into the strings — v6.1.x's DXGI GetDesc1 bug).
@@ -1331,7 +1331,7 @@ fn _pe_layout(S): i64 {
     # EMITPE_EXEC writes the whole image to _output_base with no internal guard.
     _check_output_cap(S, _pe_image_file_size, _gv_isz);
     # 6.7.20: the zero gvars are memory only, so the file cap no longer bounds SizeOfImage: Windows refuses an
-    # image over 0x77000000 bytes, and VirtualSize / SizeOfImage are u32 (runtime.cyr _check_mem_cap).
+    # image over 0x77000000 bytes, and VirtualSize / SizeOfImage are u32 (util.cyr _check_mem_cap).
     _check_mem_cap(S, _pe_image_size, 1);
     return 0;
 }
@@ -1744,7 +1744,7 @@ fn EMITPE_EXEC(S): i64 {
     # (S + 0x21A000) so `movabs rax, imm64` fixups patched with
     # ImageBase + _pe_rdata_rva + _pe_rdata_str_off + str_offset
     # resolve to real content at runtime. The zero gvars are past
-    # SizeOfRawData (runtime.cyr _gv_lay_part): the loader zero-fills
+    # SizeOfRawData (util.cyr _gv_lay_part): the loader zero-fills
     # [SizeOfRawData, VirtualSize).
     # ============================================================
     o = _data_file_part(S, O, o);

@@ -300,15 +300,18 @@ if (r2 != b0) { bad = bad | 2; }
 syscall(60, bad);
 EOF
 if "$CX" < "$T/h10.cyr" > "$T/h10.cyx" 2> "$T/h10.err" && [ -s "$T/h10.cyx" ]; then
-    i10=$(od -An -tx1 -j8 -N4 "$T/h10.cyx" | tr -d ' \n')
+    # The first instruction follows the header: 8 bytes in format version 1, 16 in version 2 (6.7.20's a7, the
+    # zero tail's size) — read from the version byte, so the row runs on either.
+    h10=8; [ "$(od -An -tu1 -j3 -N1 "$T/h10.cyx" | tr -d ' ')" = 2 ] && h10=16
+    i10=$(od -An -tx1 -j"$h10" -N4 "$T/h10.cyx" | tr -d ' \n')
     rc10=0; (cd "$T" && timeout 120 "$VM" < h10.cyx > h10.out 2>&1) || rc10=$?
     if [ "$i10" != 50010000 ]; then
         bad "H10 (cx): the probe's first instruction is '$i10', want 50010000 (jmp +1) — the patch site moved; update the row"
     elif [ "$rc10" != 40 ] || grep -q '^cxvm:' "$T/h10.out"; then
         bad "H10 (cx): the unpatched probe exits $rc10, want 40 (41: 9 MiB granted, 42: 1 GiB granted) $(grep -m1 '^cxvm:' "$T/h10.out")"
     else
-        printf '\376\376\000\200' | dd of="$T/h10.cyx" bs=1 seek=8 conv=notrunc 2> /dev/null
-        p10=$(od -An -tx1 -j8 -N4 "$T/h10.cyx" | tr -d ' \n')
+        printf '\376\376\000\200' | dd of="$T/h10.cyx" bs=1 seek="$h10" conv=notrunc 2> /dev/null
+        p10=$(od -An -tx1 -j"$h10" -N4 "$T/h10.cyx" | tr -d ' \n')
         rc10=0; (cd "$T" && timeout 120 "$VM" < h10.cyx > h10.out 2>&1) || rc10=$?
         if [ "$p10" = fefe0080 ] && [ "$rc10" = 40 ] && ! grep -q '^cxvm:' "$T/h10.out"; then
             ok "H10 (cx): with sp raised to 0x80800000 brk still refuses 9 MiB and 1 GiB — the break stays inside the segment"

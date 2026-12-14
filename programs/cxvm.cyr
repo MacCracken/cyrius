@@ -7,6 +7,14 @@
 # Registers: r0-r255 (64-bit), r0 = accumulator, r253 = fp, r254 = sp
 # Memory: 8 MiB data segment (_CX_MEM_SIZE; 1 MB until 6.7.12)
 #
+# FILE: a .cyx (src/main_cx.cyr writes it) is a header, then the file part — the code, the globals
+#   with a value, the strings. Format version 2 (6.7.20's a7): a 16-byte header — "CYX", the version
+#   byte, the entry offset (u32 LE, 0), the zero tail's size (u64 LE). The image is the file part
+#   followed by the zero tail (a 16-byte gap after the strings, then the zero-initialised globals,
+#   which the file does not hold), loaded at guest address 0; the zero tail reads zero and the guest
+#   break starts past it. Version 1 (every cycc_cx through 6.7.19): an 8-byte header, no tail — every
+#   global in the file, in declaration order. cxvm reads both and refuses any other version by name.
+#
 # ⚠ GUEST CONTRACT: cxvm runs TRUSTED bytecode — it is NOT a sandbox. The 0x70 syscall opcode
 #   translates read/write/open (0/1/2), serves getrandom/clock_gettime (318/228) through the
 #   host's stdlib and brk (12) in guest space (6.7.14), and serves a short list of SCALAR-ONLY
@@ -1733,6 +1741,31 @@ fn cx_run(code, code_len): i64 {
     return cx_reg_get(0);
 }
 
+# The header length of a .cyx format version this cxvm reads (8 for version 1, 16 for version 2 —
+# 6.7.20's a7, the zero tail), 0 for any other.
+fn _cx_hdr_len(ver): i64 {
+    if (ver == 1) { return 8; }
+    if (ver == 2) { return 16; }
+    return 0;
+}
+# A .cyx format version this cxvm does not read: named, with the ones it does. CHANGELOG [6.7.20]
+fn _cx_bad_version(ver): i64 {
+    syscall(1, 2, "error: unsupported .cyx format version ", 39);
+    _cx_put_dec(ver);
+    syscall(1, 2, " (this cxvm reads 1 and 2)\n", 27);
+    syscall(60, 1);
+    return 0;
+}
+# An image larger than the guest memory: a file past the read cap, or (version 2) a file part and
+# zero tail that pass it together.
+fn _cx_too_large(): i64 {
+    syscall(1, 2, "error: .cyx exceeds cxvm's guest memory (", 41);
+    _cx_put_dec(_CX_MEM_SIZE);
+    syscall(1, 2, " B of code and data)\n", 21);
+    syscall(60, 1);
+    return 0;
+}
+
 # ================================================================
 # MAIN: read bytecode from stdin, run it
 # ================================================================
@@ -1740,12 +1773,15 @@ fn cx_run(code, code_len): i64 {
 # Initialize VM
 cx_init();
 
-# Read .cyx header: "CYX\0" magic + 4-byte entry offset
+# Read the .cyx: its header (below), then the file part — the code, the globals with a value and
+# the strings.
 # 64 KB → 1 MB (CHANGELOG [6.4.20]). The read loop now probes for overflow
 # instead of SILENTLY TRUNCATING a >cap .cyx (which mis-executed) — mirrors
-# main_cx.cyr's input-buffer probe. 6.7.12: the guest memory plus the 8-byte header, so every
-# image read here fits the data segment it is copied into. CHANGELOG [6.7.12]
-var _cx_code_cap = _CX_MEM_SIZE + 8;
+# main_cx.cyr's input-buffer probe. 6.7.12: the guest memory plus the header (16 bytes, version
+# 2's, since 6.7.20); an image whose file part and zero tail pass the guest memory is refused
+# below, with the same line. CHANGELOG [6.7.12] [6.7.20]
+var _CX_HDR_MAX = 16;
+var _cx_code_cap = _CX_MEM_SIZE + _CX_HDR_MAX;
 _cx_code = alloc(_cx_code_cap);
 var _cx_code_len = 0;
 var _cx_done = 0;
@@ -1757,12 +1793,7 @@ while (_cx_done == 0) {
         if (_cx_code_len >= _cx_code_cap) {
             var _cx_probe[1];
             var pn = syscall(0, 0, &_cx_probe, 1);
-            if (pn > 0) {
-                syscall(1, 2, "error: .cyx exceeds cxvm's guest memory (", 41);
-                _cx_put_dec(_CX_MEM_SIZE);
-                syscall(1, 2, " B of code and data)\n", 21);
-                syscall(60, 1);
-            }
+            if (pn > 0) { _cx_too_large(); }
             _cx_done = 1;
         }
     }
@@ -1770,35 +1801,48 @@ while (_cx_done == 0) {
 
 # Check magic "CYX" + format version (byte 3). cx arc A: byte 3 is the .cyx
 # format version — reject a version this cxvm doesn't understand rather than
-# mis-execute it. CYX_VERSION must match main_cx.cyr's writer.
+# mis-execute it. CYX_VERSION must match main_cx.cyr's writer. This cxvm reads two:
+#   1  an 8-byte header ("CYX", 1, the entry offset u32 LE); the image is the whole file after it
+#      (every cycc_cx through 6.7.19);
+#   2  a 16-byte header: version 1's, then the zero tail's size (u64 LE) — the image is the file
+#      part after the header, then that many zero bytes (the gap after the strings and the zero
+#      globals, which the file does not hold: 6.7.20's a7, main_cx.cyr).
+# An older cxvm refuses a version-2 .cyx by its version check. CHANGELOG [6.7.20]
 if (_cx_code_len < 8) { syscall(1, 2, "error: not a .cyx file\n", 23); syscall(60, 1); }
 if (load8(_cx_code) != 67) { syscall(1, 2, "error: bad magic\n", 17); syscall(60, 1); }
 if (load8(_cx_code + 1) != 89) { syscall(1, 2, "error: bad magic\n", 17); syscall(60, 1); }
 if (load8(_cx_code + 2) != 88) { syscall(1, 2, "error: bad magic\n", 17); syscall(60, 1); }
-if (load8(_cx_code + 3) != 1) { syscall(1, 2, "error: unsupported .cyx format version\n", 39); syscall(60, 1); }
+var _cx_ver = load8(_cx_code + 3);
+var _cx_hdr = _cx_hdr_len(_cx_ver);
+if (_cx_hdr == 0) { _cx_bad_version(_cx_ver); }
+if (_cx_code_len < _cx_hdr) { syscall(1, 2, "error: not a .cyx file\n", 23); syscall(60, 1); }
 
 # Entry offset (4 bytes LE at offset 4)
 var entry = load32(_cx_code + 4);
 
-# Copy data section (vars + strings) from .cyx into _cx_mem.
-# The cx compiler sets data addresses as offsets from bytecode start:
-#   var addr = code_size + cumulative_var_offset
-#   str addr = code_size + total_var_size + string_offset
-# By copying the data section into _cx_mem at offset code_size,
-# all load/store operations find the correct data.
-var data_start = 8 + _cx_code_len - 8;  # header-adjusted
-var bytecode_and_data = _cx_code_len - 8;
-# We don't know exactly where code ends and data begins in the .cyx,
-# but the entire content after the header is: bytecode + var_data + string_data.
-# Copy ALL of it into _cx_mem so any offset works as a memory address.
-var copy_len = bytecode_and_data;
-if (copy_len > _CX_MEM_SIZE) { copy_len = _CX_MEM_SIZE; }
-_cx_image_len = copy_len;
-_cx_brk_start = (copy_len + 15) & (0 - 16);
+# The zero tail (version 2): the image's bytes past the file part. It and the file part must fit
+# the guest memory together — the read cap above bounds only the file. A negative size (a u64 past
+# 2^63) is refused the same way.
+var _cx_ztail = 0;
+if (_cx_ver == 2) { _cx_ztail = load64(_cx_code + 8); }
+var copy_len = _cx_code_len - _cx_hdr;
+if (copy_len > _CX_MEM_SIZE) { _cx_too_large(); }
+if (_cx_ztail < 0) { _cx_too_large(); }
+if (_cx_ztail > _CX_MEM_SIZE - copy_len) { _cx_too_large(); }
+
+# Copy the file part (code, the globals with a value, the strings) into _cx_mem at 0: the cx
+# compiler sets every data address as an offset from the code's start (main_cx.cyr's layout:
+# a global at code_size + its offset, a string at code_size + the valued globals + its offset,
+# a zero global past the strings, in the zero tail). The zero tail [copy_len, copy_len + ztail)
+# needs no copy: cx_init zeroed the whole segment, so it reads zero. The image — file part and
+# tail — is reserved: the break starts past it (a heap over it would hand the program's zero
+# globals out as alloc() memory).
+_cx_image_len = copy_len + _cx_ztail;
+_cx_brk_start = (_cx_image_len + 15) & (0 - 16);
 _cx_brk = _cx_brk_start;
 var ci = 0;
 while (ci < copy_len) {
-    store8(_cx_mem + ci, load8(_cx_code + 8 + ci));
+    store8(_cx_mem + ci, load8(_cx_code + _cx_hdr + ci));
     ci = ci + 1;
 }
 
@@ -1809,5 +1853,5 @@ cx_reg_set(253, _CX_MEM_SIZE);
 
 # Run from entry point
 _cx_pc = entry;
-var exit_code = cx_run(_cx_code + 8, _cx_code_len - 8);
+var exit_code = cx_run(_cx_code + _cx_hdr, copy_len);
 syscall(60, exit_code);

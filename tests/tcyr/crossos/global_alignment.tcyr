@@ -24,7 +24,7 @@
 #     the first strings. The m128 pad before a >8-byte global re-synchronises the two sums, so
 #     the tail is an i64/u8/i64 run AFTER the last array, and the literal checked is the first
 #     one in the compile unit — it is declared above the includes for exactly that reason.
-#     (6.7.20: `_pe_layout` lays the globals out through FIXUP's own fns, runtime.cyr _gv_lay_*,
+#     (6.7.20: `_pe_layout` lays the globals out through FIXUP's own fns, util.cyr _gv_lay_*,
 #     and the strings follow the globals with a value — the zero ones come after the strings.)
 #
 # Every alignment row is asserted BEFORE any atomic runs: on a broken compiler the atomics

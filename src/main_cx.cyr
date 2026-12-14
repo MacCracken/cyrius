@@ -393,23 +393,23 @@ _cov_tail(S);   # 6.7.10 (P5-B): the execution-coverage dump, the exit value kep
 EEXIT(S);
 
 # Fixup: resolve string/var/fn addresses in bytecode
-# For .cyx, addresses are byte offsets into the data section appended after code.
-# Data layout: [code (cp bytes)] [var data (totvar bytes)] [string data (spos bytes)]
+# For .cyx, an address is a byte offset from the code's start (guest address 0 is the first instruction).
+# ⛔ 6.7.20 (a7) — A ZERO GLOBAL IS NOT IN THE .cyx. The image is laid out as the native writers' data area
+# (util.cyr _gv_lay_init / _gv_lay_zero, the same globals zero; m128 0) after the code:
+#   [code (cp)] [the globals with a value (_gv_isz)] [the strings (spos)] [a 16-byte gap] [the zero globals]
+# The file ends after the strings; its header (CYX_VERSION 2, below) carries the zero tail's size, which
+# cxvm reserves past the file part and zero-fills. Every global was in the file, in declaration order: a
+# `var zb: u8[65536];` was 65,536 zero bytes of a 65,680 B .cyx (96 B without it), and
+# tests/tcyr/crossos/globals_zero_memory_only.tcyr's .cyx was 1,242,644 B
+# (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md). Each global keeps its natural
+# alignment (6.6.13, _GV_ALIGN) and its offset in the gvar_byte_off mirror the var-address patch reads
+# (GVOFF). `totvar` is the globals' bytes, the figure the native writers report. CHANGELOG [6.7.20]
 var cp = GCP(S);
 cp = (cp + 7) & (0 - 8);
 SCP(S, cp);
-var vcnt = GVCNT(S);
-var totvar = 0;
-var vi = 0;
-# 6.6.13: each global at its natural alignment (_GV_ALIGN, util.cyr), recorded in the
-# gvar_byte_off mirror so the var-address patch below reads it via GVOFF.
-while (vi < vcnt) {
-    totvar = _GV_ALIGN(totvar, L64(_vars_base + vi * 8));
-    S64(_vgoff_base + vi * 8, totvar);
-    totvar = totvar + L64(_vars_base + vi * 8);
-    vi = vi + 1;
-}
 var spos = GSPOS(S);
+_gv_lay_init(S, 0, 0, 0);
+var totvar = _gv_lay_zero(S, _gv_isz + spos, _gv_str_gap(), 0, 0, 0);
 # Data base = cp (data starts right after bytecode in the loaded .cyx)
 var dbase = cp;
 
@@ -480,11 +480,14 @@ if (cx_undef > 0) {
     syscall(SYS_EXIT, 1);
 }
 
-# 6.6.9: the "large static data" advisory every native backend prints — the var data is
-# written into the .cyx after the bytecode (and lives in cxvm's 8 MiB guest region), so a
-# `var buf[200000]` costs MORE here, not less. Every var counts: since 6.7.14 alloc()'s heap
-# is the guest break cxvm serves, not a static buffer this advisory had to leave out.
-# CHANGELOG [6.6.9] [6.7.14]
+# 6.7.20 (a7): the image must fit cxvm's guest memory, the zero tail included — the file no longer
+# holds it, so cxvm's read cap stopped bounding it (util.cyr _check_mem_cap, kind 2). CHANGELOG [6.7.20]
+_check_mem_cap(S, cp + _gv_zend, 2);
+# 6.6.9: the "large static data" advisory every native backend prints — every global lives in
+# cxvm's 8 MiB guest region (a zero one no longer in the .cyx since 6.7.20, but still in that
+# memory), so a `var buf[200000]` costs MORE here, not less. Every var counts: since 6.7.14
+# alloc()'s heap is the guest break cxvm serves, not a static buffer this advisory had to leave
+# out. CHANGELOG [6.6.9] [6.7.14]
 _warn_large_static(totvar, 0, 0);
 
 # A compile that already reported an error emits no .cyx (see the write below), and its
@@ -534,9 +537,9 @@ while (fi < fcnt) {
         }
     }
     elif (ftype == 1) {
-        # String address → dbase + totvar + string_offset
-        # coff points AFTER the movi instruction — patch at coff-4+2 = coff-2
-        var addr = dbase + totvar + idx;
+        # String address → dbase + the globals with a value + string_offset (6.7.20: the zero
+        # globals follow the strings). coff points AFTER the movi instruction — patch at coff-4+2 = coff-2
+        var addr = dbase + _gv_isz + idx;
         store8(_cx_code_base + coff - 2, addr & 0xFF);
         store8(_cx_code_base + coff - 1, (addr >> 8) & 0xFF);
         if (addr > 0xFFFF) {
@@ -566,10 +569,13 @@ while (fi < fcnt) {
 _capacity_warnings(S, _CX_CODE_CAP, 0);
 _unp_run(S);   # 6.7.17: the bodies pass 2 never parsed, read for their syntax (parse/fn/def.cyr)
 
-# Emit CYX file: header + bytecode + var data + string data
-# Header: "CYX" (3 bytes) + format version (1 byte) + entry_offset (4 bytes LE).
+# Emit CYX file: header + bytecode + the globals with a value + string data
+# Header (CYX_VERSION 2, 16 bytes): "CYX" (3 bytes) + format version (1 byte) + entry_offset
+# (4 bytes LE) + the zero tail's size (8 bytes LE): the bytes past the file part that the image
+# holds and the file does not — the gap after the strings and the zero globals (6.7.20's a7;
+# version 1's header was the first 8 bytes, and its image was the whole file — cxvm reads both).
 # cx arc A: byte 3 is now a FORMAT VERSION (was a hardcoded 0). Bump CYX_VERSION on
-# ANY bytecode-ISA change (e.g. arc-B float opcodes) so a shipped cxvm rejects a
+# ANY bytecode-ISA or layout change (e.g. arc-B float opcodes) so a shipped cxvm rejects a
 # .cyx it can't run instead of silently mis-executing. cxvm validates it.
 # v6.4.62 (DX multi-error): a compile with ANY reported error emits NO .cyx (cx has
 # its own write path, not EMITELF) — every error was printed and cx exits _had_error(=1).
@@ -582,21 +588,26 @@ if (_had_error == 0) {
     # non-zero with a diagnostic. CHANGELOG [6.6.6]
     _write_out_all("CYX", 3);
     var ver_byte[1];
-    store8(&ver_byte, 1);   # CYX_VERSION = 1
+    store8(&ver_byte, 2);   # CYX_VERSION = 2 (6.7.20: the zero tail; 1 until then)
     _write_out_all(&ver_byte, 1);
     var entry_off[4];
     store32(&entry_off, 0);
     _write_out_all(&entry_off, 4);
+    var ztail[8];
+    store64(&ztail, _gv_zend - _gv_fend);
+    _write_out_all(&ztail, 8);
     # Write bytecode
     _write_out_all(_cx_code_base, cp);
-    # Write variable data: zero, but for the array initializers (6.6.16, C1). cxvm copies the
-    # var data into the guest, so a list is baked here exactly as every image target bakes it
+    # Write the globals with a value: zero, but for the array initializers (6.6.16, C1). cxvm
+    # copies them into the guest, so a list is baked here exactly as every image target bakes it
     # (_gai_bake, util.cyr) and holds from the first instruction — it was stored at its replay
-    # point, so an earlier initializer that read it saw 0 on cx alone. CHANGELOG [6.6.16]
-    var vdat = alloc(totvar + 8);
-    _wzero(vdat, totvar);
+    # point, so an earlier initializer that read it saw 0 on cx alone. A constant scalar's slot
+    # is here too (zero: _gv_cx_prestore stores it at startup). The zero globals are not written:
+    # they are the zero tail. CHANGELOG [6.6.16] [6.7.20]
+    var vdat = alloc(_gv_isz + 8);
+    _wzero(vdat, _gv_isz);
     _gai_bake(S, vdat, 0);
-    _write_out_all(vdat, totvar);
+    _write_out_all(vdat, _gv_isz);
     # Write string data
     _write_out_all(S + 0x21A000, spos);
 }

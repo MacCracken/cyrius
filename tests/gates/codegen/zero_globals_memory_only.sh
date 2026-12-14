@@ -8,7 +8,7 @@
 # 65,536 B to an aarch64 one, every byte zero (the issue's repro: nobuf 4,464 B / zbuf 70,008 B on x86_64). The
 # section table called the var area `.bss` (NOBITS) while the loader read it from the file. cycc's own var area
 # was 87,008 B, 1,866 of them non-zero.
-# THE FIX (runtime.cyr _gv_lay_*): the globals the image holds bytes of (a static value, an initializer list, a
+# THE FIX (util.cyr _gv_lay_*): the globals the image holds bytes of (a static value, an initializer list, a
 # constant struct literal) come first, then the strings, then the zero globals, and every writer ends the file
 # before them: ELF p_memsz > p_filesz (x86 / aarch64, W^X or not, --pie, `shared;`, the multiboot1 and multiboot2
 # kernels, the aarch64 kernel), Mach-O vmsize > filesize (x86's __TEXT; arm64's __DATA with an S_ZEROFILL __bss),
@@ -34,7 +34,7 @@
 #      with a zero buffer and a value, link with cyrld and run (exit 42), and with the system cc when present.
 #   L  a 1.12 GB zero global (output_cap_names_the_split.sh's `big`, there given a value) builds an x86 image
 #      under 16 KiB that writes its last byte and exits 42 — through 6.7.19 it was refused over the 1 GiB cap.
-#   M  the memory bound (runtime.cyr _check_mem_cap): the file cap no longer bounds the zero globals, so an image
+#   M  the memory bound (util.cyr _check_mem_cap): the file cap no longer bounds the zero globals, so an image
 #      whose code and globals reach 2 GiB of memory is refused — two 1.5 GB zero arrays and a zero scalar exit 1
 #      with no output, `error: globals too large (N/2147483647 bytes of memory)` (PE and EFI: `N/1996488704`, their
 #      SizeOfImage limit) and both arrays named, on x86 ELF, CYRIUS_WX=0, CYRIUS_PIE=1, `shared;`, `object;`, PE,

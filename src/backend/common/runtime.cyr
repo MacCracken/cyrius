@@ -410,81 +410,19 @@ fn _check_output_cap(S, filesz, data): i64 {
     return 0;
 }
 
-# ⛔ 6.7.20 — THE MEMORY A GLOBAL TAKES IS BOUNDED, NOT ONLY ITS FILE BYTES. A zero global is memory only
-# (_gv_lay_part), so the output cap above no longer bounds the data area: with every global in the file, code and
-# globals over 2 GiB were a file over 1 GiB and refused there. `extent` is the bytes from the code's start to the
-# data area's memory end (the last zero global's end); with `pe` 1 it is the PE image's SizeOfImage. Refused over
-# 2 GiB - 1: x86 --pie and `shared;` code reaches its data through a rip-relative disp32 (+-2 GiB; _fx_rel32 keeps
-# the low 32 bits without a word), aarch64 --pie and arm64 Mach-O through ADRP (+-4 GiB), the multiboot1 kernel's
-# p_memsz is u32 — two 1.5 GB zero arrays built a --pie image that crashed. The same bound as one array's (`must
-# stay under 2 GiB`, _arr_size_ok). A PE image (and EFI, the same container) is refused over 0x77000000 bytes of
-# SizeOfImage: Windows 11 starts one of 0x77000000 and refuses one of 0x77001000 ("Access is denied"; measured on
-# real hardware — wine loads both), and VirtualSize / SizeOfImage are u32 (two 1.5 GB arrays wrapped .rdata's to
-# 205 MB). Nothing the file cap accepted is refused. Not after a failed compile (no image is written, and the
-# writers' cap is not reached either). CHANGELOG [6.7.20]
-fn _check_mem_cap(S, extent, pe): i64 {
-    if (_had_error == 1) { return 0; }
-    var lim = 0x7FFFFFFF;
-    if (pe == 1) { lim = 0x77000000; }
-    if (extent <= lim) { return 0; }
-    _ew("error: globals too large (", 26);
-    PRNUM(extent);
-    _ew("/", 1);
-    PRNUM(lim);
-    _ew(" bytes of memory)", 17);
-    if (pe == 1) {
-        _ew("\n  a PE image (SizeOfImage) must stay within 0x77000000 bytes, the largest Windows loads", 88);
-    } else {
-        _ew("\n  an image's code and globals must stay under 2 GiB", 52);
-    }
-    _gv_largest_note(S, 0);
-    _ew("\n  tip: heap-allocate large var buf[N] arrays (alloc(N) + pointer)\n", 67);
-    _die(1);
-    return 0;
-}
-
-# The `largest vars:` lines of a refused image: the three largest globals — with `file_only` 1 only the ones
-# the file holds bytes of (_check_output_cap: a zero global is not in the file), with 0 every global
-# (_check_mem_cap: every global takes memory). Prints nothing when no global has a size.
-fn _gv_largest_note(S, file_only): i64 {
-    var vcount = GVCNT(S);
-    var top1_sz = 0; var top1_ix = 0 - 1;
-    var top2_sz = 0; var top2_ix = 0 - 1;
-    var top3_sz = 0; var top3_ix = 0 - 1;
-    var vi = 0;
-    while (vi < vcount) {
-        var vsz = L64(_vars_base + vi * 8);
-        if (file_only == 1) { vsz = vsz * _gv_has_bytes(S, vi); }
-        if (vsz > top1_sz) {
-            top3_sz = top2_sz; top3_ix = top2_ix;
-            top2_sz = top1_sz; top2_ix = top1_ix;
-            top1_sz = vsz; top1_ix = vi;
-        } elif (vsz > top2_sz) {
-            top3_sz = top2_sz; top3_ix = top2_ix;
-            top2_sz = vsz; top2_ix = vi;
-        } elif (vsz > top3_sz) {
-            top3_sz = vsz; top3_ix = vi;
-        }
-        vi = vi + 1;
-    }
-    if (top1_ix < 0) { return 0; }
-    _ew("\n  largest vars:", 16);
-    _gv_size_line(S, top1_sz, top1_ix);
-    if (top2_ix >= 0) { _gv_size_line(S, top2_sz, top2_ix); }
-    if (top3_ix >= 0) { _gv_size_line(S, top3_sz, top3_ix); }
-    return 0;
-}
-
-# One `largest vars:` line: "\n    N bytes: name".
-fn _gv_size_line(S, sz, vi): i64 {
-    _ew("\n    ", 5);
-    PRNUM(sz);
-    _ew(" bytes: ", 8);
-    var nptr = S + 0xEC00000 + L64(_varn_base + vi * 8);
-    var nlen = 0;
-    while (load8(nptr + nlen) != 0) { nlen = nlen + 1; }
-    _ew(nptr, nlen);
-    return 0;
+# The section-relative layout: the aarch64 FIXUP's on every target (`m128` 0) and the x86 FIXUP's for an
+# `object;` unit (`m128` 1: a >8-byte global is 16-aligned within .data / .bss, both sh_addralign 16 —
+# 6.7.20, it was 8 and an SSE m128 operand on an object's array could sit at 8 mod 16). The zero globals
+# start 16-aligned, `gap` bytes past the file part — the globals with a value and `sp` bytes of strings
+# (aarch64 ELF; 0 on arm64 Mach-O, whose strings are in __TEXT, and in an object, whose strings are
+# .rodata), so an object's .bss offsets keep each global's alignment against the section's start. Summed
+# flat (6.6.13), a `u8[363]` left every later i64 misaligned and ldaxr/stlxr on it raised SIGBUS (Pi 4,
+# Apple M5). Here, not in util.cyr with the fns it calls: only the native forks lay a data area out
+# section-relative (the cx driver would carry it dead). CHANGELOG [6.7.20]
+fn _gv_layout(S, sp, gap, m128): i64 {
+    _gv_lay_init(S, 0, m128, 0);
+    var fend = _gv_isz + sp;
+    return _gv_lay_zero(S, fend, ((fend + 15) & (0 - 16)) - fend + gap, 0, m128, 0);
 }
 
 # Zero O[o, end) and return end — or o when o >= end: the writers' pad-to-offset (util.cyr's _wzero). Here,
@@ -556,101 +494,6 @@ fn _elf64_shdr_tail(O, op, text_addr, text_foff, text_size, dbase, dfoff, shstrt
 # (x86 E8/E9 + DECODE_LEN vs aarch64 BL/B fixed 4-byte), which stays inline
 # in each FIXUP. These two lookups read the same heap regions on both
 # arches, so they unify here. Logic-preserving — see CHANGELOG [6.1.5].
-
-# ⛔ 6.7.20 — A ZERO GLOBAL IS NOT IN THE FILE. The data area is laid out as
-#   [0, _gv_isz)          the globals the image holds bytes of (_gv_has_bytes), in declaration order
-#   [_gv_isz, _gv_fend)   the strings on a flat layout (+ a shared object's dynamic tables)
-#   [_gv_fend, _gv_zoff)  a zero gap (_gv_str_gap) after a flat layout's strings
-#   [_gv_zoff, _gv_zend)  the zero globals, in declaration order
-# and every writer ends the file at _gv_fend: the zero globals are memory only (ELF p_memsz > p_filesz,
-# Mach-O vmsize > filesize, PE VirtualSize > SizeOfRawData), which the loader zero-fills. The globals were
-# laid out in declaration order with the strings after them, and the writers put all of it in the file:
-# a `var buf: u8[65536];` added 65,536 zero bytes to the executable, and cycc's own 87,008-byte var
-# area held 1,866 non-zero bytes (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md).
-# The order of the globals in memory is not the language's (the guide promises the order they are
-# INITIALISED in, which is unchanged). Each global keeps its natural alignment (_GV_ALIGN) and, where
-# `m128` is 1 (x86), a >8-byte one its VA's 16-alignment from `va0` (FIXUP's m128 pad). CHANGELOG [6.7.20]
-var _gv_isz = 0;
-var _gv_fend = 0;
-var _gv_zoff = 0;
-var _gv_zbss = 0;   # where the first zero global starts (its alignment pad past _gv_zoff), or _gv_zend: .bss's start
-var _gv_zend = 0;
-var _gv_lead = 0;   # the offset of the first global the last _gv_lay_part placed (-1: none)
-
-# 1 when the image holds bytes of global vi: a static value (GVSI, written by _EMIT_GVAR_STATIC_INITS)
-# or an initializer blob (an array list, a constant struct literal: _gai_bake), even an all-zero one —
-# it keeps its place among the globals with a value, beside the ones declared around it. Every other
-# global is zero at program start, and the native layouts put it past the file
-# (_gv_lay_part). CHANGELOG [6.7.20]
-fn _gv_has_bytes(S, vi): i64 {
-    if (GVSI(S, vi) != 0) { return 1; }
-    if (GVGAI(S, vi) != 0) { return 1; }
-    return 0;
-}
-
-# The globals of one kind (`has` = _gv_has_bytes) from offset `off`, in declaration order: each one's
-# offset into _vgoff_base (the stable gvar_byte_off mirror the EMIT_* paths and GVOFF read) and, when
-# `pfx` != 0, into the x86 patch walk's scratch. Returns the end of the last one.
-fn _gv_lay_part(S, off, has, va0, m128, pfx): i64 {
-    var vcnt = GVCNT(S);
-    var vi = 0;
-    _gv_lead = 0 - 1;
-    while (vi < vcnt) {
-        if (_gv_has_bytes(S, vi) == has) {
-            var vsize = L64(_vars_base + vi * 8);
-            off = _GV_ALIGN(off, vsize);
-            if (m128 == 1) {
-                if (vsize > 8) { off = off + ((0 - (va0 + off)) & 15); }
-            }
-            if (_gv_lead < 0) { _gv_lead = off; }
-            if (pfx != 0) { S64(pfx + vi * 8, off); }
-            S64(_vgoff_base + vi * 8, off);
-            off = off + vsize;
-        }
-        vi = vi + 1;
-    }
-    return off;
-}
-
-# The globals the image holds bytes of, from offset 0; sets and returns _gv_isz.
-fn _gv_lay_init(S, va0, m128, pfx): i64 {
-    _gv_isz = _gv_lay_part(S, 0, 1, va0, m128, pfx);
-    return _gv_isz;
-}
-
-# The bytes of zero after a flat layout's strings, before the first zero global (memory only, like it): the
-# strings were the data area's end, followed by the file's pad and p_memsz's 4 KB tail, so a header read off
-# the end of the last literal read 0 — inline_str_value.sh D22a pins it (6.7.14's D22 (b): `var H = gt;`, an
-# inline Str global's first word, then `str_len(H)` is 0). 16 covers a 16-byte header laid over the last
-# literal. CHANGELOG [6.7.20]
-fn _gv_str_gap(): i64 { return 16; }
-
-# The zero globals, `gap` bytes past the file part's end `fend` (>= _gv_isz); sets _gv_fend / _gv_zoff /
-# _gv_zend and returns the globals' bytes (the data size FIXUP stores for the messages: _warn_large_static,
-# _check_output_cap's callers) — not the pad before the first zero one, which depends on where the strings
-# end, so every target reports the same figure.
-fn _gv_lay_zero(S, fend, gap, va0, m128, pfx): i64 {
-    _gv_fend = fend;
-    _gv_zoff = fend + gap;
-    _gv_zend = _gv_lay_part(S, _gv_zoff, 0, va0, m128, pfx);
-    if (_gv_lead < 0) { _gv_zbss = _gv_zend; return _gv_isz; }
-    _gv_zbss = _gv_lead;
-    return _gv_isz + _gv_zend - _gv_lead;
-}
-
-# The section-relative layout: the aarch64 FIXUP's on every target (`m128` 0) and the x86 FIXUP's for an
-# `object;` unit (`m128` 1: a >8-byte global is 16-aligned within .data / .bss, both sh_addralign 16 —
-# 6.7.20, it was 8 and an SSE m128 operand on an object's array could sit at 8 mod 16). The zero globals
-# start 16-aligned, `gap` bytes past the file part — the globals with a value and `sp` bytes of strings
-# (aarch64 ELF; 0 on arm64 Mach-O, whose strings are in __TEXT, and in an object, whose strings are
-# .rodata), so an object's .bss offsets keep each global's alignment against the section's start. Summed
-# flat (6.6.13), a `u8[363]` left every later i64 misaligned and ldaxr/stlxr on it raised SIGBUS (Pi 4,
-# Apple M5). CHANGELOG [6.7.20]
-fn _gv_layout(S, sp, gap, m128): i64 {
-    _gv_lay_init(S, 0, m128, 0);
-    var fend = _gv_isz + sp;
-    return _gv_lay_zero(S, fend, ((fend + 15) & (0 - 16)) - fend + gap, 0, m128, 0);
-}
 
 # The dead-code pass's fn_start → fi+1 table at _fnt_starthash, built once per FIXUP before either
 # scan (v5.10.41: it replaced two O(N²) linear scans, each of which walked every fn per E8/E9 match).
