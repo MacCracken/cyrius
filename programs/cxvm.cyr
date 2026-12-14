@@ -37,8 +37,10 @@
 #   system root a guest's stdlib opens is refused the same way, read both ways — /bin /dev /etc /lib
 #   /lib64 /run /sbin /sys /tmp /usr (6.7.20's a11, CYRIUS-2026-0055: each is `<drive>:\<root>`
 #   there, which any local user can create; cass's guest read a planted C:\etc\passwd as its passwd
-#   and a planted C:\dev\urandom, and made its capture file in a planted C:\tmp). A served call
-#   answers in the .cyx ABI's terms, x86_64 Linux's, on every host: a Darwin host's errno is mapped
+#   and a planted C:\dev\urandom, and made its capture file in a planted C:\tmp) — and so is a
+#   symlink whose target names one (6.7.20's a13: a link to /etc/passwd reached the plant through
+#   `open("pw")`; _cx_win_refused). A served call answers in the .cyx ABI's terms, x86_64 Linux's,
+#   on every host: a Darwin host's errno is mapped
 #   back (6.7.16; a guest on a Mac read Darwin's ELOOP -62 where Linux says -40 — _cx_errno_linux), and
 #   kill's signal goes to the host as the host's number (6.7.16; a guest's SIGUSR1 10 delivered
 #   Darwin's SIGBUS — _cx_sig_host), and F_GETFL's word is x86_64 Linux's, O_LARGEFILE included (6.7.16's D29 —
@@ -391,9 +393,9 @@ fn _cx_u8_into(w, n, dst, cap): i64 {
 # `\proc\...` on the current drive, a directory any local user can create: until 6.7.20 a guest's
 # open of /proc/self/environ there read whatever was planted (an older .cyx still opens it). A Linux
 # host's /proc is its kernel's, so there the path goes to the host as before. A Windows host refuses
-# every Linux system root the same way (`_cx_names_root`, `_cx_win_names_root` — 6.7.20's a11).
-# symlink's target is text the call stores, not a path it resolves, so it takes `_cx_syspath` alone.
-# CHANGELOG [6.7.20]
+# every Linux system root the same way (`_cx_win_refused` — 6.7.20's a11). symlink's target is
+# text the call stores, not a path it resolves, so it takes `_cx_syspath` alone — but a Windows host
+# reads that text by the same rule (op 0x70's symlink arm, 6.7.20's a13). CHANGELOG [6.7.20]
 fn _cx_hostpath(a, out): i64 {
     var r = _cx_syspath(a, out);
     if (r != 0) { return r; }
@@ -403,8 +405,7 @@ fn _cx_hostpath(a, out): i64 {
     #endif
     #endif
     #ifdef CYRIUS_TARGET_WIN
-    if (_cx_names_root(load64(out)) == 1) { return 0 - 2; }
-    if (_cx_win_names_root(load64(out)) == 1) { return 0 - 2; }
+    if (_cx_win_refused(load64(out)) == 1) { return 0 - 2; }
     #endif
     return 0;
 }
@@ -433,6 +434,18 @@ var _cx_wgfpn = 0;      # GetFullPathNameW, resolved once
 # The roots, lower case, space-separated: each first component of a system path the stdlib a guest
 # compiles opens, stats or runs (the list above).
 var _cx_sysroots = "bin dev etc lib lib64 proc run sbin sys tmp usr";
+
+# 1 when the NUL-terminated guest path `p` names a root, read either way: Linux's reading
+# (`_cx_names_root`) or Windows's (`_cx_win_names_root`). The one test for every path a served call
+# resolves (`_cx_hostpath`) and for symlink's target, which Windows resolves when the link is
+# followed: a target naming a root answers -2 and nothing is made, so a link cannot reach what an open
+# cannot (6.7.20's a13 — `symlink("/etc/passwd", "pw")` then `open("pw")` read a planted
+# C:\etc\passwd). A relative target, or a rooted one outside the roots, is stored as before.
+# CHANGELOG [6.7.20]
+fn _cx_win_refused(p): i64 {
+    if (_cx_names_root(p) == 1) { return 1; }
+    return _cx_win_names_root(p);
+}
 
 # 1 when the NUL-terminated path `p` names a root or a path under one, read as Linux reads it:
 # absolute, its first component one of `_cx_sysroots` exactly, past any run of `/` and any `.` or
@@ -1649,7 +1662,9 @@ fn cx_run(code, code_len): i64 {
             # Each path a call resolves goes through _cx_hostpath, which off Linux answers a path
             # naming /proc -ENOENT without reaching the host (6.7.20's D16), and on a Windows host a
             # path naming any Linux system root (6.7.20's a11); symlink's target (s2) is text it
-            # stores, so it takes _cx_syspath alone. CHANGELOG [6.7.20]
+            # stores, so it takes _cx_syspath alone — and on a Windows host, which resolves that
+            # text when the link is followed, a target naming a root answers -ENOENT before the
+            # call, nothing made (6.7.20's a13, `_cx_win_refused`). CHANGELOG [6.7.20]
             elif (sn == 83 || sn == 84 || sn == 87 || sn == 76 || sn == 21) {
                 sfault = _cx_hostpath(s2, &sx); s2 = load64(&sx);
             }
@@ -1660,6 +1675,9 @@ fn cx_run(code, code_len): i64 {
             elif (sn == 88) {
                 sfault = _cx_syspath(s2, &sx); s2 = load64(&sx);
                 if (sfault == 0) { sfault = _cx_hostpath(s3, &sx); s3 = load64(&sx); }
+                #ifdef CYRIUS_TARGET_WIN
+                if (sfault == 0 && _cx_win_refused(s2) == 1) { sfault = 0 - 2; }
+                #endif
             }
             elif (sn == 89 || sn == 4) {
                 var sn_n = s4;

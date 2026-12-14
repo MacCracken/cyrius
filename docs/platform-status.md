@@ -218,7 +218,16 @@ guarantee:
   entropy is `getrandom` (cxvm's ProcessPrng route — `lib/net.cyr`'s `/dev/urandom` fallback now fails
   the lookup closed), and a temp file under `/tmp` fails closed. A relative path reaches the host from
   any working directory, `C:\dev\proj` included; an absolute path into a drive-root directory bearing
-  a root's name (`C:\dev\proj\x`, `\tmp\x`) is refused as the root is. A Linux or macOS host's cxvm
+  a root's name (`C:\dev\proj\x`, `\tmp\x`) is refused as the root is. A `symlink` whose **target**
+  names a root, read the same two ways, answers -2 and makes nothing (6.7.20's a13; `_cx_win_refused`,
+  the one test for both): `symlink`'s target is text the call stores, but Windows resolves it when the
+  link is followed — measured on cass at the 6.7.20 base, a guest's `symlink("/etc/passwd", "pw")`
+  then `open("pw")` read a planted `C:\etc\passwd`. A relative target, a drive-relative one, or a
+  rooted one outside the roots (`C:\work\x`, the drive root `/`) is stored as before: what it reaches
+  through a relative path under it, a relative open reaches unrefused already. The other calls that
+  store or follow a path have no Windows route in cxvm (`link`, `linkat`, `symlinkat`, `renameat`,
+  `renameat2`, `openat`, `chdir` and `fchdir` answer -38 on every host; `readlink`, `stat` and
+  `mknodat` -38 on a Windows host), and `rename` reads both its paths by the open rule. A Linux or macOS host's cxvm
   is byte-identical (its guest reaches the host's own roots). `tests/gates/codegen/cx_guest_system_roots.sh`
   holds the rows (wine, a `C:` plant among them) and the cx crossos leg runs
   `cx_guest_system_roots.tcyr` on every host's cxvm.

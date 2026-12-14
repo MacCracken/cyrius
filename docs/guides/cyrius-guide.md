@@ -10457,8 +10457,12 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   absolute `TMPDIR`) fails closed: the verb names the file and runs nothing. A relative path reaches
   the host from any working directory (`C:\dev\proj` included), and so does a root's name deeper in a
   path; an absolute path into a drive-root directory bearing a root's name (`C:\dev\proj\x`,
-  `\tmp\x`) is refused as the root itself is. A Linux or macOS host's guest reaches the host's own
-  roots.
+  `\tmp\x`) is refused as the root itself is. A `symlink` whose **target** names a root, read the same
+  two ways, answers -2 there too and makes nothing (6.7.20's a13): Windows resolves a stored target
+  when the link is followed, so `symlink("/etc/passwd", "pw")` then `open("pw")` read a planted
+  `C:\etc\passwd` — a link cannot reach what an open cannot. A relative target, or a rooted one
+  outside the roots (`C:\work\x`, `/`), is stored as before. A Linux or macOS host's guest reaches
+  the host's own roots, and its links to them are made.
 
 Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value

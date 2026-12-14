@@ -2,7 +2,10 @@
 # cx_guest_system_roots.sh — 6.7.20 (the rplat review's find, a Windows host's cx guest reading Linux system
 # files from the drive root; the agent default a11, 2026-12-13: "a Windows host's cxvm refuses every Linux
 # system root a guest's stdlib opens (/etc, /dev, /sys, /proc, /run, …), read both ways as D16's /proc rule
-# is — refused, not mapped"; ledger CYRIUS-2026-0055).
+# is — refused, not mapped"; ledger CYRIUS-2026-0055) — and a symlink whose target names one (the w3cx
+# review's find; the agent default a13, 2026-12-13: "a Windows host's cxvm refuses (-2, as a11 answers) a
+# guest's symlink whose TARGET names a refused system root (rooted, read both ways), so a link cannot
+# reach what an open cannot").
 #
 # THE DEFECT. A cx guest is x86_64-Linux code, so its stdlib opens Linux's system paths: /etc/passwd,
 # /etc/group, /etc/shadow (lib/pwd.cyr, grp.cyr, shadow.cyr), /etc/hosts, /etc/resolv.conf and
@@ -27,7 +30,11 @@
 # unrefused (R7). A Linux or macOS host's cxvm is byte-identical (the rule is compiled for the PE cxvm
 # only). A guest's entropy is getrandom, which cxvm serves through the host's ProcessPrng; lib/net.cyr's
 # /dev/urandom fallback (only after getrandom fails) is refused there now, so a failed draw fails the
-# lookup closed.
+# lookup closed. symlink's target is text the call stores, but Windows resolves it when the link is
+# followed: measured on cass at 79fa71edc, a guest's `symlink("/etc/passwd", "pw")` then `open("pw")` read
+# a planted C:\etc\passwd. Both readings are one test, `_cx_win_refused`, which `_cx_hostpath` and op
+# 0x70's symlink arm (on the target, after both names are fetched) call: a target naming a root answers
+# -2 and nothing is made (a13); a relative, drive-relative or rooted-elsewhere target is stored as before.
 #
 # ROWS
 #   R1  the x86_64 cxvm (Linux): the filed repro prints /root and exits 0, and a guest's /dev/urandom opens
@@ -65,7 +72,16 @@
 #       and a create of made.txt reach the host, while the rooted C:/dev/proj/hello.txt and
 #       \dev\proj\hello.txt answer -2 (until the a11 review the Windows reading resolved a relative path
 #       against the working directory, so a guest there could open nothing: mask 0x01f)
-#   (named SKIP for R2-R7 without wine; cass runs the repro with a planted C:\etc\passwd for real, and the
+#   R8  symlink's TARGET (a13): under wine from C:\cy_r8, R5's C:\etc\passwd still planted, the staged
+#       repro, verbatim (`symlink("/etc/passwd", "pw")`, then `open("pw")`), prints `symlink failed` and
+#       exits 2 — the symlink answers -2, so the repro stops there, and the plant is never read (the base
+#       printed the plant's line, exit 1; cass the same) — and 39 targets naming a root (R3's Linux
+#       spellings, R4's Windows ones, each root bare as /<root> and \<ROOT>) answer -2 with no link left
+#       (an unlink of the name answers -2), while hello.txt (read through the link), etc/passwd,
+#       ../etc/passwd, Z:etc/passwd, C:/cy_ctl/etc/passwd (read through it), /var, /etcx and the drive root /
+#       are made; a bad link name still answers -14 (the link name's fault first, as Linux reads both names
+#       before anything), and a link NAMED /etc/lnk -2 (a11's rule on the name)
+#   (named SKIP for R2-R8 without wine; cass runs the repros with a planted C:\etc\passwd for real, and the
 #   cx crossos leg runs tests/tcyr/crossos/cx_guest_system_roots.tcyr on every host's cxvm)
 #
 # MUTATION LEDGER (6.7.20, measured; each a scratch copy of programs/cxvm.cyr with the gate run against it
@@ -101,6 +117,13 @@
 #   MU4 re-measured -> RED 6 of 7, R3 0x001dfff as before; MU1 -> RED 7 of 7 (a7's check)
 #   MU9 `_cx_wroot_at` matching a list without sbin -> RED R4 (191 of 209: sbin's 18 pairs the Linux
 #       reading passes; the 32-bit R4 spelled sbin once, /SBIN)
+#   (a13, measured 2026-12-13:)
+#   MU10 the symlink arm without its target test (programs/cxvm.cyr at 79fa71edc) -> RED R8 alone (the repro
+#       printed C:\etc\passwd's plant, exit 1; refused=0 of 39)
+#   MU11 `_cx_win_refused` with Linux's reading alone -> RED R4 (11 of 209), R5 (0x7f), R7 (0x300) and R8
+#       (refused=15 of 39: every Windows spelling made a link)
+#   MU12 `_cx_win_refused` with Windows's reading alone -> RED R3 (0x0004000) and R8 (38 of 39: //etc/passwd)
+#   MU13 the target tested before the link name -> RED R8 (controls=256: a bad link name answered -2, not -14)
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86, PE) and the PE cross compiler are built
 # from THIS tree (CYCC_CX overrides the first; CXVM_SRC names the cxvm source, programs/cxvm.cyr by
@@ -422,7 +445,126 @@ syscall(1, 1, "\n", 1);
 syscall(60, 0);
 EOF
 
-for f in pwroot urand rootlin rootwin plant tmpcap cwdin; do
+# The staged a13 repro, verbatim: a guest's own link to /etc/passwd, then an open of the link.
+cat > "$T/symroot.cyr" <<'EOF'
+var b[64];
+var r = syscall(88, "/etc/passwd", "pw");
+if (r != 0) { syscall(1, 1, "symlink failed\n", 15); syscall(60, 2); }
+var fd = syscall(2, "pw", 0, 0);
+if (fd < 0) { syscall(1, 1, "refused\n", 8); syscall(87, "pw"); syscall(60, 0); }
+var n = syscall(0, fd, &b, 64);
+if (n > 0) { syscall(1, 1, &b, n); }
+syscall(3, fd);
+syscall(87, "pw");
+syscall(60, 1);
+EOF
+# symlink's TARGET read by the opened-path rule: every root a guest names as a target, bare and under a
+# root, in Linux's spellings and Windows's, answers -2 and leaves no link (an unlink of the name answers
+# -2), counted; the controls are made and reach what they name. One bit per control.
+cat > "$T/symtgt.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+alloc_init();
+fn _say(s): i64 { syscall(1, 1, s, strlen(s)); return 0; }
+fn _dec(v): i64 {
+    if (v < 0) { _say("-"); v = 0 - v; }
+    var nb[24];
+    var k = 23;
+    if (v == 0) { store8(&nb + k, 48); k = k - 1; }
+    while (v > 0) { store8(&nb + k, 48 + v % 10); v = v / 10; k = k - 1; }
+    syscall(1, 1, &nb + k + 1, 23 - k);
+    return 0;
+}
+var asked = 0;
+var refused = 0;
+# symlink(t, "lnk"): counted refused when it answers -2 and no `lnk` was made; a link that was made is
+# named and removed (a directory link by rmdir).
+fn _refused(t): i64 {
+    asked = asked + 1;
+    var a = syscall(88, t, "lnk");
+    var u = syscall(87, "lnk");
+    if (u == 0 - 21) { u = syscall(84, "lnk"); }
+    if (a == 0 - 2 && u == 0 - 2) { refused = refused + 1; return 1; }
+    _say("  target not refused: ["); _say(t); _say("] symlink "); _dec(a); _say(", unlink "); _dec(u); _say("\n");
+    return 0;
+}
+# symlink(t, "lnk") is made: 1 when it answers 0, the link then removed.
+fn _made(t): i64 {
+    var a = syscall(88, t, "lnk");
+    var u = syscall(87, "lnk");
+    if (u == 0 - 21) { u = syscall(84, "lnk"); }
+    if (a == 0 && u == 0) { return 1; }
+    _say("  control not made: ["); _say(t); _say("] symlink "); _dec(a); _say(", unlink "); _dec(u); _say("\n");
+    return 0;
+}
+# The first 4 bytes read through the link `lnk` to `t` are `want`.
+fn _reads(t, want): i64 {
+    if (syscall(88, t, "lnk") != 0) { return 0; }
+    var b[8];
+    var ok = 0;
+    var fd = syscall(2, "lnk", 0, 0);
+    if (fd >= 0) {
+        if (syscall(0, fd, &b, 4) == 4 && memeq(&b, want, 4) == 1) { ok = 1; }
+        syscall(3, fd);
+    }
+    syscall(87, "lnk");
+    return ok;
+}
+_refused("/etc/passwd");
+_refused("//etc/passwd");
+_refused("/./dev/urandom");
+_refused("/../run/x");
+_refused("/ETC/passwd");
+_refused("/etc\\passwd");
+_refused("\\etc\\passwd");
+_refused("/x/../etc/passwd");
+_refused("/zz_nonexist/../Etc/passwd");
+_refused("/etc./passwd");
+_refused("C:/etc/passwd");
+_refused("C:\\ETC\\passwd");
+_refused("//?/C:/etc/passwd");
+_refused("\\\\?\\C:\\etc\\passwd");
+_refused("\\\\.\\C:\\etc\\passwd");
+_refused("\\??\\C:\\etc\\passwd");
+_refused("\\\\?\\C:\\..\\etc\\passwd");
+var roots = "bin dev etc lib lib64 proc run sbin sys tmp usr";
+var rp = alloc(64);
+var r = roots;
+while (load8(r) != 0) {
+    var rl = 0;
+    while (load8(r + rl) > 32) { rl = rl + 1; }
+    store8(rp, 47); memcpy(rp + 1, r, rl); store8(rp + 1 + rl, 0);
+    _refused(rp);                                   # /<root>
+    store8(rp, 92);
+    var j = 1;
+    while (j <= rl) {
+        var c = load8(rp + j);
+        if (c >= 97 && c <= 122) { store8(rp + j, c - 32); }
+        j = j + 1;
+    }
+    _refused(rp);                                   # \<ROOT>
+    r = r + rl;
+    while (load8(r) == 32) { r = r + 1; }
+}
+var bad = 0;
+if (_reads("hello.txt", "hilo") == 0) { bad = bad | 0x1; }
+if (_made("etc/passwd") == 0) { bad = bad | 0x2; }
+if (_made("../etc/passwd") == 0) { bad = bad | 0x4; }
+if (_made("Z:etc/passwd") == 0) { bad = bad | 0x8; }
+if (_reads("C:/cy_ctl/etc/passwd", "root") == 0) { bad = bad | 0x10; }
+if (_made("/var") == 0) { bad = bad | 0x20; }
+if (_made("/etcx") == 0) { bad = bad | 0x40; }
+if (_made("/") == 0) { bad = bad | 0x80; }
+if (syscall(88, "/etc/passwd", 0x10000000) != 0 - 14) { bad = bad | 0x100; }
+if (syscall(88, "hello.txt", "/etc/lnk") != 0 - 2) { bad = bad | 0x200; }
+_say("symtgt asked="); _dec(asked); _say(" refused="); _dec(refused); _say(" controls="); _dec(bad); _say("\n");
+if (refused != asked || bad != 0) { syscall(60, 1); }
+syscall(60, 0);
+EOF
+
+for f in pwroot urand rootlin rootwin plant tmpcap cwdin symroot symtgt; do
     "$CX" < "$T/$f.cyr" > "$T/$f.cyx" 2> "$T/$f.cxerr" || true
     [ -s "$T/$f.cyx" ] || { echo "FAIL: $G — the $f fixture does not build for cx: $(grep -m1 '^error' "$T/$f.cxerr")"; exit 1; }
 done
@@ -438,12 +580,12 @@ else bad "R1: on the x86_64 cxvm the repro exits $rc printing '$(head -c 80 "$T/
 # R2-R6 — a PE cxvm under wine.
 _wine() { env LANG=C.UTF-8 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' "$@"; }
 if ! command -v wine > /dev/null 2>&1; then
-    echo "  SKIP: R2-R7 — wine not installed (cass runs the repro with a planted C:\\etc\\passwd for real)"
-    skip=$((skip + 6))
-elif ! _build "$T/cycc_win" src/main_win.cyr; then bad "R2-R7: cannot build the PE cross compiler from src/main_win.cyr"
+    echo "  SKIP: R2-R8 — wine not installed (cass runs the repro with a planted C:\\etc\\passwd for real)"
+    skip=$((skip + 7))
+elif ! _build "$T/cycc_win" src/main_win.cyr; then bad "R2-R8: cannot build the PE cross compiler from src/main_win.cyr"
 else
     "$T/cycc_win" < "$VMSRC" > "$T/cxvm.exe" 2> "$T/cxvm_pe.err" || true
-    if [ ! -s "$T/cxvm.exe" ]; then bad "R2-R7: the PE cross compiler does not build cxvm: $(grep -m1 '^error' "$T/cxvm_pe.err")"
+    if [ ! -s "$T/cxvm.exe" ]; then bad "R2-R8: the PE cross compiler does not build cxvm: $(grep -m1 '^error' "$T/cxvm_pe.err")"
     else
         export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache"
         mkdir -p "$WHM" "$T/w/etc"
@@ -525,11 +667,29 @@ else
                 ok "R7: from C:\\dev\\proj a guest's relative paths reach the host (open, ./, sub/.., access, create); C:/dev/proj/… and \\dev\\proj\\… are refused"
             else bad "R7: relative paths from C:\\dev\\proj on the PE cxvm (exit $rc): $(tr -d '\r' < "$T/r7.out" | head -c 120)"; fi
         fi
+        # R8: symlink's target (6.7.20's a13), from wine's C:\cy_r8 with R5's C:\etc\passwd still planted.
+        if [ ! -d "$DC/etc" ]; then bad "R8: R5's plant is missing ($DC/etc)"
+        else
+            mkdir -p "$DC/cy_r8"
+            printf 'hilo\n' > "$DC/cy_r8/hello.txt"
+            cp "$T/cxvm.exe" "$T/symroot.cyx" "$T/symtgt.cyx" "$DC/cy_r8/"
+            rc=0; (cd "$DC/cy_r8" && _wine timeout 180 wine cxvm.exe < symroot.cyx > "$T/r8a.out" 2>&1) || rc=$?
+            src=0; (cd "$DC/cy_r8" && _wine timeout 180 wine cxvm.exe < symtgt.cyx > "$T/r8b.out" 2>&1) || src=$?
+            _sline=$(tr -d '\r' < "$T/r8b.out" | grep '^symtgt ' || true)
+            _left=$(cd "$DC/cy_r8" && ls -A | grep -v -e '^cxvm\.exe$' -e '^symroot\.cyx$' -e '^symtgt\.cyx$' -e '^hello\.txt$' | tr '\n' ' ')
+            if [ "$rc" = 2 ] && [ "$(tr -d '\r' < "$T/r8a.out")" = 'symlink failed' ] && [ "$src" = 0 ] \
+                && [ "$_sline" = "symtgt asked=39 refused=39 controls=0" ] && [ -z "$_left" ]; then
+                ok "R8: a symlink whose target names a root answers -2 and makes nothing (the staged repro: 'symlink failed', exit 2, C:\\etc\\passwd never read; 39 targets, both readings); relative, drive-relative and rooted targets outside the roots are made"
+            else
+                bad "R8: symlink targets on the PE cxvm: the repro exits $rc printing '$(tr -d '\r' < "$T/r8a.out" | head -c 80)' (want 'symlink failed', 2); targets exit $src '${_sline:-no count line}' (want asked=39 refused=39 controls=0; controls: 1 hello.txt, 2 etc/, 4 ../etc/, 8 Z:etc/, 16 C:/cy_ctl/etc/, 32 /var, 64 /etcx, 128 /, 256 a bad link name -14, 512 a link named /etc/lnk -2); left: '${_left}'"
+                tr -d '\r' < "$T/r8b.out" | grep '^  ' | head -12 | sed 's/^/  /' || true
+            fi
+        fi
     fi
 fi
 
-WANT=$((7 - skip))
+WANT=$((8 - skip))
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: $G — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: $G — $pass/$WANT rows ($skip named SKIP): a Windows host's cxvm refuses every Linux system root a guest's stdlib opens, read as Linux reads the path and as Windows resolves it; a Linux host's cxvm opens them"
+echo "PASS: $G — $pass/$WANT rows ($skip named SKIP): a Windows host's cxvm refuses every Linux system root a guest's stdlib opens, or names as a symlink's target, read as Linux reads the path and as Windows resolves it; a Linux host's cxvm opens them"
 exit 0

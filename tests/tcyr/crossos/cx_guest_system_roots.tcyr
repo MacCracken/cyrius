@@ -6,7 +6,8 @@
 # where any local user can create C:\etc — measured on cass: a planted C:\etc\passwd became the
 # guest's passwd and a planted C:\dev\urandom its random bytes. cxvm now refuses every Linux system
 # root on a Windows host (-2, as D16 refuses /proc), read as Linux reads the path and as Windows
-# resolves it, while a POSIX host's guest reaches the host's own roots.
+# resolves it, while a POSIX host's guest reaches the host's own roots. A symlink whose target names a
+# root is refused there the same way (6.7.20's a13): a link cannot reach what an open cannot.
 #
 # Cross-host because only the cx leg of scripts/cross-os-selfhost.sh runs this file on a real Windows
 # host's cxvm (tests/gates/codegen/cx_guest_system_roots.sh holds wine's rows). A guest cannot ask which
@@ -93,9 +94,42 @@ fn _sr_spellings(win): i64 {
     return bad;
 }
 
+# symlink(t, "sr_lnk"): 1 when it answers `want` and leaves a link exactly when it answered 0 (the
+# unlink after it answers 0 then, -2 when nothing was made).
+fn _sr_link(t, want): i64 {
+    var a = xsymlink(t, "sr_lnk");
+    var u = xunlink("sr_lnk");
+    if (a != want) { return 0; }
+    if (want == 0 && u == 0) { return 1; }
+    if (want != 0 && u == 0 - 2) { return 1; }
+    return 0;
+}
+
+# symlink's TARGET (6.7.20's a13): Windows resolves it when the link is followed, so a Windows host's
+# cxvm reads it by the open rule — a target naming a root answers -2 and nothing is made (a link to
+# /etc/passwd reached a planted C:\etc\passwd through `open("pw")`), while a relative target is made.
+# A POSIX host makes each link (its own roots). One bit per row.
+fn _sr_symlinks(win): i64 {
+    var bad = 0;
+    if (win == 1) {
+        if (_sr_link("/etc/passwd", 0 - 2) == 0) { bad = bad | 0x1; }
+        if (_sr_link("\\etc\\passwd", 0 - 2) == 0) { bad = bad | 0x2; }
+        if (_sr_link("C:/etc/passwd", 0 - 2) == 0) { bad = bad | 0x4; }
+        if (_sr_link("/ETC/passwd", 0 - 2) == 0) { bad = bad | 0x8; }
+        if (_sr_link("\\\\?\\C:\\dev\\urandom", 0 - 2) == 0) { bad = bad | 0x10; }
+        if (_sr_link("/usr/sr_x", 0 - 2) == 0) { bad = bad | 0x20; }
+    } else {
+        if (_sr_link("/etc/passwd", 0) == 0) { bad = bad | 0x1; }
+        if (_sr_link("/usr/sr_x", 0) == 0) { bad = bad | 0x20; }
+    }
+    if (_sr_link("sr_target", 0) == 0) { bad = bad | 0x100; }
+    return bad;
+}
+
 var win = _sr_win_host();
 assert_eq(_sr_roots(win), 0, "each Linux system root: refused on a Windows host's cxvm, the host's own elsewhere");
 assert_eq(_sr_spellings(win), 0, "a Windows host's cxvm refuses every spelling Windows resolves to <drive>:\\etc");
+assert_eq(_sr_symlinks(win), 0, "a link whose target names a root: refused on a Windows host's cxvm, made elsewhere");
 # The filed repro's call: pwd_getpwnam("root") reads /etc/passwd — never a drive's on a Windows host, where
 # the read is refused (-1, no database), as the repro's `!= 1` reads it.
 var rec[64];
