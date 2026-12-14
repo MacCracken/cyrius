@@ -40,7 +40,7 @@ WORK=$(mktemp -d) && [ -d "$WORK" ] || { echo "FAIL: manifest_scan_decoys: mktem
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: manifest_scan_decoys: $1"; exit 1; }
 # The CLI resolves its tools from its own directory, and distlib's verify needs the aarch64
-# cross compiler too — staged from this tree (77 if that cannot be done).
+# cross compiler too — staged from this tree (a FAIL if that cannot be done — 6.7.21).
 CC=${CYCC:-"$ROOT/build/cycc"}
 mkdir -p "$WORK/tools" && cp "$CYRIUS" "$WORK/tools/cyrius" && cp "$CC" "$WORK/tools/cycc" \
     && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/tools/cycc_aarch64" 2>/dev/null ) \

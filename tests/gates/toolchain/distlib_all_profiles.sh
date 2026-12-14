@@ -39,7 +39,8 @@ check() {
 [ -x "$CY" ] || { echo "  FAIL: build/cyrius missing"; exit 1; }
 # 6.6.11 (K5): the sidecar verify compiles for EVERY target, so the CLI needs cycc AND
 # cycc_aarch64 beside it (it resolves its tools from its own directory). Stage a private tool
-# dir from this tree; a staging failure means the gate could not run (77), never a FAIL.
+# dir from this tree; a staging failure is a FAIL — the compiler under test did not build what
+# this gate stages (6.7.21).
 CC=${CYCC:-"$ROOT/build/cycc"}
 mkdir -p "$D/tools" && cp "$CY" "$D/tools/cyrius" && cp "$CC" "$D/tools/cycc" \
     && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$D/tools/cycc_aarch64" 2>/dev/null ) \
