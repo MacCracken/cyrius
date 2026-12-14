@@ -42,6 +42,9 @@
 #   lib/async_agnos.cyr without async_timed_out       RED G5 (a reachable undefined function)
 #   lib/async.cyr's _async_retire back to an          RED G1 G2 — D10: the second waiter on the socket
 #   unconditional EPOLL_CTL_DEL (6.7.20)              is never woken (async_with_timeout 0 after 3 s)
+#   lib/async_win.cyr with a poll per task (no        D9 D10 RED on cass (51 / 6: the survivor's poll,
+#   record shared by a socket's waiters)              issued second, is never completed); G3 green —
+#                                                     wine completes both polls
 #   the three arms' _async_step without the current-  RED G1 G2 G3 — D11: outside a task after a run
 #   task slot put back (6.7.20)                       async_timed_out answers 1, a park 0 (the DONE
 #                                                     task re-parked)

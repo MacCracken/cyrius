@@ -31,6 +31,10 @@
 #   D10 two plain parks on ONE socket, the first retired by async_with_timeout: the second is still
 #       woken by data (6.7.20 on Linux: the retire DELeted the fd from the epoll set, so the second
 #       was never woken — async_with_timeout answered 0 after 3 s)
+#   In D9 and D10 the task that leaves PARKS FIRST (tasks run newest-spawned first): on real Windows
+#   a second AFD poll issued on a socket that has one in flight is never completed by the socket's
+#   events (measured on cass; wine completes both), so a backend with a poll per task fails them
+#   there — the Windows arm keeps one poll per socket for all its waiters.
 #   D11 outside a running task — before any run, and after task_join drove one — async_timed_out
 #       answers 0 and a park answers -1, the finished task left DONE (the current-task slot kept the
 #       last task run: async_timed_out answered that task's 1, and async_wait_fd re-parked it)
@@ -189,9 +193,10 @@ fn test_d2(): i64 {
     assert_eq(_dl_run(rt, h, hw), 1, "D2 both tasks finished");
     assert_eq(load64(wr + 48), 1, "D2 the writer's 50 ms park timed out");
     assert_eq(load64(w + 48), 0, "D2 the reader was woken by the data: async_timed_out answers 0");
-    var el = _dl_ms(w);
-    assert(el >= 50, "D2 ... after the 50 ms write");
-    assert(el < 2000, "D2 ... before its 2 s deadline");
+    # After the write: the reader woke no sooner than the writer did (its own park began a little
+    # after the writer's, so its elapsed time can read 49 ms — measured under wine).
+    assert(load64(w + 40) >= load64(wr + 40), "D2 ... after the 50 ms write");
+    assert(_dl_ms(w) < 2000, "D2 ... before its 2 s deadline");
     _dl_close(c, s);
     _dl_close(qc, qs);
     return 0;
@@ -221,10 +226,50 @@ fn test_d3(): i64 {
     return 0;
 }
 
+# SO_SNDBUF / SO_RCVBUF (Linux 7 / 8; macOS and Windows 0x1001 / 0x1002). Setting them turns the
+# kernel's buffer auto-tuning off, so a full socket stays full (measured on ecb and ach: a socket
+# filled until it would block was writable again during the 100 ms park — the buffers grew).
+fn _dl_sndbuf(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    return 7;
+    #endif
+    return 0x1001;
+}
+fn _dl_rcvbuf(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    return 8;
+    #endif
+    return 0x1002;
+}
+
+# _dl_pair with 64 KiB buffers fixed: the listener's receive buffer (the accepted end inherits it)
+# and the connecting end's send buffer, set before the connection exists. The connecting end, or -1.
+fn _dl_pair_fixed(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    _net_setopt_int(lfd, SOL_SOCKET, _dl_rcvbuf(), 65536);
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { sock_close(lfd); return 0 - 1; }
+    var st, sv = sock_listen(lfd, 4);
+    if (is_err_result(st) == 1) { sock_close(lfd); return 0 - 1; }
+    var port = _dl_port(lfd);
+    if (port <= 0) { sock_close(lfd); return 0 - 1; }
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { sock_close(lfd); return 0 - 1; }
+    _net_setopt_int(cfd, SOL_SOCKET, _dl_sndbuf(), 65536);
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), port);
+    if (is_err_result(kt) == 1) { sock_close(cfd); sock_close(lfd); return 0 - 1; }
+    var at, afd = sock_accept(lfd);
+    sock_close(lfd);
+    if (is_err_result(at) == 1) { sock_close(cfd); return 0 - 1; }
+    _net_setopt_int(afd, SOL_SOCKET, _dl_rcvbuf(), 65536);
+    _dl_peer = afd;
+    return cfd;
+}
+
 # Send into the non-blocking socket `fd` (1 MiB, then 4 KiB a call) until it would block, then again
-# after 50 ms until a 4 KiB send would block at once: the peer's receive buffer grows as it fills
-# (measured on ach: a socket filled once was writable again by the park), so one would-block is not
-# a full socket. 1 when it stayed full, 0 when 64 MiB went in without that.
+# after 50 ms until a 4 KiB send would block at once (acknowledgements can free room after the first
+# would-block). 1 when it stayed full, 0 when 64 MiB went in without that.
 fn _dl_fill(fd): i64 {
     var pat = alloc(1048576);
     memset(pat, 120, 1048576);
@@ -250,7 +295,7 @@ fn _dl_fill(fd): i64 {
 
 fn test_d4(): i64 {
     test_group("D4 a writable park on a full non-blocking socket times out");
-    var c = _dl_pair();
+    var c = _dl_pair_fixed();
     var s = _dl_peer;
     assert(c >= 0, "D4 a loopback pair");
     if (c < 0) { return 0; }
@@ -350,7 +395,7 @@ fn test_d6(): i64 {
     var hw = _dl_spawn(rt, wr);
     assert_eq(_dl_run(rt, h, hw), 1, "D6 both tasks finished");
     assert_eq(load64(w + 48), 0, "D6 async_timed_out answers 0");
-    assert(_dl_ms(w) >= 150, "D6 woken no sooner than the 150 ms write");
+    assert(load64(w + 40) >= load64(wr + 40), "D6 woken no sooner than the 150 ms write");
     _dl_close(c, s);
     _dl_close(qc, qs);
     return 0;
@@ -430,14 +475,14 @@ fn test_d9(): i64 {
     var wd = _dl_ctx(rt, s, 100, 1, 0 - 1, 1);     # a deadline park on s
     var wp = _dl_ctx(rt, s, 0 - 1, 1, 0 - 1, 2);   # a plain park on the same s
     var wr = _dl_ctx(rt, qs, 300, 1, c, 3);        # writes to s's peer at 300 ms
-    var hd = _dl_spawn(rt, wd);
+    var hw = _dl_spawn(rt, wr);                    # run newest first: wd parks first, then wp
     var hp = _dl_spawn(rt, wp);
-    var hw = _dl_spawn(rt, wr);
+    var hd = _dl_spawn(rt, wd);
     assert_eq(async_with_timeout(rt, hd, 5000), 1, "D9 the deadline park finished");
     assert_eq(_dl_run(rt, hp, hw), 1, "D9 the plain park and the writer finished");
     assert_eq(load64(wd + 48), 1, "D9 the deadline park timed out");
     assert_eq(load64(wp + 48), 0, "D9 the plain park was woken by the data");
-    assert(_dl_ms(wp) >= 300, "D9 ... at the 300 ms write");
+    assert(load64(wp + 40) >= load64(wr + 40), "D9 ... at the 300 ms write");
     assert_eq(_dl_seq, 132, "D9 woken in order: the deadline, the writer, the plain park");
     _dl_close(c, s);
     _dl_close(qc, qs);
@@ -453,8 +498,8 @@ fn test_d10(): i64 {
     var rt = async_new();
     var wa = _dl_ctx(rt, s, 0 - 1, 1, 0 - 1, 1);   # two plain parks on the same s
     var wb = _dl_ctx(rt, s, 0 - 1, 1, 0 - 1, 2);
+    var hb = _dl_spawn(rt, wb);                    # run newest first: wa parks first, then wb
     var ha = _dl_spawn(rt, wa);
-    var hb = _dl_spawn(rt, wb);
     assert_eq(async_with_timeout(rt, ha, 100), 0, "D10 the first waiter is retired at 100 ms");
     sock_send(c, "x", 1);
     assert_eq(async_with_timeout(rt, hb, 3000), 1, "D10 the second waiter is woken by the data");
