@@ -82,8 +82,11 @@ for path in sorted(set(files)):
 # blind regex reads near 0, so 900 still trips on it. 6.7.20 again: 900 -> 460 — cbt's 454 literal
 # writes to stdout / stderr went through `_ew` / `_ow` (cbt/core.cyr), which measure the literal, so
 # cbt declares no length beside one any more (axis C below holds it there); 487 remain in src/,
-# cbt/ and programs/. CHANGELOG [6.7.20]
-FLOOR = 460
+# cbt/ and programs/. 6.7.20's wave-2 merge (f1864725b) again: 460 -> 430 — zbss's FIXUP split and
+# dead-code seed and pdecl's struct-call receive folded 33 src/ sites into shared helpers, so the
+# merged tree has 454 (the gate read RED at f1864725b, 454 < 460: the floor, not the scanner).
+# CHANGELOG [6.7.20]
+FLOOR = 430
 if tot < FLOOR:
     print("  FAIL: only %d declared-length sites parsed (floor %d) - the scanner is blind, not the source clean" % (tot, FLOOR))
     sys.exit(1)
