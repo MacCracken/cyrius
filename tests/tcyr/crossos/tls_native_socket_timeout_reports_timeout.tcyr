@@ -28,16 +28,25 @@
 #   T6  a peer that reset the connection (it closed, and a raw byte drew its RST), the client's
 #       timeouts 2 s: TLS_ERR_IO, at once — a dead socket is no timeout
 #   T7  a peer that closed (a FIN, no RST drawn yet), the client's timeouts 2 s: TLS_ERR_IO, at once
-#   N   agnos (no host here): skipped by name; it is pinned against the fake kernel instead —
-#       tests/gates/platform/agnos_tls_deadline.sh axes 1 and 5 (a read under the socket's 30 s
-#       default and a write under its send timeout: TLS_ERR_TIMEOUT; a dead or closed conn:
-#       TLS_ERR_IO) and agnos_sock_send_deadline.sh axis 9. cx refuses lib/tls_native.cyr by name,
-#       so the file is not built there.
+#   T8  Windows only — the classifier's WSAETIMEDOUT (-10060), which Winsock gives both an expired
+#       timeout and a DROPPED connection: on a socket with no timeout armed it is no timeout (the
+#       dead connection, TLS_ERR_IO) in either direction; with SO_RCVTIMEO armed the read's is and
+#       the write's is not until SO_SNDTIMEO is armed too; SO_RCVTIMEO back to 0 makes the read's
+#       no timeout again; WSAEWOULDBLOCK never is; a closed socket's never is
+#   N   agnos (no host here): T1 – T8 skipped by name; they are pinned against the fake kernel
+#       instead — tests/gates/platform/agnos_tls_deadline.sh axes 1 and 5 (a read under the
+#       socket's 30 s default and a write under its send timeout: TLS_ERR_TIMEOUT; a dead or closed
+#       conn: TLS_ERR_IO) and agnos_sock_send_deadline.sh axis 9. cx refuses lib/tls_native.cyr by
+#       name, so the file is not built there.
 #
 # MEASURED BEFORE (the 6.7.20 lib): T1 – T4 answer TLS_ERR_IO (-12) on x86_64 Linux, qemu-aarch64,
 # pi, ecb, ach, wine and cass (4 of 35 rows RED); T5 – T7 already answer TLS_ERR_IO.
 # MEASURED AFTER: 35 of 35 on each of the seven.
 # MUTATION (RED): _tn_sock_timed_out without its O_NONBLOCK test — T5 reads TLS_ERR_TIMEOUT (x86_64).
+# T8 (the 6.7.21 netsync review): the Windows arm answered 1 for every WSAETIMEDOUT, so a dropped
+# connection on a socket with no timeout armed read TLS_ERR_TIMEOUT there while Linux's ETIMEDOUT
+# stayed TLS_ERR_IO. Windows runs 47 rows with T8's 12: 47 of 47 under wine and on cass.
+# MUTATION (RED): the arm without _tn_win_timeo_armed — 5 T8 rows fail (wine).
 # ⚠ T4 writes 64 KiB, not a handshake: a ClientHello (~300 bytes) slipped into room the macOS
 # peer's window opened after the fill, and the handshake then waited on its read.
 # CHANGELOG [6.7.21]
@@ -288,6 +297,31 @@ fn _to_dead_row(reset, name): i64 {
     return 0;
 }
 
+#ifdef CYRIUS_TARGET_WIN
+# T8: Windows' WSAETIMEDOUT is the timeout only where that direction's timeout is armed.
+fn _to_win_classifier_row(): i64 {
+    var tt, fd = tcp_socket();
+    assert(is_err_result(tt) == 0, "T8 a fresh blocking TCP socket");
+    if (is_err_result(tt) == 1) { return 0; }
+    assert_eq(_tn_sock_timed_out(fd, 0 - 10060, 0), 0,
+      "T8 no SO_RCVTIMEO armed: a read's WSAETIMEDOUT is a dropped connection, no timeout");
+    assert_eq(_tn_sock_timed_out(fd, 0 - 10060, 1), 0,
+      "T8 no SO_SNDTIMEO armed: a write's WSAETIMEDOUT is a dropped connection, no timeout");
+    assert_eq(sock_set_recv_timeout(fd, 0, 200000), 0, "T8 SO_RCVTIMEO 200 ms");
+    assert_eq(_tn_sock_timed_out(fd, 0 - 10060, 0), 1, "T8 SO_RCVTIMEO armed: a read's WSAETIMEDOUT is the timeout");
+    assert_eq(_tn_sock_timed_out(fd, 0 - 10060, 1), 0, "T8 …and a write's still is not (SO_SNDTIMEO unarmed)");
+    assert_eq(_tn_sock_timed_out(fd, 0 - 10035, 0), 0, "T8 WSAEWOULDBLOCK is never the timeout");
+    assert_eq(sock_set_send_timeout(fd, 0, 200000), 0, "T8 SO_SNDTIMEO 200 ms");
+    assert_eq(_tn_sock_timed_out(fd, 0 - 10060, 1), 1, "T8 SO_SNDTIMEO armed: a write's WSAETIMEDOUT is the timeout");
+    assert_eq(sock_set_recv_timeout(fd, 0, 0), 0, "T8 SO_RCVTIMEO back to none");
+    assert_eq(_tn_sock_timed_out(fd, 0 - 10060, 0), 0, "T8 …and a read's WSAETIMEDOUT is no timeout again");
+    sock_close(fd);
+    assert_eq(_tn_sock_timed_out(fd, 0 - 10060, 1), 0,
+      "T8 a closed socket's WSAETIMEDOUT is no timeout (its timeout cannot be read)");
+    return 0;
+}
+#endif
+
 test_group("6.7.21 (a10) — a socket timeout ends a native TLS handshake TLS_ERR_TIMEOUT");
 _to_client_read_row(0, "T1 (TLS 1.3 client)");
 _to_client_read_row(TLS_VERSION_1_2, "T2 (TLS 1.2 client)");
@@ -297,12 +331,16 @@ test_group("6.7.21 (a10) — a would-block or a dead socket stays TLS_ERR_IO");
 _to_nonblocking_row();
 _to_dead_row(1, "T6 (a reset peer)");
 _to_dead_row(0, "T7 (a closed peer)");
+#ifdef CYRIUS_TARGET_WIN
+test_group("6.7.21 (netsync review) — Windows: WSAETIMEDOUT is the timeout only with that timeout armed");
+_to_win_classifier_row();
+#endif
 #endif
 
 #ifdef CYRIUS_TARGET_AGNOS
 test_group("6.7.21 (a10) — agnos: needs its kernel");
 assert(1 == 1, "N agnos: named SKIP");
-println("  skip: agnos sockets need its kernel — T1 – T7 not run");
+println("  skip: agnos sockets need its kernel — T1 – T8 not run");
 #endif
 
 var r = assert_summary();
