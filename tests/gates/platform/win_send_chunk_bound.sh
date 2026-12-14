@@ -12,7 +12,7 @@
 # census is static (CI has no wine) and the behaviour is run where wine is.
 #
 #   axis 1  STATIC: in every lib/*.cyr that is not a fold (docs/ecosystem.md's lib/ rows) and every
-#           cbt/*.cyr, each `syscall(0xF047, ..)` (ws2_32 send; 61511 spelled in decimal) passes
+#           .cyr under cbt/ (recursively), each `syscall(0xF047, ..)` (ws2_32 send; 61511 spelled in decimal) passes
 #           `_win_send_chunk(..)` as its length on the same line, and each fn that calls WSASend
 #           (0xF02A / 61482) stores `_win_send_chunk(..)` (the WSABUF length) before it. Floors:
 #           3 send sites, 1 WSASend fn (today's: lib/net.cyr's _net_os_send, lib/async_win.cyr's
@@ -62,7 +62,9 @@ bad() { printf '  FAIL: %s\n' "$1"; fail=$((fail + 1)); }
 # that says so.
 FOLDS=$(grep -o '^| `lib/[a-z_0-9]*\.cyr`' "$ROOT/docs/ecosystem.md" | sed 's/^| `lib\///; s/`$//' | tr '\n' ' ' || true)
 [ -n "$FOLDS" ] || bad "axis 1: no fold rows read from docs/ecosystem.md"
-for f in "$ROOT"/lib/*.cyr "$ROOT"/cbt/*.cyr; do
+# cbt/ recursively (its commands/ and deps/ pieces): a one-level glob skips them in silence
+# (cbt_readers_recursive.sh).
+for f in "$ROOT"/lib/*.cyr $(find "$ROOT/cbt" -name '*.cyr' | LC_ALL=C sort); do
     [ -f "$f" ] || continue
     case "$f" in "$ROOT"/lib/*) case " $FOLDS " in *" $(basename "$f") "*) continue ;; esac ;; esac
     # A trailing `# ...` comment is cut first, so a comment that names the bound never counts.
