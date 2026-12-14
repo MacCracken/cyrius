@@ -10296,15 +10296,26 @@ retries without `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` only when a Windo
 -21 (`EISDIR`) to `sys_unlink` / `xunlink`, `sys_truncate` and an open for writing, as on Linux
 (6.7.16's D95; macOS's unlink of a directory says `EPERM`, -1): `DeleteFileW` and `CreateFileW`
 refuse one `ERROR_ACCESS_DENIED`, so on that -13 the name is asked (`GetFileAttributesW`), and a
-refusal of anything else — a file another handle holds open, which `DeleteFileW` refuses where
-Linux unlinks it — stays -13. A rename onto the other kind answers as Linux and macOS do since
+refusal of anything else — a file another handle holds open without `FILE_SHARE_DELETE`, which
+`DeleteFileW` refuses where Linux unlinks it — stays -13. A file a cyrius descriptor holds open
+renames, is replaced and unlinks as on Linux since 6.7.21 (6.7.21's a12; each was -13): every open
+passes `CreateFileW` a `dwShareMode` of 7 (`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`,
+as Rust's std opens; it was 3), so a rename from the held file and its unlink answer 0 and the held
+descriptor keeps reading the bytes it opened — real Windows removes the name at once (NTFS's POSIX
+delete), wine keeps it until the last handle closes. Another process may now rename or delete a
+file a cyrius program holds open, as on Linux. A rename onto a held file (`file_rename`,
+`sys_rename`, `file_write_atomic`'s last step) is refused by `MoveFileExW` even then, so that -13
+is retried once by handle with POSIX semantics (reroute 0xF051: `SetFileInformationByHandle`,
+`FileRenameInfoEx`, `REPLACE_IF_EXISTS | POSIX_SEMANTICS`): Windows 10 1709+ on NTFS replaces the
+name; a target held by a program that did not share delete, an older Windows, FAT / exFAT / SMB
+and wine keep -13. A rename onto the other kind answers as Linux and macOS do since
 6.7.17 (6.7.17's D35 / D36): a directory onto an existing file is -20 (`ENOTDIR`) and the file
 keeps its bytes — `MoveFileExW`'s `MOVEFILE_REPLACE_EXISTING` let the directory replace it, and the
 rename answered 0 — and a file onto a directory is -21 (`EISDIR`; it was -13). The target is asked
 (`GetFileAttributesW`) just before a directory's move, so unlike Linux's refusal it is not atomic: a
 file made at the target in that instant can still be replaced. A directory onto a directory stays
 -13 (Windows cannot replace one; Linux answers 0 for an empty target, -39 for a full one), and so
-does a file onto a file another handle holds open (Linux replaces it). A rename to another volume
+does a file onto a file held open without share-delete (Linux replaces it). A rename to another volume
 is -18 (`EXDEV`) and the source stays, as rename(2) answers (6.7.17's D96; it was -1): `MoveFileExW`
 is not given `MOVEFILE_COPY_ALLOWED` and fails `ERROR_NOT_SAME_DEVICE`, which the table maps to -18 —
 a caller that copies and deletes on -18 takes that branch on Windows too. `sys_ftruncate`

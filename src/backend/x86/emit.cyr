@@ -4280,6 +4280,132 @@ fn EMOVEFILEEX_PE(S): i64 {
     return 0;
 }
 
+# ⛔ 6.7.21 — syscall(0xF051, old, new): RENAME BY HANDLE, with POSIX semantics (6.7.21's a12, the agent's
+# default: a held file renames and unlinks as on Linux). MoveFileExW refuses a file onto a file another
+# handle holds open, ERROR_ACCESS_DENIED (-13), even when that handle shares delete access; Linux
+# replaces the name and the held descriptor keeps reading the bytes it opened. This is the retry behind
+# lib/syscalls_windows.cyr's `_win_rename` (so file_rename, sys_rename and file_write_atomic's last
+# step), Rust std's shape (`fs::rename`): CreateFileW(old, DELETE | SYNCHRONIZE, share 7, NULL,
+# OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS) — a link is renamed, not
+# followed, as rename(2) does — then SetFileInformationByHandle(h, FileRenameInfoEx (22),
+# FILE_RENAME_INFO { Flags = REPLACE_IF_EXISTS | POSIX_SEMANTICS (3), RootDirectory = NULL,
+# FileNameLength = the new name's bytes, its NUL-terminated wide name }, 20 + bytes + 2), CloseHandle.
+# The answer is 0, or -errno through the shared GetLastError stub (`_pe_bool_errno`): a target another
+# handle holds WITHOUT share-delete is ERROR_SHARING_VIOLATION (-13), a Windows before 10 1709 or a
+# file system without POSIX renames (FAT, exFAT, SMB) refuses the class -22 / -13. Measured: real
+# Windows (cass, Win 11, NTFS) replaces a held target with the held handle still reading its old bytes;
+# wine 11.23 refuses every form ERROR_ACCESS_DENIED (-13). The paths go through `_pe_widen_path` as
+# MoveFileExW's do, and a refused one answers as there (6.7.21's D4): the old name a lookup (-2 / -36),
+# the new a create (-84 / -36). FILE_RENAME_INFO is built over the OLD name's W/F area, which is free
+# once the handle is open (0x20020 B: the 20-byte header + 32,775 units and the NUL fit), so the frame
+# is MoveFileExW's `_PE_PATH_FRAME2`: [rsp+0x40] old wide, 0x48 new narrow, 0x50 new wide, 0x58 / 0x60
+# the widen's WHY, 0x68 the handle, 0x70 the answer. Not write-through: SetFileInformationByHandle has
+# no such flag (MoveFileExW's MOVEFILE_WRITE_THROUGH flushes a copy-and-delete move, not a same-volume
+# rename). CHANGELOG [6.7.21]
+fn ERENAMEH_PE(S): i64 {
+    _pe_ens(S, PEI_CREATEFILEW);
+    _pe_ens(S, PEI_SETFILEINFORMATIONBYHANDLE);
+    _pe_ens(S, PEI_CLOSEHANDLE);
+    EB(S, 0x58);                                        # pop rax (new ptr)
+    EB(S, 0x49); EB(S, 0x89); EB(S, 0xC3);              # mov r11, rax (stash new)
+    EB(S, 0x58);                                        # pop rax (old ptr)
+    EB(S, 0x49); EB(S, 0x89); EB(S, 0xC2);              # mov r10, rax (stash old)
+    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, 0x08); # add rsp, 8 (drop sc_nr)
+
+    _pe_path_frame(S, _PE_PATH_FRAME2);
+    EB(S, 0x4C); EB(S, 0x89); EB(S, 0x5C); EB(S, 0x24); EB(S, 0x48); # mov [rsp+0x48], r11 (new; the API calls clobber r11)
+    EB(S, 0x4C); EB(S, 0x89); EB(S, 0xD6);              # mov rsi, r10 (old)
+    _pe_widen_path(S, 0x80, 0x10080, 0x58);
+    EB(S, 0x48); EB(S, 0x89); EB(S, 0x7C); EB(S, 0x24); EB(S, 0x40); # mov [rsp+0x40], rdi (old wide, or 0)
+    EB(S, 0x48); EB(S, 0x8B); EB(S, 0x74); EB(S, 0x24); EB(S, 0x48); # mov rsi, [rsp+0x48] (new)
+    _pe_widen_path(S, _PE_PATH_FRAME1, _PE_PATH_FRAME1 + 0x10000, 0x60);
+    EB(S, 0x48); EB(S, 0x89); EB(S, 0x7C); EB(S, 0x24); EB(S, 0x50); # mov [rsp+0x50], rdi (new wide, or 0)
+    EB(S, 0x48); EB(S, 0x8B); EB(S, 0x4C); EB(S, 0x24); EB(S, 0x40); # mov rcx, [rsp+0x40]
+    EB(S, 0x48); EB(S, 0x85); EB(S, 0xC9);              # test rcx, rcx
+    var o1 = _pe_j(S, 0x84);                            # jz old refused
+    EB(S, 0x48); EB(S, 0x85); EB(S, 0xFF);              # test rdi, rdi
+    var o2 = _pe_j(S, 0x84);                            # jz new refused
+    var out = _erenameh_open(S);                        # rcx = old wide: [rsp+0x68] = the handle
+    _erenameh_info(S);                                  # FILE_RENAME_INFO at [rsp+0x80]
+    _erenameh_set(S);                                   # the rename, CloseHandle: rax = 0 / -errno
+    var d1 = _pe_j(S, 0);                               # jmp out
+    _pe_j_land(S, o1);
+    _pe_wp_answer(S, 0x58, 0);                          # the old name: a lookup
+    var d2 = _pe_j(S, 0);                               # jmp out
+    _pe_j_land(S, o2);
+    _pe_wp_answer(S, 0x60, 1);                          # the new name: a create
+    _pe_j_land(S, out);
+    _pe_j_land(S, d1);
+    _pe_j_land(S, d2);
+    _pe_path_unframe(S);
+    return 0;
+}
+
+# ERENAMEH_PE's open of the old name (rcx = its wide form): CreateFileW(rcx, DELETE | SYNCHRONIZE, 7,
+# NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL); the handle to
+# [rsp+0x68]. A failure answers -errno through the shared stub and jumps out: the jump is returned.
+fn _erenameh_open(S): i64 {
+    var cf_idx = _pe_ix(PEI_CREATEFILEW);
+    EB(S, 0xBA); EDISP32(S, 0x00110000);                # mov edx, DELETE | SYNCHRONIZE
+    EB(S, 0x41); EB(S, 0xB8); EDISP32(S, 7);            # mov r8d, FILE_SHARE_READ | WRITE | DELETE
+    EB(S, 0x45); EB(S, 0x31); EB(S, 0xC9);              # xor r9d, r9d (lpSecurityAttributes)
+    EB(S, 0x48); EB(S, 0xC7); EB(S, 0x44); EB(S, 0x24); EB(S, 0x20); EDISP32(S, 3); # OPEN_EXISTING
+    EB(S, 0x48); EB(S, 0xC7); EB(S, 0x44); EB(S, 0x24); EB(S, 0x28); EDISP32(S, 0x02200000); # REPARSE | BACKUP
+    EB(S, 0x48); EB(S, 0xC7); EB(S, 0x44); EB(S, 0x24); EB(S, 0x30); EDISP32(S, 0); # hTemplateFile
+    EB(S, 0xFF); EB(S, 0x15);                           # call [rip+CreateFileW]
+    _pe_iat_fixup_add(S, GCP(S), cf_idx);
+    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    EB(S, 0x48); EB(S, 0x83); EB(S, 0xF8); EB(S, 0xFF); # cmp rax, INVALID_HANDLE_VALUE
+    var hj = _pe_j(S, 0x85);                            # jne the handle
+    _pe_w32_errno_site(S, 0);                           # call <stub>: rax = -errno
+    var fo = _pe_j(S, 0);                               # jmp out
+    _pe_j_land(S, hj);
+    EB(S, 0x48); EB(S, 0x89); EB(S, 0x44); EB(S, 0x24); EB(S, 0x68); # mov [rsp+0x68], rax (the handle)
+    return fo;
+}
+
+# ERENAMEH_PE's FILE_RENAME_INFO over the old name's area at [rsp+0x80]: Flags 3, RootDirectory NULL,
+# FileNameLength = 2 x the new name's units (no NUL), then the new name and its NUL at +20.
+fn _erenameh_info(S): i64 {
+    EB(S, 0x48); EB(S, 0x8B); EB(S, 0x74); EB(S, 0x24); EB(S, 0x50); # mov rsi, [rsp+0x50] (new wide)
+    EB(S, 0x31); EB(S, 0xC9);                           # xor ecx, ecx
+    EB(S, 0x66); EB(S, 0x83); EB(S, 0x3C); EB(S, 0x4E); EB(S, 0x00); # top: cmp word [rsi+rcx*2], 0
+    EB(S, 0x74); EB(S, 0x05);                           #      je +5 (past the loop)
+    EB(S, 0x48); EB(S, 0xFF); EB(S, 0xC1);              #      inc rcx
+    EB(S, 0xEB); EB(S, 0xF4);                           #      jmp top (-12)
+    EB(S, 0x48); EB(S, 0x8D); EB(S, 0xBC); EB(S, 0x24); EDISP32(S, 0x80); # lea rdi, [rsp+0x80]
+    EB(S, 0xC7); EB(S, 0x07); EDISP32(S, 3);            # Flags = REPLACE_IF_EXISTS | POSIX_SEMANTICS
+    EB(S, 0xC7); EB(S, 0x47); EB(S, 0x04); EDISP32(S, 0); # (the union's pad)
+    EB(S, 0x48); EB(S, 0xC7); EB(S, 0x47); EB(S, 0x08); EDISP32(S, 0); # RootDirectory = NULL
+    EB(S, 0x8D); EB(S, 0x04); EB(S, 0x09);              # lea eax, [rcx+rcx] (bytes, no NUL)
+    EB(S, 0x89); EB(S, 0x47); EB(S, 0x10);              # FileNameLength = eax
+    EB(S, 0x48); EB(S, 0x83); EB(S, 0xC7); EB(S, 0x14); # add rdi, 20 (FileName)
+    EB(S, 0x48); EB(S, 0xFF); EB(S, 0xC1);              # inc rcx (the NUL too)
+    EB(S, 0x66); EB(S, 0xF3); EB(S, 0xA5);              # rep movsw
+    return 0;
+}
+
+# ERENAMEH_PE's SetFileInformationByHandle([rsp+0x68], FileRenameInfoEx, [rsp+0x80], 20 + bytes + 2)
+# → 0 / -errno, kept across CloseHandle([rsp+0x68]) in [rsp+0x70]; rax = the answer.
+fn _erenameh_set(S): i64 {
+    EB(S, 0x48); EB(S, 0x8B); EB(S, 0x4C); EB(S, 0x24); EB(S, 0x68); # mov rcx, [rsp+0x68] (the handle)
+    EB(S, 0xBA); EDISP32(S, 22);                        # mov edx, FileRenameInfoEx
+    EB(S, 0x4C); EB(S, 0x8D); EB(S, 0x84); EB(S, 0x24); EDISP32(S, 0x80); # lea r8, [rsp+0x80]
+    EB(S, 0x44); EB(S, 0x8B); EB(S, 0x8C); EB(S, 0x24); EDISP32(S, 0x90); # mov r9d, [rsp+0x90] (FileNameLength)
+    EB(S, 0x41); EB(S, 0x83); EB(S, 0xC1); EB(S, 0x16); # add r9d, 22 (the header and the NUL)
+    EB(S, 0xFF); EB(S, 0x15);                           # call [rip+SetFileInformationByHandle]
+    _pe_iat_fixup_add(S, GCP(S), _pe_ix(PEI_SETFILEINFORMATIONBYHANDLE));
+    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    _pe_bool_errno(S);                                  # BOOL → 0 / -errno
+    EB(S, 0x48); EB(S, 0x89); EB(S, 0x44); EB(S, 0x24); EB(S, 0x70); # mov [rsp+0x70], rax
+    EB(S, 0x48); EB(S, 0x8B); EB(S, 0x4C); EB(S, 0x24); EB(S, 0x68); # mov rcx, [rsp+0x68]
+    EB(S, 0xFF); EB(S, 0x15);                           # call [rip+CloseHandle]
+    _pe_iat_fixup_add(S, GCP(S), _pe_ix(PEI_CLOSEHANDLE));
+    EB(S, 0); EB(S, 0); EB(S, 0); EB(S, 0);
+    EB(S, 0x48); EB(S, 0x8B); EB(S, 0x44); EB(S, 0x24); EB(S, 0x70); # mov rax, [rsp+0x70]
+    return 0;
+}
+
 # 6.7.12 — '/' → '\' over the wide string at rdi, in place (rdi kept). An NT reparse target does
 # not read '/' as a separator (the stdlib's former `_win_widen_n`, removed 6.7.14, made the same
 # swap before 6.7.12). CHANGELOG [6.7.14]
@@ -4613,7 +4739,13 @@ fn _pe_open_attr_flags(S): i64 {
 # the expression's depth parity, `_pe_fixed_frame`): kernel32 path APIs access-violate on a
 # misaligned CALL on real Windows and wine tolerates it. A refused path answers without calling
 # CreateFileW (`_pe_wp_open_answer`; INVALID_HANDLE_VALUE, -1, until 6.7.21).
-# CHANGELOG [5.11.23], [6.6.5], [6.6.11], [6.7.21]
+# dwShareMode is 7 — FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, as Rust's std opens
+# (6.7.21's a12; 3 until then). Without FILE_SHARE_DELETE, Windows refuses every later open that asks
+# for delete access while the handle lives, and MoveFileExW and DeleteFileW ask for it: a rename from,
+# a rename onto and an unlink of a file a cyrius descriptor held open answered -13 where Linux
+# answers 0. Another process may now rename or delete a file a cyrius program holds open (Linux's
+# model); the handle keeps reading the bytes it opened. CHANGELOG [5.11.23], [6.6.5], [6.6.11],
+# [6.7.21]
 fn EOPEN_PE(S): i64 {
     _pe_ens(S, PEI_CREATEFILEW);
     var cf_idx = _pe_ix(PEI_CREATEFILEW);
@@ -4641,7 +4773,7 @@ fn EOPEN_PE(S): i64 {
     EB(S, 0x44); EB(S, 0x89); EB(S, 0xCA);                           # mov edx, r9d (dwDesiredAccess — 6.6.6, was a hardcoded 0xC0000000)
     EB(S, 0x4C); EB(S, 0x8B); EB(S, 0x44); EB(S, 0x24); EB(S, 0x38); # mov r8, [rsp+0x38]
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0x44); EB(S, 0x24); EB(S, 0x28); # mov [rsp+0x28], r8 (dwFlagsAndAttributes — 6.6.9, was a fixed 0x80)
-    EB(S, 0x41); EB(S, 0xB8); EB(S, 0x03); EB(S, 0x00); EB(S, 0x00); EB(S, 0x00); # mov r8d, 3 (FILE_SHARE_READ|WRITE)
+    EB(S, 0x41); EB(S, 0xB8); EB(S, 0x07); EB(S, 0x00); EB(S, 0x00); EB(S, 0x00); # mov r8d, 7 (FILE_SHARE_READ|WRITE|DELETE: 6.7.21's a12)
     EB(S, 0x4D); EB(S, 0x31); EB(S, 0xC9);                           # xor r9, r9
     EB(S, 0x4C); EB(S, 0x8B); EB(S, 0x54); EB(S, 0x24); EB(S, 0x48); # mov r10, [rsp+0x48]
     EB(S, 0x4C); EB(S, 0x89); EB(S, 0x54); EB(S, 0x24); EB(S, 0x20); # mov [rsp+0x20], r10 (dwCreationDisposition)

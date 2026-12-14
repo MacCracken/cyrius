@@ -143,6 +143,8 @@ fn xunlink(path): i64 {
     # DeleteFileW's refusal read -13 (6.7.16's D95). CHANGELOG [6.7.16]
     # A NULL path is -14 (-EFAULT), as sys_unlink answers it: the route read it as a path it could
     # not widen, -1. CHANGELOG [6.7.20]
+    # A file another cyrius descriptor holds open unlinks, as on Linux: every open shares delete
+    # (6.7.21's a12; it was -13). CHANGELOG [6.7.21]
     if (path == 0) { return 0 - 14; }
     if (load8(path) == 0) { return 0 - 2; }   # -ENOENT, as sys_unlink (6.7.20; the route answered -1)
     return _win_unlink_eacces(path, syscall(0xF035, path));
@@ -354,8 +356,9 @@ fn xlink(oldpath, newpath): i64 {
 # on disk when it returns). Returns 0 on success / negative errno on every target (Windows
 # through its Win32 error table since 6.7.16's D94 — a missing source -2; it was -1 for every
 # failure; a directory onto a file -20 and a file onto a directory -21 since 6.7.17's D35 / D36 —
-# the directory replaced the file, and the file answered -13). See issue
-# 2026-07-12-thoth-portable-atomic-file-write.md.
+# the directory replaced the file, and the file answered -13). A file onto a file another descriptor
+# holds open is replaced on Windows too, as on Linux (6.7.21's a12; it was -13). See issue
+# 2026-07-12-thoth-portable-atomic-file-write.md. CHANGELOG [6.7.21]
 fn file_rename(oldpath, newpath): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     if (oldpath == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)

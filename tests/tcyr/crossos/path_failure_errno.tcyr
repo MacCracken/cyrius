@@ -38,8 +38,9 @@
 # directory ERROR_ACCESS_DENIED, -13 through the table, so the filed dirfail printed `-13 -13 -13
 # -13` on cass and wine (Linux `-21 -21 -21 -21`). On a -13 the Windows peer now asks the name: a
 # directory is -21 (an exclusive create over one -17, Linux's EEXIST); a refusal of anything else
-# stays -13 — a file another handle holds open refuses DeleteFileW with a sharing violation there
-# (Linux unlinks it: 0). Darwin answers an unlink of a directory EPERM (-1), its own errno (measured
+# stays -13 — a file another handle holds open without FILE_SHARE_DELETE refuses DeleteFileW with a
+# sharing violation there (Linux unlinks it: 0; a file a cyrius descriptor holds unlinks on Windows
+# too since 6.7.21's a12). Darwin answers an unlink of a directory EPERM (-1), its own errno (measured
 # on ecb and ach); its open and truncate say EISDIR. A read-only open of a directory opens on Linux
 # and macOS and stays -13 on Windows (it takes O_DIRECTORY there).
 #
@@ -105,6 +106,22 @@ var ro_fsync = 0;
 ro_fsync = 0 - 13;
 #endif
 if (cx_win == 1) { ro_fsync = 0 - 13; }
+
+# 1 under wine: ntdll's wine_get_version natively; for a cx guest on a Windows host's cxvm,
+# WINECONFIGDIR, which wine's loader sets in every process. Wine refuses a rename onto a file another
+# handle holds open where real Windows replaces it (6.7.21's a12: held_open_rename_unlink.tcyr).
+fn _pfe_is_wine(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var nt = syscall(0xF013, "ntdll.dll");
+    if (nt == 0) { return 0; }
+    if (syscall(0xF014, nt, "wine_get_version") != 0) { return 1; }
+    #endif
+    if (cx_win == 1) {
+        if (getenv("WINECONFIGDIR") != 0) { return 1; }
+    }
+    return 0;
+}
+var wine = _pfe_is_wine();
 
 # The NUL-terminated `a` followed by `b`, in a fresh allocation.
 fn _pfe_join(a, b): i64 {
@@ -248,22 +265,26 @@ if (cx_win == 0) {
 }
 if (rdd >= 0) { sys_close(rdd); }
 #endif
-# A refusal of what is no directory stays -13.
+# A file a cyrius descriptor holds open unlinks on every target since 6.7.21 (a12: EOPEN_PE shares
+# delete; Windows and a Windows host answered -13). A refusal of what is no directory stays -13: on
+# native Windows, a file held by a handle that does NOT share delete (a raw CreateFileW, dwShareMode 3).
 var held = _pfe_join(d, "/held");
 var hf = file_open(held, O_WRONLY | O_CREAT | O_TRUNC, 420);
 assert_eq(hf >= 0, 1, "a file to hold open is made");
 var hu = sys_unlink(held);
-#ifdef CYRIUS_TARGET_WIN
-assert_eq(hu, 0 - 13,
-  "unlink of a file another handle holds open stays -13 on Windows (a sharing refusal, no directory)");
-#endif
-#ifndef CYRIUS_TARGET_WIN
-var hu_want = 0;
-if (cx_win == 1) { hu_want = 0 - 13; }      # a Windows host refuses it, as Windows does
-assert_eq(hu, hu_want, "unlink of a file held open is 0 (a Windows host: -13)");
-#endif
+assert_eq(hu, 0, "unlink of a file a descriptor holds open is 0 (6.7.21's a12; Windows answered -13)");
 if (hf >= 0) { sys_close(hf); }
 xunlink(held);
+#ifdef CYRIUS_TARGET_WIN
+assert_eq(file_write_all(held, "h", 1), 1, "a file to hold without share-delete is made");
+var k32 = syscall(0xF013, "kernel32.dll");
+var hns = callptr(syscall(0xF014, k32, "CreateFileW"), _win_wide(held), 0x80000000, 3, 0, 3, 0x80, 0);
+assert_eq(hns >= 0, 1, "a raw CreateFileW holds it, dwShareMode 3 (no FILE_SHARE_DELETE)");
+assert_eq(sys_unlink(held), 0 - 13,
+  "unlink of a file held without share-delete stays -13 on Windows (a sharing refusal, no directory)");
+if (hns >= 0) { sys_close(hns); }
+xunlink(held);
+#endif
 #ifndef CYRIUS_TARGET_WIN
 # A Windows host makes no read-only file from a mode (the native PE build skips this row too).
 if (cx_win == 0) {
@@ -296,9 +317,10 @@ file_close(rtr);
 assert_eq(sys_rename(rt, rd), 0 - 21, "sys_rename of a file onto a directory is -21 (Windows answered -13)");
 assert_eq(file_rename(rt, rd), 0 - 21, "file_rename of a file onto a directory is -21 (Windows answered -13)");
 # A directory onto a non-empty directory: Linux and macOS -ENOTEMPTY; Windows cannot replace a
-# directory and keeps -13 (D36). A file onto a file another handle holds open: Linux and macOS
-# replace it (0); Windows refuses it with a sharing violation, which stays -13 (no directory). A cx
-# guest reads its host's answer.
+# directory and keeps -13 (D36). A file onto a file another descriptor holds open: Linux and macOS
+# replace it (0), and so does Windows since 6.7.21 (a12: MoveFileExW's -13 is retried by handle with
+# POSIX semantics, 0xF051) — wine refuses that retry and keeps -13; a file held without share-delete
+# stays -13 (no directory, never -21). A cx guest reads its host's answer.
 var rk = _pfe_join(rd, "/k");
 var rkf = file_open(rk, O_WRONLY | O_CREAT | O_TRUNC, 420);
 if (rkf >= 0) { file_close(rkf); }
@@ -309,12 +331,9 @@ var dd_want = notempty;
 var hs_want = 0;
 #ifdef CYRIUS_TARGET_WIN
 dd_want = 0 - 13;
-hs_want = 0 - 13;
 #endif
-if (cx_win == 1) {                           # a Windows host answers as Windows does
-    dd_want = 0 - 13;
-    hs_want = 0 - 13;
-}
+if (cx_win == 1) { dd_want = 0 - 13; }      # a Windows host answers as Windows does
+if (wine == 1) { hs_want = 0 - 13; }        # wine refuses the rename by handle (6.7.21's a12)
 assert_eq(dd, dd_want, "a directory onto a non-empty directory is -ENOTEMPTY (Windows keeps -13)");
 var hs = _pfe_join(d, "/hs");
 var hsf = file_open(hs, O_WRONLY | O_CREAT | O_TRUNC, 420);
@@ -322,8 +341,17 @@ if (hsf >= 0) { file_close(hsf); }
 var htf = file_open(rt, O_RDONLY, 0);
 assert_eq(htf >= 0, 1, "the 4-byte file is held open");
 var hr = file_rename(hs, rt);
-assert_eq(hr, hs_want, "a file onto a file held open replaces it (Windows: a sharing refusal, -13, never -21)");
+assert_eq(hr, hs_want, "a file onto a file held open replaces it (Windows answered -13 until 6.7.21; wine -13, never -21)");
 if (htf >= 0) { file_close(htf); }
+#ifdef CYRIUS_TARGET_WIN
+var hs2 = file_open(hs, O_WRONLY | O_CREAT | O_TRUNC, 420);
+if (hs2 >= 0) { file_close(hs2); }
+var hns2 = callptr(syscall(0xF014, k32, "CreateFileW"), _win_wide(rt), 0x80000000, 3, 0, 3, 0x80, 0);
+assert_eq(hns2 >= 0, 1, "the target is held by a raw CreateFileW, dwShareMode 3 (no FILE_SHARE_DELETE)");
+assert_eq(file_rename(hs, rt), 0 - 13,
+  "a file onto a file held without share-delete stays -13 on Windows (a sharing refusal, never -21)");
+if (hns2 >= 0) { sys_close(hns2); }
+#endif
 xunlink(hs);
 xunlink(rt);
 xunlink(rk);

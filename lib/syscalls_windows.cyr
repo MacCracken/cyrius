@@ -304,6 +304,13 @@ fn _win_unlink_eacces(path, r): i64 {
 # is not is -21 (EISDIR), D95's shape; a real permission refusal stays -13, and so does a directory
 # onto a directory (Windows cannot replace one; Linux answers 0 or -39). Shared by sys_rename and
 # lib/io.cyr's file_rename. CHANGELOG [6.7.17]
+# A FILE ONTO A FILE ANOTHER HANDLE HOLDS OPEN replaces it, as on Linux (6.7.21's a12): MoveFileExW
+# refuses that ERROR_ACCESS_DENIED (-13) even when the holder shares delete access, so a -13 with
+# neither name a directory is retried once by handle with POSIX semantics (0xF051, ERENAMEH_PE:
+# FileRenameInfoEx, REPLACE_IF_EXISTS | POSIX_SEMANTICS); its 0 is the answer, any failure keeps
+# MoveFileExW's -13. Windows 10 1709+ on NTFS replaces it (the held handle keeps reading the old
+# bytes); a target held without share-delete, an older Windows, FAT / exFAT / SMB and wine stay -13.
+# CHANGELOG [6.7.21]
 fn _win_rename(oldpath, newpath): i64 {
     if (_win_is_dir(oldpath) == 1) {
         var at = syscall(61465, newpath);       # GetFileAttributesW (narrow)
@@ -313,7 +320,11 @@ fn _win_rename(oldpath, newpath): i64 {
     }
     var r = syscall(61492, oldpath, newpath);   # MoveFileExW (REPLACE_EXISTING | WRITE_THROUGH)
     if (r != 0 - 13) { return r; }
-    if (_win_is_dir(newpath) == 0) { return r; }
+    if (_win_is_dir(newpath) == 0) {
+        if (_win_is_dir(oldpath) == 1) { return r; }
+        if (syscall(61521, oldpath, newpath) == 0) { return 0; }   # 0xF051: rename by handle, POSIX
+        return r;
+    }
     if (_win_is_dir(oldpath) == 1) { return r; }
     return 0 - 21;
 }
@@ -1315,6 +1326,8 @@ fn sys_qpc_ns(): i64 {
 # ⚠ MoveFileExW moves a file across volumes only with MOVEFILE_COPY_ALLOWED, which is not set, so
 # a cross-volume rename fails ERROR_NOT_SAME_DEVICE, which the Win32 table maps to -18 (EXDEV), as
 # rename(2) answers (6.7.17's D96; it was -1). CHANGELOG [6.7.17]
+# A file onto a file another descriptor holds open is replaced, as Linux does (6.7.21's a12; it was
+# -13): `_win_rename` retries MoveFileExW's -13 by handle with POSIX semantics. CHANGELOG [6.7.21]
 fn sys_rename(oldpath, newpath): i64 {
     # One name at a time, in Linux's order: do_renameat2 answers the old name's getname error before
     # the new name's, so rename("", NULL) is -2, not -14. CHANGELOG [6.7.20]

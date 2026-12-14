@@ -1,0 +1,215 @@
+# held_open_rename_unlink.tcyr — 6.7.21: a file another descriptor holds open renames, is replaced
+# and unlinks as on Linux, on Windows too (6.7.21's a12).
+#
+# ⛔ THE DEFECT (issues/2026-12-09-pe-a-file-another-descriptor-holds-open-cannot-be-renamed-or-
+# unlinked.md, found by bhava's port, probe P8). On Windows a rename FROM a file a cyrius descriptor
+# held open, a rename ONTO one (file_rename, sys_rename, and file_write_atomic, whose last step is
+# that rename) and its unlink each answered -13; Linux and macOS answer 0, and the held descriptor
+# keeps reading the bytes it opened. EOPEN_PE opened every file with dwShareMode 3, without
+# FILE_SHARE_DELETE, so Windows refused every later open asking for delete access — which MoveFileExW
+# and DeleteFileW ask for. The filed probe printed -13 four times on wine 11.23 and on cass.
+#
+# THE FIX (6.7.21's a12, the agent's default: "files open with FILE_SHARE_DELETE, and rename / unlink
+# of a held file answer as on Linux (0) on Windows 10 1709+ NTFS; a file held by a program that did
+# not share delete stays -13"). EOPEN_PE opens with dwShareMode 7, so the rename from a held file and
+# its unlink answer 0. MoveFileExW still refuses a file ONTO a held file (ERROR_ACCESS_DENIED), so
+# `_win_rename` retries that -13 once by handle with POSIX semantics (reroute 0xF051:
+# SetFileInformationByHandle, FileRenameInfoEx, REPLACE_IF_EXISTS | POSIX_SEMANTICS): real Windows
+# (cass, Win 11, NTFS) replaces the name and the held handle still reads its old bytes.
+#
+# ⚠ WINE'S TWO DIVERGENCES, named, never hidden (wine is detected at run time: ntdll's
+# wine_get_version natively; WINECONFIGDIR, which wine's loader sets in every process, for a cx guest
+# on a Windows host's cxvm): (1) a rename ONTO a held file stays -13 — wine 11.23 refuses
+# FileRenameInfoEx ERROR_ACCESS_DENIED in every form, so the target keeps its bytes; (2) an unlinked
+# held name lingers until the last handle closes (its DeleteFileW is a delete-pending, not POSIX's
+# unlink): file_exists of it is 1 and a create of it fails until the close. Real Windows' DeleteFileW
+# removes the name at once (POSIX semantics on NTFS), as Linux does. A cx guest on a Windows host
+# reads its host's answers.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/io.cyr"
+include "lib/tagged.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# 1 for a cx guest on a WINDOWS host's cxvm (that host has no fcntl route: -38; every other answers
+# F_GETFD), whose file calls answer Windows' errnos.
+var cx_win = 0;
+#ifdef CYRIUS_TARGET_CX
+if (sys_fcntl(1, 1, 0) == 0 - 38) { cx_win = 1; }
+#endif
+
+# 1 under wine (see the header): ntdll's wine_get_version natively, WINECONFIGDIR for a cx guest.
+fn _ho_is_wine(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var nt = syscall(0xF013, "ntdll.dll");
+    if (nt == 0) { return 0; }
+    if (syscall(0xF014, nt, "wine_get_version") != 0) { return 1; }
+    #endif
+    if (cx_win == 1) {
+        if (getenv("WINECONFIGDIR") != 0) { return 1; }
+    }
+    return 0;
+}
+var wine = _ho_is_wine();
+if (wine == 1) {
+    var skw = "  note: under wine a rename onto a held file stays -13 and an unlinked held name lingers until the close (its divergences; real Windows answers as Linux)\n";
+    sys_write(1, skw, strlen(skw));
+}
+
+# What a rename onto a held file answers here: 0, as Linux; wine refuses it -13 (its divergence 1).
+var onto_held = 0;
+if (wine == 1) { onto_held = 0 - 13; }
+
+# The bytes `path` holds now, as a count (a negative errno when it does not open), the first one at
+# `first` (or -1).
+var _ho_first = 0;
+fn _ho_read(path): i64 {
+    var b[64];
+    _ho_first = 0 - 1;
+    var fd = file_open(path, O_RDONLY, 0);
+    if (fd < 0) { return fd; }
+    var n = file_read(fd, &b, 64);
+    file_close(fd);
+    if (n > 0) { _ho_first = load8(&b); }
+    return n;
+}
+
+# How many bytes descriptor `fd` reads from its start, and its first byte at `_ho_first`.
+fn _ho_read_fd(fd): i64 {
+    var b[64];
+    _ho_first = 0 - 1;
+    sys_lseek(fd, 0, 0);
+    var n = file_read(fd, &b, 64);
+    if (n > 0) { _ho_first = load8(&b); }
+    return n;
+}
+
+# The NUL-terminated `a` followed by `b`, in a fresh allocation.
+fn _ho_join(a, b): i64 {
+    var na = strlen(a);
+    var nb = strlen(b);
+    var p = alloc(na + nb + 1);
+    memcpy(p, a, na);
+    memcpy(p + na, b, nb + 1);
+    return p;
+}
+
+# Runs the five filed rows in directory `dir` ("" for the run directory), on names `b`, `c`, `d`
+# under it; `tag` names the case in every message.
+fn _ho_rows(dir, tag): i64 {
+    var b = _ho_join(dir, "ho_b");
+    var c = _ho_join(dir, "ho_c");
+    var d = _ho_join(dir, "ho_d");
+    xunlink(b); xunlink(c); xunlink(d);
+
+    # 1. file_rename(c, b), b held open: Linux replaces b; the held descriptor reads its 4 bytes.
+    file_write_all(b, "bbbb", 4);
+    file_write_all(c, "cccccccc", 8);
+    var fd = file_open(b, O_RDONLY, 0);
+    assert_eq(fd >= 0, 1, _ho_join(tag, ": 1 b is held open"));
+    assert_eq(file_rename(c, b), onto_held, _ho_join(tag, ": 1 file_rename(c, b), b held open, is 0 (Windows answered -13)"));
+    assert_eq(_ho_read_fd(fd), 4, _ho_join(tag, ": 1 the held descriptor still reads its 4 bytes"));
+    assert_eq(_ho_first, 98, _ho_join(tag, ": 1 ...the old 'b's"));
+    file_close(fd);
+    if (wine == 0) {
+        assert_eq(_ho_read(b), 8, _ho_join(tag, ": 1 the name b holds c's 8 bytes"));
+        assert_eq(_ho_first, 99, _ho_join(tag, ": 1 ...the 'c's"));
+        assert_eq(_ho_read(c), 0 - 2, _ho_join(tag, ": 1 c is gone"));
+    }
+    if (wine == 1) {
+        assert_eq(_ho_read(b), 4, _ho_join(tag, ": 1 (wine: refused) b keeps its 4 bytes"));
+        assert_eq(_ho_read(c), 8, _ho_join(tag, ": 1 (wine: refused) c keeps its 8 bytes"));
+    }
+    xunlink(c);
+
+    # 2. file_write_atomic(b), b held open: its last step is the rename onto b.
+    file_write_all(b, "bbbb", 4);
+    fd = file_open(b, O_RDONLY, 0);
+    assert_eq(file_write_atomic(b, "aaaaaa", 6), onto_held,
+      _ho_join(tag, ": 2 file_write_atomic(b), b held open, is 0 (Windows answered -13)"));
+    assert_eq(_ho_read_fd(fd), 4, _ho_join(tag, ": 2 the held descriptor still reads its 4 bytes"));
+    file_close(fd);
+    var want2 = 6;
+    if (wine == 1) { want2 = 4; }
+    assert_eq(_ho_read(b), want2, _ho_join(tag, ": 2 the name b holds the 6 new bytes (wine: refused, its 4)"));
+
+    # 2b. sys_rename (the same `_win_rename`) onto b held open for WRITING.
+    file_write_all(b, "bbbb", 4);
+    file_write_all(c, "cccccccc", 8);
+    fd = file_open(b, O_WRONLY, 0);
+    assert_eq(sys_rename(c, b), onto_held, _ho_join(tag, ": 2b sys_rename(c, b), b held for writing, is 0 (Windows answered -13)"));
+    file_close(fd);
+    var want2b = 8;
+    if (wine == 1) { want2b = 4; }
+    assert_eq(_ho_read(b), want2b, _ho_join(tag, ": 2b the name b holds c's 8 bytes (wine: refused, its 4)"));
+    xunlink(c);
+
+    # 3. file_rename(b, d), b held open: a rename FROM a held file.
+    file_write_all(b, "bbbb", 4);
+    fd = file_open(b, O_RDONLY, 0);
+    assert_eq(file_rename(b, d), 0, _ho_join(tag, ": 3 file_rename(b, d), b held open, is 0 (Windows answered -13)"));
+    assert_eq(_ho_read_fd(fd), 4, _ho_join(tag, ": 3 the held descriptor still reads its 4 bytes"));
+    assert_eq(file_exists(b), 0, _ho_join(tag, ": 3 the name b is gone"));
+    assert_eq(_ho_read(d), 4, _ho_join(tag, ": 3 d holds the 4 bytes"));
+    file_close(fd);
+    xunlink(d);
+
+    # 4. xunlink(b), b held open; then 5. file_exists(b) after the close.
+    file_write_all(b, "bbbb", 4);
+    fd = file_open(b, O_RDONLY, 0);
+    assert_eq(xunlink(b), 0, _ho_join(tag, ": 4 xunlink(b), b held open, is 0 (Windows answered -13)"));
+    var gone = file_exists(b);
+    if (wine == 0) {
+        assert_eq(gone, 0, _ho_join(tag, ": 4 the name b is gone while the file is held"));
+        # A NEW file: the O_TRUNC below would cut the held one if the name still reached it.
+        var remade = file_open(b, O_WRONLY | O_CREAT | O_TRUNC, 420);
+        assert_eq(remade >= 0, 1, _ho_join(tag, ": 4 a new b can be made while the old one is held"));
+        if (remade >= 0) { file_close(remade); xunlink(b); }
+    }
+    if (wine == 1) {
+        # Wine's delete-pending name still opens the SAME file (an O_TRUNC create there cuts the held
+        # one), so no new b is made under wine.
+        assert_eq(gone, 1, _ho_join(tag, ": 4 (wine: delete-pending) the name b lingers while held"));
+    }
+    assert_eq(_ho_read_fd(fd), 4, _ho_join(tag, ": 4 the held descriptor still reads its 4 bytes"));
+    file_close(fd);
+    assert_eq(file_exists(b), 0, _ho_join(tag, ": 5 file_exists(b) after the close is 0"));
+
+    # 4b. sys_unlink (DeleteFileW, 87) of a file held open for writing.
+    file_write_all(b, "bbbb", 4);
+    fd = file_open(b, O_WRONLY, 0);
+    assert_eq(sys_unlink(b), 0, _ho_join(tag, ": 4b sys_unlink(b), b held for writing, is 0 (Windows answered -13)"));
+    file_close(fd);
+    assert_eq(file_exists(b), 0, _ho_join(tag, ": 4b the name b is gone after the close"));
+    xunlink(b); xunlink(c); xunlink(d);
+    return 0;
+}
+
+test_group("a file held open renames, is replaced and unlinks as on Linux (the filed rows)");
+var top = test_scratch("ho_dir");
+xmkdir(top, 493);
+_ho_rows(_ho_join(top, "/"), "short");
+
+# A long directory (past MAX_PATH: the PE routes give `\\?\` full paths there, the rename-by-handle's
+# FILE_RENAME_INFO carries one) and a non-ASCII one (the UTF-8 -> UTF-16 widen).
+test_group("the same rows under a 300+ byte directory and a non-ASCII one");
+var seg = "ho_long_segment_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789_0120123456789";
+var l1 = _ho_join(_ho_join(top, "/"), seg);
+var l2 = _ho_join(_ho_join(l1, "/"), seg);
+assert_eq(xmkdir(l1, 493), 0, "the long directory's first level is made");
+assert_eq(xmkdir(l2, 493), 0, "...and its second (the path passes 300 bytes)");
+assert_eq(strlen(l2) > 300, 1, "the long directory's path is past 300 bytes");
+_ho_rows(_ho_join(l2, "/"), "long");
+var u = _ho_join(top, "/caf\xC3\xA9_\xE6\x97\xA5");
+assert_eq(xmkdir(u, 493), 0, "the non-ASCII directory is made");
+_ho_rows(_ho_join(u, "/"), "non-ASCII");
+
+xrmdir(u);
+xrmdir(l2);
+xrmdir(l1);
+assert_eq(xrmdir(top), 0, "the scratch directory is empty and removed (nothing was left behind)");
+
+var r = assert_summary();
