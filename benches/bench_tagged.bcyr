@@ -1,4 +1,4 @@
-# bench_tagged.cyr — tagged union microbenchmarks
+# bench_tagged.bcyr — tagged union microbenchmarks
 # Tier 2: Result/Option/Either performance
 
 include "lib/string.cyr"

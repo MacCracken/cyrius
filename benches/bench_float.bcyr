@@ -1,4 +1,4 @@
-# bench_float.cyr — floating point microbenchmarks
+# bench_float.bcyr — floating point microbenchmarks
 
 include "lib/string.cyr"
 include "lib/fmt.cyr"

@@ -1,4 +1,4 @@
-# bench_hashmap.cyr — hashmap microbenchmarks
+# bench_hashmap.bcyr — hashmap microbenchmarks
 # Tier 2: data structure performance
 #
 # ⛔ 6.7.21 (stdlib pass P0) — THE LOOKUP ROWS TIMED A MISS. The map was filled from ONE stack

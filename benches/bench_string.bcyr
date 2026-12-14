@@ -1,4 +1,4 @@
-# bench_string.cyr — string/memory microbenchmarks
+# bench_string.bcyr — string/memory microbenchmarks
 # Tier 1: core stdlib performance baseline
 #
 # 6.7.21 (stdlib pass P0) — EVERY INPUT IS AN 8-ALIGNED HEAP COPY, made once before the rows run

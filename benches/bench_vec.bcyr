@@ -1,4 +1,4 @@
-# bench_vec.cyr — vector microbenchmarks
+# bench_vec.bcyr — vector microbenchmarks
 # Tier 1: core stdlib performance baseline
 
 include "lib/string.cyr"

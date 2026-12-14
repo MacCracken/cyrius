@@ -1,4 +1,4 @@
-# bench_fmt_io.cyr — the stdout print helpers (fmt_pad, println, fmt_int), timed into /dev/null
+# bench_fmt_io.bcyr — the stdout print helpers (fmt_pad, println, fmt_int), timed into /dev/null
 #
 # 6.7.21 (stdlib pass P0): nothing timed a helper that WRITES. fmt_pad issues one write(2) per
 # space and println two per line, so their cost is the syscalls, which bench_fmt.bcyr's

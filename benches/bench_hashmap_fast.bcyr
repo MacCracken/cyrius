@@ -1,4 +1,4 @@
-# bench_hashmap_fast.cyr — lib/hashmap_fast.cyr (the SSE2 group-probe table) on bench_hashmap's keys
+# bench_hashmap_fast.bcyr — lib/hashmap_fast.cyr (the SSE2 group-probe table) on bench_hashmap's keys
 #
 # 6.7.21 (stdlib pass P0): the experimental table had no row, so "promote it once a consumer
 # benchmarks a measurable win" (its header) had nothing to compare. These rows mirror

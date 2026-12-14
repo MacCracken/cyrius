@@ -1,4 +1,4 @@
-# bench_alloc.cyr — allocator microbenchmarks
+# bench_alloc.bcyr — allocator microbenchmarks
 # Tier 1: core stdlib performance baseline
 
 include "lib/string.cyr"

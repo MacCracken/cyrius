@@ -1,4 +1,4 @@
-# bench_fs_io.cyr — whole-file reads (lib/io.cyr) and the tree walk (lib/fs.cyr), over a private fixture
+# bench_fs_io.bcyr — whole-file reads (lib/io.cyr) and the tree walk (lib/fs.cyr), over a private fixture
 #
 # 6.7.21 (stdlib pass P0): neither had a row. io/read_whole_<n> reads one file whole with
 # file_read_whole (a fresh buffer per call, as a caller pays); fs/find_files_128 walks a tree of

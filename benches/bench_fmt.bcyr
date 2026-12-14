@@ -1,4 +1,4 @@
-# bench_fmt.cyr — formatting microbenchmarks
+# bench_fmt.bcyr — formatting microbenchmarks
 # Tier 2: stdlib formatting performance
 
 include "lib/string.cyr"

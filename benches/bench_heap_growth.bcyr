@@ -1,4 +1,4 @@
-# bench_heap_growth.cyr — how much HEAP a growing operation takes, against what it keeps: deterministic
+# bench_heap_growth.bcyr — how much HEAP a growing operation takes, against what it keeps: deterministic
 #
 # 6.7.21 (stdlib pass P0): no bench read alloc_used(). Each row is the bump heap's growth across one
 # operation (alloc_used() after minus before), printed as `heap/<row>: N B (<what it keeps> M B,

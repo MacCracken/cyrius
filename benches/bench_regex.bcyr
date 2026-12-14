@@ -1,4 +1,4 @@
-# bench_regex.cyr — lib/regex.cyr: compile, a short search, and the quadratic no-match shape
+# bench_regex.bcyr — lib/regex.cyr: compile, a short search, and the quadratic no-match shape
 #
 # 6.7.21 (stdlib pass P0): the engine had no row. regex/a_star_b_1k is bote's filed shape
 # (issues/2026-11-04-bote-regex-search-quadratic-global-state-heap-per-start.md): `a*b` searched

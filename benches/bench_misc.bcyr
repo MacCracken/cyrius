@@ -1,4 +1,4 @@
-# bench_misc.cyr — the small hot paths no other bench covers: the clock, ISO-8601, getenv, SHA-1
+# bench_misc.bcyr — the small hot paths no other bench covers: the clock, ISO-8601, getenv, SHA-1
 #
 # 6.7.21 (stdlib pass P0): none of these had a row. chrono/clock_now_ns is the read every timeout
 # loop takes (on this box's hpet a syscall, not the vDSO: lib/bench.cyr's header); chrono/iso8601

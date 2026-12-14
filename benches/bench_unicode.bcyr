@@ -1,4 +1,4 @@
-# bench_unicode.cyr — lib/unicode: NFC, NFKC and simple lowercase over 4 KB of ASCII and of Latin-1
+# bench_unicode.bcyr — lib/unicode: NFC, NFKC and simple lowercase over 4 KB of ASCII and of Latin-1
 #
 # 6.7.21 (stdlib pass P0): normalize and casefold had no row. The ASCII input is 4,096 bytes of
 # mixed-case English; the Latin-1 input is 2,048 capital letters U+00C0..U+00DE (all but U+00D7)
