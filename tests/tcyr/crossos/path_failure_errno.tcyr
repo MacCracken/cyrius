@@ -186,6 +186,10 @@ assert_eq(file_rename(f, _pfe_join(m, "/x")), 0 - 2, "rename into a missing dire
 # non-elevated process read -1 for both until the 6.7.16 pw review: sys_symlink's flagless retry).
 assert_eq(xsymlink("f", _pfe_join(m, "/l")), 0 - 2, "a link under a missing directory is -2, elevated or not (Windows answered -1)");
 assert_eq(xsymlink("x", f), 0 - 17, "a link over an existing file is -17, elevated or not (Windows answered -1)");
+# Real Windows refuses a link over a directory ERROR_ACCESS_DENIED (wine: ERROR_ALREADY_EXISTS);
+# sys_symlink asks the name on that -13. CHANGELOG [6.7.20]
+assert_eq(xsymlink("x", d), 0 - 17,
+  "a link over an existing directory is -17, elevated or not (real Windows answered -13)");
 var lnk = _pfe_join(d, "/l");
 var lk = xsymlink("f", lnk);
 #ifdef CYRIUS_TARGET_WIN

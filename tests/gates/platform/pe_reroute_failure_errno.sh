@@ -240,8 +240,9 @@
 # token; Developer Mode off) rsfail printed `-2 -1 -9`. The retry is reached only on -22 now
 # (ERROR_INVALID_PARAMETER, a Windows older than 10 1703, which does not know the flag). Wine ignores
 # the privilege and the cass leg runs elevated, so axis 5 reads sys_symlink statically (two 61502
-# calls, the second behind `if (r != 0 - 22) { return r; }`); path_failure_errno.tcyr's
-# missing-directory and existing-name link rows run elevated or not (only the made-link rows skip).
+# calls, the second behind `if (r == 0 - 22)`; until 6.7.20 `if (r != 0 - 22) { return r; }`);
+# path_failure_errno.tcyr's missing-directory and existing-name link rows run elevated or not (only
+# the made-link rows skip).
 #   mutant (2026-10-20, 6.7.16 pw review fix; wine 11.20, cass) result
 #   the retry on any failure (`if (r == 0) { return 0; }`,  axis 5 FAIL (67 / 1); axis 4 PASSES (wine).
 #   as b67ed7b83)                                           On cass, Basic User token: rsfail `-2 -1 -9`,
@@ -276,6 +277,17 @@
 #   the pre-fix compiler (the table without the 17 row)     axis 3 FAIL (the table maps the old 21 rows);
 #                                                           axis 4 FAIL (rename_cross_volume_exdev 3 / 1:
 #                                                           last error 17 reads -1)
+# 6.7.20 — a link over an existing DIRECTORY is -17, as Linux (met beside a15; 6.7.16's D94: "an
+# existing link path -17"). Real Windows refuses CreateSymbolicLinkW there ERROR_ACCESS_DENIED, -13
+# through the table, elevated or not (cass, and under `runas /trustlevel:0x20000`); wine says
+# ERROR_ALREADY_EXISTS (-17), so no wine run sees it. sys_symlink asks the name on a -13
+# (`_win_is_dir`, D95's shape): a directory is -17. Rows: axis 5 reads the arm statically;
+# path_failure_errno.tcyr's existing-directory link row (axes 1 / 4, and the cass leg).
+#   mutant (2026-12-13, 6.7.20 wave 4; wine 11.23, cass)    result
+#   the -13 arm dropped (6.7.19's sys_symlink)              axis 5 FAIL; axis 4 PASSES (wine: 183).
+#                                                           On cass path_failure_errno 64 / 1, and
+#                                                           62 / 1 non-elevated (the directory link
+#                                                           -13); the fix 65 / 0, 63 / 0
 # 6.7.20 — a symlink loop answers -40 (6.7.20's a15, agent default 2026-12-13). Every path call that
 # walks a loop (CreateFileW, CreateDirectoryW, DeleteFileW, RemoveDirectoryW, MoveFileExW) — or a
 # chain past 63 links — fails ERROR_CANT_RESOLVE_FILENAME (1921), which had no row: -1 where Linux
@@ -948,10 +960,15 @@ esac
 ssym=$(swfn sys_symlink)
 nsym=$(printf '%s\n' "$ssym" | grep -c 'syscall(61502,' || true)
 case "$ssym" in
-    *'var r = syscall(61502, linkpath, target, kind | 2);'*'if (r != 0 - 22) { return r; }'*'return syscall(61502, linkpath, target, kind);'*)
+    *'var r = syscall(61502, linkpath, target, kind | 2);'*'if (r == 0 - 22) { r = syscall(61502, linkpath, target, kind); }'*)
         if [ "$nsym" = 2 ]; then ok
-        else bad "axis 5: sys_symlink makes $nsym CreateSymbolicLinkW calls (want 2: the flagged one, then the flagless retry behind \`r != 0 - 22\`)"; fi ;;
-    *) bad "axis 5: sys_symlink's flagless CreateSymbolicLinkW retry is not reachable only behind \`if (r != 0 - 22) { return r; }\`: $(printf '%s' "$ssym" | tail -5 | tr -s ' \n' '  ')" ;;
+        else bad "axis 5: sys_symlink makes $nsym CreateSymbolicLinkW calls (want 2: the flagged one, then the flagless retry behind \`r == 0 - 22\`)"; fi ;;
+    *) bad "axis 5: sys_symlink's flagless CreateSymbolicLinkW retry is not reachable only behind \`if (r == 0 - 22)\`: $(printf '%s' "$ssym" | tail -6 | tr -s ' \n' '  ')" ;;
+esac
+# 6.7.20: a -13 over an existing directory is -17 (real Windows refuses the link ERROR_ACCESS_DENIED).
+case "$ssym" in
+    *'if (r == 0 - 22) {'*'if (r == 0 - 13) {'*'if (_win_is_dir(linkpath) == 1) { return 0 - 17; }'*'return r;'*) ok ;;
+    *) bad "axis 5: sys_symlink does not answer a -13 over an existing directory -17 (after the retry, by asking the name): $(printf '%s' "$ssym" | tail -6 | tr -s ' \n' '  ')" ;;
 esac
 
 # axis 6, 6.7.16: static — the stdlib wrappers that hand an fd to a raw handle reroute ask

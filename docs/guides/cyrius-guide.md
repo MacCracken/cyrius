@@ -10240,6 +10240,7 @@ never fired and `file_close_r` was never `Err`.
 | `file_rename("missing", "x")`, or into a missing directory | -2 | -1 | -1; -2 since 6.7.16 |
 | `xsymlink(t, "missing_dir/l")` | -2 | -1 | -1; -2 since 6.7.16 |
 | `xsymlink(t, l)` over an existing `l` | -17 | -1 | -1; -17 since 6.7.16 |
+| `xsymlink(t, dir)` over an existing directory | -17 | -1 | -1; -13 since 6.7.16 (wine -17); -17 since 6.7.20 |
 | `xfsync(fd)` of a closed fd | -9 | -1 | -1; -9 since 6.7.16 |
 | `sys_unlink` / `xunlink` of a directory | -21 (-1 macOS: `EPERM`) | -1 | -1; -21 since 6.7.16 |
 | `sys_truncate(dir, n)` | -21 | -1 | -1; -21 since 6.7.16 |
@@ -10277,7 +10278,9 @@ directory -39 (`ERROR_DIR_NOT_EMPTY`; macOS answers its own 66), a missing path 
 -13 — where each answered -1 for every failure. So do `file_rename` / `sys_rename` (`MoveFileExW`),
 `xsymlink` / `sys_symlink` (`CreateSymbolicLinkW`) and `xfsync` / `sys_fsync` / `sys_fdatasync`
 (`FlushFileBuffers`) since the same release (6.7.16's D94): a missing source or directory -2, an
-existing link name -17, a closed fd -9; a link refused by Windows policy (no Developer Mode, not
+existing link name -17 (an existing DIRECTORY too, since 6.7.20: real Windows refuses that link
+`ERROR_ACCESS_DENIED`, so on its -13 the name is asked), a closed fd -9; a link refused by Windows
+policy (no Developer Mode, not
 elevated: `ERROR_PRIVILEGE_NOT_HELD`, which the table leaves -1) is still -1. A link's path errors
 come before that policy check, so a non-elevated process reads the same -2 / -17 (`sys_symlink`
 retries without `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` only when a Windows older than 10
