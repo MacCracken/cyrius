@@ -68,9 +68,11 @@ the category table is the *initial* fold, not the current pin (see
   IP literal vs DNS name, RFC 9525 §6.3 — shared by the native and libssl TLS backends, internal to the TLS
   stack); `lib/poison.cyr` (6.6.18: the shared poison core behind `cyrius fuzz --poison` — fill byte,
   redzones, report, exit 86 — and `poison_allocator()`).
-- **6.7.x — no new module files; new surface inside existing ones** (6.7.9): `sys_ppoll` in every
+- **6.7.0 – 6.7.18 — no new module files; new surface inside existing ones** (6.7.9): `sys_ppoll` in every
   syscall peer (and `sys_ioctl` / `sys_fstatat` on agnos, as -38 declines), `sock_set_nodelay` in
   `lib/net.cyr`, `f64_parse_n` in `lib/math.cyr`.
+- **6.7.19** — `lib/alloc_scope.cyr`, a platform sub-module of `alloc`: the allocation-scope state
+  (`alloc_push` / `alloc_pop` / `alloc_scope_used`, in `lib/alloc.cyr`) that every `alloc()` backend reads.
 - **6.7.21** — two new opt-in modules: `heap` (binary heap / priority queue, Rust `BinaryHeap`'s sift
   order) and `sort` (stable sorts with a fixed bottom-up merge order).
 
@@ -106,7 +108,7 @@ the category table is the *initial* fold, not the current pin (see
 | UI / E2E testing | **yantra** (folded v6.2.26; UI + end-to-end test framework) |
 | Compression | **sankoch** (folded v5.8.65) |
 | GPU | **mabda** (folded v6.0.x; opt-in `include "lib/mabda.cyr"`; current pin in [ecosystem.md](ecosystem.md)) |
-| Platform sub-modules (included by their parent, never directly) | alloc_windows / alloc_macos / alloc_agnos / alloc_cx (alloc) · args_win / args_macos / args_agnos (args) · async_win / async_macos / async_agnos (async) · fs_win (fs) · process_win / process_agnos (process) · regression_agnos (regression) · sync_windows / sync_macos (sync) · syscalls_x86_64_linux / syscalls_aarch64_linux / syscalls_linux_common / syscalls_macos / syscalls_windows / syscalls_x86_64_agnos (syscalls) · thread_win / thread_macos / thread_agnos (thread) |
+| Platform sub-modules (included by their parent, never directly) | alloc_windows / alloc_macos / alloc_agnos / alloc_cx / alloc_scope (alloc) · args_win / args_macos / args_agnos (args) · async_win / async_macos / async_agnos (async) · fs_win (fs) · process_win / process_agnos (process) · regression_agnos (regression) · sync_windows / sync_macos (sync) · syscalls_x86_64_linux / syscalls_aarch64_linux / syscalls_linux_common / syscalls_macos / syscalls_windows / syscalls_x86_64_agnos (syscalls) · thread_win / thread_macos / thread_agnos (thread) |
 
 ## See also
 
