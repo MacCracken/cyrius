@@ -370,7 +370,10 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                     # intrinsic (the call lowers to the intrinsic, or SIGSEGVs). A unit variant
                     # declares no fn and stays accepted (`E.mulh64`). CHANGELOG [6.6.20]
                     _RSV_INTRINSIC_DECL(S, vnoff, vti, 0);
-                    REGFN(S, _enum_ctor_noff(S, vnoff));
+                    var rfi = REGFN(S, _enum_ctor_noff(S, vnoff));
+                    # 6.7.21 (D6): a `: stack` payload constructor (fn flag 2097152), marked here, before any
+                    # body calls it; flag 256 (pass 2) also marks a wrapper forwarding its pair. CHANGELOG [6.7.21]
+                    if (is_stack_enum == 1) { if (ctor_arity == 1) { SFLG(S, rfi, GFLG(S, rfi) | 2097152); } }
                 }
             } else {
                 # Pass 2 enum init (emit_code == 1): just set constant values

@@ -501,6 +501,16 @@ var _dsr_sid = 0;
 var _dsr_fno = 0;
 var _dsr_at = 0;
 var _dsr_afi = 0;
+# 1 while a `: stack` variant's payload is judged (`_ssc_vpay`): `_dsr_rec` / `_ssv_at` then take a struct of ANY size.
+var _ssc_pay = 0;
+# `_rcv_big`, or at a variant's payload (`_ssc_pay` 1) every struct whose word is not its address: any size, not a
+# `Str` (a heap handle), a tuple or a dyn (`_dx_plain`). CHANGELOG [6.7.21]
+fn _ssc_big(S, sid): i64 {
+    if (_ssc_pay == 0) { return _rcv_big(S, sid); }
+    if (sid <= 0) { return 0; }
+    if (sid >= 2048) { return 0; }
+    return _dx_plain(S, sid);
+}
 fn _dsr_rec(S, ti): i64 {
     var sid = 0;
     var fno = 0;
@@ -521,7 +531,7 @@ fn _dsr_rec(S, ti): i64 {
         afi = cfi;
         at = c;
     }
-    if (_rcv_big(S, sid) == 0) { return 0; }
+    if (_ssc_big(S, sid) == 0) { return 0; }
     _dsr_sid = sid;
     _dsr_fno = fno;
     _dsr_at = at;
@@ -566,7 +576,7 @@ fn _ssv_at(S, a0, e): i64 {
     if (sid <= 0) { return 0; }
     if (sid >= 2048) { return 0; }
     if (_dx_plain(S, sid) == 0) { return 0; }
-    if (_rcv_big(S, sid) == 0) { return 0; }
+    if (_ssc_big(S, sid) == 0) { return 0; }
     _ssv_a = a;
     _ssv_e = pe;
     return sid;
@@ -648,6 +658,8 @@ fn _ssc_err(S, kind, x, y): i64 {
             _vsc_rtype(S);
         } elif (kind == 3) {
             PRSTR(": a struct value cannot be used as an integer");
+        } elif (kind == 4) {
+            PRSTR(": a struct value cannot be a variant's payload");
         } else {
             PRSTR(": a struct value cannot be passed to ");
             PRSTR(_vsc_pkind(x, y, kind));
@@ -665,6 +677,7 @@ fn _ssc_err(S, kind, x, y): i64 {
         PRSTR("'");
         if (kind == 1) { _vsc_pof(S, x, y); }
         if (kind == 2) { _vsc_bname(S, x); }
+        if (kind == 4) { _ssc_ptail(S, x); }
         PRSTR("\n");
         _err_excerpt(S);
         _had_error = 1;
@@ -672,6 +685,14 @@ fn _ssc_err(S, kind, x, y): i64 {
     }
     STI(S, sv);
     return 1;
+}
+# Kind 4's tail: ", passed to 'Ok' - carry a pointer to a record that outlives the call, or pack its bytes into an
+# integer" (`fi` the constructor). CHANGELOG [6.7.21]
+fn _ssc_ptail(S, fi): i64 {
+    PRSTR(", passed to '");
+    PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+    PRSTR("' - carry a pointer to a record that outlives the call, or pack its bytes into an integer");
+    return 0;
 }
 # PARSE_FACTOR, the factor [ti0, cursor) just parsed: refused when it is a struct value or call over 8 B in a word
 # slot `_sop_ctx` finds. 0 / 1.
@@ -733,6 +754,7 @@ fn _ssc_arg(S, fi, ord, t): i64 {
     if (_panic == 1) { return 0; }
     if (_syntax_only == 1) { return 0; }
     if (fi < 0) { return 0; }
+    if ((GFLG(S, fi) & 2097152) != 0) { return _ssc_vpay(S, fi, t); }   # 6.7.21 (D6): a `: stack` variant's payload
     if (GFDS(S, fi) == 0) { return 0; }
     if (GFTP(S, fi) != 0) { return 0; }   # a generic's base: T binds at the call
     var pk = _pbool_get(fi, ord);
@@ -747,6 +769,24 @@ fn _ssc_arg(S, fi, ord, t): i64 {
     if (_pvf_param(S, fi, ord) != 0) { return 0; }
     if (_dsr_rec(S, t) == 0) { return 0; }
     return _ssc_err(S, 1, fi, ord);
+}
+# ⛔ 6.7.21 (D6, the user's decision, 2026-12-14: "refuse at every size") — A STRUCT VALUE IS NO VARIANT PAYLOAD. A
+# `: stack` enum's payload constructor (`Ok`, `Err`, `Some`, a program's own; fn flag 2097152, set where pass 1
+# registers it) takes its payload in an untyped parameter, so `Ok(n)` passed the struct's word: an 8-byte `Nuc { z:
+# u32; a: u32 }` its bytes (0x380000001a), a 16 or 24-byte one its FIRST FIELD alone, silently — and binding the
+# payload back to a struct (`var n: Nuc = v;`, `var n: Nuc = f()?;`) reads that word as the struct's address (SIGSEGV,
+# or another record's fields). Refused at the argument [t, cursor), at EVERY size, by D111's machinery with the size
+# gate off (`_ssc_pay`): a struct value (`_ssv_at`: an inline local, a by-value parameter, a captured copy, an inline
+# global, a struct-typed field, `*p` of a `*T`) or a whole struct call, method or operator result (`_dsr_rec`), wrapped
+# or not, in a fn, a closure, a generic's instance or at top level. Its word stays where it is the value's address or a
+# scalar: a handle, a `*T`, a `Str`, a field of the value (`Ok(n.a)`), `load64(&n)`. 6.7.13's D5 (a) (an untyped
+# parameter takes the word) stands for every other fn. 0 / 1. CHANGELOG [6.7.21]
+fn _ssc_vpay(S, fi, t): i64 {
+    _ssc_pay = 1;
+    var r = _dsr_rec(S, t);
+    _ssc_pay = 0;
+    if (r == 0) { return 0; }
+    return _ssc_err(S, 4, fi, 0);
 }
 # PARSE_RETURN (`st` the value's first token, nothing parsed yet): the whole value a struct value or call over 8 B in
 # a fn DECLARED to return a scalar (no struct, `Str`, pointer, vector, bool, multi-value or `: T` return, `_ssc_rtp`; a

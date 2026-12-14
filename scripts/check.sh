@@ -1553,6 +1553,12 @@ _chk_gate "$ROOT/tests/gates/codegen/simd_direct_form.sh"
 # entirely unaffected, or the check would refuse the documented idiom at ~1,864 ecosystem sites.
 _chk_gate "$ROOT/tests/gates/frontend/stack_enum_lossy_context.sh"
 
+# 6.7.21 (D6, the user's decision, 2026-12-14) — a struct VALUE is no `: stack` variant's payload, at every size: `Ok(n)`
+# carried one word (an 8-byte record's bytes, a larger one's first field) and binding it back to a struct read that word
+# as an address (SIGSEGV). Refused naming the struct, every source and spelling, every backend's frontend; a pointer, a
+# handle, a `Str`, a field and packed bytes still carry (tests/tcyr/crossos/stack_payload_struct_carried.tcyr runs them).
+_chk_gate "$ROOT/tests/gates/diagnostics/stack_payload_struct_refused.sh"
+
 # v6.5.68: cycc's x86 LENGTH DECODER must be able to walk every function body cycc emits.
 # `DECODE_LEN` feeds `RA_SCAN_LOOPS`, which finds the backward edges that drive v6.5.35's
 # loop-aware live-interval extension in the register allocator — on the DEFAULT path — and

@@ -1,0 +1,137 @@
+# stack_payload_struct_carried.tcyr — 6.7.21 (D6, the user's decision, 2026-12-14: "refuse at every size"). A struct
+# VALUE is no `: stack` variant's payload (`Ok(n)`, `Err(n)`, `Some(n)`, a program's own variant), at every size:
+# tests/gates/diagnostics/stack_payload_struct_refused.sh pins the refusal. These rows run what a program writes
+# instead, on every host — the pair is an ABI (rax:rdx, x0:x1, cx's pair, Win64), so the record must arrive whole:
+#   - a pointer to a record that outlives the call (a handle, a `*T`, a `Str`), read back through a handle, a `*T`
+#     parameter or `?`;
+#   - the record's bytes packed into an integer (`load64(&n)` of an 8-byte record, `z | (a << 32)`), unpacked by the
+#     receiver;
+#   - a field of the value (`Ok(s.b)`), which is that field.
+# Through 6.7.20 `Ok(n)` compiled and carried ONE word — an 8-byte record's bytes, a 16 / 24-byte record's first field
+# alone — and binding it back to a struct read that word as an address (the filed repro: SIGSEGV).
+# An ordinary untyped fn still takes a record's word (6.7.13's D5 (a), kept whole by D6): `ok_via(0, n)`.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/result.cyr"
+include "lib/tagged.cyr"
+include "lib/assert.cyr"
+
+struct Nuc { z: u32; a: u32; }
+struct Two { a; b; }
+struct Three { a; b; c; }
+enum Slot: stack { Empty(); Held(x); }
+
+var REC: Three = Three { 26, 56, 3 };
+
+# ── a pointer to a record that outlives the call ──
+fn nuc_rec(z, a): Result {
+    var h: Nuc = alloc(8);
+    h.z = z;
+    h.a = a;
+    return Ok(h);
+}
+fn nuc_via_q(z, a): Result {
+    var n: Nuc = nuc_rec(z, a)?;
+    return Ok(n.a);
+}
+fn two_rec(a, b): Result {
+    var h: Two = alloc(16);
+    h.a = a;
+    h.b = b;
+    if (a < 0) { return Err(h); }
+    return Ok(h);
+}
+fn three_sum(p: *Three): i64 { return p.a + p.b + p.c; }
+fn rec_ptr(): Option {
+    var p: *Three = &REC;
+    return Some(p);
+}
+fn rec_slot(k): i64 {
+    if (k == 0) { return Empty(); }
+    return Held(&REC);
+}
+fn str_res(): Result { return Ok(str_from("abc")); }
+
+fn g_pointer(): i64 {
+    var t, v = nuc_rec(26, 56);
+    var n: Nuc = v;
+    assert_eq(t, Ok, "handle payload: the tag");
+    assert_eq(n.z, 26, "handle payload: z read back through the handle");
+    assert_eq(n.a, 56, "handle payload: a read back through the handle");
+    var tq, vq = nuc_via_q(26, 56);
+    assert_eq(tq, Ok, "a handle bound through ?: the tag");
+    assert_eq(vq, 56, "a handle bound through ?: a");
+    var t2, v2 = two_rec(26, 56);
+    var w: Two = v2;
+    assert_eq(w.a + w.b, 82, "16-byte record through a handle: both fields");
+    var te, ve = two_rec(0 - 1, 9);
+    var we: Two = ve;
+    assert_eq(te, Err, "16-byte record through Err: the tag");
+    assert_eq(we.b, 9, "16-byte record through Err: b");
+    var t3, v3 = rec_ptr();
+    assert_eq(t3, Some, "a *T payload: the tag");
+    assert_eq(three_sum(v3), 85, "24-byte record through a *T payload: every field");
+    REC.c = 4;
+    assert_eq(three_sum(v3), 86, "a *T payload is the record itself, not a copy");
+    REC.c = 3;
+    var ts, vs = rec_slot(1);
+    assert_eq(three_sum(vs), 85, "a program's own : stack variant carries the pointer");
+    var tn, vn = rec_slot(0);
+    assert_eq(tn, Empty, "the nullary variant: its tag");
+    var tt, vt = str_res();
+    assert_eq(str_len(vt), 3, "a Str payload is its handle");
+    return 0;
+}
+
+# ── the record's bytes packed into an integer ──
+fn nuc_pack(z, a): Result {
+    var n: Nuc;
+    n.z = z;
+    n.a = a;
+    return Ok(load64(&n));
+}
+fn nuc_pack2(z, a): Result { return Ok(z | (a << 32)); }
+
+fn g_packed(): i64 {
+    var t, v = nuc_pack(26, 56);
+    assert_eq(v, 0x380000001a, "load64(&n) of an 8-byte record: its bytes");
+    var m: Nuc;
+    store64(&m, v);
+    assert_eq(m.z, 26, "unpacked: z");
+    assert_eq(m.a, 56, "unpacked: a");
+    var t2, v2 = nuc_pack2(26, 56);
+    assert_eq(v2, v, "z | (a << 32) is the same word");
+    assert_eq(v2 >> 32, 56, "unpacked by shift: a");
+    return 0;
+}
+
+# ── a field of the value, and an ordinary untyped fn's word ──
+fn two_b(a, b): Result {
+    var s: Two;
+    s.a = a;
+    s.b = b;
+    if (a < 0) { return Err(s.a); }
+    return Ok(s.b);
+}
+fn nuc_via(z, a): Result {
+    var n: Nuc;
+    n.z = z;
+    n.a = a;
+    return ok_via(0, n);
+}
+
+fn g_field(): i64 {
+    var t, v = two_b(26, 56);
+    assert_eq(v, 56, "Ok(s.b): the field");
+    var te, ve = two_b(0 - 7, 56);
+    assert_eq(ve, 0 - 7, "Err(s.a): the field");
+    var tw, vw = nuc_via(26, 56);
+    assert_eq(vw, 0x380000001a, "ok_via(0, n): an untyped parameter takes an 8-byte record's word (D5 (a))");
+    return 0;
+}
+
+g_pointer();
+g_packed();
+g_field();
+var r = assert_summary();

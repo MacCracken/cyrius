@@ -2227,7 +2227,8 @@ struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct
 (`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar (*a struct value cannot be returned
 as i64 - …*), the left operand of an operator that does not dispatch (`q == r`, `q % 2`), a condition, an index, a
 range bound or a `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the
-first word. Unchanged by their own rules: an UNTYPED parameter and an indirect call's argument take the word
+first word. Unchanged by their own rules: an UNTYPED parameter (not a `: stack` variant's payload, 6.7.21's D6)
+and an indirect call's argument take the word
 (§ *A struct value into a pointer of another kind*), a fn with no declared return hands back both words (`var a, b =
 f();`), and an operand after an integer one or under a unary `-` / `~` / `!` is word arithmetic (§ *An integer
 operator's result is an integer*). A generic's instance is judged the same (6.7.21): a name typed by a type parameter
@@ -2774,7 +2775,8 @@ there (6.7.12) and a struct of another type into a `*Q` is (6.7.3). Write `ri(&s
 Through 6.7.12 it compiled and passed s's first field as the address (a fault on every target, or a
 read through whatever that field held). A handle (`var h: Pt = alloc(16);`), a `*Pt` and a `Str`
 hold the address in their word and pass it as before; a `*Pt` parameter still takes `&s` itself
-(6.6.20), and an untyped parameter the word. Since 6.7.14 so is every other struct VALUE there, as
+(6.6.20), and an untyped parameter the word — but a `: stack` variant's constructor (`Ok`, `Err`,
+`Some`, a program's own) refuses a struct value at every size (6.7.21, D6: § *The value form*). Since 6.7.14 so is every other struct VALUE there, as
 its vector twin is at every source (D31): a struct-typed field `ri(w.s)`, a by-value struct call
 `ri(mk())`, a method or operator result `ri(o.dup())` / `ri(a + b)`, a dereference `ri(*pp)` /
 `ri(**pp)` of a `*Pt` / `**Pt` — wrapped or not — reports `cannot pass 's' to a parameter that is
@@ -7621,6 +7623,21 @@ fn use_res(): i64 {
   (`var v = f()?;`) and as a bare statement (`f()?;`). Propagating out of the enclosing function
   means *returning* a pair, so the Err path re-emits **both** halves — a version that restored
   only the tag would hand the caller a stale payload.
+- **The payload is one word, so a struct VALUE is no payload — at every size** (6.7.21; the user's
+  decision D6, 2026-12-14). `Ok(n)`, `Err(n)`, `Some(n)` or a program's own variant `V(n)` with `n`
+  a struct value — a local, a by-value parameter, a captured copy, a global, a struct-typed field,
+  `*p` of a `*T`, a struct-returning call, method or operator result, wrapped or not, in a fn, a
+  generic's instance or at top level — is refused at the argument: *a struct value cannot be a
+  variant's payload - 'n' is the struct 'Nuc', passed to 'Ok' - carry a pointer to a record that
+  outlives the call, or pack its bytes into an integer*. Through 6.7.20 it compiled and carried
+  one word — an 8-byte record's bytes (`Nuc { z: u32; a: u32 }` as `0x380000001a`), a 16 or 24-byte
+  record's FIRST FIELD alone — and binding the payload back to a struct (`var n: Nuc = v;`,
+  `var n: Nuc = f()?;`) declares a handle, which read that word as the record's address (a
+  SIGSEGV, or another record's fields). Carry the record as a pointer to storage that outlives
+  the call — a handle (`var h: Nuc = alloc(8); .. return Ok(h);`, read back with `var n: Nuc =
+  v;` or `f()?`), a `*T`, a `Str` — or as its bytes in an integer (`Ok(load64(&n))` for 8 bytes,
+  `Ok(z | (a << 32))`), or carry a field (`Ok(n.a)`). An ordinary fn's untyped parameter still
+  takes the word (6.7.13's D5 (a)): `ok_via(0, n)` compiles as before.
 
 #### Bind the pair as a pair — the refusals
 
