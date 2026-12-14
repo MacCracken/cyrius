@@ -36,11 +36,71 @@ fn strlen(s: cstring): i64 {
 }
 
 # Compare two null-terminated strings. Returns 1 if equal, 0 if not.
+#
+# One pass, eight bytes a step, stopping at the first difference or at a's NUL (6.7.20 took strlen of
+# both, then memeq: three passes). A word holding a's NUL compares only through it: the mask
+# (lowest flag << 1) - 1 keeps the bytes up to the NUL (the zero test's lowest flag is a true zero; a
+# flag in byte 7 shifts out and the mask is all ones). A word is read only while every byte before it
+# compared equal and none was a NUL, so no read passes either string's end by more than its own
+# word. x86, cx and PE load unaligned words while a + i and b + i are both 8 or more bytes from the end
+# of their 4 KiB pages, else a byte step — no load crosses into a page the strings do not reach.
+# aarch64 loads only aligned words (the MMU-off rule): when a and b are equal mod 8, the aligned words
+# holding them, the bytes before a and b forced to 0xFF in both first words (equal, and no NUL); when
+# they are not, one byte loop. CHANGELOG [6.7.21]
 fn streq(a: cstring, b: cstring): i64 {
-    var la = strlen(a);
-    var lb = strlen(b);
-    if (la != lb) { return 0; }
-    return memeq(a, b, la);
+    var lo = 0x0101010101010101;
+    var hi = 0x8080808080808080;
+    var va = 0;
+    var vb = 0;
+    #ifdef CYRIUS_ARCH_AARCH64
+    if (((a ^ b) & 7) == 0) {
+        var k = a & 7;
+        var m0 = (1 << (k << 3)) - 1;
+        var pa = a - k;
+        var pb = b - k;
+        va = load64(pa) | m0;
+        vb = load64(pb) | m0;
+        while (((va - lo) & ~va & hi) == 0) {
+            if (va != vb) { return 0; }
+            pa = pa + 8;
+            pb = pb + 8;
+            va = load64(pa);
+            vb = load64(pb);
+        }
+        var z = (va - lo) & ~va & hi;
+        if (((va ^ vb) & (((z & (0 - z)) << 1) - 1)) != 0) { return 0; }
+        return 1;
+    }
+    var t = 0;
+    var c = load8(a);
+    while (c == load8(b + t)) {
+        if (c == 0) { return 1; }
+        t = t + 1;
+        c = load8(a + t);
+    }
+    return 0;
+    #else
+    var i = 0;
+    while (1) {
+        if (((a + i) & 4095) <= 4088 && ((b + i) & 4095) <= 4088) {
+            va = load64(a + i);
+            vb = load64(b + i);
+            var zz = (va - lo) & ~va & hi;
+            if (zz != 0) {
+                if (((va ^ vb) & (((zz & (0 - zz)) << 1) - 1)) != 0) { return 0; }
+                return 1;
+            }
+            if (va != vb) { return 0; }
+            i = i + 8;
+        } else {
+            var ca = load8(a + i);
+            if (ca != load8(b + i)) { return 0; }
+            if (ca == 0) { return 1; }
+            i = i + 1;
+        }
+    }
+    return 0;
+    #endif
 }
 
 # Compare first n bytes. Returns 1 if equal, 0 if not; n <= 0 compares nothing (1).

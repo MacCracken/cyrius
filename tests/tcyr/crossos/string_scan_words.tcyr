@@ -44,6 +44,20 @@
 # mask dropped (21), the tail mask a byte long (2,663), the merge shifting v by sh instead of 64 - sh (13,896),
 # the byte tail dropped after the merge (33,236), one more aligned word read in the merge, or its upper word read
 # before the lower word's bytes compared at a page start (each SIGSEGV).
+#
+# streq (stdlib pass P1). Through 6.7.20 strlen twice, then memeq: three passes. Now one: x86 / cx / PE compare
+# unaligned words while both strings are 8+ bytes from a 4 KiB page end (else a byte step), a word holding a's
+# NUL compared only through it (the mask from the zero test's LOWEST flag); aarch64 compares aligned words when
+# a and b are equal mod 8 (the bytes before them forced to 0xFF in both), a byte loop when not. The rows: every
+# offset pair, every length 0-300, the bytes below a NUL-filled and below b 0xFF, the bytes after the NULs
+# different (0x01 after a's: a borrow source), b or a one byte longer, b's byte flipped / b ending / a ending
+# at every position (n <= 40) or at 0, 7, n / 2, n - 1; NULs as a guard page's last byte (both strings at a
+# guard, or one), strings on the first bytes after a guard. Mutations (2026-12-14; 6.7.20's streq passes every
+# row): x86 — the mask through the NUL dropped (16,896 wrong), the mask from the highest flag (14,528), the
+# word's inequality test dropped (190,976 wrong, then SIGSEGV), the page test dropped, a byte late, or tested
+# on a alone, or the byte step's NUL test dropped (each SIGSEGV at the guard); aarch64 — the mask of the bytes
+# before a dropped or a byte short (2,107), the mask through the NUL dropped (2,107), the word's inequality or
+# the byte loop's NUL test dropped (wrong, then SIGSEGV), the aligned arm for every pair (SIGSEGV at a guard).
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
@@ -405,5 +419,190 @@ while (_sw_ek <= 24) {
 }
 assert_eq(_sw_eg, 0, "memeq answers 0, reading nothing past the guard, in every case");
 assert_eq(_sw_egn, 24 * 2 * 8 * 24 * 2, "every case ran (k 1-24 x 2 differences x 8 offsets x 24 n x 2 orders)");
+
+# ================================================================
+# streq — one pass (x86 / cx / PE: unaligned words while both are 8+ bytes from a 4 KiB page end; aarch64:
+# aligned words when a and b are equal mod 8, the bytes before them forced to 0xFF, else a byte loop).
+# ================================================================
+
+fn _sw_ref_streq(a, b) {
+    var i = 0;
+    while (load8(a + i) == load8(b + i)) {
+        if (load8(a + i) == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+var _sw_scases = 0;
+var _sw_sbadref = 0;
+
+# 1 when streq(a, b) answers `want` (and counts the case).
+fn _sw_seq_is(a, b, want) {
+    _sw_scases = _sw_scases + 1;
+    if (streq(a, b) == want) { return 1; }
+    return 0;
+}
+
+# Ends s at n: a NUL, then `post` in the 8 bytes after it.
+fn _sw_send(s, n, post) {
+    store8(s + n, 0);
+    var j = 1;
+    while (j <= 8) {
+        store8(s + n + j, post);
+        j = j + 1;
+    }
+    return s;
+}
+
+# The wrong answers when a string of n bytes is changed at p (kind 0: b's byte flipped; 1: b ends at p;
+# 2: a ends at p).
+fn _sw_streq_at(a, b, n, p, kind) {
+    var s = b;
+    if (kind == 2) { s = a; }
+    var old = load8(s + p);
+    if (kind == 0) { store8(s + p, old ^ 128); } else { store8(s + p, 0); }
+    var bad = 1 - _sw_seq_is(a, b, 0);
+    store8(s + p, old);
+    return bad;
+}
+
+# streq over a and b (the same 320 non-NUL bytes from _sw_fill; a's 8 bytes below hold 0x00, b's 0xFF) at every
+# length n 0..300: equal (the 8 bytes after a's NUL 0x01, after b's 0x80) -> 1; b longer, a longer -> 0; then
+# b's byte flipped, b ending early, a ending early, at every position for n <= 40 and at 0, 7, n / 2, n - 1
+# above -> 0. The wrong answers; `ref` 1 also checks the byte-loop reference on the equal cases.
+fn _sw_streq_pair(a, b, ref) {
+    var j = 1;
+    while (j <= 8) {
+        store8(a - j, 0);
+        store8(b - j, 255);
+        j = j + 1;
+    }
+    j = 0;
+    while (j < 320) {
+        var c = load8(_sw_fill + (j & 15));
+        store8(a + j, c);
+        store8(b + j, c);
+        j = j + 1;
+    }
+    var bad = 0;
+    var n = 0;
+    while (n <= 300) {
+        _sw_send(a, n, 1);
+        _sw_send(b, n, 128);
+        if (_sw_seq_is(a, b, 1) == 0) { bad = bad + 1; }
+        if (ref == 1) {
+            if (_sw_ref_streq(a, b) != 1) { _sw_sbadref = _sw_sbadref + 1; }
+        }
+        # b longer by one byte, then a longer by one byte
+        store8(b + n, 65);
+        store8(b + n + 1, 0);
+        if (_sw_seq_is(a, b, 0) == 0) { bad = bad + 1; }
+        if (_sw_seq_is(b, a, 0) == 0) { bad = bad + 1; }
+        store8(b + n, 0);
+        store8(b + n + 1, 128);
+        var kind = 0;
+        while (kind < 3) {
+            if (n <= 40) {
+                var p = 0;
+                while (p < n) {
+                    bad = bad + _sw_streq_at(a, b, n, p, kind);
+                    p = p + 1;
+                }
+            } else {
+                bad = bad + _sw_streq_at(a, b, n, 0, kind) + _sw_streq_at(a, b, n, 7, kind);
+                bad = bad + _sw_streq_at(a, b, n, n / 2, kind) + _sw_streq_at(a, b, n, n - 1, kind);
+            }
+            kind = kind + 1;
+        }
+        # the fill back over [n, n + 9)
+        j = n;
+        while (j <= n + 8) {
+            var c2 = load8(_sw_fill + (j & 15));
+            store8(a + j, c2);
+            store8(b + j, c2);
+            j = j + 1;
+        }
+        n = n + 1;
+    }
+    return bad;
+}
+
+test_group("streq: every offset pair 0-7 x 0-7, every length 0-300, longer / shorter / a byte differing");
+var _sw_sbad = 0;
+_sw_oa = 0;
+while (_sw_oa < 8) {
+    var _sw_sob = 0;
+    while (_sw_sob < 8) {
+        var _sw_sref = 0;
+        if (_sw_oa == _sw_sob) { _sw_sref = 1; }
+        _sw_sbad = _sw_sbad + _sw_streq_pair(_sw_ma + 16 + _sw_oa, _sw_mb + 16 + _sw_sob, _sw_sref);
+        _sw_sob = _sw_sob + 1;
+    }
+    _sw_oa = _sw_oa + 1;
+}
+assert_eq(_sw_sbad, 0, "streq answers 1 for equal strings and 0 for every other shape, in every case");
+assert_eq(_sw_sbadref, 0, "the byte-loop reference agrees on the equal cases (the 8 pairs equal mod 8)");
+# per pair: 301 equal + 602 longer + 3 x (820 (every position, n 1..40) + 260 x 4 (n 41..300)) = 6,483
+assert_eq(_sw_scases, 64 * 6483, "the sweep ran every case (64 offset pairs x 6,483)");
+assert_eq(streq("", ""), 1, "streq(\"\", \"\") -> 1");
+assert_eq(streq("", "a"), 0, "streq(\"\", \"a\") -> 0");
+assert_eq(streq("a", ""), 0, "streq(\"a\", \"\") -> 0");
+assert_eq(streq("prompt-hash-1", "prompt-hash-1"), 1, "streq of two 13-byte literals -> 1");
+assert_eq(streq("prompt-hash-1", "prompt-hash-2"), 0, "the last byte differs -> 0");
+assert_eq(streq("\x01\x80\xff", "\x01\x80\xff"), 1, "streq(\"\\x01\\x80\\xff\", same) -> 1");
+
+test_group("streq at guard pages: the NULs as the last byte before one, the strings on the first bytes after one");
+var _sw_sg = 0;
+var _sw_sk = 0;
+while (_sw_sk <= 64) {
+    var _sw_sx = _sw_hi - _sw_sk - 1;
+    var _sw_sy = _sw_hi2 - _sw_sk - 1;
+    var _sw_sj = 0;
+    while (_sw_sj < _sw_sk) {
+        store8(_sw_sx + _sw_sj, 97 + (_sw_sj % 26));
+        store8(_sw_sy + _sw_sj, 97 + (_sw_sj % 26));
+        _sw_sj = _sw_sj + 1;
+    }
+    store8(_sw_sx + _sw_sk, 0);
+    store8(_sw_sy + _sw_sk, 0);
+    # both NULs at a guard (equal mod 8)
+    if (streq(_sw_sx, _sw_sy) != 1) { _sw_sg = _sw_sg + 1; }
+    if (_sw_sk > 0) {
+        store8(_sw_sy + _sw_sk - 1, 48);
+        if (streq(_sw_sx, _sw_sy) != 0) { _sw_sg = _sw_sg + 1; }
+        store8(_sw_sy + _sw_sk - 1, 97 + ((_sw_sk - 1) % 26));
+    }
+    # one NUL at a guard, the other string at each offset of a buffer: equal, and longer by one byte
+    var _sw_so = 0;
+    while (_sw_so < 8) {
+        var _sw_sz = _sw_ma + 16 + _sw_so;
+        memcpy(_sw_sz, _sw_sx, _sw_sk + 1);
+        if (streq(_sw_sx, _sw_sz) != 1) { _sw_sg = _sw_sg + 1; }
+        if (streq(_sw_sz, _sw_sx) != 1) { _sw_sg = _sw_sg + 1; }
+        store8(_sw_sz + _sw_sk, 120);
+        store8(_sw_sz + _sw_sk + 1, 0);
+        if (streq(_sw_sx, _sw_sz) != 0) { _sw_sg = _sw_sg + 1; }
+        if (streq(_sw_sz, _sw_sx) != 0) { _sw_sg = _sw_sg + 1; }
+        _sw_so = _sw_so + 1;
+    }
+    # on the first bytes after the lower guards (NULs below them)
+    if (_sw_sk <= 24) {
+        var _sw_sst = 0;
+        while (_sw_sst < 8) {
+            memset(_sw_lo, 0, 40);
+            memset(_sw_lo2, 0, 40);
+            memcpy(_sw_lo + _sw_sst, _sw_sx, _sw_sk + 1);
+            memcpy(_sw_lo2 + 7 - _sw_sst, _sw_sx, _sw_sk + 1);
+            if (streq(_sw_lo + _sw_sst, _sw_lo2 + 7 - _sw_sst) != 1) { _sw_sg = _sw_sg + 1; }
+            memset(_sw_lo2, 0, 40);
+            memcpy(_sw_lo2 + _sw_sst, _sw_sx, _sw_sk + 1);
+            if (streq(_sw_lo + _sw_sst, _sw_lo2 + _sw_sst) != 1) { _sw_sg = _sw_sg + 1; }
+            _sw_sst = _sw_sst + 1;
+        }
+    }
+    _sw_sk = _sw_sk + 1;
+}
+assert_eq(_sw_sg, 0, "streq at the guards: every length 0-64, every offset mod 8, both orders");
 
 var r = assert_summary();

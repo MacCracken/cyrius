@@ -17,7 +17,7 @@ Memory and string operations on null-terminated C strings.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `strlen` | `strlen(s) → len` | Length of null-terminated string. Reads whole 8-aligned words, the one holding `s` first (its bytes before `s` masked), so the cost does not depend on `s`'s offset mod 8; every word read holds a byte of the string, so it never crosses a page (6.7.21) |
-| `streq` | `streq(a, b) → 0/1` | Compare two strings for equality |
+| `streq` | `streq(a, b) → 0/1` | Compare two strings for equality. One pass, eight bytes a step, stopping at the first difference or NUL (6.7.21; was strlen twice then memeq); no read crosses into a page past either string |
 | `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes (1 for n <= 0). Eight bytes a compare (6.7.21), and like the byte loop it replaced it reads no page beyond the first differing byte's: `memeq(p, "true", 4)` with a shorter NUL-terminated buffer at `p` is safe (aarch64: aligned loads only, so it runs with the MMU off) |
 | `memcpy` | `memcpy(dst, src, n) → dst` | Copy n bytes; the ranges must not overlap |
 | `memmove` | `memmove(dst, src, n) → dst` | Copy n bytes, correct for any overlap (6.7.19) |
