@@ -31,6 +31,7 @@
 #      fallback (an untyped base, a pointer hop, a method)
 #   W  warning (i) at its L:C with its words at each site and spelling, the advice naming the `*T` operand (`p + i`,
 #      `i +% bs`, `(bs) + i`); NOT on an untyped copy (D18's warning alone), a literal 0 step (`p + 0`, `0 + p`),
+#      a scalar pointer's step (`*i32` into a `*Q4`, `*i64` into a `*u8`),
 #      a `: *Q4` return of an untyped parameter, `&o + 40`, a same-struct step, `p - q`, an unstepped `p`, a same-size
 #      scalar `*U`
 #   M  warning (ii) at its L:C with its words for a `*T` parameter / local / global, a handle, `n + &p`, `(&p) - 8`,
@@ -209,6 +210,9 @@ warns w16 "4:45: $WIN (\`var a = bs; a + offsetof(Bone, f)\`)" 1 "W16: (bs) + i 
 # find: both warnings fired on `p + 0`, and warning (ii) on two crossos tests' deliberate `&pb + 0`).
 warns w17 "" 0 "W17: none on a literal 0 step: p + 0, 0 + p, p - (0), (p) + (0)" "${H}fn f(p: *Bone): i64 { var q: *Q4 = p + 0; q = 0 + p; q = p - (0); q = (p) + (0); return q; }\n${T}"
 warns w18 "4:38: $WI" 1 "W18: p + 0 + 1 still steps one record" "${H}fn f(p: *Bone): i64 { var q: *Q4 = p + 0 + 1; return q; }\n${T}"
+# Warning (i) is a struct's records stepped (`_hl_psid`): a scalar pointer's step is no record, whatever it is stored
+# into (the guide says so since the review: it had read "a `*T` ... of another element size").
+warns w19 "" 0 "W19: none on a scalar pointer stepped: a *i32 + 4 into a *Q4, a *i64 + 4 into a *u8" "${H}fn f(p: *i32): i64 { var q: *Q4 = p + 4; return q; }\nfn g(p: *i64): i64 { var q: *u8 = p + 4; return q; }\n${T}"
 warns w12 "" 0 "W12: none on a : *Q4 return of an untyped u + 36, &o + 40, a same-struct p + 1 / p - 1, p - q, an unstepped p, a same-size *i64" "${H}struct S8 { a; }\nfn rot_at(u): *Q4 { return u + 36; }\nfn g(): i64 { var o: Bone; var a = &o + 40; return a; }\nfn h(p: *Bone, r: *Bone): i64 { var q: *Bone = p + 1; q = p - 1; var d = p - r; var z: *Q4 = p; return d; }\nfn k(s: *S8): i64 { var w: *i64 = s + 1; return w; }\n${T}"
 
 echo "M. warning (ii): &p + n of a pointer's or a handle's own slot"
@@ -280,6 +284,6 @@ refused o23 "9:32: $STUBM" "O23: offsetof(Pair<i64, T>, b.z), T in the second sl
 _kept k07 8 "O24: offsetof(Box<T>, v.z) at g<Q4>() is 8" "${H}${G}fn g<T>(): i64 { return offsetof(Box<T>, v.z); }\nfn main(): i64 { return g<Q4>(); }\nvar r = main();\nsyscall(60, r);\n"
 _kept k08 96 "O25: offsetof(Box<T>, n) and offsetof(Pair<T, Q4>, b.z) keep their i64 instances (8, 16)" "${H}${G}fn g<T>(): i64 { return offsetof(Box<T>, n); }\nfn h<T>(): i64 { return offsetof(Pair<T, Q4>, b.z); }\nfn main(): i64 { return g<i64>() * 10 + h<i64>(); }\nvar r = main();\nsyscall(60, r);\n"
 
-if [ "$rows" -lt 79 ]; then bad "the gate ran $rows rows (floor 79): a row set went missing"; fi
+if [ "$rows" -lt 80 ]; then bad "the gate ran $rows rows (floor 80): a row set went missing"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $NAME — $fails of $rows row(s) red"; exit 1; fi
 echo "PASS: $NAME — $rows rows: the filed repro verbatim (one warning, the same output, on $LEGS); the refusal's advice per base (a *T parameter / local / global / self, a handle local / global, a nested field, both return paths, a value local / parameter / global, the fallback); warning (i) at every D18 site and spelling, none on the nine correct forms; warning (ii) on a *T, a handle, n + &p, a *i64, none on a value / a distance / an array; offsetof's refusals by name in each context, in sync, a stub at i64, the program's own offsetof kept"

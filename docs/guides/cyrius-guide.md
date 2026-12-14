@@ -1428,7 +1428,8 @@ the refusal says which base x is: a struct value *write `&o + offsetof(Bone, rot
 copy (`var a = p; a + offsetof(Bone, rot.y)`)*; a handle (its slot holds the address) *write `h +
 offsetof(Bone, rot.y)`*; anything else both readings. Through 6.7.20 it said *write `&x + offset` or reach it
 through a `*T`*, right for a value only: read for a `p: *Bone`, `p + 40` steps 40 records and `&p + 40` is 40
-bytes past p's own slot (both warn since 6.7.21, below). A field is also reached through a pointer (`var p: *S =
+bytes past p's own slot (since 6.7.21 `&p + 40` warns, and `p + 40` does when it is stored into a `*U` of another
+record — below; handed to `store32` it stays silent). A field is also reached through a pointer (`var p: *S =
 &x; p.f`). Through 6.7.12 `&x.f` failed to parse at its `.` (`expected ')', got '.'`). ⚠ Before
 6.7.8 every `*p` loaded 8 bytes and every `*p = v` / `*p OP= v` stored 8, whatever `T`: `*q = 5`
 through a `*i32` zeroed the next element, `*p = 1.5` through a `*f32` stored 1.5's f64 bits as a
@@ -1441,14 +1442,17 @@ is a pointer, not a `T`: `p + 1` on a `p: *f32` parameter is address arithmetic 
 float add), and on a `p: *Pt` parameter it is not `Pt`'s `+` overload — `p.x` still reads
 through it. To step in bytes, use an untyped address (`&buf + i * 4`, or `var q = p;`).
 Two spellings that step records or a slot where bytes were meant warn (6.7.21, the issue's warnings with the user's
-D7; text only, nothing compiles differently): a `*T` plus or minus an integer stored into a `*U` of another struct,
-or of another element size — `var q: *Q4 = p + 36;` with `p: *Bone` is 36 Bones on (*'\*Bone' + n steps n whole
-records (52 bytes each), stored into a '\*Q4' - for a field's address add `offsetof(Bone, f)` to an untyped copy
-...*) — at every site the non-pointer warning below covers (a declaration, a declaration-zone global, an assignment
-to a local, parameter or global, a `for` step); and `&p + n` / `&p - n` / `n + &p` with `p` a typed pointer or a
-struct handle, which is n bytes from p's own slot (*'&p' is the address of the pointer 'p' itself, not of the
-'Bone' it points at - ...*). An untyped copy's `u + 36`, a `: *Q4` fn's `return u + 36;`, `&o + 40` of a struct
-value, a same-struct `p + 1` and `p - q` are silent.
+D7; text only, nothing compiles differently): a `*T` with T a struct plus or minus an integer, stored into a `*U` of
+another struct or of another element size — `var q: *Q4 = p + 36;` with `p: *Bone` is 36 Bones on (*'\*Bone' + n
+steps n whole records (52 bytes each), stored into a '\*Q4' - for a field's address add `offsetof(Bone, f)` to an
+untyped copy (`var a = p; a + offsetof(Bone, f)`)*, the copy named after the `*T` operand) — at every site the
+non-pointer warning below covers (a declaration, a declaration-zone global, an assignment to a local, parameter or
+global, a `for` step); and `&p + n` / `&p - n` / `n + &p` with `p` a typed pointer or a struct handle, which is n
+bytes from p's own slot (*'&p' is the address of the pointer 'p' itself, not of the 'Bone' it points at - ...*).
+Neither warns on a `: *Q4` fn's `return u + 36;` of an untyped `u`, `&o + 40` of a struct value, a same-struct `p +
+1`, `p - q`, a step of a scalar pointer (`p + 4` of a `*i32` or a `*i64`, stored into a `*Q4` or a `*u8`), or a
+literal 0 step (`p + 0`, `&p + 0`: no offset, as the non-pointer warning exempts a literal 0); an untyped copy's
+`u + 36` stored into a `*Q4` gets the non-pointer warning below instead, as designed.
 `n + p` steps like `p + n`. A narrow scalar — a `u8` / `i8` / … / `i32` local, global or parameter —
 is an integer, never a pointer: `w - q` is `n - p`, `w + q` steps `q`'s `sizeof(T)`, and
 `var r: *u32 = w;` warns. (Through 6.7.10 a narrow LOCAL was a one-byte pointer to these rules:
