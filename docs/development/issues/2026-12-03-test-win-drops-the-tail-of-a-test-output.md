@@ -1,7 +1,7 @@
 # `cyrius test --win` sometimes drops the tail of a test's output, and counts the test as passed — open
 
 **Status:** 🟡 **OPEN** — measured on cyrius 6.7.18 (x86_64 Linux host, wine), 2026-12-03.
-**Placement:** 6.7.21 — the Windows repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: no placement line) — never 7.x.
+**Placement:** 6.7.21 — the Windows repairs (suitea lane, wave 1, unit T1; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
 **Discovered:** 2026-12-03, by sharira's Rust → Cyrius port (its `scripts/gates.sh`, which compares every target's
 test output with ELF's; `sharira/docs/development/port-parity.md` §12, §18, §19).
 **Severity:** Medium (tooling). Nothing a test computes is wrong, but a gate that reads the output cannot tell a

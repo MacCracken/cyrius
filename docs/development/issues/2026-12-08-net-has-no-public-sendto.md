@@ -1,7 +1,7 @@
 # lib/net has no public `sendto`, and `sys_sendto` declines on Windows — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): lib/net.cyr sends only on a connected socket (`sock_send`, :791); `sys_sendto` is lib/syscalls' raw call, and on Windows it returns -38 (-ENOSYS, lib/syscalls_windows.cyr:739).
-**Placement:** 6.7.21 — the net, async and sync repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unpinned — 6.x-line backlog) — never 7.x.
+**Placement:** 6.7.21 — the net, async and sync repairs (netsync lane, wave 1, unit N1; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
 **Discovered:** 2026-12-08, by sandhi 1.14.6's mDNS one-shot query.
 **Severity:** Low. A consumer reaches for a raw syscall and a private address filler, and cannot send a datagram to an address on Windows at all.
 **Affects:** cyrius ≤ 6.7.18 (`lib/net.cyr`, `lib/syscalls_windows.cyr`).

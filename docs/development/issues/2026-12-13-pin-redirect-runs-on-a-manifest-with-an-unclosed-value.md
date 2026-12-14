@@ -2,8 +2,7 @@
 
 **Status:** 🟡 **OPEN** — measured 2026-12-13 by the 6.7.20 w3lib lane (unit K3, recorded under its "Blocked"); unchanged
 since 6.6.20. 6.7.20's agent default a17 kept today's behaviour; filed so the user can decide.
-**Placement:** 6.7.21 — repair release 3 (needs the user's decision first); filed at the 6.7.20 close (the user,
-2026-12-13: "file the issues") — never 7.x.
+**Placement:** 6.7.21 — repair release 3 (suiteb lane, wave 1, unit B1; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
 **Discovered:** the 6.7.20 w3lib lane, applying a8 (an unreadable manifest is refused by name) to every manifest reader.
 **Severity:** Low — the error is printed, but the verb runs unpinned and exits 0, so a script reads success.
 **Needs:** the user's decision — refusing a broken manifest in the pin redirect would also refuse `cyrius coverage

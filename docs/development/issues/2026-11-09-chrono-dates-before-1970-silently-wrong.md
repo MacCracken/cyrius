@@ -1,7 +1,7 @@
 # `lib/chrono.cyr` gets every date before 1970-01-01 wrong, with no error — open
 
 **Status:** 🟡 **OPEN** — verified on 6.7.18 (x86_64), 2026-11-09.
-**Placement:** 6.7.21 — the stdlib repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unpinned — 6.x-line backlog) — never 7.x.
+**Placement:** 6.7.21 — the stdlib repairs (chrono lane, wave 1, unit C1; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
 **Discovered:** 2026-11-09, by tanmatra's chrono bridge (2.0.1), whose TAI epoch is 1958-01-01
 **Reporter:** tanmatra 2.0.1
 **Cyrius version at time of report:** 6.7.18

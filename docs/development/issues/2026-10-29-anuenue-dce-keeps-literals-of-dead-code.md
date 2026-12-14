@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — measured 2026-10-29 against cyrius 6.7.18 on x86_64 Linux with
 [`repros/2026-10-29-dce-keeps-literals-of-dead-code.sh`](repros/2026-10-29-dce-keeps-literals-of-dead-code.sh).
-**Placement:** 6.7.21 — the DCE and runtime repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unplaced — for the user to place) — never 7.x.
+**Placement:** 6.7.21 — the DCE and runtime repairs (dce lane, wave 1, unit X3; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
 **Source:** anuenue (`/home/macro/Repos/anuenue`), found while cutting its 1.5.1 (cyrius 6.7.9 → 6.7.18, agnostik
 1.12.0 → 2.0.0).
 **Discovered:** 2026-10-29, attributing anuenue's binary-size step at the toolchain move.

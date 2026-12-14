@@ -1,7 +1,7 @@
 # `vec_push_a` keeps every outgrown buffer even through a freeing Allocator, and `vec_get` / `vec_set` abort on a bad index — open
 
 **Status:** 🟡 **OPEN** — verified on cyrius 6.7.18 (x86_64 Linux ELF), 2026-11-11.
-**Placement:** 6.7.21 — the stdlib pass, phase P2a: growth paths (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout) — never 7.x.
+**Placement:** 6.7.21 — the stdlib pass, phase P2a: growth paths (growth lane, wave 1, unit G2; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
 **Discovered:** 2026-11-11, by pravash's Rust → Cyrius port (M1 part 3, `ParticleSoa`).
 **Reporter:** pravash 2.0.0 port (conversion ledger L13; `pravash/docs/development/pravash-port-plan.md` §8).
 **Severity:** **Medium.** Nothing computes wrong. A library that wants a growable array can't use `vec` on a flat heap:

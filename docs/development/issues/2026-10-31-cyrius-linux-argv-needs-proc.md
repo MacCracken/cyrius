@@ -1,7 +1,7 @@
 # On Linux a program's arguments come only from `/proc/self/cmdline`: no `/proc` or no free fd means `argc() == 0` — OPEN
 
 **Status:** 🟡 **OPEN** — verified 2026-11-01 against live code at a1cf8c026: `lib/args.cyr` `args_init` still opens only `/proc/self/cmdline` (line 168).
-**Placement:** 6.7.21 — the DCE and runtime repairs (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unpinned — 6.x-line backlog,) — never 7.x.
+**Placement:** 6.7.21 — the DCE and runtime repairs (argv lane, wave 1, unit R1; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
 **Discovered:** 2026-10-31 during owl's P(−1) audit (1.5.3, INFO-010; owl's half is FINDING-038).
 **Severity:** Low. A hard failure, but one a program can now detect (`args_init` has returned a negative
 errno since 6.7.12), so a careful consumer can refuse to run instead of misbehaving.

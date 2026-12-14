@@ -3,7 +3,7 @@
 **Status:** 🟡 **OPEN** — filed by kimiya (2026-11-09). Within the documented "finite results within 1 ulp" contract, so
 nothing is out of spec. It is an accuracy defect, and it is the reason aarch64's `f64_exp` is not bit-identical to
 x86_64's.
-**Placement:** 6.7.21 — with the f64 fmod proposal (picked at the 6.7.21 open, 2026-12-14, under the user's D1 — two proposals and the roadmap's 25 – 30 repairs; the agent's pick a1; was: unpinned — 6.x-line backlog) — never 7.x.
+**Placement:** 6.7.21 — with the f64 fmod proposal (math lane, wave 1, unit M4; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
 **Discovered:** 2026-11-09, during kimiya's M3 kinetics port (`kinetics::arrhenius_rate` and friends against the Rust
 oracle, on x86_64 ELF, x86_64 PE and aarch64).
 **Severity:** Low. Silent, but amplified: a consumer that multiplies a subnormal `exp` result back into the normal range

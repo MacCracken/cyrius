@@ -2,8 +2,8 @@
 
 **Status:** 🟡 **OPEN** — measured 2026-12-13 by the 6.7.20 w4cx lane's fix step (wine and cass), recorded under its
 "not fixed"; `tests/tcyr/crossos/pe_open_failure_errno.tcyr` pins today's 0 on Windows.
-**Placement:** 6.7.21 — repair release 3 (needs the user's decision first: a14 kept the native contract); filed at the
-6.7.20 close (the user, 2026-12-13: "file the issues") — never 7.x.
+**Placement:** 6.7.21 — repair release 3 (pe lane, wave 1, unit W3; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
+**Decision (user, 2026-12-14, at the 6.7.21 open):** D5 — Follow the link.
 **Discovered:** the 6.7.20 w4cx lane (unit Y2, a14's sweep of the Windows path calls).
 **Severity:** Low — a silent wrong value: a program asking whether a name exists is told yes for a link whose target is
 gone, on Windows only.

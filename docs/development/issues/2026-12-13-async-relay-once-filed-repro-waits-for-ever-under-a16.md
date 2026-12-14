@@ -2,7 +2,8 @@
 
 **Status:** 🟡 **OPEN** — met by the 6.7.20 w4lib review (unit M2, a16 at 764a1e879), 2026-12-13; re-run at the
 lane's fix step on the final lane tree (b19cbfa4e and after).
-**Placement:** 6.7.21 — repair release 3 (needs the user's decision on the relay's contract first); filed at the 6.7.20 close (the user, 2026-12-13: "file the issues") — never 7.x.
+**Placement:** 6.7.21 — repair release 3 (async lane, wave 1, unit Y1; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
+**Decision (user, 2026-12-14, at the 6.7.21 open):** D3 — Stop at would-block.
 **Discovered:** 2026-12-13, by the 6.7.20 w4lib review.
 **Severity:** Low (P3) — a contract decision. The relay no longer loses bytes (a16), but the verbatim case of
 `issues/2026-12-13-async-relay-once-drops-what-it-reads-past-a-short-write.md` now never returns on Linux and

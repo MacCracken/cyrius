@@ -1,7 +1,7 @@
 # `fl_alloc` and default-allocator `vec` growth cannot be made to fail in a test — open
 
 **Status:** 🟡 **OPEN** — re-verified against cyrius main on 2026-12-08 (`lib/` unchanged since the 6.7.18 tag): the only failure injection is `test_allocator`'s `fail_after_n_allocs` (lib/alloc.cyr:889), reached through `alloc_via`; lib/freelist.cyr and lib/vec.cyr have none.
-**Placement:** 6.7.21 — the stdlib pass, phase P2a: growth paths (placed at the 6.7.20 open, 2026-12-12, under the user's D5: the stdlib pass runs before the v6.7.x closeout; was: unpinned — 6.x-line backlog (never 7.x).) — never 7.x.
+**Placement:** 6.7.21 — the stdlib pass, phase P2a: growth paths (growth lane, wave 1, unit G1; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
 **Discovered:** 2026-12-07, by sandhi 1.14.1's P(-1) audit (finding S5-19(b)).
 **Severity:** Low. An out-of-memory path that a consumer fixed has no regression test.
 **Affects:** cyrius ≤ 6.7.18 (`lib/freelist.cyr`, `lib/vec.cyr`).

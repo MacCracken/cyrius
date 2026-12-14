@@ -2,7 +2,8 @@
 
 **Status:** 🟡 **OPEN** — measured 2026-12-13 by the 6.7.20 w4cx lane (wine, cass) and its review (wine, cass;
 re-measured by the w4cx fix step under wine).
-**Placement:** 6.7.21 — repair release 3 (needs the user's decision on the errno first); filed at the 6.7.20 close (the user, 2026-12-13: "file the issues") — never 7.x.
+**Placement:** 6.7.21 — repair release 3 (pe lane, wave 1, unit W1; placed at the 6.7.21 open, 2026-12-14) — never 7.x.
+**Decision (user, 2026-12-14, at the 6.7.21 open):** D4 — Darwin's answers.
 **Discovered:** the 6.7.20 w4cx lane's a14 sweep (every host-served call on Windows), recorded under its "Blocked".
 **Severity:** Low — a silent wrong value: a guest (or a native PE program) branching on the errno reads EPERM
 ("not permitted") for a name Windows cannot represent, where Linux answers -2 for a lookup of a missing name,
