@@ -385,6 +385,15 @@ fn is_leap_year(y): i64 {
     return 1;
 }
 
+# Days in month m (1-12) of year y. Reads no table, so a parser never touches the lazily
+# allocated _chrono_mdays (dt_strptime's %j loaded through its 0 pointer when that allocation
+# had been refused, a SIGSEGV until 6.7.21). CHANGELOG [6.7.21]
+fn _chrono_mlen(y, m): i64 {
+    if (m == 2) { return 28 + is_leap_year(y); }
+    if (m == 4 || m == 6 || m == 9 || m == 11) { return 30; }
+    return 31;
+}
+
 # Days from 1970-01-01 to the civil date y-m-d (Hinnant's days_from_civil): negative before
 # 1970. m is 1-12; d counts linearly from the month's first day (the callers range-check it).
 # The year is March-based inside, so February's leap day is the last day of the year.
@@ -883,17 +892,15 @@ fn dt_strptime(s, fmt): i64 {
     }
     # Resolve %j (day-of-year) to month/day if it was the source of the date.
     if (doy > 0) {
-        _chrono_init_mdays();
         var rem = doy;
-        var mm = 0;
-        while (mm < 12) {
-            var md = load64(_chrono_mdays + mm * 8);
-            if (mm == 1) { if (is_leap_year(year) == 1) { md = 29; } }
+        var mm = 1;
+        while (mm <= 12) {
+            var md = _chrono_mlen(year, mm);
             if (rem <= md) { break; }
             rem = rem - md;
             mm = mm + 1;
         }
-        month = mm + 1;
+        month = mm;                               # 13: past the year's last day, refused below
         day = rem;
     }
     # Range validation (same guards as iso8601_parse).

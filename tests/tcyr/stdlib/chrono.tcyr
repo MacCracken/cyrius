@@ -112,6 +112,14 @@ assert_eq(pe, 5, "parse_ok: out untouched");
 assert_eq(iso8601_parse_ok("1958-01-01T00:00:00Z", &pe), 1, "parse_ok: 1958-01-01 -> 1");
 assert_eq(pe, 0 - 378691200, "parse_ok: 1958-01-01's epoch");
 
+# dt_strptime's %j resolves through month lengths it computes (it read the lazily allocated
+# month table, a SIGSEGV when that allocation was refused): the year's last day and one past it.
+test_group("dt_strptime %j");
+assert_eq(dt_strptime("2024-366", "%Y-%j"), iso8601_parse("2024-12-31T00:00:00Z") * 1000000000, "2024-366");
+assert_eq(dt_strptime("2023-365", "%Y-%j"), iso8601_parse("2023-12-31T00:00:00Z") * 1000000000, "2023-365");
+assert_eq(dt_strptime("2023-366", "%Y-%j"), 0 - 1, "2023-366 -> -1");
+assert_eq(dt_strptime("1900-060", "%Y-%j"), iso8601_parse("1900-03-01T00:00:00Z") * 1000000000, "1900-060");
+
 # Every midnight 0001-01-01 .. 9999-12-31 (3,652,059 days), decoded and written on the stack:
 # each date is the calendar successor of the one before it (month lengths from this file, not
 # chrono's), the text is 20 bytes with a digit in every digit field, and it parses back.

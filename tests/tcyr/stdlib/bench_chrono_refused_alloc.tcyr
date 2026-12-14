@@ -38,6 +38,8 @@ fn main(): i64 {
     assert_eq(iso8601_parse("1972-03-01T00:00:00Z"), 68256000, "no month table: iso8601_parse (it was SIGSEGV)");
     var mar1 = dt_strptime("1972-03-01", "%Y-%m-%d");
     assert_eq(mar1, 68256000 * 1000000000, "no month table: dt_strptime (it was SIGSEGV)");
+    # %j resolved through the table until 6.7.21: a SIGSEGV with no table.
+    assert_eq(dt_strptime("1972-061", "%Y-%j"), mar1, "no month table: dt_strptime %j (it was SIGSEGV)");
     ALLOC_MAX = saved;
 
     # ---- chrono, table present, every later alloc refused: the accessors still answer ----
