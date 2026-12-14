@@ -22,6 +22,13 @@
 #       every_byte.tcyr built for PE, `<N> passed, 0 failed` with N at its floor (41; R2 skips by
 #       name — no sys_pipe on Windows) — WSAEWOULDBLOCK waits on WSAPoll and resumes, and R6's
 #       expired send timeout is -WSAETIMEDOUT
+#   G5  agnos, against the scripted fake kernel (tests/fixtures/agnos_sctrace.cyr): a probe relays
+#       fd 20 into itself, len 1000. Under `rgwshort` (read#5 on a file answers min(len, 700),
+#       write#1 on fd 20 accepts min(count, 2)) the relay answers 700 (`sc 999 1 700`) and its
+#       writes ask for 700, 698, ..., 2 — 350 writes, each at the remainder (its buffer address
+#       advanced by what the writes before it took); under `rgwfail` (write#1 on fd 20 answers -1)
+#       it answers -1 after that one write. agnos has no non-blocking fd: its blocking write is the
+#       wait, and a short one resumes (before: `sc 999 1 2`, one write — the 698 bytes lost)
 #   G6  x86_64 Linux: the same .tcyr natively under timeout(1), `<N> passed, 0 failed` with N at its
 #       floor (50) — R6: a BLOCKING socket's -EAGAIN is SO_SNDTIMEO's expiry and the answer, never
 #       a wait (the review fix of a16: Linux and macOS waited it out in poll for ever, so a relay a
@@ -38,6 +45,8 @@
 #   removed (the error returned)
 #   lib/async.cyr's blocking-fd F_GETFL check   RED G6 (R6 waits in poll: timeout(1) ends it, 124)
 #   removed (the review fix, 2026-12-13)
+#   lib/async_agnos.cyr from 79fa71edc (one     RED G5 (`sc 999 1 2`, one write of 700) — the review
+#   write, the bytes written returned)         fix, 2026-12-13: no row ran the agnos arm before G5
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -165,6 +174,39 @@ else
         if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 41 ]; then ok
         else bad "G4 wine: exit $rc, '$sl' (want 41+ passed, 0 failed): $(tr -d '\r' < "$T/g4/out" | grep -m4 FAIL | tr '\n' ' ')"; fi
     fi
+fi
+
+# G5 — agnos, under the scripted fake kernel: every write resumes at the remainder.
+mkdir -p "$T/g5"
+"$CC" < tests/fixtures/agnos_sctrace.cyr > "$T/g5/sct" 2> "$T/g5/sct.err"; chmod +x "$T/g5/sct"
+cat > "$T/g5/p.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+include "lib/async.cyr"
+var buf[1024];
+var fd = file_open("x", 0, 0);
+var r = async_relay_once(0, fd, fd, &buf, 1000);
+syscall(999, 1, r, 0, 0);
+sys_exit(0);
+EOF
+CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/g5/p.cyr" > "$T/g5/p.bin" 2> "$T/g5/p.err"; chmod +x "$T/g5/p.bin"
+if [ ! -s "$T/g5/sct" ]; then bad "G5: the fake-kernel tracer does not build: $(grep -m2 error "$T/g5/sct.err" | tr '\n' ' ')"
+elif [ ! -s "$T/g5/p.bin" ]; then bad "G5: the probe does not build for agnos: $(grep -m2 error "$T/g5/p.err" | tr '\n' ' ')"
+else
+    "$T/g5/sct" "$T/g5/p.bin" rgwshort > "$T/g5/short.log" 2>&1 || true
+    "$T/g5/sct" "$T/g5/p.bin" rgwfail > "$T/g5/fail.log" 2>&1 || true
+    m=$(awk '$1 == "sc" && $2 == 999 && $3 == 1 { print $4; exit }' "$T/g5/short.log")
+    ws=$(awk '$1 == "sc" && $2 == 1 && $3 == 20 { printf "%s%s", s, $5; s = " " } END { print "" }' "$T/g5/short.log")
+    off=$(awk '$1 == "sc" && $2 == 1 && $3 == 20 { if (n == 0) b = $4; if ($4 - b != 700 - $5) bad++; n++ } END { print bad + 0 }' "$T/g5/short.log")
+    want=$(i=700; s=""; while [ "$i" -ge 2 ]; do s="$s${s:+ }$i"; i=$((i - 2)); done; printf '%s' "$s")
+    if [ "$m" = 700 ] && [ "$ws" = "$want" ] && [ "$off" = 0 ]; then ok
+    else bad "G5 agnos rgwshort: answered '${m:-none}', $(printf '%s\n' "$ws" | wc -w | tr -d ' ') write(s) starting '$(printf '%s' "$ws" | cut -c1-24)', $off at the wrong address (want 700, 350 writes 700 698 ... 2, each at the remainder)"; fi
+    mf=$(awk '$1 == "sc" && $2 == 999 && $3 == 1 { print $4; exit }' "$T/g5/fail.log")
+    nf=$(awk '$1 == "sc" && $2 == 1 && $3 == 20 { c++ } END { print c + 0 }' "$T/g5/fail.log")
+    if [ "$mf" = -1 ] && [ "$nf" = 1 ]; then ok
+    else bad "G5 agnos rgwfail: answered '${mf:-none}' after $nf write(s) (want -1 after one)"; fi
 fi
 
 # G6 — x86_64 Linux: the crossos .tcyr natively (R6: an expired send timeout is the answer).
