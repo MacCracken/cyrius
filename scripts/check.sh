@@ -1298,6 +1298,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/check_cap_drift_names_its_file.sh"
 # terminator at corpus + (-ENOENT) — 2 bytes before a fresh mapping — and died of SIGSEGV
 # (139), so the tally never printed. The negative length is now clamped: rc 2, `1 passed, 2 failed`.
 _chk_gate "$ROOT/tests/gates/toolchain/tcyr_missing_corpus_is_a_count.sh"
+# 6.7.21 (stdlib pass P0): every benches/**/*.bcyr compiles standalone, RUNS to exit 0, prints its rows and
+# leaves its TMPDIR empty; bench_include_cost.sh measures every module it names; and bench_hashmap with
+# its keys in one borrowed buffer (the filed shape: its lookup rows timed a miss and exited 0) exits 1.
+_chk_gate "$ROOT/tests/gates/toolchain/bench_rows_pass_and_check.sh"
 # 6.6.11 B01: ci.yml's three full-corpus .tcyr loops (ubuntu, AGNOS container, native arm64)
 # grade by the same rule. They passed `ec == 0` plus an optional `N failed` count, so a test
 # that died before its summary and exited 0 had no count to read and scored PASS. Each step's
