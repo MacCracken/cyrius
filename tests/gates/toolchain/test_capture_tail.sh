@@ -27,6 +27,9 @@
 #      line passes. RED before: the summary was cut away and the test failed for the wrong reason.
 #   4  the runner's own echo fails (stdout = /dev/full): FAIL by name, rc != 0 — a log that lost
 #      the test's lines is not a pass. RED before: rc 0.
+#   4b the same for a run graded SKIP (its summary `0 passed, 0 failed, 1 skipped`): a SKIP whose
+#      log was lost is the named FAIL too, and the same run with a working stdout is the SKIP, rc 0
+#      (anti-vacuous). RED before (the echo verdict applied to a pass only): SKIP, rc 0.
 #   5  `--aarch64` (the qemu-aarch64 branch) under the limit: every line arrives (SKIP by name
 #      without /usr/bin/qemu-aarch64).
 #   6  `--win` (PE under wine, a private prefix, a persistent `wineserver -p` started OUTSIDE the
@@ -37,7 +40,8 @@
 # MUTATIONS (measured): the 6.7.20 CLI (capture file) -> axes 2, 3, 4, 5, 6 RED, P / 1 / 1b green;
 # `_run_cap_pump` answering 0 in the wait loop (read only after the reap) -> axes 1, 1b, 2, 3, 4,
 # 5, 6 RED (the child blocks on the full pipe until a deadline ends it); `_test_echo`'s failure
-# ignored -> axis 4 RED alone.
+# ignored -> axes 4 and 4b RED alone; the echo verdict for a pass only (`gv == 0`, the lane's first
+# cut) -> axis 4b RED alone.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -91,6 +95,9 @@ EOF
 }
 fixture many "END-OF-OUTPUT" "# 2,000 lines and END-OF-OUTPUT, no summary: graded on the exit code."
 fixture sum "7 passed, 0 failed" "# Graded on its last summary line: the source names assert_summary( (the grader reads the text)."
+# skip — the summary assert_summary() prints when every row was an assert_skip: graded SKIP.
+SKS="0 passed, 0 failed, 1 skipped (1 total)"
+printf 'syscall(1, 1, "%s\\n", %d);\nsyscall(60, 0);\n' "$SKS" $((${#SKS} + 1)) > "$W/p/tests/skip.tcyr"
 # run <out> <err> <limit or -> <args...> — the CLI in the project, its stdout through a pipe
 # (`| cat`, outside the limit); its exit status in RC. A 30 s test deadline (the fixtures take
 # well under a second) and a 90 s guard, so a runner that blocks reads RED quickly.
@@ -143,8 +150,15 @@ if [ -w /dev/full ]; then
     RC=0; ( cd "$W/p" && CYRIUS_TEST_TIMEOUT=30 CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 90 "$W/cyrius" test tests/many.tcyr ) > /dev/full 2> "$W/e4" || RC=$?
     if [ "$RC" != 0 ] && grep -q "FAIL: tests/many.tcyr (its output could not be echoed whole" "$W/e4"; then ok "4: stdout = /dev/full — FAIL by name, rc $RC"
     else fail "4: stdout = /dev/full: rc $RC, stderr '$(head -1 "$W/e4")'"; fi
+    run "$W/o4s" "$W/e4s" - tests/skip.tcyr
+    RS=$RC
+    RC=0; ( cd "$W/p" && CYRIUS_TEST_TIMEOUT=30 CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 90 "$W/cyrius" test tests/skip.tcyr ) > /dev/full 2> "$W/e4b" || RC=$?
+    if [ "$RS" = 0 ] && grep -q "SKIP: tests/skip.tcyr (no real assertion on this host)" "$W/e4s" \
+        && [ "$RC" != 0 ] && grep -q "FAIL: tests/skip.tcyr (its output could not be echoed whole" "$W/e4b"; then
+        ok "4b: a SKIP whose echo fails is the named FAIL, rc $RC (SKIP, rc 0, with a working stdout)"
+    else fail "4b: a skip-only run: rc $RS, '$(grep -E 'SKIP|FAIL' "$W/e4s" | head -1)' with a working stdout; rc $RC, '$(grep -E 'SKIP|FAIL' "$W/e4b" | head -1)' with stdout = /dev/full"; fi
 else
-    echo "  SKIP 4: no writable /dev/full on this host"
+    echo "  SKIP 4, 4b: no writable /dev/full on this host"
 fi
 
 # ── 5: the qemu-aarch64 branch ───────────────────────────────────────────────────────────

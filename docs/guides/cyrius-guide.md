@@ -7112,7 +7112,10 @@ allocators into poisoning ones (6.6.18, P6):
 - **Reads.** An overread does not trap: the harness reads the fill and carries on.
   `--poison=ab` catches it by compiling and running every harness twice — fill 0xA5, then 0x5A
   (`#define CYRIUS_POISON_B`) — and passing only when both legs exit 0 with byte-identical stdout
-  (`FAIL (A/B diverged at byte N)` otherwise). It doubles the time, and a harness that prints
+  (`FAIL (A/B diverged at byte N)` otherwise). The A leg's output is echoed after the verdict, and
+  a harness whose echo fails (a write to stdout that fails: a full disk, a closed pipe) FAILS by
+  name, `FAIL: h.fcyr (its output could not be echoed whole: …)`, as a test does (6.7.21; until
+  then it was counted a pass). It doubles the time, and a harness that prints
   timings or seeds from the clock diverges by itself. A harness may also compare a read against
   `poison_fill()`.
 - **Arenas under poison** run their bookkeeping on the request, so `arena_used` /

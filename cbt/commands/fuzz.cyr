@@ -146,9 +146,16 @@ fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
         println("PASS");
         ok = 1;
     }
+    # 6.7.21: A's echo is checked as `cyrius test`'s is (`_test_echo`) — a leg that would pass with
+    # its output lost (a full disk, a closed pipe) FAILS by name. CHANGELOG [6.7.21]
+    var echoed = 1;
     if (na > 0) {
-        sys_write(STDOUT_FD, ba, na);
-        if (load8(ba + na - 1) != 10) { _ow("\n"); }
+        echoed = _test_echo(ba, na);
+        if (echoed == 1 && load8(ba + na - 1) != 10) { echoed = _test_echo("\n", 1); }
+    }
+    if (echoed == 0 && ok == 1) {
+        ok = 0;
+        _test_fail_capture(path, "its output could not be echoed whole: a write to stdout failed");
     }
     _fuzz_relay_capture(errf);
     if (ok == 1) { store64(passcnt_ptr, load64(passcnt_ptr) + 1); return 0; }

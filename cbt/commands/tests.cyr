@@ -274,11 +274,12 @@ fn cmd_test(source): i64 {
     if (exit_code == 0) { gv = _test_grade(source, cbuf, clen); }
     # 6.7.10 (P5-B): under `cyrius coverage --exec` (`_covx_dump`) only a FAILING test's output is
     # echoed — the run is the coverage report's, not a test log. CHANGELOG [6.7.10]
-    # 6.7.21: an echo that fails is the verdict of a run that would otherwise pass (a failing run
-    # keeps its own FAIL row); a capture that could not be held is the verdict whatever it exited.
+    # 6.7.21: an echo that fails is the verdict of a run that would otherwise pass or SKIP (a
+    # failing run keeps its own FAIL row); a capture that could not be held is the verdict
+    # whatever it exited.
     if (clen > 0) {
         if (_covx_dump == 0 || exit_code != 0 || gv != 0 || cerr != 0) {
-            if (_test_echo(cbuf, clen) == 0 && cerr == 0 && exit_code == 0 && gv == 0) {
+            if (_test_echo(cbuf, clen) == 0 && cerr == 0 && exit_code == 0 && (gv == 0 || gv == 0 - 6)) {
                 cerr = "its output could not be echoed whole: a write to stdout failed";
             }
         }
