@@ -42,6 +42,9 @@
 #       the cross. No qemu-aarch64 -> a named SKIP.
 #   A7  getenv with every fd used up (`ulimit -n 64` and the probe's own opens), under `ulimit -n 3`
 #       and in the chroot answers the variable (it answered unset); x86 --pie likewise.
+#   A8  the CLI, built as it ships, in the chroot: `CYRIUS_HOME=/zz/home cyrius which` prints
+#       /zz/home/bin/cycc (cbt/core.cyr's `_cbt_environ` read /proc/self/environ itself, so the CLI
+#       had no environment there: `error: which: no cycc found (looked ... in /root/.cyrius/bin`).
 #
 # MUTATION LEDGER (6.7.21, a scratch copy of src/ lib/ and this gate, build/cycc rebuilt from each
 # mutant by the tree's compiler, gate re-run):
@@ -51,6 +54,8 @@
 #                                                               fn main (its auto-call runs after)
 #   EPARK_ARGS_SP0's call removed from src/main_aarch64.cyr  -> 4 rows RED: every A6
 #   lib/io.cyr's Linux envp arm removed (getenv via /proc)   -> 6 rows RED: every A7, A6's two getenv rows
+#                                                               (and A8, once it existed)
+#   cbt/core.cyr's `_cbt_environ` back to its /proc read      -> 1 row RED: A8
 #
 # Nothing is written inside the tree: every probe and binary lives in a mktemp -d.
 set -u
@@ -236,8 +241,17 @@ if unshare -r true 2>/dev/null; then
     check "A2c control: the /proc fallback there is the open's -ENOENT" "args_init=-2 argc=0" "$out"
     rc=0; out=$(ARGVQ=jailed unshare -r chroot "$J" /nofd a b 2>&1) || rc=$?
     check "A7 getenv (and argv) in the chroot, no fd left either" "args_init=10 argc=3 last=b ARGVQ=jailed" "$out"
+    # A8: the CLI (cbt/cyrius.cyr, built as it ships: CYRIUS_DCE=1) reads its own environment through
+    # env_block too. It read /proc/self/environ itself, so in the chroot CYRIUS_HOME was ignored:
+    # `which` looked in /root/.cyrius/bin (or $HOME's) and found nothing.
+    rc=0; CYRIUS_DCE=1 "$CC" < cbt/cyrius.cyr > "$J/cyrius" 2> "$D/cli.err" || rc=$?
+    chmod +x "$J/cyrius"
+    check "A8 the CLI builds" 0 "$rc"
+    mkdir -p "$J/zz/home/bin" && cp "$CC" "$J/zz/home/bin/cycc"
+    rc=0; out=$(CYRIUS_HOME=/zz/home unshare -r chroot "$J" /cyrius which 2>&1) || rc=$?
+    check "A8 the CLI in the chroot honours CYRIUS_HOME (cyrius which)" "/zz/home/bin/cycc" "$out"
 else
-    skip "A2 A2c A7(chroot) — user namespaces are unavailable here (unshare -r failed)"
+    skip "A2 A2c A7(chroot) A8 — user namespaces are unavailable here (unshare -r failed)"
 fi
 
 # A3: the stack blob equals the /proc blob, args and environment, in one process.
@@ -360,5 +374,5 @@ if [ "$skips" -ne 0 ]; then
     echo "SKIP: $G — some rows could not run (named above); every row that ran passed (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS: $G — argv and the environment come from the initial stack on x86_64 and aarch64 Linux (no /proc, no fd: ulimit -n 3, a chroot, a thread, every entry shape, --pie); a shared; object falls back to /proc"
+echo "PASS: $G — argv and the environment come from the initial stack on x86_64 and aarch64 Linux (no /proc, no fd: ulimit -n 3, a chroot, a thread, every entry shape, --pie; the CLI's own environment too); a shared; object falls back to /proc"
 exit 0
