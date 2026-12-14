@@ -1,5 +1,15 @@
 # bench_string.cyr — string/memory microbenchmarks
 # Tier 1: core stdlib performance baseline
+#
+# 6.7.21 (stdlib pass P0) — EVERY INPUT IS AN 8-ALIGNED HEAP COPY, made once before the rows run
+# (hoosh's `_b_s` pattern; `alloc` rounds to 8), except the strlen_13B_off0..7 rows, which place
+# one 13-byte string at each offset from an 8-byte boundary on purpose. The rows used to read
+# literals, and cycc packs literals back to back, so a row's cost moved with unrelated data
+# before it (issues/2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md: 17 ns at
+# offset 0, 30 at offset 1, for the same string). Searches put their target LAST or leave it
+# ABSENT, so a row scans its whole input; every row checks its answer and the bench exits 1 when
+# one is wrong. The string/* series steps at 6.7.21 for that reason, not for a code change.
+# CHANGELOG [6.7.21]
 
 include "lib/string.cyr"
 include "lib/fmt.cyr"
@@ -8,11 +18,50 @@ include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
 
-var _small = "hello";
-var _large = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+var _small = 0;     # "hello"
+var _small2 = 0;    # "hello", a second copy (streq compares two buffers, never one with itself)
+var _large = 0;     # 64 bytes: a..z0..9a..z01
+var _large2 = 0;    # a second copy (memeq compares two buffers, never one with itself)
+var _h64 = 0;       # 64 bytes: a..z cycling, "WXYZ" at 60..63 ('Z' only at 63)
+var _h4k = 0;       # 4,096 bytes: a..z cycling; no '#', no "WXYZ"
+var _h4k2 = 0;      # a second copy of _h4k
+var _s13 = 0;       # "prompt-hash-1"
+var _s13b = 0;      # "prompt-hash-1", a second copy
+var _s13x = 0;      # "Prompt-hash-1": differs at the first byte
+var _s256 = 0;      # 256 bytes, then a copy
+var _s256b = 0;
+var _mis_a = 0;     # "prompt-hash-1" at an 8-aligned base + 1
+var _mis_b = 0;     # ... and at another base + 3: never co-aligned
+var _wxyz = 0;      # "WXYZ", the strstr needle
+var _off_p = 0;     # the strlen_13B_off<k> row's string
+var _bad = 0;
 
-fn work_strlen_small() { strlen(_small); return 0; }
-fn work_strlen_large() { strlen(_large); return 0; }
+# An 8-aligned NUL-terminated heap copy of the n bytes at s.
+fn _hcopy(s, n): i64 {
+    var p = alloc(n + 1);
+    memcpy(p, s, n);
+    store8(p + n, 0);
+    return p;
+}
+
+# n bytes of a..z cycling, NUL-terminated, 8-aligned.
+fn _hcycle(n): i64 {
+    var p = alloc(n + 1);
+    var i = 0;
+    while (i < n) { store8(p + i, 97 + i % 26); i = i + 1; }
+    store8(p + n, 0);
+    return p;
+}
+
+fn work_strlen_small() {
+    if (strlen(_small) != 5) { _bad = 1; }
+    return 0;
+}
+
+fn work_strlen_large() {
+    if (strlen(_large) != 64) { _bad = 1; }
+    return 0;
+}
 
 # ⛔ v6.5.12: these were `var dst[8]` — EIGHT BYTES, not eight slots — while both
 # calls write SIXTY-FOUR. A 56-byte overflow past the destination.
@@ -30,72 +79,163 @@ fn work_strlen_large() { strlen(_large); return 0; }
 fn work_memcpy_64() {
     var dst[64];
     memcpy(&dst, _large, 64);
+    if (load8(&dst + 63) != 49) { _bad = 1; }
     return 0;
 }
 
 fn work_memset_64() {
     var dst[64];
-    memset(&dst, 0, 64);
+    memset(&dst, 90, 64);
+    if (load8(&dst + 63) != 90) { _bad = 1; }
     return 0;
 }
 
 fn work_memeq_64() {
-    memeq(_large, _large, 64);
+    if (memeq(_large, _large2, 64) != 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_memeq_4k() {
+    if (memeq(_h4k, _h4k2, 4096) != 1) { _bad = 1; }
     return 0;
 }
 
 fn work_streq_small() {
-    streq(_small, "hello");
+    if (streq(_small, _small2) != 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_streq_13B_equal() {
+    if (streq(_s13, _s13b) != 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_streq_13B_first_differs() {
+    if (streq(_s13x, _s13) != 0) { _bad = 1; }
+    return 0;
+}
+
+fn work_streq_256B_equal() {
+    if (streq(_s256, _s256b) != 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_streq_13B_misaligned() {
+    if (streq(_mis_a, _mis_b) != 1) { _bad = 1; }
     return 0;
 }
 
 fn work_memchr_64() {
-    memchr(_large, 48, 64);
+    if (memchr(_h64, 90, 64) != 63) { _bad = 1; }
+    return 0;
+}
+
+fn work_memchr_4k() {
+    if (memchr(_h4k, 35, 4096) != 0 - 1) { _bad = 1; }
     return 0;
 }
 
 fn work_strchr() {
-    strchr(_large, 122);
+    if (strchr(_h64, 90) != 63) { _bad = 1; }
     return 0;
 }
 
+fn work_strstr_64() {
+    if (strstr(_h64, _wxyz) != 60) { _bad = 1; }
+    return 0;
+}
+
+fn work_strstr_4k() {
+    if (strstr(_h4k, _wxyz) != 0 - 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_strlen_off() {
+    if (strlen(_off_p) != 13) { _bad = 1; }
+    return 0;
+}
+
+# A wrong answer, or a setup that could not be made: `FAIL: <what>: <why>` on stderr and 1, so
+# `cyrius bench`, bench-history and tests/gates/toolchain/bench_rows_pass_and_check.sh see a failure
+# instead of a time for the wrong work.
+fn _fail(what, why): i64 {
+    sys_write(2, "FAIL: ", 6);
+    sys_write(2, what, strlen(what));
+    sys_write(2, ": ", 2);
+    sys_write(2, why, strlen(why));
+    sys_write(2, "\n", 1);
+    return 1;
+}
+
+# Time `fp` n times as row `name` onto `all`; 1 when the row's answers were wrong.
+fn _row(all, name, fp, n): i64 {
+    var b = bench_new(name);
+    bench_run(b, fp, n);
+    vec_push(all, b);
+    if (_bad != 0) { return _fail(name, "wrong result"); }
+    return 0;
+}
+
+# "string/strlen_13B_off<k>", on the heap (bench_new keeps the pointer).
+fn _off_name(k): i64 {
+    var p = alloc(32);
+    memcpy(p, "string/strlen_13B_off", 21);
+    store8(p + 21, 48 + k);
+    store8(p + 22, 0);
+    return p;
+}
+
 var N = 10000;
+var N4K = 2000;
 
 fn main() {
     alloc_init();
+    _small = _hcopy("hello", 5);
+    _small2 = _hcopy("hello", 5);
+    _large = _hcopy("abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01", 64);
+    _large2 = _hcopy(_large, 64);
+    _h64 = _hcycle(64);
+    memcpy(_h64 + 60, "WXYZ", 4);
+    _h4k = _hcycle(4096);
+    _h4k2 = _hcycle(4096);
+    _s13 = _hcopy("prompt-hash-1", 13);
+    _s13b = _hcopy("prompt-hash-1", 13);
+    _s13x = _hcopy("Prompt-hash-1", 13);
+    _s256 = _hcycle(256);
+    _s256b = _hcycle(256);
+    _wxyz = _hcopy("WXYZ", 4);
+    var ma = alloc(32);
+    var mb = alloc(32);
+    _mis_a = ma + 1;
+    _mis_b = mb + 3;
+    memcpy(_mis_a, "prompt-hash-1", 14);
+    memcpy(_mis_b, "prompt-hash-1", 14);
+    var obase = alloc(64);
+
     var all = vec_new();
-
-    var b1 = bench_new("string/strlen_small");
-    bench_run(b1, &work_strlen_small, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("string/strlen_large");
-    bench_run(b2, &work_strlen_large, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("string/memcpy_64");
-    bench_run(b3, &work_memcpy_64, N);
-    vec_push(all, b3);
-
-    var b4 = bench_new("string/memset_64");
-    bench_run(b4, &work_memset_64, N);
-    vec_push(all, b4);
-
-    var b5 = bench_new("string/memeq_64");
-    bench_run(b5, &work_memeq_64, N);
-    vec_push(all, b5);
-
-    var b6 = bench_new("string/streq_small");
-    bench_run(b6, &work_streq_small, N);
-    vec_push(all, b6);
-
-    var b7 = bench_new("string/memchr_64");
-    bench_run(b7, &work_memchr_64, N);
-    vec_push(all, b7);
-
-    var b8 = bench_new("string/strchr");
-    bench_run(b8, &work_strchr, N);
-    vec_push(all, b8);
+    if (_row(all, "string/strlen_small", &work_strlen_small, N) != 0) { return 1; }
+    if (_row(all, "string/strlen_large", &work_strlen_large, N) != 0) { return 1; }
+    if (_row(all, "string/memcpy_64", &work_memcpy_64, N) != 0) { return 1; }
+    if (_row(all, "string/memset_64", &work_memset_64, N) != 0) { return 1; }
+    if (_row(all, "string/memeq_64", &work_memeq_64, N) != 0) { return 1; }
+    if (_row(all, "string/memeq_4k", &work_memeq_4k, N4K) != 0) { return 1; }
+    if (_row(all, "string/streq_small", &work_streq_small, N) != 0) { return 1; }
+    if (_row(all, "string/streq_13B_equal", &work_streq_13B_equal, N) != 0) { return 1; }
+    if (_row(all, "string/streq_13B_first_differs", &work_streq_13B_first_differs, N) != 0) { return 1; }
+    if (_row(all, "string/streq_256B_equal", &work_streq_256B_equal, N) != 0) { return 1; }
+    if (_row(all, "string/streq_13B_misaligned", &work_streq_13B_misaligned, N) != 0) { return 1; }
+    if (_row(all, "string/memchr_64", &work_memchr_64, N) != 0) { return 1; }
+    if (_row(all, "string/memchr_4k", &work_memchr_4k, N4K) != 0) { return 1; }
+    if (_row(all, "string/strchr", &work_strchr, N) != 0) { return 1; }
+    if (_row(all, "string/strstr_64", &work_strstr_64, N) != 0) { return 1; }
+    if (_row(all, "string/strstr_4k", &work_strstr_4k, N4K) != 0) { return 1; }
+    var k = 0;
+    while (k < 8) {
+        _off_p = obase + k;
+        memcpy(_off_p, "prompt-hash-1", 14);
+        if (_row(all, _off_name(k), &work_strlen_off, N) != 0) { return 1; }
+        k = k + 1;
+    }
 
     bench_report_all(all);
     return 0;
