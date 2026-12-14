@@ -22,7 +22,8 @@
 #   axis 3  every spelling: parentheses, a destructure, `?` on the constructor, a global, a closure's capture, a
 #           generic's instance (T = S8 / S16), a method's and an operator's result, top level (a global, a field, `*P`,
 #           a call), two in one fn (each reported). A named argument (`Ok(v: n)`) is refused by its own rule (a
-#           constructor takes no named arguments) — the record never travels.
+#           constructor takes no named arguments) — the record never travels. A top-level call over 16 B is its own
+#           one refusal (S19).
 #   axis 4  ANTI-VACUOUS: what carries a record compiles and runs — `Ok(p)` of a `*T`, a handle, a `Str`, `Ok(n.a)`,
 #           `Ok(load64(&n))`, `Ok(&G)`, a `*T` field, a `: *T` call, a call's field, a generic at i64 / `*T`, a nullary
 #           variant, and an ORDINARY untyped fn (`ok_via(0, n)`: D5 (a) stays whole for every other fn, D6).
@@ -36,7 +37,9 @@
 #   M3 `_ssc_big` = `_rcv_big` (the 8-byte gate kept)      -> RED 30: R1, L/P/F/C/D 4 and 8, the 8 B spellings (S1 S3
 #                                                            S4 S6 S8 S9 S11 S14 S17), X R1 / L4 on every leg
 #   M4 the constructor mark not set (enum.cyr)             -> RED 54: as M2
-#   real tree                                              -> GREEN 70
+#   M5 `_bx_pcmpe_arg` asking `_ssc_arg` after the         -> RED 1: S19 (two error lines; S19 is green on M1-M4)
+#      argument's own refusal (ec63c2194)
+#   real tree                                              -> GREEN 71
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
@@ -197,6 +200,11 @@ var t, v = Vv(G);
 '
 refuse "S17 two in one fn: each reported" "$MSG - 'm' is the struct 'S16', passed to 'Err'" "$H"'fn f(): Result { var n: S8; var m: S16; if (n.z == 0) { return Ok(n); } return Err(m); }' 2
 refuse "S18 a named argument: its own rule" "'Ok' takes no named arguments" "$H"'fn f(): Result { var n: S8; return Ok(v: n); }'
+# S19 (met beside D6): a top-level call over 16 B refuses itself (a struct result needs a fn's frame); the payload's line
+# followed it at the same token. One error now (`_bx_pcmpe_arg` asks `_ssc_arg` only when the argument reported nothing).
+refuse "S19 top level: a 24 B call, the call's one refusal" "'mk' returns a struct by value, and a struct result needs storage in a fn's frame" "$H"'fn mk(): S24 { var n: S24; n.a = 3; return n; }
+var t, v = Ok(mk());
+'
 
 # ── axis 4: what carries a record ──
 echo "=== axis 4 (anti-vacuous): a pointer, a handle, a Str, a field, packed bytes, an ordinary untyped fn ==="
@@ -283,10 +291,10 @@ if build cx main_cx; then CC="$D/cc_cx"; leg cx; CC=$CC0; fi
 CYRIUS_TARGET_WIN=1; export CYRIUS_TARGET_WIN; leg pe; unset CYRIUS_TARGET_WIN
 
 echo "stack_payload_struct_refused: $pass passed, $fail failed ($nrows rows)"
-# FLOOR (6.7.21): 2 + 20 + 18 + 10 + 5 legs x 4 = 70. A lost block (a loop dropped, a leg skipped) is RED, not a
+# FLOOR (6.7.21): 2 + 20 + 19 + 10 + 5 legs x 4 = 71. A lost block (a loop dropped, a leg skipped) is RED, not a
 # shorter green.
-if [ "$nrows" -lt 70 ]; then
-    echo "FAIL: stack_payload_struct_refused ran $nrows rows, under its floor of 70"; exit 1
+if [ "$nrows" -lt 71 ]; then
+    echo "FAIL: stack_payload_struct_refused ran $nrows rows, under its floor of 71"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0

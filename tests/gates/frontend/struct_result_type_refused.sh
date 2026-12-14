@@ -1867,6 +1867,12 @@ fn g(): i64 { var q = Q { 3, 4 }; return f(q); }'"$FTE" one
 refuse "SW18 a global into x: i64" "$SWP - 'GQ' is the struct 'Q'" "$WQ"'fn g(): i64 { return take(GQ); }'"$FTE" one
 refuse "SW19 at top level: take(GQ)" "$SWP - 'GQ' is the struct 'Q'" "$WQ"'var r0 = take(GQ);
 fn g(): i64 { return r0; }'"$FTE" one
+# SW20 (6.7.21, met beside D6) — a top-level call over 16 B into x: i64 refuses itself ("needs storage in a fn's frame");
+# D111's line followed it at the same token (two errors). One now: `_ssc_arg` runs only when the argument reported
+# nothing (`_bx_pcmpe_arg`). RED on ec63c2194 (2 error lines).
+refuse "SW20 at top level: take(mk24()), the call's one refusal" "'mk24' $MT" "$WQ"'fn mk24(): Q3 { var q: Q3; q.a = 1; return q; }
+var r0 = take(mk24());
+fn g(): i64 { return r0; }'"$FTE" one
 accept "SWK1 an untyped parameter and fncall1 take the word" "$WQ"'fn g(): i64 { var q = Q { 333, 444 }; return tu(q) - 333 + fncall1(&tu, q) - 333 + tu(mkp()) - 330; }'"$FTE" 3 'syscall(60, 3);'
 accept "SWK2 an operand after an integer one, a unary - / !" "$WQ"'fn g(): i64 { var q = Q { 3, 4 }; var s = 1 + q; var n = -q; var z = !q; return s * 10 + n + 3 + z; }'"$FTE" 40 'syscall(60, 40);'
 accept "SWK3 8 B, a handle, a field of the value keep their word" "$WQ"'fn g(): i64 { var s = S8 { 5 }; var h: Q = alloc(16); h.a = 1; var q = Q { 3, 4 }; var b: i64[8]; b[s] = 1; if (s) { if (h) { return take(s) + take(q.a) + b[5] + (h != 0); } } return 0; }'"$FTE" 10 'syscall(60, 10);'
@@ -2492,10 +2498,10 @@ unset CYRIUS_TARGET_WIN
 
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
-# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17): a lost row block —
+# + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1): a lost row block —
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 752 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 752"; exit 1
+if [ $((nrefuse + naccept)) -lt 753 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 753"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
