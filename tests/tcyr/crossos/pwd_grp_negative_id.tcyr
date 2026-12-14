@@ -12,9 +12,10 @@
 # field's end (`_pwd_id_field` / `_grp_id_field`).
 #
 # Every target runs the parser rows and the whole-file rows on a SYNTHETIC Darwin-shaped file put in
-# the reader's cache; the host rows (the filed repro) read the real files — Linux and macOS, and
-# Windows where an /etc is visible (wine's Z:); real Windows has none, and its readers answer -1.
-# CHANGELOG [6.7.12]
+# the reader's cache; the host rows (the filed repro) read the real files — Linux and macOS. Windows
+# reads none: its readers answer -1 under wine (whose Z: shows the host's /etc) as on real Windows,
+# where "/etc/passwd" is a drive-relative C:\etc\passwd any local user may plant (CYRIUS-2026-0056).
+# CHANGELOG [6.7.12] [6.7.20]
 include "lib/string.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
@@ -125,13 +126,13 @@ fn main(): i64 {
     var have_pw = 1;
     var have_gr = 1;
     #ifdef CYRIUS_TARGET_WIN
-    if (sys_access("/etc/passwd", 0) != 0) { have_pw = 0; }
-    if (sys_access("/etc/group", 0) != 0) { have_gr = 0; }
+    have_pw = 0;
+    have_gr = 0;
     #endif
     var rp = pwd_getpwuid(0, &_rec, &_sb, 1024);
     if (have_pw == 0) {
-        println("  SKIP: the host passwd rows: no /etc/passwd on this Windows (accounts are SIDs)");
-        assert_eq(rp, 0 - 1, "pwd_getpwuid(0) is -1 with no /etc/passwd");
+        println("  SKIP: the host passwd rows: Windows has no passwd database (accounts are SIDs)");
+        assert_eq(rp, 0 - 1, "pwd_getpwuid(0) is -1 on Windows, whatever \\etc\\passwd the drive holds (6.7.20)");
     }
     if (have_pw == 1) {
         assert_eq(rp, 1, "pwd_getpwuid(0) finds a record");
@@ -143,8 +144,8 @@ fn main(): i64 {
     #endif
     var rg = grp_getgrgid(0, &_rec, &_sb, 1024);
     if (have_gr == 0) {
-        println("  SKIP: the host group rows: no /etc/group on this Windows");
-        assert_eq(rg, 0 - 1, "grp_getgrgid(0) is -1 with no /etc/group");
+        println("  SKIP: the host group rows: Windows has no group database");
+        assert_eq(rg, 0 - 1, "grp_getgrgid(0) is -1 on Windows, whatever \\etc\\group the drive holds (6.7.20)");
     }
     if (have_gr == 1) {
         assert_eq(rg, 1, "grp_getgrgid(0) finds a group");

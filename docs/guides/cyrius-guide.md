@@ -10478,6 +10478,21 @@ reads its home and `TEMP`, and sets the variables it hands the compiler and a te
 > and the compiler's knobs test for exactly `"1"`, so the variable silently fails
 > to match and the run looks like an unfixed compiler.
 
+**Accounts and the other Linux system files (6.7.20, CYRIUS-2026-0056)**
+- `pwd_getpwnam` / `pwd_getpwuid`, `grp_getgrnam` / `grp_getgrgid` / `grp_getgrouplist` and
+  `shadow_getspnam` answer -1 — `PwdLoadFailed` / `GrpLoadFailed` / `ShadowLoadFailed` from the
+  `_r` forms — what a missing file answers on Linux. Windows has no `/etc/passwd`, `/etc/group` or
+  `/etc/shadow` (accounts are SIDs), and a `/`-rooted path there is rooted on the CURRENT drive:
+  until 6.7.20 the readers opened `C:\etc\passwd`, a directory any local user may create, so another
+  user's plant was the program's user database (measured on cass: the filed repro's
+  `pwd_getpwnam("root")` printed the plant's home, `/planted`). A PE build opens nothing now, under
+  wine too (whose `Z:` shows the Linux host's own `/etc`, which the readers used to read).
+- The stdlib holds that rule for every Linux system path a Windows program could reach: the resolver
+  never reads `/etc/hosts` or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to
+  `/dev/urandom` (6.6.11), the trust store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv`
+  never reads `/proc/self/environ` (6.5.45), and neither does the CLI, whose home is never the POSIX
+  default `/root` (CYRIUS-2026-0048).
+
 ### Syscall Routing Model
 
 On Windows, syscalls do not map to a single kernel boundary. Instead, the compiler

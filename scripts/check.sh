@@ -3444,6 +3444,14 @@ _chk_gate "$ROOT/tests/gates/platform/efi_reroutes_refused.sh"
 # real Windows by tests/tcyr/crossos/system_programs_not_from_cwd.tcyr. Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/pe_system_programs_absolute.sh"
 
+# 6.7.20 (a12, CYRIUS-2026-0056) — a NATIVE PE build never opens a Linux system file: on Windows
+# "/etc/passwd" is the drive-relative C:\etc\passwd any local user may create (measured on cass: a
+# planted one made pwd_getpwnam("root") answer `/planted`). lib/pwd.cyr, grp.cyr and shadow.cyr answer
+# "no database" there (-1, a missing file's answer on Linux). R1 (emit-level): the PE build carries none
+# of the paths; R2 / R3 (wine) the filed repro prints `no root entry` and every lookup is -1; R4 x86
+# Linux unchanged. Whole-gate SKIP is exit 77.
+_chk_gate "$ROOT/tests/gates/platform/pe_no_drive_root_system_files.sh"
+
 _chk_gate "$ROOT/tests/gates/platform/process_errno_constants_every_target.sh"
 
 # 6.6.18 (XLAT-1) — aarch64 folds a literal syscall number's ESYSXLAT chain at compile time (no

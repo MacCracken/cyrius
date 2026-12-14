@@ -1,0 +1,175 @@
+#!/bin/sh
+# tests/gates/platform/pe_no_drive_root_system_files.sh — 6.7.20 (a12, CYRIUS-2026-0056)
+#
+# A NATIVE PE build never opens a Linux system file. On Windows a `/`-rooted path is rooted on the
+# CURRENT drive — "/etc/passwd" is C:\etc\passwd — and any local user may create C:\etc
+# (BUILTIN\Users holds AD / WD on C:\). Until 6.7.20 lib/pwd.cyr `_pwd_load`, lib/grp.cyr
+# `_grp_load` and lib/shadow.cyr `_shadow_load` read /etc/passwd, /etc/group and /etc/shadow on
+# every target: measured on cass (the w3cx lane, 2026-12-13), a planted C:\etc\passwd made the filed
+# repro's pwd_getpwnam("root") print the plant's home `/planted`, exit 0. Each loader now has a
+# CYRIUS_TARGET_WIN arm that answers "no database" without opening anything — what a missing file
+# answers on Linux: every lookup -1 (PwdLoadFailed / GrpLoadFailed / ShadowLoadFailed). lib/net.cyr's
+# Windows resolver is the precedent (it never opens /etc/hosts or /etc/resolv.conf, 6.6.11).
+#
+# ⚠ WINE CANNOT SHOW THE PLANT: it maps a rooted path that exists on the Unix side to it, so there the
+# base read the dev box's own /etc/passwd (`/root`) — which is the same defect, a PE program reading a
+# file that is not Windows'. The planted C:\etc run is graded on real cass (the CHANGELOG records it);
+# tests/tcyr/crossos/pwd_grp_shadow_windows_no_database.tcyr runs on cass in the release gate.
+#
+# ROWS
+#   R1 (always) emit-level: a PE build of a probe calling every pwd / grp / shadow lookup carries none
+#      of the strings /etc/passwd, /etc/group, /etc/shadow (the Linux arm is compiled out on PE); the
+#      x86 Linux build of the same probe carries all three (the control: the search can see them).
+#   R2 (wine) the filed repro, verbatim, built for PE: `no root entry`, exit 1.
+#   R3 (wine) every lookup in a PE build answers -1 (pwd_getpwnam / pwd_getpwuid / grp_getgrnam /
+#      grp_getgrgid / grp_getgrouplist / shadow_getspnam).
+#   R4 (always) x86 Linux is unchanged: the repro prints root's home from the host's /etc/passwd, 0.
+#
+# MUTATION LEDGER (2026-12-13, wine 11.23; each measured, the tree restored after):
+#   MU1 the base lib (79fa71edc's lib/pwd.cyr, grp.cyr, shadow.cyr) -> RED R1 (all three strings in the
+#       PE build), R2 (`/root`, exit 0), R3 (`1 1 1 1 1 -1`): 1 passed, 3 failed.
+#   MU2 lib/pwd.cyr's base alone -> RED R1 (/etc/passwd), R2 (`/root`), R3 (`1 1 -1 -1 -1 -1`).
+#   MU3 lib/grp.cyr's base alone -> RED R1 (/etc/group), R3 (`-1 -1 1 1 1 -1`).
+#   MU4 lib/shadow.cyr's base alone -> RED R1 (/etc/shadow); R3 cannot see it (wine's /etc/shadow is
+#       root-only, -1 either way), which is why R1 is emit-level.
+#
+# CC = ${CYCC:-build/cycc}; CYRIUS_TARGET_WIN=1 makes it emit PE. Exit 77 = could not run.
+set -u
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+G=pe_no_drive_root_system_files
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: $G — no compiler at $CC (exit 77: a SKIP, not a PASS)"; exit 77; }
+command -v timeout > /dev/null 2>&1 || { echo "SKIP: $G — no timeout(1) (exit 77: a SKIP, not a PASS)"; exit 77; }
+D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G — mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+# A PRIVATE wine prefix and wine's own HOME under $D — never the user's ~/.wine.
+WP="$D/wp"
+WHM="$D/whome"
+_wine_down() {
+    [ -d "$WP" ] || return 0
+    _ws="/tmp/.wine-$(id -u)/server-$(stat -c '%D' "$WP" 2>/dev/null)-$(printf '%x' "$(stat -c '%i' "$WP" 2>/dev/null || echo 0)")"
+    WINEPREFIX="$WP" wineserver -k > /dev/null 2>&1 || true
+    WINEPREFIX="$WP" wineserver -w > /dev/null 2>&1 || true
+    rm -rf "$_ws" || true
+}
+trap '_wine_down; rm -rf "$D"' EXIT INT TERM
+cd "$ROOT" || exit 1
+ulimit -c 0 2> /dev/null || true
+
+pass=0
+fail=0
+skip=0
+ok()  { echo "  ok: $1"; pass=$((pass + 1)); }
+bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
+
+wrun() {  # wrun DIR EXE — run EXE under wine from DIR, its stdout on ours
+    ( cd "$1" && LANG=C.UTF-8 WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+        WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' timeout 300 wine "$2" )
+}
+
+# The filed repro (issues/2026-12-13-native-pe-pwd-grp-shadow-read-a-planted-drive-root-etc.md, a12), verbatim.
+cat > "$D/pwroot.cyr" << 'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/pwd.cyr"
+alloc_init();
+var rec[64];
+var sb[4096];
+if (pwd_getpwnam("root", &rec, &sb, 4096) != 1) { syscall(SYS_WRITE, 1, "no root entry\n", 14); syscall(SYS_EXIT, 1); }
+var d = pwd_dir(&rec);
+syscall(SYS_WRITE, 1, d, strlen(d));
+syscall(SYS_WRITE, 1, "\n", 1);
+syscall(SYS_EXIT, 0);
+EOF
+
+# Every lookup's answer, space-separated.
+cat > "$D/acct.cyr" << 'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/fmt.cyr"
+include "lib/pwd.cyr"
+include "lib/grp.cyr"
+include "lib/shadow.cyr"
+alloc_init();
+var rec[64];
+var sb[4096];
+var gids: i64[16];
+fn _put(v): i64 { fmt_int(v); syscall(SYS_WRITE, 1, " ", 1); return 0; }
+_put(pwd_getpwnam("root", &rec, &sb, 4096));
+_put(pwd_getpwuid(0, &rec, &sb, 4096));
+_put(grp_getgrnam("root", &rec, &sb, 4096));
+_put(grp_getgrgid(0, &rec, &sb, 4096));
+_put(grp_getgrouplist("root", 0, &gids, 16));
+_put(shadow_getspnam("root", &rec, &sb, 4096));
+syscall(SYS_WRITE, 1, "\n", 1);
+syscall(SYS_EXIT, 0);
+EOF
+
+# _build OUT SRC [ENV=VAL] — compile SRC with $CC into OUT; 0 when OUT is non-empty.
+_build() {
+    _o=$1; _s=$2; shift 2
+    env "$@" "$CC" < "$_s" > "$_o" 2> "$_o.err" || true
+    [ -s "$_o" ]
+}
+
+# R1 — emit-level.
+if ! _build "$D/acct.exe" "$D/acct.cyr" CYRIUS_TARGET_WIN=1; then
+    bad "R1: the account probe does not build for PE: $(grep -m1 '^error' "$D/acct.exe.err")"
+elif ! _build "$D/acct" "$D/acct.cyr"; then
+    bad "R1: the account probe does not build for x86 Linux: $(grep -m1 '^error' "$D/acct.err")"
+else
+    inpe=""
+    inelf=""
+    for s in /etc/passwd /etc/group /etc/shadow; do
+        if LC_ALL=C grep -a -q -F "$s" "$D/acct.exe"; then inpe="$inpe $s"; fi
+        if LC_ALL=C grep -a -q -F "$s" "$D/acct"; then inelf="$inelf $s"; fi
+    done
+    if [ "$inelf" != " /etc/passwd /etc/group /etc/shadow" ]; then
+        bad "R1 (control): the x86 Linux build carries only '$inelf' of /etc/passwd /etc/group /etc/shadow — the search cannot be trusted"
+    elif [ -n "$inpe" ]; then
+        bad "R1: the PE build still carries$inpe — a Linux system path a Windows program would open on the current drive"
+    else ok "R1: the PE build carries no /etc/passwd, /etc/group or /etc/shadow (the x86 Linux build carries all three)"; fi
+fi
+
+# R4 — x86 Linux unchanged (before wine, so it runs where wine is absent).
+if ! _build "$D/pwroot" "$D/pwroot.cyr"; then bad "R4: the repro does not build for x86 Linux: $(grep -m1 '^error' "$D/pwroot.err")"
+else
+    chmod +x "$D/pwroot"
+    want=$(awk -F: '$1 == "root" { print $6; exit }' /etc/passwd)
+    rc=0; got=$("$D/pwroot") || rc=$?
+    if [ -z "$want" ]; then
+        echo "  SKIP: R4 — this host's /etc/passwd has no root record"; skip=$((skip + 1))
+    elif [ "$rc" = 0 ] && [ "$got" = "$want" ]; then ok "R4: on x86 Linux the repro prints root's home from /etc/passwd ($want), exit 0"
+    else bad "R4: on x86 Linux the repro exits $rc printing '$got' (want '$want', 0)"; fi
+fi
+
+# R2, R3 — wine.
+if ! command -v wine > /dev/null 2>&1; then
+    echo "  SKIP: R2-R3 — wine not installed (cass runs pwd_grp_shadow_windows_no_database.tcyr for real)"
+    skip=$((skip + 2))
+else
+    mkdir -p "$WHM" "$D/w"
+    if ! _build "$D/w/pwroot.exe" "$D/pwroot.cyr" CYRIUS_TARGET_WIN=1; then
+        bad "R2: the repro does not build for PE: $(grep -m1 '^error' "$D/w/pwroot.exe.err")"
+    else
+        rc=0; wrun "$D/w" pwroot.exe > "$D/r2.out" 2> "$D/r2.err" || rc=$?
+        if [ "$rc" = 1 ] && [ "$(tr -d '\r' < "$D/r2.out")" = 'no root entry' ]; then
+            ok "R2: the filed repro built for PE prints 'no root entry' and exits 1 under wine (no /etc/passwd is read)"
+        else bad "R2: the filed repro built for PE exits $rc printing '$(tr -d '\r' < "$D/r2.out" | head -c 80)' under wine (want 'no root entry', 1)"; fi
+    fi
+    if [ -s "$D/acct.exe" ]; then
+        cp "$D/acct.exe" "$D/w/acct.exe"
+        rc=0; wrun "$D/w" acct.exe > "$D/r3.out" 2> "$D/r3.err" || rc=$?
+        got=$(tr -d '\r' < "$D/r3.out")
+        if [ "$rc" = 0 ] && [ "$got" = '-1 -1 -1 -1 -1 -1 ' ]; then
+            ok "R3: under wine every pwd / grp / shadow lookup in a PE build answers -1"
+        else bad "R3: under wine the PE lookups answer '$got' (exit $rc; want six -1s: pwnam pwuid grnam grgid grouplist spnam)"; fi
+    else bad "R3: no PE account probe (R1 did not build it)"; fi
+fi
+
+echo "$G: $pass passed, $fail failed, $skip skipped"
+[ "$fail" -eq 0 ] || exit 1
+exit 0
