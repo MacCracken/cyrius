@@ -873,18 +873,39 @@ fn str_builder_build(sb): Str {
     return str_builder_build_a(default_alloc(), sb);
 }
 
-# Join a vec of Str with separator
+# Join a vec of Str with separator: a fresh Str (NUL-terminated), or 0 when an allocation is
+# refused. The result is sized first and written once — its bytes + NUL and its header, nothing
+# else (6.7.21: it went through a builder, keeping 4.2x its result, and a refused builder faulted
+# in the first append — issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md).
+# An empty vec, or parts and separator that are all empty, give "". CHANGELOG [6.7.21]
 fn str_join(parts, sep: Str): Str {
     var plen = vec_len(parts);
     if (plen == 0) { return str_from(""); }
-    var sb = str_builder_new();
+    var slen = str_len(sep);
+    var total = slen * (plen - 1);
     var ji = 0;
     while (ji < plen) {
-        if (ji > 0) { str_builder_add(sb, sep); }
-        str_builder_add(sb, vec_get(parts, ji));
+        total = total + str_len(vec_get(parts, ji));
         ji = ji + 1;
     }
-    return str_builder_build(sb);
+    if (total == 0) { return str_from(""); }
+    var a = default_alloc();
+    var out = alloc_via(a, total + 1);
+    if (out == 0) { return 0; }
+    var o = 0;
+    ji = 0;
+    while (ji < plen) {
+        if (ji > 0) {
+            memcpy(out + o, str_data(sep), slen);
+            o = o + slen;
+        }
+        var p = vec_get(parts, ji);
+        memcpy(out + o, str_data(p), str_len(p));
+        o = o + str_len(p);
+        ji = ji + 1;
+    }
+    store8(out + total, 0);
+    return _str_own_a(a, out, total);
 }
 
 # ================================================================

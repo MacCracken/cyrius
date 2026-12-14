@@ -42,6 +42,9 @@
 #   * 6.7.21: str_builder_putc_a / add_byte_a / add_json_str_a / add_json_cstr_a ignoring their grow's
 #     -1 (writing into the full builder anyway) -> rc 1, "did not return its sentinel" at k=1 (and the
 #     6.7.20 lib/, which has none of the four, does not compile: four reachable undefined fns)
+#   * 6.7.21: str_join without its result-bytes check -> rc 139 at "str_join bytes" k=1 (the 6.7.20
+#     str_join, through a builder it never checked, faults the same way: tests/tcyr/stdlib/
+#     str_join_sized.tcyr exits 139 on that lib)
 #   * every lib/ file at its pre-6.6.10 state   -> rc 139 at the first row
 #   * 6.7.19: lib/thread.cyr's thread_create back to an alloc()'d handle -> "allocated MORE" (its
 #     row pins that it allocates nothing; the handle and slot block live in the stack mapping)
@@ -225,6 +228,14 @@ fn main(): i64 {
     var fb4 = _fi_full_sb();
     _fi_arm(1); _refused("str_builder_add_json_cstr_a", 1, str_builder_add_json_cstr_a(da, fb4, "x"), 0 - 1);
     _fi_arm(2); _served("str_builder_add_json_cstr_a", 2, _fi_sb_len(fb4, 64) + str_builder_add_json_cstr_a(da, fb4, "x") == 1);
+    # str_join (6.7.21): exactly two blocks, the result's bytes and its header — it faulted on a
+    # refused builder (garjan's case 4) before it was sized.
+    var jp = vec_new();
+    vec_push(jp, wo);
+    vec_push(jp, th);
+    _fi_arm(1); _refused("str_join bytes", 1, str_join(jp, s), 0);
+    _fi_arm(2); _refused("str_join header", 2, str_join(jp, s), 0);
+    _fi_arm(3); _served("str_join", 3, _norm_len(str_join(jp, s)) == 21);
 
     _fi_arm(1); _refused("regex_compile", 1, regex_compile("a+b"), 0);
     var re = regex_compile("a+b");
@@ -620,7 +631,7 @@ _run_probe() {
     [ -n "$_n" ] || fail "$_p printed no row count — it did not run to the end"
 }
 _run_probe probe; n=$_n
-[ "$n" -ge 75 ] || fail "only $n rows ran in probe (floor 75; 67 until 6.7.21 gave the four non-aborting builder verbs a refused and a served row each; 65 until 6.7.21 gave the two case maps an allocates-no-code-point-slot row each; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap, 63 until 6.7.19's str_cstr_from_buf added two) — the probe is not exercising the sites it names"
+[ "$n" -ge 78 ] || fail "only $n rows ran in probe (floor 78; 75 until 6.7.21's sized str_join added three; 67 until 6.7.21 gave the four non-aborting builder verbs a refused and a served row each; 65 until 6.7.21 gave the two case maps an allocates-no-code-point-slot row each; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap, 63 until 6.7.19's str_cstr_from_buf added two) — the probe is not exercising the sites it names"
 _run_probe ws_probe; nw=$_n
 [ "$nw" -ge 15 ] || fail "only $nw rows ran in ws_probe (floor 15; 12 until 6.7.18 added the three pending-bytes rows)"
 _run_probe wss_probe; ns=$_n

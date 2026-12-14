@@ -148,7 +148,7 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec.
 | `str_to_int` | `str_to_int(s) → n` | Parse string to integer |
 | `str_trim` | `str_trim(s) → Str` | Strip whitespace |
 | `str_split` | `str_split(s, sep) → vec` | Split by byte separator |
-| `str_join` | `str_join(parts, sep) → Str` | Join vec of Str |
+| `str_join` | `str_join(parts, sep) → Str` | Join vec of Str: the result sized first, its bytes + NUL and header the only allocations; 0 if either is refused (6.7.21) |
 | `str_builder_new` | `str_builder_new() → sb` | Create string builder: one 96-byte block (header, 64-byte inline buffer, owner); `str_builder_new_a(a)` records `a`, and every grow draws from the recorded Allocator and gives the outgrown buffer back to it (6.7.21) |
 | `str_builder_add` | `str_builder_add(sb, str)` | Append Str |
 | `str_builder_add_cstr` | `str_builder_add_cstr(sb, cstr)` | Append C string |
