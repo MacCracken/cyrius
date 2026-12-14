@@ -1645,9 +1645,16 @@ fn file_append_locked(path, buf, len): i64 {
     return n;
 }
 
-# Check if file exists (try to open read-only)
+# Check if file exists (try to open read-only). A DIRECTORY exists too, on every target (6.7.21's a13,
+# the agent's default, 6.7.16's D95 shape): Windows opens a directory only with
+# FILE_FLAG_BACKUP_SEMANTICS, which only O_DIRECTORY asks for, so the read-only open of one is -13
+# there and file_exists answered 0 — natively and for a cx guest on a Windows host — where Linux and
+# macOS answer 1. A -13 is asked once more with O_DIRECTORY: a directory opens; a name the program may
+# not open still reads as absent (on Linux and macOS that second open is refused as the first was).
+# CHANGELOG [6.7.21]
 fn file_exists(path): i64 {
     var fd = file_open(path, 0, 0);
+    if (fd == 0 - 13) { fd = file_open(path, O_DIRECTORY, 0); }
     if (fd < 0) { return 0; }
     file_close(fd);
     return 1;

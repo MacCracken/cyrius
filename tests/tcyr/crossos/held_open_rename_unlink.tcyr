@@ -1,5 +1,6 @@
 # held_open_rename_unlink.tcyr — 6.7.21: a file another descriptor holds open renames, is replaced
-# and unlinks as on Linux, on Windows too (6.7.21's a12).
+# and unlinks as on Linux, on Windows too (6.7.21's a12); file_exists of a directory is 1 there too
+# (a13 — the issue's row 6, the last group).
 #
 # ⛔ THE DEFECT (issues/2026-12-09-pe-a-file-another-descriptor-holds-open-cannot-be-renamed-or-
 # unlinked.md, found by bhava's port, probe P8). On Windows a rename FROM a file a cyrius descriptor
@@ -17,14 +18,16 @@
 # SetFileInformationByHandle, FileRenameInfoEx, REPLACE_IF_EXISTS | POSIX_SEMANTICS): real Windows
 # (cass, Win 11, NTFS) replaces the name and the held handle still reads its old bytes.
 #
-# ⚠ WINE'S TWO DIVERGENCES, named, never hidden (wine is detected at run time: ntdll's
+# ⚠ WINE'S DIVERGENCES, named, never hidden (wine is detected at run time: ntdll's
 # wine_get_version natively; WINECONFIGDIR, which wine's loader sets in every process, for a cx guest
 # on a Windows host's cxvm): (1) a rename ONTO a held file stays -13 — wine 11.23 refuses
 # FileRenameInfoEx ERROR_ACCESS_DENIED in every form, so the target keeps its bytes; (2) an unlinked
 # held name lingers until the last handle closes (its DeleteFileW is a delete-pending, not POSIX's
-# unlink): file_exists of it is 1 and a create of it fails until the close. Real Windows' DeleteFileW
-# removes the name at once (POSIX semantics on NTFS), as Linux does. A cx guest on a Windows host
-# reads its host's answers.
+# unlink): file_exists of it is 1, and an open of it — an O_TRUNC create too — reaches the held file
+# until the close. Real Windows' DeleteFileW
+# removes the name at once (POSIX semantics on NTFS), as Linux does; (3) a read-only open of `dir/`
+# (a trailing slash) is -2 under wine, -13 on real Windows, so file_exists of that spelling is 0
+# there. A cx guest on a Windows host reads its host's answers.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/str.cyr"
@@ -55,7 +58,7 @@ fn _ho_is_wine(): i64 {
 }
 var wine = _ho_is_wine();
 if (wine == 1) {
-    var skw = "  note: under wine a rename onto a held file stays -13 and an unlinked held name lingers until the close (its divergences; real Windows answers as Linux)\n";
+    var skw = "  note: under wine a rename onto a held file stays -13, an unlinked held name lingers until the close and `dir/` does not open (its divergences; real Windows answers as Linux)\n";
     sys_write(1, skw, strlen(skw));
 }
 
@@ -206,6 +209,60 @@ _ho_rows(_ho_join(l2, "/"), "long");
 var u = _ho_join(top, "/caf\xC3\xA9_\xE6\x97\xA5");
 assert_eq(xmkdir(u, 493), 0, "the non-ASCII directory is made");
 _ho_rows(_ho_join(u, "/"), "non-ASCII");
+
+# The issue's sixth row (6.7.21's a13, the agent's default: file_exists of a directory answers 1 on
+# Windows, as on Linux and macOS; 6.7.16's D95 shape). file_exists is a read-only open, and Windows
+# opens a directory only with FILE_FLAG_BACKUP_SEMANTICS (O_DIRECTORY): the open was -13 there and a
+# directory read as absent, natively and for a cx guest on a Windows host. A -13 is asked once more
+# with O_DIRECTORY. A name the program may not open still reads as absent.
+test_group("file_exists of a directory is 1 (the filed row 6)");
+assert_eq(file_exists(top), 1, "file_exists of a directory is 1 (Windows answered 0)");
+# Wine answers the read-only open of `dir/` -2 where real Windows answers -13 (and Linux opens it),
+# so under wine the trailing-slash spelling reads as absent: its divergence, named.
+var slash_want = 1;
+if (wine == 1) { slash_want = 0; }
+assert_eq(file_exists(_ho_join(top, "/")), slash_want, "...spelled with a trailing slash too (wine: 0, its open is -2)");
+assert_eq(file_exists(l2), 1, "...a 300+ byte directory too");
+assert_eq(file_exists(u), 1, "...a non-ASCII directory too");
+assert_eq(file_exists(_ho_join(top, "/ho_missing")), 0, "a missing name is 0");
+var fx = _ho_join(top, "/ho_file");
+file_write_all(fx, "f", 1);
+assert_eq(file_exists(fx), 1, "a file is 1");
+assert_eq(file_exists(_ho_join(fx, "/x")), 0, "a name under a file is 0");
+var rodir = file_open(top, O_RDONLY, 0);
+#ifdef CYRIUS_TARGET_WIN
+assert_eq(rodir, 0 - 13, "a read-only open of a directory itself stays -13 on Windows (O_DIRECTORY opens one)");
+#endif
+#ifndef CYRIUS_TARGET_WIN
+if (cx_win == 1) {
+    assert_eq(rodir, 0 - 13, "a read-only open of a directory itself stays -13 on a Windows host");
+}
+if (cx_win == 0) {
+    assert_eq(rodir >= 0, 1, "a read-only open of a directory opens");
+}
+#endif
+if (rodir >= 0) { file_close(rodir); }
+# A name the program may not open reads as absent: on native Windows a file another handle holds
+# with dwShareMode 0 (a raw CreateFileW), elsewhere a mode-0 file (not as root, which opens anything).
+#ifdef CYRIUS_TARGET_WIN
+var k32 = syscall(0xF013, "kernel32.dll");
+var hx = callptr(syscall(0xF014, k32, "CreateFileW"), _win_wide(fx), 0x80000000, 0, 0, 3, 0x80, 0);
+assert_eq(hx >= 0, 1, "a raw CreateFileW holds the file, dwShareMode 0");
+assert_eq(file_exists(fx), 0, "a file held with no sharing reads as absent (its open is -13)");
+if (hx >= 0) { sys_close(hx); }
+#endif
+#ifndef CYRIUS_TARGET_WIN
+if (cx_win == 0) {
+    var f0 = _ho_join(top, "/ho_mode0");
+    var c0 = file_open(f0, O_WRONLY | O_CREAT | O_TRUNC, 0);
+    if (c0 >= 0) { file_close(c0); }
+    if (sys_getuid() != 0) {
+        assert_eq(file_exists(f0), 0, "a mode-0 file reads as absent (its open is -13)");
+    }
+    xunlink(f0);
+}
+#endif
+xunlink(fx);
 
 xrmdir(u);
 xrmdir(l2);

@@ -216,7 +216,7 @@ File I/O wrappers around Linux syscalls.
 | `file_write` | `file_write(fd, buf, len) → n` | Write bytes: one request, as `file_read` |
 | `file_read_all` | `file_read_all(path, buf, max) → n` | Read entire file. Each request is at most 1 GiB, so any `max` works on every target (6.7.19: over INT_MAX it was -22 on macOS, and a `max` of 2^32 read as an empty file on Windows); the same for `file_read_all_r` and `file_read_whole*` |
 | `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file, at most 1 GiB per request (6.7.19: over INT_MAX it was -22 on macOS); the same for `file_write_all_r`, `file_write_atomic`, `file_replace_atomic` and `file_append_locked` |
-| `file_exists` | `file_exists(path) → 0/1` | Check if file exists |
+| `file_exists` | `file_exists(path) → 0/1` | Check if file exists: a read-only open, closed again. A directory is 1 on every target — on Windows, whose read-only open of a directory is -13 (only `O_DIRECTORY` opens one), a -13 is asked once more with `O_DIRECTORY` (6.7.21's a13; it answered 0 there, natively and for a cx guest on a Windows host). A name the program may not open reads as absent (0) |
 | `getenv` | `getenv(name) → cstr/0` | Look up an environment variable |
 | `print` | `print(msg, len)` | Write to stdout |
 | `eprint` | `eprint(msg, len)` | Write to stderr |

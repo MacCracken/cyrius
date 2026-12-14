@@ -10414,7 +10414,9 @@ is -13 (-EACCES; -1 before 6.7.14) on Windows, where Linux returns a read fd.
 open a directory. Under write access, `O_CREAT` or `O_TRUNC` a directory is -21 (`EISDIR`), as on
 Linux, since 6.7.16 (6.7.16's D95): `CreateFileW` refuses it `ERROR_ACCESS_DENIED`, and on that -13
 `sys_open` asks the name (`GetFileAttributesW`) — a directory is -21 (-17 under `O_CREAT|O_EXCL`),
-anything else keeps -13.
+anything else keeps -13. `file_exists`, a read-only open, asks a -13 once more with `O_DIRECTORY`, so
+a directory exists on Windows as on Linux and macOS (6.7.21's a13; it answered 0 there, natively and
+for a cx guest on a Windows host); a name the program may not open still reads as absent.
 
 Before v6.6.9 all three flags were accepted and ignored: `O_CREAT|O_EXCL` over a dangling
 symlink **created the symlink's target** (with or without `O_NOFOLLOW` — sigil's keyfile,
