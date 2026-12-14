@@ -179,15 +179,21 @@ guarantee:
   did not exist (the staged repro printed `access -1` on cass and under wine). The mode is existence
   there, as the native `sys_access` decides: `W_OK` of a read-only file and `X_OK` of any file answer
   0 (a DOS read-only bit is not write permission, and Windows has no execute bit), where a POSIX host
-  answers -13 for a file without the permission. As its open does, a name under a regular file
-  (`f/x`) answers -2 there (Linux -20; `f/` is -20 on cass, -2 under wine) and a component past 255
-  bytes, or a path past 4095, -2 (Linux -36). A guest's `path_which` keeps Linux's `PATH` rules on
-  every host — the entry named `PATH` exactly, split on `:`, only `/`-absolute entries — and on a Windows host it
-  answers 0 (6.7.20's a6): the guest is Linux-ABI code, the host's `Path` holds `;`-separated drive
-  paths with no `/`-absolute entry (the `/`-rooted fragment `:` cuts from a `C:/bin` entry is stat'd
-  and answered -38), and cxvm there serves the environment and `access` (as existence, as the PE
-  `sys_access` reads it) but no `stat` and no exec — `fork`, `execve` and `execveat` answer -38, and
-  the exec calls have no route on any host, so a program a guest finds is never run by cxvm.
+  answers -13 for a file without the permission. A symlink is followed there, as Linux follows it:
+  `GetFileAttributesW` reads a final reparse point itself (a dangling link would read 0), so a name
+  surrogate (a symlink or a junction) is opened following it, a file or a directory alike, and that
+  open's errno answers — a dangling link -2, a link to a file or a directory 0, a FILE link whose
+  target became a directory -13 (real Windows does not follow one; the guest's open of it answers -13
+  too; wine follows it, 0); any other reparse point (a cloud placeholder, a dedup file) is a file,
+  and exists. As its open does, a name under a regular file (`f/x`) answers -2 there (Linux -20; `f/`
+  is -20 on cass, -2 under wine) and a component past 255 bytes, or a path past 4095, -2 (Linux -36).
+  A guest's `path_which` keeps Linux's `PATH` rules on every host — the entry named `PATH` exactly,
+  split on `:`, only `/`-absolute entries — and on a Windows host it answers 0 (6.7.20's a6): the
+  guest is Linux-ABI code, the host's `Path` holds `;`-separated drive paths with no `/`-absolute
+  entry (the `/`-rooted fragment `:` cuts from a `C:/bin` entry is stat'd and answered -38), and cxvm
+  there serves the environment and `access` (as existence, as the PE `sys_access` reads it) but no
+  `stat` and no exec — `fork`, `execve` and `execveat` answer -38, and the exec calls have no route
+  on any host, so a program a guest finds is never run by cxvm.
   `tests/gates/codegen/cx_guest_environment.sh` E11 holds it under wine: three Windows-shaped `PATH`s
   (`C:\a;C:\b`, `C:/a;C:/b`, and as `Path=`) answer 0 with a runnable `sh` planted wherever an entry
   or a fragment of one lands, and no host file call reaches a plant.

@@ -955,17 +955,47 @@ fn _cx_host_call(sn, a, b, c): i64 {
 # that fails (an invalid byte, 1113), and a path no call reported on answers -1. The mode is existence
 # there, as the native arm decides: W_OK of a read-only file and X_OK of any file answer 0 — a DOS
 # read-only bit is not write permission (an ACL, a directory and a locked file differ from it), and
-# Windows has no execute bit. CHANGELOG [6.7.20]
+# Windows has no execute bit. A symlink is followed, as Linux's access follows it
+# (`_cx_win_access_link`). CHANGELOG [6.7.20]
 fn _cx_host_access(path, mode): i64 {
     #ifdef CYRIUS_TARGET_WIN
     syscall(61465, "\xff");                                  # primes GetLastError (1113)
-    if (syscall(61465, path) != 4294967295) { return 0; }   # GetFileAttributesW: INVALID_FILE_ATTRIBUTES
-    return syscall(0xF04F);                                  # its GetLastError, as -errno
+    var at = syscall(61465, path);                           # GetFileAttributesW
+    if (at == 4294967295) { return syscall(0xF04F); }        # INVALID_FILE_ATTRIBUTES: GetLastError, -errno
+    if ((at & 1024) == 0) { return 0; }                      # FILE_ATTRIBUTE_REPARSE_POINT clear: it exists
+    return _cx_win_access_link(path);
     #endif
     #ifndef CYRIUS_TARGET_WIN
     return sys_access(path, mode);
     #endif
 }
+
+#ifdef CYRIUS_TARGET_WIN
+# access() of a reparse point on a Windows host. GetFileAttributesW does not follow a final reparse
+# point, so alone it answers 0 for a DANGLING symlink, where Linux's access follows the link and
+# answers -2. A name surrogate — a symlink or a junction, asked through a handle on the link itself
+# (O_DIRECTORY | O_NOFOLLOW: BACKUP_SEMANTICS + OPEN_REPARSE_POINT, never followed) — is opened
+# following it with O_DIRECTORY alone, the raw open's BACKUP_SEMANTICS, which opens a file or a
+# directory alike (a plain O_RDONLY open refuses a directory -13), and that open's errno is the
+# answer: a dangling link -2, a link to a file or a directory 0. A FILE link whose target is a
+# directory is not followed by real Windows at all (cass: -13, as the guest's open of it answers;
+# wine follows it). Any other reparse point (a cloud placeholder, a dedup file) is a file, not a
+# redirection — lib/syscalls_windows.cyr's O_NOFOLLOW rule — and is not opened: it exists. The raw
+# opens hand back nothing: each handle is closed here.
+# CHANGELOG [6.7.20]
+fn _cx_win_access_link(path): i64 {
+    var q = syscall(SYS_OPEN, path, 196608, 0);              # O_DIRECTORY | O_NOFOLLOW: the link itself
+    if (q >= 0) {
+        var at = _win_handle_tag(q);
+        syscall(SYS_CLOSE, q);
+        if (at != 0 - 1 && _win_is_surrogate(at) == 0) { return 0; }
+    }
+    var h = syscall(SYS_OPEN, path, 65536, 0);               # O_DIRECTORY: followed, a file or a directory
+    if (h < 0) { return h; }
+    syscall(SYS_CLOSE, h);
+    return 0;
+}
+#endif
 
 # The guest's fourth syscall argument (r5), set by op 0x70 for the calls that take one: mknodat's
 # dev and wait4's translated rusage. CHANGELOG [6.7.16]

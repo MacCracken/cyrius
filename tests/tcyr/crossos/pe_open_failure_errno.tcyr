@@ -73,6 +73,18 @@ assert_eq(sys_access("no_such_file_w1.txt", 0), acc_missing, "access(missing) is
 assert_eq(sys_access("no_such_dir_w1/x.txt", 0), acc_missing, "access under a missing directory is -2 (the same)");
 assert_eq(sys_access(f, 0), 0, "access(file) is 0");
 assert_eq(sys_access(f, 8), acc_mode, "a mode past R_OK | W_OK | X_OK is -22 (a Mac's and a Windows host's cxvm: 0)");
+# access follows a symlink, as Linux's does (6.7.20): a dangling link is -2 on every host's cxvm — a
+# Windows host's GetFileAttributesW reads the link itself, which would answer 0. The native PE
+# sys_access keeps its existence contract (6.7.20's a14), which reads the link itself: 0.
+var dl = test_scratch("pe_open_errno_dl");
+xunlink(dl);
+var dl_want = 0 - 2;
+#ifdef CYRIUS_TARGET_WIN
+dl_want = 0;
+#endif
+assert_eq(xsymlink("pe_open_errno_none", dl), 0, "the dangling link is made");
+assert_eq(sys_access(dl, 0), dl_want, "access of a dangling link is -2, the link followed (native PE: 0)");
+xunlink(dl);
 xrmdir(d);
 xunlink(f);
 

@@ -16,7 +16,7 @@
 # Windows' (the PE routes; -ENOSYS, -38, where the PE peer has only a stub). One line
 # `cxh lin=<mask> pe=<mask>` goes to stdout, then the run exits 77 when every row has the Linux
 # answer, 78 when every row has the Windows one, and otherwise the lowest failing Linux row's number
-# (1..22: row 1 is bit 1, row 22 bit 2097152). The exit itself is the exit_group row: a 77 / 78 can
+# (1..23: row 1 is bit 1, row 23 bit 4194304). The exit itself is the exit_group row: a 77 / 78 can
 # only come from exit_group(77 / 78), and exit(3) follows it in case it returns.
 #
 # The whole program sits under `#ifndef CYRIUS_ARCH_AARCH64`: its raw numbers are x86-Linux's, which
@@ -584,6 +584,41 @@ fn _cxh_empty_path(): i64 {
     return bad;
 }
 
+# access follows a symlink on every host, as Linux's does (6.7.20, the w4cx review): a Windows host's
+# cxvm asked GetFileAttributesW, which reads a final reparse point itself, so a DANGLING link answered 0
+# there (wine and cass) where Linux answers -2. A link to a file and a link to a directory answer 0
+# (a plain read-only open on Windows refuses a directory -13: cxvm follows with BACKUP_SEMANTICS). A
+# FILE link whose target became a directory after the link was made answers 0 on Linux; real Windows
+# cannot follow a file link to a directory (cass: -13, as the guest's open of it answers), wine
+# follows it (0) — bit 128 is that row, and bit 256 an answer that is neither. Each link is made (0)
+# on every host, as the path-calls row makes its own. 0 the Linux answer; no bit but 128 the Windows.
+fn _cxh_access_link(): i64 {
+    var bad = 0;
+    var af = syscall(2, "cxh_alf", 577, 420);   # O_WRONLY | O_CREAT | O_TRUNC
+    if (af >= 0) { syscall(3, af); }
+    syscall(83, "cxh_ald", 448);
+    if (syscall(88, "cxh_al_none", "cxh_al0") != 0) { bad = bad | 1; }
+    if (syscall(21, "cxh_al0", 0) != 0 - 2) { bad = bad | 2; }
+    if (syscall(88, "cxh_alf", "cxh_al1") != 0) { bad = bad | 4; }
+    if (syscall(21, "cxh_al1", 0) != 0) { bad = bad | 8; }
+    if (syscall(88, "cxh_ald", "cxh_al2") != 0) { bad = bad | 16; }
+    if (syscall(21, "cxh_al2", 0) != 0) { bad = bad | 32; }
+    if (syscall(88, "cxh_al_later", "cxh_al3") != 0) { bad = bad | 64; }
+    syscall(83, "cxh_al_later", 448);
+    var a3 = syscall(21, "cxh_al3", 0);
+    if (a3 != 0) { bad = bad | 128; }
+    if (a3 != 0 && a3 != 0 - 13) { bad = bad | 256; }
+    syscall(87, "cxh_al0");
+    syscall(87, "cxh_al1");
+    syscall(87, "cxh_al2");
+    syscall(84, "cxh_al2");                     # a Windows directory link is removed as a directory
+    syscall(87, "cxh_al3");
+    syscall(84, "cxh_al_later");
+    syscall(84, "cxh_ald");
+    syscall(87, "cxh_alf");
+    return bad;
+}
+
 var me = syscall(39);
 _cxh_row(1, me > 0, me > 0);
 var pp = syscall(110);
@@ -645,6 +680,8 @@ var tl = _cxh_trunc_len();
 _cxh_row(1048576, tl == 0, tl == 0);
 var ep = _cxh_empty_path();
 _cxh_row(2097152, ep == 0, ep == 0);
+var al = _cxh_access_link();
+_cxh_row(4194304, al == 0, (al & 383) == 0);
 
 var line[64];
 store64(&line, 0x3D6E696C20687863);           # "cxh lin="

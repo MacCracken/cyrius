@@ -65,7 +65,12 @@
 # and the refused root). Row 22 (6.7.20, met by a14's sweep): an empty path -2 on every host, as Linux's
 # getname answers it — open (and O_CREAT), mkdir, rmdir, unlink, truncate, access, rename (either name),
 # stat, readlink, symlink's link name and mknodat — and truncate("", -1) still -22 (a Windows host's PE
-# routes cannot widen "", so each answered -1 there, stat / readlink / mknodat -38).
+# routes cannot widen "", so each answered -1 there, stat / readlink / mknodat -38). Row 23 (6.7.20, the
+# w4cx review): access follows a symlink on every host, as Linux's does — a dangling link -2, a link to
+# a file and a link to a directory 0 (a Windows host's cxvm asked GetFileAttributesW, which reads a
+# final reparse point itself: the dangling link answered 0 under wine and on cass), and a file link
+# whose target became a directory after it was made 0 (real Windows cannot follow a file link to a
+# directory: -13 on cass, as the guest's open of it; wine follows it, 0).
 #
 # AXES
 #   1  the fixture built NATIVELY (x86_64 Linux, the oracle): exit 77, `cxh lin=0`
@@ -168,6 +173,10 @@
 #       alone reverted (lib/syscalls_windows.cyr, lib/io.cyr) -> green here (cxvm answers it), RED in
 #       pe_reroute_failure_errno.sh axis 4 (path_failure_errno's empty group: 12 of 13 rows -1 under
 #       wine), measured
+# MU21 (6.7.20, row 23) programs/cxvm.cyr at 2665297d5 (no reparse-point branch) -> RED 1: axis 5
+#       (exit 2, `pe=4194304`: the dangling link's access 0), measured, and on cass the same; the
+#       follow-open as a plain O_RDONLY open (no O_DIRECTORY, so no BACKUP_SEMANTICS) -> RED 1: axis 5
+#       (exit 2, `pe=4194304`: the directory link -13), measured, and on cass the same
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86 and aarch64), the aarch64 cross
 # compiler and the PE cross compiler are built from THIS tree (CYCC_CX / CXVM override the first two).
@@ -377,5 +386,5 @@ else bad "axes 7 / 8: the repro or the refused-directory probe does not build fo
 WANT=$((8 - skip))
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: $G — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: $G — $pass/$WANT axes ($skip named SKIP): a cx guest's getpid / getppid / close / kill / dup / lseek / sched_yield / fork / exit_group, open's flags, fcntl's status flags, the path calls (mkdir / stat / symlink / readlink / rename / unlink / rmdir), dup2's self-dup, a failure's errno, kill's signal, F_GETFL's O_LARGEFILE, getdents64 / mknodat / wait4 / poll(NULL, 0, ms) and access's errno give the fixture's x86_64-Linux answers on the x86 and aarch64 cxvm (its Windows answers on the PE one) — cxvm serves them through the host's own wrappers, running the call the guest names, not the guest's number"
+echo "PASS: $G — $pass/$WANT axes ($skip named SKIP): a cx guest's getpid / getppid / close / kill / dup / lseek / sched_yield / fork / exit_group, open's flags, fcntl's status flags, the path calls (mkdir / stat / symlink / readlink / rename / unlink / rmdir), dup2's self-dup, a failure's errno, kill's signal, F_GETFL's O_LARGEFILE, getdents64 / mknodat / wait4 / poll(NULL, 0, ms) and access's errno (a symlink followed) give the fixture's x86_64-Linux answers on the x86 and aarch64 cxvm (its Windows answers on the PE one) — cxvm serves them through the host's own wrappers, running the call the guest names, not the guest's number"
 exit 0
