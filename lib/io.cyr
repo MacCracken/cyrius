@@ -142,6 +142,7 @@ fn xunlink(path): i64 {
     # A NULL path is -14 (-EFAULT), as sys_unlink answers it: the route read it as a path it could
     # not widen, -1. CHANGELOG [6.7.20]
     if (path == 0) { return 0 - 14; }
+    if (load8(path) == 0) { return 0 - 2; }   # -ENOENT, as sys_unlink (6.7.20; the route answered -1)
     return _win_unlink_eacces(path, syscall(0xF035, path));
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
@@ -172,6 +173,7 @@ fn xrmdir(path): i64 {
     #endif
     #ifdef CYRIUS_TARGET_WIN
     if (path == 0) { return 0 - 14; }   # -EFAULT, as sys_rmdir (6.7.20; the route answered -1)
+    if (load8(path) == 0) { return 0 - 2; }   # -ENOENT, as sys_rmdir (6.7.20; the route answered -1)
     return syscall(0xF03B, path);   # v6.6.6: kernel32!RemoveDirectoryW (EREMOVEDIRW_PE)
     #endif
     #ifndef CYRIUS_TARGET_AGNOS

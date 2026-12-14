@@ -16,7 +16,7 @@
 # Windows' (the PE routes; -ENOSYS, -38, where the PE peer has only a stub). One line
 # `cxh lin=<mask> pe=<mask>` goes to stdout, then the run exits 77 when every row has the Linux
 # answer, 78 when every row has the Windows one, and otherwise the lowest failing Linux row's number
-# (1..21: row 1 is bit 1, row 21 bit 1048576). The exit itself is the exit_group row: a 77 / 78 can
+# (1..22: row 1 is bit 1, row 22 bit 2097152). The exit itself is the exit_group row: a 77 / 78 can
 # only come from exit_group(77 / 78), and exit(3) follows it in case it returns.
 #
 # The whole program sits under `#ifndef CYRIUS_ARCH_AARCH64`: its raw numbers are x86-Linux's, which
@@ -555,6 +555,35 @@ fn _cxh_trunc_len(): i64 {
     return bad;
 }
 
+# An empty path is -2 (-ENOENT) on every host, as Linux's getname answers it for every path call
+# (6.7.20): a Windows host's PE routes cannot widen it, so open, mkdir, rmdir, unlink, truncate, access,
+# rename (either name) and symlink's link name answered -1 there, and stat, readlink and mknodat -38.
+# truncate's negative length still answers first (-22). 0 the answer.
+fn _cxh_empty_path(): i64 {
+    var bad = 0;
+    var st[160];
+    var rb[16];
+    var ef = syscall(2, "cxh_ep", 577, 420);    # O_WRONLY | O_CREAT | O_TRUNC
+    if (ef >= 0) { syscall(3, ef); }
+    if (syscall(2, "", 0, 0) != 0 - 2) { bad = bad | 1; }
+    if (syscall(2, "", 577, 420) != 0 - 2) { bad = bad | 2; }
+    if (syscall(83, "", 448) != 0 - 2) { bad = bad | 4; }
+    if (syscall(84, "") != 0 - 2) { bad = bad | 8; }
+    if (syscall(87, "") != 0 - 2) { bad = bad | 16; }
+    if (syscall(76, "", 0) != 0 - 2) { bad = bad | 32; }
+    if (syscall(21, "", 0) != 0 - 2) { bad = bad | 64; }
+    if (syscall(82, "", "cxh_ep2") != 0 - 2) { bad = bad | 128; }
+    if (syscall(82, "cxh_ep", "") != 0 - 2) { bad = bad | 256; }
+    if (syscall(4, "", &st) != 0 - 2) { bad = bad | 512; }
+    if (syscall(89, "", &rb, 16) != 0 - 2) { bad = bad | 1024; }
+    if (syscall(88, "x", "") != 0 - 2) { bad = bad | 2048; }
+    if (syscall(259, 0 - 100, "", 4480, 0) != 0 - 2) { bad = bad | 4096; }   # AT_FDCWD, S_IFIFO | 0600
+    if (syscall(76, "", 0 - 1) != 0 - 22) { bad = bad | 8192; }
+    syscall(87, "cxh_ep");
+    syscall(87, "cxh_ep2");
+    return bad;
+}
+
 var me = syscall(39);
 _cxh_row(1, me > 0, me > 0);
 var pp = syscall(110);
@@ -614,6 +643,8 @@ var axw = (load64(&axo + 8) == 0 - 1 || load64(&axo + 8) == 0 - 2) && load64(&ax
 _cxh_row(524288, ac == 0 && load64(&axo) == 0 - 13 && axl, ac == 0 && load64(&axo) == 0 && axw);
 var tl = _cxh_trunc_len();
 _cxh_row(1048576, tl == 0, tl == 0);
+var ep = _cxh_empty_path();
+_cxh_row(2097152, ep == 0, ep == 0);
 
 var line[64];
 store64(&line, 0x3D6E696C20687863);           # "cxh lin="

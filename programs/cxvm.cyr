@@ -397,6 +397,10 @@ fn _cx_u8_into(w, n, dst, cap): i64 {
 # every Linux system root the same way (`_cx_win_refused` — 6.7.20's a11). symlink's target is
 # text the call stores, not a path it resolves, so it takes `_cx_syspath` alone — but a Windows host
 # reads that text by the same rule (op 0x70's symlink arm, 6.7.20's a13). CHANGELOG [6.7.20]
+# An empty path is -ENOENT on a Windows host too, as Linux's getname answers it for every path call:
+# the PE routes cannot widen it (GetFullPathNameW refuses it), so open, mkdir, rmdir, unlink,
+# truncate, rename and symlink's link name answered -1, and stat, readlink and mknodat -38 (no route);
+# a POSIX host's kernel answers -2 itself. CHANGELOG [6.7.20]
 fn _cx_hostpath(a, out): i64 {
     var r = _cx_syspath(a, out);
     if (r != 0) { return r; }
@@ -406,6 +410,7 @@ fn _cx_hostpath(a, out): i64 {
     #endif
     #endif
     #ifdef CYRIUS_TARGET_WIN
+    if (load8(load64(out)) == 0) { return 0 - 2; }   # _cx_syspath answered a null path -14
     if (_cx_win_refused(load64(out)) == 1) { return 0 - 2; }
     #endif
     return 0;

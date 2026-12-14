@@ -349,6 +349,24 @@ et_want = 0;
 assert_eq(xsymlink("", lnk), et_want, "a link with an empty target is -2 (Windows answered -1; Darwin makes it)");
 xunlink(lnk);
 
+# An empty path is -2 (-ENOENT) on every target, as Linux's getname answers it (6.7.20): the PE routes
+# cannot widen it (GetFullPathNameW refuses it), so each answered -1 on Windows, natively and through a
+# Windows host's cxvm (whose stat / readlink answered -38).
+test_group("an empty path is -2 on every target (6.7.20)");
+assert_eq(sys_open("", O_RDONLY, 0), 0 - 2, "open(\"\") is -2 (Windows answered -1)");
+assert_eq(file_open("", O_WRONLY | O_CREAT, 420), 0 - 2, "an O_CREAT open of \"\" is -2 (Windows answered -1)");
+assert_eq(sys_mkdir("", 493), 0 - 2, "mkdir(\"\") is -2 (Windows answered -1)");
+assert_eq(xmkdir("", 493), 0 - 2, "xmkdir(\"\") is -2 (Windows answered -1)");
+assert_eq(sys_rmdir(""), 0 - 2, "rmdir(\"\") is -2 (Windows answered -1)");
+assert_eq(xrmdir(""), 0 - 2, "xrmdir(\"\") is -2 (Windows answered -1)");
+assert_eq(sys_unlink(""), 0 - 2, "unlink(\"\") is -2 (Windows answered -1)");
+assert_eq(xunlink(""), 0 - 2, "xunlink(\"\") is -2 (Windows answered -1)");
+assert_eq(sys_truncate("", 0), 0 - 2, "truncate(\"\", 0) is -2 (Windows answered -1)");
+assert_eq(sys_truncate("", 0 - 1), 0 - 22, "truncate(\"\", -1) is -22: the length is checked first");
+assert_eq(file_rename("", f), 0 - 2, "rename(\"\", file) is -2 (Windows answered -1)");
+assert_eq(file_rename(f, ""), 0 - 2, "rename(file, \"\") is -2 (Windows answered -1)");
+assert_eq(xsymlink("f", ""), 0 - 2, "a link named \"\" is -2 (Windows answered -1)");
+
 test_group("cleanup succeeds");
 assert_eq(sys_unlink(f), 0, "unlink of the file is 0");
 assert_eq(sys_rmdir(d), 0, "rmdir of the now-empty directory is 0");

@@ -62,7 +62,10 @@
 # truncate's negative length -22 before the path is read, as Linux's do_sys_truncate checks it — for
 # a null path, one outside the guest's memory, a missing name and /etc/passwd alike (every host's
 # cxvm answered -14 for the path outside its memory, and a Windows host's -14 / -2 for the null path
-# and the refused root).
+# and the refused root). Row 22 (6.7.20, met by a14's sweep): an empty path -2 on every host, as Linux's
+# getname answers it — open (and O_CREAT), mkdir, rmdir, unlink, truncate, access, rename (either name),
+# stat, readlink, symlink's link name and mknodat — and truncate("", -1) still -22 (a Windows host's PE
+# routes cannot widen "", so each answered -1 there, stat / readlink / mknodat -38).
 #
 # AXES
 #   1  the fixture built NATIVELY (x86_64 Linux, the oracle): exit 77, `cxh lin=0`
@@ -160,6 +163,11 @@
 # MU19 (6.7.20, row 21) cxvm without its truncate-length check -> RED 3: axes 2 / 3 exit 21, `lin=1048576`
 #       (truncate(5, -1) -14), axis 5 exit 2, `pe=1048576` (also the null path's -14 and /etc/passwd's -2),
 #       measured
+# MU20 (6.7.20, row 22) cxvm's empty-path check alone reverted -> RED 1: axis 5 (exit 2, `pe=2097152`:
+#       access -1, stat / readlink / mknodat -38 — the lib answers the rest), measured; the lib's checks
+#       alone reverted (lib/syscalls_windows.cyr, lib/io.cyr) -> green here (cxvm answers it), RED in
+#       pe_reroute_failure_errno.sh axis 4 (path_failure_errno's empty group: 12 of 13 rows -1 under
+#       wine), measured
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86 and aarch64), the aarch64 cross
 # compiler and the PE cross compiler are built from THIS tree (CYCC_CX / CXVM override the first two).

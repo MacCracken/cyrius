@@ -245,8 +245,12 @@ fn sys_read(fd, buf, count): i64 {
 # read the path, so a null one answered -1 ("cannot be widened") and sys_symlink, which reads its
 # target before the route, faulted on it — a cx guest's symlink(NULL, …) brought down a Windows
 # host's cxvm. CHANGELOG [6.7.20]
+# An empty path answers -2 (-ENOENT), as Linux's getname answers it, here and in sys_mkdir,
+# sys_unlink, sys_rmdir, sys_rename and sys_symlink (and lib/io.cyr's xunlink / xrmdir): the routes
+# cannot widen it (GetFullPathNameW refuses it) and answered -1. CHANGELOG [6.7.20]
 fn sys_open(path, flags, mode): i64 {
     if (path == 0) { return 0 - 14; }
+    if (load8(path) == 0) { return 0 - 2; }
     # Neither O_NOFOLLOW nor O_DIRECTORY; or O_CREAT|O_EXCL, whose CREATE_NEW never follows.
     if ((flags & 196608) == 0) { return _win_open_eacces(path, flags, syscall(SYS_OPEN, path, flags, mode)); }
     if ((flags & 192) == 192) { return _win_open_eacces(path, flags, syscall(SYS_OPEN, path, flags, mode)); }
@@ -675,6 +679,7 @@ fn sys_pipe(fds): i64 { return 0 - 38; }
 # the directory on Windows.)
 fn sys_mkdir(path, mode): i64 {
     if (path == 0) { return 0 - 14; }               # -EFAULT, as sys_open (6.7.20)
+    if (load8(path) == 0) { return 0 - 2; }         # -ENOENT, as sys_open (6.7.20)
     return syscall(83, path, mode);
 }
 # unlink — routed to kernel32!DeleteFileW by the PE backend's syscall(87) reroute
@@ -683,6 +688,7 @@ fn sys_mkdir(path, mode): i64 {
 # A directory answers -21, as Linux, where DeleteFileW's refusal read -13 (6.7.16's D95).
 fn sys_unlink(path): i64 {
     if (path == 0) { return 0 - 14; }               # -EFAULT, as sys_open (6.7.20)
+    if (load8(path) == 0) { return 0 - 2; }         # -ENOENT, as sys_open (6.7.20)
     return _win_unlink_eacces(path, syscall(87, path));
 }
 # Remove an empty directory — kernel32!RemoveDirectoryW through the 0xF03B reroute (the one
@@ -691,6 +697,7 @@ fn sys_unlink(path): i64 {
 # (tests/tcyr/platform/fs.tcyr). CHANGELOG [6.6.10]
 fn sys_rmdir(path): i64 {
     if (path == 0) { return 0 - 14; }               # -EFAULT, as sys_open (6.7.20)
+    if (load8(path) == 0) { return 0 - 2; }         # -ENOENT, as sys_open (6.7.20)
     return syscall(0xF03B, path);
 }
 
@@ -884,6 +891,7 @@ fn sys_symlink(target, linkpath): i64 {
     # code the Win32 table leaves -1 (cass), which reads as the link policy, and wine made the link.
     # CHANGELOG [6.7.20]
     if (load8(target) == 0) { return 0 - 2; }
+    if (load8(linkpath) == 0) { return 0 - 2; }     # an empty link name: -ENOENT, as sys_open (6.7.20)
     # The resolved target, NARROW, for the kind probe (the GetFileAttributesW reroute takes UTF-8
     # and widens it into 32768 units, so 98304 bytes hold anything it can accept: a longer join is
     # past what Windows can resolve through the link at all, and is refused).
@@ -1289,6 +1297,7 @@ fn sys_qpc_ns(): i64 {
 # rename(2) answers (6.7.17's D96; it was -1). CHANGELOG [6.7.17]
 fn sys_rename(oldpath, newpath): i64 {
     if (oldpath == 0 || newpath == 0) { return 0 - 14; }   # -EFAULT, as sys_open (6.7.20)
+    if (load8(oldpath) == 0 || load8(newpath) == 0) { return 0 - 2; }   # -ENOENT (6.7.20)
     return _win_rename(oldpath, newpath);
 }
 
