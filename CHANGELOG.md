@@ -1662,6 +1662,11 @@ ask F_GETFL first, or a timeout a program set becomes a hang.
   `xstat` took `strlen(path)` for the kernel's (name, length) pair, and `strlen(0)` reads address 0. Each answers -14 first
   (the first name first, as Linux reads two). New gate `platform/agnos_null_path_efault.sh`: 12 calls, each an agnos ELF
   run on the x86_64 host, exit 14; its built-in mutant crashes every call.
+- **bayan 1.11.4 re-vendored at the close** (`53ddb45` on bayan's `release-1.11.4`): the waves after the rplat lane changed
+  lib/, so bayan's vendored lib/ was re-synced against the final 6.7.20 (`cyrius lib sync --full --relock`, `deps`,
+  `deps --verify`; `distlib --all` leaves dist/ unchanged, and dist/bayan.cyr == cyrius's lib/bayan.cyr). bayan's CI run
+  isolated (`programs/folds/sibci.cyr bayan 53ddb45`, a throwaway store holding the final 6.7.20): rc=0 ok=61 fail=0
+  skip=1 (`Install qemu-user`, which needs sudo). ⛔ bayan tags 1.11.4 after cyrius 6.7.20.
 - **state.md's cycc row** is kept on the merged builds (`97f5f7e9a`, `fb0a6b778`; the release gate's doc-stamp row).
 
 ### Filed
