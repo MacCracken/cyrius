@@ -23,8 +23,11 @@
 #     pin that — restoring a heap buffer there fails them "allocated MORE")
 #   * sigset_new's check (syscalls_x86_64_linux) -> rc 139
 #   * chan_new's `buf` check (k=2)              -> rc 1   (returned a channel over a 0 buffer)
-#   * normalize: the 6.6.9 step-buffer `return off` -> rc 1 (a SHORTER string, returned as success);
-#     dropping the -1 propagation in the walk    -> rc 1 at the nested row (k=4)
+#   * normalize (6.7.21: the walk allocates nothing — no step buffer, no code-point slot): the
+#     canonical step buffer, or the code-point slot, back on an unchecked alloc() -> rc 139 (the
+#     k=2 refusal lands on it and is written through); the 6.7.20 file (both on alloc(), checked)
+#     -> rc 1, "allocated MORE than its stated count" at the first served row (k=4). (6.6.10 pinned
+#     each step buffer's refusal — a SHORTER string returned as success; the buffers are gone.)
 #   * each of lib/ws.cyr's three checks (ws_new, the handshake buffer, CYRIUS-2026-0011's ws_recv_frame
 #     payload) and lib/ws_server.cyr's five (ws_server_new, concat, digest, ws_server_send_close,
 #     the recv message — 6.7.18 folded the recv buffer and its copy into it) -> rc 139 in its probe.
@@ -226,25 +229,26 @@ fn main(): i64 {
     _fi_arm(2); _refused("str_lower_unicode cp_out", 2, str_lower_unicode(u), 0);
     _fi_arm(1); _refused("str_upper_unicode buf", 1, str_upper_unicode(u), 0);
     _fi_arm(2); _refused("str_upper_unicode cp_out", 2, str_upper_unicode(u), 0);
+    # str_normalize allocates exactly three blocks — the decomposition buffer, the UTF-8 output and
+    # the Str header — for every form, however deep a decomposition nests: since 6.7.21 the walk's
+    # step buffers and the decoded code point are stack buffers (it took a heap step buffer per code
+    # point and per nested step, and an 8-byte slot per call; 6.6.10 had pinned each step's refusal
+    # here). 'H' does not decompose; U+00E9 nests (e, U+0301) in both walkers.
     _fi_arm(1); _refused("str_normalize dec_buf", 1, str_normalize(u, NFC), 0);
-    _fi_arm(2); _refused("str_normalize cp_slot", 2, str_normalize(u, NFC), 0);
-    # 6.6.10 review: then ONE step buffer per decomposition step, recursively. A refused step
-    # returned the offset unchanged — the cp "decomposed to nothing" — so a SHORTER string came
-    # back as a success. k = 3 is 'H''s step (canonical and compat walkers); for U+00E9 k = 3 is
-    # its own step and 4 / 5 are the nested steps for 'e' and U+0301 (the -1 must propagate up).
-    _fi_arm(3); _refused("str_normalize step_buf NFC", 3, str_normalize(u, NFC), 0);
-    _fi_arm(3); _refused("str_normalize step_buf NFKD (compat)", 3, str_normalize(u, NFKD), 0);
+    _fi_arm(2); _refused("str_normalize out_buf", 2, str_normalize(u, NFC), 0);
+    _fi_arm(3); _refused("str_normalize str_new", 3, str_normalize(u, NFC), 0);
+    _fi_arm(4); _served("str_normalize NFC allocates no step buffer", 4, _norm_len(str_normalize(u, NFC)) == 5);
+    _fi_arm(4); _served("str_normalize NFKD (compat) allocates no step buffer", 4, _norm_len(str_normalize(u, NFKD)) == 5);
     var eb[8];
     store8(&eb, 0xC3);
     store8(&eb + 1, 0xA9);
     var ea = str_new(&eb, 2);
-    _fi_arm(3); _refused("str_normalize step_buf U+00E9", 3, str_normalize(ea, NFD), 0);
-    _fi_arm(4); _refused("str_normalize nested step_buf e", 4, str_normalize(ea, NFD), 0);
-    _fi_arm(5); _refused("str_normalize nested step_buf U+0301", 5, str_normalize(ea, NFD), 0);
-    _fi_arm(5); _refused("str_normalize nested step_buf U+0301 (compat)", 5, str_normalize(ea, NFKD), 0);
-    _fi_arm(6); _refused("str_normalize out_buf", 6, str_normalize(ea, NFD), 0);
-    _fi_arm(7); _refused("str_normalize str_new", 7, str_normalize(ea, NFD), 0);
-    _fi_arm(8); _served("str_normalize U+00E9", 8, _norm_len(str_normalize(ea, NFD)) == 3);
+    _fi_arm(1); _refused("str_normalize U+00E9 dec_buf", 1, str_normalize(ea, NFD), 0);
+    _fi_arm(2); _refused("str_normalize U+00E9 out_buf", 2, str_normalize(ea, NFD), 0);
+    _fi_arm(3); _refused("str_normalize U+00E9 str_new", 3, str_normalize(ea, NFD), 0);
+    _fi_arm(4); _served("str_normalize U+00E9 NFD: no step buffer at any depth", 4, _norm_len(str_normalize(ea, NFD)) == 3);
+    _fi_arm(4); _served("str_normalize U+00E9 NFKD (compat): no step buffer at any depth", 4, _norm_len(str_normalize(ea, NFKD)) == 3);
+    _fi_arm(4); _served("str_normalize U+00E9 NFC", 4, _norm_len(str_normalize(ea, NFC)) == 2);
 
     _fi_arm(1); _refused("_http_parse_url result", 1, _http_parse_url("http://h/p"), 0);
     _fi_arm(2); _refused("_http_parse_url host", 2, _http_parse_url("http://h/p"), 0);

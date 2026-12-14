@@ -1,0 +1,130 @@
+# normalize_no_step_alloc.tcyr — 6.7.21: str_normalize's decomposition walk allocates nothing.
+#
+# WHY. _uc_decompose_cp_recursive took a 32-byte heap step buffer for every code point and every
+# nested step (_uc_decompose_cp_recursive_compat: 144 bytes), and str_normalize an 8-byte slot for
+# the decoded code point; none was freed, so the NFC of 1,000 ASCII bytes kept 60,064 bytes where
+# its result needs 28,056, and the NFKC 292,064 where it needs 148,056. The step buffers and the
+# slot are stack buffers now, so a call allocates exactly its three blocks: the decomposition
+# buffer ((bytes x 3, or x 18 for a K-form, + 4) words), the UTF-8 output (4 bytes a code point
+# + 4) and the Str header (16). The stdlib pass, phase P2a; CHANGELOG [6.7.21].
+#
+# Rows: alloc_used for NFC / NFD / NFKC / NFKD of 1,000 ASCII bytes equals those three blocks
+# (RED on the 6.7.20 lib: 60,064 / 60,064 / 292,064 / 292,064); the same for inputs whose
+# decompositions nest (U+1E69 -> s + U+0323 + U+0307), are algorithmic (Hangul LVT), and are the
+# longest there is (U+FDFA, 18 code points), each repeated 200 times; and the outputs are the
+# normalizer's (the forms unicode_normalize.tcyr and unicode_normconf.tcyr pin), so moving the
+# buffers changed no answer.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/assert.cyr"
+include "lib/unicode/normalize.cyr"
+
+alloc_init();
+
+fn _nn_r8(n): i64 { return (n + 7) & (0 - 8); }
+
+# The code points in the UTF-8 Str `s` (its lead bytes).
+fn _nn_cps(s): i64 {
+    var p = str_data(s);
+    var n = str_len(s);
+    var c = 0;
+    var i = 0;
+    while (i < n) {
+        if ((load8(p + i) & 0xC0) != 0x80) { c = c + 1; }
+        i = i + 1;
+    }
+    return c;
+}
+
+# What str_normalize(s, form) must allocate for a result `out`: the decomposition buffer, the
+# UTF-8 output and the Str header — nothing else.
+fn _nn_want(s, form, out): i64 {
+    var factor = 3;
+    if (form == NFKC || form == NFKD) { factor = 18; }
+    return (str_len(s) * factor + 4) * 8 + _nn_r8(_nn_cps(out) * 4 + 4) + 16;
+}
+
+# Normalize `s` to `form`; assert the heap grew by exactly the three blocks. Returns the result.
+fn _nn_norm(s, form, what): i64 {
+    var g0 = alloc_used();
+    var out = str_normalize(s, form);
+    var grew = alloc_used() - g0;
+    assert(out != 0, what);
+    if (out == 0) { return 0; }
+    assert_eq(grew, _nn_want(s, form, out), what);
+    return out;
+}
+
+# The NUL-terminated bytes the hex digits `hx` spell (lower case, two per byte).
+fn _nn_hex(hx): i64 {
+    var n = strlen(hx) / 2;
+    var b = alloc(n + 1);
+    var i = 0;
+    while (i < n) {
+        var hi = load8(hx + i * 2);
+        var lo = load8(hx + i * 2 + 1);
+        if (hi >= 97) { hi = hi - 87; } else { hi = hi - 48; }
+        if (lo >= 97) { lo = lo - 87; } else { lo = lo - 48; }
+        store8(b + i, hi * 16 + lo);
+        i = i + 1;
+    }
+    store8(b + n, 0);
+    return b;
+}
+
+# `piece` repeated `n` times, as a Str.
+fn _nn_rep(piece, n): i64 {
+    var pl = strlen(piece);
+    var b = alloc(pl * n + 1);
+    var i = 0;
+    while (i < n) { memcpy(b + i * pl, piece, pl); i = i + 1; }
+    return str_new(b, pl * n);
+}
+
+test_group("1,000 ASCII bytes: the three blocks, no step buffer");
+var ab = alloc(1000);
+var i = 0;
+while (i < 1000) { store8(ab + i, 97 + i % 26); i = i + 1; }
+var ascii = str_new(ab, 1000);
+var o1 = _nn_norm(ascii, NFC, "NFC keeps 28,056 B (60,064 before 6.7.21)");
+var o2 = _nn_norm(ascii, NFD, "NFD keeps 28,056 B (60,064 before 6.7.21)");
+var o3 = _nn_norm(ascii, NFKC, "NFKC keeps 148,056 B (292,064 before 6.7.21)");
+var o4 = _nn_norm(ascii, NFKD, "NFKD keeps 148,056 B (292,064 before 6.7.21)");
+assert_eq(_nn_want(ascii, NFC, o1), 28056, "the NFC figure is 28,056 (anti-vacuous)");
+assert_eq(_nn_want(ascii, NFKC, o3), 148056, "the NFKC figure is 148,056 (anti-vacuous)");
+assert_eq(str_eq(o1, ascii), 1, "ASCII is its own NFC");
+assert_eq(str_eq(o2, ascii), 1, "ASCII is its own NFD");
+assert_eq(str_eq(o3, ascii), 1, "ASCII is its own NFKC");
+assert_eq(str_eq(o4, ascii), 1, "ASCII is its own NFKD");
+
+test_group("nested, algorithmic and the longest decompositions: no step buffer either");
+# U+1E69 (s, dot below, dot above) nests: 1E69 -> 1E63 + 0307 -> s + 0323 + 0307.
+var sd = _nn_rep("ṩ", 200);
+var sd_nfd = _nn_norm(sd, NFD, "200 x U+1E69 NFD: the three blocks");
+assert_eq(str_eq(sd_nfd, _nn_rep(_nn_hex("73cca3cc87"), 200)), 1, "U+1E69 NFD = s + U+0323 + U+0307");
+var sd_nfc = _nn_norm(sd_nfd, NFC, "its NFC: the three blocks");
+assert_eq(str_eq(sd_nfc, sd), 1, "and NFC composes it back to U+1E69");
+var sd_k = _nn_norm(sd, NFKD, "200 x U+1E69 NFKD (the compat walker nests too)");
+assert_eq(str_eq(sd_k, sd_nfd), 1, "U+1E69 NFKD = its NFD");
+# Hangul U+D55C (LVT) decomposes algorithmically to three jamo.
+var hg = _nn_rep("한", 200);
+var hg_nfd = _nn_norm(hg, NFD, "200 x U+D55C NFD: the three blocks");
+assert_eq(_nn_cps(hg_nfd), 600, "U+D55C NFD = 3 jamo each");
+assert_eq(str_eq(hg_nfd, _nn_rep(_nn_hex("e18492e185a1e186ab"), 200)), 1, "U+1112 U+1161 U+11AB");
+assert_eq(str_eq(_nn_norm(hg_nfd, NFC, "its NFC: the three blocks"), hg), 1, "NFC composes the jamo back");
+# U+FDFA has the longest compatibility decomposition: 18 code points (the 144-byte step).
+var fd = _nn_rep("ﷺ", 200);
+var fd_k = _nn_norm(fd, NFKD, "200 x U+FDFA NFKD: the three blocks");
+assert_eq(_nn_cps(fd_k), 3600, "U+FDFA NFKD = 18 code points each");
+assert_eq(str_eq(fd_k, _nn_rep("صلى الله عليه وسلم", 200)), 1, "the 18 are the ligature's words");
+var fd_kc = _nn_norm(fd, NFKC, "200 x U+FDFA NFKC: the three blocks");
+assert_eq(str_eq(fd_kc, fd_k), 1, "NFKC composes nothing back (Arabic letters are starters)");
+assert_eq(str_eq(_nn_norm(fd, NFC, "U+FDFA NFC: the three blocks"), fd), 1, "U+FDFA has no canonical decomposition");
+# U+FB01 (fi ligature): compat only.
+var li = str_from("ﬁ");
+assert_eq(str_eq(_nn_norm(li, NFKC, "U+FB01 NFKC"), str_from("fi")), 1, "U+FB01 NFKC = fi");
+assert_eq(str_eq(_nn_norm(li, NFC, "U+FB01 NFC"), li), 1, "U+FB01 NFC = itself");
+
+var r = assert_summary();

@@ -80,6 +80,9 @@
 #   pam.cyr as 6.7.18 opened it (`var PAM_MAX_PASSWORD = 512;`, `pbuf[520]`, `memset(&pbuf, 0, 520)`) -> axes 1 + 3
 #   pam.cyr the length check back to `plen > PAM_MAX_PASSWORD`                                  -> axes 1 + 6
 #   tls_native_hs12.cyr as the tls lane left it (`secret var kb_b[96]`, `kb_len > 96`)           -> axes 1 + 2
+# MUTATION LEDGER (6.7.21, P2a's normalize step buffers, in the tree, each RED naming its site):
+#   unicode/normalize.cyr the compat step buffer written out as `var step_buf[144];`            -> axis 1
+#   unicode/normalize.cyr `var _UC_CANON_MAX_CPS = 3;`                                          -> axis 2
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -163,6 +166,13 @@ need lib/pam.cyr 1 'if \(plen > _PAM_MAX_PASSWORD\) \{ return PAM_AUTH_FAIL; \}'
 # beside its own `kb_len > 96` guard — two copies of one bound.
 need lib/tls_native_hs12.cyr 1 'secret var kb_b\[_TLS12_KEY_BLOCK_MAX\];' "the TLS 1.2 key_block (every key and IV of the epoch)"
 need lib/tls_native_hs12.cyr 1 'if \(kb_len > _TLS12_KEY_BLOCK_MAX\) \{ return TLS_ERR_INTERNAL; \}' "...refused past the size it holds"
+# 6.7.21 (P2a): str_normalize's decomposition walk takes its step buffers on the stack (it took a
+# heap step buffer per code point and per nested step), each sized by the decomposition bound it
+# passes as the cap.
+need lib/unicode/normalize.cyr 1 'var step_buf\[_UC_CANON_MAX_CPS \* 8\];' "the canonical walk's step buffer"
+need lib/unicode/normalize.cyr 1 'unicode_canonical_decomp\(cp, &step_buf, _UC_CANON_MAX_CPS\);' "...filled at most to the cap it sized"
+need lib/unicode/normalize.cyr 1 'var step_buf\[_UC_COMPAT_MAX_CPS \* 8\];' "the compat walk's step buffer"
+need lib/unicode/normalize.cyr 1 'unicode_compat_decomp\(cp, &step_buf, _UC_COMPAT_MAX_CPS\);' "...filled at most to the cap it sized"
 
 echo "axis 2 — each private bound is a const:"
 for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process.cyr:_PROC_KILL_STATE" \
@@ -170,7 +180,8 @@ for row in "lib/log.cyr:_LOG_LINE_MAX" "lib/math.cyr:_F64P_DEC_CAP" "lib/process
            "lib/tls_native_hs12.cyr:_TLS12_SEED_LEN" "lib/regex.cyr:_RE_MAX_SPLITS" "lib/freelist.cyr:_FL_NCLASSES" \
            "lib/dynlib.cyr:_DYNLIB_MAX" "lib/ws_server.cyr:_WSS_CBUF" "lib/ws.cyr:_WS_HS_MAX" \
            "lib/tls_native_hs12.cyr:_TLS12_KEY_BLOCK_MAX" "lib/sha1.cyr:_SHA1_TAIL" \
-           "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws_server.cyr:_WSS_CONCAT_MAX"; do
+           "lib/ws_server.cyr:_WSS_RESP_MAX" "lib/ws_server.cyr:_WSS_CONCAT_MAX" \
+           "lib/unicode/normalize.cyr:_UC_CANON_MAX_CPS" "lib/unicode/normalize.cyr:_UC_COMPAT_MAX_CPS"; do
     f=${row%%:*}; c=${row#*:}
     if grep -qE "^const $c *= " "$f" && ! grep -qE "^var $c\b" "$f"; then _ok "$f: $c is a const"
     else _fail "$f: $c is not a top-level const (or a var of its name is back) — a var cannot size a buffer, so the buffer and its bound split into two copies again"; fi
