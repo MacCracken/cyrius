@@ -1648,6 +1648,10 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_propagation_closure.sh"
 # 6.7.21 — a `shared;` object's exports are dead-code roots: a host reaches them through .dynsym, so the pass read every
 # export unreachable and CYRIUS_DCE=1 NOP-filled them (a dlopen host's exported_one(5) returned garbage, 12 without it).
 _chk_gate "$ROOT/tests/gates/codegen/dce_shared_exports_rooted.sh"
+# 6.7.21 — an `&f` reaches f from the fn that holds it (the innermost one), not from nowhere: an address load inside a
+# fn nothing calls kept f and everything f calls (the filed repro's addr: 12,712 B for noaddr's 4,520). x86 / WX=0 /
+# aarch64 / PE soundness rows: a live &f, a top-level one, a closure, a dyn, a nested generic instance, an async Future.
+_chk_gate "$ROOT/tests/gates/codegen/dce_address_taken_host.sh"
 
 
 # v6.5.2: every folded stdlib that builds for Linux must also build for agnos.

@@ -4068,7 +4068,8 @@ until a dyn is stored.
 
 **How it is built.** The vtable is a hidden global, one per (trait, type) pair formed, filled where
 each dyn is formed: no target relocates a word in data (PIE, Mach-O arm64, PE). A method in a vtable
-is address-taken, as `&f` makes a fn, so dead-code elimination keeps it. The call is
+is address-taken, as `&f` makes a fn: dead-code elimination keeps it when a live site forms the dyn
+(6.7.21; until then it kept every vtable method, a dyn formed only in a dead fn included). The call is
 `call [rbp+disp32]` on x86 (PE included), `blr` on aarch64. Each trait member a dyn calls is a bodiless fn named `dyn Tr.m`, which an `object;` build
 lists as one undefined symbol (GNU ld links it). [ADR-007](../adr/007-traits.md) records the
 design.
@@ -7500,6 +7501,14 @@ switch's jump table, and code holding an instruction the decoder does not know (
 The note and the elimination belong to a build that succeeds: a compile that reported an error writes
 no image and prints neither (6.7.20; until then the note followed the error, and counted the fns whose
 only caller the error had cut, as in `fn m( { return d(); }`).
+
+An `&f` reaches `f` from the fn whose body holds it, as a call does — a closure literal, a dyn's
+vtable fill and an `async fn`'s Future (its `f$impl`) the same — and one outside every fn (top-level
+code) is a root. The fn is the innermost one: a generic instance emitted inside a dead fn can still be
+live. So a closure formed only in a dead fn is counted unreachable too (its `__clNNNNN` name in the
+`CYRIUS_DCE_VERBOSE=1` list). This holds on x86 and aarch64, ELF, PE and Mach-O (6.7.21; until then
+every `&f` was a root wherever it sat, so an `&f` in a fn nothing calls kept `f` and everything `f`
+calls).
 
 A `shared;` object's exports — every fn with a body whose name does not start with `_` and that is
 not private, the fns its `.dynsym` lists — are roots: a host reaches them by name, not through the

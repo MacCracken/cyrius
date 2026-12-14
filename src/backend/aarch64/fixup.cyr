@@ -55,8 +55,9 @@ fn _entry_base(S): i64 {
 var _wx_dbase_frozen = 0;
 
 # THE PROPAGATION, the x86 backend's `_dce_x86_prop` for BL / B: every live fn's body is scanned once,
-# and a fn its scan marks live joins the worklist. It was a fixpoint over every live body per round
-# (capped at 512 rounds); the live set is the same. `lv` is FIXUP's live bitmap. CHANGELOG [6.7.18]
+# and a fn its scan marks live joins the worklist, as does a fn it takes the address of (`_dce_t3_push`,
+# 6.7.21). It was a fixpoint over every live body per round (capped at 512 rounds); the live set is the
+# same. `lv` is FIXUP's live bitmap. CHANGELOG [6.7.18]
 fn _dce_a64_prop(S, lv, b_base, fnc, acp): i64 {
     var wl = alloc(fnc * 8 + 8);
     var wn = 0;
@@ -69,6 +70,7 @@ fn _dce_a64_prop(S, lv, b_base, fnc, acp): i64 {
     while (wk < wn) {
         fi = load64(wl + wk * 8);
         wk = wk + 1;
+        wn = _dce_t3_push(lv, fi, wl, wn, fnc);   # 6.7.21: the fns it takes the address of (runtime.cyr)
         var pfs = L64(_fnt_offsets + fi * 8);
         var pfe = GFNE(S, fi);
         if (pfs >= 0 && pfe > pfs) {
@@ -302,7 +304,7 @@ fn FIXUP(S): i64 {
     var ci = 0;
     # ⛔ v6.5.46 — THIS LOOP CLEARED 4096 OF 16384 BYTES. v6.5.40 raised the fn-table ceiling
     # 32768 -> 131072 and widened `live[]` from 4096 to 16384 bytes to match, but neither this
-    # clear loop nor the address-taken root-seed bound (runtime.cyr _dce_t3_roots) came along. Three quarters of the
+    # clear loop nor the address-taken root-seed bound (runtime.cyr _dce_t3_idx) came along. Three quarters of the
     # bitmap therefore started as whatever the frame held, so with CYRIUS_DCE=1 the reachability
     # answer for any fn above index 32768 was stack garbage — sometimes "live" (a missed
     # elimination, harmless), sometimes "dead" (the fn is NOP-filled and the program faults).
@@ -310,7 +312,8 @@ fn FIXUP(S): i64 {
     # v6.5.40 raise reintroduced it. A cap raise has to sweep every consumer of the cap.
     while (ci < 16384) { store8(&live + ci, 0); ci = ci + 1; }
     _dce_hash_build(fnc);   # fn start -> fn, shared with the x86 FIXUP (runtime.cyr)
-    _dce_t3_roots(&live, fcnt_pre);   # address-taken fns are roots (runtime.cyr)
+    _dce_host_build(S, fnc);   # 6.7.21: the innermost fn holding a code offset (runtime.cyr)
+    _dce_t3_roots(&live, fcnt_pre);   # `&f`: a root outside every fn, an edge from its host (runtime.cyr)
     # Seed pass: scan the code outside every fn for BL/B (_a64_dce_seed).
     var b_base = _codebuf_base;
     _dce_cover_build(S, fnc);   # 6.7.15: "inside any fn" by binary search (runtime.cyr)

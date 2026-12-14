@@ -527,26 +527,206 @@ fn _dce_hash_build(fnc): i64 {
     return 0;
 }
 
-# Type-3 address-of fixups are dead-code roots: fn pointers can dispatch indirectly in ways the
-# static call graph misses. `live` is the FIXUP's reachability bitmap; fcnt the table's entries.
-# Shared by the x86 and aarch64 FIXUPs (two copies until 6.7.20).
+# ⛔ 6.7.21 — AN `&f` REACHES f FROM THE FN THAT TAKES IT, NOT FROM NOWHERE. A type-3 fixup loads a fn's address:
+# `&f`, a closure literal, a dyn's vtable fill (dyn.cyr _dyn_fill, at the forming site) and an async fn's body
+# (def.cyr). Until 6.7.21 every one was a ROOT wherever it sat, so an `&f` inside a fn nothing calls kept f and
+# everything f calls (9.6 KB in the filed repro). A pointer exists only once its load has run, so the load is an
+# EDGE from the fn that holds it, the innermost one (`_dce_inner_host`: a generic instance is emitted inside the fn
+# that first needs it, and the outer one can be dead while the inner one is live — the first match would be
+# unsound); one outside every fn (top-level code) or with no site is a root; one in a redefined fn's losing body
+# (`_dce_in_loser`) is neither, as a call there is. The edges are a CSR, built once per FIXUP: host fi's targets
+# are `_dce_t3_tg[hd[fi] .. hd[fi + 1])`, and the propagations follow them when they pop fi (`_dce_t3_push`).
+# `_dce_host_build` must have run. `live` is the FIXUP's reachability bitmap; fcnt the table's entries.
+# issues/2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md — CHANGELOG [6.7.21]
+var _dce_t3_hd = 0;   # fnc + 1 words (host fi's targets start at word fi); 0 = no graph (every target a root)
+var _dce_t3_tg = 0;
 fn _dce_t3_roots(live, fcnt): i64 {
+    _dce_t3_hd = 0;
+    var fnc = _dce_ih_fnc;
+    var hd = alloc(fnc * 8 + 16);
+    var hs = alloc(fcnt * 8 + 8);   # each entry's host, so each site is placed once
+    if (hd == 0 || hs == 0) { return _dce_t3_all(live, fcnt); }
+    var k = 0;
+    while (k <= fnc) { S64(hd + k * 8, 0); k = k + 1; }
     var i = 0;
     while (i < fcnt) {
-        var r = L64(_fixup_base + i * 16 + 8);
-        if ((r >> 56) == 3) {
-            var t3idx = r & 0x00FFFFFFFFFFFFFF;
-            # v6.5.46: 131072, matching the fn-table ceiling v6.5.40 raised it to. At 32768 an
-            # ADDRESS-TAKEN fn above that index was never seeded as a DCE root, so DCE decided it
-            # was dead and NOP-filled it — and the only reference to it is a pointer, which no
-            # reachability walk can follow back. That is unsound, not merely conservative.
-            if (t3idx < 131072) {
-                store8(live + (t3idx >> 3), load8(live + (t3idx >> 3)) | (1 << (t3idx & 7)));
-            }
+        var h = _dce_t3_host(i);
+        S64(hs + i * 8, h);
+        if (h == 0 - 1) { _dce_live_set(live, _dce_t3_idx(i)); }
+        if (h >= 0) { S64(hd + h * 8, L64(hd + h * 8) + 1); }
+        i = i + 1;
+    }
+    k = 1;
+    while (k < fnc) { S64(hd + k * 8, L64(hd + k * 8) + L64(hd + k * 8 - 8)); k = k + 1; }
+    var ne = 0;
+    if (fnc > 0) { ne = L64(hd + fnc * 8 - 8); }
+    S64(hd + fnc * 8, ne);
+    var tg = alloc(ne * 8 + 8);
+    if (tg == 0) { return _dce_t3_all(live, fcnt); }
+    i = 0;
+    while (i < fcnt) {
+        var hf = L64(hs + i * 8);
+        if (hf >= 0) {
+            S64(hd + hf * 8, L64(hd + hf * 8) - 1);
+            S64(tg + L64(hd + hf * 8) * 8, _dce_t3_idx(i));
         }
         i = i + 1;
     }
+    _dce_t3_tg = tg;
+    _dce_t3_hd = hd;
     return 0;
+}
+# Without the graph (an alloc failed): every address-of target is a root, the rule before 6.7.21.
+fn _dce_t3_all(live, fcnt): i64 {
+    var i = 0;
+    while (i < fcnt) {
+        _dce_live_set(live, _dce_t3_idx(i));
+        i = i + 1;
+    }
+    return 0;
+}
+# The fn whose address fixup entry i loads, or -1 when it is no address-of.
+fn _dce_t3_idx(i): i64 {
+    var r = L64(_fixup_base + i * 16 + 8);
+    if ((r >> 56) == 3) {
+        var t3idx = r & 0x00FFFFFFFFFFFFFF;
+        # v6.5.46: 131072, matching the fn-table ceiling v6.5.40 raised it to. At 32768 an
+        # ADDRESS-TAKEN fn above that index was never seeded as a DCE root, so DCE decided it
+        # was dead and NOP-filled it — and the only reference to it is a pointer, which no
+        # reachability walk can follow back. That is unsound, not merely conservative.
+        if (t3idx < 131072) { return t3idx; }
+    }
+    return 0 - 1;
+}
+# Where entry i's address load sits: the innermost fn holding it (an edge from it), -1 a root (outside every fn, or
+# no site), -2 nothing (no address-of, or a redefined fn's losing body).
+fn _dce_t3_host(i): i64 {
+    if (_dce_t3_idx(i) < 0) { return 0 - 2; }
+    var coff = L64(_fixup_base + i * 16);
+    if (coff < 0) { return 0 - 1; }
+    var h = _dce_inner_host(coff);
+    if (h >= 0) { return h; }
+    if (_dce_in_loser(coff) == 1) { return 0 - 2; }
+    return 0 - 1;
+}
+# Sets fn fi's bit in the bitmap `live` (no-op for fi < 0).
+fn _dce_live_set(live, fi): i64 {
+    if (fi < 0) { return 0; }
+    store8(live + (fi >> 3), load8(live + (fi >> 3)) | (1 << (fi & 7)));
+    return 0;
+}
+# The propagations' step for the address-of edges: marks the fns fi takes the address of live, appending each it
+# newly marks (below fnc) to the worklist wl at wn; returns the new count.
+fn _dce_t3_push(lv, fi, wl, wn, fnc): i64 {
+    if (_dce_t3_hd == 0) { return wn; }
+    var j = L64(_dce_t3_hd + fi * 8);
+    var e = L64(_dce_t3_hd + fi * 8 + 8);
+    while (j < e) {
+        var t = L64(_dce_t3_tg + j * 8);
+        if ((load8(lv + (t >> 3)) & (1 << (t & 7))) == 0) {
+            _dce_live_set(lv, t);
+            if (t < fnc) { store64(wl + wn * 8, t); wn = wn + 1; }
+        }
+        j = j + 1;
+    }
+    return wn;
+}
+
+# 6.7.21 — THE INNERMOST HOST of a code offset, for the address-of edges (`_dce_t3_roots`): the fn with the greatest
+# start whose [start, end) holds it. Ranges nest (a generic instance inside the fn that first needed it), so
+# `_dce_host_build` sorts the ranges by start once per FIXUP and gives each its parent, the nearest range holding its
+# start; a lookup takes the last range starting at or before the offset and climbs to the first that holds it. Two
+# ranges that overlap without nesting, or share a start, or a range too wide to pack leave no index:
+# `_dce_inner_scan` tests every range then. CHANGELOG [6.7.21]
+var _dce_ih_base = 0;   # n keys start << 32 | fi by start, then their n parents (-1 none); 0 = no index
+var _dce_ih_n = 0;
+var _dce_ih_fnc = 0;
+fn _dce_host_build(S, fnc): i64 {
+    _dce_ih_fnc = fnc;
+    _dce_ih_n = 0;
+    _dce_ih_base = alloc(fnc * 16 + 16);
+    if (_dce_ih_base == 0) { return 0; }
+    var n = 0;
+    var fi = 0;
+    while (fi < fnc) {
+        var fs = L64(_fnt_offsets + fi * 8);
+        if (fs >= 0) {
+            var fe = GFNE(S, fi);
+            if (fe > fs) {
+                if (fe >= 0x80000000) { _dce_ih_base = 0; return 0; }   # too wide to pack
+                S64(_dce_ih_base + n * 8, (fs << 32) | fi);
+                n = n + 1;
+            }
+        }
+        fi = fi + 1;
+    }
+    _dce_ls_sort(_dce_ih_base, n);
+    _dce_ih_n = n;
+    if (_dce_host_nest(n) == 0) { _dce_ih_base = 0; }
+    return 0;
+}
+# The end of sorted range k.
+fn _dce_ih_end(k): i64 {
+    return L64(_fnt_codeend + (L64(_dce_ih_base + k * 8) & 0xFFFFFFFF) * 8);
+}
+# Writes each sorted range's parent into the n slots after the keys; 0 when two ranges overlap without nesting or
+# share a start (the index cannot answer), else 1.
+fn _dce_host_nest(n): i64 {
+    var pa = _dce_ih_base + n * 8;
+    var k = 0;
+    while (k < n) {
+        var ks = L64(_dce_ih_base + k * 8) >> 32;
+        var p = k - 1;
+        var up = 1;
+        while (up == 1) {
+            up = 0;
+            if (p >= 0) { if (_dce_ih_end(p) <= ks) { p = L64(pa + p * 8); up = 1; } }
+        }
+        if (p >= 0) {
+            if ((L64(_dce_ih_base + p * 8) >> 32) == ks) { return 0; }
+            if (_dce_ih_end(k) > _dce_ih_end(p)) { return 0; }
+        }
+        S64(pa + k * 8, p);
+        k = k + 1;
+    }
+    return 1;
+}
+# The innermost fn holding code offset coff, or -1 outside every fn.
+fn _dce_inner_host(coff): i64 {
+    if (_dce_ih_base == 0) { return _dce_inner_scan(coff); }
+    var lo = 0;
+    var hi = _dce_ih_n;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if ((L64(_dce_ih_base + mid * 8) >> 32) <= coff) { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    var k = lo - 1;
+    while (k >= 0) {
+        if (coff < _dce_ih_end(k)) { return L64(_dce_ih_base + k * 8) & 0xFFFFFFFF; }
+        k = L64(_dce_ih_base + _dce_ih_n * 8 + k * 8);
+    }
+    return 0 - 1;
+}
+# Without the index: every range is tested; the greatest start wins, the shorter range on a tie.
+fn _dce_inner_scan(coff): i64 {
+    var best = 0 - 1;
+    var bs = 0;
+    var be = 0;
+    var fi = 0;
+    while (fi < _dce_ih_fnc) {
+        var fs = L64(_fnt_offsets + fi * 8);
+        var fe = L64(_fnt_codeend + fi * 8);
+        if (fs >= 0 && fe > fs && coff >= fs && coff < fe) {
+            var take = 0;
+            if (best < 0) { take = 1; }
+            elif (fs > bs) { take = 1; }
+            elif (fs == bs && fe < be) { take = 1; }
+            if (take == 1) { best = fi; bs = fs; be = fe; }
+        }
+        fi = fi + 1;
+    }
+    return best;
 }
 
 # The fns with a body that `live` does not mark.
