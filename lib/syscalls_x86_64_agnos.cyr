@@ -961,13 +961,27 @@ var AT_REMOVEDIR = 512;          # 0x200
 # A TAGGED socket fd goes through _agnos_sock_send_all: sock_send#48 answers a committed count of
 # 0 after ~8 s with no ACK progress (agnos 1.57.7), which means "no progress so far", not an error — it is
 # retried under the socket's send deadline. CHANGELOG [6.6.7]
+# Nothing sent by the time that deadline passes is -1 here, as a dead conn is (this fn's contract);
+# _agnos_sock_write is the same route with the two told apart (6.7.21).
 fn sys_write(fd, buf, count): i64 {
     if (_agnos_is_sock_fd(fd) == 1) {
-        var c = _agnos_fd_conn(fd);
-        if (c < 0) { return 0 - 1; }
-        return _agnos_sock_send_all(c, buf, count, _agnos_sock_tmo(&_agnos_sock_sndto_us, fd));
+        var w = _agnos_sock_write(fd, buf, count);
+        if (w == 0 - 11) { return 0 - 1; }       # the send timeout, nothing sent: sys_write's -1
+        return w;
     }
     return syscall(SYS_WRITE, fd, buf, count, 0);
+}
+
+# sys_write's route for TAGGED socket `fd`: _agnos_sock_send_all under the socket's send timeout
+# (sock_set_send_timeout; the peer's 30 s default when none is set). Returns `count`, the partial
+# count it sent, -11 (EAGAIN, as Linux's expired SO_SNDTIMEO) when the timeout passed with nothing
+# sent, or -1 — no conn, or the conn died with nothing sent. lib/tls_native_conn.cyr's write leaf
+# calls it so a socket timeout ends a TLS write TLS_ERR_TIMEOUT, a dead conn TLS_ERR_IO (6.7.21's
+# a10). CHANGELOG [6.7.21]
+fn _agnos_sock_write(fd, buf, count): i64 {
+    var c = _agnos_fd_conn(fd);
+    if (c < 0) { return 0 - 1; }
+    return _agnos_sock_send_all(c, buf, count, _agnos_sock_tmo(&_agnos_sock_sndto_us, fd));
 }
 
 # O_NONBLOCK write (a4 = 1, agnos 1.57.9): what fits, 0 when nothing does — a write of
@@ -2751,7 +2765,8 @@ fn _agnos_sock_recv_block(conn_id, buf, n, tmo_us): i64 {
 # and returns the COMMITTED count — possibly 0 after ~8 s with no ACK progress (agnos 1.57.7) —
 # so a short count is retried from where it stopped, and a 0 is retried until the deadline
 # (`tmo_us`, re-armed whenever bytes move: it bounds a STALL, not the whole transfer). Returns
-# `n`, the partial count at the deadline or when the conn dies, or -1 if nothing was sent.
+# `n`, the partial count at the deadline or when the conn dies, -11 when the deadline passed with
+# nothing sent, or -1 when the conn died with nothing sent (6.7.21: both were -1).
 # ⚠ Before v6.6.7 the 0 went straight back to the caller, and tls_native's _tn_sock_write_all
 # aborts on `w <= 0`, so a live connection that merely stalled for 8 s was torn down.
 # This is _agnos_sock_send_dl's rearm=1 form — the sys_write route (6.6.7); since 6.7.11 each
@@ -2766,8 +2781,12 @@ fn _agnos_sock_send_all(conn_id, buf, n, tmo_us): i64 {
 #   rearm == 0 — `tmo_us` bounds the WHOLE transfer: never re-armed, and the clock is checked
 #                after a call that moved bytes too, so a peer that keeps ACKing a trickle cannot
 #                stretch it (a caller's absolute deadline — tls_native's, with tmo_us = the time left).
-# Same returns: `n`, the partial count at the deadline or when the conn dies, -1 if nothing was
-# sent. CHANGELOG [6.6.13]
+# Same returns: `n`, the partial count at the deadline or when the conn dies, -11 when the
+# deadline passed with nothing sent, -1 when the conn died with nothing sent. CHANGELOG [6.6.13]
+# ⛔ 6.7.21 — WHY -11. Both ends were -1, so a caller could not tell its send timeout from a dead
+# conn: native TLS reported an expired socket timeout as TLS_ERR_IO (6.7.21's a10). -11 is Linux's
+# answer for an expired SO_SNDTIMEO, and the read side's (_agnos_sock_recv_block) already.
+# CHANGELOG [6.7.21]
 # 6.7.11: each call is handed the TIME LEFT as its own ceiling — sock_send_dl#109 on a kernel that
 # has it (agnos 1.57.13) — so one call no longer runs past the deadline: a sock_send#48 call is
 # not interruptible and could block ~8 s before answering 0, which is how a rearm=0 deadline
@@ -2782,6 +2801,7 @@ fn _agnos_sock_send_dl(conn_id, buf, n, tmo_us, rearm): i64 {
     _agnos_dl_start(&dl, tmo_us);
     var left = _agnos_dl_whole_us(tmo_us);
     var sent = 0;
+    var expired = 0;
     while (sent < n) {
         var r = _agnos_sock_send_left(conn_id, buf + sent, n - sent, left);
         if (r < 0) { break; }               # conn gone / not ours
@@ -2792,15 +2812,16 @@ fn _agnos_sock_send_dl(conn_id, buf, n, tmo_us, rearm): i64 {
                 left = _agnos_dl_whole_us(tmo_us);
             } elif (sent < n) {
                 left = _agnos_dl_left_us(&dl);
-                if (left < 0) { break; }
+                if (left < 0) { expired = 1; break; }
             }
         } else {
             left = _agnos_dl_left_us(&dl);
-            if (left < 0) { break; }
+            if (left < 0) { expired = 1; break; }
         }
     }
     if (sent > 0) { return sent; }
     if (n <= 0) { return 0; }
+    if (expired == 1) { return 0 - 11; }    # the deadline, nothing sent (6.7.21)
     return 0 - 1;
 }
 

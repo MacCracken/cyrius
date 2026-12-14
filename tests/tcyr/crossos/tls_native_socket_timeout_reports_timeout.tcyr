@@ -1,0 +1,308 @@
+# tls_native_socket_timeout_reports_timeout.tcyr — 6.7.21 (a10): a native TLS handshake, read or
+# write that the SOCKET's own timeout ended (SO_RCVTIMEO / SO_SNDTIMEO, set with
+# sock_set_recv_timeout / sock_set_send_timeout) answers TLS_ERR_TIMEOUT (-22); a dead or reset
+# socket stays TLS_ERR_IO (-12) (issues/2026-12-08-net-has-no-socket-timeout-getters.md, its TLS
+# half; the agent's default a10).
+#
+# ⛔ WHY. The default transport's read and write loops (_tn_io_read_full / _tn_io_write_all in
+# lib/tls_native_conn.cyr) mapped every failed call to TLS_ERR_IO, a blocking socket's -EAGAIN
+# (Linux 11, Darwin 35 — what an expired SO_RCVTIMEO / SO_SNDTIMEO answers) and Windows'
+# WSAETIMEDOUT (10060) included. A caller that armed a socket timeout could not tell it from a
+# dead connection: sandhi classified a TLS read or handshake by elapsed time, so a slow exchange
+# that the peer then reset read as a timeout. Now _tn_sock_timed_out names the expiry, and only it:
+# a NON-BLOCKING socket's would-block stays TLS_ERR_IO (F_GETFL shows O_NONBLOCK; Windows answers
+# WSAEWOULDBLOCK there, not WSAETIMEDOUT).
+#
+# THE ROWS (one process, loopback; no ctx deadline is set anywhere — tls_native_set_deadline is the
+# other TLS_ERR_TIMEOUT, pinned elsewhere)
+#   T1  a client handshake (TLS 1.3) to a listener that never accepts or answers, the client's
+#       SO_RCVTIMEO 200 ms: TLS_ERR_TIMEOUT, after the timeout (>= 150 ms), not at once
+#   T2  the same pinned to TLS 1.2 (tls_native_connect_12's reads): TLS_ERR_TIMEOUT
+#   T3  a server handshake on an accepted socket whose client never sends its ClientHello, the
+#       server's SO_RCVTIMEO 200 ms: TLS_ERR_TIMEOUT
+#   T4  a 64 KiB record write (_tn_io_write_all, the writer under every handshake flight and
+#       tls_native_write) into a full send path (the peer never reads), SO_SNDTIMEO 200 ms:
+#       TLS_ERR_TIMEOUT
+#   T5  a NON-BLOCKING client socket (sock_set_nonblocking) with nothing to read: TLS_ERR_IO, at
+#       once — the would-block is no timeout
+#   T6  a peer that reset the connection (it closed, and a raw byte drew its RST), the client's
+#       timeouts 2 s: TLS_ERR_IO, at once — a dead socket is no timeout
+#   T7  a peer that closed (a FIN, no RST drawn yet), the client's timeouts 2 s: TLS_ERR_IO, at once
+#   N   agnos (no host here): skipped by name; it is pinned against the fake kernel instead —
+#       tests/gates/platform/agnos_tls_deadline.sh axes 1 and 5 (a read under the socket's 30 s
+#       default and a write under its send timeout: TLS_ERR_TIMEOUT; a dead or closed conn:
+#       TLS_ERR_IO) and agnos_sock_send_deadline.sh axis 9. cx refuses lib/tls_native.cyr by name,
+#       so the file is not built there.
+#
+# MEASURED BEFORE (the 6.7.20 lib): T1 – T4 answer TLS_ERR_IO (-12) on x86_64 Linux, qemu-aarch64,
+# pi, ecb, ach, wine and cass (4 of 35 rows RED); T5 – T7 already answer TLS_ERR_IO.
+# MEASURED AFTER: 35 of 35 on each of the seven.
+# MUTATION (RED): _tn_sock_timed_out without its O_NONBLOCK test — T5 reads TLS_ERR_TIMEOUT (x86_64).
+# ⚠ T4 writes 64 KiB, not a handshake: a ClientHello (~300 bytes) slipped into room the macOS
+# peer's window opened after the fill, and the handshake then waited on its read.
+# CHANGELOG [6.7.21]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/tls_native.cyr"
+
+#ifndef CYRIUS_TARGET_AGNOS
+var _to_port = 0;              # the port of the last listener _to_listen made
+
+# The port (host order) socket `fd` is bound to, or -1.
+fn _to_bound_port(fd): i64 {
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+# A listener on 127.0.0.1 (port in _to_port): the fd, or -1.
+fn _to_listen(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    var st, sv = sock_listen(lfd, 4);
+    _to_port = _to_bound_port(lfd);
+    if (is_err_result(bt) == 1 || is_err_result(st) == 1 || _to_port <= 0) {
+        sock_close(lfd);
+        return 0 - 1;
+    }
+    return lfd;
+}
+
+# A client connected to the last listener (the kernel completes it from the backlog): the fd, or -1.
+fn _to_dial(): i64 {
+    var ct, cfd = tcp_socket();
+    if (is_err_result(ct) == 1) { return 0 - 1; }
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), _to_port);
+    if (is_err_result(kt) == 1) {
+        sock_close(cfd);
+        return 0 - 1;
+    }
+    return cfd;
+}
+
+# "<a><b>" in a fresh arena string.
+fn _to_cat(a, b): i64 {
+    var la = strlen(a);
+    var lb = strlen(b);
+    var p = alloc(la + lb + 1);
+    memcpy(p, a, la);
+    memcpy(p + la, b, lb);
+    store8(p + la + lb, 0);
+    return p;
+}
+
+# A client ctx (no deadline, no trust needed: no handshake here gets as far as a certificate),
+# pinned to `ver` when it is not 0.
+fn _to_client(ver): i64 {
+    var c = tls_native_new_client("localhost", 9);
+    if (c != 0 && ver != 0) { tls_native_set_version_range(c, ver, ver); }
+    return c;
+}
+
+var _to_cert = 0;              # DER, self-signed P-256, CN = SAN DNS = localhost (as tls_native_socket_transport)
+var _to_key = 0;               # PKCS#8 DER
+
+fn _to_server(): i64 {
+    if (_to_cert == 0) {
+        _to_cert = hex_decode(
+          "3082019230820139a003020102021437416048df98b49fd5b278db00ebd0e1f87b6d40300a06082a8648ce3d04030230" +
+          "143112301006035504030c096c6f63616c686f7374301e170d3236303130313030303030305a170d3336303130313030" +
+          "303030305a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d03" +
+          "0107034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8b3941fa80176641ad78da12b801a12494d49312b" +
+          "f5b0ac312f3d50bca2282126fddd03652013bf8b49c5a3693067301d0603551d0e041604143bdd6c2d487f854851f408" +
+          "356e66880375bd6743301f0603551d230418301680143bdd6c2d487f854851f408356e66880375bd6743300f0603551d" +
+          "130101ff040530030101ff30140603551d11040d300b82096c6f63616c686f7374300a06082a8648ce3d040302034700" +
+          "30440220365bd112f9b8faec50c9b4a2cf7ec487cc424901870b8156b349dba15e1cde8102200c1ec7f6eefec5bc9976" +
+          "f55a70608b07d669c78183fa08e9a863370d17e39df3",
+          812);
+        _to_key = hex_decode(
+          "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420666340f5e33734c31438ae0a" +
+          "bd2370b72da193b44565625051bbc79a344535dda144034200040d7a46bc307511f24a53dcf973e0dfe2058db48d7db8" +
+          "b3941fa80176641ad78da12b801a12494d49312bf5b0ac312f3d50bca2282126fddd03652013bf8b49c5",
+          276);
+    }
+    var s = tls_native_new_server(_to_cert, 406, _to_key, 138);
+    if (s == 0) { return 0; }
+    if (tls_native_server_load_creds(s) != TLS_OK) { return 0; }
+    return s;
+}
+
+fn _to_ms_since(t0): i64 { return (clock_now_ns() - t0) / 1000000; }
+
+# T1 / T2: a client handshake (pinned to `ver`, or the default 1.3 for 0) whose reply never comes.
+fn _to_client_read_row(ver, name): i64 {
+    var lfd = _to_listen();
+    assert(lfd >= 0, _to_cat(name, " a listener that never accepts"));
+    if (lfd < 0) { return 0; }
+    var cfd = _to_dial();
+    assert(cfd >= 0, _to_cat(name, " a client connected to it"));
+    if (cfd >= 0) {
+        assert_eq(sock_set_recv_timeout(cfd, 0, 200000), 0, _to_cat(name, " SO_RCVTIMEO 200 ms"));
+        var c = _to_client(ver);
+        var t0 = clock_now_ns();
+        var rc = tls_native_connect(c, cfd);
+        var ms = _to_ms_since(t0);
+        assert_eq(rc, TLS_ERR_TIMEOUT, _to_cat(name, " the handshake's read ends TLS_ERR_TIMEOUT (was TLS_ERR_IO)"));
+        assert(ms >= 150 && ms < 5000, _to_cat(name, " …after the socket's timeout, not at once"));
+        sock_close(cfd);
+    }
+    sock_close(lfd);
+    return 0;
+}
+
+# T3: a server handshake whose client never sends its ClientHello.
+fn _to_server_read_row(): i64 {
+    var lfd = _to_listen();
+    assert(lfd >= 0, "T3 a listener");
+    if (lfd < 0) { return 0; }
+    var cfd = _to_dial();
+    var at, afd = sock_accept(lfd);
+    assert(cfd >= 0 && is_err_result(at) == 0, "T3 a client that connects and never writes, accepted");
+    if (cfd >= 0 && is_err_result(at) == 0) {
+        assert_eq(sock_set_recv_timeout(afd, 0, 200000), 0, "T3 the server's SO_RCVTIMEO 200 ms");
+        var s = _to_server();
+        assert(s != 0, "T3 a server ctx");
+        var t0 = clock_now_ns();
+        var rc = tls_native_accept(s, afd);
+        var ms = _to_ms_since(t0);
+        assert_eq(rc, TLS_ERR_TIMEOUT, "T3 the server's ClientHello read ends TLS_ERR_TIMEOUT (was TLS_ERR_IO)");
+        assert(ms >= 150 && ms < 5000, "T3 …after the socket's timeout, not at once");
+        sock_close(afd);
+    }
+    if (cfd >= 0) { sock_close(cfd); }
+    sock_close(lfd);
+    return 0;
+}
+
+# Fill `fd`'s send path (its send buffer and the peer's receive buffer) until a non-blocking send
+# would block and still would 50 ms later — loopback moves queued bytes on after the first
+# would-block, so one pass is not full. `fd` is left blocking. Returns the bytes queued, or -1.
+fn _to_fill(fd): i64 {
+    var buf = alloc(65536);
+    memset(buf, 0x5A, 65536);
+    var saved = sock_set_nonblocking(fd);
+    if (saved < 0) { return 0 - 1; }
+    var total = 0;
+    var moved = 1;
+    while (moved > 0) {
+        moved = 0;
+        var go = 1;
+        while (go == 1) {
+            var st, sv = sock_send(fd, buf, 65536);
+            if (is_err_result(st) == 0 && sv > 0) { moved = moved + sv; } else { go = 0; }
+        }
+        total = total + moved;
+        sleep_ms(50);
+    }
+    sock_clear_nonblocking(fd, saved);
+    return total;
+}
+
+# T4: a record write — _tn_io_write_all, under every handshake and tls_native_write record —
+# that meets a full send path. 64 KiB, so no room the peer's window opens later lets it through
+# (a ClientHello, ~300 bytes, slipped into one on macOS and then waited on its read).
+fn _to_write_row(): i64 {
+    var lfd = _to_listen();
+    assert(lfd >= 0, "T4 a listener that never accepts or reads");
+    if (lfd < 0) { return 0; }
+    var cfd = _to_dial();
+    assert(cfd >= 0, "T4 a client connected to it");
+    if (cfd >= 0) {
+        var q = _to_fill(cfd);
+        assert(q > 0, "T4 the client's send path filled");
+        assert_eq(sock_set_send_timeout(cfd, 0, 200000), 0, "T4 SO_SNDTIMEO 200 ms");
+        sock_set_recv_timeout(cfd, 2, 0);            # never wait for ever if a regression gets past the write
+        var big = alloc(65536);
+        memset(big, 0x16, 65536);
+        var t0 = clock_now_ns();
+        var rc = _tn_io_write_all(0, cfd, big, 65536);
+        var ms = _to_ms_since(t0);
+        assert_eq(rc, TLS_ERR_TIMEOUT, "T4 a 64 KiB record write ends TLS_ERR_TIMEOUT (was TLS_ERR_IO)");
+        assert(ms >= 150 && ms < 5000, "T4 …after the socket's timeout, not at once");
+        sock_close(cfd);
+    }
+    sock_close(lfd);
+    return 0;
+}
+
+# T5: a non-blocking client socket with nothing to read — its would-block is no timeout.
+fn _to_nonblocking_row(): i64 {
+    var lfd = _to_listen();
+    assert(lfd >= 0, "T5 a listener that never accepts");
+    if (lfd < 0) { return 0; }
+    var cfd = _to_dial();
+    assert(cfd >= 0, "T5 a client connected to it");
+    if (cfd >= 0) {
+        assert(sock_set_nonblocking(cfd) >= 0, "T5 the client socket made non-blocking");
+        var c = _to_client(0);
+        var t0 = clock_now_ns();
+        var rc = tls_native_connect(c, cfd);
+        var ms = _to_ms_since(t0);
+        assert_eq(rc, TLS_ERR_IO, "T5 a non-blocking socket's would-block stays TLS_ERR_IO");
+        assert(ms < 1000, "T5 …at once");
+        sock_close(cfd);
+    }
+    sock_close(lfd);
+    return 0;
+}
+
+# T6 (`reset` 1) / T7 (0): a peer that closed the connection — and, for T6, whose RST a raw byte
+# drew — under a client with 2 s socket timeouts.
+fn _to_dead_row(reset, name): i64 {
+    var lfd = _to_listen();
+    assert(lfd >= 0, _to_cat(name, " a listener"));
+    if (lfd < 0) { return 0; }
+    var cfd = _to_dial();
+    var at, afd = sock_accept(lfd);
+    assert(cfd >= 0 && is_err_result(at) == 0, _to_cat(name, " a connected, accepted pair"));
+    if (cfd >= 0 && is_err_result(at) == 0) {
+        sock_close(afd);                             # the peer closes: a FIN
+        sleep_ms(50);
+        if (reset == 1) {
+            sock_send_all(cfd, "x", 1);              # a byte to a closed socket draws its RST
+            sleep_ms(100);
+        }
+        sock_set_recv_timeout(cfd, 2, 0);
+        sock_set_send_timeout(cfd, 2, 0);
+        var c = _to_client(0);
+        var t0 = clock_now_ns();
+        var rc = tls_native_connect(c, cfd);
+        var ms = _to_ms_since(t0);
+        assert_eq(rc, TLS_ERR_IO, _to_cat(name, " the handshake ends TLS_ERR_IO, never TLS_ERR_TIMEOUT"));
+        assert(ms < 1500, _to_cat(name, " …at once, not after the 2 s socket timeout"));
+        sock_close(cfd);
+    }
+    sock_close(lfd);
+    return 0;
+}
+
+test_group("6.7.21 (a10) — a socket timeout ends a native TLS handshake TLS_ERR_TIMEOUT");
+_to_client_read_row(0, "T1 (TLS 1.3 client)");
+_to_client_read_row(TLS_VERSION_1_2, "T2 (TLS 1.2 client)");
+_to_server_read_row();
+_to_write_row();
+test_group("6.7.21 (a10) — a would-block or a dead socket stays TLS_ERR_IO");
+_to_nonblocking_row();
+_to_dead_row(1, "T6 (a reset peer)");
+_to_dead_row(0, "T7 (a closed peer)");
+#endif
+
+#ifdef CYRIUS_TARGET_AGNOS
+test_group("6.7.21 (a10) — agnos: needs its kernel");
+assert(1 == 1, "N agnos: named SKIP");
+println("  skip: agnos sockets need its kernel — T1 – T7 not run");
+#endif
+
+var r = assert_summary();

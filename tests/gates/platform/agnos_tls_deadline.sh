@@ -2,7 +2,8 @@
 # agnos_tls_deadline.sh — 6.6.13 (CYRIUS-2026-0017). On agnos, native TLS's per-connection deadline
 # (tls_native_set_deadline) bounds a record read and a record write on a tagged socket fd by the
 # CALLER's deadline — not by the socket's own 30 s receive timeout, and not by a send stall bound
-# that every byte of progress re-arms — and with no deadline set both paths are unchanged.
+# that every byte of progress re-arms — and with no deadline set both paths keep the socket's own
+# bounds, whose expiry is TLS_ERR_TIMEOUT since 6.7.21 (axis 5).
 #
 # ⛔ WHY. Native TLS had no deadline at all (issue 2026-10-01-tls-native-no-deadline): a record
 # read looped until the record was complete, so a peer dripping one byte inside the socket timeout
@@ -37,6 +38,15 @@
 #   5. _tn_agnos_read_full maps EOF (0) to TLS_ERR_TIMEOUT          -> FAIL axis 2: -22, not -12
 #   6. (6.7.11) _agnos_sock_send_dl back to its #48-only loop        -> FAIL axis 3's three #109
 #      rows: no #109 send, the ceilings empty, the #48 stall back (3 FAIL)
+# 6.7.21 (6.7.21's a10): with NO deadline, the SOCKET's own timeout expiring ends a read or a write
+# TLS_ERR_TIMEOUT, not TLS_ERR_IO, and a dead conn stays TLS_ERR_IO (axis 5; axis 1's no-deadline
+# row, which read -12 until then). On agnos the socket timeout is the peer's per-socket deadline —
+# sock_set_recv_timeout / _send_timeout, the 30 s default when none is set — whose expiry reads -11
+# from sock_recv's poll and from _agnos_sock_write (sys_write's route, its -11 kept).
+#   7. _tn_sock_timed_out's agnos arm answers 0                      -> FAIL axis 1's no-deadline
+#      row and axis 5's timeout row (-12, not -22)
+#   8. _tn_os_write's agnos arm back on sys_write (the -11 folded into -1) -> FAIL axis 5's
+#      timeout row (-12)
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_tls_deadline: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -103,7 +113,7 @@ check "  …after 7 clock reads (the deadline), not the 30 s default's 120+" "7"
 check "  …polling sock_recv#49 3 times" "3" "$(count 49)"
 probe "var r = _tn_io_read_full(&cx, fd, &big, 16);"
 trace us
-check "with NO deadline the same read keeps the socket's 30 s default and answers TLS_ERR_IO (-12)" "-12" "$(mark 1)"
+check "with NO deadline the same read keeps the socket's 30 s default and answers TLS_ERR_TIMEOUT (-22): the socket timeout expired (6.7.21; it was TLS_ERR_IO)" "-22" "$(mark 1)"
 check "  …after the default's 121 clock reads (no TLS clock read at all)" "121" "$(count 95)"
 
 # ── axis 2 — a closed peer under a deadline is EOF (TLS_ERR_IO), never a timeout ─────────────
@@ -159,9 +169,21 @@ trace us
 check "a read: TLS_ERR_TIMEOUT (-22)" "-22" "$(mark 1)"
 check "  …with no sock_recv#49 call" "0" "$(count 49)"
 
+# ── axis 5 — NO deadline: the socket's own send timeout is TLS_ERR_TIMEOUT, a dead conn TLS_ERR_IO ──
+echo "axis 5 — with no deadline, an expired socket timeout is TLS_ERR_TIMEOUT and a dead conn TLS_ERR_IO (6.7.21):"
+probe "sock_set_send_timeout(fd, 1, 0); var r = _tn_io_write_all(&cx, fd, &big, 100);"
+trace dl0
+check "no progress under a 1 s send timeout: TLS_ERR_TIMEOUT (-22) — it was TLS_ERR_IO" "-22" "$(mark 1)"
+probe "sock_set_send_timeout(fd, 1, 0); store64(&_agnos_conn_tbl + (fd & 7) * 8, 2); var r = _tn_io_write_all(&cx, fd, &big, 100);"
+trace dl3dead
+check "a dead conn (#109 and #48 answer -1): TLS_ERR_IO (-12), never a timeout" "-12" "$(mark 1)"
+probe "var r = _tn_io_read_full(&cx, fd, &big, 16);"
+trace eof
+check "a closed conn (sock_recv#49 -1) with no deadline: TLS_ERR_IO (-12)" "-12" "$(mark 1)"
+
 echo ""
 if [ "$fails" = "0" ]; then
-    echo "PASS: agnos_tls_deadline — the TLS deadline bounds agnos socket reads and writes; no deadline, no change"
+    echo "PASS: agnos_tls_deadline — the TLS deadline bounds agnos socket reads and writes; with none, the socket's own timeout is TLS_ERR_TIMEOUT and a dead conn TLS_ERR_IO"
     exit 0
 fi
 echo "FAIL: agnos_tls_deadline — $fails assertion(s) failed"
