@@ -113,10 +113,10 @@ var N = 10000;
 fn main() {
     alloc_init();
     # ⚠ A FIXED SEED, as the hashmap .tcyr do (tests/tcyr/stdlib/hashmap_tombstones.tcyr): the
-    # per-process seed moves which keys share a probe run, and with it the miss row by ~15 % from
-    # one process to the next (73-88 ns over twelve runs); pinned, five processes agree within a
-    # few percent, so an A/B delta is the code's. lib/hashseed.cyr treats a non-zero `_hm_seed`
-    # as already drawn.
+    # per-process seed moves which keys share a probe run, and with it the miss row by 12-17 % from
+    # one process to the next (73-88 ns over 24 runs, load ~1.3); pinned, 9 of 10 processes held
+    # 77-81, so an A/B delta is the code's. lib/hashseed.cyr treats a non-zero `_hm_seed` as
+    # already drawn.
     _hm_seed = 0x5DEECE66D;
 
     _keys = alloc(2 * _HM_NKEYS * 8);
