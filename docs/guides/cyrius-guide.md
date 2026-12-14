@@ -10521,11 +10521,14 @@ reads its home and `TEMP`, and sets the variables it hands the compiler and a te
   or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to `/dev/urandom` (6.6.11), the trust
   store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv` never reads `/proc/self/environ`
   (6.5.45), and neither does the CLI, whose home is never the POSIX default `/root`
-  (CYRIUS-2026-0048). Since 6.7.20 `dynlib_read_auxv` answers -1 there, the
-  open-failed answer (Windows has no auxv; it read `C:\proc\self\auxv`, page size and the
-  `AT_RANDOM` / `AT_SYSINFO_EHDR` pointers included, out of whatever another user put there), and
-  `regression_pipe_to_bin_capture` / `regression_exec_in_dir3` with no capture file no longer open
-  `/dev/null` for writing before their fork answers -38 (they answer -1, as before).
+  (CYRIUS-2026-0048) — nor, since 6.7.20, `cyriusly`'s: with no `CYRIUS_HOME`, `USERPROFILE` or
+  `HOME` it refuses by name (`cyriusly: none of CYRIUS_HOME, USERPROFILE or HOME is set, …`, exit 1)
+  where it read `C:\root\.cyrius` (measured on cass: a planted `current` was `cyriusly version`'s
+  answer). Since 6.7.20 `dynlib_read_auxv` answers -1 there, the open-failed answer (Windows has no
+  auxv; it read `C:\proc\self\auxv`, page size and the `AT_RANDOM` / `AT_SYSINFO_EHDR` pointers
+  included, out of whatever another user put there), and `regression_pipe_to_bin_capture` /
+  `regression_exec_in_dir3` with no capture file no longer open `/dev/null` for writing before their
+  fork answers -38 (they answer -1, as before).
 - The CLI's POSIX-shell verbs, `cyrius audit --internal` and `cyrius repl`, answer `error: tool not
   found: /bin/sh`, exit 1, on Windows without looking: they checked for `/bin/sh` — `C:\bin\sh` —
   and started whatever stood there, so a program another local user put at `C:\bin\sh` ran as you

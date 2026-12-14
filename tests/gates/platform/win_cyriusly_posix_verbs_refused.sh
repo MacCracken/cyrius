@@ -48,6 +48,11 @@
 #       /root/.cyrius), and `which` names <home>\bin\cycc.exe (it printed <home>/bin/cycc).
 #   K9  (wine, 6.7.16 review) `use <v>` outside a project names install.ps1 for switching the
 #       active version, never `--global` (refused there).
+#   K10 (wine, 6.7.20 — CYRIUS-2026-0048's class) with CYRIUS_HOME, USERPROFILE and HOME all unset,
+#       version / list / which / home refuse by name (`cyriusly: none of CYRIUS_HOME, USERPROFILE
+#       or HOME is set, …`), rc 1, and nothing opens the drive-relative \root\.cyrius (wine's file
+#       trace): cyriusly fell back to the POSIX default /root/.cyrius, <current drive>:\root\.cyrius
+#       on Windows, which any local user can create (cbt/core.cyr refuses the same case).
 #   wine is NOT hardware: without it the wine axes are a named SKIP (exit 77); the cass leg of
 #   scripts/cross-os-selfhost.sh runs R1-R6 and K1-K2 on real Windows.
 #
@@ -58,7 +63,10 @@
 # install's arm alone removed -> RED S, R1 (5 rows); use --global's arm alone removed -> RED S, R6,
 # R6b and the store rows after them (13 rows). The review fix (6.7.16): the D84 commit's hints ->
 # RED 5 rows: R6c (rc 1, but "--global needs a version: 'use <ver> --global'" and no refusal), G2
-# (`Switch first: cyriusly use <other>`), K9 (`pass --global`).
+# (`Switch first: cyriusly use <other>`), K9 (`pass --global`). K10 (6.7.20, the w4lib review fix):
+# the tree before it -> RED 8 rows (every verb rc 0 with output — version `cyriusly none` — and
+# wine's trace probed \root\.cyrius: 7 lines for version, 13 for list). On cass the same tree read a
+# planted C:\root\.cyrius\current (`cyriusly 9.9.9-planted`); the fix refuses (the cass leg).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -257,6 +265,19 @@ else
         check "K8 which: <home>\\bin\\cycc.exe (it was <home>/bin/cycc)" "0 $UPW\\.cyrius\\bin\\cycc.exe" "$RC $(cat "$T/out.u")"
         rm -rf "$UPU/.cyrius"
     fi
+    # K10 (6.7.20) — no CYRIUS_HOME, USERPROFILE or HOME: refused by name, nothing probed at the
+    # drive-relative \root\.cyrius. A .bat clears the three (wine fills USERPROFILE itself).
+    mkdir -p "$T/wnh"
+    WEXE=$( cd "$T/wnh" && winepath -w "$T/cyriusly.exe" 2> /dev/null | tr -d '\r')
+    for vb in version list which home; do
+        printf '@echo off\r\nset USERPROFILE=\r\nset CYRIUS_HOME=\r\nset HOME=\r\n%s %s > out.txt 2> err.txt\r\necho rc=%%errorlevel%%\r\n' "$WEXE" "$vb" > "$T/wnh/nohome.bat"
+        rm -f "$T/wnh/out.txt" "$T/wnh/err.txt"
+        ( cd "$T/wnh" && WINEDEBUG=+file timeout 300 wine cmd /c nohome.bat ) > "$T/wnh/rc.txt" 2> "$T/wnh/trace.txt" || true
+        check "K10 $vb with no CYRIUS_HOME, USERPROFILE or HOME: rc 1, refused by name" "rc=1 yes" \
+            "$(tr -d '\r' < "$T/wnh/rc.txt" | grep -m1 '^rc=') $(tr -d '\r' < "$T/wnh/err.txt" 2> /dev/null | grep -qF 'cyriusly: none of CYRIUS_HOME, USERPROFILE or HOME is set, so there is no toolchain home (the POSIX default /root is drive-relative here)' && echo yes || echo no)"
+        check "  …nothing on stdout, and no probe of the drive-relative \\root\\.cyrius" "0 0" \
+            "$(tr -d '\r' < "$T/wnh/out.txt" 2> /dev/null | wc -c | tr -d ' ') $(grep -c 'root.\.cyrius' "$T/wnh/trace.txt" || true)"
+    done
 fi
 
 echo ""

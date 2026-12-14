@@ -1223,6 +1223,11 @@ case "$HOST" in
     # sshd sets it here), and `which` names bin\cycc.exe. CHANGELOG [6.7.16]
     _CYU='cd /d C:\cyrius-tests\'"$RD"' && set CYRIUS_HOME=&& set HOME=&& set USERPROFILE=C:\cyrius-tests\'"$RD"'\up&& cyriusly.exe'
     ssh $SSHO cass "cmd /v /c \"$_CYU version > _cyk3.out 2> _cyk3.err & if !errorlevel! NEQ 0 (exit 1) else (exit 0)\"" || _cybad="$_cybad [version with no CYRIUS_HOME: rc not 0]"
+    # With no CYRIUS_HOME, USERPROFILE or HOME there is no home: refused by name, rc 1 — the POSIX
+    # default /root/.cyrius is C:\root\.cyrius here, which any local user can create (measured on
+    # cass: a planted C:\root\.cyrius\current read as `cyriusly 9.9.9-planted`). CHANGELOG [6.7.20]
+    _CYN='cd /d C:\cyrius-tests\'"$RD"' && set CYRIUS_HOME=&& set HOME=&& set USERPROFILE=&& cyriusly.exe'
+    ssh $SSHO cass "cmd /v /c \"$_CYN version > _cyk7.out 2> _cyk7.err & if !errorlevel! NEQ 1 (exit 1) else (exit 0)\"" || _cybad="$_cybad [version with no home at all: rc not 1]"
     ssh $SSHO cass "cmd /v /c \"$_CYL which > _cyk4.out 2> _cyk4.err & if !errorlevel! NEQ 0 (exit 1) else (exit 0)\"" || _cybad="$_cybad [which: rc not 0]"
     # The hints of the verbs D84 keeps name install.ps1, never a verb Windows refuses or a plain
     # `use` (a project pin): uninstall of the ACTIVE version (G2) and `use <v>` outside a project
@@ -1231,7 +1236,7 @@ case "$HOST" in
     ssh $SSHO cass "cmd /v /c \"cd /d C:\\cyrius-tests\\$RD\\up && set CYRIUS_HOME=C:\\cyrius-tests\\$RD\\cyh&& ..\\cyriusly.exe use 6.7.14 > ..\\_cyk6.out 2> ..\\_cyk6.err & if !errorlevel! NEQ 1 (exit 1) else (exit 0)\"" || _cybad="$_cybad [use 6.7.14 outside a project: rc not 1]"
     ssh $SSHO cass "cmd /c \"cd /d C:\\cyrius-tests\\$RD && dir /s /b /a cyh > _cyls.txt\"" || _cybad="$_cybad [the store could not be listed]"
     mkdir -p "$CO_TMP"/_cyout && rm -f "$CO_TMP"/_cyout/*
-    scp -q $SSHO $_cyget "cass:$WRDS/_cyk1.out" "cass:$WRDS/_cyk2.out" "cass:$WRDS/_cyk3.out" "cass:$WRDS/_cyk4.out" "cass:$WRDS/_cyk5.err" "cass:$WRDS/_cyk6.err" "cass:$WRDS/_cyls.txt" "$CO_TMP"/_cyout/ 2>/dev/null || true
+    scp -q $SSHO $_cyget "cass:$WRDS/_cyk1.out" "cass:$WRDS/_cyk2.out" "cass:$WRDS/_cyk3.out" "cass:$WRDS/_cyk4.out" "cass:$WRDS/_cyk5.err" "cass:$WRDS/_cyk6.err" "cass:$WRDS/_cyk7.out" "cass:$WRDS/_cyk7.err" "cass:$WRDS/_cyls.txt" "$CO_TMP"/_cyout/ 2>/dev/null || true
     _cyn=0
     for _cvb in install update setup uninstall cmdtools "use --global" "use --global"; do
       _cyn=$((_cyn + 1))
@@ -1242,6 +1247,9 @@ case "$HOST" in
     tr -d '\r' < "$CO_TMP"/_cyout/_cyk2.out 2>/dev/null | grep -qx 'cyriusly 6.7.15' || _cybad="$_cybad [version: no 'cyriusly 6.7.15']"
     tr -d '\r' < "$CO_TMP"/_cyout/_cyk3.out 2>/dev/null | grep -qx 'cyriusly 6.7.13' || _cybad="$_cybad [no CYRIUS_HOME: not %USERPROFILE%\\.cyrius]"
     tr -d '\r' < "$CO_TMP"/_cyout/_cyk4.out 2>/dev/null | grep -q '\\cyh\\bin\\cycc\.exe$' || _cybad="$_cybad [which: not <home>\\bin\\cycc.exe]"
+    { [ -f "$CO_TMP"/_cyout/_cyk7.out ] && [ ! -s "$CO_TMP"/_cyout/_cyk7.out ] \
+      && tr -d '\r' < "$CO_TMP"/_cyout/_cyk7.err 2>/dev/null | grep -qF 'cyriusly: none of CYRIUS_HOME, USERPROFILE or HOME is set'; } \
+      || _cybad="$_cybad [no home at all: not refused by name, or wrote to stdout]"
     tr -d '\r' < "$CO_TMP"/_cyout/_cyr7.err 2>/dev/null | grep -qF 'install.ps1 -Tarball cyrius-<version>-x86_64-windows.tar.gz' || _cybad="$_cybad [use --global with no version: no install.ps1 line]"
     { tr -d '\r' < "$CO_TMP"/_cyout/_cyk5.err 2>/dev/null | grep -qF 'install.ps1 -Tarball cyrius-<other>-x86_64-windows.tar.gz' \
       && ! grep -qF 'cyriusly use' "$CO_TMP"/_cyout/_cyk5.err; } || _cybad="$_cybad [uninstall of the active version: not 'switch first with install.ps1']"
@@ -1256,7 +1264,7 @@ case "$HOST" in
       echo "SELFHOST_FAIL: cass — cyriusly.exe (6.7.16's D84):$_cybad. Remote output: $WRD\\_cyr*.*, _cyk*.*, _cyls.txt. NOT SELFHOST_OK."
       exit 1
     fi
-    echo "  cyriusly on cass: install / update / setup / uninstall / cmdtools / use --global (with and without a version) refused by name (rc 1, the store as it was); list and version rc 0; the home %USERPROFILE%\\.cyrius with no CYRIUS_HOME; which names bin\\cycc.exe; the active-uninstall and no-project hints name install.ps1"
+    echo "  cyriusly on cass: install / update / setup / uninstall / cmdtools / use --global (with and without a version) refused by name (rc 1, the store as it was); list and version rc 0; the home %USERPROFILE%\\.cyrius with no CYRIUS_HOME, and with no home at all a refusal by name; which names bin\\cycc.exe; the active-uninstall and no-project hints name install.ps1"
     # 6.7.16 — `_relink_atomic` removes its temp link when the switch fails. A link to a directory is
     # a directory entry on Windows that DeleteFileW refuses, so a failed `use --global` left
     # bin.cyrtmp.<pid>.<n> (a SYMLINKD) here while saying "nothing was changed". No verb reaches it
