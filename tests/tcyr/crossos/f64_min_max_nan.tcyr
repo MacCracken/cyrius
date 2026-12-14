@@ -1,0 +1,134 @@
+# f64_min_max_nan.tcyr — f64_min / f64_max ignore a NaN operand on EITHER side.
+#
+# THE BUG (fixed 6.7.21). f64_min / f64_max were one compare each, so a NaN dropped out only as
+# the FIRST operand: f64_min(NaN, 1.0) was 1.0 but f64_min(1.0, NaN) was NaN (f64_max the same).
+# IEEE 754-2008 minNum / maxNum, C's fmin / fmax and Rust's f64::min / max return the number
+# whichever side the NaN is on (issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md).
+# The rule now: one NaN operand → the other operand, signalling NaNs and either sign included;
+# both NaN → b, bit for bit; equal operands (+0 / -0) → b, as before; ±inf is a number.
+#
+# ⚠ CROSS-HOST: every row compares bits, and a target whose integer mask or compare of a 64-bit
+# constant differed would read a NaN as a number (or ±inf as a NaN).
+include "lib/assert.cyr"
+include "lib/math.cyr"
+
+var QNAN = 0x7FF8000000000000;
+var NEG_QNAN = 0xFFF8000000000000;
+var SNAN = 0x7FF0000000000001;
+var NEG_SNAN = 0xFFF4000000000000;
+var NAN_A = 0x7FF8000000000001;
+var NAN_B = 0xFFF8000000000002;
+var ONE = 0x3FF0000000000000;
+var TWO = 0x4000000000000000;
+var THREE = 0x4008000000000000;
+var NEG_ONE = 0xBFF0000000000000;
+var NEG_TWO = 0xC000000000000000;
+var POS_ZERO = 0;
+var NEG_ZERO = 0x8000000000000000;
+var POS_INF = 0x7FF0000000000000;
+var NEG_INF = 0xFFF0000000000000;
+var DBL_MAX = 0x7FEFFFFFFFFFFFFF;
+var DBL_TRUE_MIN = 1;
+
+# Tight `: f64` wrappers (no locals): the new early `return a` path must reach the caller boxed.
+fn wmin(a, b): f64 { return f64_min(a, b); }
+fn wmax(a, b): f64 { return f64_max(a, b); }
+
+fn rows_repro(): i64 {
+    test_group("the filed repro's four rows");
+    assert_eq(f64_min(QNAN, ONE), ONE, "f64_min(NaN, 1.0) = 1.0");
+    assert_eq(f64_min(ONE, QNAN), ONE, "f64_min(1.0, NaN) = 1.0 (was NaN)");
+    assert_eq(f64_max(QNAN, ONE), ONE, "f64_max(NaN, 1.0) = 1.0");
+    assert_eq(f64_max(ONE, QNAN), ONE, "f64_max(1.0, NaN) = 1.0 (was NaN)");
+    return 0;
+}
+
+fn rows_every_nan(): i64 {
+    test_group("every NaN shape, either side");
+    assert_eq(f64_min(NEG_ONE, NEG_QNAN), NEG_ONE, "f64_min(-1, -NaN) = -1");
+    assert_eq(f64_min(NEG_QNAN, NEG_ONE), NEG_ONE, "f64_min(-NaN, -1) = -1");
+    assert_eq(f64_max(NEG_ONE, NEG_QNAN), NEG_ONE, "f64_max(-1, -NaN) = -1");
+    assert_eq(f64_max(NEG_QNAN, NEG_ONE), NEG_ONE, "f64_max(-NaN, -1) = -1");
+    assert_eq(f64_min(TWO, SNAN), TWO, "f64_min(2, sNaN) = 2");
+    assert_eq(f64_min(SNAN, TWO), TWO, "f64_min(sNaN, 2) = 2");
+    assert_eq(f64_max(TWO, SNAN), TWO, "f64_max(2, sNaN) = 2");
+    assert_eq(f64_max(SNAN, TWO), TWO, "f64_max(sNaN, 2) = 2");
+    assert_eq(f64_min(TWO, NEG_SNAN), TWO, "f64_min(2, -sNaN) = 2");
+    assert_eq(f64_max(NEG_SNAN, TWO), TWO, "f64_max(-sNaN, 2) = 2");
+    assert_eq(f64_min(POS_ZERO, QNAN), POS_ZERO, "f64_min(+0, NaN) = +0");
+    assert_eq(f64_max(NEG_ZERO, QNAN), NEG_ZERO, "f64_max(-0, NaN) = -0");
+    assert_eq(f64_max(DBL_MAX, QNAN), DBL_MAX, "f64_max(DBL_MAX, NaN) = DBL_MAX");
+    assert_eq(f64_min(DBL_TRUE_MIN, QNAN), DBL_TRUE_MIN, "f64_min(the least subnormal, NaN)");
+    return 0;
+}
+
+fn rows_both_nan(): i64 {
+    test_group("both NaN: b, bit for bit");
+    assert_eq(f64_min(NAN_A, NAN_B), NAN_B, "f64_min(NaN_a, NaN_b) = NaN_b");
+    assert_eq(f64_min(NAN_B, NAN_A), NAN_A, "f64_min(NaN_b, NaN_a) = NaN_a");
+    assert_eq(f64_max(NAN_A, NAN_B), NAN_B, "f64_max(NaN_a, NaN_b) = NaN_b");
+    assert_eq(f64_max(NAN_B, NAN_A), NAN_A, "f64_max(NaN_b, NaN_a) = NaN_a");
+    assert_eq(f64_min(QNAN, SNAN), SNAN, "f64_min(qNaN, sNaN) = the sNaN, unquieted");
+    assert_eq(f64_max(SNAN, QNAN), QNAN, "f64_max(sNaN, qNaN) = the qNaN");
+    return 0;
+}
+
+fn rows_signed_zero(): i64 {
+    test_group("equal operands: b (+0 / -0 order unchanged)");
+    assert_eq(f64_min(POS_ZERO, NEG_ZERO), NEG_ZERO, "f64_min(+0, -0) = -0");
+    assert_eq(f64_min(NEG_ZERO, POS_ZERO), POS_ZERO, "f64_min(-0, +0) = +0");
+    assert_eq(f64_max(POS_ZERO, NEG_ZERO), NEG_ZERO, "f64_max(+0, -0) = -0");
+    assert_eq(f64_max(NEG_ZERO, POS_ZERO), POS_ZERO, "f64_max(-0, +0) = +0");
+    return 0;
+}
+
+fn rows_infinity(): i64 {
+    test_group("an infinity is a number, never a NaN");
+    assert_eq(f64_max(ONE, POS_INF), POS_INF, "f64_max(1, +inf) = +inf");
+    assert_eq(f64_min(ONE, NEG_INF), NEG_INF, "f64_min(1, -inf) = -inf");
+    assert_eq(f64_min(ONE, POS_INF), ONE, "f64_min(1, +inf) = 1");
+    assert_eq(f64_max(ONE, NEG_INF), ONE, "f64_max(1, -inf) = 1");
+    assert_eq(f64_min(POS_INF, QNAN), POS_INF, "f64_min(+inf, NaN) = +inf");
+    assert_eq(f64_max(NEG_INF, QNAN), NEG_INF, "f64_max(-inf, NaN) = -inf");
+    assert_eq(f64_min(QNAN, NEG_INF), NEG_INF, "f64_min(NaN, -inf) = -inf");
+    assert_eq(f64_max(QNAN, POS_INF), POS_INF, "f64_max(NaN, +inf) = +inf");
+    return 0;
+}
+
+fn rows_ordinary(): i64 {
+    test_group("ordinary operands unchanged");
+    assert_eq(f64_min(TWO, THREE), TWO, "f64_min(2, 3) = 2");
+    assert_eq(f64_min(THREE, TWO), TWO, "f64_min(3, 2) = 2");
+    assert_eq(f64_max(TWO, THREE), THREE, "f64_max(2, 3) = 3");
+    assert_eq(f64_max(THREE, TWO), THREE, "f64_max(3, 2) = 3");
+    assert_eq(f64_min(NEG_ONE, NEG_TWO), NEG_TWO, "f64_min(-1, -2) = -2");
+    assert_eq(f64_max(NEG_ONE, NEG_TWO), NEG_ONE, "f64_max(-1, -2) = -1");
+    return 0;
+}
+
+fn rows_typed_wrapper(): i64 {
+    test_group("through a tight `: f64` wrapper");
+    assert_eq(wmin(ONE, QNAN), ONE, "wmin(1, NaN) = 1");
+    assert_eq(wmax(ONE, QNAN), ONE, "wmax(1, NaN) = 1");
+    assert_eq(wmin(QNAN, ONE), ONE, "wmin(NaN, 1) = 1");
+    assert_eq(wmax(THREE, TWO), THREE, "wmax(3, 2) = 3");
+    return 0;
+}
+
+fn rows_clamp(): i64 {
+    test_group("f64_clamp is unchanged: a NaN x passes through");
+    assert_eq(f64_clamp(QNAN, POS_ZERO, ONE), QNAN, "f64_clamp(NaN, 0, 1) = NaN");
+    assert_eq(f64_clamp(THREE, POS_ZERO, ONE), ONE, "f64_clamp(3, 0, 1) = 1");
+    assert_eq(f64_clamp(NEG_ONE, POS_ZERO, ONE), POS_ZERO, "f64_clamp(-1, 0, 1) = 0");
+    return 0;
+}
+
+rows_repro();
+rows_every_nan();
+rows_both_nan();
+rows_signed_zero();
+rows_infinity();
+rows_ordinary();
+rows_typed_wrapper();
+rows_clamp();
+var r = assert_summary();

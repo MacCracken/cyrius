@@ -749,13 +749,22 @@ fn f64_clamp(x, lo, hi): i64 {
     return x;
 }
 
-# min/max for f64
+# min/max for f64: a NaN operand is ignored on EITHER side (IEEE 754-2008 minNum / maxNum,
+# C's fmin / fmax, Rust's f64::min / max) — the compare alone dropped a NaN only as `a`.
+# Both NaN, or equal operands (+0 / -0 included), return b. The NaN test is on the bits
+# (exponent all ones, mantissa nonzero), so a signalling NaN counts too. CHANGELOG [6.7.21]
 fn f64_min(a, b): i64 {
+    if ((b & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) {
+        if ((a & 0x7FFFFFFFFFFFFFFF) <= 0x7FF0000000000000) { return a; }
+    }
     if (f64_lt(a, b) == 1) { return a; }
     return b;
 }
-# Return the larger of two f64 values
+# Return the larger of two f64 values; a NaN operand is ignored as in f64_min
 fn f64_max(a, b): i64 {
+    if ((b & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) {
+        if ((a & 0x7FFFFFFFFFFFFFFF) <= 0x7FF0000000000000) { return a; }
+    }
     if (f64_gt(a, b) == 1) { return a; }
     return b;
 }
