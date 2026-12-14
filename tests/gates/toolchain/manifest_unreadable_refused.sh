@@ -48,7 +48,7 @@
 # SKIPs by name.
 #
 # Mutation ledger (MEASURED via CYRIUS_GATE_CLI, each mutant built from cbt/ in a scratch copy; the
-# unmutated copy PASSES, 62/62):
+# unmutated copy PASSES, 69/69):
 #   the f1864725b CLI                                  -> 53 red: all A (21) and R (16), B1-B7, C1-C3, D1, D2
 #   _mf_absent answers 1 for every failed read         -> the same 53
 #   _mf_absent takes a dangling symlink for absent     -> B2 B7 (4 rows)
