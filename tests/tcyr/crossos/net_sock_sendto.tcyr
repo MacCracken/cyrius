@@ -1,0 +1,251 @@
+# net_sock_sendto.tcyr — 6.7.21: lib/net.cyr's sock_sendto / sock_sendto6 send ONE datagram to an
+# address, on a socket that is not connected, on every host target — Windows included.
+#
+# ⛔ WHY. lib/net.cyr sent only on a connected socket (sock_send). sandhi 1.14.6's mDNS one-shot
+# query (RFC 6762 §5.1: one unconnected socket sends to 224.0.0.251:5353 and reads the unicast
+# answer, which comes from the responder's own address, so a connected socket would drop it)
+# reached for lib/syscalls' raw sys_sendto and lib/net's private _net_sa4_fill on Linux and macOS,
+# and on Windows, where sys_sendto declines with -38 (ws2_32's sendto was not routed), could not
+# send it at all (issues/2026-12-08-net-has-no-public-sendto.md). Both verbs go through one
+# per-OS primitive, _net_os_sendto: sendto(2) with MSG_NOSIGNAL on Linux, SO_NOSIGPIPE + sendto on
+# macOS, ws2_32's sendto through GetProcAddress + callptr on Windows, -38 on agnos and cx.
+#
+# THE ROWS (loopback; each receiver is a udp_socket bound to 127.0.0.1 on a port the kernel picks,
+# its reads bounded by SO_RCVTIMEO, so a lost datagram fails a row instead of hanging the suite)
+#   S1  a udp_socket that was never bound or connected sends 5 bytes: 5, and they arrive intact
+#   S2  a 1,200-byte datagram: 1,200, and ONE read takes all of it, byte for byte
+#   S3  two receivers on two ports, one sender: each gets only its own datagram, and nothing more
+#   S4  a closed socket: a negative errno, nothing else (-EBADF 9 on POSIX; -WSAENOTSOCK 10038 on
+#       Windows)
+#   S5  a `len` over INT_MAX — 0x80000000, and -1 (a size_t that large) — answers -EMSGSIZE (Linux
+#       90, Darwin 40, Windows 10040) with nothing sent: the next datagram is the first the
+#       receiver reads. A 70,000-byte datagram (over UDP's 65,507) answers the OS's own -EMSGSIZE,
+#       the same value: the refusal is the errno each OS gives an oversized datagram.
+#   S6  sock_sendto6 to [::1] from an AF_INET6 socket: 3 bytes arrive intact, and the INT_MAX
+#       refusal holds there too. Skipped BY NAME where no AF_INET6 socket can be made or [::1]
+#       cannot be bound (a host with IPv6 off); on Windows the socket is made with WSASocketW.
+#   N   agnos (no BSD datagram socket) and cx (no host sockets): sock_sendto and sock_sendto6
+#       answer -38 (-ENOSYS); the socket rows skip by name.
+# The SIGPIPE half (a stream socket whose peer reset it) is a row of
+# tests/tcyr/crossos/net_plain_write_peer_reset.tcyr, which runs each write path in a child.
+#
+# MEASURED BEFORE (the 6.7.20 lib): the file does not compile on any target — sock_sendto,
+# sock_sendto6 and _NET_EMSGSIZE do not exist.
+# MEASURED AFTER: 35 of 35 on x86_64 Linux, qemu-aarch64, pi, ecb, ach, wine and cass; the N rows
+# under cxvm.
+# MUTATIONS (each RED, 6.7.21): the Windows arm back on the raw sys_sendto (-38) fails 20 rows under
+# wine (S1 – S6); the INT_MAX refusal deleted fails the three INT_MAX rows on ecb and ach (-22:
+# Darwin's EINVAL) and on cass (-10014: WSAEFAULT, the `int len` wrapped negative) — on Linux and
+# under wine the kernel clamps the length and answers EMSGSIZE itself, so those two stay green.
+# CHANGELOG [6.7.21]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+
+var INT_MAX1 = 0x80000000;  # INT_MAX + 1
+
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
+# The port (host order) socket `fd` is bound to (`salen`: 16 for IPv4, 28 for IPv6), or -1.
+fn _ss_port(fd, salen): i64 {
+    var sa[32];
+    var sl[8];
+    store64(&sl, salen);
+    if (sys_getsockname(fd, &sa, &sl) != 0) { return 0 - 1; }
+    return ((load8(&sa + 2) & 0xFF) << 8) | (load8(&sa + 3) & 0xFF);
+}
+
+var _ss_rxport = 0;         # the port of the last receiver _ss_rx made
+
+# A udp_socket bound to 127.0.0.1 on a port the kernel picks (in _ss_rxport), its reads bounded by
+# a 5 s SO_RCVTIMEO: the fd, or -1.
+fn _ss_rx(): i64 {
+    var ut, fd = udp_socket();
+    if (is_err_result(ut) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(fd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { sock_close(fd); return 0 - 1; }
+    _ss_rxport = _ss_port(fd, 16);
+    if (_ss_rxport <= 0) { sock_close(fd); return 0 - 1; }
+    sock_set_recv_timeout(fd, 5, 0);
+    return fd;
+}
+
+# One read of up to `n` bytes: the count, or -errno.
+fn _ss_recv(fd, buf, n): i64 {
+    var rt, rv = sock_recv(fd, buf, n);
+    if (is_err_result(rt) == 1) { return 0 - rv; }
+    return rv;
+}
+
+# 1 when nothing is waiting on `fd`: a read under a 200 ms SO_RCVTIMEO ends by the timeout. The
+# 5 s timeout is put back.
+fn _ss_empty(fd): i64 {
+    sock_set_recv_timeout(fd, 0, 200000);
+    var b[16];
+    var n = _ss_recv(fd, &b, 16);
+    sock_set_recv_timeout(fd, 5, 0);
+    if (n < 0) { return 1; }
+    return 0;
+}
+
+# A new AF_INET6 datagram socket, or a negative number when this host cannot make one.
+fn _ss_sock6(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var up = _net_wsa_init();
+    if (up < 0) { return up; }
+    var s = syscall(0xF022, AF_INET6, SOCK_DGRAM, 0, 0, 0, 0x81);    # WSASocketW
+    if (s == 0 - 1) { return _net_wsa_err(); }                       # INVALID_SOCKET
+    return s;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return syscall(NSYS_SOCKET, AF_INET6, SOCK_DGRAM, 0);
+    #endif
+}
+
+fn _ss_basic_rows(tx): i64 {
+    test_group("6.7.21 — sock_sendto: one datagram to an address, on an unconnected socket");
+    var rx = _ss_rx();
+    assert(rx >= 0, "S1 a receiver bound to 127.0.0.1");
+    if (rx < 0) { return 0; }
+    var buf = alloc(2048);
+    assert_eq(sock_sendto(tx, "hello", 5, INADDR_LOOPBACK(), _ss_rxport), 5,
+      "S1 sock_sendto of 5 bytes from a never-bound, unconnected udp_socket: 5");
+    assert_eq(_ss_recv(rx, buf, 2048), 5, "S1 the receiver reads one 5-byte datagram");
+    assert_eq(memeq(buf, "hello", 5), 1, "S1 …the bytes sent");
+    var big = alloc(1200);
+    var i = 0;
+    while (i < 1200) { store8(big + i, (i * 7 + 3) & 0xFF); i = i + 1; }
+    assert_eq(sock_sendto(tx, big, 1200, INADDR_LOOPBACK(), _ss_rxport), 1200,
+      "S2 sock_sendto of a 1,200-byte datagram: 1200");
+    memset(buf, 0, 2048);
+    assert_eq(_ss_recv(rx, buf, 2048), 1200, "S2 one read takes the whole datagram");
+    assert_eq(memeq(buf, big, 1200), 1, "S2 …byte for byte");
+    sock_close(rx);
+    return 0;
+}
+
+fn _ss_two_rows(tx): i64 {
+    test_group("6.7.21 — sock_sendto: two receivers, each gets only its own datagram");
+    var ra = _ss_rx();
+    var pa = _ss_rxport;
+    var rb = _ss_rx();
+    var pb = _ss_rxport;
+    assert(ra >= 0 && rb >= 0, "S3 two receivers bound");
+    if (ra < 0 || rb < 0) { return 0; }
+    assert(pa != pb, "S3 …on two ports");
+    assert_eq(sock_sendto(tx, "AAA", 3, INADDR_LOOPBACK(), pa), 3, "S3 3 bytes to the first");
+    assert_eq(sock_sendto(tx, "BBBB", 4, INADDR_LOOPBACK(), pb), 4, "S3 4 bytes to the second");
+    var buf = alloc(64);
+    assert_eq(_ss_recv(rb, buf, 64), 4, "S3 the second reads its own 4 bytes");
+    assert_eq(memeq(buf, "BBBB", 4), 1, "S3 …'BBBB'");
+    assert_eq(_ss_recv(ra, buf, 64), 3, "S3 the first reads its own 3 bytes");
+    assert_eq(memeq(buf, "AAA", 3), 1, "S3 …'AAA'");
+    assert_eq(_ss_empty(ra), 1, "S3 nothing else reached the first");
+    assert_eq(_ss_empty(rb), 1, "S3 nothing else reached the second");
+    sock_close(ra);
+    sock_close(rb);
+    return 0;
+}
+
+fn _ss_error_rows(tx): i64 {
+    test_group("6.7.21 — sock_sendto: a closed socket, and a datagram no socket can carry");
+    var ut, dead = udp_socket();
+    assert_eq(is_err_result(ut), 0, "S4 a udp_socket to close");
+    sock_close(dead);
+    var e4 = sock_sendto(dead, "x", 1, INADDR_LOOPBACK(), 9);
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(e4, 0 - 10038, "S4 sock_sendto on a closed socket: -WSAENOTSOCK (10038)");
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    assert_eq(e4, 0 - 9, "S4 sock_sendto on a closed socket: -EBADF");
+    #endif
+    var rx = _ss_rx();
+    assert(rx >= 0, "S5 a receiver bound to 127.0.0.1");
+    if (rx < 0) { return 0; }
+    var buf = alloc(70000);
+    memset(buf, 0x5A, 70000);
+    assert_eq(sock_sendto(tx, buf, INT_MAX1, INADDR_LOOPBACK(), _ss_rxport), 0 - _NET_EMSGSIZE,
+      "S5 a len of INT_MAX + 1: -EMSGSIZE, before any send (the buffer is 70,000 bytes)");
+    assert_eq(sock_sendto(tx, buf, 0 - 1, INADDR_LOOPBACK(), _ss_rxport), 0 - _NET_EMSGSIZE,
+      "S5 a len of -1 (a size_t over INT_MAX): -EMSGSIZE");
+    assert_eq(sock_sendto(tx, "ok", 2, INADDR_LOOPBACK(), _ss_rxport), 2, "S5 then a 2-byte datagram: 2");
+    assert_eq(_ss_recv(rx, buf, 70000), 2,
+      "S5 …is the first datagram the receiver reads: the refused ones were never sent");
+    assert_eq(memeq(buf, "ok", 2), 1, "S5 …'ok'");
+    assert_eq(sock_sendto(tx, buf, 70000, INADDR_LOOPBACK(), _ss_rxport), 0 - _NET_EMSGSIZE,
+      "S5 a 70,000-byte datagram (over UDP's 65,507): the OS's own -EMSGSIZE, the value the refusal answers");
+    assert_eq(_ss_empty(rx), 1, "S5 nothing reached the receiver from either refusal");
+    sock_close(rx);
+    return 0;
+}
+
+fn _ss_v6_rows(): i64 {
+    test_group("6.7.21 — sock_sendto6: one datagram to [::1]");
+    var lo6[16];
+    memset(&lo6, 0, 16);
+    store8(&lo6 + 15, 1);                                   # ::1
+    var rx = _ss_sock6();
+    if (rx < 0) {
+        println("  skip: S6 — this host cannot make an AF_INET6 socket (IPv6 off)");
+        return 0;
+    }
+    var sa[32];
+    if (_net_os_bind(rx, _net_sa6_fill(&sa, &lo6, 0), 28) != 0) {
+        println("  skip: S6 — [::1] cannot be bound on this host (no IPv6 loopback)");
+        sock_close(rx);
+        return 0;
+    }
+    var port = _ss_port(rx, 28);
+    assert(port > 0, "S6 the receiver's port on [::1] reads back");
+    sock_set_recv_timeout(rx, 5, 0);
+    var tx = _ss_sock6();
+    assert(tx >= 0, "S6 a sending AF_INET6 socket");
+    if (tx < 0 || port <= 0) {
+        sock_close(rx);
+        return 0;
+    }
+    assert_eq(sock_sendto6(tx, "six", 3, &lo6, port), 3, "S6 sock_sendto6 of 3 bytes to [::1]: 3");
+    var buf = alloc(64);
+    assert_eq(_ss_recv(rx, buf, 64), 3, "S6 the receiver reads one 3-byte datagram");
+    assert_eq(memeq(buf, "six", 3), 1, "S6 …'six'");
+    assert_eq(sock_sendto6(tx, buf, INT_MAX1, &lo6, port), 0 - _NET_EMSGSIZE,
+      "S6 sock_sendto6 with a len of INT_MAX + 1: -EMSGSIZE");
+    assert_eq(_ss_empty(rx), 1, "S6 …nothing sent");
+    sock_close(tx);
+    sock_close(rx);
+    return 0;
+}
+
+var ut, tx = udp_socket();
+assert_eq(is_err_result(ut), 0, "the sending udp_socket (never bound, never connected)");
+if (is_err_result(ut) == 0) {
+    _ss_basic_rows(tx);
+    _ss_two_rows(tx);
+    _ss_error_rows(tx);
+    sock_close(tx);
+}
+_ss_v6_rows();
+#endif
+#endif
+
+#ifdef CYRIUS_TARGET_CX
+test_group("6.7.21 — cx: no host sockets");
+assert_eq(sock_sendto(3, "x", 1, INADDR_LOOPBACK(), 9), 0 - 38, "N cx: sock_sendto answers -ENOSYS");
+var n6[16];
+memset(&n6, 0, 16);
+assert_eq(sock_sendto6(3, "x", 1, &n6, 9), 0 - 38, "N cx: sock_sendto6 answers -ENOSYS");
+println("  skip: cx has no host sockets — S1 – S6 not run");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+test_group("6.7.21 — agnos: no BSD datagram socket");
+assert_eq(sock_sendto(3, "x", 1, INADDR_LOOPBACK(), 9), 0 - 38, "N agnos: sock_sendto answers -ENOSYS");
+var n6[16];
+memset(&n6, 0, 16);
+assert_eq(sock_sendto6(3, "x", 1, &n6, 9), 0 - 38, "N agnos: sock_sendto6 answers -ENOSYS");
+println("  skip: agnos sockets need its kernel — S1 – S6 not run");
+#endif
+
+var r = assert_summary();

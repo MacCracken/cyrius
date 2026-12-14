@@ -41,6 +41,12 @@
 # only the async writers restored -> the async_send and relay rows at 141; the leaf's ENOTSOCK
 # fallback dropped -> the pipe and file rows read -88 (x86); the macOS EINVAL arm made to write
 # anyway -> the shut-down-first row at 141 (ecb and ach). CHANGELOG [6.6.16]
+#
+# 6.7.21: sock_sendto is a write path too (one datagram to an address; on a stream socket Linux,
+# Darwin and Winsock ignore the address and send on the connection). Its row writes into the
+# reset pair with the address the peer was accepted on. MUTATIONS, each RED (child 141): its Linux
+# arm without MSG_NOSIGNAL (x86_64 Linux); its macOS arm without SO_NOSIGPIPE (ecb and ach).
+# CHANGELOG [6.7.21]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -72,6 +78,7 @@ enum PlainResetPath {
     PR_WS = 5;                 # ws_server_send_frame (two sock_send_all calls)
     PR_ASYNC_SEND = 6;         # async_send + task_join (epoll / kqueue runtime)
     PR_RELAY = 7;              # async_relay_once, pipe -> socket
+    PR_SENDTO = 8;             # sock_sendto (6.7.21), the address the pair's peer was accepted on
     PR_RAW = 9;                # the control: a flagless write(2)
 }
 
@@ -92,6 +99,7 @@ fn _pr_port(fd): i64 {
 # ── the child ────────────────────────────────────────────────────────────────────────────────
 
 var _pr_afd = 0 - 1;           # the accepted (peer) end of the last pair
+var _pr_port_l = 0;            # the port the last pair's listener had (PR_SENDTO's address)
 
 # A connected loopback TCP pair: the writer fd (the accepted end in _pr_afd), or -1.
 fn _pr_pair(): i64 {
@@ -103,6 +111,7 @@ fn _pr_pair(): i64 {
     if (is_err_result(st) == 1) { sock_close(lfd); return 0 - 1; }
     var port = _pr_port(lfd);
     if (port <= 0) { sock_close(lfd); return 0 - 1; }
+    _pr_port_l = port;
     var ct, cfd = tcp_socket();
     if (is_err_result(ct) == 1) { sock_close(lfd); return 0 - 1; }
     var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), port);
@@ -153,6 +162,7 @@ fn _pr_write(how, fd): i64 {
         return av;
     }
     if (how == PR_WS) { return ws_server_send_frame(_pr_ws, 1, "reset-probe", 11); }
+    if (how == PR_SENDTO) { return sock_sendto(fd, "reset-probe", 11, INADDR_LOOPBACK(), _pr_port_l); }
     #ifndef CYRIUS_TARGET_WIN
     if (how == PR_ASYNC_SEND) {
         var h = async_send(_pr_rt, fd, "reset-probe", 11);
@@ -236,6 +246,7 @@ fn _pr_child(scn): i64 {
     if (streq(scn, "send_a") == 1) { return _pr_child_reset(PR_SEND_A); }
     if (streq(scn, "shut") == 1) { return _pr_child_shut_first(); }
     if (streq(scn, "ws") == 1) { return _pr_child_reset(PR_WS); }
+    if (streq(scn, "sendto") == 1) { return _pr_child_reset(PR_SENDTO); }
     if (streq(scn, "async_send") == 1) { return _pr_child_reset(PR_ASYNC_SEND); }
     if (streq(scn, "relay") == 1) { return _pr_child_reset(PR_RELAY); }
     if (streq(scn, "raw") == 1) {
@@ -276,6 +287,8 @@ fn _pr_reset_rows(): i64 {
       "a socket shut down both ways before its first write: sock_send_all < 0, no SIGPIPE");
     assert_eq(_pr_run("ws"), 0,
       "ws_server_send_frame to a reset peer: < 0 and the process lives (lib/ws_server.cyr)");
+    assert_eq(_pr_run("sendto"), 0,
+      "sock_sendto on a stream socket whose peer reset it: < 0 and the process lives (6.7.21)");
     #ifndef CYRIUS_TARGET_WIN
     assert_eq(_pr_run("async_send"), 0,
       "async_send on the epoll / kqueue runtime to a reset peer: < 0 and the process lives");

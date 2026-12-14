@@ -90,6 +90,7 @@ enum IpOpt {
 }
 const _NET_EINPROGRESS = 36;
 const _NET_SO_REUSE = 0x0004;        # sock_reuse's option: SO_REUSEADDR
+const _NET_EMSGSIZE = 40;            # Darwin EMSGSIZE: a datagram the socket cannot carry
 #else
 #ifdef CYRIUS_TARGET_WIN
 # 6.6.11: Winsock (winsock2.h / ws2ipdef.h). The option values are the BSD ones, and the
@@ -113,6 +114,7 @@ enum IpOpt {
     IP_DROP_MEMBERSHIP = 13;
 }
 const _NET_EINPROGRESS = 10035;      # WSAEWOULDBLOCK: a non-blocking connect is under way
+const _NET_EMSGSIZE = 10040;         # WSAEMSGSIZE: a datagram the socket cannot carry
 # ⛔ sock_reuse's option on Windows is SO_EXCLUSIVEADDRUSE (~SO_REUSEADDR), NOT SO_REUSEADDR.
 # Windows' SO_REUSEADDR lets ANOTHER socket bind a port this server is using and take its
 # traffic; Linux's only lets a restarted server rebind past TIME_WAIT. EXCLUSIVEADDRUSE is the
@@ -138,6 +140,7 @@ enum IpOpt {
 }
 const _NET_EINPROGRESS = 115;
 const _NET_SO_REUSE = 2;             # sock_reuse's option: SO_REUSEADDR
+const _NET_EMSGSIZE = 90;            # Linux EMSGSIZE: a datagram the socket cannot carry
 #endif
 #endif
 
@@ -313,6 +316,20 @@ fn _net_wsa_nbio(fd, on): i64 {
     if (syscall(0xF049, fd, 0x8004667E, &v) != 0) { return _net_wsa_err(); }   # FIONBIO
     return 0;
 }
+
+# ws2_32!sendto, resolved once (0 when it cannot be found). No PE reroute takes it, so it is found
+# through GetModuleHandleA / GetProcAddress (0xF013 / 0xF014) and called with callptr —
+# lib/process_win.cyr's `_win_sysdir` shape. ws2_32.dll is already loaded: the caller's
+# _net_wsa_init imports it (the WSAStartup reroute). Two threads racing the first call store the
+# same pointer. CHANGELOG [6.7.21]
+var _net_sendto_p = 0;
+fn _net_wsa_sendto_fn(): i64 {
+    if (_net_sendto_p != 0) { return _net_sendto_p; }
+    var ws = syscall(0xF013, "ws2_32.dll");                    # GetModuleHandleA
+    if (ws == 0) { return 0; }
+    _net_sendto_p = syscall(0xF014, ws, "sendto");             # GetProcAddress
+    return _net_sendto_p;
+}
 #endif
 
 # Send up to `len` bytes on socket `fd`: the count, or -errno.
@@ -337,6 +354,49 @@ fn _net_os_send(fd, buf, len): i64 {
     # sent), so sock_send_all of a buffer over 2 GiB - 1 failed on macOS; a short count is legal
     # and every caller takes one, as on Windows above. CHANGELOG [6.7.19]
     return _fd_write_nosigpipe(fd, buf, _io_rw_chunk(len));   # never SIGPIPE on a socket (CYRIUS-2026-0025)
+    #endif
+}
+
+# Send ONE datagram of `len` bytes from `buf` to the address `sa` (`salen` bytes: a sockaddr_in or
+# a sockaddr_in6): the bytes sent, or -errno.
+# A datagram is never split, so there is no per-request chunk here (_io_rw_chunk /
+# _win_send_chunk would cut it in two). Instead a `len` over INT_MAX — a negative one included,
+# a size_t that large — answers -EMSGSIZE with nothing sent, on every target: Linux would clamp
+# it to INT_MAX, Darwin refuses it -EINVAL and Windows' `int len` would wrap.
+# A stream socket never raises SIGPIPE here: MSG_NOSIGNAL on Linux, SO_NOSIGPIPE on macOS, as
+# _fd_write_nosigpipe (CYRIUS-2026-0025). Windows: ws2_32's sendto (the raw sys_sendto there
+# declines with -38). agnos has no BSD datagram socket (udp_socket is Err(1) there): -38.
+# cx: cxvm serves no sendto, so -38 too. CHANGELOG [6.7.21]
+fn _net_os_sendto(fd, buf, len, sa, salen): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0 - 38;
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    if (len < 0 || len > 0x7FFFFFFF) { return 0 - _NET_EMSGSIZE; }
+    #ifdef CYRIUS_TARGET_WIN
+    if (_win_fd_aliases(fd) == 1) { return 0 - 9; }    # never a descriptor (6.7.16)
+    var up = _net_wsa_init();
+    if (up < 0) { return up; }
+    var f = _net_wsa_sendto_fn();
+    if (f == 0) { return 0 - 38; }
+    var n = callptr(f, fd, buf, len, 0, sa, salen) & 0xFFFFFFFF;   # an int: only eax is defined
+    if (n == 0xFFFFFFFF) { return _net_wsa_io_err(); }              # SOCKET_ERROR
+    return n;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var flags = 0;
+    #ifdef CYRIUS_TARGET_LINUX
+    flags = 0x4000;                                    # MSG_NOSIGNAL: EPIPE, never SIGPIPE
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    var one[8];
+    store64(&one, 1);
+    var r = sys_setsockopt(fd, 0xFFFF, 0x1022, &one, 4);    # SOL_SOCKET, SO_NOSIGPIPE
+    if (r == 0 - 22) { return 0 - 32; }              # EINVAL: shut down both ways -> EPIPE, unsent
+    if (r < 0) { return r; }                         # EBADF, ENOTSOCK: sendto would answer the same
+    #endif
+    return sys_sendto(fd, buf, len, flags, sa, salen);
+    #endif
     #endif
 }
 
@@ -824,6 +884,30 @@ fn sock_send_all(fd, buf, len): i64 {
         off += n;
     }
     return len;
+}
+
+# Send ONE datagram: `len` bytes from `buf` to the IPv4 `addr` (packed, network byte order — the
+# sock_connect form) and host-order `port`, on socket `fd`, which needs no connect (a udp_socket
+# that was never bound is given an ephemeral port by its first send). Returns the bytes sent —
+# all of `len`: a datagram is never split — or -errno: -EMSGSIZE for a datagram the socket cannot
+# carry, a `len` over INT_MAX (or negative) included, with nothing sent; -EAGAIN when a
+# non-blocking socket would block or SO_SNDTIMEO expires; -38 on agnos and cx. No Result box (as
+# sock_send_all) and the sockaddr is on the stack, so nothing is allocated.
+# ⛔ WHY: lib/net sent only on a connected socket. An mDNS one-shot query (RFC 6762 §5.1: one
+# unconnected socket sends to 224.0.0.251:5353 and reads the unicast answer, which comes from the
+# responder's own address) reached for the raw sys_sendto and the private _net_sa4_fill, and on
+# Windows, where sys_sendto declines with -38, could not send it at all
+# (issues/2026-12-08-net-has-no-public-sendto.md). CHANGELOG [6.7.21]
+fn sock_sendto(fd, buf, len, addr, port): i64 {
+    var sa[16];   # 16-byte sockaddr_in
+    return _net_os_sendto(fd, buf, len, _net_sa4_fill(&sa, addr, port), 16);
+}
+
+# sock_sendto's IPv6 twin, on an AF_INET6 socket: `addr16` points to the 16-byte address (network
+# byte order), `port` is host-order. The same answers. CHANGELOG [6.7.21]
+fn sock_sendto6(fd, buf, len, addr16, port): i64 {
+    var sa[28];   # 28-byte sockaddr_in6
+    return _net_os_sendto(fd, buf, len, _net_sa6_fill(&sa, addr16, port), 28);
 }
 
 # Receive data from socket. Returns Result(bytes_read).

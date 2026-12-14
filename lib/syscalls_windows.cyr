@@ -52,11 +52,13 @@ enum SysNr {
     # v6.6.5 — same "constant exists so cross-platform source COMPILES" contract as
     # SYS_IOCTL above, and safe for the same reason: since v6.5.25 an unrouted literal
     # syscall number returns -38/-ENOSYS instead of emitting a raw `0F 05` that traps as
-    # STATUS_ILLEGAL_INSTRUCTION. NOT rerouted: Windows has no sendmsg/sendto (ws2_32's
-    # WSASendMsg is a different contract and takes an OVERLAPPED) and no memfd (a named
-    # section object is a different object model); the stub wrappers below decline explicitly
-    # rather than issuing them. truncate/ftruncate are REAL since 6.6.9, built on SetEndOfFile
-    # (0xF03F) + a seek — the numbers themselves stay unrouted, use the wrappers.
+    # STATUS_ILLEGAL_INSTRUCTION. NOT rerouted: Windows has no sendmsg (ws2_32's WSASendMsg is
+    # a different contract and takes an OVERLAPPED) and no memfd (a named section object is a
+    # different object model), and the raw sendto is Linux-shaped like the socket wrappers
+    # (lib/net.cyr's sock_sendto is the datagram verb, over ws2_32's sendto — 6.7.21); the stub
+    # wrappers below decline explicitly rather than issuing them. truncate/ftruncate are REAL
+    # since 6.6.9, built on SetEndOfFile (0xF03F) + a seek — the numbers themselves stay
+    # unrouted, use the wrappers.
     # ⚠ SYS_NANOSLEEP is the exception — the PE backend HAS rerouted 35 to kernel32 Sleep
     # since v6.1.17 (ENANOSLEEP_PE), so sys_nanosleep issues it for real.
     SYS_SENDTO = 44;
@@ -807,7 +809,8 @@ fn sys_socketpair(domain, type, protocol, fds): i64 { return 0 - 38; }
 # Send a message over a socket. Declines on Windows: ws2_32's WSASendMsg is a different
 # contract (OVERLAPPED + a WSAMSG layout), not a renumber of this one.
 fn sys_sendmsg(fd, msghdr, flags): i64 { return 0 - 38; }
-# Send a datagram to an address. Declines on Windows for the same reason as sys_sendmsg.
+# Send a datagram to an address. Declines, as the raw socket wrappers do (see the block on
+# sys_socket): lib/net.cyr's sock_sendto / sock_sendto6 send one over ws2_32's sendto (6.7.21).
 fn sys_sendto(fd, buf, len, flags, dstaddr, dstaddrlen): i64 { return 0 - 38; }
 # Set a file's length by descriptor — REAL since 6.6.9 (it declined with -38 before). Windows
 # sets the end of file at the CURRENT file pointer (SetEndOfFile, reroute 0xF03F), so this
