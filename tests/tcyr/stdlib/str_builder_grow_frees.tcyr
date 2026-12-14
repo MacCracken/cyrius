@@ -20,7 +20,8 @@
 # test_allocator() sees one request per grow; poison_allocator() quarantines what a builder
 # outgrew and the sweep finds nothing; 1 MB of putc + build keeps <= 2.1x its result (3.10x);
 # str_builder_putc_a / add_byte_a / add_json_str_a / add_json_cstr_a return -1 on a refused grow
-# with the builder unchanged (no half-written string), and every form writes the 6.7.20 bytes.
+# with the builder unchanged (no half-written string), and every form writes the 6.7.20 bytes;
+# _sb_grow_a refuses a negative size and one whose len + n wraps past the i64 range (it answered 0).
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/str.cyr"
@@ -360,5 +361,20 @@ assert_eq(load8(load64(fs) + 63), 122, "the last byte is the one that fitted");
 test_allocator_fail_after(ft, 0 - 1);
 assert_eq(str_builder_add_json_str_a(ft, fs, q), 0, "served: 0");
 assert_eq(load64(fs + 8), 64 + 12, "len 76");
+
+test_group("_sb_grow_a refuses a size no buffer can hold, the builder unchanged");
+var gs = str_builder_new();
+str_builder_add_cstr(gs, "0123456789");
+var gs_buf = load64(gs);
+var da = default_alloc();
+assert_eq(_sb_grow_a(da, gs, 0x7FFFFFFFFFFFFFF8), 0 - 1, "2^63 - 8 more bytes: -1 (len + n wrapped: it answered 0)");
+assert_eq(_sb_grow_a(da, gs, 0x7FFFFFFFFFFFFFBF - 10 + 1), 0 - 1, "one past the i64 range with the 64 B slack: -1");
+assert_eq(_sb_grow_a(da, gs, 0 - 1), 0 - 1, "a negative size: -1");
+assert_eq(_sb_grow_a(da, gs, 0x4000000000000000), 0 - 1, "2^62 (pramana's probe): the allocation is refused, -1");
+assert_eq(load64(gs + 8), 10, "len unchanged");
+assert_eq(load64(gs + 16), 64, "cap unchanged");
+assert_eq(load64(gs), gs_buf, "buffer unchanged");
+assert_eq(_sb_grow_a(da, gs, 54), 0, "room that is there: 0");
+assert_eq(_sb_grow_a(da, gs, 0), 0, "nothing more: 0");
 
 var r = assert_summary();

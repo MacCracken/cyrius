@@ -667,12 +667,16 @@ fn str_builder_new(): i64 {
 }
 
 # v5.8.43 — Allocator-as-first-arg internal grow: room for n more bytes, through `a`. Returns 0, or
-# -1 with the builder unchanged when `a` refuses the buffer. The outgrown buffer goes back to its
-# owner and `a` becomes the owner (GROWTH above); a caller never frees the old buffer itself (bayan
+# -1 with the builder unchanged when `a` refuses the buffer, or when no buffer can hold n more (a
+# negative n, or len + n past the i64 range: it wrapped negative and answered 0, room it never
+# made — a reservation of 2^63 - 8 bytes "succeeded"). The outgrown buffer goes back to its owner
+# and `a` becomes the owner (GROWTH above); a caller never frees the old buffer itself (bayan
 # 1.11.4 did, which is a double free once the grow frees it). CHANGELOG [6.7.21]
 fn _sb_grow_a(a, sb, n): i64 {
     var len = load64(sb + 8);
     var cap = load64(sb + 16);
+    if (n < 0) { return 0 - 1; }
+    if (n > 0x7FFFFFFFFFFFFFBF - len) { return 0 - 1; }
     if (len + n <= cap) { return 0; }
     var new_cap = cap * 2;
     if (new_cap < len + n) { new_cap = len + n + 64; }
