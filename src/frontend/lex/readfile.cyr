@@ -110,6 +110,11 @@ fn _env_step(st, c): i64 {
 # one value of at most 255 B. 0, or -1 (unreadable: no fallback). The open matches
 # READFILE's: aarch64 has only openat. CHANGELOG [5.11.27]
 fn _env_scan_homes(st): i64 {
+    # 6.7.21: the initial stack's envp when the landing stored the stack pointer (`_args_sp0`,
+    # src/common/util.cyr) — no /proc, no descriptor; in a chroot without /proc the compiler found
+    # no home and no stdlib. The seed's first compiler has no anchor and reads /proc below.
+    # CHANGELOG [6.7.21]
+    if (_args_sp0 != 0) { return _env_scan_homes_vec(st, _args_sp0 + 8 + (load64(_args_sp0) + 1) * 8); }
     var fd = 0;
     if (SYS_OPEN == 2) { fd = syscall(SYS_OPEN, "/proc/self/environ", 0, 0); }
     else { fd = syscall(SYS_OPEN, 0 - 100, "/proc/self/environ", 0, 0); }
@@ -127,6 +132,28 @@ fn _env_scan_homes(st): i64 {
     syscall(SYS_CLOSE, fd);
     if (n < 0) { return 0 - 1; }
     _env_step(st, 0);   # end an unterminated last entry
+    return 0;
+}
+
+# The same scan over the NULL-terminated `NAME=VALUE` array `envp` (the initial stack's): each
+# entry's bytes and its NUL fed to `_env_step`. Always 0 (an array, not a file: nothing to fail).
+# CHANGELOG [6.7.21]
+fn _env_scan_homes_vec(st, envp): i64 {
+    var i = 0;
+    var e = load64(envp);
+    var j = 0;
+    var c = 0;
+    while (e != 0) {
+        j = 0;
+        c = 1;
+        while (c != 0) {
+            c = load8(e + j);
+            _env_step(st, c);
+            j = j + 1;
+        }
+        i = i + 1;
+        e = load64(envp + i * 8);
+    }
     return 0;
 }
 

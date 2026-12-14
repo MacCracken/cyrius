@@ -1404,9 +1404,9 @@ if (_TARGET_AGNOS == 1) { E3(S, 0xE78949); }   # mov r15, rsp   (49 89 E7)
 # without /proc, a process with no free fd). Before EMIT_GVAR_INITS, for 6.1.32's reason (a
 # `var r = main();` initializer runs inside that block). A global, not a parked register: a `shared;`
 # .so has no landing, so a register would hold the host's value; its anchor stays 0 and the stdlib
-# falls back to /proc. Only when the program declares the anchor (found by name, as `main` is), so
-# a program without the stdlib — cycc itself — emits nothing. rcx is free at the landing.
-# CHANGELOG [6.7.21]
+# falls back to /proc. Only when the program declares the anchor (found by name, as `main` is): a
+# program without the stdlib emits nothing; the compiler's own source declares it too
+# (src/common/util.cyr), for its flags and knobs. rcx is free at the landing. CHANGELOG [6.7.21]
 if (_TARGET_MACHO == 0 && _TARGET_PE == 0 && _TARGET_AGNOS == 0 && L64(S + 0x18FCA0) == 0) {
     var _sp0_vi = _find_gvar_by_name(S, "_args_sp0", 9);
     if (_sp0_vi >= 0) {

@@ -10817,8 +10817,9 @@ so in a chroot or container without `/proc`, or with no free fd (an inherited `u
 program saw `args_init()` -2 / -24, `argc()` 0 and every variable unset
 (issues/2026-10-31-cyrius-linux-argv-needs-proc.md). ⚠ **A compiler-to-stdlib contract on a
 NAME:** the compiler finds the global `_args_sp0` by name (as it finds `main`) and emits the
-store only when the program declares it, so a program without the stdlib emits nothing. It is
-stdlib-private: never declare a global of that name, and never write it (a test may zero it to
+store only when the program declares it, so a program without the stdlib emits nothing (the
+compiler's own source declares it, for its flags and knobs — see *Platform & Build Support*). It
+is stdlib-private: never declare a global of that name, and never write it (a test may zero it to
 drive the fallback). It stays 0 where no landing ran — a `shared;` / `object;` image entered from a
 foreign host, a `kernel;` image — and there `args_init()` reads `/proc/self/cmdline` and getenv
 `/proc/self/environ`, as before. macOS and agnos read the same stack through a parked register
@@ -11655,10 +11656,15 @@ line split as `CommandLineToArgvW` splits it). `ts_test_runner` therefore works 
 POSIX install. The cx compiler (`cycc_cx`) has no TS front end.
 
 The compilers that run on Linux (`cycc`, `cycc_aarch64`, the aarch64 native `cycc`, the
-Linux-hosted `cycc_win` and `cycc_cx`) read their flags and that path from
-`/proc/self/cmdline`, whole: a command line of up to 2,097,151 bytes is read in full, and a
-longer one is refused by name (`error: the command line is longer than 2097151 bytes`, exit 1),
-never scanned cut.
+Linux-hosted `cycc_win` and `cycc_cx`) read their flags and that path whole: a command line of up
+to 2,097,151 bytes is read in full, and a longer one is refused by name (`error: the command line
+is longer than 2097151 bytes`, exit 1), never scanned cut. Since 6.7.21 they copy it — and read
+their `CYRIUS_*` knobs and their `CYRIUS_HOME` / `HOME` — off the process's initial stack through
+the same `_args_sp0` anchor a program's landing stores (see *Example: Cross-Platform Argument
+Parsing*), so a compiler in a chroot without `/proc`, or with no free descriptor, still sees them:
+there it read none (`cycc --version` compiled stdin into an ELF, `CYRIUS_PIE=1` and the CLI's
+`--win` were ignored, and no stdlib include resolved). Only the seed's first compiler, which cybs
+builds without the landing store, reads `/proc/self/cmdline` and `/proc/self/environ`.
 Before 6.7.16 they read its first 255 bytes, so a path that ended past them was cut and the
 cut name opened (`error: cannot open '<prefix>'` for a file that exists), and a flag past them
 (`--version`, `--syntax-only`, `--allow-undef`, `--pie`) was ignored. Pinned by

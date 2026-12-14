@@ -42,6 +42,14 @@
 #       the cross. No qemu-aarch64 -> a named SKIP.
 #   A7  getenv with every fd used up (`ulimit -n 64` and the probe's own opens), under `ulimit -n 3`
 #       and in the chroot answers the variable (it answered unset); x86 --pie likewise.
+#   A9  the compilers themselves (6.7.21: src/common/util.cyr declares the same anchor, so the
+#       landing stores it for every Linux compiler build): in the chroot `cycc --version` prints the
+#       version (it compiled stdin into an ELF), CYRIUS_PIE=1 gives an ET_DYN image and CYRIUS_HOME's
+#       stdlib include resolves (`cannot open include file`); under `ulimit -n 3` cycc, the aarch64
+#       cross, the Linux-hosted cx and PE compilers print their versions. (The native aarch64 one
+#       is pi's: qemu needs descriptors of its own.)
+#   A9e a one-entry environment (`env -i A=1`), whose string ends just below the stack's top: cycc
+#       compiles, `env -i CYRIUS_PIE=1` is honoured, and the stdlib getenv answers / misses cleanly.
 #   A8  the CLI, built as it ships, in the chroot: `CYRIUS_HOME=/zz/home cyrius which` prints
 #       /zz/home/bin/cycc (cbt/core.cyr's `_cbt_environ` read /proc/self/environ itself, so the CLI
 #       had no environment there: `error: which: no cycc found (looked ... in /root/.cyrius/bin`).
@@ -56,12 +64,16 @@
 #   lib/io.cyr's Linux envp arm removed (getenv via /proc)   -> 6 rows RED: every A7, A6's two getenv rows
 #                                                               (and A8, once it existed)
 #   cbt/core.cyr's `_cbt_environ` back to its /proc read      -> 1 row RED: A8
+#   the compiler's three stack reads removed (_cmdline_read,  -> 8 rows RED: every A9
+#   _read_env, _env_scan_homes)                                (A9e stays green: /proc)
+#   _read_env_vec reading `entry[len(name)]` before the match -> 2 rows RED: A9e's cycc rows (rc 139)
 #
 # Nothing is written inside the tree: every probe and binary lives in a mktemp -d.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
+VER=$(cat "$ROOT/VERSION")
 G=linux_argv_without_proc
 if [ "$(uname -s)" != Linux ]; then echo "SKIP: $G — Linux only (the Linux landing and lib/args.cyr's Linux arm)"; exit 77; fi
 [ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
@@ -250,9 +262,49 @@ if unshare -r true 2>/dev/null; then
     mkdir -p "$J/zz/home/bin" && cp "$CC" "$J/zz/home/bin/cycc"
     rc=0; out=$(CYRIUS_HOME=/zz/home unshare -r chroot "$J" /cyrius which 2>&1) || rc=$?
     check "A8 the CLI in the chroot honours CYRIUS_HOME (cyrius which)" "/zz/home/bin/cycc" "$out"
+    # A9: the compiler itself (it declares the same anchor, src/common/util.cyr): its flags, its
+    # CYRIUS_* knobs and its CYRIUS_HOME stdlib come from the stack. It read none of them there:
+    # `--version` compiled stdin into an ELF, and the include below was `cannot open`.
+    cp "$CC" "$J/cycc"
+    mkdir -p "$J/h/versions/$VER/lib"
+    printf 'fn seven(): i64 { return 7; }\n' > "$J/h/versions/$VER/lib/a9seven.cyr"
+    printf 'include "lib/a9seven.cyr"\nvar x = seven();\nsyscall(60, x);\n' > "$D/a9.cyr"
+    rc=0; out=$(unshare -r chroot "$J" /cycc --version < /dev/null 2>&1) || rc=$?
+    check "A9 cycc --version in the chroot" "cycc $VER" "$out"
+    rc=0; CYRIUS_PIE=1 CYRIUS_HOME=/h unshare -r chroot "$J" /cycc < "$D/a9.cyr" > "$D/a9" 2> "$D/a9.err" || rc=$?
+    check "A9 cycc in the chroot: CYRIUS_HOME's stdlib include builds" 0 "$rc"
+    check "A9 and CYRIUS_PIE=1 is honoured (an ET_DYN image)" 3 "$(od -An -tu2 -j16 -N2 "$D/a9" 2>/dev/null | tr -d ' ')"
+    chmod +x "$D/a9"
+    rc=0; "$D/a9" || rc=$?
+    check "A9 and the program runs (exit 7)" 7 "$rc"
 else
-    skip "A2 A2c A7(chroot) A8 — user namespaces are unavailable here (unshare -r failed)"
+    skip "A2 A2c A7(chroot) A8 A9(chroot) — user namespaces are unavailable here (unshare -r failed)"
 fi
+# A9: every Linux-hosted compiler reads its flags with no free descriptor.
+check "A9 cycc --version under ulimit -n 3" "cycc $VER" "$(runin "$D" 3 "$CC" --version < /dev/null)"
+# A9e: the environment is the LAST thing on the stack, so its last string ends a few bytes below
+# the top of the mapping: a one-entry environment shorter than a knob's name is where a walk that
+# reads past an entry faults (the first cut of this fix read `entry[len(name)]` before matching:
+# `env -i A=1 cycc` was SIGSEGV, rc 139). The knob read from that last entry is honoured.
+# Run as `./cy` from $D: the program's path is the string above the environment, and a long one
+# (an absolute $CC) gives an over-read room to land in, which hid the fault.
+printf 'var x = 5;\nsyscall(60, x);\n' > "$D/a9e.cyr"
+cp "$CC" "$D/cy"
+rc=0; (cd "$D" && env -i A=1 ./cy < a9e.cyr > a9e 2> a9e.err) || rc=$?
+check "A9e env -i A=1: cycc compiles (a one-entry environment)" 0 "$rc"
+rc=0; (cd "$D" && env -i CYRIUS_PIE=1 ./cy < a9e.cyr > a9ep 2> a9ep.err) || rc=$?
+check "A9e env -i CYRIUS_PIE=1: compiles, and the knob is read (ET_DYN)" "0 3" "$rc $(od -An -tu2 -j16 -N2 "$D/a9ep" 2>/dev/null | tr -d ' ')"
+check "A9e env -i A=1: getenv of a longer unset name is 0, argv whole" "args_init=12 argc=3 last=bb ARGVQ=(unset)" \
+    "$(cd "$D" && env -i A=1 ./nofd a bb 2>&1)"
+check "A9e env -i ARGVQ=z: getenv of the one entry" "args_init=12 argc=3 last=bb ARGVQ=z" \
+    "$(cd "$D" && env -i ARGVQ=z ./nofd a bb 2>&1)"
+for a9 in main_cx:cycc main_win:cycc_win; do
+    a9s=${a9%%:*}; a9n=${a9#*:}
+    rc=0; "$CC" < "src/$a9s.cyr" > "$D/$a9s" 2> "$D/$a9s.err" || rc=$?
+    chmod +x "$D/$a9s"
+    check "A9 the Linux-hosted $a9s compiler builds" 0 "$rc"
+    check "A9 $a9s --version under ulimit -n 3" "$a9n $VER" "$(runin "$D" 3 "$D/$a9s" --version < /dev/null)"
+done
 
 # A3: the stack blob equals the /proc blob, args and environment, in one process.
 mkdir -p "$D/c" && cp "$D/cmp" "$D/c/p"
@@ -350,6 +402,8 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
     rc=0; "$CC" < src/main_aarch64.cyr > "$D/cca" 2> "$D/cca.err" || rc=$?
     chmod +x "$D/cca"
     check "cycc_aarch64 cross-built from src" yes "$( [ "$rc" = 0 ] && [ -s "$D/cca" ] && echo yes || echo "no (rc $rc)")"
+    check "A9 the aarch64 cross (an x86_64 Linux program) --version under ulimit -n 3" "cycc_aarch64 $VER" \
+        "$(runin "$D" 3 "$D/cca" --version < /dev/null)"
     mkdir -p "$D/a"
     check "nofd builds" yes "$(build "$D/cca" "$D/nofd.cyr" "$D/a/q")"
     check "cmp builds" yes "$(build "$D/cca" "$D/cmp.cyr" "$D/a/p")"
