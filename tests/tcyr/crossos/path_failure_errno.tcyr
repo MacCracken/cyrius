@@ -184,7 +184,8 @@ assert_eq(file_rename(m, _pfe_join(d, "/x")), 0 - 2, "rename of a missing path i
 assert_eq(file_rename(f, _pfe_join(m, "/x")), 0 - 2, "rename into a missing directory is -2 (Windows answered -1)");
 # A path error is answered before Windows' link policy, so these two run elevated or not (a
 # non-elevated process read -1 for both until the 6.7.16 pw review: sys_symlink's flagless retry).
-assert_eq(xsymlink("f", _pfe_join(m, "/l")), 0 - 2, "a link under a missing directory is -2, elevated or not (Windows answered -1)");
+assert_eq(xsymlink("f", _pfe_join(m, "/l")), 0 - 2,
+  "a link under a missing directory is -2, elevated or not (Windows answered -1)");
 assert_eq(xsymlink("x", f), 0 - 17, "a link over an existing file is -17, elevated or not (Windows answered -1)");
 var lnk = _pfe_join(d, "/l");
 var lk = xsymlink("f", lnk);
@@ -227,7 +228,8 @@ assert_eq(file_open(d, O_WRONLY, 0), 0 - 21, "open of a directory for writing is
 assert_eq(file_open(d, O_RDWR, 0), 0 - 21, "open of a directory read-write is -21 (Windows answered -13)");
 assert_eq(file_open(d, O_WRONLY | O_CREAT, 420), 0 - 21, "O_CREAT over a directory is -21 (Windows answered -13)");
 assert_eq(file_open(d, O_RDONLY | O_TRUNC, 0), 0 - 21, "O_TRUNC of a directory is -21 (Windows answered -13)");
-assert_eq(file_open(d, O_WRONLY | O_CREAT | O_EXCL, 420), 0 - 17, "an exclusive create over a directory is -17 (EEXIST; real Windows answered -13)");
+assert_eq(file_open(d, O_WRONLY | O_CREAT | O_EXCL, 420), 0 - 17,
+  "an exclusive create over a directory is -17 (EEXIST; real Windows answered -13)");
 assert_eq(file_create_exclusive(d, 420), 0 - 17, "file_create_exclusive of a directory is -17");
 var rdd = file_open(d, O_RDONLY, 0);
 #ifdef CYRIUS_TARGET_WIN
@@ -248,7 +250,8 @@ var hf = file_open(held, O_WRONLY | O_CREAT | O_TRUNC, 420);
 assert_eq(hf >= 0, 1, "a file to hold open is made");
 var hu = sys_unlink(held);
 #ifdef CYRIUS_TARGET_WIN
-assert_eq(hu, 0 - 13, "unlink of a file another handle holds open stays -13 on Windows (a sharing refusal, no directory)");
+assert_eq(hu, 0 - 13,
+  "unlink of a file another handle holds open stays -13 on Windows (a sharing refusal, no directory)");
 #endif
 #ifndef CYRIUS_TARGET_WIN
 var hu_want = 0;
@@ -322,6 +325,62 @@ xunlink(rt);
 xunlink(rk);
 assert_eq(sys_rmdir(rd2), 0, "the second directory is still where it was");
 assert_eq(sys_rmdir(rd), 0, "the renamed-onto directory is still a directory");
+
+# A NULL path answers -14 (-EFAULT) on every target, as the Linux kernel answers it (6.7.20): the PE
+# routes read the path, so a null one answered -1 there ("cannot be widened"), and sys_symlink, which
+# reads its target before the route, faulted on it. A cx guest reads -14 on every host's cxvm (a
+# Windows host's answers it itself: its wrappers are not a kernel).
+test_group("a null path is -14 on every target (6.7.20)");
+assert_eq(sys_open(0, O_RDONLY, 0), 0 - 14, "open(NULL) is -14 (Windows answered -1)");
+assert_eq(sys_mkdir(0, 493), 0 - 14, "mkdir(NULL) is -14 (Windows answered -1)");
+assert_eq(sys_rmdir(0), 0 - 14, "rmdir(NULL) is -14 (Windows answered -1)");
+assert_eq(sys_unlink(0), 0 - 14, "unlink(NULL) is -14 (Windows answered -1)");
+assert_eq(xunlink(0), 0 - 14, "xunlink(NULL) is -14 (Windows answered -1 until 6.7.20)");
+assert_eq(xrmdir(0), 0 - 14, "xrmdir(NULL) is -14 (Windows answered -1 until 6.7.20)");
+assert_eq(sys_truncate(0, 0), 0 - 14, "truncate(NULL) is -14 (Windows answered -1)");
+assert_eq(sys_rename(0, f), 0 - 14, "rename(NULL, file) is -14 (Windows answered -1)");
+assert_eq(sys_rename(f, 0), 0 - 14, "rename(file, NULL) is -14 (Windows answered -1)");
+assert_eq(xsymlink(0, lnk), 0 - 14, "symlink(NULL, link) is -14 (Windows faulted)");
+assert_eq(xsymlink("f", 0), 0 - 14, "symlink(target, NULL) is -14 (Windows faulted)");
+# An empty symlink target is -2 (-ENOENT), as Linux answers it (6.7.20): Windows answered -1 (cass,
+# read as its link policy) and wine made the link. Darwin makes it natively (0, measured on ecb and
+# ach); a cx guest reads -2 on every host's cxvm.
+var et_want = 0 - 2;
+#ifdef CYRIUS_TARGET_MACOS
+et_want = 0;
+#endif
+assert_eq(xsymlink("", lnk), et_want, "a link with an empty target is -2 (Windows answered -1; Darwin makes it)");
+xunlink(lnk);
+
+# An empty path is -2 (-ENOENT) on every target, as Linux's getname answers it (6.7.20): the PE routes
+# cannot widen it (GetFullPathNameW refuses it), so each answered -1 on Windows, natively and through a
+# Windows host's cxvm (whose stat / readlink answered -38).
+test_group("an empty path is -2 on every target (6.7.20)");
+assert_eq(sys_open("", O_RDONLY, 0), 0 - 2, "open(\"\") is -2 (Windows answered -1)");
+assert_eq(file_open("", O_WRONLY | O_CREAT, 420), 0 - 2, "an O_CREAT open of \"\" is -2 (Windows answered -1)");
+assert_eq(sys_mkdir("", 493), 0 - 2, "mkdir(\"\") is -2 (Windows answered -1)");
+assert_eq(xmkdir("", 493), 0 - 2, "xmkdir(\"\") is -2 (Windows answered -1)");
+assert_eq(sys_rmdir(""), 0 - 2, "rmdir(\"\") is -2 (Windows answered -1)");
+assert_eq(xrmdir(""), 0 - 2, "xrmdir(\"\") is -2 (Windows answered -1)");
+assert_eq(sys_unlink(""), 0 - 2, "unlink(\"\") is -2 (Windows answered -1)");
+assert_eq(xunlink(""), 0 - 2, "xunlink(\"\") is -2 (Windows answered -1)");
+assert_eq(sys_truncate("", 0), 0 - 2, "truncate(\"\", 0) is -2 (Windows answered -1)");
+assert_eq(sys_truncate("", 0 - 1), 0 - 22, "truncate(\"\", -1) is -22: the length is checked first");
+assert_eq(file_rename("", f), 0 - 2, "rename(\"\", file) is -2 (Windows answered -1)");
+assert_eq(file_rename(f, ""), 0 - 2, "rename(file, \"\") is -2 (Windows answered -1)");
+assert_eq(xsymlink("f", ""), 0 - 2, "a link named \"\" is -2 (Windows answered -1)");
+# The names are read one at a time, in Linux's order: an empty first name answers its -2 before a null
+# second one's -14 (6.7.20). Darwin makes a link with an empty target, so natively a Mac reaches the
+# null link name: -14 (measured on ecb); a cx guest reads -2 on every host's cxvm. ⚠ NOT under
+# qemu-aarch64: qemu-user reads every string argument before the call and answers its own -14 for the
+# null name (both rows RED there, natively and on the aarch64 cxvm); pi's kernel answers -2, and the
+# cross-OS leg runs them there — reproduce aarch64 failures of these rows on pi, not qemu.
+assert_eq(sys_rename("", 0), 0 - 2, "rename(\"\", NULL) is -2: the old name first (Windows answered -1)");
+var en_want = 0 - 2;
+#ifdef CYRIUS_TARGET_MACOS
+en_want = 0 - 14;
+#endif
+assert_eq(xsymlink("", 0), en_want, "symlink(\"\", NULL) is -2: the target first (Windows faulted)");
 
 test_group("cleanup succeeds");
 assert_eq(sys_unlink(f), 0, "unlink of the file is 0");

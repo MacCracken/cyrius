@@ -10220,6 +10220,10 @@ never fired and `file_close_r` was never `Err`.
 | `file_rename("missing", "x")`, or into a missing directory | -2 | -1 | -1; -2 since 6.7.16 |
 | `xsymlink(t, "missing_dir/l")` | -2 | -1 | -1; -2 since 6.7.16 |
 | `xsymlink(t, l)` over an existing `l` | -17 | -1 | -1; -17 since 6.7.16 |
+| a NULL path to `sys_open` / `sys_truncate` / `sys_mkdir` / `sys_unlink` / `sys_rmdir` / `sys_rename` / `xsymlink` / `xunlink` / `xrmdir` | -14 | -1 (`xsymlink`: a fault) | -1 (`xsymlink`: a fault); -14 since 6.7.20 |
+| `xsymlink("", l)` (an empty target) | -2 (macOS: 0, the link is made) | -1 (wine: 0, the link is made) | -1 (wine: 0); -2 since 6.7.20 |
+| an empty path to `sys_open` / `sys_truncate` / `sys_mkdir` / `sys_unlink` / `sys_rmdir` / `sys_rename` (either name) / `xunlink` / `xrmdir`, or as `xsymlink`'s link name | -2 | -1 | -1; -2 since 6.7.20 |
+| `sys_rename("", NULL)`, `xsymlink("", NULL)` (the first name's error answers first, as Linux reads them) | -2 (macOS `xsymlink`: -14 — Darwin takes the empty target and reads the link name) | -1 (`xsymlink`: a fault) | -1 (`xsymlink`: a fault); -2 since 6.7.20 |
 | `xfsync(fd)` of a closed fd | -9 | -1 | -1; -9 since 6.7.16 |
 | `sys_unlink` / `xunlink` of a directory | -21 (-1 macOS: `EPERM`) | -1 | -1; -21 since 6.7.16 |
 | `sys_truncate(dir, n)` | -21 | -1 | -1; -21 since 6.7.16 |
@@ -10457,8 +10461,22 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   absolute `TMPDIR`) fails closed: the verb names the file and runs nothing. A relative path reaches
   the host from any working directory (`C:\dev\proj` included), and so does a root's name deeper in a
   path; an absolute path into a drive-root directory bearing a root's name (`C:\dev\proj\x`,
-  `\tmp\x`) is refused as the root itself is. A Linux or macOS host's guest reaches the host's own
-  roots.
+  `\tmp\x`) is refused as the root itself is. A `symlink` whose **target** names a root, read the same
+  two ways, answers -2 there too and makes nothing (6.7.20's a13): Windows resolves a stored target
+  when the link is followed, so `symlink("/etc/passwd", "pw")` then `open("pw")` read a planted
+  `C:\etc\passwd` — a link cannot reach what an open cannot. A relative target, or a rooted one
+  outside the roots (`C:\work\x`, `/`), is stored as before. A Linux or macOS host's guest reaches
+  the host's own roots, and its links to them are made.
+- A **cx** guest's `access` answers x86_64 Linux's errno on every host (6.7.20's a14): a mode past
+  `R_OK | W_OK | X_OK` is -22 before the path is read (a Mac's cxvm answered Darwin's 0 / -2, which
+  ignores such a bit), and on a **Windows host** a missing file or directory is -2 and a refusal -13,
+  through the PE errno table its `open` answers through — the PE `sys_access` answers -1 for every
+  failure (its native contract, unchanged), so a guest read `EPERM` there until 6.7.20. The mode is
+  existence on Windows, as natively: `W_OK` of a read-only file and `X_OK` of any file are 0 there
+  (a POSIX host answers -13 for a file without the permission). A symlink is followed there, as Linux
+  follows it: a dangling link is -2, and a link to a file or a directory 0 (`GetFileAttributesW`
+  reads the link itself, so cxvm opens a symlink or junction following it and answers that open — a
+  FILE link whose target became a directory is -13 on real Windows, which does not follow one).
 
 Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value

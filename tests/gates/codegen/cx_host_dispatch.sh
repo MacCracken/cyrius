@@ -57,6 +57,20 @@
 # records than were delivered — with a 200-byte buffer, the 4096-byte listing's names in its order,
 # and with a 96-byte one, which ends (0, or -22 on a Mac: ecb 592 of 635) within 2 x the names in
 # calls, its names a prefix of that listing (Windows: no /dev, -2; or getdents64 -38).
+# Rows 18 and 19 (6.7.20): a NULL path -14 and an empty symlink target -2 on every host (MU16, MU17).
+# Row 20 (6.7.20's a14): access's errno (axes 7 / 8 below). Row 21 (6.7.20, met by a14's sweep):
+# truncate's negative length -22 before the path is read, as Linux's do_sys_truncate checks it — for
+# a null path, one outside the guest's memory, a missing name and /etc/passwd alike (every host's
+# cxvm answered -14 for the path outside its memory, and a Windows host's -14 / -2 for the null path
+# and the refused root). Row 22 (6.7.20, met by a14's sweep): an empty path -2 on every host, as Linux's
+# getname answers it — open (and O_CREAT), mkdir, rmdir, unlink, truncate, access, rename (either name),
+# stat, readlink, symlink's link name and mknodat — and truncate("", -1) still -22 (a Windows host's PE
+# routes cannot widen "", so each answered -1 there, stat / readlink / mknodat -38). Row 23 (6.7.20, the
+# w4cx review): access follows a symlink on every host, as Linux's does — a dangling link -2, a link to
+# a file and a link to a directory 0 (a Windows host's cxvm asked GetFileAttributesW, which reads a
+# final reparse point itself: the dangling link answered 0 under wine and on cass), and a file link
+# whose target became a directory after it was made 0 (real Windows cannot follow a file link to a
+# directory: -13 on cass, as the guest's open of it; wine follows it, 0).
 #
 # AXES
 #   1  the fixture built NATIVELY (x86_64 Linux, the oracle): exit 77, `cxh lin=0`
@@ -69,6 +83,21 @@
 #   6  cxvm builds for every host target with no syscall diagnostic: the two Mach-O targets name no
 #      unrouted number (each would SIGSYS there), and the PE build no longer warns that a runtime-
 #      numbered syscall has no Windows route (the shape the pass-through had)
+#   7  access answers x86_64 Linux's errno (6.7.20's a14, the w3cx review's staged find): on the x86_64
+#      cxvm (unchanged) the staged repro, verbatim (`access("no_such_file_w3cx", 0)`), prints
+#      `access -2`, and a file in a directory the host refuses (mode 000) `access -13`, as its open
+#   8  the same two on the PE cxvm under wine: `access -2` (`access -1` until 6.7.20 — the PE peer's
+#      sys_access answers -1 for every failure, its native contract, and cxvm passed it on) and
+#      `access -13` (wine's GetFileAttributesW fails ERROR_ACCESS_DENIED there; -1 until 6.7.20) (named
+#      SKIP without wine). The refused-directory half of 7 and 8 is a named SKIP when the gate runs as
+#      root, whom mode 000 refuses nothing. Row 20 of the fixture (bit 524288) holds the rest on every
+#      host: a mode past R_OK | W_OK | X_OK is -22 before the path is read (a Mac's cxvm answered 0 /
+#      -2 and a Windows host's 0 / -1 / -14 / -2, and every host's -14 for a path outside the guest's
+#      memory), X_OK of a 0644 file -13 on a POSIX host and 0 on Windows (access is existence there, as
+#      the native arm decides), and a relative path of 32,766 bytes -36 on a POSIX host, and on Windows
+#      an open -1 (the PE routes make no call for a path whose full form they cannot hold) and an access
+#      -2 or -1 (the code Windows reported for it — real Windows' ERROR_INVALID_NAME, none under wine —
+#      never the code of the failure before it, which wine's access answered: mkdir's -17)
 #
 # MUTATION LEDGER (6.7.15, measured):
 #   MU1 the 6.7.14 cxvm (git show 2eeb53c46:programs/cxvm.cyr) -> RED 4: axis 3 (exit 3,
@@ -113,6 +142,41 @@
 #       whatever the re-read returned (26e8eeaff's programs/cxvm.cyr) -> no local axis sees it (the
 #       converter is Darwin's): on ecb the fixture exits 17, `lin=65536` (/dev with 200 bytes read 953
 #       names, 318 of them repeats, for 635), measured
+# MU16 (6.7.20, the null-path row 131072) programs/cxvm.cyr and lib/syscalls_windows.cyr at 9b270d30a
+#       -> RED axis 5 (exit 5, no `cxh` line: symlink(NULL, …) killed the PE cxvm with a page fault
+#       in sys_symlink; cass's exited 0xC0000005); cxvm's `_cx_syspath` null check alone reverted ->
+#       RED axis 5 (exit 2, `pe=131072`: access -1, readlink / stat -38); the lib's alone -> green
+#       here (cxvm answers it), RED in pe_reroute_failure_errno.sh axis 4 (path_failure_errno's
+#       null rows, -1 and the fault), measured
+# MU17 (6.7.20, the empty-target row 262144) programs/cxvm.cyr and lib/syscalls_windows.cyr at ef05c8b5a
+#       -> RED axis 5 (exit 2, `pe=262144`: wine made the link; cass's answered -1); on ecb and ach the
+#       fixture exits 19, `lin=262144` (Darwin made the link), measured; the lib's check alone reverted
+#       -> green here (cxvm answers it off Linux), RED in pe_reroute_failure_errno.sh axis 4
+#       (path_failure_errno's empty-target row: wine 0)
+# MU18 (6.7.20's a14, the access row 524288 and axes 7 / 8) programs/cxvm.cyr at fc2de706d -> RED 4: axes
+#       2 / 3 exit 20, `lin=524288` (access(5, 8): cxvm's -14 for a path outside the guest's memory
+#       before Linux's -22 for the mode), axis 5 exit 2, `pe=524288`, axis 8 (wine `access -1` for the
+#       repro); cxvm's mode check alone reverted -> RED 3: axes 2 / 3 / 5 (row 20); `_cx_host_access`'s
+#       Windows arm as sys_access -> RED 2: axes 5 and 8 (`access -1`); that arm answering -2 for every
+#       failure (a private ENOENT, not the table) -> RED 1: axis 8 (`access other open -13`: the refused
+#       directory read -2); that arm without its priming widen -> RED 1: axis 5 (exit 2, `pe=524288`: the
+#       32,766-byte path's access read the -17 of the mkdir before it; cass's is green either way, its
+#       GetFullPathNameW reporting ERROR_INVALID_NAME), measured. On
+#       ecb and ach the 6.7.20 base exits 20 (Darwin's 0 / -2 for a bad mode) and on cass 2, `pe=524288`
+#       (the repro's -1), measured
+#
+# MU19 (6.7.20, row 21) cxvm without its truncate-length check -> RED 3: axes 2 / 3 exit 21, `lin=1048576`
+#       (truncate(5, -1) -14), axis 5 exit 2, `pe=1048576` (also the null path's -14 and /etc/passwd's -2),
+#       measured
+# MU20 (6.7.20, row 22) cxvm's empty-path check alone reverted -> RED 1: axis 5 (exit 2, `pe=2097152`:
+#       access -1, stat / readlink / mknodat -38 — the lib answers the rest), measured; the lib's checks
+#       alone reverted (lib/syscalls_windows.cyr, lib/io.cyr) -> green here (cxvm answers it), RED in
+#       pe_reroute_failure_errno.sh axis 4 (path_failure_errno's empty group: 12 of 13 rows -1 under
+#       wine), measured
+# MU21 (6.7.20, row 23) programs/cxvm.cyr at 2665297d5 (no reparse-point branch) -> RED 1: axis 5
+#       (exit 2, `pe=4194304`: the dangling link's access 0), measured, and on cass the same; the
+#       follow-open as a plain O_RDONLY open (no O_DIRECTORY, so no BACKUP_SEMANTICS) -> RED 1: axis 5
+#       (exit 2, `pe=4194304`: the directory link -13), measured, and on cass the same
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86 and aarch64), the aarch64 cross
 # compiler and the PE cross compiler are built from THIS tree (CYCC_CX / CXVM override the first two).
@@ -138,7 +202,7 @@ _wine_down() {
     WINEPREFIX="$WP" wineserver -w >/dev/null 2>&1 || true
     rm -rf "$_ws" || true
 }
-trap '_wine_down; rm -rf "$T"' EXIT INT TERM
+trap '_wine_down; chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT INT TERM
 cd "$ROOT" || exit 1
 ulimit -c 0 2>/dev/null || true
 FX=tests/fixtures/cx_host_dispatch.cyr
@@ -219,17 +283,23 @@ else
     else bad "axis 4: audit_walk_fifo.tcyr does not build for cx: $(grep -m1 '^error' "$T/aw.err")"; fi
 fi
 
+# _wine DIR IN OUT — the PE cxvm ($T/cxvm.exe) under the private prefix, from DIR, stdin IN, stdout OUT;
+# its exit status.
+_wine() {
+    ( cd "$1" && LANG=C.UTF-8 WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
+        WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' \
+        timeout 180 wine "$T/cxvm.exe" < "$2" > "$3" 2> /dev/null )
+}
+
 # axis 5 — a PE cxvm under wine.
+WINE=0
 if _build "$T/cycc_win" src/main_win.cyr; then
     "$T/cycc_win" < programs/cxvm.cyr > "$T/cxvm.exe" 2> "$T/cxvm_pe.err" || true
     if [ ! -s "$T/cxvm.exe" ]; then bad "axis 5: the PE cross compiler does not build cxvm: $(sed -n 1p "$T/cxvm_pe.err")"
     elif command -v wine > /dev/null 2>&1; then
+        WINE=1
         mkdir -p "$T/a5" "$WHM"
-        cp "$T/cxvm.exe" "$T/cxh.cyx" "$T/a5/"
-        rc=0
-        ( cd "$T/a5" && LANG=C.UTF-8 WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all \
-            WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' \
-            timeout 180 wine cxvm.exe < cxh.cyx > "$T/a5.out" 2> /dev/null ) || rc=$?
+        rc=0; _wine "$T/a5" "$T/cxh.cyx" "$T/a5.out" || rc=$?
         _runrow 5 78 "$T/a5.out" "$rc" "the fixture on the PE cxvm (wine)"
     else
         echo "  SKIP: axis 5 — wine not installed (cass runs the fixture in scripts/cross-os-selfhost.sh)"
@@ -253,8 +323,68 @@ else a6="$a6 [PE does not build]"; fi
 if [ -z "$a6" ]; then ok "axis 6: cxvm builds for arm64 Mach-O, x86_64 Mach-O and PE with no unrouted or runtime-numbered syscall"
 else bad "axis 6:$a6"; fi
 
-WANT=$((6 - skip))
+# axes 7 / 8 — access answers x86_64 Linux's errno (6.7.20's a14): the staged repro, verbatim, and a file in
+# a directory the host refuses, on the x86_64 cxvm and on the PE cxvm under wine.
+cat > "$T/acc.cyr" <<'ACC'
+var r = syscall(21, "no_such_file_w3cx", 0);
+if (r == 0 - 2) { syscall(1, 1, "access -2\n", 10); }
+elif (r == 0 - 1) { syscall(1, 1, "access -1\n", 10); }
+else { syscall(1, 1, "access other\n", 13); }
+syscall(60, 0);
+ACC
+cat > "$T/deny.cyr" <<'DENY'
+# access and open of a file in a directory the host refuses: -13 each, as Linux answers.
+var a = syscall(21, "cxh_deny/f", 0);
+var o = syscall(2, "cxh_deny/f", 0, 0);
+if (a == 0 - 13) { syscall(1, 1, "access -13\n", 11); }
+elif (a == 0 - 1) { syscall(1, 1, "access -1\n", 10); }
+else { syscall(1, 1, "access other\n", 13); }
+if (o == 0 - 13) { syscall(1, 1, "open -13\n", 9); } else { syscall(1, 1, "open other\n", 11); }
+syscall(60, 0);
+DENY
+"$CX" < "$T/acc.cyr" > "$T/acc.cyx" 2> "$T/acc.err" || true
+"$CX" < "$T/deny.cyr" > "$T/deny.cyx" 2> "$T/deny.err" || true
+ASROOT=0
+[ "$(id -u)" = 0 ] && ASROOT=1
+# _x86 DIR IN OUT — the x86_64 cxvm from DIR, stdin IN, stdout OUT; its exit status.
+_x86() { ( cd "$1" && timeout 60 "$VM" < "$2" > "$3" 2> /dev/null ); }
+# _accrow AXIS WHAT RUNNER — the repro prints `access -2` and exits 0; the deny probe, from a directory
+# holding cxh_deny/f with cxh_deny at mode 000, prints `access -13` and `open -13` (named SKIP as root).
+_accrow() {
+    _ax=$1; _what=$2; _run=$3; _d="$T/a$_ax"
+    mkdir -p "$_d/cxh_deny" && : > "$_d/cxh_deny/f"
+    _rc=0; $_run "$_d" "$T/acc.cyx" "$T/a$_ax.acc" || _rc=$?
+    _ra=$(tr -d '\r' < "$T/a$_ax.acc")
+    if [ "$_rc" != 0 ] || [ "$_ra" != "access -2" ]; then
+        bad "axis $_ax: the staged repro on $_what printed '$_ra' (exit $_rc), want 'access -2' (until 6.7.20 a Windows host's cxvm answered -1)"
+        return
+    fi
+    if [ "$ASROOT" = 1 ]; then
+        echo "  SKIP: axis $_ax's refused-directory half — the gate runs as root, whom a mode-000 directory refuses nothing"
+        ok "axis $_ax: the staged repro on $_what prints 'access -2'"
+        return
+    fi
+    chmod 000 "$_d/cxh_deny"
+    _rc=0; $_run "$_d" "$T/deny.cyx" "$T/a$_ax.deny" || _rc=$?
+    chmod 755 "$_d/cxh_deny"
+    _rd=$(tr -d '\r' < "$T/a$_ax.deny" | tr '\n' ' ')
+    if [ "$_rc" != 0 ] || [ "$_rd" != "access -13 open -13 " ]; then
+        bad "axis $_ax: a file in a refused directory on $_what printed '$_rd' (exit $_rc), want 'access -13 open -13'"
+        return
+    fi
+    ok "axis $_ax: the staged repro on $_what prints 'access -2', and a file in a refused directory 'access -13', as its open"
+}
+if [ -s "$T/acc.cyx" ] && [ -s "$T/deny.cyx" ]; then
+    _accrow 7 "the x86_64 cxvm" _x86
+    if [ "$WINE" = 1 ]; then _accrow 8 "the PE cxvm (wine)" _wine
+    else
+        echo "  SKIP: axis 8 — no PE cxvm under wine (cass runs the fixture's access row in scripts/cross-os-selfhost.sh)"
+        skip=$((skip + 1))
+    fi
+else bad "axes 7 / 8: the repro or the refused-directory probe does not build for cx: $(cat "$T/acc.err" "$T/deny.err" | grep -m1 '^error')"; fi
+
+WANT=$((8 - skip))
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: $G — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: $G — $pass/$WANT axes ($skip named SKIP): a cx guest's getpid / getppid / close / kill / dup / lseek / sched_yield / fork / exit_group, open's flags, fcntl's status flags, the path calls (mkdir / stat / symlink / readlink / rename / unlink / rmdir), dup2's self-dup, a failure's errno, kill's signal, F_GETFL's O_LARGEFILE and getdents64 / mknodat / wait4 / poll(NULL, 0, ms) give the fixture's x86_64-Linux answers on the x86 and aarch64 cxvm (its Windows answers on the PE one) — cxvm serves them through the host's own wrappers, running the call the guest names, not the guest's number"
+echo "PASS: $G — $pass/$WANT axes ($skip named SKIP): a cx guest's getpid / getppid / close / kill / dup / lseek / sched_yield / fork / exit_group, open's flags, fcntl's status flags, the path calls (mkdir / stat / symlink / readlink / rename / unlink / rmdir), dup2's self-dup, a failure's errno, kill's signal, F_GETFL's O_LARGEFILE, getdents64 / mknodat / wait4 / poll(NULL, 0, ms) and access's errno (a symlink followed) give the fixture's x86_64-Linux answers on the x86 and aarch64 cxvm (its Windows answers on the PE one) — cxvm serves them through the host's own wrappers, running the call the guest names, not the guest's number"
 exit 0

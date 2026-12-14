@@ -25,20 +25,23 @@
 #   into other calls, and the path calls answered -38), and getdents64 / mknodat / wait4 / truncate
 #   (their buffers and paths translated) and poll as poll(NULL, 0, ms), a sleep (6.7.16; each
 #   answered -38 until then — _cx_host_getdents, _cx_host_mknodat, _cx_host_wait4, _cx_host_poll),
-#   and access (its path translated, 6.7.20; -38 until then), so running an untrusted .cyx == running a
-#   native binary with cxvm's privileges over those calls. cxvm serves a guest ITS OWN environment on
-#   every host, through two cx host calls at cyrius-private numbers (lib/io.cyr's _CX_SYS_ENVIRON
-#   0x10000, the block, and _CX_SYS_GETENV 0x10001, one name as the host looks it up — on Windows
-#   case-insensitively), and off Linux a guest path naming /proc — read as Linux reads it, and on
-#   Windows also as Windows resolves it (`C:/PROC`, `\proc`, `/x/../proc`, `\\?\C:\proc` …) — answers
-#   -ENOENT without reaching the host (6.7.20's D16; until then a guest opened /proc/self/environ, so a
-#   Mac's and a Windows host's guest saw no environment, and cass's read a planted
-#   C:\proc\self\environ — _cx_hostpath, _cx_win_names_root). On a Windows host every other Linux
+#   and access (its path translated, 6.7.20; -38 until then — a Windows host answers its failure through
+#   the PE errno table and every host a bad mode -EINVAL, 6.7.20's a14: _cx_host_access), so running an
+#   untrusted .cyx == running a native binary with cxvm's privileges over those calls. cxvm serves a
+#   guest ITS OWN environment on every host, through two cx host calls at cyrius-private numbers
+#   (lib/io.cyr's _CX_SYS_ENVIRON 0x10000, the block, and _CX_SYS_GETENV 0x10001, one name as the
+#   host looks it up — on Windows case-insensitively), and off Linux a guest path naming /proc — read
+#   as Linux reads it, and on Windows also as Windows resolves it (`C:/PROC`, `\proc`, `/x/../proc`,
+#   `\\?\C:\proc` …) — answers -ENOENT without reaching the host (6.7.20's D16; until then a guest
+#   opened /proc/self/environ, so a Mac's and a Windows host's guest saw no environment, and cass's read
+#   a planted C:\proc\self\environ — _cx_hostpath, _cx_win_names_root). On a Windows host every other Linux
 #   system root a guest's stdlib opens is refused the same way, read both ways — /bin /dev /etc /lib
 #   /lib64 /run /sbin /sys /tmp /usr (6.7.20's a11, CYRIUS-2026-0055: each is `<drive>:\<root>`
 #   there, which any local user can create; cass's guest read a planted C:\etc\passwd as its passwd
-#   and a planted C:\dev\urandom, and made its capture file in a planted C:\tmp). A served call
-#   answers in the .cyx ABI's terms, x86_64 Linux's, on every host: a Darwin host's errno is mapped
+#   and a planted C:\dev\urandom, and made its capture file in a planted C:\tmp) — and so is a
+#   symlink whose target names one (6.7.20's a13: a link to /etc/passwd reached the plant through
+#   `open("pw")`; _cx_win_refused). A served call answers in the .cyx ABI's terms, x86_64 Linux's,
+#   on every host: a Darwin host's errno is mapped
 #   back (6.7.16; a guest on a Mac read Darwin's ELOOP -62 where Linux says -40 — _cx_errno_linux), and
 #   kill's signal goes to the host as the host's number (6.7.16; a guest's SIGUSR1 10 delivered
 #   Darwin's SIGBUS — _cx_sig_host), and F_GETFL's word is x86_64 Linux's, O_LARGEFILE included (6.7.16's D29 —
@@ -391,9 +394,13 @@ fn _cx_u8_into(w, n, dst, cap): i64 {
 # `\proc\...` on the current drive, a directory any local user can create: until 6.7.20 a guest's
 # open of /proc/self/environ there read whatever was planted (an older .cyx still opens it). A Linux
 # host's /proc is its kernel's, so there the path goes to the host as before. A Windows host refuses
-# every Linux system root the same way (`_cx_names_root`, `_cx_win_names_root` — 6.7.20's a11).
-# symlink's target is text the call stores, not a path it resolves, so it takes `_cx_syspath` alone.
-# CHANGELOG [6.7.20]
+# every Linux system root the same way (`_cx_win_refused` — 6.7.20's a11). symlink's target is
+# text the call stores, not a path it resolves, so it takes `_cx_syspath` alone — but a Windows host
+# reads that text by the same rule (op 0x70's symlink arm, 6.7.20's a13). CHANGELOG [6.7.20]
+# An empty path is -ENOENT on a Windows host too, as Linux's getname answers it for every path call:
+# the PE routes cannot widen it (GetFullPathNameW refuses it), so open, mkdir, rmdir, unlink,
+# truncate, rename and symlink's link name answered -1, and stat, readlink and mknodat -38 (no route);
+# a POSIX host's kernel answers -2 itself. CHANGELOG [6.7.20]
 fn _cx_hostpath(a, out): i64 {
     var r = _cx_syspath(a, out);
     if (r != 0) { return r; }
@@ -403,8 +410,8 @@ fn _cx_hostpath(a, out): i64 {
     #endif
     #endif
     #ifdef CYRIUS_TARGET_WIN
-    if (_cx_names_root(load64(out)) == 1) { return 0 - 2; }
-    if (_cx_win_names_root(load64(out)) == 1) { return 0 - 2; }
+    if (load8(load64(out)) == 0) { return 0 - 2; }   # _cx_syspath answered a null path -14
+    if (_cx_win_refused(load64(out)) == 1) { return 0 - 2; }
     #endif
     return 0;
 }
@@ -433,6 +440,18 @@ var _cx_wgfpn = 0;      # GetFullPathNameW, resolved once
 # The roots, lower case, space-separated: each first component of a system path the stdlib a guest
 # compiles opens, stats or runs (the list above).
 var _cx_sysroots = "bin dev etc lib lib64 proc run sbin sys tmp usr";
+
+# 1 when the NUL-terminated guest path `p` names a root, read either way: Linux's reading
+# (`_cx_names_root`) or Windows's (`_cx_win_names_root`). The one test for every path a served call
+# resolves (`_cx_hostpath`) and for symlink's target, which Windows resolves when the link is
+# followed: a target naming a root answers -2 and nothing is made, so a link cannot reach what an open
+# cannot (6.7.20's a13 — `symlink("/etc/passwd", "pw")` then `open("pw")` read a planted
+# C:\etc\passwd). A relative target, or a rooted one outside the roots, is stored as before.
+# CHANGELOG [6.7.20]
+fn _cx_win_refused(p): i64 {
+    if (_cx_names_root(p) == 1) { return 1; }
+    return _cx_win_names_root(p);
+}
 
 # 1 when the NUL-terminated path `p` names a root or a path under one, read as Linux reads it:
 # absolute, its first component one of `_cx_sysroots` exactly, past any run of `/` and any `.` or
@@ -477,9 +496,10 @@ fn _cx_lroot_at(p, i): i64 {
 # `\\server\share\` (`\\localhost\C$\` is C:\). A path in another device namespace
 # (`\\?\Volume{…}\`, `\\?\GLOBALROOT\…`, or what `..` leaves of one) can name a drive's root at a
 # depth this does not resolve, so there any component that is a root counts. `\??\` is the NT
-# namespace CreateFileW takes verbatim, read as `\\?\`. A path that cannot be resolved (empty, longer
-# than Windows takes) answers 1: no host call could take it either. A relative path answers 0. Not for
-# null: `_cx_hostpath` keeps it.
+# namespace CreateFileW takes verbatim, read as `\\?\`. A path that cannot be resolved (longer than
+# Windows takes) answers 1: no host call could take it either. A relative path answers 0. An empty path
+# never gets here: `_cx_hostpath` and the symlink arm answer it -2 first (6.7.20). Not for null:
+# `_cx_syspath` answers it -14 on a Windows host.
 fn _cx_win_names_root(p): i64 {
     if (p == 0) { return 0; }
     if (_cx_wrooted(p) == 0) { return 0; }
@@ -749,8 +769,14 @@ fn _cx_sysbuf(a, n, out): i64 {
     store64(out, _cx_mem + a);
     return 0;
 }
-# A NUL-terminated guest path: in range up to and including its NUL.
+# A NUL-terminated guest path: in range up to and including its NUL. A null one stays null where the
+# host is a kernel, which answers it -EFAULT; a Windows host's wrappers are not — its access answered
+# -1, readlink and stat -38, and until 6.7.20 its symlink read the null target and cxvm died of the
+# page fault — so there a null path answers -14 itself, as Linux does. CHANGELOG [6.7.20]
 fn _cx_syspath(a, out): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    if (a == 0) { return 0 - 14; }
+    #endif
     if (a == 0) { store64(out, 0); return 0; }
     if (a < 8) { return 0 - 14; }
     if (a >= _CX_MEM_SIZE) { return 0 - 14; }
@@ -913,10 +939,64 @@ fn _cx_host_call(sn, a, b, c): i64 {
     if (sn == 88) { return sys_symlink(a, b); }
     if (sn == 89) { return _cx_host_readlink(a, b, c); }
     if (sn == 4) { return _cx_host_stat(a, b); }
-    if (sn == 21) { return sys_access(a, b); }      # path_which's X_OK test (6.7.20)
+    if (sn == 21) { return _cx_host_access(a, b); }   # path_which's X_OK test (6.7.20)
     if (sn == 7) { return _cx_host_poll(a, b, c); }
     return _cx_host_posix(sn, a, b, c);
 }
+
+# access(path, mode); op 0x70 has refused a mode past R_OK | W_OK | X_OK. A POSIX host's sys_access is
+# its kernel's. A Windows host's sys_access answers -1 for every failure, its documented native
+# contract (lib/syscalls_windows.cyr), so a guest read EPERM where Linux says ENOENT: the
+# GetFileAttributesW failure is answered through the PE errno table (0xF04F), the one every PE open
+# answers through — a missing file or directory -2, a refusal -13, a code with no row -1 (6.7.20's a14).
+# A path the PE routes cannot widen skips the call and answers the code the widen reported: invalid
+# UTF-8 ERROR_NO_UNICODE_TRANSLATION (no row: -1, as its open), a full form past 32,767 units real
+# Windows' ERROR_INVALID_NAME (-2). Wine's widen reports none for that form, so the guest's previous
+# failure was the answer (-17 after a mkdir of an existing name): the code is primed first with a widen
+# that fails (an invalid byte, 1113), and a path no call reported on answers -1. The mode is existence
+# there, as the native arm decides: W_OK of a read-only file and X_OK of any file answer 0 — a DOS
+# read-only bit is not write permission (an ACL, a directory and a locked file differ from it), and
+# Windows has no execute bit. A symlink is followed, as Linux's access follows it
+# (`_cx_win_access_link`). CHANGELOG [6.7.20]
+fn _cx_host_access(path, mode): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    syscall(61465, "\xff");                                  # primes GetLastError (1113)
+    var at = syscall(61465, path);                           # GetFileAttributesW
+    if (at == 4294967295) { return syscall(0xF04F); }        # INVALID_FILE_ATTRIBUTES: GetLastError, -errno
+    if ((at & 1024) == 0) { return 0; }                      # FILE_ATTRIBUTE_REPARSE_POINT clear: it exists
+    return _cx_win_access_link(path);
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return sys_access(path, mode);
+    #endif
+}
+
+#ifdef CYRIUS_TARGET_WIN
+# access() of a reparse point on a Windows host. GetFileAttributesW does not follow a final reparse
+# point, so alone it answers 0 for a DANGLING symlink, where Linux's access follows the link and
+# answers -2. A name surrogate — a symlink or a junction, asked through a handle on the link itself
+# (O_DIRECTORY | O_NOFOLLOW: BACKUP_SEMANTICS + OPEN_REPARSE_POINT, never followed) — is opened
+# following it with O_DIRECTORY alone, the raw open's BACKUP_SEMANTICS, which opens a file or a
+# directory alike (a plain O_RDONLY open refuses a directory -13), and that open's errno is the
+# answer: a dangling link -2, a link to a file or a directory 0. A FILE link whose target is a
+# directory is not followed by real Windows at all (cass: -13, as the guest's open of it answers;
+# wine follows it). Any other reparse point (a cloud placeholder, a dedup file) is a file, not a
+# redirection — lib/syscalls_windows.cyr's O_NOFOLLOW rule — and is not opened: it exists. The raw
+# opens hand back nothing: each handle is closed here.
+# CHANGELOG [6.7.20]
+fn _cx_win_access_link(path): i64 {
+    var q = syscall(SYS_OPEN, path, 196608, 0);              # O_DIRECTORY | O_NOFOLLOW: the link itself
+    if (q >= 0) {
+        var at = _win_handle_tag(q);
+        syscall(SYS_CLOSE, q);
+        if (at != 0 - 1 && _win_is_surrogate(at) == 0) { return 0; }
+    }
+    var h = syscall(SYS_OPEN, path, 65536, 0);               # O_DIRECTORY: followed, a file or a directory
+    if (h < 0) { return h; }
+    syscall(SYS_CLOSE, h);
+    return 0;
+}
+#endif
 
 # The guest's fourth syscall argument (r5), set by op 0x70 for the calls that take one: mknodat's
 # dev and wait4's translated rusage. CHANGELOG [6.7.16]
@@ -1649,7 +1729,18 @@ fn cx_run(code, code_len): i64 {
             # Each path a call resolves goes through _cx_hostpath, which off Linux answers a path
             # naming /proc -ENOENT without reaching the host (6.7.20's D16), and on a Windows host a
             # path naming any Linux system root (6.7.20's a11); symlink's target (s2) is text it
-            # stores, so it takes _cx_syspath alone. CHANGELOG [6.7.20]
+            # stores, so it takes _cx_syspath alone — and on a Windows host, which resolves that
+            # text when the link is followed, a target naming a root answers -ENOENT before the
+            # call, nothing made (6.7.20's a13, `_cx_win_refused`). CHANGELOG [6.7.20]
+            # access's mode is Linux's int, and a bit past R_OK | W_OK | X_OK is -EINVAL before the
+            # path is read (do_faccessat), whatever the path: Darwin ignores such a bit and Windows
+            # reads no mode, so a Mac's and a Windows host's guest read 0 or -2, and a null or
+            # refused path answered its own -14 / -2 first (6.7.20's a14). CHANGELOG [6.7.20]
+            elif (sn == 21 && (s3 & 0xFFFFFFF8) != 0) { sfault = 0 - 22; }
+            # truncate's negative length is -EINVAL before the path is read too (do_sys_truncate):
+            # every host's guest read cxvm's -14 for a path outside its memory first, and a Windows
+            # host's its -14 for a null path and -2 for a refused root. CHANGELOG [6.7.20]
+            elif (sn == 76 && s3 < 0) { sfault = 0 - 22; }
             elif (sn == 83 || sn == 84 || sn == 87 || sn == 76 || sn == 21) {
                 sfault = _cx_hostpath(s2, &sx); s2 = load64(&sx);
             }
@@ -1659,7 +1750,16 @@ fn cx_run(code, code_len): i64 {
             }
             elif (sn == 88) {
                 sfault = _cx_syspath(s2, &sx); s2 = load64(&sx);
+                # An empty target is -ENOENT on Linux, before the link name is read; a Darwin host
+                # made the link (0) and a Windows one answered -1, so off Linux cxvm answers it.
+                # CHANGELOG [6.7.20]
+                #ifndef CYRIUS_TARGET_LINUX
+                if (sfault == 0 && s2 != 0 && load8(s2) == 0) { sfault = 0 - 2; }
+                #endif
                 if (sfault == 0) { sfault = _cx_hostpath(s3, &sx); s3 = load64(&sx); }
+                #ifdef CYRIUS_TARGET_WIN
+                if (sfault == 0 && _cx_win_refused(s2) == 1) { sfault = 0 - 2; }
+                #endif
             }
             elif (sn == 89 || sn == 4) {
                 var sn_n = s4;

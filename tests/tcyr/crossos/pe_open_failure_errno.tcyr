@@ -54,6 +54,37 @@ if (x >= 0) { file_close(x); }
 var raw = file_open(d, O_WRONLY | O_CREAT | O_EXCL, 420);
 assert_eq(raw, 0 - 17, "file_open(dir, O_CREAT|O_EXCL) is -17 too (real Windows answered -13 until 6.7.16)");
 if (raw >= 0) { file_close(raw); }
+
+# access answers as the open does on every host's cxvm (6.7.20's a14): a missing name -2, where a Windows
+# host's cxvm answered -1 (its PE peer's sys_access answer for every failure), and a mode past R_OK |
+# W_OK | X_OK -22 (Linux checks it first), where a Mac's and a Windows host's cxvm answered 0. Natively the
+# PE sys_access keeps its documented -1 and reads no mode, and Darwin's access ignores such a bit.
+test_group("access answers the errno on every host's cxvm (6.7.20's a14)");
+var acc_missing = 0 - 2;
+var acc_mode = 0 - 22;
+#ifdef CYRIUS_TARGET_WIN
+acc_missing = 0 - 1;
+acc_mode = 0;
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+acc_mode = 0;
+#endif
+assert_eq(sys_access("no_such_file_w1.txt", 0), acc_missing, "access(missing) is -2 (a Windows host's cxvm: -1)");
+assert_eq(sys_access("no_such_dir_w1/x.txt", 0), acc_missing, "access under a missing directory is -2 (the same)");
+assert_eq(sys_access(f, 0), 0, "access(file) is 0");
+assert_eq(sys_access(f, 8), acc_mode, "a mode past R_OK | W_OK | X_OK is -22 (a Mac's and a Windows host's cxvm: 0)");
+# access follows a symlink, as Linux's does (6.7.20): a dangling link is -2 on every host's cxvm — a
+# Windows host's GetFileAttributesW reads the link itself, which would answer 0. The native PE
+# sys_access keeps its existence contract (6.7.20's a14), which reads the link itself: 0.
+var dl = test_scratch("pe_open_errno_dl");
+xunlink(dl);
+var dl_want = 0 - 2;
+#ifdef CYRIUS_TARGET_WIN
+dl_want = 0;
+#endif
+assert_eq(xsymlink("pe_open_errno_none", dl), 0, "the dangling link is made");
+assert_eq(sys_access(dl, 0), dl_want, "access of a dangling link is -2, the link followed (native PE: 0)");
+xunlink(dl);
 xrmdir(d);
 xunlink(f);
 
