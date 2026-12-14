@@ -64,6 +64,20 @@ fn g3_tr<T>(x: T, n): T { if (n == 0) { return g3_fd3(2.5, 1, 2); } return g3_tr
 fn g3_r21<T>(x: T): (T, i64) { ret2(1.5, 7); }                  # inlined (one parameter, no body `var`)
 fn g3_r23<T>(x: T, a, b): (T, i64) { var h: f64 = 2.5; ret2(h, 7); }
 fn g3_r2b<T>(x: T, a, b): (i64, T) { var h: f64 = 2.5; ret2(7, h); }
+# A forwarded multi-value call `return h(..);` whose callee returns an f64 where the instance returns its T: that
+# element is rounded in its register (the tail call diverts); it handed back the binary64 bits.
+fn g3_pairf(h: f64, a, b): (f64, i64) { return (h, 7); }
+fn g3_pairg(a, h: f64, b): (i64, f64) { return (7, h); }
+fn g3_trip(h: f64, a, b): (f64, i64, f64) { return (h, 7, h + 1.0); }
+fn g3_fw<T>(x: T, a, b): (T, i64) { return g3_pairf(2.5, a, b); }          # the tail-shaped forward
+fn g3_fw1<T>(x: T): (T, i64) { return g3_pairf(2.5, 1, 2); }               # inlined
+fn g3_fwp<T>(x: T, a, b): (T, i64) { return (g3_pairf(2.5, a, b)); }       # parenthesised
+fn g3_fw2<T>(x: T, a, b): (i64, T) { return g3_pairg(a, 2.5, b); }         # the second element
+fn g3_fw3<T>(x: T, a, b): (T, i64, T) { return g3_trip(2.5, a, b); }       # the first and third
+fn g3_fwg<T>(x: T, a, b): (T, i64) { var h: f64 = 2.5; return g3_mmx(h, a, b); }   # an inferred f64 instance
+fn g3_fwx<T>(x: T, a, b): (T, i64) { return g3_mmx<f64>(2.5, a, b); }     # an explicit one
+fn g3_fws<T>(x: T, a, b): (T, i64) { return g3_mmx<T>(x, a, b); }         # an instance of its own class: unchanged
+fn g3_mmx<T>(x: T, a, b): (T, i64) { return (x, 9); }
 fn g3_arr<T>(x: T): T { var a: T[4]; a[1] = x; a[2] = x + x; var r: T = a[1] + a[2]; return r; }
 fn g3_ptr<T>(x: T): T { var y: T = x; var p: *T = &y; var r: T = *p + *p; return r; }
 fn g3_cmp<T>(a: T, b: T): i64 { if (a < b) { return 1; } if (a == b) { return 2; } return 3; }
@@ -98,6 +112,9 @@ impl G3P {
     fn dbl<V>(self, w: V): V { return w + w; }
     fn me(self): G3P { var r = G3P { 7 }; return r; }
 }
+struct G3M { k; }
+impl G3M { fn pm(self, h: f64, a): (f64, i64) { return (h, 7); } }
+fn g3_fwm<T>(x: T, a, b): (T, i64) { var w = G3M { 1 }; return w.pm(2.5, a); }   # a method forwarded
 struct G3W { v: G3P; n; pf: *f32; }
 
 var G3_F: f32 = 1.5;
@@ -230,6 +247,35 @@ fn run(): i64 {
     assert_eq(bw(rf), 0x40200000, "ret2(7, h); at an inferred f32: the second element rounds");
     var rg, rh = g3_r23(h, 1, 2);
     assert_eq(rg, 2.5, "ret2(h, 7); at T = f64 (the control)");
+    var fa, fb = g3_fw(f, 1, 2);
+    assert_eq(bw(fa), 0x40200000, "return g3_pairf(2.5, a, b); (a forwarded (f64, i64)) at an inferred f32");
+    assert_eq(fb, 7, "the forward's second value");
+    var fc, fd = g3_fw<f32>(f, 1, 2);
+    assert_eq(bw(fc), 0x40200000, "the forward at T = f32");
+    var fe, ff = g3_fw1(f);
+    assert_eq(bw(fe), 0x40200000, "the forward, inlined");
+    var fg, fh = g3_fwp(f, 1, 2);
+    assert_eq(bw(fg), 0x40200000, "return (g3_pairf(2.5, a, b)); parenthesised");
+    var fi, fj = g3_fw2(f, 1, 2);
+    assert_eq(bw(fj), 0x40200000, "a forwarded (i64, f64) into (i64, T): the second element");
+    assert_eq(fi, 7, "... and its first value");
+    var fk, fl, fm = g3_fw3(f, 1, 2);
+    assert_eq(bw(fk), 0x40200000, "a forwarded (f64, i64, f64) into (T, i64, T): the first element");
+    assert_eq(fl, 7, "... the second value");
+    assert_eq(bw(fm), 0x40600000, "... the third element");
+    var fn1, fo = g3_fwg(f, 1, 2);
+    assert_eq(bw(fn1), 0x40200000, "a forwarded g3_mmx(h, a, b) (its f64 instance)");
+    var fp, fq = g3_fwx(f, 1, 2);
+    assert_eq(bw(fp), 0x40200000, "a forwarded g3_mmx<f64>(2.5, a, b)");
+    var fr, fs = g3_fws(f, 1, 2);
+    assert_eq(bw(fr), 0x3FC00000, "a forwarded g3_mmx<T>(x, a, b) at T = f32: binary32 already, unchanged");
+    assert_eq(fs, 9, "... its second value");
+    var ft, fu = g3_fwm(f, 1, 2);
+    assert_eq(bw(ft), 0x40200000, "return w.pm(2.5, a); (a method forwarded)");
+    var fv, fw = g3_fw(h, 1, 2);
+    assert_eq(fv, 2.5, "the forward at T = f64 (the control)");
+    var fx, fy, fz = g3_fw3(h, 1, 2);
+    assert_eq(fz, 3.5, "the three-value forward at T = f64 (the control)");
 
     test_group("instances: Box<f32>, $f32 is not $i32, the per-precision formula");
     assert_eq(sizeof(G3Box<f32>), 8, "sizeof(G3Box<f32>) is 8: two packed 4-byte fields");

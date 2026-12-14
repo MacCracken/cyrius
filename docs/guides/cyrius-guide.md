@@ -8563,7 +8563,11 @@ global, a closure's captured `f32`, a call at an `f32` instance (`g(g(f))`), and
 any `f32`; an integer constant warns), `x + x` is a single-precision add, `sizeof(T)` is 4,
 `Box<f32>`'s `T` field is 4 packed bytes, and a `: T` return carries binary32 in the
 register an `f64` return uses, typed `f32` at every call spelling — `var v = g(f);`, a
-destructure's `(T, i64)` element, an untyped global, an if-expression branch. A float
+destructure's `(T, i64)` element, an untyped global, an if-expression branch. An `f64` value
+the instance returns as its `T` rounds once too, in every spelling: `return h;`, a tail-shaped
+`return fd(..);` into a `: f64` fn (never a tail call there), and a `(.., T, ..)` element of
+`return (a, b);`, of `ret2(a, b)` or of a forwarded multi-value call `return pairf(..);` whose
+callee returns an `f64` in that place. A float
 literal stays `f64`, and a scalar `f32` field infers `i64` as an `f64` one does. Through
 6.7.20 `g<f32>(f)` was refused (*unknown type 'f32' as a type argument*) and `g(f)` ran
 the `i64` instance on the bits: **an existing `g(f)` with `f: f32` now runs the `f32`

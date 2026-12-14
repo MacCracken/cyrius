@@ -64,6 +64,12 @@
 #                                                        bits for the f32); and `_mret_f32_round` reading `_cur_fn_ix`
 #                                                        in a replay -> RED the two inlined rows (`return (1.5, 7);`,
 #                                                        `ret2(1.5, 7);`) on x86 / IR / DCE: they run in the replay
+#   M10 PARSE_RETURN's value path back to             -> RED T on every leg (10 rows: every f32 element of a forwarded
+#       `_bx_pcmpe_ret` and no multi-value tail          `(f64, ..)` call — tail-shaped, inlined, parenthesised, the
+#       divert (`_tc_mret_f32_divert`)                   second element, the first and third of three, an inferred /
+#                                                        explicit f64 instance, a method); the divert alone dropped ->
+#                                                        RED the 5 tail-shaped rows on every leg; `_bx_pcmpe_ret_fwd`
+#                                                        reading `_cur_fn_ix` in a replay -> RED the inlined row
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -95,7 +101,7 @@ TC=tests/tcyr/crossos/generic_f32.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
 # One row per `assert_eq(` call (the file defines none). The floor keeps a gutted file from passing.
 N=$(awk '/^[[:space:]]*#/{next} /assert_eq\(/{n++} END{print n+0}' "$TC")
-FLOOR=119
+FLOOR=136
 if [ "$N" -lt "$FLOOR" ]; then echo "FAIL: $G: only $N rows in $TC (floor $FLOOR) — rows were lost"; exit 1; fi
 
 # The legs this box can run: aarch64 under qemu, cx under the tree's own cxvm, PE under wine.
