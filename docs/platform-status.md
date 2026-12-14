@@ -169,14 +169,16 @@ guarantee:
   `GetLastError` through the PE errno table every PE open answers through (0xF04F) — a missing file
   or directory -2, a refusal -13 (a sharing violation too: `C:\pagefile.sys` reads -13 on cass, as
   its open does), a code with no row -1 (a missing UNC server, `ERROR_BAD_NETPATH`). A path the PE
-  routes cannot widen makes no `GetFileAttributesW` call, and answers the code the widen reported:
-  invalid UTF-8 -1 (`ERROR_NO_UNICODE_TRANSLATION`, no row), as its open; a full form past 32,767
-  units -2 on real Windows (`GetFullPathNameW` says `ERROR_INVALID_NAME`; its open answers -1, the
-  PE routes' answer for a path they cannot widen) and -1 under wine, which reports no code — cxvm
-  primes the code first, and wine's access read the guest's previous failure until it did. The PE
-  peer's `sys_access` answers -1 for every failure, its native contract, and cxvm passed that on: a
-  guest read `EPERM` where the file did not exist (the staged repro printed `access -1` on cass and
-  under wine). The mode is existence there, as the native `sys_access` decides: `W_OK` of a read-only
+  routes cannot widen makes no `GetFileAttributesW` call and sets the code itself (6.7.21's D4, the
+  user, 2026-12-14: "Darwin's answers"): a name that is not valid UTF-8 -2 and a full form past
+  32,767 units -36, as its open answers. Until 6.7.21 the access answered the code the widen
+  reported — invalid UTF-8 -1 (`ERROR_NO_UNICODE_TRANSLATION`, no row), a full form past the limit
+  -2 on real Windows (`ERROR_INVALID_NAME`) and -1 under wine, which reported no code (6.7.20's cxvm
+  primed the code first, and wine's access read the guest's previous failure until it did) — and
+  its open -1. The PE peer's `sys_access` answered -1 for every failure until 6.7.21 (it answers
+  through the same table since, 6.7.21's a11), and until 6.7.20 cxvm passed that on: a guest read
+  `EPERM` where the file did not exist (the staged repro printed `access -1` on cass and under
+  wine). The mode is existence there, as the native `sys_access` decides: `W_OK` of a read-only
   file and `X_OK` of any file answer 0 (a DOS read-only bit is not write permission, and Windows has
   no execute bit), where a POSIX host answers -13 for a file without the permission. A symlink is
   followed there, as Linux follows it: `GetFileAttributesW` reads a final reparse point itself (a
