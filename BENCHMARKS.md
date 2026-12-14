@@ -16,195 +16,195 @@
 
 | | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| **Date** | `2026-10-23T17:15:23Z` | `2026-10-23T17:16:15Z` | `2026-12-12T07:46:11Z` |
-| **Commit** | `fa81222a4` | `fa81222a4` | `3d872997b` |
+| **Date** | `2026-10-23T17:16:15Z` | `2026-12-12T07:46:11Z` | `2026-12-14T05:12:06Z` |
+| **Commit** | `fa81222a4` | `3d872997b` | `fb0a6b778` |
 
 ## alloc
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| 1KB | 11ns | 11ns | 12ns | +9.1% |
-| 64B | 11ns | 11ns | 12ns | +9.1% |
-| 8B | 11ns | 11ns | 12ns | +9.1% |
-| burst_100x64 | 946ns | 946ns | 1us | +10.5% |
+| 1KB | 11ns | 12ns | 8ns | -27.3% |
+| 64B | 11ns | 12ns | 8ns | -27.3% |
+| 8B | 11ns | 12ns | 7ns | -36.4% |
+| burst_100x64 | 946ns | 1us | 597ns | -36.9% |
 
 ## compiler
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| ark | 52ms | 52ms | 59ms | +13.6% |
-| cyrdoc | 69ms | 69ms | 77ms | +12.3% |
-| cyrfmt | 55ms | 55ms | 65ms | +17.2% |
-| cyrlint | 93ms | 93ms | 104ms | +12.0% |
-| phase_emit | 8ms | 8ms | 9ms | +12.5% |
-| phase_fixup | 54ms | 54ms | 60ms | +11.1% |
-| phase_gvar | 722ms | 722ms | 788ms | +9.1% |
-| phase_lex | 79ms | 79ms | 87ms | +10.1% |
-| phase_parse | 3ms | 3ms | 3ms | - |
-| phase_pp | 112ms | 112ms | 123ms | +9.8% |
+| ark | 52ms | 59ms | 24ms | -53.8% |
+| cyrdoc | 69ms | 77ms | 31ms | -55.1% |
+| cyrfmt | 55ms | 65ms | 25ms | -53.9% |
+| cyrlint | 93ms | 104ms | 42ms | -54.3% |
+| phase_emit | 8ms | 9ms | 1ms | -87.5% |
+| phase_fixup | 54ms | 60ms | 12ms | -77.8% |
+| phase_gvar | 722ms | 788ms | 330ms | -54.3% |
+| phase_lex | 79ms | 87ms | 38ms | -51.9% |
+| phase_parse | 3ms | 3ms | 1ms | -66.7% |
+| phase_pp | 112ms | 123ms | 36ms | -67.9% |
 | phase_write | 0ns | 0ns | 0ns | - |
-| scale_20k_const_globals | 67ms | 67ms | 73ms | +9.2% |
-| scale_20k_deferred_globals | 213ms | 213ms | 232ms | +9.0% |
-| scale_20k_enum_members | 62ms | 62ms | 69ms | +10.2% |
-| self_compile | 987ms | 987ms | 1071ms | +8.5% |
-| trivial | 9ms | 9ms | 9ms | +3.5% |
+| scale_20k_const_globals | 67ms | 73ms | 32ms | -51.6% |
+| scale_20k_deferred_globals | 213ms | 232ms | 116ms | -45.6% |
+| scale_20k_enum_members | 62ms | 69ms | 25ms | -59.3% |
+| self_compile | 987ms | 1071ms | 424ms | -57.0% |
+| trivial | 9ms | 9ms | 3ms | -63.7% |
 
 ## dispatch
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| chain_16 | 92ns | 92ns | 99ns | +7.6% |
-| chain_8 | 34ns | 34ns | 35ns | +2.9% |
-| switch_16 | 56ns | 56ns | 64ns | +14.3% |
-| switch_8 | 32ns | 32ns | 33ns | +3.1% |
+| chain_16 | 92ns | 99ns | 62ns | -32.6% |
+| chain_8 | 34ns | 35ns | 25ns | -26.5% |
+| switch_16 | 56ns | 64ns | 48ns | -14.3% |
+| switch_8 | 32ns | 33ns | 25ns | -21.9% |
 
 ## float
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| f64_add | 4ns | 4ns | 4ns | - |
-| f64_div | 4ns | 4ns | 4ns | - |
-| f64_eq | 4ns | 4ns | 4ns | - |
+| f64_add | 4ns | 4ns | 2ns | -50.0% |
+| f64_div | 4ns | 4ns | 2ns | -50.0% |
+| f64_eq | 4ns | 4ns | 3ns | -25.0% |
 | f64_from | 3ns | 3ns | 3ns | - |
-| f64_lt | 4ns | 4ns | 4ns | - |
-| f64_mul | 5ns | 5ns | 4ns | -20.0% |
-| f64_to | 3ns | 3ns | 3ns | - |
+| f64_lt | 4ns | 4ns | 3ns | -25.0% |
+| f64_mul | 5ns | 4ns | 2ns | -60.0% |
+| f64_to | 3ns | 3ns | 2ns | -33.3% |
 
 ## fmt
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| hex | 38ns | 38ns | 42ns | +10.5% |
-| int_large | 56ns | 56ns | 59ns | +5.4% |
-| int_small | 16ns | 16ns | 18ns | +12.5% |
-| sprintf | 157ns | 157ns | 163ns | +3.8% |
-| str_cat | 146ns | 146ns | 143ns | -2.1% |
-| str_from_int | 47ns | 47ns | 54ns | +14.9% |
+| hex | 38ns | 42ns | 26ns | -31.6% |
+| int_large | 56ns | 59ns | 49ns | -12.5% |
+| int_small | 16ns | 18ns | 11ns | -31.2% |
+| sprintf | 157ns | 163ns | 112ns | -28.7% |
+| str_cat | 146ns | 143ns | 92ns | -37.0% |
+| str_from_int | 47ns | 54ns | 34ns | -27.7% |
 
 ## freelist
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| alloc_free_1KB | 19ns | 19ns | 21ns | +10.5% |
-| alloc_free_64 | 20ns | 20ns | 21ns | +5.0% |
-| calloc_64 | 32ns | 32ns | 37ns | +15.6% |
+| alloc_free_1KB | 19ns | 21ns | 14ns | -26.3% |
+| alloc_free_64 | 20ns | 21ns | 13ns | -35.0% |
+| calloc_64 | 32ns | 37ns | 22ns | -31.2% |
 
 ## hashmap
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| delete | 741ns | 741ns | 302ns | -59.2% |
-| has | 71ns | 71ns | 203ns | +185.9% |
-| insert_10 | 1us | 1us | 1us | +0.3% |
-| lookup_hit | 71ns | 71ns | 202ns | +184.5% |
-| lookup_miss | 36ns | 36ns | 121ns | +236.1% |
+| delete | 741ns | 302ns | 227ns | -69.4% |
+| has | 71ns | 203ns | 52ns | -26.8% |
+| insert_10 | 1us | 1us | 780ns | -25.9% |
+| lookup_hit | 71ns | 202ns | 52ns | -26.8% |
+| lookup_miss | 36ns | 121ns | 28ns | -22.2% |
 
 ## intern
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| classify | 4ns | 4ns | 5ns | +25.0% |
-| ptr_eq | 3ns | 3ns | 4ns | +33.3% |
-| str_eq | 111ns | 111ns | 134ns | +20.7% |
-| streq | 74ns | 74ns | 82ns | +10.8% |
+| classify | 4ns | 5ns | 3ns | -25.0% |
+| ptr_eq | 3ns | 4ns | 3ns | - |
+| str_eq | 111ns | 134ns | 81ns | -27.0% |
+| streq | 74ns | 82ns | 59ns | -20.3% |
 
 ## keccak
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| shake128/4KB | 201us | 201us | 213us | +5.8% |
-| shake256/4KB | 246us | 246us | 260us | +5.9% |
-| shake256/empty | 7us | 7us | 8us | +6.6% |
-| shake256/extend_1KB | 62us | 62us | 66us | +7.7% |
+| shake128/4KB | 201us | 213us | 164us | -18.6% |
+| shake256/4KB | 246us | 260us | 203us | -17.2% |
+| shake256/empty | 7us | 8us | 6us | -14.8% |
+| shake256/extend_1KB | 62us | 66us | 51us | -17.2% |
 
 ## miller_rabin
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| fast | 1us | 1us | 576ns | -46.2% |
-| slow | 10us | 10us | 10us | +4.6% |
+| fast | 1us | 576ns | 467ns | -56.4% |
+| slow | 10us | 10us | 12us | +22.3% |
 
 ## mulmod
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| binary_slow | 197ns | 197ns | 215ns | +9.1% |
-| u64_fast | 12ns | 12ns | 11ns | -8.3% |
+| binary_slow | 197ns | 215ns | 189ns | -4.1% |
+| u64_fast | 12ns | 11ns | 6ns | -50.0% |
 
 ## regalloc
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| fnv_plain | 1us | 1us | 1us | +14.6% |
-| fnv_regalloc | 1us | 1us | 1us | +7.3% |
-| nested_plain | 4us | 4us | 5us | +9.8% |
-| nested_regalloc | 4us | 4us | 5us | +9.9% |
-| sum_plain | 969ns | 969ns | 939ns | -3.1% |
-| sum_regalloc | 861ns | 861ns | 958ns | +11.3% |
+| fnv_plain | 1us | 1us | 1us | -3.3% |
+| fnv_regalloc | 1us | 1us | 1us | -6.0% |
+| nested_plain | 4us | 5us | 2us | -44.5% |
+| nested_regalloc | 4us | 5us | 2us | -43.9% |
+| sum_plain | 969ns | 939ns | 711ns | -26.6% |
+| sum_regalloc | 861ns | 958ns | 712ns | -17.3% |
 
 ## shortcircuit
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| and_both | 79ns | 79ns | 80ns | +1.3% |
-| and_chain_all | 5ns | 5ns | 6ns | +20.0% |
-| and_chain_skip | 4ns | 4ns | 4ns | - |
-| and_skip | 3ns | 3ns | 5ns | +66.7% |
-| or_both | 73ns | 73ns | 81ns | +11.0% |
-| or_skip | 3ns | 3ns | 4ns | +33.3% |
+| and_both | 79ns | 80ns | 49ns | -38.0% |
+| and_chain_all | 5ns | 6ns | 3ns | -40.0% |
+| and_chain_skip | 4ns | 4ns | 3ns | -25.0% |
+| and_skip | 3ns | 5ns | 2ns | -33.3% |
+| or_both | 73ns | 81ns | 51ns | -30.1% |
+| or_skip | 3ns | 4ns | 3ns | - |
 
 ## size
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| cycc_bytes | 2,929,832 B | 2,929,832 B | 2,963,840 B | +1.2% |
-| cycc_text_bytes | 2,762,608 B | 2,762,608 B | 2,789,016 B | +1.0% |
+| cycc_bytes | 2,929,832 B | 2,963,840 B | 2,141,968 B | -26.9% |
+| cycc_text_bytes | 2,762,608 B | 2,789,016 B | 2,044,944 B | -26.0% |
 
 ## str
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| builder | 180ns | 180ns | 189ns | +5.0% |
-| cat | 118ns | 118ns | 121ns | +2.5% |
-| contains | 151ns | 151ns | 156ns | +3.3% |
-| eq | 120ns | 120ns | 120ns | - |
-| from+len | 45ns | 45ns | 52ns | +15.6% |
-| split | 254ns | 254ns | 257ns | +1.2% |
+| builder | 180ns | 189ns | 121ns | -32.8% |
+| cat | 118ns | 121ns | 80ns | -32.2% |
+| contains | 151ns | 156ns | 104ns | -31.1% |
+| eq | 120ns | 120ns | 80ns | -33.3% |
+| from+len | 45ns | 52ns | 29ns | -35.6% |
+| split | 254ns | 257ns | 177ns | -30.3% |
 
 ## string
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| memchr_64 | 40ns | 40ns | 42ns | +5.0% |
-| memcpy_64 | 101ns | 101ns | 23ns | -77.2% |
-| memeq_64 | 111ns | 111ns | 117ns | +5.4% |
-| memset_64 | 102ns | 102ns | 19ns | -81.4% |
-| strchr | 45ns | 45ns | 49ns | +8.9% |
-| streq_small | 43ns | 43ns | 48ns | +11.6% |
-| strlen_large | 38ns | 38ns | 41ns | +7.9% |
-| strlen_small | 18ns | 18ns | 20ns | +11.1% |
+| memchr_64 | 40ns | 42ns | 33ns | -17.5% |
+| memcpy_64 | 101ns | 23ns | 16ns | -84.2% |
+| memeq_64 | 111ns | 117ns | 94ns | -15.3% |
+| memset_64 | 102ns | 19ns | 14ns | -86.3% |
+| strchr | 45ns | 49ns | 34ns | -24.4% |
+| streq_small | 43ns | 48ns | 33ns | -23.3% |
+| strlen_large | 38ns | 41ns | 26ns | -31.6% |
+| strlen_small | 18ns | 20ns | 13ns | -27.8% |
 
 ## tagged
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
 | Err | 4ns | 4ns | 4ns | - |
-| Ok | 4ns | 4ns | 4ns | - |
+| Ok | 4ns | 4ns | 3ns | -25.0% |
 | Some | 4ns | 4ns | 4ns | - |
-| chain | 11ns | 11ns | 11ns | - |
-| is_ok | 6ns | 6ns | 8ns | +33.3% |
-| unwrap | 6ns | 6ns | 7ns | +16.7% |
-| unwrap_or | 11ns | 11ns | 10ns | -9.1% |
+| chain | 11ns | 11ns | 7ns | -36.4% |
+| is_ok | 6ns | 8ns | 5ns | -16.7% |
+| unwrap | 6ns | 7ns | 5ns | -16.7% |
+| unwrap_or | 11ns | 10ns | 7ns | -36.4% |
 
 ## vec
 
-| Benchmark | `fa81222a4` | `fa81222a4` | `3d872997b` | Delta |
+| Benchmark | `fa81222a4` | `3d872997b` | `fb0a6b778` | Delta |
 |---|---|---|---|---|
-| find_100 | 239ns | 239ns | 261ns | +9.2% |
-| get | 7ns | 7ns | 7ns | - |
-| push_10 | 132ns | 132ns | 141ns | +6.8% |
-| push_100 | 1us | 1us | 1us | +8.1% |
-| push_1000 | 12us | 12us | 12us | +5.8% |
+| find_100 | 239ns | 261ns | 169ns | -29.3% |
+| get | 7ns | 7ns | 4ns | -42.9% |
+| push_10 | 132ns | 141ns | 97ns | -26.5% |
+| push_100 | 1us | 1us | 1us | -20.7% |
+| push_1000 | 12us | 12us | 9us | -21.5% |
 
 ---
 
