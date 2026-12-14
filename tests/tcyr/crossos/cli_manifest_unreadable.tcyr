@@ -156,12 +156,17 @@ if (lk < 0) {
 } else {
     _mu_refused(lc, "it is a symlink whose target does not exist (errno 2)", "a DANGLING symlink is refused, not absent");
     xunlink(lc);
-    #ifndef CYRIUS_TARGET_WIN
     var cc = _mu_p("loop.cyml");
     xsymlink("loop.cyml", cc);
+    #ifndef CYRIUS_TARGET_WIN
     _mu_refused(cc, "a symlink loop (errno ", "a symlink LOOP is refused, not absent");
-    xunlink(cc);
     #endif
+    #ifdef CYRIUS_TARGET_WIN
+    # Windows has no ELOOP: CreateFileW refuses the loop ERROR_CANT_RESOLVE_FILENAME (1921), which
+    # the PE open answers -1 (no row in its table) — measured on cass. Refused all the same.
+    _mu_refused(cc, "the read failed (errno 1)", "a symlink LOOP is refused, not absent (Windows: no ELOOP, errno 1)");
+    #endif
+    xunlink(cc);
 }
 
 test_group("cyrius.cyml, else the legacy cyrius.toml");

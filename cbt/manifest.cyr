@@ -632,7 +632,9 @@ fn _mf_why(path, e): i64 {
     return str_data(str_builder_build(sb));
 }
 
-# ELOOP: 62 on Darwin, 40 on Linux (and as the PE open maps it).
+# ELOOP: 62 on Darwin, 40 on Linux. Windows has none: CreateFileW refuses a symlink loop
+# ERROR_CANT_RESOLVE_FILENAME (1921), which the PE open answers -1 (no row in its table), so there
+# the loop is "the read failed (errno 1)" (measured on cass).
 fn _mf_eloop(): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     return 62;

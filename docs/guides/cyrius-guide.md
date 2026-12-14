@@ -6015,7 +6015,8 @@ through 6.7.19 it read as no declaration — `lib sync` then synced the whole sn
 (6.7.20).** `cyrius.cyml` — or, when nothing stands at that name, the legacy `cyrius.toml` — that
 the CLI cannot open or read stops every verb that reads a manifest with `error: cannot read
 cyrius.cyml: <why>` and exit 1: permission denied (on the file, or on the project directory), a
-directory by that name, a symlink to nothing or a symlink loop, or a file past 16 MiB. The pin
+directory by that name, a symlink to nothing or a symlink loop (on Windows, which has no ELOOP,
+`the read failed (errno 1)`), or a file past 16 MiB. The pin
 redirect reads the manifest before any verb (it is how `[package] cyrius` picks the toolchain), so
 in such a project every verb refuses — `--version` and `help` too — rather than run this CLI's own
 toolchain. Only a name that does not exist at all (ENOENT, no symlink there) is "no manifest". A
