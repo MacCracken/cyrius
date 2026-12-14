@@ -37,6 +37,9 @@
 # Linux's PATH rules on a Windows host and answers 0 there; the fixtures' /tmp is refused, a11), never a
 # silent skip. Mutations (measured): the echo deleted → axis 3 red; the echo with an empty reason → axis 3
 # red; the CO_CXP loop dropped from _co_cxw_cass → axis 3 red.
+# 6.7.21 (D3's review) — async_relay_moves_back_only_files in CO_CXP: a guest has no fstat, and on ecb's and
+# ach's cxvm the relay's move-back took /dev/zero's seek for a move (answered 1, the tail lost). Mutation
+# (measured): dropped from CO_CXP → axis 3 red.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -87,8 +90,10 @@ for f in pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive
     [ -f "tests/tcyr/crossos/$f.tcyr" ] || fail "axis 3: CO_CXW names $f, which tests/tcyr/crossos/ lacks"
 done
 _cxp=$(sed -n 's/^CO_CXP="\(.*\)"$/\1/p' "$CO" | head -1)
-case " $_cxp " in *" path_which_rules "*) ;; *) fail "axis 3: CO_CXP ($_cxp) does not name path_which_rules (the POSIX hosts' cxvm)" ;; esac
-[ -f tests/tcyr/crossos/path_which_rules.tcyr ] || fail "axis 3: CO_CXP names path_which_rules, which tests/tcyr/crossos/ lacks"
+for f in path_which_rules async_relay_moves_back_only_files; do
+    case " $_cxp " in *" $f "*) ;; *) fail "axis 3: CO_CXP ($_cxp) does not name $f (the POSIX hosts' cxvm)" ;; esac
+    [ -f "tests/tcyr/crossos/$f.tcyr" ] || fail "axis 3: CO_CXP names $f, which tests/tcyr/crossos/ lacks"
+done
 # _co_cxw_posix runs and judges CO_CXW and CO_CXP, each run with CYRIUS_TEST_ENV=1; _co_cxw_cass sets it too.
 _px=$(awk '/^_co_cxw_posix\(\) \{$/ { on = 1 } on { print } on && /^}$/ { exit }' "$CO")
 printf '%s\n' "$_px" | grep -q 'for f in $CO_CXW $CO_CXP; do' || fail "axis 3: _co_cxw_posix does not run CO_CXP's files"

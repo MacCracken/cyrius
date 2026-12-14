@@ -640,23 +640,34 @@ fn _async_relay_stall(rfd, wfd, w, k): i64 {
 }
 
 # 1 when the relay's source `rfd` was moved back by `k` bytes — the unwritten tail of its read, so
-# the next read returns them — else 0, the position untouched. Only a regular file or a block
+# the next read returns them — else 0, the position as it was. Only a regular file or a block
 # device is moved: fstat(2) says so, then the seek back must land at `cur - k`. A pipe, a socket
 # or a terminal answers lseek -ESPIPE; a character device is refused by its type, since Darwin
 # seeks one without moving its stream (measured on ecb and ach: /dev/urandom read 5 bytes, lseek
 # answered 5 and the seek back to 0 answered 0) and Linux's /dev/zero answers 0. Where fstat is
-# not served (a cx guest: -ENOSYS) the seek decides alone. 6.7.21's D3. CHANGELOG [6.7.21]
+# not served (a cx guest: -ENOSYS) a source whose SEEK_END lies before its position is refused:
+# Darwin's character devices answer 0 there, and with the seek deciding alone a cx guest on ecb or
+# ach moved /dev/zero "back" and lost the tail. 6.7.21's D3. CHANGELOG [6.7.21]
 fn _async_relay_unread(rfd, k): i64 {
     var st[256];
+    var typed = 0;
     if (sys_fstat(rfd, &st) >= 0) {
         var fmt = load32(&st + STAT_MODE) & 0xF000;
         if (fmt != 0x8000 && fmt != 0x6000) { return 0; }   # neither S_IFREG nor S_IFBLK
+        typed = 1;
     }
     var cur = sys_lseek(rfd, 0, 1);                     # SEEK_CUR
     if (cur < k) { return 0; }                          # -ESPIPE, or not `k` bytes in
+    if (typed == 0) {                                   # no type (a cx guest): the end decides
+        var last = sys_lseek(rfd, 0, 2);                # SEEK_END
+        if (last < cur) {
+            if (last >= 0) { sys_lseek(rfd, cur, 0); }  # it moved: put it back
+            return 0;
+        }
+    }
     var to = sys_lseek(rfd, cur - k, 0);                # SEEK_SET
     if (to == cur - k) { return 1; }
-    if (to >= 0) { sys_lseek(rfd, cur, 0); }            # landed elsewhere: put it back
+    sys_lseek(rfd, cur, 0);                             # landed elsewhere, or SEEK_END moved it
     return 0;
 }
 

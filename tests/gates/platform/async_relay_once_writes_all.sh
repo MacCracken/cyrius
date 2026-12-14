@@ -51,6 +51,12 @@
 #       On x86_64, cx and qemu-aarch64 (a named SKIP without it): N > 0, exit 0, and the reader
 #       received F + N bytes ending with the first N of the FIFO's source (with the wait gone the
 #       relay answers -11 and the N bytes it read are lost)
+#   G9  the move-back decision on cx: tests/tcyr/crossos/async_relay_moves_back_only_files.tcyr under
+#       this host's cxvm, `<N> passed, 0 failed` with N at its floor (23) — a regular file is moved
+#       back, /dev/zero and /dev/urandom are not, and (M4) a source whose SEEK_END lies before its
+#       position is refused: a guest has no fstat, so the end decides — Darwin's character devices
+#       answer 0 there (ecb's and ach's cxvm, which the cross-OS leg runs the file on: CO_CXP); a
+#       Linux host gives the shape with a file truncated beneath the read
 # Every other host target runs the same .tcyr on its hardware (the cross-OS legs).
 #
 # MUTANTS (6.7.21 async Y1, 2026-12-14, wine 11.23; each in a scratch copy of the tree):
@@ -72,6 +78,9 @@
 #   dropped (the .tcyr run by hand there)             -10035` / `-35`): R8 reaches the a16 wait there
 #   lib/async_agnos.cyr from 79fa71edc (one write,    RED G5 (`sc 999 1 2`, one write of 700) —
 #   the bytes written returned)                       measured 2026-12-13 (6.7.20); the arm is unchanged
+#   lib/async.cyr's end test removed (6.7.21 review:  RED G9 — M4 (21 / 2: the truncated file moved
+#   a guest's seek decides alone)                     back to 0); on ecb's and ach's cxvm M2 / M3 RED
+#                                                     too (`/dev/zero ... unread 1`, the tail lost)
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -435,6 +444,22 @@ else
         else bad "G8: the probe does not build for aarch64: $(grep -m2 error "$T/g8a/build" | tr '\n' ' ')"; fi
     fi
 fi
+
+# G9 — the move-back decision on cx: a guest has no fstat, so a source whose SEEK_END lies before its
+# position is refused (M4); a regular file is moved back, /dev/zero and /dev/urandom are not.
+tc9=async_relay_moves_back_only_files
+if [ -s "$T/cycc_cx" ] && [ -s "$T/cxvm" ]; then
+    mkdir -p "$T/g9"
+    "$T/cycc_cx" < "tests/tcyr/crossos/$tc9.tcyr" > "$T/g9/t.cyx" 2> "$T/g9/build"
+    if [ -s "$T/g9/t.cyx" ]; then
+        rc=0; ( cd "$T/g9" && timeout 60 "$T/cxvm" < t.cyx > out 2>&1 ) || rc=$?
+        sl=$(grep -E '^[0-9]+ passed, [0-9]+ failed' "$T/g9/out" | tail -1) || sl=""
+        np=$(printf '%s\n' "$sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
+        nf=$(printf '%s\n' "$sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+        if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 23 ]; then ok
+        else bad "G9 cx (cxvm): exit $rc, '$sl' (want 23+ passed, 0 failed): $(grep -m4 FAIL "$T/g9/out" | tr '\n' ' ')"; fi
+    else bad "G9: $tc9.tcyr does not build for cx: $(grep -m2 error "$T/g9/build" | tr '\n' ' ')"; fi
+else bad "G9 cx: no cx compiler or cxvm from this tree"; fi
 
 [ $((pass + fail)) -ge 2 ] || bad "only $((pass + fail)) row(s) ran — the gate checked nothing"
 echo "$G: $pass passed, $fail failed"

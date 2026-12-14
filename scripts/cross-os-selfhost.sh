@@ -300,8 +300,13 @@ CXS
 # 6.7.20 (a7, issues/archived/2026-12-07-zero-initialised-globals-are-written-into-the-file.md): globals_zero_memory_only
 # runs on every host's cxvm — a .cyx (format version 2) carries its zero globals' size, not their bytes, and each
 # host's cxvm reserves that tail and reads it zero (the file was 1,242,644 B, 125,820 B now).
+# 6.7.21 (D3's review): async_relay_moves_back_only_files runs on the POSIX hosts' cxvm (CO_CXP) — a guest
+# has no fstat, so async_relay_once's move-back refuses a source whose SEEK_END lies before its position,
+# and Darwin's character devices answer 0 there: ecb's and ach's cxvm moved /dev/zero and /dev/urandom
+# "back" (the helper answered 1, the relay's tail lost) until 6.7.21. A Windows host has no /dev, so
+# cass's cxvm names the file as not run.
 CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only"
-CO_CXP="path_which_rules"
+CO_CXP="path_which_rules async_relay_moves_back_only_files"
 for _f in $CO_CXW $CO_CXP; do cat tests/tcyr/crossos/$_f.tcyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_cxw_$_f.cyx; done
 # _co_n_cx FILE — the assertion lines a cx build of FILE compiles (`#ifdef` / `#ifndef
 # CYRIUS_TARGET_<X>` nest, `#else` flips the innermost; cx_crossos_rows_run.sh's n_tgt).
@@ -364,7 +369,7 @@ _co_cxw_cass() {
   for _f in $CO_CXW; do scp -q $SSHO "cass:$WRDS/_cxw_$_f.out" "cass:$WRDS/_cxw_$_f.rc" "$CO_TMP/_cxw_cass/" || true; done
   _co_cxw_judge cass "$CO_CXW"
   for _f in $CO_CXP; do
-    echo "  cx crossos: cass $_f — not run: a guest's path_which keeps Linux's PATH rules on a Windows host and answers 0 there (6.7.20's a6: no /-absolute PATH entry, no stat route), and its fixtures' /tmp is refused there (a11)"
+    echo "  cx crossos: cass $_f — not run: CO_CXP's rows need a POSIX host — path_which_rules: a guest's path_which keeps Linux's PATH rules on a Windows host and answers 0 there (6.7.20's a6: no /-absolute PATH entry, no stat route), and its fixtures' /tmp is refused there (a11); async_relay_moves_back_only_files: /dev/zero and /dev/urandom, which a Windows host has not"
   done
 }
 cat "$CO_TMP"/_co_cxs.cyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_co_cxs.cyx
