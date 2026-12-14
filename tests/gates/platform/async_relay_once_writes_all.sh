@@ -19,8 +19,13 @@
 #       the cx sleep removed the relay answers -38 after the wait fails)
 #   G3  aarch64 Linux under qemu-aarch64 (a named SKIP without it): the same
 #   G4  Windows under wine (a named SKIP without it): tests/tcyr/crossos/async_relay_once_writes_
-#       every_byte.tcyr built for PE, `<N> passed, 0 failed` with N at its floor (34; R2 skips by
-#       name — no sys_pipe on Windows) — WSAEWOULDBLOCK waits on WSAPoll and resumes
+#       every_byte.tcyr built for PE, `<N> passed, 0 failed` with N at its floor (41; R2 skips by
+#       name — no sys_pipe on Windows) — WSAEWOULDBLOCK waits on WSAPoll and resumes, and R6's
+#       expired send timeout is -WSAETIMEDOUT
+#   G6  x86_64 Linux: the same .tcyr natively under timeout(1), `<N> passed, 0 failed` with N at its
+#       floor (50) — R6: a BLOCKING socket's -EAGAIN is SO_SNDTIMEO's expiry and the answer, never
+#       a wait (the review fix of a16: Linux and macOS waited it out in poll for ever, so a relay a
+#       program had bounded with sock_set_send_timeout hung)
 # Every other host target runs the same .tcyr on its hardware (the cross-OS legs).
 #
 # MUTANTS (measured 2026-12-13, 6.7.20 w4lib lane, M2; wine 11.23; each in a scratch copy of the tree):
@@ -31,6 +36,8 @@
 #   EAGAIN returned)
 #   lib/async_win.cyr's WSAEWOULDBLOCK wait    RED G4 (R1 / R3 end -10035)
 #   removed (the error returned)
+#   lib/async.cyr's blocking-fd F_GETFL check   RED G6 (R6 waits in poll: timeout(1) ends it, 124)
+#   removed (the review fix, 2026-12-13)
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -155,9 +162,24 @@ else
         sl=$(tr -d '\r' < "$T/g4/out" | grep -E '^[0-9]+ passed, [0-9]+ failed' | tail -1) || sl=""
         np=$(printf '%s\n' "$sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
         nf=$(printf '%s\n' "$sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
-        if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 34 ]; then ok
-        else bad "G4 wine: exit $rc, '$sl' (want 34+ passed, 0 failed): $(tr -d '\r' < "$T/g4/out" | grep -m4 FAIL | tr '\n' ' ')"; fi
+        if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 41 ]; then ok
+        else bad "G4 wine: exit $rc, '$sl' (want 41+ passed, 0 failed): $(tr -d '\r' < "$T/g4/out" | grep -m4 FAIL | tr '\n' ' ')"; fi
     fi
+fi
+
+# G6 — x86_64 Linux: the crossos .tcyr natively (R6: an expired send timeout is the answer).
+mkdir -p "$T/g6"
+tc=async_relay_once_writes_every_byte
+"$CC" < "tests/tcyr/crossos/$tc.tcyr" > "$T/g6/t" 2> "$T/g6/build"; chmod +x "$T/g6/t"
+if [ ! -s "$T/g6/t" ]; then bad "G6: $tc.tcyr does not build: $(grep -m2 error "$T/g6/build" | tr '\n' ' ')"
+else
+    rc=0
+    ( cd "$T/g6" && timeout 120 ./t > out 2>&1 ) || rc=$?
+    sl=$(grep -E '^[0-9]+ passed, [0-9]+ failed' "$T/g6/out" | tail -1) || sl=""
+    np=$(printf '%s\n' "$sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
+    nf=$(printf '%s\n' "$sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+    if [ "$rc" = 0 ] && [ -n "$np" ] && [ "$nf" = 0 ] && [ "$np" -ge 50 ]; then ok
+    else bad "G6 x86_64 Linux: exit $rc (124: timeout(1) ended a relay that waited), '$sl' (want 50+ passed, 0 failed), last group: $(grep '^===' "$T/g6/out" | tail -1) $(grep -m4 FAIL "$T/g6/out" | tr '\n' ' ')"; fi
 fi
 
 [ $((pass + fail)) -ge 2 ] || bad "only $((pass + fail)) row(s) ran — the gate checked nothing"

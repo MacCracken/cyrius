@@ -3376,9 +3376,11 @@ _chk_gate "$ROOT/tests/gates/platform/win_send_chunk_bound.sh"
 # 6.7.20 (w4lib lane, M2; agent default a16) — async_relay_once writes every byte it read before it
 # returns: a short write resumes, a would-block write waits for the write side (fd_wait_ready; cx,
 # which has no such wait, sleeps 1 ms) and resumes. It wrote once and answered the bytes WRITTEN, so a
-# 32 MiB file relayed into a full non-blocking socket lost 30.9 MB. Rows: a 1 MiB file into a
-# non-blocking stdout pipe drained after 1 s, natively, on cx and under qemu-aarch64; the crossos
-# .tcyr under wine. Hardware: the same .tcyr on every cross-OS host. Whole-gate SKIP is exit 77.
+# 32 MiB file relayed into a full non-blocking socket lost 30.9 MB. A blocking socket's -EAGAIN is
+# SO_SNDTIMEO's expiry and the answer (the review fix: it was waited out for ever on Linux / macOS).
+# Rows: a 1 MiB file into a non-blocking stdout pipe drained after 1 s, natively, on cx and under
+# qemu-aarch64; the crossos .tcyr under wine and natively (R6, the send timeout). Hardware: the
+# same .tcyr on every cross-OS host. Whole-gate SKIP is exit 77.
 _chk_gate "$ROOT/tests/gates/platform/async_relay_once_writes_all.sh"
 
 # 6.7.15 (platform lane, P2) — a seek on fd 0 / 1 / 2 reaches the std stream on PE: ELSEEK_PE maps

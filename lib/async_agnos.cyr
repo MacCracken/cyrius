@@ -384,9 +384,11 @@ fn async_wait_rw(rt, fd): i64 {
 # read IS the wait on this target, and so is the blocking write: agnos has no non-blocking fd
 # (fd_set_nonblocking is -38), so no write answers would-block — a pipe write waits for room, a
 # socket write for its send deadline. A short write (the deadline passed, or the reader left)
-# resumes at the remainder; an error is the answer; a write answering 0 is -EIO (-5). Returns the
-# count relayed (= read), 0 at a clean EOF, or a negative error (after a partial write the error
-# only). 6.7.20's a16; it returned the bytes WRITTEN and lost the rest. CHANGELOG [6.7.20]
+# resumes at the remainder; an error is the answer; a write answering 0 is -EIO (-5). A send
+# deadline (sock_set_send_timeout) ends the relay with an error, as on every target: the write
+# that moves nothing by it answers -1, so after at most two deadlines. Returns the count relayed
+# (= read), 0 at a clean EOF, or a negative error (after a partial write the error only). 6.7.20's
+# a16; it returned the bytes WRITTEN and lost the rest. CHANGELOG [6.7.20]
 fn async_relay_once(rt, rfd, wfd, buf, len): i64 {
     var n = sys_read(rfd, buf, len);
     if (n <= 0) { return n; }

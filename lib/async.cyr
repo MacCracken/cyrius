@@ -440,16 +440,20 @@ fn async_wait_rw(rt, fd): i64 {
 # EVERY byte it read to `wfd` before it returns. Returns the count relayed — the count read —
 # 0 at a clean EOF, or a negative errno: the read's (a non-blocking `rfd` with nothing waiting
 # answers -EAGAIN at once, nothing consumed) or the write side's. On the write side a short
-# write resumes at the remainder; a would-block write (-EAGAIN) waits until `wfd` is writable
-# (fd_wait_ready: poll(2), the wait async_await_readable_ms is built on) and resumes; -EINTR
+# write resumes at the remainder; a would-block write (-EAGAIN on a NON-BLOCKING `wfd`) waits
+# until `wfd` is writable (fd_wait_ready: poll(2), the wait async_await_readable_ms is built on;
+# a cx guest, whose cxvm has no poll on an fd, sleeps 1 ms between tries) and resumes; -EINTR
 # resumes; a write that answers 0 for a non-empty request is -EIO (-5), as sock_send_all.
+# A send timeout ends the relay with its errno on every target: on a BLOCKING `wfd` -EAGAIN is
+# SO_SNDTIMEO's expiry (a blocking fd never would-block), so it is the answer, as Windows'
+# WSAETIMEDOUT is.
 # ⚠ On a write error after a partial write the caller learns the errno ONLY: all the bytes read
 # were consumed from `rfd` and an unknown prefix of them reached `wfd` — the stream is unusable
 # for framed data (sock_send_all's contract).
-# ⚠ It is not cooperative: while `wfd` is full it blocks the calling thread (and the runtime
-# with it) — a relay into a socket whose peer never reads never returns — and a send timeout
-# (SO_SNDTIMEO) does not bound it, since Linux reports its expiry as -EAGAIN. Yielding to
-# other tasks needs mid-body suspend, which does not exist yet.
+# ⚠ It is not cooperative: while a non-blocking `wfd` is full it blocks the calling thread (and
+# the runtime with it) — a relay into a non-blocking socket whose peer never reads never
+# returns; bound it with a blocking `wfd` and a send timeout. Yielding to other tasks needs
+# mid-body suspend, which does not exist yet.
 # ⛔ WHY: it read once, wrote once and returned the bytes WRITTEN, so a short or would-block
 # write lost the rest of what it had read: a 32 MiB file relayed into a non-blocking loopback
 # socket answered 2,633,835 with the file's position at 33,554,432. 6.7.20's a16 (the agent
@@ -480,14 +484,22 @@ fn _async_relay_write_all(wfd, buf, n): i64 {
 }
 
 # After a write to `wfd` that moved nothing (`w` <= 0): 0 to write again, or the negative errno
-# the relay answers. -EINTR writes again; -EAGAIN waits until `wfd` is writable, without a
-# timeout. cx has no such wait — cxvm serves poll only as a sleep, so fd_wait_ready answers
-# -ENOSYS there — and sleeps 1 ms instead (poll(NULL, 0, 1), which cxvm serves). 0 for a
-# non-empty write is -EIO, as sock_send_all.
+# the relay answers. -EINTR writes again; -EAGAIN on a non-blocking `wfd` waits until it is
+# writable, without a timeout. cx has no such wait — cxvm serves poll only as a sleep, so
+# fd_wait_ready answers -ENOSYS there — and sleeps 1 ms instead (poll(NULL, 0, 1), which cxvm
+# serves). 0 for a non-empty write is -EIO, as sock_send_all.
+# ⛔ -EAGAIN on a BLOCKING `wfd` is SO_SNDTIMEO's expiry, never a would-block, so it is the
+# answer: waiting it out hung a relay a program had bounded with sock_set_send_timeout (Windows
+# answers WSAETIMEDOUT there). A failed F_GETFL (a cx guest on a Windows host) waits as before.
+# CHANGELOG [6.7.20]
 fn _async_relay_stall(wfd, w): i64 {
     if (w == 0) { return 0 - 5; }                       # EIO
     if (w == 0 - 4) { return 0; }                       # EINTR: nothing written, write again
     if (w != 0 - 11) { return w; }                      # anything but EAGAIN is the answer
+    var fl = sys_fcntl(wfd, 3, 0);                      # F_GETFL
+    if (fl >= 0) {
+        if ((fl & _fd_o_nonblock()) == 0) { return w; } # blocking: the send timeout expired
+    }
     var r = fd_wait_ready(wfd, 1, 0 - 1);
     if (r == 0 - 38) { syscall(SYS_POLL, 0, 0, 1); return 0; }
     if (r == 0 - 4) { return 0; }                       # EINTR: write (or wait) again

@@ -10,9 +10,10 @@
 # 6.7.20's a16: a short write resumes at the remainder, a would-block write waits until the write
 # side is writable (fd_wait_ready) and resumes, and an error after a partial write is the error.
 #
-# THE ROWS (a loopback TCP pair, its sending end non-blocking; each peer is drained by a THREAD
-# that first sleeps, so the write side is full before anything is read — under a16 a relay into
-# a peer that never reads waits for ever, which is the decided contract)
+# THE ROWS (a loopback TCP pair, its sending end non-blocking but in R6; each peer is drained by a
+# THREAD that first sleeps, so the write side is full before anything is read — under a16 a relay
+# into a non-blocking socket whose peer never reads waits for ever, which is the decided contract;
+# a blocking socket with a send timeout is how a program bounds it, R6)
 #   R1  the filed repro's shape: a 32 MiB file into the socket, len 64 MiB, the peer drained
 #       after 300 ms. Every call's count is the file's advance; the first is the whole read (32
 #       MiB; Windows 16 MiB, its one-send bound); then 0 (EOF); the peer received every byte, in
@@ -29,6 +30,15 @@
 #       failing call consumed its read). (before: a count, then 0 — no error ever reported)
 #   R5  the read side does not wait: a non-blocking socket with nothing waiting answers -EAGAIN
 #       at once (Windows -WSAEWOULDBLOCK)
+#   R6  a send timeout ends the relay with its errno on every target: a 64 MiB file relayed (len
+#       64 MiB a call) into a BLOCKING socket with a 200 ms SO_SNDTIMEO whose peer never reads,
+#       until a call answers <= 0. That answer is -EAGAIN (Linux -11, macOS -35: a blocking
+#       socket's EAGAIN is the timeout's expiry, never a would-block) or -WSAETIMEDOUT (Windows
+#       -10060), never 0 (EOF); every count before it is the file's advance, and the file advanced
+#       past them (the failing call consumed its read). Real Windows takes the first 16 MiB send
+#       whole and times out on the second (cass); wine and Linux / macOS time out on the first.
+#       (before the review fix: Linux and macOS waited the EAGAIN out in poll for ever — the
+#       runner's timeout killed it)
 # Every row skips BY NAME when its allocation is refused; the file skips on cx and agnos (no host
 # sockets there). CHANGELOG [6.7.20]
 include "lib/assert.cyr"
@@ -50,11 +60,14 @@ var M32 = 33554432;
 var M64 = 67108864;
 
 var EAG = 11;               # what a read with nothing waiting answers: -EAGAIN
+var ETO = 11;               # what an expired send timeout answers: a blocking socket's -EAGAIN
 #ifdef CYRIUS_TARGET_MACOS
 EAG = 35;
+ETO = 35;
 #endif
 #ifdef CYRIUS_TARGET_WIN
 EAG = 10035;                # WSAEWOULDBLOCK, as the relay's recv reports it
+ETO = 10060;                # WSAETIMEDOUT
 #endif
 
 # The port (host order) socket `fd` is bound to, or -1.
@@ -71,6 +84,11 @@ var _rw_peer = 0 - 1;       # the accepted end of the last pair
 # A connected loopback TCP pair, its connecting end non-blocking: that end (the accepted end in
 # _rw_peer), or -1.
 fn _rw_pair(): i64 {
+    return _rw_pair_mode(1);
+}
+
+# _rw_pair with its connecting end non-blocking when `nb` is 1, left blocking when 0.
+fn _rw_pair_mode(nb): i64 {
     var lt, lfd = tcp_socket();
     if (is_err_result(lt) == 1) { return 0 - 1; }
     var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
@@ -86,7 +104,9 @@ fn _rw_pair(): i64 {
     var at, afd = sock_accept(lfd);
     sock_close(lfd);
     if (is_err_result(at) == 1) { sock_close(cfd); return 0 - 1; }
-    if (sock_set_nonblocking(cfd) < 0) { sock_close(cfd); sock_close(afd); return 0 - 1; }
+    if (nb == 1) {
+        if (sock_set_nonblocking(cfd) < 0) { sock_close(cfd); sock_close(afd); return 0 - 1; }
+    }
     _rw_peer = afd;
     return cfd;
 }
@@ -270,6 +290,33 @@ fn _rw_rows(pat, rcv, buf): i64 {
         assert_eq(r5, 0 - EAG, "R5 nothing waiting on a non-blocking source: -EAGAIN at once");
         _rw_close(fd5);
     }
+
+    test_group("R6: a send timeout ends the relay with its errno on every target");
+    var p6 = test_scratch("_rw_r6");
+    assert_eq(file_write_all(p6, buf, M64), M64, "R6: a 64 MiB file");
+    _rw_timeout_row(rt, p6, buf);
+    xunlink(p6);
+    return 0;
+}
+
+# R6's body: a 64 MiB file into a BLOCKING socket with a 200 ms send timeout whose peer never
+# reads, relayed until a call answers <= 0. The review fix of 6.7.20's a16: Linux and macOS took
+# the expiry's -EAGAIN for a would-block and waited in poll for ever.
+fn _rw_timeout_row(rt, path, buf): i64 {
+    var sfd = file_open(path, 0, 0);
+    assert(sfd >= 0, "R6: the file opens");
+    if (sfd < 0) { return 0; }
+    var fd = _rw_pair_mode(0);
+    assert(fd >= 0, "R6: a loopback pair, its sending end blocking");
+    if (fd < 0) { file_close(sfd); return 0; }
+    assert_eq(sock_set_send_timeout(fd, 0, 200000), 0, "R6: a 200 ms send timeout");
+    var total = _rw_relay_all(rt, sfd, fd, buf, M64);
+    _rw_close(fd);
+    file_close(sfd);
+    if (_rw_last != 0 - ETO) { sys_write(2, "  R6 ended with ", 16); fmt_int_fd(2, _rw_last); sys_write(2, "\n", 1); }
+    assert_eq(_rw_last, 0 - ETO, "R6 the expired send timeout is the answer (Linux -11, macOS -35, Windows -10060)");
+    assert_eq(_rw_bad, 0, "R6 every count before it was the file's advance");
+    assert(_rw_pos > total, "R6 the failing call consumed its read: the caller learns the errno only");
     return 0;
 }
 
@@ -339,7 +386,7 @@ var pat = alloc(M32);
 var rcv = alloc(M32);
 var buf = alloc(M64);
 if (pat == 0 || rcv == 0 || buf == 0) {
-    println("  skip: alloc(32 + 32 + 64 MiB) refused on this host — R1-R5 not run");
+    println("  skip: alloc(32 + 32 + 64 MiB) refused on this host — R1-R6 not run");
 } else {
     var k = 0;
     while (k < M32) {
@@ -351,10 +398,10 @@ if (pat == 0 || rcv == 0 || buf == 0) {
 #endif
 #endif
 #ifdef CYRIUS_TARGET_CX
-println("  skip: cx has no host sockets — R1-R5 not run");
+println("  skip: cx has no host sockets — R1-R6 not run");
 #endif
 #ifdef CYRIUS_TARGET_AGNOS
-println("  skip: agnos sockets need its kernel — R1-R5 not run");
+println("  skip: agnos sockets need its kernel — R1-R6 not run");
 #endif
 
 var r = assert_summary();
