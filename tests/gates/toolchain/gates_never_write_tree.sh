@@ -187,6 +187,9 @@
 #   z8. (6.6.17 review) fork_version_parity's       -> axis 9 FAIL (`removes a server dir NOT
 #      `_wine_down` stats "$T" instead of "$WP";         derived from the prefix it kills`) / the
 #      the detector's from_prefix rule off               stat_wrong_operand self-test FAIL
+#   z8b. (6.7.20) axis 8's literal rule back to      -> axis 8 self-test FAIL (clean: `sys_mkdir("",
+#      `"[^/]*"` (an empty name a fixture)               493)` and `file_open("", … O_CREAT …)`, the
+#                                                        empty path's -2 rows of path_failure_errno)
 #   z9. (6.7.9) detector: back to the pre-6.7.9 line  -> axis 9 self-test FAIL (c_trap_prose flagged
 #      test / quoted text not blanked / `trap` after     / every real trap lost + c_trap_prose /
 #      any whitespace / the simple-command cut off /     c_trap_prose / c_trap_prose + retrap_cmd /
@@ -726,7 +729,8 @@ _cwd_create() {   # prints "<line>: <text>" for every fixed cwd-relative fixture
         sub(/^.*(file_write_atomic|file_replace_atomic|file_write_all_r|file_write_all|file_append_locked|file_create_exclusive|sys_mkdir|mkdir_p|sys_open|file_open|xopen)\(/, "", a)
         sub(/[,)].*/, "", a)
         gsub(/^[ \t]+|[ \t]+$/, "", a)
-        if (a ~ /^"[^\/]*"$/) { print NR ": " line; next }
+        # an empty literal names no fixture (the call fails ENOENT), as pass 1 skips one (6.7.20)
+        if (a ~ /^"[^\/]+"$/) { print NR ": " line; next }
         if (a in barevar) print NR ": " line
     }' "$1"
 }
@@ -751,12 +755,15 @@ sys_mkdir(q, 493);
   printf 'var fd3 = sys_open("tests/data/fixed.bin", 0, 0);
 '
   printf '# sys_mkdir("_commented", 493) is not a call
+'
+  printf 'var e8 = sys_mkdir("", 493);
+var e9 = file_open("", O_WRONLY | O_CREAT, 420);
 '; } > "$W/fx8/clean.tcyr"
 st8=0
 for f in varlit direct openflags opencreat; do
     [ -n "$(_cwd_create "$W/fx8/$f.tcyr")" ] || { echo "FAIL: axis 8 self-test: a fixed cwd-relative fixture ('$f') was not flagged"; st8=1; }
 done
-[ -z "$(_cwd_create "$W/fx8/clean.tcyr")" ] || { echo "FAIL: axis 8 self-test: a test_scratch name, a tree-relative READ or a comment was flagged: $(_cwd_create "$W/fx8/clean.tcyr")"; st8=1; }
+[ -z "$(_cwd_create "$W/fx8/clean.tcyr")" ] || { echo "FAIL: axis 8 self-test: a test_scratch name, a tree-relative READ, a comment or an empty name was flagged: $(_cwd_create "$W/fx8/clean.tcyr")"; st8=1; }
 [ "$st8" = 0 ] || FAIL=1
 # Two ways to be safe other than `test_scratch`, each an allowlist RULE that the gate re-checks
 # rather than takes on trust — `<file>|<rule>|<reason>`:
