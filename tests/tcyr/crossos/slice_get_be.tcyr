@@ -1,8 +1,9 @@
 # slice_get_be.tcyr — 6.7.18 (the user's D1): lib/slice.cyr's slice_get_be reads a 1..8-byte
 # big-endian field of a [u8] slice, every byte checked as `s[i]` checks one. The network parsers
 # take their multi-byte length and type fields through it. Its out-of-range side (exit 134,
-# `slice bounds violation`) is pinned by tests/gates/memory/net_parsers_read_through_slices.sh.
-# CHANGELOG [6.7.18]
+# `slice bounds violation`) is pinned by tests/gates/memory/net_parsers_read_through_slices.sh
+# (each parser's own check removed) and its edges (one byte past the end, i = -1, w = 0, w = 9) by
+# crossos/slice_read_trap_edges.tcyr (6.7.21). CHANGELOG [6.7.18]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -22,7 +23,8 @@ fn _be_group(): i64 {
     assert_eq(slice_get_be(&s, 1, 2), 0x1223, "w=2 at 1");
     assert_eq(slice_get_be(&s, 2, 4), 0x23344556, "w=4 at 2");
     assert_eq(slice_get_be(&s, 1, 3), 0x122334, "w=3 at 1");
-    assert_eq(slice_get_be(&s, 2, 8), 0x23344556677889 * 256 + 0x9A, "w=8 at 2: the field ends at the slice's last byte");
+    assert_eq(slice_get_be(&s, 2, 8), 0x23344556677889 * 256 + 0x9A,
+      "w=8 at 2: the field ends at the slice's last byte");
     assert_eq(slice_get_be(&s, 8, 2), 0x899A, "w=2 ending at the last byte");
     assert_eq(slice_get_be(&s, 9, 1), 0x9A, "w=1 at the last byte");
     store8(b, 0xFF); store8(b + 1, 0xFE);
