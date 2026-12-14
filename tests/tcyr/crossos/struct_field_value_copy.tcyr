@@ -263,6 +263,8 @@ var GZR: *RQ = &GFQ;
 var GZT: *HT12 = &GCT;
 var GZV = VB { &GFA };
 fn gzb(): *Box { return &GFA; }
+fn gzo(): *Outer { return &GFO; }
+fn gzr(): *RQ { return &GFQ; }
 var GXP: Pt = GZP.v;
 var GXW: Pt = (GZP.v);
 var GXC: Pt = gzb().v;
@@ -438,4 +440,12 @@ assert_eq(GLC.x * 10 + GLC.y + GLV.x * 1000 + GLV.y * 100, 5656, "after the firs
 assert_eq(GLQ.a + GLQ.b * 10 + GLQ.c * 100, 654, "after the first statement: 24 B through a *RQ global");
 assert_eq(GLT.a + GLT.b * 10 + GLT.c * 100, 987, "after the first statement: 12 B through a *HT12 global");
 assert_eq(GLT_G, 0x5A5A5A5A, "... the global after it untouched");
+
+test_group("a top-level by-value argument that is a field of a call's result passes the field (6.7.21)");
+# `fa_take(gp().v)` at top level pushed the field's FIRST WORD as the struct's address (SIGSEGV); in a fn it passed
+# the field. GFA.v is (1, 6) here; the callee writes its own copy (`p.x = 99`).
+assert_eq(fa_take(gzb().v), 16, "fa_take(gp().v), a : *Box call's field (was SIGSEGV)");
+assert_eq(GFA.v.x, 1, "... the callee's write does not reach the field");
+assert_eq(fa_mid(2, gzo().b.v, 3), 2334, "fa_mid(k, gp().b.v, j), a chain after the call, between scalars (was SIGSEGV)");
+assert_eq(fa_q(gzr().q), 651, "fa_q(gp().q), 24 B through a : *RQ call (was SIGSEGV)");
 var r = assert_summary();
