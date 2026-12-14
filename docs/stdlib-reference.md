@@ -1752,8 +1752,8 @@ pre-scan, no insertion-sort cutoff, no galloping. So `[1.0, NaN, 2.0]` sorted de
 `partial_cmp` gives `[2.0, 1.0, NaN]`, and `[0.5, NaN, 0.25, 0.75]` gives `[0.75, 0.5, NaN, 0.25]`
 (a top-down merge or an insertion sort gives other answers). Whatever the comparator answers, the
 result is a permutation of the input: no fault, no endless loop; at most `n·⌈log2 n⌉` comparisons.
-Pinned by `tests/tcyr/stdlib/sort_stable.tcyr` (800 arrays sorted through every form, hashed
-against a model of this rule).
+Pinned by `tests/tcyr/stdlib/sort_stable.tcyr` (800 arrays sorted through the words, vec and sized
+forms, hashed against a model of this rule; `f64_sort_stable` by its totalOrder rows).
 
 **Allocation.** The slice forms take the caller's scratch — `n` words (`n·esize` bytes for records),
 not overlapping the array — and allocate nothing. The vec forms take `n` words from an Allocator and
