@@ -516,21 +516,60 @@ fn memset(dst, val, n): i64 {
     return dst;
 }
 
-# Find first occurrence of byte c in first n bytes. Returns offset or -1.
+# Find first occurrence of byte c in first n bytes. Returns offset or -1 (n <= 0: -1).
+#
+# A word at a time, one path on every target: the 8-aligned words from the one holding s, each XORed
+# with c in every byte so a byte equal to c reads 0, the bytes before s forced non-zero, strlen's zero
+# test, and the index of the lowest flag (a true match) by a multiply. A word is read only while it
+# holds a byte below s + n and no match came before it, so every load is an aligned word holding a byte
+# the byte loop read — no page, and no MMU-off access, is new; a hit at or past n is no hit. c outside
+# 0..255 matches no byte: -1 at once, the byte loop's answer without its scan. CHANGELOG [6.7.21]
 fn memchr(s: cstring, c, n): i64 {
-    for (var i = 0; i < n; i = i + 1) {
-        if (load8(s + i) == c) { return i; }
+    if (n <= 0) { return 0 - 1; }
+    if (c < 0 || c > 255) { return 0 - 1; }
+    var lo = 0x0101010101010101;
+    var hi = 0x8080808080808080;
+    var cc = c * lo;
+    var a = s & (0 - 8);
+    var x = (load64(a) ^ cc) | ((1 << ((s & 7) << 3)) - 1);
+    while (((x - lo) & ~x & hi) == 0) {
+        a = a + 8;
+        if (a - s >= n) { return 0 - 1; }
+        x = load64(a) ^ cc;
     }
-    return 0 - 1;
+    var z = (x - lo) & ~x & hi;
+    var m = 0x0001020304050607;
+    var r = a - s + ((((z & (0 - z)) >> 7) * m) >> 56);
+    if (r >= n) { return 0 - 1; }
+    return r;
 }
 
-# Find first occurrence of byte c in null-terminated string. Returns offset or -1.
+# Find first occurrence of byte c in null-terminated string. Returns offset or -1; c == 0 is -1 (the
+# NUL is never a match), as is c outside 0..255.
+#
+# memchr's word scan with the NUL and c tested in the same word: the lowest flag of the two zero tests
+# OR'd is the first NUL or the first c (each test's lowest flag is a true zero, and a false flag lies
+# above its own test's lowest), and the byte there says which. Aligned words holding bytes of the
+# string only, on every target. CHANGELOG [6.7.21]
 fn strchr(s: cstring, c): i64 {
-    var i: i64 = 0;
-    while (load8(s + i) != 0) {
-        if (load8(s + i) == c) { return i; }
-        i = i + 1;
+    if (c <= 0 || c > 255) { return 0 - 1; }
+    var lo = 0x0101010101010101;
+    var hi = 0x8080808080808080;
+    var cc = c * lo;
+    var a = s & (0 - 8);
+    var lm = (1 << ((s & 7) << 3)) - 1;
+    var w = load64(a);
+    var v = w | lm;
+    var x = (w ^ cc) | lm;
+    while (((((v - lo) & ~v) | ((x - lo) & ~x)) & hi) == 0) {
+        a = a + 8;
+        v = load64(a);
+        x = v ^ cc;
     }
+    var z = (((v - lo) & ~v) | ((x - lo) & ~x)) & hi;
+    var m = 0x0001020304050607;
+    var r = a - s + ((((z & (0 - z)) >> 7) * m) >> 56);
+    if (load8(s + r) == c) { return r; }
     return 0 - 1;
 }
 

@@ -40,8 +40,13 @@
 #      (NULs below x, 0xFF below y, the bytes after the NULs different), 0 for a byte flipped or y ending at
 #      every position, and for y one byte longer (6.7.21: aligned words, the bytes before x and y forced to
 #      0xFF, when they are equal mod 8; a byte loop otherwise)
+#   H  memchr at s offset 0..7 (one digit each), every n 0..64: the byte below s and from s + n up -> -1,
+#      at every position -> that position (6.7.21: aligned words from the one holding s, on every target)
+#   Z  strchr at s offset 0..7, every length 0..64: the byte below s and after the NUL -> -1, at every
+#      position -> that position (6.7.21: the NUL and c tested in the same aligned word)
 # A wrong byte writes 'x'; a fault stops the stream (QEMU then runs to the timeout). Expected
-# serial: "S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567E01234567Q01234567", compared whole, so
+# serial: "S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567E01234567Q01234567"
+# "H01234567Z01234567" (one string), compared whole, so
 # an image that prints nothing (or stops early) cannot pass. Exit 77 (a SKIP, never a pass)
 # without qemu-system-aarch64; a FAIL instead under CYRIUS_REQUIRE_BOOT=1, as
 # scripts/qemu-boot-gate.sh does.
@@ -65,7 +70,10 @@
 # equal-mod-8 arm taken for every pair (a2 loaded unaligned) -> Q2"E0"; 6.7.20's byte loop is green. streq
 # (Q3 = Q2"E01234567"): aarch64 taking the x86 / cx / PE arm (unaligned words) -> Q3"Q" (d 0, offset 1
 # faults); the equal-mod-8 arm taken for every pair -> Q3"Q0" (d 1 faults); its mask of the bytes before x
-# dropped -> Q3"Qx1234567"; 6.7.20's streq (strlen twice, then memeq) is green.
+# dropped -> Q3"Qx1234567"; 6.7.20's streq (strlen twice, then memeq) is green. memchr / strchr
+# (Q4 = Q3"Q01234567"): memchr reading words from s itself (unaligned) -> Q4"H0" (offset 1 faults); its
+# mask of the bytes below s dropped -> Q4"H0xxxxxxxZ01234567"; strchr reading from s itself -> Q4"H01234567Z0";
+# strchr's mask dropped -> Q4"H01234567Z0xxxxxxx"; 6.7.20's byte loops are green.
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: mem_chunks_bare_metal_aarch64: cannot cd to $R"; exit 1; }
@@ -266,6 +274,53 @@ fn seq_all(b, d): i64 {
     }
     return ok;
 }
+# memchr at s = b + 8 + off, every n 0..64: 35 in the 8 bytes below s and from s + n up -> -1; 35 at
+# every position below n -> that position.
+fn chr_all(b, off): i64 {
+    var ok = 1;
+    var s = b + 8 + off;
+    var n = 0;
+    while (n <= 64) {
+        var k = 0;
+        while (k < 128) { store8(b + k, 35); k = k + 1; }
+        k = 0;
+        while (k < n) { store8(s + k, 97 + (k & 15)); k = k + 1; }
+        if (memchr(s, 35, n) != 0 - 1) { ok = 0; }
+        var p = 0;
+        while (p < n) {
+            store8(s + p, 35);
+            if (memchr(s, 35, n) != p) { ok = 0; }
+            store8(s + p, 97 + (p & 15));
+            p = p + 1;
+        }
+        n = n + 1;
+    }
+    return ok;
+}
+# strchr at s = b + 8 + off, every length n 0..64: 35 in the 8 bytes below s and after the NUL -> -1; 35
+# at every position below n -> that position.
+fn schr_all(b, off): i64 {
+    var ok = 1;
+    var s = b + 8 + off;
+    var n = 0;
+    while (n <= 64) {
+        var k = 0;
+        while (k < 128) { store8(b + k, 35); k = k + 1; }
+        k = 0;
+        while (k < n) { store8(s + k, 97 + (k & 15)); k = k + 1; }
+        store8(s + n, 0);
+        if (strchr(s, 35) != 0 - 1) { ok = 0; }
+        var p = 0;
+        while (p < n) {
+            store8(s + p, 35);
+            if (strchr(s, 35) != p) { ok = 0; }
+            store8(s + p, 97 + (p & 15));
+            p = p + 1;
+        }
+        n = n + 1;
+    }
+    return ok;
+}
 fn mark(ok, off): i64 {
     if (ok == 1) { uart(48 + off); } else { uart(120); }
     return 0;
@@ -346,6 +401,18 @@ fn kmain(): i64 {
         mark(seq_all(b, d), d);
         d = d + 1;
     }
+    uart(72);
+    off = 0;
+    while (off <= 7) {
+        mark(chr_all(b, off), off);
+        off = off + 1;
+    }
+    uart(90);
+    off = 0;
+    while (off <= 7) {
+        mark(schr_all(b, off), off);
+        off = off + 1;
+    }
     uart(10);
     power_off();
     while (1 == 1) { }
@@ -373,10 +440,10 @@ QR=0
 timeout 60 "$QEMU" -M virt -cpu cortex-a72 -m 128M -display none -monitor none -no-reboot \
     -serial "file:$T/serial" -kernel "$T/k.elf" > "$T/qemu.out" 2>&1 || QR=$?
 OUT=$(tr -d '\r\n' < "$T/serial" 2>/dev/null || true)
-WANT=S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567E01234567Q01234567
+WANT=S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567E01234567Q01234567H01234567Z01234567
 if [ "$OUT" != "$WANT" ]; then
     echo "FAIL: mem_chunks_bare_metal_aarch64: the image wrote '$OUT' (QEMU exit $QR), want '$WANT' — the stream stops where a case faulted (an unaligned access on MMU-off Device memory); 'x' is a wrong byte"
     exit 1
 fi
-echo "PASS: mem_chunks_bare_metal_aarch64 (an aarch64 kernel image with the MMU off runs memset at every dst offset and n 0-64, memcpy and forward / backward memmove co-aligned and at every dst - src mod 8, n 8-64, strlen at every s offset, n 0-64, memeq and streq at every offset and every difference mod 8, n 0-40: every access is aligned)"
+echo "PASS: mem_chunks_bare_metal_aarch64 (an aarch64 kernel image with the MMU off runs memset at every dst offset and n 0-64, memcpy and forward / backward memmove co-aligned and at every dst - src mod 8, n 8-64, strlen at every s offset, n 0-64, memeq and streq at every offset and every difference mod 8, n 0-40, and memchr / strchr at every offset, n 0-64: every access is aligned)"
 exit 0

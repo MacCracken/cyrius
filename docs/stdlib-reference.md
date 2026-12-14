@@ -22,8 +22,8 @@ Memory and string operations on null-terminated C strings.
 | `memcpy` | `memcpy(dst, src, n) → dst` | Copy n bytes; the ranges must not overlap |
 | `memmove` | `memmove(dst, src, n) → dst` | Copy n bytes, correct for any overlap (6.7.19) |
 | `memset` | `memset(dst, val, n) → dst` | Fill n bytes with the low byte of val |
-| `memchr` | `memchr(s, c, n) → idx/-1` | Find byte in buffer |
-| `strchr` | `strchr(s, c) → idx/-1` | Find byte in string |
+| `memchr` | `memchr(s, c, n) → idx/-1` | Find byte in buffer. Aligned words from the one holding `s` (6.7.21), none past `s + n - 1`; c outside 0..255 is -1 without a scan |
+| `strchr` | `strchr(s, c) → idx/-1` | Find byte in string; -1 for c 0 (the NUL is never a match) and c outside 0..255. Aligned words, the NUL and c tested together (6.7.21) |
 | `print_num` | `print_num(n)` | Print decimal integer to stdout |
 | `println` | `println(s)` | Print string + newline to stdout |
 
