@@ -65,7 +65,9 @@
 #   F27 the entry src/main.cyr opened after b.cyr (a SELF publish of the unit): b.cyr keeps the note
 #   F28 b opened while the unit is clean, then d.cyr broken on disk and saved: b.cyr gets the note
 #   F30 (6.7.20, a8) a nested project whose cyrius.cyml cannot be read (mode 000; a dangling link) is
-#       still ITS project's root: its file is checked from there, never from the project above
+#       still ITS project's root: its file is checked from there, never from the project above;
+#       F30b the parent's unit walk stops at it too: a file of the parent that only a file under the
+#       nested project includes is checked ITSELF, from the parent — never through the nested file
 #   F29 b.cyr leaves the unit (src/main.cyr's include of it removed) and is saved, its own unit now:
 #       d.cyr's save does not clear b.cyr's own errors; F29b b.cyr named by `[lsp] skip` mid-session:
 #       d.cyr's save sends it no note
@@ -114,6 +116,8 @@
 #   the unit's other open documents given no note  F8 F24 F25 F27 F28
 #   an open document's record under its old unit kept  F29
 #   a SKIP / NOTE publish keeping the document's unit record  F29b
+#   _cu_walk's nested-project probe back to `file_exists(<dir>/cyrius.cyml) == 1` (the 6.7.20 w3lib
+#       review)  F30b (src/frag.cyr checked through sub/use.cyr, src/dfrag.cyr through dsub/use.cyr)
 # THE SHELL: the gate re-runs itself under `bash -eo pipefail` (GitHub's `run:` semantics), as
 # lsp_diagnostics_file_column.sh does; `CY_LSP_GATE_INNER=1` keeps the shell that started it. A
 # pipeline that can end early is written so its status is never the verdict (6.7.15's lesson: the
@@ -395,6 +399,32 @@ grep -q " | cwd=$W/pn |" "$W/r30.shim" && f30=1
 if [ "$f30" = 0 ]; then
     ok "F30 a nested project's mode-000 / dangling cyrius.cyml marks ITS root (checked from pn/sub, pn/dsub — never from the project above)"
 else fail "F30 runs: $(tr '\n' ';' < "$W/r30.shim" | cut -c1-600)"; fi
+
+# ── F30b: the PARENT's unit walk stops at such a nested project (6.7.20's a8, the w3lib review) ──
+# F30 opens files inside the nested projects, so it never reaches the parent's walk (_cu_walk), whose
+# nested-project boundary was a file_exists probe: 0 for a mode-000 or dangling manifest, so the walk
+# entered pn/sub and pn/dsub and made their files pn's units — pn/src/frag.cyr, which only
+# pn/sub/use.cyr includes, was checked through sub/use.cyr from pn. The nested files are not pn's:
+# frag.cyr (and dfrag.cyr, the dangling twin) is included by nothing of pn's, so it is checked itself.
+printf 'include "src/frag.cyr"\nsyscall(60, frag_v());\n' > "$W/pn/sub/use.cyr"
+printf 'include "src/dfrag.cyr"\nsyscall(60, dfrag_v());\n' > "$W/pn/dsub/use.cyr"
+printf 'fn frag_v(): i64 { return 0; }\n' > "$W/pn/src/frag.cyr"
+printf 'fn dfrag_v(): i64 { return 0; }\n' > "$W/pn/src/dfrag.cyr"
+chmod 000 "$W/pn/sub/cyrius.cyml"
+{ trap '' PIPE; start; open_msg Open "$W/pn/src/frag.cyr"; open_msg Open "$W/pn/src/dfrag.cyr"; stop; true; } 2> /dev/null | serve "$W/r30b"
+chmod 644 "$W/pn/sub/cyrius.cyml"
+f30b=0
+if [ "$(id -u)" = 0 ]; then
+    echo "  SKIP: F30b's mode-000 half — running as root (uid 0 reads a mode-000 file); the dangling half still runs"
+else
+    grep -qF "run: check --with-deps --no-redirect src/frag.cyr | cwd=$W/pn |" "$W/r30b.shim" || f30b=1
+    grep -qF " sub/use.cyr | cwd=$W/pn |" "$W/r30b.shim" && f30b=1
+fi
+grep -qF "run: check --with-deps --no-redirect src/dfrag.cyr | cwd=$W/pn |" "$W/r30b.shim" || f30b=1
+grep -qF " dsub/use.cyr | cwd=$W/pn |" "$W/r30b.shim" && f30b=1
+if [ "$f30b" = 0 ]; then
+    ok "F30b pn's walk stops at pn/sub (mode 000) and pn/dsub (dangling): src/frag.cyr and src/dfrag.cyr are checked themselves, never through the nested files"
+else fail "F30b runs: $(tr '\n' ';' < "$W/r30b.shim" | cut -c1-600)"; fi
 
 # ── p3: discovered entries (no [build] entry) ───────────────────────────────────────────────
 P=$W/p3
