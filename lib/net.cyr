@@ -595,7 +595,7 @@ fn _net_set_timeo(fd, opt, secs, usecs): i64 {
     #ifdef CYRIUS_TARGET_WIN
     # Windows takes a DWORD of MILLISECONDS, not a timeval. 0 still means "never time out", so a
     # sub-millisecond remainder rounds UP: 500 us must not become 0 = block forever.
-    if (secs < 0 || usecs < 0) { return 0 - 22; }              # EINVAL, as Linux says for a bad timeval
+    if (secs < 0 || usecs < 0) { return 0 - 22; }              # EINVAL: a DWORD holds neither
     var ms = secs * 1000 + (usecs + 999) / 1000;
     if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
     var dw[8];
@@ -673,6 +673,19 @@ fn _net_agnos_get_tmo(tbl, fd): i64 {
     if (e < 0) { return e; }
     return (_agnos_sock_tmo(tbl, fd) + 999) / 1000;
 }
+
+# agnos: record a `secs`.`usecs` deadline for tagged socket `fd` in the syscall peer's table `tbl`
+# (0 / 0: back to the peer's 30 s default): 0, _net_agnos_sock_err's refusal for an fd that is no
+# socket, or -EINVAL (22) for a negative timeout, as the Windows arm.
+# ⛔ 6.7.21 — WHY. Both failures were the peer's -1 (EPERM), where every other agnos net arm and
+# Linux answer -EBADF / -ENOTSOCK for the fd. CHANGELOG [6.7.21]
+fn _net_agnos_set_tmo(tbl, fd, secs, usecs): i64 {
+    var e = _net_agnos_sock_err(fd);
+    if (e < 0) { return e; }
+    var us = secs * 1000000 + usecs;
+    if (us < 0) { return 0 - 22; }
+    return _agnos_sock_set_tmo(tbl, fd, us);
+}
 #endif
 
 # Create a TCP socket. Returns Result(fd). On AGNOS the "fd" is a tagged
@@ -739,7 +752,7 @@ fn sock_set_recv_timeout(fd, secs, usecs): i64 {
     # like SO_RCVTIMEO. ⚠ secs = usecs = 0 restores the peer's 30 s default rather
     # than meaning "never" as on Linux — an agnos socket read is always bounded.
     # (This was a no-op that ignored `secs` until v6.6.7.) CHANGELOG [6.6.7]
-    return _agnos_sock_set_tmo(&_agnos_sock_rcvto_us, fd, secs * 1000000 + usecs);
+    return _net_agnos_set_tmo(&_agnos_sock_rcvto_us, fd, secs, usecs);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     # A timeval on POSIX, a DWORD of milliseconds on Windows — _net_set_timeo owns the layouts.
@@ -762,7 +775,7 @@ fn sock_set_send_timeout(fd, secs, usecs): i64 {
     # (agnos 1.57.13) each call is also handed the window left as its ceiling (6.7.11).
     # secs = usecs = 0 restores the 30 s default. (This comment used to claim a "poll path"
     # that did not exist and the call ignored `secs`, until v6.6.7.) CHANGELOG [6.6.7]
-    return _agnos_sock_set_tmo(&_agnos_sock_sndto_us, fd, secs * 1000000 + usecs);
+    return _net_agnos_set_tmo(&_agnos_sock_sndto_us, fd, secs, usecs);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     return _net_set_timeo(fd, SO_SNDTIMEO, secs, usecs);
