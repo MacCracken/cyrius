@@ -420,7 +420,7 @@ fi
 # consumed and not judged.
 echo "Y14-Y22. an explicit generic call with a refused type argument: refused once (D27 not after it)"
 GTH="${H}struct Pt { x; y; }\nstruct Box<T> { v: T; }\nfn g<T>(p: *T): i64 { return load64(p); }\nfn g2<T, U>(p: *T, q: *U): i64 { return load64(p); }\nfn mkv(): f64v2 { return f64v2_make(1, 2); }\n"
-GTF="generic type-args must be a scalar (i8/i16/i32/i64) or a struct"
+GTF="generic type-args must be a scalar (i8/i16/i32/i64/f32/f64) or a struct"
 Y14B="${H}fn g<T>(p: *T): i64 { return load64(p); }\nfn main(): i64 {\n    var b: f64v2 = f64v2_make(42, 7); return g<f64v2>(b);\n}\n${E}"
 refused Y14 "Y14 the filed repro verbatim, g<f64v2>(b) (+ D27 naming g\$i before)" "$Y14B" x86 "$GTF"
 [ -n "$A64" ] && refused Y14a "Y14 on aarch64" "$Y14B" a64 "$GTF"

@@ -238,7 +238,9 @@ matches the **whole** name:
 parameter IS its argument: in `g<f64>`, `var y: T` and a parameter `x: T` are `f64`s (their `+`
 is a float add; the parameter still arrives in an integer register, as a non-generic `x: f64`
 does), a `: T` return is an `f64` return, typed `f64` at every call (6.7.9), and `var a: T[N]`
-holds `f64`s; in `g<i8>`, `var y: T` sign-extends like any `i8`. (Before
+holds `f64`s; in `g<f32>` (6.7.21) they are `f32`s — single-precision arithmetic, `var a: T[N]` holds
+4-byte `f32`s, and a `: T` return carries binary32 typed `f32` at every call (a fn still cannot be
+declared `: f32`); in `g<i8>`, `var y: T` sign-extends like any `i8`. (Before
 6.6.16 `T = f64` made a 9-byte untyped word and `T = i8` / `i16` / `i32` loaded
 zero-extended; before 6.6.17 an instance INLINED at a call inside a fn — a one-statement
 body such as `return sizeof(T);` or a generic forwarding its `T` — still ran as the `i64` base,
@@ -8553,8 +8555,34 @@ is a float multiply and `var v = gid(h);` declares an `f64` (6.7.9; before it th
 call ran the i64 base — `dbl(h)` with `x + x` added the double's bits — and its
 result was an untyped word, so `gid(h) * 2.0` multiplied the bits as integers with
 a warning; so did `gg<f64>(&q) * 2.0`, a `T` named only in the return). The same
-WHOLE-argument rule holds — `g(h * 2.0)` infers `i64` — and an `f32` is not a type
-argument, so `g(f)` with `f: f32` infers `i64`. A **generic method** binds its
+WHOLE-argument rule holds — `g(h * 2.0)` infers `i64`. An **f32** argument binds `T = f32`
+the same way (6.7.21, the user's decision D8, 2026-12-14) — an `f32` local, parameter or
+global, a closure's captured `f32`, a call at an `f32` instance (`g(g(f))`), and through a
+`p: *T` a `*f32` / `&f` — and calls the `f32` instance, exactly as `g<f32>(f)` does: its
+`x: T` / `var r: T` are `f32` slots (an `f64` value written into one rounds once, as into
+any `f32`; an integer constant warns), `x + x` is a single-precision add, `sizeof(T)` is 4,
+`Box<f32>`'s `T` field is 4 packed bytes, and a `: T` return carries binary32 in the
+register an `f64` return uses, typed `f32` at every call spelling — `var v = g(f);`, a
+destructure's `(T, i64)` element, an untyped global, an if-expression branch. A float
+literal stays `f64`, and a scalar `f32` field infers `i64` as an `f64` one does. Through
+6.7.20 `g<f32>(f)` was refused (*unknown type 'f32' as a type argument*) and `g(f)` ran
+the `i64` instance on the bits: **an existing `g(f)` with `f: f32` now runs the `f32`
+instance** — float math where it was integer math on the bit pattern. A `: f32` return
+type stays refused (6.7.16's D9): only a `: T` at an `f32` instance returns one.
+There is no per-type specialization syntax (the agent default a7, 6.7.21): a body that
+needs a different formula at each precision branches on `sizeof(T)`, which is a constant
+in each instance, each arm typed by `T` —
+
+```
+fn scale<T>(x: T): T {
+    var r: T = x;
+    if (sizeof(T) == 4) { var k: T = 0.5; r = x * k; }     # the f32 formula
+    else { var k2: T = 0.25; r = x * k2; }                 # the f64 formula
+    return r;
+}
+```
+
+A **generic method** binds its
 type parameters from its arguments exactly as its free spelling does: a struct
 argument (`p.pick(q)` calls `P_pick$Q`, as `P_pick(p, q)` does), an `f64` one
 (`p.id(h)` calls the `f64` instance, 6.7.9), a struct carrier (`p.cm(b)` with
@@ -8610,9 +8638,9 @@ parameter, capture or global, a `: *i32` call, a field declared `*i32` — binds
 its own type, so `second(pa)` with `fn second<T>(p: *T): i64 { return *(p + 1); }` and
 `pa: *i32` calls `second$i32` and reads `pa[1]`, and `gd(&h)` with `h: f64` calls the `f64`
 instance (an `f64` result), exactly as `second<i32>(pa)` / `gd<f64>(&h)` do. Through 6.7.14
-they ran the i64 base: `sizeof(T)` 8, `p + 1` stepping 8 bytes and `*p` reading 8. A pointee
-that is no type argument — `*u8` .. `*u64`, `*f32`, `*bool` — and `*i64` bind `i64`, as an
-`f32` value does; through `x: T` no pointer binds. A typed pointer plus or minus `n` is still
+they ran the i64 base: `sizeof(T)` 8, `p + 1` stepping 8 bytes and `*p` reading 8. A `*f32`
+binds `f32` (6.7.21, with D8 above). A pointee that is no type argument — `*u8` .. `*u64`,
+`*bool` — and `*i64` bind `i64`; through `x: T` no pointer binds. A typed pointer plus or minus `n` is still
 that pointer (6.7.15, the user's decision D23 A, 2026-10-18): through `p: *T`, `g(ps + 1)`,
 `g(1 + ps)`, `g((ps) - 1)`, `g(w.p + 1)` bind what `ps` / `w.p` point at, and a `*i32`'s
 `pa + 1` binds `i32` — through 6.7.14 each ran the i64 base (`p + 1` stepping 8 for a 24-byte
@@ -8701,10 +8729,10 @@ diagnostic, and `fn f(a: Box<Box<Pt>>, b: i64)` was refused naming `b`). Inside 
 parameter may be **forwarded** — `fn outer<T>(p: T) { return inner<T>(p); }` calls
 `inner`'s instance for whatever `T` is bound to (v6.6.8; before that `T` read as
 "no type" and the call silently hit the i64 base, returning 0 for a struct `T`). A
-type argument is a struct, `i8`/`i16`/`i32`/`i64`, `f64`, or a type parameter in
-scope — the same names a return type accepts; anything else (an undeclared name, a
-variable, `u8`..`u64`, `bool`, `ptr`, `f32`, an enum name) is a compile error naming
-it (v6.6.8; an enum's values are i64, so write `i64`) — with type arguments of its own too:
+type argument is a struct, `i8`/`i16`/`i32`/`i64`, `f32`/`f64`, or a type parameter in
+scope — the names a return type accepts, plus `f32` (6.7.21, D8: a type argument but still no
+return type); anything else (an undeclared name, a variable, `u8`..`u64`, `bool`, `ptr`, an
+enum name) is a compile error naming it (v6.6.8; an enum's values are i64, so write `i64`) — with type arguments of its own too:
 `g<Nonexist<u8>>(0)` is *unknown type 'Nonexist' as a type argument*, and a type parameter
 written with arguments (`h<T<u8>>`) is *a type parameter takes no type arguments* (6.7.14;
 both ran the i64 base). So is one written with arguments in any annotation — `fn g<U>(u: U<Nope>)`, `var l: U<i8>`,
@@ -8775,7 +8803,8 @@ dispatch — `T` is resolved entirely at compile time. With monomorphization tur
 `<`: *explicit type arguments need monomorphization (CYRIUS_MONOMORPH=0 turns it off)*, once, and read as the base
 call, so nothing cascades (6.7.17, the user's D7; it was *undefined function 'g'*, or *'Pt.m' is not a generic
 method*). An instance is named by its
-type argument — `i8` / `i16` / `i32` / `f64` for a scalar, the struct's own name
+type argument — `i8` / `i16` / `i32` / `f32` / `f64` for a scalar (`f32` is `g$f32`, never the
+`i32` instance), the struct's own name
 for a struct — and a struct named exactly like a scalar (`struct f64`, which
 `add<f64>` then binds) is marked `.f64`, so a scalar type argument never shares an
 instance with a struct one (6.7.11: `add<f64>` was `add$i`, the instance of a `struct i`

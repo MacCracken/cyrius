@@ -807,7 +807,7 @@ fn _rp_patch_here(S): i64 {
 # that return's reload, NOP-filled the box too: a `: f64` fn returned the caller's xmm0.
 # CHANGELOG [6.7.20]
 fn _ret_box_f64(S, rs): i64 {
-    if (rs == 0 - 9) {
+    if (rs == 0 - 9 || rs == 0 - 10) {   # 6.7.21: an f32 instance's `: T` too (binary32 in xmm0's low word)
         _IR_REC0(S, IR_RAW_EMIT);
         EMOVQ_X0_A(S);
     }

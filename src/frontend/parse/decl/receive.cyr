@@ -56,6 +56,7 @@ fn _var_rhs_wsid(S, ti): i64 {
     if (fi < 0) { return 0; }
     var rs = GFRS(S, fi);
     if (rs == 0 - 9) { return rs; }
+    if (rs == 0 - 10) { return rs; }   # 6.7.21 (D8): `var a = (gid(f));`
     if (e != 5) { return 0; }
     if (rs <= 0) { return 0; }
     if (rs > 2047) { return 0; }

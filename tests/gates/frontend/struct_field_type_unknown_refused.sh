@@ -368,7 +368,7 @@ fn main(): i64 {
 }
 syscall(60, main());
 VEOF
-UTA="as a type argument (a type argument is a struct, i8/i16/i32/i64, f64, or a type parameter in scope)"
+UTA="as a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)"
 repro7() {   # <name> <what>: the filed repro's seven positions, once each, at their places, and nothing else
     n=$(grep -c '^error' "$T/$1.err")
     k=0

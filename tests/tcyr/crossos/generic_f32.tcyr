@@ -1,0 +1,288 @@
+# generic_f32.tcyr — 6.7.21 (the user's decision D8, 2026-12-14: "Yes, bind T = f32"): `f32` is a type argument, and an
+# f32 argument with no `<..>` binds T = f32, as an f64 argument binds f64 (6.7.9) and a pointer its scalar (6.7.15's
+# D11 (a)). Through 6.7.20 `g<f32>(x)` was refused "unknown type 'f32' as a type argument", and `g(f)` with `f: f32`
+# ran the i64 instance on the bits — so one source could not serve both float precisions.
+#
+# The f32 instance is the f64 one at four bytes: `x: T` and `var r: T` are f32 slots (an f64 value written into one
+# rounds once, an integer constant warns), its arithmetic and comparisons are single precision, `Box<f32>`'s `T` field
+# is 4 packed bytes, sizeof(T) is 4, and a `: T` return carries binary32 in an f64's return register (xmm0 on the x86
+# family, x0 on aarch64, cx's r0), typed f32 at every call spelling. What binds T = f32 (each the WHOLE argument, the
+# 6.7.9 rule): an f32 local, parameter or global, a closure's captured f32, a call at an f32 instance, and through
+# `p: *T` a `*f32` local, global or field chain and `&f`. A scalar f32 FIELD infers i64, as an f64 field does (the
+# guide's whole-argument rule). `fn f(): f32` stays refused (6.7.16's D9). There is no specialization syntax: a body
+# that differs per precision branches on `sizeof(T)` (the agent default a7). Filed:
+# docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.md
+#
+# Every f32 expectation is a BIT PATTERN: `bw(x)` hands the value's raw word back untyped, so an f64 result (or any
+# upper-word garbage) cannot pass for an f32 one. Run on x86_64 / IR / DCE / aarch64 / cx / PE by
+# tests/gates/frontend/generic_f32_type_arg.sh, on the four hardware hosts by the release gate's cross-OS leg.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+
+# The filed repro's two fns, verbatim.
+fn p0_twice<T>(x: T): T { var r: T = x + x; return r; }
+fn p0_generic(): i64 { var a: f32 = 1.5; var b: f32 = p0_twice<f32>(a); return load32(&b); }
+
+fn bw(x): i64 { return x; }
+fn g3_gid<T>(x: T): T { return x; }
+fn g3_gid2<T>(x: T, k): T { return x; }
+fn g3_gg<T>(q): T { return load32(q); }
+fn g3_dbl<T>(x: T): T { return x + x; }
+fn g3_gid3<T>(x: T, a, b): T { return x; }                     # three params: never inlined
+fn g3_dbl3<T>(x: T, a, b): T { var y = x + x; return y; }
+fn g3_g2<T, U>(x: T, y: U): U { return y; }
+fn g3_rr<T>(x: T, n): T { if (n == 0) { return x; } return g3_rr(x, n - 1); }
+fn g3_gpt<T>(x: T, q: *T): *T { return q; }
+fn g3_gk<T>(x: T, a, b): f64 { var r: f64 = 2.5; return r; }   # a concrete f64 return
+fn g3_viap(x: f32): i64 { var two: f32 = 2.0; return bw(g3_gid(x) * two); }   # T from an f32 parameter
+fn g3_tail<T>(h: T): T { return g3_gid(h); }                    # a tail-shaped return between instances
+fn g3_tail3<T>(h: T): T { return g3_gid3(h, 1, 2); }
+fn g3_taili(h: f32) { return g3_gid(h); }                        # into an untyped return: the bits
+fn g3_fwd(h: f32): i64 { var two: f32 = 2.0; return bw(g3_later(h) * two); }   # the generic is defined below
+fn g3_sqb(x: f32): i64 { var y: f32 = x * x; return load32(&y); }
+fn g3_gp<T>(q: *T): T { return *q; }
+fn g3_sz<T>(x: T): i64 { return sizeof(T); }
+fn g3_szp<T>(q: *T): i64 { return sizeof(T); }
+fn g3_conv<T>(x: f64): T { var r: T = x; return r; }           # an f64 into `var r: T` rounds once
+fn g3_k<T>(x: T): T { var y: T = x + x; return y; }
+fn g3_lit<T>(x: T): T { return 1.5; }                           # an f64 literal returned at T = f32 rounds
+fn g3_lit3<T>(x: T, a, b): T { var h: f64 = 2.5; return h; }    # an f64 local returned, out of line
+fn g3_mm<T>(x: T): (T, i64) { return (x, 7); }
+fn g3_mm1<T>(x: T): (T, i64) { return (1.5, 7); }               # an f64 element at T = f32 rounds
+fn g3_mm3<T>(x: T, a, b): (i64, T) { var h: f64 = 2.5; return (7, h); }
+fn g3_arr<T>(x: T): T { var a: T[4]; a[1] = x; a[2] = x + x; var r: T = a[1] + a[2]; return r; }
+fn g3_ptr<T>(x: T): T { var y: T = x; var p: *T = &y; var r: T = *p + *p; return r; }
+fn g3_cmp<T>(a: T, b: T): i64 { if (a < b) { return 1; } if (a == b) { return 2; } return 3; }
+fn g3_neg<T>(x: T): T { var z: T = 0.0; var r: T = z - x; return r; }
+fn g3_div<T>(a: T, b: T): T { var r: T = a / b; return r; }
+fn g3_comp<T>(x: T): T { var r: T = x; r += x; r *= x; return r; }
+fn g3_pp<T>(pp: **T): T { var r: T = **pp; return r; }
+# The sharira / glam shape (the issue's "one thing for the design"): one source, a different formula per precision —
+# no specialization syntax; `sizeof(T)` tells the instances apart (a7), each arm typed by T.
+fn g3_acos<T>(x: T): T {
+    var r: T = x;
+    if (sizeof(T) == 4) { var c: T = 2.0; r = x * c; }        # "the polynomial at f32"
+    else { var c2: T = 3.0; r = x * c2; }                      # "the true function at f64"
+    return r;
+}
+
+struct G3Box<T> { v: T; w: T; }
+fn g3_bsum<T>(b: *G3Box<T>): T { var r: T = b.v + b.w; return r; }
+fn g3_bx<T>(b: G3Box<T>): T { var r: T = b.v * b.w; return r; }   # T through its struct carrier
+
+trait G3Show { fn show(self): i64; }
+impl G3Show for i64 { fn show(self): i64 { return 3; } }
+impl G3Show for f64 { fn show(self): i64 { return 5; } }
+impl G3Show for f32 { fn show(self): i64 { return 4; } }
+fn g3_bnd<T: G3Show>(x: T): i64 { return x.show(); }
+fn g3_bnd3<T: G3Show>(x: T, a, b): i64 { var r = x.show(); return r + a + b; }   # never inlined
+
+struct G3P { v; }
+impl G3P {
+    fn id<V>(self, w: V): V { return w; }
+    fn id2<V>(self, w: V, k): V { return w; }
+    fn dbl<V>(self, w: V): V { return w + w; }
+    fn me(self): G3P { var r = G3P { 7 }; return r; }
+}
+struct G3W { v: G3P; n; pf: *f32; }
+
+var G3_F: f32 = 1.5;
+var G3_P = G3P { 1 };
+# The declaration zone (before the first statement) types an untyped global from an f32 instance's result.
+var G3_Z1 = g3_gid(G3_F);
+var G3_Z2 = g3_gid<f32>(G3_F);
+var G3_Z3 = (g3_gid(G3_F));
+var G3_Z4 = G3_P.id(G3_F);
+var G3_ZA, G3_ZB = g3_mm<f32>(G3_F);
+var G3_ZC, G3_ZD = g3_mm(G3_F);
+
+# A captured f32 binds f32, as the f32 local it captures does.
+fn g3c_mc(): i64 { var h: f32 = 1.5; var two: f32 = 2.0; var f = || bw(g3_gid(h) * two); return fncall0(f); }
+fn g3c_dbl(): i64 { var h: f32 = 1.5; var f = || bw(g3_dbl(h)); return fncall0(f); }
+fn g3c_sz(): i64 { var h: f32 = 1.5; var f = || g3_sz(h); return fncall0(f); }
+fn g3c_prm(h: f32): i64 { var f = || bw(g3_dbl3(h, 1, 2)); return fncall0(f); }
+fn g3c_bnd(): i64 { var h: f32 = 1.5; var f = || g3_bnd(h); return fncall0(f); }
+
+fn run(): i64 {
+    var f: f32 = 1.5;
+    var h: f64 = 1.5;
+    var F2: f32 = 2.0;
+    var F05: f32 = 0.5;
+
+    test_group("the filed repro");
+    assert_eq(p0_generic(), 0x40400000, "p0_generic(): p0_twice<f32>(1.5) is 3.0f (was refused)");
+
+    test_group("the filed shapes: inferred, explicit, T only in the return");
+    assert_eq(bw(g3_gid(f) * F2), 0x40400000, "g3_gid(f) * F2 (inferred)");
+    assert_eq(bw(g3_gid2(f, 1) * F2), 0x40400000, "g3_gid2(f, 1) * F2 (an integer last argument)");
+    assert_eq(bw(g3_gg<f32>(&f) * F2), 0x40400000, "g3_gg<f32>(&f) * F2 (T only in the return)");
+    assert_eq(bw(g3_gid<f32>(f) * F2), 0x40400000, "g3_gid<f32>(f) * F2 (explicit)");
+    assert_eq(bw(g3_gid2<f32>(f, 1) * F2), 0x40400000, "g3_gid2<f32>(f, 1) * F2 (explicit)");
+
+    test_group("what binds T = f32: the whole argument");
+    assert_eq(g3_viap(f), 0x40400000, "an f32 parameter");
+    assert_eq(bw(g3_gid(G3_F) * F2), 0x40400000, "an f32 global");
+    assert_eq(bw(g3_gid(g3_gid(f)) * F2), 0x40400000, "a generic call at its f32 instance");
+    assert_eq(bw(g3_g2(1, f) * F2), 0x40400000, "the second type parameter (U = f32)");
+    assert_eq(bw(g3_gid2(k: 1, x: f) * F2), 0x40400000, "a named argument");
+    assert_eq(bw(g3_gid((f)) * F2), 0x40400000, "a wrapped f32: g3_gid((f))");
+    var pf: *f32 = &f;
+    assert_eq(bw(g3_gp(pf) * F2), 0x40400000, "a *f32 local through q: *T");
+    assert_eq(bw(g3_gp(&f) * F2), 0x40400000, "&f through q: *T");
+    assert_eq(bw(g3_gp(&G3_F) * F2), 0x40400000, "&G3_F (an f32 global) through q: *T");
+    assert_eq(g3_szp(pf), 4, "sizeof(T) through a *f32 local");
+    var gw: G3W;
+    gw.pf = &f;
+    assert_eq(g3_szp(gw.pf), 4, "a *f32 field chain through q: *T");
+    var ppf: **f32 = &pf;
+    assert_eq(bw(g3_pp(ppf)), 0x3FC00000, "a **f32 through pp: **T");
+    assert_eq(g3_sz(f), 4, "sizeof(T) at an inferred f32");
+    assert_eq(g3_sz<f32>(f), 4, "sizeof(T) at <f32>");
+    assert_eq(g3_sz(h), 8, "sizeof(T) at f64 (the control)");
+    assert_eq(g3_sz<i32>(3), 4, "sizeof(T) at <i32> (the control)");
+    assert_eq(g3_sz(1.5), 8, "a float literal stays f64");
+    gw.v.v = 9;
+    assert_eq(g3_sz(gw.v.v), 8, "a scalar field infers i64 (the whole-argument rule, as an f64 field)");
+
+    test_group("the call runs the f32 instance");
+    assert_eq(bw(g3_dbl(f)), 0x40400000, "g3_dbl(f): x + x is an f32 add (inlined)");
+    assert_eq(bw(g3_dbl<f32>(f)), 0x40400000, "g3_dbl<f32>(f)");
+    assert_eq(bw(g3_dbl3(f, 1, 2)), 0x40400000, "g3_dbl3(f, 1, 2): an ordinary call");
+    assert_eq(bw(g3_gid3(f, 1, 2) * F2), 0x40400000, "g3_gid3(f, 1, 2) * F2");
+    assert_eq(bw(g3_gid3<f32>(f, 1, 2) * F2), 0x40400000, "g3_gid3<f32>(f, 1, 2) * F2");
+    assert_eq(bw(g3_rr(f, 5) * F2), 0x40400000, "g3_rr(f, 5) * F2 (the instance calls itself)");
+    assert_eq(g3_fwd(f), 0x40400000, "the generic defined below its call");
+    assert_eq(bw(g3_arr(f)), 0x40900000, "var a: T[4] holds f32 elements (1.5 + 3.0)");
+    assert_eq(bw(g3_ptr(f)), 0x40400000, "a *T at f32 reads 4 bytes as f32");
+    assert_eq(g3_cmp(f, F2), 1, "a < b is an f32 compare");
+    assert_eq(g3_cmp(F2, f), 3, "a > b is an f32 compare");
+    assert_eq(g3_cmp(f, f), 2, "a == b is an f32 compare");
+    assert_eq(bw(g3_neg(f)), 0xBFC00000, "0.0 - x at f32");
+    assert_eq(bw(g3_div(f, F2)), 0x3F400000, "a / b at f32 (0.75)");
+    assert_eq(bw(g3_comp(f)), 0x40900000, "r += x; r *= x at f32 (4.5)");
+
+    test_group("the result in every position");
+    var v = g3_gid(f);
+    assert_eq(bw(v * F2), 0x40400000, "var v = g3_gid(f); an f32 binding");
+    var w32 = (g3_gid(f));
+    assert_eq(bw(w32 * F2), 0x40400000, "var w32 = (g3_gid(f)); an f32 binding");
+    assert_eq(bw(F05 + g3_gid(f)), 0x40000000, "F05 + g3_gid(f) (a right operand)");
+    assert_eq(bw(g3_gid(f) / F05), 0x40400000, "g3_gid(f) / F05");
+    assert_eq(bw(g3_gid(f) - F05), 0x3F800000, "g3_gid(f) - F05");
+    var lt = 0;
+    if (g3_gid(f) < F2) { lt = 1; }
+    assert_eq(lt, 1, "g3_gid(f) < F2 is an f32 compare");
+    var gt = 0;
+    if (g3_gid(f) > F2) { gt = 1; }
+    assert_eq(gt, 0, "g3_gid(f) > F2 is an f32 compare");
+    assert_eq(g3_sqb(g3_gid(f)), 0x40100000, "an f32 argument: g3_sqb(g3_gid(f))");
+    assert_eq(bw(g3_tail(f) * F2), 0x40400000, "return g3_gid(h); from an f32 instance");
+    assert_eq(bw(g3_tail3(f) * F2), 0x40400000, "return g3_gid3(h, 1, 2); from an f32 instance");
+    assert_eq(g3_taili(f), 0x3FC00000, "return g3_gid(h); from an untyped fn: the bits");
+    var k = 1;
+    var ie: f32 = if (k == 1) { g3_gid(f) } else { f };
+    assert_eq(bw(ie), 0x3FC00000, "an if-expression branch g3_gid(f) is an f32 (was refused: an integer)");
+    var ie2: f32 = if (k == 0) { f } else { g3_gid<f32>(f) };
+    assert_eq(bw(ie2), 0x3FC00000, "and the explicit spelling as the second branch");
+    var da, db = g3_mm<f32>(f);
+    assert_eq(bw(da * F2), 0x40400000, "var da, db = g3_mm<f32>(f): da is an f32");
+    assert_eq(db, 7, "and db the i64");
+    var dc, dd = g3_mm(f);
+    assert_eq(bw(dc * F2), 0x40400000, "var dc, dd = g3_mm(f): dc is an f32 (inferred)");
+
+    test_group("an f64 written into an f32 slot of the instance rounds once");
+    assert_eq(bw(g3_conv<f32>(0.1)), 0x3DCCCCCD, "var r: T = x (an f64 parameter) at T = f32");
+    assert_eq(bw(g3_gid<f32>(0.1)), 0x3DCCCCCD, "0.1 into x: T at f32");
+    assert_eq(bw(g3_gid3<f32>(0.1, 1, 2)), 0x3DCCCCCD, "0.1 into x: T at f32 (an ordinary call)");
+    assert_eq(bw(g3_lit<f32>(f)), 0x3FC00000, "return 1.5; at T = f32 (inlined)");
+    assert_eq(bw(g3_lit(f)), 0x3FC00000, "return 1.5; at an inferred f32 (inlined)");
+    assert_eq(bw(g3_lit3(f, 1, 2)), 0x40200000, "return h; (an f64 local) at T = f32 (out of line)");
+    var ea, eb = g3_mm1<f32>(f);
+    assert_eq(bw(ea), 0x3FC00000, "return (1.5, 7); at T = f32: the f32 element rounds");
+    var ec, ed = g3_mm3(f, 1, 2);
+    assert_eq(bw(ed), 0x40200000, "return (7, h); at T = f32 (out of line): the f32 element rounds");
+    assert_eq(g3_lit<f64>(h), 1.5, "return 1.5; at T = f64 (the control)");
+
+    test_group("instances: Box<f32>, $f32 is not $i32, the per-precision formula");
+    assert_eq(sizeof(G3Box<f32>), 8, "sizeof(G3Box<f32>) is 8: two packed 4-byte fields");
+    assert_eq(sizeof(G3Box<i32>), 8, "sizeof(G3Box<i32>) is 8");
+    assert_eq(sizeof(G3Box<f64>), 16, "sizeof(G3Box<f64>) is 16 (the control)");
+    var bx: G3Box<f32>;
+    bx.v = f;
+    bx.w = F2;
+    assert_eq(bw(bx.v + bx.w), 0x40600000, "bx.v + bx.w is an f32 add (3.5)");
+    assert_eq(bw(g3_bsum(&bx)), 0x40600000, "g3_bsum(&bx): b.v + b.w at T = f32");
+    assert_eq(bw(g3_bx(bx)), 0x40400000, "g3_bx(bx): T = f32 through its struct carrier");
+    bx.v += F2;
+    assert_eq(bw(bx.v), 0x40600000, "bx.v += F2 (3.5)");
+    var bl = G3Box<f32> { 1.5, 2.5 };
+    assert_eq(bw(bl.w), 0x40200000, "G3Box<f32> { 1.5, 2.5 }: each f64 literal rounds into its f32 field");
+    var bi: G3Box<i32>;
+    bi.v = 3;
+    bi.w = 4;
+    assert_eq(g3_bsum(&bi), 7, "g3_bsum(&bi) at T = i32 (another instance)");
+    assert_eq(g3_k<i32>(3), 6, "g3_k<i32>(3): an integer add");
+    assert_eq(bw(g3_k<f32>(f)), 0x40400000, "g3_k<f32>(f): a float add, never g3_k$i32's body");
+    assert_eq(g3_k<i32>(5), 10, "g3_k<i32>(5) after it: still the integer instance");
+    assert_eq(bw(g3_acos(f)), 0x40400000, "sizeof(T) == 4 picks the f32 arm (1.5 * 2)");
+    assert_eq(g3_acos(h), 4.5, "and the f64 arm at f64 (1.5 * 3)");
+
+    test_group("not an f32: unchanged");
+    assert_eq(g3_gid(7) * 2, 14, "g3_gid(7) * 2 (T = i64)");
+    assert_eq(g3_gid(h) * 2.0, 3.0, "g3_gid(h) * 2.0 (T = f64)");
+    assert_eq(g3_gpt(f, &f) + 1, &f + 4, "a *T return steps by sizeof(f32)");
+    assert_eq(g3_gk(f, 1, 2) * 2.0, 5.0, "a concrete : f64 on an f32 call");
+
+    test_group("a bound is met at f32");
+    assert_eq(g3_bnd(f), 4, "g3_bnd(f) calls the f32 impl");
+    assert_eq(g3_bnd<f32>(f), 4, "g3_bnd<f32>(f)");
+    assert_eq(g3_bnd3(f, 1, 2), 7, "g3_bnd3(f, 1, 2): an ordinary call");
+    assert_eq(g3_bnd(h), 5, "g3_bnd(h) calls the f64 impl");
+    assert_eq(g3_bnd(7), 3, "g3_bnd(7) calls the i64 impl");
+
+    test_group("a generic method binds an f32 V");
+    var p = G3P { 5 };
+    assert_eq(bw(p.id(f) * F2), 0x40400000, "p.id(f) * F2");
+    assert_eq(bw(p.id2(f, 1) * F2), 0x40400000, "p.id2(f, 1) * F2");
+    assert_eq(bw(p.dbl(f)), 0x40400000, "p.dbl(f): w + w is an f32 add");
+    var wv = p.id(f);
+    assert_eq(bw(wv * F2), 0x40400000, "var wv = p.id(f); an f32 binding");
+    gw.v.v = 3;
+    var wf = gw.v.id(f);
+    assert_eq(bw(wf * F2), 0x40400000, "var wf = gw.v.id(f); an inline field's method");
+    var wc = p.me().id(f);
+    assert_eq(bw(wc * F2), 0x40400000, "var wc = p.me().id(f); a method's result");
+    assert_eq(bw(G3P_id(&p, f) * F2), 0x40400000, "G3P_id(&p, f) * F2 (the free spelling)");
+    assert_eq(bw(G3P_id<f32>(&p, f) * F2), 0x40400000, "G3P_id<f32>(&p, f) * F2");
+    assert_eq(bw(p.id<f32>(f) * F2), 0x40400000, "p.id<f32>(f) * F2");
+
+    test_group("a captured f32 binds f32");
+    assert_eq(g3c_mc(), 0x40400000, "|| g3_gid(h) * two");
+    assert_eq(g3c_dbl(), 0x40400000, "|| g3_dbl(h): an f32 add");
+    assert_eq(g3c_sz(), 4, "|| g3_sz(h): sizeof(T) 4");
+    assert_eq(g3c_prm(f), 0x40400000, "a captured f32 PARAMETER");
+    assert_eq(g3c_bnd(), 4, "|| g3_bnd(h) calls the f32 impl");
+
+    test_group("an untyped global from an f32 instance is an f32");
+    assert_eq(bw(G3_Z1 * F2), 0x40400000, "var G3_Z1 = g3_gid(G3_F); (the declaration zone)");
+    assert_eq(bw(G3_Z2 * F2), 0x40400000, "var G3_Z2 = g3_gid<f32>(G3_F);");
+    assert_eq(bw(G3_Z3 * F2), 0x40400000, "var G3_Z3 = (g3_gid(G3_F));");
+    assert_eq(bw(G3_Z4 * F2), 0x40400000, "var G3_Z4 = G3_P.id(G3_F);");
+    assert_eq(bw(G3_ZA * F2), 0x40400000, "var G3_ZA, G3_ZB = g3_mm<f32>(G3_F);");
+    assert_eq(bw(G3_ZC * F2), 0x40400000, "var G3_ZC, G3_ZD = g3_mm(G3_F);");
+    return 0;
+}
+fn g3_later<T>(x: T): T { return x; }
+alloc_init();
+run();
+# After the first statement a global is PARSE_VAR's global arm (`_gzf_late`, the destructure's GFRT).
+var G3_L1 = g3_gid(G3_F);
+var G3_LA, G3_LB = g3_mm<f32>(G3_F);
+var G3_TWO: f32 = 2.0;
+assert_eq(bw(G3_L1 * G3_TWO), 0x40400000, "var G3_L1 = g3_gid(G3_F); after the first statement");
+assert_eq(bw(G3_LA * G3_TWO), 0x40400000, "var G3_LA, G3_LB = g3_mm<f32>(G3_F); after the first statement");
+var r = assert_summary();

@@ -941,22 +941,37 @@ fn _call_scale_fix(S, ti): i64 {
 # return (`_gtype_tp_ret`). `gid(h) * 2.0` multiplied the double's bits. The instance `fi` the
 # call at `ti` reached types it here, as `_call_ret_marks` does a `: f64` fn's; the explicit
 # spelling `gid<f64>(h)` types its own (`_explicit_generic_call`). CHANGELOG [6.7.9]
+# 6.7.21 (D8): and an f32 instance's (-10), typed f32 (`gid(f)` with `f: f32`).
 fn _gcall_ret_f64(S, ti, fi): i64 {
     if (fi < 0) { return 0; }
     if (TOKTYP(S, ti + 1) != 10) { return 0; }
-    if (GFRS(S, fi) != 0 - 9) { return 0; }
-    if (GFRS(S, FINDFN(S, TOKVAL(S, ti))) == 0 - 9) { return 0; }   # the call arm typed it
-    EMOVQ_A_X0(S);
-    SESTYPE(S, F64_TYID);
-    return 0;
+    var rs = GFRS(S, fi);
+    if (rs != 0 - 9) { if (rs != 0 - 10) { return 0; } }
+    if (GFRS(S, FINDFN(S, TOKVAL(S, ti))) == rs) { return 0; }   # the call arm typed it
+    return _call_ret_flt(S, rs);
 }
 # After a plain call `name(..)` to fn `fi` (-1: unresolved): a scalar f64 return (sentinel -9) is
 # in xmm0 — bring it back into rax and type the expression F64_TYID (v6.4.55; EMOVQ_A_X0 is a no-op
 # on aarch64/cx) — and a `*T` return carries T's step as the pointer scale (6.6.17).
 fn _call_ret_marks(S, fi): i64 {
     if (fi < 0) { return 0; }
-    if (GFRS(S, fi) == 0 - 9) { EMOVQ_A_X0(S); SESTYPE(S, F64_TYID); }
+    _call_ret_flt(S, GFRS(S, fi));
     _call_ret_ps(S, fi);
+    return 0;
+}
+# The float type of a return code `rs`: F64_TYID for an f64 (-9), F32_TYID for an f32 generic instance's `: T` (-10,
+# 6.7.21's D8), else 0. CHANGELOG [6.7.21]
+fn _rs_ftype(rs): i64 {
+    if (rs == 0 - 9) { return F64_TYID; }
+    if (rs == 0 - 10) { return F32_TYID; }
+    return 0;
+}
+# A call's float result, by its callee's return code `rs`: an f64 (-9) and — 6.7.21 (D8) — an f32 generic instance's
+# `: T` (-10, binary32 in an f64's return register) are brought into rax and typed f64 / f32; anything else is left.
+# CHANGELOG [6.7.21]
+fn _call_ret_flt(S, rs): i64 {
+    if (rs == 0 - 9) { EMOVQ_A_X0(S); SESTYPE(S, F64_TYID); }
+    if (rs == 0 - 10) { EMOVQ_A_X0(S); SESTYPE(S, F32_TYID); }
     return 0;
 }
 # ⛔ 6.7.9 — A METHOD CALL'S RESULT KEPT ITS LAST ARGUMENT'S TYPE. The method arm of

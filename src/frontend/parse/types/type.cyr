@@ -104,6 +104,7 @@ fn _tn_from_rc(rc): i64 {
     if (rc > 0) { return _tn_code(6, rc); }
     if (rc <= 0 - 2048) { return _tn_code(5, 0 - rc); }
     if (rc == 0 - 9) { return _tn_code(3, 8); }                     # f64
+    if (rc == 0 - 10) { return _tn_code(3, 4); }                    # f32: a bound type parameter's only (6.7.21)
     if (rc >= 0 - 8) { if (rc < 0) { return _tn_code(1, 0 - rc); } }   # i8 / i16 / i32 / i64
     if (rc <= 0 - 16) { if (rc >= 0 - 19) { return _tn_code(4, 0 - rc - 13); } }   # Result Option Tagged cstring
     return 0;

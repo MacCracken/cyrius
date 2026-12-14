@@ -551,6 +551,13 @@ fn _bx_ptype(S, tnoff): i64 {
     if (_tn_iw(_tn_scalar(L64(S + 0xEC00000 + tnoff))) > 0) { return 2; }
     return 0;
 }
+# A type parameter's argument kind `b` (`_bx_ptype` of the name `T`) under the binding `c`: f64 (-9) is 4 and f32
+# (-10) is 3, as `x: f64` / `x: f32` are; any other binding keeps `b`. CHANGELOG [6.7.21]
+fn _bx_tp_kind(c, b): i64 {
+    if (c == 0 - 9) { return 4; }
+    if (c == 0 - 10) { return 3; }
+    return b;
+}
 # The parameter table keeps 2 for an integer parameter (its readers test `== 1` for a bool), so the
 # #inline replay, which re-registers parameters by name, can re-mark the slot (_inl_param_marks).
 fn _bx_param(S, fi, pc, li, b): i64 {
@@ -640,6 +647,7 @@ fn _bx_pcmpe_ret(S): i64 {
 fn _bx_pcmpe_mret(S, k): i64 {
     var t = GTI(S);
     _mret_sval(S, t);   # PCMPE + 6.7.16's D90: a struct value over 8 B is no element
+    _mret_f32_round(S, k);   # 6.7.21 (D8)
     if (_cur_fn_ix < 0) { return 0; }
     var fl = _bx_cur_bits(S);
     var el = 0;
@@ -648,6 +656,17 @@ fn _bx_pcmpe_mret(S, k): i64 {
     if (_BX_IS(S) == 1) { return 0; }
     if (el == 0) { return _bx_refuse(S, t, "cannot return a value that is not a bool from bool fn ", _bx_fname(S, _cur_fn_ix), 0, 0 - 1); }
     return _bx_refuse(S, t, "cannot return a value that is not a bool as a bool element of ", _bx_fname(S, _cur_fn_ix), 0, 0 - 1);
+}
+# 6.7.21 (D8) — element `k` of an f32 instance's `(.., T, ..)` (GFRT -10) carries binary32: an f64 value there rounds
+# once, as into any f32 slot (6.7.6's D2) — `return (1.5, 7);` at T = f32 handed back 1.5's binary64. The fn whose
+# return this is: the one being defined, or in an #inline replay the replayed callee (`_inl_rfi`). CHANGELOG [6.7.21]
+fn _mret_f32_round(S, k): i64 {
+    var fi = _cur_fn_ix;
+    if (GIDEP(S) != 0) { fi = _inl_rfi; }
+    if (fi < 0) { return 0; }
+    if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
+    if (GFRT(S, fi, k) != 0 - 10) { return 0; }
+    return _f32_init_round(S, F32_TYID);
 }
 # ⛔ 6.7.16 (the user's D90, 2026-10-20) — A STRUCT VALUE OVER 8 B IS NO MULTI-VALUE ELEMENT. `return (b, 5);` with a
 # 16-byte `b` — a struct local, parameter or global, a struct-returning call, method or operator, a by-value field,

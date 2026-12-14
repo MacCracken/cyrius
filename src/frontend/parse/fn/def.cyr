@@ -4750,6 +4750,12 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                     if (_tp_c0 != 0) {
                         var _ptpc = _tp_resolve(S, tnoff);
                         if (_ptpc == 0 - 9) { pt_float = F64_TYID; }   # 6.6.17 (a9): `x: T`, T = f64, is an f64 param
+                        # 6.7.21 (D8): T = f32 is an f32 param — and each takes the argument rule its spelled-out
+                        # type takes (`_bx_pcmpe_arg`): an f64 value into the f32 one rounds once, an integer
+                        # constant warns (kind 4) at either. `_bx_ptype` read the name `T`, so `gid<f64>(3)` passed
+                        # 3's bits silently, where `fd(3)` warns. CHANGELOG [6.7.21]
+                        if (_ptpc == 0 - 10) { pt_float = F32_TYID; }
+                        pt_bool = _bx_tp_kind(_ptpc, pt_bool);
                         _pnw_tp(S, _ptpc);   # 6.7.16 (D72): T = i8 / i16 / i32, a narrow parameter
                         if (_ptpc > 0) {
                             pt_sid = _ptpc;

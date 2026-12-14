@@ -1709,6 +1709,7 @@ fn _gzf_late(lfloat, ps, other, inf): i64 {
     if (lfloat != 0) { return lfloat; }
     if (ps != 0) { return 0; }
     if (other != 0) { return 0; }
+    if (inf == 0 - 10) { return F32_TYID; }   # 6.7.21 (D8): an f32 instance's `: T`
     if (inf != 0 - 9) { return 0; }
     return F64_TYID;
 }
@@ -1737,6 +1738,8 @@ fn _gzf_dt_reg(S, g1, g2, g3): i64 {
 }
 # One reading of the `m` note words; 1 = a global's type changed. A slot typed here loses its float-initialiser mark
 # (`_UFV_G`: an untyped global holding a float's bits), as a declared f64 has none; untyped again, it gets it back.
+# 6.7.21 (D8): a verdict is a float kind — 1 f64, 2 f32 (an f32 generic instance's `: T`, `var Z = gid(GF);`), 0
+# none (`_gzf_ty`). CHANGELOG [6.7.21]
 fn _gzf_pass(S, m): i64 {
     var ch = 0;
     var i = 0;
@@ -1748,11 +1751,12 @@ fn _gzf_pass(S, m): i64 {
         if (_gu_cut_at(gvi, 1, i) == 1) { f = 0; }   # 6.7.17: dropped by a redeclaration (`_gu_drop`)
         elif (k < 0) { f = _gzf_init(S, ti, _gz_end(S, ti)); }
         else { f = _gzf_elem(S, ti, k); }
-        if (f != vec_get(_gzf_v, i + 3)) {
+        var pv = vec_get(_gzf_v, i + 3);
+        if (f != pv) {
             vec_set(_gzf_v, i + 3, f);
-            if (f == 1) {
-                vec_set(_gzf_v, i + 4, GGFI(S, gvi));
-                SVTYPE(S, gvi, F64_TYID);
+            if (f != 0) {
+                if (pv == 0) { vec_set(_gzf_v, i + 4, GGFI(S, gvi)); }   # the mark an untyped slot had
+                SVTYPE(S, gvi, _gzf_ty(f));
                 SGFI(S, gvi, 0);
             } else {
                 SVTYPE(S, gvi, 0);
@@ -1764,10 +1768,21 @@ fn _gzf_pass(S, m): i64 {
     }
     return ch;
 }
-# 1 = the untyped zone initialiser [b, e) is an f64 by PARSE_VAR's rule: a leading free call (`_var_rhs_csid`), a call
-# through `fncallN(&f, ..)` / `callptr(&f, ..)` (`_var_rhs_if64`) or a whole call in parentheses (`_var_rhs_wsid`) that
-# returns f64, the whole initialiser still an f64 (`_gzf_lead`); or one chain `x.m(..)` / `w.p.m(..)` / `f().m(..)` that
-# ends in a method returning f64 (`_var_rhs_msid`, `_var_rhs_mchain`).
+# A zone verdict's type: 1 F64_TYID, 2 F32_TYID. A return code's verdict: -9 1, -10 2, else 0. CHANGELOG [6.7.21]
+fn _gzf_ty(f): i64 {
+    if (f == 2) { return F32_TYID; }
+    return F64_TYID;
+}
+fn _gzf_rk(r): i64 {
+    if (r == 0 - 9) { return 1; }
+    if (r == 0 - 10) { return 2; }
+    return 0;
+}
+# The float kind (1 f64, 2 f32, 0 none) of the untyped zone initialiser [b, e) by PARSE_VAR's rule: a leading free call
+# (`_var_rhs_csid`), a call through `fncallN(&f, ..)` / `callptr(&f, ..)` (`_var_rhs_if64`) or a whole call in
+# parentheses (`_var_rhs_wsid`) that returns f64 (or, at an f32 instance, f32), the whole initialiser still that float
+# (`_gzf_lead`); or one chain `x.m(..)` / `w.p.m(..)` / `f().m(..)` that ends in a method returning it (`_var_rhs_msid`,
+# `_var_rhs_mchain`).
 fn _gzf_init(S, b, e): i64 {
     if (b >= e) { return 0; }
     var t = TOKTYP(S, b);
@@ -1778,8 +1793,10 @@ fn _gzf_init(S, b, e): i64 {
         return _gzf_lead(S, b, e);
     }
     if (_gcall_open(S, b) >= 0) { if (_call_dotted(S, b) == 0) {
-            if (_gzf_call(S, b) == 0) { return 0; }
-            return _gzf_lead(S, b, e);
+            var k = _gzf_call(S, b);
+            if (k == 0) { return 0; }
+            if (_gzf_lead(S, b, e) == 0) { return 0; }
+            return k;
         } }
     return _gzf_chain(S, b, e);
 }
@@ -1789,15 +1806,18 @@ fn _gzf_wrap(S, b, e): i64 {
     var k = _pwrap_k(S, b);
     _pw_end = pe;
     var c = b + k;
+    var fk = 1;
     if (_icall_open_at(S, c) >= 0) {
         if (_icall_rs_at(S, c) != 0 - 9) { return 0; }
     } else {
         if (TOKTYP(S, c) != 2) { return 0; }
         if (_var_rhs_call(S, c) == 0) { return 0; }
         if (_call_ends_at(S, c, 11) == 0) { return 0; }
-        if (_gzf_call(S, c) == 0) { return 0; }
+        fk = _gzf_call(S, c);
+        if (fk == 0) { return 0; }
     }
-    return _gzf_lead(S, b, e);
+    if (_gzf_lead(S, b, e) == 0) { return 0; }
+    return fk;
 }
 # 1 = [b, e) keeps its leading operand's type through the parse: no operator, or only `+ - * /` (`+%`, `-%`, `*%`)
 # applied last down its left side — the f64 arithmetic its leading f64 drives; a comparison, a logic link, `% & | ^ <<
@@ -1813,8 +1833,8 @@ fn _gzf_lead(S, b, e): i64 {
     if (t == 6 || t == 113 || t == 7 || t == 116 || t == 8 || t == 119 || t == 9) { return _gzf_lead(S, b, p); }
     return 0;
 }
-# 1 = the free call `f(..)` / `g<..>(..)` at token c returns f64: its fn's `: f64`, or a generic's `: T` with T bound to
-# f64 at this call (`_gzf_bind`).
+# The float kind the free call `f(..)` / `g<..>(..)` at token c returns: its fn's `: f64` (1), or a generic's `: T`
+# with T bound to f64 (1) or f32 (2) at this call (`_gzf_bind`).
 fn _gzf_call(S, c): i64 {
     var fi = FINDFN(S, TOKVAL(S, c));
     if (fi < 0) { return 0; }
@@ -1826,8 +1846,9 @@ fn _gzf_call(S, c): i64 {
     if (w < 0) { return 0; }
     return _gzf_bind(S, c, fi, w);
 }
-# 1 = type parameter `w` of generic `fi` binds f64 at the free call whose name is token c: its explicit list as the call
-# parses it (`_gu_xlist`), else its carrying argument as the sweep reads it (`_gu_tp`; a miss binds nothing).
+# The float kind type parameter `w` of generic `fi` binds at the free call whose name is token c (1 f64, 2 f32): its
+# explicit list as the call parses it (`_gu_xlist`), else its carrying argument as the sweep reads it (`_gu_tp`; a miss
+# binds nothing).
 fn _gzf_bind(S, c, fi, w): i64 {
     var b = 0;
     if (TOKTYP(S, c + 1) == 19) {
@@ -1844,10 +1865,10 @@ fn _gzf_bind(S, c, fi, w): i64 {
         _gi_sc = sc;
         _gu_miss = ms;
     }
-    if (b == 0 - 9) { return 1; }
-    return 0;
+    return _gzf_rk(b);
 }
-# ... a whole chain [b, e) ending in a method call (`_gz_chain` records its last method step) that returns f64.
+# ... a whole chain [b, e) ending in a method call (`_gz_chain` records its last method step) that returns f64 (1) or,
+# at an f32 instance, f32 (2).
 fn _gzf_chain(S, b, e): i64 {
     var ft = _gz_mfi;
     _gz_mfi = 0 - 1;
@@ -1858,8 +1879,9 @@ fn _gzf_chain(S, b, e): i64 {
     if (_call_close(S, _gz_mop) != e - 1) { return 0; }
     return _gzf_mret(S, mf, 0 - 1);
 }
-# 1 = method `mf` (the step `_gz_mstep` recorded: its name token, `(` and receiver) returns f64 — written, or a generic's
-# type parameter bound to f64 at the call; `w` the type parameter its return names (-1: read from its `: T`).
+# The float kind method `mf` (the step `_gz_mstep` recorded: its name token, `(` and receiver) returns — f64 written, or
+# a generic's type parameter bound to f64 (1) or f32 (2) at the call; `w` the type parameter its return names (-1: read
+# from its `: T`).
 fn _gzf_mret(S, mf, w): i64 {
     if (w < 0) {
         if (GFRS(S, mf) == 0 - 9) { return 1; }
@@ -1874,11 +1896,10 @@ fn _gzf_mret(S, mf, w): i64 {
         b = _gu_x0;
         if (w == 1) { b = _gu_x1; }
     } else { b = _gu_mtp(S, mf, w); }
-    if (b == 0 - 9) { return 1; }
-    return 0;
+    return _gzf_rk(b);
 }
-# 1 = element `k` of the destructure whose right-hand side starts at token ti is an f64, as PARSE_VAR's destructure takes
-# it (`_dt_call_fn`'s callee): an f64 callee's every element, a written `(.., f64, ..)` element (GFRT), or a generic's
+# The float kind (1 f64, 2 f32 — 6.7.21) of element `k` of the destructure whose right-hand side starts at token ti, as
+# PARSE_VAR's destructure takes it (`_dt_call_fn`'s callee): an f64 callee's every element, a written `(.., f64, ..)` element (GFRT), or a generic's
 # element naming a type parameter bound to f64 at the call — a free call `mm2<f64>(..)` / `mm2(h)`, a method on a
 # single name `G.gm(..)` / `G.gm<f64>(..)` — inside any parentheses wrapping the call. 6.7.16: a method ending a chain
 # on any receiver, `GW.p.gm(..)` (`_gzf_mfn`).
@@ -2450,6 +2471,7 @@ fn _gu_tp(S, c, fi, w): i64 {
     STI(S, sv);
     if (_tup_is(S, r) == 1) { _gu_miss = 1; }
     if (r == 0 - 9) { _gi_sc = 1; }
+    if (r == 0 - 10) { _gi_sc = 1; }   # 6.7.21 (D8)
     return r;
 }
 # ⛔ 6.7.16 — A CARRYING GENERIC CALL IS THE INSTANCE IT MAKES. Type parameter `w` of generic `fi` at the call whose name
@@ -2547,6 +2569,7 @@ fn _gu_ircs(S, fi, r, ptr): i64 {
     _gi_sc = sc;
     if (b > 0) { return b; }
     if (b == 0 - 9) { return b; }
+    if (b == 0 - 10) { return b; }   # 6.7.21 (D8): an f32 instance's
     return r;
 }
 # `_gu_ircs`'s `: G<..>` return (G = `r`, the cursor on the call's name): the instance the call makes (`_gu_cg`), as

@@ -185,7 +185,7 @@ runs() {
     done
 }
 NG="takes no type arguments"
-UT="as a type argument (a type argument is a struct, i8/i16/i32/i64, f64, or a type parameter in scope)"
+UT="as a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)"
 E='error:<source>:'
 PB='struct Pt { x; y; }
 struct Box<T> { v: T; n; }
@@ -309,8 +309,8 @@ row H12 "a position refusing the bare name keeps its one line; Option<Pt<i64>> i
 fn b(): i64 { var bx: Box<Option<i64>>; var r: Result<Result<Nope>> = 0; var o: Option<Pt<i64>> = 0; var c: Box<Color<i64>>; return 0; }
 fn main(): i64 { return 0; }
 ' "${E}4:9: type 'Color' cannot be a fn return type
-${E}5:27: generic type-args must be a scalar (i8/i16/i32/i64) or a struct; Result/Option/Tagged/cstring/f64v2/f64v4 are unsupported
-${E}5:55: generic type-args must be a scalar (i8/i16/i32/i64) or a struct; Result/Option/Tagged/cstring/f64v2/f64v4 are unsupported
+${E}5:27: generic type-args must be a scalar (i8/i16/i32/i64/f32/f64) or a struct; Result/Option/Tagged/cstring/f64v2/f64v4 are unsupported
+${E}5:55: generic type-args must be a scalar (i8/i16/i32/i64/f32/f64) or a struct; Result/Option/Tagged/cstring/f64v2/f64v4 are unsupported
 ${E}5:81: 'Option' $NG
 ${E}5:113: 'Color' is an enum, not a type argument — enum values are i64; write i64"
 row H13 "a trait member's walk goes on past a clean Result / Gen list: the next parameter's own line" 'struct Pt { x; y; }

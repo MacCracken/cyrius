@@ -33,7 +33,7 @@
 #      89: gsz(pa) 4, gsz(&h) the f64 instance), S2 its m2() `second(pa)` 9 (was 11: the base stepped 8) — on every
 #      leg; S3 (x86_64) a stub generic given a `*i32` is refused once naming it, as before (a scalar binding of a stub)
 #   PS (6.7.15) tests/tcyr/crossos/generic_scalar_pointee_binding.tcyr (every `p: *T` / `pp: **T` source of a scalar
-#      pointee, the f64 instance's xmm result, a method, a forward, a tail call; `*u8` / `*f32` / `*bool` / `*i64` /
+#      pointee, the f64 instance's xmm result, a method, a forward, a tail call; `*u8` / `*bool` / `*i64` /
 #      `***i32` and an `x: T` stay i64) on every leg: "N passed, 0 failed (N total)"
 #   WD (6.7.15, the user's decision D12 (a), 2026-10-18) the spellings a struct carrier reads through bind through a
 #      plain `x: T` / `p: *T` too: the filed table verbatim (docs/development/issues/2026-10-16-generic-plain-parameter-

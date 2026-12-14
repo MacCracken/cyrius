@@ -1548,6 +1548,7 @@ fn _gtype_tp_ret(S, fi, noff): i64 {
     if ((tp & 0xFFFFFFFF) == noff + 1) { c = _inst_conc0; }
     if (((tp >> 32) & 0xFFFFFFFF) == noff + 1) { c = _inst_conc1; }
     if (c == 0 - 9) { return c; }   # 6.7.9: T = f64 — the instance returns an f64 (xmm0 on x86)
+    if (c == 0 - 10) { return c; }   # 6.7.21 (D8): T = f32 — binary32 in an f64's return register
     if (c <= 0) { return 0; }
     return c;
 }

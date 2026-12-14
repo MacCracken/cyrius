@@ -19,9 +19,11 @@
 #   D  the same with an inlinable inner<T>           -> 16 (was a compile error)
 #   E  control: id<i64>(4) / id<i32>(4) / id<Pt>     -> build and run
 #   F  id<Color>(4), Color a declared enum            -> refused, message says it is an enum
-#   G  id<u64> / <u8> / <bool> / <ptr> / <f32>        -> refused by name (not in the type-arg
-#      vocabulary, which is the return-type vocabulary: a struct, i8/i16/i32/i64, f64, or a bound
-#      type parameter — an alias would silently pick a width; these all used to run the i64 base)
+#   G  id<u64> / <u8> / <u32> / <bool> / <ptr>        -> refused by name (not in the type-arg
+#      vocabulary, which is the return-type vocabulary plus f32: a struct, i8/i16/i32/i64, f32/f64, or
+#      a bound type parameter — an alias would silently pick a width; these all used to run the i64
+#      base). `id<f32>` left this row at 6.7.21 (the user's D8: f32 IS a type argument; its rows are
+#      tests/gates/frontend/generic_f32_type_arg.sh's)
 #
 # ⛔ 6.6.10 (bite 7) — A GENERIC THAT USES T AS A STRUCT HAS NO SCALAR INSTANCE. Its base is the
 # `rax = 0` dead stub, and whether it was one was known only while that base was being emitted —
@@ -312,7 +314,7 @@ elif ! grep -q "'Color' is an enum, not a type argument" "$T/f.err"; then
     bad "F: an enum name as a type argument: refused, but not as an enum: $(grep '^error' "$T/f.err" | head -1)"
 else ok "F: an enum name as a type argument: refused as an enum"; fi
 
-for w in u64 u8 bool ptr f32; do
+for w in u64 u8 u32 bool ptr; do
     printf 'fn id<T>(v: T): i64 { return v + 1; }\nfn main(): i64 { return id<%s>(4); }\nsyscall(60, main());\n' "$w" > "$T/g_$w.cyr"
     refused "g_$w" "$w" "G: '$w' as a type argument"
 done
@@ -615,7 +617,7 @@ errs() {
     ok "$what: refused, $k error line(s) as wanted"
 }
 NM="a type argument is a type name, got"
-U1="u128 cannot be a type argument (a type argument is a struct, i8/i16/i32/i64, f64, or a type parameter in scope)"
+U1="u128 cannot be a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)"
 cat > "$T/nn0.cyr" <<'EOF'
 struct Box<T> { v: T; }
 fn id<T>(x: T): T { return x; }
@@ -656,7 +658,7 @@ printf '%s\nfn main(): i64 { var a: Box<i64>; a.n = 3; var b: Two<Pt, i32>; b.b 
 exits nnk 0 "NN control: Box<i64>, Two<Pt, i32>, id<i32>(3), sizeof(Box<i16>) (10) unchanged"
 
 # ── 6.7.14: `Name<..>` as a type argument, Name no type (the user's D2 (a), 2026-10-16) ──────────
-UK="unknown type 'Nonexist' as a type argument (a type argument is a struct, i8/i16/i32/i64, f64, or a type parameter in scope)"
+UK="unknown type 'Nonexist' as a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)"
 TPA="a type parameter takes no type arguments: 'T'"
 cp docs/development/issues/repros/2026-10-10-unknown-generic-name-accepted-as-type-argument.cyr "$T/ug0.cyr" 2> /dev/null \
     || { bad "UG0: the filed repro is missing"; : > "$T/ug0.cyr"; }
@@ -711,7 +713,7 @@ EOF
 exits ugk 0 "UG control: g<Vec<i64>>(0) 8, g<Later<i32>> (declared below) 16, h<Pt> forwarding g<Box<T>> 32, Box<Box<Pt>> 32 B, unchanged"
 
 # ── 6.7.14: a signature's generic struct reads its type arguments at the definition (the user's D6 (a)) ─────
-TA="as a type argument (a type argument is a struct, i8/i16/i32/i64, f64, or a type parameter in scope)"
+TA="as a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)"
 cat > "$T/sg0.cyr" <<'EOF'
 struct Mp<K, V> { k: K; v: V; }
 fn gm(m: Mp<K, V>, b) { return b; }
@@ -812,7 +814,7 @@ ng ng6 'fn h<T>(x: T): i64 { var c: Pt<T>; c.x = 1; return c.x + sizeof(T); }
 fn f(): i64 { var b: Box<Pt>; return h(1) + h(b) + h<i32>(2); }'
 errs ng6 1 "NG6: a generic body's Pt<T> with three instances — once" "error:<source>:6:29: $NGS"
 ng ng7 'fn f(): i64 { var r: Box<Result<i64>>; return 0; }'
-errs ng7 1 "NG7: Box<Result<..>> keeps its own refusal, alone" "generic type-args must be a scalar (i8/i16/i32/i64) or a struct"
+errs ng7 1 "NG7: Box<Result<..>> keeps its own refusal, alone" "generic type-args must be a scalar (i8/i16/i32/i64/f32/f64) or a struct"
 # NG8: in source order — a fn's `*Pt<..>` return is refused where pass 2 reads the definition, not by pass 1's scan
 # (which ran ahead of every earlier fn's errors).
 ng ng8 'fn a(): i64 { var q: i64 = 1 2; return q; }

@@ -867,6 +867,8 @@ fn _sfield_bound(S, si, fnoff, ftc): i64 {
     _ngt_skip(S);         # 6.7.17 (D6): an instance's `a: T<i64>` — its list stepped (the base said it)
     if (ftc == 0 - 9) {
         ADDFIELDFK(S, si, fnoff, 1);   # 6.6.10: `T` bound to f64 is an f64 field
+    } elif (ftc == 0 - 10) {
+        _add_narrow_field(S, si, fnoff, 4, 2);   # 6.7.21 (D8): `T` bound to f32 is a packed 4-byte f32 field
     } elif (ftc < 0) {
         var fw = 0 - ftc;
         if (fw < 8) { ADDFIELDTYPED(S, si, fnoff, 0 - fw); }

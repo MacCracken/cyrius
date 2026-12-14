@@ -1305,6 +1305,7 @@ fn _gen_infer_tp(S, fi, open, which): i64 {
     var c = _ic_arg(S, fi, a, k);
     if (_tup_is(S, c) == 1) { return _gen_tup_bind(S, fi, a, c); }
     if (c == 0 - 9) { _gi_sc = 1; }   # 6.7.9: an f64 binding calls its instance, as `g<f64>(..)` does
+    if (c == 0 - 10) { _gi_sc = 1; }   # 6.7.21 (D8): and an f32 one, as `g<f32>(..)` does
     return c;
 }
 # ⛔ 6.7.8 — T through its STRUCT CARRIER (`_gs_carrier`; T has no direct one). The WHOLE
@@ -1641,6 +1642,7 @@ fn _mcall_infer(S, fi, open, which, rsid): i64 {
     if (a < 0) { return 0 - 8; }
     var c = _ic_arg(S, fi, a, k);
     if (c == 0 - 9) { _gi_sc = 1; }
+    if (c == 0 - 10) { _gi_sc = 1; }   # 6.7.21 (D8)
     return c;
 }
 fn _gen_call_struct(S, fi, noff, c0, c1): i64 {
@@ -1787,13 +1789,13 @@ fn _grc_refd(fi): i64 {
     return 0 - 1;
 }
 # 6.6.16 (C8): the lookup is the one type-name resolver's; the subset is unchanged — a struct,
-# i8..i64 or f64 (what _type_arg_leaf instantiates), or a bound type parameter.
+# i8..i64, f64 or (6.7.21, D8) f32 (what _type_arg_leaf instantiates), or a bound type parameter.
 fn _targ_name_ok(S, noff): i64 {
     if (_tp_c0 != 0) { if (_tp_resolve(S, noff) != 0) { return 1; } }
     var c = _tn_resolve(S, noff);
     var k = _tn_class(c);
     if (k == 6 || k == 1) { return 1; }
-    if (k == 3) { if (_tn_val(c) == 8) { return 1; } }
+    if (k == 3) { return 1; }   # f64, f32
     return 0;
 }
 # The refusal for a path that emits its own call to a stub generic's base.
@@ -1842,15 +1844,17 @@ fn _conc_sname_scalar(S, snoff): i64 {
     if (_bnd_type_is(S, snoff, 0 - 4) == 1) { return 1; }
     if (_bnd_type_is(S, snoff, 0 - 2) == 1) { return 1; }
     if (_bnd_type_is(S, snoff, 0 - 1) == 1) { return 1; }
+    if (_bnd_type_is(S, snoff, 0 - 10) == 1) { return 1; }   # 6.7.21: `struct f32` is `.f32`
     return _bnd_type_is(S, snoff, 0 - 9);
 }
+# 6.7.21 (D8): f32 (-10) is `f32` — never `i32`, the 4-byte integer instance it would otherwise alias. CHANGELOG [6.7.21]
 fn _append_conc_name(S, wp, conc): i64 {
     if (conc < 0) {
-        if (conc == 0 - 9) { store8(S + 0xEC00000 + wp, 102); wp = wp + 1; }   # 'f' (f64)
+        if (conc == 0 - 9 || conc == 0 - 10) { store8(S + 0xEC00000 + wp, 102); wp = wp + 1; }   # 'f' (f64 / f32)
         else { store8(S + 0xEC00000 + wp, 105); wp = wp + 1; }   # 'i'
         if (conc == 0 - 8) { store8(S + 0xEC00000 + wp, 54); wp = wp + 1; store8(S + 0xEC00000 + wp, 52); wp = wp + 1; }
         elif (conc == 0 - 9) { store8(S + 0xEC00000 + wp, 54); wp = wp + 1; store8(S + 0xEC00000 + wp, 52); wp = wp + 1; }
-        elif (conc == 0 - 4) { store8(S + 0xEC00000 + wp, 51); wp = wp + 1; store8(S + 0xEC00000 + wp, 50); wp = wp + 1; }
+        elif (conc == 0 - 4 || conc == 0 - 10) { store8(S + 0xEC00000 + wp, 51); wp = wp + 1; store8(S + 0xEC00000 + wp, 50); wp = wp + 1; }
         elif (conc == 0 - 2) { store8(S + 0xEC00000 + wp, 49); wp = wp + 1; store8(S + 0xEC00000 + wp, 54); wp = wp + 1; }
         elif (conc == 0 - 1) { store8(S + 0xEC00000 + wp, 56); wp = wp + 1; }
     } else {
@@ -2433,7 +2437,7 @@ fn _reject_special_type_arg(S, c): i64 {
         if (_ta_chk_ok(S) == 0) { return 0; }
         var sv = GTI(S);
         STI(S, sv - 1);   # 6.7.16: at the name (`_targ_at_name`'s note)
-        ERR_MSG(S, "generic type-args must be a scalar (i8/i16/i32/i64) or a struct; Result/Option/Tagged/cstring/f64v2/f64v4 are unsupported", 121);
+        ERR_MSG(S, "generic type-args must be a scalar (i8/i16/i32/i64/f32/f64) or a struct; Result/Option/Tagged/cstring/f64v2/f64v4 are unsupported", 129);
         STI(S, sv);
     }
     return 0;
@@ -2450,6 +2454,7 @@ fn _type_arg_leaf(S, noff): i64 {
     var _c0 = 0;
     if (_tp_c0 != 0) { _c0 = _tp_resolve(S, noff); }
     if (_c0 == 0) { _c0 = _classify_return_type(S, noff); }
+    if (_c0 == 0) { _c0 = _targ_f32(S, noff); }   # 6.7.21 (D8): f32 is a type argument, its own code -10
     if (_c0 == 0) {
         if (_ta_chk == 1) { if (_targ_is_tp(S, noff) == 1) { _tck_nj = 1; return 0 - 8; } }   # 6.7.14: read unbound
         if (_ta_late == 1) { if (_declared_later(S, noff, 40, 101) == 1) {   # 6.7.15 (D8)
@@ -2466,9 +2471,18 @@ fn _type_arg_leaf(S, noff): i64 {
     _reject_special_type_arg(S, _c0);
     return _c0;
 }
+# ⛔ 6.7.21 — `f32` IS A TYPE ARGUMENT (the user's decision D8, 2026-12-14: "Yes, bind T = f32"), with its own code
+# -10 beside f64's -9: `g<f32>(x)` is the instance whose `x: T` / `var r: T` are f32, whose arithmetic is single
+# precision, whose `Box<f32>` field is 4 packed bytes, whose sizeof(T) is 4 and whose `: T` return carries binary32 in
+# an f64's return register. It is matched here, NOT in the return-type classifier (`_crt_name`): `fn f(): f32` stays
+# refused (6.7.16's D9). A program's own `struct f32` is found first, as `struct f64` is. CHANGELOG [6.7.21]
+fn _targ_f32(S, noff): i64 {
+    if ((L64(S + 0xEC00000 + noff) & 0xFFFFFFFF) == 0x00323366) { return 0 - 10; }   # "f32\0"
+    return 0;
+}
 # The refusal names the vocabulary: exactly the names a return type accepts (`_classify_return_type`)
-# plus a bound type parameter. `u8`..`u64`, `bool`, `ptr`, `f32` and an enum name are NOT in it —
-# a type argument picks a WIDTH and a layout, so an alias that silently chose one is the bug this
+# plus f32 (6.7.21) and a bound type parameter. `u8`..`u64`, `bool`, `ptr` and an enum name are NOT in
+# it — a type argument picks a WIDTH and a layout, so an alias that silently chose one is the bug this
 # replaced. An enum gets its own line: its values are i64, and "unknown type" reads as a typo.
 fn _refuse_type_arg_name(S, noff): i64 {
     _ta_refd = 1;   # 6.7.14
@@ -2477,7 +2491,7 @@ fn _refuse_type_arg_name(S, noff): i64 {
         ERR_IDENT(S, "", noff, " is an enum, not a type argument — enum values are i64; write i64", 0 - 1);
         return 0;
     }
-    ERR_IDENT(S, "unknown type ", noff, " as a type argument (a type argument is a struct, i8/i16/i32/i64, f64, or a type parameter in scope)", 0 - 1);
+    ERR_IDENT(S, "unknown type ", noff, " as a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)", 0 - 1);
     return 0;
 }
 fn _is_enum_name(S, noff): i64 {
@@ -2518,6 +2532,7 @@ fn _parse_one_type_arg(S): i64 {
             } } }
     if (base_sid <= 0 || GSTP(S, base_sid - 1) == 0) {
         var _c1 = _classify_return_type(S, noff);    # `<` but not a generic struct
+        if (_c1 == 0) { _c1 = _targ_f32(S, noff); }   # 6.7.21: `f32<..>` is f32's own refusal, as `f64<..>`'s
         if (_dyn_is(S, _c1) == 1) { _ta_refd = 1; _c1 = 0 - 8; }   # 6.7.15: `dyn Show<..>`, as `_type_arg_leaf`
         _reject_special_type_arg(S, _c1);
         if (_c1 == 0) {   # 6.7.14
@@ -2811,7 +2826,7 @@ fn _targ_not_name(S): i64 {
     var t = TOKTYP(S, ti);
     _ta_refd = 1;
     if (t == 105) {
-        _dyn_err(S, ti, "u128 cannot be a type argument (a type argument is a struct, i8/i16/i32/i64, f64, or a type parameter in scope)", 0, 0 - 1, 0);
+        _dyn_err(S, ti, "u128 cannot be a type argument (a type argument is a struct, i8/i16/i32/i64, f32/f64, or a type parameter in scope)", 0, 0 - 1, 0);
     } elif (_dyn_ebeg(S, ti) == 1) {
         PRSTR("a type argument is a type name, got ");
         PRSTR(TOKNAME(t));
