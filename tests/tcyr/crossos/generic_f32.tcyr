@@ -54,6 +54,11 @@ fn g3_lit3<T>(x: T, a, b): T { var h: f64 = 2.5; return h; }    # an f64 local r
 fn g3_mm<T>(x: T): (T, i64) { return (x, 7); }
 fn g3_mm1<T>(x: T): (T, i64) { return (1.5, 7); }               # an f64 element at T = f32 rounds
 fn g3_mm3<T>(x: T, a, b): (i64, T) { var h: f64 = 2.5; return (7, h); }
+fn g3_fd3(x: f64, a, b): f64 { return x + 1.0; }
+# A tail-shaped `return f(..);` into a `: f64` fn rounds as `return h;` does: the call is never a `jmp` there (on
+# aarch64 / cx, where the f64 box is a no-op, the `jmp` handed back binary64 bits as the f32).
+fn g3_tf<T>(x: T, a, b): T { return g3_fd3(2.5, a, b); }
+fn g3_tr<T>(x: T, n): T { if (n == 0) { return g3_fd3(2.5, 1, 2); } return g3_tr(x, n - 1); }   # the base case
 fn g3_arr<T>(x: T): T { var a: T[4]; a[1] = x; a[2] = x + x; var r: T = a[1] + a[2]; return r; }
 fn g3_ptr<T>(x: T): T { var y: T = x; var p: *T = &y; var r: T = *p + *p; return r; }
 fn g3_cmp<T>(a: T, b: T): i64 { if (a < b) { return 1; } if (a == b) { return 2; } return 3; }
@@ -206,6 +211,11 @@ fn run(): i64 {
     var ec, ed = g3_mm3(f, 1, 2);
     assert_eq(bw(ed), 0x40200000, "return (7, h); at T = f32 (out of line): the f32 element rounds");
     assert_eq(g3_lit<f64>(h), 1.5, "return 1.5; at T = f64 (the control)");
+    assert_eq(bw(g3_tf(f, 1, 2)), 0x40600000, "return g3_fd3(2.5, a, b); (a tail-shaped f64 call) at an inferred f32");
+    assert_eq(bw(g3_tf<f32>(f, 1, 2)), 0x40600000, "return g3_fd3(2.5, a, b); at T = f32");
+    assert_eq(g3_tf(h, 1, 2), 3.5, "return g3_fd3(2.5, a, b); at T = f64 (the control)");
+    assert_eq(bw(g3_tr(f, 3)), 0x40600000, "a recursive instance whose base case is return g3_fd3(..); at f32");
+    assert_eq(g3_tr(h, 3), 3.5, "the same at f64 (the control)");
 
     test_group("instances: Box<f32>, $f32 is not $i32, the per-precision formula");
     assert_eq(sizeof(G3Box<f32>), 8, "sizeof(G3Box<f32>) is 8: two packed 4-byte fields");

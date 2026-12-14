@@ -55,6 +55,10 @@
 #   M7  `_targ_name_ok` takes f64 only (the call       -> RED D4 (the bound refusal at 4:50, not the call's 4:43); T
 #       lookahead's list check, 6.7.20's)                on every leg (`var da, db = g3_mm<f32>(f)`: "multi-value
 #                                                        destructure needs a call on the right-hand side")
+#   M8  `_tc_f64_ret_divert`'s aarch64 / cx early      -> RED T a64, T cx (3 rows: `return g3_fd3(2.5, a, b);` at an
+#       return kept for the f32 class (the review       inferred and an explicit f32, the recursive instance's base
+#       fix's mutant)                                    case — binary64 bits for the f32: the tail `jmp` skipped
+#                                                        the round); x86 / IR / DCE / PE green (the box diverts there)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -86,7 +90,7 @@ TC=tests/tcyr/crossos/generic_f32.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
 # One row per `assert_eq(` call (the file defines none). The floor keeps a gutted file from passing.
 N=$(awk '/^[[:space:]]*#/{next} /assert_eq\(/{n++} END{print n+0}' "$TC")
-FLOOR=109
+FLOOR=114
 if [ "$N" -lt "$FLOOR" ]; then echo "FAIL: $G: only $N rows in $TC (floor $FLOOR) — rows were lost"; exit 1; fi
 
 # The legs this box can run: aarch64 under qemu, cx under the tree's own cxvm, PE under wine.
