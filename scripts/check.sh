@@ -2191,8 +2191,15 @@ _chk_gate "$ROOT/tests/gates/platform/audit_walk_fifo_refused.sh"
 # 6.7.12 — lib/args.cyr's Linux args_init reads /proc/self/cmdline to EOF: a command line past
 # 2 MiB (ARG_MAX follows `ulimit -s`, up to 6 MiB) is read whole, where one read of a 2 MiB
 # buffer returned its prefix with no error; a failed open is the open's -errno, not 0 (D7). The
-# filed repro under a raised stack limit, x86 + qemu-aarch64; built-in one-line mutants.
+# filed repro under a raised stack limit, x86 + qemu-aarch64; built-in one-line mutants. 6.7.21:
+# the stack path too, and the /proc path as the fallback (the anchor zeroed).
 _chk_gate "$ROOT/tests/gates/platform/args_init_long_cmdline.sh"
+
+# 6.7.21 — a Linux executable reads argv and envp from its initial stack through the `_args_sp0`
+# anchor its landing stores before any initializer: the filed repro under `ulimit -n 3` and in an
+# unprivileged chroot without /proc, the stack blob equal to /proc's for every argument shape, the
+# entry shapes and a thread, a `shared;` object's /proc fallback, x86 + qemu-aarch64 + the native.
+_chk_gate "$ROOT/tests/gates/platform/linux_argv_without_proc.sh"
 
 # 6.6.10 (bite 15) — cyrius-lsp indexes every declaration spelling through cbt/srcscan.cyr's
 # `_src_decls` (the reader coverage and distlib use): pub/public, attributes, indentation,

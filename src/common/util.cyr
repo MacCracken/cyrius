@@ -4107,6 +4107,34 @@ fn _find_fn_by_name(S, name_cstr, name_len): i64 {
     return 0 - 1;
 }
 
+# 6.7.21: locate a GLOBAL var by exact name: the stdlib anchor `_args_sp0` (lib/syscalls_linux_common.cyr)
+# that a Linux executable's landing stores the entry stack pointer into (main.cyr, EPARK_ARGS_SP0 in
+# backend/aarch64/emit.cyr). An 8-byte global with storage — never a dead slot (a compiler temporary,
+# a closed block's static) or a constant. The var-table index, or -1 when the program declares none.
+# Pass-2 emit time, as _find_fn_by_name. CHANGELOG [6.7.21]
+fn _find_gvar_by_name(S, name_cstr, name_len): i64 {
+    var vc = GVCNT(S);
+    var vi = 0;
+    var ok = 0;
+    var p = 0;
+    var i = 0;
+    while (vi < vc) {
+        ok = 1;
+        if (GVDEAD(S, vi) != 0) { ok = 0; }
+        if (_vecp_base != 0) { if (load8(_vecp_base + vi) != 0) { ok = 0; } }
+        if (load64(_vars_base + vi * 8) != 8) { ok = 0; }
+        p = S + 0xEC00000 + load64(_varn_base + vi * 8);
+        i = 0;
+        while (ok == 1 && i < name_len) {
+            if (load8(p + i) != load8(name_cstr + i)) { ok = 0; }
+            i = i + 1;
+        }
+        if (ok == 1) { if (load8(p + name_len) == 0) { return vi; } }
+        vi = vi + 1;
+    }
+    return 0 - 1;
+}
+
 fn ERR_EXPECT(S, expected_type): i64 {
     # 6.7.16: `load64<i64>(p)` (_ngt_callee_lt, parse/builtin.cyr)
     if (expected_type == 10) { if (_ngt_callee_lt(S) == 1) { return 0; } }
