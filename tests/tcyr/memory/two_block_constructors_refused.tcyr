@@ -4,8 +4,10 @@
 # WHY. vec_new_a, map_new_a / map_new_str_a / map_u64_new_a, str_cat_a, str_clone_a,
 # str_from_int_a, str_builder_build_a and str_split_a each returned 0 when a later request was
 # refused and kept what the earlier ones had granted: the caller, holding 0, had no pointer to free
-# it by, so an Allocator that frees lost 3 to 32 bytes a call (str_split_a everything it had split
-# so far). Now the refused constructor frees what it took before answering 0.
+# it by, so an Allocator that frees lost the 24-byte vec / 32-byte map header, the whole text for
+# str_cat_a / str_clone_a / str_builder_build_a (its length, + 1 for the NUL the last two write),
+# str_from_int_a's 24-byte buffer, and everything str_split_a had split so far. Now the refused
+# constructor frees what it took before answering 0.
 # (issues/2026-12-10-two-block-constructors-keep-the-first-when-the-second-is-refused.md, bayan
 # 1.11.3's audit; CHANGELOG [6.7.21])
 #
@@ -13,9 +15,11 @@
 # constructor in turn and count what stays live: 0 every time (it was 1 on the second request of
 # each); the same sweep for str_builder_build_a and for str_split_a (the k-th of n requests, on
 # the byte, Str-separator and empty-separator paths, across a growth of the parts vec); a free of
-# a block the Allocator never granted, or a second free, is counted as bad (0); with no refusal
-# each constructor keeps exactly the blocks it made; and through fl_allocator(), the freeing
-# Allocator, the header a refused vec_new_a / map_new_a took is back on its class list.
+# a block the Allocator never granted, or a second free, is counted as bad (0); a 1,000-byte
+# str_builder_build_a whose header is refused gives its whole 1,001-byte text back (the kept
+# block is the text, not a few bytes); with no refusal each constructor keeps exactly the blocks
+# it made; and through fl_allocator(), the freeing Allocator, the header a refused vec_new_a /
+# map_new_a took is back on its class list.
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -196,6 +200,12 @@ assert_eq(g_n, 0, "map_u64_new_a: the 32-byte header given back (was kept)");
 arm(2);
 assert_eq(str_cat_a(A, str_from("ab"), str_from("cd")), 0, "str_cat_a: 0");
 assert_eq(g_n, 0, "str_cat_a: the 4-byte buffer given back (was kept)");
+var big = str_builder_new();
+var bi = 0;
+while (bi < 1000) { str_builder_putc(big, 120); bi = bi + 1; }
+arm(2);
+assert_eq(str_builder_build_a(A, big), 0, "str_builder_build_a of 1,000 bytes, its header refused: 0");
+assert_eq(g_n, 0, "the whole 1,001-byte text given back (was kept)");
 arm(5);
 assert_eq(str_split_a(A, str_from("a,b,c"), 44), 0, "str_split_a, its 5th request (the last part) refused: 0");
 assert_eq(g_n, 0, "every part made, then the parts vec, given back (4 blocks were kept)");
