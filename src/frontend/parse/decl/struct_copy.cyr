@@ -148,6 +148,11 @@ var _gci_nm = 0;   # the source's last name (the global, or the leaf field), for
 # holding A's first word and `G.a` SIGSEGV'd. `_gci_take` steps into the same wrap. CHANGELOG [6.7.6]
 var _gci_tt = 5;   # the token that ends the source: `;`, or the wrap's `)`
 fn _gci_src(S, ti): i64 {
+    var r = _gci_src_in(S, ti);
+    if (r != 0) { return r; }
+    return _gci_xsrc(S, ti);
+}
+fn _gci_src_in(S, ti): i64 {
     _gci_tt = 5;
     if (TOKTYP(S, ti) == 10) {
         var k = _pwrap_k(S, ti);
@@ -199,6 +204,37 @@ fn _gci_chain(S, ti, sid): i64 {
     if (TOKTYP(S, ti) != _gci_tt) { return 0; }
     if (ft <= 0) { return 0; }
     if (IS_STR_FIELD(S, ft) == 1) { return 0; }
+    return ft;
+}
+# ⛔ 6.7.21 — A FIELD READ THROUGH ANY OTHER HEAD IS A WHOLE SOURCE TOO (met in issues/2026-12-06-return-of-a-dyn-field-
+# is-refused.md's lane): `var G: P = (*GW).q;`, `= GW.mp().q;`, `= (gp()).q;`, `= fncall0(&gp).q;`, `= gp().mp().q;`,
+# `= (GWI).q;` left G a one-slot pointer-mode global holding the field's FIRST WORD, and `G.y` read through it: SIGSEGV
+# in the declaration zone and after the first statement alike — the class 6.6.12 / 6.7.11 closed for a name, `*T`
+# global and `: *T` call head. The RHS up to its `;`, inside any wrap, ending in `. name` whose head the parser's chain
+# typing types (`_pf_ty`: a name or call, fields and methods, parentheses, `*E`): the leaf's struct when it is one
+# (no `*T`, no `Str`), the field record then taken by `_gci_take_in` as for a name chain. A head whose struct result
+# needs a frame (`GW.me().q`) keeps its call's one refusal. 0 = not this shape. CHANGELOG [6.7.21]
+fn _gci_xsrc(S, ti): i64 {
+    var e = _gz_end(S, ti);
+    if (TOKTYP(S, e) != 5) { return 0; }
+    var a = _ie_unparen(S, ti, e);
+    var b = _ie_pe;
+    if (b - a < 3) { return 0; }
+    if (TOKTYP(S, b - 1) != 2) { return 0; }
+    if (TOKTYP(S, b - 2) != 41) { return 0; }
+    if (TOKTYP(S, b - 3) == 41) { return 0; }
+    var t = _pf_ty(S, a, b - 2);
+    if (t <= 0) { return 0; }
+    if (t >= 2048) { return 0; }
+    var fi = FINDFIELD(S, t - 1, TOKVAL(S, b - 1));
+    if (fi < 0) { return 0; }
+    if (_fld_ptr_sid(S, t - 1, fi) > 0) { return 0; }
+    var ft = GETFTYPE(S, t - 1, fi);
+    if (ft <= 0) { return 0; }
+    if (ft >= 2048) { return 0; }
+    if (IS_STR_FIELD(S, ft) == 1) { return 0; }
+    _gci_nm = TOKVAL(S, b - 1);
+    _gci_tt = TOKTYP(S, b);
     return ft;
 }
 # `f(..) .` / `g<..>(..) .` at token `ti`, the callee declared `: *T` (T a struct; a generic's instance's T,
@@ -276,9 +312,16 @@ fn _tup_gci_call(S, sid): i64 {
 # checked), a field chain is parsed with the whole-field record armed and emits nothing. Cursor
 # left on the `;`. 1 = recorded. Nothing is registered or emitted, so a caller can register the
 # destination AFTER the source is resolved (`var A: Pt = A;` copies the earlier A).
+# 6.7.21: the wrap is stepped into only when it is the whole source (its `)` before the `;`): a parenthesised HEAD,
+# `(*GW).q`, is the field chain's own (`_gci_xsrc`); and a head that reported its own refusal (a struct result
+# needing a frame, `GW.me().q`) is not refused a second time here. CHANGELOG [6.7.21]
 fn _gci_take(S, sid): i64 {
     var k = 0;
-    if (PEEKT(S) == 10) { k = _pwrap_k(S, GTI(S)); STI(S, GTI(S) + k); }   # 6.7.6: `_gci_src` vetted it
+    if (PEEKT(S) == 10) {   # 6.7.6: `_gci_src` vetted it
+        k = _pwrap_k(S, GTI(S));
+        if (TOKTYP(S, _pw_end) != 5) { k = 0; }
+        STI(S, GTI(S) + k);
+    }
     var r = _gci_take_in(S, sid, k);
     _pw_close(S, k);
     return r;
@@ -293,11 +336,12 @@ fn _gci_take_in(S, sid, k): i64 {
         _fsc_gv = sgv;
         return 1;
     }
+    var en = _err_n + _tsc_n;
     _fla_arm(GTI(S), 0 - sid);
     PCMPE(S);
     _fla_want = 0 - 1;
     if (_fla_hit != 1) {
-        ERR_MSG(S, "a struct-typed field source this global declaration cannot copy", 63);
+        if (_err_n + _tsc_n == en) { ERR_MSG(S, "a struct-typed field source this global declaration cannot copy", 63); }
         return 0;
     }
     _fla_hit = 0;
@@ -339,6 +383,7 @@ fn _gci_init(S, dgv, gps, dnoff): i64 {
 # The replay's refusal for a source pass 1 could not see (declared below), cursor on the RHS —
 # `_gci_src` vetted it as `IDENT [. IDENT ..] ;`, so the cursor is left on that `;`. 1.
 fn _gci_below(S, dnoff): i64 {
+    if (_gci_src_in(S, GTI(S)) == 0) { if (_gci_xsrc(S, GTI(S)) != 0) { return _gci_xbelow(S, dnoff); } }   # 6.7.21
     var k = 0;
     if (PEEKT(S) == 10) { k = _pwrap_k(S, GTI(S)); }
     var ti = GTI(S) + k;
@@ -349,6 +394,15 @@ fn _gci_below(S, dnoff): i64 {
         ERR_IDENT(S, "cannot copy-init ", dnoff,
           " from a global declared below it (declare the source first): ", TOKVAL(S, ti));
     }
+    while (PEEKT(S) != 5) { STI(S, GTI(S) + 1); }
+    return 1;
+}
+# 6.7.21 — `_gci_below` for a source only `_gci_xsrc` types (a method step, a parenthesised or `fncallN(&f)` head):
+# what pass 1 could not see is somewhere in the head, so the source is named whole, as written. 1. CHANGELOG [6.7.21]
+fn _gci_xbelow(S, dnoff): i64 {
+    var e = _gz_end(S, GTI(S));
+    var nm = _src_span_nm(S, GTI(S), e, TOKVAL(S, e - 1));
+    ERR_IDENT(S, "cannot copy-init ", dnoff, " from a field whose source names a fn, method or global declared below it (declare it first): ", nm);
     while (PEEKT(S) != 5) { STI(S, GTI(S) + 1); }
     return 1;
 }

@@ -58,6 +58,7 @@
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
+include "lib/fnptr.cyr"
 
 struct Pt { x; y; }
 struct Box { v: Pt; n; }
@@ -273,6 +274,18 @@ var GXQ: Q = GZR.q;
 var GXT: T12 = GZT.t;
 var GXT_G: i32 = 0;   # zero guards, as GCT12_G (6.7.20)
 var GXT_C = 0;
+# 6.7.21: a field through any other head — a parenthesised dereference, a method step returning `*Box`, a wrapped call,
+# a known `&f` callee, a call then a method, an inline global in parentheses, `(*gp())`. Each held the field's FIRST
+# WORD in one pointer-mode slot and SIGSEGV'd at the first `G.x`, in the leading block and after the first statement.
+impl Box { fn mp(self): *Box { return &GFA; } }
+var GYD: Pt = (*GZP).v;
+var GYM: Pt = GZP.mp().v;
+var GYW: Pt = (gzb()).v;
+var GYK: Pt = fncall0(&gzb).v;
+var GYC: Pt = gzb().mp().v;
+var GYI: Pt = (GFA).v;
+var GYS: Pt = (*gzb()).v;
+var GYQ: Q = (*GZR).q;
 
 test_group("a struct-typed field passed as a by-value struct argument (6.6.12)");
 assert_eq(fa_local(), 34, "from a local's field (was SIGSEGV)");
@@ -434,12 +447,34 @@ var GLV: Pt = GZV.p.v;
 var GLQ: Q = GZR.q;
 var GLT: T12 = GZT.t;
 var GLT_G: i32 = 0x5A5A5A5A;
+var GLD: Pt = (*GZP).v;
+var GLM: Pt = GZP.mp().v;
+var GLK: Pt = fncall0(&gzb).v;
+var GLS: Pt = (*gzb()).v;
+var GLY: Q = (*GZR).q;
 GFA.v.x = 1; GFQ.q.a = 1; GCT.t.a = 1;
 assert_eq(GLP.x * 10 + GLP.y + GLW.x * 1000 + GLW.y * 100, 5656, "after the first statement: P.v, (P.v)");
 assert_eq(GLC.x * 10 + GLC.y + GLV.x * 1000 + GLV.y * 100, 5656, "after the first statement: gp().v, VV.p.v");
 assert_eq(GLQ.a + GLQ.b * 10 + GLQ.c * 100, 654, "after the first statement: 24 B through a *RQ global");
 assert_eq(GLT.a + GLT.b * 10 + GLT.c * 100, 987, "after the first statement: 12 B through a *HT12 global");
 assert_eq(GLT_G, 0x5A5A5A5A, "... the global after it untouched");
+
+test_group("a top-level struct copy-init through any other head is a copy (6.7.21)");
+# the leading block's (GFA.v was (3, 4), GFQ.q (1, 2, 3) when they ran; both written since)
+assert_eq(GYD.x * 10 + GYD.y, 34, "var G: Pt = (*P).v; (was SIGSEGV)");
+assert_eq(GYM.x * 10 + GYM.y, 34, "var G: Pt = P.mp().v; a method returning *Box");
+assert_eq(GYW.x * 10 + GYW.y, 34, "var G: Pt = (gp()).v;");
+assert_eq(GYK.x * 10 + GYK.y, 34, "var G: Pt = fncall0(&gp).v;");
+assert_eq(GYC.x * 10 + GYC.y, 34, "var G: Pt = gp().mp().v;");
+assert_eq(GYI.x * 10 + GYI.y, 34, "var G: Pt = (GFA).v; an inline global in parentheses");
+assert_eq(GYS.x * 10 + GYS.y, 34, "var G: Pt = (*gp()).v;");
+assert_eq(GYQ.a + GYQ.b * 10 + GYQ.c * 100, 321, "var G: Q = (*R).q; 24 B");
+# after the first statement (GFA.v (5, 6), GFQ.q (4, 5, 6) when they ran; x / a reset to 1 since)
+assert_eq(GLD.x * 10 + GLD.y + GLM.x * 1000 + GLM.y * 100, 5656, "after the first statement: (*P).v, P.mp().v");
+assert_eq(GLK.x * 10 + GLK.y + GLS.x * 1000 + GLS.y * 100, 5656, "after the first statement: fncall0(&gp).v, (*gp()).v");
+assert_eq(GLY.a + GLY.b * 10 + GLY.c * 100, 654, "after the first statement: (*R).q, 24 B");
+GLD.y = 0;
+assert_eq(GFA.v.y, 6, "GLD owns its bytes: a write to it does not reach the source");
 
 test_group("a top-level by-value argument that is a field of a call's result passes the field (6.7.21)");
 # `fa_take(gp().v)` at top level pushed the field's FIRST WORD as the struct's address (SIGSEGV); in a fn it passed

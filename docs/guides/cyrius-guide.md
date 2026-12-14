@@ -2673,13 +2673,19 @@ the first statement — gives `B` its own STRUCTSZ bytes and copies them. Before
 8-byte slot holding `A`'s first word, and `B.x` SIGSEGV'd. A field reached through a POINTER is
 such a source too (6.7.11): `var G: P3 = P.v;` with `P` a `*Box` global, `= (P.v)`, `= gp().v` with
 `fn gp(): *Box`, `= VV.p.v` through a `p: *Box` field — through 6.7.10 `G` held the field's first
-word and `G.x` SIGSEGV'd (a guest fault on cx), while the same line in a fn copied. A pointer-mode source
+word and `G.x` SIGSEGV'd (a guest fault on cx), while the same line in a fn copied. So is a field read through any
+other head (6.7.21): `= (*P).v`, `= P.mp().v` (a method returning `*Box`), `= (gp()).v`, `= fncall0(&gp).v`,
+`= gp().mp().v`, `= (G).v` — through 6.7.20 each held the first word and SIGSEGV'd, in both zones; a head whose struct
+result needs a frame (`= P.me().v`, `me` returning a `Box`) keeps its call's one refusal. And at top level a by-value
+argument `take(gp().v)` passes the field, as in a fn (6.7.21; it passed the first word, SIGSEGV). A pointer-mode source
 (`var p: P3 = mk();`, or a global initialised that way) still binds a second pointer to the same
 struct, exactly as in a fn. The source must be declared ABOVE the copy: `var B: P3 = A;` before
 `var A = P3 { .. };` is refused (`cannot copy-init 'B' from a global declared below it`), since
 globals are initialised in declaration order and `A` has not been initialised when `B` copies it;
 so is a call's field whose fn is declared below the copy in the leading block (`cannot copy-init 'G'
-from a field of a call to a fn declared below it`). **At 8 bytes or less too (6.7.16):** a source —
+from a field of a call to a fn declared below it`), and (6.7.21) a field through any other head naming something
+declared below it, named as written (`cannot copy-init 'G' from a field whose source names a fn, method or global
+declared below it (declare it first): 'P.mp().v'`). **At 8 bytes or less too (6.7.16):** a source —
 a whole global, a field chain's global, a `*T` global's name, any dereference — that a declaration
 BELOW the copy stores at run time is refused with the same words (`var A: P8 = *GP8;` above `var GP8:
 *P8 = &GS8;` read address 0 and faulted at startup; `var A: P8 = GS;` above `var GS = P8 { f() };` read
