@@ -2111,6 +2111,11 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_peer_fake_kernel.sh"
 # untouched. Built-in mutants put each of the three fix lines back alone and must go RED.
 _chk_gate "$ROOT/tests/gates/platform/agnos_negative_fd_not_socket.sh"
 
+# 6.7.20 — on agnos a NULL path to a lib/io.cyr path wrapper answers -14, as every other target answers: each
+# wrapper took strlen(0) and faulted. Each call an agnos ELF run on the x86_64 host; a built-in mutant without
+# the guards must not exit 14.
+_chk_gate "$ROOT/tests/gates/platform/agnos_null_path_efault.sh"
+
 # 6.6.7 bite 4 — an agnos socket read waits for its deadline on a REAL clock (#95, then the RTC
 # armed on its first non-zero read, then — only with no clock — the pause count) and a timeout
 # is -11, not EOF; a stalled send is retried. Fake-kernel tiers (6.7.16: the live exchange under

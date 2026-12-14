@@ -98,6 +98,7 @@ var STDERR = 2;
 # through here so the bridge applies once. See CHANGELOG [6.0.55].
 fn file_open(path: cstring, flags, mode): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
+    if (path == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
     var namelen = strlen(path);
     var ao = 0;
     ao = ao | (flags & 3);   # O_/AO_ access mode 1:1 (0/1/2); v6.4.27: was folding O_RDWR→AO_WRONLY
@@ -133,6 +134,7 @@ fn xopen(path, flags): i64 {
 # Unlink a path. agnos is length-carrying: (path, pathlen).
 fn xunlink(path): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
+    if (path == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
     var an = strlen(path);
     return sys_unlink(path, an);
     #endif
@@ -168,6 +170,7 @@ fn xunlink(path): i64 {
 # while nothing depends on the call succeeding. CHANGELOG [6.6.6].
 fn xrmdir(path): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
+    if (path == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
     var rn = strlen(path);
     return sys_rmdir(path, rn);
     #endif
@@ -196,6 +199,7 @@ fn xrmdir(path): i64 {
 # Windows since 6.7.16 (it answered -1 for every failure there). CHANGELOG [6.5.7] [6.7.16]
 fn xmkdir(path, mode): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
+    if (path == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
     var mn = strlen(path);
     return sys_mkdir(path, mn);
     #endif
@@ -284,7 +288,9 @@ fn _xdir_exists(path): i64 {
 # CHANGELOG [6.5.7], [6.6.9], [6.7.16]
 fn xsymlink(target, linkpath): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
+    if (target == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
     var tn = strlen(target);
+    if (linkpath == 0) { return 0 - 14; }
     var ln = strlen(linkpath);
     return sys_symlink(target, tn, linkpath, ln);
     #endif
@@ -301,6 +307,7 @@ fn xsymlink(target, linkpath): i64 {
 # CHANGELOG [6.5.7]
 fn xreadlink(path, buf, bufsize): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
+    if (path == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
     var rn = strlen(path);
     return sys_readlink(path, rn, buf, bufsize);
     #endif
@@ -320,7 +327,9 @@ fn xreadlink(path, buf, bufsize): i64 {
 # reroute wired and degrades to -1. CHANGELOG [6.5.7]
 fn xlink(oldpath, newpath): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
+    if (oldpath == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
     var on = strlen(oldpath);
+    if (newpath == 0) { return 0 - 14; }
     var nn = strlen(newpath);
     return sys_link(oldpath, on, newpath, nn);
     #endif
@@ -349,7 +358,9 @@ fn xlink(oldpath, newpath): i64 {
 # 2026-07-12-thoth-portable-atomic-file-write.md.
 fn file_rename(oldpath, newpath): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
+    if (oldpath == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
     var ol = strlen(oldpath);
+    if (newpath == 0) { return 0 - 14; }
     var nl = strlen(newpath);
     return sys_rename(oldpath, ol, newpath, nl);
     #endif
@@ -390,6 +401,7 @@ fn xfsync(fd): i64 {
 # stat a path into `buf`. agnos is length-carrying: (path, pathlen, statbuf).
 fn xstat(path, buf): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
+    if (path == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
     var sn = strlen(path);
     return sys_stat(path, sn, buf);
     #endif
@@ -1558,6 +1570,7 @@ fn _io_name_exists(path): i64 {
     # lstat#102 (agnos 1.56.x+): stat that does NOT follow the final link, so a dangling one
     # answers. (readlink cannot stand in for it: agnos refuses a buffer shorter than the
     # target instead of truncating — measured on agnos-qemu 1.57.10.)
+    if (path == 0) { return 0; }   # a NULL name exists nowhere (6.7.20: strlen(0) read address 0)
     var pn = strlen(path);
     var st[64];
     if (sys_lstat(path, pn, &st) >= 0) { return 1; }
