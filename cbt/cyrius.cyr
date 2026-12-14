@@ -321,6 +321,33 @@ fn _win_redirect_to_pinned(pinned_bin): i64 {
 }
 #endif
 
+# 1 when `verb` (at argv index `vi`) is `coverage` asking for TEXT coverage with RUN programs —
+# `--programs <glob>` / `--programs=<glob>` and no `--exec` / `--exec=<glob>` — the one shape the pin
+# redirect lets run beside a manifest it cannot parse (6.7.10's user decision). The redirect runs
+# before `_cli_parse`, so the tail is read as that parser reads it: a value flag given bare takes the
+# next token as its value (`--programs --exec` is a glob named `--exec`), and `--` ends the flags.
+# CHANGELOG [6.7.21]
+fn _redir_cov_text(verb, vi): i64 {
+    if (verb == 0) { return 0; }
+    if (streq(verb, "coverage") == 0) { return 0; }
+    var prog = 0;
+    var i = vi + 1;
+    while (i < argc()) {
+        var t = argv(i);
+        if (load8(t) == 45 && load8(t + 1) != 0) {   # 45 = '-'; a lone "-" is an operand
+            if (load8(t + 1) == 45 && load8(t + 2) == 0) { return prog; }   # "--"
+            var tl = strlen(t);
+            var nlen = 0;
+            while (nlen < tl && load8(t + nlen) != 61) { nlen = nlen + 1; }   # 61 = '='
+            if (nlen == 6 && memeq(t, "--exec", 6) == 1) { return 0; }
+            if (nlen == 10 && memeq(t, "--programs", 10) == 1) { prog = 1; }
+            if (nlen == tl && _cli_kind(verb, t, nlen) == 1) { i = i + 1; }
+        }
+        i = i + 1;
+    }
+    return prog;
+}
+
 fn _try_redirect_to_pinned(): i64 {
     # ⛔ v6.5.37 — DO NOT DELEGATE A VENDOR WRITE INTO A SYMLINKED lib/.
     #
@@ -381,6 +408,16 @@ fn _try_redirect_to_pinned(): i64 {
     }
 
     if (_cyrius_resolved == 1) { return 0; }
+
+    # A manifest that can be read but not PARSED (a value that never closes) is refused here, as an
+    # unreadable one is (`_mf_load` exits on that, 6.7.20's a8): its pin cannot be read, and the verb
+    # used to run THIS wrapper's toolchain with no pin, exit 0. `_mf_load` has named the line once.
+    # The one carve-out is 6.7.10's user decision: `cyrius coverage --programs` (text coverage, no
+    # `--exec`) runs on a broken manifest. First pass only — the return above. 6.7.21's a2.
+    # CHANGELOG [6.7.21]
+    if (_redir_cov_text(_verb, _vi) == 0) {
+        if (_mf_load() < 0) { _cbt_exit(1); }   # sweeps the private temp dir — CHANGELOG [6.6.6]
+    }
 
     # ⛔ v6.5.37 — THE THIRD OCCURRENCE OF THE `src/main.cyr` ≠ cyrius-repo CONFLATION.
     #

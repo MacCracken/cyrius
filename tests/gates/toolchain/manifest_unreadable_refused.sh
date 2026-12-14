@@ -18,6 +18,23 @@
 #   A   chmod-000 cyrius.cyml, every verb through the pin redirect (no CYRIUS_RESOLVED): refused,
 #       one line, rc 1, nothing written (no lib/, cyrius.lock or build/)
 #   R   the same under CYRIUS_RESOLVED=1 — each verb's own manifest read refuses it
+#   P   6.7.21 (a2): a manifest that can be READ but not PARSED — a value that never closes — is refused
+#       by the pin redirect too. It named the line, then ran the verb with no pin and exited 0
+#       (`--version` printed this wrapper's own version). Built from the issue's verbatim manifest:
+#   P1  every A verb but `coverage --programs`, and no verb at all: the line exactly once, rc 1, no
+#       `^cyrius ` version line, nothing written
+#   P2  pinned to an installed 9.9.9 whose `cyrius` prints a marker: refused, the marker never
+#       prints (the pin is never executed); the parsable control runs the pin
+#   P3  the carve-out, 6.7.10's user decision: `coverage --programs <glob>` / `--programs=<glob>` /
+#       `-v coverage --programs=<glob>` run as before (rc 0, the line once, the report the second pass
+#       prints); `--programs --exec` is a glob named `--exec` and `--programs=<glob> -- --exec` an
+#       operand (the tail is read as `_cli_parse` reads it: past the redirect, named by the verb);
+#       a bare `coverage`, `--exec=<glob>` and `--programs <glob> --exec` are refused, rc 1
+#   P4  CYRIUS_RESOLVED=1 (the second pass) is unchanged: `--version` rc 0 with its version line,
+#       `coverage --programs=<glob>` rc 0 with nothing on stderr
+#   P5  every other never-closing shape `_mf_unclosed` names — an inline table, a `"""` and a `'''`
+#       string, a quoted key, an `[[array]]` table's value — and an unclosed legacy cyrius.toml:
+#       `--version` refused, rc 1 (each pins the marker 9.9.9)
 #   B1  a DIRECTORY named cyrius.cyml: "it is a directory (errno 21)"
 #   B2  a dangling symlink cyrius.cyml: "it is a symlink whose target does not exist (errno 2)"
 #   B3  a symlink loop: "a symlink loop (errno 40)"
@@ -45,14 +62,14 @@
 #       the CLI's words, nothing written (`use` read it whole and reported its pin, rc 0), and Y8c
 #       the CLI's own refusal of that file is the same sentence
 # As root, chmod 000 does not deny: the A, R, B4-B6, C, D, Y1 and Y2 rows SKIP by name and the gate
-# exits 77.
+# exits 77 (the P rows need no mode 000 and run).
 #
 # Hermetic: a mktemp CYRIUS_HOME with the CLI built FROM SOURCE as the pin's own wrapper; path
 # deps only. CYRIUS_GATE_CLI=<built cyrius> runs it against another CLI; else a non-Linux host
 # SKIPs by name.
 #
 # Mutation ledger (MEASURED via CYRIUS_GATE_CLI, each mutant built from cbt/ in a scratch copy; the
-# unmutated copy PASSES, 73/73):
+# unmutated copy PASSED, 73/73, before the P axis):
 #   the f1864725b CLI                                  -> 53 red: all A (21) and R (16), B1-B7, C1-C3, D1, D2
 #   _mf_absent answers 1 for every failed read         -> the same 53
 #   _mf_absent takes a dangling symlink for absent     -> B2 B7 (4 rows)
@@ -62,6 +79,19 @@
 #   the 6768e044e cyriusly (CYRIUS_GATE_CYRIUSLY)      -> Y1 Y2 Y3 Y4 Y7 Y8 Y8b (global default rc 0 / "no cyrius.cyml")
 #   the 451a0a91c cyriusly (CYRIUS_GATE_CYRIUSLY; the  -> Y7 ("the read failed (errno 40)"), Y8 (its pin, rc 0),
 #   6.7.20 w3lib review)                                  Y8b ("Pinned cyrius.cyml to 1.2.3", rc 0)
+# The P axis (6.7.21, a2; measured 2026-12-14, the unmutated CLI 113/113):
+#   the 6d086abd9 CLI (6.7.20)                         -> 11 red: P1 --version, help, no verb (rc 0; --version
+#                                                         printed 6.7.20); P2 --version; P3 bare coverage (the
+#                                                         line twice); all 6 P5. The other P1 verbs already
+#                                                         exited 1 at their own manifest read
+#   no carve-out (`_redir_cov_text` answers 0)          -> P3's 5 pass-through rows (rc 1, no report)
+#   a bare value flag does not take the next token     -> P3 `--programs --exec` (read as the exec mode)
+#   `--` does not end the flags                        -> P3 `--programs=<glob> -- --exec`
+#   the refusal above the CYRIUS_RESOLVED return       -> P4 --version (the second pass refused)
+#   the `--exec` test dropped from the carve-out       -> none: EQUIVALENT — `--programs <glob> --exec` then
+#                                                         reaches the verb, whose exec-mode read refuses with the
+#                                                         same bytes (the line once, rc 1, nothing resolved;
+#                                                         coverage_exec_cli.sh X3b)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -70,7 +100,7 @@ OS=$(uname -s 2>/dev/null || echo unknown)
 G=manifest_unreadable_refused
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'chmod -R u+rwx "$W" 2>/dev/null || true; rm -rf "$W"' EXIT
-pass=0; fail=0; GATE_SKIPS=0
+pass=0; fail=0; GATE_SKIPS=0; VIA=redirect
 ok()  { echo "  ok: $1"; pass=$((pass+1)); }
 bad() { echo "  FAIL: $1"; fail=$((fail+1)); }
 V=$(tr -d '[:space:]' < "$ROOT/VERSION")
@@ -108,34 +138,41 @@ mkp() {   # $1 = project dir: a pin, [build], [deps] stdlib, a program and a tes
     printf 'var r = 0;\nsyscall(60, r);\n' > "$1/tests/a.tcyr"
 }
 run() {   # $1 = dir, $2.. = argv; sets rc, writes $W/o and $W/e
-    d=$1; shift
+    d=$1; shift; VIA=redirect
     rc=0; if ( cd "$d" && "$CY" "$@" > "$W/o" 2> "$W/e" ); then rc=0; else rc=$?; fi
 }
 runr() {  # run with CYRIUS_RESOLVED=1 (the second pass: no pin redirect)
-    d=$1; shift
+    d=$1; shift; VIA=resolved
     rc=0; if ( cd "$d" && CYRIUS_RESOLVED=1 "$CY" "$@" > "$W/o" 2> "$W/e" ); then rc=0; else rc=$?; fi
 }
 lines() { grep -cF "$1" "$W/e" "$W/o" | awk -F: '{ s += $NF } END { print s + 0 }'; }
 # refused <label> <dir> <expected error line>: rc 1, the line exactly once, no "no manifest" fallback,
-# nothing written into the project
+# nothing written into the project; through the pin redirect, no version line either (the verb never
+# ran — P1: `--version` printed this wrapper's own). The second pass (`runr`) keeps its order:
+# `--version` prints its line, then its manifest read refuses (R).
 refused() {
+    _vl=0; [ "$VIA" = redirect ] && grep -q "^cyrius " "$W/o" && _vl=1
     if [ "$rc" -eq 1 ] && [ "$(lines "$3")" = 1 ] && ! grep -qF "no cyrius.cyml or cyrius.toml" "$W/e" \
-       && ! grep -q "^Usage:" "$W/o" && [ ! -e "$2/lib" ] && [ ! -e "$2/cyrius.lock" ] && [ ! -e "$2/build" ]; then
+       && ! grep -q "^Usage:" "$W/o" && [ "$_vl" = 0 ] \
+       && [ ! -e "$2/lib" ] && [ ! -e "$2/cyrius.lock" ] && [ ! -e "$2/build" ]; then
         ok "$1"
     else
         bad "$1 (rc=$rc; wrote: $(cd "$2" && ls -d lib cyrius.lock build 2>/dev/null | tr '\n' ' ')): $(head -2 "$W/e" | tr '\n' '|') $(head -1 "$W/o")"
     fi
 }
 PERM="error: cannot read cyrius.cyml: permission denied (errno 13)"
+# The A list: every verb through the pin redirect, one per word ('+' for a space). P1 walks it too.
+AVERBS="deps deps+--dry-run distlib build build+src/main.cyr+build/x run+src/main.cyr test bench fuzz
+        check+src/main.cyr update lib+sync publish package audit capacity coverage+--programs+src/main.cyr
+        --version help fmt+src/main.cyr lint+src/main.cyr"
 
 # ── A / R: a chmod-000 cyrius.cyml, every verb ─────────────────────────────────────────────
 if [ "$ROOTUSER" = 1 ]; then
     echo "  SKIP: A, R — running as root (uid 0 reads a mode-000 file)"; GATE_SKIPS=$((GATE_SKIPS + 1))
 else
     P="$W/a"; mkp "$P"; chmod 000 "$P/cyrius.cyml"
-    for v in "deps" "deps --dry-run" "distlib" "build" "build src/main.cyr build/x" "run src/main.cyr" "test" "bench" \
-             "fuzz" "check src/main.cyr" "update" "lib sync" "publish" "package" "audit" "capacity" \
-             "coverage --programs src/main.cyr" "--version" "help" "fmt src/main.cyr" "lint src/main.cyr"; do
+    for v in $AVERBS; do
+        v=$(printf '%s' "$v" | tr '+' ' ')
         # shellcheck disable=SC2086
         run "$P" $v; refused "A cyrius $v (pin redirect): refused by name" "$P" "$PERM"
     done
@@ -146,6 +183,87 @@ else
     done
     chmod 644 "$P/cyrius.cyml"
 fi
+
+# ── P: a manifest that reads and cannot be PARSED — a value that never closes (6.7.21, a2) ───
+# The issue's verbatim manifest (issues/2026-12-13-pin-redirect-runs-on-a-manifest-with-an-unclosed-value.md).
+VERBATIM='[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "6.7.20"\n\n[x]\nk = ["a"\n'
+TAIL=" opens a value that never closes (an array, inline table or \"\"\"/''' string with no end): every line after it would be read as part of it; close it"
+UNCL="error: cyrius.cyml:7: [x] k$TAIL"
+P="$W/p"; mkp "$P"; printf "$VERBATIM" > "$P/cyrius.cyml"
+for v in $AVERBS; do
+    v=$(printf '%s' "$v" | tr '+' ' ')
+    [ "$v" = "coverage --programs src/main.cyr" ] && continue   # the carve-out: P3
+    # shellcheck disable=SC2086
+    run "$P" $v; refused "P1 cyrius $v beside a never-closing value (pin redirect): refused" "$P" "$UNCL"
+done
+run "$P"; refused "P1 cyrius with no verb beside it: refused" "$P" "$UNCL"
+# P2: the pin is never executed. A fake installed 9.9.9 whose `cyrius` prints a marker.
+mkdir -p "$H/versions/9.9.9/bin"
+printf '#!/bin/sh\necho PINNED-9.9.9-RAN\n' > "$H/versions/9.9.9/bin/cyrius"; chmod +x "$H/versions/9.9.9/bin/cyrius"
+P="$W/p2"; mkp "$P"
+printf '[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "9.9.9"\n\n[x]\nk = ["a"\n' > "$P/cyrius.cyml"
+for v in --version build; do
+    run "$P" "$v"; refused "P2 cyrius $v pinned to an installed 9.9.9, beside a never-closing value: refused" "$P" "$UNCL"
+    grep -q PINNED-9.9.9-RAN "$W/o" && bad "P2 cyrius $v ... executed the 9.9.9 pin"
+done
+printf '[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "9.9.9"\n' > "$P/cyrius.cyml"
+run "$P" --version
+if [ "$rc" -eq 0 ] && grep -qx PINNED-9.9.9-RAN "$W/o"; then ok "P2 control: the parsable manifest's 9.9.9 pin runs"
+else bad "P2 control (rc=$rc): $(head -2 "$W/e" | tr '\n' '|') $(head -1 "$W/o")"; fi
+# P3: the carve-out. A public fn under src/ for the text report to measure; the second pass
+# (CYRIUS_RESOLVED=1) is what the carve-out ran before, so its stdout is the reference.
+P="$W/p3"; mkp "$P"; printf "$VERBATIM" > "$P/cyrius.cyml"
+printf 'fn pone(): i64 { return 1; }\n' > "$P/src/lib.cyr"
+printf 'include "src/lib.cyr"\nvar r = pone() - 1;\nsyscall(60, r);\n' > "$P/tests/a.tcyr"
+runr "$P" coverage --programs=src/main.cyr; cp "$W/o" "$W/p3ref0"
+if [ "$rc" -eq 0 ] && grep -qx "=== Coverage Report ===" "$W/p3ref0" && grep -q "lib.cyr  *1/1 fns" "$W/p3ref0"; then :
+else bad "P3 premise: the second pass's text report (rc=$rc): $(head -2 "$W/e" | tr '\n' '|')"; fi
+for v in "coverage --programs src/main.cyr" "coverage --programs=src/main.cyr" "-v coverage --programs=src/main.cyr"; do
+    # shellcheck disable=SC2086
+    runr "$P" $v; cp "$W/o" "$W/p3ref"
+    # shellcheck disable=SC2086
+    run "$P" $v
+    if [ "$rc" -eq 0 ] && cmp -s "$W/o" "$W/p3ref" && [ "$(wc -l < "$W/e")" = 1 ] && [ "$(lines "$UNCL")" = 1 ] \
+       && [ ! -e "$P/lib" ] && [ ! -e "$P/cyrius.lock" ] && [ ! -e "$P/build" ]; then
+        ok "P3 cyrius $v: the carve-out runs as before (rc 0, the line once, the text report)"
+    else bad "P3 cyrius $v (rc=$rc): $(head -2 "$W/e" | tr '\n' '|') $(head -1 "$W/o")"; fi
+done
+run "$P" coverage --programs --exec
+if [ "$rc" -eq 1 ] && [ "$(lines "$UNCL")" = 1 ] && grep -qxF "error: coverage: no such program (--programs / [coverage] programs): --exec" "$W/e"; then
+    ok "P3 cyrius coverage --programs --exec: a glob named --exec, read as the parser reads it (past the redirect, named by the verb)"
+else bad "P3 cyrius coverage --programs --exec (rc=$rc): $(head -3 "$W/e" | tr '\n' '|')"; fi
+run "$P" coverage --programs=src/main.cyr -- --exec
+if [ "$rc" -eq 1 ] && [ "$(lines "$UNCL")" = 1 ] && grep -qxF "error: not a directory: --exec" "$W/e"; then
+    ok "P3 cyrius coverage --programs=<glob> -- --exec: an operand after \`--\` (past the redirect, named by the verb)"
+else bad "P3 cyrius coverage --programs=<glob> -- --exec (rc=$rc): $(head -3 "$W/e" | tr '\n' '|')"; fi
+for v in "coverage" "coverage --exec=src/main.cyr" "coverage --programs src/main.cyr --exec"; do
+    # shellcheck disable=SC2086
+    run "$P" $v; refused "P3 cyrius $v (not the carve-out): refused" "$P" "$UNCL"
+done
+# P4: the second pass is unchanged.
+P="$W/p"
+runr "$P" --version
+if [ "$rc" -eq 0 ] && grep -qx "cyrius $V" "$W/o"; then ok "P4 CYRIUS_RESOLVED=1 cyrius --version: unchanged (rc 0, its version line)"
+else bad "P4 CYRIUS_RESOLVED=1 --version (rc=$rc): $(head -2 "$W/e" | tr '\n' '|') $(head -1 "$W/o")"; fi
+P="$W/p3"
+runr "$P" coverage --programs=src/main.cyr
+if [ "$rc" -eq 0 ] && cmp -s "$W/o" "$W/p3ref0" && [ ! -s "$W/e" ]; then ok "P4 CYRIUS_RESOLVED=1 cyrius coverage --programs=: unchanged (rc 0, nothing on stderr)"
+else bad "P4 CYRIUS_RESOLVED=1 coverage --programs= (rc=$rc): $(head -2 "$W/e" | tr '\n' '|')"; fi
+# P5: the other never-closing shapes, each pinned to the marker 9.9.9 (a run that got past the
+# redirect would print it).
+P="$W/p5"; mkp "$P"
+PH='[package]\nname = "p"\nversion = "0.1.0"\ncyrius = "9.9.9"\n\n[x]\n'
+for s in 'k = {a = 1\n|[x] k|an inline table' 'k = """abc\n|[x] k|a """ string' "k = '''abc\\n|[x] k|a ''' string" \
+         '"""k = 1\n|a quoted key opens a string that never closes|a quoted key' '[[t]]\nk = ["a"\n|[[t]] k|an [[array]] table'; do
+    body=${s%%|*}; rest=${s#*|}; what=${rest%%|*}; label=${rest#*|}
+    printf "$PH$body" > "$P/cyrius.cyml"
+    ln=7; [ "$label" = "an [[array]] table" ] && ln=8
+    if [ "$label" = "a quoted key" ]; then want="error: cyrius.cyml:$ln: $what (an array, inline table or \"\"\"/''' string with no end): every line after it would be read as part of it; close it"
+    else want="error: cyrius.cyml:$ln: $what$TAIL"; fi
+    run "$P" --version; refused "P5 $label that never closes: --version refused" "$P" "$want"
+done
+rm -f "$P/cyrius.cyml"; printf "$VERBATIM" > "$P/cyrius.toml"
+run "$P" --version; refused "P5 a legacy cyrius.toml (no cyrius.cyml) with a never-closing value: --version refused" "$P" "error: cyrius.toml:7: [x] k$TAIL"
 
 # ── B: the other shapes of "exists" ────────────────────────────────────────────────────────
 P="$W/b1"; mkp "$P"; rm "$P/cyrius.cyml"; mkdir "$P/cyrius.cyml"
@@ -326,11 +444,11 @@ yrun "$P" use 1.2.3; yrefused "Y8b ... cyriusly use 1.2.3 refuses it" "$CAP"
 run "$P" --version; refused "Y8c ... and the CLI refuses that file in the same words" "$P" "error: cannot read cyrius.cyml: $CAP"
 rm -f "$P/cyrius.cyml"
 
-floor=24
-if [ "$ROOTUSER" = 0 ]; then floor=73; fi
+floor=64
+if [ "$ROOTUSER" = 0 ]; then floor=113; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 [ "$pass" -ge "$floor" ] || { echo "FAIL: $G: only $pass rows ran (floor $floor)"; exit 1; }
 # 6.6.11 (K1): a row that could not run makes the gate a SKIP (77), never a PASS.
 if [ "$GATE_SKIPS" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS row group(s) above could not run (root); every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a manifest that exists and cannot be read is refused by name by every verb, a dependency's and a test.cyml too, and by cyriusly use; absent stays absent"
+echo "PASS: $G — a manifest that exists and cannot be read is refused by name by every verb, a dependency's and a test.cyml too, and by cyriusly use; one that cannot be parsed by the pin redirect (coverage --programs excepted); absent stays absent"
