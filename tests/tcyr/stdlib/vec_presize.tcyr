@@ -12,9 +12,9 @@
 # Rows: the svara repro's 4,410 words through vec_with_capacity keep exactly words + header (they
 # kept 130,968 B through vec_new); vec_from_buf's data is the buffer, header only; capacity 3
 # doubles to 6, 0 grows to 16; vec_reserve_a is exact, a no-op when the room is there, -1 for
-# n < 0 and past VEC_CAP_MAX (the vec unchanged), and frees the outgrown buffer through a freeing
-# Allocator; the constructors refuse n < 0, n > VEC_CAP_MAX and a bad (buf, len, cap), and a
-# refused buffer gives the header back.
+# n < 0, past VEC_CAP_MAX and for a len + n that wraps past the i64 range (the vec unchanged),
+# and frees the outgrown buffer through a freeing Allocator; the constructors refuse n < 0,
+# n > VEC_CAP_MAX and a bad (buf, len, cap), and a refused buffer gives the header back.
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/vec.cyr"
@@ -96,6 +96,13 @@ assert_eq(load64(rv), rd, "buffer unchanged");
 assert_eq(vec_reserve_a(default_alloc(), rv, 0 - 1), 0 - 1, "n < 0 -> -1");
 assert_eq(vec_reserve_a(default_alloc(), rv, VEC_CAP_MAX), 0 - 1, "len + n past VEC_CAP_MAX -> -1");
 assert_eq(vec_cap(rv) * 1000 + vec_len(rv), 110010, "the vec unchanged (cap 110, len 10)");
+var wv = vec_with_capacity(16);
+vec_push(wv, 41);
+var wd = load64(wv);
+assert_eq(vec_reserve_a(default_alloc(), wv, 0x7FFFFFFFFFFFFFFF), 0 - 1, "len 1 + (2^63 - 1) wraps -> -1 (was 0)");
+assert_eq(vec_cap(wv) * 1000 + vec_len(wv), 16001, "the vec unchanged (cap 16, len 1)");
+assert_eq(load64(wv), wd, "buffer unchanged");
+assert_eq(vec_get(wv, 0), 41, "the value kept");
 i = 0;
 while (i < 101) { vec_push(rv, i); i = i + 1; }
 assert_eq(vec_cap(rv), 220, "pushes double from the reserved capacity");

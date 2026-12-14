@@ -228,12 +228,13 @@ fn vec_push(v, val): i64 {
 }
 
 # Make room for `n` more elements through `a`, to exactly len + n slots when the vec has fewer:
-# 0, or -1 with the vec unchanged when n < 0, len + n passes VEC_CAP_MAX, or `a` refuses the
-# buffer. Grows by the vec_push_a rule (the outgrown buffer back to a freeing `a`); pushes then
-# double from the capacity it set. CHANGELOG [6.7.21]
+# 0, or -1 with the vec unchanged when n < 0, len + n passes VEC_CAP_MAX or wraps past the i64
+# range, or `a` refuses the buffer. Grows by the vec_push_a rule (the outgrown buffer back to a
+# freeing `a`); pushes then double from the capacity it set. CHANGELOG [6.7.21]
 fn vec_reserve_a(a, v, n): i64 {
     if (n < 0) { return 0 - 1; }
     var want = load64(v + 8) + n;
+    if (want < 0) { return 0 - 1; }   # len + n wrapped past the i64 range: no vec holds it
     if (want <= load64(v + 16)) { return 0; }
     if (want > VEC_CAP_MAX) { return 0 - 1; }
     return _vec_grow_a(a, v, want);
