@@ -59,6 +59,11 @@
 #       return kept for the f32 class (the review       inferred and an explicit f32, the recursive instance's base
 #       fix's mutant)                                    case — binary64 bits for the f32: the tail `jmp` skipped
 #                                                        the round); x86 / IR / DCE / PE green (the box diverts there)
+#   M9  the `ret2` arm without its two                 -> RED T on every leg (3 rows: `ret2(1.5, 7);` inlined, `ret2(h,
+#       `_mret_f32_round` calls                          7);` out of line, `ret2(7, h);`'s second element — binary64
+#                                                        bits for the f32); and `_mret_f32_round` reading `_cur_fn_ix`
+#                                                        in a replay -> RED the two inlined rows (`return (1.5, 7);`,
+#                                                        `ret2(1.5, 7);`) on x86 / IR / DCE: they run in the replay
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -90,7 +95,7 @@ TC=tests/tcyr/crossos/generic_f32.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
 # One row per `assert_eq(` call (the file defines none). The floor keeps a gutted file from passing.
 N=$(awk '/^[[:space:]]*#/{next} /assert_eq\(/{n++} END{print n+0}' "$TC")
-FLOOR=114
+FLOOR=119
 if [ "$N" -lt "$FLOOR" ]; then echo "FAIL: $G: only $N rows in $TC (floor $FLOOR) — rows were lost"; exit 1; fi
 
 # The legs this box can run: aarch64 under qemu, cx under the tree's own cxvm, PE under wine.
