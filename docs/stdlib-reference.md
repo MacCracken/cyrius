@@ -1560,7 +1560,9 @@ The calendar is the **proleptic Gregorian** one, for every year an i64 epoch rea
 date before 1970 (−1 is 1969-12-31T23:59:59Z), year 0 is 1 BC and a leap year, and every conversion is O(1) in the
 year. Until 6.7.21 the calendar counted forward from 1970 only: a date before 1970 parsed as a 1970 date and a
 negative epoch decoded and printed as garbage, with no error. A `dt_*` DateTime (epoch nanoseconds) holds
-1677-09-21T00:12:44Z – 2262-04-11T23:47:16Z; `dt_strptime` answers −1 outside it.
+1677-09-21T00:12:44Z – 2262-04-11T23:47:16Z; `dt_strptime` answers −1 outside it. Its calendar fields and
+`dt_format` take floor(dt / 1e9) (a DateTime of −1 ns is 1969-12-31T23:59:59), while `dt_epoch_secs` truncates
+toward zero (−1 ns gives 0).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|

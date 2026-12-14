@@ -612,7 +612,9 @@ fn dt_now(): i64 { return clock_epoch_ns(); }
 fn dt_from_epoch_secs(s): i64 { return s * 1000000000; }
 # Build a DateTime from epoch nanoseconds.
 fn dt_from_epoch_ns(ns): i64 { return ns; }
-# Epoch seconds of a DateTime.
+# The dt_* calendar fields and dt_format take floor(dt / 1e9), so a DateTime of -1 ns is
+# 1969-12-31T23:59:59 there; this keeps truncation. CHANGELOG [6.7.21]
+# Epoch seconds of a DateTime, truncated toward zero: -1 ns gives 0 (the dt_* fields and dt_format floor).
 fn dt_epoch_secs(dt): i64 { return dt / 1000000000; }
 # Epoch nanoseconds of a DateTime.
 fn dt_epoch_ns(dt): i64 { return dt; }
