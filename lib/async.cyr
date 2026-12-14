@@ -96,7 +96,7 @@ var TASK_READY = 0;
 var TASK_WAITING = 1;
 var TASK_DONE = 2;
 
-# Task struct: { fp, arg, state, next, wait_fd, result, owned_fd } = 56 bytes.
+# Task struct: { fp, arg, state, next, wait_fd, result, owned_fd, wait_ev, deadline, timed_out } = 80 bytes.
 # wait_fd (@32, v6.4.33 F1) = the fd a parked task is blocked on, so async_run's
 # reactor can EPOLL_CTL_DEL it on wake; -1 when the task is not fd-waiting.
 # result (@40, v6.4.34 F2) = the task fn's return value, captured on completion so
