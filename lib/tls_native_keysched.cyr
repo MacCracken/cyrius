@@ -246,8 +246,9 @@ fn tls_native_keysched_new(hash_algo): i64 {
 }
 
 # Override the PSK and recompute the Early Secret. Must be called
-# before tls_native_keysched_derive_handshake. PSK is hash_len bytes
-# (binder-derived in real handshakes — for now caller supplies it).
+# before tls_native_keysched_derive_handshake. PSK is hash_len bytes,
+# supplied by the caller: the native stack makes no PSK handshake of its
+# own (resumption / 0-RTT are libssl-only — lib/tls_native.cyr's header).
 fn tls_native_keysched_set_psk(ks, psk, psk_len): i64 {
     if (ks == 0) { return TLS_ERR_INVALID_PARAM; }
     var hash_algo = load64(ks);
@@ -311,11 +312,11 @@ fn tls_native_keysched_derive_handshake(ks, dhe, dhe_len, transcript): i64 {
 }
 
 # Advance to the Master Secret. `transcript` must contain everything
-# through server Finished (for app/exporter) — caller is responsible
-# for the resumption_master derivation needing the FULL transcript
-# through client Finished; that's the slot-.21 wiring concern, not
-# .13's. For now we derive resumption_master with whatever's in the
-# transcript at call time; consumer-level fns at .21+ orchestrate.
+# through server Finished (for app/exporter). resumption_master is
+# derived over the same `transcript`, as it stands at the call — RFC
+# 8446 § 7.1 takes it through client Finished, so it is not a resumption
+# secret a peer would agree on; the native stack resumes nothing
+# (resumption / 0-RTT are libssl-only — lib/tls_native.cyr's header).
 # Derives:
 #   - master_secret
 #   - client_application_traffic_secret  ("c ap traffic")
