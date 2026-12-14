@@ -29,6 +29,14 @@
 # (issues/2026-12-12-cx-guest-has-no-environment-on-macos-and-windows-hosts.md). Mutation ledger
 # (measured): getenv_environment dropped from CO_CXW → axis 3 red; CO_CXP dropped from _co_cxw_posix's
 # run → axis 3 red; the cass run without `set CYRIUS_TEST_ENV=1&&` → axis 3 red.
+# 6.7.20 (a11, CYRIUS-2026-0055) — cx_guest_system_roots in CO_CXW: a Windows host's cxvm refuses the Linux
+# system roots, a POSIX host's reaches its own. Mutation (measured): dropped from CO_CXW → axis 3 red.
+# 6.7.20 (a7) — globals_zero_memory_only in CO_CXW: each host's cxvm reads a version-2 .cyx's zero tail.
+# Mutation (measured): dropped from CO_CXW → axis 3 red.
+# 6.7.20 (a6) — _co_cxw_cass names each CO_CXP file as not run with its reason (a guest's path_which keeps
+# Linux's PATH rules on a Windows host and answers 0 there; the fixtures' /tmp is refused, a11), never a
+# silent skip. Mutations (measured): the echo deleted → axis 3 red; the echo with an empty reason → axis 3
+# red; the CO_CXP loop dropped from _co_cxw_cass → axis 3 red.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -74,7 +82,7 @@ grep -q '^_co_cxw_posix() {$' "$CO" || fail "axis 3: $CO defines no _co_cxw_posi
 grep -q '^_co_cxw_cass() {$' "$CO" || fail "axis 3: $CO defines no _co_cxw_cass"
 _cxw=$(sed -n 's/^CO_CXW="\(.*\)"$/\1/p' "$CO" | head -1)
 for f in pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo \
-    getenv_environment env_block_matches_getenv; do
+    getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only; do
     case " $_cxw " in *" $f "*) ;; *) fail "axis 3: CO_CXW ($_cxw) does not name $f" ;; esac
     [ -f "tests/tcyr/crossos/$f.tcyr" ] || fail "axis 3: CO_CXW names $f, which tests/tcyr/crossos/ lacks"
 done
@@ -88,6 +96,11 @@ printf '%s\n' "$_px" | grep -q '_co_cxw_judge "$1" "$CO_CXW $CO_CXP"' || fail "a
 printf '%s\n' "$_px" | grep -q 'CYRIUS_TEST_ENV=1 \.\./cxvm' || fail "axis 3: _co_cxw_posix runs cxvm without CYRIUS_TEST_ENV=1"
 _cx=$(awk '/^_co_cxw_cass\(\) \{$/ { on = 1 } on { print } on && /^}$/ { exit }' "$CO")
 printf '%s\n' "$_cx" | grep -q 'set CYRIUS_TEST_ENV=1&& \.\.\\cxvm\.exe' || fail "axis 3: _co_cxw_cass runs cxvm.exe without CYRIUS_TEST_ENV=1"
+# _co_cxw_cass names each CO_CXP file as not run, with its reason (6.7.20's a6): a file the leg does not
+# run there is said by name, never skipped in silence.
+printf '%s\n' "$_cx" | grep -q '^  for _f in \$CO_CXP; do$' || fail "axis 3: _co_cxw_cass does not walk CO_CXP to name its files as not run"
+printf '%s\n' "$_cx" | grep -qE '^    echo "  cx crossos: cass \$_f — not run: .{20,}"$' ||
+    fail "axis 3: _co_cxw_cass does not name each CO_CXP file as not run with its reason (a silent skip)"
 for h in $HOSTS; do
     L=$(leg "$h")
     if [ "$h" = cass ]; then want='_co_cxw_cass'; else want="_co_cxw_posix $h"; fi

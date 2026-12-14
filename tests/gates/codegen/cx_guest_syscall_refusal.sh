@@ -23,8 +23,9 @@
 #       where there is one (a bitmask; 0 = all): cyr_munmap, cyr_mprotect, sys_lstat, sys_statfs (the
 #       yukti crossos file's cx statfs arm is this answer), sys_nanosleep, sys_chmod, a raw mmap(9), a raw
 #       uname(63), poll(7) with a pollfd (6.7.16: poll is served as poll(NULL, 0, ms) only; wait4 stood
-#       here until it was served), futex(202), and fcntl(fd, F_GETLK, buf) — fcntl passes only its
-#       scalar commands
+#       here until it was served), futex(202), fcntl(fd, F_GETLK, buf) — fcntl passes only its
+#       scalar commands — and execve(59) / execveat(322) (6.7.20's a6: cxvm serves no exec on any host,
+#       so a program a guest's path_which finds is never run by cxvm; bits 2048 / 4096)
 #   R5  the scalar-only controls give the HOST's answer on both legs (a bitmask; 0 = all):
 #       getpid() > 0, getppid() > 0, close(-1) == -9, kill(getpid(), 0) == 0, dup(-1) == -9,
 #       fsync(-1) == -9, fcntl(1, F_GETFL) >= 0, flock(-1, LOCK_SH) == -9 (the uid getters: the
@@ -69,6 +70,10 @@
 #   MW3 lib/chrono.cyr's sleep_ms without its cx arm (a no-op, the 6.7.15 body; a scratch copy of
 #       the tree) -> RED 1: R9 cx (exit 1)
 #   (wait4's status map is the identity on a Linux host; the ecb / ach legs' fixture row 15 holds it)
+# MUTATION LEDGER (6.7.20, a6 — R4's execve bit; the real tree green 14/14):
+#   ME1 `_cx_host_linux` passing execve (59) to the host (`syscall(SYS_EXECVE, a, b, c)`) -> RED 1: R4 cx
+#       (high bits 8: the guest's pointers reached the host, -14); ME2 the same for execveat (322) -> RED 1:
+#       R4 cx (high bits 16)
 #
 # COMPILERS. CC=${CYCC:-build/cycc} builds the native legs and — unless CYCC_CX is set — the cx
 # compiler from THIS tree's src/main_cx.cyr, and cxvm from programs/cxvm.cyr (CXVM overrides it).
@@ -172,16 +177,18 @@ if (syscall(63, &buf) != 0 - 38) { bad = bad | 128; }
 if (syscall(7, &buf, 1, 0) != 0 - 38) { bad = bad | 256; }
 if (syscall(202, &buf, 0, 1) != 0 - 38) { bad = bad | 512; }
 if (syscall(72, 0 - 1, 5, &buf) != 0 - 38) { bad = bad | 1024; }
+if (syscall(59, "/bin/true", &buf, 0) != 0 - 38) { bad = bad | 2048; }
+if (syscall(322, 0 - 100, "/bin/true", &buf, 0, 0) != 0 - 38) { bad = bad | 4096; }
 EOF
-# 11 bits do not fit one exit code: one run exits the low byte, a second the high bits.
+# 13 bits do not fit one exit code: one run exits the low byte, a second the high bits.
 cp "$T/r4.cyr" "$T/r4h.cyr"
 echo 'syscall(60, bad & 255);' >> "$T/r4.cyr"
 echo 'syscall(60, bad >> 8);' >> "$T/r4h.cyr"
 build_run cx "$T/r4.cyr" "$T/r4.c.out"; lo=$RC
 build_run cx "$T/r4h.cyr" "$T/r4h.c.out"; hi=$RC
 if [ "$lo" = 0 ] && [ "$hi" = 0 ] && ! grep -q '^cxvm:' "$T/r4.c.out" "$T/r4h.c.out"; then
-    ok "R4 (cx): munmap, mprotect, lstat, statfs, nanosleep, chmod, mmap, uname, poll with a pollfd, futex and fcntl(F_GETLK) each answer -38"
-else bad "R4 (cx): low bits $lo, high bits $hi (1 munmap, 2 mprotect, 4 lstat, 8 statfs, 16 nanosleep, 32 chmod, 64 mmap, 128 uname; high: 1 poll with a pollfd, 2 futex, 4 fcntl F_GETLK) $(grep -m1 '^cxvm:' "$T/r4.c.out" "$T/r4h.c.out")"; fi
+    ok "R4 (cx): munmap, mprotect, lstat, statfs, nanosleep, chmod, mmap, uname, poll with a pollfd, futex, fcntl(F_GETLK), execve and execveat each answer -38"
+else bad "R4 (cx): low bits $lo, high bits $hi (1 munmap, 2 mprotect, 4 lstat, 8 statfs, 16 nanosleep, 32 chmod, 64 mmap, 128 uname; high: 1 poll with a pollfd, 2 futex, 4 fcntl F_GETLK, 8 execve, 16 execveat) $(grep -m1 '^cxvm:' "$T/r4.c.out" "$T/r4h.c.out")"; fi
 
 # R5 the scalar-only controls: the host's answer on both legs.
 cat > "$T/r5.cyr" <<'EOF'

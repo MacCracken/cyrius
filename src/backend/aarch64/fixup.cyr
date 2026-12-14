@@ -571,7 +571,7 @@ fn EMITELF(S): i64 {
         if (_wx_dbase_frozen != 0) { dbase = _wx_dbase_frozen; }   # v6.6.3: match FIXUP's
     }
     # ⛔ 6.7.20: the file ends at the strings — the zero globals after them are memory only (p_memsz >
-    # p_filesz, zero-filled by the loader; runtime.cyr _gv_lay_part). CHANGELOG [6.7.20]
+    # p_filesz, zero-filled by the loader; util.cyr _gv_lay_part). CHANGELOG [6.7.20]
     var filesz = (data_foff + _gv_fend + 7) & (0 - 8);
     var memsz = ((data_foff + _gv_zend + 7) & (0 - 8)) + 4096;
 
@@ -658,7 +658,7 @@ fn EMITELF(S): i64 {
 fn EMITELF_KERNEL(S): i64 {
     var cp = GCP(S);
     var preamble_sz = 16;
-    # 6.7.20: the zero globals are past p_filesz (runtime.cyr _gv_lay_part); p_memsz — and the stack
+    # 6.7.20: the zero globals are past p_filesz (util.cyr _gv_lay_part); p_memsz — and the stack
     # top the preamble sets from it — still ends 64 KB past the data area. CHANGELOG [6.7.20]
     var dfoff = 120 + preamble_sz + cp;
     var filesz = (dfoff + _gv_fend + 7) & (0 - 8);

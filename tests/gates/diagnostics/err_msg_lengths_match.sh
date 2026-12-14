@@ -34,12 +34,15 @@ cd "$ROOT"
 python3 - "$ROOT" <<'PY'
 import glob, re, sys, os
 root = sys.argv[1]
-# THREE literal-with-declared-length forms. All three have shipped truncating messages, and
+# SIX literal-with-declared-length forms. The first three have shipped truncating messages, and
 # each was found only after the previous one was gated -- so the scan covers all of them and
 # every tree that has them.
 #   ERR_MSG(S, "text", N)                the compiler's diagnostic helper
-#   sys_write(FD, "text", N)             the CLI's writes (cbt/)
-#   syscall(SYS_WRITE, FD, "text", N)    the DOMINANT form in src/ and programs/
+#   sys_write(FD, "text", N)             the CLI's writes to a file (cbt/; stdout / stderr go through _ew / _ow)
+#   syscall(SYS_WRITE, FD, "text", N)    the drivers' and programs' named write
+#   _ew("text", N)                       src's diagnostic writer (util.cyr) -- the DOMINANT form since 6.7.17
+#   syscall(1, FD, "text", N)            the numeric write (cxvm, the check programs)
+#   _cx_put("text", N)                   cxvm's stderr writer
 #
 # SCANNED WHOLE-FILE, NOT LINE-BY-LINE. Every long message in this tree is wrapped across
 # source lines, so a per-line regex silently skips exactly the messages most likely to have a
@@ -53,10 +56,21 @@ root = sys.argv[1]
 #   v6.5.24   ERR_MSG under src/, per line                     -> found 49 of 104
 #   v6.5.25a  + sys_write, + cbt/, byte-accurate               -> found 16 more
 #   v6.5.25b  + syscall(SYS_WRITE,..), + programs/, whole-file -> found 12 more
+#   6.7.20    + _ew(.., N), syscall(1, ..), _cx_put(.., N)     -> 942 more sites, all consistent; the
+#             three forms alone had fallen under their floor (454 < 460). Mutation (measured): an
+#             `_ew` literal declared one byte short and a cxvm `syscall(1, 2, ..)` one byte long -> RED,
+#             both named; the three-form scanner saw neither (454 sites, RED by its floor only)
 PATS = [
     re.compile(r'ERR_MSG\(\s*S\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*(\d+)\s*\)', re.S),
     re.compile(r'sys_write\(\s*[A-Za-z0-9_]+\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*(\d+)\s*\)', re.S),
     re.compile(r'syscall\(\s*SYS_WRITE\s*,\s*[A-Za-z0-9_]+\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*(\d+)\s*\)', re.S),
+    # 6.7.20: the three forms the scanner was blind to — src's diagnostic writer `_ew("...", N)` (util.cyr;
+    # every diagnostic byte since 6.7.17, diagnostic_writer_census.sh), the numeric write `syscall(1, fd,
+    # "...", N)` (cxvm, the check programs, the drivers' raw writes) and cxvm's `_cx_put("...", N)`. cbt's
+    # `_ew(s)` takes no length (it measures), so the two-argument pattern never matches it.
+    re.compile(r'(?<![A-Za-z0-9_])_ew\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*(\d+)\s*\)', re.S),
+    re.compile(r'syscall\(\s*1\s*,\s*[A-Za-z0-9_]+\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*(\d+)\s*\)', re.S),
+    re.compile(r'(?<![A-Za-z0-9_])_cx_put\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*(\d+)\s*\)', re.S),
 ]
 TREES = ['src/**/*.cyr', 'cbt/**/*.cyr', 'programs/**/*.cyr']
 bad, tot = [], 0
@@ -82,12 +96,15 @@ for path in sorted(set(files)):
 # blind regex reads near 0, so 900 still trips on it. 6.7.20 again: 900 -> 460 — cbt's 454 literal
 # writes to stdout / stderr went through `_ew` / `_ow` (cbt/core.cyr), which measure the literal, so
 # cbt declares no length beside one any more (axis C below holds it there); 487 remain in src/,
-# cbt/ and programs/. CHANGELOG [6.7.20]
-FLOOR = 460
+# cbt/ and programs/. 6.7.20 again: 460 -> 1300 — the three forms read so far had fallen to 454 sites
+# (RED at wave 2's integration, f1864725b: the floor stood above what they hold), while src's diagnostic
+# writer `_ew("...", N)` (664 sites), the numeric `syscall(1, fd, "...", N)` (271) and cxvm's `_cx_put`
+# (7) declared lengths no scanner read; 1,396 across the six forms. CHANGELOG [6.7.20]
+FLOOR = 1300
 if tot < FLOOR:
     print("  FAIL: only %d declared-length sites parsed (floor %d) - the scanner is blind, not the source clean" % (tot, FLOOR))
     sys.exit(1)
-print("  ok: scanner sees %d declared-length sites across 3 call forms in src/ cbt/ programs/ (floor %d)" % (tot, FLOOR))
+print("  ok: scanner sees %d declared-length sites across 6 call forms in src/ cbt/ programs/ (floor %d)" % (tot, FLOOR))
 
 # axis C -- the CLI writes a literal to stdout / stderr through `_ew` / `_ow` (cbt/core.cyr),
 # which measure it, so no count is written by hand beside one: a `sys_write(STDOUT_FD|STDERR_FD,

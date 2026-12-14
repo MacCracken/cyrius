@@ -7,6 +7,14 @@
 # Registers: r0-r255 (64-bit), r0 = accumulator, r253 = fp, r254 = sp
 # Memory: 8 MiB data segment (_CX_MEM_SIZE; 1 MB until 6.7.12)
 #
+# FILE: a .cyx (src/main_cx.cyr writes it) is a header, then the file part — the code, the globals
+#   with a value, the strings. Format version 2 (6.7.20's a7): a 16-byte header — "CYX", the version
+#   byte, the entry offset (u32 LE, 0), the zero tail's size (u64 LE). The image is the file part
+#   followed by the zero tail (a 16-byte gap after the strings, then the zero-initialised globals,
+#   which the file does not hold), loaded at guest address 0; the zero tail reads zero and the guest
+#   break starts past it. Version 1 (every cycc_cx through 6.7.19): an 8-byte header, no tail — every
+#   global in the file, in declaration order. cxvm reads both and refuses any other version by name.
+#
 # ⚠ GUEST CONTRACT: cxvm runs TRUSTED bytecode — it is NOT a sandbox. The 0x70 syscall opcode
 #   translates read/write/open (0/1/2), serves getrandom/clock_gettime (318/228) through the
 #   host's stdlib and brk (12) in guest space (6.7.14), and serves a short list of SCALAR-ONLY
@@ -25,11 +33,15 @@
 #   Windows also as Windows resolves it (`C:/PROC`, `\proc`, `/x/../proc`, `\\?\C:\proc` …) — answers
 #   -ENOENT without reaching the host (6.7.20's D16; until then a guest opened /proc/self/environ, so a
 #   Mac's and a Windows host's guest saw no environment, and cass's read a planted
-#   C:\proc\self\environ — _cx_hostpath, _cx_win_names_proc). A served call answers in the .cyx
-#   ABI's terms, x86_64 Linux's, on every host: a Darwin host's errno is mapped back (6.7.16; a guest on
-#   a Mac read Darwin's ELOOP -62 where Linux says -40 — _cx_errno_linux), and kill's signal goes to
-#   the host as the host's number (6.7.16; a guest's SIGUSR1 10 delivered Darwin's SIGBUS —
-#   _cx_sig_host), and F_GETFL's word is x86_64 Linux's, O_LARGEFILE included (6.7.16's D29 —
+#   C:\proc\self\environ — _cx_hostpath, _cx_win_names_root). On a Windows host every other Linux
+#   system root a guest's stdlib opens is refused the same way, read both ways — /bin /dev /etc /lib
+#   /lib64 /run /sbin /sys /tmp /usr (6.7.20's a11, CYRIUS-2026-0055: each is `<drive>:\<root>`
+#   there, which any local user can create; cass's guest read a planted C:\etc\passwd as its passwd
+#   and a planted C:\dev\urandom, and made its capture file in a planted C:\tmp). A served call
+#   answers in the .cyx ABI's terms, x86_64 Linux's, on every host: a Darwin host's errno is mapped
+#   back (6.7.16; a guest on a Mac read Darwin's ELOOP -62 where Linux says -40 — _cx_errno_linux), and
+#   kill's signal goes to the host as the host's number (6.7.16; a guest's SIGUSR1 10 delivered
+#   Darwin's SIGBUS — _cx_sig_host), and F_GETFL's word is x86_64 Linux's, O_LARGEFILE included (6.7.16's D29 —
 #   _cx_largefile). Every other number answers -ENOSYS
 #   (-38) without reaching the host (6.7.14, D55): a guest address never goes to the host.
 #   What cxvm DOES guarantee since 6.6.12 (the cxvm host-memory bug): a guest cannot reach the HOST's memory
@@ -138,12 +150,13 @@ var _cx_cdsp = 0;         # the data stack's depth at each call, by its return a
 var _CX_STACK_ENTRIES = 524288;
 var _cx_pc = 0;
 
-# Data segment = code + var-data + strings + downward stack, one flat region. NB: code, data AND
-# the stack (grows down from _CX_MEM_SIZE) share it — the guest stack traps before it reaches the
-# image. 64 KB -> 1 MB at v6.4.20; 1 MB -> 8 MiB at 6.7.12, sized for the cx compiler's 4 MiB code
-# region (backend/cx/emit.cyr _CX_CODE_CAP) plus its data and a stack: a ~1 MB .cyx (yukti +
-# patra + sakshi) loaded and then ran out of guest memory. The .cyx read cap below is this size
-# plus the header, so an image cxvm accepts always fits. CHANGELOG [6.7.12]
+# Data segment = the image (the code, the globals with a value, the strings, then version 2's zero
+# tail — the zero globals: 6.7.20's a7), the heap above it and the downward stack, one flat region.
+# NB: code, data AND the stack (grows down from _CX_MEM_SIZE) share it — the guest stack traps before
+# it reaches the image. 64 KB -> 1 MB at v6.4.20; 1 MB -> 8 MiB at 6.7.12, sized for the cx
+# compiler's 4 MiB code region (backend/cx/emit.cyr _CX_CODE_CAP) plus its data and a stack: a ~1 MB
+# .cyx (yukti + patra + sakshi) loaded and then ran out of guest memory. The .cyx read cap below is
+# this size plus the header, so an image cxvm accepts always fits. CHANGELOG [6.7.12]
 var _CX_MEM_SIZE = 8388608;
 var _cx_code = 0;       # set after loading .cyx file
 
@@ -377,46 +390,99 @@ fn _cx_u8_into(w, n, dst, cap): i64 {
 # never opens a /proc path off Linux. A Mac has no /proc, and a Windows host resolves `/proc/...` to
 # `\proc\...` on the current drive, a directory any local user can create: until 6.7.20 a guest's
 # open of /proc/self/environ there read whatever was planted (an older .cyx still opens it). A Linux
-# host's /proc is its kernel's, so there the path goes to the host as before. symlink's target is
-# text the call stores, not a path it resolves, so it takes `_cx_syspath` alone. CHANGELOG [6.7.20]
+# host's /proc is its kernel's, so there the path goes to the host as before. A Windows host refuses
+# every Linux system root the same way (`_cx_names_root`, `_cx_win_names_root` — 6.7.20's a11).
+# symlink's target is text the call stores, not a path it resolves, so it takes `_cx_syspath` alone.
+# CHANGELOG [6.7.20]
 fn _cx_hostpath(a, out): i64 {
     var r = _cx_syspath(a, out);
     if (r != 0) { return r; }
     #ifndef CYRIUS_TARGET_LINUX
+    #ifndef CYRIUS_TARGET_WIN
     if (_cx_names_proc(load64(out)) == 1) { return 0 - 2; }
     #endif
+    #endif
     #ifdef CYRIUS_TARGET_WIN
-    if (_cx_win_names_proc(load64(out)) == 1) { return 0 - 2; }
+    if (_cx_names_root(load64(out)) == 1) { return 0 - 2; }
+    if (_cx_win_names_root(load64(out)) == 1) { return 0 - 2; }
     #endif
     return 0;
 }
 
 #ifdef CYRIUS_TARGET_WIN
-# ── /proc as a Windows host resolves it (6.7.20's D16) ──────────────────────────────────────────
+# ── The Linux system roots on a Windows host (6.7.20's D16 for /proc, a11 for the rest) ─────────
+# A guest is x86_64-Linux code, so its stdlib opens Linux's system paths: /etc/passwd, /etc/group and
+# /etc/shadow (lib/pwd.cyr, grp.cyr, shadow.cyr), /etc/hosts, /etc/resolv.conf and /dev/urandom
+# (lib/net.cyr), /dev/null and /tmp (lib/process.cyr, lib/regression.cyr's capture file), /proc and
+# /usr/lib, /lib, /lib64 (lib/dynlib.cyr, lib/fdlopen.cyr), /bin/sh (lib/process.cyr's exec_cmd),
+# /sbin, /sys and /run (the folds). A Windows host roots each on the current drive, where any local
+# user can create the directory (cass: BUILTIN\Users holds AD on C:\) and fill it — a planted
+# C:\etc\passwd became a guest's passwd, a planted C:\dev\urandom its random bytes. So each root is
+# refused there (-ENOENT, as for /proc), never mapped: 6.7.20's a11, CYRIUS-2026-0055.
 # Windows does not read a guest path as Linux does: `\` separates too, names match in any case, `..`
 # collapses lexically through any component (one that does not exist included), a component's
-# trailing `.` goes, and `C:/`, `\\?\`, `\\.\` and `\??\` prefixes are taken. So `/PROC/self/environ`,
-# `/proc\self\environ`, `\proc\…`, `/x/../proc/…`, `/proc./…`, `C:/proc/…` and `//?/C:/proc/…` each
-# reach `<drive>:\proc\…`, which any local user can create (cass: BUILTIN\Users holds AD on C:\),
-# and the Linux reading (`_cx_names_proc`) passes every one. On a Windows host a path is refused
-# when EITHER reading names /proc — Linux's, the guest's own meaning (`//proc/…` is a UNC server
+# trailing `.` goes, and `C:/`, `\\?\`, `\\.\` and `\??\` prefixes are taken. So `/ETC/passwd`,
+# `/etc\passwd`, `\etc\…`, `/x/../etc/…`, `/etc./…`, `C:/etc/…` and `//?/C:/etc/…` each reach
+# `<drive>:\etc\…`, and the Linux reading (`_cx_names_root`) passes every one. A path is refused
+# when EITHER reading names a root — Linux's, the guest's own meaning (`//etc/…` is a UNC server
 # there), and this one, the host's. CHANGELOG [6.7.20]
 var _cx_wpa = 0;        # 32,768 UTF-16 units each: a guest path, and GetFullPathNameW's form of it
 var _cx_wpb = 0;
 var _cx_wgfpn = 0;      # GetFullPathNameW, resolved once
 
-# 1 when the guest path `p` names /proc as Windows resolves it: GetFullPathNameW's form (it maps `/`
-# to `\`, collapses `.` and `..`, drops a component's trailing dot and the path's trailing dots and
-# spaces, and resolves `C:proc` and a relative path against the working directories), less a `\\?\`
-# or `\\.\` prefix (a verbatim path is collapsed again as the drive or share path it names), has
-# `proc`, in any case, as the first component under its root — a drive's `X:\` or a share's
+# The roots, lower case, space-separated: each first component of a system path the stdlib a guest
+# compiles opens, stats or runs (the list above).
+var _cx_sysroots = "bin dev etc lib lib64 proc run sbin sys tmp usr";
+
+# 1 when the NUL-terminated path `p` names a root or a path under one, read as Linux reads it:
+# absolute, its first component one of `_cx_sysroots` exactly, past any run of `/` and any `.` or
+# `..` component at the root (which stay at the root) — `_cx_names_proc`'s walk, for every root.
+fn _cx_names_root(p): i64 {
+    if (p == 0) { return 0; }
+    if (load8(p) != 47) { return 0; }
+    var i = 1;
+    var more = 1;
+    while (more == 1) {
+        while (load8(p + i) == 47) { i = i + 1; }
+        more = 0;
+        if (load8(p + i) == 46) {
+            var j = i + 1;
+            if (load8(p + j) == 46) { j = j + 1; }
+            var c = load8(p + j);
+            if (c == 47 || c == 0) { i = j; more = 1; }
+        }
+    }
+    return _cx_lroot_at(p, i);
+}
+
+# 1 when the bytes of `p` at `i` are one of `_cx_sysroots`, case and all, then `/` or the end.
+fn _cx_lroot_at(p, i): i64 {
+    var t = _cx_sysroots;
+    while (load8(t) != 0) {
+        var k = 0;
+        while (load8(t + k) > 32 && load8(p + i + k) == load8(t + k)) { k = k + 1; }
+        var c = load8(p + i + k);
+        if (load8(t + k) <= 32 && (c == 47 || c == 0)) { return 1; }
+        while (load8(t) > 32) { t = t + 1; }
+        while (load8(t) == 32) { t = t + 1; }
+    }
+    return 0;
+}
+
+# 1 when the guest path `p`, carrying its own root (`_cx_wrooted`), names a root as Windows resolves
+# it: GetFullPathNameW's form (it maps `/` to `\`, collapses `.` and `..`, drops a component's trailing
+# dot and the path's trailing dots and spaces, and roots `\etc` on the current drive), less a `\\?\`
+# or `\\.\` prefix (a verbatim path is collapsed again as the drive or share path it names), has a
+# root, in any case, as the first component under its root — a drive's `X:\` or a share's
 # `\\server\share\` (`\\localhost\C$\` is C:\). A path in another device namespace
 # (`\\?\Volume{…}\`, `\\?\GLOBALROOT\…`, or what `..` leaves of one) can name a drive's root at a
-# depth this does not resolve, so there any `proc` component counts. `\??\` is the NT namespace
-# CreateFileW takes verbatim, read as `\\?\`. A path that cannot be resolved (empty, longer than
-# Windows takes) answers 1: no host call could take it either. Not for null: `_cx_hostpath` keeps it.
-fn _cx_win_names_proc(p): i64 {
+# depth this does not resolve, so there any component that is a root counts. `\??\` is the NT
+# namespace CreateFileW takes verbatim, read as `\\?\`. A path that cannot be resolved (empty, longer
+# than Windows takes) answers 1: no host call could take it either. A relative path answers 0. Not for
+# null: `_cx_hostpath` keeps it.
+fn _cx_win_names_root(p): i64 {
     if (p == 0) { return 0; }
+    if (_cx_wrooted(p) == 0) { return 0; }
     if (_cx_wpa == 0) { _cx_wpa = alloc(65536); }
     if (_cx_wpb == 0) { _cx_wpb = alloc(65536); }
     if (_cx_wgfpn == 0) {
@@ -443,19 +509,37 @@ fn _cx_win_names_proc(p): i64 {
             _win_wput(w, 12, 92);                    # `\\?\UNC\srv\…` -> `\\srv\…`
             if (_cx_wfull(w + 12, _cx_wpa) == 0) { return 1; }
             w = _cx_wpa;
-        } else { return _cx_wany_proc(w + 8); }
+        } else { return _cx_wany_root(w + 8); }
     }
     if (_cx_wdrive(w) == 1) {
         if (_win_wget(w, 2) != 92) { return 0; }
-        return _cx_wproc_at(w, 3);
+        return _cx_wroot_at(w, 3);
     }
-    if (_cx_wdevice(w) == 1) { return _cx_wany_proc(w + 8); }
+    if (_cx_wdevice(w) == 1) { return _cx_wany_root(w + 8); }
     if (_win_wget(w, 0) == 92 && _win_wget(w, 1) == 92) {
         var r = _cx_wshare_rest(w);
         if (r < 0) { return 0; }
-        return _cx_wproc_at(w, r);
+        return _cx_wroot_at(w, r);
     }
-    return _cx_wany_proc(w);
+    return _cx_wany_root(w);
+}
+
+# 1 when the guest path `p` carries its own root as Windows reads it: `/` or `\` first (the current
+# drive's root, a share's `//server`, a device's `\\?\`, `\\.\` or `\??\`), or a drive and then `/` or
+# `\`. A path without its own root — relative (`etc\…`, `..\etc`) or drive-relative (`C:etc`, `D:etc`)
+# — is the guest's own spelling: Windows resolves it against the working directory, or that drive's (its
+# root unless one was set), `..` included, so it can name a root (`..\etc\passwd` from C:\cyrius-tests
+# is C:\etc\passwd), and it reaches the host unrefused. The rule covers the paths that carry their own
+# root, which is every path a guest's stdlib opens; read against the working directory, every path a
+# guest opened from inside `C:\dev` or `C:\tmp` was refused (the a11 review). CHANGELOG [6.7.20]
+fn _cx_wrooted(p): i64 {
+    var c = load8(p);
+    if (c == 47 || c == 92) { return 1; }
+    var l = c | 32;
+    if (l < 97 || l > 122 || load8(p + 1) != 58) { return 0; }
+    var d = load8(p + 2);
+    if (d == 47 || d == 92) { return 1; }
+    return 0;
 }
 
 # GetFullPathNameW(`src`, 32768, `dst`, NULL): its length in units, or 0 when it failed or did not fit.
@@ -507,22 +591,35 @@ fn _cx_wshare_rest(w): i64 {
     return i;
 }
 
-# 1 when the component at unit `i` of `w` is `proc` in any case: its four units, then `\`, the end
-# or `:` (a stream of the directory — `proc::$INDEX_ALLOCATION` is the directory itself).
-fn _cx_wproc_at(w, i): i64 {
-    if ((_win_wget(w, i) | 32) != 112 || (_win_wget(w, i + 1) | 32) != 114) { return 0; }
-    if ((_win_wget(w, i + 2) | 32) != 111 || (_win_wget(w, i + 3) | 32) != 99) { return 0; }
-    var t = _win_wget(w, i + 4);
-    if (t == 92 || t == 0 || t == 58) { return 1; }
+# 1 when the component at unit `i` of `w` is one of `_cx_sysroots`, its letters in any case — ASCII
+# only, as NTFS folds them (on cass `ſys`, U+017F, and `bın`, U+0131, name no `sys` / `bin`) — then
+# `\`, the end or `:` (a stream of the directory: `etc::$INDEX_ALLOCATION` is the directory itself).
+fn _cx_wroot_at(w, i): i64 {
+    var t = _cx_sysroots;
+    while (load8(t) != 0) {
+        var k = 0;
+        var m = 1;
+        while (m == 1 && load8(t + k) > 32) {
+            var u = _win_wget(w, i + k);
+            if (load8(t + k) >= 97) { u = u | 32; }       # a letter: either case; a digit: exact
+            if (u == load8(t + k)) { k = k + 1; } else { m = 0; }
+        }
+        if (m == 1) {
+            var c = _win_wget(w, i + k);
+            if (c == 92 || c == 0 || c == 58) { return 1; }
+        }
+        while (load8(t) > 32) { t = t + 1; }
+        while (load8(t) == 32) { t = t + 1; }
+    }
     return 0;
 }
 
-# 1 when any `\`-separated component of `w` is `proc` (`_cx_wproc_at`).
-fn _cx_wany_proc(w): i64 {
+# 1 when any `\`-separated component of `w` is a root (`_cx_wroot_at`).
+fn _cx_wany_root(w): i64 {
     var i = 0;
     var at = 1;
     while (_win_wget(w, i) != 0) {
-        if (at == 1 && _cx_wproc_at(w, i) == 1) { return 1; }
+        if (at == 1 && _cx_wroot_at(w, i) == 1) { return 1; }
         at = 0;
         if (_win_wget(w, i) == 92) { at = 1; }
         i = i + 1;
@@ -537,8 +634,8 @@ fn _cx_wany_proc(w): i64 {
 # here. A Mac's own reading differs (names match in any case on its default volume, `..` follows the
 # directory it names), but a spelling this passes there (`/PROC`, `/Users/../proc`) finds no /proc:
 # the root is the read-only system volume (ecb: `mkdir /x` answers EROFS), where a name is added
-# only through an administrator's synthetic.conf. A Windows host is also read as it resolves a path
-# (`_cx_win_names_proc`).
+# only through an administrator's synthetic.conf. A Mac host is the one that calls this: a Windows
+# host reads every system root both ways (`_cx_names_root`, `_cx_win_names_root`).
 fn _cx_names_proc(p): i64 {
     if (p == 0) { return 0; }
     if (load8(p) != 47) { return 0; }
@@ -566,11 +663,13 @@ fn cx_reg_set(r, v): i64 { store64(_cx_regs + r * 8, v); return 0; }
 
 # ── VM traps (6.6.12, the cxvm host-memory bug) ────────────────────────────────────────────────────────────
 # A guest fault is reported, never performed: `cxvm: <what> <value> at pc <N>` on stderr, exit
-# 1. `pc` is the byte offset of the faulting instruction in the bytecode (after the 8-byte
-# header), i.e. the same numbering `_cx_pc` and the backend's code offsets use.
+# 1. `pc` is the byte offset of the faulting instruction in the bytecode (after the header: 8 bytes
+# in format version 1, 16 in version 2), i.e. the same numbering `_cx_pc` and the backend's code
+# offsets use.
 var _cx_fault_pc = 0;   # pc of the instruction being executed (set by cx_run's decode)
-# End of the loaded image (code + var data + strings, copied to guest [0, _cx_image_len)). Set
-# before cx_run.
+# End of the loaded image, guest [0, _cx_image_len): the code, the globals with a value and the
+# strings (copied from the file), then format version 2's zero tail (not copied: zero since cx_init).
+# Set before cx_run.
 var _cx_image_len = 0;
 
 # The guest's program break (6.7.14): brk (12) is served HERE, in guest space, never forwarded.
@@ -1545,11 +1644,12 @@ fn cx_run(code, code_len): i64 {
             # -38, so a guest's sys_truncate failed on every host. CHANGELOG [6.7.16]
             # access(21) = (path, mode) → s2 (F_OK / X_OK / W_OK / R_OK are the same bits on every
             # POSIX host): it answered -38, so lib/process.cyr's path_which found nothing on cx (a
-            # hit is stat + access X_OK). A Windows host serves no stat, so there it still finds
-            # nothing. CHANGELOG [6.7.20]
+            # hit is stat + access X_OK). A Windows host serves no stat, and a guest's path_which
+            # keeps Linux's PATH rules there and answers 0 (6.7.20's a6). CHANGELOG [6.7.20]
             # Each path a call resolves goes through _cx_hostpath, which off Linux answers a path
-            # naming /proc -ENOENT without reaching the host (6.7.20's D16); symlink's target (s2) is
-            # text it stores, so it takes _cx_syspath alone. CHANGELOG [6.7.20]
+            # naming /proc -ENOENT without reaching the host (6.7.20's D16), and on a Windows host a
+            # path naming any Linux system root (6.7.20's a11); symlink's target (s2) is text it
+            # stores, so it takes _cx_syspath alone. CHANGELOG [6.7.20]
             elif (sn == 83 || sn == 84 || sn == 87 || sn == 76 || sn == 21) {
                 sfault = _cx_hostpath(s2, &sx); s2 = load64(&sx);
             }
@@ -1646,6 +1746,31 @@ fn cx_run(code, code_len): i64 {
     return cx_reg_get(0);
 }
 
+# The header length of a .cyx format version this cxvm reads (8 for version 1, 16 for version 2 —
+# 6.7.20's a7, the zero tail), 0 for any other.
+fn _cx_hdr_len(ver): i64 {
+    if (ver == 1) { return 8; }
+    if (ver == 2) { return 16; }
+    return 0;
+}
+# A .cyx format version this cxvm does not read: named, with the ones it does. CHANGELOG [6.7.20]
+fn _cx_bad_version(ver): i64 {
+    syscall(1, 2, "error: unsupported .cyx format version ", 39);
+    _cx_put_dec(ver);
+    syscall(1, 2, " (this cxvm reads 1 and 2)\n", 27);
+    syscall(60, 1);
+    return 0;
+}
+# An image larger than the guest memory: a file past the read cap, or (version 2) a file part and
+# zero tail that pass it together.
+fn _cx_too_large(): i64 {
+    syscall(1, 2, "error: .cyx exceeds cxvm's guest memory (", 41);
+    _cx_put_dec(_CX_MEM_SIZE);
+    syscall(1, 2, " B of code and data)\n", 21);
+    syscall(60, 1);
+    return 0;
+}
+
 # ================================================================
 # MAIN: read bytecode from stdin, run it
 # ================================================================
@@ -1653,12 +1778,15 @@ fn cx_run(code, code_len): i64 {
 # Initialize VM
 cx_init();
 
-# Read .cyx header: "CYX\0" magic + 4-byte entry offset
+# Read the .cyx: its header (below), then the file part — the code, the globals with a value and
+# the strings.
 # 64 KB → 1 MB (CHANGELOG [6.4.20]). The read loop now probes for overflow
 # instead of SILENTLY TRUNCATING a >cap .cyx (which mis-executed) — mirrors
-# main_cx.cyr's input-buffer probe. 6.7.12: the guest memory plus the 8-byte header, so every
-# image read here fits the data segment it is copied into. CHANGELOG [6.7.12]
-var _cx_code_cap = _CX_MEM_SIZE + 8;
+# main_cx.cyr's input-buffer probe. 6.7.12: the guest memory plus the header (16 bytes, version
+# 2's, since 6.7.20); an image whose file part and zero tail pass the guest memory is refused
+# below, with the same line. CHANGELOG [6.7.12] [6.7.20]
+var _CX_HDR_MAX = 16;
+var _cx_code_cap = _CX_MEM_SIZE + _CX_HDR_MAX;
 _cx_code = alloc(_cx_code_cap);
 var _cx_code_len = 0;
 var _cx_done = 0;
@@ -1670,12 +1798,7 @@ while (_cx_done == 0) {
         if (_cx_code_len >= _cx_code_cap) {
             var _cx_probe[1];
             var pn = syscall(0, 0, &_cx_probe, 1);
-            if (pn > 0) {
-                syscall(1, 2, "error: .cyx exceeds cxvm's guest memory (", 41);
-                _cx_put_dec(_CX_MEM_SIZE);
-                syscall(1, 2, " B of code and data)\n", 21);
-                syscall(60, 1);
-            }
+            if (pn > 0) { _cx_too_large(); }
             _cx_done = 1;
         }
     }
@@ -1683,35 +1806,48 @@ while (_cx_done == 0) {
 
 # Check magic "CYX" + format version (byte 3). cx arc A: byte 3 is the .cyx
 # format version — reject a version this cxvm doesn't understand rather than
-# mis-execute it. CYX_VERSION must match main_cx.cyr's writer.
+# mis-execute it. CYX_VERSION must match main_cx.cyr's writer. This cxvm reads two:
+#   1  an 8-byte header ("CYX", 1, the entry offset u32 LE); the image is the whole file after it
+#      (every cycc_cx through 6.7.19);
+#   2  a 16-byte header: version 1's, then the zero tail's size (u64 LE) — the image is the file
+#      part after the header, then that many zero bytes (the gap after the strings and the zero
+#      globals, which the file does not hold: 6.7.20's a7, main_cx.cyr).
+# An older cxvm refuses a version-2 .cyx by its version check. CHANGELOG [6.7.20]
 if (_cx_code_len < 8) { syscall(1, 2, "error: not a .cyx file\n", 23); syscall(60, 1); }
 if (load8(_cx_code) != 67) { syscall(1, 2, "error: bad magic\n", 17); syscall(60, 1); }
 if (load8(_cx_code + 1) != 89) { syscall(1, 2, "error: bad magic\n", 17); syscall(60, 1); }
 if (load8(_cx_code + 2) != 88) { syscall(1, 2, "error: bad magic\n", 17); syscall(60, 1); }
-if (load8(_cx_code + 3) != 1) { syscall(1, 2, "error: unsupported .cyx format version\n", 39); syscall(60, 1); }
+var _cx_ver = load8(_cx_code + 3);
+var _cx_hdr = _cx_hdr_len(_cx_ver);
+if (_cx_hdr == 0) { _cx_bad_version(_cx_ver); }
+if (_cx_code_len < _cx_hdr) { syscall(1, 2, "error: not a .cyx file\n", 23); syscall(60, 1); }
 
 # Entry offset (4 bytes LE at offset 4)
 var entry = load32(_cx_code + 4);
 
-# Copy data section (vars + strings) from .cyx into _cx_mem.
-# The cx compiler sets data addresses as offsets from bytecode start:
-#   var addr = code_size + cumulative_var_offset
-#   str addr = code_size + total_var_size + string_offset
-# By copying the data section into _cx_mem at offset code_size,
-# all load/store operations find the correct data.
-var data_start = 8 + _cx_code_len - 8;  # header-adjusted
-var bytecode_and_data = _cx_code_len - 8;
-# We don't know exactly where code ends and data begins in the .cyx,
-# but the entire content after the header is: bytecode + var_data + string_data.
-# Copy ALL of it into _cx_mem so any offset works as a memory address.
-var copy_len = bytecode_and_data;
-if (copy_len > _CX_MEM_SIZE) { copy_len = _CX_MEM_SIZE; }
-_cx_image_len = copy_len;
-_cx_brk_start = (copy_len + 15) & (0 - 16);
+# The zero tail (version 2): the image's bytes past the file part. It and the file part must fit
+# the guest memory together — the read cap above bounds only the file. A negative size (a u64 past
+# 2^63) is refused the same way.
+var _cx_ztail = 0;
+if (_cx_ver == 2) { _cx_ztail = load64(_cx_code + 8); }
+var copy_len = _cx_code_len - _cx_hdr;
+if (copy_len > _CX_MEM_SIZE) { _cx_too_large(); }
+if (_cx_ztail < 0) { _cx_too_large(); }
+if (_cx_ztail > _CX_MEM_SIZE - copy_len) { _cx_too_large(); }
+
+# Copy the file part (code, the globals with a value, the strings) into _cx_mem at 0: the cx
+# compiler sets every data address as an offset from the code's start (main_cx.cyr's layout:
+# a global at code_size + its offset, a string at code_size + the valued globals + its offset,
+# a zero global past the strings, in the zero tail). The zero tail [copy_len, copy_len + ztail)
+# needs no copy: cx_init zeroed the whole segment, so it reads zero. The image — file part and
+# tail — is reserved: the break starts past it (a heap over it would hand the program's zero
+# globals out as alloc() memory).
+_cx_image_len = copy_len + _cx_ztail;
+_cx_brk_start = (_cx_image_len + 15) & (0 - 16);
 _cx_brk = _cx_brk_start;
 var ci = 0;
 while (ci < copy_len) {
-    store8(_cx_mem + ci, load8(_cx_code + 8 + ci));
+    store8(_cx_mem + ci, load8(_cx_code + _cx_hdr + ci));
     ci = ci + 1;
 }
 
@@ -1722,5 +1858,5 @@ cx_reg_set(253, _CX_MEM_SIZE);
 
 # Run from entry point
 _cx_pc = entry;
-var exit_code = cx_run(_cx_code + 8, _cx_code_len - 8);
+var exit_code = cx_run(_cx_code + _cx_hdr, copy_len);
 syscall(60, exit_code);

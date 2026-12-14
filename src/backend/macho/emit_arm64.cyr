@@ -82,7 +82,7 @@ fn EMITMACHO_ARM64(S): i64 {
     var cp = GCP(S);
     var spos = GSPOS(S);
     # 6.7.20: __DATA holds the globals with a value [0, _gv_isz) in the file and the zero ones past it,
-    # memory only (vmsize > filesize; runtime.cyr _gv_lay_part). CHANGELOG [6.7.20]
+    # memory only (vmsize > filesize; util.cyr _gv_lay_part). CHANGELOG [6.7.20]
     var totvar = _gv_zend;
 
     var PAGE = 16384;

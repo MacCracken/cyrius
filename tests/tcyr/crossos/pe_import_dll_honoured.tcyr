@@ -67,6 +67,16 @@ fn _pdi_base(): i64 {
     return 0;
 }
 
+# GetModuleHandleA(dll), or 0 off Windows. Every 0xF0xx literal sits in a CYRIUS_TARGET_WIN arm: a raw PE
+# number a macOS build compiles is an unrouted syscall there (darwin_syscall_literals_routed.sh — line 145's bare
+# `syscall(0xF013, "user32.dll")` read RED on both Mach-O targets, 6.7.20's met fix). CHANGELOG [6.7.20]
+fn _pdi_module(dll): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return syscall(0xF013, dll);
+    #endif
+    return 0;
+}
+
 # GetProcAddress(GetModuleHandleA(dll), name), or 0.
 fn _pdi_proc(dll, name): i64 {
     #ifdef CYRIUS_TARGET_WIN
@@ -142,7 +152,7 @@ if (_pdi_is_win() == 0) {
       "one user32.dll descriptor (user32.dll, USER32 and User32.DLL name one DLL)");
     assert_eq(_pdi_ndesc("ws2_32.dll"), 1, "one ws2_32.dll descriptor");
     assert_eq(_pdi_ndesc("kernel32.dll"), 1, "one kernel32.dll descriptor");
-    var hu = syscall(0xF013, "user32.dll");
+    var hu = _pdi_module("user32.dll");
     assert_eq(hu != 0, 1, "user32.dll is loaded: the loader read its descriptor");
 }
 

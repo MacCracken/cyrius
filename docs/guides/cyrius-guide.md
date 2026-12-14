@@ -1297,16 +1297,22 @@ in declaration order: first the ones the image holds a value for (`var n = 5;`, 
 `var t[4] = {1, 2};`, `var p = P { 1, 2 };`), then the strings, then every other global — `var
 buf: u8[65536];`, `var n = 0;`, `var g = f();` (zero until its initializer runs) — past the end of
 the file. The loader zero-fills them (ELF `p_memsz` > `p_filesz`, Mach-O `vmsize` > `filesize`, PE
-`VirtualSize` > `SizeOfRawData`; an `object;` unit's are a NOBITS `.bss`), so a 64 KiB zero buffer
-no longer adds 64 KiB to the executable, and a zero global larger than the 1 GiB output cap builds.
-The memory is bounded instead: an image whose code and globals reach 2 GiB is refused (`globals too
-large (N/2147483647 bytes of memory)`, naming the three largest globals) — x86 `--pie` and `shared;`
-code reaches its globals through a 32-bit displacement. A PE or EFI image is refused over a
-`SizeOfImage` of `0x77000000` bytes (1,996,488,704): Windows 11 will not start a larger one
-("Access is denied").
-Adjacency, packing and the gap above hold within each run: `var a: u8 = 0; var b: u8 = 0;` puts `b`
-at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (on cx it does: a `.cyx`
-still holds every global, in declaration order). The order globals are *initialised* in is unchanged.
+`VirtualSize` > `SizeOfRawData`; an `object;` unit's are a NOBITS `.bss`; a `.cyx`'s header carries
+their size and cxvm reserves them past the file — format version 2, 6.7.20's a7), so a 64 KiB zero
+buffer no longer adds 64 KiB to the executable, and a zero global larger than the 1 GiB output cap
+builds. The memory is bounded instead: an image whose code and globals reach 2 GiB is refused
+(`globals too large (N/2147483647 bytes of memory)`, naming the three largest globals) — x86 `--pie`
+and `shared;` code reaches its globals through a 32-bit displacement. A PE or EFI image is refused
+over a `SizeOfImage` of `0x77000000` bytes (1,996,488,704): Windows 11 will not start a larger one
+("Access is denied"). A `.cyx` is refused when its code and globals pass cxvm's 8 MiB guest memory
+(`globals too large (N/8388608 bytes of memory)`), which cxvm refuses at load too; until 6.7.20 such a
+`.cyx` was written — every global in it — and refused only by cxvm. A `.cyx` built by the 6.7.20
+`cycc_cx` needs a 6.7.20 cxvm (an older one refuses it: `error: unsupported .cyx format version`);
+the 6.7.20 cxvm still runs an older `.cyx`.
+Adjacency, packing and the gap above hold within each run, on every target: `var a: u8 = 0; var b: u8
+= 0;` puts `b` at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (until
+6.7.20 it did on cx, whose `.cyx` held every global in declaration order). The order globals are
+*initialised* in is unchanged.
 
 ## Pointers
 
@@ -10407,7 +10413,26 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   `/x/../proc/…`, `/proc./…`, `C:/proc/…` and `\\?\C:\proc\…` are refused there too
   (`docs/platform-status.md` has the rule). A `.cyx` built by the 6.7.20 `cycc_cx` needs a 6.7.20
   cxvm to see its environment: an older one has no such call, and `env_block` and `getenv` answer 0
-  there.
+  there. Its `path_which` keeps the guest's Linux `PATH` rules on every host (6.7.20's a6: the entry
+  named `PATH` exactly, split on `:`, only `/`-absolute entries searched, a hit `stat` + `access(X_OK)`),
+  so on a Windows host it answers 0: the guest is x86_64-Linux code, the host's `Path` holds `;`-separated
+  drive paths (`C:\Windows;…`, no `/`-absolute entry — and the block spells it `Path`), and cxvm there
+  serves the environment and `access` but no `stat` and no exec (`fork`, `execve` and `execveat` answer
+  -38; the exec calls have no route on any host), so nothing a guest found could be run there either.
+- A **cx** guest on a **Windows host** reaches no Linux system root (6.7.20's a11): cxvm answers a
+  path under `/bin`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/run`, `/sbin`, `/sys`, `/tmp` or
+  `/usr` -2 (`ENOENT`) there, read as Linux reads it and as Windows resolves it (`/ETC/…`, `\etc\…`,
+  `/x/../etc/…`, `C:/etc/…`, `\\?\C:\etc\…` alike). Windows roots a `/` path on the current drive,
+  where any local user can create `C:\etc` — until 6.7.20 a planted `C:\etc\passwd` was a guest's
+  passwd on cass. So on a Windows host a guest's `pwd_getpwnam` / `grp_getgrnam` find no database; its
+  `/dev/urandom` open is refused — its entropy is `getrandom`, which cxvm serves through ProcessPrng,
+  and lib/net.cyr's DNS id, which opens `/dev/urandom` only when `getrandom` fails, then fails the
+  lookup closed; and a file it would make under `/tmp` (lib/regression.cyr's capture file, with no
+  absolute `TMPDIR`) fails closed: the verb names the file and runs nothing. A relative path reaches
+  the host from any working directory (`C:\dev\proj` included), and so does a root's name deeper in a
+  path; an absolute path into a drive-root directory bearing a root's name (`C:\dev\proj\x`,
+  `\tmp\x`) is refused as the root itself is. A Linux or macOS host's guest reaches the host's own
+  roots.
 
 Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
 6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value

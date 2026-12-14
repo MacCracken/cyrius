@@ -12,7 +12,9 @@
 # (argv(0), through exec_env, which hands the copy exactly the environment given) with CY_PW_PHASE set,
 # as exec_cmd_forwards_environment.tcyr does: the copy's exit code is the row's answer. cx has no
 # argv(0) and no execve, so those rows are not cx's; cxvm serves stat and (6.7.20) access, so every
-# other row runs there (tests/gates/codegen/cx_crossos_rows_run.sh R35).
+# other row runs there (tests/gates/codegen/cx_crossos_rows_run.sh R35) — on a POSIX host. A Windows
+# host's cxvm serves no stat and refuses /tmp (6.7.20's a11), and a guest's path_which keeps Linux's
+# PATH rules there and answers 0 (a6): the cx crossos leg names this file as not run on cass's cxvm.
 #
 # WINDOWS has its own rows: `;` lists, quotes (a `;` inside them part of the entry), `.exe` appended
 # unless the name ends in `.exe` in any case, `.bat` / `.cmd` never answers, `X:\` / `\\?\` absolute

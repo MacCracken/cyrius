@@ -31,7 +31,7 @@ fn EMITMACHO_EXEC(S): i64 {
     var code_off = PAGE;
 
     # Flat layout: code | vars with a value | strings | zero vars — matches FIXUP expectations
-    # (runtime.cyr _gv_lay_part). The file holds the first three; the zero vars are memory only.
+    # (util.cyr _gv_lay_part). The file holds the first three; the zero vars are memory only.
     var content_sz = cp + _gv_fend;
     content_sz = (content_sz + 7) & (0 - 8);
     var seg_filesz = code_off + content_sz;

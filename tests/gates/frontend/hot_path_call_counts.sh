@@ -101,8 +101,14 @@
 #      past the newer ones. N struct-literal locals `local_value_K` (names sharing their first 8 bytes, so the walk
 #      paid a STREQ at every live slot) and a read of each: the parent 506,510 STREQ calls at 1,000, 2,013,010 at
 #      2,000 (3.97x; 4,000 typed locals 692 ms, 4,000 struct literals 474 ms); the tree 7,018 -> 14,178 (2.02x; 57 and
-#      57 ms). Bound: 2,000 under 3x the STREQ calls of 1,000, at least 23 FINDLOCAL calls per local; the program
-#      exits 152.
+#      57 ms). Bound: 2,000 under 3x the STREQ calls of 1,000; the fixture takes the path — at least one SLNAME
+#      call per local (each is a slot named in the one fn) and 4 FINDLOCAL calls per local (the lookups its line is
+#      made of: the `var`'s duplicate check and the reads of `local_total`, twice, and `local_value_K`); the
+#      program exits 152. (The floor was 23 FINDLOCAL calls per local, the count pdecl measured, until 6.7.20's
+#      w3cx lane: pexpr's S-TPAIR stopped the pair-callee lookahead before every factor — one FINDLOCAL per local —
+#      so the merged tree's 44,003 read RED as "no longer takes the path" while the index answered every lookup.
+#      What the old floor did catch, a fixture of one local read 2,000 times (30,003 FINDLOCAL calls) or of 2,000
+#      globals (42,003), SLNAME's count catches: 1 each.)
 #   SP (6.7.20) SCOPE_POP (util.cyr) kills a scope's locals from a bitmap of the slots it can change (`_ldx_*`,
 #      parse/fn/table.cyr: a name other than -1 and a depth other than 0, kept by SLNAME and SLDEP), not a walk over
 #      every slot below GFLC per `}`: N blocks in a fn of N locals cost O(N^2) GLDEP calls. `var aK = K; { var bK =
@@ -227,7 +233,9 @@
 # L: the parent of its fix -> RED (1,999,011 STREQ calls); FINDLOCAL's word test skipped (every non-identical slot
 # to STREQ, same answer) -> RED.
 # L2 (6.7.20): the parent of its fix -> RED (397%); FINDLOCAL taking the walk every time (`_fl_walk` first, the same
-# answers) -> RED (397%).
+# answers) -> RED (397%). Its floor (6.7.20, w3cx): the 2,000 fixture as one local read 2,000 times -> RED (1 SLNAME,
+# 30,003 FINDLOCAL calls); as 2,000 globals -> RED (1 SLNAME, 42,003); the wave-2 integration's tree (f1864725b, 44,003
+# FINDLOCAL calls after pexpr's S-TPAIR) -> GREEN, which the 23-per-local floor read RED.
 # SP (6.7.20): the parent of its fix -> RED (399%); `_ldx_pop` asking every slot again (each word read as all ones,
 # the same kills) -> RED (399%).
 # G: the parent of its fix -> RED (1,918,276 calls); `_cl_save_locals` copying through L64 / S64 again -> RED.
@@ -579,13 +587,14 @@ l2gen 1000 > "$D/l21.cyr"; l2gen 2000 > "$D/l22.cyr"
 if run "$D/l21.cyr"; then
     LQ1=$(count STREQ)
     if run "$D/l22.cyr"; then
-        LQ2=$(count STREQ); LF=$(count FINDLOCAL)
+        LQ2=$(count STREQ); LF=$(count FINDLOCAL); LS=$(count SLNAME)
         chmod +x "$D/prog"; lrc=0; "$D/prog" || lrc=$?
         if [ "$lrc" -ne 152 ]; then echo "FAIL: $G [L2]: the 2,000-local program exits $lrc, not 152"; FAIL=1
-        elif [ "$LF" -lt 46000 ]; then echo "FAIL: $G [L2]: only $LF FINDLOCAL calls at 2,000 locals — the fixture no longer takes the path"; FAIL=1
+        elif [ "$LS" -lt 2000 ] || [ "$LF" -lt 8000 ]; then
+            echo "FAIL: $G [L2]: $LS SLNAME and $LF FINDLOCAL calls at 2,000 locals (bound: a slot named and 4 lookups per local) — the fixture no longer takes the path"; FAIL=1
         elif [ "$LQ1" -lt 1 ] || [ "$LQ2" -ge $((LQ1 * 3)) ]; then
             echo "FAIL: $G [L2]: STREQ calls $LQ1 (1,000 locals) -> $LQ2 (2,000): $((LQ2 * 100 / (LQ1 + 1)))% (bound 300%)"; FAIL=1
-        else echo "  ok [L2] STREQ calls $LQ1 (1,000 locals) -> $LQ2 (2,000), $((LQ2 * 100 / LQ1))% (bound 300%; $LF FINDLOCAL calls)"; fi
+        else echo "  ok [L2] STREQ calls $LQ1 (1,000 locals) -> $LQ2 (2,000), $((LQ2 * 100 / LQ1))% (bound 300%; $LS SLNAME, $LF FINDLOCAL calls)"; fi
     fi
 fi
 

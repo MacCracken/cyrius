@@ -364,7 +364,7 @@ fn FIXUP(S): i64 {
         # 6.7.20: the zero globals go to .bss (EMITELF_OBJ), from a 16-aligned offset, and a >8-byte global
         # is 16-aligned in its section, as in an image (the m128 pad; runtime.cyr).
         S64(S + 0x18FCD0, _gv_layout(S, 0, 0, 1));
-        _check_mem_cap(S, cp + GSPOS(S) + _gv_zend, 0);   # .text, .rodata, .data + .bss (runtime.cyr)
+        _check_mem_cap(S, cp + GSPOS(S) + _gv_zend, 0);   # .text, .rodata, .data + .bss (util.cyr)
         return 0;
     }
     var acp = cp;
@@ -428,7 +428,7 @@ fn _fx_code_pad(S): i64 {
     return cp;
 }
 
-# The executable layout of the globals (runtime.cyr _gv_lay_*: the ones the image holds bytes of, the
+# The executable layout of the globals (util.cyr _gv_lay_*: the ones the image holds bytes of, the
 # strings, then the zero ones past the file): each one's offset into pfx (the patch walk's reader) and
 # _vgoff_base (v5.11.64: the stable gvar_byte_off mirror the EMIT_* paths read after output writing
 # passes 128 KB into output_buf, where pfx is overwritten); returns the globals' bytes.
@@ -986,7 +986,7 @@ fn _elf32_shdr(O, op, name, type, flags, addr, off, size, align): i64 {
 # Without this, grub_elf32_get_shnum rejects e_shoff=0 binaries with
 # "invalid section header table offset in e_shoff" and the kernel
 # never loads.
-# 6.7.20: the zero globals are past p_filesz (runtime.cyr _gv_lay_part); the multiboot loader zero-fills
+# 6.7.20: the zero globals are past p_filesz (util.cyr _gv_lay_part); the multiboot loader zero-fills
 # [p_filesz, p_memsz), and p_memsz still ends 64 KB past the data area. CHANGELOG [6.7.20]
 fn EMITELF_KERNEL(S): i64 {
     var cp = GCP(S);
@@ -1124,7 +1124,7 @@ fn EMITELF64_KERNEL(S): i64 {
     var mb_sz = 48;
     # ELF64 header = 64, PH64 = 56, total = 120, + multiboot2 = 168
     var hdrsz = 120;
-    # 6.7.20: the zero globals are past p_filesz (runtime.cyr _gv_lay_part); p_memsz still ends 64 KB
+    # 6.7.20: the zero globals are past p_filesz (util.cyr _gv_lay_part); p_memsz still ends 64 KB
     # past the data area. CHANGELOG [6.7.20]
     var dfoff = hdrsz + mb_sz + cp;
     var filesz = (dfoff + _gv_fend + 7) & (0 - 8);
@@ -1233,7 +1233,7 @@ fn EMITELF_USER(S, etype): i64 {
         if (_wx_dbase_frozen != 0) { dbase = _wx_dbase_frozen; }
     }
     # ⛔ 6.7.20: the file ends at the strings — the zero globals after them are memory only, p_memsz >
-    # p_filesz, zero-filled by the loader (runtime.cyr _gv_lay_part). The 4 KB runtime tail stays past
+    # p_filesz, zero-filled by the loader (util.cyr _gv_lay_part). The 4 KB runtime tail stays past
     # the data area's end. CHANGELOG [6.7.20]
     var filesz = (data_foff + _gv_fend + 7) & (0 - 8);
     var memend = (data_foff + _gv_zend + 7) & (0 - 8);

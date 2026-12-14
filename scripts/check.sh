@@ -3091,11 +3091,22 @@ _chk_gate "$ROOT/tests/gates/codegen/cx_host_dispatch.sh"
 # read), and off Linux a guest path naming /proc never reaches the host: x86 / aarch64 (qemu) exact
 # against the native oracle, PE (wine) as Windows looks a name up. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/cx_guest_environment.sh"
+# 6.7.20 (a11, CYRIUS-2026-0055) — a Windows host's cxvm refuses every Linux system root a guest's stdlib
+# opens (bin dev etc lib lib64 proc run sbin sys tmp usr), read as Linux reads the path and as Windows
+# resolves it: on cass a planted C:\etc\passwd was the guest's passwd and a planted C:\dev\urandom its
+# random bytes. The x86 cxvm (the rule off) and a PE cxvm under wine, a C: plant among the rows.
+# Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/codegen/cx_guest_system_roots.sh"
 # 6.7.14 — cx alloc() bumps over the guest break cxvm serves (brk in guest space, the stack trapping
 # at the break) instead of a 128 KB static buffer written into every allocating .cyx: 3 MiB round
 # trip, the named exhaustion, zeroed reuse of stack memory, audit_walk_fifo past alloc. Mutation
 # ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/cx_heap_guest_brk.sh"
+# 6.7.20 (a7, the cx writer of issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md) — a .cyx
+# carries its zero-initialised globals' size, not their bytes: format version 2's header holds the zero tail, which
+# cxvm reserves under the heap and zero-fills; cxvm still runs a version-1 .cyx and names any other version; an
+# image past cxvm's 8 MiB guest memory is refused at compile time and at load. Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/codegen/cx_zero_globals_memory_only.sh"
 # 6.7.8 (dyn D4) — `dyn` is reserved and `dyn Tr` is a type: each struct position takes it, every open
 # position is refused by name, uninitialised / value / address / word uses refused (decision 7). The
 # integration's AL / IX rows: the slice and declared-scalar slot stamps apart, and where dyn meets C2's

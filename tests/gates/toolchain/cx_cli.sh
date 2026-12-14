@@ -4,7 +4,8 @@
 # CLI reaches the same emit — so without this gate --target=cx can rot behind a
 # green check (the macOS-CI-rot pattern). Builds the cyrius CLI, then:
 #   (1) build --target=cx an integer program -> a valid CYX (format version byte
-#       = 1) that `cyrius run` executes with the correct exit code;
+#       = 2 since 6.7.20's a7, the zero tail; 1 until then) that `cyrius run` executes
+#       with the correct exit code;
 #   (2) a float program hard-errors (the A5 EMIT_FLOAT_LIT footgun guard).
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -24,7 +25,7 @@ printf 'fn f(): i64 { return 33; }\nsyscall(60, f());\n' > "$T/i.cyr"
 "$CYR" build --target=cx "$T/i.cyr" "$T/i.cyx" >/dev/null 2>&1 || { echo "FAIL: cyrius build --target=cx"; exit 1; }
 [ -f "$T/i.cyx" ] || { echo "FAIL: no .cyx produced"; exit 1; }
 v=$(od -An -j3 -N1 -tu1 "$T/i.cyx" | tr -d ' ')
-[ "$v" = "1" ] || { echo "FAIL: .cyx format version byte = $v (want 1)"; exit 1; }
+[ "$v" = "2" ] || { echo "FAIL: .cyx format version byte = $v (want 2)"; exit 1; }
 # NB: `cyrius run` exits with the guest's code (33), which is nonzero — capture it
 # via `|| rc=$?` so `set -e` doesn't abort before the assertion (the CI-loop trap).
 rc=0

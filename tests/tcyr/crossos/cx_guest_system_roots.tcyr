@@ -1,0 +1,107 @@
+# cx_guest_system_roots.tcyr — 6.7.20 (a11, CYRIUS-2026-0055)
+#
+# A cx guest is x86_64-Linux code, so its stdlib opens Linux's system paths (/etc/passwd for
+# pwd_getpwnam, /dev/urandom for lib/net.cyr's fallback, /tmp for lib/regression.cyr's capture file
+# …). A Windows host's cxvm handed each to CreateFileW, which roots a `/` path on the CURRENT drive,
+# where any local user can create C:\etc — measured on cass: a planted C:\etc\passwd became the
+# guest's passwd and a planted C:\dev\urandom its random bytes. cxvm now refuses every Linux system
+# root on a Windows host (-2, as D16 refuses /proc), read as Linux reads the path and as Windows
+# resolves it, while a POSIX host's guest reaches the host's own roots.
+#
+# Cross-host because only the cx leg of scripts/cross-os-selfhost.sh runs this file on a real Windows
+# host's cxvm (tests/gates/codegen/cx_guest_system_roots.sh holds wine's rows). A guest cannot ask which
+# host it runs on, so it reads the tell open_flags_per_target.tcyr uses: a Windows host's cxvm has no
+# readlink route (-38). Each assertion runs once on every host, its expected answer the host's. A native
+# build asserts the entropy rows only (getrandom: ProcessPrng on Windows, which cxvm serves a guest too).
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/random.cyr"
+include "lib/pwd.cyr"
+
+alloc_init();
+
+# 1. Entropy on every target, and through every host's cxvm: getrandom fills, and two draws differ.
+var ra[32];
+var rb[32];
+assert_eq(random_bytes(&ra, 32), 32, "random_bytes fills 32 bytes");
+assert_eq(random_bytes(&rb, 32), 32, "a second draw fills 32 bytes");
+assert_eq(memeq(&ra, &rb, 32), 0, "the two draws differ");
+
+#ifdef CYRIUS_TARGET_CX
+# 1 when the guest runs on a Windows host's cxvm (no readlink route: -38).
+fn _sr_win_host(): i64 {
+    var lb[8];
+    if (xreadlink(".", &lb, 8) == 0 - 38) { return 1; }
+    return 0;
+}
+
+# open `p` read-only: 1 when it answers -2, closing what opened.
+fn _sr_open_refused(p): i64 {
+    var fd = syscall(SYS_OPEN, p, 0, 0);
+    if (fd >= 0) { syscall(SYS_CLOSE, fd); }
+    if (fd == 0 - 2) { return 1; }
+    return 0;
+}
+
+# Every root, spelled as the stdlib spells it: on a Windows host each answers -2; on a POSIX host the
+# ones every POSIX host has (Linux and macOS alike) reach it. One bit per row.
+fn _sr_roots(win): i64 {
+    var bad = 0;
+    if (win == 1) {
+        if (_sr_open_refused("/etc/passwd") == 0) { bad = bad | 0x1; }
+        if (_sr_open_refused("/etc/group") == 0) { bad = bad | 0x2; }
+        if (_sr_open_refused("/dev/urandom") == 0) { bad = bad | 0x4; }
+        if (_sr_open_refused("/dev/null") == 0) { bad = bad | 0x8; }
+        if (syscall(SYS_ACCESS, "/tmp", 0) != 0 - 2) { bad = bad | 0x10; }
+        if (syscall(SYS_ACCESS, "/usr", 0) != 0 - 2) { bad = bad | 0x20; }
+        if (syscall(SYS_ACCESS, "/bin", 0) != 0 - 2) { bad = bad | 0x40; }
+        if (syscall(SYS_ACCESS, "/sbin", 0) != 0 - 2) { bad = bad | 0x80; }
+        if (syscall(SYS_ACCESS, "/lib", 0) != 0 - 2) { bad = bad | 0x100; }
+        if (syscall(SYS_ACCESS, "/lib64", 0) != 0 - 2) { bad = bad | 0x200; }
+        if (syscall(SYS_ACCESS, "/sys", 0) != 0 - 2) { bad = bad | 0x400; }
+        if (syscall(SYS_ACCESS, "/run", 0) != 0 - 2) { bad = bad | 0x800; }
+        if (syscall(SYS_ACCESS, "/proc", 0) != 0 - 2) { bad = bad | 0x1000; }
+    } else {
+        if (_sr_open_refused("/etc/passwd") == 1) { bad = bad | 0x1; }
+        if (_sr_open_refused("/dev/urandom") == 1) { bad = bad | 0x4; }
+        if (_sr_open_refused("/dev/null") == 1) { bad = bad | 0x8; }
+        if (syscall(SYS_ACCESS, "/tmp", 0) != 0) { bad = bad | 0x10; }
+        if (syscall(SYS_ACCESS, "/usr", 0) != 0) { bad = bad | 0x20; }
+        if (syscall(SYS_ACCESS, "/bin", 0) != 0) { bad = bad | 0x40; }
+        if (syscall(SYS_ACCESS, "/sbin", 0) != 0) { bad = bad | 0x80; }
+    }
+    return bad;
+}
+
+# The spellings Windows resolves to <drive>:\etc (and Linux's `//etc`, a UNC name to Windows): each
+# answers -2 on a Windows host. A POSIX host reads them its own way, so there the row has nothing to
+# hold. One bit per row.
+fn _sr_spellings(win): i64 {
+    var bad = 0;
+    if (win == 1) {
+        if (_sr_open_refused("\\etc\\passwd") == 0) { bad = bad | 0x1; }
+        if (_sr_open_refused("/ETC/passwd") == 0) { bad = bad | 0x2; }
+        if (_sr_open_refused("/x/../etc/passwd") == 0) { bad = bad | 0x4; }
+        if (_sr_open_refused("/etc./passwd") == 0) { bad = bad | 0x8; }
+        if (_sr_open_refused("C:/etc/passwd") == 0) { bad = bad | 0x10; }
+        if (_sr_open_refused("\\\\?\\C:\\etc\\passwd") == 0) { bad = bad | 0x20; }
+        if (syscall(SYS_ACCESS, "//etc/passwd", 0) != 0 - 2) { bad = bad | 0x40; }
+        if (syscall(SYS_ACCESS, "\\Dev\\URandom", 0) != 0 - 2) { bad = bad | 0x80; }
+    }
+    return bad;
+}
+
+var win = _sr_win_host();
+assert_eq(_sr_roots(win), 0, "each Linux system root: refused on a Windows host's cxvm, the host's own elsewhere");
+assert_eq(_sr_spellings(win), 0, "a Windows host's cxvm refuses every spelling Windows resolves to <drive>:\\etc");
+# The filed repro's call: pwd_getpwnam("root") reads /etc/passwd — never a drive's on a Windows host, where
+# the read is refused (-1, no database), as the repro's `!= 1` reads it.
+var rec[64];
+var sb[4096];
+var pw = pwd_getpwnam("root", &rec, &sb, 4096);
+assert_eq(pw == 1, 1 - win, "pwd_getpwnam(root): no entry on a Windows host's cxvm, the host's root elsewhere");
+#endif
+
+var r = assert_summary();
