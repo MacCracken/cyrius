@@ -809,24 +809,28 @@ fn sys_access(path, mode): i64 {
     var attrs = syscall(61465, path);
     if (attrs == 4294967295) { return syscall(0xF04F); }   # GetLastError as -errno (6.7.21)
     if ((attrs & 1024) == 0) { return 0; }                 # FILE_ATTRIBUTE_REPARSE_POINT clear
-    return _win_access_link(path);
+    return _win_access_link(path, attrs);
 }
 
-# access() of a reparse point `path` (its attributes carry FILE_ATTRIBUTE_REPARSE_POINT). A name
-# surrogate — a symlink or a junction, asked through a handle on the link itself (O_DIRECTORY |
+# access() of a reparse point `path` (its attributes `attrs` carry FILE_ATTRIBUTE_REPARSE_POINT). A
+# name surrogate — a symlink or a junction, asked through a handle on the link itself (O_DIRECTORY |
 # O_NOFOLLOW: BACKUP_SEMANTICS + OPEN_REPARSE_POINT, never followed) — is opened following it with
 # O_DIRECTORY alone, the raw open's BACKUP_SEMANTICS, which opens a file or a directory alike (a
 # plain read-only open refuses a directory -13), and that open's errno answers: a dangling link -2,
-# a loop -40. The open asks GENERIC_READ, so a target it REACHED but may not read — an ACL refusing
-# the caller, a file another program holds without share-read (wine refuses that open; cass's
-# administrator opens it), and on real Windows a directory behind a FILE link, which Windows does
-# not follow — fails -13: that target exists, and access asks existence, so the answer is 0, as
-# Linux's F_OK through the link (the attributes of a live link answered 0 before 6.7.21, so no live
-# link turns into a refusal). Any other reparse point (a cloud placeholder, a dedup file, an
-# app-exec alias) is a file, not a redirection — the O_NOFOLLOW rule above — and exists. Nothing
-# opened here is handed back. Also a Windows host's cxvm answer to a guest's access
-# (programs/cxvm.cyr, `_cx_win_access_link` since 6.7.20). CHANGELOG [6.7.21]
-fn _win_access_link(path): i64 {
+# a loop -40. A target the open REACHED but would not open exists, and access asks existence, so
+# the answer is 0, as Linux's F_OK through the link (the attributes of a live link answered 0
+# before 6.7.21, so no live link turns into a refusal). Two shapes: (1) the open asks GENERIC_READ,
+# so an ACL refusing the caller, a file another program holds without share-read (wine refuses that
+# open; cass's administrator opens it) and, on real Windows, a directory behind a FILE link, which
+# Windows does not follow, fail -13; (2) real Windows does not follow a DIRECTORY link (or junction:
+# FILE_ATTRIBUTE_DIRECTORY on the reparse point) to a FILE either — ERROR_DIRECTORY, -20 (cass; wine
+# and Linux follow it, 0). A -20 through a FILE link keeps Linux's ENOTDIR (a target spelled `f/`),
+# and a name under a file further along fails -2 there, not -20 (cass). Any other reparse point (a
+# cloud placeholder, a dedup file, an app-exec alias) is a file, not a redirection — the
+# O_NOFOLLOW rule above — and exists. Nothing opened here is handed back. Also a Windows host's
+# cxvm answer to a guest's access (programs/cxvm.cyr, `_cx_win_access_link` since 6.7.20).
+# CHANGELOG [6.7.21]
+fn _win_access_link(path, attrs): i64 {
     var q = syscall(SYS_OPEN, path, 196608, 0);              # O_DIRECTORY | O_NOFOLLOW: the link itself
     if (q >= 0) {
         var at = _win_handle_tag(q);
@@ -837,6 +841,9 @@ fn _win_access_link(path): i64 {
     }
     var h = syscall(SYS_OPEN, path, 65536, 0);               # O_DIRECTORY: followed, a file or a directory
     if (h == 0 - 13) { return 0; }                           # reached, not readable: it exists
+    if (h == 0 - 20) {
+        if ((attrs & 16) != 0) { return 0; }                 # a directory link to a file: it exists
+    }
     if (h < 0) { return h; }
     syscall(SYS_CLOSE, h);
     return 0;

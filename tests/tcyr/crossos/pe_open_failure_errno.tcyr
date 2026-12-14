@@ -81,11 +81,12 @@ assert_eq(sys_access(f, 8), acc_mode, "a mode past R_OK | W_OK | X_OK is -22 (a 
 # final reparse point itself, so a DANGLING link answered 0 on Windows (wine and cass: the filed repro
 # exited 0, Linux 2); every host's cxvm has followed it since 6.7.20. Now a symlink or junction is
 # opened following it and that open answers: dangling -2, a loop -40 (native macOS its own ELOOP,
-# -62), a link to a file or a directory 0 — and a target the open REACHED but was refused (a file
-# another handle holds with no sharing, under wine — cass's administrator opens it; on real Windows a
-# directory behind a FILE link, which Windows does not follow) 0 too: access asks existence. `_io_name_exists` (the create-exclusive guard) still
-# reads the link itself on Windows: a dangling link exists there, and file_create_exclusive over it
-# is -17 on every target, its target never made.
+# -62), a link to a file or a directory 0 — and a target the open REACHED but would not open 0 too,
+# as access asks existence: a file another handle holds with no sharing (-13 under wine — cass's
+# administrator opens it), and on real Windows a directory behind a FILE link (-13) or a file behind a
+# DIRECTORY link (-20), which Windows does not follow. `_io_name_exists` (the create-exclusive guard)
+# still reads the link itself on Windows: a dangling link exists there, and file_create_exclusive over
+# it is -17 on every target, its target never made.
 test_group("access follows a symlink on every target, natively on Windows too (6.7.21's D5)");
 var dl = test_scratch("pe_open_errno_dl");
 var dlnone = test_scratch("pe_open_errno_none");
@@ -108,6 +109,21 @@ assert_eq(xsymlink(later, ll), 0, "a link to a name not made yet (a FILE link on
 assert_eq(xmkdir(later, 493), 0, "...whose target is then made a directory");
 assert_eq(sys_access(ll, 0), 0,
   "access of a file link whose target became a directory is 0 (real Windows does not follow it: its open is -13)");
+# The mirror: a DIRECTORY link whose target is then made a file. Real Windows does not follow it either
+# (its open is -20, ERROR_DIRECTORY; cass), and answered -20 natively and on its cxvm until the review
+# of 6.7.21's D5; wine, Linux and macOS follow it.
+var lm = test_scratch("pe_open_errno_lm");
+var lmt = test_scratch("pe_open_errno_lmt");
+xunlink(lm);
+xrmdir(lm);
+xunlink(lmt);
+xrmdir(lmt);
+assert_eq(xmkdir(lmt, 493), 0, "a directory to link to is made");
+assert_eq(xsymlink(lmt, lm), 0, "a link to it is made (a DIRECTORY link on Windows)");
+assert_eq(xrmdir(lmt), 0, "...whose target is then removed");
+assert_eq(file_write_all(lmt, "x", 1), 1, "...and made a file");
+assert_eq(sys_access(lm, 0), 0,
+  "access of a directory link whose target became a file is 0 (real Windows does not follow it: its open is -20)");
 var h2 = test_scratch("pe_open_errno_h2");
 xunlink(h2);
 assert_eq(xsymlink(dl, h2), 0, "a link to the dangling link is made");
@@ -163,6 +179,9 @@ xunlink(lf);
 xunlink(ld);
 xrmdir(ld);                                 # a Windows directory link is removed as a directory
 xunlink(ll);
+xunlink(lm);
+xrmdir(lm);                                 # a Windows directory link is removed as a directory
+xunlink(lmt);
 xunlink(h2);
 xunlink(md);
 xunlink(lp);

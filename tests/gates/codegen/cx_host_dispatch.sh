@@ -71,7 +71,9 @@
 # final reparse point itself: the dangling link answered 0 under wine and on cass), and a file link
 # whose target became a directory after it was made 0 on every host since 6.7.21 (real Windows does
 # not follow a file link to a directory: its open is -13 on cass, and a target the follow reached
-# exists — 6.7.20's cxvm answered -13 there; wine follows it, 0). Since 6.7.21 (D5) cxvm serves access
+# exists — 6.7.20's cxvm answered -13 there; wine follows it, 0), as is its mirror, a directory link
+# whose target became a file (real Windows refuses that follow ERROR_DIRECTORY, -20, which the 6.7.21
+# peer answered until its review; wine follows it). Since 6.7.21 (D5) cxvm serves access
 # through the host's sys_access on every host: the Windows peer's follows the link natively
 # (`_win_access_link`, cxvm's `_cx_win_access_link` moved into lib/syscalls_windows.cyr). Row 24
 # (6.7.21's D4, the user, 2026-12-14: "Darwin's answers"): a name that is not valid UTF-8 — access, open, unlink, rmdir,
@@ -200,6 +202,10 @@
 #       -13 -> 0 (a target the follow reached exists) -> no local axis sees it (wine follows a file link
 #       to a directory): on cass exit 2, `pe=4194304` (the file link whose target became a directory
 #       -13), measured, as the 6.7.20 cxvm (its `_cx_win_access_link`) reads on cass with this fixture
+# MU25 (the review of 6.7.21's D5, row 23's directory link whose target became a file) `_win_access_link`
+#       without its -20 -> 0 for a DIRECTORY link (lib/syscalls_windows.cyr at 652ce59c4) -> no local
+#       axis sees it (wine follows a directory link to a file): on cass exit 2, `pe=4194304` (that
+#       link's access -20), measured; this tree's cxvm.exe exits 78, `pe=0`, there
 #
 # COMPILERS. CC=${CYCC:-build/cycc}; the cx compiler, cxvm (x86 and aarch64), the aarch64 cross
 # compiler and the PE cross compiler are built from THIS tree (CYCC_CX / CXVM override the first two).

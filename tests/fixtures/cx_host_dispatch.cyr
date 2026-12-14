@@ -598,8 +598,11 @@ fn _cxh_empty_path(): i64 {
 # 6.7.21 (D5: the Windows peer's sys_access follows the link and serves this call): real Windows does
 # not follow a file link to a directory — its open is -13 (cass), and a target the follow reached is
 # one that exists — where 6.7.20's cxvm answered -13 on cass (wine follows it, 0) — bit 128 is that
-# row, and bit 256 an answer that is neither. Each link is made (0) on every host, as the path-calls
-# row makes its own. 0 the answer on every host.
+# row, and bit 256 an answer that is neither. The mirror, a DIRECTORY link whose target became a file,
+# answers 0 on every host too: real Windows does not follow it either (its open is -20, which the
+# peer answered until the review of 6.7.21's D5; wine follows it) — bit 1024 that row, 2048 an answer
+# that is neither 0 nor -20. Each link is made (0) on every host, as the path-calls row makes its
+# own. 0 the answer on every host.
 fn _cxh_access_link(): i64 {
     var bad = 0;
     var af = syscall(2, "cxh_alf", 577, 420);   # O_WRONLY | O_CREAT | O_TRUNC
@@ -616,6 +619,7 @@ fn _cxh_access_link(): i64 {
     var a3 = syscall(21, "cxh_al3", 0);
     if (a3 != 0) { bad = bad | 128; }
     if (a3 != 0 && a3 != 0 - 13) { bad = bad | 256; }
+    bad = bad | _cxh_access_dlink();
     syscall(87, "cxh_al0");
     syscall(87, "cxh_al1");
     syscall(87, "cxh_al2");
@@ -624,6 +628,23 @@ fn _cxh_access_link(): i64 {
     syscall(84, "cxh_al_later");
     syscall(84, "cxh_ald");
     syscall(87, "cxh_alf");
+    return bad;
+}
+# `_cxh_access_link`'s directory link whose target became a file: 512 the link not made, 1024 its
+# access not 0, 2048 that access neither 0 nor -20. Removes what it made.
+fn _cxh_access_dlink(): i64 {
+    var bad = 0;
+    syscall(83, "cxh_al_dt", 448);
+    if (syscall(88, "cxh_al_dt", "cxh_al4") != 0) { bad = bad | 512; }
+    syscall(84, "cxh_al_dt");
+    var tf = syscall(2, "cxh_al_dt", 577, 420);  # O_WRONLY | O_CREAT | O_TRUNC
+    if (tf >= 0) { syscall(3, tf); }
+    var a4 = syscall(21, "cxh_al4", 0);
+    if (a4 != 0) { bad = bad | 1024; }
+    if (a4 != 0 && a4 != 0 - 20) { bad = bad | 2048; }
+    syscall(87, "cxh_al4");
+    syscall(84, "cxh_al4");                     # a Windows directory link is removed as a directory
+    syscall(87, "cxh_al_dt");
     return bad;
 }
 

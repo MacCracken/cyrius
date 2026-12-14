@@ -325,6 +325,11 @@
 #   `_win_access_link` without its -13 -> 0 (lib)            axis 4 FAIL (36 / 1 under wine: the link to
 #                                                           a file held with share 0 -13); on cass
 #                                                           36 / 1 (the file link to a directory -13)
+#   (the review, 2026-12-14) `_win_access_link` without     axis 4 PASSES (wine follows a directory
+#   its -20 -> 0 for a DIRECTORY link (lib at 652ce59c4)    link to a file: 42 / 0); on cass 41 / 1,
+#                                                           its cxvm.exe 39 / 1 (the directory link
+#                                                           whose target became a file -20); the fix
+#                                                           42 / 0 and 40 / 0
 # Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.14] [6.7.15] [6.7.16] [6.7.17] [6.7.20]
 # [6.7.21]
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
