@@ -287,8 +287,11 @@ CXS
 # environment files run on every host's cxvm too — a guest sees cxvm's own environment, so its getenv
 # and env_block answer there (until 6.7.20 ecb's, ach's and cass's cxvm served none: getenv_environment
 # read 1 / 3 and env_block_matches_getenv 0 / 3 there) — and path_which_rules (CO_CXP) on the POSIX
-# hosts' cxvm, its live path_which("sh") among them; cass's cxvm serves no stat, path_which's hit test,
-# and its PATH holds no absolute POSIX entry, so it is named there as not run. Every run sets
+# hosts' cxvm, its live path_which("sh") among them. On cass's cxvm it is named as not run, with the
+# reason: a guest's path_which keeps Linux's PATH rules on a Windows host and answers 0 there (6.7.20's
+# a6 — the host's PATH holds `;`-separated drive paths, no `/`-absolute entry, and cxvm serves no stat,
+# the hit test, nor any exec), and the file's fixtures live under /tmp, which a Windows host's cxvm
+# refuses (a11). tests/gates/codegen/cx_guest_environment.sh E11 holds a6's rows (wine). Every run sets
 # CYRIUS_TEST_ENV=1, as check.sh's suite runner does: a Windows host's variable is `Path`, which getenv
 # finds as Windows looks a name up but the block holds under that name. CHANGELOG [6.7.20]
 # 6.7.20 (a11, CYRIUS-2026-0055): cx_guest_system_roots runs on every host's cxvm — a Windows host's
@@ -361,7 +364,7 @@ _co_cxw_cass() {
   for _f in $CO_CXW; do scp -q $SSHO "cass:$WRDS/_cxw_$_f.out" "cass:$WRDS/_cxw_$_f.rc" "$CO_TMP/_cxw_cass/" || true; done
   _co_cxw_judge cass "$CO_CXW"
   for _f in $CO_CXP; do
-    echo "  cx crossos: cass $_f — not run: cass's cxvm serves no stat (path_which's hit test) and a Windows PATH holds no absolute POSIX entry"
+    echo "  cx crossos: cass $_f — not run: a guest's path_which keeps Linux's PATH rules on a Windows host and answers 0 there (6.7.20's a6: no /-absolute PATH entry, no stat route), and its fixtures' /tmp is refused there (a11)"
   done
 }
 cat "$CO_TMP"/_co_cxs.cyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_co_cxs.cyx

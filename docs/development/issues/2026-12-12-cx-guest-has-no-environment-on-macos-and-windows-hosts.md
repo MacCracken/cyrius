@@ -1,7 +1,24 @@
 # A cx guest has no environment on a macOS or Windows host: `env_block` / `getenv` / `path_which` answer 0 — OPEN
 
-**Status:** 🟡 **OPEN** — measured 2026-12-12 on the 6.7.20 pathw lane (branch l6720-pathw, cut from 4bac72c96) with
-the repro below: exit 7 on ecb's, ach's and cass's cxvm; exit 0 on the x86_64 Linux cxvm.
+**Status:** ✅ **FIXED in 6.7.20** (D16; 6.7.20's a6, agent default 2026-12-13, decides the `path_which` bit on a
+Windows host) — measured 2026-12-13 on the 6.7.20 w3cx lane's tree, each host's cxvm built from it, the repro below
+verbatim: **exit 0** on the x86_64 Linux, aarch64 (qemu-aarch64 and pi), ecb and ach cxvm — `env_block`,
+`getenv("PATH")` and `path_which("sh")` all answer; **exit 4** on cass's cxvm (and wine's) — `env_block` and
+`getenv("PATH")` answer (bits 1 and 2 clear; the guest's block holds cass's `Path=C:\WINDOWS\system32;…`) and
+`path_which("sh")` is 0. Bit 4 is the decided answer: a guest's `path_which` keeps Linux's `PATH` rules on every host
+(the entry named `PATH` exactly, `:`-separated, `/`-absolute entries), a Windows host's `Path` holds `;`-separated
+drive paths with no `/`-absolute entry, and cxvm there serves the environment and `access` but no `stat` and no exec.
+It is the true answer on cass natively too: cass's `Path` holds no `sh` (`C:\Program Files\Git\cmd` only) — the
+native PE `path_which("sh")` is 0 there (`cmd` → `C:\WINDOWS\system32\cmd.exe`, `git` →
+`C:\Program Files\Git\cmd\git.exe`; the repro built natively exits 5, `env_block` answering 0 on Windows by its
+6.7.16 contract). `tests/tcyr/crossos/path_which_rules.tcyr`: 41 / 41 on the x86_64, qemu-aarch64, pi, ecb and ach
+cxvm; the cross-OS cx leg names it `not run` on cass's cxvm with its reason (there it reads 20 passed, 21 failed:
+its fixtures live under `/tmp`, which a Windows host's cxvm refuses — 6.7.20's a11 — and the hit test is a `stat`).
+Rows: `tests/gates/codegen/cx_guest_environment.sh` E1-E11 (E11: a6 under wine, three Windows-shaped `PATH`s answer
+0 and no host call reaches a planted `sh`); `getenv_environment` / `env_block_matches_getenv` in the cx crossos leg
+of `scripts/cross-os-selfhost.sh` on every host.
+**Filed:** measured 2026-12-12 on the 6.7.20 pathw lane (branch l6720-pathw, cut from 4bac72c96) with the repro
+below: exit 7 on ecb's, ach's and cass's cxvm; exit 0 on the x86_64 Linux cxvm.
 **Placement:** 6.7.20 — repair release 2 (rplat lane, wave 2, unit L1; filed at the wave-1 integration, 2026-12-13) — never 7.x.
 **Decision (user, 2026-12-13, at the wave-1 integration):** D16 — A cx guest sees its host's environment on every host.
 **Discovered:** the 6.7.20 pathw review (W1, path_which), while R35's file `tests/tcyr/crossos/path_which_rules.tcyr`

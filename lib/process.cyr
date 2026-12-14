@@ -98,7 +98,9 @@ const _PWH_DIR_SEP = 47;
 
 # The first runnable file named `name` on $PATH as a fresh NUL-terminated absolute path, or 0 (not
 # found, PATH unset, a name that is empty or a path, or a refused allocation). See the rules above.
-# On Linux the environment is /proc/self/environ: without /proc, PATH reads as unset.
+# On Linux the environment is /proc/self/environ: without /proc, PATH reads as unset. A cx guest reads
+# cxvm's environment and keeps these (Linux) rules on every host: a Windows host's PATH holds `;`-separated
+# drive paths under the name `Path`, so there it answers 0 (6.7.20's a6). CHANGELOG [6.7.20]
 fn path_which(name): i64 {
     #ifdef CYRIUS_TARGET_WIN
     var nl = _pwh_name_len(name);

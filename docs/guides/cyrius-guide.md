@@ -10413,7 +10413,12 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   `/x/../proc/…`, `/proc./…`, `C:/proc/…` and `\\?\C:\proc\…` are refused there too
   (`docs/platform-status.md` has the rule). A `.cyx` built by the 6.7.20 `cycc_cx` needs a 6.7.20
   cxvm to see its environment: an older one has no such call, and `env_block` and `getenv` answer 0
-  there.
+  there. Its `path_which` keeps the guest's Linux `PATH` rules on every host (6.7.20's a6: the entry
+  named `PATH` exactly, split on `:`, only `/`-absolute entries searched, a hit `stat` + `access(X_OK)`),
+  so on a Windows host it answers 0: the guest is x86_64-Linux code, the host's `Path` holds `;`-separated
+  drive paths (`C:\Windows;…`, no `/`-absolute entry — and the block spells it `Path`), and cxvm there
+  serves the environment and `access` but no `stat` and no exec (`fork`, `execve` and `execveat` answer
+  -38; the exec calls have no route on any host), so nothing a guest found could be run there either.
 - A **cx** guest on a **Windows host** reaches no Linux system root (6.7.20's a11): cxvm answers a
   path under `/bin`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/run`, `/sbin`, `/sys`, `/tmp` or
   `/usr` -2 (`ENOENT`) there, read as Linux reads it and as Windows resolves it (`/ETC/…`, `\etc\…`,

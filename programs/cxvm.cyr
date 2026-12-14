@@ -1639,8 +1639,8 @@ fn cx_run(code, code_len): i64 {
             # -38, so a guest's sys_truncate failed on every host. CHANGELOG [6.7.16]
             # access(21) = (path, mode) → s2 (F_OK / X_OK / W_OK / R_OK are the same bits on every
             # POSIX host): it answered -38, so lib/process.cyr's path_which found nothing on cx (a
-            # hit is stat + access X_OK). A Windows host serves no stat, so there it still finds
-            # nothing. CHANGELOG [6.7.20]
+            # hit is stat + access X_OK). A Windows host serves no stat, and a guest's path_which
+            # keeps Linux's PATH rules there and answers 0 (6.7.20's a6). CHANGELOG [6.7.20]
             # Each path a call resolves goes through _cx_hostpath, which off Linux answers a path
             # naming /proc -ENOENT without reaching the host (6.7.20's D16), and on a Windows host a
             # path naming any Linux system root (6.7.20's a11); symlink's target (s2) is text it
