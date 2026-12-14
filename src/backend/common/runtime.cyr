@@ -963,6 +963,162 @@ fn _dce_in_swept(coff): i64 {
     return 0;
 }
 
+# ⛔ 6.7.21 — CYRIUS_DCE=1 KEEPS ONLY THE STRING BYTES SOME SURVIVING CODE READS. Every read of a literal is a string
+# fixup (type 1, its pool offset), so after the sweep the pool is cut to the bytes the counted fixups reach, compacted
+# in place (S+0x21A000, SSPOS), and every string fixup's offset rewritten before the data is patched again — every
+# writer then reads the compacted pool unchanged (x86 _data_file_part, PE .rdata, the Mach-O writers, the kernel).
+# A string fixup COUNTS when its site is outside the bodies the sweep fills (`_dce_in_swept`, as for a global), unless
+# it is a recorded string initializer's (`var _P = "..";`, parse/decl/gvar_init.cyr _gvp_close) whose slot no
+# surviving code outside such an initializer names: that store stays (an 8-byte slot, patched with the pool's base),
+# its literal is not kept for it. From each counted offset the bytes up to the next NUL are kept, and a NUL-holding
+# literal's whole recorded window (lex/string.cyr _lex_lit_done). Equal literals are ONE copy in the pool and stay
+# one: the bytes are kept while any reader of any spelling or declaration of them survives, and an offset maps to
+# one new offset, so equal literals stay pointer-equal. Off (returns 0, nothing moves) when the sweep has no index,
+# an extent was not recorded, a writer the lexer does not know moved the pool (util.cyr _sp_set), a string fixup
+# names an offset past the pool, an alloc fails, or every byte is kept; else 1. Until 6.7.21 the pool was written
+# whole, so a literal only dead code read shipped (the filed repro: 100,000 bytes in a 104,528-byte binary).
+# issues/2026-10-29-anuenue-dce-keeps-literals-of-dead-code.md — CHANGELOG [6.7.21]
+var _dce_sx_k = 0;   # `_dce_sx_in`'s cursor into the recorded initializers
+fn _dce_str_compact(S, a64): i64 {
+    if (_dce_sw_base == 0) { return 0; }
+    if (_lex_ext_ovf == 1) { return 0; }
+    var sp = GSPOS(S);
+    if (sp <= 0 || sp != _sp_known) { return 0; }
+    var lv = alloc(sp + 8);   # per pool byte: 1 = a counted offset, 2 = kept
+    if (lv == 0) { return 0; }
+    var i = 0;
+    while (i < sp) { store8(lv + i, 0); i = i + 1; }
+    var oref = _dce_sx_owners(S, a64);
+    if (oref == 0 - 1) { return 0; }
+    if (_dce_sx_starts(S, lv, sp, oref) == 0) { return 0; }
+    _dce_sx_bytes(S, lv, sp);
+    return _dce_sx_move(S, lv, sp);
+}
+# The recorded string initializer whose fixup range holds fixup i — its slot — or -1. Asked for i rising from 0 after
+# `_dce_sx_k = 0` (the entries are in fixup order, disjoint: _gvp_close).
+fn _dce_sx_in(i): i64 {
+    while (_dce_sx_k < _gvp_n) {
+        if ((L64(_gvp + _dce_sx_k * 16) & 0xFFFFFFFF) > i) { break; }
+        _dce_sx_k = _dce_sx_k + 1;
+    }
+    if (_dce_sx_k >= _gvp_n) { return 0 - 1; }
+    if ((L64(_gvp + _dce_sx_k * 16) >> 32) > i) { return 0 - 1; }
+    return L64(_gvp + _dce_sx_k * 16 + 8);
+}
+# A byte per global: 1 when a var-address fixup outside the filled bodies and outside every recorded string
+# initializer names it — its initializer's literal then counts. 0 when no initializer was recorded, -1 when the alloc
+# fails.
+fn _dce_sx_owners(S, a64): i64 {
+    if (_gvp_n == 0) { return 0; }
+    var vcnt = GVCNT(S);
+    var o = alloc(vcnt + 8);
+    if (o == 0) { return 0 - 1; }
+    var vi = 0;
+    while (vi < vcnt) { store8(o + vi, 0); vi = vi + 1; }
+    var fcnt = GFCNT(S);
+    _dce_sx_k = 0;
+    var i = 0;
+    while (i < fcnt) {
+        if (_dce_sx_in(i) < 0) {
+            var raw = L64(_fixup_base + i * 16 + 8);
+            var idx = raw & 0x00FFFFFFFFFFFFFF;
+            if (idx < vcnt) {
+                if (_dce_var_fixup(raw >> 56, a64) == 1) {
+                    if (_dce_in_swept(L64(_fixup_base + i * 16)) == 0) { store8(o + idx, 1); }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return o;
+}
+# Mark (1) the pool offset of every counted string fixup; 0 when one names an offset past the pool (a writer this pass
+# does not know: nothing moves), else 1.
+fn _dce_sx_starts(S, lv, sp, oref): i64 {
+    var fcnt = GFCNT(S);
+    _dce_sx_k = 0;
+    var i = 0;
+    while (i < fcnt) {
+        var raw = L64(_fixup_base + i * 16 + 8);
+        var own = _dce_sx_in(i);
+        if ((raw >> 56) == 1) {
+            var idx = raw & 0x00FFFFFFFFFFFFFF;
+            if (idx >= sp) { return 0; }
+            var cnt = 1;
+            if (_dce_in_swept(L64(_fixup_base + i * 16)) == 1) { cnt = 0; }
+            if (own >= 0) { if (load8(oref + own) == 0) { cnt = 0; } }
+            if (cnt == 1) { store8(lv + idx, 1); }
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+# Mark (2) the kept bytes: a counted NUL-holding literal's recorded window, then from every counted offset to its NUL.
+fn _dce_sx_bytes(S, lv, sp): i64 {
+    var e = 0;
+    while (e < _lex_ext_n) {
+        var r = load64(_lex_ext + e * 8);
+        var s = r >> 32;
+        if (s < sp) {
+            if ((load8(lv + s) & 1) != 0) {
+                var end = s + (r & 0xFFFFFFFF);
+                if (end > sp) { end = sp; }
+                var p = s;
+                while (p < end) { store8(lv + p, load8(lv + p) | 2); p = p + 1; }
+            }
+        }
+        e = e + 1;
+    }
+    var pool = S + 0x21A000;
+    var on = 0;
+    var q = 0;
+    while (q < sp) {
+        var b = load8(lv + q);
+        if ((b & 1) != 0) { on = 1; }
+        if (on == 1) { store8(lv + q, b | 2); }
+        if (load8(pool + q) == 0) { on = 0; }
+        q = q + 1;
+    }
+    return 0;
+}
+# Move the kept bytes down in place, in order, and rewrite every string fixup's offset: a kept one to where its bytes
+# went, one no surviving code reads (in a filled body, or an initializer's whose slot nothing reads) to 0, the pool's
+# base. The pool's end is the kept bytes' count. 0 when every byte is kept or the map's alloc fails, else 1.
+fn _dce_sx_move(S, lv, sp): i64 {
+    var w = 0;
+    var p = 0;
+    while (p < sp) { if ((load8(lv + p) & 2) != 0) { w = w + 1; } p = p + 1; }
+    if (w == sp) { return 0; }
+    var map = alloc(sp * 4 + 8);
+    if (map == 0) { return 0; }
+    var pool = S + 0x21A000;
+    w = 0;
+    p = 0;
+    while (p < sp) {
+        if ((load8(lv + p) & 2) != 0) {
+            store32(map + p * 4, w);
+            store8(pool + w, load8(pool + p));
+            w = w + 1;
+        }
+        p = p + 1;
+    }
+    var fcnt = GFCNT(S);
+    var i = 0;
+    while (i < fcnt) {
+        var a = _fixup_base + i * 16 + 8;
+        var raw = L64(a);
+        if ((raw >> 56) == 1) {
+            var idx = raw & 0x00FFFFFFFFFFFFFF;
+            var ni = 0;
+            if ((load8(lv + idx) & 2) != 0) { ni = load32(map + idx * 4); }
+            S64(a, (1 << 56) | ni);
+        }
+        i = i + 1;
+    }
+    _sp_set(S, w);
+    return 1;
+}
+
 # The "large static data" advisory's hint (_warn_large_static, parse/fn/def.cyr), stashed in the DCE cells 0x18FCD8 /
 # 0x18FCE0 for the emitters: the bytes and the number of the globals the drop table `t` marks — with CYRIUS_DCE unset,
 # what the flag would drop; with it set they are dropped, out of the advisory's figure, and the hint is 0, 0. Shared by

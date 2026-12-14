@@ -234,17 +234,7 @@ fn FIXUP(S): i64 {
                     _a64_str_patch(S, coff, idx, dbase, entry, acp);
                 }
                 else { if (ftype == 5) {
-                        # Mach-O arm64 __got reference. idx = slot number. __got sits at the start of
-                        # __DATA_CONST, which follows __TEXT in VM (m_got, above the loop).
-                        var got_addr = m_got + idx * 8;
-                        # Slot 0 is page-aligned — the ADD's imm12 ends up 0, which
-                        # coincides with the LDR's imm12 at rest. Non-zero slots need
-                        # FIXUP_ADRP_LDR because the LDR encodes imm12 scaled by 8
-                        # (offset = imm12 * 8 for the 64-bit LDR variant); feeding
-                        # an ADD-style low12 in would multiply the intended offset
-                        # by 8 at load time.
-                        if (idx == 0) { FIXUP_ADRP_ADD(S, coff, got_addr); }
-                        else { FIXUP_ADRP_LDR(S, coff, got_addr); }
+                        _a64_got_patch(S, coff, idx, m_got);
                     }
                     else {
                         _a64_var_patch(S, coff, idx, dbase, m_data);
@@ -388,6 +378,17 @@ fn FIXUP(S): i64 {
     return 0;
 }
 
+# The patch of a Mach-O arm64 __got reference at coff (idx = slot number). __got sits at the start of __DATA_CONST,
+# which follows __TEXT in VM (m_got: _macho_arm_got_va). Slot 0 is page-aligned — the ADD's imm12 ends up 0, which
+# coincides with the LDR's imm12 at rest. Non-zero slots need FIXUP_ADRP_LDR because the LDR encodes imm12 scaled by 8
+# (offset = imm12 * 8 for the 64-bit LDR variant); feeding an ADD-style low12 in would multiply the intended offset by
+# 8 at load time. FIXUP's patch loop and its CYRIUS_DCE=1 re-patch (_a64_data) call it. CHANGELOG [6.7.21]
+fn _a64_got_patch(S, coff, idx, m_got): i64 {
+    var got_addr = m_got + idx * 8;
+    if (idx == 0) { FIXUP_ADRP_ADD(S, coff, got_addr); }
+    else { FIXUP_ADRP_LDR(S, coff, got_addr); }
+    return 0;
+}
 # The patch of a string's address at coff: the Linux flat layout's (after the globals with a value, 6.7.20) or the
 # Mach-O ARM __cstring section's.
 fn _a64_str_patch(S, coff, idx, dbase, entry, acp): i64 {
@@ -417,25 +418,30 @@ fn _a64_mem_cap(S, preamble, acp): i64 {
     return 0;
 }
 # ⛔ 6.7.21 — CYRIUS_DCE=1 DROPS THE GLOBALS NO SURVIVING CODE NAMES (runtime.cyr _dce_data_drops; `sw` the sweep's
-# bitmap of the bodies it fills), as the x86 FIXUP's _fx_data does: the layout and the patch loop ran first, the
-# globals are laid out again without the dropped ones, and every string and global address outside the filled bodies
-# is patched again — the code does not move (dbase, the W^X freeze, arm64 Mach-O's __got and __DATA pages, which
-# follow the code and the strings, stand). The cap runs here with the flag (FIXUP deferred it). Unset, the drop table
-# only feeds the advisory's hint. Returns the data size FIXUP stores. CHANGELOG [6.7.21]
+# bitmap of the bodies it fills) AND THE STRING BYTES NO SURVIVING CODE READS (runtime.cyr _dce_str_compact), as the
+# x86 FIXUP's _fx_data does: the layout and the patch loop ran first, the globals are laid out again without the
+# dropped ones, after the compacted strings, and every string and global address outside the filled bodies is
+# patched again — the code does not move (dbase and the W^X freeze stand). On arm64 Mach-O the strings sit in
+# __TEXT, so compacting them can move __got and __DATA down a page (_macho_arm_got_va): the __got references are
+# patched again too. The cap runs here with the flag (FIXUP deferred it). Unset, the drop table only feeds the
+# advisory's hint. Returns the data size FIXUP stores. CHANGELOG [6.7.21]
 fn _a64_data(S, sw, fnc, dce_enabled, entry, acp, preamble, totvar): i64 {
     var t = 0;
     if (_had_error == 0) { t = _dce_data_drops(S, sw, fnc, 1); }
     _dce_data_stash(S, t, dce_enabled);
     if (dce_enabled == 0) { return totvar; }
     _gv_drop = t;
-    if (t != 0) {
+    var sc = 0;
+    if (_had_error == 0) { sc = _dce_str_compact(S, 1); }
+    if (t != 0 || sc != 0) {
         if (_TARGET_MACHO == 2) { totvar = _gv_layout(S, 0, 0, 0); }
         else { totvar = _gv_layout(S, GSPOS(S), _gv_str_gap(), 0); }
     }
     _a64_mem_cap(S, preamble, acp);
-    if (t == 0) { return totvar; }
+    if (t == 0 && sc == 0) { return totvar; }
     var dbase = entry + preamble + acp;
-    var m_data = _macho_arm_got_va(acp, GSPOS(S)) + 16384;
+    var m_got = _macho_arm_got_va(acp, GSPOS(S));
+    var m_data = m_got + 16384;
     var vcnt = GVCNT(S);
     var fcnt = GFCNT(S);
     var fi = 0;
@@ -447,6 +453,7 @@ fn _a64_data(S, sw, fnc, dce_enabled, entry, acp, preamble, totvar): i64 {
         if (coff >= 0) {
             if (_dce_in_swept(coff) == 0) {
                 if (ftype == 1) { _a64_str_patch(S, coff, idx, dbase, entry, acp); }
+                elif (ftype == 5) { _a64_got_patch(S, coff, idx, m_got); }
                 elif (_dce_var_fixup(ftype, 1) == 1) {
                     if (idx < vcnt) { _a64_var_patch(S, coff, idx, dbase, m_data); }
                 }

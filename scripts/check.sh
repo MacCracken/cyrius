@@ -1656,6 +1656,10 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_address_taken_host.sh"
 # its memory (and its file bytes, with a value) — the filed repro's 4 KiB ring, memsz 0x2018 for 0x1018. x86 ELF / --pie /
 # WX=0 / kernel; (boots) / shared; / PE / x86 Mach-O / aarch64 ELF / arm64 Mach-O, and the live globals keep their values.
 _chk_gate "$ROOT/tests/gates/codegen/dce_drops_dead_globals.sh"
+# 6.7.21 — CYRIUS_DCE=1 keeps only the string bytes some surviving code reads: a literal in a dead fn, a const only dead
+# fns read, a global's string initializer only dead fns name — the filed repro's 100,000-byte literal stayed (104,528 B
+# for 4,520). Equal bytes stay one copy while any reader lives; a NUL-holding literal keeps its window. Every target.
+_chk_gate "$ROOT/tests/gates/codegen/dce_drops_dead_literals.sh"
 
 
 # v6.5.2: every folded stdlib that builds for Linux must also build for agnos.

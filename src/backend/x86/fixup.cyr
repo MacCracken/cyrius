@@ -501,10 +501,10 @@ fn _fx_var_va(dbase, pfx, idx): i64 {
 }
 
 # ⛔ 6.7.21 — CYRIUS_DCE=1 DROPS THE GLOBALS NO SURVIVING CODE NAMES (runtime.cyr _dce_data_drops; `sw` is the sweep's
-# bitmap of the bodies it fills). The layout and the patch walk ran before the dead-code pass, as they always have:
+# bitmap of the bodies it fills) AND THE STRING BYTES NO SURVIVING CODE READS (runtime.cyr _dce_str_compact). The layout and the patch walk ran before the dead-code pass, as they always have:
 # the call graph is read from the patched code, and a data address's bytes can read as a call in a span the byte scan
 # keeps (6.7.14), so laying the data out first keeps the live set the flag's and the unset build's alike. Then the
-# globals are laid out again without the dropped ones — PE's .rdata with them (_pe_layout: .text and .idata, and so
+# globals are laid out again without the dropped ones, after the compacted strings — PE's .rdata with them (_pe_layout: .text and .idata, and so
 # every call, `&f` and IAT patch, do not move) — and every string and global address outside the filled bodies is
 # patched again: the data follows its code, the code does not follow the data (dbase and the W^X freeze stand). The
 # caps run here with the flag (FIXUP deferred them): a dropped global cannot refuse the image. Unset, the drop table
@@ -515,17 +515,41 @@ fn _fx_data(S, sw, fnc, dce_enabled, acp, kmode): i64 {
     _dce_data_stash(S, t, dce_enabled);
     if (dce_enabled == 0) { return 0; }
     _gv_drop = t;
+    # 6.7.21: and the string bytes no surviving code reads (runtime.cyr _dce_str_compact) — a PE's `#pe_import` DLL
+    # names, which _pe_layout reads through pointers into the pool, are copied out first.
+    var sc = 0;
+    if (_had_error == 0) { if (_pe_udll_own() == 1) { sc = _dce_str_compact(S, 0); } }
+    var mv = 0;
+    if (t != 0 || sc != 0) { mv = 1; }
     var entry = _entry_base(S);
     var dbase = entry + acp;
     var pfx = _output_base + 131072;
     if (_TARGET_PE == 1) {
-        if (t != 0) { _pe_layout(S); }
+        if (mv == 1) { _pe_layout(S); }
         _pe_layout_caps(S);
     }
-    if (t != 0) { S64(S + 0x18FCD0, _fx_var_layout(S, dbase, pfx)); }
+    if (mv == 1) { S64(S + 0x18FCD0, _fx_var_layout(S, dbase, pfx)); }
     _check_mem_cap(S, acp + _gv_zend, 0);
-    if (t != 0) { _fx_patch_data(S, entry, dbase, pfx, kmode); }
+    if (mv == 1) { _fx_patch_data(S, entry, dbase, pfx, kmode); }
     return 0;
+}
+# A PE's `#pe_import` DLL names (`_pe_udll`, pe/emit.cyr _pe_user_import) point into the string pool, which the
+# CYRIUS_DCE=1 compaction moves: each is copied to its own buffer first. 1 when every name is its own (and on every
+# other target), 0 when an alloc failed (then the pool is not compacted). CHANGELOG [6.7.21]
+fn _pe_udll_own(): i64 {
+    if (_TARGET_PE == 0) { return 1; }
+    var k = 0;
+    while (k < _pe_udll_count) {
+        var p = L64(&_pe_udll + k * 8);
+        var n = _cstr_len(p);
+        var q = alloc(n + 1);
+        if (q == 0) { return 0; }
+        var i = 0;
+        while (i <= n) { store8(q + i, load8(p + i)); i = i + 1; }
+        S64(&_pe_udll + k * 8, q);
+        k = k + 1;
+    }
+    return 1;
 }
 # The string and global arms of _fx_patch again, over the sites outside the bodies the sweep fills (_dce_in_swept)
 # and with an offset (a voided site has none).

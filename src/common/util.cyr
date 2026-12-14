@@ -285,6 +285,13 @@ fn SLVAR(S, v): i64 { store64(S + 0x18FCB0, v); return 0; }
 # can expand to 128 KB (0x60000–0x80000) without overlap.
 fn GSPOS(S): i64 { return load64(S + 0x18FCC8); }
 fn SSPOS(S, v): i64 { store64(S + 0x18FCC8, v); return 0; }
+# The pool's KNOWN writers (the lexer, `_lex_dir_msg_fix`'s wind-back, `_bck_file`) move its end through `_sp_set`,
+# which records it: CYRIUS_DCE=1's string compaction (runtime.cyr _dce_str_compact) knows every byte they wrote (a
+# NUL-free segment, or a NUL-holding literal's recorded extent) and runs only while the pool ends where they left it.
+# A writer that moves it with SSPOS alone switches the compaction off — it never shrinks bytes it cannot account
+# for. CHANGELOG [6.7.21]
+var _sp_known = 0;
+fn _sp_set(S, v): i64 { SSPOS(S, v); _sp_known = v; return 0; }
 
 # Function state accessors
 fn GFNC(S): i64 { return load64(S + 0x18DA00); }

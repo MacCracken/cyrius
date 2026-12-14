@@ -126,15 +126,21 @@ if [ "$A" != "$B" ]; then
 fi
 
 # ---- axis 2: x86 Mach-O layout must not move under DCE ------------------------------------
-build "$WORK/mo_off" CYRIUS_MACHO=1
-build "$WORK/mo_dce" CYRIUS_MACHO=1 CYRIUS_DCE=1
+# The code must not move: every fn sits at the same address with the flag (the CYRIUS_SYMS dump, which a compaction
+# rewrites from the moved offsets). 6.7.21: this read the image's size, but CYRIUS_DCE=1 now drops the globals and
+# the string bytes only dead code uses, so the data after the code shrinks while the code stays — the image may only
+# get smaller.
+build "$WORK/mo_off" CYRIUS_MACHO=1 CYRIUS_SYMS="$WORK/mo_off.syms"
+build "$WORK/mo_dce" CYRIUS_MACHO=1 CYRIUS_DCE=1 CYRIUS_SYMS="$WORK/mo_dce.syms"
 MA=$(wc -c < "$WORK/mo_off" | tr -d ' ')
 MB=$(wc -c < "$WORK/mo_dce" | tr -d ' ')
-if [ "$MA" != "$MB" ]; then
-    fail "axis 2: x86 Mach-O image size changed under CYRIUS_DCE=1 ($MA -> $MB). Same root cause
-      as axis 1 via main_x86_macho.cyr's include of x86/fixup.cyr; this SIGSEGV'd on real
+[ -s "$WORK/mo_off.syms" ] || fail "axis 2: CYRIUS_SYMS wrote no symbol dump for the x86 Mach-O build"
+if ! cmp -s "$WORK/mo_off.syms" "$WORK/mo_dce.syms"; then
+    fail "axis 2: x86 Mach-O code MOVED under CYRIUS_DCE=1 (the fn addresses differ; $MA -> $MB B). Same root
+      cause as axis 1 via main_x86_macho.cyr's include of x86/fixup.cyr; this SIGSEGV'd on real
       Intel-Mac hardware."
 fi
+[ "$MB" -le "$MA" ] || fail "axis 2: the x86 Mach-O image GREW under CYRIUS_DCE=1 ($MA -> $MB)"
 
 # ---- axis 3: ANTI-VACUOUS — ELF must still really eliminate --------------------------------
 SRC="$SRC_ELF"
@@ -255,4 +261,4 @@ pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a9elf.err" CYRIUS_DCE_UNSET=1
 grep -q '^note: [0-9]* unreachable fns ([0-9]* bytes .*set CYRIUS_DCE=1 to eliminate, CYRIUS_DCE_VERBOSE=1 to list)$' "$WORK/a9elf.err" \
     || fail "axis 9 (static x86 ELF): the eliminating target lost its 'set CYRIUS_DCE=1 to eliminate' hint: $(cat "$WORK/a9elf.err")"
 
-echo "PASS: dce_pe_macho_layout_declines_compaction (PE payload pinned at $A; Mach-O $MA B stable; ELF $EA -> $EB B; declines named on PE, x86 Mach-O, --pie, shared;, aarch64 ELF, arm64 Mach-O; 4,097 dead fns compact; the unset hint promises elimination only where it happens)"
+echo "PASS: dce_pe_macho_layout_declines_compaction (PE payload pinned at $A; Mach-O code in place, $MA -> $MB B; ELF $EA -> $EB B; declines named on PE, x86 Mach-O, --pie, shared;, aarch64 ELF, arm64 Mach-O; 4,097 dead fns compact; the unset hint promises elimination only where it happens)"

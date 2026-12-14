@@ -1070,7 +1070,7 @@ fn LEX(S): i64 {
                                                                                                                                             _ew("error: string data buffer full (2MB limit)\n", 43);
                                                                                                                                             _die(1);
                                                                                                                                         }
-                                                                                                                                        SSPOS(S, spos);
+                                                                                                                                        _sp_set(S, spos);   # 6.7.21: a known writer (util.cyr)
                                                                                                                                     }
                                                                                                                                     # Token-30 value = (pool offset << 32) | length. str_data is 2 MB (offsets and
                                                                                                                                     # lengths both need 21 bits); the old 16-bit length field OR-ed a >= 64 KB
@@ -1081,7 +1081,7 @@ fn LEX(S): i64 {
                                                                                                                                     SCLINE(S, sline);
                                                                                                                                     ADDTOK(S, 30, (sstart << 32) | slen);
                                                                                                                                     SCLINE(S, eline);
-                                                                                                                                    _lex_dir_msg_fix(S, interned);   # 6.6.17: a directive-only message leaves the pool
+                                                                                                                                    _lex_lit_done(S, interned);   # 6.6.17: a directive-only message leaves the pool; 6.7.21: a NUL-holding literal's extent
                                                                                                                                 }
                                                                                                                                 else {
                                                                                                                                     # Reject non-ASCII bytes outside strings/comments

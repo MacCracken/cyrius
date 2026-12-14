@@ -7534,6 +7534,19 @@ a PE's `SizeOfImage`) only those. This holds on x86 and aarch64, ELF (`--pie`, `
 `CYRIUS_WX=0` too), PE and Mach-O; `object;` and cx have no dead-code pass. Until 6.7.21 every global
 was laid out and written whatever used it, and the hint said "DCE NOPs code but keeps .bss".
 
+**A literal goes with the last code that reads it** (6.7.21). Under `CYRIUS_DCE=1` the image keeps only
+the string bytes some surviving code reads: a literal in a fn the pass removes, a `const` string only
+removed fns read, and a global's string initializer — `var t = "…";`, its right-hand side one literal (a
+`"a" + "b"` join is one) — whose global no surviving code names but that initializer are not in the
+image; the global keeps its 8-byte slot. Equal literals are one copy in the image and stay one, and
+pointer-equal: their bytes stay while any reader of any of them survives, under whatever name. A literal
+holding a `\0` keeps all its bytes. Any other initializer (`var t = f("…");`) is code that runs, so its
+literal stays, as does the literal of the last global declared (the exit-value load every program ends
+with reads it). With the flag unset nothing is dropped. The same targets as the globals above. Until
+6.7.21 every literal was written whatever read it: a 100,000-byte literal only a dead fn read stayed in
+the binary, and a program including `lib/unicode/` carried its 300 KB of tables though it called none of
+it.
+
 ## Enums
 
 ```
