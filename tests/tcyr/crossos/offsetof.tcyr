@@ -5,7 +5,9 @@
 # Rows: Bone's offsets (0 / 8 / 16 / 20 / 24 / 36 / 40 for rot.y) and the packed layout the field accesses use (a
 # write through each field read back at its offset); nested paths three deep, a union member, a generic struct
 # instance (`Box<Q4>`); every place sizeof is taken — an expression in a fn and at top level, a const, an enum value,
-# an array size, a case label, an `#assert`; a generic fn's T at its instance; and the filed repro's write done right:
+# an array size, a case label, an `#assert`; a generic fn's T at its instance, and a path through a field typed by T
+# inside a generic struct's arguments (`Box<T>`'s `v.z`, `Pair<i64, T>`, `Box<Box<T>>`, `Out<T>`'s `w: In<T>`) at the
+# struct instance, while a path that never steps past T keeps its i64 instance; and the filed repro's write done right:
 # `var a = p; store32(a + offsetof(Bone, rot.y), ..)` lands in bone 0, not bone 40 — and the handle and value
 # spellings the refusal's advice names (`h + offsetof(..)`, `&o + offsetof(..)`).
 #
@@ -28,6 +30,9 @@ struct L1 { k: u16; m: L2; }
 union UU { a; b: u8; }
 struct WU { k; u: UU; t; }
 struct Box<T> { v: T; n; }
+struct Pair<A, B> { a: A; b: B; }
+struct In<P> { k; v: P; }
+struct Out<P> { h: u8; w: In<P>; }
 
 const K_ROTY = offsetof(Bone, rot.y);
 enum BoneOff { POS = offsetof(Bone, pos), ROT = offsetof(Bone, rot), AFTER }
@@ -36,6 +41,14 @@ var TOPK = offsetof(Bone, mass);
 #assert offsetof(L1, m.l.q.w) == 2 + 1 + 12, "offsetof(L1, m.l.q.w)"
 
 fn rot_y_at<T>(): i64 { return offsetof(T, rot.y); }
+# 6.7.21 (the review's find): a path through a field typed by T inside a generic struct's arguments, judged at the
+# instance — the i64 base has no `v.z` (these were refused at the definition, "field 'v' of 'Box' is not a struct").
+fn box_vz<T>(): i64 { return offsetof(Box<T>, v.z); }
+fn pair_bz<T>(): i64 { return offsetof(Pair<i64, T>, b.z); }
+fn box2_vvz<T>(): i64 { return offsetof(Box<Box<T>>, v.v.z); }
+fn out_wvz<T>(): i64 { return offsetof(Out<T>, w.v.z); }
+fn box_n<T>(): i64 { return offsetof(Box<T>, n); }            # no hop past T: an i64 instance
+fn pair_tq<T>(): i64 { return offsetof(Pair<T, Q4>, b.z); }   # a hop through Q4, not T: an i64 instance
 fn rot_y_bits<T>(p: *T): i64 {
     var a = p;
     return load32(a + offsetof(T, rot.y));
@@ -88,6 +101,12 @@ assert_eq(case_of(24), 1, "a case label: offsetof(Bone, pos)");
 assert_eq(case_of(36), 2, "a case label: offsetof(Bone, rot)");
 assert_eq(case_of(40), 0, "a case label: no other offset matches");
 assert_eq(rot_y_at<Bone>(), 40, "a generic's T at its instance: offsetof(T, rot.y) at Bone");
+assert_eq(box_vz<Q4>(), 8, "offsetof(Box<T>, v.z) at T = Q4");
+assert_eq(pair_bz<Q4>(), 16, "offsetof(Pair<i64, T>, b.z) at T = Q4: b after the i64, z at 8");
+assert_eq(box2_vvz<Q4>(), 8, "offsetof(Box<Box<T>>, v.v.z) at T = Q4");
+assert_eq(out_wvz<Q4>(), 17, "offsetof(Out<T>, w.v.z), w an In<T>, at T = Q4: 1 + 8 + 8");
+assert_eq(box_n<i64>() * 100 + box_n<Q4>(), 816, "offsetof(Box<T>, n): 8 at i64, 16 at Q4");
+assert_eq(pair_tq<i64>() * 100 + pair_tq<Q4>(), 1624, "offsetof(Pair<T, Q4>, b.z): 16 at i64, 24 at Q4");
 
 fn arr_row(): i64 {
     var a: i64[offsetof(Q4, z)];   # 8 elements

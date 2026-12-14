@@ -162,6 +162,15 @@ fn _gs_gfield_at(S, gnoff, slot, fnoff): i64 {
     if (lt < 0) { return 0 - 1; }
     var tpn = _gs_gtp(S, lt, slot);
     if (tpn < 0) { return 0 - 1; }
+    var ft = _gs_gfield_tok(S, lt, fnoff);
+    if (ft < 0) { return 0 - 1; }
+    if (_gs_tok_names(S, ft, tpn) == 1) { return ft; }
+    return 0 - 1;
+}
+# The first token of field `fnoff`'s declared type in the generic struct whose definition's `<` is token lt (the token
+# after `fnoff:`), or -1 — an unknown field, or one declared with no type. 6.7.21: `_gs_gfield_at`'s reader, shared
+# with offsetof's walk (`_gso_gen`). CHANGELOG [6.7.21]
+fn _gs_gfield_tok(S, lt, fnoff): i64 {
     var n = GTCNT(S);
     var j = lt;
     while (j < n) {
@@ -176,10 +185,9 @@ fn _gs_gfield_at(S, gnoff, slot, fnoff): i64 {
         if (t == 12) { return 0 - 1; }
         if (t == 13) { d = d + 1; }
         if (t == 14) { d = d - 1; if (d == 0) { return 0 - 1; } }
-        if (d == 1) { if (t == 2) { if (TOKTYP(S, j + 1) == 49) { if (STREQ(S, TOKVAL(S, j), fnoff) == 1) {
-                        if (_gs_tok_names(S, j + 2, tpn) == 1) { return j + 2; }
-                        return 0 - 1;
-                    } } } }
+        if (d == 1) { if (t == 2) { if (TOKTYP(S, j + 1) == 49) {
+                    if (STREQ(S, TOKVAL(S, j), fnoff) == 1) { return j + 2; }
+                } } }
         j = j + 1;
     }
     return 0 - 1;
@@ -409,7 +417,9 @@ var _gvk_tp = 0;        # `_gs_vkind` 1: the type parameter's name, 0 when the s
 # fns' returns and struct sizes, which pass 1 may not know yet: a generic whose scan met one is scanned again once
 # pass 1 has registered every fn and struct (`_gen_rescan`). CHANGELOG [6.7.16]
 var _gsw_ti = 0;        # the token the last scan's verdict stands on (`_gen_stub_note`)
-var _gsw_k = 0;         # its kind: 1 a field, 2 `return &n`, 3 a struct result stored, 4 a forward, 5 through a `*T`, 6 offsetof(T, ..)
+# `_gsw_k`, its kind: 1 a field, 2 `return &n`, 3 a struct result stored, 4 a forward, 5 through a `*T`, 6 offsetof(T,
+# ..), 7 offsetof(G<T>, f.g) (6.7.21)
+var _gsw_k = 0;
 var _gsw_cfi = 0;       # a forward's callee
 var _gs_late = 0;       # 1 = the scan met a shape that reads another fn's return or a struct's size
 var _gs_p1end = 0;      # 1 once pass 1 has registered every fn and struct (`_gen_rescan`)
@@ -1216,6 +1226,12 @@ fn _gs_note(S, g): i64 {
     if (_gsw_k == 6) {   # 6.7.21 (D7)
         PRSTR(" takes `offsetof` of its type parameter '");
         PRSTR(S + 0xEC00000 + TOKVAL(S, _gsw_ti + 2));
+        PRSTR("', which names a field of it\n");
+        return 0;
+    }
+    if (_gsw_k == 7) {   # 6.7.21 (D7): `_gsw_ti` the type parameter inside the list
+        PRSTR(" takes `offsetof` through a field typed by its type parameter '");
+        PRSTR(S + 0xEC00000 + TOKVAL(S, _gsw_ti));
         PRSTR("', which names a field of it\n");
         return 0;
     }

@@ -38,7 +38,10 @@
 #      step (`&p + 0`, `0 + &p`)
 #   O  offsetof's refusals by name, once, no binary, in sync (a later error is still reported); a statement of one is
 #      D11's "value discarded"; a generic using offsetof(T, ..) is a stub at i64 (the note names the line), fine at a
-#      struct; the program's own `fn offsetof` and `var offsetof` keep compiling; the array size is exact (`[0, 8)`);
+#      struct, and so is one whose path steps through a field typed by T inside a generic struct's arguments
+#      (`Box<T>`'s `v.z`, `Pair<i64, T>`, `Box<Box<T>>`, `Out<T>`'s `w: In<T>`; the note at the T in the list), while
+#      `offsetof(Box<T>, n)` and `Pair<T, Q4>`'s `b.z` keep their i64 base;
+#      the program's own `fn offsetof` and `var offsetof` keep compiling; the array size is exact (`[0, 8)`);
 #      an `#assert offsetof(..)` message stays out of the binary
 #
 # MUTATION LEDGER (2026-12-14, measured; a scratch copy of src/ with the one edit, its compiler built by build/cycc,
@@ -50,6 +53,7 @@
 # The review's fixes (each measured RED against the compiler before it):
 #   the advice's name read back as c36e6b584 read it        -> RED W13-W16 (4 of 66: `var a = i;` for `p + i`)
 #   no literal-0 exemption (`_ie_zero` answering 0)         -> RED W17, M9 (2 of 70)
+#   `_gso_gen` answering 0 (no stub through G<T>'s field)   -> RED O20-O24 (8 of 79: refused at the definition)
 # CHANGELOG [6.7.21]
 set -u
 NAME=field_offset_advice
@@ -256,6 +260,26 @@ warns k05 "6:6: index 8 is out of range [0, 8) for 'a' (an error under the bound
 warns k06 "" 0 "O19: #assert offsetof(Bone, rot.y) == 40 with a message" "${H}#assert offsetof(Bone, rot.y) == 40, \"MSG_OFS_FIELD_PROBE\"\n${T}"
 if grep -qF MSG_OFS_FIELD_PROBE "$D/k06.x86_64"; then bad "O19: the #assert's message was emitted into the binary"; else ok; fi
 
-if [ "$rows" -lt 70 ]; then bad "the gate ran $rows rows (floor 70): a row set went missing"; fi
+# A path through a field typed by T inside a generic struct's arguments (the review's find: the base read `Box<T>` as
+# `Box<i64>`, so `offsetof(Box<T>, v.z)` was refused at the definition even when every call bound a struct). The stub
+# at i64 with its note pointing at the T in the list; fine at a struct; a path that never steps past T keeps its base.
+G='struct Box<T> { v: T; n; }\nstruct Pair<A, B> { a: A; b: B; }\nstruct In<P> { k; v: P; }\nstruct Out<P> { h: u8; w: In<P>; }\n'
+STUBM="generic 'g' has no i64 (or other scalar) instance: it uses its type parameter as a struct (a '.field' on a T-typed value, \`&x\` of one returned as a struct, or a struct result over 8 bytes stored in one — directly or in a generic it forwards T to) — pass a struct argument, or name a struct type argument"
+GM='fn main(): i64 { return g<i64>(); }\nvar r = main();\nsyscall(60, r);\n'
+NOTE7="'g' takes \`offsetof\` through a field typed by its type parameter 'T', which names a field of it"
+_note7() {   # <name> <want L:C> <what>
+  if grep -qxF "  note: <source>:$2: $NOTE7" "$D/$1.x86_64.err"; then ok; else bad "$3: the note does not point at the T in the list: $(grep note "$D/$1.x86_64.err" | head -1)"; fi
+}
+refused o20 "9:32: $STUBM" "O20: offsetof(Box<T>, v.z) in a generic: its i64 instance is refused at the call" "${H}${G}fn g<T>(): i64 { return offsetof(Box<T>, v.z); }\n${GM}"
+_note7 o20 8:38 "O20"
+refused o21 "9:32: $STUBM" "O21: offsetof(Box<Box<T>>, v.v.z), a nested argument" "${H}${G}fn g<T>(): i64 { return offsetof(Box<Box<T>>, v.v.z); }\n${GM}"
+_note7 o21 8:42 "O21"
+refused o22 "9:32: $STUBM" "O22: offsetof(Out<T>, w.v.z), through Out's field w: In<P>" "${H}${G}fn g<T>(): i64 { return offsetof(Out<T>, w.v.z); }\n${GM}"
+_note7 o22 8:38 "O22"
+refused o23 "9:32: $STUBM" "O23: offsetof(Pair<i64, T>, b.z), T in the second slot" "${H}${G}fn g<T>(): i64 { return offsetof(Pair<i64, T>, b.z); }\n${GM}"
+_kept k07 8 "O24: offsetof(Box<T>, v.z) at g<Q4>() is 8" "${H}${G}fn g<T>(): i64 { return offsetof(Box<T>, v.z); }\nfn main(): i64 { return g<Q4>(); }\nvar r = main();\nsyscall(60, r);\n"
+_kept k08 96 "O25: offsetof(Box<T>, n) and offsetof(Pair<T, Q4>, b.z) keep their i64 instances (8, 16)" "${H}${G}fn g<T>(): i64 { return offsetof(Box<T>, n); }\nfn h<T>(): i64 { return offsetof(Pair<T, Q4>, b.z); }\nfn main(): i64 { return g<i64>() * 10 + h<i64>(); }\nvar r = main();\nsyscall(60, r);\n"
+
+if [ "$rows" -lt 79 ]; then bad "the gate ran $rows rows (floor 79): a row set went missing"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: $NAME — $fails of $rows row(s) red"; exit 1; fi
 echo "PASS: $NAME — $rows rows: the filed repro verbatim (one warning, the same output, on $LEGS); the refusal's advice per base (a *T parameter / local / global / self, a handle local / global, a nested field, both return paths, a value local / parameter / global, the fallback); warning (i) at every D18 site and spelling, none on the nine correct forms; warning (ii) on a *T, a handle, n + &p, a *i64, none on a value / a distance / an array; offsetof's refusals by name in each context, in sync, a stub at i64, the program's own offsetof kept"

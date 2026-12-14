@@ -1890,7 +1890,8 @@ a path steps only through inline struct fields, ...*), as is a hop through a sca
 'nope' on struct 'Bone'*) and a `T` that is no struct or union (*offsetof: 'i64' is not a struct or union - ...*;
 an unknown name is *unknown type 'Nope' in offsetof*). `T` is read as sizeof reads it: a generic instance
 (`offsetof(Box<Q4>, n)`), and in a generic fn its type parameter at each instance — such a body names a field of
-`T`, so it has no i64 instance ([Generic Functions](#generic-functions)). A union's members are all at its own
+`T`, so it has no i64 instance ([Generic Functions](#generic-functions)), and so does one whose path steps through a
+field typed by `T` (`offsetof(Box<T>, v.z)`, `Box` declaring `v: T`). A union's members are all at its own
 offset. `offsetof` is contextual, not a reserved word (see the reserved names under [Functions](#functions)).
 `&x.f` itself stays refused (6.7.13's D3 (b)); its message names the spelling for x's kind (see
 [Pointers](#pointers)).
@@ -8869,7 +8870,12 @@ too, whichever order the two are defined in). Call it with a struct argument or 
 struct type argument (6.6.10; before that each of these compiled and returned 0).
 `offsetof(T, f)` with `T` the generic's type parameter names a field of T, so it makes the base a stub too
 (6.7.21): `g<i64>()` is refused, its note *'g' takes `offsetof` of its type parameter 'T', which names a field of
-it*, and `g<Bone>()` reads Bone's offset.
+it*, and `g<Bone>()` reads Bone's offset. So does a path that steps through a field typed by `T` inside a generic
+struct's arguments — `offsetof(Box<T>, v.z)` with `Box` declaring `v: T`, `offsetof(Pair<i64, T>, b.z)`, and through
+nested generics at any depth (`offsetof(Box<Box<T>>, v.v.z)`, `offsetof(Out<T>, w.v.z)` with `w: In<T>`): the note
+is *'g' takes `offsetof` through a field typed by its type parameter 'T', which names a field of it*, pointing at
+the `T` in the list. A path that never steps past such a field keeps its i64 instance — `offsetof(Box<T>, n)` is 8
+there, as is `offsetof(Pair<T, Q4>, b.z)`, which steps through Q4.
 The carrier rule looks one field deep: a field typed `Box<T>` inside another carrier
 (`o.inner.v.y` with `o: Out<T>`) is not followed — bind the value to a `T`-typed
 local first (`var t: T = o.inner.v; return t.y;`), which makes the base the stub.
