@@ -23,6 +23,8 @@
 #     pin that — restoring a heap buffer there fails them "allocated MORE")
 #   * sigset_new's check (syscalls_x86_64_linux) -> rc 139
 #   * chan_new's `buf` check (k=2)              -> rc 1   (returned a channel over a 0 buffer)
+#   * casefold (6.7.21): str_lower_unicode's code-point slot back on an unchecked alloc() -> rc 139 (the
+#     k=2 refusal lands on it); the 6.7.20 file (checked) -> rc 1, "allocated MORE" at its k=3 row
 #   * normalize (6.7.21: the walk allocates nothing — no step buffer, no code-point slot): the
 #     canonical step buffer, or the code-point slot, back on an unchecked alloc() -> rc 139 (the
 #     k=2 refusal lands on it and is written through); the 6.7.20 file (both on alloc(), checked)
@@ -225,10 +227,14 @@ fn main(): i64 {
     _fi_arm(1); _refused("timerspec_new", 1, timerspec_new(1, 2), 0);
 
     var u = str_from("Hello");
+    # The case maps allocate the output and its Str header — the decoded code point is a stack
+    # word since 6.7.21 (it was an alloc(8) per call, the k=2 refusal here until then).
     _fi_arm(1); _refused("str_lower_unicode buf", 1, str_lower_unicode(u), 0);
-    _fi_arm(2); _refused("str_lower_unicode cp_out", 2, str_lower_unicode(u), 0);
+    _fi_arm(2); _refused("str_lower_unicode str_new", 2, str_lower_unicode(u), 0);
+    _fi_arm(3); _served("str_lower_unicode allocates no code-point slot", 3, _norm_len(str_lower_unicode(u)) == 5);
     _fi_arm(1); _refused("str_upper_unicode buf", 1, str_upper_unicode(u), 0);
-    _fi_arm(2); _refused("str_upper_unicode cp_out", 2, str_upper_unicode(u), 0);
+    _fi_arm(2); _refused("str_upper_unicode str_new", 2, str_upper_unicode(u), 0);
+    _fi_arm(3); _served("str_upper_unicode allocates no code-point slot", 3, _norm_len(str_upper_unicode(u)) == 5);
     # str_normalize allocates exactly three blocks — the decomposition buffer, the UTF-8 output and
     # the Str header — for every form, however deep a decomposition nests: since 6.7.21 the walk's
     # step buffers and the decoded code point are stack buffers (it took a heap step buffer per code
@@ -582,7 +588,7 @@ _run_probe() {
     [ -n "$_n" ] || fail "$_p printed no row count — it did not run to the end"
 }
 _run_probe probe; n=$_n
-[ "$n" -ge 65 ] || fail "only $n rows ran in probe (floor 65; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap, 63 until 6.7.19's str_cstr_from_buf added two) — the probe is not exercising the sites it names"
+[ "$n" -ge 67 ] || fail "only $n rows ran in probe (floor 67; 65 until 6.7.21 gave the two case maps an allocates-no-code-point-slot row each; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap, 63 until 6.7.19's str_cstr_from_buf added two) — the probe is not exercising the sites it names"
 _run_probe ws_probe; nw=$_n
 [ "$nw" -ge 15 ] || fail "only $nw rows ran in ws_probe (floor 15; 12 until 6.7.18 added the three pending-bytes rows)"
 _run_probe wss_probe; ns=$_n
