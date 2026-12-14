@@ -1756,6 +1756,10 @@ _chk_gate "$ROOT/tests/gates/ir-opt/ir_dump_names.sh"
 # ±inf becomes `inf - inf`. Filed from ganita's P(-1) audit, where sinh/cosh(±inf) came back NaN
 # and the consumer could not tell whose bug it was.
 _chk_gate "$ROOT/tests/gates/codegen/f64_exp_infinite_argument.sh"
+# 6.7.21 (the user's D2) — lib/math.cyr's f64_fmod / f64_rem_euclid / f32_fmod / f32_rem_euclid are
+# glibc's fmod / fmodf and Rust's rem_euclid bit for bit: 10^6 + 250,000 pairs through a C oracle, the
+# checked-in special grid and the crossos row's pinned hashes re-derived from glibc (SKIP without cc).
+_chk_gate "$ROOT/tests/gates/stdlib/f64_fmod_glibc_oracle.sh"
 
 # ⛔ v6.6.1 — `clock_now_ns()` on AGNOS read #40 (timer_ticks), which is FROZEN in a foreground
 # `run` program (IF cleared, so the 100 Hz ISR never fires). Anything timing itself measured

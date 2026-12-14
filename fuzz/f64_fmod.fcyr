@@ -1,0 +1,209 @@
+# Fuzz: f64_fmod / f64_rem_euclid / f32_fmod / f32_rem_euclid (lib/math.cyr, 6.7.21) against an
+# INDEPENDENT core — fdlibm / musl e_fmod.c's shift-subtract (one binade a step, y normalised first;
+# the shape hisab, pravash and ganita ship), where lib/math.cyr takes ten binades a `%` step and
+# finds the leading bit through f64_from. Each case draws 32 binary64 pairs from one of six classes
+# (any bits, a narrow exponent gap, a wide gap, a subnormal y, near an exact multiple, a special
+# value) and 8 binary32 pairs (any bits, a gap, a subnormal y, a special value), run through the
+# same core widened. Every pair must also hold the invariants: |r| < |y|, r has x's sign, r = x
+# when |x| < |y|; rem_euclid is r, or r + |y| (rounded) when r < 0, and lies in [-0, |y|]. A
+# mismatch exits 1 in the case, and fuzz/fz_driver.cyr names the case and its seed (FZ_CASE=<k>
+# reruns it alone). The glibc comparison is tests/gates/stdlib/f64_fmod_glibc_oracle.sh.
+
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/math.cyr"
+include "fuzz/fz_driver.cyr"
+
+# The shift-subtract core: |x| = mx·2^(ex-1075), y normalised to 2^52 <= my < 2^53, then per
+# binade of gap subtract my where it fits (t's sign bit decides) and double.
+fn _fzm_ss(x, y): i64 {
+    var hx = x & 0x7FFFFFFFFFFFFFFF;
+    var hy = y & 0x7FFFFFFFFFFFFFFF;
+    var sx = x & 0x8000000000000000;
+    if (hy == 0 || hx >= 0x7FF0000000000000 || hy > 0x7FF0000000000000) {
+        if (hx > 0x7FF0000000000000) { return x | 0x0008000000000000; }
+        if (hy > 0x7FF0000000000000) { return y | 0x0008000000000000; }
+        return 0xFFF8000000000000;
+    }
+    if (hx <= hy) {
+        if (hx == hy) { return sx; }
+        return x;
+    }
+    var ex = hx >> 52;
+    var mx = hx & 0x000FFFFFFFFFFFFF;
+    if (ex == 0) { ex = 1; } else { mx = mx | 0x0010000000000000; }
+    var ey = hy >> 52;
+    var my = hy & 0x000FFFFFFFFFFFFF;
+    if (ey == 0) {
+        ey = 1;
+        while (my < 0x0010000000000000) { my = my << 1; ey = ey - 1; }
+    } else {
+        my = my | 0x0010000000000000;
+    }
+    var n = ex - ey;
+    var t = 0;
+    while (n > 0) {
+        t = mx - my;
+        mx = (t + (my & (0 - (t >> 63)))) << 1;
+        n = n - 1;
+    }
+    t = mx - my;
+    mx = t + (my & (0 - (t >> 63)));
+    if (mx == 0) { return sx; }
+    while (mx < 0x0010000000000000) { mx = mx << 1; ey = ey - 1; }
+    if (ey >= 1) { return sx | (ey << 52) | (mx & 0x000FFFFFFFFFFFFF); }
+    return sx | (mx >> (1 - ey));
+}
+
+fn _fzm_r64(): i64 {
+    return (fz_rand() << 60) ^ (fz_rand() << 45) ^ (fz_rand() << 30) ^ (fz_rand() << 15) ^ fz_rand();
+}
+
+var _FZM_SPEC: i64[10] = {
+    0, 0x7FF0000000000000, 0x7FF8000000000777, 0x7FF0000000000003, 0x7FEFFFFFFFFFFFFF, 1,
+    0x0010000000000000, 0x3FF0000000000000, 0x401921FB54442D18, 0x3FB999999999999A
+};
+
+var _FZM_SPEC32: i64[8] = { 0, 0x7F800000, 0x7FC00777, 0x7F800003, 0x7F7FFFFF, 1, 0x00800000, 0x3F800000 };
+
+# One f64 operand pair of class c into x / y.
+fn _fzm_pair(c, px, py): i64 {
+    var x = _fzm_r64();
+    var y = _fzm_r64();
+    var sx = x & 0x8000000000000000;
+    var sy = y & 0x8000000000000000;
+    if (c == 1 || c == 2) {
+        var ey = 1 + fz_below(2000);
+        var span = 64;
+        if (c == 2) { span = 2047; }
+        var ex = ey + fz_below(span) - 4;
+        if (ex < 0) { ex = 0; }
+        if (ex > 2046) { ex = 2046; }
+        x = sx | (ex << 52) | (_fzm_r64() & 0x000FFFFFFFFFFFFF);
+        y = sy | (ey << 52) | (y & 0x000FFFFFFFFFFFFF);
+    }
+    if (c == 3) {
+        y = sy | (y & 0x000FFFFFFFFFFFFF);
+        if (fz_one_in(3) == 1) { x = sx | (x & 0x000FFFFFFFFFFFFF); }
+    }
+    if (c == 4) {
+        y = sy | ((900 + fz_below(200)) << 52) | (y & 0x000FFFFFFFFFFFFF);
+        var k = fz_below(1 << 30) + 1;
+        var b = f64_mul(f64_from(k), y);
+        x = (b + fz_below(5) - 2) ^ sx;
+    }
+    if (c == 5) {
+        if (fz_one_in(2) == 1) { x = load64(&_FZM_SPEC + fz_below(10) * 8) | sx; }
+        if (fz_one_in(2) == 1) { y = load64(&_FZM_SPEC + fz_below(10) * 8) | sy; }
+    }
+    store64(px, x);
+    store64(py, y);
+    return 0;
+}
+
+fn _fzm_fail(what, x, y, got, want): i64 {
+    print("f64_fmod fuzz: ", 15);
+    print(what, strlen(what));
+    print(" x=", 3); fmt_hex0x(x);
+    print(" y=", 3); fmt_hex0x(y);
+    print(" got ", 5); fmt_hex0x(got);
+    print(" want ", 6); fmt_hex0x(want);
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+fn _fzm_isnan(v): i64 { if ((v & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) { return 1; } return 0; }
+
+# f64: the other core, then the invariants on a finite result.
+fn _fzm_check64(x, y): i64 {
+    var r = f64_fmod(x, y);
+    var want = _fzm_ss(x, y);
+    if (r != want) { _fzm_fail("f64_fmod differs from the shift-subtract core", x, y, r, want); }
+    var e = f64_rem_euclid(x, y);
+    var ew = r;
+    if (f64_lt(r, 0) == 1) { ew = f64_add(r, y & 0x7FFFFFFFFFFFFFFF); }
+    if (e != ew) { _fzm_fail("f64_rem_euclid is not r + |y| for r < 0", x, y, e, ew); }
+    if (_fzm_isnan(r) == 0) {
+        var ar = r & 0x7FFFFFFFFFFFFFFF;
+        var ay = y & 0x7FFFFFFFFFFFFFFF;
+        var ax = x & 0x7FFFFFFFFFFFFFFF;
+        if (ar >= ay) { _fzm_fail("|r| >= |y|", x, y, r, 0); }
+        if ((r & 0x8000000000000000) != (x & 0x8000000000000000)) { _fzm_fail("r has not x's sign", x, y, r, x); }
+        if (ax < ay && r != x) { _fzm_fail("|x| < |y| but r != x", x, y, r, x); }
+        if (f64_lt(e, 0) == 1) { _fzm_fail("rem_euclid below zero", x, y, e, 0); }
+        if (f64_gt(e, ay) == 1) { _fzm_fail("rem_euclid above |y|", x, y, e, ay); }
+    }
+    fz_mix(r);
+    fz_mix(e);
+    return 0;
+}
+
+# f32: widen non-NaN operands into the other core, narrow; the NaN rule on the bits.
+fn _fzm_check32(x, y): i64 {
+    var want = 0;
+    if ((x & 0x7FFFFFFF) > 0x7F800000) { want = x | 0x00400000; }
+    elif ((y & 0x7FFFFFFF) > 0x7F800000) { want = y | 0x00400000; }
+    else {
+        var w = _fzm_ss(f32_to(x), f32_to(y));
+        if (w == 0xFFF8000000000000) { want = 0xFFC00000; } else { want = f32_from(w); }
+    }
+    var r = f32_fmod(x, y);
+    if (r != want) { _fzm_fail("f32_fmod differs from the widened shift-subtract core", x, y, r, want); }
+    var rw = f32_to(r);
+    if ((r & 0x7FFFFFFF) <= 0x7F800000) {
+        if ((r & 0x7FFFFFFF) >= (y & 0x7FFFFFFF)) { _fzm_fail("f32 |r| >= |y|", x, y, r, 0); }
+        if ((r & 0x80000000) != (x & 0x80000000)) { _fzm_fail("f32 r has not x's sign", x, y, r, x); }
+    }
+    var e = f32_rem_euclid(x, y);
+    var ew = r;
+    if (f64_lt(rw, 0) == 1) { ew = f32_from(f64_add(rw, f32_to(y) & 0x7FFFFFFFFFFFFFFF)); }
+    if (e != ew) { _fzm_fail("f32_rem_euclid is not r + |y| for r < 0", x, y, e, ew); }
+    if ((r & 0x7FFFFFFF) <= 0x7F800000) {
+        if (f64_lt(f32_to(e), 0) == 1) { _fzm_fail("f32 rem_euclid below zero", x, y, e, 0); }
+        if (f64_gt(f32_to(e), f32_to(y & 0x7FFFFFFF)) == 1) { _fzm_fail("f32 rem_euclid above |y|", x, y, e, y); }
+    }
+    fz_mix(r);
+    fz_mix(e);
+    return 0;
+}
+
+fn _fzm_case(k) {
+    var c = fz_below(6);
+    var x = 0;
+    var y = 0;
+    var i = 0;
+    while (i < 32) {
+        _fzm_pair(c, &x, &y);
+        _fzm_check64(x, y);
+        i = i + 1;
+    }
+    # binary32: the low halves of fresh draws, and a few structured ones
+    i = 0;
+    while (i < 8) {
+        var a = _fzm_r64() & 0xFFFFFFFF;
+        var b = _fzm_r64() & 0xFFFFFFFF;
+        if (c == 1) {
+            var eb = 1 + fz_below(200);
+            b = (b & 0x807FFFFF) | (eb << 23);
+            a = (a & 0x807FFFFF) | ((eb + fz_below(40)) << 23);
+        }
+        if (c == 3) { b = b & 0x807FFFFF; }
+        if (c == 5) {
+            if (fz_one_in(2) == 1) { a = load64(&_FZM_SPEC32 + fz_below(8) * 8) | (a & 0x80000000); }
+            if (fz_one_in(2) == 1) { b = load64(&_FZM_SPEC32 + fz_below(8) * 8) | (b & 0x80000000); }
+        }
+        _fzm_check32(a, b);
+        i = i + 1;
+    }
+    return 0;
+}
+
+alloc_init();
+var _ec = fz_run("f64_fmod fuzz", 20000, &_fzm_case);
+sys_exit(_ec);

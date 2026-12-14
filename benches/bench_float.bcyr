@@ -6,6 +6,7 @@ include "lib/alloc.cyr"
 include "lib/vec.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
+include "lib/math.cyr"
 
 var _fa = 0;
 var _fb = 0;
@@ -18,6 +19,42 @@ fn work_f64_from() { return f64_from(42); }
 fn work_f64_to() { return f64_to(_fa); }
 fn work_f64_eq() { return f64_eq(_fa, _fb); }
 fn work_f64_lt() { return f64_lt(_fa, _fb); }
+
+# f64_fmod (lib/math.cyr, 6.7.21) by exponent gap: 0, 15 and the widest (DBL_MAX mod 2^-1074,
+# 2,097 binades), and a walk over 1,024 mixed pairs (x in [-200, 200), y in [4, 64)).
+var _fm_x = 0;
+var _fm_y = 0;
+var _fm_x15 = 0;
+var _fm_xs: i64[1024];
+var _fm_ys: i64[1024];
+var _fm_i = 0;
+fn work_f64_fmod_gap0() { return f64_fmod(_fm_x, _fm_y); }
+fn work_f64_fmod_gap15() { return f64_fmod(_fm_x15, _fm_y); }
+fn work_f64_fmod_gap2097() { return f64_fmod(0x7FEFFFFFFFFFFFFF, 1); }
+fn work_f64_fmod_mixed() {
+    _fm_i = (_fm_i + 1) & 1023;
+    return f64_fmod(_fm_xs[_fm_i], _fm_ys[_fm_i]);
+}
+fn work_f64_rem_euclid_mixed() {
+    _fm_i = (_fm_i + 1) & 1023;
+    return f64_rem_euclid(_fm_xs[_fm_i], _fm_ys[_fm_i]);
+}
+fn _fm_init(): i64 {
+    _fm_x = 25.5;
+    _fm_y = 24.0;
+    _fm_x15 = 1000000.37;
+    var s = 0x9E3779B97F4A7C15;
+    var i = 0;
+    while (i < 1024) {
+        s = s ^ (s << 13);
+        s = s ^ (s >> 7);
+        s = s ^ (s << 17);
+        _fm_xs[i] = f64_div(f64_from(((s >> 1) % 400000) - 200000), 1000.0);
+        _fm_ys[i] = f64_from(4 + ((s >> 33) % 60));
+        i = i + 1;
+    }
+    return 0;
+}
 
 var N = 10000;
 
@@ -55,6 +92,27 @@ fn main() {
     var b7 = bench_new("float/f64_lt");
     bench_run(b7, &work_f64_lt, N);
     vec_push(all, b7);
+
+    _fm_init();
+    var b8 = bench_new("float/f64_fmod_gap0");
+    bench_run(b8, &work_f64_fmod_gap0, N);
+    vec_push(all, b8);
+
+    var b9 = bench_new("float/f64_fmod_gap15");
+    bench_run(b9, &work_f64_fmod_gap15, N);
+    vec_push(all, b9);
+
+    var b10 = bench_new("float/f64_fmod_gap2097");
+    bench_run(b10, &work_f64_fmod_gap2097, N);
+    vec_push(all, b10);
+
+    var b11 = bench_new("float/f64_fmod_mixed");
+    bench_run(b11, &work_f64_fmod_mixed, N);
+    vec_push(all, b11);
+
+    var b12 = bench_new("float/f64_rem_euclid_mixed");
+    bench_run(b12, &work_f64_rem_euclid_mixed, N);
+    vec_push(all, b12);
 
     bench_report_all(all);
     return 0;

@@ -1209,8 +1209,9 @@ Scalar f64 math, SIMD vector types, matrices/linear algebra, and big numbers.
 
 Scalar f64 primitives that stayed in the stdlib after the v6.1.26 **ganita
 carve**: the `F64_*` bit-pattern constants, comparison / rounding / clamping
-ops, integer gcd+lcm, the `f64`-builtin polyfills, and f64 parsing. All values
-are f64 **bit patterns** carried in i64.
+ops, the exact floating-point remainder (`f64_fmod` / `f64_rem_euclid` and their
+binary32 forms, 6.7.21), integer gcd+lcm, the `f64`-builtin polyfills, and f64
+parsing. All values are f64 **bit patterns** carried in i64.
 
 The polyfills are what the `f64_exp` / `f64_ln` / `f64_log2` / `f64_exp2` /
 `f64_atan` builtins call on aarch64, and what `f64_sin` / `f64_cos` call on
@@ -1244,6 +1245,10 @@ the `_f64_trig_*` fns — remain private.)
 | `f64_lerp` | `f64_lerp(a, b, t) → i64` | Linear interpolation |
 | `f64_sign` | `f64_sign(x) → i64` | Sign: -1.0, 0.0, or 1.0 |
 | `f64_fract` | `f64_fract(x) → i64` | Fractional part |
+| `f64_fmod` | `f64_fmod(x, y) → i64` | 6.7.21 — C's `fmod`, Rust's f64 `%`: x − n·y with n = trunc(x / y) taken as an EXACT integer, so nothing rounds; x's sign, \|r\| < \|y\|. `f64_fmod(1.0, 0.1)` is 0.09999999999999995, where `1.0 - f64_trunc(1.0 / 0.1) * 0.1` is 0. C11 F.10.7.1's specials: x = ±inf or y = ±0 → `0xFFF8000000000000` (glibc x86-64's NaN, also `ganita_f64_fmod`'s); a NaN operand → x's if x is one, else y's, quiet bit set; y = ±inf → x; x = ±0 → x; an exact multiple → a zero with x's sign (`f64_fmod(-6.0, 3.0)` is -0). glibc's bits, the **same on every target** (integer operations, no hardware remainder). f64 `%` is still the integer remainder of the bits (6.7.13's D12) |
+| `f64_rem_euclid` | `f64_rem_euclid(x, y) → i64` | 6.7.21 — Rust's `f64::rem_euclid`: `f64_fmod`, plus \|y\| when that is negative. The add rounds, so a tiny negative x gives \|y\| itself (`f64_rem_euclid(-1e-20, 24.0)` is 24.0, as Rust documents — compare with \|y\| for a strict [0, \|y\|)); -0 stays -0; `(-1.0, ±inf)` → +inf; NaN as `f64_fmod` |
+| `f32_fmod` | `f32_fmod(x, y) → i64` | 6.7.21 — binary32 (the bits in the low 32, as `f32_from` gives them; the high half is ignored): C's `fmodf`, the `f64_fmod` rules, the invalid NaN `0xFFC00000`, a NaN operand quieted (bit 22). Exact: both widen to f64, the f64 core runs, the result narrows without rounding |
+| `f32_rem_euclid` | `f32_rem_euclid(x, y) → i64` | 6.7.21 — Rust's `f32::rem_euclid`: `f32_fmod`, plus \|y\| rounded to binary32 when negative (`f32_rem_euclid(-2^-26, 1.0)` is 1.0) |
 | `gcd` | `gcd(a, b) → i64` | Greatest common divisor |
 | `lcm` | `lcm(a, b) → i64` | Least common multiple |
 | `f64_parse` | `f64_parse(s) → i64` | Parse null-terminated string to f64 — correctly rounded (the nearest double, ties to even, subnormals and both range ends included; 6.6.13). An exponent of any length is read exactly when the value is finite and nonzero — a long mantissa can bring a 7-digit exponent into range: `"0." + 999,700 zeros + "1e1000000"` is 1e299 (6.7.20; it read 0) — and in O(n). Strict `nan` / `inf` front matter; no digits → 0 |

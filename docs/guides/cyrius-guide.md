@@ -5025,6 +5025,20 @@ returned 1e19 — and the aarch64 polyfills were up to millions of ulp off near 
 returned `sin(π) = -0`, and gave +inf or NaN for huge arguments.) Huge arguments cost more:
 above 2^20·π/2 the reduction multiplies by as many bits of 2/π as it needs, about 0.5 µs a call.
 
+**The floating-point remainder is a `lib/math.cyr` fn, not `%` (6.7.21).** `f64_fmod(x, y)` is C's
+`fmod` and Rust's f64 `%`: x − n·y with n = trunc(x / y) taken as an exact integer, so nothing rounds
+— the result has x's sign and |r| < |y|. `f64_fmod(1.0, 0.1)` is 0.09999999999999995, where the inline
+`1.0 - f64_trunc(1.0 / 0.1) * 0.1` is 0 (the quotient rounds to 10.0). x = ±inf or y = ±0 gives the
+NaN `0xFFF8000000000000`, a NaN operand comes back quieted (x's if x is one, else y's), y = ±inf gives
+x, and an exact multiple gives a zero with x's sign (`f64_fmod(-6.0, 3.0)` is -0). `f64_rem_euclid(x,
+y)` is Rust's `rem_euclid`: `f64_fmod`, plus |y| when that is negative. That add rounds, so a tiny
+negative x gives |y| itself (`f64_rem_euclid(-1e-20, 24.0)` is 24.0); compare with |y| when you need a
+strict [0, |y|). `f32_fmod` / `f32_rem_euclid` are the binary32 forms (the invalid NaN is
+`0xFFC00000`). All four give glibc's bits on every target: they use integer operations, one exact
+`f64_from` and, for rem_euclid, one `f64_add`. **`%` on two f64 operands is still the integer
+remainder of their bit patterns** (6.7.13's D12): with `a`, `b` f64 7.5 and 2.0, `a % b` is
+`0x001E000000000000`, not 1.5.
+
 ## SIMD Vectors
 
 Cyrius exposes fixed-width SIMD vectors as first-class types for math /
