@@ -134,6 +134,8 @@
 #   C4  a manifest that is not sakshi does not stop the walk (not the NEAREST)    2+0
 #   C5  `name` read from any table, not only [package]                            2+0
 #   C6  name matched as a prefix ("sakshi-x" is sakshi)                           2+0
+#   (6.7.20 w3lib) the 451a0a91c cyrlint: an unreadable nearest manifest (dangling,
+#       mode 000) passed the decision up to sakshi's (`file_exists`)              4+0
 #   C7  is_err pre-pass: no column-0 anchor                                       1+0
 #   C8  is_err pre-pass: no string state (a line inside a string is column 0)     1+0
 #   C9  is_err pre-pass: the directive's line not consumed (a stray quote)        1+0
@@ -512,6 +514,21 @@ owner_row "  …nor lib/notsakshi.cyr (the basename is EXACT)" 2 "$O/consumer" l
 owner_row "a package named sakshi-x is not sakshi (exact name)" 2 "$O/near" e.cyr
 owner_row "name = \"sakshi\" outside [package] (a comment, a [deps] key) does not count" 2 "$O/tbl" e.cyr
 owner_row "the NEAREST manifest decides (a leaf package nested inside sakshi's tree)" 2 "$O/pkg/sub" x.cyr
+# 6.7.20 (a8, met in lane w3lib): a nearest cyrius.cyml that cannot be READ decides too — not
+# sakshi — where `file_exists` passed the decision up to sakshi's manifest and exempted the file.
+mkdir -p "$O/pkg/dang" "$O/pkg/perm"
+ln -s missing.cyml "$O/pkg/dang/cyrius.cyml"
+printf "$errenum" > "$O/pkg/dang/x.cyr"
+owner_row "a DANGLING nearest cyrius.cyml inside sakshi's tree decides: not the owner (was 0: exempt)" 2 "$O/pkg/dang" x.cyr
+printf '[package]\nname = "leaf3"\n' > "$O/pkg/perm/cyrius.cyml"
+printf "$errenum" > "$O/pkg/perm/x.cyr"
+chmod 000 "$O/pkg/perm/cyrius.cyml"
+if [ -r "$O/pkg/perm/cyrius.cyml" ]; then
+    echo "  SKIP: a mode-000 nearest cyrius.cyml — this user reads it anyway (uid 0); the dangling row above poses the same rule"
+else
+    owner_row "a mode-000 nearest cyrius.cyml inside sakshi's tree decides: not the owner (was 0: exempt)" 2 "$O/pkg/perm" x.cyr
+fi
+chmod 644 "$O/pkg/perm/cyrius.cyml"
 
 echo "axis 9c — the is_err pre-pass sees only include DIRECTIVES (6.6.8)"
 check "a commented, an indented and an in-string include of tagged.cyr do not arm the rule (was 1 warning)" "" "$(lint_run "$LX/is_err_anchor.cyr" || echo "$LHARD"; grep 'ambiguous is_err' "$T/le" | sed -n 's/^  warn line \([0-9]*\):.*/\1/p' | paste -sd' ' -)"

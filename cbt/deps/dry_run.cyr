@@ -109,15 +109,21 @@ fn _deps_dry_walk(buf, n, dir, kind, owner, st, seen, qd, qk, qo): i64 {
 # `deps --dry-run`: what WOULD resolve, and from where, writing nothing — no clone, no fetch, no
 # lib/ or lock write. 6.7.6 (part L): each dependency's source by the resolver's own rule
 # (`local ../sigil @…`, `tag 3.9.9 from … (cached @…)`, `… via mid`), the transitive ones too as
-# far as a local checkout or the cache can show them; it fails where the real run fails.
+# far as a local checkout or the cache can show them; it fails where the real run fails (a
+# mistyped `[deps] stdlib` is refused by cmd_deps before either run).
 fn _deps_dry_list(manifest, buf, n): i64 {
+    # 6.7.20 (a8): the local prescan first — a checkout's manifest it cannot read is named, rc 1,
+    # as the real run refuses it (cmd_deps)
+    var lp = 0;
+    if (_dep_locked == 0 && _dep_local_on == 1) { lp = _dep_local_prescan(buf, n, _abs_path("."), 0, 0, vec_new()); }
+    if (lp < 0) { return 1; }
     _ow("dry-run: would resolve deps from ");
     sys_write(STDOUT_FD, manifest, strlen(manifest));
     if (_dep_locked == 1) {
         if (_dep_lib_unvendored() == 1) { println(" and compare them with cyrius.lock — no vendored lib/ here (nothing written):"); }
         else { println(" and compare them with lib/ and cyrius.lock (nothing written):"); }
     }
-    elif (_dep_local_on == 1 && _dep_local_prescan(buf, n, _abs_path("."), 0, 0, vec_new()) == 1) {
+    elif (lp == 1) {
         println(" into build/local-deps/lib/ (local mode: lib/ and cyrius.lock untouched; nothing written):");
     } else { println(" into lib/ (nothing written):"); }
     var st = alloc(16);
@@ -134,16 +140,13 @@ fn _deps_dry_list(manifest, buf, n): i64 {
         var k = vec_get(qk, qi);
         var o = vec_get(qo, qi);
         qi = qi + 1;
-        var tm = _cat2(d, "/cyrius.cyml");
-        if (file_exists(tm) == 0) { tm = _cat2(d, "/cyrius.toml"); }
-        if (file_exists(tm) == 0) { continue; }
         var tn = 0;
-        var tb = file_read_whole_max(tm, _MF_MAX, &tn);
+        var tb = _mf_read_in(d, &tn);       # 6.7.20 (a8): one that cannot be read is named and fails the run
         if (tb == 0) { continue; }
-        var bom = _mf_bom_len(tb, tn);
-        tb = tb + bom;
-        tn = _mf_header_len(tb, tn - bom);
-        store8(tb + tn, 0);
+        if (tb < 0) {
+            store64(st + 8, load64(st + 8) + 1);
+            continue;
+        }
         _deps_dry_walk(tb, tn, d, k, o, st, seen, qd, qk, qo);
     }
     if (load64(st) == 0 && load64(st + 8) == 0) {

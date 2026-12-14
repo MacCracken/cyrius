@@ -9,6 +9,7 @@ include "lib/io.cyr"
 include "lib/vec.cyr"
 include "lib/str.cyr"
 include "lib/args.cyr"
+include "lib/fs.cyr"                     # is_symlink — the nearest-manifest probe (6.7.20)
 include "src/frontend/lex/attr.cyr"    # LEXATTRWORD — the lexer's own `#` attribute list
 
 var _warnings = 0;
@@ -715,6 +716,21 @@ fn _lint_cyml_is_sakshi(mpath): i64 {
     return 0;
 }
 
+# 1 when something stands at the manifest name `p`: it opens, or its open fails with anything but
+# ENOENT / ENOTDIR, or a symlink is there. A nearest cyrius.cyml that cannot be read DECIDES — not
+# sakshi (`_lint_cyml_is_sakshi` reads nothing from it) — instead of `file_exists`'s 0 handing the
+# decision to a manifest further up (a mode-000 or dangling one inside sakshi's tree exempted the
+# file). The CLI's rule, cbt/manifest.cyr `_mf_absent` (6.7.20's a8). CHANGELOG [6.7.20]
+fn _lint_mf_present(p): i64 {
+    var fd = file_open(p, 0, 0);
+    if (fd >= 0) {
+        file_close(fd);
+        return 1;
+    }
+    if (fd != 0 - 2 && fd != 0 - 20) { return 1; }
+    return is_symlink(str_from(p));
+}
+
 fn _lint_path_is_err_owner(path): i64 {
     var pl = strlen(path);
     var bs = 0;
@@ -733,7 +749,7 @@ fn _lint_path_is_err_owner(path): i64 {
     while (up < 64) {
         memcpy(cand + cl, "cyrius.cyml", 11);
         store8(cand + cl + 11, 0);
-        if (file_exists(cand) == 1) { return _lint_cyml_is_sakshi(cand); }
+        if (_lint_mf_present(cand) == 1) { return _lint_cyml_is_sakshi(cand); }
         memcpy(cand + cl, "../", 3);
         cl = cl + 3;
         up += 1;

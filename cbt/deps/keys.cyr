@@ -77,28 +77,24 @@ fn _dep_bareword_bool(buf, n, p): i64 {
     return 0 - 1;
 }
 
-# The string list whose VALUE starts at buf[v] (a `_toml_find` / `_toml_line` value offset): an
-# array of strings, or one string as a one-element list (both as `_parse_toml_str_array` reads
-# them from a key).
-fn _dep_strs_at(buf, n, v): i64 {
-    if (v < n && (load8(buf + v) == 34 || load8(buf + v) == 39)) {
-        var one = vec_new();
-        var e = 0;
-        var s = _toml_str_at(buf, n, v, &e);
-        if (s != 0) { vec_push(one, s); }
-        return one;
-    }
-    return _parse_toml_str_array(buf, n, v);
-}
-
 # `[deps] stdlib` as a vec of leaf names, or 0 when the key is absent. Through the one reader, so
 # a `stdlib` in prose, in a quoted or multi-line value, or in another table is never the key —
 # the byte scan this replaced (cmd_deps, `lib sync`) took a `"""` description holding
-# `stdlib = ["math"]` for the real key. CHANGELOG [6.6.20].
+# `stdlib = ["math"]` for the real key. CHANGELOG [6.6.20]. -1 after naming a value that is not
+# a string or an array of strings (`_toml_strs_at`, as [test] stdlib is read): a lenient read took
+# `stdlib = 5`, `[5]` or `true` for no declaration — `cyrius deps` resolved nothing, rc 0, and
+# `lib sync` synced the WHOLE snapshot — and `{ a = "string" }` for `["string"]`. CHANGELOG [6.7.20]
 fn _dep_declared_stdlib(buf, n): i64 {
     var v = _toml_find(buf, n, "deps", "stdlib");
     if (v < 0) { return 0; }
-    return _dep_strs_at(buf, n, v);
+    _toml_bad = 0;
+    var l = _toml_strs_at(buf, n, v);
+    if (l == 0 || _toml_bad == 1) {
+        _toml_bad = 0;
+        _cfg_bad("deps", "stdlib", "a leaf name or an array of leaf names");
+        return 0 - 1;
+    }
+    return l;
 }
 
 # `[<section>]`'s `name = ["a", …]` entries into parallel vecs (`names`, `lists`), through the one

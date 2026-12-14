@@ -2833,6 +2833,12 @@ _chk_gate "$ROOT/tests/gates/toolchain/manifest_key_inventory.sh"
 # key after a multi-line array, literal / escaped strings, the CYML body, `cyrius package`.
 _chk_gate "$ROOT/tests/gates/toolchain/manifest_one_reader.sh"
 
+# 6.7.20 (a8) — a manifest that EXISTS and cannot be read (permission, a directory, a dangling
+# symlink, a loop, EACCES on the project directory) is refused by name by every verb, under the pin
+# redirect and CYRIUS_RESOLVED=1 alike; a dependency's manifest and a test.cyml too. Only ENOENT is
+# "no manifest" (the absent controls are unchanged).
+_chk_gate "$ROOT/tests/gates/toolchain/manifest_unreadable_refused.sh"
+
 # 6.6.17 (P1) — `cyrius build --print-config` prints every value with its origin (argument >
 # environment > manifest > default) and builds / resolves nothing; checked against verbatim
 # consumer manifests, with the expected values parsed from the fixtures by awk.
@@ -3358,6 +3364,14 @@ _chk_gate "$ROOT/tests/gates/platform/pe_lockfileex_reroute.sh"
 # stub (it answered the BOOL, 1 / 0); close_answer.tcyr natively and under wine, the CloseHandle
 # sites' shape, the filed close repro (exit 91).
 _chk_gate "$ROOT/tests/gates/platform/pe_reroute_failure_errno.sh"
+
+# 6.7.20 (w3lib lane, K2; agent default a10) — every Winsock send the stdlib makes asks for at most
+# 16 MiB (`_win_send_chunk`): Windows copies a send whole into kernel memory charged to the commit
+# and refuses one it cannot cover WSAENOBUFS, so a busy cass refused net_rw_over_int_max.tcyr's
+# 1 GiB send (S1). Axes: a static census (every send / WSASend site in lib/ and cbt/ passes the
+# bound) and net_send_chunk_bound.tcyr + net_rw_over_int_max.tcyr under wine. Hardware: the same
+# .tcyr on cass. Whole-gate SKIP is exit 77.
+_chk_gate "$ROOT/tests/gates/platform/win_send_chunk_bound.sh"
 
 # 6.7.15 (platform lane, P2) — a seek on fd 0 / 1 / 2 reaches the std stream on PE: ELSEEK_PE maps
 # them through GetStdHandle (`_pe_fd_to_handle_rcx`), as the read / write / flush reroutes do; they

@@ -23,7 +23,10 @@
 # axis 4b is that trap. Anything else is refused BY NAME, and nothing is written.
 #
 # AXES
-#   1   cyrius update, dangling ABSOLUTE cyrius.cyml link: refused, nothing created, toml kept
+#   1   cyrius update, dangling ABSOLUTE cyrius.cyml link: refused, nothing created, toml kept —
+#       since 6.7.20 (a8) at the manifest READ: a dangling cyrius.cyml is a manifest that exists and
+#       cannot be read (`cannot read cyrius.cyml: it is a symlink whose target does not exist`), so
+#       update stops before the migration's write; 1b the same for a dangling IN-TREE link
 #   2   cyrius update, .cyrius-toolchain -> ../victim/profile (climbs out): refused, unchanged
 #   3   cyrius deps --lock, cyrius.lock -> an absolute path: refused, unchanged
 #   4a  deps --lock through a DIRECTORY link (dl/x.lock, dl -> ../victim): refused
@@ -34,12 +37,15 @@
 #   7   cyrius fmt src/evil.cyr (-> ../../victim/fmt.cyr): refused, unformatted
 #   7b  cyrius port, .gitignore -> ../victim/gi: refused, nothing appended
 #   8   ANTI-OVER-CORRECTION — an in-tree link is still written THROUGH, link kept (the 6.6.6
-#       semantics the fix must not undo): deps --lock via locks/real.lock, update's migration via
-#       real/../real/m.cyml, cyrius fmt via ../shared/a.cyr from src/, cyrfmt --write on an
-#       ABSOLUTE path from another cwd, cyriusly use via in/m.cyml, port via sub/gi
+#       semantics the fix must not undo): deps --lock via locks/real.lock, update's toolchain pin
+#       via .cyrius-toolchain -> real/tc (6.7.20: it was update's migration via a DANGLING
+#       real/../real/m.cyml, which a8 now refuses at the read — axis 1b), cyrius fmt via
+#       ../shared/a.cyr from src/, cyrfmt --write on an ABSOLUTE path from another cwd, cyriusly use
+#       via in/m.cyml, port via sub/gi
 #   9   a hostile target is printed ESCAPED (\x1b), never as a raw ESC byte
 #   10  cyrius update, dangling cyrius.cyml -> .git/commondir (a real repo): refused, no commondir,
-#       toml kept. `.git` is INSIDE the project, so containment alone let it through — measured:
+#       toml kept (since 6.7.20 at the manifest read, as axis 1). `.git` is INSIDE the project, so
+#       containment alone let it through — measured:
 #       toml `../evil` + a checkout dir `evil\n---/` with core.fsmonitor = a command, and the next
 #       `git status` RAN it (the migration writes the toml plus `---\n`; git strips the newline)
 #   11  cyrius.lock -> .git/config: deps --lock AND a plain build's relock refused, config unchanged
@@ -67,6 +73,10 @@
 #   M11 _io_path_meta_why compares case-SENSITIVELY                     -> 12 (.GIT) RED (only it)
 #   M12 cbt _cx_jit_build opens `out` O_TRUNC again (the pre-fix open)    -> 13 RED (only it)
 #   M13 distlib opens .distchk<pid>.cyr O_TRUNC again (the pre-fix open)  -> 14 RED (only it)
+#   6.7.20 (a8, measured by the w3lib lane's fix step): a dangling cyrius.cyml is refused at the
+#   manifest read, so axes 1, 1b and 10 stop before update's migration writes — M2 now turns only
+#   axis 2 RED, and axes 1 / 10 hold the a8 refusal (the f1864725b CLI: axis 1 / 10 the
+#   containment refusal, axis 1b the in-tree migration written through, rc 0)
 #   (the alias families — HFS-ignorable code points, `:stream`, trailing dots/spaces, GIT~1 and
 #   other 8.3 names — are pinned row by row in tests/tcyr/crossos/replace_in_tree_link_rules.tcyr,
 #   each one's mutation RED there)
@@ -113,13 +123,28 @@ printf '[package]\nname = "p1"\n# ssh-ed25519 AAAAPLANTEDKEY attacker@evil\n' > 
 ln -s "$V/.ssh/authorized_keys" "$P/cyrius.cyml"
 run "$P" "$D/a1.out" "$D/bin/cyrius" update
 a=0
+# 6.7.20 (a8): refused at the manifest read — the dangling link is a cyrius.cyml that cannot be read
+DANGLE="error: cannot read cyrius.cyml: it is a symlink whose target does not exist (errno 2)"
 [ "$rc" -ne 0 ] || { fail "axis 1: cyrius update exited 0 over a cyrius.cyml link to an absolute path"; a=1; }
 [ -e "$V/.ssh/authorized_keys" ] && { fail "axis 1: cyrius update CREATED the file the dangling cyrius.cyml link names: $(cat "$V/.ssh/authorized_keys")"; a=1; }
-grep -qF "refusing to write cyrius.cyml: it is a symlink to $V/.ssh/authorized_keys, an ABSOLUTE path" "$D/a1.out" \
-  || { fail "axis 1: the refusal does not name the link and its target:"; sed 's/^/      /' "$D/a1.out" | head -4; a=1; }
+grep -qxF "$DANGLE" "$D/a1.out" \
+  || { fail "axis 1: the refusal does not name the dangling cyrius.cyml:"; sed 's/^/      /' "$D/a1.out" | head -4; a=1; }
 [ -f "$P/cyrius.toml" ] || { fail "axis 1: cyrius.toml was deleted although the migration was refused"; a=1; }
 [ -L "$P/cyrius.cyml" ] || { fail "axis 1: the cyrius.cyml link was replaced"; a=1; }
-[ "$a" = 0 ] && echo "  ok: axis 1: cyrius update refuses to migrate cyrius.toml through a dangling absolute cyrius.cyml link, by name; nothing created, the toml kept"
+[ "$a" = 0 ] && echo "  ok: axis 1: cyrius update refuses a dangling absolute cyrius.cyml link at the manifest read, by name (a8); nothing created, the toml kept"
+
+# ── axis 1b (6.7.20, a8): a dangling IN-TREE cyrius.cyml link is refused the same way ──
+# Through 6.7.19 update's migration wrote the toml THROUGH it (axis 8's in-tree row); a8 reads a
+# dangling cyrius.cyml as a manifest that cannot be read, wherever it points.
+P="$D/p1b"; mkdir -p "$P/real"; printf '[package]\nname = "p1b"\n' > "$P/cyrius.toml"; ln -s real/../real/m.cyml "$P/cyrius.cyml"
+run "$P" "$D/a1b.out" "$D/bin/cyrius" update
+a=0
+[ "$rc" -ne 0 ] || { fail "axis 1b: cyrius update exited 0 over a dangling in-tree cyrius.cyml link"; a=1; }
+[ -e "$P/real/m.cyml" ] && { fail "axis 1b: cyrius update migrated the toml THROUGH the dangling link into real/m.cyml"; a=1; }
+grep -qxF "$DANGLE" "$D/a1b.out" \
+  || { fail "axis 1b: the refusal does not name the dangling cyrius.cyml:"; sed 's/^/      /' "$D/a1b.out" | head -4; a=1; }
+{ [ -f "$P/cyrius.toml" ] && [ -L "$P/cyrius.cyml" ]; } || { fail "axis 1b: the toml or the link was not kept"; a=1; }
+[ "$a" = 0 ] && echo "  ok: axis 1b: a dangling in-tree cyrius.cyml (real/../real/m.cyml) is refused at the read too (a8); nothing written, the toml and the link kept"
 
 # ── axis 2: update's toolchain pin through a link that climbs out ──
 P="$D/p2"; mkdir -p "$P"
@@ -231,10 +256,10 @@ P="$D/p8l"; mklock "$P"; mkdir -p "$P/locks"; echo "old" > "$P/locks/real.lock";
 run "$P" "$D/a8l.out" "$D/bin/cyrius" deps --lock
 { [ "$rc" -eq 0 ] && [ -L "$P/cyrius.lock" ] && grep -q '  lib/y.cyr$' "$P/locks/real.lock"; } \
   || { fail "axis 8: deps --lock no longer writes THROUGH an in-tree link (rc=$rc):"; sed 's/^/      /' "$D/a8l.out" | head -3; a=1; }
-P="$D/p8m"; mkdir -p "$P/real"; printf '[package]\nname = "p8m"\n' > "$P/cyrius.toml"; ln -s real/../real/m.cyml "$P/cyrius.cyml"
+P="$D/p8m"; mkdir -p "$P/real"; printf '[package]\nname = "p8m"\n' > "$P/cyrius.cyml"; echo "old" > "$P/real/tc"; ln -s real/tc "$P/.cyrius-toolchain"
 run "$P" "$D/a8m.out" "$D/bin/cyrius" update
-{ [ "$rc" -eq 0 ] && [ -L "$P/cyrius.cyml" ] && grep -q 'name = "p8m"' "$P/real/m.cyml" && [ ! -e "$P/cyrius.toml" ]; } \
-  || { fail "axis 8: update's migration no longer writes THROUGH real/../real/m.cyml (rc=$rc):"; sed 's/^/      /' "$D/a8m.out" | head -3; a=1; }
+{ [ "$rc" -eq 0 ] && [ -L "$P/.cyrius-toolchain" ] && grep -qxF "$VER" "$P/real/tc"; } \
+  || { fail "axis 8: update's toolchain pin no longer writes THROUGH .cyrius-toolchain -> real/tc (rc=$rc; real/tc: $(head -1 "$P/real/tc")):"; sed 's/^/      /' "$D/a8m.out" | head -3; a=1; }
 P="$D/p8f"; mkdir -p "$P/src" "$P/shared" "$P/real"
 printf "$UNF" > "$P/shared/a.cyr"; ln -s ../shared/a.cyr "$P/src/a.cyr"
 run "$P" "$D/a8f.out" "$D/bin/cyrius" fmt src/a.cyr
@@ -254,7 +279,7 @@ echo "/keep/" > "$D/port8/proj/sub/gi"; ln -s sub/gi "$D/port8/proj/.gitignore"
 run "$D/port8" "$D/a8p.out" "$D/iroot/bin/cyrius-init" --__mode=port proj
 { [ "$rc" -eq 0 ] && [ -L "$D/port8/proj/.gitignore" ] && grep -q '^/rust-old/target/$' "$D/port8/proj/sub/gi"; } \
   || { fail "axis 8: cyrius port no longer appends THROUGH .gitignore -> sub/gi (rc=$rc):"; sed 's/^/      /' "$D/a8p.out" | tail -3; a=1; }
-[ "$a" = 0 ] && echo "  ok: axis 8: in-tree links are still written THROUGH, the link kept — deps --lock (locks/real.lock), update's migration (real/../real/m.cyml), cyrius fmt (../shared/a.cyr from src/), cyrfmt --write on an absolute path from another cwd, cyriusly use (in/m.cyml), port (sub/gi)"
+[ "$a" = 0 ] && echo "  ok: axis 8: in-tree links are still written THROUGH, the link kept — deps --lock (locks/real.lock), update's toolchain pin (.cyrius-toolchain -> real/tc), cyrius fmt (../shared/a.cyr from src/), cyrfmt --write on an absolute path from another cwd, cyriusly use (in/m.cyml), port (sub/gi)"
 
 # ── axis 9: the refusal prints a hostile target escaped ──
 P="$D/p9"; mklock "$P"; ln -s "../$(printf '\033')]0;owned$(printf '\007')x" "$P/cyrius.lock"
@@ -281,11 +306,11 @@ run "$P" "$D/g10.out" "$D/bin/cyrius" update
 a=0
 [ "$rc" -ne 0 ] || { fail "axis 10: cyrius update exited 0 over cyrius.cyml -> .git/commondir"; a=1; }
 [ -e "$P/.git/commondir" ] && { fail "axis 10: cyrius update CREATED .git/commondir (the repo's common dir is now: $(od -c "$P/.git/commondir" | head -1))"; a=1; }
-grep -qF "refusing to write cyrius.cyml: it is a symlink to .git/commondir, which reaches into .git, the repository's own metadata" "$D/g10.out" \
-  || { fail "axis 10: the refusal does not name the link and .git:"; sed 's/^/      /' "$D/g10.out" | head -4; a=1; }
+grep -qxF "$DANGLE" "$D/g10.out" \
+  || { fail "axis 10: the refusal does not name the dangling cyrius.cyml (a8, at the read):"; sed 's/^/      /' "$D/g10.out" | head -4; a=1; }
 [ -f "$P/cyrius.toml" ] || { fail "axis 10: cyrius.toml was deleted although the migration was refused"; a=1; }
 git -C "$P" status --porcelain > /dev/null 2>&1 || { fail "axis 10: the repository no longer reads after cyrius update"; a=1; }
-[ "$a" = 0 ] && echo "  ok: axis 10: cyrius update refuses to migrate through a dangling cyrius.cyml -> .git/commondir, by name; no commondir created, the toml kept, the repo intact"
+[ "$a" = 0 ] && echo "  ok: axis 10: cyrius update refuses a dangling cyrius.cyml -> .git/commondir at the manifest read, by name (a8); no commondir created, the toml kept, the repo intact"
 
 # axis 11: cyrius.lock -> .git/config — deps --lock AND a plain build's relock. Before the fix
 # both replaced the config with the lock (`git remote -v`: "fatal: bad config line 1").

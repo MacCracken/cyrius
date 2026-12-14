@@ -12,12 +12,11 @@
 # scalar constant has been baked since v5.11.64, and emits no code for it.
 #
 # HOW IT IS MEASURED — a differential, so it cannot pass by reading nothing. Each row builds the
-# program TWICE: the test, and a control that declares the same arrays with an all-zero list (`= { 0 }`).
-# 6.7.20: the control was the arrays with no initializer — zero globals, which the image no longer holds
-# (issues/2026-12-07-zero-initialised-globals-are-written-into-the-file.md: they follow the strings, past
-# the file), so the test (its arrays a list, in the file before the strings) and the control differed in
-# size and in every address the code held, and K and E went RED with the lists baked as they should be. An
-# all-zero list is a list too (util.cyr _gv_has_bytes), laid out where the test's is. Then:
+# program TWICE: the test, and a control that declares the same arrays with ALL-ZERO lists of the
+# same length. (6.7.20: a global with no initializer is memory only, past the file's end, and one
+# with a list keeps its image bytes even when they are all zero — so a bare `var KB[1];` control no
+# longer had the test's layout: its code addressed globals elsewhere and its image was shorter, and
+# the gate read RED on a compiler that bakes every list. CHANGELOG [6.7.20]) Then:
 #   * the two images are the SAME SIZE — a store sequence would make the test longer;
 #   * every byte that differs lies AFTER the program's `f4 f4 f4 f4` marker (the code is identical,
 #     so nothing was emitted for the lists), and exactly as many bytes differ as the lists hold
@@ -38,8 +37,11 @@
 #   2. the slot-open compiler                          -> RED, 9 checks: K0 by size, E by its code and
 #                                                         missing bytes (a PE pads to its section size), K refused
 #   3. _EMIT_GVAR_STATIC_INITS without the _gai_bake call -> RED, 10 checks: no row finds its bytes
-# (6.7.20, the all-zero-list controls: the list-less controls -> RED 9 checks on the fixed compiler, K and E by
-#  size / code / byte count — the measured state at wave 2's integration, f1864725b)
+# MUTATION LEDGER (6.7.20, the all-zero-list control; w3lib lane, K2):
+#   1. real tree (f1864725b's compiler)                -> GREEN (3 rows); the bare-declaration control
+#                                                         read RED there, 9 checks (K / E: the code
+#                                                         and the size changed, from the layout alone)
+#   2. util.cyr's _gai_bake call dropped               -> RED, 10 checks: no row finds its bytes
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 1
@@ -95,17 +97,17 @@ row() {
 
 row K0 '' 2 \
     'kernel;\nvar KB[1] = { 0x77, 0x66 };\nasm { 0xF4; 0xF4; 0xF4; 0xF4; }\n' \
-    'kernel;\nvar KB[1] = { 0 };\nasm { 0xF4; 0xF4; 0xF4; 0xF4; }\n' \
+    'kernel;\nvar KB[1] = { 0, 0 };\nasm { 0xF4; 0xF4; 0xF4; 0xF4; }\n' \
     ' 77 66 00 00 00 00 00 00 '
 
 row K '' 22 \
     'kernel;\nenum KE { KA = 0x1234567; }\nvar KB[1] = { 0x77, 0x66 };\nvar KT: u32[2] = {0x5A17C0DE, 0x0BADF00D};\nvar KN: i64[2] = {KA, KE.KA + 1};\nasm { 0xF4; 0xF4; 0xF4; 0xF4; }\nvar KP: u16[2] = {0xBEEF, 0xCAFE};\n' \
-    'kernel;\nenum KE { KA = 0x1234567; }\nvar KB[1] = { 0 };\nvar KT: u32[2] = { 0 };\nvar KN: i64[2] = { 0 };\nasm { 0xF4; 0xF4; 0xF4; 0xF4; }\nvar KP: u16[2] = { 0 };\n' \
+    'kernel;\nenum KE { KA = 0x1234567; }\nvar KB[1] = { 0, 0 };\nvar KT: u32[2] = {0, 0};\nvar KN: i64[2] = {0, 0};\nasm { 0xF4; 0xF4; 0xF4; 0xF4; }\nvar KP: u16[2] = {0, 0};\n' \
     ' 77 66 00 00 00 00 00 00 ' ' de c0 17 5a 0d f0 ad 0b ' ' 67 45 23 01 00 00 00 00 68 45 23 01 00 00 00 00 ' ' ef be fe ca '
 
 row E 'CYRIUS_TARGET_EFI=1' 18 \
     'kernel;\nvar EM[1] = { 0x67, 0x00, 0x6E, 0x00, 0x6F, 0x00 };\nvar EG[2] = { 0x8B, 0xE4, 0xDF, 0x61, 0x93, 0xCA, 0x11, 0xD2, 0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C };\nasm { 0xF4; 0xF4; 0xF4; 0xF4; }\nfn efi_main(handle, st): i64 { return load8(&EM) + load8(&EG); }\n' \
-    'kernel;\nvar EM[1] = { 0 };\nvar EG[2] = { 0 };\nasm { 0xF4; 0xF4; 0xF4; 0xF4; }\nfn efi_main(handle, st): i64 { return load8(&EM) + load8(&EG); }\n' \
+    'kernel;\nvar EM[1] = { 0, 0, 0, 0, 0, 0 };\nvar EG[2] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };\nasm { 0xF4; 0xF4; 0xF4; 0xF4; }\nfn efi_main(handle, st): i64 { return load8(&EM) + load8(&EG); }\n' \
     ' 67 00 6e 00 6f 00 00 00 ' ' 8b e4 df 61 93 ca 11 d2 aa 0d 00 e0 98 03 2b 8c '
 # E must really be the EFI image (a PE32+ with the EFI-application subsystem), or the row is x86 ELF again.
 if [ -s "$T/E.bin" ]; then

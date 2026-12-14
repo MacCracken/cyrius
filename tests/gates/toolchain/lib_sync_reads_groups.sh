@@ -16,7 +16,9 @@
 #   listing its own name that is a leaf (6.7.20's D15: `fmt = ["fmt", "vec"]` is fmt and vec);
 #   L4 one listing its own name that no leaf has (`std = ["std", "fmt"]` is fmt); L5 `cyrius
 #   update` on L1's manifest; L6 a name that is neither a group nor a snapshot leaf is still
-#   refused by name, and the group beside it is not, nothing copied.
+#   refused by name, and the group beside it is not, nothing copied. L7 / L8 (6.7.20, met in lane
+#   w3lib): a refusal the manifest read names — a refused [test] stdlib leaf (and `cyrius update`
+#   on it, L7b), a value that never closes — stops the sync: rc 1, nothing copied.
 #
 # Hermetic: a mktemp CYRIUS_HOME holding the in-tree lib/ as the pin's snapshot and the CLI built
 # FROM SOURCE. CYRIUS_GATE_CLI=<built cyrius> runs it where build/cycc is foreign; else a
@@ -26,6 +28,8 @@
 #   the CLI before the fix (no expansion in lib sync)             -> L1-L6 red (L6: "- core" named)
 #   the expansion without the snapshot dir (`_dep_expand_groups(mods, 0)`) -> L3 red
 #   the built-in `std` not registered                             -> L1 L5 red
+#   (6.7.20 w3lib) the bcb25256a CLI: a named refusal not returned  -> L7 L7b L8 red (rc 0 each;
+#                                                                      L8 synced all 114 files)
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -158,7 +162,37 @@ if [ "$rc" -eq 1 ] && grep -qxF '  - nosuchleaf' "$P.err" && ! grep -qxF '  - co
     ok "L6 stdlib = [\"core\", \"nosuchleaf\"]: refused rc 1 naming nosuchleaf alone, nothing copied"
 else bad "L6 (rc=$rc lib=$([ -d "$P/lib" ] && echo present || echo absent)): $(firsterr "$P")"; fi
 
+# ── L7 / L8: a refusal the manifest read NAMED stops the sync (6.7.20, met in lane w3lib) ───
+# Through 6.7.19 `lib sync` printed the refusal, then synced as if nothing were declared and
+# exited 0: a refused [test] stdlib leaf dropped the test scope; an unclosed value synced the
+# WHOLE snapshot. `cyrius update` runs the same sync.
+P="$W/l7"; mkp "$P" <<'EOF2'
+[deps]
+stdlib = ["string"]
+
+[test]
+stdlib = ["../evil"]
+EOF2
+run "$P" lib sync
+if [ "$rc" -eq 1 ] && grep -qF "[test] stdlib names '../evil'" "$P.err" && [ ! -d "$P/lib" ]; then
+    ok "L7 a refused [test] stdlib leaf: lib sync rc 1, nothing copied"
+else bad "L7 (rc=$rc files=$(nfiles "$P")): $(firsterr "$P")"; fi
+run "$P" update
+if [ "$rc" -eq 1 ] && [ ! -d "$P/lib" ]; then ok "L7b ... cyrius update: rc 1, nothing copied"
+else bad "L7b (rc=$rc files=$(nfiles "$P")): $(grep -v '^===' "$P.err" | head -2 | tr '\n' '|')"; fi
+P="$W/l8"; mkp "$P" <<'EOF2'
+[deps]
+stdlib = ["string"]
+
+[x]
+k = ["a"
+EOF2
+run "$P" lib sync
+if [ "$rc" -eq 1 ] && grep -qF "opens a value that never closes" "$P.err" && [ ! -d "$P/lib" ]; then
+    ok "L8 a manifest value that never closes: lib sync rc 1, nothing copied (not the whole snapshot)"
+else bad "L8 (rc=$rc files=$(nfiles "$P")): $(firsterr "$P")"; fi
+
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
-[ "$pass" -ge 6 ] || { echo "FAIL: $G: only $pass axes ran (floor 6)"; exit 1; }
-echo "PASS: $G — lib sync and update expand [groups], the built-in std and a group's own leaf as cyrius deps does"
+[ "$pass" -ge 9 ] || { echo "FAIL: $G: only $pass axes ran (floor 9)"; exit 1; }
+echo "PASS: $G — lib sync and update expand [groups], the built-in std and a group's own leaf as cyrius deps does, and stop at a refusal the manifest read named"

@@ -69,8 +69,18 @@ fn main(): i64 {
     # cyrius-deps-shipped stdlib file could not compile for any consumer reaching
     # regression_exec_in_dir3.
     #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_CX
     assert_eq(sys_chdir("/"), 0, "sys_chdir to / succeeds");
     assert_eq(sys_chdir("/tmp"), 0, "sys_chdir to /tmp succeeds");
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    # cx's guest contract routes no chdir, link, fchownat or pipe: each declines -38 without
+    # reaching the host (6.7.14's D55, docs/platform-status.md), so this file's cx build asserts
+    # the decline where the hosts assert the call. CHANGELOG [6.7.20]
+    var _cx_skip = "  SKIP (cx): sys_chdir / xlink / sys_fchownat / sys_pipe have no guest route — each declines -38\n";
+    sys_write(1, _cx_skip, strlen(_cx_skip));
+    assert_eq(sys_chdir("/"), 0 - 38, "cx: sys_chdir declines -38 (no guest route)");
+    #endif
     assert(sys_chdir("/nonexistent_cyrius_probe_dir") != 0, "sys_chdir to a missing dir fails");
     #endif
 
@@ -103,7 +113,13 @@ fn main(): i64 {
     assert_eq(xsymlink(_scratch("cyr_vr01_wrap", "/f"), _scratch("cyr_vr01_wrap", "/lnk")), 0, "xsymlink");
     var rb[256];
     assert(xreadlink(_scratch("cyr_vr01_wrap", "/lnk"), &rb, 256) > 0, "xreadlink returns a length");
+    #ifndef CYRIUS_TARGET_CX
     assert_eq(xlink(_scratch("cyr_vr01_wrap", "/f"), _scratch("cyr_vr01_wrap", "/hard")), 0, "xlink");
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    assert_eq(xlink(_scratch("cyr_vr01_wrap", "/f"), _scratch("cyr_vr01_wrap", "/hard")), 0 - 38,
+        "cx: xlink declines -38 (no guest route)");
+    #endif
 
     # ── sys_fchownat. AT_FDCWD + AT_SYMLINK_NOFOLLOW is lchown semantics — the reason this is
     # the ONE wrapped primitive of the chown family rather than the legacy trio (two of the
@@ -114,7 +130,12 @@ fn main(): i64 {
     # a socket errno rather than 0.
     #ifndef CYRIUS_TARGET_AGNOS
     var ch = sys_fchownat(AT_FDCWD, _scratch("cyr_vr01_wrap", "/f"), 0 - 1, 0 - 1, AT_SYMLINK_NOFOLLOW);
+    #ifndef CYRIUS_TARGET_CX
     assert_eq(ch, 0, "sys_fchownat(AT_FDCWD, -1, -1, NOFOLLOW) is a permitted no-op");
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    assert_eq(ch, 0 - 38, "cx: sys_fchownat declines -38 (no guest route)");
+    #endif
     #endif
 
     # ── v6.5.15: pipe / fchmod / access ─────────────────────────────────────
@@ -129,6 +150,10 @@ fn main(): i64 {
     # Assert the ROUND TRIP, not just the return code — a fixup that writes the wrong
     # register still returns 0.
     var pfds[16];
+    #ifdef CYRIUS_TARGET_CX
+    assert_eq(sys_pipe(&pfds), 0 - 38, "cx: sys_pipe declines -38 (no guest route)");
+    #endif
+    #ifndef CYRIUS_TARGET_CX
     assert_eq(sys_pipe(&pfds), 0, "sys_pipe returns 0");
     var prd = load32(&pfds);
     var pwr = load32(&pfds + 4);
@@ -142,6 +167,7 @@ fn main(): i64 {
     assert_eq(load8(&pbuf + 1) & 0xFF, 113, "pipe round-trips byte 1");
     sys_close(prd);
     sys_close(pwr);
+    #endif
 
     # fchmod: 52 was unmapped on macho, so it returned -9 (EBADF).
     var fmfd = sys_open(_scratch("cyr_vr01_wrap", "/f"), O_WRONLY, 0);
@@ -186,7 +212,7 @@ fn main(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     # 6.6.10: a named SKIP on agnos, whose peer keeps its own ABI — the corpus cross-compile
     # ratchet (tests/gates/toolchain/tcyr_corpus_cross_compiles.sh). CHANGELOG [6.6.10]
-    var _agnos_skip = "  SKIP (agnos): sys_access is a -1 stub; sys_open/sys_unlink are length-carrying\n";
+    var _agnos_skip = "  SKIP (agnos): sys_access declines -38; sys_open/sys_unlink are length-carrying\n";
     sys_write(1, _agnos_skip, strlen(_agnos_skip));
     #endif
     #ifndef CYRIUS_TARGET_AGNOS

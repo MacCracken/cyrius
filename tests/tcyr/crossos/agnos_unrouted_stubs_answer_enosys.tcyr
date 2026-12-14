@@ -1,0 +1,61 @@
+# agnos_unrouted_stubs_answer_enosys.tcyr — 6.7.20 (a5): the agnos peer's `sys_fstat` and
+# `sys_access` have no route — agnos has no fstat-by-fd number and no access(2) — so both decline
+# with -ENOSYS (-38), the guide's rule for a stdlib wrapper with no route on agnos, as the same
+# peer's sys_fstatat / sys_ioctl / sys_ppoll do. Through 6.7.19 both answered -1, which reads as
+# EPERM ("not permitted") for a call that does not exist there. The filed repro
+# (`var r = sys_fstat(0, &st); syscall(SYS_EXIT, 0 - r);`) exited 1 on agnos; it exits 38 now. A
+# stub writes nothing: the stat buffer keeps what the caller stored. agnos runs only in its VM, so
+# tests/gates/platform/agnos_peer_fake_kernel.sh (axis 16) runs this file's agnos build whole
+# under the fake kernel.
+#
+# Off agnos the same names are the real calls, and each row pins an answer a decline never gives:
+# access(".") is 0 on every host, and access of an absent path is negative but not -38. fstat of
+# an fd this file opened is 0 on Linux and macOS. On cx sys_fstat declines with -38 (the guest
+# contract: a host's struct stat is not the guest's layout) while sys_access reaches the host.
+# Windows has no sys_fstat wrapper. CHANGELOG [6.7.20]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+var st[256];        # at least STAT_BUFSZ on every peer
+store64(&st, 0x5A5A);
+
+#ifdef CYRIUS_TARGET_AGNOS
+test_group("agnos: sys_fstat and sys_access have no route and decline with -ENOSYS (-38)");
+assert_eq(sys_fstat(0, &st), 0 - 38, "sys_fstat(0) is -38 (the filed repro; was -1)");
+assert_eq(sys_fstat(1, &st), 0 - 38, "sys_fstat(1) is -38: no fd has a route");
+assert_eq(sys_fstat(0 - 1, &st), 0 - 38, "sys_fstat(-1) is -38 too, not a bad-fd answer");
+assert_eq(load64(&st), 0x5A5A, "sys_fstat leaves the stat buffer as it was");
+assert_eq(sys_access("/nonexistent", 0), 0 - 38, "sys_access of an absent path is -38 (was -1)");
+assert_eq(sys_access("/", 0), 0 - 38, "sys_access(\"/\", F_OK) is -38: no probe answers present");
+assert_eq(sys_access("/", 1), 0 - 38, "sys_access(\"/\", X_OK) is -38: the mode changes nothing");
+assert(sys_access("/dev/tpmrm0", 0) != 0, "a sigil-shaped F_OK probe reads absent (!= 0)");
+assert(sys_access("/dev/tpm0", 0) < 0, "and absent to a `< 0` test");
+#endif
+
+#ifndef CYRIUS_TARGET_AGNOS
+test_group("off agnos sys_access is the real call");
+assert_eq(sys_access(".", 0), 0, "sys_access(\".\", F_OK) finds the working directory");
+var ra = sys_access("/cyrius_no_such_path_6720_a5", 0);
+assert_lt(ra, 0, "sys_access of an absent path is negative");
+assert_neq(ra, 0 - 38, "and it is the host's answer, not a decline");
+#ifdef CYRIUS_TARGET_CX
+test_group("cx: sys_fstat is not served (-38)");
+println("SKIP: cx - sys_fstat declines with -ENOSYS in the guest contract; its real-call row is native");
+assert_eq(sys_fstat(1, &st), 0 - 38, "cx: sys_fstat declines");
+assert_eq(load64(&st), 0x5A5A, "cx: the stat buffer is left as it was");
+#endif
+#ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_WIN
+test_group("off agnos, Windows and cx sys_fstat is the real call");
+var fd = sys_open(".", 0, 0);           # O_RDONLY
+assert_gte(fd, 0, "the working directory opens read-only");
+assert_eq(sys_fstat(fd, &st), 0, "sys_fstat of an open fd succeeds");
+assert_eq(sys_close(fd), 0, "the fd closes");
+#endif
+#endif
+#endif
+
+var r = assert_summary();

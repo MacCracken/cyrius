@@ -325,11 +325,10 @@ fn _net_wsa_nbio(fd, on): i64 {
 fn _net_os_send(fd, buf, len): i64 {
     #ifdef CYRIUS_TARGET_WIN
     if (_win_fd_aliases(fd) == 1) { return 0 - 9; }    # never a descriptor (6.7.16)
-    # At most 1 GiB per request (_io_rw_chunk): send() takes an int length, and on real Windows a
-    # send of INT_MAX bytes fails WSAENOBUFS (-10055, measured on cass, so sock_send_all of a 2 GiB
-    # buffer failed) where 1 GiB is taken whole. A short write is legal. CHANGELOG [6.7.19]
-    len = _io_rw_chunk(len);
-    var n = syscall(0xF047, fd, buf, len, 0);
+    # At most 16 MiB per request (_win_send_chunk): Windows copies a send whole into kernel memory
+    # and refuses one it cannot cover with WSAENOBUFS (-10055) — a send of 1 GiB on a busy box
+    # (measured on cass). A short write is legal. CHANGELOG [6.7.20]
+    var n = syscall(0xF047, fd, buf, _win_send_chunk(len), 0);
     if (n < 0) { return _net_wsa_io_err(); }
     return n;
     #endif
@@ -345,7 +344,9 @@ fn _net_os_send(fd, buf, len): i64 {
 fn _net_os_recv(fd, buf, len): i64 {
     #ifdef CYRIUS_TARGET_WIN
     if (_win_fd_aliases(fd) == 1) { return 0 - 9; }    # never a descriptor (6.7.16)
-    len = _io_rw_chunk(len);                       # recv takes an int length; as the send (6.7.19)
+    # recv takes an int length: at most 1 GiB (6.7.19), not the send's 16 MiB — a recv's length is
+    # no kernel demand (_win_send_chunk). CHANGELOG [6.7.20]
+    len = _io_rw_chunk(len);
     var n = syscall(0xF048, fd, buf, len, 0);
     if (n < 0) { return _net_wsa_io_err(); }
     return n;

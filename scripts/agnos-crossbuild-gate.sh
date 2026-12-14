@@ -255,8 +255,8 @@ fn main(): i64 {
     var m = mutex_new();              # sync.cyr agnos no-op mutex (was undefined pre-6.2.35)
     mutex_lock(m);
     mutex_unlock(m);
-    var a = sys_access("/dev/tpmrm0", 0);  # agnos sys_access stub (fail-closed -1)
-    return (m - m) + (a + 1);
+    var a = sys_access("/dev/tpmrm0", 0);  # agnos sys_access stub (declines -38)
+    return (m - m) + (a + 38);
 }
 CYR
 build/cyrius build --agnos "$W/_agnos_sync_gate.cyr" "$W/_agnos_sync_gate.out" >"$W/_agnos_sync_gate.log" 2>&1 \

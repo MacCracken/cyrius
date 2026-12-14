@@ -205,7 +205,7 @@ var _mf_buf = 0;          # the manifest's TOML header (a CYML body after a `---
 var _mf_len = 0;
 var _mf_state = 0;        # 0 = not read yet, 1 = loaded, 2 = no manifest, 3 = refused
 var _mf_path = 0;
-var _mf_quiet = 0;        # 1 inside `_mf_probe`: a manifest that cannot be read is not named
+var _mf_quiet = 0;        # 1 inside `_mf_probe`: a value that never closes is not named
 var _toml_bad = 0;        # set by a getter: the key is PRESENT but its value is malformed / mistyped
 var _toml_unclosed = 0;   # set by a skip that ran off the end: a `"""` / `'''` string, array or inline table
 
@@ -592,35 +592,141 @@ fn _mf_unclosed(): i64 {
     return 0;
 }
 
-# Load ./cyrius.cyml (legacy: ./cyrius.toml) WHOLE, once per process (nothing in the CLI changes
-# directory, and the one in-process manifest write — `cyrius update`'s toml migration — writes the
-# same TOML). Returns 1 when loaded, 0 when there is no manifest, -1 when it exists and could not
-# be read, is larger than 16 MiB or holds a value that never closes (named once).
-fn _mf_load(): i64 {
-    if (_mf_state == 1) { return 1; }
-    if (_mf_state == 2) { return 0; }
-    if (_mf_state == 3) { return 0 - 1; }
-    var path = "cyrius.cyml";
-    if (file_exists(path) == 0) { path = "cyrius.toml"; }
-    if (file_exists(path) == 0) {
-        _mf_state = 2;
-        return 0;
-    }
-    _mf_path = path;
+# ⛔ 6.7.20 (a8) — A MANIFEST THAT EXISTS AND CANNOT BE READ IS REFUSED BY NAME, never read as
+# "no manifest". Every manifest probe was `file_exists` (lib/io.cyr), which OPENS the file and
+# answers 0 for any failure, so `chmod 000 cyrius.cyml` read as no manifest: `cyrius deps` and
+# `distlib` said "no cyrius.cyml or cyrius.toml found", `cyrius build` printed its usage, `cyrius
+# test` compiled without the [deps] prepend, `cyrius update` synced the whole snapshot, and the
+# pin redirect ran this wrapper's own toolchain. A dependency's unreadable manifest (its transitive
+# [deps.X]) and a test.cyml were skipped the same way. Now each manifest is read ONCE through
+# `_mf_read_named`, and only an open that says the name is not there (`_mf_absent`) means absent.
+# CHANGELOG [6.7.20]
+
+var _mf_rd_path = 0;      # the manifest `_mf_read_in` found (cyrius.cyml or cyrius.toml), named or read
+var _mf_rd_err = 0;       # the negative errno of the read `_mf_read_file` last refused
+
+# 1 when a read of `path` that failed with the negative errno `e` means NOTHING stands at that
+# name: ENOENT (or ENOTDIR — a file where a directory was) and no symlink there. A symlink whose
+# target is missing also answers ENOENT, but the name exists: it is refused, never taken as absent
+# (6.6.20's toml migration wrote through exactly such a dangling `cyrius.cyml`).
+fn _mf_absent(path, e): i64 {
+    if (e != 0 - 2 && e != 0 - 20) { return 0; }
+    if (is_symlink(str_from(path)) == 1) { return 0; }
+    return 1;
+}
+
+# Why a manifest that exists could not be read (`e`: its read's negative errno), as the reason of
+# "cannot read <path>: <why>". A directory reads EISDIR on Linux and macOS and EACCES on Windows
+# (CreateFileW opens no directory for reading), so it is named from the name, the same everywhere.
+fn _mf_why(path, e): i64 {
+    if (e == 0 - 27) { return "it is larger than 16 MiB, the manifest cap"; }   # file_read_whole_max's -EFBIG
+    var sb = str_builder_new();
+    if (is_dir(str_from(path)) == 1) { str_builder_add_cstr(sb, "it is a directory"); }
+    elif (e == 0 - 2) { str_builder_add_cstr(sb, "it is a symlink whose target does not exist"); }
+    elif (e == 0 - 13) { str_builder_add_cstr(sb, "permission denied"); }
+    elif (e == 0 - _mf_eloop()) { str_builder_add_cstr(sb, "a symlink loop"); }
+    else { str_builder_add_cstr(sb, "the read failed"); }
+    str_builder_add_cstr(sb, " (errno ");
+    str_builder_add_int(sb, 0 - e);
+    str_builder_add_cstr(sb, ")");
+    return str_data(str_builder_build(sb));
+}
+
+# ELOOP: 62 on Darwin, 40 on Linux. Windows has none: CreateFileW refuses a symlink loop
+# ERROR_CANT_RESOLVE_FILENAME (1921), which the PE open answers -1 (no row in its table), so there
+# the loop is "the read failed (errno 1)" (measured on cass).
+fn _mf_eloop(): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 62;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return 40;
+    #endif
+}
+
+# The manifest file `path` READ: its TOML header (a leading BOM stepped over, a CYML body after
+# `---` cut, NUL-terminated) with the length at *np; 0 when nothing stands at that name
+# (`_mf_absent`); or -1, nothing printed, when one exists and cannot be read (its read's negative
+# errno in `_mf_rd_err`, for `_mf_unreadable`).
+fn _mf_read_file(path, np): i64 {
     var n = 0;
     var b = file_read_whole_max(path, _MF_MAX, &n);
     if (b == 0) {
-        _mf_state = 3;
-        if (_mf_quiet == 1) { return 0 - 1; }
-        if (n == 0 - 27) { _err_ctx("the manifest is larger than 16 MiB; refusing to read it", path); }
-        else { _err_ctx("cannot read the manifest", path); }
+        if (_mf_absent(path, n) == 1) { return 0; }
+        _mf_rd_err = n;
         return 0 - 1;
     }
     var bom = _mf_bom_len(b, n);
     b = b + bom;
-    n = n - bom;
-    _mf_len = _mf_header_len(b, n);
-    store8(b + _mf_len, 0);
+    n = _mf_header_len(b, n - bom);
+    store8(b + n, 0);
+    store64(np, n);
+    return b;
+}
+
+# "cannot read <path>: <why>" for the read `_mf_read_file` just refused (the path shown escaped: a
+# dependency's comes from a manifest).
+fn _mf_unreadable(path): i64 {
+    return _cat2(_cat2("cannot read ", _shown(path)), _cat2(": ", _mf_why(path, _mf_rd_err)));
+}
+
+# `_mf_read_file`, with a refusal NAMED: "error: cannot read <path>: <why>".
+fn _mf_read_named(path, np): i64 {
+    var b = _mf_read_file(path, np);
+    if (b < 0) { _err(_mf_unreadable(path)); }
+    return b;
+}
+
+# The manifest of directory `dir` (0: the project's, the bare names) READ, as `_mf_read_named`
+# answers: `dir`/cyrius.cyml, else the legacy `dir`/cyrius.toml — the toml only when NOTHING stands
+# at the cyml's name. Its path is left in `_mf_rd_path`.
+fn _mf_read_in(dir, np): i64 {
+    var path = "cyrius.cyml";
+    if (dir != 0) { path = _cat2(dir, "/cyrius.cyml"); }
+    var b = _mf_read_named(path, np);
+    if (b == 0) {
+        path = "cyrius.toml";
+        if (dir != 0) { path = _cat2(dir, "/cyrius.toml"); }
+        b = _mf_read_named(path, np);
+    }
+    _mf_rd_path = path;
+    return b;
+}
+
+# 1 when something stands at `path` for `_mf_read_named` to read or refuse — anything but
+# `_mf_absent`'s nothing-there. The test.cyml walks collect with it, so an unreadable test.cyml
+# reaches the read that names it instead of being passed over (`file_exists` answered 0).
+fn _mf_present(path): i64 {
+    var fd = file_open(path, 0, 0);
+    if (fd >= 0) {
+        file_close(fd);
+        return 1;
+    }
+    if (_mf_absent(path, fd) == 1) { return 0; }
+    return 1;
+}
+
+# Load ./cyrius.cyml (legacy: ./cyrius.toml) WHOLE, once per process (nothing in the CLI changes
+# directory, and the one in-process manifest write — `cyrius update`'s toml migration — writes the
+# same TOML). Returns 1 when loaded, 0 when there is no manifest, -1 when it holds a value that
+# never closes (named once). One that exists and cannot be read — permission, a directory, a
+# symlink to nothing, past 16 MiB — is named and the CLI EXITS 1 (6.7.20's a8): the first read is
+# normally the pin redirect's, before any verb, and a manifest whose pin cannot be read must not
+# run this wrapper's own toolchain (the malformed-pin rule, cbt/deps/pin.cyr). A verb that went on
+# would read it as no manifest (`update` / `lib sync` then sync the whole snapshot). CHANGELOG [6.7.20]
+fn _mf_load(): i64 {
+    if (_mf_state == 1) { return 1; }
+    if (_mf_state == 2) { return 0; }
+    if (_mf_state == 3) { return 0 - 1; }
+    var n = 0;
+    var b = _mf_read_in(0, &n);
+    if (b == 0) {
+        _mf_state = 2;
+        return 0;
+    }
+    _mf_path = _mf_rd_path;
+    if (b < 0) { _cbt_exit(1); }
+    _mf_len = n;
     _mf_buf = b;
     if (_mf_unclosed() != 0) {
         _mf_state = 3;
@@ -632,26 +738,27 @@ fn _mf_load(): i64 {
 
 # The project manifest's name — cyrius.cyml, else the legacy cyrius.toml — loaded whole by
 # `_mf_load` into `_mf_buf` / `_mf_len`; 0 after naming why not: "no cyrius.cyml or cyrius.toml
-# found", or `_mf_load`'s own reason and then "cannot read manifest". The preamble of the verbs
-# that cannot run without one (`cyrius deps`, `distlib`, `distlib --all`), which carried three
-# copies of it. CHANGELOG [6.7.20]
+# found", or `_mf_load`'s own refusal, named once (a second "cannot read manifest" line followed it
+# through 6.7.19). The preamble of the verbs that cannot run without one (`cyrius deps`, `distlib`,
+# `distlib --all`). CHANGELOG [6.7.20]
 fn _mf_require(): i64 {
-    var mf = "cyrius.cyml";
-    if (file_exists(mf) == 0) { mf = "cyrius.toml"; }
-    if (file_exists(mf) == 0) {
+    var ml = _mf_load();
+    if (ml == 0) {
         _err("no cyrius.cyml or cyrius.toml found");
         return 0;
     }
-    if (_mf_load() != 1) { _err("cannot read manifest"); return 0; }
-    return mf;
+    if (ml < 0) { return 0; }
+    return _mf_path;
 }
 
 # `_mf_load` for a question that HAS an answer without the manifest: 1 / 0 as `_mf_load` answers,
-# or -1 — nothing printed — when the manifest exists and cannot be read. That failure is then
+# or -1 — nothing printed — when the manifest holds a value that never closes. That failure is then
 # forgotten (`_mf_state` back to 0), so the next `_mf_load` reads the file again and names it. The
 # coverage verb asks it to learn whether `[coverage] exec` turns its exec mode on: with `--programs`
 # and no `--exec`, 6.7.9 read no manifest at all, and a text run must not start failing for one
 # (the user's decision: `[coverage] programs` keeps meaning TEXT coverage). CHANGELOG [6.7.10]
+# A manifest that exists and cannot be READ is not that: it is refused like every read of one
+# (`_mf_load`, 6.7.20's a8). CHANGELOG [6.7.20]
 fn _mf_probe(): i64 {
     _mf_quiet = 1;
     var r = _mf_load();
@@ -2052,8 +2159,15 @@ fn _tc_resolve_leaves(): i64 {
         var cy = vec_get(cf, ci);
         ci = ci + 1;
         var cn = 0;
-        var cb = _tc_cyml_read(cy, &cn);
-        if (cb == 0) { return 0 - 1; }
+        var cb = _mf_read_file(cy, &cn);
+        if (cb == 0) { continue; }        # gone since the walk listed it
+        if (cb < 0) {
+            # 6.7.20 (a8): WARNED by name, as a directory the walk cannot list is: a build must not
+            # fail on a file under tests/, and the units under it fail by name when they run (`_tc_eff`).
+            var why = " — its [test] stdlib is not vendored; the units under it fail when they run";
+            _warn(_cat2(_mf_unreadable(cy), why));
+            continue;
+        }
         if (_tc_leaves_into(out, cb, cn, cy) != 0) { return 0 - 1; }
     }
     if (vec_len(out) == 0) { return 0; }
@@ -2238,20 +2352,6 @@ fn _tc_parent(dir): i64 {
     return d;
 }
 
-# A test.cyml's TOML (BOM stepped over, a CYML body after `---` cut) at *np, or 0 after naming a
-# file that cannot be read.
-fn _tc_cyml_read(path, np): i64 {
-    var n = 0;
-    var b = file_read_whole_max(path, _MF_MAX, &n);
-    if (b == 0) { _err_ctx("cannot read the test configuration (or it is past 16 MiB)", path); return 0; }
-    var bom = _mf_bom_len(b, n);
-    b = b + bom;
-    n = _mf_header_len(b, n - bom);
-    store8(b + n, 0);
-    store64(np, n);
-    return b;
-}
-
 # A test.cyml holds [test] and [test.embed] only: another table is refused by name, [test] files
 # too (the project's, in cyrius.cyml); a [test] key nothing reads is warned. 0, or 1 after naming.
 fn _tc_cyml_check(buf, n, label): i64 {
@@ -2334,11 +2434,11 @@ fn _tc_eff(dir): i64 {
     var r = outer;
     if (outer != 0) {
         var cy = _tc_cyml_path(dir);
-        if (file_exists(cy) == 1) {
+        var n = 0;
+        var b = _mf_read_named(cy, &n);   # 6.7.20 (a8): an unreadable test.cyml is named, not skipped
+        if (b != 0) {
             r = 0;
-            var n = 0;
-            var b = _tc_cyml_read(cy, &n);
-            if (b != 0 && _tc_cyml_check(b, n, cy) == 0) {
+            if (b > 0 && _tc_cyml_check(b, n, cy) == 0) {
                 # its [test.embed] NAMEs are distinct from every one in scope above it
                 var seen = vec_new();
                 if (_mf_state == 1) { seen = _toml_section_keys(_mf_buf, _mf_len, "embed"); }
@@ -2380,7 +2480,7 @@ fn _tc_cyml_walk(dir, out, depth): i64 {
     if (depth > 64) { return 0; }
     if (is_dir(str_from(dir)) == 0 || is_symlink(str_from(dir)) == 1) { return 0; }
     var cy = _cat2(dir, "/test.cyml");
-    if (file_exists(cy) == 1 && _dep_list_has(out, cy) == 0) { vec_push(out, cy); }
+    if (_mf_present(cy) == 1 && _dep_list_has(out, cy) == 0) { vec_push(out, cy); }
     var ents = vec_new();
     if (dir_list_checked(str_from(dir), ents) < 0) {
         _warn(_cat2(_cat2("cannot list directory: ", dir), " — a test.cyml in it is not read by the resolve"));
@@ -2399,7 +2499,7 @@ fn _tc_cyml_walk(dir, out, depth): i64 {
 fn _tc_cyml_files(): i64 {
     if (_tc_cyml_found != 0) { return _tc_cyml_found; }
     var out = vec_new();
-    if (file_exists("test.cyml") == 1) { vec_push(out, "test.cyml"); }
+    if (_mf_present("test.cyml") == 1) { vec_push(out, "test.cyml"); }
     _tc_cyml_walk("tests", out, 0);
     _tc_cyml_walk("benches", out, 0);
     _tc_cyml_walk("fuzz", out, 0);
@@ -2421,7 +2521,7 @@ fn _tc_cyml_files(): i64 {
         i = i + 1;
         while (d != 0 - 1 && load8(d) != 0) {
             var cy = _tc_cyml_path(d);
-            if (file_exists(cy) == 1 && _dep_list_has(out, cy) == 0) { vec_push(out, cy); }
+            if (_mf_present(cy) == 1 && _dep_list_has(out, cy) == 0) { vec_push(out, cy); }
             d = _tc_parent(d);
         }
     }

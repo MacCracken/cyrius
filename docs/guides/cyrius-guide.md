@@ -6013,6 +6013,27 @@ escapes, `'…'` verbatim, `true`/`false`, arrays (multi-line, with comments); a
 a `---` line is prose, never configuration. Keys compare whole — `dev-stdlib` is not `stdlib`,
 `test-only` is not `test` — and that holds in `[deps.NAME]` too, where `path` / `git` / `tag` /
 `target` must be TOML strings (`tag = 'v1'` reads `v1`; a bare `tag = v1` is refused by name).
+`[deps] stdlib` is a leaf name or an array of leaf names; any other value (`5`, `[5]`, `true`, an
+inline table) is refused by name by `cyrius deps`, its dry run, the auto resolve of `build` / `test`
+and `cyrius lib sync`, before anything is written — no named dependency is vendored (6.7.20;
+through 6.7.19 it read as no declaration — `lib sync` then synced the whole snapshot).
+
+**A manifest that exists and cannot be read is refused by name, never read as "no manifest"
+(6.7.20).** `cyrius.cyml` — or, when nothing stands at that name, the legacy `cyrius.toml` — that
+the CLI cannot open or read stops every verb that reads a manifest with `error: cannot read
+cyrius.cyml: <why>` and exit 1: permission denied (on the file, or on the project directory), a
+directory by that name, a symlink to nothing or a symlink loop (on Windows, which has no ELOOP,
+`the read failed (errno 1)`), or a file past 16 MiB. The pin
+redirect reads the manifest before any verb (it is how `[package] cyrius` picks the toolchain), so
+in such a project every verb refuses — `--version` and `help` too — rather than run this CLI's own
+toolchain. Only a name that does not exist at all (ENOENT, no symlink there) is "no manifest". A
+dependency's manifest follows the same rule (named, and the resolve fails with no `cyrius.lock`
+written; `deps --dry-run` and local mode too), and so does a `test.cyml` (below); `cyriusly use`
+names it in the same words. Through 6.7.19
+`chmod 000 cyrius.cyml` read as no manifest: `cyrius deps` said "no cyrius.cyml or cyrius.toml
+found", `cyrius build` printed its usage, `cyrius test` compiled without the `[deps]` prepend,
+`cyrius update` synced the whole snapshot (and, beside a `cyrius.toml`, replaced the unreadable
+`cyrius.cyml` with it), and a dependency's own `[deps.X]` went unresolved in silence.
 
 **The environment is read whole, once (6.7.20).** Every variable the CLI honours is found wherever
 it sits in the environment — through 6.7.19 a `CYRIUS_TEST_TIMEOUT`, `TMPDIR` or
@@ -6328,7 +6349,9 @@ CAPTURE = "capture.bin"        # tests/net/capture.bin — paths are relative to
 - `cyrius deps` (every resolve) vendors the `stdlib` leaves of the `test.cyml` beside
   `cyrius.cyml`, of every one under `tests/`, `benches/` and `fuzz/`, and of those on the way to
   `[test] files`. A `test.cyml` elsewhere still applies when its unit runs; a leaf it names that
-  the resolve did not vendor is named. A directory the resolve cannot list is warned by name.
+  the resolve did not vendor is named. A directory the resolve cannot list is warned by name, and so
+  is a `test.cyml` it cannot read (6.7.20); a unit under an unreadable `test.cyml` fails by name
+  (`error: cannot read tests/net/test.cyml: <why>`) instead of running without its `[test]`.
 - However the unit is spelt, it is one directory and one chain: `tests/net/x.tcyr`,
   `./tests/./net/x.tcyr`, the absolute `<project>/tests/net/x.tcyr` and, on Windows,
   `tests\net\x.tcyr` all read `tests/net/test.cyml` and the levels above it, each once. An absolute
@@ -6896,7 +6919,10 @@ and without it a raw `cycc` prints nothing new. The PE and Mach-O compilers have
 the snapshot of the manifest's `[package].cyrius` pin (the CLI's own version when the manifest pins
 none) — `cyrius update --full` takes the whole snapshot — with lib sync's lock guard and re-lock,
 and it writes that version into an existing `.cyrius-toolchain`. (Until 6.7.12 it copied every
-file of `$CYRIUS_HOME/current`'s snapshot, whatever the manifest declared or pinned.) Then `update`
+file of `$CYRIUS_HOME/current`'s snapshot, whatever the manifest declared or pinned.) A manifest
+the read refuses by name — a value that never closes, a `[test] stdlib` leaf that is not a leaf
+name — stops `lib sync` and `update` there, rc 1, nothing copied (6.7.20; through 6.7.19 each
+printed its error, synced as if nothing were declared — the whole snapshot — and exited 0). Then `update`
 re-fetches each UNTAGGED dependency — it floats by design, and the cache froze it at its first
 fetch — re-resolves the manifest (`lib/` + `cyrius.lock`), and lists each root dependency's newer
 version tags, newest first: `sigil: 3.9.9 pinned; newer tags: 3.10.0, 3.9.10 (cyrius.cyml is not
@@ -11140,7 +11166,8 @@ The rules, in order:
    `sock_set_nonblocking` is the same call under a socket name. A socket that must deliver a
    whole buffer uses `sock_send_all(fd, buf, len)`, which completes or reports a short write
    (`len` or -errno) — a bare `sock_send` / `sys_write` can return fewer bytes under
-   SO_SNDTIMEO or a signal.
+   SO_SNDTIMEO or a signal, past 1 GiB a call, and on Windows past 16 MiB a call (6.7.20:
+   Windows copies a send whole into kernel memory and refuses a large one `WSAENOBUFS`).
 
 Same trap on the other side: `var SYS_FOO = <x86 number>` in your own source SHADOWS the
 stdlib's arch-aware definition (last definition wins), so it is right on x86 and wrong
@@ -11201,6 +11228,10 @@ everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
   `sock_set_recv_timeout` / `sock_set_send_timeout`
 - `sys_ppoll`, `sys_ioctl` and `sys_fstatat` link but decline -38 (6.7.9 — no agnos number is
   minted for them), so portable source that names them compiles without an `#ifdef`
+- `fstat` by fd and `access(2)`: agnos has neither, so `sys_fstat` and `sys_access` link and
+  decline -38 for every fd, path and mode (they answered -1 — EPERM — through 6.7.19; 6.7.20's
+  a5). A caller testing `< 0` / `!= 0` reads "absent" either way; stat a PATH with `sys_stat` /
+  `sys_lstat` (`tests/tcyr/crossos/agnos_unrouted_stubs_answer_enosys.tcyr`)
 - The `cyrius` CLI: built for agnos (6.6.17) it answers `version` and `help` only — its verbs
   run cycc as a child process through fork / execve / waitpid. Compile with `cycc` directly
 

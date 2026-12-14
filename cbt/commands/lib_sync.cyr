@@ -9,10 +9,17 @@
 # name against the snapshot `src_dir`): they were taken for leaf stems, so `stdlib = ["std"]`,
 # which deps resolves, made `lib sync` and `cyrius update` refuse "std" as not in the snapshot.
 # CHANGELOG [6.7.20]
+# -1 after a refusal is NAMED — a manifest value that never closes, a mistyped `[deps] stdlib`, a
+# refused `[test] stdlib` leaf:
+# through 6.7.19 each printed its error and `lib sync` (and `cyrius update`) then synced as if
+# nothing were declared — the WHOLE snapshot for an unclosed manifest — and exited 0. CHANGELOG [6.7.20]
 fn _libsync_declared_mods(src_dir): i64 {
     # 6.6.17: the WHOLE manifest through the one reader (this read 32,767 bytes).
-    if (_mf_load() != 1) { return 0; }
+    var ml = _mf_load();
+    if (ml < 0) { return 0 - 1; }
+    if (ml == 0) { return 0; }
     var mods = _dep_declared_stdlib(_mf_buf, _mf_len);
+    if (mods < 0) { return 0 - 1; }
     if (mods != 0) {
         _dep_parse_groups(_mf_buf, _mf_len);
         _dep_register_default_std_group();
@@ -20,6 +27,7 @@ fn _libsync_declared_mods(src_dir): i64 {
     }
     # 6.7.6 (part T): the test scope's leaves are vendored into lib/ too, so `lib sync` refreshes them
     var tl = _tc_resolve_leaves();
+    if (tl < 0) { return 0 - 1; }
     if (tl > 0) { mods = _tc_cat(mods, tl); }
     if (mods != 0 && vec_len(mods) > 0) { return mods; }
     return 0;
@@ -358,6 +366,7 @@ fn cmd_lib_sync(): i64 {
     var declared = 0;
     if (_lib_sync_full == 0) {
         declared = _libsync_declared_mods(src_dir);
+        if (declared < 0) { return 1; }   # named above; nothing written (6.7.20)
         if (declared != 0) { if (vec_len(declared) == 0) { declared = 0; } }
     }
     # 6.6.10: an unlistable snapshot is an error by name, not "copied 0 files".
