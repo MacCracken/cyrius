@@ -473,7 +473,7 @@ fn _sub_more(S): i64 {
 fn _addr_field_post(S, ti0): i64 {
     if (PEEKT(S) != 41) { return 0; }
     if (TOKTYP(S, ti0) != 27) { return 0; }
-    _psub_err(S, ": the address of a field is not taken", 0 - 1, " - write `&x + offset` or reach it through a `*T`", "", 0);
+    _aff_say(S, ti0);   # 6.7.21: the advice for the base it names
     while (PEEKT(S) == 41) {
         var t = TOKTYP(S, GTI(S) + 1);
         if (t != 2) { if (t != 1) { STI(S, GTI(S) + 1); return _addr_field_val(S); } }
@@ -486,6 +486,97 @@ fn _addr_field_val(S): i64 {
     EMOVI(S, 0);
     SPSC(S, 0);
     return 0;
+}
+# ⛔ 6.7.21 — THE REFUSAL'S ADVICE IS RIGHT FOR THE BASE IT NAMES (issues/2026-12-02-field-offset-advice-is-wrong-for-a-
+# typed-pointer.md, with the user's D7, 2026-12-14). "write `&x + offset`" is right for a struct value and wrong for
+# the pointer library code holds its records by: with `p: *Bone`, `p + 40` steps 40 Bones and `&p + 40` is 40 bytes
+# past p's own slot — both silent. The advice reads the base x (token ti0 + 1, `_hl_name_ty`): a `*T` (a local,
+# parameter, capture or global) "'p' is a '*Bone': `p + n` steps n records and `&p` is the pointer's own address; add
+# `offsetof(Bone, rot.y)` to an untyped copy"; a handle (its slot holds the address) "write `h + offsetof(Bone,
+# rot.y)`"; an inline value "write `&o + offsetof(Bone, rot.y)`" — the path as written, when each step is a field and
+# all but the last are inline structs (`_aff_path_ok`); else `offsetof(T, f)` with both readings. Once, at the `.`,
+# latched in sync, as before. CHANGELOG [6.7.21]
+fn _aff_say(S, ti0): i64 {
+    if (_panic == 1) { return 0; }
+    _refuse_in_sync(S);
+    if (_derr_seen(GTI(S), "_aff_say", ti0, 1) == 1) { return 0; }
+    var nt = ti0 + 1;
+    var sid = 0;
+    if (TOKTYP(S, nt) == 2) { sid = _hl_name_ty(S, TOKVAL(S, nt)); }
+    var k = 0;
+    if (sid > 0) { if (_aff_path_ok(S, sid, ti0 + 2) == 1) { k = _aff_kind(S, TOKVAL(S, nt), sid, _hl_cp); } }
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": the address of a field is not taken - ");
+    if (k == 0) { PRSTR("write `&x + offsetof(T, f)` for a struct value x, or add `offsetof(T, f)` to an untyped copy of a pointer (`var a = p; a + offsetof(T, f)`)"); }
+    elif (k == 1) {
+        _aff_tx(S, "write `&", nt, " + ");
+        _aff_ofs(S, sid, ti0, "`");
+    } elif (k == 2) {
+        _aff_tx(S, "'", nt, "' is a '*");
+        _sn_pr(S, sid);
+        _aff_tx(S, "': `", nt, " + n` steps n records and `&");
+        _aff_tx(S, "", nt, "` is the pointer's own address; add `");
+        _aff_ofs(S, sid, ti0, "` to an untyped copy (`var a = ");
+        _aff_tx(S, "", nt, "; a + ");
+        _aff_ofs(S, sid, ti0, "`)");
+    } else {
+        _aff_tx(S, "'", nt, "' is a handle to a '");
+        _sn_pr(S, sid);
+        _aff_tx(S, "' and `&", nt, "` is the handle's own slot; write `");
+        _aff_tx(S, "", nt, " + ");
+        _aff_ofs(S, sid, ti0, "`");
+    }
+    _ew("\n", 1);
+    _err_excerpt(S);
+    _had_error = 1;
+    _panic = 1;
+    return 0;
+}
+# 1 a struct value (its `&` is the struct), 2 a `*T` (`cp`), 3 a handle (its `&` is the slot holding the address).
+fn _aff_kind(S, noff, sid, cp): i64 {
+    if (cp == 1) { return 2; }
+    if (_hl_amp_in(S, noff, sid) == sid) { return 1; }
+    return 3;
+}
+# `a`, the name at token nt, `b`.
+fn _aff_tx(S, a, nt, b): i64 {
+    PRSTR(a);
+    PRSTR(S + 0xEC00000 + TOKVAL(S, nt));
+    PRSTR(b);
+    return 0;
+}
+# `offsetof(T, f.g)` of struct `sid` and the path after the base at token ti0 + 1, then `tail`.
+fn _aff_ofs(S, sid, ti0, tail): i64 {
+    PRSTR("offsetof(");
+    _sn_pr(S, sid);
+    PRSTR(", ");
+    var i = ti0 + 2;
+    while (TOKTYP(S, i) == 41) {
+        if (i > ti0 + 2) { PRSTR("."); }
+        PRSTR(S + 0xEC00000 + TOKVAL(S, i + 1));
+        i = i + 2;
+    }
+    PRSTR(")");
+    PRSTR(tail);
+    return 0;
+}
+# 1 = the steps from the `.` at token i are `.f.g..` of struct `sid` that offsetof takes: each a field (no method, no
+# tuple index, no index after it), all but the last an inline struct (`_ofs_inl`).
+fn _aff_path_ok(S, sid, i): i64 {
+    while (TOKTYP(S, i) == 41) {
+        if (TOKTYP(S, i + 1) != 2) { return 0; }
+        if (TOKTYP(S, i + 2) == 10) { return 0; }
+        var fi = FINDFIELD(S, sid - 1, TOKVAL(S, i + 1));
+        if (fi < 0) { return 0; }
+        i = i + 2;
+        if (TOKTYP(S, i) == 41) {
+            sid = _ofs_inl(S, sid, fi);
+            if (sid <= 0) { return 0; }
+        }
+    }
+    if (TOKTYP(S, i) == 28) { return 0; }
+    return 1;
 }
 fn _sub_post(S, ti0): i64 {
     var ed = 0;

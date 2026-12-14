@@ -71,6 +71,140 @@ fn _pexpr_bitop(S, typ): i64 {
     return 1;
 }
 
+# ⛔ 6.7.21 — `&p + n` / `&p - n` / `n + &p` WITH p A POINTER OR A HANDLE WARNS (issues/2026-12-02-field-offset-advice-
+# is-wrong-for-a-typed-pointer.md, the issue's warning (ii), with the user's D7, 2026-12-14). `&p` is the address of p's
+# own slot — a byte pointer, so `&x + n` steps bytes (6.7.11's D15) — not of the record p points at or holds, so `&p +
+# 40`, the old refusal's advice read literally, lands 40 bytes past the slot, silently. After each `+` / `-` operand
+# (the left side [beg, op), the cursor at the right side's end): one side exactly `& NAME` under any parentheses (`_asw_
+# amp`) — NAME a typed-pointer or a struct-handle local, parameter, capture or global — and the other no pointer (`&p -
+# &q`, `&p - q` are distances). At the `&`. Warning text only: what compiles and computes is unchanged. CHANGELOG [6.7.21]
+fn _asw_post(S, beg): i64 {
+    if (_panic == 1) { return 0; }
+    if (_err_n != _flt_en) { return 0; }
+    var e = GTI(S);
+    var k = _asw_amp_end(S, beg, e);
+    if (k > 0) {
+        if (_asw_addop(TOKTYP(S, k)) == 0) { return 0; }
+        if (_asw_ptrish(S, k + 1, e) == 1) { return 0; }
+        return _asw_say(S, beg, k);
+    }
+    k = _asw_amp_tail(S, beg, e);
+    if (k <= beg) { return 0; }
+    if (TOKTYP(S, k) != 6) { if (TOKTYP(S, k) != 113) { return 0; } }
+    if (_asw_ptrish(S, beg, k) == 1) { return 0; }
+    return _asw_say(S, k + 1, k);
+}
+fn _asw_addop(t): i64 {
+    if (t == 6 || t == 7 || t == 113 || t == 116) { return 1; }
+    return 0;
+}
+# [b, e) opens with `& NAME` under j parentheses, closed right after NAME: the token after them, else 0.
+fn _asw_amp_end(S, b, e): i64 {
+    var j = 0;
+    while (TOKTYP(S, b + j) == 10) { j = j + 1; }
+    if (TOKTYP(S, b + j) != 27) { return 0; }
+    if (TOKTYP(S, b + j + 1) != 2) { return 0; }
+    var i = b + j + 2;
+    var c = 0;
+    while (c < j) {
+        if (TOKTYP(S, i) != 11) { return 0; }
+        i = i + 1;
+        c = c + 1;
+    }
+    if (i >= e) { return 0; }
+    return i;
+}
+# [b, e) ends with `& NAME` under j parentheses: the `+` / `-` before them, else 0.
+fn _asw_amp_tail(S, b, e): i64 {
+    var j = 0;
+    while (TOKTYP(S, e - 1 - j) == 11) { j = j + 1; }
+    var n = e - 1 - j;
+    if (TOKTYP(S, n) != 2) { return 0; }
+    if (TOKTYP(S, n - 1) != 27) { return 0; }
+    var i = n - 2;
+    var c = 0;
+    while (c < j) {
+        if (TOKTYP(S, i) != 10) { return 0; }
+        i = i - 1;
+        c = c + 1;
+    }
+    if (i <= b) { return 0; }
+    return i;
+}
+# 1 = [a, e) is a pointer value: an address `&..`, or a typed pointer's name, chain or call (`_hl_pw`).
+fn _asw_ptrish(S, a, e): i64 {
+    var b = _ie_unparen(S, a, e);
+    if (TOKTYP(S, b) == 27) { return 1; }
+    if (_hl_pw(S, a, e) != 0) { return 1; }
+    return 0;
+}
+# The warning for the side starting at `a` (`& NAME` under parentheses), the operator at token k: 0 when NAME is no
+# pointer or handle here.
+fn _asw_say(S, a, k): i64 {
+    var t = a;
+    while (TOKTYP(S, t) == 10) { t = t + 1; }
+    var nt = t + 1;
+    var noff = TOKVAL(S, nt);
+    var sid = _hl_name_ty(S, noff);
+    var m = 0;
+    if (sid > 0) {
+        if (_hl_cp == 1) { m = 2; }
+        elif (_hl_amp_in(S, noff, sid) == 0) { m = 3; }
+    } elif (_asw_ptr_name(S, noff) == 1) { m = 1; }
+    if (m == 0) { return 0; }
+    if (_warn_seen(t, "_asw_say", m) == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, t);
+    _ew("warning:", 8);
+    _err_head(S);
+    _aff_tx(S, ": '&", nt, "' is the address of the ");
+    if (m == 3) { PRSTR("handle"); } else { PRSTR("pointer"); }
+    _aff_tx(S, " '", nt, "' itself, not of ");
+    if (m == 1) { PRSTR("what it points at"); }
+    else {
+        PRSTR("the '");
+        _sn_pr(S, sid);
+        if (m == 2) { PRSTR("' it points at"); } else { PRSTR("' it holds"); }
+    }
+    _aff_tx(S, " - `&", nt, " ");
+    if (TOKTYP(S, k) == 7 || TOKTYP(S, k) == 116) { _aff_tx(S, "- n` is n bytes before ", nt, "'s own slot; "); }
+    else { _aff_tx(S, "+ n` is n bytes past ", nt, "'s own slot; "); }
+    if (m == 1) { _aff_tx(S, "`", nt, " + n` steps n elements"); }
+    elif (m == 2) {
+        PRSTR("for a field add `offsetof(");
+        _sn_pr(S, sid);
+        _aff_tx(S, ", f)` to an untyped copy (`var a = ", nt, "; a + offsetof(");
+        _sn_pr(S, sid);
+        PRSTR(", f)`)");
+    } else {
+        _aff_tx(S, "for a field write `", nt, " + offsetof(");
+        _sn_pr(S, sid);
+        PRSTR(", f)`");
+    }
+    _ew("\n", 1);
+    _err_excerpt(S);
+    STI(S, sv);
+    return 0;
+}
+# 1 = `noff` names a typed pointer here (no struct pointee: `_hl_name_ty` answers those): a `*T` / `**T` local or
+# parameter (its pointer bit), a capture of one, a `*T` global (its var type `0 - step`, above the vector band).
+fn _asw_ptr_name(S, noff): i64 {
+    if (GINFN(S) == 1) {
+        var li = FINDLOCAL(S, noff);
+        if (li >= 0) { return GLPTRP(S, li); }
+        if (_hl_capn(S, noff) == 1) {
+            if (_cl_snap_ptr_word(_cl_snap_find(S, noff)) != 0) { return 1; }
+            return 0;
+        }
+    }
+    var gvi = _findvar_core(S, noff);
+    if (gvi < 0) { return 0; }
+    var vt = GVTYPE(S, gvi);
+    if (vt >= 0) { return 0; }
+    if (vt <= 0 - 2048) { return 0; }
+    return 1;
+}
+
 fn _PEXPR_IMPL(S): i64 {
     var _xbeg = GTI(S);   # every `+` / `-` dispatch's lhs starts here (left-assoc) (6.6.6)
     PARSE_TERM(S);
@@ -151,6 +285,7 @@ fn _PEXPR_IMPL(S): i64 {
             _cfo = 0;
         }
         elif (_pexpr_bitop(S, typ) == 0) { go = 0; }   # `& | ^`
+        if (go == 1) { _asw_post(S, _xbeg); }   # 6.7.21: `&p + n` of a pointer's own slot
         ps = _pexpr_bit_ps(S, typ, ps);   # 6.7.9: `& | ^` give no pointer
     }
     return 0;

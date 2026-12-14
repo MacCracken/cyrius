@@ -524,6 +524,7 @@ fn _ce_sub_refused(S): i64 {
 fn _ce_name(S): i64 {
     var noff = TOKVAL(S, _ce_ti);
     if (_is_sizeof_word(S, noff) == 1) { return _ce_sizeof(S); }
+    if (_ofs_at(S, _ce_ti) == 1) { return _ce_offsetof(S); }   # 6.7.21 (D7)
     var nt = TOKTYP(S, _ce_ti + 1);
     if (nt == 10) { return _ce_call(S, noff); }
     if (_ce_fb >= 0) { if (_ce_infn == 1) {
@@ -651,6 +652,21 @@ fn _ce_sizeof(S): i64 {
     _ce_expect(S, 11);
     _ce_k = 0;
     return sz;
+}
+# 6.7.21 (the user's D7) — `offsetof(T, f)` at `_ce_ti` (`_ofs_at` vouched for the shape): its offset, read by the
+# expression's own reader (`_ofs_body`) at the parser's cursor, put back after. CHANGELOG [6.7.21]
+fn _ce_offsetof(S): i64 {
+    var o = _ce_ti + 1;
+    var sv = GTI(S);
+    STI(S, o + 1);
+    var p0 = _panic;
+    var v = _ofs_body(S, _call_close(S, o), _ce_asrt);
+    if (_panic != p0) { _ce_err = 1; }
+    _ce_ti = GTI(S);
+    STI(S, sv);
+    _ce_expect(S, 11);
+    _ce_k = 0;
+    return v;
 }
 
 # ── calls ────────────────────────────────────────────────────────────────────────────────────────

@@ -1003,11 +1003,11 @@ fn _for_step_aggregate(S, noff): i64 {
 # CHANGELOG [6.7.16]
 fn _for_step_tpw(S, idx, g, st, aps): i64 {
     if (st < 0) { return 0; }
-    if (aps != 0) { return 0; }
+    if (aps != 0) { return _for_step_tps(S, idx, g, st); }   # 6.7.21: a `*T` stepped into another record's `*U`
     if (_asg_tup_refd != 0) { return 0; }
     _tp_term = 11;
     if (g == 1) {
-        if (GVTYPE(S, idx) < 0) { _tp_warn_gasg(S, idx, st); }
+        if (GVTYPE(S, idx) < 0) { _tp_warn_gasg(S, idx, st, 0); }
     } else {
         var lt = GLTYPE(S, idx);
         if (lt < 0 || GLPTRP(S, idx) == 1) {
@@ -1016,6 +1016,15 @@ fn _for_step_tpw(S, idx, g, st, aps): i64 {
     }
     _tp_term = 5;
     return 0;
+}
+# 6.7.21 — the step `p = q + n` with a step word: `_tps_warn` (parse/decl/gvar_init.cyr) into a `*U` global or local.
+fn _for_step_tps(S, idx, g, st): i64 {
+    if (_asg_tup_refd != 0) { return 0; }
+    if (g == 1) {
+        if (GVTYPE(S, idx) < 0) { _tps_warn_g(S, idx, st); }
+        return 0;
+    }
+    return _tps_warn_loc(S, idx, st);
 }
 # ⛔ 6.7.14 — A STEP THAT IS NO ASSIGNMENT (`c.inc()`, `f()`) IS REFUSED AND NOTHING MORE IS PARSED. The
 # refusal stepped one token and parsed the rest as the step's value, so `c.inc()` compiled `inc()` as a call

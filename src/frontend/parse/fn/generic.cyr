@@ -409,7 +409,7 @@ var _gvk_tp = 0;        # `_gs_vkind` 1: the type parameter's name, 0 when the s
 # fns' returns and struct sizes, which pass 1 may not know yet: a generic whose scan met one is scanned again once
 # pass 1 has registered every fn and struct (`_gen_rescan`). CHANGELOG [6.7.16]
 var _gsw_ti = 0;        # the token the last scan's verdict stands on (`_gen_stub_note`)
-var _gsw_k = 0;         # its kind: 1 a field, 2 `return &n`, 3 a struct result stored, 4 a forward, 5 through a `*T`
+var _gsw_k = 0;         # its kind: 1 a field, 2 `return &n`, 3 a struct result stored, 4 a forward, 5 through a `*T`, 6 offsetof(T, ..)
 var _gsw_cfi = 0;       # a forward's callee
 var _gs_late = 0;       # 1 = the scan met a shape that reads another fn's return or a struct's size
 var _gs_p1end = 0;      # 1 once pass 1 has registered every fn and struct (`_gen_rescan`)
@@ -529,9 +529,11 @@ fn _gs_init_dep(S, fi, a, j, dep): i64 {
     }
     return 0;
 }
-# 1 = token j opens `sizeof(..)`.
+# 1 = token j opens `sizeof(..)` or `offsetof(..)` (6.7.21, D7: an i64 at every T as well; a call of the program's own
+# `offsetof` is a non-generic call, which reads nothing of T either).
 fn _gs_sizeof_at(S, j): i64 {
     if (TOKTYP(S, j + 1) != 10) { return 0; }
+    if (_noff_is(S, TOKVAL(S, j), "offsetof", 8) == 1) { return 1; }
     return _noff_is(S, TOKVAL(S, j), "sizeof", 6);
 }
 # A name at token j of that initializer: 1 when it is a type parameter, a local or parameter typed by T, or a generic fn.
@@ -1209,6 +1211,12 @@ fn _gs_note(S, g): i64 {
         PRSTR(" stores a struct result over 8 bytes in '");
         PRSTR(S + 0xEC00000 + TOKVAL(S, _gsw_ti));
         PRSTR("', typed by its type parameter\n");
+        return 0;
+    }
+    if (_gsw_k == 6) {   # 6.7.21 (D7)
+        PRSTR(" takes `offsetof` of its type parameter '");
+        PRSTR(S + 0xEC00000 + TOKVAL(S, _gsw_ti + 2));
+        PRSTR("', which names a field of it\n");
         return 0;
     }
     if (_gsw_k == 5) {   # 6.7.16 (D99)
