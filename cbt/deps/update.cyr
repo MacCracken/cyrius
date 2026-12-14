@@ -61,7 +61,9 @@ fn cmd_update(): i64 {
             # file_write_all here could leave a truncated cyml AND delete the only good copy.
             # 6.6.20 (the committed-symlink write bug): `file_exists` is 0 for a DANGLING link, so a checkout's
             # `cyrius.cyml -> ~/.ssh/authorized_keys` reached here and CREATED that file from its
-            # own cyrius.toml. A link is followed only inside the project; the toml is kept.
+            # own cyrius.toml. A link is followed only inside the project; the toml is kept. Since
+            # 6.7.20 (a8) _mf_load refuses a dangling cyrius.cyml first, so this containment is the
+            # second line (a link planted between the read and this write). CHANGELOG [6.7.20]
             if (_io_replace_atomic_in(".", "cyrius.cyml", cyml_str, strlen(cyml_str)) != 0) {
                 if (_io_contain_link != 0) {
                     _io_contain_refusal("error");
