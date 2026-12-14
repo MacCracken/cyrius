@@ -1307,9 +1307,11 @@ hashmap::map_count/1
 hashmap::map_delete/2
 hashmap::map_entries/1
 hashmap::map_get/2
+hashmap::map_get_key/2
 hashmap::map_get_or/3
 hashmap::map_has/2
 hashmap::map_iter/2
+hashmap::map_iter_ctx/3
 hashmap::map_keys/1
 hashmap::map_new/0
 hashmap::map_new_a/1

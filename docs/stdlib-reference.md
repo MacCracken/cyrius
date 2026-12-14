@@ -450,9 +450,11 @@ Hash table with string keys and i64 values. FNV-1a hash, seeded per process and 
 | `map_set` | `map_set(m, key, val)` | Set key=value (overwrites). A new key rebuilds the table when live entries + tombstones reach 70%: it doubles only when the live load is past 35%, otherwise it rebuilds in place at the same capacity, allocating nothing. An overwrite never rebuilds. Aborts when a doubling's allocation is refused (`map: alloc failed`) or the doubling would pass `MAP_CAP_MAX` (`map: capacity overflow`); `map_set_a(a, m, key, val)` and `map_u64_set_a` return -1 for both instead, map unchanged (6.7.21's a6: the cap ended the process), and `map_u64_set` returns -1 for the refused allocation and exits on the cap (`map_u64: capacity overflow`) |
 | `map_get` | `map_get(m, key) → val` | Get value (0 if missing) |
 | `map_has` | `map_has(m, key) → 0/1` | Check if key exists |
+| `map_get_key` | `map_get_key(m, key) → key/0` | The key the map stores for `key` — the pointer the latest `map_set` of an equal key stored, which need not be `key` — or 0 when absent (Rust's `get_key_value`): look up with any equal key, store again under the answer. cstr and Str maps; a u64 map answers 0 (6.7.21) |
 | `map_delete` | `map_delete(m, key) → 0/1` | Remove key (leaves a counted tombstone; never moves an entry, so a `map_entries`/`map_cap` walk may delete as it goes) |
 | `map_count` | `map_count(m) → n` | Number of entries |
 | `map_keys` | `map_keys(m) → vec` | All keys as vec |
+| `map_iter` / `map_iter_ctx` | `map_iter(m, fp)` / `map_iter_ctx(m, fp, ctx) → 0` | Call `fp(key, value)` / `fp(ctx, key, value)` once for each live entry (a deleted one is skipped). cstr and Str maps; `map_iter_ctx` walks a u64 map over nothing (6.7.21). The slot layout `map_entries` points at is not a contract: walk with `map_iter_ctx`, read a stored key with `map_get_key` |
 | `map_print` | `map_print(m)` | Print {key: val, ...} |
 
 ### assert.cyr

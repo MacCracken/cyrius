@@ -39,7 +39,11 @@
 #   stay exactly what consumers already read (map_entries/map_cap walks never reach it).
 #
 # The cstr/Str helpers (map_keys / map_values / map_iter / map_print)
-# assume the 24-byte slot layout and do NOT work on u64 maps. The
+# assume the 24-byte slot layout and do NOT work on u64 maps
+# (map_get_key and map_iter_ctx, 6.7.21, answer 0 / walk nothing on
+# one). The slot layout above documents this file; it is not part of
+# map_entries' contract (an entry may come to carry its hash): read a
+# stored key through map_get_key and walk with map_iter_ctx. The
 # u64 surface stays minimal (new/set/get/has/delete/size/clear)
 # per the v5.5.20 scope — all consumers today are cache hot-paths
 # that don't need iteration.
@@ -181,7 +185,8 @@ fn map_new_str(): i64 {
     return map_new_str_a(default_alloc());
 }
 
-# Return pointer to the entries array
+# Return pointer to the entries array (its slot layout is not a contract: walk the map with
+# map_iter_ctx, read a stored key with map_get_key — 6.7.21)
 fn map_entries(m): i64 { return load64(m); }
 # Return the current capacity
 fn map_cap(m): i64 { return load64(m + 8); }
@@ -481,6 +486,18 @@ fn map_has(m, key): i64 {
     return 0;
 }
 
+# The key the map holds for `key` — the pointer the latest map_set of an equal key stored, which
+# need not be `key` itself — or 0 when `key` is absent (Rust's HashMap::get_key_value). A caller
+# that keys its entries with records of its own looks up with any equal key and stores again
+# under the record it gets back. cstr and Str maps; a u64 map answers 0 (its key is the value
+# looked up). CHANGELOG [6.7.21]
+fn map_get_key(m, key): i64 {
+    if (load64(m + 24) == KeyTypeU64) { return 0; }
+    var ep = _map_lookup(m, key);
+    if (ep == 0) { return 0; }
+    return load64(ep);
+}
+
 # Delete key. Returns 1 if found, 0 if not.
 fn map_delete(m, key): i64 {
     var ep = _map_lookup(m, key);
@@ -535,6 +552,22 @@ fn map_iter(m, fp): i64 {
     while (ii < cap) {
         var ep = entries + ii * 24;
         if (load64(ep + 16) == 1) { fncall2(fp, load64(ep), load64(ep + 8)); }
+        ii = ii + 1;
+    }
+    return 0;
+}
+
+# Iterate entries with a context: calls fn(ctx, key, value) once for each live entry (a deleted
+# one is skipped), so the walk needs no global and no read of the entry layout. cstr and Str
+# maps; a u64 map is walked over nothing. Returns 0. CHANGELOG [6.7.21]
+fn map_iter_ctx(m, fp, ctx): i64 {
+    if (load64(m + 24) == KeyTypeU64) { return 0; }
+    var entries = load64(m);
+    var cap = load64(m + 8);
+    var ii = 0;
+    while (ii < cap) {
+        var ep = entries + ii * 24;
+        if (load64(ep + 16) == 1) { fncall3(fp, ctx, load64(ep), load64(ep + 8)); }
         ii = ii + 1;
     }
     return 0;
