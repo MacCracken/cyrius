@@ -216,8 +216,10 @@ fn mutex_unlock(m): i64 {
 # an undefined call to a ud2/SIGILL), so patra_init()'s unconditional mutex_new()
 # would trap at runtime.
 # The cell RECORDS the hold (lock 1, unlock 0), so mutex_trylock / mutex_timedlock answer as on
-# every other target: 0 for a held lock — which only the caller itself can hold, so it answers at
-# once rather than at the deadline. CHANGELOG [6.7.21]
+# every other target: 0 for a held lock, at once rather than at the deadline. A held cell is held
+# by the caller's own thread (the caller, or a frame above it) or by the thread whose INLINE
+# thread_create is running the caller (lib/thread_agnos.cyr), and neither can release it before
+# the caller returns. CHANGELOG [6.7.21]
 fn mutex_new(): i64 {
     alloc_init();
     var m = alloc(MUTEX_SIZE);
@@ -236,7 +238,9 @@ fn mutex_trylock(m): i64 {
     return 1;
 }
 
-# Acquire by a deadline: a held cell is held by the caller, so nothing can free it — trylock's answer.
+# Acquire by a deadline: a held cell's holder — the caller's own thread, or the thread whose inline
+# thread_create runs the caller — cannot release it before the caller returns, so nothing frees it
+# by the deadline: trylock's answer.
 fn mutex_timedlock(m, deadline_ns): i64 { return mutex_trylock(m); }
 
 # Release — pairs with mutex_lock; clears the cell.
@@ -268,7 +272,8 @@ fn mutex_trylock(m): i64 {
     return 1;
 }
 
-# Acquire by a deadline: a held cell is held by the caller, so nothing can free it — trylock's answer.
+# Acquire by a deadline: a held cell is held by the one guest thread — the caller, or a frame
+# above it — which cannot release it before the caller returns: trylock's answer.
 fn mutex_timedlock(m, deadline_ns): i64 { return mutex_trylock(m); }
 
 # Release — pairs with mutex_lock; clears the cell.

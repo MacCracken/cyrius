@@ -1165,8 +1165,8 @@ chrono (`mutex_timedlock`'s clock) and the per-OS `sync_*` peer.
 |----------|-----------|-------------|
 | `mutex_new` | `mutex_new() → ptr` | Create mutex (8-byte cell = `MUTEX_SIZE`, 0=unlocked) |
 | `mutex_lock` | `mutex_lock(m) → 0` | Acquire (blocking; acquire barrier). Uncontended = one CAS, no syscall |
-| `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held. One CAS, never a syscall. agnos / cx: 0 for a cell the caller holds |
-| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by `deadline_ns`, an ABSOLUTE time on `clock_now_ns` (`clock_now_ns() + 50000000` = 50 ms): 1 when taken, 0 when the deadline passed first. A deadline already past is a trylock (INT64_MIN included); a free lock is taken whatever the deadline. A waiter that gives up may leave the cell at 2, costing the next unlock one spurious wake. agnos / cx: trylock's answer at once (only the caller can hold the cell) |
+| `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held. One CAS, never a syscall. agnos / cx: 0 for a held cell — held by the caller's own thread, or on agnos by the thread whose inline `thread_create` is running the caller |
+| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by `deadline_ns`, an ABSOLUTE time on `clock_now_ns` (`clock_now_ns() + 50000000` = 50 ms): 1 when taken, 0 when the deadline passed first. A deadline already past is a trylock (INT64_MIN included); a free lock is taken whatever the deadline. A waiter that gives up may leave the cell at 2, costing the next unlock one spurious wake. agnos / cx: trylock's answer at once — the holder (the caller's own thread, or on agnos the thread whose inline `thread_create` is running the caller) cannot release before the caller returns |
 | `mutex_unlock` | `mutex_unlock(m) → 0` | Release (release barrier). Syscalls **only** when the cell says a waiter may be parked |
 
 The third state is what removes the syscall from the uncontended release path:
