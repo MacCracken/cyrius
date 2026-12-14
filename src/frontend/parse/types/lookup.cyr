@@ -331,6 +331,7 @@ fn _vis_check_var(S, vi, noff): i64 {
     _ew(": '", 3);
     PRSTR(S + 0xEC00000 + noff);
     _ew("' is private to its file\n", 25);
+    _err_excerpt(S);   # 6.7.21: the source line and caret, as every error has
     _had_error = 1;
     return 1;
 }

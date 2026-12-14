@@ -21,6 +21,10 @@
 #      outer block's "expected '}', got end of file" read the slot after it — `error:0:1:`, no file, no
 #      excerpt (`_err_head_at` / `_err_excerpt` clamp to the EOF token now). Each of the 2 / 3 errors is
 #      at the EOF token's own place, with its excerpt. RED on 87ef0dd9: E5, E6 and F.
+#   P1-P3 excerpt (6.7.21, met in the fe lane's F1) — the `private` error printed its head alone, no source line
+#      and caret, where every other error carries them (v6.4.60's format; 6.7.17's "as every error has"): a call
+#      (stamped and deferred, `_vis_check` / `_vis_report_late`) and a global's read (`_vis_check_var`) now print
+#      the excerpt. Each P row wants its line's text and a caret. RED on the lane's 2b541fca9: P1-P3 (no excerpt).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: diag_location_eof_and_tail_private: cannot cd to $ROOT"; exit 1; }
@@ -54,7 +58,10 @@ row() {
   cat e >> all.err
   [ "$rc" -ne 0 ] || { bad "$1: rc 0, expected a refusal"; return; }
   grep -qF "error:$4" e || { bad "$1: no 'error:$4' — got: $(grep -m1 '^error' e)"; return; }
-  if [ -n "${5:-}" ]; then grep -qF -- "$5" e || bad "$1: the excerpt does not show '$5'"; fi
+  if [ -n "${5:-}" ]; then
+    grep -qF -- "$5" e || { bad "$1: the excerpt does not show '$5'"; return; }
+    grep -Eq '^ +\^$' e || bad "$1: no caret line under the excerpt"
+  fi
 }
 # every <label> <compiler> <file> <n> <head> <excerpt>: exactly n errors, each `error:<head>` with its excerpt
 every() {
@@ -70,9 +77,9 @@ every() {
 }
 for cc in "$CC" "$D/xa64"; do
   l=$(basename "$cc")
-  row "P1 $l" "$cc" p1.cyr "<source>:3:15: 'pv' is private to its file"
-  row "P2 $l" "$cc" p1.cyr "<source>:6:16: 'pv' is private to its file"
-  row "P3 $l" "$cc" p3.cyr "<source>:2:15: 'pv' is private to its file"
+  row "P1 $l" "$cc" p1.cyr "<source>:3:15: 'pv' is private to its file" "    return pv(x);"
+  row "P2 $l" "$cc" p1.cyr "<source>:6:16: 'pv' is private to its file" "    var r = pv(x);"
+  row "P3 $l" "$cc" p3.cyr "<source>:2:15: 'pv' is private to its file" "    return pv(x);"
   row "E1 $l" "$cc" e1.cyr "<source>:1:24: expected '}', got end of file" "fn outer() { var x = 1;"
   row "E2 $l" "$cc" e2.cyr "<source>:1:24: expected '}', got end of file" "fn outer() { var x = 1;"
   row "E3 $l" "$cc" e3.cyr "inc.cyr:2:24: expected '}', got end of file" "fn outer() { var x = 1;"
@@ -86,5 +93,5 @@ grep -q '#@file' all.err && bad "F: a preprocessor marker was shown as a source 
 [ "$rows" -ge 18 ] || bad "only $rows rows ran"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL diag_location_eof_and_tail_private: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS diag_location_eof_and_tail_private: $rows rows — a tail call's private error names its own line (stamped and deferred), and end of file is reported at <file>:line:col just past the last source byte (with or without a final newline, inside an include; every block a missing \`}\` leaves open, 6.7.14), x86 + aarch64 cross"
+echo "PASS diag_location_eof_and_tail_private: $rows rows — a tail call's private error names its own line (stamped and deferred) and every private error shows its source line and caret (6.7.21), and end of file is reported at <file>:line:col just past the last source byte (with or without a final newline, inside an include; every block a missing \`}\` leaves open, 6.7.14), x86 + aarch64 cross"
 exit 0

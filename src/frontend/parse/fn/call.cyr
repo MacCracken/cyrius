@@ -304,6 +304,7 @@ fn _vis_check(S, fi, noff, ti): i64 {
     _ew(": '", 3);
     PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, noff));
     _ew("' is private to its file\n", 25);
+    _err_excerpt_at(S, ti);   # 6.7.21: the source line and caret, as every error has
     _had_error = 1;
     return 1;
 }
@@ -385,6 +386,7 @@ fn _vis_report_late(S, fi, caller, ti): i64 {
     _ew(": '", 3);
     PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
     _ew("' is private to its file\n", 25);
+    _err_excerpt_at(S, ti);   # 6.7.21: the source line and caret, as every error has
     _had_error = 1;
     return 1;
 }
