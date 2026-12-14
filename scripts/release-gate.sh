@@ -23,13 +23,17 @@
 #   2. SEED DERIVE          seed -> cybs -> cycc byte-identical          [the critical one]
 #   3. check.sh             all gates green; a SKIP fails unless RG_SKIP_ALLOW names it (empty
 #                           since 6.7.16: no SKIP passes)
+#  3b. stub sweep           no gate passes on a compiler that does nothing (scripts/stub-sweep.sh:
+#                           every gate in a scratch copy, under a stub that accepts all and emits
+#                           nothing and one that refuses all). Started in the background after
+#                           step 3, judged after step 4. Skipped under --quick.
 #   4. cross-OS self-host   ecb (macOS-arm64) + ach (Intel-Mac) + cass (Windows) + pi
 #                           (aarch64), REAL hardware
 #   5. bench                record self_compile + cycc size              (non-blocking)
 #
 # Usage:
 #   sh scripts/release-gate.sh            full gate (run before tag/handoff)
-#   sh scripts/release-gate.sh --quick    steps 1-3 only (LOCAL ITERATION — NOT release-ready)
+#   sh scripts/release-gate.sh --quick    steps 1-3 only, without 3b (LOCAL ITERATION — NOT release-ready)
 #   sh scripts/release-gate.sh --check-verdict <check.sh output> <its exit status>
 #                                         step 3's verdict alone, over a saved run; runs
 #                                         nothing (tests/gates/toolchain/release_gate_check_verdict.sh);
@@ -165,6 +169,8 @@ fail() {
     # 6.7.0: cross-OS legs still running in the background (the parallel gate) are stopped; each
     # removes its own local and remote staging on the way out (cross-os-selfhost.sh's trap).
     if [ -n "${_RG_LEG_PIDS:-}" ]; then kill -TERM $_RG_LEG_PIDS 2>/dev/null || true; wait $_RG_LEG_PIDS 2>/dev/null || true; fi
+    # 6.7.21: so is step 3b's sweep (its own trap ends every gate it is running and removes its copy).
+    if [ -n "${_RG_SWEEP_PID:-}" ]; then kill -TERM "$_RG_SWEEP_PID" 2>/dev/null || true; wait "$_RG_SWEEP_PID" 2>/dev/null || true; fi
     # 6.7.7: check.sh's full output outlives a RED run (in a private mktemp file, never a fixed
     # name) — it was removed with $T, so the first 6.7.7 run's failing test could not be named.
     if [ -s "$T/check.out" ]; then
@@ -288,11 +294,42 @@ rc=0
 sh scripts/check.sh > "$T/check.out" 2>&1 || rc=$?
 _rg_check_verdict "$T/check.out" "$rc" || fail "$_RG_WHY"
 
+# 3b. no gate passes on a do-nothing compiler ---------------------------------
+# 6.7.21 (test-suite pass B). A gate that runs its compiled fixture and checks rc == 0 passes on a
+# compiler that emits NOTHING (the empty output runs as an empty shell script); 6.7.20's inventory
+# found 10. scripts/stub-sweep.sh runs every registered gate in a scratch copy with every compiler
+# replaced by a logging stub — A accepts all and emits nothing, B refuses all — and is RED on a gate
+# that stays green AND called the stub (VACUOUS), naming it. It names every gate it did not measure
+# (EXCLUDED by reason, SKIPPED, TIMED OUT, NOT REACHED) and reports the compiler-free ones. It
+# never touches this tree or the install store. Started here in the BACKGROUND, so its minutes hide
+# behind step 4's remote legs; judged after them. CYRIUS_GATE_SERIAL=1 runs it here in the
+# foreground. Not under --quick, and never inside check.sh (it sweeps check.sh's own gates); its
+# self-proof is tests/gates/toolchain/stub_sweep_self_proof.sh. CHANGELOG [6.7.21]
+_RG_SWEEP_PID=""
+_rg_sweep_verdict() {  # $1 = the sweep's exit status
+    sed 's/^/  /' "$T/sweep.out"
+    if [ "$1" != 0 ]; then
+        fail "the stub sweep exited $1 — a gate passes on a compiler that does nothing (VACUOUS above), or the sweep could not measure (its RED / error lines above)"
+    fi
+    echo "  OK: no gate passes on a do-nothing compiler"
+}
+if [ "$QUICK" != "1" ]; then
+    step "3b/5" "stub sweep — no gate passes on a compiler that does nothing (scratch copy, stubs A and B)"
+    if [ "$_RG_PAR" = "1" ]; then
+        sh scripts/stub-sweep.sh > "$T/sweep.out" 2>&1 &
+        _RG_SWEEP_PID=$!
+        echo "  (started in the background — judged after step 4)"
+    else
+        _rg_sw=0; sh scripts/stub-sweep.sh > "$T/sweep.out" 2>&1 || _rg_sw=$?
+        _rg_sweep_verdict "$_rg_sw"
+    fi
+fi
+
 if [ "$QUICK" = "1" ]; then
     rm -rf "$T"
     echo ""
     echo "RELEASE GATE: --quick PASSED steps 1-3."
-    echo "*** NOT RELEASE-READY *** — cross-OS (4) + bench (5) were SKIPPED."
+    echo "*** NOT RELEASE-READY *** — the stub sweep (3b), cross-OS (4) + bench (5) were SKIPPED."
     echo "Run without --quick before version-bump / tag / handoff."
     exit 0
 fi
@@ -340,6 +377,13 @@ for H in ecb ach cass pi; do
     fi
     echo "  OK: $H SELFHOST_OK + LIBTEST_OK ($_rg_corp)"
 done
+
+if [ -n "$_RG_SWEEP_PID" ]; then
+    step "3b/5" "stub sweep — waiting for the background run started after step 3"
+    _rg_sw=0; wait "$_RG_SWEEP_PID" || _rg_sw=$?
+    _RG_SWEEP_PID=""
+    _rg_sweep_verdict "$_rg_sw"
+fi
 
 # 5. bench (non-blocking — record the delta, triage per the growth-tax rule) ---
 step "5/5" "bench (self_compile + cycc size — record in CHANGELOG; non-blocking)"
