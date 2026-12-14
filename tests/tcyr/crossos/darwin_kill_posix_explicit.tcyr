@@ -17,7 +17,7 @@
 # signalled, so the posix-dependent branch runs — and it needs no second user or root process.
 #
 # Linux: the group kill of a zombie is 0 both times (Linux signals zombies); asserted equal, so the
-# fork/setsid/group-kill path runs here too. Elsewhere (PE, agnos, cx) nothing to assert.
+# fork/setsid/group-kill path runs here too. Elsewhere (PE, agnos, cx) one assert_skip, named.
 include "lib/syscalls.cyr"
 include "lib/assert.cyr"
 
@@ -88,8 +88,7 @@ fn main(): i64 {
     #endif
     #ifndef CYRIUS_TARGET_MACOS
     #ifndef CYRIUS_TARGET_LINUX
-    test_group("not macOS or Linux: no fork/setsid group kill here — nothing to assert");
-    assert_eq(1, 1, "skipped");
+    assert_skip("not macOS or Linux: no fork / setsid group kill on this target");
     #endif
     #endif
     return assert_summary();

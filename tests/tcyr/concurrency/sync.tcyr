@@ -29,11 +29,11 @@ fn test_mutex_basic() {
 
     # Two sequential lock/unlock cycles: the second lock can only be taken if
     # the first unlock actually released — otherwise this deadlocks (test hang).
-    mutex_lock(m);
-    mutex_unlock(m);
-    mutex_lock(m);
-    mutex_unlock(m);
-    assert(1, "two sequential lock/unlock cycles completed (release works)");
+    var lr = mutex_lock(m);
+    lr = lr | mutex_unlock(m);
+    lr = lr | mutex_lock(m);
+    lr = lr | mutex_unlock(m);
+    assert_eq(lr, 0, "two sequential lock/unlock cycles each return 0 (the second lock was taken: release works)");
 
     # Tight loop to exercise the acquire/release fast-path many times.
     var i = 0;

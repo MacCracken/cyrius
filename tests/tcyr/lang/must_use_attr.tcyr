@@ -64,9 +64,11 @@ fn main() {
     assert_eq(safe_add(3, 4), 7, "safe_add used directly");
     var r = safe_add(10, 20);
     assert_eq(r, 30, "safe_add assigned to var");
+    var in_if = 0;
     if (safe_add(1, 2) == 3) {
-        assert(1, "safe_add in if-condition");
+        in_if = 1;
     }
+    assert_eq(in_if, 1, "safe_add in if-condition: the branch was taken");
 
     assert_eq(must_be_used(), 99, "second must_use fn works");
 

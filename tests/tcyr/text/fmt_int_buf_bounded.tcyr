@@ -185,13 +185,16 @@ fn main(): i64 {
     #endif
     #endif
 
-    # fmt_float's own stack buffer: these overran `var buf[32]` (a smashed frame).
+    # fmt_float's own stack buffer: these overran `var buf[32]` (a smashed frame). The caller's
+    # frame must come back whole: a canary in it (address taken, so it lives in memory) is read
+    # through this frame after the four worst cases.
+    var canary = 0x5A5A5A5A12345678;
     fmt_float(big, 2);
     fmt_float(f64_from(3), 50);
     fmt_float(half, 20);
     fmt_float(f64_from(3), 64);
     syscall(1, 1, "\n", 1);
-    assert(1, "fmt_float survives the worst case");
+    assert_eq(load64(&canary), 0x5A5A5A5A12345678, "fmt_float's worst cases leave the caller's frame whole");
 
     var r = assert_summary();
     return r;

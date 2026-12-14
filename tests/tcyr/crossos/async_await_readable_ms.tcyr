@@ -276,7 +276,9 @@ fn main(): i64 {
     _aw_badfd_rows();
     store64(&_aw_done, 1);
     #endif
-    assert_eq(1, 1, "async_await_readable_ms probe completed");
+    #ifdef CYRIUS_TARGET_AGNOS
+    assert_skip("agnos: no loopback TCP pair (agnos_peer_fake_kernel.sh axis 8 runs the wait under a fake kernel)");
+    #endif
     var r = assert_summary();
     return r;
 }

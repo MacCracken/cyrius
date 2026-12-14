@@ -293,9 +293,7 @@ assert_eq(_alert(), 0, "C3: no alert recorded");
 test_group("W: the refusal's alert reaches the wire");
 var w = _w1(12);
 if (w == 0 - 999) {
-    assert_eq(1, 1, "W1: SKIP — socketpair refused on this target");
-    var skw1 = "  SKIP: W1 — socketpair refused on this target\n";
-    print(skw1, strlen(skw1));
+    assert_skip("W1: socketpair refused on this target");
 } else {
     assert_eq(w, TLS_ERR_BAD_HANDSHAKE, "W1: tls_native_accept_12 refuses the ClientHello");
     assert_eq(G_W1, (TLS_ALERT_FATAL << 8) | TLS_AD_DECODE_ERROR,
@@ -303,9 +301,7 @@ if (w == 0 - 999) {
 }
 w = _w1(0);
 if (w == 0 - 999) {
-    assert_eq(1, 1, "W2: SKIP — socketpair refused on this target");
-    var skw2 = "  SKIP: W2 — socketpair refused on this target\n";
-    print(skw2, strlen(skw2));
+    assert_skip("W2: socketpair refused on this target");
 } else {
     assert_eq(w, TLS_ERR_BAD_HANDSHAKE,
       "W2: tls_native_accept routes the 1.2 hello to the 1.2 server, which refuses it");
@@ -344,10 +340,8 @@ while (via >= 0) {
         nm = load64(&pnames + k * 8);
         w = _wire(via, _shape(k));
         if (w == 0 - 999) {
-            # Printed: a SKIP is never read as coverage (Windows refuses socketpair).
-            assert_eq(1, 1, "SKIP — socketpair refused on this target");
-            var sk = "  SKIP: this group — socketpair refused on this target\n";
-            print(sk, strlen(sk));
+            # A named SKIP, counted apart: never read as coverage (Windows refuses socketpair).
+            assert_skip("this group's P shapes on the wire: socketpair refused on this target");
             k = 7;
         } else {
             assert_eq(w, TLS_ERR_BAD_HANDSHAKE, nm);
@@ -402,9 +396,7 @@ while (via >= 0) {
     _ch12();
     w = _wire(via, _dup(G_CHN - 4, 0));
     if (w == 0 - 999) {
-        assert_eq(1, 1, "R9: SKIP — socketpair refused on this target");
-        var sk9 = "  SKIP: R9 — socketpair refused on this target\n";
-        print(sk9, strlen(sk9));
+        assert_skip("R9: socketpair refused on this target");
     } else {
         if (via == 12) {
             assert_eq(w, TLS_ERR_HANDSHAKE_FAILED, "R9: tls_native_accept_12 refuses server_name twice");
@@ -455,9 +447,7 @@ via = 12;
 while (via >= 0) {
     w = _wire(via, _cm12(1, 0 - 1));
     if (w == 0 - 999) {
-        assert_eq(1, 1, "M7: SKIP — socketpair refused on this target");
-        var sk7 = "  SKIP: M7 — socketpair refused on this target\n";
-        print(sk7, strlen(sk7));
+        assert_skip("M7: socketpair refused on this target");
     } else {
         if (via == 12) {
             assert_eq(w, TLS_ERR_HANDSHAKE_FAILED, "M7: tls_native_accept_12 refuses [1]");

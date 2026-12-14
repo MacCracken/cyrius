@@ -25,10 +25,11 @@
 # ESCPOPS at argc 1 writes only rax — so the sentinel's address is exactly what the old pipe
 # fixup stored through.
 #
-# Elsewhere the file compiles and asserts nothing: the emulations are Mach-O only (Linux passes
-# the numbers to the kernel, PE routes 35 at argc 3 only, and the others are not Darwin). The
-# helpers are compiled on macOS only, so every target builds the file (agnos's sys_waitpid takes
-# one argument, and the 6.6.10 cross-target ratchet compiles crossos/ for win, macho and agnos).
+# Elsewhere the file compiles and its one row is an assert_skip: the emulations are Mach-O only
+# (Linux passes the numbers to the kernel, PE routes 35 at argc 3 only, and the others are not
+# Darwin). The helpers are compiled on macOS only, so every target builds the file (agnos's
+# sys_waitpid takes one argument, and the 6.6.10 cross-target ratchet compiles crossos/ for win,
+# macho and agnos).
 include "lib/syscalls.cyr"
 include "lib/assert.cyr"
 
@@ -128,8 +129,7 @@ fn main(): i64 {
     sys_close(fd0); sys_close(fd1);
     #endif
     #ifndef CYRIUS_TARGET_MACOS
-    test_group("not Darwin: the emulations are Mach-O only — nothing to assert");
-    assert_eq(1, 1, "skipped");
+    assert_skip("not Darwin: the nanosleep / pipe emulations are Mach-O only");
     #endif
     return assert_summary();
 }

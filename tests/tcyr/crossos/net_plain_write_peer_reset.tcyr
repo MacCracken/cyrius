@@ -286,8 +286,7 @@ fn _pr_reset_rows(): i64 {
       "raw write(2) to a reset peer at SIG_DFL: the child dies of SIGPIPE (141), so the rows above are not vacuous");
     #endif
     #ifdef CYRIUS_TARGET_WIN
-    test_group("6.6.16 — Windows: SKIP the async and control rows (no SIGPIPE; async_win writes through WSASend)");
-    assert(1 == 1, "Windows: named SKIP");
+    assert_skip("Windows: the async and control rows (no SIGPIPE; async_win writes through WSASend)");
     #endif
     return 0;
 }
@@ -326,8 +325,7 @@ fn _pr_notsock_rows(): i64 {
     xunlink(path);
     #endif
     #ifdef CYRIUS_TARGET_WIN
-    test_group("6.6.16 — Windows: SKIP the not-a-socket rows (the Winsock send arm is unchanged)");
-    assert(1 == 1, "Windows: named SKIP");
+    assert_skip("Windows: the not-a-socket rows (the Winsock send arm is unchanged)");
     #endif
     return 0;
 }
@@ -337,8 +335,7 @@ fn main(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     # agnos: no SIGPIPE (sys_write routes a socket to sock_send#48), no host in the release gate,
     # and its process peer has no spawn deadline.
-    test_group("6.6.16 — agnos: SKIP the spawn-self loopback run (no SIGPIPE on agnos)");
-    assert(1 == 1, "agnos: named SKIP");
+    assert_skip("agnos: the spawn-self loopback run (no SIGPIPE on agnos)");
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     args_init();

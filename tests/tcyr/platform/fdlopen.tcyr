@@ -122,7 +122,7 @@ if (pl > 0) {
     assert_eq(load8(pbuf + pl), 0, "path is NUL-terminated");
 } else {
     # Environment too stripped to find HOME — acceptable, skip
-    assert(1, "skipped path check: no HOME in /proc/self/environ");
+    assert_skip("no HOME in the environment: the helper-path check");
 }
 
 test_group("the stack ld.so starts on ends below the strings it points at");
@@ -148,7 +148,7 @@ if (pl > 0) {
     assert_eq(load64(srsp + 304), 0, "...the last two of them AT_NULL's tag");
     assert_eq(load64(srsp + 312), 0, "...and value");
 } else {
-    assert(1, "skipped the stack layout check: no HOME in /proc/self/environ");
+    assert_skip("no HOME in the environment: the stack layout check");
 }
 
 test_group("fdlopen_init returns a clean status code");

@@ -158,8 +158,7 @@ fn _wsep_write(path, data, n): i64 {
 fn test_the_module_path_is_absolute_and_names_a_real_directory() {
     test_group("windows: GetModuleFileNameW answers an absolute path whose directory is real");
     if (_wsep_is_win() == 0) {
-        println("    SKIP: not a PE target — the portable rename axis below runs here");
-        assert_eq(1, 1, "SKIPPED off Windows");
+        assert_skip("not a PE target: GetModuleFileNameW (the portable rename axis below runs here)");
         return;
     }
     var wbuf = alloc(8192);                     # exactly 4096 WCHARs
@@ -225,11 +224,11 @@ fn test_the_module_path_is_absolute_and_names_a_real_directory() {
 fn test_the_module_path_names_this_binary() {
     test_group("windows: the module path's basename agrees with argv(0) (a DIFFERENT import)");
     if (_wsep_is_win() == 0) {
-        assert_eq(1, 1, "SKIPPED off Windows");
+        assert_skip("not a PE target: the module path's basename against argv(0)");
         return;
     }
     if (argc() < 1) {
-        assert_eq(1, 1, "SKIPPED: argc()==0 on this host, nothing to cross-check against");
+        assert_skip("argc() == 0 on this host: no argv(0) to cross-check the module path against");
         return;
     }
     var wbuf = alloc(8192);
@@ -251,7 +250,7 @@ fn test_the_module_path_names_this_binary() {
 fn test_a_too_small_buffer_returns_the_capacity_not_a_length() {
     test_group("windows: a too-small buffer returns cch ITSELF — the contract the 6.6.6 fix rests on");
     if (_wsep_is_win() == 0) {
-        assert_eq(1, 1, "SKIPPED off Windows");
+        assert_skip("not a PE target: GetModuleFileNameW's too-small-buffer answer");
         return;
     }
     # ⛔ THIS IS THE ONE WORTH READING TWICE. Unlike most Win32 "give me a buffer" calls,
@@ -308,8 +307,7 @@ fn main(): i64 {
     alloc_init();
     args_init();
     #ifdef CYRIUS_TARGET_AGNOS
-    var _agnos_skip = "  SKIP (agnos): Windows module-path arms; POSIX-shaped sys_unlink/sys_rename\n";
-    sys_write(1, _agnos_skip, strlen(_agnos_skip));
+    assert_skip("agnos: the Windows module-path arms and the POSIX-shaped sys_unlink / sys_rename");
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     test_the_module_path_is_absolute_and_names_a_real_directory();

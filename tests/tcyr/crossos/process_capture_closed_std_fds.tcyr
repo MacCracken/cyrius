@@ -235,8 +235,7 @@ test_group("Windows: no fork, no dup2 (process_win.cyr redirects through CreateP
 assert_eq(sys_fork(), 0 - 38, "sys_fork is the documented -ENOSYS (-38)");
 #endif
 #ifdef CYRIUS_TARGET_AGNOS
-test_group("agnos: no execve or dup2 (process_agnos.cyr)");
-assert_eq(1, 1, "summary only");
+assert_skip("agnos: no execve or dup2 (process_agnos.cyr), so no closed std fd to inherit");
 #endif
 
 var r = assert_summary();

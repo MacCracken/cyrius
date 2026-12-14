@@ -102,8 +102,7 @@ fn main(): i64 {
     _dq_group();
     #endif
     #ifndef CYRIUS_TARGET_LINUX
-    test_group("no reactor DNS encoder on this target");
-    assert_eq(1, 1, "nothing to check");
+    assert_skip("not Linux: the DNS query encoder is the Linux reactor's (macOS / Windows / agnos resolve without it)");
     #endif
     var r = assert_summary();
     return r;

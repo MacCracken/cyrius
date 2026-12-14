@@ -308,7 +308,7 @@ fn main(): i64 {
     test_group("W1: the refusal's alert reaches the wire (the connect driver)");
     var w = _w1();
     if (w == 0 - 999) {
-        assert_eq(1, 1, "W1: SKIP — socketpair refused on this target");
+        assert_skip("W1: socketpair refused on this target");
     } else {
         assert_eq(w, TLS_ERR_HANDSHAKE_FAILED, "W1: connect refuses the flight");
         assert_eq(G_W1, (TLS_ALERT_FATAL << 8) | TLS_AD_UNSUPPORTED_EXTENSION,

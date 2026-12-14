@@ -6558,7 +6558,11 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > asserted nothing anywhere: the release gate's union (`scripts/release-gate.sh --union-verdict`)
 > needs a real assertion for each `.tcyr` on at least one of x86_64 Linux, both Macs, Windows and
 > aarch64 Linux. Never write `assert_eq(1, 1, "not on this platform")` — that reads as one real
-> pass on a host that ran nothing; write `assert_skip("not on this platform: …")`.
+> pass on a host that ran nothing; write `assert_skip("not on this platform: …")`. Nor a
+> "reached here" / "probe completed" marker (`assert(1, ..)`, `assert(1 == 1, ..)`): reaching a
+> line is not a result — assert the value the line was guarding (a call's return, a flag the branch
+> set), or drop the marker where real rows already cover the path; a crash before the summary is
+> already a failure to every reader. The corpus holds none of these shapes (6.7.21).
 
 **The argument rule (v6.6.5), for every verb.** Flags may appear in any position
 (`cyrius lint f.cyr --strict` == `cyrius lint --strict f.cyr`); a `-`-prefixed token the verb

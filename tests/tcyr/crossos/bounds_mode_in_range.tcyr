@@ -112,8 +112,9 @@ fn arrays_kinds(): i64 {
     b[three] = i > 1;
     var z = 0;
     b[z] = false;
-    if (b[three]) { if (b[z] == false) { assert_eq(1, 1, "bool[4]: indexes 3 and 0"); } }
-    else { assert_eq(0, 1, "bool[4]: b[3] lost"); }
+    var both = 0;
+    if (b[three]) { if (b[z] == false) { both = 1; } }
+    assert_eq(both, 1, "bool[4]: index 3 reads true and index 0 false");
     return 0;
 }
 

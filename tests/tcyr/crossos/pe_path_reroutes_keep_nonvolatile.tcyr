@@ -17,7 +17,8 @@
 # statement; `_nv_si` / `_nv_di` (naked) return the registers. The CONTROL row runs the same
 # sequence with no reroute between, so a harness that clobbered them itself would be RED there,
 # not blamed on a reroute. Every row is PE-only — on the other targets syscall() hands its
-# arguments to the kernel in rdi/rsi (SysV: caller-saved) and there is nothing to observe.
+# arguments to the kernel in rdi/rsi (SysV: caller-saved) and there is nothing to observe, so
+# the file is a named SKIP there (assert_skip; CHANGELOG [6.7.21]).
 #
 # MUTATION (6.6.20, wine 11.19): the pre-fix compiler -> all 8 reroute rows RED, the control
 # green. CHANGELOG [6.6.20]
@@ -36,7 +37,9 @@ fn _nv_kept(si, di): i64 {
 }
 
 test_group("PE path reroutes preserve the Win64-nonvolatile rsi / rdi");
-assert_eq(1, 1, "the file runs on every target");
+#ifndef CYRIUS_TARGET_WIN
+assert_skip("not PE: syscall() passes its arguments in rdi / rsi (SysV caller-saved), no Win64 nonvolatile to observe");
+#endif
 
 #ifdef CYRIUS_TARGET_WIN
 # PE only (always x86): the probes and the rows. On the other targets a #naked fn may not

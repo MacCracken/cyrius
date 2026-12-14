@@ -337,8 +337,8 @@ fn test_syscall_arity() {
     var pid = syscall(0xF01C);     # GetCurrentProcessId: 0 args
     #endif
     assert(pid > 0, "getpid");
-    syscall(1, 2, "ok\n", 3);     # write: 3 args (fd=2, buf, len)
-    assert(1, "write 3-arg ok");
+    var wn = syscall(1, 2, "ok\n", 3);     # write: 3 args (fd=2, buf, len)
+    assert_eq(wn, 3, "write 3-arg ok: 3 bytes written");
 }
 
 # ================================================================

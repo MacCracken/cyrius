@@ -61,11 +61,12 @@ fn main(): i64 {
         f32v8_mul(&R, &A, &B, 8);
         assert_eq(f64_to(f32_to(load32(&R + 12))), 8, "f32v8_mul lane 3 (4*2)");
         assert_eq(f64_to(f32_to(load32(&R + 28))), 16, "f32v8_mul lane 7 (8*2)");
+    } else {
+        # A host that cannot run the raw block reports a named SKIP, never a pass and never an
+        # empty summary that could be mistaken for a crash.
+        assert_skip("an x86 CPU without AVX2: the raw f32v8 intrinsics would SIGILL here");
     }
 
-    # Always assert something, so a host that skips the raw block still reports a real result
-    # rather than an empty summary that could be mistaken for a crash.
-    assert_eq(1, 1, "f32v8 emitter probe completed");
     var r = assert_summary();
     return r;
 }

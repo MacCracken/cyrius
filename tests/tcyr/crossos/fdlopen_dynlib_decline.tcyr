@@ -110,7 +110,7 @@ fn main(): i64 {
     if (file_exists(ld) == 1) {
         assert_eq(_fdlopen_mmap_elf(ld, info2), 0, "_fdlopen_mmap_elf(ld-linux-x86-64.so.2) == 0 (maps)");
     } else {
-        assert_eq(1, 1, "no x86 ld.so on this box to map — skipped");
+        assert_skip("no x86 ld.so on this box to map");
     }
     # the loader-side belt: an object for another machine (e_machine != EM_X86_64) is
     # refused even here — the x86 build used to "load" the aarch64 fixture with every

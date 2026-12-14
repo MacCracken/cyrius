@@ -2,7 +2,7 @@
 # The 0xF01D PE reroute (kernel32!TerminateProcess) + lib/process_win.cyr's
 # _win_terminate / _win_wait_timeout verbs — the Windows SIGKILL analogue that lets
 # a spawned child which ran past a wall-clock deadline be force-terminated (thoth's
-# exec_shell_capture). PE-only: on Linux/macOS/aarch64 this is a trivial pass (there
+# exec_shell_capture). PE-only: on Linux/macOS/aarch64 this is a named SKIP (there
 # is no TerminateProcess reroute off PE). On cass it spawns a ~6 s child, waits 300 ms
 # → WAIT_TIMEOUT → TerminateProcess → reap, and asserts the deadline was enforced.
 # See 2026-07-08-windows-pe-surface-no-terminateprocess.md.
@@ -33,8 +33,7 @@ fn main(): i64 {
     assert_eq(ec, 137, "killed child reports the forced 137 exit code (128+SIGKILL convention)");
 #endif
 #ifndef CYRIUS_TARGET_WIN
-    test_group("TerminateProcess is PE-only (trivial pass off Windows)");
-    assert_eq(1, 1, "no TerminateProcess reroute off PE — nothing to exercise here");
+    assert_skip("not PE: TerminateProcess (reroute 0xF01D) is Windows-only — nothing to exercise here");
 #endif
     var rc = assert_summary();
     return rc;

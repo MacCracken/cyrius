@@ -166,7 +166,7 @@ fn test_pe(): i64 {
         assert(rc2 != 42, "cmd's own search for a bare program skipped the current directory");
         assert(rc2 > 0, "…and reported it not found (a failure status, not a run)");
     } else {
-        assert(1 == 1, "under wine: its cmd ignores the switch — the cass leg grades the bare-program row");
+        assert_skip("under wine: its cmd ignores the switch; the cass leg grades the bare-program row");
     }
     assert_eq(rc3, 42, "an explicit .\\prog still runs (the planted copy reports 42)");
     assert_eq(file_exists(dir), 0, "the scratch directory was removed");

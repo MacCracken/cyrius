@@ -270,9 +270,8 @@ syscall(60, ec);
 #endif
 #ifdef CYRIUS_TARGET_AGNOS
 # cbt is not built for AGNOS (cbt/cyrius.cyr compiles none of its modules there), so there is no
-# [embed] reader to test: one row, named.
-println("  SKIP: embed_open_under_root — cbt's [embed] reader is not built for AGNOS");
-assert_eq(1, 1, "AGNOS: no cbt build, so no [embed] open to pin");
+# [embed] reader to test: one row, a named SKIP.
+assert_skip("AGNOS: cbt's [embed] reader is not built for AGNOS, so there is no [embed] open to pin");
 var ra = assert_summary();
 syscall(60, ra);
 #endif

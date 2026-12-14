@@ -10,7 +10,7 @@
 # (pipe/dup2/epoll_wait), poll's ms->timespec block, the re-capture pairs (unlinkat 263,
 # nanosleep 35, statfs 137) and the 1049 chdir alias (SYS_CHDIR). On x86_64 Linux the same numbers are
 # native, so that run is the reference. Other targets spell these numbers differently, so the
-# rows are Linux-only; elsewhere the file passes trivially.
+# rows are Linux-only; elsewhere the file is a named SKIP (assert_skip). CHANGELOG [6.7.21]
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
@@ -19,7 +19,9 @@ include "lib/assert.cyr"
 
 alloc_init();
 test_group("syscall literal fold rows");
-assert_eq(1, 1, "the file runs on every target");
+#ifndef CYRIUS_TARGET_LINUX
+assert_skip("not Linux: these x86 syscall numbers are spelled differently on this target");
+#endif
 
 #ifdef CYRIUS_TARGET_LINUX
 var _fr_f = test_scratch("cyrius_fold_rows_f");

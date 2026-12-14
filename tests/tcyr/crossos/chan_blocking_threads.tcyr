@@ -401,7 +401,6 @@ fn _cb_run(): i64 {
     if (CHAN_BLOCKING == 0) {
         _row_serial();
     }
-    assert_eq(1, 1, "channel probe completed");
     return 0;
 }
 var _cb_ran = _cb_run();
