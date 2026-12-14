@@ -1,0 +1,36 @@
+# lib_sample.txt — the test-suite pass's 13 SAMPLE LIB MUTANTS (6.7.21, phase C): the declared list
+# 6.7.22's mutation driver runs. Acceptance: 13 / 13 killed, each by the row named here.
+#
+# One mutant per line (a line starting with `#`, or blank, is a comment):
+#
+#   <id> <file> <fn> "<old>" => "<new>" -> <test> "<row>"
+#
+#   <file>  the module, from the tree's root.
+#   <fn>    the fn whose body holds <old>: from the line `fn <fn>(` to the first line that is `}`.
+#   <old>   text that occurs EXACTLY ONCE in that body (the reachability premise: an anchor that
+#           occurs 0 or 2+ times is RED, never skipped), replaced by <new>. Inside the quotes `\n` is
+#           a newline, `\"` a quote, `\\` a backslash.
+#   <test>  the .tcyr (under tests/tcyr/) that kills it.
+#   <row>   the assertion label that goes red in that test (`  FAIL: <row> (got …)`), its exit non-zero.
+#
+# M1 – M7 SURVIVED the 6.7.20 inventory (the corpus and the related gates passed with each applied);
+# 6.7.21 added the rows that kill them. M8 – M13 are the six siblings in the same modules: M8 – M10
+# killed by 6.7.21's new rows, M11 – M13 by rows that were already there.
+# Measured (6.7.21, x86_64 Linux): the pristine tests pass; each mutant, applied alone in a scratch
+# copy, turns its row red.
+# ⚠ An anchor names the module's text as it stands at 6.7.21. A change to the fn that moves the text
+# re-derives the anchor in the same change — the driver reads a stale anchor as RED.
+
+M1 lib/overflow.cyr _chk_mul_i64 "if (r / b != a) {\n        _overflow_die();\n    }" => "if (r / b != a) {\n    }" -> crossos/checked_overflow_exit.tcyr "2^32 *? 2^31 exits 57 (_chk_mul_i64: the divide-back check)"
+M2 lib/slice.cyr _slice_idx_get_8 "idx >= load64(s_addr + 8)" => "idx > load64(s_addr + 8)" -> crossos/slice_read_trap_edges.tcyr "[i64] s[len] exits 134 (_slice_idx_get_8: idx >= len)"
+M3 lib/slice.cyr slice_get_be "i > load64(s + 8) - w" => "i > load64(s + 8) - w + 1" -> crossos/slice_read_trap_edges.tcyr "slice_get_be one byte past the end (i = len - w + 1) exits 134"
+M4 lib/slice.cyr slice_eq_bytes "if (an != load64(b + 8)) { return 0; }" => "" -> lang/slice_byte_helpers.tcyr "len 3 vs len 5 sharing the first 3 bytes → unequal (shorter first)"
+M5 lib/slice.cyr _slice_idx_get_1 "idx < 0 || " => "" -> crossos/slice_read_trap_edges.tcyr "[u8] s[-1] exits 134 (_slice_idx_get_1: idx < 0)"
+M6 lib/str.cyr str_starts_with "plen > str_len(s)" => "plen >= str_len(s)" -> text/str_ext.tcyr "starts: the whole string (equal length) → 1"
+M7 lib/str.cyr str_ends_with "xlen > slen" => "xlen >= slen" -> text/str_ext.tcyr "ends: the whole string (equal length) → 1"
+M8 lib/overflow.cyr _chk_add_i64 "_overflow_die();" => "" -> crossos/checked_overflow_exit.tcyr "MAX +? 1 exits 57 (_chk_add_i64)"
+M9 lib/overflow.cyr _chk_sub_i64 "_overflow_die();" => "" -> crossos/checked_overflow_exit.tcyr "MIN -? 1 exits 57 (_chk_sub_i64)"
+M10 lib/overflow.cyr _chk_mul_i64 "if (b == 0 - 1) { _overflow_die(); }" => "if (b == 0 - 1) { }" -> crossos/checked_overflow_exit.tcyr "MIN *? -1 exits 57 (_chk_mul_i64: the INT64_MIN * -1 guard)"
+M11 lib/slice.cyr _slice_idx_addr "idx >= load64(s_addr + 8)" => "idx > load64(s_addr + 8)" -> crossos/slice_subscript_write.tcyr "s[4] = 1 on a 4-element slice exits 134"
+M12 lib/slice.cyr slice_copy_bytes "if (sn < n)" => "if (sn > n)" -> lang/slice_byte_helpers.tcyr "shorter src caps the byte count"
+M13 lib/str.cyr str_contains "while (ci <= slen - nlen)" => "while (ci < slen - nlen)" -> text/str_ext.tcyr "contains yes"
