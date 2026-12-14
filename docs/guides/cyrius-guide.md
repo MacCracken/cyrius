@@ -8734,9 +8734,8 @@ parameter may be **forwarded** — `fn outer<T>(p: T) { return inner<T>(p); }` c
 `inner`'s instance for whatever `T` is bound to (v6.6.8; before that `T` read as
 "no type" and the call silently hit the i64 base, returning 0 for a struct `T`). A
 type argument is a struct, `i8`/`i16`/`i32`/`i64`, `f32`/`f64`, or a type parameter in
-scope — the names a return type accepts, plus `f32` (6.7.21, D8: a type argument but still no
-return type); anything else (an undeclared name, a variable, `u8`..`u64`, `bool`, `ptr`, an
-enum name) is a compile error naming it (v6.6.8; an enum's values are i64, so write `i64`) — with type arguments of its own too:
+scope (`f32` since 6.7.21, D8 — a type argument, but still no return type); anything else (an
+undeclared name, a variable, `u8`..`u64`, `bool`, `ptr`, an enum name) is a compile error naming it (v6.6.8; an enum's values are i64, so write `i64`) — with type arguments of its own too:
 `g<Nonexist<u8>>(0)` is *unknown type 'Nonexist' as a type argument*, and a type parameter
 written with arguments (`h<T<u8>>`) is *a type parameter takes no type arguments* (6.7.14;
 both ran the i64 base). So is one written with arguments in any annotation — `fn g<U>(u: U<Nope>)`, `var l: U<i8>`,
