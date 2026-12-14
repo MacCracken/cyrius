@@ -69,10 +69,12 @@ closeout as the last engineering patch of the current minor (e.g. `6.4.NN` befor
 
 **Mechanical gates (fail-fast) — `sh scripts/release-gate.sh`**
 
-Five steps, fail-fast, in this order (`--quick` runs 1–3 only and is NOT release-ready):
+Five steps and a 3b, fail-fast, in this order — 3b starts after 3 and is judged after 4 (`--quick` runs 1–3
+only, without 3b, and is NOT release-ready):
 
 - [ ] **1** self-host fixpoint byte-identical (and `build/cycc == cycc(src)`) · **2** seed-derive (`seed→cybs→cycc`) byte-identical
 - [ ] **3** check.sh all-green (record N) — the gate checks check.sh's **exit status**, not just its `N passed, 0 failed` line, because the shell gates run *after* the check binary and its summary does not cover them
+- [ ] **3b** stub sweep — no gate passes on a compiler that does nothing (`scripts/stub-sweep.sh`, started after 3, judged after 4; skipped by `--quick`): 0 VACUOUS and 0 SKIPPED AFTER A COMPILER CALL under stubs A and B (record caught / compiler-free / excluded)
 - [ ] **4** cross-OS on all **four** hosts — **ecb** (macOS-arm64) · **ach** (Intel-Mac x86-macho) · **cass** (Windows PE) · **pi** (aarch64) — each `SELFHOST_OK` **and** `LIBTEST_OK` on REAL hardware, on the corpus `scripts/cross-os-selfhost.sh` selects for the host: the whole tcyr corpus on every host in its `CO_FULL_HOSTS` (all four since 6.7.14), `tests/tcyr/crossos/` elsewhere
 - [ ] **5** bench recorded (self_compile ms + cycc B) — non-blocking, but the number goes in the CHANGELOG
 
