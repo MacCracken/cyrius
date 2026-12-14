@@ -11413,7 +11413,9 @@ syscall(60, main());
 
 PIE reuses the `_IS_OBJ` codegen gate, which gates both shared-object emission
 (`kmode==2`) and PIE (`_pie_mode`). The distinction is:
-- **Object mode** (`shared;`): emits relocatable `.o` files with external symbol refs, processed by `ld` or `ld.lld`
+- **Shared-object mode** (`shared;`): emits an ET_DYN `.so` whose exported fns are in `.dynsym`, loaded with
+  `dlopen` (an `object;` build is the one that emits a relocatable `.o` with external symbol refs, for `ld` or
+  `ld.lld`)
 - **PIE mode** (`--pie`): emits standalone ET_DYN executables that fix up all relocations internally
 
 For `.so` emission, v6.1.9 additionally migrates from SysV `.hash` to `.gnu.hash`
@@ -11433,8 +11435,8 @@ base awaits an AGNOS `--pie` harness (AGNOS is not yet pulling on it).
 
 - PIE is userland-first (x86_64 v6.1.6, aarch64 v6.1.8)
 - Kernel-PIE is structurally complete but awaits AGNOS boot harness integration
-- Position-independent shared libraries (`.so` with `-fPIE`) are not a separate target;
-  `shared;` emits relocatable object files only
+- Position-independent shared libraries (`.so` with `-fPIE`) are not a separate target: a
+  `shared;` object's code is already position-independent (the same RIP-relative codegen)
 - Non-PIE output is always available and carries no performance cost
 
 ## TypeScript / TSX → JavaScript (`cycc --emit-js`)
