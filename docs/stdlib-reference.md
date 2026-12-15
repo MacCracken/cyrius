@@ -904,7 +904,7 @@ The auxiliary vector (defined in `syscalls.cyr` itself, every target, 6.7.21):
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `auxv_get` | `auxv_get(tag) → value/0` | The value the kernel passed this process for auxv entry `tag` (AT_PAGESZ 6, AT_HWCAP 16, AT_SECURE 23, AT_RANDOM 25, AT_HWCAP2 26, AT_SYSINFO_EHDR 33, …), or 0 when the vector has no such entry or none can be read. On Linux from the initial stack, through the `_args_sp0` anchor the landing stores (no `/proc`, no fd), else `/proc/self/auxv` (a `shared;` / `object;` / `kernel;` image); 0 on macOS, Windows and agnos. `dynlib_read_auxv` (dynlib.cyr) copies the whole vector the same way |
+| `auxv_get` | `auxv_get(tag) → value/0` | The value the kernel passed this process for auxv entry `tag` (AT_PAGESZ 6, AT_HWCAP 16, AT_SECURE 23, AT_RANDOM 25, AT_HWCAP2 26, AT_SYSINFO_EHDR 33, …), or 0 when the vector has no such entry or none can be read. On Linux from the initial stack, through the `_args_sp0` anchor the landing stores (no `/proc`, no fd), else `/proc/self/auxv` (a `shared;` / `object;` image loaded by a foreign host, or a `kernel;` image; a cyrld-linked executable reads the stack, 6.7.21's a27); 0 on macOS, Windows and agnos. `dynlib_read_auxv` (dynlib.cyr) copies the whole vector the same way |
 
 Readiness wait (every peer, v6.6.13; `sys_ppoll` 6.7.9):
 

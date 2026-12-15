@@ -4016,13 +4016,14 @@ a `return` in a fn declared `: dyn Tr` — the compiler forms a dyn from a sourc
 
 Parentheses around the whole source change nothing. At a `return` the copy is the same: `return p.o;` of a dyn field
 — through a pointer-mode handle, a `*H`, a by-value parameter, an inline local or global, a chain `w.h.o` or `w.hp.o`,
-`self.o` — and `return G;` of a dyn global return its two words (6.7.21; through 6.7.20 both were refused, *dyn Tr 'o'
-(a field) used as a value*, and the local copy `var t: dyn Tr = p.o; return t;` was the way). A dyn of ANOTHER trait
-is refused by name — *cannot return dyn Tr2 'o2' (a field) from a fn returning dyn Tr - a dyn is copied only into a
-dyn of its own trait* (a name: through 6.7.20, *used as a value*). A field is read through any head, as through a
-name (6.7.21): `mk().o` (a call's struct result), `gp().o` (a `: *H` call), `w.m().o`, `fncall1(&mk, q).o`, `(*pw).o`,
-`(mk()).o` copy a dyn field and form from a `*T` field, at every destination — through 6.7.20 each was *cannot form
-dyn Tr from this expression*. At top level a head whose struct result needs a frame (`mk().o`) is that call's one
+`self.o` — and `return G;` of a dyn global return its two words (6.7.21; through 6.7.20 both were refused, the field
+*dyn Tr 'o' (a field) used as a value* and the global *dyn Tr 'G' used as a value*; the local copy
+`var t: dyn Tr = p.o; return t;` was the way). A dyn of ANOTHER trait is refused by name — *cannot return dyn Tr2 'o2'
+(a field) from a fn returning dyn Tr - a dyn is copied only into a dyn of its own trait* (a name: through 6.7.20,
+*used as a value*). A field is read through any head, as through a name (6.7.21): `mk().o` (a call's struct result),
+`gp().o` (a `: *H` call), `w.m().o`, `fncall1(&mk, q).o`, `(*pw).o`, `(mk()).o` copy a dyn field and form from a `*T`
+field, at every destination — through 6.7.20 each was *cannot form dyn Tr from this expression*. At top level a head
+whose struct result needs a frame (`mk().o`) is that call's one
 refusal. A call through a fn pointer whose callee is
 written `&f` — `fncall1(&mkd, &q)`, `callptr((&mkd), &q)` — is the call `mkd(&q)`: a dyn result is a
 copy, a `*T` result forms (6.7.13; the user's decision D15, 2026-10-15 — through 6.7.12 it was refused
@@ -5285,15 +5286,15 @@ trunc(x): `f64_fract_trunc(-2.75)` is -0.75, where `f64_fract` stays floor-based
 `f64_from_u64` (`u as f64` — `f64_from` reads its word as a SIGNED i64, so `f64_from(2^63)` is -2^63),
 `u64_add_sat` (the `+|` operator saturates SIGNED i64), and Rust's saturating `as` from a float,
 `f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat`: a NaN → 0, truncated, clamped to the type's range (`f64_to` is
-the i64 one; `f64_to_i32_sat(1e10)` is 2147483647, `f64_to_u16_sat(-3.5)` is 0). Each has an `f32_` form on
-binary32 bits (`f32_min`, `f32_max` and `f32_clamp` too), and Rust's constants are typed globals, so they are
-float operands: `F64_MAX`, `F64_MIN_POSITIVE`, `F64_EPSILON`, `F64_INFINITY`, `F64_NEG_INFINITY`, `F64_NAN`
-and the `F32_*` twins (`F64_EPSILON * 4.0` is 2^-50; the older `F64_PI`, `F64_E`, … are untyped bit words, as
-before). Every one except `f64_sin_cos` answers what x86_64 rustc answers, bit for bit, on every target —
-`tests/gates/stdlib/f64_rust_surface_oracle.sh` re-derives the crossos row's table from rustc and checks 10^6
-random rows against it. `f64_sin_cos` gives `f64_sin` / `f64_cos`'s polyfill bits, within 1 ulp of a libm's
-sin / cos (rustc's `sin_cos` calls the platform libm). The one place Rust leaves the bits open, `min` / `max`
-of two NaNs, returns the second operand.
+the i64 one; `f64_to_i32_sat(1e10)` is 2147483647, `f64_to_u16_sat(-3.5)` is 0). Each except `f64_sin_cos`,
+`f64_from_u64` and `u64_add_sat` has an `f32_` form on binary32 bits (`f32_min`, `f32_max` and `f32_clamp`
+too), and Rust's constants are typed globals, so they are float operands: `F64_MAX`, `F64_MIN_POSITIVE`,
+`F64_EPSILON`, `F64_INFINITY`, `F64_NEG_INFINITY`, `F64_NAN` and the `F32_*` twins (`F64_EPSILON * 4.0` is
+2^-50; the older `F64_PI`, `F64_E`, … are untyped bit words, as before). Every one except `f64_sin_cos` answers
+what x86_64 rustc answers, bit for bit, on every target — `tests/gates/stdlib/f64_rust_surface_oracle.sh`
+re-derives the crossos row's table from rustc and checks 10^6 random rows against it. `f64_sin_cos` gives
+`f64_sin` / `f64_cos`'s polyfill bits, within 1 ulp of a libm's sin / cos (rustc's `sin_cos` calls the platform
+libm). The one place Rust leaves the bits open, `min` / `max` of two NaNs, returns the second operand.
 
 ## SIMD Vectors
 
@@ -6318,9 +6319,11 @@ included: the pin cannot be read, so no toolchain is chosen for it. The one exce
 coverage run, `cyrius coverage --programs <glob>` (or `--programs=<glob>`) with no `--exec`, which
 still runs on such a manifest (6.7.10's decision: `[coverage] programs` keeps meaning text
 coverage) and prints the line once beside its report. Through 6.7.20 `--version` / `version`,
-`help` / `--help`, `which`, `repl` and a bare `cyrius` printed the error and then ran with this
-CLI's own toolchain, exit 0 — the pin silently dropped (`--version` printed its own version); every
-other verb already exited 1 at its own manifest read, and now stops one step earlier, with the
+`help` / `--help` / `-h`, `which`, `repl`, `clean` (it emptied `build/`), `install`, `fmt` /
+`lint` / `vet` / `doc` / `deny` / `header` given a file, `init <name>` and a bare `cyrius` printed
+the error and then ran with this CLI's own toolchain, exit 0 — the pin silently dropped
+(`--version` printed its own version); the verbs that read the manifest themselves (`build`,
+`test`, `deps`, …) already exited 1 at their own read, and now stop one step earlier, with the
 same line once. `cyriusly use` and `cyriusly use <version>` refuse such a manifest the same way —
 the CLI's line once, exit 1, nothing written — and so read the legacy `cyrius.toml` when nothing
 stands at `cyrius.cyml`, as the CLI does (6.7.21's a24); through 6.7.20 `use` reported the pin
@@ -8989,11 +8992,12 @@ global, a closure's captured `f32`, a call at an `f32` instance (`g(g(f))`), and
 any `f32`; an integer constant warns), `x + x` is a single-precision add, `sizeof(T)` is 4,
 `Box<f32>`'s `T` field is 4 packed bytes, and a `: T` return carries binary32 in the
 register an `f64` return uses, typed `f32` at every call spelling — `var v = g(f);`, a
-destructure's `(T, i64)` element, an untyped global, an if-expression branch. An `f64` value
-the instance returns as its `T` rounds once too, in every spelling: `return h;`, a tail-shaped
-`return fd(..);` into a `: f64` fn (never a tail call there), and a `(.., T, ..)` element of
-`return (a, b);`, of `ret2(a, b)` or of a forwarded multi-value call `return pairf(..);` whose
-callee returns an `f64` in that place. A float
+destructure's `(T, i64)` element, an untyped global, and an if-expression branch's kind (an
+untyped `var` that receives the whole if-expression stays an integer, as with f64 branches).
+An `f64` value the instance returns as its `T` rounds once too, in every spelling:
+`return h;`, a tail-shaped `return fd(..);` into a `: f64` fn (never a tail call there), and a
+`(.., T, ..)` element of `return (a, b);`, of `ret2(a, b)` or of a forwarded multi-value call
+`return pairf(..);` whose callee returns an `f64` in that place. A float
 literal stays `f64`, and a scalar `f32` field infers `i64` as an `f64` one does. Through
 6.7.20 `g<f32>(f)` was refused (*unknown type 'f32' as a type argument*) and `g(f)` ran
 the `i64` instance on the bits: **an existing `g(f)` with `f: f32` now runs the `f32`
@@ -9274,7 +9278,7 @@ struct's arguments — `offsetof(Box<T>, v.z)` with `Box` declaring `v: T`, `off
 nested generics at any depth (`offsetof(Box<Box<T>>, v.v.z)`, `offsetof(Out<T>, w.v.z)` with `w: In<T>`): the note
 is *'g' takes `offsetof` through a field typed by its type parameter 'T', which names a field of it*, pointing at
 the `T` in the list. A path that never steps past such a field keeps its i64 instance — `offsetof(Box<T>, n)` is 8
-there, as is `offsetof(Pair<T, Q4>, b.z)`, which steps through Q4.
+there, and `offsetof(Pair<T, Q4>, b.z)`, which steps through Q4, is 16.
 The carrier rule looks one field deep: a field typed `Box<T>` inside another carrier
 (`o.inner.v.y` with `o: Out<T>`) is not followed — bind the value to a `T`-typed
 local first (`var t: T = o.inner.v; return t.y;`), which makes the base the stub.
