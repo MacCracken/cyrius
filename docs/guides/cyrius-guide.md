@@ -5053,8 +5053,8 @@ lost `k` and `ys`; and it skipped a byte at a time, so the digits inside a strin
 as elements (`["x1",{"a":2},3]` gave `[1,2,3]`) and a `]` inside a string ended the array.
 A **`Vec<#derive struct>`** field decodes in both decoders, to the same vec (6.7.19): each object element
 through the element struct's own scanner (`T_from_json_str`; a struct a `#derive` above registered through its
-`_T_from_json_ks`, 6.7.21), any other element (a number, a string, `null`, an array, a
-stray `}`) skipped whole. Through 6.7.18 the pairs form stored an empty vec for it whatever the document held
+`_T_from_json_ks`, 6.7.21), any other element (a number, a string, `null`, an array) skipped
+whole; a stray `}` refuses the document (6.7.21's a30, above). Through 6.7.18 the pairs form stored an empty vec for it whatever the document held
 (`{"id":7,"pts":[{"x":1,"y":2}]}` gave `pts` one element through the scanner, none through the pairs form).
 
 The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`
