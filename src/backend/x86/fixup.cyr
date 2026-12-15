@@ -89,22 +89,6 @@ fn _entry_base(S): i64 {
 # of 16 so the m128 padding computed against `dbase` still holds. CHANGELOG [6.7.11]
 var _wx_dbase_frozen = 0;
 
-# A zeroed bitmap of n bits (0 when the alloc fails), and setting bit i of one (a no-op on 0) —
-# FIXUP's record of the dead fns it hands the compactor, for the symbol dump after it. 6.7.14
-fn _bm_new(n): i64 {
-    var nb = (n >> 3) + 8;
-    var b = alloc(nb);
-    if (b == 0) { return 0; }
-    var i = 0;
-    while (i < nb) { store8(b + i, 0); i = i + 1; }
-    return b;
-}
-fn _bm_set(b, i): i64 {
-    if (b == 0) { return 0; }
-    store8(b + (i >> 3), load8(b + (i >> 3)) | (1 << (i & 7)));
-    return 0;
-}
-
 # 6.7.14 — THE DEAD-CODE CALL GRAPH COUNTS AN E8 / E9 ONLY WHERE AN INSTRUCTION STARTS. FIXUP's
 # seed and propagate passes took every E8 / E9 BYTE whose rel32 decodes to a fn start as a call,
 # including one inside an imm32 / disp32 / imm64. A false call only keeps a fn live, never drops
@@ -127,10 +111,11 @@ var _dce_sp = 0;      # spans, 16 B each: start offset, state (0 not walked, 1 w
 var _dce_sp_n = 0;
 var _dce_code_end = 0;   # GCP at FIXUP's entry, before it rounds the code up to 8
 # THE PROPAGATION. Every live fn's body is scanned for E8 / E9 calls ONCE, and a fn its scan marks
-# live joins the worklist. Until 6.7.18 this was a fixpoint over EVERY live body per round, until a
-# round marked nothing (10 rounds and ~28 M bytes walked in a self-compile, capped at 512 rounds);
-# reachability has one closure, so the live set is the same. `lv` is FIXUP's live bitmap; returns
-# the number of bodies scanned. CHANGELOG [6.7.18]
+# live joins the worklist, as does a fn it takes the address of (`_dce_t3_push`, 6.7.21). Until
+# 6.7.18 this was a fixpoint over EVERY live body per round, until a round marked nothing (10 rounds
+# and ~28 M bytes walked in a self-compile, capped at 512 rounds); reachability has one closure, so
+# the live set is the same. `lv` is FIXUP's live bitmap; returns the number of bodies scanned.
+# CHANGELOG [6.7.18]
 fn _dce_x86_prop(S, lv, b_base, fnc, acp): i64 {
     var wl = alloc(fnc * 8 + 8);
     var wn = 0;
@@ -143,6 +128,7 @@ fn _dce_x86_prop(S, lv, b_base, fnc, acp): i64 {
     while (wk < wn) {
         fi = load64(wl + wk * 8);
         wk = wk + 1;
+        wn = _dce_t3_push(lv, fi, wl, wn, fnc);   # 6.7.21: the fns it takes the address of (runtime.cyr)
         var pfs = L64(_fnt_offsets + fi * 8);
         var pfe = GFNE(S, fi);
         if (pfs >= 0 && pfe > pfs) {
@@ -376,7 +362,12 @@ fn FIXUP(S): i64 {
     # its layout pass here so ftype=4 IAT-reference fixups resolve against
     # `_pe_*` RVAs in the patch walk.
     var entry = _entry_base(S);
-    if (_TARGET_PE == 1) { _pe_layout(S); }
+    # 6.7.21: with CYRIUS_DCE=1 the layout's caps wait for the dead globals to drop (_fx_data).
+    var dce = _env_var_is_1("CYRIUS_DCE");
+    if (_TARGET_PE == 1) {
+        _pe_layout(S);
+        if (dce == 0) { _pe_layout_caps(S); }
+    }
     # v6.3.12 (W^X): pad the code area so the data base lands on a fresh 2 MB page.
     # dbase = entry + acp feeds every absolute/PC-relative var+string fixup below, and
     # EMITELF_USER derives the SAME dbase from _wx_data_vaddr — so the 2nd PT_LOAD's
@@ -390,8 +381,8 @@ fn FIXUP(S): i64 {
     var pfx = _output_base + 131072;
     var totvar = _fx_var_layout(S, dbase, pfx);
     # 6.7.20: a zero global is memory only, so the output cap no longer bounds the data area (runtime.cyr).
-    # PE's _pe_layout checked its SizeOfImage against Windows' limit above.
-    _check_mem_cap(S, acp + _gv_zend, 0);
+    # PE's _pe_layout_caps checked its SizeOfImage against Windows' limit above.
+    if (dce == 0) { _check_mem_cap(S, acp + _gv_zend, 0); }
     # The table's size before the dead-code pass: the address-taken roots and the
     # reachable-undefined verdict read the entries the program recorded (runtime.cyr).
     var fcnt_pre = GFCNT(S);
@@ -406,9 +397,9 @@ fn FIXUP(S): i64 {
     # 6.7.14: CYRIUS_DCE=1 compaction moves the code after this, so _fx_dce dumps again.
     _emit_sym_dump(S, sym_base, 0);
     _fx_patch(S, entry, dbase, _gv_isz, pfx, kmode);
-    _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base);
-    # Store data_size
+    # Store data_size (6.7.21: before the dead-code pass, whose CYRIUS_DCE=1 relayout rewrites it — _fx_data)
     S64(S + 0x18FCD0, totvar);
+    _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base);
     return 0;
 }
 
@@ -477,16 +468,7 @@ fn _fx_patch(S, entry, dbase, soff, pfx, kmode): i64 {
             }
             _fx_patch_addr(coff, tgt3, entry, kmode);
         } elif (ftype == 1) {
-            # String address: dbase + soff + string_offset (soff = _gv_isz: the strings follow the
-            # globals the image holds bytes of, 6.7.20).
-            # PE32+ (v5.4.8): strings live in .rdata at
-            # ImageBase + _pe_rdata_rva + _pe_rdata_str_off + idx
-            # instead of the ELF `dbase + soff + idx`.
-            var tgt1 = dbase + soff + idx;
-            if (_TARGET_PE == 1) {
-                tgt1 = 0x140000000 + _pe_rdata_rva + _pe_rdata_str_off + idx;
-            }
-            _fx_patch_addr(coff, tgt1, entry, kmode);
+            _fx_patch_addr(coff, _fx_str_va(dbase, soff, idx), entry, kmode);
         } elif (ftype == 4) {
             # PE IAT reference — patch disp32 for `FF 15 <disp32>`
             # (call [rip+disp32]) to reach the IAT slot for import
@@ -498,15 +480,96 @@ fn _fx_patch(S, entry, dbase, soff, pfx, kmode): i64 {
             var iat_rva = _pe_idata_rva + _pe_iat_sub_off + _pe_iat_slot(idx) * 8;
             _fx_rel32(coff, iat_rva - (_pe_text_rva + coff + 4));
         } elif (idx < vcnt) {
-            # Variable address (type 0) — the prefix sum.
-            # PE32+ (v5.4.8): gvars live in .rdata at
-            # ImageBase + _pe_rdata_rva + prefix_sum[idx]
-            # (gvars sit at the start of .rdata).
-            var tgt0 = dbase + L64(pfx + idx * 8);
-            if (_TARGET_PE == 1) {
-                tgt0 = 0x140000000 + _pe_rdata_rva + L64(pfx + idx * 8);
+            _fx_patch_addr(coff, _fx_var_va(dbase, pfx, idx), entry, kmode);
+        }
+        fi = fi + 1;
+    }
+    return 0;
+}
+# String idx's address: dbase + soff + string_offset (soff = _gv_isz: the strings follow the globals the image holds
+# bytes of, 6.7.20). PE32+ (v5.4.8): strings live in .rdata at ImageBase + _pe_rdata_rva + _pe_rdata_str_off + idx
+# instead of the ELF `dbase + soff + idx`.
+fn _fx_str_va(dbase, soff, idx): i64 {
+    if (_TARGET_PE == 1) { return 0x140000000 + _pe_rdata_rva + _pe_rdata_str_off + idx; }
+    return dbase + soff + idx;
+}
+# Global idx's address (a type-0 fixup) — the prefix sum. PE32+ (v5.4.8): gvars live in .rdata at ImageBase +
+# _pe_rdata_rva + prefix_sum[idx] (gvars sit at the start of .rdata).
+fn _fx_var_va(dbase, pfx, idx): i64 {
+    if (_TARGET_PE == 1) { return 0x140000000 + _pe_rdata_rva + L64(pfx + idx * 8); }
+    return dbase + L64(pfx + idx * 8);
+}
+
+# ⛔ 6.7.21 — CYRIUS_DCE=1 DROPS THE GLOBALS NO SURVIVING CODE NAMES (runtime.cyr _dce_data_drops; `sw` is the sweep's
+# bitmap of the bodies it fills) AND THE STRING BYTES NO SURVIVING CODE READS (runtime.cyr _dce_str_compact). The
+# layout and the patch walk ran before the dead-code pass, as they always have: the call graph is read from the
+# patched code, and a data address's bytes can read as a call in a span the byte scan keeps (6.7.14), so laying the
+# data out first keeps the live set the flag's and the unset build's alike. Then the globals are laid out again
+# without the dropped ones, after the compacted strings — PE's .rdata with them (_pe_layout: .text and .idata, and so
+# every call, `&f` and IAT patch, do not move) — and every string and global address outside the filled bodies is
+# patched again: the data follows its code, the code does not follow the data (dbase and the W^X freeze stand). The
+# caps run here with the flag (FIXUP deferred them): a dropped global cannot refuse the image. Unset, the drop table
+# only feeds the advisory's hint. Before the note: a refused image prints none. CHANGELOG [6.7.21]
+fn _fx_data(S, sw, fnc, dce_enabled, acp, kmode): i64 {
+    var t = 0;
+    if (_had_error == 0) { t = _dce_data_drops(S, sw, fnc, 0); }
+    _dce_data_stash(S, t, dce_enabled);
+    if (dce_enabled == 0) { return 0; }
+    _gv_drop = t;
+    # 6.7.21: and the string bytes no surviving code reads (runtime.cyr _dce_str_compact) — a PE's `#pe_import` DLL
+    # names, which _pe_layout reads through pointers into the pool, are copied out first.
+    var sc = 0;
+    if (_had_error == 0) { if (_pe_udll_own() == 1) { sc = _dce_str_compact(S, 0); } }
+    var mv = 0;
+    if (t != 0 || sc != 0) { mv = 1; }
+    var entry = _entry_base(S);
+    var dbase = entry + acp;
+    var pfx = _output_base + 131072;
+    if (_TARGET_PE == 1) {
+        if (mv == 1) { _pe_layout(S); }
+        _pe_layout_caps(S);
+    }
+    if (mv == 1) { S64(S + 0x18FCD0, _fx_var_layout(S, dbase, pfx)); }
+    _check_mem_cap(S, acp + _gv_zend, 0);
+    if (mv == 1) { _fx_patch_data(S, entry, dbase, pfx, kmode); }
+    return 0;
+}
+# A PE's `#pe_import` DLL names (`_pe_udll`, pe/emit.cyr _pe_user_import) point into the string pool, which the
+# CYRIUS_DCE=1 compaction moves: each is copied to its own buffer first. 1 when every name is its own (and on every
+# other target), 0 when an alloc failed (then the pool is not compacted). CHANGELOG [6.7.21]
+fn _pe_udll_own(): i64 {
+    if (_TARGET_PE == 0) { return 1; }
+    var k = 0;
+    while (k < _pe_udll_count) {
+        var p = L64(&_pe_udll + k * 8);
+        var n = _cstr_len(p);
+        var q = alloc(n + 1);
+        if (q == 0) { return 0; }
+        var i = 0;
+        while (i <= n) { store8(q + i, load8(p + i)); i = i + 1; }
+        S64(&_pe_udll + k * 8, q);
+        k = k + 1;
+    }
+    return 1;
+}
+# The string and global arms of _fx_patch again, over the sites outside the bodies the sweep fills (_dce_in_swept)
+# and with an offset (a voided site has none).
+fn _fx_patch_data(S, entry, dbase, pfx, kmode): i64 {
+    var vcnt = GVCNT(S);
+    var fcnt = GFCNT(S);
+    var fi = 0;
+    while (fi < fcnt) {
+        var coff = L64(_fixup_base + fi * 16);
+        var raw = L64(_fixup_base + fi * 16 + 8);
+        var ftype = raw >> 56;
+        var idx = raw & 0x00FFFFFFFFFFFFFF;
+        if (coff >= 0) {
+            if (_dce_in_swept(coff) == 0) {
+                if (ftype == 1) { _fx_patch_addr(coff, _fx_str_va(dbase, _gv_isz, idx), entry, kmode); }
+                elif (ftype > 4 || ftype == 0) {
+                    if (idx < vcnt) { _fx_patch_addr(coff, _fx_var_va(dbase, pfx, idx), entry, kmode); }
+                }
             }
-            _fx_patch_addr(coff, tgt0, entry, kmode);
         }
         fi = fi + 1;
     }
@@ -558,12 +621,14 @@ fn _fx_patch_addr(coff, tgt, entry, kmode): i64 {
 #   0x91A000: fixup_tbl [fcnt] (coff, type|idx) — all calls + addr-of refs
 #
 # Algorithm:
-# 1. For each fixup (type 2 call, type 3 addr-of), classify the source:
-#    - If coff lies inside some fn's [start, end) → edge: host_fn → target
+# 1. For each call and each type-3 fixup (an address-of: `&f`, a closure, a dyn's vtable fill, an
+#    async fn's body), classify the source:
+#    - If coff lies inside some fn's [start, end) → edge: host_fn → target (for a type-3, the
+#      INNERMOST such fn, since 6.7.21 — runtime.cyr _dce_t3_roots)
 #    - Else (entry / top-level code) → root: target is live
-# 2. Every type-3 (address-taken) target is ALSO a conservative root,
-#    regardless of host, because function pointers can dispatch indirectly
-#    in ways the static fixup graph doesn't capture.
+# 2. Until 6.7.21 every type-3 target was ALSO a root, regardless of host ("function pointers can
+#    dispatch indirectly"); but a pointer exists only once its load has run, so a load in a dead
+#    fn makes nothing live. A `shared;` object's exports are roots (6.7.21, _dce_so_roots).
 # 3. BFS from the root set along edges until fixpoint.
 # 4. Any fn not marked live AND with a valid JMP-over preamble is dead;
 #    NOP-fill [fn_start, fn_end).
@@ -581,8 +646,10 @@ fn _fx_patch_addr(coff, tgt, entry, kmode): i64 {
 # liveness, which is SAFE for DCE (never deletes a live fn).
 #
 # Pass A (_fx_dce_seed): seed the live set from calls outside every fn; the
-#   type-3 fixups add conservative roots for address-taken fns (_dce_t3_roots).
-# Pass B (_dce_x86_prop): each live fn's body is scanned for its calls once.
+#   type-3 fixups outside every fn are roots and the others edges (_dce_t3_roots, 6.7.21), and a
+#   `shared;` object's exports are roots (_dce_so_roots, 6.7.21).
+# Pass B (_dce_x86_prop): each live fn's body is scanned for its calls once, and its
+#   address-of edges are followed.
 fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     var fnc = GFNC(S);
     var dce_enabled = _env_var_is_1("CYRIUS_DCE");
@@ -611,7 +678,7 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     var ci = 0;
     # ⛔ v6.5.46 — THIS LOOP CLEARED 4096 OF 16384 BYTES. v6.5.40 raised the fn-table ceiling
     # 32768 -> 131072 and widened `live[]` from 4096 to 16384 bytes to match, but neither this
-    # clear loop nor the address-taken root-seed bound (runtime.cyr _dce_t3_roots) came along.
+    # clear loop nor the address-taken root-seed bound (runtime.cyr _dce_t3_idx) came along.
     # Three quarters of the bitmap therefore started as whatever the frame held, so with
     # CYRIUS_DCE=1 the reachability answer for any fn above index 32768 was stack garbage —
     # sometimes "live" (a missed elimination, harmless), sometimes "dead" (the fn is NOP-filled
@@ -620,7 +687,9 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     # v6.5.40 raise reintroduced it. A cap raise has to sweep every consumer of the cap.
     while (ci < 16384) { store8(&live + ci, 0); ci = ci + 1; }
     _dce_hash_build(fnc);   # fn start -> fn, for both scans (runtime.cyr)
-    _dce_t3_roots(&live, fcnt_pre);   # address-taken fns are roots (runtime.cyr)
+    _dce_host_build(S, fnc);   # 6.7.21: the innermost fn holding a code offset (runtime.cyr)
+    _dce_t3_roots(&live, fcnt_pre);   # `&f`: a root outside every fn, an edge from its host (runtime.cyr)
+    if (kmode == 2) { _dce_so_roots(S, &live, fnc); }   # 6.7.21: a `shared;` object's exports
     # 6.7.14: a call marks a fn live only from an instruction start (_dce_cand_build, above FIXUP).
     _dce_cand_build(S, _dce_code_end, cp, fnc);
     _dce_cover_build(S, fnc);   # 6.7.15: "inside any fn" by binary search (runtime.cyr)
@@ -655,20 +724,22 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     var pre_ok = 0;
     if (dce_enabled == 1) { pre_ok = _fx_walk_ok_map(S, fnc); }
     _dce_live_starts(S, &live, fnc);   # 6.7.14: for `_dce_holds_live` (runtime.cyr)
-    # 6.7.14: the fns whose bodies go to the compactor, so the symbol dump after it skips them.
-    var rmb = 0;
-    if (dce_enabled == 1) { rmb = _bm_new(fnc); }
+    # 6.7.14: the fns whose bodies go to the compactor, so the symbol dump after it skips them. 6.7.21: recorded with
+    # the flag unset too — the data the sweep would leave is the advisory's hint (_fx_data).
+    var rmb = _bm_new(fnc);
+    # v5.11.59 / v6.3.2: a REACHABLE undefined-fn call is refused (`--allow-undef` downgrades it);
+    # one whose host fn is dead is not (runtime.cyr). ⚠ 6.7.21: BEFORE the sweep and its note. A
+    # refused build writes no image, and the note printed above the refusal ("set CYRIUS_DCE=1 to
+    # eliminate") was advice for it — the case 6.7.20 ruled out for every other error. CHANGELOG [6.7.21]
+    _dce_undef_check(S, &live, fcnt_pre, fnc, 0);
     var dce_bytes = _fx_dce_sweep(S, &live, fnc, dce_enabled, rmb);
+    # 6.7.21: the globals only the filled bodies name — dropped with CYRIUS_DCE=1, the advisory's hint without it
+    # (runtime.cyr _dce_data_drops / _dce_data_stash, shared with the aarch64 FIXUP). CHANGELOG [6.7.21]
+    _fx_data(S, rmb, fnc, dce_enabled, acp, kmode);
     # 6.6.18: computed ONCE, before the note — the note and the compaction gate below both read
     # it, so what the note says and what the pass does cannot differ (runtime.cyr).
     var wp_why = _dce_compact_why(S, 0);
     _dce_dead_note(S, 0, wp_why, dce_bytes, dce_enabled, dce_verbose, &live, fnc);
-    # v5.11.62 / 6.6.10: the dead-static attribution for EMITELF's `large static data` hint, from
-    # live[] (runtime.cyr — shared with the aarch64 FIXUP). CHANGELOG [6.6.10]
-    _dead_static_stash(S, &live, fnc);
-    # v5.11.59 / v6.3.2: a REACHABLE undefined-fn call is refused (`--allow-undef` downgrades it);
-    # one whose host fn is dead is not (runtime.cyr).
-    _dce_undef_check(S, &live, fcnt_pre, fnc, 0);
     # ⚠ ELIMINATION RUNS AFTER THE UNDEFINED-CALL VERDICT, DELIBERATELY. "Is this undefined
     # call reachable?" is a property of the program the user WROTE, and answering it must not
     # depend on whether dead code was physically removed. Placed before the check, compaction
@@ -1443,6 +1514,18 @@ fn _fn_exported(S, fi): i64 {
     if (load8(np) == 95) { return 0; }
     if ((GFLG(S, fi) & 64) != 0) { return 0; }
     return 1;
+}
+# ⛔ 6.7.21 — A `shared;` OBJECT'S EXPORTS ARE DEAD-CODE ROOTS. A host reaches an export through .dynsym
+# (dlsym), never through this unit's call graph, so the dead-code pass saw every export unreachable: the note
+# listed them, and CYRIUS_DCE=1 NOP-filled them (a host's exported_one(5) returned garbage, 12 without the flag).
+# The roots are exactly what EMITELF_SHARED exports (_fn_exported); `live` is _fx_dce's bitmap. CHANGELOG [6.7.21]
+fn _dce_so_roots(S, live, fnc): i64 {
+    var fi = 0;
+    while (fi < fnc) {
+        if (_fn_exported(S, fi) == 1) { _bm_set(live, fi); }
+        fi = fi + 1;
+    }
+    return 0;
 }
 
 var _so_nsyms = 0;

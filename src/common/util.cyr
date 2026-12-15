@@ -285,6 +285,13 @@ fn SLVAR(S, v): i64 { store64(S + 0x18FCB0, v); return 0; }
 # can expand to 128 KB (0x60000–0x80000) without overlap.
 fn GSPOS(S): i64 { return load64(S + 0x18FCC8); }
 fn SSPOS(S, v): i64 { store64(S + 0x18FCC8, v); return 0; }
+# The pool's KNOWN writers (the lexer, `_lex_dir_msg_fix`'s wind-back, `_bck_file`) move its end through `_sp_set`,
+# which records it: CYRIUS_DCE=1's string compaction (runtime.cyr _dce_str_compact) knows every byte they wrote (a
+# NUL-free segment, or a NUL-holding literal's recorded extent) and runs only while the pool ends where they left it.
+# A writer that moves it with SSPOS alone switches the compaction off — it never shrinks bytes it cannot account
+# for. CHANGELOG [6.7.21]
+var _sp_known = 0;
+fn _sp_set(S, v): i64 { SSPOS(S, v); _sp_known = v; return 0; }
 
 # Function state accessors
 fn GFNC(S): i64 { return load64(S + 0x18DA00); }
@@ -1875,6 +1882,7 @@ fn _EMIT_GVAR_STATIC_INITS(S, O, bss_o): i64 {
     var gvi = 0;
     while (gvi < gvc) {
         var siv = GVSI(S, gvi);
+        if (_gv_dropped(gvi) == 1) { siv = 0; }   # 6.7.21: no place in the image (_gv_drop)
         if (siv != 0) {
             var vsize = load64(_vars_base + gvi * 8);
             # v6.3.35: also write the static-init literal for sub-i64 globals. The
@@ -1910,6 +1918,7 @@ fn _gai_bake(S, O, bss_o): i64 {
     var vi = 0;
     while (vi < n) {
         var b = GVGAI(S, vi);
+        if (_gv_dropped(vi) == 1) { b = 0; }   # 6.7.21: no place in the image (_gv_drop)
         if (b != 0) {
             var len = load64(b);
             var vs = load64(_vars_base + vi * 8);
@@ -1956,15 +1965,31 @@ fn _gv_has_bytes(S, vi): i64 {
     return 0;
 }
 
+# ⛔ 6.7.21 — CYRIUS_DCE=1 LAYS OUT ONLY THE GLOBALS SOME SURVIVING CODE NAMES. A global's every use is a var-address
+# fixup (type 0), so one whose fixups all sit in bodies the dead-code sweep removes — or that has none — is read by
+# nothing that runs: `_dce_data_drops` (runtime.cyr) marks it here, a byte per global (1 = dropped), and the layout
+# gives it no place while the image writers skip its bytes. It was laid out and written whole, so a `var _ring:
+# u8[4096];` that only a dead fn touched kept its 4 KiB of memory and an initializer list its file bytes too. 0 = none
+# dropped: CYRIUS_DCE unset, cx, `object;`, a failed compile. issues/2026-12-07-dce-keeps-globals-only-dead-fns-use.md
+# — CHANGELOG [6.7.21]
+var _gv_drop = 0;
+fn _gv_dropped(vi): i64 {
+    if (_gv_drop == 0) { return 0; }
+    return load8(_gv_drop + vi);
+}
+
 # The globals of one kind (`has` = _gv_has_bytes) from offset `off`, in declaration order: each one's
 # offset into _vgoff_base (the stable gvar_byte_off mirror the EMIT_* paths and GVOFF read) and, when
-# `pfx` != 0, into the x86 patch walk's scratch. Returns the end of the last one.
+# `pfx` != 0, into the x86 patch walk's scratch. Returns the end of the last one. A dropped global (_gv_drop) takes
+# no place, and keeps whatever offset it had: no surviving fixup reads it (6.7.21).
 fn _gv_lay_part(S, off, has, va0, m128, pfx): i64 {
     var vcnt = GVCNT(S);
     var vi = 0;
     _gv_lead = 0 - 1;
     while (vi < vcnt) {
-        if (_gv_has_bytes(S, vi) == has) {
+        var kind = _gv_has_bytes(S, vi);
+        if (_gv_dropped(vi) == 1) { kind = 2; }
+        if (kind == has) {
             var vsize = L64(_vars_base + vi * 8);
             off = _GV_ALIGN(off, vsize);
             if (m128 == 1) {
@@ -2069,6 +2094,7 @@ fn _gv_largest_note(S, file_only): i64 {
     while (vi < vcount) {
         var vsz = L64(_vars_base + vi * 8);
         if (file_only == 1) { vsz = vsz * _gv_has_bytes(S, vi); }
+        if (_gv_dropped(vi) == 1) { vsz = 0; }   # 6.7.21: not in the image
         if (vsz > top1_sz) {
             top3_sz = top2_sz; top3_ix = top2_ix;
             top2_sz = top1_sz; top2_ix = top1_ix;

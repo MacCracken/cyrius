@@ -426,25 +426,25 @@ fn _tl_assert(S, arm): i64 {
 # 6.6.9 — the "large static data" advisory, on every backend that writes an executable.
 # It used to live inline in x86 EMITELF_USER only, so the same `var buf[200000]` warned on
 # x86_64 ELF and was silent on PE, both Mach-O targets, aarch64 and cx. `dvb`/`dcn` are the
-# bytes of statics inside unreachable fns and how many such fns HOLD them (GFVB > 0), computed
-# by _dead_static_stash (src/backend/common/runtime.cyr) from the x86 AND aarch64 liveness
-# passes since 6.6.10; cx has no liveness pass and passes 0, so it skips the hint.
-# CHANGELOG [6.6.9] [6.6.10]
+# bytes and the number of the globals no reachable code uses (runtime.cyr _dce_data_stash, from the x86 AND
+# aarch64 liveness passes); cx has no liveness pass and passes 0, so it skips the hint.
+# ⛔ 6.7.21 — CYRIUS_DCE=1 DROPS THEM (runtime.cyr _dce_data_drops): with the flag set `totvar` counts only the
+# globals the image keeps and there is no hint; unset, the hint names what the flag drops. It said "DCE NOPs code
+# but keeps .bss; restructure with alloc() or move the static into a reachable consumer" (v5.11.62) and counted only
+# the fn-local statics of dead fns (6.6.10) — a top-level buffer only a dead fn used was not named.
+# CHANGELOG [6.6.9] [6.6.10] [6.7.21]
 fn _warn_large_static(totvar, dvb, dcn): i64 {
     totvar = totvar - _cov_bytes;   # 6.7.10: the execution-coverage band and map are the mode's, not the program's
     if (totvar <= 131072) { return 0; }
     _ew("warning: large static data (", 28);
     PRNUM(totvar);
     _ew(" bytes) — consider alloc() for buffers >4KB\n", 46);
-    # CYRIUS_DCE=1 NOPs the CODE of dead fns but does NOT free their bss reservations —
-    # users hitting this warning should know that "set CYRIUS_DCE=1" is NOT the fix.
-    # CHANGELOG [5.11.62]
     if (dvb > 0) {
         _ew("  hint: ", 8);
         PRNUM(dvb);
-        _ew(" bytes inside ", 14);
+        _ew(" bytes in ", 10);
         PRNUM(dcn);
-        _ew(" unreachable fn(s) — DCE NOPs code but keeps .bss; restructure with alloc() or move the static into a reachable consumer\n", 123);
+        _ew(" global(s) no reachable code uses — CYRIUS_DCE=1 drops them\n", 62);
     }
     return 0;
 }

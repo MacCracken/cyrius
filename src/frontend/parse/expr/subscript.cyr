@@ -892,7 +892,7 @@ fn _bck_file(S, tb): i64 {
     }
     var k = 0;
     while (k <= n) { store8(S + 0x21A000 + so + k, load8(nm + k)); k = k + 1; }
-    SSPOS(S, so + n + 1);
+    _sp_set(S, so + n + 1);   # 6.7.21: a known writer (util.cyr)
     if (_bck_fsn < 2048) {
         S64(_bck_fs + _bck_fsn * 16, foff);
         S64(_bck_fs + _bck_fsn * 16 + 8, so);

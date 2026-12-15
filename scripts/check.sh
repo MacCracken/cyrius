@@ -1654,6 +1654,21 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_seed_reads_top_level.sh"
 # a call chain defined callee-first needs a round per link, so a 700-deep chain's tail was noted unreachable and
 # CYRIUS_DCE=1 NOP-filled it (exit 132, not 188). A worklist now, each live body scanned once (x86 and aarch64).
 _chk_gate "$ROOT/tests/gates/codegen/dce_propagation_closure.sh"
+# 6.7.21 — a `shared;` object's exports are dead-code roots: a host reaches them through .dynsym, so the pass read every
+# export unreachable and CYRIUS_DCE=1 NOP-filled them (a dlopen host's exported_one(5) returned garbage, 12 without it).
+_chk_gate "$ROOT/tests/gates/codegen/dce_shared_exports_rooted.sh"
+# 6.7.21 — an `&f` reaches f from the fn that holds it (the innermost one), not from nowhere: an address load inside a
+# fn nothing calls kept f and everything f calls (the filed repro's addr: 12,712 B for noaddr's 4,520). x86 / WX=0 /
+# aarch64 / PE soundness rows: a live &f, a top-level one, a closure, a dyn, a nested generic instance, an async Future.
+_chk_gate "$ROOT/tests/gates/codegen/dce_address_taken_host.sh"
+# 6.7.21 — CYRIUS_DCE=1 lays out only the globals some surviving code names: a buffer or a table only dead fns used kept
+# its memory (and its file bytes, with a value) — the filed repro's 4 KiB ring, memsz 0x2018 for 0x1018. x86 ELF / --pie /
+# WX=0 / kernel; (boots) / shared; / PE / x86 Mach-O / aarch64 ELF / arm64 Mach-O, and the live globals keep their values.
+_chk_gate "$ROOT/tests/gates/codegen/dce_drops_dead_globals.sh"
+# 6.7.21 — CYRIUS_DCE=1 keeps only the string bytes some surviving code reads: a literal in a dead fn, a const only dead
+# fns read, a global's string initializer only dead fns name — the filed repro's 100,000-byte literal stayed (104,528 B
+# for 4,520). Equal bytes stay one copy while any reader lives; a NUL-holding literal keeps its window. Every target.
+_chk_gate "$ROOT/tests/gates/codegen/dce_drops_dead_literals.sh"
 
 
 # v6.5.2: every folded stdlib that builds for Linux must also build for agnos.

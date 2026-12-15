@@ -20,9 +20,19 @@
 #     inverted text appears nowhere.
 # CHANGELOG [6.6.10]
 #
+# 6.7.21 — THE HINT NAMES WHAT CYRIUS_DCE=1 DROPS. The flag drops every global no surviving code names
+# (runtime.cyr _dce_data_drops; issues/2026-12-07-dce-keeps-globals-only-dead-fns-use.md), so "DCE NOPs
+# code but keeps .bss" became false. Unset, the hint is "N bytes in M global(s) no reachable code uses —
+# CYRIUS_DCE=1 drops them" (_dce_data_stash), counted over the globals, not the dead fns' statics: a
+# top-level buffer only a dead fn uses is named too (the `top` fixture — 6.6.10's attribution missed it).
+# With the flag set the dropped globals are out of the advisory's figure: the dead and top fixtures print
+# no warning at all, the live twin still does.
+#
 # MUTATION (6.6.10, built and run): drop the aarch64 _dead_static_stash call → the aarch64 ELF
 # and arm64 Mach-O hint rows go red; restore "count every dead fn" → the three x86-family rows
 # say "inside 3" → red; restore the old suffix → the three wording rows go red.
+# MUTATION (6.7.21): _dce_data_drops answering 0 (nothing drops) → every hint row and every
+# CYRIUS_DCE=1 dead / top row red on all five (no hint; the warning prints with the flag set).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -54,28 +64,46 @@ fn holder(): i64 { var b[200000]; return load8(&b); }
 fn main(): i64 { return holder(); }
 var r = main();
 EOF
+# a TOP-LEVEL buffer only a dead fn uses (6.7.21: the 6.6.10 hint counted fn-local statics only)
+cat > "$T/top.cyr" <<'EOF'
+var buf: u8[200000];
+fn dead_reader(): i64 { return load8(&buf); }
+fn main(): i64 { return 0; }
+var r = main();
+EOF
 cat > "$T/undef.cyr" <<'EOF'
 fn main(): i64 { return nope(1); }
 var r = main();
 EOF
 
-# comp <env-assignment|-> <compiler> <fixture> — stderr in $T/e. The rows read stderr, not the status:
+# comp <env-assignment|-> <compiler> <fixture> [a second env-assignment] — stderr in $T/e. The rows read stderr, not the status:
 # the undef fixture is REFUSED by design, and its exit 1 ended the gate with no output under
 # `bash -eo pipefail` (GitHub's run: shell) — so the status is taken with `|| true`. CHANGELOG [6.7.19]
 comp() {
-  if [ "$1" = - ]; then env -u CYRIUS_TARGET_WIN -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$T/$2" < "$T/$3.cyr" > "$T/o" 2> "$T/e" || true
-  else env -u CYRIUS_TARGET_WIN -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$1" "$T/$2" < "$T/$3.cyr" > "$T/o" 2> "$T/e" || true; fi
+  _ce=$1; [ "$_ce" = - ] && _ce=CYRIUS_X=0
+  env -u CYRIUS_TARGET_WIN -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM -u CYRIUS_DCE "$_ce" ${4:-CYRIUS_X=0} "$T/$2" < "$T/$3.cyr" > "$T/o" 2> "$T/e" || true
 }
 
+HINT='  hint: 200000 bytes in 1 global(s) no reachable code uses — CYRIUS_DCE=1 drops them'
 for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO=1 x86" "aarch64-ELF - aarch64" "arm64-Mach-O CYRIUS_MACHO_ARM=1 aarch64"; do
   set -- $cfg
-  comp "$2" "$3" dead
-  if ! grep -q '^warning: large static data' "$T/e"; then _bad "$1: no large-static warning at all (anti-vacuous: the fixture must trigger it)"
-  elif ! grep -q '^  hint: 200000 bytes inside 1 unreachable fn(s)' "$T/e"; then _bad "$1: expected 'hint: 200000 bytes inside 1 unreachable fn(s)', got: $(grep -m1 'hint:' "$T/e" || echo 'no hint')"
-  else pass=$((pass + 1)); fi
+  for fx in dead top; do
+    comp "$2" "$3" $fx
+    if ! grep -q '^warning: large static data' "$T/e"; then _bad "$1 $fx: no large-static warning at all (anti-vacuous: the fixture must trigger it)"
+    elif ! grep -qx "$HINT" "$T/e"; then _bad "$1 $fx: expected '$HINT', got: $(grep -m1 'hint:' "$T/e" || echo 'no hint')"
+    else pass=$((pass + 1)); fi
+    # 6.7.21: with the flag set the global is dropped, out of the advisory's figure — no warning
+    comp "$2" "$3" $fx CYRIUS_DCE=1
+    if [ ! -s "$T/o" ]; then _bad "$1 $fx CYRIUS_DCE=1: no output (anti-vacuous)"
+    elif grep -q '^warning: large static data' "$T/e"; then _bad "$1 $fx CYRIUS_DCE=1: the dropped global still counts: $(grep -m1 '^warning: large' "$T/e")"
+    else pass=$((pass + 1)); fi
+  done
   comp "$2" "$3" live
   if ! grep -q '^warning: large static data' "$T/e"; then _bad "$1 live twin: no large-static warning"
   elif grep -q 'hint:' "$T/e"; then _bad "$1 live twin: a hint about unreachable fns for a static in a REACHABLE fn"
+  else pass=$((pass + 1)); fi
+  comp "$2" "$3" live CYRIUS_DCE=1
+  if ! grep -q '^warning: large static data' "$T/e"; then _bad "$1 live twin CYRIUS_DCE=1: no large-static warning — a live static was dropped"
   else pass=$((pass + 1)); fi
 done
 
@@ -89,5 +117,5 @@ for cfg in "x86 - x86" "PE CYRIUS_TARGET_WIN=1 x86" "aarch64 - aarch64"; do
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL dead_static_hint_every_backend: $fail row(s) red, $pass green"; exit 1; fi
-echo "PASS dead_static_hint_every_backend: $pass rows — the dead-static hint fires on x86 ELF/PE/x86 Mach-O/aarch64 ELF/arm64 Mach-O counting only static-holding dead fns (not in reachable twins); the reachable-undefined line reads '(reachable call site)'"
+echo "PASS dead_static_hint_every_backend: $pass rows — the hint names the globals CYRIUS_DCE=1 drops (a dead fn's static, a top-level buffer only a dead fn uses) on x86 ELF/PE/x86 Mach-O/aarch64 ELF/arm64 Mach-O, and with the flag set they leave the advisory (a reachable twin's stays, with no hint); the reachable-undefined line reads '(reachable call site)'"
 exit 0

@@ -1341,6 +1341,12 @@ fn _pe_layout(S): i64 {
         _pe_image_size = (_pe_reloc_rva + _pe_reloc_vsize + 0xFFF) & (0 - 0x1000);
     }
 
+    return 0;
+}
+# The caps on the image _pe_layout laid out. FIXUP runs them right after it, or — with CYRIUS_DCE=1 — once the
+# globals no surviving code names are dropped and the layout is redone (x86/fixup.cyr _fx_data, 6.7.21): a dropped
+# global takes no place, so it cannot refuse the image. CHANGELOG [6.7.21]
+fn _pe_layout_caps(S): i64 {
     # the output_buf cap bug: enforce the output-buffer cap (_output_cap) once the final on-disk
     # image size is known (covers both _pe_image_file_size computation paths) —
     # EMITPE_EXEC writes the whole image to _output_base with no internal guard.

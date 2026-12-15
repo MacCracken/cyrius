@@ -527,26 +527,206 @@ fn _dce_hash_build(fnc): i64 {
     return 0;
 }
 
-# Type-3 address-of fixups are dead-code roots: fn pointers can dispatch indirectly in ways the
-# static call graph misses. `live` is the FIXUP's reachability bitmap; fcnt the table's entries.
-# Shared by the x86 and aarch64 FIXUPs (two copies until 6.7.20).
+# ⛔ 6.7.21 — AN `&f` REACHES f FROM THE FN THAT TAKES IT, NOT FROM NOWHERE. A type-3 fixup loads a fn's address:
+# `&f`, a closure literal, a dyn's vtable fill (dyn.cyr _dyn_fill, at the forming site) and an async fn's body
+# (def.cyr). Until 6.7.21 every one was a ROOT wherever it sat, so an `&f` inside a fn nothing calls kept f and
+# everything f calls (9.6 KB in the filed repro). A pointer exists only once its load has run, so the load is an
+# EDGE from the fn that holds it, the innermost one (`_dce_inner_host`: a generic instance is emitted inside the fn
+# that first needs it, and the outer one can be dead while the inner one is live — the first match would be
+# unsound); one outside every fn (top-level code) or with no site is a root; one in a redefined fn's losing body
+# (`_dce_in_loser`) is neither, as a call there is. The edges are a CSR, built once per FIXUP: host fi's targets
+# are `_dce_t3_tg[hd[fi] .. hd[fi + 1])`, and the propagations follow them when they pop fi (`_dce_t3_push`).
+# `_dce_host_build` must have run. `live` is the FIXUP's reachability bitmap; fcnt the table's entries.
+# issues/2026-12-07-dce-roots-an-address-taken-in-a-dead-fn.md — CHANGELOG [6.7.21]
+var _dce_t3_hd = 0;   # fnc + 1 words (host fi's targets start at word fi); 0 = no graph (every target a root)
+var _dce_t3_tg = 0;
 fn _dce_t3_roots(live, fcnt): i64 {
+    _dce_t3_hd = 0;
+    var fnc = _dce_ih_fnc;
+    var hd = alloc(fnc * 8 + 16);
+    var hs = alloc(fcnt * 8 + 8);   # each entry's host, so each site is placed once
+    if (hd == 0 || hs == 0) { return _dce_t3_all(live, fcnt); }
+    var k = 0;
+    while (k <= fnc) { S64(hd + k * 8, 0); k = k + 1; }
     var i = 0;
     while (i < fcnt) {
-        var r = L64(_fixup_base + i * 16 + 8);
-        if ((r >> 56) == 3) {
-            var t3idx = r & 0x00FFFFFFFFFFFFFF;
-            # v6.5.46: 131072, matching the fn-table ceiling v6.5.40 raised it to. At 32768 an
-            # ADDRESS-TAKEN fn above that index was never seeded as a DCE root, so DCE decided it
-            # was dead and NOP-filled it — and the only reference to it is a pointer, which no
-            # reachability walk can follow back. That is unsound, not merely conservative.
-            if (t3idx < 131072) {
-                store8(live + (t3idx >> 3), load8(live + (t3idx >> 3)) | (1 << (t3idx & 7)));
-            }
+        var h = _dce_t3_host(i);
+        S64(hs + i * 8, h);
+        if (h == 0 - 1) { _dce_live_set(live, _dce_t3_idx(i)); }
+        if (h >= 0) { S64(hd + h * 8, L64(hd + h * 8) + 1); }
+        i = i + 1;
+    }
+    k = 1;
+    while (k < fnc) { S64(hd + k * 8, L64(hd + k * 8) + L64(hd + k * 8 - 8)); k = k + 1; }
+    var ne = 0;
+    if (fnc > 0) { ne = L64(hd + fnc * 8 - 8); }
+    S64(hd + fnc * 8, ne);
+    var tg = alloc(ne * 8 + 8);
+    if (tg == 0) { return _dce_t3_all(live, fcnt); }
+    i = 0;
+    while (i < fcnt) {
+        var hf = L64(hs + i * 8);
+        if (hf >= 0) {
+            S64(hd + hf * 8, L64(hd + hf * 8) - 1);
+            S64(tg + L64(hd + hf * 8) * 8, _dce_t3_idx(i));
         }
         i = i + 1;
     }
+    _dce_t3_tg = tg;
+    _dce_t3_hd = hd;
     return 0;
+}
+# Without the graph (an alloc failed): every address-of target is a root, the rule before 6.7.21.
+fn _dce_t3_all(live, fcnt): i64 {
+    var i = 0;
+    while (i < fcnt) {
+        _dce_live_set(live, _dce_t3_idx(i));
+        i = i + 1;
+    }
+    return 0;
+}
+# The fn whose address fixup entry i loads, or -1 when it is no address-of.
+fn _dce_t3_idx(i): i64 {
+    var r = L64(_fixup_base + i * 16 + 8);
+    if ((r >> 56) == 3) {
+        var t3idx = r & 0x00FFFFFFFFFFFFFF;
+        # v6.5.46: 131072, matching the fn-table ceiling v6.5.40 raised it to. At 32768 an
+        # ADDRESS-TAKEN fn above that index was never seeded as a DCE root, so DCE decided it
+        # was dead and NOP-filled it — and the only reference to it is a pointer, which no
+        # reachability walk can follow back. That is unsound, not merely conservative.
+        if (t3idx < 131072) { return t3idx; }
+    }
+    return 0 - 1;
+}
+# Where entry i's address load sits: the innermost fn holding it (an edge from it), -1 a root (outside every fn, or
+# no site), -2 nothing (no address-of, or a redefined fn's losing body).
+fn _dce_t3_host(i): i64 {
+    if (_dce_t3_idx(i) < 0) { return 0 - 2; }
+    var coff = L64(_fixup_base + i * 16);
+    if (coff < 0) { return 0 - 1; }
+    var h = _dce_inner_host(coff);
+    if (h >= 0) { return h; }
+    if (_dce_in_loser(coff) == 1) { return 0 - 2; }
+    return 0 - 1;
+}
+# Sets fn fi's bit in the bitmap `live` (no-op for fi < 0).
+fn _dce_live_set(live, fi): i64 {
+    if (fi < 0) { return 0; }
+    store8(live + (fi >> 3), load8(live + (fi >> 3)) | (1 << (fi & 7)));
+    return 0;
+}
+# The propagations' step for the address-of edges: marks the fns fi takes the address of live, appending each it
+# newly marks (below fnc) to the worklist wl at wn; returns the new count.
+fn _dce_t3_push(lv, fi, wl, wn, fnc): i64 {
+    if (_dce_t3_hd == 0) { return wn; }
+    var j = L64(_dce_t3_hd + fi * 8);
+    var e = L64(_dce_t3_hd + fi * 8 + 8);
+    while (j < e) {
+        var t = L64(_dce_t3_tg + j * 8);
+        if ((load8(lv + (t >> 3)) & (1 << (t & 7))) == 0) {
+            _dce_live_set(lv, t);
+            if (t < fnc) { store64(wl + wn * 8, t); wn = wn + 1; }
+        }
+        j = j + 1;
+    }
+    return wn;
+}
+
+# 6.7.21 — THE INNERMOST HOST of a code offset, for the address-of edges (`_dce_t3_roots`) and the reachable-
+# undefined verdict (`_dce_undef_site`): the fn with the greatest start whose [start, end) holds it. Ranges nest (a
+# generic instance inside the fn that first needed it), so `_dce_host_build` sorts the ranges by start once per FIXUP
+# and gives each its parent, the nearest range holding its start; a lookup takes the last range starting at or before
+# the offset and climbs to the first that holds it. Two ranges that overlap without nesting, or share a start, or a
+# range too wide to pack leave no index: `_dce_inner_scan` tests every range then. CHANGELOG [6.7.21]
+var _dce_ih_base = 0;   # n keys start << 32 | fi by start, then their n parents (-1 none); 0 = no index
+var _dce_ih_n = 0;
+var _dce_ih_fnc = 0;
+fn _dce_host_build(S, fnc): i64 {
+    _dce_ih_fnc = fnc;
+    _dce_ih_n = 0;
+    _dce_ih_base = alloc(fnc * 16 + 16);
+    if (_dce_ih_base == 0) { return 0; }
+    var n = 0;
+    var fi = 0;
+    while (fi < fnc) {
+        var fs = L64(_fnt_offsets + fi * 8);
+        if (fs >= 0) {
+            var fe = GFNE(S, fi);
+            if (fe > fs) {
+                if (fe >= 0x80000000) { _dce_ih_base = 0; return 0; }   # too wide to pack
+                S64(_dce_ih_base + n * 8, (fs << 32) | fi);
+                n = n + 1;
+            }
+        }
+        fi = fi + 1;
+    }
+    _dce_ls_sort(_dce_ih_base, n);
+    _dce_ih_n = n;
+    if (_dce_host_nest(n) == 0) { _dce_ih_base = 0; }
+    return 0;
+}
+# The end of sorted range k.
+fn _dce_ih_end(k): i64 {
+    return L64(_fnt_codeend + (L64(_dce_ih_base + k * 8) & 0xFFFFFFFF) * 8);
+}
+# Writes each sorted range's parent into the n slots after the keys; 0 when two ranges overlap without nesting or
+# share a start (the index cannot answer), else 1.
+fn _dce_host_nest(n): i64 {
+    var pa = _dce_ih_base + n * 8;
+    var k = 0;
+    while (k < n) {
+        var ks = L64(_dce_ih_base + k * 8) >> 32;
+        var p = k - 1;
+        var up = 1;
+        while (up == 1) {
+            up = 0;
+            if (p >= 0) { if (_dce_ih_end(p) <= ks) { p = L64(pa + p * 8); up = 1; } }
+        }
+        if (p >= 0) {
+            if ((L64(_dce_ih_base + p * 8) >> 32) == ks) { return 0; }
+            if (_dce_ih_end(k) > _dce_ih_end(p)) { return 0; }
+        }
+        S64(pa + k * 8, p);
+        k = k + 1;
+    }
+    return 1;
+}
+# The innermost fn holding code offset coff, or -1 outside every fn.
+fn _dce_inner_host(coff): i64 {
+    if (_dce_ih_base == 0) { return _dce_inner_scan(coff); }
+    var lo = 0;
+    var hi = _dce_ih_n;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if ((L64(_dce_ih_base + mid * 8) >> 32) <= coff) { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    var k = lo - 1;
+    while (k >= 0) {
+        if (coff < _dce_ih_end(k)) { return L64(_dce_ih_base + k * 8) & 0xFFFFFFFF; }
+        k = L64(_dce_ih_base + _dce_ih_n * 8 + k * 8);
+    }
+    return 0 - 1;
+}
+# Without the index: every range is tested; the greatest start wins, the shorter range on a tie.
+fn _dce_inner_scan(coff): i64 {
+    var best = 0 - 1;
+    var bs = 0;
+    var be = 0;
+    var fi = 0;
+    while (fi < _dce_ih_fnc) {
+        var fs = L64(_fnt_offsets + fi * 8);
+        var fe = L64(_fnt_codeend + fi * 8);
+        if (fs >= 0 && fe > fs && coff >= fs && coff < fe) {
+            var take = 0;
+            if (best < 0) { take = 1; }
+            elif (fs > bs) { take = 1; }
+            elif (fs == bs && fe < be) { take = 1; }
+            if (take == 1) { best = fi; bs = fs; be = fe; }
+        }
+        fi = fi + 1;
+    }
+    return best;
 }
 
 # The fns with a body that `live` does not mark.
@@ -639,8 +819,12 @@ fn _dce_undef_check(S, live, fcnt, fnc, a64): i64 {
 # same fn: `var x = nope(2)` in main built rc 0 whenever a dead fn above it also called nope().
 # 6.6.10: the line reads "(reachable call site)"; it said "(call site may be unreachable)", the
 # v5.11.56 wording from before the reachability filter existed.
+# ⛔ 6.7.21 — THE HOST IS THE INNERMOST FN (`_dce_inner_host`). It was the first fn in index order whose range holds
+# the site: a generic instance emitted inside a dead fn and called from a live one is live, but its undefined call
+# was judged by the dead outer fn, so `return nope(s)` there built rc 0, the call left as the ud2 sentinel.
+# CHANGELOG [6.7.21]
 fn _dce_undef_site(S, live, coff, idx, fnc): i64 {
-    var host = _dce_host_fn(S, coff, fnc);   # v6.1.5: the shared host scan
+    var host = _dce_inner_host(coff);
     if (host >= 0) {
         if ((load8(live + (host >> 3)) & (1 << (host & 7))) == 0) { return 0; }
     }
@@ -678,40 +862,297 @@ fn _dce_hash_lookup(S, tgt): i64 {
     return 0 - 1;
 }
 
-# 6.6.10 — the dead-static attribution behind the "large static data" hint
-# (_warn_large_static, parse/fn/def.cyr): bytes of array statics declared inside UNREACHABLE fns,
-# and how many such fns hold them, stashed in the DCE-warning cells 0x18FCD8 / 0x18FCE0 for
-# the emitters. `live` is the caller's reachability bitmap. Shared by the x86 and aarch64
-# FIXUPs. Two defects it replaces: the x86 loop (inline in FIXUP) counted EVERY dead fn, so
-# one static holder plus two empty dead fns printed "inside 3 unreachable fn(s)"; and the
-# aarch64 FIXUP had live[] but never computed either number, so the hint never fired there
-# (EMITELF passed 0, 0). Only fns with GFVB > 0 count now. CHANGELOG [6.6.10]
-fn _dead_static_stash(S, live, fnc): i64 {
-    var dvb = 0;
-    var dcn = 0;
+# A zeroed bitmap of n bits (0 when the alloc fails), and setting bit i of one (a no-op on 0) — a FIXUP's record of
+# the dead fns its sweep fills: the x86 compactor's symbol dump skips them (6.7.14), and both FIXUPs read the data
+# they leave (_dce_data_drops; here, shared, since 6.7.21).
+fn _bm_new(n): i64 {
+    var nb = (n >> 3) + 8;
+    var b = alloc(nb);
+    if (b == 0) { return 0; }
+    var i = 0;
+    while (i < nb) { store8(b + i, 0); i = i + 1; }
+    return b;
+}
+fn _bm_set(b, i): i64 {
+    if (b == 0) { return 0; }
+    store8(b + (i >> 3), load8(b + (i >> 3)) | (1 << (i & 7)));
+    return 0;
+}
+
+# ⛔ 6.7.21 — THE DATA THE SWEEP LEAVES. A global's every use is a var-address fixup (type 0; on aarch64 the arm after
+# types 1 - 5, on x86 after 1 - 4: the patch walks' own test), so the globals some surviving code names are the ones a
+# fixup names OUTSIDE the bodies the sweep removes — the dead fns it fills (`sw`, its bitmap). A dead fn the sweep keeps
+# (the decoder cannot size it, or it holds a live generic instance) keeps its data, in step with its kept code. No host
+# is asked: a site in top-level code, in a live fn or in a kept body counts alike, and so does a site with no offset
+# (-1). `_dce_data_drops` returns the drop table (util.cyr _gv_drop's shape: a byte per global, 1 = dropped) — every
+# global no counted fixup names, a never-named one included — or 0 when none drops or it cannot be built (an alloc
+# failed, a body past 2 GiB): then every global stays. Both FIXUPs ask it after their sweep, with CYRIUS_DCE=1 to lay
+# out only the rest, unset for the advisory's hint (_dce_data_stash). Until 6.7.21 every global was laid out and
+# written, so a buffer only dead fns touched shipped whole. issues/2026-12-07-dce-keeps-globals-only-dead-fns-use.md
+# — CHANGELOG [6.7.21]
+var _dce_sw_base = 0;   # the removed bodies, start << 32 | end, merged, by start
+var _dce_sw_n = 0;
+fn _dce_data_drops(S, sw, fnc, a64): i64 {
+    if (_dce_swept_build(S, sw, fnc) == 0) { return 0; }
+    var vcnt = GVCNT(S);
+    var t = alloc(vcnt + 8);
+    if (t == 0) { return 0; }
+    var vi = 0;
+    while (vi < vcnt) { store8(t + vi, 1); vi = vi + 1; }
+    var fcnt = GFCNT(S);
+    var i = 0;
+    while (i < fcnt) {
+        var raw = L64(_fixup_base + i * 16 + 8);
+        var idx = raw & 0x00FFFFFFFFFFFFFF;
+        if (idx < vcnt) {
+            if (_dce_var_fixup(raw >> 56, a64) == 1) {
+                if (_dce_in_swept(L64(_fixup_base + i * 16)) == 0) { store8(t + idx, 0); }
+            }
+        }
+        i = i + 1;
+    }
+    var n = 0;
+    vi = 0;
+    while (vi < vcnt) { n = n + load8(t + vi); vi = vi + 1; }
+    if (n == 0) { return 0; }
+    return t;
+}
+# 1 when a fixup of type ft names a global, as the patch walks read it (`a64` 1: the aarch64 FIXUP's): neither a
+# string (1), a call (2), a fn's address (3), x86's PE IAT slot / aarch64's tail call (4) nor aarch64's __got slot (5).
+fn _dce_var_fixup(ft, a64): i64 {
+    if (ft >= 1 && ft <= 4) { return 0; }
+    if (a64 == 1 && ft == 5) { return 0; }
+    return 1;
+}
+# The removed bodies' index from the bitmap `sw`: packed, sorted and merged (`_dce_cover_merge`); 0 when it cannot be
+# built (no bitmap, an alloc failed, a body past 2 GiB), else 1.
+fn _dce_swept_build(S, sw, fnc): i64 {
+    _dce_sw_base = 0;
+    _dce_sw_n = 0;
+    if (sw == 0) { return 0; }
+    var b = alloc(fnc * 16 + 16);
+    if (b == 0) { return 0; }
+    var n = 0;
     var fi = 0;
     while (fi < fnc) {
-        if (L64(_fnt_offsets + fi * 8) >= 0) {
-            if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) {
-                var vb = GFVB(S, fi);
-                if (vb > 0) { dvb = dvb + vb; dcn = dcn + 1; }
-            }
+        if ((load8(sw + (fi >> 3)) & (1 << (fi & 7))) != 0) {
+            var fe = GFNE(S, fi);
+            if (fe >= 0x80000000) { return 0; }
+            S64(b + n * 8, (L64(_fnt_offsets + fi * 8) << 32) | fe);
+            n = n + 1;
         }
         fi = fi + 1;
     }
-    S64(S + 0x18FCD8, dvb);
-    S64(S + 0x18FCE0, dcn);
+    _dce_ls_sort(b, n);
+    _dce_sw_n = _dce_cover_merge(b, n);
+    _dce_sw_base = b;
+    return 1;
+}
+# 1 when code offset coff lies in a removed body (`_dce_swept_build` must have succeeded); a negative one never does.
+fn _dce_in_swept(coff): i64 {
+    if (coff < 0) { return 0; }
+    var lo = 0;
+    var hi = _dce_sw_n;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if ((L64(_dce_sw_base + mid * 8) >> 32) <= coff) { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    if (lo == 0) { return 0; }
+    if (coff < (L64(_dce_sw_base + (lo - 1) * 8) & 0xFFFFFFFF)) { return 1; }
+    return 0;
+}
+
+# ⛔ 6.7.21 — CYRIUS_DCE=1 KEEPS ONLY THE STRING BYTES SOME SURVIVING CODE READS. Every read of a literal is a string
+# fixup (type 1, its pool offset), so after the sweep the pool is cut to the bytes the counted fixups reach, compacted
+# in place (S+0x21A000, SSPOS), and every string fixup's offset rewritten before the data is patched again — every
+# writer then reads the compacted pool unchanged (x86 _data_file_part, PE .rdata, the Mach-O writers, the kernel).
+# A string fixup COUNTS when its site is outside the bodies the sweep fills (`_dce_in_swept`, as for a global), unless
+# it is a recorded string initializer's (`var _P = "..";`, parse/decl/gvar_init.cyr _gvp_close) whose slot no
+# surviving code outside such an initializer names: that store stays (an 8-byte slot, patched with the pool's base),
+# its literal is not kept for it. From each counted offset the bytes up to the next NUL are kept, and a NUL-holding
+# literal's whole recorded window (lex/string.cyr _lex_lit_done). Equal literals are ONE copy in the pool and stay
+# one: the bytes are kept while any reader of any spelling or declaration of them survives, and an offset maps to
+# one new offset, so equal literals stay pointer-equal. Off (returns 0, nothing moves) when the sweep has no index,
+# an extent was not recorded, a writer the lexer does not know moved the pool (util.cyr _sp_set), a string fixup
+# names an offset past the pool, an alloc fails, or every byte is kept; else 1. Until 6.7.21 the pool was written
+# whole, so a literal only dead code read shipped (the filed repro: 100,000 bytes in a 104,528-byte binary).
+# issues/2026-10-29-anuenue-dce-keeps-literals-of-dead-code.md — CHANGELOG [6.7.21]
+var _dce_sx_k = 0;   # `_dce_sx_in`'s cursor into the recorded initializers
+fn _dce_str_compact(S, a64): i64 {
+    if (_dce_sw_base == 0) { return 0; }
+    if (_lex_ext_ovf == 1) { return 0; }
+    var sp = GSPOS(S);
+    if (sp <= 0 || sp != _sp_known) { return 0; }
+    var lv = alloc(sp + 8);   # per pool byte: 1 = a counted offset, 2 = kept
+    if (lv == 0) { return 0; }
+    var i = 0;
+    while (i < sp) { store8(lv + i, 0); i = i + 1; }
+    var oref = _dce_sx_owners(S, a64);
+    if (oref == 0 - 1) { return 0; }
+    if (_dce_sx_starts(S, lv, sp, oref) == 0) { return 0; }
+    _dce_sx_bytes(S, lv, sp);
+    return _dce_sx_move(S, lv, sp);
+}
+# The recorded string initializer whose fixup range holds fixup i — its slot — or -1. Asked for i rising from 0 after
+# `_dce_sx_k = 0` (the entries are in fixup order, disjoint: _gvp_close).
+fn _dce_sx_in(i): i64 {
+    while (_dce_sx_k < _gvp_n) {
+        if ((L64(_gvp + _dce_sx_k * 16) & 0xFFFFFFFF) > i) { break; }
+        _dce_sx_k = _dce_sx_k + 1;
+    }
+    if (_dce_sx_k >= _gvp_n) { return 0 - 1; }
+    if ((L64(_gvp + _dce_sx_k * 16) >> 32) > i) { return 0 - 1; }
+    return L64(_gvp + _dce_sx_k * 16 + 8);
+}
+# A byte per global: 1 when a var-address fixup outside the filled bodies and outside every recorded string
+# initializer names it — its initializer's literal then counts. 0 when no initializer was recorded, -1 when the alloc
+# fails.
+fn _dce_sx_owners(S, a64): i64 {
+    if (_gvp_n == 0) { return 0; }
+    var vcnt = GVCNT(S);
+    var o = alloc(vcnt + 8);
+    if (o == 0) { return 0 - 1; }
+    var vi = 0;
+    while (vi < vcnt) { store8(o + vi, 0); vi = vi + 1; }
+    var fcnt = GFCNT(S);
+    _dce_sx_k = 0;
+    var i = 0;
+    while (i < fcnt) {
+        if (_dce_sx_in(i) < 0) {
+            var raw = L64(_fixup_base + i * 16 + 8);
+            var idx = raw & 0x00FFFFFFFFFFFFFF;
+            if (idx < vcnt) {
+                if (_dce_var_fixup(raw >> 56, a64) == 1) {
+                    if (_dce_in_swept(L64(_fixup_base + i * 16)) == 0) { store8(o + idx, 1); }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return o;
+}
+# Mark (1) the pool offset of every counted string fixup; 0 when one names an offset past the pool (a writer this pass
+# does not know: nothing moves), else 1.
+fn _dce_sx_starts(S, lv, sp, oref): i64 {
+    var fcnt = GFCNT(S);
+    _dce_sx_k = 0;
+    var i = 0;
+    while (i < fcnt) {
+        var raw = L64(_fixup_base + i * 16 + 8);
+        var own = _dce_sx_in(i);
+        if ((raw >> 56) == 1) {
+            var idx = raw & 0x00FFFFFFFFFFFFFF;
+            if (idx >= sp) { return 0; }
+            var cnt = 1;
+            if (_dce_in_swept(L64(_fixup_base + i * 16)) == 1) { cnt = 0; }
+            if (own >= 0) { if (load8(oref + own) == 0) { cnt = 0; } }
+            if (cnt == 1) { store8(lv + idx, 1); }
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+# Mark (2) the kept bytes: a counted NUL-holding literal's recorded window, then from every counted offset to its NUL.
+fn _dce_sx_bytes(S, lv, sp): i64 {
+    var e = 0;
+    while (e < _lex_ext_n) {
+        var r = load64(_lex_ext + e * 8);
+        var s = r >> 32;
+        if (s < sp) {
+            if ((load8(lv + s) & 1) != 0) {
+                var end = s + (r & 0xFFFFFFFF);
+                if (end > sp) { end = sp; }
+                var p = s;
+                while (p < end) { store8(lv + p, load8(lv + p) | 2); p = p + 1; }
+            }
+        }
+        e = e + 1;
+    }
+    var pool = S + 0x21A000;
+    var on = 0;
+    var q = 0;
+    while (q < sp) {
+        var b = load8(lv + q);
+        if ((b & 1) != 0) { on = 1; }
+        if (on == 1) { store8(lv + q, b | 2); }
+        if (load8(pool + q) == 0) { on = 0; }
+        q = q + 1;
+    }
+    return 0;
+}
+# Move the kept bytes down in place, in order, and rewrite every string fixup's offset: a kept one to where its bytes
+# went, one no surviving code reads (in a filled body, or an initializer's whose slot nothing reads) to 0, the pool's
+# base. The pool's end is the kept bytes' count. 0 when every byte is kept or the map's alloc fails, else 1.
+fn _dce_sx_move(S, lv, sp): i64 {
+    var w = 0;
+    var p = 0;
+    while (p < sp) { if ((load8(lv + p) & 2) != 0) { w = w + 1; } p = p + 1; }
+    if (w == sp) { return 0; }
+    var map = alloc(sp * 4 + 8);
+    if (map == 0) { return 0; }
+    var pool = S + 0x21A000;
+    w = 0;
+    p = 0;
+    while (p < sp) {
+        if ((load8(lv + p) & 2) != 0) {
+            store32(map + p * 4, w);
+            store8(pool + w, load8(pool + p));
+            w = w + 1;
+        }
+        p = p + 1;
+    }
+    var fcnt = GFCNT(S);
+    var i = 0;
+    while (i < fcnt) {
+        var a = _fixup_base + i * 16 + 8;
+        var raw = L64(a);
+        if ((raw >> 56) == 1) {
+            var idx = raw & 0x00FFFFFFFFFFFFFF;
+            var ni = 0;
+            if ((load8(lv + idx) & 2) != 0) { ni = load32(map + idx * 4); }
+            S64(a, (1 << 56) | ni);
+        }
+        i = i + 1;
+    }
+    _sp_set(S, w);
+    return 1;
+}
+
+# The "large static data" advisory's hint (_warn_large_static, parse/fn/def.cyr), stashed in the DCE cells 0x18FCD8 /
+# 0x18FCE0 for the emitters: the bytes and the number of the globals the drop table `t` marks — with CYRIUS_DCE unset,
+# what the flag would drop; with it set they are dropped, out of the advisory's figure, and the hint is 0, 0. Shared by
+# the x86 and aarch64 FIXUPs; cx has no liveness pass and no hint. 6.6.10 counted the fn-local statics of the dead fns
+# ("DCE NOPs code but keeps .bss", true until 6.7.21), and only those: a top-level buffer only a dead fn used was not
+# named. CHANGELOG [6.6.10] [6.7.21]
+fn _dce_data_stash(S, t, dce_enabled): i64 {
+    var nb = 0;
+    var nc = 0;
+    if (t != 0 && dce_enabled == 0) {
+        var vcnt = GVCNT(S);
+        var vi = 0;
+        while (vi < vcnt) {
+            if (load8(t + vi) == 1) {
+                nb = nb + L64(_vars_base + vi * 8);
+                nc = nc + 1;
+            }
+            vi = vi + 1;
+        }
+    }
+    S64(S + 0x18FCD8, nb);
+    S64(S + 0x18FCE0, nc);
     return 0;
 }
 
 # Host fn for a code offset: the fn whose [start, end) range contains
 # `coff`, or -1 when `coff` lies outside every fn body (entry / top-level
-# code → conservative ROOT in the seed pass; always-live in the undef-fn
-# check). Linear scan over the fn_start table at S+0x9CA000 (ends via
-# GFNE); returns the FIRST match in index order. Byte-identical to the
+# code). Linear scan over the fn_start table at S+0x9CA000 (ends via
+# GFNE); returns the FIRST match in index order — so only "inside some fn" and the raw-asm taint
+# (x86/fixup.cyr _dce_ev_raw) ask it. Byte-identical to the
 # four inline host-scan loops it replaces — the old `host = fj; fj = fnc`
 # early-exit (guarded so it didn't re-increment) becomes a direct return. The seed passes ask
-# `_dce_in_any_fn` instead, which falls back to this when it has no index (6.7.15, below).
+# `_dce_in_any_fn` instead, which falls back to this when it has no index (6.7.15, below); the
+# address-of edges and the reachable-undefined verdict ask the innermost host (`_dce_inner_host`, 6.7.21).
 fn _dce_host_fn(S, coff, fnc): i64 {
     var fj = 0;
     while (fj < fnc) {
@@ -728,8 +1169,9 @@ fn _dce_host_fn(S, coff, fnc): i64 {
 # 6.7.14 — 1 when code offset coff lies in a redefined fn's LOSING body, past its entry jump
 # (`_fnr_add`, util.cyr). The seed passes take a call there as no root: nothing reaches the body
 # but that jump, which stays a root (coff == old) and keeps the last definition live. The
-# reachable-undefined-call check keeps using `_dce_host_fn` alone, so a losing body that calls an
-# undefined fn is still refused. issues/archived/2026-10-12-dce-keeps-the-callees-of-a-redefined-fns-losing-body.md
+# reachable-undefined-call check asks only the host (`_dce_inner_host` since 6.7.21), which places a losing
+# body outside every fn — always live — so a losing body that calls an undefined fn is still refused.
+# issues/archived/2026-10-12-dce-keeps-the-callees-of-a-redefined-fns-losing-body.md
 fn _dce_in_loser(coff): i64 {
     var i = 0;
     while (i < _fnr_n) {

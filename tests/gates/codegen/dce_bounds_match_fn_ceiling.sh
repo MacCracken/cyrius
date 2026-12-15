@@ -22,6 +22,8 @@
 # PROPERTY: both bounds, on both backends, are DERIVED from the enforced ceiling — never quoted.
 # 6.7.20: the root seeding is ONE fn both FIXUPs call (_dce_t3_roots, src/backend/common/runtime.cyr) —
 # it was two copies — so its bound is read there, and each FIXUP must call it with its own live[].
+# 6.7.21: an `&f` inside a fn is an edge from it, not a root; the bound is the one every address-of entry
+# passes (_dce_t3_idx), roots and edges alike.
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 fail() { echo "FAIL dce_bounds_match_fn_ceiling: $1" >&2; exit 1; }
@@ -56,7 +58,7 @@ done
 # out of the matched statement yields "3 131072". Extract the comparison only.
 RT=src/backend/common/runtime.cyr
 NB=$(grep -cE 'if \(t3idx < [0-9]+\) \{' "$ROOT/$RT" || true)
-[ "$NB" = 1 ] || fail "$RT: $NB address-taken root-seed bounds, want exactly the one in _dce_t3_roots"
+[ "$NB" = 1 ] || fail "$RT: $NB address-taken root-seed bounds, want exactly the one in _dce_t3_idx"
 ROOTB=$(grep -oE 'if \(t3idx < [0-9]+\) \{' "$ROOT/$RT" | grep -oE '< [0-9]+' | grep -oE '[0-9]+')
 [ -n "$ROOTB" ] || fail "$RT: could not find the address-taken root-seed bound"
 [ "$ROOTB" -ge "$CEIL" ] \

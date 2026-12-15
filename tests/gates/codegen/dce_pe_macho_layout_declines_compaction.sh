@@ -126,15 +126,21 @@ if [ "$A" != "$B" ]; then
 fi
 
 # ---- axis 2: x86 Mach-O layout must not move under DCE ------------------------------------
-build "$WORK/mo_off" CYRIUS_MACHO=1
-build "$WORK/mo_dce" CYRIUS_MACHO=1 CYRIUS_DCE=1
+# The code must not move: every fn sits at the same address with the flag (the CYRIUS_SYMS dump, which a compaction
+# rewrites from the moved offsets). 6.7.21: this read the image's size, but CYRIUS_DCE=1 now drops the globals and
+# the string bytes only dead code uses, so the data after the code shrinks while the code stays — the image may only
+# get smaller.
+build "$WORK/mo_off" CYRIUS_MACHO=1 CYRIUS_SYMS="$WORK/mo_off.syms"
+build "$WORK/mo_dce" CYRIUS_MACHO=1 CYRIUS_DCE=1 CYRIUS_SYMS="$WORK/mo_dce.syms"
 MA=$(wc -c < "$WORK/mo_off" | tr -d ' ')
 MB=$(wc -c < "$WORK/mo_dce" | tr -d ' ')
-if [ "$MA" != "$MB" ]; then
-    fail "axis 2: x86 Mach-O image size changed under CYRIUS_DCE=1 ($MA -> $MB). Same root cause
-      as axis 1 via main_x86_macho.cyr's include of x86/fixup.cyr; this SIGSEGV'd on real
+[ -s "$WORK/mo_off.syms" ] || fail "axis 2: CYRIUS_SYMS wrote no symbol dump for the x86 Mach-O build"
+if ! cmp -s "$WORK/mo_off.syms" "$WORK/mo_dce.syms"; then
+    fail "axis 2: x86 Mach-O code MOVED under CYRIUS_DCE=1 (the fn addresses differ; $MA -> $MB B). Same root
+      cause as axis 1 via main_x86_macho.cyr's include of x86/fixup.cyr; this SIGSEGV'd on real
       Intel-Mac hardware."
 fi
+[ "$MB" -le "$MA" ] || fail "axis 2: the x86 Mach-O image GREW under CYRIUS_DCE=1 ($MA -> $MB)"
 
 # ---- axis 3: ANTI-VACUOUS — ELF must still really eliminate --------------------------------
 SRC="$SRC_ELF"
@@ -148,7 +154,8 @@ if [ "$EB" -ge "$EA" ]; then
 fi
 
 # ---- axes 4-7: a decline is REPORTED, inside the unreachable-fns note, with its reason -------
-# A small probe with exactly three dead fns; `shared;` needs its own copy (the directive is first).
+# A small probe with exactly three dead fns; `shared;` needs its own copy (the directive is first), whose dead
+# fns are internal (`_`): an export is a root (6.7.21, dce_shared_exports_rooted.sh), so `dead_a` there is live.
 cat > "$WORK/p3.cyr" <<'EOF'
 fn dead_a(x): i64 { return x + 1; }
 fn dead_b(x): i64 { return x * 2; }
@@ -156,7 +163,7 @@ fn dead_c(x): i64 { return x - 3; }
 fn main(): i64 { return 7; }
 var e = main();
 EOF
-{ echo 'shared;'; cat "$WORK/p3.cyr"; } > "$WORK/p3s.cyr"
+{ echo 'shared;'; sed 's/fn dead_/fn _dead_/' "$WORK/p3.cyr"; } > "$WORK/p3s.cyr"
 # A dead fn the length decoder refuses (0x06 is invalid in 64-bit mode), so nothing is NOP-safe:
 # dead code present, zero bytes padded.
 printf 'fn dead_x(): i64 {\n    asm { 0x06; }\n    return 0;\n}\nfn main(): i64 { return 7; }\nvar e = main();\n' > "$WORK/p0.cyr"
@@ -254,4 +261,4 @@ pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a9elf.err" CYRIUS_DCE_UNSET=1
 grep -q '^note: [0-9]* unreachable fns ([0-9]* bytes .*set CYRIUS_DCE=1 to eliminate, CYRIUS_DCE_VERBOSE=1 to list)$' "$WORK/a9elf.err" \
     || fail "axis 9 (static x86 ELF): the eliminating target lost its 'set CYRIUS_DCE=1 to eliminate' hint: $(cat "$WORK/a9elf.err")"
 
-echo "PASS: dce_pe_macho_layout_declines_compaction (PE payload pinned at $A; Mach-O $MA B stable; ELF $EA -> $EB B; declines named on PE, x86 Mach-O, --pie, shared;, aarch64 ELF, arm64 Mach-O; 4,097 dead fns compact; the unset hint promises elimination only where it happens)"
+echo "PASS: dce_pe_macho_layout_declines_compaction (PE payload pinned at $A; Mach-O code in place, $MA -> $MB B; ELF $EA -> $EB B; declines named on PE, x86 Mach-O, --pie, shared;, aarch64 ELF, arm64 Mach-O; 4,097 dead fns compact; the unset hint promises elimination only where it happens)"

@@ -1318,7 +1318,9 @@ the 6.7.20 cxvm still runs an older `.cyx`.
 Adjacency, packing and the gap above hold within each run, on every target: `var a: u8 = 0; var b: u8
 = 0;` puts `b` at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (until
 6.7.20 it did on cx, whose `.cyx` held every global in declaration order). The order globals are
-*initialised* in is unchanged.
+*initialised* in is unchanged. Under `CYRIUS_DCE=1` a global no surviving code names takes no place at
+all (6.7.21; *Kernel Mode*'s dead-code paragraphs), so the globals around it close up: `b`, read only
+as `load8(&a + 1)`, is gone, and that load reads whatever comes next.
 
 ## Pointers
 
@@ -4074,7 +4076,8 @@ until a dyn is stored.
 
 **How it is built.** The vtable is a hidden global, one per (trait, type) pair formed, filled where
 each dyn is formed: no target relocates a word in data (PIE, Mach-O arm64, PE). A method in a vtable
-is address-taken, as `&f` makes a fn, so dead-code elimination keeps it. The call is
+is address-taken, as `&f` makes a fn: dead-code elimination keeps it when a live site forms the dyn
+(6.7.21; until then it kept every vtable method, a dyn formed only in a dead fn included). The call is
 `call [rbp+disp32]` on x86 (PE included), `blr` on aarch64. Each trait member a dyn calls is a bodiless fn named `dyn Tr.m`, which an `object;` build
 lists as one undefined symbol (GNU ld links it). [ADR-007](../adr/007-traits.md) records the
 design.
@@ -7610,7 +7613,54 @@ raw `asm { 0x.. }` byte (and all top-level code once the top level has one), a f
 switch's jump table, and code holding an instruction the decoder does not know (VEX, `in` / `out`).
 The note and the elimination belong to a build that succeeds: a compile that reported an error writes
 no image and prints neither (6.7.20; until then the note followed the error, and counted the fns whose
-only caller the error had cut, as in `fn m( { return d(); }`).
+only caller the error had cut, as in `fn m( { return d(); }`). The refusal of a reachable call to an
+undefined fn is such an error (6.7.21; the note printed above it).
+
+An `&f` reaches `f` from the fn whose body holds it, as a call does — a closure literal, a dyn's
+vtable fill and an `async fn`'s Future (its `f$impl`) the same — and one outside every fn (top-level
+code) is a root. The fn is the innermost one: a generic instance emitted inside a dead fn can still be
+live. So a closure formed only in a dead fn is counted unreachable too (its `__clNNNNN` name in the
+`CYRIUS_DCE_VERBOSE=1` list). This holds on x86 and aarch64, ELF, PE and Mach-O (6.7.21; until then
+every `&f` was a root wherever it sat, so an `&f` in a fn nothing calls kept `f` and everything `f`
+calls). A call to a fn nothing defines is judged by the same innermost fn: one in a live instance
+nested in a dead fn is refused as reachable (6.7.21; the dead outer fn judged it, and the build
+succeeded with the call left as a `ud2`).
+
+A `shared;` object's exports — every fn with a body whose name does not start with `_` and that is
+not private, the fns its `.dynsym` lists — are roots: a host reaches them by name, not through the
+object's calls (6.7.21; until then the note counted every export unreachable, and `CYRIUS_DCE=1`
+NOP-filled them: a host's call into one returned garbage).
+
+**A global goes with the last code that names it** (6.7.21). Under `CYRIUS_DCE=1` a global no
+surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
+takes no place in the image: no memory, and no file bytes for one with a value (`var t: i64[512] =
+{..}`), so `var ring: u8[4096];` written only by a dead fn costs nothing. A dead fn the pass keeps (one
+it cannot size, or one holding a live generic instance) keeps the globals it names. Top-level code is
+always live, and so is the global the exit-value load every program ends with names: the one the top
+level's code stores into last — a declaration whose initializer runs as code, or a top-level assignment
+— or, when nothing stores, the last global declared above the program's first top-level statement. A
+global whose value the image holds (`var t: i64[2] = {1, 2};`, a zeroed `var z: i64[64];`, and
+`var b = 3;` above that statement) stores nothing at run time, so the load names any global that is
+stored into instead. The code does not move for it: the other globals and the strings move down, and
+every address of them is patched again. With the flag unset nothing is dropped, and the
+`large static data` advisory names what the flag would drop
+(`hint: N bytes in M global(s) no reachable code uses — CYRIUS_DCE=1 drops them`); with it set the
+advisory counts only the globals the image keeps, and the image's caps (2 GiB of memory, a PE's
+`SizeOfImage`) only those. This holds on x86 and aarch64, ELF (`--pie`, `kernel;`, `shared;`,
+`CYRIUS_WX=0` too), PE and Mach-O; `object;` and cx have no dead-code pass. Until 6.7.21 every global
+was laid out and written whatever used it, and the hint said "DCE NOPs code but keeps .bss".
+
+**A literal goes with the last code that reads it** (6.7.21). Under `CYRIUS_DCE=1` the image keeps only
+the string bytes some surviving code reads: a literal in a fn the pass removes, a `const` string only
+removed fns read, and a global's string initializer — `var t = "…";`, its right-hand side one literal (a
+`"a" + "b"` join is one) — whose global no surviving code names but that initializer are not in the
+image; the global keeps its 8-byte slot. Equal literals are one copy in the image and stay one, and
+pointer-equal: their bytes stay while any reader of any of them survives, under whatever name. A literal
+holding a `\0` keeps all its bytes. Any other initializer (`var t = f("…");`) is code that runs, so its
+literal stays, as does the literal of the global the exit-value load names (above). With the flag unset
+nothing is dropped. The same targets as the globals above. Until 6.7.21 every literal was written
+whatever read it: a 100,000-byte literal only a dead fn read stayed in the binary, and a program
+including `lib/unicode/` carried its 300 KB of tables though it called none of it.
 
 ## Enums
 
@@ -11638,7 +11688,9 @@ syscall(60, main());
 
 PIE reuses the `_IS_OBJ` codegen gate, which gates both shared-object emission
 (`kmode==2`) and PIE (`_pie_mode`). The distinction is:
-- **Object mode** (`shared;`): emits relocatable `.o` files with external symbol refs, processed by `ld` or `ld.lld`
+- **Shared-object mode** (`shared;`): emits an ET_DYN `.so` whose exported fns are in `.dynsym`, loaded with
+  `dlopen` (an `object;` build is the one that emits a relocatable `.o` with external symbol refs, for `ld` or
+  `ld.lld`)
 - **PIE mode** (`--pie`): emits standalone ET_DYN executables that fix up all relocations internally
 
 For `.so` emission, v6.1.9 additionally migrates from SysV `.hash` to `.gnu.hash`
@@ -11658,8 +11710,8 @@ base awaits an AGNOS `--pie` harness (AGNOS is not yet pulling on it).
 
 - PIE is userland-first (x86_64 v6.1.6, aarch64 v6.1.8)
 - Kernel-PIE is structurally complete but awaits AGNOS boot harness integration
-- Position-independent shared libraries (`.so` with `-fPIE`) are not a separate target;
-  `shared;` emits relocatable object files only
+- Position-independent shared libraries (`.so` with `-fPIE`) are not a separate target: a
+  `shared;` object's code is already position-independent (the same RIP-relative codegen)
 - Non-PIE output is always available and carries no performance cost
 
 ## TypeScript / TSX → JavaScript (`cycc --emit-js`)
