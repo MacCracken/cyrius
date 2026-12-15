@@ -134,7 +134,8 @@
 #              is unchanged under each) leave the .cyx byte for byte; `--version` answers under a knob;
 #              `--syntax-only` is refused under one, as on cycc. Static: the call's eight reads, after the
 #              argv walks and before the arena and PREPROCESS; the helper's order, its decided lines whole.
-#              The agnos build of cycc_cx: tests/gates/platform/agnos_peer_fake_kernel.sh axis 14 (C11).
+#              The agnos build of cycc_cx: tests/gates/platform/agnos_peer_fake_kernel.sh axis 14 (C11);
+#              HARDWARE: cross-os-selfhost.sh's CXK rows on all four hosts (the formats section's note).
 #   census   — (6.7.21's a44, static) the class closes: every src/main*.cyr (derived, floor 7) reads every
 #              output knob any of them reads (derived: the `_env_var_is_1` / `_read_env` CYRIUS_* names,
 #              floor 9, and --pie in every argv walk), exempt only by a CENSUS_EXEMPT row naming its kind
@@ -1044,7 +1045,10 @@ done
 # source, --version and --syntax-only under CYRIUS_TARGET_WIN=1 — give x86_64 Linux's answers line for line
 # (rc 1, 0 B, the one line; `=0` / yes / the two kernel-image knobs the plain .cyx, 144 B, byte for byte the
 # Linux cycc_cx's on all four). The pre-a44 builds (from 2a0c6a890) wrote that plain .cyx, rc 0, in every
-# knob row on all four. No host's login environment holds a CYRIUS_* variable.
+# knob row on all four. No host's login environment holds a CYRIUS_* variable. Live rows at every release
+# gate: scripts/cross-os-selfhost.sh's CXK rows (the ecb / ach / pi legs' native cycc_cx under each knob, a
+# pair, --pie and `=0`; cass's cycc_cx.exe under CYRIUS_TARGET_WIN=1 and =0) — RED (CXK_FAIL) with the pre-a44
+# cycc_cx on each of the four.
 # The x86 forks: every pair, the PE named by both of its knobs, and all three — rc 1, no output, stderr
 # exactly the one line (the PE named by CYRIUS_TARGET_EFI=1 when it is set). Controls, each fork: the
 # UEFI PE named by both PE knobs is CYRIUS_TARGET_EFI=1's image, and CYRIUS_TARGET_WIN=0 names no
