@@ -593,7 +593,7 @@ fn _cy_mf_load(): i64 {
 # their own byte scanners: `[package]` matched anywhere in the file (inside an earlier string or
 # comment, or in the CYML body after `---`, which the CLI never parses), a line inside a multi-line
 # array that began with `[` ended the table, a `cyrius = ` line inside a `"""` string was the pin,
-# and a quoted `"cyrius"` key, a second `[package]` table, an escaped pin (`"6.7.20"`) and the
+# and a quoted `"cyrius"` key, a second `[package]` table, an escaped pin (`"6.7\u002e20"`) and the
 # legacy cyrius.toml were never read. So `use` named a pin `cyrius` does not run (or the global
 # default beside one it does), and `use <v>` rewrote a key the CLI does not read, printing "Pinned"
 # while the pin stayed what it was. Both now walk the header with the CLI's rule
