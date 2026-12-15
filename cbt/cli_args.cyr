@@ -713,10 +713,11 @@ fn _cli_features_all(): i64 {
 # `--agnos` and both bare-metal `--target` values silently built the HOST format, printed OK and
 # exited 0 — on Windows (wine), ecb and ach alike (measured) — plus a "kernel: entry …" line for an
 # ELF that was never written. (Since 6.7.21 cycc.exe reads them as cycc does (a35), and the Mach-O
-# ones read CYRIUS_KERNEL, which they refuse for a Mach-O (a40); these refusals stay.) A dropped
-# flag that changes the artifact is the 6.6.5 one-argument rule's defect. What the host emits, or 0
-# on Linux: x86_64 Linux honours the selectors (src/main.cyr reads them); the aarch64 Linux CLI is
-# `_cli_host_emits_no_x86` below. CHANGELOG [6.7.11] [6.7.21]
+# ones read CYRIUS_KERNEL, which they refuse for a Mach-O (a40), the x86_64 one CYRIUS_TARGET_AGNOS
+# too, refused beside its Mach-O (a42); these refusals stay.) A dropped flag that changes the
+# artifact is the 6.6.5 one-argument rule's defect. What the host emits, or 0 on Linux: x86_64 Linux
+# honours the selectors (src/main.cyr reads them); the aarch64 Linux CLI is `_cli_host_emits_no_x86`
+# below. CHANGELOG [6.7.11] [6.7.21]
 fn _cli_host_emits_only(): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return "the Windows CLI: cycc.exe emits PE only";
