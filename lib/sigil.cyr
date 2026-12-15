@@ -7628,11 +7628,11 @@ fn _sigil_ensure_slot(): i64 {
 # reports as HWCAP2_FSGSBASE (bit 1 of AT_HWCAP2 = 26) since Linux 5.9 — else 0. ⚠ `rdfsbase`
 # without it is SIGILL, so nothing may assume it. Read once, through the stdlib's `auxv_get`
 # (cyrius 6.7.21, lib/syscalls.cyr): the kernel's auxv from the process's initial stack, or
-# /proc/self/auxv where no landing ran (a `shared;` / `object;` image). Through 3.14.6 this opened
-# /proc/self/auxv itself, so a chroot without /proc, a process with no free descriptor or a
-# non-dumpable one read "no". A vector that cannot be read is still "no" (auxv_get answers 0),
-# which costs speed, never correctness. Racing first callers compute the same answer, so a plain
-# store publishes it.
+# /proc/self/auxv where no landing ran (a `shared;` / `object;` image loaded by a foreign host).
+# Through 3.14.6 this opened /proc/self/auxv itself, so a chroot without /proc, a process with no
+# free descriptor or a non-dumpable one read "no". A vector that cannot be read is still "no"
+# (auxv_get answers 0), which costs speed, never correctness. Racing first callers compute the
+# same answer, so a plain store publishes it.
 var _sigil_fsgsbase_state = 0;   # 0 = not probed yet, 1 = available, 2 = not
 fn _sigil_fsgsbase(): i64 {
     if (_sigil_fsgsbase_state == 1) { return 1; }
