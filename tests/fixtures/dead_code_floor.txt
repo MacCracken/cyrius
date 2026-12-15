@@ -34,7 +34,7 @@ _codebuf_grow cx
 _dce_drift_check a64 a64m a64n
 _eb_fault a64m win x86m
 _find_gvar_by_name a64m cx
-_gvk_arm a64 a64m a64n cx x86m
+_gvk_arm a64 a64m a64n cx
 _ir_arena_init a64 a64m a64n cx
 _ir_bb_transfer a64 a64m a64n cx
 _ir_bbs_grow a64 a64m a64n cx
@@ -79,8 +79,6 @@ _wpjs_grow a64 a64m a64n cx
 _wpnr_add a64 a64m a64n cx
 _wpnr_grow a64 a64m a64n cx
 _x86_efi_main_call x86m
-_x86_fmt_name x86m
-_x86_formats_exclusive x86m
 _x86_pe_pie_refused x86m
 ir_apply_lase a64 a64m a64n cx
 ir_bb_new a64 a64m a64n cx

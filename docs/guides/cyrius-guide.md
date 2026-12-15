@@ -10646,7 +10646,7 @@ The output is a valid PE32+ executable that runs on Windows x86_64; `--win` impl
 x86_64 instruction set. A CLI whose compiler has no PE emitter **refuses** `--win` by name, rc 1,
 before anything compiles or is written: the aarch64 Linux CLI (6.7.13; through 6.7.12 it wrote an
 aarch64 ELF named `.exe` and said OK at rc 0) and both macOS CLIs (6.7.14; through 6.7.13 they
-wrote a Mach-O named `.exe` at rc 0 — neither Mach-O compiler reads `CYRIUS_TARGET_WIN`):
+wrote a Mach-O named `.exe` at rc 0 — neither Mach-O compiler read `CYRIUS_TARGET_WIN` then):
 
 ```
 error: --win is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build PE images on x86_64 Linux or Windows)
@@ -10679,6 +10679,27 @@ them. Through 6.7.20 a pair built rc 0 from three precedences — the target pre
 writer Mach-O first, each codegen flag on its own: `CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1` wrote a
 Mach-O compiled from the stdlib's Windows arms with Win64 codegen (it faulted on macOS), and
 `CYRIUS_TARGET_AGNOS=1` beside a PE or Mach-O format put the agnos codegen arms into that image.
+
+The macOS compilers, run directly, have one format each — fixed: the x86_64 Mach-O on an Intel
+Mac, the arm64 Mach-O on Apple Silicon — and each answers a foreign format knob as its cross twin
+answers it. The x86_64 one is `CYRIUS_MACHO=1 cycc`, so since 6.7.21 (a42) it refuses what that
+refuses, before the compile, rc 1, no output: a PE or agnos knob is the second format beside its
+own, named as `the x86_64 Mach-O output` (never a `CYRIUS_MACHO=1` nobody set), and
+`CYRIUS_MACHO_ARM=1` asks for an arm64 emitter the x86 backend does not have:
+
+```text
+error: the x86_64 Mach-O output and CYRIUS_TARGET_WIN=1 select two emit targets; set one
+error: the x86_64 Mach-O output, CYRIUS_TARGET_EFI=1 and CYRIUS_TARGET_AGNOS=1 select three emit targets; set one
+error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this is the x86_64 macOS cycc (x86_64 Mach-O only). Use cycc on an Apple Silicon Mac, or cycc_aarch64 on Linux.
+```
+
+Through 6.7.20 it read none of them and wrote its plain x86_64 Mach-O, rc 0, without a word. The
+arm64 one is `CYRIUS_MACHO_ARM=1 cycc_aarch64`, which reads no PE, agnos or `CYRIUS_MACHO` knob:
+under any of them both write the plain arm64 Mach-O. On either Mac, `CYRIUS_TARGET_WIN=0` (and any
+`=0`) names no format, and the knob that selects the compiler's own format (`CYRIUS_MACHO`,
+`CYRIUS_MACHO_ARM`) changes nothing. The macOS CLIs never set these (they refuse `--win` and
+`--agnos` themselves), but `cyrius build` hands its compiler the shell's environment: a foreign
+format knob exported there now stops a build on an Intel Mac with the line, rc 1 — unset it.
 
 PIE names an ELF output, so it is refused beside a PE by the same rule (6.7.21's a39):
 `CYRIUS_PIE=1` or `--pie` with `CYRIUS_TARGET_WIN=1` or `CYRIUS_TARGET_EFI=1` — or on `cycc.exe`
@@ -11614,9 +11635,11 @@ The macOS compilers run directly read `CYRIUS_KERNEL` and `CYRIUS_KERNEL_BASE` (
 cycc_aarch64` read them (6.7.21, a40), so `CYRIUS_KERNEL=1` gets the answer a `kernel;` source gets:
 rc 1, no output, ``error: `kernel;` is not supported for x86_64 Mach-O output (no emitter for it on
 this target: …)`` (`arm64 Mach-O` on Apple Silicon) — or, first, the kernel-mode refusal of a
-`#host_only` include or of `CYRIUS_BOUNDS=1`, as on the twin. Through 6.7.20 both ignored it and
-wrote the plain userland Mach-O, rc 0. `CYRIUS_KERNEL_BASE` and `CYRIUS_ELF64_KERNEL` act only in
-kernel mode: alone, they leave the Mach-O as it was.
+`#host_only` include or of `CYRIUS_BOUNDS=1`, as on the twin. On an Intel Mac the line follows, as
+on the twin, the warning an x86 kernel build prints for each initializer it runs after the program
+(*Kernel builds*); a `kernel;` source's refusal there came without them through 6.7.20. Through
+6.7.20 both ignored `CYRIUS_KERNEL` and wrote the plain userland Mach-O, rc 0. `CYRIUS_KERNEL_BASE`
+and `CYRIUS_ELF64_KERNEL` act only in kernel mode: alone, they leave the Mach-O as it was.
 
 The `--agnos` flag sets the `CYRIUS_TARGET_AGNOS` predefine, which gates the
 compiler's emit codegen: the program-exit epilogue emits `syscall(0)` (agnos `exit`,

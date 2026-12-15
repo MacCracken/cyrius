@@ -58,7 +58,7 @@ include "lib/syscalls_aarch64_linux.cyr"
 #   (b) ESYSXLAT's whitelist must grow to cover the syscalls the tools
 #       use (stat/lseek/fork/execve/dup2/pipe → BSD equivalents +
 #       reroutes for the non-trivial ones).
-# Tracked as the macОS tool-surface follow-up. `cycc` itself is
+# Tracked as the macOS tool-surface follow-up. `cycc` itself is
 # UNAFFECTED — it uses its own x86-numbered `enum Sys`
 # (src/main_aarch64_macho.cyr) and self-hosts byte-identical (v6.0.33).
 #ifdef CYRIUS_TARGET_MACOS

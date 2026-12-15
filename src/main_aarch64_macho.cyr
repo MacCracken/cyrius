@@ -164,7 +164,7 @@ _init_cyrius_lib();
 PP_PREDEFINE(S, "CYRIUS_ARCH_AARCH64");
 # CYRIUS_POISON (the allocator poison mode) is read once, in the shared PREPROCESS:
 # src/frontend/parse/cov.cyr `_poison_setup`. CHANGELOG [6.7.11]
-# v6.0.33: THIS file is the dedicated macОS arm64 compiler — always a
+# v6.0.33: THIS file is the dedicated macOS arm64 compiler — always a
 # Mach-O build. It must predefine CYRIUS_TARGET_MACOS (main_aarch64.cyr
 # does this env-gated; this fork never did) so the programs it compiles
 # get the macOS stdlib dispatch (alloc_macos, syscalls_macos,

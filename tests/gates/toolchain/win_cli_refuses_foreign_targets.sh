@@ -12,11 +12,13 @@
 # CYRIUS_ELF64_KERNEL). compile()'s Windows arm never passed them, and the PE-hosted compiler
 # (src/main_win.cyr) reads none of them anyway, so cyrius.exe built a plain PE, printed `OK (2560
 # bytes)` and exited 0 — plus `kernel: entry 0x1000a8 … (x86_64 ELF64 multiboot2)` for an ELF that
-# was never written. The macOS CLIs pass them, but the Mach-O compilers read none either: measured
-# 2026-10-14 on ecb (arm64) and ach (x86_64), all three wrote a Mach-O at rc 0 (ach's aarch64 one
-# failed only because no cycc_aarch64 ships there). The fix: cbt/cli_args.cyr `_cli_foreign_target`,
-# the first block of `_cli_apply_target`, asks `_cli_host_emits_only()` (`#ifdef CYRIUS_TARGET_WIN` /
-# `CYRIUS_TARGET_MACOS`; 0 on Linux: x86_64 Linux, where src/main.cyr honours the selectors).
+# was never written. The macOS CLIs pass them, but the Mach-O compilers read none either then
+# (since 6.7.21 both read CYRIUS_KERNEL — a40 — and the x86_64 one CYRIUS_TARGET_AGNOS — a42 — and
+# refuse them): measured 2026-10-14 on ecb (arm64) and ach (x86_64), all three wrote a Mach-O at rc 0
+# (ach's aarch64 one failed only because no cycc_aarch64 ships there). The fix: cbt/cli_args.cyr
+# `_cli_foreign_target`, the first block of `_cli_apply_target`, asks `_cli_host_emits_only()`
+# (`#ifdef CYRIUS_TARGET_WIN` / `CYRIUS_TARGET_MACOS`; 0 on Linux: x86_64 Linux, where src/main.cyr
+# honours the selectors).
 # 6.7.12 (D6, issues/archived/2026-10-14-aarch64-linux-cli-drops-target-selectors.md): the aarch64 Linux CLI's
 # forks read CYRIUS_KERNEL alone, so `--agnos` wrote a plain aarch64 ELF and
 # `--target=x86_64-bare-metal-elf` an aarch64 image under an x86_64 kernel line, OK at rc 0 (pi);
@@ -63,19 +65,20 @@
 #      image byte for byte; A10 `run --aarch64` execs the program itself, not /usr/bin/qemu-aarch64
 #      (no qemu on an aarch64 host: pi exited 127 with no output once the compile succeeded).
 #   6.7.13 (D43, issues/archived/2026-10-15-macos-cli-pie-inert-mach-o-compilers-read-no-cyrius-pie.md): neither
-#      Mach-O compiler reads CYRIUS_PIE, so `cyrius build --pie` on macOS wrote the plain build's image
-#      at rc 0. The x86_64 macOS CLI refuses it by name (a fixed-address Mach-O, no MH_PIE mode); the
-#      arm64 one accepts it as met (every image MH_PIE, flags 0x00200084). S4 the PE and x86_64 Mach-O
-#      CLIs carry a refusal, the arm64 Mach-O, Linux and aarch64 Linux ones none; S4b each its own
-#      text. (A Mach-O cannot run here: ach ran the refusal, ecb the accepted build — the CHANGELOG.)
-#   6.7.14 (issues/archived/2026-10-15-macos-cli-win-writes-mach-o-named-exe.md): neither Mach-O compiler reads
-#      CYRIUS_TARGET_WIN, so `cyrius build --win` on macOS wrote a Mach-O named `.exe` (cf fa ed fe) at
-#      rc 0 (ecb, ach). `_cli_host_refuses_win` gains a CYRIUS_TARGET_MACOS arm: `error: --win is not
-#      available from the macOS CLI: cycc emits Mach-O only (build PE images on x86_64 Linux or
-#      Windows)`. S6 the aarch64 Linux CLI and both Mach-O CLIs carry a `--win` refusal, the x86_64
-#      Linux and PE ones none; S6m each Mach-O CLI carries the macOS form (its prefix, the macOS text,
-#      the PE tail; never the aarch64 text). (A Mach-O cannot run here: ecb and ach ran the refusal —
-#      rc 1, the named error, no w.exe — see the CHANGELOG.)
+#      Mach-O compiler read CYRIUS_PIE then (both do since 6.7.21), so `cyrius build --pie` on macOS
+#      wrote the plain build's image at rc 0. The x86_64 macOS CLI refuses it by name (a fixed-address
+#      Mach-O, no MH_PIE mode); the arm64 one accepts it as met (every image MH_PIE, flags 0x00200084).
+#      S4 the PE and x86_64 Mach-O CLIs carry a refusal, the arm64 Mach-O, Linux and aarch64 Linux ones
+#      none; S4b each its own text. (A Mach-O cannot run here: ach ran the refusal, ecb the accepted
+#      build — the CHANGELOG.)
+#   6.7.14 (issues/archived/2026-10-15-macos-cli-win-writes-mach-o-named-exe.md): neither Mach-O compiler read
+#      CYRIUS_TARGET_WIN then (the x86_64 one refuses it since 6.7.21's a42), so `cyrius build --win` on
+#      macOS wrote a Mach-O named `.exe` (cf fa ed fe) at rc 0 (ecb, ach). `_cli_host_refuses_win` gains a
+#      CYRIUS_TARGET_MACOS arm: `error: --win is not available from the macOS CLI: cycc emits Mach-O only
+#      (build PE images on x86_64 Linux or Windows)`. S6 the aarch64 Linux CLI and both Mach-O CLIs carry a
+#      `--win` refusal, the x86_64 Linux and PE ones none; S6m each Mach-O CLI carries the macOS form (its
+#      prefix, the macOS text, the PE tail; never the aarch64 text). (A Mach-O cannot run here: ecb and ach
+#      ran the refusal — rc 1, the named error, no w.exe — see the CHANGELOG.)
 #   6.7.14 (issues/archived/2026-10-15-aarch64-linux-cli-deps-target-reads-x86-arch.md): the arch axis of a
 #      dep's `target` key read `_arch`, which stays ARCH_X86 on the aarch64 Linux CLI (its cycc emits
 #      aarch64 only), so a plain `cyrius deps` vendored the `target = "x86_64"` dep and skipped the
@@ -217,7 +220,7 @@ check "S5 only the aarch64 Linux CLI carries the aarch64 refusal" "yes yes no no
     "$(has "$T/a64/cyrius" "$A64WHY") $(has "$T/a64/cyrius" "$A64TAIL") $(has "$T/lin/cyrius" "$A64WHY") $(has "$T/cyrius.exe" "$A64WHY") $(has "$T/cyrius_macho_x86" "$A64WHY") $(has "$T/cyrius_macho_arm" "$A64WHY")"
 
 # 6.7.13: so is its `--win` refusal (cycc_aarch64's native fork has no PE emitter); 6.7.14: and the
-# Mach-O CLIs' (neither Mach-O compiler reads CYRIUS_TARGET_WIN)
+# Mach-O CLIs' (neither Mach-O compiler emits PE; the x86_64 one refuses CYRIUS_TARGET_WIN, 6.7.21's a42)
 check "S6 the aarch64 Linux and both Mach-O CLIs carry the --win refusal; the x86_64 Linux and PE ones none" "yes no no yes yes" \
     "$(has "$T/a64/cyrius" "$A64WINTAIL") $(has "$T/lin/cyrius" "$A64WINTAIL") $(has "$T/cyrius.exe" "$A64WINTAIL") $(has "$T/cyrius_macho_x86" "$A64WINTAIL") $(has "$T/cyrius_macho_arm" "$A64WINTAIL")"
 # the stderr line is `error: --win is not available from ` + `_cli_host_emits_only()` + the PE tail;

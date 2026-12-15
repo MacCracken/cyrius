@@ -703,7 +703,7 @@ fn _msx_syscall(S): i64 {
     # cyrius code checks `if (result < 0)`, so without converting, failed
     # syscalls look like success with a small positive value → garbage
     # pointers, missed fallbacks (e.g. PP_IFDEF_PASS's Linux-flags mmap that
-    # must fall back to macОS MAP_ANON) → SIGSEGV. The arm64 backend handles
+    # must fall back to macOS MAP_ANON) → SIGSEGV. The arm64 backend handles
     # this with `csneg x0,x0,x0,cc`; the x86 equivalent is a post-syscall
     # `jnc +3; neg rax` (negate only when carry/error is set). See issue
     # 2026-06-02-macos-x86-release-no-compiler.md layer 5.
