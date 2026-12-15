@@ -6268,7 +6268,18 @@ coverage) and prints the line once beside its report. Through 6.7.20 `--version`
 `help` / `--help`, `which`, `repl` and a bare `cyrius` printed the error and then ran with this
 CLI's own toolchain, exit 0 — the pin silently dropped (`--version` printed its own version); every
 other verb already exited 1 at its own manifest read, and now stops one step earlier, with the
-same line once.
+same line once. `cyriusly use` and `cyriusly use <version>` refuse such a manifest the same way —
+the CLI's line once, exit 1, nothing written — and so read the legacy `cyrius.toml` when nothing
+stands at `cyrius.cyml`, as the CLI does (6.7.21's a24); through 6.7.20 `use` reported the pin
+and `use <version>` rewrote it ("Pinned", exit 0) in a manifest that stayed unparsable. The
+table and key that line names come from the manifest, so the CLI and cyriusly show any
+non-printing byte in them as `\xNN` (6.7.21; printed raw, a `[x<ESC>[2J]` header cleared the
+screen). Both cyriusly verbs also find `[package] cyrius` by the CLI's own rule (6.7.21): `use`
+names the pin `cyrius` runs — a quoted `"cyrius"` key, an escaped pin, the legacy `cyrius.toml`'s
+pin (`(pinned in cyrius.toml)`) — and never a `cyrius =` line inside a string, the CYML body or
+another table, and `use <version>` rewrites exactly that key (a pin spread over several lines is
+replaced whole). A project whose manifest is the legacy `cyrius.toml` is not rewritten: `cyrius
+update` migrates it first.
 
 **The environment is read whole, once (6.7.20).** Every variable the CLI honours is found wherever
 it sits in the environment — through 6.7.19 a `CYRIUS_TEST_TIMEOUT`, `TMPDIR` or
@@ -7632,6 +7643,19 @@ becoming a silent comment, because a dropped compile-time assertion is worth mor
 rare prose comment opening `#assert(`. For the other seven, `#pure(ly) awesome` and friends are
 comments. (v6.6.6's first cut took `(` as a boundary for all ten, which left `#io(fd) reads a
 byte` failing with `unexpected '('` — the filed defect, one input class narrower.)
+
+**What `cyrdoc` reads as a fn's doc (6.7.21).** The whole contiguous `#` comment block directly
+above the fn. Attribute lines (`#inline`, `#must_use`, `#deprecated("…")`) and preprocessor
+directive lines (`#ifdef X`, `#endif`, `#define`, `#bounds`, `#derive(…)`, …) between the block
+and the fn are stepped over; the block stops at a blank line, at a code, attribute or directive
+line, and at a banner — `#` plus at least one `=`, `-`, `#` or `*` and nothing else but blanks
+(`# =====`, `# ---- ----`). A bare `#` (or `#` plus blanks) is a paragraph break inside the doc
+(an empty line in the markdown, dropped at the block's ends); a titled divider such as
+`# ---- Parsing ----` is doc text. Until 6.7.21 the markdown carried only the ONE line directly
+above the fn, so a multi-line doc came out as its last line, and a directive line read as a doc
+comment (`#endif` above a fn was its whole documentation). `cyrdoc --check` counts a fn documented
+when a doc line sits directly above it, past attribute and directive lines — so a directive alone
+documents nothing, and a banner right above the fn still counts (its markdown entry has no text).
 
 ## Ref Directive
 

@@ -16,6 +16,10 @@
 #   U5  an unknown key in a DEPENDENCY's own manifest: not warned
 #   U6  the warnings do not fail the verb (rc 0, the dep vendored)
 #   U7  `cyrius build` (resolve + compile) prints each warning once
+#   U8  (6.7.21) an unknown QUOTED key holding control bytes — `"x<ESC>[2Jy"` in [build],
+#       `"d<ESC>]0;t<BEL>z"` in [deps] — is named with each such byte as `\xNN` (the 6.6.20 CBT-01
+#       rule, cbt/core.cyr `_shown`), by `cyrius build --print-config` and `cyrius deps`; no raw
+#       ESC or BEL reaches stdout or stderr (the [build] line cleared the screen)
 #
 # MUTATION LEDGER (measured 2026-10-08, each in a SCRATCH copy of the tree, one at a time; real
 # tree 7/7 green):
@@ -23,6 +27,7 @@
 #   M2  every section reads as known ................................ U3 U7 red
 #   M3  a dependency's manifest is warned about too ................. U4 U5 red
 #   M4  the once-per-run guard removed .............................. U7 red
+#   M5  (6.7.21) `_cfg_where` adds the key raw (no `_shown`) ............ U8 red
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=manifest_unknown_keys_warned
@@ -144,6 +149,18 @@ EOF
 rc=0; cy deps > "$W/full.out" 2>&1 || rc=$?
 if [ "$rc" -eq 0 ] && ! grep -q 'is not a known' "$W/full.out"; then ok "U4 every declared section and [deps.*] key: no warning"
 else bad "U4 (rc=$rc): $(grep 'warn\|error' "$W/full.out" | tr '\n' '|')"; fi
+
+# ── U8: a quoted key's control bytes are shown escaped, never written raw ──
+printf '[build]\nentry = "src/main.cyr"\n"x\033[2Jy" = 1\n\n[deps]\n"d\033]0;t\007z" = 1\n' > "$W/esc.in"
+mkp esc < "$W/esc.in"   # not a pipe: mkp sets P, which a pipeline's subshell would drop
+rc8=0; cy build --print-config > "$W/e8.out" 2> "$W/e8.err" || rc8=$?
+rc9=0; cy deps > "$W/e9.out" 2> "$W/e9.err" || rc9=$?
+raw=0; for f in e8.out e8.err e9.out e9.err; do LC_ALL=C tr -d '\033\007' < "$W/$f" | cmp -s - "$W/$f" || raw=1; done
+if [ "$rc8" -eq 0 ] && [ "$rc9" -eq 0 ] && [ "$raw" = 0 ] \
+   && [ "$(grep -cxF "warn: cyrius.cyml [build] x\\x1b[2Jy $TAIL" "$W/e8.err")" = 1 ] \
+   && [ "$(grep -cxF "warn: cyrius.cyml [deps] d\\x1b]0;t\\x07z $TAIL" "$W/e9.err")" = 1 ]; then
+    ok "U8 a quoted key's control bytes are named as \\xNN ([build] by --print-config, [deps] by deps); no raw ESC / BEL written"
+else bad "U8 (print-config rc=$rc8, deps rc=$rc9, raw byte written=$raw): $(cat "$W/e8.err" "$W/e9.err" | grep warn | LC_ALL=C tr '\001-\011\013-\037\177' '?' | tr '\n' '|')"; fi
 
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

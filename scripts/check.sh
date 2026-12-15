@@ -2773,6 +2773,12 @@ _chk_gate "$ROOT/tests/gates/toolchain/type_audit_generic_fns.sh"
 # 6.7.12 (D22) — cyrius api-surface writes a variadic fn as `name/MIN-` (va/1-, zv/0-): the `...`
 # tail counted as a parameter (va/2, zv/1), so a variadic fn read as a fixed one of that count.
 _chk_gate "$ROOT/tests/gates/toolchain/api_surface_variadic_arity.sh"
+# 6.7.21 — what cyrdoc reads as a fn's doc: the whole contiguous `#` block directly above it (a26: a
+# multi-line doc rendered as its last line), stopping at a blank, code, attribute or directive line or a
+# banner; a preprocessor directive line (`#endif`, `#ifndef X`) is no doc comment and, between the doc
+# and the fn, is stepped over as an attribute line is. --check counts as before, except that a directive line
+# alone no longer documents a fn (D1). Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/toolchain/cyrdoc_doc_block.sh"
 # 6.7.12 (D20) — ONE emit target per run: two of --aarch64 / --win / --agnos / --target=<v> are refused
 # by name before anything resolves or compiles (`--win --aarch64` built the aarch64 ELF at rc 0,
 # `--aarch64 --target=js` an aarch64 ELF named .js after reading stdin); the consistent pair
