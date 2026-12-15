@@ -17,7 +17,7 @@
 #   1  x86 Mach-O compiler build: zero "syscall 12 not routed" warnings (was 2). No wine needed.
 #   2  source pin: no SYS_BRK / syscall(12 anywhere in src/backend/x86/fixup.cyr.
 #   3  under wine (SKIP without it): the PE compiler built FROM SOURCE, run with
-#      CYRIUS_TARGET_WIN=0 over the object fixtures in tests/fixtures/linker/ (floor 5), exits 0 and
+#      CYRIUS_TARGET_WIN=0 over the object fixtures in tests/fixtures/linker/ (floor 6), exits 0 and
 #      writes an .o byte-identical to the Linux compiler's for the same fixture. The Linux .o
 #      must itself be an ELF relocatable (anti-vacuous: two empty files are equal too). anchor.cyr
 #      declares the args anchor, so its .o carries the anchor's symbol (6.7.21, a27: EMITELF_OBJ's
