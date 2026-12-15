@@ -38,9 +38,11 @@
 #       object counted), and the scanner now refuses at the same level, before it recurses (src/frontend/lex/pp/
 #       serialize.cyr PP_DJV_CAP): 64 deep (128 levels) prints 1, 65 deep 0, and the repro's 44,000 deep 0 with exit 0
 #       — the tree before faulted there (exit 139 on an 8 MB x86_64 stack; the depths each scanner reached are in
-#       CHANGELOG [6.7.21]). On the x86 legs 4,000,000 deep (a 44 MB document) is refused within 3 s: an element whose
-#       decode is refused ends its `Vec` loop, so the scan stops at the cap whatever the document's size (re-walking
-#       each refused element, 64 levels of it, took 5.8 s there). Every leg runs under `ulimit -s 8192` (PE: its own
+#       CHANGELOG [6.7.21]). On the x86 legs 4,000,000 deep (a 44 MB document) is refused within 3 s, on aarch64
+#       (qemu) within 20 s: an element whose decode is refused ends its `Vec` loop, so the scan stops at the cap
+#       whatever the document's size (re-walking each refused element, 64 levels of it, took 5.8 s there); and under
+#       qemu only that row faults without the entry check (qemu's guest stack outlasts 44,000 levels of the
+#       recursion, and the value walk's own cap still answers 0). Every leg runs under `ulimit -s 8192` (PE: its own
 #       reserve, under wine), and cx runs D.cyr with each depth compiled in (cxvm passes no arguments). The decode now
 #       holds at most 128 levels, so D no longer sees a key set paid once a level (the first cut, a783b69a7): T's
 #       chain-of-33 allocation row is the one that does.
@@ -60,7 +62,8 @@
 #
 # MUTATION LEDGER (2026-12-14; a scratch copy of src/ with the one change, its compiler built by the tree's cycc, this
 # gate run with CYCC=<that compiler>; the aarch64 and cx legs' compilers are built from the TREE's src by CYCC, so they
-# stay green under every mutant):
+# stay green under every mutant — to mutate those legs too, run the gate from a scratch copy of the tree holding the
+# mutated src and its cycc, as the a32 review line below):
 #   CYCC= the tree before (6180a0987)                   -> RED 40: R1 case 1 N 2 / 3 and case 5 N 2 .. 6 (7 a leg) and
 #                                                          T (25 of its rows) on x86 / IR=1 / IR=3 / DCE=1 / PE
 #   the text helpers' refused copy not reported (no     -> RED 25: R1 case 1 N 2 / 3 and case 5 N 2 / 3 and T (10 rows)
@@ -89,6 +92,11 @@
 # 44,000 and 4,000,000 fault on the x86 legs; T and D 44,000 on PE); a `Vec<struct>` element given its object's level
 # (`_dd + 0`) -> RED 14 (the same); the `Vec` loop not ending at a refused element -> RED 4 (the x86 legs' 4,000,000
 # row past 3 s: 5.8 s, where the tree takes 0.06 s); real tree -> GREEN 245.
+# The derive3 review's fix (2026-12-14): D's 4,000,000 row on aarch64 too (+1) — the a64 leg's 44,000 row stays green
+# without the entry check. The entry's cap check dropped (`_dd > 128` -> `_dd < 0 - 128`), measured from a scratch
+# copy of the tree with that src and its cycc (so the aarch64 and cx compilers are the mutant's) -> RED 17: T and D
+# 44,000 / 4,000,000 on the four x86 legs (exit 139), D a64 4,000,000 (exit 139; its 44,000 row and T green), T and D
+# 44,000 on PE, T and D 44,000 on cx (`cx heap exhausted`); real tree -> GREEN 246.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -334,7 +342,9 @@ w_leg() {
 }
 
 # D on a leg, on an 8 MB stack: 64 deep (128 levels) decodes (prints 1); 65 deep and the repro's 44,000 deep are
-# refused (0), exit 0; on the x86 legs 4,000,000 deep is refused within 3 s. cx: D.cyr with the depth compiled in.
+# refused (0), exit 0; on the x86 legs 4,000,000 deep is refused within 3 s, on aarch64 (qemu) within 20 s — there the
+# 44,000 row alone cannot catch a dropped entry check (qemu's guest stack outlasts it: the walk's cap still answers 0),
+# the 4,000,000 row faults. cx: D.cyr with the depth compiled in.
 d_leg() {
     bd="$D/d.$(echo "$1" | tr ':=' '__')"
     if [ "$1" != cx ]; then
@@ -343,13 +353,16 @@ d_leg() {
         fi
     fi
     for dd in 64 65 44000 4000000; do
-        case "$1:$dd" in x86*:*|*:64|*:65|*:44000) ;; *) continue ;; esac
+        case "$1:$dd" in x86*:*|a64:*|*:64|*:65|*:44000) ;; *) continue ;; esac
         if [ "$1" = cx ]; then
             sed "s/var d = atoi(argv(1));/var d = $dd;/" "$D/D.cyr" > "$D/Dcx.cyr"
             if ! build cx "$D/Dcx.cyr" "$bd.$dd"; then
                 bad "D cx $dd: the depth probe did not build: $(grep '^error' "$bd.$dd.err" | head -1)"; continue
             fi
             DR=$( (run cx "$bd.$dd"; printf '%s\n%s\n' "$RC" "$OUT") )
+        elif [ "$1:$dd" = a64:4000000 ]; then
+            DR=$( (ulimit -s 8192 2> /dev/null; RC=0; OUT=$(timeout 20 qemu-aarch64 "$bd" "$dd" 2>&1) || RC=$?
+                printf '%s\n%s\n' "$RC" "$OUT") )
         elif [ "$dd" = 4000000 ]; then
             DR=$( (ulimit -s 8192 2> /dev/null; RC=0; OUT=$(timeout 3 "$bd" "$dd" 2>&1) || RC=$?
                 printf '%s\n%s\n' "$RC" "$OUT") )
@@ -359,7 +372,7 @@ d_leg() {
         RC=$(printf '%s\n' "$DR" | head -1); got=$(printf '%s\n' "$DR" | sed -n '2,$p' | tail -1)
         want=0; [ "$dd" = 64 ] && want=1
         if [ "$RC" = 0 ] && [ "$got" = "$want" ]; then ok
-        else bad "D $1: $dd deep: exit $RC, '$got' (want exit 0, '$want'; 4,000,000 within 3 s)"; fi
+        else bad "D $1: $dd deep: exit $RC, '$got' (want exit 0, '$want'; 4,000,000 within 3 s, 20 s under qemu)"; fi
     done
 }
 # R3 on a leg: the staged repro prints the decided `1`.
