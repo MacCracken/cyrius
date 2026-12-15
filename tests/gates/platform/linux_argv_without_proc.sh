@@ -66,10 +66,16 @@
 #
 # MUTATION LEDGER (6.7.21, a scratch copy of src/ lib/ and this gate, build/cycc rebuilt from each
 # mutant by the tree's compiler, gate re-run):
-#   src/main.cyr's landing store removed                     -> 17 rows RED: A1 (ulimit -n 3), A2,
-#                                                               every A3, every A4, every A7
-#   the store moved after EMIT_GVAR_INITS (src/main.cyr)     -> 16 rows RED: the same but the bare
-#                                                               fn main (its auto-call runs after)
+#   src/main.cyr's landing store removed                     -> 26 rows RED: A1 (ulimit -n 3), A2,
+#                                                               every A3, every A4, every A7, A8 and
+#                                                               every A9 (the compilers cycc builds
+#                                                               lose their anchor too)
+#   the store moved after EMIT_GVAR_INITS (src/main.cyr)     -> 19 rows RED: A1 (ulimit -n 3), A2,
+#                                                               every A3, A4 but the bare fn main (its
+#                                                               auto-call runs after), every A7, A8,
+#                                                               A9's PE and aarch64-cross --version
+#                                                               (their flags are read in a global
+#                                                               initializer; cycc's and cx's later)
 #   EPARK_ARGS_SP0's call removed from src/main_aarch64.cyr  -> 10 rows RED: every A6 (the two
 #                                                               getenv rows, A3's seven shapes, the
 #                                                               native compiler's probe now differs)
