@@ -389,7 +389,9 @@ _axis_end "briefs: every brief shape, --dry included, matches briefs.py"
 # archive: titles (OPEN, PARTIAL, none), banners (two lanes for one file, NOT A CYRIUS BUG), the
 # Status line (none, two), and the repointing (bare names in the index, ../ in archived/, issues/
 # paths elsewhere, build/ skipped, a non-UTF-8 file skipped, CR LF), --dry, and a banner naming a
-# file that is not open
+# file that is not open. Two deliberate differences from archive.py (6.7.21; the goldens were
+# regenerated with them): a title filed "— open" (lower case) is the same state as "— OPEN" (f), and
+# a generated `cyrius distlib` bundle (lib/fold.cyr) is never repointed, where lib/plain.cyr is
 _axis_begin
 for m in dry run; do
     AV="$T/archive_$m"
@@ -409,7 +411,7 @@ done
 "$BIN/archive" --repo "$T/archive_dry" --c6 "$C6" --ver 9.8.7 --docs "$RF/archive/docs_missing" > "$T/o" 2> "$T/e" && rc=0 || rc=$?
 _rep "$T/rep" "$rc" "$T/o" "$T/e"
 _golden "archive/missing" "$T/rep"
-_axis_end "archive: the banners, titles, Status lines, the git mv and every repointed link match archive.py"
+_axis_end "archive: the banners, titles, Status lines, the git mv and every repointed link match archive.py (but a lower-case \"— open\" title is retitled and a generated distlib bundle is left alone, 6.7.21)"
 
 # assemble: the head's placeholders, the lane and extra parts, the migration intro and parts,
 # --dry, the real run, a second run (refused), a head placeholder with no value
