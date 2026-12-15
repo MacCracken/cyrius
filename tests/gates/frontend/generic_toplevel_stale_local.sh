@@ -7,7 +7,8 @@
 # flag (in their own fn or their caller) were right, the nine reachable at top level without one read the stale slot —
 # the generic inference's six (`_infer_conc_at`, `_ic_ascalar`, `_gsc_name`, `_gsc_addr_of`, `_ic_pp_name`,
 # `_ic_pp_addr`), `_asg_compound_load`, `_try_vec_direct` and `_spv_local`. Measured through 6.7.20 on x86_64, aarch64,
-# cx and PE (under wine): a generic call bound T from the stale local (since 6.7.9 — `fn other(x)` last and
+# cx and PE (under wine): a generic call bound T from the stale local (each row since its binding landed: an f64 6.7.9,
+# a struct pointer 6.7.14, an i32 pointee 6.7.15, a struct value at least 6.6.11 — `fn other(x)` last and
 # `var x: f64 = 1.5;` ran `bits(x)`'s i64 instance; the reverse, `&x` / `*S` / `**S` / a struct value through `p: *T` /
 # `q: T` / `p: **T`, all at sizeof 8), a compound assignment loaded the global from a frame slot (SIGSEGV on x86_64 /
 # aarch64, exit 5 on PE, a wrong value on cx; under a stale struct / vector local a false struct / vector refusal), a
@@ -21,7 +22,8 @@
 #
 #   R  the spec's repros verbatim (b1 – b4, c1 – c10, s1 / s2, e1 – e3) on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu),
 #      cx (cxvm) and PE (wine): each exits with its "should" value (b1 1 / b3 4 / c3 4 / c5 8 / c6 4 / c9 1 / s1 24
-#      were 2 / 8 / 8 / 4 / 8 / 2 / 8); the renamed and in-fn controls unchanged
+#      were 2 / 8 / 8 / 4 / 8 / 2 / 8 at 879b652d3, the lane base, where D8 had landed — b3 / c3 / c5 are D8's f32 rows,
+#      never a 6.7.20 bug: 6.7.20 binds no f32); the renamed and in-fn controls unchanged
 #   F  compile only, every leg: a SIMD intrinsic at top level under stale f64v2 locals named like its operands is
 #      refused "SIMD intrinsics must be called inside a function" (x86_64 and PE compiled it: SIGSEGV / exit 5 under
 #      wine; aarch64 and cx refused it already), and `lanes(w)` with `w` a global array under a stale `w: f64v2` local
