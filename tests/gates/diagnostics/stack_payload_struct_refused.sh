@@ -12,7 +12,7 @@
 #   a struct value cannot be a variant's payload - 'n' is the struct 'Nuc', passed to 'Ok' - carry a pointer to a
 #   record that outlives the call, or pack its bytes into an integer
 # (src/frontend/parse/deref_store.cyr `_ssc_vpay`: D111's `_dsr_rec` / `_ssv_at` with the size gate off; the
-# constructor marked as pass 1 registers it, src/frontend/parse/types/enum.cyr, fn flag 2097152).
+# constructor marked as pass 1 registers it, src/frontend/parse/types/enum.cyr, fn flag 4194304 — every constructor).
 #
 #   axis 1  the two filed repros VERBATIM: the reporter's file and bhava's sp16 block — exit 1, the message at the
 #           `Ok(..)`'s argument (line:col), one error, no binary; on x86_64, aarch64, Mach-O arm64 / x86_64, cx, PE.
@@ -32,6 +32,12 @@
 #           untyped parameter (6.7.16's D101, 6.7.17's D24): `_vsc_arg` stood down for a callee with no source
 #           definition, which every constructor is, so `Ok(w)`, `Some(mkv())`, `Bv(w)` passed one word in silence. A
 #           constructor carries fn flag 4194304 now. `Ok(&w)` and a lane (`Ok(load64(&w))`) compile.
+#   axis 6  (6.7.21's a19, the agent default taken at the wave-1 integration, as D6 decides it for `: stack`) A STRUCT
+#           VALUE INTO A BOXED VARIANT'S CONSTRUCTOR (`enum B { V(x); }`, no `: stack`; every argument of `B2(x, y)`):
+#           the heap record stored one word — an 8-byte record's bytes, a 16 / 24-byte one's first field — and
+#           `var p: S16 = load64(b + 8);` read that word as the address (the staged repro: rc 0, exit 139). Refused
+#           with D6's words: B0 the repro verbatim, every size x every source, every spelling; BK what carries a record
+#           (a handle, a `*T`, packed bytes, a field) compiles and runs; X B0 on every cross leg.
 #
 # MUTATION LEDGER (2026-12-14; the tree with the one change, its 2-stage cycc, this gate run with CYCC=; M1-M4 measured
 # before S19 and axis 5 were rows — they are M5's and M6 / M7's):
@@ -41,12 +47,14 @@
 #   M2 `_ssc_vpay` answering 0                             -> RED 54: every refusal row but S18, on every leg
 #   M3 `_ssc_big` = `_rcv_big` (the 8-byte gate kept)      -> RED 30: R1, L/P/F/C/D 4 and 8, the 8 B spellings (S1 S3
 #                                                            S4 S6 S8 S9 S11 S14 S17), X R1 / L4 on every leg
-#   M4 the constructor mark not set (enum.cyr)             -> RED 54: as M2
+#   M4 the constructor mark not set (enum.cyr)             -> RED 54: as M2 (then flag 2097152, `: stack` only)
 #   M5 `_bx_pcmpe_arg` asking `_ssc_arg` after the         -> RED 1: S19 (two error lines; S19 is green on M1-M4)
 #      argument's own refusal (ec63c2194)
 #   M6 CYCC= the tree before axis 5 (2304a8249)            -> RED 10: V1-V8, X V1 on the macho_x86 and pe legs
 #   M7 the constructor's fn flag 4194304 not set           -> RED 13: V1-V8, X V1 on every leg
-#   real tree                                              -> GREEN 85
+#   M8 CYCC= the tree before a19 (fd8006cd1: `_ssc_vpay`   -> RED 36: B0, BL/BP/BF/BC/BD x 4 sizes, BS1-BS12 (BS11b
+#      for a `: stack` constructor only)                       too), X B0 on the macho_x86 and pe legs; BK green
+#   real tree                                              -> GREEN 125
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
@@ -287,6 +295,76 @@ fn m(): i64 { var t, v = f(0); var t2, v2 = f(1); var b = Bv(v); if (v2 != 0) { 
 sys_exit_group(m());
 ' 56
 
+# ── axis 6: a boxed variant's constructor (6.7.21's a19) ──
+echo "=== axis 6: a struct value into a boxed constructor ==="
+B0='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+struct S16 { a; b; }
+enum B { V(x); }
+fn mk(): i64 { var n: S16; n.a = 26; n.b = 56; return V(n); }
+fn m(): i64 { alloc_init(); var b = mk(); var p: S16 = load64(b + 8); return p.b; }
+syscall(60, m());
+'
+B0W="error:<source>:5:57: $MSG - 'n' is the struct 'S16', passed to 'V' - $TAIL"
+refuse "B0 the staged repro, verbatim" "$B0W" "$B0"
+BX='enum Bx { Bv(x); B2(x, y); }
+'
+for N in 4 8 16 24; do
+    refuse "BL$N a local into Bv" "$MSG - 'n' is the struct 'S$N', passed to 'Bv' - $TAIL" \
+        "$H$BX"'fn f(): i64 { var n: S'$N'; return Bv(n); }'
+    refuse "BP$N a by-value parameter into B2's second" "$MSG - 'n' is the struct 'S$N', passed to 'B2' - $TAIL" \
+        "$H$BX"'fn f(n: S'$N'): i64 { return B2(1, n); }'
+    refuse "BF$N a struct-typed field into B2's first" "$MSG - 'w.n$N' is the struct 'S$N', passed to 'B2' - $TAIL" \
+        "$H$BX"'fn f(w: *W): i64 { return B2(w.n'$N', 0); }'
+    refuse "BC$N a struct-returning call into Bv" "$MSG - 'mk' returns the struct 'S$N', passed to 'Bv' - $TAIL" \
+        "$H$BX"'fn mk(): S'$N' { var n: S'$N'; return n; }
+fn f(): i64 { return Bv(mk()); }'
+    refuse "BD$N *p of a *T into Bv" "$MSG - '*p' is the struct 'S$N', passed to 'Bv' - $TAIL" \
+        "$H$BX"'fn f(p: *S'$N'): i64 { return Bv(*p); }'
+done
+refuse "BS1 Bv((n)) at 8 B" "$MSG - 'n' is the struct 'S8', passed to 'Bv'" "$H$BX"'fn f(): i64 { var n: S8; return Bv((n)); }'
+refuse "BS2 var b = Bv(n); a statement's value" "$MSG - 'n' is the struct 'S16', passed to 'Bv'" "$H$BX"'fn f(): i64 { var n: S16; var b = Bv(n); return b; }'
+refuse "BS3 a global in a fn" "$MSG - 'G' is the struct 'S24', passed to 'Bv'" "$H$BX"'var G: S24 = S24 { 1, 2, 3 };
+fn f(): i64 { return Bv(G); }'
+refuse "BS4 a closure's captured copy" "$MSG - 'n' is the struct 'S8', passed to 'Bv'" "$H$BX"'fn f(): i64 { var n: S8; var c = || { return Bv(n); }; return fncall0(c); }'
+refuse "BS5 a generic's instance, T = S16" "$MSG - 'x' is the struct 'S16', passed to 'Bv'" "$H$BX"'fn g<T>(x: T): i64 { return Bv(x); }
+fn f(): i64 { var n: S16; return g(n); }'
+refuse "BS6 a method's result" "$MSG - 'S8.dup' returns the struct 'S8', passed to 'Bv'" "$H$BX"'impl S8 { fn dup(self): S8 { var n: S8; n.z = self.z; return n; } }
+fn f(): i64 { var n: S8; return Bv(n.dup()); }'
+refuse "BS7 an operator's result" "$MSG - 'S16.add' returns the struct 'S16', passed to 'B2'" "$H$BX"'impl S16 { fn add(self, o: S16): S16 { var n: S16; n.a = self.a + o.a; return n; } }
+fn f(): i64 { var a: S16; var b: S16; return B2(0, a + b); }'
+refuse "BS8 top level: a global" "error:<source>:15:12: $MSG - 'G' is the struct 'S8', passed to 'Bv'" "$H$BX"'var G: S8 = S8 { 1, 2 };
+var b = Bv(G);
+'
+refuse "BS9 top level: *P into B2" "$MSG - '*P' is the struct 'S16', passed to 'B2'" "$H$BX"'var G: S16 = S16 { 1, 2 };
+var P: *S16 = &G;
+var b = B2(*P, 0);
+'
+refuse "BS10 top level: a call (8 B)" "$MSG - 'mk' returns the struct 'S8', passed to 'Bv'" "$H$BX"'fn mk(): S8 { var n: S8; n.z = 3; return n; }
+var b = Bv(mk());
+'
+refuse "BS11 B2(n, m): the statement's first, one error" "$MSG - 'n' is the struct 'S8', passed to 'B2'" "$H$BX"'fn f(): i64 { var n: S8; var m: S16; return B2(n, m); }'
+refuse "BS11b two statements: each reported" "$MSG - 'm' is the struct 'S16', passed to 'B2'" "$H$BX"'fn f(): i64 { var n: S8; var m: S16; var b = Bv(n); return B2(0, m); }' 2
+refuse "BS12 a generic boxed enum's constructor" "$MSG - 'n' is the struct 'S16', passed to 'Gv'" "$H"'enum Gb<T> { Gv(T); Gn; }
+fn f(): i64 { var n: S16; return Gv(n); }'
+accept "BK1 a handle, a *T, packed bytes, a field: read back" "$H$BX"'var G: S24 = S24 { 26, 56, 3 };
+fn rd(p: *S24): i64 { return p.b; }
+fn m(): i64 {
+    var h: S16 = alloc(16); h.a = 1; h.b = 56;
+    var n: S8; n.z = 26; n.a = 56;
+    var b1 = Bv(h); var q: S16 = load64(b1 + 8);
+    var b2 = B2(0, &G);
+    var b3 = Bv(load64(&n));
+    var b4 = B2(n.a, h.b);
+    if (q.b != 56) { return 1; }
+    if (rd(load64(b2 + 16)) != 56) { return 2; }
+    if ((load64(b3 + 8) >> 32) != 56) { return 3; }
+    if (load64(b4 + 8) + load64(b4 + 16) != 112) { return 4; }
+    return 56;
+}
+sys_exit_group(m());
+' 56
+
 # ── the cross legs: the frontend refusal is every backend's (each compiler built from this tree; Mach-O x86_64 is
 #    CYRIUS_MACHO=1 on this compiler, Mach-O arm64 CYRIUS_MACHO_ARM=1 on the aarch64 one, PE CYRIUS_TARGET_WIN=1) ──
 CC0=$CC
@@ -295,6 +373,7 @@ leg() {  # $1 leg — the rows on the compiler $CC and the environment the calle
     refuse "X [$1] R2" "$R2W" "$R2"
     refuse "X [$1] L4" "$MSG - 'n' is the struct 'S4', passed to 'Ok'" "$H"'fn f(): Result { var n: S4; return Ok(n); }'
     refuse "X [$1] V1" "$VMSG - 'w' is a vector, passed to 'Ok'" "$H"'fn f(): Result { var w: f64v2; return Ok(w); }'
+    refuse "X [$1] B0" "$B0W" "$B0"
     accept "X [$1] K5" "$H"'fn f(): Result { var n: S8; n.z = 26; n.a = 56; return Ok(load64(&n)); }
 fn m(): i64 { var t, v = f(); return v >> 32; }
 sys_exit_group(m());
@@ -320,10 +399,10 @@ if build cx main_cx; then CC="$D/cc_cx"; leg cx; CC=$CC0; fi
 CYRIUS_TARGET_WIN=1; export CYRIUS_TARGET_WIN; leg pe; unset CYRIUS_TARGET_WIN
 
 echo "stack_payload_struct_refused: $pass passed, $fail failed ($nrows rows)"
-# FLOOR (6.7.21): 2 + 20 + 19 + 10 + 9 + 5 legs x 5 = 85. A lost block (a loop dropped, a leg skipped) is RED, not a
-# shorter green.
-if [ "$nrows" -lt 85 ]; then
-    echo "FAIL: stack_payload_struct_refused ran $nrows rows, under its floor of 85"; exit 1
+# FLOOR (6.7.21): 2 + 20 + 19 + 10 + 9 + (1 + 20 + 13 + 1, axis 6) + 5 legs x 6 = 125. A lost block (a loop dropped, a
+# leg skipped) is RED, not a shorter green.
+if [ "$nrows" -lt 125 ]; then
+    echo "FAIL: stack_payload_struct_refused ran $nrows rows, under its floor of 125"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
