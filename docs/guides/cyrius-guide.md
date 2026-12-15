@@ -4864,9 +4864,10 @@ and `"\u006e"` are one key; a key whose escapes bayan's string parser does not t
 its bytes), unknown keys as well, a value's own keys (an unknown key's object, a string's text)
 not the object's. Through 6.7.20 the scanner read the key's last value (`{"n":5,"n":6}` gave n
 6). The scanner keeps one key set a decode: `T_from_json_str` holds it (1,056 bytes of its frame) and
-decodes through `_T_from_json_ks(json, ks)`, which a nested struct's object and a `Vec<struct>` element
-decode through with the same set, so the stack a nesting level costs is about what 6.7.20's did (a
-`Vec<Self>` document 43,000 deep decodes on an 8 MB stack, x86_64). The keys of the objects open along
+decodes through `_T_from_json_ks(json, ks, d)` (`d` the object's nesting level, 1 at the top), which a
+nested struct's object and a `Vec<struct>` element decode through with the same set, so the stack a
+nesting level costs is about what 6.7.20's did — and a decode is at most 128 levels deep (the nesting
+cap, below). The keys of the objects open along
 the decode share 32 entries in place; past them the set allocates a table (and an object of more than 32
 keys a sort's scratch), which leaks on a bump allocator like the rest of the decode; a refused one
 is the decoder's 0. It needs `lib/bayan.cyr` in scope. A field name declared twice (a warning; an error under
@@ -4909,20 +4910,33 @@ fn demo(): i64 {
 
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended),
 `u8` / `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of
-integers, `f64` or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object).
-A field typed with a `#derive`d enum is written as its variant's name, through the enum's own
-`E_to_json` (6.7.21; through 6.7.20 the field's address was passed, and every value was written
-`null`) — but today only an enum of ONE variant builds as a struct field: with two or more variants
-the derive's layout check refuses the build (`#assert failed: #derive: field offsets disagree with
-the struct layout`), since the derive sizes the field as the enum's member table (8 bytes a variant)
-where the struct holds the 8-byte value. Neither decoder reads such a field back: the scanner leaves
-it 0, and the pairs form calls an `E_from_json` no derive writes (`warning: undefined function
-'E_from_json'`; a program that calls `T_from_json` is refused). Whether it decodes, and so builds at
-any number of variants, is the 6.7.21 derive review's open question. A `Vec<E>` of a derived enum, of
-any number of variants, is written by name (a value that is no variant `null`) and decodes to an
-empty vec in both decoders. A `u64` field is not supported (the build fails naming
-`u64_to_json`), nor is `Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four was refused as an
-undefined `u8_to_json` / `cstring_to_json` / …):
+integers, `f64` or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object). A
+field typed with a `#derive`d enum (its `#derive` above the struct's — in the same file, or, when
+the struct's `#derive` is in an included file, in the entry or another included file; ⚠ a `#derive`
+in the entry file does not yet see one in a file the entry includes — the entry's are expanded first
+— so a struct derived in the entry with a field typed by an enum derived in an included file has the
+field written `null` and neither it nor a `Vec` of the enum decoded (0, an empty vec), as through
+6.7.20, and a reachable `T_from_json` refused for an undefined `E_from_json`) is the 8-byte value at
+any number of variants, written as its variant's name through the enum's own `E_to_json` (6.7.21;
+through 6.7.20 the field's address was passed, and every value was written `null`), and both
+decoders read it back by name (6.7.21's a29): a JSON string naming a variant gives that variant's
+value, compared as the enum's own `E_from_json_str` compares it, and any other value — a name that
+is no variant, a number (a variant's value too), `null`, `true` / `false`, an object, an array —
+reads 0, the scalar rule below. A name is compared as written, as a key is (`"\u0041"` is no `A`).
+The decoders never go through `E_from_json_str`'s Result, so decoding such a field makes no `Ok` /
+`Err` call reachable (lib/result.cyr is still what `E_from_json_str` itself calls: § on an enum; cx,
+which refuses any unresolved call, needs it always). Through 6.7.20 only an enum of ONE variant
+built as a struct field: at two or more the derive's layout check refused the build (`#assert
+failed: #derive: field offsets disagree with the struct layout`), the derive sizing the field as the
+enum's member table, 8 bytes a variant; and neither decoder read it — the scanner left it 0, and the
+pairs form called an `E_from_json` no derive writes (`warning: undefined function 'E_from_json'`; a
+program that called `T_from_json` was refused). A `Vec<E>` of a derived enum is written by name (a
+value that is no variant `null`) and decodes element by element the same way, an element that is no
+variant walked whole and skipped, as a `Vec` of integers skips one that is no number; through 6.7.20
+it decoded to an empty vec in both decoders. Both decoders read such a value through
+`_E_from_json_val`, which the enum's derive writes beside its codecs. A `u64` field is not supported
+(the build fails naming `u64_to_json`), nor is `Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these
+four was refused as an undefined `u8_to_json` / `cstring_to_json` / …):
 
 - **`u8` / `u16` / `u32`** are a JSON number read zero-extended (`4000000000`, never negative).
   Decoding stores at the field's width, so an out-of-range number truncates, as any narrow store
@@ -4996,17 +5010,47 @@ allows all four there). Through 6.7.18 the scanner skipped only spaces around th
 where the pairs form decoded it. A `Vec` of integers or `f64` decoded there only because its decode
 scanned forward to the first `[` (the defect described below).
 
-**What the scanner refuses.** `T_from_json_str` returns 0 for a NULL pointer, for text with no `{`,
+**What both decoders refuse.** `T_from_json_str` returns 0 for a NULL pointer, for text with no `{`,
 and (6.7.19) for a key whose closing quote never comes before the NUL — at the top, inside a nested
 object or inside a `Vec<struct>` element alike: every scan stops at the NUL. Through 6.7.18 the key
 scan walked on to the next `"` anywhere in memory, so `{"k` returned fields read out of the next
 allocation, or faulted at a page end; an inner object or element cut off in a key came back as a
-field left 0 or a 0 element (which `T_to_json` then faulted on). Any other truncated document decodes
-as far as it goes, and a well-formed object with unknown keys is a success with every missing field 0
-(a `Vec` field, an empty vec).
-In a `Vec<struct>` array, an element that is not an object is walked whole and skipped, and so is a
-stray `}` — the array does not close early, and the next whole element still decodes. Through 6.7.18
-a `}` at element position (`[}]`, `[1}]`, an element that lost its `{`) spun the decoder forever.
+field left 0 or a 0 element (which `T_to_json` then faulted on). Since 6.7.21 (its agent default a30,
+with bayan 1.11.5) both decoders return 0 for every object `bayan_json_parse` cannot read to its `}` —
+the top one, a nested struct's, a `Vec<struct>` element's: a raw control byte (below 0x20) or bytes
+that are not UTF-8 in a key or a string, at any depth of a value; a key without its `:`; a `:`
+without a value; a bare value cut by `"` `:` `[` `]` or `{`, or ended by the input's end; a value
+followed by `:`; a closer of the wrong kind; a byte where a key belongs that is no `"`, `,`, `}` or
+whitespace; and the input ending before the `}`. The scanner reads each object it decodes by bayan's
+rules, so the two decoders give one answer for one text. Through 6.7.20 bayan answered the pairs
+before such a member, so the pairs form returned a struct with every later field 0, while the
+scanner read on: `{"a<TAB>":1,"n":2}` gave n 0 through one and n 2 through the other, and a
+truncated document decoded as far as it went. What bayan tolerates both still read: bytes before the
+object and after its `}`, a missing or doubled comma, a bare value it does not validate (`{"n":abc}`,
+a control byte in one included), an escape JSON does not define, and an unknown key's (or another
+type's field's) object, whose strings and closers are checked but not its members. A
+well-formed object with unknown keys is a success with every missing field 0 (a `Vec` field, an empty
+vec).
+**The nesting cap (6.7.21's a32).** Both decoders return 0 for a document nested deeper than 128
+levels — the top-level object is level 1, and each object or array inside it one level more,
+wherever it sits (a nested struct's object, a `Vec` element, an unknown key's value, a `Vec<i64>`
+field's arrays): `bayan_json_parse` refuses a member nested past its `_JP_MAX_DEPTH` (128), and the
+scanner refuses at the same level. A document 128 levels deep decodes in both. The scanner checks an
+object's level before it decodes it, so no document faults it however deep it nests, and it stops
+at the cap whatever the document's size. Through 6.7.20 the scanner recursed once per nested
+struct object or `Vec<struct>` element with no cap: a `Vec<Self>` document (`{"kids":[` repeated
+about 52,400 times) faulted it on an 8 MB x86_64 stack (exit 139), and one past 128 levels decoded
+through it whole, while the pairs form got bayan's pairs before the member nested past its cap
+(`{"n":2,"z":<129 levels>,"k":3}` gave k 3 through the scanner and 0 through the pairs form). The
+scanner's 128 is fixed: it builds without `lib/bayan.cyr` when no field calls a bayan fn, so it
+cannot read bayan's var — a program that changes `_JP_MAX_DEPTH` moves the pairs form alone, and
+bayan's flat parse reads at most 129 levels whatever it holds. Cost: a `Vec<struct>` element's text
+is walked once more for each `Vec<struct>` level above it, at most 64 of them at the cap.
+
+In a `Vec<struct>` array, an element that is not an object is walked whole and skipped. A stray `}`
+there (`[}]`, `[1}]`, an element that lost its `{`) is a closer of the wrong kind, which both decoders
+refuse (6.7.21's a30; through 6.7.20 it was skipped, the next whole element decoded). Through 6.7.18
+it spun the decoder forever.
 
 A **`Vec<T>` field whose value is not an array** (`null`, a number, a string, an object) decodes to an
 empty vec in both decoders, and in a `Vec` of integers or `f64` an element that is not a number (a
@@ -5016,8 +5060,8 @@ lost `k` and `ys`; and it skipped a byte at a time, so the digits inside a strin
 as elements (`["x1",{"a":2},3]` gave `[1,2,3]`) and a `]` inside a string ended the array.
 A **`Vec<#derive struct>`** field decodes in both decoders, to the same vec (6.7.19): each object element
 through the element struct's own scanner (`T_from_json_str`; a struct a `#derive` above registered through its
-`_T_from_json_ks`, 6.7.21), any other element (a number, a string, `null`, an array, a
-stray `}`) skipped whole. Through 6.7.18 the pairs form stored an empty vec for it whatever the document held
+`_T_from_json_ks`, 6.7.21), any other element (a number, a string, `null`, an array) skipped
+whole; a stray `}` refuses the document (6.7.21's a30, above). Through 6.7.18 the pairs form stored an empty vec for it whatever the document held
 (`{"id":7,"pts":[{"x":1,"y":2}]}` gave `pts` one element through the scanner, none through the pairs form).
 
 The escaper and the decoders are public in `lib/str.cyr`: `str_builder_add_json_str(sb, s)`
@@ -5056,6 +5100,12 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
   accepts a quoted JSON value (`"OVERLAY"`) or a bare name (`OVERLAY`), which lets the same fn
   read a config string as well as a value lifted out of a document. A NULL `json` is `Err(-1)`
   (6.7.19; through 6.7.18 it was dereferenced and faulted).
+- **`_E_from_json_val(p, a)`** (6.7.21) is how a derived struct's decoders read a field or a
+  `Vec<E>` element typed with the enum: at a JSON value's first byte `p`, a string naming a variant
+  stores its value at `a` and answers 1; any other value stores 0 and answers 0 (a bare name is no
+  JSON string). It compares the names itself, member by member as `E_from_json_str` does, and
+  returns no Result, so a struct's decoders reading the enum make no `Ok` / `Err` call reachable.
+  It is the decoders' helper, not API.
 
 The generated code compares against the **enum constants**, never against baked-in numbers, so
 renumbering a variant cannot desynchronise the codec. Values need not be contiguous.
@@ -5833,19 +5883,22 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   exposes **every** bound name (it used to expose `a` only); and a `public struct` /
   `public enum` with `#derive(Serialize)` gets **public codecs** (`T_to_json`, `T_from_json`
   and `T_from_json_str` for a struct, and since 6.7.21 `T_to_json_a` and the scanner's body
-  `_T_from_json_ks`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` for an enum), exactly
-  as its `#derive(accessors)` getters already did. The codecs' shared helpers
-  (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, and since 6.7.19
-  `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`, `_cy_vecs_open` / `_step` / `_next`,
-  `_cy_venc_more`, `_cy_jdec_int` / `_num` / `_bool` / `_str` / `_cstr`, `_cy_pdec_str` / `_cstr` /
-  `_isobj` and `_cy_nestcp`; since 6.7.21 `_cy_venc_more_a` and the key set's `_cy_jkhex`, `_cy_jku8`,
-  `_cy_jkstrict`, `_cy_jkcp`, `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`) are written ONCE
-  per compilation, into the file of the first derive that needs each, and are always public,
-  whatever that file and that struct declare — so every `private` file's derived codecs reach
-  them (the enum helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second
-  `private` file deriving a struct was refused with `'_cy_json_skipval' is private to its file`).
-  A global declared after the first top-level statement is file-private like any other
-  (it used to be unstamped on that path).
+  `_T_from_json_ks`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` and the field
+  reader `_E_from_json_val` for an enum), exactly as its `#derive(accessors)` getters already did.
+  The codecs' shared helpers (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`,
+  `_cy_json_skipval`, and since 6.7.19 `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`,
+  `_cy_vecs_open` / `_step` / `_next`, `_cy_venc_more`, `_cy_jdec_int` / `_num` / `_bool` / `_str` /
+  `_cstr`, `_cy_pdec_str` / `_cstr` / `_isobj` and `_cy_nestcp`; since 6.7.21 `_cy_venc_more_a`,
+  `_cy_vecdec_enum`, the key set's `_cy_jkhex`, `_cy_jku8`, `_cy_jkstrict`, `_cy_jkcp`,
+  `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`, the object reader's
+  `_cy_jvstr`, `_cy_jvcolon`, `_cy_jvspan` and `_cy_jvval`, and the `Vec<struct>` loop's
+  `_cy_vecs_at` / `_ok`) are written ONCE per
+  compilation, into the file of the first derive that needs each, and are always public, whatever
+  that file and that struct declare — so every `private` file's derived codecs reach them (the enum
+  helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second `private` file
+  deriving a struct was refused with `'_cy_json_skipval' is private to its file`). A global declared
+  after the first top-level statement is file-private like any other (it used to be unstamped on
+  that path).
 - **Where the `private` marker sits in the file does not matter, and a FORWARD reference is
   checked like any other (6.6.5).** The marker applies to the whole file it appears in —
   including definitions written *above* it, and including globals. And a reference that

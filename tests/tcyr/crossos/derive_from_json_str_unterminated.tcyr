@@ -18,8 +18,14 @@
 #
 # THE ORACLE is independent of the scanner: a key is a JSON string whose next non-space byte is `:`, found
 # by a plain escape-aware walk of the WHOLE document; a prefix "ends inside a key" when it holds the key's
-# opening quote and not its closing one. Every such prefix must give 0; every other non-empty prefix must
-# give a struct (the refusal is exactly the unterminated key — a decoder answering 0 to everything fails).
+# opening quote and not its closing one. Every such prefix must give 0. Since 6.7.21's a30 so must every other
+# proper prefix: an object is read to its `}` or not at all, by both decoders (bayan 1.11.5), where 6.7.20's
+# scanner decoded the members before the cut; the whole document must give a struct (a decoder answering 0 to
+# everything fails), and the oracle must find every in-key prefix (the sweep is not vacuous).
+#
+# 6.7.21's a30: the key is read by bayan's string rules (`_cy_jvstr`, src/frontend/lex/pp/serialize.cyr
+# PP_DJV_HELPERS), which stop at the NUL as a byte below 0x20. Mutation (2026-12-14, x86_64): `_cy_jvstr`'s NUL /
+# control check dropped -> the guard rows fault (exit 139).
 #
 # Mutations (2026-12-11, a scratch tree rebuilt with the one change): the key scan back to 6.7.18's (no `!= 0`,
 # no `return 0`) -> case 1 RED, then SIGSEGV at case 2 (exit 139); PP_DNEST_SCAN back to 6.7.18's
@@ -181,7 +187,7 @@ fn _uk_inkey(doc, k) {
     return 0;
 }
 
-test_group("every prefix of a valid document, its NUL at the guard: no fault; inside a key -> 0");
+test_group("every prefix of a valid document, its NUL at the guard: no fault, refused by both decoders");
 var _uk_doc = "{\"a\":-12, \"x\\\"y\":9,\"f\":2.5,\"ok\":true,\"s\":\"x\\\"y\",\"c\":\"cs\",\"n\":{\"t\":1.5,\"k\":7},\"xs\":[1,2],\"fs\":[0.5],\"els\":[{\"t\":1.0,\"v\":2.0},{ \"t\":3.0,\"v\":4.0}],\"z\":9}";
 var _uk_full = UkDoc_from_json_str(_uk_at_guard(_uk_doc, strlen(_uk_doc)));
 assert_nonnull(_uk_full, "the whole document decodes");
@@ -189,20 +195,23 @@ assert_eq(_uk_docv(_uk_full), 900000 - 120000 + 1000 + 700 + 20 + 2, "z 9, a -12
 var _uk_L = strlen(_uk_doc);
 var _uk_k = 0;
 var _uk_nkey = 0;
-var _uk_bad0 = 0;
+var _uk_badk = 0;
 var _uk_badnz = 0;
+var _uk_pnz = 0;
 while (_uk_k < _uk_L) {
     var _uk_r = UkDoc_from_json_str(_uk_at_guard(_uk_doc, _uk_k));
     if (_uk_inkey(_uk_doc, _uk_k) == 1) {
         _uk_nkey = _uk_nkey + 1;
-        if (_uk_r != 0) { _uk_badnz = _uk_badnz + 1; }
-    } elif (_uk_k > 0) {
-        if (_uk_r == 0) { _uk_bad0 = _uk_bad0 + 1; }
-    }
+        if (_uk_r != 0) { _uk_badk = _uk_badk + 1; }
+    } elif (_uk_r != 0) { _uk_badnz = _uk_badnz + 1; }
+    if (UkDoc_from_json(bayan_json_parse(str_new(_uk_doc, _uk_k))) != 0) { _uk_pnz = _uk_pnz + 1; }
     _uk_k = _uk_k + 1;
 }
-assert_eq(_uk_badnz, 0, "every prefix ending inside a key (outer, nested, Vec<struct> element) -> 0");
-assert_eq(_uk_bad0, 0, "every other non-empty prefix -> a struct (the refusal is exactly the unterminated key)");
+assert_eq(_uk_badk, 0, "every prefix ending inside a key (outer, nested, Vec<struct> element) -> 0");
+assert_eq(_uk_badnz, 0,
+  "every other proper prefix -> 0: the object never closes (6.7.21's a30; 6.7.20: the members before it)");
+assert_eq(_uk_pnz, 0,
+  "the pairs form refuses every proper prefix too (bayan 1.11.5; 1.11.4: the pairs before the cut)");
 # 17 keys (one unknown, `x\"y`, 4 bytes as written); a key of m bytes has m + 1 in-key prefixes (from its
 # opening quote to its last byte): 25 + 17.
 assert_eq(_uk_nkey, 42, "the oracle found all 42 in-key prefixes (not a vacuous sweep)");

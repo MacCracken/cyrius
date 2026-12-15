@@ -990,7 +990,7 @@ fn PP_PARSE_STRUCT_DEF(S, src_base, ip, bl, out, op): i64 {
             while (di < _pp_derive_count) {
                 var eq = 1; var ci = 0;
                 while (eq == 1) { var a = load8(S + 0x1FE000 + fi * 32 + ci); var b = load8(_pp_derive_names + di * 32 + ci); if (a != b) { eq = 0; } if (a == 0) { break; } ci = ci + 1; }
-                if (eq == 1) { fsz = load64(_pp_derive_sizes + di * 8); }
+                if (eq == 1) { fsz = PP_DERIVE_FSZ(di); }   # 6.7.21's a29: an enum's value is 8 bytes
                 di = di + 1;
             }
             cumul = cumul + fsz;
@@ -1054,6 +1054,14 @@ fn PP_DERIVE_GROW(): i64 {
     _pp_derive_fam = _pp_dgrow(_pp_derive_fam, oc * 8, nc * 8);
     _pp_derive_cap = nc;
     return 0;
+}
+# The bytes a field typed with registration `di`'s name takes (the offset table above, PP_DERIVE_TSZ's nested copy): a
+# struct's size; a derived ENUM's 8, the value the parser lays out. An enum's registration size is its member table, 8
+# bytes a variant, so a field of a derived enum of two or more variants was laid out past the parser's 8 bytes and the
+# layout backstop refused the struct, naming a struct (6.7.21's a29). CHANGELOG [6.7.21]
+fn PP_DERIVE_FSZ(di): i64 {
+    if (load64(_pp_derive_isen + di * 8) == 1) { return 8; }
+    return load64(_pp_derive_sizes + di * 8);
 }
 # A new `nb`-byte table holding the first `ob` bytes (a multiple of 8) of `old`.
 fn _pp_dgrow(old, ob, nb): i64 {
@@ -1310,7 +1318,35 @@ fn PP_DERIVE_ENUM_BODY(S, out, op): i64 {
         mi = mi + 1;
     }
     op = op + PP_EMIT_STR(out, op, "return Err(0 - 1);\n}\n");
-    return op;
+    return PP_DENUM_VAL_FN(S, out, op, mcount, _cvis);   # 6.7.21's a29
+}
+# ⛔ 6.7.21's a29 — `_E_from_json_val(p, a)`, how a struct's decoders read a field or a `Vec<E>` element typed with this
+# enum (serialize.cyr PP_DENUM_FIELD, `_cy_vecdec_enum`): `p` is the JSON value's first byte as the scanner sees it; a
+# string naming a variant stores its value at `a` and answers 1, any other value stores 0 and answers 0 — the guide's
+# scalar rule, a value of another shape reads 0. The value must be a STRING: `E_from_json_str` also takes a bare name (a
+# config string), which in a document is no JSON value. Written with the enum's codecs, at their visibility, named
+# `_<T>_..` as a struct's `_<T>_from_json_ks` (no public surface; parse/fn/def.cyr `_dl_dname` steps it on a refused
+# declaration's line). ⚠ It compares the names itself — the `_cy_enum_name_eq` chain of `E_from_json_str`'s Ok arms,
+# member for member in the same order, so the two answer alike — and never calls `E_from_json_str`: that returns a
+# Result, and a decoder reaching it makes `Ok` / `Err` reachable, so a program deriving an enum without lib/result.cyr
+# whose struct decodes the field was refused (2 reachable undefined fns) where it built through 6.7.20 (the unreachable
+# `E_from_json_str` only warns). CHANGELOG [6.7.21]
+fn PP_DENUM_VAL_FN(S, out, op, mcount, vis): i64 {
+    op = op + PP_EMIT_STR(out, op, vis);
+    op = op + PP_EMIT_STR(out, op, "fn _");
+    op = op + PP_EMIT_STR(out, op, S + 0x197020);
+    op = op + PP_EMIT_STR(out, op, "_from_json_val(_ep, _ea) {\nstore64(_ea, 0);\nif (_ep == 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(_ep) != 34) { return 0; }\n");
+    var mi = 0;
+    while (mi < mcount) {
+        op = op + PP_EMIT_STR(out, op, "if (_cy_enum_name_eq(_ep, \"");
+        op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + mi * 32);
+        op = op + PP_EMIT_STR(out, op, "\") == 1) { store64(_ea, ");
+        op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + mi * 32);
+        op = op + PP_EMIT_STR(out, op, "); return 1; }\n");
+        mi = mi + 1;
+    }
+    return op + PP_EMIT_STR(out, op, "return 0;\n}\n");
 }
 # 6.7.21's a8 — `E_to_json_a(a, v, sb)`, the `_a` twin of `E_to_json` (and what a struct's `Name_to_json_a` calls for a
 # field of the enum, PP_DSER_NEST): the same bytes through str_builder_add_cstr_a, returning its -1 for a refused grow
