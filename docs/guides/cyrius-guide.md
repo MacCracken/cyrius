@@ -4862,8 +4862,11 @@ type's own `_to_json_a`; it returns -1 when any append was refused and 0 otherwi
 After a -1 the builder holds an unfinished document: discard it. A field whose type's writer is
 hand-written (no `#derive` above wrote a `_to_json_a` for it) is written through that `<type>_to_json`
 in both writers, a negative answer from it counted as -1; it can still end the process itself. A
-program that defines a fn named `T_to_json_a` for a derived `T` now meets the duplicate-fn warning
-(the last definition wins).
+program that already defines a fn named `T_to_json_a` for a derived struct `T` (or `E_to_json_a` for a
+derived enum `E`) now meets the derive's: one taking 3 parameters gets the duplicate-fn warning and
+replaces the derive's writer — the last definition wins, and a nested struct's `_to_json_a` then calls
+the user's fn — while one taking any other number of parameters stops the build (`duplicate fn
+'T_to_json_a' disagrees about arity: this one takes 1, the one in ... takes 3`). Rename it.
 
 ```cyrius
 include "lib/bayan.cyr"
@@ -5019,7 +5022,9 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
 - **`E_to_json(v, sb)`** writes the quoted variant **name**. An unrecognised value writes
   `null` rather than a bogus name, so the surrounding document stays valid JSON.
 - **`E_to_json_a(a, v, sb)`** (6.7.21) writes the same bytes, growing the builder through `a`, and
-  returns -1 when that grow is refused (0 otherwise) where `E_to_json` ends the process.
+  returns -1 when that grow is refused (0 otherwise) where `E_to_json` ends the process. A fn of
+  that name the program already had is the struct writer's case above: 3 parameters replace it (a
+  warning), any other number stops the build.
 - **`E_from_json_str(json)`** returns `Ok(value)` or `Err(-1)`, so it composes with `?`. It
   accepts a quoted JSON value (`"OVERLAY"`) or a bare name (`OVERLAY`), which lets the same fn
   read a config string as well as a value lifted out of a document. A NULL `json` is `Err(-1)`
@@ -5800,13 +5805,13 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   export (its first method used to be public by the leak); one `public var a, b = f();`
   exposes **every** bound name (it used to expose `a` only); and a `public struct` /
   `public enum` with `#derive(Serialize)` gets **public codecs** (`T_to_json`, `T_from_json`
-  and `T_from_json_str` for a struct, and since 6.7.21 the scanner's body `_T_from_json_ks`;
-  `E_to_json` and `E_from_json_str` for an enum), exactly
+  and `T_from_json_str` for a struct, and since 6.7.21 `T_to_json_a` and the scanner's body
+  `_T_from_json_ks`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` for an enum), exactly
   as its `#derive(accessors)` getters already did. The codecs' shared helpers
   (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`, `_cy_json_skipval`, and since 6.7.19
   `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`, `_cy_vecs_open` / `_step` / `_next`,
   `_cy_venc_more`, `_cy_jdec_int` / `_num` / `_bool` / `_str` / `_cstr`, `_cy_pdec_str` / `_cstr` /
-  `_isobj` and `_cy_nestcp`; since 6.7.21 the key set's `_cy_jkhex`, `_cy_jku8`,
+  `_isobj` and `_cy_nestcp`; since 6.7.21 `_cy_venc_more_a` and the key set's `_cy_jkhex`, `_cy_jku8`,
   `_cy_jkstrict`, `_cy_jkcp`, `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`) are written ONCE
   per compilation, into the file of the first derive that needs each, and are always public,
   whatever that file and that struct declare — so every `private` file's derived codecs reach

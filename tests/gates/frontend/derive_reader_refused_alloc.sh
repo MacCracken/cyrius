@@ -43,6 +43,11 @@
 #       key (no failure, no allocation), the pairs form allocating no key, and every allocation of an every-kind
 #       struct's decode refused alone, through both decoders, and (6.7.21) the a20 / a21 rows and the key set's — and
 #       every leg's total is the x86 run's (floor 831).
+#   X   (6.7.21's a8, the derive review) a program that already defines `<T>_to_json_a` / `<E>_to_json_a` for a
+#       derived struct / enum: taking 3 parameters it gets the duplicate-fn warning and replaces the derive's writer
+#       (the last definition wins: a nested struct's `_to_json_a` calls the user's fn); any other arity stops the
+#       build (`duplicate fn '..' disagrees about arity`). The guide said "the duplicate-fn warning" for both. x86 only
+#       (the frontend's answer, one on every target).
 # Legs: x86_64 ELF (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), PE (wine, a private prefix),
 # and for T, W and R3 cx (cxvm). R1 / R2 do not run on cx: the repro's own allocator maps its arena with a raw mmap and reads
 # argv, and a cx guest has neither (cxvm answers mmap -38 and passes no arguments: docs/stdlib-reference.md § args).
@@ -67,7 +72,9 @@
 # legs; R1 cases 2 / 3 / 4 green there (the kept abort, and wave 1's str_join); real tree -> GREEN 199.
 # The derive review's fixes (2026-12-14): D (+6). CYCC= the first cut (a783b69a7, a 1064-byte key set in every
 # scanner's frame) -> RED 10: D (x86 exit 139, PE no output) and T (its chain-of-33 allocation row: the first cut's
-# per-object sets allocate no table) on x86 / IR=1 / IR=3 / DCE=1 / PE; real tree -> GREEN 205.
+# per-object sets allocate no table) on x86 / IR=1 / IR=3 / DCE=1 / PE; real tree -> GREEN 205. X (+3): CYCC= the
+# tree before a8 (fd8006cd1, no `_to_json_a` derived) -> X RED 3 (X1 `Q_to_json_a` undefined, X2 / X3 build: rc 0);
+# real tree -> GREEN 208.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -202,6 +209,45 @@ fn main(): i64 {
 }
 syscall(60, main());
 DEOF
+
+# X: the user's `<name>_to_json_a` of arity 3 (X1, a struct's: the nested writer calls it) and of arity 1 (X2 a
+# struct's, X3 an enum's).
+XH='include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/io.cyr"
+include "lib/result.cyr"
+include "lib/bayan.cyr"'
+printf '%s\n%s\n' "$XH" '#derive(Serialize)
+struct P { n; }
+#derive(Serialize)
+struct Q { p: P; m; }
+fn P_to_json_a(a, x, sb): i64 { str_builder_add_cstr(sb, "\"U\""); return 0; }
+fn main(): i64 {
+    alloc_init();
+    var q: Q;
+    q.p.n = 1; q.m = 5;
+    var sb = str_builder_new();
+    var rc = Q_to_json_a(default_alloc(), &q, sb);
+    str_println(str_builder_build(sb));
+    return rc;
+}
+syscall(60, main());' > "$D/X1.cyr"
+printf '%s\n%s\n' "$XH" '#derive(Serialize)
+struct P { n; }
+#derive(Serialize)
+struct Q { p: P; m; }
+fn P_to_json_a(x): i64 { return x + 1; }
+fn main(): i64 { alloc_init(); fmt_int(P_to_json_a(4)); println(""); return 0; }
+syscall(60, main());' > "$D/X2.cyr"
+printf '%s\n%s\n' "$XH" '#derive(Serialize)
+enum E { A; B; }
+fn E_to_json_a(v): i64 { return v; }
+fn main(): i64 { return E_to_json_a(0); }
+syscall(60, main());' > "$D/X3.cyr"
 
 # build <leg> <src> <out>: 0 when it built (an `error` line or an empty output is no build).
 build() {
@@ -347,6 +393,24 @@ for leg in $LEGS; do
             if [ "$RC" = 0 ] && [ "$(printf '%s\n' "$OUT" | tail -1)" = '0 returned' ]; then ok
             else bad "R2 $leg: exit $RC, '$(printf '%s\n' "$OUT" | tail -1)' (want exit 0, '0 returned')"; fi ;;
     esac
+done
+
+# X (x86): arity 3 replaces the derive's writer with a warning; any other arity is a compile error.
+XRC=0; "$CC" < "$D/X1.cyr" > "$D/x1" 2> "$D/x1.err" || XRC=$?
+if [ "$XRC" != 0 ] || grep -q '^error' "$D/x1.err"; then bad "X1: the arity-3 P_to_json_a did not build: $(grep '^error' "$D/x1.err" | head -1)"
+elif ! grep -q "^warning:<source>:[0-9]*:1: duplicate fn 'P_to_json_a' (last definition wins" "$D/x1.err"; then
+    bad "X1: no duplicate-fn warning for the arity-3 P_to_json_a: $(head -2 "$D/x1.err" | tr '\n' '|')"
+else
+    chmod +x "$D/x1"; run x86 "$D/x1"
+    if [ "$RC" = 0 ] && [ "$OUT" = '{"p":"U","m":5}' ]; then ok
+    else bad "X1: exit $RC, '$OUT' (want exit 0, '{\"p\":\"U\",\"m\":5}': Q's nested writer calls the user's)"; fi
+fi
+for x in 2 3; do
+    case $x in 2) xn=P_to_json_a ;; 3) xn=E_to_json_a ;; esac
+    XRC=0; "$CC" < "$D/X$x.cyr" > "$D/x$x" 2> "$D/x$x.err" || XRC=$?
+    if [ "$XRC" != 1 ]; then bad "X$x: rc $XRC for the arity-1 $xn (want 1, a refused build)"
+    elif grep -q "^error:<source>:[0-9]*:1: duplicate fn '$xn' disagrees about arity: this one takes 1, the one in <source> takes 3" "$D/x$x.err"; then ok
+    else bad "X$x: '$(grep '^error' "$D/x$x.err" | head -1)' (want \"duplicate fn '$xn' disagrees about arity\")"; fi
 done
 
 [ -n "$CXC" ] && t_leg cx
