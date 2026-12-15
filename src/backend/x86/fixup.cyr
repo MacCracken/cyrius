@@ -2348,10 +2348,11 @@ fn EMITELF(S): i64 {
 # ================================================================
 
 # The count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP / CYRIUS_DSE_CAP): `dflt`
-# when `name` is unset, else the value's leading decimal digits (0 when it starts with none). The
-# driver spelled this loop four times, stopping at a non-digit by setting its index to 99999 and
-# testing the byte THERE again — 99,999 bytes past the 256-byte _env_scratch — so a value such as
-# `2x` faulted the compiler (rc 139) or read on through memory. CHANGELOG [6.7.21]
+# when `name` is unset, else the value's leading decimal digits (0 when it starts with none — so
+# `-1` reads as 0: no sign is read). The driver spelled this loop four times; a byte below `0`
+# ended it, but a byte above `9` (a letter, `:` ...) set its index to 99999 and tested the byte
+# THERE again — 99,999 bytes past the 256-byte _env_scratch — so a value such as `2x` faulted the
+# compiler (rc 139) or read on through memory. CHANGELOG [6.7.21]
 fn _env_decimal(name, dflt): i64 {
     var p = _read_env(name);
     if (p == 0) { return dflt; }
@@ -2405,9 +2406,12 @@ fn _x86_fmt_name(k, n, s, len): i64 {
 #   CYRIUS_REGALLOC_DUMP=1 (v5.6.19 O4a) prints per-fn (lidx, count, first_cp, last_cp) for every fn
 #     that runs the regalloc peephole — a value starting with `1` turns it on.
 #   CYRIUS_REGALLOC_PICKER_CAP=N (v5.6.20 O4b) caps the Poletto-Sarkar picker's assignments per fn:
-#     -1 = uncapped (the default); 0 = none (every local on the stack).
-#   CYRIUS_REGALLOC_AUTO_CAP=N (v5.6.24, default ON) caps the auto-enable: < 0 every eligible fn (x86,
-#     no inline asm) — the default; 0 = only an explicit `#regalloc`; N = the first N eligible fns.
+#     0 = none (every local on the stack). Unset keeps the compiled-in -1 (uncapped).
+#   CYRIUS_REGALLOC_AUTO_CAP=N (v5.6.24, default ON) caps the auto-enable: 0 = only an explicit
+#     `#regalloc`; N = the first N eligible fns (x86, no inline asm). Unset keeps the compiled-in -1
+#     (every eligible fn).
+# -1 (uncapped) is the compiled-in default; the environment value is read as digits only
+# (`_env_decimal`), so `-1` reads as 0.
 fn _x86_regalloc_knobs(): i64 {
     var d = _read_env("CYRIUS_REGALLOC_DUMP");
     if (d != 0) {
@@ -2444,8 +2448,9 @@ var _irx_iters = 0;
 
 # CYRIUS_IR=3's fixed point (v5.6.18 O3c): const-fold -> DCE -> dead-store, repeated while any of
 # them fires (a removed store can leave its LOAD_IMM foldable or dead), at most 8 rounds. Every IR
-# pass has a bisection cap from day 1: CYRIUS_DCE_CAP / CYRIUS_DSE_CAP (-1 = uncapped) and
-# CYRIUS_FOLD_OFF (`fold_off`). LASE is applied once afterwards by the caller.
+# pass has a bisection cap from day 1: CYRIUS_DCE_CAP / CYRIUS_DSE_CAP and CYRIUS_FOLD_OFF
+# (`fold_off`). -1 (uncapped) is the caps' compiled-in default; the environment value is read as
+# digits only (`_env_decimal`), so `-1` reads as 0. LASE is applied once afterwards by the caller.
 fn _x86_ir_fixpoint(S, fold_off): i64 {
     var dce_cap = _env_decimal("CYRIUS_DCE_CAP", 0 - 1);
     var dse_cap = _env_decimal("CYRIUS_DSE_CAP", 0 - 1);

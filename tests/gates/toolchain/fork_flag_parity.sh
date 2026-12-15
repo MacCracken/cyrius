@@ -49,8 +49,9 @@
 #              CYRIUS_DSE_CAP under CYRIUS_IR=3) read their value's leading digits on the x86 forks
 #              (cycc, the PE host stage, cycc.exe — which read none of the four before a35): `K=0x`
 #              writes `K=0`'s bytes, rc 0, and `K=0` differs from the run without it (anti-vacuous).
-#              The driver's four hand loops stopped at a non-digit by re-testing a byte 99,999 past
-#              the 256-byte env scratch: `CYRIUS_DCE_CAP=2x` faulted cycc, rc 139, no output.
+#              The driver's four hand loops stopped at a byte above `9` (a letter, `:` ...) by
+#              re-testing a byte 99,999 past the 256-byte env scratch (a byte below `0` ended them):
+#              `CYRIUS_DCE_CAP=2x` faulted cycc, rc 139, no output.
 #   x86knobs — (6.7.21, static) cycc, cycc.exe and the x86 Mach-O compiler read every knob that
 #              shapes cycc's code the same way: the shared readers `_x86_regalloc_knobs` /
 #              `_x86_ir_mode` / `_x86_ir_passes`, CYRIUS_PIE and --pie, CYRIUS_FRAMETRIM,

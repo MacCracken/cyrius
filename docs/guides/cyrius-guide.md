@@ -11122,8 +11122,9 @@ and environment it writes `cycc`'s image byte for byte; with no output format na
 and there `CYRIUS_PIE` / `CYRIUS_KERNEL` mean what they mean to `CYRIUS_TARGET_WIN=1 cycc`
 (through 6.7.20 it read none of them and wrote the plain image, rc 0, without a word). The count
 knobs (`CYRIUS_REGALLOC_*_CAP`, `CYRIUS_DCE_CAP`, `CYRIUS_DSE_CAP`) read the value's leading digits
-on `cycc`, `cycc.exe` and the x86_64 macOS compiler (`2x` is 2; through 6.7.20 a trailing non-digit
-faulted `cycc`). The CLI
+on `cycc`, `cycc.exe` and the x86_64 macOS compiler (`2x` is 2; no sign is read, so `-1` is 0 — unset
+keeps the uncapped default; through 6.7.20 a trailing byte above `9`, a letter or `:`, faulted
+`cycc`). The CLI
 reads its home and `TEMP`, and sets the variables it hands the compiler and a test
 (`CYRIUS_TEST_DIR`, …), through the same W calls.
 
