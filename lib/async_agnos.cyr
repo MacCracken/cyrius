@@ -407,7 +407,8 @@ fn async_timed_out(rt): i64 {
 # a pipe write waits for room, a socket write for its send deadline. A short write (the deadline
 # passed, or the reader left) resumes at the remainder; an error is the answer; a write answering 0
 # is -EIO (-5). A send deadline (sock_set_send_timeout) ends the relay with an error, as on every
-# target: the write that moves nothing by it answers -1, so after at most two deadlines. Returns
+# target: the write that moves nothing by it answers -EAGAIN (-11, as Linux's expired SO_SNDTIMEO;
+# -1 until 6.7.21's a23), so after at most two deadlines. Returns
 # the count relayed (= read), 0 at a clean EOF, or a negative error (after a partial write the
 # error only). 6.7.20's a16; it returned the bytes WRITTEN and lost the rest. CHANGELOG [6.7.21]
 fn async_relay_once(rt, rfd, wfd, buf, len): i64 {

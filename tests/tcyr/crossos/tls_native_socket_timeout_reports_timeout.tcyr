@@ -54,6 +54,7 @@
 # without its _win_fd_aliases guard — the fd + 1 row fails on cass (wine refuses the alias itself).
 # ⚠ T4 writes 64 KiB, not a handshake: a ClientHello (~300 bytes) slipped into room the macOS
 # peer's window opened after the fill, and the handshake then waited on its read.
+# The libssl backend's twins (6.7.21's a22): tests/tcyr/crypto/tls_libssl_socket_timeout_reports_timeout.tcyr.
 # CHANGELOG [6.7.21]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"

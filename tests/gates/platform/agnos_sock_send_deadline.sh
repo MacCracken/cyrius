@@ -52,11 +52,14 @@
 # 6.7.21 (6.7.21's a10 — an expired socket timeout ends a native TLS write TLS_ERR_TIMEOUT, a dead
 # socket TLS_ERR_IO): the loop answers -11 (Linux's EAGAIN for an expired SO_SNDTIMEO) when its
 # deadline passed with nothing sent, and -1 only for a dead conn — both were -1, so the TLS layer
-# could not tell them apart. sys_write keeps its -1 for both (its contract; axis 8's dl0 row);
-# _agnos_sock_write is sys_write's route with the -11 kept (axis 9), the one TLS's leaf calls.
+# could not tell them apart. 6.7.21's a23: sys_write answers the loop's -11 as it is (axis 8's dl0
+# row; 6.7.20 answered -1 there, a dead conn's answer) and keeps -1 for a dead conn or an fd with
+# no conn (axis 9).
 #  10. the deadline's -11 back to -1 (`expired` never set)
-#        -> 4 FAIL: axes 2, 5, 6 (-1, not -11) and axis 9's timeout row
-#  11. sys_write without its -11 -> -1 fold      -> 1 FAIL: axis 8's dl0 row (-11, not -1)
+#        -> 4 FAIL: axes 2, 5, 6 and axis 8's dl0 row (-1, not -11)
+#  11. sys_write mapping the loop's -11 to -1 (6.7.20's answer) -> 1 FAIL: axis 8's dl0 row
+#        (-1, not -11); agnos_tls_deadline.sh axis 5's timeout row goes RED with it (-12)
+#  12. sys_write answering -11 for every failure  -> 2 FAIL: axis 9 (-11, not -1)
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_sock_send_deadline: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -180,8 +183,8 @@ check "  …in 34 #109 sends, every one with the whole 1 s window as its ceiling
     "$(ceil109 | wc -w | tr -d ' ') $(ceil109 | tr ' ' '\n' | sort -u | tr '\n' ' ' | sed 's/ $//')"
 probe "sock_set_send_timeout(fd, 1, 0); var r = sys_write(fd, &big, 100);"
 trace dl0
-check "with no progress the window is not re-armed: ceilings 1 s, 0.75, 0.5, 0.25 s, then sys_write's -1" \
-    "-1 1000000 750000 500000 250000" "$(mark 1) $(ceil109)"
+check "with no progress the window is not re-armed: ceilings 1 s, 0.75, 0.5, 0.25 s, then -11 (EAGAIN, a23; was -1)" \
+    "-11 1000000 750000 500000 250000" "$(mark 1) $(ceil109)"
 # dl03: one stall, then a trickle. The stall shrinks the window left to 0.75 s; the next call
 # moves bytes, which re-arms the window AND refreshes the ceiling to the whole 1 s — every call
 # after it gets 1000000 again, not the shrunken 750000 (6.7.12; mutation 9).
@@ -193,17 +196,14 @@ check "  …ceilings 1 s, 0.75 s (the stall), then the whole 1 s window again fo
     "1000000 750000 1000000 1000000 1000000 | 1000000" \
     "$(ceil109 | cut -d' ' -f1-5) | $(ceil109 | cut -d' ' -f3- | tr ' ' '\n' | sort -u | tr '\n' ' ' | sed 's/ $//')"
 
-# ── axis 9 — _agnos_sock_write: sys_write's route with the timeout's -11 kept (6.7.21) ────────
-echo "axis 9 — _agnos_sock_write (native TLS's write leaf) tells the send timeout from a dead conn:"
-probe "sock_set_send_timeout(fd, 1, 0); var r = _agnos_sock_write(fd, &big, 100);"
-trace dl0
-check "no progress under a 1 s send timeout: -11 (sys_write answers -1 for the same)" "-11" "$(mark 1)"
-probe "sock_set_send_timeout(fd, 1, 0); store64(&_agnos_conn_tbl + (fd & 7) * 8, 2); var r = _agnos_sock_write(fd, &big, 100);"
+# ── axis 9 — sys_write: only the send timeout is -11; a dead conn stays -1 (6.7.21's a23) ─────
+echo "axis 9 — sys_write tells the send timeout (-11, axis 8) from a dead conn:"
+probe "sock_set_send_timeout(fd, 1, 0); store64(&_agnos_conn_tbl + (fd & 7) * 8, 2); var r = sys_write(fd, &big, 100);"
 trace dl3dead
 check "a dead conn (conn 1: #109 and #48 answer -1): -1, never -11" "-1" "$(mark 1)"
-probe "sock_set_send_timeout(fd, 1, 0); var r = _agnos_sock_write(fd, &big, 100);"
-trace dl3
-check "a trickle under the stall bound: all 100 bytes, as sys_write" "100" "$(mark 1)"
+probe "var t2, fd2 = tcp_socket(); sock_set_send_timeout(fd2, 1, 0); var r = sys_write(fd2, &big, 100);"
+trace dl0
+check "a tagged fd with no conn yet (never connected): -1 at once, never -11" "-1 0" "$(mark 1) $(count 109)"
 
 echo ""
 if [ "$fails" = "0" ]; then
