@@ -4923,19 +4923,20 @@ decoders read it back by name (6.7.21's a29): a JSON string naming a variant giv
 value, compared as the enum's own `E_from_json_str` compares it, and any other value — a name that
 is no variant, a number (a variant's value too), `null`, `true` / `false`, an object, an array —
 reads 0, the scalar rule below. A name is compared as written, as a key is (`"\u0041"` is no `A`).
-The decoders never go through `E_from_json_str`'s Result, so decoding such a field needs no
-lib/result.cyr. Through 6.7.20 only an enum of ONE variant built as a struct field: at two or more
-the derive's layout check refused the build (`#assert failed: #derive: field offsets disagree with
-the struct layout`), the derive sizing the field as the enum's member table, 8 bytes a variant; and
-neither decoder read it — the scanner left it 0, and the pairs form called an `E_from_json` no
-derive writes (`warning: undefined function 'E_from_json'`; a program that called `T_from_json` was
-refused). A `Vec<E>` of a derived enum is written by name (a value that is no variant `null`) and
-decodes element by element the same way, an element that is no variant walked whole and skipped, as
-a `Vec` of integers skips one that is no number; through 6.7.20 it decoded to an empty vec in both
-decoders. Both decoders read such a value through `_E_from_json_val`, which the enum's derive writes
-beside its codecs. A `u64` field is not supported (the build fails naming `u64_to_json`), nor is
-`Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four was refused as an undefined `u8_to_json`
-/ `cstring_to_json` / …):
+The decoders never go through `E_from_json_str`'s Result, so decoding such a field makes no `Ok` /
+`Err` call reachable (lib/result.cyr is still what `E_from_json_str` itself calls: § on an enum; cx,
+which refuses any unresolved call, needs it always). Through 6.7.20 only an enum of ONE variant
+built as a struct field: at two or more the derive's layout check refused the build (`#assert
+failed: #derive: field offsets disagree with the struct layout`), the derive sizing the field as the
+enum's member table, 8 bytes a variant; and neither decoder read it — the scanner left it 0, and the
+pairs form called an `E_from_json` no derive writes (`warning: undefined function 'E_from_json'`; a
+program that called `T_from_json` was refused). A `Vec<E>` of a derived enum is written by name (a
+value that is no variant `null`) and decodes element by element the same way, an element that is no
+variant walked whole and skipped, as a `Vec` of integers skips one that is no number; through 6.7.20
+it decoded to an empty vec in both decoders. Both decoders read such a value through
+`_E_from_json_val`, which the enum's derive writes beside its codecs. A `u64` field is not supported
+(the build fails naming `u64_to_json`), nor is `Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these
+four was refused as an undefined `u8_to_json` / `cstring_to_json` / …):
 
 - **`u8` / `u16` / `u32`** are a JSON number read zero-extended (`4000000000`, never negative).
   Decoding stores at the field's width, so an out-of-range number truncates, as any narrow store
@@ -5103,8 +5104,8 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
   `Vec<E>` element typed with the enum: at a JSON value's first byte `p`, a string naming a variant
   stores its value at `a` and answers 1; any other value stores 0 and answers 0 (a bare name is no
   JSON string). It compares the names itself, member by member as `E_from_json_str` does, and
-  returns no Result, so a struct's decoders reading the enum need no lib/result.cyr. It is the
-  decoders' helper, not API.
+  returns no Result, so a struct's decoders reading the enum make no `Ok` / `Err` call reachable.
+  It is the decoders' helper, not API.
 
 The generated code compares against the **enum constants**, never against baked-in numbers, so
 renumbering a variant cannot desynchronise the codec. Values need not be contiguous.
