@@ -4222,6 +4222,22 @@ paths skipped the wrap: the callee received a raw cstring pointer and every
 If you would rather not depend on the wrap at all, `f(str_from("abcde"))` is
 always correct and always has been.
 
+### A `Str` passed to a `: cstring` parameter warns
+
+A `: cstring` parameter reads a NUL-terminated `char*`. Handing it a `Str` (a `{data, len}` header)
+WARNS — *passing Str-typed 's' to 'lookup' which expects a cstring (a Str is a {data, len} header, not a
+char\*)* — and so does handing it a `Str`'s data pointer (`str_data(s)`, `s.data`): a `Str`'s bytes are
+not NUL-terminated at its length (a slice borrows its parent's), so the callee reads past it. The hint
+offers `str_cstr(s)` (a NUL-terminated copy) or a `_str` sibling. An integer literal other than `0` (the
+NULL) is an ERROR there: *passing integer literal 42 to 'f' which expects a cstring (a POINTER, not a
+number)*.
+
+A callee that takes the length beside the pointer never looks for a NUL, so a data pointer is right
+there and does not warn (6.7.21, a16): a parameter AFTER the `: cstring` one named `n`, `len` or
+`<x>_len`, untyped or declared an integer, is its length — `memchr(s: cstring, c, n)`, so
+`memchr(str_data(s), c, str_len(s))` is quiet. It is read from the callee's own declaration; a `Str`
+itself still warns there, and an integer literal is still the error.
+
 ### An inline `Str` passes its header (6.7.13)
 
 A `Str` is a heap handle by name: a `Str` variable holds the ADDRESS of a 16-byte `{ data; len; }`

@@ -488,7 +488,8 @@ fn _sca_cstr_sibling(S, fi): i64 {
 
 # Warn when the argument at the cursor hands callee `fi`'s `: cstring` param `argc` a Str or a
 # Str's data pointer. Read-only: never moves the cursor, never emits code. The hint never says
-# `str_data` — that is the bug, not the fix.
+# `str_data` — that is the bug, not the fix. A data pointer is no fault where the callee takes the
+# length beside it (`_cstr_len_follows`): it reads that many bytes, never a NUL.
 fn _check_str_cstring_arg(S, fi, argc, noff): i64 {
     if (fi < 0) { return 0; }
     if (_TYPE_CHECK_ENABLED() != 1) { return 0; }
@@ -497,6 +498,7 @@ fn _check_str_cstring_arg(S, fi, argc, noff): i64 {
     if (ssid <= 0) { return 0; }
     var k = _str_arg_kind(S, ssid);
     if (k == 0) { return 0; }
+    if (k == 2) { if (_cstr_len_follows(S, fi, argc) == 1) { return 0; } }   # 6.7.21 (a16)
     if (_warn_seen(GTI(S), "_check_str_cstring_arg", ((fi * 31 + argc) * 31 + noff) * 4 + k) == 1) { return 0; }   # 6.7.15
     _ew("warning:", 8);
     _err_head(S);
@@ -510,6 +512,36 @@ fn _check_str_cstring_arg(S, fi, argc, noff): i64 {
     else { _ew(" (a Str's bytes are not NUL-terminated at its length)\n", 54); }
     _sca_print_hint(S, fi, argc);
     return 0;
+}
+# ⛔ 6.7.21 (a16, the agent default taken at the wave-1 integration) — A `: cstring` PARAMETER WITH ITS LENGTH BESIDE IT.
+# 1 when a parameter AFTER fi's `: cstring` parameter `argc` is its explicit length: named `n`, `len` or `<x>_len`, and
+# untyped or declared an integer (i8 .. u64). memchr(s: cstring, c, n) reads n bytes and never looks for a NUL, so
+# `memchr(str_data(s), c, str_len(s))` is right — and drew "passing a Str's data pointer .. which expects a cstring".
+# Read from the callee's own definition (`_bx_ptok`; 0 with none), never a list of fn names. Only the data-pointer
+# warning stands down: a Str itself (its header) still warns, and an integer literal stays v6.5.3's hard error.
+# CHANGELOG [6.7.21]
+fn _cstr_len_follows(S, fi, argc): i64 {
+    var max = L64(_fnt_params + fi * 8);
+    var k = argc + 1;
+    while (k < max) {
+        var i = _bx_ptok(S, fi, k);
+        if (i < 0) { return 0; }
+        if (_cstr_len_name(S, TOKVAL(S, i)) == 1) {
+            if (TOKTYP(S, i + 1) != 49) { return 1; }   # untyped
+            if (_pbool_get(fi, k) == 2) { return 1; }   # an integer type
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+# 1 when the name at `noff` is `n`, `len` or ends `_len`.
+fn _cstr_len_name(S, noff): i64 {
+    if (_noff_is(S, noff, "n", 1) == 1) { return 1; }
+    if (_noff_is(S, noff, "len", 3) == 1) { return 1; }
+    var l = 0;
+    while (load8(S + 0xEC00000 + noff + l) != 0) { l = l + 1; }
+    if (l < 4) { return 0; }
+    return _noff_is(S, noff + l - 4, "_len", 4);
 }
 fn _sca_print_hint(S, fi, argc): i64 {
     _ew("  hint: ", 8);
