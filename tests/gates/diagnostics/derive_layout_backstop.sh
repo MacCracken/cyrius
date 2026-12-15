@@ -57,12 +57,15 @@
 #      was derived last and decoded it; 6.7.20 refused i3 at the layout backstop); i4 a nested STRUCT derived after the
 #      struct: the parser's refusal at the struct's line, as in one file (unchanged by a41); i5 the lines of a derive
 #      that waited for the include walk: an error inside its body, one after it, and the backstop at a K&R struct's
-#      `}` line, each where it is written.
+#      `}` line, each where it is written; i6 the include-nesting cap counts include walks, not the walk that expands
+#      the derives (a41): a 16-deep include chain whose deepest file holds a `#derive` builds and runs its accessors,
+#      as through 6.7.20, and a 17-deep one is refused by name (`preprocessor include nesting exceeded 16 levels`).
 #      CYCC= the tree before a41 (e4f995f0e) -> RED 3 (the control, i2, i3 refused); no enum name recorded early (the
 #      `_pp_dfwd_add` call dropped from pass.cyr's `_pp_derive_line`) -> the same 3; the entry's derives expanded where
 #      PP_PASS meets them (`_pp_dcarry = 0;` at PP_PASS's start) -> RED 3 (i1, the control, i2); the derives expanded
 #      one walk early, in the walk after PP_PASS whatever it read (PP_IFDEF_PASS's `dexp` set on `_pp_dheld` alone) ->
-#      i2 RED.
+#      i2 RED; the cap counting the expansion walk as an include level (PP_IFDEF_PASS's `if (iter >= 16) {`, the
+#      `+ dexp` dropped) -> i6 RED (the 16-deep chain refused).
 #
 # Mutations: remove the backstop (6.6.7 bite 5's own V2) -> A and B build rc 0, RED. Emit it at
 # top level after the struct -> C and D RED (`unexpected struct`). Arm it after a stopped walk
@@ -357,6 +360,27 @@ if ! grep -q "^error:<source>:$la:7: expected identifier" "$T/i5a.err"; then bad
 elif ! grep -q "^error:<source>:$lb:25: undefined variable 'undefined_thing'" "$T/i5b.err"; then bad "I: i5 an error after the waiting derive is not at $lb:25: $(grep -m1 '^error' "$T/i5b.err")"
 elif ! grep -q "^error:<source>:$lc:2: #assert failed: #derive: $MSG" "$T/i5c.err"; then bad "I: i5 the backstop of a waiting K&R struct is not at its } line $lc: $(grep -m1 '^error' "$T/i5c.err")"
 else ok "I: i5 a derive that waited for the include walk keeps its lines: errors at $la:7, $lb:25, the backstop at $lc:2"; fi
+# i6: the include-nesting cap counts include walks; the walk that expands the derives is not one (a41).
+ichain() {   # <depth> -> $T/ch<depth>.cyr: an entry over an include chain <depth> files deep, a `#derive` in the deepest
+    k=1
+    while [ "$k" -lt "$1" ]; do
+        printf 'include "%s/ch%s_%s.cyr"\n' "$T" "$1" $((k + 1)) > "$T/ch$1_$k.cyr"
+        k=$((k + 1))
+    done
+    printf '#derive(accessors)\nstruct Dp { a; b; }\nfn deep() { var d: Dp; Dp_set_b(&d, 7); return Dp_b(&d); }\n' > "$T/ch$1_$1.cyr"
+    printf 'include "lib/syscalls.cyr"\ninclude "%s/ch%s_1.cyr"\nvar r = deep(); syscall(SYS_EXIT, r);\n' "$T" "$1" > "$T/ch$1.cyr"
+}
+ichain 16; ichain 17
+ibuild ch16; r16=$rc
+ibuild ch17; r17=$rc
+if [ "$r16" -ne 0 ]; then bad "I: i6 a 16-deep include chain with a #derive in its deepest file was refused: $(grep -m1 '^error' "$T/ch16.err")"
+else
+    irun ch16
+    if [ "$xrc" -ne 7 ]; then bad "I: i6 the 16-deep chain's accessors ran with $xrc, want 7"
+    elif [ "$r17" -eq 0 ]; then bad "I: i6 a 17-deep include chain BUILT (the cap is 16 include levels)"
+    elif ! grep -q '^error: preprocessor include nesting exceeded 16 levels$' "$T/ch17.err"; then bad "I: i6 the 17-deep chain was not refused by the cap: $(grep -m1 '^error' "$T/ch17.err")"
+    else ok "I: i6 a 16-deep include chain with a #derive in its deepest file builds and runs (7); 17 deep is refused by the cap"; fi
+fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: derive_layout_backstop — $fails axis(es) red"; exit 1; fi
-echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), a derived enum field builds at any number of variants and decodes by name (H), and a derive sees the types derived in the files included above it, and an enum derived below it by name (I)"
+echo "PASS: derive_layout_backstop — a derive/parser layout disagreement fails the build (A-B), agreement does not (C), declarations after a derive still parse (D), a parse error is not buried (E), a derived name redefined with a different layout is refused by name (F), one with the same names and offsets still builds (G), a derived enum field builds at any number of variants and decodes by name (H), and a derive sees the types derived in the files included above it, an enum derived below it by name, and the include-nesting cap counts include walks only (I)"
