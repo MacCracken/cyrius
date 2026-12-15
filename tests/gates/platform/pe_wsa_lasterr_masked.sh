@@ -237,6 +237,7 @@ scan() {
             else {
                 post = substr(line, cp + 1)
                 if (masked(post)) { }                                                        # masked in place
+                else if (pre ~ /^[ \t]*$/ && post ~ /^[ \t]*;/) { }   # a statement: the result is discarded, never tested (6.7.21)
                 else if (pre ~ /(^|[{;])[ \t]*var[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*$/ && post ~ /^[ \t]*;/) {
                     vn = pre; sub(/^.*var[ \t]+/, "", vn); sub(/[ \t]*=.*$/, "", vn)
                     nv++; VN[nv] = vn; VA[nv] = "axis3"; VW[nv] = "callptr"
