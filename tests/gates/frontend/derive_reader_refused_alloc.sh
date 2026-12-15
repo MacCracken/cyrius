@@ -20,7 +20,7 @@
 #       allocations in each decoder (the struct, the label's decoded bytes, its Str header), so N = 1 .. 3 print
 #       `0 returned` and N = 0, 4 .. 6 (nothing refused) the whole struct, `kind = 2, label = x`. Through 6.7.20:
 #       case 1 N = 2 / 3 and case 5 N = 4 .. 6 gave `label = (null)`, case 5 N = 3 `kind = 0`, and case 5 N = 2
-#       (a refused "rate" key) the struct with rate 0 — each a non-zero struct, exit 0. Cases 2 / 3 / 4 at N = 0 .. 4
+#       (a refused "rate" key) the struct with rate 0 — each a non-zero struct, exit 0. Cases 2 / 3 / 4 at N = 0 .. 5
 #       (6.7.21's wave 2): N = 1 exits 1 "str_builder: alloc failed" for 2 / 3 (the back-compat abort, kept; their
 #       `_a` twins are W's), and case 4 (str_join) prints `0 returned` at N = 1 / 2 (6.7.20: exit 139 at N = 1).
 #   W   tests/tcyr/crossos/derive_writer_refused.tcyr on every leg, cx included: `Name_to_json_a` (6.7.21's a8)
@@ -74,7 +74,9 @@
 # scanner's frame) -> RED 10: D (x86 exit 139, PE no output) and T (its chain-of-33 allocation row: the first cut's
 # per-object sets allocate no table) on x86 / IR=1 / IR=3 / DCE=1 / PE; real tree -> GREEN 205. X (+3): CYCC= the
 # tree before a8 (fd8006cd1, no `_to_json_a` derived) -> X RED 3 (X1 `Q_to_json_a` undefined, X2 / X3 build: rc 0);
-# real tree -> GREEN 208.
+# real tree -> GREEN 208. R1 cases 2 / 3 / 4 at N = 5 (+18: the filed repro's N = 1 .. 5, every leg): CYCC= the
+# tree before (fd8006cd1) -> case 4 N = 5 green (6.7.21's wave-1 str_join), cases 2 / 3 green (the kept abort's N = 1
+# only); real tree -> GREEN 226.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -363,9 +365,10 @@ for leg in $LEGS; do
     # back-compat verbs keep CYRIUS-2026-0004's exit — N = 1 (the one grow refused) exits 1 "str_builder: alloc
     # failed" (the PE leg drops stderr: its exit alone), any other N `0 returned`; their `_a` twins return -1
     # (tests/tcyr/crossos/derive_writer_refused.tcyr (E)). Case 4 (str_join): N = 1 / 2 (its bytes, its header) `0
-    # returned` — 6.7.20 faulted at N = 1 (exit 139) — and N = 0 / 3 / 4 a Str. (6.7.21's wave 2, the writer unit.)
+    # returned` — 6.7.20 faulted at N = 1 (exit 139) — and N = 0 / 3 / 4 / 5 a Str. (6.7.21's wave 2, the writer unit;
+    # N = 5 since the derive review: the filed repro's cases run N = 1 .. 5.)
     for c in 2 3 4; do
-        for n in 0 1 2 3 4; do
+        for n in 0 1 2 3 4 5; do
             run "$leg" "$b" "$c" "$n"
             got=$(printf '%s\n' "$OUT" | tail -1)
             if [ "$c" != 4 ] && [ "$n" = 1 ]; then
