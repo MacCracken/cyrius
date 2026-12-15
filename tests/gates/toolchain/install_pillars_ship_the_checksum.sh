@@ -77,6 +77,12 @@
 #      (the audit's first suggestion): the handler removes     "bootstrapping from source") —
 #      the dir and RETURNS, so the script carries on           the dir IS gone, so only the
 #                                                              exit status and the output see it
+#   k. (6.7.21) 3(c)'s bare `grep -q 'checksum' C.out`      -> axis 3(c) FAIL ("mentioned a
+#      restored: the C tarball sits in checksum_in_path/,      checksum"): install.sh echoes the
+#      as a caller's TMPDIR holding "checksum" put it          path. Real tree GREEN with TMPDIR
+#                                                              holding "checksum", sh and pipefail
+#   l. (6.7.21) install.sh's no-sidecar path printing       -> axis 3(c) FAIL, sh and pipefail: the
+#      `no checksum sidecar for <tarball>`                     path filter drops paths, not words
 # Real tree -> PASS.
 #
 # ⚠ NOT COVERED, and said plainly rather than implied — this enumeration is what a future
@@ -211,7 +217,10 @@ chmod +x "$D/i/stage/cyrius-$V-aarch64-macos/bin/cyrius"
 cp "$D/i/dist/cyrius-$V-aarch64-macos.tar.gz" "$D/i/dist/tampered.tar.gz"
 sed "s/cyrius-$V-aarch64-macos\.tar\.gz/tampered.tar.gz/" "$D/i/dist/cyrius-$V-aarch64-macos.tar.gz.sha256" > "$D/i/dist/tampered.tar.gz.sha256"
 printf 'X' >> "$D/i/dist/tampered.tar.gz"
-cp "$D/i/dist/tampered.tar.gz" "$D/i/dist/tampered_nosidecar.tar.gz"   # same bytes, no sidecar
+# same bytes, no sidecar — in a directory whose NAME holds "checksum", so every run proves 3(c)'s
+# "install.sh mentioned a checksum" reads install.sh's words, never a path it echoes back (below)
+mkdir -p "$D/i/checksum_in_path"
+cp "$D/i/dist/tampered.tar.gz" "$D/i/checksum_in_path/tampered_nosidecar.tar.gz"
 # 6.6.20: install.sh stages in the gate's OWN TMPDIR ($D/i/tmp), so nothing it leaves lands in
 # the caller's — and axis 5 can see what it left (it used to leave three staging dirs per run).
 _install() {  # _install <tarball> <home-suffix> -> output in $D/i/<suffix>.out, rc echoed
@@ -237,8 +246,14 @@ rcB=$(_install "$D/i/dist/tampered.tar.gz" B)
 [ "$rcB" -ne 0 ] || { fail "axis 3(b): install.sh accepted a tarball ONE BYTE longer than its sidecar says (rc 0)"; a3=1; }
 grep -q 'checksum mismatch' "$D/i/B.out" || { fail "axis 3(b): the refusal does not say the checksum did not match:"; sed 's/^/      /' "$D/i/B.out" | tail -3; a3=1; }
 _unpacked "$D/i/B.out" && { fail "axis 3(b): install.sh reached the UNPACK for a tarball whose checksum did not match — the refusal is not before it opens the archive:"; sed 's/^/      /' "$D/i/B.out" | tail -3; a3=1; }
-rcC=$(_install "$D/i/dist/tampered_nosidecar.tar.gz" C)
-if grep -q 'checksum' "$D/i/C.out"; then
+rcC=$(_install "$D/i/checksum_in_path/tampered_nosidecar.tar.gz" C)
+# install.sh echoes the paths it was given (`home:`, `installing from local tarball:`), all under
+# $D: a word holding $D is a path, not a message, so it is dropped before the grep. A caller whose
+# TMPDIR path held "checksum" (a per-gate TMPDIR named after this gate) read RED here. The words go
+# to a file, not into `grep -q` (an early exit there is a SIGPIPE upstream: a miss under pipefail).
+# CHANGELOG [6.7.21]
+tr -s ' \t' '\n\n' < "$D/i/C.out" | grep -vF -- "$D" > "$D/i/C.words" || :
+if grep -q 'checksum' "$D/i/C.words"; then
     fail "axis 3(c): the fixture is wrong — install.sh mentioned a checksum for a tarball with NO sidecar, so the pillars were not actually unverified"; a3=1
 fi
 grep -q 'installing from local tarball' "$D/i/C.out" \
