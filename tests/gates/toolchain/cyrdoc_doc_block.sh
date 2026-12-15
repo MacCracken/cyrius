@@ -13,8 +13,9 @@
 # refused. ..."). The doc is now the whole contiguous `#` comment block directly above the fn,
 # stopping at a blank line, a non-comment line (code, an attribute or directive line) or a banner
 # (`#` plus at least one `=` / `-` / `#` / `*` and nothing else but blanks); a bare `#` is the
-# paragraph break inside it. `--check` counts a fn documented exactly as before: any doc line
-# directly above it.
+# paragraph break inside it. `--check` counts as before, except that a directive line alone no
+# longer documents a fn (D1): a fn is documented when a doc line sits directly above it, past
+# attribute and directive lines.
 #
 # ROWS (the cyrdoc under test is built HERE from programs/cyrdoc.cyr by build/cycc; each
 # compiled fixture is a premise: it compiles and exits as written)
@@ -39,22 +40,24 @@
 #       line), dropped at the block's two ends; a banner right above the fn leaves no text
 #   B4  `#must_use` / `#deprecated("…")` between the doc and the fn are stepped over; a directive
 #       ABOVE the doc ends it; B4b --check counts all 13 fns documented (k, a banner above it, too)
-#   B5  one-line docs (plain, under an attribute, a bare `#`, extra indentation): the whole
-#       markdown byte-identical to 6.7.20's (that cyrdoc passes B4b and B5 — the over-correction
-#       guards)
+#   B5  a one-line doc with text renders byte-identical (a whitespace-only one renders no line):
+#       one-line docs (plain, under an attribute, a bare `#`, extra indentation), the whole markdown
+#       byte-identical to 6.7.20's (that cyrdoc passes B4b and B5 — the over-correction guards);
+#       B5b a whitespace-only one-line doc (`#` plus blanks; a bare `#<CR>` in a CRLF file) renders
+#       no line, at a block's end too
 #
 # MUTATION LEDGER (6.7.21) — each a scratch copy of programs/cyrdoc.cyr, built here through
 # CYRDOC_SRC=<copy> (the knob exists for this ledger; unset, the gate builds programs/cyrdoc.cyr):
-#   M1  the 6.7.20 cyrdoc (`git show <6.7.20>:programs/cyrdoc.cyr`)              RED D1-D4, T1, B0-B4
+#   M1  the 6.7.20 cyrdoc (`git show <6.7.20>:programs/cyrdoc.cyr`)              RED D1-D4, T1, B0-B4, B5b
 #   M2  the walk above a fn no longer steps over directive lines                 RED D1, D2, D4
 #   M3  `_doc_dir_at` matching a byte prefix (no `_lex_attr_is` boundary)        RED D3
 #   M4  the doc strip skipping spaces only (the 6.7.20 strip)                    RED T1
-#   M5  the doc is the one line directly above (the walk never climbs)           RED B0, B1, B2, B3, B4
+#   M5  the doc is the one line directly above (the walk never climbs)           RED B0-B4, B5b
 #   M6  no banner stop (is_banner_line answers 0)                                RED B3
-#   M7  a banner needs no mark (a bare `#` ends the block)                       RED B3
-#   M8  the bare `#` lines at the block's ends kept                              RED B3, B5
+#   M7  a banner needs no mark (a bare `#` ends the block)                       RED B3, B5b
+#   M8  the bare `#` lines at the block's ends kept                              RED B3, B5, B5b
 #   M9  is_comment_line without the `_doc_dir_at` test                           RED D2, B4
-#   M10 the climb stops only at an empty line (a code line is taken)            RED D2, D3, T1, B2-B5
+#   M10 the climb stops only at an empty line (a code line is taken)            RED D2, D3, T1, B2-B5b
 #   M11 `_doc_dir_at` without the `#bounds` test                                RED D3, D4
 #   M12 `_doc_bounds_at` ending the word at a blank only (`_lex_attr_is`'s rule)  RED D4
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -227,8 +230,8 @@ if premise "$W/blk.cyr" 0; then
     want3=" h=[h line one|h line two] h2=[h2 line] h3=[h3 line] h4=[h4 line] h5=[h5 line] t=[---- a titled divider is text ----|t line] p=[p paragraph one||p paragraph two] q=[q line] k=[]"
     [ "$B3" = "$want3" ] && echo "  ok B3: a banner ends the block (=, -, #, * and mixed, indented); a titled divider is text; a bare \`#\` is a paragraph break, dropped at the ends; a banner right above the fn leaves no text" || fail "B3 (banner): got '$B3', want '$want3'"
     [ "$B4" = "a=[a line one|a line two] c=[c line one|c line two]" ] && echo "  ok B4: attribute lines between the doc and the fn are stepped over; a directive above the doc ends it" || fail "B4 (attribute / directive): got '$B4'"
-    # --check counts a fn documented exactly as before 6.7.21: any doc line directly above
-    # (past attribute and directive lines) — k's banner included. 13 fns, all documented.
+    # --check counts a fn documented when a doc line sits directly above it (past attribute and
+    # directive lines) — k's banner included, as before 6.7.21. 13 fns, all documented.
     [ "$CRC" = 0 ] && [ "$(tail -n 1 "$W/ck")" = "13 documented, 0 undocumented (13 total)" ] && echo "  ok B4b: --check counts every fn of the fixture documented, k (a banner above it) too" || fail "B4b: --check rc $CRC: $(tail -n 1 "$W/ck")"
 else fail "B1-B4 premise: blk.cyr does not compile and exit 0 (compile rc $prc, exit $xrc)"; head -3 "$W/p.err"; fi
 
@@ -252,6 +255,24 @@ if premise "$W/one.cyr" 0; then
     if [ "$GRC" = 0 ] && cmp -s "$W/md" "$W/one.want"; then echo "  ok B5: one-line docs (plain, under an attribute, a bare \`#\`, extra indentation) render byte-identical to 6.7.20"
     else fail "B5: rc $GRC; the markdown differs from 6.7.20's: $(diff "$W/one.want" "$W/md" | head -6 | tr '\n' '|')"; fi
 else fail "B5 premise: one.cyr does not compile and exit 0 (compile rc $prc, exit $xrc)"; fi
+
+# ── B5b: a whitespace-only one-line doc (`#` plus blanks; a bare `#<CR>` in a CRLF file reads
+#    the same) renders no line — 6.7.20 printed its blanks — and a block's trailing one is dropped
+#    as a bare `#` is ──
+printf '# doc one\n#   \nfn t(): i64 { return 1; }\n\n#  \nfn u(): i64 { return 2; }\nsyscall(60, t() + u());\n' > "$W/ws.cyr"
+if premise "$W/ws.cyr" 3; then
+    gen ws.cyr; chk ws.cyr
+    if [ "$GRC" = 0 ] && [ "$(entry t)" = "doc one" ] && [ -z "$(entry u)" ] && [ "$CRC" = 0 ]; then
+        echo "  ok B5b: a whitespace-only one-line doc renders no line (t: 'doc one', u: none; --check counts both)"
+    else fail "B5b: rc $GRC, t '$(entry t)' (want 'doc one'), u '$(entry u)' (want none), --check rc $CRC (want 0)"; fi
+else fail "B5b premise: ws.cyr does not compile and exit 3 (compile rc $prc, exit $xrc)"; fi
+printf '# doc one\r\n#\r\nfn t(): i64 { return 1; }\r\n\r\n#\r\nfn u(): i64 { return 2; }\r\nsyscall(60, t() + u());\r\n' > "$W/wscr.cyr"
+if premise "$W/wscr.cyr" 3; then
+    gen wscr.cyr
+    if [ "$GRC" = 0 ] && [ "$(entry t | tr -d '\r')" = "doc one" ] && [ -z "$(entry u)" ]; then
+        echo "  ok B5b: in a CRLF file a bare \`#<CR>\` reads the same (t: 'doc one', u: none)"
+    else fail "B5b (CRLF): rc $GRC, t '$(entry t | tr -d '\r')' (want 'doc one'), u '$(entry u | tr '\r' '?')' (want none)"; fi
+else fail "B5b premise: wscr.cyr does not compile and exit 3 (compile rc $prc, exit $xrc)"; fi
 
 if [ "$FAIL" -gt 0 ]; then echo "FAIL: $G — $FAIL row(s)"; exit 1; fi
 echo "PASS: $G"

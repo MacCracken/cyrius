@@ -222,8 +222,8 @@ fn _doc_text_blank(line, len): i64 {
 
 # The markdown of the doc block on lines `top` .. `bot` (inclusive, indices into the file's line
 # table): each line's text on a line of its own, a bare `#` an empty line (the paragraph break),
-# with the bare lines at the block's two ends dropped — so a one-line doc renders exactly as it
-# always did. CHANGELOG [6.7.21]
+# with the bare lines at the block's two ends dropped — so a one-line doc with text renders exactly
+# as it always did (a whitespace-only one, `#` plus blanks, renders no line). CHANGELOG [6.7.21]
 fn _doc_emit_block(buf, line_starts, lines, top, bot): i64 {
     while (top <= bot) {
         if (_doc_text_blank(buf + vec_get(line_starts, top), vec_get(lines, top)) == 0) { break; }
