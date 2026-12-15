@@ -22,7 +22,7 @@
 #   G3  Windows under wine (a named SKIP without it): the same built for PE, floor 70 (D5 (a) skips
 #       by name there: a cancelled AFD poll drains through the port)
 #   G4  cx (cycc_cx + cxvm from this tree): the file builds and runs its named SKIP (cxvm serves no
-#       epoll wait), exit 0
+#       epoll wait) — an assert_skip, graded '0 failed, 1+ skipped' — exit 0
 #   G5  agnos: a probe that parks with the three _ms forms and asks async_timed_out builds for agnos
 #       (CYRIUS_TARGET_AGNOS=1) — the surface links there (the arm answers 0: no reactor)
 # Every other host target runs the same .tcyr on its hardware (the cross-OS legs: ecb, ach, cass, pi).
@@ -89,6 +89,16 @@ _grade() {
     else bad "$1: exit $3, '$sl' (want $4+ passed, 0 failed): $(tr -d '\r' < "$2/out" | grep -m4 FAIL | tr '\n' ' ')"; fi
 }
 
+# A target whose only row is its named SKIP: exit 0, '0 passed, 0 failed, N skipped' with N >= 1 — an
+# assert_skip, which a passing row must not stand in for (tcyr_no_tautological_asserts.sh). CHANGELOG [6.7.21]
+_grade_skip() {
+    sl=$(tr -d '\r' < "$2/out" | grep -E '^[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped' | tail -1) || sl=""
+    nf=$(printf '%s\n' "$sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+    ns=$(printf '%s\n' "$sl" | sed -n 's/^.* failed, \([0-9][0-9]*\) skipped.*/\1/p')
+    if [ "$3" = 0 ] && [ "$nf" = 0 ] && [ -n "$ns" ] && [ "$ns" -ge 1 ]; then ok
+    else bad "$1: exit $3, '$sl' (want 0 failed, 1+ skipped)"; fi
+}
+
 # G1 — x86_64 Linux.
 mkdir -p "$T/g1"
 "$CC" < "$TC" > "$T/g1/t" 2> "$T/g1/build"; chmod +x "$T/g1/t"
@@ -137,7 +147,7 @@ else
     "$T/cycc_cx" < "$TC" > "$T/g4/t.cyx" 2> "$T/g4/build"
     if [ -s "$T/g4/t.cyx" ]; then
         rc=0; ( cd "$T/g4" && timeout 60 "$T/cxvm" < t.cyx > out 2>&1 ) || rc=$?
-        if grep -q 'cx: SKIP' "$T/g4/out"; then _grade "G4 cx (cxvm)" "$T/g4" "$rc" 1
+        if grep -q 'cx: SKIP' "$T/g4/out"; then _grade_skip "G4 cx (cxvm)" "$T/g4" "$rc"
         else bad "G4 cx: no named SKIP line (exit $rc): $(head -c 300 "$T/g4/out" | tr '\n' ' ')"; fi
     else bad "G4: $TC does not build for cx: $(grep -m2 error "$T/g4/build" | tr '\n' ' ')"; fi
 fi
