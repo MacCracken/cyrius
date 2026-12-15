@@ -2256,6 +2256,13 @@ _chk_gate "$ROOT/tests/gates/platform/args_init_long_cmdline.sh"
 # entry shapes and a thread, a `shared;` object's /proc fallback, x86 + qemu-aarch64 + the native.
 _chk_gate "$ROOT/tests/gates/platform/linux_argv_without_proc.sh"
 
+# 6.7.21 — the auxv comes from the same initial stack (lib/syscalls.cyr `_auxv_copy`, behind
+# dynlib_read_auxv and auxv_get): the filed repro under `ulimit -n 3`, in a chroot without /proc and
+# with every fd used up; fdlopen's secure-exec test reads the stack's AT_SECURE (a non-dumpable
+# process is no secure exec, a real setuid exec in a user namespace is one, no readable auxv fails
+# closed); fdlopen loads in those places; qemu-aarch64; cx keeps its answer.
+_chk_gate "$ROOT/tests/gates/platform/linux_auxv_without_proc.sh"
+
 # 6.6.10 (bite 15) — cyrius-lsp indexes every declaration spelling through cbt/srcscan.cyr's
 # `_src_decls` (the reader coverage and distlib use): pub/public, attributes, indentation,
 # fn<TAB>, generics, pub/secret var, destructures, enums + members, structs — and nothing in a

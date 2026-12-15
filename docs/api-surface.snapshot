@@ -5337,6 +5337,7 @@ sys::system_uptime/0
 sys::uname_hostname/1
 sys::uname_machine/1
 sys::uname_release/1
+syscalls::auxv_get/1
 syscalls::signal_default/1
 syscalls::signal_ignore/1
 syscalls_aarch64_linux::epoll_event_data/1
