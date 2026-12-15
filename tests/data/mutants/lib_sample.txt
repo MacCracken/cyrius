@@ -15,7 +15,9 @@
 #
 # M1 – M7 SURVIVED the 6.7.20 inventory (the corpus and the related gates passed with each applied);
 # 6.7.21 added the rows that kill them. M8 – M13 are the six siblings in the same modules: M8 – M10
-# killed by 6.7.21's new rows, M11 – M13 by rows that were already there.
+# killed by 6.7.21's new rows, M11 – M12 by rows that were already there, and M13 by the strcore
+# lane's 6.7.21 row (its anchor re-derived at the integration: strcore's `_mem_find` rewrite moved
+# str_contains's text, and the old `while (ci <= slen - nlen)` anchor no longer occurs).
 # Measured (6.7.21, x86_64 Linux): the pristine tests pass; each mutant, applied alone in a scratch
 # copy, turns its row red.
 # ⚠ An anchor names the module's text as it stands at 6.7.21. A change to the fn that moves the text
@@ -33,4 +35,4 @@ M9 lib/overflow.cyr _chk_sub_i64 "_overflow_die();" => "" -> crossos/checked_ove
 M10 lib/overflow.cyr _chk_mul_i64 "if (b == 0 - 1) { _overflow_die(); }" => "if (b == 0 - 1) { }" -> crossos/checked_overflow_exit.tcyr "MIN *? -1 exits 57 (_chk_mul_i64: the INT64_MIN * -1 guard)"
 M11 lib/slice.cyr _slice_idx_addr "idx >= load64(s_addr + 8)" => "idx > load64(s_addr + 8)" -> crossos/slice_subscript_write.tcyr "s[4] = 1 on a 4-element slice exits 134"
 M12 lib/slice.cyr slice_copy_bytes "if (sn < n)" => "if (sn > n)" -> lang/slice_byte_helpers.tcyr "shorter src caps the byte count"
-M13 lib/str.cyr str_contains "while (ci <= slen - nlen)" => "while (ci < slen - nlen)" -> text/str_ext.tcyr "contains yes"
+M13 lib/str.cyr str_contains ") < 0) { return 0; }" => ") <= 0) { return 0; }" -> crossos/string_scan_words.tcyr "str_contains(s, \"\") -> 1"
