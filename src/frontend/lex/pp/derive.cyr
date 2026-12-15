@@ -1292,6 +1292,7 @@ fn PP_DERIVE_ENUM_BODY(S, out, op): i64 {
         mi = mi + 1;
     }
     op = op + PP_EMIT_STR(out, op, "str_builder_add_cstr(sb, \"null\");\nreturn 0;\n}\n");
+    op = PP_DENUM_WRITER_A(S, out, op, mcount, _cvis);   # 6.7.21's a8
     # === E_from_json_str(json) -> Result ===
     op = op + PP_EMIT_STR(out, op, _cvis);
     op = op + PP_EMIT_STR(out, op, "fn ");
@@ -1309,5 +1310,25 @@ fn PP_DERIVE_ENUM_BODY(S, out, op): i64 {
         mi = mi + 1;
     }
     op = op + PP_EMIT_STR(out, op, "return Err(0 - 1);\n}\n");
+    return op;
+}
+# 6.7.21's a8 — `E_to_json_a(a, v, sb)`, the `_a` twin of `E_to_json` (and what a struct's `Name_to_json_a` calls for a
+# field of the enum, PP_DSER_NEST): the same bytes through str_builder_add_cstr_a, returning its -1 for a refused grow
+# instead of exiting, else 0. CHANGELOG [6.7.21]
+fn PP_DENUM_WRITER_A(S, out, op, mcount, vis): i64 {
+    op = op + PP_EMIT_STR(out, op, vis);
+    op = op + PP_EMIT_STR(out, op, "fn ");
+    op = op + PP_EMIT_STR(out, op, S + 0x197020);
+    op = op + PP_EMIT_STR(out, op, "_to_json_a(a, v, sb) {\n");
+    var mi = 0;
+    while (mi < mcount) {
+        op = op + PP_EMIT_STR(out, op, "if (v == ");
+        op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + mi * 32);
+        op = op + PP_EMIT_STR(out, op, ") { return str_builder_add_cstr_a(a, sb, \"\\\"");
+        op = op + PP_EMIT_STR(out, op, S + 0x1FC000 + mi * 32);
+        op = op + PP_EMIT_STR(out, op, "\\\"\"); }\n");
+        mi = mi + 1;
+    }
+    op = op + PP_EMIT_STR(out, op, "return str_builder_add_cstr_a(a, sb, \"null\");\n}\n");
     return op;
 }

@@ -10,7 +10,9 @@
 # returned its struct, non-zero, holding a value the document did not say. The pairs form now looks the key up as
 # the C string it is (`bayan_json_get_by_cstr`: no allocation), and a refused copy or parse clears the decoder's
 # `_vok`, so it returns 0 at its end (src/frontend/lex/pp/accessor.cyr PP_DTEXT_HELPERS / PP_DTEXT_ARM,
-# serialize.cyr PP_DPAIRS_KEY / PP_DNEST_PAIRS). Item 1 (a refused struct allocation, 6.7.19) is R2's.
+# serialize.cyr PP_DPAIRS_KEY / PP_DNEST_PAIRS). Item 1 (a refused struct allocation, 6.7.19) is R2's. Item 3 (6.7.21's
+# a8, wave 2): the writer that reports a refused allocation, `Name_to_json_a`, is W's; the filed repro's cases 2 / 3 / 4
+# (the back-compat writer and str_builder_putc keep their exit, str_join returns 0) are R1's.
 #
 #   R1  the filed repro VERBATIM (its manifest's stdlib list prepended in order: syscalls string alloc str fmt vec io
 #       args math bayan; it replaces `alloc` with one refusing the N-th request after fi_arm(N)), cases 1 (the
@@ -18,7 +20,12 @@
 #       allocations in each decoder (the struct, the label's decoded bytes, its Str header), so N = 1 .. 3 print
 #       `0 returned` and N = 0, 4 .. 6 (nothing refused) the whole struct, `kind = 2, label = x`. Through 6.7.20:
 #       case 1 N = 2 / 3 and case 5 N = 4 .. 6 gave `label = (null)`, case 5 N = 3 `kind = 0`, and case 5 N = 2
-#       (a refused "rate" key) the struct with rate 0 — each a non-zero struct, exit 0.
+#       (a refused "rate" key) the struct with rate 0 — each a non-zero struct, exit 0. Cases 2 / 3 / 4 at N = 0 .. 4
+#       (6.7.21's wave 2): N = 1 exits 1 "str_builder: alloc failed" for 2 / 3 (the back-compat abort, kept; their
+#       `_a` twins are W's), and case 4 (str_join) prints `0 returned` at N = 1 / 2 (6.7.20: exit 139 at N = 1).
+#   W   tests/tcyr/crossos/derive_writer_refused.tcyr on every leg, cx included: `Name_to_json_a` (6.7.21's a8)
+#       returns -1 for each refused allocation of every field kind's arm and never exits, its bytes the plain
+#       writer's; every leg's total the first run's (floor 96).
 #   R2  the filed real-heap repro VERBATIM under `ulimit -v 1048576` (x86_64 legs): the heap exhausted, the
 #       scanner prints `0 returned`, exit 0 (6.7.18: exit 139 in the memset; fixed in 6.7.19, kept as a row).
 #   R3  (6.7.21's a20 / a21) the fe review's staged repro VERBATIM, on every leg and cx: a document holding a key
@@ -30,7 +37,7 @@
 #       struct's decode refused alone, through both decoders, and (6.7.21) the a20 / a21 rows — and every leg's total
 #       is the x86 run's (floor 803).
 # Legs: x86_64 ELF (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), PE (wine, a private prefix),
-# and for T and R3 cx (cxvm). R1 / R2 do not run on cx: the repro's own allocator maps its arena with a raw mmap and reads
+# and for T, W and R3 cx (cxvm). R1 / R2 do not run on cx: the repro's own allocator maps its arena with a raw mmap and reads
 # argv, and a cx guest has neither (cxvm answers mmap -38 and passes no arguments: docs/stdlib-reference.md § args).
 #
 # MUTATION LEDGER (2026-12-14; a scratch copy of src/ with the one change, its compiler built by the tree's cycc, this
@@ -48,7 +55,9 @@
 #                                                          failing row reads the 0)
 #   real tree                                            -> GREEN 95
 # 6.7.21's a20 / a21 (wave 2, 2026-12-14): CYCC= the tree before (fd8006cd1) -> RED 10: R3 (213001) and T (27 of its
-# rows) on x86 / IR=1 / IR=3 / DCE=1 / PE; real tree -> GREEN 102.
+# rows) on x86 / IR=1 / IR=3 / DCE=1 / PE; real tree -> GREEN 102. With the writer (a8, W and R1 cases 2 / 3 / 4):
+# CYCC= the tree before -> RED 15: R3, T and W (the tcyr does not build: `Bn8_to_json_a` undefined) on those five
+# legs; R1 cases 2 / 3 / 4 green there (the kept abort, and wave 1's str_join); real tree -> GREEN 199.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -202,6 +211,25 @@ t_leg() {
     elif [ "$tot" != "$TWANT" ]; then bad "T $1: $tot rows, the x86 run's $TWANT"
     else ok; fi
 }
+# W (6.7.21's a8): tests/tcyr/crossos/derive_writer_refused.tcyr — `Name_to_json_a` returns -1 for every refused
+# allocation and never exits, its bytes the plain writer's — on a leg; every leg's total the first run's (floor 96).
+TW=tests/tcyr/crossos/derive_writer_refused.tcyr
+WFLOOR=96
+WWANT=""
+w_leg() {
+    wb="$D/w.$(echo "$1" | tr ':=' '__')"
+    if ! build "$1" "$TW" "$wb"; then bad "W $1: $TW did not build: $(grep '^error' "$wb.err" | head -1)"; return 0; fi
+    run "$1" "$wb"
+    last=$(printf '%s\n' "$OUT" | tail -1)
+    tot=$(printf '%s\n' "$last" | sed -n 's/^\([0-9][0-9]*\) passed, 0 failed ([0-9]* total)$/\1/p')
+    if [ "$RC" != 0 ] || [ -z "$tot" ]; then
+        bad "W $1: exit $RC, '$last'"; printf '%s\n' "$OUT" | grep FAIL | head -5; return 0
+    fi
+    [ -n "$WWANT" ] || WWANT=$tot
+    if [ "$tot" -lt "$WFLOOR" ]; then bad "W $1: $tot rows, the floor is $WFLOOR"
+    elif [ "$tot" != "$WWANT" ]; then bad "W $1: $tot rows, the first run's $WWANT"
+    else ok; fi
+}
 
 # R3 on a leg: the staged repro prints the decided `1`.
 r3_leg() {
@@ -214,6 +242,7 @@ r3_leg() {
 
 for leg in $LEGS; do
     t_leg "$leg"
+    w_leg "$leg"
     b="$D/r1.$(echo "$leg" | tr ':=' '__')"
     if ! build "$leg" "$D/R1.cyr" "$b"; then
         bad "R1 $leg: the filed repro did not build: $(grep '^error' "$b.err" | head -1)"; continue
@@ -234,6 +263,28 @@ for leg in $LEGS; do
             fi
         done
     done
+    # R1 cases 2 (Probe_to_json past the builder's inline buffer) and 3 (str_builder_putc on a full builder): the
+    # back-compat verbs keep CYRIUS-2026-0004's exit — N = 1 (the one grow refused) exits 1 "str_builder: alloc
+    # failed" (the PE leg drops stderr: its exit alone), any other N `0 returned`; their `_a` twins return -1
+    # (tests/tcyr/crossos/derive_writer_refused.tcyr (E)). Case 4 (str_join): N = 1 / 2 (its bytes, its header) `0
+    # returned` — 6.7.20 faulted at N = 1 (exit 139) — and N = 0 / 3 / 4 a Str. (6.7.21's wave 2, the writer unit.)
+    for c in 2 3 4; do
+        for n in 0 1 2 3 4; do
+            run "$leg" "$b" "$c" "$n"
+            got=$(printf '%s\n' "$OUT" | tail -1)
+            if [ "$c" != 4 ] && [ "$n" = 1 ]; then
+                if [ "$RC" != 1 ]; then bad "R1 $leg case $c N=1: exit $RC (want 1, the back-compat abort): $got"
+                elif [ "$leg" != pe ] && [ "$got" != 'str_builder: alloc failed' ]; then
+                    bad "R1 $leg case $c N=1: '$got' (want 'str_builder: alloc failed')"
+                else ok; fi
+            elif [ "$RC" != 0 ]; then bad "R1 $leg case $c N=$n: exit $RC (want 0): $got"
+            elif [ "$c" = 4 ] && [ "$n" != 1 ] && [ "$n" != 2 ]; then
+                case $got in 0\ *|'') bad "R1 $leg case 4 N=$n: '$got' (want a Str's address)" ;; *' returned') ok ;;
+                    *) bad "R1 $leg case 4 N=$n: '$got' (want '<address> returned')" ;; esac
+            elif [ "$got" = '0 returned' ]; then ok
+            else bad "R1 $leg case $c N=$n: '$got' (want '0 returned')"; fi
+        done
+    done
     r3_leg "$leg"
     case $leg in
         x86|x86:*)
@@ -248,12 +299,13 @@ for leg in $LEGS; do
 done
 
 [ -n "$CXC" ] && t_leg cx
+[ -n "$CXC" ] && w_leg cx
 [ -n "$CXC" ] && r3_leg cx
 
 echo "$G: $oks passed, $fails failed, $skips skipped"
 [ "$fails" = 0 ] || exit 1
 if [ "$oks" -lt 64 ]; then echo "FAIL: $G: $oks rows ran, the floor is 64 (4 x86 legs x 16)"; exit 1; fi
 echo "PASS: $G — a refused key, Str / cstring copy, nested parse or struct allocation in a #derive reader" \
-    "returns 0: the filed repro (R1) and the tcyr (T) on x86 / IR / DCE / aarch64 / PE (T on cx too)," \
-    "the real heap (R2)"
+    "returns 0, and Name_to_json_a returns -1 for a refused grow: the filed repro (R1), the tcyrs (T, W) and the" \
+    "staged repro (R3) on x86 / IR / DCE / aarch64 / PE (T, W, R3 on cx too), the real heap (R2)"
 exit 0

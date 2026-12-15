@@ -1,0 +1,350 @@
+# derive_writer_refused.tcyr — 6.7.21's a8: every `#derive(Serialize)` struct gets `Name_to_json_a(a, ptr, sb)`, the
+# writer that reports a refused allocation (item 3 of issues/2026-11-07-derive-serialize-reader-memsets-a-refused-
+# allocation.md, garjan 2.6.3's audit U3).
+#
+# `Name_to_json(ptr, sb)` appends through the back-compat `str_builder_*` verbs, which end the process when a grow is
+# refused ("str_builder: alloc failed", CYRIUS-2026-0004's abort, kept), and returns 0: a program that serialized
+# through the derive could not survive running out of memory. `Name_to_json_a` writes the same bytes through the
+# `_a` verbs (str_builder_add_cstr_a / _add_int_a / _add_json_str_a / _add_json_cstr_a: -1 with the builder unchanged
+# when the grow through `a` is refused), ORs each answer into its result, writes a nested derived struct's or enum's
+# field through that type's own `_to_json_a`, a `Vec`'s `,` through `_cy_venc_more_a`, and returns -1 when any append
+# was refused, else 0 — it never exits. A derived enum gets `E_to_json_a(a, v, sb)` beside `E_to_json`.
+#
+# THE ROWS: (A) a struct holding every field kind the writer takes, its bytes from `_to_json_a` equal to
+# `_to_json`'s with nothing refused, then every allocation from the k-th on refused and each one refused alone: -1
+# every time, and the process lives; (B) each ARM alone — a one-field struct per kind, its builder filled so that
+# the value's own append is the one that needs the grow, that grow refused alone (once_allocator(1): every later
+# grow served), so only that arm's answer can make the result -1; (C) the enum's own `_a` writer; (D) a field typed
+# with a hand-written writer (no derive wrote its `_a` form): written through it, its negative answer -1; (E) the
+# filed repro's cases 2 and 3, whose back-compat calls exit 1 by design (tests/gates/frontend/
+# derive_reader_refused_alloc.sh R1), through their `_a` twins: -1.
+#
+# Mutations (2026-12-14, x86_64; the compiler built from the tree with the one change): the writer returning 0
+# (not `_rc`) RED 27; a derived nested struct's / enum's field not ORed into `_rc` RED 5; `_cy_venc_more_a` not
+# storing the refused `,` RED 1; the enum's `_a` writer answering 0 for a refused grow RED 4; a hand-written
+# writer's answer not ORed RED 1; the tree before (fd8006cd1) — the file does not build (`_to_json_a` undefined).
+#
+# ⭐ WHY THIS FILE IS IN crossos/: the writer is code the preprocessor emits into the program, the same on every
+# target, but what it runs on (the builder's grow through an Allocator, bayan's f64 printer, the escaper) is each
+# target's; the release gate's cross-OS leg runs this directory on ecb / ach / cass / pi.
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/math.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+# A derived enum (one variant: a derived struct's layout of an enum field agrees only for one) and its pairs-form
+# stand-in (the pairs form calls `<E>_from_json` for an object value; a name is none).
+#derive(Serialize)
+enum Wk { WKONE = 5; }
+fn Wk_from_json(pairs): i64 { return 0; }
+
+#derive(Serialize)
+struct Wi { x: i32; s: Str; }
+
+#derive(Serialize)
+struct Wall {
+    inn: Wi; u; n8: i8; w32: u32; f: f64; g: f32; b: bool; c: cstring; s: Str; e: Wk;
+    vi: Vec<i64>; vf: Vec<f64>; vs: Vec<Wi>;
+}
+
+# One field of each kind, for the arm rows (B).
+#derive(Serialize)
+struct Bu { v; }
+#derive(Serialize)
+struct Bn8 { v: i8; }
+#derive(Serialize)
+struct Bw32 { v: u32; }
+#derive(Serialize)
+struct Bf { v: f64; }
+#derive(Serialize)
+struct Bg { v: f32; }
+#derive(Serialize)
+struct Bb { v: bool; }
+#derive(Serialize)
+struct Bc { v: cstring; }
+#derive(Serialize)
+struct Bs { v: Str; }
+#derive(Serialize)
+struct Be { v: Wk; }
+#derive(Serialize)
+struct Bt { v: Bs; }
+#derive(Serialize)
+struct Bvi { v: Vec<i64>; }
+#derive(Serialize)
+struct Bvf { v: Vec<f64>; }
+#derive(Serialize)
+struct Bvs { v: Vec<Bu>; }
+
+# A field typed with a struct whose writer is hand-written (D): it answers the value it holds.
+struct Hw { r: i64; }
+fn Hw_to_json(ptr, sb): i64 { str_builder_add_cstr(sb, "7"); return load64(ptr); }
+fn Hw_from_json(pairs): i64 { return 0; }
+#derive(Serialize)
+struct Bh { v: Hw; n; }
+
+# The filed repro's struct (E), as it declares it.
+#derive(Serialize)
+struct Probe { rate: f64; kind: i64; label: Str; }
+
+# An allocator that refuses its k-th request only (the rest from the heap), as derive_decoders_agree.tcyr's.
+fn _once_alloc(st, size): i64 {
+    var c = load64(st) + 1;
+    store64(st, c);
+    if (c == load64(st + 8)) { return 0; }
+    return alloc(size);
+}
+fn _once_realloc(st, old, osz, nsz): i64 {
+    var np = _once_alloc(st, nsz);
+    if (np == 0) { return 0; }
+    var m = osz;
+    if (nsz < m) { m = nsz; }
+    memcpy(np, old, m);
+    return np;
+}
+fn _once_reset(st): i64 { return 0; }
+fn once_allocator(k): i64 {
+    var st = alloc(16);
+    store64(st, 0);
+    store64(st + 8, k);
+    return allocator_new(&_once_alloc, &_once_realloc, &_alloc_free_noop, &_once_reset, st);
+}
+# A builder holding `n` bytes of `x` (n <= 64: no grow).
+fn sb_filled(n): i64 {
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < n) { str_builder_putc(sb, 120); i = i + 1; }
+    return sb;
+}
+fn sb_text(sb): i64 { return str_builder_build(sb); }
+fn vi_of(a, b, n): i64 {
+    var v = vec_new();
+    if (n > 0) { vec_push(v, a); }
+    if (n > 1) { vec_push(v, b); }
+    return v;
+}
+
+# ── (A) every field kind at once ──
+var wa = alloc(sizeof(Wall));
+memset(wa, 0, sizeof(Wall));
+store32(wa + offsetof(Wall, inn.x), 0 - 7);
+store64(wa + offsetof(Wall, inn.s), str_from("an inner string \"quoted\" and long enough to grow the builder"));
+store64(wa + offsetof(Wall, u), 1234567890123);
+store8(wa + offsetof(Wall, n8), 0 - 100);
+store32(wa + offsetof(Wall, w32), 4000000000);
+store64(wa + offsetof(Wall, f), f64_div(f64_from(1), f64_from(3)));
+store32(wa + offsetof(Wall, g), f32_from(f64_div(f64_from(1), f64_from(10))));
+store64(wa + offsetof(Wall, b), 1);
+store64(wa + offsetof(Wall, c), "a C string with a \\ backslash and a \t tab");
+store64(wa + offsetof(Wall, s), str_from("a Str field\nwith a newline, long enough for one more grow of the builder"));
+store64(wa + offsetof(Wall, e), WKONE);
+var wvi = vec_new();
+var wk = 0;
+while (wk < 40) { vec_push(wvi, wk * 1000003 - 17); wk = wk + 1; }
+store64(wa + offsetof(Wall, vi), wvi);
+var wvf = vec_new();
+wk = 0;
+while (wk < 12) { vec_push(wvf, f64_div(f64_from(wk * 7 + 1), f64_from(9))); wk = wk + 1; }
+store64(wa + offsetof(Wall, vf), wvf);
+var wvs = vec_new();
+wk = 0;
+while (wk < 6) {
+    var we = alloc(sizeof(Wi));
+    store32(we + offsetof(Wi, x), wk);
+    store64(we + offsetof(Wi, s), str_from("element string"));
+    vec_push(wvs, we);
+    wk = wk + 1;
+}
+store64(wa + offsetof(Wall, vs), wvs);
+
+var a_sb0 = str_builder_new();
+Wall_to_json(wa, a_sb0);
+var a_want = sb_text(a_sb0);
+var a_sb1 = str_builder_new();
+assert_eq(Wall_to_json_a(default_alloc(), wa, a_sb1), 0, "A: nothing refused (the default allocator): 0");
+assert_eq(str_eq(sb_text(a_sb1), a_want), 1, "A: the _a writer's bytes are the plain writer's");
+assert(str_len(a_want) > 600, "A: the document needs several grows");
+assert_eq(memeq(str_data(a_want), "{\"inn\":{\"x\":-7,", 15), 1, "A: it opens with the nested struct");
+var a_t = test_allocator();
+var a_sb2 = str_builder_new();
+assert_eq(Wall_to_json_a(a_t, wa, a_sb2), 0, "A: nothing refused (a counting allocator): 0");
+assert_eq(str_eq(sb_text(a_sb2), a_want), 1, "A: through a counting allocator, the same bytes");
+var a_n = test_allocator_alloc_count(a_t);
+assert(a_n >= 4, "A: the writer asked for at least four grows");
+# Every allocation from the k-th on refused: -1 each time, never an exit.
+var a_bad = 0;
+var a_k = 0;
+while (a_k < a_n) {
+    var t = test_allocator();
+    test_allocator_fail_after(t, a_k);
+    var sbk = str_builder_new();
+    if (Wall_to_json_a(t, wa, sbk) != 0 - 1) { a_bad = a_bad + 1; }
+    a_k = a_k + 1;
+}
+assert_eq(a_bad, 0, "A: every allocation from the k-th on refused: -1 for every k (6.7.20: no such writer; exit 1)");
+# Each allocation refused alone (the rest served): -1 each time.
+a_bad = 0;
+a_k = 1;
+while (a_k <= a_n) {
+    var sbo = str_builder_new();
+    if (Wall_to_json_a(once_allocator(a_k), wa, sbo) != 0 - 1) { a_bad = a_bad + 1; }
+    a_k = a_k + 1;
+}
+assert_eq(a_bad, 0, "A: each allocation refused alone: -1 for every one");
+# A builder with room for all of it asks for nothing, refusing allocator or not.
+var a_t0 = test_allocator();
+test_allocator_fail_after(a_t0, 0);
+var a_small = alloc(sizeof(Bu));
+store64(a_small, 42);
+var a_sb3 = str_builder_new();
+assert_eq(Bu_to_json_a(a_t0, a_small, a_sb3), 0, "A: {\"v\":42} fits the inline buffer: 0 under a refusing allocator");
+assert_eq(test_allocator_alloc_count(a_t0), 0, "A: and asks for nothing");
+assert_eq(str_eq_cstr(sb_text(a_sb3), "{\"v\":42}"), 1, "A: {\"v\":42}");
+
+# ── (B) each arm alone ──
+# `fp` is a one-field struct's `_to_json_a`, `p` its value; the builder is filled to `fill` bytes so the k-th append
+# (the one under test) needs the first grow. The result with that grow refused alone (want -1), and with nothing
+# refused (want 0 and the plain writer's bytes, `pfp`).
+var b_rc = 0;
+fn arm(fp, pfp, p, fill, what): i64 {
+    var sb = sb_filled(fill);
+    assert_eq(fncall3(fp, once_allocator(1), p, sb), 0 - 1, what);
+    var s1 = sb_filled(fill);
+    b_rc = fncall3(fp, test_allocator(), p, s1);
+    var s0 = sb_filled(fill);
+    fncall2(pfp, p, s0);
+    assert_eq(b_rc, 0, what);
+    assert_eq(str_eq(sb_text(s1), sb_text(s0)), 1, what);
+    return 0;
+}
+# `{"v":` is 5 bytes: a fill of 59 leaves no room after the key, so the value's append grows.
+var bp = alloc(16);
+store64(bp, 12345);
+arm(&Bu_to_json_a, &Bu_to_json, bp, 59, "B: an untyped field's append, refused alone: -1");
+arm(&Bu_to_json_a, &Bu_to_json, bp, 60, "B: the key's append, refused alone: -1");
+var bpe = alloc(16);
+store64(bpe, 1);
+arm(&Bu_to_json_a, &Bu_to_json, bpe, 58, "B: the closing }'s append, refused alone: -1");
+var b8 = alloc(16);
+store8(b8, 0 - 100);
+arm(&Bn8_to_json_a, &Bn8_to_json, b8, 59, "B: an i8 field (sign-extended), refused alone: -1");
+var b32 = alloc(16);
+store32(b32, 4000000000);
+arm(&Bw32_to_json_a, &Bw32_to_json, b32, 59, "B: a u32 field, refused alone: -1");
+var bf = alloc(16);
+store64(bf, f64_div(f64_from(3), f64_from(2)));
+arm(&Bf_to_json_a, &Bf_to_json, bf, 59, "B: an f64 field, refused alone: -1");
+var bg = alloc(16);
+store32(bg, f32_from(f64_div(f64_from(1), f64_from(4))));
+arm(&Bg_to_json_a, &Bg_to_json, bg, 59, "B: an f32 field, refused alone: -1");
+var bbt = alloc(16);
+store64(bbt, 1);
+arm(&Bb_to_json_a, &Bb_to_json, bbt, 59, "B: a bool field (true), refused alone: -1");
+var bbf = alloc(16);
+store64(bbf, 0);
+arm(&Bb_to_json_a, &Bb_to_json, bbf, 59, "B: a bool field (false), refused alone: -1");
+var bc = alloc(16);
+store64(bc, "ab\"c");
+arm(&Bc_to_json_a, &Bc_to_json, bc, 59, "B: a cstring field, refused alone: -1");
+var bc0 = alloc(16);
+store64(bc0, 0);
+arm(&Bc_to_json_a, &Bc_to_json, bc0, 59, "B: a NULL cstring field (null), refused alone: -1");
+var bs = alloc(16);
+store64(bs, str_from("ab\\c"));
+arm(&Bs_to_json_a, &Bs_to_json, bs, 59, "B: a Str field, refused alone: -1");
+var bs0 = alloc(16);
+store64(bs0, 0);
+arm(&Bs_to_json_a, &Bs_to_json, bs0, 59, "B: a 0 Str field (null), refused alone: -1");
+var be = alloc(16);
+store64(be, WKONE);
+arm(&Be_to_json_a, &Be_to_json, be, 59, "B: a derived enum field (its name), refused alone: -1");
+var be0 = alloc(16);
+store64(be0, 77);
+arm(&Be_to_json_a, &Be_to_json, be0, 59, "B: an enum field holding no variant (null), refused alone: -1");
+# A nested struct: its writer's first append (its key) is the one that grows; the outer `}` then fits.
+var bt = alloc(16);
+store64(bt, str_from("nested"));
+arm(&Bt_to_json_a, &Bt_to_json, bt, 59, "B: a nested derived struct's field, its own append refused alone: -1");
+# A Vec: `[` (fill 59), its element (58), the `,` between elements (57, two elements), the `]` (57, one).
+var bvi = alloc(16);
+store64(bvi, vi_of(987654, 2, 1));
+arm(&Bvi_to_json_a, &Bvi_to_json, bvi, 59, "B: a Vec's [ append, refused alone: -1");
+arm(&Bvi_to_json_a, &Bvi_to_json, bvi, 58, "B: a Vec<i64> element's append, refused alone: -1");
+var bv1 = alloc(16);
+store64(bv1, vi_of(7, 0, 1));
+arm(&Bvi_to_json_a, &Bvi_to_json, bv1, 57, "B: a Vec's ] append, refused alone: -1");
+var bv2 = alloc(16);
+store64(bv2, vi_of(7, 8, 2));
+arm(&Bvi_to_json_a, &Bvi_to_json, bv2, 57, "B: the , between a Vec's elements, refused alone: -1");
+var bv0 = alloc(16);
+store64(bv0, 0);
+arm(&Bvi_to_json_a, &Bvi_to_json, bv0, 58, "B: a 0 Vec handle ([]), its ] refused alone: -1");
+var bvf = alloc(16);
+var bvfv = vec_new();
+vec_push(bvfv, f64_div(f64_from(1), f64_from(3)));
+store64(bvf, bvfv);
+arm(&Bvf_to_json_a, &Bvf_to_json, bvf, 58, "B: a Vec<f64> element's append, refused alone: -1");
+var bvs = alloc(16);
+var bvsv = vec_new();
+var bvse = alloc(16);
+store64(bvse, 31337);
+vec_push(bvsv, bvse);
+store64(bvs, bvsv);
+arm(&Bvs_to_json_a, &Bvs_to_json, bvs, 58, "B: a Vec<derived struct> element's writer, refused alone: -1");
+
+# ── (C) the enum's own `_a` writer ──
+var c_sb = sb_filled(64);
+assert_eq(Wk_to_json_a(once_allocator(1), WKONE, c_sb), 0 - 1, "C: Wk_to_json_a, a refused grow: -1");
+assert_eq(str_len(sb_text(c_sb)), 64, "C: the builder unchanged");
+var c_sb0 = sb_filled(64);
+assert_eq(Wk_to_json_a(once_allocator(1), 9, c_sb0), 0 - 1, "C: Wk_to_json_a of no variant (null), a refused grow: -1");
+var c_sb1 = str_builder_new();
+assert_eq(Wk_to_json_a(default_alloc(), WKONE, c_sb1), 0, "C: Wk_to_json_a, nothing refused: 0");
+assert_eq(str_eq_cstr(sb_text(c_sb1), "\"WKONE\""), 1, "C: \"WKONE\", as Wk_to_json writes it");
+var c_sb2 = str_builder_new();
+assert_eq(Wk_to_json_a(default_alloc(), 9, c_sb2), 0, "C: no variant: 0");
+assert_eq(str_eq_cstr(sb_text(c_sb2), "null"), 1, "C: null, as Wk_to_json writes it");
+
+# ── (D) a field typed with a hand-written writer ──
+var d_p = alloc(sizeof(Bh));
+store64(d_p, 0);
+store64(d_p + offsetof(Bh, n), 3);
+var d_sb = str_builder_new();
+assert_eq(Bh_to_json_a(default_alloc(), d_p, d_sb), 0, "D: a hand-written writer answering 0: 0");
+assert_eq(str_eq_cstr(sb_text(d_sb), "{\"v\":7,\"n\":3}"), 1, "D: written through Hw_to_json");
+store64(d_p, 0 - 5);
+var d_sb2 = str_builder_new();
+assert_eq(Bh_to_json_a(default_alloc(), d_p, d_sb2), 0 - 1, "D: a hand-written writer answering -5: -1");
+store64(d_p, 9);
+var d_sb3 = str_builder_new();
+assert_eq(Bh_to_json_a(default_alloc(), d_p, d_sb3), 0, "D: a hand-written writer answering 9 (no failure): 0");
+
+# ── (E) the filed repro's cases 2 and 3, through their `_a` twins ──
+# Case 2: Probe_to_json(p, sb), past the builder's 64-byte inline buffer, its first grow refused — exit 1 through the
+# plain writer (the gate's R1); Probe_to_json_a returns -1. Case 3: str_builder_putc on a full builder — exit 1;
+# str_builder_putc_a returns -1.
+var e_p = alloc(sizeof(Probe));
+store64(e_p, f64_div(f64_from(3), f64_from(2)));
+store64(e_p + offsetof(Probe, kind), 2);
+store64(e_p + offsetof(Probe, label), str_from("a label long enough to overflow the inline buffer"));
+var e_sb = str_builder_new();
+assert_eq(Probe_to_json_a(once_allocator(1), e_p, e_sb), 0 - 1,
+  "E: case 2's twin, Probe_to_json_a, its first grow refused: -1");
+var e_sb1 = str_builder_new();
+assert_eq(Probe_to_json_a(default_alloc(), e_p, e_sb1), 0, "E: case 2's twin, nothing refused: 0");
+var e_want = "{\"rate\":1.5,\"kind\":2," +
+    "\"label\":\"a label long enough to overflow the inline buffer\"}";
+assert_eq(str_eq_cstr(sb_text(e_sb1), e_want), 1, "E: the document, past the 64-byte inline buffer");
+var e_full = sb_filled(64);
+assert_eq(str_builder_putc_a(once_allocator(1), e_full, 121), 0 - 1,
+  "E: case 3's twin, str_builder_putc_a on a full builder: -1");
+
+var r = assert_summary();

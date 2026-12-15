@@ -4848,6 +4848,17 @@ not the object's. Through 6.7.20 the scanner read the key's last value (`{"n":5,
 `--strict`, see [Structs](#structs)) has one key, the first field's: the writer writes it once
 and both decoders fill only the first field, the later one left 0 (6.7.20; the pairs form filled both).
 
+**A writer that reports a refused allocation (6.7.21).** `T_to_json` appends through the `str_builder`
+verbs that end the process when a grow is refused (`str_builder: alloc failed`, exit 1 — kept). Each
+derived struct also gets `T_to_json_a(a, p, sb)`: the same bytes, every append through its `_a` verb
+(the builder grows through the Allocator `a`), a nested derived struct's or enum's field through that
+type's own `_to_json_a`; it returns -1 when any append was refused and 0 otherwise, and never exits.
+After a -1 the builder holds an unfinished document: discard it. A field whose type's writer is
+hand-written (no `#derive` above wrote a `_to_json_a` for it) is written through that `<type>_to_json`
+in both writers, a negative answer from it counted as -1; it can still end the process itself. A
+program that defines a fn named `T_to_json_a` for a derived `T` now meets the duplicate-fn warning
+(the last definition wins).
+
 ```cyrius
 include "lib/bayan.cyr"
 
@@ -5000,6 +5011,8 @@ if (is_ok(r_t) == 1) { var v = result_unwrap(r_t, r_v); }   # v == OVERLAY
 
 - **`E_to_json(v, sb)`** writes the quoted variant **name**. An unrecognised value writes
   `null` rather than a bogus name, so the surrounding document stays valid JSON.
+- **`E_to_json_a(a, v, sb)`** (6.7.21) writes the same bytes, growing the builder through `a`, and
+  returns -1 when that grow is refused (0 otherwise) where `E_to_json` ends the process.
 - **`E_from_json_str(json)`** returns `Ok(value)` or `Err(-1)`, so it composes with `?`. It
   accepts a quoted JSON value (`"OVERLAY"`) or a bare name (`OVERLAY`), which lets the same fn
   read a config string as well as a value lifted out of a document. A NULL `json` is `Err(-1)`

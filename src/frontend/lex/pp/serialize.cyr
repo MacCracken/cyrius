@@ -179,34 +179,9 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # sb → empty output.
     var _svis = "";   # v6.6.4: codecs inherit the struct's `public` (see PP_DERIVE_ENUM_BODY)
     if (_pp_decl_public == 1) { _svis = "public "; }
-    op = op + PP_EMIT_STR(out, op, _svis);
-    op = op + PP_EMIT_STR(out, op, "fn ");
-    op = op + PP_EMIT_STR(out, op, S + 0x197020);
-    op = op + PP_EMIT_STR(out, op, "_to_json(ptr, sb) {\n");
-    op = PP_DERIVE_EMIT_CHK(S, out, op);
-    # v6.3.40 — pre-scan for any f64 field; if present, declare a shared 80-byte
-    # format scratch the per-field f64 branch fills via bayan_f64_to_json (v6.4.69; it
-    # was fmt_float_buf). Only emitted when needed → structs with
-    # no f64 field are byte-identical to pre-v6.3.40. An f32 field (6.7.10) prints through the
-    # same scratch (widened to f64), so it counts.
-    var _has_f64 = 0;
-    var _hf = 0;
-    while (_hf < field_count) {
-        if (PP_DFIELD_SHADOW(S, _hf) == 0) {   # 6.7.20's a1
-            if (PP_DFIELD_FLT(S, _hf) > 0) { _has_f64 = 1; }
-            if (_pp_vec_elem(S, S + 0x1FE000 + _hf * 32) == 200) { _has_f64 = 1; }
-        }
-        _hf = _hf + 1;
-    }
-    if (_has_f64 == 1) { op = op + PP_EMIT_STR(out, op, "var _dfb[80];\n"); }
-    # For each field
+    op = PP_DSER_WRITER(S, out, op, field_count, _svis, 0);
+    op = PP_DSER_WRITER(S, out, op, field_count, _svis, 1);   # 6.7.21's a8: `Name_to_json_a`
     var fi = 0;
-    while (fi < field_count) {
-        if (PP_DFIELD_SHADOW(S, fi) == 0) { op = PP_DSER_KEY(S, out, op, fi); }   # 6.7.20's a1: the first field only
-        fi = fi + 1;
-    }
-    # Close 2-arg form
-    op = op + PP_EMIT_STR(out, op, "str_builder_add_cstr(sb, \"}\");\nreturn 0;\n}\n");
     # v5.9.31: the previous 1-arg wrapper Name_to_json(ptr) →
     # str_builder_new + Name_to_json_sb + str_builder_build was
     # retired. It collided with the documented 2-arg
@@ -339,10 +314,68 @@ fn PP_DFKIND(S, fi): i64 {
     if (PP_DFIELD_CSTR(S, fi) == 1) { return 7; }
     return 8;
 }
+# ⛔ 6.7.21's a8 — THE WRITER THAT REPORTS A REFUSED ALLOCATION. `Name_to_json(ptr, sb)` appends through the back-compat
+# `str_builder_*` verbs, which end the process on a refused grow ("str_builder: alloc failed", CYRIUS-2026-0004's
+# abort), and returns 0: a program serializing through the derive could not survive running out of memory (item 3 of
+# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). Every `#derive(Serialize)` struct now also
+# gets `Name_to_json_a(a, ptr, sb)`: the same bytes, each append through its `_a` verb (`str_builder_add_cstr_a`,
+# `_add_int_a`, `_add_json_str_a`, `_add_json_cstr_a`: -1 with the builder unchanged on a refused grow through `a`),
+# `_rc = _rc | <verb>_a(a, sb, ..);` — an OR, no jump (PP_DFKIND's note: the 1023-jump-target cap) — a nested derived
+# struct's or enum's field through its own `<T>_to_json_a(a, ..)`, a `Vec` through `_cy_venc_more_a`; it returns -1
+# when any append was refused, else 0, and never exits. `Name_to_json` is unchanged. A field whose type's writer the
+# derive did not write (a struct no derive above registered, an accessors-only one: a hand-written `<type>_to_json`)
+# is written through that `<type>_to_json(ptr + off, sb)` in both writers, its negative answer ORed in as -1: the
+# derive cannot make a hand-written writer report instead of exiting. CHANGELOG [6.7.21]
+# One writer: `Name_to_json(ptr, sb)` (`wa` 0, carrying the layout backstop, PP_DERIVE_EMIT_CHK) or `Name_to_json_a`
+# (`wa` 1). `vis` is the struct's `public ` or "".
+fn PP_DSER_WRITER(S, out, op, field_count, vis, wa): i64 {
+    op = op + PP_EMIT_STR(out, op, vis);
+    op = op + PP_EMIT_STR(out, op, "fn ");
+    op = op + PP_EMIT_STR(out, op, S + 0x197020);
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_to_json_a(a, ptr, sb) {\nvar _rc = 0;\n"); }
+    else {
+        op = op + PP_EMIT_STR(out, op, "_to_json(ptr, sb) {\n");
+        op = PP_DERIVE_EMIT_CHK(S, out, op);
+    }
+    # v6.3.40 — a struct with an f64 field declares a shared 80-byte format scratch the per-field f64 branch fills via
+    # bayan_f64_to_json (v6.4.69; it was fmt_float_buf); structs with no f64 field are byte-identical to pre-v6.3.40.
+    # An f32 field (6.7.10) prints through the same scratch (widened to f64), so it counts.
+    if (PP_DSER_HASFLT(S, field_count) == 1) { op = op + PP_EMIT_STR(out, op, "var _dfb[80];\n"); }
+    var fi = 0;
+    while (fi < field_count) {
+        if (PP_DFIELD_SHADOW(S, fi) == 0) { op = PP_DSER_KEY(S, out, op, fi, wa); }   # 6.7.20's a1: the first only
+        fi = fi + 1;
+    }
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    op = op + PP_EMIT_STR(out, op, "\"}\");\n");
+    if (wa == 1) { return op + PP_EMIT_STR(out, op, "return _rc;\n}\n"); }
+    return op + PP_EMIT_STR(out, op, "return 0;\n}\n");
+}
+# 1 when a field the writer writes is an f64 / f32 or a `Vec<f64>` (its `_dfb` scratch).
+fn PP_DSER_HASFLT(S, field_count): i64 {
+    var i = 0;
+    while (i < field_count) {
+        if (PP_DFIELD_SHADOW(S, i) == 0) {   # 6.7.20's a1
+            if (PP_DFIELD_FLT(S, i) > 0) { return 1; }
+            if (_pp_vec_elem(S, S + 0x1FE000 + i * 32) == 200) { return 1; }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+# A writer's append `verb` opened up to its first argument: `verb(sb, ` (`wa` 0) or `_rc = _rc | verb_a(a, sb, `
+# (`wa` 1: the `_a` verb's -1 for a refused grow ORed into `_rc`). The caller writes the argument and `);`.
+fn PP_DSER_ADD(out, op, verb, wa): i64 {
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, "_rc = _rc | "); }
+    op = op + PP_EMIT_STR(out, op, verb);
+    if (wa == 1) { return op + PP_EMIT_STR(out, op, "_a(a, sb, "); }
+    return op + PP_EMIT_STR(out, op, "(sb, ");
+}
 # `T_to_json`'s key and value for field `fi`: `str_builder_add_cstr(sb, "{\"name\":")` for the first field (`,` before
 # any other), then PP_DSER_FIELD. A field whose name an earlier field has writes nothing (PP_DFIELD_SHADOW).
-fn PP_DSER_KEY(S, out, op, fi): i64 {
-    op = op + PP_EMIT_STR(out, op, "str_builder_add_cstr(sb, \"");
+fn PP_DSER_KEY(S, out, op, fi, wa): i64 {
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    store8(out + op, 34); op = op + 1;
     if (fi == 0) { store8(out + op, 123); op = op + 1; }
     else { store8(out + op, 44); op = op + 1; }
     # Escaped field name: \"fieldname\":
@@ -353,7 +386,7 @@ fn PP_DSER_KEY(S, out, op, fi): i64 {
     store8(out + op, 34); op = op + 1;
     store8(out + op, 58); op = op + 1;
     op = op + PP_EMIT_STR(out, op, "\");\n");
-    return PP_DSER_FIELD(S, out, op, fi);
+    return PP_DSER_FIELD(S, out, op, fi, wa);
 }
 # `T_to_json`'s field `fi` (after its `"name":`):
 #   untyped / a builtin integer — a bare JSON number through str_builder_add_int, a narrow field at its width
@@ -363,23 +396,28 @@ fn PP_DSER_KEY(S, out, op, fi): i64 {
 #   f64 / f32 — PP_DFLT_SER into the shared `_dfb` scratch (v6.3.40; 6.7.10 an f32 widened);
 #   `Str` — RFC 8259 quoted through str_builder_add_json_str (v5.10.8: the raw bytes let `"`, `\` and control bytes
 #     through, invalid JSON — kernel audit text holds both); bool (6.7.3) and cstring (6.7.10) their own;
-#   a `Vec` — PP_DVEC_SER; any other type — a nested struct through its own `<T>_to_json(ptr + off, sb)` (v5.9.31's
-#     2-arg name). CHANGELOG [6.6.8] [6.7.10]
-fn PP_DSER_FIELD(S, out, op, fi): i64 {
+#   a `Vec` — PP_DVEC_SER; any other type — PP_DSER_NEST (v5.9.31's 2-arg name). `wa` 1: the `_a` writer's arms
+#     (PP_DSER_ADD). CHANGELOG [6.6.8] [6.7.10] [6.7.21]
+fn PP_DSER_FIELD(S, out, op, fi, wa): i64 {
     var off = load64(S + 0x200000 + fi * 8);
     var k = PP_DFKIND(S, fi);
-    if (k == 2) { return PP_DVEC_SER(S, out, op, fi); }
-    if (k == 3) { return PP_DFLT_SER(out, op, PP_DFIELD_FLT(S, fi), off); }
-    if (k == 6) { return PP_DBOOL_SER(out, op, off); }
-    if (k == 7) { return PP_DCSTR_SER(out, op, off); }
-    if (k == 4) { op = op + PP_EMIT_STR(out, op, "str_builder_add_json_str(sb, load64(ptr + "); }
-    elif (k == 8) { return PP_DSER_NEST(S, out, op, fi); }
-    elif (k == 5) {
-        op = op + PP_EMIT_STR(out, op, "str_builder_add_int(sb, ");
+    if (k == 2) { return PP_DVEC_SER(S, out, op, fi, wa); }
+    if (k == 3) { return PP_DFLT_SER(out, op, PP_DFIELD_FLT(S, fi), off, wa); }
+    if (k == 6) { return PP_DBOOL_SER(out, op, off, wa); }
+    if (k == 7) { return PP_DCSTR_SER(out, op, off, wa); }
+    if (k == 8) { return PP_DSER_NEST(S, out, op, fi, wa); }
+    if (k == 4) {
+        op = PP_DSER_ADD(out, op, "str_builder_add_json_str", wa);
+        op = op + PP_EMIT_STR(out, op, "load64(ptr + ");
+    } elif (k == 5) {
+        op = PP_DSER_ADD(out, op, "str_builder_add_int", wa);
         op = PP_DLOAD_EXPR(out, op, "ptr", PP_DFIELD_INT(S, fi), off, PP_DFIELD_ZX(S, fi));
         op = op + PP_EMIT_STR(out, op, ");\n");
         return op;
-    } else { op = op + PP_EMIT_STR(out, op, "str_builder_add_int(sb, load64(ptr + "); }
+    } else {
+        op = PP_DSER_ADD(out, op, "str_builder_add_int", wa);
+        op = op + PP_EMIT_STR(out, op, "load64(ptr + ");
+    }
     op = op + PP_EMIT_INT(out, op, off);
     op = op + PP_EMIT_STR(out, op, "));\n");
     return op;
@@ -389,46 +427,72 @@ fn PP_DSER_FIELD(S, out, op, fi): i64 {
 # takes the value (`E_to_json(v, sb)`), and the field's address matched no variant, so every such field was written
 # `null` (6.7.21, met writing its `_a` twin; the name string is 2026-08-19's wire shape, `{"fmt":"RGBA8"}`).
 # CHANGELOG [6.7.21]
-fn PP_DSER_NEST(S, out, op, fi): i64 {
+fn PP_DSER_NEST(S, out, op, fi, wa): i64 {
     var tn = S + 0x1FE000 + fi * 32;
     var en = PP_DERIVE_ENUM(tn);
-    op = op + PP_EMIT_STR(out, op, tn);
-    op = op + PP_EMIT_STR(out, op, "_to_json(");
+    op = PP_DSER_OWN(out, op, tn, wa);
     if (en == 1) { op = op + PP_EMIT_STR(out, op, "load64(ptr + "); } else { op = op + PP_EMIT_STR(out, op, "ptr + "); }
     op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
     if (en == 1) { op = op + PP_EMIT_STR(out, op, ")"); }
-    op = op + PP_EMIT_STR(out, op, ", sb);\n");
-    return op;
+    return PP_DSER_OWNEND(out, op, tn, wa);
+}
+# A field's or a `Vec` element's writer of type `tn` (NUL-terminated) opened up to its value: `tn_to_json(` (`wa` 0);
+# `_rc = _rc | tn_to_json_a(a, ` when the derive wrote that type's `_a` writer (a derived struct above,
+# PP_DERIVE_STRUCT, or a derived enum); else `_rc = _rc | (0 - (tn_to_json(` — a hand-written writer, its negative
+# answer -1.
+fn PP_DSER_OWN(out, op, tn, wa): i64 {
+    var own = PP_DERIVE_ENUM(tn) | PP_DERIVE_STRUCT(tn);
+    if (wa == 1) {
+        if (own == 1) { op = op + PP_EMIT_STR(out, op, "_rc = _rc | "); }
+        else { op = op + PP_EMIT_STR(out, op, "_rc = _rc | (0 - ("); }
+    }
+    op = op + PP_EMIT_STR(out, op, tn);
+    if (wa == 1) { if (own == 1) { return op + PP_EMIT_STR(out, op, "_to_json_a(a, "); } }
+    return op + PP_EMIT_STR(out, op, "_to_json(");
+}
+# PP_DSER_OWN's close, after the value: `, sb);` (or `, sb) < 0));` for a hand-written writer in the `_a` form).
+fn PP_DSER_OWNEND(out, op, tn, wa): i64 {
+    var own = PP_DERIVE_ENUM(tn) | PP_DERIVE_STRUCT(tn);
+    if (wa == 1) { if (own == 0) { return op + PP_EMIT_STR(out, op, ", sb) < 0));\n"); } }
+    return op + PP_EMIT_STR(out, op, ", sb);\n");
 }
 # v6.4.x R2 / R3 — a `Vec` field written as a JSON array: a 0 handle (a Vec field never set) is `[]` (vec_len(0) would
 # fault); the slots are i64, so an integer element is written as the slot, an f64 one through bayan_f64_to_json into
 # `_dfb`, a `#derive` struct element through its own `<T>_to_json`. 6.7.19: the handle test and the `,` between
 # elements are `_cy_venc_more`'s (PP_DVEC_SHARED), so the field's arm is the loop alone. CHANGELOG [6.7.19]
-fn PP_DVEC_SER(S, out, op, fi): i64 {
+# 6.7.21's a8: `wa` 1 — the `_a` writer's loop: `_cy_venc_more_a(a, sb, h, i, &_rc)` writes the `,` through
+# str_builder_add_cstr_a, its refusal stored into `_rc`; the elements through PP_DSER_ADD / PP_DSER_OWN.
+# CHANGELOG [6.7.21]
+fn PP_DVEC_SER(S, out, op, fi, wa): i64 {
     var t = S + 0x1FE000 + fi * 32;
     var vk = _pp_vec_elem(S, t);
-    op = op + PP_EMIT_STR(out, op, "str_builder_add_cstr(sb, \"[\");\nvar _vh");
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    op = op + PP_EMIT_STR(out, op, "\"[\");\nvar _vh");
     op = op + PP_EMIT_INT(out, op, fi);
     op = op + PP_EMIT_STR(out, op, " = load64(ptr + ");
     op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
     op = op + PP_EMIT_STR(out, op, ");\nvar _vi");
     op = op + PP_EMIT_INT(out, op, fi);
-    op = op + PP_EMIT_STR(out, op, " = 0;\nwhile (_cy_venc_more(sb, _vh");
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, " = 0;\nwhile (_cy_venc_more_a(a, sb, _vh"); }
+    else { op = op + PP_EMIT_STR(out, op, " = 0;\nwhile (_cy_venc_more(sb, _vh"); }
     op = op + PP_EMIT_INT(out, op, fi);
     op = op + PP_EMIT_STR(out, op, ", _vi");
     op = op + PP_EMIT_INT(out, op, fi);
+    if (wa == 1) { op = op + PP_EMIT_STR(out, op, ", &_rc"); }
     op = op + PP_EMIT_STR(out, op, ") == 1) {\n");
     if (vk == 300) {
-        op = op + PP_EMIT_VEC_ELEM(out, op, t);
-        op = op + PP_EMIT_STR(out, op, "_to_json(");
+        op = PP_DVEC_ELNAME(op, t);
+        op = PP_DSER_OWN(out, op, &_pp_dvel, wa);
         op = PP_DVGET(out, op, fi);
-        op = op + PP_EMIT_STR(out, op, ", sb);\n");
+        op = PP_DSER_OWNEND(out, op, &_pp_dvel, wa);
     } elif (vk == 200) {
         op = op + PP_EMIT_STR(out, op, "store8(&_dfb + bayan_f64_to_json(");
         op = PP_DVGET(out, op, fi);
-        op = op + PP_EMIT_STR(out, op, ", &_dfb), 0);\nstr_builder_add_cstr(sb, &_dfb);\n");
+        op = op + PP_EMIT_STR(out, op, ", &_dfb), 0);\n");
+        op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+        op = op + PP_EMIT_STR(out, op, "&_dfb);\n");
     } else {
-        op = op + PP_EMIT_STR(out, op, "str_builder_add_int(sb, ");
+        op = PP_DSER_ADD(out, op, "str_builder_add_int", wa);
         op = PP_DVGET(out, op, fi);
         op = op + PP_EMIT_STR(out, op, ");\n");
     }
@@ -436,7 +500,24 @@ fn PP_DVEC_SER(S, out, op, fi): i64 {
     op = op + PP_EMIT_INT(out, op, fi);
     op = op + PP_EMIT_STR(out, op, " = _vi");
     op = op + PP_EMIT_INT(out, op, fi);
-    op = op + PP_EMIT_STR(out, op, " + 1;\n}\nstr_builder_add_cstr(sb, \"]\");\n");
+    op = op + PP_EMIT_STR(out, op, " + 1;\n}\n");
+    op = PP_DSER_ADD(out, op, "str_builder_add_cstr", wa);
+    op = op + PP_EMIT_STR(out, op, "\"]\");\n");
+    return op;
+}
+# A `Vec<T>` element's type name T (the type cell `t` is "Vec<T>"), NUL-terminated into `_pp_dvel` for PP_DSER_OWN's
+# registration lookup. Returns `op` unchanged.
+var _pp_dvel[32];   # a top-level array: 256 bytes under cycc, 32 under cybs — a type cell is 32 bytes, so T fits both
+fn PP_DVEC_ELNAME(op, t): i64 {
+    var n = 0;
+    while (n < 31) {
+        var c = load8(t + 4 + n);
+        if (c == 62) { break; }
+        if (c == 0) { break; }
+        store8(&_pp_dvel + n, c);
+        n = n + 1;
+    }
+    store8(&_pp_dvel + n, 0);
     return op;
 }
 # `vec_get(_vh<fi>, _vi<fi>)`, PP_DVEC_SER's element.
@@ -733,6 +814,11 @@ fn PP_DVEC_SHARED(S, out, op, field_count): i64 {
     op = PP_DVECS_HELPERS(out, op);
     op = op + PP_EMIT_STR(out, op, "public fn _cy_venc_more(sb, h, i) {\nif (h == 0) { return 0; }\nif (i >= vec_len(h)) { return 0; }\n");
     op = op + PP_EMIT_STR(out, op, "if (i > 0) { str_builder_add_cstr(sb, \",\"); }\nreturn 1;\n}\n");
+    # 6.7.21's a8: `Name_to_json_a`'s twin, the `,` through str_builder_add_cstr_a, a refusal stored at `rc`.
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_venc_more_a(a, sb, h, i, rc) {\nif (h == 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (i >= vec_len(h)) { return 0; }\nif (i > 0) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (str_builder_add_cstr_a(a, sb, \",\") != 0) { store64(rc, 0 - 1); }\n");
+    op = op + PP_EMIT_STR(out, op, "}\nreturn 1;\n}\n");
     _pp_vecfill_done = 1;
     PP_DERIVE_FAM_ADD(32);
     return op;
