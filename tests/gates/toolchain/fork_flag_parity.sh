@@ -112,12 +112,14 @@
 #              word, where cycc refuses the mirror knob CYRIUS_MACHO_ARM=1. Controls: `=0` leaves the plain
 #              image byte for byte; `--version` and `--emit-js` still answer under a knob. Static: the three
 #              aarch64 forks (the arm64 macOS one too, which cannot run here) pass the four reads to
-#              `_a64_x86_format_refused` (src/backend/aarch64/fixup.cyr) before PREPROCESS with their own
-#              `who` (0 cycc_aarch64, 1 native, 2 arm64 macOS) and exit 1 on it; the helper names EFI, WIN,
+#              `_a64_x86_format_refused` (src/backend/aarch64/fixup.cyr) after the TS modes (the TS driver
+#              include, below the argv scan's --version) and before PREPROCESS with their own `who`
+#              (0 cycc_aarch64, 1 native, 2 arm64 macOS) and exit 1 on it; the helper names EFI, WIN,
 #              MACHO, AGNOS in that order, each SYS_WRITE count its literal's length. HARDWARE:
 #              cross-os-selfhost.sh's pi leg (FMT_FAIL: the native compiler n1 and main_aarch64.cyr's r1, built
-#              on the ARM board) and ecb leg (FMT_FAIL: the arm64 macOS compiler r1r) — rc 1, 0 B, exactly the
-#              line, `=0` the plain image; the measurement is the formats section's note.
+#              on the ARM board) and ecb leg (FMT_FAIL: the arm64 macOS compiler r1r, whose --version and
+#              --emit-js it also runs under CYRIUS_TARGET_WIN=1) — rc 1, 0 B, exactly the line, `=0` the plain
+#              image; the measurement is the formats section's note.
 #   kmorder  — (6.7.21, static) every x86 fork runs a kernel-mode program in src/main.cyr's order: the
 #              program, then the deferred gvar inits, which warn of each initializer left to that late
 #              replay (`_gvk_arm`); in every other mode the gvar inits first. The block from
@@ -226,6 +228,9 @@
 #                                                         a64_cross / aarch64_qemu / a64_twin knob row
 #   (6.7.21, a43) main_aarch64.cyr's call moved after PREPROCESS(S)
 #                                                      -> RED "a64fmt: ... order(refusal 237 < PREPROCESS 236)"
+#   (6.7.21, a43) main_aarch64_macho.cyr's call moved above the TS driver include
+#                                                      -> RED "a64fmt: src/main_aarch64_macho.cyr ... order(TS driver
+#                                                         161 < refusal 160)" (the static row alone: ecb runs the rest)
 #   (6.7.21, a43) main_aarch64_native.cyr's call moved before its CYRIUS_MACHO_ARM refusal
 #                                                      -> RED "a64fmt: ... order(CYRIUS_MACHO_ARM refusal 202 < formats
 #                                                         201)" + "a64fmt native_qemu CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1"
@@ -373,13 +378,16 @@ le=$(grep -nF 'if (efi == 1) { k = _x86_fmt_name(' "$T/mf.fn" | head -1 | cut -d
 # ── static: the aarch64 compilers refuse the x86-only output formats (6.7.21's a43) ──────────────
 # CYRIUS_TARGET_WIN / _EFI (a PE), CYRIUS_MACHO (an x86_64 Mach-O) and CYRIUS_TARGET_AGNOS name formats the
 # aarch64 backend has no emitter for. Each aarch64 fork passes the four reads to `_a64_x86_format_refused`
-# (src/backend/aarch64/fixup.cyr) before PREPROCESS, with its own `who` — 0 cycc_aarch64, 1 the native aarch64
-# Linux compiler (after its CYRIUS_MACHO_ARM refusal: cycc refuses CYRIUS_MACHO_ARM=1 before the formats too),
-# 2 the arm64 macOS compiler (its twin `CYRIUS_MACHO_ARM=1 cycc_aarch64`'s answer, naming itself) — and exits 1
-# on it. The helper names the first knob set in cycc's order (EFI over WIN, then MACHO, then AGNOS), each
-# SYS_WRITE count its literal's length, cycc_aarch64's tail the decided wording. Every one read none of them
-# and wrote its plain aarch64 image, rc 0, where cycc refuses the mirror knob CYRIUS_MACHO_ARM=1. The live
-# rows are below (a64fmt); the arm64 macOS compiler runs only on a Mac: the formats section's HARDWARE note.
+# (src/backend/aarch64/fixup.cyr) after the TS modes (its `include "src/frontend/ts/driver.cyr"` line, below
+# the argv scan's --version: both answer under a knob) and before PREPROCESS, with its own `who` —
+# 0 cycc_aarch64, 1 the native aarch64 Linux compiler (after its CYRIUS_MACHO_ARM refusal: cycc refuses
+# CYRIUS_MACHO_ARM=1 before the formats too), 2 the arm64 macOS compiler (its twin `CYRIUS_MACHO_ARM=1
+# cycc_aarch64`'s answer, naming itself) — and exits 1 on it. The arm64 macOS fork cannot run here: this row
+# holds its TS modes and --version ahead of the refusal, and ecb's FMT row runs them under a knob. The helper
+# names the first knob set in cycc's order (EFI over WIN, then MACHO, then AGNOS), each SYS_WRITE count its
+# literal's length, cycc_aarch64's tail the decided wording. Every one read none of them and wrote its plain
+# aarch64 image, rc 0, where cycc refuses the mirror knob CYRIUS_MACHO_ARM=1. The live rows are below
+# (a64fmt); the arm64 macOS compiler runs only on a Mac: the formats section's HARDWARE note.
 for pair in "src/main_aarch64.cyr|0" "src/main_aarch64_native.cyr|1" "src/main_aarch64_macho.cyr|2"; do
     f=${pair%%|*}; who=${pair#*|}
     rows=$((rows + 1))
@@ -387,9 +395,14 @@ for pair in "src/main_aarch64.cyr|0" "src/main_aarch64_native.cyr|1" "src/main_a
     miss=""
     lp=$(grep -n '^PREPROCESS(S);' "$T/af.code" | head -1 | cut -d: -f1)
     lr=$(grep -nF "if (_a64_x86_format_refused(_env_var_is_1(\"CYRIUS_TARGET_WIN\"), _env_var_is_1(\"CYRIUS_TARGET_EFI\"), _env_var_is_1(\"CYRIUS_MACHO\"), _env_var_is_1(\"CYRIUS_TARGET_AGNOS\"), $who) == 1) { syscall(SYS_EXIT, 1); }" "$T/af.code" | head -1 | cut -d: -f1)
+    lt=$(grep -n '^include "src/frontend/ts/driver.cyr"' "$T/af.code" | head -1 | cut -d: -f1)
     [ -n "$lp" ] || miss="$miss PREPROCESS(S)"
     [ -n "$lr" ] || miss="$miss _a64_x86_format_refused(WIN,EFI,MACHO,AGNOS,$who)"
     if [ -n "$lp" ] && [ -n "$lr" ]; then [ "$lr" -lt "$lp" ] || miss="$miss order(refusal $lr < PREPROCESS $lp)"; fi
+    # after the TS modes (and the argv scan's --version above them): they answer under a knob
+    if [ -n "$lr" ]; then
+        { [ -n "$lt" ] && [ "$lt" -lt "$lr" ]; } || miss="$miss order(TS driver ${lt:-none} < refusal $lr)"
+    fi
     if [ "$who" = 1 ] && [ -n "$lr" ]; then
         lm=$(grep -nF 'if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {' "$T/af.code" | head -1 | cut -d: -f1)
         { [ -n "$lm" ] && [ "$lm" -lt "$lr" ]; } || miss="$miss order(CYRIUS_MACHO_ARM refusal ${lm:-none} < formats $lr)"
@@ -748,7 +761,8 @@ done
 # itself; CYRIUS_MACHO_ARM=1 refused first) — and leave `=0` / WIN=yes the plain image (65,968 B, the cross's
 # byte for byte); the pre-a43 native wrote that plain image, rc 0, under every knob. Live rows at every release
 # gate: scripts/cross-os-selfhost.sh's ach leg (FMT_FAIL: each a42 refusal, its exact line, no output), ecb leg
-# (FMT_FAIL: each a43 refusal, its exact line, no output; the knobs at `=0` the plain image) and pi leg
+# (FMT_FAIL: each a43 refusal, its exact line, no output; --version / --emit-js answered under
+# CYRIUS_TARGET_WIN=1; the knobs at `=0` the plain image) and pi leg
 # (FMT_FAIL: n1 and r1 the same).
 # The x86 forks: every pair, the PE named by both of its knobs, and all three — rc 1, no output, stderr
 # exactly the one line (the PE named by CYRIUS_TARGET_EFI=1 when it is set). Controls, each fork: the

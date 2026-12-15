@@ -821,16 +821,20 @@ case "$HOST" in
     # emitter for them on the aarch64 backend), are refused here too, before the compile: rc 1, no output, stderr
     # exactly one line naming the first knob set (EFI over WIN, then MACHO, then AGNOS) and this compiler. Through
     # 6.7.20 both wrote the plain arm64 Mach-O, rc 0. Its own selector beside one changes nothing; `=0` names no
-    # format: the plain image. fork_flag_parity.sh's a64fmt rows hold the source and the twin; only this host
-    # runs the compiler. CHANGELOG [6.7.21]
+    # format: the plain image; under a knob `--emit-js` and `--version` still answer (the TS modes and the argv
+    # scan run before the refusal). fork_flag_parity.sh's a64fmt rows hold the source and the twin; only this
+    # host runs the compiler. CHANGELOG [6.7.21]
     ssh $SSHO ecb "cd ~/$RD && "'_fk() { _f=0; env "$@" ./r1r < _ec.cyr > _fk.out 2> _fk.err || _f=$?; [ $_f -eq 1 ] && [ ! -s _fk.out ] && [ "$(cat _fk.err)" = "error: $K requires the x86_64 backend; this is the arm64 macOS cycc (arm64 Mach-O only). Use cycc on x86_64 Linux." ]; } \
       && K=CYRIUS_TARGET_WIN=1 && _fk CYRIUS_TARGET_WIN=1 && _fk CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 && _fk CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_WIN=1 \
       && K=CYRIUS_TARGET_EFI=1 && _fk CYRIUS_TARGET_EFI=1 && _fk CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 \
       && K=CYRIUS_MACHO=1 && _fk CYRIUS_MACHO=1 && _fk CYRIUS_MACHO_ARM=1 CYRIUS_MACHO=1 && _fk CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1 \
       && K=CYRIUS_TARGET_AGNOS=1 && _fk CYRIUS_TARGET_AGNOS=1 \
+      && printf "let x: number = 1;\n" > _fk.ts \
+      && CYRIUS_TARGET_WIN=1 ./r1r --emit-js _fk.ts > _fkj 2> _fk.err && grep -qx "let x = 1;" _fkj \
+      && CYRIUS_TARGET_WIN=1 ./r1r --version > _fkv 2> _fk.err && grep -q "^cycc" _fkv \
       && CYRIUS_MACHO_ARM=1 ./r1r < _ec.cyr > _fk0 2> /dev/null && [ -s _fk0 ] \
       && env CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_TARGET_AGNOS=0 ./r1r < _ec.cyr > _fk1 2> /dev/null && cmp -s _fk0 _fk1' \
-      || { echo "FMT_FAIL: ecb — an x86-only format knob was not refused before the compile by the arm64 macOS compiler (rc 1, no output, only its line), or the knobs at =0 changed its image (~/$RD/_fk.err, _fk.out, _fk0, _fk1)"; exit 1; }
+      || { echo "FMT_FAIL: ecb — an x86-only format knob was not refused before the compile by the arm64 macOS compiler (rc 1, no output, only its line), or under CYRIUS_TARGET_WIN=1 its --emit-js / --version did not answer, or the knobs at =0 changed its image (~/$RD/_fk.err, _fk.out, _fkj, _fkv, _fk0, _fk1)"; exit 1; }
     # 6.6.20 — the macOS argv scan honours --syntax-only (_ARGV_FLAG_ONE bit 8). `cyrius lint`
     # passes it on every POSIX host; this driver never read it, so lint refused a file whose only
     # fault was a name defined in another file. Only this host can run the arm64 scan.
