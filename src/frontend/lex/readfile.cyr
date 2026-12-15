@@ -21,10 +21,11 @@
 # Linux-targeted builds only — the environment off the initial stack (`_args_sp0`, 6.7.21), or
 # /proc/self/environ where no landing stored it (the seed's gen1); the macOS and PE-native cycc
 # have no fallback. CHANGELOG [5.5.9] [6.7.21]
-# 2048 B in BOTH compilers of the seed path: a bare top-level array is N*8 bytes under cycc (v6.4.10)
-# and N under cybs, and the seed's gen1 runs this file. It was `[256]` — 2048 B in cycc, 256 in
-# gen1 — so in gen1 a CYRIUS_HOME (or HOME) over ~230 B was appended past its end into the next
-# globals: a 1984-B CYRIUS_HOME faulted it (SIGSEGV).
+# `[2048]` is 2048 B under cybs (the seed's gen1 runs this file) and 16,384 B under cycc: a bare
+# top-level array is N bytes under cybs and N*8 under cycc (v6.4.10). `_cl_append` fills at most
+# 2048, so both hold it. It was `[256]` — 2048 B in cycc, 256 in gen1 — so in gen1 a CYRIUS_HOME (or
+# HOME) over ~230 B was appended past its end into the next globals: a 1984-B CYRIUS_HOME faulted it
+# (SIGSEGV).
 # CHANGELOG [6.7.21]
 var _cyrius_lib[2048];
 var _cyrius_lib_len = 0;

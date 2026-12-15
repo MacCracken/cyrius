@@ -559,8 +559,8 @@ fn iso8601_now(): i64 {
 # seconds at out and returns 1, or returns 0 when it does not parse (out unchanged). Any year
 # 0000-9999, before 1970 too. The form to use when -1 is a possible answer: -1 is
 # 1969-12-31T23:59:59Z, and also iso8601_parse's error. CHANGELOG [6.7.21]
-# A day the month does not have (2023-02-29, 2023-04-31, day 00) does not parse: until 6.7.21
-# the day was counted on from the month's first, so 2023-02-29 read as 2023-03-01 (a25).
+# A day the month does not have (2023-02-29, 2023-04-31) does not parse (day 00 never did): until
+# 6.7.21 the day was counted on from the month's first, so 2023-02-29 read as 2023-03-01 (a25).
 # Every digit field must hold digits (_chrono_rd answers -1 for any other byte): until 6.7.21
 # each byte was read as `byte - 48`, so a non-digit counted as a digit. That matters now that
 # iso8601 writes a year outside 0000-9999 with a sign: "+100001-01-01T00:00:00Z" would read as

@@ -110,7 +110,7 @@ fn streq(a: cstring, b: cstring): i64 {
 # before its end — the derive reader's own `memeq(json + p, "true", 4)` with the NUL as the last byte
 # of a page (tests/tcyr/crossos/derive_from_json_str_unterminated.tcyr). Every word read lies inside
 # the page of a byte the byte loop reads (one at or below the first difference), so such a call reads
-# what it read through 6.7.20 and no fault is new. The first bytes are compared alone first, so a
+# what it read through 6.7.20 and no fault is new. The first byte is compared alone first, so a
 # mismatch there (a scan's common case) costs what the byte loop's did.
 # x86, cx and PE load unaligned words while both a + i and b + i are 8 or more bytes from the end of
 # their 4 KiB pages (page sizes are multiples of 4 KiB), a byte at a time across a page end, then ONE
@@ -656,14 +656,14 @@ fn atoi(s: cstring): i64 {
     return result;
 }
 
-# The one substring searcher (private; strstr, lib/str.cyr's searchers, find_all and str_replace
-# call it): the index of the first nn bytes at h that equal the nn bytes at nd, within the hn bytes at
-# h; -1 when there are none or nn > hn; 0 for nn <= 0 (an empty needle is found at once). A position
-# whose byte is the needle's first is a candidate and memeq tests the rest; past a position that is
-# not, memchr finds the next candidate a word at a time. Through 6.7.20 memeq ran at every position.
-# Every word read (memchr's, memeq's) is an aligned word (or, on x86 / cx / PE, an in-page word) holding
-# a byte of [h, h + hn) or [nd, nd + nn), so no page beyond the ranges is touched; bytes beside the
-# ranges in those words are read. CHANGELOG [6.7.21]
+# The one substring searcher (internal, not `private`: strstr, lib/str.cyr's searchers, find_all and
+# str_replace call it): the index of the first nn bytes at h that equal the nn bytes at nd, within
+# the hn bytes at h; -1 when there are none or nn > hn; 0 for nn <= 0 (an empty needle is found at
+# once). A position whose byte is the needle's first is a candidate and memeq tests the rest; past a
+# position that is not, memchr finds the next candidate a word at a time. Through 6.7.20 memeq ran
+# at every position. Every word read (memchr's, memeq's) is an aligned word (or, on x86 / cx / PE,
+# an in-page word) holding a byte of [h, h + hn) or [nd, nd + nn), so no page beyond the ranges is
+# touched; bytes beside the ranges in those words are read. CHANGELOG [6.7.21]
 fn _mem_find(h, hn, nd, nn): i64 {
     if (nn > hn) { return 0 - 1; }
     if (nn <= 0) { return 0; }

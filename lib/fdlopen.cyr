@@ -127,9 +127,10 @@ include "lib/io.cyr"         # env_block: the helper path's HOME (_fdlopen_helpe
 #   FDL_ERR_MMAP_FAILED       = -3  mmap of helper / ld.so / stack failed
 #   FDL_ERR_ELF_PARSE         = -4  helper or ld.so ELF header bogus
 #   FDL_ERR_AUXV_READ         = -5  no auxv readable: no landing stored the initial
-#                                   stack's anchor (a `shared;` / `object;` image) and
-#                                   /proc/self/auxv cannot be read (6.7.21: it was
-#                                   /proc only, so a chroot without /proc or no free fd)
+#                                   stack's anchor (a `shared;` / `object;` image
+#                                   loaded by a foreign host) and /proc/self/auxv
+#                                   cannot be read (6.7.21: it was /proc only, so a
+#                                   chroot without /proc or no free fd)
 #   FDL_ERR_ARCH_UNSUPPORTED  = -6  not x86_64 Linux
 #   FDL_ERR_CALLBACK_FAILED   = -7  helper ran but callback never fired
 #   FDL_ERR_UNINIT            = -8  orchestration not yet landed (v5.5.28)
@@ -380,7 +381,7 @@ fn fdlopen_trusted_only(on): i64 {
 # /proc/self/auxv, unreadable to every non-dumpable process (EACCES), so a non-dumpable process
 # that was no secure exec read as one, and so did any process in a chroot without /proc or with
 # no free descriptor. Fail-closed remains where nothing is readable: no landing ran (a `shared;`
-# / `object;` image) and /proc cannot be read. CHANGELOG [6.7.18] [6.7.21]
+# / `object;` image loaded by a foreign host) and /proc cannot be read. CHANGELOG [6.7.18] [6.7.21]
 fn _fdlopen_secure_exec(): i64 {
     if (_fdl_secure_test == 1) { return 1; }
     #ifdef CYRIUS_TARGET_LINUX

@@ -263,11 +263,12 @@ fn _fd_write_nosigpipe(fd, buf, n): i64 {
 # (lib/syscalls_linux_common.cyr), as args_init and getenv read argv and envp: no open, no fd, no
 # /proc. So a chroot without /proc, a process with no free descriptor and a non-dumpable process
 # (whose /proc/self/auxv is root-owned 0400: EACCES) read it too; it read only /proc/self/auxv
-# and answered "none" there. The bytes are the same: the kernel's /proc copy is the vector it put
-# on the stack. Where no landing ran (`_args_sp0` 0: a `shared;` / `object;` image, a `kernel;`
-# image) it reads /proc/self/auxv as before, and so do macOS (no such file: -1) and cx (cxvm's
-# own). Windows has no auxv (-1; ⛔ CYRIUS-2026-0056: "/proc/self/auxv" is a drive-relative path
-# any local user may plant there), agnos no Linux ELF auxv (0 bytes). CHANGELOG [6.7.21]
+# and answered "none" there. The bytes are the same: the kernel's /proc copy is the vector it put on
+# the stack. Where no landing ran (`_args_sp0` 0: a `shared;` / `object;` image loaded by a foreign
+# host, a `kernel;` image) it reads /proc/self/auxv as before, and so do macOS (no such file: -1)
+# and cx (cxvm's own). Windows has no auxv (-1; ⛔ CYRIUS-2026-0056: "/proc/self/auxv" is a
+# drive-relative path any local user may plant there), agnos no Linux ELF auxv (0 bytes).
+# CHANGELOG [6.7.21]
 
 #ifdef CYRIUS_TARGET_LINUX
 # The address of the initial stack's first auxv pair (past argc, argv and its NULL, envp and its

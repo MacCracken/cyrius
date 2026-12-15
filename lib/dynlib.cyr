@@ -1132,8 +1132,9 @@ fn dynlib_bootstrap_environ(hc): i64 {
 # stack, right above envp's NULL, through the `_args_sp0` anchor the landing stored — no open, no
 # fd, no /proc, so it answers in a chroot without /proc, with no free descriptor and in a
 # non-dumpable process (6.7.21: it read only /proc/self/auxv, -1 in all three). Where no landing
-# ran (a `shared;` / `object;` image, a `kernel;` image) it reads /proc/self/auxv, as do macOS and
-# cx. The body is lib/syscalls.cyr's `_auxv_copy`, which auxv_get shares.
+# ran (a `shared;` / `object;` image loaded by a foreign host, a `kernel;` image) it reads
+# /proc/self/auxv, as do macOS and cx. The body is lib/syscalls.cyr's `_auxv_copy`, which auxv_get
+# shares.
 #
 # Copies whole pairs into buf, up to and including AT_NULL, at most maxbytes rounded down to a
 # multiple of 16 (6.7.21: the /proc read filled maxbytes, a partial pair included). Returns the
