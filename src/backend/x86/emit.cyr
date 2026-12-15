@@ -429,8 +429,8 @@ fn EADD_RSP_IMM8(S, n): i64 {
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xC4); EB(S, n & 0xFF);
     return 0;
 }
-# 6.6.5 — UEFI entry-rsp park: `lea r13, [rsp]` (4C 8D 2C 24). Emitted at the landing in
-# BOTH src/main.cyr and src/main_win.cyr (one helper so the two landings cannot drift), and
+# 6.6.5 — UEFI entry-rsp park: `lea r13, [rsp]` (4C 8D 2C 24). Emitted by the one landing
+# emitter, `_x86_landing` (below), for every x86 fork, and
 # read back by EEXIT's UEFI arm as `mov rsp, r13; ret` — the only form of firmware return
 # that is correct at an arbitrary call depth.
 #
@@ -478,6 +478,59 @@ fn EPARK_EFI_RSP(S): i64 {
 # CHANGELOG [6.6.5]
 fn EALIGN_RSP_16(S): i64 {
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xE4); EB(S, 0xF0);
+    return 0;
+}
+# ⛔ THE x86 ENTRY LANDING — the bytes a process entry runs before the gvar inits, for the target
+# the image is for, in this order (each relies on the ones before it):
+#   UEFI       `lea r13, [rsp]` (EPARK_EFI_RSP): EEXIT returns to firmware with `mov rsp, r13; ret`,
+#              correct at any call depth where a bare `ret` is not (`ret` pops [rsp] itself, and the
+#              seed below moves rsp). r13 is reserved from the register allocator on this target
+#              (`_ra_cap`, src/frontend/parse/fn/def.cyr), so the park survives any call chain.
+#   PE / UEFI  `sub rsp, 8`: Windows and firmware enter with the return address pushed (rsp ≡ 8),
+#              Linux does not; without the seed the whole PE base ran one parity off and
+#              `f(0, open(path))` faulted in kernelbase's `movaps`. It ships with the retuned
+#              fixed-frame reroutes (`_pe_fixed_frame`) and never without them — the seed alone is
+#              what "destabilised cycc" at v6.0.71.
+#   x86 Mach-O `mov r15, rsp`, THEN `and rsp, -16`: the init stack ([rsp] = argc, inline argv / envp)
+#              parked for argc() / argv() / _read_env (r15 reserved from regalloc), then the alignment
+#              Darwin x86_64 does not give (EALIGN_RSP_16) — after the park, which is what keeps argc
+#              reachable once rsp moves.
+#   agnos      `mov r15, rsp`: the same SysV init stack and the same park (lib/args_agnos.cyr reads it).
+#   Linux ELF  `mov [&_args_sp0], rsp`, executable mode only: the entry rsp ([rsp] = argc, inline argv,
+#              NULL, envp) into the stdlib anchor (lib/syscalls_linux_common.cyr), so lib/args.cyr and
+#              getenv read the initial stack, not /proc (a chroot without /proc, no free fd). A global,
+#              not a register: a `shared;` image has no landing, its anchor stays 0 and the stdlib
+#              falls back to /proc. Only when the program declares the anchor (found by name, as
+#              `main` is); a program without the stdlib emits nothing. rcx is free here.
+#   UEFI       `mov r14, rcx; mov r15, rdx`: ImageHandle and SystemTable, saved for the efi_main
+#              trampoline (both callee-saved in SysV and MS x64, so they survive the gvar inits).
+# All of it runs BEFORE EMIT_GVAR_INITS: a `var r = main();` initializer runs inside that block, so a
+# park after it comes too late (6.1.32). Object / shared mode never executes the landing (a linked
+# caller enters at `_cyrius_init`, after it); the bytes are emitted anyway, so the executable and
+# object paths stay one code path. ONE emitter for the three x86 forks (src/main.cyr,
+# src/main_win.cyr, src/main_x86_macho.cyr): the Windows-hosted compiler carried only the first two
+# lines, so its ELF, Mach-O and UEFI modes emitted a different program from cycc's for the same target
+# (6.7.21's a31), and the native x86 Mach-O fork kept its own copy of its two, byte-identical by hand
+# (cross == native self-host). CHANGELOG [6.6.5] [6.7.21]
+fn _x86_landing(S): i64 {
+    if (_TARGET_EFI_APPLICATION == 1) { EPARK_EFI_RSP(S); }   # lea r13, [rsp]  (4C 8D 2C 24)
+    if (_TARGET_PE == 1) { ESUB_RSP_IMM8(S, 8); }
+    if (_TARGET_MACHO == 1) {
+        E3(S, 0xE78949);    # mov r15, rsp   (49 89 E7)
+        EALIGN_RSP_16(S);   # and rsp, -16   (48 83 E4 F0)
+    }
+    if (_TARGET_AGNOS == 1) { E3(S, 0xE78949); }   # mov r15, rsp   (49 89 E7)
+    if (_TARGET_MACHO == 0 && _TARGET_PE == 0 && _TARGET_AGNOS == 0 && L64(S + 0x18FCA0) == 0) {
+        var vi = _find_gvar_by_name(S, "_args_sp0", 9);
+        if (vi >= 0) {
+            _EVRCX(S, vi);      # rcx = &_args_sp0   (movabs; lea [rip+] under --pie)
+            E3(S, 0x218948);    # mov [rcx], rsp     (48 89 21)
+        }
+    }
+    if (_TARGET_EFI_APPLICATION == 1) {
+        EMOV_R14_RCX(S);    # 49 89 CE
+        EMOV_R15_RDX(S);    # 49 89 D7
+    }
     return 0;
 }
 fn ESUBR(S): i64 { if (_kfold_op(S, IR_SUB, 5) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_SUB) == 1) { return 0; } E3(S, 0xC82948); _flags_set(S); return 0; }

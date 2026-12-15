@@ -277,22 +277,36 @@ _init_cyrius_lib();
 PP_PREDEFINE(S, "CYRIUS_ARCH_X86");
 # CYRIUS_POISON (the allocator poison mode) is read once, in the shared PREPROCESS:
 # src/frontend/parse/cov.cyr `_poison_setup`. CHANGELOG [6.7.11]
-# v5.5.0: cycc_win also defines CYRIUS_TARGET_WIN so stdlib can
-# `#ifdef CYRIUS_TARGET_WIN` to select Windows-shaped includes
-# (syscalls_windows.cyr + alloc_windows.cyr) instead of the
-# Linux peers that ship by default on the x86 branch.
-PP_PREDEFINE(S, "CYRIUS_TARGET_WIN");
-# v5.11.52: under CYRIUS_TARGET_EFI=1 (UEFI Application output), also
-# predefine CYRIUS_TARGET_EFI so consumers can target-discriminate
-# UEFI vs Windows-CUI at preprocessor time. EFI and Windows share MS
-# x64 ABI + PE32+ container; the lib/fnptr.cyr MS-x64 branches fire
-# under CYRIUS_TARGET_WIN regardless.
-if (_env_var_is_1("CYRIUS_TARGET_EFI") == 1) { PP_PREDEFINE(S, "CYRIUS_TARGET_EFI"); }
-# v6.4.31: Win64 PE now supports the f64v2/f64v4/f32v4 (+ integer vector)
-# value-form param & return ABI (MS x64 by-pointer params in an int arg reg
-# + retptr-style return). lib/simd.cyr gates its value-form typed wrappers on
-# this flag; before .31 PE skipped them and only the pointer-form `_ptr`
-# siblings worked. See [[project_v6431_win64_valueform_simd]].
+# ⛔ 6.7.21 (a31) — THE OUTPUT FORMAT IS DECIDED HERE, BEFORE THE TARGET PREDEFINES, and the predefines
+# name the target that format is for: exactly what src/main.cyr predefines for the same output, so the
+# image this compiler writes is the program cycc writes. PE is this compiler's default (cycc with
+# CYRIUS_TARGET_WIN=1): CYRIUS_TARGET_WIN (and CYRIUS_TARGET_EFI under CYRIUS_TARGET_EFI=1, which
+# implies PE). CYRIUS_TARGET_WIN=0 asks for a Linux ELF — CYRIUS_TARGET_LINUX — and CYRIUS_MACHO=1 /
+# CYRIUS_MACHO_ARM=1 for a Mach-O — CYRIUS_TARGET_MACOS — unless CYRIUS_TARGET_WIN=1 is also set, as
+# cycc reads the same pair. The predefine stood here unconditionally and the format switches came
+# after it (before pass 1), so an ELF from cycc.exe took the stdlib's Windows arms (getenv answered
+# unset; an `object;` named no `_args_sp0`) and a Mach-O took them with Win64 codegen. Every
+# target predefines CYRIUS_HAS_VAL_SIMD_PARAMS (src/main.cyr, v6.4.81). The `_TARGET_*` flags are set
+# from the same three values before pass 1, below. CHANGELOG [6.7.21]
+var _win_efi = _env_var_is_1("CYRIUS_TARGET_EFI");
+var _win_macho = 0;
+if (_env_var_is_1("CYRIUS_MACHO") == 1) { _win_macho = 1; }
+if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _win_macho = 2; }
+var _win_pe = 1;
+if (_env_var_is_0("CYRIUS_TARGET_WIN") == 1) { _win_pe = 0; }
+if (_win_macho != 0) { _win_pe = _env_var_is_1("CYRIUS_TARGET_WIN"); }
+if (_win_efi == 1) { _win_pe = 1; }
+if (_win_pe == 1) {
+    # Windows-shaped stdlib peers (syscalls_windows.cyr, alloc_windows.cyr, ...). Under UEFI also
+    # CYRIUS_TARGET_EFI, so a program can tell UEFI from a Windows console image; both share the
+    # MS x64 ABI and the PE32+ container (lib/fnptr.cyr's MS-x64 arms fire on CYRIUS_TARGET_WIN).
+    PP_PREDEFINE(S, "CYRIUS_TARGET_WIN");
+    if (_win_efi == 1) { PP_PREDEFINE(S, "CYRIUS_TARGET_EFI"); }
+} else { if (_win_macho != 0) {
+        PP_PREDEFINE(S, "CYRIUS_TARGET_MACOS");
+    } else {
+        PP_PREDEFINE(S, "CYRIUS_TARGET_LINUX");
+    } }
 PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
 
 # Preprocess includes
@@ -356,25 +370,18 @@ if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 # parameter shapes by `_TARGET_PE` (a Win64 vector parameter is passed by address), so with the
 # flag set after pass 1 a forward call to a vector-param fn was marshalled SysV-style and the PE
 # callee faulted. tests/tcyr/crossos/vector_param_forward_call.tcyr. CHANGELOG [6.6.17]
-# Mach-O output via CYRIUS_MACHO=1 (x86_64) or CYRIUS_MACHO_ARM=1 (ARM64)
-if (_env_var_is_1("CYRIUS_MACHO") == 1) { _TARGET_MACHO = 1; }
-if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _TARGET_MACHO = 2; }
-
-# PE32+ output is the DEFAULT for cycc_win (this file). CYRIUS_TARGET_WIN=0
-# opts out and emits ELF instead (rare — use cycc for ELF).
-_TARGET_PE = 1;
-if (_env_var_is_0("CYRIUS_TARGET_WIN") == 1) { _TARGET_PE = 0; }
-
+# The format itself was decided with the predefines (a31, above): Mach-O on CYRIUS_MACHO=1 (x86_64)
+# or CYRIUS_MACHO_ARM=1 (ARM64, refused at emit: the x86 backend has no arm64 emitter), PE32+ by
+# default, ELF on CYRIUS_TARGET_WIN=0. CHANGELOG [6.7.21]
+_TARGET_MACHO = _win_macho;
+_TARGET_PE = _win_pe;
 # UEFI Application output via CYRIUS_TARGET_EFI=1 (v5.11.47). Same
 # PE32+ container, MS x64 ABI, and .reloc as the Windows path —
 # Subsystem byte flips 3 → 0xA (IMAGE_SUBSYSTEM_EFI_APPLICATION), no
 # kernel32 imports, EEXIT emits `ret` instead of ExitProcess IAT
 # call. Unblocks gnoboot (AGNOS sovereign UEFI bootloader) — see
 # docs/development/issues/archived/2026-05-13-gnoboot-uefi-application-emit.md.
-if (_env_var_is_1("CYRIUS_TARGET_EFI") == 1) {
-    _TARGET_PE = 1;
-    _TARGET_EFI_APPLICATION = 1;
-}
+if (_win_efi == 1) { _TARGET_EFI_APPLICATION = 1; }
 
 
 # Pass 1: Pre-scan to register all global vars and structs (no fn bodies)
@@ -402,20 +409,13 @@ _tl_pass2(S, 1);   # 6.6.17: the ONE pass-2 dispatch, shared by every fork
 # Patch jmp to land here (start of main code)
 EPATCH(S, jmp_patch);
 
-# 6.6.5 — the Win64/UEFI entry alignment seed. Windows enters the image with the return
-# address pushed (rsp ≡ 8), Linux does not; without these 4 bytes the whole PE base runs one
-# parity off and every statement-level call enters its callee misaligned. MUST stay
-# byte-identical to src/main.cyr's landing (cross-compiled cycc_win == native cycc_win), and
-# MUST ship together with the retuned fixed-frame reroutes in src/backend/x86/emit.cyr
-# (`_pe_fixed_frame`) — the seed alone is what "destabilised cycc" at v6.0.71.
-# CHANGELOG [6.6.5]
-#
-# ⛔ Under UEFI, park the entry rsp in r13 FIRST — EEXIT returns to firmware with
-# `mov rsp, r13; ret`, which is correct at any call depth where a bare `ret` is not.
-# MUST stay byte-identical to src/main.cyr's landing — which is why both call the same
-# EPARK_EFI_RSP helper rather than open-coding the bytes twice. CHANGELOG [6.6.5]
-if (_TARGET_EFI_APPLICATION == 1) { EPARK_EFI_RSP(S); }   # lea r13, [rsp]  (4C 8D 2C 24)
-if (_TARGET_PE == 1) { ESUB_RSP_IMM8(S, 8); }
+# THE LANDING — the entry bytes before the gvar inits for the target this image is for (the UEFI rsp
+# park, the PE / UEFI alignment seed, the x86 Mach-O init-stack park, the Linux args anchor store, the
+# UEFI argument save), from the ONE emitter src/main.cyr and src/main_x86_macho.cyr call:
+# `_x86_landing` (src/backend/x86/emit.cyr), where each one's reason is kept. This fork carried only the first two
+# (6.6.5), so its ELF, Mach-O and UEFI images were not the program cycc writes for the same target
+# (6.7.21's a31). Cross-compiled cycc_win == native cycc_win rests on it. CHANGELOG [6.6.5] [6.7.21]
+_x86_landing(S);
 
 # In object mode AND shared mode, wrap top-level code as a callable
 # function (_cyrius_init). Object mode: linked binaries call it after

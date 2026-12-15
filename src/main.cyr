@@ -1332,124 +1332,11 @@ _tl_pass2(S, 1);   # 6.6.17: the ONE pass-2 dispatch, shared by every fork
 # Patch jmp to land here (start of main code)
 EPATCH(S, jmp_patch);
 
-# ⛔ 6.6.5 — SEED THE Win64 / UEFI ENTRY ALIGNMENT. THIS IS THE LANDING.
-#
-# Windows (and UEFI firmware) enter an image the way they call any other function: with the
-# return address already pushed, so rsp ≡ 8 (mod 16) at the first instruction. Linux enters
-# at rsp ≡ 0 with no return address. cyrius never accounted for that difference, so the
-# ENTIRE PE base ran one parity off from every other target: a statement-level call landed
-# its callee at rsp ≡ 0 instead of the ABI-required ≡ 8, and — measured under wine — the
-# calls that happened to be ALIGNED on PE were the nested, odd-depth ones. The seven
-# fixed-frame kernel32 reroutes were then tuned, one at a time and years apart, to that
-# inverted base (EOPEN_PE/ECREATEDIR_PE/EDELETEF_PE's 0x258, EEXIT's 0x28), which is what
-# made the misalignment invisible at statement level and fatal inside an expression:
-# `f(0, open(path))` faulted in kernelbase's own `movaps` inside CreateFileW.
-#
-# Four bytes put PE on the same footing as every other target: from here on, depth 0 means
-# 16-aligned, everywhere. ⚠ This is the entry seed the v6.0.71 note (ECALLPTR_PE) says
-# "destabilised cycc — an earlier attempt". It did, and the reason is the reroute frames
-# above: seed WITHOUT retuning them and cycc_win faults on its first file open. The seed
-# and `_pe_fixed_frame` ship together and must never be separated.
-#
-# Object/shared mode does not reach these bytes (the landing sits BELOW _cyrius_init's
-# offset and a linked caller enters at the symbol, whose own `push rbp` aligns the body);
-# they cost 4 bytes there and are emitted anyway so the executable and object paths do not
-# need two different landings.  CHANGELOG [6.6.5]
-#
-# ⛔ AND UNDER UEFI, PARK THE ENTRY rsp IN r13 FIRST (`lea r13, [rsp]`, 4 bytes, before the
-# seed). An EFI image returns to firmware with a `ret`, and `ret` pops [rsp] ITSELF, so it
-# is only correct where rsp is exactly the entry rsp. It never is — the seed moved it, and
-# `syscall(60, x)` inside a fn body is a whole frame below. EEXIT therefore emits
-# `mov rsp, r13; ret`, correct at any depth. r13 is reserved from the register allocator on
-# this target (`_ra_cap` in src/frontend/parse/fn/def.cyr), which is what makes the park
-# survive an arbitrary call chain. See EPARK_EFI_RSP (src/backend/x86/emit.cyr) for why the
-# park is a 4-byte `lea` rather than the 3-byte `mov`. CHANGELOG [6.6.5]
-if (_TARGET_EFI_APPLICATION == 1) { EPARK_EFI_RSP(S); }   # lea r13, [rsp]  (4C 8D 2C 24)
-if (_TARGET_PE == 1) { ESUB_RSP_IMM8(S, 8); }
-
-# v6.1.30: x86-macho argv — park the init rsp in r15 (reserved from regalloc, see
-# parse/fn/def.cyr cap on _TARGET_MACHO==1) as the FIRST landing instruction. The entry
-# jmp preserves rsp, so here rsp is still the init stack ([rsp]=argc, inline
-# argv/envp) — captured before EMIT_GVAR_INITS / EFNPRO below push anything. r15 is
-# never clobbered, so it survives into argc()/argv()/_read_env. cycc ignores it.
-# MUST match main_x86_macho.cyr's macho park byte-for-byte (cross == native).
-# _TARGET_MACHO==1 is x86 Mach-O (==2 is arm64, which has its own x28 prologue).
-if (_TARGET_MACHO == 1) { E3(S, 0xE78949); }   # mov r15, rsp   (49 89 E7)
-# ⛔ 6.6.5 — AND THEN ESTABLISH THE ALIGNMENT INVARIANT, because on Darwin x86_64 there is
-# nothing to inherit it from. MEASURED ON REAL HARDWARE (ach, Darwin 22.6.0 x86_64): the
-# process entry rsp parity varies with the byte count of the argv/env string area. One
-# binary, renamed and run under different env padding, reports both parities:
-#     ./_l   -> 8   ./_lt  -> 8   ./_ltxx -> 0   /tmp/csa2 -> 0
-#     PADVAR=x ./_lt -> 8        PADVAR=xxxxxxx ./_lt -> 0
-# A 20-argv0-length x 16-env-pad sweep of a naked `(rsp+8)&15` probe splits 160/160, and
-# it tracks the PARKED ENTRY rsp (`r15 & 15`) row for row — so the misalignment at every
-# call site was the kernel's entry parity, propagated unchanged. The same sweep is 320/320
-# aligned on Linux ELF (ABI-guaranteed) and 320/320 on ecb (aarch64, architecturally).
-# Bite 2's premise-check recorded the Mach-O entry as "kernel-aligned" and left it alone;
-# that is why the new crossos gate passed here and failed on ach.
-#
-# This is the THIRD base-alignment defect in this release (PE, UEFI, Mach-O), and the rule
-# the three share: a landing must ESTABLISH the invariant, never inherit it. AFTER the r15
-# park, never before — the park is what keeps argc/argv reachable once rsp moves.
-# MUST match main_x86_macho.cyr byte-for-byte (cross == native self-host). CHANGELOG [6.6.5]
-if (_TARGET_MACHO == 1) { EALIGN_RSP_16(S); }   # and rsp, -16   (48 83 E4 F0)
-# v6.1.32: agnos argv — same SysV init stack as x86-macho ([rsp]=argc, inline
-# argv/envp), same r15 park at the landing. Done HERE (before EMIT_GVAR_INITS)
-# so a call-bearing top-level initializer `var r = main();` — emitted INSIDE the
-# gvar-init block — can't run main() before the capture. The old v6.1.14 `call
-# _agnos_capture_rsp` was emitted AFTER EMIT_GVAR_INITS (below), so for that
-# entry shape main() ran with _agnos_init_rsp still 0 → argc()==0 (attn11 issue
-# 2026-06-10-cyrius-agnos-capture-after-gvar-init-call). r15 is reserved from
-# regalloc (parse/fn/def.cyr cap on _TARGET_AGNOS==1); lib/args_agnos.cyr reads it.
-if (_TARGET_AGNOS == 1) { E3(S, 0xE78949); }   # mov r15, rsp   (49 89 E7)
-# 6.7.21: Linux argv / envp — the entry rsp ([rsp]=argc, inline argv, NULL, envp) stored into the
-# stdlib anchor `_args_sp0` (lib/syscalls_linux_common.cyr) as a Linux executable's FIRST landing
-# code, so lib/args.cyr and getenv read the initial stack, not /proc/self/cmdline / environ (a chroot
-# without /proc, a process with no free fd). Before EMIT_GVAR_INITS, for 6.1.32's reason (a
-# `var r = main();` initializer runs inside that block). A global, not a parked register: a `shared;`
-# .so has no landing, so a register would hold the host's value; its anchor stays 0 and the stdlib
-# falls back to /proc. Only when the program declares the anchor (found by name, as `main` is): a
-# program without the stdlib emits nothing; the compiler's own source declares it too
-# (src/common/util.cyr), for its flags and knobs. rcx is free at the landing. CHANGELOG [6.7.21]
-if (_TARGET_MACHO == 0 && _TARGET_PE == 0 && _TARGET_AGNOS == 0 && L64(S + 0x18FCA0) == 0) {
-    var _sp0_vi = _find_gvar_by_name(S, "_args_sp0", 9);
-    if (_sp0_vi >= 0) {
-        _EVRCX(S, _sp0_vi);   # rcx = &_args_sp0   (movabs; lea [rip+] under --pie)
-        E3(S, 0x218948);      # mov [rcx], rsp     (48 89 21)
-    }
-}
-
-# v5.11.52: under CYRIUS_TARGET_EFI=1, save firmware-supplied entry
-# args (RCX = ImageHandle, RDX = SystemTable per UEFI MS x64 ABI)
-# into callee-saved R14/R15 BEFORE any user emit fires. EMIT_GVAR_INITS
-# and top-level statements emit instructions that clobber RAX/RCX
-# (e.g. `mov rcx, &gvar; mov [rcx], rax`). R14/R15 are callee-saved
-# in both SysV and MS x64 — cyrius's emit machinery preserves them
-# across all per-byte and per-call sequences, so they survive
-# everything up to the efi_main call below.
-#
-# v5.11.53: REX prefix was wrong at v5.11.52 ship. MR-form `mov r/m, r`
-# encodes dst in the r/m field; to extend dst to r14/r15 needs REX.B,
-# not REX.R. v5.11.52 emitted REX `0x4C` (W+R) which is correct for
-# the RESTORE direction below (r14/r15 as source → reg field → REX.R)
-# but WRONG for the SAVE here (r14/r15 as destination → r/m field →
-# REX.B). Decoded, `4C 89 CE` was `mov rsi, r9` not `mov r14, rcx`.
-# Correct prefix is `0x49` (W+B). Filed at
-# docs/development/issues/archived/2026-05-13-efi-main-trampoline-save-rex-wrong.md;
-# gnoboot's first call inside efi_main NULL-deref'd CR2=0 because
-# RCX/RDX restored from uninitialized R14/R15 (which had the
-# AF-pattern OVMF uses for unallocated memory).
-# Bytes: 49 89 CE  (mov r14, rcx) ; 49 89 D7  (mov r15, rdx)
-if (_TARGET_EFI_APPLICATION == 1) {
-    # v5.11.54: byte-literal save replaced with named ops. The
-    # v5.11.52 ship had `EB(S, 0x4C)` here which silently encoded
-    # `mov rsi, r9` instead of `mov r14, rcx` — see CHANGELOG
-    # [5.11.53] postmortem. Named ops put the REX bit in the op
-    # name, so future encoding bugs surface at compile-time review
-    # (wrong op name) instead of slipping past as numeric typos.
-    EMOV_R14_RCX(S);
-    EMOV_R15_RDX(S);
-}
+# THE LANDING — every target's entry bytes before the gvar inits (the UEFI rsp park, the PE / UEFI
+# alignment seed, the x86 Mach-O and agnos init-stack parks, the Linux args anchor store, the UEFI
+# argument save), from the ONE emitter src/main_win.cyr and src/main_x86_macho.cyr call too:
+# `_x86_landing` (src/backend/x86/emit.cyr), where each one's reason is kept. CHANGELOG [6.6.5] [6.7.21]
+_x86_landing(S);
 
 # In object mode AND shared mode, wrap top-level code as a callable
 # function (_cyrius_init). Object mode: linked binaries call it after
@@ -1509,7 +1396,7 @@ if (_init_km == 1) {
     EMIT_GVAR_INITS(S);
 } else {
     # v6.4.59: the x86-macho argv/env capture is done by the r15 landing park at
-    # the entry (main.cyr's macho park + main_x86_macho.cyr's), BEFORE the
+    # the entry (`_x86_landing`'s macho park, on both x86 Mach-O paths), BEFORE the
     # gvar-inits — the same fix agnos got in v6.1.32. The old post-gvar-init `call
     # _macho_capture_args` / `call _agnos_capture_rsp` here was wrong: a top-level
     # `var r = main(); syscall(60, r)` (cyrfmt/cyrlint/cyrdoc + the cyrius wrapper)

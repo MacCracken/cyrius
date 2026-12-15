@@ -1,0 +1,15 @@
+object;
+# 6.7.21 (a31): an `object;` unit that includes the stdlib. Its target arms are chosen by the compiler's
+# predefines, so the Windows-hosted compiler's ELF mode (CYRIUS_TARGET_WIN=0) must predefine
+# CYRIUS_TARGET_LINUX as cycc does: then its .o is the Linux compiler's byte for byte and names the args
+# anchor `_args_sp0` (lib/syscalls_linux_common.cyr). With the Windows arms it named none and getenv
+# answered unset. pe_hosted_elf_object.sh compares the two .o files.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+fn stdlib_obj_home_set(): i64 {
+    if (getenv("HOME") != 0) { return 1; }
+    return 0;
+}

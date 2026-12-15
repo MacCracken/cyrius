@@ -1,6 +1,8 @@
 #!/bin/sh
 # pe_hosted_elf_object.sh — 6.6.10. The Windows-hosted compiler emits an ELF object (`object;`
 # with CYRIUS_TARGET_WIN=0) byte-identical to the Linux one, and EMITELF_OBJ uses no raw brk.
+# 6.7.21 (a31): and in every output mode it writes the program cycc writes for that target — its
+# ELF, Mach-O and UEFI images equal the Linux compiler's, stdlib included (rows 3 – 6).
 #
 # THE BUG. EMITELF_OBJ (src/backend/x86/fixup.cyr) extended brk for its scratch tables, on the
 # stale premise "Compiler has no alloc()". It was the last raw brk in shared x86 code:
@@ -19,11 +21,31 @@
 #      writes an .o byte-identical to the Linux compiler's for the same fixture. The Linux .o
 #      must itself be an ELF relocatable (anti-vacuous: two empty files are equal too). anchor.cyr
 #      declares the args anchor, so its .o carries the anchor's symbol (6.7.21, a27: EMITELF_OBJ's
-#      symbol table is shared by both hosts) — its Linux .o must name `_args_sp0`.
+#      symbol table is shared by both hosts) — its Linux .o must name `_args_sp0`. stdlib_obj.cyr
+#      includes the stdlib (6.7.21, a31): its arms follow the compiler's predefines, so its .o
+#      matches only when cycc.exe's ELF mode predefines CYRIUS_TARGET_LINUX as cycc does, and both
+#      .o files name the stdlib's `_args_sp0`. (anchor.cyr declares the anchor itself, which is why
+#      the predefine bug stayed green here.)
+#   4  under wine: the ELF EXECUTABLE — the a31 filing's repro, verbatim (lib/io.cyr's getenv):
+#      cycc.exe with CYRIUS_TARGET_WIN=0 writes the Linux compiler's image byte for byte, and it
+#      prints `hi` and `home` and exits 7 (the Windows arm's getenv answered unset: no `home`).
+#      Anti-vacuous: the Linux build prints the same.
+#   5  under wine: the x86 Mach-O mode (CYRIUS_MACHO=1) writes the Linux compiler's Mach-O of the
+#      same source — CYRIUS_TARGET_MACOS, SysV codegen and the landing's r15 park — where it wrote
+#      one built from the Windows stdlib arms with Win64 codegen ("syscall 61465 not routed").
+#   6  under wine: the UEFI mode (CYRIUS_TARGET_EFI=1) writes the Linux compiler's image of
+#      programs/efi_probe.cyr (the landing's ImageHandle / SystemTable save, `_x86_landing`).
 # MUTATION (6.6.10, built and run): restore the brk pair → row 1 reports 2 warnings, row 2
 # names the line, row 3 fails every fixture with the brk error — RED on all three.
+# MUTATION (6.7.21, a31, built and run): src/main_win.cyr's predefines back to the unconditional
+# CYRIUS_TARGET_WIN before the format switches → row 3 fails stdlib_obj (no `_args_sp0`), row 4
+# prints no `home` and differs from the Linux image, row 5 differs — RED. The landing back to its
+# two inline lines (no `_x86_landing`) → rows 4 – 6 differ — RED.
 # HARDWARE: measured on real cass at 6.6.10 (cycc.exe, CYRIUS_TARGET_WIN=0, object; → .o
-# identical to Linux); wine is the local approximation.
+# identical to Linux); wine is the local approximation. 6.7.21 (a31), on cass: cycc.exe's ELF of
+# the repro, stdlib_obj's .o, the repro's Mach-O (CYRIUS_MACHO=1) and efi_probe's UEFI image are
+# the Linux compiler's byte for byte; that ELF prints `hi` / `home`, rc 7, on Linux, and that
+# Mach-O prints the same on ach (real Intel macOS), where the pre-fix cycc.exe's Mach-O exited 139.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -70,6 +92,7 @@ else
   else
     export WINEPREFIX="$WP" HOME="$WHM" XDG_CACHE_HOME="$WHM/.cache" WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d'
     nfx=0
+    nan=0
     for fx in tests/fixtures/linker/*.cyr; do
       grep -q '^object;' "$fx" || continue
       nfx=$((nfx + 1))
@@ -78,15 +101,72 @@ else
       if [ "$(head -c 4 "$T/$b.lin.o" | od -An -tx1 | tr -d ' ')" != "7f454c46" ] || [ "$(od -An -tu1 -j16 -N1 "$T/$b.lin.o" | tr -d ' ')" != "1" ]; then
         _bad "$b: the Linux compiler's output is not an ELF relocatable (anti-vacuous)"; continue
       fi
-      if [ "$b" = anchor ] && ! grep -q _args_sp0 "$T/$b.lin.o"; then
-        _bad "anchor: the Linux .o names no _args_sp0 (the args anchor's symbol, 6.7.21)"; continue
+      if [ "$b" = anchor ] || [ "$b" = stdlib_obj ]; then
+        nan=$((nan + 1))
+        if ! grep -q _args_sp0 "$T/$b.lin.o"; then
+          _bad "$b: the Linux .o names no _args_sp0 (the args anchor's symbol, 6.7.21)"; continue
+        fi
       fi
       rc=0; CYRIUS_TARGET_WIN=0 wine "$T/cycc.exe" < "$fx" > "$T/$b.pe.o" 2> "$T/$b.pe.err" || rc=$?
       if [ "$rc" -ne 0 ]; then _bad "$b: cycc.exe (CYRIUS_TARGET_WIN=0) rc $rc — $(grep -m1 '^error' "$T/$b.pe.err")"
+      elif [ "$b" = stdlib_obj ] && ! grep -q _args_sp0 "$T/$b.pe.o"; then
+        _bad "stdlib_obj: the Windows-hosted .o names no _args_sp0 — its ELF mode compiled the stdlib's Windows arms (a31)"
       elif ! cmp -s "$T/$b.lin.o" "$T/$b.pe.o"; then _bad "$b: the Windows-hosted .o differs from the Linux .o"
       else pass=$((pass + 1)); fi
     done
-    [ "$nfx" -ge 5 ] || _bad "only $nfx object fixtures under tests/fixtures/linker (floor 5)"
+    [ "$nfx" -ge 6 ] || _bad "only $nfx object fixtures under tests/fixtures/linker (floor 6)"
+    [ "$nan" -eq 2 ] || _bad "the anchor fixtures anchor.cyr and stdlib_obj.cyr: $nan of 2 found"
+
+    # ── row 4: the ELF executable, stdlib included — the a31 filing's repro, verbatim ──────────
+    cat > "$T/h.cyr" <<'XH'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+print("hi\n", 3); var e = getenv("HOME"); if (e != 0) { print("home\n", 5); } syscall(SYS_EXIT, 7);
+XH
+    printf 'hi\nhome\n' > "$T/h.want"
+    "$CC" < "$T/h.cyr" > "$T/h.lin" 2> /dev/null && chmod +x "$T/h.lin"
+    rc=0; "$T/h.lin" > "$T/h.lin.out" 2> /dev/null || rc=$?
+    if [ "$rc" -ne 7 ] || ! cmp -s "$T/h.lin.out" "$T/h.want"; then
+      _bad "the repro's Linux build: rc $rc, stdout '$(tr '\n' ' ' < "$T/h.lin.out")' (anti-vacuous: want 'hi home', rc 7)"
+    else
+      rc=0; CYRIUS_TARGET_WIN=0 wine "$T/cycc.exe" < "$T/h.cyr" > "$T/h.elf" 2> "$T/h.elf.err" || rc=$?
+      if [ "$rc" -ne 0 ]; then _bad "the repro: cycc.exe (CYRIUS_TARGET_WIN=0) rc $rc — $(grep -m1 '^error' "$T/h.elf.err")"
+      else
+        chmod +x "$T/h.elf"
+        rc=0; "$T/h.elf" > "$T/h.elf.out" 2> /dev/null || rc=$?
+        if [ "$rc" -ne 7 ] || ! cmp -s "$T/h.elf.out" "$T/h.want"; then
+          _bad "the repro's ELF from cycc.exe: rc $rc, stdout '$(tr '\n' ' ' < "$T/h.elf.out")' (want 'hi home', rc 7 — no 'home' is getenv's Windows arm)"
+        elif ! cmp -s "$T/h.lin" "$T/h.elf"; then _bad "the repro's ELF from cycc.exe differs from the Linux compiler's"
+        else pass=$((pass + 1)); fi
+      fi
+    fi
+
+    # ── row 5: the x86 Mach-O mode writes the Linux compiler's Mach-O ────────────────────────
+    CYRIUS_MACHO=1 "$CC" < "$T/h.cyr" > "$T/h.mac.lin" 2> /dev/null
+    if [ "$(head -c 4 "$T/h.mac.lin" | od -An -tx1 | tr -d ' ')" != "cffaedfe" ]; then
+      _bad "the repro under CYRIUS_MACHO=1: the Linux compiler wrote no Mach-O (anti-vacuous)"
+    else
+      rc=0; CYRIUS_MACHO=1 wine "$T/cycc.exe" < "$T/h.cyr" > "$T/h.mac.pe" 2> "$T/h.mac.err" || rc=$?
+      if [ "$rc" -ne 0 ]; then _bad "the repro: cycc.exe (CYRIUS_MACHO=1) rc $rc — $(grep -m1 '^error' "$T/h.mac.err")"
+      elif ! cmp -s "$T/h.mac.lin" "$T/h.mac.pe"; then
+        nr=$(grep -c 'not routed' "$T/h.mac.err" || true)
+        if [ "$nr" -gt 0 ]; then _bad "the repro's Mach-O from cycc.exe differs from the Linux compiler's ($nr 'syscall not routed' warnings: it compiled the stdlib's Windows arms)"
+        else _bad "the repro's Mach-O from cycc.exe differs from the Linux compiler's"; fi
+      else pass=$((pass + 1)); fi
+    fi
+
+    # ── row 6: the UEFI mode writes the Linux compiler's image ───────────────────────────────
+    CYRIUS_TARGET_EFI=1 "$CC" < programs/efi_probe.cyr > "$T/efi.lin" 2> /dev/null
+    if [ "$(head -c 2 "$T/efi.lin")" != "MZ" ]; then _bad "efi_probe under CYRIUS_TARGET_EFI=1: the Linux compiler wrote no PE (anti-vacuous)"
+    else
+      rc=0; CYRIUS_TARGET_EFI=1 wine "$T/cycc.exe" < programs/efi_probe.cyr > "$T/efi.pe" 2> "$T/efi.err" || rc=$?
+      if [ "$rc" -ne 0 ]; then _bad "efi_probe: cycc.exe (CYRIUS_TARGET_EFI=1) rc $rc — $(grep -m1 '^error' "$T/efi.err")"
+      elif ! cmp -s "$T/efi.lin" "$T/efi.pe"; then _bad "efi_probe's UEFI image from cycc.exe differs from the Linux compiler's"
+      else pass=$((pass + 1)); fi
+    fi
     _wine_down; rm -rf "$T/wp"
   fi
 fi
@@ -94,5 +174,5 @@ fi
 if [ "$fail" -ne 0 ]; then echo "FAIL pe_hosted_elf_object: $fail row(s) red, $pass green"; exit 1; fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: pe_hosted_elf_object — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects match Linux byte for byte"
+echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O and UEFI image match Linux byte for byte"
 exit 0

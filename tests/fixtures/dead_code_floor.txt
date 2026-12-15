@@ -7,14 +7,9 @@
 # passes only the x86 backend drives, PE- or Mach-O-only emitters, ...) — except TS_PEEKLINE,
 # which tests/tcyr/frontend/ts_lex_combined.tcyr calls.
 EADD_RSP_IMM8 win x86m
-EALIGN_RSP_16 win
-EMOV_R14_RCX win x86m
-EMOV_R15_RDX win x86m
 EMOV_RCX_R14 win x86m
 EMOV_RDX_R15 win x86m
 EPARK_ARGS_SP0 a64m
-EPARK_EFI_RSP x86m
-ESUB_RSP_IMM8 x86m
 IR_BB_COUNT a64 a64m a64n cx x86m
 IR_BB_FIRST a64 a64m a64n cx x86m
 IR_BB_SUCC0 a64 a64m a64n cx win x86m
