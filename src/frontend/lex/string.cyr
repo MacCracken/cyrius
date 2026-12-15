@@ -489,7 +489,7 @@ fn _lex_assert_atom(S, i, e): i64 {
     var t = TOKTYP(S, i);
     if (t == 1) { return i + 1; }
     if (t != 2) { return i; }
-    if (_is_sizeof_word(S, TOKVAL(S, i)) != 1) {
+    if (_lex_size_word(S, TOKVAL(S, i)) == 0) {
         if (TOKTYP(S, i + 1) == 41) { if (TOKTYP(S, i + 2) == 2) { return i + 3; } }
         return i + 1;
     }
@@ -506,6 +506,12 @@ fn _lex_assert_atom(S, i, e): i64 {
         j = j + 1;
     }
     return j;
+}
+# 1 = `sizeof`, or `offsetof` (6.7.21, D7: an atom of its whole parentheses as well, so an `#assert offsetof(T, f) ==
+# 40, "m"` finds its message), by name: the lexer knows no scope, and a parenthesised call is one atom either way.
+fn _lex_size_word(S, noff): i64 {
+    if (_is_sizeof_word(S, noff) == 1) { return 1; }
+    return _noff_is(S, noff, "offsetof", 8);
 }
 # A string token value's bytes: the pool, or the side table for a directive message (bit 30).
 fn _lit_ptr(S, v): i64 {

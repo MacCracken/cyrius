@@ -1118,7 +1118,7 @@ fn _tp_warn_gv(S, slot, st): i64 {
     if (slot < 0) { return 0; }
     if (GVTYPE(S, slot) >= 0) { return 0; }
     if (_ann_said(S, _tp_decl_var(S, st), st) == 1) { return 0; }   # 6.7.17: its annotation was refused (`_ann_said`)
-    if (GPSC(S) != 0) { return 0; }
+    if (GPSC(S) != 0) { if (_scv_err == 0) { _tps_warn_g(S, slot, st); } return 0; }   # 6.7.21: a `*T` stepped
     if (_scv_err == 1) { return 0; }
     if (_tn_seen_at(S, st) == 1) { return 0; }
     if (_tp_call_pointee(S, st, _gv_ptr_sid(S, slot)) == 1) { return 0; }   # 6.7.16: a `: Str` call into a `*Str`
@@ -1139,17 +1139,116 @@ fn _tp_decl_var(S, st): i64 {
 # warning, unless the line is refused — at its call (D14, `_ptr_refd_ti`) or inside its initialiser (`_scv_err`, as
 # the zone's `_tp_warn_gv` asks): `var X: *P3 = mk3();` after the first statement, a struct result over 16 B with no
 # frame, said "assigning non-pointer to typed pointer" beside its one refusal. CHANGELOG [6.7.14]
-fn _tp_warn_decl(S, ann, st): i64 {
+# 6.7.21: `ps` the declaration's step; a value that carries a step of its own is judged as a `*T` stepped (`_tps_warn`).
+fn _tp_warn_decl(S, ann, st, ps): i64 {
     if (_ptr_refd_ti == ann) { return 0; }
     if (_scv_err == 1) { return 0; }
+    if (GPSC(S) != 0) { return _tps_warn(S, st, GTI(S), _ptr_ann_sid_tp(S, ann), _ps_step(ps)); }
     if (_tp_call_pointee(S, st, _ptr_ann_sid_tp(S, ann)) == 1) { return 0; }   # 6.7.16: a `: Str` call into a `*Str`
     return _tp_warn(S, st);
 }
 # `_PARSE_STMT_IMPL`'s assignment to a `*T` global `gvi` (the value at `st`, the cursor past it): the warning, unless
 # the value is a `: Str` call into a `*Str` global. CHANGELOG [6.7.16]
-fn _tp_warn_gasg(S, gvi, st): i64 {
+# 6.7.21: `aps` the value's step; one that carries a step is judged as a `*T` stepped (`_tps_warn`).
+fn _tp_warn_gasg(S, gvi, st, aps): i64 {
+    if (aps != 0) { return _tps_warn_g(S, gvi, st); }
     if (_tp_call_pointee(S, st, _gv_ptr_sid(S, gvi)) == 1) { return 0; }
     return _tp_warn(S, st);
+}
+# ... and to a `*T` local or parameter `li` (6.7.21: `aps` as above).
+fn _tp_warn_asg(S, li, st, aps): i64 {
+    if (aps != 0) { return _tps_warn_loc(S, li, st); }
+    return _tp_warn(S, st);
+}
+# ⛔ 6.7.21 — A `*T` STEPPED AND STORED INTO A `*U` OF ANOTHER RECORD WARNS (issues/2026-12-02-field-offset-advice-is-
+# wrong-for-a-typed-pointer.md, the issue's warning (i), with the user's D7, 2026-12-14). `p + n` steps n records of T
+# (6.7.15's D23 A), so `var q: *Q4 = p + 36;` with `p: *Bone` is 36 Bones on — nearly always a byte offset meant (a
+# field's: `offsetof(Bone, rot)` added to an untyped copy of p), and it was silent. At the sites D18 (a)'s warning
+# covers — a declaration, a declaration-zone global's replay, an assignment to a `*U` local, parameter or global, a for
+# step — when the value [st, e), under any parentheses, is a `*T` plus or minus an integer (`_hl_psid`: T a struct; `p
+# - q` is a distance, no pointer) and the destination's U (`usid`, its step `ustep`) is another struct, or no struct of
+# T's size. At the `+` / `-`. Warning text only: what compiles and what it computes are unchanged. CHANGELOG [6.7.21]
+fn _tps_warn(S, st, e, usid, ustep): i64 {
+    if (st < 0) { return 0; }
+    if (_panic == 1) { return 0; }
+    if (_err_n != _flt_en) { return 0; }
+    var a = _ie_unparen(S, st, e);
+    var pe = _ie_pe;
+    var k = _hl_addop(S, a, pe);
+    if (k <= a) { return 0; }
+    var tsid = _hl_psid(S, a, pe);
+    if (tsid <= 0) { return 0; }
+    if (usid == tsid) { return 0; }
+    if (usid <= 0) {
+        if (ustep <= 0) { return 0; }
+        if (ustep == STRUCTSZ(S, tsid - 1)) { return 0; }
+    }
+    if (_tps_step0(S, a, k, pe) == 1) { return 0; }   # `p + 0` is `p`, unstepped
+    return _tps_say(S, k, tsid, usid, ustep, _tps_nm(S, a, k, pe));
+}
+# 1 = the operand of the `+` / `-` at k that `_hl_psid` does not type is the literal 0 (`_ie_zero`): no step taken.
+fn _tps_step0(S, a, k, pe): i64 {
+    if (_hl_psid(S, a, k) > 0) { return _ie_zero(S, k + 1, pe); }
+    return _ie_zero(S, a, k);
+}
+# The name the advice copies: the operand of the `+` / `-` at k in [a, pe) that `_hl_psid` types (the left one when it
+# does, else the right: `i + p`, `i +% p`), when it is one name under any parentheses; -1 otherwise (`p`). The advice
+# named the right operand of any `+` whose right side was one name, so `p + i` said `var a = i;`. CHANGELOG [6.7.21]
+fn _tps_nm(S, a, k, pe): i64 {
+    var b = a;
+    var e = k;
+    if (_hl_psid(S, a, k) <= 0) { b = k + 1; e = pe; }
+    b = _ie_unparen(S, b, e);
+    if (_ie_pe != b + 1) { return 0 - 1; }
+    if (TOKTYP(S, b) != 2) { return 0 - 1; }
+    return TOKVAL(S, b);
+}
+# The warning at the operator token k: T `tsid` stepped, stored into U (`usid`, else a pointer of step `ustep`); `nm`
+# the `*T` operand's name when it is one (-1: `p`).
+fn _tps_say(S, k, tsid, usid, ustep, nm): i64 {
+    if (_warn_seen(k, "_tps_say", tsid) == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, k);
+    _ew("warning:", 8);
+    _err_head(S);
+    PRSTR(": '*");
+    _sn_pr(S, tsid);
+    PRSTR("' ");
+    if (TOKTYP(S, k) == 7 || TOKTYP(S, k) == 116) { PRSTR("-"); } else { PRSTR("+"); }
+    PRSTR(" n steps n whole records (");
+    PRNUM(STRUCTSZ(S, tsid - 1));
+    PRSTR(" bytes each), stored into ");
+    if (usid > 0) {
+        PRSTR("a '*");
+        _sn_pr(S, usid);
+        PRSTR("'");
+    } else {
+        PRSTR("a pointer to ");
+        PRNUM(ustep);
+        PRSTR("-byte elements");
+    }
+    PRSTR(" - for a field's address add `offsetof(");
+    _sn_pr(S, tsid);
+    PRSTR(", f)` to an untyped copy (`var a = ");
+    if (nm >= 0) { PRSTR(S + 0xEC00000 + nm); } else { PRSTR("p"); }
+    PRSTR("; a + offsetof(");
+    _sn_pr(S, tsid);
+    PRSTR(", f)`)\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    return 0;
+}
+# ... into a `*U` local or parameter `li` (an assignment's, a for step's): its struct and step.
+fn _tps_warn_loc(S, li, st): i64 {
+    if (GLPTRP(S, li) == 0) { return 0; }
+    var lt = GLTYPE(S, li);
+    var usid = 0;
+    if (lt < 0) { if (lt > 0 - 2048) { usid = 0 - lt; } }
+    return _tps_warn(S, st, GTI(S), usid, _slot_ptr_step(S, li));
+}
+# ... into a `*U` global `gvi`.
+fn _tps_warn_g(S, gvi, st): i64 {
+    return _tps_warn(S, st, GTI(S), _gv_ptr_sid(S, gvi), _ps_step(_gv_ptr_word(S, gvi)));
 }
 # ⛔ 6.7.16 — A `: Str` CALL INTO A `*Str` IS ITS POINTER. A fn or method declared `: Str` returns the header's address
 # (a `Str` is a handle: `_rcv_big`), which is what a `*Str` holds, so `var p: *Str = str_from(..);`, a zone

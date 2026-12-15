@@ -1,0 +1,176 @@
+# offsetof.tcyr — 6.7.21 (the user's D7, 2026-12-14): `offsetof(T, f)` is a field's byte offset, a compile-time
+# integer as sizeof(T) is, taking a field path through inline struct fields (issues/2026-12-02-field-offset-advice-is-
+# wrong-for-a-typed-pointer.md).
+#
+# Rows: Bone's offsets (0 / 8 / 16 / 20 / 24 / 36 / 40 for rot.y) and the packed layout the field accesses use (a
+# write through each field read back at its offset); nested paths three deep, a union member, a generic struct
+# instance (`Box<Q4>`); every place sizeof is taken — an expression in a fn and at top level, a const, an enum value,
+# an array size, a case label, an `#assert`; a generic fn's T at its instance, and a path through a field typed by T
+# inside a generic struct's arguments (`Box<T>`'s `v.z`, `Pair<i64, T>`, `Box<Box<T>>`, `Out<T>`'s `w: In<T>`) at the
+# struct instance, while a path that never steps past T keeps its i64 instance; and the filed repro's write done right:
+# `var a = p; store32(a + offsetof(Bone, rot.y), ..)` lands in bone 0, not bone 40 — and the handle and value
+# spellings the refusal's advice names (`h + offsetof(..)`, `&o + offsetof(..)`).
+#
+# CROSS-HOST: the value is a constant the frontend folds, but the field stores it is checked against run through each
+# backend's field addressing; run on ecb / ach (Mach-O), cass (PE) and pi (aarch64) by the release gate.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+
+struct V3 { x: f32; y: f32; z: f32; }
+struct Q4 { x: f32; y: f32; z: f32; w: f32; }
+struct Bone { id; parent; length: f32; mass: f32; pos: V3; rot: Q4; }   # 52 bytes; rot.y at byte 40
+
+struct P2 { x: i32; y: u8; }
+struct W { a: u8; b: i32; c: u16; d; e: P2; g: u8; }
+struct L3 { q: Q4; }
+struct L2 { pad: u8; l: L3; }
+struct L1 { k: u16; m: L2; }
+union UU { a; b: u8; }
+struct WU { k; u: UU; t; }
+struct Box<T> { v: T; n; }
+struct Pair<A, B> { a: A; b: B; }
+struct In<P> { k; v: P; }
+struct Out<P> { h: u8; w: In<P>; }
+
+const K_ROTY = offsetof(Bone, rot.y);
+enum BoneOff { POS = offsetof(Bone, pos), ROT = offsetof(Bone, rot), AFTER }
+var TOPK = offsetof(Bone, mass);
+#assert offsetof(Bone, rot.y) == 40, "offsetof(Bone, rot.y) is 40"
+#assert offsetof(L1, m.l.q.w) == 2 + 1 + 12, "offsetof(L1, m.l.q.w)"
+
+fn rot_y_at<T>(): i64 { return offsetof(T, rot.y); }
+# 6.7.21 (the review's find): a path through a field typed by T inside a generic struct's arguments, judged at the
+# instance — the i64 base has no `v.z` (these were refused at the definition, "field 'v' of 'Box' is not a struct").
+fn box_vz<T>(): i64 { return offsetof(Box<T>, v.z); }
+fn pair_bz<T>(): i64 { return offsetof(Pair<i64, T>, b.z); }
+fn box2_vvz<T>(): i64 { return offsetof(Box<Box<T>>, v.v.z); }
+fn out_wvz<T>(): i64 { return offsetof(Out<T>, w.v.z); }
+fn box_n<T>(): i64 { return offsetof(Box<T>, n); }            # no hop past T: an i64 instance
+fn pair_tq<T>(): i64 { return offsetof(Pair<T, Q4>, b.z); }   # a hop through Q4, not T: an i64 instance
+fn rot_y_bits<T>(p: *T): i64 {
+    var a = p;
+    return load32(a + offsetof(T, rot.y));
+}
+# The filed repro's writer, done the way the corrected advice says: an untyped copy plus the byte offset.
+fn set_rot_y(p: *Bone, bits): i64 {
+    var a = p;
+    store32(a + offsetof(Bone, rot.y), bits);
+    return 0;
+}
+fn case_of(n): i64 {
+    switch (n) {
+        case offsetof(Bone, pos): return 1;
+        case offsetof(Bone, rot): return 2;
+        default: return 0;
+    }
+    return 0;
+}
+
+alloc_init();
+
+assert_eq(offsetof(Bone, id), 0, "Bone.id at 0");
+assert_eq(offsetof(Bone, parent), 8, "Bone.parent at 8");
+assert_eq(offsetof(Bone, length), 16, "Bone.length (f32) at 16");
+assert_eq(offsetof(Bone, mass), 20, "Bone.mass (f32) at 20");
+assert_eq(offsetof(Bone, pos), 24, "Bone.pos (V3) at 24");
+assert_eq(offsetof(Bone, rot), 36, "Bone.rot (Q4) at 36");
+assert_eq(offsetof(Bone, rot.y), 40, "Bone.rot.y at 40");
+assert_eq(offsetof(Bone, pos.z), 32, "Bone.pos.z at 32");
+assert_eq(offsetof(Bone, rot.w) + 4, sizeof(Bone), "Bone.rot.w is its last 4 bytes");
+
+assert_eq(offsetof(W, b), 1, "W.b (i32) after a u8: packed at 1");
+assert_eq(offsetof(W, c), 5, "W.c (u16) at 5");
+assert_eq(offsetof(W, d), 7, "W.d at 7");
+assert_eq(offsetof(W, e.y), 19, "W.e.y (P2's u8) at 15 + 4");
+assert_eq(offsetof(W, g), 20, "W.g at 20");
+assert_eq(offsetof(L1, m.l.q.w), 15, "L1.m.l.q.w, three hops: 2 + 1 + 12");
+assert_eq(offsetof(WU, u), 8, "WU.u (a union) at 8");
+assert_eq(offsetof(WU, u.b), 8, "WU.u.b: every union member at its union's offset");
+assert_eq(offsetof(WU, t), 16, "WU.t after the 8-byte union");
+assert_eq(offsetof(Box<Q4>, n), 16, "Box<Q4>.n after the instance's Q4");
+assert_eq(offsetof(Box<Q4>, v.z), 8, "Box<Q4>.v.z");
+
+assert_eq(K_ROTY, 40, "a const: offsetof(Bone, rot.y)");
+assert_eq(BoneOff.POS, 24, "an enum value: offsetof(Bone, pos)");
+assert_eq(BoneOff.ROT, 36, "an enum value: offsetof(Bone, rot)");
+assert_eq(BoneOff.AFTER, 37, "the enum's next value counts on from it");
+assert_eq(TOPK, 20, "a top-level initialiser: offsetof(Bone, mass)");
+assert_eq(case_of(24), 1, "a case label: offsetof(Bone, pos)");
+assert_eq(case_of(36), 2, "a case label: offsetof(Bone, rot)");
+assert_eq(case_of(40), 0, "a case label: no other offset matches");
+assert_eq(rot_y_at<Bone>(), 40, "a generic's T at its instance: offsetof(T, rot.y) at Bone");
+assert_eq(box_vz<Q4>(), 8, "offsetof(Box<T>, v.z) at T = Q4");
+assert_eq(pair_bz<Q4>(), 16, "offsetof(Pair<i64, T>, b.z) at T = Q4: b after the i64, z at 8");
+assert_eq(box2_vvz<Q4>(), 8, "offsetof(Box<Box<T>>, v.v.z) at T = Q4");
+assert_eq(out_wvz<Q4>(), 17, "offsetof(Out<T>, w.v.z), w an In<T>, at T = Q4: 1 + 8 + 8");
+assert_eq(box_n<i64>() * 100 + box_n<Q4>(), 816, "offsetof(Box<T>, n): 8 at i64, 16 at Q4");
+assert_eq(pair_tq<i64>() * 100 + pair_tq<Q4>(), 1624, "offsetof(Pair<T, Q4>, b.z): 16 at i64, 24 at Q4");
+
+fn arr_row(): i64 {
+    var a: i64[offsetof(Q4, z)];   # 8 elements
+    var i = 0;
+    while (i < 8) { a[i] = i * 3; i = i + 1; }
+    return a[7] + a[0];
+}
+assert_eq(arr_row(), 21, "an array size: i64[offsetof(Q4, z)] holds 8 elements");
+
+# The packed layout the field accesses use, read back at the offsets.
+fn layout_row(): i64 {
+    var w: W;
+    memset(&w, 0, sizeof(W));
+    w.a = 0x11;
+    w.b = 0x22334455;
+    w.c = 0x6677;
+    w.d = 0x0102030405060708;
+    w.e.x = 0x0A0B0C0D;
+    w.e.y = 0x5A;
+    w.g = 0x7E;
+    var r = 0;
+    if (load8(&w + offsetof(W, a)) == 0x11) { r = r + 1; }
+    if (load32(&w + offsetof(W, b)) == 0x22334455) { r = r + 1; }
+    if (load16(&w + offsetof(W, c)) == 0x6677) { r = r + 1; }
+    if (load64(&w + offsetof(W, d)) == 0x0102030405060708) { r = r + 1; }
+    if (load32(&w + offsetof(W, e.x)) == 0x0A0B0C0D) { r = r + 1; }
+    if (load8(&w + offsetof(W, e.y)) == 0x5A) { r = r + 1; }
+    if (load8(&w + offsetof(W, g)) == 0x7E) { r = r + 1; }
+    return r;
+}
+assert_eq(layout_row(), 7, "each field written by name is read back at its offsetof");
+
+# The filed repro, written as the corrected advice says: bone 0's rot.y, not bone 40's id.
+fn as_bone(p): *Bone { return p; }
+fn repro_row(): i64 {
+    var bones = alloc(100 * 52);
+    memset(bones, 0, 100 * 52);
+    var b: *Bone = as_bone(bones);
+    set_rot_y(b, 0x40200000);
+    var r = 0;
+    if (load32(bones + 40) == 1075838976) { r = r + 1; }
+    if (load32(bones + 40 * 52) == 0) { r = r + 10; }
+    if (rot_y_bits<Bone>(b) == 1075838976) { r = r + 100; }
+    b.rot.y = 3.0;
+    if (load32(bones + offsetof(Bone, rot.y)) == 0x40400000) { r = r + 1000; }
+    return r;
+}
+assert_eq(repro_row(), 1111, "the repro's write lands in bone 0 (bone 40's id untouched); the field store agrees");
+
+# A handle (its slot holds the address) adds the offset to itself; a struct value to its own address.
+fn handle_row(): i64 {
+    var bones = alloc(2 * 52);
+    memset(bones, 0, 2 * 52);
+    var h: Bone = bones;
+    store64(h + offsetof(Bone, parent), 77);
+    var o: Bone;
+    memset(&o, 0, sizeof(Bone));
+    store64(&o + offsetof(Bone, parent), 99);
+    var r = 0;
+    if (h.parent == 77) { r = r + 1; }
+    if (load64(bones + 8) == 77) { r = r + 10; }
+    if (o.parent == 99) { r = r + 100; }
+    return r;
+}
+assert_eq(handle_row(), 111, "h + offsetof(..) of a handle, &o + offsetof(..) of a value");
+
+var r = assert_summary();

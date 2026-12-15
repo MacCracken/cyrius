@@ -358,6 +358,189 @@ fn _sizeof_ptr(S, asrt): i64 {
     return 0;
 }
 
+# ⛔ 6.7.21 — `offsetof(T, f)` IS A FIELD'S BYTE OFFSET (the user's D7, 2026-12-14; issues/2026-12-02-field-offset-advice-
+# is-wrong-for-a-typed-pointer.md): a compile-time integer as sizeof(T) is, in an expression and in every const context
+# (a const, an enum value, an array size, `#assert`). f is a path through INLINE struct fields — `offsetof(Bone, rot.y)`
+# is rot's offset plus y's in Q4, the packed offsets every field access uses (FIELDOFF). A `*T` / `Str` / `Vec` field is
+# a pointer, its target not inside T: a hop through one is refused by name, as are a hop through a scalar, an unknown
+# field and a T that is no struct or union. T is read as sizeof reads it: a bound type parameter at its instance,
+# `Box<i32>` the instance. NOT a reserved word: the builtin only as `offsetof ( NAME ,` / `offsetof ( NAME <` with NAME
+# no value in scope (`_ofs_at`), so a program's own `offsetof` keeps compiling. `&x.f` stays refused (6.7.13's D3 (b)).
+# CHANGELOG [6.7.21]
+fn _ofs_at(S, ti): i64 {
+    if (TOKTYP(S, ti) != 2) { return 0; }
+    if (TOKTYP(S, ti + 1) != 10) { return 0; }
+    if (_noff_is(S, TOKVAL(S, ti), "offsetof", 8) == 0) { return 0; }
+    var t2 = TOKTYP(S, ti + 2);
+    if (t2 != 2) { if (t2 != 105) { return 0; } }
+    var t3 = TOKTYP(S, ti + 3);
+    if (t3 != 31) { if (t3 != 19) { return 0; } }
+    if (t2 == 105) { return 1; }
+    return 1 - _ofs_is_value(S, TOKVAL(S, ti + 2));
+}
+# 1 = `noff` names a value here — a local, a capture, a local or top-level const, a global, a fn — so `offsetof(noff,
+# ..)` is a call of the program's own fn; a bound type parameter is a type.
+fn _ofs_is_value(S, noff): i64 {
+    if (_tp_resolve(S, noff) != 0) { return 0; }
+    if (GINFN(S) == 1) {
+        if (FINDLOCAL(S, noff) >= 0) { return 1; }
+        if (_hl_capn(S, noff) == 1) { return 1; }
+    }
+    if (_lc_n > 0) { if (_lc_find(S, noff) >= 0) { return 1; } }
+    if (_findvar_core(S, noff) >= 0) { return 1; }
+    if (_cst_find(S, noff) >= 0) { return 1; }
+    if (FINDFN(S, noff) >= 0) { return 1; }
+    return 0;
+}
+# 1 = token `ct` is `offsetof (` and the program declares no fn of that name, so it can only be the builtin (the scans
+# that read a body's tokens outside its scope: `_fnw_pure_intrinsic`).
+fn _ofs_word_at(S, ct): i64 {
+    if (TOKTYP(S, ct + 1) != 10) { return 0; }
+    if (_noff_is(S, TOKVAL(S, ct), "offsetof", 8) == 0) { return 0; }
+    if (FINDFN(S, TOKVAL(S, ct)) >= 0) { return 0; }
+    return 1;
+}
+# The factor's `offsetof(T, f)`, the cursor on its name: the offset, the call consumed.
+fn _ofs_expr(S): i64 {
+    var o = GTI(S) + 1;
+    STI(S, o + 1);
+    var v = _ofs_body(S, _call_close(S, o), 0);
+    _expect_step(S, 11);
+    return v;
+}
+# The operands, the cursor on T (past the `(`; `close` its `)`): the field path's byte offset, the cursor on the `)`;
+# 0 after a refusal (`_ofs_bad`), the cursor put on `close` all the same so the parse stays in step. `asrt` 1 in an
+# `#assert` operand: a refusal keeps the latch, as sizeof's does, so no "#assert failed" follows it.
+var _ofs_bad = 0;
+fn _ofs_body(S, close, asrt): i64 {
+    _ofs_bad = 0;
+    var off = 0;
+    var sid = _ofs_sid(S, asrt);
+    if (sid > 0) {
+        if (PEEKT(S) == 31) {
+            STI(S, GTI(S) + 1);
+            off = _ofs_path(S, sid);
+        } else { _ofs_exp(S, 31); }
+        if (_ofs_bad == 0) { if (PEEKT(S) != 11) { _ofs_exp(S, 11); } }
+    } else { _ofs_bad = 1; }
+    if (_ofs_bad == 0) { return off; }
+    if (sid == 0) { if (asrt == 1) { _panic = 1; } }
+    if (close < GTCNT(S)) { if (TOKTYP(S, close) == 11) { STI(S, close); } }
+    return 0;
+}
+# "expected <t>" at the cursor, in sync (the caller steps to the `)`).
+fn _ofs_exp(S, t): i64 {
+    _ofs_bad = 1;
+    _refuse_in_sync(S);
+    ERR_EXPECT(S, t);
+    return 0;
+}
+# T at the cursor: its struct (1-based; a generic instance for `T<..>`, the `<..>` consumed), the cursor past it; 0 after
+# the refusal — "unknown type 'Nope' in offsetof" (sizeof's words), or a type that is no struct or union; -1 for an
+# unbound type parameter, a generic's i64 base: quietly 0 there, judged at each instance.
+fn _ofs_sid(S, asrt): i64 {
+    var ti = GTI(S);
+    if (PEEKT(S) == 105) { return _ofs_say(S, ti, "offsetof: 'u128'", 0 - 1, _ofs_nsw(), 0 - 1, 0); }
+    var noff = PEEKV(S);
+    var sid = _tp_resolve(S, noff);
+    if (sid == 0) {
+        var c = _tn_resolve_at(S, ti);
+        if (c == 0) {
+            if (asrt == 1) { _tn_refuse(S, ti, " in #assert offsetof", 0 - 1); }
+            else { _tn_refuse(S, ti, " in offsetof", 0 - 1); }
+            return 0;
+        }
+        if (c == _tn_code(4, 7)) { return 0 - 1; }   # an unbound type parameter: a generic's i64 base, judged at each instance
+        sid = _tn_sid(c);
+    }
+    if (sid <= 0) { return _ofs_say(S, ti, "offsetof: ", noff, _ofs_nsw(), 0 - 1, 0); }
+    STI(S, ti + 1);
+    if (PEEKT(S) != 19) { return sid; }
+    var g = _gen_ann_sid(S, FINDSTRUCT(S, noff));
+    if (g > 0) { return g; }
+    return sid;
+}
+fn _ofs_nsw(): i64 { return " is not a struct or union - offsetof(T, f) takes a struct type and a field path"; }
+# The path at the cursor through struct `sid`: `f`, `f.g`, ... — each name a field of the struct before it, each but
+# the last an inline struct (`_ofs_hop`). The sum of the fields' offsets, the cursor past the last name; 0 after the
+# refusal.
+fn _ofs_path(S, sid): i64 {
+    var off = 0;
+    while (sid > 0) {
+        if (PEEKT(S) != 2) {
+            _ofs_exp(S, 2);
+            return 0;
+        }
+        var fti = GTI(S);
+        var fi = FINDFIELD(S, sid - 1, PEEKV(S));
+        if (fi < 0) {   # (no `return f(..)` in a loop: an in-loop tail call keeps a `jmp +0`, jmp_to_next.sh)
+            _ofs_say(S, fti, "unknown field ", PEEKV(S), " on struct ", _ei_sid(sid), 0);
+            return 0;
+        }
+        off = off + FIELDOFF(S, sid - 1, fi);
+        STI(S, fti + 1);
+        if (PEEKT(S) == 41) {
+            sid = _ofs_hop(S, sid, fi, fti);
+            STI(S, GTI(S) + 1);
+        } else { return off; }
+    }
+    return 0;
+}
+# Field fi of struct `sid` (its name at token fti), a path going on past it: the inline struct it holds, else 0 after
+# the refusal — a pointer (`*T`, `Str`, `Vec`: its target is not inside the struct) or a scalar, a tuple or a dyn.
+fn _ofs_hop(S, sid, fi, fti): i64 {
+    var r = _ofs_inl(S, sid, fi);
+    if (r > 0) { return r; }
+    if (r < 0) { return _ofs_say(S, fti, "offsetof: field ", TOKVAL(S, fti), " of ", _ei_sid(sid), " is a pointer - a path steps only through inline struct fields, and a pointer's target is not inside the struct"); }
+    return _ofs_say(S, fti, "offsetof: field ", TOKVAL(S, fti), " of ", _ei_sid(sid), " is not a struct - a path steps only through inline struct fields");
+}
+# Field fi of struct `sid`: the inline struct it holds (its sid), -1 a pointer (`*T`, `Str`, `Vec`), 0 anything else
+# (a scalar, a tuple, a dyn). The refusal's advice asks it too (`_aff_path_ok`, parse/expr/subscript.cyr).
+fn _ofs_inl(S, sid, fi): i64 {
+    var ft = GETFTYPE(S, sid - 1, fi);
+    if (_fld_ps_raw(S, sid - 1, fi) != 0) { return 0 - 1; }
+    if (IS_VEC_FIELD(S, ft) == 1) { return 0 - 1; }
+    if (IS_STR_FIELD(S, ft) == 1) { return 0 - 1; }
+    if (ft <= 0) { return 0; }
+    if (_tup_is(S, ft) == 1) { return 0; }
+    if (_dyn_is(S, ft) == 1) { return 0; }
+    return ft;
+}
+# An offsetof refusal at token `ti`: `a`, 'n1', `b`, 'n2', `c` (a name an ERR_IDENT name — a pool offset or `_ei_sid`,
+# -1 none; a string 0 none), once, latched in sync (the operands are stepped to their `)`). Silent under --syntax-only:
+# a struct may be another file's. 0.
+fn _ofs_say(S, ti, a, n1, b, n2, c): i64 {
+    _ofs_bad = 1;
+    if (_syntax_only == 1) { return 0; }
+    var sv = GTI(S);
+    STI(S, ti);
+    _refuse_in_sync(S);
+    if (_err_once(S, (((a * 31 + n1) * 31 + n2) * 31 + c) * 8 + 3) == 1) {
+        _ew("error:", 6);
+        _err_head(S);
+        _ew(": ", 2);
+        PRSTR(a);
+        _ofs_q(S, n1);
+        if (b != 0) { PRSTR(b); }
+        _ofs_q(S, n2);
+        if (c != 0) { PRSTR(c); }
+        _ew("\n", 1);
+        _err_excerpt(S);
+        _had_error = 1;
+        _panic = 1;
+    }
+    STI(S, sv);
+    return 0;
+}
+fn _ofs_q(S, n): i64 {
+    if (n >= 0 || n <= 0 - 1000) {
+        _ew("'", 1);
+        _ei_pr(S, n);
+        _ew("'", 1);
+    }
+    return 0;
+}
+
 # A parameter's type name at the cursor (PARSE_FN_DEF; `ptc` its _classify_param_type class).
 # Str, cstring, Result, Option, Tagged and the vector names stay accepted BY NAME (`ptc != 0`):
 # `s: Str` in a unit without lib/str.cyr is the by-name handle the param ABI has always taken.

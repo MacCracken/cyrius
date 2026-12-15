@@ -911,6 +911,8 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
             EMOVI(S, szval);
             return 0;
         } }
+    # 6.7.21 (D7): `offsetof(T, f)` — a field's byte offset, a compile-time constant (`_ofs_at`: contextual, not reserved).
+    if (typ == 2) { if (_ofs_at(S, GTI(S)) == 1) { EMOVI(S, _ofs_expr(S)); return 0; } }
     # mulh64(a, b) — high 64 bits of a 64×64 unsigned multiply
     # The WHOLE name (_is_mulh64_word): a 6-byte prefix compiled a user fn `mulh64x(..)` as
     # this intrinsic. CHANGELOG [6.6.11]  6.7.6: lowered in `_lower_mulh64` (the result's type).

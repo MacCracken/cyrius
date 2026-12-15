@@ -6452,10 +6452,132 @@ fn _gs_scan_w(S, fi, i, mode): i64 {
         if (t == 33) { if (mode == 0) { if (_gs_ret_amp(S, fi, i) == 1) { return 1; } } }
         if (t == 8) { if (mode == 0) { if (_gs_dsr_stmt(S, fi, i) == 1) { return 1; } } }   # 6.7.16 (D99)
         if (t == 13) { if (mode == 0) { if (_gs_lit_sres(S, fi, i) == 1) { return 1; } } }   # 6.7.17 (D16)
+        if (t == 2) { if (mode == 0) { if (_gs_ofs(S, fi, i) == 1) { return 1; } } }   # 6.7.21 (D7)
         if (t == 2) { if (_gs_use(S, fi, i, mode) == 1) { return _gs_why(i, mode); } }
         i = i + 1;
     }
     return 0;
+}
+# ⛔ 6.7.21 (the user's D7, 2026-12-14) — `offsetof(T, f)` WITH T ONE OF fi'S TYPE PARAMETERS (`offsetof` at token i): a
+# field of T is named, so T must be a struct, as for `x.f` of a T-typed x (kind 1). The base — the T = i64 instance —
+# has no such field: the body is a stub, its scalar calls refused by name at the call, the note naming this line
+# (`_gsw_k` 6). A struct instance reads the offset. 1 = met. CHANGELOG [6.7.21]
+# ⛔ 6.7.21 — AND `offsetof(G<.., T, ..>, f.g)` WHOSE PATH STEPS THROUGH A FIELD TYPED BY T (`_gso_gen`, kind 7): the
+# base read `Box<T>` as `Box<i64>`, so `fn g<T>(): i64 { return offsetof(Box<T>, v.z); }` was refused at the
+# definition ("field 'v' of 'Box' is not a struct") even when every call bound a struct. CHANGELOG [6.7.21]
+fn _gs_ofs(S, fi, i): i64 {
+    if (TOKTYP(S, i + 1) != 10) { return 0; }
+    if (TOKTYP(S, i + 2) != 2) { return 0; }
+    var t3 = TOKTYP(S, i + 3);
+    if (t3 != 31) { if (t3 != 19) { return 0; } }
+    if (_noff_is(S, TOKVAL(S, i), "offsetof", 8) == 0) { return 0; }
+    if (_is_tparam_of(S, fi, TOKVAL(S, i + 2)) == 0) {
+        if (t3 == 19) { return _gso_gen(S, fi, i); }
+        return 0;
+    }
+    _gsw_k = 6;
+    _gsw_ti = i;
+    return 1;
+}
+# `offsetof(G<..>, path)` at token i: 1 when a hop of the path (a field followed by `.`) is a field whose declared type
+# is fi's own type parameter T once G's arguments are read in — G's `f: P` with P at T's position in `G<..>`, or
+# reached through a nested generic (`Box<Box<T>>`'s `v.v`, a field `w: In<P>` of G whose `In` declares `v: Q`). T is
+# i64 at the base, so the hop past it has no field there; the stub judges it at each instance (kind 7, `_gsw_ti` T's
+# token in the list). A hop through a concrete struct, a scalar or a pointer (refused at every instance alike) is no
+# T use: `offsetof(Box<T>, n)` keeps its i64 base. The walk reads the definitions from the tokens (`_gs_gdef`), as
+# `_gs_cfield` does.
+var _gso_fr = 0;   # the walk's generic instances, 3 words each: G's definition `<`, its argument list's `<`, the frame
+var _gso_n = 0;    # the arguments are read in (-1: fi's body)
+var _gso_ti = 0;   # the type parameter's token `_gso_res` reached
+fn _gso_gen(S, fi, i): i64 {
+    var e = _tok_targs_close(S, i + 4);
+    if (e < 0) { return 0; }
+    if (TOKTYP(S, e + 1) != 31) { return 0; }
+    _gso_n = 0;
+    var f = _gso_frame(S, i + 2, 0 - 1);
+    var p = e + 2;
+    while (f >= 0) {
+        if (TOKTYP(S, p) != 2) { return 0; }
+        if (TOKTYP(S, p + 1) != 41) { return 0; }   # the path's last field: any type
+        var ft = _gs_gfield_tok(S, load64(_gso_fr + f * 24), TOKVAL(S, p));
+        if (ft < 0) { return 0; }
+        f = _gso_res(S, fi, ft, f);
+        p = p + 2;
+    }
+    if (f != 0 - 2) { return 0; }
+    _gsw_k = 7;
+    _gsw_ti = _gso_ti;
+    return 1;
+}
+# A frame for the generic struct named at token x (its argument list at x + 1), read in frame `par`; -1 when it is no
+# generic struct or the walk is 16 deep.
+fn _gso_frame(S, x, par): i64 {
+    var glt = _gs_gdef(S, TOKVAL(S, x));
+    if (glt < 0) { return 0 - 1; }
+    if (_gso_fr == 0) { _gso_fr = alloc(16 * 24); }
+    if (_gso_n >= 16) { return 0 - 1; }
+    store64(_gso_fr + _gso_n * 24, glt);
+    store64(_gso_fr + _gso_n * 24 + 8, x + 1);
+    store64(_gso_fr + _gso_n * 24 + 16, par);
+    _gso_n = _gso_n + 1;
+    return _gso_n - 1;
+}
+# The type at token x read in frame f (-1: fi's body): a frame for a generic struct instance, -2 for fi's type
+# parameter (its token in `_gso_ti`), -1 for anything else — a concrete struct (no T past it), a scalar, a pointer.
+# A name that is the frame's struct's own type parameter is its argument there, read in the frame below.
+# (The frame is made past the loop: a `return f(..)` inside a loop keeps a tail call's `jmp +0`, jmp_to_next.sh.)
+fn _gso_res(S, fi, x, f): i64 {
+    var hops = 0;
+    while (hops < 16) {
+        if (TOKTYP(S, x) != 2) { return 0 - 1; }
+        if (TOKTYP(S, x + 1) == 19) { hops = 99; }   # a generic struct instance: its frame, below
+        elif (f < 0) {
+            if (_is_tparam_of(S, fi, TOKVAL(S, x)) == 0) { return 0 - 1; }
+            _gso_ti = x;
+            return 0 - 2;
+        } else {
+            var s = _gso_slot(S, load64(_gso_fr + f * 24), TOKVAL(S, x));
+            if (s < 0) { return 0 - 1; }
+            x = _gso_arg(S, load64(_gso_fr + f * 24 + 8), s);
+            if (x < 0) { return 0 - 1; }
+            f = load64(_gso_fr + f * 24 + 16);
+            hops = hops + 1;
+        }
+    }
+    if (hops != 99) { return 0 - 1; }
+    return _gso_frame(S, x, f);
+}
+# The slot of the type parameter named `noff` in the generic definition whose `<` is token glt, or -1.
+fn _gso_slot(S, glt, noff): i64 {
+    var s = 0;
+    while (s < 8) {
+        var tpn = _gs_gtp(S, glt, s);
+        if (tpn < 0) { return 0 - 1; }
+        if (STREQ(S, tpn, noff) == 1) { return s; }
+        s = s + 1;
+    }
+    return 0 - 1;
+}
+# The first token of argument `s` of the type-argument list whose `<` is token lt, or -1.
+fn _gso_arg(S, lt, s): i64 {
+    if (s == 0) { return lt + 1; }
+    var j = lt + 1;
+    var d = 1;
+    var k = 0;
+    var n = GTCNT(S);
+    while (j < n) {
+        var t = TOKTYP(S, j);
+        if (t == 5 || t == 10 || t == 11 || t == 12 || t == 13) { return 0 - 1; }
+        if (t == 19) { d = d + 1; }
+        d = d - _targ_gt_n(t);
+        if (d <= 0) { return 0 - 1; }
+        if (t == 31) { if (d == 1) {
+                k = k + 1;
+                if (k == s) { return j + 1; }
+            } }
+        j = j + 1;
+    }
+    return 0 - 1;
 }
 # ⛔ 6.7.16 (D99, the user's decision, 2026-10-20) — A DEREFERENCE STORE `*E = R;` / `**E = R;` (its `*` at token i,
 # opening a statement or a for step) whose operand E reads a name typed by T (a `p: *T`, `pp: **T`, a `w: Wt<T>` whose
@@ -7399,11 +7521,12 @@ fn _fnw_builtin_tok(t): i64 {
     if (t >= 62) { if (t <= 71) { return 1; } }
     return 0;
 }
-# 1 = the name at token `ct` is `sizeof` or `mulh64`, an intrinsic recognised by name that computes and writes nothing.
+# 1 = the name at token `ct` is `sizeof` or `mulh64`, an intrinsic recognised by name that computes and writes nothing
+# — or (6.7.21, D7) `offsetof` where the program declares no fn of that name (`_ofs_word_at`).
 fn _fnw_pure_intrinsic(S, ct): i64 {
     if (_noff_is(S, TOKVAL(S, ct), "sizeof", 6) == 1) { return 1; }
     if (_noff_is(S, TOKVAL(S, ct), "mulh64", 6) == 1) { return 1; }
-    return 0;
+    return _ofs_word_at(S, ct);
 }
 # A `(` in the body: a grouping or a statement's; or a call, which writes nothing only through a direct or generic
 # callee whose own summary says so (a method's receiver is not typed in the scan: a write).

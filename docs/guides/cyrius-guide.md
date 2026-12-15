@@ -410,7 +410,7 @@ is best reserved for byte buffers:
 > [Linter](#linter).
 
 `N` is any integer **const expression** (6.7.2 — [Constants and `const fn`](#constants-and-const-fn-672)):
-a literal, a `const`, an enum constant bare or qualified, `sizeof(T)`, a `const fn` call,
+a literal, a `const`, an enum constant bare or qualified, `sizeof(T)`, `offsetof(T, f)` (6.7.21), a `const fn` call,
 arithmetic — `const BUF = 16;` or `enum Sz { BUF = 16; }` then `var b[BUF]`, `var b[Sz.BUF * 2]`
 or `var a: i64[f(4)]`, in a function or at top level. (Until 6.7.2: a literal or an enum
 constant only, the qualified form since 6.6.10.) A plain `var` is not a constant and is
@@ -439,7 +439,7 @@ var utf16[1] = {0x67, 0x00, 0x6E, 0x00};           # the bare form: a BYTE list
 
 - An element is any **constant expression** — since 6.7.4 each one is a const context
   run by the compile-time evaluator, as an array size or a `const` is: literals, enum
-  constants (`A` or `E.A`, the enum declared on either side), consts, `sizeof`, const
+  constants (`A` or `E.A`, the enum declared on either side), consts, `sizeof`, `offsetof`, const
   fn calls, arithmetic, comparisons, `&&` / `||`, `!` and the if-expression (`1 << 4`,
   `E.A * 2`, `-5`, `if (K == 2) { 5 } else { 7 }`). An `f64` / `f32` element takes an
   f64 value (a literal or f64 const arithmetic); an `f32` element is the value rounded
@@ -785,8 +785,14 @@ constructing, and `fncall1(5, 6)` faulted. A UNIT variant (`mulh64 = 77;`) decla
 is accepted, but must be read qualified (`E.mulh64`): the bare name parses as the intrinsic, so
 `#derive(Serialize)` on that enum fails too.
 
+**`offsetof` is contextual, not reserved (6.7.21, the user's D7).** It is the builtin
+[`offsetof(T, f)`](#field-offsets-offsetoft-f-6721) only where its first argument is a type name followed by `,`
+(or by a `<..>` list) and that name is no value in scope — no local, capture, const, global or fn of that name — so
+a program's own `fn offsetof(a, b)`, a `var offsetof`, a field or a method of that name keep compiling, and
+`offsetof(x, 4)` with `x` a variable calls the program's fn.
+
 `sizeof(..)` and `mulh64(..)` are VALUES, not calls: a statement made of one (`mulh64(a, b);`,
-`sizeof(T);`, `sizeof(T) + 1;`) is refused once, at the name — *the value of 'mulh64(..)' is
+`sizeof(T);`, `sizeof(T) + 1;`; since 6.7.21 `offsetof(T, f);`) is refused once, at the name — *the value of 'mulh64(..)' is
 discarded - a statement is an assignment or a call* — with or without `--allow-undef`, as `x + 1;`
 and `(s).a;` are (6.7.16, the user's D11, 2026-10-19). Before 6.7.16 such a statement compiled as
 a call to an undefined fn of that name: refused for *undefined function 'mulh64'*, and
@@ -839,7 +845,7 @@ var t5 = tag(c: 9, a: 4, b: 5);   # 459 — any order: placed as tag(4, 5, 9)
 **Defaults**
 
 - **A default is a compile-time constant**: whatever a top-level `const X = …;` takes — a
-  literal, a `const`, an enum constant, `sizeof(T)`, a `const fn` call, arithmetic on them
+  literal, a `const`, an enum constant, `sizeof(T)`, `offsetof(T, f)`, a `const fn` call, arithmetic on them
   (see *Constants and `const fn`*) — except a block or an if-expression (declare a const and
   name it). Defaults are **trailing**: every parameter after the first default has one.
 - **It is evaluated once, at its definition**: at the end of pass 1, in the top-level scope of
@@ -1423,10 +1429,16 @@ of `+` (6.7.11, the user's decision of 2026-10-13): `n + &x` is the pointer `&x 
 and the second was a byte difference). `load8` / `store16` / … stay valid for an
 explicit width. **`&x` takes the address of a NAME** — a local, a parameter, a global, a closure
 capture or a fn — never of a field or an element: `&x.f` (6.7.13, the user's decision D3 (b),
-2026-10-15; *the address of a field is not taken - write `&x + offset` or reach it through a `*T`*)
-and `&a[i]` are refused by name — write `&x + offset` (`&a + i * sizeof(T)`), or reach the field
-through a pointer (`var p: *S = &x; p.f`). Through 6.7.12 `&x.f` failed to parse at its `.`
-(`expected ')', got '.'`). ⚠ Before
+2026-10-15) and `&a[i]` are refused by name. An element is `&a + i * sizeof(T)` (or `p + i`); a field is its
+base's address plus [`offsetof(T, f)`](#field-offsets-offsetoft-f-6721), and since 6.7.21 (with the user's D7)
+the refusal says which base x is: a struct value *write `&o + offsetof(Bone, rot.y)`*; a `*T` *'p' is a
+'\*Bone': `p + n` steps n records and `&p` is the pointer's own address; add `offsetof(Bone, rot.y)` to an untyped
+copy (`var a = p; a + offsetof(Bone, rot.y)`)*; a handle (its slot holds the address) *write `h +
+offsetof(Bone, rot.y)`*; anything else both readings. Through 6.7.20 it said *write `&x + offset` or reach it
+through a `*T`*, right for a value only: read for a `p: *Bone`, `p + 40` steps 40 records and `&p + 40` is 40
+bytes past p's own slot (since 6.7.21 `&p + 40` warns, and `p + 40` does when it is stored into a `*U` of another
+record — below; handed to `store32` it stays silent). A field is also reached through a pointer (`var p: *S =
+&x; p.f`). Through 6.7.12 `&x.f` failed to parse at its `.` (`expected ')', got '.'`). ⚠ Before
 6.7.8 every `*p` loaded 8 bytes and every `*p = v` / `*p OP= v` stored 8, whatever `T`: `*q = 5`
 through a `*i32` zeroed the next element, `*p = 1.5` through a `*f32` stored 1.5's f64 bits as a
 word, `*s` on a `*u8` string read eight characters. `T` must name a type
@@ -1437,6 +1449,18 @@ closure capture, a struct field or a fn result: `*u8` / `*i8` step 1, `*i16` 2, 
 is a pointer, not a `T`: `p + 1` on a `p: *f32` parameter is address arithmetic (not a
 float add), and on a `p: *Pt` parameter it is not `Pt`'s `+` overload — `p.x` still reads
 through it. To step in bytes, use an untyped address (`&buf + i * 4`, or `var q = p;`).
+Two spellings that step records or a slot where bytes were meant warn (6.7.21, the issue's warnings with the user's
+D7; text only, nothing compiles differently): a `*T` with T a struct plus or minus an integer, stored into a `*U` of
+another struct or of another element size — `var q: *Q4 = p + 36;` with `p: *Bone` is 36 Bones on (*'\*Bone' + n
+steps n whole records (52 bytes each), stored into a '\*Q4' - for a field's address add `offsetof(Bone, f)` to an
+untyped copy (`var a = p; a + offsetof(Bone, f)`)*, the copy named after the `*T` operand) — at every site the
+non-pointer warning below covers (a declaration, a declaration-zone global, an assignment to a local, parameter or
+global, a `for` step); and `&p + n` / `&p - n` / `n + &p` with `p` a typed pointer or a struct handle, which is n
+bytes from p's own slot (*'&p' is the address of the pointer 'p' itself, not of the 'Bone' it points at - ...*).
+Neither warns on a `: *Q4` fn's `return u + 36;` of an untyped `u`, `&o + 40` of a struct value, a same-struct `p +
+1`, `p - q`, a step of a scalar pointer (`p + 4` of a `*i32` or a `*i64`, stored into a `*Q4` or a `*u8`), or a
+literal 0 step (`p + 0`, `&p + 0`: no offset, as the non-pointer warning exempts a literal 0); an untyped copy's
+`u + 36` stored into a `*Q4` gets the non-pointer warning below instead, as designed.
 `n + p` steps like `p + n`. A narrow scalar — a `u8` / `i8` / … / `i32` local, global or parameter —
 is an integer, never a pointer: `w - q` is `n - p`, `w + q` steps `q`'s `sizeof(T)`, and
 `var r: *u32 = w;` warns. (Through 6.7.10 a narrow LOCAL was a one-byte pointer to these rules:
@@ -1844,6 +1868,45 @@ would turn those into float compares with different NaN and ±0 answers. When yo
 arithmetic on a getter's result, hold it in an `f64` variable (`var x: f64 = P_x(&p);`) or use
 the field directly. Since 6.6.11 a plain copy of the field is typed as well: `var t = p.y;`
 makes `t` an `f64`, where it used to be an untyped `i64` holding the bits.
+
+### Field offsets: `offsetof(T, f)` (6.7.21)
+
+`offsetof(T, f)` is the byte offset of field `f` in struct (or union) `T` — a compile-time integer, as `sizeof(T)`
+is, and taken wherever sizeof is: an expression in a fn or at top level, a `const`, an enum value, an array size, a
+`case` label, `#assert` (the user's D7, 2026-12-14; issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-
+pointer.md). `f` is a path through inline struct fields, and the offset is the packed layout every field access
+uses:
+
+```cyrius
+struct V3 { x: f32; y: f32; z: f32; }
+struct Q4 { x: f32; y: f32; z: f32; w: f32; }
+struct Bone { id; parent; length: f32; mass: f32; pos: V3; rot: Q4; }   # 52 bytes
+const ROT_Y = offsetof(Bone, rot.y);    # 40: rot at 36, y at 4 in Q4
+
+fn set_rot_y(p: *Bone, bits): i64 {
+    var a = p;                          # an untyped copy: `a + n` steps bytes, `p + n` steps n Bones
+    store32(a + offsetof(Bone, rot.y), bits);
+    return 0;
+}
+fn parent_of_seven(): i64 {
+    var o: Bone;
+    store64(&o + offsetof(Bone, parent), 7);   # a struct value: its address plus the offset
+    return o.parent;                    # 7
+}
+```
+
+A handle (a struct variable whose slot holds the address, `var h: Bone = p;`) adds the offset to itself, `h +
+offsetof(Bone, parent)`. A path steps only through inline fields: a `*T`, `Str` or `Vec` field is a pointer whose
+target is not inside the struct, and a hop through one is refused (*offsetof: field 'next' of 'Node' is a pointer -
+a path steps only through inline struct fields, ...*), as is a hop through a scalar, an unknown field (*unknown field
+'nope' on struct 'Bone'*) and a `T` that is no struct or union (*offsetof: 'i64' is not a struct or union - ...*;
+an unknown name is *unknown type 'Nope' in offsetof*). `T` is read as sizeof reads it: a generic instance
+(`offsetof(Box<Q4>, n)`), and in a generic fn its type parameter at each instance — such a body names a field of
+`T`, so it has no i64 instance ([Generic Functions](#generic-functions)), and so does one whose path steps through a
+field typed by `T` (`offsetof(Box<T>, v.z)`, `Box` declaring `v: T`). A union's members are all at its own
+offset. `offsetof` is contextual, not a reserved word (see the reserved names under [Functions](#functions)).
+`&x.f` itself stays refused (6.7.13's D3 (b)); its message names the spelling for x's kind (see
+[Pointers](#pointers)).
 
 ### Where a struct lives (v6.6.5)
 
@@ -2337,7 +2400,7 @@ returned the ADDRESS as the struct's word (for a local, a dead frame's), and ove
 compile error in other words (*… two registers … got `this expression`*, *return must be a bare local
 identifier …*). `&u` of another struct is refused by name at every size (*… got `&u` (a `*U`)*), and
 `return &w.s;` — the address of a field — with the one message `&x.f` gets anywhere (*the address of a field
-is not taken …*), at every size. A handle's or a `*T`'s `&h` is its slot — the address of the word that holds the pointer — not a struct,
+is not taken - …*, its advice naming w's kind since 6.7.21), at every size. A handle's or a `*T`'s `&h` is its slot — the address of the word that holds the pointer — not a struct,
 so `return &q;` with `q` a handle, a `*T` (a local, a parameter, a global) or an untyped `self` is refused by name at
 every size (*… — `&q` is the address of q's slot, not a struct — return q*; write `return q;`, which returns the
 struct it points at) — since 6.7.14, the user's D19 (a) of 2026-10-16. When q holds ANOTHER struct (a `*U`, a handle
@@ -8157,7 +8220,7 @@ fn classify(n) {
 }
 ```
 
-Note: a case value is any integer const expression — a literal, a `const`, an enum constant, `sizeof`, a `const fn` call, arithmetic (6.7.2; before it, an integer literal only). No fallthrough — each case is independent.
+Note: a case value is any integer const expression — a literal, a `const`, an enum constant, `sizeof`, `offsetof`, a `const fn` call, arithmetic (6.7.2; before it, an integer literal only). No fallthrough — each case is independent.
 
 ### Leaving a case (v6.5.20)
 
@@ -9020,6 +9083,14 @@ in any position, tail included), `&g`, and a generic that FORWARDS its own `T` t
 such a generic (`fn outer<T>(p: T) { return g(p); }` makes `outer(5)` an error
 too, whichever order the two are defined in). Call it with a struct argument or a
 struct type argument (6.6.10; before that each of these compiled and returned 0).
+`offsetof(T, f)` with `T` the generic's type parameter names a field of T, so it makes the base a stub too
+(6.7.21): `g<i64>()` is refused, its note *'g' takes `offsetof` of its type parameter 'T', which names a field of
+it*, and `g<Bone>()` reads Bone's offset. So does a path that steps through a field typed by `T` inside a generic
+struct's arguments — `offsetof(Box<T>, v.z)` with `Box` declaring `v: T`, `offsetof(Pair<i64, T>, b.z)`, and through
+nested generics at any depth (`offsetof(Box<Box<T>>, v.v.z)`, `offsetof(Out<T>, w.v.z)` with `w: In<T>`): the note
+is *'g' takes `offsetof` through a field typed by its type parameter 'T', which names a field of it*, pointing at
+the `T` in the list. A path that never steps past such a field keeps its i64 instance — `offsetof(Box<T>, n)` is 8
+there, as is `offsetof(Pair<T, Q4>, b.z)`, which steps through Q4.
 The carrier rule looks one field deep: a field typed `Box<T>` inside another carrier
 (`o.inner.v.y` with `o: Out<T>`) is not followed — bind the value to a `T`-typed
 local first (`var t: T = o.inner.v; return t.y;`), which makes the base the stub.

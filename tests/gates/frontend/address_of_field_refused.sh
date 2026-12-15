@@ -65,7 +65,10 @@ exits() {   # <name> <want> <what> <source>
     chmod +x "$T/$1.bin"; got=0; ( ulimit -c 0; timeout 10 "$T/$1.bin" ) > /dev/null 2>&1 || got=$?
     if [ "$got" -eq "$2" ]; then ok "$3: exit $got"; else bad "$3: exit $got, want $2"; fi
 }
-AF='the address of a field is not taken - write `&x + offset` or reach it through a `*T`'
+# 6.7.21: the advice after the dash names the base (a value's `&o + offsetof(T, f)`, a `*T`'s untyped copy, a handle's
+# `h + offsetof(T, f)`); its wordings are tests/gates/diagnostics/field_offset_advice.sh's rows, so this gate holds the
+# refusal itself.
+AF='the address of a field is not taken - '
 E='struct E { a; g: u8; }\n'
 G='struct E { a; g; }\nvar GO = E { 1, 2 };\n'
 

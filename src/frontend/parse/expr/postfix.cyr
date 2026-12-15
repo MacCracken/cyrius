@@ -693,6 +693,7 @@ fn _call_field(S): i64 {
 fn _call_undef(S, ti): i64 {
     var noff = TOKVAL(S, ti);
     if (_is_ident_intrinsic(S, noff) == 1) { return 0; }
+    if (_ofs_at(S, ti) == 1) { return 0; }   # 6.7.21 (D7): `offsetof(T, f).n`, the factor's
     STI(S, ti);
     _err_in_sync(S, "undefined function ", noff, 0);
     STI(S, _pf_chain_end(S, _call_close(S, _gcall_open(S, ti)) + 1));

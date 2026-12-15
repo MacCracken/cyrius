@@ -2376,6 +2376,10 @@ _chk_gate "$ROOT/tests/gates/diagnostics/f64_int_mix_warn.sh"
 # of _FLT_TYPE_WARN): it tests the word, so -0.0 is true. WARN only — the value stays the documented raw-bits test;
 # comparisons, integer / bool / u128 / pointer tests are silent. Five compile legs, four run legs; mutations in the header.
 _chk_gate "$ROOT/tests/gates/diagnostics/float_truth_test_warn.sh"
+# 6.7.21 (the user's D7) — `offsetof(T, f)`, a field path's byte offset wherever sizeof is (contextual, not reserved);
+# the `&x.f` refusal's advice names its base (a `*T`, a handle, a value); a `*T` stepped into another record's `*U` and
+# `&p ± n` of a pointer's own slot warn. The filed repro verbatim on four compilers; mutations in the header.
+_chk_gate "$ROOT/tests/gates/diagnostics/field_offset_advice.sh"
 
 # 6.6.8 (bite 6) — the Linux heap comes up on a board smaller than its 256 MB first chunk: the
 # grain-sized chunk is MAP_NORESERVE and a refusal falls back to 16 MB chunks (as PID 1 in a

@@ -399,7 +399,7 @@ fn _stmt_intrinsic(S, noff): i64 { return _stmt_intr_at(S, noff, GTI(S) - 1); }
 # ... the name at token nt (6.7.16: `mulh64<i64>(2, 3);`'s list stepped, `_stmt_intr_targs`). The discarded value's
 # words stand down when the list was refused at nt (`_tn_seen_at`): the statement is one error, at the name.
 fn _stmt_intr_at(S, noff, nt): i64 {
-    if (_is_ident_intrinsic(S, noff) == 0) { return 0; }
+    if (_is_ident_intrinsic(S, noff) == 0) { if (_ofs_at(S, nt) == 0) { return 0; } }   # 6.7.21 (D7): + `offsetof(T, f);`
     var c = _call_close(S, GTI(S)) + 1;
     if (c < GTCNT(S)) { if (TOKTYP(S, c) == 41) { return _stmt_intrinsic_dot(S, nt); } }
     STI(S, nt);   # the name
