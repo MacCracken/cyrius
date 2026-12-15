@@ -21,12 +21,16 @@
 #       (a refused "rate" key) the struct with rate 0 — each a non-zero struct, exit 0.
 #   R2  the filed real-heap repro VERBATIM under `ulimit -v 1048576` (x86_64 legs): the heap exhausted, the
 #       scanner prints `0 returned`, exit 0 (6.7.18: exit 139 in the memset; fixed in 6.7.19, kept as a row).
+#   R3  (6.7.21's a20 / a21) the fe review's staged repro VERBATIM, on every leg and cx: a document holding a key
+#       twice decodes to 0 through both decoders, at the top and in a nested object, and `T_from_json(0)` is 0 — it
+#       prints `1` (the slot's tree: 213001, the scanner last-wins and the pairs form's 0 a zeroed struct).
 #   T   tests/tcyr/crossos/derive_decoders_agree.tcyr on every leg, cx included: its "refused read" rows hold every
 #       other shape — a bare value's text copy, a cstring, a nested object's parse (the pairs form), a null / missing
 #       key (no failure, no allocation), the pairs form allocating no key, and every allocation of an every-kind
-#       struct's decode refused alone, through both decoders — and every leg's total is the x86 run's (floor 764).
+#       struct's decode refused alone, through both decoders, and (6.7.21) the a20 / a21 rows — and every leg's total
+#       is the x86 run's (floor 803).
 # Legs: x86_64 ELF (default, CYRIUS_IR=1, CYRIUS_IR=3, CYRIUS_DCE=1), aarch64 (qemu), PE (wine, a private prefix),
-# and for T cx (cxvm). R1 / R2 do not run on cx: the repro's own allocator maps its arena with a raw mmap and reads
+# and for T and R3 cx (cxvm). R1 / R2 do not run on cx: the repro's own allocator maps its arena with a raw mmap and reads
 # argv, and a cx guest has neither (cxvm answers mmap -38 and passes no arguments: docs/stdlib-reference.md § args).
 #
 # MUTATION LEDGER (2026-12-14; a scratch copy of src/ with the one change, its compiler built by the tree's cycc, this
@@ -43,6 +47,8 @@
 #   a missing key's `_cy_pdec_*` answering 0             -> RED 5: T on the same five legs (exit 139 after its first
 #                                                          failing row reads the 0)
 #   real tree                                            -> GREEN 95
+# 6.7.21's a20 / a21 (wave 2, 2026-12-14): CYCC= the tree before (fd8006cd1) -> RED 10: R3 (213001) and T (27 of its
+# rows) on x86 / IR=1 / IR=3 / DCE=1 / PE; real tree -> GREEN 102.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -105,7 +111,46 @@ if "$CC" < src/main_cx.cyr > "$D/cc_cx" 2> /dev/null && [ -s "$D/cc_cx" ] \
 else bad "cx: src/main_cx.cyr or programs/cxvm.cyr did not build"; fi
 TC=tests/tcyr/crossos/derive_decoders_agree.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
-TFLOOR=764
+TFLOOR=803
+# R3: the 6.7.21 fe review's staged repro, VERBATIM (6721_staging/fe/2026-12-14-derive-pairs-form-reads-a-refused-
+# document-as-absent-keys.md, 6.7.21's a20 + a21): one number — units 1 when the nested pairs decode of
+# {"inn":{"x":2,"x":3},"n":5} returned 0 (else tens its inn.x, hundreds its n), thousands the scanner's inn.x of the
+# same text, ten-thousands 1 + the top-level pairs decode's n of {"n":1,"n":2} (nothing when it returned 0), hundred-
+# thousands the scanner's n of it. The decided answer prints 1: every decode of a document holding a key twice is 0.
+# The slot's tree printed 213001 (the scanner last-wins, the pairs form's T_from_json(0) a zeroed struct); a20 alone 203001.
+cat > "$D/R3.cyr" <<'R3EOF'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/io.cyr"
+include "lib/math.cyr"
+include "lib/bayan.cyr"
+#derive(Serialize)
+struct In { x; }
+#derive(Serialize)
+struct Out { inn: In; n; }
+#derive(Serialize)
+struct P { n; }
+fn main(): i64 {
+    alloc_init();
+    var s = "{\"inn\":{\"x\":2,\"x\":3},\"n\":5}";
+    var a = Out_from_json(bayan_json_parse(str_from(s)));
+    var b = Out_from_json_str(s);
+    var r = 0;
+    if (a == 0) { r = r + 1; } else { r = r + 10 * load64(a) + 100 * load64(a + 8); }
+    if (b != 0) { r = r + 1000 * load64(b); }
+    var c = P_from_json(bayan_json_parse(str_from("{\"n\":1,\"n\":2}")));
+    var d = P_from_json_str("{\"n\":1,\"n\":2}");
+    if (c != 0) { r = r + 10000 * (1 + load64(c)); }
+    if (d != 0) { r = r + 100000 * load64(d); }
+    fmt_int(r); println("");
+    return 0;
+}
+syscall(60, main());
+R3EOF
 
 # build <leg> <src> <out>: 0 when it built (an `error` line or an empty output is no build).
 build() {
@@ -158,6 +203,15 @@ t_leg() {
     else ok; fi
 }
 
+# R3 on a leg: the staged repro prints the decided `1`.
+r3_leg() {
+    b3="$D/r3.$(echo "$1" | tr ':=' '__')"
+    if ! build "$1" "$D/R3.cyr" "$b3"; then bad "R3 $1: the staged repro did not build: $(grep '^error' "$b3.err" | head -1)"; return 0; fi
+    run "$1" "$b3"
+    got=$(printf '%s\n' "$OUT" | tail -1)
+    if [ "$RC" = 0 ] && [ "$got" = 1 ]; then ok; else bad "R3 $1: exit $RC, '$got' (want exit 0, '1')"; fi
+}
+
 for leg in $LEGS; do
     t_leg "$leg"
     b="$D/r1.$(echo "$leg" | tr ':=' '__')"
@@ -180,6 +234,7 @@ for leg in $LEGS; do
             fi
         done
     done
+    r3_leg "$leg"
     case $leg in
         x86|x86:*)
             b2="$D/r2.$(echo "$leg" | tr ':=' '__')"
@@ -193,6 +248,7 @@ for leg in $LEGS; do
 done
 
 [ -n "$CXC" ] && t_leg cx
+[ -n "$CXC" ] && r3_leg cx
 
 echo "$G: $oks passed, $fails failed, $skips skipped"
 [ "$fails" = 0 ] || exit 1

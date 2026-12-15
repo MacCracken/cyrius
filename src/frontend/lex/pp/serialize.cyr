@@ -159,6 +159,7 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
         # `k`, else -1. The length byte lets a name of another length be stepped whole, as the chain's `_kl == n` did.
         op = op + PP_EMIT_STR(out, op, "public fn _cy_json_key(k, kl, nm) {\nvar i = 0;\nvar s = 0;\nvar n = 0;\nwhile (load8(nm + s) != 0) {\nn = load8(nm + s) - 48;\n");
         op = op + PP_EMIT_STR(out, op, "if (n == kl) { if (memeq(k, nm + s + 1, kl) == 1) { return i; } }\ns = s + n + 1;\ni = i + 1;\n}\nreturn 0 - 1;\n}\n");
+        op = PP_DJK_HELPERS(out, op);   # 6.7.21's a21: the scanner's key set
         _pp_skipval_done = 1;
         PP_DERIVE_FAM_ADD(16);   # 6.7.16
     }
@@ -277,7 +278,8 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     op = op + PP_EMIT_INT(out, op, cumul_off);
     op = op + PP_EMIT_STR(out, op, ");\nif (ptr == 0) { return 0; }\nmemset(ptr, 0, ");
     op = op + PP_EMIT_INT(out, op, cumul_off);
-    op = op + PP_EMIT_STR(out, op, ");\nvar _p = 0;\nvar _vs = 0;\n");
+    # 6.7.21's a21: the object's keys, in `_kset` (PP_DJK_HELPERS): `_cy_jkadd` per key, `_cy_jkdone` at the end.
+    op = op + PP_EMIT_STR(out, op, ");\nvar _p = 0;\nvar _vs = 0;\nvar _kset[1064];\n_cy_jkinit(&_kset);\n");
     op = PP_DVOK_DECL(S, out, op, field_count);
     # Skip to opening {
     op = op + PP_EMIT_STR(out, op, "var _sawlb = 0;\nwhile (load8(json + _p) != 0) { if (load8(json + _p) == 123) { _p = _p + 1; _sawlb = 1; break; } _p = _p + 1; }\nif (_sawlb == 0) { return 0; }\n");
@@ -296,13 +298,15 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # Str value scan is: a key holding `\"` ended at that quote, the rest of the key was read as a
     # value and every key after it was lost (the pairs form read it right). The key's bytes are
     # compared as written (`\u006b` is no `k`, in both decoders). CHANGELOG [6.7.19]
-    op = op + PP_EMIT_STR(out, op, "_p = _p + 1;\nvar _ks = _p;\nwhile (load8(json + _p) != 34 && load8(json + _p) != 0) { if (load8(json + _p) == 92 && load8(json + _p + 1) != 0) { _p = _p + 1; } _p = _p + 1; }\nif (load8(json + _p) == 0) { return 0; }\nvar _kl = _p - _ks;\n_p = _p + 1;\n");
+    op = op + PP_EMIT_STR(out, op, "_p = _p + 1;\nvar _ks = _p;\nwhile (load8(json + _p) != 34 && load8(json + _p) != 0) { if (load8(json + _p) == 92 && load8(json + _p + 1) != 0) { _p = _p + 1; } _p = _p + 1; }\nif (load8(json + _p) == 0) { return 0; }\nvar _kl = _p - _ks;\n_cy_jkadd(&_kset, json + _ks, _kl);\n_p = _p + 1;\n");
     # Skip colon + whitespace — TAB / LF / CR too, as RFC 8259 allows them around the name separator:
     # only a space was skipped, so `"k":\n5` left a scalar / Str / bool / cstring field 0 and a Vec
     # field empty, where the pairs form decoded it. CHANGELOG [6.7.19]
     op = op + PP_EMIT_STR(out, op, "while (load8(json + _p) == 32 || load8(json + _p) == 58 || load8(json + _p) == 9 || load8(json + _p) == 10 || load8(json + _p) == 13) { _p = _p + 1; }\n");
     op = PP_DSCAN_KEYS(S, out, op, field_count);
     op = op + PP_EMIT_STR(out, op, "} else { _p = _p + 1; }\n}\n");
+    # 6.7.21's a21: an object holding a key twice is refused, as bayan_json_parse refuses it (PP_DJK_HELPERS).
+    op = op + PP_EMIT_STR(out, op, "if (_cy_jkdone(&_kset) == 0) { return 0; }\n");
     op = PP_DVEC_END(S, out, op, field_count, 1);
     op = op + PP_EMIT_STR(out, op, "return ptr;\n}\n");
     return op;
@@ -733,6 +737,157 @@ fn PP_DVECS_HELPERS(out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "if (ins == 1) {\nif (oc == 92) { p = p + 1; if (load8(json + p) != 0) { p = p + 1; } } else { if (oc == 34) { ins = 0; } p = p + 1; }\n} else {\n");
     op = op + PP_EMIT_STR(out, op, "if (oc == 34) { ins = 1; p = p + 1; }\nelif (oc == 123) { dep = dep + 1; p = p + 1; }\nelif (oc == 125) { dep = dep - 1; p = p + 1; if (dep == 0) { break; } }\nelse { p = p + 1; }\n}\n}\n");
     op = op + PP_EMIT_STR(out, op, "return _cy_vecs_next(json, p);\n}\n");
+    return op;
+}
+# ⛔ 6.7.21's a21 — THE SCANNER REFUSES A DUPLICATE KEY, AS THE PAIRS FORM DOES THROUGH BAYAN. bayan_json_parse refuses
+# an object holding one key twice (1.11.1: keys compared DECODED, `"\u006e"` is `"n"`), so `T_from_json` answers 0 for
+# it (6.7.21's a20) while `T_from_json_str` read it last-wins: `{"n":5,"n":6}` gave n 6, and a nested object's
+# duplicate n 6 inside a struct the pairs form refused. Each object the scanner decodes as a struct — the top one, a
+# nested struct's, a `Vec<struct>` element's — now keeps its keys in a key set (`_kset`, a stack local of the decoder)
+# and refuses a duplicate when the object ends, so the two decoders give the same answer for the same text.
+# The key set is bayan's (lib/bayan.cyr `_jk_add`, `_json_flat_key_dec`) re-derived without its allocations: up to 32
+# keys held in place (an object of 32 keys or fewer allocates nothing more, as bayan's does), then a heap table, and a
+# key's decoded form is never built: `_cy_jkcp` walks a key's characters as bayan decodes them — a key with a backslash
+# whose escapes bayan's string parser takes (`_cy_jkstrict`: the eight short escapes, `\uHHHH`, a paired surrogate,
+# no control byte, well-formed UTF-8) by its escapes, any other key by its bytes. Two keys are equal when their
+# characters are. Each of the first 32 is compared as it comes, only with the earlier keys whose hash shares its bit of
+# a 64-bit map; past 32 a stable merge sort at the object's end orders them all by that hash, then their characters,
+# and equal ones sit side by side: O(n log n) compares however a peer picks its keys (bayan seeds its hash against
+# flooding; this has no table to flood). Checked against bayan_json_parse on 400,000 random objects of escaped,
+# surrogate, UTF-8 and plain keys. Emitted once per compilation with `_cy_json_skipval` (PP_DERIVE_FAM bit 16):
+# `_cy_jkinit`, `_cy_jkadd` per key, `_cy_jkdone` at the object's end, one call each, no branch per field (the
+# 1023-jump-target cap, PP_DFKIND's note). CHANGELOG [6.7.21]
+fn PP_DJK_HELPERS(out, op): i64 {
+    op = PP_DJK_A(out, op);
+    op = PP_DJK_B(out, op);
+    op = PP_DJK_C(out, op);
+    op = PP_DJK_D(out, op);
+    op = PP_DJK_E(out, op);
+    return PP_DJK_F(out, op);
+}
+# `_cy_jkhex(p)`: 4 hex digits, -1 for a non-digit (bayan's `_jp_hex`). `_cy_jku8(p, n, i)`: the length of the
+# character at p[i] — 1 under 128, 2 .. 4 for well-formed UTF-8 as bayan's `_jp_utf8_len` reads it, 0 otherwise.
+fn PP_DJK_A(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jkhex(p) {\nvar v = 0;\nvar i = 0;\nwhile (i < 4) {\n");
+    op = op + PP_EMIT_STR(out, op, "var c = load8(p + i);\nvar d = 0 - 1;\nif (c >= 48 && c <= 57) { d = c - 48; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c >= 97 && c <= 102) { d = c - 87; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c >= 65 && c <= 70) { d = c - 55; }\nif (d < 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "v = v * 16 + d;\ni = i + 1;\n}\nreturn v;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jku8(p, n, i) {\nvar c = load8(p + i);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c < 128) { return 1; }\nvar k = 0;\nvar lo = 128;\nvar hi = 191;\n");
+    op = op + PP_EMIT_STR(out, op, "if (c >= 194 && c <= 223) { k = 2; }\nelif (c == 224) { k = 3; lo = 160; }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c == 237) { k = 3; hi = 159; }\nelif (c >= 225 && c <= 239) { k = 3; }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c == 240) { k = 4; lo = 144; }\nelif (c == 244) { k = 4; hi = 143; }\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c >= 241 && c <= 243) { k = 4; }\nelse { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (k > n - i) { return 0; }\nc = load8(p + i + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c < lo || c > hi) { return 0; }\nvar j = 2;\n");
+    op = op + PP_EMIT_STR(out, op, "while (j < k) { c = load8(p + i + j); if (c < 128 || c > 191) { return 0; } j = ");
+    op = op + PP_EMIT_STR(out, op, "j + 1; }\nreturn k;\n}\n");
+    return op;
+}
+# `_cy_jkstrict(p, n)`: 1 when the key body p[0, n) holds a backslash and bayan's string parser decodes it (the eight
+# short escapes, `\uHHHH` with a high surrogate paired, no control byte, well-formed UTF-8), else 0: its bytes.
+fn PP_DJK_B(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jkstrict(p, n) {\nvar i = 0;\nvar c = 0;\nvar h = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < n) { if (load8(p + i) == 92) { c = 1; i = n; } i = i + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 0) { return 0; }\ni = 0;\nwhile (i < n) {\nc = load8(p + i);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 92) {\nif (i + 1 >= n) { return 0; }\nc = load8(p + i + 1);\n");
+    op = op + PP_EMIT_STR(out, op, "if (c == 117) {\nif (i + 6 > n) { return 0; }\nh = _cy_jkhex(p + i + 2);\n");
+    op = op + PP_EMIT_STR(out, op, "i = i + 6;\nif (h < 0 || (h >= 56320 && h <= 57343)) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (h >= 55296 && h <= 56319) {\nif (i + 6 > n) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(p + i) != 92 || load8(p + i + 1) != 117) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "h = _cy_jkhex(p + i + 2);\nif (h < 56320 || h > 57343) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "i = i + 6;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "} elif (c == 34 || c == 92 || c == 47 || c == 98 || c == 102 || c == 110 || c ");
+    op = op + PP_EMIT_STR(out, op, "== 114 || c == 116) { i = i + 2; }\nelse { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "} elif (c < 32) { return 0; }\nelif (c < 128) { i = i + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "else { h = _cy_jku8(p, n, i); if (h == 0) { return 0; } i = i + h; }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "return 1;\n}\n");
+    return op;
+}
+# `_cy_jkcp(p, n, st, cur)`: the character at p[*cur] — a code point, or 0x110000 + the byte for a byte that is no
+# UTF-8 — with *cur moved past it; a strict key's escapes decoded (`st`, `_cy_jkstrict`'s answer).
+fn PP_DJK_C(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jkcp(p, n, st, cur) {\nvar i = load64(cur);\n");
+    op = op + PP_EMIT_STR(out, op, "var b = load8(p + i);\nvar h = 0;\nif (st == 1 && b == 92) {\n");
+    op = op + PP_EMIT_STR(out, op, "b = load8(p + i + 1);\nif (b == 117) {\nh = _cy_jkhex(p + i + 2);\n");
+    op = op + PP_EMIT_STR(out, op, "if (h >= 55296 && h <= 56319) { store64(cur, i + 12); return 65536 + (h - ");
+    op = op + PP_EMIT_STR(out, op, "55296) * 1024 + _cy_jkhex(p + i + 8) - 56320; }\nstore64(cur, i + 6);\n");
+    op = op + PP_EMIT_STR(out, op, "return h;\n}\nstore64(cur, i + 2);\nif (b == 98) { return 8; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (b == 102) { return 12; }\nif (b == 110) { return 10; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (b == 114) { return 13; }\nif (b == 116) { return 9; }\nreturn b;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "h = _cy_jku8(p, n, i);\n");
+    op = op + PP_EMIT_STR(out, op, "if (h == 0) { store64(cur, i + 1); return 1114112 + b; }\nstore64(cur, i + h);\n");
+    op = op + PP_EMIT_STR(out, op, "if (h == 1) { return b; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (h == 2) { return (b & 31) * 64 + (load8(p + i + 1) & 63); }\n");
+    op = op + PP_EMIT_STR(out, op, "if (h == 3) { return (b & 15) * 4096 + (load8(p + i + 1) & 63) * 64 + (load8(p ");
+    op = op + PP_EMIT_STR(out, op, "+ i + 2) & 63); }\n");
+    op = op + PP_EMIT_STR(out, op, "return (b & 7) * 262144 + (load8(p + i + 1) & 63) * 4096 + (load8(p + i + 2) & ");
+    op = op + PP_EMIT_STR(out, op, "63) * 64 + (load8(p + i + 3) & 63);\n}\n");
+    return op;
+}
+# `_cy_jkinit(s)` and `_cy_jkadd(s, p, n)`: the set's entry {p, n, strict, hash of the characters}. The first 32
+# keys are held in place and each is compared as it comes, only with the keys whose hash shares its bit of a 64-bit
+# map (at most 31 compares a key, so 496 an object however its keys are picked); past them a heap table, doubled
+# when full, sorted at the end. A duplicate, or a refused table, marks the set refused.
+fn PP_DJK_D(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jkinit(s) {\nstore64(s, 0);\nstore64(s + 8, 0);\n");
+    op = op + PP_EMIT_STR(out, op, "store64(s + 16, 32);\nstore64(s + 24, 0);\nstore64(s + 32, 0);\nreturn 0;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jkadd(s, p, n) {\nif (load64(s + 24) != 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "var c = load64(s);\nvar t = load64(s + 8);\nvar i = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "if (t == 0) { t = s + 40; }\nif (c >= load64(s + 16)) {\n");
+    op = op + PP_EMIT_STR(out, op, "var g = alloc(c * 64);\nif (g == 0) { store64(s + 24, 1); return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < c * 4) { store64(g + i * 8, load64(t + i * 8)); i = i + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "t = g;\nstore64(s + 8, g);\nstore64(s + 16, c * 2);\n}\nvar e = t + c * 32;\n");
+    op = op + PP_EMIT_STR(out, op, "var st = 0;\nvar h = 0 - 3750763034362895579;\nvar q = 0;\nvar cur = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "var b = 0;\nwhile (q < n) {\nb = load8(p + q);\n");
+    op = op + PP_EMIT_STR(out, op, "if (b == 92 || b >= 128) { q = n + 1; } else { h = (h ^ b) * 1099511628211; q = ");
+    op = op + PP_EMIT_STR(out, op, "q + 1; }\n}\nif (q > n) {\nst = _cy_jkstrict(p, n);\n");
+    op = op + PP_EMIT_STR(out, op, "h = 0 - 3750763034362895579;\nq = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (q < n) { cur = q; h = (h ^ _cy_jkcp(p, n, st, &cur)) * 1099511628211; q ");
+    op = op + PP_EMIT_STR(out, op, "= cur; }\n}\nstore64(e, p);\nstore64(e + 8, n);\nstore64(e + 16, st);\n");
+    op = op + PP_EMIT_STR(out, op, "store64(e + 24, h);\nstore64(s, c + 1);\nif (load64(s + 8) != 0) { return 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "var m = 1 << (h & 63);\nif ((load64(s + 32) & m) != 0) {\ni = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < c) {\n");
+    op = op + PP_EMIT_STR(out, op, "if (load64(t + i * 32 + 24) == h) { if (_cy_jkcmp(t + i * 32, e) == 0) { ");
+    op = op + PP_EMIT_STR(out, op, "store64(s + 24, 1); return 0; } }\ni = i + 1;\n}\n}\n");
+    op = op + PP_EMIT_STR(out, op, "store64(s + 32, load64(s + 32) | m);\nreturn 1;\n}\n");
+    return op;
+}
+# `_cy_jkcmp(a, b)`: two entries ordered by their hash, then their characters (0 = one key). `_cy_jksort(x, y, n)`: a
+# stable bottom-up merge of `n` entry pointers at `x` (`y` the scratch).
+fn PP_DJK_E(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jkcmp(a, b) {\nvar x = load64(a + 24);\nvar y = load64(b + 24);\n");
+    op = op + PP_EMIT_STR(out, op, "if (x != y) { if (x < y) { return 0 - 1; } return 1; }\nvar ia = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "var ib = 0;\nvar na = load64(a + 8);\nvar nb = load64(b + 8);\n");
+    op = op + PP_EMIT_STR(out, op, "while (ia < na) {\nif (ib >= nb) { return 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "x = _cy_jkcp(load64(a), na, load64(a + 16), &ia);\n");
+    op = op + PP_EMIT_STR(out, op, "y = _cy_jkcp(load64(b), nb, load64(b + 16), &ib);\n");
+    op = op + PP_EMIT_STR(out, op, "if (x != y) { if (x < y) { return 0 - 1; } return 1; }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (ib < nb) { return 0 - 1; }\nreturn 0;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jksort(x, y, n) {\nvar w = 1;\nvar i = 0;\nvar m = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "var h = 0;\nvar a = 0;\nvar b = 0;\nvar k = 0;\nvar ta = 0;\nwhile (w < n) {\n");
+    op = op + PP_EMIT_STR(out, op, "i = 0;\nwhile (i < n) {\nm = i + w; if (m > n) { m = n; }\n");
+    op = op + PP_EMIT_STR(out, op, "h = m + w; if (h > n) { h = n; }\na = i; b = m; k = i;\nwhile (k < h) {\n");
+    op = op + PP_EMIT_STR(out, op, "ta = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "if (a < m) { if (b >= h) { ta = 1; } elif (_cy_jkcmp(load64(x + a * 8), ");
+    op = op + PP_EMIT_STR(out, op, "load64(x + b * 8)) <= 0) { ta = 1; } }\n");
+    op = op + PP_EMIT_STR(out, op, "if (ta == 1) { store64(y + k * 8, load64(x + a * 8)); a = a + 1; } else { ");
+    op = op + PP_EMIT_STR(out, op, "store64(y + k * 8, load64(x + b * 8)); b = b + 1; }\nk = k + 1;\n}\ni = h;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "k = 0;\nwhile (k < n) { store64(x + k * 8, load64(y + k * 8)); k = k + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "w = w * 2;\n}\nreturn 0;\n}\n");
+    return op;
+}
+# `_cy_jkdone(s)`: 1 when no two keys of the set are one; 0 for a duplicate (found as it came, or past 32 keys by the
+# sort), and for a refused table or sort scratch.
+fn PP_DJK_F(out, op): i64 {
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jkdone(s) {\nif (load64(s + 24) != 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "var c = load64(s);\nvar t = load64(s + 8);\nif (t == 0) { return 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "var x = alloc(c * 16);\nif (x == 0) { return 0; }\nvar i = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < c) { store64(x + i * 8, t + i * 32); i = i + 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "_cy_jksort(x, x + c * 8, c);\ni = 1;\n");
+    op = op + PP_EMIT_STR(out, op, "while (i < c) { if (_cy_jkcmp(load64(x + i * 8 - 8), load64(x + i * 8)) == 0) { ");
+    op = op + PP_EMIT_STR(out, op, "return 0; } i = i + 1; }\nreturn 1;\n}\n");
     return op;
 }
 # ⛔ 6.7.19 — THE FIELD KINDS' SHARED HELPERS (PP_DFKIND's note), each family emitted ONCE per compilation, `public`,

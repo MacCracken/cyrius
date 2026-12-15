@@ -4830,18 +4830,23 @@ visible: a reset arena hands its old bytes back, and a missing `Str` came back a
 return 0 when the struct's own allocation, a nested struct field's, or a `Vec` field's vec or its
 growth is refused (6.7.19; each wrote through the 0 and faulted, stored it, or exited the process on
 the growth), and (6.7.21) when a `Str` or `cstring` field's copy is refused, or, in the pairs form,
-a nested object that `bayan_json_parse` refuses — a refused allocation, or (bayan 1.11.1) a
-duplicate key inside it: the decoder returns 0, never a field read as absent. Through 6.7.20 those
-came back as a struct with that field 0 (a nested struct's every field), as if the document lacked
-the key; the scanner `T_from_json_str` still reads a duplicate key last-wins. The pairs form also
-allocated a `Str` key per field (`str_from("<field>")`), a refused one reading its field absent
-too; it now looks each key up as the C string it is (`bayan_json_get_by_cstr`), allocating none.
-A `null` or missing `Str` / `cstring` allocates nothing and is no failure. `T_from_json(0)` — what
-`bayan_json_parse` answers for a document it refuses — returns 0, as `T_from_json_str(0)` does
-(6.7.21; through 6.7.20 it returned a zeroed struct, every key read as absent). It needs `lib/bayan.cyr`
-in scope. A field name declared twice (a warning; an error under `--strict`, see [Structs](#structs))
-has one key, the first field's: the writer writes it once and both decoders fill only the first
-field, the later one left 0 (6.7.20; the pairs form filled both).
+a nested object that `bayan_json_parse` refuses — a refused allocation, or (bayan 1.11.1) a duplicate
+key inside it: the decoder returns 0, never a field read as absent. Through 6.7.20 those came back as a
+struct with that field 0 (a nested struct's every field), as if the document lacked the key. The pairs
+form also allocated a `Str` key per field (`str_from("<field>")`), a refused one reading its field
+absent too; it now looks each key up as the C string it is (`bayan_json_get_by_cstr`), allocating
+none. A `null` or missing `Str` / `cstring` allocates nothing and is no failure. `T_from_json(0)`
+— what `bayan_json_parse` answers for a document it refuses — returns 0, as `T_from_json_str(0)`
+does (6.7.21; through 6.7.20 it returned a zeroed struct, every key read as absent). An object
+holding a key twice is refused by both decoders, at the top, in a nested struct's object and in a
+`Vec<struct>` element alike (6.7.21): `bayan_json_parse` refuses it (bayan 1.11.1), and the scanner
+keeps each object's keys and refuses a duplicate as bayan does — keys compared decoded (`"n"`
+and `"\u006e"` are one key; a key whose escapes bayan's string parser does not take compares as
+its bytes), unknown keys as well, a value's own keys (an unknown key's object, a string's text)
+not the object's. Through 6.7.20 the scanner read the key's last value (`{"n":5,"n":6}` gave n
+6). It needs `lib/bayan.cyr` in scope. A field name declared twice (a warning; an error under
+`--strict`, see [Structs](#structs)) has one key, the first field's: the writer writes it once
+and both decoders fill only the first field, the later one left 0 (6.7.20; the pairs form filled both).
 
 ```cyrius
 include "lib/bayan.cyr"
