@@ -13,9 +13,11 @@
 # `_args_sp0` (lib/syscalls_linux_common.cyr) as its first code, before any global initializer
 # runs (src/main.cyr; EPARK_ARGS_SP0, src/backend/aarch64/emit.cyr, for the aarch64 cross and
 # native compilers alike); args_init copies argv from there and `_env_load` flattens envp from
-# there. A global, not a register: a `shared;` / `object;` image has no landing (a foreign host's
-# loader, or cyrld's `_start`, stores no anchor), its anchor stays 0, and the stdlib falls back to
-# /proc exactly as before. CHANGELOG [6.7.21]
+# there. A global, not a register: a `shared;` / `object;` image loaded by a foreign host has no
+# landing (its loader stores no anchor), its anchor stays 0, and the stdlib falls back to /proc
+# exactly as before. An `object;` program linked by cyrld (programs/cyrld.cyr) gets the store from
+# cyrld's `_start`: the object names its anchor (a LOCAL STT_OBJECT, EMITELF_OBJ) and the stub stores
+# the entry rsp into every module's copy before the first `_cyrius_init` (6.7.21, a27). CHANGELOG [6.7.21]
 #
 # ROWS (Linux only; anything else is a named SKIP, exit 77)
 #   A1  the FILED repro verbatim (lib/{syscalls,alloc,string,fmt,io,args}.cyr before it, as the triage
@@ -36,10 +38,19 @@
 #       (`anchor=0 args_init=9 argc=3`); with the host's descriptors used up first, the fallback's
 #       -EMFILE (`args_init=-24 argc=0`). No cc -> a named SKIP.
 #   A5c the filed repro as an `object;` module linked into an executable by cyrld
-#       (programs/cyrld.cyr): its `_start` calls `_cyrius_init` and stores no anchor, so it falls
-#       back to /proc too — `args_init=23 argc=4`, and under `ulimit -n 3` `args_init=-24 argc=0`.
-#       The documented fallback set (guide, lib/args.cyr, lib/io.cyr) names it; filed at 6.7.21
-#       (the store needs an object-format change: an object exports no data symbol cyrld can find).
+#       (programs/cyrld.cyr): `args_init=23 argc=4`, and the SAME under `ulimit -n 3` (it was
+#       `args_init=-24 argc=0`: cyrld's `_start` stored no anchor and the object named none —
+#       issues 2026-12-14-cyrld-linked-executable-stores-no-args-anchor, 6.7.21's a27); in a chroot
+#       without /proc `args_init=22 argc=4`. Control: the anchor zeroed first, `args_init=-24 argc=0`.
+#   A5d two modules, each link order, under `ulimit -n 3`: a stdlib module (args, getenv) and one with
+#       its own anchor — zero (.bss) or with a value (.data) — or none (no stdlib): argv, the variable
+#       and the other module's anchor (`aux_argc=4`: its own copy was stored too) all read.
+#   A5e the object's symbol table (readelf): `_args_sp0` is symbol 5, an 8-byte LOCAL OBJECT in .bss
+#       (7) or .data (2), .symtab's sh_info 6, no readelf warning; a unit without one keeps sh_info 5
+#       and no OBJECT symbol. The linked stub opens with the store (48 b8) — an anchor-less one with
+#       its call (e8). No readelf -> a named SKIP.
+#   A5f a C host (cc) links a cyrius object beside its OWN global `_args_sp0`: LOCAL, so no duplicate
+#       definition, the host's value untouched and the object's anchor 0 (/proc). No cc -> a SKIP.
 #   A6  aarch64 under qemu-aarch64 (a cross compiler built from src/main_aarch64.cyr here): every fd
 #       used up under `ulimit -n 64`, then args_init + argc + getenv -> the whole command line and the
 #       variable (qemu needs descriptors of its own, so the probe exhausts them itself); A3's whole
@@ -98,6 +109,17 @@
 #                                                                compiler_reads_whole_environment 12,
 #                                                                emit_js_per_host_fork axis 5 5,
 #                                                                include_fallback_cyrius_home 32
+#   cyrld's `_start` stores no anchor (programs/cyrld.cyr,   -> 11 rows RED: A5c's ulimit and chroot rows,
+#   the store loop's arm never taken; 6.7.21's a27)             every A5d run, A5e's two stub rows
+#   cyrld stores only the first module's anchor              -> 6 rows RED: A5d's aux_argc in every link
+#                                                               but lm2 + auxn (that one has no other anchor)
+#   cyrld's .bss placed as if the stub held no stores        -> 2 rows RED: A5d auxb + lm2 (rc 139: the
+#   (set_data_vas: 5 * MOD_COUNT + 9, the old size)             store lands on the stub), A5e's past-the-file row
+#   EMITELF_OBJ names no anchor (src/backend/x86/fixup.cyr)  -> 14 rows RED: as cyrld's, plus A5e's symbol rows
+#   the anchor GLOBAL (st_info 0x11) at symbol 5, sh_info 6  -> 12 rows RED: cyrld refuses every A5d link
+#                                                               (a duplicate strong definition), A5e's symbol rows
+#   the same with sh_info 5 (a GLOBAL ld honours)            -> 15 rows RED: as above, and A5f (ld: multiple
+#                                                               definition of `_args_sp0`)
 #
 # Nothing is written inside the tree: every probe and binary lives in a mktemp -d.
 set -u
@@ -467,17 +489,129 @@ EOF
 else
     skip "A5 — no cc to build the C host"
 fi
-# A5c: an `object;` program linked by cyrld — no landing either.
+# A5c: an `object;` program linked by cyrld — its `_start` stores the anchor (6.7.21, a27).
 check "A5c cyrld builds" yes "$(build "$CC" programs/cyrld.cyr "$D/cyrld")"
 { printf 'object;\n%s\n' "$LIBS"; cat "$REPRO"; } > "$D/lm.cyr"
+{ printf 'object;\n'; cat "$D/reprop.cyr"; } > "$D/lmp.cyr"
 check "A5c the filed repro as an object; module builds" yes "$(build "$CC" "$D/lm.cyr" "$D/lm.o")"
+check "A5c its control (the anchor zeroed first) builds" yes "$(build "$CC" "$D/lmp.cyr" "$D/lmp.o")"
 mkdir -p "$D/l"
 rc=0; "$D/cyrld" -o "$D/l/linked" "$D/lm.o" > "$D/ld.out" 2>&1 || rc=$?
 check "A5c cyrld links it" 0 "$rc"
-check "A5c a cyrld-linked program has no landing: args_init reads /proc" "args_init=23 argc=4" \
-    "$(runin "$D/l" "" ./linked one two three)"
-check "A5c and under ulimit -n 3, the fallback's -EMFILE" "args_init=-24 argc=0" \
+rc=0; "$D/cyrld" -o "$D/l/linkedp" "$D/lmp.o" > "$D/ldp.out" 2>&1 || rc=$?
+check "A5c cyrld links the control" 0 "$rc"
+check "A5c the filed repro, cyrld-linked" "args_init=23 argc=4" "$(runin "$D/l" "" ./linked one two three)"
+check "A5c and under ulimit -n 3: read from the stack the stub's anchor store points at" "args_init=23 argc=4" \
     "$(runin "$D/l" 3 ./linked one two three)"
+check "A5c control: the /proc fallback there is the open's -EMFILE" "args_init=-24 argc=0" \
+    "$(runin "$D/l" 3 ./linkedp one two three)"
+if unshare -r true 2>/dev/null; then
+    mkdir -p "$D/lj" && cp "$D/l/linked" "$D/lj/linked"
+    rc=0; out=$(unshare -r chroot "$D/lj" /linked one two three 2>&1) || rc=$?
+    check "A5c the cyrld-linked repro in a chroot without /proc" "args_init=22 argc=4" "$out"
+else
+    skip "A5c (chroot) — user namespaces are unavailable here (unshare -r failed)"
+fi
+# A5d: two modules. lm2 carries the stdlib (args, getenv) and calls aux_argc in the other module; auxb
+# declares its own anchor (zero: .bss), auxd one with a value (.data), auxn none (a module without the
+# stdlib). Every anchor is stored, in either link order, and an anchor-less module links as before.
+cat > "$D/lm2.cyr" <<EOF
+object;
+$LIBS
+fn main(): i64 {
+    var r = args_init();
+    print("args_init=", 10); fmt_int(r);
+    print(" argc=", 6); fmt_int(argc());
+    print(" aux_argc=", 10); fmt_int(aux_argc());
+    var v = getenv("ARGVQ");
+    print(" ARGVQ=", 7);
+    if (v != 0) { print(v, strlen(v)); } else { print("(unset)", 7); }
+    print("\n", 1);
+    return 0;
+}
+var r = main();
+syscall(SYS_EXIT, r);
+EOF
+printf 'object;\nvar _args_sp0 = 0;\nfn aux_argc(): i64 {\n    if (_args_sp0 == 0) { return 0 - 1; }\n    return load64(_args_sp0);\n}\n' > "$D/auxb.cyr"
+printf 'object;\nvar _args_sp0 = 1;\nfn aux_argc(): i64 {\n    if (_args_sp0 == 1) { return 0 - 1; }\n    return load64(_args_sp0);\n}\n' > "$D/auxd.cyr"
+printf 'object;\nfn aux_argc(): i64 { return 7; }\n' > "$D/auxn.cyr"
+for p in lm2 auxb auxd auxn; do
+    check "A5d $p.o builds" yes "$(build "$CC" "$D/$p.cyr" "$D/$p.o")"
+done
+for pair in "lm2 auxb" "auxb lm2" "auxd lm2" "lm2 auxd" "lm2 auxn" "auxn lm2"; do
+    set -- $pair
+    case "$1 $2" in *auxn*) want=7 ;; *) want=4 ;; esac
+    mkdir -p "$D/l/$1_$2"
+    rc=0; "$D/cyrld" -o "$D/l/$1_$2/lk" "$D/$1.o" "$D/$2.o" > "$D/ld2.out" 2>&1 || rc=$?
+    check "A5d cyrld links $1.o $2.o" 0 "$rc"
+    check "A5d $1.o $2.o under ulimit -n 3: argv, getenv and the other module's own anchor" \
+        "args_init=19 argc=4 aux_argc=$want ARGVQ=two" "$(export ARGVQ=two; runin "$D/l/$1_$2" 3 ./lk one two three)"
+done
+check "A5d lm2.o auxb.o without a limit" "args_init=19 argc=4 aux_argc=4 ARGVQ=two" \
+    "$(export ARGVQ=two; runin "$D/l/lm2_auxb" "" ./lk one two three)"
+# A5e: the object's symbol table (cycc's `object;` writer, EMITELF_OBJ): the anchor is a LOCAL STT_OBJECT of 8
+# bytes in .bss (section 7) or .data (2), symbol 5, so .symtab's sh_info (the first global) is 6; a unit
+# without one keeps its old table (sh_info 5, no OBJECT). The stub of an anchor-less link starts with the
+# first `call` (e8), one with an anchor with `movabs rax` (48 b8).
+if command -v readelf > /dev/null 2>&1; then
+    symrow() { readelf -sW "$1" 2>&1 | awk '$8 == "_args_sp0" { print $1, $3, $4, $5, $7 }'; }
+    shinfo() { readelf -SW "$1" 2>&1 | awk '$2 == ".symtab" || $3 == ".symtab" { print $(NF - 1) }'; }
+    nobj() { readelf -sW "$1" 2>&1 | awk '$4 == "OBJECT"' | wc -l | tr -d ' '; }
+    check "A5e lm.o: _args_sp0 is symbol 5, 8 bytes, a LOCAL OBJECT in .bss" "5: 8 OBJECT LOCAL 7" "$(symrow "$D/lm.o")"
+    check "A5e lm.o: .symtab's first global is 6" 6 "$(shinfo "$D/lm.o")"
+    check "A5e auxd.o: an anchor with a value is in .data" "5: 8 OBJECT LOCAL 2" "$(symrow "$D/auxd.o")"
+    check "A5e auxn.o: no anchor, no OBJECT symbol, the first global still 5" "0 5" "$(nobj "$D/auxn.o") $(shinfo "$D/auxn.o")"
+    check "A5e readelf reads lm.o's table without a warning" 0 "$(readelf -sW "$D/lm.o" 2>&1 | grep -ci 'warning' || true)"
+else
+    skip "A5e — no readelf to read the object's symbol table"
+fi
+# stub <elf> <n>: the first n bytes at its entry point (an ET_EXEC at 0x400000, the file mapped from offset 0).
+stub() { e=$(od -An -tx8 -j24 -N8 "$1" | tr -d ' '); od -An -tx1 -j$((0x$e - 0x400000)) -N"$2" "$1" | tr -d ' '; }
+check "A5e the stub of lm.o's link stores the anchor first (movabs rax; mov [rax], rsp)" "48b8 488920" \
+    "$(stub "$D/l/linked" 2) $(stub "$D/l/linked" 13 | cut -c21-26)"
+# The anchor a stub stores to lies in the zero-filled memory past the file's bytes (p_filesz), never over the
+# stub itself: auxb's anchor is the first byte of the merged .bss, which starts past the stub (stub_bytes).
+e=$(od -An -tx8 -j24 -N8 "$D/l/auxb_lm2/lk" | tr -d ' ')
+av=$(od -An -tx8 -j$((0x$e - 0x400000 + 2)) -N8 "$D/l/auxb_lm2/lk" | tr -d ' ')
+fz=$(od -An -tx8 -j96 -N8 "$D/l/auxb_lm2/lk" | tr -d ' ')
+check "A5e auxb.o lm2.o: the first anchor (auxb's, .bss offset 0) is past the file's bytes" yes \
+    "$( [ $((0x$av)) -ge $((0x400000 + 0x$fz)) ] && echo yes || echo "no (anchor 0x$av, file end 0x400000 + 0x$fz)")"
+rc=0; "$D/cyrld" -o "$D/l/auxn_only" "$D/auxn.o" > "$D/ld3.out" 2>&1 || rc=$?
+check "A5e an anchor-less module links, its stub starting with the call" "0 e8" "$rc $(stub "$D/l/auxn_only" 1)"
+# A5f: the anchor is LOCAL, so a C host linking a cyrius object by `ld` (cc) may define its own global of
+# that name: the link succeeds, the host's value is untouched, and the object's anchor stays 0 (no landing
+# stored it: the /proc fallback, as before).
+if command -v cc > /dev/null 2>&1; then
+    cat > "$D/lc.cyr" <<EOF
+object;
+$LIBS
+fn lc_args_init(): i64 { return args_init(); }
+fn lc_argc(): i64 { return argc(); }
+fn lc_anchor(): i64 { return _args_sp0; }
+EOF
+    cat > "$D/lhost.c" <<'EOF'
+#include <stdio.h>
+long _args_sp0 = 77;
+extern void _cyrius_init(void);
+extern long lc_args_init(void);
+extern long lc_argc(void);
+extern long lc_anchor(void);
+int main(void) {
+    _cyrius_init();
+    long r = lc_args_init();
+    printf("host=%ld anchor=%ld args_init=%ld argc=%ld\n", _args_sp0, lc_anchor(), r, lc_argc());
+    return 0;
+}
+EOF
+    check "A5f the object builds" yes "$(build "$CC" "$D/lc.cyr" "$D/lc.o")"
+    mkdir -p "$D/lh"
+    rc=0; cc -no-pie -o "$D/lh/h" "$D/lhost.c" "$D/lc.o" > "$D/lcc.out" 2>&1 || rc=$?
+    check "A5f cc links it beside a C global named _args_sp0" "0" "$rc$( [ "$rc" = 0 ] || head -c 200 "$D/lcc.out")"
+    check "A5f the host's global untouched, the object's anchor 0 (/proc)" "host=77 anchor=0 args_init=9 argc=3" \
+        "$(runin "$D/lh" "" ./h x yy)"
+else
+    skip "A5f — no cc to link the C host"
+fi
 
 echo "aarch64 (qemu)"
 if command -v qemu-aarch64 > /dev/null 2>&1; then
@@ -512,5 +646,5 @@ if [ "$skips" -ne 0 ]; then
     echo "SKIP: $G — some rows could not run (named above); every row that ran passed (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS: $G — argv and the environment come from the initial stack on x86_64 and aarch64 Linux (no /proc, no fd: ulimit -n 3, a chroot, a thread, every entry shape, --pie; the CLI's own environment too); a shared; object and a cyrld-linked object; program fall back to /proc"
+echo "PASS: $G — argv and the environment come from the initial stack on x86_64 and aarch64 Linux (no /proc, no fd: ulimit -n 3, a chroot, a thread, every entry shape, --pie; the CLI's own environment too); a cyrld-linked object; program too (every module's anchor, its own symbol in the .o); a shared; .so or an object; linked by a C host falls back to /proc"
 exit 0

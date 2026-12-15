@@ -1798,6 +1798,39 @@ fn EMITELF_SHARED(S): i64 {
 #   type 2 (fn call)     → R_X86_64_PC32 against function symbol (CALL rel32)
 #   type 3 (fn pointer)  → R_X86_64_PC32 against function symbol (LEA rax,[rip+disp32])
 
+# `lit` and its NUL appended to the string table at `sp`; returns the offset past them.
+fn _fxo_put(strtab, sp, lit): i64 {
+    var i = 0;
+    while (load8(lit + i) != 0) { store8(strtab + sp, load8(lit + i)); sp = sp + 1; i = i + 1; }
+    store8(strtab + sp, 0);
+    return sp + 1;
+}
+
+# ⛔ 6.7.21 (a27) — AN OBJECT NAMES ITS ARGS ANCHOR. A Linux executable's landing stores the entry stack pointer into
+# the stdlib global `_args_sp0` (lib/syscalls_linux_common.cyr; src/main.cyr), so args_init / getenv read argv and
+# envp off the initial stack. An `object;` unit has no landing: cyrld writes the `_start` (programs/cyrld.cyr), and
+# an object exported no data symbol, so cyrld could not find the anchor and a cyrld-linked program read /proc only —
+# `args_init=-24 argc=0` with no free fd, nothing in a chroot without /proc. The anchor alone is named (cyrld needs
+# nothing else), as a LOCAL STT_OBJECT: each module that includes the stdlib has its OWN copy, so a GLOBAL would be a
+# duplicate strong definition across modules (cyrld's rule and ld's), and nothing outside the module binds to it by
+# name — cyrld reads it per module, as it finds each `_cyrius_init`. A local precedes every global (sh_info), so it
+# is symbol 5 and the fn symbols start at 6; a unit that declares no anchor keeps the old table byte for byte.
+# st_shndx is .data (2) when the global holds bytes, else .bss (header 7) at its offset past the zero part's start —
+# the bases the var-address relocations use. CHANGELOG [6.7.21]
+fn _fxo_anchor_sym(S, symp, noff, vi): i64 {
+    S64(symp, noff);                     # st_name (st_info / st_other / st_shndx written below)
+    store8(symp + 4, 1);                 # st_info = STB_LOCAL << 4 | STT_OBJECT
+    if (_gv_has_bytes(S, vi) == 1) {
+        store8(symp + 6, 2);             # st_shndx = .data
+        S64(symp + 8, GVOFF(S, vi));
+    } else {
+        store8(symp + 6, 7);             # st_shndx = .bss
+        S64(symp + 8, GVOFF(S, vi) - _gv_zoff);
+    }
+    S64(symp + 16, 8);                   # st_size
+    return 0;
+}
+
 fn EMITELF_OBJ(S): i64 {
     var cp = GCP(S);
     var spos = GSPOS(S);
@@ -1843,7 +1876,12 @@ fn EMITELF_OBJ(S): i64 {
     #
     # strtab needs the exact sum of the fn names, so walk them once before allocating rather
     # than guessing a per-name maximum — identifiers here have no length cap.
-    var st_need = 128;                      # null byte + the seven section names + `_cyrius_init`
+    var st_need = 128;                      # null byte + the seven section names + `_cyrius_init` + `_args_sp0`
+    # 6.7.21 (a27): the args anchor's LOCAL symbol, when the unit declares it (_fxo_anchor_sym)
+    var anch_vi = _find_gvar_by_name(S, "_args_sp0", 9);
+    var nanch = 0;
+    if (anch_vi >= 0) { nanch = 1; }
+    var fsym0 = 5 + nanch;                  # the first fn symbol (and the first GLOBAL one)
     var stf = 0;
     while (stf < fnc) {
         var st_noff = L64(_fnt_names + stf * 8);
@@ -1856,7 +1894,7 @@ fn EMITELF_OBJ(S): i64 {
     var off_strtab = 0;
     var off_fnoff  = (st_need + 15) / 16 * 16;
     var off_symtab = off_fnoff + fnc * 8 + 16;
-    var off_rela   = off_symtab + (5 + fnc + 1) * 24 + 16;
+    var off_rela   = off_symtab + (fsym0 + fnc + 1) * 24 + 16;
     var scratch_need = off_rela + fcnt * 24 + 4096;
     var scratch = alloc(scratch_need);
     if (scratch == 0) {
@@ -1915,12 +1953,14 @@ fn EMITELF_OBJ(S): i64 {
     sn = "_cyrius_init"; si = 0;
     while (load8(sn + si) != 0) { store8(strtab + sp, load8(sn + si)); sp = sp + 1; si = si + 1; }
     store8(strtab + sp, 0); sp = sp + 1;
+    var anch_stoff = sp;
+    if (nanch == 1) { sp = _fxo_put(strtab, sp, "_args_sp0"); }
     var strtab_size = sp;
 
     # --- Symbol table (.symtab) ---
     # Entry: 24 bytes each (Elf64_Sym)
-    # Layout: null + 4 sections + functions + _cyrius_init
-    var nsyms = 5 + fnc + 1;  # null + 4 sections + functions + _cyrius_init
+    # Layout: null + 4 sections [+ the args anchor] + functions + _cyrius_init — the locals first
+    var nsyms = fsym0 + fnc + 1;
     var symtab_size = nsyms * 24;
     var symtab = scratch + off_symtab;         # v6.5.50: sized from fnc, not 0x48000
     # Zero symtab
@@ -1941,10 +1981,13 @@ fn EMITELF_OBJ(S): i64 {
     # Symbol 4: .bss section (section header 7, after .rela.text — 6.7.20: the zero globals)
     store8(symtab + 96 + 4, 3); store8(symtab + 96 + 6, 7); store8(symtab + 96 + 7, 0);
 
-    # Function symbols (index 5+)
+    # Symbol 5: the args anchor (LOCAL OBJECT), when the unit declares it
+    if (nanch == 1) { _fxo_anchor_sym(S, symtab + 120, anch_stoff, anch_vi); }
+
+    # Function symbols (index fsym0+)
     fi = 0;
     while (fi < fnc) {
-        var symp = symtab + (5 + fi) * 24;
+        var symp = symtab + (fsym0 + fi) * 24;
         # st_name (4 bytes)
         var name_off = L64(fn_strtab_off + fi * 8);
         store8(symp, name_off & 0xFF);
@@ -1978,7 +2021,7 @@ fn EMITELF_OBJ(S): i64 {
     }
 
     # _cyrius_init symbol (last entry)
-    var init_symp = symtab + (5 + fnc) * 24;
+    var init_symp = symtab + (fsym0 + fnc) * 24;
     store8(init_symp, init_strtab_off & 0xFF);
     store8(init_symp + 1, (init_strtab_off >> 8) & 0xFF);
     store8(init_symp + 2, (init_strtab_off >> 16) & 0xFF);
@@ -2009,12 +2052,12 @@ fn EMITELF_OBJ(S): i64 {
     # Bonus: GLOBAL also fixes the spec-non-conformance the old
     # comment flagged (locals must precede globals in .symtab) —
     # the symbol now sits in the global block alongside the user
-    # functions, so sh_info=5 (set below, first_global) is correct.
+    # functions, so sh_info=first_global (set below: 5, or 6 past the args anchor) is correct.
     store8(init_symp + 4, 0x12);  # STT_FUNC | STB_GLOBAL
     store8(init_symp + 6, 1); store8(init_symp + 7, 0);  # st_shndx = .text
     S64(init_symp + 8, L64(S + 0x1903F8));  # st_value = init offset
 
-    var first_global = 5;  # first non-local symbol index
+    var first_global = fsym0;  # first non-local symbol index (the locals: null, 4 sections, the anchor)
 
     # --- Relocation table (.rela.text) ---
     # Only emit relocations for UNRESOLVED fixups (external symbols).
@@ -2035,7 +2078,7 @@ fn EMITELF_OBJ(S): i64 {
         if (ftype == 2) {
             # Function call → R_X86_64_PC32 (type 2)
             S64(rp, coff);                              # r_offset
-            var sym_idx = 5 + idx;                      # function symbol index
+            var sym_idx = fsym0 + idx;                  # function symbol index
             S64(rp + 8, (sym_idx << 32) | 2);           # r_info = (sym << 32) | R_X86_64_PC32
             S64(rp + 16, 0 - 4);                        # r_addend = -4 (PC-relative adjustment)
             rela_cnt = rela_cnt + 1;
@@ -2043,7 +2086,7 @@ fn EMITELF_OBJ(S): i64 {
         elif (ftype == 3) {
             # Function pointer → R_X86_64_PC32 (PIC-safe)
             S64(rp, coff);
-            var sym_idx = 5 + idx;
+            var sym_idx = fsym0 + idx;
             S64(rp + 8, (sym_idx << 32) | 2);           # R_X86_64_PC32
             S64(rp + 16, 0 - 4);                        # r_addend = -4
             rela_cnt = rela_cnt + 1;

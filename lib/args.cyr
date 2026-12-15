@@ -239,9 +239,9 @@ fn _args_from_stack(sp0) {
 
 # Initialize argument access. A cycc-built Linux executable reads the arguments from its initial
 # stack, through the anchor its landing stored (`_args_sp0`; _args_from_stack above): never an open,
-# never /proc. Where no landing ran (`_args_sp0` is 0: a `shared;` / `object;` image — loaded by a
-# foreign host, or linked into an executable by cyrld, whose `_start` stores no anchor — and a
-# `kernel;` image) it reads /proc/self/cmdline (the kernel's NUL-joined copy of argv).
+# never /proc — an `object;` program linked by cyrld too, whose `_start` stores it. Where no landing
+# ran (`_args_sp0` is 0: a `shared;` / `object;` image loaded by a foreign host, and a `kernel;`
+# image) it reads /proc/self/cmdline (the kernel's NUL-joined copy of argv).
 # Returns the bytes read, or a negative errno when the command line cannot be read (D7): on the
 # /proc path the open's or the read's -errno; -12 when the buffer cannot be mapped — never 0 for a
 # failure, since 0 is what macOS answers on success. Reads to EOF: Linux's ARG_MAX is not 2 MiB but

@@ -10931,9 +10931,9 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   Parsing*: no `/proc`, no descriptor, so a chroot without `/proc` and a process with no free fd see
   their environment — before, every name read as unset there), every entry of it: macOS's reader
   stopped after 4,097 entries before 6.7.21, so in a larger environment every later variable read as
-  unset. Where no landing ran (a `shared;` / `object;` image — loaded by a foreign host, or linked
-  into an executable by cyrld, whose `_start` stores no anchor — and a `kernel;` image) Linux reads
-  `/proc/self/environ`. The
+  unset. An `object;` program linked by cyrld reads it there too (its `_start` stores the anchor).
+  Where no landing ran (a `shared;` / `object;` image loaded by a foreign host, and a `kernel;`
+  image) Linux reads `/proc/self/environ`. The
   environment is read once and kept for the life of the process, off the heap: `alloc_reset()`
   does not disturb it (6.7.19; cx, which has no mapping, keeps `env_block`'s block on its heap and
   reads it again after a reset, and its `getenv` asks cxvm for each name, 6.7.20). Windows keeps no
@@ -11310,11 +11310,15 @@ NAME:** the compiler finds the global `_args_sp0` by name (as it finds `main`) a
 store only when the program declares it, so a program without the stdlib emits nothing (the
 compiler's own source declares it, for its flags and knobs — see *Platform & Build Support*). It
 is stdlib-private: never declare a global of that name, and never write it (a test may zero it to
-drive the fallback). It stays 0 where no landing ran — a `shared;` / `object;` image, whether
-loaded by a foreign host or linked into an executable by cyrld (`programs/cyrld.cyr`, whose
-`_start` calls each module's `_cyrius_init` and stores no anchor), and a `kernel;` image — and
-there `args_init()` reads `/proc/self/cmdline` and getenv `/proc/self/environ`, as before: a
-cyrld-linked program still needs `/proc` and a free descriptor for its command line. macOS and
+drive the fallback). An `object;` program linked into an executable by cyrld (`programs/cyrld.cyr`)
+gets the same store from cyrld's `_start`: an `object;` unit names its anchor in its symbol table
+(`_args_sp0`, an 8-byte LOCAL `STT_OBJECT` in `.data` or `.bss` — local because every module that
+includes the stdlib has its own copy), and the stub stores the entry stack pointer into every
+linked module's copy before the first `_cyrius_init` (6.7.21; before, it stored none, and a
+cyrld-linked program needed `/proc` and a free descriptor for its command line). The anchor stays
+0 where no landing ran — a `shared;` / `object;` image loaded by a foreign host (a C program's own
+startup stores nothing), and a `kernel;` image — and there `args_init()` reads
+`/proc/self/cmdline` and getenv `/proc/self/environ`, as before. macOS and
 agnos read the same stack through a parked register (below); Windows asks `GetCommandLineW`.
 
 `args_init()` returns the bytes it read on Linux and Windows — each argument's length + 1, the
