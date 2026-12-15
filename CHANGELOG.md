@@ -4,6 +4,8 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [6.7.21] — 2026-12-15
+
 ## [6.7.20] — 2026-12-13
 
 **Repair release 2 — two proposals, 36 issues, a refactor and speed pass, and the refold (the user, 2026-12-12,
