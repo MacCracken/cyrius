@@ -1,0 +1,8 @@
+# derive_across_includes, include depth 1: includes chain_t.cyr (depth 2), whose struct names `Fc`, then derives `Fc`
+# below that include — the struct's file is read inside this one, above the enum (6.7.21's a41; through 6.7.20 the
+# deeper file's derives expanded last, so a two-variant field was refused at the layout backstop, and a33 made it the
+# forward reference).
+include "tests/fixtures/derive_across_includes/chain_t.cyr"
+
+#derive(Serialize)
+enum Fc { FC1 = 61; FC2 = 63; }

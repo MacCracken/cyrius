@@ -1,6 +1,8 @@
 # derive_across_includes.tcyr — 6.7.21 (a33, agent default, 2026-12-14): a `#derive` in the entry sees every type
 # `#derive`d in a file it includes above it — at any include depth, through each derive kind that looks a type up — as
-# if both sat in one file; a `#derive` the conditionals leave out registers nothing.
+# if both sat in one file; a `#derive` the conditionals leave out registers nothing. And (a41, agent default,
+# 2026-12-15) a field typed with an enum `#derive`d BELOW its struct — in a file included after it, one include deeper,
+# or above the struct's own file in an include chain — is written and read by name as one derived above it.
 #
 # Through 6.7.20 the preprocessor expanded the entry's derives (PP_PASS) before those of the files it includes
 # (PP_IFDEF_PASS, one walk per include depth), so a struct derived here was derived while the types in tests/fixtures/
@@ -8,14 +10,16 @@
 # undefined function 'F_from_json'`; a reachable `T_from_json` refused the build), a `Vec<F>` decoded empty, and a
 # nested struct was refused by the layout backstop ("field offsets disagree with the struct layout (is a field typed
 # with a struct that is not itself #derive'd?)"). The same held between an included file and the files IT includes
-# (outer.cyr's Mid). Every derive below follows the includes, so each waits for the walk that has processed them
-# (src/frontend/lex/pp/pass.cyr `_pp_derive_line`).
+# (outer.cyr's Mid). An enum derived below the struct was that forward reference at a33 too (Tb, Mb, Ob's Ib, Tc). Every
+# walk that reads files now carries each derive, recording each enum's name, and the walk after them expands every
+# derive in reading order (src/frontend/lex/pp/pass.cyr `_pp_derive_line`, derive.cyr `_pp_dfwd`).
 #
-# Mutations that redden this file: delete `_pp_dcarry = 1;` from `_pp_include_line` (pass.cyr) — the old order: the
-# build is refused by the layout backstop (Out's nested `In`); tie the wait to the file whose include was read (clear
-# `_pp_dcarry` at each `#@file` marker of an included file PP_IFDEF_PASS copies, and set it back at the entry's to
-# whether the walk read a file) — sibling.cyr's Sib expands before leaf.cyr's G and Pt, and the backstop refuses the
-# build (Sib's nested `Pt`).
+# Mutations that redden this file: make PP_PASS expand the entry's derives where it meets them (`_pp_dcarry = 0;` at
+# PP_PASS's start, pass.cyr) — the old order: the build is refused by the layout backstop (Out's nested `In`); drop the
+# `_pp_dfwd_add` call from `_pp_derive_line` (no enum name is known early) — the build is refused (the reachable
+# undefined `Fb_from_json`, `Gb_from_json`, `Hb_from_json`, `Fc_from_json`); expand the derives one walk early, in the
+# walk after PP_PASS whatever it read (PP_IFDEF_PASS's `dexp` set on `_pp_dheld` alone) — outer.cyr's Mid expands
+# before leaf.cyr's Pt, and the layout backstop refuses the build.
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -33,6 +37,8 @@ include "tests/fixtures/derive_across_includes/types.cyr"
 include "tests/fixtures/derive_across_includes/outer.cyr"
 include "tests/fixtures/derive_across_includes/sibling.cyr"
 include "tests/fixtures/derive_across_includes/conditional.cyr"
+include "tests/fixtures/derive_across_includes/pre.cyr"
+include "tests/fixtures/derive_across_includes/chain.cyr"
 
 # The issue's two shapes: an enum field and a Vec of it; a nested struct.
 #derive(Serialize)
@@ -70,6 +76,27 @@ struct D2 { g: G; p: Pt; }
 #derive(Serialize)
 struct Uses { s: Sk; t; }
 
+# 6.7.21's a41 — enums derived BELOW the structs that name them, in below.cyr, which is included after them: an enum
+# field and a Vec of it (Fb, depth 1), a one-variant enum two files down (Gb, below_leaf.cyr); a struct derived above
+# (pre.cyr's Ib) whose enum (Hb) is derived below, nested and as a Vec element; Deserialize alone; accessors; and an
+# enum derived only in an `#ifdef`'d-out arm (Kb), which stays unknown.
+#derive(Serialize)
+struct Tb { f: Fb; fs: Vec<Fb>; g: Gb; n; }
+
+#derive(Serialize)
+struct Ob { ib: Ib; ibs: Vec<Ib>; m; }
+
+#derive(Deserialize)
+struct Db { h: Hb; k; }
+
+#derive(accessors)
+struct Ab { f: Fb; z; }
+
+#derive(Serialize)
+struct Ub { kb: Kb; m; }
+
+include "tests/fixtures/derive_across_includes/below.cyr"
+
 fn t_json(t): Str { var sb = str_builder_new(); T_to_json(t, sb); return str_builder_build(sb); }
 fn out_json(o): Str { var sb = str_builder_new(); Out_to_json(o, sb); return str_builder_build(sb); }
 fn vs_json(v): Str { var sb = str_builder_new(); Vs_to_json(v, sb); return str_builder_build(sb); }
@@ -78,6 +105,11 @@ fn st_json(s): Str { var sb = str_builder_new(); St_to_json(s, sb); return str_b
 fn d2_json(d): Str { var sb = str_builder_new(); D2_to_json(d, sb); return str_builder_build(sb); }
 fn mid_json(m): Str { var sb = str_builder_new(); Mid_to_json(m, sb); return str_builder_build(sb); }
 fn sib_json(b): Str { var sb = str_builder_new(); Sib_to_json(b, sb); return str_builder_build(sb); }
+fn tb_json(t): Str { var sb = str_builder_new(); Tb_to_json(t, sb); return str_builder_build(sb); }
+fn ob_json(o): Str { var sb = str_builder_new(); Ob_to_json(o, sb); return str_builder_build(sb); }
+fn mb_json(m): Str { var sb = str_builder_new(); Mb_to_json(m, sb); return str_builder_build(sb); }
+fn tc_json(t): Str { var sb = str_builder_new(); Tc_to_json(t, sb); return str_builder_build(sb); }
+fn ub_json(u): Str { var sb = str_builder_new(); Ub_to_json(u, sb); return str_builder_build(sb); }
 fn uses_json(u): Str { var sb = str_builder_new(); Uses_to_json(u, sb); return str_builder_build(sb); }
 
 # `vec_get(v, i)`, or -1 when `v` is 0 or shorter (a row reads past nothing when a decode came back short).
@@ -118,6 +150,32 @@ fn st_rows(): i64 {
     assert_eq(load64(&st + 16), 5, "St_set_q stores at 16");
     assert_eq(St_q(&st), 5, "St_q reads 16");
     assert_eq(str_eq_cstr(st_json(&st), "{\"inn\":{\"x\":1,\"y\":2},\"q\":5}"), 1, "St written with In nested");
+    return 0;
+}
+
+fn tb_written(): i64 {
+    var t: Tb;
+    t.f = FB2;
+    t.fs = vec_new();
+    vec_push(t.fs, FB1);
+    t.g = GB1;
+    t.n = 5;
+    return str_eq_cstr(tb_json(&t), "{\"f\":\"FB2\",\"fs\":[\"FB1\"],\"g\":\"GB1\",\"n\":5}");
+}
+fn ab_rows(): i64 {
+    var ab: Ab;
+    Ab_set_f(&ab, FB2);
+    Ab_set_z(&ab, 9);
+    assert_eq(load64(&ab), 23, "Ab_set_f stores at 0");
+    assert_eq(Ab_z(&ab), 9, "Ab_z reads 8");
+    return 0;
+}
+fn ub_rows(): i64 {
+    var u: Ub;
+    u.kb = KB2;
+    u.m = 4;
+    var want = "{\"kb\":\"kb2-by-address\",\"m\":4}";
+    assert_eq(str_eq_cstr(ub_json(&u), want), 1, "Ub written through the hand-written Kb_to_json, by address");
     return 0;
 }
 
@@ -213,5 +271,62 @@ var udoc = "{\"s\":{\"a\":1,\"b\":2},\"t\":3}";
 var uq = Uses_from_json_str(udoc);
 assert_eq(at(uq, 16), 3, "scanner: t at 16");
 if (uq != 0) { assert_eq(str_eq_cstr(uses_json(uq), udoc), 1, "Uses written back as read"); }
+
+test_group("enums derived below the struct, in a file included after it (6.7.21's a41)");
+assert_eq(sizeof(Tb), 32, "sizeof(Tb)");
+assert_eq(tb_written(), 1, "Tb written by name (a33: \"f\":null, \"g\":null)");
+var tbdoc = "{\"f\":\"FB1\",\"fs\":[\"FB2\",\"FB1\"],\"g\":\"GB1\",\"n\":5}";
+var tbq = Tb_from_json_str(tbdoc);
+var tbw = Tb_from_json(bayan_json_parse(str_from(tbdoc)));
+assert_eq(at(tbq, 0), 21, "scanner: f by name, the enum one include below");
+assert_eq(at(tbw, 0), 21, "pairs form: f by name (a33: an undefined Fb_from_json)");
+assert_eq(vat(at(tbq, 8), 0), 23, "scanner: fs[0] by name (a33: an empty vec)");
+assert_eq(vat(at(tbw, 8), 1), 21, "pairs form: fs[1] by name");
+assert_eq(at(tbq, 16), 31, "scanner: g by name, the one-variant enum two includes below");
+assert_eq(at(tbw, 16), 31, "pairs form: g by name");
+assert_eq(at(tbq, 24), 5, "scanner: n");
+if (tbq != 0) { assert_eq(str_eq_cstr(tb_json(tbq), tbdoc), 1, "Tb written back as read"); }
+
+test_group("depth 1 over an enum derived two files down, below the struct");
+var mbdoc = "{\"g\":\"GB1\",\"k\":2}";
+var mbq = Mb_from_json_str(mbdoc);
+var mbw = Mb_from_json(bayan_json_parse(str_from(mbdoc)));
+assert_eq(at(mbq, 0), 31, "scanner: below.cyr's Mb reads g by name");
+assert_eq(at(mbw, 0), 31, "pairs form: g by name");
+if (mbq != 0) { assert_eq(str_eq_cstr(mb_json(mbq), mbdoc), 1, "Mb written back as read"); }
+
+test_group("a struct derived above (pre.cyr) whose enum is derived below, nested and as a Vec element");
+assert_eq(sizeof(Ob), 32, "sizeof(Ob)");
+var obdoc = "{\"ib\":{\"e\":\"HB2\",\"x\":1},\"ibs\":[{\"e\":\"HB1\",\"x\":2}],\"m\":3}";
+var obq = Ob_from_json_str(obdoc);
+var obw = Ob_from_json(bayan_json_parse(str_from(obdoc)));
+assert_eq(at(obq, 0), 43, "scanner: ib.e by name");
+assert_eq(at(obw, 0), 43, "pairs form: ib.e by name");
+assert_eq(at(vat(at(obq, 16), 0), 0), 41, "scanner: ibs[0].e by name");
+assert_eq(at(vat(at(obw, 16), 0), 0), 41, "pairs form: ibs[0].e by name");
+if (obq != 0) { assert_eq(str_eq_cstr(ob_json(obq), obdoc), 1, "Ob written back as read"); }
+
+test_group("#derive(Deserialize) and #derive(accessors) over an enum derived below");
+var dbq = Db_from_json_str("{\"h\":\"HB1\",\"k\":7}");
+var dbw = Db_from_json(bayan_json_parse(str_from("{\"h\":\"HB2\",\"k\":7}")));
+assert_eq(at(dbq, 0), 41, "scanner: h by name");
+assert_eq(at(dbw, 0), 43, "pairs form: h by name");
+assert_eq(sizeof(Ab), 16, "sizeof(Ab)");
+ab_rows();
+
+test_group("an include chain: the struct's file read inside a file that derives the enum below that include");
+var tcdoc = "{\"c\":\"FC2\",\"cs\":[\"FC1\",\"FC2\"]}";
+var tcq = Tc_from_json_str(tcdoc);
+var tcw = Tc_from_json(bayan_json_parse(str_from(tcdoc)));
+assert_eq(at(tcq, 0), 63, "scanner: c by name (a33: 0; 6.7.20: refused at the layout backstop)");
+assert_eq(at(tcw, 0), 63, "pairs form: c by name");
+assert_eq(vat(at(tcq, 8), 1), 63, "scanner: cs[1] by name");
+if (tcq != 0) { assert_eq(str_eq_cstr(tc_json(tcq), tcdoc), 1, "Tc written back as read"); }
+
+test_group("an enum derived only in an #ifdef'd-out arm below the struct stays unknown");
+ub_rows();
+var ubq = Ub_from_json_str("{\"kb\":\"KB2\",\"m\":4}");
+assert_eq(at(ubq, 0), 0, "scanner: kb not decoded (no derived enum of that name)");
+assert_eq(at(ubq, 8), 4, "scanner: m");
 
 var r = assert_summary();

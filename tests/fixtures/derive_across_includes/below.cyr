@@ -1,0 +1,33 @@
+# derive_across_includes, include depth 1, included BELOW the entry's structs that name its enums (6.7.21's a41): a
+# derive sees an enum derived anywhere in the unit, in a file read after it included. `Mb` names `Gb`, derived two files
+# down in below_leaf.cyr, which this file includes after `Mb`.
+#derive(Serialize)
+struct Mb { g: Gb; k; }
+
+include "tests/fixtures/derive_across_includes/below_leaf.cyr"
+
+#derive(Serialize)
+public enum Fb
+{
+    FB1 = 21;
+    FB2 = 23;
+}
+
+#derive(Deserialize)
+enum Hb { HB1 = 41; HB2 = 43; }
+
+# The conditionals decide first: an enum derived only in an `#ifdef`'d-out arm is not known, so the entry's `Ub`
+# field of `Kb` is a type no derive registered — written through this hand-written writer, by the field's address, and
+# not decoded.
+#ifdef DERIVE_ACROSS_INCLUDES_NEVER
+#derive(Serialize)
+enum Kb { KB1 = 51; KB2 = 53; }
+#else
+enum Kb { KB1 = 51; KB2 = 53; }
+fn Kb_to_json(p, sb) {
+    if (load64(p) == KB2) { str_builder_add_cstr(sb, "\"kb2-by-address\""); return 0; }
+    str_builder_add_cstr(sb, "null");
+    return 0;
+}
+fn Kb_from_json(pairs) { return 0; }
+#endif

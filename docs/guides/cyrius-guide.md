@@ -4910,42 +4910,49 @@ fn demo(): i64 {
 ```
 
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended), `u8`
-/ `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of integers,
-`f64` or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object). A field typed
-with a `#derive`d enum (its `#derive` above the struct's, in the order the parser reads the unit:
-below) is the 8-byte value at any number of variants, written as its variant's name through the enum's
-own `E_to_json` (6.7.21; through 6.7.20 the field's address was passed, and every value was written
-`null`), and both decoders read it back by name (6.7.21's a29): a JSON string naming a variant gives
-that variant's value, compared as the enum's own `E_from_json_str` compares it, and any other value —
-a name that is no variant, a number (a variant's value too), `null`, `true` / `false`, an object, an
-array — reads 0, the scalar rule below. A name is compared as written, as a key is (`"\u0041"` is no
-`A`). The decoders never go through `E_from_json_str`'s Result, so decoding such a field makes no `Ok`
-/ `Err` call reachable (lib/result.cyr is still what `E_from_json_str` itself calls: § on an enum; cx,
-which refuses any unresolved call, needs it always). Through 6.7.20 only an enum of ONE variant built
-as a struct field: at two or more the derive's layout check refused the build (`#assert failed:
-#derive: field offsets disagree with the struct layout`), the derive sizing the field as the enum's
-member table, 8 bytes a variant; and neither decoder read it — the scanner left it 0, and the pairs
-form called an `E_from_json` no derive writes (`warning: undefined function 'E_from_json'`; a program
-that called `T_from_json` was refused). A `Vec<E>` of a derived enum is written by name (a value that
-is no variant `null`) and decodes element by element the same way, an element that is no variant
-walked whole and skipped, as a `Vec` of integers skips one that is no number; through 6.7.20 it
-decoded to an empty vec in both decoders. Both decoders read such a value through `_E_from_json_val`,
-which the enum's derive writes beside its codecs. A field's type — an enum, a nested struct, a `Vec`'s
-element — is found among the `#derive`s above the struct in the order the parser reads the unit:
-earlier in the same file, or in a file included above the struct's `#derive`, at any include depth,
-exactly as if both sat in one file (6.7.21's a33; through 6.7.20 a `#derive` in the entry file did not
-see one in a file the entry includes, nor an included file's one in the files IT includes — each
-include depth's derives were expanded before the next one's — so an enum field there was written
-`null` and not decoded, a `Vec` of it decoded empty, and a nested struct was refused by the layout
-check). A type derived below the struct in that order — later in the same file, in a file included
-after it, or in a file that includes the struct's file but derives it below that `include` (the
-entry's `#derive enum F` under `include "b.cyr"`) — is not seen, in one file or across files: a nested
-struct is refused (`struct field type 'B' is declared after its use`), an enum field written `null`
-and not decoded, a `Vec` of it written by name and decoded empty. (Through 6.7.20 the last of those
-shapes was seen — the deeper file's derives expanded last — and an enum field of two or more variants
-there was refused by the layout check.) A `u64` field is not supported (the build fails naming
-`u64_to_json`), nor is `Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four was refused as an
-undefined `u8_to_json` / `cstring_to_json` / …):
+/ `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of integers, `f64`
+or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object). A field typed with a
+`#derive`d enum (its `#derive` above the struct's or below it: below) is the 8-byte value at any number
+of variants, written as its variant's name through the enum's own `E_to_json` (6.7.21; through 6.7.20
+the field's address was passed, and every value was written `null`), and both decoders read it back by
+name (6.7.21's a29): a JSON string naming a variant gives that variant's value, compared as the enum's
+own `E_from_json_str` compares it, and any other value — a name that is no variant, a number (a
+variant's value too), `null`, `true` / `false`, an object, an array — reads 0, the scalar rule below. A
+name is compared as written, as a key is (`"\u0041"` is no `A`). The decoders never go through
+`E_from_json_str`'s Result, so decoding such a field makes no `Ok` / `Err` call reachable
+(lib/result.cyr is still what `E_from_json_str` itself calls: § on an enum; cx, which refuses any
+unresolved call, needs it always). Through 6.7.20 only an enum of ONE variant built as a struct field:
+at two or more the derive's layout check refused the build (`#assert failed: #derive: field offsets
+disagree with the struct layout`), the derive sizing the field as the enum's member table, 8 bytes a
+variant; and neither decoder read it — the scanner left it 0, and the pairs form called an
+`E_from_json` no derive writes (`warning: undefined function 'E_from_json'`; a program that called
+`T_from_json` was refused). A `Vec<E>` of a derived enum is written by name (a value that is no variant
+`null`) and decodes element by element the same way, an element that is no variant walked whole and
+skipped, as a `Vec` of integers skips one that is no number; through 6.7.20 it decoded to an empty vec
+in both decoders. Both decoders read such a value through `_E_from_json_val`, which the enum's derive
+writes beside its codecs. A field's type — an enum, a nested struct, a `Vec`'s element — is found among
+the `#derive`s above the struct in the order the parser reads the unit: earlier in the same file, or in
+a file included above the struct's `#derive`, at any include depth, exactly as if both sat in one file
+(6.7.21's a33; through 6.7.20 a `#derive` in the entry file did not see one in a file the entry
+includes, nor an included file's one in the files IT includes — each include depth's derives were
+expanded before the next one's — so an enum field there was written `null` and not decoded, a `Vec` of
+it decoded empty, and a nested struct was refused by the layout check). A derived ENUM is also found
+below the struct (6.7.21's a41): every derived enum's name is known before any `#derive` expands, so an
+enum derived later in the same file, in a file included after the struct's, or in a file that includes
+the struct's file and derives it below that `include` (the entry's `#derive enum F` under `include
+"b.cyr"`) is written and read by name exactly as one derived above — a field, a `Vec` of it, and the
+field of a struct nested in this one or held in its `Vec` — the struct's codecs calling the enum's,
+defined below them (a call resolves anywhere in the unit). An enum `#derive`d only in an `#ifdef`'d-out
+arm is not known (the conditionals decide first): a field of that name is a type no derive registered,
+written through a hand-written `<type>_to_json(<the field's address>, sb)` and not decoded. Through
+6.7.20 an enum derived below the struct was not seen: an enum field was written `null` and not decoded
+(`warning: undefined function 'F_from_json'`; a program that called `T_from_json` was refused), a `Vec`
+of it written by name and decoded empty — and in the include-chain shape, where the deeper file's
+derives expanded last, a field of two or more variants was refused by the layout check. A nested STRUCT
+derived below the struct is refused, in one file or across files (`struct field type 'B' is declared
+after its use`). A `u64` field is not supported (the build fails naming `u64_to_json`), nor is
+`Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four was refused as an undefined `u8_to_json` /
+`cstring_to_json` / …):
 
 - **`u8` / `u16` / `u32`** are a JSON number read zero-extended (`4000000000`, never negative).
   Decoding stores at the field's width, so an out-of-range number truncates, as any narrow store

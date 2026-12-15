@@ -1306,10 +1306,11 @@ fn PP_DERIVE_LAST(tn): i64 {
     }
     return r;
 }
-# 1 = the last `#derive` registration of the name at `tn` is an enum (its codecs take the value: PP_DSER_NEST).
+# 1 = the last `#derive` registration of the name at `tn` is an enum (its codecs take the value: PP_DSER_NEST); with
+# none, an enum `#derive`d below (derive.cyr `_pp_dfwd`, 6.7.21's a41).
 fn PP_DERIVE_ENUM(tn): i64 {
     var r = PP_DERIVE_LAST(tn);
-    if (r == 0) { return 0; }
+    if (r == 0) { return _pp_dfwd_has(tn); }
     return load64(_pp_derive_isen + (r - 1) * 8);
 }
 # 1 = the last `#derive` registration of the name at `tn` is a struct (not an enum) whose derive

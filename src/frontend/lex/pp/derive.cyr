@@ -464,7 +464,11 @@ fn _pp_dline_odd(base, ls, bl, dv): i64 {
 
 # 1 iff the declaration at `q` has a header the derive takes (PP_PARSE_STRUCT_DEF, PP_DERIVE_HEADER): an optional
 # `public` / `pub`, then `struct` or `enum`, a name of 1 to 31 identifier bytes, an enum's optional `: <type>`, then
-# the `{` — the trivia between them PP_DTRIV's (`_pp_dtriv`: a K&R `{` on its own line is the same header).
+# the `{` — the trivia between them PP_DTRIV's (`_pp_dtriv`: a K&R `{` on its own line is the same header). The
+# name's offset and length, and 1 for an enum, are left in `_pp_dh_np` / `_pp_dh_nl` / `_pp_dh_en` (6.7.21's a41).
+var _pp_dh_en = 0;
+var _pp_dh_np = 0;
+var _pp_dh_nl = 0;
 fn _pp_dhead(base, q, bl): i64 {
     var p = q;
     if (_pp_dkw(base, p, bl, "public", 6) == 1) { p = _pp_dtriv(base, p + 7, bl); }
@@ -479,6 +483,9 @@ fn _pp_dhead(base, q, bl): i64 {
     while (p < bl) { if (CCLASS(load8(base + p)) < 2) { break; } p = p + 1; }
     if (p == n) { return 0; }
     if (p - n > 31) { return 0; }
+    _pp_dh_en = en;
+    _pp_dh_np = n;
+    _pp_dh_nl = p - n;
     p = _pp_dtriv(base, p, bl);
     if (p < 0) { return 0; }
     if (en == 1) { if (p < bl) { if (load8(base + p) == 58) {
@@ -1217,6 +1224,44 @@ fn _pp_dgrow(old, ob, nb): i64 {
     var i = 0;
     while (i < ob) { store64(nw + i, load64(old + i)); i = i + 8; }
     return nw;
+}
+
+# ⛔ 6.7.21's a41 — THE NAMES OF THE UNIT'S DERIVED ENUMS, KNOWN BEFORE ANY DERIVE EXPANDS. A derive registers its type
+# as it expands, and a struct's field typed with an enum derived BELOW it — later in its file, or in a file read later —
+# was looked up before that enum registered: the writer wrote `null` (the field's address handed to `E_to_json`),
+# neither decoder read it (the pairs form called an `E_from_json` no derive writes), a `Vec<E>` decoded empty. Every
+# include walk now carries every `#derive` construct (pass.cyr `_pp_derive_line`) and records here the name of each enum
+# it carries — at its head, which the walk reaches only in an arm the conditionals take, so an enum in an `#ifdef`'d-out
+# arm is never recorded; the derives expand in the walk after the last include walk, when this set names every derived
+# enum of the unit. PP_DERIVE_ENUM (serialize.cyr) answers 1 for a name no registration holds but this set does: the
+# field is written and decoded through the enum's own codecs, called before their definition (a call resolves
+# program-wide). A struct's name is not recorded: a field typed with a struct derived below it stays refused by the
+# parser ("declared after its use"). 32 bytes a name, as `_pp_derive_names`. CHANGELOG [6.7.21]
+var _pp_dfwd = 0;
+var _pp_dfwd_n = 0;
+var _pp_dfwd_cap = 0;
+fn _pp_dfwd_add(p, n): i64 {
+    if (_pp_dfwd_n >= _pp_dfwd_cap) {
+        var nc = _pp_dfwd_cap * 2;
+        if (nc == 0) { nc = 64; }
+        _pp_dfwd = _pp_dgrow(_pp_dfwd, _pp_dfwd_cap * 32, nc * 32);
+        _pp_dfwd_cap = nc;
+    }
+    var d = _pp_dfwd + _pp_dfwd_n * 32;
+    var i = 0;
+    while (i < n) { store8(d + i, load8(p + i)); i = i + 1; }
+    store8(d + n, 0);
+    _pp_dfwd_n = _pp_dfwd_n + 1;
+    return 0;
+}
+# 1 iff the name at `tn` (NUL-terminated) is one `_pp_dfwd_add` recorded.
+fn _pp_dfwd_has(tn): i64 {
+    var i = 0;
+    while (i < _pp_dfwd_n) {
+        if (PP_CSEQ(tn, _pp_dfwd + i * 32) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
 }
 
 # ⛔ 6.6.7 — THE LAYOUT BACKSTOP. The derive computes field offsets itself (above) and the

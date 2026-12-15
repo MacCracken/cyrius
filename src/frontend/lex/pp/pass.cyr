@@ -504,25 +504,32 @@ fn _pp_cond_end(S, base, dip, ek, out, op): i64 {
 # PP_PARSE_STRUCT_DEF and `_pp_flatten`. Derives inside INCLUDED files expand in PP_IFDEF_PASS, which is where all 93
 # of agnosai's live (kavach alone turned 3 source lines into 112). The caller runs this only while the line is emitted.
 #
-# ⛔ 6.7.21 (a33, agent default, 2026-12-14) — A `#derive` EXPANDS ONLY ONCE EVERYTHING BEFORE IT IS PROCESSED, so the
-# derives expand, and register their types, in the order the parser reads the unit. A derive registers its type as it
-# expands (PP_PARSE_STRUCT_DEF), and a field typed with a derived enum or struct is laid out and decoded through that
-# registration; but a walk READFILEs an included file's text in raw, for the NEXT walk to process, so the entry's
-# derives (PP_PASS) expanded before every included file's, and a file's before those of the files it includes: a
-# struct derived in the entry with a field typed by an enum derived in an included file wrote it `null` and never
-# decoded it, and a nested struct derived there was refused by the layout backstop. Once a walk has read a file
-# (`_pp_dcarry`), each `#derive` after it is CARRIED — copied verbatim (`_pp_dspan`), to expand in a later walk, the
-# first one in which nothing before it is left raw. A type derived after the struct is still the forward reference it
-# is in one file. A construct that is not the plain shape (`_pp_dspan` -1: a line inside it a pass acts on, a header
-# the derive refuses) expands where it stands, as through 6.7.20: the derive reads those lines raw and refuses them
-# there, before any later error. CHANGELOG [6.7.21]
+# ⛔ 6.7.21 (a33, agent default, 2026-12-14) — THE DERIVES EXPAND IN THE ORDER THE PARSER READS THE UNIT. A derive
+# registers its type as it expands (PP_PARSE_STRUCT_DEF), and a field typed with a derived enum or struct is laid out
+# and decoded through that registration; but a walk READFILEs an included file's text in raw, for the NEXT walk to
+# process, so the entry's derives (PP_PASS) expanded before every included file's, and a file's before those of the
+# files it includes: a struct derived in the entry with a field typed by an enum derived in an included file wrote it
+# `null` and never decoded it, and a nested struct derived there was refused by the layout backstop.
+# ⛔ 6.7.21 (a41, agent default, 2026-12-15) — AND ONLY ONCE EVERY DERIVED ENUM'S NAME IS KNOWN. A field typed with an
+# enum derived BELOW its struct (later in the file, or in a file read later) was still looked up before the enum
+# registered — the same `null`, an `F_from_json` no derive writes. So every walk that reads files (`_pp_dcarry` 1:
+# PP_PASS, and PP_IFDEF_PASS until its include fixpoint) CARRIES each `#derive` construct — copied verbatim
+# (`_pp_dspan`) — recording an enum's name as it passes (derive.cyr `_pp_dfwd`: at the construct's head, so only an arm
+# the conditionals take); the walk after the first one that reads nothing expands them all, top to bottom — the reading
+# order, as a33's — every enum's name known (PP_DERIVE_ENUM). A construct that is not the plain shape (`_pp_dspan` -1: a
+# line inside it a pass acts on, a header the derive refuses) expands where it stands, as through 6.7.20: the derive
+# reads those lines raw and refuses them there, before any later error. CHANGELOG [6.7.21]
 var _pp_dcarry = 0;
+var _pp_dheld = 0;   # the walk carried a `#derive` (6.7.21's a41)
+var _pp_dread = 0;   # the walk read a file (`_pp_include_line`; 6.7.21's a41)
 fn _pp_derive_line(S, base, ip, dip, bl, out, op): i64 {
     var k = _pp_dkind(base, dip, bl);
     if (k == 0) { return 0 - 1; }
     if (_pp_dcarry == 1) {
         var e = _pp_dspan(base, ip, bl);
         if (e > ip) {
+            if (_pp_dh_en == 1) { _pp_dfwd_add(base + _pp_dh_np, _pp_dh_nl); }
+            _pp_dheld = 1;
             _pp_copy(out + op, base + ip, e - ip);
             store64(S + 0x197008, op + e - ip);
             return e;
@@ -576,7 +583,7 @@ fn _pp_include_line(S, base, ip, bl, out, op, top): i64 {
         PP_NEUT_FMARK(out + op, nr);
         op = op + nr;
         _pp_inc_read = 1;
-        _pp_dcarry = 1;   # 6.7.21 (a33): this walk left raw text behind; a `#derive` after it waits (`_pp_derive_line`)
+        _pp_dread = 1;   # 6.7.21 (a41): this walk left raw text behind; the derives wait (`_pp_derive_line`)
     }
     # v6.5.0 Phase 1 — the RESUME marker. Without it the enclosing file's remaining text inherits the INCLUDED file's
     # identity, because FM_BUILD derives each span as the gap to the NEXT marker: that made `private` mis-scope in
@@ -592,7 +599,11 @@ fn _pp_include_line(S, base, ip, bl, out, op, top): i64 {
 
 fn PP_PASS(S): i64 {
     _xm_reset();   # 6.7.17: the expansion map starts here (`_xm`, util.cyr)
-    _pp_dcarry = 0;   # 6.7.21 (a33): nothing read yet (`_pp_derive_line`)
+    # 6.7.21 (a41): the entry walk carries every `#derive` (`_pp_derive_line`); PP_IFDEF_PASS expands them
+    _pp_dcarry = 1;
+    _pp_dheld = 0;
+    _pp_dread = 0;
+    _pp_dfwd_n = 0;
     var bl = GBL(S);
     var out = S + 0x459D000;
     var op = 0;
@@ -1001,13 +1012,19 @@ fn PP_IFDEF_PASS(S): i64 {
     # as a safety net against pathological depth.
     var iter = 0;
     var had_new_include = 1;
+    var dexp = 0;
     while (had_new_include == 1) {
-        if (iter >= 16) {
+        # 6.7.21 (a41): the walk after one that read nothing expands the derives the walks carried (`_pp_derive_line`),
+        # every derived enum's name recorded; it reads nothing either, so it is no include level
+        if (_pp_dheld == 1) { if (_pp_dread == 0) { dexp = 1; } }
+        if (iter >= 16 + dexp) {
             _ew("error: preprocessor include nesting exceeded 16 levels\n", 55);
             _die(1);
         }
         had_new_include = 0;
-        _pp_dcarry = 0;   # 6.7.21 (a33): each walk processes what the last one read (`_pp_derive_line`)
+        if (dexp == 1) { _pp_dcarry = 0; } else { _pp_dcarry = 1; _pp_dfwd_n = 0; }
+        _pp_dheld = 0;
+        _pp_dread = 0;
         var bl = GBL(S);
         # Copy the preprocessed source to the temp buffer
         _pp_copy(tmp, S + 0x459D000, bl);
@@ -1149,6 +1166,7 @@ fn PP_IFDEF_PASS(S): i64 {
         _xm_end();   # 6.7.17
         SBL(S, op);
         iter = iter + 1;
+        if (_pp_dheld == 1) { had_new_include = 1; }   # 6.7.21 (a41): one more walk, to expand them
     }
     # No copy-back. Output stays at S+0x459D000. LEX reads from there.
     # Free the temp buffer.
