@@ -804,3 +804,20 @@ Judged bugs at the same time (no id): bote's growable arena keeping a chunk per 
 allocation policy), getenv answering a request body's text after `alloc_reset()` (only a program that resets and then
 calls getenv; when in doubt, a bug), sigil's tables after `alloc_reset()` (fail closed), and `cyrius sign-efi`'s
 images that EDK2 refused (a broken signer that failed closed).
+
+## Addendum (6.7.21, 2026-12-15) — one lane find judged a vulnerability at the 6.7.21 close
+
+- **CYRIUS-2026-0057 (P3)** — a derived `<Name>_from_json_str` recursed once per nesting level with no cap: a
+  document nested past the stack through a self-referential `Vec<struct>` field faulted the process (exit 139 at
+  60,000 levels on every installed release, 6.6.0 through 6.7.20), and the element re-walk was quadratic in the depth.
+  The same class as CYRIUS-2026-0054 (a peer's document pinning the decoder): a peer that needs no credentials ends the
+  process that decodes its JSON. Met by the 6.7.21 derive review (staged, never filed; decided as agent default a32).
+  Fixed in 6.7.21, lane derive3 (`954e25f13`, review fix `f75933a20`): the scanner refuses a document nested deeper
+  than bayan's 128-level cap before the recursion, as the pairs form already did.
+
+Judged bugs at the same time (no id): a28 (fdlopen's secure-exec test reads AT_SECURE from the initial stack instead of
+failing closed when `/proc/self/auxv` is unreadable — the kernel's own secure-exec flag, which a setuid or
+capability-gaining exec sets; a process that is no secure exec takes `$HOME` from the environment its own starter
+gave it, so no attacker crosses a boundary), and a20 / a21 / a30 (the two derive decoders and bayan answering
+differently for one malformed or duplicate-key document: no cyrius component validates with one and acts on the
+other).
