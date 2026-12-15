@@ -211,7 +211,8 @@ fn _cx_host_clock_gettime(clk, ts): i64 {
 # cxvm serves its OWN process environment to a guest on every host, through the two cx host calls
 # lib/io.cyr defines and a guest's env_block / getenv issue (_CX_SYS_ENVIRON, _CX_SYS_GETENV), and
 # never through a /proc path off Linux (_cx_hostpath below). A Linux or macOS host's block is
-# lib/io.cyr's env_block — /proc/self/environ on Linux, the entry-stack envp on macOS — and a lookup
+# lib/io.cyr's env_block — the initial stack's envp on Linux (6.7.21; /proc/self/environ only where
+# no landing stored the anchor) and the entry-stack envp on macOS — and a lookup
 # reads it as getenv does there. A Windows host's block is GetEnvironmentStringsW's, as UTF-8, less
 # the entries whose name is empty (`=C:=C:\dir`, Windows's record of each drive's working directory —
 # not a variable); a lookup is GetEnvironmentVariableW's, case-insensitive as getenv is natively there,

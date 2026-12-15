@@ -98,7 +98,8 @@ const _PWH_DIR_SEP = 47;
 
 # The first runnable file named `name` on $PATH as a fresh NUL-terminated absolute path, or 0 (not
 # found, PATH unset, a name that is empty or a path, or a refused allocation). See the rules above.
-# On Linux the environment is /proc/self/environ: without /proc, PATH reads as unset. A cx guest reads
+# On Linux the environment is the initial stack's envp (6.7.21; /proc/self/environ only where no
+# landing ran), so PATH is read without /proc too (it read as unset). A cx guest reads
 # cxvm's environment and keeps these (Linux) rules on every host: a Windows host's PATH holds `;`-separated
 # drive paths under the name `Path`, so there it answers 0 (6.7.20's a6). CHANGELOG [6.7.20]
 fn path_which(name): i64 {
@@ -1433,8 +1434,8 @@ fn exec_env_str(args, env): i64 {
 # new STR-path dispatch) to 32 (byte literal for space). Hits the
 # byte path of str_split's v5.10.43 runtime dispatch.
 # The NULL-terminated envp array execve wants, holding this process's whole environment: the
-# block lib/io.cyr's env_block answers (getenv's, read once to its end — /proc/self/environ on
-# Linux, the entry-stack envp on macOS). Each entry points into that block, which lives for the
+# block lib/io.cyr's env_block answers (getenv's, read once to its end — the entry-stack envp on
+# Linux (6.7.21) and macOS). Each entry points into that block, which lives for the
 # process and is only read, so the array survives fork into the child. Answers 0 when there is
 # no environment (the caller substitutes an empty one).
 # It opened /proc/self/environ itself, with ONE read of at most 65,535 bytes: macOS has no /proc,

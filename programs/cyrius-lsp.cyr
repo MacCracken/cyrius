@@ -717,8 +717,9 @@ fn _resolve_install_dir(): i64 {
 }
 
 # `<$name><suffix>` when the environment variable `name` is set and not empty and that path
-# opens; else 0. The variable is read with getenv (lib/io.cyr): /proc/self/environ on Linux, the
-# entry-stack envp on macOS. ⛔ 6.7.16 — find_cycc / find_cyrius opened /proc/self/environ
+# opens; else 0. The variable is read with getenv (lib/io.cyr): the initial stack's envp on Linux
+# (6.7.21; /proc/self/environ only where no landing stored the anchor) and the entry-stack envp on
+# macOS. ⛔ 6.7.16 — find_cycc / find_cyrius opened /proc/self/environ
 # themselves, which macOS does not have: HOME and CYRIUS_HOME read as unset there, so the server
 # found no cycc ('cycc not found — diagnostics disabled') and published an empty list for a file
 # with an error. CHANGELOG [6.7.16]

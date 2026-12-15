@@ -3138,9 +3138,10 @@ fn _win_emit_js_refuse(): i64 {
     return 1;
 }
 
-# The cross-OS self-host driver (`cyrius audit --internal=platform-check`) reconstructs
-# the environment from /proc/self/environ and drives ssh/scp to ecb/ach/cass/pi. It is a
-# LINUX-HOST tool by construction; cass is one of the hosts it talks TO.
+# The cross-OS self-host driver (`cyrius audit --internal=platform-check`) drives ssh/scp to
+# ecb/ach/cass/pi with the CLI's environment (`_envp`: env_block's, off the initial stack since
+# 6.7.21 — it was reconstructed from /proc/self/environ). It is a LINUX-HOST tool by
+# construction; cass is one of the hosts it talks TO.
 fn _win_co_run_refuse(cmd): i64 {
     _err_ctx("the cross-OS self-host driver only runs on a Linux host", cmd);
     return 1;

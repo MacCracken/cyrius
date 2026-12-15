@@ -1,6 +1,6 @@
 # args — print command-line arguments
 # Exercises: include, args library, for loops, strlen
-# Usage: echo "args test" | ./args (reads /proc/self/cmdline)
+# Usage: echo "args test" | ./args (argv through lib/args.cyr: on Linux the initial stack, 6.7.21)
 
 include "lib/args.cyr"
 include "lib/string.cyr"

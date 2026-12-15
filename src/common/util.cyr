@@ -4107,6 +4107,34 @@ fn _find_fn_by_name(S, name_cstr, name_len): i64 {
     return 0 - 1;
 }
 
+# 6.7.21: locate a GLOBAL var by exact name: the stdlib anchor `_args_sp0` (lib/syscalls_linux_common.cyr)
+# that a Linux executable's landing stores the entry stack pointer into (main.cyr, EPARK_ARGS_SP0 in
+# backend/aarch64/emit.cyr). An 8-byte global with storage — never a dead slot (a compiler temporary,
+# a closed block's static) or a constant. The var-table index, or -1 when the program declares none.
+# Pass-2 emit time, as _find_fn_by_name. CHANGELOG [6.7.21]
+fn _find_gvar_by_name(S, name_cstr, name_len): i64 {
+    var vc = GVCNT(S);
+    var vi = 0;
+    var ok = 0;
+    var p = 0;
+    var i = 0;
+    while (vi < vc) {
+        ok = 1;
+        if (GVDEAD(S, vi) != 0) { ok = 0; }
+        if (_vecp_base != 0) { if (load8(_vecp_base + vi) != 0) { ok = 0; } }
+        if (load64(_vars_base + vi * 8) != 8) { ok = 0; }
+        p = S + 0xEC00000 + load64(_varn_base + vi * 8);
+        i = 0;
+        while (ok == 1 && i < name_len) {
+            if (load8(p + i) != load8(name_cstr + i)) { ok = 0; }
+            i = i + 1;
+        }
+        if (ok == 1) { if (load8(p + name_len) == 0) { return vi; } }
+        vi = vi + 1;
+    }
+    return 0 - 1;
+}
+
 fn ERR_EXPECT(S, expected_type): i64 {
     # 6.7.16: `load64<i64>(p)` (_ngt_callee_lt, parse/builtin.cyr)
     if (expected_type == 10) { if (_ngt_callee_lt(S) == 1) { return 0; } }
@@ -4557,14 +4585,16 @@ fn _HEAP_INIT_SCRATCH(S): i64 {
 }
 
 # ================================================================
-# COMMAND-LINE FLAGS — the /proc/self/cmdline drivers (Linux)
+# COMMAND-LINE FLAGS — the Linux and agnos drivers' whole command line
 # ================================================================
-# The WHOLE command line, read to EOF into its own 2 MiB mapping (lib/args.cyr's args_init
-# starts at that size); returns its byte count, or 0 when /proc cannot be opened, and leaves
-# the bytes (NUL-separated, a 0 after the last) at _cmdline_buf. Every /proc driver's flag
-# scan reads it here. They read at most 255 bytes into a fixed buffer and took a short read
-# for the whole line, so a --parse-ts / --lex-ts / --emit-js path past byte 255 was cut and
-# the cut name opened, and any flag past it was dropped. A line that fills the mapping, or
+# The WHOLE command line, in its own 2 MiB mapping (lib/args.cyr's args_init starts at that
+# size): on Linux copied off the initial stack (6.7.21, below), read to EOF from
+# /proc/self/cmdline only where no landing stored the anchor (the seed's gen1). Returns its
+# byte count, or 0 when that fallback cannot open /proc, and leaves the bytes (NUL-separated,
+# a 0 after the last) at _cmdline_buf. Every Linux and agnos driver's flag scan reads it here.
+# They read at most 255 bytes into a fixed buffer and took a short read for the whole line, so
+# a --parse-ts / --lex-ts / --emit-js path past byte 255 was cut and the cut name opened, and
+# any flag past it was dropped. A line that fills the mapping, or
 # that cannot be mapped or read, is refused by name: a cut copy is never scanned. Not a
 # top-level `var b[N]`: cybs sizes one as N bytes where cycc gives N * 8, and gen1 runs this.
 # CHANGELOG [6.7.16]
@@ -4572,12 +4602,28 @@ fn _HEAP_INIT_SCRATCH(S): i64 {
 # its 9 mkdir): an agnos build copies the same bytes off its init stack (_cmdline_agnos) and
 # opens nothing, so src/main.cyr's agnos cycc reads every flag its Linux build reads.
 # CHANGELOG [6.7.20]
+# 6.7.21: a Linux build copies the same bytes off its initial stack when its landing stored the
+# stack pointer (`_args_sp0`, below: _cmdline_stack) and opens nothing, so a compiler in a chroot
+# without /proc, or with no free descriptor, reads its flags: it read none there (the open failed
+# and answered 0), so `--pie` built a non-PIE and `--version` compiled stdin. CHANGELOG [6.7.21]
 #ifndef CYRIUS_TARGET_MACOS
 #ifndef CYRIUS_TARGET_WIN
+#ifdef CYRIUS_TARGET_LINUX
+# The compiler's initial-stack anchor: the stdlib's name (lib/syscalls_linux_common.cyr), so the
+# landing that stores it for a program (src/main.cyr; EPARK_ARGS_SP0) stores it for every Linux
+# compiler build too — [sp0] = argc, argv inline, a NULL, envp. 0 where no landing stored it: the
+# seed's cybs builds the first compiler without one, which reads /proc as before. Read by
+# _cmdline_read, _read_env (backend/common/env.cyr) and _env_scan_homes (frontend/lex/readfile.cyr).
+# CHANGELOG [6.7.21]
+var _args_sp0 = 0;
+#endif
 var _cmdline_buf = 0;
 fn _cmdline_read(): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     return _cmdline_agnos();
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    if (_args_sp0 != 0) { return _cmdline_stack(_args_sp0); }
     #endif
     var fd = 0;
     if (SYS_OPEN == 2) { fd = syscall(SYS_OPEN, "/proc/self/cmdline", 0, 0); }
@@ -4604,7 +4650,7 @@ fn _cmdline_refuse(why): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     PRSTR(" (agnos's argv is copied whole off its init stack; a cut copy is never scanned)\n");
     #else
-    PRSTR(" (/proc/self/cmdline is read whole; a cut copy is never scanned)\n");
+    PRSTR(" (the command line is read whole; a cut copy is never scanned)\n");
     #endif
     _die(1);
     return 0;
@@ -4630,16 +4676,43 @@ fn _cmdline_agnos(): i64 {
     while (i < argc) {
         var p = load64(base + 8 + i * 8);
         if (p == 0) { break; }
-        n = _cmdline_agnos_arg(b, n, p);
+        n = _cmdline_arg(b, n, p);
         i = i + 1;
     }
     _cmdline_buf = b;
     return n;
 }
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+# Linux with the anchor stored (6.7.21): argv[0 .. argc) copied off the initial stack at `base`
+# into a 2 MiB mapping, as the /proc read fills its own — a NUL after each argument, a line of
+# 2 MiB or more refused by name — so the flag scans read the same bytes. CHANGELOG [6.7.21]
+fn _cmdline_stack(base): i64 {
+    var argc = load64(base);
+    var b = syscall(9, 0, 2097152, 3, 0x22, 0 - 1, 0);
+    if (b < 4096) { _cmdline_refuse("cannot map 2 MiB to read the command line"); }
+    var n = 0;
+    var i = 0;
+    var p = 0;
+    while (i < argc) {
+        p = load64(base + 8 + i * 8);
+        if (p == 0) {
+            i = argc;
+        } else {
+            n = _cmdline_arg(b, n, p);
+            i = i + 1;
+        }
+    }
+    _cmdline_buf = b;
+    return n;
+}
+#endif
 
 # One argument at `p` and its NUL, copied to `b + n`; returns the new length. Byte 2097151 is
-# never written, so the copy always ends in a 0, as the /proc read's does.
-fn _cmdline_agnos_arg(b, n, p): i64 {
+# never written, so the copy always ends in a 0, as the /proc read's does. (agnos and the Linux
+# stack copy.)
+fn _cmdline_arg(b, n, p): i64 {
     var j = 0;
     var c = 1;
     while (c != 0) {
@@ -4651,7 +4724,6 @@ fn _cmdline_agnos_arg(b, n, p): i64 {
     }
     return n;
 }
-#endif
 #endif
 #endif
 
@@ -4736,10 +4808,10 @@ fn _ARGV_FLAG_ONE(p): i64 {
 # read; it is not reused. Bit 16 (6.7.19's D6) is --strict again, live: `_strict_mode`.
 #
 # WHY this exists (v6.6.6): macOS has no /proc/self/cmdline, so the /proc scan
-# every Linux driver uses reads NOTHING here — on Darwin the failed open()
-# returns a POSITIVE errno in rax, so the driver's `_vn > 0` guard fires on an
-# errno, walks the zeroed buffer, and matches no flag. main_aarch64_macho.cyr
-# carried exactly that dead scan, and main_x86_macho.cyr had no scan at all. The
+# the Linux drivers used then (their fallback since 6.7.21) reads NOTHING here —
+# on Darwin the failed open() returns a POSITIVE errno in rax, so the driver's
+# `_vn > 0` guard fires on an errno, walks the zeroed buffer, and matches no flag.
+# main_aarch64_macho.cyr carried exactly that dead scan, and main_x86_macho.cyr had no scan at all. The
 # visible consequence was the same one the aarch64/cx forks had for a different
 # reason (no --version arm at all): `cycc --version` fell through to "compile
 # stdin", so it compiled EMPTY input and wrote a BINARY to stdout with exit 0.

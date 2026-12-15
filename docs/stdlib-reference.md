@@ -333,11 +333,11 @@ Formatting and printing utilities. Includes: string, vec.
 
 ### args.cyr
 
-CLI argument parsing via /proc/self/cmdline. Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`). On cx (since 6.7.19) the arm includes nothing: a cx guest has no arguments (cxvm passes none), so `args_init()` is 0, `argc()` 0 and `argv(n)` 0 for every n — before 6.7.19 cycc_cx refused a call to any of the three (no arm named cx).
+CLI argument parsing. On Linux `args_init()` copies the arguments from the process's initial stack through the `_args_sp0` anchor the landing stores (6.7.21: no `/proc`, no fd; `/proc/self/cmdline` only where no landing ran — a `shared;` / `object;` image, loaded by a foreign host or linked into an executable by cyrld, whose `_start` stores no anchor, and a `kernel;` image). Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`). On cx (since 6.7.19) the arm includes nothing: a cx guest has no arguments (cxvm passes none), so `args_init()` is 0, `argc()` 0 and `argv(n)` 0 for every n — before 6.7.19 cycc_cx refused a call to any of the three (no arm named cx).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `args_init` | `args_init() → bytes` | Parse cmdline (call once); a negative errno when it cannot be read (6.7.12) |
+| `args_init` | `args_init() → bytes` | Parse cmdline (call once); a negative errno when it cannot be read (6.7.12); on Linux from the initial stack, so a chroot without `/proc` or a process with no free fd reads it whole (6.7.21) |
 | `argc` | `argc() → count` | Number of arguments (0 on cx, 6.7.19) |
 | `argv` | `argv(n) → cstr` | Get argument n (0-based); 0 for every n not below `argc()` and every negative n, on every target (6.7.19: Linux and Windows answered "" at n == `argc()`, a pointer one past the blob); 0 for every n on cx (6.7.19) |
 
@@ -703,8 +703,8 @@ a tool by name without a shell asks `path_which` for its path first. Its rules, 
   directory and are skipped. A hit is a file that is not a directory (a symlink is followed; an App Execution Alias
   counts).
 - **One allocation per hit — the answer — and none per miss**: the candidate is built in a frame buffer and PATH is
-  read where it lies (`env_block`: on Linux `/proc/self/environ`, so without `/proc` PATH reads as unset, and on
-  macOS the entry envp; agnos: the staged envp; Windows: `GetEnvironmentVariableW` into the frame). A refused
+  read where it lies (`env_block`: on Linux and macOS the entry envp — Linux since 6.7.21, so without `/proc` PATH
+  is still read (it read as unset); agnos: the staged envp; Windows: `GetEnvironmentVariableW` into the frame). A refused
   allocation is 0. On cx the hit test needs cxvm's `access` route (6.7.20); a Windows host's cxvm serves no `stat`, so
   there it finds nothing, and on a macOS host's cxvm a guest has no environment (no `/proc`), so `path_which` answers 0
   there, while `path_which_in` works.

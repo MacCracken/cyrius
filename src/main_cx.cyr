@@ -54,12 +54,14 @@ include "src/frontend/parse/parse.cyr"
 #
 # Flat per-target #ifdef blocks, the same shape as the arena block below
 # (exactly one of MACOS/WIN/LINUX/AGNOS is predefined by the compiling driver):
-# /proc/self/cmdline on Linux, the parked entry stack on macOS and agnos (no
-# /proc on either), GetCommandLineW on Windows (the cmdline is one UTF-16LE string,
+# the initial stack on Linux (`_cmdline_read`, through the landing's `_args_sp0` — 6.7.21;
+# /proc/self/cmdline only where no landing stored it), the parked entry stack on macOS and
+# agnos (no /proc on either), GetCommandLineW on Windows (the cmdline is one UTF-16LE string,
 # not NUL-split). Handled BEFORE the arena allocation so `--version` costs
 # nothing. CHANGELOG [6.6.6]
-# The /proc/self/cmdline scan, Linux only. It served agnos too (6.6.20 merged two verbatim
-# copies into it), but agnos has no /proc — its cycc_cx compiled stdin for `--version` and
+# The Linux scan (`_cmdline_read`'s copy; it was the /proc/self/cmdline read until 6.7.21),
+# Linux only. It served agnos too (6.6.20 merged two verbatim copies into it), but agnos has
+# no /proc — its cycc_cx compiled stdin for `--version` and
 # ignored `--syntax-only` — so agnos reads its argv off the init stack with macOS. CHANGELOG [6.7.16]
 # It scans the whole line _cmdline_read (src/common/util.cyr) reads: a 255-byte read into a
 # local dropped a flag past byte 255. CHANGELOG [6.7.16]

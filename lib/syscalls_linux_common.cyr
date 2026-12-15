@@ -12,6 +12,23 @@
 # numbers, pre-clone arch-dependent setup) stay in the per-arch
 # peers.
 
+#ifdef CYRIUS_TARGET_LINUX
+# The process's initial stack pointer, as the kernel laid it out at exec: [sp0] = argc, then argv[0]
+# .. argv[argc-1], a NULL, envp[] and its NULL. A COMPILER CONTRACT ON THIS NAME: a Linux executable
+# built by cycc / cycc_aarch64 stores its entry stack pointer here as the first code of its landing,
+# before any global initializer runs (src/main.cyr; EPARK_ARGS_SP0, src/backend/aarch64/emit.cyr),
+# when the program declares it. It stays 0 where no landing ran: a `shared;` / `object;` image —
+# loaded by a foreign host, or linked by cyrld (programs/cyrld.cyr), whose `_start` stores no
+# anchor — and a `kernel;` image. lib/args.cyr's args_init and lib/io.cyr's getenv read argv
+# and envp through it — no /proc, no fd — and fall back to /proc/self/cmdline / environ when it is 0.
+# Zero, so it is laid out in the image, never stored by initializer code that would erase the
+# landing's value (and lib/syscalls.cyr, which declares enums, cannot be included after a top-level
+# statement, so no ordering puts it behind one). Here because both readers include this file
+# (through lib/syscalls.cyr) and it must be declared once. Private to the stdlib: never write it (a
+# test zeroes it to drive the /proc fallback). CHANGELOG [6.7.21]
+var _args_sp0 = 0;
+#endif
+
 # ================================================================
 # POSIX *at() family + at-flag / utimensat constants (v6.1.3)
 # ================================================================

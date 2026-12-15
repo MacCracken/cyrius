@@ -1,0 +1,95 @@
+# args_stack_anchor.tcyr — CROSS-HOST, 6.7.21: a Linux executable reads its command line and its
+# environment from its initial stack, through the `_args_sp0` anchor its landing stores.
+#
+# issues/2026-10-31-cyrius-linux-argv-needs-proc.md: on Linux args_init() read argv only from
+# /proc/self/cmdline and getenv the environment only from /proc/self/environ, so a chroot without
+# /proc or a process with no free descriptor lost both (`args_init=-24 argc=0`). Now the x86_64 and
+# aarch64 landings (the cross and the native compiler) store the entry stack pointer into the
+# stdlib anchor before any initializer runs, and both readers take argv / envp from there.
+# tests/gates/platform/linux_argv_without_proc.sh runs the no-/proc and no-fd shapes; this file
+# runs on every host's own arm — pi is real aarch64 Linux.
+#
+# THE ROWS
+#   R1  (every target) args_init succeeds, argc() >= 1, argv(0) is the program path, argv(argc()) is 0
+#       (cx: argc() 0, its documented answer)
+#   L1  (Linux) the anchor is set — args_init below runs as a TOP-LEVEL INITIALIZER, inside the
+#       gvar-init block, so this also pins the store ahead of that block — and argc() is the stack's
+#       argc; argv(i) is the stack's argv[i]; args_init's count is each length + 1
+#   L2  (Linux, when /proc is readable) the /proc fallback (the anchor zeroed) reads the same bytes
+#   L3  (Linux) env_block from the stack is /proc/self/environ's bytes; getenv("PATH") from each agrees
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/args.cyr"
+
+var ar = args_init();
+var an = argc();
+
+test_group("R1 args_init reads the command line");
+assert_eq(ar >= 0, 1, "args_init succeeded: a non-negative return");
+#ifdef CYRIUS_TARGET_CX
+assert_eq(an, 0, "cx: argc() is 0 (cxvm hands a guest no arguments)");
+assert_eq(argv(0), 0, "cx: argv(0) is 0");
+#endif
+#ifndef CYRIUS_TARGET_CX
+assert_eq(an >= 1, 1, "argc() >= 1");
+assert_neq(argv(0), 0, "argv(0), the program path, is a pointer");
+assert_eq(strlen(argv(0)) > 0, 1, "argv(0) is not empty");
+assert_eq(argv(an), 0, "argv(argc()) is 0");
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+test_group("L1 the landing stored the initial stack pointer; args come from it");
+var sp0 = _args_sp0;
+assert_neq(sp0, 0, "the anchor is set before this top-level initializer ran");
+assert_eq(load64(sp0), an, "argc() is the stack's argc");
+var tot = 0;
+var same = 1;
+var i = 0;
+while (i < an) {
+    var s = load64(sp0 + 8 + i * 8);
+    if (streq(argv(i), s) == 0) { same = 0; }
+    if (argv(i) == s) { same = 0; }
+    tot = tot + strlen(s) + 1;
+    i = i + 1;
+}
+assert_eq(same, 1, "each argv(i) is a copy of the stack's argv[i]");
+assert_eq(ar, tot, "args_init's count is each argument's length + 1");
+assert_eq(ar, _args_len, "the published length is that count");
+
+test_group("L2 the /proc fallback reads the same bytes");
+var b1 = _args_base;
+_args_sp0 = 0;
+var pr = args_init();
+_args_sp0 = sp0;
+if (pr >= 0) {
+    assert_eq(pr, ar, "/proc/self/cmdline holds as many bytes");
+    assert_eq(memeq(b1, _args_base, ar), 1, "and the same bytes");
+} else {
+    assert_eq(pr < 0, 1, "/proc is not readable here: the fallback's -errno (the stack answered)");
+}
+
+test_group("L3 the environment comes from the stack too");
+var el1 = 0;
+var e1 = env_block(&el1);
+var p1 = getenv("PATH");
+_env_len = 0 - 1;
+_env_blk = 0;
+_args_sp0 = 0;
+var el2 = 0;
+var e2 = env_block(&el2);
+var p2 = getenv("PATH");
+_args_sp0 = sp0;
+if (el2 > 0) {
+    assert_eq(el1, el2, "the stack's environment is as long as /proc/self/environ");
+    assert_eq(memeq(e1, e2, el1), 1, "and the same bytes");
+    if (p2 != 0) { assert_eq(streq(p1, p2), 1, "getenv(\"PATH\") agrees"); }
+} else {
+    assert_eq(el2 <= 0, 1, "/proc/self/environ is not readable or empty here");
+}
+#endif
+
+var r = assert_summary();

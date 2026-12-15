@@ -30,13 +30,17 @@
 #           mistake); each host's answer must be whether ITS fork carries the front end.
 #   axis 4  the CLI turns a real .ts into real JS on x86-64 Linux (the positive control) AND as
 #           an aarch64-Linux CLI under qemu exec'ing an aarch64 native cycc — the same bytes.
-#   axis 5  (6.7.16, issues/archived/2026-10-18-cmdline-read-cuts-ts-path-at-255-bytes.md) every driver
-#           that reads /proc/self/cmdline — cycc, the aarch64 cross, the Linux-hosted Windows
-#           cross, the cx compiler and the aarch64 native compiler (qemu) — reads it WHOLE. They
-#           read 255 bytes once: a TS path past byte 255 was cut and the cut name opened, a flag
-#           past it dropped. 5a the filed repro, `--emit-js <a 290-odd-byte directory>/a.ts`,
-#           prints `let x = 1;` (not cx: no TS front end); 5b `<300-byte arg> --version` prints
-#           the version; 5c a command line of exactly 2,097,151 bytes, --version last, prints it;
+#   axis 5  (6.7.16, issues/archived/2026-10-18-cmdline-read-cuts-ts-path-at-255-bytes.md) every Linux
+#           driver — cycc, the aarch64 cross, the Linux-hosted Windows cross, the cx compiler, the
+#           aarch64 native compiler (qemu) and the seed's gen1 — reads its command line WHOLE. They
+#           read /proc/self/cmdline 255 bytes once: a TS path past byte 255 was cut and the cut name
+#           opened, a flag past it dropped. Since 6.7.21 the shipped drivers copy argv off their
+#           initial stack (`_cmdline_stack` -> `_cmdline_arg`, through the landing's `_args_sp0`);
+#           /proc is the fallback, and gen1 (cybs emits no landing store) is the one driver that
+#           still reads it, so the rows run on both arms. 5a the filed repro, `--emit-js <a
+#           290-odd-byte directory>/a.ts`, prints `let x = 1;` (not cx: no TS front end); 5b
+#           `<300-byte arg> --version` prints the version; 5c a command line of exactly 2,097,151
+#           bytes, --version last, prints it;
 #           5d one of exactly 2,097,152 bytes (it fills the 2 MiB mapping) is refused by name; 5e
 #           `--emit-js <path>` with the path across byte 2,097,152 is refused by name, the cut path
 #           never opened. 5c-5e raise the stack limit (Linux's ARG_MAX follows it).
@@ -62,6 +66,15 @@
 #   C2. the refusal of a full mapping dropped         -> RED 5d, 5e on every driver (5e x86: the
 #                                                       scan ran off the mapping, SIGSEGV)
 #   C3. the refusal at n >= 2097151 (one byte early)  -> RED 5c on every driver
+# Re-measured at 6.7.21, when C1 - C3's code became the /proc FALLBACK (`_cmdline_read`'s /proc
+# arm), which only gen1 reaches — the shipped drivers take `_cmdline_stack`, whose refusal edge is
+# `_cmdline_arg`'s `n >= 2097151` (it never writes byte 2097151):
+#   C1 on the /proc arm                               -> RED 5a - 5e g1 (5 rows); the others green
+#   C2 on the /proc arm                               -> RED 5d, 5e g1
+#   C3 on the /proc arm (n >= 2097151)                -> RED 5c g1
+#   C2s. `_cmdline_arg`'s refusal dropped             -> RED 5d, 5e on every stack driver
+#   C3s. `_cmdline_arg`'s refusal one byte early (n >= 2097150)
+#                                                     -> RED 5c on every stack driver
 # Axis 6 (measured at 6.7.16): `_js_cc_is_host` back to `current_cc() == _cc` -> RED macos-arm64
 #   (default=0); `_cc_default` answering `_cc` everywhere -> RED macos-arm64; real tree -> GREEN.
 #
@@ -289,12 +302,13 @@ else
   fi
 fi
 
-# ── axis 5 — the WHOLE command line, on every /proc driver (6.7.16) ──────────────────
+# ── axis 5 — the WHOLE command line, on every Linux driver (6.7.16) ──────────────────
 # Each driver that reads its flags from /proc/self/cmdline read 255 bytes once, so a TS path
 # that ended past byte 255 was cut and the cut name opened ("cannot open '<prefix>'" for a file
 # that exists), and a flag past it was dropped (`cycc <300-byte arg> --version` compiled its
 # empty stdin and wrote a binary). They now read it whole (_cmdline_read, src/common/util.cyr)
-# into a 2 MiB mapping, and a line that fills it is refused by name.
+# into a 2 MiB mapping, and a line that fills it is refused by name. 6.7.21: the shipped drivers
+# copy it off the initial stack; gen1 (g1), the seed's first compiler, is the /proc arm's driver.
 X5="$D/x5"
 mkdir -p "$X5"
 VER=$(cat VERSION 2>/dev/null || true)
@@ -310,6 +324,14 @@ for b5 in "a64x|src/main_aarch64.cyr" "winx|src/main_win.cyr" "cx|src/main_cx.cy
     echo "FAIL axis5: could not build $l5 from ${b5#*|}"; sed -n 1,5p "$X5/$l5.err" | sed 's/^/    /'; fail=1
   fi
 done
+# g1 — the seed's first compiler (bootstrap/asm assembles bootstrap/cybs.cyr, cybs compiles
+# src/main.cyr: scripts/seed-derive-cycc.sh's steps 1 and 3). CHANGELOG [6.7.21]
+if { bootstrap/asm < bootstrap/cybs.cyr > "$X5/cybs" 2> "$X5/g1.err" && chmod +x "$X5/cybs" \
+     && "$X5/cybs" < src/main.cyr > "$X5/g1" 2>> "$X5/g1.err" && [ -s "$X5/g1" ]; }; then
+  chmod +x "$X5/g1"; DRV5="$DRV5 g1"
+else
+  echo "FAIL axis5: could not build gen1 (seed -> cybs -> gen1)"; sed -n 1,5p "$X5/g1.err" | sed 's/^/    /'; fail=1
+fi
 if ! command -v qemu-aarch64 >/dev/null 2>&1; then
   echo "  axis5: SKIP the aarch64 native compiler's rows — qemu-aarch64 not installed."
   GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))

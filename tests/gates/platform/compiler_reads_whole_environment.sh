@@ -12,14 +12,22 @@
 # value to 255 bytes and handed it back, so a long CYRIUS_SYMS path wrote the symbol dump over
 # the file named by its 255-byte prefix (Windows already refused).
 #
+# ⚠ 6.7.21: the shipped Linux compilers no longer read /proc here — their landing stores the entry
+# stack pointer (`_args_sp0`) and `_read_env` walks the initial stack's envp (`_read_env_vec`). The
+# /proc read is the FALLBACK, and the one compiler that still takes it is the seed's gen1 (cybs
+# emits no landing store). The x86 rows below run on cycc (the stack walk) AND on gen1 (the /proc
+# arm, built here as scripts/seed-derive-cycc.sh builds it); the read-boundary rows (past8k,
+# straddle) cross a boundary only on gen1. CHANGELOG [6.7.21]
+#
 # Rows (every probe under `env -i`, so the layout is exact):
-#   past8k   — a 9000-byte variable FIRST, then the selector: x86 CYRIUS_TARGET_WIN=1 -> MZ and
-#              CYRIUS_PIE=1 -> ET_DYN; the aarch64 cross and (qemu) native compiler
+#   past8k   — a 9000-byte variable FIRST, then the selector: x86 (cycc, gen1) CYRIUS_TARGET_WIN=1
+#              -> MZ and CYRIUS_PIE=1 -> ET_DYN; the aarch64 cross and (qemu) native compiler
 #              CYRIUS_PIE=1 -> ET_DYN; cycc_cx CYRIUS_ASYNC=1 -> an async fn compiles.
 #              Anti-vacuous: the same pad without the selector gives ELF / ET_EXEC / the refusal.
-#   straddle — pads of 8121..8128 bytes put byte 8191 inside CYRIUS_KERNEL_BASE's value; the
-#              kernel's entry must still be 0x400000a8 at every one.
-#   long     — CYRIUS_SYMS of 255 bytes is honoured; of 256 bytes it is refused with a warning
+#   straddle — pads of 8121..8128 bytes put byte 8191 inside CYRIUS_KERNEL_BASE's value (on gen1,
+#              across its second 4 KB read); the kernel's entry must still be 0x400000a8 at every
+#              one, on cycc and gen1.
+#   long     — (cycc, gen1) CYRIUS_SYMS of 255 bytes is honoured; of 256 bytes it is refused with a warning
 #              naming CYRIUS_SYMS, writes nothing, and leaves the file at its 255-byte prefix
 #              untouched.
 #   once     — (6.7.20) READFILE reads CYRIUS_ALLOW_PARENT_INCLUDES / _ABSOLUTE_INCLUDES once per
@@ -27,10 +35,15 @@
 #              ten), and the program runs; `=1` read at the first include holds for the second
 #              (two `..` includes, two absolute ones), with the refusal as the control.
 #
-# MUTATION LEDGER (6.6.20, scratch copies of src/, never the repo):
+# MUTATION LEDGER (6.6.20 / 6.7.21, scratch copies of src/, never the repo; cycc rebuilt from each):
 #   real tree                                       -> GREEN
-#   _read_env's Linux arm restored to the 6.6.19 single 8191-byte read (cycc rebuilt)
-#                                                   -> RED past8k x86 win + pie, straddle (8 pads), long 256
+#   (6.6.20) _read_env's Linux arm restored to the 6.6.19 single 8191-byte read, a long value cut
+#            to 255 B                               -> RED past8k x86 win + pie, straddle (8 pads), long 256
+#   (6.7.21) since the stack walk took that arm's place on the shipped compilers, the same mutant
+#            of the /proc arm (now gen1's alone)    -> RED past8k gen1 win + pie, straddle gen1
+#                                                      (8 pads), long gen1 256; cycc's rows green
+#   (6.7.21) `_read_env_vec` (the stack walk) cutting a long value to 255 B instead of refusing it
+#                                                   -> RED long cycc 256, once long
 #   (6.7.20) READFILE reading its switches per include again (6.7.19's compiler)
 #                                                   -> RED once long (5 + 5 lines)
 set -u
@@ -48,17 +61,28 @@ pad() { head -c "$1" /dev/zero | tr '\0' x; }
 magic() { od -An -N2 -c "$1" | tr -d ' \n'; }
 etype() { od -An -j16 -N2 -tx1 "$1" | tr -d ' \n'; }   # 0200 = ET_EXEC, 0300 = ET_DYN
 BIG=$(pad 9000)
+# gen1, the seed's first compiler: the /proc arm's one reader since 6.7.21 (see above).
+{ bootstrap/asm < bootstrap/cybs.cyr > "$T/cybs" 2>/dev/null && chmod +x "$T/cybs" \
+    && "$T/cybs" < src/main.cyr > "$T/gen1" 2>/dev/null && [ -s "$T/gen1" ] && chmod +x "$T/gen1"; } \
+    || { echo "FAIL: compiler_reads_whole_environment: building gen1 (seed -> cybs -> gen1) failed"; exit 1; }
+X86="cycc|$CC
+gen1|$T/gen1"
 
 printf 'var x = 42;\nsyscall(60, x);\n' > "$T/p.cyr"
 printf 'fn main(): i64 { return 42; }\n' > "$T/m.cyr"
 
-# ── past8k: x86 ─────────────────────────────────────────────────────────────────────────
-row; env -i PAD="$BIG" CYRIUS_TARGET_WIN=1 "$CC" < "$T/p.cyr" > "$T/o" 2>/dev/null
-[ "$(magic "$T/o")" = MZ ] || bad "past8k x86 CYRIUS_TARGET_WIN=1 after a 9000-byte variable: magic '$(magic "$T/o")' (want MZ)"
-row; env -i PAD="$BIG" "$CC" < "$T/p.cyr" > "$T/o" 2>/dev/null
-[ "$(magic "$T/o")" = 177E ] || bad "past8k x86 control: no selector gave '$(magic "$T/o")' (want an ELF)"
-row; env -i PAD="$BIG" CYRIUS_PIE=1 "$CC" < "$T/p.cyr" > "$T/o" 2>/dev/null
-[ "$(etype "$T/o")" = 0300 ] || bad "past8k x86 CYRIUS_PIE=1 after a 9000-byte variable: e_type $(etype "$T/o") (want 0300, ET_DYN)"
+# ── past8k: x86 (cycc, gen1) ────────────────────────────────────────────────────────────
+# A here-document, not a pipe: `bad` / `row` count in this shell.
+while IFS='|' read -r xl xc; do
+    row; env -i PAD="$BIG" CYRIUS_TARGET_WIN=1 "$xc" < "$T/p.cyr" > "$T/o" 2>/dev/null
+    [ "$(magic "$T/o")" = MZ ] || bad "past8k x86 $xl CYRIUS_TARGET_WIN=1 after a 9000-byte variable: magic '$(magic "$T/o")' (want MZ)"
+    row; env -i PAD="$BIG" "$xc" < "$T/p.cyr" > "$T/o" 2>/dev/null
+    [ "$(magic "$T/o")" = 177E ] || bad "past8k x86 $xl control: no selector gave '$(magic "$T/o")' (want an ELF)"
+    row; env -i PAD="$BIG" CYRIUS_PIE=1 "$xc" < "$T/p.cyr" > "$T/o" 2>/dev/null
+    [ "$(etype "$T/o")" = 0300 ] || bad "past8k x86 $xl CYRIUS_PIE=1 after a 9000-byte variable: e_type $(etype "$T/o") (want 0300, ET_DYN)"
+done <<EOF
+$X86
+EOF
 
 # ── past8k: aarch64 + cx ────────────────────────────────────────────────────────────────
 cat src/main_aarch64.cyr | "$CC" > "$T/a64x" 2>/dev/null && chmod +x "$T/a64x" \
@@ -99,28 +123,37 @@ row; rc=0; env -i PAD="$BIG" "$T/cx" < "$T/as.cyr" > "$T/o" 2> "$T/e" || rc=$?
 # Layout under env -i: "PAD=<n>\0" (n+5) "CYRIUS_KERNEL=1\0" (16) "CYRIUS_ELF64_KERNEL=1\0" (22)
 # then "CYRIUS_KERNEL_BASE=" (19) — the value spans bytes n+62 .. n+71, so 8121..8128 cut it.
 printf 'kernel;\nvar x = 1;\n' > "$T/k.cyr"
-n=8121
-while [ $n -le 8128 ]; do
-    row
-    env -i PAD="$(pad $n)" CYRIUS_KERNEL=1 CYRIUS_ELF64_KERNEL=1 CYRIUS_KERNEL_BASE=0x40000000 "$CC" < "$T/k.cyr" > "$T/k" 2>/dev/null
-    e=$(od -An -j24 -N8 -tx8 "$T/k" | tr -d ' \n')
-    [ "$e" = 00000000400000a8 ] || bad "straddle pad $n: kernel entry 0x$e (want 0x400000a8 — CYRIUS_KERNEL_BASE read short)"
-    n=$((n + 1))
-done
+while IFS='|' read -r xl xc; do
+    n=8121
+    while [ $n -le 8128 ]; do
+        row
+        env -i PAD="$(pad $n)" CYRIUS_KERNEL=1 CYRIUS_ELF64_KERNEL=1 CYRIUS_KERNEL_BASE=0x40000000 "$xc" < "$T/k.cyr" > "$T/k" 2>/dev/null
+        e=$(od -An -j24 -N8 -tx8 "$T/k" | tr -d ' \n')
+        [ "$e" = 00000000400000a8 ] || bad "straddle $xl pad $n: kernel entry 0x$e (want 0x400000a8 — CYRIUS_KERNEL_BASE read short)"
+        n=$((n + 1))
+    done
+done <<EOF
+$X86
+EOF
 
 # ── long: a value over 255 bytes is refused by name, never cut ──────────────────────────
 printf 'fn f1(): i64 { return 42; }\nvar x = f1();\nsyscall(60, x);\n' > "$T/f.cyr"
 D="$T/sy"; mkdir -p "$D"
 mkpath() { b="$D/"; printf '%s%s' "$b" "$(head -c $(($1 - ${#b})) /dev/zero | tr '\0' s)"; }
 P255=$(mkpath 255); P256=$(mkpath 256); PRE=$(printf %s "$P256" | head -c 255)
-row; env -i CYRIUS_SYMS="$P255" "$CC" < "$T/f.cyr" > "$T/o" 2>/dev/null
-grep -q ' f1$' "$P255" 2>/dev/null || bad "long: a 255-byte CYRIUS_SYMS path was not honoured (no symbol dump there)"
-rm -f "$P255"; echo precious > "$PRE"
-row; rc=0; env -i CYRIUS_SYMS="$P256" "$CC" < "$T/f.cyr" > "$T/o" 2> "$T/e" || rc=$?
-[ "$rc" = 0 ] || bad "long: a 256-byte CYRIUS_SYMS failed the compile (rc $rc) — refusing the knob must not fail the build"
-grep -q 'ignoring CYRIUS_SYMS: its value is longer than 255 bytes' "$T/e" || bad "long: a 256-byte CYRIUS_SYMS was not refused by name on stderr"
-[ "$(cat "$PRE")" = precious ] || bad "long: the 256-byte path's 255-byte prefix was overwritten (the value was cut, not refused)"
-[ ! -e "$P256" ] || bad "long: something was written at the 256-byte path"
+while IFS='|' read -r xl xc; do
+    rm -f "$P255" "$P256" "$PRE"
+    row; env -i CYRIUS_SYMS="$P255" "$xc" < "$T/f.cyr" > "$T/o" 2>/dev/null
+    grep -q ' f1$' "$P255" 2>/dev/null || bad "long $xl: a 255-byte CYRIUS_SYMS path was not honoured (no symbol dump there)"
+    rm -f "$P255"; echo precious > "$PRE"
+    row; rc=0; env -i CYRIUS_SYMS="$P256" "$xc" < "$T/f.cyr" > "$T/o" 2> "$T/e" || rc=$?
+    [ "$rc" = 0 ] || bad "long $xl: a 256-byte CYRIUS_SYMS failed the compile (rc $rc) — refusing the knob must not fail the build"
+    grep -q 'ignoring CYRIUS_SYMS: its value is longer than 255 bytes' "$T/e" || bad "long $xl: a 256-byte CYRIUS_SYMS was not refused by name on stderr"
+    [ "$(cat "$PRE")" = precious ] || bad "long $xl: the 256-byte path's 255-byte prefix was overwritten (the value was cut, not refused)"
+    [ ! -e "$P256" ] || bad "long $xl: something was written at the 256-byte path"
+done <<EOF
+$X86
+EOF
 
 # ── once: READFILE's include-policy switches are read once per compile (6.7.20) ─────────
 # CYRIUS_ALLOW_PARENT_INCLUDES / CYRIUS_ALLOW_ABSOLUTE_INCLUDES were read on every include, so a
@@ -150,5 +183,5 @@ for k in par:CYRIUS_ALLOW_PARENT_INCLUDES:7 abs:CYRIUS_ALLOW_ABSOLUTE_INCLUDES:1
 done
 
 if [ "$fail" -ne 0 ]; then echo "FAIL compiler_reads_whole_environment: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS compiler_reads_whole_environment: $rows rows — knobs past 8 KB honoured (x86, aarch64 cross + native, cx), a value straddling byte 8191 read whole, a 256-byte value refused by name, READFILE's switches read once per compile"
+echo "PASS compiler_reads_whole_environment: $rows rows — knobs past 8 KB honoured (x86 cycc + the seed's gen1 on the /proc fallback, aarch64 cross + native, cx), a value straddling byte 8191 read whole, a 256-byte value refused by name, READFILE's switches read once per compile"
 exit 0

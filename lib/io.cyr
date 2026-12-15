@@ -1894,6 +1894,41 @@ fn _getenv_cx(name): i64 {
 }
 #endif
 
+# _env_load's Linux and macOS arms: the environment the kernel placed on the initial stack — `envp`,
+# a NULL-terminated array of `NAME=value` strings — flattened into one mapped block of NUL-terminated
+# entries, the bytes /proc/self/environ holds, so `getenv`'s scan is the same for both. Every entry,
+# however many (the stack holds what exec was given): the macOS arm stopped after 4,097 and every
+# later variable read as unset (measured on ecb and ach with 5,000). A refused block leaves the
+# cache unset, so a later call retries (6.6.7); an empty environment is cached. No open, no fd.
+# CHANGELOG [6.7.21]
+fn _env_load_vec(envp): i64 {
+    var tot = 0;
+    var i = 0;
+    var e = load64(envp);
+    while (e != 0) {
+        tot += strlen(e) + 1;
+        i += 1;
+        e = load64(envp + i * 8);
+    }
+    if (tot == 0) { return 0; }
+    var buf = _env_map(tot);
+    if (buf == 0) { _env_len = 0 - 1; return 0; }
+    var o = 0;
+    var l = 0;
+    i = 0;
+    e = load64(envp);
+    while (e != 0) {
+        l = strlen(e) + 1;
+        memcpy(buf + o, e, l);
+        o += l;
+        i += 1;
+        e = load64(envp + i * 8);
+    }
+    _env_blk = buf;
+    _env_len = o;
+    return 0;
+}
+
 fn _env_load(): i64 {
     #ifdef CYRIUS_TARGET_CX
     # A reset since the read zeroed the block and issues its memory again. CHANGELOG [6.7.19]
@@ -1942,35 +1977,20 @@ fn _env_load(): i64 {
     var menvp = mb + 8 + (margc + 1) * 8;
     #endif
     # Flatten the NULL-terminated char** into the same NUL-separated blob the /proc path
-    # produces, so the matching loop in `getenv` is untouched and both targets share it.
-    var mtot = 0;
-    var mi = 0;
-    var me = load64(menvp);
-    while (me != 0) {
-        mtot += strlen(me) + 1;
-        mi += 1;
-        if (mi > 4096) { break; }        # a runaway array means the anchor is wrong; stop.
-        me = load64(menvp + mi * 8);
-    }
-    if (mtot == 0) { return 0; }
-    var mbuf = _env_map(mtot);
-    if (mbuf == 0) { _env_len = 0 - 1; return 0; }   # unset, so a later call retries (6.6.7)
-    var mo = 0;
-    mi = 0;
-    me = load64(menvp);
-    while (me != 0) {
-        var ml = strlen(me);
-        memcpy(mbuf + mo, me, ml);
-        mo += ml;
-        store8(mbuf + mo, 0);
-        mo += 1;
-        mi += 1;
-        if (mi > 4096) { break; }
-        me = load64(menvp + mi * 8);
-    }
-    _env_blk = mbuf;
-    _env_len = mo;
-    return 0;
+    # produces, so the matching loop in `getenv` is untouched and both targets share it — every
+    # entry: it stopped after 4,097 ("a runaway array means the anchor is wrong"), so a larger
+    # environment lost every later variable. CHANGELOG [6.7.21]
+    return _env_load_vec(menvp);
+    #endif
+    # 6.7.21: a Linux executable reads the entry stack's envp — past argv and its NULL — through the
+    # anchor its landing stored (lib/syscalls_linux_common.cyr's `_args_sp0`), as macOS does above:
+    # no /proc, no fd, so a chroot without /proc and a process with no free descriptor see their
+    # environment. The anchor is 0 only where no landing ran (a `shared;` / `object;` image —
+    # loaded by a foreign host, or linked by cyrld, whose `_start` stores no anchor — and a
+    # `kernel;` image), which reads /proc/self/environ below. CHANGELOG [6.7.21]
+    #ifdef CYRIUS_TARGET_LINUX
+    var lsp = _args_sp0;
+    if (lsp != 0) { return _env_load_vec(lsp + 8 + (load64(lsp) + 1) * 8); }
     #endif
     # ⚠ 6.6.7: EVERY failure on the /proc path — the open, either allocation, a read error —
     # leaves the cache UNSET (`_env_len = -1`) so a later call retries. `_env_len = 0` is
@@ -2018,16 +2038,16 @@ fn _env_load(): i64 {
 }
 
 # The whole environment `getenv` reads, as one block of NUL-terminated `NAME=value` entries (read
-# once and cached: /proc/self/environ on Linux, the entry-stack envp on macOS, and on cx the block
-# cxvm serves — its own environment, on every host, 6.7.20's D16). Answers the block's
-# address and stores its length in bytes at `lenp` (when `lenp` is not 0); answers 0, storing 0,
-# when there is no block: an empty or unreadable environment, and on Windows and agnos, where
-# `getenv` asks the system one name at a time (on Windows a `/proc/self/environ` read would open
-# `\proc\self\environ` on the current drive, a path any local user can create). The block is shared:
-# read it, never write it. It is not on the alloc() heap, so alloc_reset() leaves it whole (6.7.19;
-# on cx, whose block is heap, a call after a reset reads the environment again and answers the new
-# block). A program forwarding its environment to a child builds the child's envp from it rather
-# than opening /proc itself, which macOS does not have. CHANGELOG [6.7.16]
+# once and cached: the entry-stack envp on Linux (6.7.21; /proc/self/environ where no landing ran)
+# and macOS, and on cx the block cxvm serves — its own environment, on every host, 6.7.20's D16).
+# Answers the block's address and stores its length in bytes at `lenp` (when `lenp` is not 0);
+# answers 0, storing 0, when there is no block: an empty or unreadable environment, and on Windows
+# and agnos, where `getenv` asks the system one name at a time (on Windows a `/proc/self/environ`
+# read would open `\proc\self\environ` on the current drive, a path any local user can create). The
+# block is shared: read it, never write it. It is not on the alloc() heap, so alloc_reset() leaves
+# it whole (6.7.19; on cx, whose block is heap, a call after a reset reads the environment again and
+# answers the new block). A program forwarding its environment to a child builds the child's envp
+# from it rather than opening /proc itself, which macOS does not have. CHANGELOG [6.7.16] [6.7.21]
 fn env_block(lenp): i64 {
     if (lenp != 0) { store64(lenp, 0); }
     #ifdef CYRIUS_TARGET_WIN
@@ -2081,13 +2101,14 @@ fn _getenv_win(name): i64 {
 # Read environment variable by name. Returns pointer to a heap copy of the value, or 0 if
 # not found (or if that copy could not be allocated — v6.6.8). A variable that is set and empty
 # answers "" (a pointer to a NUL), on Windows too since 6.7.19 (`_getenv_win`; it answered 0).
-# Reads from /proc/self/environ (null-separated KEY=VALUE pairs), once: the block `env_block`
-# answers. alloc_reset() does not disturb it, so a call after a reset answers what a call before
-# it did (only the copies already handed out are the reset's). Windows has no such block: each call
-# asks the system for the one name (`_getenv_win`), so a variable this process set since is seen.
-# A cx guest asks cxvm for the one name (`_getenv_cx`), which looks it up in its own environment as
-# its host does — on a Windows host case-insensitively, so `PATH` finds `Path` there as a native
-# getenv does (6.7.20's D16). CHANGELOG [6.7.19] [6.7.20]
+# Reads the entry stack's envp on Linux (6.7.21; /proc/self/environ where no landing ran) and
+# macOS, once, as null-separated KEY=VALUE pairs: the block `env_block` answers. alloc_reset()
+# does not disturb it, so a call after a reset answers what a call before it did (only the copies
+# already handed out are the reset's). Windows has no such block: each call asks the system for
+# the one name (`_getenv_win`), so a variable this process set since is seen. A cx guest asks
+# cxvm for the one name (`_getenv_cx`), which looks it up in its own environment as its host does
+# — on a Windows host case-insensitively, so `PATH` finds `Path` there as a native getenv does
+# (6.7.20's D16). CHANGELOG [6.7.19] [6.7.20] [6.7.21]
 fn getenv(name): i64 {
     # agnos has no /proc/self/environ; the kernel stages envp on the exec init
     # stack (agnos 1.43.2). Delegate to args_agnos.cyr's _agnos_getenv, which

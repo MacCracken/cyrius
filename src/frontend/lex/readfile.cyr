@@ -18,9 +18,15 @@
 # `HOME=` was read, and only the first 4 KB of the environment. CHANGELOG [6.6.16]
 # Why version-PINNED (never the `~/.cyrius/lib` symlink): a cycc compiling against another
 # version's stdlib emits calls to helpers that lib lacks. CHANGELOG [5.10.9]
-# Linux-targeted builds only — /proc/self/environ; the macOS and PE-native cycc have no
-# fallback. CHANGELOG [5.5.9]
-var _cyrius_lib[256];    # 2048 B: a bare top-level array is N*8 bytes (v6.4.10)
+# Linux-targeted builds only — the environment off the initial stack (`_args_sp0`, 6.7.21), or
+# /proc/self/environ where no landing stored it (the seed's gen1); the macOS and PE-native cycc
+# have no fallback. CHANGELOG [5.5.9] [6.7.21]
+# 2048 B in BOTH compilers of the seed path: a bare top-level array is N*8 bytes under cycc (v6.4.10)
+# and N under cybs, and the seed's gen1 runs this file. It was `[256]` — 2048 B in cycc, 256 in
+# gen1 — so in gen1 a CYRIUS_HOME (or HOME) over ~230 B was appended past its end into the next
+# globals: a 1984-B CYRIUS_HOME faulted it (SIGSEGV).
+# CHANGELOG [6.7.21]
+var _cyrius_lib[2048];
 var _cyrius_lib_len = 0;
 
 #ifdef CYRIUS_TARGET_LINUX
@@ -104,12 +110,18 @@ fn _env_step(st, c): i64 {
     return 0;
 }
 
-# ONE pass over /proc/self/environ, read in chunks TO EOF (it was a single 4096-B read, so
-# a HOME past the first 4 KB of the environment was silently missed). No heap, and not
-# _read_env: this captures BOTH paths in one pass, each up to 1984 B, where _read_env holds
-# one value of at most 255 B. 0, or -1 (unreadable: no fallback). The open matches
-# READFILE's: aarch64 has only openat. CHANGELOG [5.11.27]
+# ONE pass over the environment: the initial stack's envp when the landing stored `_args_sp0`
+# (6.7.21, `_env_scan_homes_vec`), else /proc/self/environ read in chunks TO EOF (it was a
+# single 4096-B read, so a HOME past the first 4 KB of the environment was silently missed). No
+# heap, and not _read_env: this captures BOTH paths in one pass, each up to 1984 B, where
+# _read_env holds one value of at most 255 B. 0, or -1 (unreadable: no fallback). The open
+# matches READFILE's: aarch64 has only openat. CHANGELOG [5.11.27]
 fn _env_scan_homes(st): i64 {
+    # 6.7.21: the initial stack's envp when the landing stored the stack pointer (`_args_sp0`,
+    # src/common/util.cyr) — no /proc, no descriptor; in a chroot without /proc the compiler found
+    # no home and no stdlib. The seed's first compiler has no anchor and reads /proc below.
+    # CHANGELOG [6.7.21]
+    if (_args_sp0 != 0) { return _env_scan_homes_vec(st, _args_sp0 + 8 + (load64(_args_sp0) + 1) * 8); }
     var fd = 0;
     if (SYS_OPEN == 2) { fd = syscall(SYS_OPEN, "/proc/self/environ", 0, 0); }
     else { fd = syscall(SYS_OPEN, 0 - 100, "/proc/self/environ", 0, 0); }
@@ -127,6 +139,28 @@ fn _env_scan_homes(st): i64 {
     syscall(SYS_CLOSE, fd);
     if (n < 0) { return 0 - 1; }
     _env_step(st, 0);   # end an unterminated last entry
+    return 0;
+}
+
+# The same scan over the NULL-terminated `NAME=VALUE` array `envp` (the initial stack's): each
+# entry's bytes and its NUL fed to `_env_step`. Always 0 (an array, not a file: nothing to fail).
+# CHANGELOG [6.7.21]
+fn _env_scan_homes_vec(st, envp): i64 {
+    var i = 0;
+    var e = load64(envp);
+    var j = 0;
+    var c = 0;
+    while (e != 0) {
+        j = 0;
+        c = 1;
+        while (c != 0) {
+            c = load8(e + j);
+            _env_step(st, c);
+            j = j + 1;
+        }
+        i = i + 1;
+        e = load64(envp + i * 8);
+    }
     return 0;
 }
 

@@ -738,8 +738,9 @@ fn read_file_str(path): i64 {
 # silently absent in every child. 6.6.11 (J4/J6): this read /proc/self/environ into a fixed
 # 8,192-byte buffer, so on Linux every variable past 8 KB was dropped and the one straddling
 # the cut truncated; and on macOS, which has no /proc, the open failed and `_envp` was an
-# EMPTY vector — children ran with no PATH, HOME, TMPDIR or CYRIUS_*. Now Linux reads to EOF
-# into a growing buffer, and macOS takes the kernel's own entry-stack envp (`_macho_envp`),
+# EMPTY vector — children ran with no PATH, HOME, TMPDIR or CYRIUS_*. 6.6.11 made Linux read to
+# EOF into a growing buffer (since 6.7.21 it copies env_block, the initial stack's envp:
+# `_cbt_env_block`), and macOS takes the kernel's own entry-stack envp (`_macho_envp`),
 # NULL-terminated and live for the whole process, with no copy and no cap. CHANGELOG [6.6.11]
 # ⛔ CYRIUS-2026-0048: Windows has no /proc, and there "/proc/self/environ" is DRIVE-RELATIVE —
 # <current drive>:\proc\self\environ, which any local user can create — and it was read to EOF
@@ -788,7 +789,8 @@ fn load_environ(): i64 {
 # Every lookup of a variable the CLI itself honours (CYRIUS_HOME, HOME, CYRIUS_RESOLVED,
 # CYRIUS_TEST_TIMEOUT, TMPDIR, CYRIUS_NO_WARN_SHADOW_LIB, CYRIUS_REFRESH_RELEASED) and the
 # `_envp` its children inherit come from one block: POSIX reads it at the first ask (Linux
-# /proc/self/environ to EOF, macOS the entry-stack envp sized before it is copied) and keeps it.
+# getenv's block, the initial stack's envp since 6.7.21; macOS the entry-stack envp sized before
+# it is copied) and keeps it.
 # Through 6.7.19 five readers each read /proc again with their own cap: `_cbt_env_is_1` and
 # `_cbt_env_int` the first 32 KiB, `_cbt_env_str` 64 KiB — so a CYRIUS_TEST_TIMEOUT=1 behind a
 # 40 KB variable was silently ignored (the 300 s default ran) — and `_cbt_env_int` allocated a
@@ -1096,9 +1098,9 @@ fn _cbt_env_str(name): i64 {
 # from a set CYRIUS_HOME to HOME. CHANGELOG [6.6.17]
 
 # The whole POSIX environment as one NUL-separated block with a NUL past its end; its length
-# is stored at `lenp`. Linux: /proc/self/environ read to EOF (procfs reports size 0, so the
-# buffer grows); macOS: the entry-stack envp, sized before it is copied. A refused allocation is
-# the empty block. Read once, by `_cbt_env_block`. CHANGELOG [6.7.20]
+# is stored at `lenp`. Linux: lib/io.cyr's env_block — the initial stack's envp, through the
+# anchor the landing stores (6.7.21); macOS: the entry-stack envp, sized before it is copied. A
+# refused allocation is the empty block. Read once, by `_cbt_env_block`. CHANGELOG [6.7.20]
 fn _cbt_environ(lenp): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     var envp = _macho_envp();
@@ -1123,26 +1125,16 @@ fn _cbt_environ(lenp): i64 {
     #endif
     #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_MACOS
-    var cap = 16384;
-    var buf = alloc(cap);
-    if (buf == 0) { store64(lenp, 0); return ""; }
+    # 6.7.21: the block getenv reads (lib/io.cyr's env_block), copied with the NUL past its end. It
+    # read /proc/self/environ itself, so in a chroot without /proc, or with no free descriptor, the
+    # CLI had no environment: CYRIUS_HOME was ignored and the home fell to /root/.cyrius.
+    # env_block reads /proc only where no landing ran, which a CLI never is. CHANGELOG [6.7.21]
     var n = 0;
-    var fd = file_open("/proc/self/environ", 0, 0);
-    if (fd >= 0) {
-        var r = 1;
-        while (r > 0) {
-            if (n + 1 >= cap) {
-                var nb = alloc(cap * 2);
-                if (nb == 0) { file_close(fd); store64(lenp, 0); return ""; }
-                memcpy(nb, buf, n);
-                buf = nb;
-                cap = cap * 2;
-            }
-            r = file_read(fd, buf + n, cap - 1 - n);
-            if (r > 0) { n = n + r; }
-        }
-        file_close(fd);
-    }
+    var src = env_block(&n);
+    if (src == 0) { n = 0; }
+    var buf = alloc(n + 1);
+    if (buf == 0) { store64(lenp, 0); return ""; }
+    if (n > 0) { memcpy(buf, src, n); }
     store8(buf + n, 0);
     store64(lenp, n);
     return buf;

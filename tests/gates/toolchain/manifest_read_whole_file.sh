@@ -95,6 +95,9 @@
 #   t. (6.7.19) the reader's growth `nb = realloc_via(..)` check removed -> axis 6 FAIL (static:
 #      `unchecked:`); with the scan's `realloc_via` alternative dropped it stayed GREEN (the
 #      reader grows a buffer it allocated through realloc_via since 6.7.19)
+#   u. (6.7.21) _env_load's Linux arm reading the stack's envp removed -> axis 6 FAIL (runtime rc 1,
+#      the stack probe); without the probe's `_args_sp0 = 0;` the /proc probe's anti-vacuous rc 1
+#      reddens instead (getenv sees the variable from the stack)
 # Real tree -> PASS.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -423,7 +426,7 @@ case "$prc" in
     *) fail "axis 6: the /dev/zero probe exited $prc (139 = the growth memcpy wrote through a refused alloc)"; x=1 ;;
 esac
 cat > "$D/allocs.awk" <<'AWK'
-/^fn (_io_read_whole|_env_load)\(/ { f = 1 }
+/^fn (_io_read_whole|_env_load|_env_load_vec)\(/ { f = 1 }
 f && /^}/ { f = 0 }
 f { L[++n] = $0 }
 END {
@@ -447,16 +450,21 @@ END {
 AWK
 unchk=$(awk -f "$D/allocs.awk" lib/io.cyr 2> "$D/allocs.n")
 asites=$(awk '{ print $2 }' "$D/allocs.n")
-[ -n "$unchk" ] && { fail "axis 6: an allocation in the file_read_whole core / _env_load is used without a 0 check:"; printf '%s\n' "$unchk"; x=1; }
-[ "${asites:-0}" -ge 6 ] || { fail "axis 6: only ${asites:-0} allocation sites (alloc / alloc_via / realloc_via / _env_map) found in _io_read_whole + _env_load (floor 6) — the scan read nothing"; x=1; }
+[ -n "$unchk" ] && { fail "axis 6: an allocation in the file_read_whole core / _env_load / _env_load_vec is used without a 0 check:"; printf '%s\n' "$unchk"; x=1; }
+[ "${asites:-0}" -ge 6 ] || { fail "axis 6: only ${asites:-0} allocation sites (alloc / alloc_via / realloc_via / _env_map) found in _io_read_whole + _env_load + _env_load_vec (floor 6) — the scan read nothing"; x=1; }
 # _env_load's /proc half: EVERY failure leaves the cache unset (-1) so a later getenv retries.
 # RUNTIME: `ulimit -n 3` leaves no free descriptor, so the first getenv's open of
 # /proc/self/environ fails (anti-vacuous: that getenv must miss, rc 1 otherwise); closing
 # stdin frees fd 0, and the retry must now SEE the variable. With the open failure cached as
 # an empty environment (6.6.6 .. the first 6.6.7 cut) the second getenv also misses: rc 2.
+# 6.7.21: a Linux executable reads its environment from the initial stack (the `_args_sp0`
+# anchor its landing stores), so the probe zeroes the anchor first — the /proc path is the
+# fallback where no landing ran — and a second probe pins the stack path: under the same
+# `ulimit -n 3` its FIRST getenv sees the variable.
 cat > "$D/a6/envp.cyr" <<'CYR'
 include "lib/io.cyr"
 fn main(): i64 {
+    _args_sp0 = 0;
     if (getenv("CYFI_PROBE_ENV") != 0) { return 1; }
     file_close(0);
     var v = getenv("CYFI_PROBE_ENV");
@@ -475,13 +483,31 @@ case "$erc" in
     2) fail "axis 6: a FAILED /proc/self/environ open was cached as an empty environment — getenv still misses after a descriptor is free"; x=1 ;;
     *) fail "axis 6: the getenv retry probe exited $erc"; x=1 ;;
 esac
+cat > "$D/a6/envs.cyr" <<'CYR'
+include "lib/io.cyr"
+fn main(): i64 {
+    var v = getenv("CYFI_PROBE_ENV");
+    if (v == 0) { return 1; }
+    if (streq(v, "yes") == 0) { return 3; }
+    return 0;
+}
+var rc = main();
+syscall(60, rc);
+CYR
+_build "$D/a6/envs.cyr" "$D/a6/envs"
+erc=0; ( ulimit -c 0; ulimit -n 3 && CYFI_PROBE_ENV=yes exec "$D/a6/envs" ) < /dev/null || erc=$?
+case "$erc" in
+    0) ;;
+    1) fail "axis 6: with no free descriptor getenv missed the variable — the initial stack's envp was not read (6.7.21)"; x=1 ;;
+    *) fail "axis 6: the getenv stack probe exited $erc"; x=1 ;;
+esac
 # STATIC: from the /proc open to the cache store, every `return 0` also sets `_env_len = 0 - 1`.
 cached=$(awk '/^fn _env_load\(/ { f = 1 } f && /^}/ { f = 0 }
     f && /file_open\("\/proc\/self\/environ"/ { p = 1 }
     p && /_env_blk = buf;/ { p = 0 }
     p && /return 0;/ && !/_env_len = 0 - 1;/ { print "      " $0 }' lib/io.cyr)
 [ -n "$cached" ] && { fail "axis 6: an _env_load /proc failure path returns without unsetting the cache (it caches an empty environment):"; printf '%s\n' "$cached"; x=1; }
-[ "$x" = 0 ] && echo "  ok: axis 6: /dev/zero is 0/errno under a memory limit and -EFBIG under a 1 MiB max; all $asites allocations in the reader core and _env_load are checked; a failed /proc/self/environ open is retried, not cached"
+[ "$x" = 0 ] && echo "  ok: axis 6: /dev/zero is 0/errno under a memory limit and -EFBIG under a 1 MiB max; all $asites allocations in the reader core, _env_load and _env_load_vec are checked; a failed /proc/self/environ open is retried, not cached; with no free fd the stack's envp is read"
 
 [ "$FAIL" = 0 ] || exit 1
 echo "PASS: manifest_read_whole_file (6 axes)"

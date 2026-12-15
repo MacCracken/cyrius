@@ -10647,7 +10647,15 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
 - `getenv(name)` → pointer to a heap copy of the value, or 0 when `name` is not set (or the copy
   could not be allocated). A set and empty variable answers `""` (a pointer to a NUL) on every
   target, and a value is read whole whatever its length (6.7.19: on Windows the empty value
-  answered 0, as an unset name does, and a value of 4,096 bytes or more was refused as unset). The
+  answered 0, as an unset name does, and a value of 4,096 bytes or more was refused as unset). On
+  Linux and macOS the environment is the `envp` the kernel placed on the process's initial stack
+  (Linux since 6.7.21, through the anchor described under *Example: Cross-Platform Argument
+  Parsing*: no `/proc`, no descriptor, so a chroot without `/proc` and a process with no free fd see
+  their environment — before, every name read as unset there), every entry of it: macOS's reader
+  stopped after 4,097 entries before 6.7.21, so in a larger environment every later variable read as
+  unset. Where no landing ran (a `shared;` / `object;` image — loaded by a foreign host, or linked
+  into an executable by cyrld, whose `_start` stores no anchor — and a `kernel;` image) Linux reads
+  `/proc/self/environ`. The
   environment is read once and kept for the life of the process, off the heap: `alloc_reset()`
   does not disturb it (6.7.19; cx, which has no mapping, keeps `env_block`'s block on its heap and
   reads it again after a reset, and its `getenv` asks cxvm for each name, 6.7.20). Windows keeps no
@@ -11007,14 +11015,37 @@ fn main() {
 Compiling with `cyrius build --win main.cyr main.exe` on Linux produces a
 Windows PE that calls `GetCommandLineW` and `CommandLineToArgvW`, parsing the
 full Windows quoting rules (`\"`, backslash escaping, etc.) and converting back
-to UTF-8 to match the POSIX API exactly. Same binary on Unix calls `/proc/self/cmdline`.
+to UTF-8 to match the POSIX API exactly. On Linux the same source reads the arguments from the
+process's initial stack (below).
 
-`args_init()` returns the bytes it read on Linux and Windows (0 on macOS and agnos, which read
-the entry stack), and a **negative errno** when the command line cannot be read: the open's or
-the read's on Linux, -12 when a buffer cannot be allocated, -5 / -12 on Windows. Test `< 0`,
-never `== 0` — 0 is macOS's success (6.7.12, D7). Linux reads `/proc/self/cmdline` to its end:
-ARG_MAX follows `ulimit -s` (up to 6 MiB), and a command line past 2 MiB is read whole (it was
-cut at 2,097,152 bytes with no error before 6.7.12). The blob `argc()` / `argv(n)` read survives
+**Linux reads argv and envp from the initial stack (6.7.21).** The kernel lays out `[sp] = argc`,
+`argv[0..argc)`, a NULL, `envp[]` and a NULL at exec. A Linux executable's landing — x86_64 and
+aarch64, the cross and the native compiler alike, static and `--pie` — stores that stack pointer
+into the stdlib global `_args_sp0` (`lib/syscalls_linux_common.cyr`) as its first code, before
+any global initializer runs, so a `var r = main();` initializer sees it too. `args_init()` copies
+the arguments from there and `getenv` / `env_block` take the environment from there: no open, no
+descriptor, no `/proc`. Before 6.7.21 both read only `/proc/self/cmdline` / `/proc/self/environ`,
+so in a chroot or container without `/proc`, or with no free fd (an inherited `ulimit -n`), a
+program saw `args_init()` -2 / -24, `argc()` 0 and every variable unset
+(issues/2026-10-31-cyrius-linux-argv-needs-proc.md). ⚠ **A compiler-to-stdlib contract on a
+NAME:** the compiler finds the global `_args_sp0` by name (as it finds `main`) and emits the
+store only when the program declares it, so a program without the stdlib emits nothing (the
+compiler's own source declares it, for its flags and knobs — see *Platform & Build Support*). It
+is stdlib-private: never declare a global of that name, and never write it (a test may zero it to
+drive the fallback). It stays 0 where no landing ran — a `shared;` / `object;` image, whether
+loaded by a foreign host or linked into an executable by cyrld (`programs/cyrld.cyr`, whose
+`_start` calls each module's `_cyrius_init` and stores no anchor), and a `kernel;` image — and
+there `args_init()` reads `/proc/self/cmdline` and getenv `/proc/self/environ`, as before: a
+cyrld-linked program still needs `/proc` and a free descriptor for its command line. macOS and
+agnos read the same stack through a parked register (below); Windows asks `GetCommandLineW`.
+
+`args_init()` returns the bytes it read on Linux and Windows — each argument's length + 1, the
+bytes `/proc/self/cmdline` holds — (0 on macOS and agnos, which read the entry stack in place),
+and a **negative errno** when the command line cannot be read: -12 when a buffer cannot be
+mapped, on Linux's `/proc` fallback the open's or the read's, -5 / -12 on Windows. Test `< 0`,
+never `== 0` — 0 is macOS's success (6.7.12, D7). ARG_MAX follows `ulimit -s` (up to 6 MiB), and
+a command line past 2 MiB is read whole on both Linux paths (the `/proc` one cut it at 2,097,152
+bytes with no error before 6.7.12). The blob `argc()` / `argv(n)` read survives
 `alloc_reset()` (6.7.19): on Linux and Windows it is a private mapping — it was heap, so after a
 reset `argc()` counted the zeroed bytes and `argv(n)` read whatever the heap's next owner wrote.
 A **cx** guest has no arguments (cxvm passes none; `cyrius run prog.cyx` refuses them):
@@ -11839,10 +11870,15 @@ line split as `CommandLineToArgvW` splits it). `ts_test_runner` therefore works 
 POSIX install. The cx compiler (`cycc_cx`) has no TS front end.
 
 The compilers that run on Linux (`cycc`, `cycc_aarch64`, the aarch64 native `cycc`, the
-Linux-hosted `cycc_win` and `cycc_cx`) read their flags and that path from
-`/proc/self/cmdline`, whole: a command line of up to 2,097,151 bytes is read in full, and a
-longer one is refused by name (`error: the command line is longer than 2097151 bytes`, exit 1),
-never scanned cut.
+Linux-hosted `cycc_win` and `cycc_cx`) read their flags and that path whole: a command line of up
+to 2,097,151 bytes is read in full, and a longer one is refused by name (`error: the command line
+is longer than 2097151 bytes`, exit 1), never scanned cut. Since 6.7.21 they copy it — and read
+their `CYRIUS_*` knobs and their `CYRIUS_HOME` / `HOME` — off the process's initial stack through
+the same `_args_sp0` anchor a program's landing stores (see *Example: Cross-Platform Argument
+Parsing*), so a compiler in a chroot without `/proc`, or with no free descriptor, still sees them:
+there it read none (`cycc --version` compiled stdin into an ELF, `CYRIUS_PIE=1` and the CLI's
+`--win` were ignored, and no stdlib include resolved). Only the seed's first compiler, which cybs
+builds without the landing store, reads `/proc/self/cmdline` and `/proc/self/environ`.
 Before 6.7.16 they read its first 255 bytes, so a path that ended past them was cut and the
 cut name opened (`error: cannot open '<prefix>'` for a file that exists), and a flag past them
 (`--version`, `--syntax-only`, `--allow-undef`, `--pie`) was ignored. Pinned by

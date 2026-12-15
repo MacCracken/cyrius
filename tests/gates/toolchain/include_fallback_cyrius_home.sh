@@ -18,9 +18,11 @@
 # `mh.cyr` only zz_from_home, so a wrong selection fails the compile with the reachable-undefined
 # refusal, and no selection fails it with `cannot open include file`. That lets one matrix cover
 # every Linux-targeted compiler built from this tree: x86, the aarch64 cross, cx, the
-# Linux-hosted PE cross, and the native aarch64 fork under qemu-aarch64 (the openat branch). The
-# x86 rows also RUN the binary (exit 22 = CYRIUS_HOME's, 11 = HOME's). The macOS forks and the
-# PE-native cycc.exe compile the fallback out (`#ifdef CYRIUS_TARGET_LINUX`), as before.
+# Linux-hosted PE cross, the native aarch64 fork under qemu-aarch64 (the openat branch), and the
+# seed's gen1 (6.7.21: the one compiler left on the /proc read — the others take the environment
+# off their initial stack, so the read-boundary rows bite on gen1 alone). The x86 and gen1 rows
+# also RUN the binary (exit 22 = CYRIUS_HOME's, 11 = HOME's). The macOS forks and the PE-native
+# cycc.exe compile the fallback out (`#ifdef CYRIUS_TARGET_LINUX`), as before.
 #
 # Rows, per compiler: precedence in both environ orders; CYRIUS_HOME alone and with a missing
 # HOME; unset (HOME's slot, unchanged) + its anti-vacuous twin; empty CYRIUS_HOME = unset, both
@@ -35,6 +37,15 @@
 #
 # `--compiler <cycc>` runs the matrix against ONE prebuilt, host-native compiler and builds
 # nothing (the pi leg: a native aarch64 cycc cross-built from the tree). CHANGELOG [6.6.16]
+#
+# MUTATION LEDGER (6.7.21; a scratch copy of the tree, its build/cycc rebuilt from each mutant):
+#   real tree                                                   -> GREEN, 264 rows over 6 compilers
+#   `_cyrius_lib` back at `[256]` (256 B in gen1, N under cybs)  -> RED [gen1] chome_1984 (rc 139:
+#                                                                  gen1 faulted on the long path)
+#   `_env_scan_homes`' /proc arm returning -1 before its open    -> RED 32 [gen1] rows (every home
+#                                                                  read; the stack-reading compilers green)
+#   `_read_env`'s /proc arm returning 0 before its open          -> RED 7 [gen1] rows (the opt-out
+#                                                                  knobs: drift_nowarn*, drift_strict_*)
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 G=include_fallback_cyrius_home
@@ -66,6 +77,17 @@ else
         echo "cx $T/cc/cx - 0"
         echo "pe_cross $T/cc/pe_cross - 0"
     } >> "$T/compilers"
+    # gen1, the seed's first compiler (bootstrap/asm assembles bootstrap/cybs.cyr, cybs compiles
+    # src/main.cyr: scripts/seed-derive-cycc.sh's steps 1 and 3). cybs emits no landing store, so
+    # gen1's `_args_sp0` stays 0 and it is the ONE compiler that still reads /proc/self/environ —
+    # `_env_scan_homes`' and `_read_env`'s /proc arms; every other Linux compiler reads its initial
+    # stack since 6.7.21, where the read-boundary rows below (pad5000 / pad9000, the 4096-B and
+    # 8192-B splits, the knobs past 8 KB) have no boundary to cross. CHANGELOG [6.7.21]
+    { bootstrap/asm < bootstrap/cybs.cyr > "$T/cc/cybs" 2> "$T/eb" && chmod +x "$T/cc/cybs" \
+        && "$T/cc/cybs" < src/main.cyr > "$T/cc/gen1" 2> "$T/eb" && [ -s "$T/cc/gen1" ]; } \
+        || { echo "FAIL: $G: could not build gen1 (seed -> cybs -> gen1)"; sed -n 1,3p "$T/eb"; exit 1; }
+    chmod +x "$T/cc/gen1"
+    echo "gen1 $T/cc/gen1 - 1" >> "$T/compilers"
     if [ -n "$QEMU" ]; then
         "$T/cc/aarch64" < src/main_aarch64_native.cyr > "$T/cc/aarch64_native" 2> "$T/eb" \
             || { echo "FAIL: $G: could not build src/main_aarch64_native.cyr"; sed -n 1,3p "$T/eb"; exit 1; }

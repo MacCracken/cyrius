@@ -753,6 +753,24 @@ fn EVSTORE(S, idx): i64 {
     return 0;
 }
 
+# 6.7.21: Linux argv / envp — the entry sp ([sp]=argc, argv, NULL, envp) stored into the stdlib
+# anchor `_args_sp0` (lib/syscalls_linux_common.cyr) as a Linux executable's FIRST landing code, so
+# lib/args.cyr and getenv read the initial stack, not /proc. Called right after EPATCH, before
+# EMIT_GVAR_INITS (a `var r = main();` initializer runs inside that block), by the cross AND the
+# native driver, so their bytes match. Only kmode 0 (a `shared;` / `object;` image has no landing —
+# a foreign host's, or cyrld's `_start`, stores no anchor: it stays 0 and the stdlib falls back to
+# /proc), never Mach-O (x28 parks there), and only when the program declares the anchor, as
+# src/main.cyr's x86 landing. x0 / x1 are free at the landing. CHANGELOG [6.7.21]
+fn EPARK_ARGS_SP0(S): i64 {
+    if (_TARGET_MACHO != 0) { return 0; }
+    if (L64(S + 0x18FCA0) != 0) { return 0; }
+    var vi = _find_gvar_by_name(S, "_args_sp0", 9);
+    if (vi < 0) { return 0; }
+    EW(S, 0x910003E0);   # mov x0, sp   (add x0, sp, #0)
+    EVSTORE(S, vi);      # x1 = &_args_sp0; str x0, [x1]
+    return 0;
+}
+
 # Load: mov x1, <addr>; ldr x0, [x1]
 fn EVLOAD(S, idx): i64 {
     RECFIX(S, idx);
