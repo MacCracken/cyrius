@@ -14528,8 +14528,9 @@ fn _pdfo_eq_dict(x, y, depth): i64 {
 #
 # Every allocating constructor has an `_a` twin taking the Allocator first, with
 # the bare form a one-line delegate to default_alloc() — the grammar of json.cyr's
-# value constructors (bayan_json_v_null_a / bayan_json_v_null) exactly. All of them return 0 on OOM; none of them abort, and from
-# 1.11.3 one that cannot finish gives its cell back to `a`.
+# value constructors (bayan_json_v_null_a / bayan_json_v_null) exactly. All of
+# them return 0 on OOM; none of them abort, and from 1.11.3 one that cannot
+# finish gives its cell back to `a`.
 
 # Allocator-first variant of bayan_pdf_obj_null.
 fn bayan_pdf_obj_null_a(a): i64 { return _pdfo_alloc_a(a, PTAG_NULL); }
