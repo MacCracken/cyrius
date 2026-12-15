@@ -599,7 +599,7 @@ fn _run_regression_gates(): i64 {
     println("");
 
     _section("cx CLI exposure (cx arc A)");
-    _gate("cyrius build --target=cx -> versioned .cyx -> cyrius run (right exit); float hard-errors (cx arc A)", "tests/gates/toolchain/cx_cli.sh");
+    _gate("cyrius build --target=cx -> versioned .cyx -> cyrius run (right exit); float hard-errors (cx arc A); --pie / --bounds / --strict reach cycc_cx as they reach cycc (6.7.21: the cx compile passed none of compile()'s flags)", "tests/gates/toolchain/cx_cli.sh");
     println("");
 
     # v6.6.6: a FORK-PARITY AXIS, not a test list — the fork set is derived from

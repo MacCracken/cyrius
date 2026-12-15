@@ -38,6 +38,10 @@
 #           name on the Windows CLI before anything compiles (axis 7b: rc 1, the error, the stub never
 #           runs); axis 7 carries --strict-pin + --bounds. The arm still injects CYRIUS_PIE from the
 #           shared list — unreachable from the Windows CLI.
+#   axis 8  (6.7.21) `cyrius build --target=cx --strict --strict-pin --bounds` -> the stub, standing in for
+#           cycc_cx.exe, sees `--strict`, CYRIUS_STRICT_PIN=1 and CYRIUS_BOUNDS=1; a plain --target=cx build
+#           none of them. `_emit_cx`'s PE arm spawned it through `_win_compile_spawn` with no flag at all.
+#           Mutation: that arm restored -> axis 8 RED (no --strict, strict_pin / bounds unset).
 #   axis 5  (6.6.20, CBTB-08) an environment rung longer than 512 bytes is READ on cyrius.exe: a
 #           719-byte CYRIUS_DEFINES beats `[build] defines = ["A"]` in `--print-config`, as on
 #           POSIX. _cfg_env's PE arm read through a fixed 512-byte buffer, and a longer value was
@@ -189,6 +193,28 @@ p7rc=0; ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_STRICT -u CYRIUS_BOUNDS -u CY
 grep -qF 'error: --pie is not available from the Windows CLI: cycc.exe emits PE only' "$W/out" || fail "axis 7b: --pie was not refused by name: $(head -3 "$W/out" | tr '\n' ' ')"
 [ -f "$W/stub.log" ] && fail "axis 7b: the compiler ran for a refused --pie"
 [ "$FAIL" = "$x" ] && echo "  ok axis 7b: --pie is refused by name on cyrius.exe (rc 1) before the compiler runs (6.7.12, D5)"
+# axis 8 (6.7.21): `cyrius build --target=cx` hands cycc_cx.exe the same flags (`_emit_cx`'s PE arm: the
+# `_cc_flag_inject` entries set on the process, `--strict` on the command line through
+# `_win_compile_spawn_err`). It spawned cycc_cx.exe through `_win_compile_spawn` with neither, so
+# `--target=cx --strict --strict-pin --bounds` reached it as a plain build. The stub stands in for
+# cycc_cx.exe beside cyrius.exe; a plain --target=cx build is the control (no flag reaches it).
+x=$FAIL
+cp "$W/home/bin/cycc.exe" "$W/home/bin/cycc_cx.exe"
+if run '' build --target=cx --strict --strict-pin --bounds src/main.cyr build/p.cyx; then
+    has_flag --strict || fail "axis 8: cyrius build --target=cx --strict did not put --strict on cycc_cx.exe's command line: $(head -1 "$W/stub.log")"
+    for v in strict_pin bounds; do
+        grep -qx "$v=1" "$W/stub.log" || fail "axis 8: cyrius build --target=cx --strict-pin --bounds: $v did not reach cycc_cx.exe as 1: $(grep "^$v=" "$W/stub.log")"
+    done
+    head -1 "$W/stub.log" | grep -qi 'cycc_cx' || fail "axis 8: the stub that ran was not cycc_cx.exe: $(head -1 "$W/stub.log")"
+fi
+if run '' build --target=cx src/main.cyr build/p.cyx; then
+    has_flag --strict && fail "axis 8: --strict reached cycc_cx.exe from a plain --target=cx build"
+    for v in strict_pin bounds pie poison dce; do
+        grep -qx "$v=unset" "$W/stub.log" || fail "axis 8: $v reached cycc_cx.exe from a plain --target=cx build: $(grep "^$v=" "$W/stub.log")"
+    done
+fi
+rm -f "$W/home/bin/cycc_cx.exe"
+[ "$FAIL" = "$x" ] && echo "  ok axis 8: cyrius build --target=cx hands cycc_cx.exe --strict (command line), CYRIUS_STRICT_PIN=1 and CYRIUS_BOUNDS=1 (environment); a plain --target=cx build none"
 x=$FAIL
 if run '' lint src/main.cyr; then
     has_flag --allow-undef || fail "axis 3: lint's pre-pass did not hand cycc.exe --allow-undef: $(head -1 "$W/stub.log")"
@@ -220,4 +246,4 @@ grep -qF '"D059_xxxxxx"]  (environment: CYRIUS_DEFINES)' "$W/pc" \
 [ "$FAIL" = "$x" ] && echo "  ok axis 5: a ${#LONG}-byte CYRIUS_DEFINES beats [build] defines on cyrius.exe (a short one is the control)"
 
 [ "$FAIL" = 0 ] || exit 1
-echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm; --pie is refused by name; an environment rung past 512 bytes is read; under wine)"
+echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm — cycc.exe, and cycc_cx.exe for --target=cx; --pie is refused by name; an environment rung past 512 bytes is read; under wine)"

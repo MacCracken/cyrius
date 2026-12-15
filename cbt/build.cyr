@@ -274,6 +274,11 @@ fn _ensure_cc_cx(): i64 {
 # passes the source as a path arg), the cx fork reads .cyr from STDIN and writes
 # .cyx to STDOUT — so the child dup2's BOTH the source onto fd 0 and the temp
 # output onto fd 1. Atomic tmp-then-rename, like _emit_js / compile().
+# 6.7.21: it hands cycc_cx the compiler flags compile() hands cycc, from the same two lists — the
+# environment entries (`_cc_flag_inject`: --bounds / [build] bounds, --dce, --strict-pin, --pie) and the
+# command-line flags (`_cc_flags`: --strict). It passed neither: `--target=cx --bounds` compiled with no
+# bounds mode, `--strict` warned where it refuses, `--pie` built a .cyx where cycc_cx refuses PIE
+# (6.7.21's a44), each rc 0. CHANGELOG [6.7.21]
 fn _emit_cx(source, output): i64 {
     if (_ensure_cc_cx() != 0) { return 1; }
     var cc = _cc_cx;
@@ -288,7 +293,18 @@ fn _emit_cx(source, output): i64 {
     if (_w_cmd_operand_ok(cc, "the cx compiler path") == 0) { return 1; }
     if (_w_cmd_operand_ok(source, "the source") == 0) { return 1; }
     if (_w_cmd_operand_ok(tmp_out, "the output") == 0) { return 1; }
-    if (_win_compile_spawn(cc, source, tmp_out) == 0) {
+    # compile()'s PE arm: the flags set on this process (cmd.exe inherits them), --strict on the line
+    var winj = vec_new();
+    _cc_flag_inject(winj);
+    var wbad = _cc_win_env_apply(winj);
+    if (wbad != 0) {
+        _covx_win_unset();
+        _err_ctx("could not set the compiler's environment entry", wbad);
+        return 1;
+    }
+    var wrc = _win_compile_spawn_err(cc, source, tmp_out, 0);
+    _covx_win_unset();
+    if (wrc == 0) {
         if (file_rename(tmp_out, output) == 0) { return 0; }
         _err_ctx("cx emit: could not rename the temp output onto", output);
     }
@@ -317,22 +333,22 @@ fn _emit_cx(source, output): i64 {
         if (sfd < 0) { sys_exit(1); }
         _cbt_redirect(sfd, 0);
         _cbt_redirect(ofd, 1);
-        var cenv = _envp;
+        # compile()'s flags, injected FIRST (`_cc_child_envp`); no target selector: --target=cx is
+        # the CLI's own, and cycc_cx refuses an inherited one by name (6.7.21's a44)
+        var inj = vec_new();
+        _cc_flag_inject(inj);
         if (own != 0) {
             # `own` is `_cc_stderr_to` (_cc_own_err_begin set both): compile()'s own capture, created
             # O_EXCL in the CLI's private temp dir by the parent.
             var efd = sys_open(_cc_stderr_to, O_WRONLY | O_CREAT | O_TRUNC, 0x1ED);
             if (efd >= 0) {
                 _cbt_redirect(efd, 2);
-                var inj = vec_new();
                 vec_push(inj, "CYRIUS_NOTE_STORE_INCLUDES=1");
-                cenv = _cc_child_envp(inj, 0);
             }
         }
-        var argv[16];   # N BYTES: cc + NUL = 2 slots. Was [8] = ONE slot, NUL overflowed (CHANGELOG [6.6.5])
-        store64(&argv, cc);
-        store64(&argv + 8, 0);
-        sys_execve(cc, &argv, cenv);
+        # [cc, compile()'s flags..., NUL] (`_run_argv`, sized from the list). It was a fixed
+        # [cc, NUL]: `var argv[16]` (CHANGELOG [6.6.5]).
+        sys_execve(cc, _run_argv(cc, _cc_flags(), 0), _cc_child_envp(inj, 0));
         sys_exit(127);
     }
     sys_close(ofd);

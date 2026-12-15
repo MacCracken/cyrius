@@ -43,6 +43,9 @@
 # list (`_cc_flag_inject`, while `_covx_dump` is set), LAST among the flags: axis 5 drives it alone and
 # with every other flag and the targets on; axis 4 counts its literal once. (The arm deletes the two
 # again once the compiler exits — `_covx_win_unset`, outside the arm text; coverage_exec_cli.sh W1.)
+# 6.7.21 — axis 7: `_emit_cx` (cyrius build --target=cx) reads both lists on both arms; it read neither, so
+# --pie / --bounds / --strict reached cycc_cx as a plain build. Mutation: its POSIX child back to `_envp` and
+# a fixed [cc, NUL] argv -> axis 7 RED (three rows); its PE arm back to `_win_compile_spawn` -> axis 7 RED (four rows).
 # The flags actually reaching the compiler through the verbs are pinned elsewhere:
 # build_config_precedence.sh (`--strict` on POSIX) and build_config_windows_arm.sh (all three
 # on the PE arm, under wine).
@@ -312,5 +315,32 @@ run_env_probe "$T/short_env.cyr" > "$T/eout_short"
 cmp -s "$T/ewant" "$T/eout_short" && fail "axis 6: a value handed to _win_setenv with its '=' was NOT detected by axis 5"
 [ "$FAIL" = "$x" ] && echo "  ok axis 6: ⭐ a NAME / value split one byte short is caught by axis 5"
 
+# ── axis 7 — the cx compile reads the same two lists (6.7.21) ─────────────────────────────
+# `_emit_cx` (cyrius build --target=cx) spawns cycc_cx: its POSIX child execs with `_cc_flags` in argv
+# (`_run_argv`) and `_cc_flag_inject`'s entries in the envp (`_cc_child_envp`); its PE arm applies the
+# entries (`_cc_win_env_apply`) and puts the flags on the command line (`_win_compile_spawn_err`). It
+# passed neither — `--target=cx --pie / --bounds / --strict` each reached cycc_cx as a plain build
+# (cx_cli.sh (7), build_config_windows_arm.sh axis 8 run them).
+x=$FAIL
+# the body as written (fnbody's comment strip would take the #ifdef lines too), split at its PE arm
+awk '$0 ~ "^fn _emit_cx\\(" { on = 1 } on { print } on && /^}/ { exit }' cbt/build.cyr > "$T/emitcx.cyr"
+if [ ! -s "$T/emitcx.cyr" ]; then
+    fail "axis 7: fn _emit_cx was not found in cbt/build.cyr"
+else
+    awk '/^[ \t]*#ifdef CYRIUS_TARGET_WIN/ { arm = 1; next } arm && /^[ \t]*#endif/ { arm = 0; next } arm { print }' "$T/emitcx.cyr" | sed 's/#.*//' > "$T/emitcx.win"
+    awk '/^[ \t]*#ifdef CYRIUS_TARGET_WIN/ { arm = 1; next } arm && /^[ \t]*#endif/ { arm = 0; next } !arm { print }' "$T/emitcx.cyr" | sed 's/#.*//' > "$T/emitcx.posix"
+    [ -s "$T/emitcx.win" ] || fail "axis 7: _emit_cx has no #ifdef CYRIUS_TARGET_WIN arm — the split is blind"
+    [ "$(grep -c '_cc_flag_inject(' "$T/emitcx.posix")" -ge 1 ] || fail "axis 7: _emit_cx's POSIX child does not build its environment from _cc_flag_inject"
+    grep -q '_cc_child_envp(inj, 0)' "$T/emitcx.posix" || fail "axis 7: _emit_cx's POSIX child does not exec with _cc_child_envp(inj, 0)"
+    grep -q '_run_argv(cc, _cc_flags(), 0)' "$T/emitcx.posix" || fail "axis 7: _emit_cx's POSIX child does not build its argv from _cc_flags (_run_argv)"
+    grep -nE 'var[ \t]+argv[ \t]*\[' "$T/emitcx.posix" > "$T/fixedcx" && fail "axis 7: _emit_cx builds a fixed-size argv again: $(head -1 "$T/fixedcx")"
+    grep -q '_cc_flag_inject(' "$T/emitcx.win" || fail "axis 7: _emit_cx's PE arm does not build its environment from _cc_flag_inject"
+    grep -q '_cc_win_env_apply(' "$T/emitcx.win" || fail "axis 7: _emit_cx's PE arm does not apply the list (_cc_win_env_apply)"
+    grep -q '_win_compile_spawn_err(' "$T/emitcx.win" || fail "axis 7: _emit_cx's PE arm does not spawn through _win_compile_spawn_err (the flags on the command line)"
+    grep -q '_covx_win_unset()' "$T/emitcx.win" || fail "axis 7: _emit_cx's PE arm does not unset the coverage entries after the spawn"
+    grep -n '_win_setenv(' "$T/emitcx.win" > "$T/owncx" && fail "axis 7: _emit_cx's PE arm sets a variable of its own: $(head -1 "$T/owncx")"
+fi
+[ "$FAIL" = "$x" ] && echo "  ok axis 7: the cx compile (_emit_cx) hands cycc_cx the same two lists on both arms: _cc_flags in argv / on the command line, _cc_flag_inject in its environment"
+
 [ "$FAIL" = 0 ] || exit 1
-echo "PASS: compile_flag_list (one flag list for the POSIX argv and the PE command line; argv sized from it; one environment list for both spawn arms)"
+echo "PASS: compile_flag_list (one flag list for the POSIX argv and the PE command line; argv sized from it; one environment list for both spawn arms; the cx compile reads both)"

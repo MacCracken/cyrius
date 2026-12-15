@@ -10759,7 +10759,9 @@ not escape the refusal, as on `cycc`). Every build of `cycc_cx` answers alike �
 (`CYRIUS_TARGET_WIN=1 cycc < src/main_cx.cyr`), on a Mac, for agnos: the knobs are the running
 compiler's environment, never the `CYRIUS_TARGET_*` that chose how it was built. `cyrius build
 --target=cx` hands it the shell's environment, so a knob exported there now stops the build with the
-line — unset it. Since this release every compiler reads every output knob any of them reads (the
+line — unset it — and, since 6.7.21, the flags it hands `cycc`: `--pie` (refused, above), `--bounds` /
+`[build] bounds`, `--strict` / `[build] strict`, `--strict-pin`, `--dce` (no-op on cx). Through 6.7.20 the
+cx compile passed none of them: each built the plain `.cyx`, rc 0. Since this release every compiler reads every output knob any of them reads (the
 census row of `tests/gates/toolchain/fork_flag_parity.sh`), exempt only where its answer needs no read:
 its own fixed format, or a kernel-image knob where kernel images are refused or ELF64 always.
 
