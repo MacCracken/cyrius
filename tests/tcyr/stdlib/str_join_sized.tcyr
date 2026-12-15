@@ -1,0 +1,94 @@
+# str_join_sized.tcyr — 6.7.21: str_join sizes its result first and writes it once.
+#
+# WHY. str_join appended every part to a fresh str_builder and built it: the builder's header,
+# every buffer it doubled through, then the result's copy — 10,000 parts of 64 B (a 650 KB join)
+# kept 2,747,128 B of heap, 4.2x the result. And it never checked str_builder_new(): a refused
+# builder faulted in the first append (garjan's fault-injection sweep, case 4). Now the join
+# counts its length, takes the result's bytes + NUL and its header, and copies each part once;
+# either allocation refused gives 0 (the refused header gives the bytes back).
+# (issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md — str_join; the stdlib
+# pass P1: "str_join <= 1.1x"; CHANGELOG [6.7.21])
+#
+# Rows: the joined text for several shapes (one part, empty parts, an empty separator, a long
+# separator, an empty vec, all empty); a 650 KB join keeps <= 1.1x its result (exactly its
+# bytes + NUL rounded to 8, plus the 16-byte header); the first and the second allocation refused
+# give 0 and nothing faults; the filed probe's ["a","b"] joined by "," with each refused.
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# A vec of Strs from the NUL-separated list `cs` holding `n` C strings.
+fn parts_of(cs, n): i64 {
+    var v = vec_new();
+    var i = 0;
+    var p = cs;
+    while (i < n) {
+        vec_push(v, str_from(p));
+        p = p + strlen(p) + 1;
+        i = i + 1;
+    }
+    return v;
+}
+
+# 1 when the Str `s` holds the C string `want`, NUL-terminated after it.
+fn holds(s, want): i64 {
+    if (s == 0) { return 0; }
+    if (str_eq_cstr(s, want) != 1) { return 0; }
+    if (load8(str_data(s) + str_len(s)) != 0) { return 0; }
+    return 1;
+}
+
+test_group("the joined text");
+var comma = str_from(",");
+assert_eq(holds(str_join(parts_of("a\0b\0c\0", 3), comma), "a,b,c"), 1, "a,b,c");
+assert_eq(holds(str_join(parts_of("only\0", 1), comma), "only"), 1, "one part: no separator");
+assert_eq(holds(str_join(parts_of("\0x\0\0", 3), comma), ",x,"), 1, "empty parts keep their separators");
+assert_eq(holds(str_join(parts_of("ab\0cd\0", 2), str_from("")), "abcd"), 1, "an empty separator");
+assert_eq(holds(str_join(parts_of("1\02\03\0", 3), str_from(" <-> ")), "1 <-> 2 <-> 3"), 1, "a long separator");
+assert_eq(holds(str_join(vec_new(), comma), ""), 1, "an empty vec: \"\"");
+assert_eq(holds(str_join(parts_of("\0\0", 2), str_from("")), ""), 1, "all empty: \"\"");
+
+test_group("a 650 KB join keeps its result and header only");
+var chunk = "0123456789012345678901234567890123456789012345678901234567890123";
+var big = vec_new();
+var i = 0;
+while (i < 10000) { vec_push(big, str_from(chunk)); i = i + 1; }
+var u0 = alloc_used();
+var j = str_join(big, comma);
+var kept = alloc_used() - u0;
+assert_eq(str_len(j), 10000 * 65 - 1, "649,999 bytes");
+assert_eq(load8(str_data(j) + 64), 44, "a separator after the first part");
+assert_eq(load8(str_data(j) + 649998), 51, "the last part's last byte");
+assert_eq(load8(str_data(j) + 649999), 0, "then the NUL");
+assert(kept * 10 <= str_len(j) * 11, "kept <= 1.1x the result (4.2x before)");
+assert_eq(kept, 650000 + 16, "kept is exactly its bytes + NUL (rounded to 8) and the 16-byte header");
+
+test_group("a refused allocation gives 0, never a fault");
+var ab = parts_of("a\0b\0", 2);
+var t = test_allocator();
+test_allocator_fail_after(t, 0);
+assert_eq(alloc_push(t), 0, "alloc_push(test_allocator()) refusing every request");
+var r0 = str_join(ab, comma);
+assert_eq(alloc_pop(), 0, "alloc_pop()");
+assert_eq(r0, 0, "the result's bytes refused: 0 (the builder's refusal faulted before)");
+assert_eq(test_allocator_alloc_count(t), 1, "one request was made");
+var t1 = test_allocator();
+test_allocator_fail_after(t1, 1);
+alloc_push(t1);
+var r1 = str_join(ab, comma);
+alloc_pop();
+assert_eq(r1, 0, "the header refused: 0");
+assert_eq(test_allocator_alloc_count(t1), 2, "two requests: the bytes, then the header");
+var t2 = test_allocator();
+test_allocator_fail_after(t2, 2);
+alloc_push(t2);
+var r2 = str_join(ab, comma);
+alloc_pop();
+assert_eq(holds(r2, "a,b"), 1, "both served: a,b");
+assert_eq(test_allocator_alloc_count(t2), 2, "a join takes exactly two blocks");
+
+var r = assert_summary();

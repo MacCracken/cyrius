@@ -2349,6 +2349,12 @@ _chk_gate "$ROOT/tests/gates/memory/io_alloc_refused_per_call.sh"
 # of file with no empty doubled buffer (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md).
 _chk_gate "$ROOT/tests/gates/memory/read_whole_heap.sh"
 
+# 6.7.21 (a6) — one element past VEC_CAP_MAX / MAP_CAP_MAX the _a setters return -1, the container
+# unchanged; the plain vec_push / map_set / map_u64_set keep their exit and still name the cap
+# ("capacity overflow") or the refused allocation ("alloc failed"), which they now tell apart
+# themselves. Mutation ledger in the header.
+_chk_gate "$ROOT/tests/gates/memory/capacity_cap_exits.sh"
+
 # 6.6.8 (bite 6) — cx runtime foundations: cxvm's register file holds fp/sp, atomic_cas /
 # fetch_add work on cx, the hash seed is published / OS-drawn / varies, clock_gettime is
 # translated, and call_site_stack_alignment.tcyr runs on cx.

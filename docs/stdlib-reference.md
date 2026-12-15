@@ -43,6 +43,12 @@ Bump allocator over anonymous-mmap chunks (v6.1.19; was `brk`-backed — switche
 | `alloc_pop` | `alloc_pop() → 0/-1` | 6.7.19 — close the innermost scope (back to the one it covered; the global heap at the bottom). -1 when none is open |
 | `alloc_scope_used` | `alloc_scope_used() → bytes` | 6.7.19 — bytes the innermost open scope served through `alloc()` since its push, each rounded up to 8 (0 with none open) |
 
+> **Failure injection through a scope** (6.7.21): push a `test_allocator()` set with
+> `test_allocator_fail_after(t, n)` and every `alloc()` — library code and every container
+> growing on the default allocator — is refused after `n` served requests, until the
+> `alloc_pop()`. The recipe and its row are under *vec.cyr*; `fl_alloc` has its own hook,
+> `fl_fail_after` (*freelist.cyr*).
+
 > ⚠ **A scope owns everything `alloc()` returns inside it**, and that memory
 > dies with the scope allocator's reset: a `Vec` / `HashMap` / `str_builder` on
 > the default allocator, made *before* the push and grown inside it, moves its
@@ -90,6 +96,11 @@ pre-existing arena behaves exactly as before:
 
 **Allocator interface** (v5.8.33) — a 40-byte vtable `{alloc_fn, realloc_fn,
 free_fn, reset_fn, state}` threaded as a parameter (the `_a` convention).
+A constructor that takes more than one block through `a` (`vec_new_a`, `map_new_a` / `map_new_str_a` /
+`map_u64_new_a`, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`, `str_split_a`,
+`tls_native_transcript_init_in`, `tls_native_keysched_new_in`) answers 0 when any of its requests is
+refused and first gives back, through `free_via`, every block it was granted — the caller, holding
+0, has no pointer to free them by (6.7.21; it kept them).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -103,7 +114,7 @@ free_fn, reset_fn, state}` threaded as a parameter (the `_a` convention).
 | `arena_allocator` | `arena_allocator(capacity) → Allocator` | Wraps a fresh fixed arena |
 | `arena_allocator_growable` | `arena_allocator_growable(initial) → Allocator` | v6.5.9 — wraps a fresh growable arena |
 | `arena_allocator_set_on_full` | `arena_allocator_set_on_full(al, policy) → 0/-1` | v6.5.9 — set the policy through the allocator handle |
-| `test_allocator` | `test_allocator() → Allocator` | Counting allocator for failing-allocator tests |
+| `test_allocator` | `test_allocator() → Allocator` | Counting allocator for failing-allocator tests (pushed as an `alloc_push` scope, it refuses default-allocator growth too — the recipe under *vec.cyr*, 6.7.21) |
 | `test_allocator_fail_after` | `test_allocator_fail_after(a, n) → 0` | Fail every alloc after the nth (-1 disables) |
 | `test_allocator_alloc_count` / `test_allocator_bytes_total` | `(a) → n` | Read the counters |
 
@@ -137,13 +148,17 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec.
 | `str_to_int` | `str_to_int(s) → n` | Parse string to integer |
 | `str_trim` | `str_trim(s) → Str` | Strip whitespace |
 | `str_split` | `str_split(s, sep) → vec` | Split by byte separator |
-| `str_join` | `str_join(parts, sep) → Str` | Join vec of Str |
-| `str_builder_new` | `str_builder_new() → sb` | Create string builder |
+| `str_join` | `str_join(parts, sep) → Str` | Join vec of Str: the result sized first, its bytes + NUL and header the only allocations; 0 if either is refused (6.7.21) |
+| `str_builder_new` | `str_builder_new() → sb` | Create string builder: one 96-byte block (header, 64-byte inline buffer, owner); `str_builder_new_a(a)` records `a` as the owner: the plain appenders grow through the owner, an `_a` appender through the `a` it passes (which then becomes the owner), and every grow gives the outgrown buffer back to the Allocator that owned it, never the inline one (6.7.21) |
 | `str_builder_add` | `str_builder_add(sb, str)` | Append Str |
 | `str_builder_add_cstr` | `str_builder_add_cstr(sb, cstr)` | Append C string |
 | `str_builder_add_int` | `str_builder_add_int(sb, n)` | Append integer |
 | `str_builder_add_json_str` | `str_builder_add_json_str(sb, s: Str)` | Append a Str as a quoted JSON string (`"`, `\` and U+0000..U+001F escaped; other bytes verbatim); `null` for 0 (6.7.19) |
 | `str_builder_add_json_cstr` | `str_builder_add_json_cstr(sb, cstr)` | Append a C string as a JSON value: `null` for 0, else the same escaped string (6.7.10) |
+| `str_builder_putc_a` | `str_builder_putc_a(a, sb, ch) → 0/-1` | Append the byte `ch & 0xFF` growing through `a`; -1 with the builder unchanged when the grow is refused (`str_builder_putc` exits there) (6.7.21) |
+| `str_builder_add_byte_a` | `str_builder_add_byte_a(a, sb, byte) → 0/-1` | `str_builder_add_byte` through `a`: -1 with the builder unchanged on a refused grow (6.7.21) |
+| `str_builder_add_json_str_a` | `str_builder_add_json_str_a(a, sb, s) → 0/-1` | `str_builder_add_json_str` through `a`, the same bytes; the room is taken in one grow, so -1 leaves the builder unchanged (no half-written string) (6.7.21) |
+| `str_builder_add_json_cstr_a` | `str_builder_add_json_cstr_a(a, sb, cstr) → 0/-1` | `str_builder_add_json_cstr` through `a`: -1 with the builder unchanged on a refused grow (6.7.21) |
 | `str_json_unescape` | `str_json_unescape(p, n) → Str` | Decode the `n` bytes between a JSON string's quotes (RFC 8259: `\uHHHH` as UTF-8, a surrogate pair joined, a lone surrogate U+FFFD) into a fresh Str; 0 if alloc fails (6.7.10) |
 | `str_json_unescape_cstr` | `str_json_unescape_cstr(p, n) → cstr` | The same decode into a fresh NUL-terminated C string (a decoded U+0000 ends it); 0 if alloc fails (6.7.10) |
 | `str_builder_build` | `str_builder_build(sb) → Str` | Finalize to Str |
@@ -202,7 +217,30 @@ Dynamic array. Elements are i64. Includes: alloc, fnptr.
 | `vec_truncate` | `vec_truncate(v, new_len) → 0` | Shrink to `new_len` (no-op if already shorter); keeps capacity + buffer, so it's the bounded-memory save/restore primitive under a bump allocator |
 | `vec_sort_by` | `vec_sort_by(v, cmp) → 0` | In-place sort by comparator (introsort: **not stable** — equal keys come out in the algorithm's order; a stable sort is `vec_sort_stable_by` in [sort.cyr](#sortcyr-6721)). **Not** named `vec_sort` — that name is occupied in cyrius's flat namespace and last-definition-wins would displace it. O(n) pre-scan returns immediately on already-ordered input |
 | `vec_select_nth` | `vec_select_nth(v, k, cmp) → val` | Element that would sit at index `k` if sorted, partitioning in place (Hoare quickselect, median-of-3; O(n) expected). Aborts on out-of-range `k` |
-| `vec_new_a` / `vec_push_a` | `vec_new_a(a)` / `vec_push_a(a, v, val)` | Allocator-threaded variants (v5.8.35). `vec_push_a` returns -1 on grow OOM where `vec_push` aborts the process |
+| `vec_new_a` / `vec_push_a` | `vec_new_a(a)` / `vec_push_a(a, v, val)` | Allocator-threaded variants (v5.8.35). `vec_new_a` returns 0 when either block is refused, a refused buffer giving the header back to `a` (6.7.21). `vec_push_a` returns -1, the vec unchanged, on grow OOM and one element past `VEC_CAP_MAX` (6.7.21's a6; it ended the process there), where `vec_push` aborts the process (`vec: alloc failed` / `vec: capacity overflow`). A full vec doubles (16 from no buffer, held at `VEC_CAP_MAX`); 6.7.21: through the bump allocator by `realloc_via` (the heap's top block grows where it stands), through any other Allocator by `alloc_via` + copy + `free_via` of the outgrown buffer (none when `alloc_via` returns the buffer the vec holds) — so a vec grown through a freeing Allocator takes all its buffers from it |
+| `vec_try_get` / `vec_try_set` | `vec_try_get(v, i, &out) → 1/0` / `vec_try_set(v, i, val) → 1/0` | Checked access for library code (6.7.21): 1, or 0 with `out` / the vec untouched when `i` is outside `[0, len)`. `vec_get` / `vec_set` keep their abort |
+| `vec_try_select_nth` | `vec_try_select_nth(v, k, cmp, &out) → 1/0` | `vec_select_nth`'s checked form (6.7.21): 0, the vec untouched, for `k` outside `[0, len)` |
+| `vec_with_capacity` / `_a` | `vec_with_capacity(n)` / `vec_with_capacity_a(a, n) → vec/0` | A vec whose first buffer holds `n` elements, any `n` (0: no buffer; the first push makes 16); 0 for `n < 0`, `n > VEC_CAP_MAX` or a refused block (a refused buffer frees the header) (6.7.21) |
+| `vec_reserve_a` | `vec_reserve_a(a, v, n) → 0/-1` | Room for `n` more elements: grows to exactly `len + n` when the vec has fewer slots (the growth rule above); -1, the vec unchanged, for `n < 0`, `len + n > VEC_CAP_MAX`, a `len + n` that wraps past the i64 range, or a refused buffer (6.7.21) |
+| `vec_from_buf` / `_a` | `vec_from_buf(buf, len, cap)` / `vec_from_buf_a(a, buf, len, cap) → vec/0` | A vec over the caller's buffer (`cap` slots, the first `len` elements), no copy; the header through `a`. The vec owns `buf` from then on (a growth leaves it, `vec_free_a` frees it), so through a freeing `a` it must come from `a`. 0 for `len < 0`, `cap < len`, `cap > VEC_CAP_MAX`, no buffer with `cap > 0`, or a refused header (6.7.21) |
+| `vec_free_a` | `vec_free_a(a, v) → 0` | Give the buffer, then the header, back to `a` (a no-op on bump / arena memory); 0 does nothing (6.7.21) |
+
+**Testing a refused growth** (6.7.21). Growth on the default allocator (`vec_push`, `vec_push_a(default_alloc(), ..)`)
+draws from `alloc()`, so an allocation scope makes it fail on demand — no hook needed:
+
+```
+var t = test_allocator();
+test_allocator_fail_after(t, 0);            # n served, then every request refused
+alloc_push(t);
+var rc = vec_push_a(default_alloc(), v, x); # a push that must grow: -1, the vec unchanged
+alloc_pop();                                 # the same push now grows on the global heap
+```
+
+A push that needs no growth still succeeds inside the scope, and `vec_new()` there returns 0.
+`vec_push` (no `_a`) aborts the process on the refusal (`vec: alloc failed`), so test the `_a`
+form. The same scope refuses every container growing through `default_alloc()` (`HashMap`,
+`str_builder`, …); for `fl_alloc` use `fl_fail_after` (`freelist.cyr`).
+(Row: `tests/tcyr/memory/vec_growth_refused_in_scope.tcyr`.)
 
 ### io.cyr
 
@@ -413,12 +451,14 @@ Hash table with string keys and i64 values. FNV-1a hash, seeded per process and 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `map_new` | `map_new() → map` | Create empty map (cap=16) |
-| `map_set` | `map_set(m, key, val)` | Set key=value (overwrites). A new key rebuilds the table when live entries + tombstones reach 70%: it doubles only when the live load is past 35%, otherwise it rebuilds in place at the same capacity, allocating nothing. An overwrite never rebuilds. Aborts only when a doubling's allocation is refused; `map_set_a(a, m, key, val)`, `map_u64_set` and `map_u64_set_a` return -1 instead, map unchanged |
+| `map_set` | `map_set(m, key, val)` | Set key=value (overwrites). A new key rebuilds the table when live entries + tombstones reach 70%: it doubles only when the live load is past 35%, otherwise it rebuilds in place at the same capacity, allocating nothing. An overwrite never rebuilds. Aborts when a doubling's allocation is refused (`map: alloc failed`) or the doubling would pass `MAP_CAP_MAX` (`map: capacity overflow`); `map_set_a(a, m, key, val)` and `map_u64_set_a` return -1 for both instead, map unchanged (6.7.21's a6: the cap ended the process), and `map_u64_set` returns -1 for the refused allocation and exits on the cap (`map_u64: capacity overflow`). A rehash into a fresh table hands the outgrown one to `free_via` of the Allocator it grows through (6.7.21: it kept every one — 9 for 5,000 inserts), so a map grown through a freeing Allocator (`fl_allocator()`, `poison_allocator()`) takes every table from it (`map_new_a(a)`, then `map_set_a(a, …)` with the same `a`); a no-op on the bump heap and arenas |
 | `map_get` | `map_get(m, key) → val` | Get value (0 if missing) |
 | `map_has` | `map_has(m, key) → 0/1` | Check if key exists |
+| `map_get_key` | `map_get_key(m, key) → key/0` | The key the map stores for `key` — the pointer the latest `map_set` of an equal key stored, which need not be `key` — or 0 when absent (Rust's `get_key_value`): look up with any equal key, store again under the answer. cstr and Str maps; a u64 map answers 0 (6.7.21) |
 | `map_delete` | `map_delete(m, key) → 0/1` | Remove key (leaves a counted tombstone; never moves an entry, so a `map_entries`/`map_cap` walk may delete as it goes) |
 | `map_count` | `map_count(m) → n` | Number of entries |
 | `map_keys` | `map_keys(m) → vec` | All keys as vec |
+| `map_iter` / `map_iter_ctx` | `map_iter(m, fp)` / `map_iter_ctx(m, fp, ctx) → 0` | Call `fp(key, value)` / `fp(ctx, key, value)` once for each live entry (a deleted one is skipped). cstr and Str maps; `map_iter_ctx` walks a u64 map over nothing (6.7.21). The slot layout `map_entries` points at is not a contract: walk with `map_iter_ctx`, read a stored key with `map_get_key` |
 | `map_print` | `map_print(m)` | Print {key: val, ...} |
 
 ### assert.cyr
@@ -715,10 +755,10 @@ the sandhi fold) depend on that.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `tcp_socket` / `udp_socket` | `→ Result<fd, errno>` | Create socket |
-| `sock_bind` | `sock_bind(fd, addr, port) → Result<0, errno>` | Bind |
+| `sock_bind` | `sock_bind(fd, addr, port) → Result<0, errno>` | Bind. The address is built on the stack, so a bind allocates nothing, failed or not (6.7.21: it kept a 16-byte `sockaddr_in()` of the no-free heap per call) |
 | `sock_listen` | `sock_listen(fd, backlog) → Result<0, errno>` | Listen |
 | `sock_accept` | `sock_accept(fd) → Result<client_fd, errno>` | Accept. The accepted socket is BLOCKING on every target, whatever the listener's mode (6.6.16: Windows and macOS used to inherit a non-blocking listener's mode; Linux never did) — call `sock_set_nonblocking` on it if you want it non-blocking |
-| `sock_connect` | `sock_connect(fd, addr, port) → Result<0, errno>` | Connect |
+| `sock_connect` | `sock_connect(fd, addr, port) → Result<0, errno>` | Connect (blocking). The address is built on the stack, so a connect allocates nothing (6.7.21, as `sock_bind`) |
 | `net_connect_nb` / `net_connect_nb6` / `net_connect_sa_nb` | `(fd, addr, port, timeout_ms)` · `(fd, addr16, port, timeout_ms)` · `(fd, sa, salen, timeout_ms) → 0/-1/-2` | Connect, waiting at most `timeout_ms` (0: one look; < 0 or above 10^12: no limit): `_NET_CONN_NB_OK` 0, `_NET_CONN_NB_ERR` -1 (refused, unreachable, a failed fcntl / getsockopt), `_NET_CONN_NB_TIMEOUT` -2; the socket is left blocking. A signal handler that interrupts the wait (-EINTR) does not end it: it waits again for what is left, and a `timeout_ms` above INT_MAX is no longer cut to its low 32 bits (6.7.19). agnos: v4 only, `timeout_ms` advisory |
 | `sock_send` / `sock_recv` | `(fd, buf, len) → Result<n, errno>` | Send/receive. A peer that reset the connection is `Err(EPIPE)` / `Err(ECONNRESET)`, never SIGPIPE — the same for `sock_send_all` (`-EPIPE` / `-ECONNRESET`) and `sock_send_a` (6.6.16: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS; `write(2)` for an fd that is not a socket). One call asks the kernel for at most 1 GiB, so a `len` over that is a short count on every target (6.7.19: macOS refused one over INT_MAX with `EINVAL`); on Windows a SEND asks for at most 16 MiB (6.7.20: Windows copies a send whole into kernel memory charged to the commit, and refused 1 GiB with `WSAENOBUFS` on a busy box — a non-blocking send to a slow peer now ends in `EAGAIN`, not `WSAENOBUFS`); `sock_send_all` loops. `async_send` / `async_recv` / `async_relay_once` take the same caps — on Windows `async_relay_once` also READS at most 16 MiB a call (6.7.20; 1 GiB through 6.7.19), so one relay is one send on a socket with room. `async_relay_once` loses no byte it read: every count it answers is the source's advance. A short write resumes; a would-block write on a non-blocking `wfd` stops it as `sendfile(2)` does when the source is a regular file (or a block device) — the file is moved back by what was read and not written, and the answer is the bytes `wfd` took, or `-EAGAIN` (Windows `-WSAEWOULDBLOCK`) when none: wait for `wfd` (`fd_wait_ready`) and relay again (6.7.21's D3) — while a pipe or socket source waits for the write side with `fd_wait_ready` and writes all it read (6.7.20's a16); a send timeout on a blocking socket ends it with its errno — `-EAGAIN` on Linux / macOS, `-WSAETIMEDOUT` on Windows. It answers the count relayed, 0 at EOF, or a negative errno — after a partial write the errno only. 6.7.20 waited at every would-block (a file relayed into a socket whose peer never reads never returned); through 6.7.19 it answered the bytes written and lost the rest of its read |
 | `sock_close` / `sock_shutdown` | `(fd, [how]) → int` | Bare int — no Err variant since failure on a valid fd is essentially impossible |
@@ -1202,6 +1242,11 @@ Segregated free-list allocator with individual free (v6.0.52: explicit mmap.cyr 
 | `fl_poison_byte` / `fl_poison_violations` / `fl_poison_reset` | `() → byte` · `() → n` · `() → 0` | The current fill byte, the redzone violations seen, and the counter reset |
 | `fork_safe` | `fork_safe() → pid/0/-errno` | 6.7.19 — `sys_fork()` with every allocator lock held across it (freelist's, the poison core's, `alloc()`'s), released on both sides. fork copies only the calling thread, so a lock another thread held at that moment stayed held in the child for good and the child's first `alloc` / `fl_alloc` spun for ever. The child of a threaded program may allocate at once. Returns what `sys_fork` returns (-38 on Windows since 6.7.20, -1 before; the locks released). Without threads it is a plain `sys_fork` |
 | `fl_fork_prepare` / `fl_fork_release` | `() → 0` | 6.7.19 — the same locks around a fork made by hand: `fl_fork_prepare()` before, `fl_fork_release()` after it in the parent AND in the child. A superset of `alloc_fork_prepare` / `alloc_fork_release`: call one pair, never both (the spinlocks are not recursive) |
+| `fl_fail_after` | `fl_fail_after(n) → 0` | 6.7.21 — failure injection for tests, with `test_allocator_fail_after`'s semantics: the next `n` `fl_alloc` calls are served, every call after them returns 0 (the class path, the large path and `fl_calloc` alike, a free block waiting on its list included) until `fl_fail_after(-1)`. Each call restarts the count; a size <= 0 is refused before it and is not counted. ⚠ A plain global counter: single-threaded tests only. Off, it costs `fl_alloc` one load and a branch |
+| `fl_allocator` | `fl_allocator() → Allocator` | 6.7.21 — this allocator behind the `Allocator` vtable (`alloc.cyr`), for any `_a` API or `alloc_push` scope: `alloc_via` is `fl_alloc`, `free_via` is `fl_free`, `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block (0, with the old block kept and untouched, when the new one is refused), `reset_via` is a no-op. The one built-in Allocator that frees. Static storage (every call returns the same one; `alloc_reset()` cannot scrub it); never 0 |
+| `fl_capacity` | `fl_capacity(ptr) → bytes` | 6.7.21 — the bytes usable at `ptr` (a live `fl_alloc` block): its class's capacity (16 … 4096, at least the request), the request on the large path, and the request for a block allocated in poison mode (the rest is redzone). 0 for `ptr` 0 |
+| `fl_class_free_count` | `fl_class_free_count(size) → n/-1/-2` | 6.7.21 — the free blocks waiting on the class list `fl_alloc(size)` would pop from now (in poison mode, the class of `size` plus its overhead). -1 for a size with no list (<= 0, or > 4096: a large block is unmapped, never listed); -2 for a list that loops (a plain block freed twice). Walks under the freelist lock |
+| `fl_live_count` | `fl_live_count() → n` | 6.7.21 — the blocks allocated in poison mode and not yet freed (the live list `poison_sweep()` walks). A plain block is never tracked: 0 without poison mode |
 
 
 ## Math & SIMD
@@ -1725,7 +1770,7 @@ forms take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` 
 | `unicode_canonical_combining_class` | `(cp) → 0..255` | CCC; 0 for a starter |
 | `unicode_canonical_decomp` / `unicode_compat_decomp` | `(cp, out_buf, cap) → n` | One-step canonical (1–3 cps, Hangul algorithmic) / compatibility (1–18 cps) decomposition |
 | `unicode_compose` | `unicode_compose(cp1, cp2) → cp/0` | Canonical composition of a pair, Hangul included; 0 when none |
-| `str_normalize` | `str_normalize(s, form) → Str` | NFC / NFD / NFKC / NFKD per UAX #15 (`NormalForm`: `NFC` 0, `NFD` 1, `NFKC` 2, `NFKD` 3) |
+| `str_normalize` | `str_normalize(s, form) → Str` | NFC / NFD / NFKC / NFKD per UAX #15 (`NormalForm`: `NFC` 0, `NFD` 1, `NFKC` 2, `NFKD` 3). Allocates three blocks — the decomposition buffer (`(str_len × 3 + 4)` words, × 18 for a K-form), the UTF-8 result and its `Str` header — and 0 when one is refused; the decomposition walk itself allocates nothing (6.7.21: a heap step buffer per code point and per nested step, 32 KB of the 60 KB the NFC of 1,000 ASCII bytes kept) |
 | `str_eq_normalized` | `str_eq_normalized(a, b, form) → 0/1` | Equality after normalizing both |
 
 ## Collections (additional)

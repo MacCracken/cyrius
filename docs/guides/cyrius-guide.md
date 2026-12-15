@@ -9716,6 +9716,8 @@ include "lib/alloc.cyr"   # alloc_init, alloc, alloc_reset, alloc_used (bump all
                           # + allocation scopes (alloc_push / alloc_pop: route alloc() to an Allocator, 6.7.19)
 include "lib/str.cyr"     # Str type: str_from, str_len, str_eq, str_cat, str_sub, str_print
 include "lib/vec.cyr"     # Dynamic array: vec_new, vec_push, vec_pop, vec_get, vec_set, vec_len
+                          # + presizing: vec_with_capacity(_a), vec_reserve_a, vec_from_buf(_a) (6.7.21)
+                          # + checked access: vec_try_get / vec_try_set / vec_try_select_nth; vec_free_a (6.7.21)
 include "lib/heap.cyr"    # Binary heap / priority queue, min-first, Rust BinaryHeap's sift order
                           # (6.7.21): heap_new(cmp, ctx), heap_push / heap_pop / heap_peek /
                           # heap_replace_top; struct elements: heap_new_sized, heap_push_at, heap_pop_into
@@ -9730,6 +9732,8 @@ include "lib/thread.cyr"  # Threads (clone+mmap) incl. thread_create_detached / 
                           # mutex (three-state futex), MPMC channels (chan_send/recv + try_ variants; blocking where `CHAN_BLOCKING == 1`)
 include "lib/async.cyr"   # Async primitives
 include "lib/freelist.cyr"# Freelist allocator (free + reuse, O(1) alloc/free)
+                          # + fl_allocator(): the freeing Allocator for any `_a` API (6.7.21)
+                          # + fl_fail_after(n): refuse fl_alloc after n calls, for tests (6.7.21)
                           # + fork_safe(): sys_fork with every allocator lock held across it, so the
                           #   child of a threaded program can allocate (6.7.19; a bare sys_fork can
                           #   hand it a lock another thread held, and its first alloc spins for ever)
@@ -9913,11 +9917,47 @@ nothing allocated in between costs its final size, not every size it passed thro
 a stub realloc is never called and a poison allocator quarantines what it outgrew). `alloc_used()`
 counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone moves to its new
 end; a block whose redzone was already written is copied instead, so the report keeps its
-evidence. No built-in `realloc_via` releases the block it moved away from — the bump heap's stays
-until `alloc_reset()`, an arena's until its reset, a test allocator's until its own — and
-`poison_allocator()` follows the same contract: the outgrown block stays listed live, so a write
-through the old pointer is not a poison report. Code that runs over a freeing Allocator of its own
-must not use the old pointer after a moving realloc.
+evidence. No built-in `realloc_via` but `fl_allocator()`'s releases the block it moved away from —
+the bump heap's stays until `alloc_reset()`, an arena's until its reset, a test allocator's until
+its own — and `poison_allocator()` follows the same contract: the outgrown block stays listed live,
+so a write through the old pointer is not a poison report. `fl_allocator()` (`lib/freelist.cyr`,
+6.7.21) is the freeing one: its `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block,
+so — as over any freeing Allocator of your own — never use the old pointer after a moving
+realloc.
+
+A `Vec` grows by the same rule (6.7.21): on the bump heap through `realloc_via` (a vec pushed
+with nothing allocated in between keeps its final buffer only — it kept twice that), through any
+other Allocator by `alloc_via` + copy + `free_via` of the outgrown buffer (skipped when
+`alloc_via` hands back the buffer the vec already holds). So every buffer of a vec grown through a
+freeing Allocator (`fl_allocator()`, `poison_allocator()`, your own) must come from that
+Allocator, and a pointer to its old data (`vec_as_slice`'s snapshot included) dies at the growth.
+A map's rehash does the same with the table it outgrows (6.7.21): once every live entry is in the
+new table, `map_set_a` / `map_u64_set_a` hand the old one to `free_via` (a map grown to 5,000
+entries through a freeing Allocator kept its 9 outgrown tables). So a map grown through a freeing
+Allocator takes every table from it — build it with `map_new_a(a)` and grow it with the same `a` —
+and a pointer into `map_entries` dies at a new-key insert.
+
+A `str_builder` grows by the same rule, and records the Allocator it was made with (6.7.21): the
+builder is one 96-byte block (the `{ buf, len, cap }` header, the 64-byte inline buffer at
+`sb + 24`, the owner at `sb + 88`), and every grow — the plain appenders' included, which grew
+through `default_alloc()` whatever made the builder — draws from the recorded Allocator, or from
+the `a` an `_a` appender passes, which then becomes the owner. The buffer it outgrows goes back to
+its owner (the inline buffer never), so 1 MB of `str_builder_putc` + build keeps about 2x its
+result on the bump heap (it kept 3.1x). A builder made in a full fixed arena now ends with
+`str_builder: alloc failed` at the grow its plain appender cannot get, where it spilled to the
+global heap. Never free a builder's old buffer yourself after a grow (a double free through a
+freeing Allocator), and never keep a pointer into it across one. Every appender has a form that
+returns -1 with the builder unchanged where the plain one ends the process with that message:
+`str_builder_add_a`, `_add_cstr_a`, `_add_int_a`, and since 6.7.21 `str_builder_putc_a`,
+`_add_byte_a`, `_add_json_str_a` and `_add_json_cstr_a` (a JSON string's escaped length is counted
+first and taken in one grow, so a refusal leaves no half-written string).
+
+A constructor that takes two or more blocks through its Allocator — `vec_new_a`, `map_new_a` and
+its Str / u64 forms, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`,
+`str_split_a`, `tls_native_transcript_init_in`, `tls_native_keysched_new_in` — answers 0 when any
+request is refused, and first gives back through `free_via` every block it was granted (6.7.21: it
+kept them, and the caller, holding 0, had no pointer to free them by). On the bump heap and an
+arena that free is a no-op.
 
 ### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
 
@@ -9946,6 +9986,11 @@ while (running) {
 - The scope's own allocator reaches the global heap: an arena's next chunk, `bump_allocator()`,
   `test_allocator()` never recurse into the scope. A request the scope's allocator refuses is
   `alloc()`'s 0. `alloc_reset()` still means the global heap.
+- A scope is also the failure injection for code that allocates through `alloc()` or grows a
+  container on the default allocator (6.7.21): push a `test_allocator()` set with
+  `test_allocator_fail_after(t, n)` and every request after the n-th is refused — a full `Vec`'s
+  `vec_push_a(default_alloc(), v, x)` then returns -1 with the `Vec` unchanged. `fl_alloc` has its
+  own hook, `fl_fail_after(n)`.
 
 ⚠ **Everything `alloc()` returns inside the scope belongs to the scope's allocator** and dies at
 its reset:

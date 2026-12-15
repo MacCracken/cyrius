@@ -1,0 +1,134 @@
+# vec_checked_access.tcyr — 6.7.21: the checked vec accessors, and vec_free_a.
+#
+# WHY. vec_get / vec_set / vec_select_nth exit the process on an index outside the vec, and a
+# library whose rule is that every function returns a value (pravash, impetus, pramana, rasayan)
+# could call none of them unchecked; nor could it give a vec's storage back, there being no free.
+# vec_get / vec_set / vec_select_nth keep their abort for programs; the checked forms answer 1 / 0
+# and never touch what they were handed on a 0. vec_free_a gives the buffer, then the header, back
+# to the Allocator they came from. (issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md;
+# CHANGELOG [6.7.21])
+#
+# Rows: vec_try_get / vec_try_set / vec_try_select_nth answer 0 below 0, at len and past it (on an
+# empty vec and a vec with no buffer too), leaving `out` and the vec untouched, and 1 in range
+# with vec_get's / vec_select_nth's answer; vec_free_a frees two blocks, buffer first; one for a
+# vec with no buffer; none for 0; through fl_allocator() both blocks go back on their lists.
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/vec.cyr"
+include "lib/freelist.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+fn cmp_i64(a, b): i64 { return a - b; }
+
+var SENT = 0x5EB7;
+
+test_group("vec_try_get: 0 outside [0, len), out untouched; 1 inside");
+var v = vec_new();
+var i = 0;
+while (i < 5) { vec_push(v, 50 - i * 10); i = i + 1; }   # 50 40 30 20 10
+var out = SENT;
+assert_eq(vec_try_get(v, 0 - 1, &out), 0, "index -1 -> 0");
+assert_eq(out, SENT, "out untouched by -1");
+assert_eq(vec_try_get(v, 5, &out), 0, "index len (5) -> 0");
+assert_eq(vec_try_get(v, 1000000, &out), 0, "index far past the end -> 0");
+assert_eq(out, SENT, "out untouched by an index past the end");
+var all = 1;
+i = 0;
+while (i < 5) {
+    if (vec_try_get(v, i, &out) != 1) { all = 0; }
+    if (out != vec_get(v, i)) { all = 0; }
+    i = i + 1;
+}
+assert_eq(all, 1, "indices 0..4 -> 1 with vec_get's value");
+
+test_group("vec_try_set: 0 outside [0, len), the vec untouched; 1 inside");
+assert_eq(vec_try_set(v, 0 - 1, 7), 0, "index -1 -> 0");
+assert_eq(vec_try_set(v, 5, 7), 0, "index len -> 0");
+assert_eq(vec_len(v), 5, "len unchanged");
+assert_eq(vec_get(v, 0) + vec_get(v, 4), 60, "elements unchanged");
+assert_eq(vec_try_set(v, 2, 99), 1, "index 2 -> 1");
+assert_eq(vec_get(v, 2), 99, "the element written");
+assert_eq(vec_try_set(v, 2, 30), 1, "and back");
+
+test_group("vec_try_select_nth: 0 outside [0, len), the vec untouched; 1 inside");
+out = SENT;
+assert_eq(vec_try_select_nth(v, 0 - 1, &cmp_i64, &out), 0, "k -1 -> 0");
+assert_eq(vec_try_select_nth(v, 5, &cmp_i64, &out), 0, "k len -> 0");
+assert_eq(out, SENT, "out untouched");
+assert_eq(vec_get(v, 0) * 10000 + vec_get(v, 2) * 100 + vec_get(v, 4), 503010, "order untouched (50 . 30 . 10)");
+assert_eq(vec_try_select_nth(v, 1, &cmp_i64, &out), 1, "k 1 -> 1");
+assert_eq(out, 20, "the second smallest (20)");
+assert_eq(vec_try_select_nth(v, 4, &cmp_i64, &out), 1, "k 4 -> 1");
+assert_eq(out, 50, "the largest (50)");
+assert_eq(vec_select_nth(v, 2, &cmp_i64), 30, "vec_select_nth agrees (30)");
+
+test_group("empty vecs answer 0 everywhere");
+var e = vec_new();
+out = SENT;
+assert_eq(vec_try_get(e, 0, &out), 0, "empty: try_get 0 -> 0");
+assert_eq(vec_try_set(e, 0, 1), 0, "empty: try_set 0 -> 0");
+assert_eq(vec_try_select_nth(e, 0, &cmp_i64, &out), 0, "empty: try_select_nth 0 -> 0");
+var nb = vec_with_capacity(0);
+assert_eq(load64(nb), 0, "vec_with_capacity(0) has no buffer");
+assert_eq(vec_try_get(nb, 0, &out), 0, "no buffer: try_get 0 -> 0");
+assert_eq(vec_try_set(nb, 0, 1), 0, "no buffer: try_set 0 -> 0");
+assert_eq(out, SENT, "out untouched");
+
+# ---- a counting Allocator over the freelist (cx: over alloc(), freeing nothing — fl_alloc
+# answers 0 there by design; the counts are vec_free_a's own calls either way) ----
+var g_frees = 0;
+var g_freed: i64[4];
+
+fn cf_alloc(state, size): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return alloc(size);
+    #endif
+    return fl_alloc(size);
+}
+fn cf_realloc(state, old_ptr, old_size, new_size): i64 { return 0; }
+fn cf_free(state, ptr): i64 {
+    if (g_frees < 4) { store64(&g_freed + g_frees * 8, ptr); }
+    g_frees = g_frees + 1;
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    return fl_free(ptr);
+}
+fn cf_reset(state): i64 { return 0; }
+
+test_group("vec_free_a: the buffer, then the header");
+var ca = allocator_new(&cf_alloc, &cf_realloc, &cf_free, &cf_reset, 0);
+var w = vec_new_a(ca);
+vec_push_a(ca, w, 1);
+var wbuf = load64(w);
+assert_eq(vec_free_a(ca, w), 0, "vec_free_a -> 0");
+assert_eq(g_frees, 2, "two blocks freed");
+assert_eq(load64(&g_freed), wbuf, "the buffer first");
+assert_eq(load64(&g_freed + 8), w, "then the header");
+g_frees = 0;
+assert_eq(vec_free_a(ca, 0), 0, "vec_free_a(a, 0) -> 0");
+assert_eq(g_frees, 0, "and frees nothing");
+var nw = vec_with_capacity_a(ca, 0);
+assert_eq(vec_free_a(ca, nw), 0, "a vec with no buffer -> 0");
+assert_eq(g_frees, 1, "frees its header only");
+assert_eq(load64(&g_freed), nw, "the header");
+
+#ifdef CYRIUS_TARGET_CX
+assert_eq(fl_alloc(64), 0, "premise (cx): fl_alloc answers 0, so the fl_allocator() rows do not apply");
+#endif
+#ifndef CYRIUS_TARGET_CX
+test_group("vec_free_a through fl_allocator(): both blocks back on their lists");
+var fa = fl_allocator();
+var f = vec_new_a(fa);
+var hdr_listed = fl_class_free_count(24);
+var buf_listed = fl_class_free_count(128);
+var fbuf = load64(f);
+vec_free_a(fa, f);
+assert_eq(fl_class_free_count(24), hdr_listed + 1, "the 24-byte header is listed");
+assert_eq(fl_class_free_count(128), buf_listed + 1, "the 128-byte buffer is listed");
+assert_eq(fl_alloc(128), fbuf, "fl_alloc(128) hands the buffer out next");
+#endif
+
+var r = assert_summary();

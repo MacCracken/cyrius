@@ -1,0 +1,171 @@
+# vec_presize.tcyr — 6.7.21: a vec sized before its first push, or made over the caller's buffer.
+#
+# WHY. vec_new_a started at 16 slots and doubled, and lib/vec.cyr had no way to size a vec: svara,
+# rendering each phoneme into a raw f64 buffer and returning it as a vec, kept every render about
+# four times over on the bump allocator (169 KB for 35 KB of samples) and resorted to an Allocator
+# that answered the vec's growth requests with its rendered buffer. vec_with_capacity(_a) makes the
+# first buffer hold n elements (any n), vec_reserve_a makes room for n more (exactly len + n), and
+# vec_from_buf(_a) adopts the caller's buffer with no copy; vec_push_a doubles from whatever
+# capacity it finds. (issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md, svara's section;
+# CHANGELOG [6.7.21])
+#
+# Rows: the svara repro's 4,410 words through vec_with_capacity keep exactly words + header (they
+# kept 130,968 B through vec_new); vec_from_buf's data is the buffer, header only; capacity 3
+# doubles to 6, 0 grows to 16; vec_reserve_a is exact, a no-op when the room is there, -1 for
+# n < 0, past VEC_CAP_MAX and for a len + n that wraps past the i64 range (the vec unchanged),
+# and frees the outgrown buffer through a freeing Allocator; the constructors refuse n < 0,
+# n > VEC_CAP_MAX and a bad (buf, len, cap), and a refused buffer gives the header back.
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/vec.cyr"
+include "lib/freelist.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+test_group("the svara repro: 4,410 words, sized up front");
+var n = 4410;
+var u0 = alloc_used();
+var v = vec_with_capacity(n);
+var d0 = load64(v);
+var i = 0;
+while (i < n) { vec_push(v, i); i = i + 1; }
+var kept = alloc_used() - u0;
+assert_eq(vec_cap(v), n, "cap stays 4,410");
+assert_eq(load64(v), d0, "no growth: the first buffer holds them all");
+assert_eq(kept, n * 8 + 24, "keeps exactly the words + the 24-byte header (130,968 through vec_new before)");
+assert_eq(vec_get(v, n - 1), n - 1, "the last word");
+
+test_group("vec_from_buf: the caller's buffer is the data, no copy");
+var buf = alloc(n * 8);
+i = 0;
+while (i < n) { store64(buf + i * 8, i * 2); i = i + 1; }
+var u1 = alloc_used();
+var w = vec_from_buf(buf, n, n);
+assert_neq(w, 0, "made");
+assert_eq(alloc_used() - u1, 24, "allocates the header only");
+assert_eq(load64(w), buf, "the data is the buffer");
+assert_eq(vec_len(w), n, "len 4,410");
+assert_eq(vec_cap(w), n, "cap 4,410");
+assert_eq(vec_get(w, 4409), 8818, "reads the buffer's words");
+assert_eq(vec_push(w, 7), 0, "a push past the buffer grows");
+assert_eq(vec_cap(w), 2 * n, "to 8,820");
+assert_eq(vec_get(w, 4409) + vec_get(w, 4410), 8825, "the words moved with it");
+var part = alloc(10 * 8);
+var p = vec_from_buf(part, 3, 10);
+store64(part, 11);
+store64(part + 8, 12);
+store64(part + 16, 13);
+vec_push(p, 14);
+assert_eq(load64(p), part, "len 3 of cap 10: a push fills slot 3 in place");
+assert_eq(vec_len(p), 4, "len 4");
+assert_eq(load64(part + 24), 14, "written into the caller's buffer");
+var e = vec_from_buf(0, 0, 0);
+assert_neq(e, 0, "vec_from_buf(0, 0, 0) is an empty vec with no buffer");
+vec_push(e, 5);
+assert_eq(vec_cap(e), 16, "its first push makes 16 slots");
+assert_eq(vec_get(e, 0), 5, "with the value");
+
+test_group("any capacity: 3 doubles to 6, 0 grows to 16");
+var c3 = vec_with_capacity(3);
+assert_eq(vec_cap(c3), 3, "cap 3");
+i = 0;
+while (i < 4) { vec_push(c3, i); i = i + 1; }
+assert_eq(vec_cap(c3), 6, "the 4th push doubles it to 6");
+i = 0;
+while (i < 3) { vec_push(c3, i); i = i + 1; }
+assert_eq(vec_cap(c3), 12, "the 7th to 12");
+var c0 = vec_with_capacity(0);
+assert_eq(vec_cap(c0), 0, "cap 0");
+assert_eq(load64(c0), 0, "no buffer");
+vec_push(c0, 9);
+assert_eq(vec_cap(c0), 16, "the first push grows it to 16");
+assert_eq(vec_get(c0, 0), 9, "with the value");
+
+test_group("vec_reserve_a: exactly len + n");
+var rv = vec_new();
+i = 0;
+while (i < 10) { vec_push(rv, i); i = i + 1; }
+assert_eq(vec_reserve_a(default_alloc(), rv, 100), 0, "room for 100 more -> 0");
+assert_eq(vec_cap(rv), 110, "cap 110 (len 10 + 100)");
+assert_eq(vec_get(rv, 9), 9, "the values kept");
+var rd = load64(rv);
+assert_eq(vec_reserve_a(default_alloc(), rv, 50), 0, "room already there -> 0");
+assert_eq(vec_cap(rv), 110, "cap unchanged");
+assert_eq(load64(rv), rd, "buffer unchanged");
+assert_eq(vec_reserve_a(default_alloc(), rv, 0 - 1), 0 - 1, "n < 0 -> -1");
+assert_eq(vec_reserve_a(default_alloc(), rv, VEC_CAP_MAX), 0 - 1, "len + n past VEC_CAP_MAX -> -1");
+assert_eq(vec_cap(rv) * 1000 + vec_len(rv), 110010, "the vec unchanged (cap 110, len 10)");
+var wv = vec_with_capacity(16);
+vec_push(wv, 41);
+var wd = load64(wv);
+assert_eq(vec_reserve_a(default_alloc(), wv, 0x7FFFFFFFFFFFFFFF), 0 - 1, "len 1 + (2^63 - 1) wraps -> -1 (was 0)");
+assert_eq(vec_cap(wv) * 1000 + vec_len(wv), 16001, "the vec unchanged (cap 16, len 1)");
+assert_eq(load64(wv), wd, "buffer unchanged");
+assert_eq(vec_get(wv, 0), 41, "the value kept");
+i = 0;
+while (i < 101) { vec_push(rv, i); i = i + 1; }
+assert_eq(vec_cap(rv), 220, "pushes double from the reserved capacity");
+
+#ifdef CYRIUS_TARGET_CX
+assert_eq(fl_alloc(64), 0, "premise (cx): fl_alloc answers 0, so the fl_allocator() rows do not apply");
+#endif
+#ifndef CYRIUS_TARGET_CX
+test_group("vec_reserve_a through fl_allocator() frees the outgrown buffer");
+var fa = fl_allocator();
+var fv = vec_new_a(fa);
+var fb = load64(fv);
+var listed = fl_class_free_count(128);
+assert_eq(vec_reserve_a(fa, fv, 64), 0, "reserve 64 -> 0");
+assert_eq(vec_cap(fv), 64, "cap 64");
+assert_eq(fl_class_free_count(128), listed + 1, "the 128-byte first buffer is back on its list");
+assert_eq(fl_alloc(128), fb, "and handed out next");
+#endif
+
+test_group("the constructors refuse what they cannot make");
+assert_eq(vec_with_capacity(0 - 1), 0, "vec_with_capacity(-1) -> 0");
+assert_eq(vec_with_capacity(VEC_CAP_MAX + 1), 0, "vec_with_capacity(VEC_CAP_MAX + 1) -> 0");
+var b8 = alloc(64);
+assert_eq(vec_from_buf(b8, 0 - 1, 8), 0, "vec_from_buf len -1 -> 0");
+assert_eq(vec_from_buf(b8, 9, 8), 0, "vec_from_buf cap < len -> 0");
+assert_eq(vec_from_buf(b8, 0, VEC_CAP_MAX + 1), 0, "vec_from_buf cap past VEC_CAP_MAX -> 0");
+assert_eq(vec_from_buf(0, 0, 8), 0, "vec_from_buf no buffer with cap 8 -> 0");
+var t = test_allocator();
+test_allocator_fail_after(t, 0);
+assert_eq(vec_with_capacity_a(t, 8), 0, "header refused -> 0");
+assert_eq(vec_from_buf_a(t, b8, 0, 8), 0, "vec_from_buf_a: header refused -> 0");
+
+# A counting Allocator that serves the first request and refuses every later one (over the
+# freelist; over alloc(), freeing nothing, on cx, where fl_alloc answers 0 by design).
+var g_n = 0;
+var g_frees = 0;
+var g_freed = 0;
+fn one_alloc(state, size): i64 {
+    g_n = g_n + 1;
+    if (g_n > 1) { return 0; }
+    #ifdef CYRIUS_TARGET_CX
+    return alloc(size);
+    #endif
+    return fl_alloc(size);
+}
+fn one_realloc(state, old_ptr, old_size, new_size): i64 { return 0; }
+fn one_free(state, ptr): i64 {
+    g_frees = g_frees + 1;
+    g_freed = ptr;
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    return fl_free(ptr);
+}
+fn one_reset(state): i64 { return 0; }
+var oa = allocator_new(&one_alloc, &one_realloc, &one_free, &one_reset, 0);
+var hdr_listed = fl_class_free_count(24);
+assert_eq(vec_with_capacity_a(oa, 8), 0, "buffer refused -> 0");
+assert_eq(g_n, 2, "two requests: the header, then the refused buffer");
+assert_eq(g_frees, 1, "the header was given back");
+assert_neq(g_freed, 0, "a real block");
+#ifndef CYRIUS_TARGET_CX
+assert_eq(fl_class_free_count(24), hdr_listed + 1, "onto its class list");
+#endif
+
+var r = assert_summary();

@@ -204,6 +204,10 @@ test_group("test_allocator — reset clears alloc_count");
 reset_via(t3);
 assert_eq(test_allocator_alloc_count(t3), 0, "alloc_count reset to 0");
 assert_eq(test_allocator_bytes_total(t3), 0, "bytes_total reset to 0");
+# 6.7.21: the count is every request, a realloc_via included (its doc said "successful" calls)
+var rr3 = realloc_via(t3, ok1, 32, 64);
+assert(rr3 != 0, "realloc_via through the test allocator");
+assert_eq(test_allocator_alloc_count(t3), 1, "a realloc_via is counted as a request");
 
 # ---- cross-impl uniformity ----
 

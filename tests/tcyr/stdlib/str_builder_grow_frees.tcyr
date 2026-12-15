@@ -1,0 +1,380 @@
+# str_builder_grow_frees.tcyr — 6.7.21: a string builder records its allocator and gives back the
+# buffer it outgrows.
+#
+# WHY. _sb_grow_a allocated the doubled buffer, copied, and dropped the old one: through a freeing
+# Allocator (pravash's JSON writers, fl_allocator()) every outgrown buffer stayed allocated, and on
+# the default heap 1 MB of putc + build took 3.10x its result. A builder also recorded no
+# allocator, so the plain appenders grew through default_alloc() whatever made the builder. Now
+# (6.7.21's agent default a3) the builder is one 96-byte block with its owner at sb + 88: a grow
+# goes through realloc_via on the bump heap (the top block grows where it stands) and through
+# alloc_via + copy + free_via(owner, old) on any other Allocator; the inline buffer at sb + 24 is
+# never freed; an `_a` grow through another Allocator frees through the recorded owner and records
+# the new one; the plain appenders grow through the recorded owner.
+# (issues/2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer.md; CHANGELOG [6.7.21])
+#
+# Rows: the filed probe (4,096 x 64 B through a counting freelist Allocator) frees the 11
+# out-of-line buffers it outgrew (0 before; its 12 grows start from the inline buffer); the inline
+# buffer is never freed; fl_allocator() puts the outgrown buffer back on its class list; a grow
+# through another Allocator frees through the owner and records the new one; the plain appenders
+# grow through the recorded Allocator (an arena builder no longer spills to the global heap);
+# test_allocator() sees one request per grow; poison_allocator() quarantines what a builder
+# outgrew and the sweep finds nothing; 1 MB of putc + build keeps <= 2.1x its result (3.10x);
+# str_builder_putc_a / add_byte_a / add_json_str_a / add_json_cstr_a return -1 on a refused grow
+# with the builder unchanged (no half-written string), and every form writes the 6.7.20 bytes;
+# _sb_grow_a refuses a negative size and one whose len + n wraps past the i64 range (it answered 0).
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/freelist.cyr"
+include "lib/poison.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# ---- the filed probe's Allocator: fl_alloc / fl_free, counting ----
+# cx: fl_alloc answers 0 by design (cxvm maps no guest memory for it; lib/freelist.cyr _fl_mmap),
+# so there the same counting Allocator draws from alloc() and frees nothing: the counts are the
+# builder's own calls either way.
+var g_allocs = 0;
+var g_frees = 0;
+var g_last_free = 0;
+
+fn raw_alloc(size): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return alloc(size);
+    #endif
+    return fl_alloc(size);
+}
+
+fn raw_free(ptr): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    return fl_free(ptr);
+}
+
+fn ca_alloc(state, size): i64 {
+    g_allocs = g_allocs + 1;
+    return raw_alloc(size);
+}
+
+fn ca_realloc(state, old_ptr, old_size, new_size): i64 {
+    var p = raw_alloc(new_size);
+    if (p != 0 && old_ptr != 0) { memcpy(p, old_ptr, old_size); raw_free(old_ptr); }
+    return p;
+}
+
+fn ca_free(state, ptr): i64 {
+    g_frees = g_frees + 1;
+    g_last_free = ptr;
+    return raw_free(ptr);
+}
+
+fn ca_reset(state): i64 { return 0; }
+
+# A second counting Allocator, so a row can tell whose free a grow made.
+var h_allocs = 0;
+var h_frees = 0;
+
+fn cb_alloc(state, size): i64 {
+    h_allocs = h_allocs + 1;
+    return raw_alloc(size);
+}
+
+fn cb_free(state, ptr): i64 {
+    h_frees = h_frees + 1;
+    return raw_free(ptr);
+}
+
+# 1 when the builder's `n` bytes are the 64-byte chunk repeated (the probe's text), else 0.
+fn chunk_text_ok(sb, n): i64 {
+    var buf = load64(sb);
+    var i = 0;
+    while (i < n) {
+        if (load8(buf + i) != 48 + (i % 64) % 10) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+var chunk = "0123456789012345678901234567890123456789012345678901234567890123";
+
+test_group("the filed probe: 4,096 x 64 B through a counting freelist Allocator");
+var ca = allocator_new(&ca_alloc, &ca_realloc, &ca_free, &ca_reset, 0);
+var sb = str_builder_new_a(ca);
+assert_eq(load64(sb + 88), ca, "the builder records its Allocator at sb + 88");
+assert_eq(load64(sb), sb + 24, "it starts on the 64-byte inline buffer at sb + 24");
+var i = 0;
+var rcs = 0;
+var inline_freed = 0;
+while (i < 4096) {
+    rcs = rcs + str_builder_add_cstr_a(ca, sb, chunk);
+    if (g_last_free == sb + 24) { inline_freed = 1; }
+    i = i + 1;
+}
+assert_eq(rcs, 0, "every append returned 0");
+assert_eq(g_allocs, 13, "allocs: the builder, then 12 grows (64 B inline -> 262,144 B)");
+assert_eq(g_frees, 11, "frees: the 11 out-of-line buffers it outgrew (0 before 6.7.21)");
+assert_eq(inline_freed, 0, "the inline buffer was never freed");
+assert_eq(load64(sb + 8), 262144, "len 262,144");
+assert_eq(chunk_text_ok(sb, 262144), 1, "the text survived 12 moves");
+var bs = str_builder_build_a(ca, sb);
+assert_eq(str_len(bs), 262144, "str_builder_build_a: 262,144 bytes");
+assert_eq(load8(str_data(bs) + 262143), 51, "its last byte is the chunk's");
+
+test_group("the inline buffer: the first grow frees nothing");
+g_frees = 0;
+var s2 = str_builder_new_a(ca);
+str_builder_add_cstr_a(ca, s2, chunk);
+assert_eq(load64(s2), s2 + 24, "64 bytes fill the inline buffer");
+assert_eq(str_builder_add_cstr_a(ca, s2, "x"), 0, "byte 65 grows");
+assert_neq(load64(s2), s2 + 24, "the buffer is a block of its own now");
+assert_eq(g_frees, 0, "and the inline buffer (part of the builder's block) was not freed");
+assert_eq(load64(s2 + 16), 128, "cap 128");
+var old2 = load64(s2);
+i = 0;
+while (i < 64) { str_builder_add_cstr_a(ca, s2, "y"); i = i + 1; }
+assert_eq(g_frees, 1, "the next grow frees the 128-byte buffer");
+assert_eq(g_last_free, old2, "the one it outgrew");
+
+#ifdef CYRIUS_TARGET_CX
+assert_eq(fl_alloc(64), 0, "premise (cx): fl_alloc answers 0, so the fl_allocator() rows do not apply");
+#endif
+#ifndef CYRIUS_TARGET_CX
+test_group("fl_allocator(): the outgrown buffer goes back on its class list");
+var fa = fl_allocator();
+var fb = str_builder_new_a(fa);
+str_builder_add_cstr_a(fa, fb, chunk);
+str_builder_add_cstr_a(fa, fb, chunk);
+var old128 = load64(fb);
+assert_eq(load64(fb + 16), 128, "cap 128 (its own 128-byte block)");
+var listed = fl_class_free_count(128);
+assert_eq(str_builder_add_cstr_a(fa, fb, "z"), 0, "byte 129 grows (128 -> 256)");
+assert_neq(load64(fb), old128, "the builder moved to a 256-byte block");
+assert_eq(fl_class_free_count(128), listed + 1, "the 128-byte buffer it left is on its class list");
+assert_eq(fl_alloc(128), old128, "and fl_alloc(128) hands that block out next");
+assert_eq(load8(load64(fb) + 128), 122, "the appended byte");
+assert_eq(load8(load64(fb) + 127), 51, "the text moved with it");
+#endif
+
+test_group("a grow through another Allocator frees through the owner and records the new one");
+var cb = allocator_new(&cb_alloc, &ca_realloc, &cb_free, &ca_reset, 0);
+g_frees = 0;
+g_allocs = 0;
+var s3 = str_builder_new_a(ca);
+str_builder_add_cstr_a(ca, s3, chunk);
+str_builder_add_cstr_a(ca, s3, "+");
+var old3 = load64(s3);
+assert_eq(g_allocs, 2, "made and grown once through ca");
+assert_eq(str_builder_add_cstr_a(cb, s3, chunk), 0, "a grow through cb");
+assert_eq(h_allocs, 1, "cb served the new buffer");
+assert_eq(g_frees, 1, "the buffer ca granted went back to ca");
+assert_eq(g_last_free, old3, "the one the builder outgrew");
+assert_eq(h_frees, 0, "nothing was freed through cb");
+assert_eq(load64(s3 + 88), cb, "cb is the owner now");
+i = 0;
+while (i < 3) { str_builder_add_cstr(s3, chunk); i = i + 1; }
+assert_eq(h_allocs, 2, "a plain appender grows through the new owner (cb)");
+assert_eq(h_frees, 1, "and gives cb's buffer back to cb");
+assert_eq(g_frees, 1, "ca saw no further free");
+assert_eq(load64(s3 + 8), 64 + 1 + 64 + 3 * 64, "len 321");
+
+test_group("the plain appenders grow through the recorded Allocator");
+g_allocs = 0;
+var s4 = str_builder_new_a(ca);
+i = 0;
+while (i < 200) { str_builder_putc(s4, 97 + i % 26); i = i + 1; }
+str_builder_add_int(s4, 1234567);
+str_builder_add(s4, str_from("tail"));
+assert_eq(g_allocs, 1 + 2, "the builder and its two grows, all through ca (putc grew through default_alloc() before)");
+assert_eq(load64(s4 + 8), 200 + 7 + 4, "len 211");
+assert_eq(load8(load64(s4) + 199), 97 + 199 % 26, "the 200th putc");
+var t = test_allocator();
+var s5 = str_builder_new_a(t);
+assert_eq(test_allocator_alloc_count(t), 1, "test_allocator(): the builder");
+i = 0;
+while (i < 3) { str_builder_add_cstr(s5, chunk); i = i + 1; }
+assert_eq(test_allocator_alloc_count(t), 3, "three plain appends of 64: two grows, one request each");
+assert_eq(load64(s5 + 16), 256, "cap 256");
+
+test_group("a full fixed arena: the builder's grow is refused, nothing spills to the global heap");
+var ar = arena_allocator(128);
+var s6 = str_builder_new_a(ar);
+assert_neq(s6, 0, "a 96-byte builder fits the 128-byte arena");
+str_builder_add_cstr(s6, chunk);
+var u6 = alloc_used();
+assert_eq(_sb_grow(s6, 1), 0 - 1, "the plain grow draws from the full arena: refused");
+assert_eq(alloc_used(), u6, "and took nothing from the global heap (it spilled there before)");
+assert_eq(load64(s6 + 8), 64, "len unchanged");
+assert_eq(load64(s6), s6 + 24, "buffer unchanged");
+
+#ifndef CYRIUS_TARGET_CX
+test_group("poison_allocator(): the outgrown buffer is quarantined and nothing touches it");
+var pa = poison_allocator();
+var v0 = poison_violations();
+var s7 = str_builder_new_a(pa);
+str_builder_add_cstr_a(pa, s7, chunk);
+str_builder_add_cstr_a(pa, s7, chunk);
+var old7 = load64(s7);
+str_builder_add_cstr_a(pa, s7, chunk);
+assert_neq(load64(s7), old7, "the 128-byte buffer was outgrown");
+assert_eq(load8(old7), poison_fill(), "it was freed: its bytes read the poison fill");
+i = 0;
+while (i < 2000) { str_builder_putc(s7, 48 + i % 10); i = i + 1; }
+var b7 = str_builder_build_a(pa, s7);
+assert_eq(str_len(b7), 192 + 2000, "len 2,192");
+assert_eq(load8(str_data(b7) + 191), 51, "the text survived the moves");
+poison_sweep();
+assert_eq(poison_violations() - v0, 0, "no double free, no write to a freed buffer");
+#endif
+
+test_group("the default allocator: 1 MB of putc + build keeps <= 2.1x its result");
+var u0 = alloc_used();
+var big = str_builder_new();
+assert_eq(load64(big + 88), default_alloc(), "str_builder_new() records default_alloc()");
+i = 0;
+while (i < 200) { str_builder_putc(big, 97); i = i + 1; }
+var big0 = load64(big);
+while (i < 1000000) { str_builder_putc(big, 97 + i % 26); i = i + 1; }
+assert_eq(load64(big), big0, "the buffer grew where it stood (the heap's top block)");
+var bb = str_builder_build(big);
+var kept = alloc_used() - u0;
+assert_eq(str_len(bb), 1000000, "1,000,000 bytes");
+assert_eq(load8(str_data(bb) + 999999), 97 + 999999 % 26, "the last byte");
+assert(kept * 10 <= 1000000 * 21, "kept <= 2.1x the result (3.10x before)");
+assert_eq(load64(big + 16), 1048576, "cap 1,048,576");
+
+test_group("a builder that is not the heap's top block moves, text and all");
+var s8 = str_builder_new();
+str_builder_add_cstr(s8, chunk);
+str_builder_add_cstr(s8, "!");
+var old8 = load64(s8);
+var blocker = alloc(64);
+str_builder_add_cstr(s8, chunk);
+str_builder_add_cstr(s8, chunk);
+assert_neq(load64(s8), old8, "an allocation above it: the grow copies");
+assert_eq(load8(load64(s8) + 64), 33, "the text moved with it");
+assert_eq(load64(s8 + 8), 64 + 1 + 128, "len 193");
+
+# ---- the four non-aborting verbs (6.7.21's a3; the issue's pramana / bodh ask and
+# issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md item 3) ----
+
+# The 6.7.20 escaper, putc by putc: the bytes str_builder_add_json_str wrote before it counted
+# the escaped length first. The new forms must write exactly these.
+fn ref_json(sb, data, slen): i64 {
+    str_builder_putc(sb, 34);
+    var ji = 0;
+    while (ji < slen) {
+        ref_byte(sb, load8(data + ji));
+        ji = ji + 1;
+    }
+    str_builder_putc(sb, 34);
+    return 0;
+}
+
+# One byte of the 6.7.20 escaper.
+fn ref_byte(sb, bc): i64 {
+    if (bc == 34) { str_builder_putc(sb, 92); return str_builder_putc(sb, 34); }
+    if (bc == 92) { str_builder_putc(sb, 92); return str_builder_putc(sb, 92); }
+    if (bc == 8) { str_builder_putc(sb, 92); return str_builder_putc(sb, 98); }
+    if (bc == 9) { str_builder_putc(sb, 92); return str_builder_putc(sb, 116); }
+    if (bc == 10) { str_builder_putc(sb, 92); return str_builder_putc(sb, 110); }
+    if (bc == 12) { str_builder_putc(sb, 92); return str_builder_putc(sb, 102); }
+    if (bc == 13) { str_builder_putc(sb, 92); return str_builder_putc(sb, 114); }
+    if (bc < 32) {
+        str_builder_putc(sb, 92);
+        str_builder_putc(sb, 117);
+        str_builder_putc(sb, 48);
+        str_builder_putc(sb, 48);
+        var hi = (bc >> 4) & 0xF;
+        var lo = bc & 0xF;
+        if (hi < 10) { str_builder_putc(sb, 48 + hi); } else { str_builder_putc(sb, 87 + hi); }
+        if (lo < 10) { str_builder_putc(sb, 48 + lo); } else { str_builder_putc(sb, 87 + lo); }
+        return 0;
+    }
+    return str_builder_putc(sb, bc);
+}
+
+# 1 when builders x and y hold the same bytes.
+fn same_text(x, y): i64 {
+    if (load64(x + 8) != load64(y + 8)) { return 0; }
+    return memeq(load64(x), load64(y), load64(x + 8));
+}
+
+test_group("str_builder_add_json_str(_a) write the 6.7.20 bytes: all 256 byte values, null");
+var all = alloc(256);
+i = 0;
+while (i < 256) { store8(all + i, i); i = i + 1; }
+var sall = str_new(all, 256);
+var want = str_builder_new();
+ref_json(want, all, 256);
+var got = str_builder_new();
+assert_eq(str_builder_add_json_str(got, sall), 0, "plain: 0");
+assert_eq(same_text(got, want), 1, "plain: every byte value escaped as before");
+var got_a = str_builder_new_a(ca);
+assert_eq(str_builder_add_json_str_a(ca, got_a, sall), 0, "_a: 0");
+assert_eq(same_text(got_a, want), 1, "_a: the same bytes");
+var elen = 2 + 222 + 7 * 2 + 27 * 6;
+assert_eq(load64(got + 8), elen, "the escaped length: 2 quotes, 222 verbatim, 7 named, 27 \\u00XX");
+var gn = str_builder_new();
+str_builder_add_json_str(gn, 0);
+str_builder_add_json_cstr(gn, 0);
+assert_eq(str_builder_add_json_str_a(ca, gn, 0), 0, "_a of a 0 Str: 0");
+assert_eq(str_builder_add_json_cstr_a(ca, gn, 0), 0, "_a of a NULL cstr: 0");
+assert_eq(str_eq_cstr(str_builder_build(gn), "nullnullnullnull"), 1, "0 / NULL are null, plain and _a");
+var gc = str_builder_new();
+assert_eq(str_builder_add_json_cstr_a(ca, gc, "a\"b\\c\nd\x01"), 0, "add_json_cstr_a: 0");
+str_builder_add_json_cstr(gc, "a\"b\\c\nd\x01");
+var gcw = "\"a\\\"b\\\\c\\nd\\u0001\"";
+var gcs = str_builder_build(gc);
+assert_eq(str_len(gcs), 2 * strlen(gcw), "a C string, _a and plain: twice the escaped text");
+assert_eq(memeq(str_data(gcs), gcw, strlen(gcw)) + memeq(str_data(gcs) + strlen(gcw), gcw, strlen(gcw)), 2,
+  "a C string, _a and plain alike");
+var gp = str_builder_new();
+assert_eq(str_builder_putc_a(ca, gp, 0x141), 0, "putc_a: 0");
+assert_eq(str_builder_add_byte_a(ca, gp, 0x2242), 0, "add_byte_a: 0");
+str_builder_putc(gp, 0x143);
+str_builder_add_byte(gp, 0x2244);
+assert_eq(str_eq_cstr(str_builder_build(gp), "ABCD"), 1, "putc / add_byte (and _a) append the low byte");
+
+test_group("the four _a verbs return -1 on a refused grow, the builder unchanged");
+var ft = test_allocator();
+var fs = str_builder_new_a(ft);
+str_builder_add_cstr_a(ft, fs, "0123456789012345678901234567890123456789012345678901234567890");
+var fs_buf = load64(fs);
+test_allocator_fail_after(ft, 0);
+var q = str_from("0123456789");
+assert_eq(str_builder_putc_a(ft, fs, 120), 0, "putc_a with room: 0, no request");
+assert_eq(str_builder_add_byte_a(ft, fs, 121), 0, "add_byte_a with room: 0, no request");
+assert_eq(str_builder_add_json_str_a(ft, fs, q), 0 - 1, "add_json_str_a needing a grow: -1 (12 bytes, 1 free)");
+assert_eq(load64(fs + 8), 63, "len unchanged: no half-written string");
+assert_eq(str_builder_add_json_cstr_a(ft, fs, "z"), 0 - 1, "add_json_cstr_a needing a grow: -1 (3 bytes)");
+assert_eq(str_builder_add_json_cstr_a(ft, fs, 0), 0 - 1, "add_json_cstr_a of NULL needing a grow: -1 (4 bytes)");
+assert_eq(str_builder_putc_a(ft, fs, 122), 0, "putc_a fills the last inline byte: 0");
+assert_eq(str_builder_putc_a(ft, fs, 33), 0 - 1, "putc_a past it: -1");
+assert_eq(str_builder_add_byte_a(ft, fs, 33), 0 - 1, "add_byte_a past it: -1");
+assert_eq(load64(fs + 8), 64, "len 64");
+assert_eq(load64(fs + 16), 64, "cap unchanged");
+assert_eq(load64(fs), fs_buf, "buffer unchanged (the inline one)");
+assert_eq(load64(fs + 88), ft, "owner unchanged");
+assert_eq(load8(load64(fs) + 63), 122, "the last byte is the one that fitted");
+test_allocator_fail_after(ft, 0 - 1);
+assert_eq(str_builder_add_json_str_a(ft, fs, q), 0, "served: 0");
+assert_eq(load64(fs + 8), 64 + 12, "len 76");
+
+test_group("_sb_grow_a refuses a size no buffer can hold, the builder unchanged");
+var gs = str_builder_new();
+str_builder_add_cstr(gs, "0123456789");
+var gs_buf = load64(gs);
+var da = default_alloc();
+assert_eq(_sb_grow_a(da, gs, 0x7FFFFFFFFFFFFFF8), 0 - 1, "2^63 - 8 more bytes: -1 (len + n wrapped: it answered 0)");
+assert_eq(_sb_grow_a(da, gs, 0x7FFFFFFFFFFFFFBF - 10 + 1), 0 - 1, "one past the i64 range with the 64 B slack: -1");
+assert_eq(_sb_grow_a(da, gs, 0 - 1), 0 - 1, "a negative size: -1");
+assert_eq(_sb_grow_a(da, gs, 0x4000000000000000), 0 - 1, "2^62 (pramana's probe): the allocation is refused, -1");
+assert_eq(load64(gs + 8), 10, "len unchanged");
+assert_eq(load64(gs + 16), 64, "cap unchanged");
+assert_eq(load64(gs), gs_buf, "buffer unchanged");
+assert_eq(_sb_grow_a(da, gs, 54), 0, "room that is there: 0");
+assert_eq(_sb_grow_a(da, gs, 0), 0, "nothing more: 0");
+
+var r = assert_summary();

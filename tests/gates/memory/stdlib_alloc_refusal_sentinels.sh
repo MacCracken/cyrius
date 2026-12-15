@@ -23,8 +23,13 @@
 #     pin that — restoring a heap buffer there fails them "allocated MORE")
 #   * sigset_new's check (syscalls_x86_64_linux) -> rc 139
 #   * chan_new's `buf` check (k=2)              -> rc 1   (returned a channel over a 0 buffer)
-#   * normalize: the 6.6.9 step-buffer `return off` -> rc 1 (a SHORTER string, returned as success);
-#     dropping the -1 propagation in the walk    -> rc 1 at the nested row (k=4)
+#   * casefold (6.7.21): str_lower_unicode's code-point slot back on an unchecked alloc() -> rc 139 (the
+#     k=2 refusal lands on it); the 6.7.20 file (checked) -> rc 1, "allocated MORE" at its k=3 row
+#   * normalize (6.7.21: the walk allocates nothing — no step buffer, no code-point slot): the
+#     canonical step buffer, or the code-point slot, back on an unchecked alloc() -> rc 139 (the
+#     k=2 refusal lands on it and is written through); the 6.7.20 file (both on alloc(), checked)
+#     -> rc 1, "allocated MORE than its stated count" at the first served row (k=4). (6.6.10 pinned
+#     each step buffer's refusal — a SHORTER string returned as success; the buffers are gone.)
 #   * each of lib/ws.cyr's three checks (ws_new, the handshake buffer, CYRIUS-2026-0011's ws_recv_frame
 #     payload) and lib/ws_server.cyr's five (ws_server_new, concat, digest, ws_server_send_close,
 #     the recv message — 6.7.18 folded the recv buffer and its copy into it) -> rc 139 in its probe.
@@ -34,6 +39,12 @@
 #     payload is gone too: restoring it fails its allocates-nothing row.) (lib/ws.cyr's sender had a fourth,
 #     its masked copy; 6.6.20 removed that allocation, and its two rows now pin that the sender
 #     allocates nothing — restoring an alloc there fails them "allocated MORE".)
+#   * 6.7.21: str_builder_putc_a / add_byte_a / add_json_str_a / add_json_cstr_a ignoring their grow's
+#     -1 (writing into the full builder anyway) -> rc 1, "did not return its sentinel" at k=1 (and the
+#     6.7.20 lib/, which has none of the four, does not compile: four reachable undefined fns)
+#   * 6.7.21: str_join without its result-bytes check -> rc 139 at "str_join bytes" k=1 (the 6.7.20
+#     str_join, through a builder it never checked, faults the same way: tests/tcyr/stdlib/
+#     str_join_sized.tcyr exits 139 on that lib)
 #   * every lib/ file at its pre-6.6.10 state   -> rc 139 at the first row
 #   * 6.7.21: lib/chrono.cyr's iso8601 back to decoding through epoch_to_date (6.7.20's chrono.cyr)
 #     -> rc 1, "iso8601 k=2: allocated MORE than its stated count" (the leaked alloc(48) is back)
@@ -142,6 +153,20 @@ var _fi_big[200];
 # A thread body that does nothing (the thread_create row).
 fn _fi_thr_body(a): i64 { return 0; }
 
+# A builder whose 64-byte inline buffer is full, made before arming: its next grow is the next
+# alloc (6.7.21's four non-aborting builder verbs).
+fn _fi_full_sb(): i64 {
+    var b = str_builder_new();
+    str_builder_add_cstr(b, "0123456789012345678901234567890123456789012345678901234567890123");
+    return b;
+}
+
+# 1 when the builder holds `n` bytes.
+fn _fi_sb_len(b, n): i64 {
+    if (load64(b + 8) == n) { return 1; }
+    return 0;
+}
+
 # str_len, or -1 for a refused (0) result — a served row must not dereference a refusal.
 fn _norm_len(s): i64 {
     if (s == 0) { return 0 - 1; }
@@ -193,6 +218,29 @@ fn main(): i64 {
     var wo = str_from("world");
     var th = str_from("there");
     _fi_arm(1); _refused("str_replace", 1, str_replace(s, wo, th), 0);
+    # The four non-aborting builder verbs (6.7.21's a3): a full builder's grow refused returns -1
+    # with the builder unchanged; served, the grow takes exactly one block.
+    var da = default_alloc();
+    var fb1 = _fi_full_sb();
+    _fi_arm(1); _refused("str_builder_putc_a", 1, str_builder_putc_a(da, fb1, 120), 0 - 1);
+    _fi_arm(2); _served("str_builder_putc_a", 2, _fi_sb_len(fb1, 64) + str_builder_putc_a(da, fb1, 120) == 1);
+    var fb2 = _fi_full_sb();
+    _fi_arm(1); _refused("str_builder_add_byte_a", 1, str_builder_add_byte_a(da, fb2, 120), 0 - 1);
+    _fi_arm(2); _served("str_builder_add_byte_a", 2, _fi_sb_len(fb2, 64) + str_builder_add_byte_a(da, fb2, 120) == 1);
+    var fb3 = _fi_full_sb();
+    _fi_arm(1); _refused("str_builder_add_json_str_a", 1, str_builder_add_json_str_a(da, fb3, wo), 0 - 1);
+    _fi_arm(2); _served("str_builder_add_json_str_a", 2, _fi_sb_len(fb3, 64) + str_builder_add_json_str_a(da, fb3, wo) == 1);
+    var fb4 = _fi_full_sb();
+    _fi_arm(1); _refused("str_builder_add_json_cstr_a", 1, str_builder_add_json_cstr_a(da, fb4, "x"), 0 - 1);
+    _fi_arm(2); _served("str_builder_add_json_cstr_a", 2, _fi_sb_len(fb4, 64) + str_builder_add_json_cstr_a(da, fb4, "x") == 1);
+    # str_join (6.7.21): exactly two blocks, the result's bytes and its header — it faulted on a
+    # refused builder (garjan's case 4) before it was sized.
+    var jp = vec_new();
+    vec_push(jp, wo);
+    vec_push(jp, th);
+    _fi_arm(1); _refused("str_join bytes", 1, str_join(jp, s), 0);
+    _fi_arm(2); _refused("str_join header", 2, str_join(jp, s), 0);
+    _fi_arm(3); _served("str_join", 3, _norm_len(str_join(jp, s)) == 21);
 
     _fi_arm(1); _refused("regex_compile", 1, regex_compile("a+b"), 0);
     var re = regex_compile("a+b");
@@ -227,29 +275,34 @@ fn main(): i64 {
     _fi_arm(1); _refused("timerspec_new", 1, timerspec_new(1, 2), 0);
 
     var u = str_from("Hello");
+    # The case maps allocate the output and its Str header — the decoded code point is a stack
+    # word since 6.7.21 (it was an alloc(8) per call, the k=2 refusal here until then).
     _fi_arm(1); _refused("str_lower_unicode buf", 1, str_lower_unicode(u), 0);
-    _fi_arm(2); _refused("str_lower_unicode cp_out", 2, str_lower_unicode(u), 0);
+    _fi_arm(2); _refused("str_lower_unicode str_new", 2, str_lower_unicode(u), 0);
+    _fi_arm(3); _served("str_lower_unicode allocates no code-point slot", 3, _norm_len(str_lower_unicode(u)) == 5);
     _fi_arm(1); _refused("str_upper_unicode buf", 1, str_upper_unicode(u), 0);
-    _fi_arm(2); _refused("str_upper_unicode cp_out", 2, str_upper_unicode(u), 0);
+    _fi_arm(2); _refused("str_upper_unicode str_new", 2, str_upper_unicode(u), 0);
+    _fi_arm(3); _served("str_upper_unicode allocates no code-point slot", 3, _norm_len(str_upper_unicode(u)) == 5);
+    # str_normalize allocates exactly three blocks — the decomposition buffer, the UTF-8 output and
+    # the Str header — for every form, however deep a decomposition nests: since 6.7.21 the walk's
+    # step buffers and the decoded code point are stack buffers (it took a heap step buffer per code
+    # point and per nested step, and an 8-byte slot per call; 6.6.10 had pinned each step's refusal
+    # here). 'H' does not decompose; U+00E9 nests (e, U+0301) in both walkers.
     _fi_arm(1); _refused("str_normalize dec_buf", 1, str_normalize(u, NFC), 0);
-    _fi_arm(2); _refused("str_normalize cp_slot", 2, str_normalize(u, NFC), 0);
-    # 6.6.10 review: then ONE step buffer per decomposition step, recursively. A refused step
-    # returned the offset unchanged — the cp "decomposed to nothing" — so a SHORTER string came
-    # back as a success. k = 3 is 'H''s step (canonical and compat walkers); for U+00E9 k = 3 is
-    # its own step and 4 / 5 are the nested steps for 'e' and U+0301 (the -1 must propagate up).
-    _fi_arm(3); _refused("str_normalize step_buf NFC", 3, str_normalize(u, NFC), 0);
-    _fi_arm(3); _refused("str_normalize step_buf NFKD (compat)", 3, str_normalize(u, NFKD), 0);
+    _fi_arm(2); _refused("str_normalize out_buf", 2, str_normalize(u, NFC), 0);
+    _fi_arm(3); _refused("str_normalize str_new", 3, str_normalize(u, NFC), 0);
+    _fi_arm(4); _served("str_normalize NFC allocates no step buffer", 4, _norm_len(str_normalize(u, NFC)) == 5);
+    _fi_arm(4); _served("str_normalize NFKD (compat) allocates no step buffer", 4, _norm_len(str_normalize(u, NFKD)) == 5);
     var eb[8];
     store8(&eb, 0xC3);
     store8(&eb + 1, 0xA9);
     var ea = str_new(&eb, 2);
-    _fi_arm(3); _refused("str_normalize step_buf U+00E9", 3, str_normalize(ea, NFD), 0);
-    _fi_arm(4); _refused("str_normalize nested step_buf e", 4, str_normalize(ea, NFD), 0);
-    _fi_arm(5); _refused("str_normalize nested step_buf U+0301", 5, str_normalize(ea, NFD), 0);
-    _fi_arm(5); _refused("str_normalize nested step_buf U+0301 (compat)", 5, str_normalize(ea, NFKD), 0);
-    _fi_arm(6); _refused("str_normalize out_buf", 6, str_normalize(ea, NFD), 0);
-    _fi_arm(7); _refused("str_normalize str_new", 7, str_normalize(ea, NFD), 0);
-    _fi_arm(8); _served("str_normalize U+00E9", 8, _norm_len(str_normalize(ea, NFD)) == 3);
+    _fi_arm(1); _refused("str_normalize U+00E9 dec_buf", 1, str_normalize(ea, NFD), 0);
+    _fi_arm(2); _refused("str_normalize U+00E9 out_buf", 2, str_normalize(ea, NFD), 0);
+    _fi_arm(3); _refused("str_normalize U+00E9 str_new", 3, str_normalize(ea, NFD), 0);
+    _fi_arm(4); _served("str_normalize U+00E9 NFD: no step buffer at any depth", 4, _norm_len(str_normalize(ea, NFD)) == 3);
+    _fi_arm(4); _served("str_normalize U+00E9 NFKD (compat): no step buffer at any depth", 4, _norm_len(str_normalize(ea, NFKD)) == 3);
+    _fi_arm(4); _served("str_normalize U+00E9 NFC", 4, _norm_len(str_normalize(ea, NFC)) == 2);
 
     _fi_arm(1); _refused("_http_parse_url result", 1, _http_parse_url("http://h/p"), 0);
     _fi_arm(2); _refused("_http_parse_url host", 2, _http_parse_url("http://h/p"), 0);
@@ -583,7 +636,7 @@ _run_probe() {
     [ -n "$_n" ] || fail "$_p printed no row count — it did not run to the end"
 }
 _run_probe probe; n=$_n
-[ "$n" -ge 65 ] || fail "only $n rows ran in probe (floor 65; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap, 63 until 6.7.19's str_cstr_from_buf added two) — the probe is not exercising the sites it names"
+[ "$n" -ge 78 ] || fail "only $n rows ran in probe (floor 78; 75 until 6.7.21's sized str_join added three; 67 until 6.7.21 gave the four non-aborting builder verbs a refused and a served row each; 65 until 6.7.21 gave the two case maps an allocates-no-code-point-slot row each; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap, 63 until 6.7.19's str_cstr_from_buf added two) — the probe is not exercising the sites it names"
 _run_probe ws_probe; nw=$_n
 [ "$nw" -ge 15 ] || fail "only $nw rows ran in ws_probe (floor 15; 12 until 6.7.18 added the three pending-bytes rows)"
 _run_probe wss_probe; ns=$_n

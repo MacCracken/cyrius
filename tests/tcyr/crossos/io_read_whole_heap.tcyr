@@ -307,22 +307,42 @@ fn _fd_path(fd): i64 {
     return p;
 }
 
-# A pipe holding `len` pattern bytes with its write end closed: the read end's fd, or < 0.
+# The child feeding the latest _pipe_with pipe (0: none): reaped by the next _pipe_with and at the
+# end (_pipe_reap).
+var _pw_pid = 0;
+
+# A pipe that yields `len` pattern bytes and then end of file: the read end's fd, or < 0. A forked
+# child writes them while the caller reads. 6.7.21: they were written before the read, so a pipe
+# that holds fewer than `len` bytes blocked the test for ever on its own write — and a pipe holds
+# one page once the user's pipes pass /proc/sys/fs/pipe-user-pages-soft, as on a box running many
+# tests at once (P hung at its first 10,000-byte pipe). On Linux each pipe is shrunk to one page
+# (F_SETPIPE_SZ, 4096), so P and G always read through that shape.
 fn _pipe_with(len): i64 {
+    _pipe_reap();
     var fds[16];
     if (sys_pipe(&fds) != 0) { return 0 - 1; }
     var rd = load32(&fds);
     var wr = load32(&fds + 4);
     if (len > 0) {
+        #ifdef CYRIUS_TARGET_LINUX
+        sys_fcntl(wr, 1031, 4096);                 # F_SETPIPE_SZ: one page
+        #endif
         var t = alloc(len);
         var i = 0;
         while (i < len) { store8(t + i, 65 + (i % 26)); i = i + 1; }
-        var off = 0;
-        while (off < len) {
-            var w = file_write(wr, t + off, len - off);
-            if (w <= 0) { file_close(wr); file_close(rd); return 0 - 1; }
-            off = off + w;
+        var pid = sys_fork();
+        if (pid < 0) { file_close(wr); file_close(rd); return 0 - 1; }
+        if (pid == 0) {
+            file_close(rd);
+            var off = 0;
+            while (off < len) {
+                var w = file_write(wr, t + off, len - off);
+                if (w <= 0) { sys_exit(1); }
+                off = off + w;
+            }
+            sys_exit(0);
         }
+        _pw_pid = pid;
     }
     file_close(wr);
     return rd;
@@ -486,6 +506,13 @@ fn _reap(pid): i64 {
     #endif
 }
 
+# Reap the child that fed the latest _pipe_with pipe, if one is left.
+fn _pipe_reap(): i64 {
+    if (_pw_pid > 0) { _reap(_pw_pid); }
+    _pw_pid = 0;
+    return 0;
+}
+
 # Read a `len`-byte fed pipe with file_read_whole: the heap the read took, or -1 when the read
 # was not the whole pattern (the length and the bytes are checked here).
 fn _pipe_heap(len): i64 {
@@ -579,4 +606,5 @@ xunlink(f4k);
 xunlink(f1m);
 xunlink(f1m1);
 xunlink(f10k);
+_pipe_reap();
 var r = assert_summary();

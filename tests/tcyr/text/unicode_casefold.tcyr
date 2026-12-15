@@ -306,4 +306,20 @@ _fold_idempotent("idempotent: Greek",     str_from("Ἑλληνικὴ γλῶσ
 _fold_idempotent("idempotent: ligatures", str_from("ﬃcient ofﬁce"));
 _fold_idempotent("idempotent: mixed",     str_from("Hello МИР Σιγμα ßeta"));
 
+# ── (11) The Str-level maps allocate the result and its header only (6.7.21) ──
+# str_lower_unicode / str_upper_unicode took an alloc(8) per call for the decoded code point,
+# never freed; it is a stack word now. 1,000 ASCII bytes: the (2 x 1,000 + 8)-byte output and
+# the 16-byte Str header = 2,024 bytes (2,032 before).
+var cf_b = alloc(1000);
+var cf_i = 0;
+while (cf_i < 1000) { store8(cf_b + cf_i, 65 + cf_i % 26); cf_i = cf_i + 1; }
+var cf_s = str_new(cf_b, 1000);
+var cf_g = alloc_used();
+var cf_lo = str_lower_unicode(cf_s);
+assert_eq(alloc_used() - cf_g, 2024, "str_lower_unicode of 1,000 bytes keeps its output + header only");
+cf_g = alloc_used();
+var cf_up = str_upper_unicode(cf_lo);
+assert_eq(alloc_used() - cf_g, 2024, "str_upper_unicode of 1,000 bytes keeps its output + header only");
+assert_eq(str_eq(cf_up, cf_s), 1, "upper(lower(s)) of ASCII capitals is s");
+
 var r = assert_summary();

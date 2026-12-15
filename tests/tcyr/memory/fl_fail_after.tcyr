@@ -1,0 +1,114 @@
+# fl_fail_after.tcyr — 6.7.21: fl_alloc can be made to fail in a test.
+#
+# WHY. The only failure injection in the stdlib was test_allocator's fail-after counter
+# (lib/alloc.cyr), reached through alloc_via; fl_alloc had none, so an out-of-memory path a
+# consumer fixed over fl_alloc (sandhi's HPACK dynamic-table insert, 2026-12-07) could not get a
+# row. fl_fail_after(n) has test_allocator_fail_after's semantics: n calls served, then every call
+# refused (0) until fl_fail_after(-1); each call to it restarts the count.
+# (issues/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection.md; CHANGELOG [6.7.21])
+#
+# Rows: the class path, the large path and fl_calloc (both of its paths) are all refused once the
+# count is spent, and a free block waiting on its class list is refused too (the hook runs before
+# the pop); a size <= 0 is refused before the hook and does not spend the count; 0 refuses the
+# very next call; each call restarts the count; -1 serves again and the refusals disturbed no
+# list (the block freed during the refusals is the next one handed out); and in poison mode the
+# pop-again past a block freed twice is the same request, so it never spends a second step.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+test_group("off by default: every call is served");
+var p0 = fl_alloc(64);
+assert_nonnull(p0, "fl_alloc(64) with the hook never armed");
+var p1 = fl_alloc(10000);
+assert_nonnull(p1, "fl_alloc(10000) with the hook never armed");
+fl_free(p0);
+fl_free(p1);
+
+test_group("fl_fail_after(2): two served, then every path refused");
+assert_eq(fl_fail_after(2), 0, "fl_fail_after returns 0");
+var a = fl_alloc(32);
+assert_nonnull(a, "call 1 (class path) is served");
+var b = fl_alloc(10000);
+assert_nonnull(b, "call 2 (large path) is served");
+assert_eq(fl_alloc(32), 0, "call 3: the class path is refused");
+assert_eq(fl_alloc(10000), 0, "call 4: the large path is refused");
+assert_eq(fl_calloc(64), 0, "fl_calloc's class path is refused");
+assert_eq(fl_calloc(10000), 0, "fl_calloc's large path is refused");
+fl_free(a);
+assert_eq(fl_alloc(32), 0, "a free block waiting on its class list is refused too");
+assert_eq(fl_alloc(4096), 0, "the largest class is refused");
+assert_eq(fl_alloc(4097), 0, "the smallest large request is refused");
+
+test_group("fl_fail_after(-1): served again, nothing disturbed");
+fl_fail_after(0 - 1);
+var g = fl_alloc(32);
+assert_eq(g, a, "the block freed during the refusals is the next one handed out");
+var h = fl_alloc(10000);
+assert_nonnull(h, "the large path is served again");
+var k = fl_calloc(64);
+assert_nonnull(k, "fl_calloc is served again");
+assert_eq(load64(k) + load64(k + 56), 0, "and its block reads zero");
+fl_free(g);
+fl_free(h);
+fl_free(k);
+
+test_group("fl_fail_after(0): the very next call is refused");
+fl_fail_after(0);
+assert_eq(fl_alloc(16), 0, "fl_fail_after(0) then fl_alloc(16) -> 0");
+assert_eq(fl_alloc(16), 0, "and the call after it");
+fl_fail_after(0 - 1);
+
+test_group("a size <= 0 does not spend the count");
+fl_fail_after(1);
+assert_eq(fl_alloc(0), 0, "fl_alloc(0) is refused (the size check)");
+assert_eq(fl_alloc(0 - 8), 0, "fl_alloc(-8) is refused (the size check)");
+var s1 = fl_alloc(16);
+assert_nonnull(s1, "the one served call is still there after two size refusals");
+assert_eq(fl_alloc(16), 0, "the next call is refused");
+fl_free(s1);
+
+test_group("each fl_fail_after call restarts the count");
+fl_fail_after(1);
+var r1 = fl_alloc(16);
+assert_nonnull(r1, "fl_fail_after(1): call 1 served");
+assert_eq(fl_alloc(16), 0, "call 2 refused");
+fl_fail_after(1);
+var r2 = fl_alloc(16);
+assert_nonnull(r2, "fl_fail_after(1) again: call 1 served (the count restarted)");
+assert_eq(fl_alloc(16), 0, "call 2 refused");
+fl_fail_after(0 - 1);
+fl_free(r1);
+fl_free(r2);
+
+test_group("poison mode: popping past a block freed twice is the same request");
+# A plain block freed twice links to itself on its class list (the plain free checks nothing). In
+# poison mode fl_alloc pops it, arms it, and pops it AGAIN on the next request: it is still live,
+# so fl_alloc reports the double free and pops once more. That re-entry is one request; it must
+# not spend a second step of the count. A request of 16 classifies as 16 + 88 = class 3 (128).
+# Mode off first: under CYRIUS_POISON the mode is on from startup, and x must be a PLAIN block.
+poison_trap_set(0);
+fl_poison_disable();
+var x = fl_alloc(128);
+fl_free(x);
+fl_free(x);
+fl_poison_enable();
+fl_poison_reset();
+fl_fail_after(2);
+var q1 = fl_alloc(16);
+assert_nonnull(q1, "call 1 is served (the double-freed block, armed)");
+var q2 = fl_alloc(16);
+assert_nonnull(q2, "call 2 is served past the live block it popped again");
+assert_neq(q2, q1, "and it is not the live block");
+assert_eq(fl_poison_violations(), 1, "the double free was reported once");
+assert_eq(fl_alloc(16), 0, "call 3 is refused");
+fl_fail_after(0 - 1);
+fl_free(q1);
+fl_free(q2);
+fl_poison_disable();
+fl_poison_reset();
+
+var r = assert_summary();
