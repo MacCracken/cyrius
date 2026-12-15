@@ -7524,13 +7524,18 @@ NOP-filled them: a host's call into one returned garbage).
 surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
 takes no place in the image: no memory, and no file bytes for one with a value (`var t: i64[512] =
 {..}`), so `var ring: u8[4096];` written only by a dead fn costs nothing. A dead fn the pass keeps (one
-it cannot size, or one holding a live generic instance) keeps the globals it names; top-level code is
-always live, and the last global declared is named by the exit-value load every program ends with. The
-code does not move for it: the other globals and the strings move down, and every address of them is
-patched again. With the flag unset nothing is dropped, and the `large static data` advisory names what
-the flag would drop (`hint: N bytes in M global(s) no reachable code uses — CYRIUS_DCE=1 drops them`);
-with it set the advisory counts only the globals the image keeps, and the image's caps (2 GiB of memory,
-a PE's `SizeOfImage`) only those. This holds on x86 and aarch64, ELF (`--pie`, `kernel;`, `shared;`,
+it cannot size, or one holding a live generic instance) keeps the globals it names. Top-level code is
+always live, and so is the global the exit-value load every program ends with names: the one the top
+level's code stores into last — a declaration whose initializer runs as code, or a top-level assignment
+— or, when nothing stores, the last global declared above the program's first top-level statement. A
+global whose value the image holds (`var t: i64[2] = {1, 2};`, a zeroed `var z: i64[64];`, and
+`var b = 3;` above that statement) stores nothing at run time, so the load names any global that is
+stored into instead. The code does not move for it: the other globals and the strings move down, and
+every address of them is patched again. With the flag unset nothing is dropped, and the
+`large static data` advisory names what the flag would drop
+(`hint: N bytes in M global(s) no reachable code uses — CYRIUS_DCE=1 drops them`); with it set the
+advisory counts only the globals the image keeps, and the image's caps (2 GiB of memory, a PE's
+`SizeOfImage`) only those. This holds on x86 and aarch64, ELF (`--pie`, `kernel;`, `shared;`,
 `CYRIUS_WX=0` too), PE and Mach-O; `object;` and cx have no dead-code pass. Until 6.7.21 every global
 was laid out and written whatever used it, and the hint said "DCE NOPs code but keeps .bss".
 
@@ -7541,11 +7546,10 @@ removed fns read, and a global's string initializer — `var t = "…";`, its ri
 image; the global keeps its 8-byte slot. Equal literals are one copy in the image and stay one, and
 pointer-equal: their bytes stay while any reader of any of them survives, under whatever name. A literal
 holding a `\0` keeps all its bytes. Any other initializer (`var t = f("…");`) is code that runs, so its
-literal stays, as does the literal of the last global declared (the exit-value load every program ends
-with reads it). With the flag unset nothing is dropped. The same targets as the globals above. Until
-6.7.21 every literal was written whatever read it: a 100,000-byte literal only a dead fn read stayed in
-the binary, and a program including `lib/unicode/` carried its 300 KB of tables though it called none of
-it.
+literal stays, as does the literal of the global the exit-value load names (above). With the flag unset
+nothing is dropped. The same targets as the globals above. Until 6.7.21 every literal was written
+whatever read it: a 100,000-byte literal only a dead fn read stayed in the binary, and a program
+including `lib/unicode/` carried its 300 KB of tables though it called none of it.
 
 ## Enums
 
