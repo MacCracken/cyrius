@@ -29,7 +29,9 @@
 #       round-trip (a guard without the stranded test leaves the canary outside, the DEFLATE tables in
 #       the region, and the round-trip writes through them: sankoch 2.8.0's measured overwrite)
 # cx's heap is one region alloc_reset() zeroes whole (filling it would starve sankoch), so only D runs
-# there. Every row holds in the poison mode too: a filler leaves room for no redzoned block.
+# there: tests/gates/codegen/cx_crossos_rows_run.sh R37 runs this file natively and on cxvm, each leg
+# against the assertion lines its target compiles. Every row holds in the poison mode too: a filler
+# leaves room for no redzoned block.
 # Mutants, each built from a scratch lib/ (6.7.21): alloc_reset() re-issuing the dropped spill chunk
 # (`_heap_spill_ptr = _heap_spill_base`) -> C's crc64 row RED on wine, cass, ecb and ach (crc32 too
 # on the x86 three); `_sankoch_reserve_stranded` without `ptr < armed` -> D's re-arm row RED, then the
@@ -164,8 +166,12 @@ fn _rg_bad64(p, words, v): i64 {
     return bad;
 }
 
+var _rg_clen = 0;        # _rg_roundtrip's answers, asserted at each call site so every assertion line
+var _rg_dlen = 0;        # runs once (cx_crossos_rows_run R37 derives the row count from the lines)
+var _rg_ok = 0;
+
 # A 4 KiB zlib round-trip through sankoch (its DEFLATE tables are built, or reused, under the guard).
-fn _rg_roundtrip(name): i64 {
+fn _rg_roundtrip(): i64 {
     var n = 4096;
     var src = alloc(n);
     var i = 0;
@@ -175,21 +181,25 @@ fn _rg_roundtrip(name): i64 {
     }
     var cap = n * 2 + 128;
     var comp = alloc(cap);
-    var clen = zlib_compress(src, n, comp, cap);
-    assert(clen > 0, name);
+    _rg_clen = zlib_compress(src, n, comp, cap);
+    _rg_dlen = 0;
+    _rg_ok = 0;
+    if (_rg_clen <= 0) { return 0; }
     var back = alloc(n + 64);
-    var dlen = zlib_decompress(comp, clen, back, n + 64);
-    assert_eq(dlen, n, name);
+    _rg_dlen = zlib_decompress(comp, _rg_clen, back, n + 64);
     var ok = 1;
     i = 0;
     while (i < n) {
         if (load8(back + i) != load8(src + i)) { ok = 0; }
         i = i + 1;
     }
-    assert_eq(ok, 1, name);
+    _rg_ok = ok;
     return 0;
 }
 
+# A - C fill the region past which the canary lands; cx's one region cannot be filled (it would starve
+# sankoch), so they are not built there.
+#ifndef CYRIUS_TARGET_CX
 fn cell_a_armed_past_the_region(): i64 {
     assert_eq(_sankoch_canary, 0, "A: no sankoch call yet, so no canary");
     alloc_init();
@@ -248,12 +258,16 @@ fn cell_c_unseen_reset_is_safe(): i64 {
     assert_eq(_rg_bad64(victim, vn / 8, 0x5A5AC3C3A5A53C3C), 0, "C: the caller's buffer is intact");
     return 0;
 }
+#endif
 
 fn cell_d_seen_reset_rearms_inside(): i64 {
     alloc_reset();
     var v1 = alloc(64);
     assert_eq(_rg_has(v1), 1, "D: after the reset a caller's block is in the region again");
-    _rg_roundtrip("D: zlib round-trip after the reset");
+    _rg_roundtrip();
+    assert(_rg_clen > 0, "D: zlib_compress after the reset");
+    assert_eq(_rg_dlen, 4096, "D: zlib_decompress after the reset gives back every byte");
+    assert_eq(_rg_ok, 1, "D: the round-trip after the reset is exact");
     assert_eq(_rg_has(_sankoch_canary), 1, "D: the reset was seen and the canary re-armed inside the region");
     assert_eq(crc32(&_rg_data, 64), _rg_want, "D: crc32 exact after the rebuild");
     var words = (_heap_ptr - _rg_lo() + 64) / 8;
@@ -261,7 +275,10 @@ fn cell_d_seen_reset_rearms_inside(): i64 {
     var victim = alloc(words * 8);
     assert(victim != 0, "D: a caller's buffer over everything sankoch held");
     _rg_fill64(victim, words, 0x3C3CA5A5C3C35A5A);
-    _rg_roundtrip("D: zlib round-trip after the second reset");
+    _rg_roundtrip();
+    assert(_rg_clen > 0, "D: zlib_compress after the second reset");
+    assert_eq(_rg_dlen, 4096, "D: zlib_decompress after the second reset gives back every byte");
+    assert_eq(_rg_ok, 1, "D: the round-trip after the second reset is exact");
     assert_eq(_rg_bad64(victim, words, 0x3C3CA5A5C3C35A5A), 0, "D: the caller's buffer is intact");
     assert_eq(crc32(&_rg_data, 64), _rg_want, "D: crc32 exact after the second reset");
     assert_eq(crc64(&_rg_data, 64), _rg_want64, "D: crc64 exact after the second reset");
