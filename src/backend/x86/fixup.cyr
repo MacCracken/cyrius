@@ -2341,3 +2341,25 @@ fn EMITELF(S): i64 {
     return 0;
 }
 
+
+# ================================================================
+# THE DRIVER'S KNOBS — read the same way by every x86 fork that calls these (src/main.cyr and
+# src/main_win.cyr), so an environment that shapes cycc's image shapes cycc.exe's alike.
+# ================================================================
+
+# The count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP / CYRIUS_DSE_CAP): `dflt`
+# when `name` is unset, else the value's leading decimal digits (0 when it starts with none). The
+# driver spelled this loop four times, stopping at a non-digit by setting its index to 99999 and
+# testing the byte THERE again — 99,999 bytes past the 256-byte _env_scratch — so a value such as
+# `2x` faulted the compiler (rc 139) or read on through memory. CHANGELOG [6.7.21]
+fn _env_decimal(name, dflt): i64 {
+    var p = _read_env(name);
+    if (p == 0) { return dflt; }
+    var v = 0;
+    var i = 0;
+    while (load8(p + i) >= 48 && load8(p + i) <= 57) {
+        v = v * 10 + (load8(p + i) - 48);
+        i = i + 1;
+    }
+    return v;
+}

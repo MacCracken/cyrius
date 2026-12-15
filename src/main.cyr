@@ -1119,18 +1119,8 @@ if (_ra_dump_env != 0) {
 # v5.6.20 O4b: CYRIUS_REGALLOC_PICKER_CAP=N — bisection knob for
 # the new Poletto-Sarkar picker. Caps total assignments per fn.
 # -1 = uncapped; 0 = no assignments (fall back to all-stack).
-var _ra_picker_cap_env = _read_env("CYRIUS_REGALLOC_PICKER_CAP");
-if (_ra_picker_cap_env != 0) {
-    _ra_picker_cap = 0;
-    var _rpci = 0;
-    while (load8(_ra_picker_cap_env + _rpci) >= 48) {
-        if (load8(_ra_picker_cap_env + _rpci) > 57) { _rpci = 99999; }
-        else {
-            _ra_picker_cap = _ra_picker_cap * 10 + (load8(_ra_picker_cap_env + _rpci) - 48);
-            _rpci = _rpci + 1;
-        }
-    }
-}
+# The value's leading digits (`_env_decimal`, src/backend/x86/fixup.cyr). CHANGELOG [6.7.21]
+_ra_picker_cap = _env_decimal("CYRIUS_REGALLOC_PICKER_CAP", _ra_picker_cap);
 # v5.6.24 default-on: CYRIUS_REGALLOC_AUTO_CAP=N overrides the
 # auto-enable cap. v5.6.22 shipped infra DISABLED. v5.6.23 narrowed
 # the gate to skip inline-asm fns (layout-collision fix). v5.6.24
@@ -1141,18 +1131,7 @@ if (_ra_picker_cap_env != 0) {
 #   == 0 = disabled (back to explicit #regalloc opt-in only)
 #   > N  = first N eligible fns (bisection knob)
 # "Eligible" = x86 backend + no inline asm in body.
-var _ra_auto_cap_env = _read_env("CYRIUS_REGALLOC_AUTO_CAP");
-if (_ra_auto_cap_env != 0) {
-    _ra_auto_cap = 0;
-    var _raci = 0;
-    while (load8(_ra_auto_cap_env + _raci) >= 48) {
-        if (load8(_ra_auto_cap_env + _raci) > 57) { _raci = 99999; }
-        else {
-            _ra_auto_cap = _ra_auto_cap * 10 + (load8(_ra_auto_cap_env + _raci) - 48);
-            _raci = _raci + 1;
-        }
-    }
-}
+_ra_auto_cap = _env_decimal("CYRIUS_REGALLOC_AUTO_CAP", _ra_auto_cap);
 
 # v5.10.0 — per-phase timing for CYRIUS_PROF=1. Each major phase
 # captures its end timestamp; the prof epilogue (`prof: compile`, below)
@@ -1556,32 +1535,9 @@ if (IR_ENABLED(S) == 1) {
     if (_ir_mode == 51) {
         # v5.6.18 cap knobs (per the v5.6.17 saved bisection methodology —
         # every IR pass gets a CYRIUS_<PASS>_CAP knob from day 1).
-        var _dce_cap_env = _read_env("CYRIUS_DCE_CAP");
-        var _dce_cap = 0 - 1;
-        if (_dce_cap_env != 0) {
-            _dce_cap = 0;
-            var _dci = 0;
-            while (load8(_dce_cap_env + _dci) >= 48) {
-                if (load8(_dce_cap_env + _dci) > 57) { _dci = 99999; }
-                else {
-                    _dce_cap = _dce_cap * 10 + (load8(_dce_cap_env + _dci) - 48);
-                    _dci = _dci + 1;
-                }
-            }
-        }
-        var _dse_cap_env = _read_env("CYRIUS_DSE_CAP");
-        var _dse_cap = 0 - 1;
-        if (_dse_cap_env != 0) {
-            _dse_cap = 0;
-            var _dsi = 0;
-            while (load8(_dse_cap_env + _dsi) >= 48) {
-                if (load8(_dse_cap_env + _dsi) > 57) { _dsi = 99999; }
-                else {
-                    _dse_cap = _dse_cap * 10 + (load8(_dse_cap_env + _dsi) - 48);
-                    _dsi = _dsi + 1;
-                }
-            }
-        }
+        # -1 (uncapped) when unset, else the value's leading digits (`_env_decimal`). CHANGELOG [6.7.21]
+        var _dce_cap = _env_decimal("CYRIUS_DCE_CAP", 0 - 1);
+        var _dse_cap = _env_decimal("CYRIUS_DSE_CAP", 0 - 1);
         # v5.6.18 Phase O3c: fixed-point driver — repeats LASE-apply →
         # const-fold → DCE → dead-store until no new candidates fire.
         # Cascading: dead-store removes a STORE_LOCAL whose preceding

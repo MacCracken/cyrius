@@ -31,6 +31,11 @@
 #              cycc.exe), refuse it BEFORE the compile: rc 1, no output, the refusal the only
 #              diagnostic. They refused only at emit, after a "syscall N not routed by the Mach-O
 #              ARM translation" warning per syscall in the program (130 for a stdlib program).
+#   caps     — (6.7.21) the count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP /
+#              CYRIUS_DSE_CAP under CYRIUS_IR=3) read their value's leading digits on cycc: `K=0x`
+#              writes `K=0`'s bytes, rc 0, and `K=0` differs from the run without it (anti-vacuous).
+#              The driver's four hand loops stopped at a non-digit by re-testing a byte 99,999 past
+#              the 256-byte env scratch: `CYRIUS_DCE_CAP=2x` faulted cycc, rc 139, no output.
 #   kernel   — every aarch64 compiler honours CYRIUS_KERNEL=1 (what `cyrius build
 #              --target=aarch64-bare-metal-elf` injects) and CYRIUS_KERNEL_BASE: the image's
 #              entry is base + 0x78 and it is byte-identical to the cross's. The native fork read
@@ -69,11 +74,14 @@
 #   the `--sy` arms deleted from main_cx.cyr           -> RED "syntax cx" + "syntax cx.exe_wine"
 #   the CYRIUS_KERNEL / _BASE reads deleted from the native fork
 #                                                      -> RED "kernel native_qemu default" + "kernel native_qemu 0x40200000"
+#   (6.7.21) main.cyr's four count-knob loops back in place of `_env_decimal`
+#                                                      -> RED "caps x86 <each knob>: rc 139 at 0x"
 #   (6.7.8) `_bnd_setup` not called from PREPROCESS   -> RED "bounds <every fork> env1 / line / env2"
 #   (6.7.10) `_cov_setup` not called from PREPROCESS  -> RED "coverage <every fork> env1 / nofile / env2"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: fork_flag_parity: cannot cd to $ROOT"; exit 1; }
+ulimit -c 0   # the caps rows run compilers that used to fault
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: fork_flag_parity: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: fork_flag_parity: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -252,6 +260,35 @@ printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
     fi
 done
 
+# ── caps: the count knobs read their value's leading digits ─────────────────────────────
+# K=0x writes K=0's bytes, rc 0 (the loop's stop at the `x` re-read a byte 99,999 past the scratch:
+# rc 139); anti-vacuous: K=0 differs from the run without it. DCE / DSE caps act under CYRIUS_IR=3.
+cat > "$T/hc.cyr" <<'XC'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+print("hi\n", 3); var e = getenv("HOME"); if (e != 0) { print("home\n", 5); } syscall(SYS_EXIT, 7);
+XC
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
+    case $l in x86) ;; *) continue ;; esac
+    for kv in "CYRIUS_REGALLOC_PICKER_CAP|" "CYRIUS_REGALLOC_AUTO_CAP|" "CYRIUS_DCE_CAP|CYRIUS_IR=3" "CYRIUS_DSE_CAP|CYRIUS_IR=3"; do
+        k=${kv%%|*}; ir=${kv#*|}
+        r0=0; env $ir $c < "$T/hc.cyr" > "$T/cp0" 2> /dev/null || r0=$?
+        r1=0; env $ir "$k=0" $c < "$T/hc.cyr" > "$T/cp1" 2> /dev/null || r1=$?
+        r2=0; env $ir "$k=0x" $c < "$T/hc.cyr" > "$T/cp2" 2> /dev/null || r2=$?
+        echo x >> "$T/nrows"
+        if [ "$r0" != 0 ] || [ "$r1" != 0 ] || [ "$r2" != 0 ]; then
+            echo "  FAIL: fork_flag_parity caps $l $k: rc $r0 unset, $r1 at 0, $r2 at 0x (want 0, 0, 0)"; echo x >> "$T/red"
+        elif cmp -s "$T/cp0" "$T/cp1"; then
+            echo "  FAIL: fork_flag_parity caps $l $k: $k=0 changed nothing (anti-vacuous)"; echo x >> "$T/red"
+        elif ! cmp -s "$T/cp1" "$T/cp2"; then
+            echo "  FAIL: fork_flag_parity caps $l $k: $k=0x is not $k=0 (the leading digits)"; echo x >> "$T/red"
+        fi
+    done
+done
+
 # ── kernel: CYRIUS_KERNEL / CYRIUS_KERNEL_BASE on the aarch64 compilers ─────────────────
 entry() { od -An -j24 -N8 -tx8 "$1" | tr -d ' \n'; }
 printf 'var x = 1;\n' > "$T/k.cyr"
@@ -332,5 +369,5 @@ done
 [ -f "$T/red" ] && fail=$((fail + $(wc -l < "$T/red")))
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; aarch64 --pie / CYRIUS_PIE / CYRIUS_KERNEL(_BASE); the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits; aarch64 --pie / CYRIUS_PIE / CYRIUS_KERNEL(_BASE); the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
 exit 0
