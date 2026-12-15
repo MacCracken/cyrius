@@ -43,6 +43,18 @@ assert_eq(load8(ts3 + 4), 45, "dash at 4");
 assert_eq(load8(ts3 + 10), 84, "T at 10");
 assert_eq(load8(ts3 + 19), 90, "Z at 19");
 
+# 6.7.21: the date decodes on the stack; through 6.7.20 each call also leaked epoch_to_date's
+# alloc(48). The result is the only allocation.
+test_group("iso8601 / dt_format allocate only their result");
+var u0 = alloc_used();
+var tsa = iso8601(86400);
+assert_eq(alloc_used() - u0, 32, "iso8601: its 32-byte result, nothing else");
+assert_eq(streq(tsa, "1970-01-02T00:00:00Z"), 1, "iso8601: the text");
+u0 = alloc_used();
+var tsb = dt_format(86400000000000, "%Y");
+assert_eq(alloc_used() - u0, 24, "dt_format(%Y): its 2 * 4 + 16-byte result, nothing else");
+assert_eq(streq(tsb, "1970"), 1, "dt_format: the text");
+
 test_group("ISO-8601 parse");
 var e1 = iso8601_parse("1970-01-01T00:00:00Z");
 assert_eq(e1, 0, "parse epoch 0");
@@ -60,5 +72,188 @@ assert_eq(is_leap_year(2000), 1, "2000 leap");
 assert_eq(is_leap_year(2024), 1, "2024 leap");
 assert_eq(is_leap_year(1900), 0, "1900 not leap");
 assert_eq(is_leap_year(2023), 0, "2023 not leap");
+assert_eq(is_leap_year(0), 1, "year 0 (1 BC) leap");
+assert_eq(is_leap_year(0 - 4), 1, "year -4 leap");
+assert_eq(is_leap_year(0 - 100), 0, "year -100 not leap");
+assert_eq(is_leap_year(0 - 400), 1, "year -400 leap");
+
+# ---- 6.7.21: the calendar is proleptic Gregorian for every year an i64 epoch reaches
+# (issues/2026-11-09-chrono-dates-before-1970-silently-wrong.md). Until then every routine
+# counted forward from 1970: the writer printed a pre-1970 field as non-digit bytes. ----
+test_group("iso8601 writes any epoch");
+assert_streq(iso8601(0 - 1), "1969-12-31T23:59:59Z", "-1 (was 1970-01-01T00:00:0/Z)");
+assert_streq(iso8601(0 - 86400), "1969-12-31T00:00:00Z", "-86400 (was 1970-01-00T00:00:00Z)");
+var tsn = iso8601(0 - 41558400);
+assert_streq(tsn, "1968-09-07T00:00:00Z", "-41558400 (was 1970-01- and a NUL)");
+assert_eq(strlen(tsn), 20, "-41558400: no NUL inside");
+assert_streq(iso8601(0 - 62135596800), "0001-01-01T00:00:00Z", "0001-01-01 (was 1970-01-D/T00:00:00Z)");
+assert_streq(iso8601(0 - 62167219200), "0000-01-01T00:00:00Z", "0000-01-01");
+assert_streq(iso8601(253402300799), "9999-12-31T23:59:59Z", "9999-12-31T23:59:59Z (the last 4-digit year)");
+# A year outside 0000-9999 is ISO 8601's expanded form: a sign and at least four digits.
+assert_streq(iso8601(253402300800), "+10000-01-01T00:00:00Z", "10000 (was :000-01-01T00:00:00Z)");
+assert_streq(iso8601(0 - 62167219201), "-0001-12-31T23:59:59Z", "the second before 0000-01-01");
+assert_streq(iso8601(0 - 9223372036854775807 - 1), "-292277022657-01-27T08:29:52Z", "the least i64 epoch");
+assert_streq(iso8601(9223372036854775807), "+292277026596-12-04T15:30:07Z", "the greatest i64 epoch");
+
+test_group("iso8601_parse: any 4-digit year, nothing else");
+assert_eq(iso8601_parse("0001-01-01T00:00:00Z"), 0 - 62135596800, "0001-01-01");
+assert_eq(iso8601_parse("0000-01-01T00:00:00Z"), 0 - 62167219200, "0000-01-01");
+assert_eq(iso8601_parse("9999-12-31T23:59:59Z"), 253402300799, "9999-12-31T23:59:59Z");
+# The expanded form is not this parser's grammar: refused, never read as a wrong year. With
+# a non-digit counted as a digit (byte - 48) the proleptic parser would read the third as the
+# year -4900 (6.7.20's 1970-forward loop gave 3600).
+assert_eq(iso8601_parse("+10000-01-01T00:00:00Z"), 0 - 1, "+10000-01-01 refused");
+assert_eq(iso8601_parse("-0001-12-31T23:59:59Z"), 0 - 1, "-0001-12-31 refused");
+assert_eq(iso8601_parse("+100001-01-01T00:00:00Z"), 0 - 1,
+  "+100001-01-01 refused (6.7.20: 3600; unchecked, the proleptic parser reads -4900-01-01T01:00:00)");
+assert_eq(iso8601_parse("19:0-01-01T00:00:00Z"), 0 - 1, "a ':' in the year refused (read as 2000)");
+assert_eq(iso8601_parse("1970-01-01T00:00:0/Z"), 0 - 1, "a '/' in the second refused (read as -1)");
+var pe = 5;
+assert_eq(iso8601_parse_ok("+10000-01-01T00:00:00Z", &pe), 0, "parse_ok: the expanded form -> 0");
+assert_eq(pe, 5, "parse_ok: out untouched");
+assert_eq(iso8601_parse_ok("1958-01-01T00:00:00Z", &pe), 1, "parse_ok: 1958-01-01 -> 1");
+assert_eq(pe, 0 - 378691200, "parse_ok: 1958-01-01's epoch");
+
+# dt_strptime's %j resolves through month lengths it computes (it read the lazily allocated
+# month table, a SIGSEGV when that allocation was refused): the year's last day and one past it.
+test_group("dt_strptime %j");
+assert_eq(dt_strptime("2024-366", "%Y-%j"), iso8601_parse("2024-12-31T00:00:00Z") * 1000000000, "2024-366");
+assert_eq(dt_strptime("2023-365", "%Y-%j"), iso8601_parse("2023-12-31T00:00:00Z") * 1000000000, "2023-365");
+assert_eq(dt_strptime("2023-366", "%Y-%j"), 0 - 1, "2023-366 -> -1");
+assert_eq(dt_strptime("1900-060", "%Y-%j"), iso8601_parse("1900-03-01T00:00:00Z") * 1000000000, "1900-060");
+# ... and dt_format's %j counts through the same month lengths (6.7.21: it read the table).
+test_group("dt_format %j");
+assert_streq(dt_format(dt_from_epoch_secs(iso8601_parse("2024-12-31T00:00:00Z")), "%j"), "366", "2024-12-31 %j");
+assert_streq(dt_format(dt_from_epoch_secs(iso8601_parse("2023-12-31T00:00:00Z")), "%j"), "365", "2023-12-31 %j");
+assert_streq(dt_format(dt_from_epoch_secs(iso8601_parse("1900-03-01T00:00:00Z")), "%j"), "060", "1900-03-01 %j");
+assert_streq(dt_format(dt_from_epoch_secs(0 - 41558400), "%j"), "251", "1968-09-07 %j");
+
+# Every midnight 0001-01-01 .. 9999-12-31 (3,652,059 days), decoded and written on the stack:
+# each date is the calendar successor of the one before it (month lengths from this file, not
+# chrono's), the text is 20 bytes with a digit in every digit field, and it parses back.
+fn _t_mlen(y, m): i64 {
+    if (m == 2) {
+        if (is_leap_year(y) == 1) { return 29; }
+        return 28;
+    }
+    if (m == 4 || m == 6 || m == 9 || m == 11) { return 30; }
+    return 31;
+}
+fn _t_digits(t): i64 {
+    var k = 0;
+    while (k < 19) {
+        if (k != 4 && k != 7 && k != 10 && k != 13 && k != 16) {
+            var c = load8(t + k);
+            if (c < 48 || c > 57) { return 0; }
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+fn _t_sweep(): i64 {
+    var d[48];
+    var t[32];
+    var e8[8];
+    var py = 0;
+    var pm = 12;
+    var pd = 31;                                  # 0000-12-31, the day before the first
+    var bad = 0;
+    var z = 0 - 719162;                           # 0001-01-01
+    while (z <= 2932896) {                        # 9999-12-31
+        var e = z * 86400;
+        _epoch_to_date_into(e, &d);
+        var ny = py;
+        var nm = pm;
+        var nd = pd + 1;
+        if (nd > _t_mlen(py, pm)) {
+            nd = 1;
+            nm = pm + 1;
+            if (nm > 12) {
+                nm = 1;
+                ny = py + 1;
+            }
+        }
+        var ok = 1;
+        if (load64(&d) != ny || load64(&d + 8) != nm || load64(&d + 16) != nd) { ok = 0; }
+        if (load64(&d + 24) != 0 || load64(&d + 32) != 0 || load64(&d + 40) != 0) { ok = 0; }
+        if (_chrono_iso_write(&t, &d) != 20) { ok = 0; }
+        if (_t_digits(&t) == 0) { ok = 0; }
+        if (iso8601_parse_ok(&t, &e8) != 1) { ok = 0; }
+        if (load64(&e8) != e) { ok = 0; }
+        if (ok == 0) {
+            if (bad < 3) { assert_eq(e, 0 - 1, "sweep: this midnight is wrong"); }
+            bad = bad + 1;
+        }
+        py = load64(&d);
+        pm = load64(&d + 8);
+        pd = load64(&d + 16);
+        z = z + 1;
+    }
+    assert_eq(py * 10000 + pm * 100 + pd, 99991231, "sweep: ends at 9999-12-31");
+    return bad;
+}
+test_group("every midnight 0001-01-01 .. 9999-12-31");
+assert_eq(_t_sweep(), 0, "sweep: every date the successor of the last, all digits, parses back");
+
+# The 6.7.20 decoder, copied verbatim (renamed): over 1970 - 2262 the new one must agree with
+# it on every field, so only the dates it got wrong changed.
+fn _t_old_epoch_to_date_into(epoch, r): i64 {
+    _chrono_init_mdays();
+    if (_chrono_mdays == 0) { return 0; }
+    var secs = epoch;
+    var days = secs / 86400;
+    var rem = secs % 86400;
+    store64(r + 24, rem / 3600);
+    rem = rem % 3600;
+    store64(r + 32, rem / 60);
+    store64(r + 40, rem % 60);
+    var y = 1970;
+    var yd = 365;
+    while (days >= yd) {
+        days = days - yd;
+        y = y + 1;
+        yd = 365;
+        if (is_leap_year(y) == 1) { yd = 366; }
+    }
+    store64(r, y);
+    var m = 0;
+    while (m < 12) {
+        var md = load64(_chrono_mdays + m * 8);
+        if (m == 1) { if (is_leap_year(y) == 1) { md = 29; } }
+        if (days < md) { break; }
+        days = days - md;
+        m = m + 1;
+    }
+    store64(r + 8, m + 1);
+    store64(r + 16, days + 1);
+    return r;
+}
+fn _t_differential(): i64 {
+    var a[48];
+    var b[48];
+    var bad = 0;
+    var n = 0;
+    var e = 0;
+    var step = 3110399;                           # 36 days less a second: every time of day drifts by
+    while (e <= 9223372036) {                     # 1970-01-01 .. 2262-04-11
+        _t_old_epoch_to_date_into(e, &a);
+        _epoch_to_date_into(e, &b);
+        var k = 0;
+        while (k < 48) {
+            if (load64(&a + k) != load64(&b + k)) {
+                if (bad < 3) { assert_eq(e, 0 - 1, "differential: this instant differs"); }
+                bad = bad + 1;
+                k = 48;
+            }
+            k = k + 8;
+        }
+        n = n + 1;
+        e = e + step;
+    }
+    assert(n > 2900, "differential: sampled the whole range");
+    return bad;
+}
+test_group("1970 - 2262: the 6.7.20 decoder's answers");
+assert_eq(_t_differential(), 0, "differential: every sampled instant decodes as before");
 
 var r = assert_summary();

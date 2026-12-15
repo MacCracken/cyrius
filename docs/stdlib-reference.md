@@ -1556,6 +1556,14 @@ RFC 4180 CSV parser and writer. Requires alloc.cyr, string.cyr, vec.cyr, str.cyr
 
 Time and duration utilities for wall-clock and monotonic clocks. Includes: syscalls, alloc, string, atomic.
 
+The calendar is the **proleptic Gregorian** one, for every year an i64 epoch reaches (6.7.21): a negative epoch is a
+date before 1970 (−1 is 1969-12-31T23:59:59Z), year 0 is 1 BC and a leap year, and every conversion is O(1) in the
+year. Until 6.7.21 the calendar counted forward from 1970 only: a date before 1970 parsed as a 1970 date and a
+negative epoch decoded and printed as garbage, with no error. A `dt_*` DateTime (epoch nanoseconds) holds
+1677-09-21T00:12:44Z – 2262-04-11T23:47:16Z; `dt_strptime` answers −1 outside it. Its calendar fields and
+`dt_format` take floor(dt / 1e9) (a DateTime of −1 ns is 1969-12-31T23:59:59), while `dt_epoch_secs` truncates
+toward zero (−1 ns gives 0).
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `clock_now_ns` | `clock_now_ns() → i64` | Current monotonic time in nanoseconds |
@@ -1569,11 +1577,12 @@ Time and duration utilities for wall-clock and monotonic clocks. Includes: sysca
 | `dur_to_ms` | `dur_to_ms(d) → i64` | Convert duration to total milliseconds |
 | `dur_to_ns` | `dur_to_ns(d) → i64` | Convert duration to total nanoseconds |
 | `dur_between` | `dur_between(start_ns, end_ns) → ptr` | Measure elapsed time as duration struct |
-| `is_leap_year` | `is_leap_year(y) → 0/1` | Check if year is leap |
-| `epoch_to_date` | `epoch_to_date(epoch) → ptr` | Convert epoch seconds to date struct {year, month, day, hour, min, sec} |
-| `iso8601` | `iso8601(epoch) → ptr` | Format epoch seconds as ISO-8601 string (null-terminated) |
+| `is_leap_year` | `is_leap_year(y) → 0/1` | Check if year is leap (any year, 0 and negative ones included) |
+| `epoch_to_date` | `epoch_to_date(epoch) → ptr` | Convert epoch seconds (any, before 1970 too) to date struct {year, month, day, hour, min, sec} |
+| `iso8601` | `iso8601(epoch) → ptr` | Format epoch seconds as ISO-8601 string (null-terminated; 0 on a refused alloc). A year outside 0000–9999 is ISO 8601's expanded form, a sign and at least four digits: `+10000-01-01T00:00:00Z`, `-0001-12-31T23:59:59Z` (6.7.21) |
 | `iso8601_now` | `iso8601_now() → ptr` | Format current time as ISO-8601 string |
-| `iso8601_parse` | `iso8601_parse(s) → i64` | Parse ISO-8601 string to epoch seconds, returns -1 on error |
+| `iso8601_parse` | `iso8601_parse(s) → i64` | Parse `YYYY-MM-DDTHH:MM:SS` (any 4-digit year; bytes past the 19th unread) to epoch seconds, returns -1 on error. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. A non-digit in a digit field, and so the expanded form, is an error (6.7.21) |
+| `iso8601_parse_ok` | `iso8601_parse_ok(s, out) → 1/0` | `iso8601_parse` with a success flag: stores the epoch at `out` and returns 1, or returns 0 with `out` unchanged (6.7.21) |
 
 ### flags.cyr
 
