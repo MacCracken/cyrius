@@ -99,6 +99,14 @@
 #              output" (src/backend/x86/fixup.cyr). It read none of them and wrote its plain x86_64 Mach-O,
 #              rc 0. The arm64 macOS compiler's twin refuses none of them (it reads none): the plain image on
 #              both. HARDWARE: ach / ecb, the formats section's note — and cross-os-selfhost.sh's FMT rows.
+#   kmorder  — (6.7.21, static) every x86 fork runs a kernel-mode program in src/main.cyr's order: the
+#              program, then the deferred gvar inits, which warn of each initializer left to that late
+#              replay (`_gvk_arm`); in every other mode the gvar inits first. The block from
+#              `_tl_enum_inits(S);` to `_eb_end();` in src/main_win.cyr and src/main_x86_macho.cyr —
+#              comments, blank lines and the CYRIUS_PROF timings out — is src/main.cyr's, after a
+#              `var _init_km` read of kmode. The x86 Mach-O compiler ran the gvar inits first in kernel
+#              mode too, so its refusal of a Mach-O kernel came without the late-initializer warnings
+#              `CYRIUS_MACHO=1 cycc` prints before it. HARDWARE: ach, the kernel section's note.
 #   bounds   — (6.7.8, C2-7) every runnable fork decides the bounds-checked mode the same way (the
 #              shared PREPROCESS's `_bnd_setup`): the CYRIUS_BOUNDS predefine, observed through an
 #              `#ifdef CYRIUS_BOUNDS` arm that names an undeclared marker (rc 1 naming it = on, rc
@@ -181,6 +189,10 @@
 #   (6.7.21, a42) fixup.cyr's `macho == 2` naming line deleted / its count back to `macho == 1`
 #                                                      -> RED "machofmt: ... fixup(names the x86_64 Mach-O output
 #                                                         first)" / "... fixup(counts macho 2)"
+#   (6.7.21, the knobs3 review) main_x86_macho.cyr's gvar inits back before the program in every mode
+#                                                      -> RED "kmorder: src/main_x86_macho.cyr ..." (the block differs)
+#   (6.7.21, the knobs3 review) its `var _init_km` read deleted
+#                                                      -> RED "kmorder: src/main_x86_macho.cyr ... _init_km"
 #   (6.7.8) `_bnd_setup` not called from PREPROCESS   -> RED "bounds <every fork> env1 / line / env2"
 #   (6.7.10) `_cov_setup` not called from PREPROCESS  -> RED "coverage <every fork> env1 / nofile / env2"
 set -u
@@ -314,6 +326,30 @@ l2=$(grep -nF 'if (macho == 2) { k = _x86_fmt_name(k, n, "the x86_64 Mach-O outp
 le=$(grep -nF 'if (efi == 1) { k = _x86_fmt_name(' "$T/mf.fn" | head -1 | cut -d: -f1)
 { [ -n "$l2" ] && [ -n "$le" ] && [ "$l2" -lt "$le" ]; } || miss="$miss fixup(names the x86_64 Mach-O output first)"
 [ -z "$miss" ] || bad "machofmt: src/main_x86_macho.cyr does not refuse the format knobs CYRIUS_MACHO=1 cycc refuses:$miss"
+
+# ── static: every x86 fork runs a kernel-mode program in src/main.cyr's order (6.7.21) ─────────────
+# kmode 1 (`kernel;`, CYRIUS_KERNEL=1): the program first — its top-level asm, the multiboot shim, runs before
+# the gvar inits — then the deferred replay, which bakes a constant initializer and warns of each one it runs
+# late (`_gvk_arm`); every other mode: the gvar inits, then the program. The block from `_tl_enum_inits(S);` to
+# `_eb_end();` (comments, blank lines and the CYRIUS_PROF timings out) is src/main.cyr's in each x86 fork,
+# after a `var _init_km` read of kmode. src/main_x86_macho.cyr ran the gvar inits first in kernel mode too: a
+# Mach-O kernel is refused at FIXUP either way, but its refusal came without the late-initializer warnings
+# `CYRIUS_MACHO=1 cycc` prints before it. The fork runs only on a Mac: HARDWARE, the kernel section's note.
+_kmo() {
+    sed 's/#.*//' "$1" | awk '/^_tl_enum_inits\(S\);/ { on = 1 } on { print } /^_eb_end\(\);/ { if (on) exit }' \
+        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | grep -v '_prof_'
+}
+_kmo src/main.cyr > "$T/kmo.ref"
+grep -q '^_gvk_arm(S);' "$T/kmo.ref" && grep -q '^_gv_zone_top = GVCNT(S);' "$T/kmo.ref" \
+    || { rows=$((rows + 1)); bad "kmorder: src/main.cyr's block has no kernel-mode arm (_gv_zone_top / _gvk_arm) — the extraction is stale"; }
+for f in src/main_win.cyr src/main_x86_macho.cyr; do
+    rows=$((rows + 1))
+    miss=""
+    _kmo "$f" > "$T/kmo.got"
+    cmp -s "$T/kmo.ref" "$T/kmo.got" || miss="$miss the block (diff: $(diff "$T/kmo.ref" "$T/kmo.got" | grep '^[<>]' | head -2 | tr '\n' ' '))"
+    sed 's/#.*//' "$f" | awk '/^_tl_enum_inits\(S\);/ { exit } { print }' | grep -qF 'var _init_km = L64(S + 0x18FCA0);' || miss="$miss _init_km(read before the block)"
+    [ -z "$miss" ] || bad "kmorder: $f does not run a kernel-mode program in src/main.cyr's order:$miss"
+done
 
 # ── build the runnable forks ────────────────────────────────────────────────────────────
 mk() {   # $1 = out, $2 = source, $3 = compiler, $4.. = env
@@ -691,6 +727,16 @@ done
 # CYRIUS_FRAMETRIM=0 and CYRIUS_IR=3 (x86): the twin's image, which runs. Plus every 9th tcyr (92) x 4 envs
 # (plain, KERNEL_BASE, ELF64_KERNEL or PIE, KERNEL=1) == the twin's, 368 each. The 6.7.20-shaped forks
 # differed in 36 / 30 of the probe files and the 90 corpus KERNEL=1 rows: the plain userland Mach-O, rc 0.
+# (6.7.21, the knobs3 review; the kmorder row) The x86 one's stderr differed where a kernel-mode program has a
+# computed global initializer (`fn f(): i64 { return 3; }` + `var ec = f();`, a `kernel;` source alike, a
+# stdlib program): the twin's refusal follows a "warning: ... in a kernel build the initializer of 'ec' runs
+# after the top-level program ..." line per such initializer, the fork's came alone — it ran the gvar inits
+# first. On ach after (cross == native == native2): 7 probes (those three, `var x = 1;`, chained and constant
+# initializers, a #host_only include) x 9 envs (none, CYRIUS_KERNEL=1 alone and with KERNEL_BASE /
+# ELF64_KERNEL / PIE / BOUNDS / IR=3, CYRIUS_KERNEL=0, CYRIUS_KERNEL_BASE alone) — 63 of 63 the twin's rc,
+# image and stderr byte for byte (before: 31 of them differed, stderr only); with CYRIUS_TARGET_WIN=1 beside
+# CYRIUS_KERNEL=1, rc 1, 0 B, a42's line, as before. Live row at every release gate: cross-os-selfhost.sh's
+# ach leg (KMO_FAIL: the twin's warning and refusal, byte for byte).
 printf 'kernel;\nvar x = 1;\n' > "$T/ks.cyr"
 printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
     case $l in

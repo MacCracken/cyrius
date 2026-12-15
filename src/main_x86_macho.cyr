@@ -269,12 +269,25 @@ EPATCH(S, jmp_patch);
 # instructions, kept byte-identical by hand. CHANGELOG [6.6.5] [6.7.21]
 _x86_landing(S);
 
+# `kernel;` / CYRIUS_KERNEL=1 (kmode 1): the program, then the deferred gvar inits, which warn of
+# each initializer left to that late replay (_gvk_arm); every other mode: the gvar inits, then the
+# program. Mirror of src/main.cyr's two blocks (fork_flag_parity.sh's kmorder row holds them equal).
+# A Mach-O kernel is refused at FIXUP either way; this fork ran the gvar inits first in kernel mode
+# too, so its refusal came without the late-initializer warnings `CYRIUS_MACHO=1 cycc` prints
+# before it (measured on ach). CHANGELOG [6.7.21]
+var _init_km = L64(S + 0x18FCA0);
+
 # Emit enum initializations FIRST (before gvar inits)
 var gvar_save_ti = GTI(S);
 _tl_enum_inits(S);
-# Emit deferred global var initializations
-EMIT_GVAR_INITS(S);
-STI(S, gvar_save_ti);
+if (_init_km == 1) {
+    _gv_zone_top = GVCNT(S);
+    STI(S, gvar_save_ti);
+    PARSE_PROG(S);
+} else {
+    EMIT_GVAR_INITS(S);
+    STI(S, gvar_save_ti);
+}
 
 # v6.4.59: x86-macho argv/env capture is done by the `mov r15, rsp` landing park
 # above (line ~505), BEFORE the gvar-inits — argc()/argv()/_read_env read r15.
@@ -286,8 +299,14 @@ STI(S, gvar_save_ti);
 # fork never called it, so an undefined call in code DCE judges unreachable was silent here
 # and loud on x86. See _warn_undefined_prepass (parse/fn/def.cyr). CHANGELOG [6.6.9]
 _warn_undefined_prepass(S);
-# Parse main code (top-level statements)
-PARSE_PROG(S);
+
+if (_init_km == 1) {
+    _gvk_arm(S);
+    EMIT_GVAR_INITS(S);
+} else {
+    # Parse main code (top-level statements)
+    PARSE_PROG(S);
+}
 _eb_end();   # 6.7.17: the parse is over: what it holds, written in source order before anything after it writes or
 #   exits raw (FIXUP) — `_dl_pw_end` ends it only at the end of file, not at a `}` recovery left. CHANGELOG [6.7.17]
 

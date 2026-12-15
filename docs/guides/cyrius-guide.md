@@ -11635,9 +11635,11 @@ The macOS compilers run directly read `CYRIUS_KERNEL` and `CYRIUS_KERNEL_BASE` (
 cycc_aarch64` read them (6.7.21, a40), so `CYRIUS_KERNEL=1` gets the answer a `kernel;` source gets:
 rc 1, no output, ``error: `kernel;` is not supported for x86_64 Mach-O output (no emitter for it on
 this target: …)`` (`arm64 Mach-O` on Apple Silicon) — or, first, the kernel-mode refusal of a
-`#host_only` include or of `CYRIUS_BOUNDS=1`, as on the twin. Through 6.7.20 both ignored it and
-wrote the plain userland Mach-O, rc 0. `CYRIUS_KERNEL_BASE` and `CYRIUS_ELF64_KERNEL` act only in
-kernel mode: alone, they leave the Mach-O as it was.
+`#host_only` include or of `CYRIUS_BOUNDS=1`, as on the twin. On an Intel Mac the line follows, as
+on the twin, the warning an x86 kernel build prints for each initializer it runs after the program
+(*Kernel builds*); a `kernel;` source's refusal there came without them through 6.7.20. Through
+6.7.20 both ignored `CYRIUS_KERNEL` and wrote the plain userland Mach-O, rc 0. `CYRIUS_KERNEL_BASE`
+and `CYRIUS_ELF64_KERNEL` act only in kernel mode: alone, they leave the Mach-O as it was.
 
 The `--agnos` flag sets the `CYRIUS_TARGET_AGNOS` predefine, which gates the
 compiler's emit codegen: the program-exit epilogue emits `syscall(0)` (agnos `exit`,

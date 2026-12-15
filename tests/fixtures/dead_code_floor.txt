@@ -34,7 +34,7 @@ _codebuf_grow cx
 _dce_drift_check a64 a64m a64n
 _eb_fault a64m win x86m
 _find_gvar_by_name a64m cx
-_gvk_arm a64 a64m a64n cx x86m
+_gvk_arm a64 a64m a64n cx
 _ir_arena_init a64 a64m a64n cx
 _ir_bb_transfer a64 a64m a64n cx
 _ir_bbs_grow a64 a64m a64n cx

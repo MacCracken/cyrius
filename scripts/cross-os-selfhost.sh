@@ -945,6 +945,20 @@ case "$HOST" in
       && _fk CYRIUS_MACHO_ARM=1 && _fk CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 \
       && ./r1 < _ec.cyr > _fk0 2> /dev/null && CYRIUS_TARGET_WIN=0 ./r1 < _ec.cyr > _fk1 2> /dev/null && cmp -s _fk0 _fk1' \
       || { echo "FMT_FAIL: ach — a format knob CYRIUS_MACHO=1 cycc refuses was not refused before the compile by the native compiler (rc 1, no output, only the line), or CYRIUS_TARGET_WIN=0 changed its image (~/$RD/_fk.err, _fk.out)"; exit 1; }
+    # 6.7.21 (the knobs3 review) — a kernel-mode program runs its deferred gvar inits after the program, as its twin
+    # `CYRIUS_MACHO=1 cycc` runs them, so the Mach-O kernel refusal follows the same late-initializer warning: rc 1,
+    # no output, stderr byte for byte the twin's (computed here; it must hold the warning and the refusal, or the
+    # row is vacuous). The native compiler ran the inits first and printed the refusal alone. fork_flag_parity.sh's
+    # kmorder row holds the source; only this host runs it. CHANGELOG [6.7.21]
+    printf 'fn f(): i64 { return 3; }\nvar ec = f();\n' > "$CO_TMP"/_km.cyr
+    _kmrc=0; CYRIUS_MACHO=1 CYRIUS_KERNEL=1 "$CO_TMP"/_co_l < "$CO_TMP"/_km.cyr > "$CO_TMP"/_km.tout 2> "$CO_TMP"/_km.want || _kmrc=$?
+    { [ $_kmrc -eq 1 ] && [ ! -s "$CO_TMP"/_km.tout ] \
+      && [ "$(grep -c "^warning:.*in a kernel build the initializer of 'ec' runs after the top-level program" "$CO_TMP"/_km.want)" -eq 1 ] \
+      && [ "$(grep -c '^error: `kernel;` is not supported for x86_64 Mach-O output' "$CO_TMP"/_km.want)" -eq 1 ]; } \
+      || { echo "KMO_FAIL: ach — the twin CYRIUS_MACHO=1 CYRIUS_KERNEL=1 cycc no longer warns of 'ec' and refuses the Mach-O kernel, rc 1 ($CO_TMP/_km.want): the row would be vacuous"; exit 1; }
+    scp -q $SSHO "$CO_TMP"/_km.cyr "$CO_TMP"/_km.want "ach:~/$RD/"
+    ssh $SSHO ach "cd ~/$RD && "'_f=0; CYRIUS_KERNEL=1 ./r1 < _km.cyr > _km.out 2> _km.err || _f=$?; [ $_f -eq 1 ] && [ ! -s _km.out ] && cmp -s _km.err _km.want' \
+      || { echo "KMO_FAIL: ach — CYRIUS_KERNEL=1 on a computed initializer did not give the twin's answer: rc 1, no output, its late-initializer warning, then the refusal (~/$RD/_km.err vs _km.want)"; exit 1; }
     # 6.6.20 — --syntax-only through the x86-macOS argv scan, as on ecb.
     ssh $SSHO ach "cd ~/$RD && "'printf "fn f(): i64 { return not_declared_anywhere; }\nvar r = f();\n" > _so.cyr \
       && ./r1 --syntax-only < _so.cyr > /dev/null 2> _so.err \
