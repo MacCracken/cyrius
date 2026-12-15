@@ -1,0 +1,250 @@
+# bayan_grow_frees_once.tcyr — 6.7.21: the folded bayan leaves the buffer a growth outgrows to
+# the stdlib, which frees it once.
+#
+# WHY. 6.7.21's vec_push_a and _sb_grow_a give back the buffer a vec or a string builder outgrows
+# themselves (stdlib/vec_growth_frees.tcyr, stdlib/str_builder_grow_frees.tcyr). bayan 1.11.3 and
+# 1.11.4 freed that buffer too, after every growth — json's tree parser and builder, the toml tree,
+# yaml's line scanner, csv's records, the PDF writer and the PDF text extraction — so with this
+# release's stdlib the vendored 1.11.4 freed each one twice under any Allocator that frees: a
+# 40-element JSON array took 8 frees, 4 of them a second time, and poison_allocator() reported
+# "poison: double free" for the JSON build, the PDF string and the PDF text. bayan 1.11.5 (folded
+# here) drops its own frees. CHANGELOG [6.7.21]
+#
+# Rows: each growth through TK — an Allocator over the freelist that knows every block it granted
+# and counts a free of a block that is not live (a second free, or one it never granted) as bad,
+# never passing it on — and through poison_allocator(): none freed twice, and none kept (twice the
+# elements hold exactly the elements more; a kept buffer would hold one block more). 19 of them fail
+# with bayan 1.11.4 folded.
+# cx: fl_alloc answers 0 by design (lib/freelist.cyr's _fl_mmap), so there TK draws from alloc()
+# and frees nothing — its live / bad bookkeeping is the same — and the poison rows do not apply.
+include "lib/bayan.cyr"
+include "lib/freelist.cyr"
+include "lib/poison.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+poison_trap_set(0);
+
+fn tk_raw_alloc(size): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return alloc(size);
+    #endif
+    return fl_alloc(size);
+}
+
+fn tk_raw_free(p): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    return fl_free(p);
+}
+
+# ---- TK: every granted block is live until it is freed; any other free is bad ----
+var tk_live: i64[8192];
+var tk_n = 0;          # blocks live now
+var tk_frees = 0;      # frees of a live block since tk_mark
+var tk_bad = 0;        # frees of a block that was not live since tk_mark
+
+fn tk_alloc(state, size): i64 {
+    if (tk_n >= 8192) { return 0; }
+    var p = tk_raw_alloc(size);
+    if (p == 0) { return 0; }
+    store64(&tk_live + tk_n * 8, p);
+    tk_n = tk_n + 1;
+    return p;
+}
+
+fn tk_free(state, p): i64 {
+    if (p == 0) { return 0; }
+    var i = tk_n - 1;
+    while (i >= 0) {
+        if (load64(&tk_live + i * 8) == p) {
+            tk_n = tk_n - 1;
+            store64(&tk_live + i * 8, load64(&tk_live + tk_n * 8));
+            tk_frees = tk_frees + 1;
+            return tk_raw_free(p);
+        }
+        i = i - 1;
+    }
+    tk_bad = tk_bad + 1;
+    return 0;
+}
+
+fn tk_realloc(state, old, osz, nsz): i64 {
+    var p = tk_alloc(state, nsz);
+    if (p != 0 && old != 0) {
+        _alloc_copy_min(p, old, osz, nsz);
+        tk_free(state, old);
+    }
+    return p;
+}
+
+fn tk_reset(state): i64 { return 0; }
+
+var TK = allocator_new(&tk_alloc, &tk_realloc, &tk_free, &tk_reset, 0);
+
+# Start counting frees; the blocks live now.
+fn tk_mark(): i64 {
+    tk_frees = 0;
+    tk_bad = 0;
+    return tk_n;
+}
+
+# `n` items: "<open><i><sep>...<close>" for i in 1..n, on the default heap.
+fn gf_list(open: cstring, sep: cstring, close: cstring, n): Str {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, open);
+    var i = 1;
+    while (i <= n) {
+        if (i > 1) { str_builder_add_cstr(sb, sep); }
+        str_builder_add_int(sb, i);
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, close);
+    return str_builder_build(sb);
+}
+
+#ifdef CYRIUS_TARGET_CX
+assert_eq(fl_alloc(64), 0, "premise (cx): fl_alloc answers 0: TK draws from alloc(), the poison rows do not apply");
+#endif
+
+test_group("json: a parsed array frees each buffer it outgrows once");
+var JA40 = gf_list("[", ",", "]", 40);
+var JA20 = gf_list("[", ",", "]", 20);
+var ja_m = tk_mark();
+var ja40 = bayan_json_v_parse_buf_a(TK, str_data(JA40), str_len(JA40));
+var ja40_n = tk_n - ja_m;
+assert_neq(ja40, 0, "json: the 40-element array parses through TK");
+assert_eq(bayan_json_v_arr_len(ja40), 40, "json: (all 40)");
+assert_eq(tk_bad, 0, "json: no block freed twice (bayan 1.11.4: 4 of its 8 frees)");
+assert_eq(tk_frees, 4, "json: the four buffers it outgrew (4, 8, 16, 32 slots), each once");
+ja_m = tk_mark();
+var ja20 = bayan_json_v_parse_buf_a(TK, str_data(JA20), str_len(JA20));
+var ja20_n = tk_n - ja_m;
+assert_eq(bayan_json_v_arr_len(ja20), 20, "json: a 20-element array parses too");
+assert_eq(tk_bad, 0, "json: (no block freed twice)");
+assert_eq(ja40_n - ja20_n, 20, "json: 20 more elements hold 20 more cells and no buffer they outgrew");
+
+test_group("json: a build grows its builder through `a` and frees each buffer once");
+var jb_v = bayan_json_v_arr_new();
+var jb_i = 0;
+while (jb_i < 12) {
+    bayan_json_v_arr_push(jb_v, bayan_json_v_str_new(str_from("a string of thirty-two bytes ...")));
+    jb_i = jb_i + 1;
+}
+var jb_m = tk_mark();
+var jb_out = bayan_json_v_build_a(TK, jb_v);
+assert_neq(jb_out, 0, "json build: twelve strings build through TK");
+assert_eq(str_len(jb_out), 12 * 34 + 11 + 2, "json build: (all of them)");
+assert_eq(tk_bad, 0, "json build: no block freed twice");
+assert_eq(tk_n - jb_m, 2, "json build: the Str and its bytes are all it keeps");
+assert_eq(tk_frees, 4, "json build: (its builder grew past 400 bytes: three buffers, each once, and the builder)");
+
+test_group("toml tree: an array frees each buffer it outgrows once");
+var TA40 = gf_list("a = [", ", ", "]\n", 40);
+var TA20 = gf_list("a = [", ", ", "]\n", 20);
+var ta_m = tk_mark();
+var ta40 = bayan_toml_v_parse_a(TK, TA40);
+var ta40_n = tk_n - ta_m;
+assert_neq(ta40, 0, "toml tree: the 40-element array parses through TK");
+assert_eq(bayan_json_v_arr_len(bayan_json_v_obj_get_by_cstr(ta40, "a")), 40, "toml tree: (all 40)");
+assert_eq(tk_bad, 0, "toml tree: no block freed twice");
+ta_m = tk_mark();
+var ta20 = bayan_toml_v_parse_a(TK, TA20);
+var ta20_n = tk_n - ta_m;
+assert_neq(ta20, 0, "toml tree: a 20-element one too");
+assert_eq(tk_bad, 0, "toml tree: (no block freed twice)");
+assert_eq(ta40_n - ta20_n, 20, "toml tree: 20 more elements hold 20 more cells and no buffer they outgrew");
+
+test_group("yaml: the line scanner frees each buffer it outgrows once");
+var YA40 = gf_list("- ", "\n- ", "\n", 40);
+var YA20 = gf_list("- ", "\n- ", "\n", 20);
+var ya_m = tk_mark();
+var ya40 = bayan_yaml_parse_a(TK, YA40);
+var ya40_n = tk_n - ya_m;
+assert_neq(ya40, 0, "yaml: a 40-line sequence parses through TK");
+assert_eq(bayan_json_v_arr_len(ya40), 40, "yaml: (all 40)");
+assert_eq(tk_bad, 0, "yaml: no block freed twice");
+ya_m = tk_mark();
+var ya20 = bayan_yaml_parse_a(TK, YA20);
+var ya20_n = tk_n - ya_m;
+assert_neq(ya20, 0, "yaml: a 20-line one too");
+assert_eq(tk_bad, 0, "yaml: (no block freed twice)");
+assert_eq(ya40_n - ya20_n, 20, "yaml: 20 more lines hold 20 more cells and no buffer they outgrew");
+
+test_group("csv: a record frees each buffer it outgrows once");
+var CA40 = gf_list("", ",", "", 40);
+var CA20 = gf_list("", ",", "", 20);
+var ca_m = tk_mark();
+var ca40 = bayan_csv_parse_line_a(TK, str_data(CA40));
+var ca40_n = tk_n - ca_m;
+assert_neq(ca40, 0, "csv: a 40-field line parses through TK");
+assert_eq(vec_len(ca40), 40, "csv: (all 40)");
+assert_eq(tk_bad, 0, "csv: no block freed twice");
+ca_m = tk_mark();
+var ca20 = bayan_csv_parse_line_a(TK, str_data(CA20));
+var ca20_n = tk_n - ca_m;
+assert_eq(vec_len(ca20), 20, "csv: a 20-field one too");
+assert_eq(tk_bad, 0, "csv: (no block freed twice)");
+assert_eq(ca40_n - ca20_n, 20, "csv: 20 more fields hold 20 more strings and no buffer they outgrew");
+var cw_m = tk_mark();
+var cw = bayan_csv_write_line_a(TK, ca40);
+assert_neq(cw, 0, "csv: the 40 fields write back through TK");
+assert_eq(str_eq_cstr(gf_list("", ",", "\r\n", 40), cw), 1, "csv: (the line and its CR LF)");
+assert_eq(tk_bad, 0, "csv: (no block freed twice)");
+assert_eq(tk_n - cw_m, 1, "csv: the record is all it keeps");
+
+test_group("pdf: the writer's builder grows through `a` and frees each buffer once");
+var PS = gf_list("(", " ", ")", 80);
+var po = bayan_pdf_obj_string_new(PS);
+var pb_m = tk_mark();
+var pb = bayan_pdf_obj_to_bytes_a(TK, po);
+assert_gt(str_len(pb), 200, "pdf: a string object of 80 numbers writes through TK (its builder outgrows 128 bytes)");
+assert_eq(tk_bad, 0, "pdf: no block freed twice");
+assert_eq(tk_n - pb_m, 2, "pdf: the Str and its bytes are all it keeps");
+
+test_group("pdf: text extraction grows its builder through `a` and frees each buffer once");
+var pd = bayan_pdf_new();
+var pp = bayan_pdf_add_page(pd, bayan_pdf_page_size_w(PDF_PAGE_A4), bayan_pdf_page_size_h(PDF_PAGE_A4));
+bayan_pdf_text_begin(pp);
+bayan_pdf_text_font(pp, PDF_FONT_HELVETICA, 11000);
+var pl_i = 0;
+while (pl_i < 12) {
+    bayan_pdf_text_show_line(pp, str_from("a line of extracted text, long enough to grow the builder"));
+    pl_i = pl_i + 1;
+}
+bayan_pdf_text_end(pp);
+var prd = bayan_pdf_parse(bayan_pdf_to_bytes(pd));
+assert_neq(prd, 0, "pdf extract: the written page reads back");
+var pt_m = tk_mark();
+var pt = bayan_pdf_extract_text_a(TK, prd);
+assert_gt(str_len(pt), 12 * 50, "pdf extract: the twelve lines extract through TK");
+assert_eq(tk_bad, 0, "pdf extract: no block freed twice");
+
+#ifndef CYRIUS_TARGET_CX
+test_group("poison_allocator(): no growth is freed twice");
+poison_reset();
+var pz_ja = bayan_json_v_parse_buf_a(poison_allocator(), str_data(JA40), str_len(JA40));
+assert_neq(pz_ja, 0, "poison: the json array parses");
+assert_eq(poison_violations(), 0, "poison: (no poison: double free; bayan 1.11.4 drew 4)");
+poison_reset();
+assert_neq(bayan_json_v_build_a(poison_allocator(), jb_v), 0, "poison: the json build");
+assert_eq(poison_violations(), 0, "poison: (none; bayan 1.11.4 drew 2)");
+poison_reset();
+assert_neq(bayan_toml_v_parse_a(poison_allocator(), TA40), 0, "poison: the toml tree");
+assert_eq(poison_violations(), 0, "poison: (none; bayan 1.11.4 drew 4)");
+poison_reset();
+assert_neq(bayan_yaml_parse_a(poison_allocator(), YA40), 0, "poison: the yaml sequence");
+assert_eq(poison_violations(), 0, "poison: (none; bayan 1.11.4 drew 8)");
+poison_reset();
+assert_neq(bayan_csv_parse_line_a(poison_allocator(), str_data(CA40)), 0, "poison: the csv record");
+assert_eq(poison_violations(), 0, "poison: (none; bayan 1.11.4 drew 2)");
+poison_reset();
+assert_gt(str_len(bayan_pdf_obj_to_bytes_a(poison_allocator(), po)), 200, "poison: the pdf string");
+assert_eq(poison_violations(), 0, "poison: (none; bayan 1.11.4 drew 1)");
+poison_reset();
+assert_gt(str_len(bayan_pdf_extract_text_a(poison_allocator(), prd)), 12 * 50, "poison: the pdf text");
+assert_eq(poison_violations(), 0, "poison: (none; bayan 1.11.4 drew 2)");
+#endif
+
+var r = assert_summary();
