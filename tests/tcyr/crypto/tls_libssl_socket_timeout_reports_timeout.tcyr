@@ -49,7 +49,15 @@
 #
 # MEASURED BEFORE (the 6.7.21 slot-open lib, x86_64 Linux, OpenSSL 3): L1 – L4 RED — the two
 # handshakes record TLS_ERR_HANDSHAKE_FAILED, tls_read / tls_write answer TLS_ERR_WOULD_BLOCK; the
-# C rows do not compile (no classifier). MEASURED AFTER: every row green.
+# C rows do not compile (no classifier). MEASURED AFTER: every row green (71 here, OpenSSL 3.5.10);
+# on ecb, ach, cass and pi the C row off x86_64 Linux and the named SKIP (3 rows).
+# MUTATION LEDGER (each on lib/tls.cyr, this file re-run, restored; all RED, 6.7.21):
+#   the classifier's O_NONBLOCK test removed        -> 3 FAIL: C's two non-blocking rows, L5 (-22)
+#   its armed-timeout test removed                  -> 4 FAIL: C's unarmed rows
+#   its errno test removed                          -> 2 FAIL: C's EINTR and errno-0 rows
+#   WANT_READ asking SO_SNDTIMEO (direction swapped) -> 8 FAIL: C, L1 – L3
+#   errno never read (_tls_libc_errno answers 0)    -> 8 FAIL: L1 – L4
+#   the handshake / tls_write / tls_read back on _tls_ssl_io_ret -> 2 (L1, L2) / 1 (L4) / 4 (L3) FAIL
 # CHANGELOG [6.7.21]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
