@@ -3761,7 +3761,7 @@ fn _fn_attrs(S, fi, noff, _has_inline_asm): i64 {
     if (_TARGET_MACHO == 1) { _ra_cap = 4; }
     if (_TARGET_AGNOS == 1) { _ra_cap = 4; }
     # 6.6.5: a UEFI image parks the firmware entry rsp in r13 at the landing (see the
-    # `lea r13, [rsp]` in src/main.cyr) because EEXIT returns to firmware with
+    # `lea r13, [rsp]` in `_x86_landing`) because EEXIT returns to firmware with
     # `mov rsp, r13; ret` from ANY depth. The save list is rbx(0), r12(1), r13(2), r14(3),
     # r15(4), so capping at 2 is what reserves r13 — pick it for a hot local and an
     # `syscall(60, …)` anywhere under that fn jumps to a local's value. It also finally

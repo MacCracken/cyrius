@@ -367,7 +367,7 @@ fn EADDRA_IMM(S, n): i64 {
     return 0;
 }
 # v5.11.54: MS-x64 reg-move + RSP-adjust named ops, used by the EFI
-# Application entry trampoline (src/main.cyr) under
+# entry (`_x86_landing` / `_x86_efi_main_call`, below) under
 # CYRIUS_TARGET_EFI=1. The 5.11.52 ship had hand-coded `EB(S, 0x4C)`
 # saves that decoded as wrong instructions (`4C 89 CE` = `mov rsi,
 # r9` not `mov r14, rcx`) because MR-form `mov r/m, r` uses REX.B
@@ -418,8 +418,8 @@ fn EMOV_RDX_R15(S): i64 {
 # sub rsp, imm8  →  48 83 EC nn  (MS-x64 shadow space + alignment).
 # Reserved for the trampoline's pre-call setup. 6.6.5: the caller passes 0x20 (32 B shadow,
 # no pad) now that the UEFI landing seeds rsp to 16-aligned like every other target; it was
-# 0x28 while the entry-from-firmware base was itself 8 off. See src/main.cyr's efi_main
-# trampoline. CHANGELOG [6.6.5]
+# 0x28 while the entry-from-firmware base was itself 8 off. See the efi_main trampoline,
+# `_x86_efi_main_call` (below). CHANGELOG [6.6.5]
 fn ESUB_RSP_IMM8(S, n): i64 {
     EB(S, 0x48); EB(S, 0x83); EB(S, 0xEC); EB(S, n & 0xFF);
     return 0;
@@ -1179,7 +1179,7 @@ fn _pe_align_unframe(S): i64 {
 # leaves the seven FIXED-FRAME reroutes (EOPEN_PE/ECREATEDIR_PE/EDELETEF_PE 0x258,
 # EEXIT 0x28, EWRITE_PE/EREAD_PE/ELSEEK_PE) tuned to the OLD inverted base, so
 # cycc_win faulted inside kernelbase's own `movaps` in CreateFileW. The landing
-# seed (src/main.cyr / src/main_win.cyr) and those retuned frames ship together;
+# seed (`_x86_landing`, every x86 fork) and those retuned frames ship together;
 # apart, either one breaks PE. This anchor stays regardless — it is robust to ANY
 # caller alignment and costs nothing to keep. CHANGELOG [6.6.5]
 #
@@ -2035,7 +2035,7 @@ fn EMACHO_NANOSLEEP_X86(S): i64 {
 # constants were chosen against the OLD, un-seeded PE base — rsp ≡ 8 through the whole
 # program, because Windows enters the image at ≡ 8 and cyrius never re-aligned — so each
 # one carried a hidden +8 (0x258, 0x28) or was simply misaligned at statement level
-# (0x40, 0x30). With the landing seed in src/main.cyr / src/main_win.cyr the base is now
+# (0x40, 0x30). With the landing seed (`_x86_landing`, every x86 fork) the base is now
 # ≡ 0 like every other target, and the only adjustment left is the parity of the enclosing
 # expression: `base` (a multiple of 16) plus 8 when the reroute is emitted at odd depth.
 #

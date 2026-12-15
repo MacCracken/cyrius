@@ -14,7 +14,7 @@
 # `0 - 61`, `512 * 2`, `1 << 4` — fell through to the deferred runtime-store
 # path in EMIT_GVAR_INITS.
 #
-# In kmode (`_init_km == 1`) on the x86_64 ELF fork ONLY, main.cyr emits
+# In kmode (`_init_km == 1`) on the x86_64 forks ONLY (main.cyr, main_win.cyr), the driver emits
 # PARSE_PROG FIRST and EMIT_GVAR_INITS AFTER it (the v5.7.19 multiboot
 # invariant: top-level asm must run before 64-bit gvar inits — agnos depends on
 # this and the filing explicitly asks us NOT to change the order). agnos's

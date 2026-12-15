@@ -1426,7 +1426,7 @@ _x86_efi_main_call(S);
 # EMIT_GVAR_INITS) — the after-gvar-init placement still ran behind a
 # call-bearing `var r = main();` initializer (main() executed during the
 # gvar-init block, before the capture → argc()==0). The landing park is immune.
-# See the r15 park near the top of main code + CHANGELOG [6.1.32].
+# See `_x86_landing`'s r15 park (src/backend/x86/emit.cyr) + CHANGELOG [6.1.32].
 
 # v5.9.37: auto-call `main()` if defined and not already called.
 # Pre-fix sources with only `fn main() { ... }` (no trailing

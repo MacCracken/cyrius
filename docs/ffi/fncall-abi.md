@@ -294,9 +294,9 @@ Sandhi-filed: `sandhi/docs/issues/2026-04-25-cyrius-7arg-frame-tls-connect-segfa
    misaligned, `PADVAR=xxxxxxx` aligned. A 20-argv0-length × 16-env-pad
    sweep splits 160/160 and tracks the parked entry rsp (`r15 & 15`) row
    for row. 6.6.5 therefore emits `and rsp, -16` (`EALIGN_RSP_16`) at the
-   Mach-O landing, AFTER the `mov r15, rsp` park, in BOTH `src/main.cyr`
-   and `src/main_x86_macho.cyr`. It rounds DOWN, so it is correct for
-   either parity.
+   Mach-O landing, AFTER the `mov r15, rsp` park — in `_x86_landing`, the
+   one x86 landing emitter since 6.7.21 (both x86 Mach-O paths). It rounds
+   DOWN, so it is correct for either parity.
 
    **The rule the three share: a landing must ESTABLISH the alignment
    invariant, never inherit it.** Every alignment statement in this
