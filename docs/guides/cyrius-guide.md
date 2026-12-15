@@ -7451,7 +7451,9 @@ allocators into poisoning ones (6.6.18, P6):
   scope, `alloc_scope_used()` give the 16 back (6.7.19), but a scope's own allocator sees the
   72-byte request — an arena scope's `arena_used` reads 16 more per `arena_new` made inside it.
 - **NOT covered:** a read that jumps a whole redzone into a live neighbour, a read past a logical
-  bound inside one allocation, stack and static memory, agnos and cx. There are no guard pages.
+  bound inside one allocation, a copy from one block's redzone into another's (fill onto fill: no
+  byte changes, so both `--poison=ab` legs agree — the shape a copy loop running one element past
+  two exact blocks makes), stack and static memory, agnos and cx. There are no guard pages.
 
 The switch underneath is the environment variable `CYRIUS_POISON`, read by every compile (`cycc`
 included, on every target) the way `CYRIUS_BOUNDS` and `CYRIUS_COVERAGE` are: `1` on; `0`, empty or
@@ -10254,8 +10256,8 @@ than the grain gets a chunk rounded up to it). macOS and Windows bump a fixed re
 fits, else to the current spill chunk, else to a fresh one; a request larger than a grain gets a
 mapping of its own and the current chunk stays (6.7.21 — until then every request past the reserve
 took its own VirtualAlloc / mmap, 24 bytes too, and `alloc_used()` stopped at the reserve's size).
-cx grows its one region, the guest break. `alloc_reset()` rewinds the first region and drops the
-chunks past it; a later spill maps a fresh, zeroed one.
+cx grows its one region, the guest break. `alloc_reset()` rewinds the first region and forgets the
+chunks past it — never unmapped, never re-issued — and a later spill maps a fresh, zeroed one.
 
 ### `alloc_reset()` invalidates everything
 
@@ -11249,10 +11251,9 @@ and there `CYRIUS_KERNEL` means what it means to `CYRIUS_TARGET_WIN=1 cycc` and 
 (through 6.7.20 it read none of them and wrote the plain image, rc 0, without a word). The count
 knobs (`CYRIUS_REGALLOC_*_CAP`, `CYRIUS_DCE_CAP`, `CYRIUS_DSE_CAP`) read the value's leading digits
 on `cycc`, `cycc.exe` and the x86_64 macOS compiler (`2x` is 2; no sign is read, so `-1` is 0 — unset
-keeps the uncapped default; through 6.7.20 a trailing byte above `9`, a letter or `:`, faulted
-`cycc`). The CLI
-reads its home and `TEMP`, and sets the variables it hands the compiler and a test
-(`CYRIUS_TEST_DIR`, …), through the same W calls.
+keeps the uncapped default; through 6.7.20 a byte above `9` — a letter or `:`, after the digits or in
+their place — faulted `cycc`). The CLI reads its home and `TEMP`, and sets the variables it hands the
+compiler and a test (`CYRIUS_TEST_DIR`, …), through the same W calls.
 
 > ⚠ Setting one from `cmd.exe`: write `set CYRIUS_STATS=1&& cycc.exe …` with **no
 > space before the `&&`**. `set VAR=1 & prog` puts a trailing space *in the value*,
