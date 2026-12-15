@@ -1,0 +1,295 @@
+# str_replace_all_one_pass.tcyr — 6.7.21: lib/regex.cyr's str_replace_all replaces in ONE pass over its input
+# (stdlib pass P1 bite 6, roadmap § 6.7.21; 6.7.21's agent defaults a4 and a5).
+#
+# Through 6.7.20 str_replace_all repeated str_replace (replace-first) until the string stopped changing. Three
+# consequences, each pinned below:
+#   - a replacement that made a new match was replaced again: ("aab", "ab", "b") gave "b" (a4: "ab");
+#   - a call never ended when every round makes a match again — `new` containing `old` ("xa", "a", "aa"), an
+#     empty `old` ("abc", "", "-"), or a chain where neither holds ("aab", "ab", "bbaa"): each round copied
+#     the whole string, until an allocation was refused and str_eq read the 0 it got (SIGSEGV, exit 139, in
+#     seconds under `ulimit -v 1G`);
+#   - 8 KB of a -> b took 8,192 rounds and 67,305,472 B of heap (~200 ms).
+# Now: the non-overlapping matches, left to right (find_all's, without overlap), are counted, the result is
+# allocated once at its size plus a NUL, and copied. An empty `old` returns the input itself (a5, str_split's
+# empty-separator rule); no match, or `old` equal to `new`, returns the input itself, as before.
+# The differential group checks every answer against a byte-loop one-pass reference.
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/regex.cyr"
+include "lib/chrono.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# A Str over an 8-aligned NUL-terminated heap copy of the n bytes at p.
+fn _rh(p, n): i64 {
+    var b = alloc(n + 1);
+    memcpy(b, p, n);
+    store8(b + n, 0);
+    return str_new(b, n);
+}
+
+# A Str over a heap copy of C string c.
+fn _rs(c): i64 { return _rh(c, strlen(c)); }
+
+# 1 when Str r holds exactly the bytes of C string want and is NUL-terminated at its length.
+fn _is(r, want): i64 {
+    if (r == 0) { return 0; }
+    var n = strlen(want);
+    if (str_len(r) != n) { return 0; }
+    if (memeq(str_data(r), want, n) != 1) { return 0; }
+    if (load8(str_data(r) + n) != 0) { return 0; }
+    return 1;
+}
+
+# str_replace_all over heap copies of three C strings.
+fn _ra(s, o, n): i64 { return str_replace_all(_rs(s), _rs(o), _rs(n)); }
+
+# ---- the shapes that never ended (6.7.20: SIGSEGV, exit 139, after exhausting memory) ----
+
+test_group("new contains old: one pass, then done");
+assert_eq(_is(_ra("xa", "a", "aa"), "xaa"), 1, "(xa, a, aa) -> xaa");
+assert_eq(_is(_ra("a", "a", "ba"), "ba"), 1, "(a, a, ba) -> ba");
+assert_eq(_is(_ra("ab", "b", "bb"), "abb"), 1, "(ab, b, bb) -> abb");
+assert_eq(_is(_ra("bab", "a", "aaa"), "baaab"), 1, "(bab, a, aaa) -> baaab");
+assert_eq(_is(_ra("aXa", "a", "<a>"), "<a>X<a>"), 1, "(aXa, a, <a>) -> <a>X<a>");
+
+test_group("the endless chain without new containing old: (aab, ab, bbaa)");
+assert_eq(_is(_ra("aab", "ab", "bbaa"), "abbaa"), 1, "(aab, ab, bbaa) -> abbaa");
+
+test_group("an empty old: the input itself (a5)");
+var e1 = _rs("abc");
+assert_eq(str_replace_all(e1, _rs(""), _rs("-")), e1, "(abc, \"\", -) is the input");
+assert_eq(str_replace_all(e1, _rs(""), _rs("")), e1, "(abc, \"\", \"\") is the input");
+var e2 = _rs("");
+assert_eq(str_replace_all(e2, _rs(""), _rs("x")), e2, "(\"\", \"\", x) is the input");
+assert_eq(str_replace_all(e2, _rs(""), _rs("")), e2, "(\"\", \"\", \"\") is the input");
+# A zero-length view whose bytes past its length spell "a": still empty.
+assert_eq(str_replace_all(e1, str_new("abc", 0), _rs("-")), e1, "a zero-length view of abc is empty");
+assert_eq(_is(e1, "abc"), 1, "the input is untouched");
+
+# ---- a4: replaced text is never searched again ----
+
+test_group("a replacement that makes a match is not searched again (a4)");
+assert_eq(_is(_ra("aab", "ab", "b"), "ab"), 1, "(aab, ab, b) -> ab (6.7.20: b)");
+assert_eq(_is(_ra("abb", "ab", "a"), "ab"), 1, "(abb, ab, a) -> ab (6.7.20: a)");
+assert_eq(_is(_ra("aaab", "ab", "b"), "aab"), 1, "(aaab, ab, b) -> aab (6.7.20: b)");
+assert_eq(_is(_ra("abcbc", "bc", "c"), "acc"), 1, "(abcbc, bc, c) -> acc");
+
+test_group("matches are taken left to right and never overlap");
+assert_eq(_is(_ra("aaa", "aa", "b"), "ba"), 1, "(aaa, aa, b) -> ba");
+assert_eq(_is(_ra("aaaa", "aa", "b"), "bb"), 1, "(aaaa, aa, b) -> bb");
+assert_eq(_is(_ra("aaaaa", "aa", ""), "a"), 1, "(aaaaa, aa, \"\") -> a");
+assert_eq(_is(_ra("abababa", "aba", "X"), "XbX"), 1, "(abababa, aba, X) -> XbX");
+
+# ---- what did not change ----
+
+test_group("no match, or old equal to new: the input itself");
+var u1 = _rs("hello world");
+assert_eq(str_replace_all(u1, _rs("xyz"), _rs("abc")), u1, "no match");
+assert_eq(str_replace_all(u1, _rs("hello world!"), _rs("x")), u1, "old longer than the input");
+assert_eq(str_replace_all(u1, _rs("o"), _rs("o")), u1, "old equal to new (two copies), with matches");
+assert_eq(str_replace_all(u1, u1, u1), u1, "all three the same Str");
+assert_eq(_is(u1, "hello world"), 1, "the input is untouched");
+
+test_group("shapes");
+assert_eq(_is(_ra("aXbXc", "X", "_"), "a_b_c"), 1, "regex.tcyr's row: (aXbXc, X, _) -> a_b_c");
+assert_eq(_is(_ra("a-b-c", "-", ""), "abc"), 1, "deleting: (a-b-c, -, \"\") -> abc");
+assert_eq(_is(_ra("abc", "abc", ""), ""), 1, "the whole input deleted: an empty, NUL-terminated result");
+assert_eq(_is(_ra("abc", "abc", "xyzw"), "xyzw"), 1, "the whole input replaced");
+assert_eq(_is(_ra("ab..ab", "ab", "Q"), "Q..Q"), 1, "at the start and at the end");
+assert_eq(_is(_ra("..", ".", "abc"), "abcabc"), 1, "every byte a match");
+var w1 = _rs("hello world");
+var w2 = str_replace_all(w1, _rs("o"), _rs("0"));
+assert_eq(_is(w2, "hell0 w0rld"), 1, "(hello world, o, 0)");
+assert_eq(_is(w1, "hello world"), 1, "the input is untouched");
+assert_neq(str_data(w2), str_data(w1), "the result is its own buffer");
+
+test_group("the result is NUL-terminated in reused memory (a fresh heap block reads zero anyway)");
+var ns = _rs("abcabcabc");
+var nb = _rs("b");
+var ne = _rs("");
+var nal = arena_allocator(4096);
+alloc_push(nal);
+memset(alloc(256), 255, 256);
+reset_via(nal);
+var nr = str_replace_all(ns, nb, ne);
+alloc_pop();
+assert_eq(_is(nr, "acacac"), 1, "(abcabcabc, b, \"\") over 0xFF bytes -> acacac and its NUL");
+
+test_group("bytes, not C strings: NULs inside, and nothing past a view's length");
+var zs = alloc(8);
+memcpy(zs, "a?b?c", 6);
+store8(zs + 1, 0);
+store8(zs + 3, 0);
+var zo = alloc(8);
+store8(zo, 0);
+var zr = str_replace_all(str_new(zs, 5), str_new(zo, 1), _rs("--"));
+assert_eq(_is(zr, "a--b--c"), 1, "(a\\0b\\0c, \\0, --) -> a--b--c");
+# A view of the first 3 bytes of "aXbXc": the X at 3 is past its length.
+var vr = str_replace_all(str_new("aXbXc", 3), _rs("X"), _rs("__"));
+assert_eq(_is(vr, "a__b"), 1, "a 3-byte view of aXbXc: (aXb, X, __) -> a__b");
+var vr2 = str_replace_all(str_new("aXbXc", 3), _rs("bX"), _rs("!"));
+assert_eq(str_len(vr2), 3, "a match running past a view's length is not a match");
+
+test_group("a result that cannot be allocated: 0, and nothing copied");
+# new's length is ALLOC_MAX (its data is a 4-byte buffer: a copy would read far past it and fault).
+var big = str_new(str_data(_rs("abcd")), ALLOC_MAX);
+assert_eq(str_replace_all(_rs("xax"), _rs("a"), big), 0, "a result past ALLOC_MAX: 0");
+# count x growth past i64: refused before the product could wrap to a small size.
+var huge = str_new(str_data(_rs("abcd")), 1 << 62);
+assert_eq(str_replace_all(_rs("aaaa"), _rs("a"), huge), 0, "4 x 2^62 bytes: 0, not a wrapped size");
+
+# ---- the differential: random inputs against a byte-loop one-pass reference ----
+
+var _seed = 0x2545F4914F6CDD1D;
+fn _rnd(n): i64 {
+    _seed = _seed ^ (_seed << 13);
+    _seed = _seed ^ (_seed >> 7);
+    _seed = _seed ^ (_seed << 17);
+    return (_seed >> 1) % n;
+}
+
+# Fill n bytes at p from a 3-byte alphabet: 'a', 'b' and a NUL (one in 8).
+fn _fill(p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var c = 97 + _rnd(2);
+        if (_rnd(8) == 0) { c = 0; }
+        store8(p + i, c);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 when the ol bytes at o equal the bytes at s + i (i + ol <= sl), else 0.
+fn _ref_at(s, sl, i, o, ol): i64 {
+    if (i + ol > sl) { return 0; }
+    var k = 0;
+    while (k < ol) {
+        if (load8(s + i + k) != load8(o + k)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The reference: one pass, left to right, byte by byte; writes into out, returns the length.
+fn _ref_replace(s, sl, o, ol, n, nl, out): i64 {
+    var i = 0;
+    var d = 0;
+    while (i < sl) {
+        if (_ref_at(s, sl, i, o, ol) == 1) {
+            memcpy(out + d, n, nl);
+            d = d + nl;
+            i = i + ol;
+        } else {
+            store8(out + d, load8(s + i));
+            d = d + 1;
+            i = i + 1;
+        }
+    }
+    return d;
+}
+
+# One random case: 2 when str_replace_all differs from the reference; when it agrees, 1 when the
+# reference replaced something and 0 when it left the input as it was.
+fn _diff_case(sl, ol, nl): i64 {
+    var sp = alloc(sl + 1);
+    var op = alloc(ol + 1);
+    var np = alloc(nl + 1);
+    _fill(sp, sl);
+    _fill(op, ol);
+    _fill(np, nl);
+    # Half the time plant old somewhere in s, so most cases match.
+    if (_rnd(2) == 0) {
+        if (ol <= sl) { memcpy(sp + _rnd(sl - ol + 1), op, ol); }
+    }
+    var out = alloc(sl * (nl + 1) + 1);
+    var rl = _ref_replace(sp, sl, op, ol, np, nl, out);
+    var s = str_new(sp, sl);
+    var r = str_replace_all(s, str_new(op, ol), str_new(np, nl));
+    if (r == 0) { return 2; }
+    var same = 0;
+    if (rl == sl) { if (memeq(out, sp, sl) == 1) { same = 1; } }
+    if (same == 1) {
+        if (r != s) { return 2; }
+        return 0;
+    }
+    if (str_len(r) != rl) { return 2; }
+    if (memeq(str_data(r), out, rl) != 1) { return 2; }
+    if (load8(str_data(r) + rl) != 0) { return 2; }
+    return 1;
+}
+
+test_group("differential: 4,000 random cases against a byte-loop one-pass reference");
+var dkind: i64[3];
+dkind[0] = 0;
+dkind[1] = 0;
+dkind[2] = 0;
+var dn = 0;
+while (dn < 4000) {
+    var dk = _diff_case(_rnd(41), 1 + _rnd(4), _rnd(6));
+    dkind[dk] = dkind[dk] + 1;
+    dn = dn + 1;
+}
+assert_eq(dkind[2], 0, "cases that differ from the reference");
+assert_gte(dkind[1], 2000, "cases the reference replaced in (the differential is not vacuous)");
+assert_gte(dkind[0], 200, "cases the reference left as they were (the input itself)");
+
+# ---- O(input + output): one buffer at the result's size ----
+
+# An 8 KB Str of byte c.
+fn _rep8k(c): i64 {
+    var p = alloc(8193);
+    memset(p, c, 8192);
+    store8(p + 8192, 0);
+    return str_new(p, 8192);
+}
+
+test_group("8 KB of a -> b: one buffer of the result's size (6.7.20: 67,305,472 B)");
+var a8 = _rep8k(97);
+var sa = _rs("a");
+var sb = _rs("b");
+var h0 = alloc_used();
+var r8 = str_replace_all(a8, sa, sb);
+var grown = alloc_used() - h0;
+assert_eq(str_len(r8), 8192, "8,192 bytes");
+var d8 = str_data(r8);
+assert_eq(memchr(d8, 97, 8192), 0 - 1, "no a left");
+assert_eq(load8(str_data(r8) + 8191), 98, "the last byte is b");
+assert_lte(grown, 2 * 8192, "heap taken <= 2x the result");
+assert_gte(grown, 8193, "heap taken holds the result and its NUL");
+
+test_group("8 KB of a -> aa (new contains old): 16 KB in one buffer");
+var h1 = alloc_used();
+var r16 = str_replace_all(a8, sa, _rs("aa"));
+var grown16 = alloc_used() - h1;
+assert_eq(str_len(r16), 16384, "16,384 bytes");
+var d16 = str_data(r16);
+assert_eq(memchr(d16, 98, 16384), 0 - 1, "only a");
+assert_lte(grown16, 2 * 16384, "heap taken <= 2x the result");
+
+test_group("8 KB of a -> b in under 10 ms (min of 5; 6.7.20: ~200 ms)");
+#ifdef CYRIUS_TARGET_CX
+var _skip_cx = "  SKIP (cx): an interpreter's time says nothing about the algorithm: the heap rows above do\n";
+syscall(1, 1, _skip_cx, strlen(_skip_cx));
+#endif
+#ifndef CYRIUS_TARGET_CX
+var best = 0 - 1;
+var tk = 0;
+while (tk < 5) {
+    var t0 = clock_now_ns();
+    var rt = str_replace_all(a8, sa, sb);
+    var dt = clock_now_ns() - t0;
+    if (str_len(rt) != 8192) { dt = 1000000000; }
+    if (best < 0) { best = dt; }
+    if (dt < best) { best = dt; }
+    tk = tk + 1;
+}
+assert_lt(best, 10000000, "8 KB of a -> b, best of 5, in ns");
+#endif
+
+var r = assert_summary();

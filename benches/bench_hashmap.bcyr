@@ -1,5 +1,15 @@
-# bench_hashmap.cyr — hashmap microbenchmarks
+# bench_hashmap.bcyr — hashmap microbenchmarks
 # Tier 2: data structure performance
+#
+# ⛔ 6.7.21 (stdlib pass P0) — THE LOOKUP ROWS TIMED A MISS. The map was filled from ONE stack
+# buffer (`var kbuf[8]`, rewritten for each key), and `map_set` keeps the key POINTER, so every
+# entry aliased one buffer that ended holding "key9": `map_has(_map, "key5")` answered 0 in 5 of
+# 5 runs and `map_count` was 7, 8 or 9 depending on the per-process seed. lookup_hit and has
+# timed a seed-dependent miss (52-82 ns over six runs), lookup_miss 28-125 ns. Every key now owns
+# its own 8-aligned slot in one table, the three lookup rows rotate over all 1,024 present keys
+# (and 1,024 absent ones), and a row whose answer is wrong exits 1 instead of reporting a time.
+# The CSV's hashmap/lookup_hit, has and lookup_miss rows up to 6.7.20 are that broken row.
+# CHANGELOG [6.7.21]
 
 include "lib/string.cyr"
 include "lib/str.cyr"
@@ -12,6 +22,30 @@ include "lib/bench.cyr"
 
 var _map = 0;
 
+# The key table: _HM_NKEYS present keys "k0000".."k1023" (value = index + 1), then as many absent
+# ones "k1024".."k2047", each in its own _HM_STRIDE-byte slot. ⚠ The stride is the repair:
+# tests/gates/toolchain/bench_rows_pass_and_check.sh sets it to 0 — every key one borrowed buffer,
+# the filed shape — and requires this bench to exit non-zero. The rotation is a mask, not a `%`:
+# an integer divide per op would be timed with the lookup.
+var _HM_STRIDE = 8;
+var _HM_NKEYS = 1024;
+var _HM_MASK = 1023;
+var _keys = 0;
+var _hit_i = 0;
+var _miss_i = 0;
+var _bad = 0;
+
+# Write "k" and `i` as four decimal digits, NUL-terminated, at p (6 bytes).
+fn _hm_key_text(p, i): i64 {
+    store8(p, 107);
+    store8(p + 1, 48 + (i / 1000) % 10);
+    store8(p + 2, 48 + (i / 100) % 10);
+    store8(p + 3, 48 + (i / 10) % 10);
+    store8(p + 4, 48 + i % 10);
+    store8(p + 5, 0);
+    return 0;
+}
+
 fn work_insert_10() {
     var m = map_new();
     map_set(m, "key0", 0); map_set(m, "key1", 1);
@@ -19,21 +53,28 @@ fn work_insert_10() {
     map_set(m, "key4", 4); map_set(m, "key5", 5);
     map_set(m, "key6", 6); map_set(m, "key7", 7);
     map_set(m, "key8", 8); map_set(m, "key9", 9);
+    if (map_count(m) != 10) { _bad = 1; }
     return 0;
 }
 
 fn work_lookup_hit() {
-    map_get(_map, "key5");
+    var i = _hit_i;
+    _hit_i = (i + 1) & _HM_MASK;
+    if (map_get(_map, _keys + i * _HM_STRIDE) != i + 1) { _bad = 1; }
     return 0;
 }
 
 fn work_lookup_miss() {
-    map_get(_map, "missing");
+    var i = _HM_NKEYS + _miss_i;
+    _miss_i = (_miss_i + 1) & _HM_MASK;
+    if (map_get(_map, _keys + i * _HM_STRIDE) != 0) { _bad = 1; }
     return 0;
 }
 
 fn work_has() {
-    map_has(_map, "key5");
+    var i = _hit_i;
+    _hit_i = (i + 1) & _HM_MASK;
+    if (map_has(_map, _keys + i * _HM_STRIDE) != 1) { _bad = 1; }
     return 0;
 }
 
@@ -42,7 +83,28 @@ fn work_delete() {
     map_set(m, "a", 1);
     map_set(m, "b", 2);
     map_set(m, "c", 3);
-    map_delete(m, "b");
+    if (map_delete(m, "b") != 1) { _bad = 1; }
+    return 0;
+}
+
+# A wrong answer, or a setup that could not be made: `FAIL: <what>: <why>` on stderr and 1, so
+# `cyrius bench`, bench-history and tests/gates/toolchain/bench_rows_pass_and_check.sh see a failure
+# instead of a time for the wrong work.
+fn _fail(what, why): i64 {
+    sys_write(2, "FAIL: ", 6);
+    sys_write(2, what, strlen(what));
+    sys_write(2, ": ", 2);
+    sys_write(2, why, strlen(why));
+    sys_write(2, "\n", 1);
+    return 1;
+}
+
+# Time `fp` n times as row `name` onto `all`; 1 when the row's answers were wrong.
+fn _row(all, name, fp, n): i64 {
+    var b = bench_new(name);
+    bench_run(b, fp, n);
+    vec_push(all, b);
+    if (_bad != 0) { return _fail(name, "wrong result"); }
     return 0;
 }
 
@@ -50,40 +112,29 @@ var N = 10000;
 
 fn main() {
     alloc_init();
+    # ⚠ A FIXED SEED, as the hashmap .tcyr do (tests/tcyr/stdlib/hashmap_tombstones.tcyr): the
+    # per-process seed moves which keys share a probe run, and with it the miss row by 12-17 % from
+    # one process to the next (73-88 ns over 24 runs, load ~1.3); pinned, 9 of 10 processes held
+    # 77-81, so an A/B delta is the code's. lib/hashseed.cyr treats a non-zero `_hm_seed` as
+    # already drawn.
+    _hm_seed = 0x5DEECE66D;
 
-    # Pre-populate map for lookups
+    _keys = alloc(2 * _HM_NKEYS * 8);
+    if (_keys == 0) { return _fail("hashmap/setup", "the key table could not be allocated"); }
     _map = map_new();
     var i = 0;
-    while (i < 10) {
-        var kbuf[8];
-        memcpy(&kbuf, "key", 3);
-        store8(&kbuf + 3, 48 + i);
-        store8(&kbuf + 4, 0);
-        map_set(_map, &kbuf, i);
+    while (i < 2 * _HM_NKEYS) {
+        _hm_key_text(_keys + i * _HM_STRIDE, i);
+        if (i < _HM_NKEYS) { map_set(_map, _keys + i * _HM_STRIDE, i + 1); }
         i = i + 1;
     }
 
     var all = vec_new();
-
-    var b1 = bench_new("hashmap/insert_10");
-    bench_run(b1, &work_insert_10, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("hashmap/lookup_hit");
-    bench_run(b2, &work_lookup_hit, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("hashmap/lookup_miss");
-    bench_run(b3, &work_lookup_miss, N);
-    vec_push(all, b3);
-
-    var b4 = bench_new("hashmap/has");
-    bench_run(b4, &work_has, N);
-    vec_push(all, b4);
-
-    var b5 = bench_new("hashmap/delete");
-    bench_run(b5, &work_delete, N);
-    vec_push(all, b5);
+    if (_row(all, "hashmap/insert_10", &work_insert_10, N) != 0) { return 1; }
+    if (_row(all, "hashmap/lookup_hit", &work_lookup_hit, N) != 0) { return 1; }
+    if (_row(all, "hashmap/lookup_miss", &work_lookup_miss, N) != 0) { return 1; }
+    if (_row(all, "hashmap/has", &work_has, N) != 0) { return 1; }
+    if (_row(all, "hashmap/delete", &work_delete, N) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

@@ -1,0 +1,205 @@
+# bench_fs_io.bcyr — whole-file reads (lib/io.cyr) and the tree walk (lib/fs.cyr), over a private fixture
+#
+# 6.7.21 (stdlib pass P0): neither had a row. io/read_whole_<n> reads one file whole with
+# file_read_whole (a fresh buffer per call, as a caller pays); fs/find_files_128 walks a tree of
+# 21 directories and 128 files and keeps the 64 ".cyr" ones. Every fixture lives in a PRIVATE
+# directory this program makes (mode 0700, one mkdir that fails if the name exists: mkdtemp's
+# contract) under $TMPDIR or /tmp, never in the tree (tests/gates/toolchain/gates_never_write_tree.sh)
+# and never at a fixed shared name; it is removed before the report, a failure included. A wrong
+# length, byte or count exits 1. CHANGELOG [6.7.21]
+
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/chrono.cyr"
+include "lib/io.cyr"
+include "lib/fs.cyr"
+include "lib/bench.cyr"
+
+var _dir = 0;       # the private fixture directory
+var _f1m = 0;       # <dir>/whole_1m: 1,048,576 bytes, byte i = i & 255
+var _f4k = 0;       # <dir>/whole_4k: 4,096 bytes, same pattern
+var _tree = 0;      # Str <dir>/tree
+var _ext = 0;       # Str ".cyr"
+var _made = 0;      # vec of every path made, in creation order (removed in reverse)
+var _isdir = 0;     # vec: 1 where _made's entry is a directory
+var _bad = 0;
+
+# "<a><b>" on the heap.
+fn _cat2(a, b): i64 {
+    var la = strlen(a);
+    var lb = strlen(b);
+    var p = alloc(la + lb + 1);
+    memcpy(p, a, la);
+    memcpy(p + la, b, lb);
+    store8(p + la + lb, 0);
+    return p;
+}
+
+# The private directory: <TMPDIR or /tmp>/cyrius-bench-fsio-<pid>-<random>, made 0700 by a mkdir
+# that fails when the name exists, retried on a fresh name. 0 when none could be made.
+fn _priv_dir(): i64 {
+    var base = getenv("TMPDIR");
+    if (base == 0) { base = "/tmp"; }
+    if (load8(base) == 0) { base = "/tmp"; }
+    var tries = 0;
+    while (tries < 16) {
+        var sb = str_builder_new();
+        str_builder_add_cstr(sb, base);
+        str_builder_add_cstr(sb, "/cyrius-bench-fsio-");
+        str_builder_add_int(sb, sys_getpid());
+        str_builder_putc(sb, 45);
+        var r: i64[1];
+        store64(&r, 0);
+        sys_getrandom(&r, 8, 0);
+        str_builder_add_int(sb, (load64(&r) ^ clock_now_ns()) & 0x7FFFFFFFFFFF);
+        var p = str_data(str_builder_build(sb));
+        if (xmkdir(p, 448) == 0) { return p; }
+        tries = tries + 1;
+    }
+    return 0;
+}
+
+# Make directory `p` (recorded for removal); 0 on success.
+fn _mkdir(p): i64 {
+    if (xmkdir(p, 448) != 0) { return 1; }
+    vec_push(_made, p);
+    vec_push(_isdir, 1);
+    return 0;
+}
+
+# Write n bytes of `buf` to a new file `p` (recorded for removal); 0 on success.
+fn _mkfile(p, buf, n): i64 {
+    vec_push(_made, p);
+    vec_push(_isdir, 0);
+    if (file_write_all(p, buf, n) != n) { return 1; }
+    return 0;
+}
+
+# Remove everything made, files and directories, deepest first, then the private directory.
+fn _cleanup(): i64 {
+    if (_made != 0) {
+        var i = vec_len(_made) - 1;
+        while (i >= 0) {
+            if (vec_get(_isdir, i) == 1) { xrmdir(vec_get(_made, i)); }
+            else { xunlink(vec_get(_made, i)); }
+            i = i - 1;
+        }
+    }
+    if (_dir != 0) { xrmdir(_dir); }
+    return 0;
+}
+
+# The fixtures: the two whole-read files and tree/d0..d3/s0..s3 with 8 files each (f0..f7, the
+# even ones ".cyr", the odd ones ".txt"). 0 on success.
+fn _fixtures(): i64 {
+    var data = alloc(1048576);
+    if (data == 0) { return 1; }
+    var i = 0;
+    while (i < 1048576) { store8(data + i, i & 255); i = i + 1; }
+    _f1m = _cat2(_dir, "/whole_1m");
+    if (_mkfile(_f1m, data, 1048576) != 0) { return 1; }
+    _f4k = _cat2(_dir, "/whole_4k");
+    if (_mkfile(_f4k, data, 4096) != 0) { return 1; }
+    var tree = _cat2(_dir, "/tree");
+    if (_mkdir(tree) != 0) { return 1; }
+    _tree = str_from(tree);
+    var nm[8];
+    var d = 0;
+    while (d < 4) {
+        store8(&nm, 47); store8(&nm + 1, 100); store8(&nm + 2, 48 + d); store8(&nm + 3, 0);
+        var dp = _cat2(tree, &nm);
+        if (_mkdir(dp) != 0) { return 1; }
+        var s = 0;
+        while (s < 4) {
+            store8(&nm + 1, 115); store8(&nm + 2, 48 + s);
+            var sp = _cat2(dp, &nm);
+            if (_mkdir(sp) != 0) { return 1; }
+            var f = 0;
+            while (f < 8) {
+                var fname = "/f0.txt";
+                if (f % 2 == 0) { fname = "/f0.cyr"; }
+                var fp = _cat2(sp, fname);
+                store8(fp + strlen(sp) + 2, 48 + f);
+                if (_mkfile(fp, data, 64) != 0) { return 1; }
+                f = f + 1;
+            }
+            s = s + 1;
+        }
+        d = d + 1;
+    }
+    return 0;
+}
+
+fn work_read_whole_1m() {
+    var n: i64[1];
+    var p = file_read_whole(_f1m, &n);
+    if (p == 0) { _bad = 1; return 0; }
+    if (load64(&n) != 1048576) { _bad = 1; }
+    if (load8(p + 1048575) != 255) { _bad = 1; }
+    return 0;
+}
+
+fn work_read_whole_4k() {
+    var n: i64[1];
+    var p = file_read_whole(_f4k, &n);
+    if (p == 0) { _bad = 1; return 0; }
+    if (load64(&n) != 4096) { _bad = 1; }
+    if (load8(p + 4095) != 255) { _bad = 1; }
+    return 0;
+}
+
+fn work_find_files() {
+    var v = find_files(_tree, _ext);
+    if (vec_len(v) != 64) { _bad = 1; }
+    return 0;
+}
+
+# A wrong answer, or a setup that could not be made: `FAIL: <what>: <why>` on stderr and 1, so
+# `cyrius bench`, bench-history and tests/gates/toolchain/bench_rows_pass_and_check.sh see a failure
+# instead of a time for the wrong work.
+fn _fail(what, why): i64 {
+    sys_write(2, "FAIL: ", 6);
+    sys_write(2, what, strlen(what));
+    sys_write(2, ": ", 2);
+    sys_write(2, why, strlen(why));
+    sys_write(2, "\n", 1);
+    return 1;
+}
+
+# Time `fp` n times as row `name` onto `all`; 1 when the row's answers were wrong.
+fn _row(all, name, fp, n): i64 {
+    var b = bench_new(name);
+    bench_run(b, fp, n);
+    vec_push(all, b);
+    if (_bad != 0) { return _fail(name, "wrong result"); }
+    return 0;
+}
+
+fn _rows(all): i64 {
+    if (_fixtures() != 0) { return _fail("fs_io/setup", "a fixture could not be written"); }
+    if (_row(all, "io/read_whole_4k", &work_read_whole_4k, 2000) != 0) { return 1; }
+    if (_row(all, "io/read_whole_1m", &work_read_whole_1m, 20) != 0) { return 1; }
+    if (_row(all, "fs/find_files_128", &work_find_files, 50) != 0) { return 1; }
+    return 0;
+}
+
+fn main() {
+    alloc_init();
+    _made = vec_new();
+    _isdir = vec_new();
+    _ext = str_from(".cyr");
+    _dir = _priv_dir();
+    if (_dir == 0) { return _fail("fs_io/setup", "no private directory could be made"); }
+    var all = vec_new();
+    var rc = _rows(all);
+    _cleanup();
+    if (rc != 0) { return 1; }
+    bench_report_all(all);
+    return 0;
+}
+var exit_code = main();
+syscall(60, exit_code);

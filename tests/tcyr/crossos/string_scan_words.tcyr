@@ -1,0 +1,1348 @@
+# string_scan_words.tcyr — 6.7.21: lib/string.cyr's word-at-a-time scanners against byte-loop references, at
+# every start offset mod 8, and at guard pages (stdlib pass P1, roadmap § 6.7.21).
+#
+# strlen (issues/2026-11-04-unaligned-literals-make-strlen-cost-layout-dependent.md). Through 6.7.20 strlen
+# walked BYTES to the next 8-byte boundary before reading words, so the same 13-byte string cost 1.7x more at
+# offset 1 than at offset 0 (cycc packs literals unaligned). It now reads the 8-aligned word holding s, forces
+# the word's bytes BEFORE s to 0xFF, and finds the NUL's index in the hit word by a multiply. What can go wrong
+# is exactly what these rows pin:
+#   - the bytes before s in its word are not masked: a NUL there ends the string before it starts;
+#   - the mask is a byte short or long (s & 7 bytes, no more): a NUL at s, or a 0x01 next to it, is misread;
+#   - the index of the NUL is wrong for some byte of the word, or a borrow from a lower zero flags a 0x01 above
+#     it (the LOWEST flag must win);
+#   - a read leaves the words the string occupies: the guard rows put the NUL as the LAST byte before a
+#     PROT_NONE page, and s on the FIRST bytes after one (the masked word read must stay on s's page).
+# Why in crossos/: the guard is 64 KiB (a whole page at 4 / 16 / 64 KiB: ecb's pages are 16K), as
+# derive_from_json_str_unterminated.tcyr places it, so its meaning is the host's. On Windows cyr_mprotect
+# declines (-38) and on cx / agnos cyr_mmap refuses (-1): there the guard rows check values only (SKIP by name).
+#
+# Mutations (2026-12-14, a scratch copy of lib/ with one change to strlen, this file rebuilt; the 6.7.20
+# strlen passes every row): the mask dropped, or one byte short (`>> 8`) -> the sweep RED (2,107 cases: a NUL
+# just below s) and the literal rows; one byte long (`* 256`) -> the sweep RED (32 cases), "" -> 8, then
+# SIGSEGV at the upper guard; the lowest flag not isolated (`z & (0 - z)` dropped), or the HIGHEST flag kept
+# -> the sweep RED (8,428 cases) and the lower-guard row; an extra read of the word below a (`load64(a - 8)`)
+# -> SIGSEGV at the lower guard (exit 139); an extra read of the word after the loop's (`load64(a + 8)`) ->
+# SIGSEGV at the upper guard.
+#
+# memeq (stdlib pass P1). Through 6.7.20 a byte loop. Now the first bytes are compared alone (a mismatch there
+# costs what it did), then x86 / cx / PE compare unaligned words while both operands are 8+ bytes from the end
+# of their 4 KiB pages (bytes across a page end) and ONE word overlapping the last (n 4..7: two overlapping
+# 4-byte loads when both ranges lie in one page; else bytes); aarch64 compares aligned words only (the MMU-off
+# rule): the word holding a with its bytes below a shifted out and the last word masked when a and b are equal
+# mod 8, b merged from two aligned words when they are not (from 16 bytes; bytes below). The byte loop STOPPED
+# AT THE FIRST DIFFERENCE, and callers rely on it: the derive reader's `memeq(json + p, "true", 4)` runs n past
+# a NUL that is a page's last byte (derive_from_json_str_unterminated.tcyr faulted under a first cut that read
+# whole words regardless). So no load may reach a page the byte loop would not. The rows: every offset pair 0-7
+# x 0-7, every length 0-300, the bytes just outside both ranges DIFFERENT (a's below are 0x00, b's 0xFF, b's
+# byte at n flipped), the data full of NULs (memeq must not stop at one), one byte flipped at every position
+# (n <= 64) or at the head / middle / tail positions; ranges ending at a guard page and starting after one; and
+# n running past a range that ends at a guard, its bytes differing before the guard (both orders).
+# Mutations (2026-12-14, a scratch copy of lib/; the 6.7.20 byte loop passes every row): x86 — the overlapping
+# last word dropped (37,120 wrong), read one byte further (16,384 wrong, then SIGSEGV), the second 4-byte load
+# dropped (384), the word loop's compare dropped (183,680 wrong, then SIGSEGV), the bytes after the first
+# started at 2 (128 wrong, then SIGSEGV), the first-byte test inverted (19,392), the page-end byte step's compare
+# dropped, the small-n, word-loop or last-word page test dropped, the word loop's page end one byte late, or a
+# read of the byte below a (each SIGSEGV at a guard); aarch64 (qemu-aarch64) — the head shift dropped (2,100),
+# the head mask dropped (21), the tail mask a byte long (2,662), the merge shifting v by sh instead of 64 - sh
+# (13,680), the byte tail dropped after the merge (31,080), the short misaligned bytes started at 2 (784 wrong,
+# then SIGSEGV), one more aligned word read in the merge, or its upper word read before the lower word's bytes
+# compared at a page start (each SIGSEGV).
+#
+# streq (stdlib pass P1). Through 6.7.20 strlen twice, then memeq: three passes. Now one: x86 / cx / PE compare
+# unaligned words while both strings are 8+ bytes from a 4 KiB page end (else a byte step), a word holding a's
+# NUL compared only through it (the mask from the zero test's LOWEST flag); aarch64 compares aligned words when
+# a and b are equal mod 8 (the bytes before them forced to 0xFF in both), a byte loop when not. The rows: every
+# offset pair, every length 0-300, the bytes below a NUL-filled and below b 0xFF, the bytes after the NULs
+# different (0x01 after a's: a borrow source), b or a one byte longer, b's byte flipped / b ending / a ending
+# at every position (n <= 40) or at 0, 7, n / 2, n - 1; NULs as a guard page's last byte (both strings at a
+# guard, or one), strings on the first bytes after a guard. Mutations (2026-12-14; 6.7.20's streq passes every
+# row): x86 — the mask through the NUL dropped (16,896 wrong), the mask from the highest flag (14,528), the
+# word's inequality test dropped (190,976 wrong, then SIGSEGV), the page test dropped, a byte late, or tested
+# on a alone, or the byte step's NUL test dropped (each SIGSEGV at the guard); aarch64 — the mask of the bytes
+# before a dropped or a byte short (2,107), the mask through the NUL dropped (2,107), the word's inequality or
+# the byte loop's NUL test dropped (wrong, then SIGSEGV), the aligned arm for every pair (SIGSEGV at a guard).
+#
+# memchr / strchr (stdlib pass P1). Through 6.7.20 byte loops. Now, on every target, aligned words from the one
+# holding s, XORed with c in every byte, the bytes before s forced non-zero, the lowest flag's index by a
+# multiply; memchr reads no word past s + n - 1 and drops a hit at or past n; strchr tests the NUL and c in the
+# same word; c outside 0..255 (and c == 0 for strchr) answers -1 without a scan. The rows: every offset 0-7,
+# every n / length 0-300, c in the 8 bytes below s and from s + n (or after the NUL) up, each byte equal to c in
+# the data turned into c ^ 1 (the XOR test's borrow source) — c at every position (n <= 40) or at the head /
+# middle / tail positions — for c in 0x00 (memchr), 0x01, 0x7F, 0x80, 0xFF, 'A', 'z'; every c 0-255 against a
+# permutation of the bytes; c +- 256, -1, n <= 0; ranges / strings ending at a guard page, n running past a
+# guard with the hit before it, s on the first bytes after one. Mutations (2026-12-14; 6.7.20's strchr passes
+# every row, 6.7.20's memchr every row but `memchr(0, 300, 100)`, which it scanned and faulted on): memchr — the
+# mask of the bytes before s dropped (154,700 wrong) or a byte short (142,100), the read bound dropped or one
+# word late (SIGSEGV at the guard), the hit-past-n test dropped (14,700), the highest flag taken (14,805), the
+# c range test dropped (3,583 wrong, then SIGSEGV); strchr — the mask dropped (132,636), OR'd before the XOR
+# (22,106: c 0xFF matched before s), the NUL test dropped (wrong, then SIGSEGV), the c test dropped (112,536),
+# the byte check at the hit dropped (14,448), c == 0 let through (strchr(s, 0) -> the NUL's index), the highest
+# flag taken (wrong, then SIGSEGV).
+#
+# The substring searchers (stdlib pass P1). Through 6.7.20 strstr, str_contains / str_contains_cstr /
+# str_index_of_cstr, str_split's Str separator, find_all and str_replace each ran memeq (or a byte loop) at every
+# position; now one private _mem_find tests a position whose byte is the needle's first and lets memchr find the next
+# one past a position that is not; str_index_of is _mem_chr8 (8 bytes, then memchr), str_split's byte separator is
+# one byte loop that hands a field to memchr's words once it has gone 8 bytes (the threshold doubling when memchr's
+# hit was near), str_last_index_of tests the first byte before memeq. The rows: random haystacks 0-72 and needles
+# 0-11 over a, b, c, 0x01, 0x80 (partial matches everywhere), planted at random and at the end, at offsets that vary
+# with the lengths, every searcher against a byte-loop reference (find_all overlapping, str_split never overlapping
+# and tiling the input, an empty needle found at 0 / at the length for str_last_index_of / inserted at 0 by
+# str_replace); the shapes the contracts name; a Str view whose needle lies just past its length; a Str ending at a
+# guard page with no NUL. Mutations (2026-12-14; the 6.7.20 searchers pass every row, given a byte-loop _mem_find):
+# _mem_find — the next candidate one byte early (8,329 wrong) or the last one missed (7,081), the candidate test
+# dropped (9,518), memeq dropped (19,014) or a byte short (4,802), an empty needle -1 (10,150); find_all not
+# overlapping (a vec overflow); str_split's Str path resuming one byte past the hit (3,828), its byte path's field
+# one byte long (22,613), its tail dropped after a final separator (1,370), its far hit one byte late (9,695),
+# memchr's range one byte short (87) or started a byte late (3,717); str_last_index_of comparing the rest one byte
+# early (1,404) or an empty needle -1 (219); str_index_of one byte short (26); str_replace's tail one byte short
+# (1,210); str_contains_cstr reading one byte past the Str (SIGSEGV at the guard); _mem_chr8's far hit one byte late
+# (116,928).
+
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/mmap.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/regex.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+# The reference: a plain byte loop.
+fn _sw_ref_len(s) {
+    var n = 0;
+    while (load8(s + n) != 0) { n = n + 1; }
+    return n;
+}
+
+# The string's bytes: a cycle that holds the SWAR test's awkward values (0x01 and 0x80 / 0x81 / 0xFF: no
+# zero, but each sets one of the test's two terms) between ASCII ones.
+var _sw_fill = alloc(16);
+store64(_sw_fill, 0x7F81FF8001614101);
+store64(_sw_fill + 8, 0x0201807A20FE0130);
+
+# Lays out at s: `pre` in each of the 8 bytes below s, then 320 bytes of _sw_fill from phase f (no NUL).
+fn _sw_lay(s, f, pre) {
+    var j = 1;
+    while (j <= 8) { store8(s - j, pre); j = j + 1; }
+    j = 0;
+    while (j < 320) { store8(s + j, load8(_sw_fill + ((f + j) & 15))); j = j + 1; }
+    return s;
+}
+
+# Ends the string at s + n: a NUL, then `post` in the 9 bytes after it.
+fn _sw_end(s, n, post) {
+    store8(s + n, 0);
+    var j = 1;
+    while (j <= 9) { store8(s + n + j, post); j = j + 1; }
+    return s;
+}
+
+# Puts _sw_lay's bytes (phase f) back over s[n, n + 10).
+fn _sw_unend(s, n, f) {
+    var j = n;
+    while (j <= n + 9) { store8(s + j, load8(_sw_fill + ((f + j) & 15))); j = j + 1; }
+    return s;
+}
+
+test_group("strlen: every start offset 0-7, every length 0-300, the bytes around the string varied");
+var _sw_buf = alloc(512);
+var _sw_cases = 0;
+var _sw_bad = 0;
+var _sw_badref = 0;
+var _sw_off = 0;
+while (_sw_off < 8) {
+    var _sw_v = 0;
+    while (_sw_v < 4) {
+        # v 0: NULs below s and after the NUL (the mask's case); 1: 0x01 below and after (a borrow source
+        # next to the string); 2: 0x80 below, 0x01 after; 3: 0xFF below, NULs after. The byte before the NUL
+        # takes each of _sw_fill's 16 values as n moves.
+        var _sw_pre = 0;
+        var _sw_post = 0;
+        if (_sw_v == 1) { _sw_pre = 1; _sw_post = 1; }
+        if (_sw_v == 2) { _sw_pre = 128; _sw_post = 1; }
+        if (_sw_v == 3) { _sw_pre = 255; }
+        var _sw_s = _sw_lay(_sw_buf + 16 + _sw_off, _sw_v, _sw_pre);
+        var _sw_n = 0;
+        while (_sw_n <= 300) {
+            _sw_end(_sw_s, _sw_n, _sw_post);
+            var _sw_got = strlen(_sw_s);
+            if (_sw_got != _sw_n) { _sw_bad = _sw_bad + 1; }
+            if (_sw_got != _sw_ref_len(_sw_s)) { _sw_badref = _sw_badref + 1; }
+            _sw_unend(_sw_s, _sw_n, _sw_v);
+            _sw_cases = _sw_cases + 1;
+            _sw_n = _sw_n + 1;
+        }
+        _sw_v = _sw_v + 1;
+    }
+    _sw_off = _sw_off + 1;
+}
+assert_eq(_sw_bad, 0, "strlen == the length placed, in every case");
+assert_eq(_sw_badref, 0, "strlen == the byte-loop reference, in every case");
+assert_eq(_sw_cases, 8 * 301 * 4, "the sweep ran every case (8 offsets x 301 lengths x 4 surroundings)");
+
+test_group("strlen: literals, wherever cycc packed them");
+assert_eq(strlen(""), 0, "\"\" -> 0");
+assert_eq(strlen("x"), 1, "\"x\" -> 1");
+assert_eq(strlen("ab"), 2, "\"ab\" -> 2");
+assert_eq(strlen("prompt-hash-1"), 13, "\"prompt-hash-1\" -> 13 (the filed bench's key)");
+assert_eq(strlen("http://localhost:11434"), 22, "\"http://localhost:11434\" -> 22");
+assert_eq(strlen("\x01\x80\xff\x7f"), 4, "\"\\x01\\x80\\xff\\x7f\" -> 4");
+
+# The guard: 64 KiB PROT_NONE, 64 KiB readable, 64 KiB PROT_NONE. cx and agnos have no mmap (cyr_mmap refuses,
+# -1, by design: lib/mmap.cyr), Windows has no mprotect (-38): there the same rows run unguarded, values only.
+test_group("strlen at guard pages: the NUL as the last byte before one, s on the first bytes after one");
+var _sw_nomap = 0;
+#ifdef CYRIUS_TARGET_CX
+_sw_nomap = 1;
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+_sw_nomap = 1;
+#endif
+var _sw_g = 0;
+if (_sw_nomap == 1) {
+    var _sw_m = cyr_mmap(0, 196608, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+    assert_eq(_sw_m, 0 - 1, "cyr_mmap refuses on cx / agnos (-1): why there is no guard page");
+    _sw_g = alloc(196608);
+    assert_gt(_sw_g, 0, "the rows' memory (alloc)");
+    var _sw_skip1 = "  SKIP (cx / agnos): no mmap, so no PROT_NONE guard page: the rows check values only\n";
+    sys_write(1, _sw_skip1, strlen(_sw_skip1));
+} else {
+    _sw_g = cyr_mmap(0, 196608, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+    assert_gt(_sw_g, 0, "guard mapping");
+    #ifndef CYRIUS_TARGET_WIN
+    assert_eq(cyr_mprotect(_sw_g, 65536, 0), 0, "the lower guard PROT_NONE");
+    assert_eq(cyr_mprotect(_sw_g + 131072, 65536, 0), 0, "the upper guard PROT_NONE");
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    var _sw_skip2 = "  SKIP (windows): no PROT_NONE guard page (cyr_mprotect declines): the rows check values only\n";
+    sys_write(1, _sw_skip2, strlen(_sw_skip2));
+    var _sw_mp = cyr_mprotect(_sw_g, 65536, 0);
+    assert_eq(_sw_mp, 0 - 38, "cyr_mprotect declines on Windows (-38): why there is no guard page");
+    #endif
+}
+var _sw_lo = _sw_g + 65536;     # the first readable byte (page-aligned)
+var _sw_hi = _sw_g + 131072;    # the first byte of the upper guard
+
+# The NUL is the last readable byte: n = 0..64 puts s at every offset mod 8 and the NUL at every byte of its word.
+var _sw_gbad = 0;
+var _sw_k = 0;
+while (_sw_k <= 64) {
+    var _sw_t = _sw_hi - _sw_k - 1;
+    var _sw_j = 0;
+    while (_sw_j < _sw_k) { store8(_sw_t + _sw_j, 97 + (_sw_j % 26)); _sw_j = _sw_j + 1; }
+    store8(_sw_t + _sw_k, 0);
+    if (strlen(_sw_t) != _sw_k) { _sw_gbad = _sw_gbad + 1; }
+    _sw_k = _sw_k + 1;
+}
+assert_eq(_sw_gbad, 0, "the NUL as the last byte before the upper guard: every length 0-64 (every offset mod 8)");
+
+# s on the first 8 bytes after the lower guard, lengths 0-24: the masked first read is the page's first word.
+_sw_gbad = 0;
+var _sw_st = 0;
+while (_sw_st < 8) {
+    _sw_k = 0;
+    while (_sw_k <= 24) {
+        var _sw_j2 = 0;
+        while (_sw_j2 < 40) { store8(_sw_lo + _sw_j2, 0); _sw_j2 = _sw_j2 + 1; }
+        _sw_j2 = 0;
+        while (_sw_j2 < _sw_k) { store8(_sw_lo + _sw_st + _sw_j2, 65 + _sw_j2); _sw_j2 = _sw_j2 + 1; }
+        if (strlen(_sw_lo + _sw_st) != _sw_k) { _sw_gbad = _sw_gbad + 1; }
+        _sw_k = _sw_k + 1;
+    }
+    _sw_st = _sw_st + 1;
+}
+assert_eq(_sw_gbad, 0, "s on each of the first 8 bytes after the lower guard (NULs below s): every length 0-24");
+
+# A second guarded mapping for the rows that need two strings or ranges each ending at a guard: the same
+# layout as _sw_g (64 KiB PROT_NONE, 64 KiB readable, 64 KiB PROT_NONE), unguarded where _sw_g is.
+fn _sw_mkguard() {
+    if (_sw_nomap == 1) { return alloc(196608); }
+    var g = cyr_mmap(0, 196608, 3, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+    if (g <= 0) { return 0; }
+    #ifndef CYRIUS_TARGET_WIN
+    if (cyr_mprotect(g, 65536, 0) != 0) { return 0; }
+    if (cyr_mprotect(g + 131072, 65536, 0) != 0) { return 0; }
+    #endif
+    return g;
+}
+var _sw_g2 = _sw_mkguard();
+assert_gt(_sw_g2, 0, "the second guard mapping");
+var _sw_lo2 = _sw_g2 + 65536;
+var _sw_hi2 = _sw_g2 + 131072;
+
+# ================================================================
+# memeq — word compares (x86 / cx / PE: unaligned words and one overlapping last word; aarch64: aligned
+# words, b merged from two aligned words when a and b differ mod 8).
+# ================================================================
+
+# memeq's bytes: NULs (memeq must not stop at one) and the SWAR-awkward values among ASCII.
+var _sw_mfill = alloc(16);
+store64(_sw_mfill, 0x7F00FF8001614100);
+store64(_sw_mfill + 8, 0x0280007A20FE0130);
+
+fn _sw_ref_memeq(a, b, n) {
+    var i = 0;
+    while (i < n) {
+        if (load8(a + i) != load8(b + i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+var _sw_mcases = 0;
+var _sw_mbadref = 0;
+
+# 1 when memeq(a, b, n) answers `want` (and counts the case).
+fn _sw_meq_is(a, b, n, want) {
+    _sw_mcases = _sw_mcases + 1;
+    if (memeq(a, b, n) == want) { return 1; }
+    return 0;
+}
+
+# b's byte p flipped (0x01 at an even p, 0x80 at an odd one): 1 when memeq(a, b, n) misses it.
+fn _sw_memeq_flip(a, b, n, p) {
+    var f = 1;
+    if ((p & 1) == 1) { f = 128; }
+    store8(b + p, load8(b + p) ^ f);
+    var bad = 1 - _sw_meq_is(a, b, n, 0);
+    store8(b + p, load8(b + p) ^ f);
+    return bad;
+}
+
+# memeq over a and b (the same 320 bytes; a's 8 bytes below hold 0x00, b's 0xFF) at every n 0..300:
+# equal, with b's byte just past the range flipped; then one byte of b flipped (0x01 or 0x80) at every
+# position for n <= 64, and at 0, 1, 7, 8, n / 2, n - 9, n - 8, n - 2, n - 1 above. The wrong answers;
+# `ref` 1 also checks the byte-loop reference on the equal cases (the inputs are equal by construction).
+fn _sw_memeq_pair(a, b, ref) {
+    var j = 1;
+    while (j <= 8) {
+        store8(a - j, 0);
+        store8(b - j, 255);
+        j = j + 1;
+    }
+    j = 0;
+    while (j < 328) {
+        var c = load8(_sw_mfill + (j & 15));
+        store8(a + j, c);
+        store8(b + j, c);
+        j = j + 1;
+    }
+    var bad = 0;
+    var n = 0;
+    while (n <= 300) {
+        store8(b + n, load8(b + n) ^ 90);
+        if (_sw_meq_is(a, b, n, 1) == 0) { bad = bad + 1; }
+        if (ref == 1) {
+            if (_sw_ref_memeq(a, b, n) != 1) { _sw_mbadref = _sw_mbadref + 1; }
+        }
+        if (n <= 64) {
+            var p = 0;
+            while (p < n) {
+                bad = bad + _sw_memeq_flip(a, b, n, p);
+                p = p + 1;
+            }
+        } else {
+            bad = bad + _sw_memeq_flip(a, b, n, 0) + _sw_memeq_flip(a, b, n, 1);
+            bad = bad + _sw_memeq_flip(a, b, n, 7) + _sw_memeq_flip(a, b, n, 8);
+            bad = bad + _sw_memeq_flip(a, b, n, n / 2) + _sw_memeq_flip(a, b, n, n - 9);
+            bad = bad + _sw_memeq_flip(a, b, n, n - 8) + _sw_memeq_flip(a, b, n, n - 2);
+            bad = bad + _sw_memeq_flip(a, b, n, n - 1);
+        }
+        store8(b + n, load8(b + n) ^ 90);
+        n = n + 1;
+    }
+    return bad;
+}
+
+test_group("memeq: every offset pair 0-7 x 0-7, every length 0-300, a byte differing at each edge and inside");
+var _sw_ma = alloc(512);
+var _sw_mb = alloc(512);
+var _sw_mbad = 0;
+var _sw_oa = 0;
+while (_sw_oa < 8) {
+    var _sw_ob = 0;
+    while (_sw_ob < 8) {
+        var _sw_ref = 0;
+        if (_sw_oa == _sw_ob) { _sw_ref = 1; }
+        _sw_mbad = _sw_mbad + _sw_memeq_pair(_sw_ma + 16 + _sw_oa, _sw_mb + 16 + _sw_ob, _sw_ref);
+        _sw_ob = _sw_ob + 1;
+    }
+    _sw_oa = _sw_oa + 1;
+}
+assert_eq(_sw_mbad, 0, "memeq answers 1 for equal ranges and 0 for one differing byte, in every case");
+assert_eq(_sw_mbadref, 0, "the byte-loop reference agrees on the equal cases (the 8 pairs with a and b equal mod 8)");
+# per pair: 301 equal + 2,080 (every position, n 1..64) + 236 x 9 (n 65..300) = 4,505
+assert_eq(_sw_mcases, 64 * 4505, "the sweep ran every case (64 offset pairs x 4,505)");
+assert_eq(memeq(_sw_ma, _sw_mb, 0 - 1), 1, "memeq(a, b, -1) -> 1 (n <= 0 compares nothing)");
+assert_eq(memeq(0, 0, 0), 1, "memeq(0, 0, 0) -> 1 and reads nothing");
+assert_eq(memeq(0, 8, 0 - 100), 1, "memeq(0, 8, -100) -> 1 and reads nothing");
+assert_eq(memeq("abc", "abd", 2), 1, "memeq(\"abc\", \"abd\", 2) -> 1");
+assert_eq(memeq("abc", "abd", 3), 0, "memeq(\"abc\", \"abd\", 3) -> 0");
+
+test_group("memeq at guard pages: ranges ending on the last byte before one, starting on the first after one");
+var _sw_mg = 0;
+var _sw_mn = 0;
+while (_sw_mn <= 64) {
+    var _sw_x = _sw_hi - _sw_mn;
+    var _sw_y = _sw_hi2 - _sw_mn;
+    var _sw_q = 0;
+    while (_sw_q < _sw_mn) {
+        store8(_sw_x + _sw_q, 65 + _sw_q);
+        store8(_sw_y + _sw_q, 65 + _sw_q);
+        _sw_q = _sw_q + 1;
+    }
+    # both ends at a guard (equal mod 8), then b at each offset of a buffer against a at its guard
+    if (memeq(_sw_x, _sw_y, _sw_mn) != 1) { _sw_mg = _sw_mg + 1; }
+    if (_sw_mn > 0) {
+        store8(_sw_y + _sw_mn - 1, 0);
+        if (memeq(_sw_x, _sw_y, _sw_mn) != 0) { _sw_mg = _sw_mg + 1; }
+        store8(_sw_y + _sw_mn - 1, 64 + _sw_mn);
+    }
+    var _sw_bo = 0;
+    while (_sw_bo < 8) {
+        var _sw_z = _sw_ma + 16 + _sw_bo;
+        memcpy(_sw_z, _sw_x, _sw_mn);
+        if (memeq(_sw_x, _sw_z, _sw_mn) != 1) { _sw_mg = _sw_mg + 1; }
+        if (memeq(_sw_z, _sw_x, _sw_mn) != 1) { _sw_mg = _sw_mg + 1; }
+        _sw_bo = _sw_bo + 1;
+    }
+    # starting on the first bytes after the lower guards
+    var _sw_st2 = 0;
+    while (_sw_st2 < 8) {
+        memcpy(_sw_lo + _sw_st2, _sw_x, _sw_mn);
+        memcpy(_sw_lo2 + 7 - _sw_st2, _sw_x, _sw_mn);
+        if (memeq(_sw_lo + _sw_st2, _sw_lo2 + 7 - _sw_st2, _sw_mn) != 1) { _sw_mg = _sw_mg + 1; }
+        if (memeq(_sw_lo + _sw_st2, _sw_x, _sw_mn) != 1) { _sw_mg = _sw_mg + 1; }
+        _sw_st2 = _sw_st2 + 1;
+    }
+    _sw_mn = _sw_mn + 1;
+}
+assert_eq(_sw_mg, 0, "memeq at the guards: every length 0-64, every offset mod 8, both ends");
+
+# memeq stops at the first difference, as the byte loop did, and so does what it READS: a caller passes an n
+# that runs past a buffer whose bytes differ before its end (the derive reader's `memeq(json + p, "true", 4)`
+# with the NUL as a page's last byte). The guarded side holds k readable bytes (1..24) ending at the guard, n is
+# k + 1 .. k + 24, the difference at 0 or at k - 1 (the last readable byte); the other side a full buffer at
+# offset 0..7; both orders (aarch64 merges the SECOND argument's words). Each answers 0 and faults nowhere.
+test_group("memeq reads no page the byte loop would not: n past a range ending at a guard, a byte differing before");
+var _sw_eg = 0;
+var _sw_egn = 0;
+var _sw_ek = 1;
+while (_sw_ek <= 24) {
+    var _sw_ea = _sw_hi - _sw_ek;
+    var _sw_ed = 0;
+    while (_sw_ed < 2) {
+        var _sw_dp = 0;
+        if (_sw_ed == 1) { _sw_dp = _sw_ek - 1; }
+        var _sw_eb = 0;
+        while (_sw_eb < 8) {
+            var _sw_ef = _sw_ma + 16 + _sw_eb;
+            var _sw_q2 = 0;
+            while (_sw_q2 < 56) {
+                store8(_sw_ef + _sw_q2, 97 + _sw_q2);
+                _sw_q2 = _sw_q2 + 1;
+            }
+            memcpy(_sw_ea, _sw_ef, _sw_ek);
+            store8(_sw_ea + _sw_dp, 0);
+            var _sw_en = _sw_ek + 1;
+            while (_sw_en <= _sw_ek + 24) {
+                if (memeq(_sw_ea, _sw_ef, _sw_en) != 0) { _sw_eg = _sw_eg + 1; }
+                if (memeq(_sw_ef, _sw_ea, _sw_en) != 0) { _sw_eg = _sw_eg + 1; }
+                _sw_egn = _sw_egn + 2;
+                _sw_en = _sw_en + 1;
+            }
+            _sw_eb = _sw_eb + 1;
+        }
+        _sw_ed = _sw_ed + 1;
+    }
+    _sw_ek = _sw_ek + 1;
+}
+assert_eq(_sw_eg, 0, "memeq answers 0, reading nothing past the guard, in every case");
+assert_eq(_sw_egn, 24 * 2 * 8 * 24 * 2, "every case ran (k 1-24 x 2 differences x 8 offsets x 24 n x 2 orders)");
+
+# ================================================================
+# streq — one pass (x86 / cx / PE: unaligned words while both are 8+ bytes from a 4 KiB page end; aarch64:
+# aligned words when a and b are equal mod 8, the bytes before them forced to 0xFF, else a byte loop).
+# ================================================================
+
+fn _sw_ref_streq(a, b) {
+    var i = 0;
+    while (load8(a + i) == load8(b + i)) {
+        if (load8(a + i) == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+var _sw_scases = 0;
+var _sw_sbadref = 0;
+
+# 1 when streq(a, b) answers `want` (and counts the case).
+fn _sw_seq_is(a, b, want) {
+    _sw_scases = _sw_scases + 1;
+    if (streq(a, b) == want) { return 1; }
+    return 0;
+}
+
+# Ends s at n: a NUL, then `post` in the 8 bytes after it.
+fn _sw_send(s, n, post) {
+    store8(s + n, 0);
+    var j = 1;
+    while (j <= 8) {
+        store8(s + n + j, post);
+        j = j + 1;
+    }
+    return s;
+}
+
+# The wrong answers when a string of n bytes is changed at p (kind 0: b's byte flipped; 1: b ends at p;
+# 2: a ends at p).
+fn _sw_streq_at(a, b, n, p, kind) {
+    var s = b;
+    if (kind == 2) { s = a; }
+    var old = load8(s + p);
+    if (kind == 0) { store8(s + p, old ^ 128); } else { store8(s + p, 0); }
+    var bad = 1 - _sw_seq_is(a, b, 0);
+    store8(s + p, old);
+    return bad;
+}
+
+# streq over a and b (the same 320 non-NUL bytes from _sw_fill; a's 8 bytes below hold 0x00, b's 0xFF) at every
+# length n 0..300: equal (the 8 bytes after a's NUL 0x01, after b's 0x80) -> 1; b longer, a longer -> 0; then
+# b's byte flipped, b ending early, a ending early, at every position for n <= 40 and at 0, 7, n / 2, n - 1
+# above -> 0. The wrong answers; `ref` 1 also checks the byte-loop reference on the equal cases.
+fn _sw_streq_pair(a, b, ref) {
+    var j = 1;
+    while (j <= 8) {
+        store8(a - j, 0);
+        store8(b - j, 255);
+        j = j + 1;
+    }
+    j = 0;
+    while (j < 320) {
+        var c = load8(_sw_fill + (j & 15));
+        store8(a + j, c);
+        store8(b + j, c);
+        j = j + 1;
+    }
+    var bad = 0;
+    var n = 0;
+    while (n <= 300) {
+        _sw_send(a, n, 1);
+        _sw_send(b, n, 128);
+        if (_sw_seq_is(a, b, 1) == 0) { bad = bad + 1; }
+        if (ref == 1) {
+            if (_sw_ref_streq(a, b) != 1) { _sw_sbadref = _sw_sbadref + 1; }
+        }
+        # b longer by one byte, then a longer by one byte
+        store8(b + n, 65);
+        store8(b + n + 1, 0);
+        if (_sw_seq_is(a, b, 0) == 0) { bad = bad + 1; }
+        if (_sw_seq_is(b, a, 0) == 0) { bad = bad + 1; }
+        store8(b + n, 0);
+        store8(b + n + 1, 128);
+        var kind = 0;
+        while (kind < 3) {
+            if (n <= 40) {
+                var p = 0;
+                while (p < n) {
+                    bad = bad + _sw_streq_at(a, b, n, p, kind);
+                    p = p + 1;
+                }
+            } else {
+                bad = bad + _sw_streq_at(a, b, n, 0, kind) + _sw_streq_at(a, b, n, 7, kind);
+                bad = bad + _sw_streq_at(a, b, n, n / 2, kind) + _sw_streq_at(a, b, n, n - 1, kind);
+            }
+            kind = kind + 1;
+        }
+        # the fill back over [n, n + 9)
+        j = n;
+        while (j <= n + 8) {
+            var c2 = load8(_sw_fill + (j & 15));
+            store8(a + j, c2);
+            store8(b + j, c2);
+            j = j + 1;
+        }
+        n = n + 1;
+    }
+    return bad;
+}
+
+test_group("streq: every offset pair 0-7 x 0-7, every length 0-300, longer / shorter / a byte differing");
+var _sw_sbad = 0;
+_sw_oa = 0;
+while (_sw_oa < 8) {
+    var _sw_sob = 0;
+    while (_sw_sob < 8) {
+        var _sw_sref = 0;
+        if (_sw_oa == _sw_sob) { _sw_sref = 1; }
+        _sw_sbad = _sw_sbad + _sw_streq_pair(_sw_ma + 16 + _sw_oa, _sw_mb + 16 + _sw_sob, _sw_sref);
+        _sw_sob = _sw_sob + 1;
+    }
+    _sw_oa = _sw_oa + 1;
+}
+assert_eq(_sw_sbad, 0, "streq answers 1 for equal strings and 0 for every other shape, in every case");
+assert_eq(_sw_sbadref, 0, "the byte-loop reference agrees on the equal cases (the 8 pairs equal mod 8)");
+# per pair: 301 equal + 602 longer + 3 x (820 (every position, n 1..40) + 260 x 4 (n 41..300)) = 6,483
+assert_eq(_sw_scases, 64 * 6483, "the sweep ran every case (64 offset pairs x 6,483)");
+assert_eq(streq("", ""), 1, "streq(\"\", \"\") -> 1");
+assert_eq(streq("", "a"), 0, "streq(\"\", \"a\") -> 0");
+assert_eq(streq("a", ""), 0, "streq(\"a\", \"\") -> 0");
+assert_eq(streq("prompt-hash-1", "prompt-hash-1"), 1, "streq of two 13-byte literals -> 1");
+assert_eq(streq("prompt-hash-1", "prompt-hash-2"), 0, "the last byte differs -> 0");
+assert_eq(streq("\x01\x80\xff", "\x01\x80\xff"), 1, "streq(\"\\x01\\x80\\xff\", same) -> 1");
+
+test_group("streq at guard pages: the NULs as the last byte before one, the strings on the first bytes after one");
+var _sw_sg = 0;
+var _sw_sk = 0;
+while (_sw_sk <= 64) {
+    var _sw_sx = _sw_hi - _sw_sk - 1;
+    var _sw_sy = _sw_hi2 - _sw_sk - 1;
+    var _sw_sj = 0;
+    while (_sw_sj < _sw_sk) {
+        store8(_sw_sx + _sw_sj, 97 + (_sw_sj % 26));
+        store8(_sw_sy + _sw_sj, 97 + (_sw_sj % 26));
+        _sw_sj = _sw_sj + 1;
+    }
+    store8(_sw_sx + _sw_sk, 0);
+    store8(_sw_sy + _sw_sk, 0);
+    # both NULs at a guard (equal mod 8)
+    if (streq(_sw_sx, _sw_sy) != 1) { _sw_sg = _sw_sg + 1; }
+    if (_sw_sk > 0) {
+        store8(_sw_sy + _sw_sk - 1, 48);
+        if (streq(_sw_sx, _sw_sy) != 0) { _sw_sg = _sw_sg + 1; }
+        store8(_sw_sy + _sw_sk - 1, 97 + ((_sw_sk - 1) % 26));
+    }
+    # one NUL at a guard, the other string at each offset of a buffer: equal, and longer by one byte
+    var _sw_so = 0;
+    while (_sw_so < 8) {
+        var _sw_sz = _sw_ma + 16 + _sw_so;
+        memcpy(_sw_sz, _sw_sx, _sw_sk + 1);
+        if (streq(_sw_sx, _sw_sz) != 1) { _sw_sg = _sw_sg + 1; }
+        if (streq(_sw_sz, _sw_sx) != 1) { _sw_sg = _sw_sg + 1; }
+        store8(_sw_sz + _sw_sk, 120);
+        store8(_sw_sz + _sw_sk + 1, 0);
+        if (streq(_sw_sx, _sw_sz) != 0) { _sw_sg = _sw_sg + 1; }
+        if (streq(_sw_sz, _sw_sx) != 0) { _sw_sg = _sw_sg + 1; }
+        _sw_so = _sw_so + 1;
+    }
+    # on the first bytes after the lower guards (NULs below them)
+    if (_sw_sk <= 24) {
+        var _sw_sst = 0;
+        while (_sw_sst < 8) {
+            memset(_sw_lo, 0, 40);
+            memset(_sw_lo2, 0, 40);
+            memcpy(_sw_lo + _sw_sst, _sw_sx, _sw_sk + 1);
+            memcpy(_sw_lo2 + 7 - _sw_sst, _sw_sx, _sw_sk + 1);
+            if (streq(_sw_lo + _sw_sst, _sw_lo2 + 7 - _sw_sst) != 1) { _sw_sg = _sw_sg + 1; }
+            memset(_sw_lo2, 0, 40);
+            memcpy(_sw_lo2 + _sw_sst, _sw_sx, _sw_sk + 1);
+            if (streq(_sw_lo + _sw_sst, _sw_lo2 + _sw_sst) != 1) { _sw_sg = _sw_sg + 1; }
+            _sw_sst = _sw_sst + 1;
+        }
+    }
+    _sw_sk = _sw_sk + 1;
+}
+assert_eq(_sw_sg, 0, "streq at the guards: every length 0-64, every offset mod 8, both orders");
+
+# ================================================================
+# memchr / strchr — aligned words on every target, each XORed with c, the bytes before s forced non-zero.
+# ================================================================
+
+fn _sw_ref_memchr(s, c, n) {
+    var i = 0;
+    while (i < n) {
+        if (load8(s + i) == c) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn _sw_ref_strchr(s, c) {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (load8(s + i) == c) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# _sw_fill's byte j with c taken out: a byte equal to c becomes c ^ 1 (the XOR test's awkward 0x01, so a
+# borrow source sits next to every planted c), or 2 where that would be a NUL.
+fn _sw_nofill(j, c) {
+    var b = load8(_sw_fill + (j & 15));
+    if (b == c) {
+        b = c ^ 1;
+        if (b == 0) { b = 2; }
+    }
+    return b;
+}
+
+var _sw_ccases = 0;
+
+# Lays s for target c: c in the 8 bytes below s, 330 bytes of _sw_fill with c taken out, then c again.
+fn _sw_clay(s, c) {
+    var j = 1;
+    while (j <= 8) {
+        store8(s - j, c);
+        j = j + 1;
+    }
+    j = 0;
+    while (j < 330) {
+        store8(s + j, _sw_nofill(j, c));
+        j = j + 1;
+    }
+    store8(s + 330, c);
+    return s;
+}
+
+# memchr(s, c, n) with c planted at p (the byte put back after): 1 when the answer is wrong.
+fn _sw_mchr_at(s, c, n, p) {
+    var old = load8(s + p);
+    store8(s + p, c);
+    var bad = 0;
+    _sw_ccases = _sw_ccases + 1;
+    if (memchr(s, c, n) != p) { bad = 1; }
+    if (_mem_chr8(s, c, n) != p) { bad = 1; }
+    store8(s + p, old);
+    return bad;
+}
+
+# memchr over s for target c (c below s and from s + 330 up, none in between), every n 0..300: c at s + n
+# (just past the range) -> -1, then c at every position below n (n <= 40) or at 0, 7, 8, n / 2, n - 9, n - 8,
+# n - 2, n - 1 -> that position. The wrong answers.
+fn _sw_memchr_sweep(s, c) {
+    _sw_clay(s, c);
+    var bad = 0;
+    var n = 0;
+    while (n <= 300) {
+        var old = load8(s + n);
+        store8(s + n, c);
+        _sw_ccases = _sw_ccases + 1;
+        if (memchr(s, c, n) != 0 - 1) { bad = bad + 1; }
+        if (_mem_chr8(s, c, n) != 0 - 1) { bad = bad + 1; }
+        store8(s + n, old);
+        if (n <= 40) {
+            var p = 0;
+            while (p < n) {
+                bad = bad + _sw_mchr_at(s, c, n, p);
+                p = p + 1;
+            }
+        } else {
+            bad = bad + _sw_mchr_at(s, c, n, 0) + _sw_mchr_at(s, c, n, 7);
+            bad = bad + _sw_mchr_at(s, c, n, 8) + _sw_mchr_at(s, c, n, n / 2);
+            bad = bad + _sw_mchr_at(s, c, n, n - 9) + _sw_mchr_at(s, c, n, n - 8);
+            bad = bad + _sw_mchr_at(s, c, n, n - 2) + _sw_mchr_at(s, c, n, n - 1);
+        }
+        n = n + 1;
+    }
+    return bad;
+}
+
+# The targets: NUL, the SWAR-awkward values, ASCII.
+var _sw_tg = alloc(8);
+store64(_sw_tg, 0x7A41FF807F010000);
+
+# _mem_chr8 (memchr after an 8-byte byte loop: str_index_of's) answers every case too.
+test_group("memchr: every offset 0-7, every n 0-300, c below s and just past n, c at each position");
+var _sw_cb = alloc(512);
+var _sw_cbad = 0;
+var _sw_ti = 1;
+while (_sw_ti < 8) {
+    var _sw_co = 0;
+    while (_sw_co < 8) {
+        _sw_cbad = _sw_cbad + _sw_memchr_sweep(_sw_cb + 16 + _sw_co, load8(_sw_tg + _sw_ti));
+        _sw_co = _sw_co + 1;
+    }
+    _sw_ti = _sw_ti + 1;
+}
+assert_eq(_sw_cbad, 0, "memchr and _mem_chr8 find the planted byte, nothing outside [s, s + n), in every case");
+# per offset and target: 301 past-n + 820 (every position, n 1..40) + 260 x 8 (n 41..300) = 3,201
+assert_eq(_sw_ccases, 7 * 8 * 3201, "the sweep ran every case (7 targets x 8 offsets x 3,201)");
+
+# Every c 0..255 against a permutation of 0..255 (byte i = i * 167 + 13), at every offset; the reference too.
+test_group("memchr: every c 0-255 at every offset, c outside 0-255, n <= 0");
+var _sw_pbad = 0;
+var _sw_po = 0;
+while (_sw_po < 8) {
+    var _sw_ps = _sw_cb + 16 + _sw_po;
+    var _sw_pi = 0;
+    while (_sw_pi < 256) {
+        store8(_sw_ps + _sw_pi, (_sw_pi * 167 + 13) & 255);
+        _sw_pi = _sw_pi + 1;
+    }
+    var _sw_pc = 0;
+    while (_sw_pc < 256) {
+        var _sw_pr = _sw_ref_memchr(_sw_ps, _sw_pc, 256);
+        if (memchr(_sw_ps, _sw_pc, 256) != _sw_pr) { _sw_pbad = _sw_pbad + 1; }
+        if (_sw_pr < 0) { _sw_pbad = _sw_pbad + 1; }
+        if (memchr(_sw_ps, _sw_pc, _sw_pr) != 0 - 1) { _sw_pbad = _sw_pbad + 1; }
+        if (memchr(_sw_ps, _sw_pc, _sw_pr + 1) != _sw_pr) { _sw_pbad = _sw_pbad + 1; }
+        if (_mem_chr8(_sw_ps, _sw_pc, 256) != _sw_pr) { _sw_pbad = _sw_pbad + 1; }
+        if (_mem_chr8(_sw_ps, _sw_pc, _sw_pr) != 0 - 1) { _sw_pbad = _sw_pbad + 1; }
+        if (_mem_chr8(_sw_ps, _sw_pc + 256, 256) != 0 - 1) { _sw_pbad = _sw_pbad + 1; }
+        if (memchr(_sw_ps, _sw_pc + 256, 256) != 0 - 1) { _sw_pbad = _sw_pbad + 1; }
+        if (memchr(_sw_ps, _sw_pc - 256, 256) != 0 - 1) { _sw_pbad = _sw_pbad + 1; }
+        _sw_pc = _sw_pc + 1;
+    }
+    _sw_po = _sw_po + 1;
+}
+assert_eq(_sw_pbad, 0, "memchr / _mem_chr8 of every c 0-255 == the reference; n short of the hit, c +- 256 -> -1");
+assert_eq(memchr(_sw_cb, 0 - 1, 100), 0 - 1, "memchr(s, -1, n) -> -1");
+assert_eq(memchr(_sw_cb, 256, 100), 0 - 1, "memchr(s, 256, n) -> -1");
+assert_eq(memchr(_sw_cb + 16, load8(_sw_cb + 16), 0), 0 - 1, "memchr(s, c, 0) -> -1 (c at s)");
+assert_eq(memchr(_sw_cb + 16, load8(_sw_cb + 16), 0 - 5), 0 - 1, "memchr(s, c, -5) -> -1");
+assert_eq(memchr(0, 65, 0), 0 - 1, "memchr(0, c, 0) -> -1 and reads nothing");
+assert_eq(memchr(0, 300, 100), 0 - 1, "memchr(0, 300, 100) -> -1 and reads nothing (c outside 0-255)");
+assert_eq(_mem_chr8(0, 65, 0), 0 - 1, "_mem_chr8(0, c, 0) -> -1 and reads nothing");
+assert_eq(_mem_chr8(_sw_cb, 65, 0 - 3), 0 - 1, "_mem_chr8(s, c, -3) -> -1");
+assert_eq(memchr("hello world", 119, 11), 6, "memchr(\"hello world\", 'w', 11) -> 6");
+
+test_group("memchr at guard pages: ranges ending on the last byte before one, n past one with a hit before it");
+var _sw_hg = 0;
+var _sw_hk = 0;
+while (_sw_hk <= 64) {
+    var _sw_hs = _sw_hi - _sw_hk;
+    var _sw_hj = 0;
+    while (_sw_hj < _sw_hk) {
+        store8(_sw_hs + _sw_hj, 97 + (_sw_hj % 26));
+        _sw_hj = _sw_hj + 1;
+    }
+    if (memchr(_sw_hs, 35, _sw_hk) != 0 - 1) { _sw_hg = _sw_hg + 1; }
+    if (_sw_hk > 0) {
+        store8(_sw_hs + _sw_hk - 1, 35);
+        if (memchr(_sw_hs, 35, _sw_hk) != _sw_hk - 1) { _sw_hg = _sw_hg + 1; }
+        # n runs 24 past the guard: the byte loop stopped at the hit, and so must the reads
+        if (memchr(_sw_hs, 35, _sw_hk + 24) != _sw_hk - 1) { _sw_hg = _sw_hg + 1; }
+        store8(_sw_hs, 36);
+        if (memchr(_sw_hs, 36, _sw_hk + 24) != 0) { _sw_hg = _sw_hg + 1; }
+        if (_mem_chr8(_sw_hs, 36, _sw_hk + 24) != 0) { _sw_hg = _sw_hg + 1; }
+        if (_sw_hk >= 2) {
+            store8(_sw_hs, 97);
+            if (_mem_chr8(_sw_hs, 35, _sw_hk + 24) != _sw_hk - 1) { _sw_hg = _sw_hg + 1; }
+        }
+    }
+    if (_sw_hk <= 24) {
+        var _sw_hst = 0;
+        while (_sw_hst < 8) {
+            memset(_sw_lo, 35, 40);
+            memset(_sw_lo + _sw_hst, 97, _sw_hk);
+            if (memchr(_sw_lo + _sw_hst, 35, _sw_hk) != 0 - 1) { _sw_hg = _sw_hg + 1; }
+            if (memchr(_sw_lo + _sw_hst, 35, _sw_hk + 1) != _sw_hk) { _sw_hg = _sw_hg + 1; }
+            if (_mem_chr8(_sw_lo + _sw_hst, 35, _sw_hk) != 0 - 1) { _sw_hg = _sw_hg + 1; }
+            _sw_hst = _sw_hst + 1;
+        }
+    }
+    _sw_hk = _sw_hk + 1;
+}
+assert_eq(_sw_hg, 0, "memchr at the guards: every length 0-64, every offset mod 8");
+
+var _sw_dcases = 0;
+
+# Lays a string at s for target c: c in the 8 bytes below s, n bytes of _sw_fill with c taken out, a NUL, then
+# c in the 9 bytes after it.
+fn _sw_dlay(s, c, n) {
+    var j = 1;
+    while (j <= 8) {
+        store8(s - j, c);
+        j = j + 1;
+    }
+    j = 0;
+    while (j < n) {
+        store8(s + j, _sw_nofill(j, c));
+        j = j + 1;
+    }
+    store8(s + n, 0);
+    j = 1;
+    while (j <= 9) {
+        store8(s + n + j, c);
+        j = j + 1;
+    }
+    return s;
+}
+
+# strchr(s, c) with c planted at p: 1 when the answer is wrong.
+fn _sw_schr_at(s, c, p) {
+    var old = load8(s + p);
+    store8(s + p, c);
+    var bad = 0;
+    _sw_dcases = _sw_dcases + 1;
+    if (strchr(s, c) != p) { bad = 1; }
+    store8(s + p, old);
+    return bad;
+}
+
+# strchr over a string at s for target c (c below s and after the NUL), every length 0..300: absent -> -1,
+# then c at every position (n <= 40) or at 0, 7, 8, n / 2, n - 9, n - 8, n - 2, n - 1. The wrong answers.
+fn _sw_strchr_sweep(s, c) {
+    var bad = 0;
+    var n = 0;
+    while (n <= 300) {
+        _sw_dlay(s, c, n);
+        _sw_dcases = _sw_dcases + 1;
+        if (strchr(s, c) != 0 - 1) { bad = bad + 1; }
+        if (n <= 40) {
+            var p = 0;
+            while (p < n) {
+                bad = bad + _sw_schr_at(s, c, p);
+                p = p + 1;
+            }
+        } else {
+            bad = bad + _sw_schr_at(s, c, 0) + _sw_schr_at(s, c, 7);
+            bad = bad + _sw_schr_at(s, c, 8) + _sw_schr_at(s, c, n / 2);
+            bad = bad + _sw_schr_at(s, c, n - 9) + _sw_schr_at(s, c, n - 8);
+            bad = bad + _sw_schr_at(s, c, n - 2) + _sw_schr_at(s, c, n - 1);
+        }
+        n = n + 1;
+    }
+    return bad;
+}
+
+test_group("strchr: every offset 0-7, every length 0-300, c below s and after the NUL, c at each position");
+var _sw_dbad = 0;
+_sw_ti = 2;
+while (_sw_ti < 8) {
+    var _sw_do = 0;
+    while (_sw_do < 8) {
+        _sw_dbad = _sw_dbad + _sw_strchr_sweep(_sw_cb + 16 + _sw_do, load8(_sw_tg + _sw_ti));
+        _sw_do = _sw_do + 1;
+    }
+    _sw_ti = _sw_ti + 1;
+}
+assert_eq(_sw_dbad, 0, "strchr finds the planted byte, and nothing outside the string, in every case");
+# per offset and target: 301 absent + 820 + 260 x 8 = 3,201
+assert_eq(_sw_dcases, 6 * 8 * 3201, "the sweep ran every case (6 targets x 8 offsets x 3,201)");
+
+test_group("strchr: every c 1-255 at every offset, c 0, c outside 0-255");
+var _sw_qbad = 0;
+_sw_po = 0;
+while (_sw_po < 8) {
+    var _sw_qs = _sw_cb + 16 + _sw_po;
+    var _sw_qi = 0;
+    # bytes 1..255 permuted (byte i = (i * 167 + 13) mod 255 + 1), then a NUL, then 0x41 after it
+    while (_sw_qi < 255) {
+        store8(_sw_qs + _sw_qi, ((_sw_qi * 167 + 13) % 255) + 1);
+        _sw_qi = _sw_qi + 1;
+    }
+    store8(_sw_qs + 255, 0);
+    store8(_sw_qs + 256, 65);
+    var _sw_qc = 1;
+    while (_sw_qc < 256) {
+        var _sw_qr = _sw_ref_strchr(_sw_qs, _sw_qc);
+        if (strchr(_sw_qs, _sw_qc) != _sw_qr) { _sw_qbad = _sw_qbad + 1; }
+        if (_sw_qr < 0) { _sw_qbad = _sw_qbad + 1; }
+        if (strchr(_sw_qs, _sw_qc + 256) != 0 - 1) { _sw_qbad = _sw_qbad + 1; }
+        _sw_qc = _sw_qc + 1;
+    }
+    if (strchr(_sw_qs, 0) != 0 - 1) { _sw_qbad = _sw_qbad + 1; }
+    if (strchr(_sw_qs, 0 - 1) != 0 - 1) { _sw_qbad = _sw_qbad + 1; }
+    # 0x41's only copy past the NUL: the string ends first
+    store8(_sw_qs + _sw_ref_strchr(_sw_qs, 65), 66);
+    if (strchr(_sw_qs, 65) != 0 - 1) { _sw_qbad = _sw_qbad + 1; }
+    _sw_po = _sw_po + 1;
+}
+assert_eq(_sw_qbad, 0, "strchr of every c 1-255 == the reference; c 0, -1, c + 256, c past the NUL -> -1");
+assert_eq(strchr("hello world", 111), 4, "strchr(\"hello world\", 'o') -> 4");
+assert_eq(strchr("hello world", 0), 0 - 1, "strchr(s, 0) -> -1 (the NUL is never a match)");
+assert_eq(strchr("", 97), 0 - 1, "strchr(\"\", 'a') -> -1");
+
+test_group("strchr at guard pages: the NUL as the last byte before one, the string on the first bytes after one");
+var _sw_zg = 0;
+var _sw_zk = 0;
+while (_sw_zk <= 64) {
+    var _sw_zs = _sw_hi - _sw_zk - 1;
+    var _sw_zj = 0;
+    while (_sw_zj < _sw_zk) {
+        store8(_sw_zs + _sw_zj, 97 + (_sw_zj % 26));
+        _sw_zj = _sw_zj + 1;
+    }
+    store8(_sw_zs + _sw_zk, 0);
+    if (strchr(_sw_zs, 35) != 0 - 1) { _sw_zg = _sw_zg + 1; }
+    if (_sw_zk > 0) {
+        store8(_sw_zs + _sw_zk - 1, 35);
+        if (strchr(_sw_zs, 35) != _sw_zk - 1) { _sw_zg = _sw_zg + 1; }
+    }
+    if (_sw_zk <= 24) {
+        var _sw_zst = 0;
+        while (_sw_zst < 8) {
+            memset(_sw_lo, 35, 40);
+            memset(_sw_lo + _sw_zst, 97, _sw_zk);
+            store8(_sw_lo + _sw_zst + _sw_zk, 0);
+            if (strchr(_sw_lo + _sw_zst, 35) != 0 - 1) { _sw_zg = _sw_zg + 1; }
+            _sw_zst = _sw_zst + 1;
+        }
+    }
+    _sw_zk = _sw_zk + 1;
+}
+assert_eq(_sw_zg, 0, "strchr at the guards: every length 0-64, every offset mod 8");
+
+# ================================================================
+# The substring searchers — one private _mem_find (memchr on the needle's first byte, memeq on the rest) under
+# strstr, str_contains / str_contains_cstr / str_index_of_cstr, str_split's Str separator, find_all and
+# str_replace; str_index_of and str_split's byte separator hand long scans to memchr; str_last_index_of tests
+# the first byte.
+# ================================================================
+
+fn _sw_ref_find(h, hn, nd, nn) {
+    if (nn > hn) { return 0 - 1; }
+    var i = 0;
+    while (i <= hn - nn) {
+        if (_sw_ref_memeq(h + i, nd, nn) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn _sw_ref_last(h, hn, nd, nn) {
+    if (nn > hn) { return 0 - 1; }
+    var i = hn - nn;
+    while (i >= 0) {
+        if (_sw_ref_memeq(h + i, nd, nn) == 1) { return i; }
+        i = i - 1;
+    }
+    return 0 - 1;
+}
+
+var _sw_seed = 0x2545F4914F6CDD1D;
+fn _sw_rand(m) {
+    _sw_seed = _sw_seed * 6364136223846793005 + 1442695040888963407;
+    return ((_sw_seed >> 33) & 0x7FFFFFFF) % m;
+}
+
+# The bytes the random cases draw from: mostly 'a' and 'b' (partial matches everywhere), some 'c', 0x01, 0x80.
+var _sw_abc = alloc(8);
+store64(_sw_abc, 0x8001636261626161);
+
+var _sw_fcases = 0;
+var _sw_fbad = 0;
+
+fn _sw_fail_if(cond) {
+    if (cond) { _sw_fbad = _sw_fbad + 1; }
+    return 0;
+}
+
+# Every searcher against its reference for the hn bytes at h and the nn bytes at nd (both NUL-terminated
+# where they end, nd holding no NUL).
+fn _sw_find_case(h, hn, nd, nn) {
+    _sw_fcases = _sw_fcases + 1;
+    var want = _sw_ref_find(h, hn, nd, nn);
+    var hs = str_new(h, hn);
+    var ns = str_new(nd, nn);
+    _sw_fail_if(_mem_find(h, hn, nd, nn) != want);
+    _sw_fail_if(strstr(h, nd) != want);
+    _sw_fail_if(str_index_of_cstr(hs, nd) != want);
+    var has = 0;
+    if (want >= 0) { has = 1; }
+    _sw_fail_if(str_contains(hs, ns) != has);
+    _sw_fail_if(str_contains_cstr(hs, nd) != has);
+    var lastw = _sw_ref_last(h, hn, nd, nn);
+    if (nn == 0) { lastw = hn; }
+    _sw_fail_if(str_last_index_of(hs, nd) != lastw);
+    if (nn > 0) {
+        _sw_fail_if(str_index_of(hs, load8(nd)) != _sw_ref_memchr(h, load8(nd), hn));
+    }
+    # find_all: every (overlapping) position, in order
+    var fa = find_all(h, nd);
+    var k = 0;
+    var i = 0;
+    if (nn <= hn) {
+        while (i <= hn - nn) {
+            if (_sw_ref_memeq(h + i, nd, nn) == 1) {
+                if (k >= vec_len(fa)) { _sw_fbad = _sw_fbad + 1; } else { _sw_fail_if(vec_get(fa, k) != i); }
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+    }
+    _sw_fail_if(vec_len(fa) != k);
+    # str_split by the Str needle: left to right, never overlapping; the parts tile h with the separators
+    if (nn > 0) {
+        var parts = str_split(hs, ns);
+        var at = 0;
+        var pi = 0;
+        var go = 1;
+        while (go == 1) {
+            var nx = _sw_ref_find(h + at, hn - at, nd, nn);
+            var plen = hn - at;
+            if (nx >= 0) { plen = nx; }
+            if (pi >= vec_len(parts)) {
+                _sw_fbad = _sw_fbad + 1;
+                go = 0;
+            } else {
+                var part = vec_get(parts, pi);
+                _sw_fail_if(str_data(part) != h + at);
+                _sw_fail_if(str_len(part) != plen);
+            }
+            pi = pi + 1;
+            if (nx < 0) { go = 0; } else { at = at + nx + nn; }
+        }
+        _sw_fail_if(vec_len(parts) != pi);
+    }
+    # str_split by the needle's first byte (the byte path): the same tiling with a 1-byte separator
+    if (nn > 0) {
+        var bparts = str_split(hs, load8(nd));
+        var bat = 0;
+        var bpi = 0;
+        var bgo = 1;
+        while (bgo == 1) {
+            var bnx = _sw_ref_memchr(h + bat, load8(nd), hn - bat);
+            var blen = hn - bat;
+            if (bnx >= 0) { blen = bnx; }
+            if (bpi >= vec_len(bparts)) {
+                _sw_fbad = _sw_fbad + 1;
+                bgo = 0;
+            } else {
+                var bpart = vec_get(bparts, bpi);
+                _sw_fail_if(str_data(bpart) != h + bat);
+                _sw_fail_if(str_len(bpart) != blen);
+            }
+            bpi = bpi + 1;
+            if (bnx < 0) { bgo = 0; } else { bat = bat + bnx + 1; }
+        }
+        _sw_fail_if(vec_len(bparts) != bpi);
+    }
+    # str_replace: the first occurrence (an empty needle: at 0) replaced by "<>"
+    var rp = str_replace(hs, ns, str_new("<>", 2));
+    if (want < 0) {
+        _sw_fail_if(rp != hs);
+    } else {
+        _sw_fail_if(str_len(rp) != hn - nn + 2);
+        _sw_fail_if(_sw_ref_memeq(str_data(rp), h, want) != 1);
+        _sw_fail_if(_sw_ref_memeq(str_data(rp) + want, "<>", 2) != 1);
+        _sw_fail_if(_sw_ref_memeq(str_data(rp) + want + 2, h + want + nn, hn - want - nn) != 1);
+        _sw_fail_if(load8(str_data(rp) + hn - nn + 2) != 0);
+    }
+    return 0;
+}
+
+test_group("the substring searchers: random haystacks 0-72 and needles 0-11 at every offset, against references");
+var _sw_fh = alloc(160);
+var _sw_fn = alloc(48);
+var _sw_fhn = 0;
+while (_sw_fhn <= 72) {
+    var _sw_fnn = 0;
+    while (_sw_fnn <= 11) {
+        var _sw_round = 0;
+        while (_sw_round < 3) {
+            var _sw_hoff = (_sw_fhn + _sw_fnn + _sw_round) & 7;
+            var _sw_noff = (_sw_fhn * 3 + _sw_fnn + _sw_round * 5) & 7;
+            var _sw_h = _sw_fh + 8 + _sw_hoff;
+            var _sw_nd = _sw_fn + 8 + _sw_noff;
+            var _sw_j = 0;
+            while (_sw_j < _sw_fhn) {
+                store8(_sw_h + _sw_j, load8(_sw_abc + _sw_rand(8)));
+                _sw_j = _sw_j + 1;
+            }
+            store8(_sw_h + _sw_fhn, 0);
+            _sw_j = 0;
+            while (_sw_j < _sw_fnn) {
+                store8(_sw_nd + _sw_j, load8(_sw_abc + _sw_rand(8)));
+                _sw_j = _sw_j + 1;
+            }
+            store8(_sw_nd + _sw_fnn, 0);
+            # round 1 plants the needle at a random place; round 2 plants it ending at the haystack's end
+            if (_sw_fnn <= _sw_fhn) {
+                if (_sw_round == 1) { memcpy(_sw_h + _sw_rand(_sw_fhn - _sw_fnn + 1), _sw_nd, _sw_fnn); }
+                if (_sw_round == 2) { memcpy(_sw_h + _sw_fhn - _sw_fnn, _sw_nd, _sw_fnn); }
+            }
+            _sw_find_case(_sw_h, _sw_fhn, _sw_nd, _sw_fnn);
+            _sw_round = _sw_round + 1;
+        }
+        _sw_fnn = _sw_fnn + 1;
+    }
+    _sw_fhn = _sw_fhn + 1;
+}
+assert_eq(_sw_fbad, 0, "every searcher == its reference, in every case");
+assert_eq(_sw_fcases, 73 * 12 * 3, "every case ran (73 haystack lengths x 12 needle lengths x 3 rounds)");
+
+test_group("the substring searchers: the shapes their contracts name");
+assert_eq(strstr("hello world", "wor"), 6, "strstr(\"hello world\", \"wor\") -> 6");
+assert_eq(strstr("hello", ""), 0, "strstr(s, \"\") -> 0");
+assert_eq(strstr("", ""), 0, "strstr(\"\", \"\") -> 0");
+assert_eq(strstr("ab", "abc"), 0 - 1, "a needle longer than the haystack -> -1");
+assert_eq(strstr("aaab", "aab"), 1, "strstr(\"aaab\", \"aab\") -> 1 (a partial match first)");
+var _sw_fa = find_all("aaaa", "aa");
+assert_eq(vec_len(_sw_fa), 3, "find_all(\"aaaa\", \"aa\") overlaps: 3 hits");
+assert_eq(vec_get(_sw_fa, 2), 2, "... the last at 2");
+var _sw_fe = find_all("abc", "");
+assert_eq(vec_len(_sw_fe), 4, "find_all(s, \"\") -> every index 0..len (4 for \"abc\")");
+var _sw_sp = str_split(str_from("aaaa"), str_from("aa"));
+assert_eq(vec_len(_sw_sp), 3, "str_split(\"aaaa\", \"aa\") never overlaps: \"\", \"\", \"\"");
+var _sw_sp1 = str_split(str_from("a,b,,c,"), 44);
+assert_eq(vec_len(_sw_sp1), 5, "str_split(\"a,b,,c,\", ',') -> 5 parts (empty ones kept)");
+assert_eq(str_len(vec_get(_sw_sp1, 3)), 1, "... the fourth is \"c\"");
+var _sw_sp2 = str_split(str_from("abc"), 0 - 1);
+assert_eq(vec_len(_sw_sp2), 1, "str_split(s, -1) -> s whole (no byte equals -1)");
+var _sw_sp3 = str_split(str_from("abc"), str_from(""));
+assert_eq(vec_len(_sw_sp3), 1, "str_split(s, Str \"\") -> s whole");
+var _sw_rp1 = str_replace(str_from("abc"), str_from(""), str_from("-"));
+assert_eq(str_eq_cstr(_sw_rp1, "-abc"), 1, "str_replace(\"abc\", \"\", \"-\") -> \"-abc\" (an empty old: at 0)");
+var _sw_rp2 = str_replace(str_from("aaa"), str_from("aa"), str_from("b"));
+assert_eq(str_eq_cstr(_sw_rp2, "ba"), 1, "str_replace(\"aaa\", \"aa\", \"b\") -> \"ba\" (the first only)");
+assert_eq(str_last_index_of(str_from("abc"), ""), 3, "str_last_index_of(s, \"\") -> its length");
+assert_eq(str_index_of(str_from("abc"), 99 + 256), 0 - 1, "str_index_of(s, c + 256) -> -1");
+assert_eq(str_contains(str_from("abc"), str_from("")), 1, "str_contains(s, \"\") -> 1");
+# A Str is its bytes, not its NUL: a needle just past its length is not in it.
+var _sw_view = str_new("abcXYZ", 3);
+assert_eq(str_contains_cstr(_sw_view, "XYZ"), 0, "a 3-byte view of \"abcXYZ\" does not contain \"XYZ\"");
+assert_eq(str_index_of_cstr(_sw_view, "cX"), 0 - 1, "... nor \"cX\" (it straddles the view's end)");
+assert_eq(str_last_index_of(_sw_view, "cX"), 0 - 1, "... str_last_index_of agrees");
+assert_eq(str_index_of(_sw_view, 88), 0 - 1, "... str_index_of(view, 'X') -> -1");
+
+test_group("the substring searchers at guard pages: a Str ending on the last byte before one (no NUL)");
+var _sw_ig = 0;
+var _sw_ik = 0;
+while (_sw_ik <= 40) {
+    var _sw_is = _sw_hi - _sw_ik;
+    var _sw_ij = 0;
+    while (_sw_ij < _sw_ik) {
+        store8(_sw_is + _sw_ij, 97 + (_sw_ij & 1));
+        _sw_ij = _sw_ij + 1;
+    }
+    var _sw_iv = str_new(_sw_is, _sw_ik);
+    if (str_contains_cstr(_sw_iv, "abc") != 0) { _sw_ig = _sw_ig + 1; }
+    if (str_index_of(_sw_iv, 99) != 0 - 1) { _sw_ig = _sw_ig + 1; }
+    if (str_last_index_of(_sw_iv, "bb") != 0 - 1) { _sw_ig = _sw_ig + 1; }
+    if (str_contains(_sw_iv, str_from("aa")) != 0) { _sw_ig = _sw_ig + 1; }
+    var _sw_ip = str_split(_sw_iv, str_from("ba"));
+    var _sw_iw = 1;
+    if (_sw_ik >= 3) { _sw_iw = (_sw_ik - 1) / 2 + 1; }
+    if (vec_len(_sw_ip) != _sw_iw) { _sw_ig = _sw_ig + 1; }
+    if (_sw_ik >= 2) {
+        if (str_index_of_cstr(_sw_iv, "ab") != 0) { _sw_ig = _sw_ig + 1; }
+        var _sw_tl = "ab";
+        if ((_sw_ik & 1) == 1) { _sw_tl = "ba"; }
+        if (str_last_index_of(_sw_iv, _sw_tl) != _sw_ik - 2) { _sw_ig = _sw_ig + 1; }
+        if (str_replace(_sw_iv, str_from("zz"), str_from("y")) != _sw_iv) { _sw_ig = _sw_ig + 1; }
+    }
+    _sw_ik = _sw_ik + 1;
+}
+assert_eq(_sw_ig, 0, "every searcher on a Str ending at a guard: every length 0-40, every offset mod 8");
+
+# ================================================================
+# str_split's byte path: one byte loop; a field that has gone `thr` bytes (8 at first) hands its scan to
+# memchr, and `thr` doubles (7, 15, 31, ...) when memchr's hit was within 16 bytes. The field lengths sit at
+# and beside 8 / 16 / 32 / 64 / 128 — uniform, rising, falling and mixed, so the hand-off and every doubling
+# land on, just before and just after a separator — over random filler bytes, every start offset mod 8, the
+# separators 0x00, '\n', ',', 0x80 and 0xFF, with and without a final separator; then a Str ending at a guard.
+# The answers do not depend on the threshold; these rows put long fields under the hand-off, which the random
+# searcher cases above (dense a / b haystacks) rarely do. Mutations (2026-12-14, one change to str_split_a's
+# byte path): memchr's hit taken one byte late (3,671 wrong here, 5,711 at the guard), memchr's range one byte
+# short (963 / 1,011; the searcher rows above: 87), memchr started a byte late (2,754 / 5,396), a part one byte
+# long (7,275 / 10,311), the tail dropped after a final separator (1,224 / 1,312).
+# ================================================================
+
+var _sw_blens = alloc(30 * 8);
+var _sw_bli = 0;
+# 0 1 6 7 8 9 14 15 | 16 17 22 23 24 25 30 31 | 32 33 46 47 48 49 62 63 | 64 65 126 127 128 129
+var _sw_blsrc = alloc(32);
+store64(_sw_blsrc, 0x0F0E090807060100);
+store64(_sw_blsrc + 8, 0x1F1E191817161110);
+store64(_sw_blsrc + 16, 0x3F3E31302F2E2120);
+store64(_sw_blsrc + 24, 0x000081807F7E4140);
+while (_sw_bli < 30) {
+    store64(_sw_blens + _sw_bli * 8, load8(_sw_blsrc + _sw_bli));
+    _sw_bli = _sw_bli + 1;
+}
+var _sw_bseps = alloc(8);
+store64(_sw_bseps, 0x000000FF802C0A00);    # 0x00 '\n' ',' 0x80 0xFF
+
+var _sw_bcases = 0;
+var _sw_bbad = 0;
+
+# str_split(the hn bytes at h, sep) against a byte-loop tiling: part k starts after the k-th sep, runs to the
+# next (or the end), and the parts are views into h.
+fn _sw_bsplit_case(h, hn, sep) {
+    _sw_bcases = _sw_bcases + 1;
+    var parts = str_split(str_new(h, hn), sep);
+    var at = 0;
+    var pi = 0;
+    var go = 1;
+    while (go == 1) {
+        var nx = _sw_ref_memchr(h + at, sep, hn - at);
+        var plen = hn - at;
+        if (nx >= 0) { plen = nx; }
+        if (pi >= vec_len(parts)) {
+            _sw_bbad = _sw_bbad + 1;
+            go = 0;
+        } else {
+            var part = vec_get(parts, pi);
+            if (str_data(part) != h + at) { _sw_bbad = _sw_bbad + 1; }
+            if (str_len(part) != plen) { _sw_bbad = _sw_bbad + 1; }
+        }
+        pi = pi + 1;
+        if (nx < 0) { go = 0; } else { at = at + nx + 1; }
+    }
+    if (vec_len(parts) != pi) { _sw_bbad = _sw_bbad + 1; }
+    return 0;
+}
+
+test_group("str_split's byte path: fields around the memchr hand-off and its doubling, against a reference");
+var _sw_bbuf = alloc(2048);
+var _sw_bk = 0;
+while (_sw_bk < 1200) {
+    var _sw_bsep = load8(_sw_bseps + _sw_bk % 5);
+    var _sw_bh = _sw_bbuf + 8 + (_sw_bk & 7);
+    var _sw_bnf = 1 + _sw_rand(12);
+    var _sw_bshape = (_sw_bk >> 3) & 3;
+    var _sw_bn = 0;
+    var _sw_bf = 0;
+    while (_sw_bf < _sw_bnf) {
+        # 0: every field one length; 1: rising; 2: falling; 3: each field drawn at random
+        var _sw_bix = _sw_rand(30);
+        if (_sw_bshape == 0) { _sw_bix = (_sw_bk >> 5) % 30; }
+        if (_sw_bshape == 1) { _sw_bix = (_sw_bf * 3 + (_sw_bk >> 5)) % 30; }
+        if (_sw_bshape == 2) { _sw_bix = 29 - (_sw_bf * 3 + (_sw_bk >> 5)) % 30; }
+        var _sw_bfl = load64(_sw_blens + _sw_bix * 8);
+        var _sw_bj = 0;
+        while (_sw_bj < _sw_bfl) {
+            var _sw_bc = _sw_rand(255);
+            if (_sw_bc >= _sw_bsep) { _sw_bc = _sw_bc + 1; }
+            store8(_sw_bh + _sw_bn, _sw_bc);
+            _sw_bn = _sw_bn + 1;
+            _sw_bj = _sw_bj + 1;
+        }
+        _sw_bf = _sw_bf + 1;
+        if (_sw_bf < _sw_bnf) {
+            store8(_sw_bh + _sw_bn, _sw_bsep);
+            _sw_bn = _sw_bn + 1;
+        }
+    }
+    if (_sw_rand(2) == 1) {
+        store8(_sw_bh + _sw_bn, _sw_bsep);
+        _sw_bn = _sw_bn + 1;
+    }
+    store8(_sw_bh + _sw_bn, 0);
+    _sw_bsplit_case(_sw_bh, _sw_bn, _sw_bsep);
+    _sw_bk = _sw_bk + 1;
+}
+assert_eq(_sw_bbad, 0, "str_split(s, byte) tiles s as the byte loop does, in every case");
+assert_eq(_sw_bcases, 1200, "every case ran (1,200: uniform / rising / falling / random lengths, 5 seps, 8 offsets)");
+
+test_group("str_split's byte path at a guard page: the last field ends on the byte before one (no NUL)");
+var _sw_bgc = 0;
+var _sw_bsp = 9;
+while (_sw_bsp <= 41) {
+    var _sw_bgk = 0;
+    while (_sw_bgk <= 160) {
+        var _sw_bgs = _sw_hi - _sw_bgk;
+        var _sw_bgj = 0;
+        while (_sw_bgj < _sw_bgk) {
+            var _sw_bgv = 120;
+            if ((_sw_bgj + 1) % _sw_bsp == 0) { _sw_bgv = 44; }
+            store8(_sw_bgs + _sw_bgj, _sw_bgv);
+            _sw_bgj = _sw_bgj + 1;
+        }
+        _sw_bsplit_case(_sw_bgs, _sw_bgk, 44);
+        _sw_bgc = _sw_bgc + 1;
+        _sw_bgk = _sw_bgk + 1;
+    }
+    _sw_bsp = _sw_bsp + 8;
+}
+assert_eq(_sw_bbad, 0, "str_split(s, ',') at a guard: lengths 0-160, fields of 8 / 16 / 24 / 32 / 40 bytes");
+assert_eq(_sw_bgc, 5 * 161, "every guard case ran (5 field lengths x 161 input lengths)");
+
+var r = assert_summary();

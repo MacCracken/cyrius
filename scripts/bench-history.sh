@@ -17,6 +17,12 @@ set -e
 #   3 — Compiler/toolchain (self-compile, tools)   ~30s
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# 6.7.21 — every compile below runs FROM the root: cycc resolves `include "lib/…"` / `"src/…"` from
+# its cwd and falls back to the toolchain store (~/.cyrius/versions/<VERSION>/lib), so a run started
+# elsewhere benched the installed stdlib instead of the tree's (bench_str, built against the 6.7.20
+# slot's quadratic str_replace_all, died of SIGKILL) and timed tier 3's failing self-compiles.
+# CHANGELOG [6.7.21]
+cd "$REPO_ROOT" || { echo "error: cannot cd to $REPO_ROOT" >&2; exit 1; }
 # 6.7.9 — it measures the DEFAULT build (the self-compile row, every bench program): an inherited
 # CYRIUS_BOUNDS / CYRIUS_POISON would bench a bounds-checked / poison-mode one
 # (gate row E4, tests/gates/frontend/bounds_mode_checked.sh). CHANGELOG [6.7.9]
@@ -182,6 +188,7 @@ COMMIT=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo "unknown
 BRANCH=$(git -C "$REPO_ROOT" branch --show-current 2>/dev/null || echo "unknown")
 
 TIER="${1:-all}"
+BENCH_FAILED=0
 
 mkdir -p "$TMPDIR"
 
@@ -205,16 +212,53 @@ run_bench() {
     local src="$1"
     local name=$(basename "$src" .bcyr)
 
-    # Compile
-    if ! cat "$src" | "$CC" > "$TMPDIR/$name" 2>/dev/null; then
-        echo "  SKIP: $name (compile failed)"
+    # Compile. 6.7.21 — a bench that is missing or does not compile is a named FAIL and the run ends 1,
+    # as one that exits non-zero or prints no row (below): "SKIP: (compile failed)" recorded nothing
+    # and ended 0, so CI's `--tier2` job stayed green when a tier bench stopped compiling standalone.
+    # `< "$src"`, not `cat "$src" |`: a missing file fails the redirect, where cycc would compile the
+    # empty stdin into a runnable binary. CHANGELOG [6.7.21]
+    local cc_rc first
+    if [ ! -f "$src" ]; then
+        echo "  FAIL: $name is missing ($src) — no rows recorded"
+        BENCH_FAILED=$((BENCH_FAILED + 1))
+        return
+    fi
+    cc_rc=0
+    "$CC" < "$src" > "$TMPDIR/$name" 2> "$TMPDIR/$name.cerr" || cc_rc=$?
+    if [ "$cc_rc" -ne 0 ]; then
+        echo "  FAIL: $name does not compile standalone (cycc exit $cc_rc) — no rows recorded"
+        first=$(grep -v '^note:' "$TMPDIR/$name.cerr" | sed -n '1p') || true
+        echo "      ${first:-(nothing on stderr)}"
+        BENCH_FAILED=$((BENCH_FAILED + 1))
         return
     fi
     chmod +x "$TMPDIR/$name"
 
-    # Run and capture output (tr converts null bytes to newlines)
-    local output
-    output=$("$TMPDIR/$name" 2>/dev/null | tr '\0' '\n') || true
+    # Run and capture output (tr converts null bytes to newlines).
+    # 6.7.21 — a bench that EXITS NON-ZERO is named and its rows are not recorded. This was
+    # `output=$("$bin" 2>/dev/null | tr ...) || true`: the pipeline's status is tr's, so a bench that
+    # crashed, or (since 6.7.21) found a row's answer wrong and exited 1, recorded whatever it had
+    # printed and said nothing. The run still ends 1 (BENCH_FAILED below). CHANGELOG [6.7.21]
+    local output rc
+    rc=0
+    "$TMPDIR/$name" > "$TMPDIR/$name.out" 2> "$TMPDIR/$name.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "  FAIL: $name exited $rc — its rows are NOT recorded"
+        sed -n '1,2p' "$TMPDIR/$name.err" | sed 's/^/      /'
+        BENCH_FAILED=$((BENCH_FAILED + 1))
+        return
+    fi
+    output=$(tr '\0' '\n' < "$TMPDIR/$name.out")
+    # A bench that exits 0 having printed no row (it returned before its rows, or the compile gave an
+    # empty program) recorded nothing and said nothing: a FAIL too. CHANGELOG [6.7.21]
+    case "$output" in
+        *": "*" avg"*) ;;
+        *)
+            echo "  FAIL: $name exited 0 but printed no row — nothing recorded"
+            BENCH_FAILED=$((BENCH_FAILED + 1))
+            return
+            ;;
+    esac
 
     # Parse bench output lines:
     #   bench_name: 123ns avg (min=100ns max=200ns) [10000 iters]
@@ -262,6 +306,7 @@ if [ "$TIER" = "--tier1" ]; then
     echo ""
     echo "Tier 1 complete."
     rm -rf "$TMPDIR"
+    [ "$BENCH_FAILED" -eq 0 ] || { echo "error: $BENCH_FAILED benchmark(s) failed (named above)" >&2; exit 1; }
     exit 0
 fi
 
@@ -279,6 +324,7 @@ if [ "$TIER" = "--tier2" ]; then
     echo ""
     echo "Tier 2 complete."
     rm -rf "$TMPDIR"
+    [ "$BENCH_FAILED" -eq 0 ] || { echo "error: $BENCH_FAILED benchmark(s) failed (named above)" >&2; exit 1; }
     exit 0
 fi
 
@@ -411,3 +457,4 @@ render_md
 echo "Updated BENCHMARKS.md"
 
 rm -rf "$TMPDIR"
+[ "$BENCH_FAILED" -eq 0 ] || { echo "error: $BENCH_FAILED benchmark(s) failed (named above)" >&2; exit 1; }

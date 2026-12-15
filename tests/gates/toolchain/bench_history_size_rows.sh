@@ -23,13 +23,15 @@
 #   E  the WHOLE script (every tier) with a stub build/cycc of exactly 4,096 bytes: the console
 #      line release-gate step 5 greps (`size/cycc … 4096 bytes`), one appended `size/cycc_bytes`
 #      row of 4096 and no `size/cc5_bytes` row, the fixture's rows untouched, and BENCHMARKS.md's
-#      newest column `4,096 B`.
+#      newest column `4,096 B`. (6.7.21: a stub source for every bench the script names, and the
+#      stub compiles each into a program printing one row — the script now fails a bench that is
+#      missing or prints none; every bench's row recorded.)
 #   T  the tree, read only: no `size/cc5_bytes` row in bench-history.csv (and a floor of renamed
 #      `size/cycc_bytes` rows), no `cc5_bytes` in BENCHMARKS.md or the script's code, and
 #      BENCHMARKS.md's committed size section bytes-shaped.
 #
 # MUTATION PROOF (each a scratch root holding this gate, the script and the tree's CSV /
-# BENCHMARKS.md, one of them mutated; all RED, "checks failed"; GREEN 32/32 on the real tree):
+# BENCHMARKS.md, one of them mutated; all RED, "checks failed"; GREEN 33/33 on the real tree):
 #   m1  the size group routed back through fmt_ns (`FMT=fmt_bytes` dropped)          5
 #   m2  the writer's name back to `size/cc5_bytes`                                     4
 #   m3  fmt_bytes without the thousands grouping                                       5
@@ -130,14 +132,26 @@ E="$T/e"
 head -n 7 "$T/fixture.csv" > "$T/fixture2.csv"
 grep '^2026-01-02' "$T/fixture.csv" >> "$T/fixture2.csv"
 mkroot "$E" "$T/fixture2.csv" || { echo "FAIL: $G — could not stage $E"; exit 1; }
-mkdir -p "$E/build"
-{ printf '#!/bin/sh\ncat > /dev/null\nexit 0\n#'; head -c 4096 /dev/zero | tr '\0' x; } | head -c 4095 > "$E/build/cycc"
+mkdir -p "$E/build" "$E/benches"
+# 6.7.21: the script fails a bench that is missing or prints no row (bench_history_fails_named.sh), so
+# the stub "compiles" every bench into a program printing one row, and every bench the script names
+# exists. CHANGELOG [6.7.21]
+EB=$(grep -oE '^run_bench "\$REPO_ROOT/benches/[a-z_0-9]+\.bcyr"' "$ROOT/scripts/bench-history.sh" \
+    | sed 's|.*benches/||; s|\.bcyr"$||')
+for b in $EB; do echo "stub" > "$E/benches/$b.bcyr"; done
+neb=$(printf '%s\n' "$EB" | grep -c . || :)
+{
+    printf '#!/bin/sh\ncat > /dev/null\necho "#!/bin/sh"\n'
+    printf 'echo "echo \\"  stub/row: 1ns avg (min=1ns max=1ns) [1 iters]\\""\nexit 0\n#'
+    head -c 4096 /dev/zero | tr '\0' x
+} | head -c 4095 > "$E/build/cycc"
 echo >> "$E/build/cycc"
 chmod +x "$E/build/cycc"
 check "E0 the stub compiler is 4,096 bytes" 4096 "$(wc -c < "$E/build/cycc" | tr -d ' ')"
 rc=0
 (cd "$T" && GIT_DIR="$T/no-git" timeout 120 sh "$E/scripts/bench-history.sh") > "$E.out" 2> "$E.err" || rc=$?
 check "E1 the full run exits 0" 0 "$rc"
+check "E1 every bench's row recorded (the script names $neb)" "$neb" "$(awk -F, '$4 == "stub/row"' "$E/bench-history.csv" | wc -l | tr -d ' ')"
 check "E2 the console line release-gate step 5 greps" 1 "$(grep -cE '^  size/cycc +4096 bytes$' "$E.out" || :)"
 check "E3 one size/cycc_bytes row of 4096 appended" 1 "$(awk -F, 'NR > 1 && $1 !~ /^2026-01-0/ && $4 == "size/cycc_bytes" && $5 == 4096' "$E/bench-history.csv" | wc -l | tr -d ' ')"
 check "E3 no size/cc5_bytes row" 0 "$(awk -F, '$4 == "size/cc5_bytes"' "$E/bench-history.csv" | wc -l | tr -d ' ')"

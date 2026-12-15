@@ -1,5 +1,5 @@
 # Fuzz: string operations
-# Exercises strlen/streq/memcpy/memset/memchr/strchr
+# Exercises strlen/streq/memcpy/memset/memchr/strchr, and (6.7.21) random differentials of the word scanners
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/fmt.cyr"
@@ -57,5 +57,92 @@ while (i < 8192) {
 }
 memcpy(big2, big, 8192);
 if (memeq(big2, big, 8192) != 1) { syscall(60, 15); }
+
+# 6.7.21 (stdlib pass P1): memeq / streq / memchr / strchr / strstr read words now. Random inputs over a few
+# byte values (NULs and the SWAR test's awkward 0x01 / 0x80 / 0xFF among them), random lengths up to 600 and
+# offsets 0-7, each against a byte loop. The exit code names the first function that disagreed (16..20).
+var _fz = 0x9E3779B97F4A7C15;
+fn fz_rand(m) {
+    _fz = _fz * 6364136223846793005 + 1442695040888963407;
+    return ((_fz >> 33) & 0x7FFFFFFF) % m;
+}
+fn fz_byte() {
+    var k = fz_rand(8);
+    if (k == 0) { return 0; }
+    if (k == 1) { return 1; }
+    if (k == 2) { return 128; }
+    if (k == 3) { return 255; }
+    return 97 + fz_rand(3);
+}
+fn ref_memeq(a, b, n) {
+    var i = 0;
+    while (i < n) {
+        if (load8(a + i) != load8(b + i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+fn ref_streq(a, b) {
+    var i = 0;
+    while (load8(a + i) == load8(b + i)) {
+        if (load8(a + i) == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+fn ref_memchr(s, c, n) {
+    var i = 0;
+    while (i < n) {
+        if (load8(s + i) == c) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+fn ref_strchr(s, c) {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (load8(s + i) == c) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+fn ref_strstr(h, nd) {
+    var nn = 0;
+    while (load8(nd + nn) != 0) { nn = nn + 1; }
+    var hn = 0;
+    while (load8(h + hn) != 0) { hn = hn + 1; }
+    var i = 0;
+    while (i + nn <= hn) {
+        if (ref_memeq(h + i, nd, nn) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+var fa = alloc(640);
+var fb = alloc(640);
+var it = 0;
+while (it < 20000) {
+    var pa = fa + fz_rand(8);
+    var pb = fb + fz_rand(8);
+    var n = fz_rand(600);
+    var j = 0;
+    while (j < n + 8) {
+        var v = fz_byte();
+        store8(pa + j, v);
+        # b mostly equals a, so the compares run long
+        if (fz_rand(64) == 0) { v = fz_byte(); }
+        store8(pb + j, v);
+        j = j + 1;
+    }
+    if (memeq(pa, pb, n) != ref_memeq(pa, pb, n)) { syscall(60, 16); }
+    if (streq(pa, pb) != ref_streq(pa, pb)) { syscall(60, 17); }
+    var c = fz_byte();
+    if (memchr(pa, c, n) != ref_memchr(pa, c, n)) { syscall(60, 18); }
+    if (strchr(pa, c) != ref_strchr(pa, c)) { syscall(60, 19); }
+    # a short needle cut from b (it ends at b's first NUL past it)
+    store8(pb + 1 + fz_rand(4), 0);
+    if (strstr(pa, pb) != ref_strstr(pa, pb)) { syscall(60, 20); }
+    it = it + 1;
+}
 
 syscall(60, 0);

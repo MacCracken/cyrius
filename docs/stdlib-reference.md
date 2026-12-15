@@ -16,14 +16,14 @@ Memory and string operations on null-terminated C strings.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `strlen` | `strlen(s) → len` | Length of null-terminated string |
-| `streq` | `streq(a, b) → 0/1` | Compare two strings for equality |
-| `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes |
+| `strlen` | `strlen(s) → len` | Length of null-terminated string. Reads whole 8-aligned words, the one holding `s` first (its bytes before `s` masked), so the cost does not depend on `s`'s offset mod 8; every word read holds a byte of the string, so it never crosses a page (6.7.21) |
+| `streq` | `streq(a, b) → 0/1` | Compare two strings for equality. One pass, eight bytes a step, stopping at the first difference or NUL (6.7.21; was strlen twice then memeq); no read crosses into a page past either string |
+| `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes (1 for n <= 0). The first bytes alone, then eight bytes a compare (6.7.21); like the byte loop it replaced it reads no page beyond the first differing byte's: `memeq(p, "true", 4)` with a shorter NUL-terminated buffer at `p` is safe (aarch64: aligned loads only, so it runs with the MMU off) |
 | `memcpy` | `memcpy(dst, src, n) → dst` | Copy n bytes; the ranges must not overlap |
 | `memmove` | `memmove(dst, src, n) → dst` | Copy n bytes, correct for any overlap (6.7.19) |
 | `memset` | `memset(dst, val, n) → dst` | Fill n bytes with the low byte of val |
-| `memchr` | `memchr(s, c, n) → idx/-1` | Find byte in buffer |
-| `strchr` | `strchr(s, c) → idx/-1` | Find byte in string |
+| `memchr` | `memchr(s, c, n) → idx/-1` | Find byte in buffer. Aligned words from the one holding `s` (6.7.21), each holding a byte below `s + n`: no page past the range is read, but bytes beside it in those words are; c outside 0..255 is -1 without a scan |
+| `strchr` | `strchr(s, c) → idx/-1` | Find byte in string; -1 for c 0 (the NUL is never a match) and c outside 0..255. Aligned words, the NUL and c tested together (6.7.21) |
 | `print_num` | `print_num(n)` | Print decimal integer to stdout |
 | `println` | `println(s)` | Print string + newline to stdout |
 
@@ -129,7 +129,7 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec.
 | `str_clone` | `str_clone(s) → Str` | Deep copy |
 | `str_from_buf` | `str_from_buf(ptr, len) → Str` | A fresh Str holding a copy of the `len` bytes at `ptr` (NUL-terminated); 0 if alloc fails |
 | `str_cstr_from_buf` | `str_cstr_from_buf(ptr, len) → cstr` | A fresh NUL-terminated C string holding a copy of the `len` bytes at `ptr`; 0 if alloc fails (6.7.19) |
-| `str_contains` | `str_contains(s, needle) → 0/1` | Substring search |
+| `str_contains` | `str_contains(s, needle) → 0/1` | Substring search (an empty needle: 1). memchr finds the candidates for the needle's first byte, memeq tests the rest (6.7.21) |
 | `str_starts_with` | `str_starts_with(s, prefix) → 0/1` | Prefix check |
 | `str_ends_with` | `str_ends_with(s, suffix) → 0/1` | Suffix check |
 | `str_index_of` | `str_index_of(s, byte) → idx/-1` | Find byte |
@@ -798,9 +798,9 @@ Includes: alloc, string, str, vec, and mmap (6.7.19).
 |----------|-----------|-------------|
 | `glob_match` | `glob_match(pattern, text) → 0/1` | Glob (`*` and `?`) against a C string |
 | `str_glob` | `str_glob(s, pattern) → 0/1` | Same, taking a `Str` |
-| `find_all` | `find_all(haystack, needle) → vec` | All occurrences |
-| `str_replace` | `str_replace(s, old, new) → Str` | Replace first |
-| `str_replace_all` | `str_replace_all(s, old, new) → Str` | Replace all |
+| `find_all` | `find_all(haystack, needle) → vec` | All occurrences, overlapping (`"aa"` in `"aaa"`: 0 and 1; an empty needle: every index 0..len) |
+| `str_replace` | `str_replace(s, old, new) → Str` | Replace first (an empty `old`: `new` inserted at 0; none: `s` itself) |
+| `str_replace_all` | `str_replace_all(s, old, new) → Str/0` | Replace all, in ONE pass, left to right: the matches never overlap and replaced text is never searched again (`("aab", "ab", "b")` → `"ab"`); the result is allocated once, NUL-terminated (0 when it cannot be). An empty `old`, no match, or `old` equal to `new`: `s` itself. Through 6.7.20 it re-scanned until nothing changed (`"b"` there), and a `new` containing `old` or an empty `old` never ended |
 
 **Regex engine:**
 

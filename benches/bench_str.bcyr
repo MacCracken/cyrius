@@ -1,23 +1,187 @@
 # Bench: Str library operations
+#
+# 6.7.21 (stdlib pass P0) — every input is an 8-aligned heap copy made once before the rows run,
+# and each row times the operation its name says: str/eq, contains, cat and split built their
+# Strs with `str_from(<literal>)` INSIDE the row, so they timed two or three header allocations
+# beside the operation, over literal data at layout-dependent offsets (bench_string.bcyr says why
+# that moves a row). The 4 KB rows put the needle LAST (or, for last_index_of, FIRST) so the scan
+# covers the input; every row checks its answer and the bench exits 1 when one is wrong. The str/*
+# series steps at 6.7.21 for that reason, not for a code change. CHANGELOG [6.7.21]
+#
+# str/replace_all_8k replaces "a" with "b" over 8 KB of "a"; str/replace_all_grow_8k replaces "a"
+# with "ab", a replacement containing the pattern — a shape that never ended through 6.7.20, when
+# str_replace_all repeated replace-first until nothing changed (the a -> b row was capped at 3 calls,
+# ~200 ms each). One pass since 6.7.21. CHANGELOG [6.7.21]
 include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/alloc.cyr"
 include "lib/vec.cyr"
 include "lib/str.cyr"
+include "lib/regex.cyr"
 include "lib/fnptr.cyr"
 include "lib/bench.cyr"
 
-fn work_from_len() { var s = str_from("benchmark string"); str_len(s); return 0; }
-fn work_eq() { str_eq(str_from("hello world test"), str_from("hello world test")); return 0; }
-fn work_cat() { str_cat(str_from("foo"), str_from("bar")); return 0; }
-fn work_contains() { str_contains(str_from("the quick brown fox"), str_from("brown")); return 0; }
-fn work_split() { str_split(str_from("a,b,c,d,e"), 44); return 0; }
+var _c16 = 0;       # "benchmark string" (a C string; str/from+len wraps it)
+var _hw = 0;        # Str "hello world test"
+var _hw2 = 0;       # Str "hello world test", a second copy
+var _foo = 0;       # Str "foo"
+var _bar = 0;       # Str "bar"
+var _fox = 0;       # Str "the quick brown fox"
+var _brown = 0;     # Str "brown"
+var _csv = 0;       # Str "a,b,c,d,e"
+var _hello = 0;     # "hello", " ", "world" (C strings for the builder row)
+var _space = 0;
+var _world = 0;
+var _k4end = 0;     # Str: 4,096 bytes, a..z cycling with "WXYZ" at 4092..4095
+var _k4beg = 0;     # Str: 4,096 bytes, "WXYZ" at 0..3, then a..z cycling
+var _k4 = 0;        # Str: 4,096 bytes, a..z cycling
+var _k4b = 0;       # ... a second copy
+var _seps = 0;      # Str: 512 x "abcdef::" (4,096 bytes)
+var _dcolon = 0;    # Str "::"
+var _wxyz_s = 0;    # Str "WXYZ"
+var _wxyz_c = 0;    # "WXYZ" as a C string
+var _a8k = 0;       # Str: 8,192 x 'a'
+var _s_a = 0;       # Str "a"
+var _s_b = 0;       # Str "b"
+var _s_ab = 0;      # Str "ab"
+var _parts = 0;     # vec of 10,000 Str views of 8 bytes
+var _comma = 0;     # Str ","
+var _bad = 0;
+
+# An 8-aligned NUL-terminated heap copy of the n bytes at s.
+fn _hcopy(s, n): i64 {
+    var p = alloc(n + 1);
+    memcpy(p, s, n);
+    store8(p + n, 0);
+    return p;
+}
+
+# A Str over an 8-aligned heap copy of C string s.
+fn _hstr(s): i64 {
+    var n = strlen(s);
+    return str_new(_hcopy(s, n), n);
+}
+
+# n bytes of a..z cycling, NUL-terminated, 8-aligned.
+fn _hcycle(n): i64 {
+    var p = alloc(n + 1);
+    var i = 0;
+    while (i < n) { store8(p + i, 97 + i % 26); i = i + 1; }
+    store8(p + n, 0);
+    return p;
+}
+
+fn work_from_len() {
+    if (str_len(str_from(_c16)) != 16) { _bad = 1; }
+    return 0;
+}
+
+fn work_eq() {
+    if (str_eq(_hw, _hw2) != 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_cat() {
+    if (str_len(str_cat(_foo, _bar)) != 6) { _bad = 1; }
+    return 0;
+}
+
+fn work_contains() {
+    if (str_contains(_fox, _brown) != 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_split() {
+    if (vec_len(str_split(_csv, 44)) != 5) { _bad = 1; }
+    return 0;
+}
+
 fn work_builder() {
     var sb = str_builder_new();
-    str_builder_add_cstr(sb, "hello");
-    str_builder_add_cstr(sb, " ");
-    str_builder_add_cstr(sb, "world");
-    str_builder_build(sb);
+    str_builder_add_cstr(sb, _hello);
+    str_builder_add_cstr(sb, _space);
+    str_builder_add_cstr(sb, _world);
+    if (str_len(str_builder_build(sb)) != 11) { _bad = 1; }
+    return 0;
+}
+
+fn work_contains_4k() {
+    if (str_contains(_k4end, _wxyz_s) != 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_index_of_cstr_4k() {
+    if (str_index_of_cstr(_k4end, _wxyz_c) != 4092) { _bad = 1; }
+    return 0;
+}
+
+fn work_last_index_of_4k() {
+    if (str_last_index_of(_k4beg, _wxyz_c) != 0) { _bad = 1; }
+    return 0;
+}
+
+fn work_split_str_4k() {
+    if (vec_len(str_split(_seps, _dcolon)) != 513) { _bad = 1; }
+    return 0;
+}
+
+fn work_eq_4k() {
+    if (str_eq(_k4, _k4b) != 1) { _bad = 1; }
+    return 0;
+}
+
+fn work_replace_all_8k() {
+    var r = str_replace_all(_a8k, _s_a, _s_b);
+    if (str_len(r) != 8192) { _bad = 1; }
+    if (load8(str_data(r)) != 98) { _bad = 1; }
+    if (load8(str_data(r) + 8191) != 98) { _bad = 1; }
+    return 0;
+}
+
+fn work_replace_all_grow_8k() {
+    var r = str_replace_all(_a8k, _s_a, _s_ab);
+    if (str_len(r) != 16384) { _bad = 1; }
+    if (load8(str_data(r)) != 97) { _bad = 1; }
+    if (load8(str_data(r) + 16383) != 98) { _bad = 1; }
+    return 0;
+}
+
+fn work_join_10k() {
+    if (str_len(str_join(_parts, _comma)) != 10000 * 8 + 9999) { _bad = 1; }
+    return 0;
+}
+
+fn work_builder_putc_1m() {
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < 1048576) {
+        str_builder_putc(sb, 97 + (i & 15));
+        i = i + 1;
+    }
+    var r = str_builder_build(sb);
+    if (str_len(r) != 1048576) { _bad = 1; }
+    if (load8(str_data(r) + 1048575) != 112) { _bad = 1; }
+    return 0;
+}
+
+# A wrong answer, or a setup that could not be made: `FAIL: <what>: <why>` on stderr and 1, so
+# `cyrius bench`, bench-history and tests/gates/toolchain/bench_rows_pass_and_check.sh see a failure
+# instead of a time for the wrong work.
+fn _fail(what, why): i64 {
+    sys_write(2, "FAIL: ", 6);
+    sys_write(2, what, strlen(what));
+    sys_write(2, ": ", 2);
+    sys_write(2, why, strlen(why));
+    sys_write(2, "\n", 1);
+    return 1;
+}
+
+# Time `fp` n times as row `name` onto `all`; 1 when the row's answers were wrong.
+fn _row(all, name, fp, n): i64 {
+    var b = bench_new(name);
+    bench_run(b, fp, n);
+    vec_push(all, b);
+    if (_bad != 0) { return _fail(name, "wrong result"); }
     return 0;
 }
 
@@ -25,31 +189,62 @@ var N = 10000;
 
 fn main() {
     alloc_init();
+    _c16 = _hcopy("benchmark string", 16);
+    _hw = _hstr("hello world test");
+    _hw2 = _hstr("hello world test");
+    _foo = _hstr("foo");
+    _bar = _hstr("bar");
+    _fox = _hstr("the quick brown fox");
+    _brown = _hstr("brown");
+    _csv = _hstr("a,b,c,d,e");
+    _hello = _hcopy("hello", 5);
+    _space = _hcopy(" ", 1);
+    _world = _hcopy("world", 5);
+    var e = _hcycle(4096);
+    memcpy(e + 4092, "WXYZ", 4);
+    _k4end = str_new(e, 4096);
+    var bg = _hcycle(4096);
+    memcpy(bg, "WXYZ", 4);
+    _k4beg = str_new(bg, 4096);
+    _k4 = str_new(_hcycle(4096), 4096);
+    _k4b = str_new(_hcycle(4096), 4096);
+    var sp = alloc(4097);
+    var i = 0;
+    while (i < 512) { memcpy(sp + i * 8, "abcdef::", 8); i = i + 1; }
+    store8(sp + 4096, 0);
+    _seps = str_new(sp, 4096);
+    _dcolon = _hstr("::");
+    _wxyz_s = _hstr("WXYZ");
+    _wxyz_c = _hcopy("WXYZ", 4);
+    var a8 = alloc(8193);
+    memset(a8, 97, 8192);
+    store8(a8 + 8192, 0);
+    _a8k = str_new(a8, 8192);
+    _s_a = _hstr("a");
+    _s_b = _hstr("b");
+    _s_ab = _hstr("ab");
+    var pb = _hcycle(80000);
+    _parts = vec_new();
+    i = 0;
+    while (i < 10000) { vec_push(_parts, str_new(pb + i * 8, 8)); i = i + 1; }
+    _comma = _hstr(",");
+
     var all = vec_new();
-
-    var b1 = bench_new("str/from+len");
-    bench_run(b1, &work_from_len, N);
-    vec_push(all, b1);
-
-    var b2 = bench_new("str/eq");
-    bench_run(b2, &work_eq, N);
-    vec_push(all, b2);
-
-    var b3 = bench_new("str/cat");
-    bench_run(b3, &work_cat, N);
-    vec_push(all, b3);
-
-    var b4 = bench_new("str/contains");
-    bench_run(b4, &work_contains, N);
-    vec_push(all, b4);
-
-    var b5 = bench_new("str/split");
-    bench_run(b5, &work_split, 1000);
-    vec_push(all, b5);
-
-    var b6 = bench_new("str/builder");
-    bench_run(b6, &work_builder, 1000);
-    vec_push(all, b6);
+    if (_row(all, "str/from+len", &work_from_len, N) != 0) { return 1; }
+    if (_row(all, "str/eq", &work_eq, N) != 0) { return 1; }
+    if (_row(all, "str/cat", &work_cat, N) != 0) { return 1; }
+    if (_row(all, "str/contains", &work_contains, N) != 0) { return 1; }
+    if (_row(all, "str/split", &work_split, 1000) != 0) { return 1; }
+    if (_row(all, "str/builder", &work_builder, 1000) != 0) { return 1; }
+    if (_row(all, "str/contains_4k", &work_contains_4k, 1000) != 0) { return 1; }
+    if (_row(all, "str/index_of_cstr_4k", &work_index_of_cstr_4k, 1000) != 0) { return 1; }
+    if (_row(all, "str/last_index_of_4k", &work_last_index_of_4k, 1000) != 0) { return 1; }
+    if (_row(all, "str/split_str_4k", &work_split_str_4k, 200) != 0) { return 1; }
+    if (_row(all, "str/eq_4k", &work_eq_4k, 2000) != 0) { return 1; }
+    if (_row(all, "str/join_10k", &work_join_10k, 20) != 0) { return 1; }
+    if (_row(all, "str/builder_putc_1m", &work_builder_putc_1m, 3) != 0) { return 1; }
+    if (_row(all, "str/replace_all_8k", &work_replace_all_8k, 200) != 0) { return 1; }
+    if (_row(all, "str/replace_all_grow_8k", &work_replace_all_grow_8k, 200) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

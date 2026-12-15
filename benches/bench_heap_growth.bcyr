@@ -1,0 +1,173 @@
+# bench_heap_growth.bcyr — how much HEAP a growing operation takes, against what it keeps: deterministic
+#
+# 6.7.21 (stdlib pass P0): no bench read alloc_used(). Each row is the bump heap's growth across one
+# operation (alloc_used() after minus before), printed as `heap/<row>: N B (<what it keeps> M B,
+# R.RRx)` — a byte count, the same in every run on every box, so a heap regression shows as an exact
+# number and not as noise. The ratio is the figure the stdlib pass's growth acceptance reads (a 1 MB
+# builder <= 2.1x its result, str_join <= 1.1x, 100k pushes <= 1.1x the live elements, NFC / NFKC
+# <= 2x). The lines carry no " avg", so scripts/bench-history.sh's row parser skips them. Each row
+# checks its result and a wrong one exits 1. CHANGELOG [6.7.21]
+
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/hashmap.cyr"
+include "lib/regex.cyr"
+include "lib/unicode/normalize.cyr"
+include "lib/bench.cyr"
+
+var _t0 = 0;
+
+fn _say(s): i64 {
+    sys_write(1, s, strlen(s));
+    return 0;
+}
+
+# A row whose result was wrong: `FAIL: heap/<row>: wrong result` on stderr and 1.
+fn _row_failed(row): i64 {
+    sys_write(2, "FAIL: heap/", 11);
+    sys_write(2, row, strlen(row));
+    sys_write(2, ": wrong result\n", 15);
+    return 1;
+}
+
+# `heap/<row>: <grown> B (<kept_what> <kept> B, R.RRx)`, the ratio grown / kept to 2 places.
+fn _report(row, kept_what, kept): i64 {
+    var grown = alloc_used() - _t0;
+    _say("  heap/");
+    _say(row);
+    _say(": ");
+    fmt_int(grown);
+    _say(" B (");
+    _say(kept_what);
+    _say(" ");
+    fmt_int(kept);
+    _say(" B, ");
+    var hund = (grown * 100 + kept / 2) / kept;
+    fmt_int(hund / 100);
+    _say(".");
+    if (hund % 100 < 10) { _say("0"); }
+    fmt_int(hund % 100);
+    _say("x)\n");
+    return 0;
+}
+
+fn _start(): i64 {
+    _t0 = alloc_used();
+    return 0;
+}
+
+fn row_builder_1m(): i64 {
+    _start();
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < 1048576) {
+        str_builder_putc(sb, 97 + (i & 15));
+        i = i + 1;
+    }
+    var r = str_builder_build(sb);
+    if (str_len(r) != 1048576) { return _row_failed("builder_putc_1m"); }
+    _report("builder_putc_1m", "result", 1048576);
+    return 0;
+}
+
+fn row_join_10k(): i64 {
+    var pb = alloc(80001);
+    var i = 0;
+    while (i < 80000) { store8(pb + i, 97 + i % 26); i = i + 1; }
+    var parts = vec_new();
+    i = 0;
+    while (i < 10000) { vec_push(parts, str_new(pb + i * 8, 8)); i = i + 1; }
+    var comma = str_from(",");
+    _start();
+    var r = str_join(parts, comma);
+    if (str_len(r) != 89999) { return _row_failed("join_10k"); }
+    _report("join_10k", "result", 89999);
+    return 0;
+}
+
+fn row_replace_all_8k(): i64 {
+    var a8 = alloc(8193);
+    memset(a8, 97, 8192);
+    store8(a8 + 8192, 0);
+    var s = str_new(a8, 8192);
+    var sa = str_from("a");
+    var sb = str_from("b");
+    _start();
+    var r = str_replace_all(s, sa, sb);
+    if (str_len(r) != 8192) { return _row_failed("replace_all_8k"); }
+    if (load8(str_data(r) + 8191) != 98) { return _row_failed("replace_all_8k"); }
+    _report("replace_all_8k", "result", 8192);
+    return 0;
+}
+
+fn row_vec_push_100k(): i64 {
+    _start();
+    var v = vec_new();
+    var i = 0;
+    while (i < 100000) { vec_push(v, i); i = i + 1; }
+    if (vec_len(v) != 100000) { return _row_failed("vec_push_100k"); }
+    if (vec_get(v, 99999) != 99999) { return _row_failed("vec_push_100k"); }
+    _report("vec_push_100k", "elements", 800000);
+    return 0;
+}
+
+fn row_map_insert_100k(): i64 {
+    var keys = alloc(100000 * 8);
+    var i = 0;
+    while (i < 100000) {
+        var p = keys + i * 8;
+        store8(p, 107);
+        store8(p + 1, 48 + (i / 10000) % 10);
+        store8(p + 2, 48 + (i / 1000) % 10);
+        store8(p + 3, 48 + (i / 100) % 10);
+        store8(p + 4, 48 + (i / 10) % 10);
+        store8(p + 5, 48 + i % 10);
+        store8(p + 6, 0);
+        i = i + 1;
+    }
+    _start();
+    var m = map_new();
+    i = 0;
+    while (i < 100000) { map_set(m, keys + i * 8, i + 1); i = i + 1; }
+    if (map_count(m) != 100000) { return _row_failed("map_insert_100k"); }
+    if (map_get(m, keys + 77777 * 8) != 77778) { return _row_failed("map_insert_100k"); }
+    _report("map_insert_100k", "final table", map_cap(m) * 24 + 8 + 32);
+    return 0;
+}
+
+# 64 KB of ASCII (NFC / NFKC leave it as it is) normalized in `form`.
+fn _row_norm(row, form): i64 {
+    var src = "The Quick Brown Fox Jumps Over The Lazy Dog, Again And Again. ";
+    var sl = strlen(src);
+    var a = alloc(65537);
+    var i = 0;
+    while (i < 65536) { store8(a + i, load8(src + i % sl)); i = i + 1; }
+    store8(a + 65536, 0);
+    var s = str_new(a, 65536);
+    _start();
+    var r = str_normalize(s, form);
+    if (r == 0) { return _row_failed(row); }
+    if (str_len(r) != 65536) { return _row_failed(row); }
+    if (memeq(str_data(r), a, 65536) != 1) { return _row_failed(row); }
+    _report(row, "result", 65536);
+    return 0;
+}
+
+fn main() {
+    alloc_init();
+    println("=== Heap growth (alloc_used delta; bytes, deterministic) ===");
+    if (row_builder_1m() != 0) { return 1; }
+    if (row_join_10k() != 0) { return 1; }
+    if (row_replace_all_8k() != 0) { return 1; }
+    if (row_vec_push_100k() != 0) { return 1; }
+    if (row_map_insert_100k() != 0) { return 1; }
+    if (_row_norm("nfc_64k", NFC) != 0) { return 1; }
+    if (_row_norm("nfkc_64k", NFKC) != 0) { return 1; }
+    return 0;
+}
+var exit_code = main();
+syscall(60, exit_code);
