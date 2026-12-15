@@ -10332,21 +10332,20 @@ break, which moves), the same pointer comes back with its bytes kept, and every 
 `old_size` reads 0, as a fresh block's would. Anything else still allocates a new block and copies
 `min(old_size, new_size)` bytes, and the old block stays until `alloc_reset()` (the bump heap
 cannot free): a block that is not the top, a shrink or same-size call, a growth past the chunk's
-end, and any call inside an
-`alloc_push` scope (the block moves into the scope, as before). So a buffer that doubles with
-nothing allocated in between costs its final size, not every size it passed through —
-`file_read_whole*` grows a pipe's buffer this way on the bump heap (through any other Allocator,
-`file_read_whole_a` allocates the larger buffer, copies, and hands the old one to `free_via`, so
-a stub realloc is never called and a poison allocator quarantines what it outgrew). `alloc_used()`
-counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone moves to its new
-end; a block whose redzone was already written is copied instead, so the report keeps its
-evidence. No built-in `realloc_via` but `fl_allocator()`'s releases the block it moved away from —
-the bump heap's stays until `alloc_reset()`, an arena's until its reset, a test allocator's until
-its own — and `poison_allocator()` follows the same contract: the outgrown block stays listed live,
-so a write through the old pointer is not a poison report. `fl_allocator()` (`lib/freelist.cyr`,
-6.7.21) is the freeing one: its `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block,
-so — as over any freeing Allocator of your own — never use the old pointer after a moving
-realloc.
+end, and any call inside an `alloc_push` scope (the block moves into the scope, as before). So a
+buffer that doubles with nothing allocated in between costs its final size, not every size it
+passed through — `file_read_whole*` grows a pipe's buffer this way on the bump heap (through any
+other Allocator, `file_read_whole_a` allocates the larger buffer, copies, and hands the old one to
+`free_via`, so a stub realloc is never called and a poison allocator quarantines what it outgrew).
+`alloc_used()` counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone
+moves to its new end; a block whose redzone was already written is copied instead, so the report
+keeps its evidence. No built-in `realloc_via` but `fl_allocator()`'s releases the block it moved
+away from — the bump heap's stays until `alloc_reset()`, an arena's until its reset, a test
+allocator's until its own — and `poison_allocator()` follows the same contract: the outgrown block
+stays listed live, so a write through the old pointer is not a poison report. `fl_allocator()`
+(`lib/freelist.cyr`, 6.7.21) is the freeing one: its `realloc_via` is `fl_alloc` + copy +
+`fl_free` of the old block, so — as over any freeing Allocator of your own — never use the old
+pointer after a moving realloc.
 
 A `Vec` grows by the same rule (6.7.21): on the bump heap through `realloc_via` (a vec pushed
 with nothing allocated in between keeps its final buffer only — it kept twice that), through any
