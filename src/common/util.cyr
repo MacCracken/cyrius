@@ -4585,14 +4585,16 @@ fn _HEAP_INIT_SCRATCH(S): i64 {
 }
 
 # ================================================================
-# COMMAND-LINE FLAGS — the /proc/self/cmdline drivers (Linux)
+# COMMAND-LINE FLAGS — the Linux and agnos drivers' whole command line
 # ================================================================
-# The WHOLE command line, read to EOF into its own 2 MiB mapping (lib/args.cyr's args_init
-# starts at that size); returns its byte count, or 0 when /proc cannot be opened, and leaves
-# the bytes (NUL-separated, a 0 after the last) at _cmdline_buf. Every /proc driver's flag
-# scan reads it here. They read at most 255 bytes into a fixed buffer and took a short read
-# for the whole line, so a --parse-ts / --lex-ts / --emit-js path past byte 255 was cut and
-# the cut name opened, and any flag past it was dropped. A line that fills the mapping, or
+# The WHOLE command line, in its own 2 MiB mapping (lib/args.cyr's args_init starts at that
+# size): on Linux copied off the initial stack (6.7.21, below), read to EOF from
+# /proc/self/cmdline only where no landing stored the anchor (the seed's gen1). Returns its
+# byte count, or 0 when that fallback cannot open /proc, and leaves the bytes (NUL-separated,
+# a 0 after the last) at _cmdline_buf. Every Linux and agnos driver's flag scan reads it here.
+# They read at most 255 bytes into a fixed buffer and took a short read for the whole line, so
+# a --parse-ts / --lex-ts / --emit-js path past byte 255 was cut and the cut name opened, and
+# any flag past it was dropped. A line that fills the mapping, or
 # that cannot be mapped or read, is refused by name: a cut copy is never scanned. Not a
 # top-level `var b[N]`: cybs sizes one as N bytes where cycc gives N * 8, and gen1 runs this.
 # CHANGELOG [6.7.16]
@@ -4806,10 +4808,10 @@ fn _ARGV_FLAG_ONE(p): i64 {
 # read; it is not reused. Bit 16 (6.7.19's D6) is --strict again, live: `_strict_mode`.
 #
 # WHY this exists (v6.6.6): macOS has no /proc/self/cmdline, so the /proc scan
-# every Linux driver uses reads NOTHING here — on Darwin the failed open()
-# returns a POSITIVE errno in rax, so the driver's `_vn > 0` guard fires on an
-# errno, walks the zeroed buffer, and matches no flag. main_aarch64_macho.cyr
-# carried exactly that dead scan, and main_x86_macho.cyr had no scan at all. The
+# the Linux drivers used then (their fallback since 6.7.21) reads NOTHING here —
+# on Darwin the failed open() returns a POSITIVE errno in rax, so the driver's
+# `_vn > 0` guard fires on an errno, walks the zeroed buffer, and matches no flag.
+# main_aarch64_macho.cyr carried exactly that dead scan, and main_x86_macho.cyr had no scan at all. The
 # visible consequence was the same one the aarch64/cx forks had for a different
 # reason (no --version arm at all): `cycc --version` fell through to "compile
 # stdin", so it compiled EMPTY input and wrote a BINARY to stdout with exit 0.

@@ -735,7 +735,9 @@ include "src/backend/x86/fixup.cyr"
 # MAIN
 # ================================================================
 
-# Command-line flags: read /proc/self/cmdline (v5.4.19). `--strict` refuses one public fn
+# Command-line flags: the whole command line `_cmdline_read` returns (src/common/util.cyr; v5.4.19) —
+# on Linux copied off the initial stack through the landing's `_args_sp0`, /proc/self/cmdline only
+# where no landing stored it, the seed's gen1 (CHANGELOG [6.7.21]). `--strict` refuses one public fn
 # defined in two files (`_strict_mode`, src/common/util.cyr; 6.7.19's D6): from 6.3.2 through
 # 6.7.18 it was accepted and read by nothing. An unknown flag is ignored, so old invocations
 # still work. CHANGELOG [6.7.19]
@@ -766,8 +768,10 @@ var _vn = 0;
 # instead (_ARGV_FLAGS_MACHO, src/common/util.cyr). See issue
 # 2026-06-02-macos-x86-release-no-compiler.md.
 #else
-# Linux reads /proc/self/cmdline; agnos, which has none, gets the same bytes copied off its init
-# stack (_cmdline_read's agnos arm), so every flag below works there too. CHANGELOG [6.7.20]
+# Linux copies argv off its initial stack (_cmdline_read's `_args_sp0` arm, 6.7.21; /proc/self/cmdline
+# only where no landing stored the anchor: the seed's gen1); agnos, which has no /proc, gets the same
+# bytes copied off its init stack (_cmdline_read's agnos arm), so every flag below works there too.
+# CHANGELOG [6.7.20] [6.7.21]
 _vn = _cmdline_read();
 _vbuf = _cmdline_buf;
 #endif
@@ -1008,7 +1012,7 @@ PP_PREDEFINE(S, "CYRIUS_ARCH_X86");
 var _is_pe_build = 0;
 if (_env_var_is_1("CYRIUS_TARGET_WIN") == 1) { _is_pe_build = 1; }
 # v6.1.6: CYRIUS_PIE=1 env mirrors the --pie cmdline flag (parsed above from
-# /proc/self/cmdline). The cyrius-build wrapper + cross/test harnesses set the
+# `_cmdline_read`'s copy). The cyrius-build wrapper + cross/test harnesses set the
 # env; either path sets _pie_mode: position-independent kernel codegen under
 # `kernel;`, and in a userland build an ET_DYN PIE executable (as --pie gives).
 if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }

@@ -70,10 +70,11 @@ fn EMITMACHO_ARM64(S): i64 { return 0; }
 # MAIN
 # ================================================================
 
-# Command-line flags from /proc/self/cmdline — the same block as the Linux
-# aarch64 cross-compiler (main_aarch64.cyr), read whole by _cmdline_read
-# (src/common/util.cyr, CHANGELOG [6.7.16]); the native path resolves SYS_OPEN
-# to openat(56) so the AT_FDCWD = -100 branch fires. `--strict` refuses one public fn
+# Command-line flags — the same block as the Linux aarch64 cross-compiler
+# (main_aarch64.cyr), read whole by _cmdline_read (src/common/util.cyr, CHANGELOG
+# [6.7.16]) off the initial stack through the landing's `_args_sp0` (EPARK_ARGS_SP0,
+# CHANGELOG [6.7.21]); its /proc/self/cmdline fallback resolves SYS_OPEN to openat(56)
+# here, so the AT_FDCWD = -100 branch fires. `--strict` refuses one public fn
 # defined in two files, as on every fork (src/main.cyr; 6.7.19's D6). CHANGELOG [6.7.19]
 var _allow_undef = 0;   # v6.3.2: --allow-undef downgrades the now-default reachable-undef hard error (aarch64/fixup.cyr gates on `_allow_undef == 0`)
 # The TypeScript modes' flags and their argument scan (src/frontend/ts/driver_args.cyr).

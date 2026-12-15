@@ -738,8 +738,9 @@ fn read_file_str(path): i64 {
 # silently absent in every child. 6.6.11 (J4/J6): this read /proc/self/environ into a fixed
 # 8,192-byte buffer, so on Linux every variable past 8 KB was dropped and the one straddling
 # the cut truncated; and on macOS, which has no /proc, the open failed and `_envp` was an
-# EMPTY vector — children ran with no PATH, HOME, TMPDIR or CYRIUS_*. Now Linux reads to EOF
-# into a growing buffer, and macOS takes the kernel's own entry-stack envp (`_macho_envp`),
+# EMPTY vector — children ran with no PATH, HOME, TMPDIR or CYRIUS_*. 6.6.11 made Linux read to
+# EOF into a growing buffer (since 6.7.21 it copies env_block, the initial stack's envp:
+# `_cbt_env_block`), and macOS takes the kernel's own entry-stack envp (`_macho_envp`),
 # NULL-terminated and live for the whole process, with no copy and no cap. CHANGELOG [6.6.11]
 # ⛔ CYRIUS-2026-0048: Windows has no /proc, and there "/proc/self/environ" is DRIVE-RELATIVE —
 # <current drive>:\proc\self\environ, which any local user can create — and it was read to EOF

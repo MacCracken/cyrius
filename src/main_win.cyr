@@ -78,7 +78,7 @@ var _allow_undef = 0;   # v6.3.2: --allow-undef downgrades the now-default reach
 # CHANGELOG [6.7.15]
 include "src/frontend/ts/driver_flags.cyr"
 include "src/frontend/ts/driver_args.cyr"
-# v5.5.9: the command-line parse uses /proc/self/cmdline, a
+# v5.5.9: the command-line parse read /proc/self/cmdline, a
 # Linux-only pseudofile. On Windows this CreateFileW returns
 # INVALID_HANDLE_VALUE and subsequent ReadFile on the bad handle
 # crashes cycc_win.exe at startup. Gate the whole block on
@@ -87,7 +87,9 @@ include "src/frontend/ts/driver_args.cyr"
 # v6.0.54: the Windows equivalent below uses GetCommandLineW (the
 # `syscall(0xF006)` PE reroute, src/backend/x86/emit.cyr) — the
 # "GetCommandLineW-based replacement" the prior comment queued.
-# The Linux arm reads it whole (_cmdline_read, src/common/util.cyr). CHANGELOG [6.7.16]
+# The Linux arm reads it whole (_cmdline_read, src/common/util.cyr: off the initial stack through
+# the landing's `_args_sp0`, /proc/self/cmdline only where no landing stored it).
+# CHANGELOG [6.7.16] [6.7.21]
 #ifdef CYRIUS_TARGET_LINUX
 var _vn = _cmdline_read();
 var _vbuf = _cmdline_buf;
