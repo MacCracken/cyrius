@@ -1414,50 +1414,11 @@ if (_prof_on == 1) { _prof_parse_end = _prof_clock_ns(); }
 var lv = GLVAR(S);
 if (lv >= 0) { EVLOAD(S, lv); }
 
-# v5.11.52: `fn efi_main(handle, st)` entry convention. When
-# CYRIUS_TARGET_EFI=1 AND a fn named `efi_main` is registered, emit
-# a trampoline call AFTER GLVAR load (which clobbers rax): restore
-# the firmware args saved at entry (R14 → RCX = ImageHandle, R15 →
-# RDX = SystemTable), allocate the MS x64 shadow space + 8-byte
-# stack alignment, call efi_main directly, restore the stack. The
-# EEXIT below emits a single `ret` under EFI mode — firmware reads
-# RAX as EFI_STATUS.
-#
-# Must run AFTER the GLVAR-load above (mirrors the main-fn auto-call
-# pattern, v5.9.37's, below) — that load otherwise clobbers efi_main's
-# rax return. Must run BEFORE EEXIT so EEXIT's `ret` returns rax to
-# firmware.
-#
-# If `efi_main` isn't defined, fall through to today's behavior:
-# top-level statements ran during PARSE_PROG, firmware-supplied args
-# survive on the caller's terms (hand-rolled inline-asm capture). The
-# convention is opt-in via fn presence.
-#
-# Closes the second of the two 2026-05-13 gnoboot ergonomic filings;
-# see archived/2026-05-13-gnoboot-efi-main-convention.md.
-if (_TARGET_EFI_APPLICATION == 1) {
-    # v5.11.54: open-coded 9-deep byte match replaced with
-    # _find_fn_by_name helper. Same shape as the `main` lookup
-    # above; v5.11.52 shipped the open-coded version.
-    var _efm_found = _find_fn_by_name(S, "efi_main", 8);
-    if (_efm_found >= 0) {
-        var _efm_off = L64(_fnt_offsets + _efm_found * 8);
-        if (_efm_off >= 0) {
-            # v5.11.54: byte-literal restore + RSP-adjust replaced
-            # with named ops (parallel to the save above).
-            EMOV_RCX_R14(S);                # restore ImageHandle
-            EMOV_RDX_R15(S);                # restore SystemTable
-            # 6.6.5: 0x20, not 0x28. The old +8 compensated for the un-seeded UEFI base
-            # (firmware enters at rsp ≡ 8); the landing seed above now does that once, for
-            # the whole image, so a second correction here would re-break the call.
-            ESUB_RSP_IMM8(S, 0x20);          # MS-x64 shadow space
-            ECALLTO(S, _efm_off);
-            EADD_RSP_IMM8(S, 0x20);
-            # EEXIT below emits `ret` under EFI mode — firmware reads
-            # rax as EFI_STATUS (the value efi_main returned).
-        }
-    }
-}
+# The `fn efi_main(handle, st)` entry convention (UEFI only): a defined `efi_main` is called here
+# with the firmware's ImageHandle / SystemTable, after the GLVAR load and before EEXIT, from the ONE
+# emitter src/main_win.cyr calls too: `_x86_efi_main_call` (src/backend/x86/emit.cyr).
+# CHANGELOG [5.11.52] [6.7.21]
+_x86_efi_main_call(S);
 
 # v6.0.55: agnos init-stack capture USED to live here (entry epilogue, just
 # before `call main`). v6.1.14 moved it up to after EMIT_GVAR_INITS / before
@@ -1498,7 +1459,7 @@ var _epi_km_pre = L64(S + 0x18FCA0);
 if (_epi_km_pre == 0) {
     # v5.11.54: open-coded nested-if byte match replaced with
     # _find_fn_by_name helper (src/common/util.cyr). Same shape
-    # as the efi_main lookup below; both collapse to one helper.
+    # as `_x86_efi_main_call`'s efi_main lookup.
     var _main_found = _find_fn_by_name(S, "main", 4);
     if (_main_found >= 0) {
         var _main_off = L64(_fnt_offsets + _main_found * 8);

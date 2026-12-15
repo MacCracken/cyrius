@@ -11163,6 +11163,10 @@ firmware through its own `ret`, it must undo its own frame AND the 8-byte landin
 see `programs/efi_probe.cyr`, whose deliberately asymmetric `sub rsp,0x20` / `add rsp,0x28`
 is the worked example. **R13 is reserved from the register allocator in UEFI builds**
 (`#regalloc` caps at rbx + r12 there); inline asm that clobbers R13 breaks the exit path.
+The Windows-hosted compiler (`cycc.exe`) writes the UEFI image `cycc` writes, byte for byte,
+since 6.7.21; through 6.7.20 its landing did not save ImageHandle / SystemTable, a defined
+`efi_main` was never called, and a `kernel;` image (UEFI or ELF) ran its global initializers
+before the program instead of after it.
 
 **A UEFI image imports nothing, so no syscall reroute reaches it.** Firmware resolves no DLL —
 the image has no import directory — so under `CYRIUS_TARGET_EFI=1` every syscall the PE backend

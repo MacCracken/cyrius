@@ -35,12 +35,19 @@
 #      one built from the Windows stdlib arms with Win64 codegen ("syscall 61465 not routed").
 #   6  under wine: the UEFI mode (CYRIUS_TARGET_EFI=1) writes the Linux compiler's image of
 #      programs/efi_probe.cyr (the landing's ImageHandle / SystemTable save, `_x86_landing`).
+#   7  under wine: a UEFI program defining `fn efi_main(handle, st)` — cycc.exe's image calls it
+#      as the Linux compiler's does (`_x86_efi_main_call`); it had no trampoline (6.7.21).
+#   8  under wine: a `kernel;` program with initialized globals, in the ELF mode and the UEFI mode —
+#      the program (its boot shim) before the gvar inits, as src/main.cyr orders it; cycc.exe
+#      emitted the gvar inits first in every mode (6.7.21).
 # MUTATION (6.6.10, built and run): restore the brk pair → row 1 reports 2 warnings, row 2
 # names the line, row 3 fails every fixture with the brk error — RED on all three.
 # MUTATION (6.7.21, a31, built and run): src/main_win.cyr's predefines back to the unconditional
 # CYRIUS_TARGET_WIN before the format switches → row 3 fails stdlib_obj (no `_args_sp0`), row 4
 # prints no `home` and differs from the Linux image, row 5 differs — RED. The landing back to its
-# two inline lines (no `_x86_landing`) → rows 4 – 6 differ — RED.
+# two inline lines (no `_x86_landing`) → rows 4 – 6 differ — RED. The `_x86_efi_main_call` call
+# dropped from src/main_win.cyr → row 7 RED; its gvar inits back before the program in every mode
+# → row 8 RED on both modes.
 # HARDWARE: measured on real cass at 6.6.10 (cycc.exe, CYRIUS_TARGET_WIN=0, object; → .o
 # identical to Linux); wine is the local approximation. 6.7.21 (a31), on cass: cycc.exe's ELF of
 # the repro, stdlib_obj's .o, the repro's Mach-O (CYRIUS_MACHO=1) and efi_probe's UEFI image are
@@ -167,6 +174,23 @@ XH
       elif ! cmp -s "$T/efi.lin" "$T/efi.pe"; then _bad "efi_probe's UEFI image from cycc.exe differs from the Linux compiler's"
       else pass=$((pass + 1)); fi
     fi
+
+    # ── row 7: the UEFI `efi_main` entry convention ──────────────────────────────────────────
+    printf 'var st_seen = 0;\nfn efi_main(handle, st): i64 {\n    st_seen = st;\n    return 0;\n}\n' > "$T/em.cyr"
+    # ── row 8: a `kernel;` image orders the program before its gvar inits ─────────────────────
+    printf 'kernel;\nvar g = 5;\nvar h = g + 1;\nasm { 0xF4; }\n' > "$T/k.cyr"
+    for case in "CYRIUS_TARGET_EFI=1 em MZ efi_main" "CYRIUS_TARGET_WIN=0 k ELF kernel-ELF" "CYRIUS_TARGET_EFI=1 k MZ kernel-UEFI"; do
+      set -- $case
+      if [ "$1" = CYRIUS_TARGET_EFI=1 ]; then CYRIUS_TARGET_EFI=1 "$CC" < "$T/$2.cyr" > "$T/$4.lin" 2> /dev/null
+      else "$CC" < "$T/$2.cyr" > "$T/$4.lin" 2> /dev/null; fi
+      mg=$(head -c 2 "$T/$4.lin")
+      [ "$(head -c 4 "$T/$4.lin" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] && mg=ELF
+      if [ "$mg" != "$3" ]; then _bad "$4: the Linux compiler's image is not $3 (anti-vacuous)"; continue; fi
+      rc=0; env "$1" wine "$T/cycc.exe" < "$T/$2.cyr" > "$T/$4.pe" 2> "$T/$4.err" || rc=$?
+      if [ "$rc" -ne 0 ]; then _bad "$4: cycc.exe ($1) rc $rc — $(grep -m1 '^error' "$T/$4.err")"
+      elif ! cmp -s "$T/$4.lin" "$T/$4.pe"; then _bad "$4: cycc.exe's image ($1) differs from the Linux compiler's"
+      else pass=$((pass + 1)); fi
+    done
     _wine_down; rm -rf "$T/wp"
   fi
 fi
@@ -174,5 +198,5 @@ fi
 if [ "$fail" -ne 0 ]; then echo "FAIL pe_hosted_elf_object: $fail row(s) red, $pass green"; exit 1; fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: pe_hosted_elf_object — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O and UEFI image match Linux byte for byte"
+echo "PASS pe_hosted_elf_object: $pass rows — no raw brk in the x86 fixup, the x86 Mach-O compiler builds warning-free, and the Windows-hosted compiler's ELF objects, ELF executable, Mach-O, UEFI images and kernel; images match Linux byte for byte"
 exit 0
