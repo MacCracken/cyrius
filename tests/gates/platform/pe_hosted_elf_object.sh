@@ -33,6 +33,10 @@
 #   5  under wine: the x86 Mach-O mode (CYRIUS_MACHO=1) writes the Linux compiler's Mach-O of the
 #      same source — CYRIUS_TARGET_MACOS, SysV codegen and the landing's r15 park — where it wrote
 #      one built from the Windows stdlib arms with Win64 codegen ("syscall 61465 not routed").
+#      And the pairs that name a second format beside CYRIUS_MACHO=1 (CYRIUS_TARGET_WIN=1,
+#      CYRIUS_TARGET_EFI=1) get cycc's answer from cycc.exe: the same exit code, the same bytes and
+#      the same first error line. Parity, not the pair's own answer — it stays right if cycc
+#      later answers the pair differently (6.7.21 review fix).
 #   6  under wine: the UEFI mode (CYRIUS_TARGET_EFI=1) writes the Linux compiler's image of
 #      programs/efi_probe.cyr (the landing's ImageHandle / SystemTable save, `_x86_landing`).
 #   7  under wine: a UEFI program defining `fn efi_main(handle, st)` — cycc.exe's image calls it
@@ -49,9 +53,12 @@
 # prints no `home` and differs from the Linux image, row 5 differs — RED. The landing back to its
 # two inline lines (no `_x86_landing`) → rows 4 – 6 differ — RED. The `_x86_efi_main_call` call
 # dropped from src/main_win.cyr → row 7 RED; its gvar inits back before the program in every mode
-# → row 8 RED on every mode. The kmode order applied only outside the default PE mode (its two
-# `_init_km == 1` tests ANDed with `(_TARGET_PE == 0 || _TARGET_EFI_APPLICATION == 1)`) → row 8's
-# kernel-PE case RED, its ELF and UEFI cases green (6.7.21 review fix).
+# → row 8 RED on every mode. 6.7.21 review fixes, built and run: the kmode order applied only
+# outside the default PE mode (its two `_init_km == 1` tests ANDed with `(_TARGET_PE == 0 ||
+# _TARGET_EFI_APPLICATION == 1)`) → row 8's kernel-PE case RED, its ELF and UEFI cases green;
+# main_win's `if (_win_macho != 0) { _win_pe = _env_var_is_1("CYRIUS_TARGET_WIN"); }` made
+# `_win_pe = 0` (CYRIUS_TARGET_WIN=1 ignored beside CYRIUS_MACHO=1) → row 5's
+# `CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1` case RED (cycc.exe wrote its 81,920 B Mach-O, cycc 118,784 B).
 # HARDWARE: measured on real cass at 6.6.10 (cycc.exe, CYRIUS_TARGET_WIN=0, object; → .o
 # identical to Linux); wine is the local approximation. 6.7.21 (a31), on cass: cycc.exe's ELF of
 # the repro, stdlib_obj's .o, the repro's Mach-O (CYRIUS_MACHO=1) and efi_probe's UEFI image are
@@ -168,6 +175,16 @@ XH
         else _bad "the repro's Mach-O from cycc.exe differs from the Linux compiler's"; fi
       else pass=$((pass + 1)); fi
     fi
+    for pair in "CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1" "CYRIUS_TARGET_EFI=1 CYRIUS_MACHO=1"; do
+      rl=0; env $pair "$CC" < "$T/h.cyr" > "$T/pr.lin" 2> "$T/pr.lin.err" || rl=$?
+      rp=0; env $pair wine "$T/cycc.exe" < "$T/h.cyr" > "$T/pr.pe" 2> "$T/pr.pe.err" || rp=$?
+      el=$(grep -m1 '^error' "$T/pr.lin.err" || true)
+      ep=$(grep -m1 '^error' "$T/pr.pe.err" | tr -d '\r' || true)
+      if [ "$rl" -ne "$rp" ]; then _bad "$pair: cycc.exe rc $rp, the Linux compiler rc $rl — $ep"
+      elif ! cmp -s "$T/pr.lin" "$T/pr.pe"; then _bad "$pair: cycc.exe's output differs from the Linux compiler's"
+      elif [ "$el" != "$ep" ]; then _bad "$pair: cycc.exe's error '$ep' is not the Linux compiler's '$el'"
+      else pass=$((pass + 1)); fi
+    done
 
     # ── row 6: the UEFI mode writes the Linux compiler's image ───────────────────────────────
     CYRIUS_TARGET_EFI=1 "$CC" < programs/efi_probe.cyr > "$T/efi.lin" 2> /dev/null
