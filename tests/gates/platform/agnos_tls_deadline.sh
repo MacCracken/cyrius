@@ -42,12 +42,12 @@
 # TLS_ERR_TIMEOUT, not TLS_ERR_IO, and a dead conn stays TLS_ERR_IO (axis 5; axis 1's no-deadline
 # row, which read -12 until then). On agnos the socket timeout is the peer's per-socket deadline —
 # sock_set_recv_timeout / _send_timeout, the 30 s default when none is set — whose expiry reads -11
-# from sock_recv's poll and from sys_write's send loop (6.7.21's a23: sys_write folded it into a
-# dead conn's -1, and the TLS write leaf went around it through a private _agnos_sock_write).
+# from sock_recv's poll and from sys_write's send loop (6.7.21's a23: sys_write answered a dead
+# conn's -1 for it in 6.7.20).
 #   7. _tn_sock_timed_out's agnos arm answers 0                      -> FAIL axis 1's no-deadline
 #      row and axis 5's timeout row (-12, not -22)
-#   8. (6.7.21's a23) sys_write folding its send timeout's -11 back into -1 -> FAIL axis 5's
-#      timeout row (-12): the TLS write leaf is sys_write on agnos, as in 6.7.20
+#   8. (6.7.21's a23) sys_write mapping its send timeout's -11 to -1 (6.7.20's answer) -> FAIL
+#      axis 5's timeout row (-12): the TLS write leaf is sys_write on agnos, as in 6.7.20
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_tls_deadline: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }

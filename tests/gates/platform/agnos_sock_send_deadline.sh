@@ -53,11 +53,11 @@
 # socket TLS_ERR_IO): the loop answers -11 (Linux's EAGAIN for an expired SO_SNDTIMEO) when its
 # deadline passed with nothing sent, and -1 only for a dead conn — both were -1, so the TLS layer
 # could not tell them apart. 6.7.21's a23: sys_write answers the loop's -11 as it is (axis 8's dl0
-# row; it folded it back into -1, and native TLS's write leaf went around it through a private
-# _agnos_sock_write, which is gone) and keeps -1 for a dead conn or an fd with no conn (axis 9).
+# row; 6.7.20 answered -1 there, a dead conn's answer) and keeps -1 for a dead conn or an fd with
+# no conn (axis 9).
 #  10. the deadline's -11 back to -1 (`expired` never set)
 #        -> 4 FAIL: axes 2, 5, 6 and axis 8's dl0 row (-1, not -11)
-#  11. sys_write folding the -11 back into -1 (6.7.20's contract) -> 1 FAIL: axis 8's dl0 row
+#  11. sys_write mapping the loop's -11 to -1 (6.7.20's answer) -> 1 FAIL: axis 8's dl0 row
 #        (-1, not -11); agnos_tls_deadline.sh axis 5's timeout row goes RED with it (-12)
 #  12. sys_write answering -11 for every failure  -> 2 FAIL: axis 9 (-11, not -1)
 set -u

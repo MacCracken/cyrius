@@ -966,9 +966,8 @@ var AT_REMOVEDIR = 512;          # 0x200
 # timeout (sock_set_send_timeout; the peer's 30 s default when none is set) passed with nothing
 # sent — Linux's answer for an expired SO_SNDTIMEO, and this peer's sys_read's for its receive
 # timeout — or -1: no conn, or the conn died with nothing sent.
-# ⛔ 6.7.21 (a23) — WHY. The send timeout was -1 here, a dead conn's answer, so a caller could not
-# tell the two apart (native TLS reached past sys_write for its write leaf to keep the -11, a10).
-# CHANGELOG [6.7.21]
+# ⛔ 6.7.21 (a23) — WHY. The send timeout was -1 here (6.7.20), a dead conn's answer, so a caller
+# could not tell the two apart. CHANGELOG [6.7.21]
 fn sys_write(fd, buf, count): i64 {
     if (_agnos_is_sock_fd(fd) == 1) {
         var c = _agnos_fd_conn(fd);
