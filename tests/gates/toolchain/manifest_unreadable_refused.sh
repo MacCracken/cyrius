@@ -70,7 +70,10 @@
 #       legacy cyrius.toml with no cyrius.cyml. Y17 / Y17b controls: a multi-line array that closes,
 #       and a never-closing value in the CYML body after `---`, are read (the pin reported, `use
 #       1.2.3` pins it). Y18 a mode-000 legacy cyrius.toml with no cyrius.cyml (the manifest `cyrius`
-#       reads there): refused by name in `use` and `use 1.2.3` (the global default, rc 0)
+#       reads there): refused by name in `use` and `use 1.2.3` (the global default, rc 0). Y19 /
+#       Y19b a table name and a quoted key carrying ESC / BEL: the line shows them as \xNN in
+#       cyriusly and the CLI alike (cbt/manifest.cyr `_mf_add_shown`) — both printed them raw,
+#       clearing the screen / setting the terminal title; a gate failure line prints them as `?`
 # As root, chmod 000 does not deny: the A, R, B4-B6, C, D, Y1, Y2 and Y18 rows SKIP by name and the
 # gate exits 77 (the P rows need no mode 000 and run).
 #
@@ -89,7 +92,7 @@
 #   the 6768e044e cyriusly (CYRIUS_GATE_CYRIUSLY)      -> Y1 Y2 Y3 Y4 Y7 Y8 Y8b (global default rc 0 / "no cyrius.cyml")
 #   the 451a0a91c cyriusly (CYRIUS_GATE_CYRIUSLY; the  -> Y7 ("the read failed (errno 40)"), Y8 (its pin, rc 0),
 #   6.7.20 w3lib review)                                  Y8b ("Pinned cyrius.cyml to 1.2.3", rc 0)
-# The Y9 - Y18 rows (6.7.21, a24; measured 2026-12-14, the fixed cyriusly 144/144):
+# The Y9 - Y19b rows (6.7.21, a24; measured 2026-12-14, the fixed cyriusly 144/144, with Y19 153/153):
 #   the 9730e0c2b cyriusly (6.7.21 before a24)         -> 18 red: Y9 - Y15 `use` (the pin, rc 0) and `use 1.2.3`
 #                                                         ("Pinned", rc 0); Y16 and Y18 `use` (the global
 #                                                         default, rc 0) and `use 1.2.3` ("no cyrius.cyml")
@@ -97,6 +100,8 @@
 #   no legacy cyrius.toml fallback                     -> Y16, Y18 (4 rows)
 #   the UTF-8 BOM not stepped over                     -> none: EQUIVALENT for this check (the BOM bytes
 #                                                         read as a non-key line; the line count is the same)
+#   the 9730e0c2b CLI (CYRIUS_GATE_CLI; names unescaped) -> Y19, Y19b and its no-raw-byte row (3)
+#   the 3f7d9bbcc cyriusly (names unescaped)           -> Y19, Y19b `use` / `use 1.2.3` and their no-raw-byte rows (6)
 # The P axis (6.7.21, a2; measured 2026-12-14, the unmutated CLI 113/113):
 #   the 6d086abd9 CLI (6.7.20)                         -> 11 red: P1 --version, help, no verb (rc 0; --version
 #                                                         printed 6.7.20); P2 --version; P3 bare coverage (the
@@ -473,11 +478,11 @@ yuncl() {  # <label> <file> <the CLI's line>
         yrun "$P" $_yv
         if [ "$rc" -eq 1 ] && [ "$(grep -cxF "$3" "$W/e")" = 1 ] && [ "$(wc -l < "$W/e")" = 1 ] && [ ! -s "$W/o" ] \
            && [ "$(cksum < "$P/$2")" = "$_ys" ]; then ok "$1: cyriusly $_yv refuses it in the CLI's words, nothing written"
-        else bad "$1: cyriusly $_yv (rc=$rc): $(head -2 "$W/e" | tr '\n' '|') $(head -1 "$W/o")"; fi
+        else bad "$1: cyriusly $_yv (rc=$rc): $(head -2 "$W/e" | tr '\n' '|' | LC_ALL=C tr -c '[:print:]' '?') $(head -1 "$W/o" | LC_ALL=C tr -c '[:print:]' '?')"; fi
     done
     run "$P" --version
     if [ "$rc" -eq 1 ] && grep -qxF "$3" "$W/e"; then ok "$1: ... the CLI refuses it in the same words"
-    else bad "$1: the CLI (rc=$rc): $(head -1 "$W/e")"; fi
+    else bad "$1: the CLI (rc=$rc): $(head -1 "$W/e" | LC_ALL=C tr -c '[:print:]' '?')"; fi
 }
 P="$W/y9"; rm -rf "$P"; mkdir -p "$P"
 printf "$VERBATIM" > "$P/cyrius.cyml"
@@ -497,6 +502,25 @@ yuncl "Y15 the verbatim manifest behind a UTF-8 BOM (line 7, as the CLI counts i
 rm -f "$P/cyrius.cyml"; printf "$VERBATIM" > "$P/cyrius.toml"
 yuncl "Y16 a legacy cyrius.toml (no cyrius.cyml) with a value that never closes" cyrius.toml "error: cyrius.toml:7: [x] k$TAIL"
 rm -f "$P/cyrius.toml"
+# Y19 (6.7.21): the table and key in that line come from the manifest, and are shown with every
+# non-printing byte as \xNN by both — the CLI (cbt/manifest.cyr `_mf_add_shown`) and cyriusly —
+# where they were printed raw: a `[x<ESC>[2J]` header cleared the screen, a `"<ESC>]0;…<BEL>"` key
+# set the terminal title.
+ESC=$(printf '\033'); BEL=$(printf '\007')
+printf '[package]\nname = "p"\n[x\033[2J]\nk = ["a"\n' > "$P/cyrius.cyml"
+yuncl "Y19 an escape-bearing table name" cyrius.cyml "error: cyrius.cyml:4: [x\\x1b[2J] k$TAIL"
+printf '[package]\nname = "p"\n"\033]0;pwn\007" = ["a"\n' > "$P/cyrius.cyml"
+yuncl "Y19b an escape-bearing quoted key" cyrius.cyml "error: cyrius.cyml:3: [package] \\x1b]0;pwn\\x07$TAIL"
+for _yv in "use" "use 1.2.3"; do
+    # shellcheck disable=SC2086
+    yrun "$P" $_yv
+    if grep -q "$ESC" "$W/e" "$W/o" || grep -q "$BEL" "$W/e" "$W/o"; then bad "Y19b cyriusly $_yv: a raw ESC / BEL byte from the manifest reached the terminal"
+    else ok "Y19b cyriusly $_yv: no raw ESC / BEL byte reaches the terminal"; fi
+done
+run "$P" --version
+if grep -q "$ESC" "$W/e" "$W/o" || grep -q "$BEL" "$W/e" "$W/o"; then bad "Y19b the CLI: a raw ESC / BEL byte from the manifest reached the terminal"
+else ok "Y19b the CLI: no raw ESC / BEL byte reaches the terminal"; fi
+rm -f "$P/cyrius.cyml"
 # Y17 controls (anti-over-reach): a value that closes on a later line, and a never-closing one in
 # the CYML body after `---` (prose, which the CLI never parses), are read: `use` reports the pin,
 # `use 1.2.3` pins it.
@@ -531,8 +555,8 @@ else
     chmod 644 "$P/cyrius.toml"; rm -f "$P/cyrius.toml"
 fi
 
-floor=92
-if [ "$ROOTUSER" = 0 ]; then floor=144; fi
+floor=101
+if [ "$ROOTUSER" = 0 ]; then floor=153; fi
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
 [ "$pass" -ge "$floor" ] || { echo "FAIL: $G: only $pass rows ran (floor $floor)"; exit 1; }

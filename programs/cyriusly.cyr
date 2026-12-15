@@ -497,8 +497,8 @@ fn _cy_toml_line(buf, n, p, info): i64 {
 }
 
 # A value in the header that never closes, named in `cyrius`'s words (cbt/manifest.cyr
-# `_mf_unclosed`: the file, the line the value opens on, its table and key); 1 after naming it, 0
-# when there is none.
+# `_mf_unclosed`: the file, the line the value opens on, its table and key — both shown with
+# non-printing bytes as \xNN, `_mf_add_shown`); 1 after naming it, 0 when there is none.
 fn _cy_mf_unclosed(): i64 {
     var buf = _cy_mf_hd;
     var n = _cy_mf_hn;
@@ -534,12 +534,12 @@ fn _cy_mf_unclosed(): i64 {
                 if (hk == 2) { _cy_err_s("["); }
                 if (hk != 0) {
                     _cy_err_s("[");
-                    syscall(1, 2, hs, hl);
+                    _cy_err_shown(hs, hl);
                     _cy_err_s("]");
                 }
                 if (hk == 2) { _cy_err_s("]"); }
                 if (hk != 0) { _cy_err_s(" "); }
-                syscall(1, 2, buf + load64(&info + 8), load64(&info + 16));
+                _cy_err_shown(buf + load64(&info + 8), load64(&info + 16));
                 _cy_err_s(" opens a value that never closes");
             } else {
                 _cy_err_s("a quoted key opens a string that never closes");
