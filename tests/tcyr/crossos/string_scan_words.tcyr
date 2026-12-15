@@ -81,23 +81,23 @@
 #
 # The substring searchers (stdlib pass P1). Through 6.7.20 strstr, str_contains / str_contains_cstr /
 # str_index_of_cstr, str_split's Str separator, find_all and str_replace each ran memeq (or a byte loop) at every
-# position; now one private _mem_find tests a position whose byte is the needle's first and lets memchr find the next
-# one past a position that is not; str_index_of is _mem_chr8 (8 bytes, then memchr), str_split's byte separator is
-# one byte loop that hands a field to memchr's words once it has gone 8 bytes (the threshold doubling when memchr's
-# hit was near), str_last_index_of tests the first byte before memeq. The rows: random haystacks 0-72 and needles
-# 0-11 over a, b, c, 0x01, 0x80 (partial matches everywhere), planted at random and at the end, at offsets that vary
-# with the lengths, every searcher against a byte-loop reference (find_all overlapping, str_split never overlapping
-# and tiling the input, an empty needle found at 0 / at the length for str_last_index_of / inserted at 0 by
-# str_replace); the shapes the contracts name; a Str view whose needle lies just past its length; a Str ending at a
-# guard page with no NUL. Mutations (2026-12-14; the 6.7.20 searchers pass every row, given a byte-loop _mem_find):
-# _mem_find — the next candidate one byte early (8,329 wrong) or the last one missed (7,081), the candidate test
-# dropped (9,518), memeq dropped (19,014) or a byte short (4,802), an empty needle -1 (10,150); find_all not
-# overlapping (a vec overflow); str_split's Str path resuming one byte past the hit (3,828), its byte path's field
-# one byte long (22,613), its tail dropped after a final separator (1,370), its far hit one byte late (9,695),
-# memchr's range one byte short (87) or started a byte late (3,717); str_last_index_of comparing the rest one byte
-# early (1,404) or an empty needle -1 (219); str_index_of one byte short (26); str_replace's tail one byte short
-# (1,210); str_contains_cstr reading one byte past the Str (SIGSEGV at the guard); _mem_chr8's far hit one byte late
-# (116,928).
+# position; now one internal _mem_find (not `private`) tests a position whose byte is the needle's first and lets
+# memchr find the next one past a position that is not; str_index_of is _mem_chr8 (8 bytes, then memchr), str_split's
+# byte separator is one byte loop that hands a field to memchr's words once it has gone 8 bytes (the threshold
+# doubling when memchr's hit was near), str_last_index_of tests the first byte before memeq. The rows: random
+# haystacks 0-72 and needles 0-11 over a, b, c, 0x01, 0x80 (partial matches everywhere), planted at random and at the
+# end, at offsets that vary with the lengths, every searcher against a byte-loop reference (find_all overlapping,
+# str_split never overlapping and tiling the input, an empty needle found at 0 / at the length for str_last_index_of
+# / inserted at 0 by str_replace); the shapes the contracts name; a Str view whose needle lies just past its length;
+# a Str ending at a guard page with no NUL. Mutations (2026-12-14; the 6.7.20 searchers pass every row, given a
+# byte-loop _mem_find): _mem_find — the next candidate one byte early (8,329 wrong) or the last one missed (7,081),
+# the candidate test dropped (9,518), memeq dropped (19,014) or a byte short (4,802), an empty needle -1 (10,150);
+# find_all not overlapping (a vec overflow); str_split's Str path resuming one byte past the hit (3,828), its byte
+# path's field one byte long (22,613), its tail dropped after a final separator (1,370), its far hit one byte late
+# (9,695), memchr's range one byte short (87) or started a byte late (3,717); str_last_index_of comparing the rest
+# one byte early (1,404) or an empty needle -1 (219); str_index_of one byte short (26); str_replace's tail one byte
+# short (1,210); str_contains_cstr reading one byte past the Str (SIGSEGV at the guard); _mem_chr8's far hit one byte
+# late (116,928).
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
@@ -980,8 +980,8 @@ while (_sw_zk <= 64) {
 assert_eq(_sw_zg, 0, "strchr at the guards: every length 0-64, every offset mod 8");
 
 # ================================================================
-# The substring searchers — one private _mem_find (memchr on the needle's first byte, memeq on the rest) under
-# strstr, str_contains / str_contains_cstr / str_index_of_cstr, str_split's Str separator, find_all and
+# The substring searchers — one internal _mem_find (not `private`; memchr on the needle's first byte, memeq on the
+# rest) under strstr, str_contains / str_contains_cstr / str_index_of_cstr, str_split's Str separator, find_all and
 # str_replace; str_index_of and str_split's byte separator hand long scans to memchr; str_last_index_of tests
 # the first byte.
 # ================================================================
