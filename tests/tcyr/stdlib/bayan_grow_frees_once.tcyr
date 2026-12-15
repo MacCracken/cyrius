@@ -5,10 +5,10 @@
 # themselves (stdlib/vec_growth_frees.tcyr, stdlib/str_builder_grow_frees.tcyr). bayan 1.11.3 and
 # 1.11.4 freed that buffer too, after every growth — json's tree parser and builder, the toml tree,
 # yaml's line scanner, csv's records, the PDF writer and the PDF text extraction — so with this
-# release's stdlib the vendored 1.11.4 freed each one twice under any Allocator that frees: a
-# 40-element JSON array took 8 frees, 4 of them a second time, and poison_allocator() reported
-# "poison: double free" for the JSON build, the PDF string and the PDF text. bayan 1.11.5 (folded
-# here) drops its own frees. CHANGELOG [6.7.21]
+# release's stdlib the vendored 1.11.4 freed each one twice under any Allocator that frees:
+# poison_allocator() reported a double free on every one of the seven paths (a 40-element JSON
+# array took 8 frees, 4 of them a second time; the poison rows below name each count). bayan
+# 1.11.5 (folded here) drops its own frees. CHANGELOG [6.7.21]
 #
 # Rows: each growth through TK — an Allocator over the freelist that knows every block it granted
 # and counts a free of a block that is not live (a second free, or one it never granted) as bad,
