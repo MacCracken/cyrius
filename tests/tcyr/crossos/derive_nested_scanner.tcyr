@@ -197,6 +197,20 @@ fn rows_null(): i64 {
 fn rows_plain(): i64 {
     assert_eq(wp(WP_from_json_str("{\"a\":1,\"pl\":{\"x\":5,\"b\":9},\"b\":4}")), 104, "a field typed with a struct no #derive registered: skipped whole");
     assert_eq(we(WE_from_json_str("{\"a\":1,\"e\":\"ONLY\",\"b\":4}")), 104, "a field typed with a derived enum: skipped (builds)");
+    # 6.7.21: the writer writes a derived enum field by its VALUE, the variant's name (2026-08-19's wire shape); it
+    # passed the field's address to `One_to_json`, which matched no variant: `"e":null` for every value. Mutation: the
+    # tree before (fd8006cd1) RED 1.
+    var wv: WE;
+    wv.a = 1; wv.e = ONLY; wv.b = 4;
+    var wsb = str_builder_new();
+    WE_to_json(&wv, wsb);
+    assert_eq(str_eq_cstr(str_builder_build(wsb), "{\"a\":1,\"e\":\"ONLY\",\"b\":4}"), 1,
+      "the writer writes a derived enum field's name (6.7.20: \"e\":null, its address)");
+    wv.e = 9;
+    var wsb2 = str_builder_new();
+    WE_to_json(&wv, wsb2);
+    assert_eq(str_eq_cstr(str_builder_build(wsb2), "{\"a\":1,\"e\":null,\"b\":4}"), 1,
+      "an enum field holding no variant's value is written null, as E_to_json writes it");
     assert_eq(wa(WA_from_json_str("{\"a\":1,\"ai\":{\"x\":2,\"y\":3},\"b\":4}")), 1004, "a field typed with an accessors-only struct: skipped whole (builds)");
     assert_eq(wad(WAD_from_json_str("{\"a\":1,\"ai\":{\"x\":2,\"y\":3},\"b\":4}")), 1234, "a field typed with accessors stacked over Deserialize: decoded");
     return 0;

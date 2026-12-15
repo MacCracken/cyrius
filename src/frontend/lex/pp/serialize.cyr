@@ -373,13 +373,8 @@ fn PP_DSER_FIELD(S, out, op, fi): i64 {
     if (k == 6) { return PP_DBOOL_SER(out, op, off); }
     if (k == 7) { return PP_DCSTR_SER(out, op, off); }
     if (k == 4) { op = op + PP_EMIT_STR(out, op, "str_builder_add_json_str(sb, load64(ptr + "); }
-    elif (k == 8) {
-        op = op + PP_EMIT_STR(out, op, S + 0x1FE000 + fi * 32);
-        op = op + PP_EMIT_STR(out, op, "_to_json(ptr + ");
-        op = op + PP_EMIT_INT(out, op, off);
-        op = op + PP_EMIT_STR(out, op, ", sb);\n");
-        return op;
-    } elif (k == 5) {
+    elif (k == 8) { return PP_DSER_NEST(S, out, op, fi); }
+    elif (k == 5) {
         op = op + PP_EMIT_STR(out, op, "str_builder_add_int(sb, ");
         op = PP_DLOAD_EXPR(out, op, "ptr", PP_DFIELD_INT(S, fi), off, PP_DFIELD_ZX(S, fi));
         op = op + PP_EMIT_STR(out, op, ");\n");
@@ -387,6 +382,22 @@ fn PP_DSER_FIELD(S, out, op, fi): i64 {
     } else { op = op + PP_EMIT_STR(out, op, "str_builder_add_int(sb, load64(ptr + "); }
     op = op + PP_EMIT_INT(out, op, off);
     op = op + PP_EMIT_STR(out, op, "));\n");
+    return op;
+}
+# `T_to_json`'s field `fi` of any other type: its own `<type>_to_json(ptr + off, sb)` — a nested struct's address. A
+# field typed with a `#derive`d ENUM is written by its value, `<E>_to_json(load64(ptr + off), sb)`: the enum's writer
+# takes the value (`E_to_json(v, sb)`), and the field's address matched no variant, so every such field was written
+# `null` (6.7.21, met writing its `_a` twin; the name string is 2026-08-19's wire shape, `{"fmt":"RGBA8"}`).
+# CHANGELOG [6.7.21]
+fn PP_DSER_NEST(S, out, op, fi): i64 {
+    var tn = S + 0x1FE000 + fi * 32;
+    var en = PP_DERIVE_ENUM(tn);
+    op = op + PP_EMIT_STR(out, op, tn);
+    op = op + PP_EMIT_STR(out, op, "_to_json(");
+    if (en == 1) { op = op + PP_EMIT_STR(out, op, "load64(ptr + "); } else { op = op + PP_EMIT_STR(out, op, "ptr + "); }
+    op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
+    if (en == 1) { op = op + PP_EMIT_STR(out, op, ")"); }
+    op = op + PP_EMIT_STR(out, op, ", sb);\n");
     return op;
 }
 # v6.4.x R2 / R3 — a `Vec` field written as a JSON array: a 0 handle (a Vec field never set) is `[]` (vec_len(0) would
@@ -967,6 +978,12 @@ fn PP_DERIVE_LAST(tn): i64 {
         di = di + 1;
     }
     return r;
+}
+# 1 = the last `#derive` registration of the name at `tn` is an enum (its codecs take the value: PP_DSER_NEST).
+fn PP_DERIVE_ENUM(tn): i64 {
+    var r = PP_DERIVE_LAST(tn);
+    if (r == 0) { return 0; }
+    return load64(_pp_derive_isen + (r - 1) * 8);
 }
 # 1 = the last `#derive` registration of the name at `tn` is a struct (not an enum) whose derive
 # emitted `T_from_json_str` (Serialize / Deserialize; not accessors alone).

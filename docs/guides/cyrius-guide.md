@@ -4871,9 +4871,11 @@ fn demo(): i64 {
 A field is untyped or `i8`..`i64` (a JSON number; an `i8` / `i16` / `i32` written sign-extended),
 `u8` / `u16` / `u32`, `f64`, `f32`, `bool` (`true` / `false`), `Str`, `cstring`, `Vec<T>` of
 integers, `f64` or a `#derive`d struct (a JSON array), or a nested `#derive`d struct (an object).
-A `u64` field is not supported (the build fails naming `u64_to_json`), nor is `Vec<Str>`. Since
-6.7.10 (through 6.7.9 each of these four was refused as an undefined `u8_to_json` /
-`cstring_to_json` / …):
+A field typed with a `#derive`d enum is written as its variant's name, through the enum's own
+`E_to_json` (6.7.21; through 6.7.20 the field's address was passed, and every value was written
+`null`); the decoders do not read it back. A `u64` field is not supported (the build fails naming
+`u64_to_json`), nor is `Vec<Str>`. Since 6.7.10 (through 6.7.9 each of these four was refused as an
+undefined `u8_to_json` / `cstring_to_json` / …):
 
 - **`u8` / `u16` / `u32`** are a JSON number read zero-extended (`4000000000`, never negative).
   Decoding stores at the field's width, so an out-of-range number truncates, as any narrow store
