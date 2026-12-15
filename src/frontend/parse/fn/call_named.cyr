@@ -355,12 +355,18 @@ fn _pd_q(S, noff): i64 {
     _ew("'", 1);
     return 0;
 }
+# 'f' — fn `fi` as the source spells it: a method `P.m`, never its table name `P_m`, as at a call (`_pd_pofc`).
+# Every definition-side refusal names its fn through it. CHANGELOG [6.7.21]
+fn _pd_fq(S, fi): i64 {
+    _pd_q(S, _fn_src_name(S, fi, _bx_fname(S, fi)));
+    return 0;
+}
 # "parameter 'p' of 'f'"
 fn _pd_pof(S, pnoff, fi): i64 {
     PRSTR("parameter ");
     _pd_q(S, pnoff);
     PRSTR(" of ");
-    _pd_q(S, _bx_fname(S, fi));
+    _pd_fq(S, fi);
     return 0;
 }
 # The same at a call (C3, C4, C6): the callee as the source spells it (`_fn_src_name`, 6.7.14).
@@ -419,7 +425,7 @@ fn _pd_redef(S, fi, op, row): i64 {
     var nt = GFDS(S, fi);
     if (_pd_eo(S, nt) == 0) { return 0; }
     PRSTR("fn ");
-    _pd_q(S, _bx_fname(S, fi));
+    _pd_fq(S, fi);
     PRSTR(" is defined twice and declares parameter defaults");
     return _pd_ec(S, nt);
 }
@@ -592,7 +598,7 @@ fn _pd_late(S, fi, op, isasync): i64 {
     var eq = _pd_first_eq(S, op);
     if (_pd_eo(S, eq) == 0) { return 0; }
     PRSTR("fn ");
-    _pd_q(S, _bx_fname(S, fi));
+    _pd_fq(S, fi);
     PRSTR(" declares parameter defaults, but pass 1 did not record its definition (internal) - its calls could not be checked or filled");
     return _pd_ec(S, eq);
 }
@@ -608,7 +614,7 @@ fn _pd_pc_check(S, fi, pc): i64 {
     var op = L64(row + 16);
     if (_pd_eo(S, op) == 0) { return 0; }
     PRSTR("internal: fn ");
-    _pd_q(S, _bx_fname(S, fi));
+    _pd_fq(S, fi);
     PRSTR(" declares parameter defaults, and its two passes count its parameters apart (");
     PRNUM(L64(row));
     PRSTR(" and ");
@@ -707,7 +713,7 @@ fn _pd_param_ref(S, fi, row, eq, end): i64 {
                             _pd_q(S, TOKVAL(S, i));
                             if (w == 2) { PRSTR(" is a type parameter of "); }
                             else { PRSTR(" is a parameter of "); }
-                            _pd_q(S, _bx_fname(S, fi));
+                            _pd_fq(S, fi);
                             _pd_ec(S, i);
                         }
                         return 1;
@@ -1213,7 +1219,7 @@ fn _pd_nscan(S, fi, noff, p, st): i64 {
     if (load64(st + 40) == 1) { if (_cur_fn_naked == 1) {
             if (_pd_eo(S, lb) == 1) {
                 PRSTR("a reordered named call needs a frame: not inside #naked fn ");
-                _pd_q(S, _bx_fname(S, _cur_fn_ix));
+                _pd_q(S, _cur_fn_src(S));
                 _pd_ec(S, lb);
             }
             return 1;
