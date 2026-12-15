@@ -35,6 +35,8 @@
 # fixture to 772 MB and reddens the threshold.
 #
 # See docs/development/issues/archived/2026-09-11-distlib-leaf-validation-oom.md
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -53,10 +55,10 @@ SNAP="${CYRIUS_HOME:-$HOME/.cyrius}/versions/$V/lib"   # v6.6.4: check.sh stages
     || fail "could not build cbt/cyrius.cyr with $CC"
 chmod +x "$WORK/cyrius"
 # 6.6.11 (K5): the sidecar verify compiles for every target, and the CLI resolves its tools
-# from its own directory — stage cycc and cycc_aarch64 beside it (77 if that fails).
+# from its own directory — stage cycc and cycc_aarch64 beside it (a FAIL if that fails — 6.7.21).
 cp "$CC" "$WORK/cycc" && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/cycc_aarch64" 2>/dev/null ) \
     && chmod +x "$WORK/cycc" "$WORK/cycc_aarch64" \
-    || { echo "SKIP: distlib_leaf_lookup_memory: could not stage cycc + cycc_aarch64 beside the CLI"; exit 77; }
+    || { echo "FAIL: distlib_leaf_lookup_memory: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
 
 # Fixture: reference ~160 REAL stdlib fn names with NO leaves declared, so each one comes
 # back undefined and drives one _distlib_leaf_defining lookup.

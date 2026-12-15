@@ -40,8 +40,10 @@ H="$W/home"
 mkdir -p "$H/bin"
 "$CC" < cbt/cyrius.cyr > "$H/bin/cyrius" 2> "$W/b.err" || { echo "FAIL: distlib_embed: cbt/cyrius.cyr does not build"; tail -3 "$W/b.err"; exit 1; }
 cp "$CC" "$H/bin/cycc"
-"$CC" < src/main_aarch64.cyr > "$H/bin/cycc_aarch64" 2> "$W/b.err" || { echo "SKIP: distlib_embed: cannot build cycc_aarch64 for the verify"; exit 77; }
-"$CC" < programs/cyrlint.cyr > "$H/bin/cyrlint" 2> "$W/b.err" || { echo "SKIP: distlib_embed: cannot build cyrlint"; exit 77; }
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64, cyrlint) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
+"$CC" < src/main_aarch64.cyr > "$H/bin/cycc_aarch64" 2> "$W/b.err" || { echo "FAIL: distlib_embed: cycc_aarch64 for the verify — the compiler under test did not build it"; tail -3 "$W/b.err"; exit 1; }
+"$CC" < programs/cyrlint.cyr > "$H/bin/cyrlint" 2> "$W/b.err" || { echo "FAIL: distlib_embed: cyrlint — the compiler under test did not build it"; tail -3 "$W/b.err"; exit 1; }
 chmod +x "$H/bin/"*
 cp -R "$ROOT/lib" "$H/lib"
 CY="$H/bin/cyrius"

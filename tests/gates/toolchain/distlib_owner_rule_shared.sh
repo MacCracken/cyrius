@@ -51,7 +51,9 @@
 # RED naming it; an ALLOW row lib/ no longer has -> C RED ("remove it"); ws_server.cyr's nine
 # `var WS_*` copies restored (6.7.11's lib/) -> C RED (the nine WS_* ties), and with C's new-tie
 # check removed W RED (rc 1, "more than one stdlib leaf could own it (ws, ws_server)").
-# Exit 77 when it could not run (no compiler, no CLI, the aarch64 compiler would not build).
+# Exit 77 when it could not run (no compiler, no CLI).
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -69,7 +71,7 @@ fail() { echo "FAIL: distlib_owner_rule_shared: $1"; exit 1; }
 mkdir -p "$WORK/bin" "$WORK/home/versions/$VER"
 cp "$CYRIUS" "$WORK/bin/cyrius"; cp "$CC" "$WORK/bin/cycc"; chmod +x "$WORK/bin/cyrius" "$WORK/bin/cycc"
 ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/bin/cycc_aarch64" 2>/dev/null ) \
-    || { echo "SKIP: distlib_owner_rule_shared: cycc_aarch64 did not build from src/main_aarch64.cyr"; exit 77; }
+    || { echo "FAIL: distlib_owner_rule_shared: cycc_aarch64 did not build from src/main_aarch64.cyr — the compiler under test did not build it"; exit 1; }
 chmod +x "$WORK/bin/cycc_aarch64"
 L="$WORK/home/versions/$VER/lib"
 cp -R "$ROOT/lib" "$L"

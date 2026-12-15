@@ -94,6 +94,18 @@ fn run_tests() {
     var s_c1: [u8] = 0; slice_set(&s_c1, &c1, 5);
     var s_c2: [u8] = 0; slice_set(&s_c2, &c2, 3);
     assert_eq(slice_eq_bytes(&s_c1, &s_c2), 0, "len 5 vs len 3 → unequal");
+    # 6.7.21 (test-suite pass C): the row above puts the longer slice first and its tail bytes differ
+    # from what lies past the shorter one, so a slice_eq_bytes that dropped its length check still
+    # answered 0 (the 6.7.20 inventory's survivor M4). These put the SHORTER slice first (the compare
+    # then covers only the shared prefix), and view one buffer at two lengths (the longer-first compare
+    # then reads equal bytes too). CHANGELOG [6.7.21]
+    assert_eq(slice_eq_bytes(&s_c2, &s_c1), 0, "len 3 vs len 5 sharing the first 3 bytes → unequal (shorter first)");
+    var s_c3: [u8] = 0; slice_set(&s_c3, &c1, 3);
+    assert_eq(slice_eq_bytes(&s_c3, &s_c1), 0, "one buffer at len 3 vs len 5 → unequal (shorter first)");
+    assert_eq(slice_eq_bytes(&s_c1, &s_c3), 0, "one buffer at len 5 vs len 3 → unequal (longer first)");
+    var s_c0: [u8] = 0; slice_set(&s_c0, &c1, 0);
+    assert_eq(slice_eq_bytes(&s_c0, &s_c1), 0, "an empty slice vs len 5 over the same bytes → unequal");
+    assert_eq(slice_eq_bytes(&s_c0, &s_c0), 1, "an empty slice vs itself → equal");
 
     test_group("§10 slice_copy_bytes round-trips through slice_eq_bytes");
     var rsrc[6]; var rdst[6];

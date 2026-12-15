@@ -6091,6 +6091,19 @@ found", `cyrius build` printed its usage, `cyrius test` compiled without the `[d
 `cyrius update` synced the whole snapshot (and, beside a `cyrius.toml`, replaced the unreadable
 `cyrius.cyml` with it), and a dependency's own `[deps.X]` went unresolved in silence.
 
+**A manifest that reads and cannot be parsed is refused by the pin redirect too (6.7.21).** A
+value that never closes — an array, an inline table or a `"""` / `'''` string with no end, or a
+quoted key that opens one — is named once (`error: cyrius.cyml:7: [x] k opens a value that never
+closes (...)`) and every verb exits 1 before it runs, `--version`, `help` and a bare `cyrius`
+included: the pin cannot be read, so no toolchain is chosen for it. The one exception is the text
+coverage run, `cyrius coverage --programs <glob>` (or `--programs=<glob>`) with no `--exec`, which
+still runs on such a manifest (6.7.10's decision: `[coverage] programs` keeps meaning text
+coverage) and prints the line once beside its report. Through 6.7.20 `--version` / `version`,
+`help` / `--help`, `which`, `repl` and a bare `cyrius` printed the error and then ran with this
+CLI's own toolchain, exit 0 — the pin silently dropped (`--version` printed its own version); every
+other verb already exited 1 at its own manifest read, and now stops one step earlier, with the
+same line once.
+
 **The environment is read whole, once (6.7.20).** Every variable the CLI honours is found wherever
 it sits in the environment — through 6.7.19 a `CYRIUS_TEST_TIMEOUT`, `TMPDIR` or
 `CYRIUS_NO_WARN_SHADOW_LIB` behind 32–64 KiB of other variables was silently ignored. Of

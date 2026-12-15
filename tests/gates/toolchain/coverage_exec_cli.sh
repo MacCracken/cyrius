@@ -33,6 +33,10 @@
 #       rc 0 — the exec-mode question is asked through `_mf_probe`, which names nothing, and 6.7.9
 #       read no manifest there; the bare run names the manifest's line, rc 1 (6.7.9's text); and
 #       `--exec=...` names it too, rc 1, before any resolve (the exec mode needs the manifest)
+#   X3c the X3b manifest through the pin redirect (no CYRIUS_RESOLVED; 6.7.21's a2): `--programs=...`
+#       is the redirect's one carve-out — 6.7.9's report, rc 0, the line once (the redirect names
+#       it); the bare run and `--exec=...` are refused there, the line once, rc 1, nothing resolved
+#       (the bare run named it twice: the redirect, then the verb's own read)
 #   X4  .tcyr are executed: sh_c is entered only by t.tcyr — executed with it, unexecuted (4/7)
 #       without tests/
 #   X5  `shapes` — a component of every record's path (src/shapes.cyr), and ok_test's OWN `shapes`
@@ -87,6 +91,8 @@
 #                                                                   X3b
 #   N15 `_mf_probe` keeps a failed read (`_mf_state` not reset): the bare run fails naming nothing
 #                                                                   X3b
+#   N16 the 6.7.20 CLI (dfa5614ea's cbt/; 2026-12-14)               X3c (the bare run names the line twice)
+#   N17 the redirect's carve-out removed (2026-12-14)               X3c (--programs refused, no report)
 #   NH1 the ach leg's coverage step deleted                        XH (stage, check, SELFHOST_FAIL, run)
 #   NH2 the cass leg's X1 run deleted                              XH
 #   NH3 _co_cov_check's 5/7 weakened to a prefix                   XH
@@ -133,6 +139,12 @@ cov() {
     RC=0
     ( cd "$W/p" && env -u CYRIUS_COVERAGE -u CYRIUS_COVERAGE_FILE -u CYRIUS_TEST_TIMEOUT -u CYRIUS_BOUNDS -u CYRIUS_DCE -u CYRIUS_DEFINES \
         TMPDIR="${COV_TMP:-$W/tmp}" CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 600 "$W/cyrius" coverage "$@" ) > "$W/out" 2> "$W/err" || RC=$?
+}
+# covr <args...> — the same through the pin redirect (no CYRIUS_RESOLVED: the first pass)
+covr() {
+    RC=0
+    ( cd "$W/p" && env -u CYRIUS_RESOLVED -u CYRIUS_COVERAGE -u CYRIUS_COVERAGE_FILE -u CYRIUS_TEST_TIMEOUT -u CYRIUS_BOUNDS -u CYRIUS_DCE -u CYRIUS_DEFINES \
+        TMPDIR="$W/tmp" CYRIUS_HOME="$W/home" timeout 600 "$W/cyrius" coverage "$@" ) > "$W/out" 2> "$W/err" || RC=$?
 }
 # dump <program> — build and run one fixture program with the mode on through `cyrius run`; its
 # dump in $W/dump (the premise rows read what the CLI's reader is handed)
@@ -218,6 +230,19 @@ cov --exec=programs/ok_test.cyr
 [ "$RC" = 1 ] && [ "$(grep -c '^error' "$W/err")" = 1 ] && grep -qF "$UNCL" "$W/err" && nores \
     || { fail "X3b: --exec (rc $RC) does not name the unclosed value once, before the resolve"; show; }
 [ "$FAIL" = "$x" ] && echo "  ok X3b: a manifest whose value never closes — --programs prints 6.7.9's report (rc 0, stderr empty), the bare run and --exec name it once (rc 1), nothing resolved"
+# X3c — the same manifest through the pin redirect (6.7.21's a2): the redirect refuses it, but for
+# the --programs text run (6.7.10's decision), which prints the same report with the line once
+x=$FAIL
+covr --programs=programs/ok_test.cyr
+[ "$RC" = 0 ] && cmp -s "$W/out" "$W/golden3" && [ "$(wc -l < "$W/err")" = 1 ] && grep -qF "$UNCL" "$W/err" \
+    || { fail "X3c: --programs through the redirect (rc $RC) is not 6.7.9's report with the line once:"; show; }
+covr
+[ "$RC" = 1 ] && [ "$(grep -c '^error' "$W/err")" = 1 ] && grep -qF "$UNCL" "$W/err" && [ ! -s "$W/out" ] \
+    || { fail "X3c: the bare run through the redirect (rc $RC) is not refused naming the line once"; show; }
+covr --exec=programs/ok_test.cyr
+[ "$RC" = 1 ] && [ "$(grep -c '^error' "$W/err")" = 1 ] && grep -qF "$UNCL" "$W/err" && nores \
+    || { fail "X3c: --exec through the redirect (rc $RC) is not refused naming the line once, nothing resolved"; show; }
+[ "$FAIL" = "$x" ] && echo "  ok X3c: through the pin redirect — --programs prints the same report (rc 0, the line once), the bare run and --exec are refused naming it once (rc 1)"
 
 # ── X1 + X4 + X5 + X12: one program executed ──────────────────────────────────────────────────
 x=$FAIL

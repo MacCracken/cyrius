@@ -17,10 +17,16 @@
 # running them here would make the gate a timeout waiting to happen. `cyrius bench` /
 # `cyrius fuzz` remain the places they execute. Compiling is what catches rot from a stdlib
 # fold, a renamed symbol, or a tightened type — which is the failure mode actually observed.
+#
+# PREMISE (6.7.21, test-suite pass B): "compiles" meant rc 0, which a compiler that accepted
+# everything and emitted NOTHING gave for every source. Each output must now be a non-empty ELF.
+# The compiler is $CYCC (the tree's build/cycc by default). MUTATION (measured):
+# scripts/stub-sweep.sh's stub A (accepts all, emits nothing) and stub B (refuses all) -> RED,
+# every source named; build/cycc -> green. CHANGELOG [6.7.21]
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
 cd "$ROOT"
 O=$(mktemp) && [ -f "$O" ] || { echo "FAIL: bench_fuzz_sources_compile: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 E=$(mktemp) && [ -f "$E" ] || { echo "FAIL: bench_fuzz_sources_compile: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }; trap 'rm -f "$O" "$E"' EXIT
@@ -36,6 +42,9 @@ for f in $(find benches fuzz -name '*.bcyr' -o -name '*.fcyr' 2>/dev/null | sort
     if [ "$rc" -ne 0 ]; then
         echo "  FAIL: $f does not compile (rc=$rc)"
         grep -m2 '^error' "$E" | sed 's/^/      /' || true
+        fail=1
+    elif [ "$(head -c 4 "$O" | od -An -tx1 | tr -d ' \n')" != 7f454c46 ]; then
+        echo "  FAIL: $f compiled (rc 0) to $(wc -c < "$O") bytes that are not an ELF — the compiler emitted no program"
         fail=1
     fi
 done

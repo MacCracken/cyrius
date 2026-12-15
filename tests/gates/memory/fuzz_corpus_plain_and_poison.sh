@@ -24,6 +24,8 @@
 #
 # The A/B differential (`--poison=ab`, the over-read detector) is pinned per mechanism by
 # poison_ab_differential.sh; every harness here passes it too (6.7.18), at twice the cost.
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=fuzz_corpus_plain_and_poison
@@ -40,7 +42,7 @@ _ok() { echo "  ok: $1"; }
 CLI=${CYRIUS_BIN:-}
 if [ -z "$CLI" ]; then
     ( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$T/cyrius" 2>/dev/null ) && chmod +x "$T/cyrius" \
-        || { echo "SKIP: $NAME: cbt/cyrius.cyr did not build"; exit 77; }
+        || { echo "FAIL: $NAME: cbt/cyrius.cyr did not build — the compiler under test did not build it"; exit 1; }
     CLI="$T/cyrius"
 fi
 TO=""

@@ -26,6 +26,8 @@
 #   6  the header lines are untouched and still first (lib_freshness / the fold detector)
 # MUTATION: the `_distlib_write_requires` call removed -> RED on axes 1 and 2 (measured with the
 # a2c60583 CLI: no block, three names undefined on all six targets).
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -42,7 +44,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 mkdir -p "$WORK/tools" && cp "$CYRIUS" "$WORK/tools/cyrius" && cp "$CC" "$WORK/tools/cycc" \
     && ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/tools/cycc_aarch64" 2>/dev/null ) \
     && chmod +x "$WORK/tools/cyrius" "$WORK/tools/cycc" "$WORK/tools/cycc_aarch64" \
-    || { echo "SKIP: distlib_bundle_raw_includable: could not stage cycc + cycc_aarch64 beside the CLI"; exit 77; }
+    || { echo "FAIL: distlib_bundle_raw_includable: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
 CYRIUS="$WORK/tools/cyrius"
 [ -d "$SNAP" ] || { echo "SKIP: distlib_bundle_raw_includable: no stdlib snapshot at $SNAP"; exit 77; }
 [ -d "$SNAP/unicode" ] || fail "premise: the snapshot has no lib/unicode/ family — re-derive the fixture"

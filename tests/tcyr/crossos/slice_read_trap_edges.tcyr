@@ -1,0 +1,285 @@
+# slice_read_trap_edges.tcyr — 6.7.21 (test-suite pass C): lib/slice.cyr's OWN bounds checks at their
+# edges, on every host. A slice read `s[i]` calls `_slice_idx_get_W` (a 1-, 2-, 4-, 8- or 16-byte
+# element) or `_slice_idx_addr` (an [i8] / [i16] / [i32] element, read sign-extended), and
+# `slice_get_be(&s, i, w)` reads a big-endian field; each traps an out-of-range access with
+# `slice bounds violation` and exit 134 in every build. No row pinned the READ edges of those checks:
+# the corpus's out-of-range slice reads ran under the bounds-checked mode (bounds_mode_violation.tcyr),
+# whose own check fires first, and only the store path ran in the default mode
+# (slice_subscript_write.tcyr). So a mutant that read one element past the end (`idx >= len` made
+# `>`), or one before the start (`idx < 0` dropped), or one byte past the end of a field
+# (`i > len - w` made `i > len - w + 1`) ran the whole corpus green (the 6.7.20 inventory's survivors
+# M2, M3, M5). The declared list, and the row that kills each mutant, is
+# tests/data/mutants/lib_sample.txt. CHANGELOG [6.7.21]
+#
+# Every edge, per helper: the read at index len and at index -1 traps; the read at len - 1 and at 0
+# returns the element's bytes (the control). slice_get_be: a field one byte past the end, i = -1, w = 0
+# and w = 9 trap; the field ending at the last byte returns its value.
+#
+# THE MECHANISM (exec_capture_status.tcyr's, bounds_mode_violation.tcyr's): the test spawns ITSELF.
+# With no argument it is the PARENT; with one it is a CHILD that commits the one read its mode names.
+# The parent checks the child's exit (134) and its whole output. A POSIX child sends its stderr to the
+# pipe (`sys_dup2(1, 2)`: the capture sends stderr to /dev/null); on Windows the pipe carries both. The
+# in-range child (`ok`) must exit 65, so a check that trips on everything fails. Each child read sits
+# in `@unsafe { }`: that holds off the bounds-checked mode's lexical check (CYRIUS_BOUNDS=1 —
+# tests/gates/memory/bounds_mode_corpus.sh runs the corpus under it), so lib/slice.cyr's check is the
+# one measured in every mode. Not under cx (no process spawn) nor qemu-user (it cannot exec a foreign
+# binary: a runner passes `nospawn`): there each death row prints `not run:` with its name (6.7.16's
+# D28) and the in-range rows run.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+include "lib/slice.cyr"
+#ifndef CYRIUS_TARGET_CX
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/tagged.cyr"
+include "lib/fs.cyr"
+include "lib/chrono.cyr"
+include "lib/process.cyr"
+#endif
+
+# Every view starts at byte 16 of BUF and ends inside it, so a mutant's read one element before the
+# start or past the end stays inside BUF (a wrong value, never a fault that would read as a trap).
+var BUF: i64[8];
+
+fn fill(): i64 {
+    var k = 0;
+    while (k < 64) { store8(&BUF + k, k + 1); k = k + 1; }
+    return 0;
+}
+
+# One read per helper. `n` is the view's element count and `i` the index: both run-time values (a
+# constant out-of-range index is a compile-time diagnostic). Each returns the element read.
+fn rd_u8(n, i): i64 {
+    var s: [u8] = 0;
+    slice_set(&s, &BUF + 16, n);
+    var v = 0;
+    @unsafe { v = s[i]; }
+    return v;
+}
+fn rd_u16(n, i): i64 {
+    var s: [u16] = 0;
+    slice_set(&s, &BUF + 16, n);
+    var v = 0;
+    @unsafe { v = s[i]; }
+    return v;
+}
+fn rd_u32(n, i): i64 {
+    var s: [u32] = 0;
+    slice_set(&s, &BUF + 16, n);
+    var v = 0;
+    @unsafe { v = s[i]; }
+    return v;
+}
+fn rd_i64(n, i): i64 {
+    var s: [i64] = 0;
+    slice_set(&s, &BUF + 16, n);
+    var v = 0;
+    @unsafe { v = s[i]; }
+    return v;
+}
+fn rd_u128(n, i): i64 {
+    var s: [u128] = 0;
+    slice_set(&s, &BUF + 16, n);
+    var v = 0;
+    @unsafe { v = s[i]; }   # a 16-byte element reads as its address
+    return v;
+}
+fn rd_i32(n, i): i64 {
+    var s: [i32] = 0;
+    slice_set(&s, &BUF + 16, n);
+    var v = 0;
+    @unsafe { v = s[i]; }   # through _slice_idx_addr, sign-extended
+    return v;
+}
+fn rd_be(n, i, w): i64 {
+    var s: [u8] = 0;
+    slice_set(&s, &BUF + 16, n);
+    return slice_get_be(&s, i, w);
+}
+
+# The in-range edges: the last element and the first, each the bytes at its address. 1 when every
+# one holds (the `ok` child's verdict), else the number of the first that does not.
+fn edges(): i64 {
+    fill();
+    var b = &BUF + 16;
+    if (rd_u8(5, 4) != load8(b + 4)) { return 2; }
+    if (rd_u8(5, 0) != load8(b)) { return 3; }
+    if (rd_u16(3, 2) != load16(b + 4)) { return 4; }
+    if (rd_u16(3, 0) != load16(b)) { return 5; }
+    if (rd_u32(3, 2) != load32(b + 8)) { return 6; }
+    if (rd_u32(3, 0) != load32(b)) { return 7; }
+    if (rd_i64(2, 1) != load64(b + 8)) { return 8; }
+    if (rd_i64(2, 0) != load64(b)) { return 9; }
+    if (rd_u128(1, 0) != b) { return 10; }
+    if (rd_i32(3, 2) != load32(b + 8)) { return 11; }
+    if (rd_i32(3, 0) != load32(b)) { return 12; }
+    if (rd_be(10, 8, 2) != 0x191A) { return 13; }   # the field ending at the last byte (i = len - w)
+    if (rd_be(10, 2, 8) != 0x131415161718191A) { return 14; }
+    if (rd_be(10, 9, 1) != 0x1A) { return 15; }
+    if (rd_be(16, 0, 8) != 0x1112131415161718) { return 16; }
+    return 1;
+}
+
+fn inrange(): i64 {
+    test_group("in range: the last element and the first, every helper");
+    fill();
+    var b = &BUF + 16;
+    assert_eq(rd_u8(5, 4), load8(b + 4), "[u8] s[len - 1] (_slice_idx_get_1)");
+    assert_eq(rd_u8(5, 0), load8(b), "[u8] s[0]");
+    assert_eq(rd_u16(3, 2), load16(b + 4), "[u16] s[len - 1] (_slice_idx_get_2)");
+    assert_eq(rd_u32(3, 2), load32(b + 8), "[u32] s[len - 1] (_slice_idx_get_4)");
+    assert_eq(rd_i64(2, 1), load64(b + 8), "[i64] s[len - 1] (_slice_idx_get_8)");
+    assert_eq(rd_i64(2, 0), load64(b), "[i64] s[0]");
+    assert_eq(rd_u128(1, 0), b, "[u128] s[0] is the element's address (_slice_idx_get_16)");
+    assert_eq(rd_i32(3, 2), load32(b + 8), "[i32] s[len - 1] (_slice_idx_addr)");
+    assert_eq(rd_be(10, 8, 2), 0x191A, "slice_get_be: a 2-byte field ending at the last byte (i = len - w)");
+    assert_eq(rd_be(10, 9, 1), 0x1A, "slice_get_be: a 1-byte field at the last byte");
+    assert_eq(rd_be(10, 2, 8), 0x131415161718191A, "slice_get_be: an 8-byte field ending at the last byte");
+    assert_eq(rd_be(16, 0, 8), 0x1112131415161718, "slice_get_be: w = 8 at 0");
+    assert_eq(edges(), 1, "the ok child's verdict, in process");
+    return 0;
+}
+
+# The death rows: [mode, what]. The child reads with `n` / `i` / `w` from its mode.
+var NDEATH = 16;
+fn death_mode(k): i64 {
+    if (k == 0) { return "u8_len"; }
+    if (k == 1) { return "u8_neg"; }
+    if (k == 2) { return "u16_len"; }
+    if (k == 3) { return "u16_neg"; }
+    if (k == 4) { return "u32_len"; }
+    if (k == 5) { return "u32_neg"; }
+    if (k == 6) { return "i64_len"; }
+    if (k == 7) { return "i64_neg"; }
+    if (k == 8) { return "u128_len"; }
+    if (k == 9) { return "u128_neg"; }
+    if (k == 10) { return "i32_len"; }
+    if (k == 11) { return "i32_neg"; }
+    if (k == 12) { return "be_past"; }
+    if (k == 13) { return "be_neg"; }
+    if (k == 14) { return "be_w0"; }
+    return "be_w9";
+}
+fn death_what(k): i64 {
+    if (k == 0) { return "[u8] s[len] exits 134 (_slice_idx_get_1: idx >= len)"; }
+    if (k == 1) { return "[u8] s[-1] exits 134 (_slice_idx_get_1: idx < 0)"; }
+    if (k == 2) { return "[u16] s[len] exits 134 (_slice_idx_get_2: idx >= len)"; }
+    if (k == 3) { return "[u16] s[-1] exits 134 (_slice_idx_get_2: idx < 0)"; }
+    if (k == 4) { return "[u32] s[len] exits 134 (_slice_idx_get_4: idx >= len)"; }
+    if (k == 5) { return "[u32] s[-1] exits 134 (_slice_idx_get_4: idx < 0)"; }
+    if (k == 6) { return "[i64] s[len] exits 134 (_slice_idx_get_8: idx >= len)"; }
+    if (k == 7) { return "[i64] s[-1] exits 134 (_slice_idx_get_8: idx < 0)"; }
+    if (k == 8) { return "[u128] s[len] exits 134 (_slice_idx_get_16: idx >= len)"; }
+    if (k == 9) { return "[u128] s[-1] exits 134 (_slice_idx_get_16: idx < 0)"; }
+    if (k == 10) { return "[i32] s[len] exits 134 (_slice_idx_addr: idx >= len)"; }
+    if (k == 11) { return "[i32] s[-1] exits 134 (_slice_idx_addr: idx < 0)"; }
+    if (k == 12) { return "slice_get_be one byte past the end (i = len - w + 1) exits 134"; }
+    if (k == 13) { return "slice_get_be at i = -1 exits 134"; }
+    if (k == 14) { return "slice_get_be with w = 0 exits 134"; }
+    return "slice_get_be with w = 9 exits 134";
+}
+
+# Not under cx / qemu-user: each death row is named, not run (6.7.16's D28).
+fn not_run(why): i64 {
+    var k = 0;
+    while (k < NDEATH) {
+        var a = "  not run: ";
+        var c = ": ";
+        var w = death_what(k);
+        sys_write(1, a, strlen(a));
+        sys_write(1, why, strlen(why));
+        sys_write(1, c, strlen(c));
+        sys_write(1, w, strlen(w));
+        sys_write(1, "\n", 1);
+        k = k + 1;
+    }
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_CX
+# The child: the one read its mode names (`len` / `neg` the indexes, `n` each view's length).
+fn child(mode): i64 {
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
+    sys_dup2(1, 2);   # the capture sends stderr to /dev/null on POSIX: the trap's line goes to the pipe
+    #endif
+    #endif
+    fill();
+    var neg = 0 - 1;
+    var five = 5;
+    var three = 3;
+    var two = 2;
+    var one = 1;
+    if (streq(mode, "ok") == 1) { return edges() + 64; }
+    if (streq(mode, "u8_len") == 1) { rd_u8(five, five); }
+    if (streq(mode, "u8_neg") == 1) { rd_u8(five, neg); }
+    if (streq(mode, "u16_len") == 1) { rd_u16(three, three); }
+    if (streq(mode, "u16_neg") == 1) { rd_u16(three, neg); }
+    if (streq(mode, "u32_len") == 1) { rd_u32(three, three); }
+    if (streq(mode, "u32_neg") == 1) { rd_u32(three, neg); }
+    if (streq(mode, "i64_len") == 1) { rd_i64(two, two); }
+    if (streq(mode, "i64_neg") == 1) { rd_i64(two, neg); }
+    if (streq(mode, "u128_len") == 1) { rd_u128(one, one); }
+    if (streq(mode, "u128_neg") == 1) { rd_u128(one, neg); }
+    if (streq(mode, "i32_len") == 1) { rd_i32(three, three); }
+    if (streq(mode, "i32_neg") == 1) { rd_i32(three, neg); }
+    if (streq(mode, "be_past") == 1) { rd_be(10, 9, two); }   # i = len - w + 1
+    if (streq(mode, "be_neg") == 1) { rd_be(10, neg, two); }
+    if (streq(mode, "be_w0") == 1) { rd_be(10, 0, 0); }
+    if (streq(mode, "be_w9") == 1) { rd_be(16, 0, 9); }
+    return 11;   # no trap happened
+}
+fn spawn_run(mode, buf, st): i64 {
+    var av = vec_new();
+    vec_push(av, argv(0));
+    vec_push(av, mode);
+    return exec_capture_status(av, buf, 4096, st);
+}
+fn spawned(): i64 {
+    test_group("out of range: lib/slice.cyr's own check exits 134 at every edge");
+    var buf = alloc(4096);
+    var st = alloc(16);
+    var n = spawn_run("ok", buf, st);
+    assert_eq(load64(st), 65, "the in-range child (every helper's last and first element) runs on: exit 65");
+    assert_eq(n, 0, "... and writes nothing");
+    var want = "slice bounds violation\n";
+    var w = strlen(want);
+    var k = 0;
+    while (k < NDEATH) {
+        n = spawn_run(death_mode(k), buf, st);
+        assert_eq(load64(st), 134, death_what(k));
+        var same = 0;
+        if (n == w) { same = memeq(buf, want, w); }
+        assert_eq(same, 1, "... and printed exactly `slice bounds violation`");
+        k = k + 1;
+    }
+    return 0;
+}
+#endif
+
+fn slice_trap_main(): i64 {
+    alloc_init();
+    var sp = 1;
+    #ifndef CYRIUS_TARGET_CX
+    args_init();
+    if (argc() > 1) {
+        if (streq(argv(1), "nospawn") == 0) { return child(argv(1)); }
+        sp = 0;
+    }
+    #endif
+    inrange();
+    #ifdef CYRIUS_TARGET_CX
+    sp = 0;
+    not_run("cx has no process spawn");
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    if (sp == 1) { spawned(); }
+    if (sp == 0) { not_run("nospawn (qemu-user cannot exec a foreign binary)"); }
+    #endif
+    return assert_summary();
+}
+var r = slice_trap_main();
+syscall(60, r);

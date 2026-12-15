@@ -17,11 +17,19 @@
 # intended MNEMONIC on the same disassembly line, so a pd→ps slip cannot pass: objdump
 # would print vaddps where vaddpd is required. Same reason the f32v8 gate pins its
 # mnemonics. All expected encodings verified against objdump's own decoding.
+# 6.7.21 (test-suite pass B): an output objdump cannot read because it is not an ELF at all (a
+# compiler that emitted nothing) is a FAIL; only a real ELF objdump cannot disassemble is a SKIP.
+# The compiler is $CYCC (the tree's build/cycc by default). CHANGELOG [6.7.21]
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: f64v4_ymm_disasm: cannot cd to $ROOT"; exit 1; }
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
+# the probe binary must be a non-empty ELF before objdump's verdict means anything
+elf_or_fail() {
+    [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] \
+        || { echo "FAIL: f64v4_ymm_disasm: the probe compiled (rc 0) to $(wc -c < "$1") bytes that are not an ELF"; exit 1; }
+}
 command -v objdump >/dev/null 2>&1 || { echo "SKIP: objdump not available"; exit 77; }
 T=$(mktemp) && [ -f "$T" ] || { echo "FAIL: f64v4_ymm_disasm: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 B=$(mktemp) && [ -f "$B" ] || { echo "FAIL: f64v4_ymm_disasm: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -47,6 +55,7 @@ var ec = main();
 syscall(60, ec);
 EOF
 "$CC" < "$T" > "$B" 2>/dev/null || { echo "FAIL: f64v4 ymm disasm probe did not compile"; exit 1; }
+elf_or_fail "$B"
 objdump -d "$B" 2>/dev/null > "$D" || { echo "SKIP: objdump could not disassemble"; exit 77; }
 
 # Anti-vacuous floor: if the probe compiled to something with no ymm instructions at all,
@@ -97,6 +106,7 @@ var ec = main();
 syscall(60, ec);
 EOF
 "$CC" < "$T" > "$B" 2>/dev/null || { echo "FAIL: f64v4 ymm extended-op probe did not compile"; exit 1; }
+elf_or_fail "$B"
 objdump -d "$B" 2>/dev/null > "$D" || { echo "SKIP: objdump could not disassemble"; exit 77; }
 LINES=$(wc -l < "$D")
 [ "$LINES" -ge 50 ] || { echo "FAIL: extended-op disassembly only $LINES lines — objdump is blind"; exit 1; }
@@ -156,6 +166,7 @@ var ec = main();
 syscall(60, ec);
 EOF
 "$CC" < "$T" > "$B" 2>/dev/null || { echo "FAIL: f64v4 run-time-count probe did not compile"; exit 1; }
+elf_or_fail "$B"
 objdump -d "$B" 2>/dev/null > "$D" || { echo "SKIP: objdump could not disassemble"; exit 77; }
 LINES=$(wc -l < "$D")
 [ "$LINES" -ge 50 ] || { echo "FAIL: run-time-count disassembly only $LINES lines — objdump is blind"; exit 1; }

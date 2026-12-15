@@ -59,7 +59,9 @@
 # arranged is a FAIL by name, never a vacuous pass. Axis 3's monoliths are also created around
 # the peers (`aaa_mono` before, the rest after), so a creation-order lister and tmpfs list one
 # first there too.
-# Exit 77 when it could not run (no compiler, no CLI, the aarch64 compiler would not build).
+# Exit 77 when it could not run (no compiler, no CLI).
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -76,7 +78,7 @@ fail() { echo "FAIL: distlib_sidecar_host_independent: $1"; exit 1; }
 mkdir -p "$WORK/bin" "$WORK/home/versions/$VER"
 cp "$CYRIUS" "$WORK/bin/cyrius"; cp "$CC" "$WORK/bin/cycc"; chmod +x "$WORK/bin/cyrius" "$WORK/bin/cycc"
 ( cd "$ROOT" && "$CC" < src/main_aarch64.cyr > "$WORK/bin/cycc_aarch64" 2>/dev/null ) \
-    || { echo "SKIP: distlib_sidecar_host_independent: cycc_aarch64 did not build from src/main_aarch64.cyr"; exit 77; }
+    || { echo "FAIL: distlib_sidecar_host_independent: cycc_aarch64 did not build from src/main_aarch64.cyr — the compiler under test did not build it"; exit 1; }
 chmod +x "$WORK/bin/cycc_aarch64"
 L="$WORK/home/versions/$VER/lib"
 cp -R "$ROOT/lib" "$L"

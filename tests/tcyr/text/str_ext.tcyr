@@ -40,6 +40,15 @@ assert_eq(str_starts_with(str_from("hello"), "hel"), 1, "starts yes");
 assert_eq(str_starts_with(str_from("hello"), "xyz"), 0, "starts no");
 assert_eq(str_ends_with(str_from("hello"), str_from("llo")), 1, "ends yes");
 assert_eq(str_ends_with(str_from("hello"), str_from("xyz")), 0, "ends no");
+# 6.7.21 (test-suite pass C): an argument as long as the string. Each predicate refuses only a LONGER
+# one; a `>` made `>=` answered 0 for the whole string and ran the corpus green (the 6.7.20
+# inventory's survivors M6 / M7). CHANGELOG [6.7.21]
+assert_eq(str_starts_with(str_from("hello"), str_from("hello")), 1, "starts: the whole string (equal length) → 1");
+assert_eq(str_starts_with(str_from("hello"), str_from("help!")), 0, "starts: equal length, different bytes → 0");
+assert_eq(str_ends_with(str_from("hello"), str_from("hello")), 1, "ends: the whole string (equal length) → 1");
+assert_eq(str_ends_with(str_from("hello"), str_from("jello")), 0, "ends: equal length, different bytes → 0");
+assert_eq(str_starts_with(str_from(""), str_from("")), 1, "starts: empty in empty → 1");
+assert_eq(str_ends_with(str_from(""), str_from("")), 1, "ends: empty in empty → 1");
 
 test_group("str_index_of");
 assert_eq(str_index_of(str_from("hello"), 108), 2, "index 'l'");

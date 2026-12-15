@@ -30,6 +30,12 @@
 #   CODEGEN DIFF both compiled (rc 0), output DIFFERS     -> FAIL (the danger case)
 #   STATUS DIFF  one compiled, the other did not          -> FAIL (new feature / new bug)
 #   both-fail    neither compiled (same non-zero rc)      -> skipped (no binary to diff)
+# PREMISE (6.7.21, test-suite pass B): each mode must compare at least one PROGRAM — an input both
+# compilers turned into a non-empty ELF. Without it a run where NEW (or both) emitted nothing
+# compared empty files: the --smoke rot-guard (check.sh's scripts/differential-smoke.sh row)
+# passed with build/cycc replaced by a compiler that accepts all and emits nothing, and two
+# do-nothing compilers would have read IDENTICAL. A mode that compared no program is RED, in
+# --smoke too. CHANGELOG [6.7.21]
 #
 # A pure refactor must produce ZERO diffs. A feature-adding change WILL show
 # STATUS DIFFs on inputs exercising the new feature — that is EXPECTED; this gate
@@ -111,6 +117,9 @@ else
     echo "  corpus:   $N inputs (src compilers + tcyr + programs + benches + fuzz)"
 fi
 
+# `_elf <file>`: 0 when the file is a non-empty ELF (a compiler emitted a program).
+_elf() { [ -s "$1" ] && [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; }
+
 # --- compare one input in one mode ------------------------------------------
 # echoes: IDENTICAL | CODEGEN | STATUS | BOTHFAIL
 diff_one() {
@@ -124,21 +133,27 @@ diff_one() {
 # --- run every corpus input in one mode -------------------------------------
 run_mode() {
     _name="$1"; _env="$2"
-    _id=0; _cg=0; _st=0; _bf=0; _i=0
+    _id=0; _cg=0; _st=0; _bf=0; _i=0; _rl=0
     : > "$T/diffs_$_name"
     while IFS= read -r f; do
         [ -f "$f" ] || continue
         _i=$((_i + 1))
         case "$(diff_one "$f" "$_env")" in
-            IDENTICAL) _id=$((_id + 1)) ;;
-            CODEGEN)   _cg=$((_cg + 1)); echo "CODEGEN DIFF  $f" >> "$T/diffs_$_name" ;;
+            IDENTICAL) _id=$((_id + 1)); _elf "$T/o.out" && _elf "$T/n.out" && _rl=$((_rl + 1)) ;;
+            CODEGEN)   _cg=$((_cg + 1)); echo "CODEGEN DIFF  $f" >> "$T/diffs_$_name"
+                       _elf "$T/o.out" && _elf "$T/n.out" && _rl=$((_rl + 1)) ;;
             STATUS)    _st=$((_st + 1)); echo "STATUS  DIFF  $f" >> "$T/diffs_$_name" ;;
             BOTHFAIL)  _bf=$((_bf + 1)) ;;
         esac
         [ $((_i % 25)) -eq 0 ] && printf '.'
     done < "$CORPUS"
     printf '\n'
-    echo "  [$_name] identical=$_id  codegen-diff=$_cg  status-diff=$_st  both-fail=$_bf  (of $N)"
+    echo "  [$_name] identical=$_id  codegen-diff=$_cg  status-diff=$_st  both-fail=$_bf  (of $N); programs compared: $_rl"
+    if [ "$_rl" -eq 0 ]; then
+        echo "  PREMISE FAILED ($_name): no input compiled to a program (a non-empty ELF) on both compilers —"
+        echo "  this mode compared nothing"
+        NOPROG=1
+    fi
     if [ -s "$T/diffs_$_name" ]; then
         echo "  --- diffs ($_name) ---"
         sed 's/^/    /' "$T/diffs_$_name" | head -40
@@ -148,6 +163,7 @@ run_mode() {
 }
 
 RC=0
+NOPROG=0
 echo ""
 echo "=== [1/2] default mode ==="
 run_mode default "" || RC=1
@@ -162,12 +178,18 @@ fi
 
 if [ "$SMOKE" -eq 1 ]; then
     echo ""
+    if [ "$NOPROG" -eq 1 ]; then
+        echo "SMOKE FAILED: a mode compared no program (PREMISE FAILED above) — the harness ran, but"
+        echo "over compilers that emitted nothing, so it proved nothing."
+        exit 1
+    fi
     echo "SMOKE OK: differential harness ran end-to-end (git-extract OLD + corpus"
     echo "glob + compile both + cmp + report, default & DCE modes). In --smoke, any"
     echo "codegen diffs are informational — this asserts only that the harness works."
     exit 0
 fi
 
+[ "$NOPROG" -eq 1 ] && RC=1
 echo ""
 echo "================================================================"
 if [ "$RC" -eq 0 ]; then

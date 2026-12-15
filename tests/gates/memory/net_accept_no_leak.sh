@@ -5,11 +5,16 @@
 # leak). A non-blocking listener polled 100k times with nothing pending must grow the
 # bump heap by 0 bytes after the first poll (which lazily builds the would-block
 # Result singleton). Pre-fix this grew ~40 B/poll (client_addr+addrlen+Err box).
+# 6.7.21 (test-suite pass B): only the probe's own setup exits (1 socket, 2 bind, 3 listen) are a
+# SKIP. Any other exit was one too — so a compiler that emitted NOTHING (the empty probe ran as an
+# empty shell script and exited 0) read as "socket unavailable". The probe must be a non-empty ELF,
+# and an exit outside 1-4 / 42 is a FAIL. The compiler is $CYCC (the tree's build/cycc by default).
+# CHANGELOG [6.7.21]
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
 T=$(mktemp --suffix=.cyr) && [ -f "$T" ] || { echo "FAIL: net_accept_no_leak: mktemp --suffix=.cyr failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 B=$(mktemp) && [ -f "$B" ] || { echo "FAIL: net_accept_no_leak: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 E=$(mktemp) && [ -f "$E" ] || { echo "FAIL: net_accept_no_leak: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -47,6 +52,8 @@ syscall(60, e);
 EOF
 
 "$CC" < "$T" > "$B" 2>"$E" || { echo "FAIL: probe did not compile:"; cat "$E"; exit 1; }
+[ "$(head -c 4 "$B" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] \
+    || { echo "FAIL: net_accept_no_leak: the probe compiled (rc 0) to $(wc -c < "$B") bytes that are not an ELF"; exit 1; }
 chmod +x "$B"
 rc=0; "$B" || rc=$?
 if [ "$rc" -eq 42 ]; then
@@ -54,6 +61,8 @@ if [ "$rc" -eq 42 ]; then
     exit 0
 elif [ "$rc" -eq 4 ]; then
     echo "FAIL: sock_accept LEAKS on the would-block path (bump heap grew over 100k polls)"; exit 1
-else
+elif [ "$rc" -ge 1 ] && [ "$rc" -le 3 ]; then
     echo "SKIP: probe setup returned $rc (socket/bind/listen unavailable in this env)"; exit 77
+else
+    echo "FAIL: net_accept_no_leak: the probe exited $rc (42 = no growth, 4 = a leak, 1-3 = no socket)"; exit 1
 fi

@@ -36,6 +36,12 @@
 #   f2 `var _bre_err = 0;` / `var _bre_err = 5;` in niyama / sankoch      -> RED axis 3 both orders and
 #      axis 4; with a compiler before D30 the reverse order (niyama's 0 first, then 5) is silent
 #   f3 a fold row dropped from docs/ecosystem.md's table (11 folds)        -> RED the floor
+#
+# PREMISE (6.7.21, test-suite pass B): every build must be a non-empty ELF that runs to exit 42.
+# The vendor-id run exited 0 on success and axis 3 checked rc 0 alone, so a compiler that
+# accepted everything and emitted NOTHING passed axes 1-3 (the empty output ran as an empty shell
+# script and exited 0). MUTATION (measured): scripts/stub-sweep.sh's stub A (accepts all, emits
+# nothing) and stub B (refuses all) -> RED on axes 1-3; build/cycc -> green. CHANGELOG [6.7.21]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -72,16 +78,18 @@ include "lib/dynlib.cyr"
 include "lib/fdlopen.cyr"
 include "lib/sakshi.cyr"
 include "lib/patra.cyr"'
-# Exit 0 only when BOTH vendor ids kept their own value (and yukti's AMD vendor matched).
+# Exit 42 only when BOTH vendor ids kept their own value (and yukti's AMD vendor matched).
 MAIN='fn main() {
     if (PCI_VENDOR_AMD != 0x1022) { return 10; }
     if (WGPU_VENDOR_ID_AMD != 0x1002) { return 11; }
     if (_wgpu_vendor_wgpu_deprecated(0x1002) != 1) { return 12; }
-    return 0;
+    return 42;
 }
 syscall(SYS_EXIT, main());'
 
 fail=0
+# `elf <file>`: 0 when the file is a non-empty ELF (the compiler emitted a program).
+elf() { [ -s "$1" ] && [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; }
 # Collision / mixed-return warnings located in one of the four folds. Other warning
 # classes are out of this gate's scope.
 check_warn() {
@@ -96,16 +104,17 @@ check_warn() {
 }
 build_run() {
     tag=$1
-    "$CC" < "$D/$tag.cyr" > "$D/$tag.bin" 2> "$D/$tag.err"; crc=$?
+    crc=0; "$CC" < "$D/$tag.cyr" > "$D/$tag.bin" 2> "$D/$tag.err" || crc=$?
     # Warnings first: a compile failure must not hide the collision report.
     check_warn "$tag"
     if [ "$crc" -ne 0 ]; then
         echo "FAIL: fold-namespace-collisions ($tag): compile failed: $(grep -m2 '^error' "$D/$tag.err" | tr '\n' ' ')"
         fail=1; return
     fi
+    elf "$D/$tag.bin" || { echo "FAIL: fold-namespace-collisions ($tag): premise — the compile exited 0 but its output is not an ELF ($(wc -c < "$D/$tag.bin") bytes)"; fail=1; return; }
     chmod +x "$D/$tag.bin"
-    "$D/$tag.bin"; rc=$?
-    [ "$rc" -eq 0 ] || { echo "FAIL: fold-namespace-collisions ($tag): vendor-id run exited $rc (10: yukti's PCI_VENDOR_AMD lost 0x1022; 11/12: mabda's WGPU_VENDOR_ID_AMD / guard lost 0x1002)"; fail=1; }
+    rc=0; "$D/$tag.bin" || rc=$?
+    [ "$rc" -eq 42 ] || { echo "FAIL: fold-namespace-collisions ($tag): vendor-id run exited $rc, want 42 (10: yukti's PCI_VENDOR_AMD lost 0x1022; 11/12: mabda's WGPU_VENDOR_ID_AMD / guard lost 0x1002; anything else: the program did not run to its exit)"; fail=1; }
 }
 
 # axis 1: yukti before mabda before vani (the order the collisions were reproduced in).
@@ -139,10 +148,14 @@ check_all() {
 all_build() {
     tag=$1; shift
     { printf '%s\n' "$PRE"; for f in "$@"; do printf 'include "lib/%s.cyr"\n' "$f"; done
-      printf 'fn main() { return 0; }\nsyscall(SYS_EXIT, main());\n'; } > "$D/$tag.cyr"
-    "$CC" < "$D/$tag.cyr" > "$D/$tag.bin" 2> "$D/$tag.err"; crc=$?
+      printf 'fn main() { return 42; }\nsyscall(SYS_EXIT, main());\n'; } > "$D/$tag.cyr"
+    crc=0; "$CC" < "$D/$tag.cyr" > "$D/$tag.bin" 2> "$D/$tag.err" || crc=$?
     check_all "$tag"
-    [ "$crc" -eq 0 ] || { echo "FAIL: fold-namespace-collisions ($tag): every fold together did not compile: $(grep -m2 '^error' "$D/$tag.err" | tr '\n' ' ')"; fail=1; }
+    [ "$crc" -eq 0 ] || { echo "FAIL: fold-namespace-collisions ($tag): every fold together did not compile: $(grep -m2 '^error' "$D/$tag.err" | tr '\n' ' ')"; fail=1; return; }
+    elf "$D/$tag.bin" || { echo "FAIL: fold-namespace-collisions ($tag): premise — the compile exited 0 but its output is not an ELF ($(wc -c < "$D/$tag.bin") bytes)"; fail=1; return; }
+    chmod +x "$D/$tag.bin"
+    rc=0; "$D/$tag.bin" || rc=$?
+    [ "$rc" -eq 42 ] || { echo "FAIL: fold-namespace-collisions ($tag): every fold together compiled, but the program exited $rc, want 42 (it did not run to its exit)"; fail=1; }
 }
 all_build all_fwd $FOLDS
 all_build all_rev $REV
@@ -174,5 +187,5 @@ if [ -s "$D/folds.hit" ]; then
 fi
 
 [ "$fail" -eq 0 ] || exit 1
-echo "PASS: fold-namespace-collisions: yukti + mabda + vani + sakshi compile together with no cross-fold collision or mixed return, both orders; both vendor ids keep their values; all $NF folds compile together both ways, and no top-level name is declared by two folds ($NV var / $NFN fn names)"
+echo "PASS: fold-namespace-collisions: yukti + mabda + vani + sakshi compile together with no cross-fold collision or mixed return, both orders; both vendor ids keep their values; all $NF folds compile together both ways and run to their exit, and no top-level name is declared by two folds ($NV var / $NFN fn names)"
 exit 0

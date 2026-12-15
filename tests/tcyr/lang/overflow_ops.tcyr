@@ -44,10 +44,10 @@ fn main() {
     assert_eq(i64_min *| (0 - 1), i64_max, "i64_min *| -1 clamps to MAX (pathological)");
 
     test_group("checked (+? -? *? — non-overflowing cases only)");
-    # We can't call _chk_* on overflow here without killing the test
-    # process (by design — panic exits with code 57). The panic path
-    # is covered by the standalone inline scenarios in the v5.6.2
-    # closeout. These assertions only check the happy path.
+    # An overflow ends the process that commits it (exit 57), so these
+    # rows check the happy path only. The panic path is
+    # tests/tcyr/crossos/checked_overflow_exit.tcyr's (a spawned child
+    # per die site, every host). CHANGELOG [6.7.21]
     assert_eq(3 +? 4, 7, "3 +? 4 == 7 (no overflow)");
     assert_eq(10 -? 3, 7, "10 -? 3 == 7 (no overflow)");
     assert_eq(6 *? 7, 42, "6 *? 7 == 42 (no overflow)");

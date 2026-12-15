@@ -714,6 +714,8 @@ fn _mf_present(path): i64 {
 # normally the pin redirect's, before any verb, and a manifest whose pin cannot be read must not
 # run this wrapper's own toolchain (the malformed-pin rule, cbt/deps/pin.cyr). A verb that went on
 # would read it as no manifest (`update` / `lib sync` then sync the whole snapshot). CHANGELOG [6.7.20]
+# The pin redirect refuses the -1 too (exit 1) for every verb but `coverage --programs`, the text
+# run 6.7.10's decision keeps going on a broken manifest (6.7.21's a2). CHANGELOG [6.7.21]
 fn _mf_load(): i64 {
     if (_mf_state == 1) { return 1; }
     if (_mf_state == 2) { return 0; }

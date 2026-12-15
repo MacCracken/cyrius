@@ -30,6 +30,8 @@
 #      working stdout. RED before (a bare write, its result ignored): PASS counted, rc 0.
 # Old code (a2c60583): `--poison=ab` is not a value fuzz accepts, there is no differential and
 # the banner says alloc() is not covered — axes 1, 3, 4, 5, 6 fail.
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -40,7 +42,7 @@ fail() { echo "FAIL: poison_ab_differential: $1"; exit 1; }
 CLI=${CYRIUS_BIN:-}
 if [ -z "$CLI" ]; then
     ( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$D/cyrius" 2>/dev/null ) && chmod +x "$D/cyrius" \
-        || { echo "SKIP: poison_ab_differential: cbt/cyrius.cyr did not build"; exit 77; }
+        || { echo "FAIL: poison_ab_differential: cbt/cyrius.cyr did not build — the compiler under test did not build it"; exit 1; }
     CLI="$D/cyrius"
 fi
 # The harnesses include lib/... — a project whose lib/ is the tree's.

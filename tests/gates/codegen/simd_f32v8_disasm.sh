@@ -6,11 +6,19 @@
 # emitted bytes REGARDLESS of the host CPU — catching a vvvv/opcode byte-order typo (the
 # invisible wrong-register class the CLAUDE.md closeout warns about) even on non-AVX2 CI.
 # All expected encodings were assembled + round-trip-verified with llvm-mc.
+# 6.7.21 (test-suite pass B): an output objdump cannot read because it is not an ELF at all (a
+# compiler that emitted nothing) is a FAIL; only a real ELF objdump cannot disassemble is a SKIP.
+# The compiler is $CYCC (the tree's build/cycc by default). CHANGELOG [6.7.21]
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: simd_f32v8_disasm: cannot cd to $ROOT"; exit 1; }
-CC="$ROOT/build/cycc"
-[ -x "$CC" ] || { echo "SKIP: build/cycc missing"; exit 77; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+[ -x "$CC" ] || { echo "SKIP: no compiler at $CC"; exit 77; }
+# the probe binary must be a non-empty ELF before objdump's verdict means anything
+elf_or_fail() {
+    [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] \
+        || { echo "FAIL: simd_f32v8_disasm: the probe compiled (rc 0) to $(wc -c < "$1") bytes that are not an ELF"; exit 1; }
+}
 command -v objdump >/dev/null 2>&1 || { echo "SKIP: objdump not available"; exit 77; }
 T=$(mktemp) && [ -f "$T" ] || { echo "FAIL: simd_f32v8_disasm: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 B=$(mktemp) && [ -f "$B" ] || { echo "FAIL: simd_f32v8_disasm: mktemp failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -32,6 +40,7 @@ var ec = main();
 syscall(60, ec);
 EOF
 "$CC" < "$T" > "$B" 2>/dev/null || { echo "FAIL: f32v8 disasm probe did not compile"; exit 1; }
+elf_or_fail "$B"
 objdump -d "$B" 2>/dev/null > "$D" || { echo "SKIP: objdump could not disassemble"; exit 77; }
 
 # Each check requires the EXACT bytes AND the intended mnemonic on the same line —
@@ -76,6 +85,7 @@ var ec = main();
 syscall(60, ec);
 EOF
 "$CC" < "$T" > "$B" 2>/dev/null || { echo "FAIL: f32v8 run-time-count probe did not compile"; exit 1; }
+elf_or_fail "$B"
 objdump -d "$B" 2>/dev/null > "$D" || { echo "SKIP: objdump could not disassemble"; exit 77; }
 check "48 83 e9 07 *[[:space:]]+sub.*0x7.*rcx"        "sub rcx,7 (the ymm loop stops while 8 lanes remain)"
 check "48 83 c1 07 *[[:space:]]+add.*0x7.*rcx"        "add rcx,7 (n restored for the scalar tail)"

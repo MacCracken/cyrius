@@ -24,6 +24,8 @@
 # `cyrius deps`, the scan that still reads the key (it vendors the declared leaves into ./lib).
 # Axis 4 pins the other half: the published sidecar is byte-identical with and without the key.
 # Axis 3's floor dropped from 3 scan sites to 2 (the distlib union's copy is gone).
+# 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
+# cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CLI=${CYRIUS_BIN:-"$ROOT/build/cyrius"}
@@ -38,7 +40,7 @@ mkdir -p "$W/pkg/src" "$W/pkg/dist" "$W/home/bin"
 cp "$CC" "$W/home/bin/cycc" && cp "$CLI" "$W/home/bin/cyrius" \
     && "$CC" < src/main_aarch64.cyr > "$W/home/bin/cycc_aarch64" 2>/dev/null \
     && chmod +x "$W/home/bin/cycc" "$W/home/bin/cyrius" "$W/home/bin/cycc_aarch64" \
-    || { echo "SKIP: stdlib_key_scan_quoted: could not stage cycc + cycc_aarch64 beside the CLI"; exit 77; }
+    || { echo "FAIL: stdlib_key_scan_quoted: could not stage cycc + cycc_aarch64 beside the CLI — the compiler under test did not build it"; exit 1; }
 CLI="$W/home/bin/cyrius"
 cp -R "$ROOT/lib" "$W/home/lib"
 CYRIUS_HOME="$W/home"; export CYRIUS_HOME
