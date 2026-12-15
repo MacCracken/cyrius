@@ -19,7 +19,8 @@
 #       chunk stays, so the next small block follows the last one; alloc_used() counts it
 #   R   alloc_reset() rewinds the first region (the next block is its first byte), alloc_used()
 #       restarts at 0, and a block past the first region after the reset reads 0 (a fresh chunk,
-#       never the old one re-issued unscrubbed)
+#       never the old one re-issued unscrubbed: every stamp P and C wrote is nonzero) and, on
+#       macOS / Windows, lies outside C's spill chunk (alloc_reset() dropped it)
 # Measured before the fix (6.7.21's tree at 879b652d3): P and C fail on PE (wine) and Mach-O —
 # alloc_used() unchanged by the blocks, each block its own mapping (on Linux every row passes).
 # Every row holds in the poison mode too (`CYRIUS_POISON=1 sh scripts/check.sh` compiles the corpus
@@ -97,18 +98,19 @@ fn _fill_region(n, req): i64 {
     return 1;
 }
 
-# 1,000 alloc(24) in a row, each block stamped with its index; the first at load64(out), the last
-# at load64(out + 8). 0 when one is refused.
+# 1,000 alloc(24) in a row, block i stamped i + 1 — never 0, so R can tell an old block re-issued
+# unscrubbed from a fresh one (which reads 0). The first lands at load64(out), the last at
+# load64(out + 8); 0 when one is refused.
 fn _run(out): i64 {
     var first = alloc(24);
     if (first == 0) { return 0; }
-    store64(first, 0);
+    store64(first, 1);
     var last = first;
     var i = 1;
     while (i < 1000) {
         last = alloc(24);
         if (last == 0) { return 0; }
-        store64(last, i);
+        store64(last, i + 1);
         i = i + 1;
     }
     store64(out, first);
@@ -132,9 +134,9 @@ var f = load64(&ends);
 var l = load64(&ends + 8);
 assert_eq(l - f, 999 * S24, "P: side by side in one chunk (each was a mapping of its own on PE / Mach-O)");
 assert_eq(alloc_used() - u0, 24000, "P: alloc_used() counts every one (it froze at the reservation)");
-assert_eq(load64(f), 0, "P: the first block holds its stamp");
-assert_eq(load64(l), 999, "P: the last block holds its stamp");
-assert_eq(load64(f + S24 * 500), 500, "P: a block between holds its stamp");
+assert_eq(load64(f), 1, "P: the first block holds its stamp");
+assert_eq(load64(l), 1000, "P: the last block holds its stamp");
+assert_eq(load64(f + S24 * 500), 501, "P: a block between holds its stamp");
 
 test_group("C: a full chunk past it is followed by a fresh one");
 #ifndef CYRIUS_TARGET_CX
@@ -147,8 +149,8 @@ var f2 = load64(&ends);
 var l2 = load64(&ends + 8);
 assert_eq(l2 - f2, 999 * S24, "C: side by side in the fresh chunk");
 assert_eq(alloc_used() - u0, load64(&fq) + 24000, "C: alloc_used() counts the filler and every block");
-assert_eq(load64(l2), 999, "C: the last block holds its stamp");
-assert_eq(load64(l), 999, "C: the previous chunk's last block still holds its stamp");
+assert_eq(load64(l2), 1000, "C: the last block holds its stamp");
+assert_eq(load64(l), 1000, "C: the previous chunk's last block still holds its stamp");
 #endif
 #ifdef CYRIUS_TARGET_CX
 println("  skip: cx has one region, the guest break (it grows in place; tests/gates/codegen/cx_heap_guest_brk.sh)");
@@ -181,6 +183,9 @@ room = _first_room();
 assert_eq(_fill_region(room, &fq), 1, "R: the first region filled again");
 var r1 = alloc(24);
 assert(r1 != 0, "R: a block past it");
+if (_spill_grain() > 0) {
+    assert(r1 < f2 || r1 >= f2 + _spill_grain(), "R: past the dropped spill chunk, not in it");
+}
 assert_eq(load64(r1), 0, "R: it reads 0 (a fresh chunk, not the stamped one re-issued)");
 assert_eq(load64(r1 + 16), 0, "R: its last word too");
 assert_eq(alloc_used(), 24 + load64(&fq) + 24, "R: alloc_used() counts from the reset");
