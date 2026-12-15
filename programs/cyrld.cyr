@@ -448,10 +448,11 @@ fn merge_symbols(): i64 {
                     # e.g. mabda's GPU integration) can resolve it,
                     # but cyrld treats it per-module via the per-mi
                     # `find_local_sym(mi, "_cyrius_init")` lookup in
-                    # the `_start` stub builder (~line 1093). Skip it
-                    # from the global symbol table so the
-                    # duplicate-strong-definition rule (~line 350)
-                    # doesn't fire on every multi-module link.
+                    # emit_executable's `_start` stub. Skip it from the
+                    # global symbol table so the duplicate-strong-
+                    # definition rule (merge_symbols' GSYM_DUP below,
+                    # reported by verify_resolution) doesn't fire on
+                    # every multi-module link.
                     var skip_gsym = 0;
                     if (strlen(name_ptr) == 12) {
                         if (streq(name_ptr, "_cyrius_init") == 1) {
