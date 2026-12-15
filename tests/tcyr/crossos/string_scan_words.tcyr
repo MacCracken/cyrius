@@ -24,7 +24,7 @@
 # -> SIGSEGV at the lower guard (exit 139); an extra read of the word after the loop's (`load64(a + 8)`) ->
 # SIGSEGV at the upper guard.
 #
-# memeq (stdlib pass P1). Through 6.7.20 a byte loop. Now the first bytes are compared alone (a mismatch there
+# memeq (stdlib pass P1). Through 6.7.20 a byte loop. Now the first byte is compared alone (a mismatch there
 # costs what it did), then x86 / cx / PE compare unaligned words while both operands are 8+ bytes from the end
 # of their 4 KiB pages (bytes across a page end) and ONE word overlapping the last (n 4..7: two overlapping
 # 4-byte loads when both ranges lie in one page; else bytes); aarch64 compares aligned words only (the MMU-off
