@@ -16,7 +16,7 @@
 # The process's initial stack pointer, as the kernel laid it out at exec: [sp0] = argc, then argv[0]
 # .. argv[argc-1], a NULL, envp[] and its NULL, then the auxv pairs. A COMPILER CONTRACT ON THIS
 # NAME: a Linux executable built by cycc / cycc_aarch64 stores its entry stack pointer here as the
-# first code of its landing, before any global initializer runs (src/main.cyr; EPARK_ARGS_SP0,
+# first code of its landing, before any global initializer runs (`_x86_landing`; EPARK_ARGS_SP0,
 # src/backend/aarch64/emit.cyr), when the program declares it; an `object;` unit names it in its
 # symbol table and cyrld's `_start` (programs/cyrld.cyr) stores it into every linked module's copy.
 # It stays 0 where no landing ran: a `shared;` / `object;` image loaded by a foreign host, and a

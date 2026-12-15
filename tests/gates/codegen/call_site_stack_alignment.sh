@@ -123,8 +123,12 @@
 # AXIS (D) is the one that WOULD HAVE CAUGHT THIS WITHOUT A MAC. `CYRIUS_MACHO=1 build/cycc`
 # cross-builds Mach-O from Linux, so the landing it emits can be read here as bytes:
 # `mov r15, rsp` (49 89 E7) IMMEDIATELY followed by `and rsp, -16` (48 83 E4 F0). Plus a
-# fork-parity axis, because `src/main.cyr` and `src/main_x86_macho.cyr` both carry that
-# landing and a partial fork edit is the trap this release keeps hitting.
+# fork-parity axis, because `src/main.cyr` and `src/main_x86_macho.cyr` both carried that
+# landing and a partial fork edit is the trap this release keeps hitting. Since 6.7.21 the
+# landing has ONE emitter, `_x86_landing` (src/backend/x86/emit.cyr), which every x86 fork
+# that writes a Mach-O calls (src/main.cyr, src/main_x86_macho.cyr, src/main_win.cyr's
+# CYRIUS_MACHO=1 mode): the source axis reads the align and its order in that emitter, and
+# that each fork lands through it once and carries no landing bytes of its own.
 #
 # MUTATION LEDGER FOR (C) AND (D) — every mutant BUILT AND RUN, 2026-09-17 at 6.6.5.
 # Each is a scratch tree (`build/cycc` + `src/` + a copy of this gate) so the gate's own
@@ -147,6 +151,19 @@
 #   the align emitted BEFORE the r15 park                      axis (D) FAIL, ordering,
 #                                                                "park line 413, align 412"
 #   `mo_need` set to a needle both builds carry                axis (D) FAIL, vacuous
+#   unmutated tree                                             PASS, 320 runs, 0 misaligned
+# 6.7.21 (the landing moved into `_x86_landing`; the source axis re-pointed — the 6.6.5
+# `src/main.cyr drops EALIGN_RSP_16` mutant is now `_x86_landing` dropping it):
+#   `_x86_landing` drops EALIGN_RSP_16                       axis (D) FAIL, bytes
+#   main_x86_macho.cyr hand-copies the park + align instead   axis (D) FAIL, "calls _x86_landing
+#     of calling `_x86_landing` (byte axis GREEN: main.cyr      0 time(s)", NAMING
+#     still lands through it)                                   main_x86_macho.cyr
+#   main_x86_macho.cyr calls it AND adds its own align        axis (D) FAIL, "carries landing
+#                                                                bytes of its own"
+#   main_win.cyr drops its `_x86_landing` call                 axis (D) FAIL, NAMING main_win.cyr
+#   `_x86_landing`'s align moved BEFORE its r15 park          axis (D) FAIL, bytes
+#   an align added to `_x86_landing`'s PE arm, ahead of the   axis (D) FAIL, ordering, "park
+#     park (byte axis GREEN: the Mach-O build has no PE arm)     line 5, align line 3"
 #   unmutated tree                                             PASS, 320 runs, 0 misaligned
 # ────────────────────────────────────────────────────────────────────────────────────────
 #
@@ -613,7 +630,7 @@ case "$mo_hex" in
         echo "      which is what makes the base independent of the entry rsp parity XNU"
         echo "      hands over — and on Darwin x86_64 that parity VARIES WITH THE argv/env"
         echo "      BYTE COUNT (measured on ach: 160 of 320 combinations misaligned without"
-        echo "      it). See src/main.cyr and src/main_x86_macho.cyr, EALIGN_RSP_16."
+        echo "      it). See \`_x86_landing\` (src/backend/x86/emit.cyr), EALIGN_RSP_16."
         exit 1 ;;
 esac
 # Anti-vacuous: the ELF build of the SAME source must NOT carry that pair, or the axis is
@@ -626,28 +643,46 @@ case "$elf_hex" in
         echo "      is specific to the Mach-O entry."
         exit 1 ;;
 esac
-# Fork parity: BOTH x86 sources that carry a Mach-O landing must call the helper, and each
-# call must come AFTER that fork's r15 park (0xE78949). A partial fork edit is the trap this
-# release keeps hitting — main.cyr is the cross path, main_x86_macho.cyr the native one, and
-# only the native one ships to Intel Macs.
-for f in src/main.cyr src/main_x86_macho.cyr; do
-    n=$(grep -c 'EALIGN_RSP_16(S)' "$ROOT/$f" 2>/dev/null || true)
+# Fork parity (6.7.21): the landing has ONE emitter, `_x86_landing` (src/backend/x86/emit.cyr). In
+# it the align must follow the r15 park (0xE78949); and every x86 fork that writes a Mach-O must land
+# through it exactly once and carry no landing bytes of its own. A partial fork edit is the trap this
+# release kept hitting — main.cyr is the cross path, main_x86_macho.cyr the native one (the one Intel
+# Macs run), main_win.cyr cycc.exe's CYRIUS_MACHO=1 mode — and the byte axis above, built from
+# main.cyr alone, cannot see a fork that stopped calling the emitter.
+EM="$ROOT/src/backend/x86/emit.cyr"
+lbody=$(awk '/^fn _x86_landing\(S\)/ { f = 1 } f { print } f && /^}/ { exit }' "$EM" 2>/dev/null || true)
+if [ -z "$lbody" ]; then
+    echo "FAIL: src/backend/x86/emit.cyr defines no _x86_landing — the one x86 entry landing emitter"
+    exit 1
+fi
+# `|| true` on each: under `bash -eo pipefail` a grep that matches nothing fails the whole
+# pipeline and would abort the gate with NO diagnostic — a silent red is worse than the FAIL
+# below, which names the emitter and the two line numbers.
+park=$(printf '%s\n' "$lbody" | grep -n '0xE78949' | head -1 | cut -d: -f1 || true)
+alg=$(printf '%s\n' "$lbody" | grep -n 'EALIGN_RSP_16(S)' | head -1 | cut -d: -f1 || true)
+if [ -z "$alg" ]; then
+    echo "FAIL: _x86_landing never calls EALIGN_RSP_16 — the x86 Mach-O landing inherits the entry"
+    echo "      alignment instead of establishing it (src/main_x86_macho.cyr, the compiler Intel"
+    echo "      Macs actually run, lands through it)."
+    exit 1
+fi
+if [ -z "$park" ] || [ "$alg" -lt "$park" ]; then
+    echo "FAIL: _x86_landing aligns rsp BEFORE parking it in r15 (park line ${park:-none}, align"
+    echo "      line ${alg:-none} of the fn). The park is what preserves the kernel's argc/argv"
+    echo "      block; aligning first hands argc() a pointer 8 bytes below argc."
+    exit 1
+fi
+for f in src/main.cyr src/main_x86_macho.cyr src/main_win.cyr; do
+    n=$(sed 's/#.*//' "$ROOT/$f" 2>/dev/null | grep -c '_x86_landing(S)' || true)
     [ -n "$n" ] || n=0
-    if [ "$n" -lt 1 ]; then
-        echo "FAIL: $f never calls EALIGN_RSP_16 — its Mach-O landing inherits the entry"
-        echo "      alignment instead of establishing it. Both x86 forks carry this landing"
-        echo "      and only src/main_x86_macho.cyr is the compiler Intel Macs actually run."
+    if [ "$n" != 1 ]; then
+        echo "FAIL: $f calls _x86_landing $n time(s), want 1 — its landing is not the shared one,"
+        echo "      so its Mach-O entry may inherit the entry alignment (or land twice)."
         exit 1
     fi
-    # `|| true` on both: under `bash -eo pipefail` a grep that matches nothing fails the
-    # whole pipeline and would abort the gate with NO diagnostic — a silent red is worse
-    # than the FAIL below, which names the file and the two line numbers.
-    park=$(grep -n '0xE78949' "$ROOT/$f" 2>/dev/null | head -1 | cut -d: -f1 || true)
-    alg=$(grep -n 'EALIGN_RSP_16(S)' "$ROOT/$f" 2>/dev/null | head -1 | cut -d: -f1 || true)
-    if [ -z "$park" ] || [ -z "$alg" ] || [ "$alg" -lt "$park" ]; then
-        echo "FAIL: $f aligns rsp BEFORE parking it in r15 (park line ${park:-none}, align"
-        echo "      line ${alg:-none}). The park is what preserves the kernel's argc/argv"
-        echo "      block; aligning first hands argc() a pointer 8 bytes below argc."
+    if sed 's/#.*//' "$ROOT/$f" 2>/dev/null | grep -qE 'EALIGN_RSP_16\(S\)|0xE78949'; then
+        echo "FAIL: $f carries landing bytes of its own (EALIGN_RSP_16 / the r15 park) beside"
+        echo "      _x86_landing — a hand copy is how one fork drifts from the others."
         exit 1
     fi
 done
@@ -657,5 +692,6 @@ echo "      parities, store64, every operator class, f64_exp, nesting, an inheri
 echo "      fncallN/callptr, and \`await\` under CYRIUS_ASYNC=1); the deliberately-misaligned"
 echo "      control still reads 8; the ENTRY BASE holds across all $sw_runs argv0-length/env-size"
 echo "      combinations; and the x86 Mach-O landing establishes alignment rather than"
-echo "      inheriting it, in BOTH forks, after the r15 park (6.6.5)"
+echo "      inheriting it, through the one landing emitter every x86 fork calls, after the r15 park"
+echo "      (6.6.5; one emitter since 6.7.21)"
 exit 0

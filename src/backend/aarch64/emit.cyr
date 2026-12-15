@@ -760,7 +760,7 @@ fn EVSTORE(S, idx): i64 {
 # native driver, so their bytes match. Only kmode 0 (a `shared;` image has no landing — a foreign
 # host stores no anchor: it stays 0 and the stdlib falls back to /proc; and aarch64 has no `object;`
 # writer), never Mach-O (x28 parks there), and only when the program declares the anchor, as
-# src/main.cyr's x86 landing. x0 / x1 are free at the landing. CHANGELOG [6.7.21]
+# the x86 landing (`_x86_landing`). x0 / x1 are free at the landing. CHANGELOG [6.7.21]
 fn EPARK_ARGS_SP0(S): i64 {
     if (_TARGET_MACHO != 0) { return 0; }
     if (L64(S + 0x18FCA0) != 0) { return 0; }

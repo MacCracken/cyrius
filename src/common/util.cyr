@@ -4097,7 +4097,7 @@ fn ERR(S): i64 {
 # Returns the fn-table index on hit, -1 on miss.
 #
 # Pre-v5.11.54 the `main` lookup (main.cyr's fn auto-call)
-# and the `efi_main` lookup (main.cyr's EFI trampoline)
+# and the `efi_main` lookup (the EFI trampoline, `_x86_efi_main_call`)
 # were each open-coded as 5-9-deep nested-if byte comparisons —
 # same shape, different name. This helper collapses both call
 # sites and pre-empts the next "scan fn_names for a magic name"
@@ -4134,10 +4134,10 @@ fn _find_fn_by_name(S, name_cstr, name_len): i64 {
 }
 
 # 6.7.21: locate a GLOBAL var by exact name: the stdlib anchor `_args_sp0` (lib/syscalls_linux_common.cyr)
-# that a Linux executable's landing stores the entry stack pointer into (main.cyr, EPARK_ARGS_SP0 in
-# backend/aarch64/emit.cyr). An 8-byte global with storage — never a dead slot (a compiler temporary,
-# a closed block's static) or a constant. The var-table index, or -1 when the program declares none.
-# Pass-2 emit time, as _find_fn_by_name. CHANGELOG [6.7.21]
+# that a Linux executable's landing stores the entry stack pointer into (`_x86_landing` in
+# backend/x86/emit.cyr, EPARK_ARGS_SP0 in backend/aarch64/emit.cyr). An 8-byte global with storage —
+# never a dead slot (a compiler temporary, a closed block's static) or a constant. The var-table
+# index, or -1 when the program declares none. Pass-2 emit time, as _find_fn_by_name. CHANGELOG [6.7.21]
 fn _find_gvar_by_name(S, name_cstr, name_len): i64 {
     var vc = GVCNT(S);
     var vi = 0;
@@ -4641,7 +4641,7 @@ fn _HEAP_INIT_SCRATCH(S): i64 {
 #ifndef CYRIUS_TARGET_WIN
 #ifdef CYRIUS_TARGET_LINUX
 # The compiler's initial-stack anchor: the stdlib's name (lib/syscalls_linux_common.cyr), so the
-# landing that stores it for a program (src/main.cyr; EPARK_ARGS_SP0) stores it for every Linux
+# landing that stores it for a program (`_x86_landing`; EPARK_ARGS_SP0) stores it for every Linux
 # compiler build too — [sp0] = argc, argv inline, a NULL, envp. 0 where no landing stored it: the
 # seed's cybs builds the first compiler without one, which reads /proc as before. Read by
 # _cmdline_read, _read_env (backend/common/env.cyr) and _env_scan_homes (frontend/lex/readfile.cyr).
@@ -4763,7 +4763,7 @@ fn _cmdline_arg(b, n, p): i64 {
 # ================================================================
 # Compiled on every target that is neither Linux nor Windows — macOS and agnos (exactly one
 # CYRIUS_TARGET_* is predefined by the compiling driver; cybs counts as Linux). agnos parks its
-# init rsp in r15 at the entry landing (src/main.cyr, `mov r15, rsp`, r15 reserved from regalloc)
+# init rsp in r15 at the entry landing (`_x86_landing`, `mov r15, rsp`, r15 reserved from regalloc)
 # and lays argc / argv out inline, as x86 Mach-O does — the x86 arms below are its arms, and the
 # agnos cycc_cx reads its flags here. It read /proc/self/cmdline, which agnos lacks, so
 # `--version` compiled stdin and `--syntax-only` was ignored. CHANGELOG [6.7.16]
@@ -4796,14 +4796,14 @@ fn _macho_x28(): i64 {
     return r;
     #else
     # x86-macOS (v6.4.59): read r15 = the init rsp, parked by the driver's entry
-    # landing `mov r15, rsp` (main_x86_macho.cyr) BEFORE the gvar-inits and
+    # landing `mov r15, rsp` (`_x86_landing`) BEFORE the gvar-inits and
     # reserved from regalloc (parse/fn.cyr _ra_cap=4 on _TARGET_MACHO), so it
     # survives every call into here for cycc's OWN _read_env. The old stub
     # returned 0 because the pre-v6.1.30 attempt used r13 (never parked → garbage);
     # r15 is now valid. NOTE the x86 layout is INLINE ([r15]=argc, argv[i] at
     # r15+8+i*8) — the x86 caller in _read_env must not use the arm64 x28 struct
     # double-deref. See issue 2026-06-02-macos-x86-release-no-compiler.md layer 6.
-    # agnos: the same r15, parked by src/main.cyr's agnos landing and reserved there too
+    # agnos: the same r15, parked by `_x86_landing`'s agnos arm and reserved there too
     # (_ra_cap 4 on _TARGET_AGNOS); the same inline layout (lib/args_agnos.cyr). CHANGELOG [6.7.16]
     var r = 0;
     asm {

@@ -10636,7 +10636,13 @@ Use the `#ifdef CYRIUS_TARGET_WIN` preprocessor guard to write cross-platform
 code. The compiler defines exactly one of `CYRIUS_TARGET_LINUX`, `CYRIUS_TARGET_WIN`,
 `CYRIUS_TARGET_MACOS`, `CYRIUS_TARGET_AGNOS` or `CYRIUS_TARGET_CX` per build (a UEFI
 image, `CYRIUS_TARGET_EFI=1`, is a PE build: it gets `CYRIUS_TARGET_WIN` plus
-`CYRIUS_TARGET_EFI`). ⚠ Before v6.6.6 the cx driver predefined none of them, so every
+`CYRIUS_TARGET_EFI`). The target named is the one the image is for, whichever host compiles it:
+the Windows-hosted compiler (`cycc.exe`, PE by default) run with `CYRIUS_TARGET_WIN=0` writes a
+Linux ELF and defines `CYRIUS_TARGET_LINUX`, and with `CYRIUS_MACHO=1` an x86_64 Mach-O with
+`CYRIUS_TARGET_MACOS` — the image `cycc` writes for that target, byte for byte (6.7.21; through
+6.7.20 it defined `CYRIUS_TARGET_WIN` in every mode, so its ELF took the stdlib's Windows arms,
+where `getenv` answered unset, and its Mach-O faulted).
+⚠ Before v6.6.6 the cx driver predefined none of them, so every
 per-target `#ifdef` arm in the stdlib matched nothing on cx (`include "lib/assert.cyr"` did
 not compile for cx at all).
 
@@ -11210,6 +11216,10 @@ firmware through its own `ret`, it must undo its own frame AND the 8-byte landin
 see `programs/efi_probe.cyr`, whose deliberately asymmetric `sub rsp,0x20` / `add rsp,0x28`
 is the worked example. **R13 is reserved from the register allocator in UEFI builds**
 (`#regalloc` caps at rbx + r12 there); inline asm that clobbers R13 breaks the exit path.
+The Windows-hosted compiler (`cycc.exe`) writes the UEFI image `cycc` writes, byte for byte,
+since 6.7.21; through 6.7.20 its landing did not save ImageHandle / SystemTable, a defined
+`efi_main` was never called, and a `kernel;` image (PE, UEFI or ELF) ran its global initializers
+before the program instead of after it.
 
 **A UEFI image imports nothing, so no syscall reroute reaches it.** Firmware resolves no DLL —
 the image has no import directory — so under `CYRIUS_TARGET_EFI=1` every syscall the PE backend

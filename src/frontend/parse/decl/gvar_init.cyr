@@ -25,7 +25,7 @@
 #     that mirrors _spi_fields leaf for leaf and bails at anything it does not fully understand.
 #   * _gvk_warn: what an x86 kernel build still leaves to its late replay is named, once per entry.
 # CHANGELOG [6.6.16]
-var _gvk_late = 0;   # 1 = this replay runs AFTER the top-level program (main.cyr; see _gvk_arm)
+var _gvk_late = 0;   # 1 = this replay runs AFTER the top-level program (x86 `kernel;`; see _gvk_arm)
 # _gvk_bk 4 (6.7.15): a superseded entry's constant, folded for the compare and not baked.
 var _gvk_bk = 0;     # per deferred entry: 1 = _gvk_pre baked its scalar, 2 = _spc_try its literal, 3 = 1 not replayed
 var _gvk_v = 0;      # per deferred entry: the value _gvk_pre baked or folded (bk 1 / 3 / 4)
@@ -35,8 +35,9 @@ var _spc_ti = 0;     # the struct walker's token
 var _spc_ok = 0;     # 0 = a leaf did not fold: the literal is not baked
 var _spc_cl = 14;    # the token that closes the literal: `}`, or (6.7.7) a tuple literal's `)`
 
-# main.cyr's x86 kernel branch, before its late replay. An EFI application that defines `efi_main`
-# runs that replay before it calls efi_main (main.cyr), so efi_main sees every value: no warning.
+# The x86 forks' kernel branch (src/main.cyr, src/main_win.cyr), before its late replay. An EFI
+# application that defines `efi_main` runs that replay before `_x86_efi_main_call` calls efi_main,
+# so efi_main sees every value: no warning.
 fn _gvk_arm(S): i64 {
     _gvk_late = 1;
     if (_TARGET_EFI_APPLICATION != 1) { return 0; }

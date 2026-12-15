@@ -27,6 +27,10 @@
 #              defaults to ET_EXEC. The native fork read neither and wrote ET_EXEC, rc 0.
 #   macho    — the native aarch64 fork, which has no Mach-O emitter, REFUSES CYRIUS_MACHO_ARM=1
 #              by name (rc 1, no output). It compiled the program and wrote 0 bytes, rc 0.
+#              (6.7.21) The x86 forks, which have no arm64 emitter (cycc, the PE host stage,
+#              cycc.exe), refuse it BEFORE the compile: rc 1, no output, the refusal the only
+#              diagnostic. They refused only at emit, after a "syscall N not routed by the Mach-O
+#              ARM translation" warning per syscall in the program (130 for a stdlib program).
 #   kernel   — every aarch64 compiler honours CYRIUS_KERNEL=1 (what `cyrius build
 #              --target=aarch64-bare-metal-elf` injects) and CYRIUS_KERNEL_BASE: the image's
 #              entry is base + 0x78 and it is byte-identical to the cross's. The native fork read
@@ -59,6 +63,9 @@
 #   the `--sy` arm deleted from main_aarch64.cyr       -> RED "syntax a64_cross" + "syntax aarch64_qemu"
 #   the CYRIUS_PIE read deleted from the native fork   -> RED "pie native_qemu env: rc 0, e_type EXEC"
 #   the native CYRIUS_MACHO_ARM refusal deleted        -> RED "macho native_qemu: rc 0, 0 bytes out"
+#   (6.7.21) the early CYRIUS_MACHO_ARM refusal deleted from main.cyr and main_win.cyr (the
+#   emit-time one left)                                -> RED "macho x86" + "macho win_host" +
+#                                                         "macho cycc.exe_wine" (2 warnings first)
 #   the `--sy` arms deleted from main_cx.cyr           -> RED "syntax cx" + "syntax cx.exe_wine"
 #   the CYRIUS_KERNEL / _BASE reads deleted from the native fork
 #                                                      -> RED "kernel native_qemu default" + "kernel native_qemu 0x40200000"
@@ -232,6 +239,18 @@ if [ "$HAVE_QEMU" = 1 ]; then
         bad "macho native_qemu: rc $rc, $(wc -c < "$T/mo" | tr -d ' ') bytes out (want a refusal naming CYRIUS_MACHO_ARM, rc 1, no output)"
     fi
 fi
+# The x86 forks: refused before the compile — this probe's two syscalls warned first.
+printf 'var fd = syscall(257, 0, "x", 0);\nsyscall(60, 0);\n' > "$T/ma.cyr"
+printf '%s\n' "$FORKS" | while IFS='|' read -r l c; do
+    case $l in x86|win_host|cycc.exe_wine) ;; *) continue ;; esac
+    rc=0; env CYRIUS_MACHO_ARM=1 $c < "$T/ma.cyr" > "$T/mx" 2> "$T/mx.err" || rc=$?
+    nw=$(grep -cE '^(warning|note)' "$T/mx.err" || true)
+    ne=$(grep -c '^error' "$T/mx.err" || true)
+    echo x >> "$T/nrows"
+    if [ "$rc" != 1 ] || [ -s "$T/mx" ] || [ "$nw" != 0 ] || [ "$ne" != 1 ] || ! grep -q '^error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend' "$T/mx.err"; then
+        echo "  FAIL: fork_flag_parity macho $l: rc $rc, $(wc -c < "$T/mx" | tr -d ' ') bytes out, $nw warning / note and $ne error line(s) — $(head -1 "$T/mx.err") (want the CYRIUS_MACHO_ARM refusal alone, rc 1, no output)"; echo x >> "$T/red"
+    fi
+done
 
 # ── kernel: CYRIUS_KERNEL / CYRIUS_KERNEL_BASE on the aarch64 compilers ─────────────────
 entry() { od -An -j24 -N8 -tx8 "$1" | tr -d ' \n'; }
@@ -313,5 +332,5 @@ done
 [ -f "$T/red" ] && fail=$((fail + $(wc -l < "$T/red")))
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; aarch64 --pie / CYRIUS_PIE / CYRIUS_KERNEL(_BASE); native refuses CYRIUS_MACHO_ARM; CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; aarch64 --pie / CYRIUS_PIE / CYRIUS_KERNEL(_BASE); the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
 exit 0

@@ -11,13 +11,14 @@
 # stack through a parked register.
 # THE FIX. A Linux executable's landing stores its entry stack pointer into the stdlib anchor
 # `_args_sp0` (lib/syscalls_linux_common.cyr) as its first code, before any global initializer
-# runs (src/main.cyr; EPARK_ARGS_SP0, src/backend/aarch64/emit.cyr, for the aarch64 cross and
-# native compilers alike); args_init copies argv from there and `_env_load` flattens envp from
-# there. A global, not a register: a `shared;` / `object;` image loaded by a foreign host has no
-# landing (its loader stores no anchor), its anchor stays 0, and the stdlib falls back to /proc
-# exactly as before. An `object;` program linked by cyrld (programs/cyrld.cyr) gets the store from
-# cyrld's `_start`: the object names its anchor (a LOCAL STT_OBJECT, EMITELF_OBJ) and the stub stores
-# the entry rsp into every module's copy before the first `_cyrius_init` (6.7.21, a27). CHANGELOG [6.7.21]
+# runs (`_x86_landing`, src/backend/x86/emit.cyr; EPARK_ARGS_SP0, src/backend/aarch64/emit.cyr,
+# for the aarch64 cross and native compilers alike); args_init copies argv from there and
+# `_env_load` flattens envp from there. A global, not a register: a `shared;` / `object;` image
+# loaded by a foreign host has no landing (its loader stores no anchor), its anchor stays 0, and
+# the stdlib falls back to /proc exactly as before. An `object;` program linked by cyrld
+# (programs/cyrld.cyr) gets the store from cyrld's `_start`: the object names its anchor (a LOCAL
+# STT_OBJECT, EMITELF_OBJ) and the stub stores the entry rsp into every module's copy before the
+# first `_cyrius_init` (6.7.21, a27). CHANGELOG [6.7.21]
 #
 # ROWS (Linux only; anything else is a named SKIP, exit 77)
 #   A1  the FILED repro verbatim (lib/{syscalls,alloc,string,fmt,io,args}.cyr before it, as the triage
