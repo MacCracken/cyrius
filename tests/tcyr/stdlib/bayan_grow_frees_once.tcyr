@@ -220,6 +220,7 @@ var pt_m = tk_mark();
 var pt = bayan_pdf_extract_text_a(TK, prd);
 assert_gt(str_len(pt), 12 * 50, "pdf extract: the twelve lines extract through TK");
 assert_eq(tk_bad, 0, "pdf extract: no block freed twice");
+assert_eq(tk_n - pt_m, 2, "pdf extract: the Str and its bytes are all it keeps");
 
 #ifndef CYRIUS_TARGET_CX
 test_group("poison_allocator(): no growth is freed twice");
