@@ -103,10 +103,13 @@
 #   the 9730e0c2b CLI (CYRIUS_GATE_CLI; names unescaped) -> Y19, Y19b and its no-raw-byte row (3)
 #   the 3f7d9bbcc cyriusly (names unescaped)           -> Y19, Y19b `use` / `use 1.2.3` and their no-raw-byte rows (6)
 # The P axis (6.7.21, a2; measured 2026-12-14, the unmutated CLI 113/113):
-#   the 6d086abd9 CLI (6.7.20)                         -> 11 red: P1 --version, help, no verb (rc 0; --version
-#                                                         printed 6.7.20); P2 --version; P3 bare coverage (the
-#                                                         line twice); all 6 P5. The other P1 verbs already
-#                                                         exited 1 at their own manifest read
+#   the 6d086abd9 CLI (6.7.20)                         -> 13 red: P1 --version, help, no verb (rc 0; --version
+#                                                         printed 6.7.20), P1 fmt and lint (rc 0, the stub
+#                                                         tool ran); P2 --version; P3 bare coverage (the line
+#                                                         twice); all 6 P5. The other P1 verbs already exited 1
+#                                                         at their own manifest read. (Before the stub tools
+#                                                         (6.7.21 integration) fmt / lint died at "tool not
+#                                                         found", rc 1, and read as refused: 11 red.)
 #   no carve-out (`_redir_cov_text` answers 0)          -> P3's 5 pass-through rows (rc 1, no report)
 #   a bare value flag does not take the next token     -> P3 `--programs --exec` (read as the exec mode)
 #   `--` does not end the flags                        -> P3 `--programs=<glob> -- --exec`
@@ -148,6 +151,14 @@ H="$W/home"; mkdir -p "$H/versions/$V/bin" "$H/versions/$V/lib" "$H/deps"
 cp -r "$ROOT/lib/." "$H/versions/$V/lib/"
 cp "$W/cyrius" "$H/versions/$V/bin/cyrius"; cp "$CC" "$H/versions/$V/bin/cycc"
 chmod +x "$H/versions/$V/bin/cyrius" "$H/versions/$V/bin/cycc"
+# Stub cyrfmt / cyrlint that print a marker and exit 0: without them `fmt` / `lint` died at a missing
+# tool ("tool not found", rc 1), which refused() read as refused — so the P1 fmt / lint rows passed on
+# a CLI whose redirect ran the verb (6.7.20: rc 0, the tool ran). refused() fails on the marker and on
+# "tool not found", so no verb passes by dying at a missing tool. CHANGELOG [6.7.21]
+for _t in cyrfmt cyrlint; do
+    printf '#!/bin/sh\necho "TOOL-RAN %s $*"\nexit 0\n' "$_t" > "$H/versions/$V/bin/$_t"
+    chmod +x "$H/versions/$V/bin/$_t"
+done
 printf '%s\n' "$V" > "$H/current"; ln -s "$H/versions/$V/bin" "$H/bin"; ln -s "$H/versions/$V/lib" "$H/lib"
 CY="$H/versions/$V/bin/cyrius"
 export CYRIUS_HOME="$H"
@@ -177,6 +188,7 @@ refused() {
     _vl=0; [ "$VIA" = redirect ] && grep -q "^cyrius " "$W/o" && _vl=1
     if [ "$rc" -eq 1 ] && [ "$(lines "$3")" = 1 ] && ! grep -qF "no cyrius.cyml or cyrius.toml" "$W/e" \
        && ! grep -q "^Usage:" "$W/o" && [ "$_vl" = 0 ] \
+       && ! grep -qE "TOOL-RAN|tool not found" "$W/e" "$W/o" \
        && [ ! -e "$2/lib" ] && [ ! -e "$2/cyrius.lock" ] && [ ! -e "$2/build" ]; then
         ok "$1"
     else
