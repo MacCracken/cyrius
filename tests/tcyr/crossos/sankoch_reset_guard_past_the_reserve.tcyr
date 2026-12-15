@@ -1,0 +1,287 @@
+# sankoch_reset_guard_past_the_reserve.tcyr — the folded sankoch's alloc_reset() guard on every heap
+# shape past the region alloc_reset() rewinds (6.7.21).
+#
+# ⛔ WHY. lib/sankoch.cyr memoizes its tables (the CRC-32 table, the DEFLATE hash and Huffman tables)
+# as raw pointers into the bump heap, behind a canary: alloc_reset() zeroes the region it rewinds
+# (macOS / Windows: the reserve; Linux / AGNOS: the first chunk), so a canary there reads 0 after a
+# reset and sankoch drops every table. A canary armed while that region is FULL lands past it, where
+# no reset zeroes it: since 6.7.21 in a spill chunk on macOS / Windows (6.7.21's a34; through 6.7.20 a
+# mapping of its own), in a later chunk on Linux. There sankoch's stranded test reads the allocator's
+# globals instead (`_sankoch_canary_stranded`): the bump pointer back below where the canary was armed
+# (macOS / Windows), or back in the first chunk (Linux), is a reset. Its argument rests on the
+# allocator never re-issuing what lies past the rewound region — alloc_reset() drops the spill chunks
+# (Linux its later chunks) and maps fresh ones — which is why lib/alloc_windows.cyr and
+# lib/alloc_macos.cyr keep `_heap_base` / `_heap_ptr` / `_heap_end` naming the reserve.
+# (sankoch 2.10.2's comment; CHANGELOG [6.7.21])
+#
+# THE ROWS (A – C where the region can be filled past: Linux, AGNOS, macOS, Windows; D everywhere)
+#   A   the region filled, the first sankoch call arms its canary past it, and the CRC-32 and CRC-64
+#       tables sankoch builds next are past it too
+#   B   1,000 calls with no reset rebuild nothing, and crc32 stays exact (no false reset)
+#   C   alloc_reset(), the region refilled to where the canary was armed, then a caller's small block
+#       and a buffer as long as all A built past the region: the reset goes unseen, and that is safe —
+#       the tables stay where they were, crc32 and crc64 are exact, and the caller's bytes are
+#       untouched. An allocator that re-issued the dropped spill chunk hands the small block out over
+#       the canary's slot (the magic survives) and the buffer over the tables: crc64, table-driven on
+#       every target, reads the caller's bytes (crc32 too on x86; arm64 runs it on CRC32X)
+#   D   alloc_reset() with the bump pointer back in the region: seen — the canary is re-armed inside it
+#       — and after the next reset a caller's buffer over everything sankoch then held survives a zlib
+#       round-trip (a guard without the stranded test leaves the canary outside, the DEFLATE tables in
+#       the region, and the round-trip writes through them: sankoch 2.8.0's measured overwrite)
+# cx's heap is one region alloc_reset() zeroes whole (filling it would starve sankoch), so only D runs
+# there. Every row holds in the poison mode too: a filler leaves room for no redzoned block.
+# Mutants, each built from a scratch lib/ (6.7.21): alloc_reset() re-issuing the dropped spill chunk
+# (`_heap_spill_ptr = _heap_spill_base`) -> C's crc64 row RED on wine, cass, ecb and ach (crc32 too
+# on the x86 three); `_sankoch_reserve_stranded` without `ptr < armed` -> D's re-arm row RED, then the
+# round-trip faults, on the same four; the Linux arm of `_sankoch_canary_stranded` removed -> the same
+# on Linux x86_64.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/atomic.cyr"
+include "lib/sync.cyr"
+include "lib/assert.cyr"
+include "lib/sankoch.cyr"
+
+var _rg_data: u8[64];   # crc32's input: static, so the test holds no heap block a reset could move
+var _rg_want = 0;       # its CRC-32, from the bitwise reference below
+var _rg_want64 = 0;     # its CRC-64/XZ, likewise
+var _rg_span = 0;       # A: the bytes from the canary to the bump pointer past the region
+
+# The region alloc_reset() rewinds and zeroes, [_rg_lo(), _rg_hi()): macOS / Windows the reserve,
+# Linux / AGNOS the first chunk, cx its one region.
+fn _rg_lo(): i64 {
+    var r = _heap_base;
+    #ifdef CYRIUS_TARGET_LINUX
+    r = _heap_first_base;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    r = _heap_first_base;
+    #endif
+    return r;
+}
+
+fn _rg_hi(): i64 {
+    var r = _heap_end;
+    #ifdef CYRIUS_TARGET_LINUX
+    r = _heap_first_end;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    r = _heap_first_end;
+    #endif
+    return r;
+}
+
+# The bytes the region has left: Linux / AGNOS bump it only while the current chunk is the first;
+# macOS / Windows try the reserve first for every request.
+fn _rg_room(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    if (_heap_base != _heap_first_base) { return 0; }
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    if (_heap_base != _heap_first_base) { return 0; }
+    #endif
+    return _rg_hi() - _heap_ptr;
+}
+
+# The bump pointer of the chunk past the region the last request landed in (Linux / AGNOS: the
+# current chunk; macOS / Windows: the current spill chunk).
+fn _rg_top(): i64 {
+    var r = _heap_ptr;
+    #ifdef CYRIUS_TARGET_MACOS
+    r = _heap_spill_ptr;
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    r = _heap_spill_ptr;
+    #endif
+    return r;
+}
+
+fn _rg_has(p): i64 {
+    if (p >= _rg_lo() && p < _rg_hi()) { return 1; }
+    return 0;
+}
+
+# One block over what the region has left, so the next request of any size lands past it.
+fn _rg_fill(): i64 {
+    var over = 0;
+    #ifdef CYRIUS_POISON
+    over = _POISON_HDR + _POISON_RZ + _POISON_RZ;
+    #endif
+    var n = _rg_room() - over;
+    if (n <= 0) { return 0; }
+    return alloc(n);
+}
+
+# CRC-32 (IEEE, reflected) one bit at a time: the reference sankoch's table must agree with.
+fn _rg_crc_ref(p, n): i64 {
+    var c = 0xFFFFFFFF;
+    var i = 0;
+    while (i < n) {
+        c = c ^ load8(p + i);
+        var k = 0;
+        while (k < 8) {
+            if ((c & 1) == 1) { c = (c >> 1) ^ 0xEDB88320; } else { c = c >> 1; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return c ^ 0xFFFFFFFF;
+}
+
+# CRC-64/XZ (ECMA-182, reflected) one bit at a time.
+fn _rg_crc64_ref(p, n): i64 {
+    var c = 0xFFFFFFFFFFFFFFFF;
+    var i = 0;
+    while (i < n) {
+        c = c ^ load8(p + i);
+        var k = 0;
+        while (k < 8) {
+            c = (c >> 1) ^ (0xC96C5795D7870F42 & (0 - (c & 1)));
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return c ^ 0xFFFFFFFFFFFFFFFF;
+}
+
+fn _rg_fill64(p, words, v): i64 {
+    var i = 0;
+    while (i < words) {
+        store64(p + i * 8, v);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _rg_bad64(p, words, v): i64 {
+    var bad = 0;
+    var i = 0;
+    while (i < words) {
+        if (load64(p + i * 8) != v) { bad = bad + 1; }
+        i = i + 1;
+    }
+    return bad;
+}
+
+# A 4 KiB zlib round-trip through sankoch (its DEFLATE tables are built, or reused, under the guard).
+fn _rg_roundtrip(name): i64 {
+    var n = 4096;
+    var src = alloc(n);
+    var i = 0;
+    while (i < n) {
+        store8(src + i, (i * 7) & 255);
+        i = i + 1;
+    }
+    var cap = n * 2 + 128;
+    var comp = alloc(cap);
+    var clen = zlib_compress(src, n, comp, cap);
+    assert(clen > 0, name);
+    var back = alloc(n + 64);
+    var dlen = zlib_decompress(comp, clen, back, n + 64);
+    assert_eq(dlen, n, name);
+    var ok = 1;
+    i = 0;
+    while (i < n) {
+        if (load8(back + i) != load8(src + i)) { ok = 0; }
+        i = i + 1;
+    }
+    assert_eq(ok, 1, name);
+    return 0;
+}
+
+fn cell_a_armed_past_the_region(): i64 {
+    assert_eq(_sankoch_canary, 0, "A: no sankoch call yet, so no canary");
+    alloc_init();
+    var f = _rg_fill();
+    assert(f != 0, "A: the region filled");
+    assert_eq(_rg_room(), 0, "A: no room left in the region");
+    crc32_init_table();
+    assert(_sankoch_canary != 0, "A: the first call armed the canary");
+    assert_eq(_rg_has(_sankoch_canary), 0, "A: the canary is past the region (no reset zeroes it)");
+    assert_eq(_rg_has(crc32_table), 0, "A: the CRC-32 table built after it is past the region too");
+    assert_eq(crc32(&_rg_data, 64), _rg_want, "A: crc32 agrees with the bitwise reference");
+    crc64_init_table();
+    assert_eq(_rg_has(crc64_table), 0, "A: so is the CRC-64 table");
+    assert_eq(crc64(&_rg_data, 64), _rg_want64, "A: crc64 agrees with the bitwise reference");
+    _rg_span = _rg_top() - _sankoch_canary;
+    assert(_rg_span > 0 && crc64_table < _sankoch_canary + _rg_span, "A: both tables follow the canary");
+    return 0;
+}
+
+fn cell_b_no_false_reset(): i64 {
+    var t = crc32_table;
+    var moved = 0;
+    var wrong = 0;
+    var i = 0;
+    while (i < 1000) {
+        crc32_init_table();
+        if (crc32_table != t) { moved = moved + 1; }
+        if (crc32(&_rg_data, 64) != _rg_want) { wrong = wrong + 1; }
+        i = i + 1;
+    }
+    assert_eq(moved, 0, "B: no reset, so the guard rebuilds nothing over 1,000 calls");
+    assert_eq(wrong, 0, "B: crc32 exact over 1,000 calls");
+    return 0;
+}
+
+fn cell_c_unseen_reset_is_safe(): i64 {
+    var t = crc32_table;
+    var t64 = crc64_table;
+    var c = _sankoch_canary;
+    alloc_reset();
+    var f = _rg_fill();
+    assert(f != 0, "C: the region refilled after the reset");
+    assert_eq(_rg_room(), 0, "C: refilled to its end, where the canary was armed");
+    var decoy = alloc(8);
+    var vn = (_rg_span + 64) & (0 - 8);
+    var victim = alloc(vn);
+    assert(decoy != 0 && victim != 0, "C: the caller's blocks");
+    assert_eq(_rg_has(decoy) + _rg_has(victim), 0, "C: the caller's blocks are past the region");
+    _rg_fill64(victim, vn / 8, 0x5A5AC3C3A5A53C3C);
+    crc32_init_table();
+    assert_eq(_sankoch_canary, c, "C: the reset is unseen: the canary stays");
+    assert_eq(crc32_table, t, "C: the reset is unseen: the CRC-32 table stays where it was");
+    assert_eq(crc64_table, t64, "C: and so does the CRC-64 table");
+    assert_eq(crc32(&_rg_data, 64), _rg_want, "C: crc32 still exact: nothing was handed out over the table");
+    assert_eq(crc64(&_rg_data, 64), _rg_want64, "C: crc64 still exact: nothing was handed out over its table");
+    assert_eq(_rg_bad64(victim, vn / 8, 0x5A5AC3C3A5A53C3C), 0, "C: the caller's buffer is intact");
+    return 0;
+}
+
+fn cell_d_seen_reset_rearms_inside(): i64 {
+    alloc_reset();
+    var v1 = alloc(64);
+    assert_eq(_rg_has(v1), 1, "D: after the reset a caller's block is in the region again");
+    _rg_roundtrip("D: zlib round-trip after the reset");
+    assert_eq(_rg_has(_sankoch_canary), 1, "D: the reset was seen and the canary re-armed inside the region");
+    assert_eq(crc32(&_rg_data, 64), _rg_want, "D: crc32 exact after the rebuild");
+    var words = (_heap_ptr - _rg_lo() + 64) / 8;
+    alloc_reset();
+    var victim = alloc(words * 8);
+    assert(victim != 0, "D: a caller's buffer over everything sankoch held");
+    _rg_fill64(victim, words, 0x3C3CA5A5C3C35A5A);
+    _rg_roundtrip("D: zlib round-trip after the second reset");
+    assert_eq(_rg_bad64(victim, words, 0x3C3CA5A5C3C35A5A), 0, "D: the caller's buffer is intact");
+    assert_eq(crc32(&_rg_data, 64), _rg_want, "D: crc32 exact after the second reset");
+    assert_eq(crc64(&_rg_data, 64), _rg_want64, "D: crc64 exact after the second reset");
+    return 0;
+}
+
+var _rg_i = 0;
+while (_rg_i < 64) {
+    store8(&_rg_data + _rg_i, (_rg_i * 37 + 11) & 255);
+    _rg_i = _rg_i + 1;
+}
+_rg_want = _rg_crc_ref(&_rg_data, 64);
+_rg_want64 = _rg_crc64_ref(&_rg_data, 64);
+#ifndef CYRIUS_TARGET_CX
+cell_a_armed_past_the_region();
+cell_b_no_false_reset();
+cell_c_unseen_reset_is_safe();
+#endif
+#ifdef CYRIUS_TARGET_CX
+crc32_init_table();   # the canary armed (inside the one region) before D's reset
+#endif
+cell_d_seen_reset_rearms_inside();
+var r = assert_summary();
