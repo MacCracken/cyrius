@@ -90,7 +90,8 @@ fn _cx_cmdline_flags(): i64 {
         }
         # "--strict" (6.7.19's D6), the whole word, as on every fork. CHANGELOG [6.7.19]
         if (_arg_is_strict(vb + i, n - i) == 1) { _strict_mode = 1; }
-        # "--pie", as src/main.cyr reads it: p(112) i(105) e(101); "--pa" is no cx flag. CHANGELOG [6.7.21]
+        # "--pie", as src/main.cyr reads it: p(112) i(105) e(101). Read only to be refused (PIE names
+        # an ELF output, and a .cyx is none; 6.7.21's a44). CHANGELOG [6.7.21]
         if (i + 5 <= n) {
             if (load8(vb + i) == 45 && load8(vb + i + 1) == 45) {
                 if (load8(vb + i + 2) == 112 && load8(vb + i + 3) == 105 && load8(vb + i + 4) == 101) {
@@ -121,9 +122,11 @@ if ((_vflags & 32) == 32) { _pie_mode = 1; }   # --pie, read to be refused (6.7.
 #ifdef CYRIUS_TARGET_WIN
 # GetCommandLineW → ONE UTF-16LE string (program path + args, space-separated).
 # Walk it 2 bytes at a time and test the first four chars of each token start
-# for "--ve" and "--sy", and the whole token for "--strict" (6.7.19). Mirrors
-# main_win.cyr's block; reading +6 stays inside the kernel-owned
-# double-NUL-terminated buffer.
+# for "--ve" and "--sy", the first five for "--pie" (6.7.21's a44, read to be
+# refused), and the whole token for "--strict" (6.7.19). Mirrors main_win.cyr's
+# block. Every read stays inside the kernel-owned double-NUL-terminated buffer:
+# a char is read only once every char before it in the token matched a non-NUL
+# one (+6 after "--v" / "--s" / "--p", `--pie`'s +8 after +6, `_warg_is_strict`).
 var _vw = syscall(61446);
 if (_vw != 0) {
     var _wi = 0;
