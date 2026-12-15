@@ -1,0 +1,3 @@
+# derive_across_includes, include depth 2 (chain.cyr includes it above its `#derive enum Fc`).
+#derive(Serialize)
+struct Tc { c: Fc; cs: Vec<Fc>; }

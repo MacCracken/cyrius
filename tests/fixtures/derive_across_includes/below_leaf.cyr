@@ -1,0 +1,4 @@
+# derive_across_includes, include depth 2 (below.cyr includes it after its `Mb`): a one-variant enum the entry's `Tb`
+# and below.cyr's `Mb` name, both derived above this file's include (6.7.21's a41).
+#derive(Serialize)
+enum Gb { GB1 = 31; }

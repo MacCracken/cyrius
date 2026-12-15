@@ -1,0 +1,283 @@
+# derive_enum_below_struct.tcyr — 6.7.21 (a41, agent default, 2026-12-15): a struct field typed with an enum `#derive`d
+# BELOW the struct, in the same file, is written and read by its variant's name exactly as one derived above it
+# (6.7.21's a29): a name that is no variant, or a value that is not a string, reads 0. Through 6.7.20 (and 6.7.21's a33)
+# the struct was derived before the enum registered, so the field was the "forward reference": the writer handed the
+# field's ADDRESS to the enum's `F_to_json` and wrote `null`, the scanner left it 0, the pairs form called an
+# `F_from_json` no derive writes (`warning: undefined function 'F_from_json'`; this file, which calls `T_from_json`, was
+# refused: a reachable undefined fn), and a `Vec<F>` decoded empty. Every derived enum's NAME is now known before any
+# derive expands (src/frontend/lex/pp/derive.cyr `_pp_dfwd`, pass.cyr `_pp_derive_line`). An enum `#derive`d in an
+# `#ifdef`'d-out arm is not: the conditionals decide first (U below). The include shapes are
+# tests/tcyr/derive/derive_across_includes.tcyr's.
+#
+# Mutations that redden this file: drop the `_pp_dfwd_add` call from pass.cyr's `_pp_derive_line` (the names are never
+# recorded) — the build is refused again (the reachable undefined `F_from_json`); serialize.cyr's PP_DSER_OWN /
+# PP_DSER_OWNEND taking `own` from a registration only (an enum derived below written through the hand-written path in
+# `Te_to_json_a`) — the refused-grow row RED (0, not -1).
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/io.cyr"
+include "lib/result.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+# An enum field (three variants), a one-variant enum field, a Vec of the enum: both enums derived below.
+#derive(Serialize)
+struct T { f: F; o: One; fs: Vec<F>; n; }
+
+# One enum field, for the `_a` writer's refused-grow row: the derive wrote F's `F_to_json_a`, so `Te_to_json_a` calls
+# it (an enum derived anywhere in the unit has its own; a hand-written writer's path is `F_to_json`, the plain verbs).
+#derive(Serialize)
+struct Te { v: F; }
+
+# A struct derived above the enum its field names, nested and as a Vec element of a struct derived above it too.
+#derive(Serialize)
+struct In { e: F; x; }
+#derive(Serialize)
+struct Out { inn: In; ins: Vec<In>; m; }
+
+# `#derive(Deserialize)` alone.
+#derive(Deserialize)
+struct Ds { f: F; k; }
+
+# Stacked Serialize + accessors on a `public` K&R struct: the enum's 8 bytes put `z` at 8.
+#derive(Serialize)
+#derive(accessors)
+public struct Ac
+{
+    f: F;
+    z;
+}
+
+# An enum derived in the TAKEN arm of a conditional below the struct is known.
+#derive(Serialize)
+struct V { k: Kt; }
+
+# An enum derived only in an `#ifdef`'d-out arm is not: U's field is a type no derive registered, as through 6.7.20 —
+# written through its own hand-written `Ck_to_json(<the field's address>, sb)`; the scanner skips it, and the pairs form
+# decodes an object there through the hand-written `Ck_from_json` (a registered name would make U's codecs call
+# `Ck_to_json(<the value>, sb)` and an undefined `_Ck_from_json_val`: this file would be refused).
+#derive(Serialize)
+struct U { c: Ck; m; }
+
+# The enums, below every struct that names them: a public K&R one of three variants (stacked), and one of one variant.
+#derive(Serialize)
+#derive(Deserialize)
+public enum F
+{
+    FA = 3;
+    FB = 7;
+    FC = 9;
+}
+#derive(Deserialize)
+enum One { ONLY = 4; }
+
+#ifdef DERIVE_ENUM_BELOW_STRUCT_NEVER
+#else
+#derive(Serialize)
+enum Kt { KA = 5; KB = 6; }
+#endif
+
+#ifdef DERIVE_ENUM_BELOW_STRUCT_NEVER
+#derive(Serialize)
+enum Ck { CA = 1; CB = 2; }
+#else
+enum Ck { CA = 1; CB = 2; }
+fn Ck_to_json(p, sb) {
+    if (load64(p) == CB) { str_builder_add_cstr(sb, "\"cb-by-address\""); return 0; }
+    str_builder_add_cstr(sb, "null");
+    return 0;
+}
+fn Ck_from_json(pairs) {
+    var c = alloc(8);
+    store64(c, CB);
+    return c;
+}
+#endif
+
+fn t_json(t): Str { var sb = str_builder_new(); T_to_json(t, sb); return str_builder_build(sb); }
+fn out_json(o): Str { var sb = str_builder_new(); Out_to_json(o, sb); return str_builder_build(sb); }
+fn ds_json(d): Str { var sb = str_builder_new(); Ds_to_json(d, sb); return str_builder_build(sb); }
+fn ac_json(a): Str { var sb = str_builder_new(); Ac_to_json(a, sb); return str_builder_build(sb); }
+fn v_json(v): Str { var sb = str_builder_new(); V_to_json(v, sb); return str_builder_build(sb); }
+fn u_json(u): Str { var sb = str_builder_new(); U_to_json(u, sb); return str_builder_build(sb); }
+
+# `vec_get(v, i)`, or -1 when `v` is 0 or shorter.
+fn vat(v, i): i64 {
+    if (v == 0) { return 0 - 1; }
+    if (i >= vec_len(v)) { return 0 - 1; }
+    return vec_get(v, i);
+}
+# load64(p + off), or -1 for a refused decode (0).
+fn at(p, off): i64 {
+    if (p == 0) { return 0 - 1; }
+    return load64(p + off);
+}
+
+fn t_written(): i64 {
+    var t: T;
+    t.f = FC;
+    t.o = ONLY;
+    t.fs = vec_new();
+    vec_push(t.fs, FB);
+    vec_push(t.fs, FA);
+    t.n = 2;
+    return str_eq_cstr(t_json(&t), "{\"f\":\"FC\",\"o\":\"ONLY\",\"fs\":[\"FB\",\"FA\"],\"n\":2}");
+}
+fn t_written_a(): i64 {
+    var t: T;
+    t.f = FB;
+    t.o = 99;
+    t.fs = 0;
+    t.n = 1;
+    var sb = str_builder_new();
+    var rc = T_to_json_a(default_alloc(), &t, sb);
+    if (rc != 0) { return 0 - 1; }
+    return str_eq_cstr(str_builder_build(sb), "{\"f\":\"FB\",\"o\":null,\"fs\":[],\"n\":1}");
+}
+# An allocator that refuses its k-th request only (the rest from the heap), as crossos/derive_writer_refused.tcyr's.
+fn _once_alloc(st, size): i64 {
+    var c = load64(st) + 1;
+    store64(st, c);
+    if (c == load64(st + 8)) { return 0; }
+    return alloc(size);
+}
+fn _once_realloc(st, old, osz, nsz): i64 {
+    var np = _once_alloc(st, nsz);
+    if (np == 0) { return 0; }
+    var m = osz;
+    if (nsz < m) { m = nsz; }
+    memcpy(np, old, m);
+    return np;
+}
+fn _once_reset(st): i64 { return 0; }
+fn once_allocator(k): i64 {
+    var st = alloc(16);
+    store64(st, 0);
+    store64(st + 8, k);
+    return allocator_new(&_once_alloc, &_once_realloc, &_alloc_free_noop, &_once_reset, st);
+}
+# A builder holding 59 bytes of `x`: `{"v":` fills it to 64, so a variant's name needs the first grow.
+fn sb_59(): i64 {
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < 59) { str_builder_putc(sb, 120); i = i + 1; }
+    return sb;
+}
+# `Te_to_json_a` past `sb_59`, the name's grow refused alone: `F_to_json_a` grows through `a` and answers -1; a
+# hand-written writer's `F_to_json` would grow through the heap, and the result would be 0. `a_ok` 1: nothing refused,
+# 1 when the bytes are the plain writer's.
+fn te_written_a(a_ok): i64 {
+    var te: Te;
+    te.v = FB;
+    var sb = sb_59();
+    if (a_ok == 0) { return Te_to_json_a(once_allocator(1), &te, sb); }
+    if (Te_to_json_a(default_alloc(), &te, sb) != 0) { return 0 - 2; }
+    var s0 = sb_59();
+    Te_to_json(&te, s0);
+    return str_eq(str_builder_build(sb), str_builder_build(s0));
+}
+fn ac_rows(): i64 {
+    var ac: Ac;
+    Ac_set_f(&ac, FB);
+    Ac_set_z(&ac, 42);
+    assert_eq(load64(&ac), 7, "Ac_set_f stores at 0");
+    assert_eq(load64(&ac + 8), 42, "Ac_set_z stores at 8");
+    assert_eq(Ac_f(&ac), 7, "Ac_f reads 0");
+    assert_eq(str_eq_cstr(ac_json(&ac), "{\"f\":\"FB\",\"z\":42}"), 1, "Ac written by name");
+    return 0;
+}
+fn v_rows(): i64 {
+    var v: V;
+    v.k = KB;
+    assert_eq(str_eq_cstr(v_json(&v), "{\"k\":\"KB\"}"), 1, "V written by name (the taken arm's enum)");
+    return 0;
+}
+fn u_rows(): i64 {
+    var u: U;
+    u.c = CB;
+    u.m = 5;
+    var want = "{\"c\":\"cb-by-address\",\"m\":5}";
+    assert_eq(str_eq_cstr(u_json(&u), want), 1, "U written through the hand-written Ck_to_json, by address");
+    return 0;
+}
+
+alloc_init();
+
+test_group("an enum field, a one-variant enum field and a Vec of the enum, all derived below the struct");
+assert_eq(sizeof(T), 32, "sizeof(T) — each enum field is its 8-byte value");
+assert_eq(t_written(), 1, "T written by name (6.7.20: \"f\":null, \"o\":null)");
+assert_eq(t_written_a(), 1, "T_to_json_a by name; a value that is no variant is null");
+assert_eq(te_written_a(1), 1, "Te_to_json_a past a 59-byte fill: the name, nothing refused");
+assert_eq(te_written_a(0), 0 - 1, "Te_to_json_a: the name's grow refused through `a` is -1 (the enum's own F_to_json_a)");
+var tdoc = "{\"f\":\"FB\",\"o\":\"ONLY\",\"fs\":[\"FA\",\"FC\",\"FX\",7,\"FB\"],\"n\":3}";
+var tq = T_from_json_str(tdoc);
+var tw = T_from_json(bayan_json_parse(str_from(tdoc)));
+assert_eq(at(tq, 0), 7, "scanner: f by name (6.7.20: 0)");
+assert_eq(at(tw, 0), 7, "pairs form: f by name (6.7.20: an undefined F_from_json)");
+assert_eq(at(tq, 8), 4, "scanner: the one-variant o by name");
+assert_eq(at(tw, 8), 4, "pairs form: the one-variant o by name");
+assert_eq(vec_len(at(tq, 16)), 3, "scanner: fs keeps the three names, skips \"FX\" and 7 (6.7.20: an empty vec)");
+assert_eq(vat(at(tq, 16), 1), 9, "scanner: fs[1] by name");
+assert_eq(vat(at(tw, 16), 2), 7, "pairs form: fs[2] by name");
+assert_eq(at(tq, 24), 3, "scanner: n after the Vec");
+var tbad = "{\"f\":\"FD\",\"o\":4,\"fs\":[],\"n\":1}";
+var tbq = T_from_json_str(tbad);
+var tbw = T_from_json(bayan_json_parse(str_from(tbad)));
+assert_eq(at(tbq, 0), 0, "scanner: a name that is no variant reads 0");
+assert_eq(at(tbw, 8), 0, "pairs form: a number (a variant's value) reads 0");
+assert_eq(at(tbw, 24), 1, "pairs form: n");
+
+test_group("a struct derived above the enum, nested and as a Vec element");
+assert_eq(sizeof(In), 16, "sizeof(In)");
+assert_eq(sizeof(Out), 32, "sizeof(Out)");
+var odoc = "{\"inn\":{\"e\":\"FA\",\"x\":1},\"ins\":[{\"e\":\"FC\",\"x\":2},{\"e\":\"FB\",\"x\":3}],\"m\":4}";
+var oq = Out_from_json_str(odoc);
+var ow = Out_from_json(bayan_json_parse(str_from(odoc)));
+assert_eq(at(oq, 0), 3, "scanner: inn.e by name");
+assert_eq(at(ow, 0), 3, "pairs form: inn.e by name");
+assert_eq(at(vat(at(oq, 16), 0), 0), 9, "scanner: ins[0].e by name");
+assert_eq(at(vat(at(ow, 16), 1), 0), 7, "pairs form: ins[1].e by name");
+assert_eq(at(oq, 24), 4, "scanner: m");
+if (oq != 0) { assert_eq(str_eq_cstr(out_json(oq), odoc), 1, "Out written back as read"); }
+
+test_group("#derive(Deserialize) alone");
+var ddoc = "{\"f\":\"FC\",\"k\":8}";
+var dq = Ds_from_json_str(ddoc);
+var dw = Ds_from_json(bayan_json_parse(str_from(ddoc)));
+assert_eq(at(dq, 0), 9, "scanner: f by name");
+assert_eq(at(dw, 0), 9, "pairs form: f by name");
+if (dq != 0) { assert_eq(str_eq_cstr(ds_json(dq), ddoc), 1, "Ds written back as read"); }
+
+test_group("stacked Serialize + accessors, public, a K&R brace");
+assert_eq(sizeof(Ac), 16, "sizeof(Ac)");
+ac_rows();
+var aq = Ac_from_json_str("{\"f\":\"FA\",\"z\":6}");
+assert_eq(at(aq, 0), 3, "scanner: Ac's f by name");
+
+test_group("an enum derived in a conditional's taken arm below the struct");
+v_rows();
+var vq = V_from_json_str("{\"k\":\"KA\"}");
+var vw = V_from_json(bayan_json_parse(str_from("{\"k\":\"KB\"}")));
+assert_eq(at(vq, 0), 5, "scanner: k by name");
+assert_eq(at(vw, 0), 6, "pairs form: k by name");
+
+test_group("an enum derived only in an #ifdef'd-out arm stays unknown");
+u_rows();
+var uq = U_from_json_str("{\"c\":\"CB\",\"m\":5}");
+var uw = U_from_json(bayan_json_parse(str_from("{\"c\":\"CB\",\"m\":5}")));
+assert_eq(at(uq, 0), 0, "scanner: a string at c not decoded (no derived enum of that name)");
+assert_eq(at(uw, 0), 0, "pairs form: a string at c not decoded");
+assert_eq(at(uq, 8), 5, "scanner: m");
+assert_eq(at(uw, 8), 5, "pairs form: m");
+var uoq = U_from_json_str("{\"c\":{\"v\":1},\"m\":6}");
+var uow = U_from_json(bayan_json_parse(str_from("{\"c\":{\"v\":1},\"m\":6}")));
+assert_eq(at(uoq, 0), 0, "scanner: an object at c skipped whole");
+assert_eq(at(uoq, 8), 6, "scanner: m after the skipped object");
+assert_eq(at(uow, 0), CB, "pairs form: an object at c decoded through the hand-written Ck_from_json");
+assert_eq(at(uow, 8), 6, "pairs form: m after the object");
+
+var r = assert_summary();

@@ -1,0 +1,5 @@
+# derive_across_includes: a struct derived in a file the entry includes at its top, whose field names an enum derived in
+# below.cyr, which the entry includes AFTER its own struct over this one (6.7.21's a41: the enum's name is known before
+# any derive expands, so `Ib` decodes it by name nested and as a `Vec` element of the entry's `Ob`).
+#derive(Serialize)
+struct Ib { e: Hb; x; }
