@@ -516,11 +516,13 @@ fn _dsr_rec(S, ti): i64 {
     var fno = 0;
     var at = ti;
     var afi = 0 - 1;
+    var isv = 0;
     if (_sc_whole(S, ti) != 0 - 2) {
         sid = _sc_sid;
         fno = _sc_fn;
         afi = _sc_fi;
         at = _sc_beg;
+        isv = _dsr_iex(S);
     } else {
         var c = _dsr_call(S, ti);
         if (c < 0) { return _dsr_val(S, ti); }   # 6.7.17 (D106): a struct value that is no call
@@ -532,11 +534,26 @@ fn _dsr_rec(S, ti): i64 {
         at = c;
     }
     if (_ssc_big(S, sid) == 0) { return 0; }
+    if (isv == 1) {
+        _ssv_a = at;
+        _ssv_e = _sc_end;
+        fno = TOKVAL(S, at);
+    }
     _dsr_sid = sid;
     _dsr_fno = fno;
     _dsr_at = at;
     _dsr_afi = afi;
-    _dsr_isv = 0;
+    _dsr_isv = isv;
+    return 1;
+}
+# 1 when the struct-call record `_sc_whole` matched is an if-expression's (`_ie_struct_result`: no fn, `_sc_fn` the
+# struct's own name): a VALUE, named as written ("'if (c) { n } else { q }' is the struct 'S8'"), never "'S8' returns
+# the struct 'S8'" as though the struct were a fn. CHANGELOG [6.7.21]
+fn _dsr_iex(S): i64 {
+    if (_sc_fi >= 0) { return 0; }
+    if (_sc_sid <= 0) { return 0; }
+    if (_sc_sid >= 2048) { return 0; }
+    if (_sc_fn != L64(S + 0x1A6018 + (_sc_sid - 1) * 8)) { return 0; }
     return 1;
 }
 # ⛔ 6.7.17 (D106, the user's decision, 2026-10-22: "refuse it as the struct call is there", the struct twin of D24)

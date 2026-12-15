@@ -54,7 +54,9 @@
 #   M7 the constructor's fn flag 4194304 not set           -> RED 13: V1-V8, X V1 on every leg
 #   M8 CYCC= the tree before a19 (fd8006cd1: `_ssc_vpay`   -> RED 36: B0, BL/BP/BF/BC/BD x 4 sizes, BS1-BS12 (BS11b
 #      for a `: stack` constructor only)                       too), X B0 on the macho_x86 and pe legs; BK green
-#   real tree                                              -> GREEN 126
+#   M9 CYCC= the tree before the if-expression's naming     -> RED 2: S20, BS13 ("'S8' returns the struct 'S8'")
+#      (f3793b81c)
+#   real tree                                              -> GREEN 128
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
@@ -220,6 +222,9 @@ refuse "S18 a named argument: its own rule" "'Ok' takes no named arguments" "$H"
 refuse "S19 top level: a 24 B call, the call's one refusal" "'mk' returns a struct by value, and a struct result needs storage in a fn's frame" "$H"'fn mk(): S24 { var n: S24; n.a = 3; return n; }
 var t, v = Ok(mk());
 '
+# S20 (met beside a19): an if expression's struct (8 B; over 8 B its branch is refused) is a VALUE, named as written —
+# its record (`_ie_struct_result`) has no fn, and the refusal named the struct as one: "'S8' returns the struct 'S8'".
+refuse "S20 an if expression (8 B), named as written" "$MSG - 'if (c) { n } else { q }' is the struct 'S8', passed to 'Ok'" "$H"'fn f(c): Result { var n: S8; var q: S8; return Ok(if (c) { n } else { q }); }'
 
 # ── axis 4: what carries a record ──
 echo "=== axis 4 (anti-vacuous): a pointer, a handle, a Str, a field, packed bytes, an ordinary untyped fn ==="
@@ -347,6 +352,7 @@ refuse "BS11 B2(n, m): the statement's first, one error" "$MSG - 'n' is the stru
 refuse "BS11b two statements: each reported" "$MSG - 'm' is the struct 'S16', passed to 'B2'" "$H$BX"'fn f(): i64 { var n: S8; var m: S16; var b = Bv(n); return B2(0, m); }' 2
 refuse "BS12 a generic boxed enum's constructor" "$MSG - 'n' is the struct 'S16', passed to 'Gv'" "$H"'enum Gb<T> { Gv(T); Gn; }
 fn f(): i64 { var n: S16; return Gv(n); }'
+refuse "BS13 an if expression (8 B), named as written" "$MSG - 'if (c) { n } else { q }' is the struct 'S8', passed to 'Bv'" "$H$BX"'fn f(c): i64 { var n: S8; var q: S8; return Bv((if (c) { n } else { q })); }'
 accept "BK1 a handle, a *T, packed bytes, a field: read back" "$H$BX"'var G: S24 = S24 { 26, 56, 3 };
 fn rd(p: *S24): i64 { return p.b; }
 fn m(): i64 {
@@ -409,10 +415,10 @@ if build cx main_cx; then CC="$D/cc_cx"; leg cx; CC=$CC0; fi
 CYRIUS_TARGET_WIN=1; export CYRIUS_TARGET_WIN; leg pe; unset CYRIUS_TARGET_WIN
 
 echo "stack_payload_struct_refused: $pass passed, $fail failed ($nrows rows)"
-# FLOOR (6.7.21): 2 + 20 + 19 + 10 + 9 + (1 + 20 + 13 + 2, axis 6) + 5 legs x 6 = 126. A lost block (a loop dropped, a
+# FLOOR (6.7.21): 2 + 20 + 20 + 10 + 9 + (1 + 20 + 14 + 2, axis 6) + 5 legs x 6 = 128. A lost block (a loop dropped, a
 # leg skipped) is RED, not a shorter green.
-if [ "$nrows" -lt 126 ]; then
-    echo "FAIL: stack_payload_struct_refused ran $nrows rows, under its floor of 126"; exit 1
+if [ "$nrows" -lt 128 ]; then
+    echo "FAIL: stack_payload_struct_refused ran $nrows rows, under its floor of 128"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
