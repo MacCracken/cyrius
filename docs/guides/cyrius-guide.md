@@ -4864,9 +4864,10 @@ and `"\u006e"` are one key; a key whose escapes bayan's string parser does not t
 its bytes), unknown keys as well, a value's own keys (an unknown key's object, a string's text)
 not the object's. Through 6.7.20 the scanner read the key's last value (`{"n":5,"n":6}` gave n
 6). The scanner keeps one key set a decode: `T_from_json_str` holds it (1,056 bytes of its frame) and
-decodes through `_T_from_json_ks(json, ks)`, which a nested struct's object and a `Vec<struct>` element
-decode through with the same set, so the stack a nesting level costs is about what 6.7.20's did (a
-`Vec<Self>` document 43,000 deep decodes on an 8 MB stack, x86_64). The keys of the objects open along
+decodes through `_T_from_json_ks(json, ks, d)` (`d` the object's nesting level, 1 at the top), which a
+nested struct's object and a `Vec<struct>` element decode through with the same set, so the stack a
+nesting level costs is about what 6.7.20's did — and a decode is at most 128 levels deep (the nesting
+cap, below). The keys of the objects open along
 the decode share 32 entries in place; past them the set allocates a table (and an object of more than 32
 keys a sort's scratch), which leaks on a bump allocator like the rest of the decode; a refused one
 is the decoder's 0. It needs `lib/bayan.cyr` in scope. A field name declared twice (a warning; an error under
@@ -5022,6 +5023,22 @@ a control byte in one included), an escape JSON does not define, and an unknown 
 type's field's) object, whose strings and closers are checked but not its members. A
 well-formed object with unknown keys is a success with every missing field 0 (a `Vec` field, an empty
 vec).
+**The nesting cap (6.7.21's a32).** Both decoders return 0 for a document nested deeper than 128
+levels — the top-level object is level 1, and each object or array inside it one level more,
+wherever it sits (a nested struct's object, a `Vec` element, an unknown key's value, a `Vec<i64>`
+field's arrays): `bayan_json_parse` refuses a member nested past its `_JP_MAX_DEPTH` (128), and the
+scanner refuses at the same level. A document 128 levels deep decodes in both. The scanner checks an
+object's level before it decodes it, so no document faults it however deep it nests, and it stops
+at the cap whatever the document's size. Through 6.7.20 the scanner recursed once per nested
+struct object or `Vec<struct>` element with no cap: a `Vec<Self>` document (`{"kids":[` repeated
+about 52,400 times) faulted it on an 8 MB x86_64 stack (exit 139), and one past 128 levels decoded
+through it whole, while the pairs form got bayan's pairs before the member nested past its cap
+(`{"n":2,"z":<129 levels>,"k":3}` gave k 3 through the scanner and 0 through the pairs form). The
+scanner's 128 is fixed: it builds without `lib/bayan.cyr` when no field calls a bayan fn, so it
+cannot read bayan's var — a program that changes `_JP_MAX_DEPTH` moves the pairs form alone, and
+bayan's flat parse reads at most 129 levels whatever it holds. Cost: a `Vec<struct>` element's text
+is walked once more for each `Vec<struct>` level above it, at most 64 of them at the cap.
+
 In a `Vec<struct>` array, an element that is not an object is walked whole and skipped. A stray `}`
 there (`[}]`, `[1}]`, an element that lost its `{`) is a closer of the wrong kind, which both decoders
 refuse (6.7.21's a30; through 6.7.20 it was skipped, the next whole element decoded). Through 6.7.18
@@ -5863,8 +5880,9 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   `_cy_vecs_open` / `_step` / `_next`, `_cy_venc_more`, `_cy_jdec_int` / `_num` / `_bool` / `_str` /
   `_cstr`, `_cy_pdec_str` / `_cstr` / `_isobj` and `_cy_nestcp`; since 6.7.21 `_cy_venc_more_a`,
   `_cy_vecdec_enum`, the key set's `_cy_jkhex`, `_cy_jku8`, `_cy_jkstrict`, `_cy_jkcp`,
-  `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`, and the object reader's
-  `_cy_jvstr`, `_cy_jvcolon`, `_cy_jvspan` and `_cy_jvval`) are written ONCE per
+  `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`, the object reader's
+  `_cy_jvstr`, `_cy_jvcolon`, `_cy_jvspan` and `_cy_jvval`, and the `Vec<struct>` loop's
+  `_cy_vecs_at` / `_ok`) are written ONCE per
   compilation, into the file of the first derive that needs each, and are always public, whatever
   that file and that struct declare — so every `private` file's derived codecs reach them (the enum
   helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second `private` file

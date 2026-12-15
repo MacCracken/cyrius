@@ -31,13 +31,19 @@
 #   R3  (6.7.21's a20 / a21) the fe review's staged repro VERBATIM, on every leg and cx: a document holding a key
 #       twice decodes to 0 through both decoders, at the top and in a nested object, and `T_from_json(0)` is 0 — it
 #       prints `1` (the slot's tree: 213001, the scanner last-wins and the pairs form's 0 a zeroed struct).
-#   D   (6.7.21's a21, the derive review) a `Vec<Self>` document nested 20,000 deep decodes through
-#       `T_from_json_str` on an 8 MB stack, as 6.7.20's scanner did (x86_64: 52,374 deep at most): the decode's key set
-#       is one, held by `T_from_json_str` and shared by its nested decodes through `_T_from_json_ks`
-#       (src/frontend/lex/pp/serialize.cyr PP_DJK_HELPERS). The first cut kept a 1064-byte set in every nesting
-#       level's frame: it faulted from 6,782 deep (exit 139; PE: no output). Now 43,624 (x86_64, 192 bytes a level).
-#       x86 legs and aarch64 under `ulimit -s 8192`, PE under wine (its own stack reserve); not cx (cxvm takes ~70 s
-#       for this decode 3,000 deep: the element walk re-walks each element, quadratic in the depth).
+#   D   (6.7.21's a32, the derive review) the staged repro
+#       (6721_staging/derive/2026-12-14-derive-scanner-faults-on-a-document-nested-past-the-stack.md): D.cyr below, a
+#       `Vec<Self>` document argv(1) deep (`{"kids":[` d times, then `]}` d times: 2d levels) through
+#       `T_from_json_str`. bayan_json_parse refuses a document nested past 128 levels (`_JP_MAX_DEPTH`, the top-level
+#       object counted), and the scanner now refuses at the same level, before it recurses (src/frontend/lex/pp/
+#       serialize.cyr PP_DJV_CAP): 64 deep (128 levels) prints 1, 65 deep 0, and the repro's 44,000 deep 0 with exit 0
+#       — the tree before faulted there (exit 139 on an 8 MB x86_64 stack; the depths each scanner reached are in
+#       CHANGELOG [6.7.21]). On the x86 legs 4,000,000 deep (a 44 MB document) is refused within 3 s: an element whose
+#       decode is refused ends its `Vec` loop, so the scan stops at the cap whatever the document's size (re-walking
+#       each refused element, 64 levels of it, took 5.8 s there). Every leg runs under `ulimit -s 8192` (PE: its own
+#       reserve, under wine), and cx runs D.cyr with each depth compiled in (cxvm passes no arguments). The decode now
+#       holds at most 128 levels, so D no longer sees a key set paid once a level (the first cut, a783b69a7): T's
+#       chain-of-33 allocation row is the one that does.
 #   T   tests/tcyr/crossos/derive_decoders_agree.tcyr on every leg, cx included: its "refused read" rows hold every
 #       other shape — a bare value's text copy, a cstring, a nested object's parse (the pairs form), a null / missing
 #       key (no failure, no allocation), the pairs form allocating no key, and every allocation of an every-kind
@@ -77,6 +83,12 @@
 # real tree -> GREEN 208. R1 cases 2 / 3 / 4 at N = 5 (+18: the filed repro's N = 1 .. 5, every leg): CYCC= the
 # tree before (fd8006cd1) -> case 4 N = 5 green (6.7.21's wave-1 str_join), cases 2 / 3 green (the kept abort's N = 1
 # only); real tree -> GREEN 226.
+# 6.7.21's a32 (wave 3, 2026-12-14): D reworked (64 / 65 / 44,000 deep on every leg, cx included; 4,000,000 within 3 s
+# on the x86 legs: +19). CYCC= the tree before (3418d9141) -> RED 19: T (its a32 rows, then a fault at 44,000 deep) and
+# D 65 / 44,000 / 4,000,000 on the four x86 legs, T and D 44,000 on PE; the entry's cap check dropped -> RED 14 (T, D
+# 44,000 and 4,000,000 fault on the x86 legs; T and D 44,000 on PE); a `Vec<struct>` element given its object's level
+# (`_dd + 0`) -> RED 14 (the same); the `Vec` loop not ending at a refused element -> RED 4 (the x86 legs' 4,000,000
+# row past 3 s: 5.8 s, where the tree takes 0.06 s); real tree -> GREEN 245.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -180,7 +192,7 @@ fn main(): i64 {
 syscall(60, main());
 R3EOF
 
-# D: a `Vec<Self>` document nested argv(1) deep, through the scanner; prints 1 when it decoded.
+# D: a `Vec<Self>` document nested argv(1) deep, through the scanner; prints 1 when it decoded (the staged repro).
 cat > "$D/D.cyr" <<'DEOF'
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
@@ -321,13 +333,34 @@ w_leg() {
     else ok; fi
 }
 
-# D on a leg: the document 20,000 deep decodes (prints 1) on an 8 MB stack.
+# D on a leg, on an 8 MB stack: 64 deep (128 levels) decodes (prints 1); 65 deep and the repro's 44,000 deep are
+# refused (0), exit 0; on the x86 legs 4,000,000 deep is refused within 3 s. cx: D.cyr with the depth compiled in.
 d_leg() {
     bd="$D/d.$(echo "$1" | tr ':=' '__')"
-    if ! build "$1" "$D/D.cyr" "$bd"; then bad "D $1: the depth probe did not build: $(grep '^error' "$bd.err" | head -1)"; return 0; fi
-    DR=$( (ulimit -s 8192 2> /dev/null; run "$1" "$bd" 20000; printf '%s\n%s\n' "$RC" "$OUT") )
-    RC=$(printf '%s\n' "$DR" | head -1); got=$(printf '%s\n' "$DR" | sed -n '2,$p' | tail -1)
-    if [ "$RC" = 0 ] && [ "$got" = 1 ]; then ok; else bad "D $1: exit $RC, '$got' (want exit 0, '1': 20,000 deep on 8 MB)"; fi
+    if [ "$1" != cx ]; then
+        if ! build "$1" "$D/D.cyr" "$bd"; then
+            bad "D $1: the depth probe did not build: $(grep '^error' "$bd.err" | head -1)"; return 0
+        fi
+    fi
+    for dd in 64 65 44000 4000000; do
+        case "$1:$dd" in x86*:*|*:64|*:65|*:44000) ;; *) continue ;; esac
+        if [ "$1" = cx ]; then
+            sed "s/var d = atoi(argv(1));/var d = $dd;/" "$D/D.cyr" > "$D/Dcx.cyr"
+            if ! build cx "$D/Dcx.cyr" "$bd.$dd"; then
+                bad "D cx $dd: the depth probe did not build: $(grep '^error' "$bd.$dd.err" | head -1)"; continue
+            fi
+            DR=$( (run cx "$bd.$dd"; printf '%s\n%s\n' "$RC" "$OUT") )
+        elif [ "$dd" = 4000000 ]; then
+            DR=$( (ulimit -s 8192 2> /dev/null; RC=0; OUT=$(timeout 3 "$bd" "$dd" 2>&1) || RC=$?
+                printf '%s\n%s\n' "$RC" "$OUT") )
+        else
+            DR=$( (ulimit -s 8192 2> /dev/null; run "$1" "$bd" "$dd"; printf '%s\n%s\n' "$RC" "$OUT") )
+        fi
+        RC=$(printf '%s\n' "$DR" | head -1); got=$(printf '%s\n' "$DR" | sed -n '2,$p' | tail -1)
+        want=0; [ "$dd" = 64 ] && want=1
+        if [ "$RC" = 0 ] && [ "$got" = "$want" ]; then ok
+        else bad "D $1: $dd deep: exit $RC, '$got' (want exit 0, '$want'; 4,000,000 within 3 s)"; fi
+    done
 }
 # R3 on a leg: the staged repro prints the decided `1`.
 r3_leg() {
@@ -419,6 +452,7 @@ done
 [ -n "$CXC" ] && t_leg cx
 [ -n "$CXC" ] && w_leg cx
 [ -n "$CXC" ] && r3_leg cx
+[ -n "$CXC" ] && d_leg cx
 
 echo "$G: $oks passed, $fails failed, $skips skipped"
 [ "$fails" = 0 ] || exit 1
@@ -426,5 +460,5 @@ if [ "$oks" -lt 64 ]; then echo "FAIL: $G: $oks rows ran, the floor is 64 (4 x86
 echo "PASS: $G — a refused key, Str / cstring copy, nested parse or struct allocation in a #derive reader" \
     "returns 0, and Name_to_json_a returns -1 for a refused grow: the filed repro (R1), the tcyrs (T, W) and the" \
     "staged repro (R3) on x86 / IR / DCE / aarch64 / PE (T, W, R3 on cx too), the real heap (R2), and a" \
-    "Vec<Self> document 20,000 deep on an 8 MB stack (D)"
+    "Vec<Self> document nested past bayan's 128 levels refused by the scanner, 44,000 deep without a fault (D, cx too)"
 exit 0

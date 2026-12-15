@@ -1186,6 +1186,7 @@ fn _dl_dname_vec(p): i64 {
     if (PP_CSEQ(p, "_cy_vecs_open") == 1) { return 1; }
     if (PP_CSEQ(p, "_cy_vecs_step") == 1) { return 1; }
     if (PP_CSEQ(p, "_cy_vecs_next") == 1) { return 1; }
+    if (_dl_dname_pair(p, "_cy_vecs_at", "_cy_vecs_ok") == 1) { return 1; }   # 6.7.21's a32
     if (PP_CSEQ(p, "_cy_venc_more") == 1) { return 1; }
     if (PP_CSEQ(p, "_cy_venc_more_a") == 1) { return 1; }   # 6.7.21's a8
     return 0;

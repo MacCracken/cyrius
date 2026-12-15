@@ -223,12 +223,13 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # 6.7.21's a21: `Name_from_json_str(json)` holds the decode's key set (PP_DJK_HELPERS: 1056 bytes, 32 keys in place)
     # and runs the scan, `_Name_from_json_ks(json, _kset)`, through which a nested struct's object and a `Vec<struct>`
     # element decode with the same set: the set is paid once a decode, not once a nesting level. CHANGELOG [6.7.21]
+    # 6.7.21's a32: and its object's nesting level, 1 at the top (PP_DJV_CAP). CHANGELOG [6.7.21]
     op = op + PP_EMIT_STR(out, op, _svis);
     op = op + PP_EMIT_STR(out, op, "fn ");
     op = op + PP_EMIT_STR(out, op, S + 0x197020);
     op = op + PP_EMIT_STR(out, op, "_from_json_str(json) {\nvar _kb[1056];\n_cy_jkinit(&_kb);\nreturn _");
     op = op + PP_EMIT_STR(out, op, S + 0x197020);
-    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, &_kb);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, &_kb, 1);\n}\n");
     op = op + PP_EMIT_STR(out, op, _svis);
     op = op + PP_EMIT_STR(out, op, "fn _");
     op = op + PP_EMIT_STR(out, op, S + 0x197020);
@@ -259,7 +260,10 @@ fn PP_DERIVE_SERIALIZE_BODY(S, out, op): i64 {
     # A refused struct allocation returns 0 too (6.7.19): the memset wrote through the 0 and faulted, at
     # the top and in a nested object's or an element's decode (item 1 of
     # issues/2026-11-07-derive-serialize-reader-memsets-a-refused-allocation.md). CHANGELOG [6.7.19]
-    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, _kset) {\nif (json == 0) { return 0; }\nvar ptr = alloc(");
+    # 6.7.21's a32: an object nested past the cap returns 0 before it allocates or reads a byte (PP_DJV_CAP).
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json, _kset, _dd) {\nif (json == 0) { return 0; }\nif (_dd > ");
+    op = op + PP_EMIT_INT(out, op, PP_DJV_CAP());
+    op = op + PP_EMIT_STR(out, op, ") { return 0; }\nvar ptr = alloc(");
     op = op + PP_EMIT_INT(out, op, cumul_off);
     op = op + PP_EMIT_STR(out, op, ");\nif (ptr == 0) { return 0; }\nmemset(ptr, 0, ");
     op = op + PP_EMIT_INT(out, op, cumul_off);
@@ -640,7 +644,8 @@ fn PP_DSCAN_KEYS(S, out, op, field_count): i64 {
         if (PP_DFIELD_SHADOW(S, i) == 0) { op = PP_DSCAN_ARM(S, out, op, i); }
         i = i + 1;
     }
-    op = op + PP_EMIT_STR(out, op, "_p = _cy_jvval(json, _vs);\nif (_p < 0) { return 0; }\n");   # 6.7.21's a30
+    # 6.7.21's a30; a32: the value at the object's level `_dd`, a level past the cap refused (PP_DJV_CAP)
+    op = op + PP_EMIT_STR(out, op, "_p = _cy_jvval(json, _vs, _dd);\nif (_p < 0) { return 0; }\n");
     return op;
 }
 # The scanner's `if (_fi == fi) { .. }` arm, none when the field's arm is empty.
@@ -696,6 +701,7 @@ fn PP_DSCAN_FIELD(S, out, op, fi): i64 {
 # decoder returns at its end. CHANGELOG [6.7.19]
 # 6.7.21's a21: through the inner struct's key-set form, `_<T>_from_json_ks(json + _p, _kset)`, with this decode's key
 # set (PP_DJK_HELPERS): `<T>_from_json_str` holds a set of its own, 1056 bytes a nesting level. CHANGELOG [6.7.21]
+# 6.7.21's a32: the inner object one level below this one's, `_dd + 1` (PP_DJV_CAP). CHANGELOG [6.7.21]
 fn PP_DNEST_SCAN(S, out, op, fi): i64 {
     var tn = S + 0x1FE000 + fi * 32;
     if (PP_DERIVE_STRUCT(tn) == 0) { return op; }
@@ -703,7 +709,7 @@ fn PP_DNEST_SCAN(S, out, op, fi): i64 {
     op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
     op = op + PP_EMIT_STR(out, op, ", _");
     op = op + PP_EMIT_STR(out, op, tn);
-    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json + _p, _kset), ");
+    op = op + PP_EMIT_STR(out, op, "_from_json_ks(json + _p, _kset, _dd + 1), ");
     op = op + PP_EMIT_INT(out, op, PP_DERIVE_TSZ(tn));
     op = op + PP_EMIT_STR(out, op, "); }\n");
     return op;
@@ -722,21 +728,24 @@ fn PP_DNEST_SCAN(S, out, op, fi): i64 {
 # form, `_<T>_from_json_ks(json + _p, _kset)`, with the scanner's key set (PP_DNEST_SCAN's note: a `Vec<Self>` paid a
 # set of 1056 bytes a nesting level); the pairs form (`ks` 0), which holds no set, and an element type no derive above
 # registered (its `<T>_from_json_str` may be hand-written) call `<T>_from_json_str(json + _p)`. CHANGELOG [6.7.21]
+# 6.7.21's a32: a key-set element two levels below this object's (its array's, then its own: `_dd + 2`), and an element
+# whose decode is refused ends the loop (`_cy_vecs_at` / `_cy_vecs_ok`, PP_DVECS_HELPERS): the decoder's answer is then
+# 0 whatever follows, so `_cy_vecs_step` re-walks only an element decoded whole. CHANGELOG [6.7.21]
 fn PP_DVECS_SCAN(S, out, op, fi, ks): i64 {
     op = op + PP_EMIT_STR(out, op, "var _vh");
     op = op + PP_EMIT_INT(out, op, fi);
     op = op + PP_EMIT_STR(out, op, " = vec_new();\n_vok = _vok & (_vh");
     op = op + PP_EMIT_INT(out, op, fi);
-    op = op + PP_EMIT_STR(out, op, " != 0);\n_p = _cy_vecs_open(json, _p);\nwhile (load8(json + _p) == 123) { _vok = _vok & _cy_vecpush(_vh");
+    op = op + PP_EMIT_STR(out, op, " != 0);\n_p = _cy_vecs_open(json, _p);\nwhile (_cy_vecs_at(json, _p) == 1) { _vok = _vok & _cy_vecpush(_vh");
     op = op + PP_EMIT_INT(out, op, fi);
     op = op + PP_EMIT_STR(out, op, ", ");
     op = PP_DVEC_ELNAME(op, S + 0x1FE000 + fi * 32);
     if (ks == 1) { ks = PP_DERIVE_STRUCT(&_pp_dvel); }
     if (ks == 1) { op = op + PP_EMIT_STR(out, op, "_"); }
     op = op + PP_EMIT_VEC_ELEM(out, op, S + 0x1FE000 + fi * 32);
-    if (ks == 1) { op = op + PP_EMIT_STR(out, op, "_from_json_ks(json + _p, _kset)"); }
+    if (ks == 1) { op = op + PP_EMIT_STR(out, op, "_from_json_ks(json + _p, _kset, _dd + 2)"); }
     else { op = op + PP_EMIT_STR(out, op, "_from_json_str(json + _p)"); }
-    op = op + PP_EMIT_STR(out, op, "); _p = _cy_vecs_step(json, _p); }\nstore64(ptr + ");
+    op = op + PP_EMIT_STR(out, op, "); _p = _cy_vecs_ok(json, _p, _vok); }\nstore64(ptr + ");
     op = op + PP_EMIT_INT(out, op, load64(S + 0x200000 + fi * 8));
     op = op + PP_EMIT_STR(out, op, ", _vh");
     op = op + PP_EMIT_INT(out, op, fi);
@@ -923,7 +932,10 @@ fn PP_DVEC_SHARED(S, out, op, field_count): i64 {
     PP_DERIVE_FAM_ADD(32);
     return op;
 }
-# `_cy_vecs_next`, `_cy_vecs_open`, `_cy_vecs_step` (PP_DVEC_SHARED's note).
+# `_cy_vecs_next`, `_cy_vecs_open`, `_cy_vecs_step` (PP_DVEC_SHARED's note); 6.7.21's a32: `_cy_vecs_at(json, p)`, 1
+# when `p` is an element's `{` (-1 is no position), and `_cy_vecs_ok(json, p, ok)`, past the element at `p`
+# (`_cy_vecs_step`) when its decode left `ok`, else -1: the loop ends at the first refusal (PP_DVECS_SCAN), so the step
+# re-walks only an element decoded whole, which nests at most PP_DJV_CAP levels. CHANGELOG [6.7.21]
 fn PP_DVECS_HELPERS(out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "public fn _cy_vecs_next(json, p) {\nwhile (1 == 1) {\n");
     op = op + PP_EMIT_STR(out, op, "while (load8(json + p) == 32 || load8(json + p) == 10 || load8(json + p) == 13 || load8(json + p) == 9 || load8(json + p) == 44) { p = p + 1; }\n");
@@ -934,6 +946,10 @@ fn PP_DVECS_HELPERS(out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "if (ins == 1) {\nif (oc == 92) { p = p + 1; if (load8(json + p) != 0) { p = p + 1; } } else { if (oc == 34) { ins = 0; } p = p + 1; }\n} else {\n");
     op = op + PP_EMIT_STR(out, op, "if (oc == 34) { ins = 1; p = p + 1; }\nelif (oc == 123) { dep = dep + 1; p = p + 1; }\nelif (oc == 125) { dep = dep - 1; p = p + 1; if (dep == 0) { break; } }\nelse { p = p + 1; }\n}\n}\n");
     op = op + PP_EMIT_STR(out, op, "return _cy_vecs_next(json, p);\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_vecs_at(json, p) {\nif (p < 0) { return 0; }\n");
+    op = op + PP_EMIT_STR(out, op, "if (load8(json + p) == 123) { return 1; }\nreturn 0;\n}\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_vecs_ok(json, p, ok) {\nif (ok == 0) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "return _cy_vecs_step(json, p);\n}\n");
     return op;
 }
 # ⛔ 6.7.21's a21 — THE SCANNER REFUSES A DUPLICATE KEY, AS THE PAIRS FORM DOES THROUGH BAYAN. bayan_json_parse refuses
@@ -943,12 +959,13 @@ fn PP_DVECS_HELPERS(out, op): i64 {
 # nested struct's, a `Vec<struct>` element's — now records its keys in the decode's key set and refuses a duplicate
 # when the object ends, so the two decoders give the same answer for the same text.
 # ONE SET A DECODE, NOT ONE A NESTING LEVEL. `T_from_json_str(json)` holds the set (`_kb`, 1056 bytes: a 32-byte
-# header and 32 entries of 32 bytes in place) and runs the scan, `_T_from_json_ks(json, _kset)`; a nested struct's
+# header and 32 entries of 32 bytes in place) and runs the scan, `_T_from_json_ks(json, _kset, 1)`; a nested struct's
 # object and a `Vec<struct>` element decode through their own `_ks` form with the same set (PP_DNEST_SCAN,
 # PP_DVECS_SCAN). An object's keys are the entries from `_k0` (the count when it opened) on, and its end truncates the
 # set back to `_k0`, so the set holds the keys of the objects open along the decode's chain. The set first sat in
-# every scanner's frame, so a `Vec<Self>` document paid it once a nesting level: 6.7.20 decoded one nested 52,343 deep
-# on an 8 MB stack and the first cut faulted from 6,782 (the 6.7.21 derive review).
+# every scanner's frame, so a `Vec<Self>` document paid it once a nesting level, and the first cut faulted far
+# shallower than 6.7.20 had (the 6.7.21 derive review; the depths measured are in CHANGELOG [6.7.21]); a decode is now
+# at most 128 levels deep (6.7.21's a32, PP_DJV_CAP).
 # Header: +0 the count, +8 the heap table (0: the entries in place, from +32), +16 its capacity, +24 refused (a
 # duplicate, a refused table). The set is bayan's (lib/bayan.cyr `_jk_add`, `_json_flat_key_dec`) re-derived without
 # its allocations: the chain's first 32 keys are held in place (a document whose open objects hold 32 keys or fewer
@@ -1101,6 +1118,25 @@ fn PP_DJK_F(out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "return 0; } i = i + 1; }\nreturn 1;\n}\n");
     return op;
 }
+# ⛔ 6.7.21's a32 — THE SCANNER REFUSES A DOCUMENT NESTED DEEPER THAN BAYAN'S CAP, BEFORE THE RECURSION THAT FAULTED.
+# The scanner recursed once a level it decodes as a struct (a nested struct's object, a `Vec<struct>` element: their
+# `_T_from_json_ks`) with no cap, so a `Vec<Self>` document nested past the stack faulted it (44,000 deep on an 8 MB
+# x86_64 stack: exit 139), and one nested deeper than 128 levels decoded where the pairs form refuses it:
+# bayan_json_parse refuses a member nested past `_JP_MAX_DEPTH`, 128 levels counting the top-level object, an object or
+# an array one level each (`_json_flat_span_end`). Now `_T_from_json_ks(json, ks, d)` carries its object's level `d` (1
+# at the top, `d + 1` a nested struct's object, `d + 2` a `Vec<struct>` element inside its array) and returns 0 past the
+# cap before it allocates or reads; `_cy_jvval` / `_cy_jvspan` refuse a value opening a level past it: the deepest
+# document the pairs form reads, the scanner reads (128 levels), and one level deeper both return 0. Every member of the
+# top-level object is walked whole at level 1, so that walk alone decides the answer; the level each nested object
+# carries refuses sooner and bounds the recursion: at most 128 frames. An element whose decode is refused ends its
+# `Vec` loop (PP_DVECS_HELPERS), so `_cy_vecs_step`'s re-walk of a decoded element — each level re-walks the ones below
+# it — runs at most 64 levels deep, and a refused document is left at the cap whatever its size. The figure is fixed,
+# not bayan's var: a struct whose fields call no bayan fn builds and runs its scanner without lib/bayan.cyr, where a
+# reference to `_JP_MAX_DEPTH` is an undefined variable; a program that changes `_JP_MAX_DEPTH` moves the pairs form
+# alone (bayan's flat parse reads at most 129 levels whatever it holds). CHANGELOG [6.7.21]
+fn PP_DJV_CAP(): i64 {
+    return 128;
+}
 # ⛔ 6.7.21's a30 — THE SCANNER REFUSES EVERY OBJECT BAYAN REFUSES, SO BOTH DECODERS GIVE ONE ANSWER FOR ONE TEXT.
 # bayan_json_parse refuses a document it cannot read to its object's `}` (bayan 1.11.5: through 1.11.4 it answered the
 # pairs before the defect, which the pairs form decoded as a struct with every later field absent), and each object the
@@ -1113,10 +1149,9 @@ fn PP_DJK_F(out, op): i64 {
 # the input's end; no `:` after it), a byte where a key belongs that is no `"`, `,`, `}` or whitespace refuses, and so
 # does the input ending before the `}` (6.7.20's scanner read the members before it). The scanner read them leniently:
 # `{"a<TAB>":1,"n":2}` gave n 2 where bayan stopped (the 6.7.21 derive review). The value's walk starts at its first
-# byte (`_vs`), so what a field's arm read does not move it. Past the 128 levels `_cy_jvspan`'s kind stack holds, a
-# value's closers are counted, not matched: bayan refuses there by its nesting cap (6.7.21's a32). One call per value
-# and per key, no branch per field (the jump-target cap, PP_DFKIND's note). Emitted once per compilation with
-# `_cy_json_skipval` (PP_DERIVE_FAM bit 16). CHANGELOG [6.7.21]
+# byte (`_vs`), so what a field's arm read does not move it; a level it opens past the cap is refused (6.7.21's a32,
+# PP_DJV_CAP). One call per value and per key, no branch per field (the jump-target cap, PP_DFKIND's note). Emitted once
+# per compilation with `_cy_json_skipval` (PP_DERIVE_FAM bit 16). CHANGELOG [6.7.21]
 fn PP_DJV_HELPERS(out, op): i64 {
     op = PP_DJV_A(out, op);
     op = PP_DJV_B(out, op);
@@ -1142,29 +1177,37 @@ fn PP_DJV_A(out, op): i64 {
     op = op + PP_EMIT_STR(out, op, "if (c == 0) { return 0 - 1; }\nreturn p;\n}\n");
     return op;
 }
-# `_cy_jvspan(bp, p)`: the index past the object or array that opens at bp[p], -1 when a string in it is refused, a
-# closer is of the wrong kind, or the NUL comes first: a 128-level kind stack, as bayan's (16 bytes of its frame).
+# `_cy_jvspan(bp, p, dd)`: the index past the object or array that opens at bp[p] inside an object at level `dd`, -1
+# when a string in it is refused, a closer is of the wrong kind, a level it opens is past the cap (6.7.21's a32: bayan's
+# `_json_flat_span_end` refuses it, PP_DJV_CAP) or the NUL comes first. Its kind stack is bayan's, 128 levels in 16
+# bytes of its frame: the cap keeps `d` below 128, a `dd` below 1 included.
 fn PP_DJV_B(out, op): i64 {
-    op = op + PP_EMIT_STR(out, op, "public fn _cy_jvspan(bp, p) {\nvar kb[16];\nvar d = 0;\nvar c = 0;\nvar m = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jvspan(bp, p, dd) {\nvar kb[16];\nvar d = 0;\nvar c = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "var m = 0;\n");
+    op = op + PP_EMIT_STR(out, op, "var lim = ");
+    op = op + PP_EMIT_INT(out, op, PP_DJV_CAP());
+    op = op + PP_EMIT_STR(out, op, " - dd;\nif (lim > 128) { lim = 128; }\n");
     op = op + PP_EMIT_STR(out, op, "while (1 == 1) {\nc = load8(bp + p);\nif (c == 0) { return 0 - 1; }\n");
     op = op + PP_EMIT_STR(out, op, "if (c == 34) { p = _cy_jvstr(bp, p + 1); if (p < 0) { return 0 - 1; } }\n");
-    op = op + PP_EMIT_STR(out, op, "elif (c == 123 || c == 91) {\nif (d < 128) {\nm = 1 << (d & 7);\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c == 123 || c == 91) {\nif (d >= lim) { return 0 - 1; }\n");
+    op = op + PP_EMIT_STR(out, op, "m = 1 << (d & 7);\n");
     op = op + PP_EMIT_STR(out, op, "if (c == 123) { store8(&kb + (d >> 3), load8(&kb + (d >> 3)) | m); }\n");
-    op = op + PP_EMIT_STR(out, op, "else { store8(&kb + (d >> 3), load8(&kb + (d >> 3)) & (255 - m)); }\n}\n");
-    op = op + PP_EMIT_STR(out, op, "d = d + 1;\n} elif (c == 125 || c == 93) {\nd = d - 1;\nif (d < 128) {\n");
+    op = op + PP_EMIT_STR(out, op, "else { store8(&kb + (d >> 3), load8(&kb + (d >> 3)) & (255 - m)); }\n");
+    op = op + PP_EMIT_STR(out, op, "d = d + 1;\n} elif (c == 125 || c == 93) {\nd = d - 1;\n");
     op = op + PP_EMIT_STR(out, op, "m = (load8(&kb + (d >> 3)) >> (d & 7)) & 1;\nif (c == 125) { m = 1 - m; }\n");
-    op = op + PP_EMIT_STR(out, op, "if (m != 0) { return 0 - 1; }\n}\nif (d == 0) { return p + 1; }\n}\n");
+    op = op + PP_EMIT_STR(out, op, "if (m != 0) { return 0 - 1; }\nif (d == 0) { return p + 1; }\n}\n");
     op = op + PP_EMIT_STR(out, op, "p = p + 1;\n}\nreturn 0 - 1;\n}\n");
     return op;
 }
-# `_cy_jvval(bp, p)`: past the value that starts at bp[p] and the whitespace after it, the index of the next byte; -1
-# when the value is refused (a string, `_cy_jvstr`; an object or array, `_cy_jvspan`; a bare value empty, cut by `"`
-# `:` `[` `]` or `{`, or ended by the NUL), or when a `:` follows it (it was the next key).
+# `_cy_jvval(bp, p, dd)`: past the value that starts at bp[p] (a member's of an object at level `dd`) and the
+# whitespace after it, the index of the next byte; -1 when the value is refused (a string, `_cy_jvstr`; an object or
+# array, `_cy_jvspan`; a bare value empty, cut by `"` `:` `[` `]` or `{`, or ended by the NUL), or when a `:` follows it
+# (it was the next key).
 fn PP_DJV_C(out, op): i64 {
-    op = op + PP_EMIT_STR(out, op, "public fn _cy_jvval(bp, p) {\nvar c = load8(bp + p);\nvar e = p;\n");
+    op = op + PP_EMIT_STR(out, op, "public fn _cy_jvval(bp, p, dd) {\nvar c = load8(bp + p);\nvar e = p;\n");
     op = op + PP_EMIT_STR(out, op, "if (c == 34) { e = _cy_jvstr(bp, p + 1);\n");
     op = op + PP_EMIT_STR(out, op, "if (e < 0) { return 0 - 1; } e = e + 1; }\n");
-    op = op + PP_EMIT_STR(out, op, "elif (c == 123 || c == 91) { e = _cy_jvspan(bp, p);\n");
+    op = op + PP_EMIT_STR(out, op, "elif (c == 123 || c == 91) { e = _cy_jvspan(bp, p, dd);\n");
     op = op + PP_EMIT_STR(out, op, "if (e < 0) { return 0 - 1; } }\n");
     op = op + PP_EMIT_STR(out, op, "else {\nwhile (c != 0 && c != 9 && c != 10 && c != 13 && c != 32 && c != 34 && c ");
     op = op + PP_EMIT_STR(out, op, "!= 44 && c != 58 && c != 91 && c != 93 && c != 123 && c != 125) { e = e + 1; c = ");

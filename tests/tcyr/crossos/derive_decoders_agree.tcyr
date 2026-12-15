@@ -110,6 +110,9 @@ struct Tn { inn: In0; n; }
 # The a21 key-set rows' self-nesting struct (6.7.21, the derive review: one key set a decode).
 #derive(Serialize)
 struct Nd { n; kids: Vec<Nd>; }
+# The a32 depth rows' chain whose objects hold a nested struct (6.7.21's a32: a struct's object at level 128).
+#derive(Serialize)
+struct Nn { inn: In0; kids: Vec<Nn>; }
 
 # The differential's structs.
 #derive(accessors)
@@ -1032,14 +1035,15 @@ rr_rows(a21_big(100, 0), 0, 5, 4, "a21: scanner, 101 keys: the table grown twice
 
 # ── ONE KEY SET A DECODE (6.7.21's a21, the derive review) ──
 # The first cut kept a 1064-byte set in every scanner's frame, and the scanner recurses through a nested struct and a
-# `Vec<struct>` element, so a `Vec<Self>` document paid it once a nesting level: 6.7.20 decoded one nested 52,343
-# deep on an 8 MB stack, the first cut faulted from 6,782 (derive_reader_refused_alloc.sh D holds 20,000). Now
+# `Vec<struct>` element, so a `Vec<Self>` document paid it once a nesting level and faulted far shallower than 6.7.20's
+# scanner did (the depths are in CHANGELOG [6.7.21]; since a32 a decode is at most 128 levels, the rows below). Now
 # `T_from_json_str` holds the one set and a nested object or an element decodes through its `_T_from_json_ks` with it:
 # an object's keys are the entries from its start on, and its `}` truncates the set back, so a nested object's keys
 # are never its parent's; the chain's first 32 keys are held in place, a heap table past them. Mutations (2026-12-14,
 # x86_64; the compiler built from the tree with the one change): `_cy_jkdone` not truncating the set RED 15; the
 # as-they-come compare from entry 0, not the object's start, RED 4; the sort's range from entry 0 RED 2; the first cut
-# (a783b69a7: a set in every frame) RED 1, the chain-of-33 allocation row (its depth fault is the gate's D).
+# (a783b69a7: a set in every frame) RED 1, the chain-of-33 allocation row (its depth fault was the gate's D; since a32 a
+# decode holds at most 128 levels, too few to fault it).
 # Tn's documents: `no` unknown outer keys k0 .., then `inn` holding x, y and `ni` unknown keys z0 .., then n 5; `dup`
 # 1: x again inside inn (its last key), 2: k0 again after inn, 3: an outer z0 after inn, 4: an outer x after inn,
 # 5: the outer keys named z0 .. as inn's are (3, 4 and 5 are no duplicates: inn's keys are not Tn's).
@@ -1426,5 +1430,249 @@ while (a30_i < a30_n) {
 assert_eq(a30_bad, 0, "a30 sweep: every damaged document gets one answer from both decoders");
 assert_eq(a30_refused + a30_read, 11914, "a30 sweep: 11,914 documents (259 bytes x (22 x 2 + 2))");
 assert(a30_refused > 5000 && a30_read > 3000, "a30 sweep: thousands refused and thousands read (not vacuous)");
+
+# ── a document nested past bayan's cap is refused by BOTH decoders, and none faults the scanner (6.7.21's a32) ──
+# bayan_json_parse refuses a member nested past `_JP_MAX_DEPTH`, 128 levels counting the top-level object, an object or
+# an array one level each, so the pairs form returns 0 for such a document; the scanner recursed once a level it
+# decodes as a struct (a nested struct's object, a `Vec<struct>` element) with no cap, so it decoded the document
+# bayan refuses, and a `Vec<Self>` document nested past the stack faulted it (44,000 deep: exit 139 on an 8 MB x86_64
+# stack). Now the scanner carries each object's level and refuses a level past 128 before it recurses or reads
+# (src/frontend/lex/pp/serialize.cyr PP_DJV_CAP): 128 levels decode in both, 129 are 0 in both — in every shape the
+# deep part can take: a top-level unknown key's value, a `Vec<int>` field's value, a nested struct's object, a
+# `Vec<struct>` element, a nested struct's `Vec<struct>` element, a `Vec<struct>` element's `Vec<struct>` element and
+# its `Vec<int>` field, a `Vec<Self>` chain (its own levels, and a value at its innermost object); the value's levels
+# arrays, objects or both in turn. Mutations (2026-12-14, x86_64; the compiler built from the tree with the one
+# change): the tree before (3418d9141) RED 14, then a fault at the first 44,000-deep row (exit 139); the entry's cap
+# check dropped, or a `Vec<struct>` element given its object's level (`_dd + 0`), the same fault, every row before it
+# green; `_cy_jvspan` without the cap (a30's walk) RED 12; the entry's check one level too strict RED 2 (the Nn rows).
+# Answer-neutral, green here: an element one level below its object (`_dd + 1`), a nested object at its parent's level,
+# each value's walk capped from its own object's level 1 — the top-level object's walk decides the answer, and the
+# recursion stays bounded — and the `Vec` loop not ending at a refused element (the gate's D: 4,000,000 deep, RED).
+# The levels a value opens at buf[p] (k >= 1, the innermost empty): kind 0 arrays, 1 objects (each the next one's
+# holder, as "a"), 2 an array, an object, in turn. Returns the index past them.
+fn a32_obj(i, kind): i64 {
+    if (kind == 1) { return 1; }
+    if (kind == 2) { return i & 1; }
+    return 0;
+}
+fn a32_lv(buf, p, k, kind): i64 {
+    var i = 0;
+    while (i < k) {
+        if (a32_obj(i, kind) == 1) {
+            if (i == k - 1) { memcpy(buf + p, "{}", 2); p = p + 2; } else { memcpy(buf + p, "{\"a\":", 5); p = p + 5; }
+        } elif (i == k - 1) { memcpy(buf + p, "[]", 2); p = p + 2; }
+        else { store8(buf + p, 91); p = p + 1; }
+        i = i + 1;
+    }
+    i = k - 2;
+    while (i >= 0) {
+        if (a32_obj(i, kind) == 1) { store8(buf + p, 125); } else { store8(buf + p, 93); }
+        p = p + 1;
+        i = i - 1;
+    }
+    return p;
+}
+# Shape `sh`'s text before the deep value, after it, and the level of the object whose member it is.
+fn a32_pre(sh): i64 {
+    if (sh == 0) { return "{\"n\":2,\"z\":"; }
+    if (sh == 1) { return "{\"xs\":"; }
+    if (sh == 2) { return "{\"inn\":{\"x\":2,\"y\":3,\"z\":"; }
+    if (sh == 3) { return "{\"id\":7,\"pts\":[{\"x\":1,\"z\":"; }
+    if (sh == 4) { return "{\"vk\":{\"ae\":[{\"x\":1,\"z\":"; }
+    if (sh == 5) { return "{\"es\":[{\"ae\":[{\"x\":1,\"z\":"; }
+    if (sh == 6) { return "{\"es\":[{\"a64\":"; }
+    return "{\"n\":1,\"z\":";
+}
+fn a32_post(sh): i64 {
+    if (sh == 2) { return "},\"n\":5}"; }
+    if (sh == 3) { return ",\"y\":2}]}"; }
+    if (sh == 4) { return "}]},\"a\":1}"; }
+    if (sh == 5) { return "}]}],\"m\":1}"; }
+    if (sh == 6) { return "}],\"m\":1}"; }
+    return "}";
+}
+fn a32_lvl(sh): i64 {
+    if (sh == 2) { return 2; }
+    if (sh == 3) { return 3; }
+    if (sh == 4) { return 4; }
+    if (sh == 5) { return 5; }
+    if (sh == 6) { return 3; }
+    if (sh == 7) { return 41; }
+    return 1;
+}
+# Shape `sh`'s document `dl` levels deep, its value's levels of kind `kind` (shape 7: inside the innermost object of a
+# Vec<Self> chain 21 objects deep). Allocated in the current scope.
+fn a32_doc(sh, dl, kind): i64 {
+    var k = dl - a32_lvl(sh);
+    var buf = alloc(strlen(a32_pre(sh)) + strlen(a32_post(sh)) + k * 6 + 20 * 18 + 16);
+    var p = 0;
+    var i = 0;
+    if (sh == 7) { while (i < 20) { memcpy(buf + p, "{\"n\":1,\"kids\":[", 15); p = p + 15; i = i + 1; } }
+    memcpy(buf + p, a32_pre(sh), strlen(a32_pre(sh)));
+    p = p + strlen(a32_pre(sh));
+    p = a32_lv(buf, p, k, kind);
+    memcpy(buf + p, a32_post(sh), strlen(a32_post(sh)));
+    p = p + strlen(a32_post(sh));
+    i = 0;
+    if (sh == 7) { while (i < 20) { memcpy(buf + p, "]}", 2); p = p + 2; i = i + 1; } }
+    store8(buf + p, 0);
+    return buf;
+}
+# Both decoders' answer for shape `sh`: Kp's n (`a21_n`), Tn's (`a21_tn`), the Vec<Self> chain's levels (`a21_nds`),
+# else the bits 1 (the scanner) and 2 (the pairs form) for a struct returned.
+fn a32_bits(x, y): i64 {
+    var r = 0;
+    if (x != 0) { r = r + 1; }
+    if (y != 0) { r = r + 2; }
+    return r;
+}
+fn a32_both(sh, d): i64 {
+    if (sh == 0) { return a21_n(d); }
+    if (sh == 1) { return a32_bits(V_from_json_str(d), V_from_json(bayan_json_parse(str_from(d)))); }
+    if (sh == 2) { return a21_tn(d); }
+    if (sh == 3) { return a30_seq(d); }
+    if (sh == 4) { return a32_bits(Vo_from_json_str(d), Vo_from_json(bayan_json_parse(str_from(d)))); }
+    if (sh == 7) { return a21_nds(d); }
+    return a32_bits(Vl_from_json_str(d), Vl_from_json(bayan_json_parse(str_from(d))));
+}
+# What both decoders give shape `sh` when they read it, and when they refuse it.
+fn a32_read(sh): i64 {
+    if (sh == 0) { return 202; }
+    if (sh == 2) { return 505; }
+    if (sh == 7) { return 21021; }
+    return 3;
+}
+fn a32_none(sh): i64 {
+    if (sh == 0) { return 0 - 101; }
+    if (sh == 2) { return 0 - 101; }
+    return 0;
+}
+# Shape `sh`'s document `dl` levels deep through both decoders, in the sweep's arena.
+fn a32_at(sh, dl, kind): i64 {
+    alloc_push(a30_ar);
+    var r = a32_both(sh, a32_doc(sh, dl, kind));
+    alloc_pop();
+    reset_via(a30_ar);
+    return r;
+}
+var a32_sh = 0;
+var a32_bad = 0;
+while (a32_sh < 8) {
+    var a32_kd = 0;
+    while (a32_kd < 3) {
+        if (a32_at(a32_sh, 128, a32_kd) != a32_read(a32_sh)) { a32_bad = a32_bad + 1; }
+        if (a32_at(a32_sh, 129, a32_kd) != a32_none(a32_sh)) { a32_bad = a32_bad + 1; }
+        a32_kd = a32_kd + 1;
+    }
+    a32_sh = a32_sh + 1;
+}
+assert_eq(a32_bad, 0, "a32: 8 shapes x 3 kinds of levels: 128 levels read by both decoders, 129 refused by both");
+# Each shape row by row (arrays, then objects), so a failure names its shape.
+assert_eq(a32_at(0, 128, 0), 202, "a32: an unknown key's arrays, 128 levels: n 2 in both");
+assert_eq(a32_at(0, 129, 0), 0 - 101,
+  "a32: an unknown key's arrays, 129 levels: refused in both (before a32: the scanner read n 2)");
+assert_eq(a32_at(0, 129, 1), 0 - 101, "a32: an unknown key's objects, 129 levels: refused in both");
+assert_eq(a32_at(1, 128, 0), 3, "a32: a Vec<i64> field's arrays, 128 levels: both decode (an empty vec)");
+assert_eq(a32_at(1, 129, 0), 0, "a32: a Vec<i64> field's arrays, 129 levels: refused in both");
+assert_eq(a32_at(2, 128, 1), 505, "a32: in a nested struct's object, 128 levels: n 5 in both");
+assert_eq(a32_at(2, 129, 1), 0 - 101, "a32: in a nested struct's object, 129 levels: refused in both");
+assert_eq(a32_at(3, 128, 2), 3, "a32: in a Vec<struct> element, 128 levels: both decode");
+assert_eq(a32_at(3, 129, 2), 0, "a32: in a Vec<struct> element, 129 levels: refused in both");
+assert_eq(a32_at(4, 128, 0), 3, "a32: in a nested struct's Vec<struct> element, 128 levels: both decode");
+assert_eq(a32_at(4, 129, 0), 0, "a32: in a nested struct's Vec<struct> element, 129 levels: refused in both");
+assert_eq(a32_at(5, 128, 1), 3, "a32: in an element's Vec<struct> element, 128 levels: both decode");
+assert_eq(a32_at(5, 129, 1), 0, "a32: in an element's Vec<struct> element, 129 levels: refused in both");
+assert_eq(a32_at(6, 128, 0), 3, "a32: an element's Vec<i64> field's arrays, 128 levels: both decode");
+assert_eq(a32_at(6, 129, 0), 0, "a32: an element's Vec<i64> field's arrays, 129 levels: refused in both");
+assert_eq(a32_at(7, 128, 2), 21021, "a32: at a Vec<Self> chain's innermost object, 128 levels: 21 objects in both");
+assert_eq(a32_at(7, 129, 2), 0, "a32: at a Vec<Self> chain's innermost object, 129 levels: refused in both");
+# A `Vec<Self>` chain's own levels: the innermost object `{"n":1}` at an odd level, or holding `"kids":[]` at an even
+# one (`a21_nd`'s shape): 127 and 128 levels decode, 64 objects in both; 129 and 130 are 0 in both.
+fn a32_nd(dl): i64 {
+    alloc_push(a30_ar);
+    var dp = (dl - 1) / 2;
+    var buf = alloc(dp * 17 + 32);
+    var p = 0;
+    var i = 0;
+    while (i < dp) { memcpy(buf + p, "{\"n\":1,\"kids\":[", 15); p = p + 15; i = i + 1; }
+    if ((dl & 1) == 1) { memcpy(buf + p, "{\"n\":1}", 7); p = p + 7; }
+    else { memcpy(buf + p, "{\"n\":1,\"kids\":[]}", 17); p = p + 17; }
+    i = 0;
+    while (i < dp) { memcpy(buf + p, "]}", 2); p = p + 2; i = i + 1; }
+    store8(buf + p, 0);
+    var r = a21_nds(buf);
+    alloc_pop();
+    reset_via(a30_ar);
+    return r;
+}
+assert_eq(a32_nd(127), 64064, "a32: a Vec<Self> chain 127 levels deep: 64 objects in both");
+assert_eq(a32_nd(128), 64064, "a32: a Vec<Self> chain 128 levels deep (the innermost [] the 128th): 64 in both");
+assert_eq(a32_nd(129), 0,
+  "a32: a Vec<Self> chain 129 levels deep: refused in both (before a32: the scanner read 65 objects)");
+assert_eq(a32_nd(130), 0, "a32: a Vec<Self> chain 130 levels deep: refused in both");
+# A chain of Nn 63 deep, the innermost holding `inn` (an object decoded as a struct at level 128, the deepest the cap
+# lets the scanner open) and `tail` after it: levels and inn.x as `levels * 10 + (x == 2)` in each decoder,
+# `scanner * 1000 + pairs`.
+fn a32_nnd(q): i64 {
+    var d = 0;
+    while (q != 0) {
+        d = d + 1;
+        if (vec_len(load64(q + 12)) == 0) {
+            if ((load64(q) & 0xFFFFFFFF) == 2) { return d * 10 + 1; }
+            return d * 10;
+        }
+        q = vec_get(load64(q + 12), 0);
+    }
+    return d * 10;
+}
+fn a32_nn(tail): i64 {
+    alloc_push(a30_ar);
+    var buf = alloc(63 * 11 + strlen(tail) + 64);
+    var p = 0;
+    var i = 0;
+    while (i < 63) { memcpy(buf + p, "{\"kids\":[", 9); p = p + 9; i = i + 1; }
+    memcpy(buf + p, "{\"inn\":{\"x\":2,\"y\":3", 19);
+    p = p + 19;
+    memcpy(buf + p, tail, strlen(tail));
+    p = p + strlen(tail);
+    i = 0;
+    while (i < 63) { memcpy(buf + p, "]}", 2); p = p + 2; i = i + 1; }
+    store8(buf + p, 0);
+    var r = a32_nnd(Nn_from_json_str(buf)) * 1000 + a32_nnd(Nn_from_json(bayan_json_parse(str_from(buf))));
+    alloc_pop();
+    reset_via(a30_ar);
+    return r;
+}
+assert_eq(a32_nn("}}"), 641641, "a32: a nested struct's object at level 128 (64 Nn deep): read by both, inn.x 2");
+assert_eq(a32_nn(",\"z\":[]}}"), 0, "a32: an empty array inside it, at level 129: refused in both");
+assert_eq(a32_nn("},\"kids\":[{}]}"), 0, "a32: an Nn element at level 129 beside it: refused in both");
+assert_eq(a32_nn("},\"kids\":[]}"), 641641, "a32: an empty kids array at level 128 beside it: read by both");
+# The staged repro's document (derive_reader_refused_alloc.sh's D.cyr at argv 44000: `{"kids":[` 44,000 times, then
+# `]}` 44,000 times) through both decoders: 0, the process alive (the tree before: exit 139 here). Then 44,000 levels
+# in every shape above, arrays and objects in turn: 0 in both.
+fn a32_kids(dp): i64 {
+    alloc_push(a30_ar);
+    var buf = alloc(dp * 11 + 16);
+    var p = 0;
+    var i = 0;
+    while (i < dp) { memcpy(buf + p, "{\"kids\":[", 9); p = p + 9; i = i + 1; }
+    i = 0;
+    while (i < dp) { memcpy(buf + p, "]}", 2); p = p + 2; i = i + 1; }
+    store8(buf + p, 0);
+    var r = a21_nds(buf);
+    alloc_pop();
+    reset_via(a30_ar);
+    return r;
+}
+assert_eq(a32_kids(44000), 0, "a32: the staged repro's Vec<Self> document 44,000 deep: refused in both, no fault");
+assert_eq(a32_kids(64), 64064, "a32: the same document 64 deep (128 levels): 64 objects in both");
+assert_eq(a32_kids(65), 0, "a32: the same document 65 deep (130 levels): refused in both");
+a32_sh = 0;
+a32_bad = 0;
+while (a32_sh < 8) {
+    if (a32_at(a32_sh, 44000, a32_sh % 3) != a32_none(a32_sh)) { a32_bad = a32_bad + 1; }
+    a32_sh = a32_sh + 1;
+}
+assert_eq(a32_bad, 0, "a32: 44,000 levels in each of the 8 shapes: refused in both");
 
 var r = assert_summary();
