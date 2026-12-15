@@ -1044,7 +1044,15 @@ if (_env_var_is_1("CYRIUS_TARGET_EFI") == 1) {
 # built a Mach-O against CYRIUS_TARGET_LINUX (lib/alloc.cyr's brk heap). CHANGELOG [6.7.20]
 var _is_macho_build = 0;
 if (_env_var_is_1("CYRIUS_MACHO") == 1) { _is_macho_build = 1; }
-if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _is_macho_build = 1; }
+# CYRIUS_MACHO_ARM=1 is REFUSED here, before the compile: the x86 backend has no arm64 emitter. The
+# refusal stood only at emit (EMITELF), so the whole program compiled first and warned once per
+# syscall the arm64 Mach-O translation does not route (130 for a stdlib program) ahead of it. Mach-O
+# arm64 comes from cycc_aarch64 (or cycc on macOS), as the native aarch64 fork answers (6.6.20).
+# The --version / TS modes above never reach here. CHANGELOG [6.7.21]
+if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {
+    syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc.\n", 100);
+    syscall(SYS_EXIT, 1);
+}
 # AGNOS ring-3 userspace target (x86_64 ELF + agnos syscall ABI) via
 # CYRIUS_TARGET_AGNOS=1 — an emit target (cycc runs on the host, emits an
 # agnos binary). See agnos/docs/development/agnos-userland-abi.md.
@@ -1246,9 +1254,8 @@ if (_env_var_is_0("CYRIUS_MONOMORPH") == 1) { _MONOMORPH_OK = 0; }
 # parameter shapes by `_TARGET_PE` (a Win64 vector parameter is passed by address), so with the
 # flag set after pass 1 a forward call to a vector-param fn was marshalled SysV-style and the PE
 # callee faulted. tests/tcyr/crossos/vector_param_forward_call.tcyr. CHANGELOG [6.6.17]
-# Mach-O output via CYRIUS_MACHO=1 (x86_64) or CYRIUS_MACHO_ARM=1 (ARM64)
+# Mach-O output via CYRIUS_MACHO=1 (x86_64; CYRIUS_MACHO_ARM=1 was refused above)
 if (_env_var_is_1("CYRIUS_MACHO") == 1) { _TARGET_MACHO = 1; }
-if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _TARGET_MACHO = 2; }
 
 # PE32+ output via CYRIUS_TARGET_WIN=1 (x86_64 Windows .exe).
 # Routes final emit through src/backend/pe/emit.cyr's EMITPE_EXEC.
