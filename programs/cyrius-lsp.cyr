@@ -9,6 +9,7 @@
 #                         errors/warnings
 #   - definitionProvider     — cross-file go-to-definition (symbol table)
 #   - documentSymbolProvider — file outline
+#   - workspaceSymbolProvider — a name search over every indexed file (6.7.22)
 #   - referencesProvider     — find-all-uses
 #   - semanticTokensProvider — keyword / fn / var / type / param coloring
 #   - hoverProvider          — symbol kind + definition site (v6.1.24)
@@ -3092,6 +3093,8 @@ fn handle_initialize(body) : i64 {
     # followed at v5.9.10, below).
     str_builder_add_cstr(sb, "\"definitionProvider\":true,");
     str_builder_add_cstr(sb, "\"documentSymbolProvider\":true,");
+    # 6.7.22: workspace/symbol — a name search over the whole index.
+    str_builder_add_cstr(sb, "\"workspaceSymbolProvider\":true,");
     # v6.1.24: textDocument/hover — reuses the cross-file symbol table to show a
     # symbol's kind + where it's defined when the cursor rests on an identifier.
     str_builder_add_cstr(sb, "\"hoverProvider\":true,");
@@ -3437,6 +3440,86 @@ fn _lsp_kind_to_lsp(k): i64 {
     return 13;
 }
 
+# One SymbolInformation for symbol `i` of the index, at the file it was indexed from (6.7.22:
+# shared by textDocument/documentSymbol and workspace/symbol). The name needs no escaping —
+# IDENTs are ASCII alphanumerics and underscore.
+fn _lsp_add_symbol_info(sb, i): i64 {
+    var sym_line = load64(_sym_line + i * 8);
+    var sym_col = load64(_sym_col + i * 8);
+    var sym_no = load64(_sym_name_off + i * 8);
+    var sym_nl = load64(_sym_name_len + i * 8);
+    str_builder_add_cstr(sb, "{\"name\":\"");
+    var name_buf = alloc(sym_nl + 1);
+    memcpy(name_buf, _sym_names_buf + sym_no, sym_nl);
+    store8(name_buf + sym_nl, 0);
+    str_builder_add_cstr(sb, name_buf);
+    str_builder_add_cstr(sb, "\",\"kind\":");
+    str_builder_add_int(sb, _lsp_kind_to_lsp(load64(_sym_kind + i * 8)));
+    str_builder_add_cstr(sb, ",\"location\":{\"uri\":\"file://");
+    str_builder_add_cstr(sb, _lsp_indexed_buf + load64(_sym_path_off + i * 8));
+    str_builder_add_cstr(sb, "\",\"range\":{\"start\":{\"line\":");
+    str_builder_add_int(sb, sym_line);
+    str_builder_add_cstr(sb, ",\"character\":");
+    str_builder_add_int(sb, sym_col);
+    str_builder_add_cstr(sb, "},\"end\":{\"line\":");
+    str_builder_add_int(sb, sym_line);
+    str_builder_add_cstr(sb, ",\"character\":");
+    str_builder_add_int(sb, sym_col + sym_nl);
+    str_builder_add_cstr(sb, "}}}}");
+    return 0;
+}
+
+# Does symbol `i`'s name contain `q` (`ql` bytes), ASCII case folded? An empty query matches
+# every symbol.
+fn _lsp_name_has(i, q, ql): i64 {
+    var nl = load64(_sym_name_len + i * 8);
+    if (ql > nl) { return 0; }
+    var nb = _sym_names_buf + load64(_sym_name_off + i * 8);
+    var s = 0;
+    while (s + ql <= nl) {
+        var k = 0;
+        while (k < ql) {
+            var a = load8(nb + s + k);
+            var b = load8(q + k);
+            if (a >= 65 && a <= 90) { a = a + 32; }
+            if (b >= 65 && b <= 90) { b = b + 32; }
+            if (a != b) { break; }
+            k = k + 1;
+        }
+        if (k == ql) { return 1; }
+        s = s + 1;
+    }
+    return 0;
+}
+
+# 6.7.22: workspace/symbol — every indexed symbol (every file the open documents' projects
+# index) whose name contains the query, ASCII case folded; SymbolInformation[], as
+# documentSymbol answers, across files. No result cap: the index has none either (6.6.12).
+# Request: { ..., params: { query } }. Response: SymbolInformation[].
+fn handle_workspace_symbol(body): i64 {
+    var id = json_get_id(body);
+    var q = json_get_str(body, "\"query\":");
+    var ql = 0;
+    if (q != 0) { ql = strlen(q); }
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "{\"jsonrpc\":\"2.0\",\"id\":");
+    str_builder_add_int(sb, id);
+    str_builder_add_cstr(sb, ",\"result\":[");
+    var first = 1;
+    var i = 0;
+    while (i < _sym_count) {
+        if (_lsp_name_has(i, q, ql) == 1) {
+            if (first == 0) { str_builder_add_cstr(sb, ","); }
+            first = 0;
+            _lsp_add_symbol_info(sb, i);
+        }
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "]}");
+    send_response(str_data(str_builder_build(sb)));
+    return 0;
+}
+
 # v5.7.39: textDocument/documentSymbol.
 # Returns SymbolInformation[] for the requested file (flat list, not
 # the hierarchical DocumentSymbol[] form — the flat form is well-
@@ -3461,35 +3544,7 @@ fn handle_document_symbol(body): i64 {
             if (memeq(_lsp_indexed_buf + po, path, path_len + 1) == 1) {
                 if (first == 0) { str_builder_add_cstr(sb, ","); }
                 first = 0;
-                var sym_line = load64(_sym_line + i * 8);
-                var sym_col = load64(_sym_col + i * 8);
-                var sym_kind = load64(_sym_kind + i * 8);
-                var sym_no = load64(_sym_name_off + i * 8);
-                var sym_nl = load64(_sym_name_len + i * 8);
-                str_builder_add_cstr(sb, "{\"name\":\"");
-                # Add the IDENT name (no escaping needed — IDENTs are
-                # ASCII alphanumerics + underscore).
-                var name_buf = alloc(sym_nl + 1);
-                var ni = 0;
-                while (ni < sym_nl) {
-                    store8(name_buf + ni, load8(_sym_names_buf + sym_no + ni));
-                    ni = ni + 1;
-                }
-                store8(name_buf + sym_nl, 0);
-                str_builder_add_cstr(sb, name_buf);
-                str_builder_add_cstr(sb, "\",\"kind\":");
-                str_builder_add_int(sb, _lsp_kind_to_lsp(sym_kind));
-                str_builder_add_cstr(sb, ",\"location\":{\"uri\":\"file://");
-                str_builder_add_cstr(sb, path);
-                str_builder_add_cstr(sb, "\",\"range\":{\"start\":{\"line\":");
-                str_builder_add_int(sb, sym_line);
-                str_builder_add_cstr(sb, ",\"character\":");
-                str_builder_add_int(sb, sym_col);
-                str_builder_add_cstr(sb, "},\"end\":{\"line\":");
-                str_builder_add_int(sb, sym_line);
-                str_builder_add_cstr(sb, ",\"character\":");
-                str_builder_add_int(sb, sym_col + sym_nl);
-                str_builder_add_cstr(sb, "}}}}");
+                _lsp_add_symbol_info(sb, i);
             }
             i = i + 1;
         }
@@ -4102,6 +4157,10 @@ fn main(): i64 {
         }
         elif (json_find(body, "\"textDocument/documentSymbol\"") >= 0) {
             handle_document_symbol(body);
+        }
+        # 6.7.22: a name search across the index.
+        elif (json_find(body, "\"workspace/symbol\"") >= 0) {
+            handle_workspace_symbol(body);
         }
         # v5.9.10: find-all-uses + semantic-tokens.
         elif (json_find(body, "\"textDocument/references\"") >= 0) {

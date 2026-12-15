@@ -2286,6 +2286,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/lsp_reads_whole_document.sh"
 # await; the required set is derived from the compiler, so the list cannot drift again.
 _chk_gate "$ROOT/tests/gates/toolchain/lsp_keywords_cover_the_reserved_set.sh"
 
+# 6.7.22 — cyrius-lsp answers workspace/symbol: a case-folded name search over every indexed file
+# (Claude Code's LSP tool asks it to find a symbol across a project; nothing answered it before).
+_chk_gate "$ROOT/tests/gates/toolchain/lsp_workspace_symbol.sh"
+
 # 6.7.12 — cyrius-lsp publishes each diagnostic at cycc's column (the column out of the message),
 # on the URI of the file it names (an included file's error is not pinned to the open file's
 # line), clears a file a recompile no longer names, compiles every cyrius extension, and in a
