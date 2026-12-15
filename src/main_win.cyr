@@ -443,7 +443,7 @@ _tl_enum_inits(S);
 # declaration zone ends first (_fv_hidden) and the deferred replay after the program bakes a
 # constant initializer into the image and warns of the rest (_gvk_arm). Every other mode: the gvar
 # inits, then the program. Mirror of src/main.cyr's two blocks: this fork emitted the gvar inits
-# first in every mode, so a `kernel;` image from cycc.exe (ELF, or UEFI) was not cycc's (6.7.21).
+# first in every mode, so a `kernel;` image from cycc.exe (PE, UEFI or ELF) was not cycc's (6.7.21).
 # CHANGELOG [5.7.19] [6.6.6] [6.6.16] [6.7.21]
 if (_init_km == 1) {
     _gv_zone_top = GVCNT(S);
