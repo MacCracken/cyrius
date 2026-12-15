@@ -646,5 +646,5 @@ if [ "$skips" -ne 0 ]; then
     echo "SKIP: $G — some rows could not run (named above); every row that ran passed (exit 77: a SKIP, not a PASS)"
     exit 77
 fi
-echo "PASS: $G — argv and the environment come from the initial stack on x86_64 and aarch64 Linux (no /proc, no fd: ulimit -n 3, a chroot, a thread, every entry shape, --pie; the CLI's own environment too); a cyrld-linked object; program too (every module's anchor, its own symbol in the .o); a shared; object in a C host falls back to /proc"
+echo "PASS: $G — argv and the environment come from the initial stack on x86_64 and aarch64 Linux (no /proc, no fd: ulimit -n 3, a chroot, a thread, every entry shape, --pie; the CLI's own environment too); a cyrld-linked object; program too (every module's anchor, its own symbol in the .o); a shared; .so or an object; linked by a C host falls back to /proc"
 exit 0
