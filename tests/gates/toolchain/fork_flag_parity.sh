@@ -122,7 +122,8 @@
 #              --emit-js it also runs under CYRIUS_TARGET_WIN=1) — rc 1, 0 B, exactly the line, `=0` the plain
 #              image; the measurement is the formats section's note.
 #   cxfmt    — (6.7.21's a44) the cx compiler (cycc_cx; cx.exe, the same driver built as a PE, under wine)
-#              refuses every output knob another fork reads, before the compile and before its arena:
+#              answers every output knob another fork reads: the seven that name a format or mode it
+#              cannot write are refused, before the compile and before its arena:
 #              rc 1, no output, stderr exactly one line naming the first set in cycc's order —
 #              CYRIUS_MACHO_ARM=1 ("requires the aarch64 backend. Use ./build/cycc_aarch64, not
 #              ./build/cycc_cx."), CYRIUS_TARGET_EFI=1 over _WIN=1, CYRIUS_MACHO=1, CYRIUS_TARGET_AGNOS=1
@@ -576,7 +577,7 @@ while IFS='|' read -r ef ek ekind ewhy; do
     fi
 done < "$T/cs.exempt"
 
-# ── static: the cx compiler refuses every output knob before the compile (6.7.21's a44) ──────────
+# ── static: the cx compiler refuses the seven format / mode knobs before the compile (6.7.21's a44) ──
 # src/main_cx.cyr reads CYRIUS_PIE (beside --pie, its argv walks') and passes the eight reads to
 # `_cx_output_knob_refused` (src/backend/cx/emit.cyr) after its three argv walks (--version answers first)
 # and before the arena and PREPROCESS, exiting 1 on it. The helper names the first knob set in the order
@@ -856,7 +857,7 @@ if [ "$HAVE_QEMU" = 1 ]; then
         || bad "a64fmt native_qemu CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1: rc $rc — $(head -1 "$T/af.err") (want its CYRIUS_MACHO_ARM refusal alone, first: cycc's order)"
 fi
 
-# ── cxfmt: the cx compiler refuses every output knob before the compile (6.7.21's a44) ─────────────
+# ── cxfmt: the cx compiler refuses the seven format / mode knobs before the compile (6.7.21's a44) ──
 # cycc_cx (x86_64 Linux) and cx.exe (the same driver built as a PE, under wine): each knob alone and the
 # pairs that fix the order (cycc's: CYRIUS_MACHO_ARM=1, the PE by EFI over WIN, CYRIUS_MACHO=1,
 # CYRIUS_TARGET_AGNOS=1, PIE — CYRIUS_PIE=1 named over --pie — then CYRIUS_KERNEL=1) — rc 1, no output,
@@ -1293,5 +1294,5 @@ done
 [ -f "$T/red" ] && fail=$((fail + $(wc -l < "$T/red")))
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs (the x86 one refusing the format knobs its twin refuses); the aarch64 compilers refuse the x86-only format knobs (CYRIUS_TARGET_WIN / _EFI / _AGNOS, CYRIUS_MACHO) before the compile; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; every x86 fork runs a kernel-mode program in src/main.cyr's order, the program before the deferred gvar inits (kmorder); the cx compiler refuses every output knob another fork reads before the compile (cxfmt), and every fork reads every output knob any fork reads, exempt only by a CENSUS_EXEMPT row with its reason (census); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs (the x86 one refusing the format knobs its twin refuses); the aarch64 compilers refuse the x86-only format knobs (CYRIUS_TARGET_WIN / _EFI / _AGNOS, CYRIUS_MACHO) before the compile; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; every x86 fork runs a kernel-mode program in src/main.cyr's order, the program before the deferred gvar inits (kmorder); the cx compiler answers every output knob another fork reads, refusing before the compile the seven that name a format or mode it cannot write and leaving the .cyx alone under CYRIUS_ELF64_KERNEL / CYRIUS_KERNEL_BASE, as cycc leaves its image (cxfmt), and every fork reads every output knob any fork reads, exempt only by a CENSUS_EXEMPT row with its reason (census); CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
 exit 0
