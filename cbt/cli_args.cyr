@@ -798,8 +798,9 @@ fn _cli_host_refuses_pie(): i64 {
 # and said OK at rc 0 (pi). Refused by name, as 6.7.12's D6 refuses `--agnos` there (a target the host's
 # compiler cannot emit, the user's 2026-10-13 rule). CHANGELOG [6.7.13]
 # 6.7.14 — the macOS CLIs too: neither Mach-O compiler (src/main_x86_macho.cyr,
-# src/main_aarch64_macho.cyr) reads CYRIUS_TARGET_WIN, so `--win` wrote a Mach-O named `.exe` at
-# rc 0 (ecb, ach); refused with `_cli_host_emits_only()`'s text. CHANGELOG [6.7.14]
+# src/main_aarch64_macho.cyr) read CYRIUS_TARGET_WIN (the x86_64 one refuses it since 6.7.21's a42), so
+# `--win` wrote a Mach-O named `.exe` at rc 0 (ecb, ach); refused with `_cli_host_emits_only()`'s text.
+# CHANGELOG [6.7.14]
 # Only those CLIs answer: `--win` is native on Windows and the x86_64 Linux compiler emits PE.
 # 1 after naming it, else 0.
 fn _cli_host_refuses_win(): i64 {

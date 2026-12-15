@@ -2373,16 +2373,21 @@ fn _env_decimal(name, dflt): i64 {
 # before the compile, in one line naming them: the CLI's 6.7.12 D20 rule (cbt/cli_args.cyr
 # `_cli_targets_exclusive`) on the compiler's own environment. The PE is named by
 # CYRIUS_TARGET_EFI=1 when it is set (CYRIUS_TARGET_WIN=1 beside it restates the container).
-# `pe` is CYRIUS_TARGET_WIN=1 or CYRIUS_TARGET_EFI=1. 1 after writing the line, else 0; src/main.cyr
-# and src/main_win.cyr exit 1 on it. CHANGELOG [6.7.21]
+# `pe` is CYRIUS_TARGET_WIN=1 or CYRIUS_TARGET_EFI=1. `macho` is 1 when CYRIUS_MACHO=1 names the
+# Mach-O, 2 when it is the compiler's own fixed format (src/main_x86_macho.cyr, which refuses every
+# other format its twin `CYRIUS_MACHO=1 cycc` refuses — 6.7.21's a42): named first, as "the x86_64
+# Mach-O output", never a CYRIUS_MACHO=1 the user did not set (a39's "the default PE output").
+# 1 after writing the line, else 0; src/main.cyr, src/main_win.cyr and src/main_x86_macho.cyr exit 1
+# on it. CHANGELOG [6.7.21]
 fn _x86_formats_exclusive(pe, efi, macho, agnos): i64 {
     var n = 0;
     if (pe == 1 || efi == 1) { n = n + 1; }
-    if (macho == 1) { n = n + 1; }
+    if (macho != 0) { n = n + 1; }
     if (agnos == 1) { n = n + 1; }
     if (n < 2) { return 0; }
     syscall(SYS_WRITE, 2, "error: ", 7);
     var k = 0;
+    if (macho == 2) { k = _x86_fmt_name(k, n, "the x86_64 Mach-O output", 24); }
     if (efi == 1) { k = _x86_fmt_name(k, n, "CYRIUS_TARGET_EFI=1", 19); }
     elif (pe == 1) { k = _x86_fmt_name(k, n, "CYRIUS_TARGET_WIN=1", 19); }
     if (macho == 1) { k = _x86_fmt_name(k, n, "CYRIUS_MACHO=1", 14); }

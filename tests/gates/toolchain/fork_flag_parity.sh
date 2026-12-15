@@ -55,7 +55,8 @@
 #              (CYRIUS_TARGET_EFI=1's UEFI PE) and CYRIUS_TARGET_WIN=0 names none (beside CYRIUS_MACHO=1,
 #              the Mach-O); `--version` and `--emit-js` still answer under a pair (they branch off above
 #              the knobs). Static: every src/main*.cyr that reads two families' knobs calls the refusal;
-#              main_aarch64.cyr and main_aarch64_native.cyr read one (CYRIUS_MACHO_ARM), the rest none.
+#              main_aarch64.cyr and main_aarch64_native.cyr read one (CYRIUS_MACHO_ARM), the rest none —
+#              but the x86 Mach-O compiler, which reads them to refuse them (machofmt).
 #   caps     — (6.7.21) the count knobs (CYRIUS_REGALLOC_PICKER_CAP / _AUTO_CAP, CYRIUS_DCE_CAP /
 #              CYRIUS_DSE_CAP under CYRIUS_IR=3) read their value's leading digits on the x86 forks
 #              (cycc, the PE host stage, cycc.exe — which read none of the four before a35): `K=0x`
@@ -88,7 +89,16 @@
 #              machoknobs). Those read neither knob and wrote the plain userland Mach-O, rc 0.
 #   machoknobs — (6.7.21's a40, static) src/main_x86_macho.cyr reads every knob src/main.cyr reads and
 #              src/main_aarch64_macho.cyr every knob src/main_aarch64.cyr reads (derived), --pie too;
-#              the format knobs, CYRIUS_PROF and CYRIUS_DEBUG_PHASES exempt by name (see the block).
+#              exempt by name only the knob selecting the fork's own format (CYRIUS_MACHO / CYRIUS_MACHO_ARM),
+#              CYRIUS_PROF and CYRIUS_DEBUG_PHASES (see the block). Through 6.7.21's a40 every format knob was
+#              exempt, and the x86 Mach-O compiler read none of them.
+#   machofmt — (6.7.21's a42, static) the x86 Mach-O compiler, whose format is fixed, refuses before
+#              PREPROCESS what its twin `CYRIUS_MACHO=1 cycc` refuses: CYRIUS_MACHO_ARM=1 with the twin's
+#              "requires the aarch64 backend" naming this compiler, then CYRIUS_TARGET_WIN / _EFI / _AGNOS
+#              through `_x86_formats_exclusive` with its fixed format (2), named first as "the x86_64 Mach-O
+#              output" (src/backend/x86/fixup.cyr). It read none of them and wrote its plain x86_64 Mach-O,
+#              rc 0. The arm64 macOS compiler's twin refuses none of them (it reads none): the plain image on
+#              both. HARDWARE: ach / ecb, the formats section's note — and cross-os-selfhost.sh's FMT rows.
 #   bounds   — (6.7.8, C2-7) every runnable fork decides the bounds-checked mode the same way (the
 #              shared PREPROCESS's `_bnd_setup`): the CYRIUS_BOUNDS predefine, observed through an
 #              `#ifdef CYRIUS_BOUNDS` arm that names an undeclared marker (rc 1 naming it = on, rc
@@ -155,6 +165,22 @@
 #                                                      -> RED "kernel-macho x86 / win_host / cycc.exe_wine" x the three
 #                                                         CYRIUS_KERNEL=1 rows each (rc 0, an 81,920 B Mach-O) +
 #                                                         "machoknobs: src/main.cyr passes 6 knob name(s) (floor 7)"
+#   (6.7.21, a42) main_x86_macho.cyr's CYRIUS_MACHO_ARM refusal deleted
+#                                                      -> RED "machoknobs: src/main_x86_macho.cyr ... CYRIUS_MACHO_ARM"
+#                                                         + "machofmt: ... CYRIUS_MACHO_ARM(read)"
+#   (6.7.21, a42) its `_x86_formats_exclusive` call's CYRIUS_TARGET_WIN (or _EFI, or _AGNOS) read replaced by 0,
+#   one at a time                                      -> RED "machoknobs: ... CYRIUS_TARGET_WIN" (_EFI / _AGNOS)
+#                                                         + "machofmt: ... _x86_formats_exclusive(WIN,EFI,2,AGNOS)"
+#   (6.7.21, a42) the call deleted                     -> RED those two + "formats: 2 fork(s) read two format families
+#                                                         (floor 3 ...)"
+#   (6.7.21, a42) the call moved after PREPROCESS(S)   -> RED "machofmt: ... order(MACHO_ARM 160 < formats 179 <
+#                                                         PREPROCESS 178)"
+#   (6.7.21, a42) the CYRIUS_MACHO_ARM line's length 168 -> 100
+#                                                      -> RED "machofmt: ... CYRIUS_MACHO_ARM(writes 100 of the line's
+#                                                         168 bytes)"
+#   (6.7.21, a42) fixup.cyr's `macho == 2` naming line deleted / its count back to `macho == 1`
+#                                                      -> RED "machofmt: ... fixup(names the x86_64 Mach-O output
+#                                                         first)" / "... fixup(counts macho 2)"
 #   (6.7.8) `_bnd_setup` not called from PREPROCESS   -> RED "bounds <every fork> env1 / line / env2"
 #   (6.7.10) `_cov_setup` not called from PREPROCESS  -> RED "coverage <every fork> env1 / nofile / env2"
 set -u
@@ -220,24 +246,27 @@ done
 # src/main_x86_macho.cyr is `CYRIUS_MACHO=1 cycc` built to run on an Intel Mac, src/main_aarch64_macho.cyr
 # `CYRIUS_MACHO_ARM=1 cycc_aarch64` built to run on Apple Silicon: every CYRIUS_* name the twin's driver
 # (src/main.cyr, src/main_aarch64.cyr) passes to `_env_var_is_1` / `_env_var_is_0` / `_read_env` /
-# `_env_decimal` is passed to one of them in the fork (derived, floor 7 / 4 names; the shared readers
+# `_env_decimal` is passed to one of them in the fork (derived, floor 11 / 4 names; the shared readers
 # `_x86_regalloc_knobs` / `_x86_ir_*` are the x86knobs rows above), and the arm64 fork reads --pie (bit 32 of
-# the Darwin argv scan). Exempt by name: the format knobs (CYRIUS_TARGET_WIN / _EFI /
-# _AGNOS, CYRIUS_MACHO, CYRIUS_MACHO_ARM — the fork's format is fixed: Mach-O), CYRIUS_PROF (main.cyr's
-# stderr phase timings) and CYRIUS_DEBUG_PHASES (main_aarch64.cyr's stderr phase line) — no byte of an image.
+# the Darwin argv scan). Exempt by name: the knob that selects the fork's own format (CYRIUS_MACHO on the x86
+# fork, CYRIUS_MACHO_ARM on the arm64 one — fixed: Mach-O), CYRIUS_PROF (main.cyr's stderr phase timings) and
+# CYRIUS_DEBUG_PHASES (main_aarch64.cyr's stderr phase line) — no byte of an image. The other format knobs are
+# read: the x86 fork refuses each as its twin does (6.7.21's a42; the machofmt row below), and a format knob
+# main_aarch64.cyr ever reads is one main_aarch64_macho.cyr must read (today it reads none but its own).
 # Neither fork read CYRIUS_KERNEL / CYRIUS_KERNEL_BASE (nor the x86 one CYRIUS_ELF64_KERNEL): asked for a
 # kernel image, each wrote the plain userland Mach-O, rc 0, where the twin refuses `kernel;` for Mach-O
-# (rc 1) and both forks refused a `kernel;` source. The forks run only on a Mac: their rows are the ach /
-# ecb measurement in the kernel section's note below.
-for pair in "src/main.cyr|src/main_x86_macho.cyr|7" "src/main_aarch64.cyr|src/main_aarch64_macho.cyr|4"; do
-    twin=${pair%%|*}; rest=${pair#*|}; f=${rest%%|*}; floor=${rest#*|}
+# (rc 1) and both forks refused a `kernel;` source; the x86 one read no format knob either (a42). The forks
+# run only on a Mac: their rows are the ach / ecb measurements in the kernel and formats sections' notes.
+for pair in "src/main.cyr|src/main_x86_macho.cyr|11|CYRIUS_MACHO" "src/main_aarch64.cyr|src/main_aarch64_macho.cyr|4|CYRIUS_MACHO_ARM"; do
+    twin=${pair%%|*}; rest=${pair#*|}; f=${rest%%|*}; rest=${rest#*|}; floor=${rest%%|*}; own=${rest#*|}
     rows=$((rows + 1))
     sed 's/#.*//' "$f" > "$T/mk.code"
     sed 's/#.*//' "$twin" | grep -oE '(_env_var_is_[01]|_read_env|_env_decimal)\("CYRIUS_[A-Z0-9_]+"' \
         | sed -E 's/.*\("//; s/"$//' | sort -u > "$T/mk.names"
     miss=""; n=0
     while read -r k; do
-        case $k in CYRIUS_TARGET_WIN|CYRIUS_TARGET_EFI|CYRIUS_TARGET_AGNOS|CYRIUS_MACHO|CYRIUS_MACHO_ARM|CYRIUS_PROF|CYRIUS_DEBUG_PHASES) continue ;; esac
+        [ "$k" = "$own" ] && continue
+        case $k in CYRIUS_PROF|CYRIUS_DEBUG_PHASES) continue ;; esac
         n=$((n + 1))
         grep -qE "(_env_var_is_[01]|_read_env|_env_decimal)\(\"$k\"" "$T/mk.code" || miss="$miss $k"
     done < "$T/mk.names"
@@ -247,6 +276,44 @@ for pair in "src/main.cyr|src/main_x86_macho.cyr|7" "src/main_aarch64.cyr|src/ma
     [ "$n" -ge "$floor" ] || bad "machoknobs: $twin passes $n knob name(s) to the env readers (floor $floor) — the extraction is stale"
     [ -z "$miss" ] || bad "machoknobs: $f does not read what $twin reads:$miss"
 done
+
+# ── static: the x86_64 macOS compiler refuses the format knobs its twin refuses (6.7.21's a42) ──
+# `CYRIUS_MACHO=1 cycc` refuses CYRIUS_MACHO_ARM=1 (the x86 backend has no arm64 emitter) and a PE or agnos
+# format beside its Mach-O (`_x86_formats_exclusive`), before the compile. src/main_x86_macho.cyr, whose
+# format is fixed, reads each before PREPROCESS, where src/main.cyr reads it, and refuses it, rc 1, no
+# output: CYRIUS_MACHO_ARM=1 first, with the twin's "requires the aarch64 backend" naming this compiler (its
+# SYS_WRITE length the literal's), then CYRIUS_TARGET_WIN / _EFI / _AGNOS through `_x86_formats_exclusive`
+# with the fixed format (2), which src/backend/x86/fixup.cyr counts and names first, as "the x86_64 Mach-O
+# output" — never a CYRIUS_MACHO=1 the user did not set. It read none of them and wrote its plain Mach-O,
+# rc 0. (The arm64 macOS compiler's twin `CYRIUS_MACHO_ARM=1 cycc_aarch64` reads no PE / agnos /
+# CYRIUS_MACHO knob, so its answer is the plain image on both: the machoknobs row above derives that.)
+# The fork runs only on a Mac: HARDWARE, the formats section's note below.
+rows=$((rows + 1))
+sed 's/#.*//' src/main_x86_macho.cyr > "$T/mf.code"
+lp=$(grep -n '^PREPROCESS(S);' "$T/mf.code" | head -1 | cut -d: -f1)
+la=$(grep -nF 'if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {' "$T/mf.code" | head -1 | cut -d: -f1)
+lf=$(grep -nF 'if (_x86_formats_exclusive(_env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), 2, _env_var_is_1("CYRIUS_TARGET_AGNOS")) == 1) { syscall(SYS_EXIT, 1); }' "$T/mf.code" | head -1 | cut -d: -f1)
+miss=""
+[ -n "$lp" ] || miss="$miss PREPROCESS(S)"
+[ -n "$la" ] || miss="$miss CYRIUS_MACHO_ARM(read)"
+[ -n "$lf" ] || miss="$miss _x86_formats_exclusive(WIN,EFI,2,AGNOS)"
+if [ -n "$la" ]; then
+    wl=$(sed -n "$((la + 1))p" "$T/mf.code")
+    lit=${wl#*\"}; lit=${lit%\"*}; num=${wl##*, }; num=${num%%)*}
+    blen=$(printf '%s' "$lit" | sed 's/\\n/N/g' | wc -c | tr -d ' ')
+    case $wl in *'syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this is the x86_64 macOS cycc'*) ;; *) miss="$miss CYRIUS_MACHO_ARM(its line)" ;; esac
+    [ "$blen" = "$num" ] || miss="$miss CYRIUS_MACHO_ARM(writes $num of the line's $blen bytes)"
+    sed -n "$((la + 2))p" "$T/mf.code" | grep -qF 'syscall(SYS_EXIT, 1);' || miss="$miss CYRIUS_MACHO_ARM(exit 1)"
+fi
+if [ -n "$lp" ] && [ -n "$la" ] && [ -n "$lf" ]; then
+    { [ "$la" -lt "$lf" ] && [ "$lf" -lt "$lp" ]; } || miss="$miss order(MACHO_ARM $la < formats $lf < PREPROCESS $lp)"
+fi
+sed 's/#.*//' src/backend/x86/fixup.cyr | awk '/^fn _x86_formats_exclusive\(/,/^}/' > "$T/mf.fn"
+grep -qF 'if (macho != 0) { n = n + 1; }' "$T/mf.fn" || miss="$miss fixup(counts macho 2)"
+l2=$(grep -nF 'if (macho == 2) { k = _x86_fmt_name(k, n, "the x86_64 Mach-O output", 24); }' "$T/mf.fn" | head -1 | cut -d: -f1)
+le=$(grep -nF 'if (efi == 1) { k = _x86_fmt_name(' "$T/mf.fn" | head -1 | cut -d: -f1)
+{ [ -n "$l2" ] && [ -n "$le" ] && [ "$l2" -lt "$le" ]; } || miss="$miss fixup(names the x86_64 Mach-O output first)"
+[ -z "$miss" ] || bad "machofmt: src/main_x86_macho.cyr does not refuse the format knobs CYRIUS_MACHO=1 cycc refuses:$miss"
 
 # ── build the runnable forks ────────────────────────────────────────────────────────────
 mk() {   # $1 = out, $2 = source, $3 = compiler, $4.. = env
@@ -450,8 +517,9 @@ done
 # Static: a fork that reads knobs of two or more format families — PE (CYRIUS_TARGET_WIN /
 # CYRIUS_TARGET_EFI), Mach-O (CYRIUS_MACHO / CYRIUS_MACHO_ARM), agnos (CYRIUS_TARGET_AGNOS) — calls
 # the refusal (`_x86_formats_exclusive`, src/backend/x86/fixup.cyr; a non-x86 fork would need its own
-# `*_formats_exclusive`). At 6.7.21 that is src/main.cyr and src/main_win.cyr; every other fork reads
-# one family at most (main_aarch64.cyr and main_aarch64_native.cyr CYRIUS_MACHO_ARM) or none.
+# `*_formats_exclusive`). At 6.7.21 that is src/main.cyr, src/main_win.cyr and src/main_x86_macho.cyr (its
+# own Mach-O fixed: a PE or agnos knob beside it is the pair — 6.7.21's a42, the machofmt row); every other
+# fork reads one family at most (main_aarch64.cyr and main_aarch64_native.cyr CYRIUS_MACHO_ARM) or none.
 nfam=0
 for f in src/main*.cyr; do
     sed 's/#.*//' "$f" > "$T/fm.code"
@@ -463,7 +531,23 @@ for f in src/main*.cyr; do
     nfam=$((nfam + 1)); rows=$((rows + 1))
     grep -q '_formats_exclusive(' "$T/fm.code" || bad "formats: $f reads $fams format families' knobs and never refuses two named at once (_formats_exclusive)"
 done
-[ "$nfam" -ge 2 ] || { rows=$((rows + 1)); bad "formats: $nfam fork(s) read two format families (floor 2: src/main.cyr, src/main_win.cyr) — the extraction is stale"; }
+[ "$nfam" -ge 3 ] || { rows=$((rows + 1)); bad "formats: $nfam fork(s) read two format families (floor 3: src/main.cyr, src/main_win.cyr, src/main_x86_macho.cyr) — the extraction is stale"; }
+# HARDWARE (6.7.21's a42, KN5) — the macOS compilers run only on a Mac. On ach (real Intel macOS) the x86_64
+# one built from this tree (cross == native == native2, 2,228,224 B) gives `CYRIUS_MACHO=1 cycc`'s answer in
+# 38 of 38 compiles, 2 probes (`var x = 1;`, a stdlib program) x 19 environments: CYRIUS_TARGET_WIN=1,
+# _EFI=1, _AGNOS=1, WIN + EFI (one PE: EFI's), each with AGNOS and all three, WIN + CYRIUS_PIE=1, WIN +
+# CYRIUS_KERNEL=1 — rc 1, 0 B, stderr exactly the one line naming "the x86_64 Mach-O output" (e.g. "error:
+# the x86_64 Mach-O output and CYRIUS_TARGET_WIN=1 select two emit targets; set one"); CYRIUS_MACHO_ARM=1,
+# alone and beside CYRIUS_TARGET_WIN=1 — rc 1, 0 B, "error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend;
+# this is the x86_64 macOS cycc (x86_64 Mach-O only). Use cycc on an Apple Silicon Mac, or cycc_aarch64 on
+# Linux."; none, WIN=0, EFI=0, AGNOS=0, MACHO_ARM=0, WIN=yes, CYRIUS_MACHO=1, WIN=0 + MACHO=1 — the twin's
+# image and stderr byte for byte (the stdlib program's runs: rc 0). `--version` and `--emit-js` still answer
+# under CYRIUS_TARGET_WIN=1. The 6.7.20-shaped compiler wrote its plain image, rc 0, in every refused row but
+# KERNEL's (a40's line). On ecb (real Apple Silicon) the arm64 one (cross == native == native2) gives
+# `CYRIUS_MACHO_ARM=1 cycc_aarch64`'s answer in the same 38: the twin reads no PE / agnos / CYRIUS_MACHO knob,
+# so each leaves the plain image (WIN + KERNEL: a40's arm64 line). Live rows at every release gate:
+# scripts/cross-os-selfhost.sh's ach leg (FMT_FAIL: each refusal, its exact line, no output) and ecb leg
+# (FMT_FAIL: the four foreign knobs leave the plain image).
 # The x86 forks: every pair, the PE named by both of its knobs, and all three — rc 1, no output, stderr
 # exactly the one line (the PE named by CYRIUS_TARGET_EFI=1 when it is set). Controls, each fork: the
 # UEFI PE named by both PE knobs is CYRIUS_TARGET_EFI=1's image, and CYRIUS_TARGET_WIN=0 names no
@@ -514,12 +598,15 @@ done
 # (after the formats rows: it reads their hc.cyr and fv.ts)
 # Static: a fork that reads CYRIUS_TARGET_WIN / CYRIUS_TARGET_EFI (it can write a PE) and sets `_pie_mode`
 # calls `_x86_pe_pie_refused` (floor 2: src/main.cyr, src/main_win.cyr); a fork that sets `_pie_mode` and
-# reads neither writes no PE (the aarch64 forks, the x86 Mach-O compiler: ELF / Mach-O only).
+# reads neither writes no PE (the aarch64 forks: ELF / Mach-O only), nor does one that reads them only to
+# refuse them beside its fixed format (the x86 Mach-O compiler, `_x86_formats_exclusive(..., 2, ...)`:
+# 6.7.21's a42, the machofmt row).
 npe=0
 for f in src/main*.cyr; do
     sed 's/#.*//' "$f" > "$T/pp.code"
     grep -q '_pie_mode = 1' "$T/pp.code" || continue
     grep -qE '(_env_var_is_[01]|_read_env)\("CYRIUS_TARGET_(WIN|EFI)"' "$T/pp.code" || continue
+    grep -qE '_x86_formats_exclusive\(.*, 2, ' "$T/pp.code" && continue
     npe=$((npe + 1)); rows=$((rows + 1))
     grep -q '_x86_pe_pie_refused(' "$T/pp.code" || bad "pepie: $f can write a PE and reads PIE, and never refuses the two together (_x86_pe_pie_refused)"
 done
@@ -692,5 +779,5 @@ done
 [ -f "$T/red" ] && fail=$((fail + $(wc -l < "$T/red")))
 
 if [ "$fail" -ne 0 ]; then echo "FAIL fork_flag_parity: $fail of $rows row(s) red"; exit 1; fi
-echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs; the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
+echo "PASS fork_flag_parity: $rows rows — --strict (a public fn in two files refused) and --syntax-only honoured on every runnable fork; the count knobs read their leading digits on the x86 forks; --pie / CYRIUS_PIE on the x86 forks' ELF mode and the aarch64 compilers; aarch64 CYRIUS_KERNEL(_BASE); CYRIUS_KERNEL=1 refused for Mach-O as a \`kernel;\` source is, and the Mach-O compilers read their twin's knobs (the x86 one refusing the format knobs its twin refuses); the native and x86 forks refuse CYRIUS_MACHO_ARM (x86: before the compile); the x86 forks refuse two output formats named at once and PIE beside a PE output; CYRIUS_BOUNDS / #bounds and CYRIUS_COVERAGE decided alike on every runnable fork"
 exit 0

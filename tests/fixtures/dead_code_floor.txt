@@ -79,8 +79,6 @@ _wpjs_grow a64 a64m a64n cx
 _wpnr_add a64 a64m a64n cx
 _wpnr_grow a64 a64m a64n cx
 _x86_efi_main_call x86m
-_x86_fmt_name x86m
-_x86_formats_exclusive x86m
 _x86_pe_pie_refused x86m
 ir_apply_lase a64 a64m a64n cx
 ir_bb_new a64 a64m a64n cx

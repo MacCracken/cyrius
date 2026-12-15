@@ -152,6 +152,16 @@ _init_cyrius_lib();
 PP_PREDEFINE(S, "CYRIUS_ARCH_X86");
 # CYRIUS_POISON (the allocator poison mode) is read once, in the shared PREPROCESS:
 # src/frontend/parse/cov.cyr `_poison_setup`. CHANGELOG [6.7.11]
+# The output-format knobs `CYRIUS_MACHO=1 cycc` refuses, refused here where src/main.cyr reads them, before
+# the compile, rc 1, no output: CYRIUS_MACHO_ARM=1 (no arm64 emitter on the x86 backend) first, then a PE
+# (CYRIUS_TARGET_WIN=1 / CYRIUS_TARGET_EFI=1) or agnos (CYRIUS_TARGET_AGNOS=1) format beside this compiler's
+# own, the x86_64 Mach-O (`_x86_formats_exclusive`'s fixed format, 2). This fork read none of them and wrote
+# its plain Mach-O, rc 0 (6.7.21's a42). CHANGELOG [6.7.21]
+if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {
+    syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this is the x86_64 macOS cycc (x86_64 Mach-O only). Use cycc on an Apple Silicon Mac, or cycc_aarch64 on Linux.\n", 168);
+    syscall(SYS_EXIT, 1);
+}
+if (_x86_formats_exclusive(_env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), 2, _env_var_is_1("CYRIUS_TARGET_AGNOS")) == 1) { syscall(SYS_EXIT, 1); }
 # Dedicated x86 Mach-O compiler — always a Mach-O build. Predefine
 # CYRIUS_TARGET_MACOS so compiled programs get the macОS stdlib dispatch
 # (alloc_macos, syscalls_macos, _read_env's macOS branch). Hardcoded,
