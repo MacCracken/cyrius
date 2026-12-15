@@ -16,14 +16,14 @@
 # still readable afterwards, which is asserted. That row is Linux-only (x86_64 and aarch64): Darwin
 # ACCEPTS a range past the address space and returns 0 (measured on ecb and ach, 6.6.20), and
 # VirtualFree(MEM_RELEASE) takes no length at all, so neither can be made to refuse this way. The
-# reporting is the same `_fl_unmap` on every target. The real-block row runs on every POSIX host;
-# on PE it waits on the VirtualFree route (munmap returned -38 there until 6.6.20).
+# reporting is the same `_fl_unmap` on every target. The real-block rows run on every POSIX host
+# and on PE (the VirtualFree route, 6.6.20; munmap returned -38 there before it). agnos and cx are
+# a named SKIP. CHANGELOG [6.7.21]
 include "lib/freelist.cyr"
 include "lib/mmap.cyr"
 include "lib/assert.cyr"
 
 fn main(): i64 {
-    #ifndef CYRIUS_TARGET_WIN
     #ifndef CYRIUS_TARGET_AGNOS
     #ifndef CYRIUS_TARGET_CX
     test_group("6.6.20 — fl_free of a real large block releases it: 0");
@@ -76,8 +76,12 @@ fn main(): i64 {
     #endif
     #endif
     #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    assert_skip("agnos: fl_free's large-block unmap (no host in the release gate runs this target)");
     #endif
-    assert_eq(1, 1, "freelist unmap-failure probe completed");
+    #ifdef CYRIUS_TARGET_CX
+    assert_skip("cx: fl_free's large-block unmap (cxvm cannot map guest memory, so fl_alloc's large path answers 0)");
+    #endif
     var rc = assert_summary();
     return rc;
 }

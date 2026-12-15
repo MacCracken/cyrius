@@ -12,7 +12,12 @@
 # atomics.tcyr / alloc_thread_safe.tcyr (identical mutex logic via thread.cyr).
 # Here we verify single-threaded behaviour on the running target: mutex_new
 # yields a usable cell, and lock/unlock pairs release correctly (a second lock
-# after unlock would block forever if release were broken).
+# after unlock would block forever if release were broken). The lock word is the
+# evidence: 0 when free, non-zero while held where the lock is real (Linux and
+# macOS 1, a Windows SRWLOCK its lock bit), 0 again once released. agnos and cx
+# run one thread: their lock is a no-op that never touches the word (a skip row).
+# mutex_lock / mutex_unlock return 0 on every backend by construction, so their
+# returns are not a check (6.7.21's review: an OR of them read 0 whatever the lock did).
 
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -23,18 +28,35 @@ include "lib/syscalls.cyr"
 include "lib/atomic.cyr"
 include "lib/sync.cyr"
 
+# 1 where mutex_lock takes the word (Linux, macOS, Windows); 0 on the no-op backends.
+var _sync_lock_is_real = 1;
+#ifdef CYRIUS_TARGET_AGNOS
+_sync_lock_is_real = 0;
+#endif
+#ifdef CYRIUS_TARGET_CX
+_sync_lock_is_real = 0;
+#endif
+
 fn test_mutex_basic() {
     test_group("portable mutex new/lock/unlock");
     var m = mutex_new();
     assert_nonnull(m, "mutex_new returns a non-null cell");
+    assert_eq(load64(m), 0, "a new mutex's lock word reads 0 (free)");
 
     # Two sequential lock/unlock cycles: the second lock can only be taken if
     # the first unlock actually released — otherwise this deadlocks (test hang).
     mutex_lock(m);
+    var held = load64(m);
     mutex_unlock(m);
+    if (_sync_lock_is_real == 1) {
+        assert_neq(held, 0, "while held the lock word is non-zero (taken)");
+    } else {
+        assert_skip("the mutex is a no-op on this target (one thread, no contender): the word is never taken");
+    }
+    assert_eq(load64(m), 0, "after the first unlock the lock word reads 0 (released)");
     mutex_lock(m);
     mutex_unlock(m);
-    assert(1, "two sequential lock/unlock cycles completed (release works)");
+    assert_eq(load64(m), 0, "after the second lock/unlock the lock word reads 0 (released)");
 
     # Tight loop to exercise the acquire/release fast-path many times.
     var i = 0;
@@ -44,7 +66,7 @@ fn test_mutex_basic() {
         i = i + 1;
         mutex_unlock(m);
     }
-    assert_eq(i, n, "1000 lock/unlock cycles completed");
+    assert_eq(load64(m), 0, "after 1000 lock/unlock cycles the lock word reads 0 (released)");
 }
 
 fn main() {

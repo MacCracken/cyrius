@@ -63,27 +63,20 @@ fn _fuzz_run_one(path, passcnt_ptr, failcnt_ptr, found_ptr): i64 {
     return 1;
 }
 
-# A fresh, empty capture file for run_binary_timed's `_run_stdout_to` (the child only opens it),
-# or 0 after naming why it could not be made.
-fn _fuzz_cap_new(name): i64 {
-    var cap = _cbt_tmpfile(name);
-    sys_unlink(cap);
-    var fd = sys_open(cap, O_WRONLY | O_CREAT | O_EXCL, 0x180);
-    if (fd < 0) { _err_ctx("cyrius fuzz --poison=ab cannot capture a leg's output", cap); return 0; }
-    sys_close(fd);
-    return cap;
-}
-
-# Run one capture leg: the binary's stdout into a fresh capture. Answers the exit code and leaves
-# the capture's path in `_fuzz_leg_cap` (0 when it could not be made: the leg counts as exit 126).
-var _fuzz_leg_cap = 0;
-fn _fuzz_leg(bin, name): i64 {
-    _fuzz_leg_cap = _fuzz_cap_new(name);
-    if (_fuzz_leg_cap == 0) { sys_unlink(bin); return 126; }
-    _run_stdout_to = _fuzz_leg_cap;
+# Run one capture leg: the binary's stdout captured (`_run_capture`, cbt/build.cyr — a pipe on a
+# POSIX host since 6.7.21). Answers the exit code and leaves the output in `_fuzz_leg_buf` /
+# `_fuzz_leg_len`, and in `_fuzz_leg_err` why it could not be held whole (0 when it was).
+var _fuzz_leg_buf = 0;
+var _fuzz_leg_len = 0;
+var _fuzz_leg_err = 0;
+fn _fuzz_leg(bin): i64 {
+    _run_capture = 1;
     var ec = run_binary_timed(bin, _run_timeout_ms(), 0);
-    _run_stdout_to = 0;
+    _run_capture = 0;
     sys_unlink(bin);
+    _fuzz_leg_buf = _run_cap_buf;
+    _fuzz_leg_len = _run_cap_len;
+    _fuzz_leg_err = _run_cap_err;
     return ec;
 }
 
@@ -116,18 +109,14 @@ fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
         return 1;
     }
     sys_unlink(errb);
-    var ea = _fuzz_leg(bin_a, "fuzz_outa");
-    var cap_a = _fuzz_leg_cap;
-    var eb = _fuzz_leg(bin_b, "fuzz_outb");
-    var cap_b = _fuzz_leg_cap;
-    var na = 0;
-    var nb = 0;
-    var ba = 0;
-    var bb = 0;
-    if (cap_a != 0) { ba = file_read_whole(cap_a, &na); sys_unlink(cap_a); }
-    if (cap_b != 0) { bb = file_read_whole(cap_b, &nb); sys_unlink(cap_b); }
-    if (ba == 0) { na = 0; }
-    if (bb == 0) { nb = 0; }
+    var ea = _fuzz_leg(bin_a);
+    var ba = _fuzz_leg_buf;
+    var na = _fuzz_leg_len;
+    var erra = _fuzz_leg_err;
+    var eb = _fuzz_leg(bin_b);
+    var bb = _fuzz_leg_buf;
+    var nb = _fuzz_leg_len;
+    var errb_cap = _fuzz_leg_err;
     var diff = 0 - 1;
     var k = 0;
     while (diff < 0 && k < na && k < nb) {
@@ -136,7 +125,14 @@ fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
     }
     if (diff < 0 && na != nb) { diff = k; }
     var ok = 0;
-    if (ea != 0 || eb != 0) {
+    # 6.7.21: a leg whose output could not be held whole compares nothing — FAIL, by name.
+    if (erra != 0 || errb_cap != 0) {
+        _ow("FAIL (");
+        if (erra != 0) { _ow("the A leg: "); _ow(erra); }
+        if (erra != 0 && errb_cap != 0) { _ow("; "); }
+        if (errb_cap != 0) { _ow("the B leg: "); _ow(errb_cap); }
+        println(")");
+    } elif (ea != 0 || eb != 0) {
         _ow("FAIL (A exit ");
         fmt_int_fd(STDOUT_FD, ea);
         _ow(", B exit ");
@@ -150,9 +146,16 @@ fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
         println("PASS");
         ok = 1;
     }
+    # 6.7.21: A's echo is checked as `cyrius test`'s is (`_test_echo`) — a leg that would pass with
+    # its output lost (a full disk, a closed pipe) FAILS by name. CHANGELOG [6.7.21]
+    var echoed = 1;
     if (na > 0) {
-        sys_write(STDOUT_FD, ba, na);
-        if (load8(ba + na - 1) != 10) { _ow("\n"); }
+        echoed = _test_echo(ba, na);
+        if (echoed == 1 && load8(ba + na - 1) != 10) { echoed = _test_echo("\n", 1); }
+    }
+    if (echoed == 0 && ok == 1) {
+        ok = 0;
+        _test_fail_capture(path, "its output could not be echoed whole: a write to stdout failed");
     }
     _fuzz_relay_capture(errf);
     if (ok == 1) { store64(passcnt_ptr, load64(passcnt_ptr) + 1); return 0; }

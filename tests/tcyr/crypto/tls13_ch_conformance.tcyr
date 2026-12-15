@@ -391,15 +391,8 @@ fn _kresp(n): i64 {
     return r;
 }
 
-# Print a wire row's SKIP: a SKIP is never read as coverage (Windows refuses socketpair).
-fn _skip(row): i64 {
-    var a = "  SKIP: ";
-    var b = " — socketpair refused on this target\n";
-    print(a, strlen(a));
-    print(row, strlen(row));
-    print(b, strlen(b));
-    return 0;
-}
+# A wire row this target cannot run is an assert_skip: counted apart, never read as coverage
+# (Windows refuses socketpair).
 
 alloc_init();
 
@@ -417,8 +410,7 @@ assert_eq(_alert(), TLS_AD_DECODE_ERROR, "T3: decode_error");
 test_group("W1: the refusal's alert reaches the wire (tls_native_accept)");
 var w = _w1();
 if (w == 0 - 999) {
-    assert_eq(1, 1, "W1: SKIP — socketpair refused on this target");
-    _skip("W1");
+    assert_skip("W1: socketpair refused on this target");
 } else {
     assert_eq(w, TLS_ERR_BAD_HANDSHAKE, "W1: accept refuses the ClientHello");
     assert_eq(G_W1, (TLS_ALERT_FATAL << 8) | TLS_AD_DECODE_ERROR,
@@ -443,8 +435,7 @@ while (tn <= 3) {
 test_group("W2: T5's refusal reaches the wire (tls_native_accept)");
 w = _wire13(_tail13(2));
 if (w == 0 - 999) {
-    assert_eq(1, 1, "W2: SKIP — socketpair refused on this target");
-    _skip("W2");
+    assert_skip("W2: socketpair refused on this target");
 } else {
     assert_eq(w, TLS_ERR_BAD_HANDSHAKE, "W2: accept refuses the ClientHello");
     assert_eq(G_W1, (TLS_ALERT_FATAL << 8) | TLS_AD_DECODE_ERROR,
@@ -490,8 +481,7 @@ test_group("W3: G1's refusal reaches the wire (tls_native_accept)");
 _ch13();
 w = _wire13(_dup(G_CHN, 0));
 if (w == 0 - 999) {
-    assert_eq(1, 1, "W3: SKIP — socketpair refused on this target");
-    _skip("W3");
+    assert_skip("W3: socketpair refused on this target");
 } else {
     assert_eq(w, TLS_ERR_HANDSHAKE_FAILED, "W3: accept refuses server_name twice");
     assert_eq(G_W1, (TLS_ALERT_FATAL << 8) | TLS_AD_ILLEGAL_PARAMETER,
@@ -526,8 +516,7 @@ while (en <= 5) {
 test_group("W4: E1's refusal reaches the wire (tls_native_accept)");
 w = _wire13(_cm13(1, 0 - 1));
 if (w == 0 - 999) {
-    assert_eq(1, 1, "W4: SKIP — socketpair refused on this target");
-    _skip("W4");
+    assert_skip("W4: socketpair refused on this target");
 } else {
     assert_eq(w, TLS_ERR_HANDSHAKE_FAILED, "W4: accept refuses [1]");
     assert_eq(G_W1, (TLS_ALERT_FATAL << 8) | TLS_AD_ILLEGAL_PARAMETER,

@@ -9,7 +9,7 @@
 # (argc 1), pipe (argc 2), nanosleep 35 (argc 3) and write (argc 4) through a `var` and checks
 # each against the literal / the bytes it moved. Runs on pi and ecb (the stubs) and on every
 # other host as the reference. Windows routes a variable number through EPE_SYSCALL_DYNAMIC and
-# spells none of these, so it passes trivially there.
+# spells none of these, so it is a named SKIP there (assert_skip; CHANGELOG [6.7.21]).
 # 6.7.12 — x86-macOS joins (XLAT-2: one stub per arity class, argc < 2 and argc >= 2, plus the
 # run-time fork / pipe fixup). Two rows are for its one hazard: x86 MOVES code after emitting it
 # (the per-fn NOP compaction runs whenever the register allocator takes a local), so a stub call
@@ -24,7 +24,9 @@ include "lib/assert.cyr"
 
 alloc_init();
 test_group("variable syscall numbers through the shared ESYSXLAT stubs");
-assert_eq(1, 1, "the file runs on every target");
+#ifdef CYRIUS_TARGET_WIN
+assert_skip("Windows: a variable number goes through EPE_SYSCALL_DYNAMIC, which spells none of these numbers");
+#endif
 
 #ifndef CYRIUS_TARGET_WIN
 var _nv_n = 0;

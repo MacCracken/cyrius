@@ -1016,8 +1016,7 @@ fn _btf_cmp_floor(): i64 {
 fn test_reported_floor_matches_an_independent_measurement() {
     test_group("the framework's floor is measured, not asserted");
     if (_btf_supported() == 0) {
-        println("    SKIP: this host's clock is too coarse for a ns-scale floor (measured tick over 100us, or a floor that measures 0) — axes 5, 6 and 0 still run");
-        assert_eq(1, 1, "SKIPPED on a coarse counter — measured, see _btf_supported");
+        assert_skip("a coarse counter (see _btf_supported): the floor against an independent measurement");
         return;
     }
     var agreed = _btf_retry(&_btf_cmp_floor, "the floor vs an independent measurement");
@@ -1058,7 +1057,7 @@ fn _btf_cmp_paths(): i64 {
 fn test_the_two_measurement_paths_agree() {
     test_group("bench_run and explicit batching measure the same op the same");
     if (_btf_supported() == 0) {
-        assert_eq(1, 1, "SKIPPED on a coarse counter — measured, see _btf_supported");
+        assert_skip("a coarse counter (measured, see _btf_supported): bench_run against the batched path");
         return;
     }
     var agreed = _btf_retry(&_btf_cmp_paths, "bench_run vs the batched path (a sub-floor op)");
@@ -1162,7 +1161,7 @@ fn test_measuring_n_fast_iterations_costs_far_less_than_n_clock_reads() {
 fn test_the_floor_is_subtracted_not_merely_known() {
     test_group("a sub-floor op reports far below the floor");
     if (_btf_supported() == 0) {
-        assert_eq(1, 1, "SKIPPED on a coarse counter — measured, see _btf_supported");
+        assert_skip("a coarse counter (measured, see _btf_supported): a sub-floor op against the floor");
         return;
     }
     var fl = bench_clock_overhead_ns();
@@ -1240,7 +1239,7 @@ fn _btf_cmp_slow(): i64 {
 fn test_a_slow_op_is_still_measured_accurately() {
     test_group("adaptive chunking did not cost slow-op accuracy");
     if (_btf_supported() == 0) {
-        assert_eq(1, 1, "SKIPPED on a coarse counter — measured, see _btf_supported");
+        assert_skip("a coarse counter (measured, see _btf_supported): a slow op's accuracy under adaptive chunking");
         return;
     }
     var sized = _btf_size_chunky();

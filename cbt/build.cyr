@@ -2353,17 +2353,158 @@ fn _run_sleep_ms(ms): i64 {
     #endif
 }
 
-# 6.6.11 (O3) — when non-zero, run_binary_timed sends the child's STDOUT to this path instead
-# of ours, so `cyrius test` can READ the assert summary it grades on (cmd_test echoes the capture
-# back). Opt-in and reset by the caller, like `_cc_stderr_to`. The caller CREATES the file, fresh
-# and empty (so an unwritable temp is named there, and nothing is ever truncated); the child only
-# opens it for writing, and a child that cannot exits 126 and the test fails — it never runs with
-# its output unseen. POSIX: dup2 in the child. Windows: cmd.exe
-# redirects it (`_win_run_timed`), the pattern `_win_compile_spawn` uses. CHANGELOG [6.6.11]
-var _run_stdout_to = 0;
+# Monotonic milliseconds for the batch deadline — lib/chrono.cyr's clock_now_ns arms for the
+# POSIX hosts, inlined as `_run_sleep_ms` inlines its sleep (chrono is not in the CLI's include
+# set): CLOCK_MONOTONIC on Linux (228 → 113 on aarch64 by ESYSXLAT), and on both Macs id 4, whose
+# route RETURNS the nanoseconds. 0 when the clock cannot be read (the caller counts its sleeps).
+# CHANGELOG [6.7.21]
+fn _run_now_ms(): i64 {
+    var ts[16];
+    store64(&ts, 0);
+    store64(&ts + 8, 0);
+    #ifdef CYRIUS_TARGET_MACOS
+    var ns = syscall(228, 4, &ts);
+    if (ns <= 0) { return 0; }
+    return ns / 1000000;
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    if (syscall(228, 1, &ts) != 0) { return 0; }
+    return load64(&ts) * 1000 + load64(&ts + 8) / 1000000;
+    #endif
+    return 0;
+}
+
+# 6.6.11 (O3) — `_run_capture = 1` makes run_binary_timed CAPTURE the child's stdout instead of
+# letting it reach ours, so `cyrius test` can READ the assert summary it grades on (cmd_test
+# echoes the capture back); fuzz --poison=ab's legs and coverage --exec's programs ask for it too.
+# Opt-in and reset by the caller, like `_cc_stderr_to`. After the call `_run_cap_buf` /
+# `_run_cap_len` hold what the child printed (NUL-terminated; 0 / 0 when it printed nothing), and
+# `_run_cap_err` is 0, or a cstr naming why the output could not be held whole — the caller
+# grades that run FAIL by name, never on its exit code.
+# ⛔ 6.7.21 (a14) — THROUGH A PIPE, NOT A TEMP FILE (POSIX hosts). The child's stdout was a file
+# in TMPDIR, and a write it made into a full temp (a quota, a size limit) failed; print / println
+# ignore a failed write, so the test exited 0 with its output cut at a line and was graded on that
+# — measured under `ulimit -f`: 655 of 2,001 lines, and "passed". A pipe write never fails for
+# space. The child's fd 1 is the write end; the wait loop reads the read end every slice (a child
+# that fills the pipe waits for that read, never for ever), and after the reap the rest is read
+# WITHOUT waiting for end-of-file: a wineserver or other helper the child started can hold the
+# write end open for seconds. The Windows host keeps cmd.exe's file redirect (`_win_run_timed`,
+# the pattern `_win_compile_spawn` uses), read back into the same buffer. CHANGELOG [6.7.21]
+var _run_capture = 0;
+var _run_cap_buf = 0;
+var _run_cap_len = 0;
+var _run_cap_err = 0;
+var _run_cap_size = 0;        # the buffer's capacity (it holds one byte more, for the NUL)
+var _run_cap_rfd = 0 - 1;     # the pipe's read end while a capture is in flight, else -1
+var _run_cap_wfd = 0 - 1;     # its write end, until the fork has handed it to the child
+var _run_cap_eof = 0;         # 1 once every write end has closed (or the pipe failed)
+
+# Start a run's capture state: an empty buffer, no error, no pipe (every run, captured or not).
+fn _run_cap_begin(): i64 {
+    _run_cap_buf = 0;
+    _run_cap_len = 0;
+    _run_cap_size = 0;
+    _run_cap_err = 0;
+    _run_cap_eof = 0;
+    _run_cap_rfd = 0 - 1;
+    _run_cap_wfd = 0 - 1;
+    return 0;
+}
+
+# A captured POSIX run's pipe, made just before the fork (so no other child the CLI starts — the
+# macOS codesign — inherits it). 0, or -1 with `_run_cap_err` set (the run does not start).
+fn _run_cap_pipe(): i64 {
+    if (_run_capture != 1) { return 0; }
+    var pfd[16];
+    if (sys_pipe(&pfd) < 0) {
+        _run_cap_err = "not run: no pipe could be made to capture its output";
+        return 0 - 1;
+    }
+    _run_cap_rfd = load32(&pfd);
+    _run_cap_wfd = load32(&pfd + 4);
+    return 0;
+}
+
+# Name why a capture could not be held whole: the first reason stands.
+fn _run_cap_fail(why): i64 {
+    if (_run_cap_err == 0) { _run_cap_err = why; }
+    return 0;
+}
+
+# 1 when the capture buffer has `min` bytes free (grown, doubling, when not), 0 when it could not
+# grow. On the bump heap a growth of the top block is in place.
+fn _run_cap_room(min): i64 {
+    if (_run_cap_size - _run_cap_len >= min) { return 1; }
+    var want = _run_cap_size * 2;
+    if (want < 4096) { want = 4096; }
+    while (want - _run_cap_len < min) { want = want * 2; }
+    var nb = 0;
+    if (_run_cap_buf == 0) { nb = alloc(want + 1); }
+    else { nb = realloc_via(default_alloc(), _run_cap_buf, _run_cap_size + 1, want + 1); }
+    if (nb == 0) { return 0; }
+    _run_cap_buf = nb;
+    _run_cap_size = want;
+    return 1;
+}
+
+# Read what the capture pipe holds now, never waiting for more: at most about `limit` bytes.
+# Answers the bytes read (0 when nothing was waiting, at end-of-file, or with no capture). Output
+# the buffer cannot hold is still read — and dropped, `_run_cap_err` naming it — so the child is
+# never left blocked on a full pipe.
+fn _run_cap_pump(limit): i64 {
+    if (_run_cap_rfd < 0 || _run_cap_eof == 1) { return 0; }
+    var moved = 0;
+    var sink[4096];
+    while (moved < limit && _run_cap_eof == 0) {
+        var pr = fd_wait_ready(_run_cap_rfd, 0, 0);
+        if (pr == 0) { return moved; }
+        if (pr < 0 && pr != 0 - 4) {
+            _run_cap_eof = 1;
+            _run_cap_fail("its output could not be held whole: polling the capture pipe failed");
+        }
+        if (pr == 1) {
+            var keep = 0;
+            if (_run_cap_err == 0) {
+                keep = _run_cap_room(1024);
+                if (keep == 0) { _run_cap_fail("its output could not be held whole: no memory for it"); }
+            }
+            var n = 0;
+            if (keep == 1) {
+                var room = _run_cap_size - _run_cap_len;
+                if (room > 1048576) { room = 1048576; }
+                n = sys_read(_run_cap_rfd, _run_cap_buf + _run_cap_len, room);
+            } else { n = sys_read(_run_cap_rfd, &sink, 4096); }
+            if (n == 0) { _run_cap_eof = 1; }
+            if (n > 0) {
+                if (keep == 1) { _run_cap_len = _run_cap_len + n; }
+                moved = moved + n;
+            }
+            if (n < 0 && n != 0 - 4) {
+                _run_cap_eof = 1;
+                _run_cap_fail("its output could not be held whole: a read of the capture pipe failed");
+            }
+        }
+    }
+    return moved;
+}
+
+# End a capture once the child is reaped (and its leftovers ended): read what is left without
+# waiting for end-of-file (bounded — a leftover writer cannot hold the run), close the pipe and
+# NUL-terminate the buffer.
+fn _run_cap_end(): i64 {
+    if (_run_cap_wfd >= 0) { sys_close(_run_cap_wfd); _run_cap_wfd = 0 - 1; }
+    if (_run_cap_rfd >= 0) {
+        _run_cap_pump(0x4000000);
+        sys_close(_run_cap_rfd);
+        _run_cap_rfd = 0 - 1;
+    }
+    if (_run_cap_buf != 0) { store8(_run_cap_buf + _run_cap_len, 0); }
+    return 0;
+}
 
 fn run_binary_timed(path, timeout_ms, args): i64 {
     _run_last_signal = 0;
+    _run_cap_begin();                     # 6.7.21: the capture (see `_run_capture`)
     #ifdef CYRIUS_TARGET_WIN
     return _win_run_timed(path, timeout_ms, args);
     #endif
@@ -2382,6 +2523,7 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
     # 6.6.10: a batch run (any deadline value but `cyrius run`'s 0) ends its whole tree.
     var batch = 0;
     if (timeout_ms != 0) { batch = 1; }
+    if (_run_cap_pipe() != 0) { return 126; }
     if (batch == 1) { _proc_subreap_begin(); }
     var pid = sys_fork();
     if (pid == 0) {
@@ -2405,6 +2547,12 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
         # time; the pi release-gate leg never built or ran the CLI.
         if (syscall(SYS_GETPPID) != ppid_before) { sys_exit(1); }
         #endif
+        # 6.7.21: a captured run's stdout is the pipe's write end (see `_run_capture`) — the
+        # qemu-aarch64 exec below and the direct one alike.
+        if (_run_cap_wfd >= 0) {
+            sys_close(_run_cap_rfd);
+            _cbt_redirect(_run_cap_wfd, 1);
+        }
         # Bug 1 (v6.0.66): qemu-aarch64 is the x86-Linux-host cross-run path for an
         # aarch64 TARGET. A native Mach-O host (Apple Silicon) has NO qemu-aarch64 and
         # runs its own arch directly; find_tools() forces _arch=AARCH64 on arm64-macOS,
@@ -2416,36 +2564,29 @@ fn run_binary_timed(path, timeout_ms, args): i64 {
         #ifndef CYRIUS_TARGET_MACOS
         #ifndef CYRIUS_ARCH_AARCH64
         if (_arch == ARCH_AARCH64) {
-            if (_run_stdout_to != 0) {
-                var qfd = sys_open(_run_stdout_to, O_WRONLY, 0);
-                if (qfd < 0) { sys_exit(126); }
-                _cbt_redirect(qfd, 1);
-            }
             var qav = _run_argv(path, args, "/usr/bin/qemu-aarch64");
             sys_execve("/usr/bin/qemu-aarch64", qav, renv);
             sys_exit(127);
         }
         #endif
         #endif
-        # 6.6.11: `cyrius test` reads the child's stdout (see `_run_stdout_to`).
-        if (_run_stdout_to != 0) {
-            var cfd = sys_open(_run_stdout_to, O_WRONLY, 0);
-            if (cfd < 0) { sys_exit(126); }
-            _cbt_redirect(cfd, 1);
-        }
         var nav = _run_argv(path, args, 0);
         sys_execve(path, nav, renv);
         sys_exit(127);
     }
     # A failed fork has no child to wait for — and `pid` is then -errno, which the waits and
     # the group kill below would read as "any child" / a real pid. Close the window and say so.
+    # 6.7.21: the parent drops the write end, so the child (and what it starts) holds the only ones.
+    if (_run_cap_wfd >= 0) { sys_close(_run_cap_wfd); _run_cap_wfd = 0 - 1; }
     if (pid < 0) {
         if (batch == 1) { _proc_subreap_end(); }
+        _run_cap_end();
         _err_ctx("failed to start", path);
         return 127;
     }
     var rc = _run_wait_timed(pid, timeout_ms);
     if (batch == 1) { _run_end_leftovers(pid); }
+    _run_cap_end();
     return rc;
     #endif
 }
@@ -2467,11 +2608,14 @@ fn _run_end_leftovers(pid): i64 {
 }
 
 # Wait for the batch/run child `pid` (see run_binary_timed): its exit code, 128+signal, 1 for
-# a failed wait, or _RUN_TIMEOUT_KILLED once the deadline has ended the child's tree.
+# a failed wait, or _RUN_TIMEOUT_KILLED once the deadline has ended the child's tree. A timeout
+# <= 0 is no deadline.
 fn _run_wait_timed(pid, timeout_ms): i64 {
     #ifndef CYRIUS_TARGET_WIN
     var status_buf[1];
-    if (timeout_ms <= 0) {
+    # 6.7.21: a captured run never blocks in waitpid — the child may be waiting for its pipe to
+    # be read — so with no deadline it takes the polled loop below too.
+    if (timeout_ms <= 0 && _run_cap_rfd < 0) {
         var status0 = _cbt_wait_status(pid, "the program");   # 6.6.20: -1 = no status to read
         if (status0 < 0) { return 1; }
         if (WIFEXITED(status0) == 1) { return WEXITSTATUS(status0); }
@@ -2483,7 +2627,8 @@ fn _run_wait_timed(pid, timeout_ms): i64 {
     }
     var waited = 0;
     var slice = 1;
-    while (waited < timeout_ms) {
+    var t0 = _run_now_ms();
+    while (timeout_ms <= 0 || waited < timeout_ms) {
         var w = sys_waitpid(pid, &status_buf, WNOHANG);
         if (w == pid) {
             var status = load32(&status_buf);
@@ -2508,8 +2653,18 @@ fn _run_wait_timed(pid, timeout_ms): i64 {
             proc_kill_tree(pid, &status_buf);
             return 1;
         }
-        _run_sleep_ms(slice);
-        waited = waited + slice;
+        # 6.7.21: a capture is read every slice, and while output flows the slice is 1 ms. The
+        # time waited is the monotonic clock's when it can be read, never less than the sleeps
+        # counted: reading a child that prints without pause costs more than its 1 ms sleeps, and
+        # counting only those let a 2 s deadline run 6.8 s (measured). CHANGELOG [6.7.21]
+        var s = slice;
+        if (_run_cap_pump(0x40000) > 0) { s = 1; }
+        _run_sleep_ms(s);
+        waited = waited + s;
+        if (t0 > 0) {
+            var tn = _run_now_ms();
+            if (tn > 0 && tn - t0 > waited) { waited = tn - t0; }
+        }
         if (waited >= 50)   { slice = 10; }
         if (waited >= 2000) { slice = 50; }
     }
@@ -2854,8 +3009,9 @@ fn _win_run_cx(vm, cyx): i64 {
 
 # 6.6.11 (O3) — `cmd /s /c ""<path>" > "<cap>""`: the program with its stdout redirected by
 # cmd.exe (Win32 has no dup2), the shape `_win_compile_spawn` uses; `/s` strips only the outer
-# quote pair, and cmd's exit status is the program's. Only `cyrius test` asks for it, with no
-# program arguments. The job and the deadline apply to cmd.exe and the program under it alike.
+# quote pair, and cmd's exit status is the program's. Only a captured run (`_run_capture`) asks
+# for it, with no program arguments. The job and the deadline apply to cmd.exe and the program
+# under it alike.
 fn _win_cmdline_cap(path, cap): i64 {
     if (_w_cmd_operand_ok(path, "the program") == 0) { return 0; }
     if (_w_cmd_operand_ok(cap, "the output capture") == 0) { return 0; }
@@ -2895,19 +3051,61 @@ fn _win_run_timed(path, timeout_ms, args): i64 {
         _win_setenv("CYRIUS_TEST_DIR", _tc_run_dir);
     }
     var wbuf = 0;
-    if (_run_stdout_to != 0) { wbuf = _win_cmdline_cap(path, _run_stdout_to); }
-    else { wbuf = _win_cmdline(path, args); }
-    if (wbuf == 0) { return 1; }
+    var wcap = 0;
+    if (_run_capture == 1) {
+        wcap = _win_cap_new();
+        if (wcap == 0) { return 126; }
+        wbuf = _win_cmdline_cap(path, wcap);
+        if (wbuf == 0) { _run_cap_err = "not run: its command line was refused, above"; }
+    } else { wbuf = _win_cmdline(path, args); }
+    if (wbuf == 0) {
+        if (wcap != 0) { sys_unlink(wcap); }
+        return 1;
+    }
     var pi[24];
     if (_win_create_process(wbuf, 0, 0, &pi) == 0) {
+        if (wcap != 0) { sys_unlink(wcap); }
         _err_ctx("failed to start", path);
         return 127;
     }
-    if (timeout_ms == 0) { return _win_wait_close(&pi); }
+    var ec = 0;
     var killed = 0;
-    var ec = _win_wait_tree(&pi, timeout_ms, &killed);
+    if (timeout_ms == 0) { ec = _win_wait_close(&pi); }
+    else { ec = _win_wait_tree(&pi, timeout_ms, &killed); }
+    if (wcap != 0) { _win_cap_read(wcap); }
     if (killed == 1) { return _RUN_TIMEOUT_KILLED; }
     return ec;
+}
+
+# The Windows capture file (`_run_capture`): a fresh, empty file in the private temp directory
+# that cmd.exe opens for the child's stdout (so an unwritable temp is named here and nothing is
+# ever truncated). Its path, or 0 with `_run_cap_err` set after naming it. CHANGELOG [6.7.21]
+fn _win_cap_new(): i64 {
+    var cap = _cbt_tmpfile("run_out");
+    sys_unlink(cap);
+    var fd = sys_open(cap, O_WRONLY | O_CREAT | O_EXCL, 0x180);
+    if (fd < 0) {
+        _err_ctx("cannot make the file that captures the program's output", cap);
+        _run_cap_err = "not run: its output could not be captured";
+        return 0;
+    }
+    sys_close(fd);
+    return cap;
+}
+
+# Read the Windows capture file back into `_run_cap_buf` / `_run_cap_len`, and remove it. A file
+# that cannot be read is `_run_cap_err`, never an empty output. CHANGELOG [6.7.21]
+fn _win_cap_read(cap): i64 {
+    var n = 0;
+    var b = file_read_whole(cap, &n);
+    sys_unlink(cap);
+    if (b == 0) {
+        if (n < 0) { _run_cap_fail("its output could not be held whole: the capture file could not be read back"); }
+        return 0;
+    }
+    _run_cap_buf = b;
+    _run_cap_len = n;
+    return 0;
 }
 
 # ── v6.6.6 — the REST of the fork sites (bite 9b) ───────────────────────────────────

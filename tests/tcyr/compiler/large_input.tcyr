@@ -59,7 +59,7 @@ include "lib/mabda.cyr"
 fn main() {
     alloc_init();
     test_group("large input (>256KB)");
-    assert(1, "compiled with >256KB raw input");
+    # The compile is the check: a cut input loses this fn and its summary, which every grader fails.
     var s = str_from("runtime ok");
     assert_eq(str_len(s), 10, "str_from works");
     return assert_summary();

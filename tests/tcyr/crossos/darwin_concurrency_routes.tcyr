@@ -51,9 +51,11 @@ fn main(): i64 {
     assert_neq(t, 0 - 78, "__ulock_wait reaches the Darwin kernel (not ENOSYS)");
     #endif
 
-    # Non-macOS hosts: nothing to assert. The file must still exit 0 there, because the
+    # Non-macOS hosts: a named SKIP, never a pass. The file must still exit 0 there, because the
     # crossos runner executes the whole directory on ecb, ach, cass AND pi.
-    assert_eq(1, 1, "darwin concurrency routes: probe completed");
+    #ifndef CYRIUS_TARGET_MACOS
+    assert_skip("not Darwin: __ulock_wait / __ulock_wake are Mach-O routes");
+    #endif
     var r = assert_summary();
     return r;
 }

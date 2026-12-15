@@ -102,13 +102,17 @@ for t in keccak sha1 fmt_i64_min thread_safety large_input chrono_datetime; do
     # 6.6.11: graded by the ONE tcyr rule, not the exit code alone — a miscompile that skips
     # or truncates the body (or prints `1 failed` and exits 0) must not read as correct. When
     # the source calls assert_summary(, the LAST `N passed, M failed` line must exist with
-    # N >= 1 and M == 0, and the exit code must be 0.
+    # N >= 1 and M == 0, and the exit code must be 0. 6.7.21: a summary of `0 passed, 0 failed,
+    # K skipped` (every row an assert_skip) is a SKIP — here, where each file is a row the gate
+    # needs run, a failure named as such (N counts real passes only).
     ec=0; timeout 90 "$D/$t.bin" > "$D/$t.out" 2>&1 || ec=$?
     sl=$(grep -E '^[0-9]+ passed, [0-9]+ failed' "$D/$t.out" | tail -1)
     np=$(printf '%s\n' "$sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
     nf=$(printf '%s\n' "$sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+    nk=$(printf '%s\n' "$sl" | sed -n 's/^[0-9][0-9]* passed, [0-9][0-9]* failed, \([0-9][0-9]*\) skipped.*/\1/p')
     v="ok"
     if [ "$ec" != 0 ]; then v="exit $ec"
+    elif [ "$np" = 0 ] && [ "$nf" = 0 ] && [ -n "$nk" ] && [ "$nk" -gt 0 ]; then v="SKIP (no real assertion on this host)"
     elif grep -q 'assert_summary(' "$src"; then
         if [ -z "$np" ] || [ -z "$nf" ]; then v="no assert summary"
         elif [ "$np" -lt 1 ]; then v="0 assertions"

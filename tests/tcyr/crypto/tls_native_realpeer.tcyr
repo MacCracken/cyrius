@@ -26,11 +26,18 @@ test_group("v6.0.81 live real-peer HTTPS smoke (Cloudflare 1.1.1.1:443)");
 # agnos has no BSD socket()/connect(fd, sockaddr)/setsockopt: its sockets go through net.cyr's
 # tcp_socket + sock_connect adapter (#47), which the portable tests use.
 # CHANGELOG [6.6.10]
-var _agnos_skip = "  SKIP (agnos): BSD socket()/connect()/setsockopt() are not agnos surface (net.cyr tcp_socket is)\n";
-sys_write(1, _agnos_skip, strlen(_agnos_skip));
+assert_skip("agnos: BSD socket() / connect() / setsockopt() are not agnos surface (net.cyr's tcp_socket is)");
+#endif
+#ifdef CYRIUS_TARGET_WIN
+# PE's raw BSD socket() / connect() decline (-38, lib/syscalls_windows.cyr): net.cyr's tcp_socket is
+# the Windows path. A named SKIP there, never "no network". CHANGELOG [6.7.21]
+assert_skip("PE: the raw BSD socket() / connect() surface declines (-38); net.cyr's tcp_socket is the Windows path");
 #endif
 #ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_WIN
 var fd = sys_socket(2, 1, 0);
+# The skips below name the network; a socket that did not open is a failure, not "no network".
+assert(fd >= 0, "sys_socket opens an AF_INET stream socket");
 var sa[16];
 var i = 0;
 while (i < 16) { store8(&sa + i, 0); i = i + 1; }
@@ -46,18 +53,19 @@ sys_setsockopt(fd, 1, 21, &tv, 16);   # SOL_SOCKET, SO_SNDTIMEO
 
 # This is a LIVE EXTERNAL smoke — it must never fail the suite on an
 # environment/network condition (no outbound 443, no DNS, no OS CA bundle, a
-# slow peer). So connect/handshake/read failures all SKIP; the ONLY hard
-# assertion is "if we got a response, it is a valid HTTP/1.1 status line" — the
-# meaningful check that exercises the real sovereign-TLS path when reachable.
+# slow peer). So connect/handshake/read failures are each an assert_skip (named,
+# counted apart, never a pass); the hard assertions are the socket above and "if
+# we got a response, it is a valid HTTP/1.1 status line" — the meaningful check
+# that exercises the real sovereign-TLS path when reachable.
 # (Handshake regressions are caught by the hermetic our↔our tests.)
 if (sys_connect(fd, &sa, 16) != 0) {
-    assert_eq(1, 1, "no outbound network to 1.1.1.1:443 — live smoke skipped");
+    assert_skip("no outbound network to 1.1.1.1:443: the live smoke");
 } else {
     tls_set_backend(TLS_BACKEND_NATIVE);
     # Native handshake + flight reassembly + verify_chain (OS trust store) + SNI.
     var ctx = tls_connect(fd, "one.one.one.one");
     if (ctx == 0) {
-        assert_eq(1, 1, "live handshake/verify unavailable in this env — skipped");
+        assert_skip("live handshake / verify unavailable in this environment");
     } else {
         var req = "GET / HTTP/1.1\r\nHost: one.one.one.one\r\nConnection: close\r\n\r\n";
         tls_write(ctx, req, strlen(req));
@@ -68,7 +76,7 @@ if (sys_connect(fd, &sa, 16) != 0) {
         # 0-return as a non-EOF — that caller-side workaround is gone.
         var n = tls_read(ctx, resp, 16384);
         if (n <= 0) {
-            assert_eq(1, 1, "live peer sent no response — skipped");
+            assert_skip("the live peer sent no response");
         } else {
             assert_eq(_tn_ct_eq(resp, "HTTP/1.1 ", 9), 1, "LIVE HTTPS: HTTP/1.1 response on FIRST native-TLS read (NST drained internally)");
         }
@@ -76,5 +84,6 @@ if (sys_connect(fd, &sa, 16) != 0) {
     }
 }
 
+#endif
 #endif
 var r = assert_summary();

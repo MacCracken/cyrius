@@ -640,6 +640,93 @@ done
 check "cyrius test <dir>: fine.tcyr RAN and passed" "yes" \
     "$(cat "$T/sum_dir.out" "$T/sum_dir.err" | grep -q '^1 passed, 0 failed' && echo yes || echo no)"
 
+# ── AXIS 10 — ⭐ a test that PRINTS without pause is still ended AT its deadline (6.7.21).
+# Its stdout is a pipe the runner reads every slice (cbt/build.cyr `_run_capture`), and while
+# output flows the slice is 1 ms. A loop pass that reads the pipe costs more than its 1 ms sleep,
+# so counting only the sleeps let the deadline run late — by how much depends on the box: a 5 s
+# deadline measured 6.0 s, 11.3 s and 15.0 s, a 2 s one 2.4 s to 6.8 s. The time waited is the
+# monotonic clock's now (5.02 s measured, under a load average of 25). FLOOR and CEILING in ms;
+# the runner's stdout (the echoed output, ~100 MB held) goes to /dev/null. MUTATION: `_run_now_ms`
+# answering 0 (count the sleeps only) -> the ceiling row RED alone (15.0 s). CHANGELOG [6.7.21]
+echo "axis 10 — ⭐ a test printing without pause is ended at its deadline, not later:"
+printf 'while (1 == 1) { syscall(1, 1, "spin-line-0123456789\\n", 21); }\n' > "$T/chatty.tcyr"
+t0=$(date +%s%N)
+rc=0
+( cd "$T" && CYRIUS_TEST_TIMEOUT=5 timeout 120 "$CY" test "$T/chatty.tcyr" > /dev/null 2> "$T/c.err" ) || rc=$?
+t1=$(date +%s%N)
+elms=$(( (t1 - t0) / 1000000 ))
+check "a printing spinner is a FAILURE named as the timeout" "yes" \
+    "$([ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q 'timed out after 5s' "$T/c.err" && echo yes || echo no)"
+check "elapsed >= 5000 ms (the deadline was honoured, not short-circuited)" "yes" \
+    "$([ "$elms" -ge 5000 ] && echo yes || echo no)"
+check "elapsed < 5600 ms (ended at the deadline, not late; measured ${elms} ms)" "yes" \
+    "$([ "$elms" -lt 5600 ] && echo yes || echo no)"
+
+# ── AXIS 11 — ⭐ a SKIP is a SKIP (6.7.21). lib/assert.cyr's assert_skip tallies a row that cannot
+# run on this host apart (`N passed, M failed, K skipped (T total)`, N real passes only), and
+# `cyrius test` grades a clean exit whose last summary reads `0 passed, 0 failed, K skipped`
+# (K >= 1) SKIP: `  SKIP: <file> (no real assertion on this host)`, exit 0, never in the passed
+# count, and the multi-file verdict adds `K skipped: …` after its byte-identical `P passed, F
+# failed` line. Before 6.7.21 such a file held an `assert_eq(1, 1, ..)` placeholder and read PASS.
+# MUTANT READERS (each built from a copy of cbt/, each run every time, each must misgrade the
+# skip-only file): a skip counted as a pass -> `2 passed` and no SKIP row; the K tail ignored ->
+# a FAIL (0 assertions), the 6.7.20 CLI's answer. CHANGELOG [6.7.21]
+echo "axis 11 — ⭐ 'cyrius test' grades a skip-only test SKIP, by name, never a pass:"
+mkdir -p "$T/skp" "$T/skpx"
+printf 'include "lib/assert.cyr"\nassert_skip("this host has no frob route: the frob row");\nvar r = assert_summary();\nsyscall(60, r);\n' > "$T/skp/skiponly.tcyr"
+printf 'include "lib/assert.cyr"\nassert_eq(2 + 2, 4, "real");\nassert_skip("this host has no frob route: the frob row");\nvar r = assert_summary();\nsyscall(60, r);\n' > "$T/skp/mixed.tcyr"
+printf 'include "lib/assert.cyr"\nassert_skip("this host has no frob route: the frob row");\nvar r = assert_summary();\nsyscall(60, 3);\n' > "$T/skpx/skipexit3.tcyr"
+# _skip_rows <cli> <tag> — runs the three shapes, leaves the outputs in $T/s11.<tag>.*
+_skip_rows() {
+    _r=0; ( cd "$T" && CYRIUS_TEST_TIMEOUT=60 timeout 300 "$1" test "$T/skp/skiponly.tcyr" > "$T/s11.$2.one.out" 2> "$T/s11.$2.one.err" ) || _r=$?
+    echo "$_r" > "$T/s11.$2.one.rc"
+    _r=0; ( cd "$T" && CYRIUS_TEST_TIMEOUT=60 timeout 300 "$1" test "$T/skp" > "$T/s11.$2.dir.out" 2> "$T/s11.$2.dir.err" ) || _r=$?
+    echo "$_r" > "$T/s11.$2.dir.rc"
+    _r=0; ( cd "$T" && CYRIUS_TEST_TIMEOUT=60 timeout 300 "$1" test "$T/skpx/skipexit3.tcyr" > "$T/s11.$2.x3.out" 2> "$T/s11.$2.x3.err" ) || _r=$?
+    echo "$_r" > "$T/s11.$2.x3.rc"
+}
+_skip_rows "$CY" real
+check "skip-only file: exit 0" 0 "$(cat "$T/s11.real.one.rc")"
+check "skip-only file: named SKIP" 1 \
+    "$(grep -cxF "  SKIP: $T/skp/skiponly.tcyr (no real assertion on this host)" "$T/s11.real.one.err" || true)"
+check "skip-only file: its own summary echoed (0 passed, 0 failed, 1 skipped)" 1 \
+    "$(grep -c '^0 passed, 0 failed, 1 skipped (1 total)$' "$T/s11.real.one.out" || true)"
+check "skip-only file: no FAIL row" 0 "$(grep -c 'FAIL' "$T/s11.real.one.err" || true)"
+check "directory: exit 0" 0 "$(cat "$T/s11.real.dir.rc")"
+check "directory: the verdict counts the real file only, byte-identical line" 1 \
+    "$(grep -cx '1 passed, 0 failed' "$T/s11.real.dir.out" || true)"
+check "directory: the skip line follows it" "1 skipped: no real assertion on this host (each is named above as SKIP)" \
+    "$(sed -n '/^1 passed, 0 failed$/{n;p;}' "$T/s11.real.dir.out")"
+check "skip-only with exit 3: a FAILURE, not a SKIP" "yes" \
+    "$([ "$(cat "$T/s11.real.x3.rc")" = 3 ] && grep -q 'FAIL: .*skipexit3.tcyr (exit 3)' "$T/s11.real.x3.err" && ! grep -q 'SKIP:' "$T/s11.real.x3.err" && echo yes || echo no)"
+# The mutant CLIs: a staged cbt/ copy, one edit each.
+_mut_cli() {   # $1 = tag, $2 = sed program over cbt/commands/tests.cyr
+    rm -rf "$T/mcli.$1"; mkdir -p "$T/mcli.$1"
+    cp -R "$ROOT/cbt" "$T/mcli.$1/cbt"
+    ln -s "$ROOT/lib" "$T/mcli.$1/lib"
+    [ -d "$ROOT/src" ] && ln -s "$ROOT/src" "$T/mcli.$1/src"
+    sed "$2" "$ROOT/cbt/commands/tests.cyr" > "$T/mcli.$1/cbt/commands/tests.cyr"
+    if cmp -s "$T/mcli.$1/cbt/commands/tests.cyr" "$ROOT/cbt/commands/tests.cyr"; then echo "no-edit"; return 0; fi
+    ( cd "$T/mcli.$1" && "$ROOT/build/cycc" < cbt/cyrius.cyr > "$T/mcli.$1/cyrius" 2> "$T/mcli.$1/err" ) || { echo "no-build"; return 0; }
+    chmod +x "$T/mcli.$1/cyrius"
+    echo built
+}
+check "mutant skip-as-pass builds" built \
+    "$(_mut_cli sp 's/load64(&sm + 16) > 0) { return 0 - 6; }/load64(\&sm + 16) > 0) { return 0; }/')"
+if [ -x "$T/mcli.sp/cyrius" ]; then
+    _skip_rows "$T/mcli.sp/cyrius" sp
+    check "mutant skip-as-pass: the directory reads 2 passed (the skip counted)" 1 \
+        "$(grep -cx '2 passed, 0 failed' "$T/s11.sp.dir.out" || true)"
+    check "mutant skip-as-pass: no SKIP row" 0 "$(grep -c 'SKIP:' "$T/s11.sp.one.err" || true)"
+fi
+check "mutant K-ignored builds" built \
+    "$(_mut_cli ki '/store64(out + 16, _test_skip_tail(buf, n, q + 7));/d')"
+if [ -x "$T/mcli.ki/cyrius" ]; then
+    _skip_rows "$T/mcli.ki/cyrius" ki
+    check "mutant K-ignored: the skip-only file FAILS as 0 assertions" "yes" \
+        "$([ "$(cat "$T/s11.ki.one.rc")" != 0 ] && grep -q 'the assert summary reports 0 assertions' "$T/s11.ki.one.err" && echo yes || echo no)"
+fi
+
 echo ""
 if [ "$fails" = "0" ]; then
     echo "PASS: test-runner-bounded — hanging tests are killed, and no child outlives the runner"

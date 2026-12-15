@@ -5,6 +5,7 @@
 # look unaffordable when it is actually the connections, not the tests, that cost.
 #
 # $1 = compile command  $2 = 1 to codesign (macOS)  $3 = subdir under tests/tcyr ("" = whole corpus)
+# $4 = the staging directory (default ".")  $5 = the host's name for the TCYR_REAL lines (default "host")
 #
 # v6.5.11: selection is a SUBDIRECTORY and the walk is RECURSIVE. It was a flat prefix
 # glob (`tests/tcyr/${PREFIX}*.tcyr`) whose no-match case was swallowed by the `[ -e ]`
@@ -22,7 +23,7 @@
 # the same fixed-name collision the caller just removed — two runs on one host shared it.
 # The caller already cd's into its per-run dir before invoking this, so "." is the default.
 # CHANGELOG [6.6.6]
-CC_CMD="$1"; DO_SIGN="$2"; SUBDIR="$3"; RUNDIR="${4:-.}"
+CC_CMD="$1"; DO_SIGN="$2"; SUBDIR="$3"; RUNDIR="${4:-.}"; LT_HOST="${5:-host}"
 cd "$RUNDIR" || exit 2
 
 # ⛔ EVERY TEST RUN IS TIME-BOUNDED (v6.5.19). A test that HANGS on the target used to
@@ -70,11 +71,14 @@ run_bounded() {
 ROOT="tests/tcyr"
 [ -n "$SUBDIR" ] && ROOT="tests/tcyr/$SUBDIR"
 if [ ! -d "$ROOT" ]; then echo "__LIBTEST_NODIR__ $ROOT"; exit 3; fi
-p=0; f=0; hung=0; bad=""
+p=0; f=0; sk=0; hung=0; bad=""; skipped=""
 for t in $(find "$ROOT" -name '*.tcyr' | sort); do
     [ -e "$t" ] || continue
     b=${t#tests/tcyr/}
+    rel=$b
     ok=1
+    skip=0
+    _np=""
     sh -c "cat '$t' | $CC_CMD > _lt 2>/dev/null" || ok=0
     [ -s _lt ] || ok=0
     if [ "$ok" = "1" ]; then
@@ -86,6 +90,21 @@ for t in $(find "$ROOT" -name '*.tcyr' | sort); do
             ok=0; hung=$((hung + 1)); b="${b}(HANG@${LT_TIMEOUT}s)"
         elif [ "$rc" -ne 0 ]; then
             ok=0
+        fi
+        # ⛔ 6.7.21 — A SKIP IS A SKIP. lib/assert.cyr's assert_skip tallies a row that cannot run
+        # on this host apart: the summary reads `N passed, M failed, K skipped (T total)` when K > 0,
+        # N real passes only. A clean exit whose LAST summary reads `0 passed, 0 failed, K skipped`
+        # (K >= 1) is a SKIP — named in __LIBTEST_SKIPPED__, counted in the summary's third field,
+        # never a pass and never a failure — whatever the source says (the summary is the evidence).
+        # Every file's real-assertion count N goes back as `TCYR_REAL <host> <relpath> <N>` (0 with
+        # no summary); scripts/release-gate.sh --union-verdict needs N >= 1 for each file on SOME
+        # leg. CHANGELOG [6.7.21]
+        if [ "$ok" = "1" ]; then
+            _sl=$(grep -E '^[0-9]+ passed, [0-9]+ failed' _ltout 2>/dev/null | tail -1) || _sl=""
+            _np=$(printf '%s\n' "$_sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
+            _nf=$(printf '%s\n' "$_sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+            _nk=$(printf '%s\n' "$_sl" | sed -n 's/^[0-9][0-9]* passed, [0-9][0-9]* failed, \([0-9][0-9]*\) skipped.*/\1/p')
+            if [ "$_np" = "0" ] && [ "$_nf" = "0" ] && [ -n "$_nk" ] && [ "$_nk" -gt 0 ]; then skip=1; fi
         fi
         # ⛔ 6.6.6 — EXIT 0 FROM A BINARY THAT RAN NOTHING IS NOT A PASS.
         #
@@ -120,10 +139,7 @@ for t in $(find "$ROOT" -name '*.tcyr' | sort); do
         # every tcyr reader (check.sh driver, ci.yml loops, this runner, the cass leg): when
         # the source calls assert_summary, the LAST `N passed, M failed` line must exist with
         # N >= 1 and M == 0, and the exit code must be 0. CHANGELOG [6.6.11]
-        if [ "$ok" = "1" ] && grep -q 'assert_summary(' "$t" 2>/dev/null; then
-            _sl=$(grep -E '^[0-9]+ passed, [0-9]+ failed' _ltout 2>/dev/null | tail -1)
-            _np=$(printf '%s\n' "$_sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
-            _nf=$(printf '%s\n' "$_sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+        if [ "$ok" = "1" ] && [ "$skip" = "0" ] && grep -q 'assert_summary(' "$t" 2>/dev/null; then
             if [ -z "$_np" ] || [ -z "$_nf" ]; then
                 ok=0
                 b="${b}(exit 0 but the binary printed NO assert summary — it ran nothing;"
@@ -178,7 +194,7 @@ for t in $(find "$ROOT" -name '*.tcyr' | sort); do
         # blanket re-run would fail tests that are simply not idempotent. The test DECLARES the
         # requirement in its own header instead, so it travels with the file rather than living
         # in an allowlist here that rots the moment a test is renamed. CHANGELOG [6.6.5]
-        if [ "$ok" = "1" ] && grep -q '@rerun-argv-parity' "$t" 2>/dev/null; then
+        if [ "$ok" = "1" ] && [ "$skip" = "0" ] && grep -q '@rerun-argv-parity' "$t" 2>/dev/null; then
             cp _lt _ltbase
             _k=1
             while [ "$_k" -le 15 ]; do
@@ -205,9 +221,12 @@ for t in $(find "$ROOT" -name '*.tcyr' | sort); do
             rm -f _ltbase
         fi
     fi
-    if [ "$ok" = "1" ]; then p=$((p + 1)); else f=$((f + 1)); bad="$bad $b"; fi
+    echo "TCYR_REAL $LT_HOST $rel ${_np:-0}"
+    if [ "$ok" = "1" ] && [ "$skip" = "1" ]; then sk=$((sk + 1)); skipped="$skipped $rel"
+    elif [ "$ok" = "1" ]; then p=$((p + 1)); else f=$((f + 1)); bad="$bad $b"; fi
 done
 [ "$hung" != "0" ] && echo "__LIBTEST_HUNG__ $hung test(s) killed at ${LT_TIMEOUT}s"
-echo "__LIBTEST_SUMMARY__ $p $f"
+echo "__LIBTEST_SUMMARY__ $p $f $sk"
+[ -n "$skipped" ] && echo "__LIBTEST_SKIPPED__$skipped"
 [ -n "$bad" ] && echo "__LIBTEST_FAILED__$bad"
 exit 0

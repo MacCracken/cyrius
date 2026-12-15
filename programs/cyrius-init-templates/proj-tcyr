@@ -5,8 +5,13 @@
 fn main() {
     alloc_init();
     test_group("smoke");
-    assert(1, "true is true");
-    assert_eq(1 + 1, 2, "math works");
+    # Replace these with checks of your own code. Assert a value, never `assert(1, ..)`: a row
+    # that always passes is a pass on a run that checked nothing (assert_skip names a row this
+    # host cannot run).
+    var v = vec_new();
+    vec_push(v, 42);
+    assert_eq(vec_get(v, 0), 42, "the stdlib links: a vec holds what was pushed");
+    assert_eq(vec_len(v), 1, "...and counts it");
     return assert_summary();
 }
 

@@ -461,8 +461,7 @@ fn main(): i64 {
     alloc_init();
     #ifdef CYRIUS_TARGET_AGNOS
     # agnos: no host in the release gate to run on, and its process peer has no spawn deadline.
-    test_group("6.6.14 — agnos: SKIP the spawn-self loopback run (see tests/gates/platform/agnos_tls_deadline.sh)");
-    assert(1 == 1, "agnos: named SKIP");
+    assert_skip("agnos: the spawn-self loopback run (see tests/gates/platform/agnos_tls_deadline.sh)");
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     args_init();

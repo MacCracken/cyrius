@@ -23,8 +23,9 @@
 #                  110→39, aarch64-macho 173→39 (was untranslated → returned 0).
 #       * Windows: no cheap Win32 equivalent (would need a CreateToolhelp32Snapshot
 #                  walk), so it stays a documented 0-stub.
-# This still doubles as a callable-without-faulting smoke (getpid stable across
-# calls); the value assertions are now tightened per the fix. Runs Linux+cass+ecb.
+# This still doubles as a callable-without-faulting smoke (getpid and getppid each
+# stable across calls); the value assertions are now tightened per the fix. Runs
+# Linux+cass+ecb.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -38,7 +39,7 @@ fn main(): i64 {
     var pid = getpid();
     assert_eq(getpid(), pid, "getpid() is stable across calls (no fault on any platform)");
     var ppid = getppid();
-    assert_eq(ppid, ppid, "getppid() is callable without faulting");
+    assert_eq(getppid(), ppid, "getppid() is stable across calls (no fault on any platform)");
     # getpid is a positive PID on every target now (Linux native / macOS 39→20 /
     # Windows GetCurrentProcessId).
     assert_eq(pid > 0, 1, "getpid() returned a positive PID (Linux + macOS + Windows)");

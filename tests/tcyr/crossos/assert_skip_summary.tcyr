@@ -1,0 +1,56 @@
+# assert_skip and the summary line's bytes (6.7.21).
+#
+# lib/assert.cyr's assert_skip tallies a row that cannot run on this host apart from the passes,
+# and assert_summary's line gains `, K skipped` only when K > 0. Every .tcyr reader — `cyrius test`,
+# the check driver, ci.yml's loops, the cross-OS runner, the cass leg — parses that line, so its
+# bytes are a contract: with K = 0 they are what every release before 6.7.21 printed (the readers
+# of that shape are untouched), with K > 0 the K field sits between `M failed` and `(T total)`, and
+# N counts REAL passes only (a reader that does not know K reads a skip-only file as `0 passed` and
+# fails it, never passes it). This file's own summary is the K > 0 shape, end to end, on every
+# target the corpus runs on.
+include "lib/assert.cyr"
+
+# 1 when buf[0, n) holds exactly the bytes of the cstr `want`.
+fn same(buf, n, want): i64 {
+    if (n != strlen(want)) { return 0; }
+    return memeq(buf, want, n);
+}
+
+test_group("the summary line's bytes");
+var b0[160];
+var n0 = _assert_summary_text(&b0, 3, 0, 0, 3);
+var b1[160];
+var n1 = _assert_summary_text(&b1, 3, 1, 2, 6);
+var b2[160];
+var n2 = _assert_summary_text(&b2, 0, 0, 5, 5);
+var b3[160];
+var n3 = _assert_summary_text(&b3, 0, 0, 0, 0);
+var b4[160];
+var big = 9223372036854775807;
+var n4 = _assert_summary_text(&b4, big, big, big, big);
+assert(same(&b0, n0, "\n3 passed, 0 failed (3 total)\n") == 1, "K = 0: the line every release before 6.7.21 printed");
+assert(same(&b1, n1, "\n3 passed, 1 failed, 2 skipped (6 total)\n") == 1, "K > 0: `, K skipped` before `(T total)`");
+assert(same(&b2, n2, "\n0 passed, 0 failed, 5 skipped (5 total)\n") == 1, "a skip-only file reads 0 passed");
+assert(same(&b3, n3, "\n0 passed, 0 failed (0 total)\n") == 1, "nothing tallied: no K field");
+assert_eq(n4, 113, "four 19-digit counts: 113 bytes, inside the 160-byte line assert_summary writes");
+var wide = "\n9223372036854775807 passed, 9223372036854775807 failed, 9223372036854775807 skipped"
+    + " (9223372036854775807 total)\n";
+assert(same(&b4, n4, wide) == 1, "the widest line, byte for byte");
+
+test_group("assert_skip tallies apart from the passes");
+var p0 = _assert_pass;
+var f0 = _assert_fail;
+var k0 = _assert_skip;
+var t0 = _assert_total;
+var rs = assert_skip("a row this file records as not run, to read the tally it moves");
+var p1 = _assert_pass;
+var f1 = _assert_fail;
+var k1 = _assert_skip;
+var t1 = _assert_total;
+assert_eq(rs, 0, "assert_skip returns 0");
+assert_eq(p1 - p0, 0, "a skip is never a pass");
+assert_eq(f1 - f0, 0, "a skip is never a failure");
+assert_eq(k1 - k0, 1, "a skip counts once as skipped");
+assert_eq(t1 - t0, 1, "a skip counts once in the total");
+
+var r = assert_summary();

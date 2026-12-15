@@ -25,6 +25,9 @@
 #      works as an Allocator, and a write one byte past a `poison_alloc(16)` block makes the harness
 #      FAIL with the documented `poison: redzone overwrite — seam block` line and exit 86; the same
 #      harness without the write PASSes (anti-vacuous).
+#   8  (6.7.21) the A leg's echo is checked: a clean harness whose output cannot be echoed (stdout =
+#      /dev/full) FAILs by name on stderr and the run exits non-zero — axis 2 is its pass with a
+#      working stdout. RED before (a bare write, its result ignored): PASS counted, rc 0.
 # Old code (a2c60583): `--poison=ab` is not a value fuzz accepts, there is no differential and
 # the banner says alloc() is not covered — axes 1, 3, 4, 5, 6 fail.
 set -eu
@@ -145,5 +148,15 @@ echo "$O7" | grep -q '86' || fail "axis 7: the harness did not report exit 86: $
 rc=0; O7c=$(fz gseam.fcyr --poison) || rc=$?
 [ "$rc" -eq 0 ] || fail "axis 7: the guide's seam idioms (vec_new_a(poison_allocator()), poison_alloc) FAIL without any overwrite: $(echo "$O7c" | tail -3)"
 
-echo "PASS: poison_ab_differential (an overread fails A/B and passes plain --poison; clean passes; a bad mode is refused; a one-leg exit fails; the B define never leaks; the banner states the coverage; the guide's seam idioms and report line hold)"
+# ── axis 8 (6.7.21): the A leg's echo fails ─────────────────────────────────────────────
+if [ -w /dev/full ]; then
+    rc=0; ( cd "$P" && CYRIUS_RESOLVED=1 "$CLI" fuzz clean.fcyr --poison=ab > /dev/full 2> "$D/e8" ) || rc=$?
+    [ "$rc" -ne 0 ] || fail "axis 8: stdout = /dev/full — a harness whose output could not be echoed was counted a pass (rc 0)"
+    grep -q '^  FAIL: clean\.fcyr (its output could not be echoed whole: a write to stdout failed)$' "$D/e8" \
+        || fail "axis 8: stdout = /dev/full — no FAIL naming the lost echo on stderr: $(grep -v '^note' "$D/e8" | head -2)"
+else
+    echo "  SKIP axis 8: no writable /dev/full on this host"
+fi
+
+echo "PASS: poison_ab_differential (an overread fails A/B and passes plain --poison; clean passes; a bad mode is refused; a one-leg exit fails; the B define never leaks; the banner states the coverage; the guide's seam idioms and report line hold; a lost echo fails by name)"
 exit 0

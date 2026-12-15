@@ -77,10 +77,12 @@ fn main(): i64 {
         assert_eq(load64(&_rv_cell + 16), 0, "the worker did not exhaust its spin");
         assert_eq(load64(&_rv_cell + 8), 1,
                   "the worker observed a flag set AFTER thread_create — it ran CONCURRENTLY");
+    } else {
+        # A serial peer (agnos, cx) has no second thread to rendezvous with: a named SKIP there,
+        # never a pass, and the file still exits 0.
+        assert_skip("THREADS_CONCURRENT is 0 on this target: no second thread to rendezvous with");
     }
 
-    # Every target reaches here, including the serial peers, so the file exits 0 everywhere.
-    assert_eq(1, 1, "thread concurrency probe completed");
     var r = assert_summary();
     return r;
 }

@@ -216,17 +216,24 @@ jobs:
           floor=$(sed -n 1p tests/tcyr/CORPUS_FLOOR)
           case "$floor" in ''|*[!0-9]*) echo "FAIL: tests/tcyr/CORPUS_FLOOR line 1 is '$floor', not a number"; exit 1 ;; esac
           test "$floor" -gt 0 || { echo "FAIL: corpus floor is $floor"; exit 1; }
-          pass=0; fail=0
+          pass=0; fail=0; skip=0
           # ⛔ 6.6.11 — THE ONE .tcyr RULE (same as the check driver's `_tcyr_grade`, the cross-OS
           # runner, its cass leg and `cyrius test`): when the SOURCE calls assert_summary(, the LAST
           # `N passed, M failed` line must exist with N >= 1 and M == 0, AND the exit code must be 0.
           # Grading on `ec` plus an optional count passed a test that died before its summary and
           # exited 0 (no count to read) — and the count came from the first `N failed` anywhere.
-          tcyr_verdict() {   # $1 = source, $2 = exit code, $3 = output -> prints "" (pass) or why
+          # 6.7.21: a clean exit whose last summary reads `0 passed, 0 failed, K skipped` (K >= 1: every row
+          # an assert_skip) prints SKIP — named, counted apart, never a pass. N counts real passes only.
+          tcyr_verdict() {   # $1 = source, $2 = exit code, $3 = output -> prints "" (pass), SKIP or why
             _sl=$(printf '%s\n' "$3" | grep -E '^[0-9]+ passed, [0-9]+ failed' | tail -1) || _sl=""
             _np=$(printf '%s\n' "$_sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
             _nf=$(printf '%s\n' "$_sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+            _nk=$(printf '%s\n' "$_sl" | sed -n 's/^[0-9][0-9]* passed, [0-9][0-9]* failed, \([0-9][0-9]*\) skipped.*/\1/p')
             if [ -n "$_nf" ] && [ "$_nf" -gt 0 ]; then echo "$_nf failed"; return 0; fi
+            if [ "$_np" = 0 ] && [ -n "$_nk" ] && [ "$_nk" -gt 0 ]; then
+              if [ "$2" != 0 ]; then echo "exit $2"; return 0; fi
+              echo "SKIP"; return 0
+            fi
             if grep -q 'assert_summary(' "$1"; then
               if [ -z "$_np" ]; then echo "no assert summary"; return 0; fi
               if [ "$_np" -lt 1 ]; then echo "0 assertions"; return 0; fi
@@ -248,16 +255,18 @@ jobs:
             output=$("$tmpbin" 2>&1) && ec=0 || ec=$?
             rm -f "$tmpbin"
             why=$(tcyr_verdict "$t" "$ec" "$output")
-            if [ -n "$why" ]; then
+            if [ "$why" = SKIP ]; then
+              echo "SKIP: $name (no real assertion on this host)"; skip=$((skip+1))
+            elif [ -n "$why" ]; then
               echo "FAIL: $name ($why)"; fail=$((fail+1))
             else
               echo "PASS: $name"; pass=$((pass+1))
             fi
           done
-          echo "$pass passed, $fail failed"
+          echo "$pass passed, $fail failed, $skip skipped"
           # ⛔ NO SILENT CAPS. A count alone cannot raise the alarm — "1 passed, 0 failed"
           # reads as green. The floor turns a blind reader into a hard failure.
-          ran=$((pass+fail))
+          ran=$((pass+fail+skip))
           test "$ran" -ge "$floor" || { echo "corpus floor: ran $ran .tcyr, expected >= $floor — a reader went blind"; exit 1; }
           test $fail -eq 0
       - name: cyrius test over the corpus (the wrapper, 6.7.6)
@@ -274,12 +283,15 @@ jobs:
           rc=0; ./build/cyrius test > "$out" 2>&1 || rc=$?
           grep -E '^  FAIL: ' "$out" || true
           # The wrapper's own summary is the LAST bare `N passed, M failed` line (a test's own
-          # assert summary carries a `(N total)` tail).
+          # assert summary carries a `(N total)` tail). 6.7.21: the files it graded SKIP (no real
+          # assertion on this host) are the line right after it, `K skipped: …`, printed only when
+          # K > 0; they count toward the floor (they ran), never as passes.
           sl=$(grep -E '^[0-9]+ passed, [0-9]+ failed$' "$out" | tail -1) || sl=""
-          echo "cyrius test: ${sl:-no summary line} (exit $rc)"
+          nk=$(sed -n '/^[0-9][0-9]* passed, [0-9][0-9]* failed$/{n;p;}' "$out" | tail -1 | sed -n 's/^\([0-9][0-9]*\) skipped: .*/\1/p') || nk=""
+          echo "cyrius test: ${sl:-no summary line}${nk:+, $nk skipped} (exit $rc)"
           np=$(printf '%s\n' "$sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
           test "$rc" -eq 0 || { tail -20 "$out"; exit 1; }
-          test "${np:-0}" -ge "$floor" || { echo "corpus floor: cyrius test passed ${np:-0} .tcyr, expected >= $floor — a reader went blind"; exit 1; }
+          test "$(( ${np:-0} + ${nk:-0} ))" -ge "$floor" || { echo "corpus floor: cyrius test passed ${np:-0} and skipped ${nk:-0} .tcyr, expected >= $floor — a reader went blind"; exit 1; }
       - name: Fuzz harnesses (VR-02, v6.2.29)
         run: |
           # cyrius fuzz runs the fuzz/*.fcyr harnesses — was in no gate (vestigial,
@@ -376,11 +388,18 @@ jobs:
           # `N passed, M failed` line must exist with N >= 1 and M == 0, AND the exit code must be 0.
           # Grading on `ec` plus an optional count passed a test that died before its summary and
           # exited 0 (no count to read) — and the count came from the first `N failed` anywhere.
-          tcyr_verdict() {   # $1 = source, $2 = exit code, $3 = output -> prints "" (pass) or why
+          # 6.7.21: a clean exit whose last summary reads `0 passed, 0 failed, K skipped` (K >= 1: every row
+          # an assert_skip) prints SKIP — named, counted apart, never a pass. N counts real passes only.
+          tcyr_verdict() {   # $1 = source, $2 = exit code, $3 = output -> prints "" (pass), SKIP or why
             _sl=$(printf '%s\n' "$3" | grep -E '^[0-9]+ passed, [0-9]+ failed' | tail -1) || _sl=""
             _np=$(printf '%s\n' "$_sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
             _nf=$(printf '%s\n' "$_sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+            _nk=$(printf '%s\n' "$_sl" | sed -n 's/^[0-9][0-9]* passed, [0-9][0-9]* failed, \([0-9][0-9]*\) skipped.*/\1/p')
             if [ -n "$_nf" ] && [ "$_nf" -gt 0 ]; then echo "$_nf failed"; return 0; fi
+            if [ "$_np" = 0 ] && [ -n "$_nk" ] && [ "$_nk" -gt 0 ]; then
+              if [ "$2" != 0 ]; then echo "exit $2"; return 0; fi
+              echo "SKIP"; return 0
+            fi
             if grep -q 'assert_summary(' "$1"; then
               if [ -z "$_np" ]; then echo "no assert summary"; return 0; fi
               if [ "$_np" -lt 1 ]; then echo "0 assertions"; return 0; fi
@@ -401,7 +420,9 @@ jobs:
             output=$("$tmpbin" 2>&1) && ec=0 || ec=$?
             rm -f "$tmpbin"
             why=$(tcyr_verdict "$t" "$ec" "$output")
-            if [ -n "$why" ]; then
+            if [ "$why" = SKIP ]; then
+              echo "SKIP: $name (no real assertion on this host)"; skip=$((skip+1))
+            elif [ -n "$why" ]; then
               echo "FAIL: $name ($why)"; fail=$((fail+1))
             else
               echo "PASS: $name"; pass=$((pass+1))
@@ -578,11 +599,18 @@ jobs:
           # `N passed, M failed` line must exist with N >= 1 and M == 0, AND the exit code must be 0.
           # Grading on `ec` plus an optional count passed a test that died before its summary and
           # exited 0 (no count to read) — and the count came from the first `N failed` anywhere.
-          tcyr_verdict() {   # $1 = source, $2 = exit code, $3 = output -> prints "" (pass) or why
+          # 6.7.21: a clean exit whose last summary reads `0 passed, 0 failed, K skipped` (K >= 1: every row
+          # an assert_skip) prints SKIP — named, counted apart, never a pass. N counts real passes only.
+          tcyr_verdict() {   # $1 = source, $2 = exit code, $3 = output -> prints "" (pass), SKIP or why
             _sl=$(printf '%s\n' "$3" | grep -E '^[0-9]+ passed, [0-9]+ failed' | tail -1) || _sl=""
             _np=$(printf '%s\n' "$_sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
             _nf=$(printf '%s\n' "$_sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+            _nk=$(printf '%s\n' "$_sl" | sed -n 's/^[0-9][0-9]* passed, [0-9][0-9]* failed, \([0-9][0-9]*\) skipped.*/\1/p')
             if [ -n "$_nf" ] && [ "$_nf" -gt 0 ]; then echo "$_nf failed"; return 0; fi
+            if [ "$_np" = 0 ] && [ -n "$_nk" ] && [ "$_nk" -gt 0 ]; then
+              if [ "$2" != 0 ]; then echo "exit $2"; return 0; fi
+              echo "SKIP"; return 0
+            fi
             if grep -q 'assert_summary(' "$1"; then
               if [ -z "$_np" ]; then echo "no assert summary"; return 0; fi
               if [ "$_np" -lt 1 ]; then echo "0 assertions"; return 0; fi
@@ -615,6 +643,7 @@ jobs:
               bad=1; ec="compile"
             fi
             rm -f "$bin"
+            if [ "$ec" = SKIP ]; then echo "  SKIP: $name (no real assertion on this host)"; skip=$((skip+1)); continue; fi
             if [ $bad -eq 1 ]; then
               if [ $isx -eq 1 ]; then xfail=$((xfail+1)); else echo "  FAIL: $name ($ec)"; fail=$((fail+1)); fi
             else

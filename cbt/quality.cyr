@@ -1027,25 +1027,18 @@ fn _covx_prog_run(path): i64 {
         sys_unlink(bin);
         return 1;
     }
-    var cap = _cbt_tmpfile("covx_out");
-    sys_unlink(cap);
-    var cfd = sys_open(cap, O_WRONLY | O_CREAT | O_EXCL, 0x180);
-    if (cfd < 0) {
-        _err_ctx("coverage --exec cannot capture the program's output", cap);
-        sys_unlink(bin);
-        return _covx_fail(path, " (not run)");
-    }
-    sys_close(cfd);
-    _run_stdout_to = cap;
+    # The output captured (`_run_capture`, cbt/build.cyr — a pipe on a POSIX host since 6.7.21); a
+    # run whose output could not be held whole fails by name, as `cyrius test`'s does.
+    _run_capture = 1;
     var ec = run_binary_timed(bin, _run_timeout_ms(), 0);
-    _run_stdout_to = 0;
+    _run_capture = 0;
     sys_unlink(bin);
-    var clen = 0;
-    var cbuf = file_read_whole(cap, &clen);
-    sys_unlink(cap);
-    if (ec == 0) { return 0; }
-    if (cbuf != 0 && clen > 0) { sys_write(STDOUT_FD, cbuf, clen); }
-    _test_fail_exit(path, ec);
+    var cbuf = _run_cap_buf;
+    var clen = _run_cap_len;
+    if (_run_cap_err == 0 && ec == 0) { return 0; }
+    if (clen > 0) { _test_echo(cbuf, clen); }
+    if (_run_cap_err != 0) { _test_fail_capture(path, _run_cap_err); }
+    else { _test_fail_exit(path, ec); }
     return 1;
 }
 

@@ -24,7 +24,8 @@
 #   3. check.sh             all gates green; a SKIP fails unless RG_SKIP_ALLOW names it (empty
 #                           since 6.7.16: no SKIP passes)
 #   4. cross-OS self-host   ecb (macOS-arm64) + ach (Intel-Mac) + cass (Windows) + pi
-#                           (aarch64), REAL hardware
+#                           (aarch64), REAL hardware; then the UNION: every .tcyr that calls
+#                           assert_summary( ran a real assertion on some leg (6.7.21)
 #   5. bench                record self_compile + cycc size              (non-blocking)
 #
 # Usage:
@@ -34,6 +35,9 @@
 #                                         step 3's verdict alone, over a saved run; runs
 #                                         nothing (tests/gates/toolchain/release_gate_check_verdict.sh);
 #                                         this mode alone reads RG_SKIP_ALLOW_FIXTURE (below)
+#   sh scripts/release-gate.sh --union-verdict <tcyr root> <leg output>...
+#                                         step 4's union alone, over saved leg outputs; runs
+#                                         nothing (tests/gates/toolchain/release_gate_union_verdict.sh)
 
 # Step 3 — the gates allowed to SKIP (exit 77, "could not run its check"), by exact path, one
 # per line. ANY other SKIP fails the step. check.sh itself exits 0 over a SKIP ("GREEN, with N
@@ -111,6 +115,72 @@ _rg_check_verdict() {
     fi
     return 0
 }
+
+# Step 4's UNION (6.7.21). lib/assert.cyr's assert_skip tallies a row that cannot run on a host
+# apart from the passes, and every .tcyr reader grades a file whose every row is a skip SKIP —
+# never PASS. A file that skips on EVERY leg asserted nothing anywhere, and no single leg can see
+# that, so the legs each print one `TCYR_REAL <leg> <relpath> <N>` line per file (N = its real
+# passes): check.sh's driver (`linux`), cross-os-libtest-runner.sh on ecb / ach / pi and the cass leg.
+# Every .tcyr under <$1> whose SOURCE calls assert_summary( (the readers' own source-derived rule,
+# so frontend/struct_sid_20_21_field.tcyr is exempt) needs max N >= 1 over linux, ecb, ach, cass
+# and pi; a leg that did not run the file counts 0 there (CYRIUS_CROSS_OS_FULL=0 fails closed). A
+# leg that reported no line at all is named as blind. $2... are the files holding the lines.
+# Returns 1 with the reason in _RG_WHY. CHANGELOG [6.7.21]
+RG_UNION_LEGS="linux ecb ach cass pi"
+_rg_union_verdict() {
+    _RG_WHY=""
+    _rg_ur=$1; shift
+    if [ ! -d "$_rg_ur" ]; then _RG_WHY="the union has no tcyr root at $_rg_ur"; return 1; fi
+    _rg_ul=$(find "$_rg_ur" -name '*.tcyr' | sort | while IFS= read -r _rg_f; do
+        if grep -q 'assert_summary(' "$_rg_f"; then printf '%s\n' "${_rg_f#"$_rg_ur"/}"; fi
+    done)
+    _rg_un=$(printf '%s\n' "$_rg_ul" | grep -c . || true)
+    if [ "$_rg_un" = 0 ]; then
+        _RG_WHY="the union found no .tcyr under $_rg_ur that calls assert_summary( — its corpus reader is blind"
+        return 1
+    fi
+    # The file list first (`W <relpath>`), then every leg's lines.
+    _rg_ub=$({ printf '%s\n' "$_rg_ul" | sed 's/^/W /'; cat "$@" 2>/dev/null | tr -d '\r'; } | awk -v legs="$RG_UNION_LEGS" '
+        BEGIN {
+            nl = split(legs, L, " ")
+            for (i = 1; i <= nl; i++) seen[L[i]] = 0
+        }
+        $1 == "W" && NF == 2 { nw++; W[nw] = $2; next }
+        $1 == "TCYR_REAL" && NF == 4 && ($2 in seen) && $4 ~ /^[0-9]+$/ {
+            seen[$2]++; k = $2 SUBSEP $3
+            if (!(k in N) || $4 + 0 > N[k]) N[k] = $4 + 0
+        }
+        END {
+            for (i = 1; i <= nl; i++) if (seen[L[i]] == 0) print "  the " L[i] " leg reported no TCYR_REAL line: its reader is blind (or predates 6.7.21)"
+            for (j = 1; j <= nw; j++) {
+                mx = 0; d = ""
+                for (i = 1; i <= nl; i++) {
+                    k = L[i] SUBSEP W[j]; v = (k in N) ? N[k] : 0
+                    if (v > mx) mx = v
+                    d = d " " L[i] "=" v
+                }
+                if (mx < 1) print "  " W[j] ": no real assertion on any leg (" substr(d, 2) ")"
+            }
+        }')
+    echo "  union: $_rg_un .tcyr call assert_summary(; legs: $RG_UNION_LEGS"
+    if [ -n "$_rg_ub" ]; then
+        printf '%s\n' "$_rg_ub" | head -40
+        _rg_ubn=$(printf '%s\n' "$_rg_ub" | grep -c . || true)
+        [ "$_rg_ubn" -le 40 ] || echo "  ... and $((_rg_ubn - 40)) more"
+        _RG_WHY="the four-host union: $_rg_ubn problem(s) above — a .tcyr that asserted nothing on every leg is not a pass (make one leg run a real row, or the file is dead)"
+        return 1
+    fi
+    return 0
+}
+
+if [ "${1:-}" = "--union-verdict" ]; then
+    [ -d "${2:-}" ] && [ -n "${3:-}" ] ||
+        { echo "usage: sh scripts/release-gate.sh --union-verdict <tcyr root> <leg output>..." >&2; exit 2; }
+    _rg_uroot=$2; shift 2
+    if _rg_union_verdict "$_rg_uroot" "$@"; then echo "STEP 4 UNION: GREEN"; exit 0; fi
+    echo "STEP 4 UNION: RED — $_RG_WHY"
+    exit 1
+fi
 
 if [ "${1:-}" = "--check-verdict" ]; then
     [ -f "${2:-}" ] && [ -n "${3:-}" ] ||
@@ -322,10 +392,10 @@ for H in ecb ach cass pi; do
     if [ "$_RG_PAR" = "1" ]; then
         eval "_rg_p=\$_RG_PID_$H"
         wait "$_rg_p" 2>/dev/null || true
-        cp "$T/co.$H.out" "$T/co.out"
     else
-        sh scripts/cross-os-selfhost.sh "$H" "crossos" > "$T/co.out" 2>&1
+        sh scripts/cross-os-selfhost.sh "$H" "crossos" > "$T/co.$H.out" 2>&1
     fi
+    cp "$T/co.$H.out" "$T/co.out"
     if ! grep -q "SELFHOST_OK: $H" "$T/co.out"; then
         tail -8 "$T/co.out"
         fail "cross-OS self-host FAILED on $H (a green CI check is NOT this — run the compiler on the hardware)"
@@ -340,6 +410,11 @@ for H in ecb ach cass pi; do
     fi
     echo "  OK: $H SELFHOST_OK + LIBTEST_OK ($_rg_corp)"
 done
+# 6.7.21: the union of the five legs' per-file real-assertion counts — a .tcyr whose every row is
+# an assert_skip on every leg asserted nothing anywhere (see `_rg_union_verdict`). CHANGELOG [6.7.21]
+echo "  --- the union (check.sh linux + ecb ach cass pi): every .tcyr asserts for real on some leg ---"
+_rg_union_verdict tests/tcyr "$T/check.out" "$T/co.ecb.out" "$T/co.ach.out" "$T/co.cass.out" "$T/co.pi.out" || fail "$_RG_WHY"
+echo "  OK: every .tcyr that calls assert_summary( ran a real assertion on at least one leg"
 
 # 5. bench (non-blocking — record the delta, triage per the growth-tax rule) ---
 step "5/5" "bench (self_compile + cycc size — record in CHANGELOG; non-blocking)"

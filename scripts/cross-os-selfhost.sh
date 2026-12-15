@@ -308,15 +308,20 @@ CXS
 CO_CXW="pe_open_failure_errno open_flags_per_target atomic_write_temp_exclusive audit_walk_fifo getenv_environment env_block_matches_getenv cx_guest_system_roots globals_zero_memory_only"
 CO_CXP="path_which_rules async_relay_moves_back_only_files"
 for _f in $CO_CXW $CO_CXP; do cat tests/tcyr/crossos/$_f.tcyr | "$CO_TMP"/_co_ccx > "$CO_TMP"/_cxw_$_f.cyx; done
-# _co_n_cx FILE — the assertion lines a cx build of FILE compiles (`#ifdef` / `#ifndef
-# CYRIUS_TARGET_<X>` nest, `#else` flips the innermost; cx_crossos_rows_run.sh's n_tgt).
+# _co_n_cx FILE [skip] — the assertion lines a cx build of FILE compiles (`#ifdef` / `#ifndef
+# CYRIUS_TARGET_<X>` nest, `#else` flips the innermost; cx_crossos_rows_run.sh's n_tgt). An
+# `assert_skip(` line is not an assertion (6.7.21): with a second argument `skip`, the count is of
+# those lines instead.
 _co_n_cx() {
-  awk -v t=CYRIUS_TARGET_CX '
+  awk -v t=CYRIUS_TARGET_CX -v want="${2:-real}" '
       /^[[:space:]]*#ifdef[[:space:]]/  { d++; on[d] = ($2 == t); next }
       /^[[:space:]]*#ifndef[[:space:]]/ { d++; on[d] = ($2 != t); next }
       /^[[:space:]]*#else/  { on[d] = !on[d]; next }
       /^[[:space:]]*#endif/ { d--; next }
-      /^[[:space:]]*assert(_[a-z]+)?\(/ { a = 1; for (i = 1; i <= d; i++) if (!on[i]) a = 0; if (a) n++ }
+      /^[[:space:]]*assert(_[a-z]+)?\(/ {
+          sk = ($0 ~ /^[[:space:]]*assert_skip\(/)
+          if ((want == "skip") != sk) next
+          a = 1; for (i = 1; i <= d; i++) if (!on[i]) a = 0; if (a) n++ }
       END { print n + 0 }' "$1"
 }
 # _co_cxw_notrun HOST FILE — the rows FILE names as not run on HOST's cxvm (6.7.16's D28).
@@ -329,21 +334,25 @@ _co_cxw_notrun() {
   esac
 }
 # _co_cxw_judge HOST FILES — each file's run (fetched to $CO_TMP/_cxw_HOST/) exited 0, named exactly the
-# not-run rows HOST expects, and printed `<N> passed, 0 failed (<N> total)`.
+# not-run rows HOST expects, and printed `<N> passed, 0 failed (<N> total)` — or, for a file whose cx
+# build compiles K `assert_skip(` rows (6.7.21), `<N> passed, 0 failed, <K> skipped (<N+K> total)`.
 _co_cxw_judge() {
   _cb=0
   for _f in $2; do
     _o="$CO_TMP/_cxw_$1/_cxw_$_f.out"
     _rc=$(tr -d '\r ' < "$CO_TMP/_cxw_$1/_cxw_$_f.rc" 2>/dev/null || true)
     _all=$(_co_n_cx tests/tcyr/crossos/$_f.tcyr)
+    _sk=$(_co_n_cx tests/tcyr/crossos/$_f.tcyr skip)
     _nr=$(tr -d '\r' < "$_o" 2>/dev/null | grep -c '^  not run: this host has no [a-z0-9_]* route: ' || true)
     _wnr=$(_co_cxw_notrun "$1" "$_f")
     _sum=$(tr -d '\r' < "$_o" 2>/dev/null | tail -1 || true)
     _n=$((_all - _wnr))
-    if [ "$_rc" = 0 ] && [ "$_nr" = "$_wnr" ] && [ "$_sum" = "$_n passed, 0 failed ($_n total)" ]; then
+    _want="$_n passed, 0 failed ($_n total)"
+    [ "$_sk" = 0 ] || _want="$_n passed, 0 failed, $_sk skipped ($((_n + _sk)) total)"
+    if [ "$_rc" = 0 ] && [ "$_nr" = "$_wnr" ] && [ "$_sum" = "$_want" ]; then
       echo "  cx crossos: $1 $_f — $_sum, $_nr not run"
     else
-      echo "  cx crossos FAIL: $1 $_f — exit '$_rc', '$_sum', $_nr not run (want $_n passed, 0 failed, $_wnr not run)"
+      echo "  cx crossos FAIL: $1 $_f — exit '$_rc', '$_sum', $_nr not run (want '$_want', $_wnr not run)"
       tr -d '\r' < "$_o" 2>/dev/null | grep -E 'FAIL|not run' | head -6 | sed 's/^/      /' || true
       _cb=1
     fi
@@ -1450,7 +1459,7 @@ if [ -n "$LIBTEST" ]; then
     # notes in CLAUDE.md warn about.
     scp -q $SSHO scripts/cross-os-libtest-runner.sh "$HOST:~/$RD/_lt_run.sh" || {
       echo "LIBTEST_FAIL: could not ship the runner to $HOST"; exit 1; }
-    LT_OUT=$(ssh $SSHO "$HOST" "cd ~/$RD && sh _lt_run.sh '$LT_CC' '$LT_SIGN' '$LIBTEST'" 2>&1) || true
+    LT_OUT=$(ssh $SSHO "$HOST" "cd ~/$RD && sh _lt_run.sh '$LT_CC' '$LT_SIGN' '$LIBTEST' . '$HOST'" 2>&1) || true
     ssh $SSHO "$HOST" "rm -f ~/$RD/_lt_run.sh" >/dev/null 2>&1 || true
     LT_SUM=$(printf '%s\n' "$LT_OUT" | grep '__LIBTEST_SUMMARY__' | tail -1)
     if [ -z "$LT_SUM" ]; then
@@ -1460,7 +1469,16 @@ if [ -n "$LIBTEST" ]; then
     fi
     LT_PASS=$(echo "$LT_SUM" | awk '{print $2}')
     LT_FAIL=$(echo "$LT_SUM" | awk '{print $3}')
-    echo "  ran $LT_PASS passed, $LT_FAIL failed on $HOST"
+    # 6.7.21: the third field is the files graded SKIP (every row an assert_skip: no real assertion
+    # on this host) — never a pass. A summary without it is a runner that predates the rule: refused.
+    LT_SKIP=$(echo "$LT_SUM" | awk '{print $4}')
+    case "$LT_SKIP" in
+      ''|*[!0-9]*) printf '%s\n' "$LT_OUT" | tail -8
+                   echo "LIBTEST_FAIL: $HOST's summary carries no skip count ('$LT_SUM') — the runner cannot tell a skip from a pass"; exit 1 ;;
+    esac
+    echo "  ran $LT_PASS passed, $LT_FAIL failed, $LT_SKIP skipped on $HOST"
+    # Each file's real-assertion count, for release-gate.sh's union (--union-verdict).
+    printf '%s\n' "$LT_OUT" | grep -E "^TCYR_REAL $HOST [^ ]+ [0-9]+\$" || true
     # ⛔ v6.5.11: THE REMOTE MUST HAVE RUN WHAT WE SELECTED. Nothing used to compare the
     # locally-computed SEL_N against the remote's pass+fail, so a corpus of 260 and a
     # corpus of 0 were indistinguishable to this gate: the runner re-globs on the far
@@ -1468,7 +1486,7 @@ if [ -n "$LIBTEST" ]; then
     # failure branch, and the next line printed "LIBTEST_OK: <host> (0 tests)" — GREEN,
     # having run nothing. That is precisely the macOS-rot shape this whole gate exists
     # to prevent, and it was reachable before any file moved.
-    LT_RAN=$((LT_PASS + LT_FAIL))
+    LT_RAN=$((LT_PASS + LT_FAIL + LT_SKIP))
     if [ "$LT_RAN" -ne "$SEL_N" ]; then
       printf '%s\n' "$LT_OUT" | tail -8
       echo "  LIBTEST_FAIL: $HOST ran $LT_RAN test(s) but $SEL_N were selected — the remote saw a different corpus (stale checkout, or a selector that matches here and not there)"
@@ -1479,7 +1497,10 @@ if [ -n "$LIBTEST" ]; then
       echo "  LIBTEST_FAIL: $LT_FAIL test(s) on $HOST"
       exit 1
     fi
-    echo "LIBTEST_OK: $HOST ($LT_PASS tests of $CORPUS_TOTAL corpus)"
+    if [ "$LT_SKIP" != "0" ]; then
+      printf '%s\n' "$LT_OUT" | grep '__LIBTEST_SKIPPED__' | sed 's/__LIBTEST_SKIPPED__/  SKIP (no real assertion on this host):/'
+    fi
+    echo "LIBTEST_OK: $HOST ($LT_PASS tests of $CORPUS_TOTAL corpus, $LT_SKIP skipped: no real assertion on this host)"
   else
     # cass keeps the per-test loop DELIBERATELY. Its remote shell is cmd.exe, where
     # `prog & echo %errorlevel%` reports 0 at parse time and a redirect inside a
@@ -1512,24 +1533,44 @@ if [ -n "$LIBTEST" ]; then
     # reader applies (programs/checks/selfhost.cyr `_tcyr_grade`): when the SOURCE calls
     # assert_summary(, the LAST `N passed, M failed` line must exist with N >= 1 and M == 0,
     # and the exit code must be 0. CHANGELOG [6.6.11]
-    cass_p=0; cass_f=0; cass_t=0; cass_bad=""; cass_n=0
+    # 6.7.21: a clean exit whose LAST summary reads `0 passed, 0 failed, K skipped` (K >= 1: every
+    # row an assert_skip) is a SKIP — named, counted apart, never a pass; each file's real-assertion
+    # count goes out as `TCYR_REAL cass <relpath> <N>` for release-gate.sh's union. The rule is
+    # cross-os-libtest-runner.sh's (its 6.7.21 note), in `_co_tcyr_grade`. CHANGELOG [6.7.21]
+    # _co_tcyr_grade SRC RC OUT — the verdict over a run's exit status RC and its stdout OUT. Sets
+    # _g_skip (1 for the SKIP above), _g_why (the failure, "" for none; a nonzero RC is the caller's)
+    # and _g_np (the summary's real passes, "" without one). A function so
+    # tests/gates/toolchain/crossos_runner_rejects_a_silent_binary.sh runs it over fixtures.
+    _co_tcyr_grade() {
+      _g_why=""; _g_skip=0; _g_np=""
+      [ "$2" = "0" ] || return 0
+      _g_sl=$(printf '%s\n' "$3" | tr -d '\r' | grep -E '^[0-9]+ passed, [0-9]+ failed' | tail -1) || _g_sl=""
+      _g_np=$(printf '%s\n' "$_g_sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
+      _g_nf=$(printf '%s\n' "$_g_sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
+      _g_nk=$(printf '%s\n' "$_g_sl" | sed -n 's/^[0-9][0-9]* passed, [0-9][0-9]* failed, \([0-9][0-9]*\) skipped.*/\1/p')
+      if [ "$_g_np" = "0" ] && [ "$_g_nf" = "0" ] && [ -n "$_g_nk" ] && [ "$_g_nk" -gt 0 ]; then _g_skip=1; return 0; fi
+      if grep -q 'assert_summary(' "$1" 2>/dev/null; then
+        if [ -z "$_g_np" ] || [ -z "$_g_nf" ]; then _g_why="(exit 0 but NO assert summary — it ran nothing)"
+        elif [ "$_g_np" -lt 1 ]; then _g_why="(assert summary reports $_g_np assertions)"
+        elif [ "$_g_nf" -ne 0 ]; then _g_why="(exit 0 but the assert summary reports $_g_nf failed)"
+        fi
+      fi
+      return 0
+    }
+    cass_p=0; cass_f=0; cass_t=0; cass_s=0; cass_bad=""; cass_skipped=""; cass_n=0
     for t in $TESTS; do
       base=$(basename "$t")
+      rel=${t#tests/tcyr/}
       wt=$(echo "$t" | tr '/' '\\')
       cass_n=$((cass_n + 1))
       rc=0
       cass_out=$(timeout 90 ssh $SSHO cass "cmd /v /c \"cd /d C:\\cyrius-tests\\$RD && c2.exe < $wt > $WLT && $WLT > $WLO 2> $WLE & if !errorlevel! NEQ 0 (exit 1) else (type $WLO & exit 0)\"" 2>/dev/null) || rc=$?
-      why=""
-      if [ "$rc" = "0" ] && grep -q 'assert_summary(' "$t" 2>/dev/null; then
-        _sl=$(printf '%s\n' "$cass_out" | tr -d '\r' | grep -E '^[0-9]+ passed, [0-9]+ failed' | tail -1) || _sl=""
-        _np=$(printf '%s\n' "$_sl" | sed -n 's/^\([0-9][0-9]*\) passed,.*/\1/p')
-        _nf=$(printf '%s\n' "$_sl" | sed -n 's/^[0-9][0-9]* passed, \([0-9][0-9]*\) failed.*/\1/p')
-        if [ -z "$_np" ] || [ -z "$_nf" ]; then why="(exit 0 but NO assert summary — it ran nothing)"
-        elif [ "$_np" -lt 1 ]; then why="(assert summary reports $_np assertions)"
-        elif [ "$_nf" -ne 0 ]; then why="(exit 0 but the assert summary reports $_nf failed)"
-        fi
-      fi
-      if [ "$rc" = "0" ] && [ -z "$why" ]; then
+      _co_tcyr_grade "$t" "$rc" "$cass_out"
+      why=$_g_why
+      echo "TCYR_REAL cass $rel ${_g_np:-0}"
+      if [ "$rc" = "0" ] && [ "$_g_skip" = "1" ]; then
+        cass_s=$((cass_s + 1)); cass_skipped="$cass_skipped $rel"
+      elif [ "$rc" = "0" ] && [ -z "$why" ]; then
         cass_p=$((cass_p + 1))
       elif [ "$rc" = "124" ]; then
         cass_t=$((cass_t + 1)); cass_f=$((cass_f + 1)); cass_bad="$cass_bad ${base}(HANG)"
@@ -1539,16 +1580,17 @@ if [ -n "$LIBTEST" ]; then
       # Progress: 260 sequential SSH round-trips is minutes of silence otherwise, and
       # silence is exactly what made the hang look like normal slowness.
       if [ $((cass_n % 25)) = "0" ]; then
-        echo "  ... $cass_n/$SEL_N (pass $cass_p, fail $cass_f)"
+        echo "  ... $cass_n/$SEL_N (pass $cass_p, fail $cass_f, skip $cass_s)"
       fi
     done
     [ "$cass_t" != "0" ] && echo "  ⚠ $cass_t test(s) TIMED OUT at 90s (counted as failures)"
-    echo "  ran $cass_p passed, $cass_f failed on cass"
+    echo "  ran $cass_p passed, $cass_f failed, $cass_s skipped on cass"
     if [ "$cass_f" != "0" ]; then
       echo "  failing:$cass_bad"
       echo "  LIBTEST_FAIL: $cass_f test(s) on cass"
       exit 1
     fi
-    echo "LIBTEST_OK: cass ($cass_p tests)"
+    [ "$cass_s" != "0" ] && echo "  SKIP (no real assertion on this host):$cass_skipped"
+    echo "LIBTEST_OK: cass ($cass_p tests, $cass_s skipped: no real assertion on this host)"
   fi
 fi

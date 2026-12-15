@@ -6424,13 +6424,14 @@ beside itself whatever the cwd. Compile-time fixtures are `[test] modules` and `
 
 **The exit code is the contract.** `cyrius test` — a file, a directory, several operands, or bare
 — exits non-zero on any failing test (an assertion, a signal, a timeout, an assert summary that
-reports a failure), any compile failure (of a test, of a refused `[test]` value, of the dependency
-resolve), and when it finds no tests at all; 0 exactly when every test it found passed. A CI step
-is one line, `cyrius test` or `cyrius test tests/net`, under `set -e`: no loop over files, no grep
-of the summary. An operand that does not exist — any of them, `cyrius test a.tcyr missing.tcyr`
-too — is refused by name BEFORE the dependency resolve (no clone, no `lib/`, no lock written), as
-for `run`, `bench`, `fuzz` and `build`. `test`, `run`, `bench` and `fuzz` take `--no-deps`, `--no-lock`, `--locked` and
-`--local` as `cyrius build` does; `test`, `bench` and `fuzz` take `--timeout N`.
+reports a failure, an output that could not be captured or echoed whole), any compile failure
+(of a test, of a refused `[test]` value, of the dependency resolve), and when it finds no tests
+at all; 0 exactly when every test it found passed or was a SKIP (6.7.21). A CI step is one line,
+`cyrius test` or `cyrius test tests/net`, under `set -e`: no loop over files, no grep of the
+summary. An operand that does not exist — any of them, `cyrius test a.tcyr missing.tcyr` too — is
+refused by name BEFORE the dependency resolve (no clone, no `lib/`, no lock written), as for `run`,
+`bench`, `fuzz` and `build`. `test`, `run`, `bench` and `fuzz` take `--no-deps`, `--no-lock`,
+`--locked` and `--local` as `cyrius build` does; `test`, `bench` and `fuzz` take `--timeout N`.
 
 ## Build Tool & Dependencies
 
@@ -6593,7 +6594,45 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > A test that dies before its summary with exit 0, runs its body twice (a defined `main` plus a
 > top-level `main();` — the epilogue calls it again) or asserts nothing now FAILS, by name. The
 > test's stdout is captured and echoed back. A test with a `main` returns `assert_summary()`
-> from it and ends `syscall(60, main());`; one without ends `var r = assert_summary();`.
+> from it and ends `syscall(60, main());`; one without ends `var r = assert_summary();`. A test
+> whose source does not call `assert_summary(` needs no summary: it is graded on its exit code and
+> on any `N passed, M failed` line it prints — `M > 0` fails it, `0 passed, 0 failed, K skipped` is
+> a SKIP — and a summary line of another shape (a program's own `parity summary`) is not read.
+> Since 6.7.21 the capture is a pipe on Linux and macOS (`--aarch64` under qemu and `--win` under
+> wine included; the Windows CLI keeps cmd.exe's file redirect): it was a file in the temp
+> directory, and a test writing into a full temp (a quota, a size limit) lost the rest of its
+> output — `print` / `println` ignore a failed write — exited 0 and was graded on what was left.
+> A run whose output could not be captured, held or echoed whole (a write to the runner's stdout
+> that fails, say) FAILS, by name: `FAIL: t.tcyr (its output could not be echoed whole: …)`.
+>
+> ⭐ **A row that cannot run on this host is `assert_skip("why")`, and a skip is a SKIP** (6.7.21).
+> It prints `  not run: why` (6.7.16's "not run" rows, now counted) and is tallied apart: the summary
+> reads `N passed, M failed, K skipped (T total)` when K > 0 — N counts REAL passes only — and is
+> byte-for-byte the old `N passed, M failed (T total)` when K = 0. A test whose summary reads
+> `0 passed, 0 failed, K skipped` (every row a skip) and exits 0 is graded **SKIP** by every `.tcyr`
+> reader — `cyrius test` prints `  SKIP: t.tcyr (no real assertion on this host)`, exits 0 for it and
+> counts it apart (a suite ends `P passed, F failed` and then `K skipped: …`), never as a pass and
+> never as a failure; one real row beside the skips is a pass. A file that skips on EVERY host
+> asserted nothing anywhere: the release gate's union (`scripts/release-gate.sh --union-verdict`)
+> needs a real assertion for each `.tcyr` on at least one of x86_64 Linux, both Macs, Windows and
+> aarch64 Linux. Never write `assert_eq(1, 1, "not on this platform")` — that reads as one real
+> pass on a host that ran nothing; write `assert_skip("not on this platform: …")`. Nor a
+> "reached here" / "probe completed" marker (`assert(1, ..)`, `assert(1 == 1, ..)`): reaching a
+> line is not a result — assert the value the line was guarding (a call's return, a flag the branch
+> set), or drop the marker where real rows already cover the path; a crash before the summary is
+> already a failure to every reader. The corpus holds none of these shapes (6.7.21), and
+> `tests/gates/toolchain/tcyr_no_tautological_asserts.sh` keeps it at none: in every `.tcyr` (and
+> the soak, smoke and fuzz harnesses and the test `cyrius init` writes) it refuses, by file and line,
+> a counted assertion that passes whatever the code does — the literal 1 or `true` as assert's
+> condition, a literal compared with the same literal (`1 == 1`, `assert_eq(0, 0, ..)`), two
+> literals of one spelling class by a relation that holds (`assert(0 < 1, ..)`, `assert(1 != 0,
+> ..)`, `assert('b' > 'a', ..)`, `assert(-1 < 0, ..)`, `assert_neq(0, 1, ..)`, `assert_gt(2, 1,
+> ..)`), any value compared with itself (`assert_eq(v, v, ..)`, `assert_streq(s, s, ..)`), a
+> literal to `assert_nonnull` — in any `#ifdef` arm. Two spelling classes or two spellings of one
+> value (`assert_eq(0x10, 16, ..)`, `assert(0x20 > 15, ..)`, `assert(1_000 == 1000, ..)`: lexer
+> tests), `assert(f == f, ..)` (the f64 NaN check), two string literals by pointer (`"a" == "a"`,
+> an interning test) and a verdict fixed at FAIL (`assert(0, "unreachable")`, `assert(1 < 0, ..)`)
+> stay legal.
 
 **The argument rule (v6.6.5), for every verb.** Flags may appear in any position
 (`cyrius lint f.cyr --strict` == `cyrius lint --strict f.cyr`); a `-`-prefixed token the verb
@@ -7134,7 +7173,10 @@ allocators into poisoning ones (6.6.18, P6):
 - **Reads.** An overread does not trap: the harness reads the fill and carries on.
   `--poison=ab` catches it by compiling and running every harness twice — fill 0xA5, then 0x5A
   (`#define CYRIUS_POISON_B`) — and passing only when both legs exit 0 with byte-identical stdout
-  (`FAIL (A/B diverged at byte N)` otherwise). It doubles the time, and a harness that prints
+  (`FAIL (A/B diverged at byte N)` otherwise). The A leg's output is echoed after the verdict, and
+  a harness whose echo fails (a write to stdout that fails: a full disk, a closed pipe) FAILS by
+  name, `FAIL: h.fcyr (its output could not be echoed whole: …)`, as a test does (6.7.21; until
+  then it was counted a pass). It doubles the time, and a harness that prints
   timings or seeds from the clock diverges by itself. A harness may also compare a read against
   `poison_fill()`.
 - **Arenas under poison** run their bookkeeping on the request, so `arena_used` /

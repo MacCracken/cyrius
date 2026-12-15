@@ -369,8 +369,7 @@ assert_eq(regression_exec_capture_status("x.exe", _wb, 16, 0, _ws), 0, "0 bytes"
 assert_eq(load64(_ws), 0 - 1, "status -1");
 #endif
 #ifdef CYRIUS_TARGET_AGNOS
-test_group("agnos: the capture verbs read a pipe (lib/regression_agnos.cyr), no file");
-assert_eq(1, 1, "summary only");
+assert_skip("agnos: the capture verbs read a pipe (lib/regression_agnos.cyr), no capture file to check");
 #endif
 
 var r = assert_summary();

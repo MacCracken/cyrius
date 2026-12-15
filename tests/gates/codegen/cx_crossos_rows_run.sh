@@ -341,8 +341,9 @@ inline() {
 
 # Every assertion line; and the cx subset: outside `#ifndef CYRIUS_TARGET_CX` ... `#endif` (either
 # may be indented — generic_struct_inference.tcyr's TC row is).
-n_all() { grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$1"; }
-n_cx()  { awk '/^[[:space:]]*#ifndef CYRIUS_TARGET_CX/{s=1; next} /^[[:space:]]*#endif/{s=0; next} !s && /^[[:space:]]*assert(_[a-z]+)?\(/{n++} END{print n+0}' "$1"; }
+# An `assert_skip(` line is not an assertion: it counts as skipped, never passed (6.7.21).
+n_all() { grep -E '^[[:space:]]*assert(_[a-z]+)?\(' "$1" | grep -cvE '^[[:space:]]*assert_skip\(' || true; }
+n_cx()  { awk '/^[[:space:]]*#ifndef CYRIUS_TARGET_CX/{s=1; next} /^[[:space:]]*#endif/{s=0; next} !s && /^[[:space:]]*assert(_[a-z]+)?\(/ && !/^[[:space:]]*assert_skip\(/{n++} END{print n+0}' "$1"; }
 
 # summary LABEL OUT RC WANT — exit 0 and the LAST line reads `WANT passed, 0 failed`.
 summary() {
@@ -727,6 +728,7 @@ n_tgt() {
         /^[[:space:]]*#ifndef[[:space:]]/ { d++; on[d] = ($2 != t); next }
         /^[[:space:]]*#else/  { on[d] = !on[d]; next }
         /^[[:space:]]*#endif/ { d--; next }
+        /^[[:space:]]*assert_skip\(/ { next }
         /^[[:space:]]*assert(_[a-z]+)?\(/ { a = 1; for (i = 1; i <= d; i++) if (!on[i]) a = 0; if (a) n++ }
         END { print n + 0 }' "$1"
 }

@@ -10,7 +10,13 @@
 # FAIL row went to stderr), a body run twice by the epilogue's auto-call of a defined `main`
 # (`1 passed, 1 failed`, exit 0) and a test that asserted nothing (`0 passed, 0 failed`) all
 # scored PASS on `cyrius test`, `cyrius tests` and bare `cyrius test`. The requirement comes from
-# the source text, so a .tcyr without assert_summary( is graded on its exit code.
+# the source text, so a .tcyr without assert_summary( needs no summary: it is graded on its exit
+# code and on any `N passed, M failed` line it prints (M > 0 fails it, a skip-only one is a SKIP).
+# 6.7.21: a last summary reading `0 passed, 0 failed, K skipped` (every row an assert_skip, K >= 1)
+# is a SKIP — named, counted apart, never a PASS and never a failure; N counts real passes only.
+
+# 6.7.21: the files graded SKIP (no real assertion on this host) — never in _pass, never in _fail.
+var _test_skip = 0;
 
 # Parse decimal digits at buf[p..n) into *valp; returns the first non-digit offset.
 fn _test_num_at(buf, n, p, valp): i64 {
@@ -25,8 +31,21 @@ fn _test_num_at(buf, n, p, valp): i64 {
     return p;
 }
 
-# The LAST line of buf[0, n) that starts with `N passed, M failed`: N at out+0, M at out+8,
-# answers 1; 0 when there is none.
+# K of a `, K skipped` tail at buf[q, n) — what follows a summary's `M failed` (6.7.21's
+# assert_skip); 0 when the line has none.
+fn _test_skip_tail(buf, n, q): i64 {
+    var nk[8];
+    store64(&nk, 0);
+    if (q + 2 <= n && memeq(buf + q, ", ", 2) == 1) {
+        var r = _test_num_at(buf, n, q + 2, &nk);
+        if (r > q + 2 && r + 8 <= n && memeq(buf + r, " skipped", 8) == 1) { return load64(&nk); }
+    }
+    return 0;
+}
+
+# The LAST line of buf[0, n) that starts with `N passed, M failed`: N at out+0, M at out+8, K of
+# its `, K skipped` tail at out+16 (0 without one; CHANGELOG [6.7.21]); answers 1, or 0 when there
+# is none.
 fn _test_last_summary(buf, n, out): i64 {
     var found = 0;
     var np[8];
@@ -39,6 +58,7 @@ fn _test_last_summary(buf, n, out): i64 {
             if (q > p + 9 && q + 7 <= n && memeq(buf + q, " failed", 7) == 1) {
                 store64(out, load64(&np));
                 store64(out + 8, load64(&nf));
+                store64(out + 16, _test_skip_tail(buf, n, q + 7));
                 found = 1;
             }
         }
@@ -64,14 +84,19 @@ fn _test_src_has(path, needle): i64 {
 
 # The verdict of a test that EXITED 0, from its captured stdout: 0 = pass, M > 0 = the summary
 # reports failures, -3 = no summary although the source calls assert_summary(, -4 = a summary
-# of 0 assertions.
+# of 0 assertions, -6 = SKIP: the summary reads `0 passed, 0 failed, K skipped` — no real
+# assertion ran on this host, every row was an assert_skip. A SKIP is neither a pass nor a
+# failure: it is named, counted apart, and the release gate's union requires a real assertion
+# on some host (6.7.21; scripts/release-gate.sh --union-verdict).
 fn _test_grade(source, buf, n): i64 {
-    var sm[16];
+    var sm[24];
     store64(&sm, 0);
     store64(&sm + 8, 0);
+    store64(&sm + 16, 0);
     var have = 0;
     if (buf != 0) { have = _test_last_summary(buf, n, &sm); }
     if (have == 1 && load64(&sm + 8) > 0) { return load64(&sm + 8); }
+    if (have == 1 && load64(&sm) == 0 && load64(&sm + 16) > 0) { return 0 - 6; }
     if (_test_src_has(source, "assert_summary(") == 1) {
         if (have == 0) { return 0 - 3; }
         if (load64(&sm) < 1) { return 0 - 4; }
@@ -82,6 +107,7 @@ fn _test_grade(source, buf, n): i64 {
 fn _test_grade_why(gv): i64 {
     if (gv == 0 - 3) { return "no assert summary on stdout: the test stopped before assert_summary() or ran nothing"; }
     if (gv == 0 - 4) { return "the assert summary reports 0 assertions"; }
+    if (gv == 0 - 6) { return "no real assertion on this host"; }
     return "the assert summary reports failures";
 }
 
@@ -149,6 +175,31 @@ fn _test_fail_exit(source, exit_code): i64 {
     return 0;
 }
 
+# Echo a captured output to our stdout whole: 1, or 0 when a write failed (a full disk, a closed
+# or full pipe, a size limit) — the caller fails the run: a log that lost a test's lines is not
+# a pass. CHANGELOG [6.7.21]
+fn _test_echo(buf, n): i64 {
+    var off = 0;
+    while (off < n) {
+        var w = sys_write(STDOUT_FD, buf + off, n - off);
+        if (w > 0) { off = off + w; }
+        elif (w != 0 - 4) { return 0; }              # EINTR writes again; 0 is no progress
+    }
+    return 1;
+}
+
+# The FAIL row for a run whose output could not be captured, held or echoed whole (`why`, from
+# `_run_cap_err` or the echo) — the run's own verdict is unknown, so it never passes, and the
+# row names that rather than an exit status. The caller counts the failure. CHANGELOG [6.7.21]
+fn _test_fail_capture(source, why): i64 {
+    _ew("  FAIL: ");
+    sys_write(STDERR_FD, source, strlen(source));
+    _ew(" (");
+    sys_write(STDERR_FD, why, strlen(why));
+    _ew(")\n");
+    return 0;
+}
+
 fn cmd_test(source): i64 {
     # v6.6.5 — `cyrius test --dry-run f.tcyr` consumed the flag and RAN the test
     # anyway (measured: "T1 RAN", exit 3). A dry run compiles nothing and runs
@@ -210,39 +261,50 @@ fn cmd_test(source): i64 {
     # fix. Report the timeout BY NAME: a bare nonzero code here would read as an
     # ordinary assertion failure and send the reader into the test's logic.
     # 6.6.11 (O3): the test's STDOUT is captured, echoed back, and its assert summary GRADED —
-    # see `_test_grade`. The capture file is created here so a temp that cannot hold it is named
-    # (and the test counted failed) rather than the verdict falling back to the exit code.
-    var cap = _cbt_tmpfile("test_out");
-    sys_unlink(cap);
-    var cfd0 = sys_open(cap, O_WRONLY | O_CREAT | O_EXCL, 0x180);   # fresh and empty: the child only opens it
-    if (cfd0 < 0) {
-        _err_ctx("cyrius test cannot capture the test's output (its assert summary is the verdict)", cap);
-        _ew("  FAIL: ");
-        sys_write(STDERR_FD, source, strlen(source));
-        _ew(" (not run)\n");
-        _fail = _fail + 1;
-        sys_unlink(tmpbin);
-        return 1;
-    }
-    sys_close(cfd0);
-    _run_stdout_to = cap;
+    # see `_test_grade`. 6.7.21 (a14): captured through a pipe (`_run_capture`, cbt/build.cyr) — a
+    # capture FILE in a full temp cut the output at a line and the test passed on what was left —
+    # and a run whose output could not be held or echoed whole FAILS by name, whatever it exited.
+    _run_capture = 1;
     var exit_code = run_binary_timed(tmpbin, _run_timeout_ms(), 0);
-    _run_stdout_to = 0;
+    _run_capture = 0;
     sys_unlink(tmpbin);
-    var clen = 0;
-    var cbuf = file_read_whole(cap, &clen);
-    sys_unlink(cap);
-    if (cbuf == 0) { clen = 0; }
+    var cbuf = _run_cap_buf;
+    var clen = _run_cap_len;
+    var cerr = _run_cap_err;
     var gv = 0;
     if (exit_code == 0) { gv = _test_grade(source, cbuf, clen); }
     # 6.7.10 (P5-B): under `cyrius coverage --exec` (`_covx_dump`) only a FAILING test's output is
     # echoed — the run is the coverage report's, not a test log. CHANGELOG [6.7.10]
+    # 6.7.21: an echo that fails is the verdict of a run that would otherwise pass or SKIP (a
+    # failing run keeps its own FAIL row); a capture that could not be held is the verdict
+    # whatever it exited.
     if (clen > 0) {
-        if (_covx_dump == 0 || exit_code != 0 || gv != 0) { sys_write(STDOUT_FD, cbuf, clen); }
+        if (_covx_dump == 0 || exit_code != 0 || gv != 0 || cerr != 0) {
+            if (_test_echo(cbuf, clen) == 0 && cerr == 0 && exit_code == 0 && (gv == 0 || gv == 0 - 6)) {
+                cerr = "its output could not be echoed whole: a write to stdout failed";
+            }
+        }
+    }
+    if (cerr != 0) {
+        _test_fail_capture(source, cerr);
+        _fail = _fail + 1;
+        if (exit_code != 0) { return exit_code; }
+        return 1;
     }
     if (exit_code == 0) {
         if (gv == 0) {
             _pass = _pass + 1;
+            return 0;
+        }
+        # 6.7.21: every row an assert_skip — SKIP by name, never a pass; counted apart (not a
+        # failure: the file has no row this host can run). CHANGELOG [6.7.21]
+        if (gv == 0 - 6) {
+            _ew("  SKIP: ");
+            sys_write(STDERR_FD, source, strlen(source));
+            _ew(" (");
+            _ew(_test_grade_why(gv));
+            _ew(")\n");
+            _test_skip = _test_skip + 1;
             return 0;
         }
         _ew("  FAIL: ");
@@ -458,7 +520,7 @@ fn _test_path(p): i64 {
 
 # A directory's suite: `cyrius test <dir>` and `cyrius audit`'s sweep.
 fn cmd_tests(dir): i64 {
-    _pass = 0; _fail = 0; _tests_found = 0;
+    _pass = 0; _fail = 0; _test_skip = 0; _tests_found = 0;
     if (is_dir(str_from(dir)) == 0) {
         _ew("cyrius test: not a directory: ");
         sys_write(STDERR_FD, dir, strlen(dir));
@@ -482,7 +544,9 @@ fn cmd_tests(dir): i64 {
 # test failed. v6.6.5 — a dry run has no verdict to report; printing "0 passed, 0 failed" would be
 # a result for work that was never done. (6.6.10: an unlistable directory is still a failure —
 # the dry run could not say what it would have run.) Bare `cyrius test`, `cyrius test a b` and
-# `cyrius test <dir>` all end with it (6.7.20: they carried three copies).
+# `cyrius test <dir>` all end with it (6.7.20: they carried three copies). 6.7.21: the files graded
+# SKIP are a line of their own after it, only when there are any — the `P passed, F failed` line
+# stays byte-identical for its `$`-anchored readers (ci.yml's floor reader). CHANGELOG [6.7.21]
 fn _tests_verdict(): i64 {
     if (_dry_run == 0) {
         _ow("\n");
@@ -490,6 +554,10 @@ fn _tests_verdict(): i64 {
         _ow(" passed, ");
         fmt_int(_fail);
         println(" failed");
+        if (_test_skip > 0) {
+            fmt_int(_test_skip);
+            println(" skipped: no real assertion on this host (each is named above as SKIP)");
+        }
     }
     if (_fail > 0) { return 1; }
     return 0;

@@ -33,8 +33,9 @@
 # live sentinel first, which is exactly how the stray write was measured (sentinel zeroed on both
 # Macs), so a wrapper that regressed to issuing the call fails here even when it returns data.
 #
-# Elsewhere the file compiles and asserts nothing: Linux and aarch64 pass an unrouted number
-# through to the kernel by design (native numbers must survive), and PE declines with -38.
+# Elsewhere the file compiles and its one row is an assert_skip (a SKIP there, never a pass): Linux
+# and aarch64 pass an unrouted number through to the kernel by design (native numbers must
+# survive), and PE declines with -38.
 include "lib/syscalls.cyr"
 include "lib/assert.cyr"
 
@@ -160,8 +161,8 @@ fn main(): i64 {
     assert_eq(WTERMSIG(st), 12, "the signal is SIGSYS (12)");
     #endif
     #ifndef CYRIUS_TARGET_MACOS
-    test_group("not Darwin: an unrouted number passes through by design — nothing to assert");
-    assert_eq(1, 1, "skipped");
+    test_group("not Darwin: an unrouted number passes through by design");
+    assert_skip("not Darwin: Linux / aarch64 pass an unrouted number through, PE declines -38");
     #endif
     return assert_summary();
 }

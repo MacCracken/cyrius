@@ -15,8 +15,8 @@
 # layouts (Linux records align8(20 + namlen) — 24 each; Darwin's align8(25 + namlen) — 32 each) and
 # the long name fits neither (120 / 128 bytes). Directory order differs per filesystem, so the
 # 64-byte listing is checked against the 200-byte one's order: it must hand back exactly the entries
-# before the long name, each once, then -22. Windows has no getdents (xgetdents answers -1) and
-# agnos's records are its own layout: both SKIP by name.
+# before the long name, each once, then -22. Windows has no getdents: its one row is that xgetdents
+# answers -1 there. agnos's records are its own layout: a named SKIP. CHANGELOG [6.7.21]
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -77,14 +77,11 @@ fn _xg_list(fd, n, ids, longname): i64 {
 }
 
 #ifdef CYRIUS_TARGET_WIN
-var skw = "  SKIP: Windows has no getdents (xgetdents answers -1; dir_list is the lister)\n";
-syscall(1, 1, skw, strlen(skw));
-assert_eq(1, 1, "skipped");
+var _xg_wb[64];
+assert_eq(xgetdents(0, &_xg_wb, 64), 0 - 1, "Windows has no getdents: xgetdents answers -1 (dir_list is the lister)");
 #endif
 #ifdef CYRIUS_TARGET_AGNOS
-var ska = "  SKIP: agnos's directory records are its own layout (agnos-userland-abi.md 4.2)\n";
-syscall(1, 1, ska, strlen(ska));
-assert_eq(1, 1, "skipped");
+assert_skip("agnos: its directory records are its own layout (agnos-userland-abi.md 4.2)");
 #endif
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_AGNOS
