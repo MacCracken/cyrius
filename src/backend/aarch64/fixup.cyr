@@ -44,6 +44,33 @@ fn _entry_base(S): i64 {
     return 0x400078;
 }
 
+# THE X86-ONLY OUTPUT FORMATS (6.7.21's a43). CYRIUS_TARGET_WIN=1 / CYRIUS_TARGET_EFI=1 (a PE),
+# CYRIUS_MACHO=1 (an x86_64 Mach-O) and CYRIUS_TARGET_AGNOS=1 (an x86_64 agnos ELF) name formats this
+# backend has no emitter for. Every aarch64 compiler read none of them and wrote its plain aarch64 image,
+# rc 0, without a word, where cycc refuses the mirror knob, CYRIUS_MACHO_ARM=1 ("requires the aarch64
+# backend", src/main.cyr). Each fork passes the four reads (exactly "1", as cycc reads them) before
+# PREPROCESS and exits 1 on a 1 here: one line, the first knob set in the order cycc's own refusals name
+# them (`_x86_formats_exclusive`: the PE by CYRIUS_TARGET_EFI=1 when it is set, then CYRIUS_MACHO=1, then
+# CYRIUS_TARGET_AGNOS=1). `who` names the compiler: 0 cycc_aarch64 (src/main_aarch64.cyr), 1 the native
+# aarch64 Linux one (src/main_aarch64_native.cyr), 2 the arm64 macOS one (src/main_aarch64_macho.cyr,
+# which gives its twin `CYRIUS_MACHO_ARM=1 cycc_aarch64`'s answer — 6.7.21's a35 rule). 0 when none is
+# set. CHANGELOG [6.7.21]
+fn _a64_x86_format_refused(win, efi, macho, agnos, who): i64 {
+    var k = 0;
+    var kl = 0;
+    if (efi == 1) { k = "CYRIUS_TARGET_EFI=1"; kl = 19; }
+    elif (win == 1) { k = "CYRIUS_TARGET_WIN=1"; kl = 19; }
+    elif (macho == 1) { k = "CYRIUS_MACHO=1"; kl = 14; }
+    elif (agnos == 1) { k = "CYRIUS_TARGET_AGNOS=1"; kl = 21; }
+    if (k == 0) { return 0; }
+    syscall(SYS_WRITE, 2, "error: ", 7);
+    syscall(SYS_WRITE, 2, k, kl);
+    if (who == 1) { syscall(SYS_WRITE, 2, " requires the x86_64 backend; this is the native aarch64-Linux cycc (aarch64 ELF only). Use cycc on x86_64 Linux.\n", 114); }
+    elif (who == 2) { syscall(SYS_WRITE, 2, " requires the x86_64 backend; this is the arm64 macOS cycc (arm64 Mach-O only). Use cycc on x86_64 Linux.\n", 106); }
+    else { syscall(SYS_WRITE, 2, " requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64.\n", 74); }
+    return 1;
+}
+
 # _wx_active / _wx_data_vaddr: the shared W^X layout in src/backend/common/runtime.cyr (6.7.20).
 
 # v6.6.3 — see the x86 peer in src/backend/x86/fixup.cyr for the full account. Short form:

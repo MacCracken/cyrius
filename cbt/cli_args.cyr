@@ -713,11 +713,11 @@ fn _cli_features_all(): i64 {
 # `--agnos` and both bare-metal `--target` values silently built the HOST format, printed OK and
 # exited 0 — on Windows (wine), ecb and ach alike (measured) — plus a "kernel: entry …" line for an
 # ELF that was never written. (Since 6.7.21 cycc.exe reads them as cycc does (a35), and the Mach-O
-# ones read CYRIUS_KERNEL, which they refuse for a Mach-O (a40), the x86_64 one CYRIUS_TARGET_AGNOS
-# too, refused beside its Mach-O (a42); these refusals stay.) A dropped flag that changes the
-# artifact is the 6.6.5 one-argument rule's defect. What the host emits, or 0 on Linux: x86_64 Linux
-# honours the selectors (src/main.cyr reads them); the aarch64 Linux CLI is `_cli_host_emits_no_x86`
-# below. CHANGELOG [6.7.11] [6.7.21]
+# ones read CYRIUS_KERNEL, which they refuse for a Mach-O (a40), and CYRIUS_TARGET_AGNOS, refused
+# beside the x86_64 Mach-O (a42) and on the aarch64 backend (a43); these refusals stay.) A dropped
+# flag that changes the artifact is the 6.6.5 one-argument rule's defect. What the host emits, or 0
+# on Linux: x86_64 Linux honours the selectors (src/main.cyr reads them); the aarch64 Linux CLI is
+# `_cli_host_emits_no_x86` below. CHANGELOG [6.7.11] [6.7.21]
 fn _cli_host_emits_only(): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return "the Windows CLI: cycc.exe emits PE only";
@@ -729,11 +729,11 @@ fn _cli_host_emits_only(): i64 {
 }
 
 # 6.7.12 (D6, the user 2026-10-15) — the aarch64 Linux CLI. Its compiler (src/main_aarch64*.cyr)
-# emits aarch64 and reads CYRIUS_KERNEL alone, never CYRIUS_TARGET_AGNOS / CYRIUS_ELF64_KERNEL, so
-# `--agnos` wrote a plain aarch64 Linux ELF and `--target=x86_64-bare-metal-elf` an aarch64 image
-# under an x86_64 multiboot2 entry line, both OK at rc 0 (pi, 6.7.11). What it cannot emit is an
-# x86_64 image; `--target=aarch64-bare-metal-elf` stays (the forks honour CYRIUS_KERNEL). 0 on
-# every other host. CHANGELOG [6.7.12]
+# emits aarch64 and read CYRIUS_KERNEL alone then, never CYRIUS_TARGET_AGNOS / CYRIUS_ELF64_KERNEL
+# (it refuses CYRIUS_TARGET_AGNOS since 6.7.21's a43), so `--agnos` wrote a plain aarch64 Linux ELF
+# and `--target=x86_64-bare-metal-elf` an aarch64 image under an x86_64 multiboot2 entry line, both
+# OK at rc 0 (pi, 6.7.11). What it cannot emit is an x86_64 image; `--target=aarch64-bare-metal-elf`
+# stays (the forks honour CYRIUS_KERNEL). 0 on every other host. CHANGELOG [6.7.12] [6.7.21]
 fn _cli_host_emits_no_x86(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     #ifdef CYRIUS_ARCH_AARCH64
@@ -794,12 +794,13 @@ fn _cli_host_refuses_pie(): i64 {
     return 0;
 }
 
-# 6.7.13 — `--win` from the aarch64 Linux CLI: its compiler (src/main_aarch64_native.cyr) reads no
-# CYRIUS_TARGET_WIN and has no PE emitter, so `cyrius build --win` wrote an aarch64 ELF named `.exe`
-# and said OK at rc 0 (pi). Refused by name, as 6.7.12's D6 refuses `--agnos` there (a target the host's
-# compiler cannot emit, the user's 2026-10-13 rule). CHANGELOG [6.7.13]
+# 6.7.13 — `--win` from the aarch64 Linux CLI: its compiler (src/main_aarch64_native.cyr) read no
+# CYRIUS_TARGET_WIN then (it refuses it since 6.7.21's a43) and has no PE emitter, so `cyrius build
+# --win` wrote an aarch64 ELF named `.exe` and said OK at rc 0 (pi). Refused by name, as 6.7.12's D6
+# refuses `--agnos` there (a target the host's compiler cannot emit, the user's 2026-10-13 rule).
+# CHANGELOG [6.7.13] [6.7.21]
 # 6.7.14 — the macOS CLIs too: neither Mach-O compiler (src/main_x86_macho.cyr,
-# src/main_aarch64_macho.cyr) read CYRIUS_TARGET_WIN (the x86_64 one refuses it since 6.7.21's a42), so
+# src/main_aarch64_macho.cyr) read CYRIUS_TARGET_WIN (both refuse it since 6.7.21: a42, a43), so
 # `--win` wrote a Mach-O named `.exe` at rc 0 (ecb, ach); refused with `_cli_host_emits_only()`'s text.
 # CHANGELOG [6.7.14]
 # Only those CLIs answer: `--win` is native on Windows and the x86_64 Linux compiler emits PE.

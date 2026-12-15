@@ -202,6 +202,11 @@ if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {
     syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1: this native aarch64-Linux cycc has no Mach-O emitter (use cycc_aarch64, or cycc on macOS)\n", 117);
     syscall(SYS_EXIT, 1);
 }
+# CYRIUS_TARGET_WIN / _EFI (a PE), CYRIUS_MACHO (an x86_64 Mach-O) and CYRIUS_TARGET_AGNOS name formats
+# the aarch64 backend has no emitter for: refused next, before the compile, rc 1, no output, naming this
+# compiler — the answer its twin cycc_aarch64 gives. It read none of them and wrote its plain aarch64
+# ELF, rc 0. `_a64_x86_format_refused` (src/backend/aarch64/fixup.cyr; 6.7.21's a43). CHANGELOG [6.7.21]
+if (_a64_x86_format_refused(_env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS"), 1) == 1) { syscall(SYS_EXIT, 1); }
 # CYRIUS_PIE=1 mirrors the --pie flag above, as in main_aarch64.cyr. Read before any
 # codegen: the aarch64 emitter picks adrp/add over absolute addresses on _pie_mode.
 if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }

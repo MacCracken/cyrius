@@ -205,6 +205,12 @@ PP_PREDEFINE(S, "CYRIUS_ARCH_AARCH64");
 # in the same minor.
 var _is_macho_arm_build = 0;
 if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) { _is_macho_arm_build = 1; }
+# CYRIUS_TARGET_WIN / _EFI (a PE), CYRIUS_MACHO (an x86_64 Mach-O) and CYRIUS_TARGET_AGNOS name formats
+# this backend has no emitter for: refused here, before the compile, rc 1, no output — the mirror of
+# cycc's CYRIUS_MACHO_ARM=1 refusal (src/main.cyr). This compiler read none of them and wrote its plain
+# aarch64 image, rc 0. `_a64_x86_format_refused` (src/backend/aarch64/fixup.cyr; 6.7.21's a43).
+# The --version / TS modes above never reach here. CHANGELOG [6.7.21]
+if (_a64_x86_format_refused(_env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), _env_var_is_1("CYRIUS_MACHO"), _env_var_is_1("CYRIUS_TARGET_AGNOS"), 0) == 1) { syscall(SYS_EXIT, 1); }
 # v6.1.8: CYRIUS_PIE=1 env mirrors the --pie cmdline flag (aarch64 ELF PIE).
 if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
 # v6.2.27: --target=aarch64-bare-metal-elf forces kernel_mode from the CLI

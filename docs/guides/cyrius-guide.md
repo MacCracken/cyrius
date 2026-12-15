@@ -10694,12 +10694,34 @@ error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this is the x86_64 macOS
 ```
 
 Through 6.7.20 it read none of them and wrote its plain x86_64 Mach-O, rc 0, without a word. The
-arm64 one is `CYRIUS_MACHO_ARM=1 cycc_aarch64`, which reads no PE, agnos or `CYRIUS_MACHO` knob:
-under any of them both write the plain arm64 Mach-O. On either Mac, `CYRIUS_TARGET_WIN=0` (and any
-`=0`) names no format, and the knob that selects the compiler's own format (`CYRIUS_MACHO`,
-`CYRIUS_MACHO_ARM`) changes nothing. The macOS CLIs never set these (they refuse `--win` and
-`--agnos` themselves), but `cyrius build` hands its compiler the shell's environment: a foreign
-format knob exported there now stops a build on an Intel Mac with the line, rc 1 — unset it.
+arm64 one is `CYRIUS_MACHO_ARM=1 cycc_aarch64`, so it refuses what an aarch64 compiler refuses (the
+next paragraph), naming itself. On either Mac, `CYRIUS_TARGET_WIN=0` (and any `=0`) names no
+format, and the knob that selects the compiler's own format (`CYRIUS_MACHO`, `CYRIUS_MACHO_ARM`)
+changes nothing. The macOS CLIs never set these (they refuse `--win` and `--agnos` themselves), but
+`cyrius build` hands its compiler the shell's environment: a foreign format knob exported there now
+stops a build on either Mac with the line, rc 1 — unset it.
+
+The aarch64 compilers — `cycc_aarch64` (the cross compiler on x86_64 Linux), the native aarch64
+Linux `cycc` and the arm64 macOS `cycc` — have no emitter for a PE (`CYRIUS_TARGET_WIN=1`,
+`CYRIUS_TARGET_EFI=1`), an x86_64 Mach-O (`CYRIUS_MACHO=1`) or an agnos image
+(`CYRIUS_TARGET_AGNOS=1`), so since 6.7.21 (a43) each refuses those knobs before the compile, rc 1,
+no output — the mirror of `cycc`'s `CYRIUS_MACHO_ARM=1` refusal. One line, naming the first knob set
+in the order `cycc` names them (`CYRIUS_TARGET_EFI=1` over `CYRIUS_TARGET_WIN=1`, then
+`CYRIUS_MACHO=1`, then `CYRIUS_TARGET_AGNOS=1`) and, on the native compilers, the compiler:
+
+```text
+error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64.
+error: CYRIUS_TARGET_EFI=1 requires the x86_64 backend; this is the native aarch64-Linux cycc (aarch64 ELF only). Use cycc on x86_64 Linux.
+error: CYRIUS_MACHO=1 requires the x86_64 backend; this is the arm64 macOS cycc (arm64 Mach-O only). Use cycc on x86_64 Linux.
+```
+
+Through 6.7.20 each read none of them and wrote its plain aarch64 image (an ELF, or the arm64
+Mach-O), rc 0, without a word. `CYRIUS_MACHO_ARM=1` stays `cycc_aarch64`'s own format (the native
+aarch64 Linux compiler refuses it first, by name: it has no Mach-O emitter); any `=0` names no
+format; `--version` and the TypeScript modes still answer. The aarch64 Linux CLI never sets these
+(it refuses `--win` and `--agnos` itself), and `cyrius distlib` drops them from the environment of
+its per-target compiles; a knob exported in the shell now stops a direct run or a `cyrius build`
+on ARM with the line — unset it.
 
 PIE names an ELF output, so it is refused beside a PE by the same rule (6.7.21's a39):
 `CYRIUS_PIE=1` or `--pie` with `CYRIUS_TARGET_WIN=1` or `CYRIUS_TARGET_EFI=1` — or on `cycc.exe`
@@ -11613,8 +11635,9 @@ The Windows and macOS CLIs **refuse** `--agnos` and both bare-metal targets
 (`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`) by name, rc 1, before
 anything compiles: their compilers emit PE or Mach-O only. The aarch64 Linux CLI refuses
 `--agnos` and `--target=x86_64-bare-metal-elf` the same way (6.7.12): its compiler emits aarch64
-and reads `CYRIUS_KERNEL` alone — through 6.7.11 it wrote a plain aarch64 binary (or an aarch64
-image under an x86_64 kernel line) at rc 0 — while `--target=aarch64-bare-metal-elf` stays allowed
+only (since 6.7.21's a43 it refuses `CYRIUS_TARGET_AGNOS=1` itself: *Cross-Building for Windows*)
+— through 6.7.11 it wrote a plain aarch64 binary (or an aarch64 image under an x86_64 kernel line)
+at rc 0 — while `--target=aarch64-bare-metal-elf` stays allowed
 there. Build agnos and x86_64 kernel images on an x86_64 Linux host. On the aarch64 Linux CLI
 `--target=aarch64-bare-metal-elf` and `--aarch64` run the host's own cycc, which emits aarch64 and
 honours `CYRIUS_KERNEL` (6.7.13): `--aarch64` is a no-op there, and the bare-metal target writes the
