@@ -394,6 +394,8 @@ check "V8 ... the same under ulimit -n 3 (3.14.6 answered 0)" "$SGW" "$(runin "$
 if [ -d "$D/j" ]; then
     cp "$D/r/sg" "$D/j/sg"
     check "V8 ... and in the chroot without /proc" "$SGW" "$(unshare -r chroot "$D/j" /sg q 2>&1)"
+else
+    skip "V8 chroot — user namespaces are unavailable here (unshare -r failed)"
 fi
 
 # V6: aarch64 under qemu.
@@ -425,6 +427,8 @@ check "V7 the repro builds for PE" yes "$(build "env CYRIUS_TARGET_WIN=1 $CC" "$
 check "V7 the repro builds for x86_64 macOS" yes "$(build "env CYRIUS_MACHO=1 $CC" "$D/repro.cyr" "$D/r/p.mx")"
 if [ -x "$D/cca" ]; then
     check "V7 the repro builds for arm64 macOS" yes "$(build "env CYRIUS_MACHO_ARM=1 $D/cca" "$D/repro.cyr" "$D/r/p.ma")"
+else
+    skip "V7 arm64 macOS — no cycc_aarch64 (V6 builds it, and V6 needs qemu-aarch64)"
 fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G ($fails row(s))"; exit 1; fi
