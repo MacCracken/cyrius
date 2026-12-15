@@ -1362,8 +1362,8 @@ assert_eq(a30_seq("{\"id\":7,\"pts\":[{\"x\":1},\"\x01\"]}"), 0, "a30: a string 
 assert_eq(a30_seq("{\"id\":7,\"pts\":[{\"x\":1},3 x,{\"y\":2}]}"), 3, "a30: a bare element is not read: it stands");
 # Every byte of an every-kind document replaced by each of 22 bytes, a byte inserted there, the byte deleted, and the
 # document cut there: 11,914 documents, each through both decoders — both refuse it, or both decode it and write it
-# back byte for byte. With the 6.7.20 scanner, 6,080 disagreed against bayan 1.11.5 and 4,670 against bayan through
-# 614ddb3 (one decoder refused, or the two structs written back apart).
+# back byte for byte. With the scanner before a30 (6.7.21's tree at f4f8f4562), 6,080 disagreed against bayan 1.11.5
+# and 4,670 against bayan before its a30 fix (614ddb3) — one decoder refused, or the two structs written back apart.
 var a30_bad = 0;
 var a30_refused = 0;
 var a30_read = 0;
