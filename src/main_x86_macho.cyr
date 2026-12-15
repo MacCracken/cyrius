@@ -163,7 +163,7 @@ if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {
 }
 if (_x86_formats_exclusive(_env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), 2, _env_var_is_1("CYRIUS_TARGET_AGNOS")) == 1) { syscall(SYS_EXIT, 1); }
 # Dedicated x86 Mach-O compiler — always a Mach-O build. Predefine
-# CYRIUS_TARGET_MACOS so compiled programs get the macОS stdlib dispatch
+# CYRIUS_TARGET_MACOS so compiled programs get the macOS stdlib dispatch
 # (alloc_macos, syscalls_macos, _read_env's macOS branch). Hardcoded,
 # never env-gated.
 PP_PREDEFINE(S, "CYRIUS_TARGET_MACOS");

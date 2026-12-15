@@ -1143,8 +1143,8 @@ fn _cbt_environ(lenp): i64 {
 }
 
 fn find_tools(): i64 {
-    # v6.0.34/6.0.58: on arm64-macОS default to aarch64 so current_cc() picks
-    # cycc_aarch64 (the native macho cycc); on x86-macОS keep the X86 default
+    # v6.0.34/6.0.58: on arm64-macOS default to aarch64 so current_cc() picks
+    # cycc_aarch64 (the native macho cycc); on x86-macOS keep the X86 default
     # (_arch=0) so it picks the x86 `cycc`. Guard on CYRIUS_ARCH_AARCH64 (NOT
     # CYRIUS_ARCH_X86 — the x86 cross-compiler predefines X86 even when building
     # the arm64 wrapper; see args_macos.cyr [6.0.42]). Linux-aarch64 untouched.

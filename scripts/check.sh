@@ -1991,6 +1991,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/refresh_never_installs_a_stale_bin.sh"
 # because they all inspect file CONTENT. Reads the INDEX, not the worktree: the index is what CI
 # checks out, so deleting the file locally does not clear this until the deletion is staged.
 _chk_gate "$ROOT/tests/gates/toolchain/tracked_paths_portable.sh"
+# 6.7.21: no tracked word mixes Latin and Cyrillic letters — ten comments spelled "macOS" with a
+# Cyrillic O, which reads right and greps as nothing. CHANGELOG [6.7.21]
+_chk_gate "$ROOT/tests/gates/toolchain/tracked_words_one_script.sh"
 
 # ⚠ ORDERING (v6.6.2): `scripts/agnos-crossbuild-gate.sh` is LAST on purpose, and that matters.
 # check.sh runs under `set -e`, so the first gate to exit non-zero aborts the whole script and

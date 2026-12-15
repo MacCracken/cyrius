@@ -1165,7 +1165,7 @@ fn ESYSXLAT(S): i64 {
         _esx_arm(S, 199, 135);  # socketpair 199→135
         # ── v6.0.59: net.cyr socket surface (x86 nums → Darwin BSD). lib/net.cyr
         # uses the x86 socket numbers; without these the svc ran with a stale x16
-        # → garbage socket fd + EBADF connect (all networking broke on macОS).
+        # → garbage socket fd + EBADF connect (all networking broke on macOS).
         # See 2026-06-04-macos-net-socket-syscalls-unported.md. (cmp/b.ne/movz,
         # encodings llvm-mc-verified.)
         _esx_arm(S, 41, 97);  # socket     41→97
@@ -1201,7 +1201,7 @@ fn ESYSXLAT(S): i64 {
         _esx_arm(S, 7, 230);  # poll        7→230
         # v6.0.60: dir enumeration — Linux getdents64 (x86 217) → Darwin
         # getdirentries64 (344). Darwin takes a 4th basep out-param; fs.cyr
-        # passes it on macОS. See 2026-06-02-macos-getdirentries-dir-listing-port.md.
+        # passes it on macOS. See 2026-06-02-macos-getdirentries-dir-listing-port.md.
         _esx_arm(S, 217, 344);  # getdents64 217→344
         # v6.0.63: the .60 port only translated the x86 number (217). But the
         # wrapper/tools pull the aarch64-Linux stdlib (syscalls_aarch64_linux.cyr),
@@ -1212,7 +1212,7 @@ fn ESYSXLAT(S): i64 {
         # A small probe bound 217 (different include order) and worked, masking it.
         # cmp x8,#61 = 0xF100F51F; movz x16,#344 = 0xD2802B10. See CHANGELOG [6.0.63].
         _esx_arm(S, 61, 344);  # getdents64 aarch64 61→344
-        # v6.0.75: getrandom → Darwin getentropy (BSD 500). macОS has NO
+        # v6.0.75: getrandom → Darwin getentropy (BSD 500). macOS has NO
         # getrandom; the old SYS_GETRANDOM=318 (a Linux number) ran as a
         # bogus Darwin call → garbage random → the WHOLE native TLS stack
         # (1.2+1.3) was non-functional on macOS (it filled key/nonce/random
