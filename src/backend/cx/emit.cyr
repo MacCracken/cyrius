@@ -1476,7 +1476,7 @@ fn _cx_mode_refused(S): i64 {
 # line, as a40 gave the Mach-O compilers theirs). 0 when none is set. CHANGELOG [6.7.21]
 fn _cx_output_knob_refused(macho_arm, win, efi, macho, agnos, pie, pie_env, kernel): i64 {
     if (macho_arm == 1) {
-        syscall(SYS_WRITE, 2, "error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.\n", 103);
+        _ew("error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.\n", 103);
         return 1;
     }
     var k = 0;
@@ -1486,16 +1486,16 @@ fn _cx_output_knob_refused(macho_arm, win, efi, macho, agnos, pie, pie_env, kern
     elif (macho == 1) { k = "CYRIUS_MACHO=1"; kl = 14; }
     elif (agnos == 1) { k = "CYRIUS_TARGET_AGNOS=1"; kl = 21; }
     if (k != 0) {
-        syscall(SYS_WRITE, 2, "error: ", 7);
-        syscall(SYS_WRITE, 2, k, kl);
-        syscall(SYS_WRITE, 2, " requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.\n", 69);
+        _ew("error: ", 7);
+        _ew(k, kl);
+        _ew(" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.\n", 69);
         return 1;
     }
     if (pie == 1) {
-        syscall(SYS_WRITE, 2, "error: the cx bytecode output and ", 34);
-        if (pie_env == 1) { syscall(SYS_WRITE, 2, "CYRIUS_PIE=1", 12); }
-        else { syscall(SYS_WRITE, 2, "--pie", 5); }
-        syscall(SYS_WRITE, 2, " select two emit targets (PIE names an ELF output, and a .cyx is none); set one\n", 80);
+        _ew("error: the cx bytecode output and ", 34);
+        if (pie_env == 1) { _ew("CYRIUS_PIE=1", 12); }
+        else { _ew("--pie", 5); }
+        _ew(" select two emit targets (PIE names an ELF output, and a .cyx is none); set one\n", 80);
         return 1;
     }
     if (kernel == 1) { return _cx_mode_line(1); }
